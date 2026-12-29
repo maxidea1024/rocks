@@ -20,6 +20,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/LevelScript.generated.h>
+#include <World/LightBake/LightBakePortalComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -178,8 +179,8 @@ struct Fixture {
 
 } // namespace
 
-// Actor를 골랐을 때만 켜진다. 컴포넌트나 레벨 스크립트가 섞이면 끈다. 복제할 수 없는 것만 골라도
-// 켜진다(눌러서 까닭을 본다).
+// Actor를 골랐거나 고른 컴포넌트를 모두 복제할 수 있으면 켜진다. 레벨 스크립트가 섞이면 끈다.
+// 복제할 수 없는 Actor만 골라도 켜진다(눌러서 까닭을 본다).
 TEST(LevelDuplication_CanRun) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -202,10 +203,65 @@ TEST(LevelDuplication_CanRun) {
     CHECK(LevelDuplication::CanRun(fixture.Target()));
     const ObjectHandle component[] = {actor, root.Value()};
     REQUIRE(fixture.Select(component));
+    CHECK(LevelDuplication::CanRun(fixture.Target()));
+    CHECK(LevelDuplication::HasComponents(fixture.Target()));
+    auto hidden = fixture.world->AddComponent<LightBakePortalComponent>(actor);
+    REQUIRE(hidden);
+    const ObjectHandle withHidden[] = {actor, root.Value(), hidden.Value()};
+    REQUIRE(fixture.Select(withHidden));
     CHECK(!LevelDuplication::CanRun(fixture.Target()));
     const ObjectHandle scripted[] = {actor, script.Value()};
     REQUIRE(fixture.Select(scripted));
     CHECK(!LevelDuplication::CanRun(fixture.Target()));
+    CHECK(!LevelDuplication::HasComponents(fixture.Target()));
+    CHECK(!LevelDuplication::HasComponents({}));
+}
+
+// 컴포넌트를 골랐으면 주인이 아니라 컴포넌트를 복제한다. 자리는 옮기지 않는다. Actor만 골랐으면
+// Actor를 옮겨 복제한다.
+TEST(LevelDuplication_ComponentsStayInActor) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Spawn("Box");
+    auto part = world.AddComponent<SceneComponent>(actor);
+    REQUIRE(!actor.IsNull() && part);
+    REQUIRE(world.With<SceneComponent>(part.Value(), [](SceneComponent& value) noexcept {
+        return value.SetRelativeLocation(Vec3d(5.0, 0.0, 0.0));
+    }));
+    const auto actorCount = [&]() noexcept {
+        usize count = 0;
+        world.ForEachActor([&](ObjectHandle) noexcept { ++count; });
+        return count;
+    };
+    const usize actors = actorCount();
+    const ObjectHandle component[] = {actor, part.Value()};
+    REQUIRE(fixture.Select(component));
+    LevelDuplicationOutcome outcome(fixture.allocator);
+    const Vec3d offset(10.0, 10.0, 0.0);
+    REQUIRE(LevelDuplication::RunSelected(fixture.Target(), offset, outcome).IsSuccess());
+    REQUIRE(outcome.sources.Size() == 1 && outcome.copies.Size() == 1);
+    CHECK(outcome.sources[0] == part.Value());
+    CHECK(actorCount() == actors);
+    CHECK(world.GetOwningActor(outcome.copies[0]) == actor);
+    REQUIRE(world.With<SceneComponent>(outcome.copies[0], [](SceneComponent& value) noexcept {
+        CHECK((value.RelativeLocation() == Vec3d(5.0, 0.0, 0.0)));
+    }));
+    const Span<const ObjectHandle> selected = fixture.document->Selection().Elements();
+    REQUIRE(selected.Size() == 2);
+    CHECK(selected[0] == actor && selected[1] == outcome.copies[0]);
+
+    const ObjectHandle one[] = {actor};
+    REQUIRE(fixture.Select(one));
+    REQUIRE(LevelDuplication::RunSelected(fixture.Target(), offset, outcome).IsSuccess());
+    CHECK(actorCount() == actors + 1);
+    CHECK(outcome.copies.Size() == 1 && world.HasActor(outcome.copies[0]));
+
+    REQUIRE(fixture.Select({}));
+    CHECK(LevelDuplication::RunSelected(fixture.Target(), offset, outcome).issue ==
+          CommandIssue::NoTargets);
+    CHECK(LevelDuplication::RunSelected({}, offset, outcome).issue ==
+          CommandIssue::UnknownDocument);
 }
 
 // 문이 있는 문서(도는 게임의 World — 54장 STD373)에서는 구조를 바꾸지 않는다.

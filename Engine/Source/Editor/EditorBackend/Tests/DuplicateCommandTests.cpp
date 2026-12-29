@@ -16,6 +16,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/LightBake/LightBakePortalComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -580,6 +581,109 @@ TEST(WorldCommands_DuplicateInsideTransaction) {
     CHECK(fixture.ActorCount() == count);
     CHECK(fixture.History().UndoCount() == before);
     CHECK(SameHandles(fixture.document->Selection().Elements(), {actor}));
+}
+
+// 컴포넌트의 사본은 고른 차례이고 주인과 함께 고른 것이 된다. 기록 이름은 수에 따라 다르다.
+TEST(WorldCommands_DuplicateComponentsSelectUndo) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Spawn();
+    auto first = world.AddComponent<SceneComponent>(actor);
+    auto second = world.AddComponent<SceneComponent>(actor);
+    REQUIRE(first && second);
+    const ObjectHandle chosen[] = {actor, second.Value(), first.Value()};
+    REQUIRE(fixture.Select(chosen));
+    const usize before = fixture.History().UndoCount();
+    const auto componentCount = [&]() noexcept {
+        auto count = world.GetComponents(actor, {});
+        return count ? count.Value() : 0;
+    };
+    const usize count = componentCount();
+
+    Array<ObjectHandle> copies(allocator);
+    const ObjectHandle components[] = {second.Value(), first.Value()};
+    const CommandResult made =
+        fixture.structure.DuplicateComponents(fixture.Header(), components, true, copies);
+    REQUIRE(made.IsSuccess() && copies.Size() == 2);
+    CHECK(made.created == copies[0]);
+    CHECK(made.revision == fixture.document->Revision());
+    CHECK(SameHandles(fixture.document->Selection().Elements(), {actor, copies[0], copies[1]}));
+    CHECK(componentCount() == count + 2);
+    CHECK(fixture.History().UndoCount() == before + 1 && !fixture.History().IsOpen());
+    CHECK(fixture.History().NextUndoTitle() == StringView("Duplicate Components"));
+    REQUIRE(fixture.commands.Undo(fixture.Header()).IsSuccess());
+    CHECK(componentCount() == count);
+    CHECK(SameSpans(fixture.document->Selection().Elements(), chosen));
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    CHECK(SameHandles(fixture.document->Selection().Elements(), {actor, copies[0], copies[1]}));
+
+    // 하나이고 고르지 않으면 선택은 그대로다.
+    REQUIRE(fixture.Select(chosen));
+    const ObjectHandle one[] = {first.Value()};
+    REQUIRE(
+        fixture.structure.DuplicateComponents(fixture.Header(), one, false, copies).IsSuccess());
+    CHECK(copies.Size() == 1);
+    CHECK(SameSpans(fixture.document->Selection().Elements(), chosen));
+    CHECK(fixture.History().NextUndoTitle() == StringView("Duplicate Component"));
+}
+
+// 거부와 실패는 World, 선택, 기록을 바꾸지 않고 사본 목록을 비운다.
+TEST(WorldCommands_DuplicateComponentsRejections) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Spawn();
+    const ObjectHandle other = fixture.Spawn();
+    auto good = world.AddComponent<SceneComponent>(actor);
+    // 더하기 목록에 나오지 않는 타입이다.
+    auto hidden = world.AddComponent<LightBakePortalComponent>(actor);
+    auto stranger = world.AddComponent<SceneComponent>(other);
+    auto inSettings = world.AddComponent<SceneComponent>(world.WorldSettingsActor());
+    REQUIRE(good && hidden && stranger && inSettings);
+    const ObjectHandle chosen[] = {actor, good.Value()};
+    REQUIRE(fixture.Select(chosen));
+    const usize before = fixture.History().UndoCount();
+    const uint64 revision = fixture.document->Revision();
+    auto count = world.GetComponents(actor, {});
+    REQUIRE(count);
+    Array<ObjectHandle> copies(allocator);
+    // 앞의 사본 목록이 남지 않는지 보려고 늘 하나를 넣어 둔다.
+    const auto run = [&](Span<const ObjectHandle> components, uint64 expected) noexcept {
+        copies.Clear();
+        CHECK(copies.TryPushBack(actor));
+        const CommandResult result = fixture.structure.DuplicateComponents(
+            fixture.Header(expected), components, true, copies);
+        CHECK(world.Settle());
+        CHECK(copies.IsEmpty() && result.created.IsNull());
+        CHECK(world.GetComponents(actor, {}).Value() == count.Value());
+        CHECK(fixture.History().UndoCount() == before && !fixture.History().IsOpen());
+        CHECK(fixture.document->Revision() == revision);
+        CHECK(SameSpans(fixture.document->Selection().Elements(), chosen));
+        return result;
+    };
+    const auto rejects = [&](Span<const ObjectHandle> components, CommandIssue issue) noexcept {
+        const CommandResult result = run(components, revision);
+        CHECK(result.status == CommandStatus::Rejected && result.issue == issue);
+        return result.targetIndex;
+    };
+    rejects({}, CommandIssue::NoTargets);
+    const ObjectHandle withActor[] = {good.Value(), actor};
+    CHECK(rejects(withActor, CommandIssue::InvalidTarget) == 1);
+    const ObjectHandle twoOwners[] = {good.Value(), stranger.Value()};
+    CHECK(rejects(twoOwners, CommandIssue::InvalidTarget) == 1);
+    const ObjectHandle settings[] = {inSettings.Value()};
+    CHECK(rejects(settings, CommandIssue::InvalidTarget) == 0);
+
+    const ObjectHandle mixed[] = {good.Value(), hidden.Value()};
+    const CommandResult refused = run(mixed, revision);
+    CHECK(refused.status == CommandStatus::Failed && refused.error == ErrorCode::Unsupported);
+    const ObjectHandle twice[] = {good.Value(), good.Value()};
+    CHECK(run(twice, revision).status == CommandStatus::Failed);
+    const ObjectHandle one[] = {good.Value()};
+    CHECK(run(one, revision + 5).status == CommandStatus::Conflict);
 }
 
 // 할당이 어디서 실패하든 사본이 남지 않고 선택과 기록이 그대로다. 묶음 안이면 묶음을 취소한 뒤

@@ -24,7 +24,8 @@
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/TextShaper.h>
 
-// 컴포넌트 트리의 이름 바꾸기·지우기·문맥 메뉴·키다(Docs/Design/RocksStrata 47.6.1절 8·9·12).
+// 컴포넌트 트리의 복제·이름 바꾸기·지우기·문맥 메뉴·키다(Docs/Design/RocksStrata 47.6.1절
+// 8·9·12, 62.6절).
 namespace rocks::editor {
 
 namespace {
@@ -78,8 +79,8 @@ Result<void> ComponentTreeView::MapCommands() noexcept {
     const ui::CommandSet* generic =
         shell != nullptr ? shell->FindSet(GenericCommandSetName) : nullptr;
     if (generic == nullptr) {
-        Log::Warning(LogInspector, "The component tree has no Generic command set; the Rename and "
-                                   "Delete keys are unavailable");
+        Log::Warning(LogInspector, "The component tree has no Generic command set; the Duplicate, "
+                                   "Delete and Rename keys are unavailable");
         return Result<void>::Success();
     }
 
@@ -103,6 +104,14 @@ Result<void> ComponentTreeView::MapCommands() noexcept {
             {.execute = Delegate<void()>::CreateLambda([this]() noexcept { DeletePicked(); }),
              .canExecute =
                  Delegate<bool()>::CreateLambda([this]() noexcept { return CanDelete(); })});
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(
+            GenericDuplicateCommand,
+            {.execute = Delegate<void()>::CreateLambda([this]() noexcept { DuplicatePicked(); }),
+             .canExecute =
+                 Delegate<bool()>::CreateLambda([this]() noexcept { return CanDuplicate(); })});
     }
 
     if (mapped) {
@@ -151,6 +160,30 @@ void ComponentTreeView::DeletePicked() noexcept {
     WarnComponentCommand(
         ComponentActions::Delete(target, target.document->Revision(), components.View()),
         "delete the selected components");
+}
+
+bool ComponentTreeView::CanDuplicate() const noexcept {
+    if (host_ == nullptr || !host_->CanEdit() || picked_.IsEmpty()) {
+        return false;
+    }
+
+    const ComponentEditTarget target = host_->EditTarget();
+    return target.IsValid() && ComponentActions::CanDuplicate(*target.world, picked_.View());
+}
+
+void ComponentTreeView::DuplicatePicked() noexcept {
+    if (!CanDuplicate()) {
+        return;
+    }
+
+    // 문서 알림이 picked_를 바꾼다 — 넘기는 목록은 사본이다.
+    Array<ObjectHandle> components(allocator_);
+    if (!components.TryAppend(picked_.View())) {
+        Log::Warning(LogInspector, "The components to duplicate could not be listed");
+        return;
+    }
+
+    host_->DuplicateComponents(components.View());
 }
 
 bool ComponentTreeView::IsOnlyPicked(uint64 key) const noexcept {
@@ -234,7 +267,18 @@ void ComponentTreeView::BeginRename(ObjectHandle component, uint32 user) noexcep
         return;
     }
 
+    StartPendingRow(component, true, user);
+}
+
+void ComponentTreeView::RevealComponent(ObjectHandle component) noexcept {
+    if (model_.FindByObject(component) != ComponentTreeNoItem) {
+        StartPendingRow(component, false, 0);
+    }
+}
+
+void ComponentTreeView::StartPendingRow(ObjectHandle component, bool rename, uint32 user) noexcept {
     pendingRename_ = component;
+    pendingRenameOpens_ = rename;
     pendingRenameUser_ = user;
     pendingRenameFrames_ = 0;
     if (frameTimer_) {
@@ -250,7 +294,7 @@ void ComponentTreeView::BeginRename(ObjectHandle component, uint32 user) noexcep
                                      [this](double) noexcept { RunPendingRename(); }))
                      : Result<SharedPtr<ui::UiTimer>>::Failure(ErrorCode::NotReady);
     if (!timer) {
-        Log::Warning(LogInspector, "The component name could not be opened for editing ({Error})",
+        Log::Warning(LogInspector, "The new component could not be shown ({Error})",
                      ErrorCodeName(timer.Error()));
         pendingRename_.Reset();
         return;
@@ -278,6 +322,10 @@ void ComponentTreeView::RunPendingRename() noexcept {
         if (const auto line = tree_->FindIndex(key)) {
             // 목록 밖이면 스크롤한 다음 배치에서 행이 생긴다.
             (void)tree_->ScrollIndexIntoView(line.Value());
+            if (!pendingRenameOpens_) {
+                StopPendingRename();
+                return;
+            }
         }
 
         if (ComponentTreeRow* row = RowFor(key); row != nullptr && row->Editor() != nullptr) {
@@ -289,8 +337,7 @@ void ComponentTreeView::RunPendingRename() noexcept {
     }
 
     if (++pendingRenameFrames_ > ComponentRenameMaxFrames) {
-        Log::Warning(LogInspector, "Component #{Slot} has no visible row to rename",
-                     pendingRename_->slot);
+        Log::Warning(LogInspector, "Component #{Slot} has no visible row", pendingRename_->slot);
         StopPendingRename();
     }
 }
@@ -330,8 +377,10 @@ Result<SharedPtr<ui::Element>> ComponentTreeView::MakeContextMenu() noexcept {
     ui::KeyChord undoKey;
     ui::KeyChord redoKey;
     if (commands_) {
-        menu.AddCommand(GenericRenameCommand, *commands_);
+        // UE의 차례다(FComponentEditorUtils::FillComponentContextMenuOptions).
+        menu.AddCommand(GenericDuplicateCommand, *commands_);
         menu.AddCommand(GenericDeleteCommand, *commands_);
+        menu.AddCommand(GenericRenameCommand, *commands_);
         menu.AddSeparator();
         undoKey = CommandShortcut(*commands_, GenericUndoCommand);
         redoKey = CommandShortcut(*commands_, GenericRedoCommand);

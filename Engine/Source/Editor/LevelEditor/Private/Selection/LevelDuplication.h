@@ -24,21 +24,27 @@ struct LevelDuplicationOutcome {
     Array<ActorDuplicateRefused> refused;
 };
 
-// 레벨에서 고른 Actor를 복제한다(Docs/Design/RocksStrata/61-DuplicateCommand.ko.md 61.4절). 복제할
-// 수 없는 Actor는 빼고 나머지를 복제한다. 결과는 NotifyDuplication이 알린다. 게임 스레드 전용이다.
+// 레벨에서 고른 것을 복제한다(Docs/Design/RocksStrata/61-DuplicateCommand.ko.md 61.4절,
+// 62-ComponentDuplicate.ko.md 62.6절). Actor를 골랐으면 복제할 수 없는 Actor는 빼고 나머지를
+// 복제한다. 컴포넌트를 골랐으면 고른 컴포넌트를 그 Actor 안에 복제한다. 결과는 NotifyDuplication이
+// 알린다. 게임 스레드 전용이다.
 //
 // 사용 예:
-//   Array<ObjectHandle> actors(allocator);
 //   LevelDuplicationOutcome outcome(allocator);
-//   if (LevelDuplication::CanRun(target) && LevelDuplication::SelectedActors(target, actors)) {
-//       auto made = LevelDuplication::Run(target, actors.View(), offset, outcome);
+//   if (LevelDuplication::CanRun(target)) {
+//       auto made = LevelDuplication::RunSelected(target, offset, outcome);
 //   }
 class LevelDuplication final {
 public:
-    // 고른 Actor를 복제할 수 있는 상태인지다: 구조를 바꿀 수 있고, 컴포넌트와 레벨 스크립트를
-    // 고르지 않았고, Actor를 하나 이상 골랐다. 복제할 수 없는 Actor만 골라도 참이다(눌렀을 때
-    // 까닭을 말한다). 선택을 읽지 못하면 거짓이다.
+    // 고른 것을 복제할 수 있는 상태인지다. 구조를 바꿀 수 있고, 컴포넌트를 골랐으면 모두 복제할 수
+    // 있어야 한다(ComponentActions::CanDuplicate). 아니면 레벨 스크립트를 고르지 않았고 Actor를
+    // 하나 이상 골라야 한다. 복제할 수 없는 Actor만 골라도 참이다(눌렀을 때 까닭을 말한다). 선택을
+    // 읽지 못하면 거짓이다.
     static bool CanRun(const OutlinerEditTarget& target) noexcept;
+
+    // 컴포넌트를 골랐는지다. 그때 고른 Actor는 그 주인이므로 복제할 Actor로 읽지 않는다. 선택을
+    // 읽지 못하면 참이다(주인을 잘못 복제하지 않는다).
+    static bool HasComponents(const OutlinerEditTarget& target) noexcept;
 
     // 문서에서 고른 Actor를 고른 차례로 out에 쓴다. 오류: 대상이 유효하지 않으면 InvalidArgument,
     // 할당 실패.
@@ -50,6 +56,12 @@ public:
     // 까닭이 있다. 대상이 유효하지 않으면 Rejected·UnknownDocument, 나누지 못하면 Failed다.
     static CommandResult Run(const OutlinerEditTarget& target, Span<const ObjectHandle> actors,
                              const Vec3d& offset, LevelDuplicationOutcome& out) noexcept;
+
+    // 고른 것을 복제하고 사본을 고른다. 컴포넌트를 골랐으면 고른 컴포넌트를 제자리에
+    // 복제한다(offset은 쓰지 않는다 — STD448, 기록 이름은 "Duplicate Component"나 "Duplicate
+    // Components"). 아니면 고른 Actor를 Run으로 복제한다. 오류는 Run과 같다.
+    static CommandResult RunSelected(const OutlinerEditTarget& target, const Vec3d& offset,
+                                     LevelDuplicationOutcome& out) noexcept;
 };
 
 } // namespace rocks::editor

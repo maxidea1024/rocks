@@ -9,7 +9,6 @@
 #include "OutlinerViewWarnings.h"
 
 #include <EditorBackend/Selection/SelectionSet.h>
-#include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <UiFramework/Lists/TreeView.h>
@@ -25,15 +24,12 @@ bool OutlinerView::CanDuplicateSelection() const noexcept {
     }
 
     const OutlinerEditTarget target = Target();
-    if (LevelDuplication::CanRun(target)) {
-        return true;
+    if (!HasSelectedFolder()) {
+        return LevelDuplication::CanRun(target);
     }
 
-    // 폴더만 골랐을 때다. 레벨 스크립트나 컴포넌트가 섞이면 나머지만 복제하지 않는다.
-    LevelSelectionView selected(allocator_);
-    return HasSelectedFolder() && !LevelSelection::HasLevelScript(target) &&
-           selected.Read(*target.world, target.document->Selection().Elements()) &&
-           selected.Components().IsEmpty();
+    // 폴더와 함께 고른 레벨 스크립트나 컴포넌트가 있으면 나머지만 복제하지 않는다.
+    return !LevelDuplication::HasComponents(target) && !LevelSelection::HasLevelScript(target);
 }
 
 void OutlinerView::DuplicateSelection() noexcept {

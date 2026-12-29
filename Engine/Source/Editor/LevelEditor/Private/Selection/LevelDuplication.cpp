@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/WorldEditing/ComponentActions.h>
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 
@@ -17,9 +18,26 @@ bool LevelDuplication::CanRun(const OutlinerEditTarget& target) noexcept {
     }
 
     LevelSelectionView selected(*target.allocator);
-    return selected.Read(*target.world, target.document->Selection().Elements()) &&
-           selected.Components().IsEmpty() && !selected.Actors().IsEmpty() &&
-           !LevelSelection::HasLevelScript(target);
+    if (!selected.Read(*target.world, target.document->Selection().Elements())) {
+        return false;
+    }
+
+    // 레벨 스크립트에도 컴포넌트를 더할 수 있다. 주인이 무엇인지는 컴포넌트 검사가 본다.
+    if (!selected.Components().IsEmpty()) {
+        return ComponentActions::CanDuplicate(*target.world, selected.Components());
+    }
+
+    return !selected.Actors().IsEmpty() && !LevelSelection::HasLevelScript(target);
+}
+
+bool LevelDuplication::HasComponents(const OutlinerEditTarget& target) noexcept {
+    if (!target.IsValid()) {
+        return false;
+    }
+
+    LevelSelectionView selected(*target.allocator);
+    return !selected.Read(*target.world, target.document->Selection().Elements()) ||
+           !selected.Components().IsEmpty();
 }
 
 Result<void> LevelDuplication::SelectedActors(const OutlinerEditTarget& target,
@@ -71,6 +89,50 @@ CommandResult LevelDuplication::Run(const OutlinerEditTarget& target,
     header.expectedRevision = target.document->Revision();
     return target.structure->DuplicateActors(header, out.sources.View(), {.offset = offset}, true,
                                              out.copies);
+}
+
+CommandResult LevelDuplication::RunSelected(const OutlinerEditTarget& target, const Vec3d& offset,
+                                            LevelDuplicationOutcome& out) noexcept {
+    out.sources.Clear();
+    out.copies.Clear();
+    out.refused.Clear();
+    CommandResult stopped;
+    if (!target.IsValid()) {
+        stopped.status = CommandStatus::Rejected;
+        stopped.issue = CommandIssue::UnknownDocument;
+        return stopped;
+    }
+
+    LevelSelectionView selected(*target.allocator);
+    auto read = selected.Read(*target.world, target.document->Selection().Elements());
+    const bool components = !selected.Components().IsEmpty();
+    // 사본을 고르면 선택이 바뀐다. 넘기는 목록은 사본이다.
+    Array<ObjectHandle> sources(*target.allocator);
+    if (read) {
+        read = sources.TryAppend(components ? selected.Components() : selected.Actors());
+    }
+
+    if (!read) {
+        stopped.revision = target.document->Revision();
+        stopped.status = CommandStatus::Failed;
+        stopped.error = read.Error();
+        return stopped;
+    }
+
+    if (!components) {
+        return Run(target, sources.View(), offset, out);
+    }
+
+    CommandHeader header;
+    header.document = target.document->Id();
+    header.expectedRevision = target.document->Revision();
+    const CommandResult made =
+        target.structure->DuplicateComponents(header, sources.View(), true, out.copies);
+    if (made.IsSuccess()) {
+        out.sources = Move(sources);
+    }
+
+    return made;
 }
 
 } // namespace rocks::editor

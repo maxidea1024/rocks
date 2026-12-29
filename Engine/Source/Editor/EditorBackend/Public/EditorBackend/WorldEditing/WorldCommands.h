@@ -32,6 +32,9 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // DuplicateActors가 여는 범위 이름이다.
     static constexpr StringView DuplicateActorsTitle = "Duplicate Actors";
+    // DuplicateComponents가 여는 범위 이름이다(하나, 여럿).
+    static constexpr StringView DuplicateComponentTitle = "Duplicate Component";
+    static constexpr StringView DuplicateComponentsTitle = "Duplicate Components";
 #endif
 
     WorldCommands(Allocator& allocator, EditDocuments& documents) noexcept;
@@ -112,6 +115,24 @@ public:
     CommandResult DuplicateActors(const CommandHeader& header, Span<const ObjectHandle> actors,
                                   const ActorDuplicateOptions& options, bool select,
                                   Array<ObjectHandle>& copies) noexcept;
+
+    // 한 Actor의 components를 같은 Actor 안에 복제한다(Docs/Design/RocksStrata 62.6절 —
+    // DuplicateComponentsRecorded). 사본을 copies에 components와 같은 차례로 쓴다. 결과의
+    // created는 첫 사본이다. select면 같은 범위에서 `[Actor, 사본…]`을 고른다. 이미 값을 쓴
+    // Transaction 안에서도 부를 수 있다.
+    //
+    // 거부(아무것도 바꾸지 않는다): 빈 components는 NoTargets, 컴포넌트가 아니거나 앞의 것과 주인이
+    // 다르거나 World Settings의 것이면 InvalidTarget(그 색인)이다. 복제할 수 없는 컴포넌트가
+    // 섞였거나 같은 것이 둘이면 Failed다. ComponentActions::CanDuplicate로 먼저 거른다. 실패했을
+    // 때의 copies와 범위는 DuplicateActors와 같다.
+    //
+    // 사용 예:
+    //   Array<ObjectHandle> copies(allocator);
+    //   const ObjectHandle picked[] = {lamp};
+    //   auto made = commands.DuplicateComponents(header, picked, true, copies);
+    CommandResult DuplicateComponents(const CommandHeader& header,
+                                      Span<const ObjectHandle> components, bool select,
+                                      Array<ObjectHandle>& copies) noexcept;
 
     // actors를 편집기에서 숨기거나 보인다(Docs/Design/RocksStrata 44.4.2절 3 — 범위 "Set Item
     // Visibility"). 부착 자손은 부르는 쪽이 목록에 넣는다. 중복은 한 번만 쓰고, Actor가 아닌 대상은

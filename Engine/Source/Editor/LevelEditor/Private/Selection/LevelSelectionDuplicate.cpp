@@ -27,16 +27,9 @@ void DuplicateLevelSelection(Allocator& allocator, EditorWorldSource& source,
         return;
     }
 
-    Array<ObjectHandle> actors(allocator);
     LevelDuplicationOutcome outcome(allocator);
-    CommandResult made;
-    if (auto read = LevelDuplication::SelectedActors(target, actors); read) {
-        made = LevelDuplication::Run(target, actors.View(), LevelDuplicateOffset(tracker), outcome);
-    } else {
-        made.status = CommandStatus::Failed;
-        made.error = read.Error();
-    }
-
+    const CommandResult made =
+        LevelDuplication::RunSelected(target, LevelDuplicateOffset(tracker), outcome);
     NotifyDuplication(notifications, allocator, *target.world, made, outcome.refused.View());
 }
 

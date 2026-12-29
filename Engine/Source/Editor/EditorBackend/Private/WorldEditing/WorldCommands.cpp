@@ -12,6 +12,7 @@
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/LevelScriptActorCheck.h>
+#include <EditorBackend/WorldEditing/ComponentDuplicate.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
@@ -284,6 +285,68 @@ bool RevertRemoval(WorldDocument& document, uint64 scope, bool topLevel, bool de
 
     return false;
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 복제 명령의 끝부분이다. title 범위를 열고 make(copies)로 count개를 만든 뒤, select면
+// owner(null이면 뺀다)와 사본을 고른다. 실패하면 copies를 비우고 범위를 취소한다.
+template <class Make>
+void RunDuplicate(WorldDocument& document, StringView title, usize count, ObjectHandle owner,
+                  bool select, Array<ObjectHandle>& copies, CommandResult& result,
+                  const Make& make) noexcept {
+    result.revision = document.Revision();
+    Array<ObjectHandle> picked(copies.GetAllocator());
+    Result<void> done = copies.TryResize(count);
+    if (done) {
+        done = picked.TryReserve(count + 1);
+    }
+
+    TransactionHistory& history = document.History();
+    const bool topLevel = history.Depth() == 0;
+    uint64 scope = 0;
+    if (done) {
+        auto begun = history.Begin(title);
+        if (begun) {
+            scope = begun.Value();
+        } else {
+            done = Result<void>::Failure(begun.Error());
+        }
+    }
+
+    if (!done) {
+        copies.Clear();
+        Fail(result, done.Error());
+        return;
+    }
+
+    done = make(copies.View());
+    if (done && select) {
+        if (!owner.IsNull()) {
+            (void)picked.TryPushBack(owner); // 예약했다
+        }
+
+        (void)picked.TryAppend(copies.View()); // 예약했다
+        auto applied = document.Selection().Apply({SelectionMode::Replace, picked.View()});
+        if (applied) {
+            result.selection = applied.Value();
+        } else {
+            done = Result<void>::Failure(applied.Error());
+        }
+    }
+
+    if (!done) {
+        copies.Clear();
+        Fail(result, done.Error());
+        // 선택은 바뀌지 않았다. 취소하면 범위가 닫힌다.
+        if (RevertRemoval(document, scope, topLevel, false, {}, result)) {
+            result.revision = document.Revision();
+            return;
+        }
+    }
+
+    CloseScope(history, scope);
+    result.revision = document.Revision();
+}
+#endif
 
 // 레벨 스크립트를 바꾸기 전 검사(World::CheckSetLevelScript)가 거부한 이유다. creates면 클래스를
 // 준 것이다.
@@ -785,42 +848,66 @@ CommandResult WorldCommands::DuplicateActors(const CommandHeader& header,
         return result;
     }
 
-    result.revision = document->Revision();
-    if (auto sized = copies.TryResize(actors.Size()); !sized) {
-        Fail(result, sized.Error());
+    RunDuplicate(*document, DuplicateActorsTitle, actors.Size(), {}, select, copies, result,
+                 [&](Span<ObjectHandle> made) noexcept {
+                     return DuplicateActorsRecorded(history, world, actors, options, made);
+                 });
+    return result;
+}
+
+CommandResult WorldCommands::DuplicateComponents(const CommandHeader& header,
+                                                 Span<const ObjectHandle> components, bool select,
+                                                 Array<ObjectHandle>& copies) noexcept {
+    copies.Clear();
+    CommandResult result = StartResult(header);
+    WorldDocument* document = nullptr;
+    if (!CheckWorldDocument(documents_, header, document, result)) {
         return result;
     }
 
-    const bool topLevel = history.Depth() == 0;
-    auto begun = history.Begin(DuplicateActorsTitle);
-    if (!begun) {
-        copies.Clear();
-        Fail(result, begun.Error());
+    TransactionHistory& history = document->History();
+    World& world = document->GetWorld();
+    if (!CheckTargets(*document, history.Registry(), history.Access(), components, result)) {
         return result;
     }
 
-    Result<void> done = DuplicateActorsRecorded(history, world, actors, options, copies.View());
-    if (done && select) {
-        auto applied = document->Selection().Apply({SelectionMode::Replace, copies.View()});
-        if (applied) {
-            result.selection = applied.Value();
-        } else {
-            done = Result<void>::Failure(applied.Error());
-        }
-    }
-
-    if (!done) {
-        copies.Clear();
-        Fail(result, done.Error());
-        // 선택은 바뀌지 않았다. 취소하면 범위가 닫힌다.
-        if (RevertRemoval(*document, begun.Value(), topLevel, false, {}, result)) {
-            result.revision = document->Revision();
+    ObjectHandle owner{};
+    for (uint32 index = 0; index < components.Size(); ++index) {
+        ObjectHandle found{};
+        if (!FindComponentOwner(world, components[index], index, found, result)) {
             return result;
         }
+
+        if (index != 0 && found != owner) {
+            Reject(result, CommandIssue::InvalidTarget, index, ErrorCode::InvalidArgument);
+            return result;
+        }
+
+        owner = found;
     }
 
-    CloseScope(history, begun.Value());
-    result.revision = document->Revision();
+    const SettingsTargetCheck check = CheckSettingsTarget(world, owner, 0, result);
+    if (check == SettingsTargetCheck::Settings) {
+        Log::Warning(LogEditorBackend, NoWorldSettingsComponentsText);
+    }
+
+    if (check != SettingsTargetCheck::NotSettings) {
+        return result;
+    }
+
+    if (!CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    RunDuplicate(
+        *document, components.Size() > 1 ? DuplicateComponentsTitle : DuplicateComponentTitle,
+        components.Size(), owner, select, copies, result, [&](Span<ObjectHandle> made) noexcept {
+            return DuplicateComponentsRecorded(history, world, components, made);
+        });
+    if (!copies.IsEmpty()) {
+        result.created = copies[0];
+    }
+
     return result;
 }
 

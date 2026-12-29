@@ -40,7 +40,8 @@ bool LevelViewportGizmo::ReadDuplicateActors(Array<ObjectHandle>& actors) const 
     }
 
     const OutlinerEditTarget target = MakeOutlinerLevelTarget(allocator_, worldSource_);
-    if (!LevelDuplication::CanRun(target)) {
+    // 컴포넌트를 골랐을 때 고른 Actor는 주인이다. 컴포넌트의 복제 끌기는 아직 없다(62장 DC4c).
+    if (!LevelDuplication::CanRun(target) || LevelDuplication::HasComponents(target)) {
         return false;
     }
 
