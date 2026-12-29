@@ -128,6 +128,16 @@ inline constexpr SponzaView SponzaViews[] = {{
 {chr(10).join(f'    {{"{n}", {{{point(eye)}}}, {{{point(target)}}}}},' for n, (eye, target, _) in plan.CAMERAS.items())}
 }};
 
+// Boxes that catch reflections: the middle and half of the size.
+struct SponzaReflection {{
+    double middle[3];
+    double extent[3];
+}};
+
+inline constexpr SponzaReflection SponzaReflections[] = {{
+{chr(10).join(f'    {{{{{point(middle)}}}, {{{", ".join(number(v * 100) for v in extent)}}}}},' for middle, extent in plan.reflections())}
+}};
+
 // Half of the size of the box round the courtyard and the arcades, and its middle.
 inline constexpr double SponzaVolumeExtent[] = {{{number((plan.HALF_X + plan.DEPTH + plan.WALL) * 100)}, {number((plan.HALF_Y + plan.DEPTH + plan.WALL) * 100)}, {number((plan.UPPER + plan.CROWN + .4) * 50)}}};
 inline constexpr double SponzaVolumeCenterZ = {number((plan.UPPER + plan.CROWN - .4) * 50)};

@@ -4,6 +4,10 @@
 #include "SponzaLayout.h"
 
 #include <World/Actor.generated.h>
+#include <World/Environment/BoxReflectionCapture.generated.h>
+#include <World/Environment/BoxReflectionCapture.h>
+#include <World/Environment/BoxReflectionCaptureComponent.generated.h>
+#include <World/Environment/BoxReflectionCaptureComponent.h>
 #include <World/Environment/SkyAtmosphere.generated.h>
 #include <World/Environment/SkyAtmosphere.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -27,10 +31,13 @@ inline constexpr uint64 SponzaVolumeRole = 4;
 inline constexpr uint64 SponzaExposureRole = 5;
 inline constexpr uint64 SponzaViewRole = 0x10;
 inline constexpr uint64 SponzaLampRole = 0x100;
+inline constexpr uint64 SponzaReflectionRole = 0x200;
 inline constexpr uint64 SponzaPieceRole = 0x1000;
 
 // 등의 빛이 닿는 거리(cm)다. 회랑 한 칸 반을 덮는다.
 inline constexpr float SponzaLampReach = 900.0f;
+// 반사 capture의 상자 가장자리에서 옅어지는 거리(cm)다. 이웃한 상자는 서로 맞닿는다.
+inline constexpr float SponzaReflectionTransition = 40.0f;
 // 고정 노출(EV100)이다. 자동 노출은 시점마다 밝기를 바꿔 그림을 서로 견줄 수 없다. 해가 든 벽이
 // 날아가지 않으면서 회랑의 간접광도 보이는 값이다(Docs/Design/Ignis 13.3.2절).
 inline constexpr float SponzaExposureEv100 = 12.7f;
@@ -40,8 +47,11 @@ inline constexpr float SponzaVolumeSpacing = 100.0f;
 inline constexpr usize SponzaPlaceCount = sizeof(SponzaPlaces) / sizeof(SponzaPlaces[0]);
 inline constexpr usize SponzaLampCount = sizeof(SponzaLamps) / sizeof(SponzaLamps[0]);
 inline constexpr usize SponzaViewCount = sizeof(SponzaViews) / sizeof(SponzaViews[0]);
+inline constexpr usize SponzaReflectionCount =
+    sizeof(SponzaReflections) / sizeof(SponzaReflections[0]);
 // 해, 대기, 하늘, 볼륨, 노출, WorldSettings를 더한 Actor 수다.
-inline constexpr usize SponzaActorCount = SponzaPlaceCount + SponzaLampCount + SponzaViewCount + 6;
+inline constexpr usize SponzaActorCount =
+    SponzaPlaceCount + SponzaLampCount + SponzaViewCount + SponzaReflectionCount + 6;
 
 inline Guid SponzaEntity(uint64 role) noexcept {
     return Guid{SponzaContentHigh | role, SponzaContentSeed};
@@ -127,6 +137,12 @@ private:
 
         for (usize index = 0; index < SponzaViewCount; ++index) {
             if (auto placed = SpawnView(world, level, index); !placed) {
+                return placed;
+            }
+        }
+
+        for (usize index = 0; index < SponzaReflectionCount; ++index) {
+            if (auto placed = SpawnReflection(world, level, index); !placed) {
                 return placed;
             }
         }
@@ -345,6 +361,35 @@ private:
         return world.With<BoxComponent>(bounds.Value(), [&](BoxComponent& value) noexcept {
             return value.SetBoxExtent(extent);
         });
+    }
+
+    // 라이트맵은 확산광만 담는다. 해 받은 벽이 그늘 바닥에 비치는 빛은 반사 capture가 준다.
+    static Result<void> SpawnReflection(World& world, ObjectHandle level, usize index) noexcept {
+        const SponzaReflection& box = SponzaReflections[index];
+        auto actor = world.SpawnActor<BoxReflectionCapture>(
+            At(level, SponzaReflectionRole + index,
+               Vec3d(box.middle[0], box.middle[1], box.middle[2])));
+        if (!actor) {
+            return Result<void>::Failure(actor.Error());
+        }
+
+        auto capture = world.With<BoxReflectionCapture>(
+            actor.Value(),
+            [](BoxReflectionCapture& value) noexcept { return value.CaptureComponentHandle(); });
+        if (!capture) {
+            return Result<void>::Failure(capture.Error());
+        }
+
+        const Vec3d extent(box.extent[0], box.extent[1], box.extent[2]);
+        return world.With<BoxReflectionCaptureComponent>(
+            capture.Value(), [&](BoxReflectionCaptureComponent& value) noexcept -> Result<void> {
+                // 상자의 절반 크기가 컴포넌트의 scale이다.
+                if (auto set = value.SetRelativeScale(extent); !set) {
+                    return set;
+                }
+
+                return value.SetBoxTransitionDistance(SponzaReflectionTransition);
+            });
     }
 
     // 밝기 범위의 두 끝을 같게 두면 노출이 고정된다. 경계가 없는 볼륨이라 어디서나 같다.

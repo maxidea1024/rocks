@@ -552,6 +552,24 @@ inline constexpr SponzaView SponzaViews[] = {
     {"Detail", {-760.000, -230.000, 175.000}, {-460.000, -530.000, 215.000}},
 };
 
+// Boxes that catch reflections: the middle and half of the size.
+struct SponzaReflection {
+    double middle[3];
+    double extent[3];
+};
+
+inline constexpr SponzaReflection SponzaReflections[] = {
+    {{0.000, 0.000, 612.500}, {1280.000, 480.000, 627.500}},
+    {{0.000, -690.000, 250.000}, {1700.000, 210.000, 250.000}},
+    {{1490.000, 0.000, 250.000}, {210.000, 480.000, 250.000}},
+    {{0.000, 690.000, 250.000}, {1700.000, 210.000, 250.000}},
+    {{-1490.000, 0.000, 250.000}, {210.000, 480.000, 250.000}},
+    {{0.000, -690.000, 720.000}, {1700.000, 210.000, 220.000}},
+    {{1490.000, 0.000, 720.000}, {210.000, 480.000, 220.000}},
+    {{0.000, 690.000, 720.000}, {1700.000, 210.000, 220.000}},
+    {{-1490.000, 0.000, 720.000}, {210.000, 480.000, 220.000}},
+};
+
 // Half of the size of the box round the courtyard and the arcades, and its middle.
 inline constexpr double SponzaVolumeExtent[] = {1750.000, 950.000, 640.000};
 inline constexpr double SponzaVolumeCenterZ = 600.000;

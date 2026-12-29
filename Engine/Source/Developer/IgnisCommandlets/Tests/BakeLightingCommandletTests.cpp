@@ -445,6 +445,36 @@ void CheckSponzaLights(World& world) noexcept {
     }
 }
 
+// 반사 capture의 상자가 표와 같고, 눈 자리마다 어느 상자 안에 드는지 본다.
+void CheckSponzaReflections(World& world) noexcept {
+    bool isCovered[SponzaViewCount] = {};
+    for (usize index = 0; index < SponzaReflectionCount; ++index) {
+        const SponzaReflection& box = SponzaReflections[index];
+        const Vec3d middle(box.middle[0], box.middle[1], box.middle[2]);
+        const Vec3d extent(box.extent[0], box.extent[1], box.extent[2]);
+        const ObjectHandle actor =
+            world.FindActorByEntityId(SponzaEntity(SponzaReflectionRole + index));
+        const ObjectHandle capture = world.FindComponent<BoxReflectionCaptureComponent>(actor);
+        REQUIRE(!capture.IsNull());
+        CHECK(world.With<BoxReflectionCaptureComponent>(
+            capture, [&](BoxReflectionCaptureComponent& value) noexcept {
+                CHECK((value.RelativeTransform().translation - middle).Length() < 1e-6);
+                CHECK((value.WorldScale3D() - extent).Length() < 1e-6);
+                CHECK(value.BoxTransitionDistance() == SponzaReflectionTransition);
+            }));
+        for (usize view = 0; view < SponzaViewCount; ++view) {
+            const double* eye = SponzaViews[view].eye;
+            isCovered[view] |= math::Abs(eye[0] - middle.x) < extent.x &&
+                               math::Abs(eye[1] - middle.y) < extent.y &&
+                               math::Abs(eye[2] - middle.z) < extent.z;
+        }
+    }
+
+    for (const bool covered : isCovered) {
+        CHECK(covered);
+    }
+}
+
 // 노출이 어디서나 같은 값으로 고정되는지 본다.
 void CheckSponzaExposure(World& world) noexcept {
     const ObjectHandle actor = world.FindActorByEntityId(SponzaEntity(SponzaExposureRole));
@@ -788,6 +818,7 @@ TEST(SponzaContent_SavesLevel) {
 
                              CheckSponzaLights(world);
                              CheckSponzaExposure(world);
+                             CheckSponzaReflections(world);
                              CheckSponzaSettings(world);
                          }));
 }

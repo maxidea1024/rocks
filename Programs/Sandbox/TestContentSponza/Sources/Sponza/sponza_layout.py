@@ -81,6 +81,18 @@ MOVERS = ((-4.2, .9, COURT + BALL), (-6.4, 5.75, BALL), (-1.6, 7.4, BALL), (-5.0
 SUN = dict(elevation=60.0, azimuth=35.0, lux=75000.0, colour=(1.0, .955, .88), angle=.5357)   # azimuth: the way the light travels, from +X to +Y
 LAMP = dict(candela=60.0, colour=(1.0, .72, .42), radius=.05)
 # name: (eye, target, horizontal field of view in degrees)
+
+
+def reflections():
+    """(middle, half of the size) of the boxes that catch reflections: the courtyard, then both storeys of the four sides."""
+    out = [((0, 0, (UPPER + CROWN + COURT) / 2), (HALF_X, HALF_Y, (UPPER + CROWN - COURT) / 2))]
+    for z, height in ((0, FLOOR), (FLOOR, TOP)):
+        for s in (1, -1):                                # the long sides take the corners
+            out.append(((0, s * (HALF_Y + DEPTH / 2), z + height / 2), (HALF_X + DEPTH, DEPTH / 2, height / 2)))
+            out.append(((s * (HALF_X + DEPTH / 2), 0, z + height / 2), (DEPTH / 2, HALF_Y, height / 2)))
+    return out
+
+
 CAMERAS = {
     "Courtyard": ((-12.0, -1.2, 1.55), (4.0, .9, 3.9), 90),
     "Arcade": ((-14.6, 7.15, 1.65), (2.0, 6.35, 2.05), 90),
