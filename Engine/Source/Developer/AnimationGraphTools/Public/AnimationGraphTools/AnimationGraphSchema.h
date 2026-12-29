@@ -53,6 +53,12 @@ public:
                                         const nodegraph::NodeTypeDescriptor& type,
                                         nodegraph::GraphIdSource* ids, Allocator& allocator,
                                         Array<uint8>& out) const noexcept override;
+    // "Aim Offset"을 더한다: Apply Additive와, 그 가산 입력에 이은 블렌드 재생이다(27.2.4절).
+    Result<void> CollectMenuActions(const nodegraph::GraphMenuQuery& query,
+                                    nodegraph::GraphMenuSink& sink) const noexcept override;
+    Result<void> BuildMenuActionCommands(const nodegraph::GraphMenuQuery& query, uint32 action,
+                                         nodegraph::GraphIdSource& ids,
+                                         nodegraph::GraphCommandList& out) const noexcept override;
     Result<void> DescribeNodeTitle(const nodegraph::GraphReadView& view,
                                    const nodegraph::GraphNode& node, Allocator& allocator,
                                    nodegraph::GraphNodeTitle& out) const noexcept override;

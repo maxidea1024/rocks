@@ -8,7 +8,7 @@
 
 | 단계 | 내용 | 완료 조건 |
 |---|---|---|
-| AG9f1 | 에셋 끌어 놓기, 팔레트의 Aim Offset(27.2절) | 27.7절의 "놓기" 시험 |
+| AG9f1 | 에셋 끌어 놓기, 노드 메뉴의 Aim Offset(27.2절) | 27.7절의 "놓기" 시험 |
 | AG9f2 | Asset Browser 탭(27.3절) | "탭" 시험 |
 | AG9f3 | Preview Parameters에서 레이어를 갈아 보기(27.4절) | "레이어" 시험 |
 | AG9f4 | Preview In: 다른 그래프의 레이어로 미리 보기(27.5절) | "바깥 그래프" 시험 |
@@ -70,9 +70,9 @@
 
 **끄는 동안의 글.** 만들기는 "Create Play Clip for Run", 여럿이면 "Create 3 nodes", 바꾸기는 "Change Run to Sprint", 상태는 "Create state Run", 잇기는 "Create Play Clip for Run and connect it"이다. 거절의 글은 까닭이다. 기본 글(에셋의 이름)만 남는 자리는 없다.
 
-### 27.2.4 팔레트의 Aim Offset
+### 27.2.4 노드 메뉴의 Aim Offset
 
-노드 메뉴와 팔레트의 Additive 분류에 "Aim Offset"을 더한다. 고르면 Apply Additive와 Play Blend를 이어 놓는다. 블렌드는 비어 있고 Details에서 고른다. 비어 있는 동안에는 컴파일이 알린다. 21.9.1절은 블렌드를 먼저 고르게 하려 했으나, 다른 에셋 노드가 모두 빈 채로 생기므로 맞춘다. 스키마의 도메인 항목(`CollectMenuActions`)으로 만들고, 핀에서 연 메뉴면 Apply Additive를 그 핀에 잇는다.
+노드 메뉴의 Additive 분류에 "Aim Offset"을 더한다. 고르면 Apply Additive와 Play Blend를 이어 놓는다. 블렌드는 비어 있고 Details에서 고른다. 비어 있는 동안에는 컴파일이 알린다. 21.9.1절은 블렌드를 먼저 고르게 하려 했으나, 다른 에셋 노드가 모두 빈 채로 생기므로 맞춘다. 스키마의 도메인 항목(`CollectMenuActions`)으로 만들고, 핀에서 연 메뉴면 Apply Additive를 그 핀에 잇는다.
 
 ## 27.3 Asset Browser 탭(AG9f2)
 
