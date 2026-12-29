@@ -6977,7 +6977,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     polyteShadowLists_.BeginFrame(sceneFrame, PolyteShadowSettingsOf(renderer_->Polyte().Settings(),
                                                                      renderer_->ShadowConfig()));
     polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
-    polyteCardLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
+    polyteCardLists_.BeginFrame(sceneFrame, PolyteCardSettingsOf(renderer_->Polyte().Settings()));
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {

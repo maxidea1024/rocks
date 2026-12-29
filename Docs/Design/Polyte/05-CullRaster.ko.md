@@ -281,7 +281,7 @@ Radia는 이번 프레임에 찍을 카드 페이지마다 직교 카메라로 �
 
 **후보.** `BuildRadiaCaptureDraws`가 찍을 행을 모을 때 나눈다. 묶음의 view 가운데 Polyte를 그리는 것이 있고(PYD37과 같은 조건) 그 행을 Polyte로 그릴 수 있으면, 보통 메시의 묶음 대신 GPU Scene 행과 셰이딩 bin 목록을 적는다. 인스턴스 묶음의 카드는 주인 인스턴스 하나의 행이다.
 
-**view.** 페이지 하나가 culling view 하나다. 카메라는 `RadiaCardView`이고 크기는 페이지의 texel 수라서 삼각형의 모서리가 texel 하나쯤 되게 고른다(UE `NaniteLODScaleFactor` 1). 가림은 보지 않는다. 모든 페이지를 culling 한 번, 목록 한 번으로 고른다. culling 한 번이 받는 view는 4096개이므로, 프레임마다 모두 다시 찍는 설정 등으로 페이지가 그보다 많으면 넘는 물체는 보통 메시로 찍는다.
+**view.** 페이지 하나가 culling view 하나다. 카메라는 `RadiaCardView`이고 크기는 페이지의 texel 수라서 삼각형의 모서리가 texel 하나쯤 되게 고른다(UE `NaniteLODScaleFactor` 1). 이 크기는 화면의 `render.polyte.max_pixels_per_edge`를 따르지 않는다(`PolyteCardSettingsOf`). UE는 두 값을 곱하지만, 그러면 화면의 상세도를 낮출 때 카드에서 가는 발광 띠가 단순화로 사라져 장면 전체가 어두워진다. 라이팅 룸에서 4픽셀로 낮추자 발광 띠 둘레의 밝기가 118에서 85로 떨어졌다. 카드는 프레임마다 몇 장만 찍으므로 상세도를 낮춰 얻는 것도 거의 없다. 자리가 모자라 낮춘 화질(4.5절)은 따른다. 가림은 보지 않는다. 모든 페이지를 culling 한 번, 목록 한 번으로 고른다. culling 한 번이 받는 view는 4096개이므로, 프레임마다 모두 다시 찍는 설정 등으로 페이지가 그보다 많으면 넘는 물체는 보통 메시로 찍는다.
 
 **칸.** 이 pass는 깊이만이 아니라 색을 쓰므로 고정 기능 칸이 없다. 섹션마다 자기 머티리얼의 칸에 든다: 목록을 만들 때 `PolyteListEveryBin`을 켜면 깊이를 정하지 않는 머티리얼도 `polyteBinRemap`의 칸으로 간다(PYD41). 칸 0에는 base pass에 그리지 않는 섹션만 남고 그리지 않는다.
 
