@@ -1153,10 +1153,15 @@ TEST(NetInterest_CellSizeCanChange) {
     rig.View(1, 0.0);
     rig.Spawn(1, 90'000.0, 100'000.0);
     rig.Pass();
-    CHECK(rig.interest.Counts().cellMoves == 1);
+    CHECK(rig.interest.Counts().cellMoves == 0); // 처음 놓은 것은 옮긴 것이 아니다
     rig.Move(1, 91'000.0);
     rig.Pass();
     CHECK(rig.interest.Counts().cellMoves == 0);
+    rig.Move(1, 9'000'000.0);
+    rig.Pass();
+    CHECK(rig.interest.Counts().cellMoves == 1);
+    rig.Move(1, 91'000.0);
+    rig.Pass(9);
     for (const double size : {1'000.0, 1'000'000.0, 20'000.0}) {
         rig.interest.SetSettings({.cellSize = size});
         rig.Pass();

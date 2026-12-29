@@ -37,6 +37,8 @@ StringView CauseText(NetScopeCause cause) noexcept {
         return "its cell is not loaded there";
     case NetScopeCause::Filter:
         return "its filter answered";
+    case NetScopeCause::NoFilter:
+        return "its filter was removed";
     case NetScopeCause::Gates:
         return "its owner, group or filter changed";
     }
@@ -61,24 +63,48 @@ uint32 NetServerReplication::BlocksOf(uint32 connection, uint32 index,
     const auto add = [&blocks](Block block, bool isOn) noexcept {
         blocks |= uint32{isOn} << static_cast<uint32>(block);
     };
+    add(Block::NoNumber, isLive && !HasNumber(connection, index));
     add(Block::OwnerOnly, slot.filter == NetObjectFilter::OwnerOnly && !isOwned);
-    if (isLive && slot.filter == NetObjectFilter::Spatial && !isOwned && !why.isNear) {
-        blocks |= DistanceBlocksOf(connection, index, why);
+    const bool isShut = !slot.group.IsNull() && !groups_.IsMember(slot.group, connection);
+    if (isLive && slot.filter == NetObjectFilter::Spatial && !isOwned && (!why.isNear || isShut)) {
+        const uint32 found = DistanceBlocksOf(connection, index, why);
+        // 그룹이 막는 동안 떠나는 중이거나 멀어진 것이다. 그룹만 열면 잠깐 보였다가 사라진다.
+        constexpr uint32 Lasting = uint32{1} << static_cast<uint32>(Block::TooFar) |
+                                   uint32{1} << static_cast<uint32>(Block::NoCell);
+        blocks |= why.isNear ? found & Lasting : found;
     }
 
     if (isLive && slot.filter == NetObjectFilter::Custom && !isOwned &&
         !IsAllowed(*ConnectionOf(connection), index)) {
-        const bool hasFilter = filters_.At(slot.custom).filter != nullptr;
-        const bool isJudged = IsJudged(index);
-        const bool isHeld = interest_.IsHeld(index);
-        add(Block::NoFilter, !hasFilter);
-        add(Block::FilterWaits, hasFilter && !isJudged && isHeld);
-        add(Block::FilterNotAsked, hasFilter && !isJudged && !isHeld);
-        add(Block::Refused, hasFilter && isJudged);
+        const FilterState state = FilterStateOf(connection, index);
+        add(Block::NoFilter, state == FilterState::Unregistered);
+        add(Block::FilterWaits, state == FilterState::Waits);
+        add(Block::FilterNotAsked, state == FilterState::NotAsked);
+        add(Block::Refused, state == FilterState::Answered);
     }
 
-    add(Block::OutsideGroup, !slot.group.IsNull() && !groups_.IsMember(slot.group, connection));
+    if (isShut) {
+        // 그룹이 막는 동안은 다음 판정에도 들지 않는다.
+        blocks &= ~(uint32{1} << static_cast<uint32>(Block::Later));
+        add(Block::OutsideGroup, true);
+    }
+
     return blocks;
+}
+
+bool NetServerReplication::HasNumber(uint32 connection, uint32 index) const noexcept {
+    const Record* record = FindRecord(*ConnectionOf(connection), index);
+    return slots_[index].level == 0 ||
+           (record != nullptr && record->state != NetRecordState::None &&
+            record->state != NetRecordState::Binding);
+}
+
+NetServerReplication::FilterState NetServerReplication::FilterStateOf(uint32 connection,
+                                                                      uint32 index) const noexcept {
+    return filters_.At(slots_[index].custom).filter == nullptr    ? FilterState::Unregistered
+           : interest_.IsHeld(index)                              ? FilterState::Waits
+           : !interest_.HasJudged(connection) || !IsJudged(index) ? FilterState::NotAsked
+                                                                  : FilterState::Answered;
 }
 
 uint32 NetServerReplication::DistanceBlocksOf(uint32 connection, uint32 index,
@@ -95,7 +121,9 @@ uint32 NetServerReplication::DistanceBlocksOf(uint32 connection, uint32 index,
     }
 
     const bool isHeld = why.owned != 0 || why.pinned != 0;
-    return bit(Block::TooFar, !isHeld && !why.isInRange && why.source == 0) |
+    // 끌어오는 것이 이 객체의 문에 막혔으면 막는 것은 그 문이지 거리가 아니다.
+    const bool isShut = why.shutTarget == index;
+    return bit(Block::TooFar, !isHeld && !why.isInRange && why.source == 0 && !isShut) |
            bit(Block::NoCell, !isHeld && why.isBlocked) | bit(Block::Later, why.isWanted);
 }
 
@@ -116,8 +144,8 @@ NetServerReplication::ReasonOf(uint32 connection, uint32 index,
     }
 
     if (slot.filter == NetObjectFilter::Custom) {
-        return IsJudged(index) && filters_.At(slot.custom).filter != nullptr ? Reason::Filter
-                                                                             : Reason::Carried;
+        return FilterStateOf(connection, index) == FilterState::Answered ? Reason::Filter
+                                                                         : Reason::Carried;
     }
 
     if (why.root == 0 || why.isPending || !interest_.IsJudged(index)) {
@@ -133,6 +161,8 @@ NetServerReplication::ReasonOf(uint32 connection, uint32 index,
 
 StringView NetServerReplication::BlockName(Block block) noexcept {
     switch (block) {
+    case Block::NoNumber:
+        return "level not open there";
     case Block::OwnerOnly:
         return "owner only";
     case Block::NotJudged:
@@ -189,11 +219,27 @@ void NetServerReplication::AppendBlock(StringBuilderBase& out, Block block, uint
                                        uint32 index, const NetInterestWhy& why) const noexcept {
     const Slot& slot = slots_[index];
     switch (block) {
+    case Block::NoNumber: {
+        const Record* record = FindRecord(*ConnectionOf(connection), index);
+        if (record != nullptr && record->state == NetRecordState::Binding) {
+            out.Append("its number is on the way");
+        } else if (levels_->IsOpen(connection, slot.level)) {
+            // 껐다가 다시 켠 것은 앞 번호의 끝이 도착한 뒤에 새 번호를 보낸다.
+            out.Append("its number has not been sent there yet");
+        } else {
+            out.Append("its level is not open there: ")
+                .Append(levels_->LinkTextOf(connection, slot.level));
+        }
+
+        break;
+    }
     case Block::OwnerOnly:
         out.Append("owner only");
         break;
     case Block::NotJudged:
-        out.Append("its distance has not been judged yet");
+        out.Append(interest_.IsCellRequired(why.root) && CellsOf(slots_[why.root]) == nullptr
+                       ? "the cells at its place are not known yet"
+                       : "its distance has not been judged yet");
         break;
     case Block::NoRoot:
         out.Append("it has no group root yet");
@@ -273,7 +319,13 @@ void NetServerReplication::AppendReason(StringBuilderBase& out, uint32 connectio
     };
     switch (ReasonOf(connection, index, why)) {
     case Reason::Always:
-        out.Append("every connection receives it");
+        if (slot.group.IsNull()) {
+            out.Append("every connection receives it");
+        } else {
+            AppendQuoted(out.Append("every member of group "), groups_.Name(slot.group));
+            out.Append(" receives it");
+        }
+
         break;
     case Reason::Owned:
         if (slot.owner == connection) {
@@ -302,32 +354,15 @@ void NetServerReplication::AppendReason(StringBuilderBase& out, uint32 connectio
         break;
     case Reason::Leaving:
         AppendLeaveLeft(out, why);
+        // 전체 판정이 떠남을 지운다.
+        out.Append(slot.filter == NetObjectFilter::Spatial && why.isWanted
+                       ? ", but it would stay if it were judged now"
+                       : "");
         break;
     case Reason::Stale:
         out.Append("near when it was judged last, but not any more: ");
         AppendBlocks(out, DistanceBlocksOf(connection, index, why), connection, index, why);
         break;
-    }
-}
-
-void NetServerReplication::NoteLevelWait(uint32 connection, uint32 index,
-                                         NetTextNotes& notes) const noexcept {
-    const Slot& slot = slots_[index];
-    const Record* record = FindRecord(*ConnectionOf(connection), index);
-    const bool isKnown = record != nullptr && record->state != NetRecordState::None &&
-                         record->state != NetRecordState::Binding;
-    if (slot.level == 0 || slot.state != SlotState::Live || isKnown) {
-        return;
-    }
-
-    if (record != nullptr && record->state == NetRecordState::Binding) {
-        notes.Next().Append("its number is on the way");
-    } else if (levels_->IsOpen(connection, slot.level)) {
-        // 껐다가 다시 켠 것은 앞 번호의 끝이 도착한 뒤에 새 번호를 보낸다.
-        notes.Next().Append("its number has not been sent there yet");
-    } else {
-        notes.Next().Append("its level is not open there: ");
-        notes.Append(levels_->LinkTextOf(connection, slot.level));
     }
 }
 
@@ -339,7 +374,6 @@ void NetServerReplication::NoteWhyUnknown(uint32 index, uint32 connection,
     }
 
     notes.AddIf(slots_[index].state != SlotState::Live, "the object has ended");
-    NoteLevelWait(connection, index, notes);
     const NetInterestWhy why = ExplainInterest(connection, index);
     const uint32 blocks = BlocksOf(connection, index, why);
     for (uint32 number = 0; number < BlockCount; ++number) {
@@ -353,8 +387,10 @@ void NetServerReplication::AppendVerdict(StringBuilderBase& out, uint32 connecti
                                          const NetInterestWhy& why) const noexcept {
     if (Reaches(index, connection)) {
         AppendReason(out.Append("in scope: "), connection, index, why);
-        NetTextNotes notes(out);
-        NoteLevelWait(connection, index, notes);
+        if (!HasNumber(connection, index)) {
+            NetTextNotes notes(out);
+            AppendBlock(notes.Next(), Block::NoNumber, connection, index, why);
+        }
     } else {
         out.Append("out of scope: ");
         AppendBlocks(out, BlocksOf(connection, index, why), connection, index, why);
@@ -425,7 +461,8 @@ void NetServerReplication::DescribeFilterAnswer(uint32 connection, uint32 index,
     const NetFilterSet::Entry& entry = filters_.At(slot.custom);
     const bool isAllowed = IsAllowed(*ConnectionOf(connection), index);
     AppendFilterName(out.Append("Custom "), *registry_, entry.name);
-    if (entry.filter == nullptr) {
+    const FilterState state = FilterStateOf(connection, index);
+    if (state == FilterState::Unregistered) {
         out.Append(": not registered");
         return;
     }
@@ -434,18 +471,19 @@ void NetServerReplication::DescribeFilterAnswer(uint32 connection, uint32 index,
         AppendObjectId(out.Append(" with the answer of "), slot.judgeAs);
     }
 
-    if (why.isLeaving) {
+    if (IsLeaving(connection, index)) {
         AppendLeaveLeft(out.Append(": refused, but "), why);
-    } else if (interest_.IsHeld(index)) {
+    } else if (state == FilterState::Waits) {
         out.Append(isAllowed ? ": waits for its place; received so far" : ": waits for its place");
-    } else if (!IsJudged(index)) {
+    } else if (state == FilterState::NotAsked) {
         out.Append(isAllowed ? ": not asked yet; received so far" : ": not asked yet");
     } else {
-        out.Append(isAllowed ? ": allowed" : ": refused");
+        // 소유한 것은 떠남 지연이 지날 때까지 앞의 답이 남아 있어도 거절이다.
+        out.Append(isAllowed && !why.isLeaving ? ": allowed" : ": refused");
     }
 
     const uint32 judge = CanBorrow(slot) ? slot.judgeAs.Index() : index;
-    if (IsJudged(index)) {
+    if (state == FilterState::Answered) {
         const uint32 passes =
             1 + SlicePassesLeft(uint64{filterPass_} + 1, connection, judge, entry.slicePasses);
         out.AppendFormat(", asked again in {} {}", passes, passes == 1 ? "pass" : "passes");
@@ -507,7 +545,11 @@ void NetServerReplication::DescribeDistance(uint32 connection, uint32 index,
     }
 
     BeginLine(out, "depends");
-    if (why.source == 0) {
+    if (why.shutSource != 0) {
+        AppendObjectId(out, idOf(why.shutSource));
+        AppendObjectId(out.Append(" would bring it, but "), idOf(why.shutTarget));
+        out.Append(" is not open to this connection\n");
+    } else if (why.source == 0) {
         out.Append("nothing in scope brings it\n");
     } else {
         AppendObjectId(out.Append("brought by "), idOf(why.source));
@@ -677,13 +719,18 @@ void NetServerReplication::DescribeSending(uint32 number, uint32 index,
         out.Append("\n");
     }
 
-    const NetLinkCounts& counts = connection.counts;
+    const NetLinkCounts counts = LinkCounts(number);
     BeginLine(out, "connection");
-    out.AppendFormat("ordered its updates {} passes ago: {} were due, {} of them waited longer "
-                     "than {} passes, the longest {}",
-                     revision_ - connection.queuedRevision, counts.pending, counts.starved,
-                     sendSettings_.starvePasses, counts.longestWait);
-    out.Append(counts.unsentPasses != 0 ? "; its line is full, look at net.conn\n" : "\n");
+    if (!connection.hasQueued) {
+        out.Append("has not ordered its updates since it joined");
+    } else {
+        out.AppendFormat("ordered its updates {} passes ago: {} were due, {} of them waited longer "
+                         "than {} passes, the longest {}",
+                         counts.unsentPasses, counts.pending, counts.starved,
+                         sendSettings_.starvePasses, counts.longestWait);
+    }
+
+    out.Append(counts.unsentPasses != 0 ? "; nothing could go since, look at net.conn\n" : "\n");
     if (HasConfirmed(connection, index)) {
         out.AppendFormat("  the client confirmed this state; if it does not show there, run "
                          "net.object {} on that client\n",

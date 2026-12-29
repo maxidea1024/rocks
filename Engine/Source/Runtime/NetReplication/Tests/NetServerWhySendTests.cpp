@@ -11,6 +11,7 @@ namespace rocks::net::test {
 namespace net_server_why_send_tests_file {
 
 using namespace reflection_fixture;
+using server_interest::SpatialLevel;
 
 void Mark(RpcEventBed& bed, const RpcEventBed::Object& object) noexcept {
     ++bed.Server(object).score;
@@ -179,6 +180,36 @@ TEST(NetServerWhy_CallsWaitForTheStructure) {
     bed.Resolve(structure, true);
     CHECK(!why.Why(object.id, bed.Connection()).Contains(Waits));
     bed.Drain(0, LinePacketBytes);
+}
+
+// 멀고 레벨도 열리지 않은 것은 둘 다 적는다. 가까이 가도 오지 않는다는 것을 알아야 한다.
+TEST(NetServerWhy_ClosedLevelsAreToldOutOfScope) {
+    ReplicationTypes types;
+    SpatialLevel level(types);
+    WhyReader why(types, level.rig.server.replication);
+    const uint32 here = level.rig.connection;
+    level.rig.Exchange(2);
+    CHECK(why.Says(level.ids[0], here, "  => in scope: in range (its level is not open there: "));
+    CHECK(why.Says(level.ids[3], here, "  => out of scope: its level is not open there: "));
+    CHECK(why.Says(level.ids[3], here, "; too far: "));
+    CHECK(why.Says(level.ids[3], 0, ": out of scope: its level is not open there: "));
+    CHECK(WhyReader::Has(why.Scope(here), "  3 of them wait until their level is open there\n"));
+    CHECK(WhyReader::Has(why.Scope(here), "  1 level not open there\n  1 too far\n"));
+
+    // 끌어오는 것이 있으면 막는 것은 레벨뿐이다.
+    const auto source = level.rig.server.Make<RpcEvents>();
+    auto made =
+        level.rig.server.replication.Register({.root = source.Handle()}, level.rig.server.context);
+    REQUIRE(made);
+    NetInterest& interest = level.rig.server.replication.Interest();
+    REQUIRE(interest.TryAddDependency(made.Value().Index(), level.ids[3].Index()));
+    level.rig.Exchange(2);
+    CHECK(why.Says(level.ids[3], here, "  depends      ", made.Value(), " would bring it, but "));
+    CHECK(why.Says(level.ids[3], here, "  => out of scope: its level is not open there: "));
+    CHECK(!why.Why(level.ids[3], 0).Contains("too far"));
+    (void)level.rig.Load(1);
+    level.rig.Exchange();
+    CHECK(why.Says(level.ids[3], here, "  => in scope: brought by ", made.Value(), "\n"));
 }
 
 // 레벨에 놓인 것은 번호의 확인을 먼저 기다린다.
@@ -357,13 +388,13 @@ TEST(NetServerWhy_FullLinesAreTold) {
 
     CHECK(deferred >= 5);
     CHECK(why.Says(line.At(0).id, here, "  connection   ordered its updates 0 passes ago: "));
-    CHECK(!why.Why(line.At(0).id, here).Contains("its line is full"));
+    CHECK(!why.Why(line.At(0).id, here).Contains("nothing could go since"));
     for (uint32 pass = 0; pass < 4; ++pass) {
         line.bed.Pass();
     }
 
     CHECK(why.Says(line.At(0).id, here, "ordered its updates 4 passes ago: "));
-    CHECK(why.Says(line.At(0).id, here, "; its line is full, look at net.conn\n"));
+    CHECK(why.Says(line.At(0).id, here, "; nothing could go since, look at net.conn\n"));
     CHECK(WhyReader::Has(why.Scope(here), "waiting longest to be sent:\n  #"));
 }
 

@@ -1100,7 +1100,8 @@ private:
         bool isJudged = false;
         NetScopeHistory history;
         NetLinkCounts counts;
-        uint32 queuedRevision = 0; // 마지막으로 보낼 순서를 정한 패스다
+        uint32 queuedRevision = 0; // 마지막으로 보낼 순서를 정한 패스다. 없으면 접속한 패스다
+        bool hasQueued = false;
     };
 
     struct Written {
@@ -1277,6 +1278,8 @@ private:
     void FollowScope(uint32 connection, uint32 index, bool isInScope, NetScopeCause cause) noexcept;
     NetScopeCause JudgedCause(uint32 connection, uint32 index, bool isInScope) const noexcept;
     void CountScope(uint32 connection) noexcept;
+    // 떠남 지연 때문에만 남은 것인가. 소유한 것은 필터가 거절해도 나가지 않는다.
+    bool IsLeaving(uint32 connection, uint32 index) const noexcept;
     // 필터가 before의 것에서 바뀌었다. Spatial이 되었으면 받던 연결이 이어 받게 한다. 범위를 다시
     // 정하기 앞에 부른다.
     void FollowFilter(uint32 index, const Doors& before) noexcept;
@@ -1403,7 +1406,8 @@ private:
     static void Forget(Connection& connection, Deferred kind, uint32 index) noexcept;
     // 레코드 하나를 실어 본다. maxBits는 레코드의, maxRpcBits는 그 RPC의 몫이다.
     Attempt TryRecord(Packing& packing, uint32 index, usize maxBits, usize maxRpcBits) noexcept;
-    void WriteDeferred(Packing& packing, usize kind) noexcept;
+    // 미룬 것을 실었는지를 준다.
+    bool WriteDeferred(Packing& packing, usize kind) noexcept;
     void WriteRequired(Packing& packing, usize maxRpcBits) noexcept;
     // 크기의 합이 maxBits를 넘지 않게, stopBits에 이를 때까지 싣는다.
     void WriteDestroys(Packing& packing, usize maxBits, usize stopBits) noexcept;
@@ -1453,6 +1457,7 @@ private:
 
     // 범위에 들지 못하게 막는 것이다. bit로 모아 함께 막는 것을 모두 적는다.
     enum class Block : uint8 {
+        NoNumber, // 놓인 레벨이 그곳에서 열리지 않았거나 번호가 아직 가지 않았다
         OwnerOnly,
         NotJudged, // 묶음이나 반경이 바뀌었거나 연결이나 객체가 첫 판정 앞이다
         NoRoot,
@@ -1466,7 +1471,7 @@ private:
         OutsideGroup,
     };
 
-    static constexpr uint32 BlockCount = 11;
+    static constexpr uint32 BlockCount = 12;
 
     // 범위에 든 까닭이다. 여럿이면 앞의 것 하나다.
     enum class Reason : uint8 {
@@ -1484,7 +1489,7 @@ private:
     static constexpr uint32 ReasonCount = 9;
 
     NetInterestWhy ExplainInterest(uint32 connection, uint32 index) const noexcept;
-    // Block의 bit다. 범위 안이면 0이다. 객체가 살아 있는지와 레벨의 번호는 보지 않는다.
+    // Block의 bit다. 범위 안이면 NoNumber만 있을 수 있다. 객체가 살아 있는지는 보지 않는다.
     uint32 BlocksOf(uint32 connection, uint32 index, const NetInterestWhy& why) const noexcept;
     // 거리로 거르는 것이 막는 까닭이다.
     uint32 DistanceBlocksOf(uint32 connection, uint32 index,
@@ -1501,8 +1506,17 @@ private:
     void AppendLeaveLeft(StringBuilderBase& out, const NetInterestWhy& why) const noexcept;
     void AppendReason(StringBuilderBase& out, uint32 connection, uint32 index,
                       const NetInterestWhy& why) const noexcept;
-    // 레벨에 놓인 객체의 번호가 아직 열리지 않았으면 그 까닭을 적는다.
-    void NoteLevelWait(uint32 connection, uint32 index, NetTextNotes& notes) const noexcept;
+    // 레벨에 놓이지 않았거나 그 번호를 상대에게 보냈는가.
+    bool HasNumber(uint32 connection, uint32 index) const noexcept;
+
+    // 사용자 필터의 답이 어디까지 왔는가. 막는 까닭과 필터의 줄이 함께 쓴다.
+    enum class FilterState : uint8 {
+        Unregistered,
+        Waits,
+        NotAsked,
+        Answered
+    };
+    FilterState FilterStateOf(uint32 connection, uint32 index) const noexcept;
     // 연결이 이 객체를 모르는 까닭이다.
     void NoteWhyUnknown(uint32 index, uint32 connection, NetTextNotes& notes) const noexcept;
     // 결론 하나다. 줄을 끝낸다.

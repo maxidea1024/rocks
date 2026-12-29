@@ -779,7 +779,12 @@ TEST(NetHostViews_StatsFollowTheScope) {
     CHECK((stats.Total(StatPriorityDeferred) >= 1 && stats.Total(StatLodSkipped) >= 60));
     const NetStatBlock& host = seat.HostStats();
     CHECK((host.Total(StatInterestFull) >= 1 && host.Total(StatInterestCandidates) >= 61));
-    CHECK((host.Total(StatInterestInstant) >= 1 && host.Total(StatInterestCellMoves) >= 1));
+    CHECK(host.Total(StatInterestInstant) >= 1);
+    // 처음 놓은 것도, 한 칸 안에서 움직인 것도 옮긴 것이 아니다.
+    CHECK(host.Total(StatInterestCellMoves) == 0);
+    MoveActor(seat.Here(), things[0], Vec3d(2.0 * Away, 0.0, 0.0));
+    seat.table.Run(2);
+    CHECK(host.Total(StatInterestCellMoves) == 1);
 }
 
 // World를 떠나면 앞 World의 것이 남지 않는다. 쌓인 것은 남는다. 연결의 것은 접속과 함께 없어진다.

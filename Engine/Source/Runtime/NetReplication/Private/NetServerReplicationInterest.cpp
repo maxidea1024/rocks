@@ -251,7 +251,6 @@ void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
         });
         Connection& connection = *connections_[number - 1];
         connection.isJudged = true;
-        connection.counts.unsentPasses = revision_ - connection.queuedRevision - 1;
     }
 
     interest_.EndPass();
@@ -278,7 +277,8 @@ bool NetServerReplication::IsReceiving(const Record& record) noexcept {
 NetScopeCause NetServerReplication::JudgedCause(uint32 connection, uint32 index,
                                                 bool isInScope) const noexcept {
     if (slots_[index].filter == NetObjectFilter::Custom) {
-        return NetScopeCause::Filter;
+        return filters_.At(slots_[index].custom).filter != nullptr ? NetScopeCause::Filter
+                                                                   : NetScopeCause::NoFilter;
     }
 
     const uint32 root = interest_.RootOf(index);
@@ -319,14 +319,24 @@ void NetServerReplication::CountScope(uint32 connection) noexcept {
         const Record* record = FindRecord(target, index);
         if (slots_[index].state == SlotState::Live && record != nullptr && IsReceiving(*record)) {
             ++target.counts.scope;
-            target.counts.leaving += interest_.IsLeaving(connection, index) ? 1 : 0;
+            target.counts.leaving += IsLeaving(connection, index) ? 1 : 0;
         }
     }
 }
 
 NetLinkCounts NetServerReplication::LinkCounts(uint32 connection) const noexcept {
     const Connection* target = ConnectionOf(connection);
-    return target != nullptr ? target->counts : NetLinkCounts{};
+    if (target == nullptr) {
+        return {};
+    }
+
+    NetLinkCounts counts = target->counts;
+    counts.unsentPasses = revision_ - target->queuedRevision;
+    return counts;
+}
+
+bool NetServerReplication::IsLeaving(uint32 connection, uint32 index) const noexcept {
+    return slots_[index].owner != connection && interest_.IsLeaving(connection, index);
 }
 
 const NetScopeHistory* NetServerReplication::ScopeHistoryOf(uint32 connection) const noexcept {
