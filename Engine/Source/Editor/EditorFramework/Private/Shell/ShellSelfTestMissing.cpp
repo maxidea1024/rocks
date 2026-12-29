@@ -30,10 +30,10 @@ constexpr StringView MissingCategoryType = "SoundCategory";
 constexpr StringView MissingBusType = "MixBus";
 constexpr StringView MissingParentPath = "/Game/SelfTest/MissingReferences/Music";
 constexpr StringView MissingBusPath = "/Game/SelfTest/MissingReferences/MusicBus";
-// 창 폭보다 긴 경로도 잘리지 않는지 보려고 길게 짓는다.
+// 창 폭보다 긴 경로도 잘리지 않는지 보려고 길게 짓는다. 이름 한 구간은 64 byte까지다.
 constexpr StringView MissingChildPath =
-    "/Game/SelfTest/MissingReferences/AmbientExplorationAndCombatTransitions/"
-    "ExplorationMusicCategoryWithAnIntentionallyLongDescriptiveName_LayeredStems";
+    "/Game/SelfTest/MissingReferences/AmbientExplorationAndCombatTransitions/LayeredStems/"
+    "ExplorationMusicCategoryWithAnIntentionallyLongDescriptiveName";
 constexpr StringView MissingReferencesFileName = "MissingReferences.ppm";
 
 // tool 이름의 타입이다. 없으면 0이다.
