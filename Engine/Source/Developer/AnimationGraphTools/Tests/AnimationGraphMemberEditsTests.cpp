@@ -129,7 +129,13 @@ TEST(AnimationGraphMemberEdits_ParameterReadersFollow) {
     const Guid apart = scene.AddReader(MainGraphId, "Animation.Parameter.Name", "Style");
     const Guid broken = scene.AddReader(MainGraphId, "Animation.Parameter.Float", "Speed");
     Array<uint8>& bytes = document.Node(broken).properties.bytes;
-    REQUIRE(bytes.TryResize(bytes.Size() / 2));
+    // 헤더는 맞고 필드는 읽을 수 없다. 헤더까지 깨지면 문서를 열지 못한다.
+    constexpr usize RecordHeaderBytes = 44;
+    REQUIRE(bytes.Size() > RecordHeaderBytes);
+    for (usize index = RecordHeaderBytes; index < bytes.Size(); ++index) {
+        bytes[index] = 0xff;
+    }
+
     EditScene edit(document);
     REQUIRE(edit.ready);
 
