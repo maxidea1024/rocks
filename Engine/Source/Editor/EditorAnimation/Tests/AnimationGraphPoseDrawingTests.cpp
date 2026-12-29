@@ -20,6 +20,7 @@
 #include <SkeletonView/SkeletonPose.h>
 #include <SkeletonView/SkeletonWire.h>
 #include <TestSupport/Test.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
 
 // 지켜보는 자세를 viewport에 그리기다(Docs/Design/AnimationGraph 28.6절).
 namespace animation_graph_pose_drawing_tests_file {
@@ -212,6 +213,55 @@ TEST(EditorAnimation_PoseDrawingOfAGame) {
     REQUIRE(bench.StateOf(bench.clip) == State::Captured && bench.Draw());
     CHECK(bench.Lines().IsEmpty());
     REQUIRE(bench.LoadFollowed() && bench.Draw());
+    CHECK(bench.Lines().Size() == PoseLines);
+}
+
+// 멈춘 게임은 새 자세를 내지 않는다. 숨겼다가 보이면 앞의 자세를 다시 그린다.
+TEST(EditorAnimation_PoseDrawingOfAPausedGame) {
+    DrawingBench bench;
+    REQUIRE(bench.ready && bench.OpenPaused() && bench.games.Start());
+    REQUIRE(!bench.AddHero(0, "Hero", bench.inner).IsNull() && bench.RunGames(2) &&
+            bench.Choose("Hero / Body") && bench.Toggle(bench.clip) && bench.RunGames(2) &&
+            bench.LoadFollowed());
+    REQUIRE(bench.Draw() && bench.Lines().Size() == PoseLines);
+    // 게임을 진행하지 않는다.
+    REQUIRE(bench.Step() && bench.Step());
+    const uint64 settled = bench.View().RedrawChanges();
+    bench.Watching().SetVisible(bench.clip, false);
+    REQUIRE(bench.Step() && bench.Draw());
+    CHECK(bench.Lines().IsEmpty() && bench.View().RedrawChanges() > settled);
+    const uint64 hidden = bench.View().RedrawChanges();
+    bench.Watching().SetVisible(bench.clip, true);
+    REQUIRE(bench.Step() && bench.Draw());
+    CHECK(bench.Lines().Size() == PoseLines && bench.View().RedrawChanges() > hidden);
+}
+
+// 그리는 LOD가 쓰지 않는 본은 그리지 않는다.
+TEST(EditorAnimation_PoseDrawingSkipsMissingBones) {
+    DrawingBench bench;
+    REQUIRE(bench.ready && bench.OpenClip() && bench.WatchIn(bench.clip, Red));
+    // 마지막 LOD는 뿌리만 쓴다.
+    const auto loaded =
+        bench.meshes.ReadWithLods(bench.host.allocator, 2, 0, FixedId(SkeletonId), true);
+    REQUIRE(loaded);
+    const_cast<SkinnedMeshShared&>(*loaded).meshMinLod = 0;
+    REQUIRE(bench.With([&loaded](SkeletalMeshComponent& mesh) noexcept {
+        return mesh.ApplyLoadedSkinnedMesh(mesh.GetSkinnedAsset().asset, loaded).IsOk();
+    }));
+    REQUIRE(bench.Shown().SetLod(1) && bench.Step() && bench.Step() && bench.Draw());
+    CHECK(bench.Lines().Size() == PoseLines);
+    REQUIRE(bench.Shown().SetLod(2) && bench.Step() && bench.Step() && bench.Draw());
+    CHECK(bench.Lines().Size() == BoneSphereLines);
+}
+
+// 앞 메시의 자세를 다른 메시에 얹지 않는다.
+TEST(EditorAnimation_PoseDrawingWaitsForTheNewMesh) {
+    DrawingBench bench;
+    REQUIRE(bench.ready && bench.OpenClip() && bench.WatchIn(bench.clip, Red) && bench.Draw());
+    REQUIRE(bench.Lines().Size() == PoseLines);
+    REQUIRE(bench.SetOwnMesh(BearId) && bench.Frame() && bench.Draw());
+    CHECK(bench.Lines().IsEmpty());
+    REQUIRE(bench.Step() && bench.LoadMesh() && bench.Step() && bench.Step() && bench.Draw());
     CHECK(bench.Lines().Size() == PoseLines);
 }
 
