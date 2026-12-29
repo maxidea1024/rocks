@@ -344,6 +344,8 @@ CURVE_PORT_FIELDS = {
 CURVE_LUT_FIELDS = {"LUTMinTime": 0.0, "LUTMaxTime": 1.0, "LUTInvTimeRange": 1.0, "LUTNumSamplesMinusOne": 0.0}
 # 옮기지 않는 칸: MergeId(에디터 병합 식별), ExposedTexture(bExposeCurve에서 다시 만드는 유도 데이터 — PU9).
 CURVE_IGNORED_FIELDS = ("MergeId", "ExposedTexture")
+# 모든 DI 기반(UNiagaraMergeable)의 편집 전용 칸이다(데이터 포트는 convert_data_port 입구에서 버린다).
+DI_MERGE_ID_FIELD = "MergeId"
 # UE FRealCurve 기본 DefaultValue(MAX_flt — 기본값 없음)의 float bit다.
 UE_MAX_FLT_BITS = 0x7F7FFFFF
 # UE 키 enum 번호 → Rocks 열거자(번호가 같다 — CurveTypes.h). 빠진 번호는 아래 규칙.
@@ -594,6 +596,9 @@ def convert_data_port(di_class, props, where, warnings):
     """데이터만 쓰는 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.12.6 PU8f1, 배열은 09.13.8 PU8f2,
     렌더러 정보는 09.14.11 PU8f3). 생략된 태그는 UE 기본값(Seed 0, BindingMode Other, EmitterName 빈 이름,
     빈 렌더러 참조)이고 모르는 칸과 렌더러 객체 경로는 ConvertError다. warnings는 StaticMesh 포트가 쓴다."""
+    # MergeId는 모든 DI의 기반 UNiagaraMergeable의 편집 전용 칸(에디터 병합 식별 — NiagaraMergeable.h)이라 옮기지
+    # 않는다(커브 포트의 CURVE_IGNORED_FIELDS와 같다). SkeletalMesh 함수 원본의 DI 하위 객체가 저장한다.
+    props = {field: value for field, value in props.items() if field != DI_MERGE_ID_FIELD}
     if di_class in ARRAY_PORTS:
         return convert_array_port(di_class, props, where)
     port = DATA_PORTS[di_class]

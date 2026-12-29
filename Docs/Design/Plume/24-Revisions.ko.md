@@ -272,3 +272,4 @@
 - [24.160 PU8g4b 런타임 1 구현](24-Revisions/24.160-Pu8g4bImplementation.ko.md)
 - [24.161 PU8g4c 런타임 2 구현](24-Revisions/24.161-Pu8g4cImplementation.ko.md)
 - [24.162 PU8g4d UV 찾기 구현](24-Revisions/24.162-Pu8g4dImplementation.ko.md)
+- [24.163 PU8g4e 편집기·변환기 구현](24-Revisions/24.163-Pu8g4eImplementation.ko.md)

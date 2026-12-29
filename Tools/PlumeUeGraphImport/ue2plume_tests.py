@@ -1487,6 +1487,13 @@ def test_skeletal_mesh_port_mapping():
         fails({"UvSetIndex": True}, "UvSetIndex"),
         fails({"Other": 1}, "unknown NiagaraDataInterfaceSkeletalMesh fields"),
     ]
+    # MergeId(모든 DI 기반 UNiagaraMergeable의 편집 전용 GUID — SkeletalMesh 함수 원본이 저장)는 옮기지 않는다.
+    merge_id = {"_struct": "Guid", "A": 1, "B": 2, "C": 3, "D": 4}
+    checks.append(read({"MergeId": merge_id}) == (defaults, []))
+    checks.append(curve_graph({"MergeId": merge_id}, STATIC_MESH_DI_CLASS, STATIC_MESH_DI)[1] == [])
+    checks.append(curve_graph({"MergeId": merge_id, "Seed": 3}, "NiagaraDataInterfaceCurlNoise",
+                              "/Script/Niagara.NiagaraDataInterfaceCurlNoise")[0]["version"]["portDefaults"][0]
+                  ["properties"] == {"seed": 3})
     checks.extend(read({"SourceMode": f"ENDISkeletalMesh_SourceMode::{mode}"})[0]["sourceMode"] == mode
                   for mode in modes)
     checks.extend(read({"SkinningMode": f"ENDISkeletalMesh_SkinningMode::{mode}"})[0]["skinningMode"] == mode
