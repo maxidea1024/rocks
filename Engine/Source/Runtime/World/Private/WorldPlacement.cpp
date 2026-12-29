@@ -145,6 +145,7 @@ void World::MarkActorMoved(const MovedActor& moved) noexcept {
         return;
     }
 
+    record->isLoose = moved.isLoose && (record->isLoose || !record->moved);
     record->teleported = record->teleported || moved.teleported;
     record->ownMoved = record->ownMoved || moved.ownMoved;
     record->ownTeleported = record->ownTeleported || moved.ownTeleported;
@@ -174,7 +175,8 @@ Result<void> World::TakeMovedActors(Array<MovedActor>& out) noexcept {
         (void)out.TryPushBack(MovedActor{.actor = record.handle,
                                          .teleported = record.teleported,
                                          .ownMoved = record.ownMoved,
-                                         .ownTeleported = record.ownTeleported});
+                                         .ownTeleported = record.ownTeleported,
+                                         .isLoose = record.isLoose});
         record.moved = false;
         record.teleported = false;
         record.ownMoved = false;

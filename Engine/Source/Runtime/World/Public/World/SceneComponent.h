@@ -394,6 +394,12 @@ public:
         return velocity_;
     }
 
+    // 지금 실제로 움직이는 속도(cm/s)다. 기본은 ComponentVelocity다. 물리로 움직이는 component는
+    // body의 것, 다른 것에 용접된 것은 용접 루트의 것으로 재정의한다(Actor::Velocity가 쓴다).
+    virtual Vec3d CurrentVelocity() const noexcept {
+        return velocity_;
+    }
+
     void SetComponentVelocity(const Vec3d& velocity) noexcept {
         const bool changed =
             placementTracking_ != ActorTransformTracking::None && velocity_ != velocity;

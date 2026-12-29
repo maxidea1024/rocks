@@ -3266,23 +3266,19 @@ public:
             "object; copy the values out instead");
         using Output = typename detail::WithResult<Returned>::Type;
         ObjectAccessScope scope(Access());
-        auto borrowed = objects_.Resolve<T>(Access(), handle);
+        T* object = nullptr;
+        const auto borrowed = objects_.Resolve(Access(), handle, object);
         if (!borrowed) {
             return Output::Failure(borrowed.Error());
         }
 
-        auto pointer = borrowed.Value().Get();
-        if (!pointer) {
-            return Output::Failure(pointer.Error());
-        }
-
         if constexpr (IsSameV<Returned, void>) {
-            function(*pointer.Value());
+            function(*object);
             return Output::Success();
         } else if constexpr (detail::IsResultV<Returned>) {
-            return function(*pointer.Value());
+            return function(*object);
         } else {
-            return Output::Success(function(*pointer.Value()));
+            return Output::Success(function(*object));
         }
     }
 
@@ -3528,6 +3524,8 @@ private:
         // 그 가운데 부모가 아니라 Actor 자신의 것이 있었는지다.
         bool ownMoved = false;
         bool ownTeleported = false;
+        // moved일 때만 뜻이 있다(MovedActor::isLoose).
+        bool isLoose = false;
         // 서버가 위치를 정한다(SetActorMovedByServer).
         bool movedByServer = false;
         // 루트가 바뀌어 꺼내기를 기다린다(TakeRerootedActors).
