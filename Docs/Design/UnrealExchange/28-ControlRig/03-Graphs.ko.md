@@ -103,7 +103,7 @@ PositionConstraintLocalSpaceOffset
 | 함수 | 뜻 |
 |---|---|
 | `bone`, `pivot`, `control`, `curve`, `socket` | 이름을 요소로. 이름의 배열도 된다 |
-| `enum(식, UE이름=Rocks이름 …)`, `axis`, `filter`, `channel`, `controlType` | 열거자를 Rocks의 것으로. 배열도 된다 |
+| `enum(식, UE이름=Rocks이름 …)`, `axis`, `filter`, `channel`, `controlType` | 열거자를 Rocks의 것으로. 배열도 된다. 이어져 있으면 열거자마다 바꾼 값을 고르고, Rocks에 없는 열거자가 섞여 있으면(예: `TraceTypeQuery3`부터) 그 값에는 첫 열거자를 쓰고 노드에 경고를 남긴다 |
 | `pick(참거짓, 식, 식)`, `not`, `any(식 …)`, `is(식, 값)` | 고르기와 참거짓 |
 | `isNone`, `isEmpty`, `isIdentity` | 빈 이름이나 요소, 빈 배열, 0이나 항등인지. 이어져 있으면 거짓이다 |
 | `hasKeys`, `hasCurveAsset` | 곡선에 키가 있는지, 곡선이 에셋인지 |

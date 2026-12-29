@@ -125,7 +125,12 @@ public:
         return lostReason_;
     }
 
-    // 놓은 상수 가운데 그대로 옮기지 못한 것이 있었는지다. 부르면 지운다.
+    // 놓는 값의 일부를 그대로 옮기지 못했다고 적는다.
+    void MarkInexact() noexcept {
+        isInexact_ = true;
+    }
+
+    // 놓은 값 가운데 그대로 옮기지 못한 것이 있었는지다. 부르면 지운다.
     bool TakeInexact() noexcept {
         const bool isInexact = isInexact_;
         isInexact_ = false;

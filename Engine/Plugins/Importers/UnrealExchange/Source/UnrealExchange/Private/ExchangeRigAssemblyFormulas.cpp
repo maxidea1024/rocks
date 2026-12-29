@@ -602,7 +602,8 @@ Result<uint32> ExchangeRigAssembly::MapLinkedEnumerator(const ExchangeRigFormula
                                                         nodegraph::PinTypeId target) noexcept {
     using namespace exchange_rig_assembly_formulas;
 
-    // 열거자의 값마다 바꾼 값을 늘어놓는다. 대응이 없는 것은 첫 값이다.
+    // 열거자의 값마다 바꾼 값을 늘어놓는다. 대응이 없는 것은 첫 값이고 노드에 경고를 남긴다. 다만
+    // UE가 열거형의 끝에 붙이는 개수(_MAX)는 값이 아니다.
     const JsonValue known = types_.EnumValues(expressions_[value].type);
     Array<double> numbers(allocator_);
     for (usize index = 0; index < known.Size(); ++index) {
@@ -613,6 +614,11 @@ Result<uint32> ExchangeRigAssembly::MapLinkedEnumerator(const ExchangeRigFormula
         }
 
         if (!mapped.Value().IsValid()) {
+            const JsonValue name = Member(known.At(index), "name");
+            if (!name.IsString() || !name.GetString().EndsWith("_MAX")) {
+                expressions_.MarkInexact();
+            }
+
             continue;
         }
 
