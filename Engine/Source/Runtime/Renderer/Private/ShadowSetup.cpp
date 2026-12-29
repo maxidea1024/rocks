@@ -99,8 +99,7 @@ double ClampShadowResolution(double unclamped, float resolutionScale, uint32 max
 // 대신 평균 0.5)다.
 void ObjectBias(const RenderLightDesc& light, const ShadowSettings& settings,
                 ShadowViewSetup& out) noexcept {
-    // preshadow의 caster에는 받는 물체가 없어 자기 그림자 얼룩이 생기지 않는다.
-    if (out.casters == ShadowCasterSet::Baked) {
+    if (!out.castersReceive) {
         out.depthBias = 0.0f;
         out.slopeBias = 0.0f;
         out.maxSlopeBias = settings.maxSlopeScaleDepthBias;
@@ -542,11 +541,12 @@ ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light, uint32 lightRow, 
 
 ShadowViewSetup MakePreshadow(const RenderLightDesc& light, uint32 lightRow, uint32 index,
                               uint32 receiverRow, const Vec3d& center, double radius,
-                              const LocalShadowResolution& resolution,
+                              const LocalShadowResolution& resolution, bool castersReceive,
                               const ShadowSettings& settings) noexcept {
     ShadowViewSetup setup = MakeObjectShadow(light, lightRow, index, receiverRow, center, radius,
                                              resolution, false, settings);
     setup.casters = ShadowCasterSet::Baked;
+    setup.castersReceive = castersReceive;
     setup.forMaskedViews = true;
     ObjectBias(light, settings, setup);
     return setup;
@@ -758,7 +758,7 @@ double ShadowTransitionScale(const ShadowViewSetup& setup, const RenderLightDesc
     // UE FProjectedShadowInfo::ComputeTransitionSize(ShadowRendering.cpp:2059–).
     constexpr double MinTransitionSize = 0.00001;
     double size;
-    if (setup.kind == ShadowViewKind::Object && setup.casters == ShadowCasterSet::Baked) {
+    if (setup.kind == ShadowViewKind::Object && !setup.castersReceive) {
         // 깊이 bias와 같은 까닭으로 caster에 바로 붙은 곳부터 그늘이다.
         size = 0.0;
     } else if (setup.kind == ShadowViewKind::Object) {
