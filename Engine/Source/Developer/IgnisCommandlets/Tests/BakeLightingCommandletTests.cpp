@@ -4,6 +4,7 @@
 #include "../../AssetCommandlets/Tests/AssetCommandletTestSupport.h"
 #include "../Private/BakeLightingReport.h"
 #include "CornellBoxContent.h"
+#include "SponzaContent.h"
 
 #include <Base/InitializerList.h>
 #include <Core/FileRead.h>
@@ -59,6 +60,8 @@ constexpr int32 ShownBlockResolution = 256;
 constexpr const char* WallResolutionVariable = "ROCKS_CORNELL_BOX_WALL_RESOLUTION";
 constexpr const char* BlockResolutionVariable = "ROCKS_CORNELL_BOX_BLOCK_RESOLUTION";
 constexpr const char* CompressVariable = "ROCKS_CORNELL_BOX_COMPRESS";
+// 이 변수가 있으면 그 프로젝트에 중정 레벨을 저장한다.
+constexpr const char* SponzaProjectVariable = "ROCKS_SPONZA_PROJECT";
 
 // 환경 변수가 있으면 value에 읽는다. 값이 수가 아니면 false다.
 bool ReadContentOption(Allocator& allocator, const char* name, int32& value) noexcept {
@@ -339,6 +342,85 @@ void CheckStreamingCells(BakeScene& scene, World& world, ObjectHandle level, Edi
     }
 }
 
+// 저장된 조각 하나가 배치 표의 자리와 방향, 이동 방식, 메시, 천을 갖는지 본다.
+void CheckSponzaPiece(World& world, usize index, bool isStandIn) noexcept {
+    const SponzaPlace& place = SponzaPlaces[index];
+    const ObjectHandle actor = world.FindActorByEntityId(SponzaEntity(SponzaPieceRole + index));
+    REQUIRE(!actor.IsNull());
+    auto component = world.With<StaticMeshActor>(
+        actor, [](StaticMeshActor& value) noexcept { return value.StaticMeshComponentHandle(); });
+    REQUIRE(component);
+    CHECK(world.With<StaticMeshComponent>(
+        component.Value(), [&](StaticMeshComponent& value) noexcept {
+            CHECK(value.Mobility() ==
+                  (place.isMovable ? ComponentMobility::Movable : ComponentMobility::Static));
+            const Transform& at = value.RelativeTransform();
+            CHECK((at.translation - Vec3d(place.x, place.y, place.z)).Length() < 1e-6);
+            const Quatd heading = Rotator<double>(0.0, place.yaw, 0.0).ToQuaternion();
+            CHECK((at.rotation.GetForwardVector() - heading.GetForwardVector()).Length() < 1e-6);
+            if (!isStandIn) {
+                CHECK(value.GetStaticMesh().asset == SponzaAsset(SponzaMeshes[place.mesh]));
+            }
+
+            const SoftObjectRef<MaterialBase>* cloth = value.OverrideMaterial(0);
+            CHECK((cloth != nullptr) == (place.cloth >= 0));
+            if (cloth != nullptr && place.cloth >= 0) {
+                CHECK(cloth->asset == SponzaAsset(SponzaCloths[place.cloth]));
+            }
+        }));
+}
+
+// 시점이 표의 눈 자리에서 표적을 보고, 그 태그를 갖는지 본다.
+void CheckSponzaView(World& world, usize index) noexcept {
+    const SponzaView& view = SponzaViews[index];
+    const ObjectHandle actor = world.FindActorByEntityId(SponzaEntity(SponzaViewRole + index));
+    REQUIRE(!actor.IsNull());
+    auto tag = world.Objects().Names()->TryFind(view.tag);
+    REQUIRE(tag);
+    auto root = world.With<PlayerStart>(actor, [&](PlayerStart& value) noexcept {
+        CHECK(value.HasTag(tag.Value()));
+        return value.RootComponent();
+    });
+    REQUIRE(root);
+    auto at = world.With<SceneComponent>(
+        root.Value(), [](SceneComponent& value) noexcept { return value.TryWorldTransform(); });
+    REQUIRE(at);
+    const Vec3d eye(view.eye[0], view.eye[1], view.eye[2]);
+    const Vec3d toTarget = Vec3d(view.target[0], view.target[1], view.target[2]) - eye;
+    CHECK((at.Value().translation - eye).Length() < 1e-6);
+    CHECK((at.Value().rotation.GetForwardVector() * toTarget.Length() - toTarget).Length() < 1e-3);
+}
+
+// 해가 아래로 비추고 Stationary이며, 하늘과 등이 Static인지 본다.
+void CheckSponzaLights(World& world) noexcept {
+    struct Expected {
+        uint64 role;
+        ComponentMobility mobility;
+    };
+
+    constexpr Expected Lights[] = {
+        {SponzaSunRole, ComponentMobility::Stationary},
+        {SponzaSkyRole, ComponentMobility::Static},
+        {SponzaLampRole, ComponentMobility::Static},
+        {SponzaLampRole + SponzaLampCount - 1, ComponentMobility::Static}};
+    const Vec3d sun =
+        Rotator<double>(SponzaSunPitch, SponzaSunYaw, 0.0).ToQuaternion().GetForwardVector();
+    CHECK(sun.z < -0.8);
+    for (const Expected& expected : Lights) {
+        const ObjectHandle actor = world.FindActorByEntityId(SponzaEntity(expected.role));
+        REQUIRE(!actor.IsNull());
+        auto light = ignis_test::detail::LightComponentOf(world, actor);
+        REQUIRE(light);
+        CHECK(world.With<SceneComponent>(light.Value(), [&](SceneComponent& value) noexcept {
+            CHECK(value.Mobility() == expected.mobility);
+            if (expected.role == SponzaSunRole) {
+                const Vec3d forward = value.RelativeTransform().rotation.GetForwardVector();
+                CHECK((forward - sun).Length() < 1e-6);
+            }
+        }));
+    }
+}
+
 } // namespace
 
 // 게시하지 않으면 프로젝트가 그대로이고, 구우면 같은 결과가 저장된다. 다시 구울 것이 없으면 쉰다.
@@ -599,6 +681,49 @@ TEST(CornellBoxContent_SavesLevels) {
                                     id == CornellStreamingLevelId);
             }));
     }
+}
+
+// 중정 레벨을 저장하는 도구다(Docs/Design/Ignis 13.3.2절). ROCKS_SPONZA_PROJECT가 있으면 그
+// 프로젝트에 쓰고, 없으면 임시 프로젝트에 같은 배치를 정육면체로 저장한다. 이미 있는 레벨과 구운
+// 자료는 먼저 지운다. 예:
+//   ROCKS_SPONZA_PROJECT=Programs/Sandbox/TestContentSponza EngineTests --filter SponzaContent_
+TEST(SponzaContent_SavesLevel) {
+    BakeScene scene("SponzaContent");
+    REQUIRE(scene.ready);
+    StringBuilder<512> given(scene.allocator);
+    (void)test::ReadEnvironmentVariable(SponzaProjectVariable, given);
+    const bool isTemporary = given.View().IsEmpty();
+    const StringView directory = isTemporary ? scene.project.root.Root() : given.View();
+    {
+        EditSession session(scene.assets);
+        REQUIRE(scene.OpenForWrite(directory, session));
+        AssetId standIn;
+        if (isTemporary) {
+            BakeTestMeshSpec spec;
+            spec.path = "/Game/Sponza/SM_StandIn";
+            EditorPackageSet& packages = session.service->Packages();
+            auto mesh = MakeBakeTestMesh(packages, SponzaContentSeed, spec);
+            REQUIRE(mesh);
+            standIn = mesh.Value();
+            REQUIRE(packages.Save(standIn, session.lock, EditorSaveOptions{}));
+        }
+
+        REQUIRE(SponzaContent(scene.allocator, session, standIn).Save());
+    }
+
+    CHECK(WithSavedLevel(scene, directory, SponzaLevelId,
+                         [&](World& world, const LevelOpenResult& opened, EditSession&) noexcept {
+                             CHECK(opened.actors == SponzaActorCount);
+                             for (usize index = 0; index < SponzaPlaceCount; ++index) {
+                                 CheckSponzaPiece(world, index, isTemporary);
+                             }
+
+                             for (usize index = 0; index < SponzaViewCount; ++index) {
+                                 CheckSponzaView(world, index);
+                             }
+
+                             CheckSponzaLights(world);
+                         }));
 }
 
 } // namespace rocks::bake_lighting_commandlet_tests_file
