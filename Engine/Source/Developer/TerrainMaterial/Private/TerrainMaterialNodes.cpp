@@ -31,6 +31,7 @@ using material::MaterialLoweringEntry;
 using material::MaterialLoweringTable;
 using material::MaterialNode;
 using material::MaterialNodeDefinition;
+using material::MaterialNodeFlags;
 using material::MaterialOutput;
 using material::MaterialOutputCheck;
 using material::MaterialPinDefinition;
