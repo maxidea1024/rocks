@@ -283,3 +283,4 @@
 - [24.171 PU8h 포트 문제 수집·외부 포트 예제 설계](24-Revisions/24.171-Pu8hDesign.ko.md)
 - [24.172 PU8h1 포트 문제 수집 구현](24-Revisions/24.172-Pu8h1IssueCollection.ko.md)
 - [24.173 PU8h3 PU8 완료 확인](24-Revisions/24.173-Pu8h3CompletionChecks.ko.md)
+- [24.174 PU6c 렌더 데이터 설계 교차 검증](24-Revisions/24.174-Pu6cDesignReview.ko.md)
