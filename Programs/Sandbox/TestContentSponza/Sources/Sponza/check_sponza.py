@@ -113,7 +113,41 @@ def planes():
     return [(f"{a} and {b} share a plane", n, where[a, b]) for (a, b), n in found.most_common()]
 
 
-problems = backs() + planes() + leaks()
+def folded():
+    """Pieces whose texture map folds over on itself inside one lightmap chart. The engine finds the charts from this map: faces
+    that meet with the same coordinates belong together, also through a face that has no area in the map. Such a chart holds
+    both windings, and two places of the surface share every texel."""
+    found = []
+    for ob in bpy.data.collections["Sponza"].objects:
+        mesh = ob.data; uv = mesh.uv_layers[0].data; parent = list(range(len(mesh.polygons))); areas, edges = [], {}
+
+        def root(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]; i = parent[i]
+            return i
+
+        for f in mesh.polygons:
+            ring = [uv[k].uv for k in f.loop_indices]; area = sum(p.x * q.y - p.y * q.x for p, q in zip(ring, ring[1:] + ring[:1])) / 2
+            areas.append(area if abs(area) > 1e-9 else 0.0); n = len(ring)
+            for k in range(n):
+                a, b = (f.loop_indices[k], f.loop_indices[(k + 1) % n]); va, vb = mesh.loops[a].vertex_index, mesh.loops[b].vertex_index
+                if va > vb:
+                    va, vb, a, b = vb, va, b, a
+                for other, c, d in edges.setdefault((va, vb), []):
+                    if areas[other] * areas[-1] >= 0 and (uv[a].uv - uv[c].uv).length < 1e-3 and (uv[b].uv - uv[d].uv).length < 1e-3:
+                        parent[root(other)] = root(f.index)
+                edges[va, vb].append((f.index, a, b))
+        signs = collections.defaultdict(set); first = {}
+        for i, area in enumerate(areas):
+            if area:
+                signs[root(i)].add(area > 0); first.setdefault(root(i), i)
+        bad = [i for i, sides in signs.items() if len(sides) == 2]
+        if bad:
+            found.append((f"{ob.name.removeprefix('SM_Sponza_')} folds its texture map in one chart", len(bad), tuple(round(v, 2) for v in mesh.polygons[first[bad[0]]].center)))
+    return found
+
+
+problems = backs() + planes() + leaks() + folded()
 for text, count, at in problems:
     print(f"check_sponza.py: {text}: {count}, first at {at}")
 print(f"check_sponza.py: {len(places)} pieces, {len(faces)} faces, {len(problems)} problems")

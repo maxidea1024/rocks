@@ -539,28 +539,31 @@ def sheet(p, mat, place, nu=64, nv=28, thick=.014):
             du = front[j][min(nu, i + 1)] - front[j][max(0, i - 1)]; dv = front[min(nv, j + 1)][i] - front[max(0, j - 1)][i]
             row.append(front[j][i] - du.cross(dv).normalized() * thick)
         back.append(row)
-    quads = []
-    for j in range(nv):
-        for i in range(nu):
-            quads += [[front[j][i], front[j][i + 1], front[j + 1][i + 1], front[j + 1][i]], [back[j][i], back[j + 1][i], back[j + 1][i + 1], back[j][i + 1]]]
-    for j in range(nv):
-        quads += [[front[j][0], front[j + 1][0], back[j + 1][0], back[j][0]], [front[j][nu], back[j][nu], back[j + 1][nu], front[j + 1][nu]]]
-    for i in range(nu):
-        quads += [[front[0][i], back[0][i], back[0][i + 1], front[0][i + 1]], [front[nv][i], front[nv][i + 1], back[nv][i + 1], back[nv][i]]]
-    first = len(p.bm.faces); p.shell(quads, mat); p.bm.faces.ensure_lookup_table()
-    # The weave follows the cloth, not the world: metres along it.
+    # The cloth is unwrapped as one band: the front, one side, the back and the other side. Lightmap charts are found from this
+    # mapping, so the back must not lie on the front: the two then share their texels.
     lengths = [0.0]
     for i in range(nu):
         lengths.append(lengths[-1] + (front[nv // 3][i + 1] - front[nv // 3][i]).length)
-    where = {}
-    for j in range(nv + 1):
-        for i in range(nu + 1):
-            for row in (front, back):
-                where[tuple(round(v, 5) for v in row[j][i])] = (lengths[i] / .5, j / nv * 2.7 / .5)
-    for f in p.bm.faces[first:]:
-        self_uv = {v: where.get(tuple(round(c, 5) for c in v.co)) for v in f.verts}
-        if all(self_uv.values()):
-            p.unwrapped[f] = self_uv
+    wide = lengths[-1]; down = [2.7 * j / nv for j in range(nv + 1)]
+    ahead = lambda i, j: (lengths[i], down[j])                          # noqa: E731
+    behind = lambda i, j: (2 * wide + thick - lengths[i], down[j])      # noqa: E731
+    quads, along = [], []
+
+    def add(*corners):
+        quads.append([c[0] for c in corners]); along.append([c[1] for c in corners])
+
+    for j in range(nv):
+        for i in range(nu):
+            add(*((front[b][a], ahead(a, b)) for a, b in ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))))
+            add(*((back[b][a], behind(a, b)) for a, b in ((i, j), (i, j + 1), (i + 1, j + 1), (i + 1, j))))
+        end = 2 * (wide + thick)
+        add((front[j][0], (end, down[j])), (front[j + 1][0], (end, down[j + 1])), (back[j + 1][0], behind(0, j + 1)), (back[j][0], behind(0, j)))
+        add((front[j][nu], ahead(nu, j)), (back[j][nu], behind(nu, j)), (back[j + 1][nu], behind(nu, j + 1)), (front[j + 1][nu], ahead(nu, j + 1)))
+    for i in range(nu):
+        for j, out in ((0, -thick), (nv, 2.7 + thick)):
+            rim = [(front[j][i], ahead(i, j)), (back[j][i], (lengths[i], out)), (back[j][i + 1], (lengths[i + 1], out)), (front[j][i + 1], ahead(i + 1, j))]
+            add(*(rim if j == 0 else rim[::-1]))
+    p.shell(quads, mat, along=along)
 
 
 ROD = 2.86
