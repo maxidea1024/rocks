@@ -1,5 +1,7 @@
 #include "NetGameTestSupport.h"
 
+#include <Core/Math/MathUtility.h>
+
 // GameInstance와 세션을 잇는 NetHost의 시험이다(Docs/Design/GameNetworking 5.11절).
 using namespace rocks;
 using namespace rocks::net;
@@ -646,6 +648,33 @@ TEST(NetGame_PublishesTickStats) {
     CHECK(host.Value(StatTickMeasuredHz) == 59.5);
     CHECK(host.Distribution(StatTickDurationMs).Count() == 2);
     table.Host().SetTickStatsSource(nullptr, nullptr);
+}
+
+// 단계의 시간은 tick마다 한 번씩 나가고 합이 전체와 같다. 자세한 통계를 끄면 전체만 남는다.
+TEST(NetGame_PublishesStageTimes) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    NetEndpoint& endpoint = table.Host().ServerSession()->Endpoint();
+    const NetStatBlock& host = endpoint.Stats().Host();
+    const uint64 before = host.Distribution(StatTickNetworkMs).Count();
+    table.Run(5);
+    const NetHistogram whole = host.Distribution(StatTickNetworkMs);
+    CHECK(whole.Count() == before + 5);
+    double sum = 0.0;
+    for (const NetStat& stage : StatTickStageMs) {
+        const NetHistogram part = host.Distribution(stage);
+        CHECK(part.Count() == whole.Count());
+        sum += part.sum;
+    }
+
+    // 실수로 더한 것이라 끝자리만 다를 수 있다.
+    CHECK(whole.sum > 0.0 && math::Abs(sum - whole.sum) <= whole.sum * 1e-9);
+    CHECK(!endpoint.Stages().IsRunning() && endpoint.Stages().TotalNs() == 0);
+
+    endpoint.Stats().SetDetail(NetStatAlways);
+    table.Run(1);
+    CHECK(host.Distribution(StatTickNetworkMs).Count() == whole.Count() + 1);
+    CHECK(host.Distribution(StatTickStageMs[0]).Count() == whole.Count());
 }
 
 // OS 소켓에서 이름과 비밀번호로 접속한다. localhost가 여러 주소로 풀려도 서버가 듣는 곳을 찾는다.

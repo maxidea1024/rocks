@@ -1,0 +1,71 @@
+#include <TestSupport/Test.h>
+#include <NetBase/NetStageClock.h>
+
+namespace rocks::net::test {
+
+// 단계를 어떻게 옮겨도 합이 전체와 같다.
+TEST(NetStageClock_StagesAddUpToTheWhole) {
+    NetStageClock clock;
+    clock.Begin(NetStage::ReceiveSocket, 100);
+    CHECK(clock.Enter(NetStage::ReceiveProcess, 130) == NetStage::ReceiveSocket);
+    clock.End(150);
+    // 구간 사이의 시간은 세지 않는다.
+    clock.Begin(NetStage::SendPrepare, 1'000);
+    (void)clock.Enter(NetStage::SendWrite, 1'005);
+    // 쓰는 사이에 소켓으로 내보내고 돌아온다.
+    const NetStage previous = clock.Enter(NetStage::SendFlush, 1'025);
+    CHECK(previous == NetStage::SendWrite);
+    (void)clock.Enter(previous, 1'028);
+    clock.End(1'040);
+
+    CHECK(clock.ElapsedNs(NetStage::ReceiveSocket) == 30);
+    CHECK(clock.ElapsedNs(NetStage::ReceiveProcess) == 20);
+    CHECK(clock.ElapsedNs(NetStage::SendPrepare) == 5);
+    CHECK(clock.ElapsedNs(NetStage::SendWrite) == 32);
+    CHECK(clock.ElapsedNs(NetStage::SendFlush) == 3);
+    CHECK(clock.ElapsedNs(NetStage::SendFinish) == 0);
+    CHECK(clock.TotalNs() == 90);
+
+    clock.Clear();
+    CHECK(clock.TotalNs() == 0 && !clock.IsRunning());
+}
+
+// 구간 밖에서는 재지 않는다. 끝점만 쓰는 도구와 시험이 그렇다.
+TEST(NetStageClock_IgnoresStagesOutsideASpan) {
+    NetStageClock clock;
+    (void)clock.Enter(NetStage::SendWrite, 100);
+    (void)clock.Enter(NetStage::SendFlush, 900);
+    clock.End(1'000);
+    CHECK(clock.TotalNs() == 0 && !clock.IsRunning());
+}
+
+TEST(NetStageClock_KeepsTheSlowestConnection) {
+    NetStageClock clock;
+    clock.NoteConnection(5);
+    clock.NoteConnection(9);
+    clock.NoteConnection(7);
+    CHECK(clock.LongestConnectionNs() == 9);
+    clock.Clear();
+    CHECK(clock.LongestConnectionNs() == 0);
+}
+
+// 받는 도중에 보내면 바깥 구간의 한 부분이 되고, 돌아오면 앞의 단계가 이어진다.
+TEST(NetStageClock_NestedSpansReturnToTheStageBefore) {
+    NetStageClock clock;
+    {
+        const NetStageSpan outer(clock, NetStage::ReceiveProcess);
+        CHECK(outer.IsOuter() && clock.IsRunning());
+        {
+            const NetStageSpan inner(clock, NetStage::SendPrepare);
+            CHECK(!inner.IsOuter());
+            CHECK(clock.Enter(NetStage::SendFinish) == NetStage::SendPrepare);
+        }
+
+        CHECK(clock.IsRunning());
+        CHECK(clock.Enter(NetStage::ReceiveProcess) == NetStage::ReceiveProcess);
+    }
+
+    CHECK(!clock.IsRunning());
+}
+
+} // namespace rocks::net::test

@@ -71,7 +71,8 @@ public:
 | `mem.store_bytes`, `mem.connection_bytes`, `mem.tick_allocs` | 10.3절의 것을 이 단계에서 채운다 |
 
 - 시간은 단계마다 두 번, 연결마다 두 번 읽는다. 레코드마다 읽지 않는다.
-- 단계 1이 꺼져 있으면 `tick.network_ms`만 잰다.
+- 언제나 한 단계 안에 있고 단계를 옮길 때 시각을 한 번 읽는다(`NetStageClock`). 그래서 단계의 합이 `tick.network_ms`와 같다. 받는 도중에 보내면(World를 닫을 때) 그 tick의 것에 함께 든다. 진단 단계 1이 꺼져 있으면 `tick.network_ms`만 적고 연결마다의 시각은 읽지 않는다.
+- `NetReceive`에는 접속자를 시작시키는 게임 코드(Pawn 만들기)가 든다. 이것도 `receive.process`로 센다.
 
 **재는 프로그램.** `Programs/NetBench`가 한 프로세스에 전용 서버 엔진과 봇을 띄우고 메모리 소켓으로 잇는다. 10.15절의 프로세스 안 봇이 이것이고, 게임 서버에서 `--net-bots N`으로 켜는 것은 NW9g에서 같은 코드를 쓴다. 봇은 접속·복제 수신까지 하고 받은 상태를 저장소에만 쓴다.
 

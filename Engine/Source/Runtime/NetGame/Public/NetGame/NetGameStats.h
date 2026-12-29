@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <NetBase/NetStageClock.h>
 #include <NetBase/NetStat.h>
 
 // 게임과 세션을 잇는 곳의 통계다(Docs/Design/GameNetworking 10.3절).
@@ -11,6 +12,14 @@ extern ROCKS_NETGAME_API constinit NetStat StatTickMeasuredHz;
 extern ROCKS_NETGAME_API constinit NetStat StatTickDurationMs;
 extern ROCKS_NETGAME_API constinit NetStat StatTickDropped;
 extern ROCKS_NETGAME_API constinit NetStat StatTickOverrun;
+
+// tick마다 네트워크 일에 쓴 시간이다(7.34절). NetReceive와 NetSend의 합이고, 송신이 끝날 때 한 번
+// 적는다. NetHost가 여럿이면 저마다다.
+extern ROCKS_NETGAME_API constinit NetStat StatTickNetworkMs;
+// 그것을 NetStage마다 나눈 것이다. 첨자가 NetStage다. 합이 위와 같다.
+extern ROCKS_NETGAME_API constinit NetStat StatTickStageMs[NetStageCount];
+// 패킷을 만드는 데 가장 오래 걸린 연결 하나다.
+extern ROCKS_NETGAME_API constinit NetStat StatTickWriteLongestMs;
 
 // 접속자가 시작하기까지다(6.68절). 시작할 때 한 번씩 더하고, 시한을 넘긴 것은 Timeouts만 더한다.
 // 월드에 들어온 때부터 그가 올린 레벨을 모두 알릴 때까지다.

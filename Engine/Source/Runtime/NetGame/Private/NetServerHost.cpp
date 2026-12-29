@@ -177,6 +177,7 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
     }
 
     replication.SetPrioritizer(shared_.prioritizer);
+    replication.SetStageClock(&session_.Endpoint().Stages());
 
     // World를 바꾸는 사이 모듈이 타입을 더했을 수 있으므로 이 World가 쓰는 표로 구한다.
     NetSchemaDigest schema;
@@ -366,6 +367,7 @@ void NetServerHost::Receive(GameInstance& game) noexcept {
         return;
     }
 
+    const NetStageSpan span(session_.Endpoint().Stages(), NetStage::ReceiveProcess);
     UpdateTick();
     RecordTickStats();
     RemoveLeftPlayers(game);
@@ -592,11 +594,40 @@ void NetServerHost::RecordTickStats() noexcept {
     recordedTicks_ = stats;
 }
 
+void NetServerHost::RecordStages() noexcept {
+    constexpr double MsPerNs = 1e-6;
+    NetStageClock& stages = session_.Endpoint().Stages();
+    NetStatBlock& host = session_.Endpoint().Stats().Host();
+    host.Record(StatTickNetworkMs, static_cast<double>(stages.TotalNs()) * MsPerNs);
+    for (usize index = 0; index < NetStageCount; ++index) {
+        const uint64 elapsed = stages.ElapsedNs(static_cast<NetStage>(index));
+        host.Record(StatTickStageMs[index], static_cast<double>(elapsed) * MsPerNs);
+    }
+
+    host.Record(StatTickWriteLongestMs,
+                static_cast<double>(stages.LongestConnectionNs()) * MsPerNs);
+    stages.Clear();
+}
+
 void NetServerHost::Send() noexcept {
     if (!listening_) {
         return;
     }
 
+    bool isOuter = false;
+    {
+        const NetStageSpan span(session_.Endpoint().Stages(), NetStage::SendPrepare);
+        isOuter = span.IsOuter();
+        SendOnce();
+    }
+
+    // 받는 도중에 보낸 것이면 그 tick의 송신이 함께 적는다.
+    if (isOuter) {
+        RecordStages();
+    }
+}
+
+void NetServerHost::SendOnce() noexcept {
     if (replication_) {
         commands_.SendReplies();
         Replicate();

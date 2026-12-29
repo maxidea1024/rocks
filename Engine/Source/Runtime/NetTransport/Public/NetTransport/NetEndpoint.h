@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Crypto/Channel.h>
+#include <NetBase/NetStageClock.h>
 #include <NetBase/NetStatPublisher.h>
 #include <NetSocket/NetSocket.h>
 #include <NetTransport/NetConnection.h>
@@ -178,6 +179,11 @@ public:
         return publisher_;
     }
 
+    // 단계마다의 시간이다. 구간을 여닫고 게시하는 것은 끝점을 가진 쪽이다. 열지 않으면 재지 않는다.
+    NetStageClock& Stages() noexcept {
+        return stages_;
+    }
+
     // 한 번에 하나다. null이면 뗀다.
     void SetObserver(NetEndpointObserver* observer) noexcept {
         observer_ = observer;
@@ -234,6 +240,7 @@ private:
     UniquePtr<Buffers> buffers_;
     NetStatPublisher publisher_;
     NetStatBlock lane_;
+    NetStageClock stages_;
     Array<UniquePtr<NetConnection>> connections_;
     HashMap<uint32, NetConnection*, SeededHash<uint32>> byIndex_;
     Array<UniquePtr<NetReceivedPacket>> packets_;

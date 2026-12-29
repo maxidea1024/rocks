@@ -176,6 +176,9 @@ private:
     void HandleSocketFailure(ErrorCode error) noexcept;
     void UpdateTick() noexcept;
     void RecordTickStats() noexcept;
+    // 끝점의 시계가 모은 단계의 시간을 통계에 넣고 비운다.
+    void RecordStages() noexcept;
+    void SendOnce() noexcept;
 
     NetHostShared& shared_;
     NetAuthNone unverified_;

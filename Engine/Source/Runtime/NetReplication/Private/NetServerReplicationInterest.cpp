@@ -221,6 +221,7 @@ Result<void> NetServerReplication::SetCells(uint32 root,
 
 void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     RequireNotSending();
+    EnterStage(NetStage::SendJudge);
     // 막힌 것을 알리기 앞에 한다. 이번 패스에 열릴 것을 막혔다고 알리지 않게 한다.
     JudgeFilters(pass.nowMs);
     for (const UniquePtr<Connection>& connection : connections_) {
@@ -235,6 +236,7 @@ void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     });
     levels_->AdvanceWaits(pass.nowMs);
     interest_.Judge(pass, Gates(*this));
+    EnterStage(NetStage::SendApply);
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         if (!connections_[number - 1]) {
             continue;

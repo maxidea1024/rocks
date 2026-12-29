@@ -59,8 +59,10 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick,
     // 가리키던 필드가 이번 패스에 null이 되도록 담기 전에 한다.
     DropLostObjects(revision_ + 1);
     references_->RefreshPlaced(capture_);
+    EnterStage(NetStage::SendCapture);
     // 중간에 실패해도 그 앞의 객체는 이 순번으로 담겼다. 순번을 쓴 것으로 치고 담긴 것을 보낸다.
     const auto captured = capture_.Capture(++revision_, WithReferences(context));
+    EnterStage(NetStage::SendApply);
     serverTick_ = serverTick;
     for (const NetStateRef ref : capture_.Changed()) {
         const uint32 index = indexOf_[store_.Object(ref).slot];

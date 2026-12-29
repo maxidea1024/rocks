@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <NetBase/NetStageClock.h>
 #include <NetReplication/NetFilterSet.h>
 #include <NetReplication/NetGroupSet.h>
 #include <NetReplication/NetInterest.h>
@@ -539,6 +540,12 @@ public:
     // 소유하던 객체는 소유 연결이 없어진다. 없는 번호면 아무것도 하지 않는다. 그 뒤로는 이 연결의
     // 결말을 넣지 않는다(같은 번호를 다음 연결이 쓴다).
     ROCKS_NETREPLICATION_API void RemoveConnection(uint32 connection) noexcept;
+
+    // BeginPass와 JudgePass가 이 시계의 단계를 옮긴다. null이면 재지 않는다. 시계는 이 복제보다
+    // 오래 산다.
+    void SetStageClock(NetStageClock* clock) noexcept {
+        stages_ = clock;
+    }
 
     // 송신 패스를 연다: 순번을 올리고 바뀐 객체를 양자화한다. 오류: 순번이 다 찼으면
     // CapacityExceeded(세션을 새로 열어야 한다), NetStateCapture::Capture의 오류(그 앞의 객체는
@@ -1174,6 +1181,11 @@ private:
 
     // sender, 필터, 우선순위 안에서 부른 것이면 Fatal이다.
     void RequireNotSending() const noexcept;
+    void EnterStage(NetStage stage) noexcept {
+        if (stages_ != nullptr) {
+            (void)stages_->Enter(stage);
+        }
+    }
     NetValueContext WithReferences(const NetValueContext& context) const noexcept;
     Connection* ConnectionOf(uint32 number) const noexcept;
     static Record& RecordOf(Connection& connection, uint32 index) noexcept;
@@ -1591,6 +1603,7 @@ private:
     UniquePtr<NetRpcOutbox> rpcs_;
     // NetServerReplicationDesc::allowedMissing이다.
     Array<Guid> allowedMissing_;
+    NetStageClock* stages_ = nullptr;
     uint64 targetsSeenNs_ = 0;
     uint32 lastConnectionSerial_ = 0;
     uint32 maxObjects_ = 0;
