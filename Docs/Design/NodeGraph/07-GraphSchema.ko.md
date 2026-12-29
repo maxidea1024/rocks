@@ -49,7 +49,7 @@ public:
     virtual PasteDecision CanPasteNode(const GraphReadView&, const GraphNode&) const;
     virtual bool AllowExternalEdgeReconnect() const { return false; }
     // 붙인 노드의 속성을 문서에 넣기 전에 고친다(이름·식별자·서로 가리키는 필드 — 9.4절 GD-V147)
-    virtual Result<void> AdjustPastedNodes(const GraphReadView&, Span<const GraphIdMapping>,
+    virtual Result<void> AdjustPastedNodes(const GraphReadView&, const GraphPasteContext&,
                                            GraphIdSource&, Allocator&, Span<GraphNode>) const;
 
     // 문서 검증(빠른 구조 검사). 컴파일 진단과 별개

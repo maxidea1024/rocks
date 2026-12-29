@@ -43,6 +43,12 @@ public:
                                      const nodegraph::GraphNode& node,
                                      Span<const nodegraph::GraphIdMapping> ids,
                                      nodegraph::PropertyRecord& properties) const noexcept override;
+    // 붙인 노드의 이름이 겹치면 새 이름을 주고, 함께 붙인 노드가 그 이름을 읽으면 새 이름으로
+    // 고친다(25.3절).
+    Result<void> AdjustPastedNodes(const nodegraph::GraphReadView& view,
+                                   const nodegraph::GraphPasteContext& context,
+                                   nodegraph::GraphIdSource& source, Allocator& allocator,
+                                   Span<nodegraph::GraphNode> nodes) const noexcept override;
     Result<void> WriteNewNodeProperties(const nodegraph::GraphReadView& view,
                                         const nodegraph::NodeTypeDescriptor& type,
                                         nodegraph::GraphIdSource* ids, Allocator& allocator,

@@ -225,7 +225,7 @@ public abstract class TestsModule : ModuleRules
             "StateTreeDebug", "TraceAnalysis", "TraceCapture"],
         ["AnimationTools"] = ["AnimationRuntime", "AnimationTestFixtures", "AssetTestFixtures"],
         // The animation graph asset tests (Docs/Design/AnimationGraph section 13.13) cook the clips and blends of the Animation test scene.
-        ["AnimationGraphTools"] = ["AnimationTools", "AssetTestFixtures", "ContentHashing"],
+        ["AnimationGraphTools"] = ["AnimationTools", "AssetTestFixtures", "ContentHashing", "NodeGraphTools"],
         // The model tests reuse the editor asset session scene (EditorBackend/Tests/EditorAssetSessionTestSupport.h).
         // The Advanced Copy plan tests (Docs/Design/RocksStrata section 36.3 item 23) create a level with the level asset hooks to see it filtered.
         // The create menu test (Docs/Design/RocksStrata section 33.12 item 9) shapes menu labels with the GraphView test shaper.

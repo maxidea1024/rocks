@@ -93,13 +93,13 @@
 
 **schema 추가(NG2c).** `CanPasteNode(view, node) -> PasteDecision{Allow, Deny}`(기본 Allow), `AllowExternalEdgeReconnect()`(기본 거짓).
 
-**GD-V147 붙인 노드 고치기(개정 76).** 붙여넣기는 새 id를 준 노드를 문서에 넣기 전에 `GraphSchema::AdjustPastedNodes(view, ids, source, allocator, nodes)`에 한 번 보인다(UE `PostCopyNode`). 겹치면 안 되는 이름과 식별자를 새로 주고, 함께 붙인 노드를 가리키는 필드를 새 id로 옮기는 자리다.
-- 노드를 하나씩이 아니라 함께 보인다. 붙는 노드끼리도 이름이 겹치거나 서로를 가리킬 수 있기 때문이다. `ids`는 옛 id → 새 id 표이고 `nodes`와 순서가 같다. 하위 그래프 안에서 함께 붙는 노드도 들어 있다(10.2절).
+**GD-V147 붙인 노드 고치기(개정 76).** 붙여넣기는 새 id를 준 노드를 문서에 넣기 전에 `GraphSchema::AdjustPastedNodes(view, context, source, allocator, nodes)`에 한 번 보인다(UE `PostCopyNode`). 겹치면 안 되는 이름과 식별자를 새로 주고, 함께 붙인 노드를 가리키는 필드를 새 id로 옮기는 자리다.
+- 노드를 하나씩이 아니라 함께 보인다. 붙는 노드끼리도 이름이 겹치거나 서로를 가리킬 수 있기 때문이다. `context.ids`는 옛 id → 새 id 표이고 `nodes`와 순서가 같다. 하위 그래프 안에서 함께 붙는 노드도 들어 있다(10.2절). `context`에는 노드마다 놓일 그래프, 함께 붙는 하위 그래프, 붙일 그래프가 조각이 나온 그래프인지도 있다(개정 86, 11.4.23절 GD-V176).
 - 속성 안의 노드 id를 옮기는 `RemapNodeReferences`(10.2절) 다음에 부른다. 노드 id만 바꾸는 도메인은 그 함수를 쓰고, 이름이나 식별자까지 함께 정하는 도메인은 이 함수를 쓴다.
 - 고칠 수 있는 것은 속성 바이트뿐이다. 속성을 읽지 못한 노드는 그대로 둔다.
 - 실패하면 붙여넣기 전체가 실패한다. 기본 구현은 아무것도 고치지 않는다.
 - 새 식별자는 붙여넣기의 발급기에서 받는다. 그래서 같은 seed면 결과도 같다.
-- 시험: `GraphPaste_AdjustsPastedNodes`, `GraphSubgraphPaste_AdjustsInnerNodes`
+- 시험: `GraphPaste_AdjustsPastedNodes`, `GraphSubgraphPaste_AdjustsInnerNodes`, `GraphSubgraphPaste_TellsWhereNodesGo`
 
 **구현(NG2c)에서 정한 점.**
 - `InsertNode`는 노드 안 입력 기본값·고아 핀 목록을 `CompareNames` 삽입 정렬로 정규 순서에 맞추고, 같은 키가 있으면 새 사유 `NodeDataInvalid`다. 크기 상한은 속성·입력 기본값·고아 핀 값 모두에 건다. 고아 핀 방향이 정의되지 않은 값이어도 `NodeDataInvalid`다.

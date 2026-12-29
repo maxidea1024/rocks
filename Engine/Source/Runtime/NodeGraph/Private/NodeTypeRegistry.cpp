@@ -3,6 +3,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Text/NamePool.h>
 #include <NodeGraph/GraphNodeTitle.h>
+#include <NodeGraph/GraphPasteContext.h>
 #include <NodeGraph/GraphSemantic.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 
@@ -74,11 +75,11 @@ PasteDecision GraphSchema::CanPasteNode(const GraphReadView& view,
 }
 
 Result<void> GraphSchema::AdjustPastedNodes(const GraphReadView& view,
-                                            Span<const GraphIdMapping> ids, GraphIdSource& source,
+                                            const GraphPasteContext& context, GraphIdSource& source,
                                             Allocator& allocator,
                                             Span<GraphNode> nodes) const noexcept {
     static_cast<void>(view);
-    static_cast<void>(ids);
+    static_cast<void>(context);
     static_cast<void>(source);
     static_cast<void>(allocator);
     static_cast<void>(nodes);

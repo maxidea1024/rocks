@@ -9,6 +9,7 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphEditorCommandIds.h>
 #include <Localization/Loc.h>
+#include <NodeGraphTools/GraphFragmentPlacement.h>
 #include <NodeGraphTools/GraphPaste.h>
 #include <NodeGraphTools/GraphReconnect.h>
 #include <NodeGraphTools/GraphText.h>
@@ -528,38 +529,6 @@ bool GraphCanvas::ReadFragment(nodegraph::GraphFragment& fragment) noexcept {
 
 bool GraphCanvas::PasteFragment(const nodegraph::GraphFragment& fragment, Vec2 graphPoint,
                                 const Text& title) noexcept {
-    // 노드 위치 평균이 붙이는 점에 오게 옮기고 옮김 양을 격자에 맞춘다(UE PasteNodesHere — 노드
-    // 사이 상대 자리를 지킨다, GD-V64). 왼쪽 위는 BuildPasteCommands와 같이 노드·주석에서 본다.
-    Vec2 sum{};
-    usize count = 0;
-    Optional<Vec2> topLeft;
-    const auto include = [&](Vec2 position, bool averaged) noexcept {
-        if (averaged) {
-            sum = sum + position;
-            ++count;
-        }
-
-        topLeft = topLeft ? Vec2{position.x < topLeft->x ? position.x : topLeft->x,
-                                 position.y < topLeft->y ? position.y : topLeft->y}
-                          : position;
-    };
-    for (const nodegraph::GraphFragmentNode& node : fragment.nodes) {
-        include(node.layout.position, true);
-    }
-
-    for (const nodegraph::CommentBox& comment : fragment.comments) {
-        include(comment.position, fragment.nodes.IsEmpty());
-    }
-
-    if (count == 0 || !topLeft) {
-        Log::Info(LogGraphView, "The graph fragment has nothing to paste");
-        return false;
-    }
-
-    const Vec2 average = sum * (1.0f / static_cast<float>(count));
-    const Vec2 shift = SnapToGraphGrid(graphPoint - average);
-    const nodegraph::GraphPasteOptions options{
-        .targetAsset = clipboard_.sourceAsset, .graph = graph_, .position = *topLeft + shift};
     nodegraph::GraphIdSource* ids = model_->Ids();
     if (ids == nullptr) {
         Log::Warning(LogGraphView, "A graph canvas has no id source to paste nodes");
@@ -580,6 +549,18 @@ bool GraphCanvas::PasteFragment(const nodegraph::GraphFragment& fragment, Vec2 g
             return false;
         }
 
+        // 노드 위치 평균이 붙이는 점에 오게 옮기고 옮김 양을 격자에 맞춘다(UE PasteNodesHere — 노드
+        // 사이 상대 자리를 지킨다, GD-V64).
+        const auto placement = nodegraph::MeasureGraphFragment(fragment, read.Value().Registry());
+        if (!placement) {
+            Log::Info(LogGraphView, "The graph fragment has nothing to paste");
+            return false;
+        }
+
+        const Vec2 shift = SnapToGraphGrid(graphPoint - placement->center);
+        const nodegraph::GraphPasteOptions options{.targetAsset = clipboard_.sourceAsset,
+                                                   .graph = graph_,
+                                                   .position = placement->topLeft + shift};
         auto built = nodegraph::BuildPasteCommands(fragment, read.Value().Document(),
                                                    read.Value().Registry(), options, *ids, result);
         if (!built) {
