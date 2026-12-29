@@ -81,10 +81,21 @@ constexpr StringView LibrarySystemInactiveMode[] = {"CompleteLetEmittersFinishTh
                                                     "KillSystemAndEmittersDieImmediately"};
 // 09.19.9절 PU8g2가 더한 enum이다.
 constexpr StringView LibraryOrientationAxis[] = {"XAxis", "YAxis", "ZAxis"};
+// 09.20.12절 PU8g3d가 더한 enum이다.
+constexpr StringView LibraryStaticMeshSamplingMode[] = {"Triangles", "Sockets", "Vertices"};
+constexpr StringView LibraryStaticMeshSocketMode[] = {"RandomAllSockets", "RandomFilteredSockets",
+                                                      "DirectAllSockets", "DirectFilteredSockets"};
+constexpr StringView LibraryStaticMeshTriangleMode[] = {
+    "RandomAllTriangles", "RandomSectionFilter", "DirectAllTriangles", "DirectSectionFilter"};
+constexpr StringView LibraryStaticMeshVertexMode[] = {"RandomVertex", "DirectVertex"};
+constexpr StringView LibrarySkeletalMeshPositionSamplingMode[] = {"ApplyRigid", "ApplySoft",
+                                                                  "Output"};
+constexpr StringView LibrarySkeletalMeshTransforms[] = {"Simulation", "World", "Local",
+                                                        "SampledMesh", "MeshParticle"};
 
 // 문서 표의 타입 수다(06.12.15절 표 30 + 06.12.17절 1 + 06.12.21절 1 + 06.12.22절 5 + 06.12.24절
-// 5 + 06.12.25절 1 + 09.19.9절 1).
-constexpr usize LibraryEnumCount = 44;
+// 5 + 06.12.25절 1 + 09.19.9절 1 + 09.20.12절 6).
+constexpr usize LibraryEnumCount = 50;
 
 const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeCoordinateSpace", Span<const StringView>(LibraryCoordinateSpace)},
@@ -132,6 +143,13 @@ const LibraryEnumExpectation LibraryExpected[] = {
     {"PlumeInfiniteLoopDuration", Span<const StringView>(LibraryInfiniteLoopDuration)},
     {"PlumeSystemInactiveMode", Span<const StringView>(LibrarySystemInactiveMode)},
     {"PlumeOrientationAxis", Span<const StringView>(LibraryOrientationAxis)},
+    {"PlumeStaticMeshSamplingMode", Span<const StringView>(LibraryStaticMeshSamplingMode)},
+    {"PlumeStaticMeshSocketMode", Span<const StringView>(LibraryStaticMeshSocketMode)},
+    {"PlumeStaticMeshTriangleMode", Span<const StringView>(LibraryStaticMeshTriangleMode)},
+    {"PlumeStaticMeshVertexMode", Span<const StringView>(LibraryStaticMeshVertexMode)},
+    {"PlumeSkeletalMeshPositionSamplingMode",
+     Span<const StringView>(LibrarySkeletalMeshPositionSamplingMode)},
+    {"PlumeSkeletalMeshTransforms", Span<const StringView>(LibrarySkeletalMeshTransforms)},
 };
 
 // 공개 이름 상수다(문서 표와 같은 차례).
@@ -180,6 +198,12 @@ const StringView LibraryNameConstants[] = {
     PlumeInfiniteLoopDurationTypeName,
     PlumeSystemInactiveModeTypeName,
     PlumeOrientationAxisTypeName,
+    PlumeStaticMeshSamplingModeTypeName,
+    PlumeStaticMeshSocketModeTypeName,
+    PlumeStaticMeshTriangleModeTypeName,
+    PlumeStaticMeshVertexModeTypeName,
+    PlumeSkeletalMeshPositionSamplingModeTypeName,
+    PlumeSkeletalMeshTransformsTypeName,
 };
 
 } // namespace

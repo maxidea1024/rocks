@@ -230,6 +230,42 @@ constexpr PlumeEnumValue SystemInactiveModeValues[] = {
     {"KillSystemAndEmittersDieImmediately", 1},
 };
 
+// 9.20.12절 PU8g3d가 더한 정적·스켈레탈 메시 모듈 enum이다.
+constexpr PlumeEnumValue StaticMeshSamplingModeValues[] = {
+    {"Triangles", 0},
+    {"Sockets", 1},
+    {"Vertices", 2},
+};
+
+constexpr PlumeEnumValue StaticMeshSocketModeValues[] = {
+    {"RandomAllSockets", 0},
+    {"RandomFilteredSockets", 1},
+    {"DirectAllSockets", 2},
+    {"DirectFilteredSockets", 3},
+};
+
+constexpr PlumeEnumValue StaticMeshTriangleModeValues[] = {
+    {"RandomAllTriangles", 0},
+    {"RandomSectionFilter", 1},
+    {"DirectAllTriangles", 2},
+    {"DirectSectionFilter", 3},
+};
+
+constexpr PlumeEnumValue StaticMeshVertexModeValues[] = {
+    {"RandomVertex", 0},
+    {"DirectVertex", 1},
+};
+
+constexpr PlumeEnumValue SkeletalMeshPositionSamplingModeValues[] = {
+    {"ApplyRigid", 0},
+    {"ApplySoft", 1},
+    {"Output", 2},
+};
+
+constexpr PlumeEnumValue SkeletalMeshTransformsValues[] = {
+    {"Simulation", 0}, {"World", 1}, {"Local", 2}, {"SampledMesh", 3}, {"MeshParticle", 4},
+};
+
 const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeCoordinateSpaceTypeName, Span<const PlumeEnumValue>(CoordinateSpaceValues)},
     {PlumeRandomnessModeTypeName, Span<const PlumeEnumValue>(RandomnessModeValues)},
@@ -278,6 +314,13 @@ const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeInfiniteLoopDurationTypeName, Span<const PlumeEnumValue>(InfiniteLoopDurationValues)},
     {PlumeSystemInactiveModeTypeName, Span<const PlumeEnumValue>(SystemInactiveModeValues)},
     {PlumeOrientationAxisTypeName, Span<const PlumeEnumValue>(OrientationAxisValues)},
+    {PlumeStaticMeshSamplingModeTypeName, Span<const PlumeEnumValue>(StaticMeshSamplingModeValues)},
+    {PlumeStaticMeshSocketModeTypeName, Span<const PlumeEnumValue>(StaticMeshSocketModeValues)},
+    {PlumeStaticMeshTriangleModeTypeName, Span<const PlumeEnumValue>(StaticMeshTriangleModeValues)},
+    {PlumeStaticMeshVertexModeTypeName, Span<const PlumeEnumValue>(StaticMeshVertexModeValues)},
+    {PlumeSkeletalMeshPositionSamplingModeTypeName,
+     Span<const PlumeEnumValue>(SkeletalMeshPositionSamplingModeValues)},
+    {PlumeSkeletalMeshTransformsTypeName, Span<const PlumeEnumValue>(SkeletalMeshTransformsValues)},
 };
 
 } // namespace

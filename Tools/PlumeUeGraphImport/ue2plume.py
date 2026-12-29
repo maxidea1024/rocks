@@ -56,6 +56,7 @@ UE_TYPES = {
     "Vector": "vec3", "Vector2f": "vec2", "Vector2D": "vec2", "Vector4f": "vec4", "Vector4": "vec4",
     "LinearColor": "color", "Quat4f": "quat", "Quat": "quat", "NiagaraPosition": "position",
     "NiagaraNumeric": "genericNumeric", "NiagaraMatrix": "matrix", "NiagaraParameterMap": "parameterMap",
+    "NiagaraID": "id",
 }
 UE_ENUMS = {
     "ENiagaraCoordinateSpace": "PlumeCoordinateSpace", "ENiagaraRandomnessMode": "PlumeRandomnessMode",
@@ -98,6 +99,13 @@ UE_ENUMS = {
     "ENiagaraSpriteFacingMode": "PlumeSpriteFacing",
     # Camera 포트 GetSplitscreenInfo 출력 enum(09.18.9 PU8g1 — EnginePlume 엔진 enum 테이블).
     "ESplitScreenType": "PlumeSplitScreenType", "ENiagaraOrientationAxis": "PlumeOrientationAxis",
+    # 정적·스켈레탈 메시 모듈 enum(9.20.12 PU8g3d — 라이브러리 enum 여섯).
+    "ENiagara_StaticSamplingMode": "PlumeStaticMeshSamplingMode",
+    "ENiagara_StaticSocketMode": "PlumeStaticMeshSocketMode",
+    "ENiagara_StaticTriangleMode": "PlumeStaticMeshTriangleMode",
+    "ENiagara_StaticVertexMode": "PlumeStaticMeshVertexMode",
+    "ENiagaraSkelMeshPositionSamplingMode": "PlumeSkeletalMeshPositionSamplingMode",
+    "ENiagaraSkelMeshTransforms": "PlumeSkeletalMeshTransforms",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
@@ -175,7 +183,8 @@ DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
               "NiagaraDataInterfaceExport": "ExportPort",
               "NiagaraDataInterfaceParticleRead": "ParticleReadPort",
               "NiagaraDataInterfaceCamera": "CameraPort",
-              "NiagaraDataInterfaceDebugDraw": "DebugDrawPort"}
+              "NiagaraDataInterfaceDebugDraw": "DebugDrawPort",
+              "NiagaraDataInterfaceStaticMesh": "StaticMeshPort"}
 # 렌더러 정보 DI class → 렌더러 참조 UE 칸(09.14.11 PU8f3). 스크립트 원본은 렌더러가 없어 빈 참조만 옮긴다.
 RENDERER_INFO_FIELDS = {"NiagaraDataInterfaceSpriteRendererInfo": "SpriteRenderer",
                         "NiagaraDataInterfaceMeshRendererInfo": "MeshRenderer"}
@@ -204,6 +213,53 @@ UE_GPU_SYNC_MODES = {f"ENiagaraGpuSyncMode::{mode}": mode
 UE_EXPORT_GPU_MODES = {f"ENDIExport_GPUAllocationMode::{mode}": mode for mode in ("FixedSize", "PerParticle")}
 # UE UObject 타입 참조다(Export handler binding의 타입 — UE 생성자가 UObject로 정한다).
 UE_OBJECT_TYPE = "/Script/CoreUObject.Object"
+# UE int 타입 참조다(StaticMesh LODIndexUserParameter의 타입 — UE 생성자가 GetIntDef로 정한다).
+UE_INT_TYPE = "/Script/Niagara.NiagaraInt32"
+# binding 타입 오류 글의 타입 이름이다.
+UE_TYPE_LABELS = {UE_OBJECT_TYPE: "UObject", UE_INT_TYPE: "int"}
+# UE ENDIStaticMesh_SourceMode 글 → Rocks PlumeStaticMeshSourceMode 열거자(같은 이름 — 9.20.12 PU8g3d).
+UE_STATIC_MESH_SOURCE_MODES = {f"ENDIStaticMesh_SourceMode::{mode}": mode
+                               for mode in ("Default", "Source", "AttachParent", "DefaultMeshOnly",
+                                            "MeshParameterBinding")}
+# StaticMesh DI 값 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceStaticMesh 칸 초기값).
+STATIC_MESH_PORT_FLAGS = {"bCaptureTransformsPerFrame": ("captureTransformsPerFrame", True),
+                          "bUsePhysicsBodyVelocity": ("usePhysicsBodyVelocity", False),
+                          "bAllowSamplingFromStreamingLODs": ("allowSamplingFromStreamingLods", False)}
+STATIC_MESH_PORT_INTS = {"LODIndex": ("lodIndex", 0), "InstanceIndex": ("instanceIndex", -1)}
+# 메시 참조 칸 — 경로가 있으면 ConvertError(PUD360). 빈 참조는 칸을 내지 않는다(빈 soft 참조가 기본값).
+STATIC_MESH_PORT_MESHES = ("PreviewMesh", "DefaultMesh")
+# 레벨 Actor 참조 칸 — 값이 있으면 Warning 뒤 비운다(9.20.12). Source_DEPRECATED는 UE PostLoad가 옮기는 옛 칸이다.
+STATIC_MESH_PORT_ACTORS = ("SoftSourceActor", "Source_DEPRECATED")
+# 저장 값이 아닌 칸(Transient) — 있으면 무시한다.
+STATIC_MESH_PORT_IGNORED = ("SourceComponent", "ChangeId")
+# 판 0 함수 이름 → 지금 이름(UE UpgradeFunctionCall 2556–2575 — StaticMeshPortDesc.cpp VersionZeroRenames 미러).
+STATIC_MESH_V0_RENAMES = {
+    "RandomSection": "DeprecatedRandomSection", "RandomTriCoord": "DeprecatedRandomTriCoord",
+    "RandomTriCoordOnSection": "DeprecatedRandomTriCoordOnSection",
+    "GetVertexPosition": "DeprecatedGetVertexPosition", "GetVertexPositionWS": "DeprecatedGetVertexPositionWS",
+    "GetTriPosition": "DeprecatedGetTriPosition", "GetTriPositionWS": "DeprecatedGetTriPositionWS",
+    "GetTriNormal": "DeprecatedGetTriNormal", "GetTriNormalWS": "DeprecatedGetTriNormalWS",
+    "GetTriTangents": "DeprecatedGetTriTangents", "GetTriTangentsWS": "DeprecatedGetTriTangentsWS",
+    "GetTriColor": "DeprecatedGetTriColor", "GetTriUV": "DeprecatedGetTriUV",
+    "GetTriPositionAndVelocityWS": "DeprecatedGetTriPositionAndVelocityWS",
+    "GetMeshLocalToWorldInverseTransposed": "GetLocalToWorldInverseTransposed",
+}
+# 판 올리기 뒤 이름으로 본 PUD349 함수(결과가 UE와 일부러 다를 수 있는 함수 — 9.20.7절 고침 자리). WS 함수는
+# 컴포넌트 없는 변환의 tile offset·역전치·기저, 소켓은 크기와 빈 필터 목록, 섹션은 한 번 찾기와 삼각형 0 섹션이다.
+STATIC_MESH_PUD349_FUNCTIONS = frozenset((
+    "GetVertexWS", "GetVertexWSInterpolated", "GetTriangleWS", "GetTriangleWSInterpolated",
+    "GetFilteredTriangleAt", "GetUnfilteredTriangleAt",
+    "GetSocketTransformWS", "GetSocketTransformWSInterpolated", "GetFilteredSocketTransformWS",
+    "GetFilteredSocketTransformWSInterpolated", "GetUnfilteredSocketTransform", "GetUnfilteredSocketTransformWS",
+    "GetUnfilteredSocketTransformWSInterpolated", "GetUnfilteredSocket", "RandomUnfilteredSocket",
+    "GetSectionTriangleAt", "RandomFilteredSection", "RandomUnfilteredSection", "DeprecatedRandomSection",
+    "GetMeshBoundsWS", "GetLocalToWorld", "GetLocalToWorldInverseTransposed", "SetInstanceIndex",
+    "DeprecatedGetVertexPositionWS", "DeprecatedGetTriPositionWS", "DeprecatedGetTriPositionAndVelocityWS",
+    "DeprecatedGetTriNormalWS", "DeprecatedGetTriTangentsWS", "GetTriangleCoordAtUV", "GetTriangleCoordInAabb",
+))
+# UE에 서명·CPU 결합·GPU HLSL이 모두 없는 VC 필터 함수(판 올리기 전·뒤 이름 — PUD353).
+STATIC_MESH_VC_FILTER_FUNCTIONS = ("RandomTriCoordUsingVertexColorFilter",
+                                   "DeprecatedRandomTriCoordUsingVertexColorFilter")
 # 벡터 원소 꼴 → 리플렉션 JSON 성분 이름(CoreTypeBindings Vec2·Vec3·Vec4·Quat·LinearColor 미러).
 ARRAY_COMPONENTS = {"vec2": ("x", "y"), "vec3": ("x", "y", "z"), "position": ("x", "y", "z"),
                     "vec4": ("x", "y", "z", "w"), "quat": ("x", "y", "z", "w"), "color": ("r", "g", "b", "a")}
@@ -468,10 +524,10 @@ def convert_array_port(di_class, props, where):
                              for index, value in enumerate(values)]}
 
 
-def convert_data_port(di_class, props, where):
+def convert_data_port(di_class, props, where, warnings):
     """데이터만 쓰는 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.12.6 PU8f1, 배열은 09.13.8 PU8f2,
     렌더러 정보는 09.14.11 PU8f3). 생략된 태그는 UE 기본값(Seed 0, BindingMode Other, EmitterName 빈 이름,
-    빈 렌더러 참조)이고 모르는 칸과 렌더러 객체 경로는 ConvertError다."""
+    빈 렌더러 참조)이고 모르는 칸과 렌더러 객체 경로는 ConvertError다. warnings는 StaticMesh 포트가 쓴다."""
     if di_class in ARRAY_PORTS:
         return convert_array_port(di_class, props, where)
     port = DATA_PORTS[di_class]
@@ -502,6 +558,8 @@ def convert_data_port(di_class, props, where):
         return port, convert_camera_port(props, where)
     if di_class == "NiagaraDataInterfaceDebugDraw":
         return port, convert_debug_draw_port(props, where)
+    if di_class == "NiagaraDataInterfaceStaticMesh":
+        return port, convert_static_mesh_port(props, where, warnings)
     if di_class == "NiagaraDataInterfaceParticleRead":
         # 옛 칸 EmitterName(FString)이 비지 않으면 UE PostLoad처럼 Other 결합으로 이긴다(09.16.9 PU8f5).
         unknown = set(props) - {"EmitterBinding", "EmitterName"}
@@ -547,6 +605,97 @@ def convert_debug_draw_port(props, where):
     if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count < UINT32_LIMIT:
         raise ConvertError(f"{where}.OverrideMaxLineInstances: {count!r} is not a uint32")
     return {field: count}
+
+
+def convert_static_mesh_port(props, where, warnings):
+    """StaticMesh DI 칸 → StaticMeshPort 속성(9.20.12 PU8g3d). 생략된 태그는 UE 기본값(Default, 참·거짓·거짓,
+    LOD 0, instance −1, 빈 목록·binding)이다. 메시 참조 경로는 ConvertError(PUD360 — 에셋 대응은 시스템 변환 PU20),
+    레벨 Actor 참조는 Warning 뒤 비운다. 모르는 칸은 ConvertError다."""
+    known = {"SourceMode", "SectionFilter", "LODIndexUserParameter", "MeshParameterBinding", "FilteredSockets"}
+    known |= set(STATIC_MESH_PORT_FLAGS) | set(STATIC_MESH_PORT_INTS) | set(STATIC_MESH_PORT_MESHES)
+    known |= set(STATIC_MESH_PORT_ACTORS) | set(STATIC_MESH_PORT_IGNORED)
+    unknown = set(props) - known
+    if unknown:
+        raise ConvertError(f"{where}: unknown NiagaraDataInterfaceStaticMesh fields {sorted(unknown)}")
+    for field in STATIC_MESH_PORT_MESHES:
+        if object_reference_set(props.get(field), f"{where}.{field}"):
+            raise ConvertError(f"{where}.{field}: mesh {props[field]!r} cannot be carried "
+                               "(mesh references are converted with systems, PU20)")
+    for field in STATIC_MESH_PORT_ACTORS:
+        if object_reference_set(props.get(field), f"{where}.{field}"):
+            warnings.append(f"{where}.{field}: {props[field]!r} is a level reference and is not converted")
+    mode = props.get("SourceMode", "ENDIStaticMesh_SourceMode::Default")
+    if mode not in UE_STATIC_MESH_SOURCE_MODES:
+        raise ConvertError(f"{where}.SourceMode: {mode!r} has no Rocks value")
+    properties = {"sourceMode": UE_STATIC_MESH_SOURCE_MODES[mode]}
+    section_filter = props.get("SectionFilter", {"_struct": "NDIStaticMeshSectionFilter"})
+    if not isinstance(section_filter, dict) or section_filter.get("_struct") != "NDIStaticMeshSectionFilter" or \
+            set(section_filter) - {"_struct", "AllowedMaterialSlots"}:
+        raise ConvertError(f"{where}.SectionFilter: not a NDIStaticMeshSectionFilter")
+    slots = section_filter.get("AllowedMaterialSlots", [])
+    if not isinstance(slots, list):
+        raise ConvertError(f"{where}.SectionFilter.AllowedMaterialSlots: not an array")
+    properties["sectionFilter"] = {"allowedMaterialSlots": [
+        int32_value(slot, f"{where}.SectionFilter.AllowedMaterialSlots[{index}]") for index, slot in enumerate(slots)]}
+    for ue_field, (field, default) in STATIC_MESH_PORT_FLAGS.items():
+        value = props.get(ue_field, default)
+        if not isinstance(value, bool):
+            raise ConvertError(f"{where}.{ue_field}: {value!r} is not a bool")
+        properties[field] = value
+    for ue_field, (field, default) in STATIC_MESH_PORT_INTS.items():
+        properties[field] = int32_value(props.get(ue_field, default), f"{where}.{ue_field}")
+    # UE 생성자가 LOD binding은 int, 메시 binding은 UObject로 정한다. 메시 binding은 편집기가 고른 User 매개변수의
+    # 타입(Actor·컴포넌트·메시 class — AdditionalAllowedClasses)을 따라가므로 타입을 보지 않는다. Rocks binding은
+    # 이름만 두고 실행 때 이름으로 푼다(9.10절).
+    properties["lodIndexUserParameter"] = {
+        "name": user_parameter_name(props.get("LODIndexUserParameter"), f"{where}.LODIndexUserParameter",
+                                    UE_INT_TYPE)}
+    properties["meshParameterBinding"] = {
+        "name": user_parameter_name(props.get("MeshParameterBinding"), f"{where}.MeshParameterBinding", None)}
+    sockets = props.get("FilteredSockets", [])
+    if not isinstance(sockets, list) or not all(isinstance(socket, str) for socket in sockets):
+        raise ConvertError(f"{where}.FilteredSockets: not an array of names")
+    # UE NAME_None은 빈 이름이다(convert_emitter_binding과 같다).
+    properties["filteredSockets"] = ["" if socket == "None" else socket for socket in sockets]
+    return properties
+
+
+def object_reference_set(value, where):
+    """객체 참조 칸 값이 무엇을 가리키는지(uasset_reader 꼴: 강한 참조 {"ref": 경로}, soft 참조 "패키지.에셋[:하위]"
+    글 또는 soft 경로 목록 번호 {"softIndex": n}). 태그가 없거나 빈 경로면 거짓이다. 번호는 UE가 기본값(null)과 다른
+    값만 저장하므로 늘 참이다. 다른 꼴은 ConvertError다."""
+    if value is None:
+        return False
+    if isinstance(value, dict) and set(value) == {"ref"} and isinstance(value["ref"], str):
+        return bool(value["ref"])
+    if isinstance(value, dict) and set(value) == {"softIndex"}:
+        return True
+    if isinstance(value, str):
+        return value not in ("", ".", "None.None")
+    raise ConvertError(f"{where}: {value!r} is not an object reference")
+
+
+def user_parameter_name(binding, where, expected_type):
+    """FNiagaraUserParameterBinding 칸 → 매개변수 이름(UE NAME_None은 빈 이름). 칸이 없으면 빈 이름이다. 타입 칸이
+    있고 expected_type이 주어졌는데 다르면 ConvertError다(None이면 타입을 보지 않는다)."""
+    if binding is None:
+        return ""
+    if not isinstance(binding, dict) or binding.get("_struct", "NiagaraUserParameterBinding") != \
+            "NiagaraUserParameterBinding" or set(binding) - {"_struct", "Parameter"}:
+        raise ConvertError(f"{where}: not a NiagaraUserParameterBinding")
+    parameter = binding.get("Parameter", {})
+    if not isinstance(parameter, dict) or set(parameter) - {"_struct", "name", "Name", "type", "data"}:
+        raise ConvertError(f"{where}.Parameter: not a parameter variable")
+    name = parameter.get("name", parameter.get("Name", ""))
+    if not isinstance(name, str):
+        raise ConvertError(f"{where}: {name!r} is not a name")
+    kind = parameter.get("type")
+    if kind is not None and expected_type is not None:
+        inner = kind.get("ClassStructOrEnum") if isinstance(kind, dict) else None
+        ref = inner.get("ref") if isinstance(inner, dict) else None
+        if ref != expected_type:
+            raise ConvertError(f"{where}: type {ref!r} is not {UE_TYPE_LABELS[expected_type]}")
+    return "" if name == "None" else name
 
 
 def convert_emitter_binding(props, where):
@@ -602,25 +751,8 @@ def convert_export_port(props, where):
                             "GPUAllocationPerParticleSize"}
     if unknown:
         raise ConvertError(f"{where}: unknown NiagaraDataInterfaceExport fields {sorted(unknown)}")
-    name = ""
-    binding = props.get("CallbackHandlerParameter")
-    if binding is not None:
-        if not isinstance(binding, dict) or binding.get("_struct", "NiagaraUserParameterBinding") != \
-                "NiagaraUserParameterBinding" or set(binding) - {"_struct", "Parameter"}:
-            raise ConvertError(f"{where}.CallbackHandlerParameter: not a NiagaraUserParameterBinding")
-        parameter = binding.get("Parameter", {})
-        if not isinstance(parameter, dict) or set(parameter) - {"_struct", "name", "Name", "type", "data"}:
-            raise ConvertError(f"{where}.CallbackHandlerParameter.Parameter: not a parameter variable")
-        name = parameter.get("name", parameter.get("Name", ""))
-        if not isinstance(name, str):
-            raise ConvertError(f"{where}.CallbackHandlerParameter: {name!r} is not a name")
-        name = "" if name == "None" else name
-        kind = parameter.get("type")
-        if kind is not None:
-            inner = kind.get("ClassStructOrEnum") if isinstance(kind, dict) else None
-            ref = inner.get("ref") if isinstance(inner, dict) else None
-            if ref != UE_OBJECT_TYPE:
-                raise ConvertError(f"{where}.CallbackHandlerParameter: type {ref!r} is not UObject")
+    name = user_parameter_name(props.get("CallbackHandlerParameter"), f"{where}.CallbackHandlerParameter",
+                               UE_OBJECT_TYPE)
     mode = props.get("GPUAllocationMode", "ENDIExport_GPUAllocationMode::FixedSize")
     if mode not in UE_EXPORT_GPU_MODES:
         raise ConvertError(f"{where}.GPUAllocationMode: {mode!r} has no Rocks value")
@@ -671,6 +803,16 @@ def parse_default(text, type_name, enum_value=None):
         return struct.pack("<i", -1 if text.lower() == "true" else 0)
     if type_name == "int":
         return struct.pack("<i", parse_int_default(text))
+    if type_name == "id":
+        # UE FNiagaraEditorNiagaraIDTypeUtilities::SetValueFromPinDefaultString: "0"은 기본 ID(INDEX_NONE 둘 —
+        # NiagaraConstants가 쓰는 옛 값), 아니면 ","로 나눈(빈 조각 버림) 두 int32(LexTryParseString)다. UE는
+        # 실패하면 값을 두지 않는다(타입 0). 여기서는 멈춘다.
+        if text == "0":
+            return struct.pack("<2i", -1, -1)
+        parts = [part for part in text.split(",") if part]
+        if len(parts) != 2:
+            raise ConvertError(f"default {text!r} for id")
+        return struct.pack("<2i", parse_int_default(parts[0]), parse_int_default(parts[1]))
     if type_name in STRUCT_BYTES:
         # 구조체 핀 기본값 글은 그래프에 아직 없다(빈 글 = 타입 0). 나오면 꼴을 정할 때까지 멈춘다.
         raise ConvertError(f"struct default {text!r} for {type_name}")
@@ -1012,6 +1154,18 @@ def convert(spec):
     warnings = spec.get("warnings")
     if warnings is None:
         warnings = []
+
+    # StaticMesh 포트 호출 가운데 결과가 UE와 일부러 다를 수 있는 함수(판 올리기 뒤 이름 — 9.20.12 PU8g3d).
+    static_mesh_pud349 = set()
+
+    def note_static_mesh_call(name, function, version):
+        if function in STATIC_MESH_VC_FILTER_FUNCTIONS:
+            warnings.append(f"{name}: {function} has no implementation in Unreal (neither CPU nor GPU); "
+                            "the call is an unknown function")
+        if version < 1:
+            function = STATIC_MESH_V0_RENAMES.get(function, function)
+        if function in STATIC_MESH_PUD349_FUNCTIONS:
+            static_mesh_pud349.add(function)
 
     def node_id(name):
         return str(uuid.uuid5(NAMESPACE, prefix + name))
@@ -1482,7 +1636,8 @@ def convert(spec):
                     port, port_properties, lut = convert_curve_port(di["class"], di.get("props", {}), where,
                                                                     warnings)
                 elif di["class"] in DATA_PORTS:
-                    port, port_properties = convert_data_port(di["class"], di.get("props", {}), where)
+                    port, port_properties = convert_data_port(di["class"], di.get("props", {}), where,
+                                                              warnings)
                     lut = None
                 else:
                     raise ConvertError(f"{name}: data interface default of {value['name']!r} is a {di['class']} "
@@ -1691,6 +1846,8 @@ def convert(spec):
                 raise ConvertError(f"{name}: function version {version!r} is not a uint32")
             if version:
                 call["functionVersion"] = version
+            if port_class == "NiagaraDataInterfaceStaticMesh":
+                note_static_mesh_call(name, props["Signature"]["Name"], version)
             specifiers = convert_function_specifiers(props, name, warnings)
             if specifiers:
                 call["specifiers"] = specifiers
@@ -1784,6 +1941,10 @@ def convert(spec):
                 item["defaultBinding"] = binding
         variables.append(item)
 
+    if static_mesh_pud349:
+        # 차이의 내용은 PUD349 한 곳에 둔다. 스크립트마다 한 줄이다(9.20.12).
+        warnings.append(f"{spec['path']}: calls functions whose results differ from Unreal by design "
+                        f"(Plume PUD349): {', '.join(sorted(static_mesh_pud349))}")
     graph_id = str(uuid.uuid5(NAMESPACE, prefix + "graph"))
     version = {"id": spec["version_id"], "properties": spec["properties"]}
     if variables:

@@ -112,5 +112,23 @@ inline constexpr StringView PlumeSystemInactiveModeTypeName = "PlumeSystemInacti
 // UE ENiagaraOrientationAxis: XAxis, YAxis, ZAxis(DebugDraw 지속 원기둥 축 — Docs/Design/Plume/
 // 09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md 9.19.9절).
 inline constexpr StringView PlumeOrientationAxisTypeName = "PlumeOrientationAxis";
+// 정적·스켈레탈 메시 모듈 enum이다(Docs/Design/Plume/09-DataPorts/
+// 09.20.10-Pu8g3EditorTestsDecisions.ko.md 9.20.12절 — 엔진 원본 StaticMeshLocation 등).
+// UE ENiagara_StaticSamplingMode: Triangles, Sockets, Vertices.
+inline constexpr StringView PlumeStaticMeshSamplingModeTypeName = "PlumeStaticMeshSamplingMode";
+// UE ENiagara_StaticSocketMode: Random (All Sockets), Random (Filtered Sockets), Direct (All
+// Sockets), Direct (Filtered Sockets).
+inline constexpr StringView PlumeStaticMeshSocketModeTypeName = "PlumeStaticMeshSocketMode";
+// UE ENiagara_StaticTriangleMode: Random (All Triangles), Random (Section Filter), Direct (All
+// Triangles), Direct (Section Filter).
+inline constexpr StringView PlumeStaticMeshTriangleModeTypeName = "PlumeStaticMeshTriangleMode";
+// UE ENiagara_StaticVertexMode: Random Vertex, Direct Vertex.
+inline constexpr StringView PlumeStaticMeshVertexModeTypeName = "PlumeStaticMeshVertexMode";
+// UE ENiagaraSkelMeshPositionSamplingMode: Apply (Rigid), Apply (Soft), Output(SkeletalMesh 포트도
+// 쓴다 — PU8g4).
+inline constexpr StringView PlumeSkeletalMeshPositionSamplingModeTypeName =
+    "PlumeSkeletalMeshPositionSamplingMode";
+// UE ENiagaraSkelMeshTransforms: Simulation, World, Local, Sampled Mesh, Mesh Particle.
+inline constexpr StringView PlumeSkeletalMeshTransformsTypeName = "PlumeSkeletalMeshTransforms";
 
 } // namespace rocks

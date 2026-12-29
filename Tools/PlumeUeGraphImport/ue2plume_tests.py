@@ -51,8 +51,10 @@ PATH = "Test/Graph"
 INPUT = "NiagaraNodeInput_0"
 CURVE_DI = "/Script/Niagara.NiagaraDataInterfaceCurve"
 VECTOR2_CURVE_DI = "/Script/Niagara.NiagaraDataInterfaceVector2DCurve"
-# 아직 포트 대응이 없는 DI(dataPort 막힘 예 — PU8f3에서 렌더러 정보 DI가 대응을 얻어 바꿈).
-UNMAPPED_DI = "/Script/Niagara.NiagaraDataInterfaceStaticMesh"
+# 포트 대응이 없는 DI(dataPort 막힘 예). 실제 UE class를 쓰면 그 포트 단계마다 바꿔야 해서(PU8f3 렌더러 정보,
+# PU8g3 StaticMesh) 대응이 생길 일이 없는 이름을 쓴다.
+UNMAPPED_DI_CLASS = "NiagaraDataInterfaceUnmappedForTests"
+UNMAPPED_DI = f"/Script/Niagara.{UNMAPPED_DI_CLASS}"
 CURL_NOISE_DI = "/Script/Niagara.NiagaraDataInterfaceCurlNoise"
 EMITTER_PROPERTIES_DI = "/Script/Niagara.NiagaraDataInterfaceEmitterProperties"
 EMITTER_BINDING = "NiagaraDataInterfaceEmitterBinding"
@@ -748,7 +750,7 @@ def test_curve_rejected_subobjects():
     unmapped = curve_input(INPUT, "Di", UNMAPPED_DI)
     return (curve_fails({"CurveAsset": {"ref": "/Game/Curves.Lathe"}}, "CurveAsset is set")
             and curve_graph({"CurveAsset": {"ref": ""}})[0]["version"]["portDefaults"][0]["class"] == "CurvePort"
-            and raises([unmapped], "no port rule", [curve_di(INPUT, "Di", {}, "NiagaraDataInterfaceStaticMesh")])
+            and raises([unmapped], "no port rule", [curve_di(INPUT, "Di", {}, UNMAPPED_DI_CLASS)])
             and raises([curve_input(INPUT, None)], "has no data interface object")
             and raises([curve_input(INPUT, "Missing")], "is not an export"))
 
@@ -1189,6 +1191,171 @@ def test_debug_draw_specifiers():
             and len(stored_warnings) == 1 and "CompilerTagKey" in stored_warnings[0])
 
 
+STATIC_MESH_DI_CLASS = "NiagaraDataInterfaceStaticMesh"
+STATIC_MESH_DI = f"/Script/Niagara.{STATIC_MESH_DI_CLASS}"
+STATIC_MESH_PATH = "/Game/Meshes/Rock.Rock"
+
+
+def test_static_mesh_port_mapping():
+    # StaticMesh DI(9.20.12 PU8g3d): 칸을 옮기고 생략된 태그는 UE 기본값(Default, 참·거짓·거짓, LOD 0, instance −1,
+    # 빈 목록·binding)이다. 메시 경로는 ConvertError(PUD360), 빈 참조는 칸을 내지 않는다. 레벨 Actor 참조는 Warning
+    # 뒤 비우고, Transient 칸은 무시한다. 모르는 칸·enum·타입이 다른 값은 ConvertError다.
+    cls, ref = STATIC_MESH_DI_CLASS, STATIC_MESH_DI
+
+    def read(props):
+        document, warnings, luts = curve_graph(props, cls, ref)
+        entry = document["version"]["portDefaults"][0]
+        return (None if luts or entry["class"] != "StaticMeshPort" else entry["properties"]), warnings
+
+    def fails(props, text):
+        return curve_fails(props, text, cls, ref)
+
+    def binding(name, type_ref):
+        parameter = {"name": name}
+        if type_ref is not None:
+            parameter["type"] = {"ClassStructOrEnum": {"ref": type_ref}}
+        return {"_struct": "NiagaraUserParameterBinding", "Parameter": parameter}
+
+    defaults = {"sourceMode": "Default", "sectionFilter": {"allowedMaterialSlots": []},
+                "captureTransformsPerFrame": True, "usePhysicsBodyVelocity": False,
+                "allowSamplingFromStreamingLods": False, "lodIndex": 0, "instanceIndex": -1,
+                "lodIndexUserParameter": {"name": ""}, "meshParameterBinding": {"name": ""}, "filteredSockets": []}
+    written = {"SourceMode": "ENDIStaticMesh_SourceMode::MeshParameterBinding",
+               "SectionFilter": {"_struct": "NDIStaticMeshSectionFilter", "AllowedMaterialSlots": [1, 3]},
+               "bCaptureTransformsPerFrame": False, "bUsePhysicsBodyVelocity": True,
+               "bAllowSamplingFromStreamingLODs": True, "LODIndex": -2, "InstanceIndex": 4,
+               "LODIndexUserParameter": binding("User.Lod", INT),
+               "MeshParameterBinding": binding("User.Mesh", "/Script/Engine.StaticMeshComponent"),
+               "FilteredSockets": ["Muzzle", "None"]}
+    default_values, default_warnings = read({})
+    written_values, written_warnings = read(written)
+    # 빈 참조(태그가 있어도 빈 경로)는 옮길 값이 없다. Transient 칸은 저장 값이 아니라 무시한다.
+    empty_values, empty_warnings = read({"PreviewMesh": "", "DefaultMesh": {"ref": ""}, "SoftSourceActor": "None.None",
+                                         "Source_DEPRECATED": {"ref": ""}, "SourceComponent": {"ref": ""},
+                                         "ChangeId": 3})
+    actor_values, actor_warnings = read({"SoftSourceActor": "/Game/Maps/Level.Level:PersistentLevel.Rock_1"})
+    legacy_values, legacy_warnings = read({"Source_DEPRECATED": {"ref": "Level.PersistentLevel.Rock_1"}})
+    modes = ("Default", "Source", "AttachParent", "DefaultMeshOnly", "MeshParameterBinding")
+    checks = [
+        default_values == defaults and not default_warnings,
+        written_values == {"sourceMode": "MeshParameterBinding", "sectionFilter": {"allowedMaterialSlots": [1, 3]},
+                           "captureTransformsPerFrame": False, "usePhysicsBodyVelocity": True,
+                           "allowSamplingFromStreamingLods": True, "lodIndex": -2, "instanceIndex": 4,
+                           "lodIndexUserParameter": {"name": "User.Lod"},
+                           "meshParameterBinding": {"name": "User.Mesh"}, "filteredSockets": ["Muzzle", ""]}
+        and not written_warnings,
+        empty_values == defaults and not empty_warnings,
+        actor_values == defaults and len(actor_warnings) == 1
+        and "SoftSourceActor" in actor_warnings[0] and "is a level reference" in actor_warnings[0],
+        legacy_values == defaults and len(legacy_warnings) == 1 and "Source_DEPRECATED" in legacy_warnings[0],
+        # binding 타입 칸이 없으면 UE 생성자 타입이다. 메시 binding은 편집기가 고른 매개변수 타입을 따른다.
+        read({"LODIndexUserParameter": binding("User.Lod", None)})[0]["lodIndexUserParameter"] == {"name": "User.Lod"},
+        read({"MeshParameterBinding": binding("User.Actor", "/Script/Engine.Actor")})[0]["meshParameterBinding"]
+        == {"name": "User.Actor"},
+        fails({"LODIndexUserParameter": binding("User.Lod", "/Script/Niagara.NiagaraFloat")}, "is not int"),
+        fails({"MeshParameterBinding": {"_struct": "NiagaraVariable"}}, "not a NiagaraUserParameterBinding"),
+        fails({"PreviewMesh": STATIC_MESH_PATH}, "mesh references are converted with systems, PU20"),
+        fails({"PreviewMesh": {"softIndex": 0}}, "mesh references are converted with systems, PU20"),
+        fails({"DefaultMesh": {"ref": STATIC_MESH_PATH}}, "mesh references are converted with systems, PU20"),
+        fails({"DefaultMesh": 3}, "is not an object reference"),
+        fails({"SourceMode": "ENDIStaticMesh_SourceMode::Bogus"}, "has no Rocks value"),
+        fails({"SectionFilter": {"_struct": "NDIStaticMeshSectionFilter", "Banned": [1]}},
+              "not a NDIStaticMeshSectionFilter"),
+        fails({"SectionFilter": {"AllowedMaterialSlots": [1]}}, "not a NDIStaticMeshSectionFilter"),
+        fails({"SectionFilter": {"_struct": "NDIStaticMeshSectionFilter", "AllowedMaterialSlots": [1 << 31]}},
+              "AllowedMaterialSlots[0]"),
+        fails({"bCaptureTransformsPerFrame": 1}, "is not a bool"),
+        fails({"LODIndex": 1 << 31}, "LODIndex"),
+        fails({"InstanceIndex": True}, "InstanceIndex"),
+        fails({"FilteredSockets": [3]}, "not an array of names"),
+        fails({"Other": 1}, "unknown NiagaraDataInterfaceStaticMesh fields"),
+    ]
+    checks.extend(read({"SourceMode": f"ENDIStaticMesh_SourceMode::{mode}"})[0]["sourceMode"] == mode
+                  for mode in modes)
+    return all(checks)
+
+
+def test_id_defaults():
+    # NiagaraID 핀 타입 → id(9.20.12 PU8g3d — StaticMeshLocation의 Particles.RibbonID). 기본값 글은 UE
+    # FNiagaraEditorNiagaraIDTypeUtilities 규칙이다: "0"은 기본 ID(−1, −1), 아니면 ","로 나눈(빈 조각 버림) 두 int32.
+    # 조각 수가 다르거나 int가 아니면 ConvertError다(UE는 값을 두지 않는다).
+    def value(text):
+        return struct.unpack("<2i", ue2plume.parse_default(text, "id"))
+
+    def fails(text):
+        try:
+            ue2plume.parse_default(text, "id")
+        except ConvertError:
+            return True
+        return False
+
+    return (ue2plume.rocks_type("/Script/Niagara.NiagaraID") == "id"
+            and value("0") == (-1, -1) and value("-1,-1") == (-1, -1) and value("3,9") == (3, 9)
+            and value(" 3,9") == (3, 9) and value("3,,9") == (3, 9) and ue2plume.parse_default("", "id") is None
+            and fails("1,2,3") and fails("5") and fails("x,1") and fails("1,2147483648"))
+
+
+def test_static_mesh_library_enums():
+    # 정적·스켈레탈 메시 모듈 enum 여섯(9.20.12 PU8g3d): UE 타입 → Plume 라이브러리 enum, 값은 UE 표 차례 번호다.
+    rocks = load_rocks_enums(ENGINE)
+    expected = {
+        "ENiagara_StaticSamplingMode": ("PlumeStaticMeshSamplingMode", ["Triangles", "Sockets", "Vertices"]),
+        "ENiagara_StaticSocketMode": ("PlumeStaticMeshSocketMode", ["RandomAllSockets", "RandomFilteredSockets",
+                                                                     "DirectAllSockets", "DirectFilteredSockets"]),
+        "ENiagara_StaticTriangleMode": ("PlumeStaticMeshTriangleMode", ["RandomAllTriangles", "RandomSectionFilter",
+                                                                         "DirectAllTriangles",
+                                                                         "DirectSectionFilter"]),
+        "ENiagara_StaticVertexMode": ("PlumeStaticMeshVertexMode", ["RandomVertex", "DirectVertex"]),
+        "ENiagaraSkelMeshPositionSamplingMode": ("PlumeSkeletalMeshPositionSamplingMode",
+                                                 ["ApplyRigid", "ApplySoft", "Output"]),
+        "ENiagaraSkelMeshTransforms": ("PlumeSkeletalMeshTransforms",
+                                       ["Simulation", "World", "Local", "SampledMesh", "MeshParticle"]),
+    }
+    checks = []
+    for ue, (plume, names) in expected.items():
+        checks.append(ue2plume.rocks_type(f"/Niagara/Enums/{ue}.{ue}") == plume)
+        checks.append(rocks[plume] == dict(enumerate(names)))
+    return all(checks) and len(checks) == 2 * len(expected)
+
+
+def test_static_mesh_call_notes():
+    # StaticMesh 호출 알림(9.20.12 PU8g3d): PUD349 함수를 부르는 스크립트마다 warnings 한 줄(판 올리기 뒤 이름,
+    # 정렬), VC 필터 함수는 호출마다 한 줄이다. 판 0의 옛 이름은 판 올리기 이름으로 본다(RandomSection은 판 0에서만
+    # DeprecatedRandomSection — 지금 RandomSection은 PUD349 함수가 아니다).
+    cls, ref = STATIC_MESH_DI_CLASS, STATIC_MESH_DI
+
+    def convert_calls(signatures):
+        calls = [node("NiagaraNodeFunctionCall", f"Call{index}",
+                      [pin("StaticMesh", "in", ref, links=[f"{INPUT}.Mesh"]), pin("Out", "out", INT)],
+                      {"Signature": signature, "FunctionScript": {}, "FunctionDisplayName": f"Call{index}"})
+                 for index, signature in enumerate(signatures)]
+        nodes = [curve_input(INPUT, "Di", ref, "Mesh"), *calls]
+        graph = {"class": "NiagaraGraph", "name": "NiagaraGraph_0", "outer": SOURCE_OUTER,
+                 "props": {"Nodes": [{"ref": f"{GRAPH_OUTER}.{item['name']}"} for item in nodes]}}
+        warnings = []
+        convert({"engine": ENGINE, "content": None, "ue_exports": [graph, *nodes, curve_di(INPUT, "Di", {}, cls)],
+                 "source": SOURCE, "path": PATH, "role": "Module", "asset_id": ZERO_GUID, "version_id": ZERO_GUID,
+                 "properties": {}, "header": [], "warnings": warnings})
+        return warnings
+
+    latest = 4
+    plain = convert_calls([{"Name": "GetVertexCount", "FunctionVersion": latest},
+                           {"Name": "RandomSection", "FunctionVersion": latest}])
+    fixed = convert_calls([{"Name": "GetVertexWS", "FunctionVersion": latest},
+                           {"Name": "GetSectionTriangleAt", "FunctionVersion": latest},
+                           {"Name": "GetVertexWS", "FunctionVersion": latest}])
+    old = convert_calls([{"Name": "RandomSection"}, {"Name": "GetTriPositionWS"}, {"Name": "GetTriPosition"}])
+    color = convert_calls([{"Name": "RandomTriCoordUsingVertexColorFilter"},
+                           {"Name": "DeprecatedRandomTriCoordUsingVertexColorFilter", "FunctionVersion": latest}])
+    pud349 = "calls functions whose results differ from Unreal by design (Plume PUD349)"
+    vc = "has no implementation in Unreal (neither CPU nor GPU); the call is an unknown function"
+    return (not plain
+            and fixed == [f"{PATH}: {pud349}: GetSectionTriangleAt, GetVertexWS"]
+            and old == [f"{PATH}: {pud349}: DeprecatedGetTriPositionWS, DeprecatedRandomSection"]
+            and len(color) == 2 and all(vc in line for line in color)
+            and "RandomTriCoordUsingVertexColorFilter" in color[0])
+
+
 def test_port_call_function_specifiers():
     # 포트 함수 호출 노드에 UE FunctionSpecifiers(TMap<FName, FName>)를 원본 차례로 쓴다(09.16.9 PU8f5). 칸이
     # 없거나 빈 map이면 쓰지 않고, None 값은 빈 글이다. 쌍이 아니거나 이름이 아니거나 키가 없으면 ConvertError다.
@@ -1246,7 +1413,8 @@ def test_debug_draw_golden_header():
             and rows.findall(re.sub(r"\s+", " ", written)) == rows.findall(re.sub(r"\s+", " ", model)))
 
 
-TESTS = [test_camera_port_mapping, test_split_screen_enum, test_debug_draw_port_mapping, test_debug_draw_specifiers, test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
+TESTS = [test_static_mesh_port_mapping, test_id_defaults, test_static_mesh_library_enums, test_static_mesh_call_notes,
+         test_camera_port_mapping, test_split_screen_enum, test_debug_draw_port_mapping, test_debug_draw_specifiers, test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
          test_usage_selector_struct, test_mesh_tri_coordinate_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
          test_nested_module_alias, test_rich_curve_key_read, test_curve_omitted_defaults, test_curve_written_fields,
