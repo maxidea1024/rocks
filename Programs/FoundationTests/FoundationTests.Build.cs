@@ -98,6 +98,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSharedShapeSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSleepSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsSweepFaceTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsTriangleMeshSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsWeldSceneTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavCrowdUpstreamTests.cpp",

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -104,10 +105,18 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
         root = Path.GetFullPath(root);
         string definitionsDirectory = Path.Combine(Path.GetFullPath(projectFilesDirectory), DefinitionsDirectoryName);
         var copies = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        var copyPaths = new Dictionary<string, string>(ReferenceEqualityComparer.Instance);
+        var pool = new IntelliSenseValuePool();
         var notices = new SortedSet<string>(StringComparer.Ordinal);
         string mainName = layout?.MainProject ?? EngineProjectName;
-        bool UnderEngine(string path) => layout is null && engineRoots.Any(engineRoot => DirectoryPathOf(path, engineRoot));
-        bool UnderHeaderRoot(string path) => layout is not null && DirectoryPathOf(path, layout.HeaderRoot);
+        // 헤더 만여 개를 타깃·계획 수백 개의 디렉터리와 견준다. 디렉터리는 한 번만 펴고 경로는 이미 편 것(Path.GetFullPath)만 넘긴다.
+        string[] fullEngineRoots = [.. engineRoots.Select(Path.GetFullPath)];
+        string? headerRoot = layout is null ? null : Path.GetFullPath(layout.HeaderRoot);
+        // 루트의 out 아래 출력은 IsGeneratedOrHidden이 out만 보고 안다. 나머지(다른 자리에 둔 출력)만 하나씩 견준다.
+        string[] outputs = [.. plans.Select(plan => Path.GetFullPath(plan.Plan.OutputDirectory)).Distinct(NativeToolchains.PathComparer)
+            .Where(output => !Fingerprints.IsUnder(output, Path.Combine(root, "out")))];
+        bool UnderEngine(string path) => layout is null && fullEngineRoots.Any(engineRoot => Fingerprints.IsUnder(path, engineRoot));
+        bool UnderHeaderRoot(string path) => headerRoot is not null && Fingerprints.IsUnder(path, headerRoot);
 
         // 구성 순서는 처음 나온 순서가 아니라 NativeConfiguration 순서다(계획 목록 순서와 무관하게).
         string[] configurations = [.. plans.Select(plan => plan.Configuration).Distinct(StringComparer.Ordinal)
@@ -164,7 +173,7 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
                     .Concat(module.SourceDirectories.Select(directory => (directory, false))))
                 {
                     string full = Path.GetFullPath(directory);
-                    if (!enumerated.Add(full + (recursive ? "|r" : "|n")) || IsGeneratedOrHidden(full, root, plans))
+                    if (!enumerated.Add(full + (recursive ? "|r" : "|n")) || IsGeneratedOrHidden(full, root, outputs))
                     {
                         continue;
                     }
@@ -182,7 +191,7 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
 
                     foreach (string header in EnumerateHeaders(full, recursive))
                     {
-                        if (!IsGeneratedOrHidden(header, root, plans))
+                        if (!IsGeneratedOrHidden(header, root, outputs))
                         {
                             headers.Add(header);
                         }
@@ -207,7 +216,7 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
             }
 
             // 게임 모드는 루트 타깃도 후보다(가장 가까운 정의 디렉터리가 루트면 주 프로젝트).
-            string[] candidates = [.. targets.Where(target => (layout is not null || !engineTargets.Contains(target)) && DirectoryPathOf(path, definitionOf[target]))];
+            string[] candidates = [.. targets.Where(target => (layout is not null || !engineTargets.Contains(target)) && Fingerprints.IsUnder(path, definitionOf[target]))];
             if (candidates.Length != 0)
             {
                 int deepest = candidates.Max(target => definitionOf[target].Length);
@@ -250,9 +259,16 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
 
         string CopyOf(string content)
         {
-            string name = CopyName(content);
-            copies[name] = content;
-            return Path.Combine(definitionsDirectory, name);
+            // 계획이 든 정의 헤더 내용 문자열을 그 모듈의 모든 소스가 가리킨다. 이름(내용 해시)은 문자열마다 한 번 계산한다.
+            if (!copyPaths.TryGetValue(content, out string? path))
+            {
+                string name = CopyName(content);
+                copies[name] = content;
+                path = Path.Combine(definitionsDirectory, name);
+                copyPaths.Add(content, path);
+            }
+
+            return path;
         }
 
         IdeChoice? ChoiceOf(string target, string configuration, string source)
@@ -284,6 +300,7 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
             IdeProjectConfiguration[] projectConfigurations = [.. (engine ? engineTargets : headerOnly ? headerTargets : [name])
                 .SelectMany(target => configurations.Where(configuration => planOf.ContainsKey(target + "|" + configuration))
                     .Select(configuration => new IdeProjectConfiguration(target, configuration)))];
+            // Key는 값 번호를 구성 순서로 이은 짧은 글이다. 정규 텍스트를 이으면 소스 하나에 수백 KB라 만 개가 넘는 소스가 수 GB를 쓴다.
             var rows = new List<(string Path, SortedDictionary<string, IdeChoice?> Choices, SortedDictionary<string, IntelliSenseValues?> Values, string? Key)>();
             foreach (string source in sourcesOf.GetValueOrDefault(name) ?? [])
             {
@@ -293,17 +310,20 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
                 {
                     IdeChoice? choice = ChoiceOf(configuration.Target, configuration.Configuration, source);
                     choices[configuration.Key] = choice;
-                    values[configuration.Key] = choice is null ? null : Values(choice.Compile, choice.Plan, (_, content) => CopyOf(content));
+                    values[configuration.Key] = choice is null ? null : pool.Share(Values(choice.Compile, choice.Plan, (_, content) => CopyOf(content), pool));
                 }
 
                 // 이 프로젝트의 어느 구성에서도 컴파일되지 않으면(구성이 없는 엔진 프로젝트 등) 묶음이 없다.
                 string? key = values.Values.All(value => value is null)
                     ? null
-                    : string.Join("\u001e", values.Select(pair => pair.Key + "\u001d" + (pair.Value?.Canonical() ?? "-")));
+                    : string.Join(',', values.Values.Select(value => value is null ? "-" : pool.NumberOf(value).ToString(CultureInfo.InvariantCulture)));
                 rows.Add((source, choices, values, key));
             }
 
-            string[] keys = [.. rows.Select(row => row.Key).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+            // 묶음 번호는 값의 정규 텍스트 순서다(값 번호는 만난 순서라 쓰지 않는다). 텍스트는 서로 다른 묶음만큼만 만든다.
+            string[] keys = [.. rows.Where(row => row.Key is not null).DistinctBy(row => row.Key, StringComparer.Ordinal)
+                .OrderBy(row => string.Join("\u001e", row.Values.Select(pair => pair.Key + "\u001d" + (pair.Value?.Canonical() ?? "-"))), StringComparer.Ordinal)
+                .Select(row => row.Key!)];
             var numberOf = keys.Select((key, index) => (key, index)).ToDictionary(pair => pair.key, pair => pair.index, StringComparer.Ordinal);
             var bundles = new IdeBundle[keys.Length];
             var counts = new int[keys.Length];
@@ -333,36 +353,41 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
     /// </summary>
     public static IReadOnlyList<string> Verify(IntelliSenseModel model, IReadOnlyList<IdeTargetPlan> plans, string projectFilesDirectory)
     {
-        var failures = new List<string>();
-        foreach (IdeProject project in model.Projects)
+        // 구성마다 어느 계획이든 컴파일하는 소스다(모델과 따로 계획에서 바로 모은다).
+        var compiledIn = plans.GroupBy(plan => plan.Configuration, StringComparer.Ordinal).ToDictionary(group => group.Key,
+            group => group.SelectMany(plan => plan.Plan.Compiles).Select(compile => Path.GetFullPath(compile.Source)).ToHashSet(NativeToolchains.PathComparer),
+            StringComparer.Ordinal);
+        (IdeProject Project, IdeSourceFile File)[] files = [.. model.Projects.SelectMany(project => project.Sources.Select(file => (project, file)))];
+        var found = new List<string>?[files.Length];
+        // 파일끼리는 독립이라 병렬로 보고, 결과는 파일 순서로 잇는다.
+        Parallel.For(0, files.Length, index =>
         {
-            foreach (IdeSourceFile file in project.Sources)
+            (IdeProject project, IdeSourceFile file) = files[index];
+            var failures = new List<string>();
+            foreach (IdeProjectConfiguration configuration in project.Configurations)
             {
-                foreach (IdeProjectConfiguration configuration in project.Configurations)
+                IntelliSenseValues? value = file.Bundle is int bundle ? project.Bundles[bundle].Values[configuration.Key] : null;
+                IdeChoice? choice = file.Choices[configuration.Key];
+                if (value is null || choice is null)
                 {
-                    IntelliSenseValues? value = file.Bundle is int bundle ? project.Bundles[bundle].Values[configuration.Key] : null;
-                    IdeChoice? choice = file.Choices[configuration.Key];
-                    if (value is null || choice is null)
+                    bool compiled = compiledIn.TryGetValue(configuration.Configuration, out var compiledSources) && compiledSources.Contains(file.Path);
+                    if (compiled || (value is null) != (choice is null))
                     {
-                        bool compiled = plans.Any(plan => plan.Configuration == configuration.Configuration &&
-                            plan.Plan.Compiles.Any(compile => NativeToolchains.PathComparer.Equals(Path.GetFullPath(compile.Source), file.Path)));
-                        if (compiled || (value is null) != (choice is null))
-                        {
-                            failures.Add($"{project.Name} {configuration.Key}: {file.Path} has no IntelliSense values but is compiled in that configuration.");
-                        }
-
-                        continue;
+                        failures.Add($"{project.Name} {configuration.Key}: {file.Path} has no IntelliSense values but is compiled in that configuration.");
                     }
 
-                    if (RoundTrip(choice.Compile, choice.Plan, value, projectFilesDirectory) is string mismatch)
-                    {
-                        failures.Add($"{project.Name} {configuration.Key}: {mismatch}");
-                    }
+                    continue;
+                }
+
+                if (RoundTrip(choice.Compile, choice.Plan, value, projectFilesDirectory) is string mismatch)
+                {
+                    failures.Add($"{project.Name} {configuration.Key}: {mismatch}");
                 }
             }
-        }
 
-        return failures;
+            found[index] = failures;
+        });
+        return [.. found.SelectMany(failures => failures ?? [])];
     }
 
     /// <summary>정의 헤더 사본의 파일 이름이다(내용 SHA-256 16진 앞 16자 + <c>.h</c>, 8.4절). 같은 내용이면 같은 이름이다.</summary>
@@ -375,13 +400,24 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
     /// 확장자와 다를 때만 옵션으로 남긴다.
     /// </summary>
     /// <exception cref="ArgumentException">미분류 인자, 정의 헤더도 PCH 헤더도 아닌 강제 include.</exception>
-    public static IntelliSenseValues Values(IdeCompile compile, IdePlan plan, Func<string, string, string> copy)
+    public static IntelliSenseValues Values(IdeCompile compile, IdePlan plan, Func<string, string, string> copy) => Values(compile, plan, copy, null);
+
+    private static IntelliSenseValues Values(IdeCompile compile, IdePlan plan, Func<string, string, string> copy, IntelliSenseValuePool? pool)
     {
+        // 모듈의 명령이 함께 쓰는 앞부분은 한 번만 분류하고, include·정의 목록은 뒷부분이 더하지 않으면 그 목록을 그대로 쓴다.
+        IReadOnlyList<string> arguments = compile.Arguments;
+        IntelliSenseValuePool.CommonValues? common = null;
+        if (pool is not null && arguments is SharedArguments shared && pool.Common(shared.Common, compile.Source) is { } classifiedCommon)
+        {
+            common = classifiedCommon;
+            arguments = shared.Own;
+        }
+
         var includes = new List<string>();
         var defines = new List<string>();
         var forced = new List<string>();
-        var options = new List<string>();
-        foreach (string argument in compile.Arguments)
+        List<string> options = common is null ? [] : [.. common.Options];
+        foreach (string argument in arguments)
         {
             IntelliSenseArgument classified = IntelliSenseArguments.Classify(argument, compile.Source);
             switch (classified.Kind)
@@ -426,7 +462,10 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
             options.Add(PchHint(compile.PchHeader));
         }
 
-        return new(includes, defines, forced, options);
+        return common is null
+            ? new(includes, defines, forced, options)
+            : new(includes.Count == 0 ? common.Includes : [.. common.Includes, .. includes],
+                defines.Count == 0 ? common.Defines : [.. common.Defines, .. defines], forced, options);
     }
 
     /// <summary>
@@ -438,9 +477,8 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
     public static string? RoundTrip(IdeCompile compile, IdePlan plan, IntelliSenseValues values, string projectFilesDirectory)
     {
         string definitions = Path.Combine(Path.GetFullPath(projectFilesDirectory), DefinitionsDirectoryName);
-        string[] Prefixed(string prefix) => [.. compile.Arguments.Where(argument => argument.StartsWith(prefix, StringComparison.Ordinal))
-            .Select(argument => argument[prefix.Length..])];
-        string[] forcedOriginal = Prefixed("/FI");
+        IEnumerable<string> Prefixed(string prefix) => compile.Arguments.Where(argument => argument.StartsWith(prefix, StringComparison.Ordinal));
+        string[] forcedOriginal = [.. Prefixed("/FI").Select(argument => argument["/FI".Length..])];
         string Original(string forced)
         {
             if (!DirectoryPathOf(forced, definitions))
@@ -456,8 +494,25 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
 
         string? Compare(string name, IEnumerable<string> actual, IEnumerable<string> wanted) =>
             actual.SequenceEqual(wanted, StringComparer.Ordinal) ? null : $"{name} differ for {compile.Source}";
-        string? sequences = Compare("includes", values.Includes, Prefixed("/I"))
-            ?? Compare("definitions", values.Defines, Prefixed("/D"))
+        // include·정의는 수백 개라 새 문자열을 만들지 않고 접두 뒤를 그 자리에서 견준다.
+        string? ComparePrefixed(string name, IReadOnlyList<string> actual, string prefix)
+        {
+            int index = 0;
+            foreach (string argument in Prefixed(prefix))
+            {
+                if (index == actual.Count || !argument.AsSpan(prefix.Length).SequenceEqual(actual[index]))
+                {
+                    return $"{name} differ for {compile.Source}";
+                }
+
+                ++index;
+            }
+
+            return index == actual.Count ? null : $"{name} differ for {compile.Source}";
+        }
+
+        string? sequences = ComparePrefixed("includes", values.Includes, "/I")
+            ?? ComparePrefixed("definitions", values.Defines, "/D")
             ?? Compare("forced includes", values.ForcedIncludes.Select(Original), forcedOriginal);
         if (sequences is not null)
         {
@@ -478,11 +533,12 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
             return $"PCH hint differs for {compile.Source}";
         }
 
+        string[] command = [.. compile.Arguments];
         int position = 0;
         foreach (string option in values.Options.Where(option => option is not ("/TP" or "/TC") && !option.StartsWith("/Yu", StringComparison.Ordinal)))
         {
             string original = IntelliSenseArguments.OriginalOption(option);
-            int found = compile.Arguments.ToList().IndexOf(original, position);
+            int found = Array.IndexOf(command, original, position);
             if (found < 0)
             {
                 return $"option {option} ({original}) is not in the command (in order) for {compile.Source}";
@@ -506,14 +562,15 @@ public sealed record IntelliSenseModel(IReadOnlyList<IdeProject> Projects, IRead
     private static bool DirectoryPathOf(string path, string directory) => Fingerprints.IsUnder(Path.GetFullPath(path), Path.GetFullPath(directory));
 
     // 계획 출력 아래(생성 include 디렉터리 등)이거나, 루트 아래에서 점으로 시작하는 디렉터리 또는 최상위 out 아래인 경로다.
-    private static bool IsGeneratedOrHidden(string path, string root, IReadOnlyList<IdeTargetPlan> plans)
+    // 인자는 모두 편 경로이고, outputs는 루트의 out 밖에 있는 계획 출력이다.
+    private static bool IsGeneratedOrHidden(string path, string root, IReadOnlyList<string> outputs)
     {
-        if (plans.Any(plan => DirectoryPathOf(path, plan.Plan.OutputDirectory)))
+        if (outputs.Any(output => Fingerprints.IsUnder(path, output)))
         {
             return true;
         }
 
-        if (!DirectoryPathOf(path, root))
+        if (!Fingerprints.IsUnder(path, root))
         {
             return false;
         }

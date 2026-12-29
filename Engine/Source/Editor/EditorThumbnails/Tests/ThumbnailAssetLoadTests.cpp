@@ -1,6 +1,7 @@
 #include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
 #include "../Private/CurveThumbnail.h"
 #include "../Private/EditorThumbnailsRegistration.h"
+#include "../Private/MaterialMaskThumbnail.h"
 #include "../Private/SoundThumbnail.h"
 #include "../Private/ThumbnailAssetLoad.h"
 
@@ -20,6 +21,8 @@
 #include <CurveAssets/VectorCurveAsset.h>
 #include <EditorFramework/Thumbnails/AssetThumbnailPixelJob.h>
 #include <Object/NativeClass.h>
+#include <PhysicsAssets/PhysicalMaterialMask.generated.h>
+#include <PhysicsAssets/PhysicalMaterialMask.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabAsset.h>
 #include <RasterCodec/RasterDecode.h>
@@ -196,6 +199,11 @@ TEST(EditorThumbnails_RegistersTypes) {
     REQUIRE(soundThumbnail != nullptr);
     CHECK(soundThumbnail->version == editor::SoundThumbnailVersion);
 
+    const TypeId mask = ObjectTypeIdOf<PhysicalMaterialMask>();
+    const auto* maskThumbnail = extensions.FindAssetThumbnail(mask);
+    REQUIRE(maskThumbnail != nullptr);
+    CHECK(maskThumbnail->version == editor::MaterialMaskThumbnailVersion);
+
     // 스켈레톤과 애니메이션은 대신 놓을 메시를 찾고, Prefab은 Soft로 가리키는 것도 본다.
     const TypeId skeleton = ObjectTypeIdOf<Skeleton>();
     const TypeId clip = ObjectTypeIdOf<AnimationClip>();
@@ -220,6 +228,7 @@ TEST(EditorThumbnails_RegistersTypes) {
     }
 
     CHECK(extensions.FindAssetThumbnail(sound) == nullptr);
+    CHECK(extensions.FindAssetThumbnail(mask) == nullptr);
     for (const TypeId type : placed) {
         CHECK(extensions.FindAssetThumbnail(type) == nullptr);
     }
