@@ -406,6 +406,46 @@ TEST(UiWindowHost_PendingLabelIsShapedAgainAfterAFailure) {
     CHECK(refused.IsTextPending() && bench.font.AssetFontCount() == 2);
 }
 
+// 글꼴이 섞인 문단은 어느 할당이 실패해도 다시 하기를 부탁한다. 소스를 주지 않은 셰이퍼와 뗀
+// 소스의 부탁은 다른 소스의 세대를 건드리지 않는다.
+TEST(UiWindowHost_PendingParagraphIsShapedAgainAfterAnyFailure) {
+    SourceBench bench;
+    REQUIRE(bench.Build());
+    const FontStyle style{.size = SourceFontSize, .font = TitleFont};
+    const TextShapeRun runs[] = {{.byteEnd = 1, .font = {.size = SourceFontSize}},
+                                 {.byteEnd = 2, .font = style}};
+    TextLabel label(bench.allocator);
+    const auto shape = [&]() noexcept {
+        return bench.shaper->ShapeRuns(bench.allocator, label, "HH", runs, {.defaultFont = style});
+    };
+    REQUIRE(shape());
+    REQUIRE(label.IsTextPending() && bench.source.SetReady(TitleFont) && bench.font.BeginFrame());
+
+    uint32 failures = 0;
+    bool ready = false;
+    for (uint64 attempt = 1; !ready && attempt < MaxFailedAttempts; ++attempt) {
+        const uint64 generation = bench.shaper->ShapingGeneration();
+        bench.fontAllocator.FailOnAttempt(attempt);
+        ready = static_cast<bool>(shape());
+        bench.fontAllocator.DisableFailure();
+        if (!ready) {
+            ++failures;
+            CHECK(label.IsTextPending());
+            CHECK(bench.font.BeginFrame());
+            CHECK(bench.shaper->ShapingGeneration() > generation);
+        }
+    }
+
+    CHECK(ready && failures > 0 && !label.IsTextPending());
+
+    const uint64 generation = bench.shaper->ShapingGeneration();
+    const uint64 plain = bench.plain->ShapingGeneration();
+    bench.plain->RequestReshape();
+    CHECK(bench.font.BeginFrame());
+    CHECK(bench.plain->ShapingGeneration() == plain + 1);
+    CHECK(bench.shaper->ShapingGeneration() == generation && !bench.font.BeginFrame());
+}
+
 // 글꼴은 그것을 쓰는 레이블이 하나도 없을 때만 놓인다. 화면에 없는 레이블, 묶지 않은 레이블,
 // 기다리는 레이블, 가림 글자와 빈 칸도 쓰는 것이다.
 TEST(UiWindowHost_LabelsKeepTheirAssetFonts) {

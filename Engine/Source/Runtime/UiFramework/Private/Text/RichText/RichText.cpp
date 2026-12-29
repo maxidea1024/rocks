@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/RichTextMarkup.h>
+#include <TextLayout/FontFaceData.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Text/PlainLabel.h>
@@ -392,8 +393,8 @@ Result<void> RichText::ResolveSource(String& out) const noexcept {
 }
 
 void RichText::ApplyTextContext(const UiHostServices&) noexcept {
-    // 글자가 없어도 줄 높이를 기다리는 중이면 다시 잰다.
-    if (!initialized_ || !label_ || !shaper_ || (!text_.IsValid() && !label_->IsTextPending())) {
+    // 글자를 정한 적이 없어도 빈 줄의 높이는 글꼴을 따르므로 세대를 본다.
+    if (!initialized_ || !label_ || !shaper_) {
         return;
     }
 
@@ -401,6 +402,7 @@ void RichText::ApplyTextContext(const UiHostServices&) noexcept {
     if (auto resolved = ResolveSource(source); !resolved) {
         Log::Error(LogRichText, "The rich text could not be resolved for its window: {Error}",
                    ErrorCodeName(resolved.Error()));
+        RetryPendingText(resolved.Error());
         return;
     }
 
@@ -425,7 +427,12 @@ void RichText::ApplyTextContext(const UiHostServices&) noexcept {
 Result<void> RichText::RebuildFrom(StringView source) noexcept {
     bool labelTouched = false;
     auto built = BuildFrom(source, labelTouched);
-    if (built || !labelTouched) {
+    if (built) {
+        return built;
+    }
+
+    RetryPendingText(built.Error());
+    if (!labelTouched) {
         return built;
     }
 
@@ -437,6 +444,12 @@ Result<void> RichText::RebuildFrom(StringView source) noexcept {
     }
 
     return built;
+}
+
+void RichText::RetryPendingText(ErrorCode error) noexcept {
+    if (shownPending_ && text::IsRetryableFontError(error)) {
+        shaper_->RequestReshape();
+    }
 }
 
 Result<void> RichText::BuildRuns(Span<const Segment> segments, Span<const ResolvedStyle> resolved,
@@ -538,8 +551,9 @@ Result<void> RichText::RestoreLabel() noexcept {
     if (shownPending_) {
         Array<SharedPtr<FontUse>> uses = label_->TakeFontUses();
         auto pending = label_->SetPendingText(plain_.View());
+        // 실패하면 레이블은 새 글자 그대로이므로 그 글꼴의 사용권도 그대로여야 한다.
+        label_->HoldFontUses(Move(uses));
         if (pending) {
-            label_->HoldFontUses(Move(uses));
             InvalidateLayout();
         }
 

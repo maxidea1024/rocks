@@ -144,6 +144,10 @@ public:
     // (FontTextShaper::ShapingGeneration).
     uint64 ShapingGeneration(UiFontSourceId source) const noexcept;
 
+    // 다음 BeginFrame이 source의 세대를 한 번 올리게 한다(TextShaper::RequestReshape). 없는 번호와
+    // 뗀 번호, Initialize 전에는 아무 일도 없다.
+    void RequestReshape(UiFontSourceId source) noexcept;
+
     // 기기 래스터 정책(ui.font.distance_field_* — UiWindowSet::SetFontRasterPolicySource가 창마다
     // 그리기 앞에서 넘긴다, Docs/Design/UiToolkit 49.2절 UO1b1)을 정한다. face의 거리장
     // 설정(FontFaceDesc:: distanceField)과 합쳐 글리프마다 비트맵·거리장을

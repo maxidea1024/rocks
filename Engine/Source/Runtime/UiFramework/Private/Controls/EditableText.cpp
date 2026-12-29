@@ -3,6 +3,7 @@
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
+#include <TextLayout/FontFaceData.h>
 #include <UiFramework/Application/Application.h>
 
 #include <UiCore/InputMetrics.h>
@@ -380,21 +381,18 @@ Result<void> EditableText::ShapeLabel(StringView text, const FontStyle& font,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (text.IsEmpty()) {
-        // 빈 줄도 글꼴의 줄 높이다(글자가 있을 때와 caret 높이·자리가 같다 — 22.5절).
-        if (auto empty = ShapeEmptyLine(font); !empty) {
-            return empty;
+    // 빈 줄도 글꼴의 줄 높이다(글자가 있을 때와 caret 높이·자리가 같다 — 22.5절).
+    auto shaped = text.IsEmpty() ? ShapeEmptyLine(font)
+                  : password     ? ShapePassword(text, font)
+                                 : shaper_->ShapeStyled(*label_, text, font);
+    if (!shaped) {
+        // 기다리던 칸에는 보이던 글자가 없다. 가림 글자를 만드는 할당처럼 셰이퍼 밖에서 실패해도
+        // 빈 칸으로 굳지 않게 다음 프레임에 다시 한다.
+        if (shaper_ && label_->IsTextPending() && text::IsRetryableFontError(shaped.Error())) {
+            shaper_->RequestReshape();
         }
-    } else if (password) {
-        auto masked = ShapePassword(text, font);
-        if (!masked) {
-            return masked;
-        }
-    } else {
-        auto shaped = shaper_->ShapeStyled(*label_, text, font);
-        if (!shaped) {
-            return shaped;
-        }
+
+        return shaped;
     }
 
     shapedGeneration_ = shaper_ ? shaper_->ShapingGeneration() : 0;
@@ -1677,6 +1675,10 @@ Result<void> EditableText::ShapeEmptyLine(const FontStyle& font) noexcept {
         Log::Warning(LogEditableText,
                      "The empty line height could not be measured ({Error}); using the font size",
                      ErrorCodeName(shaped.Error()));
+        // 메모리가 모자랐을 뿐이면 다음 프레임에 다시 잰다(세대가 오르면 위 기억을 지운다).
+        if (text::IsRetryableFontError(shaped.Error())) {
+            shaper_->RequestReshape();
+        }
     }
 
     return label_->SetShapedText({}, {}, {}, font.size, false);

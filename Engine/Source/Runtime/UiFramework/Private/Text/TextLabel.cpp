@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Localization/CultureRules.h>
 #include <Platform/Fatal.h>
+#include <TextLayout/FontFaceData.h>
 #include <TextLayout/IdentifierBreaks.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Text/DottedLine.h>
@@ -223,6 +224,12 @@ void TextLabel::HoldFontUses(Array<SharedPtr<FontUse>>&& uses) noexcept {
 
 Array<SharedPtr<FontUse>> TextLabel::TakeFontUses() noexcept {
     return Move(fontUses_);
+}
+
+void TextLabel::RetryPendingText(TextShaper& shaper, ErrorCode error) const noexcept {
+    if (textPending_ && text::IsRetryableFontError(error)) {
+        shaper.RequestReshape();
+    }
 }
 
 bool TextLabel::IsTextPending() const noexcept {
@@ -1350,6 +1357,7 @@ Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool forc
                    ErrorCodeName(resolved.Error()));
         text = held.SourcePattern();
         if (text.IsEmpty()) {
+            RetryPendingText(*shaper, resolved.Error());
             return Result<void>::Failure(resolved.Error());
         }
     }
@@ -1365,6 +1373,7 @@ Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool forc
         if (!mapped) {
             Log::Error(LogTextLabel, "A bound text label could not be transformed: {Error}",
                        ErrorCodeName(mapped.Error()));
+            RetryPendingText(*shaper, mapped.Error());
             return mapped;
         }
 

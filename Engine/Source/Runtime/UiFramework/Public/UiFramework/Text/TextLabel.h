@@ -309,6 +309,9 @@ private:
     // 붙은 호스트에 문맥이 있으면 그 문맥으로, 아니면 원문 문맥으로 잠정 셰이핑하고 보이게 되면
     // 잠정 표시와 적용 기록을 맞춘다(BindText·SetTransformPolicy 공용).
     Result<void> ShapeBoundForHost(bool force, bool& shown) noexcept;
+    // 글꼴을 기다리던 글자를 셰이퍼에 넘기기 전에 error로 실패했다. 다시 시도할 수 있으면 다음
+    // 프레임에 다시 하게 한다(TextShaper::RequestReshape).
+    void RetryPendingText(TextShaper& shaper, ErrorCode error) const noexcept;
 
     // 말줄임 표지 하나의 자리다(줄 번호와 x). cluster는 표지가 대신하는 첫 논리 클러스터다(그
     // 차례가 되어야 표지를 그린다 — SetRevealedClusters).

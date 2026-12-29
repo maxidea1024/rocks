@@ -37,6 +37,10 @@ public:
     uint64 ShapingGeneration() const noexcept override {
         return text_.ShapingGeneration(source_);
     }
+    // 다음 BeginFrame이 이 셰이퍼의 소스의 세대만 올린다(FontText::RequestReshape).
+    void RequestReshape() noexcept override {
+        text_.RequestReshape(source_);
+    }
 
 private:
     FontText& text_;

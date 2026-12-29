@@ -116,6 +116,10 @@ public:
         return generation;
     }
 
+    void RequestReshape() noexcept override {
+        ++reshapeRequests;
+    }
+
     Array<TextShapeRun> runs;
     // 글꼴 언어 세대다(시험이 올려 글꼴 언어 변경을 흉내 낸다 — Localization 9.3절 LZ3f1).
     uint64 generation = 0;
@@ -131,6 +135,8 @@ public:
     uint32 failAfterShaping = 0;
     // 글꼴을 아직 읽는 중인 셰이퍼 흉내다(SetTestFontReady가 바꾼다).
     bool pending = false;
+    // RequestReshape를 부른 수다(세대는 시험이 올린다).
+    uint32 reshapeRequests = 0;
     // 한 클러스터에 드는 코드 포인트 수다(2면 결합 글자처럼 두 개가 한 묶음이다).
     uint32 clusterPoints = 1;
 

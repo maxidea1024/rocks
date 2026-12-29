@@ -269,6 +269,12 @@ uint64 FontText::ShapingGeneration(UiFontSourceId source) const noexcept {
     return generation_ + (sources_.Get() != nullptr ? sources_->Generation(source) : 0);
 }
 
+void FontText::RequestReshape(UiFontSourceId source) noexcept {
+    if (sources_.Get() != nullptr) {
+        sources_->RequestReshape(source);
+    }
+}
+
 void FontText::LogCacheStats() const noexcept {
     const text::GlyphCacheStats stats = cache_->Stats();
     const usize percent = stats.texturePixels != 0
@@ -505,7 +511,7 @@ Result<void> FontText::FinishAssetText(TextLabel& label, UiFontSourceId source, 
     const bool blank =
         label.IsTextPending() || (assets.requested && label.ShapedClusters().IsEmpty());
     if (blank && text::FontFaceCache::IsRetryable(shaped.Error())) {
-        sources_->RequestReshape(source);
+        RequestReshape(source);
     }
 
     return shaped;
@@ -995,15 +1001,16 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
         }
     }
 
-    Array<text::ParagraphRun> paragraphRuns(allocator_);
-    if (auto reserved = paragraphRuns.TryReserve(runs.Size()); !reserved) {
-        return reserved;
-    }
-
     AssetFonts assets(allocator_);
     auto paragraphFont = FindFont(source, options.defaultFont, assets);
     if (!paragraphFont) {
         return FinishAssetText(label, source, assets, Result<void>::Failure(paragraphFont.Error()));
+    }
+
+    // 여기서부터의 실패도 모두 FinishAssetText를 거친다(기다리던 레이블이 빈 칸으로 굳지 않게).
+    Array<text::ParagraphRun> paragraphRuns(allocator_);
+    if (auto reserved = paragraphRuns.TryReserve(runs.Size()); !reserved) {
+        return FinishAssetText(label, source, assets, Move(reserved));
     }
 
     for (const TextShapeRun& run : runs) {
@@ -1027,7 +1034,7 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
                                                 .objectDescent = run.objectDescent,
                                                 .font = runFont});
         if (!added) {
-            return added;
+            return FinishAssetText(label, source, assets, Move(added));
         }
     }
 

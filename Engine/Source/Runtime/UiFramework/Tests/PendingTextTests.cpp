@@ -26,6 +26,9 @@ constexpr uint32 PendingUser = 0;
 // 작은 문자열 저장소를 넘겨 할당이 일어나는 글이다.
 constexpr StringView LongText = "A sentence that is long enough to need its own allocation.";
 
+// 할당을 하나씩 실패시켜 볼 때의 상한이다(이보다 많이 할당하지 않는다).
+constexpr uint64 MaxFailedAttempts = 200;
+
 // 요소 하나와 글꼴 준비를 바꾸는 셰이퍼다. 공급자는 Application보다 오래 산다.
 struct PendingBench {
     SystemAllocator providerAllocator;
@@ -419,9 +422,10 @@ TEST(UiFramework_PendingEditableTextSnapsToClustersWhenReady) {
 TEST(UiFramework_PendingEditableTextKeepsItsScroll) {
     PendingEditBench bench;
     String text(bench.Memory());
-    // 창 폭에 스무 글자쯤 들어 열 줄을 훌쩍 넘는다.
-    for (uint32 i = 0; i < 10; ++i) {
-        REQUIRE(text.TryAppend(LongText));
+    // 자동 줄바꿈이 없으므로 줄마다 직접 나눈다. 내용이 창(높이 100)보다 Scrolled 넘게 높다.
+    constexpr uint32 LineCount = 40;
+    for (uint32 i = 0; i < LineCount; ++i) {
+        REQUIRE(text.TryAppend("line\n"));
     }
 
     REQUIRE(bench.Build(text.View(), true, true, false, false));
@@ -566,6 +570,7 @@ TEST(UiFramework_PendingRichTextRetriesAfterAFailure) {
     REQUIRE(bench.SetReady(true));
     CHECK(bench.rich->IsTextPending() && !bench.rich->ObjectBounds(0));
     CHECK(bench.rich->Label()->GetText() == bench.rich->GetPlainText());
+    CHECK(bench.Fonts().reshapeRequests == 1);
 
     bench.basics.app.InvalidateTextShaping();
     REQUIRE(bench.basics.Frame());
@@ -581,6 +586,54 @@ TEST(UiFramework_PendingRichTextRetriesAfterAFailure) {
     REQUIRE(bench.SetReady(true));
     REQUIRE(bench.basics.Frame());
     CHECK(bench.rich->Label()->IsElided());
+
+    // 글자가 보이는 문단의 실패는 다시 하기를 부탁하지 않는다(앞 글자가 남는다).
+    bench.Fonts().failAfterShaping = 1;
+    CHECK(!bench.rich->SetText(Text::FromValue("cd")));
+    CHECK(bench.Fonts().reshapeRequests == 1);
+}
+
+// 글자를 정한 적이 없는 문단도 준비된 뒤 글꼴이 바뀌면 줄 높이를 다시 잰다.
+TEST(UiFramework_EmptyRichTextFollowsItsFont) {
+    PendingRichBench bench;
+    REQUIRE(bench.Build("", true));
+    CHECK(bench.rich->GetDesiredSize().y == PendingLineHeight);
+    SwitchTestFontLanguage(bench.basics.app, bench.Fonts());
+    REQUIRE(bench.basics.Frame());
+    CHECK(bench.rich->GetDesiredSize().y == PendingFontSize * SwitchedTestLineHeightScale);
+}
+
+// 글꼴은 준비됐는데 셰이퍼 밖의 할당(가림 글자)이 실패하면, 기다리던 칸은 다시 하기를 부탁한다.
+TEST(UiFramework_PendingEditableTextRetriesAfterAFailureOutsideTheShaper) {
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    PendingBench bench;
+    REQUIRE(bench.basics.shaper);
+    bench.Fonts().pending = true;
+    auto made =
+        SharedPtr<EditableText>::TryMake(system, allocator, bench.basics.shaper, Platform{}, false);
+    REQUIRE(made && made.Value()->SetPassword(true));
+    EditableText& editor = *made.Value();
+    REQUIRE(editor.Initialize(LongText, FontStyle{.size = PendingFontSize}));
+    REQUIRE(bench.basics.Make(made.Value()) && bench.basics.Frame());
+    REQUIRE(editor.IsTextPending() && bench.Fonts().reshapeRequests == 0);
+
+    // 셰이퍼는 할당기가 따로라 한 번도 실패하지 않는다. 첫 할당부터 하나씩 실패시킨다.
+    uint32 failures = 0;
+    bool ready = false;
+    for (uint64 attempt = 1; !ready && attempt < MaxFailedAttempts; ++attempt) {
+        const uint32 asked = bench.Fonts().reshapeRequests;
+        allocator.FailOnAttempt(attempt);
+        // 셰이핑을 마친 뒤의 할당(배치·그리기)이 실패하면 프레임은 실패해도 된다.
+        (void)bench.SetReady(true);
+        allocator.DisableFailure();
+        ready = !editor.IsTextPending();
+        CHECK(ready || bench.Fonts().reshapeRequests == asked + 1);
+        failures += ready ? 0 : 1;
+    }
+
+    CHECK(ready && failures > 0);
+    CHECK(editor.Label().ShapedClusters().Size() == LongText.ByteCount());
 }
 
 } // namespace rocks::ui::pending_text_tests

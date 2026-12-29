@@ -67,6 +67,13 @@ public:
     virtual uint64 ShapingGeneration() const noexcept {
         return 0;
     }
+    // 다음 프레임 앞에서 ShapingGeneration을 한 번 올려 달라고 한다. 글꼴을 기다리던 글자를 다시
+    // 만들다 셰이퍼 밖에서 다시 시도할 수 있는 오류(text::IsRetryableFontError)로 실패했을 때
+    // 부른다 — 보이던 글자가 없어 그대로 두면 빈 칸으로 굳는다(Docs/Design/UiToolkit 53.21.5절).
+    // 셰이퍼 안의 실패는 셰이퍼가 스스로 한다. 여러 번 불러도 한 번 오른다. 기본 구현은 아무 일도
+    // 하지 않는다(글꼴을 기다리지 않는 셰이퍼).
+    virtual void RequestReshape() noexcept {
+    }
 };
 
 } // namespace rocks::ui

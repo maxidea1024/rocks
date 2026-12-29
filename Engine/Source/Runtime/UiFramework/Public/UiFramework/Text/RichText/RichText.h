@@ -242,6 +242,9 @@ private:
     // 실패(셰이핑 실패 등)는 레이블만 앞 값으로 되돌린다(RestoreLabel). 인라인 Element는 앞 것이
     // 남는다.
     Result<void> RebuildFrom(StringView source) noexcept;
+    // 글꼴을 기다리던 글자를 다시 만들다 error로 실패했다. 다시 시도할 수 있으면 다음 프레임에
+    // 다시 하게 한다(TextShaper::RequestReshape).
+    void RetryPendingText(ErrorCode error) noexcept;
     // RebuildFrom의 본체다. labelTouched는 레이블을 바꾸기 시작했으면 참이 된다.
     Result<void> BuildFrom(StringView source, bool& labelTouched) noexcept;
     // 구간의 셰이핑 run을 runs 끝에 더한다.
