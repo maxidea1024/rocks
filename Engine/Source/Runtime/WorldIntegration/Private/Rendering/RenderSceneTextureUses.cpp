@@ -104,8 +104,23 @@ bool RenderSceneSubsystem::HasChangedRuntimeTextures(
     return false;
 }
 
+bool RenderSceneSubsystem::HasChangedRuntimeTextures(const Primitive& primitive) const noexcept {
+    return (primitive.usesRuntimeMaterial &&
+            HasChangedRuntimeTextures(primitive.materials.View())) ||
+           HasChangedRuntimeTextures(instanceLods_.MaterialsOf(primitive.instanceLods)) ||
+           HasChangedRuntimeTextures(instanceLods_.MaterialsOf(primitive.instanceLodsSent));
+}
+
 void RenderSceneSubsystem::RecordTextureUse(TextureUseRecorder& recorder, Primitive& primitive,
                                             ErrorCode& failure) noexcept {
+    // LOD는 나눠 도착한다. 여러 프리미티브가 나눠 쓰는 목록은 다른 프리미티브가 준비했을 수 있다.
+    if (primitive.instanceLods != InstanceLodLists::None) {
+        const uint32 revision = instanceLods_.TextureRevisionOf(primitive.instanceLods);
+        primitive.textures.usesDirty =
+            primitive.textures.usesDirty || revision != primitive.instanceLodsTextureRevision;
+        primitive.instanceLodsTextureRevision = revision;
+    }
+
     // 인스턴스와 자세는 알리지 않고 bounds를 바꾼다. 적은 것이 있으면 늘 다시 본다.
     const bool changesQuietly =
         !primitive.textures.user.IsNull() &&
@@ -140,6 +155,8 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
     sections.mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
     sections.materials = primitive.materials.View();
     sections.drawn = primitive.materialIds.View();
+    sections.instanceLods = primitive.instanceLods;
+    sections.instanceLodsSent = primitive.instanceLodsSent;
     return WriteTextureUse(recorder, primitive.component, primitive.kind, sections,
                            primitive.textures);
 }
@@ -252,6 +269,31 @@ Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections&
     textureUses_.Clear();
     record.worldOffsetReach = 0.0f;
     record.displacementReach = 0.0f;
+    if (auto added = AddTextureUses(sections, values, record); !added) {
+        return added;
+    }
+
+    const auto addLod = [&](const RenderMeshKey& mesh, Span<const SceneMaterialRef> materials,
+                            Span<const render::RenderMaterialId> drawn) noexcept {
+        TextureUserSections lod;
+        lod.mesh = &mesh;
+        lod.materials = materials;
+        lod.drawn = drawn;
+        return AddTextureUses(lod, values, record);
+    };
+    if (auto added = instanceLods_.ForEachUsedLod(sections.instanceLods, addLod); !added) {
+        return added;
+    }
+
+    // 새 목록을 보낼 때까지는 앞에 보낸 목록으로 그린다.
+    return sections.instanceLodsSent != sections.instanceLods
+               ? instanceLods_.ForEachUsedLod(sections.instanceLodsSent, addLod)
+               : Result<void>::Success();
+}
+
+Result<void> RenderSceneSubsystem::AddTextureUses(const TextureUserSections& sections,
+                                                  const TextureUserValues& values,
+                                                  TextureUserRecord& record) noexcept {
     MeshRenderInfo mesh;
     if (sections.mesh != nullptr) {
         (void)connection_->FindMesh(*sections.mesh, mesh);

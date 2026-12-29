@@ -101,6 +101,8 @@ RenderSceneSubsystem::ChooseInstanceLods(Primitive& primitive, const InstanceLod
                                          const StaticMeshComponent& component) noexcept {
     uint32& current = primitive.instanceLods;
     if (source.lodCount == 0) {
+        primitive.textures.usesDirty =
+            primitive.textures.usesDirty || current != InstanceLodLists::None;
         instanceLods_.Release(current);
         primitive.instanceLodsStale = false;
         return Result<void>::Success();
@@ -111,6 +113,7 @@ RenderSceneSubsystem::ChooseInstanceLods(Primitive& primitive, const InstanceLod
         return Result<void>::Success();
     }
 
+    primitive.textures.usesDirty = true;
     instanceLods_.Release(current);
     // 컴포넌트가 렌더 상태를 다시 만들었을 뿐이면 앞 인스턴스의 목록을 쓴다. 그러면 그림이 같다.
     // 실패했던 머티리얼은 살아났을 수 있으므로 새로 잡는다.
@@ -241,6 +244,10 @@ Result<void> RenderSceneSubsystem::BuildInstanceLods(FrameArena& arena,
 void RenderSceneSubsystem::CommitInstanceLods(Primitive& primitive, bool accepted) noexcept {
     // 렌더러가 놓은 목록이다. 자원은 다음 Prepare가 뺀다.
     if (accepted && (primitive.instanceLodsInFlight || primitive.addInFlight)) {
+        // 다른 목록을 그리던 동안 적은 텍스처를 뺀다.
+        primitive.textures.usesDirty =
+            primitive.textures.usesDirty || (primitive.instanceLodsSent != InstanceLodLists::None &&
+                                             primitive.instanceLodsSent != primitive.instanceLods);
         instanceLods_.Release(primitive.instanceLodsSent);
     }
 

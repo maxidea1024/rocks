@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <WorldIntegration/Components/MeshComponent.h>
+#include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 
 namespace rocks {
@@ -114,7 +115,9 @@ Result<void> InstanceLodLists::Prepare(uint32 list, RenderSceneConnection& conne
             }
         }
 
-        entry.revision += wasLoading && lod.state == LodState::Ready ? 1u : 0u;
+        const bool isReady = wasLoading && lod.state == LodState::Ready;
+        entry.revision += isReady ? 1u : 0u;
+        entry.textureRevision += isReady ? 1u : 0u;
         complete = complete && lod.state != LodState::Loading;
     }
 
@@ -184,7 +187,8 @@ Result<void> InstanceLodLists::UseMaterials(List& list, Lod& lod, RenderSceneCon
 
     for (const uint32 slot : slots) {
         SceneMaterialRef material = component.RenderMaterial(slot);
-        auto used = connection.UseMaterial(material);
+        // 묶음이 텍스처를 쓰는 크기를 적는다(RenderSceneTextureUses.cpp).
+        auto used = connection.UseMaterial(material, MaterialUserKind::Measured);
         if (!used && used.Error() != ErrorCode::OutOfMemory) {
             // 없는 머티리얼은 다시 물어도 같다. 화면과 같이 엔진 기본 머티리얼로 그린다.
             Log::Warning(LogInstanceLods,
@@ -197,7 +201,7 @@ Result<void> InstanceLodLists::UseMaterials(List& list, Lod& lod, RenderSceneCon
 
         if (!used) {
             while (list.materials.Size() > first) {
-                connection.UnuseMaterial(list.materials.Last());
+                connection.UnuseMaterial(list.materials.Last(), MaterialUserKind::Measured);
                 (void)list.materials.TryPopBack();
                 (void)list.materialIds.TryPopBack();
             }
@@ -212,6 +216,7 @@ Result<void> InstanceLodLists::UseMaterials(List& list, Lod& lod, RenderSceneCon
     lod.firstMaterial = static_cast<uint32>(first);
     lod.materialCount = static_cast<uint32>(slots.Size());
     lod.materialsUsed = true;
+    ++list.textureRevision;
     return Result<void>::Success();
 }
 
@@ -266,6 +271,18 @@ bool InstanceLodLists::HasFirstLod(uint32 list) const noexcept {
 
 uint32 InstanceLodLists::RevisionOf(uint32 list) const noexcept {
     return lists_[list]->revision;
+}
+
+uint32 InstanceLodLists::TextureRevisionOf(uint32 list) const noexcept {
+    return lists_[list]->textureRevision;
+}
+
+Span<const SceneMaterialRef> InstanceLodLists::MaterialsOf(uint32 list) const noexcept {
+    return list != None ? lists_[list]->materials.View() : Span<const SceneMaterialRef>{};
+}
+
+Span<const render::RenderMaterialId> InstanceLodLists::MaterialIdsOf(uint32 list) const noexcept {
+    return list != None ? lists_[list]->materialIds.View() : Span<const render::RenderMaterialId>{};
 }
 
 bool InstanceLodLists::HasMaterialsOf(uint32 list, const RenderSceneConnection& connection,
@@ -356,7 +373,7 @@ void InstanceLodLists::Flush(RenderSceneConnection& connection) noexcept {
         }
 
         for (const SceneMaterialRef& material : lists_[index]->materials) {
-            connection.UnuseMaterial(material);
+            connection.UnuseMaterial(material, MaterialUserKind::Measured);
         }
 
         for (const Lod& lod : lists_[index]->lods) {

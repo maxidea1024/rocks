@@ -85,6 +85,43 @@ public:
     // LOD가 하나 준비될 때마다 커진다. 보낸 뒤에 늘어난 LOD가 있는지를 안다.
     uint32 RevisionOf(uint32 list) const noexcept;
 
+    // LOD가 머티리얼을 잡거나 준비될 때마다 커진다. 목록이 쓰는 텍스처를 다시 적을 때를 안다.
+    uint32 TextureRevisionOf(uint32 list) const noexcept;
+
+    // 잡은 섹션 머티리얼과 섹션마다 렌더러에 보낼 id다. 둘의 크기는 같다. None이면 비어 있다.
+    // 목록을 준비하거나 놓을 때까지 유효하다.
+    Span<const SceneMaterialRef> MaterialsOf(uint32 list) const noexcept;
+    Span<const render::RenderMaterialId> MaterialIdsOf(uint32 list) const noexcept;
+
+    // 머티리얼을 잡은 LOD마다 use(mesh, materials, drawn)를 부른다. drawn은 섹션마다 렌더러에 보낼
+    // id이고, LOD가 아직 준비되지 않았으면 비어 있다. None이면 무동작이다. use가 실패하면 멈추고 그
+    // 오류를 돌려준다.
+    template <class Use>
+    Result<void> ForEachUsedLod(uint32 list, Use&& use) const noexcept {
+        if (list == None) {
+            return Result<void>::Success();
+        }
+
+        const List& entry = *lists_[list];
+        for (const Lod& lod : entry.lods) {
+            if (!lod.materialsUsed || lod.state == LodState::Dropped) {
+                continue;
+            }
+
+            const auto materials =
+                entry.materials.View().Slice(lod.firstMaterial, lod.materialCount);
+            const auto drawn =
+                lod.state == LodState::Ready
+                    ? entry.materialIds.View().Slice(lod.firstMaterial, lod.materialCount)
+                    : Span<const render::RenderMaterialId>{};
+            if (auto used = use(lod.mesh, materials, drawn); !used) {
+                return used;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // 목록의 섹션 머티리얼이 component가 지금 쓰는 것과 같은가다. 끝나지 않은 목록은 거짓이다.
     bool HasMaterialsOf(uint32 list, const RenderSceneConnection& connection,
                         const MeshComponent& component) const noexcept;
@@ -147,6 +184,7 @@ private:
         InstanceLodSource source;
         uint32 users = 0;
         uint32 revision = 0;
+        uint32 textureRevision = 0;
         bool complete = false;
         Array<Lod> lods;
         // 잡은 것만 있다. 머티리얼이 없거나 잡을 수 없는 섹션은 null이고, 실패한 머티리얼은 id만

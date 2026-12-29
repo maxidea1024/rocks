@@ -743,6 +743,8 @@ private:
         // 보낸 목록에 들어 있던 LOD를 안다(InstanceLodLists::RevisionOf).
         uint32 instanceLodsRevisionSent = 0;
         uint32 instanceLodsRevisionInFlight = 0;
+        // 텍스처를 적은 목록의 판이다(InstanceLodLists::TextureRevisionOf).
+        uint32 instanceLodsTextureRevision = 0;
         bool instanceLodsInFlight = false;
         // 가상 텍스처에 그린다. 페이지를 여러 번 다시 그리지 않게 목록이 다 정해진 뒤에 보낸다.
         bool instanceLodsWhole = false;
@@ -966,11 +968,14 @@ private:
     };
 
     // 사용자 하나가 그리는 것이다. mesh가 null이면 밀도를 재지 않은 메시다. drawn은 section마다
-    // 렌더러에 보낼 id이고, 비어 있으면 아직 정하지 않은 것이다.
+    // 렌더러에 보낼 id이고, 비어 있으면 아직 정하지 않은 것이다. 렌더러가 LOD를 고르는 물체는
+    // 쓰려는 목록과 보낸 목록의 LOD도 그린다.
     struct TextureUserSections {
         const RenderMeshKey* mesh = nullptr;
         Span<const SceneMaterialRef> materials;
         Span<const render::RenderMaterialId> drawn;
+        uint32 instanceLods = InstanceLodLists::None;
+        uint32 instanceLodsSent = InstanceLodLists::None;
     };
 
     // 텍스처를 쓰는 크기를 TextureUseRecorder에 적는다(Docs/Design/TextureStreaming 5.7.4절).
@@ -988,12 +993,19 @@ private:
                          TextureUserValues& out) noexcept;
     // section마다의 텍스처를 textureUses_에 모으고, 머티리얼이 밀 수 있는 길이를 record에 적는다.
     // 오류: 할당 실패.
+    // 목록의 LOD는 가장 가까운 인스턴스의 거리로 함께 센다(Docs/Design/Renderer 55.6절).
     Result<void> CollectTextureUses(const TextureUserSections& sections,
                                     const TextureUserValues& values,
                                     TextureUserRecord& record) noexcept;
+    // 메시 하나의 section들을 textureUses_와 record에 더한다.
+    Result<void> AddTextureUses(const TextureUserSections& sections,
+                                const TextureUserValues& values,
+                                TextureUserRecord& record) noexcept;
     void ReleaseTextureUser(TextureUserRecord& record) noexcept;
     // 쓰는 런타임 머티리얼의 텍스처가 바뀌었는가다(NoteRuntimeTexturesChanged).
     bool HasChangedRuntimeTextures(Span<const SceneMaterialRef> materials) const noexcept;
+    // 섹션이나 LOD 목록의 런타임 머티리얼이 텍스처를 바꿨는가다.
+    bool HasChangedRuntimeTextures(const Primitive& primitive) const noexcept;
     // 옛 모습을 새 모습으로 바꾸기 전에 새 텍스처를 기다려야 하는가다. 먼저 바꾸면 가장 작은 mip이
     // 보였다가 선명해진다.
     bool AwaitsTextures(Primitive& primitive) noexcept;

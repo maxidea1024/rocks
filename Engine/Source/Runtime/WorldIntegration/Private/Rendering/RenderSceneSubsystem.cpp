@@ -1233,10 +1233,9 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
             continue;
         }
 
-        if (Primitive& primitive = primitives_[index];
-            changedRuntimeMaterials_ != nullptr && primitive.usesRuntimeMaterial) {
-            primitive.textures.usesDirty = primitive.textures.usesDirty ||
-                                           HasChangedRuntimeTextures(primitive.materials.View());
+        if (Primitive& primitive = primitives_[index]; changedRuntimeMaterials_ != nullptr) {
+            primitive.textures.usesDirty =
+                primitive.textures.usesDirty || HasChangedRuntimeTextures(primitive);
         }
 
         // LOD가 바뀌면 새 LOD 메시로 다시 기다린다(38.5d절 RS12d2 — 새 인스턴스의 첫 pose는
@@ -1324,20 +1323,26 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
 
     // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 다시 시작한 것도 옛 모습이 남아 있는 동안 센다.
     // 텍스처를 기다리는 것도 적어 둔 것이 있다.
-    for (Primitive& primitive : primitives_) {
-        if (primitive.textures.usesDirty) {
-            continue;
-        }
-
-        for (usize section = 0; section < primitive.materials.Size(); ++section) {
-            const AssetId drawn = primitive.materialIds[section].IsNull()
-                                      ? EngineDefaultSurfaceMaterialId
-                                      : primitive.materials[section].asset;
+    const auto drawsListed = [&](Span<const SceneMaterialRef> materials,
+                                 Span<const render::RenderMaterialId> ids) noexcept {
+        for (usize section = 0; section < materials.Size(); ++section) {
+            const AssetId drawn =
+                ids[section].IsNull() ? EngineDefaultSurfaceMaterialId : materials[section].asset;
             if (listed(swap.materials, drawn) || listed(swap.refilledMaterials, drawn)) {
-                primitive.textures.usesDirty = true;
-                break;
+                return true;
             }
         }
+
+        return false;
+    };
+    for (Primitive& primitive : primitives_) {
+        primitive.textures.usesDirty =
+            primitive.textures.usesDirty ||
+            drawsListed(primitive.materials.View(), primitive.materialIds.View()) ||
+            drawsListed(instanceLods_.MaterialsOf(primitive.instanceLods),
+                        instanceLods_.MaterialIdsOf(primitive.instanceLods)) ||
+            drawsListed(instanceLods_.MaterialsOf(primitive.instanceLodsSent),
+                        instanceLods_.MaterialIdsOf(primitive.instanceLodsSent));
     }
 
     // 미리 올려 둔 LOD는 적으므로 가리지 않고 다시 적는다.
