@@ -563,6 +563,31 @@ TextLiteral ScriptDeprecatedLiteral(const PlumeCompileMessage& message) noexcept
     return *CompileMessageLiteral(message.code);
 }
 
+// 폐기 호출 문구를 채운다. 고른 틀에 있는 인자만 넘긴다(Localization은 쓰이지 않는 인자를
+// 오류로 본다).
+Text FormatScriptDeprecated(const TextLiteral& literal,
+                            const PlumeCompileMessage& message) noexcept {
+    const Text name = Text::FromValue(message.subject.View());
+    const bool hasDetail = !message.detail.IsEmpty();
+    const bool hasSuggestion = !message.suggestion.IsEmpty();
+    if (hasDetail && hasSuggestion) {
+        return literal.Format({{"Name", name},
+                               {"Detail", Text::FromValue(message.detail.View())},
+                               {"Suggestion", Text::FromValue(message.suggestion.View())}});
+    }
+
+    if (hasSuggestion) {
+        return literal.Format(
+            {{"Name", name}, {"Suggestion", Text::FromValue(message.suggestion.View())}});
+    }
+
+    if (hasDetail) {
+        return literal.Format({{"Name", name}, {"Detail", Text::FromValue(message.detail.View())}});
+    }
+
+    return literal.Format({{"Name", name}});
+}
+
 // message의 문구 틀이다(ScriptDeprecated는 이유·추천 유무로 고른다).
 Optional<TextLiteral> MessageLiteral(const PlumeCompileMessage& message) noexcept {
     if (message.code == PlumeCompileMessageCode::ScriptDeprecated) {
@@ -586,9 +611,7 @@ Text FormatPlumeCompileMessage(const PlumeCompileMessage& message) noexcept {
     }
 
     if (message.code == PlumeCompileMessageCode::ScriptDeprecated) {
-        return literal->Format({{"Name", Text::FromValue(message.subject.View())},
-                                {"Detail", Text::FromValue(message.detail.View())},
-                                {"Suggestion", Text::FromValue(message.suggestion.View())}});
+        return FormatScriptDeprecated(*literal, message);
     }
 
     if (literal->Source().Contains(CompileMessageNameArgument, StringComparison::CaseSensitive)) {

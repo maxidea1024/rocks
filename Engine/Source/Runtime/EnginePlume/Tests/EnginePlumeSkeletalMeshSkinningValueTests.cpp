@@ -342,4 +342,30 @@ TEST(EnginePlumeSkeletalMeshSkinningValue_TickPhase) {
     CHECK(PlumeSkinningDataCache::EntryPhase(world, ObjectHandle{}) == PlumePreRenderPhase);
 }
 
+// lateTick 컴포넌트(시험 클래스 — lateTick은 생성자에서만 정한다): 항목 tick phase와
+// requireCurrentFrameData 인스턴스의 TickGroups first는 선행 LateUpdate 다음 phase(PreRender)다.
+// 그 phase 머리의 항목 tick이 이 프레임 pose를 읽는다(지금·이전이 옮기기 뒤·앞 값).
+TEST(EnginePlumeSkeletalMeshSkinningValue_LateTickComponent) {
+    ValueScene scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle late = scene.rig.AddSkinned<LateTickPoseableMesh>(scene.actor, MeshBody);
+    REQUIRE(!late.IsNull());
+    REQUIRE(scene.rig.SettleAndTick());
+    REQUIRE(scene.rig.Loaded(late));
+    World& world = *scene.rig.world;
+    CHECK(PlumeSkinningDataCache::EntryPhase(world, late) == PlumePreRenderPhase);
+    CHECK(PlumeNextPhaseAfter(TickPhase::LateUpdate) == PlumePreRenderPhase);
+
+    SkinnedPortInstance port(scene.rig.allocator, scene.Settings(late, Skinning::SkinOnTheFly),
+                             scene.instance);
+    REQUIRE(port.MeshValid());
+    CHECK(port.runtime.TickGroups(port.storage).first == PlumePreRenderPhase);
+    REQUIRE(port.State().skinning);
+    const PlumeSkinningData& data = *port.State().skinning;
+    REQUIRE(scene.PoseLeg(late, LegPosedZ));
+    CHECK(data.tickedFrame == scene.rig.plume->FrameIndex());
+    CHECK(Near(data.componentSpace[data.Current()][LegMatrix].translation.z, LegPosedZ));
+    CHECK(Near(data.componentSpace[data.Previous()][LegMatrix].translation.z, LegRestZ));
+}
+
 } // namespace engine_plume_skeletal_mesh_skinning_value_tests_file

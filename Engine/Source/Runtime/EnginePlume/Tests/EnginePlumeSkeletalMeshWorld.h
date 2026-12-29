@@ -70,6 +70,7 @@
 #include "../Private/SkeletalMeshPortInstanceData.h"
 #include "../Private/SkeletalMeshPortRuntime.h"
 #include "../Private/SkeletalMeshPortSettings.h"
+#include "EnginePlumeLateTickPoseable.h"
 #include "EnginePlumeSkeletalMeshPackages.h"
 #include "EnginePlumeSkeletalMeshScene.h"
 #include "EnginePlumeStaticMeshPackages.h"
@@ -149,15 +150,16 @@ inline bool FillUniformTable(MeshAliasTableData& table, usize count, float total
     return true;
 }
 
-// 쿠킹 스켈레톤·스킨 메시 패키지·로더·AssetManager·World다. 파괴 순서: World → AssetManager
-// Shutdown → AssetManager → 원본 Registry → 형식 등록.
+// 쿠킹 스켈레톤·스킨 메시 패키지·로더·AssetManager·World다. 시험 클래스 LateTickPoseableMesh도
+// 등록한다. 파괴 순서: World → AssetManager Shutdown → AssetManager → 원본 Registry → 시험 클래스 →
+// 형식 등록.
 struct SkeletalMeshWorldRig {
     explicit SkeletalMeshWorldRig(WorldKind kind = WorldKind::Game) noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
           files(allocator), paths(allocator), io(allocator), worker(allocator) {
         ready = names.Initialize().IsOk() && RegisterWorldIntegrationTypes(modules).IsOk() &&
-                RegisterEnginePlumeTypes(modules).IsOk() && MakeSource() && WriteAssets() &&
-                StartManager() && StartWorld(kind);
+                RegisterEnginePlumeTypes(modules).IsOk() && RegisterTestClasses() && MakeSource() &&
+                WriteAssets() && StartManager() && StartWorld(kind);
         if (ready) {
             plume = world->GetSubsystem<PlumeWorldSubsystem>();
             data = source.Make();
@@ -182,6 +184,10 @@ struct SkeletalMeshWorldRig {
         }
 
         meshSource.Reset();
+        if (lateTickRegistered) {
+            CHECK(types.Unregister(lateTickToken).IsOk());
+        }
+
         CHECK(modules.Unregister());
     }
 
@@ -191,6 +197,17 @@ struct SkeletalMeshWorldRig {
     Name Intern(StringView text) noexcept {
         auto name = names.TryIntern(text);
         return name ? name.Value() : Name{};
+    }
+
+    bool RegisterTestClasses() noexcept {
+        auto registered = RegisterNativeClass<LateTickPoseableMesh>(types);
+        if (!registered) {
+            return false;
+        }
+
+        lateTickToken = registered.Value();
+        lateTickRegistered = true;
+        return true;
     }
 
     bool MakeSource() noexcept {
@@ -682,6 +699,8 @@ struct SkeletalMeshWorldRig {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
+    TypeRegistrationToken lateTickToken{};
+    bool lateTickRegistered = false;
     NamePool names;
     UniquePtr<ObjectRegistry> meshSource;
     RootRef<Package> packages[PackageCount];

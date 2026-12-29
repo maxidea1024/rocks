@@ -19,8 +19,12 @@
 #include <World/SceneComponent.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.h>
+#include <WorldIntegration/Components/BoneSpace.h>
+#include <WorldIntegration/Components/PoseableMeshComponent.generated.h>
+#include <WorldIntegration/Components/PoseableMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.h>
 
 // PU8g4c SkeletalMesh 포트 쿠킹·끝에서 끝 시험이다(Docs/Design/Plume/09-DataPorts/
 // 09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.10·9.21.12절 "쿠킹·끝에서 끝"·"컴포넌트 API 넷").
@@ -239,9 +243,9 @@ ObjectHandle SpawnMeshComponent(CookLoadRig& rig, uint64 mesh) noexcept {
 }
 
 // SkeletalMeshActor(root 메시 mesh, 변환 at)를 지연 Spawn하고 root 아래에 효과 컴포넌트(system)를
-// 붙여 끝낸다(root는 선언 subobject다).
-ObjectHandle SpawnOnMeshActor(CookLoadRig& rig, uint64 system, uint64 mesh,
-                              const Transform& at) noexcept {
+// 붙여 끝낸다(root는 선언 subobject다). rootOut이 있으면 root handle을 둔다.
+ObjectHandle SpawnOnMeshActor(CookLoadRig& rig, uint64 system, uint64 mesh, const Transform& at,
+                              ObjectHandle* rootOut = nullptr) noexcept {
     auto actor = rig.world->SpawnActorDeferred<SkeletalMeshActor>();
     Need(static_cast<bool>(actor), "skeletal mesh actor was not spawned");
     auto root =
@@ -266,7 +270,28 @@ ObjectHandle SpawnOnMeshActor(CookLoadRig& rig, uint64 system, uint64 mesh,
         });
     Need(attached && attached.Value(), "effect component was not attached");
     Need(rig.world->FinishSpawning(actor.Value()).IsOk(), "skeletal mesh actor did not finish");
+    if (rootOut != nullptr) {
+        *rootOut = root.Value();
+    }
+
     return effect.Value();
+}
+
+// 지연 Spawn한 actor(CookLoadActor)에 메시 mesh인 Poseable 메시 컴포넌트를 더하고 끝낸다(leader
+// pose 원천 — 뼈 값을 직접 쓴다).
+ObjectHandle SpawnPoseable(CookLoadRig& rig, uint64 mesh) noexcept {
+    auto actor = rig.world->SpawnActorDeferred<CookLoadActor>();
+    Need(static_cast<bool>(actor), "poseable actor was not spawned");
+    auto added = rig.world->AddComponent<PoseableMeshComponent>(actor.Value());
+    Need(static_cast<bool>(added), "poseable component was not added");
+    const SoftObjectRef<SkinnedAsset> reference = MeshRef(rig.allocator, mesh);
+    auto set = rig.world->With<PoseableMeshComponent>(
+        added.Value(), [&](PoseableMeshComponent& component) noexcept {
+            return component.SetSkinnedAsset(reference).IsOk();
+        });
+    Need(set && set.Value(), "poseable mesh was not set");
+    Need(rig.world->FinishSpawning(actor.Value()).IsOk(), "poseable actor did not finish spawning");
+    return added.Value();
 }
 
 // 효과 컴포넌트의 User 포트 name override 사본에서 field 목록을 읽는다(읽지 못하면 빈 목록 — ok
@@ -376,6 +401,55 @@ TEST(PlumeSkeletalMeshCook_SurfaceAttachParent) {
     CHECK(check.offSurface == 0);
     CHECK(check.offBone == 0);
     CHECK(CountRows(rig, component, OneQuadVertices) == 0);
+}
+
+// solo 효과(9.21.5절 tick 3 — 9.21.12절 "tick 차례"): forceSolo 효과는 묶음 phase가 아니라 소유
+// 컴포넌트 보조 tick에서 돌고, 그 앞 tick이 공유 skinning 항목 tick을 부탁한다. 붙은 부모
+// SkeletalMeshActor root가 Poseable leader의 pose를 따르게 하고 leader의 leg를 옮긴 프레임에, 그
+// 프레임에 갱신한 입자가 옮긴 leg로 스키닝한 표면 위에 있고 BonePos가 옮긴 leg의 world 위치다(지난
+// 프레임 값이 아님).
+TEST(PlumeSkeletalMeshCook_SoloCurrentFrame) {
+    CookLoadRig rig;
+    Start(rig);
+    const Transform at(Quatd::FromUnitAxisAngle(Vec3d(1.0, 0.0, 0.0), math::Pi<double> * 0.5),
+                       Vec3d(-50.0, 30.0, 10.0), Vec3d(1.0, 1.0, 1.0));
+    ObjectHandle root;
+    const ObjectHandle component =
+        SpawnOnMeshActor(rig, LoadSkeletalMeshParentLow, LoadSkinnedTwoQuads, at, &root);
+    const ObjectHandle leader = SpawnPoseable(rig, LoadSkinnedTwoQuads);
+    PlumeEffectHandle effect;
+    rig.On(component,
+           [&](EffectComponent& value) noexcept { CHECK(value.SetForceSolo(true).IsOk()); });
+    Run(rig);
+    REQUIRE(rig.IsActive(component));
+    rig.On(component, [&](EffectComponent& value) noexcept { effect = value.Effect(); });
+    PlumeWorldSubsystem* plume = rig.world->GetSubsystem<PlumeWorldSubsystem>();
+    REQUIRE(plume != nullptr);
+    REQUIRE(plume->IsEffectSolo(effect));
+    auto led =
+        rig.world->With<SkinnedMeshComponent>(root, [&](SkinnedMeshComponent& mesh) noexcept {
+            return mesh.SetLeaderPoseComponent(leader).IsOk();
+        });
+    REQUIRE((led && led.Value()));
+    REQUIRE(rig.Tick());
+
+    const Transform leg = skeletal_mesh_package_test::PackageLegComponent();
+    const Vec3d moved(0.0, 0.0, -30.0);
+    auto legName = rig.names.TryIntern(skeletal_mesh_package_test::PackageLegBone);
+    REQUIRE(legName);
+    auto posed =
+        rig.world->With<PoseableMeshComponent>(leader, [&](PoseableMeshComponent& mesh) noexcept {
+            return mesh.SetBoneLocationByName(legName.Value(), moved, BoneSpace::Component).IsOk();
+        });
+    REQUIRE((posed && posed.Value()));
+    REQUIRE(rig.Tick());
+    const Transform skin(leg.rotation, moved, leg.scale);
+    const ParticleCheck check =
+        CheckParticles(rig, component, TwoQuadVertices, 2, at, skin, at.TransformPoint(moved));
+    REQUIRE(check.read);
+    CHECK(check.rows > 0);
+    CHECK(check.offSurface == 0);
+    CHECK(check.offBone == 0);
 }
 
 // SetSkeletalMeshPortComponent(9.21.10절): 빈 handle은 InvalidArgument와 Warning, 스킨 메시
