@@ -1,5 +1,6 @@
 #include "SkyCarrierShowcase.h"
 #include "SkyCarrierCourse.h"
+#include "SkyCarrierCrew.h"
 #include "SkyCarrierFlyby.h"
 #include "SkyCarrierHud.h"
 #include "SkyCarrierLayout.h"
@@ -14,6 +15,7 @@
 #include "SandboxSpawn.h"
 
 #include <AssetRuntime/AssetManager.h>
+#include <Base/InitializerList.h>
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -353,6 +355,8 @@ struct Fleet {
 enum class AircraftState : rocks::uint8 {
     // 한 덩어리로 갑판에 서 있다.
     Parked,
+    // 바퀴를 내린 한 덩어리에 화염이 난다(사출 레일의 전투기).
+    Fired,
     // 갑판에 서 있지만 부품이 움직인다(강습기).
     Posable,
     // 난다: 부품이 움직이고 로터가 돌고 화염이 난다.
@@ -507,6 +511,7 @@ rocks::Result<SkyCarrierRig> SpawnAircraft(rocks::World& world, const Fleet& fle
                                            AircraftState state) noexcept {
     using Made = rocks::Result<SkyCarrierRig>;
     const bool flying = state == AircraftState::Flying;
+    const bool fired = state == AircraftState::Fired;
     const rocks::AssetId body =
         kind == AircraftKind::Fighter    ? (flying ? fleet.fighterFlight : fleet.fighter)
         : kind == AircraftKind::Recon    ? (flying ? fleet.reconFlight : fleet.recon)
@@ -541,6 +546,9 @@ rocks::Result<SkyCarrierRig> SpawnAircraft(rocks::World& world, const Fleet& fle
             fitted = SpawnExhaust(world, fleet.fighterFlame, fleet.haze, SkyCarrierFighterNozzles,
                                   FighterFlameScale, FighterHazeScale, rig);
         }
+    } else if (kind == AircraftKind::Fighter && fired) {
+        fitted = SpawnExhaust(world, fleet.fighterFlame, fleet.haze, SkyCarrierFighterNozzles,
+                              FighterFlameScale, FighterHazeScale, rig);
     } else if (kind == AircraftKind::Lifter) {
         fitted = SpawnFans(world, flying ? fleet.upperFanSpin : fleet.upperFan,
                            flying ? fleet.lowerFanSpin : fleet.lowerFan, SkyCarrierLifterFans,
@@ -583,14 +591,21 @@ rocks::Result<SkyCarrierRig> SpawnAircraft(rocks::World& world, const Fleet& fle
     return fitted ? Made::Success(rig) : Made::Failure(fitted.Error());
 }
 
-// 갑판에 세운다. posable번 기체는 부품이 움직이고 motion이 다룬다.
+constexpr rocks::usize ParkedFighterCount =
+    sizeof(SkyCarrierParkedFighters) / sizeof(SkyCarrierParkedFighters[0]);
+
+// 갑판에 세운다. posable번 기체는 부품이 움직이고 motion이 다룬다. empty번 자리는 비운다.
 template <rocks::usize Count>
 rocks::Result<void> SpawnParked(rocks::World& world, const Fleet& fleet, AircraftKind kind,
                                 const SkyCarrierSpot (&spots)[Count], rocks::ObjectHandle ship,
-                                rocks::ObjectHandle motion = {},
-                                rocks::usize posable = Count) noexcept {
+                                rocks::ObjectHandle motion = {}, rocks::usize posable = Count,
+                                rocks::usize empty = Count) noexcept {
     static_assert(Count > 0);
     for (rocks::usize index = 0; index < Count; ++index) {
+        if (index == empty) {
+            continue;
+        }
+
         const SkyCarrierSpot& spot = spots[index];
         auto parked =
             SpawnAircraft(world, fleet, kind,
@@ -802,6 +817,32 @@ rocks::Result<void> SpawnBoost(rocks::World& world, const rocks::AssetManager& m
     return rocks::Result<void>::Success();
 }
 
+// 우현 사출 레일의 전투기다. 바퀴를 내린 기체와 접은 기체를 같은 자리에 두고 SkyCarrierMotion이
+// 하나만 보인다.
+rocks::Result<void> SpawnCatapult(rocks::World& world, const Fleet& fleet,
+                                  rocks::ObjectHandle sound, rocks::ObjectHandle motion) noexcept {
+    auto wheels = SpawnAircraft(world, fleet, AircraftKind::Fighter, Placed(ShipOrigin),
+                                rocks::ObjectHandle{}, AircraftState::Fired);
+    auto clean = SpawnAircraft(world, fleet, AircraftKind::Fighter, Placed(ShipOrigin),
+                               rocks::ObjectHandle{}, AircraftState::Flying);
+    if (!wheels || !clean) {
+        return Fail(!wheels ? wheels.Error() : clean.Error());
+    }
+
+    rocks::Result<void> added =
+        world.With<SkyCarrierMotion>(motion, [&wheels, &clean](SkyCarrierMotion& value) noexcept {
+            return value.AddCatapult(wheels.Value(), clean.Value());
+        });
+    // 소리는 보이는 기체에서만 난다.
+    for (const rocks::ObjectHandle& root : {wheels.Value().root, clean.Value().root}) {
+        if (added && !root.IsNull()) {
+            added = AddAircraftSound(world, sound, AircraftKind::Fighter, root, FighterVolume);
+        }
+    }
+
+    return added;
+}
+
 // 항모의 선체다. 거리장과 카드가 조각마다 생기도록 격자로 자른 메시(split_ship.py)들을 첫 조각에
 // 같은 원점으로 붙인다. 리프트 팬 위의 보호 격자는 살이 거리장의 칸보다 가늘어 막힌 뚜껑이
 // 되므로 따로 두고 간접광은 지나가게 한다. 돌려주는 값은 첫 조각이다. 하나라도 없으면 구멍 난
@@ -934,7 +975,7 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
     }
 
     if (auto parked = SpawnParked(world, fleet, AircraftKind::Fighter, SkyCarrierParkedFighters,
-                                  ship.Value());
+                                  ship.Value(), {}, ParkedFighterCount, SkyCarrierCatapultFighter);
         !parked) {
         return Made::Failure(parked.Error());
     }
@@ -1055,6 +1096,10 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
         }
     }
 
+    if (auto deck = SpawnCatapult(world, fleet, sound, motion.Value()); !deck) {
+        return Made::Failure(deck.Error());
+    }
+
     if (auto armed = SpawnTurrets(world, manager, ship.Value(), motion.Value()); !armed) {
         return Made::Failure(armed.Error());
     }
@@ -1069,6 +1114,10 @@ rocks::Result<rocks::ObjectHandle> SpawnShipAndAircraft(rocks::World& world,
 
     if (auto finished = world.FinishSpawning(motion.Value()); !finished) {
         return Made::Failure(finished.Error());
+    }
+
+    if (auto crew = SpawnCrew(world, manager, ship.Value(), motion.Value()); !crew) {
+        return Made::Failure(crew.Error());
     }
 
     return Made::Success(motion.Value());

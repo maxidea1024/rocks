@@ -1,5 +1,6 @@
 #include "SkyCarrierMotion.h"
 
+#include "SkyCarrierCatapult.h"
 #include "SkyCarrierCourse.h"
 #include "SkyCarrierFlyby.h"
 #include "SkyCarrierSortie.h"
@@ -15,6 +16,8 @@
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
 
 namespace sandbox {
 
@@ -136,7 +139,8 @@ SkyCarrierPose SkyCarrierPoseAt(const SkyCarrierPath& path, double seconds) noex
 
 SkyCarrierMotion::SkyCarrierMotion(rocks::Allocator& allocator) noexcept
     : Actor(allocator), aircraft_(allocator), flybys_(allocator), sortie_(allocator),
-      parked_(allocator), rings_(allocator), turrets_(allocator) {
+      parked_(allocator), catapult_(allocator), crew_(allocator), rings_(allocator),
+      turrets_(allocator) {
     PrimaryTick().tick = true;
 }
 
@@ -181,6 +185,19 @@ rocks::Result<void> SkyCarrierMotion::AddParked(const SkyCarrierRig& rig) noexce
     return parked_.TryEmplaceBack(rig)
                ? rocks::Result<void>::Success()
                : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
+}
+
+rocks::Result<void> SkyCarrierMotion::AddCatapult(const SkyCarrierRig& wheels,
+                                                  const SkyCarrierRig& clean) noexcept {
+    return catapult_.TryEmplaceBack(Visitor{wheels, true}) &&
+                   catapult_.TryEmplaceBack(Visitor{clean, true})
+               ? rocks::Result<void>::Success()
+               : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
+}
+
+rocks::Result<void> SkyCarrierMotion::AddCrew(rocks::ObjectHandle mesh) noexcept {
+    return crew_.TryEmplaceBack(mesh) ? rocks::Result<void>::Success()
+                                      : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
 
 rocks::Result<void> SkyCarrierMotion::AddTurret(rocks::ObjectHandle house,
@@ -233,6 +250,7 @@ void SkyCarrierMotion::OnTick(const rocks::TickContext& context) noexcept {
     }
 
     UpdateFlybys();
+    UpdateDeck(ship);
     UpdateSortie(touring, ship);
 }
 
@@ -269,6 +287,34 @@ void SkyCarrierMotion::UpdateFlybys() noexcept {
         }
 
         Show(visitor, shown);
+    }
+}
+
+void SkyCarrierMotion::UpdateDeck(const SkyCarrierPose& ship) noexcept {
+    const double seconds = SkyCarrierDeckSecondsAt(lapSeconds_);
+    SkyCarrierCatapultState jet;
+    const bool shown = SkyCarrierCatapultAt(seconds, jet);
+    for (rocks::uint32 index = 0; index < catapult_.Size(); ++index) {
+        Visitor& visitor = catapult_[index];
+        if (visitor.rig.root.IsNull()) {
+            continue;
+        }
+
+        // 숨은 쪽도 함께 옮긴다: 바퀴를 접는 프레임에 지난 자리에서 보이지 않는다.
+        if (shown) {
+            Place(visitor.rig.root, ship.location + ship.rotation.RotateVector(jet.pose.location),
+                  ship.rotation * jet.pose.rotation);
+            Check(visitor.rig.Apply(GetWorld(), jet.controls));
+        }
+
+        Show(visitor, shown && jet.wheels == (index == 0));
+    }
+
+    for (const rocks::ObjectHandle& member : crew_) {
+        Check(GetWorld().With<rocks::SkeletalMeshComponent>(
+            member, [seconds](rocks::SkeletalMeshComponent& component) noexcept {
+                return component.SetPosition(static_cast<float>(seconds), false);
+            }));
     }
 }
 

@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 
 import stage_airframe as ship
+import stage_crew as crew
 import stage_drones as drones
 import stage_emblem as emblem
 import stage_fighter as fighter
@@ -103,6 +104,7 @@ def main():
     recon = [f"{point(x, y, -SETTLE)}, 0.0f, {number(-a)}" for x, y, z, a in drones.RECON_AT if z == 0]
     strike = [f"{point(x, y, 0)}, 0.0f, {number(-a)}" for x, y, z, a in drones.STRIKE_AT if z == 0]
     lifters = [f"{point(x, y, -SETTLE)}, 0.0f, {number(-a)}" for x, y, a in lifter.PARKED]
+    crew_spots = [f"{number(x * 100)}, {number(y * 100)}, {number(yaw)}, {size:.3f}f" for x, y, yaw, size in crew.SPOTS]
     lifter_fans = [f"{point(x, side * y, lifter.FAN_UPPER)}, {number(lifter.FAN_LOWER * 100)}, {r / 7 * .985:.4f}f, {r / 7 * .985:.4f}f" for x, y, r in lifter.FANS for side in (1, -1)]
     turrets = [f"{point(x, y, z)}, {number(size)}, {number(-math.degrees(heading))}, {'true' if up < 0 else 'false'}" for x, y, z, up, size, heading in ship.TURRETS]
     aircraft = [(mesh, x, y, 0, math.radians(a)) for mesh, spots in (
@@ -130,6 +132,14 @@ struct SkyCarrierFan {{
     float lowerZ;
     float upperScale;
     float lowerScale;
+}};
+
+// A deck hand: the clip stands at its own origin and faces +Y. Roles: shooter, director, final checker.
+struct SkyCarrierCrewSpot {{
+    float x;
+    float y;
+    float yaw;
+    float scale;
 }};
 
 // Origin of an aircraft on the deck, its pitch and its heading in degrees.
@@ -207,6 +217,10 @@ inline constexpr int SkyCarrierShipParts = {len(list(split_glass.OUT.glob(split_
 
 {table("SkyCarrierFan", "SkyCarrierFans", fans)}
 {table("SkyCarrierSpot", "SkyCarrierParkedFighters", parked)}
+// The fighter of this spot is not parked: the starboard catapult launches it.
+inline constexpr int SkyCarrierCatapultFighter = {crew.CATAPULT_FIGHTER};
+
+{table("SkyCarrierCrewSpot", "SkyCarrierCrewSpots", crew_spots)}
 {table("SkyCarrierSpot", "SkyCarrierParkedLifters", lifters)}
 {table("SkyCarrierSpot", "SkyCarrierParkedReconDrones", recon)}
 {table("SkyCarrierSpot", "SkyCarrierParkedStrikeDrones", strike)}

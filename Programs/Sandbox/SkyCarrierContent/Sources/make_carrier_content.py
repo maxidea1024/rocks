@@ -31,7 +31,12 @@ import cockpit_displays  # noqa: E402
 import split_glass  # noqa: E402
 import tunnel_path  # noqa: E402
 from make_showcase import (Graph, ABS_SINE_MEAN, CARBON_WEAVE_DETAIL, asset_id, band_limit, param_id,  # noqa: E402  (the shared material
-                           pattern_fade, write_glb)                                                            # graph writer)
+                           pattern_fade, write_glb as write_named_glb)                                                            # graph writer)
+
+
+def write_glb(*mesh):
+    write_named_glb(*mesh, "Rocks make_carrier_content.py")
+
 
 ROOT = "/Game/SkyCarrier"
 TOOL = os.environ.get("ROCKS_COMMANDLET", str(REPO / "out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe"))
@@ -370,6 +375,20 @@ def m_plain(g):
     return "one colour parts: paint, bare metal, rubber, lamps", {}
 
 
+def m_crew(g):
+    """Cloth and gear of the deck crew: baked sheets, and up close the threads of the cloth that no sheet has room for."""
+    uv = g.uv()
+    orm = texture_param(g, "Orm", "T_CrewCloth_ORM", uv, "Masks")
+    normal = texture_param(g, "Normal", "T_CrewCloth_Normal", uv, "Normal")["RGB"]
+    weave = g.texture("T_CrewWeave_Normal", g.mul(uv, g.scalar_param("WeaveTiles", CREW_WEAVE_TILES)), "Normal")["RGB"]
+    slope = g.mul(g.mask(weave, "rg"), g.scalar_param("Weave", 1.0))
+    g.surface("DefaultLit", BaseColor=texture_param(g, "BaseColor", "T_CrewCloth_Shooter_BaseColor", uv, "Color")["RGB"], Metallic=orm["B"],
+              Roughness=orm["G"], Specular=g.scalar_param("Specular", 0.5),
+              Normal=g.normalize(g.append(g.add_(g.mask(normal, "rg"), slope), g.mask(normal, "b"))))
+    g.out(AmbientOcclusion=orm["R"])
+    return "clothes and gear of the deck crew", {}
+
+
 def m_canopy(g):
     edge = g.fresnel(4.0, 0.04)
     g.surface("DefaultLit", BaseColor=g.vector_param("Tint", (0.74, 0.40, 0.11)), Metallic=1.0, Roughness=0.05, Specular=0.5,
@@ -601,7 +620,37 @@ def m_course_ring(g):
     return "ring of the flight course", {}
 
 
-PARENTS = {"M_CarrierRotor": m_rotor, "M_CourseRing": m_course_ring, "M_JetFlame": m_flame, "M_JetHaze": m_haze, "M_ShockWave": m_wave, "M_VaporCone": m_vapor, "M_CarrierSurface": m_surface, "M_CarrierPlain": m_plain, "M_CarrierCanopy": m_canopy, "M_CarrierEmblem": m_emblem, "M_CarrierDisplay": m_display, "M_CarrierHud": m_hud, "M_CarrierCarbon": m_carbon, "M_CarrierClouds": m_clouds}
+PARENTS = {"M_CarrierRotor": m_rotor, "M_CourseRing": m_course_ring, "M_JetFlame": m_flame, "M_JetHaze": m_haze, "M_ShockWave": m_wave, "M_VaporCone": m_vapor, "M_CarrierSurface": m_surface, "M_CarrierPlain": m_plain, "M_CarrierCanopy": m_canopy, "M_CarrierEmblem": m_emblem, "M_CarrierDisplay": m_display, "M_CarrierHud": m_hud, "M_CarrierCarbon": m_carbon, "M_CarrierClouds": m_clouds, "M_CarrierCrew": m_crew}
+
+
+# The deck crew: one skinned mesh for three people, who differ in their colours. A sheet of cloth is 3.13 m wide and a
+# tile of the weave 25.6 mm (make_crew_weave).
+CREW = "SK_CarrierCrew"
+CREW_ROLES = ("Shooter", "Director", "Checker")
+CREW_SHEETS = {"Cloth": {"Weave": 0.8, "Specular": 0.3}, "Gear": {"Weave": 0.0, "Specular": 0.5}}
+CREW_WEAVE_TILES = 122.0
+# Polyte culls by the box of the asset: it has to hold the arms at full stretch, not only the pose of the file (cm).
+CREW_REACH = tuple(f"{side}BoundsExtension.{axis}={reach}" for side, reach in (("positive", 60), ("negative", 60)) for axis in "xyz")
+
+
+def make_crew_weave():
+    """Twill of 32 threads across and 32 down per tile: every thread goes over two and under two, one step on per row."""
+    n, threads = 512, 32
+    v, u = np.mgrid[0:n, 0:n] / n * threads
+    row, col = np.floor(v).astype(int), np.floor(u).astype(int)
+    over = ((col + row) % 4) < 2                                                    # the warp lies on top
+    along = lambda x, start: np.sin(np.pi * np.clip(((x - start) % 4) / 2, 0, 1))   # a float rises and dives over its two crossings
+    rng = np.random.default_rng(46)
+    thick = 1 + 0.10 * rng.standard_normal(threads)[col] * over + 0.10 * rng.standard_normal(threads)[row] * ~over
+    warp = np.sqrt(np.clip(1 - ((u % 1) * 2 - 1) ** 2, 0, 1)) * (0.45 + 0.55 * along(v, -col))
+    weft = np.sqrt(np.clip(1 - ((v % 1) * 2 - 1) ** 2, 0, 1)) * (0.45 + 0.55 * along(u, 2 - row))
+    height = np.where(over, warp, weft) * thick * 0.10                                  # mm
+    texel = 25.6 / n
+    dx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) / (2 * texel)
+    dy = (np.roll(height, 1, 0) - np.roll(height, -1, 0)) / (2 * texel)                 # image row 0 is the top
+    normal = np.dstack([-dx, -dy, np.ones_like(dx)])
+    normal /= np.linalg.norm(normal, axis=2, keepdims=True)
+    Image.fromarray(((normal * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8)).save(HERE / "Textures/T_CrewWeave_Normal.png")
 
 
 # slots that take a parent material as it is
@@ -674,6 +723,10 @@ def imports(only):
                  ("T_CourseHud", ["--compressionSettings=EditorIcon", "--lodGroup=UI", "--mipGenSettings=NoMipmaps"])]
     textures += [("T_Emblem_BaseColor", []), ("T_Emblem_ORM", mask),
                  ("T_CockpitGlyphs", ["--compressionSettings=Grayscale", "--srgb=false", "--mipGenSettings=NoMipmaps"])]
+    normal = ["--compressionSettings=Normalmap", "--flipGreenChannel=true"]
+    textures += [("T_CrewWeave_Normal", normal)]
+    for sheet in CREW_SHEETS:
+        textures += [(f"T_Crew{sheet}_ORM", mask), (f"T_Crew{sheet}_Normal", normal), *((f"T_Crew{sheet}_{role}_BaseColor", []) for role in CREW_ROLES)]
     for name, options in textures:
         path = f"{ROOT}/Textures/{name}"
         if wanted(path):
@@ -728,6 +781,28 @@ def imports(only):
             if ": output Material_" in line:
                 run(["asset-delete", line.split()[3]])
 
+    for role in CREW_ROLES:
+        for sheet, look in CREW_SHEETS.items():
+            path = f"{ROOT}/Materials/MI_Crew{sheet}_{role}"
+            if wanted(path):
+                fresh(path)
+                run(instance(f"MI_Crew{sheet}_{role}", "M_CarrierCrew", look, {}, {"BaseColor": f"T_Crew{sheet}_{role}_BaseColor",
+                             "Orm": f"T_Crew{sheet}_ORM", "Normal": f"T_Crew{sheet}_Normal"}))
+    path = f"{ROOT}/Meshes/{CREW}"
+    if wanted(path):
+        # The file brings the skeleton and one clip per role, in the order of CREW_ROLES: {CREW}_Animation_0 to _2.
+        folder = PROJECT / "Content" / path.removeprefix("/Game/")
+        for old in folder.parent.glob(f"{CREW}*.rasset"):
+            old.unlink()
+        glb = HERE / "Export" / f"{CREW}.glb"
+        run(["asset-import", path, glb.relative_to(REPO).as_posix(), f"--asset-id={asset_id(CREW)}"])
+        run(["asset-set", path, *[f"materialSlots[{i}].material={ROOT}/Materials/MI_{s}_{CREW_ROLES[0]}" for i, s in enumerate(slots(glb))],
+             "virtualGeometry.enabled=true", *CREW_REACH])
+        for i in range(len(CREW_ROLES)):                            # the file has 30 poses a second; the importer asks for 60
+            run(["asset-set", f"{path}_Animation_{i}", "targetFrameRate.defaultRate.numerator=30"])
+        for i in range(len(slots(glb))):                            # the importer's own flat materials are not used
+            run(["asset-delete", f"{path}_Material_{i}"])
+
     jets = {f"JetFlame_{look}": ("M_JetFlame", {"Strength": strength, "Diamonds": diamonds}, {"Core": core, "Edge": edge})
             for look, (core, edge, strength, diamonds) in FLAMES.items()}
     jets |= {f"JetHaze_{look}": ("M_JetHaze", {"Shift": shift}, {}) for look, shift in HAZE.items()}
@@ -777,6 +852,7 @@ def main():
     spin_textures()
     ring_mesh()
     cockpit_displays.glyph_sheet(CONDENSED_FONT, HERE / "Textures/T_CockpitGlyphs.png")
+    make_crew_weave()
     material_sources()
     if "--skip-import" in sys.argv:
         return
@@ -785,6 +861,8 @@ def main():
         inputs += [HERE / f"Textures/T_{s}_{kind}.png" for s in SETS for kind in ("BaseColor", "ORM", "Normal")]
         inputs += [HERE / source for source in TRACKS.values()]
         inputs += [HERE / f"Textures/{t}.png" for t in ("T_Wear_ORM", "T_Emblem_BaseColor", "T_Emblem_ORM", "T_CourseHud")]
+        inputs += [HERE / f"Export/{CREW}.glb", *(HERE / f"Textures/T_Crew{sheet}_{kind}.png" for sheet in CREW_SHEETS
+                                                  for kind in ("ORM", "Normal", *(f"{role}_BaseColor" for role in CREW_ROLES)))]
         if missing := [p.relative_to(HERE).as_posix() for p in inputs if not p.exists()]:
             sys.exit(f"make_carrier_content.py: run the Blender stages, the texture scripts and make_radio.py first, missing {', '.join(missing)}")
         shutil.rmtree(PROJECT / "Content/SkyCarrier", ignore_errors=True)
