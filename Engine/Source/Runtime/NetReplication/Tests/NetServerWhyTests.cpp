@@ -101,7 +101,7 @@ TEST(NetServerWhy_EveryBlockIsTold) {
                    "too far: 100000 cm from view 0, limit 1000 cm; not in group \"Red\"\n"));
     CHECK(why.Says(enemy.id, there, "refused by filter \"Team\"; not in group \"Red\"\n"));
     CHECK(why.Says(open.id, there, "  => out of scope: not in group \"Red\"\n"));
-    CHECK(why.Says(open.id, here, "  => in scope: every connection receives it\n"));
+    CHECK(why.Says(open.id, here, "  => in scope: every member of group \"Red\" receives it\n"));
 
     // 연결을 정하지 않으면 연결마다 한 줄이다.
     const StringView each = why.Why(close.id, 0);
@@ -148,18 +148,54 @@ TEST(NetServerWhy_OnlyTheClosedGateIsTold) {
 
     for (uint32 pass = 0; pass < 6; ++pass) {
         for (const NetObjectId id : ids) {
-            // 닫힌 것은 끌어오지 않으므로 의존의 대상은 곧 멀기도 하다.
-            const bool isBrought = id == target.id;
-            CHECK(why.Says(id, here,
-                           isBrought ? "not in group \"Red\"\n"
-                                     : "  => out of scope: not in group \"Red\"\n"));
+            CHECK(why.Says(id, here, "  => out of scope: not in group \"Red\"\n"));
         }
 
         scene.Sync();
     }
 
+    // 끌어오려는 것이 있으면 문만 열면 된다.
+    StringBuilder<> depends(types.allocator);
+    CHECK(depends.TryAppendFormat("  depends      #{}.{} would bring it, but #{}.{} is not open to "
+                                  "this connection\n",
+                                  source.id.Index(), source.id.Generation(), target.id.Index(),
+                                  target.id.Generation()));
+    CHECK(why.Says(target.id, here, depends.View()));
+    REQUIRE(scene.Server().SetGroupMember(red.Value(), here, true));
+    scene.Sync();
+    CHECK(why.Says(target.id, here, "  => in scope: brought by ", source.id, "\n"));
     scene.Remove("Team");
     scene.Sync();
+}
+
+// 묶음의 다른 구성원을 끌어오려다 그 문에 막혔으면 이것은 여전히 멀다.
+TEST(NetServerWhy_ShutMembersDoNotBringTheRest) {
+    ReplicationTypes types;
+    InterestBed scene(types, 1);
+    WhyReader why(types, scene.Server());
+    const uint32 here = scene.bed.Connection(0);
+    const auto red = scene.Server().AddGroup("Red");
+    REQUIRE(red);
+    const Object source = scene.Spawn(0.0);
+    const Object car = scene.Spawn(5.0 * Away);
+    const Object rider = scene.Spawn(5.0 * Away);
+    scene.Place(rider.id, 5.0 * Away, car.id);
+    REQUIRE(scene.Server().SetObjectGroup(rider.id, red.Value()));
+    REQUIRE(scene.Interest().TryAddDependency(source.id.Index(), rider.id.Index()));
+    scene.Sync(2);
+    CHECK(why.Says(car.id, here, "  => out of scope: too far: "));
+    CHECK(why.Says(car.id, here, " would bring it, but ", rider.id,
+                   " is not open to this connection\n"));
+    CHECK(why.Says(rider.id, here, "  => out of scope: not in group \"Red\"\n"));
+
+    // 둘 다 막혔으면 물은 것의 의존을 적는다. 다른 구성원의 것을 적으면 멀기도 하다고 한다.
+    REQUIRE(scene.Server().SetObjectGroup(car.id, red.Value()));
+    REQUIRE(scene.Interest().TryAddDependency(source.id.Index(), car.id.Index()));
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        CHECK(why.Says(car.id, here, "  => out of scope: not in group \"Red\"\n"));
+        CHECK(why.Says(rider.id, here, "  => out of scope: not in group \"Red\"\n"));
+        scene.Sync();
+    }
 }
 
 // 판정을 기다리는 동안에도 막는 것만 적는다. 소유한 것은 거리를 기다리지 않는다.
@@ -186,6 +222,10 @@ TEST(NetServerWhy_WaitingForTheJudgementIsTold) {
     REQUIRE(scene.Interest().TryAddDependency(source.id.Index(), distant.id.Index()));
     CHECK(
         why.Says(distant.id, here, "  => out of scope: it comes in at the next full judgement\n"));
+    // 그룹이 막으면 다음 판정에도 들지 않는다.
+    REQUIRE(scene.Server().SetObjectGroup(distant.id, red.Value()));
+    CHECK(why.Says(distant.id, here, "  => out of scope: not in group \"Red\"\n"));
+    REQUIRE(scene.Server().SetObjectGroup(distant.id, NetGroupId{}));
     scene.Sync();
     CHECK(why.Says(distant.id, here, "  => in scope: brought by ", source.id, "\n"));
 
@@ -217,6 +257,30 @@ TEST(NetServerWhy_NewConnectionsAreNotJudged) {
     scene.Sync();
     CHECK(why.Says(object.id, late.Value(), "  => in scope: in range\n"));
     CHECK(why.Says(object.id, late.Value(), "  recent       not among the last 0 changes\n"));
+}
+
+// 첫 판정 앞의 연결은 필터에 아직 묻지 않았다. 거절한 것이 아니다. 줄을 세운 적도 없다.
+TEST(NetServerWhy_NewConnectionsAreNotAsked) {
+    ReplicationTypes types;
+    FilterBed scene(types, 1);
+    WhyReader why(types, scene.Server());
+    const TestFilter team(Rule::Team);
+    scene.Add("Team", team);
+    const Object object = scene.SpawnCustom("Team", 3);
+    scene.Sync(2);
+    auto late = scene.Server().AddConnection(0);
+    REQUIRE(late);
+    CHECK(why.Says(object.id, late.Value(), "  filter       Custom \"Team\": not asked yet\n"));
+    CHECK(why.Says(object.id, late.Value(),
+                   "  => out of scope: its filter has not been asked yet\n"));
+    scene.Sync();
+    CHECK(why.Says(object.id, late.Value(), "  => out of scope: refused by filter \"Team\"\n"));
+    const Object always = scene.bed.Add({.sync = false});
+    CHECK(why.Says(always.id, late.Value(),
+                   "  connection   has not ordered its updates since it joined; nothing could go "
+                   "since, look at net.conn\n"));
+    scene.Remove("Team");
+    scene.Sync();
 }
 
 // 거리로 가깝게 하는 까닭이다.
@@ -285,6 +349,11 @@ TEST(NetServerWhy_LeavingIsTold) {
     CHECK(why.Says(object.id, here, "  recent       not among the last 0 changes\n"));
     scene.Sync();
     CHECK(why.Says(object.id, here, "  => in scope: kept by the leave delay, 200 ms left\n"));
+    scene.View(0, 0.0);
+    CHECK(why.Says(object.id, here,
+                   "  => in scope: kept by the leave delay, 200 ms left, but it would stay if it "
+                   "were judged now\n"));
+    scene.View(0, 50.0 * Range);
     scene.Sync();
     CHECK(why.Says(object.id, here, "  => in scope: kept by the leave delay, 100 ms left\n"));
     scene.Sync();
@@ -299,6 +368,26 @@ TEST(NetServerWhy_LeavingIsTold) {
     scene.View(0, 0.0);
     scene.Sync();
     CHECK(why.Says(object.id, here, "  recent       entered 0 passes ago: "));
+}
+
+// 그룹이 막는 동안 멀어졌다. 떠남 지연 때문에 아직 가까운 것으로 남아 있어도 멀다고 적는다.
+TEST(NetServerWhy_LeavingBehindAClosedGroupIsFar) {
+    ReplicationTypes types;
+    InterestBed scene(types, 1);
+    WhyReader why(types, scene.Server());
+    const uint32 here = scene.bed.Connection(0);
+    const auto red = scene.Server().AddGroup("Red");
+    REQUIRE(red);
+    const Object object = scene.Spawn(0.0);
+    scene.Sync(2);
+    REQUIRE(scene.Server().SetObjectGroup(object.id, red.Value()));
+    CHECK(why.Says(object.id, here, "  => out of scope: not in group \"Red\"\n"));
+    scene.View(0, 50.0 * Range);
+    for (uint32 pass = 0; pass < 4; ++pass) {
+        CHECK(why.Says(object.id, here, "  => out of scope: too far: 50000 cm from view 0, "));
+        CHECK(why.Says(object.id, here, " cm; not in group \"Red\"\n"));
+        scene.Sync();
+    }
 }
 
 // 필터의 답이다. 저장한 것을 쓰고 다시 묻지 않는다.
@@ -634,7 +723,8 @@ TEST(NetServerWhy_GridIsSummed) {
     CHECK(
         WhyReader::Has(text, "fullest cells:\n  layer 6 around (50625, 625): 9 groups, one is #"));
     CHECK(WhyReader::Has(text, "widest classes:\n"));
-    CHECK(WhyReader::Has(text, " cm, 12 groups\n"));
+    CHECK(WhyReader::Has(text, ": sets the radius of 12 groups, up to "));
+    CHECK(!text.Contains("are placed in the next pass"));
     CHECK(WhyReader::Has(text, "1 groups have no known place and are near everyone: #"));
     CHECK(WhyReader::Has(text, "1 objects have no group root yet and are not judged: #"));
     CHECK(WhyReader::Has(text, "1 groups had their radius cut to fit the largest cell\n"));
@@ -642,6 +732,26 @@ TEST(NetServerWhy_GridIsSummed) {
     CHECK((!lost.id.IsNull() && !loose.id.IsNull()));
     scene.Interest().SetViews(scene.bed.Connection(1), Span<const Vec3d>());
     CHECK(WhyReader::Has(why.Grid(), "  conn 2: looks at nothing\n"));
+}
+
+// 반경을 넓힌 것이 뿌리에 붙은 부속이면 부속의 타입을 적는다. 아직 넣지 않은 묶음도 센다.
+TEST(NetServerWhy_TheWidestMemberIsNamed) {
+    ReplicationTypes types;
+    InterestBed scene(types, 1);
+    WhyReader why(types, scene.Server());
+    const Object car = scene.Spawn(0.0);
+    const auto tower = scene.bed.server.Make<reflection_fixture::ReplicatedBulk>();
+    const NetObjectId part =
+        scene.bed.Register(tower.Handle(), {.filter = NetObjectFilter::Spatial, .sync = false});
+    scene.Place(part, 0.0, car.id);
+    scene.Interest().SetRange(part.Index(), 50'000.0, true);
+    CHECK(WhyReader::Has(why.Grid(), "0 groups have a place "));
+    CHECK(WhyReader::Has(why.Grid(), "1 groups are placed in the next pass\n"));
+    scene.Sync(2);
+    CHECK(WhyReader::Has(why.Grid(),
+                         "ReplicatedBulk: sets the radius of 1 groups, up to 50000 cm\n"));
+    CHECK(!why.Grid().Contains("RpcEvents: sets"));
+    CHECK(!why.Grid().Contains("are placed in the next pass"));
 }
 
 // 필터마다 물은 수가 부른 수와 같다.

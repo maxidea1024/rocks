@@ -564,6 +564,9 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
     CHECK(Has(run("net.object \"1\" 77"), "connection 77 does not receive"));
     CHECK(run("net.why").StartsWith("usage: net.why"));
     CHECK(run("net.why \"\"").StartsWith("usage: net.why"));
+    // 0번 연결은 없다. 모든 연결로 읽지 않는다.
+    CHECK(run("net.why ReplicatedActor 0").StartsWith("usage: net.why"));
+    CHECK(run("net.object 1 0").StartsWith("usage: net.object"));
     CHECK(Has(run("net.why ReplicatedActor"), " (server pass "));
     CHECK(Has(run("net.why ReplicatedActor 77"), "connection 77 does not receive"));
     CHECK(Has(run("net.why \"Big Door 77\""), "the class \"Big Door 77\""));

@@ -605,6 +605,18 @@ void NetServerHost::Send() noexcept {
     if (auto sent = session_.Send(tick_); !sent) {
         HandleSocketFailure(sent.Error());
     }
+
+    // 예산이 없으면 WriteFrames가 불리지 않는다. 보낸 뒤에야 이번에 막혔는지를 안다.
+    for (const Entry& entry : players_) {
+        NetSessionPlayer* player = replication_ && entry.link != 0 && !entry.left
+                                       ? session_.FindPlayer(entry.connectionId)
+                                       : nullptr;
+        if (player != nullptr) {
+            player->Connection().Stats().Set(
+                StatPriorityUnsentPasses,
+                replication_->Replication().LinkCounts(entry.link).unsentPasses);
+        }
+    }
 }
 
 void NetServerHost::Replicate() noexcept {
@@ -806,7 +818,6 @@ void NetServerHost::PublishScope(Entry& entry, NetConnection& connection) noexce
     NetStatBlock& stats = connection.Stats();
     stats.Set(StatInterestScopeSize, counts.scope);
     stats.Set(StatInterestLeavePending, counts.leaving);
-    stats.Set(StatPriorityUnsentPasses, counts.unsentPasses);
     stats.Add(StatInterestEntered, counts.entered - entry.counted.entered);
     stats.Add(StatInterestLeft, counts.left - entry.counted.left);
     entry.counted.entered = counts.entered;

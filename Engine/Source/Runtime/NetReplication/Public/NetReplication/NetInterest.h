@@ -83,6 +83,9 @@ struct NetInterestWhy {
     // 받는 중인 source가 구성원 target을 끌어온다.
     uint32 source = 0;
     uint32 target = 0;
+    // 끌어오는 것이 없을 때, 받는 중인 shutSource가 끌어오려 하지만 shutTarget의 문이 닫혀 있다.
+    uint32 shutSource = 0;
+    uint32 shutTarget = 0;
     bool isBlocked = false; // 뿌리의 자리에 있는 셀을 이 연결이 갖고 있지 않다
     // 고정했거나 소유했거나, 막지 않았고 거리 안이거나 끌어온다.
     bool isWanted = false;
@@ -416,6 +419,13 @@ public:
     // 있으므로 아니면 격자를 읽지 않는다.
     ROCKS_NETREPLICATION_API bool IsReachKnown(uint32 root) const noexcept;
 
+    // 묶음의 반경을 정하는 구성원이다.
+    uint32 WidestOf(uint32 root) const noexcept {
+        uint32 widest = 0;
+        (void)WantedReach(root, widest);
+        return widest;
+    }
+
     // 가장 큰 칸에 맞게 반경을 줄인 묶음인가. 다음 판정이 정할 묶음이면 거짓이다.
     ROCKS_NETREPLICATION_API bool IsReachCut(uint32 root) const noexcept;
 
@@ -576,9 +586,10 @@ private:
     // 이 묶음에서 이 연결에 고정했거나 이 연결이 소유한 구성원이다. 없으면 0이다.
     uint32 FindPinned(const Connection& connection, uint32 root) const noexcept;
     uint32 FindOwned(const Connection& connection, uint32 root) const noexcept;
-    // 이 묶음을 끌어오는 의존이다. 없으면 0이다.
-    uint32 FindBringer(uint32 number, const Connection& connection, uint32 root,
-                       const NetInterestGates& gates) const noexcept;
+    // first의 묶음을 끌어오는 의존이다. first부터 찾는다. 없으면 0이다. shut을 주면, 대상의 문이
+    // 닫혀 끌어오지 못한 첫 의존을 적는다. 진단이 쓴다.
+    uint32 FindBringer(uint32 number, const Connection& connection, uint32 first,
+                       const NetInterestGates& gates, uint32* shut = nullptr) const noexcept;
     bool IsBlocked(uint32 number, const Connection& connection, uint32 root,
                    const NetInterestGates& gates) const noexcept;
     uint8 Measure(const Connection& connection, uint32 root) const noexcept;

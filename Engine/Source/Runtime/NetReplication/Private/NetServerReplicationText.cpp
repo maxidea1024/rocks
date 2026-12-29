@@ -137,7 +137,7 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
             notes.AddIf(interest_.IsNear(number, index), "near");
         }
 
-        notes.AddIf(!sending_ && interest_.IsLeaving(number, index), "leaving");
+        notes.AddIf(!sending_ && IsLeaving(number, index), "leaving");
     }
 
     out.Append("\n");

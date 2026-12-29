@@ -823,7 +823,7 @@ TEST(NetServerCell_UnknownCellsAreTold) {
     bed.Interest().SetRequiresCell(late.Index(), true);
     bed.Pass();
     CHECK(why.Says(fresh, here, "  cells        not known yet\n"));
-    CHECK(why.Says(fresh, here, "  => out of scope: its distance has not been judged yet\n"));
+    CHECK(why.Says(fresh, here, "  => out of scope: the cells at its place are not known yet\n"));
     CHECK(why.Says(late, here, "  cells        not known yet\n"));
     CHECK(!why.Why(late, here).Contains("BUG"));
     bed.canFind = true;

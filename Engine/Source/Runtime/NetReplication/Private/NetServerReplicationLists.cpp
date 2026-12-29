@@ -240,6 +240,7 @@ Result<void> NetServerReplication::DescribeGrid(const NetObjectTextOptions& opti
     uint32 ungrouped = 0;
     uint32 firstUngrouped[MaxListed] = {};
     uint32 cut = 0;
+    uint32 unplaced = 0;
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         const Slot& slot = slots_[index];
         if (slot.state != SlotState::Live || slot.filter != NetObjectFilter::Spatial) {
@@ -255,6 +256,10 @@ Result<void> NetServerReplication::DescribeGrid(const NetObjectTextOptions& opti
             ++ungrouped;
         }
 
+        if (root == index && !grid.Contains(index)) {
+            ++unplaced;
+        }
+
         if (root != index || !grid.Contains(index) || grid.IsEverywhere(index)) {
             continue;
         }
@@ -262,7 +267,8 @@ Result<void> NetServerReplication::DescribeGrid(const NetObjectTextOptions& opti
         (void)placed.TryPushBack(
             Placed{.layer = grid.LayerOf(index), .cell = grid.CellOf(index), .index = index});
         cut += interest_.IsReachCut(index) ? 1 : 0;
-        TypeReach& type = types[slot.parts[0].schema];
+        // 넓은 것이 뿌리에 붙은 부속일 수 있다.
+        TypeReach& type = types[slots_[interest_.WidestOf(index)].parts[0].schema];
         type.reach = math::Max(type.reach, grid.ReachOf(index));
         ++type.count;
     }
@@ -330,9 +336,9 @@ Result<void> NetServerReplication::DescribeGrid(const NetObjectTextOptions& opti
     }
 
     for (const Ranked& entry : widest.View()) {
-        out.AppendFormat("  {}: radius up to {} cm, {} groups\n",
-                         table_->At(entry.index)->Schema().Name(),
-                         static_cast<uint64>(entry.value + 0.5), types[entry.index].count);
+        out.AppendFormat("  {}: sets the radius of {} groups, up to {} cm\n",
+                         table_->At(entry.index)->Schema().Name(), types[entry.index].count,
+                         static_cast<uint64>(entry.value + 0.5));
     }
 
     uint32 everywhere = 0;
@@ -348,6 +354,10 @@ Result<void> NetServerReplication::DescribeGrid(const NetObjectTextOptions& opti
     list(Span<const uint32>(firstEverywhere), everywhere);
     out.AppendFormat("{} objects have no group root yet and are not judged", ungrouped);
     list(Span<const uint32>(firstUngrouped), ungrouped);
+    if (unplaced != 0) {
+        out.AppendFormat("{} groups are placed in the next pass\n", unplaced);
+    }
+
     if (cut != 0) {
         out.AppendFormat("{} groups had their radius cut to fit the largest cell\n", cut);
     }

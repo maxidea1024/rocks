@@ -118,10 +118,16 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
     NetLinkCounts& counts = connection.counts;
     const bool isFirst = connection.queuedRevision != revision_;
     connection.queuedRevision = revision_;
+    connection.hasQueued = true;
     if (isFirst) {
         counts.pending = 0;
         counts.starved = 0;
         counts.longestWait = 0;
+        net_pack_detail::VisitFrom(connection.pending[static_cast<usize>(Phase::Required)].bits, 0,
+                                   static_cast<uint32>(slots_.Size()), [&](uint32 index) noexcept {
+                                       counts.skipped += IsSendTurn(connection, index) ? 0 : 1;
+                                       return true;
+                                   });
     }
 
     net_pack_detail::VisitFrom(
@@ -316,41 +322,44 @@ NetServerReplication::Attempt NetServerReplication::TryRecord(Packing& packing, 
     return result;
 }
 
-void NetServerReplication::WriteDeferred(Packing& packing, usize kind) noexcept {
+bool NetServerReplication::WriteDeferred(Packing& packing, usize kind) noexcept {
     constexpr usize Share = net_pack_detail::DeferredShare;
     Connection& connection = packing.connection;
     const auto deferred = static_cast<Deferred>(kind);
     const uint32 index = connection.deferred[kind];
     const Attempt done = TryRecord(packing, index, NoLimit, NoLimit);
+    const bool isWritten = done.fit == Fit::Written;
     if (done.fit == Fit::NoItems) {
-        return;
+        return false;
     }
 
     if (done.fit == Fit::Missed) {
         packing.isBlocked = !packing.isRoomy; // 다음 패킷의 맨 앞에 다시 온다
-        return;
+        return false;
     }
 
     if (deferred == Deferred::RequiredRpc && done.isRpcHeadLeft && !packing.isRoomy) {
         packing.isBlocked = true; // 상태는 갔지만 RPC의 자리를 메시지가 썼다
-        return;
+        return isWritten;
     }
 
     connection.nextDeferred = static_cast<uint8>((kind + 1) % DeferredCount);
     // 상태만 나간 필수 객체의 신뢰 RPC는 아직 가지 못했다. 이어지면 상태와 함께 메시지로 간다.
     // 비신뢰는 그 길이 없으므로 놓는다. 쥐고 있으면 다른 객체의 큰 RPC가 차례를 얻지 못한다.
-    if (deferred != Deferred::RequiredRpc || done.fit != Fit::Written || !done.isReliableLeft) {
+    if (deferred != Deferred::RequiredRpc || !isWritten || !done.isReliableLeft) {
         Forget(connection, deferred, index);
     }
 
     // 하나씩만 실으면 필수 객체가 패킷을 채우는 동안 작은 것이 쌓인다.
-    const usize used = done.fit == Fit::Written ? done.bits : 0;
+    const usize used = isWritten ? done.bits : 0;
     const usize rest = used < Share ? Share - used : 0;
     if (deferred == Deferred::Destroy) {
         WriteDestroys(packing, NoLimit, rest);
     } else if (deferred == Deferred::Rest) {
         WriteRest(packing, rest);
     }
+
+    return isWritten;
 }
 
 void NetServerReplication::WriteRequired(Packing& packing, usize maxRpcBits) noexcept {
@@ -559,9 +568,7 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
     const usize deferred = PickDeferred(*target);
     const bool isDeferredTurn =
         deferred != DeferredCount && (target->isDeferredTurn || !HasRequiredTurn(*target));
-    if (isDeferredTurn) {
-        WriteDeferred(packing, deferred);
-    }
+    const bool hasDeferred = isDeferredTurn && WriteDeferred(packing, deferred);
 
     WriteRequired(packing, Half);
     if (!queue_->IsEmpty()) {
@@ -587,7 +594,7 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
         context.stats->Add(StatReplTokenBytes, references_->DefinitionBits() / NetBitsPerByte);
     }
 
-    target->counts.deferred += isKept && isDeferredTurn ? 1 : 0;
+    target->counts.deferred += isKept && hasDeferred ? 1 : 0;
 
     CommitWritten(*target, context);
     // 메시지가 앞을 차지한 패킷에 아무것도 들어가지 않았으면 다음 것도 같다. 무엇이 막혔는지와

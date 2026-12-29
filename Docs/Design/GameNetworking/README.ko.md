@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-29 · 개정 133 · 상태: **구현 중(NW1–NW6f push, NW7·NW8a–NW8e·NW8f1·NW8f2 구현 끝(push 전), NW8 구현 중)**
+기준일: 2026-12-29 · 개정 135 · 상태: **구현 중(NW1–NW6f push, NW7·NW8 구현 끝(push 전), 다음은 NW9)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -219,3 +219,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 131 | 2026-12-29 | NW8f의 스펙과 교차 검증 둘의 반영(7.31·7.32절, NWD157–NWD160): 판정과 함께 쓰는 까닭의 함수, 최근에 들고 난 것, `net.scope`·`net.filters`를 더함, 예산이 없는 패스에도 맞는 통계, 엔진의 판정과 무관하게 셈하는 무작위 시험, 그리기는 NW13으로 |
 | 132 | 2026-12-29 | NW8f1 구현(7.31절): `NetScopeHistory`, `NetServerReplication::LinkCounts`·`MatchesScope`, `net.interest.*`·`net.priority.*`·`net.lod.skipped` 통계, `ScopeChanged` 이벤트. 고리의 까닭에서 "끝남"을 빼고 필터를 더함, 이벤트는 1초마다 보고 정함 |
 | 133 | 2026-12-29 | NW8f2 구현(7.31절): `NetInterest::Explain`, `net.why`·`net.scope`·`net.grid`·`net.filters`와 `net.object`의 묶음·`near`·`leaving` 줄. 글의 모양과 보내지 않는 까닭을 구현과 맞춤(`held`는 옛 패킷의 결말을 기다리는 것이다), 지금 판정하면 달라질 것도 까닭으로 적음 |
+| 135 | 2026-12-29 | NW8f3 구현(7.32절): 엔진의 판정과 무관하게 셈하는 전체 무작위 시험과 그 기대값의 규칙. NW8f 전체 리뷰와 이 시험이 찾은 것을 반영(7.31절): 범위 밖이어도 닫힌 레벨을 적음, 끌어오려는 것이 문에 막혔으면 거리 대신 그 문을 적음, 그룹 뒤에서 멀어진 것은 둘 다 적음, 첫 판정 앞의 연결에 필터가 거절했다고 하지 않음, `unsent_passes`를 보낸 뒤에 넣음, `deferred`·`lod.skipped`·`leave_pending`·`cell_moves`의 셈, `net.grid`가 반경을 정한 구성원의 타입을 적음 |

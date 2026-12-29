@@ -134,11 +134,16 @@ StringView SplitLastNumber(StringView arguments, uint32& number) noexcept {
 }
 
 // "<번호 | 이름 | "따옴표 이름"> [연결]"에서 객체를 준다. 없으면 비어 있다. 따옴표는 그대로 둔다.
-// 묶은 수를 이름으로 보는 것은 NetHost다.
+// 묶은 수를 이름으로 보는 것은 NetHost다. 0번 연결은 없으므로 비어 있다. 모든 연결로 읽으면 잘못
+// 적은 것을 모른다.
 StringView SplitTarget(StringView arguments, uint32& connection) noexcept {
     StringView target = arguments.TrimAscii();
     if (!target.EndsWith("\"")) {
+        const usize whole = target.ByteCount();
         target = SplitLastNumber(target, connection);
+        if (target.ByteCount() != whole && connection == 0) {
+            return {};
+        }
     }
 
     return target == "\"\"" ? StringView() : target;

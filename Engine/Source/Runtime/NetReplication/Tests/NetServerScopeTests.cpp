@@ -1,5 +1,6 @@
 #include "NetSendLineTestSupport.h"
 #include "NetServerFilterTestSupport.h"
+#include "NetServerWhyTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
@@ -131,7 +132,7 @@ TEST(NetServerScope_StartsAndEndsAreNotWritten) {
     const Vec3d views[] = {{0.0, 0.0, 0.0}};
     scene.Interest().SetViews(late.Value(), views);
     scene.Sync();
-    CHECK(scene.Server().LinkCounts(late.Value()).unsentPasses == 0); // 접속하기 앞은 세지 않는다
+    CHECK(scene.Server().LinkCounts(late.Value()).unsentPasses == 1); // 접속하기 앞은 세지 않는다
     CHECK(scene.Server().RecordState(late.Value(), near.id) == NetRecordState::Creating);
     CHECK((scene.Server().ScopeHistoryOf(late.Value())->Count() == 0 &&
            scene.Server().LinkCounts(late.Value()).entered == 0));
@@ -392,12 +393,13 @@ TEST(NetServerScope_QueuesAreCountedOncePerPass) {
     for (uint32 pass = 0; pass < 12; ++pass) {
         touch();
         bed.Pass();
-        CHECK((counts(0).unsentPasses == 0 && counts(1).unsentPasses == 0));
+        CHECK((counts(0).unsentPasses == 1 && counts(1).unsentPasses == 1)); // 보내기 앞이다
         for (const uint32 at : {0u, 1u}) {
             (void)exchange(at);
         }
 
         const NetLinkCounts first[2] = {counts(0), counts(1)};
+        CHECK((first[0].unsentPasses == 0 && first[1].unsentPasses == 0));
         // 다른 연결의 것을 쓴 뒤라 순서를 다시 정한다.
         for (const uint32 at : {0u, 1u, 0u}) {
             (void)exchange(at);
@@ -419,16 +421,14 @@ TEST(NetServerScope_QueuesAreCountedOncePerPass) {
     for (uint32 pass = 0; pass < 5; ++pass) {
         touch();
         bed.Pass();
-        CHECK((counts(0).unsentPasses == pass && counts(0).pending == pending));
+        CHECK((counts(0).unsentPasses == pass + 1 && counts(0).pending == pending));
         (void)exchange(1);
         CHECK(counts(1).unsentPasses == 0);
     }
 
     (void)exchange(0);
     const uint32 waited = counts(0).longestWait;
-    CHECK(waited >= 4);
-    bed.Pass();
-    CHECK(counts(0).unsentPasses == 0);
+    CHECK((waited >= 4 && counts(0).unsentPasses == 0));
     // 오래 기다린 것이 나가면 앞의 수가 남지 않는다.
     for (uint32 pass = 0; pass < 8; ++pass) {
         touch();
@@ -498,6 +498,107 @@ TEST(NetServerScope_DeferredPacketsAreCounted) {
 
         CHECK(line.Server().LinkCounts(line.bed.Connection()).deferred == sent);
     }
+}
+
+// 미룬 것이 들지 않은 작은 패킷은 필수 객체로 시작했으므로 세지 않는다.
+TEST(NetServerScope_PacketsWithoutTheDeferredAreNotCounted) {
+    ReplicationTypes types;
+    SendLine line(types);
+    const usize small = line.Add({.required = NetRequired::All});
+    for (uint32 number = 0; number < 3; ++number) {
+        (void)line.Add({.bytes = 700});
+    }
+
+    line.Settle();
+    const auto counted = [&]() noexcept {
+        return line.Server().LinkCounts(line.bed.Connection()).deferred;
+    };
+    for (uint32 pass = 0; pass < 6; ++pass) {
+        for (usize at = 0; at < line.Count(); ++at) {
+            line.Touch(at);
+        }
+
+        line.Step();
+    }
+
+    const uint64 before = counted();
+    CHECK(before != 0);
+    for (uint32 pass = 0; pass < 8; ++pass) {
+        line.Touch(small);
+        line.bed.Pass();
+        TestPacket packet;
+        line.bed.Write(packet, 0, TestPacketBytes);
+        CHECK(packet.bytes != 0);
+        line.bed.Resolve(packet, false);
+    }
+
+    CHECK(counted() == before);
+}
+
+// 필수 객체도 간격을 지킨다. 넘긴 패스마다 한 번 센다.
+TEST(NetServerScope_RequiredObjectsAreSkippedToo) {
+    ReplicationTypes types;
+    SendLine line(types);
+    const usize paced = line.Add({.required = NetRequired::All, .schedule = {.minInterval = 4}});
+    line.Settle();
+    const auto counted = [&]() noexcept {
+        return line.Server().LinkCounts(line.bed.Connection()).skipped;
+    };
+    uint32 sent = 0;
+    for (uint32 pass = 0; pass < 12; ++pass) {
+        const uint64 before = counted();
+        line.Touch(paced);
+        line.bed.Pass();
+        TestPacket packet;
+        line.bed.Write(packet);
+        CHECK(counted() - before == (packet.bytes == 0 ? 1u : 0u));
+        if (packet.bytes != 0) {
+            ++sent;
+            CHECK(line.bed.Read(packet) == ErrorCode::None);
+            line.bed.Resolve(packet, true);
+        }
+    }
+
+    CHECK((sent == 3 || sent == 4)); // 오래 쉬었으면 첫 패스가 바로 차례다
+}
+
+// 소유한 것은 필터가 거절해도 나가지 않으므로 떠나는 중이 아니다.
+TEST(NetServerScope_OwnersDoNotLeave) {
+    ReplicationTypes types;
+    FilterBed scene(types, 1);
+    WhyReader why(types, scene.Server());
+    const TestFilter team(Rule::Team, 1, true);
+    scene.Add("Team", team);
+    scene.SetTeam(0, 1);
+    const uint32 here = scene.bed.Connection(0);
+    const auto mine = scene.SpawnCustom("Team", 1, 0.0, 0);
+    const auto other = scene.SpawnCustom("Team", 1);
+    scene.Sync(2);
+    scene.SetData(mine.id, 2);
+    scene.SetData(other.id, 2);
+    scene.Sync();
+    CHECK(scene.Server().LinkCounts(here).leaving == 1);
+    CHECK(why.Says(mine.id, here, "  filter       Custom \"Team\": refused, asked again"));
+    CHECK(why.Says(mine.id, here, "  => in scope: owned\n"));
+    CHECK(why.Says(other.id, here, "\"Team\": refused, but kept by the leave delay, "));
+    scene.Sync(4);
+    CHECK((scene.Server().LinkCounts(here).leaving == 0 && scene.Has(mine.id)));
+    CHECK(!scene.Has(other.id));
+}
+
+// 등록을 없애서 나간 것은 필터가 답한 것이 아니다.
+TEST(NetServerScope_RemovedFiltersAreWritten) {
+    ReplicationTypes types;
+    FilterBed scene(types, 1);
+    const TestFilter team(Rule::Team);
+    scene.Add("Team", team);
+    scene.SetTeam(0, 1);
+    const auto object = scene.SpawnCustom("Team", 1);
+    scene.Sync(2);
+    CHECK(scene.Has(object.id));
+    scene.Remove("Team");
+    scene.Sync();
+    CHECK(IsLast(scene, object.id, false, NetScopeCause::NoFilter));
 }
 
 // 고리를 잡지 못하면 연결도 더하지 않는다.

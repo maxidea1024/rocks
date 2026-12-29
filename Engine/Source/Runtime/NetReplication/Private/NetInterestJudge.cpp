@@ -152,7 +152,8 @@ bool NetInterest::IsReachCut(uint32 root) const noexcept {
 }
 
 void NetInterest::PlaceRoot(uint32 root, double reach) noexcept {
-    cellMoves_ += grid_.Place(root, objects_[root].place, reach) ? 1 : 0;
+    const bool wasPlaced = grid_.Contains(root); // 처음 놓는 것은 옮긴 것이 아니다
+    cellMoves_ += grid_.Place(root, objects_[root].place, reach) && wasPlaced ? 1 : 0;
 }
 
 bool NetInterest::IsFullDue(uint32 number, const Connection& connection,
@@ -395,9 +396,9 @@ uint32 NetInterest::FindOwned(const Connection& connection, uint32 root) const n
     return 0;
 }
 
-uint32 NetInterest::FindBringer(uint32 number, const Connection& connection, uint32 root,
-                                const NetInterestGates& gates) const noexcept {
-    uint32 member = root;
+uint32 NetInterest::FindBringer(uint32 number, const Connection& connection, uint32 first,
+                                const NetInterestGates& gates, uint32* shut) const noexcept {
+    uint32 member = first;
     do {
         for (uint32 at = objects_[member].firstIn; at != 0; at = dependencies_[at].nextIn) {
             // 떠나는 중인 것은 끌어오지 못한다. 묶음이 바뀐 원본은 bit가 아직 정해지지 않았다.
@@ -410,13 +411,19 @@ uint32 NetInterest::FindBringer(uint32 number, const Connection& connection, uin
                     : from.root != 0 && (objects_[from.root].flags & InChanged) == 0 &&
                           Has(connection.close, source) && !Has(connection.leaving, source) &&
                           gates.IsOpen(number, source);
-            if (isStaying && gates.IsOpen(number, member)) {
-                return at;
+            if (isStaying) {
+                if (gates.IsOpen(number, member)) {
+                    return at;
+                }
+
+                if (shut != nullptr && *shut == 0) {
+                    *shut = at;
+                }
             }
         }
 
         member = objects_[member].next;
-    } while (member != root);
+    } while (member != first);
 
     return 0;
 }
@@ -461,9 +468,13 @@ NetInterestWhy NetInterest::Explain(uint32 connection, uint32 index,
     why.isInRange = IsInRange(viewer, Span<const Vec3d>(viewer.views, viewer.viewCount), root);
     why.owned = FindOwned(viewer, root);
     why.pinned = FindPinned(viewer, root);
-    if (const uint32 bringer = FindBringer(connection, viewer, root, gates); bringer != 0) {
+    uint32 shut = 0;
+    if (const uint32 bringer = FindBringer(connection, viewer, index, gates, &shut); bringer != 0) {
         why.source = dependencies_[bringer].source;
         why.target = dependencies_[bringer].target;
+    } else if (shut != 0) {
+        why.shutSource = dependencies_[shut].source;
+        why.shutTarget = dependencies_[shut].target;
     }
 
     why.isBlocked = IsBlocked(connection, viewer, root, gates);

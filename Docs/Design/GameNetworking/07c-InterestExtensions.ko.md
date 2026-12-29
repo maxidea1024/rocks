@@ -253,13 +253,15 @@ struct NetInterestWhy {
     uint32 pinned = 0;      // 고정한 객체
     uint32 source = 0;      // 끌어온 원본과
     uint32 target = 0;      // 끌려온 구성원
+    uint32 shutSource = 0;  // 끌어오는 것이 없을 때, 끌어오려 했지만
+    uint32 shutTarget = 0;  // 이 구성원의 문이 닫혀 있던 의존
     bool isBlocked = false; // 셀이 막는다
     bool isWanted = false;  // 지금 판정하면 원한다
 };
 NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& gates) const noexcept;
 ```
 
-- 고정(`FindPinned`), 소유(`FindOwned`), 의존(`FindBringer`)을 찾는 함수는 참·거짓이 아니라 찾은 것의 번호를 답한다. 판정과 진단이 함께 쓴다. `candidates`는 부르는 쪽이 센다. `Explain`은 중간에 끊지 않고 칸을 모두 채운다. `isWanted`는 (고정 또는 소유) 또는 ((거리 또는 의존) 그리고 막지 않음)이다.
+- 고정(`FindPinned`), 소유(`FindOwned`), 의존(`FindBringer`)을 찾는 함수는 참·거짓이 아니라 찾은 것의 번호를 답한다. 판정과 진단이 함께 쓴다. `FindBringer`는 대상의 문(그룹, 레벨의 번호)이 닫혀 끌어오지 못한 첫 의존도 알려 준다. `candidates`는 부르는 쪽이 센다. `Explain`은 중간에 끊지 않고 칸을 모두 채운다. `isWanted`는 (고정 또는 소유) 또는 ((거리 또는 의존) 그리고 막지 않음)이다.
 - `isPending`은 뿌리가 `InStale`이나 `InChanged`이거나 격자에 없는 것이다(`IsReachKnown`이 거짓). 격자의 빈 자리에는 앞에 그 번호를 쓰던 것의 값이 남아 있어 읽으면 안 된다.
 - `isWanted`와 `isNear`가 다를 수 있다. 들어오는 것은 늦어도 다음 전체 판정에서, 나가는 것은 떠남 지연이 지난 뒤의 전체 판정에서 바뀐다. 의존은 원본의 마지막 판정을 보므로, 이번에 범위가 바뀔 `Spatial` 원본의 대상은 어느 쪽으로든 다를 수 있다.
 
@@ -270,7 +272,7 @@ NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& 
 | 범위 안 | `Creating`이나 `Present`이고 멈추지 않음. 레벨에 놓인 것이면 `None`과 `Binding`도(번호가 아직 열리지 않았다) |
 | 범위 밖 | `None`, `Destroying`, `Binding`, 멈춘 것 |
 
-**최근에 들고 난 것.** 연결마다 256개의 고리에 적는다: 패스, 객체 번호, 들었는지 났는지, 까닭(판정, 셀, 필터, 문). 끝난 것은 적지 않는다. "언제 왜 나갔나"는 지금의 상태로 답할 수 없다. 적는 자리는 둘이다. 판정의 결과를 반영하는 곳과 `Rescope`다. `Enter`나 `Leave`의 앞뒤로 받는 중(`Creating`이나 `Present`이고 멈추지 않음)인지가 바뀐 때만 적는다. 등록이나 접속 때문에 처음 드는 것(객체가 자리 잡지 않았거나 연결이 첫 판정 앞이다)과 레벨의 번호가 열리고 닫혀 들고 나는 것은 적지 않는다. 자리는 접속을 더할 때 잡는다. 4 KB다.
+**최근에 들고 난 것.** 연결마다 256개의 고리에 적는다: 패스, 객체 번호, 들었는지 났는지, 까닭(판정, 셀, 필터의 답, 필터의 등록이 없어짐, 문). 끝난 것은 적지 않는다. "언제 왜 나갔나"는 지금의 상태로 답할 수 없다. 적는 자리는 둘이다. 판정의 결과를 반영하는 곳과 `Rescope`다. `Enter`나 `Leave`의 앞뒤로 받는 중(`Creating`이나 `Present`이고 멈추지 않음)인지가 바뀐 때만 적는다. 등록이나 접속 때문에 처음 드는 것(객체가 자리 잡지 않았거나 연결이 첫 판정 앞이다)과 레벨의 번호가 열리고 닫혀 들고 나는 것은 적지 않는다. 자리는 접속을 더할 때 잡는다. 4 KB다.
 
 ### 명령
 
@@ -295,21 +297,21 @@ NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& 
   view 0       (120, 40, 90) from the pawn it plays
 ```
 
-- `=>` 줄이 결론이다. 막은 것이 여럿이면 모두 적는다(`too far: …; cell "Town_3_4" is not loaded there`). 하나만 고치고 되는 줄 알지 않게 한다. 범위 안이면 까닭이다(`in scope: kept by the leave delay, 120 ms left`, `in scope: brought by #12.0`). `MatchesScope`가 거짓이면 `BUG: the record does not match`를 붙인다.
+- `=>` 줄이 결론이다. 막은 것이 여럿이면 모두 적는다(`too far: …; cell "Town_3_4" is not loaded there`). 하나만 고치고 되는 줄 알지 않게 한다. 레벨이 그곳에서 열리지 않은 것은 범위 밖이어도 적는다. 막지 않는 것은 적지 않는다. 끌어오는 것이 이 객체의 문에 막혔으면 적는 것은 그 문이고 거리가 아니다(`depends` 줄이 끌어오려는 것과 닫힌 대상을 적는다). 그룹이 막으면 다음 판정에 든다고 하지 않는다. 범위 안이면 까닭이다(`in scope: kept by the leave delay, 120 ms left`, `in scope: brought by #12.0`). `MatchesScope`가 거짓이면 `BUG: the record does not match`를 붙인다.
 - 막는 것은 `BlocksOf`, 받는 까닭은 `ReasonOf` 하나가 답한다. `net.why`와 `net.scope`와 `net.object`의 괄호 안(6.42절)이 함께 쓴다.
-- 지금 판정하면 범위와 다를 것도 까닭으로 적는다: 막는 것이 없는데 아직 판정하지 않음(`it comes in at the next full judgement`), 받고 있는데 이제 멀다(`near when it was judged last, but not any more: …`).
+- 지금 판정하면 범위와 다를 것도 까닭으로 적는다: 막는 것이 없는데 아직 판정하지 않음(`it comes in at the next full judgement`), 받고 있는데 이제 멀다(`near when it was judged last, but not any more: …`), 떠나는 중인데 다시 가깝다(`…, but it would stay if it were judged now`). 첫 판정 앞의 연결에는 필터가 거절했다고 하지 않고 아직 묻지 않았다고 한다.
 - `Spatial`이 아니면 묶음과 거리의 줄을 적지 않는다.
 - 끝내는 중이면 받던 연결에만 마지막 값과 끝을 보낸다고 적고, 판정의 줄 없이 송신만 적는다.
 - `Custom`은 이름, 지금 받는지, 그것이 어디서 왔는지를 적는다: 필터의 답, 떠남 지연 중(남은 시간), 필터를 바꾸기 전에 받고 있던 것, 자리를 기다림, 아직 묻지 않음, 등록되지 않은 이름, 빌려 온 답(`judgeAs`). 다음에 물을 때까지의 패스는 `AskFilter`의 식을 함수로 떼어 함께 쓴다.
 - 셀은 목록의 레벨마다 이름과 상태를 적는다: 갖고 있음, 닫는 중, 보고하지 않음. 뒤의 둘에 기다리는 중이면 남은 시간을 붙이고 "이미 가까운 것만 남긴다"고 적는다. 서버가 내보내지 않은 레벨은 "세지 않음"이다. 목록이 아직 없으면 그것을 적는다.
 - 범위 안이면 송신을 이어 적는다. 레코드의 상태와 회차, 갈래(Destroy·Required·Rest·Large), 간격과 차례까지 남은 패스, 기다린 패스, 엔진의 점수(`NetPrioritizer`가 있으면 있다고만), 미룬 것이면 그 종류다. 보낼 것이 있는데 갈래에 없으면 까닭을 적는다. `CanSend`를 까닭을 답하는 함수로 바꾸고 `CanSend`는 그 답이 없음인지만 본다: 확정한 것뿐임, 메시지의 확인을 기다림, 생성이나 파괴의 결말을 기다림, 회차를 다 써 옛 패킷의 결말을 기다림(`held`), 막힘(`blocked`), RPC만 남아 구성의 확정을 기다림, 손대지 않은 레벨 객체의 RPC가 다음 패스가 담을 상태를 기다림, 레벨의 번호가 확인되기를 기다림. 갈래에 있어도 첫 상태를 담지 못했거나 큰 레코드가 대기열의 자리를 기다리면 덧붙인다.
-- 연결의 줄 하나: 마지막으로 줄을 세운 것이 몇 패스 앞인지, 그때 차례가 온 것과 남은 것의 수. 0이 아닌 패스가 이어지면 회선이 막힌 것이므로 `net.conn`을 보라고 적는다. 대역을 쓰는 것은 `net.top objects <연결>`이 답한다.
+- 연결의 줄 하나: 마지막으로 줄을 세운 것이 몇 패스 앞인지, 그때 차례가 온 것과 남은 것의 수. 0패스 앞이 아니면 그 뒤로 보내지 못한 것이므로(예산이 없거나 전송 장부가 찼다) `net.conn`을 보라고 적는다. 접속한 뒤 한 번도 세우지 않았으면 그렇게 적는다. 대역을 쓰는 것은 `net.top objects <연결>`이 답한다.
 - 시점마다 그것이 어디서 왔는지(시점 대상, 떠나는 시점 대상, Pawn, 게임이 정한 자리, 마지막 자리, `AddView`)와 고정한 까닭은 `NetServerViews`만 안다. `NetHost`가 이어 적는다. 시점을 만들 때 까닭을 함께 적어 둔다.
 - 서버는 확정했는데 화면에 없으면 받는 쪽의 일이다. 확정한 것이면 끝에 `net.object`를 그 클라이언트에서 보라고 적는다.
 
-**`net.scope <연결>`.** 그 연결이 받는 것의 목록이다. 객체를 아직 모를 때 여기서 시작한다. 타입마다 받는 수와 까닭(거리, 소유, 고정, 의존, `Always`, 필터, 떠나는 중)의 수, 막힌 것의 까닭마다의 수, 보낼 것 가운데 가장 오래 기다린 스물(번호, 이름, 기다린 패스, 간격), 최근에 들고 난 것 스물이다.
+**`net.scope <연결>`.** 그 연결이 받는 것의 목록이다. 객체를 아직 모를 때 여기서 시작한다. 타입마다 받는 수와 까닭(거리, 소유, 고정, 의존, `Always`, 필터, 떠나는 중)의 수, 막힌 것의 까닭마다의 수(닫힌 레벨도 든다), 보낼 것 가운데 가장 오래 기다린 스물(번호, 이름, 기다린 패스, 간격), 최근에 들고 난 것 스물이다.
 
-**`net.grid`.** 층마다 칸의 크기, 묶음의 수, 쓰는 칸의 수, 가장 몰린 칸의 수. 층을 통틀어 몰린 칸 열 개(가운데 좌표, 수, 하나의 이름). 반경이 큰 타입 열 개와 그 수. 자리를 모르는 묶음과 묶음이 없는 `Spatial`의 수와 앞의 열 개. 반경이 가장 큰 칸에 맞게 줄어든 묶음의 수. 연결마다 시점의 둘레 아홉 칸에 든 묶음의 수. `NetInterest`는 이름을 모르므로 방문 함수로 주고 글은 `NetServerReplication`이 쓴다. 칸을 세려면 (층, 칸)으로 정렬할 임시 자리가 필요하다. 객체 65,536개면 1 MiB쯤이다. 없으면 `OutOfMemory`이고 상태는 그대로다.
+**`net.grid`.** 층마다 칸의 크기, 묶음의 수, 쓰는 칸의 수, 가장 몰린 칸의 수. 층을 통틀어 몰린 칸 열 개(가운데 좌표, 수, 하나의 이름). 묶음의 반경을 정한 구성원의 타입 가운데 넓은 열 개와 그 묶음의 수. 뿌리의 타입이 아니다. 넓은 것이 붙은 부속이면 뿌리의 타입을 고쳐도 줄지 않는다. 다음 패스에 격자에 넣을 묶음의 수. 자리를 모르는 묶음과 묶음이 없는 `Spatial`의 수와 앞의 열 개. 반경이 가장 큰 칸에 맞게 줄어든 묶음의 수. 연결마다 시점의 둘레 아홉 칸에 든 묶음의 수. `NetInterest`는 이름을 모르므로 방문 함수로 주고 글은 `NetServerReplication`이 쓴다. 칸을 세려면 (층, 칸)으로 정렬할 임시 자리가 필요하다. 객체 65,536개면 1 MiB쯤이다. 없으면 `OutOfMemory`이고 상태는 그대로다.
 
 **`net.filters`.** 이름, 등록되었는지, 쓰는 객체의 수, 조각, 지금까지 물은 수와 마지막 패스에 물은 수, 한 번에 걸린 시간. 시간은 `AskFilter`의 loop 하나(객체 하나와 모든 연결)를 재되 필터마다 61번에 한 번만 잰다. 2의 거듭제곱이면 조각과 맞물려 늘 같은 객체를 잰다.
 
@@ -321,15 +323,15 @@ NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& 
 
 | 이름(`net.` 생략) | 종류·범위 | 뜻 |
 | --- | --- | --- |
-| `interest.cell_moves`·`candidates`·`instant`·`instant_deferred`·`full`·`full_forced` | counter, H | `NetInterestCounts`. `Judge` 바로 뒤에 한 번 더한다. `NetInterestCounts`는 `Judge`마다 0부터다 |
+| `interest.cell_moves`(처음 놓은 것은 넣지 않음)·`candidates`·`instant`·`instant_deferred`·`full`·`full_forced` | counter, H | `NetInterestCounts`. `Judge` 바로 뒤에 한 번 더한다. `NetInterestCounts`는 `Judge`마다 0부터다 |
 | `interest.everywhere` | gauge, H | 자리를 모르는 묶음. 격자가 센다 |
 | `interest.scope_size` | gauge, C | 받는 중인 `Live` 객체 |
-| `interest.leave_pending` | gauge, C | 떠나는 중인 `Live` 객체 |
+| `interest.leave_pending` | gauge, C | 떠나는 중인 `Live` 객체. 소유한 것은 필터가 거절해도 나가지 않으므로 넣지 않는다 |
 | `interest.entered`·`left` | counter, C | 최근 고리에 적은 수. 접속·등록·끝남·레벨의 내림은 들지 않으므로 둘의 차가 `scope_size`의 변화와 같지는 않다 |
-| `priority.unsent_passes` | gauge, C | 마지막으로 줄을 세운 뒤의 패스. 예산이 없으면 `WriteFrames`가 불리지 않아 아래의 셋이 옛 값이다. 그것을 알아보는 값이다 |
+| `priority.unsent_passes` | gauge, C | 마지막으로 줄을 세운 뒤의 패스. 0이면 아래의 셋이 이번 패스의 값이다. 예산이 없거나 전송 장부가 차면 `WriteFrames`가 불리지 않아 셋이 그만큼 묵는다. 이번에 막혔는지는 보낸 뒤에야 알므로 `NetSessionServer::Send` 뒤에 넣는다 |
 | `priority.pending`·`starved`·`max_wait_ticks` | gauge, C | 마지막으로 줄을 세운 때의, 차례가 온 `Rest`의 수와 오래 기다린 수와 가장 오래 기다린 패스 |
-| `priority.deferred` | counter, C | 미룬 것으로 시작해 나간 패킷 |
-| `lod.skipped` | counter, C | 차례가 아니라 넘긴 (객체, 패스). 한 패스에 줄을 다시 세워도 한 번만 센다 |
+| `priority.deferred` | counter, C | 미룬 것을 맨 앞에 실어 나간 패킷. 미룬 차례였어도 그것이 들지 않았으면 세지 않는다 |
+| `lod.skipped` | counter, C | 차례가 아니라 넘긴 (객체, 패스). 필수 객체도 센다. 한 패스에 줄을 다시 세워도 한 번만 센다 |
 
 - 관심의 것은 `Replicate`가 판정 뒤에 연결마다 넣는다. 송신에 달리지 않는다. 우선순위의 것은 `WriteFrames` 뒤에 넣는다. `NetServerReplication`은 counter를 연결을 더한 때부터의 누적으로 답하고, `NetServerHost`가 앞에 넣은 값과의 차를 더한다. 읽어도 바뀌지 않으므로 진단이 함께 쓴다.
 - `scope_size`와 `leave_pending`은 한 패스에 연결 하나씩 돌아가며 레코드를 훑어 센다. 상태를 바꾸는 자리가 아홉이라 하나만 빠뜨려도 끝내 틀린 수가 된다. 접속이 100이면 100패스에 한 번 새 값이다.
@@ -353,8 +355,13 @@ NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& 
 
 - **문이 닫힌 것은 그 패스에 범위에서 빠진다.** 감춘 것이 새지 않는다는 약속이다. `Custom`은 필터가 아니라고 답하고 떠남 지연이 지난 때부터다.
 - 가까워야 할 까닭(반경 안, 소유, 고정, 의존)과 열린 문과 셀이 `refine_ms`와 한 패스보다 오래 이어졌으면 범위 안이다.
-- 1.1배 밖이고 다른 까닭이 없는 채로 `refine_ms` + `leave_delay_ms` + 한 패스보다 오래 있었으면 범위 밖이다. 의존은 사슬의 길이만큼 더 준다.
+- 1.1배 밖이고 다른 까닭이 없는 채로 한도보다 오래 있었으면 범위 밖이다. 한도는 아래에 있다. 의존은 사슬의 길이만큼 더 준다.
+- 까닭이 없어졌어도 떠남 지연이 지나기 전에는 남아 있다. 받던 것은 1.1배 안에 있는 동안 남아 있다.
+- 받지 않던 것은 반경과 1.1배 사이에서 들지 않는다. 셀이 없으면 새로 올린 셀을 기다려 주는 동안에도 들지 않는다.
+- 연결이나 객체의 필터 값을 바꾸면 조각의 차례와 무관하게 그 패스에 묻는다. 필터의 이름을 바꾸면 떠남 지연도 없다.
 - `MatchesScope`가 모든 짝에서 참이다. `net.why`의 결론이 그것과 어긋나지 않는다.
+- `net.why`가 적은 막는 까닭이 자리·문·필터·셀로 따로 셈한 것과 같다. 막는 것은 모두 있고 막지 않는 것은 없다. 레벨에 놓인 구성원은 레벨과 그룹으로 견준다. 셈의 끝자리나 필터의 차례 때문에 어느 쪽인지 알 수 없는 것은 넘긴다.
+- 바꾸고 아직 판정하지 않은 때(콘솔이 도는 때다)에 진단을 모두 불러도 결론이 레코드와 맞고 까닭이 비지 않는다.
 - `IsSeenWith`가 참인 짝은 자식을 받는 중인 연결이 부모도 받는 중이다. 부모의 번호가 아직 가는 중인 것과 끝내는 중인 자식은 뺀다(7.15절).
 - 계속 범위 안이던 짝은 다시 만들지 않는다.
 - 신뢰 RPC는 부른 때부터 받을 때까지 범위 안이던 짝에서 객체마다 부른 순서대로 한 번씩이다. 나머지는 많아야 한 번이고 버린 까닭이 세어진다.
@@ -364,4 +371,14 @@ NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& 
 - 셈한 패스 안에 모든 연결이 `IsSettled`다. 셈은 밀린 byte와 회선의 속도와 가장 긴 간격으로 한다.
 - 두 쪽의 `DescribeState`가 같다.
 
-같은 seed를 두 번 돌리면 패킷이 byte까지 같다.
+같은 seed를 두 번 돌리면 패킷이 byte까지 같다. 한쪽만 진단을 모두 불러도 같다.
+
+**기대값의 규칙.** 모형이 엔진과 어긋날 때마다 7.12–7.30절로 가려 정한 것이다.
+
+- 전체 판정은 n = `refine_ms` ÷ tick을 반올림한 패스마다 한 번이고 적어도 1이다. 까닭이 생긴 것은 n패스 안에 든다. 까닭이 없어진 것은 n + n × ⌈(`leave_delay_ms` + 1) ÷ (n × tick)⌉패스 안에 난다. 나가는 것은 전체 판정에서만 정하므로 떠나기를 시작하는 데 한 바퀴, 지연이 지난 뒤의 전체 판정까지가 나머지다.
+- 의존의 대상도 자기 문이 열려 있어야 묶음을 데려온다. 고정과 소유는 문과 무관하게 묶음을 원하고, 문이 닫힌 구성원만 빠진다.
+- 서로 끌어오는 고리와 한 묶음 안에서 끌어오는 것은 까닭이 되지 않는다. 다른 까닭이 없으면 제때 나간다. 스스로 까닭이 있는 원본에서 넓혀 가는 가장 작은 고정점이다.
+- 까닭을 잃은 원본도 다음 전체 판정까지는 가깝다. 그동안 더한 의존은 대상을 데려온다.
+- 소유하면 그 자리에서 든다. 패스 사이에 소유했다 넘겨도 떠남은 그때부터 센다.
+- 가깝던 것이 묶음에 들면 묶음 전체가 가까워지고 떠남을 다시 센다.
+- 뿌리까지의 거리는 100 cm로 올림한다(7.15절). 바깥 경계는 그만큼 넉넉하다.

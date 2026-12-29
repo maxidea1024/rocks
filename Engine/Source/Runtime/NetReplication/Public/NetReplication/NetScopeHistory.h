@@ -8,10 +8,11 @@ namespace rocks::net {
 
 // 연결의 범위에 들거나 난 까닭이다(Docs/Design/GameNetworking 7.31절).
 enum class NetScopeCause : uint8 {
-    Judged, // 거리, 소유, 고정, 의존을 판정했다
-    Cells,  // 자리의 셀을 갖고 있지 않다
-    Filter, // 사용자 필터가 답했다
-    Gates,  // 소유자, 그룹, 필터의 종류가 바뀌었다
+    Judged,   // 거리, 소유, 고정, 의존을 판정했다
+    Cells,    // 자리의 셀을 갖고 있지 않다
+    Filter,   // 사용자 필터가 답했다
+    NoFilter, // 사용자 필터의 등록이 없어졌다
+    Gates,    // 소유자, 그룹, 필터의 종류가 바뀌었다
 };
 
 struct NetScopeChange {
@@ -29,7 +30,8 @@ struct NetLinkCounts {
     // 접속, 등록, 끝남, 레벨의 번호 때문에 들고 난 것은 넣지 않는다.
     uint64 entered = 0;
     uint64 left = 0;
-    // 마지막으로 보낼 순서를 정한 뒤의 패스다. 0이 아니면 회선이 막혀 아래의 셋이 그만큼 묵었다.
+    // 마지막으로 보낼 순서를 정한 뒤의 패스다. 보낸 뒤에 읽어 0이 아니면 회선이 막혀 아래의 셋이
+    // 그만큼 묵었다. JudgePass와 보내기 사이에는 이번 패스가 들어 1부터다.
     uint32 unsentPasses = 0;
     uint32 pending = 0;     // 차례가 온, 필수가 아닌 객체
     uint32 starved = 0;     // 그 가운데 NetSendSettings::starvePasses보다 오래 기다린 것
