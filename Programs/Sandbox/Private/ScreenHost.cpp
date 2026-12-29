@@ -498,8 +498,7 @@ Result<void> ScreenHost::Start(platform::Window& window, render::RenderLaneMode 
     config.mode = mode;
     config.processor = &renderer_;
     config.pump = pump;
-    // 겹치는 프레임 수를 실행 중에 고를 수 있게 slot은 가장 많은 쪽으로 만든다.
-    config.frameSlots = render::MaxFrameSlots;
+    config.frameSlots = ScreenFrameSlots;
     auto started = lane_.Start(config);
     if (started) {
         started = lane_.SetFramesInFlight(framesInFlight_);

@@ -86,6 +86,10 @@ enum class InspectorView : uint8 {
 };
 
 inline constexpr uint32 InspectorViewCount = 7;
+// lane과 렌더러를 만드는 프레임 slot 수다. 겹치는 프레임 수를 실행 중에 고를 수 있게 가장 많은
+// 쪽으로 둔다(ScreenHost::SetFramesInFlight). 둘이 다르면 렌더러가 GPU가 아직 읽는 장면 행을 다시
+// 쓴다.
+inline constexpr uint32 ScreenFrameSlots = render::MaxFrameSlots;
 // HDR 표시 텍스처의 값이다(장면 가운데 cube와 같은 색 — self-test가 같은 CPU 기준을 쓴다).
 inline constexpr float InspectorHdrColor[3] = {2.0f, 1.0f, 0.5f};
 
