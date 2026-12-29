@@ -234,7 +234,7 @@ UE 근거는 `Engine/Private/SceneManagement.cpp`(`ComputeBoundsScreenRadiusSqua
 - **광선 장면:** 새 LOD의 BLAS가 준비될 때까지 그 인스턴스가 TLAS에 없다. 그동안 광선 그림자, 반사, GI에서 빠진다.
 - **경로 추적:** 누적을 처음부터 다시 시작한다.
 
-ML5가 이것을 없앤다. 장면 변경 목록에 행을 유지한 채 메시와 섹션 머티리얼만 바꾸는 갱신을 더하고, 새 BLAS가 준비될 때까지 앞 LOD로 추적한다. 거리장과 카드는 그리는 LOD와 따로 고정한다. 카드는 목표 화면 크기 0.15로 고른 LOD를 찍는다(Renderer 37.05g절 RDD43).
+ML5가 이것을 없앤다. 장면 변경 목록에 행을 유지한 채 메시와 섹션 머티리얼만 바꾸는 갱신을 더하고, 새 LOD의 BLAS가 준비된 뒤에 화면과 광선 장면을 함께 바꾼다. 거리장과 카드는 그리는 LOD와 따로 고정한다. 카드는 목표 화면 크기 0.15로 고른 LOD를 찍는다(Renderer 37.05g절 RDD43). 렌더러의 설계와 이쪽이 지킬 약속은 [Renderer 53.14절](../Renderer/53-FollowupStages/53.14-FU14-InstanceMeshSwap.ko.md)이다.
 
 인스턴스 묶음(43장)과 레벨이 묶은 메시(PF9c)는 이 절에 없다. 같은 함수를 쓰되 인스턴스를 나누는 규칙은 그 장이 정한다.
 

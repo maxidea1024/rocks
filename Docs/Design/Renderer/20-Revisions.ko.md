@@ -5,6 +5,7 @@
 ## 20. 개정 이력
 
 - 개정 850(2026-12-29): 이동 물체가 받는 정적 그림자(preshadow)의 사라지는 기준을 자기 그림자와 나눈다(30.6.6절, UE `r.Shadow.PreShadowFadeResolution`·`r.Shadow.MinPreShadowResolution`). 전에는 화면에서 반지름이 약 25픽셀보다 작은 물체가 그늘에서도 해를 받았다. preshadow의 깊이 bias와 전이 폭도 UE처럼 0으로 둔다. 전에는 물체의 광원 쪽 끝이 밝게 남았다. 831–849는 다른 작업에 쓴다.
+- 개정 837(2026-12-30): 메시의 LOD가 바뀌어도 장면 행을 유지하는 교체의 설계(53.14절, EngineRuntime ML5의 렌더러 몫).
 - 개정 835(2026-12-30): Realtime을 끈 화면도 예산 때문에 미룬 반사 capture를 다 찍을 때까지 그린다(53.9절). 전에는 다시 그릴 때마다 하나씩만 찍혔다.
 - 개정 834(2026-12-29): 라이트맵 텍스처를 읽지 못한 Level도 텍스처가 회복하면 구운 결과를 쓴다(30.6절). 전에는 Level을 다시 열 때까지 "굽지 않음"으로 남았다.
 - 개정 833(2026-12-29): 양자화 dither의 비트 수를 CVar `render.post_processing.quantization_dither_bits`로 정한다(29장 RS6c). UE `r.BackbufferQuantizationDitheringOverride`와 같다. 기본값에서는 화면이 그대로다.
