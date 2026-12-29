@@ -48,7 +48,7 @@ RenderLane::Post(표면 작업) ──────────▶ 스왑체인 �
 - 렌더 설정(CP4)은 프레임 packet에 snapshot으로 담는다. 렌더 쪽 사본 주소에 쓰는 전파는 하지 않는다.
 - **프레임 packet 수명(개정 60).** packet은 그 slot의 프레임 arena를 가리킬 수 있으므로(가변 길이 목록) slot을 돌려주기 전에 끝나야 한다. `SubmitFrame`은 진입 직후 packet을 지역 값으로 옮겨 **모든 반환 경로에서 소비**한다(빈 함수·잘못된 ticket·종료 단계·전달 검사·게시 실패 — 실패 뒤 호출자의 packet은 옮겨진 원본이다). lane 작업은 `render(context, packet)` → **packet 파괴** → 지연 Retire 처리(`FinishDeferredRetires` — packet 소멸자가 요청한 Retire도 이 프레임에서 처리한다) → lane 처리 완료 표지(`FinishFrame`, slot 반환 시작) 순서다. 그래서 게임 lane이 다음 `BeginFrame`에서 그 slot의 arena를 비울 때 lane 스레드가 같은 arena를 읽지 않는다. 이전에는 packet이 lane 작업 객체에 담긴 채 작업이 끝난 뒤(`DedicatedLane` 작업 객체 해제) 파괴되어, Thread 모드에서 slot이 Free가 된 뒤 arena Reset과 경쟁할 수 있었다(UI 세션 보고). 자원·표면 작업의 값은 arena를 쓰지 않으므로 그대로다.
 - **GPU가 놀지 않게 하는 두 상한(개정 113).** slot이 둘이어도 장치 안에서 렌더 lane이 GPU를 기다리면 다음 프레임을 미리 내지 못해 GPU가 논다.
-  - 기록 저장소: D3D12의 `MaxCommandAllocators`는 64다(graphics와 compute가 저마다). 프레임 기록, 업로드, readback 요청이 저마다 하나씩 쓰므로 프레임 하나가 여러 개를 쓴다. 저장소는 쓰는 만큼만 만들고 장치가 없어질 때까지 갖는다. 상한에 닿아 기다리면 횟수와 시간을 Warning으로(graphics만), 끝날 때 만든 수를 Info로 남긴다.
+  - 기록 저장소: D3D12의 `MaxCommandAllocators`는 128이다(graphics와 compute가 저마다. 개정 122 전에는 64). 프레임 기록, 업로드, readback 요청이 저마다 하나씩 쓰므로 프레임 하나가 여러 개를 쓴다. 저장소는 쓰는 만큼만 만들고 장치가 없어질 때까지 갖는다. 상한에 닿아 기다리면 횟수와 시간을 Warning으로(graphics만), 끝날 때 만든 수를 Info로 남긴다.
   - 잰 값(2026-12-29, GTX 1060 3GB, Release, SkyCarrier 라이팅 룸, Radia, 같은 실행 파일에서 상한만 바꿈). 기다린 횟수는 1280x720 110프레임이다.
 
     | 상한 | 기다린 횟수 | 쓴 수 |
@@ -60,7 +60,7 @@ RenderLane::Post(표면 작업) ──────────▶ 스왑체인 �
     상한이 32 이하면 프레임마다 7–11번 기다렸다. 저장소 자체의 메모리는 작다: 두 프레임이 이미 겹치는 때에는 상한 8과 64의 전용 메모리가 2145와 2166 MB로 비슷하다.
   - **기다림이 없어지면 두 프레임이 정말로 겹치고, 그래프의 임시 메모리가 두 벌이 되었다(개정 119에서 고침).** transient heap은 그것을 쓴 그래프의 fence가 끝나야 다시 썼기 때문이다(8장 RG5). 640x360에서 전용 메모리가 상한 8은 1756 MB, 32와 64는 약 2160 MB였다. GI를 끄면 늘지 않았다(1411 MB). 3 GB 카드는 이때 메모리가 넘쳐 프레임이 약 50 ms에서 350 ms로 느려지곤 한다. 상한 8에서도 가끔 그랬다. 개정 119부터 같은 graphics queue에서 이어지는 그래프는 fence를 기다리지 않고 heap을 다시 쓴다(8절 "프레임 사이 heap 재사용"). 위 메모리 값은 고치기 전 것이다.
   - 표시 버퍼: `SwapChainDesc::bufferCount`(2–3)가 Direct의 버퍼 수다. 3이면 표시를 기다리는 그림이 있어도 그릴 버퍼가 남는다. 장치 기본은 2다(UE 5.8 D3D12의 기본은 3). 메모리를 그림 한 장만큼 더 쓰고 수직 동기화에서 입력이 한 프레임까지 늦어질 수 있어 창마다 고른다. UI 창은 `UiWindowSurfaceDesc::tripleBuffer`다.
-  - 겹치는 프레임 수(개정 122): slot 수는 시작할 때 정하지만, GPU가 아직 끝내지 않은 프레임의 상한은 `RenderLane::SetFramesInFlight`로 실행 중에 바꾼다(`MinFrameSlots`부터 slot 수까지, 시작은 slot 수). 상한이 slot 수보다 작으면 `BeginFrame`은 다음 slot이 비어 있어도 상한만큼 앞선 프레임의 GPU 완료를 기다린다. slot마다 갖는 것(프레임 arena, 설정 snapshot)과 렌더러의 격리 길이는 slot 수를 따르므로, 상한을 바꿔도 자원을 다시 만들지 않는다. 호스트는 렌더러(`RendererDesc::frameSlots`)에도 상한이 아니라 slot 수를 준다. 더 작은 수를 주면 GPU가 아직 읽는 장면 행을 다시 쓴다. 3이면 CPU가 늦은 프레임에도 GPU가 일할 것이 남을 수 있지만, GPU가 병목이면 속도는 그대로이고 입력이 한 프레임까지 더 늦는다. 그래서 기본은 2다.
+  - 겹치는 프레임 수(개정 122): slot 수는 시작할 때 정하지만, GPU가 아직 끝내지 않은 프레임의 상한은 `RenderLane::SetFramesInFlight`로 실행 중에 바꾼다(`MinFrameSlots`부터 slot 수까지, 시작은 slot 수). 상한이 slot 수보다 작으면 `BeginFrame`은 다음 slot이 비어 있어도 상한만큼 앞선 프레임의 GPU 완료를 기다린다. slot마다 갖는 것(프레임 arena, 설정 snapshot)과 렌더러의 격리 길이는 slot 수를 따르므로, 상한을 바꿔도 자원을 다시 만들지 않는다. 호스트는 렌더러(`RendererDesc::frameSlots`)에도 상한이 아니라 slot 수를 준다. 더 작은 수를 주면 GPU가 아직 읽는 장면 행을 다시 쓴다. 3이면 CPU가 늦은 프레임에도 GPU가 일할 것이 남을 수 있지만, GPU가 병목이면 속도는 그대로이고 입력이 한 프레임까지 더 늦는다. 그래서 기본은 2다. 상한 3에서는 기록 저장소 64개로 모자랐다(1060, 라이팅 룸, 간접광 끔, 1920x1080, 130프레임에서 244번 기다림. 상한 2는 46개로 한 번도 기다리지 않음). 그래서 저장소 상한을 128로 올렸다.
   - 1060은 이미 GPU를 97–100% 써서 두 변경이 사용률을 올리는지 볼 수 없었다. 더 빠른 카드에서는 아직 재지 않았다.
 
 ### 5.4 장치 스레드 모델(GX10·GX11)

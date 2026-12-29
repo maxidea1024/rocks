@@ -63,9 +63,9 @@ const char* RemovedReasonName(HRESULT reason) noexcept;
 // 중이면 이 수까지 새로 만든다. 프레임 수 제한(프레임 slot, RenderBase 5.3절)은 장치 밖에서 한다.
 // 한 프레임이 프레임 기록, 업로드, readback 요청마다 하나씩 쓰므로 slot 수만큼 겹치면 수십 개가
 // 된다. 상한에 닿으면 기록하는 스레드가 GPU를 기다리고, 그동안 다음 일을 받지 못한 GPU는
-// 앞의 일을 끝내면 논다(8일 때 그 대기가 잡혔다 — RenderBase 5.3절). 그래서 넉넉히 둔다: 쓰는
-// 만큼만 만든다.
-constexpr uint32 MaxCommandAllocators = 64;
+// 앞의 일을 끝내면 논다(8일 때, 그리고 세 프레임이 겹치면 64일 때도 그 대기가 잡혔다 —
+// RenderBase 5.3절). 그래서 넉넉히 둔다: 쓰는 만큼만 만든다.
+constexpr uint32 MaxCommandAllocators = 128;
 // RTV·DSV 원본(CPU 전용) descriptor 칸 수다. 살아 있는 렌더 타깃·깊이 텍스처와 transient 풀이 다시
 // 쓰려고 잡아 둔 placed 텍스처가 같이 쓴다(장면 S의 view 11개에 DBuffer 셋이 더해져 128을 넘었다 —
 // Renderer 28.7.2절 RS5f2b). 칸당 약 32 byte라 4096칸도 128 KB다(UE는 offline heap을 늘린다 — SRV와
