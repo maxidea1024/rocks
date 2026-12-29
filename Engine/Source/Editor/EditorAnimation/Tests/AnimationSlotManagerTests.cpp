@@ -55,6 +55,68 @@ TEST(EditorAnimation_SlotManagerBlocksARename) {
     CHECK(bench.IsPicked("Arms") && bench.Steps() == steps + 1 && bench.window.notices == 0);
 }
 
+// 안내대로 새 이름의 슬롯을 먼저 더하고 에셋을 고친 뒤 Retry를 누르면 옛 슬롯만 지운다.
+TEST(EditorAnimation_SlotManagerRetriesAfterAddingTheNewSlot) {
+    SlotManagerBench bench;
+    REQUIRE(bench.ready);
+    bench.HookQuestions();
+    REQUIRE(bench.Pick("UpperBody"));
+    bench.panel->AskRename();
+    REQUIRE(bench.Type("Arms") && bench.Uses().IsShown());
+    bench.panel->AskNewSlot();
+    REQUIRE(bench.Type("Arms") && bench.IsIn("Arms", "DefaultGroup"));
+
+    // 아직 쓰고 있으면 이름이 겹친다고 알리지 않고 목록을 새로 한다.
+    REQUIRE(bench.Press(bench.Uses().RetryButton()) && bench.Frame());
+    CHECK(bench.Uses().IsShown() && bench.Uses().Rows()[0].reason == Reason::Content &&
+          bench.window.notices == 0);
+    bench.AllowSaving();
+    REQUIRE(bench.UseSlot(1, "Arms") && bench.Press(bench.Uses().RetryButton()) && bench.Frame());
+    REQUIRE(bench.Uses().Rows().Size() == 1);
+    CHECK(bench.Uses().Rows()[0].reason == Reason::SavedFile);
+    REQUIRE(bench.Press(bench.Uses().SaveButton()) && bench.Frame());
+    REQUIRE(bench.Uses().IsShown() && bench.Uses().Rows().IsEmpty());
+
+    const usize steps = bench.Steps();
+    REQUIRE(bench.Press(bench.Uses().RetryButton()) && bench.Frame());
+    CHECK(!bench.Uses().IsShown() && bench.IsIn("UpperBody", {}) &&
+          bench.IsIn("Arms", "DefaultGroup") && bench.IsPicked("Arms"));
+    CHECK(bench.Steps() == steps + 1 && bench.window.notices == 0 && bench.questions == 0);
+}
+
+// 밖에서 슬롯이 없어진 뒤 프레임보다 먼저 편집해도 알리고, 그 편집을 밖의 것으로 세지 않는다.
+TEST(EditorAnimation_SlotManagerTellsBeforeItsOwnEdit) {
+    SlotManagerBench bench;
+    REQUIRE(bench.ready);
+    const auto popSlot = [&]() noexcept {
+        return bench.assets.Change<Skeleton>(bench.assets.Asset(SkeletonId),
+                                             [&](Skeleton& skeleton) noexcept {
+                                                 (void)skeleton.slotGroups[0].slots.TryPopBack();
+                                                 return true;
+                                             });
+    };
+    REQUIRE(popSlot());
+    bench.panel->AskNewGroup();
+    CHECK(bench.window.notices == 1);
+    REQUIRE(bench.Type("Legs") && bench.IsPicked("Legs", true));
+    CHECK(bench.window.notices == 1);
+}
+
+// 메뉴를 연 뒤 그룹의 차례가 바뀌어도 고른 이름의 그룹으로 옮긴다. 없어졌으면 옮기지 않는다.
+TEST(EditorAnimation_SlotManagerMovesToTheNamedGroup) {
+    SlotManagerBench bench;
+    REQUIRE(bench.ready && bench.Pick("DefaultSlot"));
+    bench.panel->AskNewGroup();
+    REQUIRE(bench.Type("Legs") && bench.Pick("Face"));
+    const Name legs = bench.assets.N("Legs");
+    // Legs는 셋째였는데 둘째 자리의 번호로 눌렀다.
+    bench.panel->MoveSelected(1, legs);
+    REQUIRE(bench.Frame());
+    CHECK(bench.IsIn("Face", "Legs") && bench.window.notices == 0);
+    bench.panel->MoveSelected(0, bench.assets.N("Gone"));
+    CHECK(bench.IsIn("Face", "Legs") && bench.window.notices == 1);
+}
+
 // 목록은 다른 편집을 해도 남고, 막힌 슬롯이 없어지면 닫힌다. 줄을 두 번 누르면 에셋을 연다.
 TEST(EditorAnimation_SlotManagerKeepsTheUseList) {
     SlotManagerBench bench;
@@ -82,6 +144,11 @@ TEST(EditorAnimation_SlotManagerKeepsTheUseList) {
             bench.screen.Up(at));
     CHECK(opened == FixedId(CompositionId) && bench.window.notices == 0);
     canOpen = false;
+    REQUIRE(bench.screen.Send(ui::PointerEventType::Down, at, input::MouseButton::Left, 2) &&
+            bench.screen.Up(at));
+    // 여는 쪽이 알리므로 창은 알리지 않는다. 여는 것이 없으면 창이 알린다.
+    CHECK(bench.window.notices == 0);
+    kind.Value() = {};
     REQUIRE(bench.screen.Send(ui::PointerEventType::Down, at, input::MouseButton::Left, 2) &&
             bench.screen.Up(at));
     CHECK(bench.window.notices == 1 && bench.window.state == ui::NotificationCompletionState::Fail);
@@ -151,7 +218,7 @@ TEST(EditorAnimation_SlotManagerAsksBeforeSplitting) {
     bench.HookQuestions();
     const usize steps = bench.Steps();
     REQUIRE(bench.Pick("UpperBody"));
-    bench.panel->MoveSelected(1);
+    bench.MoveTo(1);
     // 메뉴가 닫힌 다음 프레임에 묻는다. 묻는 동안에는 다른 편집을 받지 않는다.
     CHECK(bench.questions == 0 && bench.panel->NeedsUpdate() && !bench.panel->CanEdit());
     REQUIRE(bench.Frame() && bench.questions == 1);
@@ -161,13 +228,13 @@ TEST(EditorAnimation_SlotManagerAsksBeforeSplitting) {
     CHECK(bench.IsIn("UpperBody", "DefaultGroup") && bench.Steps() == steps &&
           bench.panel->CanEdit());
 
-    bench.panel->MoveSelected(1);
+    bench.MoveTo(1);
     REQUIRE(bench.Frame() && bench.questions == 2 && bench.Answer(ui::AppReturnType::Yes));
     CHECK(bench.IsIn("UpperBody", "FaceGroup") && bench.Steps() == steps + 1 &&
           bench.IsPicked("UpperBody"));
 
     REQUIRE(bench.Pick("DefaultSlot"));
-    bench.panel->MoveSelected(1);
+    bench.MoveTo(1);
     REQUIRE(bench.Frame());
     CHECK(bench.questions == 2 && bench.IsIn("DefaultSlot", "FaceGroup") &&
           bench.Steps() == steps + 2);
@@ -179,7 +246,7 @@ TEST(EditorAnimation_SlotManagerChecksAgainAfterTheAnswer) {
     REQUIRE(bench.ready);
     bench.HookQuestions();
     REQUIRE(bench.Pick("UpperBody"));
-    bench.panel->MoveSelected(1);
+    bench.MoveTo(1);
     REQUIRE(bench.Frame() && bench.questions == 1 && !bench.Asks("Kick"));
     const StringView both[] = {"DefaultSlot", "UpperBody"};
     REQUIRE(bench.assets.MakeComposition("/Game/Kick", ExtraId, SkeletonId,
@@ -200,7 +267,7 @@ TEST(EditorAnimation_SlotManagerChecksAgainAfterTheAnswer) {
     REQUIRE(other.ready);
     other.HookQuestions();
     REQUIRE(other.Pick("UpperBody"));
-    other.panel->MoveSelected(1);
+    other.MoveTo(1);
     REQUIRE(other.Frame() && other.questions == 1);
     const usize steps = other.Steps();
     other.panel->SetSkeleton(other.assets.Asset(OtherSkeletonId));
@@ -219,7 +286,7 @@ TEST(EditorAnimation_SlotManagerOpensADialog) {
     SlotManagerBench bench;
     REQUIRE(bench.ready && bench.Pick("UpperBody"));
     const usize steps = bench.Steps();
-    bench.panel->MoveSelected(1);
+    bench.MoveTo(1);
     REQUIRE(bench.Frame() && bench.modals->isOpen);
     CHECK(ShowsAs(bench.modals->title, "Change Slots"));
     bench.panel->Stop();
@@ -299,7 +366,7 @@ TEST(EditorAnimation_SlotManagerProtectsSlots) {
           !commands.IsEnabled(GenericDeleteCommand));
     const usize steps = bench.Steps();
     bench.panel->AskNewGroup();
-    bench.panel->MoveSelected(0);
+    bench.MoveTo(0);
     REQUIRE(bench.Press(input::Key::F2) && bench.Press(input::Key::Delete));
     CHECK(bench.NamePopup() == nullptr && bench.Steps() == steps &&
           bench.Tree().Rows().Size() == 3);

@@ -281,11 +281,7 @@ void AnimationSlotManagerPanel::Update() noexcept {
     }
 
     AskPending();
-    if (edits_.Revision() != shown_) {
-        SyncTree();
-        NoticeLoss();
-        CheckBlocked();
-    }
+    SyncTree();
 }
 
 bool AnimationSlotManagerPanel::NeedsUpdate() const noexcept {
@@ -306,6 +302,12 @@ void AnimationSlotManagerPanel::SyncTree() noexcept {
     shown_ = revision;
     animation_slot_manager_panel::Warn(tree_->Refresh(), "show the slots");
     ShowHint();
+    // 화면에 없던 동안의 변경은 보일 때 잊는다.
+    if (wasVisible_) {
+        NoticeLoss();
+    }
+
+    CheckBlocked();
 }
 
 void AnimationSlotManagerPanel::ShowHint() noexcept {

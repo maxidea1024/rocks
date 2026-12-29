@@ -24,6 +24,8 @@ namespace animation_slot_manager_uses {
 
 constexpr TextLiteral OpenFailedText =
     Loc("AnimationSlots.Uses.OpenFailed", "The asset could not be opened");
+constexpr TextLiteral NoEditorText =
+    Loc("AnimationSlots.Uses.NoEditor", "This type of asset has no editor.");
 
 // 없애려는 슬롯은 이름을 바꿀 때나 지울 때나 같다. 새 이름의 슬롯을 먼저 더하면 이름 바꾸기는 할
 // 수 없지만 목록은 계속 다시 확인할 수 있어야 한다.
@@ -80,19 +82,20 @@ void AnimationSlotManagerPanel::ShowUsers(const AnimationSlotEdit& edit,
     blocked_ = blocked;
 }
 
-void AnimationSlotManagerPanel::RefreshUsers() noexcept {
+bool AnimationSlotManagerPanel::RefreshUsers() noexcept {
     if (!isStarted_ || !blocked_) {
-        return;
+        return false;
     }
 
     AnimationSlotUses uses(allocator_);
     if (auto checked = edits_.Check(animation_slot_manager_uses::CheckOf(*blocked_), uses);
         !checked) {
         NotifyProblem(checked.Error());
-        return;
+        return false;
     }
 
     ShowUsers(*blocked_, uses);
+    return blocked_.HasValue();
 }
 
 void AnimationSlotManagerPanel::CheckBlocked() noexcept {
@@ -136,12 +139,32 @@ void AnimationSlotManagerPanel::SaveUsers() noexcept {
         }
     }
 
-    RefreshUsers();
+    (void)RefreshUsers();
 }
 
 void AnimationSlotManagerPanel::Retry() noexcept {
-    if (blocked_) {
-        Request(*blocked_);
+    if (!blocked_) {
+        return;
+    }
+
+    (void)edits_.Revision();
+    const AnimationSlotEdit blocked = *blocked_;
+    const bool isReplaced = blocked.kind == AnimationSlotEditKind::RenameSlot &&
+                            !(blocked.name == blocked.item) &&
+                            edits_.Draft().FindSlot(blocked.name).HasValue();
+    if (!isReplaced) {
+        Request(blocked);
+        return;
+    }
+
+    // 안내대로 새 이름의 슬롯을 먼저 더했다. 남은 일은 옛 슬롯을 지우는 것이다.
+    if (!RefreshUsers() || !uses_->Rows().IsEmpty()) {
+        return;
+    }
+
+    Request(animation_slot_manager_uses::CheckOf(blocked));
+    if (!blocked_) {
+        ShowItem(blocked.name, false);
     }
 }
 
@@ -150,14 +173,16 @@ void AnimationSlotManagerPanel::OpenAsset(AssetId asset, TypeId type) noexcept {
         return;
     }
 
-    const auto opened = args_.kinds != nullptr ? args_.kinds->Open(type, asset)
-                                               : Result<void>::Failure(ErrorCode::NotReady);
-    if (!opened) {
-        Log::Warning(LogEditorAnimation, "The asset {Asset} could not be opened: {Error}", asset,
-                     ErrorCodeName(opened.Error()));
-        Notify(Text(animation_slot_manager_uses::OpenFailedText),
-               Text::FromValue(ErrorCodeName(opened.Error())), true);
+    if (args_.kinds != nullptr && args_.kinds->CanOpen(type)) {
+        // 실패는 여는 쪽이 알린다(AssetOpener).
+        (void)args_.kinds->Open(type, asset);
+        return;
     }
+
+    Log::Warning(LogEditorAnimation, "Nothing can open the asset {Asset} of type {Type}", asset,
+                 type);
+    Notify(Text(animation_slot_manager_uses::OpenFailedText),
+           Text(animation_slot_manager_uses::NoEditorText), true);
 }
 
 } // namespace rocks::editor

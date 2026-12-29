@@ -31,18 +31,9 @@ constexpr TextLiteral QuestionText =
         "This asset uses slots that are not in the saved file of the skeleton {Skeleton}. Save the "
         "skeleton first?");
 
-// 저장된 스켈레톤의 슬롯이다.
-struct SavedSlots {
-    explicit SavedSlots(Allocator& allocator) noexcept : slots(allocator) {
-    }
-
-    Array<Name> slots;
-    // 태그를 쓰기 전에 저장했거나 저장한 적이 없으면 거짓이다. slots는 비어 있다.
-    bool isKnown = false;
-};
-
+// 저장된 스켈레톤의 슬롯을 더한다. 태그를 쓰기 전에 저장했거나 저장한 적이 없으면 더할 것이 없다.
 Result<void> ReadSaved(const AssetIndex& index, const NamePool& names, AssetId skeleton,
-                       SavedSlots& out) noexcept {
+                       Array<Name>& slots) noexcept {
     const auto entry = index.FindById(skeleton);
     if (!entry) {
         return entry.Error() == ErrorCode::OutOfMemory
@@ -55,8 +46,7 @@ Result<void> ReadSaved(const AssetIndex& index, const NamePool& names, AssetId s
             continue;
         }
 
-        out.isKnown = true;
-        if (auto added = AddAnimationSlotName(names, tag.value.View(), out.slots); !added) {
+        if (auto added = AddAnimationSlotName(names, tag.value.View(), slots); !added) {
             return added;
         }
     }
@@ -96,7 +86,7 @@ Result<AssetId> FindUnsavedSlotSkeleton(Allocator& allocator, EditorPackageSet& 
     }
 
     const NamePool& names = *packages.Registry().Names();
-    SavedSlots saved(allocator);
+    Array<Name> saved(allocator);
     if (auto read = ReadSaved(*index, names, skeleton.Value(), saved); !read) {
         return Found::Failure(read.Error());
     }
@@ -110,8 +100,8 @@ Result<AssetId> FindUnsavedSlotSkeleton(Allocator& allocator, EditorPackageSet& 
                     // DefaultSlot은 어느 스켈레톤에나 있다.
                     const bool isDefault =
                         ReadNameText(packages, slot).SourcePattern() == DefaultAnimationSlotName;
-                    isMissing = isMissing || (!isDefault && used.slots.Contains(slot) &&
-                                              !saved.slots.Contains(slot));
+                    isMissing = isMissing ||
+                                (!isDefault && used.slots.Contains(slot) && !saved.Contains(slot));
                 }
             }
 

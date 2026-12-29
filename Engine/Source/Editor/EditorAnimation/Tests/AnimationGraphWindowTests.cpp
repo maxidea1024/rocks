@@ -173,9 +173,14 @@ TEST(EditorAnimation_GraphWindowOpensTheAssetOfANode) {
     REQUIRE(bench.SetClip(clip, AssetId{}) && bench.DoubleClick(clip));
     CHECK(clips.opens == 1 && bench.window.notices == 0);
 
-    // 열지 못하면 창에 알린다.
+    // 열다가 실패한 것은 여는 쪽이 알린다.
     clips.result = ErrorCode::Busy;
     REQUIRE(bench.SetClip(clip, FixedId(RunId)) && bench.DoubleClick(clip));
+    CHECK(clips.opens == 2 && bench.window.notices == 0);
+
+    // 여는 것이 없으면 창이 알린다.
+    clips.token = {};
+    REQUIRE(bench.DoubleClick(clip));
     CHECK(clips.opens == 2 && bench.window.notices == 1);
     CHECK(ShowsAs(bench.window.notice, "Run could not be opened"));
     CHECK(bench.window.state == ui::NotificationCompletionState::Fail);

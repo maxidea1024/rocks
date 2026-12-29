@@ -142,6 +142,10 @@ void AnimationSlotEdits::Reload(bool isOwnEdit) noexcept {
     if (!read) {
         Log::Warning(LogEditorAnimation, "The slots of a skeleton could not be read: {Error}",
                      ErrorCodeName(read.Error()));
+        // 잠시 읽을 수 없었던 것이면 다음에 다시 읽는다.
+        if (read.Error() == ErrorCode::Busy) {
+            sources_.Clear();
+        }
     }
 
     // 여러 번 바뀌었으면 처음의 것과 견준다.

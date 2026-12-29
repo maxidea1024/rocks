@@ -149,8 +149,8 @@ public:
     // 고른 슬롯이나 그룹을 지운다. 쓰이는 슬롯이 있으면 목록을 열고, 물을 것이 있으면 먼저 묻는다.
     void RemoveSelected() noexcept;
     bool CanRemove() const noexcept;
-    // 고른 슬롯을 그 그룹으로 옮긴다.
-    void MoveSelected(uint32 group) noexcept;
+    // 고른 슬롯을 group번째 그룹 name으로 옮긴다. 그 사이 그룹이 달라졌으면 옮기지 않고 알린다.
+    void MoveSelected(uint32 group, Name name) noexcept;
     bool CanEdit() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
@@ -176,7 +176,8 @@ private:
     Result<void> BuildTree() noexcept;
     Result<void> BuildUses() noexcept;
     Result<SharedPtr<ui::Element>> MakeToolBar() noexcept;
-    // 나무를 지금 초안에 맞춘다. 고치기 전에도 부른다.
+    // 나무와 쓰는 곳의 목록을 지금 초안에 맞추고, 밖에서 없어진 슬롯을 알린다. 고치기 전에도
+    // 부른다.
     void SyncTree() noexcept;
     void ShowHint() noexcept;
     void Filter(StringView text) noexcept;
@@ -212,8 +213,8 @@ private:
     // ---- 쓰는 곳의 목록(AnimationSlotManagerPanelUses.cpp) ----
 
     void ShowUsers(const AnimationSlotEdit& edit, const AnimationSlotUses& uses) noexcept;
-    // 막힌 편집을 다시 확인해 목록만 바꾼다.
-    void RefreshUsers() noexcept;
+    // 막힌 편집을 다시 확인해 목록만 바꾼다. 확인하지 못했으면 알리고 거짓이다.
+    bool RefreshUsers() noexcept;
     // 막힌 편집의 대상이 없어졌으면 목록을 닫는다.
     void CheckBlocked() noexcept;
     void CloseUsers() noexcept;

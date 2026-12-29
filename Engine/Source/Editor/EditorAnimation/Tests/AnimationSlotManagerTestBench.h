@@ -103,6 +103,11 @@ struct SlotManagerBench {
         return item != nullptr && item->isGroup == isGroup && item->name == assets.N(name);
     }
 
+    // 고른 슬롯을 group번째 그룹으로 옮긴다.
+    void MoveTo(uint32 group) noexcept {
+        panel->MoveSelected(group, panel->Edits().Draft().Groups()[group].name);
+    }
+
     // 지금 초안에서 slot이 있는 그룹이 group인지다. group이 비면 slot이 없는지다.
     bool IsIn(StringView slot, StringView group) noexcept {
         AnimationSlotEdits& edits = panel->Edits();

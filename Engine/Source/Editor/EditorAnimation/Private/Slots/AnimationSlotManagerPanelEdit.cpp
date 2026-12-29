@@ -197,8 +197,10 @@ void AnimationSlotManagerPanel::FillGroups(ui::MenuBuilder& menu) noexcept {
         Text name = ReadNameText(*args_.packages, groups[group].name);
         menu.AddEntry(
             name.IsEmpty() ? Text(animation_slot_manager_edit::NoNameText) : Move(name),
-            {.execute =
-                 Delegate<void()>::CreateLambda([this, group]() noexcept { MoveSelected(group); }),
+            {.execute = Delegate<void()>::CreateLambda(
+                 [this, group, target = groups[group].name]() noexcept {
+                     MoveSelected(group, target);
+                 }),
              .isChecked = Delegate<bool()>::CreateLambda(
                  [isCurrent = group == selected->place.group]() noexcept { return isCurrent; }),
              .check = ui::MenuCheckKind::Radio});
@@ -376,16 +378,15 @@ void AnimationSlotManagerPanel::RemoveSelected() noexcept {
     }
 }
 
-void AnimationSlotManagerPanel::MoveSelected(uint32 group) noexcept {
+void AnimationSlotManagerPanel::MoveSelected(uint32 group, Name name) noexcept {
     SyncTree();
     const AnimationSlotTreeItem* const selected = CanEdit() ? tree_->Selected() : nullptr;
-    const Span<const AnimationSlotGroup> groups = edits_.Draft().Groups();
-    if (selected != nullptr && !selected->isGroup && group < groups.Size()) {
+    if (selected != nullptr && !selected->isGroup) {
         Request({.kind = AnimationSlotEditKind::MoveSlot,
                  .place = selected->place,
                  .item = selected->name,
                  .targetPlace = group,
-                 .target = groups[group].name});
+                 .target = name});
     }
 }
 
@@ -496,9 +497,6 @@ void AnimationSlotManagerPanel::Commit(const AnimationSlotEdit& edit) noexcept {
         SyncTree();
         break;
     }
-
-    // SyncTree가 번호를 맞췄으므로 다음 Update는 보지 않는다.
-    CheckBlocked();
 }
 
 } // namespace rocks::editor

@@ -29,7 +29,7 @@ constexpr TextLiteral MissingText =
 constexpr TextLiteral ReadOnlyText =
     Loc("AnimationSlots.Problem.ReadOnly", "The skeleton, or this slot, cannot be changed");
 constexpr TextLiteral OtherProblemText =
-    Loc("AnimationSlots.Problem.Other", "The slots could not be checked ({Error})");
+    Loc("AnimationSlots.Problem.Other", "The slots could not be checked or changed ({Error})");
 
 constexpr TextLiteral RenameBlockedText =
     Loc("AnimationSlots.Blocked.Rename", "Slot {Name} is in use and cannot be renamed.");
@@ -51,18 +51,20 @@ constexpr TextLiteral SplitText =
     Loc("AnimationSlots.Ask.Split",
         "{Count, plural, one {# animation composition} other {# animation compositions}} will use "
         "slots of more than one group and cannot be played until this is fixed: {Assets}");
-constexpr TextLiteral LevelsText =
-    Loc("AnimationSlots.Ask.Levels",
-        "{Count, plural, one {# level has} other {# levels have}} a slot layer with this name, "
-        "possibly for another skeleton: {Assets}");
+constexpr TextLiteral LevelsText = Loc(
+    "AnimationSlots.Ask.Levels",
+    "{Count, plural, one {# level has} other {# levels have}} slot layers that use the slots to "
+    "be removed, possibly for another skeleton: {Assets}");
 constexpr TextLiteral UncheckedAssetsText =
     Loc("AnimationSlots.Ask.UncheckedAssets",
         "{Count, plural, one {# animation asset} other {# animation assets}} could not be checked: "
         "{Assets}");
-constexpr TextLiteral UncheckedOthersText =
-    Loc("AnimationSlots.Ask.UncheckedOthers",
-        "Slot layers could not be checked in {Levels, plural, one {# level} other {# levels}} and "
-        "{Prefabs, plural, one {# prefab} other {# prefabs}}.");
+constexpr TextLiteral UncheckedLevelsText =
+    Loc("AnimationSlots.Ask.UncheckedLevels",
+        "Slot layers could not be checked in {Count, plural, one {# level} other {# levels}}.");
+constexpr TextLiteral UncheckedPrefabsText =
+    Loc("AnimationSlots.Ask.UncheckedPrefabs",
+        "Slot layers could not be checked in {Count, plural, one {# prefab} other {# prefabs}}.");
 constexpr TextLiteral UncheckedFilesText =
     Loc("AnimationSlots.Ask.UncheckedFiles",
         "{Count, plural, one {# asset file} other {# asset files}} could not be read.");
@@ -195,10 +197,14 @@ Text AnimationSlotEditQuestion(EditorPackageSet& packages, const AnimationSlotEd
             text, Counted(UncheckedAssetsText, packages, uses.uncheckedAssets.View(), allocator));
     }
 
-    if (uses.uncheckedLevels != 0 || uses.uncheckedPrefabs != 0) {
-        AddParagraph(text, Text::Format(UncheckedOthersText,
-                                        {{"Levels", static_cast<int64>(uses.uncheckedLevels)},
-                                         {"Prefabs", static_cast<int64>(uses.uncheckedPrefabs)}}));
+    if (uses.uncheckedLevels != 0) {
+        AddParagraph(text, Text::Format(UncheckedLevelsText,
+                                        {{"Count", static_cast<int64>(uses.uncheckedLevels)}}));
+    }
+
+    if (uses.uncheckedPrefabs != 0) {
+        AddParagraph(text, Text::Format(UncheckedPrefabsText,
+                                        {{"Count", static_cast<int64>(uses.uncheckedPrefabs)}}));
     }
 
     if (uses.uncheckedFiles != 0) {

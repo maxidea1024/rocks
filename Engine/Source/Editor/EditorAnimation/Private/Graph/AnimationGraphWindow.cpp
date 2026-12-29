@@ -816,9 +816,13 @@ void AnimationGraphWindow::OpenAsset(AssetId asset) noexcept {
         return;
     }
 
-    if (auto opened = kinds_->Open(type, asset); !opened) {
-        NotifyOpenFailed(name.View(), opened.Error());
+    if (kinds_->CanOpen(type)) {
+        // 실패는 여는 쪽이 알린다(AssetOpener).
+        (void)kinds_->Open(type, asset);
+        return;
     }
+
+    NotifyOpenFailed(name.View(), ErrorCode::Unsupported);
 }
 
 void AnimationGraphWindow::NotifyOpenFailed(StringView name, ErrorCode error) noexcept {
