@@ -5,7 +5,7 @@
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRigTools/ControlRigAssetCompiler.h>
 #include <ControlRigTools/ControlRigDocumentNodeRegistry.h>
-#include <NodeGraph/GraphDiagnostics.h>
+#include <NodeGraph/GraphSchema.h>
 #include <TestSupport/NFailAllocator.h>
 #include <stdio.h>
 
