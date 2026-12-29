@@ -17,6 +17,11 @@ struct LevelViewportInstanceSettings {
     ROCKS_PROPERTY() bool fixedExposure = false;
     // 고정 노출 값이다(EV100, [−10, 20] — 범위 밖 저장값은 패널이 Warning을 남기고 기본값을 쓴다).
     ROCKS_PROPERTY() float fixedEv100 = 1.0f;
+    // 볼륨 라이트맵의 표본을 보이는가다(Docs/Design/Ignis 14.19.7절 — UE도 표시 설정을 viewport마다
+    // 저장한다).
+    ROCKS_PROPERTY() bool volumeLightmapSamples = false;
+    // 가상 텍스처에만 그리는 물체도 보이는가다(Docs/Design/VirtualTexture 9.1.5절).
+    ROCKS_PROPERTY() bool virtualTexturePrimitives = false;
 };
 
 } // namespace rocks::editor

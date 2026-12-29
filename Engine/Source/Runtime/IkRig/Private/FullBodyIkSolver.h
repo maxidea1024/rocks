@@ -17,7 +17,7 @@ class FullBodyIkWork;
 
 // 여러 목표를 함께 만족하도록 몸 전체를 움직인다(Docs/Design/IkRig 4장 — UE
 // FIKRigFullBodyIKSolver, FPBIKSolver).
-class FullBodyIkSolver final : public IkSolver {
+class ROCKS_IKRIG_API FullBodyIkSolver final : public IkSolver {
 public:
     FullBodyIkSolver(FullBodyIkSettings&& settings, Allocator& allocator) noexcept
         : settings_(Move(settings)), bones_(allocator), joints_(allocator), order_(allocator),

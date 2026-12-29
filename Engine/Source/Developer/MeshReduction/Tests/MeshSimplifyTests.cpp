@@ -242,6 +242,53 @@ TEST(MeshSimplify_AttributeWeightsKeepTriangles) {
     CHECK(counts[1] > 20);
 }
 
+// 간격이 가중치 수보다 크면 남는 값은 보지 않고 바꾸지도 않는다. 그 값이 있어도 결과는 같다.
+TEST(MeshSimplify_LeavesTrailingValuesAlone) {
+    SystemAllocator allocator;
+    TestMesh packed(allocator);
+    TestMesh spaced(allocator);
+    REQUIRE(AppendSphere(20, 40, 10.0f, packed));
+    REQUIRE(AppendSphere(20, 40, 10.0f, spaced));
+    constexpr usize Stride = 4;
+    Array<float> tight(allocator);
+    Array<float> loose(allocator);
+    REQUIRE(tight.TryResize(packed.positions.Size()));
+    REQUIRE(loose.TryResize(packed.positions.Size() * Stride));
+    for (usize vertex = 0; vertex < tight.Size(); ++vertex) {
+        tight[vertex] = packed.positions[vertex].z * 0.1f;
+        loose[vertex * Stride] = tight[vertex];
+        for (usize extra = 1; extra < Stride; ++extra) {
+            loose[vertex * Stride + extra] = static_cast<float>(vertex * Stride + extra);
+        }
+    }
+
+    const float weights[] = {1.0f};
+    MeshSimplifyInput input = InputOf(packed, 200);
+    input.attributes = Span<float>(tight.Data(), tight.Size());
+    input.attributeWeights = weights;
+    auto first = SimplifyMesh(input);
+    REQUIRE(first);
+    input = InputOf(spaced, 200);
+    input.attributes = Span<float>(loose.Data(), loose.Size());
+    input.attributeWeights = weights;
+    input.attributeStride = Stride;
+    auto second = SimplifyMesh(input);
+    REQUIRE(second);
+    REQUIRE(first.Value().triangleCount == second.Value().triangleCount);
+    CHECK(first.Value().error == second.Value().error);
+    for (usize index = 0; index < usize{first.Value().triangleCount} * 3; ++index) {
+        CHECK(packed.indices[index] == spaced.indices[index]);
+    }
+
+    for (usize vertex = 0; vertex < tight.Size(); ++vertex) {
+        CHECK(SameBits(packed.positions[vertex], spaced.positions[vertex]));
+        CHECK(loose[vertex * Stride] == tight[vertex]);
+        for (usize extra = 1; extra < Stride; ++extra) {
+            CHECK(loose[vertex * Stride + extra] == static_cast<float>(vertex * Stride + extra));
+        }
+    }
+}
+
 // 메시를 키워도 같은 가중치면 같은 모양으로 줄고 오차는 크기만큼 커진다.
 TEST(MeshSimplify_AttributeWeightsFollowTheSize) {
     SystemAllocator allocator;
@@ -351,6 +398,20 @@ TEST(MeshSimplify_RejectsBadInput) {
     CHECK(rejected(input));
     input = good;
     input.vertexFlags = flags;
+    CHECK(rejected(input));
+    float wide[6] = {};
+    input = good;
+    input.attributes = wide;
+    CHECK(rejected(input));
+    input.attributeStride = 2;
+    CHECK(SimplifyMesh(input));
+    input.attributes = attributes;
+    input.attributeStride = 0;
+    CHECK(SimplifyMesh(input));
+    const float two[] = {1.0f, 1.0f};
+    input.attributes = wide;
+    input.attributeWeights = two;
+    input.attributeStride = 1;
     CHECK(rejected(input));
     input = good;
     input.maxError = -1.0f;

@@ -26,6 +26,19 @@ ErrorCode LinkPropertyError(ErrorCode error) noexcept {
                : ErrorCode::CorruptData;
 }
 
+// assets의 순서를 바꾼다.
+bool HasRepeatedAsset(Span<Guid> assets) noexcept {
+    algo::Sort(assets,
+               [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
+    for (usize index = 1; index < assets.Size(); ++index) {
+        if (assets[index - 1] == assets[index]) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool HasSameNames(Span<const AnimationProgramParameter> parameters, usize index) noexcept {
     for (usize other = 0; other < index; ++other) {
         if (parameters[other].name == parameters[index].name) {
@@ -94,24 +107,24 @@ Result<void> AnimationProgramLinker::LinkNodeTypes() noexcept {
 }
 
 Result<void> AnimationProgramLinker::LinkReferences() noexcept {
-    Array<Guid> assets(allocator_);
+    // 엔진 종류에서는 에셋 하나의 종류가 하나뿐이라 id만 봐도 된다. 다른 모듈의 노드는 엔진 종류로
+    // 쓰는 에셋도 고를 수 있어 NodeAsset은 따로 본다.
+    Array<Guid> engineAssets(allocator_);
+    Array<Guid> nodeAssets(allocator_);
     for (const AnimationReference& reference : tables_.references) {
         if (reference.asset == Guid{}) {
             return LinkCorrupt();
         }
 
+        Array<Guid>& assets =
+            reference.kind == AnimationReferenceKind::NodeAsset ? nodeAssets : engineAssets;
         if (auto added = assets.TryPushBack(reference.asset); !added) {
             return added;
         }
     }
 
-    // 에셋 하나는 종류가 하나뿐이라 id만 봐도 된다.
-    algo::Sort(assets.View(),
-               [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
-    for (usize index = 1; index < assets.Size(); ++index) {
-        if (assets[index - 1] == assets[index]) {
-            return LinkCorrupt();
-        }
+    if (HasRepeatedAsset(engineAssets.View()) || HasRepeatedAsset(nodeAssets.View())) {
+        return LinkCorrupt();
     }
 
     auto copy = CopyToArena(program_.arena_, tables_.references.View());

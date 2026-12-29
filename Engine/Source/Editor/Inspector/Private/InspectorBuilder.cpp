@@ -37,6 +37,8 @@ constexpr uint64 MoreKeyTag = 0x4d4f5245ull;
 constexpr uint64 CustomKeyTag = 0x43555354ull;
 // 필드 경로 행 키 씨앗 표시다(29장 ST6d7 — "PATH").
 constexpr uint64 PathKeyTag = 0x50415448ull;
+// 제자리에서 꾸미는 기록의 Warning 표시다(29장 ST6d25 — "EDIT").
+constexpr uint64 EditKeyTag = 0x45444954ull;
 // 객체 필드 묶음 행의 키 씨앗 표지다(47장 CT2 — "INST").
 constexpr uint64 InstanceKeyTag = 0x494e5354ull;
 // 고급 필드를 모은 묶음 행의 키 씨앗 표지("ADVN")와 persistId 끝 글자다.
@@ -441,6 +443,11 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
         }
     }
 
+    // 숨긴 필드는 모으지 않으므로 먼저 푼다.
+    if (auto resolved = ResolveFieldEdits(); !resolved) {
+        return resolved;
+    }
+
     // 보이는 순서로 모은다 — 같은 범주의 행 순서와 처음 나온 범주 순서가 여기서 정해진다.
     Array<Entry> entries(allocator_);
     for (usize position = 0; position < sources_.Size(); ++position) {
@@ -518,7 +525,7 @@ Result<void> InspectorBuilder::CollectFields(Array<Entry>& entries) noexcept {
         const FieldSchema& field = schema.fields[index];
         Frame frame;
         frame.group = source.group;
-        if (!Shown(field, frame)) {
+        if (!HasRow(field, frame)) {
             continue;
         }
 
@@ -536,6 +543,7 @@ Result<void> InspectorBuilder::CollectFields(Array<Entry>& entries) noexcept {
         frame.topSetter = ops != nullptr && ops->setter != nullptr;
         if (source.layout != nullptr) {
             frame.fieldClass = source.layout->FieldClassOf(tool);
+            frame.fieldAsset = source.layout->FieldAssetOf(tool);
         }
 
         if (auto collected = CollectEntry(field, schema, type.FieldStruct(index), frame,
@@ -615,7 +623,7 @@ Result<void> InspectorBuilder::CollectTops(Span<const Entry> entries,
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
         if (custom.parent != InspectorNoCustom || !CustomVisible(index) ||
-            CategoryHidden(custom.source, custom.category)) {
+            CategoryHidden(custom.source, CustomCategory(index))) {
             continue;
         }
 
@@ -910,7 +918,7 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
     const TypeSchema& schema = fieldStruct.Schema();
     for (const uint32 index : order) {
         const FieldSchema& member = schema.fields[index];
-        if (!Shown(member, frame)) {
+        if (!HasRow(member, frame)) {
             continue;
         }
 
@@ -1016,12 +1024,9 @@ bool InspectorBuilder::HasRows(uint32 source, StringView top,
 }
 
 bool InspectorBuilder::HasLayoutRows(uint32 source, StringView top) const noexcept {
-    if (CategoryHidden(source, top)) {
-        return false;
-    }
-
+    const bool hidden = CategoryHidden(source, top);
     for (const InspectorBuildSection& section : sections_) {
-        if (section.source == source && section.category == top) {
+        if (!hidden && section.source == source && section.category == top) {
             return true;
         }
     }
@@ -1029,7 +1034,7 @@ bool InspectorBuilder::HasLayoutRows(uint32 source, StringView top) const noexce
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
         if (custom.source == source && custom.parent == InspectorNoCustom && CustomVisible(index) &&
-            custom.category == top) {
+            custom.category == top && !CategoryHidden(source, CustomCategory(index))) {
             return true;
         }
     }
@@ -1092,6 +1097,9 @@ Result<void> InspectorBuilder::FillCategory(uint32 category, StringView top,
     Text headingText;
     if (const Text* layoutName = CategoryNameOf(top); layoutName != nullptr) {
         headingText = layoutName->Clone();
+    } else if (const Text* rowName = CustomCategoryName(top);
+               first == nullptr && !sectioned && rowName != nullptr) {
+        headingText = rowName->Clone();
     } else if (first == nullptr && !sectioned) {
         // 사용자 정의 행만 있는 범주에 표시 이름이 없다 — 수집된 범주 Text가 없으므로 이름을
         // 그대로 보이고 알린다(29장 ST6d4 — 배치가 EditCategory로 Loc을 줘야 한다). 다시
@@ -1232,14 +1240,16 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
         parent = group.Value();
     }
 
-    if (layoutRows) {
+    // 맨 위 범주를 숨겨도 다시 보이게 한 하위 묶음의 행은 남는다.
+    const bool topRows = layoutRows && !CategoryHidden(currentSource_, top);
+    if (topRows) {
         if (auto added = AddSections(top, parent); !added) {
             return added;
         }
     }
 
     const usize firstCustom = table_.nodes[parent].children.Size();
-    if (layoutRows) {
+    if (topRows) {
         if (auto added = AddCustoms(top, parent, false); !added) {
             return added;
         }
@@ -1279,8 +1289,14 @@ Result<void> InspectorBuilder::AddSourceRows(StringView top, uint32 category, bo
         }
     }
 
-    const usize fieldEnd = table_.nodes[parent].children.Size();
     if (layoutRows) {
+        if (auto added = AddGroupedCustoms(top, parent); !added) {
+            return added;
+        }
+    }
+
+    const usize fieldEnd = table_.nodes[parent].children.Size();
+    if (topRows) {
         if (auto added = AddCustoms(top, parent, true); !added) {
             return added;
         }
@@ -1313,7 +1329,7 @@ Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent,
     for (uint32 index = 0; index < customs_.Size(); ++index) {
         const InspectorBuildCustom& custom = customs_[index];
         if (custom.source != currentSource_ || custom.parent != InspectorNoCustom ||
-            !CustomVisible(index) || custom.category != top ||
+            !CustomVisible(index) || custom.category != top || !custom.groupPath.IsEmpty() ||
             custom.row->afterFields != afterFields) {
             continue;
         }
@@ -1325,6 +1341,58 @@ Result<void> InspectorBuilder::AddCustoms(StringView top, uint32 parent,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::AddGroupedCustoms(StringView top, uint32 parent) noexcept {
+    for (uint32 index = 0; index < customs_.Size(); ++index) {
+        const InspectorBuildCustom& custom = customs_[index];
+        if (custom.source != currentSource_ || custom.groupPath.IsEmpty() ||
+            !CustomVisible(index) || custom.category != top ||
+            CategoryHidden(custom.source, custom.groupPath)) {
+            continue;
+        }
+
+        auto place = FindOrAddGroups(parent, custom.groupPath);
+        if (!place || place.Value() == InspectorNoNode) {
+            return place ? Result<void>::Success() : Result<void>::Failure(place.Error());
+        }
+
+        auto added = AddCustomNode(index, place.Value(), top, StringView());
+        if (!added || added.Value() == InspectorNoNode) {
+            return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+        }
+
+        // 끝에 더한 마디를 앞선 사용자 정의 행 바로 뒤로 옮긴다.
+        Array<uint32>& children = table_.nodes[place.Value()].children;
+        const usize last = children.Size() - 1;
+        usize front = 0;
+        while (front < last && table_.nodes[children[front]].kind == InspectorNodeKind::Custom) {
+            ++front;
+        }
+
+        for (usize slot = last; slot > front; --slot) {
+            children[slot] = children[slot - 1];
+        }
+
+        children[front] = added.Value();
+    }
+
+    return Result<void>::Success();
+}
+
+StringView InspectorBuilder::CustomCategory(uint32 custom) const noexcept {
+    const InspectorBuildCustom& built = customs_[custom];
+    return built.groupPath.IsEmpty() ? built.category : built.groupPath;
+}
+
+const Text* InspectorBuilder::CustomCategoryName(StringView top) const noexcept {
+    for (const InspectorBuildCustom& custom : customs_) {
+        if (custom.category == top && !custom.row->categoryName.IsEmpty()) {
+            return &custom.row->categoryName;
+        }
+    }
+
+    return nullptr;
 }
 
 Result<bool> InspectorBuilder::AddCustomTree(uint32 custom, uint32 parent, StringView top,
@@ -1460,7 +1528,7 @@ Result<void> InspectorBuilder::ResolvePathRows() noexcept {
         // 예약했으므로 실패하지 않는다.
         (void)pathSlots_.TryPushBack(NoPathRow);
         const InspectorBuildCustom& custom = customs_[index];
-        if (custom.field.IsEmpty() || !custom.shown ||
+        if (custom.field.IsEmpty() || custom.inPlace || !custom.shown ||
             CategoryHidden(custom.source, custom.category)) {
             continue;
         }
@@ -1578,9 +1646,9 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
         if (step == 0) {
             const RuntimeFieldOps* ops = base.FieldOps(index);
             frame.topSetter = ops != nullptr && ops->setter != nullptr;
-            frame.fieldClass = !ownTargets && source.layout != nullptr
-                                   ? source.layout->FieldClassOf(tool)
-                                   : TypeId{};
+            const InspectorLayoutBuilder* const narrowing = ownTargets ? nullptr : source.layout;
+            frame.fieldClass = narrowing != nullptr ? narrowing->FieldClassOf(tool) : TypeId{};
+            frame.fieldAsset = narrowing != nullptr ? narrowing->FieldAssetOf(tool) : TypeId{};
         }
 
         StructView inner = step == 0 ? base.FieldStruct(index) : view.FieldStruct(index);
@@ -1643,6 +1711,174 @@ Result<void> InspectorBuilder::ResolvePathRow(uint32 custom) noexcept {
 
     pathSlots_[custom] = static_cast<uint32>(pathRows_.Size());
     return pathRows_.TryPushBack(row);
+}
+
+// 제자리 기록의 경로 글을 푸는 동안 InstancedStruct 자리마다 지금 담긴 struct를 준다. 그 자리의
+// 모양은 자기 마디나 올린 필드가 이미 기록하므로 표에는 남기지 않는다.
+class InspectorBuilder::EditContents final : public PathInstancedTypeResolver {
+public:
+    EditContents(const InspectorBuilder& builder, uint32 group) noexcept
+        : builder_(builder), group_(group) {
+    }
+
+    Result<void> InstancedType(PropertyPath prefix, TypeLease& out) noexcept override {
+        out = TypeLease{};
+        InspectorShape shape;
+        TypeLease lease;
+        if (builder_.queries_.shape != nullptr) {
+            builder_.queries_.shape(builder_.queries_.user, group_, prefix,
+                                    ValueKind::InstancedStruct, false, shape, lease);
+        }
+
+        if (shape.state != InspectorShapeState::Same || !shape.set || !lease.IsValid()) {
+            unset_ = true;
+            return Result<void>::Success();
+        }
+
+        out = Move(lease);
+        return Result<void>::Success();
+    }
+
+    // 비었거나 대상마다 달라 담긴 struct를 정하지 못한 자리가 있었는지다.
+    bool Unset() const noexcept {
+        return unset_;
+    }
+
+private:
+    const InspectorBuilder& builder_;
+    uint32 group_ = 0;
+    bool unset_ = false;
+};
+
+Result<void> InspectorBuilder::ResolveFieldEdits() noexcept {
+    fieldEdits_.Clear();
+    editSteps_.Clear();
+    for (uint32 index = 0; index < customs_.Size(); ++index) {
+        if (!customs_[index].inPlace) {
+            continue;
+        }
+
+        if (auto resolved = ResolveFieldEdit(index); !resolved) {
+            return resolved;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::ResolveFieldEdit(uint32 custom) noexcept {
+    const Source& source = sources_[customs_[custom].source];
+    PropertyPathBuffer path;
+    EditContents contents(*this, source.group);
+    if (auto parsed = ParsePropertyPath(*source.type, customs_[custom].field, path, nullptr,
+                                        nullptr, &contents);
+        !parsed) {
+        if (parsed.Error() == ErrorCode::OutOfMemory) {
+            return parsed;
+        }
+
+        // 담긴 struct가 없는 것은 값의 상태다.
+        if (!contents.Unset()) {
+            WarnFieldEdit(custom, "is not a path of fields and array indices");
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (path.KeyCount() != 0) {
+        WarnFieldEdit(custom, "passes a key of a set or a map");
+        return Result<void>::Success();
+    }
+
+    const FieldEdit edit{.custom = custom,
+                         .group = source.group,
+                         .stepStart = static_cast<uint32>(editSteps_.Size()),
+                         .stepCount = static_cast<uint32>(path.count)};
+    if (auto kept = editSteps_.TryAppend(Span<const PathStep>(path.steps, path.count)); !kept) {
+        return kept;
+    }
+
+    return fieldEdits_.TryPushBack(edit);
+}
+
+uint32 InspectorBuilder::FindFieldEdit(uint32 group, Span<const PathStep> path) const noexcept {
+    for (const FieldEdit& edit : fieldEdits_) {
+        if (edit.group != group || edit.stepCount != path.Size()) {
+            continue;
+        }
+
+        // 끝 단계부터 본다(배치 하나의 경로는 앞쪽이 대개 같다).
+        uint32 left = edit.stepCount;
+        while (left > 0) {
+            const PathStep& wanted = editSteps_[edit.stepStart + left - 1];
+            const PathStep& step = path[left - 1];
+            if (wanted.selector != step.selector || wanted.index != step.index ||
+                wanted.fieldId != step.fieldId) {
+                break;
+            }
+
+            --left;
+        }
+
+        if (left == 0) {
+            return edit.custom;
+        }
+    }
+
+    return InspectorNoCustom;
+}
+
+void InspectorBuilder::ApplyFieldEdit(uint32 index) noexcept {
+    InspectorNode& node = table_.nodes[index];
+    const uint32 custom = FindFieldEdit(
+        node.group, Span<const PathStep>(table_.steps.Data() + node.pathStart, node.pathCount));
+    if (custom == InspectorNoCustom) {
+        return;
+    }
+
+    node.pathCustom = custom;
+    node.editedInPlace = true;
+    if (const Text& name = customs_[custom].row->name; name.IsValid()) {
+        node.nameText = name.Clone();
+    }
+}
+
+bool InspectorBuilder::HasRow(const FieldSchema& field, const Frame& frame) const noexcept {
+    if (!Shown(field, frame)) {
+        return false;
+    }
+
+    if (fieldEdits_.IsEmpty() || frame.depth >= MaxPropertyPathSteps) {
+        return true;
+    }
+
+    PathStep path[MaxPropertyPathSteps];
+    for (uint32 step = 0; step < frame.depth; ++step) {
+        path[step] = frame.steps[step];
+    }
+
+    path[frame.depth] = PathStep{.fieldId = field.id};
+    const uint32 custom = FindFieldEdit(frame.group, Span<const PathStep>(path, frame.depth + 1));
+    return custom == InspectorNoCustom || !customs_[custom].hidden;
+}
+
+void InspectorBuilder::WarnFieldEdit(uint32 custom, StringView reason) noexcept {
+    const InspectorBuildCustom& built = customs_[custom];
+    if (warned_ != nullptr) {
+        // 다시 짓기마다 되풀이하지 않는다.
+        const uint64 key =
+            HashCombine(HashCombine(typeHash_, EditKeyTag), HashStringBytes(built.field));
+        auto added = warned_->Add(key);
+        if (added && added.Value() == InsertOutcome::AlreadyPresent) {
+            return;
+        }
+    }
+
+    const TypeSchema& owner = sources_[built.source].type->Schema();
+    Log::Warning(LogInspector,
+                 "The Inspector cannot edit the field row {Path} of {Type}; it {Reason}",
+                 built.field,
+                 BuilderTextView(owner.toolName.Size() != 0 ? owner.toolName : owner.name), reason);
 }
 
 Result<bool> InspectorBuilder::CheckPathIndex(const FieldSchema& field, uint32 index, uint32 custom,
@@ -1709,6 +1945,7 @@ Result<uint32> InspectorBuilder::AddPathNode(uint32 custom, uint32 parent, Strin
     InspectorNode& node = table_.nodes[first];
     const InspectorCustomRow& record = *customs_[custom].row;
     node.pathCustom = custom;
+    node.editedInPlace = false;
     node.insideAtomic = row.insideAtomic;
     node.advanced = record.advanced;
     if (record.name.IsValid()) {
@@ -1962,6 +2199,7 @@ Result<void> InspectorBuilder::StorePath(InspectorNode& node, const Frame& frame
     node.keyStart = keyStart;
     node.keyCount = frame.keyCount;
     node.fieldClass = frame.fieldClass;
+    node.fieldAsset = frame.fieldAsset;
     return Result<void>::Success();
 }
 
@@ -2049,6 +2287,11 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
                 return appended;
             }
         }
+    }
+
+    // 필드 경로 행 자신은 제 기록을 따른다(AddPathNode가 단다).
+    if (!inPathRow || frame.depth != frame.rowDepth) {
+        ApplyFieldEdit(index);
     }
 
     return Result<void>::Success();
@@ -2312,6 +2555,8 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
             node.nameText = Text::FromValue(node.displayName.View());
             if (!node.nameText.IsValid()) {
                 done = Result<void>::Failure(ErrorCode::OutOfMemory);
+            } else {
+                ApplyFieldEdit(added.Value());
             }
         }
 
@@ -2459,7 +2704,7 @@ Result<void> InspectorBuilder::AddMembers(StructView view, uint32 parent, Frame&
 
     Array<uint32> order(allocator_);
     for (const uint32 index : all) {
-        if (Shown(schema.fields[index], frame)) {
+        if (HasRow(schema.fields[index], frame)) {
             if (auto pushed = order.TryPushBack(index); !pushed) {
                 return pushed;
             }

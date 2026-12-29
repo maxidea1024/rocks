@@ -311,6 +311,18 @@ private:
             return Release();
         }
 
+        const bool hasContentHash = !(context.contentHash == ContentHash{});
+        if (hasContentHash != processor.Value()->HasContentHash()) {
+            Log::Error(LogCookRun,
+                       "The cook processor of {Path} ({Id}) {Problem} a content hash; the server "
+                       "and its clients could not compare this asset",
+                       entry.path.View(), target.id,
+                       hasContentHash ? "is not expected to give" : "did not give");
+            Diagnose(AssetDiagnosticCode::InvalidContentHash, target.id, {},
+                     ErrorCode::InvalidArgument);
+            return Release();
+        }
+
         // 쓴 byte를 쿠킹 패키지로 다시 읽어 검증하고 의존·bulk 크기를 얻는다.
         PackageReadOptions read;
         read.expectedKind = PackageKind::Cooked;
@@ -404,6 +416,7 @@ private:
         package.optionalSidecar = optionalBytes;
         package.optionalSidecarHash = checkEntry_.optionalSidecarHash;
         package.cookKey = key.cookKey;
+        package.contentHash = context.contentHash;
         if (auto put = request_.output->Put(package); !put) {
             return put;
         }

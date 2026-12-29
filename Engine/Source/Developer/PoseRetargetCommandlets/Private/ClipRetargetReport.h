@@ -17,7 +17,7 @@ namespace rocks::commandlet_host {
 
 // clip-retarget의 표를 쓴다(Docs/Design/PoseRetarget 6.5절): 에셋마다 한 줄, 대상 뼈대에 더하는 것,
 // 끝의 수.
-class ClipRetargetReport {
+class ROCKS_POSERETARGETCOMMANDLETS_API ClipRetargetReport {
 public:
     // isCheck면 실행하지 않은 계획을 적는다. 모두 이 객체보다 오래 산다.
     ClipRetargetReport(CommandletOutput& output, Allocator& allocator, NamePool& names,

@@ -5,7 +5,7 @@
 #include <Core/Math/Color.h>
 #include <stdio.h>
 
-// 교환 Control Rig의 컨트롤을 옮기는 시험이다(Docs/Design/UnrealExchange 27.4절): 종류마다 값과
+// 교환 Control Rig의 컨트롤을 옮기는 시험이다(Docs/Design/UnrealExchange 28.4절): 종류마다 값과
 // 제한, 회전 차례, 모양, 편집기 설정.
 using namespace rocks;
 using namespace rocks::exchange_test;

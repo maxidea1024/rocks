@@ -212,6 +212,7 @@ UE 근거는 `Engine/Private/SceneManagement.cpp`(`ComputeBoundsScreenRadiusSqua
 - **leader를 따르는 메시:** leader가 바꾸려는 LOD에 맞춰 follower마다 새 LOD를 함께 올린다. 모두 준비된 뒤에 leader에게 알린다. 한 메시라도 준비되지 않으면 모두 기다린다. follower 하나가 실패하면 leader도 지금 LOD에 머문다.
 - 아직 아무것도 그리지 않은 메시는 기다리지 않고 바로 고른다.
 - 고정 LOD와 부착 부모를 따르는 LOD는 렌더 장면이 정하지 않으므로 그대로다. 새 LOD를 기다리는 동안 앞 LOD의 자세가 멈춘다.
+- **Polyte로 그리는 메시**는 평가하는 LOD만 화면 크기로 고르고 LOD 0을 그린다([Polyte 8.1.1절](../Polyte/08-Skinned.ko.md)). 그리는 LOD가 바뀔 때만 자원을 올린다. leader는 자기와 follower의 그리는 LOD를 함께 본다.
 
 #### 30.9.5 결정과 UE와 다른 점
 

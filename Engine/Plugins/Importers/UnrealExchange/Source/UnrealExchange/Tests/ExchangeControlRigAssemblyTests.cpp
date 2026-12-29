@@ -7,7 +7,7 @@
 #include <ControlRigTools/ControlRigAssetCompiler.h>
 #include <TestSupport/NFailAllocator.h>
 
-// 교환 조립 rig의 모듈, 값, 이음, 연결을 옮기는 시험이다(Docs/Design/UnrealExchange 27.12절).
+// 교환 조립 rig의 모듈, 값, 이음, 연결을 옮기는 시험이다(Docs/Design/UnrealExchange 28.12절).
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_control_rig_assembly_tests_file {

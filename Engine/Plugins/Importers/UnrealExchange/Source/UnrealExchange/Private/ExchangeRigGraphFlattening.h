@@ -11,7 +11,7 @@
 
 namespace rocks::exchange_detail {
 
-// 접은 그래프를 펴서 없앤다(Docs/Design/UnrealExchange 27.11절).
+// 접은 그래프를 펴서 없앤다(Docs/Design/UnrealExchange 28.11절).
 //
 // - 접은 그래프의 경계에 있는 값 핀은 저마다 재경유 노드 하나가 된다. 적힌 값은 그대로다.
 // - 실행 연결은 경계를 건너 바로 잇는다. 갈 곳이 없으면 뺀다.

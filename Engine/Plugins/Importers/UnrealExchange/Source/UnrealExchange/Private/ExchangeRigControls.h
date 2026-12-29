@@ -12,7 +12,7 @@
 
 namespace rocks::exchange_detail {
 
-// 에셋에 적힌 컨트롤에 대해 노드의 대응이 묻는 것이다(Docs/Design/UnrealExchange 27.8절). 받는
+// 에셋에 적힌 컨트롤에 대해 노드의 대응이 묻는 것이다(Docs/Design/UnrealExchange 28.8절). 받는
 // 이름은 모두 UE의 이름이고, 만들기 그래프가 만들 컨트롤은 모른다. 만들 때 받은 것은 모두 이
 // 객체보다 오래 산다. 상태를 바꾸지 않는다.
 class ExchangeRigControls {

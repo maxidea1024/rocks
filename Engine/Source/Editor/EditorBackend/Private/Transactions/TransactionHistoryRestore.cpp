@@ -85,38 +85,6 @@ Result<void> CaptureFields(Allocator& allocator, ObjectRegistry& registry,
     return Result<void>::Success();
 }
 
-// target에 뜬 값과 object의 값을 맞바꾼다. 실패하면 둘 다 그대로다.
-Result<void> ExchangeFields(Allocator& allocator, ObjectRegistry& registry,
-                            const ObjectAccessContext& access, ObjectHandle object,
-                            TransactionTarget& target) noexcept {
-    Array<Guid> valueFields(allocator);
-    Array<DetachedValue*> values(allocator);
-    Array<Guid> referenceFields(allocator);
-    Array<UndoReferenceValue*> references(allocator);
-    for (TransactionField& field : target.fields) {
-        const bool isReference = field.reference.Get() != nullptr;
-        Result<void> added = (isReference ? referenceFields : valueFields).TryPushBack(field.field);
-        if (added) {
-            added = isReference ? references.TryPushBack(field.reference.Get())
-                                : values.TryPushBack(field.box.Get());
-        }
-
-        if (!added) {
-            return added;
-        }
-    }
-
-    if (valueFields.IsEmpty() && referenceFields.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    return AssignDetachedValues(
-        registry, access,
-        UndoTarget{object, valueFields.View(),
-                   Span<DetachedValue* const>(values.Data(), values.Size()), referenceFields.View(),
-                   Span<UndoReferenceValue* const>(references.Data(), references.Size())});
-}
-
 } // namespace
 
 Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
@@ -129,6 +97,10 @@ Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
         return entered;
     }
 
+    return CaptureInto(object, capture);
+}
+
+Result<void> TransactionHistory::CaptureInto(ObjectHandle object, ObjectCapture& capture) noexcept {
     auto made = UniquePtr<TransactionTarget>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -151,6 +123,7 @@ Result<void> TransactionHistory::CaptureObject(ObjectHandle object,
     capture.target_ = Move(made.Value());
     capture.package_ = package;
     capture.hasPackage_ = known;
+    capture.readOnly_ = known && state.readOnly;
     return Result<void>::Success();
 }
 
@@ -173,7 +146,8 @@ Result<void> TransactionHistory::CopyCapture(ObjectCapture& capture, ObjectHandl
     }
 
     // 뜬 값을 to로 옮기고, 옮긴 값을 to에서 다시 뜬다(상자는 복사할 수 없다).
-    if (auto moved = ExchangeFields(allocator_, registry_, access_, to, *capture.target_); !moved) {
+    if (auto moved = detail::ExchangeFields(allocator_, registry_, access_, to, *capture.target_);
+        !moved) {
         return moved;
     }
 
@@ -181,7 +155,8 @@ Result<void> TransactionHistory::CopyCapture(ObjectCapture& capture, ObjectHandl
     target.object = capture.target_->object;
     target.redoSide = true;
     if (auto kept = CaptureFields(allocator_, registry_, access_, to, target); !kept) {
-        if (auto returned = ExchangeFields(allocator_, registry_, access_, to, *capture.target_);
+        if (auto returned =
+                detail::ExchangeFields(allocator_, registry_, access_, to, *capture.target_);
             !returned) {
             Log::Error(
                 LogEditorBackend,

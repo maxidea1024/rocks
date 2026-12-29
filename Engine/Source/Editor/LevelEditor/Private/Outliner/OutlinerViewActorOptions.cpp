@@ -112,10 +112,16 @@ void OutlinerView::FillActorOptions(ui::MenuBuilder& menu) noexcept {
 
     menu.AddSubMenu(Text(OutlinerAttachToText),
                     ui::MenuFill::CreateLambda(
-                        [self](ui::MenuBuilder& sub) noexcept { return self->FillAttachTo(sub); }));
+                        [self](ui::MenuBuilder& sub) noexcept { return self->FillAttachTo(sub); }),
+                    {.canExecute = Delegate<bool()>::CreateLambda(
+                         [self]() noexcept { return self->AllowsStructure(); })});
     if (levelCommands_) {
         menu.AddCommand(LevelEditorDetachCommand, *levelCommands_, ui::MenuCheckKind::None,
                         OutlinerDetachIcon);
+    }
+
+    if (selected.Size() == 1) {
+        FillLevelScriptActor(menu, selected[0]);
     }
 }
 
@@ -172,7 +178,7 @@ Result<void> OutlinerView::FillAttachTo(ui::MenuBuilder& menu) noexcept {
 bool OutlinerView::CanDetach() const noexcept {
     Array<ObjectHandle> selected(allocator_);
     World* world = worldSource_.GetWorld();
-    return world != nullptr && LevelActorSelection(selected) &&
+    return world != nullptr && AllowsStructure() && LevelActorSelection(selected) &&
            OutlinerActions::CheckDetach(*world, selected.View()) == ActorAttachCheck::Allowed;
 }
 

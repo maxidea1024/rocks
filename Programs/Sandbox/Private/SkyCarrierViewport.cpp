@@ -208,6 +208,8 @@ Result<void> SkyCarrierViewport::StartGraphicsCheck() noexcept {
 
 void SkyCarrierViewport::SaveGraphics() const noexcept {
     if (graphics_ && remember_) {
+        // 적용하지 않은 초안은 저장하지 않는다.
+        graphics_->Discard();
         graphics_->Save();
     }
 }

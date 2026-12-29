@@ -30,7 +30,7 @@ struct DepthResult {
             CHECK(extracted.scene.shadowChannels.TryPushBack(NoShadowMapChannel));
         }
 
-        auto listed = ignis::ListBakeWorkUnits(extracted.scene, allocator);
+        auto listed = ignis::ListBakeWorkUnits(extracted.scene, 0, allocator);
         CHECK(listed);
         units = Move(listed.Value());
         CHECK(units.Size() == 2);

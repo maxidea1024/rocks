@@ -4,7 +4,7 @@
 #include <UnrealExchange/ExchangeBundle.h>
 
 // 교환 Control Rig(UControlRigBlueprint, UControlRigRuntimeAsset) A2f 임포터
-// unreal_control_rig다(Docs/Design/UnrealExchange 27.4절). 에셋 JSON(역할 asset)을 다시 검사하고
+// unreal_control_rig다(Docs/Design/UnrealExchange 28.4절). 에셋 JSON(역할 asset)을 다시 검사하고
 // ExchangeControlRig 변환으로 ControlRig를 만든 뒤 태그를 단다. 종류별
 // 임포터(ExchangeServiceKind)가 서비스 임포트로 부른다.
 //

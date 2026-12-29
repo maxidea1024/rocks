@@ -8,7 +8,7 @@ class FRocksRigTypeTable;
 class URigVMPin;
 struct FRigVMGraphVariableDescription;
 
-// RigVM이 글자로 가진 값을 구조로 적는다(UnrealExchange 27.3절). UE의 글자를 그 타입의 프로퍼티로 읽어 들인 뒤 11.5절의 덤프로
+// RigVM이 글자로 가진 값을 구조로 적는다(UnrealExchange 28.3절). UE의 글자를 그 타입의 프로퍼티로 읽어 들인 뒤 11.5절의 덤프로
 // 쓴다. 그래서 Rocks는 UE의 글자 문법을 몰라도 된다.
 //
 // 값을 쓸 수 있을 때만 "value" 키를 쓴다. 읽지 못했으면 아무것도 쓰지 않고 false다(호출자가 진단을 낸다).

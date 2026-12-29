@@ -164,6 +164,29 @@ uint32 ComponentBytes(Component component) noexcept {
     return 0;
 }
 
+// 원본 형식의 성분이다. Invalid는 부르는 쪽이 거른다.
+Component SourceComponent(TextureSourceFormat format) noexcept {
+    switch (format) {
+    case TextureSourceFormat::G16:
+    case TextureSourceFormat::GA16:
+    case TextureSourceFormat::RGBA16:
+        return Component::Unorm16;
+    case TextureSourceFormat::RGBA16F:
+    case TextureSourceFormat::R16F:
+        return Component::Half;
+    case TextureSourceFormat::RGBA32F:
+    case TextureSourceFormat::R32F:
+        return Component::Float;
+    case TextureSourceFormat::Invalid:
+    case TextureSourceFormat::G8:
+    case TextureSourceFormat::GA8:
+    case TextureSourceFormat::RGBA8:
+        break;
+    }
+
+    return Component::Unorm8;
+}
+
 float ReadComponent(const uint8* in, Component component) noexcept {
     switch (component) {
     case Component::Unorm8:
@@ -173,11 +196,13 @@ float ReadComponent(const uint8* in, Component component) noexcept {
         memcpy(&value, in, sizeof(value));
         return static_cast<float>(value) / Unorm16Max;
     }
+
     case Component::Half: {
         uint16 bits = 0;
         memcpy(&bits, in, sizeof(bits));
         return Float16::FromBits(bits).ToFloat();
     }
+
     case Component::Float: {
         float value = 0.0f;
         memcpy(&value, in, sizeof(value));
@@ -368,6 +393,35 @@ Result<void> DecodeTextureSourceLinear(Allocator& allocator, const TextureSource
     }
 
     memcpy(out.Data(), floats.Data(), floats.Size());
+    return Result<void>::Success();
+}
+
+Result<void> DecodeTextureSourceChannel(const TextureSource& source, Span<const uint8> bulk,
+                                        Array<float>& out) noexcept {
+    if (source.format == TextureSourceFormat::Invalid || source.sizeX == 0 || source.sizeY == 0 ||
+        source.numSlices == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 mipBytes =
+        TextureSourceBytes(source.format, source.sizeX, source.sizeY, source.numSlices, 1, false);
+    if (mipBytes == 0 || bulk.Size() < mipBytes) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const uint32 texelBytes = TextureSourceTexelBytes(source.format);
+    const auto component = texture_linear_decode::SourceComponent(source.format);
+    out.Clear();
+    if (auto resized = out.TryResize(static_cast<usize>(mipBytes / texelBytes)); !resized) {
+        return resized;
+    }
+
+    const uint8* texel = bulk.Data();
+    for (float& value : out) {
+        value = texture_linear_decode::ReadComponent(texel, component);
+        texel += texelBytes;
+    }
+
     return Result<void>::Success();
 }
 

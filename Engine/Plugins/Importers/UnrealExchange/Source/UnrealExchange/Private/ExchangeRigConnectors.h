@@ -6,7 +6,7 @@
 
 namespace rocks::exchange_detail {
 
-// 모듈 rig의 커넥터 요소를 읽는다(Docs/Design/UnrealExchange 27.12절).
+// 모듈 rig의 커넥터 요소를 읽는다(Docs/Design/UnrealExchange 28.12절).
 //
 //   ExchangeRigConnectors connectors(context, out);
 //   for (각 커넥터 요소) { connectors.Read(element, text, name); }

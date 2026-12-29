@@ -170,7 +170,7 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // Component의 편집 전용 이름(componentLabel — Docs/Design/RocksStrata 47장 CT3)이다.
     constexpr usize ComponentEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields =
-        88 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
+        93 + PrimitiveBakeFields + ComponentEditorFields + 32 + SkinnedEditorFields;
     constexpr usize SkeletalFields = SkinnedFields + 56;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
@@ -726,6 +726,95 @@ TEST(SkinnedMesh_LodSelection) {
         CHECK(c.SyncsAttachParentLod() && c.PredictedLod() == 1);
         c.SetSyncAttachParentLod(false);
         CHECK(c.UpdateLodStatus() && c.PredictedLod() == 2);
+    }));
+    REQUIRE(world.Shutdown());
+}
+
+// Docs/Design/Polyte 8.1.1절: Polyte로 그리면 평가하는 LOD만 바뀌고 그리는 LOD는 0이다. 고정 LOD,
+// 최소 LOD, Polyte 없는 메시는 고른 LOD를 그린다. 그리는 LOD가 그대로면 morph 가중치와 skinning
+// 이력도 그대로다.
+TEST(SkinnedMesh_PolyteLod) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    SettingsFixture settings(fixture);
+    REQUIRE(settings.ready);
+    SkinnedAssets assets(fixture);
+    REQUIRE(assets.ready);
+    {
+        auto borrowed = assets.Write();
+        REQUIRE(borrowed && borrowed.Value().Get());
+        borrowed.Value().Get().Value()->minLod.defaultValue = 0;
+    }
+
+    constexpr int32 LodCount = 3;
+    constexpr int32 Far = LodCount - 1;
+    auto plain = assets.ReadWithLods(fixture.allocator, LodCount);
+    auto polyte = assets.ReadWithLods(fixture.allocator, LodCount);
+    REQUIRE(plain && polyte && !plain->hasPolyte);
+    // 방금 만든 사본이라 아직 아무도 읽지 않는다.
+    const_cast<rocks::SkinnedMeshShared&>(*polyte).hasPolyte = true;
+    rocks::World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle mesh = fixture.AddMesh();
+    REQUIRE(!mesh.IsNull());
+    CHECK(world.With<SkeletalMeshComponent>(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        SoftObjectRef<SkinnedAsset> hero(fixture.allocator);
+        REQUIRE(hero.TryAssign(HeroAsset, {}));
+        REQUIRE(c.SetSkinnedAsset(hero));
+        CHECK(!c.SupportsPolyteLod() && c.RenderLodFor(Far, true) == 0);
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, polyte));
+        CHECK(c.SupportsPolyteLod() && !c.DrawsPolyteFromRender());
+        CHECK(c.RenderLodFor(Far, true) == 0 && c.RenderLodFor(Far, false) == Far &&
+              c.RenderLodFor(LodCount + 4, false) == Far);
+
+        c.SetDrawsPolyteFromRender(true);
+        c.SetDesiredLodFromRender(0);
+        CHECK(!c.UpdateLodStatus());
+        REQUIRE(c.RefreshSkinning(1));
+        const auto& history = c.SkinningHistory();
+        REQUIRE(history.Current().Size() == 2);
+        const rocks::SkinningMatrix shown = history.Current()[1];
+        REQUIRE(c.HideBone(1));
+        c.SetDesiredLodFromRender(Far);
+        CHECK(c.UpdateLodStatus() && c.PredictedLod() == Far && c.RenderLod() == 0);
+        CHECK(c.MorphWeights().Size() == 1 && c.IsSkinningRefreshPending());
+        CHECK(!c.UpdateLodStatus());
+        REQUIRE(c.RefreshSkinning(2));
+        CHECK(c.SkinningLod() == 0);
+        // 그리는 LOD가 그대로면 앞 프레임의 행렬을 이어서 velocity를 구한다.
+        REQUIRE(history.Previous().Size() == 2);
+        CHECK(SameMatrix(history.Previous()[1], shown) && !SameMatrix(history.Current()[1], shown));
+        REQUIRE(c.UnHideBone(1));
+
+        // 알림만 바뀌어도 바뀐 것이다.
+        c.SetDrawsPolyteFromRender(false);
+        CHECK(c.RenderLod() == 0 && c.UpdateLodStatus());
+        CHECK(c.PredictedLod() == Far && c.RenderLod() == Far &&
+              c.MorphWeights().Size() == static_cast<usize>(LodCount));
+        c.SetDrawsPolyteFromRender(true);
+        CHECK(c.UpdateLodStatus() && c.RenderLod() == 0 && c.MorphWeights().Size() == 1);
+
+        // 고정 LOD와 최소 LOD는 Polyte보다 먼저다.
+        REQUIRE(c.SetForcedLodModel(2));
+        (void)c.UpdateLodStatus();
+        CHECK(!c.SupportsPolyteLod() && c.PredictedLod() == 1 && c.RenderLod() == 1);
+        REQUIRE(c.SetForcedLodModel(0));
+        (void)c.UpdateLodStatus();
+        CHECK(c.PredictedLod() == Far && c.RenderLod() == 0);
+        c.SetOverrideMinLod(true);
+        REQUIRE(c.SetMinLodModel(1));
+        (void)c.UpdateLodStatus();
+        CHECK(!c.SupportsPolyteLod() && c.RenderLod() == Far);
+        c.SetOverrideMinLod(false);
+        (void)c.UpdateLodStatus();
+        CHECK(c.RenderLod() == 0);
+
+        // 메시가 바뀌어도 알림은 남는다. Polyte가 없는 메시에는 쓰지 않는다.
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, plain));
+        CHECK(!c.HasPolyte() && c.PredictedLod() == Far && c.RenderLod() == Far);
+        CHECK(!c.UpdateLodStatus() && c.RenderLod() == Far);
+        REQUIRE(c.ApplyLoadedSkinnedMesh(HeroAsset, polyte));
+        CHECK(c.HasPolyte() && c.PredictedLod() == Far && c.RenderLod() == 0);
     }));
     REQUIRE(world.Shutdown());
 }

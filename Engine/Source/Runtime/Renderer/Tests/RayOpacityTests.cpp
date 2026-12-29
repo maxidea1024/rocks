@@ -479,8 +479,8 @@ TEST(RaySceneInstances_RecordsPointToTheOpacityTable) {
     CHECK(placeOf(1) == 0 && bench.opacity.TableCount() == 0);
 }
 
-// 반투명 구획의 투과 테이블은 경로 추적 view가 있을 때만 요청한다. 빛을 가리지 않는 Additive에는
-// 없다. 반투명한 것이 보이는 view를 표시한다.
+// 반투명 구획의 투과 테이블은 경로 추적 view가 있을 때만 요청한다. 빛을 가리지 않는 Additive와
+// 광선의 그림자를 끈 머티리얼에는 없다. 반투명한 것이 보이는 view를 표시한다.
 TEST(RaySceneInstances_PathTracedViewsRequestTransmission) {
     Bench bench;
     REQUIRE(bench.ready);
@@ -496,6 +496,10 @@ TEST(RaySceneInstances_PathTracedViewsRequestTransmission) {
     add = InstanceAddOf(2, TranslationOf(400.0));
     add.desc.sectionMaterials = Span<const RenderMaterialId>(&translucent, 1);
     REQUIRE(bench.Add(add));
+    const RenderMaterialId unshadowed = MaterialId(UnshadowedTranslucentMaterial);
+    add = InstanceAddOf(3, TranslationOf(600.0));
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&unshadowed, 1);
+    REQUIRE(bench.Add(add));
     CHECK(bench.opacity.TableCount() == 0);
 
     bench.pathTraced = true;
@@ -506,11 +510,11 @@ TEST(RaySceneInstances_PathTracedViewsRequestTransmission) {
     CHECK(job.key.transmission && job.key.material == translucent);
     bench.opacity.Accept(job);
     REQUIRE(bench.instances.ApplyOpacity(bench.opacity));
-    REQUIRE(bench.instances.Candidates().Size() == 3);
+    REQUIRE(bench.instances.Candidates().Size() == 4);
     const auto placeOf = [&bench](usize candidate) noexcept {
         return bench.instances.Records()[bench.FirstRecordOf(candidate)].w;
     };
-    CHECK(placeOf(0) == 0 && placeOf(1) == 0 && placeOf(2) != 0);
+    CHECK(placeOf(0) == 0 && placeOf(1) == 0 && placeOf(2) != 0 && placeOf(3) == 0);
 }
 
 } // namespace ray_opacity_tests_file

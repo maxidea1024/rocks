@@ -2,8 +2,12 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 
 #include <Base/NumericLimits.h>
+#include <Core/Encoding/ByteReader.h>
+#include <Core/Encoding/ByteWriter.h>
+#include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
+#include <MeshSource/MeshSourceTypes.h>
 
-#include "StaticMeshLodReader.h"
+#include "../Common/MeshLodReader.h"
 
 namespace rocks {
 
@@ -11,6 +15,8 @@ namespace {
 
 // 삼각형 하나의 index 수다.
 constexpr usize IndicesPerTriangle = 3;
+// 쿠킹 bulk에서 UV 하나의 byte 수다.
+constexpr usize UvBytes = 2 * sizeof(float);
 
 } // namespace
 
@@ -71,8 +77,8 @@ usize StaticMeshCollisionTriangleCount(const StaticMeshRenderLod& lod) noexcept 
 
 Result<void> ExtractStaticMeshCollisionTriangles(const StaticMeshRenderLod& lod,
                                                  Span<const uint8> data, Array<Vec3d>& vertices,
-                                                 Array<uint32>& indices,
-                                                 Array<uint16>* slots) noexcept {
+                                                 Array<uint32>& indices, Array<uint16>* slots,
+                                                 Array<Vec2>* cornerUvs) noexcept {
     vertices.Clear();
     indices.Clear();
     if (slots != nullptr) {
@@ -90,6 +96,17 @@ Result<void> ExtractStaticMeshCollisionTriangles(const StaticMeshRenderLod& lod,
             indices.TryReserve(StaticMeshCollisionTriangleCount(lod) * IndicesPerTriangle);
         !reserved) {
         return reserved;
+    }
+
+    const uint32 channels =
+        cornerUvs != nullptr ? StaticMeshRenderLodTexCoordCount(lod) : uint32{0};
+    if (cornerUvs != nullptr) {
+        cornerUvs->Clear();
+        if (auto reserved = cornerUvs->TryReserve(StaticMeshCollisionTriangleCount(lod) *
+                                                  IndicesPerTriangle * channels);
+            !reserved) {
+            return reserved;
+        }
     }
 
     const mesh_render_lod::LodReader reader(lod, data);
@@ -120,6 +137,54 @@ Result<void> ExtractStaticMeshCollisionTriangles(const StaticMeshRenderLod& lod,
             (void)indices.TryPushBack(reader.Index(first));
             (void)indices.TryPushBack(reader.Index(first + 2));
         }
+    }
+
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        for (const uint32 vertex : indices) {
+            // 용량을 앞에서 잡았으므로 실패하지 않는다.
+            (void)cornerUvs->TryPushBack(
+                mesh_render_lod::ReadTexCoord(lod, data.Data(), channel, vertex));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EncodeTriangleUvs(Span<const Vec2> uvs, Array<uint8>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(uvs.Size() * UvBytes); !reserved) {
+        return reserved;
+    }
+
+    ByteWriter writer(out);
+    for (const Vec2& uv : uvs) {
+        writer.WriteF32LE(uv.x);
+        writer.WriteF32LE(uv.y);
+    }
+
+    return writer.Status();
+}
+
+Result<void> DecodeTriangleUvs(Span<const uint8> bytes, uint32 channelCount,
+                               Array<Vec2>& out) noexcept {
+    out.Clear();
+    if (channelCount == 0 || channelCount > MeshMaxTexCoords || bytes.IsEmpty() ||
+        bytes.Size() % (UvBytes * IndicesPerTriangle * channelCount) != 0) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const usize count = bytes.Size() / UvBytes;
+    if (auto reserved = out.TryReserve(count); !reserved) {
+        return reserved;
+    }
+
+    ByteReader reader(bytes);
+    for (usize index = 0; index < count; ++index) {
+        Vec2 uv;
+        uv.x = reader.ReadF32LE();
+        uv.y = reader.ReadF32LE();
+        // 용량을 앞에서 잡았으므로 실패하지 않는다.
+        (void)out.TryPushBack(uv);
     }
 
     return Result<void>::Success();

@@ -10,7 +10,7 @@ struct FRigControlElement;
 struct FRigElementKey;
 struct FRocksExportDiagnostic;
 
-// Control Rig의 요소를 쓴다(UnrealExchange 27.3절 elements, 27.4절). 순서는 계층의 차례다. 자리와 값은 처음 자세(Initial)의
+// Control Rig의 요소를 쓴다(UnrealExchange 28.3절 elements, 28.4절). 순서는 계층의 차례다. 자리와 값은 처음 자세(Initial)의
 // 것이다. 임시 컨트롤은 뺀다. 요소에 붙은 구성품(FRigBaseComponent)은 옮기지 않고 알린다.
 class FRocksRigHierarchyWriter
 {

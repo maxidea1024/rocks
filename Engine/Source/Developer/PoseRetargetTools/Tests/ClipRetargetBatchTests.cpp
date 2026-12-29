@@ -2,6 +2,7 @@
 #include "ClipRetargetProject.h"
 
 #include <Animation/Tests/ClipTestSupport.h>
+#include <Animation/Tests/EventSettingsTestSupport.h>
 
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Skeleton.generated.h>
@@ -97,6 +98,9 @@ void FillSettings(ClipRetargetBatchScene& scene, AnimationClip& clip) noexcept {
     event.triggerWeightThreshold = 0.25f;
     event.filterType = ClipEventFilterType::Lod;
     event.filterLod = 2;
+    scene.ready = scene.ready && event_settings_test::RegisterSettings(scene.assets.env.modules) &&
+                  event_settings_test::AddAim(scene.assets.env.types, scene.Memory(), event,
+                                              scene.assets.Intern("Door"));
     ClipSyncMarker marker;
     marker.name = scene.assets.Intern("LeftFoot");
     marker.time = 0.1f;
@@ -142,7 +146,7 @@ bool SameField(StringView name, const AnimationClip& left, const AnimationClip& 
     }
 
     if (name == "events") {
-        return SameValue(left.events, right.events);
+        return clip_test::SameEvents(left.events.View(), right.events.View());
     }
 
     if (name == "syncMarkers") {
@@ -263,6 +267,8 @@ TEST(ClipRetargetBatch_KeepsEverySetting) {
     }
 
     CHECK(compared != 0);
+    REQUIRE(made->events.Size() == 1);
+    CHECK(event_settings_test::HasAim(made->events[0].settings, scene.assets.Intern("Door")));
     CHECK(made->skeleton.Handle() == project.Open("/Game/Bodies/DwarfSkeleton"));
     CHECK(made->additive.type == source->additive.type);
     CHECK(made->additive.basePose == source->additive.basePose);

@@ -35,4 +35,14 @@ BakeDirectionSample SampleBakeCosineHemisphere(float u, float v, const Vec3& nor
     return out;
 }
 
+BakeDirectionSample SampleBakeUniformHemisphere(float u, float v, bool isUp) noexcept {
+    const double z = isUp ? v : v - 1.0;
+    const double sine = math::Sqrt(math::Max(1.0 - z * z, 0.0));
+    BakeDirectionSample out;
+    out.direction =
+        Vec3(Vec3d(sine * deterministic::CosPi(2.0 * u), sine * deterministic::SinPi(2.0 * u), z));
+    out.pdf = static_cast<float>(0.5 / BakePi);
+    return out;
+}
+
 } // namespace rocks::ignis

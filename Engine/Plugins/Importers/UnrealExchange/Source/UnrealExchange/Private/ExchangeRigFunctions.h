@@ -41,7 +41,7 @@ struct ExchangeRigCallee {
     Array<ControlRigFunctionPinRecord> outputs;
 };
 
-// 덤프의 함수들과 함수를 부르는 관계다(Docs/Design/UnrealExchange 27.11절).
+// 덤프의 함수들과 함수를 부르는 관계다(Docs/Design/UnrealExchange 28.11절).
 //
 // 함수의 id는 함수 이름에서, 핀의 id는 (함수 이름, 핀 이름, 칸, 입력인지)에서 나온다. 그래서 다른
 // 에셋을 읽지 않아도 부르는 쪽이 같은 id를 안다.

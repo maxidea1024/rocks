@@ -217,7 +217,7 @@
     "nodes": [
       {
         "name": "V0",
-        "class": "MaterialExpressionRuntimeVirtualTextureSample",
+        "class": "MaterialExpressionFontSample",
         "position": [
           0,
           0

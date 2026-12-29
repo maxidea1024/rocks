@@ -178,7 +178,9 @@
 //                                  있어야 하고 --frames는 상한이다).
 //                                  --streaming-cells는 그 프레임 R 뒤에 스트리밍 셀을 모두 내리거나
 //                                  (unloaded) 내렸다가 다시 올리고(reloaded) 그때부터 K를 센다
-//                                  (Docs/Design/Ignis 14.17.9절). --hud는 사용자가 주지 않았으면
+//                                  (Docs/Design/Ignis 14.17.9절). --volume-lightmap-samples는
+//                                  볼륨 라이트맵의 표본을 구로 보인다(--window가 있어야 한다).
+//                                  --hud는 사용자가 주지 않았으면
 //                                  --set=Game.InputIcons.iconSets=에 견본 아이콘 자료 둘을 넣는다
 //                                  --level=<경로>[?옵션]은 기본 맵 대신 레벨 패키지를 연다
 //                                  (Docs/Design/Terrain 9.7.7절). 콘텐츠는 --set=
@@ -255,6 +257,7 @@ int Usage() noexcept {
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
             "--capture-after-hud-ready K | --capture-after-scene-ready K "
             "[--streaming-cells unloaded|reloaded] | --capture-after-terrain-ready K]] "
+            "[--volume-lightmap-samples] "
             "[--capture-audio <wav> --capture-audio-seconds N] "
             "[--capture-video <path> [--capture-frame N]] [--fullscreen] [--window-size <W>x<H>] "
             "[--export-sparks-dictionary <path>] "
@@ -306,6 +309,9 @@ constexpr DefaultSetting DemoSettings[] = {
     {"--set=render.screen_percentage=", "--set=render.screen_percentage=100"},
     // 터널에서는 한 프레임에 수 m를 지난다. 한 번만 거르면 모션 블러의 표본이 줄무늬로 보인다.
     {"--set=render.motion_blur.separable=", "--set=render.motion_blur.separable=1"},
+    // 화면 공간 반사는 픽셀마다 광선 하나라, 밝은 조명이 비친 바닥에 TSR이 지우지 못하는 점무늬가
+    // 남는다. 반사만 따로 거르는 시간 필터를 함께 쓴다.
+    {"--set=render.ssr.temporal=", "--set=render.ssr.temporal=1"},
     // DLSS는 프로젝트 id가 있어야 켜진다. NVIDIA가 준 id가 없는 프로젝트는 GUID를 쓴다.
     {"--set=render.dlss.project_id=",
      "--set=render.dlss.project_id=5dc6edb9-d597-427b-93af-bfaeec28f3f2"},
@@ -789,6 +795,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--streaming-cells") && hasValue &&
                    ParseStreamingCells(arguments[index + 1], options.streamingCells)) {
             ++index;
+        } else if (Is(argument, "--volume-lightmap-samples")) {
+            options.volumeLightmapSamples = true;
         } else if (Is(argument, "--config") && hasValue) {
             options.configPath = arguments[++index].Data();
         } else if (Is(argument, "--trace-file") && hasValue) {
@@ -1027,6 +1035,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 셀을 내리고 올리는 화면은 장면 준비 캡처가 찍는다(Docs/Design/Ignis 14.17.9절).
     if (options.streamingCells != sandbox::StreamingCellsView::None &&
         options.captureAfterSceneReady == 0) {
+        return Usage();
+    }
+
+    // 표본 구는 장면을 그리는 창에서만 보인다(Docs/Design/Ignis 14.17.7절).
+    if (options.volumeLightmapSamples && (!options.window || !options.render || options.hudOnly)) {
         return Usage();
     }
 

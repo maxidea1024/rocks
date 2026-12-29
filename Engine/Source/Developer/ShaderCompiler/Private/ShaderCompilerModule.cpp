@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <Core/Memory/BinnedAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
 #include <ModuleLoader/ModuleStartContext.h>
@@ -10,6 +11,16 @@ namespace rocks::shader {
 namespace {
 
 constexpr LogCategory LogShaderCompilerModule{"ShaderCompiler"};
+
+// 단계 할당자가 작은 블록용으로 예약하는 주소 범위다(BinnedAllocator의 기본 예약은 프로세스 범용
+// 할당자의 크기다).
+constexpr usize StageAllocatorReserveBytes = usize{256} << 20;
+
+BinnedAllocatorConfig StageAllocatorConfig() noexcept {
+    BinnedAllocatorConfig config;
+    config.reserveBytes = StageAllocatorReserveBytes;
+    return config;
+}
 
 // ShaderCompiler 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절, ShaderSystem 16.1절 SSD44).
 // Startup이 셰이더 라이브러리 비에셋 산출물 단계를 프로세스 단계 표(CookArtifactStages)에 명시
@@ -56,8 +67,11 @@ public:
     }
 
 private:
-    // 단계·등록부 원천·관리자 저장소다(여러 스레드가 동시에 할당한다).
-    SystemAllocator allocator_;
+    // 큰 할당의 상위 할당자다.
+    SystemAllocator backing_;
+    // 단계·등록부 소스·관리자 저장소다. 병렬 전처리가 여러 스레드에서 작은 할당을 많이 하므로
+    // 스레드 캐시가 있는 BinnedAllocator다(ShaderSystem 16.6절 SSD99·SSD106).
+    BinnedAllocator allocator_{backing_, StageAllocatorConfig()};
     UniquePtr<ModuleShaderCookRegistrySource> source_;
     UniquePtr<ShaderLibraryCookStage> stage_;
 };

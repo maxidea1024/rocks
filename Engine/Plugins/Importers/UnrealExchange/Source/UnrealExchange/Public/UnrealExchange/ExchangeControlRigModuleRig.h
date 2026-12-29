@@ -8,7 +8,7 @@
 
 namespace rocks {
 
-// 조립 rig에 끼울 수 있는지 미리 본 프로젝트의 rig 하나다(Docs/Design/UnrealExchange 27.12절).
+// 조립 rig에 끼울 수 있는지 미리 본 프로젝트의 rig 하나다(Docs/Design/UnrealExchange 28.12절).
 // 덤프가 아니라 지금 프로젝트에 있는 에셋의 것이다.
 struct ExchangeControlRigModuleRig {
     explicit ExchangeControlRigModuleRig(Allocator& allocator) noexcept

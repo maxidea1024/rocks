@@ -12,6 +12,7 @@
 #include <MeshSource/MeshSource.h>
 
 #include "../Clothing/ClothSectionMove.h"
+#include "../MeshSectionEntries.h"
 #include "../SkeletalBoneRemap.h"
 #include "../SkeletalMeshLodChoice.h"
 #include "MeshLodImportSections.h"
@@ -341,6 +342,8 @@ Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& co
             return detached;
         }
 
+        mesh_sections::RenumberSections(mesh.sourceLods[follower.lod].sectionsToPrioritize,
+                                        previousOf.View());
         Array<int32>& map = mesh.sourceLods[follower.lod].lodMaterialMap;
         Array<int32> remapped(allocator);
         if (map.IsEmpty()) {
@@ -374,6 +377,7 @@ Result<void> ReplaceLodSource(SkeletalMesh& mesh, const MeshLodImportContext& co
     target.importedWithBase = base;
     KeepMorphFiles(target.morphFiles, input.keptMorphs);
     target.lodMaterialMap = Move(materialMap);
+    mesh_sections::RenumberSections(target.sectionsToPrioritize, previousOf.View());
     mesh.sectionInfo = Move(sections);
     if (auto attached = AttachCloth(mesh, lod, bindings.View(), previousOf.View(), lost);
         !attached) {

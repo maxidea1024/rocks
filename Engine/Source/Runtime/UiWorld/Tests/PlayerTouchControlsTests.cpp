@@ -83,8 +83,7 @@ bool TouchAddControl(ObjectRegistry& source, ObjectHandle asset, Vec2 center, co
 // 에셋이나 잇는다(AssetId만 본다).
 bool TouchBuild(input_asset_test::InputAssetScene& scene) noexcept {
     ObjectRegistry& source = scene.Source();
-    const ObjectHandle image =
-        scene.AddAction(TouchImageLow, Guid{}, input::InputValueType::Boolean);
+    const ObjectHandle image = scene.AddAction(TouchImageLow, input::InputValueType::Boolean);
     const ObjectHandle main = scene.AddAsset<ui::TouchControlsAsset>(TouchDefaultLow);
     const ObjectHandle other = scene.AddAsset<ui::TouchControlsAsset>(TouchOtherLow);
     return !image.IsNull() && !main.IsNull() && !other.IsNull() &&

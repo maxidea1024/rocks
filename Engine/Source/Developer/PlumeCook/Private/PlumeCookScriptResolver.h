@@ -1,10 +1,14 @@
 #pragma once
 
 #include <AssetCooker/CookProcessor.h>
+#include <AssetDatabase/AssetIndex.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <NodeGraph/GraphDocument.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectRegistry.h>
 #include <Plume/PlumeScript.h>
@@ -19,7 +23,8 @@
 // 스크립트(모듈·함수· 동적 입력)를 쿠킹 의존 패키지에서 찾는다.
 //
 // 사용 예(처리기 Cook — 컴파일 전에 열고, 컴파일 동안 해석기를 쥔다):
-//   PlumeCookScriptResolver resolver(allocator, registry, access, *context.dependencies, asset);
+//   PlumeCookScriptResolver resolver(allocator, registry, access, *context.dependencies, asset,
+//                                    context.index);
 //   if (auto opened = resolver.Open(roots); !opened) { ... }
 //   inputs.scripts = &resolver;
 //
@@ -29,10 +34,11 @@ namespace rocks {
 
 class PlumeCookScriptResolver final : public PlumeScriptResolver {
 public:
-    // owner는 로그에 쓰는 쿠킹 대상 id다.
+    // owner는 로그에 쓰는 쿠킹 대상 id다. index는 폐기 추천 스크립트의 경로를 찾는 쿠킹 색인이다
+    // (null이거나 색인에 없으면 경로 대신 에셋 id 글 — 09.21.14절 PUD393).
     PlumeCookScriptResolver(Allocator& allocator, ObjectRegistry& registry,
                             const ObjectAccessContext& access, CookDependencyOpener& opener,
-                            AssetId owner) noexcept;
+                            AssetId owner, const AssetIndex* index = nullptr) noexcept;
 
     // roots와, 연 스크립트의 버전 그래프가 부르는 스크립트를 새 id가 없을 때까지 연다(Open은 다른
     // 객체를 빌리지 않은 동안 부른다 — 원본 재구성 hook까지 부르는 트랜잭션이다). 열기 실패는 그
@@ -40,7 +46,8 @@ public:
     // 손상.
     Result<void> Open(Span<const Guid> roots) noexcept;
 
-    // 연 script의 version 그래프와 변수 목록이다(빈 version은 노출 버전). 오류: 열지 않았거나
+    // 연 script의 version 그래프와 변수 목록이다(빈 version은 노출 버전). 그래프는 포트 함수 호출
+    // 판을 올린 사본일 수 있다(9.7.4절 PUD405 — 자산은 그대로). 오류: 열지 않았거나
     // 열기 실패는 그 오류(열지 않음 NotFound), 대표 객체가 PlumeScript가 아님 TypeMismatch, 버전
     // 없음·모르는 변수 타입 NotFound(모두 Warning 로그), 할당 실패 OutOfMemory.
     Result<PlumeResolvedScript> ResolveScript(AssetId script, Guid version) const noexcept override;
@@ -64,7 +71,8 @@ private:
     };
 
     struct Resolved {
-        explicit Resolved(Allocator& allocator) noexcept : variables(allocator) {
+        explicit Resolved(Allocator& allocator) noexcept
+            : variables(allocator), recommendation(allocator) {
         }
 
         AssetId id;
@@ -72,10 +80,18 @@ private:
         Borrow<PlumeScript> script;
         Borrow<PlumeScriptVersion> borrow;
         Array<PlumeCompileVariable> variables;
+        // 폐기 추천 스크립트의 경로 글이다(없으면 빈 글).
+        String recommendation;
+        // 포트 함수 호출을 서술 판으로 올린 그래프 사본이다(09.7.4절 PUD405 — 자산은 그대로).
+        // 올릴 노드가 없으면 비고 해석 결과는 판 그래프를 가리킨다.
+        UniquePtr<nodegraph::GraphDocument> upgraded;
     };
 
     const Opened* FindOpened(AssetId id) const noexcept;
     Result<void> OpenOne(AssetId id, Array<Guid>& pending) noexcept;
+    Result<void> FindRecommendation(const PlumeScriptVersion& version, String& out) const noexcept;
+    static PlumeResolvedScript MakeResolved(const Resolved& entry,
+                                            const PlumeScriptVersion& version) noexcept;
     Result<PlumeResolvedScript> Fail(AssetId script, Guid version, StringView reason,
                                      ErrorCode error) const noexcept;
 
@@ -84,6 +100,7 @@ private:
     ObjectAccessContext access_;
     CookDependencyOpener* opener_;
     AssetId owner_;
+    const AssetIndex* index_;
     Array<Opened> opened_;
     mutable Array<Resolved> resolved_;
     mutable Array<PlumeCookResolvedVersion> versions_;

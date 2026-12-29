@@ -10,6 +10,7 @@
 #include "SoundGraphEditorCommands.h"
 #include "SoundGraphEditorPreferences.h"
 #include "SoundPreviewPlayer.h"
+#include "EditorClipboard.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -36,7 +37,6 @@
 #include <Localization/Loc.h>
 #include <NodeGraphTools/GraphText.h>
 #include <Object/ObjectRegistry.h>
-#include <PlatformWindow/Clipboard.h>
 #include <SoundGraph/SoundGraph.generated.h>
 #include <SoundGraph/SoundGraph.h>
 #include <SoundGraph/SoundGraphPatch.generated.h>
@@ -77,11 +77,6 @@ constexpr TextLiteral ExtraSetterText =
         "A variable can have only one Set node. The extra Set nodes were not pasted.");
 constexpr TextLiteral MissingPatchText =
     Loc("SoundGraphEditor.MissingPatch", "The patch of this node is missing");
-
-ui::Platform ClipboardPlatform() noexcept {
-    return {.readClipboardText = &platform::ReadClipboardText,
-            .writeClipboardText = &platform::WriteClipboardText};
-}
 
 GraphBinding BindSoundGraph(SoundGraphEditorKind kind,
                             nodegraph::NodeTypeRegistry& registry) noexcept {
@@ -306,7 +301,7 @@ Result<void> SoundGraphEditorWindow::BuildMembers(const SoundGraphEditorWindowAr
                                         .patch = kind_ == SoundGraphEditorKind::Patch,
                                         .generic = args.generic,
                                         .bindings = args.editor->bindings,
-                                        .platform = ClipboardPlatform()});
+                                        .platform = EditorClipboardPlatform()});
         !started) {
         return started;
     }
@@ -394,7 +389,7 @@ Result<void> SoundGraphEditorWindow::BuildDrop() noexcept {
 Result<GraphAssetField>
 SoundGraphEditorWindow::MakeAssetField(GraphAssetFieldArgs&& args) noexcept {
     const InspectorRowUi ui{.shaper = args.shaper,
-                            .platform = ClipboardPlatform(),
+                            .platform = EditorClipboardPlatform(),
                             .fontSize = args.fontSize,
                             .assets = assetContext_};
     auto box = InspectorAssetEntryBox::Make(*args.allocator, ui,

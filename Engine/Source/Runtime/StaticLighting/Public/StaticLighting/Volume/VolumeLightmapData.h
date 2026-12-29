@@ -12,11 +12,13 @@
 namespace rocks {
 
 // 레벨(또는 레벨 인스턴스) 몫의 볼륨 라이트맵이다(Docs/Design/Ignis 9.5·14.6.3절 — UE
-// FPrecomputedVolumetricLightmapData의 직렬화 칸). 표본(색인 → 벽돌 → 삼선형)과 레벨 합치기 자료
-// 계산은 IG8이다.
+// FPrecomputedVolumetricLightmapData의 직렬화 칸). 표본은 SampleVolumeLightmap이고, 레벨 합치기는
+// 렌더러가 한다(Docs/Design/Renderer 30.6.10절).
 //
 // - bounds: 범위(cm).
-// - indirectionDimensions·indirection: 셀마다 (벽돌 x, y, z, 하위 벽돌 수) RGBA8Uint 색인.
+// - indirectionDimensions·indirection: 셀마다 (벽돌 x, y, z, 하위 벽돌 수) RGBA8Uint 색인. 하위
+//   레벨의 자료는 색인이 비고 subLevelBrickPositions가 찬다(차원은 주 레벨과 같다). 자리는
+//   VolumeBrickPositionLess 순이고 겹치지 않는다.
 // - brickSize: 벽돌 한 변 셀 수(패딩 뺀 값), 0이면 벽돌 자료가 없다(모든 벽돌 층이 빈다).
 // - brickDataDimensions: 벽돌 atlas texel 차원.
 // - ambientVector·shCoefficients·skyBentNormal·directionalLightShadowing: 벽돌 atlas 층(texel

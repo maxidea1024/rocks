@@ -171,6 +171,25 @@ class Ranged : WorldService {
 }
 )";
 
+// `@editorButton` 함수 표(형식 26 — ScriptRuntime 55장 55.4절) 시험의 모듈이다. 파생 class가 먼저
+// 선언돼도 기반 class가 앞 번호다. Panel은 초기화 본문, hook, handler와 버튼 아닌 메서드를 함께
+// 갖는다.
+constexpr StringView EditorButtonProgram = R"(class Child : Panel {
+    @editorButton fn Extra() {}
+}
+
+open class Panel : WorldService {
+    var Count: int = 1;
+    on Awake() {}
+    on Count.Changed() {}
+    @editorButton fn Reset() { Count = 0; }
+    fn Take(value: int) { Count = value; }
+    fn Total(): int { return Count; }
+    @editorButton fn Check(): Result<void> { return; }
+    fn Plain() {}
+}
+)";
+
 // 엔진 재정의·interface 구현 표(형식 21 — ScriptRuntime 41장 33.8.2) 시험의 schema다. Pawn은
 // 재정의 가능 Ping·순수 Signal·IR-D14 Score(IScore 함수 ID)와 보통 함수 Jump를 갖고, IWave는
 // IGreet의 파생 interface다.
@@ -1043,6 +1062,118 @@ uint32 ClassFieldNamed(const BytecodeModule& module, StringView name) noexcept {
     return NoBytecodeIndex;
 }
 
+// `@editorButton` 함수 표(형식 26): 클래스·함수 순의 항목, 다시 쓰기, 덤프를 보고, verifier가 순서·
+// 중복, 클래스 밖 함수, 메서드 아닌 본문(초기화·hook·handler), 인자나 돌려주는 값이 있는 함수, 겹친
+// FunctionId를 거부한다.
+TEST(SparksBytecodeFile_EditorButtonTable) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, EditorButtonProgram));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    REQUIRE(loaded.classes.Size() == 2);
+    REQUIRE(loaded.editorButtons.Size() == 3);
+    auto nameOf = [&](usize at) noexcept {
+        return loaded.String(loaded.functions[loaded.editorButtons[at].function].name);
+    };
+    CHECK(loaded.String(loaded.classes[0].name) == "Panel");
+    CHECK(loaded.editorButtons[0].classIndex == 0);
+    CHECK(nameOf(0) == "Panel.Reset");
+    CHECK(loaded.editorButtons[1].classIndex == 0);
+    CHECK(nameOf(1) == "Panel.Check");
+    CHECK(loaded.editorButtons[2].classIndex == 1);
+    CHECK(nameOf(2) == "Child.Extra");
+    CHECK(loaded.editorButtons[0].id.IsZero()); // 발급 대기다
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    bool same = true;
+    for (usize index = 0; index < file.Size(); ++index) {
+        same = same && file[index] == again[index];
+    }
+
+    CHECK(same);
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains("button0 = Panel.Reset\n"));
+    CHECK(dump.View().Contains("button1 = Panel.Check\n"));
+    CHECK(dump.View().Contains("button2 = Child.Extra\n"));
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    auto functionNamed = [&](StringView name) noexcept {
+        for (uint32 at = 0; at < loaded.functions.Size(); ++at) {
+            if (loaded.String(loaded.functions[at].name) == name) {
+                return at;
+            }
+        }
+
+        return NoBytecodeIndex;
+    };
+    constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
+    CHECK(verify([](BytecodeModule&) noexcept {}) == BytecodeLoadError::None);
+    // 한 항목만 남긴 표에 함수를 바꿔 넣는다(순서 규칙과 섞이지 않게).
+    auto withOnly = [&](uint32 classIndex, uint32 function) noexcept {
+        return verify([&](BytecodeModule& m) noexcept {
+            static_cast<void>(m.editorButtons.TryResize(1));
+            m.editorButtons[0].classIndex = classIndex;
+            m.editorButtons[0].function = function;
+        });
+    };
+    const uint32 plain = functionNamed("Panel.Plain");
+    const uint32 take = functionNamed("Panel.Take");
+    const uint32 total = functionNamed("Panel.Total");
+    REQUIRE(plain != NoBytecodeIndex);
+    REQUIRE(take != NoBytecodeIndex);
+    REQUIRE(total != NoBytecodeIndex);
+    CHECK(withOnly(0, plain) == BytecodeLoadError::None);
+    CHECK(withOnly(1, plain) == Bad); // 다른 클래스의 메서드
+    CHECK(withOnly(2, plain) == Bad); // 없는 클래스
+    CHECK(withOnly(0, NoBytecodeIndex) == Bad);
+    CHECK(withOnly(0, take) == Bad); // 인자가 있다
+    REQUIRE(loaded.classes[0].initializer != NoBytecodeIndex);
+    REQUIRE(loaded.classes[0].hookCount == 1);
+    REQUIRE(loaded.classes[0].handlerCount == 1);
+    CHECK(withOnly(0, loaded.classes[0].initializer) == Bad);
+    CHECK(withOnly(0, loaded.hooks[loaded.classes[0].firstHook].function) == Bad);
+    CHECK(withOnly(0, loaded.handlers[loaded.classes[0].firstHandler].function) == Bad);
+    // `int` 반환은 `Result<void>`와 같은 모양(Scalar 1 slot)이라 표에서는 갈리지 않는다. 언어
+    // 검사가 막는다(S0621).
+    CHECK(withOnly(0, total) == BytecodeLoadError::None);
+    // 순서: 클래스 순이 뒤집힘, 함수 순이 뒤집힘, 같은 항목 둘.
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const BytecodeEditorButton swapped = m.editorButtons[1];
+              m.editorButtons[1] = m.editorButtons[2];
+              m.editorButtons[2] = swapped;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const BytecodeEditorButton swapped = m.editorButtons[0];
+              m.editorButtons[0] = m.editorButtons[1];
+              m.editorButtons[1] = swapped;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editorButtons[1] = m.editorButtons[0]; }) ==
+          Bad);
+    // FunctionId: 서로 다르면 되고 겹치면 안 된다(0은 여럿일 수 있다 — 위 원본).
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editorButtons[0].id = BytecodeStableId{1, 2};
+              m.editorButtons[2].id = BytecodeStableId{1, 3};
+          }) == BytecodeLoadError::None);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editorButtons[0].id = BytecodeStableId{1, 2};
+              m.editorButtons[2].id = BytecodeStableId{1, 2};
+          }) == Bad);
+}
+
 // `@edit` 범위 표(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1): 클래스 필드 항목이 필드 순으로
 // 먼저, struct 멤버 항목이 뒤에 오고 값은 필드 종류대로(정수 정확한 값, float32도 double)다. 왕복이
 // 같은 byte이고 덤프가 보인다. verifier는 정의 밖 owner·종류·표지, 빈 표지, 범위 밖·bit 없는 필드,
@@ -1441,8 +1572,8 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     REQUIRE(AppendBytecodeDump(basedDump, based));
     CHECK(basedDump.View().Contains("native-base"));
 
-    // 읽기: 마지막 native 항목(CLAS 구역 끝 클래스 interface 표 앞 48 byte — 형식 23)의 종류와 채움
-    // byte.
+    // 읽기: 마지막 native 항목(48 byte)의 종류와 채움 byte. CLAS 구역에서 그 뒤에는 클래스
+    // interface 표(형식 23)와 버튼 테이블(형식 26)이 있다.
     usize classes = NoBytecodeIndex;
     for (usize section = 0; section < 16 && classes == NoBytecodeIndex; ++section) {
         const usize at = SectionAt(file.View(), section);
@@ -1456,7 +1587,9 @@ TEST(SparksBytecodeFile_ClassNativeTable) {
     const usize length = uint32(file[classes + 4]) | (uint32(file[classes + 5]) << 8) |
                          (uint32(file[classes + 6]) << 16) | (uint32(file[classes + 7]) << 24);
     const usize interfaceTable = 4 + 16 * loaded.classInterfaces.Size();
-    const usize last = classes + 8 + length - interfaceTable - (1 + 3 + 16 + 16 + 4 + 4 + 4);
+    const usize buttonTable = 4 + 24 * loaded.editorButtons.Size();
+    const usize last =
+        classes + 8 + length - buttonTable - interfaceTable - (1 + 3 + 16 + 16 + 4 + 4 + 4);
     auto tampered = [&](usize offset, uint8 value) noexcept {
         Array<uint8> copy(allocator);
         static_cast<void>(copy.TryAppend(file.View()));

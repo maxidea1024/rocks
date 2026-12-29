@@ -10,7 +10,7 @@
 
 namespace rocks::exchange_detail {
 
-// UE rig의 요소와 변수가 Rocks에서 갖는 이름이다(Docs/Design/UnrealExchange 27.4절). '/'는 모듈의
+// UE rig의 요소와 변수가 Rocks에서 갖는 이름이다(Docs/Design/UnrealExchange 28.4절). '/'는 모듈의
 // 경계라 '_'로 바꾸고, 앞에 정한 이름과 겹치면 뒤에 _1부터 붙인다.
 //
 // 바꿀 것이 없는 이름을 먼저 더하면 그 이름들은 그대로 남는다:

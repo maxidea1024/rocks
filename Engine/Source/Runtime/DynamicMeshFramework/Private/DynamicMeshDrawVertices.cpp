@@ -1,6 +1,8 @@
 // 편집 메시의 그릴 정점 만들기다(Docs/Design/DynamicMesh 6.4절).
 #include "DynamicMeshDrawVertices.h"
 
+#include "CornerUv.h"
+
 #include <Core/Math/VectorUtility.h>
 #include <DynamicMesh/MeshTangents.h>
 
@@ -17,12 +19,6 @@ constexpr Color DrawGroupColors[] = {
     Color(216, 191, 216), Color(245, 222, 179), Color(135, 206, 250), Color(255, 182, 193),
     Color(0, 250, 154)};
 constexpr uint32 DrawGroupColorCount = sizeof(DrawGroupColors) / sizeof(DrawGroupColors[0]);
-
-Vec2 DrawUvAt(const MeshUvOverlay* layer, uint32 triangle, uint32 corner) noexcept {
-    return layer == nullptr || !layer->IsTriangleSet(triangle)
-               ? Vec2()
-               : layer->GetValue(layer->TriangleElements(triangle)[corner]);
-}
 
 } // namespace
 
@@ -97,13 +93,13 @@ void DynamicMeshDrawVertices::AddTriangle(uint32 triangle) noexcept {
         vertex.position = Vec3(mesh_->Position(corners[corner]));
         vertex.normal = options_->flatShading ? face : NormalAt(triangle, corner, face);
         WriteTangent(triangle, corner, vertex);
-        vertex.uv = DrawUvAt(attributes.UvLayer(0), triangle, corner);
+        vertex.uv = CornerUv(attributes.UvLayer(0), triangle, corner);
         vertex.color =
             usesVertexColors ? ColorOf(colors->TriangleElements(triangle)[corner]) : uniform;
         (void)vertices_.TryPushBack(vertex);
         for (uint32 channel = 1; channel < uvChannels_; ++channel) {
             (void)extraUvs_[channel - 1].TryPushBack(
-                DrawUvAt(attributes.UvLayer(channel), triangle, corner));
+                CornerUv(attributes.UvLayer(channel), triangle, corner));
         }
     }
 }

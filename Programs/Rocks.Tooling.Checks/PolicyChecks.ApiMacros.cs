@@ -51,12 +51,27 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/PlatformBase/Private/Win64/CrashFiles.h",
         "Core/Source/Runtime/PlatformBase/Private/Win64/CrashHelper.h",
         "Core/Source/Runtime/ReflectionText/Private/TextAssignInternal.h",
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeFieldReader.h",
+        "Engine/Source/Developer/AssetDatabase/Private/AssetImportInspect.h",
+        "Engine/Source/Developer/SparksTools/Private/DapFollowedProcesses.h",
+        "Engine/Source/Developer/TerrainTools/Private/Spline/TerrainSplineRaster.h",
+        "Engine/Source/Developer/TerrainTools/Private/Spline/TerrainSplineSockets.h",
+        "Engine/Source/Developer/TerrainTools/Private/World/TerrainEditLayerOpsShared.h",
+        "Engine/Source/Developer/TerrainTools/Private/World/TerrainVertexSource.h",
+        "Engine/Source/Developer/TerrainTools/Private/World/TerrainWeightPlaneOps.h",
+        "Engine/Source/Developer/TextureTools/Private/VdbSources.h",
+        "Engine/Source/Developer/ToolElements/Private/Time/TrackSnap.h",
+        "Engine/Source/Developer/VdbCodec/Private/VdbInternal.h",
+        "Engine/Source/Runtime/Abilities/Private/AbilityList.h",
+        "Engine/Source/Runtime/Abilities/Private/Script/AbilityRestoreBoard.h",
+        "Engine/Source/Runtime/Ai/Private/Debugger/EqsItemMarks.h",
         "Engine/Source/Runtime/AssetRuntime/Private/CookedManifestFileInternal.h",
         "Engine/Source/Runtime/AssetRuntime/Private/PackageInternal.h",
         "Engine/Source/Runtime/AudioMiniaudio/Private/MiniaudioSupport.h",
         "Engine/Source/Runtime/EngineAssets/Private/EngineAssetsInternal.h",
         // 시험이 명령줄 언어의 그룹 규칙을 직접 본다(Localization LZ11).
         "Engine/Source/Runtime/EngineAssets/Private/AssetCultureGroups.h",
+        "Engine/Source/Runtime/NetGame/Private/NetReplicatedTypes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabArchetypeFinish.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabBodyNodes.h",
         "Engine/Source/Runtime/Prefab/Private/PrefabOverrideApply.h",
@@ -76,6 +91,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/NetGame/Private/NetPlacedParts.h",
         "Engine/Source/Runtime/NetGame/Private/NetPrefabStore.h",
         "Engine/Source/Runtime/NetGame/Private/NetRosterText.h",
+        "Engine/Source/Runtime/NetGame/Private/NetSchemaCompare.h",
+        "Engine/Source/Runtime/NetGame/Private/NetSchemaDigest.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReceiver.h",
         "Engine/Source/Runtime/NetGame/Private/NetWorldReplication.h",
         // 시험이 OS 파일 끌기 단계 규칙(Enter·Over·Leave·Drop)을 OLE 없이 직접 돌린다(UiToolkit 36장).
@@ -89,6 +106,19 @@ public static partial class PolicyChecks
         // 시험이 Send·Receive 채널 표를 직접 잡는다(AU10f7b — EngineModular 링크).
         "Engine/Source/Runtime/EngineAudio/Private/AudioGraphTransmitter.h",
         "Engine/Source/Runtime/EngineAudio/Private/StreamedBulkPayload.h",
+        // 시험이 감쇠 모양을 직접 구한다(EngineModular 링크).
+        "Engine/Source/Runtime/EngineAudio/Private/AttenuationArea.h",
+        "Engine/Source/Runtime/Renderer/Private/RendererMeshDraw.h",
+        "Engine/Source/Runtime/Renderer/Private/RendererSimpleElements.h",
+        "Engine/Source/Runtime/ScriptGame/Private/ScriptDirectorAssets.h",
+        "Engine/Source/Runtime/ScriptGame/Private/ScriptHeldAssets.h",
+        // 시험이 문화권 CVar를 직접 등록한다(EngineModular 링크).
+        "Engine/Source/Runtime/TextCatalog/Private/TextCatalogSettings.h",
+        // 시험이 임포터의 읽기 함수를 직접 부른다(EngineModular 링크).
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",
+        "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfMeshReader.h",
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangePhysicsAsset.h",
+        "Engine/Plugins/Importers/UsdImporter/Source/UsdImporter/Private/UsdMeshReader.h",
         // 시험이 콘솔 영역과 CVar를 직접 등록한다(StateTree SR6a — EngineModular 링크).
         "Engine/Source/Runtime/GameplayStateTree/Private/GameplayStateTreeSettings.h",
         // 시험이 게임플레이 디버거의 AI 항목을 모듈 로드 없이 만든다(AiRuntime 15.10절).
@@ -114,8 +144,9 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/UiWorld/Private/PlayerTouchControlsCVars.h",
         // 시험이 쿠킹된 컴포넌트 데이터를 레벨 로드 없이 적용한다(LevelPackage 7.6절 — EngineModular 링크).
         "Engine/Source/Runtime/LevelAssets/Private/LevelLoaderComponentData.h",
-        // 시험이 에셋 bounds 읽기를 레벨 저장 없이 직접 돌린다(WorldStreaming 2.5.1절 — EngineModular 링크).
-        "Engine/Source/Developer/LevelAssetsEditor/Private/LevelStreamingAssetBounds.h",
+        // 시험이 접속할 때 견주는 콘텐츠 해시를 칸마다 바꿔 본다(GameNetworking 6.69절 — EngineModular 링크).
+        "Engine/Source/Developer/LevelAssetsEditor/Private/LevelContentHash.h",
+        "Engine/Source/Developer/PrefabEditor/Private/PrefabContentHash.h",
         // 시험이 레벨 메시 묶기의 기록과 묶는 규칙, 명령 인수를 직접 돌린다(Prefab 35장 — EngineModular 링크).
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchGroups.h",
         "Engine/Source/Developer/LevelMeshBatching/Private/MeshBatchRecord.h",
@@ -124,6 +155,58 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/PoseRetargetAnimation/Private/PoseRetargetAnimationSettings.h",
         // 시험이 IK Rig 노드의 CVar를 직접 등록한다(IkRig 5.2절 — EngineModular 링크).
         "Engine/Source/Runtime/IkRigAnimation/Private/IkRigAnimationSettings.h",
+        // 시험이 클립 리타깃 명령의 보고 글을 직접 만든다(PoseRetarget 6.5절 — EngineModular 링크).
+        "Engine/Source/Developer/PoseRetargetCommandlets/Private/ClipRetargetReport.h",
+        "Engine/Source/Developer/PoseRetargetCommandlets/Private/ClipRetargetSources.h",
+        // 시험이 클립 리타깃 계획의 순서를 파일 없이 정한다(PoseRetarget 6.5절 — EngineModular 링크).
+        "Engine/Source/Developer/PoseRetargetTools/Private/PlanOrder.h",
+        // 시험이 편집 메시의 그리기 배치·충돌 면·저장 덩어리를 컴포넌트 없이 만든다(DynamicMesh 6장 — EngineModular 링크).
+        "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshBlocks.h",
+        "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshCollisionFaces.h",
+        "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshConfig.h",
+        "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawLayout.h",
+        "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawVertices.h",
+        "Engine/Source/Runtime/DynamicMeshFramework/Private/DynamicMeshDrawing.h",
+        // 시험이 IK 목표 기록을 그래프 없이 돌린다(IkRig 5장 — EngineModular 링크).
+        "Engine/Source/Runtime/IkRigAnimation/Private/IkGoalRecorder.h",
+        // 시험이 솔버를 IK Rig 에셋 없이 하나씩 돌린다(IkRig 3·4장 — EngineModular 링크).
+        "Engine/Source/Runtime/IkRig/Private/BodyMoverIkSolver.h",
+        "Engine/Source/Runtime/IkRig/Private/FullBodyIkSolver.h",
+        "Engine/Source/Runtime/IkRig/Private/LimbIkSolver.h",
+        "Engine/Source/Runtime/IkRig/Private/PoleIkSolver.h",
+        "Engine/Source/Runtime/IkRig/Private/SetTransformIkSolver.h",
+        "Engine/Source/Runtime/IkRig/Private/StretchLimbIkSolver.h",
+        // 시험이 리타깃 디버그 하위 시스템의 등록 상태를 본다(PoseRetarget 5장 — EngineModular 링크).
+        "Engine/Source/Runtime/PoseRetargetAnimation/Private/PoseRetargetDebugSubsystem.h",
+        "Engine/Source/Runtime/PoseRetargetAnimation/Private/PoseRetargetDebugView.h",
+        // 시험이 리타깃 단계를 하나씩 만들고 필터와 발 고정을 직접 돌린다(PoseRetarget 3·4장 — EngineModular 링크).
+        "Engine/Source/Runtime/PoseRetarget/Private/AdditivePoseStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/AlignPoleStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/BlendToSourceGoalStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/ChainGoalStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/ChainRetargetStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/CopySourcePoseStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/FilterBoneStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/FloorGoalStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/IkRetargetStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/OffsetGoalStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/OneEuroFilter.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/OneEuroRotationFilter.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/PelvisRetargetStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/PinBoneStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/PlantedGoal.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/RootMotionStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/ScaleGoalStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/SpeedPlantGoalStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/StretchChainStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/StrideWarpGoalStep.h",
+        "Engine/Source/Runtime/PoseRetarget/Private/WeaponGoalStep.h",
+        // 시험이 절단 계획과 볼록 검사를 직접 돌리고 충돌 굽기의 순서를 붙잡는다(DynamicMesh 4장 — EngineModular 링크).
+        "Engine/Source/Runtime/ProceduralMesh/Private/MeshSlice.h",
+        "Engine/Source/Runtime/ProceduralMesh/Private/ProceduralDrawVertices.h",
+        "Engine/Source/Runtime/ProceduralMesh/Private/RuntimeCollisionCookSubsystem.h",
+        "Engine/Source/Runtime/ProceduralMesh/Private/RuntimeCollisionCookTestHooks.h",
+        "Engine/Source/Runtime/ProceduralMesh/Private/SolidShapeChecks.h",
         // 시험이 Motion Warping의 CVar를 직접 등록한다(MotionWarping 4.5절 — EngineModular 링크).
         "Engine/Source/Runtime/MotionWarpingWorld/Private/MotionWarpingSettings.h",
         // 시험이 화면 크기로 정하는 pose 간격을 World 없이 돌린다(AnimationBudget 6.5절 — EngineModular 링크).
@@ -136,9 +219,8 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetPlanner.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetSettings.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetTrace.h",
-        // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 27.5절 — EngineModular 링크).
+        // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",
-        // 시험이 컨트롤의 각도와 회전 사이의 변환을 계층 없이 돌린다(ControlRig 6.5절 — EngineModular 링크).
         // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigAnimationSettings.h",
         "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugRecorder.h",
@@ -226,14 +308,57 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/IgnisCpu/Private/CpuRayScene.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeDenoiser.h",
         "Engine/Source/Developer/IgnisRunner/Private/BakeFinisher.h",
+        "Engine/Source/Developer/IgnisRunner/Private/BakeVolumeFinisher.h",
+        // 시험이 머티리얼 계산·표면·텍스처·지문·굽기 세션의 조각을 직접 돌린다(EngineModular 링크).
+        "Engine/Source/Developer/Ignis/Private/Extract/ExtractSurfaceNuggets.h",
+        "Engine/Source/Developer/Ignis/Private/Fingerprint/BakeFingerprints.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeCloudMedium.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeCloudProgram.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeCloudSupply.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeContextTable.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialConstantBlock.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialContextValues.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialEvalFunctions.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialEvaluator.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialNoise.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialOperations.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialScan.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialStageReach.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialSupply.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeMaterialValueBuild.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkyCamera.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkyEmission.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkyProgram.h",
+        "Engine/Source/Developer/Ignis/Private/Material/BakeSkySupply.h",
+        "Engine/Source/Developer/Ignis/Private/Session/ApplyLightingData.h",
+        "Engine/Source/Developer/Ignis/Private/Session/BakeSessionProgress.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeGridGeometry.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeGridTriangle.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceEvaluate.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceGrid.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceNeighbors.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfacePlan.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceTexel.h",
+        "Engine/Source/Developer/Ignis/Private/Surface/BakeSurfaceVertices.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureBatches.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureBuild.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureInput.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSample.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSampler.h",
+        "Engine/Source/Developer/Ignis/Private/Texture/BakeTextureSource.h",
+        "Engine/Source/Developer/IgnisCommandlets/Private/BakeLightingArguments.h",
+        "Engine/Source/Developer/IgnisCommandlets/Private/BakeLightingReport.h",
         "Engine/Source/Developer/MeshTools/Private/MeshBuildInternal.h",
         // 시험이 천 매핑의 삼각형 격자와 Polyte 짓기를 직접 돌린다(EngineModular 링크).
         "Engine/Source/Developer/MeshTools/Private/Clothing/ClothTriangleGrid.h",
-        "Engine/Source/Developer/MeshTools/Private/StaticMeshPolyteBuild.h",
+        "Engine/Source/Developer/MeshTools/Private/MeshPolyteBuild.h",
         // 시험이 라이트맵 UV 배치를 빌더 없이 직접 돌린다(Ignis IG2a — 14.7.5절).
         "Engine/Source/Developer/MeshTools/Private/LightmapUvLayout.h",
         // 시험이 cluster 삼각형의 줄세우기를 부호화 없이 직접 본다(Docs/Design/Polyte 4장).
         "Engine/Source/Developer/PolyteBuild/Private/PolyteWindowOrder.h",
+        // 시험이 본 집합과 영향의 양자화를 page 없이 직접 본다(Docs/Design/Polyte 8.3절).
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteBoneSet.h",
+        "Engine/Source/Developer/PolyteBuild/Private/PolyteInfluenceCode.h",
         // 시험이 Plume 컴파일러 내부 단계(보간 생성 link·즉시 상수 읽기·수 출력 타입·시스템 결합·컴파일 키 byte)를 직접 부른다
         // (Plume PU5g·PU4 — 공유 라이브러리 빌드에서도 시험이 링크되게, BD27).
         "Engine/Source/Developer/PlumeCompiler/Private/PlumeInterpolatedSpawnLink.h",
@@ -248,6 +373,20 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/PlumeCook/Private/PlumeNuggetCompileCache.h",
         // 시험이 ParticleRead 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8f5 — 9.16.11절, EngineModular 링크).
         "Engine/Source/Runtime/Plume/Private/PlumeParticleReadPortRuntime.h",
+        // 시험이 Camera 실행 객체를 실패하는 할당자로 직접 만든다(Plume PU8g1 — 9.18.10절, 위 ParticleRead와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/CameraPortRuntime.h",
+        // 시험이 DebugDraw 실행 객체를 실패하는 할당자로 직접 만들고 World 공급자 목록·CVar를 본다(Plume PU8g2 — 9.19.11절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/DebugDrawPortRuntime.h",
+        "Engine/Source/Runtime/EnginePlume/Private/EnginePlumeVariables.h",
+        "Engine/Source/Runtime/EnginePlume/Private/PlumeDebugLineSource.h",
+        // 시험이 StaticMesh 실행 객체·채우기 함수·포트 난수를 직접 부른다(Plume PU8g3b — 9.20.10절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/PlumePortRandom.h",
+        "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortMeshFill.h",
+        "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortRuntime.h",
+        // 시험이 SkeletalMesh 실행 객체를 직접 만들어 초기화·tick·다시 만들기를 부른다(Plume PU8g4b — 9.21.12절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/SkeletalMeshPortRuntime.h",
+        // 시험이 CollisionQuery 실행 객체를 실패하는 할당자로 직접 만들고 앞 tick·뒤 tick·프레임 끝을 부른다(Plume PU8g5b — 9.22.8절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/CollisionQueryPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
@@ -262,6 +401,8 @@ public static partial class PolicyChecks
         "Engine/Source/Developer/ToolElements/Private/PropertyGrid/PropertyGridRow.h",
         // 시험이 Tryout 셀 공급자를 직접 만든다(WorldStreaming 4.12절).
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
+        // 시험이 라이트맵 항목의 깊은 복사를 직접 돌린다.
+        "Engine/Source/Runtime/StaticLightingWorld/Private/LevelLightingCopy.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
         // 시험이 에셋을 만들지 않고 파일 해석과 메시 변환만 직접 본다(GltfDocumentTests·GltfGeometryTests·UsdGeometryTests).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",

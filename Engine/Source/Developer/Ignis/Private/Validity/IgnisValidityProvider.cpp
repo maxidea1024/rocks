@@ -13,9 +13,11 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshTools/StaticMeshBakeShapeKey.h>
+#include <MeshTools/StaticMeshLodAdjustment.h>
 #include <StaticLighting/LevelLightingData.generated.h>
 #include <StaticLighting/LevelLightingData.h>
 #include <StaticLightingWorld/LightingValidityTable.h>
+#include <TargetProfiles/TargetProfile.h>
 
 // 구운 조명의 유효성 판정이다(Docs/Design/Ignis 14.9.10절 "provider").
 namespace rocks {
@@ -25,22 +27,6 @@ namespace ignis_validity_provider {
 namespace {
 
 constexpr LogCategory LogIgnisValidity{"Ignis"};
-
-// 에셋의 잘못이 아니라 나중에 같은 읽기가 성공할 수 있는 실패다. 다른 프로그램이 파일을 쥐고 있으면
-// Busy나 DependencyFailed(FileErrorCode)로 온다. StaleHandle은 색인이 아직 새 파일을 모른다는
-// 뜻이다.
-bool IsPassingFailure(ErrorCode error) noexcept {
-    switch (error) {
-    case ErrorCode::OutOfMemory:
-    case ErrorCode::Busy:
-    case ErrorCode::DependencyFailed:
-    case ErrorCode::IoError:
-    case ErrorCode::StaleHandle:
-        return true;
-    default:
-        return false;
-    }
-}
 
 } // namespace
 
@@ -68,12 +54,28 @@ struct IgnisValidityProvider::AssetState {
     UniquePtr<LightingValidityTable> table;
 };
 
-IgnisValidityProvider::IgnisValidityProvider(EditorPackageSet& packages) noexcept
-    : packages_(packages), assets_(detail::IgnisAllocator()), indices_(detail::IgnisAllocator()),
-      queue_(detail::IgnisAllocator()) {
+IgnisValidityProvider::IgnisValidityProvider(EditorPackageSet& packages,
+                                             HostProfile hostProfile) noexcept
+    : packages_(packages), hostProfile_(Move(hostProfile)), assets_(detail::IgnisAllocator()),
+      indices_(detail::IgnisAllocator()), queue_(detail::IgnisAllocator()) {
 }
 
 IgnisValidityProvider::~IgnisValidityProvider() = default;
+
+bool IgnisValidityProvider::IsPassingFailure(ErrorCode error) noexcept {
+    // 다른 프로그램이 파일을 쥐고 있으면 Busy나 DependencyFailed(FileErrorCode)로 온다.
+    // StaleHandle은 색인이 아직 새 파일을 모른다는 뜻이다.
+    switch (error) {
+    case ErrorCode::OutOfMemory:
+    case ErrorCode::Busy:
+    case ErrorCode::DependencyFailed:
+    case ErrorCode::IoError:
+    case ErrorCode::StaleHandle:
+        return true;
+    default:
+        return false;
+    }
+}
 
 void IgnisValidityProvider::Update(uint32 reads, uint32 checks) noexcept {
     ++updateCount_;
@@ -327,14 +329,29 @@ Result<void> IgnisValidityProvider::ReadPackage(AssetState& state, ObjectHandle 
             return Result<void>::Failure(value.Error());
         }
 
-        auto key = ComputeStaticMeshBakeShapeKey(registry, access, *value.Value());
-        if (!key) {
-            return Result<void>::Failure(key.Error());
-        }
-
         NamePool* names = registry.Names();
         if (names == nullptr) {
             return Result<void>::Failure(ErrorCode::NotReady);
+        }
+
+        StaticMeshLodAdjustment adjustment;
+        if (!value.Value()->lodGroup.IsNone() && hostProfile_.IsBound()) {
+            auto profile = hostProfile_.Execute();
+            if (!profile) {
+                return Result<void>::Failure(profile.Error());
+            }
+
+            auto found = FindStaticMeshLodAdjustment(*profile.Value(), *names, *value.Value());
+            if (!found) {
+                return Result<void>::Failure(found.Error());
+            }
+
+            adjustment = found.Value();
+        }
+
+        auto key = ComputeStaticMeshBakeShapeKey(registry, access, *value.Value(), adjustment);
+        if (!key) {
+            return Result<void>::Failure(key.Error());
         }
 
         state.shapeKey = key.Value();

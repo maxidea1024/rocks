@@ -25,6 +25,7 @@ namespace RocksExportClosurePrivate
 		TEXT("MaterialFunctionInstance"),
 		TEXT("MaterialParameterCollection"),
 		TEXT("PhysicalMaterial"),
+		TEXT("PhysicalMaterialMask"),
 		TEXT("PhysicsAsset"),
 		TEXT("LandscapeGrassType"),
 		TEXT("CurveFloat"),
@@ -35,9 +36,10 @@ namespace RocksExportClosurePrivate
 		TEXT("AimOffsetBlendSpace1D"),
 		TEXT("IKRigDefinition"),
 		TEXT("IKRetargeter"),
+		TEXT("SkeletalMeshLODSettings"),
 	};
 
-	// 이름을 바꿔 내보내는 클래스다. UE 5.8은 Control Rig 에셋의 클래스가 둘이다(27.2절).
+	// 이름을 바꿔 내보내는 클래스다. UE 5.8은 Control Rig 에셋의 클래스가 둘이다(28.2절).
 	static const TCHAR* const ControlRigClasses[] = {
 		TEXT("ControlRigBlueprint"),
 		TEXT("ControlRigRuntimeAsset"),
@@ -451,7 +453,7 @@ void FRocksExportClosure::CollectDependencies(int32 Index)
 			Dependency.ObjectPath = TargetPath;
 			Dependency.ClassName = ClassNameOf(Target, bTargetInScope);
 
-			// rig가 다른 rig를 가리키는 것은 함수나 모듈이다. UE에는 soft 경로지만 그것 없이는 옮길 수 없다(27.2절).
+			// rig가 다른 rig를 가리키는 것은 함수나 모듈이다. UE에는 soft 경로지만 그것 없이는 옮길 수 없다(28.2절).
 			const bool bHard = Package.Value || (bControlRig && Dependency.ClassName == FRocksControlRigExtractor::ClassName);
 			Dependency.bHard = Dependency.bHard || bHard;
 			if (bTraverse && bHard && bTargetInScope && AddEntry(Target) == INDEX_NONE)

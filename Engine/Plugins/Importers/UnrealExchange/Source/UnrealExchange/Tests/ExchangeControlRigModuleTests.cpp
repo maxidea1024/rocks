@@ -3,8 +3,8 @@
 #include <ControlRig/ControlRigHierarchy.h>
 #include <stdio.h>
 
-// 교환 모듈 rig와 조립 rig의 요소와 커넥터를 옮기는 시험이다(Docs/Design/UnrealExchange 27.4절,
-// 27.12절).
+// 교환 모듈 rig와 조립 rig의 요소와 커넥터를 옮기는 시험이다(Docs/Design/UnrealExchange 28.4절,
+// 28.12절).
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_control_rig_module_tests_file {

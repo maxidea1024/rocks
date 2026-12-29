@@ -74,7 +74,7 @@ Result<void> CurveView::Initialize(const Args& args) noexcept {
     }
 
     if (!shaper_ || !math::IsFinite(args.fontSize) || args.fontSize < 0 ||
-        (args.commandSet == nullptr) != (args.bindings == nullptr)) {
+        (args.commandSet == nullptr) != (args.bindings == nullptr) || !args.timeFormat.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -114,6 +114,7 @@ Result<void> CurveView::Initialize(const Args& args) noexcept {
     labels_ = Move(labels.Value());
     probe_ = probe.Value();
     listener_ = args.listener;
+    timeFormat_ = args.timeFormat;
     fontSize_ = args.fontSize > 0 ? args.fontSize : SmallFontSize;
     initialized_ = true;
     return Result<void>::Success();
@@ -536,6 +537,45 @@ void CurveView::SetValueSnap(double interval) noexcept {
 
 const CurveSnap& CurveView::Snap() const noexcept {
     return snap_;
+}
+
+Result<void> CurveView::SetKeyTimeLimit(const Optional<Interval<double>>& limit) noexcept {
+    if (limit && !limit->IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!(keyTimeLimit_ == limit)) {
+        keyTimeLimit_ = limit;
+        InvalidatePaint();
+    }
+
+    return Result<void>::Success();
+}
+
+const Optional<Interval<double>>& CurveView::KeyTimeLimit() const noexcept {
+    return keyTimeLimit_;
+}
+
+double CurveView::KeyTimeAt(double time) const noexcept {
+    const double snapped = CurveSnap::Apply(time, snap_.time);
+    return keyTimeLimit_ ? keyTimeLimit_->Clamp(snapped) : snapped;
+}
+
+void CurveView::SetValueGuide(const Optional<double>& value) noexcept {
+    const Optional<double> next = value && math::IsFinite(*value) ? value : Optional<double>();
+    if (!(valueGuide_ == next)) {
+        valueGuide_ = next;
+        InvalidatePaint();
+    }
+}
+
+const Optional<double>& CurveView::ValueGuide() const noexcept {
+    return valueGuide_;
+}
+
+void CurveView::SetHoverText(HoverTextHandler&& handler) noexcept {
+    hoverText_ = Move(handler);
+    UpdateHoverToolTip();
 }
 
 void CurveView::SetCurrentTime(double time) noexcept {

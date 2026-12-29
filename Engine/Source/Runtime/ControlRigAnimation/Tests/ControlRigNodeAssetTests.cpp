@@ -57,7 +57,7 @@ struct RigGraphScene : GraphAssetScene {
 
     AnimationControlRigProperties Properties(std::initializer_list<StringView> variables) noexcept {
         AnimationControlRigProperties properties(env.Memory());
-        properties.rig = AssetGuid(RigPackageId);
+        properties.rig = AssetId{AssetGuid(RigPackageId)};
         for (const StringView name : variables) {
             AnimationRigVariablePin pin;
             pin.name = env.N(name);
@@ -155,10 +155,10 @@ TEST(ControlRigNodeAsset_NeedsARig) {
     RigGraphScene scene;
     REQUIRE(scene.ready);
     AnimationControlRigProperties properties = scene.Properties({});
-    properties.rig = Guid{};
+    properties.rig = AssetId{};
     CHECK(scene.FailsOnlyWith(Code::UnresolvedAsset, scene.PutRigGraph(properties)));
     // 다른 타입의 에셋도 고를 수 없다.
-    properties.rig = AssetGuid(SkeletonPackageId);
+    properties.rig = AssetId{AssetGuid(SkeletonPackageId)};
     CHECK(scene.FailsOnlyWith(Code::UnresolvedAsset, scene.PutRigGraph(properties)));
 }
 

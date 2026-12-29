@@ -12,10 +12,10 @@ namespace dynamic_mesh_async_collision_tests_file {
 using namespace dynamic_mesh_collision_test;
 
 struct AsyncBench {
-    AsyncBench() noexcept
+    explicit AsyncBench(bool hitUvs = false) noexcept
         : scheduler(allocator), started(scheduler.Start({.workerCount = 1}).IsOk()),
           type(RuntimeCollisionCookSubsystem::Type()),
-          bench(Span<const WorldSubsystemType>(&type, 1), &scheduler) {
+          bench(Span<const WorldSubsystemType>(&type, 1), &scheduler, hitUvs) {
         ready = started && bench.ready && bench.UseTriangles() && bench.EditMesh(&BuildSlab);
         if (ready) {
             bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.SetUseAsyncCooking(true); });
@@ -229,6 +229,49 @@ TEST(DynamicMeshAsyncCollision_AttributeEditsDoNotCookAgain) {
     async.Wait();
     REQUIRE(bench.Step(1));
     CHECK(!async.IsPending() && bench.TriangleAt(3) == 3);
+}
+
+// 작업이 도는 동안 고친 UV는 끝난 형상과 다르므로 한 번 더 만든다. 그 뒤의 색 편집은 아니다.
+TEST(DynamicMeshAsyncCollision_UvEditsAreCaughtUp) {
+    AsyncBench async(true);
+    REQUIRE(async.ready);
+    CollisionBench& bench = async.bench;
+    const auto setUvs = [&](float scale) noexcept {
+        return bench.EditMesh([&](DynamicMesh& mesh) noexcept { return SetSlabUvs(mesh, scale); })
+            .IsOk();
+    };
+    REQUIRE(setUvs(1.0f) && async.IsPending() && bench.Step(1) && setUvs(2.0f));
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    // 앞 UV로 부딪치는 동안 새 형상을 만든다.
+    CHECK(async.IsPending() && bench.HasSlabUvs(1.0f));
+    REQUIRE(async.TurnNormals(0.1f));
+    async.Wait();
+    REQUIRE(bench.Step(1));
+    CHECK(!async.IsPending() && bench.HasSlabUvs(2.0f));
+    REQUIRE(async.TurnNormals(0.2f));
+    CHECK(!async.IsPending());
+}
+
+// UV를 빼면 메모리가 줄므로, 만들지 못한 형상을 다시 만들어 본다.
+TEST(DynamicMeshAsyncCollision_DisablingUvsRetriesAFailedShape) {
+    AsyncBench async(true);
+    REQUIRE(async.ready);
+    CollisionBench& bench = async.bench;
+    detail::RuntimeCollisionCookTestHooks hooks;
+    hooks.failCook = ErrorCode::OutOfMemory;
+    detail::SetCookHooksForTesting(&hooks);
+    const bool sent = async.Remove(1) && bench.Step(1);
+    detail::SetCookHooksForTesting(nullptr);
+    async.Wait();
+    REQUIRE(sent && bench.Step(1));
+    CHECK(!async.IsPending() && bench.TriangleAt(1) == -1);
+
+    bench.Set([](DynamicMeshComponent& mesh) noexcept { mesh.SetDisableUvHitResults(true); });
+    REQUIRE(async.IsPending() && bench.Step(1));
+    async.Wait();
+    REQUIRE(bench.Step(1) && !async.IsPending());
+    CHECK(bench.TriangleAt(1) == -2 && bench.TriangleAt(0) == 0);
 }
 
 TEST(DynamicMeshAsyncCollision_AttributeEditsDoNotRetryAFailedShape) {

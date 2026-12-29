@@ -61,7 +61,7 @@
 | CTR10 | 조립 rig: 커넥터, 소켓, 모듈([18장](18-Modules.ko.md)) | CTR8 |
 | CTR11 | 편집기: 그래프, 계층, 컨트롤 모양과 잡아 끌기 | Strata의 에셋 미리보기 |
 | CTR12 | 시퀀스의 rig 트랙, 역방향으로 굽기, 덧씌우는 rig(UE additive, FK rig) | 시퀀스 |
-| CTR13 | UE Control Rig 가져오기([UnrealExchange 27장](../UnrealExchange/27-ControlRig/README.ko.md)) | CTR10 |
+| CTR13 | UE Control Rig 가져오기([UnrealExchange 28장](../UnrealExchange/28-ControlRig/README.ko.md)) | CTR10 |
 
 ## 1.5 결정
 

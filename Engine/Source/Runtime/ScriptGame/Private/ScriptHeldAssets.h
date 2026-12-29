@@ -18,7 +18,7 @@ class ScriptProgram;
 // 사용 예(ScriptGameSubsystem):
 //   if (auto held = held_.Hold(assets.Manager(), program, classes); !held) { ... }
 //   held_.Release();   // 엔진이 AssetManager를 끝내기 전
-class ScriptHeldAssets final {
+class ROCKS_SCRIPTGAME_API ScriptHeldAssets final {
 public:
     explicit ScriptHeldAssets(Allocator& allocator) noexcept : leases_(allocator) {
     }

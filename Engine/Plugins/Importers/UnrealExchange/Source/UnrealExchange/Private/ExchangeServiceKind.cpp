@@ -14,6 +14,7 @@
 #include <UnrealExchange/UnrealIkRetargeterImporter.h>
 #include <UnrealExchange/UnrealIkRigImporter.h>
 #include <UnrealExchange/UnrealSkeletalMeshImporter.h>
+#include <UnrealExchange/UnrealSkeletalMeshLodSettingsImporter.h>
 #include <UnrealExchange/UnrealSkeletonImporter.h>
 #include <UnrealExchange/UnrealGrassTypeImporter.h>
 #include <UnrealExchange/UnrealMaterialFunctionImporter.h>
@@ -22,6 +23,7 @@
 #include <UnrealExchange/UnrealMaterialInstanceImporter.h>
 #include <UnrealExchange/UnrealParameterCollectionImporter.h>
 #include <UnrealExchange/UnrealPhysicalMaterialImporter.h>
+#include <UnrealExchange/UnrealPhysicalMaterialMaskImporter.h>
 #include <UnrealExchange/UnrealPhysicsAssetImporter.h>
 #include <UnrealExchange/UnrealStaticMeshImporter.h>
 #include <UnrealExchange/UnrealTextureImporter.h>
@@ -221,6 +223,10 @@ StringView ExchangeServiceImporterName(ExchangeClass type) noexcept {
         return UnrealIkRigImporterName;
     case ExchangeClass::IKRetargeter:
         return UnrealIkRetargeterImporterName;
+    case ExchangeClass::SkeletalMeshLodSettings:
+        return UnrealSkeletalMeshLodSettingsImporterName;
+    case ExchangeClass::PhysicalMaterialMask:
+        return UnrealPhysicalMaterialMaskImporterName;
     case ExchangeClass::ControlRig:
         return UnrealControlRigImporterName;
     default:

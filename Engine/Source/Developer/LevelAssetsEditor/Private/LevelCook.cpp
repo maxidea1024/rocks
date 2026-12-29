@@ -16,6 +16,7 @@
 #include <WorldBodyEditor/WorldBodyClassUses.h>
 
 #include "LevelComponentCook.h"
+#include "LevelContentHash.h"
 #include "LevelCookParts.h"
 #include "LevelDerivedAssetCook.h"
 #include "LevelEmbedCook.h"
@@ -431,7 +432,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     streaming.navigation.SetSource(navigation.Bytes());
     level_detail::LevelLightingCook lighting(context);
     if (!editorLighting.IsNull()) {
-        if (auto read = lighting.Read(editorLighting); !read) {
+        if (auto read = lighting.Read(editorLighting, streaming); !read) {
             return read;
         }
     }
@@ -493,7 +494,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
             allocator, registry, context.entry->id, editorBytes.Value(),
             WorldBodyTables{values.types.View(), values.subobjects.View()},
             LevelCookRegistryContext, "cooking", cooked, report, &placements, nullptr,
-            cookComponents ? &componentData : nullptr, &cells);
+            cookComponents ? &componentData : nullptr, &cells,
+            context.profile != nullptr ? context.profile->id.View() : StringView());
         if (!recoded) {
             // 배치 쿠커가 둔 진단은 그대로 둔다(본문 진단이 없을 때).
             if (report.code == AssetDiagnosticCode::None && context.failure != nullptr &&
@@ -591,6 +593,14 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     }
 
     values.layerTypes = Move(streaming.layerTypes);
+    auto contentHash =
+        level_detail::HashLevelContent({cooked, values.entities.View(), values.layerTypes.View(),
+                                        values.cells.View(), parts.View()});
+    if (!contentHash) {
+        return LevelCookFail(context, AssetDiagnosticCode::InvalidContentHash, contentHash.Error());
+    }
+
+    context.contentHash = contentHash.Value();
 
     // navigation 데이터는 다시 짓지 않고 저장한 tile을 옮긴다(Navigation 5.6·8.4절).
     level_detail::LevelCookBody placedNavigation;

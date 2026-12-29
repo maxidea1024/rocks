@@ -4,7 +4,7 @@
 #include <Core/Text/Json.h>
 
 // UE의 모든 rig 노드(Tests/RigNodes/UnrealRigNodes.json)를 하나씩 옮겨 보는 시험이다
-// (Docs/Design/UnrealExchange 27.14절). 노드마다 출력을 모두 읽는 그래프를 만들고 변환과 컴파일이
+// (Docs/Design/UnrealExchange 28.14절). 노드마다 출력을 모두 읽는 그래프를 만들고 변환과 컴파일이
 // 되는지 본다.
 using namespace rocks;
 using namespace rocks::exchange_test;

@@ -6,7 +6,7 @@
 #include <Core/Math/MathUtility.h>
 #include <stdio.h>
 
-// UE에서 만든 Control Rig의 golden 시험이다(Docs/Design/UnrealExchange 27.14절). 들인 rig를
+// UE에서 만든 Control Rig의 golden 시험이다(Docs/Design/UnrealExchange 28.14절). 들인 rig를
 // 컴파일해 UE와 같은 입력으로 돌리고 모든 본을 견준다.
 using namespace rocks;
 using namespace rocks::exchange_test;

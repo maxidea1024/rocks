@@ -614,6 +614,29 @@ Result<IrValueId> ClassicBasis(ClassicSource& source, StringView key, SurfaceBas
     return context.SurfaceBasisFromInput(vector.Value());
 }
 
+// UE SubstrateCreateUIMaterial: Additive는 emissive × saturate(opacity)다(SLC:677–716 — opacity를
+// 먼저 0..1로 자른다. UI pass의 알파도 saturate한 opacity다). record의 Emissive·Opacity 칸을 쓴다.
+Result<void> ApplyUserInterfaceAdditive(LoweringContext& context, SurfaceRecord& record) noexcept {
+    if (context.Traits().blendMode != BlendMode::Additive) {
+        return Result<void>::Success();
+    }
+
+    auto clamped =
+        context.Unary(IrOp::Saturate, record.Field(SurfaceField::Opacity), NumberRule::FloatOnly);
+    if (!clamped) {
+        return Result<void>::Failure(clamped.Error());
+    }
+
+    auto scaled = context.Binary(IrOp::Multiply, record.Field(SurfaceField::Emissive),
+                                 clamped.Value(), NumberRule::FloatOnly);
+    if (!scaled) {
+        return Result<void>::Failure(scaled.Error());
+    }
+
+    record.Field(SurfaceField::Emissive) = scaled.Value();
+    return Result<void>::Success();
+}
+
 // 고전 preset 기록을 만든다(SurfaceFromShadingModel·SurfaceFromAttributes·출력 노드 속성 집합 변환
 // — 6.11절 MS2d1, 6.12절 MS2e1). overrideField가 비어 있으면 shading model은 source.fallback이다.
 // 위쪽 오류면 false다.
@@ -851,6 +874,14 @@ Result<bool> BuildClassicRecord(ClassicSource& source, StringView overrideField,
         }
     }
 
+    // UI pass는 Additive에서 emissive만 더하므로 여기서 opacity를 곱한다(6장 Surface "UI 영역의
+    // 고전 preset" — UE SubstrateLegacyConversion.ush:590–592 Unlit 변환).
+    if (context.Traits().domain == MaterialDomain::UserInterface) {
+        if (auto applied = ApplyUserInterfaceAdditive(context, record); !applied) {
+            return Result<bool>::Failure(applied.Error());
+        }
+    }
+
     return Result<bool>::Success(true);
 }
 
@@ -918,29 +949,6 @@ Result<void> LowerSurfaceFromAttributes(LoweringContext& context) noexcept {
 
     record.Field(SurfaceField::SubsurfaceProfile) = profile.Value();
     return EmitSurface(context, record);
-}
-
-// UE SubstrateCreateUIMaterial: Additive는 emissive × saturate(opacity)다(SLC:677–716 — opacity를
-// 먼저 0..1로 자른다. UI pass의 알파도 saturate한 opacity다). record의 Emissive·Opacity 칸을 쓴다.
-Result<void> ApplyUserInterfaceAdditive(LoweringContext& context, SurfaceRecord& record) noexcept {
-    if (context.Traits().blendMode != BlendMode::Additive) {
-        return Result<void>::Success();
-    }
-
-    auto clamped =
-        context.Unary(IrOp::Saturate, record.Field(SurfaceField::Opacity), NumberRule::FloatOnly);
-    if (!clamped) {
-        return Result<void>::Failure(clamped.Error());
-    }
-
-    auto scaled = context.Binary(IrOp::Multiply, record.Field(SurfaceField::Emissive),
-                                 clamped.Value(), NumberRule::FloatOnly);
-    if (!scaled) {
-        return Result<void>::Failure(scaled.Error());
-    }
-
-    record.Field(SurfaceField::Emissive) = scaled.Value();
-    return Result<void>::Success();
 }
 
 // Unlit 표면이다(UE Unlit BSDF·영역 표면 — MES 1.6–1.10). colorKey는 emissive, opacityKey는
@@ -1325,10 +1333,18 @@ Result<void> LowerSurfaceSlab(LoweringContext& context) noexcept {
     }
 
     slab[SlabValue::SimpleClearCoat] = simple.Value();
-    // UE BSDF 기능(MES:1236–1244 — 연결로 정한다, 6.11절 LS-G3). specular profile은 속성이 정한다.
+    // UE BSDF 기능(MES:1236–1244 — 연결로 정한다, 6.11절 LS-G3). profile 둘은 속성이 정한다.
     if (specular.Value() != NoIrValue) {
         record.features = static_cast<uint16>(record.features |
                                               SurfaceFeatureBit(SurfaceFeature::SpecularProfile));
+    }
+
+    // subsurface profile이 있으면 MFP를 잇지 않아도 산란한다(UE HasSSS). profile의 둘째 반사 lobe가
+    // 흐린 광택 자리를 쓴다(MES:1244).
+    if (profile.Value() != NoIrValue) {
+        record.features = static_cast<uint16>(
+            record.features | SurfaceFeatureBit(SurfaceFeature::Sss) |
+            SurfaceFeatureBit(SurfaceFeature::SecondRoughnessOrSimpleClearCoat));
     }
 
     const struct {

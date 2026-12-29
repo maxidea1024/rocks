@@ -1,5 +1,6 @@
 #include "SplineMeshCookTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelComponentTable.h>
@@ -120,6 +121,45 @@ TEST(SplineMeshCook_RowMatchesRuntime) {
 
     double height = 0.0;
     CHECK(!scene.HeightAt(500.0, WideY, true, height));
+}
+
+// 거울상으로 휘는 메시의 행은 실행 중에 찾는 것과 같은 번호를 싣는다. 뒤집히지 않으면 비어 있다.
+TEST(SplineMeshCook_RowKeepsMirroredTriangles) {
+    SplineCookScene scene("spline-mesh-cook-mirrored");
+    const SplineCookMesh meshes[] = {RoadMesh()};
+    REQUIRE(scene.Start(meshes));
+    const ObjectHandle node = scene.AddSpline(RoadId);
+    REQUIRE(!node.IsNull());
+    // 그래픽 장치가 없는 프로파일은 소스 삼각형을 읽을 LOD 스트림을 비운다.
+    String backend(scene.env.allocator);
+    REQUIRE(backend.TryAssign("D3D12") &&
+            scene.profile.graphicsBackends.TryPushBack(Move(backend)));
+    StaticMeshLoadInfo info(scene.env.allocator);
+    REQUIRE(scene.LoadCookedMesh(RoadId, info));
+    if constexpr (ROCKS_BUILD_RELEASE != 0) {
+        // Release는 소스 삼각형을 읽지 않아 견줄 번호가 없다.
+        return;
+    }
+
+    REQUIRE(info.triangles);
+    for (const bool mirrored : {false, true}) {
+        SplineMeshParams params = SlopeParams();
+        params.startScale = params.endScale = Vec2d(mirrored ? -1.0 : 1.0, 1.0);
+        Array<uint32> expected(scene.env.allocator);
+        REQUIRE(scene.WithSpline(node, [&](SplineMeshComponent& component) noexcept {
+            CHECK(component.SetSpline(params));
+            CHECK(FindMirroredTriangles(component.Curve(), *info.triangles, expected));
+        }));
+        CHECK(expected.IsEmpty() == !mirrored);
+        Array<uint8> bytes(scene.env.allocator);
+        REQUIRE(scene.Cook(node, bytes));
+        auto row = SplineMeshCookedCollision::TryRead(bytes.View(), scene.env.allocator);
+        REQUIRE(row && row.Value()->triangles);
+        REQUIRE(row.Value()->mirroredTriangles.Size() == expected.Size());
+        for (usize index = 0; index < expected.Size(); ++index) {
+            CHECK(row.Value()->mirroredTriangles[index] == expected[index]);
+        }
+    }
 }
 
 // 삼각형은 메시의 충돌 LOD에서, 복잡 충돌 메시가 있으면 그 메시에서 온다. 키의 상자는 늘 자기

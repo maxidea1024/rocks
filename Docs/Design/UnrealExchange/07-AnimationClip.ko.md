@@ -21,7 +21,7 @@ UX8a(UE 쪽 애니메이션 클립 추출, `FRocksAnimSequenceExtractor`) 중 7�
 8. **수동 검증(2026-11-22).** 엔진 튜토리얼 클립 둘(대기 188프레임·걷기 55프레임, 본 68개), 시험 프로젝트의 걷기 사본(notify 트랙 둘, notify `AnimNotify_PlaySound` 하나, notify state `AnimNotifyState_TimedParticleEffect` 하나, 동기 마커 둘, float 커브 하나 — Python `AnimationLibrary`로 더함), glTF로 임포트한 기둥 클립(morph 커브 `Bulge`)을 닫힘과 함께 내보낸 묶음(에셋 6개)을 두 번 내보내 `createdUtc` 말고 bytes가 같고, 리더가 클립 4개 모두 위 7번을 통과했다(키 불일치 0, 모르는 본 트랙 0).
 
 9. **키 수가 다른 본 트랙(개정 15).** 성분 blob의 `count`는 키 수 또는 1이다(7절). 데이터 모델이 키 0개 또는 클립 키 수와 다른 수를 돌려준 트랙은 그 규칙으로 담을 수 없으므로 빼고 warning `BoneTrackKeyMismatch`(본·키 수)를 단다.
-10. **속성(개정 93).** `data.attributes`는 `[{ "bone", "name", "type", "times", "values" }]`이고 본, 이름, 타입 순이다. `type`은 `Float`·`Int`·`Vector`·`Quaternion`·`Transform`·`Text`이고, UE의 `FFloatAnimationAttribute` 같은 내장 struct 여섯에 대응한다. `values`는 키를 이어 쓴 것이다. `Vector`는 3개, `Quaternion`은 4개(x·y·z·w), `Transform`은 10개(이동, 회전, 크기)씩이다. `times`는 초(float)이고, 키는 데이터 모델에 있는 순서 그대로 둔다. 유한하지 않은 수는 다른 값처럼 `"nan"`·`"inf"`·`"-inf"`로 쓴다. 본 트랙과 달리 blob이 아니라 JSON의 수로 쓰므로, 에셋 JSON의 상한(64 MiB)에 `Transform` 키가 약 25만 개까지 든다. 그 밖의 struct는 `type`에 경로만 쓰고 키를 쓰지 않으며 5번의 진단을 단다. `settings`에서는 `AttributeCurves`를 뺀다. 자기 시험은 `RocksExport.AttributeExtraction`이다.
+10. **속성(개정 100).** `data.attributes`는 `[{ "bone", "name", "type", "times", "values" }]`이고 본, 이름, 타입 순이다. `type`은 `Float`·`Int`·`Vector`·`Quaternion`·`Transform`·`Text`이고, UE의 `FFloatAnimationAttribute` 같은 내장 struct 여섯에 대응한다. `values`는 키를 이어 쓴 것이다. `Vector`는 3개, `Quaternion`은 4개(x·y·z·w), `Transform`은 10개(이동, 회전, 크기)씩이다. `times`는 초(float)이고, 키는 데이터 모델에 있는 순서 그대로 둔다. 유한하지 않은 수는 다른 값처럼 `"nan"`·`"inf"`·`"-inf"`로 쓴다. 본 트랙과 달리 blob이 아니라 JSON의 수로 쓰므로, 에셋 JSON의 상한(64 MiB)에 `Transform` 키가 약 25만 개까지 든다. 그 밖의 struct는 `type`에 경로만 쓰고 키를 쓰지 않으며 5번의 진단을 단다. `settings`에서는 `AttributeCurves`를 뺀다. 자기 시험은 `RocksExport.AttributeExtraction`이다.
 
 ### 7.2 Rocks 임포트(UX8b)
 
@@ -38,7 +38,7 @@ UX8a(UE 쪽 애니메이션 클립 추출, `FRocksAnimSequenceExtractor`) 중 7�
 6. **오류·경고.** 정적 메시 5.5절과 같은 분담이다(덤프 형식 `CorruptBundle` / `CorruptData` — detail = 그 배열 번호 또는 행, 번역·`ImportJson` 거부 `InvalidSource` / `CorruptData`, 코드 결함·할당은 코드 없이).
 7. **A2f 임포터 `unreal_anim_sequence`.** id `8305f84f-40d6-430c-974b-e2e8377143e5`, 출력 `AnimationClip`, 그 밖은 5.5절 10번과 같다. `ExchangeServiceClasses`에 `AnimSequence`를 더한다.
 8. **시험.** golden 기둥 클립 변환(비율·프레임·본 트랙 키 수·커브 `Bulge` 플래그·이벤트 트랙·스켈레톤 참조·RetargetSourceAsset 경고), 경로 편집으로 커브 열거·SmartAuto·defaultValue·이벤트·동기 마커·변환 커브·EnumMap 셋·PerPlatform·형식 거부, 명령으로 클립 임포트(스켈레톤 Hard 닫힘 — 셋 생성)·재임포트, A2f 거부, C# 확인.
-9. **속성(개정 93).** `data.attributes`(7.1절 10번) → `ClipImportAttribute`. 서비스가 이름 순으로 두고, 재임포트하면 모두 새것으로 바꾼다.
+9. **속성(개정 100).** `data.attributes`(7.1절 10번) → `ClipImportAttribute`. 서비스가 이름 순으로 두고, 재임포트하면 모두 새것으로 바꾼다.
    - 클립 밖의 키는 잘라 낸다. UE의 FBX 임포트는 임포트 범위를 좁혀도 커브의 키를 모두 남기므로(SkeletalMeshEdit.cpp의 `FillCurveAttributeToBone`) 정상적인 에셋에도 있다. 잘린 자리에는 그 시각의 값으로 키를 두어 클립 안의 값이 UE와 같다. `Int`와 `Text`는 앞 키의 값이다. 회전은 정규화한 선형 보간이라 잘린 구간의 안쪽에서 아주 조금 다를 수 있다. 모든 키가 한쪽 밖이면 가까운 키 하나를 그 끝에 둔다.
    - 1e-4초 안에서 벗어난 키는 값을 그대로 두고 시각만 끝으로 맞춘다. 회전은 길이를 1로 맞춘다.
    - 담을 수 없는 속성은 건너뛰고 이름과 까닭을 경고 로그로 남긴다. 여섯 타입이 아닌 것, 본이나 이름이 없는 것, 키가 없는 것, 시각이 커지지 않는 것, 길이가 0인 회전, 유한하지 않은 값이나 시각, 4096 byte(`ClipMaxAttributeTextBytes`)를 넘는 글, 너무 많은 키, 1024개(`ClipMaxAttributes`)를 넘은 뒤의 속성이다. 글과 키의 수는 잘라 낸 뒤에 본다. 하나라도 있으면 서비스가 `UnsupportedSetting`(detail = 개수) 경고를 낸다.

@@ -107,6 +107,10 @@ protected:
     virtual void OnCollisionCookFinished() noexcept {
     }
 
+    // 충돌 메시에 hit의 UV를 두는지다(PhysicsSettings::supportUvFromHitResults — Docs/Design/
+    // PhysicsModule 14.11절). World 밖이면 거짓이다.
+    bool SupportsHitUvs() const noexcept;
+
     // 기다리던 작업과 앞 형상을 버린다. 다음에 body를 만들 때 지금 값으로 만든다.
     void DropCollisionShape() noexcept;
     // body가 쓰는 형상이다. 메시를 바꾼 뒤 새 형상을 기다리는 동안에는 앞 형상이다. 없으면 지금

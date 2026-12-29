@@ -1025,6 +1025,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Controller::pawn_",
+      "id": "79612a60ab464d1d9d60032eaa62208d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Controller::playerState_",
+      "id": "2577294672ce4c2789aecc660051bb84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Controller::possessCount_",
+      "id": "93848a40c4e34e229de14c31e72c3751",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CrowdFollowingComponent::affectFallingVelocity_",
       "id": "c94d5c6754f44e4caeeb93866eb1ed3b",
       "aliases": [],
@@ -1165,6 +1186,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::GameState::directorType_",
+      "id": "8bee4012415d40858c1d495a70849878",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameState::hasBegunPlay_",
+      "id": "3e8a0f4e781441c08e135f123c7121b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayClassesSettings::defaultLevelScriptClass",
+      "id": "31905753911347fb9295d306351e633b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::GameplayClassesSettings::localPlayerClass",
       "id": "32e34a9868c7426ca252f7f748584cb9",
       "aliases": [],
@@ -1298,6 +1340,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Pawn::playerState_",
+      "id": "fc038a785a184deaa6da5b7b5f210698",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Pawn::useControllerRotationPitch_",
       "id": "2e89b42dbd8e450fad2fbcbfbbf4d385",
       "aliases": [],
@@ -1368,8 +1417,29 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlayerController::hasStreamingOrigin_",
+      "id": "b2d8ca4ac21f4aa4ac883b9d1d9f3d8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlayerController::hitResultTraceDistance",
       "id": "86547e429eee46e78d6427093b435db7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::playerSerial_",
+      "id": "d2504fcd3e14428a994d40e2d319c3a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerController::streamingOrigin_",
+      "id": "e7f2a31135d941f89d37ab90ce021d9e",
       "aliases": [],
       "retired": false
     },
@@ -1405,6 +1475,55 @@
       "kind": "field",
       "name": "rocks::PlayerController::streamingSourceShouldBlockOnSlowStreaming",
       "id": "58576dc64b64411e86650bda7152f384",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerState::accountId_",
+      "id": "d46a0d2d09af4f4da488208d8a9eff10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerState::inactive_",
+      "id": "0375fdc386b5465c82b9b03615d4c288",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerState::isBot_",
+      "id": "aa51d079d2914f77a695823086d32a8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerState::isOnlySpectator_",
+      "id": "585af8e47a024219b97eab058825ff1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerState::isSpectator_",
+      "id": "36841c025eac47d8aedc56b3bb6b8e12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerState::playerId_",
+      "id": "ccc2ebf5817d4c95b0cf7936d56e689e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlayerState::playerName_",
+      "id": "16fd3d96e31d492d940d2ff34098de8b",
       "aliases": [],
       "retired": false
     },

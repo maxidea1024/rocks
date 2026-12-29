@@ -1,8 +1,10 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TileView.h>
+#include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::ui {
 namespace {
@@ -173,6 +175,71 @@ TEST(UiFramework_TileSkipsUnselectableItems) {
     REQUIRE(app.UpdatePaintCache(area, 1));
     CHECK(view.OnNavigation(0, FocusDirection::Right).handled);
     CHECK(view.IsSelected(3));
+    app.SetRoot({});
+}
+
+// 목록이 방향키로 초점을 옮긴 뒤 스크롤 요청을 남기지 않는다(Docs/Design/UiToolkit 53.20절 5항).
+// 남으면 다음 배치가 알림을 또 내고, 다음 방향키가 지금 초점이 아니라 옛 행에서 출발한다.
+TEST(UiFramework_ListKeyMoveLeavesNoScrollRequest) {
+    SystemAllocator allocator;
+    LifecycleRowSource source;
+    Application app(allocator);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    ListView& view = *made.Value();
+    REQUIRE(view.SetRowHeight(LifecycleRowHeight));
+    int scrolled = 0;
+    view.SetOnItemScrolledIntoView(
+        Delegate<void(uint64)>::CreateLambda([&scrolled](uint64) noexcept { ++scrolled; }));
+    app.SetRoot(made.Value());
+    const auto area = Geometry::Root({80, LifecycleRowHeight * 10}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(app.SetFocus(0, view.ChildRefAt(0)));
+    CHECK(view.OnNavigation(0, FocusDirection::Down).handled);
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    // 번호 1(키 2)은 고를 수 없어 번호 2로 간다.
+    CHECK(app.GetFocus(0).Get() == view.ChildAt(2));
+    CHECK(scrolled == 1);
+    // 높이가 달라져 다시 배치해도 알림은 그대로다.
+    const auto taller = Geometry::Root({80, LifecycleRowHeight * 11}, {});
+    REQUIRE(app.UpdatePaintCache(taller, 1));
+    CHECK(scrolled == 1);
+
+    // 옮긴 바로 뒤 다른 행에 초점을 주면 거기서 출발한다(번호 5 다음은 6).
+    CHECK(view.OnNavigation(0, FocusDirection::Down).handled);
+    REQUIRE(app.UpdatePaintCache(taller, 1));
+    REQUIRE(app.SetFocus(0, view.ChildRefAt(5)));
+    CHECK(view.OnNavigation(0, FocusDirection::Down).handled);
+    REQUIRE(app.UpdatePaintCache(taller, 1));
+    CHECK(app.GetFocus(0).Get() == view.ChildAt(6));
+    app.SetRoot({});
+}
+
+// 목록을 담은 스크롤 영역은 목록 안에서 옮긴 초점을 따라간다.
+TEST(UiFramework_ScrollViewFollowsTheFocusInsideAList) {
+    SystemAllocator allocator;
+    LifecycleRowSource source;
+    Application app(allocator);
+    auto scroll = SharedPtr<ScrollView>::TryMake(allocator, allocator);
+    auto stack = SharedPtr<StackPanel>::TryMake(allocator, allocator, StackDirection::Vertical);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(scroll && stack && made);
+    ListView& view = *made.Value();
+    REQUIRE(view.SetRowHeight(LifecycleRowHeight));
+    // 보이는 높이 40에 행 여섯 개 높이의 목록 하나다.
+    REQUIRE(stack.Value()->TryAddSlot(
+        made.Value(), {.minSize = LifecycleRowHeight * 6, .maxSize = LifecycleRowHeight * 6}));
+    REQUIRE(scroll.Value()->TryAddChild(stack.Value()));
+    app.SetRoot(scroll.Value());
+    const auto area = Geometry::Root({80, LifecycleRowHeight * 4}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(scroll.Value()->GetMaxScrollOffset() == LifecycleRowHeight * 2);
+    REQUIRE(app.SetFocus(0, view.ChildRefAt(3)));
+    CHECK(view.OnNavigation(0, FocusDirection::Down).handled);
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    // 번호 4(키 5)는 고를 수 없어 번호 5(자리 50-60)로 간다.
+    CHECK(app.GetFocus(0).Get() == view.ChildAt(5));
+    CHECK(scroll.Value()->GetScrollOffset() == LifecycleRowHeight * 2);
     app.SetRoot({});
 }
 

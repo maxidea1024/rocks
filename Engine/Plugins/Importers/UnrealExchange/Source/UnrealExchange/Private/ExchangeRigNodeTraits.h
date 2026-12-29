@@ -4,7 +4,7 @@
 
 #include <Core/Text/StringView.h>
 
-// UE rig 노드의 종류를 이름으로 가리는 함수들이다(Docs/Design/UnrealExchange 27.8절).
+// UE rig 노드의 종류를 이름으로 가리는 함수들이다(Docs/Design/UnrealExchange 28.8절).
 namespace rocks::exchange_detail {
 
 inline constexpr StringView ExchangeRigCompletedPin = "Completed";

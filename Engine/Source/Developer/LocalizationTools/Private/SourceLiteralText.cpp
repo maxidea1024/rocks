@@ -41,6 +41,58 @@ struct LiteralPieceCollector : detail::TextPatternArgumentSet {
     ErrorCode error = ErrorCode::None;
 };
 
+// 공백을 건너뛴 자리다(서식 파서가 인자 자리 안에서 건너뛰는 것과 같은 글자).
+usize LiteralSkipSpaces(StringView bytes, usize position) noexcept {
+    while (position < bytes.ByteCount() && detail::IsTextPatternSpace(bytes.Data()[position])) {
+        ++position;
+    }
+
+    return position;
+}
+
+// 글자 구간 안에서 처음 나오는 인자 자리 꼴(`{Name}`·`{Name,`)의 이름이다(없으면 빈 뷰). 인용하지
+// 않은 `{`는 글자 구간에 없으므로 찾은 것은 모두 인용 안에 있다.
+StringView LiteralArgumentName(StringView bytes) noexcept {
+    const char* data = bytes.Data();
+    const usize size = bytes.ByteCount();
+    for (usize open = 0; open < size; ++open) {
+        if (data[open] != '{') {
+            continue;
+        }
+
+        const usize begin = LiteralSkipSpaces(bytes, open + 1);
+        if (begin == size || !detail::IsTextPatternUpper(data[begin])) {
+            continue;
+        }
+
+        usize end = begin;
+        while (end < size && detail::IsTextPatternWordCharacter(data[end]) && data[end] != '_') {
+            ++end;
+        }
+
+        const usize next = LiteralSkipSpaces(bytes, end);
+        if (end - begin <= MaxTextArgumentNameBytes && next < size &&
+            (data[next] == '}' || data[next] == ',')) {
+            return bytes.SliceBytes(begin, end - begin);
+        }
+    }
+
+    return StringView();
+}
+
+// 서식 파서 검사 모드의 처리기다: 인용한 인자 자리의 이름 가운데 처음 것을 기억한다.
+struct LiteralQuotedArgumentFinder : detail::TextPatternArgumentSet {
+    bool OnCheckedLiteral(StringView bytes, usize) noexcept {
+        if (name.IsEmpty()) {
+            name = LiteralArgumentName(bytes);
+        }
+
+        return true;
+    }
+
+    StringView name;
+};
+
 // 두 글자 구간 사이(between)가 인용 따옴표뿐인지다(그러면 한 글자열이다).
 bool LiteralOnlyQuotes(StringView between) noexcept {
     for (usize index = 0; index < between.ByteCount(); ++index) {
@@ -80,6 +132,21 @@ bool LiteralIsWordPart(char32_t point) noexcept {
 }
 
 } // namespace
+
+Result<StringView> FindQuotedArgument(StringView source) noexcept {
+    if (!source.ValidateUtf8()) {
+        return Result<StringView>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    LiteralQuotedArgumentFinder finder;
+    detail::TextPatternParser<LiteralQuotedArgumentFinder> parser(source, finder, false, false);
+    usize chars = 0;
+    if (parser.Run(chars).Failed()) {
+        return Result<StringView>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<StringView>::Success(finder.name);
+}
 
 Result<void> CollectSourceLiterals(StringView source, RichTextMarkup& markup,
                                    Array<char32_t>& out) noexcept {

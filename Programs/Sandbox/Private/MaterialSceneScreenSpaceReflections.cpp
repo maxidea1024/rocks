@@ -174,7 +174,7 @@ void CheckScreenSpaceReflectionScene(const char* label, const ShadingModelSceneR
     inputs.invDeviceZToWorldZ =
         rocks::Vec4(view.invDeviceZToWorldZTransform.x, view.invDeviceZToWorldZTransform.y,
                     view.invDeviceZToWorldZTransform.z, view.invDeviceZToWorldZTransform.w);
-    inputs.frameIndexMod8 = view.frameIndexMod8;
+    inputs.noiseFrame = view.stateFrameIndex % rocks::render::ScreenSpaceReflectionNoiseCycle;
     const rocks::render::ScreenSpaceReflectionQuality quality =
         rocks::render::SelectScreenSpaceReflectionQuality(on.ssrPost, on.ssrCvarQuality);
     const float correction =

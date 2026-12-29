@@ -8,6 +8,7 @@
 #include "Curves/CurveFloat.h"
 #include "DesktopPlatformModule.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/SkeletalMeshLODSettings.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
 #include "Framework/Application/SlateApplication.h"
@@ -17,6 +18,8 @@
 #include "Materials/MaterialParameterCollection.h"
 #include "Misc/MessageDialog.h"
 #include "Modules/ModuleManager.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicalMaterials/PhysicalMaterialMask.h"
 #include "Retargeter/IKRetargeter.h"
 #include "Rig/IKRigDefinition.h"
 #include "RocksExportCommon.h"
@@ -59,6 +62,7 @@ private:
 			UTexture::StaticClass(),
 			UStaticMesh::StaticClass(),
 			USkeletalMesh::StaticClass(),
+			USkeletalMeshLODSettings::StaticClass(),
 			USkeleton::StaticClass(),
 			UAnimSequence::StaticClass(),
 			UAnimMontage::StaticClass(),
@@ -69,6 +73,8 @@ private:
 			UMaterialInterface::StaticClass(),
 			UMaterialFunctionInterface::StaticClass(),
 			UMaterialParameterCollection::StaticClass(),
+			UPhysicalMaterial::StaticClass(),
+			UPhysicalMaterialMask::StaticClass(),
 			UControlRigRuntimeAsset::StaticClass(),
 
 			// 옛 Control Rig 에셋이다. 머리 파일이 블루프린트 편집기를 끌어오므로 이름으로 찾는다.

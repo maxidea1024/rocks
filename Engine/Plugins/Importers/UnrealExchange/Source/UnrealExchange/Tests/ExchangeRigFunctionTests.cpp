@@ -3,7 +3,7 @@
 #include <Base/InitializerList.h>
 #include <ControlRigTools/ControlRigFunctionInputProperties.generated.h>
 
-// 교환 Control Rig가 자기 함수를 옮기는 시험이다(Docs/Design/UnrealExchange 27.11절): 실행 함수와
+// 교환 Control Rig가 자기 함수를 옮기는 시험이다(Docs/Design/UnrealExchange 28.11절): 실행 함수와
 // 값 함수, 구조 핀, 지역 변수와 숨은 변수, 닿지 않는 끝, 되적는 핀, 묶은 바깥 변수.
 using namespace rocks;
 using namespace rocks::exchange_test;
@@ -257,7 +257,7 @@ TEST(UnrealExchangeRigFunction_CallsOtherFunctions) {
     CHECK(scene.Logs(5, 6, 7) && scene.Rig().document.graphs.Size() == 3);
 }
 
-// 묶은 바깥 변수의 표다(27.11절). 함수 Use는 Speed를 적고 1을 더한다.
+// 묶은 바깥 변수의 표다(28.11절). 함수 Use는 Speed를 적고 1을 더한다.
 TEST(UnrealExchangeRigFunction_BindsVariables) {
     const struct {
         StringView bound;

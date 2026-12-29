@@ -61,6 +61,7 @@ TEST(NetQuery_WritesTheStatus) {
     status.name = "Friday";
     status.worldName = "/Game/Maps/Arena";
     status.buildId = "main-7";
+    status.protocolVersion = 1;
     status.players = 3;
     status.maxPlayers = 16;
     status.tickRate = 60;

@@ -30,8 +30,8 @@ ObjectHandle FindTouchComponent(World& world, ObjectHandle actor) noexcept {
     return usable ? root.Value() : world.FindComponent<PrimitiveComponent>(actor);
 }
 
-// 상대가 sweep해 온 hit를 이쪽에서 본 것으로 바꾼다. 법선은 물리가 이미 뒤집었다. 상대의 어느
-// 삼각형인지와 물리 재질은 모른다.
+// 상대가 sweep해 온 hit를 이쪽에서 본 것으로 바꾼다. 법선은 물리가 이미 뒤집었다. 상대의 body와
+// 어느 삼각형인지, 물리 재질은 모른다.
 void TurnAround(HitResult& hit) noexcept {
     const int32 item = hit.item;
     const Name boneName = hit.boneName;
@@ -40,9 +40,13 @@ void TurnAround(HitResult& hit) noexcept {
     hit.myItem = item;
     hit.myBoneName = boneName;
     hit.faceIndex = NoHitFaceIndex;
+    hit.body = {};
+    hit.triangleWeights = Vec3::Zero();
     hit.elementIndex = 0;
     hit.physicalMaterial = {};
     hit.surfaceType = 0;
+    hit.friction = 0.0;
+    hit.restitution = 0.0;
 }
 
 } // namespace

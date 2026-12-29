@@ -12,6 +12,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothingDataCopy.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
 #include <MeshSource/MeshSourceValidation.h>
 #include <Object/ObjectRegistry.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
@@ -46,7 +47,7 @@ struct InternedNames {
     explicit InternedNames(Allocator& allocator) noexcept
         : slots(allocator), imported(allocator), sockets(allocator), socketBones(allocator),
           screens(allocator), removes(allocator), prioritizes(allocator), profiles(allocator),
-          curves(allocator) {
+          curves(allocator), regions(allocator) {
     }
 
     Array<Name> slots;
@@ -59,6 +60,7 @@ struct InternedNames {
     Array<Array<Name>> prioritizes;
     Array<SkinWeightProfileInfo> profiles;
     Array<SkeletonCurveInfo> curves;
+    Array<SkeletalMeshSamplingRegion> regions;
 };
 
 // 열린 머티리얼 참조다(null id면 비움).
@@ -202,6 +204,71 @@ Result<void> InternCurves(AssetImportContext& context, NamePool& names,
     return Result<void>::Success();
 }
 
+// 빈 text는 None이고 나머지는 intern한다(실패는 InvalidSetting — detail).
+Result<Name> InternOptional(AssetImportContext& context, NamePool& names, StringView text,
+                            uint64 detail) noexcept {
+    if (text.IsEmpty()) {
+        return Result<Name>::Success(Name{});
+    }
+
+    return InternChecked(context, names, text, detail);
+}
+
+// 표본 영역을 만든다(Plume 9.21.7절 — 이름·필터 이름 intern, detail = 영역 번호). 뼈·슬롯 이름이
+// 메시에 없어도 받는다(쿠킹이 영역 경고로 알린다 — UE도 편집기에서 받는다).
+Result<void> InternRegions(AssetImportContext& context, NamePool& names,
+                           Span<const SkeletalMeshImportRegion> regions, Allocator& allocator,
+                           Array<SkeletalMeshSamplingRegion>& out) noexcept {
+    if (!out.TryReserve(regions.Size())) {
+        return OutOfMemory(context);
+    }
+
+    for (usize index = 0; index < regions.Size(); ++index) {
+        const SkeletalMeshImportRegion& source = regions[index];
+        SkeletalMeshSamplingRegion region(allocator);
+        auto name = InternOptional(context, names, source.name, index);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        region.name = name.Value();
+        region.lodIndex = source.lodIndex;
+        region.supportUniformlyDistributedSampling = source.supportUniformlyDistributedSampling;
+        if (!region.materialFilters.TryReserve(source.materialFilters.Size()) ||
+            !region.boneFilters.TryReserve(source.boneFilters.Size())) {
+            return OutOfMemory(context);
+        }
+
+        for (const StringView material : source.materialFilters) {
+            auto slot = InternOptional(context, names, material, index);
+            if (!slot) {
+                return Result<void>::Failure(slot.Error());
+            }
+
+            SkeletalMeshSamplingMaterialFilter filter;
+            filter.materialName = slot.Value();
+            (void)region.materialFilters.TryPushBack(filter);
+        }
+
+        for (const SkeletalMeshImportBoneFilter& bone : source.boneFilters) {
+            auto boneName = InternOptional(context, names, bone.boneName, index);
+            if (!boneName) {
+                return Result<void>::Failure(boneName.Error());
+            }
+
+            SkeletalMeshSamplingBoneFilter filter;
+            filter.boneName = boneName.Value();
+            filter.includeOrExclude = bone.includeOrExclude;
+            filter.applyToChildren = bone.applyToChildren;
+            (void)region.boneFilters.TryPushBack(filter);
+        }
+
+        (void)out.TryPushBack(Move(region));
+    }
+
+    return Result<void>::Success();
+}
+
 // 이름 검증과 intern(6.7.3절 5 — 슬롯·소켓(본은 메시 본)·LOD 본 목록·프로필·프로파일 키).
 Result<void> InternNames(AssetImportContext& context, NamePool& names,
                          const SkeletalMeshImportSpec& spec, const BoneHierarchy& bones,
@@ -312,6 +379,11 @@ Result<void> InternNames(AssetImportContext& context, NamePool& names,
     }
 
     if (auto made = InternProfiles(context, names, spec.minLodPerPlatform, minLod.perPlatform, 0);
+        !made) {
+        return made;
+    }
+
+    if (auto made = InternRegions(context, names, spec.samplingRegions, allocator, out.regions);
         !made) {
         return made;
     }
@@ -692,8 +764,9 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
     }
 
-    // 메시 물리 에셋이다(보존 재임포트면 옛 참조를 둔다).
+    // 메시 물리 에셋과 LOD 설정 에셋이다(보존 재임포트면 옛 참조를 둔다).
     ObjectHandle physics{};
+    ObjectHandle lodSettings{};
     if (!keepSettings) {
         auto opened = OpenTyped(context, spec.physicsAsset, TypeIdOf<PhysicsAsset>(),
                                 spec.slots.Size() * ReferencesPerSlot + 1);
@@ -702,6 +775,13 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         }
 
         physics = opened.Value();
+        auto settings = OpenTyped(context, spec.lodSettings, TypeIdOf<SkeletalMeshLodSettings>(),
+                                  spec.slots.Size() * ReferencesPerSlot + 2);
+        if (!settings) {
+            return Result<void>::Failure(settings.Error());
+        }
+
+        lodSettings = settings.Value();
     }
 
     // 2. 스켈레톤(보조 출력·참조·본 더하기).
@@ -773,9 +853,13 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
         lod.screenSize = Move(interned.screens[index]);
         lod.lodHysteresis = source.lodHysteresis;
         lod.weightOfPrioritization = source.weightOfPrioritization;
+        lod.supportUniformlyDistributedSampling = source.supportUniformlyDistributedSampling;
         lod.bonesToRemove = Move(interned.removes[index]);
         lod.bonesToPrioritize = Move(interned.prioritizes[index]);
         if (!lod.lodMaterialMap.TryAppend(source.lodMaterialMap) ||
+            !lod.sectionsToPrioritize.TryAppend(source.sectionsToPrioritize) ||
+            !lod.bakePose.TryAssign(source.bakePose, {}) ||
+            !lod.bakePoseOverride.TryAssign(source.bakePoseOverride, {}) ||
             (!keepSettings && !lod.clothBindings.TryAppend(source.clothBindings))) {
             return OutOfMemory(context);
         }
@@ -851,10 +935,12 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
 
         lod.lodHysteresis = old.lodHysteresis;
         lod.weightOfPrioritization = old.weightOfPrioritization;
+        lod.supportUniformlyDistributedSampling = old.supportUniformlyDistributedSampling;
         step = mesh_import::CopyPerPlatform(old.screenSize, lod.screenSize);
         lod.lodMaterialMap.Clear();
         lod.bonesToRemove.Clear();
         lod.bonesToPrioritize.Clear();
+        lod.sectionsToPrioritize.Clear();
         if (step) {
             step = lod.lodMaterialMap.TryAppend(old.lodMaterialMap.View());
         }
@@ -869,6 +955,18 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
 
         if (step) {
             step = lod.bonesToPrioritize.TryAppend(old.bonesToPrioritize.View());
+        }
+
+        if (step) {
+            step = lod.sectionsToPrioritize.TryAppend(old.sectionsToPrioritize.View());
+        }
+
+        if (step) {
+            step = lod.bakePose.TryAssign(old.bakePose);
+        }
+
+        if (step) {
+            step = lod.bakePoseOverride.TryAssign(old.bakePoseOverride);
         }
 
         // 옛 천 바인딩(같은 원본 LOD 번호 — UE RestoreClothingFromBackup).
@@ -999,6 +1097,10 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     }
 
     if (step && !keepSettings) {
+        step = registry.SetReference(access, output, mesh.lodSettings, lodSettings);
+    }
+
+    if (step && !keepSettings) {
         step = WriteCloths(registry, access, output, mesh.clothing, cloths);
     }
 
@@ -1018,6 +1120,7 @@ Result<void> ImportSkeletalMesh(AssetImportContext& context, ObjectHandle output
     mesh.skinWeightProfiles = Move(interned.profiles);
     if (!keepSettings) {
         mesh.curves = Move(interned.curves);
+        mesh.samplingRegions = Move(interned.regions);
         mesh.positiveBoundsExtension = spec.positiveBoundsExtension;
         mesh.negativeBoundsExtension = spec.negativeBoundsExtension;
         minLod.defaultValue = spec.minLod;

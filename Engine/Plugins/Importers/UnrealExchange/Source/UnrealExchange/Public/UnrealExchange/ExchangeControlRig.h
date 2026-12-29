@@ -16,10 +16,10 @@
 #include <UnrealExchange/ExchangeSettings.h>
 
 // 교환 Control Rig(UE UControlRigBlueprint, UControlRigRuntimeAsset) → ControlRig
-// 변환이다(Docs/Design/UnrealExchange 27.4절). 임포터 unreal_control_rig가 문서를 검사한 뒤 값을
+// 변환이다(Docs/Design/UnrealExchange 28.4절). 임포터 unreal_control_rig가 문서를 검사한 뒤 값을
 // 모두 읽고(Build), 성공하면 출력에 쓴다(Write). 계층, 컨트롤, 커넥터, 변수, 이벤트
 // 그래프, 함수, 조립 rig의 모듈을 옮긴다. 옮기지 못한 노드가 있으면 이벤트의 실행 줄을
-// 끊는다(27.9절). 그래프가 없어도 빈 주 그래프를 둔다. 주 그래프가 없으면 컴파일되지 않는다.
+// 끊는다(28.9절). 그래프가 없어도 빈 주 그래프를 둔다. 주 그래프가 없으면 컴파일되지 않는다.
 //
 //   ExchangeControlRigInput input{&asset, &options->references, &context.Registry(),
 //                                 context.Access()};

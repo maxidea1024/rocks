@@ -43,7 +43,7 @@ void LayeredGlintPackingProbe(uint3 thread : SV_DispatchThreadID) {
     LayeredHeader header;
     header.kind = LayeredKindComplex;
     header.flags = 0u;
-    header.ambientOcclusion = 1.0;
+    header.occlusionCode = 1.0;
     header.closureCount = 2u;
     header.basisCount = 1u;
     header.basisTypes = 0u;

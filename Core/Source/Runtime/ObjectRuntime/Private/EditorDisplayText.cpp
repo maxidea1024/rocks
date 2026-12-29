@@ -82,6 +82,20 @@ bool DeclaresField(const TypeSchema& declaring, const FieldSchema& field) noexce
     return false;
 }
 
+bool DeclaresEditorButton(const TypeSchema& declaring, const EditorButtonMeta& button) noexcept {
+    if (declaring.editor == nullptr) {
+        return false;
+    }
+
+    for (const EditorButtonMeta& candidate : declaring.editor->buttons) {
+        if (candidate.function == button.function) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 원문이 비면 빈 Text, 아니면 메타데이터 Text다(도움말이 없는 항목).
 Result<Text> MetadataOrEmpty(TextId id, StringView source) noexcept {
     if (source.IsEmpty()) {
@@ -122,6 +136,9 @@ Result<void> AssignDisplayText(StringView text, Out& out) noexcept {
     return Result<void>::Success();
 }
 
+// 이 값부터는 여러 byte UTF-8 글자의 조각이다.
+constexpr uint8 NameAsciiLimit = 0x80;
+
 // DefaultDisplayName의 본문이다(out은 String 또는 StringBuilder).
 template <typename Out>
 Result<void> BuildDefaultDisplayName(StringView toolName, Out& out) noexcept {
@@ -142,6 +159,27 @@ Result<void> BuildDefaultDisplayName(StringView toolName, Out& out) noexcept {
     const usize count = toolName.ByteCount();
     for (usize index = 0; index < count; ++index) {
         char character = chars[index];
+        // ASCII 밖의 글자는 대소문자·숫자가 아니라 그대로다. 이어진 byte를 통째로 붙인다(하나씩
+        // 붙이면 잘못된 UTF-8로 거절된다).
+        usize plain = index;
+        while (plain < count && static_cast<uint8>(chars[plain]) >= NameAsciiLimit) {
+            ++plain;
+        }
+
+        if (plain != index) {
+            if (auto added = out.TryAppend(StringView(chars + index, plain - index)); !added) {
+                out.Clear();
+                return added;
+            }
+
+            wasSpace = false;
+            wasOpenParen = false;
+            wasNumber = false;
+            wasMinusSign = false;
+            index = plain - 1;
+            continue;
+        }
+
         const bool lower = IsNameLower(character);
         const bool upper = IsNameUpper(character);
         const bool digit = IsNameDigit(character);
@@ -210,6 +248,15 @@ Result<void> BuildTypeDisplayName(const TypeSchema& schema, Out& out) noexcept {
 }
 
 template <typename Out>
+Result<void> BuildEditorButtonDisplayName(const EditorButtonMeta& button, Out& out) noexcept {
+    if (button.displayName.Size() != 0) {
+        return AssignDisplayText(DisplayTextView(button.displayName), out);
+    }
+
+    return BuildDefaultDisplayName(DisplayTextView(button.name), out);
+}
+
+template <typename Out>
 Result<void> BuildEnumDisplayName(const EnumSchema& schema, Out& out) noexcept {
     if (schema.editor != nullptr && schema.editor->displayName.Size() != 0) {
         return AssignDisplayText(DisplayTextView(schema.editor->displayName), out);
@@ -256,6 +303,10 @@ Result<void> FieldDisplayNameSource(const FieldSchema& field, String& out) noexc
 
 Result<void> TypeDisplayNameSource(const TypeSchema& schema, String& out) noexcept {
     return BuildTypeDisplayName(schema, out);
+}
+
+Result<void> EditorButtonDisplayNameSource(const EditorButtonMeta& button, String& out) noexcept {
+    return BuildEditorButtonDisplayName(button, out);
 }
 
 Result<void> EnumDisplayNameSource(const EnumSchema& schema, String& out) noexcept {
@@ -319,6 +370,28 @@ Result<Text> TypeDisplayName(const TypeSchema& schema) noexcept {
 Result<Text> TypeHelp(const TypeSchema& schema) noexcept {
     return MetadataOrEmpty(MetadataTextId(schema.id, Guid{}, MetadataTextKind::TypeHelp),
                            TypeHelpSource(schema));
+}
+
+Result<Text> EditorButtonDisplayName(const TypeSchema& declaring,
+                                     const EditorButtonMeta& button) noexcept {
+    if (!DeclaresEditorButton(declaring, button)) {
+        return Result<Text>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return MetadataFromSource(
+        MetadataTextId(declaring.id, button.function, MetadataTextKind::FunctionDisplayName),
+        [&button](auto& source) { return BuildEditorButtonDisplayName(button, source); });
+}
+
+Result<Text> EditorButtonHelp(const TypeSchema& declaring,
+                              const EditorButtonMeta& button) noexcept {
+    if (!DeclaresEditorButton(declaring, button)) {
+        return Result<Text>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return MetadataOrEmpty(
+        MetadataTextId(declaring.id, button.function, MetadataTextKind::FunctionHelp),
+        DisplayTextView(button.help));
 }
 
 Result<Text> EnumDisplayName(const EnumSchema& schema) noexcept {

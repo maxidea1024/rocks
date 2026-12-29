@@ -451,6 +451,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideSpecularProfile",
+      "id": "081c4a6ac64b40fab83565cf6e9c18d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialInstanceObject::overrideSubsurfaceProfile",
       "id": "3fc240875d8a4bfc9ec72e682244d822",
       "aliases": [],
@@ -542,6 +549,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::specularProfile",
+      "id": "d6740043eae446e68fb0920cb714085e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::MaterialInstanceObject::subsurfaceProfile",
       "id": "6d220d4b5f4d48fdbe0a433f104b77b6",
       "aliases": [],
@@ -579,6 +593,13 @@
       "kind": "field",
       "name": "rocks::editor::MaterialInstanceObject::usesRefraction",
       "id": "0fa9afcf1d894d3cb022143c6c546d8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::usesSpecularProfile",
+      "id": "632cbebdaeee4a3cb022d324c9407197",
       "aliases": [],
       "retired": false
     },
@@ -705,6 +726,13 @@
       "kind": "field",
       "name": "rocks::editor::MaterialParameterObject::vector",
       "id": "a6b59bf918c247bbb5c310420e84977f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::virtualTexture",
+      "id": "c0ac501ab66f42a7ba7012573fce36fd",
       "aliases": [],
       "retired": false
     },

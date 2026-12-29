@@ -8,7 +8,9 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Worlds/EditorWorldView.h>
 #include <Localization/Loc.h>
+#include <Platform/Clock.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
@@ -60,6 +62,9 @@ constexpr TextLiteral FooterShowingSelectedText =
 
 // 메뉴 Rename 뒤 행이 생기기를 기다리는 프레임 수다(넘으면 Warning — 견본과 같다).
 constexpr uint32 PendingRenameMaxFrames = 8;
+// 게임 도중에는 다시 만드는 데 든 시간의 이 배만큼 쉰 뒤에 다시 만든다. 큰 World에서도 목록이
+// 프레임 시간의 10분의 1을 넘게 쓰지 않는다.
+constexpr uint64 GameRebuildRest = 10;
 
 ui::StackSlot OutlinerPaddedSlot() noexcept {
     return {.before = OutlinerBarPadding.y,
@@ -75,7 +80,8 @@ OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
                            EditorAssetSession* assets) noexcept
     : Element(allocator), allocator_(allocator), session_(session), worldSource_(worldSource),
       assets_(assets), shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator),
-      classIcons_(allocator), syncedActors_(allocator), ownSelection_(allocator),
+      levelScriptEvents_(allocator), classIcons_(allocator), deletion_(allocator),
+      syncedActors_(allocator), ownSelection_(allocator), collapsed_(allocator),
       expandedBeforeFilter_(allocator) {
 }
 
@@ -366,7 +372,10 @@ void OutlinerView::OnWorldReleasing(EditorWorldSource&) noexcept {
     visibilitySortPending_ = false;
     // 앞 World에 대한 물음이다.
     CloseEditConfirm();
+    deletion_.Close();
     StopWatchingDocument();
+    releasedTryout_ = ShowsTryout();
+    RememberCollapsed();
 }
 
 void OutlinerView::OnWorldChanged(EditorWorldSource&) noexcept {
@@ -379,15 +388,57 @@ void OutlinerView::OnWorldChanged(EditorWorldSource&) noexcept {
     ownSelection_.Clear();
     model_.KeepFolder(Guid{});
     WatchHoverExpand(OutlinerNoItem);
+    // 편집 World와 게임 World를 오가면 접힘과 스크롤을 지킨다. 게임이 맵을 옮겨도 편집 World의
+    // 접힘은 남는다. 다른 레벨을 열면 새로 시작한다.
+    worldSwitched_ = releasedTryout_ || ShowsTryout();
+    if (!worldSwitched_) {
+        collapsed_.Clear();
+    }
+
+    gameRebuildPending_ = false;
+    nextGameRebuild_ = 0;
     WatchDocument();
     ScheduleRebuild(true);
 }
 
-void OutlinerView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
-    ScheduleRebuild(false);
+void OutlinerView::OnWorldAdvanced(EditorWorldSource&, bool structureChanged) noexcept {
+    if (structureChanged || gameRebuildPending_) {
+        ScheduleGameRebuild();
+    }
 }
 
-void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent&) noexcept {
+void OutlinerView::ScheduleGameRebuild() noexcept {
+    gameRebuildPending_ = true;
+    if (rebuildPending_) {
+        return;
+    }
+
+    // 탭이 숨어 있으면 다시 보일 때까지 미룬다(게임 프레임마다 다시 묻는다).
+    if (auto started = StartFrameWork(); !started && started.Error() != ErrorCode::NotReady) {
+        Log::Warning(LogLevelEditor,
+                     "The Outliner could not schedule listing the game actors ({Error})",
+                     ErrorCodeName(started.Error()));
+    }
+}
+
+bool OutlinerView::ShowsTryout() const noexcept {
+    return worldView_ != nullptr && worldView_->ShowsTryout();
+}
+
+bool OutlinerView::AllowsStructure() const noexcept {
+    return Target().AllowsStructure();
+}
+
+void OutlinerView::OnRevisionChanged(const EditDocument&, uint64) noexcept {
+    // 게임 World에서는 값만 바뀐다. 끌어서 고치는 동안 큰 목록을 프레임마다 다시 만들지 않는다.
+    if (ShowsTryout()) {
+        ScheduleGameRebuild();
+    } else {
+        ScheduleRebuild(false);
+    }
+}
+
+void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent& event) noexcept {
     // Outliner가 보낸 선택은 트리가 이미 보인다 — 트리에만 있는 고름(World 줄·폴더)을 남긴다.
     if (applyingSelection_) {
         RememberSyncedActors();
@@ -400,7 +451,8 @@ void OutlinerView::OnSelectionChanged(const SelectionSet&, const SelectionEvent&
 
     // 밖에서 바뀐 선택(배치·다른 보기·Undo)이면 다시 만든 뒤 마지막 고른 항목을 보이게 굴린다(UE
     // SSceneOutliner::OnLevelSelectionChanged → ScrollItemIntoView, 36장 36.3절 17).
-    if (applyingSelection_) {
+    // 게임이 고른 Actor를 지워 선택에서 빠진 것은 사용자가 고른 것이 아니다.
+    if (applyingSelection_ || event.cause == SelectionCause::Prune) {
         return;
     }
 
@@ -478,7 +530,8 @@ Result<void> OutlinerView::StartFrameWork() noexcept {
 }
 
 void OutlinerView::RunFrameWork() noexcept {
-    if (rebuildPending_) {
+    if (rebuildPending_ ||
+        (gameRebuildPending_ && platform::MonotonicTicks() >= nextGameRebuild_)) {
         Rebuild();
     }
 
@@ -503,7 +556,7 @@ void OutlinerView::RunFrameWork() noexcept {
 
     // 타이머 콜백 안에서 토큰을 놓아도 된다(다음 프레임부터 멈춘다).
     if (!rebuildPending_ && !pendingReveal_ && !pendingExpand_ && !pendingRename_ &&
-        !pendingFolder_ && !revealSelectionPending_) {
+        !pendingFolder_ && !revealSelectionPending_ && !gameRebuildPending_) {
         frameTimer_.Reset();
     }
 }
@@ -527,7 +580,7 @@ void OutlinerView::ScheduleRebuild(bool levelChanged) noexcept {
 }
 
 void OutlinerView::FlushRebuild() noexcept {
-    if (rebuildPending_) {
+    if (rebuildPending_ || gameRebuildPending_) {
         Rebuild();
     }
 
@@ -539,17 +592,22 @@ void OutlinerView::FlushRebuild() noexcept {
 void OutlinerView::Rebuild() noexcept {
     const bool levelChanged = levelChangedPending_;
     rebuildPending_ = false;
+    gameRebuildPending_ = false;
     levelChangedPending_ = false;
     if (!tree_) {
         return;
     }
+
+    const uint64 started = platform::MonotonicTicks();
 
     World* world = worldSource_.GetWorld();
     const bool open = world != nullptr && worldSource_.IsOpen();
     if (open) {
         String levelName(allocator_);
         LevelName(levelName);
-        if (auto rebuilt = model_.Rebuild(*world, worldSource_.Level(), levelName.View());
+        const World* editWorld = ShowsTryout() ? worldView_->EditorSource().GetWorld() : nullptr;
+        if (auto rebuilt =
+                model_.Rebuild(*world, worldSource_.Level(), levelName.View(), editWorld);
             !rebuilt) {
             Log::Warning(LogLevelEditor, "The Outliner could not list the level actors ({Error})",
                          ErrorCodeName(rebuilt.Error()));
@@ -569,13 +627,59 @@ void OutlinerView::Rebuild() noexcept {
         // World 줄은 자식이 없어도(빈 레벨) 펼쳐 둔다 — 놓는 Actor가 바로 보인다(UE World 줄
         // 처음 펼침, 41장 41.4절 1). ExpandAll은 자식이 있는 마디만 펼친다.
         WarnOutlinerFailure(tree_->SetExpanded(OutlinerWorldItemKey, true), "expand the World row");
-        WarnOutlinerFailure(tree_->SetScrollOffset(0), "scroll to the top");
+        if (!worldSwitched_) {
+            WarnOutlinerFailure(tree_->SetScrollOffset(0), "scroll to the top");
+        } else if (!model_.IsFiltering()) {
+            // 검색 중이면 맞는 줄을 접어 가리지 않는다.
+            RestoreCollapsed();
+        }
+
+        worldSwitched_ = false;
     }
 
     // 지워진 항목·새 레벨의 선택을 문서 선택으로 맞춘다.
     ExpandPendingParent();
     SyncTreeSelection();
     UpdateFooter();
+    const uint64 now = platform::MonotonicTicks();
+    nextGameRebuild_ = now + (now - started) * GameRebuildRest;
+}
+
+void OutlinerView::RememberCollapsed() noexcept {
+    if (!releasedTryout_) {
+        collapsed_.Clear();
+    }
+
+    // 검색 중의 펼침은 사용자가 정한 것이 아니다.
+    if (worldView_ == nullptr || !tree_ || model_.IsFiltering()) {
+        return;
+    }
+
+    const auto remember = [this](uint64 key) noexcept {
+        if (tree_->IsExpanded(key)) {
+            (void)collapsed_.Erase(key);
+            return true;
+        }
+
+        return collapsed_.Add(key).IsOk();
+    };
+    bool stored = !model_.HasWorldItem() || remember(OutlinerWorldItemKey);
+    for (uint32 i = 0; stored && i < model_.ItemCount(); ++i) {
+        stored = model_.ChildCount(i) == 0 || remember(model_.Item(i).key);
+    }
+
+    if (!stored) {
+        Log::Warning(LogLevelEditor, "The Outliner expansion could not be remembered");
+        collapsed_.Clear();
+    }
+}
+
+void OutlinerView::RestoreCollapsed() noexcept {
+    for (const uint64 key : collapsed_) {
+        if (key == OutlinerWorldItemKey || model_.FindByKey(key) != OutlinerNoItem) {
+            WarnOutlinerFailure(tree_->SetExpanded(key, false), "restore a collapsed row");
+        }
+    }
 }
 
 void OutlinerView::ShowLevel(bool open) noexcept {
@@ -740,7 +844,8 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     Array<uint64> wanted(allocator_);
     usize treeActorKeys = 0;
     for (const uint64 key : tree_->SelectedKeys()) {
-        treeActorKeys += model_.IsActor(model_.FindByKey(key)) ? 1u : 0u;
+        const uint32 index = model_.FindByKey(key);
+        treeActorKeys += model_.IsActor(index) || model_.IsLevelScript(index) ? 1u : 0u;
     }
 
     bool same = DocumentSelectionKeys(wanted) && wanted.Size() == treeActorKeys;

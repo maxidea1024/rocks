@@ -556,6 +556,9 @@ bool ScreenRenderer::FinishFrame(render::RenderFrameContext& context, render::Re
             captureWidth_ = width_;
             captureHeight_ = height_;
             capturedTerrainShadows_[slot] = terrainShadows;
+            capturedVolumeLightmaps_[slot] = scenes.IsEmpty()
+                                                 ? render::VolumeLightmapStats{}
+                                                 : scenes_.VolumeLightmapStatsOf(scenes[0].scene);
             capturedTerrainRows_[slot] = frameTerrainRows_;
             ++stats_.captures;
             WriteVideoFrame(pixels);

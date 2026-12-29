@@ -1,4 +1,5 @@
 #include "MaterialCookLog.h"
+#include "MaterialPrerequisiteReport.h"
 #include "MaterialTranslationGather.h"
 
 #include <Base/Compiler.h>
@@ -25,6 +26,7 @@
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialCompiler/MaterialTranslationRuleVersion.h>
 #include <MaterialCompiler/MaterialTranslator.h>
+#include <Material/MaterialPrerequisiteCheck.h>
 #include <Material/MaterialReferenceTables.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
 #include <MaterialCook/MaterialCookFormats.h>
@@ -49,6 +51,7 @@
 #include <Material/SpecularProfile.generated.h>
 #include <Material/ToonProfile.generated.h>
 #include <Texture/SparseVolumeTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
 #include <Texture/Texture.generated.h>
 #include <Base/InitializerList.h>
 #include <ShaderCore/ShaderType.h>
@@ -677,6 +680,7 @@ private:
         input.overridesLayers = OverridesLayers();
         input.layerWeights = LayerWeights();
         input.sparseVolumeTextures = sources_.SparseVolumeTextures();
+        input.virtualTextures = sources_.VirtualTextures();
         input.previewNode = viewedNode_;
         input.nodes = &catalog_.Nodes();
         material::MaterialTranslation translation(allocator_);
@@ -1199,8 +1203,9 @@ MaterialCookProcessor::ClassifyBuildDependency(const AssetIndexEntry& entry,
     }
 
     for (const TypeId referenced :
-         {TypeIdOf<Texture>(), TypeIdOf<SparseVolumeTexture>(), TypeIdOf<ParameterCollection>(),
-          TypeIdOf<SubsurfaceProfile>(), TypeIdOf<ToonProfile>(), TypeIdOf<SpecularProfile>()}) {
+         {TypeIdOf<Texture>(), TypeIdOf<SparseVolumeTexture>(), TypeIdOf<RuntimeVirtualTexture>(),
+          TypeIdOf<ParameterCollection>(), TypeIdOf<SubsurfaceProfile>(), TypeIdOf<ToonProfile>(),
+          TypeIdOf<SpecularProfile>()}) {
         if (type.Value().IsA(referenced)) {
             return CookDependencyRule::Follow;
         }
@@ -1257,6 +1262,30 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
                 return CookFail(context, AssetDiagnosticCode::None, added.Error());
             }
         }
+    }
+
+    return Result<void>::Success();
+}
+
+// 아직 효과가 없는 속성의 검사다(12.8절 개정 208 — T는 Material 또는 MaterialInstance). 묶음만 다시
+// 만드는 편집기(cooking = false)는 경고만 하고 계속한다.
+template <typename T>
+Result<void> CheckPrerequisites(CookContext& context, const T& object, bool cooking) noexcept {
+    Array<MaterialPrerequisiteUse> uses(*context.allocator);
+    if (auto collected = CollectUsedPrerequisites(object, uses); !collected) {
+        return CookFail(context, AssetDiagnosticCode::None, collected.Error());
+    }
+
+    auto blocked = detail::ReportMaterialPrerequisites(context, uses.View(), cooking);
+    if (!blocked) {
+        return CookFail(context, AssetDiagnosticCode::None, blocked.Error());
+    }
+
+    if (blocked.Value()) {
+        return CookFail(context, AssetDiagnosticCode::MaterialTranslationFailed,
+                        ErrorCode::InvalidArgument,
+                        context.entry != nullptr ? context.entry->id : AssetId{},
+                        static_cast<uint64>(material::MaterialDiagnosticCode::PrerequisiteMissing));
     }
 
     return Result<void>::Success();
@@ -1330,6 +1359,24 @@ MaterialCookProcessor::RunInstance(CookContext& context, ObjectHandle asset,
     MaterialCookRun run(context, catalog, attributes_, *objectAllocator);
     if (auto added = AddProfileTargets(context, formats_, renderPaths_, run); !added) {
         return added;
+    }
+
+    // 변형이 아니어도 자기 값을 검사한다(부모 값은 부모의 쿠킹이 검사한다).
+    if (run.HasTargets()) {
+        auto borrowed = registry.Resolve<MaterialInstance>(access, asset);
+        if (!borrowed) {
+            return CookFail(context, AssetDiagnosticCode::None, borrowed.Error());
+        }
+
+        auto pointer = borrowed.Value().Get();
+        if (!pointer) {
+            return CookFail(context, AssetDiagnosticCode::None, pointer.Error());
+        }
+
+        if (auto checked = CheckPrerequisites(context, *pointer.Value(), bundlesOut == nullptr);
+            !checked) {
+            return checked;
+        }
     }
 
     // 2·4–8. 변형이면 루트 Material의 읽기 borrow 동안 모으기·번역·파라미터
@@ -1525,6 +1572,11 @@ Result<void> MaterialCookProcessor::Run(CookContext& context,
         const Material& material = *pointer.Value();
         run.SelectViewedNode(material);
         if (run.HasTargets()) {
+            if (auto checked = CheckPrerequisites(context, material, bundlesOut == nullptr);
+                !checked) {
+                return checked;
+            }
+
             if (auto gathered = run.Gather(asset.Value(), material); !gathered) {
                 return gathered;
             }

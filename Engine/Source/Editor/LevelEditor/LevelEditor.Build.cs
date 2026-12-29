@@ -28,8 +28,9 @@ public sealed class LevelEditor : EngineModuleRules
     // PlatformWindow also answers the remote session check for the initial Realtime value (section 37.12 item 7).
     // WorldIntegration: viewport picking maps render instance ids to components and the selection outline marks components (section 42.9 items 4-5).
     // UiWorld: the debug text element drawn over the level viewport (section 37.19).
+    // SparksTools: the level script commands find script files and check new ones (Docs/Design/LevelScript section 11.10 LS4c4).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
-         "PlatformWindow", "Config", "ReflectionText", "Gameplay", "LevelAssets", "SettingsEditor", "EditorViewport", "RenderData",
-         "WorldIntegration", "UiWorld"];
+         "PlatformWindow", "Config", "ReflectionText", "Gameplay", "LevelAssets", "SettingsEditor", "EditorViewport", "RenderData", "ObjectSerialization",
+         "Renderer", "WorldIntegration", "UiWorld", "SparksTools"];
 }

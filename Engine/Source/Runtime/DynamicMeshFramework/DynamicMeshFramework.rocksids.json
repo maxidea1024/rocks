@@ -52,6 +52,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DynamicMeshComponent::disableUvHitResults_",
+      "id": "ed9c53b358f3459c967ffbbe57fb1394",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DynamicMeshComponent::flatShading_",
       "id": "f6bbe771635b4de19a72fdec57423794",
       "aliases": [],
@@ -152,6 +159,13 @@
       "kind": "function",
       "name": "rocks::DynamicMeshComponent::DefersCollisionUpdates",
       "id": "503c0dc231e943718612f48a5cfb0ebd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::DisablesUvHitResults",
+      "id": "c23dc5bc54584688b9c8b71eba31901f",
       "aliases": [],
       "retired": false
     },
@@ -278,6 +292,13 @@
       "kind": "function",
       "name": "rocks::DynamicMeshComponent::SetDeferCollisionUpdates",
       "id": "e9999a1c190e43cb966ac607cb86b035",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::DynamicMeshComponent::SetDisableUvHitResults",
+      "id": "0bb75da7d30b475a8d2d067c71baa5ca",
       "aliases": [],
       "retired": false
     },

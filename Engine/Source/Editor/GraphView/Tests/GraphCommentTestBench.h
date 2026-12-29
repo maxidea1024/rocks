@@ -2,11 +2,14 @@
 
 #include "GraphCanvasTestBench.h"
 #include "GraphForwardingModel.h"
+#include "../../../Runtime/UiFramework/Tests/TextInputTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphNodeElement.h>
 #include <NodeGraph/GraphClone.h>
+#include <UiFramework/Controls/EditableText.h>
+#include <UiFramework/Controls/EditableTextBox.h>
 
 // 캔버스 주석 상자 시험의 대역이다(Docs/Design/NodeGraph 11.4.12절): 겹친 주석 둘과 그 안팎의 노드,
 // 포인터·키 조작, 문서 상태 읽기.
@@ -135,6 +138,31 @@ struct CommentBench {
         }
 
         return bench.Paint();
+    }
+
+    // 텍스트 입력 서비스를 붙인다. Compose 전에 부른다.
+    bool UseTextInput() noexcept {
+        auto made = SharedPtr<ui::CompletingTextInput>::TryMake(bench.env.allocator);
+        if (!made || !bench.app.SetTextInputService(made.Value())) {
+            return false;
+        }
+
+        textInput = made.Value();
+        return true;
+    }
+
+    // 열린 칸의 글을 모두 지우고 "xy"까지 친 뒤 'z'를 조합하는 중으로 둔다.
+    bool Compose(ui::EditableTextBox* box) noexcept {
+        if (box == nullptr || !Type("xy")) {
+            return false;
+        }
+
+        ui::EditableText& editor = box->Editor();
+        const char16_t composing[] = {u'z'};
+        editor.BeginComposition();
+        editor.SetText(2, 0, composing);
+        editor.UpdateCompositionRange(2, 1);
+        return editor.IsComposing() && editor.GetText() == "xy";
     }
 
     // 문서의 주석 글이 expected인지다.
@@ -388,6 +416,7 @@ struct CommentBench {
 
     CanvasBench bench;
     SharedPtr<GraphForwardingModel> model;
+    SharedPtr<ui::CompletingTextInput> textInput;
     uint32 changes = 0;
     bool ok = false;
 };

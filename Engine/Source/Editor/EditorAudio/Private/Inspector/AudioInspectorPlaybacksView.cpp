@@ -9,11 +9,11 @@
 #include "AudioInspectorSession.h"
 #include "AudioInspectorTable.h"
 #include "AudioInspectorText.h"
+#include "../EditorClipboard.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
-#include <PlatformWindow/Clipboard.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Style.h>
 #include <UiFramework/Application/Platform.h>
@@ -180,7 +180,7 @@ Result<void> AudioInspectorPlaybacksView::Initialize() noexcept {
     }
 
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
-    auto menu = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
+    auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
     if (!stack || !menu) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -215,10 +215,8 @@ Result<void> AudioInspectorPlaybacksView::BuildBar(ui::VerticalStack& stack) noe
     auto content = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
     auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto label = ui::MakePlainLabel(allocator_, shaper_, StatesText, ui::NormalFontSize);
-    auto search = SharedPtr<ui::SearchBox>::TryMake(
-        allocator_, allocator_, shaper_,
-        ui::Platform{.readClipboardText = &platform::ReadClipboardText,
-                     .writeClipboardText = &platform::WriteClipboardText});
+    auto search = SharedPtr<ui::SearchBox>::TryMake(allocator_, allocator_, shaper_,
+                                                    EditorClipboardPlatform());
     if (!bar || !states || !content || !icon || !label || !search) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }

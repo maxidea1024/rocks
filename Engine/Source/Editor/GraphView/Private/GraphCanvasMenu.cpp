@@ -304,6 +304,7 @@ bool GraphCanvas::PlaceAction(const nodegraph::GraphActionEntry& entry, Vec2 poi
     const Text title = entry.kind == nodegraph::GraphActionKind::Domain
                            ? Text::FromValue(entry.displayName)
                            : Text(Loc("GraphView.AddNode", "Add Node"));
+    const Guid graph = graph_;
     const GraphEditResult result = model->Execute(list, title);
     if (!result.IsSuccess()) {
         // 원인을 알 수 있게 거부 종류와 mutator 사유·실패 명령 번호를 남긴다(NodeGraph 개정 40).
@@ -318,6 +319,12 @@ bool GraphCanvas::PlaceAction(const nodegraph::GraphActionEntry& entry, Vec2 poi
 
     if (model_.Get() == model.Get()) {
         SetSelection(added.View());
+    }
+
+    // 사람이 붙이는 이름이 있으면 바로 고친다(11.4.21절 GD-V162). 통지와 선택 처리기가 모델이나
+    // 그래프를 바꿨을 수 있다.
+    if (model_.Get() == model.Get() && graph_ == graph) {
+        RenameNewNode(added.View(), user);
     }
 
     return true;

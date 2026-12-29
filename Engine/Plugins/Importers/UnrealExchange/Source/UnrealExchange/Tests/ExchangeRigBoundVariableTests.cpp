@@ -3,7 +3,7 @@
 #include <Base/InitializerList.h>
 
 // 교환 Control Rig의 함수가 rig의 변수를 바깥 변수로 쓰는 시험이다(Docs/Design/UnrealExchange
-// 27.11절): 바꿔치는 동안의 입력, 이름이 같은 지역 변수, 값으로도 준 변수, 공개하지 않는 함수.
+// 28.11절): 바꿔치는 동안의 입력, 이름이 같은 지역 변수, 값으로도 준 변수, 공개하지 않는 함수.
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_rig_bound_variable_tests_file {

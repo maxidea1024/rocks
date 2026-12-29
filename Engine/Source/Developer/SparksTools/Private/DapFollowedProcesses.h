@@ -17,7 +17,7 @@ struct DapFollowStep {
     bool gaveUp = false; // 세션을 더하는 대신, 여러 번 부탁해도 붙지 않아 그만둔다
 };
 
-class DapFollowedProcesses final {
+class ROCKS_SPARKSTOOLS_API DapFollowedProcesses final {
 public:
     // 부탁한 세션이 붙지 않으면 이만큼 뒤에 다시 부탁한다(부탁할 때마다 두 배).
     static constexpr uint64 RetryNanoseconds = 10'000'000'000;

@@ -100,6 +100,8 @@ struct GpuSceneLightmap {
     bool present;
     // 고품질(HQ) 인코딩인가다(거짓이면 LQ).
     bool highQuality;
+    // atlas에 하늘 가림이 있는가다(거짓이면 가림이 없다).
+    bool hasSkyOcclusion;
     uint shadowChannelBits;
     float4 coordinateScaleBias;
     float4 scale[2];
@@ -109,10 +111,7 @@ struct GpuSceneLightmap {
 
 // 인스턴스의 라이트맵 행 번호 + 1이다(0이면 라이트맵이 없다). 라이트맵 행은 인스턴스 행의 바로 다음이다.
 uint GpuSceneLightmapRowPlusOne(uint instanceIndex) {
-    const uint flags =
-        (uint)sceneResources_instanceData[instanceIndex * GpuSceneInstanceFloat4Count + GpuSceneCurrentPositionFloat4]
-            .w;
-    return (flags & GpuSceneInstanceFlagLightmap) != 0u ? instanceIndex + 2u : 0u;
+    return (GpuSceneInstanceFlags(instanceIndex) & GpuSceneInstanceFlagLightmap) != 0u ? instanceIndex + 2u : 0u;
 }
 
 // 인스턴스의 메시 라이트맵 UV 채널이다(라이트맵이 없으면 0).
@@ -137,6 +136,7 @@ GpuSceneLightmap LoadGpuSceneLightmap(uint instanceIndex) {
         const uint header = (uint)sceneResources_instanceData[base + GpuSceneLightmapHeaderFloat4].x;
         lightmap.shadowChannelBits = header & GpuSceneLightmapShadowChannelMask;
         lightmap.highQuality = (header & GpuSceneLightmapHighQualityBit) != 0u;
+        lightmap.hasSkyOcclusion = (header & GpuSceneLightmapSkyOcclusionBit) != 0u;
         lightmap.coordinateScaleBias = sceneResources_instanceData[base + GpuSceneLightmapCoordinateFloat4];
         lightmap.scale[0] = sceneResources_instanceData[base + GpuSceneLightmapScaleFloat4];
         lightmap.scale[1] = sceneResources_instanceData[base + GpuSceneLightmapScaleFloat4 + 1u];
@@ -146,6 +146,44 @@ GpuSceneLightmap LoadGpuSceneLightmap(uint instanceIndex) {
     }
 
     return lightmap;
+}
+
+// 밀도 보기가 읽는 라이트맵 자리다(Ignis 14.19.3절). 쓰는 atlas가 없으면 굽기 전 해상도로 정한다.
+struct GpuSceneLightmapTexels {
+    // 라이트맵을 받는 물체인가다(거짓이면 나머지는 0이다).
+    bool present;
+    // 메시의 라이트맵 UV 채널이다.
+    uint texCoordIndex;
+    // 메시 UV → texel의 배율(xy)과 시작(zw)이다.
+    float4 scaleBias;
+    // 쓰는 atlas가 있는가다. 있으면 그 번호와 크기(texel), 없으면 물체의 texel 상태다(Ignis 14.19.6절).
+    bool hasAtlas;
+    uint atlasIndex;
+    uint2 atlasSize;
+    uint objectMark;
+};
+
+GpuSceneLightmapTexels LoadGpuSceneLightmapTexels(uint instanceIndex) {
+    GpuSceneLightmapTexels texels = (GpuSceneLightmapTexels)0;
+    const uint flags = GpuSceneInstanceFlags(instanceIndex);
+    const uint base = (instanceIndex + 1u) * GpuSceneInstanceFloat4Count;
+    if ((flags & (GpuSceneInstanceFlagLightmap | GpuSceneInstanceFlagUnbuiltLightmap)) != 0u) {
+        const uint2 mesh = (uint2)sceneResources_instanceData[base + GpuSceneLightmapMeshFloat4].xy;
+        texels.present = true;
+        texels.texCoordIndex = mesh.x;
+        texels.scaleBias = sceneResources_instanceData[base + GpuSceneLightmapCoordinateFloat4];
+        if ((flags & GpuSceneInstanceFlagLightmap) != 0u) {
+            const float2 atlasSize = sceneResources_instanceData[base + GpuSceneLightmapHeaderFloat4].yz;
+            texels.scaleBias *= atlasSize.xyxy;
+            texels.hasAtlas = true;
+            texels.atlasIndex = mesh.y;
+            texels.atlasSize = (uint2)atlasSize;
+        } else {
+            texels.objectMark = mesh.y;
+        }
+    }
+
+    return texels;
 }
 
 // 편집 Wireframe 색(sRGB 0–1 — Renderer 42.5c절 RN6c)이다. actor float4 w의 정수값 float

@@ -3,6 +3,7 @@
 
 #include <Base/NumericLimits.h>
 #include <GraphicsTypes/PixelFormat.h>
+#include <StaticLighting/Volume/VolumeBrickAtlas.h>
 
 namespace rocks::static_lighting {
 
@@ -94,6 +95,32 @@ bool VolumeBrickLayersEmpty(const VolumeLightmapData& data) noexcept {
     return empty;
 }
 
+// 하위 레벨 자료의 벽돌마다의 색인 자리가 차원 안이고, 벽돌보다 많지 않고, (z, y, x) 순으로 겹치지
+// 않는가다(렌더러가 칸을 이진 탐색한다 — Docs/Design/Ignis 14.17.7절).
+bool VolumeBrickPositionsValid(const VolumeLightmapData& data, int64 paddedBrickSize) noexcept {
+    const uint64 bricks = static_cast<uint64>(data.brickDataDimensions.x / paddedBrickSize) *
+                          static_cast<uint64>(data.brickDataDimensions.y / paddedBrickSize) *
+                          static_cast<uint64>(data.brickDataDimensions.z / paddedBrickSize);
+    if (data.subLevelBrickPositions.IsEmpty() || data.subLevelBrickPositions.Size() > bricks) {
+        return false;
+    }
+
+    const IntVec3* last = nullptr;
+    for (const IntVec3& position : data.subLevelBrickPositions) {
+        if (position.x < 0 || position.y < 0 || position.z < 0 ||
+            position.x >= data.indirectionDimensions.x ||
+            position.y >= data.indirectionDimensions.y ||
+            position.z >= data.indirectionDimensions.z ||
+            (last != nullptr && !VolumeBrickPositionLess(*last, position))) {
+            return false;
+        }
+
+        last = &position;
+    }
+
+    return true;
+}
+
 bool VolumeDataValid(const VolumeLightmapData& data) noexcept {
     uint64 indirectionTexels = 0;
     uint64 brickTexels = 0;
@@ -110,15 +137,20 @@ bool VolumeDataValid(const VolumeLightmapData& data) noexcept {
         return VolumeBrickLayersEmpty(data);
     }
 
-    // 벽돌이 있으면 indirection·ambient·SH 여섯·directional 가림 층이 모두 찬다(UE는 이 층들을
+    // 벽돌이 있으면 ambient·SH 여섯·directional 가림 층이 모두 찬다(UE는 이 층들을
     // 늘 만든다 — :1127–1137, 하늘 bent normal만 조건부). 벽돌 atlas 차원은 (brickSize + 1)의
     // 배수다.
     const int64 paddedBrickSize = static_cast<int64>(data.brickSize) + 1;
     if (!VolumeBrickAxisValid(data.brickDataDimensions.x, paddedBrickSize) ||
         !VolumeBrickAxisValid(data.brickDataDimensions.y, paddedBrickSize) ||
         !VolumeBrickAxisValid(data.brickDataDimensions.z, paddedBrickSize) ||
-        data.indirection.IsEmpty() || data.ambientVector.IsEmpty() ||
-        data.directionalLightShadowing.IsEmpty()) {
+        data.ambientVector.IsEmpty() || data.directionalLightShadowing.IsEmpty()) {
+        return false;
+    }
+
+    // 색인은 주 레벨의 자료에만 있다. 하위 레벨의 자료는 대신 벽돌마다의 색인 자리를 갖는다
+    // (Docs/Design/Renderer 30.6.10절).
+    if (data.indirection.IsEmpty() && !VolumeBrickPositionsValid(data, paddedBrickSize)) {
         return false;
     }
 
@@ -153,6 +185,14 @@ bool DepthMapValid(const StaticShadowDepthMap& map) noexcept {
 }
 
 } // namespace lighting_tables
+
+bool VolumeLayerBytes(const IntVec3& dimensions, graphics::PixelFormat format,
+                      uint64& bytes) noexcept {
+    uint64 texels = 0;
+    return lighting_tables::VolumeTexelCount(dimensions, texels) &&
+           lighting_tables::LevelLightingMultiply(
+               texels, graphics::GetPixelFormatInfo(format).blockBytes, bytes);
+}
 
 bool LightingTablesValid(usize atlases, Span<const LightmapInstanceEntry> instances,
                          Span<const LightBakeLightEntry> lights,

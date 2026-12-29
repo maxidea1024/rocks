@@ -17,7 +17,8 @@
   "activationEvents": [
     "onLanguage:sparks",
     "workspaceContains:**/SparksPackage.json5",
-    "onDebugResolve:sparks"
+    "onDebugResolve:sparks",
+    "onUri"
   ],
   "contributes": {
     "languages": [
@@ -176,7 +177,8 @@
   },
   "scripts": {
     "compile": "tsc -p .",
-    "watch": "tsc -watch -p ."
+    "watch": "tsc -watch -p .",
+    "test": "tsc -p . && node --test out/test/levelScriptTarget.test.js out/test/levelScriptInbox.test.js"
   },
   "dependencies": {
     "vscode-languageclient": "11.0.0"

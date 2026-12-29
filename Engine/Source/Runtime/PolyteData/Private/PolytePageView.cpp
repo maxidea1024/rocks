@@ -37,6 +37,7 @@ float GridSpacing(int32 precision) noexcept {
 } // namespace
 
 static_assert(PolytePageMaxUvChannels == PolyteLayoutMaxUvChannels);
+static_assert(PolytePageMaxInfluences == PolyteLayoutMaxInfluences);
 static_assert(PolyteMaxNormalBits == PolyteLayoutMaxNormalBits);
 static_assert(PolyteMaxTangentBits == PolyteLayoutMaxTangentBits);
 
@@ -67,8 +68,8 @@ bool PolytePageView::Holds(uint32 place, uint64 bits) const noexcept {
     return place + (bits + 31) / 32 <= words_.Size();
 }
 
-Result<PolytePageView> PolytePageView::Open(Span<const uint32> words,
-                                            uint32 sectionCount) noexcept {
+Result<PolytePageView> PolytePageView::Open(Span<const uint32> words, uint32 sectionCount,
+                                            uint32 boneCount) noexcept {
     const PolytePageView view(words);
     if (words.Size() < PolytePageHeaderWords || words.Size() > PolyteStreamingPageWords ||
         words[PolytePageVersion] != PolyteLayoutVersion) {
@@ -82,7 +83,7 @@ Result<PolytePageView> PolytePageView::Open(Span<const uint32> words,
     }
 
     for (uint32 index = 0; index < clusters; ++index) {
-        if (!view.CheckCluster(index, sectionCount)) {
+        if (!view.CheckCluster(index, sectionCount) || !view.CheckSkin(index, boneCount)) {
             return Result<PolytePageView>::Failure(ErrorCode::CorruptData);
         }
     }
@@ -110,7 +111,14 @@ PolytePageCluster PolytePageView::Cluster(uint32 index) const noexcept {
     const uint32 attributes = Header(index, PolyteClusterAttributeWord);
     cluster.attributePlace = attributes & PolyteOffsetMask;
     cluster.attributeBits = (attributes >> PolyteAttributeBitsShift) & PolyteAttributeBitsMask;
-    cluster.finest = (Header(index, PolyteClusterFlagsWord) & PolyteClusterFinest) != 0;
+
+    const uint32 skin = Header(index, PolyteClusterFlagsWord);
+    cluster.finest = (skin & PolyteClusterFinest) != 0;
+    cluster.skinPlace = (skin >> PolyteSkinPlaceShift) & PolyteOffsetMask;
+    cluster.influences = (skin >> PolyteInfluenceCountShift) & PolyteInfluenceCountMask;
+    cluster.boneIndexBits = (skin >> PolyteBoneIndexBitsShift) & PolyteBoneBitsMask;
+    cluster.boneWeightBits = (skin >> PolyteBoneWeightBitsShift) & PolyteBoneBitsMask;
+    cluster.boneCount = triangles >> PolyteBoneCountShift;
 
     const uint32 precision = Header(index, PolyteClusterPrecisionWord);
     for (uint32 axis = 0; axis < 3; ++axis) {
@@ -226,10 +234,12 @@ PolytePageVertex PolytePageView::Attributes(const PolytePageCluster& cluster,
         bit += count;
         return value;
     };
-    result.normal = DecodePolyteNormal(read(cluster.normalBits * 2), cluster.normalBits);
+    const uint32 normalCode = read(cluster.normalBits * 2);
+    result.normal = DecodePolyteNormal(normalCode, cluster.normalBits);
     if (cluster.tangents) {
         const uint32 angle = read(cluster.tangentBits);
-        result.tangent = DecodePolyteTangent(angle, result.normal, cluster.tangentBits);
+        result.tangent =
+            DecodePolyteTangent(angle, normalCode, cluster.normalBits, cluster.tangentBits);
         result.binormalSign = read(1) != 0 ? -1.0f : 1.0f;
     }
 
@@ -254,6 +264,90 @@ PolytePageVertex PolytePageView::Attributes(const PolytePageCluster& cluster,
     }
 
     return result;
+}
+
+uint32 PolytePageView::Bone(const PolytePageCluster& cluster, uint32 index) const noexcept {
+    const uint32 word = words_[cluster.skinPlace + index / PolyteBonesPerWord];
+    return (word >> (index % PolyteBonesPerWord * PolyteBoneListShift)) & PolyteBoneListMask;
+}
+
+PolytePageInfluence PolytePageView::Influence(const PolytePageCluster& cluster, uint32 vertex,
+                                              uint32 influence) const noexcept {
+    const uint32 stride = cluster.boneIndexBits + cluster.boneWeightBits;
+    const uint32 place =
+        cluster.skinPlace + (cluster.boneCount + PolyteBonesPerWord - 1) / PolyteBonesPerWord;
+    const uint64 bit = (uint64{vertex} * cluster.influences + influence) * stride;
+    PolytePageInfluence result;
+    result.bone = Bits(place, bit, cluster.boneIndexBits);
+    const uint32 total = (1u << cluster.boneWeightBits) - 1u;
+    const uint32 weight = Bits(place, bit + cluster.boneIndexBits, cluster.boneWeightBits);
+    // 혼자인 영향은 꼭 1이어야 이웃 cluster와 같은 자리로 간다.
+    result.weight =
+        weight == total ? 1.0f : static_cast<float>(weight) * (1.0f / static_cast<float>(total));
+    return result;
+}
+
+bool PolytePageView::CheckSkin(uint32 index, uint32 boneCount) const noexcept {
+    const PolytePageCluster cluster = Cluster(index);
+    if (cluster.influences == 0) {
+        return boneCount == 0 && cluster.skinPlace == 0 && cluster.boneIndexBits == 0 &&
+               cluster.boneWeightBits == 0 && cluster.boneCount == 0;
+    }
+
+    const bool weighted = cluster.influences > 1;
+    const uint32 listWords = (cluster.boneCount + PolyteBonesPerWord - 1) / PolyteBonesPerWord;
+    const uint32 stride = cluster.boneIndexBits + cluster.boneWeightBits;
+    if (cluster.influences > PolyteLayoutMaxInfluences ||
+        cluster.boneCount > PolyteLayoutMaxBones ||
+        cluster.boneIndexBits > PolyteLayoutMaxBoneIndexBits ||
+        cluster.boneWeightBits > PolyteLayoutMaxBoneWeightBits ||
+        cluster.boneWeightBits < (weighted ? PolyteLayoutMinBoneWeightBits : 0u) ||
+        (!weighted && cluster.boneWeightBits != 0) ||
+        !Holds(cluster.skinPlace + listWords,
+               uint64{cluster.vertexCount} * cluster.influences * stride)) {
+        return false;
+    }
+
+    for (uint32 bone = 0; bone < cluster.boneCount; ++bone) {
+        if (Bone(cluster, bone) >= boneCount ||
+            (bone != 0 && Bone(cluster, bone) <= Bone(cluster, bone - 1))) {
+            return false;
+        }
+    }
+
+    const uint32 total = (1u << cluster.boneWeightBits) - 1u;
+    const uint32 first = cluster.skinPlace + listWords;
+    uint64 bit = 0;
+    for (uint32 vertex = 0; vertex < cluster.vertexCount; ++vertex) {
+        uint32 sum = 0;
+        uint32 last = total;
+        for (uint32 influence = 0; influence < cluster.influences; ++influence, bit += stride) {
+            const uint32 bone = Bits(first, bit, cluster.boneIndexBits);
+            const uint32 weight = Bits(first, bit + cluster.boneIndexBits, cluster.boneWeightBits);
+            const bool used = !weighted || weight != 0;
+            if (bone >= boneCount || weight > last || (!used && bone != 0)) {
+                return false;
+            }
+
+            bool listed = !used || cluster.boneCount == 0;
+            for (uint32 at = 0; at < cluster.boneCount && !listed; ++at) {
+                listed = Bone(cluster, at) == bone;
+            }
+
+            if (!listed) {
+                return false;
+            }
+
+            last = weight;
+            sum += weight;
+        }
+
+        if (sum != total) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool PolytePageView::CheckCluster(uint32 index, uint32 sectionCount) const noexcept {

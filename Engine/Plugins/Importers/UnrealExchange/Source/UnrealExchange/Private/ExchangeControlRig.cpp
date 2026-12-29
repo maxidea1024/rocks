@@ -15,7 +15,7 @@
 #include "ExchangeRigVariableReader.h"
 #include "ExchangeRigVariables.h"
 
-// 교환 Control Rig → ControlRig 변환이다(Docs/Design/UnrealExchange 27.4절).
+// 교환 Control Rig → ControlRig 변환이다(Docs/Design/UnrealExchange 28.4절).
 
 namespace rocks {
 

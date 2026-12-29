@@ -215,11 +215,33 @@ void ShellSparksEditScripts::Tick(EditorLevelSession* level, const ShellSparksSa
     }
 
     PostPending();
+    NotifyChange();
+}
+
+void ShellSparksEditScripts::NotifyChange() noexcept {
+    if (!changePending_) {
+        return;
+    }
+
+    // 부르기 전에 비운다(listener가 레벨을 닫으면 hook이 새 일을 적는다).
+    changePending_ = false;
+    if (changeListener_ != nullptr && !closing_) {
+        changeListener_(changeContext_, pendingChange_);
+    }
 }
 
 void ShellSparksEditScripts::OnCompileFinished(ProjectRebuildState result,
                                                EditorLevelSession* level) noexcept {
-    if (result != ProjectRebuildState::Succeeded || programFile_.IsEmpty()) {
+    if (programFile_.IsEmpty()) {
+        return;
+    }
+
+    if (result != ProjectRebuildState::Succeeded) {
+        // 취소한 컴파일은 다시 돈다(ShellSparksSave의 변경 표시).
+        if (result == ProjectRebuildState::Failed) {
+            NoteChange(SparksProgramChange::CompileFailed);
+        }
+
         return;
     }
 
@@ -231,6 +253,12 @@ void ShellSparksEditScripts::OnCompileFinished(ProjectRebuildState result,
     }
 
     if (!host_) {
+        // 앞서 프로그램을 열지 못했다. 고친 저장도 레벨이 닫혀야 새 session으로 세워진다.
+        if (rebuild_ && levelOpen) {
+            pendingReopen_ = true;
+            NoteChange(SparksProgramChange::Blocked);
+        }
+
         return;
     }
 
@@ -250,6 +278,7 @@ void ShellSparksEditScripts::OnCompileFinished(ProjectRebuildState result,
         }
 
         pendingReopen_ = true;
+        NoteChange(SparksProgramChange::Blocked);
         return;
     }
 
@@ -391,6 +420,7 @@ void ShellSparksEditScripts::Rebuild() noexcept {
     }
 
     if (!OpenHost()) {
+        NoteChange(SparksProgramChange::Unavailable);
         return;
     }
 
@@ -400,6 +430,7 @@ void ShellSparksEditScripts::Rebuild() noexcept {
     }
 
     rebuild_ = false;
+    NoteChange(SparksProgramChange::Rebuilt);
     Log::Info(LogSparksEdit, "The Sparks scripts were rebuilt for the level editor");
     CloseRebuildNotices();
 }
@@ -532,12 +563,18 @@ bool ShellSparksEditScripts::ReadReloadResult(bool levelOpen) noexcept {
     const ScriptSessionReload& reload = host_->Session().LastReload();
     if (reload.error == ErrorCode::None) {
         // 적용은 runtime이 Output Log에 남겼다(f3-D5).
+        // 앞 컴파일을 이제 적용한 것이면, 같은 Tick에 안 마지막 컴파일의 실패를 알린다.
+        if (!changePending_ || pendingChange_ != SparksProgramChange::CompileFailed) {
+            NoteChange(SparksProgramChange::Applied);
+        }
+
         return false;
     }
 
     if (reload.error == ErrorCode::Unsupported) {
         rebuild_ = true;
         pendingReopen_ = levelOpen;
+        NoteChange(SparksProgramChange::Blocked); // 그 자리에서 다시 세우면 Rebuilt가 덮는다
         return true;
     }
 
@@ -546,6 +583,7 @@ bool ShellSparksEditScripts::ReadReloadResult(bool levelOpen) noexcept {
 }
 
 void ShellSparksEditScripts::QueueReloadFailure(ErrorCode error, StringView reason) noexcept {
+    NoteChange(SparksProgramChange::Refused);
     pendingFailed_ = true;
     pendingError_ = error;
     pendingFailure_.Clear();
@@ -631,6 +669,7 @@ void ShellSparksEditScripts::ReportReloadFailure() noexcept {
 }
 
 void ShellSparksEditScripts::ReportRebuildBlocked() noexcept {
+    NoteChange(SparksProgramChange::Blocked);
     // 다시 열어도 고쳐지지 않으므로 "다시 열기" 알림을 닫는다(32.128절 리뷰 S1).
     FadeSparksEditNotice(reopenNotice_);
     if (blockedNotice_.Lock()) {

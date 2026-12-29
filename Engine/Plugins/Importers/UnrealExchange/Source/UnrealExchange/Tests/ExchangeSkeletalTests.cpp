@@ -617,6 +617,15 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
         constexpr StringView Sockets =
             R"([{"subobject": "S", "class": "/Script/Engine.SkeletalMeshSocket", "properties":)"
             R"( {"SocketName": "Muzzle", "BoneName": "Tip"}}])";
+        // 표본 영역 둘(Plume 9.21.7절): 필터 있는 영역과 UE 기본 영역(이름 None, LOD -1).
+        constexpr StringView Regions =
+            R"([{"Name": "Arms", "LODIndex": 0, "bSupportUniformlyDistributedSampling": true,)"
+            R"( "MaterialFilters": [{"MaterialName": "Skin"}, {"MaterialName": "None"}],)"
+            R"( "BoneFilters": [{"BoneName": "Tip", "bIncludeOrExclude": false,)"
+            R"( "bApplyToChildren": false}, {"BoneName": "Root", "bIncludeOrExclude": true,)"
+            R"( "bApplyToChildren": true}]}, {"Name": "None", "LODIndex": -1,)"
+            R"( "bSupportUniformlyDistributedSampling": false, "MaterialFilters": [],)"
+            R"( "BoneFilters": []}])";
         const JsonEdit edits[] = {
             {"settings.SourceModels.0.ReductionSettings.TerminationCriterion",
              R"("SMTC_AbsTriangleOrVert")"},
@@ -629,16 +638,37 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
             {"settings.SourceModels.0.LODMaterialMap", "[0, -1]"},
             {"settings.SourceModels.0.BonesToRemove", R"([{"BoneName": "Tip"}])"},
             {"settings.SourceModels.0.BonesToPrioritize", R"([{"BoneName": "Root"}])"},
+            {"settings.SourceModels.0.SectionsToPrioritize",
+             R"([{"SectionIndex": 1}, {"SectionIndex": -1}])"},
+            {"settings.SourceModels.0.BakePose", R"({"objectPath": "/Game/A/Fist.Fist"})"},
+            {"settings.SourceModels.0.BakePoseOverride", R"({"objectPath": "/Game/A/Open.Open"})"},
             {"settings.SourceModels.0.WeightOfPrioritization", "2"},
+            {"settings.LODSettings", R"({"objectPath": "/Game/A/Lods.Lods"})"},
             {"settings.SourceModels.0.SkinCacheUsage", R"("Enabled")"},
+            {"settings.SourceModels.0.bSupportUniformlyDistributedSampling", "true"},
+            // Rocks는 inline LOD를 늘 CPU가 읽는다 — 버리고 알리지 않는다(PUD364).
+            {"settings.SourceModels.0.bAllowCPUAccess", "true"},
+            {"settings.SamplingInfo.Regions", Regions},
             {"settings.SkinWeightProfiles", Profiles},
             {"settings.Sockets", Sockets},
             {"settings.MinLod", R"({"Default": 1, "PerPlatform": []})"},
             {"settings.PositiveBoundsExtension", R"({"X": 1, "Y": 2, "Z": 3})"},
             {"data.materials.0.Extra", "1"},
         };
+        const AssetId fistId{Guid{0x4558534b00000000ull, 1}};
+        const AssetId openId{Guid{0x4558534b00000000ull, 2}};
+        OrderedMap<String, AssetId> references(allocator);
+        String fistPath(allocator);
+        String openPath(allocator);
+        const AssetId lodsId{Guid{0x4558534b00000000ull, 3}};
+        String lodsPath(allocator);
+        REQUIRE(fistPath.TryAssign("/Game/A/Fist.Fist") && openPath.TryAssign("/Game/A/Open.Open"));
+        REQUIRE(lodsPath.TryAssign("/Game/A/Lods.Lods"));
+        REQUIRE(references.Insert(Move(fistPath), fistId) &&
+                references.Insert(Move(openPath), openId) &&
+                references.Insert(Move(lodsPath), lodsId));
         MeshAttempt attempt(allocator);
-        RunMesh(env, allocator, golden, golden.column, edits, attempt);
+        RunMesh(env, allocator, golden, golden.column, edits, attempt, &references);
         REQUIRE(attempt.error == ErrorCode::None);
         const SkeletalMeshImportSpec& spec = attempt.mesh.Spec();
         const SkeletalMeshImportLod& lod = spec.lods[0];
@@ -652,6 +682,10 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
                 lod.bonesToPrioritize.Size() == 1);
         CHECK(lod.lodMaterialMap[1] == -1 && lod.bonesToRemove[0] == "Tip" &&
               lod.bonesToPrioritize[0] == "Root" && Near(lod.weightOfPrioritization, 2.0));
+        // UE의 빈 섹션 참조(-1)는 빠진다.
+        CHECK(lod.sectionsToPrioritize.Size() == 1 && lod.sectionsToPrioritize[0] == 1);
+        CHECK(lod.bakePose == fistId && lod.bakePoseOverride == openId);
+        CHECK(spec.lodSettings == lodsId);
         REQUIRE(spec.skinWeightProfiles.Size() == 1 && spec.sockets.Size() == 1);
         CHECK(spec.skinWeightProfiles[0].name == "Alt" &&
               spec.skinWeightProfiles[0].defaultProfile &&
@@ -659,6 +693,21 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
         CHECK(spec.sockets[0].name == "Muzzle" && spec.sockets[0].boneName == "Tip" &&
               spec.sockets[0].forceAlwaysAnimated);
         CHECK(spec.minLod == 1 && Near(spec.positiveBoundsExtension.y, 2.0));
+        CHECK(lod.supportUniformlyDistributedSampling);
+        REQUIRE(spec.samplingRegions.Size() == 2);
+        const SkeletalMeshImportRegion& arms = spec.samplingRegions[0];
+        CHECK(arms.name == "Arms" && arms.lodIndex == 0 &&
+              arms.supportUniformlyDistributedSampling);
+        REQUIRE(arms.materialFilters.Size() == 2 && arms.boneFilters.Size() == 2);
+        CHECK(arms.materialFilters[0] == "Skin" && arms.materialFilters[1].IsEmpty());
+        CHECK(arms.boneFilters[0].boneName == "Tip" && !arms.boneFilters[0].includeOrExclude &&
+              !arms.boneFilters[0].applyToChildren);
+        CHECK(arms.boneFilters[1].boneName == "Root" && arms.boneFilters[1].includeOrExclude &&
+              arms.boneFilters[1].applyToChildren);
+        const SkeletalMeshImportRegion& plain = spec.samplingRegions[1];
+        CHECK(plain.name.IsEmpty() && plain.lodIndex == -1 &&
+              !plain.supportUniformlyDistributedSampling && plain.materialFilters.IsEmpty() &&
+              plain.boneFilters.IsEmpty());
         // 경고: Rocks 필드 없는 빌드·LOD 설정(SourceModels 행 둘), PerPlatform 프로필 값, 슬롯
         // 모르는 멤버(data.materials).
         CHECK(CountWarnings(attempt.mesh, AssetDiagnosticCode::UnsupportedSetting,
@@ -781,6 +830,11 @@ TEST(UnrealExchange_SkeletalMeshEdits) {
             {{"settings.Sockets", R"([{"subobject": "Shared"}])"}, MeshRow("Sockets")},
             {{"settings.MinLod", R"({"Default": 0.5, "PerPlatform": []})"}, MeshRow("MinLod")},
             {{"settings.NegativeBoundsExtension", "0"}, MeshRow("NegativeBoundsExtension")},
+            {{"settings.SamplingInfo.Regions", R"([{"LODIndex": "x"}])"}, MeshRow("SamplingInfo")},
+            {{"settings.SamplingInfo.Regions", R"([{"BoneFilters": [{"bApplyToChildren": 1}]}])"},
+             MeshRow("SamplingInfo")},
+            {{"settings.SamplingInfo.Regions", R"([{"MaterialFilters": [{"MaterialName": 2}]}])"},
+             MeshRow("SamplingInfo")},
             {{"data.materials.0.MaterialSlotName", "1"}, ExchangeSkeletalMeshMaterialsDetail},
         };
         for (const auto& item : rejects) {
@@ -828,8 +882,14 @@ TEST(UnrealExchange_SkeletalSettingRows) {
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::SkinWeightProfiles)].ueKey ==
               "SkinWeightProfiles" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::Skeleton)].ueKey == "Skeleton" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::LODSettings)].ueKey ==
+              "LODSettings" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::PhysicsAsset)].ueKey ==
+              "PhysicsAsset" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::MeshClothingAssets)].ueKey ==
               "MeshClothingAssets" &&
+          mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::SamplingInfo)].ueKey ==
+              "SamplingInfo" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::AssetUserData)].ueKey ==
               "AssetUserData" &&
           mesh[static_cast<usize>(ExchangeSkeletalMeshSettingRow::AssetUserDataEditorOnly)].ueKey ==

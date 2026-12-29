@@ -3,7 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 
-// 가까움으로 섞는 UE 노드를 옮긴 결과의 시험이다(Docs/Design/UnrealExchange 27.10절).
+// 가까움으로 섞는 UE 노드를 옮긴 결과의 시험이다(Docs/Design/UnrealExchange 28.10절).
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_rig_interpolation_tests_file {

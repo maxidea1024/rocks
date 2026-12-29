@@ -35,7 +35,7 @@ struct ExchangeRigFormula {
     uint32 next = ExchangeRigNoFormula;
 };
 
-// 식 text를 읽어 마디들을 out 뒤에 더하고 뿌리의 번호를 준다(Docs/Design/UnrealExchange 27.8절).
+// 식 text를 읽어 마디들을 out 뒤에 더하고 뿌리의 번호를 준다(Docs/Design/UnrealExchange 28.8절).
 //
 //   Rig.Math.Random{type: "Vec3"}(Seed, Minimum: Rig.Math.Negate(Range))
 //   enum(Type, Plane, Cylinder=Tube)     // 이름이 다르면 UE의 이름을 앞에 적는다

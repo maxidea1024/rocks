@@ -78,6 +78,10 @@ private:
     uint32 NextGroupCount() const noexcept;
     ErrorCode BuildGroup(uint32 group, AtlasTask& task) noexcept;
     ErrorCode ReadAllocation(uint32 allocation, Array<uint8>& bytes, AtlasTask& task) noexcept;
+    // 할당의 texel 상태를 task의 상태로 옮긴다. 파일이 없거나 이 할당의 것이 아니면 모름으로
+    // 채운다. hash는 할당 파일의 해시다.
+    ErrorCode ReadTexelMarks(uint32 allocation, const ContentHash& hash, Array<uint8>& bytes,
+                             AtlasTask& task) noexcept;
     ErrorCode AddDiagnostics(Span<const AtlasTask> tasks) noexcept;
 
     BakedLightmapBuildDesc desc_;
@@ -88,6 +92,8 @@ private:
     Array<uint32> grouped_;
     Array<uint32> groupStarts_;
     uint32 nextGroup_ = 0;
+    // texel 상태를 읽지 못한 할당 수다.
+    uint32 unknownMarkCount_ = 0;
     Array<ignis::BakeRunDiagnostic> diagnostics_;
 };
 

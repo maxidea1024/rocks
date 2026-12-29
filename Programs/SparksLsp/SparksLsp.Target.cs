@@ -1,6 +1,6 @@
 using Rocks.Build.Rules;
 
-// The Sparks language server target (Docs/Design/SparksTools.ko.md section 10, LC8e).
+// The Sparks language server target (Docs/Design/SparksTools/06-LanguageServer.ko.md section 10, LC8e).
 //   dotnet msbuild Rocks.proj /t:Build /p:RocksTarget=SparksLsp
 public sealed class SparksLspTarget : TargetRules
 {

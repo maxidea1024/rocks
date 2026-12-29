@@ -7,7 +7,7 @@
 
 namespace rocks::exchange_detail {
 
-// 문서와 배치의 해시다(Docs/Design/UnrealExchange 27.5절). 재임포트가 앞 임포트 뒤에 고친 것이
+// 문서와 배치의 해시다(Docs/Design/UnrealExchange 28.5절). 재임포트가 앞 임포트 뒤에 고친 것이
 // 있는지 볼 때 쓴다. 저장하고 다시 읽어도 같다. 이름의 대소문자도 본다. 문서는 정규 순서여야 한다.
 // 오류: 이름의 오류.
 //

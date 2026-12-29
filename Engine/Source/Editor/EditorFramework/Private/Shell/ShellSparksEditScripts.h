@@ -10,6 +10,7 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuild.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorFramework/Shell/SparksProgramChange.h>
 #include <Localization/Text.h>
 
 namespace rocks {
@@ -119,6 +120,22 @@ public:
     // 세운다(32.128절 S2). level은 Tick과 같다.
     void OnCompileFinished(ProjectRebuildState result, EditorLevelSession* level) noexcept;
 
+    // 프로그램에 일어난 일을 받을 함수다(하나 — 스크립트가 바뀌기를 기다리는 편집기 명령). null이면
+    // 알리지 않는다. Tick 끝에 많아야 한 번, 기록부의 교체 구간이 닫힌 뒤에 부른다. Applied면 받은
+    // 자리에서 Transaction을 열어도 된다. 한 Tick에 여러 일이 있었으면 마지막 것이다. 무엇이
+    // 바뀌었는지는 알리지 않는다 — 기다리는 쪽이 Session()부터 다시 얻어 자기 클래스와 필드를
+    // 찾는다. 셸이 닫히기 시작하면 (BeginShutdown) 부르지 않는다. context는 이 객체보다 오래 살거나
+    // 먼저 null로 뗀다.
+    //   editScripts.SetChangeListener(
+    //       [](void* self, SparksProgramChange change) noexcept {
+    //           static_cast<LevelScriptCommands*>(self)->OnProgramChange(change);
+    //       }, this);
+    using ChangeListener = void (*)(void* context, SparksProgramChange change) noexcept;
+    void SetChangeListener(ChangeListener listener, void* context) noexcept {
+        changeListener_ = listener;
+        changeContext_ = context;
+    }
+
     // 표에 넣은 session이다(없으면 nullptr — 시험·진단).
     ScriptSession* Session() const noexcept;
 
@@ -156,6 +173,12 @@ private:
     // 다시 세우기가 막혔다(레벨 밖 Sparks 객체·옛 클래스 해제 Busy — 32.128절 리뷰 S1).
     void ReportRebuildBlocked() noexcept;
     void PostPending() noexcept;
+    void NoteChange(SparksProgramChange change) noexcept {
+        pendingChange_ = change;
+        changePending_ = true;
+    }
+
+    void NotifyChange() noexcept;
     void CloseRebuildNotices() noexcept;
 
     Allocator& allocator_;
@@ -180,6 +203,11 @@ private:
     ErrorCode pendingError_ = ErrorCode::None;
     bool pendingFailed_ = false;
     bool pendingReopen_ = false;
+    // 다음 Tick 끝에 알릴 일이다(World 끝 hook의 다시 세우기는 Tick 밖에서 일어난다).
+    SparksProgramChange pendingChange_ = SparksProgramChange::Applied;
+    bool changePending_ = false;
+    ChangeListener changeListener_ = nullptr;
+    void* changeContext_ = nullptr;
     WeakPtr<ui::NotificationItem> loadNotice_;
     WeakPtr<ui::NotificationItem> reopenNotice_;
     WeakPtr<ui::NotificationItem> failureNotice_;

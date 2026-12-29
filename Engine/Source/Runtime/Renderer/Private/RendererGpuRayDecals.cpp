@@ -13,6 +13,7 @@
 #include <Renderer/RenderDecalTable.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/Renderer.h>
+#include <Renderer/RendererDecalConstants.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <RendererShaders/RaySceneShaderTypes.h>
@@ -21,7 +22,6 @@
 #include <TraceCapture/TraceCpuScope.h>
 
 #include "RayMaterialDispatch.h"
-#include "RendererDecalConstants.h"
 
 namespace rocks::render {
 

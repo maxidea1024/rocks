@@ -25,11 +25,13 @@ inline constexpr rocks::usize SkyCarrierGraphicsTabCount = 9;
 // 여섯 가지다: `render.*`는 엔진 설정, `quality.*`는 엔진의 품질 묶음, `post.*`는 옵션 전용 후처리
 // 볼륨의 값, `window.*`는 창의 값, `osd.*`는 화면 표시의 값, `debug.*`는 검증용 화면의 값이다.
 // companions는 이 값을 고를 때 함께 고를 다른 줄의 값이다(같은 표기 — 업스케일러를 고르면 품질
-// 모드도 정한다).
+// 모드도 정한다). offeredWhen은 이 값을 고를 수 있는 조건이다(shownWhen과 같은 표기): 맞지 않으면
+// 창이 건너뛴다(간접광이 Radia가 아니면 Radia 반사는 돌지 않는다).
 struct SkyCarrierGraphicsChoice {
     const char* label;
     const char* assignments;
     const char* companions = "";
+    const char* offeredWhen = "";
 };
 
 // 옵션 한 줄이다. hint는 창 아래에 보이는 설명이다. shownWhen은 이 줄이 뜻을 갖는 조건이다:

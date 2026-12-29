@@ -1,4 +1,4 @@
-// 언어 서버 원본 찾기(Docs/Design/SparksTools.ko.md 12.3절). 찾은 파일은 실행하지 않는 원본이다 — 실행은 serverSlots.ts의
+// 언어 서버 원본 찾기(Docs/Design/SparksTools/08-VSCodeExtension.ko.md 12.3절). 찾은 파일은 실행하지 않는 원본이다 — 실행은 serverSlots.ts의
 // 복사본 칸으로 한다(12.3.1절).
 
 import * as fs from "fs";

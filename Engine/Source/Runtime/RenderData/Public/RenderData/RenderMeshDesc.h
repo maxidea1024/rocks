@@ -139,8 +139,9 @@ struct RenderMeshDesc {
     // Radia 카드다(Renderer 37.5f절 RD3b — 거리장이 있는 메시만, 없으면 null). 가리키는 값은 추가를
     // 적용할 때 복사한다.
     const RenderMeshCardsDesc* cards = nullptr;
-    // Polyte다(Docs/Design/Polyte 4.1절 — 정적 메시만, 없으면 null). 있으면 위의 stream과 section은
-    // Polyte를 쓰지 않는 경로가 그리는 대체 메시다. 가리키는 값은 추가를 적용할 때 복사한다.
+    // Polyte다(Docs/Design/Polyte 4.1절, 없으면 null). 있으면 위의 stream과 section은 Polyte를 쓰지
+    // 않는 경로가 그리는 대체 메시다. 스킨 메시는 morph와 천 섹션이 없을 때만 가진다(8.1절).
+    // 가리키는 값은 추가를 적용할 때 복사한다.
     const RenderMeshPolyteDesc* polyte = nullptr;
 };
 

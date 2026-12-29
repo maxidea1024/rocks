@@ -135,7 +135,22 @@ TEST(WorldIntegration_RenderSceneSendsSkinnedPoses) {
     REQUIRE(Changes(frame).skinPoses.Size() == 1);
     CHECK(Changes(frame).skinPoses[0].id == Changes(frame).adds[0].id &&
           Changes(frame).skinPoses[0].morphWeights.Size() == 3);
+    CHECK((Changes(frame).adds[0].desc.flags & render::RenderInstanceNoPolyte) == 0);
     rig.connection->Commit(true);
+
+    // Polyte를 끄는 두 설정은 같은 플래그다(Docs/Design/Polyte 8.1절).
+    for (const bool disallow : {true, false}) {
+        REQUIRE(IsTrue(rig.world->With<SkeletalMeshComponent>(
+            mesh, [&](SkeletalMeshComponent& component) noexcept {
+                component.SetDisallowNanite(disallow);
+                component.SetForceDisableNanite(!disallow);
+                return true;
+            })));
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(Changes(frame).adds.Size() == 1);
+        CHECK((Changes(frame).adds[0].desc.flags & render::RenderInstanceNoPolyte) != 0);
+        rig.connection->Commit(true);
+    }
 }
 
 // Hold로 몇 프레임 만에 계산한 pose는 움직임이 아니라고 알린다. 받아들여지지 않으면 다음 packet에도

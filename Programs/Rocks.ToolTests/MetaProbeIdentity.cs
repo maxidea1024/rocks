@@ -92,7 +92,7 @@ internal static class MetaProbeIdentity
 
     // 선언 subobject 시험(MetaTests.Subobjects)의 타입·필드·subobject다. legacy는 field로 등록해 kind 변경 거부를 본다.
     // interface 시험(MetaTests.Interfaces — Docs/Design/InterfaceReflection.ko.md IF1a)의 타입이다.
-    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd", "probe::IScore", "probe::IScore2", "probe::IPong", "probe::IRank", "probe::INative", "probe::IPick", "probe::Concealed", "probe::Shown"];
+    private static readonly string[] InterfaceTypes = ["probe::IUse", "probe::IReuse", "probe::IMark", "probe::Impl", "probe::Holder2", "probe::Impl2", "probe::ITag", "probe::Partial", "probe::IEd", "probe::IScore", "probe::IScore2", "probe::IPong", "probe::IRank", "probe::INative", "probe::IPick", "probe::Concealed", "probe::Shown", "probe::IButton"];
 
     // native 편집 데이터 hook 짝 시험(MetaTests.EditHooks — CN-D30)과 쿠킹 레벨 데이터 hook 시험(MetaTests.CookedLevelData — TNR13b1)의 기반 타입이다.
     private static readonly string[] EditHookTypes = ["probe::NativeBase", "probe::CookedBase"];
@@ -106,8 +106,8 @@ internal static class MetaProbeIdentity
     private static readonly string[] SubobjectNames = ["probe::Owner::arm", "probe::Owner::body", "probe::Owner::plain", "probe::Sub::hand_",
         "probe::Sub::hand", "probe::Owner::other"];
 
-    // 편집 메타데이터 지정자 진단 시험(MetaTests.EditorMeta.cs)의 타입·필드다.
-    private static readonly string[] EditorMetaTypes = ["probe::Entry", "probe::Pack"];
+    // 편집 메타데이터 지정자 진단 시험(MetaTests.EditorMeta.cs)의 타입·필드다. rocks::SoftEntityId는 시험 원본 안의 최소 선언이다.
+    private static readonly string[] EditorMetaTypes = ["probe::Entry", "probe::Pack", "rocks::SoftEntityId"];
 
     private static readonly string[] EditorMetaFunctions =
         ["probe::Value::Choices", "probe::Value::Ready", "probe::Value::Impure", "probe::Value::Global", "probe::Value::Edited"];
@@ -115,7 +115,7 @@ internal static class MetaProbeIdentity
     private static readonly string[] EditorMetaFields =
         ["probe::Value::value", "probe::Value::items", "probe::Entry::rank", "probe::Value::a", "probe::Value::b", "probe::Pack::rank",
          "probe::Pack::inner", "probe::Pack::on", "probe::Pack::gate", "probe::Value::on", "probe::Value::small", "probe::Value::ratio",
-         "probe::Value::link", "probe::Value::toggle", "probe::Value::gate", "probe::Root::value",
+         "probe::Value::link", "probe::Value::toggle", "probe::Value::gate", "probe::Value::hint", "probe::Root::value", "rocks::SoftEntityId::entity",
          // 하위 클래스 필드 숨김·여러 줄 시험(EditorMetadata 2.12절 — Overrides 원본)이다.
          "probe::Root::count", "probe::Root::text", "probe::Root::note", "probe::Root::plain", "probe::Root::toggle", "probe::Root::gated",
          "probe::Value::own"];
@@ -124,6 +124,11 @@ internal static class MetaProbeIdentity
     private static readonly string[] CheatTypes = ["rocks::CheatSet", "probe::Cheats", "probe::Team", "probe::Spot", "probe::Bag"];
 
     private static readonly string[] CheatFields = ["probe::Spot::x", "probe::Spot::y", "probe::Bag::target"];
+
+    // 세부 패널 버튼 시험(MetaTests.EditorButtons)의 함수다.
+    private static readonly string[] EditorButtonFunctions =
+        ["probe::Value::Rebuild", "probe::Value::Check", "probe::Value::Plain", "probe::Value::Hidden", "probe::Value::TryRefresh", "probe::Value::Refresh",
+            "probe::Value::Go", "probe::IButton::Go"];
 
     private static readonly string[] CheatFunctions =
         ["probe::Cheats::God", "probe::Cheats::GiveItem", "probe::Cheats::Teleport", "probe::Cheats::Plain", "probe::Cheats::Count",
@@ -232,7 +237,7 @@ internal static class MetaProbeIdentity
                 manifest.Register("function", name);
             }
 
-            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions).Concat(OverrideFunctions).Concat(CheatFunctions))
+            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions).Concat(OverrideFunctions).Concat(CheatFunctions).Concat(EditorButtonFunctions))
             {
                 manifest.Register("function", name);
             }

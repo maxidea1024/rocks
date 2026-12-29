@@ -17,6 +17,7 @@
 #include <RenderData/ViewLensSettings.h>
 #include <RenderData/ViewCustomDepthSettings.h>
 #include <RenderData/ViewPostMaterialSettings.h>
+#include <RenderData/ViewReflectionMixingSettings.h>
 #include <RenderData/ViewMotionBlurSettings.h>
 
 // view 기술이다(Docs/Design/Renderer 22.2·22.4절, 5.1절). 렌더러가 행렬·View 상수를 만든다(UE 좌표
@@ -75,16 +76,24 @@ inline constexpr uint32 DefaultSubsurfaceBurleyMinMipsTileCount = 4000;
 
 // 편집 보기 모드다(Renderer 42.2절 RN6 — UE EViewModeIndex: Lit VMI_Lit, Unlit VMI_Unlit, Wireframe
 // VMI_Wireframe, DetailLighting VMI_Lit_DetailLighting, LightingOnly VMI_LightingOnly, Reflections
-// VMI_ReflectionOverride). 값은 셰이더 상수(View viewMode)와 같다.
+// VMI_ReflectionOverride, LightmapDensity VMI_LightmapDensity — Ignis 14.19.3절,
+// StationaryLightOverlap VMI_StationaryLightOverlap — Ignis 14.19.4절, LightmapTexels는 Rocks가
+// 더한 것 — Ignis 14.19.6절, VirtualTextureResidency·VirtualTexturePages — VirtualTexture 9.1.5절).
+// 값은 셰이더 상수(View viewMode)와 같다.
 enum class RenderViewMode : uint8 {
     Lit = 0,
     Unlit = 1,
     Wireframe = 2,
     DetailLighting = 3,
     LightingOnly = 4,
-    Reflections = 5
+    Reflections = 5,
+    LightmapDensity = 6,
+    StationaryLightOverlap = 7,
+    LightmapTexels = 8,
+    VirtualTextureResidency = 9,
+    VirtualTexturePages = 10
 };
-inline constexpr uint8 LastRenderViewMode = static_cast<uint8>(RenderViewMode::Reflections);
+inline constexpr uint8 LastRenderViewMode = static_cast<uint8>(RenderViewMode::VirtualTexturePages);
 
 // 노출 전 배율을 정하는 방식이다(Renderer 51.4.1절 PP1a). Fixed는 ViewDesc::preExposure 그대로,
 // Automatic은 렌더러가 직전 프레임 노출 readback으로 정한다(UE FViewInfo::UpdatePreExposure — 실제
@@ -262,6 +271,9 @@ struct ViewDesc {
     // 에디터 view인가다(Renderer 39.5b절 RS13b — 참이면 편집 단순 요소를 PC9a로 합성한다, UE
     // ShouldCompositeEditorPrimitives).
     bool editorView = false;
+    // 런타임 가상 텍스처에만 그리는 물체도 보이는가다(UE show flag VirtualTexturePrimitives —
+    // Docs/Design/VirtualTexture 8.2절). 에디터 view에서만 뜻이 있다.
+    bool showVirtualTexturePrimitives = false;
     Vec3d cameraLocation;
     // UE pitch·yaw·roll(도)이다.
     Rotator<double> cameraRotation;
@@ -334,6 +346,10 @@ struct ViewDesc {
     // 편집 보기 모드다(42절 RN6 — 기본 Lit, 에디터 viewport의 View Modes 메뉴). Unlit·Wireframe은
     // 조명·안개·대기·후처리 없이 그린다(UE ApplyViewMode·EngineShowFlagOverride).
     RenderViewMode viewMode = RenderViewMode::Lit;
+    // 볼륨 라이트맵의 표본을 구로 보이는가다(UE show flag VisualizeVolumetricLightmap —
+    // Docs/Design/ Ignis 14.19.5절). 보기 모드가 아니라 표시 설정이다. 조명이 있는 보기 모드(Lit,
+    // Detail Lighting, Lighting Only, Reflections)에서만 그리고, 켜진 볼륨이 없으면 아무것도 없다.
+    bool showVolumeLightmapSamples = false;
     // Wireframe 보기 모드의 배경색(선형 — 42.5c절 RN6c, UE C_WireBackground 검정)이다. r·g·b는
     // 유한하고 음수가 아니어야 한다(ValidateViewDesc).
     LinearColor wireframeBackground{0.0f, 0.0f, 0.0f, 1.0f};
@@ -440,6 +456,9 @@ struct ViewDesc {
     // custom depth(CVar 값 — 호스트가 render::FillViewCustomDepthSettings로 채운다, Renderer
     // 51.9.5절 PP6b)다.
     ViewCustomDepthSettings customDepthSettings;
+    // 반사 capture와 구운 조명 섞기(CVar 값 — 호스트가 render::FillViewReflectionMixingSettings로
+    // 채운다, Renderer 30.6.8절 RS7e3)다.
+    ViewReflectionMixingSettings reflectionMixingSettings;
     // 후처리 머티리얼(Renderer 51.9.6절 PP6c — UE FSceneView::FinalPostProcessSettings의
     // blendable)이다. 한 자리 안에서는 priority 오름차순(같으면 이 순서)으로 그린다. 그릴 수 없는
     // 것은 한 번 알리고 뺀다. packet arena다(RenderSceneConnection::BuildFrame은 view를 채우는

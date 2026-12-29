@@ -20,7 +20,7 @@ class WorkerScheduler;
 // 컴포넌트에 적용하고, 그다음 기다리는 컴포넌트의 작업을 보낸다.
 //
 // 스레드: World의 게임 스레드 전용이다.
-class RuntimeCollisionCookSubsystem final : public WorldSubsystem {
+class ROCKS_PROCEDURALMESH_API RuntimeCollisionCookSubsystem final : public WorldSubsystem {
 public:
     static WorldSubsystemType Type() noexcept;
 

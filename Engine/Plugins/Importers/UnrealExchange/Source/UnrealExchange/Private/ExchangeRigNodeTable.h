@@ -8,7 +8,7 @@
 
 namespace rocks::exchange_detail {
 
-// UE 노드의 대응을 적은 글이다(Docs/Design/UnrealExchange 27.8절). 글은 정적이다.
+// UE 노드의 대응을 적은 글이다(Docs/Design/UnrealExchange 28.8절). 글은 정적이다.
 //
 //   MathFloatAdd MathDoubleAdd
 //     Result -> Rig.Math.Add(A, B)

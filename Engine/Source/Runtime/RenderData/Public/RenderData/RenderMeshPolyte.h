@@ -18,6 +18,9 @@
 //   mesh.polyte = &polyte;
 namespace rocks::render {
 
+// uvDensities가 섹션마다 갖는 UV 채널 수다.
+inline constexpr uint32 RenderMeshPolyteUvChannels = 4;
+
 struct RenderMeshPolyteDesc {
     // tables의 크기와 구성이다(PolyteTablesView::Open).
     PolyteTableCounts counts;
@@ -29,7 +32,10 @@ struct RenderMeshPolyteDesc {
     uint32 tangentBits = 0;
     uint32 texCoordChannels = 0;
     bool colors = false;
-    // little-endian uint32 배열의 byte다. 셋 모두 추가를 적용할 때 복사한다.
+    // 섹션마다 UV 채널 RenderMeshPolyteUvChannels개의 밀도(UV 1이 덮는 cm)다. 0이면 모른다. 비어
+    // 있으면 모두 모르는 것이고, 변위가 읽는 텍스처를 가장 자세한 mip에서 읽는다(9.2절).
+    Span<const float> uvDensities;
+    // little-endian uint32 배열의 byte다. 배열은 모두 추가를 적용할 때 복사한다.
     Span<const uint8> tables;
     Span<const uint32> pageBytes;
     Span<const uint8> rootPages;

@@ -1,5 +1,6 @@
 #include <ShaderCore/ShaderLibraryContents.h>
 
+#include <Core/Diagnostics/Log.h>
 #include <ShaderCore/ShaderPermutation.h>
 
 // 라이브러리 조합 열거(Docs/Design/ShaderSystem 12.2.1절 SSD5·SSD6, 16.5절 SSD88)다. 규칙은 공개
@@ -7,6 +8,8 @@
 namespace rocks::shader {
 
 namespace contents_detail {
+
+constexpr LogCategory LogShaderLibrary{"ShaderCore"};
 
 // 머티리얼 묶음의 거르기 입력이다(엔진 셰이더 열거는 null).
 struct MaterialFilter {
@@ -51,7 +54,7 @@ Result<void> AppendTypeCombinations(const ShaderTypeDesc& type,
             }
 
             // 개발 전용 PS 퍼뮤테이션은 진단 버퍼 기능을 요구한다(16.1절 SSD34).
-            if (development && type.stage == ShaderStagePixel &&
+            if (ShaderUsesDebugBuffer(type, development) &&
                 (facts.features & ShaderFeatureDebugPixelUav) == 0) {
                 continue;
             }
@@ -76,6 +79,19 @@ Result<void> AppendTypeCombinations(const ShaderTypeDesc& type,
                                                  permutation, development};
             if (material != nullptr) {
                 combination.bundleId = material->bundleId;
+                combination.materialFeatures =
+                    type.materialFeatures != nullptr
+                        ? type.materialFeatures(material->traits, vertexInput, permutation, facts)
+                        : 0u;
+                const uint32 unsupported = combination.materialFeatures & ~facts.features;
+                if (unsupported != 0) {
+                    Log::Error(LogShaderLibrary,
+                               "Shader type {Type} permutation {Permutation} asks for features "
+                               "{Features} that the shader format does not have; its "
+                               "materialFeatures function must return only format features",
+                               type.name, permutation, unsupported);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
             }
 
             if (!out.TryPushBack(combination)) {

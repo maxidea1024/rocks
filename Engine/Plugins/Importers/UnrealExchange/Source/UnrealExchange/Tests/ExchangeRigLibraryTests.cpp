@@ -2,7 +2,7 @@
 
 #include <Base/InitializerList.h>
 
-// 교환 Control Rig가 다른 rig의 함수를 부르는 시험이다(Docs/Design/UnrealExchange 27.11절): 부르기,
+// 교환 Control Rig가 다른 rig의 함수를 부르는 시험이다(Docs/Design/UnrealExchange 28.11절): 부르기,
 // 비공개 함수와 없는 rig, 변수 잇기의 표.
 using namespace rocks;
 using namespace rocks::exchange_test;

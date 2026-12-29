@@ -4,7 +4,7 @@
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <TestSupport/NFailAllocator.h>
 
-// 교환 Control Rig가 접은 그래프를 옮기는 시험이다(Docs/Design/UnrealExchange 27.11절): 편 것과
+// 교환 Control Rig가 접은 그래프를 옮기는 시험이다(Docs/Design/UnrealExchange 28.11절): 편 것과
 // 같은 결과, 겹친 것, 경계의 값과 성분, 반복의 몸통, 함수 안, 접지 못하는 것, 되풀이한 임포트.
 using namespace rocks;
 using namespace rocks::exchange_test;

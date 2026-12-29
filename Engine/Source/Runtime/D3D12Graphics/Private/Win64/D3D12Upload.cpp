@@ -116,7 +116,8 @@ Result<void> D3D12Device::ReadTexture(TextureHandle handle, uint32 mipLevel, uin
     // subresource 하나를 읽어 초기 픽셀과 같은 순서로 잇는다(3D는 subresource 하나가 모든 깊이 면).
     const usize sliceBytes = static_cast<usize>(image * depth);
     for (uint32 slice = 0; slice < record->slices; ++slice) {
-        auto requested = RequestReadbackLocked(handle, mipLevel, plane, false, slice);
+        auto requested =
+            RequestReadbackLocked(handle, mipLevel, slice, ReadbackSource::MipSlice, plane);
         if (!requested) {
             return Result<void>::Failure(requested.Error());
         }
@@ -156,7 +157,7 @@ Result<void> D3D12Device::ReadPixels(TextureHandle handle, Span<uint8> out) noex
         return Result<void>::Failure(recording_ ? ErrorCode::Busy : ErrorCode::InvalidArgument);
     }
     // 비동기 readback과 같은 경로로 복사를 제출하고 그 fence를 기다린다(시험·캡처용 동기 경로).
-    auto requested = RequestReadbackLocked(handle);
+    auto requested = RequestReadbackLocked(handle, 0, 0, ReadbackSource::TargetImage);
     if (!requested) {
         return Result<void>::Failure(requested.Error());
     }
@@ -197,7 +198,7 @@ Result<void> D3D12Device::UpdateTexture(TextureHandle handle, uint32 mipLevel,
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
-    if (record->view || record->renderTarget || record->depthTarget ||
+    if (record->view || record->depthTarget || record->sampleCount > 1 || !record->heap.IsNull() ||
         mipLevel >= record->mipLevels || pixels.Size() != MipBytes(*record, mipLevel)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -215,19 +216,11 @@ Result<void> D3D12Device::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
-    if (record->view || record->renderTarget || record->depthTarget) {
+    if (record->view || record->depthTarget || !record->heap.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
-    TextureDesc desc;
-    desc.dimension = record->dimension;
-    desc.width = record->width;
-    desc.height = record->height;
-    desc.depth = record->depth;
-    desc.arraySize = record->slices;
-    desc.format = record->format;
-    desc.mipLevels = record->mipLevels;
-    desc.sampleCount = record->sampleCount;
-    auto layout = CheckTextureRegion(desc, mipLevel, region, sourceRowPitch, pixels.Size());
+    auto layout = CheckTextureRegion(DescribeRecord(*record), mipLevel, region, sourceRowPitch,
+                                     pixels.Size());
     if (!layout) {
         return Result<void>::Failure(layout.Error());
     }
@@ -251,10 +244,88 @@ Result<void> D3D12Device::UpdateTextureRegion(TextureHandle handle, uint32 mipLe
     footprint.Footprint.Height = shape.blockRows * info.blockHeight;
     footprint.Footprint.Depth = 1;
     footprint.Footprint.RowPitch = static_cast<UINT>(rowPitch);
+    // 3D의 layer는 mip subresource 하나 안의 깊이 면이고, 나머지 차원은 배열 slice다.
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    const uint32 slice = volume ? 0u : region.layer;
     const uint32 subresource =
-        d3d12::SubresourceIndex(mipLevel, 0, 0, record->mipLevels, record->slices);
-    CopyTextureFrom(*record, mipLevel, 0, subresource, space.Value().resource, footprint, true,
-                    region.x, region.y);
+        d3d12::SubresourceIndex(mipLevel, slice, 0, record->mipLevels, record->slices);
+    CopyTextureFrom(*record, mipLevel, slice, subresource, space.Value().resource, footprint, true,
+                    region.x, region.y, volume ? region.layer : 0u);
+    return Result<void>::Success();
+}
+
+// 업로드 기록에 지우기를 쌓는다. 제출한 상태에서 render target 상태로 바꿨다가 되돌린다(상태
+// 중립). RTV는 mip마다 모든 층(3D는 깊이 면)을 담고, 기록 중이 아니라 비어 있는 패스용 칸을
+// 쓴다(RTV는 기록할 때 읽힌다).
+Result<void> D3D12Device::ClearRenderTexture(TextureHandle handle,
+                                             const ClearColor& color) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return owner;
+    }
+
+    platform::LockGuard lock(gate_);
+    const TextureRecord* record = textures_.Find(handle.slot);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (record->view || !record->renderTarget || record->sampleCount > 1 ||
+        !record->heap.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    const D3D12_RESOURCE_STATES first = record->committed.At(0, 0);
+    bool uniform = true;
+    for (uint32 index = 1; index < record->committed.Count(); ++index) {
+        uniform = uniform && record->committed[index] == first;
+    }
+
+    const auto transition = [&](bool toTarget) noexcept {
+        const auto move = [&](uint32 subresource, D3D12_RESOURCE_STATES resting) noexcept {
+            if (resting == D3D12_RESOURCE_STATE_RENDER_TARGET) {
+                return;
+            }
+
+            const D3D12_RESOURCE_BARRIER barrier =
+                TransitionSubresource(record->resource.Get(), subresource,
+                                      toTarget ? resting : D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                      toTarget ? D3D12_RESOURCE_STATE_RENDER_TARGET : resting);
+            uploadList_->ResourceBarrier(1, &barrier);
+        };
+        if (uniform) {
+            move(D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, first);
+            return;
+        }
+
+        for (uint32 slice = 0; slice < record->slices; ++slice) {
+            for (uint32 level = 0; level < record->mipLevels; ++level) {
+                move(d3d12::SubresourceIndex(level, slice, 0, record->mipLevels, record->slices),
+                     record->committed.At(level, slice));
+            }
+        }
+    };
+    transition(true);
+    const bool volume = record->dimension == TextureDimension::Texture3D;
+    const ClearColor clear = ResolveClearColor(record->format, color);
+    const float values[4] = {clear.r, clear.g, clear.b, clear.a};
+    const D3D12_CPU_DESCRIPTOR_HANDLE view = rtvs_.Cpu(scratchRtvs_[0]);
+    for (uint32 level = 0; level < record->mipLevels; ++level) {
+        WriteRenderTargetView(*record, level, 0, view,
+                              volume ? MipExtent(record->depth, level) : record->slices);
+        uploadList_->ClearRenderTargetView(view, values, 0, nullptr);
+    }
+
+    transition(false);
     return Result<void>::Success();
 }
 
@@ -375,7 +446,8 @@ StagingStats D3D12Device::StagingStatistics() const noexcept {
     return staging_->Stats();
 }
 
-Result<ReadbackRequest> D3D12Device::RequestReadback(TextureHandle target) noexcept {
+Result<ReadbackRequest> D3D12Device::RequestReadback(TextureHandle target, uint32 mipLevel,
+                                                     uint32 layer) noexcept {
     auto owner = ownership_.Check();
     if (!owner) {
         return Result<ReadbackRequest>::Failure(owner.Error());
@@ -384,7 +456,7 @@ Result<ReadbackRequest> D3D12Device::RequestReadback(TextureHandle target) noexc
     if (recording_) {
         return Result<ReadbackRequest>::Failure(ErrorCode::Busy);
     }
-    return RequestReadbackLocked(target);
+    return RequestReadbackLocked(target, mipLevel, layer, ReadbackSource::TargetImage);
 }
 
 Result<bool> D3D12Device::TryReadback(ReadbackHandle handle, Span<uint8> out) noexcept {
@@ -509,7 +581,8 @@ Result<void> D3D12Device::RecordBufferUpload(ID3D12Resource* target, uint64 offs
 void D3D12Device::CopyTextureFrom(TextureRecord& record, uint32 mipLevel, uint32 slice,
                                   uint32 subresource, ID3D12Resource* source,
                                   const D3D12_PLACED_SUBRESOURCE_FOOTPRINT& footprint, bool restore,
-                                  uint32 destinationX, uint32 destinationY) noexcept {
+                                  uint32 destinationX, uint32 destinationY,
+                                  uint32 destinationZ) noexcept {
     const D3D12_RESOURCE_STATES resting =
         restore ? record.committed.At(mipLevel, slice) : ShaderReadStates;
     if (restore && resting != D3D12_RESOURCE_STATE_COPY_DEST) {
@@ -525,7 +598,8 @@ void D3D12Device::CopyTextureFrom(TextureRecord& record, uint32 mipLevel, uint32
     from.pResource = source;
     from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     from.PlacedFootprint = footprint;
-    uploadList_->CopyTextureRegion(&destination, destinationX, destinationY, 0, &from, nullptr);
+    uploadList_->CopyTextureRegion(&destination, destinationX, destinationY, destinationZ, &from,
+                                   nullptr);
     if (resting != D3D12_RESOURCE_STATE_COPY_DEST) {
         const D3D12_RESOURCE_BARRIER back = TransitionSubresource(
             record.resource.Get(), subresource, D3D12_RESOURCE_STATE_COPY_DEST, resting);
@@ -652,18 +726,27 @@ void D3D12Device::AssignPendingUploads(uint64 value) noexcept {
 }
 
 // 텍스처 mip 하나의 plane 하나를 readback 버퍼로 복사하는 기록을 쌓고 바로 제출한다(잠금 안).
-// requireRenderTarget이면 RenderTarget 텍스처만 받는다(ReadPixels·RequestReadback 계약).
+// TargetImage면 3D의 깊이 면 하나를 원본 box로 고른다.
 Result<ReadbackRequest> D3D12Device::RequestReadbackLocked(TextureHandle target, uint32 mipLevel,
-                                                           uint32 plane, bool requireRenderTarget,
-                                                           uint32 slice) noexcept {
+                                                           uint32 layer, ReadbackSource from,
+                                                           uint32 plane) noexcept {
     const TextureRecord* record = textures_.Find(target.slot);
     if (record == nullptr) {
         return Result<ReadbackRequest>::Failure(ErrorCode::StaleHandle);
     }
     // MSAA는 resolve한 뒤 읽는다(텍스처 GX2 B부).
-    if ((requireRenderTarget && !record->renderTarget) || record->view || record->sampleCount > 1 ||
-        mipLevel >= record->mipLevels || plane >= PixelFormatPlaneCount(record->format) ||
-        slice >= record->slices) {
+    if ((from == ReadbackSource::TargetImage && !record->renderTarget) || record->view ||
+        record->sampleCount > 1 || mipLevel >= record->mipLevels ||
+        plane >= PixelFormatPlaneCount(record->format)) {
+        return Result<ReadbackRequest>::Failure(ErrorCode::InvalidArgument);
+    }
+    const uint32 depth =
+        record->dimension == TextureDimension::Texture3D ? MipExtent(record->depth, mipLevel) : 1u;
+    // 3D의 깊이 면 하나를 고르면 subresource는 mip 하나(slice 0)이고 layer가 깊이다.
+    const bool depthSlice =
+        from == ReadbackSource::TargetImage && record->dimension == TextureDimension::Texture3D;
+    const uint32 slice = depthSlice ? 0u : layer;
+    if (layer >= (depthSlice ? depth : record->slices)) {
         return Result<ReadbackRequest>::Failure(ErrorCode::InvalidArgument);
     }
     ReadbackRecord readback;
@@ -671,14 +754,17 @@ Result<ReadbackRequest> D3D12Device::RequestReadbackLocked(TextureHandle target,
     const uint32 height = MipExtent(record->height, mipLevel);
     readback.rowBytes = PixelFormatPlaneRowBytes(record->format, plane, width);
     readback.rows = PixelFormatPlaneRows(record->format, plane, height);
-    readback.images =
-        record->dimension == TextureDimension::Texture3D ? MipExtent(record->depth, mipLevel) : 1u;
+    readback.images = depthSlice ? 1u : depth;
     const uint32 subresource =
         d3d12::SubresourceIndex(mipLevel, slice, plane, record->mipLevels, record->slices);
     const D3D12_RESOURCE_DESC resourceDesc = record->resource->GetDesc();
     UINT64 total = 0;
     device_->GetCopyableFootprints(&resourceDesc, subresource, 1, 0, &readback.footprint, nullptr,
                                    nullptr, &total);
+    if (depthSlice) {
+        readback.footprint.Footprint.Depth = 1;
+        total = UINT64{readback.footprint.Footprint.RowPitch} * readback.rows;
+    }
     readback.total = total;
     const D3D12_HEAP_PROPERTIES heap = HeapProperties(D3D12_HEAP_TYPE_READBACK);
     const D3D12_RESOURCE_DESC buffer = BufferResource(total);
@@ -712,7 +798,8 @@ Result<ReadbackRequest> D3D12Device::RequestReadbackLocked(TextureHandle target,
     source.pResource = record->resource.Get();
     source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     source.SubresourceIndex = subresource;
-    uploadList_->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+    const D3D12_BOX box = {0, 0, layer, width, height, layer + 1};
+    uploadList_->CopyTextureRegion(&destination, 0, 0, 0, &source, depthSlice ? &box : nullptr);
     if (move) {
         const D3D12_RESOURCE_BARRIER back = TransitionSubresource(
             record->resource.Get(), subresource, D3D12_RESOURCE_STATE_COPY_SOURCE, resting);

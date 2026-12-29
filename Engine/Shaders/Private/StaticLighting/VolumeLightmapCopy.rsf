@@ -1,0 +1,36 @@
+// 볼륨 라이트맵 텍스처를 늘릴 때 벽돌을 새 배치로 옮기는 CS다(Docs/Design/Renderer 30.6.10절 RS7e4 — 엔진
+// 타입 VolumeLightmapCopyCompute). 자리 번호는 그대로이고 자리의 좌표만 바뀐다. 묶음 하나가 벽돌 하나를 옮긴다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/VolumeLightmapCopyParameters.rsh"
+#include "/Engine/Generated/RendererShaders/VolumeLightmapCopyConstants.rsh"
+#include "/Engine/Private/StaticLighting/VolumeLightmapTargets.rsh"
+
+static const uint VolumeLightmapCopyGroupSize = 64u;
+
+[numthreads(64, 1, 1)]
+void VolumeLightmapCopyCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapLinearGroupId(groupId);
+    if (slot >= VolumeLightmapCopyRoot.copyBricks.x) {
+        return;
+    }
+
+    const uint paddedSize = VolumeLightmapCopyRoot.copyBricks.y;
+    const uint layerDepth = VolumeLightmapCopyRoot.copyLayers.x;
+    const uint previousLayerDepth = VolumeLightmapCopyRoot.copyLayers.y;
+    const uint texelCount = paddedSize * paddedSize * paddedSize;
+    const uint3 origin = VolumeLightmapBrickOrigin(slot, VolumeLightmapCopyRoot.copyBricks.zw, paddedSize);
+    const uint3 previousOrigin =
+        VolumeLightmapBrickOrigin(slot, VolumeLightmapCopyRoot.copyLayers.zw, paddedSize);
+    for (uint index = groupIndex; index < texelCount; index += VolumeLightmapCopyGroupSize) {
+        const uint3 inBrick = VolumeLightmapBrickTexel(index, paddedSize);
+        const uint3 texel = origin + inBrick;
+        const uint3 previous = previousOrigin + inBrick;
+        StoreVolumeLightmapAmbient(texel, volumeLightmapPreviousAmbient.Load(int4(int3(previous), 0)).rgb);
+        for (uint layer = 0u; layer < VolumeLightmapStackLayers; ++layer) {
+            const uint3 source = uint3(previous.xy, previous.z + layer * previousLayerDepth);
+            StoreVolumeLightmapLayer(texel, layerDepth, layer,
+                                     volumeLightmapPreviousStack.Load(int4(int3(source), 0)));
+        }
+    }
+}

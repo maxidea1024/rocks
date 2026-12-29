@@ -25,14 +25,15 @@ PolyteTablesView::PolyteTablesView(Span<const uint32> words,
     dependencies_ = take(counts.dependencies, 1);
     parents_ = take(counts.parents, 1);
     nodes_ = take(counts.nodes, PolyteHierarchyNodeWords);
+    nodeBones_ = take(counts.nodeBoneWords, 1);
 }
 
 Result<PolyteTablesView> PolyteTablesView::Open(Span<const uint32> words,
                                                 const PolyteTableCounts& counts) noexcept {
-    const bool sized = counts.pages != 0 && counts.pages <= PolyteMaxPages &&
-                       counts.rootPages != 0 && counts.rootPages <= counts.pages &&
-                       counts.nodes != 0 && counts.nodes <= PolyteMaxNodes &&
-                       words.Size() == counts.Words();
+    const bool sized =
+        counts.pages != 0 && counts.pages <= PolyteMaxPages && counts.rootPages != 0 &&
+        counts.rootPages <= counts.pages && counts.nodes != 0 && counts.nodes <= PolyteMaxNodes &&
+        (counts.bones != 0 || counts.nodeBoneWords == 0) && words.Size() == counts.Words();
     if (!sized) {
         return Result<PolyteTablesView>::Failure(ErrorCode::CorruptData);
     }
@@ -151,6 +152,34 @@ bool PolyteTablesView::CheckGroups() const noexcept {
     return nextParent == counts_.parents && partTotal == counts_.parts;
 }
 
+bool PolyteTablesView::CheckNodeBones(const uint32* info) const noexcept {
+    using namespace polyte_layout;
+    const uint32 place = info[2] & PolyteNodeBonePlaceMask;
+    const uint32 count = info[2] >> PolyteNodeBoneCountShift;
+    if (count == 0) {
+        return place == 0;
+    }
+
+    const uint32 words = (count + PolyteBonesPerWord - 1) / PolyteBonesPerWord;
+    if (count > PolyteLayoutMaxBones || uint64{place} + words > nodeBones_.Size()) {
+        return false;
+    }
+
+    uint32 next = 0;
+    for (uint32 index = 0; index < count; ++index) {
+        const uint32 bone = (nodeBones_[place + index / PolyteBonesPerWord] >>
+                             (index % PolyteBonesPerWord * PolyteBoneListShift)) &
+                            PolyteBoneListMask;
+        if (bone < next || bone >= counts_.bones) {
+            return false;
+        }
+
+        next = bone + 1;
+    }
+
+    return true;
+}
+
 // 노드가 넓이 우선 번호의 트리이고 잎 칸이 조각과 하나씩 짝인지 본다.
 bool PolyteTablesView::CheckNodes() noexcept {
     using namespace polyte_layout;
@@ -171,8 +200,12 @@ bool PolyteTablesView::CheckNodes() noexcept {
 
         const uint32* const node = &nodes_[static_cast<usize>(number) * PolyteNodeWords];
         for (uint32 slot = 0; slot < PolyteNodeChildren; ++slot) {
-            const uint32* const info = node + PolyteNodeChildInfo + slot * 2;
+            const uint32* const info = node + PolyteNodeChildInfo + slot * PolyteNodeChildInfoWords;
             const uint32 reference = node[PolyteNodeBoxExtent + slot * 4 + 3];
+            if (info[3] != 0 || !CheckNodeBones(info)) {
+                return false;
+            }
+
             if (info[1] == PolyteNodeInterior) {
                 if (info[0] != 0 || reference != nextNode || nextNode >= counts_.nodes) {
                     return false;
@@ -186,7 +219,7 @@ bool PolyteTablesView::CheckNodes() noexcept {
                 }
 
                 ++leaves;
-            } else if (info[0] != 0 || info[1] != 0) {
+            } else if (info[0] != 0 || info[1] != 0 || info[2] != 0) {
                 return false;
             }
         }
@@ -207,7 +240,8 @@ bool PolyteTablesView::CheckNodes() noexcept {
         const PolyteGroupRecord group = Group(part.group);
         const uint32* const info =
             &nodes_[static_cast<usize>(part.hierarchySlot / PolyteNodeChildren) * PolyteNodeWords +
-                    PolyteNodeChildInfo + part.hierarchySlot % PolyteNodeChildren * 2];
+                    PolyteNodeChildInfo +
+                    part.hierarchySlot % PolyteNodeChildren * PolyteNodeChildInfoWords];
         if (info[0] != (Part(group.firstPart).page | group.partCount << PolyteNodePageCountShift) ||
             info[1] != (PolyteNodeLeaf | part.clusterCount)) {
             return false;

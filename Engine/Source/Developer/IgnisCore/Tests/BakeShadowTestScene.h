@@ -36,6 +36,7 @@ public:
         BakeScene& scene = builder_.Scene();
         scene.settings.quality = LightBakeQuality::Preview;
         scene.instances[instance].allocation = 0;
+        scene.instances[instance].lightmapResolution = resolution;
         BakeMesh& mesh = scene.meshes[scene.instances[instance].mesh];
         CHECK(static_cast<bool>(mesh.lightmapUvs.TryAppend(mesh.uv0.View())));
         BakeAllocation allocation;

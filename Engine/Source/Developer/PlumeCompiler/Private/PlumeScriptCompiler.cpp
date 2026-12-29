@@ -472,6 +472,8 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     CompilerSortNames(translator, result.attributesChainWritten);
     result.compileTags = Move(translator.CompileTags());
     result.compileTagsEditorOnly = Move(translator.CompileTagsEditorOnly());
+    result.compileTagsErased = Move(translator.CompileTagsErased());
+    result.compileTagsEditorOnlyErased = Move(translator.CompileTagsEditorOnlyErased());
     result.attributesMissing = Move(translator.Missing());
     CompilerSortMissing(translator, result.attributesMissing);
     result.staticVariablesWritten = Move(translator.StaticWritten());

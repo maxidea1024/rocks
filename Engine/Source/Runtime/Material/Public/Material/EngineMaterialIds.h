@@ -14,7 +14,7 @@
 //   auto material = assets.Find(EngineDefaultSurfaceMaterialId);
 namespace rocks {
 
-// Surface 영역 기본 머티리얼이다(Unlit 격자 — lit pass가 생기면 DefaultLit로 바뀐다).
+// Surface 영역 기본 머티리얼이다(DefaultLit 100cm 격자).
 inline constexpr AssetId EngineDefaultSurfaceMaterialId{
     Guid{0x740a1bef33014c55ull, 0xbd571e11ac78a5f3ull}};
 

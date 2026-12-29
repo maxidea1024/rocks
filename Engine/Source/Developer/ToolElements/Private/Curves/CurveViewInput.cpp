@@ -308,7 +308,7 @@ void CurveView::PressMiddle(const PointerEvent& event, Vec2 local) noexcept {
     }
 
     const CurveSpace space = SpaceOf(*track);
-    const double time = CurveSnap::Apply(space.TimeAt(static_cast<double>(local.x)), snap_.time);
+    const double time = KeyTimeAt(space.TimeAt(static_cast<double>(local.x)));
     if (const usize taken = track->FindKeyAt(time); taken != track->keys.Size()) {
         (void)Select({track->id, track->keys[taken].handle}, SelectMode::Replace);
         return;
@@ -432,6 +432,7 @@ void CurveView::StartDrag() noexcept {
 bool CurveView::BeginKeyDrag() noexcept {
     SyncAll();
     drag_->Clear();
+    drag_->SetTimeLimit(keyTimeLimit_);
     Array<CurveKeyView> keys(allocator_);
     for (const auto& track : tracks_) {
         if (track->source->IsReadOnly()) {
@@ -746,7 +747,7 @@ KeyReply CurveView::OnKeyEvent(const KeyEvent& key) noexcept {
             return KeyReply::Handled();
         }
 
-        return Element::OnKeyEvent(key);
+        return KeyReply::Unhandled();
     }
 
     // 끄는 동안 다른 명령은 받지 않는다(받은 것으로 해 밖의 단축키도 막는다).
@@ -754,9 +755,10 @@ KeyReply CurveView::OnKeyEvent(const KeyEvent& key) noexcept {
         return KeyReply::Handled();
     }
 
-    // 할 수 없는 명령(예: 고른 키가 없는 Delete)은 밖으로 보낸다.
+    // 할 수 없는 명령(예: 고른 키가 없는 Delete)은 밖으로 보낸다. 기본 처리에 맡기면 화살표가 창의
+    // 단축키보다 먼저 초점을 옮긴다(UE SCurveEditorPanel::OnKeyDown도 Unhandled다).
     return commands_->list.Process(key.chord, key.input.repeat) ? KeyReply::Handled()
-                                                                : Element::OnKeyEvent(key);
+                                                                : KeyReply::Unhandled();
 }
 
 } // namespace rocks::ui

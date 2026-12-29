@@ -7,6 +7,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderPolyteReport.h>
 #include <Renderer/PolytePageStreaming.h>
 #include <Renderer/PolyteSectionTable.h>
 #include <Renderer/PolyteSettings.h>
@@ -79,8 +80,17 @@ public:
         unavailable_ = false;
     }
 
+    // 지금 스킨 메시를 Polyte로 그릴 수 있는가다(8.1.1절). Polyte 메시가 없어도 답한다. view의
+    // 조건은 보지 않는다.
+    RenderPolyteUse Use() const noexcept;
+
     // page 버퍼가 가질 수 있는 칸 수다(장치 상한).
     uint32 PageSlotLimit() const noexcept;
+
+    // 설정과 장치가 Polyte를 그릴 수 있게 하는가다. Polyte가 있는 메시가 아직 없어도 참이다.
+    bool IsUsable() const noexcept {
+        return settings_.enabled && caps_.supported && caps_.deferredShaders && !unavailable_;
+    }
 
     // 켜져 있는가다. 거짓이면 GPU 쪽이 자원을 놓는다.
     bool IsActive() const noexcept {
@@ -106,6 +116,10 @@ private:
     };
 
     void ApplyCapacity() noexcept;
+    // 장치와 셰이더가 Polyte를 그릴 수 있다. 설정과 열기의 실패는 보지 않는다.
+    bool HasDeviceSupport() const noexcept {
+        return caps_.supported && caps_.deferredShaders;
+    }
 
     PolyteSettings settings_;
     PolyteCaps caps_;

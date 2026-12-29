@@ -32,6 +32,22 @@ public:
     // World 객체가 아니면 null이다.
     virtual ObjectHandle StreamingSourceOwner() const noexcept = 0;
 
+    // 플레이어가 보는 자리를 내는 제공자인지다(PlayerController). ReplacesPlayerViews인 제공자가
+    // 있는 동안 World가 부르지 않는다.
+    virtual bool IsPlayerView() const noexcept {
+        return false;
+    }
+
+    // 참인 동안 이 제공자가 플레이어 제공자를 대신한다(Docs/Design/WorldStreaming WSD22 — UE는
+    // Simulate 중에 PlayerController의 소스를 쓰지 않는다). 컴포넌트 같은 다른 제공자는 그대로다.
+    // 편집기가 도는 게임을 제 카메라로 볼 때 쓴다. 소스를 모을 때마다 다시 묻는다.
+    //
+    // 사용 예:
+    //   bool ReplacesPlayerViews() const noexcept override { return viewport_->IsEjected(); }
+    virtual bool ReplacesPlayerViews() const noexcept {
+        return false;
+    }
+
 protected:
     ~IStreamingSourceProvider() = default;
 };

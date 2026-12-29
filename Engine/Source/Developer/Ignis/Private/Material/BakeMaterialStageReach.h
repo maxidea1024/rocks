@@ -53,9 +53,9 @@ Result<void> FindBakeMaterialStageResults(const material::IrModule& module,
 // 피연산자·피연산자가 하나가 아닌 Interpolate)인 첫 값 번호다(뒤 번호부터 — 없으면 NoIrValue). 위반
 // 값의 피연산자는 퍼뜨리지 않고 나머지는 계속 퍼뜨린다. leaves(값마다 0·1, 비면 없음)가 1인 값도
 // 피연산자로 넘지 않는다(상수 블록 멤버 — 평가기만 준다. 훑기는 멤버 아래까지 본다, 결정 IGD56).
-material::IrValueId PropagateBakeMaterialReach(Span<const material::IrValue> values,
-                                               Span<uint8> marks, bool stopAtInterpolate,
-                                               Span<const uint8> leaves = {}) noexcept;
+ROCKS_IGNIS_API material::IrValueId
+PropagateBakeMaterialReach(Span<const material::IrValue> values, Span<uint8> marks,
+                           bool stopAtInterpolate, Span<const uint8> leaves = {}) noexcept;
 
 // 닿음 marks 안에서 평가기가 채우는 첫 문맥 값(출처 Evaluator — PixelNormal과 하늘 용도의
 // ReflectionVector)의 번호다. 없으면 NoIrValue다. 있으면 Normal 결과를 더 읽는다.

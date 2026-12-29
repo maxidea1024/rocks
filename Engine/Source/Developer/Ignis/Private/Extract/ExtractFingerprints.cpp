@@ -1,4 +1,5 @@
 #include "../Fingerprint/BakeFingerprints.h"
+#include "BakeTargetLevelLess.h"
 #include "ExtractState.h"
 #include "ExtractSurfaceKeys.h"
 
@@ -21,6 +22,9 @@ constexpr uint32 LightItem = 2;
 constexpr uint32 SkyOnlyLightItem = 3;
 // 하늘 capture의 식이 바뀌면 올린다. 찍은 texel은 지문에 넣지 않는다(결정 IGD88).
 constexpr uint32 SkyCaptureVersion = 3;
+// 그림자 채널을 나누는 규칙이 바뀌면 올린다. 채널 후보가 있는 Level만 다시 굽게 된다. 2는 위치의
+// 나머지와 여유를 넣은 겹침 판정이다(14.11.2절).
+constexpr uint32 ShadowChannelVersion = 2;
 
 // Level 하나(또는 Level 인스턴스 하나) 몫의 해시다.
 struct LevelGroup {
@@ -30,14 +34,6 @@ struct LevelGroup {
     NuggetKeyWriter writer;
     ContentHash digest{};
 };
-
-bool TargetLess(const BakeTargetLevel& left, const BakeTargetLevel& right) noexcept {
-    if (!(left.level == right.level)) {
-        return GuidLess(left.level.value, right.level.value);
-    }
-
-    return GuidLess(left.levelInstance, right.levelInstance);
-}
 
 template <typename T>
 void WriteArray(NuggetKeyWriter& writer, const Array<T>& values) noexcept {
@@ -263,7 +259,7 @@ private:
     Result<void> MakeGroups() noexcept {
         algo::Sort(state_.levels.View(),
                    [](const TargetLevelRecord& left, const TargetLevelRecord& right) noexcept {
-                       return TargetLess(left.target, right.target);
+                       return BakeTargetLevelLess(left.target, right.target);
                    });
         for (const TargetLevelRecord& level : state_.levels) {
             if (!groups_.IsEmpty() && groups_[groups_.Size() - 1]->target == level.target) {
@@ -293,7 +289,7 @@ private:
         const usize at = algo::LowerBound(
             groups_.View(), target,
             [](const UniquePtr<LevelGroup>& group, const BakeTargetLevel& key) noexcept {
-                return TargetLess(group->target, key);
+                return BakeTargetLevelLess(group->target, key);
             });
         return groups_[at]->writer;
     }
@@ -401,7 +397,12 @@ private:
         WriteKey(writer, light.key);
         writer.WriteU64(record.fingerprint);
         // 항목 지문에 없는 값이다. 채널 후보는 광원 함수를 붙이거나 떼면 바뀐다(14.11.2절).
-        writer.WriteBool(IsShadowChannelCandidate(light));
+        const bool isCandidate = IsShadowChannelCandidate(light);
+        writer.WriteBool(isCandidate);
+        if (isCandidate) {
+            writer.WriteU32(ShadowChannelVersion);
+        }
+
         WriteReals(writer, record.worldPosition);
         WriteReal(writer, record.intensity);
         WriteColor(writer, record.color);
@@ -507,6 +508,9 @@ private:
         WriteReal(writer, settings.environmentIntensity);
         WriteReal(writer, settings.maxRayDistance);
         writer.WriteBool(settings.forceVolumeLightmapsOnly);
+        // 볼륨의 격자와 벽돌이 달라진다. 품질을 정하는 설정은 넣지 않는다.
+        WriteReal(writer, settings.volumeLightmapDetailCellSize);
+        WriteReal(writer, settings.volumeLightmapMaximumBrickMemoryMiB);
         writer.WriteBool(out_.scene.sky.HasValue());
         if (out_.scene.sky.HasValue()) {
             const BakeSky& sky = out_.scene.sky.Value();

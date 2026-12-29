@@ -4,7 +4,7 @@
 #include "ExchangeRigAssembly.h"
 #include "ExchangeRigNodeTraits.h"
 
-// 반복의 출력을 몸통 밖에서 읽는 값이다(Docs/Design/UnrealExchange 27.7절). UE의 출력은 반복이 끝난
+// 반복의 출력을 몸통 밖에서 읽는 값이다(Docs/Design/UnrealExchange 28.7절). UE의 출력은 반복이 끝난
 // 뒤에도 메모리에 남고, 끝내면서 바뀌는 것도 있다. 그 값을 숨은 변수에 담아 둔다.
 //
 //               | 정상으로 끝나면 | Break로 끝나면        | 한 번도 돌지 않으면

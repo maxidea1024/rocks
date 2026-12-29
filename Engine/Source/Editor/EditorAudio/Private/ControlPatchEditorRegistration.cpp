@@ -21,6 +21,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <ToolElements/Charts/XYChart.h>
+#include <ToolElements/Curves/CurveView.h>
 #include <UiFramework/Layout/Splitter.h>
 
 namespace rocks::editor {
@@ -35,23 +36,23 @@ constexpr float DetailsShare = 0.225f;
 constexpr float CurvesShare = 0.775f;
 constexpr float DetailsMinWidth = 260.0f;
 constexpr float CurvesMinWidth = 240.0f;
-// 창의 차트에서 곡선의 시리즈다(0은 기본값의 점선이다).
-constexpr usize CurveSeries = 1;
-// 창 검사가 더하는 입력 수와 판독 자리다.
+// 창 검사가 더하는 입력 수, 고르는 키, 판독을 보일 차트와 자리다. 고치는 곡선이 맨 위라 캡처에
+// 온전히 나온다.
 constexpr usize SelfCheckInputs = 3;
+constexpr usize SelfCheckKey = 1;
+constexpr usize SelfCheckChart = 1;
 constexpr double SelfCheckReadout = 0.5;
 
 bool AllDrawn(const ControlPatchCurveList& curves) noexcept {
     bool drawn = curves.Count() > 0;
     for (usize at = 0; drawn && at < curves.Count(); ++at) {
-        const ControlPatchCurveChart& curve = curves.At(at);
-        drawn = !curve.Points().IsEmpty() && curve.Chart()->ReducedPointCount(CurveSeries) > 0;
+        drawn = curves.IsDrawn(at);
     }
 
     return drawn;
 }
 
-// 식 곡선 둘과 계단이 있는 Custom 곡선 하나다.
+// 계단과 접선이 있는 Custom 곡선 하나와 식 곡선 둘이다.
 Result<bool> AddSelfCheckInputs(ObjectRegistry& registry, const ObjectAccessContext& access,
                                 ObjectHandle object) noexcept {
     using Written = Result<bool>;
@@ -67,8 +68,9 @@ Result<bool> AddSelfCheckInputs(ObjectRegistry& registry, const ObjectAccessCont
 
     ControlPatch& patch = *value.Value();
     patch.bypass = false;
+    const usize first = patch.inputs.Size();
     constexpr ControlCurveType Curves[SelfCheckInputs] = {
-        ControlCurveType::Exp, ControlCurveType::SCurve, ControlCurveType::Custom};
+        ControlCurveType::Custom, ControlCurveType::Exp, ControlCurveType::SCurve};
     for (const ControlCurveType curve : Curves) {
         auto index = registry.AddElement(access, object, patch.inputs);
         if (!index) {
@@ -80,10 +82,20 @@ Result<bool> AddSelfCheckInputs(ObjectRegistry& registry, const ObjectAccessCont
 
     constexpr TangentCurveKey Keys[] = {
         {.time = 0.0f, .value = 0.2f, .interp = CurveInterp::Constant},
-        {.time = 0.4f, .value = 0.8f, .interp = CurveInterp::Linear},
+        {.time = 0.4f, .value = 0.8f, .interp = CurveInterp::Cubic},
+        {.time = 0.7f, .value = 0.3f, .interp = CurveInterp::Cubic},
         {.time = 1.0f, .value = 0.1f, .interp = CurveInterp::Linear}};
-    auto keyed = patch.inputs[patch.inputs.Size() - 1].custom.curve.TrySetKeys(Keys);
+    auto keyed = patch.inputs[first].custom.curve.TrySetKeys(Keys);
     return keyed ? Written::Success(true) : Written::Failure(keyed.Error());
+}
+
+// 접선 손잡이와 숫자 칸이 캡처에 보이게 키 하나를 고른다.
+bool SelectKey(const ControlPatchCurveEditor* curve, Allocator& allocator) noexcept {
+    Array<ui::CurveKeyView> keys(allocator);
+    return curve != nullptr && curve->Source()->ReadKeys(keys) && keys.Size() > SelfCheckKey &&
+           curve->View()
+               ->Select({curve->Curve(), keys[SelfCheckKey].handle}, ui::SelectMode::Replace)
+               .IsOk();
 }
 
 } // namespace
@@ -153,7 +165,10 @@ ControlPatchEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
     window->document = args.details.document;
     window->commands = args.details.commands;
     window->content = split.Value().Get();
-    auto built = window->curves.Initialize(args.details.shaper);
+    auto built = window->curves.Initialize(args.details.shaper, {.patch = window->patch,
+                                                                 .packages = window->packages,
+                                                                 .document = window->document,
+                                                                 .commands = window->commands});
     if (built) {
         built = KeepWindow(window);
     }
@@ -204,7 +219,7 @@ void ControlPatchEditorRegistration::Refresh(Window& window) noexcept {
     // 패키지를 다시 읽는 중이면 다음 프레임에 본다.
     if (auto patch = ReadAs<ControlPatch>(objects, access, window.patch);
         patch && patch.Value() != nullptr) {
-        window.curves.Show(*window.packages, *patch.Value());
+        window.curves.Show(*patch.Value());
     }
 }
 
@@ -214,6 +229,8 @@ void ControlPatchEditorRegistration::ReleaseWindow(Window& window) noexcept {
     }
 
     window.released = true;
+    // 셸이 요소를 더 오래 쥐어도 닫힌 문서에 쓰지 않는다.
+    window.curves.Clear();
     if (window.details.release.IsBound()) {
         const Delegate<void()> release = Move(window.details.release);
         release.Execute();
@@ -255,7 +272,7 @@ bool ControlPatchEditorRegistration::SelfCheck(const ui::Element& content,
     const bool shown = window && (AllDrawn(window->curves) ||
                                   (window->curves.Count() == 0 && window->curves.ShowsEmptyText()));
     const bool checked = shown && (!context.scratchProject || !context.drawFrames.IsBound() ||
-                                   CheckInputCurves(*window, context));
+                                   CheckInputCurves(*window, context, allocator_));
     if (!checked) {
         Log::Error(LogEditorAudio,
                    "Control patch editor self check failed: an input curve is not drawn");
@@ -264,8 +281,9 @@ bool ControlPatchEditorRegistration::SelfCheck(const ui::Element& content,
     return checked;
 }
 
-bool ControlPatchEditorRegistration::CheckInputCurves(
-    Window& window, const PanelSelfCheckContext& context) noexcept {
+bool ControlPatchEditorRegistration::CheckInputCurves(Window& window,
+                                                      const PanelSelfCheckContext& context,
+                                                      Allocator& allocator) noexcept {
     ObjectRegistry& registry = window.packages->Registry();
     const ObjectAccessContext access = window.packages->Access();
     PropertyPathBuffer inputs;
@@ -295,7 +313,11 @@ bool ControlPatchEditorRegistration::CheckInputCurves(
     }
 
     // 판독도 캡처에 보이게 한다.
-    window.curves.At(0).Chart()->SetReadoutX(SelfCheckReadout);
+    window.curves.At(SelfCheckChart).Chart()->SetReadoutX(SelfCheckReadout);
+    if (!SelectKey(window.curves.EditorAt(0), allocator)) {
+        return false;
+    }
+
     return context.drawFrames.Execute() && AllDrawn(window.curves) &&
            (!context.capture.IsBound() || context.capture.Execute("ControlPatchCurves.ppm"));
 }

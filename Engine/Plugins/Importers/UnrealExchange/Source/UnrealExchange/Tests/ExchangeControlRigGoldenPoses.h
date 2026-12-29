@@ -9,7 +9,7 @@
 
 namespace rocks::exchange_control_rig_test {
 
-// UE의 Control Rig가 낸 자세다(Docs/Design/UnrealExchange 27.14절 — URocksExportGoldenLibrary::
+// UE의 Control Rig가 낸 자세다(Docs/Design/UnrealExchange 28.14절 — URocksExportGoldenLibrary::
 // WriteControlRigPoses). 프레임마다 넣은 것과, 그것으로 한 번 돈 뒤의 모든 본이 있다.
 struct ExchangeControlRigGoldenPoses {
     enum class InputKind : uint8 {

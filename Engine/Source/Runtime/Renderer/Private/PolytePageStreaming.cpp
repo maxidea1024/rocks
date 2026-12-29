@@ -20,9 +20,9 @@ namespace {
 
 constexpr uint32 PolyteNoUnit = NumericLimits<uint32>::Max();
 constexpr uint32 PolyteLeafWordBits = 32;
-// 노드 번호를 uint4 원소 번호로 셀 수 있는 상한이다.
+// 노드 칸이 본 목록의 word를 가리킬 수 있는 상한이다.
 constexpr uint32 PolyteMaxSceneNodes =
-    NumericLimits<uint32>::Max() / polyte_layout::PolyteNodeUint4Count;
+    (polyte_layout::PolyteNodeBonePlaceMask + 1u) / polyte_layout::PolyteNodeWords;
 
 // 요청 번호를 노드에 적을 수 있는 상한이다.
 constexpr uint32 PolyteMaxRequests = polyte_layout::PolyteNodeRequestMask + 1u;
@@ -36,6 +36,12 @@ static_assert(polyte_layout::PolytePlaceUnitShift == PolytePlacePageShift &&
               polyte_layout::PolytePlaceClusterBits == PolytePlaceClusterMask);
 static_assert(polyte_layout::PolyteRootPageWords / polyte_layout::PolyteClusterWords <=
               polyte_layout::PolyteLeafWordsPerUnit * PolyteLeafWordBits);
+
+// 메시의 노드와 그 뒤의 본 목록이 차지하는 노드 자리의 수다.
+uint32 NodePlacesOf(const PolyteTableCounts& counts) noexcept {
+    return counts.nodes +
+           (counts.nodeBoneWords + PolyteHierarchyNodeWords - 1) / PolyteHierarchyNodeWords;
+}
 
 uint32 PolytePlace(uint32 unit, uint32 cluster) noexcept {
     return (unit << polyte_layout::PolytePlaceUnitShift) | cluster;
@@ -177,7 +183,8 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         const usize info =
             usize{slot / polyte_layout::PolyteNodeChildren} * PolyteHierarchyNodeWords +
             polyte_layout::PolyteNodeChildInfo +
-            usize{slot % polyte_layout::PolyteNodeChildren} * 2;
+            usize{slot % polyte_layout::PolyteNodeChildren} *
+                polyte_layout::PolyteNodeChildInfoWords;
         if (tables.HierarchyWords()[info] >> polyte_layout::PolyteNodePageCountShift >
             PolyteMaxGroupPages) {
             return Result<void>::Failure(ErrorCode::CorruptData);
@@ -234,11 +241,12 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         return reserved;
     }
 
-    if (auto reserved = dirtyNodes_.Reserve(counts.nodes); !reserved) {
+    const uint32 nodePlaces = NodePlacesOf(counts);
+    if (auto reserved = dirtyNodes_.Reserve(nodePlaces); !reserved) {
         return reserved;
     }
 
-    auto nodes = nodeRanges_.Allocate(counts.nodes);
+    auto nodes = nodeRanges_.Allocate(nodePlaces);
     if (!nodes) {
         return Result<void>::Failure(nodes.Error());
     }
@@ -246,14 +254,14 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
     const usize hierarchyWords = usize{nodeRanges_.Size()} * PolyteHierarchyNodeWords;
     if (hierarchy_.Size() < hierarchyWords) {
         if (auto grown = hierarchy_.TryResize(hierarchyWords); !grown) {
-            nodeRanges_.Free(nodes.Value(), counts.nodes);
+            nodeRanges_.Free(nodes.Value(), nodePlaces);
             return grown;
         }
     }
 
     auto requests = requestRanges_.Allocate(counts.pages);
     if (!requests) {
-        nodeRanges_.Free(nodes.Value(), counts.nodes);
+        nodeRanges_.Free(nodes.Value(), nodePlaces);
         return Result<void>::Failure(requests.Error());
     }
 
@@ -274,11 +282,20 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         target[index] = source[index];
     }
 
+    // 본 목록은 노드 바로 뒤에 온다.
+    const Span<const uint32> bones = mesh.tables.NodeBoneWords();
+    for (usize index = 0; index < bones.Size(); ++index) {
+        target[source.Size() + index] = bones[index];
+    }
+
+    const uint32 firstBoneWord = (mesh.firstNode + counts.nodes) * PolyteHierarchyNodeWords;
+
     for (uint32 node = 0; node < counts.nodes; ++node) {
         uint32* words = target + usize{node} * PolyteHierarchyNodeWords;
         for (uint32 child = 0; child < PolyteNodeChildren; ++child) {
             // 안쪽 칸이 가리키는 번호를 메시 안 번호에서 표 전체의 번호로 바꾼다.
-            uint32* info = words + PolyteNodeChildInfo + usize{child} * 2;
+            uint32* info = words + PolyteNodeChildInfo + usize{child} * PolyteNodeChildInfoWords;
+            info[2] += info[2] != 0 ? firstBoneWord : 0u;
             if ((info[1] & PolyteNodeInterior) != 0) {
                 words[PolyteNodeBoxExtent + child * 4 + 3] += mesh.firstNode;
                 continue;
@@ -294,6 +311,10 @@ Result<void> PolytePageStreaming::Track(uint32 meshIndex,
         }
 
         (void)dirtyNodes_.Mark(mesh.firstNode + node);
+    }
+
+    for (uint32 place = counts.nodes; place < nodePlaces; ++place) {
+        (void)dirtyNodes_.Mark(mesh.firstNode + place);
     }
 
     ReleasePages(mesh);
@@ -328,7 +349,7 @@ void PolytePageStreaming::Untrack(uint32 meshIndex) noexcept {
 
     // 이 행과 계층을 읽는 인스턴스는 남지 않았으므로 GPU의 옛 값은 그대로 둔다.
     ReleasePages(mesh);
-    nodeRanges_.Free(mesh.firstNode, mesh.tables.Counts().nodes);
+    nodeRanges_.Free(mesh.firstNode, NodePlacesOf(mesh.tables.Counts()));
     requestRanges_.Free(mesh.firstRequest, mesh.tables.Counts().pages);
     mesh.tracked = false;
     ++releasing_;

@@ -1,6 +1,7 @@
 #include "PolyteSceneBench.h"
 
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/PolyteSectionTable.h>
 #include <Renderer/PolyteViewRows.h>
@@ -25,11 +26,26 @@ using renderer_test::TranslationOf;
 
 // 섹션 상태의 아래 16 bit다. 위는 셰이딩 bin이다.
 constexpr uint32 StateBits = (1u << polyte_layout::PolyteSectionBinShift) - 1u;
+// 섹션 하나의 줄 수(UV 밀도와 상태)다. 상태 앞에 밀도가 온다.
+constexpr uint32 SectionElements = polyte_layout::PolyteSectionDensityWords + 1u;
+constexpr uint32 FirstStart = SectionElements;
 
 bool SetFlags(PolyteSceneBench& bench, uint32 index, uint32 flags) {
     const RenderInstanceFlagsUpdate update{InstanceId(index), flags};
     SceneChangeList changes;
     changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
+    return bench.Apply(changes);
+}
+
+// 뒷면도 그리는 인스턴스를 더한다.
+bool AddWithBackFaces(PolyteSceneBench& bench, uint32 index, RenderMaterialId material) {
+    RenderInstanceAdd add = renderer_test::InstanceAddOf(
+        index, TranslationOf(200.0 * index), PlainInstanceFlags, renderer_test::BoxMeshId());
+    add.id = InstanceId(index);
+    add.desc.sectionMaterials = Span<const RenderMaterialId>(&material, 1);
+    add.desc.drawBackFaces = true;
+    SceneChangeList changes;
+    changes.adds = Span<const RenderInstanceAdd>(&add, 1);
     return bench.Apply(changes);
 }
 
@@ -98,18 +114,36 @@ TEST(PolyteSectionTable_StatesFollowTheMaterials) {
          polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionPixelAnimation,
          true},
         {PolyteSceneBench::WorldOffsetId, polyte_layout::PolyteSectionMaterialRaster, true},
-        {PolyteSceneBench::ResponsiveId, 0, true}};
+        {PolyteSceneBench::ResponsiveId, 0, true},
+        {PolyteSceneBench::DisplacedId,
+         polyte_layout::PolyteSectionMaterialRaster | polyte_layout::PolyteSectionDisplaced, true}};
     PolyteSceneBench bench;
     REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
     PolyteSectionTable* sections = bench.Sections();
     REQUIRE(sections != nullptr);
     const uint32 start = sections->StartOf(0);
-    REQUIRE(start == 1);
+    REQUIRE(start == FirstStart);
     for (const Case& value : cases) {
         REQUIRE(bench.Assign(0, value.material));
         CHECK(sections->StartOf(0) == start);
         CHECK((sections->States()[start - 1] & StateBits) == value.state);
         CHECK(sections->IsDrawable(0) == value.drawable);
+    }
+}
+
+// 섹션의 UV 밀도 넷은 상태 바로 앞의 두 줄에 half로 들어간다. half보다 큰 값은 잘린다.
+TEST(PolyteSectionTable_HoldsTheUvDensities) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready && bench.Add(0, DrawMaterialId) && bench.Add(1, DrawMaterialId));
+    const PolyteSectionTable& sections = *bench.Sections();
+    const float expected[] = {128.0f, 0.5f, 0.0f, 65504.0f};
+    for (uint32 row = 0; row < 2; ++row) {
+        const uint32 first = sections.StartOf(row) - SectionElements;
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            const uint32 word = sections.States()[first + channel / 2];
+            const auto half = static_cast<uint16>(channel % 2 == 0 ? word : word >> 16u);
+            CHECK(platform::PlatformMath::HalfToFloat(half) == expected[channel]);
+        }
     }
 }
 
@@ -183,17 +217,18 @@ TEST(PolyteSectionTable_ReusesRemovedRows) {
     const PolyteSectionTable& sections = *bench.Sections();
     CHECK(sections.StartOf(0) == 0);
     REQUIRE(bench.Add(2, DrawMaterialId));
-    CHECK(sections.StartOf(2) == 1);
-    CHECK((sections.States()[0] & StateBits) == 0 && sections.States().Size() == 2);
+    CHECK(sections.StartOf(2) == FirstStart);
+    CHECK((sections.States()[FirstStart - 1] & StateBits) == 0);
+    CHECK(sections.States().Size() == SectionElements * 2);
     REQUIRE(bench.Add(0, DrawMaterialId, PlainInstanceFlags, 0, 2));
-    CHECK(sections.StartOf(0) == 3);
+    CHECK(sections.StartOf(0) == FirstStart + SectionElements * 2);
 }
 
 // 자리가 모자란 행은 줄이 없고, 자리가 생긴 뒤 다시 만든 행은 줄을 갖는다.
 TEST(PolyteSectionTable_FullTableFallsBack) {
     PolyteSceneBench bench;
     REQUIRE(bench.ready && bench.Add(0, DrawMaterialId));
-    PolyteSectionTable small(bench.allocator, 1);
+    PolyteSectionTable small(bench.allocator, SectionElements);
     RenderScene scene(bench.allocator, PolyteSceneBench::Scene);
     RenderInstanceAdd adds[] = {renderer_test::InstanceAddOf(0, TranslationOf(0.0)),
                                 renderer_test::InstanceAddOf(1, TranslationOf(0.0))};
@@ -265,12 +300,12 @@ TEST(PolyteSectionTable_BinsFollowTheDrawState) {
     sections.MarkUploaded();
 
     // 뒷면을 그리는 인스턴스의 섹션은 머티리얼이 단면이어도 양면이다. bin은 그대로다.
-    REQUIRE(SetFlags(bench, 0, PlainInstanceFlags | RenderInstanceDrawBackFaces));
-    CHECK(sections.States()[sections.StartOf(0) - 1] ==
+    REQUIRE(AddWithBackFaces(bench, 3, DrawMaterialId));
+    CHECK(binOf(3) == 1);
+    CHECK(sections.States()[sections.StartOf(3) - 1] ==
           (1u << polyte_layout::PolyteSectionBinShift | polyte_layout::PolyteSectionTwoSided));
-    CHECK(sections.DirtyRanges().Size() == 1);
-    REQUIRE(SetFlags(bench, 0, PlainInstanceFlags));
     CHECK(sections.States()[sections.StartOf(0) - 1] == 1u << polyte_layout::PolyteSectionBinShift);
+    REQUIRE(bench.Remove(3));
     sections.MarkUploaded();
 
     // 플래그만 바뀌어도 그 행의 줄을 다시 올리고, 그리기 상태가 같으면 올리지 않는다.
@@ -292,6 +327,38 @@ TEST(PolyteSectionTable_BinsFollowTheDrawState) {
     CHECK(binOf(0) == 2 && binOf(2) == 1);
     REQUIRE(bench.Remove(0) && bench.Remove(1) && bench.Remove(2));
     CHECK(sections.Bins().NumberLimit() == 1 && sections.BinsOf(0).IsEmpty());
+}
+
+// 라이트맵 atlas가 다르면 bin이 다르고, 정적 조명을 받지 않는 머티리얼은 atlas를 키에 넣지
+// 않는다(Renderer 30.8.1절).
+TEST(PolyteSectionTable_BinsFollowTheLightmapAtlas) {
+    PolyteSceneBench bench;
+    REQUIRE(bench.ready);
+    const auto add = [&bench](uint32 index, RenderMaterialId material, RenderLightmapAtlasId atlas,
+                              uint32 generation = 1) {
+        return bench.Add(index, material, PlainInstanceFlags, 0, generation, atlas);
+    };
+    const RenderLightmapAtlasId first = PolyteSceneBench::AtlasId(0);
+    const RenderLightmapAtlasId second = PolyteSceneBench::AtlasId(1);
+    REQUIRE(add(0, PolyteSceneBench::LitId, {}) && add(1, PolyteSceneBench::LitId, first));
+    REQUIRE(add(2, PolyteSceneBench::LitId, first) && add(3, PolyteSceneBench::LitId, second));
+    PolyteSectionTable& sections = *bench.Sections();
+    const auto binOf = [&sections](uint32 row) { return sections.BinsOf(row)[0]; };
+    CHECK(binOf(0) == 1 && binOf(1) == 2 && binOf(2) == 2 && binOf(3) == 3);
+    CHECK(sections.Bins().KeyOf(1).lightmapAtlas.IsNull());
+    CHECK(sections.Bins().KeyOf(2).lightmapAtlas == first);
+    CHECK(sections.Bins().KeyOf(3).lightmapAtlas == second);
+
+    // 라이트맵이 바뀐 인스턴스는 다시 만든다. 새 줄은 새 atlas의 bin을 갖고 다시 올린다.
+    sections.MarkUploaded();
+    REQUIRE(bench.Remove(3) && add(3, PolyteSceneBench::LitId, first, 2));
+    CHECK(binOf(3) == 2 && !sections.DirtyRanges().IsEmpty());
+    REQUIRE(bench.Remove(3, 2) && add(3, PolyteSceneBench::LitId, {}, 3));
+    CHECK(binOf(3) == 1);
+
+    REQUIRE(add(4, DrawMaterialId, first) && add(5, DrawMaterialId, second));
+    CHECK(binOf(4) == 3 && binOf(5) == 3);
+    CHECK(sections.Bins().KeyOf(3).lightmapAtlas.IsNull());
 }
 
 // 같은 키는 같은 번호이고, 가장 작은 빈 번호부터 쓰며, 자리가 없으면 0이다.
@@ -320,6 +387,11 @@ TEST(PolyteShadingBinTable_CountsUsers) {
     bins.Release(2);
     CHECK(bins.NumberLimit() == 1);
     CHECK(acquire(second) == 1);
+
+    // atlas만 달라도 다른 키다.
+    PolyteShadingKey lit = second;
+    lit.lightmapAtlas = PolyteSceneBench::AtlasId(0);
+    CHECK(acquire(lit) == 2 && bins.KeyOf(2) == lit);
 }
 
 // view의 bin은 후보로 그리는 행의 것뿐이고 번호 차례다.

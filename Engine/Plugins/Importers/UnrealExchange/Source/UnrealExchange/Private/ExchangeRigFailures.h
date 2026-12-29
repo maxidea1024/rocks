@@ -9,7 +9,7 @@
 
 namespace rocks::exchange_detail {
 
-// 옮기지 못한 UE 노드와 그 까닭이다(Docs/Design/UnrealExchange 27.9절). 그래프를 다시 만들어도 남아
+// 옮기지 못한 UE 노드와 그 까닭이다(Docs/Design/UnrealExchange 28.9절). 그래프를 다시 만들어도 남아
 // 있어서, 만들 때마다 늘기만 한다.
 class ExchangeRigFailures {
 public:

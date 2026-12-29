@@ -12,7 +12,7 @@ namespace rocks {
 
 // 목표를 원본 끝 본의 자리와 회전으로 섞는다(Docs/Design/PoseRetarget 4.2절 — UE
 // FIKRetargetBlendToSourceOp).
-class BlendToSourceGoalStep final : public RetargetGoalStep {
+class ROCKS_POSERETARGET_API BlendToSourceGoalStep final : public RetargetGoalStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetGoalStep>> Make(const BlendToSourceGoalStepSettings& settings,

@@ -5,7 +5,9 @@
 #include <RenderData/EditorPicking.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderParticles.h>
+#include <RenderData/RenderPolyteReport.h>
 #include <RenderData/RenderSimpleElements.h>
+#include <RenderData/RenderTargetDraw.h>
 #include <RenderData/RenderTerrainGrassMap.h>
 #include <RenderData/SceneChangeList.h>
 #include <RenderData/ViewDesc.h>
@@ -26,9 +28,15 @@ struct RendererFramePacket {
     // 편집 picking 요청이다(49.4절 SP-RN2a — 이 프레임의 에디터 view 카메라로 판정, 결과는 readback
     // 통지). 비면 hit proxy pass가 없다.
     Span<const EditorPickRequest> editorPicks;
+    // 렌더러가 이 장면의 답을 적는 자리다(Docs/Design/Polyte 8.1.1절). null이면 적지 않는다.
+    RenderPolyteReport* polyteReport = nullptr;
     // grass map을 그릴 지형 component다(55.7절 TNR10 — 결과는 요청마다 readback 통지 하나). view가
     // 없는 packet도 싣는다.
     Span<const RenderTerrainGrassMapRequest> terrainGrassMaps;
+    // render target에 그릴 머티리얼과 지울 render target이다(Docs/Design/RenderTargetTexture 7.4절
+    // — 결과는 요청마다 readback 통지 하나). view와 grass map보다 먼저 그린다. view가 없는 packet도
+    // 싣는다.
+    RenderTargetDrawList targetDraws;
 };
 
 } // namespace rocks::render

@@ -22,6 +22,7 @@ ROCKS_LAYERED_UINT LayeredTargetWords = 3;
 // 화소 데이터 배열 텍스처의 장(Docs/Design/LayeredSurface 8.6절)이다: 단어 0–2, 산란 데이터 두 단어, 단어 3부터.
 ROCKS_LAYERED_UINT LayeredScatterSlice = 3;
 ROCKS_LAYERED_UINT LayeredExtraWordSlice = 5;
+// 구운 조명을 받는 view는 배열 끝에 정적 그림자 채널 넷을 묶은 장 하나를 더 둔다(Docs/Design/Renderer 30.7.6절).
 // PS 저장 이미지 view는 렌더 타깃 장을 빼고 이 장부터 본다.
 ROCKS_LAYERED_UINT LayeredStorageFirstSlice = 3;
 // 산란 데이터 uint 수다.
@@ -43,18 +44,21 @@ ROCKS_LAYERED_UINT LayeredKindEye = 6;
 ROCKS_LAYERED_UINT LayeredKindToon = 7;
 ROCKS_LAYERED_UINT LayeredKindMask = 0x7;
 
-// 머리 표지(bit 3–7)다. ZeroPrecomputedShadow와 FirstPerson은 한 bit를 나눠 쓴다(정적 조명이 있으면
-// 앞, 없으면 뒤).
-ROCKS_LAYERED_UINT LayeredFlagPrecomputedShadow = 0x8;
-ROCKS_LAYERED_UINT LayeredFlagZeroPrecomputedShadow = 0x10;
-ROCKS_LAYERED_UINT LayeredFlagFirstPerson = 0x10;
+// 머리 표지(bit 3–7)다. 앞 두 bit는 정적 조명 상태다(Docs/Design/Renderer 30.7.6절).
+ROCKS_LAYERED_UINT LayeredStaticLightingShift = 3;
+ROCKS_LAYERED_UINT LayeredStaticLightingBits = 2;
+ROCKS_LAYERED_UINT LayeredStaticLightingNone = 0;
+ROCKS_LAYERED_UINT LayeredStaticLightingLightmap = 1;
+ROCKS_LAYERED_UINT LayeredStaticLightingVolume = 2;
+// 볼륨 라이트맵과 한 점 그림자다.
+ROCKS_LAYERED_UINT LayeredStaticLightingVolumeShadow = 3;
 ROCKS_LAYERED_UINT LayeredFlagContactShadow = 0x20;
 // 자기 전용 물체별 그림자를 받는 화소다(Docs/Design/Renderer 53.3절 — UE capsule 그림자 자리).
 ROCKS_LAYERED_UINT LayeredFlagSelfShadowOnly = 0x40;
 ROCKS_LAYERED_UINT LayeredFlagSubsurface = 0x80;
 ROCKS_LAYERED_UINT LayeredFlagMask = 0xF8;
 
-// 머리의 나머지 칸이다.
+// 머리의 나머지 칸이다. occlusion은 GBuffer C 알파와 같은 부호의 byte다(구운 조명이 있는 view는 간접 조도 × AO, 아니면 AO).
 ROCKS_LAYERED_UINT LayeredOcclusionShift = 8;
 ROCKS_LAYERED_UINT LayeredHeaderCommonBits = 16;
 ROCKS_LAYERED_UINT LayeredHeaderCommonMask = 0xFFFF;

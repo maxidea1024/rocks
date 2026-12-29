@@ -5,7 +5,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 
-// 교환 Control Rig의 그래프를 짧은 글로 적는다(Docs/Design/UnrealExchange 27.14절).
+// 교환 Control Rig의 그래프를 짧은 글로 적는다(Docs/Design/UnrealExchange 28.14절).
 namespace rocks::exchange_test {
 
 // 시험에 쓰는 구조와 열거형이다. Mode의 값은 차례와 다르고 띄엄띄엄하다. EulerTransform의 칸은

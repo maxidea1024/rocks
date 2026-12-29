@@ -7,6 +7,7 @@
 #include <ObjectSerialization/StructRecord.h>
 #include <Plume/PlumePortArgumentDefault.h>
 #include <Plume/PlumePortRegistry.h>
+#include <Plume/PlumeTypeEditorDefault.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallPinKey.h>
@@ -137,7 +138,10 @@ Result<void> MakePins(PlumeTypeId portType, StringView function, ObjectRegistry&
             return added;
         }
 
-        if (argument.defaultFloats.IsEmpty() && argument.defaultInts.IsEmpty()) {
+        // 서술 기본값이 없어도 타입 편집기 기본값이 0이 아니면(color·quat·matrix) 저장 값을 쓴다
+        // (편집기 핀 값 = 컴파일 값 — 09.19.9절 PUD340).
+        if (argument.defaultFloats.IsEmpty() && argument.defaultInts.IsEmpty() &&
+            PlumeTypeEditorDefaultIsZero(type.Value())) {
             continue;
         }
 
@@ -733,23 +737,26 @@ Result<bool> DecideNode(ObjectRegistry& registry, NamePool& names, Allocator& sc
     return Result<bool>::Success(true);
 }
 
-Result<void> Upgrade(nodegraph::GraphDocument& document, ObjectRegistry& registry,
-                     Allocator& scratch, Array<PlumePortUpgradeEntry>& out) noexcept {
+// source의 호출 노드를 판단해 out에 결과를 쓰고, 올릴 노드가 있으면 work(빈 문서)에 source 사본을
+// 만들어 올린 뒤 참이다. 없으면 거짓이고 work는 그대로다.
+Result<bool> Upgrade(const nodegraph::GraphDocument& source, ObjectRegistry& registry,
+                     Allocator& scratch, Array<PlumePortUpgradeEntry>& out,
+                     nodegraph::GraphDocument& work) noexcept {
     NamePool* names = registry.Names();
     if (names == nullptr) {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+        return Result<bool>::Failure(ErrorCode::Unsupported);
     }
 
     auto callType = names->TryFind(PlumeNodeTypeName(PlumeNodeKind::Call));
     if (!callType) {
         // 호출 노드 이름을 intern한 적이 없으면 문서에 호출 노드가 없다.
-        return callType.Error() == ErrorCode::NotFound ? Result<void>::Success()
-                                                       : Result<void>::Failure(callType.Error());
+        return callType.Error() == ErrorCode::NotFound ? Result<bool>::Success(false)
+                                                       : Result<bool>::Failure(callType.Error());
     }
 
     Array<PendingUpgrade> pending(scratch);
-    for (usize graphIndex = 0; graphIndex < document.graphs.Size(); ++graphIndex) {
-        const nodegraph::Graph& graph = document.graphs[graphIndex];
+    for (usize graphIndex = 0; graphIndex < source.graphs.Size(); ++graphIndex) {
+        const nodegraph::Graph& graph = source.graphs[graphIndex];
         for (usize nodeIndex = 0; nodeIndex < graph.nodes.Size(); ++nodeIndex) {
             const nodegraph::GraphNode& node = graph.nodes[nodeIndex];
             if (node.type != callType.Value()) {
@@ -763,7 +770,7 @@ Result<void> Upgrade(nodegraph::GraphDocument& document, ObjectRegistry& registr
             candidate.node = nodeIndex;
             auto decided = DecideNode(registry, *names, scratch, node, entry, candidate);
             if (!decided) {
-                return Result<void>::Failure(decided.Error());
+                return Result<bool>::Failure(decided.Error());
             }
 
             if (!decided.Value()) {
@@ -771,41 +778,39 @@ Result<void> Upgrade(nodegraph::GraphDocument& document, ObjectRegistry& registr
             }
 
             if (auto pushed = out.TryPushBack(entry); !pushed) {
-                return pushed;
+                return Result<bool>::Failure(pushed.Error());
             }
 
             if (entry.result == PlumePortUpgradeResult::Upgraded) {
                 if (auto pushed = pending.TryPushBack(Move(candidate)); !pushed) {
-                    return pushed;
+                    return Result<bool>::Failure(pushed.Error());
                 }
             }
         }
     }
 
     if (pending.IsEmpty()) {
-        return Result<void>::Success();
+        return Result<bool>::Success(false);
     }
 
-    nodegraph::GraphDocument work(document.graphs.GetAllocator());
-    if (auto cloned = nodegraph::CloneGraphDocument(document, work); !cloned) {
-        return cloned;
+    if (auto cloned = nodegraph::CloneGraphDocument(source, work); !cloned) {
+        return Result<bool>::Failure(cloned.Error());
     }
 
     for (PendingUpgrade& upgrade : pending) {
         if (auto applied =
                 ApplyUpgrade(registry, *names, scratch, work.graphs[upgrade.graph], upgrade);
             !applied) {
-            return applied;
+            return Result<bool>::Failure(applied.Error());
         }
     }
 
     if (auto canonical = nodegraph::CanonicalizeGraphDocument(work, nullptr, *names, scratch);
         !canonical) {
-        return canonical;
+        return Result<bool>::Failure(canonical.Error());
     }
 
-    document = Move(work);
-    return Result<void>::Success();
+    return Result<bool>::Success(true);
 }
 
 } // namespace
@@ -830,9 +835,34 @@ Result<void> PlumeMakePortCallPins(PlumeTypeId portType, StringView function,
 Result<void> PlumeUpgradePortCalls(nodegraph::GraphDocument& document, ObjectRegistry& registry,
                                    Allocator& scratch, Array<PlumePortUpgradeEntry>& out) noexcept {
     out.Clear();
-    auto upgraded = plume_port_calls::Upgrade(document, registry, scratch, out);
+    nodegraph::GraphDocument work(document.graphs.GetAllocator());
+    auto upgraded = plume_port_calls::Upgrade(document, registry, scratch, out, work);
     if (!upgraded) {
         out.Clear();
+        return Result<void>::Failure(upgraded.Error());
+    }
+
+    if (upgraded.Value()) {
+        document = Move(work);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<bool> PlumeUpgradePortCallsCopy(const nodegraph::GraphDocument& source,
+                                       ObjectRegistry& registry, Allocator& scratch,
+                                       nodegraph::GraphDocument& out,
+                                       Array<PlumePortUpgradeEntry>& entries) noexcept {
+    entries.Clear();
+    nodegraph::GraphDocument work(out.graphs.GetAllocator());
+    auto upgraded = plume_port_calls::Upgrade(source, registry, scratch, entries, work);
+    if (!upgraded) {
+        entries.Clear();
+        return upgraded;
+    }
+
+    if (upgraded.Value()) {
+        out = Move(work);
     }
 
     return upgraded;

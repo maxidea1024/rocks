@@ -29,10 +29,10 @@
 
 ## 변경 이력
 
-- 개정 61(2026-12-29): 부르지 않는 함수의 잘못을 경고로 낮추지 않고 받는 컴파일 입력 `reportsUnusedErrors`를 더했다(16.7절). UE의 함수를 옮기는 임포터(UnrealExchange 27.11절)가 쓴다. 함수의 핀을 속성에 적고 읽는 함수를 공개했다. `Any` 핀이 경계를 건너는 노드를 접으면 연결이 거절되던 것을 고쳤다(16.6절).
+- 개정 61(2026-12-29): 부르지 않는 함수의 잘못을 경고로 낮추지 않고 받는 컴파일 입력 `reportsUnusedErrors`를 더했다(16.7절). UE의 함수를 옮기는 임포터(UnrealExchange 28.11절)가 쓴다. 함수의 핀을 속성에 적고 읽는 함수를 공개했다. `Any` 핀이 경계를 건너는 노드를 접으면 연결이 거절되던 것을 고쳤다(16.6절).
 - 개정 60(2026-12-29): UE의 노드를 옮기는 데 모자란 것을 더했다. `Find Channel`(9.4절), `Get First Child Chain`(9.7절), `Remove Tags`의 `Removed`(9.8절), `Make Pose`와 `Break Pose`(9.10절), `Break Transforms`, `Make Vectors`, `Break Vectors`(10.6절), `CCDIK`의 `Limit Items`(13.7절)다. sweep의 `impactNormal`이 바뀐 것을 반영했다(17.2절). 되풀이하는 `Timer`가 다시 시작할 때마다 `Just Started`를 알리고(14.3절), 둘째 축이 0이면 노드가 멈추지 않고 굴리기만 건너뛴다(13.5절).
 - 개정 59(2026-12-29): `Nearly Equal`이 `Rotator`와 `Color`도 받는다. 각도는 한 바퀴를 돌아도 같다(10.4절).
-- 개정 58(2026-12-29): UE Control Rig를 가져오는 설계(CTR13)를 [UnrealExchange 27장](../UnrealExchange/27-ControlRig/README.ko.md)에 적었다. 결정은 CTRD64–CTRD68이고 그 장에 있다. 두 pose를 견주는 `Compare Poses`를 더했다(9.10절).
+- 개정 58(2026-12-29): UE Control Rig를 가져오는 설계(CTR13)를 [UnrealExchange 28장](../UnrealExchange/28-ControlRig/README.ko.md)에 적었다. 결정은 CTRD64–CTRD68이고 그 장에 있다. 두 pose를 견주는 `Compare Poses`를 더했다(9.10절).
 - 개정 57(2026-12-29): 컴포넌트 시험을 처음 끝까지 돌려 찾은 것을 고쳤다. 이름으로 잇는 링크가 둘째 컴포넌트부터 맞지 않았다. 도는 동안 더한 잇기가 한 프레임 늦었다(12.2절). `Replace Items`가 모듈의 요소에서 이름을 모두 지우면 `모듈/`이 남았다.
 - 개정 56(2026-12-29): 모든 노드를 혼자와 모듈로 견주는 시험이 찾은 것을 고쳤다. `Get Items With Tags`에 빈 배열을 주면 다른 모듈의 요소까지 주었다. 이제 범위의 모듈과 바탕의 것만 준다(9.8, 18.9절).
 - 개정 55(2026-12-29): CTR10의 리뷰를 반영했다. 요소의 값이 키를 읽는 모듈을 갖는다(CTRD63, 18.3절). 노드가 찾은 바탕의 요소가 이름이 같은 자기 모듈의 것으로 바뀌지 않고, 풀지 못한 키가 받는 쪽의 이름으로 풀리지 않는다. 편집 명령은 18.10절을 고쳤다.

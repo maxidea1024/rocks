@@ -15,7 +15,7 @@
 
 namespace rocks::exchange_detail {
 
-// 펴서 옮긴 그래프를 UE에서 접혀 있던 대로 다시 접는다(Docs/Design/UnrealExchange 27.11절).
+// 펴서 옮긴 그래프를 UE에서 접혀 있던 대로 다시 접는다(Docs/Design/UnrealExchange 28.11절).
 // 안쪽부터 접고, 제목은 접은 노드의 이름이다. 접을 수 없는 것은 펼친 채로 둔다: 노드가 없거나,
 // 이벤트가 들었거나, NodeGraph가 받지 않는 경계(핀이 너무 많은 것)다.
 class ExchangeRigFolding {

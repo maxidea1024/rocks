@@ -28,6 +28,8 @@
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PoseRetargetDebugView)
+
 namespace rocks {
 
 namespace pose_retarget_debug {

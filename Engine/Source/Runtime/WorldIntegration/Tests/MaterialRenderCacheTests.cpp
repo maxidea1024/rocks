@@ -1,3 +1,4 @@
+#include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "TextureRenderCacheTestSupport.h"
 
 #include <AssetRuntime/Tests/SavedEntriesPreparer.h>
@@ -19,6 +20,7 @@
 #include <Material/SubsurfaceProfile.h>
 #include <Material/ToonProfile.generated.h>
 #include <Material/ToonProfile.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -28,6 +30,8 @@
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
@@ -51,12 +55,19 @@ constexpr uint64 BrokenMaterial = 0x62;
 constexpr uint64 OverrideInstance = 0x63;
 constexpr uint64 PostMaterial = 0x64;
 constexpr uint64 PostInstance = 0x65;
+constexpr uint64 MaskedMaterial = 0x66;
+constexpr uint64 MaskedInstance = 0x67;
+constexpr uint64 TranslucentMaterial = 0x68;
 constexpr Guid PostParameter{0x4d5243504f5354ull, 1};
 // SVT 시험의 에셋이다(같은 순서 규칙).
 constexpr uint64 VolumeA = 0x71;
 constexpr uint64 VolumeB = 0x72;
 constexpr uint64 VolumeMaterial = 0x81;
 constexpr uint64 VolumeInstance = 0x82;
+constexpr uint64 GroundA = 0x73;
+constexpr uint64 GroundB = 0x74;
+constexpr uint64 GroundMaterial = 0x83;
+constexpr uint64 GroundInstance = 0x84;
 constexpr Guid VolumeParameterId{0x83, 1};
 // profile마다 다른 평균 자유 경로 거리다(값 복사 확인).
 constexpr float DistanceA = 0.25f;
@@ -175,6 +186,24 @@ struct MaterialCacheRig {
         return filled && Publish(node.id, Move(package.Value()), texture, &bulk);
     }
 
+    bool AddRenderTarget(const RenderTargetNode& node) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(node.id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle texture = Make<RenderTargetTexture2D>(
+            registry, GeneratedType<RenderTargetTexture2D>::Id(), package.Value().Handle(), "");
+        const bool filled =
+            WithBorrow<RenderTargetTexture2D>(registry, texture, [&](RenderTargetTexture2D& value) {
+                FillRenderTarget(value, node);
+                return true;
+            });
+        return filled && Publish(node.id, Move(package.Value()), texture);
+    }
+
     // 텍스처 표가 textures인 머티리얼 패키지다.
     bool AddTextureMaterial(uint64 id, std::initializer_list<uint64> slots) noexcept {
         ObjectRegistry& registry = *source;
@@ -256,6 +285,46 @@ struct MaterialCacheRig {
             return true;
         });
         return linked && Publish(id, Move(package.Value()), material);
+    }
+
+    // 쿠킹한 셰이더 특성의 섞기가 blend인 머티리얼 패키지다.
+    bool AddBlendMaterial(uint64 id, BlendMode blend) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
+            material::MaterialShaderTraits traits(allocator);
+            traits.blendMode = blend;
+            material::MaterialArtifact artifact(value.artifacts.GetAllocator());
+            return material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk() &&
+                   value.artifacts.TryPushBack(Move(artifact)).IsOk();
+        });
+        return filled && Publish(id, Move(package.Value()), material);
+    }
+
+    // parent를 그대로 쓰는 인스턴스 패키지다.
+    bool AddPlainInstance(uint64 id, uint64 parent) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle instance = Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), package.Value().Handle(), "");
+        const bool linked =
+            WithBorrow<MaterialInstance>(registry, instance, [&](MaterialInstance& value) {
+                return registry.SetReference(access, instance, value.parent, HandleOf(parent))
+                    .IsOk();
+            });
+        return linked && Publish(id, Move(package.Value()), instance);
     }
 
     // parent의 인스턴스 패키지다(profile override = profile).
@@ -426,6 +495,74 @@ struct MaterialCacheRig {
         return linked && Publish(id, Move(package.Value()), instance);
     }
 
+    bool AddGround(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle ground = Make<RuntimeVirtualTexture>(
+            registry, GeneratedType<RuntimeVirtualTexture>::Id(), package.Value().Handle(), "");
+        return !ground.IsNull() && Publish(id, Move(package.Value()), ground);
+    }
+
+    // 가상 텍스처 표 하나(ground)와 그것을 기본값으로 갖는 파라미터 하나인 머티리얼 패키지다.
+    bool AddGroundMaterial(uint64 id, uint64 ground) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool linked = WithBorrow<Material>(registry, material, [&](Material& value) {
+            material::MaterialParameterInfo info(value.parameters.GetAllocator());
+            SetVolumeKey(info.key, id);
+            info.type = material::MaterialParameterType::RuntimeVirtualTexture;
+            info.texture = 0;
+            return registry
+                       .AddReference(access, material, value.referencedVirtualTextures,
+                                     HandleOf(ground))
+                       .IsOk() &&
+                   value.parameters.TryPushBack(Move(info)).IsOk();
+        });
+        return linked && Publish(id, Move(package.Value()), material);
+    }
+
+    // parent의 가상 텍스처 파라미터를 ground로 바꾼 인스턴스 패키지다.
+    bool AddGroundInstance(uint64 id, uint64 parent, uint64 ground) noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle instance = Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), package.Value().Handle(), "");
+        const bool linked =
+            WithBorrow<MaterialInstance>(registry, instance, [&](MaterialInstance& value) {
+                auto& overrides = value.virtualTextureOverrides;
+                auto index = registry.AddElement(access, instance, overrides);
+                if (!index) {
+                    return false;
+                }
+
+                SetVolumeKey(overrides[index.Value()].key, parent);
+                return registry.SetReference(access, instance, value.parent, HandleOf(parent))
+                           .IsOk() &&
+                       registry
+                           .SetElementReference(access, instance, overrides, index.Value(),
+                                                overrides[index.Value()].value, HandleOf(ground))
+                           .IsOk();
+            });
+        return linked && Publish(id, Move(package.Value()), instance);
+    }
+
     // from이 쿠킹한 파일을 IO에, 항목을 준비자에 더한다(from은 이 rig보다 오래 산다 — byte를
     // 빌린다).
     bool AddFiles(const MaterialCacheRig& from) noexcept {
@@ -584,7 +721,7 @@ struct MaterialCacheRig {
         changedTextures.Clear();
         changed.Clear();
         refilled.Clear();
-        (void)textures->PublishNext(changedTextures);
+        (void)textures->PublishNext(changedTextures, changedTargets);
         if (!changed.TryReserve(materials->Count()) || !refilled.TryReserve(materials->Count())) {
             return 0;
         }
@@ -666,6 +803,7 @@ struct MaterialCacheRig {
     UniquePtr<MaterialRenderCache> materials;
     Array<render::RenderNotice> notices{allocator};
     Array<AssetId> changedTextures{allocator};
+    Array<RuntimeRenderTargetId> changedTargets{allocator};
     Array<AssetId> changed{allocator};
     Array<AssetId> refilled{allocator};
     bool ready = false;
@@ -724,6 +862,35 @@ TEST(WorldIntegration_MaterialRenderCacheSubsurfaceProfiles) {
     CHECK(rig.materials->Release(FixedId(RootMaterial)));
     CHECK(rig.materials->Release(FixedId(OverrideInstance)));
     CHECK(rig.materials->Release(FixedId(BrokenMaterial)));
+}
+
+// Polyte로 그릴 수 있는지를 쿠킹한 셰이더 특성에서 읽는다(Docs/Design/Polyte 8.1.1절). 인스턴스는
+// 셰이더를 가진 부모의 것이고, 셰이더가 없으면 엔진 기본 머티리얼처럼 불투명이다.
+TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    const uint64 noProfiles[2] = {ProfileA, ProfileA};
+    REQUIRE(rig.AddProfile(ProfileA, DistanceA) && rig.AddMaterial(RootMaterial, noProfiles));
+    REQUIRE(rig.AddBlendMaterial(MaskedMaterial, BlendMode::Masked));
+    REQUIRE(rig.AddPlainInstance(MaskedInstance, MaskedMaterial));
+    REQUIRE(rig.AddBlendMaterial(TranslucentMaterial, BlendMode::Translucent));
+    REQUIRE(rig.Start());
+    struct Case {
+        uint64 id;
+        material::PolyteMaterialSupport support;
+    };
+    const Case cases[] = {{RootMaterial, material::PolyteMaterialSupport::Opaque},
+                          {MaskedMaterial, material::PolyteMaterialSupport::Masked},
+                          {MaskedInstance, material::PolyteMaterialSupport::Masked},
+                          {TranslucentMaterial, material::PolyteMaterialSupport::Unsupported}};
+    for (const Case& entry : cases) {
+        REQUIRE(rig.materials->Acquire(FixedId(entry.id)));
+        MaterialRenderInfo info;
+        REQUIRE(rig.Run(FixedId(entry.id), info));
+        REQUIRE(info.state == MaterialRenderState::Ready);
+        CHECK(info.polyte == entry.support);
+        CHECK(rig.materials->Release(FixedId(entry.id)));
+    }
 }
 
 // toon profile 머티리얼도 같은 규칙이다(Docs/Design/ToonShading 5절): 정보에 칸 에셋과 값이 실리고
@@ -945,6 +1112,41 @@ TEST(WorldIntegration_MaterialRenderCacheSparseVolumeTextures) {
 
     CHECK(rig.materials->Release(FixedId(VolumeInstance)));
     CHECK(rig.materials->Release(FixedId(VolumeMaterial)));
+}
+
+// 가상 텍스처를 읽는 머티리얼의 desc는 표 칸마다 에셋의 id를 바로 갖는다. 장면 연결이 채울 것이
+// 없다 (VirtualTexture 7.7절). 인스턴스 override는 표 뒤에 붙는다.
+TEST(WorldIntegration_MaterialRenderCacheVirtualTextures) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddGround(GroundA));
+    REQUIRE(rig.AddGround(GroundB));
+    REQUIRE(rig.AddGroundMaterial(GroundMaterial, GroundA));
+    REQUIRE(rig.AddGroundInstance(GroundInstance, GroundMaterial, GroundB));
+    REQUIRE(rig.Start());
+
+    REQUIRE(rig.materials->Acquire(FixedId(GroundMaterial)));
+    MaterialRenderInfo root;
+    REQUIRE(rig.Run(FixedId(GroundMaterial), root));
+    REQUIRE(root.state == MaterialRenderState::Ready);
+    REQUIRE(root.desc->virtualTextures.Size() == 1);
+    CHECK(root.desc->virtualTextures[0].asset == FixedId(GroundA));
+    CHECK(root.desc->referencedTextureCount == 0);
+    REQUIRE(root.desc->parameters.Size() == 1);
+    CHECK(root.desc->parameters[0].texture == 0);
+
+    REQUIRE(rig.materials->Acquire(FixedId(GroundInstance)));
+    MaterialRenderInfo instance;
+    REQUIRE(rig.Run(FixedId(GroundInstance), instance));
+    REQUIRE(instance.state == MaterialRenderState::Ready);
+    REQUIRE(instance.desc->virtualTextures.Size() == 2);
+    CHECK(instance.desc->virtualTextures[0].asset == FixedId(GroundA));
+    CHECK(instance.desc->virtualTextures[1].asset == FixedId(GroundB));
+    REQUIRE(instance.desc->parameters.Size() == 1);
+    CHECK(instance.desc->parameters[0].texture == 1);
+
+    CHECK(rig.materials->Release(FixedId(GroundInstance)));
+    CHECK(rig.materials->Release(FixedId(GroundMaterial)));
 }
 
 // 텍스처를 쓰는 머티리얼 시험의 에셋이다(AssetId 오름차순).
@@ -1258,6 +1460,135 @@ TEST(WorldIntegration_MaterialRenderCacheRefreshTextureDimension) {
     CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot ==
           rig.TextureOf(TextureA).handle.slot);
     rig.ReleaseRetired();
+}
+
+// 실행 중에 render target의 크기를 바꾸는 동안에도 머티리얼은 지금 텍스처로 준비되고, 바뀌면 그
+// 칸만 새 handle이 된다. 다시 저장해서 크기가 바뀔 때는 텍스처의 새 판을 기다린다.
+TEST(WorldIntegration_MaterialRenderCacheRenderTargetReshape) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready && rig.AddRenderTarget({TextureA}) &&
+            rig.AddTextureMaterial(TexturedMaterial, {TextureA}) &&
+            rig.AddTextureMaterial(OtherMaterial, {TextureA}) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    const MaterialRenderInfo old = rig.InfoOf(TexturedMaterial);
+    REQUIRE(old.state == MaterialRenderState::Ready);
+    const render::RenderHandle oldTexture = rig.TextureOf(TextureA).handle;
+    CHECK(old.desc->textures[0].slot == oldTexture.slot);
+
+    RenderTargetShape shape;
+    shape.sizeX = 32;
+    shape.sizeY = 16;
+    REQUIRE(rig.textures->ReshapeRenderTarget(FixedId(TextureA), shape));
+    CHECK(rig.textures->NextCount() == 1 && !rig.TextureOf(TextureA).refreshing);
+    // 바꾸는 동안 처음 준비된 머티리얼은 칸을 비우지 않는다.
+    REQUIRE(cache.Acquire(FixedId(OtherMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    REQUIRE(rig.InfoOf(OtherMaterial).state == MaterialRenderState::Ready);
+    CHECK(rig.InfoOf(OtherMaterial).desc->textures[0].slot == oldTexture.slot);
+
+    CHECK(rig.PublishAll() == 0);
+    CHECK(rig.changedTextures.Size() == 1 && rig.refilled.Size() == 2);
+    const render::RenderHandle newTexture = rig.TextureOf(TextureA).handle;
+    CHECK(!(newTexture == oldTexture));
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == newTexture.slot);
+    CHECK(rig.InfoOf(OtherMaterial).desc->textures[0].slot == newTexture.slot);
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textureExtents[0].x == 32);
+    rig.ReleaseRetired();
+    REQUIRE(cache.Release(FixedId(TexturedMaterial)));
+    REQUIRE(cache.Release(FixedId(OtherMaterial)));
+    CHECK(rig.textures->Count() == 0);
+}
+
+// 정수 형식의 render target은 머티리얼의 칸에 묶지 않는다. 처음부터 정수여도, 실행 중에 정수로
+// 바뀌어도 그 칸은 비고, float 형식이 되면 다시 채운다. Error는 정수 형식이 될 때마다 하나다.
+TEST(WorldIntegration_MaterialRenderCacheIntegerRenderTarget) {
+    LogErrorCapture logs("WorldIntegration.Materials");
+    REQUIRE(logs.started);
+    MaterialCacheRig rig;
+    RenderTargetNode integer{TextureA};
+    integer.format = RenderTargetTextureFormat::R32Uint;
+    REQUIRE(rig.ready && rig.AddRenderTarget(integer) &&
+            rig.AddTextureMaterial(TexturedMaterial, {TextureA}) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    REQUIRE(rig.InfoOf(TexturedMaterial).state == MaterialRenderState::Ready);
+    CHECK(!ReadsAsFloat(rig.TextureOf(TextureA)));
+    const SlotHandle none = render::RenderTextureRef{}.slot;
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
+    CHECK(logs.Errors() == 1);
+
+    const auto reshape = [&rig](RenderTargetTextureFormat format) noexcept {
+        RenderTargetShape shape;
+        shape.sizeX = 8;
+        shape.sizeY = 4;
+        shape.format = format;
+        return rig.textures->ReshapeRenderTarget(FixedId(TextureA), shape).IsOk() &&
+               rig.RunFrame() && rig.PublishAll() == 0 && rig.refilled.Size() == 1;
+    };
+    REQUIRE(reshape(RenderTargetTextureFormat::R32Float));
+    const render::RenderHandle readable = rig.TextureOf(TextureA).handle;
+    CHECK(ReadsAsFloat(rig.TextureOf(TextureA)));
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == readable.slot);
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textureExtents[0].x == 8);
+
+    CHECK(logs.Errors() == 1);
+
+    REQUIRE(reshape(RenderTargetTextureFormat::R32Sint));
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textureExtents[0].x ==
+          render::RenderTextureExtent{}.x);
+    CHECK(logs.Errors() == 2);
+    // 정수 형식에서 정수 형식으로 바뀌면 다시 알리지 않는다.
+    REQUIRE(reshape(RenderTargetTextureFormat::R32Uint));
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
+    CHECK(logs.Errors() == 2);
+    REQUIRE(reshape(RenderTargetTextureFormat::RGBA8));
+    CHECK(!(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none));
+    CHECK(logs.Errors() == 2);
+    rig.ReleaseRetired();
+    REQUIRE(cache.Release(FixedId(TexturedMaterial)));
+    CHECK(rig.textures->Count() == 0);
+}
+
+// 정수 형식으로 다시 저장한 render target을 기다리는 칸은 새 판이 온 뒤에 한 번만 알린다.
+TEST(WorldIntegration_MaterialRenderCacheWaitingIntegerRenderTarget) {
+    LogErrorCapture logs("WorldIntegration.Materials");
+    REQUIRE(logs.started);
+    RenderTargetNode saved{TextureA};
+    saved.format = RenderTargetTextureFormat::R32Uint;
+    MaterialCacheRig version;
+    REQUIRE(version.ready && version.AddRenderTarget(saved));
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready && rig.AddRenderTarget({TextureA}) &&
+            rig.AddTextureMaterial(TexturedMaterial, {TextureA}) &&
+            rig.AddTextureMaterial(OtherMaterial, {TextureA}) && rig.Start(true));
+    MaterialRenderCache& cache = *rig.materials;
+    REQUIRE(cache.Acquire(FixedId(TexturedMaterial)));
+    REQUIRE(rig.RunTexturedStart());
+    const SlotHandle none = render::RenderTextureRef{}.slot;
+    CHECK(!(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none));
+    REQUIRE(cache.Acquire(FixedId(OtherMaterial)));
+    REQUIRE(rig.Settle());
+    REQUIRE(rig.Save(version, {TextureA}));
+    (void)rig.textures->Update();
+    (void)cache.Update();
+    REQUIRE(rig.InfoOf(OtherMaterial).state == MaterialRenderState::Ready);
+    CHECK(rig.InfoOf(OtherMaterial).desc->textures[0].slot == none);
+    CHECK(cache.HasBlankTextures() && logs.Errors() == 0);
+
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(rig.RunFrame());
+        (void)rig.PublishAll();
+    }
+
+    CHECK(!ReadsAsFloat(rig.TextureOf(TextureA)) && !cache.HasBlankTextures());
+    CHECK(rig.InfoOf(TexturedMaterial).desc->textures[0].slot == none);
+    CHECK(rig.InfoOf(OtherMaterial).desc->textures[0].slot == none);
+    // 머티리얼마다 하나다.
+    CHECK(logs.Errors() == 2);
 }
 
 // 텍스처의 새 판을 준비하는 동안 처음 준비된 머티리얼은 그 칸을 비우고 Ready가 된다. 텍스처의 새

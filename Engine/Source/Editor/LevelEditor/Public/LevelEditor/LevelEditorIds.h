@@ -18,9 +18,11 @@ inline constexpr StringView OutlinerContextMenuName = "LevelEditor.Outliner.Cont
 // 셸 주 메뉴 막대 Help 앞에 단다.
 inline constexpr StringView LevelEditorSelectMenuName = "LevelEditor.MainMenu.Select";
 // 주 툴바 Sparks 콤보가 여는 메뉴 이름이다(41장 41.6절 1 — UE
-// LevelEditor.LevelEditorToolBar.OpenBlueprint). 묶음은 Project Settings(`ProjectSettingsClasses` —
-// 41.6절 3)와 그 뒤 World Override(`WorldSettingsClasses`)다.
+// LevelEditor.LevelEditorToolBar.OpenBlueprint). 묶음은 Level Scripts(`LevelScripts` —
+// Docs/Design/LevelScript 11.10절), Project Settings(`ProjectSettingsClasses` — 41.6절 3), World
+// Override(`WorldSettingsClasses`) 순이다.
 inline constexpr StringView LevelEditorSparksMenuName = "LevelEditor.MainToolBar.Sparks";
+inline constexpr StringView LevelEditorLevelScriptSection = "LevelScripts";
 inline constexpr StringView LevelEditorProjectSettingsSection = "ProjectSettingsClasses";
 inline constexpr StringView LevelEditorWorldOverrideSection = "WorldSettingsClasses";
 
@@ -60,6 +62,9 @@ inline constexpr Guid LevelEditorShowAllCommand{LevelEditorCommandDomain, 17};
 // 레벨 viewport의 navmesh 표시를 뒤집는다(Docs/Design/RocksStrata 37.19절 — UE show flag
 // Navigation).
 inline constexpr Guid LevelEditorToggleNavigationCommand{LevelEditorCommandDomain, 18};
+// 도는 게임에서 고른 Actor의 값을 편집 레벨에 남긴다(Docs/Design/RocksStrata 54.7절 — UE
+// FLevelEditorCommands::KeepSimulationChanges).
+inline constexpr Guid LevelEditorKeepSimulationChangesCommand{LevelEditorCommandDomain, 19};
 
 // 편집 모드를 켜는 명령 셋이다(51.6절 — UE FLevelEditorModesCommands). 명령 id는 모드를 등록하는
 // 쪽이 준다(EditorModeDesc::command). 부모는 Strata.Generic이다.

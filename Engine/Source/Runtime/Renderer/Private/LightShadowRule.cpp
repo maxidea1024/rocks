@@ -27,9 +27,15 @@ LightShadowRule ResolveLightShadowRule(const RenderLightDesc& light,
         rule.distance = static_cast<double>(settings.distance);
         rule.cascades = settings.cascades;
     };
+    const bool previews = settings.previewInGame || !light.inGameScene;
     if (!light.precomputedValid) {
-        if (settings.previewInGame || !light.inGameScene) {
+        if (previews) {
             useWholeScene();
+        } else if (!isDirectional) {
+            // directional은 단 수가 0이다(UE DirectionalLightComponent.cpp:684–695). local은
+            // 움직이는 물체의 그림자만 남는다.
+            rule.isDynamic = light.castStaticShadows;
+            rule.unbuiltCasters = UnbuiltCasterRule::SkipStatic;
         }
 
         return rule;
@@ -37,6 +43,10 @@ LightShadowRule ResolveLightShadowRule(const RenderLightDesc& light,
 
     if (light.mobility == RenderLightMobility::Static) {
         return rule;
+    }
+
+    if (!previews) {
+        rule.unbuiltCasters = UnbuiltCasterRule::SkipUnbaked;
     }
 
     if (light.castStaticShadows && light.shadowMapChannel >= 0) {
@@ -61,6 +71,10 @@ RenderLightDesc ApplyLightShadowRule(const RenderLightDesc& light,
     applied.castShadows = rule.CastsShadows();
     applied.dynamicShadowDistance = rule.distance;
     applied.dynamicShadowCascades = rule.cascades;
+    if (!rule.usesMask) {
+        applied.shadowMapChannel = RenderNoShadowMapChannel;
+    }
+
     return applied;
 }
 

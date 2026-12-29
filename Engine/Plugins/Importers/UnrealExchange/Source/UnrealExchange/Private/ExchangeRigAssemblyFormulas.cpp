@@ -10,7 +10,7 @@
 #include "ExchangeRigAssembly.h"
 #include "ExchangeRigNodeTraits.h"
 
-// 표의 식(ExchangeRigFormula.h)을 셈한다(Docs/Design/UnrealExchange 27.8절).
+// 표의 식(ExchangeRigFormula.h)을 셈한다(Docs/Design/UnrealExchange 28.8절).
 namespace rocks::exchange_detail {
 
 namespace exchange_rig_assembly_formulas {

@@ -16,6 +16,7 @@
 #include <Renderer/PolyteRasterGpu.h>
 #include <Renderer/PolyteSettings.h>
 #include <Renderer/PolyteShadingGpu.h>
+#include <Renderer/PolyteTessellateGpu.h>
 #include <Renderer/PolyteVisualizeGpu.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
@@ -37,7 +38,7 @@ inline constexpr char PolyteSectionsLabel[] = "PolyteSections";
 struct PolyteViewOutput;
 
 // 머티리얼이 깊이를 정하는 섹션을 그리는 함수다(5.7절). 머티리얼을 아는 쪽이 준다. AddMain과
-// AddPost가 bin마다의 cluster 목록을 만든 뒤 한 번씩 부른다.
+// AddPost가 bin마다의 cluster 목록(과 변위 섹션의 작은 삼각형)을 만든 뒤 한 번씩 부른다.
 struct PolyteMaterialRasterHook {
     void* user = nullptr;
     Result<void> (*add)(void* user, const PolyteViewOutput& drawn,
@@ -65,9 +66,10 @@ struct PolyteViewInputs {
     shader::ShaderFloat3 forward;
     IntVec2 renderSize;
     Span<const PolyteCullCandidate> candidates;
-    // GPU Scene 항목, 인스턴스 묶음의 값, InstanceCustomData(모두 RGBA32Float), 섹션 상태
-    // 표(R32Uint)다.
+    // GPU Scene 항목, skin 자료(PolyteCullInputs::skin), 인스턴스 묶음의 값,
+    // InstanceCustomData(모두 RGBA32Float), 섹션 상태 표(R32Uint)다.
     GraphBufferView scene;
+    GraphBufferView skin;
     GraphBufferView instanceGroups;
     GraphBufferView instanceCustomData;
     GraphBufferView sections;
@@ -79,6 +81,8 @@ struct PolyteViewInputs {
     PolyteMaterialRasterHook materialRaster;
     // candidates가 쓰는 셰이딩 bin 번호의 끝(가장 큰 번호 + 1)이다. materialRaster가 있을 때 쓴다.
     uint32 binLimit = 0;
+    // candidates가 쓰는 변위 머티리얼의 bin이다. materialRaster가 있을 때 쓴다.
+    Span<const PolyteDisplacedColumn> displaced;
 };
 
 // view 하나를 그린 결과다. 만든 그래프에서만 쓴다.
@@ -99,7 +103,7 @@ struct PolyteViewOutput {
 //   views.BeginFrame(frame, settings);                        // 그래프 기록 전
 //   auto drawn = views.AddMain(frame, settings, inputs);      // 깊이를 지우고 시작한다
 //   ... 보통 메시의 depth prepass를 잇고 현재 HZB를 만든다 ...
-//   (void)views.AddPost(frame, inputs, drawn.Value(), hzb);
+//   (void)views.AddPost(frame, settings, inputs, drawn.Value(), hzb);
 //   ... velocity pass ...
 //   (void)views.AddVelocity(frame, inputs, drawn.Value(), velocity, format);
 //   ... 보통 메시의 base pass ...
@@ -138,9 +142,11 @@ public:
                                      const PolyteViewInputs& inputs) noexcept;
 
     // AddMain이 가려졌다고 본 것을 현재 furthest HZB로 다시 보고 마저 그린다. AddMain에
-    // previousHzb를 주지 않았으면 무동작이다. 오류: AddMain과 같다.
-    Result<void> AddPost(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
-                         const PolyteViewOutput& drawn, GraphTextureView currentHzb) noexcept;
+    // previousHzb를 주지 않았으면 무동작이다. settings와 inputs는 AddMain에 준 것과 같다. 오류:
+    // AddMain과 같다.
+    Result<void> AddPost(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                         const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
+                         GraphTextureView currentHzb) noexcept;
 
     // 움직이는 인스턴스의 velocity를 이미 그린 velocity에 잇는다. 오류: AddMain과 같다.
     Result<void> AddVelocity(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
@@ -168,13 +174,15 @@ public:
     }
 
 private:
-    Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteViewInputs& inputs,
-                           const PolyteViewOutput& drawn, bool clearDepth) noexcept;
+    Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteSettings& settings,
+                           const PolyteViewInputs& inputs, const PolyteViewOutput& drawn,
+                           bool clearDepth) noexcept;
     Result<void> AddCounters(const SceneGpuFrame& frame) noexcept;
 
     PolyteCullGpu culling_;
     PolyteRasterGpu raster_;
     PolyteMaterialClusterGpu materialClusters_;
+    PolyteTessellateGpu tessellation_;
     PolyteExportGpu exporter_;
     PolyteShadingGpu shading_;
     PolyteVisualizeGpu visualizer_;

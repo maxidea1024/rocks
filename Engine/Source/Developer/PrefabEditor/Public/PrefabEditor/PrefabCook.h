@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetCooker/CookProcessor.h>
+#include <Core/Text/String.h>
 #include <LevelAssetsEditor/LevelPlacementCook.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabRevision.h>
@@ -43,10 +44,10 @@ class ScriptClassCookSource;
 struct PrefabCookedArchetype;
 
 // 프리팹 처리기 정체성이다(출력 의미가 바뀌면 버전 Guid를 바꾼다 — PrefabCookFlattenVersion과
-// 함께).
+// 함께). 판 4: 콘텐츠 해시를 준다(Docs/Design/GameNetworking 6.69절).
 inline constexpr NuggetProcessorId PrefabCookProcessorId{
     Guid{0x524f434b50524643ull, 0x0000000000000001ull},
-    Guid{0x524f434b50524656ull, 0x0000000000000003ull}};
+    Guid{0x524f434b50524656ull, 0x0000000000000004ull}};
 
 // 쿠킹 prefab Hard 닫힘 예산이다(Docs/Design/Prefab 4.3절 — 넘으면 쿠킹 경고, 게시는 막지 않는다).
 inline constexpr usize PrefabCookHardDependencyBudget = 1024;
@@ -105,6 +106,11 @@ public:
         return true;
     }
 
+    // 서버와 클라이언트가 같은 prefab을 쿠킹했는지 접속할 때 견준다(GameNetworking 6.69절).
+    bool HasContentHash() const noexcept override {
+        return true;
+    }
+
     // prefab은 언어별 에셋 판을 가질 수 없다(Docs/Design/Localization 6.5절 LZ5d2c — 레벨 배치가
     // 원본 prefab id·쿠킹 revision으로 원형을 맞추고 원형 안 base·nested id가 원본이다).
     bool AcceptsLocalizedVariants() const noexcept override {
@@ -156,10 +162,12 @@ private:
     // 같다).
     struct CookSource {
         explicit CookSource(Allocator& allocator) noexcept
-            : softUses(allocator), classAssets(allocator) {
+            : profile(allocator), softUses(allocator), classAssets(allocator) {
         }
 
         AssetId prefab{};
+        // 쿠킹 대상 프로파일 id다(플랫폼별 값을 그 값으로 풀어 두었다).
+        String profile;
         ContentHash editorKey{};
         SharedPtr<const PrefabArchetype> editor;
         ContentHash cookedKey{};

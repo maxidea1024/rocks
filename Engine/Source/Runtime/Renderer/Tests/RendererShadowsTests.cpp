@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
@@ -462,6 +463,94 @@ TEST(RendererShadows_BakedSunIsSkipped) {
     CHECK(shadows.droppedDirectional == 0u);
     for (const render::ShadowViewSetup& setup : shadows.views) {
         CHECK(setup.lightRow == 1u);
+    }
+}
+
+// mask를 읽는지는 view마다 다르다(30.6.7절 RS7e2b). Forward+ view만 읽는 렌더러에서 채널을 가진
+// Stationary 태양은 그 view에서는 자기 거리의 CSM(0이면 없음)과 채널 표지를, Deferred view에서는
+// 장면 전체 CSM을 쓴다.
+TEST(RendererShadows_MaskIsPerView) {
+    constexpr double SunDistance = 6000.0;
+    constexpr uint32 SunChannel = 1;
+    constexpr float ChannelBit =
+        static_cast<float>(1u << (render::ForwardLightStaticShadowShift + SunChannel));
+    for (const double distance : {0.0, SunDistance}) {
+        SystemAllocator allocator;
+        WorkerScheduler scheduler(allocator);
+        render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+        render::Renderer renderer(allocator, desc);
+        renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+        RenderLightDesc sun = Sun(0, true);
+        sun.mobility = render::RenderLightMobility::Stationary;
+        sun.castStaticShadows = true;
+        sun.precomputedValid = true;
+        sun.shadowMapChannel = static_cast<int32>(SunChannel);
+        sun.dynamicShadowDistance = distance;
+        const RenderLightAdd adds[] = {{Light(0), sun}};
+        render::ViewDesc views[] = {View(0, 0), View(1, 640)};
+        views[1].renderPath = render::RenderPath::Deferred;
+        render::RendererFramePacket packet;
+        packet.scene = render::RenderSceneId{23, 1, 0};
+        packet.views = views;
+        packet.changes.lightAdds = adds;
+        REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+        REQUIRE(renderer.Views().Size() == 2u);
+        CHECK(renderer.Views()[0].readsStaticShadows && !renderer.Views()[1].readsStaticShadows);
+
+        uint32 cascades[2] = {};
+        for (const render::ShadowViewSetup& setup : renderer.Shadows().views) {
+            REQUIRE(setup.kind == ShadowViewKind::Cascade && setup.viewIndex < 2u);
+            ++cascades[setup.viewIndex];
+        }
+
+        CHECK((cascades[0] != 0) == (distance > 0.0));
+        CHECK(cascades[1] == renderer.ShadowConfig().unbuilt.cascades);
+
+        const shader::ShaderFloat4* masked = renderer.Views()[0].lightGrid.forwardLightData.Data();
+        const shader::ShaderFloat4* whole = renderer.Views()[1].lightGrid.forwardLightData.Data();
+        constexpr float ShadowFlag = static_cast<float>(render::ForwardLightFlagShadows);
+        CHECK(masked[5].z == ShadowFlag + ChannelBit);
+        CHECK(whole[5].z == ShadowFlag);
+        if (distance > 0.0) {
+            const render::ShadowDistanceFade fade =
+                render::ComputeShadowDistanceFade(sun, renderer.ShadowConfig());
+            CHECK(masked[7].x == static_cast<float>(fade.scale) &&
+                  masked[7].y == static_cast<float>(fade.offset));
+        } else {
+            CHECK(masked[7].x == 0.0f && masked[7].y == 1.0f);
+        }
+    }
+}
+
+// 동적 그림자를 끈 Stationary 광원은 그림자가 구운 mask뿐이다. 셰이더가 contact shadow를 건너뛰는
+// 표지는 mask를 읽는 view에만 있다. light grid가 켠 것을 그림자 view를 붙일 때 다시 더하지 않는다.
+TEST(RendererShadows_MarksMaskOnlyLights) {
+    constexpr uint32 MaskOnly = render::ForwardLightFlagMaskOnly;
+    for (const bool isDynamic : {false, true}) {
+        SystemAllocator allocator;
+        WorkerScheduler scheduler(allocator);
+        render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+        render::Renderer renderer(allocator, desc);
+        renderer.SetStaticShadowCaps(render::StaticShadowCaps{true, false});
+        RenderLightDesc sun = Sun(0, isDynamic);
+        sun.mobility = render::RenderLightMobility::Stationary;
+        sun.castStaticShadows = true;
+        sun.precomputedValid = true;
+        sun.shadowMapChannel = 0;
+        const RenderLightAdd adds[] = {{Light(0), sun}};
+        render::ViewDesc views[] = {View(0, 0), View(1, 640)};
+        views[1].renderPath = render::RenderPath::Deferred;
+        render::RendererFramePacket packet;
+        packet.scene = render::RenderSceneId{23, 1, 0};
+        packet.views = views;
+        packet.changes.lightAdds = adds;
+        REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+        REQUIRE(renderer.Views().Size() == 2u);
+        const auto flags = [&](usize view) noexcept {
+            return static_cast<uint32>(renderer.Views()[view].lightGrid.forwardLightData[5].z);
+        };
+        CHECK(((flags(0) & MaskOnly) != 0) == !isDynamic);
+        CHECK((flags(1) & MaskOnly) == 0);
     }
 }
 

@@ -95,6 +95,9 @@ struct RuntimeLog {
     uint32 destroys = 0;
     uint32 preTicks = 0;
     uint32 postTicks = 0;
+    // 프레임 끝 호출 수와, 앞 tick 안에서 부른 호스트 RunPortFrameEnd의 오류다(probe를 건 때).
+    uint32 frameEnds = 0;
+    ErrorCode probeError = ErrorCode::None;
     uint32 binds = 0;
     uint32 nullBinds = 0;
     uint32 initFailures = 0;
@@ -221,6 +224,11 @@ public:
         log_.badData +=
             DataOf(data).magic == RuntimeMagic && deltaSeconds == settings_.tickDelta ? 0 : 1;
         ++log_.preTicks;
+        if (probe_ != nullptr) {
+            auto ran = probe_->RunPortFrameEnd();
+            log_.probeError = ran ? ErrorCode::None : ran.Error();
+        }
+
         const uint32 ticks = ++DataOf(data).preTicks;
         return settings_.reinitEvery > 0 && ticks % settings_.reinitEvery == 0;
     }
@@ -233,6 +241,18 @@ public:
         ++log_.postTicks;
         const uint32 ticks = ++DataOf(data).postTicks;
         return settings_.postReinitEvery > 0 && ticks % settings_.postReinitEvery == 0;
+    }
+
+    void FrameEndInstance(void* data,
+                          const PlumePortInstanceContext& context) const noexcept override {
+        log_.badData += DataOf(data).magic == RuntimeMagic && context.instance != nullptr ? 0 : 1;
+        ++log_.frameEnds;
+    }
+
+    // 앞 tick 안에서 host.RunPortFrameEnd를 불러 오류를 기록한다(Busy 시험 — host는 이 객체보다
+    // 오래 산다).
+    void ProbeFrameEnd(PlumeSimulationHost* host) noexcept {
+        probe_ = host;
     }
 
     Result<PlumeVmBoundExternal> Bind(const PlumePortBindInfo& info,
@@ -268,6 +288,7 @@ public:
 private:
     RuntimeLog& log_;
     LogSettings settings_;
+    PlumeSimulationHost* probe_ = nullptr;
 };
 
 // Fixture 포트 Scale의 기록 실행 객체다(인스턴스 데이터 없음).

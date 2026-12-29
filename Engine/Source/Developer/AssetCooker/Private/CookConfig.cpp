@@ -152,6 +152,8 @@ CookConfigField ToCookConfigField(TargetProfileField field) noexcept {
         return CookConfigField::LayeredBudget;
     case TargetProfileField::MeshDistanceFields:
         return CookConfigField::MeshDistanceFields;
+    case TargetProfileField::MeshLodGroup:
+        return CookConfigField::MeshLodGroup;
     }
 
     return CookConfigField::None;

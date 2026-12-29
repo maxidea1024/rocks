@@ -68,11 +68,13 @@ public:
     bool OnDrop(const ui::DragEvent& event) noexcept override;
 
 private:
-    // 다시 누름으로 편집을 열 수 있는지다(이 행만 골랐다 — UE SInlineEditableTextBlock
-    // IsSelected).
-    bool IsOnlySelected() const noexcept;
+    // 다시 누름으로 이름 편집을 열 수 있는지다(이 행만 골랐고 이름을 바꿀 수 있다 — UE
+    // SInlineEditableTextBlock IsSelected·IsReadOnly).
+    bool CanStartRename() const noexcept;
     // World 줄 이름·툴팁을 묶는다(Bind의 World 갈래).
     Result<void> BindWorld() noexcept;
+    // 레벨 스크립트 줄 이름·툴팁을 묶는다(World 줄과 같은 레이블).
+    Result<void> BindLevelScript() noexcept;
     // 현재 폴더면 이름 뒤 표시와 툴팁을 묶고 아니면 숨긴다(Bind의 폴더·Actor 갈래).
     Result<void> BindCurrentMark(bool current) noexcept;
     // 이름 칸(과 현재 폴더 표시)을 x에서 width 안에 놓는다.

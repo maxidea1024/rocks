@@ -27,6 +27,12 @@ public:
         : defaultMaterial_(defaultMaterial), materials_(materials) {
     }
 
+    // 에셋을 읽지 않는 자원이라 어느 manager의 lease도 받지 않는다.
+    bool UsesAssetManager(const rocks::AssetManager& manager) const noexcept override {
+        (void)manager;
+        return false;
+    }
+
     rocks::Result<void> AcquireMesh(const rocks::RenderMeshKey& mesh,
                                     const rocks::AssetLease* held) noexcept override {
         (void)mesh;
@@ -75,20 +81,32 @@ public:
         return true;
     }
 
-    rocks::Result<void> AcquireTexture(rocks::AssetId texture) noexcept override {
+    rocks::Result<void> AcquireTexture(const rocks::RenderTargetRef& texture) noexcept override {
         (void)texture;
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    void ReleaseTexture(rocks::AssetId texture) noexcept override {
+    void ReleaseTexture(const rocks::RenderTargetRef& texture) noexcept override {
         (void)texture;
     }
 
-    bool FindTexture(rocks::AssetId texture,
+    bool FindTexture(const rocks::RenderTargetRef& texture,
                      rocks::TextureRenderInfo& out) const noexcept override {
         (void)texture;
         (void)out;
         return false;
+    }
+
+    rocks::TextureRenderCache* RenderTargetCache() noexcept override {
+        return nullptr;
+    }
+
+    // 텍스처가 없으므로 바뀌는 내용도 읽을 것도 없다.
+    rocks::uint64 TextureContentEpoch() const noexcept override {
+        return 0;
+    }
+
+    void PostTextureReads() noexcept override {
     }
 
     rocks::Result<void> AcquireSparseVolumeTexture(rocks::AssetId svt) noexcept override {

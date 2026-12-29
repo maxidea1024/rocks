@@ -9,6 +9,7 @@
 #include <PlumeTestFixtures/PlumeFixtureOtherPort.h>
 #include <PlumeTestFixtures/PlumeFixturePort.h>
 #include <PlumeTestFixtures/PlumeFixturePorts.h>
+#include <PlumeTestFixtures/PlumeFixtureTickHook.h>
 #include <PlumeTestFixtures/PlumeFixtureTickPort.h>
 
 // 시험 포트 실행 객체다(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.9절 —
@@ -28,6 +29,9 @@ constexpr uint32 TickInitMagic = 0x504c5449u;
 
 // Tick 데이터를 PlumeFixtureTickDataSize로 채우는 여분 칸 수다.
 constexpr usize TickReservedWords = 5;
+
+// 시험이 건 앞 tick hook이다(PlumeFixtureTickHook.h — 시험 스레드에서만 바꾼다).
+PlumeFixtureTickHook tickHook = nullptr;
 
 using RuntimeResult = Result<UniquePtr<PlumePortRuntime>>;
 using BindResult = Result<PlumeVmBoundExternal>;
@@ -100,6 +104,15 @@ ErrorCode TaggedRows(const PlumeVmExternalContext& context) noexcept {
     return ErrorCode::None;
 }
 
+// 출력 0 = 그 행 난수 카운터(Counter — UsesRandomCounter).
+ErrorCode CounterRows(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        context.SetOutputFloat(0, row, static_cast<float>(context.NextRandomCounter(row)));
+    }
+
+    return ErrorCode::None;
+}
+
 // 출력 없음(Emit — 실행 핀 함수의 결합만 시험한다).
 ErrorCode NoRows(const PlumeVmExternalContext& context) noexcept {
     (void)context;
@@ -141,6 +154,10 @@ public:
 
         if (info.function == "Emit" && Shape(info, 0, 1, 0)) {
             return Bound(&NoRows, nullptr);
+        }
+
+        if (info.function == "Counter" && Shape(info, 0, 0, 1)) {
+            return Bound(&CounterRows, nullptr);
         }
 
         return NotFound();
@@ -266,10 +283,13 @@ public:
 
     bool TickInstance(void* data, const PlumePortInstanceContext& context,
                       float deltaSeconds) const noexcept override {
-        (void)context;
         (void)deltaSeconds;
         TickData& tick = TickOf(data);
         ++tick.preTicks;
+        if (tickHook != nullptr) {
+            tickHook(context);
+        }
+
         return settings_.reinitEvery > 0 &&
                tick.preTicks % static_cast<uint32>(settings_.reinitEvery) == 0;
     }
@@ -318,6 +338,10 @@ private:
 } // namespace
 
 } // namespace plume_fixture_runtimes
+
+void SetPlumeFixtureTickHook(PlumeFixtureTickHook hook) noexcept {
+    plume_fixture_runtimes::tickHook = hook;
+}
 
 Result<UniquePtr<PlumePortRuntime>>
 PlumeFixturePort::MakeRuntime(const PlumePortRuntimeSource& source) const noexcept {

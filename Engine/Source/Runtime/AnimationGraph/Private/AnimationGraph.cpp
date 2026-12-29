@@ -461,7 +461,7 @@ Result<LoadedGraph> GraphReader::ReadCall(ObjectHandle handle, AssetId asset) no
 AnimationGraph::AnimationGraph(Allocator& allocator) noexcept
     :
 #if ROCKS_WITH_EDITOR_DATA
-      parameters(allocator), document(allocator), layout(allocator),
+      parameters(allocator), document(allocator), layout(allocator), previewMesh(allocator),
 #endif
       program(allocator), clips(allocator), blends(allocator), curves(allocator), graphs(allocator),
       nodeAssets(allocator) {

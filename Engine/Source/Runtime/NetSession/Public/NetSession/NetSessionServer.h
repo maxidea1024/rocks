@@ -7,6 +7,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
 #include <NetSession/NetAuthProvider.h>
+#include <NetSession/NetSchemaExchange.h>
 #include <NetSession/NetServerStatus.h>
 #include <NetSession/NetSessionMessages.h>
 #include <NetTransport/NetEndpoint.h>
@@ -45,7 +46,13 @@ struct NetSessionServerDesc {
     NetSessionLimits limits;
     // 접속하는 쪽의 값과 같아야 한다.
     NetSessionHash schemaHash;
+    // 접속하는 쪽의 값과 같고 0이 아니어야 한다. 0은 콘텐츠를 견줄 수 없다는 뜻이다.
     NetSessionHash contentHash;
+    // 콘텐츠가 다를 때 까닭을 적는 데만 쓴다. 모르면 비워 둔다.
+    NetContentSummary content;
+    // 콘텐츠가 다르거나 견줄 수 없어도 받는다(net.dev.skip_content_check). 다른 상대를 받으면
+    // 경고한다. 배포 빌드에서는 켜지 않는다.
+    bool skipContentCheck = false;
     // 접속한 쪽이 처음 로드할 월드다.
     StringView worldName;
     StringView worldOptions;
@@ -71,7 +78,9 @@ enum class NetPlayerState : uint8 {
     Loading,   // 받아들였고 월드를 로드한다
     Ready,     // 로드했다. 복제를 받는다
     Playing,   // 처음 상태를 다 받았다
-    Rejected,  // 거절했고 곧 닫힌다
+    // 타입이 달라 거절했고, 어느 것이 다른지 답하려고 상대의 목록을 기다린다. 짧은 시한이 있다.
+    WaitingSchemaList,
+    Rejected, // 거절했고 곧 닫힌다
 };
 
 ROCKS_NETSESSION_API const char* NetPlayerStateName(NetPlayerState state) noexcept;
@@ -142,6 +151,9 @@ private:
     Array<uint8> requestBytes_{NetAllocator()}; // request_가 가리킨다
     NetJoinRequest request_;
     NetAuthResult identity_;
+    // WaitingSchemaList인 동안만 쓴다. listNs_는 기다리기 시작했거나 마지막 메시지를 받은 때다.
+    uint64 listNs_ = 0;
+    NetSchemaList schemaList_;
     uint8 resumeToken_[NetResumeTokenBytes] = {};
 };
 
@@ -158,6 +170,14 @@ public:
     // 상태 질의에 답하려 한다. 세션이 아는 값은 채워져 있다. 게임은 이름을 바꾸거나 속성을 더한다.
     // 넣은 글은 다음 Receive까지 유효해야 한다. 자주 불릴 수 있으므로 짧게 끝낸다.
     virtual void DescribeServer(NetServerStatus&) noexcept {
+    }
+
+    // 타입이 달라 거절한 접속자의 목록이 다 왔다. 다른 타입을 diff에 적으면 상대에게 보내고 닫는다.
+    // 넣은 이름은 이 함수가 끝난 뒤에도 다음 Receive까지 유효해야 한다. 실패면 답 없이 닫는다.
+    // describeMismatch를 켠 서버에서만 불린다. 승인되지 않은 상대가 시키는 일이므로 짧게 끝낸다.
+    virtual Result<void> DescribeSchemaDiff(NetSessionPlayer&, const NetSchemaList&,
+                                            NetSchemaDiff&) noexcept {
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     // 월드를 로드했다. 처음 상태를 다 보내면 TryStartPlayer를 부른다.
@@ -248,9 +268,24 @@ public:
         return worldNumber_;
     }
 
-    // 처음 상태를 다 보냈다. 상대가 게임을 시작한다. 오류: Ready가 아니면 NotReady, 그 밖은
+    // 이 뒤로 받아들이는 접속자는 이 해시와 같아야 한다. 신원을 확인하는 중인 접속자도 든다. 이미
+    // 참가한 접속자는 그대로다.
+    void SetSchemaHash(const NetSessionHash& hash) noexcept {
+        schemaHash_ = hash;
+    }
+
+    const NetSessionHash& SchemaHash() const noexcept {
+        return schemaHash_;
+    }
+
+    const NetSessionHash& ContentHash() const noexcept {
+        return contentHash_;
+    }
+
+    // 처음 상태를 다 보냈다. 상대가 플레이어를 시작한다. hasPlayerState는 그 상태에 이 플레이어의
+    // PlayerState가 있는지다. 오류: Ready가 아니면 NotReady, 그 밖은
     // NetConnection::TrySendMessage와 같다.
-    Result<void> TryStartPlayer(NetSessionPlayer& player) noexcept;
+    Result<void> TryStartPlayer(NetSessionPlayer& player, bool hasPlayerState) noexcept;
 
     void CloseAll(NetCloseReason reason, StringView text = {}) noexcept {
         endpoint_.CloseAll(reason, text);
@@ -302,12 +337,17 @@ private:
     void LimitPending() noexcept;
     bool HandleJoinRequest(NetSessionPlayer& player, Span<const uint8> message) noexcept;
     bool HandleWorldReady(NetSessionPlayer& player, Span<const uint8> message) noexcept;
+    bool HandleSchemaList(NetSessionPlayer& player, Span<const uint8> message) noexcept;
+    void AnswerSchemaList(NetSessionPlayer& player) noexcept;
+    // 다른 빌드의 접속자면 거절하고 true다.
+    bool RejectsBuild(NetSessionPlayer& player) noexcept;
     void ApprovePlayer(NetSessionPlayer& player) noexcept;
     void AcceptPlayer(NetSessionPlayer& player) noexcept;
+    // asksForTypes면 닫지 않고 상대의 타입 목록을 기다린다.
     void RejectPlayer(NetSessionPlayer& player, NetCloseReason reason, StringView text = {},
-                      StringView detail = {}) noexcept;
-    void RejectMismatch(NetSessionPlayer& player, NetCloseReason reason,
-                        const NetSessionHash& expected, const NetSessionHash& actual) noexcept;
+                      StringView detail = {}, bool asksForTypes = false) noexcept;
+    // 두 쪽의 콘텐츠가 어떻게 다른지 적는다.
+    void DescribeContent(const NetJoinRequest& request, StringBuilderBase& out) const noexcept;
     void UpdateTimeouts() noexcept;
 
     NetEndpoint endpoint_;
@@ -316,6 +356,7 @@ private:
     NetSessionLimits limits_;
     NetSessionHash schemaHash_;
     NetSessionHash contentHash_;
+    NetContentSummary content_;
     String worldName_{NetAllocator()};
     String worldOptions_{NetAllocator()};
     String serverName_{NetAllocator()};
@@ -330,6 +371,7 @@ private:
     uint8 sendInterval_ = 1;
     uint8 stateChecks_ = 0;
     bool describeMismatch_ = false;
+    bool skipContentCheck_ = false;
     NetTick tick_;
     uint64 nextAuthRequest_ = 1;
     // 접속한 차례다. 연결이 닫힌 것은 Send의 끝에서 뺀다.

@@ -41,7 +41,7 @@
 `BuildBodyGeometry`는 이렇게 만든다.
 
 1. 볼록마다 `BodyShapeElement::RuntimeConvex`.
-2. 충돌이 켜진 구간의 삼각형을 이은 `DeformableTriangleMesh` 하나. 번호는 구간의 첫 정점만큼 옮기고, 두 정점을 바꿔 기하 앞면 차례로 만든다(UE `bFlipNormals`). `materialSlots`는 구간 번호다. `doubleSided`는 참이다(UE `bDoubleSidedGeometry`).
+2. 충돌이 켜진 구간의 삼각형을 이은 `DeformableTriangleMesh` 하나. 번호는 구간의 첫 정점만큼 옮기고, 두 정점을 바꿔 기하 앞면 차례로 만든다(UE `bFlipNormals`). `materialSlots`는 구간 번호다. `doubleSided`는 참이다(UE `bDoubleSidedGeometry`). 물리 설정 `supportUvFromHitResults`를 켰으면 UV 채널 0도 둔다(PhysicsModule 14.11절).
 
 넓이가 0.01 cm² 넘는 삼각형이 하나도 없는 구간은 충돌이 꺼진 구간과 같다. 물리는 그런 삼각형을 버리고, 남는 것이 없으면 body를 거부하기 때문이다(DMD17). 그래서 모두 접힌 구간은 부딪치지 않다가, 펴면 다시 부딪친다. `CreateSystemState`를 재정의해, 그래도 물리가 형상을 거부하면 Error를 한 번 남기고 body 없이 성공으로 끝낸다. 다음에 형상을 바꿀 때 다시 만든다.
 

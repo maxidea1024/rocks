@@ -2,7 +2,8 @@
 #include <SparksCompiler/LanguageCatalog.h>
 #include "LspServer.h"
 
-// 커서의 이름·선언 모양·hover·정의 이동이다(Docs/Design/SparksTools.ko.md 11.2–11.4절).
+// 커서의 이름·선언 모양·hover·정의
+// 이동이다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.2–11.4절).
 namespace rocks::sparks::tools::detail {
 
 namespace {

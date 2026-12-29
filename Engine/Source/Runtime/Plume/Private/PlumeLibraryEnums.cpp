@@ -219,9 +219,104 @@ constexpr PlumeEnumValue InfiniteLoopDurationValues[] = {
     {"Infinite", 1},
 };
 
+constexpr PlumeEnumValue OrientationAxisValues[] = {
+    {"XAxis", 0},
+    {"YAxis", 1},
+    {"ZAxis", 2},
+};
+
 constexpr PlumeEnumValue SystemInactiveModeValues[] = {
     {"CompleteLetEmittersFinishThenKillTheSystem", 0},
     {"KillSystemAndEmittersDieImmediately", 1},
+};
+
+// 9.20.12절 PU8g3d가 더한 정적·스켈레탈 메시 모듈 enum이다.
+constexpr PlumeEnumValue StaticMeshSamplingModeValues[] = {
+    {"Triangles", 0},
+    {"Sockets", 1},
+    {"Vertices", 2},
+};
+
+constexpr PlumeEnumValue StaticMeshSocketModeValues[] = {
+    {"RandomAllSockets", 0},
+    {"RandomFilteredSockets", 1},
+    {"DirectAllSockets", 2},
+    {"DirectFilteredSockets", 3},
+};
+
+constexpr PlumeEnumValue StaticMeshTriangleModeValues[] = {
+    {"RandomAllTriangles", 0},
+    {"RandomSectionFilter", 1},
+    {"DirectAllTriangles", 2},
+    {"DirectSectionFilter", 3},
+};
+
+constexpr PlumeEnumValue StaticMeshVertexModeValues[] = {
+    {"RandomVertex", 0},
+    {"DirectVertex", 1},
+};
+
+constexpr PlumeEnumValue SkeletalMeshPositionSamplingModeValues[] = {
+    {"ApplyRigid", 0},
+    {"ApplySoft", 1},
+    {"Output", 2},
+};
+
+constexpr PlumeEnumValue SkeletalMeshTransformsValues[] = {
+    {"Simulation", 0}, {"World", 1}, {"Local", 2}, {"SampledMesh", 3}, {"MeshParticle", 4},
+};
+
+// 9.21.11절 PU8g4e가 더한 SkeletalMesh 모듈 enum이다(PlumeMeshSamplingMode는 RandomDirectValues).
+constexpr PlumeEnumValue BoneSamplingModeValues[] = {
+    {"RandomFilteredBones", 0}, {"RandomUnfilteredBones", 1}, {"RandomAllBones", 2},
+    {"DirectFilteredBones", 3}, {"DirectUnfilteredBones", 4}, {"DirectAllBones", 5},
+};
+
+constexpr PlumeEnumValue BoneSocketSamplingModeValues[] = {
+    {"RandomFilteredBoneOrSockets", 0},
+    {"DirectFilteredBoneOrSockets", 1},
+};
+
+constexpr PlumeEnumValue MeshTransformsValues[] = {
+    {"Simulation", 0},
+    {"World", 1},
+    {"Local", 2},
+    {"Mesh", 3},
+};
+
+constexpr PlumeEnumValue SkeletalMeshSamplingModeFullValues[] = {
+    {"SkeletonBones", 0},    {"SkeletonSockets", 1}, {"SkeletonBonesAndSockets", 2},
+    {"SurfaceTriangles", 3}, {"SurfaceVertices", 4},
+};
+
+constexpr PlumeEnumValue SocketSamplingModeValues[] = {
+    {"RandomFilteredSockets", 0},
+    {"DirectFilteredSockets", 1},
+};
+
+constexpr PlumeEnumValue TriangleSamplingModeValues[] = {
+    {"RandomAllTriangles", 0},
+    {"RandomSamplingRegions", 1},
+    {"DirectAllTriangles", 2},
+    {"DirectSamplingRegions", 3},
+};
+
+constexpr PlumeEnumValue VertexSamplingModeValues[] = {
+    {"RandomAllVertices", 0},
+    {"RandomSamplingRegions", 1},
+    {"DirectAllVertices", 2},
+    {"DirectSamplingRegions", 3},
+};
+
+constexpr PlumeEnumValue SkeletalSpawningValues[] = {
+    {"Bones", 0},
+    {"Sockets", 1},
+    {"BonesAndSockets", 2},
+};
+
+constexpr PlumeEnumValue MeshSurfaceSamplingModeValues[] = {
+    {"Triangles", 0},
+    {"Vertices", 1},
 };
 
 const PlumeEngineEnumEntry LibraryEnums[] = {
@@ -271,6 +366,26 @@ const PlumeEngineEnumEntry LibraryEnums[] = {
     {PlumeEmitterStateOptionsTypeName, Span<const PlumeEnumValue>(EmitterStateOptionsValues)},
     {PlumeInfiniteLoopDurationTypeName, Span<const PlumeEnumValue>(InfiniteLoopDurationValues)},
     {PlumeSystemInactiveModeTypeName, Span<const PlumeEnumValue>(SystemInactiveModeValues)},
+    {PlumeOrientationAxisTypeName, Span<const PlumeEnumValue>(OrientationAxisValues)},
+    {PlumeStaticMeshSamplingModeTypeName, Span<const PlumeEnumValue>(StaticMeshSamplingModeValues)},
+    {PlumeStaticMeshSocketModeTypeName, Span<const PlumeEnumValue>(StaticMeshSocketModeValues)},
+    {PlumeStaticMeshTriangleModeTypeName, Span<const PlumeEnumValue>(StaticMeshTriangleModeValues)},
+    {PlumeStaticMeshVertexModeTypeName, Span<const PlumeEnumValue>(StaticMeshVertexModeValues)},
+    {PlumeSkeletalMeshPositionSamplingModeTypeName,
+     Span<const PlumeEnumValue>(SkeletalMeshPositionSamplingModeValues)},
+    {PlumeSkeletalMeshTransformsTypeName, Span<const PlumeEnumValue>(SkeletalMeshTransformsValues)},
+    {PlumeBoneSamplingModeTypeName, Span<const PlumeEnumValue>(BoneSamplingModeValues)},
+    {PlumeBoneSocketSamplingModeTypeName, Span<const PlumeEnumValue>(BoneSocketSamplingModeValues)},
+    {PlumeMeshTransformsTypeName, Span<const PlumeEnumValue>(MeshTransformsValues)},
+    {PlumeSkeletalMeshSamplingModeFullTypeName,
+     Span<const PlumeEnumValue>(SkeletalMeshSamplingModeFullValues)},
+    {PlumeSocketSamplingModeTypeName, Span<const PlumeEnumValue>(SocketSamplingModeValues)},
+    {PlumeTriangleSamplingModeTypeName, Span<const PlumeEnumValue>(TriangleSamplingModeValues)},
+    {PlumeVertexSamplingModeTypeName, Span<const PlumeEnumValue>(VertexSamplingModeValues)},
+    {PlumeSkeletalSpawningTypeName, Span<const PlumeEnumValue>(SkeletalSpawningValues)},
+    {PlumeMeshSamplingModeTypeName, Span<const PlumeEnumValue>(RandomDirectValues)},
+    {PlumeMeshSurfaceSamplingModeTypeName,
+     Span<const PlumeEnumValue>(MeshSurfaceSamplingModeValues)},
 };
 
 } // namespace

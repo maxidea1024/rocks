@@ -9,6 +9,7 @@
 
 #include "DockSidebarButton.h"
 #include "DockTabHeader.h"
+#include "DockTabLooks.h"
 
 namespace rocks::ui {
 
@@ -36,10 +37,10 @@ DockManager::Tab::Tab(Allocator& allocator) noexcept
     : id(allocator), group(allocator), placeAnchor(allocator) {
 }
 
-DockManager::DockManager(Allocator& allocator, DockTabMode tabMode) noexcept
-    : Element(allocator), allocator_(allocator), tabMode_(tabMode), tabs_(allocator),
-      nodes_(allocator), visible_(allocator), pendingCloses_(allocator), unhideButtons_(allocator),
-      contextTab_(allocator) {
+DockManager::DockManager(Allocator& allocator, DockTabMode tabMode, DockTabLook look) noexcept
+    : Element(allocator), allocator_(allocator), tabMode_(tabMode), look_(look),
+      tabStyle_(DefaultStyleOfLook(look)), tabs_(allocator), nodes_(allocator), visible_(allocator),
+      pendingCloses_(allocator), unhideButtons_(allocator), contextTab_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -214,9 +215,9 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
 
     // 패널이 자기 영역 밖에 그리더라도 이웃 탭의 헤더나 입력 영역을 덮지 않게 한다. 머리는 UE
     // SDockTab처럼 탭 여백·상태별 brush·전경색을 맡는 DockTabHeader로 감싼다(스스로 자른다).
-    // 머리는 관리자의 탭 스타일을 처음 값으로 받고, 붙은 뒤에는 스스로 활성 "Docking.Tab"을
+    // 머리는 관리자의 탭 스타일을 처음 값으로 받고, 붙은 뒤에는 스스로 활성 앱 스타일을
     // 따른다(머리는 다른 관리자로 옮겨질 수 있다).
-    auto header = SharedPtr<DockTabHeader>::TryMake(allocator_, allocator_, tabStyle_);
+    auto header = SharedPtr<DockTabHeader>::TryMake(allocator_, allocator_, look_, tabStyle_);
     auto body = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto title = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     if (!header) {
@@ -262,6 +263,10 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
     }
 
     added = header.Value()->SetIcon(tab.icon);
+    if (added && tab.nameHidden) {
+        added = header.Value()->SetNameHidden(true, tab.displayName, textShaper_);
+    }
+
     if (!added) {
         return added;
     }
@@ -358,6 +363,33 @@ Result<void> DockManager::SetTabIcon(StringView id, VectorImageKey icon) noexcep
     }
 
     tab.icon = icon;
+    return Result<void>::Success();
+}
+
+Result<void> DockManager::SetTabNameHidden(StringView id, bool hidden) noexcept {
+    const usize index = FindTab(id);
+    if (index == MaxSize) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Tab& tab = tabs_[index];
+    if (hidden && !tab.displayName.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (tab.nameHidden == hidden) {
+        return Result<void>::Success();
+    }
+
+    if (tab.header) {
+        if (auto set = StaticElementCast<DockTabHeader>(*tab.header)
+                           .SetNameHidden(hidden, tab.displayName, textShaper_);
+            !set) {
+            return set;
+        }
+    }
+
+    tab.nameHidden = hidden;
     return Result<void>::Success();
 }
 
@@ -1017,6 +1049,11 @@ Result<void> DockManager::Transfer(usize index, DockManager& destination, SlotHa
                         --tab;
                     }
                 }
+            }
+
+            if (header) {
+                StaticElementCast<DockTabHeader>(*header).SetLook(destination.look_,
+                                                                  destination.tabStyle_);
             }
 
             EndDrag();

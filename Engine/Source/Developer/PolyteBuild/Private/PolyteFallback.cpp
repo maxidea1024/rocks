@@ -60,6 +60,7 @@ Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
     input.positions = out.positions.View();
     input.attributes = out.attributes.View();
     input.attributeWeights = Span<const float>(weights.values, work.format.AttributeCount());
+    input.attributeStride = work.format.Stride();
     input.vertexFlags = work.flags.View();
     input.indices = out.indices.View();
     input.targetTriangles = target;
@@ -96,7 +97,7 @@ Result<void> SimplifyToTargets(const WorkMesh& work, const ReductionWeights& wei
 Result<void> WriteSections(const WorkMesh& work, uint32 sectionCount, const Reduced& reduced,
                            Allocator& scratch, PolyteFallbackMesh& out) noexcept {
     const usize triangles = reduced.indices.Size() / 3;
-    const usize stride = work.format.AttributeCount();
+    const usize stride = work.format.Stride();
     // 섹션마다 모은 삼각형이다. 차례는 축소 결과 그대로다.
     Array<uint32> starts(scratch);
     Array<uint32> ordered(scratch);

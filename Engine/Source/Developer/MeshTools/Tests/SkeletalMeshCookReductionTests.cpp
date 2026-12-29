@@ -1,8 +1,8 @@
 // 줄여 만드는 스킨 LOD의 쿠킹 시험이다(Docs/Design/MeshAnimationAssets 6.8절): 기준 LOD를 차례로
 // 줄이기, 제 원본 줄이기, 못 쓰는 기준, 빼는 섹션, 섹션 정보 이어받기, 머티리얼 맵, morph, 천
-// 바인딩, 본 빼기, 너겟 적중과 키, 서버 프로파일.
+// 바인딩, 본 빼기, 뺀 본의 pose 굽기, 너겟 적중과 키, 서버 프로파일.
 #include "MeshCookNuggetScene.h"
-#include "SkeletalMeshReductionScene.h"
+#include "SkeletalMeshBakeScene.h"
 
 #include <Base/InitializerList.h>
 #include <MeshTools/MeshSectionEditing.h>
@@ -22,7 +22,7 @@ using rocks::test::skeletal_mesh_cook_test::CookScene;
 using rocks::test::skeletal_mesh_cook_test::CountWarnings;
 using rocks::test::skeletal_mesh_cook_test::Loaded;
 using rocks::test::skeletal_mesh_cook_test::SameBytes;
-using namespace rocks::test::skeletal_mesh_reduction_test;
+using namespace rocks::test::skeletal_mesh_bake_test;
 
 bool Contains(const Array<uint16>& bones, uint16 bone) noexcept {
     for (const uint16 each : bones) {
@@ -32,6 +32,43 @@ bool Contains(const Array<uint16>& bones, uint16 bone) noexcept {
     }
 
     return false;
+}
+
+// 쿠킹한 LOD의 정점 위치다. 읽지 못하면 비어 있다.
+Span<const Vec3> PositionsOf(CookScene& scene, const Loaded& loaded,
+                             const SkinnedRenderLod& lod) noexcept {
+    const Package* const package = scene.LoadedPackage(loaded);
+    if (package == nullptr || lod.positions.byteSize != uint64{lod.vertexCount} * sizeof(Vec3)) {
+        return {};
+    }
+
+    auto bytes = package->BulkBytes(lod.data);
+    return bytes ? Span<const Vec3>(
+                       reinterpret_cast<const Vec3*>(bytes.Value().Data() + lod.positions.offset),
+                       lod.vertexCount)
+                 : Span<const Vec3>{};
+}
+
+// 본 0에 붙은 왼쪽 정점은 제자리에, 나머지는 lift만큼 올라가 있는지다.
+bool LiftedRight(Span<const Vec3> positions, float lift) noexcept {
+    // 본 0의 마지막 열과 본 1의 첫 열 사이다. 축소는 정점을 새 자리에 두지 않는다.
+    constexpr float Column = SheetSize / static_cast<float>(SheetCells);
+    constexpr float FirstMovedX = SheetSize / static_cast<float>(SheetBones) - Column * 0.5f;
+    constexpr float Wave = 1.3f;
+    bool left = false;
+    bool right = false;
+    for (const Vec3& position : positions) {
+        const bool moved = position.x > FirstMovedX;
+        const float height = moved ? position.z - lift : position.z;
+        if (height < -0.1f || height > Wave) {
+            return false;
+        }
+
+        left = left || !moved;
+        right = right || moved;
+    }
+
+    return left && right;
 }
 
 } // namespace
@@ -321,6 +358,149 @@ TEST(SkeletalMeshCookReduction_RemovesBones) {
     CHECK(mesh->bones.bones.Size() == SheetBones);
 }
 
+// 뺀 본은 클립의 첫 프레임 자리에 굽는다. LOD 1을 줄이는 LOD 2는 구운 모양에서 시작한다. LOD 0은
+// 그대로다.
+TEST(SkeletalMeshCookReduction_BakesTheRemovedBonePose) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeReduced(scene, 21));
+    BakeAssets assets(scene);
+    const ObjectHandle skeleton = assets.AddSkeleton(SkeletonSeed);
+    constexpr float Lift = 40.0f;
+    Vec3 first(animation_test::PoseFor(1).translation);
+    first.z += Lift;
+    REQUIRE(assets.UseSkeleton(skeleton) && assets.AddClip(ClipSeed, skeleton, 1, first) &&
+            BakeLod(scene, 1, 1, ClipSeed));
+    SkeletalMeshCookProcessor processor;
+    CookOut out(scene.allocator);
+    Loaded loaded;
+    const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+    REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 3);
+    CHECK(out.warnings.IsEmpty() && assets.Opens(ClipSeed) == 1u);
+    const SkinnedRenderLod& baked = mesh->renderData.lods[1];
+    CHECK(baked.boneMap.Size() == 1 && baked.requiredBones.Size() == 1);
+    CHECK(LiftedRight(PositionsOf(scene, loaded, mesh->renderData.lods[0]), 0.0f));
+    CHECK(LiftedRight(PositionsOf(scene, loaded, baked), Lift));
+    CHECK(LiftedRight(PositionsOf(scene, loaded, mesh->renderData.lods[2]), Lift));
+    CHECK(scene.EditorUntouched());
+}
+
+// 줄이기는 구운 모양을 본다(UE와 같다). 위로만 옮기는 pose이므로, 줄인 뒤에 구웠다면 남은 정점의 x,
+// y가 굽지 않은 것과 같았을 것이다. 원본을 바로 줄이는 LOD와 앞 LOD를 줄이는 LOD 모두 본다.
+TEST(SkeletalMeshCookReduction_BakesBeforeReducing) {
+    for (const uint32 lod : {0u, 1u}) {
+        CookScene flatScene;
+        CookScene raisedScene;
+        REQUIRE(flatScene.ready && raisedScene.ready);
+        BakeAssets flatAssets(flatScene);
+        BakeAssets raisedAssets(raisedScene);
+        SkeletalMeshCookProcessor processor;
+        Loaded flatLoaded;
+        Loaded raisedLoaded;
+        const auto cook = [&](CookScene& scene, BakeAssets& assets, uint64 clip,
+                              Loaded& loaded) noexcept -> const SkeletalMesh* {
+            Vec3 lifted(animation_test::PoseFor(1).translation);
+            lifted.z += 40.0f;
+            const bool made = MakeReduced(scene, 25, 2);
+            const ObjectHandle skeleton = assets.AddSkeleton(SkeletonSeed);
+            CHECK(made && assets.UseSkeleton(skeleton) &&
+                  assets.AddClip(ClipSeed, skeleton, 1, lifted) && BakeLod(scene, lod, 1, clip));
+            CHECK(scene.Edit([&](SkeletalMesh& value) noexcept {
+                value.sourceLods[0].reduction.percentTriangles = lod == 0 ? 0.5f : 1.0f;
+                return true;
+            }));
+            CookOut out(scene.allocator);
+            return CookAndLoad(scene, processor, out, loaded);
+        };
+        const SkeletalMesh* flatMesh = cook(flatScene, flatAssets, 0, flatLoaded);
+        const SkeletalMesh* raisedMesh = cook(raisedScene, raisedAssets, ClipSeed, raisedLoaded);
+        REQUIRE(flatMesh != nullptr && flatMesh->renderData.lods.Size() == 2 &&
+                raisedMesh != nullptr && raisedMesh->renderData.lods.Size() == 2);
+        const Span<const Vec3> flat =
+            PositionsOf(flatScene, flatLoaded, flatMesh->renderData.lods[lod]);
+        const Span<const Vec3> raised =
+            PositionsOf(raisedScene, raisedLoaded, raisedMesh->renderData.lods[lod]);
+        REQUIRE(!flat.IsEmpty() && !raised.IsEmpty());
+        bool sameVertices = flat.Size() == raised.Size();
+        for (usize vertex = 0; sameVertices && vertex < flat.Size(); ++vertex) {
+            sameVertices = flat[vertex].x == raised[vertex].x && flat[vertex].y == raised[vertex].y;
+        }
+
+        CHECK(!sameVertices && LiftedRight(flat, 0.0f) && LiftedRight(raised, 40.0f));
+        // 앞 LOD의 결과에는 굽지 않는다.
+        CHECK(lod == 0 ||
+              LiftedRight(PositionsOf(raisedScene, raisedLoaded, raisedMesh->renderData.lods[0]),
+                          0.0f));
+    }
+}
+
+// 기준 pose와 같은 클립은 굽지 않은 것과 결과가 같다. 스켈레톤이 다른 클립은 굽지 않고 그 LOD에
+// 경고한다. 클립을 열 수 없으면 쿠킹이 실패한다.
+TEST(SkeletalMeshCookReduction_BakePoseFallbacks) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeReduced(scene, 22));
+    BakeAssets assets(scene);
+    const ObjectHandle skeleton = assets.AddSkeleton(SkeletonSeed);
+    const ObjectHandle other = assets.AddSkeleton(OtherSkeletonSeed);
+    REQUIRE(assets.UseSkeleton(skeleton) && !other.IsNull() &&
+            assets.AddClip(ClipSeed, skeleton, 1, Vec3(animation_test::PoseFor(1).translation)) &&
+            assets.AddClip(OtherClipSeed, other, 1, Vec3(0.0f, 0.0f, 90.0f)));
+    REQUIRE(BakeLod(scene, 2, 1, 0));
+    const auto setClip = [&](uint64 seed) noexcept {
+        return scene.Edit([&](SkeletalMesh& value) noexcept {
+            return value.sourceLods[2].bakePose.TryAssign(MeshId(seed), "").IsOk();
+        });
+    };
+    SkeletalMeshCookProcessor processor;
+    CookOut plain(scene.allocator);
+    REQUIRE(scene.Cook(processor, plain));
+    REQUIRE(setClip(ClipSeed));
+    CookOut same(scene.allocator);
+    REQUIRE(scene.Cook(processor, same));
+    CHECK(same.warnings.IsEmpty() && SameBytes(same.sink.Bytes(), plain.sink.Bytes()));
+
+    REQUIRE(setClip(OtherClipSeed));
+    CookOut mismatched(scene.allocator);
+    REQUIRE(scene.Cook(processor, mismatched));
+    CHECK(mismatched.warnings.Size() == 1 &&
+          CountWarnings(mismatched, AssetDiagnosticCode::SkeletonMismatch) == 1);
+    CHECK(!mismatched.warnings.IsEmpty() && mismatched.warnings[0].setting == 2);
+    CHECK(SameBytes(mismatched.sink.Bytes(), plain.sink.Bytes()));
+
+    REQUIRE(setClip(AbsentSeed));
+    CookOut absent(scene.allocator);
+    auto failed = scene.Cook(processor, absent);
+    CHECK(!failed && failed.Error() == ErrorCode::NotFound);
+    CHECK(absent.failure.code == AssetDiagnosticCode::MissingDependency &&
+          absent.failure.related == MeshId(AbsentSeed));
+    CHECK(scene.EditorUntouched());
+}
+
+// 우선 섹션의 정점이 다른 섹션보다 많이 남는다.
+TEST(SkeletalMeshCookReduction_PrioritizesSections) {
+    uint32 kept[2] = {};
+    for (const bool prioritized : {false, true}) {
+        CookScene scene;
+        REQUIRE(scene.ready && MakeReduced(scene, 23, 2));
+        REQUIRE(scene.Edit([&](SkeletalMesh& value) noexcept {
+            value.sourceLods[1].weightOfPrioritization = 1000.0f;
+            // 없는 섹션 번호는 건너뛴다.
+            return !prioritized ||
+                   (value.sourceLods[1].sectionsToPrioritize.TryPushBack(-1).IsOk() &&
+                    value.sourceLods[1].sectionsToPrioritize.TryPushBack(9).IsOk() &&
+                    value.sourceLods[1].sectionsToPrioritize.TryPushBack(1).IsOk());
+        }));
+        SkeletalMeshCookProcessor processor;
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const SkeletalMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(mesh != nullptr && mesh->renderData.lods.Size() == 2);
+        CHECK(out.warnings.IsEmpty() && Triangles(mesh->renderData.lods[1]) <= SheetTriangles / 2);
+        kept[prioritized ? 1 : 0] = mesh->renderData.lods[1].sections[1].triangleCount;
+    }
+
+    CHECK(kept[1] > kept[0] && kept[1] >= SheetTriangles / 2 * 80 / 100);
+}
+
 // 미적중 → 적중(빌드 없음, 같은 byte) → verify. 축소·본 설정과 기준 LOD의 섹션 정보는 키를 바꾸고,
 // 쓰지 않는 축소 설정은 그대로다.
 TEST(SkeletalMeshCookReduction_Nuggets) {
@@ -428,6 +608,47 @@ TEST(SkeletalMeshCookReduction_NuggetKeyHoldsEverySetting) {
     CookOut last(scene.allocator);
     REQUIRE(scene.Cook(processor, last, nuggets.cache.Get()));
     CHECK(processor.LastNuggetKey() != key);
+}
+
+// 우선 섹션과 굽는 pose의 값이 키를 바꾼다. 기준 LOD에 없는 섹션과, 값이 같은 다른 클립은 키가
+// 그대로다.
+TEST(SkeletalMeshCookReduction_NuggetKeyHoldsPriorityAndPose) {
+    CookScene scene;
+    REQUIRE(scene.ready && MakeReduced(scene, 24));
+    BakeAssets assets(scene);
+    constexpr uint64 TwinSeed = 0xba13;
+    const ObjectHandle skeleton = assets.AddSkeleton(SkeletonSeed);
+    const Vec3 moved(1.0f, 2.0f, 30.0f);
+    REQUIRE(assets.UseSkeleton(skeleton) && assets.AddClip(ClipSeed, skeleton, 1, moved) &&
+            assets.AddClip(TwinSeed, skeleton, 1, moved) &&
+            assets.AddClip(OtherClipSeed, skeleton, 1, Vec3(1.0f, 2.0f, 31.0f)) &&
+            BakeLod(scene, 2, 1, 0));
+    NuggetScene nuggets(scene.allocator, "skeletal-mesh-cook-reduction-pose");
+    REQUIRE(nuggets.ready);
+    SkeletalMeshCookProcessor processor;
+    CookOut first(scene.allocator);
+    REQUIRE(scene.Cook(processor, first, nuggets.cache.Get()));
+    ContentHash key = processor.LastNuggetKey();
+    const auto changesKey = [&](auto&& edit) noexcept {
+        CHECK(scene.Edit(edit));
+        CookOut out(scene.allocator);
+        CHECK(scene.Cook(processor, out, nuggets.cache.Get()));
+        const bool changed = processor.LastNuggetKey() != key;
+        key = processor.LastNuggetKey();
+        return changed;
+    };
+    const auto prioritize = [&](int32 section) noexcept {
+        return changesKey([&](SkeletalMesh& value) noexcept {
+            return value.sourceLods[1].sectionsToPrioritize.TryPushBack(section).IsOk();
+        });
+    };
+    const auto bake = [&](uint64 seed) noexcept {
+        return changesKey([&](SkeletalMesh& value) noexcept {
+            return value.sourceLods[2].bakePose.TryAssign(MeshId(seed), "").IsOk();
+        });
+    };
+    CHECK(!prioritize(7) && prioritize(1));
+    CHECK(bake(ClipSeed) && !bake(TwinSeed) && bake(OtherClipSeed));
 }
 
 // 섹션이 모두 빠진 LOD도 쿠킹·로드된다. 삼각형이 없다.

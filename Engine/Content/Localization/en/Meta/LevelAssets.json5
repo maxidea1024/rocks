@@ -364,6 +364,10 @@
       "source": "Type",
       "context": "rocks::LevelComponentData::type DisplayName"
     },
+    "8eedf0f4-336d-ce77-7978-a88248d24e01": {
+      "source": "Head",
+      "context": "rocks::LevelComponentData::head DisplayName"
+    },
     "904cd296-3f60-deaa-c6f6-73a27c21a980": {
       "source": "World Layer Type",
       "context": "rocks::WorldLayerType DisplayName"
@@ -443,6 +447,10 @@
     "b67c5f0e-3e1b-1848-d9bf-2d1838ace328": {
       "source": "Maps & Modes",
       "context": "rocks::MapsSettings DisplayName"
+    },
+    "b685a186-e927-e492-bee0-35ae474f3882": {
+      "source": "Lighting Volume",
+      "context": "rocks::StreamingCellRecord::lightingVolume DisplayName"
     },
     "b7d3dcf8-e998-55af-0e15-a0c3c75901f7": {
       "source": "Type",

@@ -53,6 +53,9 @@ void PathTracingSubsurfaceCompute(uint3 groupId : SV_GroupID, uint groupIndex : 
             PathWalkEntry entry;
             entry.position = path.start;
             entry.normal = path.direction;
+            // 걷는 경로는 추적을 건너뛰므로 들어간 히트가 남아 있다.
+            entry.inset = LoadRayHitPlace(rayHitPlacesOutput, slot).normal *
+                          -PathWalkBiasAt(path.start, LoadRayHitRecord(rayHitsOutput, slot).distanceAlong);
             entry.frontFace = state.frontFace;
             PathWalkMask = path.scatter != RayPathScatterNone ? RayMaskPathIndirect : RayMaskCamera;
             const uint2 pixel = PathTracingPixelOf(slot);

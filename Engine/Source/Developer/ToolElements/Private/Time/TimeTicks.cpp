@@ -111,7 +111,9 @@ TimeTickStep FindTimeTickStep(const TimeFormat& format, double pixelsPerSecond,
         const double fps = math::Round(format.rate->AsDecimal());
         const double interval = format.rate->AsInterval();
         AddFrameSteps(list, interval, static_cast<int32>(fps));
-        second = format.display == TimeDisplay::Seconds ? 1 : fps * interval;
+        second = format.display == TimeDisplay::Seconds || format.display == TimeDisplay::Number
+                     ? 1
+                     : fps * interval;
     } else {
         // 한 프레임이 1초보다 길다. 프레임 수로만 센다.
         AddDecimalSteps(list, format.rate->AsInterval(), 1, endless);

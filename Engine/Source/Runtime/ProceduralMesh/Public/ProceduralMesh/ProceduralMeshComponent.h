@@ -74,6 +74,8 @@ public:
                                    Span<const uint32> indices,
                                    bool collisionEnabled = false) noexcept;
     // 있는 배열만 정점에 덮어쓴다(UE UpdateMeshSection). 배열의 규칙은 UpdateProceduralSection이다.
+    // UV를 바꿔도 충돌이 가진 UV(FindCollisionUv)는 충돌 형상을 다시 만들 때까지 그대로다. 바로
+    // 바꾸려면 CreateMeshSection을 쓴다.
     Result<void> UpdateMeshSection(int32 index, const ProceduralMeshStreams& streams) noexcept;
     // 구간의 위치·삼각형·UV0으로 법선과 접선을 다시 계산해 넣는다(UE CalculateTangentsForMesh를
     // 부르고 다시 만드는 일). 규칙은 CalculateMeshTangents다.
@@ -290,6 +292,8 @@ private:
     // 볼록체를 바꾼 뒤 충돌을 맞추고 알린다.
     void CommitConvexes() noexcept;
     Result<void> AppendCollisionTriangles(RuntimeCollisionShape& shape) const noexcept;
+    // 마지막 원소인 삼각형 메시에 모서리 UV를 붙인다(PhysicsModule 14.11절).
+    Result<void> AppendCollisionUvs(RuntimeCollisionShape& shape) const noexcept;
     Result<void> AppendCollisionHulls(RuntimeCollisionShape& shape) const noexcept;
     bool HasCollisionTriangles() const noexcept;
     // sections의 Apply다.

@@ -1,6 +1,7 @@
 #include "OutlinerActions.h"
 
 #include "../LevelEditorLog.h"
+#include "../Placement/PlacementInitialScale.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -17,6 +18,8 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
+#include <World/LevelScript.generated.h>
+#include <World/LevelScript.h>
 #include <World/SceneComponent.generated.h>
 
 namespace rocks::editor {
@@ -350,11 +353,28 @@ bool OutlinerActions::IsLevelActor(World& world, ObjectHandle level, ObjectHandl
     }
 
     auto resolved = borrowed.Value().Get();
+    if (!resolved || IsHiddenActor(world, actor)) {
+        return false;
+    }
+
     const ObjectHandle owner = level.IsNull() ? world.PersistentLevel() : level;
-    return resolved && resolved.Value()->GetLevel() == owner && !IsHiddenActor(world, actor);
+    return ShowsAllLevels(world) || resolved.Value()->GetLevel() == owner;
+}
+
+bool OutlinerActions::ShowsAllLevels(const World& world) noexcept {
+    return world.Kind() == WorldKind::Tryout;
+}
+
+bool OutlinerEditTarget::AllowsStructure() const noexcept {
+    return IsValid() && document->Gate() == nullptr;
 }
 
 bool OutlinerActions::IsHiddenActor(World& world, ObjectHandle actor) noexcept {
+    // 레벨 스크립트는 골라지고 제 항목이 있어 IsListedInEditor로는 가를 수 없다.
+    if (world.Resolve<LevelScript>(actor)) {
+        return true;
+    }
+
     const auto listed = IsListedInEditor(world, actor);
     return listed && !listed.Value();
 }
@@ -493,6 +513,7 @@ CommandResult PlaceOne(const OutlinerEditTarget& target, uint64 transactionId,
     // 편집 중인 레벨의 location에 둔다(비면 영구 Level — Outliner는 열린 레벨만 보인다).
     Transform at;
     at.translation = location;
+    at.scale = PlacementInitialScale(item.actor);
     const SpawnParams params = SpawnParams::At(at, target.level);
     CommandResult last = target.structure->SpawnActor(
         OutlinerHeader(target, previous.revision, transactionId), item.actor, params, false);

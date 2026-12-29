@@ -15,6 +15,8 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
 #include <PhysicsAssets/PhysicsAssetsTypes.h>
 #include <TestSupport/Test.h>
@@ -33,6 +35,8 @@ using namespace rocks::skinned_mesh_test;
 namespace {
 
 constexpr AssetId MaterialAsset{Guid{0x4d41540000000000ull, 11}};
+constexpr AssetId BakePoseAsset{Guid{0x4d41540000000000ull, 12}};
+constexpr AssetId BakeOverrideAsset{Guid{0x4d41540000000000ull, 13}};
 constexpr AssetId SkeletonAsset{Guid{0x534b454c00000000ull, 12}};
 constexpr AssetId PhysicsAssetId{Guid{0x5048590000000000ull, 13}};
 // 표에 없는 physics asset id다(OpenAsset이 MissingDependency로 실패한다).
@@ -397,6 +401,10 @@ TEST(SkeletalMeshImport_FillsFields) {
     lod.lodHysteresis = 0.2f;
     lod.lodMaterialMap = map;
     lod.bonesToRemove = removes;
+    const int32 priorities[] = {1, 0};
+    lod.sectionsToPrioritize = priorities;
+    lod.bakePose = BakePoseAsset;
+    lod.bakePoseOverride = BakeOverrideAsset;
     lod.screenSizePerPlatform = screens;
     lod.build.useHighPrecisionSkinWeights = true;
     const StaticMeshImportSlot slots[] = {{"Body", "BodyImported", MaterialAsset, {}, {}}};
@@ -444,6 +452,9 @@ TEST(SkeletalMeshImport_FillsFields) {
           source.build.useHighPrecisionSkinWeights &&
           source.screenSize.defaultValue == SkeletalMeshSourceLod::DefaultScreenSize &&
           source.screenSize.perPlatform.Count() == 1);
+    CHECK(source.sectionsToPrioritize.Size() == 2 && source.sectionsToPrioritize[0] == 1 &&
+          source.bakePose.asset == BakePoseAsset && source.bakePose.objectPath.IsEmpty() &&
+          source.bakePoseOverride.asset == BakeOverrideAsset);
     MeshSource loaded(scene.allocator);
     CHECK(loaded.Load(source.source, context.bulk, scene.names));
     CHECK(loaded.Count(MeshElement::Vertex) == 4);
@@ -1125,6 +1136,9 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
         REQUIRE(mesh != nullptr);
         mesh->materialSlots[0].slotName = scene.Intern("Renamed");
         mesh->sourceLods[0].lodHysteresis = 0.7f;
+        REQUIRE(mesh->sourceLods[0].sectionsToPrioritize.TryPushBack(0) &&
+                mesh->sourceLods[0].bakePose.TryAssign(BakePoseAsset, "") &&
+                mesh->sourceLods[0].bakePoseOverride.TryAssign(BakeOverrideAsset, ""));
         mesh->sourceLods[0].build.useHighPrecisionSkinWeights = true;
         mesh->skinWeightProfiles[0].defaultProfile.defaultValue = true;
         mesh->sockets[0].relativeLocation = Vec3d(9.0, 0.0, 0.0);
@@ -1163,6 +1177,10 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
               mesh->sourceLods[0].build.useHighPrecisionSkinWeights &&
               mesh->skinWeightProfiles[0].defaultProfile.defaultValue &&
               mesh->positiveBoundsExtension.z == 7.0);
+        const SkeletalMeshSourceLod& kept = mesh->sourceLods[0];
+        CHECK(kept.sectionsToPrioritize.Size() == 1 && kept.sectionsToPrioritize[0] == 0 &&
+              kept.bakePose.asset == BakePoseAsset &&
+              kept.bakePoseOverride.asset == BakeOverrideAsset);
         REQUIRE(mesh->sockets.Size() == 2);
         CHECK(mesh->sockets[0].relativeLocation.x == 9.0 &&
               mesh->sockets[1].name == scene.Intern("Foot"));
@@ -1187,6 +1205,8 @@ TEST(SkeletalMeshImport_ReimportPreservesEdits) {
           !mesh->skinWeightProfiles[0].defaultProfile.defaultValue &&
           mesh->positiveBoundsExtension.z == 0.0 && mesh->sockets.Size() == 2 &&
           mesh->sockets[0].relativeLocation.x == 0.0);
+    CHECK(mesh->sourceLods[0].sectionsToPrioritize.IsEmpty() &&
+          mesh->sourceLods[0].bakePose.IsNull() && mesh->sourceLods[0].bakePoseOverride.IsNull());
     REQUIRE(mesh->curves.Size() == 2);
     CHECK(mesh->curves[0].maxLod == 255 && mesh->curves[0].linkedBones.IsEmpty());
 }
@@ -1483,6 +1503,115 @@ TEST(SkeletalMeshImport_PhysicsAsset) {
     CHECK(linked().IsNull());
     REQUIRE(import(PhysicsAssetId, true, true).ok);
     CHECK(linked() == scene.physics);
+}
+
+// LOD 설정 에셋(6.7.3절 5)도 물리 에셋과 같은 규칙이다. LOD 값은 명세의 것이고 에셋의 값을 여기서
+// 적용하지 않는다. 타입이 다르면 TypeMismatch(detail = 슬롯 수 × 2 + 2)다.
+TEST(SkeletalMeshImport_LodSettings) {
+    constexpr AssetId SettingsId{Guid{0x4c4f440000000000ull, 21}};
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    ObjectHandle settings;
+    RootRef<SkeletalMeshLodSettings> settingsRoot;
+    REQUIRE(scene.Make<SkeletalMeshLodSettings>(settings, settingsRoot));
+    SkeletalMeshLodPreset preset(scene.allocator);
+    preset.screenSize.defaultValue = 0.125f;
+    REQUIRE(scene.Get<SkeletalMeshLodSettings>(settings)->lods.TryPushBack(Move(preset)));
+    TestBoneList list;
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    lod.screenSize = 0.5f;
+    usize slots = 0;
+    AssetDiagnosticCode code = AssetDiagnosticCode::None;
+    uint64 detail = 0;
+    const auto import = [&](AssetId id, bool reimport, bool replace) noexcept {
+        SkeletalMeshImportSpec spec = Basic(lod, list);
+        spec.lodSettings = id;
+        spec.replaceSettingsOnReimport = replace;
+        slots = spec.slots.Size();
+        FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator,
+                            reimport);
+        scene.AddReferences(context);
+        context.Add(SettingsId, settings);
+        const bool done = ImportSkeletalMesh(context, scene.mesh, spec).IsOk();
+        code = context.failCode;
+        detail = context.failDetail;
+        return done;
+    };
+    const auto linked = [&]() noexcept {
+        const SkeletalMesh* mesh = scene.Mesh();
+        return mesh != nullptr ? mesh->lodSettings.Handle() : ObjectHandle{};
+    };
+
+    CHECK(!import(PhysicsAssetId, false, false) && code == AssetDiagnosticCode::TypeMismatch &&
+          detail == slots * 2 + 2);
+    CHECK(linked().IsNull());
+    REQUIRE(import(SettingsId, false, false));
+    CHECK(linked() == settings && scene.Mesh()->sourceLods[0].screenSize.defaultValue == 0.5f);
+    REQUIRE(import({}, true, false));
+    CHECK(linked() == settings);
+    REQUIRE(import({}, true, true));
+    CHECK(linked().IsNull());
+}
+
+// 표본 영역과 LOD 표본 flag(Plume 9.21.7절): 새 임포트는 명세 값(빈 이름은 None, 메시에 없는 뼈
+// 이름도 받음), 보존 재임포트는 옛 영역·flag, replaceSettingsOnReimport면 명세 값이다.
+TEST(SkeletalMeshImport_SamplingRegions) {
+    ImportScene scene;
+    REQUIRE(scene.ready);
+    TestBoneList list;
+    SkeletalMeshImportLod lod;
+    lod.source = &scene.source;
+    const StringView materials[] = {"Skin", ""};
+    const SkeletalMeshImportBoneFilter bones[] = {{"bb", false, false}, {"tail", true, true}};
+    SkeletalMeshImportRegion regions[2];
+    regions[0].name = "Arms";
+    regions[0].lodIndex = 3;
+    regions[0].supportUniformlyDistributedSampling = true;
+    regions[0].materialFilters = Span<const StringView>(materials);
+    regions[0].boneFilters = Span<const SkeletalMeshImportBoneFilter>(bones);
+    const auto import = [&](Span<const SkeletalMeshImportRegion> given, bool flag, bool reimport,
+                            bool replace) noexcept {
+        lod.supportUniformlyDistributedSampling = flag;
+        SkeletalMeshImportSpec spec = Basic(lod, list);
+        spec.samplingRegions = given;
+        spec.replaceSettingsOnReimport = replace;
+        FakeContext context(*scene.registry, scene.mesh, scene.auxiliary, scene.allocator,
+                            reimport);
+        scene.AddReferences(context);
+        return ImportSkeletalMesh(context, scene.mesh, spec).IsOk();
+    };
+
+    REQUIRE(import(Span<const SkeletalMeshImportRegion>(regions), true, false, false));
+    const auto checkImported = [&]() noexcept {
+        const SkeletalMesh* mesh = scene.Mesh();
+        REQUIRE(mesh != nullptr);
+        CHECK(mesh->sourceLods[0].supportUniformlyDistributedSampling);
+        REQUIRE(mesh->samplingRegions.Size() == 2);
+        const SkeletalMeshSamplingRegion& arms = mesh->samplingRegions[0];
+        CHECK(arms.name == scene.Intern("Arms") && arms.lodIndex == 3 &&
+              arms.supportUniformlyDistributedSampling);
+        REQUIRE(arms.materialFilters.Size() == 2 && arms.boneFilters.Size() == 2);
+        CHECK(arms.materialFilters[0].materialName == scene.Intern("Skin") &&
+              arms.materialFilters[1].materialName == Name{});
+        CHECK(arms.boneFilters[0].boneName == scene.Intern("bb") &&
+              !arms.boneFilters[0].includeOrExclude && !arms.boneFilters[0].applyToChildren);
+        CHECK(arms.boneFilters[1].boneName == scene.Intern("tail") &&
+              arms.boneFilters[1].includeOrExclude && arms.boneFilters[1].applyToChildren);
+        const SkeletalMeshSamplingRegion& plain = mesh->samplingRegions[1];
+        CHECK(plain.name == Name{} && plain.lodIndex == -1 &&
+              !plain.supportUniformlyDistributedSampling && plain.materialFilters.IsEmpty() &&
+              plain.boneFilters.IsEmpty());
+    };
+    checkImported();
+
+    // 보존 재임포트: 명세에 영역이 없고 flag가 거짓이어도 옛 값이 남는다.
+    REQUIRE(import({}, false, true, false));
+    checkImported();
+    // 바꾸는 재임포트: 명세 값이다.
+    REQUIRE(import({}, false, true, true));
+    CHECK(scene.Mesh()->samplingRegions.IsEmpty() &&
+          !scene.Mesh()->sourceLods[0].supportUniformlyDistributedSampling);
 }
 
 } // namespace skeletal_mesh_import_tests_file

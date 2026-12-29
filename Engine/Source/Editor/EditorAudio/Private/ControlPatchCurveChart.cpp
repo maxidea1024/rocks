@@ -6,7 +6,6 @@
 
 #include "ControlParameterUnit.h"
 #include "ControlPatchCurve.h"
-#include "ControlPatchInputState.h"
 #include "EditorAudioLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -19,14 +18,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr TextLiteral TitleText =
-    Loc("ControlPatchEditor.CurveTitle", "{Bus}: {Input} to {Output}");
-constexpr TextLiteral AxisUnitText = Loc("ControlPatchEditor.AxisWithUnit", "{Parameter} ({Unit})");
-constexpr TextLiteral NormalizedText = Loc("ControlPatchEditor.Normalized", "Normalized");
-constexpr TextLiteral BusUnsetText = Loc("ControlPatchEditor.BusUnset", "Bus (Unset)");
-constexpr TextLiteral BusMissingText = Loc("ControlPatchEditor.BusMissing", "Bus (Not Found)");
-constexpr TextLiteral ParameterMissingText =
-    Loc("ControlPatchEditor.ParameterMissing", "Parameter (Not Found)");
 constexpr TextLiteral DefaultText = Loc("ControlPatchEditor.Default", "Default");
 constexpr TextLiteral ValueText = Loc("ControlPatchEditor.Value", "Value");
 constexpr usize DefaultSeries = 0;
@@ -35,53 +26,6 @@ constexpr float CurveThickness = 1.5f;
 constexpr float DefaultDash = 6.0f;
 constexpr float DefaultOpacity = 0.6f;
 constexpr float BypassOpacity = 0.35f;
-
-Text AxisText(const ControlPatchAxis& axis) noexcept {
-    switch (axis.state) {
-    case ControlReferenceState::Unset:
-        return Text(NormalizedText);
-    case ControlReferenceState::Missing:
-        return Text(ParameterMissingText);
-    case ControlReferenceState::Set:
-        break;
-    }
-
-    const StringView unit = ControlUnitSymbol(ControlUnitOf(axis.values.kind));
-    Text name = Text::FromValue(axis.name.View());
-    return unit.IsEmpty()
-               ? Move(name)
-               : Text::Format(AxisUnitText, {{"Parameter", name}, {"Unit", Text::FromValue(unit)}});
-}
-
-Text BusText(const ControlPatchInputState& state) noexcept {
-    switch (state.bus) {
-    case ControlReferenceState::Unset:
-        return Text(BusUnsetText);
-    case ControlReferenceState::Missing:
-        return Text(BusMissingText);
-    case ControlReferenceState::Set:
-        break;
-    }
-
-    return Text::FromValue(state.busName.View());
-}
-
-Optional<audio::ControlParameterValues> ValuesOf(const ControlPatchAxis& axis) noexcept {
-    return axis.state == ControlReferenceState::Set
-               ? Optional<audio::ControlParameterValues>(axis.values)
-               : Optional<audio::ControlParameterValues>();
-}
-
-// 이름에 줄바꿈이 없으므로 줄마다 나누면 다른 이름이 같은 글자가 되지 않는다.
-Result<void> AppendKey(String& out, ControlReferenceState state, StringView name) noexcept {
-    const char mark[] = {static_cast<char>('0' + static_cast<uint8>(state))};
-    auto added = out.TryAppend(StringView(mark, 1));
-    if (added) {
-        added = out.TryAppend(name);
-    }
-
-    return added ? out.TryAppend("\n") : Move(added);
-}
 
 // 손으로 고친 NaN도 바뀌지 않았으면 같은 값이다(프레임마다 다시 그리지 않는다).
 bool SameValue(double left, double right) noexcept {
@@ -105,8 +49,7 @@ bool Same(Span<const ui::ChartPoint> left, Span<const ui::ChartPoint> right) noe
 } // namespace
 
 ControlPatchCurveChart::ControlPatchCurveChart(Allocator& allocator) noexcept
-    : allocator_(allocator), points_(allocator), next_(allocator), titleKey_(allocator),
-      nextKey_(allocator) {
+    : allocator_(allocator), points_(allocator), next_(allocator), caption_(allocator) {
 }
 
 ControlPatchCurveChart::~ControlPatchCurveChart() noexcept {
@@ -161,13 +104,13 @@ Result<void> ControlPatchCurveChart::Initialize(const SharedPtr<ui::TextShaper>&
     color_ = values.color;
 
     const auto output = [this](double value, String& out) noexcept {
-        return AppendControlValue(output_ ? &output_.Value() : nullptr, value, out);
+        return AppendControlValue(caption_.Output(), value, out);
     };
     defaults.readoutFormat = ui::ChartValueFormat::CreateLambda(output);
     values.readoutFormat = ui::ChartValueFormat::CreateLambda(output);
     chart.SetXReadoutFormat(
         ui::ChartValueFormat::CreateLambda([this](double value, String& out) noexcept {
-            return AppendControlValue(input_ ? &input_.Value() : nullptr, value, out);
+            return AppendControlValue(caption_.Input(), value, out);
         }));
     chart_ = Move(made.Value());
     return Result<void>::Success();
@@ -189,60 +132,50 @@ void ControlPatchCurveChart::Show(const ControlPatchInputState& state) noexcept 
     }
 }
 
-TextLiteral ControlPatchCurveChart::ProblemText(Problem problem) noexcept {
+TextLiteral ControlPatchCurveChart::ProblemText(ControlPatchProblem problem) noexcept {
     switch (problem) {
-    case Problem::ParameterMissing:
+    case ControlPatchProblem::ParameterMissing:
         return Loc("ControlPatchEditor.ParameterProblem", "No curve: a parameter was not found");
-    case Problem::ParameterOutOfRange:
+    case ControlPatchProblem::ParameterOutOfRange:
         return Loc("ControlPatchEditor.ParameterRangeProblem",
                    "No curve: a setting of a parameter is out of range");
-    case Problem::CurveMissing:
+    case ControlPatchProblem::CurveMissing:
         return Loc("ControlPatchEditor.CurveProblem", "No curve: the external curve was not found");
-    case Problem::ScalarOutOfRange:
+    case ControlPatchProblem::ScalarOutOfRange:
         return Loc("ControlPatchEditor.ScalarProblem",
                    "No curve: the exponential scalar is out of range");
-    case Problem::None:
-    case Problem::NoValue:
+    case ControlPatchProblem::None:
+    case ControlPatchProblem::NoValue:
         break;
     }
 
     return Loc("ControlPatchEditor.ValueProblem", "No curve: every value is not a finite number");
 }
 
-Result<ControlPatchCurveChart::Problem>
+Result<ControlPatchProblem>
 ControlPatchCurveChart::Build(const ControlPatchInputState& state) noexcept {
-    using Built = Result<Problem>;
+    using Built = Result<ControlPatchProblem>;
     next_.Clear();
-    const ControlPatchAxis* const axes[] = {&state.input, &state.output};
-    for (const ControlPatchAxis* axis : axes) {
-        if (axis->state == ControlReferenceState::Missing) {
-            return Built::Success(Problem::ParameterMissing);
-        }
-
-        if (!audio::ValidateControlParameter(axis->values)) {
-            return Built::Success(Problem::ParameterOutOfRange);
-        }
-    }
-
-    if (!state.customFound) {
-        return Built::Success(Problem::CurveMissing);
+    if (const ControlPatchProblem problem = FindControlPatchProblem(state);
+        problem != ControlPatchProblem::None) {
+        return Built::Success(problem);
     }
 
     if (auto built = BuildControlPatchCurve(state.kind, state.scalar, state.custom, next_);
         !built) {
         return built.Error() == ErrorCode::InvalidArgument
-                   ? Built::Success(Problem::ScalarOutOfRange)
+                   ? Built::Success(ControlPatchProblem::ScalarOutOfRange)
                    : Built::Failure(built.Error());
     }
 
     for (const ui::ChartPoint& point : next_) {
         if (!math::IsNaN(point.y)) {
-            return Built::Success(Problem::None);
+            return Built::Success(ControlPatchProblem::None);
         }
     }
 
     next_.Clear();
-    return Built::Success(Problem::NoValue);
+    return Built::Success(ControlPatchProblem::NoValue);
 }
 
 Result<void> ControlPatchCurveChart::Update(const ControlPatchInputState& state) noexcept {
@@ -263,7 +196,7 @@ Result<void> ControlPatchCurveChart::Update(const ControlPatchInputState& state)
     }
 
     shown_ = false;
-    if (problem.Value() != Problem::None) {
+    if (problem.Value() != ControlPatchProblem::None) {
         if (auto told = chart_->SetNoDataText(Text(ProblemText(problem.Value()))); !told) {
             return told;
         }
@@ -285,37 +218,17 @@ Result<void> ControlPatchCurveChart::Update(const ControlPatchInputState& state)
 }
 
 Result<void> ControlPatchCurveChart::SetTitle(const ControlPatchInputState& state) noexcept {
-    nextKey_.Clear();
-    auto keyed = AppendKey(nextKey_, state.bus, state.busName.View());
-    if (keyed) {
-        keyed = AppendKey(nextKey_, state.input.state, state.input.name.View());
+    auto changed = caption_.Update(state);
+    if (!changed || !changed.Value()) {
+        return changed ? Result<void>::Success() : Result<void>::Failure(changed.Error());
     }
 
-    if (keyed) {
-        keyed = AppendKey(nextKey_, state.output.state, state.output.name.View());
+    auto set = chart_->SetTitle(ControlPatchTitle(state));
+    if (!set) {
+        caption_.Forget();
     }
 
-    if (!keyed) {
-        return keyed;
-    }
-
-    const Optional<audio::ControlParameterValues> input = ValuesOf(state.input);
-    const Optional<audio::ControlParameterValues> output = ValuesOf(state.output);
-    if (titleKey_.View() == nextKey_.View() && input_ == input && output_ == output) {
-        return Result<void>::Success();
-    }
-
-    input_ = input;
-    output_ = output;
-    if (auto set = chart_->SetTitle(Text::Format(TitleText, {{"Bus", BusText(state)},
-                                                             {"Input", AxisText(state.input)},
-                                                             {"Output", AxisText(state.output)}}));
-        !set) {
-        titleKey_.Clear();
-        return set;
-    }
-
-    return titleKey_.TryAssign(nextKey_.View());
+    return set;
 }
 
 Result<void> ControlPatchCurveChart::SetPoints(bool bypass, float defaultValue) noexcept {

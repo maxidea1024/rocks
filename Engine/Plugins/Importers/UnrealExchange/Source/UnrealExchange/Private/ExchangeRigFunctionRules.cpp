@@ -14,7 +14,7 @@
 #include "ExchangeRigFunctions.h"
 #include "ExchangeRigRules.h"
 
-// 함수의 시작과 끝과 함수를 부르는 노드의 규칙이다(Docs/Design/UnrealExchange 27.11절).
+// 함수의 시작과 끝과 함수를 부르는 노드의 규칙이다(Docs/Design/UnrealExchange 28.11절).
 
 namespace rocks::exchange_detail {
 

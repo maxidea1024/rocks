@@ -1,0 +1,172 @@
+// GetVertexCount: mesh sampling dynamic input, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 41480b83-db74-4ca1-9410-7fb59c9f6f39.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "DynamicInput"
+  },
+  "version": {
+    "id": "95e26c5a-44e0-4515-afcb-5605bb31276f",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Dynamic Inputs",
+      "moduleUsageMask": 252,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "6f5e56cf-876b-5522-9059-92e0d7997059",
+    "graphs": [
+      {
+        "id": "6f5e56cf-876b-5522-9059-92e0d7997059",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "27f6d532-341f-53ee-8e2b-0272488a952a",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "VertexCount",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "role": "DynamicInput",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": -272.0,
+              "y": 16.0
+            }
+          },
+          {
+            "id": "4a68a563-478d-54b6-bbd3-1291ddaa6828",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1024.0,
+              "y": -16.0
+            }
+          },
+          {
+            "id": "d3eeb849-bd20-52a4-b1a0-126f50f27251",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Skeletal Mesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -832.0,
+              "y": -16.0
+            }
+          },
+          {
+            "id": "befa4f4b-6091-5459-ac2d-a1fa2dfab25d",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "GetFilteredVertexCount",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "GetFilteredVertexCount",
+                "portType": "SkeletalMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "SkeletalMesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Count",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 10
+              }
+            },
+            "layout": {
+              "x": -560.0,
+              "y": 16.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "befa4f4b-6091-5459-ac2d-a1fa2dfab25d",
+              "Count"
+            ],
+            "to": [
+              "27f6d532-341f-53ee-8e2b-0272488a952a",
+              "VertexCount"
+            ]
+          },
+          {
+            "from": [
+              "4a68a563-478d-54b6-bbd3-1291ddaa6828",
+              "Output"
+            ],
+            "to": [
+              "d3eeb849-bd20-52a4-b1a0-126f50f27251",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "d3eeb849-bd20-52a4-b1a0-126f50f27251",
+              "Module.Skeletal Mesh"
+            ],
+            "to": [
+              "befa4f4b-6091-5459-ac2d-a1fa2dfab25d",
+              "SkeletalMesh"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

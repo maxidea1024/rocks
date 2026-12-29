@@ -6,7 +6,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 
-// UE 노드 하나를 Rocks 노드로 만드는 규칙들이다(Docs/Design/UnrealExchange 27.8절). 핀의 수나
+// UE 노드 하나를 Rocks 노드로 만드는 규칙들이다(Docs/Design/UnrealExchange 28.8절). 핀의 수나
 // 타입이 노드마다 다르거나 실행 줄을 가르는 노드를 코드로 다룬다.
 namespace rocks::exchange_detail {
 

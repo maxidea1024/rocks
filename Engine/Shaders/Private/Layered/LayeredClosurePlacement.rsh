@@ -174,6 +174,10 @@ PlacedLayeredClosures PlaceLayeredClosures(LayeredMaterialClosures closures, Lay
         placed.slabs[placedIndex].transmittanceAbove = placements[placedIndex].transmittanceAbove;
         placed.slabs[placedIndex].coverageAbove = placements[placedIndex].coverageAbove;
         placed.slabs[placedIndex].roughness = placements[placedIndex].roughness;
+        // 위층의 투과를 광원 쪽에도 곱하게 한다(LayeredTransmittanceTowardLight).
+        if (any(placements[placedIndex].transmittanceAbove < 1.0)) {
+            placed.slabs[placedIndex].state |= LayeredStateTransmittanceAbove;
+        }
 #endif
         placed.topWeights[placedIndex] = placements[placedIndex].topWeight;
     }

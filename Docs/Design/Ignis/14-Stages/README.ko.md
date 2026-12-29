@@ -24,6 +24,8 @@
 - [14.15 IG7 세부 1 — 후처리·denoise·atlas](14.15-IG7Details.ko.md)
 - [14.16 IG7 세부 2 — 게시·실행·Strata](14.16-IG7PublishDetails.ko.md)
 - [14.17 IG13 세부 — 스트리밍 셀의 조명 자료](14.17-IG13Details.ko.md)
+- [14.18 IG8 세부 — 볼륨 라이트맵](14.18-IG8Details.ko.md)
+- [14.19 IG7g 세부 — 구운 조명 보기](14.19-IG7gVisualization.ko.md)
 
 ### 14.1 선행 WT: WorldSettings 정식 구현
 
@@ -54,7 +56,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | 엔진 셰이더 A14 | "bake 스펙 없음" → 이 문서, 함수 서명은 9장 형식, 정책 다섯 | — | RS7e |
 | 레벨 패키지 | `LevelAsset.lightingData`(Soft 참조 — IGD25), `_LightingData` 패키지 규칙, Level 인스턴스 결과 저장 위치(9.6절) | — | IG1 |
 | 컴포넌트 카탈로그 | `LightBakeImportanceVolume`·`VolumeLightmapDensityVolume`(VolumeShape, CD1), `LightBakePortalComponent` 구현 단계, primitive `lightBakeSettings`·`lightmapType`, 광원 `lightBakeSettings`(4.2절) | — | IG3 |
-| Polyte | Polyte 대체 메시를 굽기 가림 대상으로 넣는 추출(14.8절 IG3e 규칙) — Polyte가 생기는 단계가 더함 | RQ-IG7 | Polyte |
+| Polyte | Polyte 데이터를 가진 메시의 추출. 원래 LOD 0을 보통 Static 메시처럼 굽는다(14.8절) | RQ-IG7(닫음 — 개정 127) | — |
 | 메시·애니메이션 에셋(축소 LOD) | 축소 LOD 빌드가 생겨 Ignis 추출 경로의 IGN009 시험(공유 LOD UV 대조 — 14.8.4절)을 더함 | RQ-IG8(닫음 — 개정 125) | — |
 | 지형(Terrain) TN5·TNR1c | 지형 component 조합 머티리얼 instance(weightmap·layer 정적 파라미터)가 생기면 Ignis IG3e2(Terrain 가림 추출 — 14.8.4절)를 시작함. 지형 세션에 알림 | RQ-IG9 | IG3e2 |
 | 컴포넌트·렌더 CM6a4(ISM 렌더) | ISM 인스턴스 렌더 행렬을 굽기와 같은 규칙(인스턴스 × 컴포넌트 → 행 Gram-Schmidt — UE `ISMInstanceDataSceneProxy`)으로 만듦(14.8.4절 IG3e1) | RQ-IG10 | CM6a4 |
@@ -93,10 +95,10 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG4 | `BakeMaterialProfile` 평가기(6장), 표면 데이터 캐시. 세부 IG4a1–IG4a5는 14.9절. IG4b: 입력 지문(11.3.1절)·유효성 hook 등록·광원 키 테이블(IG3에서 옮김 — 머티리얼 굽기 캐시 키가 지문에 들어가서) | IG3 | 13.2절 머티리얼 시험 전 연산, 지문 시험(13.8절 첫 항) |
 | IG5 | IgnisCore 추정식(7장) + CPU 백엔드(Embree) + `IgnisWorker` 프로세스·진행·취소, 라이트맵 직접·간접. 세부 IG5a–IG5f는 14.10절 | IG4, Embree | 13.3절 해석 장면, 13.5절 항 분리(라이트맵 몫) |
 | IG6 | Stationary 정적 그림자 SDF·채널 배정, 하늘 가림, 하늘 CapturedScene(4.3절). 세부 IG6a–IG6c는 14.11절, IG6d는 14.12·14.13절 | IG5 | 13.3절 그림자 장면, 13.5절 |
-| IG7 | 후처리(10장), atlas 배치, 원자 게시, `bake-lighting` commandlet, Strata Build 메뉴·stale·시각화(12장). 세부 IG7a1–IG7g는 14.15·14.16절 | IG6, OIDN | 13.8·13.10절 |
-| IG8 | 볼륨 라이트맵(9.5절) + 레벨 나누기 | IG5 | 13.7절 |
+| IG7 | 후처리(10장), atlas 배치, 원자 게시, `bake-lighting` commandlet, Strata Build 메뉴·stale·시각화(12장). 세부 IG7a1–IG7f는 14.15·14.16절, IG7g는 14.19절 | IG6, OIDN | 13.8·13.10절 |
+| IG8 | 볼륨 라이트맵(9.5절) + 레벨 나누기. 하위 단계 IG8a–e(14.18.1절) | IG5, IG7e | 14.18.10절, 13.7절 |
 | IG9 | GPU 백엔드(8.3절) | IG-RT, IG7 | 13.4절 |
-| IG10 | Terrain·인스턴스 메시·Polyte 대상 | IG7 | 대상별 13.3·13.6절 시험 |
+| IG10 | Terrain·인스턴스 메시 대상 | IG7 | 대상별 13.3·13.6절 시험 |
 | IG11 | 굽기 AO: UE `FLightmassWorldInfoSettings`의 AO 필드(`bUseAmbientOcclusion`·`bGenerateAmbientOcclusionMaterialMask`·`DirectIlluminationOcclusionFraction`·`IndirectIlluminationOcclusionFraction`·`OcclusionExponent`·`FullyOccludedSamplesFraction`·`MaxOcclusionDistance`)와 AO material mask 텍스처 | IG7 | 9.4절 AO, UE 대조 |
 | IG12 | RS7e와 함께 런타임 대조(13.6절), 두 경로·네 backend 영상 | IG7·IG8, RS7e | 13.6절 전부 |
 | IG-V | 진행 중 미리보기(12.7절): tile 스냅샷·미리보기 층·보이는 것 먼저·굽기 중 편집 재시작·진행 막대·`DuringInteractivePreview` | IG7, RQ-IG6 | 13.11절, Strata 스냅샷 확인 |

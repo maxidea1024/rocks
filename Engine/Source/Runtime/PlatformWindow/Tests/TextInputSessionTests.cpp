@@ -1,6 +1,7 @@
 #include "../Private/Common/TextInputSession.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 
@@ -94,6 +95,9 @@ public:
 
     void EndComposition() noexcept override {
         ++ends;
+        if (onEnd) {
+            onEnd.Execute();
+        }
     }
 
     bool TextIs(const char16_t* expected) const noexcept {
@@ -116,6 +120,8 @@ public:
     uint32 begins = 0;
     uint32 ends = 0;
     uint32 edits = 0;
+    // 확정을 받은 뒤 부른다(글자가 바뀌었다는 처리기).
+    Delegate<void()> onEnd;
 
 private:
     Allocator& allocator_;
@@ -259,6 +265,25 @@ TEST(PlatformWindow_TextInputSessionDropsRecordsOfReleasedContexts) {
     second.allow = false;
     CHECK(!session.AcceptsInputMethod());
     CHECK(!session.Record(TextInputRecordKind::Commit, Units(u"x"), 0).serial);
+}
+
+// 끄며 확정한 글자의 처리기가 세션을 다시 켜면 그 문맥이 남는다.
+TEST(PlatformWindow_TextInputSessionKeepsAContextActivatedByTheCommitHandler) {
+    SystemAllocator allocator;
+    FakeClient first(allocator);
+    FakeClient second(allocator);
+    TextInputSession session;
+    session.Activate(first);
+    (void)session.Process(RecordOrZero(session, TextInputRecordKind::Composition, u"a", 1));
+    REQUIRE(session.IsComposing());
+    first.onEnd = Delegate<void()>::CreateLambda(
+        [&session, &second]() noexcept { session.Activate(second); });
+    CHECK(!session.Deactivate(first));
+    CHECK(session.Active() == &second && !session.IsComposing());
+    CHECK(session.Process(RecordOrZero(session, TextInputRecordKind::Commit, u"b")));
+    CHECK(second.TextIs(u"b") && first.TextIs(u"a"));
+    CHECK(session.Deactivate(second));
+    CHECK(session.Active() == nullptr);
 }
 
 // 기록이 넘치면 남은 조합을 지우고 확정은 지키며, 그래도 넘치면 '끝' 하나만 남긴다.

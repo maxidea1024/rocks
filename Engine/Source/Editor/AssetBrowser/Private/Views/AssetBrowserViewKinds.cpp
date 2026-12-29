@@ -72,10 +72,16 @@ bool AssetBrowserView::CheckPreview(const PanelSelfCheckContext& context) noexce
     AssetId asset{};
     view->ClearSelection();
     expect(SelectedPreview(asset) == nullptr, "nothing is previewed without a selection");
+    // 실제로 재생해 보므로 소리(Audio 범주)만 고른다. 진동 효과에도 미리듣기가 있지만 게임패드가
+    // 없으면 재생되지 않는다.
     const AssetBrowserItem* sound = nullptr;
     for (usize at = 0; sound == nullptr && at < model_.ItemCount(); ++at) {
         const AssetBrowserItem& item = model_.ItemAt(at);
-        sound = kinds_->Preview(model_.Type(item.type).id) != nullptr ? &item : nullptr;
+        const AssetBrowserType& type = model_.Type(item.type);
+        if ((type.categories & AssetCategoryBit(AssetCategory::Audio)) != 0 &&
+            kinds_->Preview(type.id) != nullptr) {
+            sound = &item;
+        }
     }
 
     if (sound == nullptr && context.sampleAssets) {
@@ -85,7 +91,7 @@ bool AssetBrowserView::CheckPreview(const PanelSelfCheckContext& context) noexce
 
     if (sound == nullptr) {
         Log::Info(LogAssetBrowser,
-                  "The Asset Browser preview checks are skipped without a previewable asset");
+                  "The Asset Browser preview checks are skipped without a sound asset");
         return passed;
     }
 
@@ -171,6 +177,32 @@ bool AssetBrowserView::CheckPreview(const PanelSelfCheckContext& context) noexce
     return passed;
 }
 
+bool AssetBrowserView::CaptureAssetMenu(const PanelSelfCheckContext& context) noexcept {
+    const AssetId assets[] = {context.menuAsset};
+    if (!context.capture.IsBound() || !ShowAssets(assets) || AssetView() == nullptr ||
+        AssetView()->SelectedKeys().Size() != 1) {
+        Log::Error(LogAssetBrowser,
+                   "Shell self-test check failed: the asset {Id} is shown to open its menu",
+                   context.menuAsset.value);
+        return false;
+    }
+
+    const uint64 key = AssetView()->SelectedKeys()[0];
+    RequestReveal(key, false, 0);
+    ArrangePendingForSelfTest();
+    const bool captured = OpenContextMenu(ItemMenuCaptureOffset, key, 0).IsOk() &&
+                          context.capture.Execute(context.menuFileName);
+    contextMenu_->Close();
+    menuKey_ = 0;
+    if (!captured) {
+        Log::Error(LogAssetBrowser,
+                   "Shell self-test check failed: the menu of the asset {Id} is captured",
+                   context.menuAsset.value);
+    }
+
+    return captured;
+}
+
 bool AssetBrowserView::CheckKinds(const PanelSelfCheckContext& context) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView check) noexcept {
@@ -187,15 +219,21 @@ bool AssetBrowserView::CheckKinds(const PanelSelfCheckContext& context) noexcept
         return true;
     }
 
-    // 등록된 종류마다 형식 칸이 있다(색인에 없어도 — STD149).
+    // 등록된 종류마다 형식 칸이 있다(색인에 없어도 — STD149). 추상 종류는 그대로인 에셋이 없는
+    // 묶음이라 칸이 없다.
     for (usize at = 0; at < kinds_->Count(); ++at) {
+        const AssetKindDesc& kind = kinds_->At(at);
         bool found = false;
         for (usize index = 0; index < model_.TypeCount(); ++index) {
             const AssetBrowserType& type = model_.Type(static_cast<uint32>(index));
-            found = found || (type.id == kinds_->At(at).type && type.hasKind);
+            found = found || (type.id == kind.type && type.hasKind);
         }
 
-        expect(found, "every registered asset kind has a type cell");
+        if (kind.isAbstract) {
+            expect(!found, "an abstract asset kind has no type cell");
+        } else {
+            expect(found, "every registered asset kind has a type cell");
+        }
     }
 
     // 종류가 있는 첫 에셋의 폴더를 목록으로 본다(형식 칸이 표시 이름이다).

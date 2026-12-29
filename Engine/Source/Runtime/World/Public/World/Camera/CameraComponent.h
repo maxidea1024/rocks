@@ -52,6 +52,10 @@ struct CameraViewInfo {
     ObjectHandle postProcessSource;
 
     static constexpr double DefaultPerspectiveNearClipPlane = -1.0;
+    // 전역 원근 near clip(cm)이다(UE GNearClippingPlane 기본 10 — r.SetNearClipPlane). near clip이
+    // 0 이하인 카메라가 뜻하는 값이다. 전역 near clip 설정은 아직 없다(설정이 생기면 그 값이 이
+    // 상수를 대신한다 — Docs/Design/Plume/09-DataPorts/09.18-Pu8g1CameraPort.ko.md 9.18.8절).
+    static constexpr double GlobalPerspectiveNearClipPlane = 10.0;
 };
 
 // 카메라 시점 Component다(UE UCameraComponent, 23.4절). Actor에 붙이면 그 Actor가 view target일 때

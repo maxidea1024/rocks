@@ -21,6 +21,8 @@ enum class EditorViewportType : uint8 {
 
 // 기본 수평 화각(도 — UE ViewFOV 기본)이다.
 inline constexpr double EditorViewportDefaultFov = 90.0;
+// 원근의 가까운 평면 기본값(cm — UE GNearClippingPlane)이다.
+inline constexpr double EditorViewportDefaultNearPlane = 10.0;
 // 직교 확대 기본값과 범위다(UE DEFAULT_ORTHOZOOM, MinimumOrthographicZoom, MAX_ORTHOZOOM).
 inline constexpr double EditorViewportDefaultOrthoZoom = 10000.0;
 inline constexpr double EditorViewportMinOrthoZoom = 250.0;
@@ -53,6 +55,8 @@ struct EditorViewportCamera {
     EditorViewportTransform ortho{};
     // 원근 수평 화각(도)이다.
     double fovDegrees = EditorViewportDefaultFov;
+    // 원근의 가까운 평면(cm)이다. 이보다 가까운 것은 잘린다.
+    double nearPlane = EditorViewportDefaultNearPlane;
     // 직교 확대다([EditorViewportMinOrthoZoom, EditorViewportMaxOrthoZoom]).
     double orthoZoom = EditorViewportDefaultOrthoZoom;
 

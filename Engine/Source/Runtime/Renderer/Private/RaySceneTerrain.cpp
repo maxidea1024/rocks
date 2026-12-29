@@ -12,6 +12,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderTerrainTable.h>
 #include <Renderer/TerrainLod.h>
+#include <Renderer/VirtualTexturePrimitives.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/RaySceneLayout.h>
 
@@ -183,10 +184,17 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
         }
 
         const uint32 flags = RayGeometryFlagsOf(pick.material, view.pathTraced) |
-                             (desc.receivesDecals ? 0u : RayGeometryNoDecals);
+                             (desc.receivesDecals ? 0u : RayGeometryNoDecals) |
+                             (desc.holdout ? RayGeometryHoldout : 0u);
         RayInstanceTraits traits;
         uint32 firstFlags = 0;
         AddRaySection(flags, rowFlags, true, firstFlags, traits);
+        // 다른 view가 보이라고 해서 장면에 남은 component다. 메시와 같이 화면에서 나간 광선에만
+        // 보이지 않는다(RaySceneInstances).
+        if (!view.showVirtualTexturePrimitives && input.virtualTextureRows.HidesPerView(row)) {
+            traits.mask &= ~uint32{RayMaskCamera};
+        }
+
         if (traits.mask == 0) {
             continue;
         }

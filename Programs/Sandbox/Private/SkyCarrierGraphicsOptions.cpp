@@ -183,16 +183,17 @@ constexpr Choice VoxelBounces[] = {{"0", "render.voxel_gi.bounces=0"},
                                    {"1", "render.voxel_gi.bounces=1"},
                                    {"2", "render.voxel_gi.bounces=2"},
                                    {"3", "render.voxel_gi.bounces=3"}};
-// Radia 반사는 간접광도 Radia여야 한다. quality.reflections 2부터 Radia 반사가 켜진다.
+// Radia 반사는 간접광도 Radia일 때만 고를 수 있다. quality.reflections 2부터 Radia 반사가 켜진다.
+// 화면 공간 반사의 단계는 render.ssr.quality가 정한다: 데모의 후처리가 볼륨 쪽 상한을 100으로 연다.
 constexpr Choice Reflections[] = {
     {"Off", "post.reflections=0"},
     {"Screen Low", "post.reflections=1 render.ssr.quality=1"},
     {"Screen Medium", "post.reflections=1 render.ssr.quality=2"},
     {"Screen High", "post.reflections=1 render.ssr.quality=3"},
     {"Screen Ultra", "post.reflections=1 render.ssr.quality=4"},
-    {"Radia Medium", "post.reflections=2 quality.reflections=2", "post.gi=2"},
-    {"Radia High", "post.reflections=2 quality.reflections=3", "post.gi=2"},
-    {"Radia Cinematic", "post.reflections=2 quality.reflections=4", "post.gi=2"}};
+    {"Radia Medium", "post.reflections=2 quality.reflections=2", "", "post.gi=2"},
+    {"Radia High", "post.reflections=2 quality.reflections=3", "", "post.gi=2"},
+    {"Radia Cinematic", "post.reflections=2 quality.reflections=4", "", "post.gi=2"}};
 constexpr Choice AmbientOcclusion[] = {{"Off", "post.ao=0"},
                                        {"50 %", "post.ao=0.35"},
                                        {"100 %", "post.ao=0.7"},
@@ -324,45 +325,45 @@ constexpr Choice DebugViews[] = {{"Lit", "debug.view=0"},
                                  {"Detail Lighting", "debug.view=3"},
                                  {"Lighting Only", "debug.view=4"},
                                  {"Reflections", "debug.view=5"},
-                                 {"Polyte", "debug.view=6"},
-                                 {"Radia", "debug.view=7"},
-                                 {"Distance Field", "debug.view=8"},
-                                 {"Post Process", "debug.view=9"}};
-constexpr Choice DebugPolyte[] = {{"Overview", "debug.polyte=12", "debug.view=6"},
-                                  {"Mask", "debug.polyte=4", "debug.view=6"},
-                                  {"Fallback Reasons", "debug.polyte=13", "debug.view=6"},
-                                  {"Triangles", "debug.polyte=1", "debug.view=6"},
-                                  {"Clusters", "debug.polyte=2", "debug.view=6"},
-                                  {"Groups", "debug.polyte=5", "debug.view=6"},
-                                  {"Pages", "debug.polyte=7", "debug.view=6"},
-                                  {"Instances", "debug.polyte=6", "debug.view=6"},
-                                  {"Overdraw", "debug.polyte=11", "debug.view=6"},
-                                  {"Raster Mode", "debug.polyte=3", "debug.view=6"},
-                                  {"Raster Bins", "debug.polyte=8", "debug.view=6"},
-                                  {"Shading Bins", "debug.polyte=9", "debug.view=6"},
-                                  {"Material Count", "debug.polyte=10", "debug.view=6"}};
-constexpr Choice DebugRadia[] = {{"Surface Cache", "debug.radia=3", "debug.view=7"},
-                                 {"Scene", "debug.radia=2", "debug.view=7"},
-                                 {"Card Placement", "debug.radia=1", "debug.view=7"},
-                                 {"Geometry Normals", "debug.radia=4", "debug.view=7"},
-                                 {"Albedo", "debug.radia=5", "debug.view=7"},
-                                 {"Normals", "debug.radia=6", "debug.view=7"},
-                                 {"Emissive", "debug.radia=7", "debug.view=7"},
-                                 {"Card Weights", "debug.radia=8", "debug.view=7"},
-                                 {"Direct Lighting", "debug.radia=9", "debug.view=7"},
-                                 {"Direct Updates", "debug.radia=10", "debug.view=7"},
-                                 {"Indirect Lighting", "debug.radia=11", "debug.view=7"},
-                                 {"Indirect Updates", "debug.radia=12", "debug.view=7"},
-                                 {"Radiosity Frames", "debug.radia=13", "debug.view=7"}};
-constexpr Choice DebugDistanceField[] = {{"Meshes", "debug.distance_field=1", "debug.view=8"},
-                                         {"Global", "debug.distance_field=2", "debug.view=8"}};
-constexpr Choice DebugPost[] = {{"Local Exposure", "debug.post=1", "debug.view=9"},
-                                {"HDR", "debug.post=2", "debug.view=9"},
-                                {"Depth of Field", "debug.post=3", "debug.view=9"},
-                                {"Motion Blur", "debug.post=4", "debug.view=9"},
-                                {"Reprojection", "debug.post=5", "debug.view=9"},
-                                {"Super Resolution", "debug.post=6", "debug.view=9"},
-                                {"Color Grading", "debug.post=7", "debug.view=9"}};
+                                 {"Polyte", "debug.view=100"},
+                                 {"Radia", "debug.view=101"},
+                                 {"Distance Field", "debug.view=102"},
+                                 {"Post Process", "debug.view=103"}};
+constexpr Choice DebugPolyte[] = {{"Overview", "debug.polyte=12", "debug.view=100"},
+                                  {"Mask", "debug.polyte=4", "debug.view=100"},
+                                  {"Fallback Reasons", "debug.polyte=13", "debug.view=100"},
+                                  {"Triangles", "debug.polyte=1", "debug.view=100"},
+                                  {"Clusters", "debug.polyte=2", "debug.view=100"},
+                                  {"Groups", "debug.polyte=5", "debug.view=100"},
+                                  {"Pages", "debug.polyte=7", "debug.view=100"},
+                                  {"Instances", "debug.polyte=6", "debug.view=100"},
+                                  {"Overdraw", "debug.polyte=11", "debug.view=100"},
+                                  {"Raster Mode", "debug.polyte=3", "debug.view=100"},
+                                  {"Raster Bins", "debug.polyte=8", "debug.view=100"},
+                                  {"Shading Bins", "debug.polyte=9", "debug.view=100"},
+                                  {"Material Count", "debug.polyte=10", "debug.view=100"}};
+constexpr Choice DebugRadia[] = {{"Surface Cache", "debug.radia=3", "debug.view=101"},
+                                 {"Scene", "debug.radia=2", "debug.view=101"},
+                                 {"Card Placement", "debug.radia=1", "debug.view=101"},
+                                 {"Geometry Normals", "debug.radia=4", "debug.view=101"},
+                                 {"Albedo", "debug.radia=5", "debug.view=101"},
+                                 {"Normals", "debug.radia=6", "debug.view=101"},
+                                 {"Emissive", "debug.radia=7", "debug.view=101"},
+                                 {"Card Weights", "debug.radia=8", "debug.view=101"},
+                                 {"Direct Lighting", "debug.radia=9", "debug.view=101"},
+                                 {"Direct Updates", "debug.radia=10", "debug.view=101"},
+                                 {"Indirect Lighting", "debug.radia=11", "debug.view=101"},
+                                 {"Indirect Updates", "debug.radia=12", "debug.view=101"},
+                                 {"Radiosity Frames", "debug.radia=13", "debug.view=101"}};
+constexpr Choice DebugDistanceField[] = {{"Meshes", "debug.distance_field=1", "debug.view=102"},
+                                         {"Global", "debug.distance_field=2", "debug.view=102"}};
+constexpr Choice DebugPost[] = {{"Local Exposure", "debug.post=1", "debug.view=103"},
+                                {"HDR", "debug.post=2", "debug.view=103"},
+                                {"Depth of Field", "debug.post=3", "debug.view=103"},
+                                {"Motion Blur", "debug.post=4", "debug.view=103"},
+                                {"Reprojection", "debug.post=5", "debug.view=103"},
+                                {"Super Resolution", "debug.post=6", "debug.view=103"},
+                                {"Color Grading", "debug.post=7", "debug.view=103"}};
 
 constexpr Option Options[] = {
     {Tab::Display, "Quality Preset", "Sets shadows, clouds, reflections and effects together.",
@@ -405,7 +406,7 @@ constexpr Option Options[] = {
     {Tab::Lighting, "Radia Quality", "Detail and update speed of Radia global illumination.",
      RadiaQualities, "post.gi=2"},
     {Tab::Lighting, "Reflections",
-     "Radia also reflects what is off the screen. It turns on Radia light.", Reflections},
+     "Radia reflections also show what is off the screen. They need Radia light.", Reflections},
     {Tab::Lighting, "Ambient Occlusion", "Darkens corners and gaps.", AmbientOcclusion},
     {Tab::Lighting, "Shadow Filter", "Softness of shadow edges.", ShadowFilters},
     {Tab::Lighting, "Shadow Resolution", "Detail of shadows.", ShadowResolutions},
@@ -450,13 +451,13 @@ constexpr Option Options[] = {
 
     {Tab::Debug, "View Mode", "What the screen shows. Lit is the normal picture.", DebugViews},
     {Tab::Debug, "Polyte View", "Dark things are not drawn by Polyte.", DebugPolyte,
-     "debug.view=6"},
+     "debug.view=100"},
     {Tab::Debug, "Radia View", "What Radia sees when it gathers light.", DebugRadia,
-     "debug.view=7"},
+     "debug.view=101"},
     {Tab::Debug, "Distance Field View", "Shapes that Radia traces rays through.",
-     DebugDistanceField, "debug.view=8"},
+     DebugDistanceField, "debug.view=102"},
     {Tab::Debug, "Post Process View", "Values inside the picture effects.", DebugPost,
-     "debug.view=9"}};
+     "debug.view=103"}};
 
 static_assert(sizeof(Options) / sizeof(Options[0]) == SkyCarrierGraphicsOptionCount);
 

@@ -4,6 +4,8 @@
 #include <Core/Math/Vector3.h>
 #include <stdio.h>
 
+#include "MaterialSceneRadiaTerrain.h"
+
 using namespace rocks;
 
 namespace sandbox {
@@ -123,6 +125,17 @@ constexpr uint32 FeedbackStepCount =
 constexpr uint32 FeedbackFirstFrame =
     RadiosityFirstFrame + RadiosityStepCount + FeedbackWarmupFrames;
 
+// 떠 있는 지형의 거리장과 카드가 준비되고도 남는 수다.
+constexpr uint32 CanopyWarmupFrames = 16;
+
+// 떠 있는 지형의 그림자를 견줄 프레임들이다. 카드의 깊이를 따라간 그림자와 전역 거리장의 그림자다.
+constexpr RadiaLightingSceneStep CanopySteps[] = {
+    {RadiaVisualization::DirectLighting, true, true, false, true, true, true},
+    {RadiaVisualization::DirectLighting, true, false, false, true, true, true}};
+constexpr uint32 CanopyStepCount =
+    static_cast<uint32>(sizeof(CanopySteps) / sizeof(CanopySteps[0]));
+constexpr uint32 CanopyFirstFrame = FeedbackFirstFrame + FeedbackStepCount + CanopyWarmupFrames;
+
 // 간접광을 견주는 화소의 간격이다.
 constexpr uint32 RadiosityPixelStep = 8;
 // probe 사이의 보간, 두 띠 SH, 광선의 치우침 때문에 화소마다는 크게 다를 수 있다. 물체마다의 평균은
@@ -228,13 +241,18 @@ void CheckRadiosity(const RadiaLightingSceneStep& step, const Array<uint8>& imag
 
 } // namespace
 
-uint32 RadiaLightingSceneFrames() noexcept {
-    return FeedbackFirstFrame + FeedbackStepCount;
+uint32 RadiaLightingSceneFrames(radia_test::RadiaRoomFloor floor) noexcept {
+    return floor == radia_test::RadiaRoomFloor::Terrain ? CanopyFirstFrame + CanopyStepCount
+                                                        : FeedbackFirstFrame + FeedbackStepCount;
 }
 
 RadiaLightingSceneStep RadiaLightingSceneStepOf(uint32 frame) noexcept {
-    if (frame >= FeedbackFirstFrame) {
-        return FeedbackSteps[math::Min(frame - FeedbackFirstFrame, FeedbackStepCount - 1)];
+    if (frame >= CanopyFirstFrame) {
+        return CanopySteps[math::Min(frame - CanopyFirstFrame, CanopyStepCount - 1)];
+    }
+
+    if (frame >= FeedbackFirstFrame && frame < FeedbackFirstFrame + FeedbackStepCount) {
+        return FeedbackSteps[frame - FeedbackFirstFrame];
     }
 
     if (frame >= RadiosityFirstFrame && frame < RadiosityFirstFrame + RadiosityStepCount) {
@@ -248,6 +266,7 @@ RadiaLightingSceneStep RadiaLightingSceneStepOf(uint32 frame) noexcept {
 
     RadiaLightingSceneStep step;
     step.compares = false;
+    step.canopy = frame >= FeedbackFirstFrame;
     step.feedback = frame >= RadiosityFirstFrame;
     step.meshTraces = step.feedback;
     step.radiosity = frame >= RadiaLightingWarmupFrames && !step.feedback;
@@ -308,6 +327,7 @@ void CheckRadiaLightingScene(const RadiaLightingSceneStep& step, const Array<uin
     uint32 unread = 0;
     uint32 compared[RadiaLightingSceneObjects] = {};
     uint32 shadowed = 0;
+    uint32 canopyShadowed = 0;
     uint32 wrong = 0;
     double worst = 0.0;
     for (uint32 index = 0; index < width * height; ++index) {
@@ -328,7 +348,19 @@ void CheckRadiaLightingScene(const RadiaLightingSceneStep& step, const Array<uin
             continue;
         }
 
-        const RadiaShade shade = shaded ? ShadeOf(hit, shadowMargin) : RadiaShade::Lit;
+        RadiaShade shade = shaded ? ShadeOf(hit, shadowMargin) : RadiaShade::Lit;
+        if (step.canopy) {
+            // 화면에서 떠 있는 지형에 가린 화소는 보지 않는다.
+            if (CrossesRadiaTerrainCanopy(view.cameraLocation, direction, hit.distance,
+                                          shadowMargin)) {
+                continue;
+            }
+
+            const RadiaShade below = RadiaTerrainCanopyShade(hit.position, shadowMargin);
+            canopyShadowed += below == RadiaShade::Shadow ? 1u : 0u;
+            shade = shade == RadiaShade::Lit || below == RadiaShade::Shadow ? below : shade;
+        }
+
         if (shade == RadiaShade::Unknown) {
             continue;
         }
@@ -350,6 +382,11 @@ void CheckRadiaLightingScene(const RadiaLightingSceneStep& step, const Array<uin
     check(compared[0] > 200 && compared[1] > 50 && compared[2] > 20,
           "scene RL compares every object");
     check(!shaded || shadowed > 20, "scene RL sees the shadow of the box");
+    if (step.canopy) {
+        printf("    scene GT: %u pixels in the shadow of the floating terrain\n", canopyShadowed);
+        check(canopyShadowed > 100, "scene GT sees the shadow of the floating terrain");
+    }
+
     check(wrong * RadiaLightingWrongShare <= total,
           "scene RL the traced image follows the material and the light");
     check(unread * RadiaLightingWrongShare <= surface,

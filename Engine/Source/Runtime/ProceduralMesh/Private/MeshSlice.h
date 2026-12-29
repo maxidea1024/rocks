@@ -54,6 +54,7 @@ struct MeshSlicePlan {
 // plan: 비어 있어야 한다.
 // 오류: 단위가 아닌 평면 법선 InvalidArgument, 정점 번호가 uint32를 넘으면 Overflow, 할당 실패
 // OutOfMemory. 실패하면 plan을 버린다.
-Result<void> PlanMeshSlice(const MeshSliceInput& input, MeshSlicePlan& plan) noexcept;
+ROCKS_PROCEDURALMESH_API Result<void> PlanMeshSlice(const MeshSliceInput& input,
+                                                    MeshSlicePlan& plan) noexcept;
 
 } // namespace rocks::detail

@@ -18,7 +18,7 @@ struct ExchangeRigElementLists {
     Array<ControlRigConnector>& connectors;
 };
 
-// 교환 rig의 요소 목록을 읽는다(Docs/Design/UnrealExchange 27.4절). 요소의 이름은 names에 더한다.
+// 교환 rig의 요소 목록을 읽는다(Docs/Design/UnrealExchange 28.4절). 요소의 이름은 names에 더한다.
 // 변수의 값과 그래프의 상수가 그것으로 요소를 찾는다.
 //
 //   ExchangeRigElements elements(context, names, type, {rig.elements, rig.controls,

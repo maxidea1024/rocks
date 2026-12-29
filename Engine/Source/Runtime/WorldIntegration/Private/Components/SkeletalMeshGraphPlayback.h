@@ -9,8 +9,10 @@
 #include <AnimationGraph/AnimationValueSlot.h>
 #include <AnimationRuntime/Pose.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Error.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
@@ -98,8 +100,16 @@ public:
     Optional<AnimationGraphValue>
     FindParameter(Name name, AnimationValueType type,
                   Span<const AnimationGraphParameterValue> initial) const noexcept;
-    // 게임이 준 값을 모두 버린다(다른 그래프를 넣었을 때).
+    // 게임이 준 값과 편집기의 값을 모두 버린다(다른 그래프를 넣었을 때).
     void ForgetParameters() noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 준 값을 모두 버리고 values로 바꾼다. 빠진 것은 다음 갱신부터 시작 값이나 기본값이다. 지금
+    // 그래프와 맞지 않는 것도 알리지 않고 기억하며, 새 판이 시작할 때 다시 본다. 이름이 같고 타입이
+    // 다른 값을 함께 둘 수 있다. 뒤에 SetParameter로 준 값이 이것을 덮는다. mesh는 재생 중이면
+    // 있어야 한다.
+    void ReplaceParameters(Array<AnimationGraphParameterValue>&& values,
+                           const SkinnedMeshShared* mesh) noexcept;
+#endif
     // 그래프와 맞지 않는 시작 값을 다음 Start가 다시 알린다.
     void OnInitialParametersChanged() noexcept {
         reportsInitialParameters_ = true;
@@ -186,8 +196,14 @@ public:
     Result<void> Start(const SharedPtr<const SkinnedMeshShared>& mesh,
                        Span<const AnimationGraphParameterValue> initial,
                        uint64 randomSeed) noexcept;
-    // 시작하지 못했다. 자료나 메시가 바뀔 때까지 CanStart가 거짓이다.
-    void Fail(const SkinnedMeshShared& mesh) noexcept;
+    // error로 시작하지 못했다. 자료나 메시가 바뀔 때까지 CanStart가 거짓이다.
+    void Fail(const SkinnedMeshShared& mesh, ErrorCode error) noexcept;
+
+    // 마지막 Start 뒤로 Fail이 받은 오류다. 없으면 None이다.
+    ErrorCode StartError() const noexcept {
+        return startError_;
+    }
+
     // 인스턴스와 아직 내지 않은 이벤트, 상태가 바뀐 기록을 버린다. 자료와 게임이 준 값은 남는다.
     void Stop() noexcept;
 
@@ -256,6 +272,10 @@ private:
                 const SharedPtr<const SkinnedMeshShared>& mesh) noexcept;
     Result<void> FillParameters(const SkinnedMeshShared& mesh,
                                 Span<const AnimationGraphParameterValue> initial) noexcept;
+    // 편집기가 준 값이다. 게임의 빌드에서는 늘 비어 있다.
+    Span<const AnimationGraphParameterValue> DebugValues() const noexcept;
+    // values 가운데 주 그래프가 선언한 것을 values_에 쓴다. 맞지 않는 것은 건너뛴다.
+    void FillDeclared(Span<const AnimationGraphParameterValue> values) noexcept;
     // 부르는 노드를 지나는 값을 인스턴스에 넣는다. 레이어를 넣은 뒤에 부른다.
     void ApplyPathParameters(const SkinnedMeshShared& mesh) noexcept;
 
@@ -282,12 +302,17 @@ private:
     UniquePtr<AnimationGraphInstance> instance_;
     // 시작하지 못한 메시 사본의 번호다. 0이면 없다.
     uint64 failedMesh_ = 0;
+    ErrorCode startError_ = ErrorCode::None;
 
     // 이 그래프로 시작한 적이 있다. 새 판을 넣어도 남는다.
     bool hasPlayed_ = false;
 
     // 게임이 준 값이다. 이름은 겹치지 않는다.
     Array<AnimationGraphParameterValue> given_;
+#if ROCKS_WITH_EDITOR_DATA
+    // ReplaceParameters가 받은 목록이다. 이름과 타입이 함께 같은 것은 없다.
+    Array<AnimationGraphParameterValue> debugValues_{allocator_};
+#endif
     // Start가 받은 시작 값 가운데 자기 역할의 것이다. 재생 중에 끼운 레이어도 이것을 쓴다.
     Array<AnimationGraphParameterValue> startValues_;
     // 재생 중이면 프로그램의 파라미터마다의 지금 값이다.

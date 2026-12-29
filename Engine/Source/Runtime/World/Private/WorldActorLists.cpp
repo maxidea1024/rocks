@@ -26,6 +26,10 @@ Result<void> World::MoveActorsToList(Span<const ObjectHandle> actors, ActorAdopt
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Moving actors between level lists"); !allowed) {
+        return allowed;
+    }
+
     const bool toSpawned = list == ActorAdoptList::Spawned;
     if (actors.IsEmpty() || (!toSpawned && ledgerEntry != 0) ||
         (ledgerEntry == 0 && ledgerInstance != 0) ||

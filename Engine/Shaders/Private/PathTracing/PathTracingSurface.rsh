@@ -1,5 +1,6 @@
 // 경로가 맞은 표면의 BSDF를 구하고 다음 방향을 고른다(Docs/Design/RayScene 10.5·10.14·12장). 불투명한 셰이딩 모델은
-// PathTracingModels.rsh, 머리카락은 PathTracingHair.rsh에 있다. 유리는 되비추고 꺾고, 매질의 자리는 위상 함수로 흩뿌린다.
+// PathTracingModels.rsh, 머리카락은 PathTracingHair.rsh에 있다. 유리는 되비추고 꺾고, 매질의 자리는 위상 함수로 흩뿌린다. 볼륨 조명을
+// 받는 반투명은 두 쪽의 빛을 lobe 하나로 받는다.
 //
 // include하기 전에 LAYERED_SLAB_SHADING, CLEAR_COAT_BOTTOM_NORMAL, IRIS_NORMAL을 1로 정의하고 Lighting/DirectLighting.rsh,
 // Shading/PreintegratedGf.rsh, Layered/LayeredSlabParameters.rsh를 include해야 한다.
@@ -18,6 +19,7 @@
 #include "/Engine/Private/PathTracing/PathTracingHair.rsh"
 #include "/Engine/Private/PathTracing/PathTracingModels.rsh"
 #include "/Engine/Private/PathTracing/PathTracingSurfaceTypes.rsh"
+#include "/Engine/Private/PathTracing/PathTracingVolumetricLobe.rsh"
 #include "/Engine/Private/Shading/ThinSlab.rsh"
 
 // 유리의 표면이다. 얇은 유리는 꺾이지 않으면 뒤의 빛이 그대로 지나가고(transparency), 꺾이면 지나는 lobe가 된다.
@@ -53,9 +55,10 @@ PathSurface MakePathGlassSurface(RaySurface stored, RaySurfaceTransparency behin
         surface.eta = view.frontFace ? behind.ior : 1.0 / max(behind.ior, 1.0e-3);
         surface.specularShare = 1.0;
         // 여러 겹 표면이 덮지 않은 만큼은 곧게 지나간다.
-        const float either = behind.detail + Luminance(weight);
-        surface.transparency = behind.detail.xxx;
-        surface.passing = either > 0.0 ? behind.detail / either : 0.0;
+        const float uncovered = RaySurfaceUncovered(behind);
+        const float either = uncovered + Luminance(weight);
+        surface.transparency = uncovered.xxx;
+        surface.passing = either > 0.0 ? uncovered / either : 0.0;
     }
 
     return surface;
@@ -109,11 +112,31 @@ PathSurface MakePathGroundSurface(float3 normal, float3 albedo) {
     return surface;
 }
 
+// 볼륨 조명을 받는 반투명이다(13.11절). 두 쪽의 빛을 모두 받고, 되비추는 lobe는 하나다.
+PathSurface MakePathVolumetricSurface(RaySurface stored, RaySurfaceTransparency behind, PathView view) {
+    PathSurface surface = OrientPathSurface(stored, view, 1.0);
+    surface.model = PathModelVolumetric;
+    surface.diffuse = stored.diffuse;
+    surface.directionality = 2.0 * behind.detail;
+    surface.transmits = true;
+    surface.diffuseShare = 1.0;
+    surface.coverage = behind.coverage;
+    surface.transparency = behind.color;
+    const float passed = Luminance(surface.transparency);
+    const float either = passed + Luminance(surface.diffuse) * surface.coverage;
+    surface.passing = either > 0.0 ? passed / either : 0.0;
+    return surface;
+}
+
 // 유리면서 glass가 참이면 유리의 표면이고, 아니면 보통 표면이다. 부르는 쪽이 behind.coverage(opacity)의 확률로 고른다.
 // minimumRoughness는 지나온 경로의 거칠기다. conserves는 보통 표면에만 걸린다. 유리는 ConservePathGlass를 따로 부른다.
 PathSurface MakePathSurface(RaySurface stored, RaySurfaceDetail detail, RaySurfaceTransparency behind, PathView view,
                             float minimumRoughness, bool glass, bool conserves) {
     const float roughness = max(stored.roughness, minimumRoughness);
+    if (stored.shadingModel == RaySurfaceModelVolumetric) {
+        return MakePathVolumetricSurface(stored, behind, view);
+    }
+
     if (glass) {
         return MakePathGlassSurface(stored, behind, view, roughness, detail.slab.weight);
     }
@@ -129,9 +152,8 @@ PathSurface MakePathSurface(RaySurface stored, RaySurfaceDetail detail, RaySurfa
         surface.coverage = behind.coverage;
         surface.transparency = behind.color;
     } else {
-        const bool thin = behind.kind == RaySurfaceKindThin;
-        surface.coverage = thin ? behind.detail : 1.0;
-        surface.transparency = (thin ? 1.0 - behind.detail : behind.detail).xxx;
+        surface.coverage = behind.kind == RaySurfaceKindThin ? behind.detail : 1.0;
+        surface.transparency = RaySurfaceUncovered(behind).xxx;
     }
 
     const float passed = Luminance(surface.transparency);
@@ -189,6 +211,13 @@ PathScattering EvaluatePathExit(PathSurface surface, float3 direction) {
     return result;
 }
 
+PathScattering EvaluatePathVolumetric(PathSurface surface, float3 direction) {
+    PathScattering result = (PathScattering)0;
+    result.pdf = PathVolumetricLobe(surface.directionality, dot(surface.normal, direction));
+    result.diffuse = surface.diffuse * (surface.coverage * result.pdf);
+    return result;
+}
+
 PathScattering EvaluatePathSurface(PathSurface surface, float3 direction) {
     // 모든 갈래가 같은 변수를 채운다.
     PathScattering result = (PathScattering)0;
@@ -200,6 +229,8 @@ PathScattering EvaluatePathSurface(PathSurface surface, float3 direction) {
         result = EvaluatePathHair(surface, direction);
     } else if (surface.model == PathModelExit) {
         result = EvaluatePathExit(surface, direction);
+    } else if (surface.model == PathModelVolumetric) {
+        result = EvaluatePathVolumetric(surface, direction);
     } else if (surface.model == PathModelSurface) {
         result = EvaluatePathModel(surface, direction);
     } else {
@@ -257,12 +288,31 @@ PathDirection SamplePathMedium(PathSurface surface, float2 random, float lobeRan
     return result;
 }
 
+PathDirection SamplePathVolumetric(PathSurface surface, float2 random) {
+    float3 tangent;
+    float3 bitangent;
+    BuildOrthonormalBasis(surface.normal, tangent, bitangent);
+    const float cosine = SamplePathVolumetricLobe(surface.directionality, random.x);
+    const float sine = sqrt(saturate(1.0 - cosine * cosine));
+    const float angle = TwoPi * random.y;
+    PathDirection result;
+    result.valid = PathSurfaceScatters(surface);
+    result.refracted = false;
+    result.scatter = RayPathScatterDiffuse;
+    result.roughness = 1.0;
+    result.direction =
+        normalize(tangent * (cos(angle) * sine) + bitangent * (sin(angle) * sine) + surface.normal * cosine);
+    return result;
+}
+
 PathDirection SamplePathSurface(PathSurface surface, float2 random, float lobeRandom) {
     PathDirection result;
     if (surface.model == PathModelMedium) {
         result = SamplePathMedium(surface, random, lobeRandom);
     } else if (surface.model == PathModelHair) {
         result = SamplePathHair(surface, random, lobeRandom);
+    } else if (surface.model == PathModelVolumetric) {
+        result = SamplePathVolumetric(surface, random);
     } else if (surface.model == PathModelSurface || surface.model == PathModelExit) {
         // 나가는 자리에는 확산의 분포만 있다.
         result = SamplePathModel(surface, random, lobeRandom);

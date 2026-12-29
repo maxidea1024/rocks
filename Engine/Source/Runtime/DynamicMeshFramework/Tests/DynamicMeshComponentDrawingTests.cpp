@@ -222,8 +222,7 @@ TEST(DynamicMeshComponentDrawing_SettingsRedraw) {
         REQUIRE(bench.Frame());
         CHECK(bench.KeptTheMesh() && bench.Drawn() == plain && plain->VertexRevision() == revision);
         REQUIRE(bench.changes->adds.Size() == 1);
-        const uint32 flags = bench.changes->adds[0].desc.flags;
-        CHECK(((flags & render::RenderInstanceDrawBackFaces) != 0) == twoSided);
+        CHECK(bench.changes->adds[0].desc.drawBackFaces == twoSided);
     }
 
     REQUIRE(bench.Frame());

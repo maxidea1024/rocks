@@ -8,6 +8,7 @@
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Optional.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Localization/TextContext.h>

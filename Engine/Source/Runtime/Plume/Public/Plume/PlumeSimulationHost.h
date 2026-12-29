@@ -134,6 +134,18 @@ public:
     // 프레임을 닫는다. 오류: 열린 프레임이 없거나 알림 중이면 WrongContext.
     Result<void> EndFrame() noexcept;
 
+    // 포트 프레임 끝 호출이다(Docs/Design/Plume/09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md
+    // 9.22.4절 — 서술 flag FrameEnd 근원의 PlumePortRuntime::FrameEndInstance). 소유자가 그
+    // 프레임의 모든 step 뒤에 부른다(World는 PlumeWorldSubsystem::OnFrameEnd). 묶음을 더한 차례로,
+    // 그다음 solo 묶음을 지금 배열 차례로 돈다. 꺼진 묶음, 지운 인스턴스, 포트 데이터가 없는
+    // 인스턴스(완료· Disabled)는 건너뛴다. 실행·생성 대기·일시정지 인스턴스는 부른다. 부르지 않는
+    // 호스트에서는 다음 앞 tick이 그 일을 한다(포트가 정한다).
+    //   (void)host.EndFrame();
+    //   (void)host.RunPortFrameEnd();
+    // 오류: 호스트 Tick 중이거나 알림 중(Busy), 또는 전진 중(AdvanceSimulation·warmup·ManualTick —
+    // step 사이)이면 WrongContext(아무것도 부르지 않는다).
+    Result<void> RunPortFrameEnd() noexcept;
+
     // 열린 프레임(BeginFrame–EndFrame 사이)인가.
     bool IsFrameOpen() const noexcept;
 

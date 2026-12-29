@@ -36,4 +36,11 @@ ROCKS_EDITORBACKEND_API Result<EntityReferenceValue>
 ReadEntityReference(World& world, ObjectHandle object, PropertyPath path,
                     Allocator& allocator) noexcept;
 
+// object의 path에 있는 SoftEntityId 값이 어느 Actor의 것인지다. 가리키는 Component가 없어졌어도 그
+// Actor가 있으면 그 Actor다(레벨을 저장할 때 보는 것도 Actor다). 비었거나 Actor가 없으면 null이다.
+// 인자와 오류는 ReadEntityReference와 같다.
+ROCKS_EDITORBACKEND_API Result<ObjectHandle> ReadReferencedActor(World& world, ObjectHandle object,
+                                                                 PropertyPath path,
+                                                                 Allocator& allocator) noexcept;
+
 } // namespace rocks::editor

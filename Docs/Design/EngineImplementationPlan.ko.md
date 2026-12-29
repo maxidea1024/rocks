@@ -1245,7 +1245,7 @@ public:
 | U1 · M4 | motion vector, jitter, TAA/TAAU baseline | camera·rigid·skinned motion, history reset, disocclusion 검증 |
 | U2 · M5 | dynamic resolution, FSR adapter | render/output 독립 크기, budget 안정화, 두 경로 회귀 통과 |
 | U3 · M6 이후 | DLSS·XeSS adapter | 지원 장치별 실행·SDK validation·fallback·패키징 검증 |
-| U4 · P3 | frame generation 등 선택 기능(설계는 [렌더러 55장](Renderer/55-FrameGenerationDesign.ko.md)) | 별도 latency·UI·frame pacing 계약과 실제 표시 검증 |
+| U4 · P3 | frame generation 등 선택 기능(설계는 [렌더러 57장](Renderer/57-FrameGenerationDesign.ko.md)) | 별도 latency·UI·frame pacing 계약과 실제 표시 검증 |
 | U5 · M9 | DLSS Ray Reconstruction(RT 반사·GI 뒤, 계획은 [렌더러 50.9절](Renderer/50-UpscalerAdapterDesign.ko.md)) | 엔진 디노이저와 화질·비용 비교, 지원하지 않는 장치의 대체 경로 |
 
 공식 SDK 입력 계약은 각 adapter의 기준으로 사용한다. [S19](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/main/Kits/FidelityFX/docs/techniques/super-resolution-upscaler.md), [S20](https://github.com/NVIDIA-RTX/Streamline/blob/main/docs/ProgrammingGuideDLSS.md), [S21](https://github.com/intel/xess/blob/main/doc/xess_sr_developer_guide_english.md)
@@ -1939,7 +1939,7 @@ SetProperty(requestId, worldId, actorGuid, componentGuid,
 
 backend는 thread affinity·권한·field type·range·대상 세대·revision을 검증한다. 프로세스 안 명령은 대상을 object handle(slot + generation — 세대 검증)로 받고, 외부 RPC의 stable ID(`actorGuid`·`componentGuid`·EntityRef)는 전달 계층이 handle로 바꿔 넘긴다([Rocks Strata](RocksStrata/18-SelectionAndCommands/README.ko.md) 18.6절 STD25). mouse drag는 preview update를 병합하고 release 시 하나의 undo command로 commit한다. 구조 변경과 저장은 원자적인 transaction boundary를 갖는다. 외부 RPC는 연결 출처와 허용 명령을 검증하고 에디터 화면과 같은 validator를 거친다.
 
-레벨 스크립트 명령("레벨 스크립트 열기"·"레벨 스크립트에 참조 추가"·"이벤트 추가"·"레벨 스크립트 제거")도 이 backend 명령이며 transaction 하나로 기록한다. 소스 편집은 Sparks 언어 서버에 LSP `workspace/executeCommand`로 요청하고 서버가 `workspace/applyEdit`로 편집기에 보낸다. backend는 시간 대기 없이 컴파일 완료 통지(revision)를 받은 뒤 필드 값을 지정한다. LevelScript는 Outliner의 일반 Actor 줄에 보이지 않고 Level마다 "레벨 스크립트" 항목 하나로만 노출된다([레벨 스크립트](LevelScript/README.ko.md) 4.1·4.8절).
+레벨 스크립트 명령("레벨 스크립트 열기"·"레벨 스크립트에 참조 추가"·"이벤트 추가"·"레벨 스크립트 제거")도 이 backend 명령이며 transaction 하나로 기록한다. 소스 편집은 VS Code 확장을 거쳐 Sparks 언어 서버에 요청한다. backend는 시간 대기 없이, 프로그램이 바뀌었다는 알림마다 컴파일된 클래스에서 필드를 찾아 값을 지정한다. LevelScript는 Outliner의 일반 Actor 줄에 보이지 않고 Level마다 "레벨 스크립트" 항목 하나로만 노출된다([레벨 스크립트](LevelScript/README.ko.md) 4.1·4.8절).
 
 ### 22.2 제작 기능과 transaction
 

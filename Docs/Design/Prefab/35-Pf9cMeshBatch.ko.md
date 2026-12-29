@@ -98,6 +98,10 @@ Result<bool> IsLevelMeshBatchCurrent(...) noexcept;
 // 레벨이나 prefab asset이 바뀌면 결과가 달라질 수 있는 묶음 prefab을 AssetId 순으로 모은다.
 Result<void> CollectMeshBatchesOf(Allocator&, const AssetIndex&, AssetId asset,
                                   Array<AssetId>& out) noexcept;
+// 반대 방향이다: asset을 묶을 때 읽는 레벨과 prefab을 asset부터 끝까지 모은다(RocksStrata 58.3절 —
+// 묶기 전에 저장할 것이 있는지 본다).
+Result<void> CollectMeshBatchInputs(Allocator&, const AssetIndex&, AssetId asset,
+                                    Array<AssetId>& out) noexcept;
 // 묶음 prefab의 원본 레벨이다(색인의 태그). 묶음이 아니면 null id다(PF9c2).
 AssetId FindMeshBatchSource(const AssetIndex&, AssetId prefab) noexcept;
 // edit World의 LevelMeshBatchActor를 제자리에서 다시 묶는 것은 16.43.9절이다(PF9c3).
@@ -120,7 +124,7 @@ AssetId FindMeshBatchSource(const AssetIndex&, AssetId prefab) noexcept;
 | PF9c1b | 묶기(`SaveLevelMeshBatch`, `IsLevelMeshBatchCurrent`, `CollectMeshBatchesOf`) | PF9c1a, CM6a2·CM6a4a push |
 | PF9c2 | commandlet `level-mesh-batch`(16.43.8절): `--level`·`--prefab`으로 묶기, `--check`(맞지 않으면 종료 코드 1), `--update-of=<레벨이나 prefab>`(그 에셋을 쓰는 묶음을 모두 갱신) | PF9c1b |
 | PF9c3 | 직접 놓은 Actor를 제자리에서 다시 묶기와 undo(16.43.9절) | PF9c1b |
-| PF9c4 | 화면 확인: 원본 레벨과 묶은 prefab을 같은 카메라로 캡처해 견준다 | CM6a4b(ISM 그리기) |
+| PF9c4 | 화면 확인: 원본 레벨과 묶은 prefab을 같은 카메라로 캡처해 견준다(16.43.10절) | CM6a4b(ISM 그리기) |
 
 #### 16.43.6 시험
 
@@ -161,7 +165,7 @@ level-mesh-batch --update-of=<레벨이나 prefab> [--check|--force] [--project=
 3. **에셋 이름 풀기**: `level-data-drop`이 혼자 갖고 있던 풀이를 `AssetCommandletSupport`의 `ResolveAssetArgument`로 옮겨 함께 쓴다. 줄 문구와 종료 코드는 그대로다. AssetId는 색인에 있는지 보지 않는다(여는 쪽이 `NotFound`를 낸다). `bake-lighting`에도 같은 풀이가 있고, 바꾸는 일은 Ignis 세션 몫이다.
 4. **새 prefab**: `--prefab`이 비어 있는 경로면 `PrefabAsset`을 만들어 묶는다. 묶기에 실패하면 파일이 생기지 않는다(첫 저장이 파일을 만든다). `--check`에서는 만들지 않고 낡은 것으로 센다.
 5. **잠금**: `--check`가 아니면 프로젝트 쓰기 잠금을 잡는다. `--check`는 읽기로만 연다.
-6. **타입과 설정**: 레벨에 놓을 수 있지만 에셋 타입 모듈의 의존에 없는 모듈(`Ai`, `EnginePlume`, `ScriptWorld`)을 올린다. 모르는 타입이 있는 레벨은 온전히 열리지 않아 묶이지 않는다(MB7). Sparks 프로그램은 올리지 않으므로 Sparks 클래스의 Actor가 있는 레벨도 이 명령으로는 묶지 못한다(`bake-lighting`과 같다). 편집기에서는 된다. 편집기와 같은 값을 읽도록 프로젝트의 `Engine.json5`도 적용한다.
+6. **타입과 설정**: 레벨에 놓을 수 있지만 에셋 타입 모듈의 의존에 없는 모듈을 올린다. 목록과 함수(`StartLevelTypeModules`)는 `bake-lighting`과 함께 쓴다(Ignis 14.16.5절). 모르는 타입이 있는 레벨은 온전히 열리지 않아 묶이지 않는다(MB7). Sparks 프로그램은 올리지 않으므로 Sparks 클래스의 Actor가 있는 레벨도 이 명령으로는 묶지 못한다(`bake-lighting`과 같다). 편집기에서는 된다. 편집기와 같은 값을 읽도록 프로젝트의 `Engine.json5`도 적용한다.
 7. **`--update-of`**: `CollectMeshBatchesOf`가 찾은 prefab마다 `FindMeshBatchSource`의 레벨로 묶는다. 하나가 실패해도 나머지를 계속하고, 하나라도 실패하면 종료 코드는 1이다. 메모리 부족은 바로 끝낸다. 찾은 것이 없으면 그렇다고 쓰고 0이다. 찾은 것이 없고 그 AssetId도 색인에 없으면 `NotFound`로 실패한다(잘못 적은 id가 빌드 확인을 지나가지 않게).
 8. **출력**: prefab마다 표준 출력에 한 줄을 쓴다. 묶지 못한 컴포넌트와 Actor가 잃은 것은 묶기 함수가 Warning 로그로 이미 쓰므로 되풀이하지 않는다. 실패는 다른 에셋 명령처럼 표준 오류에 `level-mesh-batch: <코드>: <prefab>: <설명>` 한 줄이다.
 
@@ -225,3 +229,35 @@ CommandResult MeshBatchActions::Rebuild(const ComponentEditTarget&, uint64 revis
 - 메뉴와 "낡은 묶음 모두 다시 묶기"는 Strata가 붙인다.
 
 시험(`EditorBackend/Tests`, World 쪽은 `World/Tests`): 이름과 채우기를 준 `AddComponent`(쓰인 이름, 실패한 채우기, 자동 이름), 다시 묶은 결과가 같은 원본의 prefab 묶음과 같음, undo와 redo 뒤 컴포넌트 handle·이름·인스턴스·부착, 사람이 붙인 컴포넌트와 Actor 값이 남음, 같은 내용이면 기록 없음, 원본 읽기 실패와 중간 실패(할당 실패 주입)에서 그대로, prefab 인스턴스 거부, 고리 거부, 저장하고 다시 연 뒤에도 같음.
+
+#### 16.43.10 PF9c4 — 화면 확인
+
+앞의 시험은 묶은 값이 원본과 같은지를 본다. 여기서는 쿠킹한 게임이 두 레벨을 같은 그림으로 그리는지를 본다. 렌더러가 묶음과 낱개 메시를 같게 그리는지는 렌더러의 장면 IG가 따로 본다(Renderer 55.8절).
+
+**레벨.** Sandbox TestContent에 둘을 둔다. 광원과 PlayerStart는 자리와 값이 같고, 메시만 다르다. 두 그림의 차이는 묶기에서만 온다.
+
+| 에셋 | 내용 |
+|---|---|
+| `/Game/Maps/MeshBatchYard` | 원본. 메시 Actor들, directional 광원, PlayerStart |
+| `/Game/Prefabs/P_MeshBatchYard` | 원본을 `level-mesh-batch`로 묶은 prefab |
+| `/Game/Maps/MeshBatchYardBatched` | 이 prefab을 원점에 놓은 레벨. 광원과 PlayerStart는 원본과 같다 |
+
+메시와 머티리얼은 TestContent의 Cornell box 것(`SM_CornellCube`, `M_White`, `M_Red`, `M_Green`)을 쓴다. 원본은 묶을 때 값을 옮기는 경우를 하나씩 담는다.
+
+| 놓은 것 | 보는 것 |
+|---|---|
+| 바닥과 뒷벽, 네 줄 여섯 칸의 상자(머티리얼 셋, 자리마다 다른 회전과 높이) | 머티리얼로 나뉜 묶음과 인스턴스 변환 |
+| 그 가운데 다섯 번째마다 음수 scale | 앞뒤가 뒤집히지 않음(16.43.3절 3) |
+| 숨긴 Actor의 큰 상자 | `hiddenInGame` 보정. 놓치면 화면 앞쪽을 가린다 |
+| 최대 그리기 거리가 카메라까지의 거리보다 짧은 큰 상자 | `instanceEndCullDistance` 보정. 놓치면 화면 가운데에 나온다 |
+| 인스턴스 다섯을 가진 `InstancedStaticMeshComponent` | 인스턴스 입력 |
+
+**도구.** 시험 `MeshBatchYardContent_SavesLevels`가 레벨을 저장하고 명령으로 묶는다. 환경 변수 `ROCKS_MESH_BATCH_PROJECT`가 있으면 그 프로젝트에 쓴다. 셋 가운데 하나라도 이미 있으면 그 경로를 적고 실패한다. 다시 만들 때는 사람이 먼저 지운다. 변수가 없으면 임시 프로젝트에 써서 묶은 수와 놓인 prefab을 확인한다. Actor와 배치의 Guid는 고정이라 다시 만들어도 내용이 같다.
+
+**비교.** `Sandbox --self-test`의 "engine host: mesh batch"가 D3D12에서 두 레벨을 같은 프레임에 찍는다. TestContent 쿠킹이 없으면 NOT RUN이다.
+
+1. 원본 화면에 빨강과 초록 화소(그 채널이 나머지 둘의 1.5배보다 밝다)가 각각 1% 이상 있다. 빈 화면끼리 같다고 통과하지 않게 한다.
+2. 어긋난 화소가 전체의 2% 이하다(채널 ±8, 다른 화면 시험과 같은 기준).
+3. 화면을 16×16 화소 칸으로 나눠, 절반 넘게 어긋난 칸이 없다. 변환을 float로 다시 곱해 생기는 차이는 물체 경계의 가는 선이라 칸의 절반을 채우지 못한다. 상자 하나가 빠지면 화면의 0.3%쯤이라 2번만으로는 잡지 못한다.
+
+두 캡처(`MeshBatch-original.png`, `MeshBatch-batched.png`)는 사람이 볼 수 있게 남긴다.

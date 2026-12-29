@@ -99,6 +99,35 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
         return Result<void>::Success();
     }
 
+    // UE FSectionReference `{SectionIndex}` 배열의 번호를 mesh.sections_ 뒤에 더한다. 음수(UE의 빈
+    // 참조)는 뺀다.
+    Result<void> ReadSectionReferences(JsonValue items, ExchangeSkeletalMesh::LodParts& parts,
+                                       uint64 detail) noexcept {
+        using namespace exchange_skeletal_mesh;
+        parts.sectionStart = mesh.sections_.Size();
+        if (!OptArray(items)) {
+            return Corrupt(detail);
+        }
+
+        for (usize index = 0; index < items.Size(); ++index) {
+            int32 section = 0;
+            if (!ReadInt32(Member(items.At(index), "SectionIndex"), section)) {
+                return Corrupt(detail);
+            }
+
+            if (section < 0) {
+                continue;
+            }
+
+            if (auto pushed = mesh.sections_.TryPushBack(section); !pushed) {
+                return pushed;
+            }
+        }
+
+        parts.sectionCount = mesh.sections_.Size() - parts.sectionStart;
+        return Result<void>::Success();
+    }
+
     // LOD마다 설정·원본이다(6.4절 2·3번).
     Result<void> ReadLods() noexcept {
         using namespace exchange_skeletal_mesh;
@@ -127,6 +156,8 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
             if (!OptFloat(Member(Member(model, "ScreenSize"), "defaultValue"), entry.screenSize) ||
                 !OptFloat(Member(model, "LODHysteresis"), entry.lodHysteresis) ||
                 !OptFloat(Member(model, "WeightOfPrioritization"), entry.weightOfPrioritization) ||
+                !OptBool(Member(model, "SupportUniformlyDistributedSampling"),
+                         entry.supportUniformlyDistributedSampling) ||
                 !OptArray(materialMap)) {
                 return Corrupt(index);
             }
@@ -152,6 +183,23 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
 
             if (auto read = ReadBoneReferences(Member(model, "BonesToPrioritize"),
                                                parts.prioritizeStart, parts.prioritizeCount, index);
+                !read) {
+                return read;
+            }
+
+            if (auto read =
+                    ReadSectionReferences(Member(model, "SectionsToPrioritize"), parts, index);
+                !read) {
+                return read;
+            }
+
+            if (auto read = TranslatedReference(Member(model, "BakePose"), entry.bakePose, index);
+                !read) {
+                return read;
+            }
+
+            if (auto read = TranslatedReference(Member(model, "BakePoseOverride"),
+                                                entry.bakePoseOverride, index);
                 !read) {
                 return read;
             }
@@ -256,6 +304,76 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
         return Result<void>::Success();
     }
 
+    // 표본 영역이다(Plume 9.21.7절 — 번역된 SamplingInfo.Regions, 이름 None은 빈 이름).
+    Result<void> ReadRegions() noexcept {
+        using namespace exchange_skeletal_mesh;
+        constexpr uint64 Detail = static_cast<uint64>(SettingRow::SamplingInfo);
+        const JsonValue regions =
+            Member(Member(mesh.translated_.Root(), "SamplingInfo"), "Regions");
+        if (!OptArray(regions)) {
+            return Corrupt(Detail);
+        }
+
+        for (usize index = 0; index < regions.Size(); ++index) {
+            const JsonValue item = regions.At(index);
+            SkeletalMeshImportRegion region;
+            ExchangeSkeletalMesh::RegionParts parts;
+            StringView name;
+            const JsonValue materials = Member(item, "MaterialFilters");
+            const JsonValue bones = Member(item, "BoneFilters");
+            if (!OptString(Member(item, "Name"), name) ||
+                !OptInt32(Member(item, "LODIndex"), region.lodIndex) ||
+                !OptBool(Member(item, "SupportUniformlyDistributedSampling"),
+                         region.supportUniformlyDistributedSampling) ||
+                !OptArray(materials) || !OptArray(bones)) {
+                return Corrupt(Detail);
+            }
+
+            region.name = WithoutNone(name);
+            parts.materialStart = mesh.regionMaterials_.Size();
+            for (usize at = 0; at < materials.Size(); ++at) {
+                StringView material;
+                if (!OptString(Member(materials.At(at), "MaterialName"), material)) {
+                    return Corrupt(Detail);
+                }
+
+                if (auto pushed = mesh.regionMaterials_.TryPushBack(WithoutNone(material));
+                    !pushed) {
+                    return pushed;
+                }
+            }
+
+            parts.materialCount = mesh.regionMaterials_.Size() - parts.materialStart;
+            parts.boneStart = mesh.regionBones_.Size();
+            for (usize at = 0; at < bones.Size(); ++at) {
+                const JsonValue bone = bones.At(at);
+                SkeletalMeshImportBoneFilter filter;
+                StringView boneName;
+                if (!OptString(Member(bone, "BoneName"), boneName) ||
+                    !OptBool(Member(bone, "IncludeOrExclude"), filter.includeOrExclude) ||
+                    !OptBool(Member(bone, "ApplyToChildren"), filter.applyToChildren)) {
+                    return Corrupt(Detail);
+                }
+
+                filter.boneName = WithoutNone(boneName);
+                if (auto pushed = mesh.regionBones_.TryPushBack(filter); !pushed) {
+                    return pushed;
+                }
+            }
+
+            parts.boneCount = mesh.regionBones_.Size() - parts.boneStart;
+            if (auto pushed = mesh.regions_.TryPushBack(region); !pushed) {
+                return pushed;
+            }
+
+            if (auto pushed = mesh.regionParts_.TryPushBack(parts); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     Result<void> ReadAssetSettings() noexcept {
         using namespace exchange_skeletal_mesh;
         const JsonValue root = mesh.translated_.Root();
@@ -284,6 +402,12 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
             return read;
         }
 
+        if (auto read = TranslatedReference(Member(root, "LODSettings"), spec.lodSettings,
+                                            static_cast<uint64>(SettingRow::LODSettings));
+            !read) {
+            return read;
+        }
+
         return TranslatedReference(Member(root, "PhysicsAsset"), spec.physicsAsset,
                                    static_cast<uint64>(SettingRow::PhysicsAsset));
     }
@@ -300,8 +424,20 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
                                                        parts.removeCount);
             lod.bonesToPrioritize = Span<const StringView>(
                 mesh.boneNames_.Data() + parts.prioritizeStart, parts.prioritizeCount);
+            lod.sectionsToPrioritize =
+                Span<const int32>(mesh.sections_.Data() + parts.sectionStart, parts.sectionCount);
             lod.clothBindings = Span<const SkeletalMeshClothBinding>(
                 mesh.clothBindings_.Data() + parts.bindingStart, parts.bindingCount);
+        }
+
+        // 영역 필터 목록은 다 읽은 뒤에 잇는다(배열이 자라면 주소가 바뀐다).
+        for (usize index = 0; index < mesh.regions_.Size(); ++index) {
+            const ExchangeSkeletalMesh::RegionParts& parts = mesh.regionParts_[index];
+            SkeletalMeshImportRegion& region = mesh.regions_[index];
+            region.materialFilters = Span<const StringView>(
+                mesh.regionMaterials_.Data() + parts.materialStart, parts.materialCount);
+            region.boneFilters = Span<const SkeletalMeshImportBoneFilter>(
+                mesh.regionBones_.Data() + parts.boneStart, parts.boneCount);
         }
 
         SkeletalMeshImportSpec& spec = mesh.spec_;
@@ -310,6 +446,7 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
         spec.slots = mesh.slots_.View();
         spec.sockets = mesh.sockets_.View();
         spec.skinWeightProfiles = mesh.profiles_.View();
+        spec.samplingRegions = mesh.regions_.View();
         spec.curves = mesh.curves_.Link();
         spec.clothing = mesh.clothSpecs_.View();
         spec.replaceSettingsOnReimport = true;
@@ -319,9 +456,10 @@ struct ExchangeSkeletalMeshBuilder : exchange_detail::ExchangeMeshContext {
 ExchangeSkeletalMesh::ExchangeSkeletalMesh(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), translatedData_(allocator),
       meshes_(allocator), lodParts_(allocator), lods_(allocator), materialMaps_(allocator),
-      boneNames_(allocator), bones_(allocator), slots_(allocator), sockets_(allocator),
-      profiles_(allocator), curves_(allocator), cloths_(allocator), clothSpecs_(allocator),
-      clothBindings_(allocator), warnings_(allocator) {
+      boneNames_(allocator), sections_(allocator), bones_(allocator), slots_(allocator),
+      sockets_(allocator), profiles_(allocator), regions_(allocator), regionParts_(allocator),
+      regionMaterials_(allocator), regionBones_(allocator), curves_(allocator), cloths_(allocator),
+      clothSpecs_(allocator), clothBindings_(allocator), warnings_(allocator) {
 }
 
 const MeshSource* ExchangeSkeletalMesh::LodSource(usize lod) const noexcept {
@@ -397,6 +535,10 @@ Result<void> ExchangeSkeletalMesh::Build(const ExchangeSkeletalMeshInput& input,
     }
 
     if (auto done = builder.ReadProfiles(); !done) {
+        return done;
+    }
+
+    if (auto done = builder.ReadRegions(); !done) {
         return done;
     }
 

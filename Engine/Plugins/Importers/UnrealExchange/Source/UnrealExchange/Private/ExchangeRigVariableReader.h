@@ -17,7 +17,7 @@
 
 namespace rocks::exchange_detail {
 
-// 덤프의 변수를 읽어 ExchangeRigVariables에 넣는다(Docs/Design/UnrealExchange 27.4절, 27.11절).
+// 덤프의 변수를 읽어 ExchangeRigVariables에 넣는다(Docs/Design/UnrealExchange 28.4절, 28.11절).
 // Rocks에 없는 타입의 변수는 빼고 알린다.
 //
 //   ExchangeRigVariableReader reader(context, types, elementNames, variables);

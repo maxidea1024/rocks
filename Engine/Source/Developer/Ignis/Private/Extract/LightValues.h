@@ -56,6 +56,9 @@ struct LightValues {
 
 BakeLightMobility ToBakeMobility(ComponentMobility mobility) noexcept;
 
+// 장면 원점 기준 double 위치를 light의 position과 positionRemainder로 나눠 넣는다.
+void SetBakeLightPosition(BakeLight& light, const Vec3d& position) noexcept;
+
 // component가 굽기에 들어가는 광원 종류(directional·point·spot·rect)인지다. 하늘은 아니다.
 bool IsBakeLightComponent(World& world, ObjectHandle component) noexcept;
 

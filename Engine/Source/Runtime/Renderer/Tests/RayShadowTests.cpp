@@ -71,7 +71,7 @@ struct LightBench {
         }
 
         return table.GatherViewLights(view, visible).IsOk() &&
-               BuildViewLightGrid(view, visible, table, LightGridSettings{}, 1u << 20, grid).IsOk();
+               BuildViewLightGrid(view, visible, table, gridSettings, 1u << 20, grid).IsOk();
     }
 
     bool Select(const RayShadowSettings& settings) noexcept {
@@ -87,6 +87,7 @@ struct LightBench {
     ViewLightGrid grid;
     Array<RayShadowLight> chosen;
     RenderView view;
+    LightGridSettings gridSettings;
     uint32 next = 0;
     uint32 dropped = 0;
 };
@@ -151,9 +152,53 @@ TEST(RayShadowLights_OnlyLitDeferredViews) {
     other = view;
     other.directLighting = false;
     CHECK(!ViewReadsRayShadows(other));
-    other = view;
-    other.wireframe = true;
-    CHECK(!ViewReadsRayShadows(other));
+    for (bool RenderView::* const mode :
+         {&RenderView::wireframe, &RenderView::lightmapDensity, &RenderView::stationaryLightOverlap,
+          &RenderView::pathTraced}) {
+        other = view;
+        other.*mode = true;
+        CHECK(!ViewReadsRayShadows(other));
+    }
+}
+
+// 그림자가 구운 mask뿐인 광원은 광선을 쏘지 않고 상한도 쓰지 않는다. mask를 읽지 못하는 view에서는
+// 같은 광원이 동적 그림자를 드리우므로 쏜다.
+TEST(RayShadowLights_SkipsMaskOnlyLights) {
+    SystemAllocator allocator;
+    for (const RenderLightKind kind : {RenderLightKind::Directional, RenderLightKind::Point}) {
+        RenderLightDesc lights[] = {ShadowLight(kind, Vec3d(1000.0, 0.0, 0.0), 500.0),
+                                    ShadowLight(kind, Vec3d(1600.0, 0.0, 0.0), 400.0)};
+        for (RenderLightDesc& light : lights) {
+            light.mobility = RenderLightMobility::Stationary;
+            light.castStaticShadows = true;
+            light.precomputedValid = true;
+            light.shadowMapChannel = 0;
+        }
+
+        lights[0].castShadows = false;
+        for (const bool readsMasks : {true, false}) {
+            LightBench bench(allocator);
+            bench.gridSettings.readsStaticShadows = readsMasks;
+            REQUIRE(bench.Add(lights));
+            RayShadowSettings settings;
+            settings.enabled = true;
+            settings.maxLights = 2;
+            REQUIRE(bench.Select(settings));
+            CHECK(bench.dropped == 0);
+            CHECK(bench.chosen.Size() == (readsMasks ? 1u : 2u));
+            for (const RayShadowLight& light : bench.chosen) {
+                CHECK(!readsMasks || light.id == (RenderLightId{SlotHandle{1, 1}}));
+            }
+
+            // 층 번호도 고른 광원에만 있다.
+            uint32 layered = 0;
+            for (uint32 index = 0; index < 2; ++index) {
+                layered += static_cast<uint32>(bench.Cell(index, 9).w) >> 1 != 0 ? 1u : 0u;
+            }
+
+            CHECK(layered == bench.chosen.Size());
+        }
+    }
 }
 
 // 방향광이 먼저이고 지역 광원은 크게 보이는 것부터다. 층 번호는 고른 차례이고, 상한을 넘은 광원은

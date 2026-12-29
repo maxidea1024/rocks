@@ -332,7 +332,7 @@ public:
         return GraphSchema::AdjustPastedNodes(view, ids, source, allocator, nodes);
     }
 
-    // 다른 에셋에서 온 노드를 고치는 hook이다(GD-V154): foreignPasteType 종류의 속성을 비우고 온
+    // 다른 에셋에서 온 노드를 고치는 hook이다(GD-V185): foreignPasteType 종류의 속성을 비우고 온
     // 곳과 붙이는 곳을 적어 둔다.
     Result<void> AdjustForeignNodes(Guid sourceAsset, Guid targetAsset, Allocator& allocator,
                                     Span<GraphNode> nodes) const noexcept override {
@@ -400,8 +400,16 @@ public:
             return Result<void>::Failure(titleError);
         }
 
-        if (auto base = GraphSchema::DescribeNodeTitle(view, node, allocator, out); !base) {
+        auto base = extension != nullptr
+                        ? extension->DescribeNodeTitle(view, node, allocator, out)
+                        : GraphSchema::DescribeNodeTitle(view, node, allocator, out);
+        if (!base) {
             return base;
+        }
+
+        // extension이 정한 이름은 시험이 정한 제목이 없을 때 남는다.
+        if (nodeTitle.IsEmpty() && !out.name.IsEmpty()) {
+            return Result<void>::Success();
         }
 
         if (auto named = out.name.TryAssign(nodeTitle); !named) {
@@ -411,7 +419,24 @@ public:
         return out.details.TryAssign(nodeDetails);
     }
 
-    // 하위 그래프를 가진 노드 종류의 규칙이다(NodeGraphMachineTestSupport.h). null이면 기본이다.
+    // 이름 hook이다(NodeGraphNameTestSupport.h). extension이 있으면 그쪽에 맡긴다.
+    Result<bool> ReadNodeName(const GraphReadView& view, const GraphNode& node,
+                              Allocator& allocator, String& out) const noexcept override {
+        return extension != nullptr ? extension->ReadNodeName(view, node, allocator, out)
+                                    : GraphSchema::ReadNodeName(view, node, allocator, out);
+    }
+
+    Result<NodeNameCheck> BuildNodeRename(const GraphReadView& view, const Graph& graph,
+                                          const GraphNode& node, StringView name,
+                                          Allocator& allocator,
+                                          GraphCommandList& out) const noexcept override {
+        return extension != nullptr
+                   ? extension->BuildNodeRename(view, graph, node, name, allocator, out)
+                   : GraphSchema::BuildNodeRename(view, graph, node, name, allocator, out);
+    }
+
+    // 도메인마다 다른 노드 종류의 규칙이다(NodeGraphMachineTestSupport.h,
+    // NodeGraphNameTestSupport.h). null이면 기본이다.
     const GraphSchema* extension = nullptr;
     StringView nodeTitle;
     StringView nodeDetails;

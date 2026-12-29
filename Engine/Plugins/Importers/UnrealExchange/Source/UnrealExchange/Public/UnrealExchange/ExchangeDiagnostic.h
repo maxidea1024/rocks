@@ -73,7 +73,7 @@ enum class ExchangeIssue : uint8 {
     PathTaken, // 새 에셋의 대응 경로를 다른 Rocks 에셋이 씀(UnrealPathCollision, text = 경로)
     // 종류별 임포터의 서비스 임포트가 실패함(10.6절 2번 — 코드·오류는 서비스 진단, text = 그 path)
     ServiceFailure,
-    // 다시 임포트한 에셋을 쓰는 에셋이 깨짐(27.5절 — RigUserBroken, text = 그 에셋의 논리 경로)
+    // 다시 임포트한 에셋을 쓰는 에셋이 깨짐(28.5절 — RigUserBroken, text = 그 에셋의 논리 경로)
     BrokenUser
 };
 

@@ -520,7 +520,7 @@ TEST(GraphPaste_AdjustsPastedNodes) {
     CHECK(!built && built.Error() == ErrorCode::OutOfMemory);
 }
 
-// 다른 에셋에서 온 노드는 도메인이 AdjustPastedNodes보다 먼저 한 번 본다(GD-V154). 같은 에셋이거나
+// 다른 에셋에서 온 노드는 도메인이 AdjustPastedNodes보다 먼저 한 번 본다(GD-V185). 같은 에셋이거나
 // 어느 쪽인지 모르면 부르지 않는다.
 TEST(GraphPaste_AdjustsForeignNodes) {
     ToolsEnv tools;

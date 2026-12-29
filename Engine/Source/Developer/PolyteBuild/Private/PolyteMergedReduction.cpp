@@ -70,7 +70,7 @@ Result<void> MergePolyteClusters(const PolyteClusterSet& set, Span<const uint32>
 ReductionWeights ChooseReductionWeights(const WorkMesh& work, bool lerpUvs) noexcept {
     using namespace polyte_merged_reduction;
     const PolyteVertexFormat& format = work.format;
-    const usize stride = format.AttributeCount();
+    const usize stride = format.Stride();
     double uvAreas[PolyteMaxTexCoords] = {};
     for (usize first = 0; first < work.indices.Size(); first += 3) {
         const uint32 a = work.indices[first];
@@ -122,7 +122,7 @@ ReductionWeights ChooseReductionWeights(const WorkMesh& work, bool lerpUvs) noex
 void CorrectReducedAttributes(const WorkMesh& work, Span<float> attributes) noexcept {
     using namespace polyte_merged_reduction;
     const PolyteVertexFormat& format = work.format;
-    const usize stride = format.AttributeCount();
+    const usize stride = format.Stride();
     for (uint32 vertex = 0; vertex < work.VertexCount(); ++vertex) {
         if ((work.flags[vertex] & MeshSimplifyVertexLocked) != 0) {
             continue;

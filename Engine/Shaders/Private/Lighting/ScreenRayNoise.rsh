@@ -10,7 +10,7 @@ static const float2 ScreenRayNoiseFrameStep = float2(47.0, 17.0) * 0.695;
 static const float2 ScreenRayNoiseWeights = float2(0.06711056, 0.00583715);
 static const float ScreenRayNoiseScale = 52.9829189;
 
-// [0, 1) 잡음이다. uv는 SV_Position.xy 그대로(픽셀 중심), frame은 view 프레임 번호 mod 8이다.
+// [0, 1) 잡음이다. uv는 SV_Position.xy 그대로(픽셀 중심), frame은 view 프레임 번호를 쓰는 쪽의 주기로 나눈 나머지다.
 float ScreenRayInterleavedGradientNoise(float2 uv, uint frame) {
     uv += float(frame) * ScreenRayNoiseFrameStep;
     return frac(ScreenRayNoiseScale * frac(dot(uv, ScreenRayNoiseWeights)));

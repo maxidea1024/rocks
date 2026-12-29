@@ -105,7 +105,8 @@ public:
     }
 
     // 이 Level의 레벨 스크립트 Actor다(Docs/Design/LevelScript 4.1절 — actors 안의 그 Actor, 없으면
-    // null). 편집 World의 World::SetLevelScript로만 바뀐다. Borrow 범위에서만 쓴다(편입한 Level은
+    // null). 편집 World의 World::SetLevelScript와 그 되돌리기(DestroyLevelScript·
+    // RestoreLevelScript)로만 바뀐다. Borrow 범위에서만 쓴다(편입한 Level은
     // World::GetLevelScript가 파괴 대기를 빼고 돌려준다).
     ObjectHandle LevelScriptActor() const noexcept {
         return levelScript_.Handle();

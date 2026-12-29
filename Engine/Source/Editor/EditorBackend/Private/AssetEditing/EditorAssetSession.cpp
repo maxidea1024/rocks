@@ -150,6 +150,7 @@ Result<void> EditorAssetSession::Open(const EditorAssetSessionConfig& config) no
     // 임포터 표는 서비스가, 번역기는 세션이 쥔다(23장 STD51 — 번역은 세션이 직접 부른다).
     service.importers = config.importers;
     types_ = config.types;
+    names_ = config.names;
     worldSettingsType_ = config.worldSettingsType;
     importers_ = config.importers;
     translator_ = config.importTranslator;
@@ -558,6 +559,7 @@ void EditorAssetSession::Close() noexcept {
 
     closer_ = nullptr;
     types_ = nullptr;
+    names_ = nullptr;
     importers_ = nullptr;
     translator_ = {};
     open_ = false;

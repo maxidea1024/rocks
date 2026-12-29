@@ -96,6 +96,7 @@ Result<void> UploadRadiaHitLights(RenderGraph& graph, const RadiaLights& lights,
 
     out.lights = data.Value();
     out.lightCount = lights.count;
+    out.localLightCount = static_cast<uint32>(lights.local.Size());
     return Result<void>::Success();
 }
 

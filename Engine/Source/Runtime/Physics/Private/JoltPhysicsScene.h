@@ -36,6 +36,8 @@ class WorkerScheduler;
 
 namespace physics {
 
+struct SweptShape;
+
 // Jolt body user data에 칸 번호(위 32 bit)와 세대(아래 32 bit)를 넣는다(장면·질의가 같이 쓴다).
 inline constexpr uint32 UserDataIndexShift = 32;
 
@@ -148,6 +150,9 @@ public:
                          const BodyMaterial& material) noexcept override;
     void SetBodyTriangleMaterials(PhysicsBodyHandle body, ObjectHandle part,
                                   Span<const BodyMaterial> materials) noexcept override;
+    void
+    SetBodyTriangleMasks(PhysicsBodyHandle body, ObjectHandle part,
+                         Span<const SharedPtr<const TriangleMaterialMask>> masks) noexcept override;
     // 대상 body 질의다(JoltPhysicsSceneBodyQueries.cpp — 11.2절 PH12a).
     Result<bool> ComputePenetration(PhysicsBodyHandle body, ObjectHandle part,
                                     const CollisionShape& shape, const Vec3d& position,
@@ -189,6 +194,7 @@ public:
     Result<bool> TraceLine(const Vec3d& start, const Vec3d& end, const QueryFilter& filter,
                            const QueryParams& params, TraceMode mode, HitResult* first,
                            Array<HitResult>* all) const noexcept override;
+    Result<Vec2> FindHitUv(const HitResult& hit, uint32 uvChannel) const noexcept override;
     Result<bool> TraceShape(const Vec3d& start, const Vec3d& end, const Quatd& rotation,
                             const CollisionShape& shape, const QueryFilter& filter,
                             const QueryParams& params, TraceMode mode, HitResult* first,
@@ -562,6 +568,19 @@ private:
         float depth = 0.0f;
         // 양면 삼각형 메시의 뒷면 ray hit다(법선을 ray 쪽으로 뒤집는다 — 7.1.29절 PH6d2).
         bool backFace = false;
+        // 닿기만 한 채 시작해 축을 다시 구할 hit다(RefineStartHits).
+        bool touches = false;
+        // 축을 지형의 앞면 법선으로 바꿨지만 삼각형의 변으로 닿은 시작 겹침이다(RefineStartHits).
+        bool edgeStart = false;
+        // 모서리 접촉을 거를 때만 채운다(MarkSeamContacts): 맞은 원소의 번호, 이 hit를 대신해
+        // 남는 hit의 번호(자기가 남으면 자기 — 그 body의 hit 가운데 차례), 버린 hit까지 이어 오며
+        // 지나온 가장 높은 접촉(남는 면의 평면에서 잰 m), 삼각형이 자기 면으로 닿았는지, 버릴
+        // hit인지다.
+        uint32 element = 0;
+        uint32 keptBy = 0;
+        float passedHeight = 0.0f;
+        bool faceContact = false;
+        bool dropped = false;
     };
 
     // 질의에서 더 뺄 body·부분이다(컴포넌트 질의 — 7.1.9·7.1.22절). null이면 빼지 않는다.
@@ -629,13 +648,35 @@ private:
     Result<SharedPtr<const TriangleMaterialTable>>
     MakeTriangleMaterials(Span<const BodyMaterial> materials) const noexcept;
 
+    // 슬롯별 마스크 표를 만든다(비면 null — 14.8절). 오류: 할당 실패.
+    Result<SharedPtr<const TriangleMaskTable>>
+    MakeTriangleMasks(Span<const SharedPtr<const TriangleMaterialMask>> masks) const noexcept;
+
     // 부분 part에서 root 형상의 하위 형상 subShape가 쓰는 재질이다(삼각형이면 슬롯 재질, 아니면
     // 부분 재질 — 7.1.32절 PH7b2).
     static const BodyMaterial& PartMaterialAt(const BodyPart& part, const JPH::Shape& root,
                                               const JPH::SubShapeID& subShape) noexcept;
 
+    // subShape가 맞은 삼각형 메시 원소의 UV와 그 원소 안의 삼각형 번호다. 원소에 UV가 없거나
+    // 번호가 UV의 범위 밖이면 null이다.
+    static const TriangleUvData* HitTriangleUvs(const BodySlot& slot, const JPH::Shape& root,
+                                                const JPH::SubShapeID& subShape,
+                                                uint32& triangle) noexcept;
+
+    // 월드 point(cm)의 맞은 삼각형 안 자리다(세 모서리의 비율, 합 1). 맞은 형상이 삼각형 메시가
+    // 아니거나 삼각형에 넓이가 없으면 거짓이다.
+    static bool HitTriangleWeights(const JPH::Body& body, const JPH::SubShapeID& subShape,
+                                   const Vec3d& point, Vec3d& weights) noexcept;
+
+    // 월드 point(cm)에서 맞은 삼각형의 마스크가 고른 재질이다(14.8절 2). 부분에 마스크 표가 없거나,
+    // 맞은 슬롯에 마스크가 없거나, 원소에 UV가 없거나, 색 칸이 비면 null이다(삼각형의 재질을 쓴다).
+    static const BodyMaterial* MaskMaterialAt(const BodySlot& slot, const BodyPart& part,
+                                              const JPH::Body& body,
+                                              const JPH::SubShapeID& subShape,
+                                              const Vec3d& point) noexcept;
+
     // 질의가 고른 값을 hit에 더 채운다: 맞은 표면의 물리 재질·표면 종류(returnPhysicalMaterial —
-    // 7.1.32절 PH7b3)와 삼각형 번호(returnFaceIndex — 4.5절).
+    // 7.1.32절 PH7b3)와 삼각형 번호·삼각형 안 자리(returnFaceIndex — 4.5·14.11절).
     void FillHitDetails(const QueryHitRecord& record, const QueryParams& params,
                         HitResult& hit) const noexcept;
 
@@ -657,6 +698,8 @@ private:
     template <class CollectorBase>
     class ShapeHitCollector;
     class OverlapCollector;
+    class TouchCollector;
+    class SeamCollector;
 
     // Jolt 형상(Jolt 좌표·scale이 구워진 형상)으로 하는 shape trace다(TraceShape·TraceBody의 공통
     // 경로 — 7.1.8절). queryKind는 impactNormal 규칙에 쓴다. rotation은 단위 quaternion이다.
@@ -707,16 +750,41 @@ private:
                                   const QueryExclusion& exclusion) const noexcept;
 
     // 모은 hit 하나를 HitResult로 바꾼다(UE ConvertQueryImpactHit — line, shape는 시작 겹침의
-    // ConvertOverlappedShapeToImpactHit 포함).
+    // ConvertOverlappedShapeToImpactHit 포함). shape hit는 맞은 면을 골라 record.subShape를 그
+    // 면으로 바꾼다(4.5.1절 — 뒤이은 FillHitDetails가 고른 삼각형의 번호·재질을 채운다).
+    // params에서는 그 값들이 필요한지만 본다. shape의 시작 hit는 RefineStartHits를 먼저 거친
+    // 것이다.
     HitResult MakeLineHit(const Vec3d& start, const Vec3d& end,
                           const QueryHitRecord& record) const noexcept;
-    HitResult MakeShapeHit(const Vec3d& start, const Vec3d& end, CollisionShapeKind queryKind,
-                           const QueryHitRecord& record) const noexcept;
+    HitResult MakeShapeHit(const Vec3d& start, const Vec3d& end, const SweptShape& swept,
+                           const QueryParams& params, QueryHitRecord& record) const noexcept;
 
-    // All이 모은 queryHits_를 자르고 정렬해 all 끝에 덧붙이고 비운다(4.5절). queryKind가 Line이면
+    // 시작한 자리에서 닿은 hit의 축을 바로잡는다(4.5.2·4.5.3절). 닿기만 한 것은 축과 깊이를 다시
+    // 구하고, 시작 겹침은 지형이거나 중심이 평면 위면 앞면 쪽으로 민다. 다른 hit는 그대로다.
+    // hits는 target(그 body의 형상)의 것이고 하위 형상 ID 순이다.
+    void RefineStartHits(const SweptShape& swept, const Vec3d& delta,
+                         const JPH::TransformedShape& target,
+                         Span<QueryHitRecord> hits) const noexcept;
+    // hit 하나를 바로잡는다.
+    void RefineStartHit(const SweptShape& swept, const Vec3d& delta,
+                        QueryHitRecord& record) const noexcept;
+
+    // body의 형상과 자세를 잠금 안에서 복사한다. body가 없으면 거짓이다.
+    bool CopyTarget(const JPH::BodyID& body, JPH::TransformedShape& target) const noexcept;
+
+    // 한 body의 hits에서, 먼저 닿은 이웃 삼각형이 접촉점에서 그대로 이어지는 모서리 접촉에
+    // dropped를 켠다(4.5.3절). hits는 하위 형상 ID 순이고 축을 바로잡은 것이다. 오류: 할당 실패.
+    Result<void> MarkSeamContacts(const JPH::TransformedShape& target,
+                                  Span<QueryHitRecord> hits) const noexcept;
+
+    // queryHits_의 축을 바로잡고 이음매 접촉을 버린다(4.5.3절). 남은 hit는 body·하위 형상 순이다.
+    // 오류: 할당 실패.
+    Result<void> RefineShapeHits(const SweptShape& swept, const Vec3d& delta) const noexcept;
+
+    // All이 모은 queryHits_를 자르고 정렬해 all 끝에 덧붙이고 비운다(4.5절). swept가 Line이면
     // line hit로 바꾼다. params가 고른 값(재질·삼각형 번호)을 채운다. 반환 값은 보고된 막는
-    // hit가 있는지다. 오류: all 할당 실패.
-    Result<bool> FlushAllHits(const Vec3d& start, const Vec3d& end, CollisionShapeKind queryKind,
+    // hit가 있는지다. 오류: 할당 실패.
+    Result<bool> FlushAllHits(const Vec3d& start, const Vec3d& end, const SweptShape& swept,
                               const QueryParams& params, Array<HitResult>& all) const noexcept;
 
     // 접점 쓰기가 step 밖인지 확인한다(3.2절 — step 안의 job thread가 응답 묶음 표·body를 읽는다,
@@ -1092,6 +1160,8 @@ private:
     SettingsDof defaultDegreesOfFreedom_ = SettingsDof::Full3D;
     // 질의 All이 모으는 임시 목록이다(재사용 — 질의는 게임 thread에서 하나씩).
     mutable Array<QueryHitRecord> queryHits_;
+    // 이음매 접촉을 거르는 차례다(MarkSeamContacts — 재사용).
+    mutable Array<uint32> seamOrder_;
     bool simulates_ = false;
     // World 고정 스텝 루프 안인지다(SetFixedStepLoop — Kinematic 목표 나눔 3.3절).
     bool inFixedStepLoop_ = false;

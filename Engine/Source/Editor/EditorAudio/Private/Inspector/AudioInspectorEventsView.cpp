@@ -151,7 +151,7 @@ Result<void> AudioInspectorEventsView::Initialize() noexcept {
     auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
     auto header = SharedPtr<ui::HeaderRow>::TryMake(allocator_, allocator_, shaper_);
     auto source = SharedPtr<RowSource>::TryMake(allocator_, *this);
-    auto menu = SharedPtr<ui::MenuAnchor>::TryMake(allocator_, allocator_);
+    auto menu = ui::MenuAnchor::MakeContextAnchor(allocator_);
     if (!stack || !header || !source || !menu) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }

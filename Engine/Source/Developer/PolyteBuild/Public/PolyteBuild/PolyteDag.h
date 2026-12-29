@@ -15,7 +15,7 @@ namespace rocks {
 class WorkerScheduler;
 
 // 빌드 결과가 바뀌면 올린다(너겟 키 — 2.5절). MeshOptimizer 버전을 바꿔도 올린다.
-inline constexpr uint32 PolyteBuildVersion = 1;
+inline constexpr uint32 PolyteBuildVersion = 4;
 
 // 한 묶음의 cluster 수다. 목표로 나누면 상한을 넘지 않는다.
 inline constexpr uint32 PolyteGroupTargetClusters = 24;
@@ -39,6 +39,14 @@ struct PolyteSourceVertices {
     Span<const Vec2> texCoords;
     // 비어 있으면 색이 없는 메시다.
     Span<const Vec4> colors;
+    // 정점마다의 영향 칸 수다(PolyteMaxInfluences 이하). 0이면 본이 움직이지 않는 메시다. 정점 v의
+    // 영향 k는 bones·boneWeights[v × influencesPerVertex + k]다. 정점마다 가중치 합이 0보다 커야
+    // 하고, 합의 크기는 정점마다 달라도 된다(인코딩이 맞춘다).
+    uint32 influencesPerVertex = 0;
+    // 메시의 본 수다. 가중치가 있는 영향의 본 번호는 이보다 작다.
+    uint32 boneCount = 0;
+    Span<const uint16> bones;
+    Span<const uint16> boneWeights;
 };
 
 struct PolyteDagInput {
@@ -103,6 +111,8 @@ struct PolyteDag {
     Vec3 boxMax{};
     double surfaceArea = 0.0;
     uint32 leafTriangles = 0;
+    // 메시의 본 수다. 본이 움직이지 않는 메시는 0이다.
+    uint32 boneCount = 0;
     // 루트 cluster 수다. 1이 보통이다. 크면 멀리 있을 때에도 그만큼 그려야 한다.
     uint32 rootClusters = 0;
 };

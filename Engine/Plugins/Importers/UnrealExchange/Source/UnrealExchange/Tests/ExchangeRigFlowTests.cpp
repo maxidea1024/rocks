@@ -2,7 +2,7 @@
 
 #include <Base/InitializerList.h>
 
-// 교환 Control Rig의 실행 줄을 옮기는 시험이다(Docs/Design/UnrealExchange 27.8절): 이벤트, 갈래,
+// 교환 Control Rig의 실행 줄을 옮기는 시험이다(Docs/Design/UnrealExchange 28.8절): 이벤트, 갈래,
 // 반복, 스위치. 옮긴 그래프를 컴파일하고 돌려 적힌 차례를 견준다.
 using namespace rocks;
 using namespace rocks::exchange_test;

@@ -333,6 +333,7 @@ void NetServerReplication::SettleNothing(Connection& connection, uint32 index) n
         record.sent = revision_;
         record.acked = revision_;
         SetBlocked(connection, record, false);
+        EndInitial(connection, record);
     }
 
     SetPending(connection, index, false);
@@ -937,6 +938,7 @@ void NetServerReplication::ResolveItem(Connection& connection, const NetPacketIt
                 record.acked = item.second;
                 // 앞의 손실로 되돌린 곳을 뒤의 레코드가 이미 채웠을 수 있다.
                 record.sent = record.sent < record.acked ? record.acked : record.sent;
+                EndInitial(connection, record);
             }
         }
 

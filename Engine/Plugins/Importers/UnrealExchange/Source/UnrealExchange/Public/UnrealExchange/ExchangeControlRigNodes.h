@@ -9,7 +9,7 @@ namespace rocks {
 // 적어 두는 옮기지 못한 노드 종류의 최대 수다.
 inline constexpr usize ExchangeControlRigMaxMissingTypes = 64;
 
-// Control Rig의 그래프를 얼마나 옮겼는지다(Docs/Design/UnrealExchange 27.5절). 이벤트와 함수에 든
+// Control Rig의 그래프를 얼마나 옮겼는지다(Docs/Design/UnrealExchange 28.5절). 이벤트와 함수에 든
 // 노드만 센다. 주석, 재경유, 함수의 경계, 접은 노드는 세지 않는다. 자세와 상관없어 건너뛴 노드는
 // 옮긴 것이다.
 struct ExchangeControlRigNodes {

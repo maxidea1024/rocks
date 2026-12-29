@@ -65,6 +65,12 @@
     "LevelEditor.Commands.InvertSelectionToolTip": {
       "source": "Inverts the current selection"
     },
+    "LevelEditor.Commands.KeepSimulationChanges": {
+      "source": "Keep Simulation Changes"
+    },
+    "LevelEditor.Commands.KeepSimulationChangesToolTip": {
+      "source": "Saves the changes made to this actor in Simulate mode to the actor's default state."
+    },
     "LevelEditor.Commands.SelectAllDescendants": {
       "source": "Select All Descendants"
     },
@@ -131,6 +137,212 @@
     "LevelEditor.Commands.ToggleSelectedVisibilityToolTip": {
       "source": "Hides or shows the selected items"
     },
+    "LevelEditor.DeleteReferenced.Message": {
+      "source": "The level script refers to {Count, plural, one {an actor} other {# actors}} you are deleting:",
+      "note": "Followed by one line for each reference.",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "LevelEditor.DeleteReferenced.More": {
+      "source": "and {Count} more"
+    },
+    "LevelEditor.DeleteReferenced.Question": {
+      "source": "These references will be cleared. Delete anyway?"
+    },
+    "LevelEditor.DeleteReferenced.Title": {
+      "source": "Delete Referenced Actor"
+    },
+    "LevelEditor.DeleteReferenced.Unread": {
+      "source": "Some values of the level script could not be read. They may refer to what you are deleting."
+    },
+    "LevelEditor.DeleteReferenced.UnreadQuestion": {
+      "source": "Delete anyway?"
+    },
+    "LevelEditor.DeleteReferenced.Use": {
+      "source": "{Actor} ({Field})",
+      "note": "Field: the level script field that refers to Actor."
+    },
+    "LevelEditor.KeepSimulationChanges.ActorUpdated": {
+      "source": "Saved state for {Actor} ({Count, plural, one {# property} other {# properties}})",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "LevelEditor.KeepSimulationChanges.ActorsUpdated": {
+      "source": "Saved state for {Actors} actors ({Count, plural, one {# property} other {# properties}})",
+      "args": {
+        "Count": "number"
+      }
+    },
+    "LevelEditor.KeepSimulationChanges.NothingUpdated": {
+      "source": "No properties were copied"
+    },
+    "LevelEditor.LevelScript.AddEvent.NoEvents": {
+      "source": "The actor has no events."
+    },
+    "LevelEditor.LevelScript.AddReference.Add": {
+      "source": "Add"
+    },
+    "LevelEditor.LevelScript.AddReference.BadName": {
+      "source": "Use only English letters and digits. The name must start with a capital letter."
+    },
+    "LevelEditor.LevelScript.AddReference.CannotWait": {
+      "source": "The level script field {Field} was added, but the editor can't set it. Set it in Details after the script compiles."
+    },
+    "LevelEditor.LevelScript.AddReference.LevelChanged": {
+      "source": "The level or the actor changed while the dialog was open. Try again."
+    },
+    "LevelEditor.LevelScript.AddReference.NativeScript": {
+      "source": "The level script is a C++ class. Only Sparks level scripts can be edited here."
+    },
+    "LevelEditor.LevelScript.AddReference.NoFile": {
+      "source": "The project has no Sparks file for the class {Class}."
+    },
+    "LevelEditor.LevelScript.AddReference.NoLevel": {
+      "source": "Select an actor of the open level."
+    },
+    "LevelEditor.LevelScript.AddReference.NoScript": {
+      "source": "The level has no level script. Create one with Open Level Script in the Sparks menu."
+    },
+    "LevelEditor.LevelScript.AddReference.NoType": {
+      "source": "The level script can't use the class of {Actor} or any of its base classes."
+    },
+    "LevelEditor.LevelScript.AddReference.ReadOnly": {
+      "source": "The level is read-only."
+    },
+    "LevelEditor.LevelScript.AddReference.ReviewName": {
+      "source": "The actor's name has characters a field name can't use. Check the name."
+    },
+    "LevelEditor.LevelScript.AddReference.Title": {
+      "source": "Add Reference to Level Script"
+    },
+    "LevelEditor.LevelScript.AddReference.Tryout": {
+      "source": "Stop the Tryout to edit the level script."
+    },
+    "LevelEditor.LevelScript.Added": {
+      "source": "The level script was added to the level"
+    },
+    "LevelEditor.LevelScript.BadBase": {
+      "source": "The Default Level Script Class in the project settings can't be used: {Reason}."
+    },
+    "LevelEditor.LevelScript.BaseInCorePackage": {
+      "source": "The default level script class {Base} is a Sparks class, and the core package {Package} cannot derive from Sparks classes. Use a C++ class as the default, or change the package to the full profile."
+    },
+    "LevelEditor.LevelScript.BaseNotDependency": {
+      "source": "The default level script class {Base} is in the package {BasePackage}. Add {BasePackage} to the dependencies of the package {Package}."
+    },
+    "LevelEditor.LevelScript.BaseNotExtensible": {
+      "source": "The default level script class {Base} cannot be extended in Sparks. Choose a class that Sparks can see and derive from, and that has no abstract functions."
+    },
+    "LevelEditor.LevelScript.BaseNotOpen": {
+      "source": "The default level script class {Base} cannot be derived from. Declare it as an open class."
+    },
+    "LevelEditor.LevelScript.Blocked": {
+      "source": "Reopen the level to apply the compiled scripts."
+    },
+    "LevelEditor.LevelScript.CannotAddReference": {
+      "source": "Could not edit the level script"
+    },
+    "LevelEditor.LevelScript.CannotAssign": {
+      "source": "The class {Class} could not be added to the level ({Error})."
+    },
+    "LevelEditor.LevelScript.CannotOpen": {
+      "source": "Could not open the level script"
+    },
+    "LevelEditor.LevelScript.CompileCancelled": {
+      "source": "The Sparks compile was cancelled. Save a script to compile again."
+    },
+    "LevelEditor.LevelScript.CompileFailed": {
+      "source": "The Sparks scripts do not compile. Fix the errors and save."
+    },
+    "LevelEditor.LevelScript.Create.BadName": {
+      "source": "Use only English letters and digits. The name and each folder must start with a capital letter."
+    },
+    "LevelEditor.LevelScript.Create.ChoosePackage": {
+      "source": "The project has several Sparks packages. Choose where to create the script."
+    },
+    "LevelEditor.LevelScript.Create.Create": {
+      "source": "Create"
+    },
+    "LevelEditor.LevelScript.Create.EmptyName": {
+      "source": "Enter a name."
+    },
+    "LevelEditor.LevelScript.Create.Name": {
+      "source": "Name:"
+    },
+    "LevelEditor.LevelScript.Create.NewPackage": {
+      "source": "The project has no Sparks package. A new one is created in the Scripts folder."
+    },
+    "LevelEditor.LevelScript.Create.NewPackageReviewName": {
+      "source": "The project has no Sparks package. A new one is created in the Scripts folder. Check the name too. The level's path has characters a script name can't use."
+    },
+    "LevelEditor.LevelScript.Create.Package": {
+      "source": "Package:"
+    },
+    "LevelEditor.LevelScript.Create.ReviewName": {
+      "source": "The level's path has characters a script name can't use. Check the name."
+    },
+    "LevelEditor.LevelScript.Create.Title": {
+      "source": "Create Level Script"
+    },
+    "LevelEditor.LevelScript.Error": {
+      "source": "An error occurred ({Error})."
+    },
+    "LevelEditor.LevelScript.Field.ActorGone": {
+      "source": "The actor {Actor} is no longer in the level."
+    },
+    "LevelEditor.LevelScript.Field.Done": {
+      "source": "The level script field {Field} is set to {Actor}"
+    },
+    "LevelEditor.LevelScript.Field.Failed": {
+      "source": "Could not set the level script field {Field}"
+    },
+    "LevelEditor.LevelScript.Field.NotEditable": {
+      "source": "The compiled field {Field} is not an ''@edit'' reference, so the editor can't set it."
+    },
+    "LevelEditor.LevelScript.Field.Rejected": {
+      "source": "The field does not accept {Actor} ({Error})."
+    },
+    "LevelEditor.LevelScript.Field.Unreadable": {
+      "source": "The field could not be read ({Error})."
+    },
+    "LevelEditor.LevelScript.Field.Waiting": {
+      "source": "Waiting for the level script field {Field} to compile"
+    },
+    "LevelEditor.LevelScript.FileRejected": {
+      "source": "The level script could not be made because it would not compile. {Reason}"
+    },
+    "LevelEditor.LevelScript.LevelChanged": {
+      "source": "The level changed while the dialog was open. Open the level script again."
+    },
+    "LevelEditor.LevelScript.NoFile": {
+      "source": "The project has no Sparks file for the class {Class}. A C++ class is edited in its own project."
+    },
+    "LevelEditor.LevelScript.NoPackage": {
+      "source": "The level belongs to {Folder}, which has no Sparks package. Add a SparksPackage.json5 there first."
+    },
+    "LevelEditor.LevelScript.NoProject": {
+      "source": "No project is open."
+    },
+    "LevelEditor.LevelScript.NotLevelScript": {
+      "source": "The class {Class} does not derive from LevelScript."
+    },
+    "LevelEditor.LevelScript.PackageGone": {
+      "source": "The Sparks package {Package} is no longer there."
+    },
+    "LevelEditor.LevelScript.PackageMade": {
+      "source": "{Problem} The new Sparks package {Folder} was kept."
+    },
+    "LevelEditor.LevelScript.Refused": {
+      "source": "The compiled scripts could not be applied. The Output Log has the reason."
+    },
+    "LevelEditor.LevelScript.Waiting": {
+      "source": "Waiting for the level script to compile"
+    },
+    "LevelEditor.LevelScript.WriteFailed": {
+      "source": "{File} could not be written ({Error})."
+    },
     "LevelEditor.MainMenu.Select": {
       "source": "Select"
     },
@@ -140,8 +352,29 @@
     "LevelEditor.MainMenu.Select.Hierarchy": {
       "source": "Hierarchy"
     },
+    "LevelEditor.Modes.ActivationFailed": {
+      "source": "The {Mode} mode could not be started"
+    },
+    "LevelEditor.Modes.Category": {
+      "source": "Editor Modes"
+    },
+    "LevelEditor.Modes.Combo": {
+      "source": "{Mode} Mode"
+    },
+    "LevelEditor.Modes.CommandToolTip": {
+      "source": "Activate Mode: {Mode}"
+    },
+    "LevelEditor.Modes.NoSettings": {
+      "source": "This mode has no settings."
+    },
+    "LevelEditor.Modes.PanelFailed": {
+      "source": "The settings of this mode could not be shown: {Reason}"
+    },
     "LevelEditor.Outliner.ActorOptions": {
       "source": "Actor Options"
+    },
+    "LevelEditor.Outliner.ActorPreview": {
+      "source": "Preview"
     },
     "LevelEditor.Outliner.AssetOptions": {
       "source": "Asset Options"
@@ -175,6 +408,9 @@
     },
     "LevelEditor.Outliner.VisibilityMenu.World": {
       "source": "World"
+    },
+    "LevelEditor.Panel.Modes": {
+      "source": "Modes"
     },
     "LevelEditor.Panel.Outliner": {
       "source": "Outliner"
@@ -224,8 +460,17 @@
     "LevelEditor.Sparks.DirectorToolTip": {
       "source": "Select the GameDirector class for the world"
     },
+    "LevelEditor.Sparks.LevelScripts": {
+      "source": "Level Scripts"
+    },
     "LevelEditor.Sparks.None": {
       "source": "None"
+    },
+    "LevelEditor.Sparks.OpenLevelScript": {
+      "source": "Open Level Script"
+    },
+    "LevelEditor.Sparks.OpenLevelScriptToolTip": {
+      "source": "Edit the level script for the current level"
     },
     "LevelEditor.Sparks.ProjectDirectorToolTip": {
       "source": "Select the GameDirector class for the project"
@@ -263,17 +508,98 @@
     "LevelEditor.TryoutViewportToolbar.SettingsToolTip": {
       "source": "Viewport-related settings"
     },
+    "LevelEditor.Viewport.MissingTexelStates": {
+      "source": "Lightmap texel states are missing. Build lighting on this computer to see them."
+    },
+    "LevelEditor.Viewport.NoGameLevel": {
+      "source": "The game has no level open."
+    },
     "LevelEditor.Viewport.NoLevel": {
       "source": "Open a level to view it here."
     },
     "LevelEditor.Viewport.NoScene": {
       "source": "Scene rendering needs the editor asset source"
     },
+    "LevelEditor.Viewport.NoVirtualTexture": {
+      "source": "No virtual texture"
+    },
+    "LevelEditor.Viewport.OverlapFive": {
+      "source": "5 lights: 1 without a shadow map channel"
+    },
+    "LevelEditor.Viewport.OverlapFour": {
+      "source": "4 lights"
+    },
+    "LevelEditor.Viewport.OverlapNone": {
+      "source": "0 lights"
+    },
+    "LevelEditor.Viewport.OverlapOne": {
+      "source": "1 light"
+    },
+    "LevelEditor.Viewport.OverlapSix": {
+      "source": "6 lights: 2 without a shadow map channel"
+    },
+    "LevelEditor.Viewport.OverlapThree": {
+      "source": "3 lights"
+    },
+    "LevelEditor.Viewport.OverlapTwo": {
+      "source": "2 lights"
+    },
+    "LevelEditor.Viewport.PageLevelFive": {
+      "source": "Mip level 5 or 11"
+    },
+    "LevelEditor.Viewport.PageLevelFour": {
+      "source": "Mip level 4 or 10"
+    },
+    "LevelEditor.Viewport.PageLevelOne": {
+      "source": "Mip level 1 or 7"
+    },
+    "LevelEditor.Viewport.PageLevelThree": {
+      "source": "Mip level 3 or 9"
+    },
+    "LevelEditor.Viewport.PageLevelTwo": {
+      "source": "Mip level 2 or 8"
+    },
+    "LevelEditor.Viewport.PageLevelZero": {
+      "source": "Mip level 0, 6 or 12"
+    },
     "LevelEditor.Viewport.RebuildLighting": {
       "source": "LIGHTING NEEDS TO BE REBUILT ({N, plural, one {# unbuilt object} other {# unbuilt objects}})",
       "args": {
         "N": "number"
       }
+    },
+    "LevelEditor.Viewport.ResidencyOne": {
+      "source": "1 mip level missing"
+    },
+    "LevelEditor.Viewport.ResidencyReady": {
+      "source": "All detail loaded"
+    },
+    "LevelEditor.Viewport.ResidencyThree": {
+      "source": "3 or more mip levels missing"
+    },
+    "LevelEditor.Viewport.ResidencyTwo": {
+      "source": "2 mip levels missing"
+    },
+    "LevelEditor.Viewport.TexelBorder": {
+      "source": "Border"
+    },
+    "LevelEditor.Viewport.TexelEmpty": {
+      "source": "Empty"
+    },
+    "LevelEditor.Viewport.TexelInvalid": {
+      "source": "Invalid"
+    },
+    "LevelEditor.Viewport.TexelNoLightmap": {
+      "source": "No lightmap"
+    },
+    "LevelEditor.Viewport.TexelUnknown": {
+      "source": "Unknown"
+    },
+    "LevelEditor.Viewport.TexelUnused": {
+      "source": "Unused"
+    },
+    "LevelEditor.Viewport.TexelValid": {
+      "source": "Valid"
     },
     "LevelEditor.ViewportToolbar.CoordinateSystem": {
       "source": "Coordinate System"
@@ -363,6 +689,9 @@
     "Outliner.Drop.FolderOnActor": {
       "source": "Cannot attach folders to actors"
     },
+    "Outliner.Drop.InGame": {
+      "source": "Actors cannot be moved while the game is running"
+    },
     "Outliner.Drop.Into": {
       "source": "Move into \"{Folder}\""
     },
@@ -375,6 +704,9 @@
     "Outliner.Drop.NoRoot": {
       "source": "The actor has no root component"
     },
+    "Outliner.Drop.OnLevelScript": {
+      "source": "Cannot attach to the level script"
+    },
     "Outliner.Drop.Onto": {
       "source": "{Target}. {Reason}"
     },
@@ -383,6 +715,9 @@
     },
     "Outliner.Drop.Self": {
       "source": "Cannot attach to itself"
+    },
+    "Outliner.Drop.Stays": {
+      "source": "{Name} always stays under {Parent}"
     },
     "Outliner.Folder.AllDescendants": {
       "source": "All Descendants"
@@ -431,6 +766,36 @@
       "args": {
         "Total": "number"
       }
+    },
+    "Outliner.LevelScript.AddEvent": {
+      "source": "Add Level Script Event"
+    },
+    "Outliner.LevelScript.AddEvent.ToolTip": {
+      "source": "Adds a handler for an event of this actor to the level script."
+    },
+    "Outliner.LevelScript.AddReference": {
+      "source": "Add Reference to Level Script"
+    },
+    "Outliner.LevelScript.AddReference.ToolTip": {
+      "source": "Adds a field for this actor to the level script and sets it to this actor."
+    },
+    "Outliner.LevelScript.Edit": {
+      "source": "Edit Level Script"
+    },
+    "Outliner.LevelScript.Edit.ToolTip": {
+      "source": "Opens the level script in the source code editor."
+    },
+    "Outliner.LevelScript.Label": {
+      "source": "Level Script"
+    },
+    "Outliner.LevelScript.Remove": {
+      "source": "Remove Level Script"
+    },
+    "Outliner.LevelScript.Remove.ToolTip": {
+      "source": "Removes the level script and its values from this level. The script file is kept."
+    },
+    "Outliner.LevelScript.ToolTip": {
+      "source": "The script that runs this level's events. Select it to edit its properties."
     },
     "Outliner.MoveTo": {
       "source": "Move To"
@@ -483,6 +848,18 @@
     "Outliner.Settings.ToolTip": {
       "source": "Outliner settings"
     },
+    "Outliner.Settings.Worlds": {
+      "source": "Worlds"
+    },
+    "Outliner.Settings.Worlds.Auto": {
+      "source": "Auto"
+    },
+    "Outliner.Settings.Worlds.Auto.ToolTip": {
+      "source": "Automatically pick the world to display based on context."
+    },
+    "Outliner.Settings.Worlds.Choose.ToolTip": {
+      "source": "Display actors for this world."
+    },
     "Outliner.Visibility.ToolTip": {
       "source": "Toggles the visibility of this object in the level editor."
     },
@@ -494,6 +871,12 @@
     },
     "Outliner.World.ToolTip": {
       "source": "The {Level} level. Double-click to edit World Settings."
+    },
+    "Outliner.World.TryoutLabel": {
+      "source": "{Level} (Tryout)"
+    },
+    "Outliner.World.TryoutPlayerLabel": {
+      "source": "{Level} (Tryout {Number})"
     },
     "Outliner.World.Type": {
       "source": "World"

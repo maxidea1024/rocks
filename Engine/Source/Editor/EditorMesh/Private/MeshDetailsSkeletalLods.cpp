@@ -4,6 +4,7 @@
 
 #include "EditorMeshLog.h"
 #include "MeshDetailsLayout.h"
+#include "MeshDetailsStoredGroupNames.h"
 #include "MeshFileImport.h"
 
 #include <EditorBackend/Documents/EditDocument.h>
@@ -40,21 +41,12 @@ constexpr TextLiteral RemoveGeometryToolTipText =
 constexpr float LodButtonGap = 4.0f;
 // 축소기가 있을 때 LOD Import 뒤에 더하는 행 수다(Number of LODs, Apply Changes).
 constexpr usize ReductionSettingRows = 2;
+// 늘 있는 행 수다(LOD Import, LOD Settings, Minimum LOD).
+constexpr usize FixedSettingRows = 3;
 // LOD 하나의 원본 자리 수다(source, bakedSource).
 constexpr usize SourcesPerLod = 2;
 
 } // namespace
-
-struct MeshDetailsLayout::StoredGroupNames {
-    explicit StoredGroupNames(Allocator& allocator) noexcept
-        : names(allocator), views(allocator), lods(allocator) {
-    }
-
-    // LOD마다 source, bakedSource 차례다.
-    Array<Array<String>> names;
-    Array<Array<StringView>> views;
-    Array<SkeletalLodGroupNames> lods;
-};
 
 // ---- 쓰기 ----
 
@@ -144,7 +136,8 @@ Result<void> MeshDetailsLayout::ReadStoredGroupNames(StoredGroupNames& out) noex
     return Result<void>::Success();
 }
 
-bool MeshDetailsLayout::EditSkeletalLods(StringView title, const SkeletalLodWrite& write) noexcept {
+bool MeshDetailsLayout::EditSkeletalLods(StringView title, const SkeletalLodWrite& write,
+                                         Span<const StringView> extraFields) noexcept {
     StoredGroupNames groups(allocator_);
     if (auto read = ReadStoredGroupNames(groups); !read) {
         Warn("read the sections of the LODs", read.Error());
@@ -152,13 +145,23 @@ bool MeshDetailsLayout::EditSkeletalLods(StringView title, const SkeletalLodWrit
     }
 
     // 천은 LOD마다 lodMap 칸과 바인딩을 가진다. 천이 없으면 고칠 것도 없다.
-    const StringView fields[] = {"sourceLods", "sectionInfo", "clothing"};
-    const usize fieldCount = shape_.cloths.IsEmpty() ? 2 : 3;
+    Array<StringView> fields(allocator_);
+    bool listed = fields.TryPushBack("sourceLods") && fields.TryPushBack("sectionInfo") &&
+                  fields.TryAppend(extraFields);
+    if (listed && !shape_.cloths.IsEmpty()) {
+        listed = fields.TryPushBack("clothing").IsOk();
+    }
+
+    if (!listed) {
+        Warn("change the LODs", ErrorCode::OutOfMemory);
+        return false;
+    }
+
     Array<LostClothBinding> lost(allocator_);
     Array<Name> lostNames(allocator_);
     // 편집의 알림이 창을 닫을 수 있으므로 쓴 뒤에 볼 것은 미리 얻는다.
     NamePool& names = *document_->History().Registry().Names();
-    if (!Edit(Span<const StringView>(fields, fieldCount), title,
+    if (!Edit(fields.View(), title,
               MeshVisitor::CreateLambda([&](const MeshView& view) noexcept -> Result<bool> {
                   auto written = write.Execute(*view.skeletalMesh, groups.lods.View(), lost);
                   if (!written) {
@@ -184,7 +187,6 @@ bool MeshDetailsLayout::EditSkeletalLods(StringView title, const SkeletalLodWrit
 }
 
 bool MeshDetailsLayout::ApplySkeletalChanges() noexcept {
-    // 쓰는 동안 오는 문서 알림이 모은 값을 줄이므로(DropStaleSettings) 따로 복사해 쓴다.
     Array<SkeletalMeshLodChange> changes(allocator_);
     for (const StagedSettings& staged : stagedSettings_) {
         SkeletalMeshLodChange change;
@@ -201,7 +203,7 @@ bool MeshDetailsLayout::ApplySkeletalChanges() noexcept {
         lodCount = stagedLodCount_.Value().value;
     }
 
-    applying_ = ApplyScope::Lods;
+    writing_ = true;
     const bool applied = EditSkeletalLods(
         "Apply Changes",
         SkeletalLodWrite::CreateLambda([&](SkeletalMesh& mesh,
@@ -210,13 +212,17 @@ bool MeshDetailsLayout::ApplySkeletalChanges() noexcept {
             return ApplySkeletalMeshLodSettings(
                 mesh, {.lodCount = lodCount, .changes = changes.View(), .groups = groups}, lost);
         }));
-    applying_.Reset();
+    writing_ = false;
     if (!applied) {
+        // 편집이 메시를 되돌렸으므로 모은 값은 남는다.
+        ReadMesh(SlotEdit{});
         return false;
     }
 
-    // 문서 알림이 메시를 다시 읽지 못했어도 칸은 적용한 값을 보인다.
     ClearStagedLods();
+    ReadMesh(SlotEdit{});
+
+    // 메시를 다시 읽지 못했어도 칸은 적용한 값을 보인다.
     for (const SkeletalMeshLodChange& change : changes) {
         if (change.lod < shape_.lods.Size()) {
             shape_.lods[change.lod].settings.skeletalReduction = change.reduction;
@@ -231,13 +237,17 @@ bool MeshDetailsLayout::ApplySkeletalChanges() noexcept {
 
 Result<void> MeshDetailsLayout::AddSkeletalLodSettings(InspectorLayoutBuilder& layout,
                                                        usize& rowsLeft) noexcept {
-    const usize needed = 1 + (reductionAvailable_ ? ReductionSettingRows : 0);
+    // 기본 행은 에셋이 정하는 값도 고치게 하므로 자리가 모자라도 숨긴다.
+    if (auto hidden = HideLodSettingsFields(layout); !hidden) {
+        return hidden;
+    }
+
+    const usize needed = FixedSettingRows + (reductionAvailable_ ? ReductionSettingRows : 0);
     if (rowsLeft < needed) {
-        Log::Warning(
-            LogEditorMesh,
-            "The mesh details cannot show LOD Import and the number of LODs: the panel has "
-            "{Room} rows left",
-            rowsLeft);
+        Log::Warning(LogEditorMesh,
+                     "The mesh details cannot show LOD Import and the other LOD settings: the "
+                     "panel has {Room} rows left",
+                     rowsLeft);
         return Result<void>::Success();
     }
 
@@ -247,14 +257,15 @@ Result<void> MeshDetailsLayout::AddSkeletalLodSettings(InspectorLayoutBuilder& l
         added = layout.AddCustomRow(LodSettingsCategory, MakeLodImportRow());
     }
 
-    if (!added || !reductionAvailable_) {
-        return added;
+    if (added && reductionAvailable_) {
+        added = layout.AddCustomRow(LodSettingsCategory, MakeLodCountRow());
+        if (added) {
+            added =
+                layout.AddCustomRow(LodSettingsCategory, MakeApplyRow(ApplyPlace::LodSettings, 0));
+        }
     }
 
-    added = layout.AddCustomRow(LodSettingsCategory, MakeLodCountRow());
-    return added
-               ? layout.AddCustomRow(LodSettingsCategory, MakeApplyRow(ApplyPlace::LodSettings, 0))
-               : Move(added);
+    return added ? AddLodSettingsAssetRows(layout) : Move(added);
 }
 
 // ---- LOD 단추 행 ----

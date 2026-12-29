@@ -15,7 +15,7 @@ namespace rocks {
 
 // 짝지은 사슬마다 원본의 굽은 모양을 대상에 준다(Docs/Design/PoseRetarget 3.2–3.5절 — UE
 // FIKRetargetFKChainsOp).
-class ChainRetargetStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API ChainRetargetStep final : public RetargetStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetStep>> Make(Span<const RetargetChainSettings> settings,

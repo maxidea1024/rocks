@@ -43,7 +43,8 @@ struct BakeScene {
         : meshes(allocator), instances(allocator), instanceMaterials(allocator),
           allocations(allocator), materialCombos(allocator), materialSurfaces(allocator),
           instanceSurfaces(allocator), lights(allocator), shadowChannels(allocator),
-          importanceVolumes(allocator), densityVolumes(allocator), portals(allocator) {
+          importanceVolumes(allocator), densityVolumes(allocator), portals(allocator),
+          bakedLevels(allocator) {
     }
 
     BakeSceneSettings settings;
@@ -63,6 +64,9 @@ struct BakeScene {
     Array<BakeImportanceVolume> importanceVolumes;
     Array<BakeDensityVolume> densityVolumes;
     Array<BakePortal> portals;
+    // 이번에 결과를 게시할 Level의 번호다(BakeInstance::level, 오름차순). 볼륨 라이트맵은 이
+    // Level의 벽돌에 필요한 표본만 뽑는다.
+    Array<uint32> bakedLevels;
 
     Allocator& GetAllocator() const noexcept {
         return meshes.GetAllocator();

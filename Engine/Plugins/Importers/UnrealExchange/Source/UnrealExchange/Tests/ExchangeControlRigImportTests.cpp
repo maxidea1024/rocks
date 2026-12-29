@@ -6,7 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <UnrealExchange/UnrealControlRigImporter.h>
 
-// 교환 Control Rig를 명령으로 임포트하는 시험이다(Docs/Design/UnrealExchange 27.5절): 새 임포트,
+// 교환 Control Rig를 명령으로 임포트하는 시험이다(Docs/Design/UnrealExchange 28.5절): 새 임포트,
 // 재임포트, 깨진 문서, 없는 의존.
 using namespace rocks;
 using namespace rocks::exchange_test;

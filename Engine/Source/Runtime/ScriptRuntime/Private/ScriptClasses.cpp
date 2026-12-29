@@ -3737,9 +3737,11 @@ struct ScriptClassOps {
                           "the default root component type is not a registered concrete class");
         }
 
-        // 사용자가 그 이름을 뿌리가 될 수 없는 필드에 쓰면 도구 이름이 겹친다.
+        // 사용자가 그 이름을 뿌리가 될 수 없는 필드에 쓰면 도구 이름이 겹친다(등록부처럼 대소문자를
+        // 무시한다).
         for (const FieldSchema& field : record.fields) {
-            if (StringView(field.name.Data(), field.name.Size()) == DefaultRootName) {
+            if (EqualsIgnoringAsciiCase(StringView(field.name.Data(), field.name.Size()),
+                                        DefaultRootName)) {
                 return refuse(ErrorCode::AlreadyExists,
                               "a field named 'DefaultSceneRoot' hides the default root component; "
                               "rename the field, or declare a SceneComponent");
@@ -4259,6 +4261,20 @@ struct ScriptClassOps {
 
         return record->runtime->InvokeOverride(*record, handle, function, frame);
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 버튼 함수 호출(55장 55.4절 13b-D5)이다.
+    static EditorButtonOutcome PressButton(const RuntimeExternalInstanceOps& self,
+                                           ObjectHandle handle, const Guid& function) noexcept {
+        const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
+        ScriptClassRecord* record = ClassForHandle(context, handle);
+        if (record == nullptr) {
+            return EditorButtonOutcome{false, ErrorCode::NotReady};
+        }
+
+        return record->runtime->PressEditorButton(*record, handle, function);
+    }
+#endif
 
     // 클래스 Tick 기본값이다(14절 EI3b1d): hook 종류(Tick·FixedTick·LateTick)마다 기반 사슬부터
     // 값마다 파생 지정이 이기고, Phase는 on Tick의 것이다. 엔진 Tick 설정은 객체 하나에 하나라
@@ -6958,6 +6974,14 @@ struct ScriptClassOps {
         // 타입 블록(35장 32.109절 f3b2-D3): 선언 이름과 자기 블록 필드의 선언 순서.
         record.typeEditor.displayName = schema.name;
         record.typeEditor.fieldOrder = record.editorOrder.View();
+        if (auto made = MakeScriptEditorButtons(bytecode, record.classIndex, className,
+                                                record.editorButtons, reason);
+            !made) {
+            runtime.session_.ReleaseInitialValues(record.initial);
+            return made;
+        }
+
+        record.typeEditor.buttons = record.editorButtons.View();
         schema.editor = &record.typeEditor;
 #endif
 
@@ -7009,6 +7033,9 @@ struct ScriptClassOps {
         ops.externalInstance.lifecycle = &Lifecycle;
         ops.externalInstance.overrides = &Overrides;
         ops.externalInstance.invoke = &Invoke;
+#if ROCKS_WITH_EDITOR_DATA
+        ops.externalInstance.pressButton = &PressButton;
+#endif
         if (auto ticks = ResolveTickDefaults(record, bytecode, entry, className, reason); !ticks) {
             runtime.session_.ReleaseInitialValues(record.initial);
             return ticks;

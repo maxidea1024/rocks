@@ -51,10 +51,13 @@ enum class IgnisDiagnosticCode : uint16 {
     BakeRefused = 39,
     PublishFailed = 40,
     StreamingCellsUnavailable = 41,
+    VolumeCellSizeIncreased = 42,
+    VolumeDoesNotMatchMainLevel = 43,
+    TexelMarksNotWritten = 44,
 };
 
 // 가장 큰 진단 번호다(4.6절 테이블의 끝).
-inline constexpr uint16 IgnisDiagnosticCodeMax = 41;
+inline constexpr uint16 IgnisDiagnosticCodeMax = 44;
 
 // 비워 둔 번호다(하늘 capture가 구름을 넣기 전에 쓰던 진단). 다시 쓰지 않는다.
 inline constexpr uint16 IgnisRetiredDiagnosticCode = 8;

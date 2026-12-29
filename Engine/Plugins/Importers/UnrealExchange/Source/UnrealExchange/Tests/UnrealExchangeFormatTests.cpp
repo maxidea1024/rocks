@@ -19,7 +19,7 @@ TEST(UnrealExchange_BundleFormatVersion) {
     CHECK(UnrealImportMaxDepth == 256);
 }
 
-// 교환 클래스 23개의 이름 왕복, 범위 밖 이름, 텍스처·머티리얼 계열 분류.
+// 모든 교환 클래스의 이름 왕복, 범위 밖 이름, 텍스처·머티리얼 계열 분류.
 TEST(UnrealExchange_ClassNames) {
     uint32 textures = 0;
     uint32 materials = 0;

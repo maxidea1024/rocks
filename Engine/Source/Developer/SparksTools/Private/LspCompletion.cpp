@@ -4,9 +4,9 @@
 #include <SparksCompiler/Lexer.h>
 #include "LspServer.h"
 
-// 자동완성 후보 모으기다(Docs/Design/SparksTools.ko.md 11.6절). 구멍 식별자를 넣은 snapshot
-// 컴파일의 결과에서 구멍 토큰의 자리(앞 토큰·노드)로 후보 종류를 정하고, 접두로 거른 뒤 순위·이름
-// 순으로 정렬한다.
+// 자동완성 후보 모으기다(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.6절). 구멍 식별자를
+// 넣은 snapshot 컴파일의 결과에서 구멍 토큰의 자리(앞 토큰·노드)로 후보 종류를 정하고, 접두로 거른
+// 뒤 순위·이름 순으로 정렬한다.
 namespace rocks::sparks::tools::detail {
 
 namespace {

@@ -7,10 +7,13 @@
 #define MATERIAL_PASS_SHADOW_DEPTH 1
 // 정점 입력 Polyte가 타일 대신 삼각형을 그린다.
 #define MESH_PASS_POLYTE_RASTER 1
+// View 상수는 화면의 것이지만 이 pass의 결과에는 시간 누적이 없다. 가상 텍스처의 두 level을 섞는다.
+#define MATERIAL_PASS_BLENDS_VIRTUAL_TEXTURE_LEVELS 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteClusterListParameters.rsh"
-#include "/Engine/Private/BasePass/MeshPassPolyteCorner.rsh"
 #include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
+#define MESH_PASS_POLYTE_CLIP_POSITION(translated) ShadowDepthClipPosition(translated)
+#include "/Engine/Private/BasePass/MeshPassPolyteCorner.rsh"
 
 // TEXCOORD15는 이 pass에서 비어 있다(StaticMeshVertexInput.rsh의 배치).
 struct PolyteShadowMaterialVaryings {
@@ -32,13 +35,23 @@ PolyteShadowMaterialVaryings PolyteShadowMaterialVertex(uint vertexId : SV_Verte
     varyings.position = MeshPassPolyteNoPosition();
 #endif
     if (corner.visible) {
+#if MESH_PASS_POLYTE_DISPLACED
+        const float3 translated = corner.vertex.translatedWorldPosition;
+        const float4 clip = ShadowDepthClipPosition(translated);
+#if MATERIAL_USES_OPACITY_MASK
+        varyings.vertex = corner.vertex;
+        varyings.vertex.position = clip;
+#endif
+#else
         const VertexInputIntermediates intermediates = VertexInputGetIntermediates(corner.input, corner.row);
         MaterialVertexResult result;
         const float3 translated = MeshPassMaterialTranslatedPosition(corner.input, intermediates, result);
         const float4 clip = ShadowDepthClipPosition(translated);
 #if MATERIAL_USES_OPACITY_MASK
         varyings.vertex = VertexInputGetVaryings(corner.input, intermediates, result, translated, clip);
-#else
+#endif
+#endif
+#if !MATERIAL_USES_OPACITY_MASK
         varyings.position = clip;
         varyings.translatedWorldPosition = translated;
 #endif

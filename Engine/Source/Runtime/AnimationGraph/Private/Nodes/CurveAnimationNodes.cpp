@@ -5,6 +5,7 @@
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodePinList.h>
+#include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/AnimationUpdateContext.h>
 #include <AnimationGraph/Nodes/AnimationModifyCurvesProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationModifyCurvesProperties.h>
@@ -25,7 +26,7 @@ namespace {
 
 constexpr StringView PoseCurveCategory = "Poses|Curves";
 
-constexpr usize MaxModifiedCurves = 32;
+constexpr usize MaxModifiedCurves = AnimationMaxModifiedCurves;
 constexpr usize MaxRemovedCurves = 256;
 
 constexpr IndexedPinNames CurveValueKeys("Value");

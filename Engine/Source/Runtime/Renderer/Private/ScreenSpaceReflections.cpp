@@ -447,7 +447,7 @@ bool ComputeScreenSpaceReflectionReference(const ScreenSpaceReflectionSetup& set
             const double alpha = roughness * roughness;
             const double stepOffset =
                 static_cast<double>(detail::ScreenRayInterleavedGradientNoise(
-                    static_cast<float>(svX), static_cast<float>(svY), inputs.frameIndexMod8)) -
+                    static_cast<float>(svX), static_cast<float>(svY), inputs.noiseFrame)) -
                 0.5;
             const Vec3d mirror = n * (2.0 * Dot(v, n)) - v;
             uint32 steps = settings.steps;
@@ -456,7 +456,7 @@ bool ComputeScreenSpaceReflectionReference(const ScreenSpaceReflectionSetup& set
             double a = 0.0;
             if (rays > 1) {
                 uint32 random[2] = {};
-                Rand3DPcg16(x, y, static_cast<int32>(inputs.frameIndexMod8), random);
+                Rand3DPcg16(x, y, static_cast<int32>(inputs.noiseFrame), random);
                 Vec3d basis[3];
                 TangentBasis(n, basis);
                 const Vec3d tangentV(Dot(basis[0], v), Dot(basis[1], v), Dot(basis[2], v));
@@ -551,9 +551,8 @@ ForwardScreenSpaceReflectionSetup ComputeForwardScreenSpaceReflectionSetup(
                                         ForwardScreenSpaceReflectionMaxRoughnessLimit);
     setup.fadeScale = 2.0f / setup.roughnessCutoff;
     setup.noiseIndex =
-        inputs.temporalAA
-            ? static_cast<uint32>(inputs.frameIndex % ForwardScreenSpaceReflectionNoiseCycle)
-            : 0u;
+        inputs.temporalAA ? static_cast<uint32>(inputs.frameIndex % ScreenSpaceReflectionNoiseCycle)
+                          : 0u;
     const float extentX = static_cast<float>(inputs.historyExtent.x);
     const float extentY = static_cast<float>(inputs.historyExtent.y);
     const float halfX = static_cast<float>(inputs.historyRectSize.x) * 0.5f;

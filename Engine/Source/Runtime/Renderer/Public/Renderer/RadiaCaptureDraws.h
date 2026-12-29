@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -13,15 +14,28 @@ namespace rocks::render {
 class GpuScene;
 class PolyteRowSource;
 class RadiaScene;
+class RenderMaterialTable;
 class RenderScene;
 
 // Polyte로 찍는 페이지의 상한이다. 페이지 하나가 culling view 하나이고, culling 한 번이 받는 수와
 // 같다.
 inline constexpr uint32 RadiaMaxPolytePages = 4096;
 
-// 한 인스턴스의 카드들을 찍는 그리기 묶음이다.
+// 지형 카드의 LOD 블록이 없다는 값이다.
+inline constexpr uint32 NoRadiaTerrainLodBlock = NumericLimits<uint32>::Max();
+
+// 지형 카드를 그리는 데 필요한 값이다. 하나라도 없으면 지형 카드를 다음 프레임에 다시 찍는다.
+struct RadiaCaptureTerrain {
+    const RenderMaterialTable* materials = nullptr;
+    // 모든 칸이 0인 LOD 블록이다(Renderer::TerrainCardLodBlock).
+    uint32 lodBlock = NoRadiaTerrainLodBlock;
+};
+
+// 한 인스턴스나 지형 component의 카드들을 찍는 그리기 묶음이다.
 struct RadiaCaptureRow {
+    // 카드를 놓은 인스턴스다. terrain이면 row는 RenderTerrainTable의 행이고 slot은 0이다.
     SceneInstance instance;
+    bool terrain = false;
     // RadiaCaptureDraws::captures와 batches의 구간이다.
     uint32 firstCapture = 0;
     uint32 captureCount = 0;
@@ -32,7 +46,7 @@ struct RadiaCaptureRow {
     uint32 gpuRow = 0;
     uint32 firstBin = 0;
     uint32 binCount = 0;
-    // GPU Scene에 행이 아직 없어 그리지 못한다.
+    // GPU Scene에 행이 아직 없거나, 지형의 머티리얼이나 LOD 블록이 없어 그리지 못한다.
     bool pending = false;
 };
 
@@ -50,7 +64,7 @@ struct RadiaCaptureDraws {
           bins(allocator) {
     }
 
-    // RadiaSurfaceCache::Captures의 번호를 인스턴스 순서로 늘어놓은 것이다.
+    // RadiaSurfaceCache::Captures의 번호를 인스턴스 순서로 늘어놓은 것이다. 지형은 메시 뒤다.
     Array<uint32> captures;
     Array<RadiaCaptureRow> rows;
     // 셰이더가 읽는 GPU 행 번호 목록이다(InstanceBatches.h).
@@ -67,7 +81,7 @@ struct RadiaCaptureDraws {
 ROCKS_RENDERER_API Result<void>
 BuildRadiaCaptureDraws(const RadiaScene& radiaScene, const RenderScene& scene,
                        const GpuScene& gpuScene, const PolyteRowSource* polyte, Allocator& scratch,
-                       RadiaCaptureDraws& out,
-                       uint32 maxPolytePages = RadiaMaxPolytePages) noexcept;
+                       RadiaCaptureDraws& out, uint32 maxPolytePages = RadiaMaxPolytePages,
+                       const RadiaCaptureTerrain& terrain = {}) noexcept;
 
 } // namespace rocks::render

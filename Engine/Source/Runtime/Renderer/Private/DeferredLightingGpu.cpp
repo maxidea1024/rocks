@@ -63,10 +63,10 @@ struct DeferredLightingRecord {
 
 } // namespace
 
-bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelMask, bool hasGBufferD) noexcept {
+bool DeferredLightingUsesDefaultLitPixel(uint32 shadingModelMask, bool hasCustomData) noexcept {
     constexpr uint32 simpleModels = (1u << static_cast<uint32>(ShadingModel::DefaultLit)) |
                                     (1u << static_cast<uint32>(ShadingModel::Unlit));
-    return shadingModelMask != 0 && (shadingModelMask & ~simpleModels) == 0 && !hasGBufferD;
+    return shadingModelMask != 0 && (shadingModelMask & ~simpleModels) == 0 && !hasCustomData;
 }
 
 Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
@@ -371,6 +371,7 @@ Result<GraphTexture> CreateGBufferDEmptyTexture(RenderGraph& graph) noexcept {
     graphics::TextureDesc desc;
     desc.width = 1;
     desc.height = 1;
+    desc.dimension = graphics::TextureDimension::Texture2DArray;
     desc.format = RendererGBufferDFormat;
     desc.usage = graphics::TextureUsage::Sampled;
     auto texture = graph.CreateTexture(desc, "GBufferDEmpty");

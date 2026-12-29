@@ -80,6 +80,9 @@ private:
     // class symbol(선언 node)의 엔진 재정의·interface 구현 항목을 classNatives에 붙이고 stored의
     // 범위를 채운다(형식 21 — ScriptRuntime 41장 33.8.2). 실패하면 false(원인은 Fail).
     bool AppendClassNatives(uint32 symbol, uint32 node, BytecodeClass& stored) noexcept;
+    // class 선언 node(classes 번호 index)의 `@editorButton` 메서드를 editorButtons에 붙인다(형식 26
+    // — ScriptRuntime 55장 55.4절 13b-D3). 실패하면 false(원인은 Fail).
+    bool AppendEditorButtons(uint32 node, uint32 index) noexcept;
     // `@edit` 필드(symbol — module의 선언 declaration, owner 표의 번호 field)에 범위가 있으면
     // editRanges 항목을 붙인다(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1·D3). struct 멤버
     // 항목은 모았다가 EncodeDeclaredTypes 끝에 클래스 항목 뒤로 붙인다. 실패하면 false(원인은

@@ -98,6 +98,9 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
         // 데칼을 받지 않는 인스턴스는 마스크가 그대로다.
         {OpaqueMaterial, PlainInstanceFlags | RenderInstanceNoDecals, Seen | RayMaskOpaqueShadow,
          Front, RayGeometryCastShadow | RayGeometryNoDecals},
+        // holdout도 마스크를 바꾸지 않는다. 카메라 광선이 맞은 뒤에 view를 보고 정한다.
+        {OpaqueMaterial, PlainInstanceFlags | RenderInstanceAlphaHoldout,
+         Seen | RayMaskOpaqueShadow, Front, RayGeometryCastShadow | RayGeometryHoldout},
         {OpaqueMaterial, 0, 0, 0, 0},
         {MaskedMaterial, PlainInstanceFlags, Seen | RayMaskOpaqueShadow, Forced,
          RayGeometryMasked | RayGeometryCastShadow},
@@ -115,6 +118,11 @@ TEST(RaySceneInstances_MaskFollowsMaterialsAndFlags) {
          RayGeometryTranslucent | RayGeometryCastShadow},
         {AdditiveMaterial, PlainInstanceFlags, RayMaskTranslucent | PathRays, Forced,
          RayGeometryTranslucent},
+        // 광선의 그림자를 끈 머티리얼은 그림자 광선에만 보이지 않는다.
+        {UnshadowedMaterial, PlainInstanceFlags, Seen, Front, 0},
+        {UnshadowedTranslucentMaterial, PlainInstanceFlags, RayMaskTranslucent | PathRays, Forced,
+         RayGeometryTranslucent},
+        {UnshadowedMaterial, RenderInstanceCastShadow, 0, 0, 0},
         {SkyMaterial, PlainInstanceFlags, 0, 0, 0},
         // 물은 경로 추적 view에만 있다.
         {WaterMaterial, PlainInstanceFlags, 0, 0, 0},
@@ -178,6 +186,30 @@ TEST(RaySceneInstances_WaterIsSeenByPathRaysOnly) {
     CHECK(bench.instances.Records()[bench.FirstRecordOf(0) + 1].y == RayGeometryHidden);
 }
 
+// 가상 텍스처에만 그리는 물체를 다른 view가 보이라고 하면, 켜지 않은 경로 추적 view는 화면에서 나간
+// 광선에서만 뺀다(Docs/Design/VirtualTexture 8.2절).
+TEST(RaySceneInstances_VirtualTextureOnlyRowsHideFromCameraRays) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    const RenderVirtualTextureId texture{AssetId{Guid{0x5654, 1}}};
+    RenderInstanceAdd add = InstanceAddOf(0, TranslationOf(0.0));
+    add.desc.virtualTexture.textures = Span<const RenderVirtualTextureId>(&texture, 1);
+    add.desc.virtualTexture.mainPass = RenderVirtualTextureMainPass::Never;
+    bench.pathTraced = true;
+    REQUIRE(bench.Add(add) && bench.Add(InstanceAddOf(1, TranslationOf(200.0))));
+    // 보이라는 view가 있으면 게임의 플래그 그대로다.
+    CHECK(!bench.scene.UpdateVirtualTexturePrimitives(false, true));
+    REQUIRE(bench.Apply());
+    REQUIRE(bench.instances.Candidates().Size() == 2);
+    CHECK((bench.MaskOf(1) & RayMaskCamera) != 0);
+    CHECK(bench.MaskOf(0) == (bench.MaskOf(1) & ~uint32{RayMaskCamera}));
+
+    // 아무 view도 켜지 않으면 장면에서 빠진다.
+    CHECK(bench.scene.UpdateVirtualTexturePrimitives(false, false));
+    REQUIRE(bench.Apply());
+    CHECK(bench.instances.Candidates().Size() == 1);
+}
+
 // 표면 아래로 빛이 드나드는 구획은 경로 추적 view의 기록에만 적힌다(12.5절).
 TEST(RaySceneInstances_SubsurfaceIsMarkedForPathRaysOnly) {
     Bench bench;
@@ -217,6 +249,24 @@ TEST(RaySceneInstances_DecalFlagReachesTheRecords) {
         changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
         REQUIRE(bench.Apply(changes));
         const uint32 expected = RayGeometryCastShadow | (receives ? 0u : RayGeometryNoDecals);
+        CHECK(bench.instances.Records()[bench.FirstRecordOf(0)].y == expected);
+        CHECK(bench.instances.DirtyRecords().Size() == 1);
+    }
+}
+
+// holdout이 바뀌면 기록이 바뀐다(13.12절).
+TEST(RaySceneInstances_HoldoutFlagReachesTheRecords) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    REQUIRE(bench.Add(InstanceAddOf(0, TranslationOf(0.0))));
+    for (const bool holdout : {true, false}) {
+        bench.instances.MarkUploaded();
+        const RenderInstanceFlagsUpdate update{
+            InstanceId(0), PlainInstanceFlags | (holdout ? RenderInstanceAlphaHoldout : 0u)};
+        SceneChangeList changes;
+        changes.flagUpdates = Span<const RenderInstanceFlagsUpdate>(&update, 1);
+        REQUIRE(bench.Apply(changes));
+        const uint32 expected = RayGeometryCastShadow | (holdout ? RayGeometryHoldout : 0u);
         CHECK(bench.instances.Records()[bench.FirstRecordOf(0)].y == expected);
         CHECK(bench.instances.DirtyRecords().Size() == 1);
     }

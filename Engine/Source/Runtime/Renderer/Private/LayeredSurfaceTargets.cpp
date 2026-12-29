@@ -11,6 +11,10 @@ namespace rocks::render {
 
 static_assert(LayeredBasePassTargets == 1 + LayeredTargetWords + 1,
               "the layered base pass writes the scene color, the target words and the top layer");
+static_assert(LayeredStaticShadowTarget == LayeredBasePassTargets &&
+                  LayeredBasePassTargetsWithStaticShadow == LayeredStaticShadowTarget + 1 &&
+                  LayeredStaticShadowTarget == RendererGBufferETarget,
+              "both deferred storages write the static shadow channels to the same target");
 
 DeferredStorage SelectDeferredStorage(uint32 renderPaths, bool pixelStores,
                                       bool preferLayered) noexcept {
@@ -51,26 +55,36 @@ LayeredMaterialUse GetLayeredMaterialUse(uint32 shadingModels,
     return use;
 }
 
-uint32 LayeredSurfaceSlices(uint32 words) noexcept {
-    return LayeredExtraWordSlice + math::Max(words, LayeredTargetWords) - LayeredTargetWords;
+uint32 LayeredSurfaceSlices(uint32 words, bool staticShadow) noexcept {
+    return LayeredExtraWordSlice + math::Max(words, LayeredTargetWords) - LayeredTargetWords +
+           (staticShadow ? 1u : 0u);
 }
 
-void SetLayeredBasePassColorTargets(graphics::PipelineDesc& state) noexcept {
-    state.colorTargetCount = LayeredBasePassTargets;
+void SetLayeredBasePassColorTargets(graphics::PipelineDesc& state, bool staticShadowAttached,
+                                    bool staticShadowWritten) noexcept {
+    state.colorTargetCount =
+        staticShadowAttached ? LayeredBasePassTargetsWithStaticShadow : LayeredBasePassTargets;
     state.colorFormats[0] = RendererSceneColorFormat;
-    for (uint32 target = 1; target < LayeredBasePassTargets; ++target) {
+    for (uint32 target = 1; target < state.colorTargetCount; ++target) {
         state.colorFormats[target] = LayeredSurfaceFormat;
+    }
+
+    if (staticShadowAttached) {
+        state.blend[LayeredStaticShadowTarget].writeMask =
+            staticShadowWritten ? graphics::ColorWriteMask::All : graphics::ColorWriteMask::None;
     }
 }
 
 Result<LayeredSurfaceTargets> CreateLayeredSurfaceTargets(RenderGraph& graph, IntVec2 extent,
-                                                          uint32 words) noexcept {
+                                                          uint32 words,
+                                                          bool staticShadow) noexcept {
     if (extent.x <= 0 || extent.y <= 0) {
         return Result<LayeredSurfaceTargets>::Failure(ErrorCode::InvalidArgument);
     }
 
     LayeredSurfaceTargets targets;
-    targets.sliceCount = LayeredSurfaceSlices(words);
+    targets.sliceCount = LayeredSurfaceSlices(words, staticShadow);
+    targets.staticShadowSlice = staticShadow ? targets.sliceCount - 1 : 0;
     graphics::TextureDesc desc;
     desc.dimension = graphics::TextureDimension::Texture2DArray;
     desc.width = static_cast<uint32>(extent.x);
@@ -86,7 +100,9 @@ Result<LayeredSurfaceTargets> CreateLayeredSurfaceTargets(RenderGraph& graph, In
     targets.surface = surface.Value();
     graphics::TextureViewDesc storageDesc;
     storageDesc.firstSlice = LayeredStorageFirstSlice;
-    storageDesc.sliceCount = targets.sliceCount - LayeredStorageFirstSlice;
+    // 정적 그림자 장은 렌더 타깃이라 저장 view에서 뺀다.
+    const uint32 storageEnd = staticShadow ? targets.staticShadowSlice : targets.sliceCount;
+    storageDesc.sliceCount = storageEnd - LayeredStorageFirstSlice;
     storageDesc.mipCount = 1;
     storageDesc.access = graphics::ViewAccess::ReadWrite;
     auto storage = graph.CreateTextureView(targets.surface, storageDesc);

@@ -18,7 +18,7 @@ class AssetImportContext;
 
 namespace exchange_detail {
 
-// 임포트하는 조립 rig가 끼운 rig들이다(Docs/Design/UnrealExchange 27.12절). 그 rig들은 먼저
+// 임포트하는 조립 rig가 끼운 rig들이다(Docs/Design/UnrealExchange 28.12절). 그 rig들은 먼저
 // 임포트되었거나 프로젝트에 있다. 끼울 수 없는 것이 있어도 실패로 보지 않는다. 변환이 그 모듈을
 // 뺀다.
 //

@@ -16,6 +16,7 @@
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/File.h>
+#include <ReflectionTestFixtures/EditorButtonFixture.generated.h>
 #include <ReflectionTestFixtures/EditorMetaFixture.generated.h>
 #include <ReflectionTestFixtures/InterfaceFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionFixture.generated.h>
@@ -36,6 +37,8 @@ namespace metadata_text_gather_tests_file {
 namespace {
 
 using reflection_fixture::Bias;
+using reflection_fixture::EditorButtonChild;
+using reflection_fixture::EditorButtonTarget;
 using reflection_fixture::EditorMetaChild;
 using reflection_fixture::EditorMetaEntry;
 using reflection_fixture::EditorMetaFeatures;
@@ -64,6 +67,8 @@ constexpr usize GatherRootBytes = 160;
 struct GatherRegistry {
     GatherRegistry() : types(allocator) {
         CHECK(GeneratedType<EditorMetaMode>::Register(types));
+        CHECK(GeneratedType<EditorButtonTarget>::Register(types));
+        CHECK(GeneratedType<EditorButtonChild>::Register(types));
         CHECK(GeneratedType<EditorMetaFeatures>::Register(types));
         CHECK(GeneratedType<EditorMetaEntry>::Register(types));
         CHECK(GeneratedType<EditorMetaHolder>::Register(types));
@@ -309,6 +314,11 @@ void AddRuntimeType(TypeRegistry& types, Guid id, Array<RuntimeText>& out) {
     if (schema.editor != nullptr) {
         AddRuntimeCategories(
             out, StringView(schema.editor->category.Data(), schema.editor->category.Size()));
+        for (const EditorButtonMeta& button : schema.editor->buttons) {
+            AddRuntime(out, EditorButtonDisplayName(schema, button));
+            AddRuntime(out, EditorButtonHelp(schema, button));
+            AddRuntimeCategories(out, StringView(button.category.Data(), button.category.Size()));
+        }
     }
 
     for (const FieldSchema& field : schema.fields) {
@@ -556,6 +566,8 @@ TEST(TextMetaGather_MatchesRuntimeTexts) {
     AddType<Bias>(module);
     AddType<TextQuality>(module);
     AddType<IFixtureMarked>(module);
+    AddType<EditorButtonTarget>(module);
+    AddType<EditorButtonChild>(module);
     Array<TextSyncDomain> domains(TextAllocator());
     Array<MetadataGatherProblem> problems(TextAllocator());
     REQUIRE(GatherMetadataTexts(registry.types, Span<const MetadataGatherModule>(&module, 1),
@@ -583,6 +595,22 @@ TEST(TextMetaGather_MatchesRuntimeTexts) {
                    text.context.View().Data());
         }
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 버튼 함수는 선언한 클래스에만 있고, 도움말은 쓴 것만이다.
+    const TextSyncText* rebuild = FindContext(
+        domains[0], "rocks::reflection_fixture::EditorButtonTarget::Rebuild DisplayName");
+    REQUIRE(rebuild != nullptr);
+    CHECK(rebuild->source.View() == "Rebuild Preview");
+    CHECK(FindContext(domains[0], "rocks::reflection_fixture::EditorButtonTarget::Rebuild Help") !=
+          nullptr);
+    CHECK(FindContext(domains[0], "rocks::reflection_fixture::EditorButtonTarget::Clear Help") ==
+          nullptr);
+    CHECK(FindContext(domains[0], "rocks::reflection_fixture::EditorButtonTarget::Plain "
+                                  "DisplayName") == nullptr);
+    CHECK(FindContext(domains[0], "rocks::reflection_fixture::EditorButtonChild::Rebuild "
+                                  "DisplayName") == nullptr);
+#endif
 
     // 자식 struct는 자기 필드만이다(Middle의 b, Leaf의 c — 기반 a·name은 InheritBase 것).
     const TextSyncDomain& domain = domains[0];

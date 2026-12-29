@@ -19,6 +19,9 @@ namespace rocks {
 
 namespace {
 
+// 월드 변환이 바란 대로인지 볼 때 축 길이에 곱하는 허용치다.
+constexpr double WorldTransformAxisTolerance = 1.0e-6;
+
 bool HasZeroComponent(const Vec3d& scale) noexcept {
     return scale.x == 0.0 || scale.y == 0.0 || scale.z == 0.0;
 }
@@ -616,7 +619,7 @@ SceneComponent::TryRelativeTransformForWorld(const Vec3d& location,
 
 Result<void> SceneComponent::SetWorldTransform(const Transform& world,
                                                TeleportMode teleport) noexcept {
-    auto relative = TryRelativeTransformForWorld(world);
+    auto relative = TryRelativeComponentsForWorld(world);
     if (!relative) {
         return Result<void>::Failure(relative.Error());
     }
@@ -625,7 +628,7 @@ Result<void> SceneComponent::SetWorldTransform(const Transform& world,
 }
 
 Result<Transform>
-SceneComponent::TryRelativeTransformForWorld(const Transform& world) const noexcept {
+SceneComponent::TryRelativeComponentsForWorld(const Transform& world) const noexcept {
     auto relative = TryRelativeTransformForWorld(world.translation, world.rotation);
     if (!relative) {
         return relative;
@@ -649,6 +652,52 @@ SceneComponent::TryRelativeTransformForWorld(const Transform& world) const noexc
 
     relative.Value().scale = scale;
     return relative;
+}
+
+Result<Transform>
+SceneComponent::TryRelativeTransformForWorld(const Transform& world) const noexcept {
+    if (!world.scale.IsFinite()) {
+        return Result<Transform>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto made = TryRelativeTransformForWorld(world.translation, world.rotation);
+    if (!made) {
+        return made;
+    }
+
+    // 크기 1로 둔 축이 월드에서 얼마나 길어지는지 보고 나눈다. 뒤집힌 부모면 부호도 바꾼다.
+    Transform relative = made.Value();
+    relative.scale = Vec3d::One();
+    const Mat4d frame = ParentFrameMatrix();
+    const Mat4d unit = ComposeWorldMatrix(relative, frame);
+    const Mat4d wanted = world.ToMatrix();
+    const Quatd rotation = world.rotation.TryNormalize().Value();
+    const Vec3d directions[] = {rotation.RotateVector(Vec3d::UnitX()),
+                                rotation.RotateVector(Vec3d::UnitY()),
+                                rotation.RotateVector(Vec3d::UnitZ())};
+    const double sizes[] = {world.scale.x, world.scale.y, world.scale.z};
+    double scales[] = {0.0, 0.0, 0.0};
+    for (int axis = 0; axis < 3; ++axis) {
+        const double stretch = Dot(unit.GetScaledAxis(axis), directions[axis]);
+        if (stretch == 0.0 || !math::IsFinite(sizes[axis] / stretch)) {
+            return Result<Transform>::Failure(ErrorCode::Unsupported);
+        }
+
+        scales[axis] = sizes[axis] / stretch;
+    }
+
+    relative.scale = Vec3d(scales[0], scales[1], scales[2]);
+
+    // 부모 아래에서 기울어지는 변환은 여기서 드러난다.
+    const Mat4d actual = ComposeWorldMatrix(relative, frame);
+    for (int axis = 0; axis < 3; ++axis) {
+        const double allowed = math::Abs(sizes[axis]) * WorldTransformAxisTolerance;
+        if (!((actual.GetScaledAxis(axis) - wanted.GetScaledAxis(axis)).Length() <= allowed)) {
+            return Result<Transform>::Failure(ErrorCode::Unsupported);
+        }
+    }
+
+    return Result<Transform>::Success(relative);
 }
 
 void SceneComponent::NotifyChildrenShapeChanged() noexcept {
@@ -690,44 +739,48 @@ Mat4d SceneComponent::WorldMatrix() const noexcept {
 
     // 부모 frame = 부모 기준 socket Transform × 부모 월드다. socket 이름이 비어도 부모에게
     // 묻는다(UE — SpringArm은 이름 없는 자식도 팔 끝에 둔다, Docs/Design/EngineRuntime 26.2절).
-    const Mat4d parentMatrix = ParentFrameMatrix();
+    worldMatrix_ = ComposeWorldMatrix(relative_, ParentFrameMatrix());
+    worldDirty_ = false;
+    return worldMatrix_;
+}
 
+Mat4d SceneComponent::ComposeWorldMatrix(const Transform& relative,
+                                         const Mat4d& parentFrame) const noexcept {
     // 행 벡터 규약: 상대 변환을 먼저, 부모 월드 변환을 나중에 적용한다(UE NewRelativeTransform *
     // ParentToWorld). 절대 성분이 있으면 TRS로 합성해 그 성분만 상대 값으로 바꾼다(23.3절 ERD31 —
     // 부모 행렬이 TRS로 분해되지 않으면 절대 성분 없이 행렬 곱이다).
-    worldMatrix_ = relative_.ToMatrix() * parentMatrix;
+    Mat4d matrix = relative.ToMatrix() * parentFrame;
     if ((absoluteLocation_ || absoluteRotation_ || absoluteScale_) &&
         (!parent_.IsNull() || anchored_)) {
         // 곱을 TRS로 분해하고, shear로 실패하면 부모 TRS와 성분별로 합성한다(UE ComposeTransforms —
         // 절대 성분은 shear 없는 TRS 의미다). 부모도 분해되지 않으면 절대 성분 없이 행렬 곱이다.
-        auto composed = Transform::TryFromMatrix(worldMatrix_);
+        auto composed = Transform::TryFromMatrix(matrix);
         if (!composed) {
-            auto parentTrs = Transform::TryFromMatrix(parentMatrix);
+            auto parentTrs = Transform::TryFromMatrix(parentFrame);
             if (parentTrs) {
-                composed = Result<Transform>::Success(ComposeTrs(relative_, parentTrs.Value()));
+                composed = Result<Transform>::Success(ComposeTrs(relative, parentTrs.Value()));
             }
         }
 
         if (composed) {
             Transform world = composed.Value();
             if (absoluteLocation_) {
-                world.translation = relative_.translation;
+                world.translation = relative.translation;
             }
 
             if (absoluteRotation_) {
-                world.rotation = relative_.rotation;
+                world.rotation = relative.rotation;
             }
 
             if (absoluteScale_) {
-                world.scale = relative_.scale;
+                world.scale = relative.scale;
             }
 
-            worldMatrix_ = world.ToMatrix();
+            matrix = world.ToMatrix();
         }
     }
 
-    worldDirty_ = false;
-    return worldMatrix_;
+    return matrix;
 }
 
 Result<Transform> SceneComponent::GetSocketTransform(StringView,
@@ -962,6 +1015,32 @@ bool SceneComponent::TryWorldBoundsFromAssets(ComponentAssetBoundsSource& source
     }
 
     return TryBoundsFromAssets(BoundsTransform(), source, bounds);
+}
+
+ComponentBounds SceneComponent::BoundsUnder(const Mat4d& world,
+                                            ComponentAssetBoundsSource& source) const noexcept {
+    ComponentBounds bounds;
+    if (TryLocalBoundsFromAssets(source, bounds) || TryLocalBounds(bounds)) {
+        return TransformComponentBounds(bounds, world, LocalBoundsSphereRule());
+    }
+
+    if (auto placed = Transform::TryFromMatrix(world)) {
+        return TryBoundsFromAssets(placed.Value(), source, bounds) ? bounds
+                                                                   : CalcBounds(placed.Value());
+    }
+
+    if (!TryWorldBoundsFromAssets(source, bounds)) {
+        bounds = Bounds();
+    }
+
+    if (auto inverse = WorldMatrix().TryInverse()) {
+        return TransformComponentBounds(bounds, inverse.Value() * world);
+    }
+
+    // 크기가 0인 축이 있으면 옮길 수 없다. 자리만 준다.
+    ComponentBounds point;
+    point.origin = world.GetTranslation();
+    return point;
 }
 
 Transform SceneComponent::BoundsTransform() const noexcept {
@@ -1283,6 +1362,7 @@ Result<void> SceneComponent::LinkParent(ObjectHandle parent, StringView socket) 
     MarkDirty();
     // 이미 dirty인 자손과 부모의 이동을 따로 적지 않는 것에는 위의 표시가 닿지 않는다.
     world.MarkAttachedMoved(self);
+    NoteParentChanged();
     return Result<void>::Success();
 }
 
@@ -1453,8 +1533,10 @@ void SceneComponent::DetachForDestroy() noexcept {
 
     // 루트가 되어 월드 Transform이 바뀌었다(23.3절 통지).
     for (const ObjectHandle child : orphans) {
-        (void)world.With<SceneComponent>(
-            child, [](SceneComponent& component) noexcept { component.NotifyTransformUpdated(); });
+        (void)world.With<SceneComponent>(child, [](SceneComponent& component) noexcept {
+            component.NoteParentChanged();
+            component.NotifyTransformUpdated();
+        });
     }
 }
 

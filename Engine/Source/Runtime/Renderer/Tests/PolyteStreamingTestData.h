@@ -23,8 +23,9 @@ struct StreamedMesh {
         : encoded(allocator), tables(allocator), pageBytes(allocator), rootPages(allocator) {
     }
 
-    // sectionCount는 만든 메시의 섹션 수다.
-    void Build(const polyte_test::TestMesh& mesh, uint32 sectionCount, uint32 rootPageCount = 1);
+    // sectionCount는 만든 메시의 섹션 수다. skin이 있으면 본이 움직이는 메시다.
+    void Build(const polyte_test::TestMesh& mesh, uint32 sectionCount, uint32 rootPageCount = 1,
+               const polyte_test::TestSkin* skin = nullptr);
 
     render::RenderMeshPolyteDesc Desc(render::RenderStreamSource* source) const noexcept;
 

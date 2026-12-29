@@ -4,7 +4,7 @@
 
 namespace rocks::exchange_detail {
 
-// Control Rig 임포트가 에셋에 적는 태그다(Docs/Design/UnrealExchange 27.5절).
+// Control Rig 임포트가 에셋에 적는 태그다(Docs/Design/UnrealExchange 28.5절).
 inline constexpr StringView RigResultTag = "UnrealExchange.RigResult";
 inline constexpr StringView RigResultConverted = "Converted";
 inline constexpr StringView RigResultDisabled = "Disabled";

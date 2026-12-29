@@ -183,20 +183,38 @@ Result<ObjectHandle> World::CheckAdoptedLevelScript(const detail::ActorBatch& ba
         return Out::Success(ObjectHandle{});
     }
 
-    for (usize index = 0; index < found->componentCount; ++index) {
-        const ObjectHandle component = batch.components[found->firstComponent + index].handle;
+    if (auto checked = CheckLevelScriptBatchComponents(batch, *found); !checked) {
+        return Out::Failure(checked.Error());
+    }
+
+    return Out::Success(found->handle);
+}
+
+Result<void> World::CheckLevelScriptBatchComponents(const detail::ActorBatch& batch,
+                                                    const detail::BatchActor& script) noexcept {
+    for (usize index = 0; index < script.componentCount; ++index) {
+        const ObjectHandle component = batch.components[script.firstComponent + index].handle;
         if (!With<PrimitiveComponent>(component, [](PrimitiveComponent&) noexcept {})) {
             continue;
         }
 
+        LogContextScope context("World", Name());
         Log::Error(LogWorld,
-                   "Cannot adopt a level whose level script has primitive component #{Component}; "
-                   "a level script has no colliders ({Code})",
+                   "Cannot adopt a level script that has primitive component #{Component}; a level "
+                   "script has no colliders ({Code})",
                    component.slot, DiagLevelScriptCollider);
-        return Out::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Out::Success(found->handle);
+    return Result<void>::Success();
+}
+
+Result<void> World::CheckRestoredLevelScript(const detail::ActorBatch& batch) noexcept {
+    if (batch.actors.Size() != 1 || !batch.actors[0].levelScript) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return CheckLevelScriptBatchComponents(batch, batch.actors[0]);
 }
 
 Result<void> World::RejectLevelScriptBatch(const detail::ActorBatch& batch) noexcept {
@@ -233,9 +251,9 @@ Result<void> World::LinkLevelScript(ObjectHandle level, ObjectHandle actor) noex
     return Result<void>::Success();
 }
 
-Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
-                                           const ClassRef<LevelScript>& scriptClass) noexcept {
-    using Out = Result<ObjectHandle>;
+Result<void> World::CheckSetLevelScript(ObjectHandle level,
+                                        const ClassRef<LevelScript>& scriptClass) noexcept {
+    using Out = Result<void>;
     if (!CanMutate()) {
         return Out::Failure(state_ == WorldState::Created ? ErrorCode::InvalidArgument
                                                           : ErrorCode::ShuttingDown);
@@ -259,23 +277,44 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
         return Out::Failure(ErrorCode::Destroyed);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Setting the level script"); !allowed) {
+        return Out::Failure(allowed.Error());
+    }
+
+    const TypeId type = scriptClass.Id();
+    if (type == TypeId{}) {
+        return Out::Success();
+    }
+
+    // 등록된 만들 수 있는 LevelScript 파생이어야 한다.
+    ObjectAccessScope scope(Access());
+    auto lease = objects_.Types().Acquire(type);
+    if (!IsLevelScriptClass(type) || !lease ||
+        HasFlag(lease.Value().Schema().flags, TypeFlags::Abstract) ||
+        lease.Value().Ops().construct == nullptr) {
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld,
+                   "Cannot set the level script of level slot {Level}: the class is not a "
+                   "registered concrete class derived from LevelScript",
+                   level.slot);
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Out::Success();
+}
+
+Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
+                                           const ClassRef<LevelScript>& scriptClass) noexcept {
+    using Out = Result<ObjectHandle>;
+    if (auto allowed = CheckSetLevelScript(level, scriptClass); !allowed) {
+        return Out::Failure(allowed.Error());
+    }
+
     ObjectAccessScope scope(Access());
     LogContextScope context("World", Name());
     const TypeId type = scriptClass.Id();
     ObjectHandle fresh;
     if (type != TypeId{}) {
-        // 등록된 만들 수 있는 LevelScript 파생이어야 한다(아무것도 바꾸기 전에 본다).
-        auto lease = objects_.Types().Acquire(type);
-        if (!IsLevelScriptClass(type) || !lease ||
-            HasFlag(lease.Value().Schema().flags, TypeFlags::Abstract) ||
-            lease.Value().Ops().construct == nullptr) {
-            Log::Error(LogWorld,
-                       "Cannot set the level script of level slot {Level}: the class is not a "
-                       "registered concrete class derived from LevelScript",
-                       level.slot);
-            return Out::Failure(ErrorCode::InvalidArgument);
-        }
-
         // 영속 목록 끝에 만든다(UE RegenerateLevelScriptActor도 SpawnActor로 새로 만든다).
         SpawnParams params;
         params.level = level;
@@ -338,6 +377,74 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
     }
 
     return Out::Success(fresh);
+}
+
+Result<void> World::DestroyLevelScript(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
+    if (auto allowed = CheckEditorButtonChange("Destroying a level script"); !allowed) {
+        return allowed;
+    }
+
+    if (!CanMutate()) {
+        return Result<void>::Failure(state_ == WorldState::Created ? ErrorCode::InvalidArgument
+                                                                   : ErrorCode::ShuttingDown);
+    }
+
+    if (Kind() != WorldKind::Editor) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (hookDepth_ != 0 || scriptEntryDepth_ != 0) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 파괴 대기인 것은 간선이 이미 끊겨 여기서 걸린다.
+    if (!hold.IsEmpty() || !IsProtectedLevelScript(actor)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return DestroyActorIntoHold(actor, hold);
+}
+
+Result<ObjectHandle> World::RestoreLevelScript(ObjectHandle level, Span<const uint8> snapshot,
+                                               Span<const ObjectHandle> imports,
+                                               const ObjectSlotHold& hold, uint32 position,
+                                               WorldRestoreLoaded onLoaded) noexcept {
+    using Out = Result<ObjectHandle>;
+    auto restored =
+        RestoreActorOrLevelScript(level, snapshot, imports, hold, position, onLoaded, true);
+    if (!restored) {
+        return restored;
+    }
+
+    // 묶음 편입은 레벨 스크립트를 깨우지 않는다(레벨에서 마지막 — FinishLevelScript의 몫). 여기서는
+    // SetLevelScript처럼 등록까지 끝낸 뒤 잇는다. 실패하면 FinishSpawning이 정리한다. 등록 hook이
+    // 파괴를 요청했으면 잇지 않는다.
+    ObjectAccessScope scope(Access());
+    const ObjectHandle actor = restored.Value();
+    if (auto finished = FinishSpawning(actor); !finished) {
+        return Out::Failure(finished.Error());
+    }
+
+    const ActorRecord* made = FindActorRecord(actor);
+    if (made == nullptr || made->state == ActorState::PendingDestroy) {
+        return Out::Failure(ErrorCode::Destroyed);
+    }
+
+    if (auto linked = LinkLevelScript(level, actor); !linked) {
+        // hold의 등록이 남아 있어 회수되면 슬롯이 다시 붙잡힌다.
+        if (DestroyActorFor(actor, EndPlayReason::Destroyed)) {
+            FindActorRecord(actor)->discardOnDestroy = true;
+        }
+
+        return Out::Failure(linked.Error());
+    }
+
+    return restored;
 }
 
 Result<void> World::FinishLevelScript(ObjectHandle level) noexcept {

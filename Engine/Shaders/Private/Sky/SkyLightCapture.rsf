@@ -20,6 +20,8 @@
 //   smoothstep(0.8 D, D, 거리), rgb × α). 장면 capture sky light(30.3절 RS7b5c2)도 이 CS로 sky capture cube에
 //   옮긴다(α 1, 아래 반구 lerp — UE SkyLightCaptureParameters.x 0).
 // - ReflectionCaptureCopyCompute: cube array를 키울 때 옛 배열 mip 하나의 층을 새 배열로 복사한다.
+// - ReflectionCaptureBrightnessCompute: 축소가 끝난 capture cube의 1×1 mip 여섯 면을 평균해 slot의 평균 밝기로 남긴다
+//   (UE ComputeAverageBrightness — Renderer 30.6.8절 RS7e3).
 // 지정 cube(30.3절 RS7b5b)는 capture CS 대신 아래 CS가 capture cube mip 0을 채우고 이후 단계는 같다.
 // - SkyCubemapCopyCompute: UE CopyCubemapToCubeFaceColorPS — 방향을 Z축으로 돌려 원본 cube mip 0을 bilinear로 표본하고,
 //   아래 반구를 덮고(sky light — 비율이 음수가 아닐 때 lerp), α 1, [0, half 최대]로 자른다.
@@ -52,6 +54,8 @@ static const float SkyFilterCosineRoughness = 0.99;
 static const float SkyFilterLowRoughness = 0.1;
 // cube 면 수다(쓰기 층 = cube × 면 수 + 면).
 static const uint SkyCubeFaceCount = 6u;
+// 조도 텍스처의 칸 수(SH 7 + 평균 밝기 — SkyLight.h SkyIrradianceElementCount)다.
+static const uint SkyIrradianceTexelCount = 8u;
 static const uint SkyFilterLowSamples = 32u;
 static const uint SkyFilterSamples = 64u;
 static const float SkyFilterHammersleyClamp = 0.995;
@@ -347,6 +351,31 @@ void ReflectionCaptureFaceCompute(uint3 id : SV_DispatchThreadID) {
     }
 
     captureTarget[uint3(id.xy, (uint)SkyLightPass.reflection.x)] = float4(color * alpha, alpha);
+}
+
+// SkyLightPass.mip = (slot, cube mip 수, 0, 0)이다. 음수는 내용이 없는 slot의 표시라서 0 아래로 내려가지 않게 한다.
+[numthreads(1, 1, 1)]
+void ReflectionCaptureBrightnessCompute() {
+    float3 total = float3(0.0, 0.0, 0.0);
+    for (uint face = 0u; face < SkyCubeFaceCount; ++face) {
+        const float3 direction = SkyCubemapVector(float2(0.0, 0.0), face);
+        total += cubeSource.SampleLevel(cubeSourceSampler, direction, float(SkyLightPass.mip.y - 1u)).rgb;
+    }
+
+    const float3 weight = float3(SkyChannelAverage, SkyChannelAverage, SkyChannelAverage);
+    const float average = max(dot(total / float(SkyCubeFaceCount), weight), 0.0);
+    reflectionBrightnessTarget[SkyLightPass.mip.x] = asuint(average);
+}
+
+// 조도 텍스처를 float bit 그대로 버퍼에 옮긴다(30.6.12절). 렌더러가 이 버퍼를 광원 데이터의 조도 행에 복사한다.
+[numthreads(1, 1, 1)]
+void SkyIrradianceRowsCompute() {
+    for (uint texel = 0u; texel < SkyIrradianceTexelCount; ++texel) {
+        const uint4 bits = asuint(irradianceSource.Load(int3(texel, 0, 0)));
+        for (uint channel = 0u; channel < 4u; ++channel) {
+            irradianceRowsTarget[texel * 4u + channel] = bits[channel];
+        }
+    }
 }
 
 [numthreads(SKY_LIGHT_GROUP_SIDE, SKY_LIGHT_GROUP_SIDE, 1)]

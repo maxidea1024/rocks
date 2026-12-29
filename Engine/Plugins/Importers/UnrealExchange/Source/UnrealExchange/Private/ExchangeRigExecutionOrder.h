@@ -9,7 +9,7 @@
 
 namespace rocks::exchange_detail {
 
-// UE 그래프의 실행 차례다(Docs/Design/UnrealExchange 27.7절). UE의 실행 핀은 연결을 하나만 가지므로
+// UE 그래프의 실행 차례다(Docs/Design/UnrealExchange 28.7절). UE의 실행 핀은 연결을 하나만 가지므로
 // 실행 줄은 이벤트나 함수의 시작을 뿌리로 하는 나무다. 값 함수의 끝은 혼자 도는 노드로 본다. 값
 // 노드의 자리는 그것을 쓰는 노드들에서 나온다.
 //

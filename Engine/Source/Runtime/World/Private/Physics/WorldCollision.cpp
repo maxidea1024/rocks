@@ -286,20 +286,26 @@ bool LineTraceTest(const World& world, const Vec3d& start, const Vec3d& end,
 
 bool LineTraceFirst(const World& world, const Vec3d& start, const Vec3d& end,
                     const QueryFilter& filter, const QueryParams& params, HitResult& hit) noexcept {
+    auto traced = TryLineTraceFirst(world, start, end, filter, params, hit);
+    return traced && traced.Value();
+}
+
+Result<bool> TryLineTraceFirst(const World& world, const Vec3d& start, const Vec3d& end,
+                               const QueryFilter& filter, const QueryParams& params,
+                               HitResult& hit) noexcept {
     hit = EmptyHit(start, end);
     const PhysicsScene* scene = world.GetPhysicsScene();
     if (scene == nullptr || !IsTraceableLine(start, end)) {
-        return false;
+        return Result<bool>::Success(false);
     }
 
     auto traced = scene->TraceLine(start, end, ResolveFilter(world, filter), params,
                                    TraceMode::First, &hit, nullptr);
     if (!traced || !traced.Value()) {
         hit = EmptyHit(start, end);
-        return false;
     }
 
-    return true;
+    return traced;
 }
 
 Result<bool> LineTraceAll(const World& world, const Vec3d& start, const Vec3d& end,
@@ -583,6 +589,16 @@ Result<bool> ComponentOverlapAllByChannel(World& world, ObjectHandle component,
     }
 
     return Result<bool>::Success(!overlaps.IsEmpty());
+}
+
+Result<Vec2> FindCollisionUv(const World& world, const HitResult& hit, uint32 uvChannel) noexcept {
+    if (hit.faceIndex < 0 || hit.body.IsNull()) {
+        return Result<Vec2>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const PhysicsScene* scene = world.GetPhysicsScene();
+    return scene != nullptr ? scene->FindHitUv(hit, uvChannel)
+                            : Result<Vec2>::Failure(ErrorCode::StaleHandle);
 }
 
 } // namespace rocks

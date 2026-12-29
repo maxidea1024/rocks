@@ -146,6 +146,10 @@ rocks::Result<void> SpawnEffects(rocks::World& world) noexcept {
     settings.dynamicGlobalIlluminationMethod = rocks::DynamicGlobalIlluminationMethod::Radia;
     settings.overrideReflectionMethod = true;
     settings.reflectionMethod = rocks::ReflectionMethod::Radia;
+    // 반사의 단계는 옵션(render.ssr.quality)만 정한다. 기본값 50이면 High와 Ultra도 Medium으로
+    // 돈다(픽셀마다 광선 하나라 점무늬가 보인다).
+    settings.overrideScreenSpaceReflectionQuality = true;
+    settings.screenSpaceReflectionQuality = 100.0f;
     settings.overrideAutoExposureMinBrightness = true;
     settings.autoExposureMinBrightness = FixedExposure;
     settings.overrideAutoExposureMaxBrightness = true;

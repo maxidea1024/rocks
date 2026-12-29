@@ -216,6 +216,21 @@ void EditableText::SetReadOnly(bool readOnly) noexcept {
     }
 }
 
+void EditableText::SetInputMethodAllowed(bool allowed) noexcept {
+    if (inputMethodAllowed_ == allowed) {
+        return;
+    }
+
+    if (!allowed) {
+        CancelComposition();
+    }
+
+    inputMethodAllowed_ = allowed;
+    if (textInput_) {
+        textInput_->Activate(*this);
+    }
+}
+
 void EditableText::SetSelectAllTextWhenFocused(bool enabled) noexcept {
     selectAllOnFocus_ = enabled;
 }
@@ -718,12 +733,20 @@ void EditableText::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexce
     }
 }
 
-void EditableText::CommitCompositionForPointer() noexcept {
+void EditableText::CommitComposition() noexcept {
+    if (!composing_) {
+        return;
+    }
+
     // 서비스를 쥐고 Deactivate·Activate한다 — Deactivate가 OS 조합을 완료하고(CPS_COMPLETE) 확정을
     // 적용한다(19.2절). 한국어에서 취소하면 쓰던 음절이 사라지므로 확정이다.
     if (const SharedPtr<TextInputService> service = textInput_) {
         service->Deactivate(*this);
-        service->Activate(*this);
+        // 확정의 처리기가 이 칸을 떼거나 초점을 옮겼으면 다시 켜지 않는다(초점을 잃으며 서비스를
+        // 놓았다).
+        if (textInput_) {
+            service->Activate(*this);
+        }
     }
 
     // 서비스가 확정하지 못했으면 미리보기를 그대로 확정한다(19.2절 Deactivate 규칙).
@@ -947,7 +970,7 @@ bool EditableText::IsReadOnly() const noexcept {
 }
 
 bool EditableText::AllowsInputMethod() const noexcept {
-    return !readOnly_ && !password_;
+    return inputMethodAllowed_ && !readOnly_ && !password_;
 }
 
 bool EditableText::IsComposing() const noexcept {
@@ -1359,8 +1382,8 @@ usize EditableText::PointerOffset(Vec2 point) const noexcept {
 
 PointerReply EditableText::OnPointerEvent(const PointerEvent& event) noexcept {
     // 조합 중 누름은 조합을 확정한 뒤 평소대로 처리한다(UE MoveCursor 2386–2395행 — 22.12절).
-    if (composing_ && event.type == PointerEventType::Down) {
-        CommitCompositionForPointer();
+    if (event.type == PointerEventType::Down) {
+        CommitComposition();
     }
 
     if ((event.source == PointerSource::Mouse && event.button == input::MouseButton::Right &&

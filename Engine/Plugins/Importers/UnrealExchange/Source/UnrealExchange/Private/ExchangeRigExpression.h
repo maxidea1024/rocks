@@ -15,7 +15,7 @@
 
 namespace rocks::exchange_detail {
 
-// UE 핀의 한 자리가 무엇으로 정해지는지다(Docs/Design/UnrealExchange 27.6절).
+// UE 핀의 한 자리가 무엇으로 정해지는지다(Docs/Design/UnrealExchange 28.6절).
 enum class ExchangeRigExpressionKind : uint8 {
     // 읽지 못했다. 놓을 자리는 타입의 기본값을 쓴다.
     Lost,
@@ -40,7 +40,7 @@ struct ExchangeRigExpression {
     // port 전체와 component의 Rocks 타입이다.
     nodegraph::PinTypeId portType = nodegraph::UnresolvedPinType;
     nodegraph::PinTypeId pinType = nodegraph::UnresolvedPinType;
-    // 읽는 때마다 값이 다를 수 있다(변수). 바꾸는 노드를 읽는 쪽마다 따로 끼운다(27.7절).
+    // 읽는 때마다 값이 다를 수 있다(변수). 바꾸는 노드를 읽는 쪽마다 따로 끼운다(28.7절).
     bool isLive = false;
     // Lost의 까닭이다. 비어 있으면 옮기지 못한 노드의 출력이라 다시 알리지 않는다.
     StringView reason;

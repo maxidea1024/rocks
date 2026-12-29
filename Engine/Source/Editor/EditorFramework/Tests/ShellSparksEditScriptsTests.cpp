@@ -1,3 +1,4 @@
+#include "../Private/Shell/ShellSparksProject.h"
 #include "ShellSparksEditBench.h"
 
 #include <Base/Compiler.h>
@@ -392,6 +393,183 @@ TEST(ShellSparksEditScripts_ReloadWithoutLevel) {
     REQUIRE(!marker.IsNull());
     CHECK(bench.Read(marker, EditAddedId) == 5);
     CHECK(logs.Warnings() == 0);
+}
+
+// 셸의 SparksProject는 한 알림을 여러 명령에 나누고, 없어지면 session 소유자에서 떨어진다
+// (Docs/Design/LevelScript 11.10절 LS4c5).
+TEST(ShellSparksEditScripts_ProjectSharesProgramChanges) {
+    Logs logs;
+    EditBench bench("project");
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.Start();
+    REQUIRE(bench.Open());
+    usize applied = 0;
+    usize all = 0;
+    {
+        ShellSparksProject project(bench.env.allocator, {}, bench.edit);
+        auto first = project.OnProgramChanged().TryAddLambda(
+            [&applied](SparksProgramChange change) noexcept {
+                applied += change == SparksProgramChange::Applied ? 1 : 0;
+            });
+        auto second = project.OnProgramChanged().TryAddLambda(
+            [&all](SparksProgramChange) noexcept { ++all; });
+        REQUIRE(first);
+        REQUIRE(second);
+        REQUIRE(bench.Write(bench.addedModule));
+        bench.SaveCompiled();
+        CHECK(applied == 1);
+        CHECK(all == 1);
+
+        CHECK(project.OnProgramChanged().Remove(second.Value()));
+        bench.edit.OnCompileFinished(ProjectRebuildState::Failed, bench.scene.levels.Get());
+        bench.Tick();
+        CHECK(applied == 1);
+        CHECK(all == 1);
+    }
+
+    bench.edit.OnCompileFinished(ProjectRebuildState::Failed, bench.scene.levels.Get());
+    bench.Tick();
+    CHECK(all == 1);
+}
+
+// 받은 알림을 차례로 모은다. transactions는 받은 자리에서 Transaction을 연 수다.
+struct EditChangeLog {
+    EditBench* bench = nullptr;
+    SparksProgramChange changes[16] = {};
+    usize count = 0;
+    usize transactions = 0;
+
+    static void Receive(void* context, SparksProgramChange change) noexcept {
+        EditChangeLog& log = *static_cast<EditChangeLog*>(context);
+        REQUIRE(log.count < 16);
+        log.changes[log.count++] = change;
+        if (log.bench->scene.levels->GetWorld() != nullptr) {
+            auto token = log.bench->Document().History().BeginToken("Assign");
+            log.transactions += token ? 1 : 0;
+            CHECK(token && token.Value().End());
+        }
+    }
+};
+
+// 프로그램 변화 알림(SparksLevelScriptCommands 3.4절): 적용·컴파일 실패·적용 거부·막힘·다시 세움을
+// 구별해 Tick 끝에 한 번 알린다. 알림을 받은 자리에서 Transaction을 열 수 있다.
+TEST(ShellSparksEditScripts_NotifiesProgramChanges) {
+    Logs logs;
+    EditBench bench("changes");
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.Start();
+    REQUIRE(bench.Open());
+    EditChangeLog log;
+    log.bench = &bench;
+    bench.edit.SetChangeListener(&EditChangeLog::Receive, &log);
+    bench.Tick();
+    CHECK(log.count == 0);
+
+    // 거래가 열린 동안은 적용도 알림도 미룬다.
+    auto drag = bench.Document().History().BeginToken("Drag");
+    REQUIRE(drag);
+    REQUIRE(bench.Write(bench.addedModule));
+    bench.SaveCompiled();
+    CHECK(log.count == 0);
+    REQUIRE(drag.Value().End());
+    bench.Tick();
+    REQUIRE(log.count == 1);
+    CHECK(log.changes[0] == SparksProgramChange::Applied);
+    CHECK(log.transactions == 1);
+    bench.Tick();
+    CHECK(log.count == 1);
+
+    bench.edit.OnCompileFinished(ProjectRebuildState::Failed, bench.scene.levels.Get());
+    bench.Tick();
+    REQUIRE(log.count == 2);
+    CHECK(log.changes[1] == SparksProgramChange::CompileFailed);
+
+    // 취소한 컴파일은 다시 돌므로 알리지 않는다.
+    bench.edit.OnCompileFinished(ProjectRebuildState::Cancelled, bench.scene.levels.Get());
+    bench.Tick();
+    CHECK(log.count == 2);
+
+    REQUIRE(bench.folder.WriteList(EditBrokenList));
+    bench.SaveCompiled();
+    REQUIRE(log.count == 3);
+    CHECK(log.changes[2] == SparksProgramChange::Refused);
+
+    // 모듈 없는 목록은 레벨을 닫아야 적용된다. 닫을 때 새로 세운 것은 다음 Tick이 알린다.
+    REQUIRE(bench.folder.WriteList(EditEmptyList));
+    bench.SaveCompiled();
+    REQUIRE(log.count == 4);
+    CHECK(log.changes[3] == SparksProgramChange::Blocked);
+    REQUIRE(bench.scene.levels->Close(true));
+    CHECK(log.count == 4);
+    bench.Tick();
+    REQUIRE(log.count == 5);
+    CHECK(log.changes[4] == SparksProgramChange::Rebuilt);
+    CHECK(log.transactions == 4);
+
+    // 새로 세울 프로그램이 깨졌으면 session이 없다고 알리고, 고친 저장이 다시 세운다.
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.SaveCompiled();
+    REQUIRE(bench.Open());
+    bench.Tick();
+    log.count = 0;
+    REQUIRE(bench.folder.WriteList(EditEmptyList));
+    bench.SaveCompiled();
+    REQUIRE(log.count == 1);
+    CHECK(log.changes[0] == SparksProgramChange::Blocked);
+    REQUIRE(bench.folder.WriteList(EditBrokenList));
+    REQUIRE(bench.scene.levels->Close(true));
+    bench.Tick();
+    REQUIRE(log.count == 2);
+    CHECK(log.changes[1] == SparksProgramChange::Unavailable);
+    CHECK(bench.edit.Session() == nullptr);
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.SaveCompiled();
+    REQUIRE(log.count == 3);
+    CHECK(log.changes[2] == SparksProgramChange::Rebuilt);
+
+    // 거래 때문에 미룬 적용과 뒤 컴파일의 실패가 한 Tick에 겹치면 실패를 알린다.
+    REQUIRE(bench.Open());
+    bench.Tick();
+    auto held = bench.Document().History().BeginToken("Drag");
+    REQUIRE(held);
+    REQUIRE(bench.Write(bench.addedModule));
+    bench.SaveCompiled();
+    REQUIRE(held.Value().End());
+    log.count = 0;
+    bench.edit.OnCompileFinished(ProjectRebuildState::Failed, bench.scene.levels.Get());
+    bench.Tick();
+    REQUIRE(log.count == 1);
+    CHECK(log.changes[0] == SparksProgramChange::CompileFailed);
+    CHECK(!bench.edit.Session()->ReloadPending());
+
+    // session이 없는 채 레벨이 열려 있으면, 고친 저장은 레벨을 다시 열어야 한다고 알린다.
+    REQUIRE(bench.folder.WriteList(EditEmptyList));
+    bench.SaveCompiled();
+    REQUIRE(bench.folder.WriteList(EditBrokenList));
+    REQUIRE(bench.scene.levels->Close(true));
+    bench.Tick();
+    CHECK(bench.edit.Session() == nullptr);
+    REQUIRE(bench.Open());
+    REQUIRE(bench.Write(bench.firstModule));
+    log.count = 0;
+    bench.SaveCompiled();
+    REQUIRE(log.count == 1);
+    CHECK(log.changes[0] == SparksProgramChange::Blocked);
+    CHECK(bench.HasOpenNotice(EditReopenText));
+    REQUIRE(bench.scene.levels->Close(true));
+    bench.Tick();
+    REQUIRE(log.count == 2);
+    CHECK(log.changes[1] == SparksProgramChange::Rebuilt);
+
+    // 셸이 닫히기 시작하면 알리지 않는다.
+    log.count = 3;
+    bench.edit.OnCompileFinished(ProjectRebuildState::Failed, bench.scene.levels.Get());
+    bench.edit.BeginShutdown();
+    bench.Tick();
+    CHECK(log.count == 3);
+    bench.edit.SetChangeListener(nullptr, nullptr);
 }
 
 // reload 요청 실패(b-D7): 읽을 수 없는 새 목록은 앞 프로그램을 유지하고 실패 알림이다. 실패가

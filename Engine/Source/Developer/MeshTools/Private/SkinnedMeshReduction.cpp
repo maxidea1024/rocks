@@ -343,11 +343,24 @@ Result<void> LockColorBoundaries(const Reduction& reduction, WorkMesh& work) noe
     return Result<void>::Success();
 }
 
-// 우선할 본이 이끄는 작업 정점에 표시한다. 우선할 본이 없으면 held는 빈다.
-Result<void> HoldPriorityBones(const Reduction& reduction, Span<const uint32> owners,
-                               const WorkMesh& work, Array<uint8>& held) noexcept {
+template <class T>
+bool Contains(Span<const T> values, uint32 wanted) noexcept {
+    for (const T value : values) {
+        if (value == wanted) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 작업 정점마다 우선할 단계를 적는다: 우선할 본이 이끌면 1, 우선할 섹션에 들면 1을 더한다(6.8.7절
+// 1). 우선할 것이 없으면 held는 빈다.
+Result<void> HoldPriorityVertices(const Reduction& reduction, Span<const uint32> owners,
+                                  const WorkMesh& work, Array<uint8>& held) noexcept {
     const SkinnedMeshReductionInput& input = reduction.input;
-    if (input.priorityBones.IsEmpty() || !(input.priorityWeight > 0.0f)) {
+    if ((input.priorityBones.IsEmpty() && input.prioritySections.IsEmpty()) ||
+        !(input.priorityWeight > 0.0f)) {
         return Result<void>::Success();
     }
 
@@ -355,14 +368,12 @@ Result<void> HoldPriorityBones(const Reduction& reduction, Span<const uint32> ow
         return reserved;
     }
 
-    for (const uint32 source : work.sources) {
-        const uint32 bone = LeadingBone(reduction.base, owners[source]);
-        uint8 priority = 0;
-        for (const uint16 wanted : input.priorityBones) {
-            priority = wanted == bone ? 1 : priority;
-        }
-
-        (void)held.TryPushBack(priority);
+    for (uint32 vertex = 0; vertex < work.VertexCount(); ++vertex) {
+        const uint32 bone = LeadingBone(reduction.base, owners[work.sources[vertex]]);
+        const uint32 section = work.partSections[work.parts[vertex]];
+        const int32 level = (Contains(input.priorityBones, bone) ? 1 : 0) +
+                            (Contains(input.prioritySections, section) ? 1 : 0);
+        (void)held.TryPushBack(static_cast<uint8>(level));
     }
 
     return Result<void>::Success();
@@ -494,7 +505,7 @@ Result<void> ReduceShape(const Reduction& reduction, Picks& picks, StaticMeshBui
     }
 
     Array<uint8> held(scratch);
-    if (auto marked = HoldPriorityBones(reduction, owners.View(), work, held); !marked) {
+    if (auto marked = HoldPriorityVertices(reduction, owners.View(), work, held); !marked) {
         return marked;
     }
 

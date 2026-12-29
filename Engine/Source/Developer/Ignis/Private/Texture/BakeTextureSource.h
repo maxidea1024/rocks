@@ -31,7 +31,7 @@ struct TargetProfile;
 //   if (source.failure.failed) { /* 진단 — source.failure.cause */ }
 namespace rocks::bake_texture {
 
-struct BakeTextureSource {
+struct ROCKS_IGNIS_API BakeTextureSource {
     explicit BakeTextureSource(Allocator& allocator) noexcept : platform(allocator) {
     }
 
@@ -72,8 +72,8 @@ struct BakeTextureSource {
 // texture(Texture 파생 객체)를 profile의 쿠킹 규칙으로 검사해 out을 채운다(앞 값은 지운다). 합성
 // 참조 패키지를 열 수 있다. 쓸 수 없는 텍스처는 out.failure에 남기고 성공을 돌려준다.
 // 오류: 할당 실패. 스레드: 게임 스레드.
-Result<void> DescribeBakeTexture(Allocator& allocator, EditorPackageSet& packages,
-                                 const TargetProfile& profile, ObjectHandle texture,
-                                 BakeTextureSource& out) noexcept;
+ROCKS_IGNIS_API Result<void> DescribeBakeTexture(Allocator& allocator, EditorPackageSet& packages,
+                                                 const TargetProfile& profile, ObjectHandle texture,
+                                                 BakeTextureSource& out) noexcept;
 
 } // namespace rocks::bake_texture

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Optional.h>
+#include <IgnisCore/Volume/BakeVolumeSampler.h>
 #include <IgnisCore/Backend/BakeBackend.h>
 #include <IgnisCore/Estimate/BakeLighting.h>
 #include <IgnisCore/Estimate/BakeOpenPoints.h>
@@ -39,6 +40,26 @@ public:
     Result<void> Accumulate(BakeRowRange, uint32, uint32, BakeUnitData&,
                             const CancelToken&) noexcept override {
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> AccumulateVolume(Span<const BakeVolumePoint> points, uint32 firstSample,
+                                  uint32 sampleCount, Span<BakeVolumeAccumulator> accumulators,
+                                  const CancelToken&) noexcept override {
+        auto lighting = BakeLighting::TryMake(trace_.Value().Scene(), *allocator_);
+        if (!lighting || points.Size() != accumulators.Size()) {
+            return Result<void>::Failure(lighting ? ErrorCode::InvalidArgument : lighting.Error());
+        }
+
+        const BakeBruteForceQuery query(trace_.Value());
+        RunDeterministicBody([&]() noexcept {
+            const BakeVolumeSampler sampler(trace_.Value(), lighting.Value(), query);
+            for (usize index = 0; index < points.Size(); ++index) {
+                for (uint32 offset = 0; offset < sampleCount; ++offset) {
+                    sampler.Add(points[index], firstSample + offset, accumulators[index]);
+                }
+            }
+        });
+        return Result<void>::Success();
     }
 
     const BakeTraceScene& TraceScene() const noexcept override {

@@ -15,11 +15,15 @@
 #include "/Engine/Generated/RendererShaders/ScreenSpaceReflectionParameters.rsh"
 #include "/Engine/Shared/VelocityLayout.h"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Math/LowDiscrepancy.rsh"
 
 static const float SsrPi = 3.14159265358979323846;
 static const float SsrMirrorRoughness = 0.1;
 static const uint SsrMaxMirrorSteps = 24u;
+// ray 시작 노이즈가 되풀이하는 프레임 수다(Renderer/ScreenSpaceReflections.h ScreenSpaceReflectionNoiseCycle과 같은 값).
+// UE는 8이다. 8이면 카메라가 멈춰도 픽셀마다 맞는 횟수가 굳어, 시간축 AA가 지우지 못하는 그물무늬가 남는다.
+static const uint SsrNoiseCycle = 32u;
 
 #define SSR_HZB_TEXTURE hzb
 #include "/Engine/Private/Lighting/ScreenSpaceRayCast.rsh"
@@ -95,11 +99,13 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
     if (ShadingModelUsesCustomData(shadingModel)) {
         uint width = 0u;
         uint height = 0u;
-        gbufferD.GetDimensions(width, height);
-        customData = gbufferD.Load(int3(min(pixel, int2(width, height) - int2(1, 1)), 0));
+        uint layers = 0u;
+        gbufferD.GetDimensions(width, height, layers);
+        customData = gbufferD.Load(int4(min(pixel, int2(width, height) - int2(1, 1)), GBufferCustomDataLayer, 0));
     }
 
-    const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(int3(pixel, 0)), encodedB, gbufferC.Load(int3(pixel, 0)), customData);
+    const GBufferData gbuffer = DecodeGBuffer(gbufferA.Load(int3(pixel, 0)), encodedB, gbufferC.Load(int3(pixel, 0)),
+                                              customData, ViewGBufferOcclusion());
     // UE GetRoughness — ClearCoat는 바닥·coat roughness를 coat 비율로 섞는다.
     float roughness = gbuffer.roughness;
     if (shadingModel == ShadingModelClearCoat) {
@@ -137,10 +143,11 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
     uint rays = 12u;
 #endif
 
+    const uint noiseFrame = stateFrameIndex % SsrNoiseCycle;
     float4 color = float4(0.0, 0.0, 0.0, 0.0);
     if (rays > 1u) {
-        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
-        const uint2 random = HashPcg3D16(int3(pixel, int(frameIndexMod8))).xy;
+        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, noiseFrame) - 0.5;
+        const uint2 random = HashPcg3D16(int3(pixel, int(noiseFrame))).xy;
         const float3x3 basis = SsrTangentBasis(n);
         const float3 tangentV = mul(basis, v);
         const bool mirror = roughness < SsrMirrorRoughness;
@@ -169,7 +176,7 @@ float4 ScreenSpaceReflectionsPixel(float4 svPosition : SV_Position) : SV_Target0
         color /= max(float(rays), 0.0001);
         color.rgb *= 1.0 / (1.0 - SsrLuminance(color.rgb));
     } else {
-        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, frameIndexMod8) - 0.5;
+        const float stepOffset = ScreenRayInterleavedGradientNoise(svPosition.xy, noiseFrame) - 0.5;
         float3 hitUvz;
         if (SsrRayCast(position, reflect(-v, n), roughness, sceneDepthValue, steps, stepOffset,
                        ScreenSpaceReflections.hzbUvFactor, hitUvz)) {

@@ -260,6 +260,9 @@ private:
     void CheckAttributes(uint32 module) noexcept;
     void CheckAttributeList(const CheckContext& context, uint32 declaration, uint32 place,
                             bool isVar, bool noParameters, bool worldServiceVar) noexcept;
+    // class 함수 선언이 `@editorButton`을 달 수 있는 모양인지다(3.13절 — `async`가 아니고 돌려주는
+    // 값이 없거나 `Result<void>`). 인자는 보지 않는다. 반환 타입을 모르면(이미 진단) 참이다.
+    bool HasButtonShape(uint32 module, uint32 declaration) const noexcept;
     void CheckAttributeArguments(const CheckContext& context, uint32 declaration, uint32 attribute,
                                  StringView name, uint8 shape) noexcept;
     // attribute 인자 숫자(리터럴, 앞의 `-`, 숫자 const 이름)의 값이다. 숫자가 아니거나 integer·

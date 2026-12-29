@@ -13,7 +13,7 @@ namespace rocks {
 // positionPrecision이 이 값이면 메시의 촘촘함에서 고른다.
 // page와 표의 배치 판이다(Engine/Shaders/Shared/PolyteLayout.h의 PolyteLayoutVersion과 같다). 쿠킹
 // 캐시의 키에 넣는다.
-inline constexpr uint32 PolytePageLayoutVersion = 1;
+inline constexpr uint32 PolytePageLayoutVersion = 2;
 
 inline constexpr int32 PolyteAutoPositionPrecision = NumericLimits<int32>::Min();
 
@@ -24,6 +24,8 @@ struct PolyteEncodeSettings {
     // 법선 축마다의 bit 수(2–15)와 tangent 각의 bit 수(1–12)다. 음수면 8과 7이다.
     int32 normalPrecision = -1;
     int32 tangentPrecision = -1;
+    // 본 가중치의 bit 수(4–16)다. 음수면 8이다.
+    int32 boneWeightPrecision = -1;
     // 늘 올려 둘 크기(KiB)다. 32 KiB 단위로 올리고 적어도 page 하나다.
     uint32 minimumResidencyKb = 0;
     // 여러 스레드로 나눌 때 쓴다(null이면 이 스레드에서 한다). 결과는 같다.
@@ -50,7 +52,8 @@ struct PolyteEncodedPage {
 struct PolyteEncodedMesh {
     explicit PolyteEncodedMesh(Allocator& allocator) noexcept
         : pageWords(allocator), pages(allocator), pageDependencies(allocator), parts(allocator),
-          groups(allocator), groupParents(allocator), hierarchyWords(allocator) {
+          groups(allocator), groupParents(allocator), hierarchyWords(allocator),
+          nodeBones(allocator) {
     }
 
     Span<const uint32> PageWords(const PolyteEncodedPage& page) const noexcept {
@@ -61,6 +64,9 @@ struct PolyteEncodedMesh {
     int32 positionPrecision = 0;
     uint32 normalBits = 0;
     uint32 tangentBits = 0;
+    // 본이 움직이지 않는 메시는 0이다.
+    uint32 boneWeightBits = 0;
+    uint32 boneCount = 0;
     uint32 rootPageCount = 0;
     Array<uint32> pageWords;
     Array<PolyteEncodedPage> pages;
@@ -68,8 +74,10 @@ struct PolyteEncodedMesh {
     Array<PolytePartRecord> parts;
     Array<PolyteGroupRecord> groups;
     Array<uint32> groupParents;
-    // 노드마다 uint 56개이고 0번이 뿌리다.
+    // 노드마다 uint PolyteHierarchyNodeWords개이고 0번이 뿌리다.
     Array<uint32> hierarchyWords;
+    // 노드 칸의 본 목록이다(word마다 본 둘 — 8.3절).
+    Array<uint32> nodeBones;
     // 뿌리에서 가장 깊은 잎 칸까지의 노드 수다.
     uint32 hierarchyDepth = 0;
     uint32 clusterCount = 0;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Core/TypeKey.h>
+
 namespace rocks {
 
 class RetargetRunner;
@@ -17,3 +19,6 @@ struct PoseRetargetDebugView {
 };
 
 } // namespace rocks
+
+// 시험은 다른 DLL에서 이 상태를 찾는다(EngineModular).
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::PoseRetargetDebugView, ROCKS_POSERETARGETANIMATION_API)

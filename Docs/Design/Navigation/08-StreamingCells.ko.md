@@ -97,7 +97,7 @@ Result<Array<uint8>> WriteNavCellData(const NavLevelData& whole,
 월드 스트리밍 쿠킹(그 문서 3장)의 순서에 끼운다.
 
 1. navigation byte를 읽고 푸는 일을 본문 읽기 앞으로 옮긴다. 셀을 나누기 전에 묶음이 있어야 하기 때문이다. 지문 Warning(5.6절)도 이때 낸다.
-2. 스트리밍 레벨이면 셀 나누기가 `BuildNavTileChunks`로 묶음을 만들어 공간 자료로 넣는다. 묶음만 든 셀도 생긴다. 그 셀의 본문은 Actor가 없는 `Level`이다.
+2. 스트리밍 레벨이면 셀 나누기가 `BuildNavTileChunks`로 묶음을 만들어 공간 자료로 넣는다. 묶음만 든 셀도 생긴다. 그 셀의 본문은 Actor가 없는 `Level`이다. 공간 자료에는 볼륨 라이트맵 벽돌도 있으므로(Ignis 14.17.7절) 셀의 묶음은 `LevelStreamingSplitState::NavigationRegions`로 얻는다.
 3. 셀마다 `WriteNavCellData`의 byte를 `StreamingCellRecord`의 새 칸 `navigationData`·`navigationCodec`·`navigationRawBytes`에 둔다. 배치와 codec은 셀 본문과 같다.
 4. 주 `navigationData`는 `WriteNavMainData`의 byte다.
 5. 스트리밍 레벨의 데이터를 열거나 나누지 못하면 Warning을 내고 navigation 데이터 없이 쿠킹한다. 스트리밍하지 않는 레벨은 지금처럼 Warning만 내고 byte를 그대로 옮긴다(5.6절). 할당 실패와 셀 배치 오류는 쿠킹을 멈춘다. 할당 실패로 멈추는 것은 스트리밍하지 않는 레벨도 같다. 메모리가 모자라 navmesh만 빠진 패키지를 조용히 만들지 않으려는 것이다.

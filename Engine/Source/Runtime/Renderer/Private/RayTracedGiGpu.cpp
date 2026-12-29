@@ -134,7 +134,7 @@ MakeRayTracedGiParameters(RenderGraph& graph, const RadiaProbeInputs& trace,
     parameters->sceneDepth.sampler = radia_lighting::TexelSampler();
     parameters->gbufferA.view = views.Read(orFallback(trace.gbufferA));
     parameters->gbufferB.view = views.Read(orFallback(trace.gbufferB));
-    parameters->gbufferD.view = views.Read(orFallback(trace.gbufferD));
+    parameters->gbufferD.view = views.ReadArray(orFallback(trace.gbufferD));
     parameters->sceneVelocity.view = views.Read(orFallback(trace.velocity));
     radia_trace::FillRaySceneBinding(trace.rayScene, *parameters);
     return Out::Success(parameters);

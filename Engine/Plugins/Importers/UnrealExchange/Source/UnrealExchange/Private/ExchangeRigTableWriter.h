@@ -13,7 +13,7 @@
 
 namespace rocks::exchange_detail {
 
-// 표의 대응(ExchangeRigNodeTable.h) 하나를 지금 UE 노드에 쓴다(Docs/Design/UnrealExchange 27.8절).
+// 표의 대응(ExchangeRigNodeTable.h) 하나를 지금 UE 노드에 쓴다(Docs/Design/UnrealExchange 28.8절).
 //
 //   const StringView block = assembly.Table().Find(type);
 //   if (!block.IsEmpty()) {

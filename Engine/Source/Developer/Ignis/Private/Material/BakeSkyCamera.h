@@ -27,6 +27,7 @@ struct BakeSkyCamera {
 };
 
 // position에서 cube의 face(0–5)를 보는 카메라다. 오른쪽은 texel x가, 아래쪽은 y가 느는 쪽이다.
-BakeSkyCamera MakeBakeSkyCamera(const Vec3d& position, uint32 face, double nearPlaneCm) noexcept;
+ROCKS_IGNIS_API BakeSkyCamera MakeBakeSkyCamera(const Vec3d& position, uint32 face,
+                                                double nearPlaneCm) noexcept;
 
 } // namespace rocks::bake_material

@@ -279,14 +279,14 @@ TEST(ScreenSpaceReflections_ForwardIntensity) {
 
 // Forward+ SSR 상수(UE MobileSSR.cpp:78–138): 이전 화면 UV 배율·bilinear min·max·HZB 배율·1/이전
 // preExposure·roughness 한계 0.5 × clamp(MaxRoughness, 0.01, 0.6)·fade 배율 2/한계·noise 번호(시간
-// AA면 프레임 mod 8). 크기·preExposure가 없으면 세기 0이다.
+// AA면 프레임 mod 32). 크기·preExposure가 없으면 세기 0이다.
 TEST(ScreenSpaceReflections_ForwardSetup) {
     render::PostSettings post = PostWith(50.0f);
     render::ForwardScreenSpaceReflectionSetupInputs inputs;
     inputs.intensity = 0.75f;
     inputs.post = &post;
     inputs.temporalAA = true;
-    inputs.frameIndex = 13;
+    inputs.frameIndex = 45;
     inputs.hzbViewSize = IntVec2(64, 32);
     inputs.hzbSize = IntVec2(32, 16);
     inputs.historyExtent = IntVec2(100, 60);
@@ -299,7 +299,7 @@ TEST(ScreenSpaceReflections_ForwardSetup) {
     CHECK(Near(setup.inversePrevPreExposure, 0.5f));
     CHECK(Near(setup.roughnessCutoff, 0.3f));
     CHECK(Near(setup.fadeScale, 2.0f / 0.3f, 1e-4f));
-    CHECK(setup.noiseIndex == 5);
+    CHECK(setup.noiseIndex == 13);
     CHECK(Near(setup.prevScaleBias.x, 0.4f) && Near(setup.prevScaleBias.y, -25.0f / 60.0f) &&
           Near(setup.prevScaleBias.z, 0.44f) && Near(setup.prevScaleBias.w, 27.0f / 60.0f));
     CHECK(Near(setup.prevUvMinMax.x, 4.5f / 100.0f) && Near(setup.prevUvMinMax.y, 2.5f / 60.0f) &&

@@ -1,52 +1,94 @@
-// base pass의 라이트맵 확산이다(Docs/Design/Renderer 30.6.5절 RS7e1 — UE LightmapCommon.ush, BasePassPixelShader.usf
-// GetPrecomputedIndirectLightingAndSkyLight·1326–1376). STATIC_LIGHTING_POLICY가 라이트맵인 base pass PS만 include한다.
-// 계수 atlas와 샘플러는 그리기마다 묶는다(RendererMaterialDraw.h의 이름과 같아야 한다).
+// base pass의 라이트맵 표본이다(Docs/Design/Renderer 30.6.5절 RS7e1 — UE LightmapCommon.ush). STATIC_LIGHTING_POLICY가
+// 라이트맵인 메시 pass의 PS만 StaticSurfaceLighting.rsh를 거쳐 include한다. 계수 atlas와 샘플러는 그리기마다 묶는다
+// (RendererMaterialDraw.h의 이름과 같아야 한다).
 //
 // 계수 atlas는 위 절반이 계수 0(색), 아래 절반이 계수 1(방향)이다. 샘플러는 trilinear·clamp다.
-//
-// 사용 예(PS — 정점 입력 뒤에 include한다):
-//   const float3 diffuse = StaticLightingDiffuse(shading, inputs.pixelNormal, inputs.cameraVector,
-//                                                saturate(surface.ambientOcclusion),
-//                                                VertexInputGetInstanceIndex(varyings), VertexInputGetLightmapUv(varyings));
 #pragma once
 
-#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Private/Scene/GpuSceneRead.rsh"
-#include "/Engine/Private/Shading/AmbientOcclusion.rsh"
-#include "/Engine/Private/Shading/HairShading.rsh"
-#include "/Engine/Private/Shading/IndirectDiffuse.rsh"
 #include "/Engine/Private/StaticLighting/LightmapDecode.rsh"
+#include "/Engine/Private/StaticLighting/OccludedSkyLight.rsh"
 
-// 1이면 이 pass는 동적 확산 GI를 읽지 않으므로 구운 간접광을 늘 유지한다(30.6.5절). pass 원문이 정한다.
-#ifndef STATIC_LIGHTING_IGNORES_DYNAMIC_GI
-#define STATIC_LIGHTING_IGNORES_DYNAMIC_GI 0
+#ifndef LIGHTMAP_READS_SKY_OCCLUSION
+#define LIGHTMAP_READS_SKY_OCCLUSION 1
+#endif
+
+// 1이면 UV의 기울기를 소스에서 받는다. 하드웨어의 화소 미분을 믿을 수 없는 Polyte다(30.8.2절).
+#if MATERIAL_ANALYTIC_DERIVATIVES
+#define LIGHTMAP_ANALYTIC_DERIVATIVES 1
+#else
+#define LIGHTMAP_ANALYTIC_DERIVATIVES 0
 #endif
 
 Texture2D<float4> StaticLightingCoefficients;
 SamplerState StaticLightingCoefficientsSampler;
+// 정적 그림자 거리다(채널 넷). atlas에 없으면 계수 텍스처가 묶인다(인스턴스의 채널 bit가 0이라 값을 버린다).
+Texture2D<float4> StaticLightingShadow;
+SamplerState StaticLightingShadowSampler;
+#if LIGHTMAP_READS_SKY_OCCLUSION
+// 하늘 가림이다(rgb bent normal, a 가림의 제곱근). atlas에 없으면 계수 텍스처가 묶인다(라이트맵 행의 bit로 버린다).
+Texture2D<float4> StaticLightingSkyOcclusion;
+SamplerState StaticLightingSkyOcclusionSampler;
+#endif
 
 // atlas 세로에서 계수 하나가 차지하는 비율이다(계수 둘을 위아래로 쌓는다).
 static const float LightmapCoefficientHeight = 0.5;
+
+// 화소 하나의 표본 입력이다.
+struct StaticLightingSource {
+    uint instanceIndex;
+    // atlas 좌표다.
+    float2 uv;
+#if LIGHTMAP_ANALYTIC_DERIVATIVES
+    // 오른쪽과 아래 픽셀까지의 차이다.
+    float2 uvDdx;
+    float2 uvDdy;
+#endif
+};
+
+// 라이트맵 텍스처 하나를 읽는다. coordinate는 source.uv에 scale을 곱하고 옮긴 좌표다.
+float4 SampleLightmapTexture(Texture2D<float4> lightmap, SamplerState lightmapSampler, StaticLightingSource source,
+                             float2 coordinate, float2 scale) {
+#if LIGHTMAP_ANALYTIC_DERIVATIVES
+    return lightmap.SampleGrad(lightmapSampler, coordinate, source.uvDdx * scale, source.uvDdy * scale);
+#else
+    return lightmap.Sample(lightmapSampler, coordinate);
+#endif
+}
 
 // 라이트맵 텍스처에서 읽은 값이다. 법선과 관계없으므로 화소마다 한 번만 읽고, 법선이 여럿인 표면은 이 값을 법선마다 푼다.
 struct StaticLightingSample {
     LightmapCoefficients coefficients;
     bool highQuality;
+    // 하늘 가림을 적용하는가와 그 값(rgb bent normal, a 가림)이다.
+    bool hasSkyOcclusion;
+    float4 skyOcclusion;
 };
 
-// 인스턴스의 라이트맵을 atlas 좌표 uv에서 읽는다. 표본은 화소 미분을 쓰므로 분기 밖에서 부른다.
-StaticLightingSample SampleStaticLighting(uint instanceIndex, float2 uv) {
-    const GpuSceneLightmap lightmap = LoadGpuSceneLightmap(instanceIndex);
-    const float2 colorUv = uv * float2(1.0, LightmapCoefficientHeight);
+// 표본은 화소 미분을 쓰므로 분기 밖에서 부른다.
+StaticLightingSample SampleStaticLighting(StaticLightingSource source) {
+    const GpuSceneLightmap lightmap = LoadGpuSceneLightmap(source.instanceIndex);
+    const float2 scale = float2(1.0, LightmapCoefficientHeight);
+    const float2 colorUv = source.uv * scale;
     StaticLightingSample fetched;
-    fetched.coefficients.color = StaticLightingCoefficients.Sample(StaticLightingCoefficientsSampler, colorUv);
-    fetched.coefficients.direction = StaticLightingCoefficients.Sample(
-        StaticLightingCoefficientsSampler, colorUv + float2(0.0, LightmapCoefficientHeight));
+    fetched.coefficients.color = SampleLightmapTexture(StaticLightingCoefficients, StaticLightingCoefficientsSampler,
+                                                       source, colorUv, scale);
+    fetched.coefficients.direction =
+        SampleLightmapTexture(StaticLightingCoefficients, StaticLightingCoefficientsSampler, source,
+                              colorUv + float2(0.0, LightmapCoefficientHeight), scale);
     fetched.coefficients.scale[0] = lightmap.scale[0];
     fetched.coefficients.scale[1] = lightmap.scale[1];
     fetched.coefficients.add[0] = lightmap.add[0];
     fetched.coefficients.add[1] = lightmap.add[1];
     fetched.highQuality = lightmap.highQuality;
+    fetched.hasSkyOcclusion = false;
+    fetched.skyOcclusion = float4(0.0, 0.0, 0.0, 1.0);
+#if LIGHTMAP_READS_SKY_OCCLUSION
+    fetched.skyOcclusion =
+        DecodeSkyOcclusionTexel(SampleLightmapTexture(StaticLightingSkyOcclusion, StaticLightingSkyOcclusionSampler,
+                                                      source, source.uv, float2(1.0, 1.0)));
+    fetched.hasSkyOcclusion = SkyLightingAppliesOcclusion() && lightmap.hasSkyOcclusion;
+#endif
     return fetched;
 }
 
@@ -62,37 +104,25 @@ LightmapLighting StaticIrradiance(StaticLightingSample fetched, float3 worldNorm
     return lighting;
 }
 
-// 구운 간접광의 배율이다. 동적 GI가 확산 간접광을 맡은 view에서는 0이다.
-float3 StaticLightingIndirectScale() {
-#if STATIC_LIGHTING_IGNORES_DYNAMIC_GI
-    return indirectLightingColorScale.rgb;
-#else
-    return precomputedIndirectLightingColorScale.rgb;
-#endif
+// 인스턴스의 정적 그림자 채널 넷이다(1 = 빛, UE GetPrecomputedShadowMasks). 라이트맵만 있고 채널이 없으면 0이다: 굽기가
+// 그 광원에 완전히 가려졌다고 본 표면이다.
+float4 SampleStaticShadows(StaticLightingSource source) {
+    const GpuSceneLightmap lightmap = LoadGpuSceneLightmap(source.instanceIndex);
+    return DecodeStaticShadowChannels(SampleLightmapTexture(StaticLightingShadow, StaticLightingShadowSampler, source,
+                                                            source.uv, float2(1.0, 1.0)),
+                                      lightmap.invUniformPenumbraSize, lightmap.shadowChannelBits);
 }
 
-// 라이트맵이 주는 확산 휘도다(preExposure 전). shading의 색은 pass가 고른 값 그대로 쓴다: 산란 view의
-// SubsurfaceProfile은 확산 색 1, 보기 모드 재정의도 pass가 건다. materialAo는 표면의 AO(0–1)이고, 다중 반사 색은
-// 표면의 원래 base color(surfaceBaseColor)로 정한다(UE GBuffer.BaseColor — 산란 view에서도 1로 바꾸지 않는다).
-// Unlit은 0이다.
-float3 StaticLightingDiffuse(ShadingParameters shading, float3 surfaceBaseColor, float3 normal, float3 cameraVector,
-                             float materialAo, uint instanceIndex, float2 uv) {
-    // Hair는 확산 색과 조회 방향이 따로다(UE EvaluateEnvHair).
-    float3 direction = SkyLightingBottomNormal(shading, normal);
-    float3 diffuseColor = SkyLightingIndirectDiffuseColor(shading, shading.diffuseColor);
-    if (shading.shadingModel == ShadingModelHair) {
-        diffuseColor = HairEnvDiffuseColor(shading, cameraVector, normal, direction);
+// 라이트맵 화소가 받는 Stationary sky light의 조도 ÷ π다. LQ 라이트맵은 하늘을 이미 담아 0이다.
+LightmapLighting StaticSkyLight(StaticLightingSample fetched, float3 worldNormal) {
+    LightmapLighting lighting;
+    lighting.diffuse = float3(0.0, 0.0, 0.0);
+    lighting.subsurface = float3(0.0, 0.0, 0.0);
+    if (SkyLightingOccludedInLightmap()) {
+        const float3 bentNormal = fetched.hasSkyOcclusion ? fetched.skyOcclusion.xyz : worldNormal;
+        const float visibility = fetched.hasSkyOcclusion ? fetched.skyOcclusion.w : 1.0;
+        lighting = OccludedSkyLight(worldNormal, bentNormal, visibility);
     }
 
-    const LightmapLighting lighting = StaticIrradiance(SampleStaticLighting(instanceIndex, uv), direction);
-    float3 diffuse = lighting.diffuse * diffuseColor;
-    // 뒷면 조도는 TwoSidedFoliage만 쓴다(UE bEvaluateBackface — Subsurface는 확산 색에 더했다).
-    if (shading.shadingModel == ShadingModelTwoSidedFoliage) {
-        diffuse += lighting.subsurface * shading.subsurfaceColor;
-    }
-
-    const bool lit = shading.shadingModel != ShadingModelUnlit && shading.supported;
-    return lit ? diffuse * StaticLightingIndirectScale() *
-                     AmbientOcclusionMultiBounce(surfaceBaseColor, materialAo)
-               : float3(0.0, 0.0, 0.0);
+    return lighting;
 }

@@ -9,7 +9,7 @@
 
 namespace rocks::exchange_detail {
 
-// UE의 입출력 핀이 값을 함께 쓰는 것을 맞춘다(Docs/Design/UnrealExchange 27.7절).
+// UE의 입출력 핀이 값을 함께 쓰는 것을 맞춘다(Docs/Design/UnrealExchange 28.7절).
 //
 // UE에서 입출력 핀에 이은 출력은 노드가 그 자리에서 고친다. 변수면 변수가, 다른 노드의 출력이면 그
 // 출력이 바뀐다. Rocks의 InOut 핀은 변수에 바로 이은 것만 제자리에서 고치고 나머지는 사본을 낸다.

@@ -1,12 +1,20 @@
 #include "ShellAssetKinds.h"
 
+#include "ShellAssetEditing.h"
+
+#include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Shell/AssetCreateArgs.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
 #include <Localization/Loc.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 
 namespace rocks::editor {
 
@@ -19,8 +27,8 @@ constexpr ui::VectorImageKey KindIcon(const char* name) noexcept {
 // 도구 이름 → 종류다(표시 이름은 UE 클래스 표시 이름을 따르고 Rocks 고유 형식은 Rocks 이름 — 색은
 // 견본 Content Browser 형식 색과 같다). 같은 아이콘을 쓰는 형식이 여럿일 수 있다. Material·
 // MaterialFunction·MaterialInstance·MaterialFunctionInstance는 EditorMaterial 모듈이,
-// StaticMesh·SkeletalMesh는 EditorMesh 모듈이, 텍스처 다섯은 EditorTexture 모듈이 같은 표시
-// 이름·아이콘·색·분류로
+// StaticMesh·SkeletalMesh는 EditorMesh 모듈이, 텍스처 다섯은 EditorTexture 모듈이,
+// 입력 액션·컨텍스트·진동은 EditorInputActions 모듈이
 // 등록한다(Docs/Design/MaterialEditor 5.8절·MeshEditor 6.4절·TextureEditor 7.3절 — 테이블에 두면 그
 // 등록이 AlreadyExists다, STD148).
 constexpr ShellAssetKindRow ShellAssetKindTable[] = {
@@ -34,6 +42,9 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"ToonProfile", Loc("AssetKind.ToonProfile", "Toon Profile"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
+    // 값만 있는 에셋이라 텍스처 편집기 대신 일반 에셋 창으로 연다.
+    {"RuntimeVirtualTexture", Loc("AssetKind.RuntimeVirtualTexture", "Runtime Virtual Texture"),
+     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentRed, AssetCategory::Texture},
     {"Skeleton", Loc("AssetKind.Skeleton", "Skeleton"), KindIcon("AssetBrowser/Skeleton"),
      ui::ThemeSlot::AccentPink, AssetCategory::Animation},
     {"AnimationClip", Loc("AssetKind.AnimationClip", "Animation Clip"),
@@ -48,15 +59,17 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/Curve"), ui::ThemeSlot::AccentYellow, AssetCategory::Misc},
     {"CurveTableAsset", Loc("AssetKind.CurveTableAsset", "Curve Table"),
      KindIcon("AssetBrowser/DataTable"), ui::ThemeSlot::AccentYellow, AssetCategory::Misc},
-    {"InputAction", Loc("AssetKind.InputAction", "Input Action"),
-     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
-    {"InputContext", Loc("AssetKind.InputContext", "Input Context"),
-     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
     // 화면 터치 조작이다(UE "Touch Interface Setup" — 편집기 없이 일반 에셋 창으로 연다).
     {"TouchControlsAsset", Loc("AssetKind.TouchControlsAsset", "Touch Controls"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentYellow, AssetCategory::Input},
     {"PhysicalMaterial", Loc("AssetKind.PhysicalMaterial", "Physical Material"),
-     KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentBlue, AssetCategory::Physics},
+     KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentBlue, AssetCategory::Physics,
+     true},
+    // 색마다 다른 물리 재질을 주는 그림이다(UE UPhysicalMaterialMask — 빈 채로 만들고 에셋 메뉴의
+    // "Import..."로 그림을 넣는다, Docs/Design/PhysicsModule 14.12절).
+    {"PhysicalMaterialMask", Loc("AssetKind.PhysicalMaterialMask", "Physical Material Mask"),
+     KindIcon("AssetBrowser/PhysicsAsset"), ui::ThemeSlot::AccentBlue, AssetCategory::Physics,
+     true},
     {"WidgetAsset", Loc("AssetKind.WidgetAsset", "Widget"), KindIcon("AssetBrowser/WidgetAsset"),
      ui::ThemeSlot::AccentBlue, AssetCategory::UI},
     // 지형 칠하기 층 정보다(UE ULandscapeLayerInfoObject "Landscape Layer Info" — 편집기 없이 일반
@@ -66,6 +79,33 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
     {"TerrainGrassType", Loc("AssetKind.TerrainGrassType", "Terrain Grass Type"),
      KindIcon("AssetBrowser/Landscape"), ui::ThemeSlot::AccentBlue, AssetCategory::Misc},
 };
+
+constexpr TextLiteral KindCreateFailedText =
+    Loc("AssetKind.CreateFailed", "{Name} could not be created");
+
+// 기본값 객체로 새 에셋을 만든다(33.12절 13).
+Result<AssetId> CreateDefaultAsset(Allocator& allocator, ShellAssetEditing& editing,
+                                   const AssetCreateArgs& args) noexcept {
+    AssetOperationReport report(allocator);
+    const Result<void> created = editing.Assets().CreateAsset(args.path, args.type, {}, report);
+    if (created) {
+        return Result<AssetId>::Success(report.id);
+    }
+
+    Log::Error(LogEditorFramework, "'{Path}' could not be created ({Error}, {Diagnostic})",
+               args.path, ErrorCodeName(created.Error()),
+               AssetDiagnosticName(report.diagnostic.code));
+    if (EditorNotifications* notifications = editing.Notifications(); notifications != nullptr) {
+        ui::NotificationInfo info(allocator);
+        info.text = Text::Format(KindCreateFailedText, {{"Name", Text::FromValue(args.path)}});
+        info.subText = Text::FromValue(ErrorCodeName(created.Error()));
+        info.defaultState = ui::NotificationCompletionState::Fail;
+        (void)notifications->AddShowLogLink(info);
+        (void)notifications->Add(Move(info));
+    }
+
+    return Result<AssetId>::Failure(created.Error());
+}
 
 } // namespace
 
@@ -77,7 +117,8 @@ ShellAssetKinds::ShellAssetKinds(Allocator& allocator) noexcept
     : allocator_(allocator), tokens_(allocator) {
 }
 
-Result<void> ShellAssetKinds::Register(AssetKindRegistry& kinds, TypeRegistry& types) noexcept {
+Result<void> ShellAssetKinds::Register(AssetKindRegistry& kinds, TypeRegistry& types,
+                                       ShellAssetEditing* editing) noexcept {
     if (registered_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
@@ -112,12 +153,21 @@ Result<void> ShellAssetKinds::Register(AssetKindRegistry& kinds, TypeRegistry& t
             continue;
         }
 
+        AssetCreator create;
+        if (row.create && editing != nullptr) {
+            create = AssetCreator::CreateLambda(
+                [&allocator = allocator_, editing](const AssetCreateArgs& args) noexcept {
+                    return CreateDefaultAsset(allocator, *editing, args);
+                });
+        }
+
         auto token = kinds.Register({.type = lease.Value().Schema().id,
                                      .displayName = Text(row.displayName),
                                      .icon = row.icon,
                                      .tint = row.tint,
                                      .categories = AssetCategoryBit(row.category),
                                      .open = {},
+                                     .create = Move(create),
                                      .lease = {}});
         if (!token) {
             Log::Error(LogEditorFramework,

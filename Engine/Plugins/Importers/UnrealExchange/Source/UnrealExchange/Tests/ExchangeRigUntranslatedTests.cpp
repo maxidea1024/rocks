@@ -4,7 +4,7 @@
 #include <TestSupport/NFailAllocator.h>
 
 // 교환 Control Rig의 옮기지 못한 노드와 되풀이해도 같은 결과를 보는 시험이다(Docs/Design/
-// UnrealExchange 27.9절): 멈춘 rig, 앞뒤 잇기, 주석, 다시 이었을 때의 컴파일, id, 할당 실패.
+// UnrealExchange 28.9절): 멈춘 rig, 앞뒤 잇기, 주석, 다시 이었을 때의 컴파일, id, 할당 실패.
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_rig_untranslated_tests_file {
@@ -272,7 +272,7 @@ TEST(UnrealExchangeRigUntranslated_AllocationFailures) {
     CHECK(isFinished && scene.allocator.Stats().liveAllocations == live);
 }
 
-// 임포터가 태그로 적는 보고다(27.5절). 종류는 하나씩만 적는다.
+// 임포터가 태그로 적는 보고다(28.5절). 종류는 하나씩만 적는다.
 TEST(UnrealExchangeRigUntranslated_ReportsNodes) {
     RigGraphScene scene;
     REQUIRE(scene.ready);

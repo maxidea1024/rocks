@@ -506,9 +506,8 @@ Result<Optional<ConnectCheck>> FindWireEndCheck(const GraphReadView& view, const
             return Result<Optional<ConnectCheck>>::Failure(check.Error());
         }
 
-        const bool freed = end.direction == PinDirection::Input &&
-                           check.Value().block == ConnectBlock::EdgeLimit &&
-                           check.Value().verdict.action != ConnectAction::MakeWithConversion;
+        const bool freed =
+            end.direction == PinDirection::Input && check.Value().block == ConnectBlock::EdgeLimit;
         if (freed || GraphAutowireAccepts(end.direction, check.Value())) {
             return Result<Optional<ConnectCheck>>::Success(check.Value());
         }

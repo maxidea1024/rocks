@@ -2,23 +2,34 @@
 // 같은지, 손상되거나 조건이 다른 단위 파일을 다시 계산하는지, 실패할 때 남기는 진단과 옛 결과
 // 처리를 본다.
 #include "../../IgnisCore/Tests/BakeFileTestScene.h"
+#include "../../IgnisCore/Tests/BakeSerialSplitter.h"
 #include "BakeRunFolder.h"
 
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <IgnisCore/Backend/BakeMemoryBudget.h>
 #include <IgnisCore/Backend/BakeResultFile.h>
 #include <IgnisCore/Backend/BakeDepthMapUnitFile.h>
 #include <IgnisCore/Backend/BakeShadowUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFile.h>
 #include <IgnisCore/Backend/BakeUnitFileField.h>
+#include <IgnisCore/Backend/BakeVolumeUnitFile.h>
 #include <IgnisCore/Estimate/BakeSampleCounts.h>
+#include <IgnisCore/Lightmap/BakePostProcessVersion.h>
 #include <IgnisCore/Lightmap/BakedAllocationFile.h>
 #include <IgnisCore/Worker/BakeDiagnosticFile.h>
+#include <IgnisCore/Volume/BakeVolumePoint.h>
+#include <IgnisCore/Volume/BakeVolumeSelection.h>
+#include <IgnisCore/Volume/BakeVolumeTree.h>
+#include <IgnisCore/Volume/BakedVolumeFile.h>
+#include <IgnisCore/Worker/BakeSampleSource.h>
 #include <IgnisCore/Worker/BakeWorkerFailure.h>
 #include <IgnisCore/Worker/BakeWorkerFiles.h>
+#include <IgnisCpu/MakeCpuBackend.h>
 #include <IgnisRunner/BakeWorkerArguments.h>
 #include <IgnisRunner/RunBake.h>
 #include <Platform/Thread.h>
+#include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
 
 namespace rocks::ignis::test::run_bake_tests_file {
@@ -29,6 +40,8 @@ constexpr uint32 Threads = 4;
 constexpr uint32 Samples = 4;
 // 한 묶음(16)을 넘겨 도중에 멈출 수 있게 한다.
 constexpr uint32 UnitCount = 20;
+constexpr uint32 VolumeUnits = BakeFileTestScene::VolumeUnits;
+constexpr uint32 TotalUnits = UnitCount + VolumeUnits;
 constexpr uint32 FirstBatchUnits = 16;
 constexpr uint64 Budget = uint64{512} << 20;
 
@@ -65,6 +78,67 @@ bool PrepareLayered(BakeRunFolder& folder, Allocator& allocator) noexcept {
     return scene.IsReady() && folder.WriteScene(scene.Scene());
 }
 
+// 볼륨의 셀이 작아 볼륨 단위가 여럿인 장면이다.
+class VolumeScene {
+public:
+    static constexpr uint32 Plates = 2;
+    static constexpr uint32 CellSize = 8;
+
+    explicit VolumeScene(Allocator& allocator) noexcept : scene_(Plates, 1, allocator) {
+        BakeSceneSettings& settings = scene_.Scene().settings;
+        settings.volumeLightmapDetailCellSize = CellSize;
+        settings.volumeLightmapQualityMultiplier = 1.0f;
+    }
+
+    BakeScene& Scene() noexcept {
+        return scene_.Scene();
+    }
+
+    bool IsReady() const noexcept {
+        return scene_.IsReady();
+    }
+
+private:
+    BakeFileTestScene scene_;
+};
+
+uint32 UnitCountOf(const BakeRunFolder& folder, Allocator& allocator) noexcept {
+    Array<uint8> bytes(allocator);
+    CHECK(folder.Read(BakeResultFileName, bytes));
+    auto result = ReadBakeResultFile(bytes.View(), allocator);
+    CHECK(result);
+    return result ? result.Value().unitCount : 0;
+}
+
+// 폴더의 볼륨 단위들이 가진 표본점을 단위 순서로 이은 것이다.
+Array<BakeVolumeAccumulator> VolumePointsOf(const BakeRunFolder& folder, uint32 firstUnit,
+                                            Allocator& allocator) noexcept {
+    Array<BakeVolumeAccumulator> out(allocator);
+    const uint32 units = UnitCountOf(folder, allocator);
+    for (uint32 unit = firstUnit; unit < units; ++unit) {
+        Array<uint8> bytes(allocator);
+        auto name = TryFormat(allocator, "units/{:08x}.rigu", unit);
+        CHECK((name && folder.Read(name.Value().View(), bytes)));
+        auto file = ReadBakeVolumeUnitFile(bytes.View(), allocator);
+        CHECK(file);
+        CHECK((file && out.TryAppend(file.Value().data.points.View())));
+    }
+
+    return out;
+}
+
+bool SameHemisphere(const BakeVolumeHemisphere& left, const BakeVolumeHemisphere& right) noexcept {
+    return platform::MemoryCompare(&left, &right, sizeof(BakeVolumeHemisphere)) == 0;
+}
+
+// 넘친 광선 수는 단위의 합만 파일에 있어 보지 않는다.
+bool SamePoint(const BakeVolumeAccumulator& left, const BakeVolumeAccumulator& right) noexcept {
+    return SameHemisphere(left.hemispheres[0], right.hemispheres[0]) &&
+           SameHemisphere(left.hemispheres[1], right.hemispheres[1]) &&
+           left.shadowSampleCount == right.shadowSampleCount &&
+           left.shadowOpenCount == right.shadowOpenCount;
+}
+
 // 첫 단위 파일이 생기면 취소를 요청한다.
 struct CancelAfterFirstUnit {
     const BakeRunFolder& folder;
@@ -99,6 +173,14 @@ TEST(RunBake_ResumedRunMatchesOneRun) {
     REQUIRE(!found.IsEmpty());
     CHECK(found[0].code == IgnisDiagnosticCode::TranslucentLayersExceeded);
     CHECK(found[0].detail > 0);
+    CHECK((found[0].allocation == 0 &&
+           found[0].values[1] == static_cast<uint64>(BakeSampleSource::Lightmap)));
+    // 볼륨의 광선은 할당 없이 따로 센다.
+    const BakeRunDiagnostic& volume = found[found.Size() - 1];
+    CHECK(volume.code == IgnisDiagnosticCode::TranslucentLayersExceeded);
+    CHECK(volume.allocation == NoBakeAllocation);
+    CHECK(volume.values[1] == static_cast<uint64>(BakeSampleSource::Volume));
+    CHECK(volume.detail > 0);
 
     // 첫 묶음 뒤에 취소하면 그 묶음의 파일만 남고 결과 파일은 없다.
     BakeRunFolder resumed(allocator);
@@ -115,13 +197,13 @@ TEST(RunBake_ResumedRunMatchesOneRun) {
     desc.threads = Threads;
     desc.hooks = {};
     REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(once, resumed, UnitCount));
+    CHECK(BakeRunFolder::SameResults(once, resumed, TotalUnits));
     CHECK(BakeRunFolder::SameFile(once, resumed, BakeDiagnosticFileName));
 
     // 모두 있으면 다시 계산하지 않고 결과 파일만 다시 쓴다.
     desc.hooks.cancelAfterUnits = 1;
     CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(once, resumed, UnitCount));
+    CHECK(BakeRunFolder::SameResults(once, resumed, TotalUnits));
 }
 
 // 할당 하나가 여러 단위이고 두 묶음에 걸쳐도, 한 묶음에 다 들어간 때와 같다.
@@ -146,7 +228,7 @@ TEST(RunBake_AllocationSpansBatches) {
     BakeRunDesc desc = DescOf(whole);
     desc.threads = OneBatchThreads;
     REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(split, whole, Units));
+    CHECK(BakeRunFolder::SameResults(split, whole, Units + VolumeUnits));
 
     Array<uint8> bytes(allocator);
     REQUIRE(split.Read(BakeResultFileName, bytes));
@@ -188,7 +270,7 @@ TEST(RunBake_ShadowUnitsResume) {
     CHECK(resumed.UnitFileCount() == LightmapUnits + 1);
     desc.hooks = {};
     REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(once, resumed, Units));
+    CHECK(BakeRunFolder::SameResults(once, resumed, Units + VolumeUnits));
 
     // 모두 있으면 다시 계산하지 않는다.
     desc.hooks.cancelAfterUnits = 1;
@@ -212,7 +294,7 @@ TEST(RunBake_ShadowUnitsResume) {
 
     CHECK(partial > LargeResolution);
 
-    // 광원의 깊이 맵이 마지막 단위다. 광원 아래의 판까지가 가장 가깝다.
+    // 광원의 깊이 맵이 볼륨 바로 앞의 단위다. 광원 아래의 판까지가 가장 가깝다.
     static_assert(DepthMap == 0x10);
     Array<uint8> depthBytes(allocator);
     REQUIRE(once.Read("units/00000010.rigu", depthBytes));
@@ -232,7 +314,7 @@ TEST(RunBake_ShadowUnitsResume) {
     REQUIRE(once.Read(BakeResultFileName, resultBytes));
     auto result = ReadBakeResultFile(resultBytes.View(), allocator);
     REQUIRE(result);
-    CHECK(result.Value().unitCount == Units);
+    CHECK(result.Value().unitCount == Units + VolumeUnits);
     Array<uint8> lightmapBytes(allocator);
     REQUIRE(once.Read("units/00000000.rigu", lightmapBytes));
     auto lightmap = ReadBakeUnitFile(lightmapBytes.View(), allocator);
@@ -249,7 +331,7 @@ TEST(RunBake_ShadowUnitsResume) {
     desc.hooks = {};
     desc.threads = Threads;
     REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(once, resumed, Units));
+    CHECK(BakeRunFolder::SameResults(once, resumed, Units + VolumeUnits));
     const Array<BakeRunDiagnostic> found = DiagnosticsOf(resumed, allocator);
     REQUIRE(found.Size() == 2);
     CHECK(found[0].code == IgnisDiagnosticCode::ResumeNotPossible);
@@ -281,7 +363,7 @@ TEST(RunBake_DistanceFieldIgnoresThreadCount) {
     desc = DescOf(many);
     desc.threads = 4;
     REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
-    CHECK(BakeRunFolder::SameResults(one, many, Units));
+    CHECK(BakeRunFolder::SameResults(one, many, Units + VolumeUnits));
 
     Array<uint8> bytes(allocator);
     REQUIRE(one.Read("units/00000009.rigu", bytes));
@@ -306,12 +388,12 @@ TEST(RunBake_ResultMatchesUnitFiles) {
     REQUIRE(folder.Read(BakeResultFileName, bytes));
     auto result = ReadBakeResultFile(bytes.View(), allocator);
     REQUIRE(result);
-    CHECK(result.Value().unitCount == UnitCount);
+    CHECK(result.Value().unitCount == TotalUnits);
     REQUIRE(result.Value().allocations.Size() == UnitCount);
 
     CHECK(result.Value().denoiser.View() == "firefly 1");
 
-    ContentHash hashes[UnitCount];
+    ContentHash hashes[TotalUnits];
     ContentHash allocations[UnitCount];
     uint64 finished = 0;
     for (uint32 unit = 0; unit < UnitCount; ++unit) {
@@ -327,6 +409,14 @@ TEST(RunBake_ResultMatchesUnitFiles) {
     }
 
     CHECK(finished > 0);
+    // 볼륨 단위가 마지막이고 그 표본 수는 할당에 들지 않는다.
+    REQUIRE(folder.Read("units/00000014.rigu", bytes));
+    static_assert(UnitCount == 0x14);
+    auto volume = ReadBakeVolumeUnitFile(bytes.View(), allocator);
+    REQUIRE(volume);
+    CHECK(volume.Value().totals.finishedSamples > 0);
+    CHECK(volume.Value().totals == result.Value().volumeSamples);
+    hashes[UnitCount] = volume.Value().hash;
     for (uint32 allocation = 0; allocation < UnitCount; ++allocation) {
         auto name = TryFormat(allocator, "final/{:08x}.rigl", allocation);
         REQUIRE(name);
@@ -347,9 +437,18 @@ TEST(RunBake_ResultMatchesUnitFiles) {
         allocations[allocation] = hash.Value();
     }
 
-    CHECK(HashBakeResult(Span<const ContentHash>(hashes, UnitCount),
-                         Span<const ContentHash>(allocations, UnitCount)) ==
-          result.Value().checksum);
+    // 볼륨 파일도 checksum에 든다.
+    REQUIRE(folder.Read("final/volume.rigv", bytes));
+    auto baked = ReadBakedVolumeFile(bytes.View(), NumericLimits<uint32>::Max(), allocator);
+    REQUIRE(baked);
+    CHECK(result.Value().volume == Optional<ContentHash>(baked.Value().hash));
+    CHECK(baked.Value().baked.key.sceneRevision == result.Value().sceneRevision);
+    CHECK(baked.Value().baked.key.postProcessVersion == BakePostProcessVersion);
+    CHECK(baked.Value().baked.key.units ==
+          HashBakeUnits(Span<const ContentHash>(hashes + UnitCount, VolumeUnits)));
+    CHECK(HashBakeResult(Span<const ContentHash>(hashes, TotalUnits),
+                         Span<const ContentHash>(allocations, UnitCount),
+                         result.Value().volume) == result.Value().checksum);
 }
 
 TEST(RunBake_RecomputesDamagedAndForeignUnits) {
@@ -384,7 +483,7 @@ TEST(RunBake_RecomputesDamagedAndForeignUnits) {
     CHECK(folder.Has("units/notes.txt"));
     CHECK(!folder.Has("result.rigr.1.tmp"));
     CHECK(folder.Has("notes.tmp"));
-    CHECK(folder.UnitFileCount() == UnitCount + 1);
+    CHECK(folder.UnitFileCount() == TotalUnits + 1);
     CHECK(BakeRunFolder::SameFile(once, folder, "result.rigr"));
 
     const Array<BakeRunDiagnostic> found = DiagnosticsOf(folder, allocator);
@@ -518,6 +617,212 @@ TEST(RunBake_CancelWhileComputing) {
     CHECK(folder.UnitFileCount() <= FirstBatchUnits);
     CHECK(!folder.Has(BakeResultFileName));
     CHECK(folder.Has(BakeDiagnosticFileName));
+}
+
+// 볼륨 단위도 이어 굽고, 스레드 수와 관계없이 byte가 같고, 손상되거나 나무가 다르면 그 단위만 다시
+// 계산한다.
+TEST(RunBake_VolumeUnitsResume) {
+    constexpr uint32 FirstVolumeBatch = 4;
+    SystemAllocator allocator;
+    VolumeScene scene(allocator);
+    REQUIRE(scene.IsReady());
+    BakeRunFolder once(allocator);
+    BakeRunFolder resumed(allocator);
+    REQUIRE((once.WriteScene(scene.Scene()) && resumed.WriteScene(scene.Scene())));
+    REQUIRE(RunBake(DescOf(once), allocator) == BakeWorkerExit::Success);
+    CHECK(DiagnosticsOf(once, allocator).IsEmpty());
+    const uint32 units = UnitCountOf(once, allocator);
+    REQUIRE(units > VolumeScene::Plates + FirstVolumeBatch);
+
+    // 라이트맵 단위 한 묶음 뒤의 볼륨 단위 한 묶음에서 멈춘다.
+    BakeRunDesc desc = DescOf(resumed);
+    desc.threads = 1;
+    desc.hooks.cancelAfterUnits = VolumeScene::Plates + 1;
+    CHECK(RunBake(desc, allocator) == BakeWorkerExit::Cancelled);
+    CHECK(resumed.UnitFileCount() == VolumeScene::Plates + FirstVolumeBatch);
+    desc.hooks = {};
+    REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    CHECK(BakeRunFolder::SameResults(once, resumed, units));
+
+    // 모두 있으면 다시 계산하지 않는다.
+    desc.hooks.cancelAfterUnits = 1;
+    CHECK(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    desc.hooks = {};
+
+    // 하나는 상했고 하나는 다른 나무에서 나왔다.
+    static_assert(VolumeScene::Plates == 2);
+    Array<uint8> bytes(allocator);
+    REQUIRE(resumed.Read("units/00000002.rigu", bytes));
+    bytes[bytes.Size() - 1] ^= 1;
+    REQUIRE(resumed.WriteOut("units/00000002.rigu", bytes.View()));
+    REQUIRE(resumed.Read("units/00000003.rigu", bytes));
+    auto file = ReadBakeVolumeUnitFile(bytes.View(), allocator);
+    REQUIRE(file);
+    CHECK(file.Value().header.targetSamples == BakeVolumeSamples(scene.Scene().settings));
+    file.Value().header.volumeTree.bytes[0] ^= 1;
+    REQUIRE(WriteBakeVolumeUnitFile(file.Value().header, file.Value().data, bytes));
+    REQUIRE(resumed.WriteOut("units/00000003.rigu", bytes.View()));
+    REQUIRE(RunBake(desc, allocator) == BakeWorkerExit::Success);
+    CHECK(BakeRunFolder::SameResults(once, resumed, units));
+    const Array<BakeRunDiagnostic> found = DiagnosticsOf(resumed, allocator);
+    REQUIRE(found.Size() == 2);
+    const BakeUnitFileField fields[] = {BakeUnitFileField::Content, BakeUnitFileField::VolumeTree};
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(found[index].code == IgnisDiagnosticCode::ResumeNotPossible);
+        CHECK(found[index].detail == static_cast<uint64>(fields[index]));
+        CHECK(found[index].values[0] == 1);
+    }
+}
+
+// 고른 Level에 벽돌이 없으면 거친 벽돌만 굽는다. 그림자를 드리우는 물체가 없으면 볼륨이 없다.
+TEST(RunBake_VolumeFollowsTheBuildSet) {
+    SystemAllocator allocator;
+    VolumeScene scene(allocator);
+    REQUIRE(scene.IsReady());
+    BakeRunFolder whole(allocator);
+    REQUIRE(whole.WriteScene(scene.Scene()));
+    REQUIRE(RunBake(DescOf(whole), allocator) == BakeWorkerExit::Success);
+
+    BakeSerialSplitter splitter;
+    auto tree = BuildBakeVolumeTree(scene.Scene(), splitter, allocator);
+    REQUIRE(tree);
+    uint32 coarse = 0;
+    for (const BakeVolumeBrick& brick : tree.Value().bricks) {
+        coarse += brick.step != 0 ? 1 : 0;
+    }
+
+    scene.Scene().bakedLevels[0] = 1;
+    BakeRunFolder other(allocator);
+    REQUIRE(other.WriteScene(scene.Scene()));
+    REQUIRE(RunBake(DescOf(other), allocator) == BakeWorkerExit::Success);
+    CHECK(UnitCountOf(other, allocator) ==
+          VolumeScene::Plates + (coarse + BakeBricksPerUnit - 1) / BakeBricksPerUnit);
+    CHECK(UnitCountOf(other, allocator) < UnitCountOf(whole, allocator));
+
+    for (BakeInstance& instance : scene.Scene().instances) {
+        instance.flags &= ~BakeInstanceFlagBit(BakeInstanceFlags::CastShadow);
+    }
+
+    // 전에 구운 폴더면 옛 볼륨 파일을 지운다.
+    REQUIRE(whole.Has("final/volume.rigv"));
+    REQUIRE(whole.WriteScene(scene.Scene()));
+    REQUIRE(RunBake(DescOf(whole), allocator) == BakeWorkerExit::Success);
+    CHECK(UnitCountOf(whole, allocator) == VolumeScene::Plates);
+    CHECK(!whole.Has("final/volume.rigv"));
+    Array<uint8> bytes(allocator);
+    REQUIRE(whole.Read(BakeResultFileName, bytes));
+    auto result = ReadBakeResultFile(bytes.View(), allocator);
+    REQUIRE(result);
+    CHECK(!result.Value().volume.HasValue());
+}
+
+// Level 하나만 골라 구우면 그 벽돌과 곁의 벽돌만 굽고, 그 값은 전체를 구운 것과 같다. 값은 벽돌의
+// 자리에서 바로 표본한 것이기도 하다.
+TEST(RunBake_VolumePointsBelongToTheirBricks) {
+    SystemAllocator allocator;
+    BakeFileTestScene builder(1, 1, allocator);
+    // 방에서 여섯 칸보다 먼 곳에 다른 Level의 판을 놓는다.
+    constexpr uint32 OtherLevel = 1;
+    builder.AddPlate(Vec3(450.0f, 0.0f, 0.0f), 3.0f, BakeFileTestScene::PlateResolution, false);
+    BakeScene& scene = builder.Scene();
+    scene.settings.volumeLightmapDetailCellSize = VolumeScene::CellSize;
+    scene.settings.volumeLightmapQualityMultiplier = 1.0f;
+    scene.instances[scene.instances.Size() - 1].level = OtherLevel;
+    REQUIRE((builder.IsReady() && scene.bakedLevels.TryPushBack(OtherLevel)));
+    const auto allocations = static_cast<uint32>(scene.allocations.Size());
+
+    WorkerScheduler scheduler(allocator);
+    REQUIRE(scheduler.Start(WorkerSchedulerConfig{.workerCount = 1}));
+    BakeMemoryBudget budget(Budget);
+    auto backend = MakeCpuBackend({.scheduler = &scheduler, .budget = &budget}, allocator);
+    REQUIRE(backend);
+    REQUIRE(backend.Value()->Prepare(scene, {}));
+    BakeSerialSplitter splitter;
+    auto tree = BuildBakeVolumeTree(scene, splitter, allocator);
+    REQUIRE(tree);
+    REQUIRE(TrimBakeVolumeTree(tree.Value(), scene, *backend.Value(), splitter, {}));
+    const BakeVolumeTree& bricks = tree.Value();
+
+    BakeRunFolder whole(allocator);
+    REQUIRE(whole.WriteScene(scene));
+    REQUIRE(RunBake(DescOf(whole), allocator) == BakeWorkerExit::Success);
+    const Array<BakeVolumeAccumulator> all = VolumePointsOf(whole, allocations, allocator);
+    REQUIRE(all.Size() == bricks.bricks.Size() * BakeVolumeBrickPoints);
+
+    REQUIRE(scene.bakedLevels.TryRemoveAt(0));
+    BakeRunFolder one(allocator);
+    REQUIRE(one.WriteScene(scene));
+    REQUIRE(RunBake(DescOf(one), allocator) == BakeWorkerExit::Success);
+    auto selected = SelectBakeVolumeBricks(bricks, scene.bakedLevels.View(), allocator);
+    REQUIRE(selected);
+    const Array<BakeVolumeAccumulator> part = VolumePointsOf(one, allocations, allocator);
+    REQUIRE(part.Size() == selected.Value().Size() * BakeVolumeBrickPoints);
+    const usize last = selected.Value().Size() - 1;
+    // 고른 벽돌의 자리와 나무의 번호가 다르다.
+    REQUIRE((bricks.bricks[selected.Value()[last]].step == 0 && selected.Value()[last] != last));
+
+    const uint32 samples = BakeVolumeSamples(scene.settings);
+    for (usize slot = 0; slot < selected.Value().Size(); ++slot) {
+        const uint32 brick = selected.Value()[slot];
+        bool isSame = true;
+        for (uint32 point = 0; point < BakeVolumeBrickPoints; ++point) {
+            isSame = isSame && SamePoint(part[slot * BakeVolumeBrickPoints + point],
+                                         all[brick * BakeVolumeBrickPoints + point]);
+        }
+
+        CHECK(isSame);
+        const uint32 probe = static_cast<uint32>(slot % BakeVolumeBrickPoints);
+        const BakeVolumePoint point = BakeVolumePointOf(bricks.grid, bricks.bricks[brick], probe);
+        BakeVolumeAccumulator expected;
+        REQUIRE(backend.Value()->AccumulateVolume(Span<const BakeVolumePoint>(&point, 1), 0,
+                                                  samples,
+                                                  Span<BakeVolumeAccumulator>(&expected, 1), {}));
+        CHECK(SamePoint(part[slot * BakeVolumeBrickPoints + probe], expected));
+    }
+
+    backend.Value().Reset();
+    (void)scheduler.Shutdown();
+}
+
+// 메모리 상한 때문에 거둔 벽돌(IGN024)과 키운 셀(IGN042)을 알린다.
+TEST(RunBake_ReportsVolumeLimits) {
+    SystemAllocator allocator;
+    VolumeScene scene(allocator);
+    REQUIRE(scene.IsReady());
+    BakeScene& input = scene.Scene();
+    BakeSerialSplitter splitter;
+    auto tree = BuildBakeVolumeTree(input, splitter, allocator);
+    REQUIRE(tree);
+    uint32 coarse = 0;
+    for (const BakeVolumeBrick& brick : tree.Value().bricks) {
+        coarse += brick.step != 0 ? 1 : 0;
+    }
+
+    constexpr double BytesPerMiB = 1024.0 * 1024.0;
+    const uint32 limits[] = {coarse + 5, coarse - 1};
+    for (const uint32 limit : limits) {
+        const float mib =
+            static_cast<float>((limit + 0.5) * BakeVolumeBrickBytes(input) / BytesPerMiB);
+        input.settings.volumeLightmapMaximumBrickMemoryMiB = mib;
+        REQUIRE(BakeVolumeBrickLimit(input) == limit);
+        BakeRunFolder folder(allocator);
+        REQUIRE(folder.WriteScene(input));
+        REQUIRE(RunBake(DescOf(folder), allocator) == BakeWorkerExit::Success);
+        const Array<BakeRunDiagnostic> found = DiagnosticsOf(folder, allocator);
+        REQUIRE(!found.IsEmpty());
+        CHECK(found[0].severity == IgnisDiagnosticSeverity::Warning);
+        CHECK(found[0].allocation == NoBakeAllocation);
+        if (limit > coarse) {
+            CHECK(found[0].code == IgnisDiagnosticCode::VolumeBricksDropped);
+            CHECK((found[0].detail > 0 && found[0].values[0] == limit));
+            CHECK(found[0].values[1] == static_cast<uint64>(double{mib} * BytesPerMiB));
+        } else {
+            CHECK(found[0].code == IgnisDiagnosticCode::VolumeCellSizeIncreased);
+            CHECK(found[0].detail == static_cast<uint64>(BakeVolumeGrowth::Memory));
+            CHECK(found[0].values[0] == VolumeScene::CellSize * 1000);
+            CHECK(found[0].values[1] == VolumeScene::CellSize * 2000);
+        }
+    }
 }
 
 TEST(BakeWorkerArguments_Parse) {

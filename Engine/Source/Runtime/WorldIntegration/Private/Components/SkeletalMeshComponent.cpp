@@ -42,12 +42,13 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       postProcessGraph_(allocator), animationToPlay_(allocator), slotLayers_(allocator),
       currentClip_(allocator), clipBinding_(allocator), clipBindingReport_(allocator),
       clipLocal_(allocator), clipRequired_(allocator), clipExcludedBones_(allocator),
-      clipExtraBones_(allocator), clipEventHits_(allocator), blendEventHits_(allocator),
-      clipEvents_(allocator), clipAllBones_(allocator), clipCurveValues_(allocator),
-      clipChannels_(allocator), rootMotionSources_(allocator), morphOverrideNames_(allocator),
-      morphOverrideValues_(allocator), previousMorphWeights_(allocator), bodies_(allocator),
-      bodyBones_(allocator), bodyWeights_(allocator), bodySimulating_(allocator),
-      bodyScales_(allocator), bodyInstanceSettings_(allocator), bodySceneMaterials_(allocator),
+      clipExtraBones_(allocator), clipComponentBones_(allocator), clipEventHits_(allocator),
+      blendEventHits_(allocator), clipEvents_(allocator), clipAllBones_(allocator),
+      clipCurveValues_(allocator), clipChannels_(allocator), rootMotionSources_(allocator),
+      morphOverrideNames_(allocator), morphOverrideValues_(allocator),
+      previousMorphWeights_(allocator), bodies_(allocator), bodyBones_(allocator),
+      bodyWeights_(allocator), bodySimulating_(allocator), bodyScales_(allocator),
+      bodyInstanceSettings_(allocator), bodySceneMaterials_(allocator),
       bodyOverrideAssets_(allocator), bodyOverrideValues_(allocator),
       bodyOverrideStates_(allocator), bodyOverrideIndices_(allocator), constraints_(allocator),
       constraintValues_(allocator), boneBodies_(allocator), animationPose_(allocator),
@@ -228,9 +229,8 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
         return;
     }
 
-    const int32 lod = PredictedLod() < NumLods() ? PredictedLod() : NumLods() - 1;
-    const Span<const SkinnedMorphTarget> targets =
-        shared->lods[static_cast<usize>(lod < 0 ? 0 : lod)].morphTargets.View();
+    const SkinnedMeshLodInfo& lod = shared->lods[static_cast<usize>(RenderLod())];
+    const Span<const SkinnedMorphTarget> targets = lod.morphTargets.View();
     if (targets.Size() != weights.Size()) {
         return;
     }
@@ -239,8 +239,7 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
     bool hasMaxWeight = false;
     // 커브 갈래(38.10절 CM7e2 — UE RefreshMorphTargets의 anim instance 커브): morph 커브인 target에
     // 같은 이름 커브 값. 그 위에 override를 덮는다.
-    const Span<const bool> driven =
-        shared->lods[static_cast<usize>(lod < 0 ? 0 : lod)].morphDriven.View();
+    const Span<const bool> driven = lod.morphDriven.View();
     auto applyCurves = [&](const CurveSet& curves) noexcept {
         if (curves.Size() == 0 || driven.Size() != targets.Size()) {
             return;

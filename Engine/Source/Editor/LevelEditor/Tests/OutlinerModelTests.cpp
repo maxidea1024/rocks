@@ -5,12 +5,14 @@
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Object/ClassRef.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/NativeClass.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
+#include <World/LevelScript.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -18,8 +20,9 @@
 // 계층(다른 레벨·부모 없음은 뿌리), Actor가 정한 부모(세부 13), Item Label 정렬(대소문자
 // 무시·오름·내림·같은 값은 Spawn 순)과 Type 정렬, 거르기(맞는 항목의 조상이 든다·수), 다시 만들기
 // 뒤 키 안정(0 아님·유일·파괴 대기 빠짐), 빈 label은 타입 이름, 레벨 없음, World 줄
-// 마커(41장 41.4절 1 — 키 겹침 없음·거르기 중 남음·항목 타입), Actor 폴더(46.5절 — 먼저
-// 정렬·부모 Actor가 폴더보다 먼저·거르기·수·키·눈·안의 것).
+// 마커(41장 41.4절 1 — 키 겹침 없음·거르기 중 남음·항목 타입), 레벨 스크립트
+// 항목(LevelScript 11.10절), Actor 폴더(46.5절 — 먼저 정렬·부모 Actor가 폴더보다
+// 먼저·거르기·수·키·눈·안의 것).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -80,7 +83,8 @@ public:
 
 // 편집 World 하나다(소멸: World → 등록).
 struct Fixture {
-    Fixture() noexcept : types(allocator), modules(types, allocator) {
+    explicit Fixture(WorldKind kind = WorldKind::Editor) noexcept
+        : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk();
         auto token = RegisterNativeClass<OutlinerLampActor>(types);
         registered = registered && token.IsOk();
@@ -107,7 +111,7 @@ struct Fixture {
         desc.name = "OutlinerModel";
         desc.context = {0x4F55544C4E52ull, 1u};
         desc.timeStep = {FrameSeconds, 0.25, 8};
-        desc.kind = WorldKind::Editor;
+        desc.kind = kind;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -648,6 +652,45 @@ TEST(OutlinerModel_OtherLevelListsNothing) {
     CHECK(model.ItemCount() == 0u);
 }
 
+// 도는 게임의 World는 모든 Level의 Actor를 담고, 편집 World에 짝이 없는 것을 표시한다(54.4절).
+TEST(OutlinerModel_GameWorldListsEveryLevel) {
+    Fixture edit;
+    Fixture game(WorldKind::Tryout);
+    REQUIRE(edit.Start() && game.Start());
+    const ObjectHandle original = edit.Spawn("Lamp");
+    REQUIRE(!original.IsNull());
+    const auto entity = edit.world->With<Actor>(
+        original, [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    REQUIRE(entity);
+
+    auto map = game.world->CreateLevel("Map");
+    REQUIRE(map);
+    SpawnParams params;
+    params.level = map.Value();
+    params.entityGuid = entity.Value();
+    const auto placed = game.world->SpawnActor<Actor>(params);
+    REQUIRE(placed);
+    const ObjectHandle spawned = game.Spawn("Bullet");
+    REQUIRE(!spawned.IsNull());
+
+    OutlinerModel model(game.allocator);
+    REQUIRE(model.Rebuild(*game.world, map.Value(), OutlinerTestLevelName, edit.world.Get()));
+    REQUIRE(model.ItemCount() == 2u);
+    CHECK(!model.Item(model.FindByActor(placed.Value())).gameOnly);
+    CHECK(model.Item(model.FindByActor(spawned)).gameOnly);
+
+    // 비교할 편집 World가 없으면 표시하지 않는다.
+    REQUIRE(model.Rebuild(*game.world, map.Value(), OutlinerTestLevelName));
+    CHECK(!model.Item(model.FindByActor(spawned)).gameOnly);
+
+    // 짝은 두 World에서 같은 키다(펼침이 이어진다).
+    REQUIRE(model.Rebuild(*game.world, map.Value(), OutlinerTestLevelName, edit.world.Get()));
+    const uint64 key = model.Item(model.FindByActor(placed.Value())).key;
+    OutlinerModel editModel(edit.allocator);
+    REQUIRE(editModel.Rebuild(*edit.world, edit.Level(), OutlinerTestLevelName));
+    CHECK(editModel.FindByKey(key) == editModel.FindByActor(original));
+}
+
 // Actor 폴더(46.5절 — UE FActorFolderTreeItem): 폴더는 정렬 방향과 무관하게 먼저이고, 부착 부모가
 // 폴더보다 앞서며, 없는 폴더의 Actor는 뿌리다. 수는 Actor만 세고 키는 다시 만들어도 같다.
 TEST(OutlinerModel_FoldersComeFirst) {
@@ -841,6 +884,91 @@ TEST(OutlinerModel_HidesEmptyFolders) {
     REQUIRE(model.SetHideEmptyFolders(false).IsOk());
     CHECK(model.RootCount() == 2u);
     CHECK(shown(Attic) && shown(Box));
+}
+
+// 레벨 스크립트: 있을 때만 하나이고 어느 정렬에서나 폴더와 Actor보다 앞이다. Actor로 세지 않고 눈·
+// 폴더·자손 계산에 들지 않으며, 이름으로 거른다. 붙은 Actor는 뿌리로 보인다.
+TEST(OutlinerModel_LevelScriptItem) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.Spawn("Aardvark");
+    const ObjectHandle second = fixture.Spawn("Zebra");
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    REQUIRE(fixture.Folder(Guid{1, 1}, "AFolder", Guid{}));
+    OutlinerModel model(fixture.allocator);
+    const auto rebuild = [&]() noexcept {
+        return model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk();
+    };
+    REQUIRE(rebuild());
+    const uint32 without = model.ItemCount();
+    CHECK(model.FindLevelScript() == OutlinerNoItem);
+    CHECK(!model.IsLevelScript(model.RootAt(0)) && !model.IsLevelScript(OutlinerNoItem));
+
+    auto made =
+        fixture.world->SetLevelScript(fixture.Level(), ClassRef<LevelScript>::Of<LevelScript>());
+    REQUIRE(made);
+    const ObjectHandle script = made.Value();
+    REQUIRE(rebuild());
+    const uint32 item = model.FindByActor(script);
+    REQUIRE(item != OutlinerNoItem);
+    CHECK(model.ItemCount() == without + 1 && model.FindLevelScript() == item);
+    CHECK(model.IsLevelScript(item) && !model.IsActor(item) && !model.IsFolder(item));
+    CHECK(model.Item(item).label.View() == "Level Script" &&
+          model.Item(item).type.View() == "LevelScript" && !model.Item(item).labelEmpty);
+    CHECK(model.Item(item).parent == OutlinerNoItem &&
+          model.FindByKey(model.Item(item).key) == item);
+
+    const OutlinerSortColumn columns[] = {OutlinerSortColumn::Label, OutlinerSortColumn::Type,
+                                          OutlinerSortColumn::Visibility};
+    const bool directions[] = {true, false};
+    for (const OutlinerSortColumn column : columns) {
+        for (const bool ascending : directions) {
+            REQUIRE(model.SetSort(column, ascending));
+            CHECK(model.RootCount() == 4u && model.RootAt(0) == item);
+            CHECK(model.IsFolder(model.RootAt(1)));
+        }
+    }
+
+    REQUIRE(model.SetSort(OutlinerSortColumn::Label, true));
+    CHECK(model.CountActors().total == 2u && model.CountActors().shown == 2u);
+
+    // 보임: Actor를 모두 숨기면 World 줄도 숨김이다(레벨 스크립트는 세지 않는다).
+    const ObjectHandle spawned[] = {first, second};
+    for (const ObjectHandle actor : spawned) {
+        REQUIRE(fixture.world->With<Actor>(
+            actor, [](Actor& value) noexcept { value.SetTemporarilyHiddenInEditor(true); }));
+    }
+
+    CHECK(model.RefreshVisibility(*fixture.world) && !model.IsWorldVisible());
+    CHECK(!model.Item(item).hidden);
+    Array<ObjectHandle> actors(fixture.allocator);
+    REQUIRE(model.AppendSubtree(item, actors));
+    CHECK(actors.IsEmpty());
+
+    REQUIRE(model.SetFilter("level scr"));
+    CHECK(model.RootCount() == 1u && model.RootAt(0) == item && model.CountActors().shown == 0u);
+    REQUIRE(model.SetFilter("zebra"));
+    CHECK(model.RootCount() == 1u && model.RootAt(0) == model.FindByActor(second));
+    REQUIRE(model.SetFilter({}));
+
+    // Component를 더해 루트가 생긴 레벨 스크립트에 붙여도 그 줄은 자식을 갖지 않는다.
+    auto root = fixture.world->AddComponent<SceneComponent>(script);
+    REQUIRE(root);
+    REQUIRE(fixture.world->With<Actor>(
+        script, [&](Actor& value) noexcept { return value.SetRootComponent(root.Value()); }));
+    REQUIRE(fixture.Attach(first, script));
+    REQUIRE(rebuild());
+    CHECK(model.ChildCount(model.FindByActor(script)) == 0u &&
+          model.Item(model.FindByActor(first)).parent == OutlinerNoItem);
+
+    // 다른 레벨의 목록에는 없고, 지우면 사라진다.
+    auto sub = fixture.world->CreateLevel("OutlinerSubLevel");
+    REQUIRE(sub);
+    REQUIRE(model.Rebuild(*fixture.world, sub.Value(), OutlinerTestLevelName));
+    CHECK(model.ItemCount() == 0u);
+    REQUIRE(fixture.world->SetLevelScript(fixture.Level(), ClassRef<LevelScript>()));
+    REQUIRE(rebuild());
+    CHECK(model.ItemCount() == without && model.FindByActor(script) == OutlinerNoItem);
 }
 
 // World 줄(41장 41.4절 1 — UE FWorldTreeItem): Rebuild가 표지와 이름을 세우고, Actor 키는 World

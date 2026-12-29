@@ -126,9 +126,26 @@ ErrorCode AppendDepthMapUnits(const BakeScene& scene, Array<BakeWorkUnit>& units
     return ErrorCode::None;
 }
 
+ErrorCode AppendVolumeUnits(uint32 brickCount, Array<BakeWorkUnit>& units) noexcept {
+    for (uint32 first = 0; first < brickCount;) {
+        BakeWorkUnit unit;
+        unit.allocation = BakeNoIndex;
+        unit.kind = BakeWorkUnitKind::VolumeBricks;
+        unit.firstBrick = first;
+        unit.brickCount = math::Min(BakeBricksPerUnit, brickCount - first);
+        if (const ErrorCode error = AppendUnit(unit, units); error != ErrorCode::None) {
+            return error;
+        }
+
+        first += unit.brickCount;
+    }
+
+    return ErrorCode::None;
+}
+
 } // namespace BakeWorkUnit_cpp
 
-Result<Array<BakeWorkUnit>> ListBakeWorkUnits(const BakeScene& scene,
+Result<Array<BakeWorkUnit>> ListBakeWorkUnits(const BakeScene& scene, uint32 brickCount,
                                               Allocator& allocator) noexcept {
     using namespace BakeWorkUnit_cpp;
     Array<BakeWorkUnit> units(allocator);
@@ -140,6 +157,7 @@ Result<Array<BakeWorkUnit>> ListBakeWorkUnits(const BakeScene& scene,
         });
     }
 
+    error = error == ErrorCode::None ? AppendVolumeUnits(brickCount, units) : error;
     return error == ErrorCode::None
                ? Result<Array<BakeWorkUnit>>::Success(static_cast<Array<BakeWorkUnit>&&>(units))
                : Result<Array<BakeWorkUnit>>::Failure(error);

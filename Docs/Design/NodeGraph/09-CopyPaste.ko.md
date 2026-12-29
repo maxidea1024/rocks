@@ -101,7 +101,7 @@
 - 새 식별자는 붙여넣기의 발급기에서 받는다. 그래서 같은 seed면 결과도 같다.
 - 시험: `GraphPaste_AdjustsPastedNodes`, `GraphSubgraphPaste_AdjustsInnerNodes`
 
-**GD-V154 다른 에셋에서 온 노드(개정 85).** 조각의 `sourceAsset`과 붙이는 `targetAsset`을 모두 알고 서로 다르면 `AdjustPastedNodes`의 바로 앞에 `GraphSchema::AdjustForeignNodes(sourceAsset, targetAsset, allocator, nodes)`를 한 번 부른다. 비워 두면 자기 에셋을 뜻하는 필드(Control Rig의 부르는 노드의 `rig`)에 원래 에셋을 적는 자리다. 어느 한쪽을 모르면 부르지 않는다. 고칠 수 있는 것과 실패의 규칙은 GD-V147과 같다.
+**GD-V185 다른 에셋에서 온 노드(개정 92).** 조각의 `sourceAsset`과 붙이는 `targetAsset`을 모두 알고 서로 다르면 `AdjustPastedNodes`의 바로 앞에 `GraphSchema::AdjustForeignNodes(sourceAsset, targetAsset, allocator, nodes)`를 한 번 부른다. 비워 두면 자기 에셋을 뜻하는 필드(Control Rig의 부르는 노드의 `rig`)에 원래 에셋을 적는 자리다. 어느 한쪽을 모르면 부르지 않는다. 고칠 수 있는 것과 실패의 규칙은 GD-V147과 같다.
 - 시험: `GraphPaste_AdjustsForeignNodes`
 
 **구현(NG2c)에서 정한 점.**

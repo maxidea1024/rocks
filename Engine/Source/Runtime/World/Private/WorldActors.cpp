@@ -42,6 +42,10 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
             state_ == WorldState::Created ? ErrorCode::InvalidArgument : ErrorCode::ShuttingDown);
     }
 
+    if (auto allowed = CheckEditorButtonChange("Spawning an actor"); !allowed) {
+        return Result<ObjectHandle>::Failure(allowed.Error());
+    }
+
     // 스크립트 안에서 부른 생성이면 새 객체의 생성 hook이 그 조각 안에서 돈다(17.11절).
     const ScriptCreationScope creation(*this);
     if (creation.Refusal() != ErrorCode::None) {
@@ -1054,6 +1058,10 @@ Result<void> World::ActivateActor(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
+    if (auto allowed = CheckEditorButtonChange("Destroying an actor"); !allowed) {
+        return allowed;
+    }
+
     // Level의 WorldSettings는 지울 수 없다(Docs/Design/WorldSettings 2.5절 — Level 파괴·World 끝이
     // 함께 정리한다).
     if (IsProtectedWorldSettings(actor)) {
@@ -1091,6 +1099,10 @@ Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
+    if (auto allowed = CheckEditorButtonChange("Destroying an actor"); !allowed) {
+        return allowed;
+    }
+
     // 편집 전용 즉시 경로다 — 스크립트 진입 안에서는 지연 규칙과 섞이지 않게 받지 않는다(7.4절
     // ERD104).
     if (scriptEntryDepth_ != 0) {
@@ -1134,6 +1146,10 @@ Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexc
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    return DestroyActorIntoHold(actor, hold);
+}
+
+Result<void> World::DestroyActorIntoHold(ObjectHandle actor, ObjectSlotHold& hold) noexcept {
     ObjectAccessScope scope(Access());
     Array<ObjectHandle> subtree(allocator_);
     if (auto collected = CollectSubtree(actor, subtree); !collected) {
@@ -1145,8 +1161,22 @@ Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexc
         return Result<void>::Failure(held.Error());
     }
 
-    // 실패하면 held가 소멸하며 등록을 지운다(아무것도 바뀌지 않는다).
+    // 레벨 스크립트는 간선을 먼저 끊어야 파괴할 수 있다(LevelScript 4.4절). 액터 경로는 앞에서
+    // 레벨 스크립트를 거부했으므로 할 일이 없다.
+    const ObjectHandle level = FindActorRecord(actor)->level;
+    const bool levelScript = IsProtectedLevelScript(actor);
+    if (levelScript) {
+        CutLevelScriptEdge(actor);
+    }
+
+    // 실패하면 held가 소멸하며 등록을 지우고 간선을 되돌린다(아무것도 바뀌지 않는다).
     if (auto destroyed = DestroyActorByGame(actor); !destroyed) {
+        if (levelScript) {
+            if (auto linked = LinkLevelScript(level, actor); !linked) {
+                platform::Fatal("World could not undo a level script unlink");
+            }
+        }
+
         return destroyed;
     }
 
@@ -1352,6 +1382,13 @@ ObjectHandle World::DescendEntityPath(ObjectHandle actor, StringView path) noexc
 
         auto child = objects_.FindChild(Access(), current, path.SliceBytes(start, end - start));
         if (!child || child.Value().IsNull()) {
+            return ObjectHandle{};
+        }
+
+        // 파괴된 객체도 GC가 거둘 때까지 이름으로 찾아진다. 가리키던 것이 없는 것과 같다.
+        auto lifecycle = objects_.InspectLifecycle(Access(), child.Value());
+        if (!lifecycle || lifecycle.Value() != ObjectLifecycle::Alive ||
+            IsPendingDestroy(child.Value())) {
             return ObjectHandle{};
         }
 

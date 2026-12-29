@@ -34,7 +34,8 @@ public sealed class ProductAssetHooks : EngineModuleRules
     // MotionWarping: the window settings that animation events hold and their cook rules (Docs/Design/MotionWarping section 2.1).
     // MotionWarpingWorld: the component of prefabs and levels that warps root motion (section 4.3).
     // AnimationBudget: the budgeted skeletal mesh component of prefabs and levels (Docs/Design/AnimationBudget.ko.md section 3.2).
+    // VirtualTextureTypes: the runtime virtual texture asset (Docs/Design/VirtualTexture section 5.1).
     protected override string[] PrivateDependencies =>
-        ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "ControlRigTools", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
-            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "AnimationBudget", "ControlRigAnimation", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "MotionWarping", "MotionWarpingWorld", "PoseRetarget", "PoseRetargetAnimation"];
+        ["AbilitiesCook", "AnimationGraph", "AnimationGraphTools", "AnimationTools", "AudioAssets", "CurveAtlasTools", "LevelAssetsEditor", "Material", "MeshComponentCook", "MeshTools", "PrefabEditor", "SoundGraph", "StaticLightingCook", "Terrain", "TerrainMaterial", "TerrainTools", "PlumeSchema", "TextureTools",
+            "InputActions", "UiScreens", "UiWorld", "SubtitleUi", "Abilities", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameplayInteractions", "IkRigAnimation", "PoseRetarget", "PoseRetargetAnimation", "VirtualTextureTypes", "ControlRigTools", "AnimationBudget", "ControlRigAnimation", "MotionWarping", "MotionWarpingWorld"];
 }

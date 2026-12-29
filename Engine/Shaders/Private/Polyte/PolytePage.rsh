@@ -24,6 +24,13 @@ struct PolyteCluster {
     float spacing;
     // 섹션 구간의 두 word다.
     uint2 sections;
+    // 스킨 자료의 자리(page 처음부터 센 word), 정점마다의 영향 수(0이면 스킨 자료가 없다), 본 번호와 가중치의 bit 수,
+    // cluster가 쓰는 본의 수(0이면 너무 많다)다(8.3절).
+    uint skinPlace;
+    uint influences;
+    uint boneIndexBits;
+    uint boneWeightBits;
+    uint boneCount;
 };
 
 // 낮은 count bit만 선 값이다(count < 32).
@@ -56,7 +63,7 @@ uint2 AlignPolyteBits(uint3 words, uint shift) {
 PolyteCluster LoadPolyteCluster(ByteAddressBuffer pages, uint place) {
     const uint page = (place >> PolytePlaceUnitShift) * PolyteRootPageWords * 4u;
     const uint header = page + (PolytePageHeaderWords + (place & PolytePlaceClusterBits) * PolyteClusterWords) * 4u;
-    const uint2 counts = pages.Load2(header + PolyteClusterVertexWord * 4u);
+    const uint4 counts = pages.Load4(header + PolyteClusterVertexWord * 4u);
     const uint4 grid = pages.Load4(header + PolyteClusterPositionMin * 4u);
     const uint precision = grid.w;
     PolyteCluster cluster;
@@ -73,6 +80,11 @@ PolyteCluster LoadPolyteCluster(ByteAddressBuffer pages, uint place) {
     cluster.spacing =
         asfloat((127u + PolytePrecisionBias - ((precision >> PolytePrecisionShift) & PolytePrecisionMask)) << 23u);
     cluster.sections = pages.Load2(header + PolyteClusterSectionWord * 4u);
+    cluster.skinPlace = (counts.w >> PolyteSkinPlaceShift) & PolyteOffsetMask;
+    cluster.influences = (counts.w >> PolyteInfluenceCountShift) & PolyteInfluenceCountMask;
+    cluster.boneIndexBits = (counts.w >> PolyteBoneIndexBitsShift) & PolyteBoneBitsMask;
+    cluster.boneWeightBits = (counts.w >> PolyteBoneWeightBitsShift) & PolyteBoneBitsMask;
+    cluster.boneCount = counts.y >> PolyteBoneCountShift;
     return cluster;
 }
 

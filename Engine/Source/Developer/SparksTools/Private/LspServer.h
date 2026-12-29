@@ -8,7 +8,7 @@
 #include <SparksCompiler/Symbols.h>
 #include <SparksCompiler/SyntaxTree.h>
 
-// 언어 서버 내부 공용이다(Docs/Design/SparksTools.ko.md 10절·11절). 파일:
+// 언어 서버 내부 공용이다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10절·11절). 파일:
 //   LspFraming.cpp        Content-Length 틀
 //   LspText.cpp           UTF-16 위치·file URI
 //   LspServer.cpp         수명·문서 저장소·분석·진단 발행·요청 분기·서식

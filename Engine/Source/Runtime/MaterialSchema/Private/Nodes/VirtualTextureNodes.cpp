@@ -15,6 +15,9 @@ namespace rocks::material::detail {
 
 namespace {
 
+constexpr MaterialAssetReferenceField VirtualTextureReference[] = {
+    {"virtualTexture", MaterialAssetReferenceRole::VirtualTexture}};
+
 constexpr MaterialPinDefinition RuntimeVirtualTextureSamplePins[] = {
     MaterialInput("Coordinates", MaterialPinType::Numeric, "Coordinates", {},
                   MaterialPinFlags::HideValue),
@@ -55,20 +58,25 @@ constexpr MaterialNodeDefinition VirtualTextureDefinitions[] = {
     MaterialNode("Material.RuntimeVirtualTextureSample")
         .Properties(&GeneratedType<RuntimeVirtualTextureSampleProperties>::Schema)
         .Pins(RuntimeVirtualTextureSamplePins)
+        .AssetReferences(VirtualTextureReference)
         .DynamicPins(&RuntimeVirtualTextureMipPins<RuntimeVirtualTextureSampleProperties>)
         .Menu("Runtime Virtual Texture Sample", "Virtual Texture", "VirtualTexture",
-              "Material expression for sampling from a runtime virtual texture.")
-        .Missing(MaterialPrerequisite::VirtualTexture),
+              "Material expression for sampling from a runtime virtual texture. Previews have no "
+              "volume, so they show the values of an empty virtual texture.")
+        .LoweringVersion(2),
     MaterialNode("Material.RuntimeVirtualTextureSampleParameter")
         .ParameterValue(&RuntimeVirtualTextureParameterValue)
         .Properties(&GeneratedType<RuntimeVirtualTextureSampleParameterProperties>::Schema,
                     RuntimeVirtualTextureSampleParameterNonSemantic)
         .Pins(RuntimeVirtualTextureSampleParameterPins)
+        .AssetReferences(VirtualTextureReference)
         .DynamicPins(&RuntimeVirtualTextureMipPins<RuntimeVirtualTextureSampleParameterProperties>)
         .Menu("Runtime Virtual Texture Sample Parameter", "Virtual Texture",
-              "VirtualTexture Parameters", "Runtime Virtual Texture Sample Parameter.")
+              "VirtualTexture Parameters",
+              "Runtime Virtual Texture Sample Parameter. Previews have no "
+              "volume, so they show the values of an empty virtual texture.")
         .Flags(MaterialNodeFlags::Parameter)
-        .Missing(MaterialPrerequisite::VirtualTexture),
+        .LoweringVersion(2),
     MaterialNode("Material.RuntimeVirtualTextureCustomData")
         .Pins(RuntimeVirtualTextureCustomDataPins)
         .Menu("RuntimeVirtualTextureCustomData", "Virtual Texture", "VirtualTexture",

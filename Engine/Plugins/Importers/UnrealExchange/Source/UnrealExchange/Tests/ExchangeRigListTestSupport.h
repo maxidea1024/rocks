@@ -7,7 +7,7 @@
 #include <Core/Text/Json.h>
 
 // UE의 노드 목록(Tests/RigNodes/UnrealRigNodes.json)에서 노드를 꺼내 그래프를 만드는 시험의
-// 환경이다(Docs/Design/UnrealExchange 27.14절).
+// 환경이다(Docs/Design/UnrealExchange 28.14절).
 namespace rocks::exchange_test {
 
 inline constexpr StringView RigNodeListPath =

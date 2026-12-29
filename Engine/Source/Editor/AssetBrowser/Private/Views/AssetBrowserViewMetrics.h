@@ -11,8 +11,13 @@ inline constexpr float AssetBrowserListRowHeight = 22.0f;
 // 타일 칸에서 카드까지의 바깥 여백과 카드에서 썸네일까지의 안쪽 여백이다.
 inline constexpr float AssetTileOuterMargin = 4.0f;
 inline constexpr float AssetTileInnerPadding = 7.0f;
-// 썸네일 아래 이름과 형식 글의 높이다.
-inline constexpr float AssetTileCaptionHeight = 42.0f;
+// 썸네일 아래에 이름과 형식을 놓는 자리다(UE SAssetTileItem MaxHeightNameArea·ClassNameMaxHeight).
+// 이름은 위에서부터 여러 줄이고 형식은 아래에 붙는다.
+inline constexpr float AssetTileCaptionGap = 3.0f;
+inline constexpr float AssetTileNameHeight = 42.0f;
+inline constexpr float AssetTileTypeHeight = 14.0f;
+inline constexpr float AssetTileCaptionHeight =
+    AssetTileCaptionGap + AssetTileNameHeight + AssetTileTypeHeight;
 
 // 크기 단계 하나의 타일 수치다.
 struct AssetTileMetrics {

@@ -20,22 +20,8 @@ namespace {
 
 bool IsUnbuiltPrimitive(const UnbuiltQuery& query, ObjectHandle actor,
                         ObjectHandle component) noexcept {
-    const bake_extract::LightmapReceiver receiver =
-        bake_extract::ReadLightmapReceiver(query.world, actor, component);
-    if (receiver.mesh.IsNull()) {
-        return false;
-    }
-
-    // 모르는 메시는 provider가 읽은 뒤 다시 묻는다. 읽을 수 없는 메시는 그릴 것도 구울 것도 없다.
-    const Optional<int32> meshResolution = query.provider.FindLightmapResolution(receiver.mesh);
-    if (!meshResolution.HasValue()) {
-        return false;
-    }
-
-    const int32 resolution = StaticMeshLightmapResolution(
-        *meshResolution, receiver.overridesResolution, receiver.overriddenResolution);
-    return bake_extract::CanReceiveLightmap(receiver.type, query.forceVolumeLightmapsOnly,
-                                            resolution) &&
+    return FindReceivedLightmapResolution(query.world, query.provider,
+                                          query.forceVolumeLightmapsOnly, actor, component) != 0 &&
            !query.registry.FindValidInstance(component, 0).IsFound();
 }
 
@@ -62,6 +48,28 @@ Result<void> ListLiveComponents(World& world, ObjectHandle actor,
     (void)world.With<Actor>(
         actor, [&](Actor& value) noexcept { listed = out.TryAppend(value.Components()); });
     return listed;
+}
+
+int32 FindReceivedLightmapResolution(World& world, IgnisValidityProvider& provider,
+                                     bool forceVolumeLightmapsOnly, ObjectHandle actor,
+                                     ObjectHandle component) noexcept {
+    const bake_extract::LightmapReceiver receiver =
+        bake_extract::ReadLightmapReceiver(world, actor, component);
+    if (receiver.mesh.IsNull()) {
+        return 0;
+    }
+
+    // 모르는 메시는 provider가 읽은 뒤 다시 묻는다. 읽을 수 없는 메시는 그릴 것도 구울 것도 없다.
+    const Optional<int32> meshResolution = provider.FindLightmapResolution(receiver.mesh);
+    if (!meshResolution.HasValue()) {
+        return 0;
+    }
+
+    const int32 resolution = StaticMeshLightmapResolution(
+        *meshResolution, receiver.overridesResolution, receiver.overriddenResolution);
+    return bake_extract::CanReceiveLightmap(receiver.type, forceVolumeLightmapsOnly, resolution)
+               ? resolution
+               : 0;
 }
 
 UnbuiltKind ClassifyUnbuilt(const UnbuiltQuery& query, ObjectHandle actor,

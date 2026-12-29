@@ -9,6 +9,7 @@
 #include <MeshTools/SkeletalMeshImportCloth.h>
 #include <MeshTools/SkeletalMeshImportLod.h>
 #include <MeshTools/SkeletalMeshImportProfile.h>
+#include <MeshTools/SkeletalMeshImportRegion.h>
 #include <MeshTools/StaticMeshImport.h>
 
 // 스킨 메시 임포트 명세다(Docs/Design/MeshAnimationAssets 6.7.3절 1·5). 기본값은 SkeletalMesh
@@ -39,6 +40,10 @@ struct SkeletalMeshImportSpec {
     // 메시의 커브 정보다(SkeletalMesh::curves). 재임포트에서 replaceSettingsOnReimport가 거짓이면
     // 스켈레톤처럼 합친다: 같은 이름은 머티리얼·morph 표시만 더하고 새 이름은 뒤에 넣는다.
     Span<const SkeletonImportCurve> curves{};
+    // 표본 영역이다(SkeletalMesh::samplingRegions — Plume 9.21.7절). 재임포트에서
+    // replaceSettingsOnReimport가 거짓이면 버리고 옛 영역을 둔다(UE 재임포트도 SamplingInfo를 두고
+    // 결과만 다시 만든다).
+    Span<const SkeletalMeshImportRegion> samplingRegions{};
     Vec3d positiveBoundsExtension{};
     Vec3d negativeBoundsExtension{};
     int32 minLod = 0;
@@ -55,9 +60,13 @@ struct SkeletalMeshImportSpec {
     // 메시의 물리 에셋이다(SkeletalMesh::physicsAsset — null이면 비움). 재임포트에서
     // replaceSettingsOnReimport가 거짓이면 버리고 옛 참조를 둔다.
     AssetId physicsAsset{};
-    // 재임포트에서도 설정(LOD 설정·가중치 프로필 설정·소켓·커브 정보·bounds
-    // 확장·minLod·virtualGeometry·천·물리 에셋)을 명세 값으로 바꾼다. 거짓이면 재임포트가 옛 설정을
-    // 보존한다(UE와 같다).
+    // 메시가 쓸 LOD 설정 에셋이다(SkeletalMesh::lodSettings — null이면 비움). LOD 값은 명세의 것을
+    // 그대로 쓰고, 에셋의 값은 쿠킹과 메시 편집기가 적용한다. 재임포트에서
+    // replaceSettingsOnReimport가 거짓이면 버리고 옛 참조를 둔다.
+    AssetId lodSettings{};
+    // 재임포트에서도 설정(LOD 설정·가중치 프로필 설정·소켓·커브 정보·표본 영역·bounds
+    // 확장·minLod·virtualGeometry·천·물리 에셋·LOD 설정 에셋)을 명세 값으로 바꾼다. 거짓이면
+    // 재임포트가 옛 설정을 보존한다(UE와 같다).
     bool replaceSettingsOnReimport = false;
 };
 

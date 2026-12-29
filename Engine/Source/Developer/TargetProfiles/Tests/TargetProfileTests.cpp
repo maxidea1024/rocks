@@ -476,6 +476,106 @@ TEST(TargetProfile_MeshDistanceFields) {
     }
 }
 
+// 메시 LOD 그룹(Docs/Design/MeshAnimationAssets 5.8.1절): 기본값, 키별 병합, 대소문자를 가리지 않는
+// 찾기, 범위와 이름의 거부.
+TEST(TargetProfile_MeshLodGroups) {
+    ProfileScene scene;
+    REQUIRE(scene.Ready());
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5",
+                        "{\"meshLodGroups\": {\"Small\": {\"lodCount\": 4, \"pixelError\": 10}, "
+                        "\"Large\": {\"lodCount\": 2}}}"));
+    {
+        REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                            "{\"meshLodGroups\": {\"Small\": {\"lodPercentTrianglesScale\": 0.5}, "
+                            "\"Crowd\": {\"maxTriangles\": [500, 100]}}}"));
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        REQUIRE(scene.Read("Windows", profile, failure));
+        CHECK(profile.meshLodGroups.Count() == 3);
+        const MeshLodGroup* small = FindMeshLodGroup(profile, "SMALL");
+        REQUIRE(small != nullptr);
+        CHECK(small->lodCount == 4 && small->pixelError == 10.0f &&
+              small->lodPercentTrianglesScale == 0.5f && small->basePercentTrianglesScale == 1.0f);
+        const MeshLodGroup* crowd = FindMeshLodGroup(profile, "Crowd");
+        REQUIRE(crowd != nullptr && crowd->maxTriangles.Size() == 2);
+        CHECK(crowd->maxTriangles[1] == 100 && crowd->maxVertices.IsEmpty());
+        CHECK(crowd->lodCount == 1 && crowd->streamedLods == 0 && !crowd->supportLodStreaming &&
+              crowd->lightMapResolution == 64 && crowd->hardAngleThreshold == 80.0f);
+        CHECK(FindMeshLodGroup(profile, "Medium") == nullptr);
+        CHECK(FindMeshLodGroup(profile, "") == nullptr);
+    }
+
+    struct Case {
+        const char* group;
+        bool accepted;
+    };
+    const Case cases[] = {
+        {"\"lodCount\": 8, \"streamedLods\": 8, \"lightMapResolution\": 4096", true},
+        {"\"lodCount\": 0", false},
+        {"\"lodCount\": 9", false},
+        {"\"streamedLods\": 9", false},
+        {"\"lightMapResolution\": 0", true},
+        {"\"lightMapResolution\": -1", false},
+        {"\"lightMapResolution\": 4097", false},
+        {"\"basePercentTriangles\": 0, \"basePercentVertices\": 1", true},
+        {"\"basePercentTriangles\": 1.5", false},
+        {"\"basePercentVertices\": -0.5", false},
+        {"\"lodPercentTriangles\": 50", false},
+        {"\"lodPercentVertices\": 50", false},
+        {"\"maxTriangles\": [2], \"maxVertices\": [4]", true},
+        {"\"maxTriangles\": [8, 1]", false},
+        {"\"maxVertices\": [3]", false},
+        {"\"maxVertices\": [9, 9, 9, 9, 9, 9, 9, 9, 9]", false},
+        {"\"maxDeviation\": 1000.5", false},
+        {"\"pixelError\": 0.5", false},
+        {"\"weldingThreshold\": 10.5", false},
+        {"\"hardAngleThreshold\": 180.5", false},
+        {"\"basePercentTrianglesScale\": 2", false},
+        {"\"basePercentVerticesScale\": -1", false},
+        {"\"lodPercentTrianglesScale\": 2", false},
+        {"\"lodPercentVerticesScale\": 2", false},
+        {"\"maxDeviationBias\": -1000, \"pixelErrorBias\": -1000, "
+         "\"weldingThresholdBias\": -10, \"hardAngleThresholdBias\": -180",
+         true},
+        {"\"maxDeviationBias\": -1001", false},
+        {"\"pixelErrorBias\": 1001", false},
+        {"\"weldingThresholdBias\": 11", false},
+        {"\"hardAngleThresholdBias\": 181", false},
+        {"\"silhouetteImportanceBias\": -5, \"textureImportanceBias\": 5", true},
+        {"\"silhouetteImportanceBias\": -6", false},
+        {"\"textureImportanceBias\": 6", false},
+        {"\"shadingImportanceBias\": 6", false},
+    };
+    for (const Case& item : cases) {
+        String json(scene.allocator);
+        REQUIRE(json.TryAppend("{\"meshLodGroups\": {\"Edited\": {") &&
+                json.TryAppend(item.group) && json.TryAppend("}}}") &&
+                json.TryAppend(StringView("\0", 1)));
+        REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5", json.View().Data()));
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        auto read = scene.Read("Windows", profile, failure);
+        CHECK(static_cast<bool>(read) == item.accepted);
+        // 엔진의 두 그룹 뒤다.
+        CHECK(item.accepted ||
+              (failure.field == TargetProfileField::MeshLodGroup && failure.index == 2 &&
+               failure.code == AssetDiagnosticCode::InvalidSetting));
+    }
+
+    // 이름이 없거나, 앞의 이름과 대소문자만 다르다.
+    const char* names[] = {"", "None", "SMALL"};
+    for (const char* name : names) {
+        String json(scene.allocator);
+        REQUIRE(json.TryAppend("{\"meshLodGroups\": {\"") && json.TryAppend(name) &&
+                json.TryAppend("\": {}}}") && json.TryAppend(StringView("\0", 1)));
+        REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5", json.View().Data()));
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        CHECK(!scene.Read("Windows", profile, failure) &&
+              failure.field == TargetProfileField::MeshLodGroup && failure.index == 2);
+    }
+}
+
 // Polyte 쿠킹은 필드의 기본이 꺼짐이고, 엔진이나 프로젝트의 프로파일이 켜고
 // 끈다(Docs/Design/Polyte 3.1절).
 TEST(TargetProfile_Polyte) {
@@ -638,6 +738,18 @@ TEST(TargetProfile_EngineFiles) {
 
         CHECK(profile.textureLodGroups.Count() == 27 &&
               profile.textureNorm16Supported == row.norm16);
+
+        // 메시 LOD 그룹은 플랫폼마다 같은 일곱이다(UE BaseEngine.ini [StaticMeshLODSettings]).
+        CHECK(profile.meshLodGroups.Count() == 7);
+        const MeshLodGroup* level = FindMeshLodGroup(profile, "levelarchitecture");
+        REQUIRE(level != nullptr);
+        CHECK(level->lodCount == 4 && level->lightMapResolution == 32 &&
+              level->lodPercentTriangles == 0.5f && level->pixelError == 12.0f &&
+              level->silhouetteImportance == MeshLodGroupImportance::High);
+        const MeshLodGroup* foliage = FindMeshLodGroup(profile, "Foliage");
+        REQUIRE(foliage != nullptr);
+        CHECK(foliage->lodCount == 1 && foliage->lightMapResolution == 64 &&
+              foliage->displayName.View() == "Foliage");
 
         // 매니페스트 backend 표(10.3.1절 A4f2 8번): 프로필 순서 그대로이고 매니페스트 검증을
         // 통과한다.

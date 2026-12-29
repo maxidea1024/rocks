@@ -68,7 +68,7 @@ UE Precomputed Volumetric Lightmap과 같은 형식이다(`EN/Public/Precomputed
 | DirectionalLightShadowing | 3D R8 | Stationary directional 광원 가림 |
 
 - 벽돌 4³(패딩 포함 5³), atlas 한 축 최대 256 벽돌, 세분 단계 3, 가장 고운 셀 `volumeLightmapDetailCellSize` 200 cm, 최소 벽돌 오차 0.01(UE `Config/BaseLightmass.ini:91–102`, `WorldSettings.h:159`).
-- 범위: `LightBakeImportanceVolume`들의 합(없으면 Static 기하 경계 + Warning). 세분은 기하 근처에서 일어난다(9.5.1).
+- 범위: `LightBakeImportanceVolume`들의 합(없으면 그림자를 드리우는 기하의 경계를 넓힌 상자 + Warning). 격자는 14.18.3절이 정한다. 세분은 기하 근처에서 일어난다(9.5.1).
 - 런타임은 UE처럼 픽셀마다(불투명 이동 객체·투명) 표본한다(`SH/VolumetricLightmapShared.ush:25–134`, `SH/BasePassPixelShader.usf:603–608`).
 
 #### 9.5.1 벽돌 배치
@@ -81,6 +81,7 @@ UE 적응 세분을 따른다: 가장 거친 격자에서 시작해 Static 기�
 
 - 가장 고운 단계의 벽돌은 그 벽돌의 세분을 일으킨 기하가 속한 Level에 간다(UE `IntersectingLevelGuid`). 거친 단계 벽돌과 색인 전체는 주 Level(맵 — `LevelAdoptOptions::main`, WorldSettings 2.4절)에 간다. UE persistent Level에 해당하는 것이 Rocks에서는 주 Level이다(Rocks `World::PersistentLevel`은 World가 만드는 패키지 없는 Level이라 결과를 가질 수 없다 — 14.6.8절).
 - Level마다 벽돌 atlas는 따로이고 한 축 최대 256 벽돌 규칙도 Level마다 적용한다.
+- 쿠킹이 색인에서 벽돌을 되찾으므로(14.17.7절) 다음 둘은 자료의 규칙이다. 벽돌의 번호(atlas를 x, y, z 순으로 편 자리)는 단계 내림차순이고 같은 단계 안에서는 칸 z, y, x 순이다. 벽돌이 있으면 그 자리를 덮는 한 단계 거친 벽돌이 주 Level에 반드시 있다.
 - 런타임은 주 Level 데이터를 기준으로 두고, 다른 Level이 편입될 때 그 벽돌을 전역 벽돌 atlas에 더하고 색인을 고친다. 빠질 때 되돌린다(UE `FPrecomputedVolumetricLightmapData::AddToSceneData`·`RemoveFromSceneData`, `R/RendererScene.cpp:3071–3093`). 이 합치기는 런타임 필수 기능이고 렌더 RS7e 범위다(11장).
 - 주 Level만 굽고 다른 Level을 나중에 편입하면 그 Level 벽돌이 없으니 색인은 주 Level 값 그대로다(stale 표시는 12.5절).
 
@@ -94,6 +95,7 @@ UE `UMapBuildDataRegistry`(`EN/Classes/Engine/MapBuildDataRegistry.h:293–449`,
   - 머리: 형식 판, `BakeScene` revision, 입력 지문(12.5절), 설정 snapshot, 백엔드·판·seed, checksum, 품질 등급.
   - 라이트맵 atlas: 별도 `Texture2D` 패키지들(HQ·LQ 계수, StaticShadow, SkyOcclusion — `<레벨>_LightingData_<종류><n>_<A|B>` — 다시 구울 때마다 끝 글자를 바꾼다(14.16.2절), ImportOwner = 이 에셋, Hard 참조 — IGD24, 14.6.4절). 텍스처 파이프라인으로 쿠킹된다(압축 10.4절).
   - 인스턴스 표: (굽기 키, LOD) → (atlas 번호, 라이트맵 좌표 scale·bias, 그림자 좌표 scale·bias, `ScaleVectors[4]`·`AddVectors[4]`(9.1절), 채널 유효 bit, `invUniformPenumbraSize[4]`, 무관 광원 목록, 관련 Static 광원 키 목록(영향 범위가 이 primitive 경계와 겹친 Static 광원 — 11.3절 무효 판정용), 입력 지문(11.3.1절), 주인(Actor의 Entity Guid나 배치의 Guid — 에디터 데이터, 14.17.3절)). LOD를 공유하는 메시는 LOD 0 항목 하나다. UE `FMeshMapBuildData`(`:55–85`)와 `FPrecomputedLightingUniformParameters`(`EN/Public/LightmapUniformShaderParameters.h:16–25`)의 값이다.
+  - 라이트맵 없는 항목: 할당이 없어도 정적 그림자를 드리우는 메시는 atlas 번호 −1과 빈 광원 목록, 입력 지문만 가진 항목을 둔다. 렌더러는 이 항목으로 구운 그림자에 이미 들어 있는 물체를 가른다(렌더러 30.6.6절). 정적 그림자도 할당도 없는 메시, 하늘 메시, ISM 인스턴스(CM6까지)에는 항목이 없다.
   - 광원 표: 굽기 키 → (shadow mask 채널 또는 없음, 정적 조명 포함 여부, 입력 지문).
   - 볼륨 라이트맵: 이 Level과 이 Level이 가진 Level 인스턴스마다 9.5절 층들의 원본 byte(bulk)와 포함된 Static 광원 키 목록(11.3절). 런타임이 GPU 3D 텍스처를 만든다(UE도 텍스처 에셋이 아니다).
   - 광원 정적 그림자 깊이 맵(UE `FStaticShadowDepthMapData` — 이동 객체의 정적 그림자, 14.6.3절. 채우기는 IG6).
@@ -104,4 +106,4 @@ UE `UMapBuildDataRegistry`(`EN/Classes/Engine/MapBuildDataRegistry.h:293–449`,
 - 라이트맵 텍스처는 일반 텍스처 스트리밍을 탄다(LOD 그룹 `Lightmap`·`Shadowmap` — 텍스처 스트리밍 문서의 그룹 규칙). UE는 lightmap 스트리밍을 끄는 쪽이 기본이다(`GAllowStreamingLightmaps=false` — `EN/Private/LightMap.cpp:53`). Rocks는 그룹 규칙(크기 계수)대로 스트리밍한다(결정 IGD12).
 - 볼륨 라이트맵은 Level 단위로 스트리밍된다: Level을 편입하면 적재해 합치고, 해제하면 빼고 놓는다(9.5.2절). 그 byte(벽돌 atlas·색인)는 텍스처 스트리밍과 같은 예산 회계에 Level 상주량으로 들어간다(계획 14.10절 "lightmap mip·probe cell을 streaming budget에 포함"). 벽돌 양은 굽기 때 `volumeLightmapMaximumBrickMemoryMiB`(10.5절)로 이미 제한된다.
 - 쿠킹은 HQ·LQ 중 TargetProfile이 쓰는 쪽만 남긴다.
-- 스트리밍 레벨의 쿠킹은 자료를 셀마다 나눠 레벨 패키지에 싣는다(14.17.4절). 셀을 읽을 때 그 셀의 결과와 텍스처만 읽는다.
+- 스트리밍 레벨의 쿠킹은 자료를 셀마다 나눠 레벨 패키지에 싣는다(14.17.4절). 셀을 읽을 때 그 셀의 결과와 텍스처만 읽는다. 볼륨 라이트맵도 가장 고운 벽돌은 셀에 실린다(14.17.7절).

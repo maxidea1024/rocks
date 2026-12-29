@@ -8,7 +8,7 @@
 namespace rocks::exchange_detail {
 
 // 임포트 결과를 적은 태그를 재임포트에서 견주는 도우미다(Docs/Design/UnrealExchange 8.9절 10번,
-// 27.5절). 결과의 번호는 값 목록의 차례이고 1부터다.
+// 28.5절). 결과의 번호는 값 목록의 차례이고 1부터다.
 inline constexpr uint64 UnknownResult = 0;
 inline constexpr uint32 ResultChangedShift = 32;
 

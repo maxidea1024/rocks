@@ -14,7 +14,7 @@ class URigVMNode;
 class URigVMPin;
 struct FRocksAssetBody;
 
-// Control Rig의 그래프를 쓴다(UnrealExchange 27.3절 graphs). 이벤트 그래프, 함수의 그래프, 접은 그래프가 하나씩이다.
+// Control Rig의 그래프를 쓴다(UnrealExchange 28.3절 graphs). 이벤트 그래프, 함수의 그래프, 접은 그래프가 하나씩이다.
 //
 // UE의 낡은 노드는 로드할 때 저절로 새 노드가 되지 않는다. 그래서 그래프를 임시 패키지에 복제하고 그 사본에서 UE의 올리기
 // (URigVMController::UpgradeNodes)를 부른 뒤 사본을 쓴다(CTRD64). 원래 에셋은 바뀌지 않는다. 올리다가 노드가 사라지면 그 그래프는

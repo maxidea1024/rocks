@@ -10,14 +10,15 @@
 #include <Platform/File.h>
 #include <ReflectionText/TextAssignments.h>
 #include <ReflectionText/TextDiagnostics.h>
+#include <TargetProfiles/MeshLodGroup.h>
 #include <Texture/TextureEnums.h>
 
 // 대상 프로파일이다(Docs/Design/AssetSystem 10.2절 결정 2·10.3절 1항·10.3.1절 A4f1). 엔진
 // `Engine/Config/TargetProfiles/<id>.json5` 위에 프로젝트 `Config/TargetProfiles/<id>.json5`를
-// ReflectionText ImportJson으로 덮는다(struct 재귀 멤버 병합·배열과 Map 통째 교체 — 텍스처 LOD 그룹
-// 표만 키별 병합 `TextMapMergeByKey`). 쿠커(AssetCooker)·셰이더 도구(`shader-compile`)·Development
-// 실행 파일의 셰이더 공급자가 같은 함수로 읽는다(출처는 하나 — AssetCooker·에셋 DB를 링크하지
-// 않는다).
+// ReflectionText ImportJson으로 덮는다(struct 재귀 멤버 병합·배열과 Map 통째 교체 — 텍스처와 메시의
+// LOD 그룹 테이블만 키별 병합 `TextMapMergeByKey`). 쿠커(AssetCooker)·셰이더
+// 도구(`shader-compile`)·Development 실행 파일의 셰이더 공급자가 같은 함수로 읽는다(출처는 하나 —
+// AssetCooker·에셋 DB를 링크하지 않는다).
 //
 // 사용 예:
 //   TargetProfileContext context{&allocator, &files, &registry, access, &types, engineConfig,
@@ -230,7 +231,7 @@ struct TargetProfile {
 
     explicit TargetProfile(Allocator& allocator) noexcept
         : id(allocator), graphicsBackends(allocator), previewGraphicsBackends(allocator),
-          shaderFormats(allocator), textureLodGroups(allocator) {
+          shaderFormats(allocator), textureLodGroups(allocator), meshLodGroups(allocator) {
     }
 
     // 프로파일 id다(파일 이름과 같다 — 파일에서 생략하면 읽기가 채운다).
@@ -281,6 +282,10 @@ struct TargetProfile {
     ROCKS_PROPERTY() bool lowQualityLightmaps = true;
     // 메시 거리장 쿠킹이다(JSON은 칸별 병합).
     ROCKS_PROPERTY() MeshDistanceFieldSettings meshDistanceFields;
+    // 정적 메시 LOD 그룹 테이블이다(Docs/Design/MeshAnimationAssets 5.8절). 키는 그룹 이름이고
+    // 대소문자만 다른 이름은 같은 그룹이다. JSON은 키별 병합이다.
+    ROCKS_PROPERTY(TextMapMergeByKey)
+    OrderedMap<String, MeshLodGroup> meshLodGroups;
     // Polyte를 켠 정적 메시에 Polyte 데이터를 쿠킹한다(Docs/Design/Polyte 3.1절). 켜면 LOD 0은 줄인
     // 대체 메시가 된다. 끄면 켠 메시도 보통 메시로 쿠킹한다.
     ROCKS_PROPERTY() bool polyte = false;
@@ -382,7 +387,10 @@ enum class TargetProfileField : uint8 {
     // 범위 밖, LayeredSurface 8.4절).
     LayeredBudget,
     // meshDistanceFields(index 0 maxMeshResolution, 1 voxelDensity — 범위 밖, Renderer 37.5a절).
-    MeshDistanceFields
+    MeshDistanceFields,
+    // meshLodGroups(index = 테이블 차례 — 이름이 비었거나 None, 대소문자만 다른 이름이 앞에 있음,
+    // 범위 밖 값, MeshAnimationAssets 5.8.1절).
+    MeshLodGroup
 };
 
 struct TargetProfileFailure {

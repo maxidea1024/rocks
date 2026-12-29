@@ -1,6 +1,6 @@
 # Sparks VS Code 확장
 
-Sparks(`.spark`) 언어 등록·문법 강조와 언어 서버 `sparks-lsp`(진단·의미 강조·자동완성·hover·정의 이동·빠른 수정·서식)·디버거 연결이다. 저장소 안 개발용이며 마켓에 올리지 않는다. 설계는 [Docs/Design/SparksTools.ko.md](../../../Docs/Design/SparksTools.ko.md) 12절.
+Sparks(`.spark`) 언어 등록·문법 강조와 언어 서버 `sparks-lsp`(진단·의미 강조·자동완성·hover·정의 이동·빠른 수정·서식)·디버거 연결이다. 저장소 안 개발용이며 마켓에 올리지 않는다. 설계는 [Docs/Design/SparksTools/08-VSCodeExtension.ko.md](../../../Docs/Design/SparksTools/08-VSCodeExtension.ko.md) 12절.
 
 ## 준비
 
@@ -36,6 +36,10 @@ schema 폴더의 파일(엔진을 다시 빌드하면 바뀐다)이나 작업 �
 | `schemas` | `sparks.server.schemas` | 조건과 조사식이 쓰는 엔진 binding schema 폴더 |
 
 원문을 저장했는데 프로그램이 아직 새 코드를 읽지 않았으면 그 파일의 breakpoint는 회색이다. 프로그램이 코드를 다시 읽으면 다시 켜진다.
+
+## Rocks Strata에서 레벨 스크립트 고치기
+
+Strata에서 Actor를 고르고 레벨 스크립트에 참조나 이벤트를 넣는 명령을 고르면, 확장이 그 파일을 열어 필드나 handler를 넣고 저장한다. 프로젝트 폴더를 연 창이 있으면 그 창에서, 없으면 창을 새로 열어 고친다. 작업 공간을 신뢰해야 한다. 새로 연 창이 신뢰를 물으면 10분 안에 답해야 이어서 고친다. 파일에 저장하지 않은 변경이 있었으면 넣기만 하고 저장하지 않는다.
 
 ## 서버를 켠 채 다시 빌드하기
 

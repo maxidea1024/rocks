@@ -4,7 +4,7 @@
 
 struct FRocksAssetBody;
 
-// Control Rig 추출이다(UnrealExchange 27.3절). UE의 두 에셋 클래스(옛 UControlRigBlueprint, 5.8의 UControlRigRuntimeAsset)를 같은
+// Control Rig 추출이다(UnrealExchange 28.3절). UE의 두 에셋 클래스(옛 UControlRigBlueprint, 5.8의 UControlRigRuntimeAsset)를 같은
 // 형식으로 쓴다.
 //
 // - settings: 미리 보기 메시, 본을 가져온 에셋, 모양의 묶음, 모듈 설정이다. 두 클래스의 프로퍼티가 크게 달라 이름을 정해 쓴다.

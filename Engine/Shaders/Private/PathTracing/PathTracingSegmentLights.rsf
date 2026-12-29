@@ -1,0 +1,160 @@
+// 볼륨을 지나는 광선마다 국소 광원 하나를 고르고, 그 광원에 가까운 자리를 광선 위에서 골라 산란한 빛을 더한다(엔진 셰이더 타입
+// PathTracingSegmentLightsCompute — Docs/Design/RayScene 13.10절, UE PathTracingCore.ush의 VolumeSegment). thread 하나가
+// 광선 하나다. 추적하는 CS 바로 뒤에 온다.
+//
+//   빛 += 무게 × 그 자리까지의 투과 × 산란 계수 × 위상 × 광원 ÷ (자리의 확률 × 광원을 고른 확률)
+//
+// 볼륨을 걷는 추적은 밀도만 보고 산란할 자리를 고르므로 옅은 안개의 빛줄기를 드물게 만난다. 여기서 더한 광원은 비추는 CS가 볼륨의
+// 자리에서 뺀다. 고른 자리에서는 광원의 면과 위상 함수에서 방향을 하나씩 골라 power heuristic으로 나눈다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+#include "/Engine/Private/PathTracing/PathTracingLighting.rsh"
+
+#define PATH_TRACING_GRID_MEDIUM 1
+#include "/Engine/Private/PathTracing/PathTracingDirect.rsh"
+#include "/Engine/Private/PathTracing/PathTracingHoldout.rsh"
+#include "/Engine/Private/PathTracing/PathTracingLightSegment.rsh"
+#include "/Engine/Private/PathTracing/PathTracingSegment.rsh"
+
+// 고른 광원이다. total이 0이면 구간에 빛을 줄 광원이 없다. rest는 고르고 남은 [0, 1) 난수다.
+struct PathSegmentChoice {
+    uint lightIndex;
+    float estimate;
+    float total;
+    float rest;
+};
+
+// 볼륨들이 있는 구간이다.
+float2 PathVolumeHull(PathVolumeRay ray, float reach) {
+    const float2 spans[3] = {ray.fogSpan, ray.airSpan, ray.gridSpan};
+    float2 hull = float2(reach, 0.0);
+    [unroll]
+    for (uint index = 0u; index < 3u; ++index) {
+        if (CrossesPathSpan(spans[index], reach)) {
+            hull = float2(min(hull.x, spans[index].x), max(hull.y, spans[index].y));
+        }
+    }
+
+    return float2(max(hull.x, 0.0), min(hull.y, reach));
+}
+
+PathLightSegment PathSegmentLightAt(uint index, RayPath path, float2 span, bool seesClouds) {
+    const ForwardLight light = LoadForwardLight(index);
+    PathLightSegment segment = MakePathLightSegment(light, path.start, path.direction, span);
+    const bool taken = segment.estimate > 0.0 && IsPathSegmentLight(light.position, PathLightSize(light), seesClouds);
+    segment.estimate *= taken ? light.volumetricScatteringIntensity : 0.0;
+    return segment;
+}
+
+// 어림에 비례하는 확률로 광원 하나를 고른다. 난수 하나를 남은 구간으로 늘려 다시 쓴다.
+PathSegmentChoice ChooseSegmentLight(RayPath path, float2 span, bool seesClouds, float random) {
+    PathSegmentChoice choice = (PathSegmentChoice)0;
+    [loop]
+    for (uint index = 0u; index < PathTracingRoot.pathTracingState.x; ++index) {
+        const float estimate = PathSegmentLightAt(index, path, span, seesClouds).estimate;
+        if (estimate > 0.0) {
+            choice.total += estimate;
+            const float share = estimate / choice.total;
+            if (random < share) {
+                choice.lightIndex = index;
+                choice.estimate = estimate;
+                random /= share;
+            } else {
+                random = (random - share) / (1.0 - share);
+            }
+        }
+    }
+
+    choice.rest = random;
+    return choice;
+}
+
+// 자리 하나에서 광원 하나의 빛이 광선 쪽으로 산란하는 몫이다. 두 방법으로 고른 방향을 나누어 더한다.
+float3 PathSegmentLit(uint slot, PathSurface surface, RayHitPlace place, uint lightIndex, float lobeRandom,
+                      bool indirect) {
+    const ForwardLight light = LoadForwardLight(lightIndex);
+    float3 result = float3(0.0, 0.0, 0.0);
+    const PathLightRay picked =
+        SamplePathLight(light, place.position, PathTracingRandom(slot, PathRandomSegmentLight));
+    if (picked.valid) {
+        const PathScattering scattering = EvaluatePathSurface(surface, picked.direction);
+        const float weight = picked.pdf > 0.0 ? PathPowerHeuristic(picked.pdf, scattering.pdf) : 1.0;
+        const float3 value = PathLightResponse(surface, scattering, light) * picked.radianceOverPdf * weight;
+        if (any(value > 0.0)) {
+            result += value * PathLightSeen(slot, surface, place, light, picked, PathVolumeSegmentToLight);
+        }
+    }
+
+    const PathDirection next =
+        SamplePathSurface(surface, PathTracingRandom(slot, PathRandomSegmentPhase), lobeRandom);
+    const PathLightRay met = HitPathLight(light, place.position, next.direction);
+    if (met.valid) {
+        const PathScattering scattering = EvaluatePathSurface(surface, next.direction);
+        if (scattering.pdf > 0.0) {
+            const float weight = PathPowerHeuristic(scattering.pdf, met.pdf);
+            const float3 value =
+                PathLightResponse(surface, scattering, light) * met.radiance * (weight / scattering.pdf);
+            if (any(value > 0.0)) {
+                result += value * PathLightSeen(slot, surface, place, light, met, PathVolumeSegmentToNext);
+            }
+        }
+    }
+
+    return any(result > 0.0) ? result * PathLightTint(lightIndex, light, place.position, indirect) : result;
+}
+
+float3 PathSegmentLight(uint slot, RayPath path, PathSegment segment) {
+    PathVolumeRay ray = MakePathVolumeRay(path.start, path.direction);
+    ray.holds = PathHeldVolumes(path.straight);
+    const bool seesClouds = PathSeesClouds((PathMedium)0, path.roughness);
+    const float2 span = PathVolumeHull(ray, segment.reach);
+    const float2 random = PathTracingRandom(slot, PathRandomSegment);
+    const PathSegmentChoice choice = ChooseSegmentLight(path, span, seesClouds, random.x);
+    float3 light = float3(0.0, 0.0, 0.0);
+    [branch]
+    if (choice.total > 0.0) {
+        float pdf;
+        const float along =
+            SamplePathLightSegment(PathSegmentLightAt(choice.lightIndex, path, span, seesClouds), random.y, pdf);
+        const PathVolumePlace medium = PathVolumePlaceAt(ray, along);
+        if (any(medium.scattering > 0.0)) {
+            const float3 passed = PathVolumePassed(ray, along, PathVolumeSeed(slot, PathVolumeToSegment));
+            const float3 carried =
+                segment.weight * passed * medium.scattering * (choice.total / (choice.estimate * pdf));
+            if (any(carried > 0.0)) {
+                RayHitPlace place = NoRayHitPlace();
+                place.position = path.start + path.direction * along;
+                place.normal = float3(0.0, 0.0, 0.0);
+                PathSurface surface = MakePathMediumSurface(-path.direction, medium.phase);
+                surface.seesVolumes = true;
+                light = carried * PathSegmentLit(slot, surface, place, choice.lightIndex, choice.rest,
+                                                 path.scatter != RayPathScatterNone);
+            }
+        }
+    }
+
+    return light;
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingSegmentLightsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        const PathSegment segment = LoadPathSegment(pathTracingLightsOutput, slot);
+        [branch]
+        if (segment.reach > 0.0) {
+            const RayPath path = LoadRayPath(rayPaths, slot);
+            const float3 light = PathSegmentLight(slot, path, segment);
+            if (any(light > 0.0)) {
+                const uint address = slot * PathTracingLightBytes;
+                const float3 before = asfloat(pathTracingLightsOutput.Load3(address));
+                pathTracingLightsOutput.Store3(address,
+                                               asuint(before + (path.straight ? light : LimitPathLight(light))));
+            }
+        }
+    }
+}

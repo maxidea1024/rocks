@@ -4,7 +4,7 @@
 
 namespace rocks {
 
-// UE rig의 노드를 옮기지 못한 까닭이다(Docs/Design/UnrealExchange 27.9절). 경고
+// UE rig의 노드를 옮기지 못한 까닭이다(Docs/Design/UnrealExchange 28.9절). 경고
 // AssetDiagnosticCode::UntranslatedRigNode의 detail이다. 번호는 바꾸지 않고 끝에만 더한다.
 enum class ExchangeRigNodeProblem : uint32 {
     // Rocks에 같은 일을 하는 노드가 없다.

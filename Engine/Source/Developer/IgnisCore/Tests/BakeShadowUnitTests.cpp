@@ -114,7 +114,7 @@ TEST(BakeWorkUnits_ShadowUnitsFollowLightmaps) {
     auto channels = AssignShadowChannels(scene, allocator);
     REQUIRE(channels);
     scene.shadowChannels = static_cast<Array<int32>&&>(channels.Value());
-    auto units = ListBakeWorkUnits(scene, allocator);
+    auto units = ListBakeWorkUnits(scene, 0, allocator);
     REQUIRE(units);
     // 판마다 1·4·1개와 그림자 하나다.
     constexpr uint32 LightmapUnits = 6;
@@ -140,12 +140,12 @@ TEST(BakeWorkUnits_ShadowUnitsFollowLightmaps) {
     CHECK(depthMap.light == 0);
     CHECK(depthMap.rect == (BakeTexelRect{0, 0, 8, 8}));
     scene.shadowChannels[0] = NoShadowMapChannel;
-    auto withoutChannel = ListBakeWorkUnits(scene, allocator);
+    auto withoutChannel = ListBakeWorkUnits(scene, 0, allocator);
     REQUIRE(withoutChannel);
     REQUIRE(withoutChannel.Value().Size() == LightmapUnits + 1);
     CHECK(withoutChannel.Value()[LightmapUnits].kind == BakeWorkUnitKind::ShadowDepthMap);
     scene.lights[0].castShadow = false;
-    auto withoutShadow = ListBakeWorkUnits(scene, allocator);
+    auto withoutShadow = ListBakeWorkUnits(scene, 0, allocator);
     REQUIRE(withoutShadow);
     CHECK(withoutShadow.Value().Size() == LightmapUnits);
 }

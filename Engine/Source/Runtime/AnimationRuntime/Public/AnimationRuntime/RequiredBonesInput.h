@@ -17,6 +17,9 @@ struct RequiredBonesInput {
     Span<const uint16> excludedBones{};
     // 숨김 제거 뒤에 더할 본이다(그림자 shape 등 — UE GetShadowShapeRequiredBones).
     Span<const uint16> extraAfterExclusion{};
+    // 평가하지 않고 component 변환만 채울 본이다. 그리는 LOD가 평가하는 LOD보다 자세할 때, 빠진
+    // 본이 기준 local로 부모를 따르게 한다(Docs/Design/Polyte 8.1.1절).
+    Span<const uint16> componentBones{};
 };
 
 } // namespace rocks

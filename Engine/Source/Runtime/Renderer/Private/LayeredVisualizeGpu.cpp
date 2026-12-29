@@ -70,14 +70,15 @@ LayeredVisualizeConstants ConstantsOf(const LayeredVisualizeInputs& inputs) noex
     constants.layeredVisualizeTarget =
         shader::ShaderUint4{static_cast<uint32>(size.x), static_cast<uint32>(size.y),
                             static_cast<uint32>(inputs.mode), inputs.storage.layered ? 1u : 0u};
-    constants.layeredVisualizeProbe =
-        shader::ShaderUint4{static_cast<uint32>(probe.x), static_cast<uint32>(probe.y),
-                            inputs.storage.bytesPerPixel, 0u};
+    constants.layeredVisualizeProbe = shader::ShaderUint4{
+        static_cast<uint32>(probe.x), static_cast<uint32>(probe.y), inputs.storage.bytesPerPixel,
+        inputs.storage.layered && inputs.storage.staticShadow ? static_cast<uint32>(sizeof(uint32))
+                                                              : 0u};
     constants.layeredVisualizeTable =
         shader::ShaderUint4{table.columns, table.blocks, legend.firstKind, legend.count};
     constants.layeredVisualizeForward = shader::ShaderFloat4{
         static_cast<float>(inputs.viewForward.x), static_cast<float>(inputs.viewForward.y),
-        static_cast<float>(inputs.viewForward.z), 0.0f};
+        static_cast<float>(inputs.viewForward.z), inputs.storage.irradianceExposure};
     return constants;
 }
 
@@ -87,8 +88,11 @@ Result<void> BindStorage(RenderGraph& graph, const LayeredVisualizeInputs& input
                          LayeredVisualizeParameters& parameters) noexcept {
     const auto empty =
         post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA8Unorm, "LayeredNoGBuffer");
-    if (!empty) {
-        return Result<void>::Failure(empty.Error());
+    const auto emptyArray =
+        post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA8Unorm, "LayeredNoGBufferD",
+                                   graphics::TextureDimension::Texture2DArray);
+    if (!empty || !emptyArray) {
+        return Result<void>::Failure(!empty ? empty.Error() : emptyArray.Error());
     }
 
     const auto orEmpty = [&](GraphTexture texture) noexcept {
@@ -97,7 +101,8 @@ Result<void> BindStorage(RenderGraph& graph, const LayeredVisualizeInputs& input
     parameters.layeredVisualizeGBufferA.texture = orEmpty(inputs.gbufferA);
     parameters.layeredVisualizeGBufferB.texture = orEmpty(inputs.gbufferB);
     parameters.layeredVisualizeGBufferC.texture = orEmpty(inputs.gbufferC);
-    parameters.layeredVisualizeGBufferD.texture = orEmpty(inputs.gbufferD);
+    parameters.layeredVisualizeGBufferD.texture =
+        inputs.storage.layered || inputs.gbufferD.IsNull() ? emptyArray.Value() : inputs.gbufferD;
     parameters.layeredSurface.texture = inputs.layeredSurface;
     parameters.layeredTopLayer.texture = inputs.layeredTopLayer;
     if (inputs.storage.layered) {
@@ -121,18 +126,24 @@ Result<void> BindStorage(RenderGraph& graph, const LayeredVisualizeInputs& input
 } // namespace layered_visualize
 
 LayeredVisualizeInputs MakeLayeredVisualizeInputs(const RenderView& view,
-                                                  const RendererSceneOutput& output) noexcept {
+                                                  const RendererSceneOutput& output,
+                                                  float irradianceExposure) noexcept {
     LayeredVisualizeInputs inputs;
     inputs.mode = view.layeredVisualization;
     inputs.storage.layered = !output.layeredSurface.IsNull();
+    inputs.storage.irradianceExposure = irradianceExposure;
+    inputs.storage.staticShadow = output.gbufferStaticShadow;
+    // 구운 그림자는 두 저장 방식 모두 화소마다 단어 하나다.
+    const uint32 shadowWords = output.gbufferStaticShadow ? 1u : 0u;
     if (inputs.storage.layered) {
         // 단어들에 산란 데이터와 최상층 데이터를 더한다.
         inputs.storage.bytesPerPixel =
-            (output.layeredWords + LayeredScatterWords + 1u) * static_cast<uint32>(sizeof(uint32));
+            (output.layeredWords + LayeredScatterWords + 1u + shadowWords) *
+            static_cast<uint32>(sizeof(uint32));
         inputs.storage.closures = math::Clamp(output.layeredClosureCount, 1u, LayeredMaxClosures);
     } else {
-        inputs.storage.bytesPerPixel =
-            (output.gbufferD.IsNull() ? 3u : 4u) * static_cast<uint32>(sizeof(uint32));
+        inputs.storage.bytesPerPixel = ((output.gbufferD.IsNull() ? 3u : 4u) + shadowWords) *
+                                       static_cast<uint32>(sizeof(uint32));
     }
 
     inputs.layeredSurface = output.layeredSurface;

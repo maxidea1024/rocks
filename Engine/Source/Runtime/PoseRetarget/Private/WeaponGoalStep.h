@@ -11,7 +11,7 @@ namespace rocks {
 
 // 두 손의 목표를 무기에 딸린 IK 본에 맞춘다(Docs/Design/PoseRetarget 4.2절 — UE
 // FIKRetargetWeaponGoalOp).
-class WeaponGoalStep final : public RetargetGoalStep {
+class ROCKS_POSERETARGET_API WeaponGoalStep final : public RetargetGoalStep {
 public:
     WeaponGoalStep(const WeaponGoalStepSettings& settings, Allocator& allocator) noexcept
         : settings_(settings), scaledBones_(allocator) {

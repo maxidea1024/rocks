@@ -235,6 +235,11 @@ TEST(ToolElements_TimeRulerKeysAndTicks) {
     CHECK(Near(bench.scale->CurrentTime(), 1));
     REQUIRE(bench.Tap(input::Key::End));
     CHECK(Near(bench.scale->CurrentTime(), 8.9) && bench.interactive == 0);
+
+    // 쓰지 않는 화살표는 초점을 옮기지 않고 밖의 단축키로 보낸다.
+    const input::InputEvent up = input::InputEvent::KeyDown(input::Key::Up);
+    CHECK(!bench.ruler->OnKeyEvent(KeyEvent{.input = up, .navigation = FocusDirection::Up})
+               .IsHandled());
 }
 
 TEST(ToolElements_PlayheadOverlayFollowsTheTime) {

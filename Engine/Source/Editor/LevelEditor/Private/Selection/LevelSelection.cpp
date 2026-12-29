@@ -4,6 +4,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ComponentActions.h>
+#include <EditorBackend/WorldEditing/LevelScriptActorCheck.h>
 #include <EditorBackend/WorldEditing/LevelSelectionView.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/TypeLease.h>
@@ -59,7 +60,20 @@ bool LevelSelection::NeedsSelection(LevelSelectionKind kind) noexcept {
 }
 
 bool LevelSelection::CanApply(const WorldDocument* document, LevelSelectionKind kind) noexcept {
-    return document != nullptr && (!NeedsSelection(kind) || document->Selection().Count() != 0);
+    if (document == nullptr || !NeedsSelection(kind)) {
+        return document != nullptr;
+    }
+
+    // 레벨 스크립트에는 자식도 같은 클래스의 Actor도 없다.
+    World& world = document->GetWorld();
+    for (const ObjectHandle object : document->Selection().Elements()) {
+        const ObjectHandle owner = world.GetOwningActor(object);
+        if (!OutlinerActions::IsHiddenActor(world, owner.IsNull() ? object : owner)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<void> LevelSelection::Collect(World& world, ObjectHandle targetLevel,
@@ -240,7 +254,7 @@ CommandResult LevelSelection::Apply(const OutlinerEditTarget& target,
 }
 
 bool LevelSelection::CanDelete(const OutlinerEditTarget& target) noexcept {
-    if (!target.IsValid()) {
+    if (!target.AllowsStructure()) {
         return false;
     }
 
@@ -249,9 +263,32 @@ bool LevelSelection::CanDelete(const OutlinerEditTarget& target) noexcept {
         return false;
     }
 
-    return selected.Components().IsEmpty()
-               ? !selected.Actors().IsEmpty()
-               : ComponentActions::CanDelete(*target.world, selected.Components());
+    if (!selected.Components().IsEmpty()) {
+        return ComponentActions::CanDelete(*target.world, selected.Components());
+    }
+
+    return !selected.Actors().IsEmpty() && !HasLevelScript(target);
+}
+
+bool LevelSelection::HasLevelScript(const OutlinerEditTarget& target) noexcept {
+    if (!target.IsValid()) {
+        return false;
+    }
+
+    LevelSelectionView selected(*target.allocator);
+    if (!selected.Read(*target.world, target.document->Selection().Elements()) ||
+        !selected.Components().IsEmpty()) {
+        return false;
+    }
+
+    for (const ObjectHandle actor : selected.Actors()) {
+        const auto script = IsLevelScriptActor(*target.world, actor);
+        if (script && script.Value()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 CommandResult LevelSelection::Delete(const OutlinerEditTarget& target) noexcept {

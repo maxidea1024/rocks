@@ -661,7 +661,7 @@ bool ControlRigComponent::WriteComponent(uint32 index, TeleportMode teleport) no
         if (weight > 0.0f) {
             auto relative = Result<Transform>::Failure(ErrorCode::InvalidArgument);
             if (isUsable) {
-                relative = isWorld ? scene.TryRelativeTransformForWorld(place.ToTransform())
+                relative = isWorld ? scene.TryRelativeComponentsForWorld(place.ToTransform())
                                    : Result<Transform>::Success(place.ToTransform());
             }
 

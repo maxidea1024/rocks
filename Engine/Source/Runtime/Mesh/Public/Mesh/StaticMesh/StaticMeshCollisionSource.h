@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <PhysicsAssets/SimpleCollision.h>
@@ -61,11 +62,23 @@ ROCKS_MESH_API usize StaticMeshCollisionTriangleCount(const StaticMeshRenderLod&
 // 섹션의 삼각형을 꺼낸다(UE GetPhysicsTriMeshData). 삼각형은 v0·v1을 바꾼 기하 앞면 순서다(UE
 // bFlipNormals — StaticMesh.cpp:9343, 어댑터 경계 4절의 한 교환 자리). vertices·indices를 비우고
 // 채운다. slots가 있으면 삼각형마다 섹션 머티리얼 슬롯 번호를 채운다(PhysicsModule 7.1.32절 PH7b2 —
-// UE FTriMeshCollisionData::MaterialIndices). 오류: 슬롯 번호가 uint16 밖(CorruptData), 할당
-// 실패(out은 채우던 중일 수 있다 — 버린다).
+// UE FTriMeshCollisionData::MaterialIndices). cornerUvs가 있으면 모서리마다의 UV를 채널 순으로
+// 채운다(14.6절 — 채널 c, 삼각형 t, 모서리 k는 [(c × 삼각형 수 + t) × 3 + k], 채널 수는
+// StaticMeshRenderLodTexCoordCount). 모서리의 차례는 indices와 같다. 오류: 슬롯 번호가 uint16
+// 밖(CorruptData), 할당 실패(out은 채우던 중일 수 있다 — 버린다).
 ROCKS_MESH_API Result<void>
 ExtractStaticMeshCollisionTriangles(const StaticMeshRenderLod& lod, Span<const uint8> data,
                                     Array<Vec3d>& vertices, Array<uint32>& indices,
-                                    Array<uint16>* slots = nullptr) noexcept;
+                                    Array<uint16>* slots = nullptr,
+                                    Array<Vec2>* cornerUvs = nullptr) noexcept;
+
+// 모서리 UV를 쿠킹 bulk의 byte로 바꾼다(little-endian float, 모서리마다 u와 v). out을 비우고
+// 채운다. 오류: 할당 실패.
+ROCKS_MESH_API Result<void> EncodeTriangleUvs(Span<const Vec2> uvs, Array<uint8>& out) noexcept;
+
+// EncodeTriangleUvs의 byte를 읽는다. out을 비우고 채운다. 오류: 채널 수가 1–MeshMaxTexCoords가
+// 아니거나 길이가 비었거나 채널마다 같은 수의 삼각형으로 나뉘지 않으면 CorruptData, 할당 실패.
+ROCKS_MESH_API Result<void> DecodeTriangleUvs(Span<const uint8> bytes, uint32 channelCount,
+                                              Array<Vec2>& out) noexcept;
 
 } // namespace rocks

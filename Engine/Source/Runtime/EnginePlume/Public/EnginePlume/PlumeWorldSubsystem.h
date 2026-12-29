@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
@@ -7,9 +8,12 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/TypeKey.h>
+#include <EnginePlume/PlumeEditorView.h>
 #include <EnginePlume/PlumeEffectHandle.h>
 #include <EnginePlume/PlumeEffectOwner.h>
 #include <EnginePlume/PlumeSystemRuntimeData.h>
+#include <Object/ObjectHandle.h>
+#include <Plume/IPlumeInstanceOwner.h>
 #include <Plume/ParticleAllocationEstimate.h>
 #include <Plume/PlumeAgeDriver.h>
 #include <Plume/PlumeInstanceSimSettings.h>
@@ -20,6 +24,10 @@
 #include <World/World.h>
 
 namespace rocks {
+
+class PlumeDebugLineSource;
+class PlumeSkinningDataCache;
+class PlumeUvMappingCache;
 
 // Plume phase 수다(PrePhysics·PostPhysics·LateUpdate·PreRender — Docs/Design/Plume/08-Simulation/
 // 08.22-Pu5hWorldAndComponent.ko.md 8.22.3절).
@@ -43,6 +51,20 @@ constexpr TickPhase PlumePhaseTickPhase(uint32 phase) noexcept {
     default:
         return TickPhase::PreRender;
     }
+}
+
+// 선행 tick 단계보다 늦은 첫 Plume phase다(끝을 넘으면 PreRender — UE clamp, 08.22.6절). 효과
+// 컴포넌트의 부착 부모 선행과 SkeletalMeshPort의 스킨 메시 컴포넌트 선행(09.21.5절 tick 차례)이
+// 같이 쓴다.
+//   PlumeNextPhaseAfter(TickPhase::LateUpdate) == PlumePreRenderPhase
+constexpr uint32 PlumeNextPhaseAfter(TickPhase prerequisite) noexcept {
+    for (uint32 phase = PlumePrePhysicsPhase; phase < PlumePhaseCount; ++phase) {
+        if (static_cast<uint32>(PlumePhaseTickPhase(phase)) > static_cast<uint32>(prerequisite)) {
+            return phase;
+        }
+    }
+
+    return PlumePreRenderPhase;
 }
 
 // World 하나의 Plume 효과를 Plume phase마다 묶음으로 도는 World subsystem이다(UE
@@ -73,8 +95,14 @@ constexpr TickPhase PlumePhaseTickPhase(uint32 phase) noexcept {
 // - 이미 돌았거나 도는 phase에 더하는 효과는 아직 돌지 않은 다음 phase 묶음에 놓인다(남은 phase가
 //   없으면 PrePhysics — 다음 프레임에 돈다).
 //
+// 인스턴스 소유자(Docs/Design/Plume/09-DataPorts/09.17-Pu8gEngineObjectPorts.ko.md 9.17.2절 —
+// PUD325): 이 subsystem이 더한 인스턴스의 소유자(IPlumeInstanceOwner)다. tag는 효과 handle(번호는
+// 위 32 bit, 세대는 아래 32 bit)이다. 엔진 객체 포트는 FromInstance로 subsystem을, OwnerComponent로
+// 소유 컴포넌트를 찾는다.
+//
 // 스레드: World 게임 스레드 전용이다.
-class ROCKS_ENGINEPLUME_API PlumeWorldSubsystem final : public WorldSubsystem {
+class ROCKS_ENGINEPLUME_API PlumeWorldSubsystem final : public WorldSubsystem,
+                                                        public IPlumeInstanceOwner {
 public:
     explicit PlumeWorldSubsystem(Allocator& allocator) noexcept;
     ~PlumeWorldSubsystem() override;
@@ -99,6 +127,10 @@ public:
     void OnWorldEndPlay(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
     void OnTickFunction(World& world, uint8 function, const TickContext& context) noexcept override;
+    // 포트 프레임 끝 호출을 돌린다(PlumeSimulationHost::RunPortFrameEnd — Docs/Design/Plume/
+    // 09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md 9.22.4절: 그 프레임의 모든 Plume step·다른
+    // tick·파괴 정리 뒤). pause 중에도 돈다(쌓인 일이 없으면 아무것도 하지 않는다).
+    void OnFrameEnd(World& world, const TickContext& context) noexcept override;
 
     // 효과 하나를 더한다: (data, 놓을 phase) 묶음을 찾거나 만들고 인스턴스를 더해 활성한 뒤
     // (PlumeSystemBatch::AddInstance — 다음 무리 tick에 생성) 완료 처리기를 건다. phase는 원하는
@@ -176,6 +208,68 @@ public:
     // 일으키면 남은 호출을 부르지 않고 버린다(Info 로그).
     Result<void> DeliverDeferredCalls() noexcept;
 
+    // ---- 인스턴스 소유자(9.17.2절) ----
+    // 이 subsystem 종류의 key다(PlumeWorldSubsystem.cpp 파일 정적 변수의 주소).
+    const void* Kind() const noexcept override;
+
+    // instance의 소유자가 PlumeWorldSubsystem이면 그 subsystem이다(소유자가 없거나 다른 종류면
+    // null). 포트 실행 객체가 tick에서 World에 닿는 길이다.
+    //   if (const PlumeWorldSubsystem* plume =
+    //   PlumeWorldSubsystem::FromInstance(*context.instance))
+    static const PlumeWorldSubsystem* FromInstance(const PlumeSystemInstance& instance) noexcept;
+
+    // instance의 효과 소유 컴포넌트다(UE GetAttachComponent). tag의 효과 기록이 살아 있거나 더하는
+    // 중(첫 warmup)이고 세대가 같을 때만이다. 아니면(이 subsystem의 인스턴스가 아님·지워짐·세대
+    // 다름) null handle이다.
+    ObjectHandle OwnerComponent(const PlumeSystemInstance& instance) const noexcept;
+
+    // 이 subsystem이 붙은 World다(초기화 전·정리 뒤 null).
+    World* GetWorld() const noexcept {
+        return world_;
+    }
+
+    // 이 World의 Plume 디버그 선 공급자다(EnginePlume 내부 — DebugDrawPort가 뒤 tick 선을 등록한다,
+    // Docs/Design/Plume/09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md 9.19.8절). Initialize가 만들고
+    // subsystem이 없어질 때까지 산다(초기화 전 null). 정리는 LineBatchSubsystem에서 뗀다.
+    PlumeDebugLineSource* DebugLines() const noexcept;
+
+    // 이 World의 UV 매핑 캐시다(EnginePlume 내부 — StaticMesh 포트 tick이 매핑을 연다,
+    // Docs/Design/Plume/09-DataPorts/09.20.9-Pu8g3UvMapping.ko.md "World 캐시"). Initialize가
+    // 만들고 phase 0 시작마다 캐시만 쥔 항목을 지운다. 정리는 모두 놓는다(초기화 전 null).
+    PlumeUvMappingCache* UvMappings() const noexcept;
+
+    // 이 World의 공유 skinning 캐시다(EnginePlume 내부 — SkeletalMesh 포트가 항목을 얻는다,
+    // Docs/Design/Plume/09-DataPorts/09.21-Pu8g4SkeletalMeshPort.ko.md 9.21.5절). Initialize가
+    // 만들고 phase 1–3 tick 맨 앞에서 항목을 tick한다. 정리는 약한 목록을 비운다(초기화 전 null).
+    PlumeSkinningDataCache* SkinningData() const noexcept;
+
+    // 마지막 phase 0이 받은 World 프레임 번호와 dt다(9.21.5절 tick 2 — 처음 프레임 전 0).
+    uint64 FrameIndex() const noexcept {
+        return frameIndex_;
+    }
+
+    float FrameDeltaSeconds() const noexcept {
+        return frameDeltaSeconds_;
+    }
+
+    // 지금 도는 Plume phase다: 묶음 일(phase tick) 안이면 그 phase, solo 보조 tick 안이면 그 효과의
+    // phase, 아니면(무리 밖 API·phase 밖) −1이다(9.21.5절 tick 3).
+    int32 ActivePhase() const noexcept {
+        return inGroupTick_ ? phaseCursor_ : soloPhase_;
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // ---- 편집기 시점(Docs/Design/Plume/09-DataPorts/09.18-Pu8g1CameraPort.ko.md 9.18.7절) ----
+    // 이 World를 보는 편집기 viewport의 시점을 둔다(Strata가 프레임마다 넣는다). player 카메라가
+    // 없을 때 CameraPort가 읽는다. 오류: 위치·회전·fov·viewport 크기에 NaN·무한
+    // InvalidArgument(지난 값을 둔다).
+    Result<void> SetEditorView(const PlumeEditorView& view) noexcept;
+    // 편집기 시점을 지운다(없으면 아무 일도 없다).
+    void ClearEditorView() noexcept;
+    // 편집기 시점이다(없으면 null).
+    const PlumeEditorView* EditorView() const noexcept;
+#endif
+
     // 정리됐는가(UE bIsTearingDown).
     bool IsCleanedUp() const noexcept {
         return cleanedUp_;
@@ -238,6 +332,9 @@ private:
     struct EffectRecord {
         uint32 generation = 1;
         bool live = false;
+        // AddInstance 안(첫 warmup)이다. 번호·세대·owner는 정했고 인스턴스는 아직 없다(9.17.2절 —
+        // OwnerComponent만 찾는다).
+        bool adding = false;
         PlumeSystemInstance* instance = nullptr;
         // 인스턴스의 home 묶음이다(solo여도 home).
         PlumeSystemBatch* home = nullptr;
@@ -296,6 +393,16 @@ private:
     Array<BatchEntry> batches_;
     Array<UniquePtr<EstimateRecord>> estimates_;
     Array<PendingNotice> notices_;
+    // 디버그 선 공급자다(9.19.8절). 호스트보다 먼저 선언한다: 호스트가 없어질 때 인스턴스가 이
+    // 공급자에서 자기 선을 뺀다.
+    UniquePtr<PlumeDebugLineSource> debugLines_;
+    // UV 매핑 캐시다(9.20.9절). 매핑은 메시 lease를 쥐므로 AssetManager보다 먼저 놓여야 한다:
+    // 캐시는 정리(Cleanup)가 비우고, 인스턴스가 쥔 매핑은 호스트가 인스턴스를 없앨 때 놓인다(둘 다
+    // World가 AssetManager보다 먼저 끝나는 동안). 인스턴스는 매핑을 놓을 때 캐시에 닿지 않는다.
+    UniquePtr<PlumeUvMappingCache> uvMappings_;
+    // 공유 skinning 캐시다(9.21.5절). 약한 목록만 갖고 항목(과 PreSkin lease)은 인스턴스가 쥔다 —
+    // 인스턴스는 호스트와 함께 없어진다(UV 캐시와 같은 수명 규칙).
+    UniquePtr<PlumeSkinningDataCache> skinningData_;
     // 호스트는 표 뒤에 선언한다: 먼저 없어져야 이미터가 놓는 추정 기록·공유 값이 살아 있다.
     UniquePtr<PlumeSimulationHost> host_;
     usize liveEffects_ = 0;
@@ -303,6 +410,10 @@ private:
     // 0까지 PreRender로 남는다).
     int32 phaseCursor_ = -1;
     bool inGroupTick_ = false;
+    // solo 보조 tick 중인 효과의 phase다(밖이면 −1).
+    int32 soloPhase_ = -1;
+    uint64 frameIndex_ = 0;
+    float frameDeltaSeconds_ = 0.0f;
     // 옮기기 중(알림을 모은다)인 깊이다.
     uint32 deferNotices_ = 0;
     bool dispatching_ = false;
@@ -310,7 +421,12 @@ private:
     bool delivering_ = false;
     bool cleanedUp_ = false;
     bool beginWarned_ = false;
+    bool frameEndWarned_ = false;
     bool tickWarned_ = false;
+#if ROCKS_WITH_EDITOR_DATA
+    PlumeEditorView editorView_;
+    bool hasEditorView_ = false;
+#endif
 };
 
 } // namespace rocks

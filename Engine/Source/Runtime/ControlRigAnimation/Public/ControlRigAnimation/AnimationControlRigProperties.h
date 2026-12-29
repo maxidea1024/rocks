@@ -1,7 +1,6 @@
 #pragma once
 
 #include <AnimationGraph/Nodes/AnimationWeightInput.h>
-#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <ControlRigAnimation/AnimationRigControlPin.h>
 #include <ControlRigAnimation/AnimationRigEventRow.h>
@@ -10,6 +9,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -24,7 +24,9 @@ struct AnimationControlRigProperties {
     }
 
     // ControlRig 에셋의 id다. 고르지 않으면 컴파일 오류다.
-    ROCKS_PROPERTY() Guid rig;
+    ROCKS_PROPERTY(Edit, Category = "Control Rig", DisplayName = "Control Rig",
+                   AllowedTypes = "rocks::ControlRig")
+    AssetId rig{};
     // 0이면 입력 그대로, 1이면 rig의 결과다.
     ROCKS_PROPERTY(Edit, Category = "Control Rig") AnimationWeightInput weight;
     // 핀으로 줄 변수다. 핀을 두면 값은 늘 핀이 정한다. 상한은 MaxControlRigPins다.

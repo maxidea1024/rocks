@@ -5,6 +5,7 @@
 #include <SparksCompiler/Diagnostic.h>
 #include <SparksCompiler/Formatter.h>
 #include <SparksTools/LanguageServer.h>
+#include "LevelScriptPlanner.h"
 #include "LspFraming.h"
 #include "LspOut.h"
 #include "LspServer.h"
@@ -12,7 +13,7 @@
 #include "Workspace.h"
 
 // 언어 서버의 수명·문서 저장소·분석·진단 발행·요청
-// 분기다(Docs/Design/SparksTools.ko.md 10.3–10.5절).
+// 분기다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.3–10.5절).
 namespace rocks::sparks::tools {
 
 namespace {
@@ -25,6 +26,7 @@ constexpr int64 LspInvalidRequest = -32600;
 constexpr int64 LspMethodNotFound = -32601;
 constexpr int64 LspInvalidParams = -32602;
 constexpr int64 LspServerNotInitialized = -32002;
+constexpr int64 LspRequestFailed = -32803; // 올바른 요청이지만 할 수 없다(LSP 3.17)
 
 // 종료 코드(RunCommand와 같은 뜻 — 10.3절)다.
 constexpr int32 LspExitClean = 0;
@@ -89,6 +91,24 @@ struct LspAnalysis {
     bool compiled = false;
 };
 
+class LspServer;
+
+// 열린 레벨 스크립트의 내용을 바꿔 가며 서버의 작업 공간을 컴파일한다(열린 문서는 그 내용으로).
+class LspLevelScriptCompiler final : public LevelScriptCompiler {
+public:
+    LspLevelScriptCompiler(LspServer& server, const LspDocument& document) noexcept
+        : server_(server), document_(document) {
+    }
+
+    Result<bool> Compile(StringView text, LevelScriptCompiled& out,
+                         StringBuilderBase& problem) noexcept override;
+
+private:
+    LspServer& server_;
+    const LspDocument& document_;
+    UniquePtr<LspAnalysis> analysis_;
+};
+
 class LspServer final {
 public:
     LspServer(Allocator& allocator, platform::FileSystem& files, MessageChannel& channel,
@@ -126,12 +146,14 @@ private:
     Result<void> Formatting(JsonValue id, JsonValue params) noexcept;
     Result<void> Completion(JsonValue id, JsonValue params) noexcept;
     Result<void> CodeAction(JsonValue id, JsonValue params) noexcept;
+    Result<void> EditLevelScript(JsonValue id, JsonValue params, bool event) noexcept;
     static bool PositionOf(JsonValue place, LspPosition& position) noexcept;
     Result<void> AppendDiagnostic(LspOut& out, const SourceFile& file,
                                   const Diagnostic& diagnostic) noexcept;
     Result<bool> Build(LspAnalysis& analysis, const LspDocument* replaced, StringView replacement,
                        CompilationStage stage, StringBuilderBase& problem) noexcept;
     static uint32 ModuleOfKey(const LspAnalysis& analysis, StringView key) noexcept;
+    friend class LspLevelScriptCompiler;
     Result<uint32> ModuleOfUri(StringView uri) noexcept;
     Result<bool> UriOfSource(uint32 source, String& uri) noexcept;
     static bool PositionParams(JsonValue params, StringView& uri, LspPosition& position) noexcept;
@@ -1467,6 +1489,118 @@ Result<void> LspServer::CodeAction(JsonValue id, JsonValue params) noexcept {
     });
 }
 
+Result<bool> LspLevelScriptCompiler::Compile(StringView text, LevelScriptCompiled& out,
+                                             StringBuilderBase& problem) noexcept {
+    analysis_.Reset();
+    auto made = UniquePtr<LspAnalysis>::TryMake(server_.allocator_, server_.allocator_);
+    if (!made) {
+        return Result<bool>::Failure(made.Error());
+    }
+
+    analysis_ = Move(made.Value());
+    auto built = server_.Build(*analysis_, &document_, text, CompilationStage::Rules, problem);
+    if (!built || !built.Value()) {
+        return built;
+    }
+
+    out.compilation = &analysis_->compilation;
+    out.sources = &analysis_->sources;
+    out.diagnostics = &analysis_->diagnostics;
+    out.module = LspServer::ModuleOfKey(*analysis_, document_.key.View());
+    return Result<bool>::Success(true);
+}
+
+// `sparks/levelScript/addReference`·`addEvent`다(Docs/Design/SparksLevelScriptCommands.ko.md 2절).
+// 편집을 답으로만 돌려준다(적용·저장은 클라이언트).
+Result<void> LspServer::EditLevelScript(JsonValue id, JsonValue params, bool event) noexcept {
+    // 값이 있으면 문자열이어야 한다. 없는 값은 빈 글자다.
+    bool valid = params.IsValid() && params.IsObject();
+    auto text = [&valid](JsonValue object, StringView key) noexcept {
+        const JsonValue value = object.Find(key);
+        if (!value.IsValid()) {
+            return StringView();
+        }
+
+        valid = valid && value.IsString();
+        return value.IsString() ? value.GetString() : StringView();
+    };
+
+    StringView uri;
+    LevelScriptEditRequest request;
+    if (valid) {
+        uri = text(params, "uri");
+        request.className = text(params, "class");
+        const JsonValue reference = event ? params.Find("reference") : params;
+        if (reference.IsValid()) {
+            valid = valid && reference.IsObject();
+            if (reference.IsObject()) {
+                request.reference.name = text(reference, "name");
+                request.reference.type = text(reference, "type");
+                request.reference.module = text(reference, "import");
+                valid =
+                    valid && !request.reference.name.IsEmpty() && !request.reference.type.IsEmpty();
+            }
+        }
+
+        if (event) {
+            request.field = text(params, "field");
+            request.event = text(params, "event");
+            valid = valid && !request.field.IsEmpty() && !request.event.IsEmpty();
+        }
+    }
+
+    if (!valid || uri.IsEmpty() || request.className.IsEmpty()) {
+        return Fail(id, LspInvalidParams,
+                    event ? StringView("the request needs 'uri', 'class', 'field' and 'event'")
+                          : StringView("the request needs 'uri', 'class', 'name' and 'type'"));
+    }
+
+    const LspDocument* open = FindDocument(uri);
+    if (open == nullptr ||
+        !open->key.View().EndsWith(LspSourceExtension, StringComparison::CaseSensitive)) {
+        return Fail(id, LspRequestFailed, "The level script is not open in the editor.");
+    }
+
+    if (roots_.IsEmpty()) {
+        return Fail(id, LspRequestFailed, "No workspace folder is open.");
+    }
+
+    LspLevelScriptCompiler compiler(*this, *open);
+    LevelScriptEdit edit(allocator_);
+    auto planned = PlanLevelScriptEdit(allocator_, compiler, open->text.View(), request, edit);
+    if (!planned) {
+        return Result<void>::Failure(planned.Error());
+    }
+
+    if (!planned.Value()) {
+        return Fail(id, LspRequestFailed, edit.problem.View());
+    }
+
+    // 편집 위치는 편집 전 원문, 커서는 편집한 원문 기준이다.
+    SourceSet sources(allocator_);
+    DiagnosticList diagnostics(allocator_);
+    auto before = sources.TryAdd(open->key.View(), open->text.View(), diagnostics);
+    auto after = sources.TryAdd(open->key.View(), edit.text.View(), diagnostics);
+    if (!before || !after) {
+        return Result<void>::Failure(!before ? before.Error() : after.Error());
+    }
+
+    return Send([&](LspOut& out) noexcept {
+        out.Key("id").Value(id).Key("result").Object();
+        out.Key("version").Number(open->version).Key("edits").Array();
+        for (const LevelScriptInsertion& insertion : edit.insertions) {
+            const LspPosition at = LspPositionOf(sources.Get(before.Value()), insertion.at);
+            out.Object().Key("range").Object().Key("start").Position(at);
+            out.Key("end").Position(at).End();
+            out.Key("newText").Text(insertion.text.View()).End();
+        }
+
+        out.EndArray().Key("cursor");
+        out.Position(LspPositionOf(sources.Get(after.Value()), edit.cursor)).End();
+        return Result<void>::Success();
+    });
+}
+
 Result<bool> LspServer::Handle(StringView body) noexcept {
     JsonDocument document(allocator_);
     const JsonError error = document.Parse(body);
@@ -1569,6 +1703,14 @@ Result<bool> LspServer::Handle(StringView body) noexcept {
 
     if (name == "textDocument/codeAction") {
         return done(CodeAction(id, params));
+    }
+
+    if (name == "sparks/levelScript/addReference") {
+        return done(EditLevelScript(id, params, false));
+    }
+
+    if (name == "sparks/levelScript/addEvent") {
+        return done(EditLevelScript(id, params, true));
     }
 
     return done(Fail(id, LspMethodNotFound, "the method is not supported"));

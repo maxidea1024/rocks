@@ -509,7 +509,7 @@ TEST(TerrainComponentOps_AddBesideMissingData) {
     CHECK(sink.calls == 0);
     CHECK(!scene.Subsystem().HasMergeRequests(guid));
     CHECK(scene.logs.ToolErrors() == 1);
-    CHECK(scene.logs.LastToolError().Contains(StringView("read the heights of a neighbor")));
+    CHECK(scene.logs.LastToolError().Contains(StringView("continue the layer data of a neighbor")));
 }
 
 // sink가 실패하면 그 오류와 Error 하나이고, 함께 더하던 것은 하나도 남지 않는다.

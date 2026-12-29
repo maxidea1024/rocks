@@ -9,7 +9,8 @@
 #include <SparksTools/SparksCommand.h>
 #include "Workspace.h"
 
-// `sparks` 명령들이 함께 쓰는 인자·작업 공간 상태다(Docs/Design/SparksTools.ko.md 2절·7절).
+// `sparks` 명령들이 함께 쓰는 인자·작업 공간
+// 상태다(Docs/Design/SparksTools/02-StagesStructure.ko.md 2절·7절).
 namespace rocks::sparks::tools::detail {
 
 // 출력 builder의 inline 크기다(넘치면 allocator에서 늘린다).

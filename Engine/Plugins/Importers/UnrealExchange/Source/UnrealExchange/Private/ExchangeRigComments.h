@@ -13,7 +13,7 @@
 
 namespace rocks::exchange_detail {
 
-// 옮긴 그래프에 두는 주석 상자다(Docs/Design/UnrealExchange 27.9절). UE의 주석, 옮기지 못한 노드의
+// 옮긴 그래프에 두는 주석 상자다(Docs/Design/UnrealExchange 28.9절). UE의 주석, 옮기지 못한 노드의
 // 자리, 실행 줄을 끊은 이벤트에 하나씩 둔다. id는 에셋과 UE 노드의 이름에서 나온다.
 //
 // 오류는 모두 할당 실패다.

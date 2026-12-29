@@ -9,6 +9,7 @@
 #include <AnimationRuntime/PoseChannels.h>
 #include <AnimationRuntime/PoseInertializerFrame.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -200,6 +201,58 @@ SkeletalMeshComponent::SetParameterValue(const AnimationGraphParameterValue& val
 
     return graphPlayback_->SetParameter(value);
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> SkeletalMeshComponent::DebugReplaceAnimationParameters(
+    Span<const AnimationGraphParameterValue> values) noexcept {
+    NamePool* const names = AnimationNames();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 다 받을 수 있을 때만 바꾼다. 그래서 할당하는 일을 먼저 끝낸다.
+    Allocator& allocator = clipLocal_.GetAllocator();
+    Array<AnimationGraphParameterValue> main(allocator);
+    Array<AnimationGraphParameterValue> post(allocator);
+    for (usize index = 0; index < values.Size(); ++index) {
+        const AnimationGraphParameterValue& value = values[index];
+        if (!skeletal_mesh_animation_graph::IsValid(value)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (usize other = 0; other < index; ++other) {
+            if (values[other].name == value.name && values[other].type == value.type) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        auto& list = IsPostProcessAnimationPath(*names, value.name) ? post : main;
+        if (auto kept = list.TryPushBack(value); !kept) {
+            return kept;
+        }
+    }
+
+    if (auto ensured = EnsureGraphPlayback(); !ensured) {
+        return ensured;
+    }
+
+    if (!post.IsEmpty()) {
+        if (auto ensured = EnsurePostProcess(); !ensured) {
+            return ensured;
+        }
+    }
+
+    const SkinnedMeshShared* const mesh = LoadedSkinnedMesh();
+    graphPlayback_->ReplaceParameters(Move(main), mesh);
+    if (postProcess_) {
+        // 앞의 후처리 그래프에 준 것을 버린 뒤에 넣어야 새 값이 함께 사라지지 않는다.
+        SyncPostProcessValues();
+        postProcess_->playback.ReplaceParameters(Move(post), mesh);
+    }
+
+    return Result<void>::Success();
+}
+#endif
 
 Result<void> SkeletalMeshComponent::SetAnimationParameter(Name name, bool value) noexcept {
     auto parameter = skeletal_mesh_animation_graph::MakeValue(name, AnimationValueType::Bool);
@@ -468,7 +521,7 @@ void SkeletalMeshComponent::StartAnimationGraph() noexcept {
     RefreshAnimationLayerLoads();
 
     if (!started) {
-        graphPlayback_->Fail(*mesh);
+        graphPlayback_->Fail(*mesh, started.Error());
         Log::Error(skeletal_mesh_animation_graph::LogSkeletalMeshAnimationGraph,
                    "Animation graph {Asset} could not be played on skinned mesh {Mesh}: {Error}",
                    animationGraph_.asset, GetSkinnedAsset().asset, ErrorCodeName(started.Error()));

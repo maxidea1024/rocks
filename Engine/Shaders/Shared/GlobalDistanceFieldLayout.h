@@ -57,6 +57,25 @@ ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectDistanceShift = 24
 // 칸의 밖으로 이만큼(반 voxel 단위) 떨어진 표면까지 적는다. 표본이 카드를 고르는 폭과 같다.
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectRangeHalfVoxels = 3u;
 
+// ---- 지형(37.5s절 3): 묶음마다의 목록에서 지형 하나의 float4들이다. 위치는 clipmap 중심에 상대적이다 ----
+// heightmap에서 subsection (0, 0)의 첫 texel(xy)과, 다음 subsection까지의 texel 수(zw)다.
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainTexels = 0u;
+// local 한 칸의 texel 수, subsection의 칸 수, 한 변의 subsection 수, 구멍 channel(없으면 -1)이다.
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainQuads = 1u;
+// 구멍 텍스처의 UV scale(xy)과 시작(zw)이다.
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainHoleScaleBias = 2u;
+// world → local의 세 열과, local → world의 세 열이다.
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainWorldToLocal = 3u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainLocalToWorld = 6u;
+// 상자의 중심과 반 크기다. w는 world 1 cm의 local 길이(X, Y)다.
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainCenter = 9u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainExtent = 10u;
+// 구멍 UV의 subsection 이동(xy), 껍질의 두께(cm, z)다.
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainHoleOffset = 11u;
+// GPU Scene 행의 아래 16 bit와 위 bit다(정수값 float).
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainRow = 12u;
+ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldTerrainFloat4Count = 13u;
+
 // ---- 그룹 크기 ----
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldObjectGroupSize = 64u;
 ROCKS_GLOBAL_DISTANCE_FIELD_CONSTANT GlobalDistanceFieldGridGroupSize = 256u;

@@ -26,6 +26,7 @@ struct RuntimeCollisionCookTestHooks {
 // 다음에 보내는 작업부터 쓴다. null이면 끈다. hooks는 그것으로 보낸 작업이 끝날 때까지 살아 있어야
 // 한다.
 // 스레드: 게임 스레드 전용이다.
-void SetCookHooksForTesting(const RuntimeCollisionCookTestHooks* hooks) noexcept;
+ROCKS_PROCEDURALMESH_API void
+SetCookHooksForTesting(const RuntimeCollisionCookTestHooks* hooks) noexcept;
 
 } // namespace rocks::detail

@@ -188,6 +188,40 @@ SkinnedMeshComponent::AppendFollowerRequiredBones(Array<uint16>& bones) const no
     return Result<void>::Success();
 }
 
+Result<void> SkinnedMeshComponent::AppendFollowerDrawnBones(Array<uint16>& bones) const noexcept {
+    for (const ObjectHandle follower : followers_) {
+        ErrorCode error = ErrorCode::None;
+        // 사라진 follower는 건너뛴다.
+        (void)GetWorld().With<SkinnedMeshComponent>(
+            follower, [&](SkinnedMeshComponent& component) noexcept {
+                if (component.NumLods() == 0) {
+                    return;
+                }
+
+                // LOD 번호를 leader와 견주지 않는다. 메시가 다르면 같은 번호의 LOD도 뺀 본이
+                // 다르다.
+                const int32 lod = component.RenderLod();
+                const Span<const int32> leaderBones = component.LeaderBoneMap();
+                for (const uint16 bone : component.loaded_->lods[static_cast<usize>(lod)].boneMap) {
+                    const int32 mapped = bone < leaderBones.Size() ? leaderBones[bone] : -1;
+                    if (mapped < 0) {
+                        continue;
+                    }
+
+                    if (auto pushed = bones.TryPushBack(static_cast<uint16>(mapped)); !pushed) {
+                        error = pushed.Error();
+                        return;
+                    }
+                }
+            });
+        if (error != ErrorCode::None) {
+            return Result<void>::Failure(error);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 void SkinnedMeshComponent::ApplyLeaderChange() noexcept {
     leaderBoneMap_.Clear();
     followerVisibility_.Clear();

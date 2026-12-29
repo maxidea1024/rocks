@@ -119,7 +119,7 @@ void FRocksRigModuleWriter::WriteModule(const FRigModuleReference& Module, FRock
 		}
 		else
 		{
-			// UE에는 soft 경로지만 이것 없이는 조립 rig를 옮길 수 없다(27.2절).
+			// UE에는 soft 경로지만 이것 없이는 조립 rig를 옮길 수 없다(28.2절).
 			Body.References.Add({RigPath, true});
 			Rig = Module.ControlRigAssetReference.LoadStrongReference(true);
 		}

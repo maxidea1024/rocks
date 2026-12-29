@@ -13,6 +13,8 @@
 #include <IgnisCore/Sky/BakeSkyMedium.h>
 #include <IgnisCore/Sky/BakeSkyRay.h>
 #include <IgnisCore/Sky/BakeSkySample.h>
+#include <IgnisCore/Volume/BakeVolumeAccumulator.h>
+#include <IgnisCore/Volume/BakeVolumePoint.h>
 
 namespace rocks::ignis {
 
@@ -51,6 +53,17 @@ public:
     // 스레드: 줄 구간이 겹치지 않으면 여러 스레드가 함께 부른다.
     virtual Result<void> Accumulate(BakeRowRange rows, uint32 firstSample, uint32 sampleCount,
                                     BakeUnitData& data, const CancelToken& cancel) noexcept = 0;
+
+    // 점마다 표본 [firstSample, firstSample + sampleCount)를 accumulators의 같은 번호에 더한다(볼륨
+    // 라이트맵 — 14.18.5절). 표본 구간이나 점을 나눠 불러도 결과 bit가 같다.
+    //
+    // 실패: InvalidArgument(두 수가 다르거나 앞 표본을 건너뜀), NotReady(Prepare 전),
+    // Cancelled(그 점들의 누적은 버려야 한다).
+    // 스레드: accumulators가 겹치지 않으면 여러 스레드가 함께 부른다.
+    virtual Result<void> AccumulateVolume(Span<const BakeVolumePoint> points, uint32 firstSample,
+                                          uint32 sampleCount,
+                                          Span<BakeVolumeAccumulator> accumulators,
+                                          const CancelToken& cancel) noexcept = 0;
 
     // Prepare가 만든 장면 테이블이다(컴포넌트 번호·광선 길이 상한·표면). Prepare를 마친 뒤에만
     // 부른다.

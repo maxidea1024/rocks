@@ -68,12 +68,16 @@ enum ShaderTypeFlagBits : uint32 {
     // 검사가 뺀다 — Renderer 30.5절 개정 136, UE도 영역마다 기본 머티리얼이 따로고 물 pass는 물
     // 머티리얼만 컴파일한다). 엔진 기본 머티리얼에 없는 성질을 가진 머티리얼만 쓰는 타입도
     // 같다(깊이를 정하는 Polyte 섹션의 래스터 — Docs/Design/Polyte 5.7절).
-    ShaderTypeDomainSpecific = 1u << 3
+    ShaderTypeDomainSpecific = 1u << 3,
+    // 개발 전용이지만 PS 진단 버퍼(ROCKS_DEBUG_BUFFER)를 쓰지 않는다. 그 기능이 없는 형식에서도
+    // 컴파일한다(16.1절 SSD34 — 편집 보기 모드 pass).
+    ShaderTypeWithoutDebugBuffer = 1u << 4
 };
 
 // 모든 표지 비트다.
 inline constexpr uint32 AllShaderTypeFlags = ShaderTypeMaterialShader | ShaderTypeVertexInputAxis |
-                                             ShaderTypeDevelopmentOnly | ShaderTypeDomainSpecific;
+                                             ShaderTypeDevelopmentOnly | ShaderTypeDomainSpecific |
+                                             ShaderTypeWithoutDebugBuffer;
 
 // HLSL 2021 선택이다(결정 2 — 형식 기본값을 셰이더 타입이 바꿀 수 있다).
 enum class ShaderHlsl2021 : uint8 {
@@ -112,6 +116,26 @@ using ShaderMaterialShouldCompileFunction = bool (*)(Span<const uint8> materialT
                                                      uint32 permutationId,
                                                      const ShaderFormatFacts& format) noexcept;
 
+// 머티리얼 셰이더 타입이 조합 하나에 더 요구하는 형식 기능 비트를 정하는 함수다(16.5절 SSD105 —
+// 순수 함수, materialTraits는 거르기 함수와 같다). 타입의 requiredFeatures는 모든 조합의 요구라 그
+// 기능이 없는 형식에서 타입 전체가 빠진다. 머티리얼에 따라서만 필요한 기능(가상 텍스처 피드백의
+// PS storage image 쓰기 등)은 이 함수로 그 조합에만 더한다. 거르기를 통과한 조합에만 부른다. 돌려준
+// 비트는 형식의 기능(format.features) 안이어야 한다: 형식에 없으면 0을 돌려주고, 셰이더는
+// ROCKS_FEATURE_<이름>이 0인 갈래로 컴파일된다.
+//
+// 사용 예(RendererShaders):
+//   uint32 FeedbackFeatures(Span<const uint8> traitsBytes, VertexInputTypeId, uint32 permutation,
+//                           const ShaderFormatFacts& format) noexcept {
+//       MaterialShaderTraits traits;
+//       const bool feedback = ReadMaterialShaderTraits(traitsBytes, traits) &&
+//                             traits.virtualTextureFeedback && WritesFeedback(permutation);
+//       return feedback ? format.features & ShaderFeaturePixelStorage : 0u;
+//   }
+using ShaderMaterialFeaturesFunction = uint32 (*)(Span<const uint8> materialTraits,
+                                                  VertexInputTypeId vertexInputType,
+                                                  uint32 permutationId,
+                                                  const ShaderFormatFacts& format) noexcept;
+
 // 셰이더 타입 기술이다(읽기 전용 값, 정적 수명). MakeShaderTypeDesc로 만든다.
 struct ShaderTypeDesc {
     // 이름(ASCII [A-Za-z0-9_], 전역 유일)과 그 해시(ShaderTypeNameHash(name)과 같아야 한다)다.
@@ -139,6 +163,9 @@ struct ShaderTypeDesc {
     // 머티리얼 셰이더 거르기 함수다(null이면 늘 참 — 16.5절 SSD86). ShaderTypeMaterialShader 타입만
     // 쓴다.
     ShaderMaterialShouldCompileFunction materialShouldCompile = nullptr;
+    // 머티리얼에 따라 더 요구하는 기능이다(null이면 없음 — 16.5절 SSD105). ShaderTypeMaterialShader
+    // 타입만 쓴다.
+    ShaderMaterialFeaturesFunction materialFeatures = nullptr;
     // 손으로 쓴 파라미터 레이아웃 표 목록이다(7.2절 5항, SSD27 — 0개 이상). 서명이 job 키 8행과
     // 라이브러리 항목의 레이아웃 서명이다.
     Span<const ShaderParameterLayout> parameterLayouts;

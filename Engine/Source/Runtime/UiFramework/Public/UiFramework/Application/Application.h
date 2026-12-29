@@ -127,8 +127,17 @@ public:
     // Application은 지금과 이후의 루트에 단다. 편집 요소가 찾아 Activate하고, 입력 adapter가 IME
     // 마커 이벤트에서 Process를 부른다. 빈 포인터면 뗀다(IME 문자는 Text 이벤트로만 온다).
     Result<void> SetTextInputService(SharedPtr<TextInputService> service) noexcept;
-    // IME 기록 마커(TextInputMethod)를 서비스에 넘긴다. 서비스가 없으면 false다.
+    // IME 기록 마커(TextInputMethod)를 서비스에 넘긴다. 초점 요소가 맡으면
+    // (Element::OnTextInputRecord) 서비스를 부르지 않는다. 서비스가 없으면 false다.
     bool ProcessTextInput(uint32 record) noexcept;
+    // 초점 요소를 모두 쥔 채 run을 바로 한 번 부른다. 입력 경로 밖에서 편집 칸의 조합을 확정시키는
+    // 호스트가 쓴다. 확정 알림(TextChanged)의 처리기가 편집 칸을 트리에서 떼고 마지막 참조를
+    // 놓아도, run이 끝난 뒤에 지워진다. 할당하지 않는다.
+    //
+    // 사용 예:
+    //   app.RunHoldingFocus(Delegate<void()>::CreateLambda(
+    //       [service, context]() noexcept { service->Deactivate(*context); }));
+    void RunHoldingFocus(const Delegate<void()>& run) noexcept;
 
     // 창의 커서 서비스다(Docs/Design/UiToolkit 23.5절). 잠근 capture(PointerReply::lockCursor)에
     // LockPointer, 풀릴 때 UnlockPointer를 부른다. 빈 포인터면 뗀다(잠금은 capture만 하고 delta는
@@ -237,7 +246,14 @@ public:
     // 창 단위 명령 목록을 더한다(Docs/Design/UiToolkit 9.1절 UW7c R4). 초점 경로·전역 목록이
     // 처리하지 않은 키를 본다 — 메뉴 막대 가속키처럼 그 창에만 있는 명령이다. 같은 목록을 다시
     // 더하면 AlreadyExists다. 목록 소유자가 사라지기 전에 RemoveWindowCommands로 뗀다.
-    Result<void> AddWindowCommands(const SharedPtr<CommandList>& commands) noexcept;
+    //
+    // scope를 주면 그 요소가 창에 보이는 동안만 키를 받는다(보이지 않는 탭 안이거나 숨었거나
+    // 사라졌으면 받지 않는다 — Docs/Design/RocksStrata 43장 STD394). 요소를 쥐지 않는다.
+    //
+    // 사용 예(레벨 탭이 앞에 있을 때만 Ctrl+S가 레벨을 저장한다):
+    //   (void)app.AddWindowCommands(levelCommands, levelContent);
+    Result<void> AddWindowCommands(const SharedPtr<CommandList>& commands,
+                                   const SharedPtr<Element>& scope = {}) noexcept;
     void RemoveWindowCommands(const CommandList& commands) noexcept;
     // 마지막으로 키를 보냈거나 포인터를 누른 사용자다(처음엔 0 — UE
     // FSlateApplication::GetUserIndexForKeyboard). 명령 동작(CommandAction)은 사용자 인자를 받지
@@ -690,11 +706,11 @@ private:
     // 테마 revision을 올리고 캐시와 호스트 서비스(보관 표면이 찾는 창 테마 — 45.7절 SH-F1)에
     // 넣는다.
     void ThemeChanged() noexcept;
-    // focus_의 index부터 끝까지 초점 요소를 쥔 채 IME 기록을 처리한다. 확정 알림(TextChanged)의
-    // 처리기가 편집 칸을 트리에서 떼고 마지막 참조를 놓아도, 실행 중인 알림이 끝난 뒤에 지워진다.
-    // 할당하지 않게 요소마다 한 단계씩 들어간다(깊이는 초점을 가진 사용자 수다).
-    void ProcessTextInputHoldingFocus(TextInputService& service, uint32 record,
-                                      usize index) noexcept;
+    // focus_의 index부터 끝까지 초점 요소를 쥔 채 run을 부른다. 할당하지 않게 요소마다 한 단계씩
+    // 들어간다(깊이는 초점을 가진 사용자 수다).
+    void RunHoldingFocusFrom(const Delegate<void()>& run, usize index) noexcept;
+    // 초점 요소에 먼저 묻고, 맡는 요소가 없으면 서비스에 기록을 준다.
+    void DispatchTextInput(TextInputService& service, uint32 record) noexcept;
 
     struct Focus {
         uint32 userId;
@@ -746,6 +762,9 @@ private:
     Result<bool> NavigateInternal(uint32 user, FocusDirection direction,
                                   const SharedPtr<Element>& scope, bool wrap,
                                   FocusCause cause) noexcept;
+    // 스크롤하는 조상마다 target이 보이게 한다. 하나라도 옮기기로 했으면 참이다. 스크롤은 다음
+    // 배치에서 일어난다. target이 비어 있으면 거짓이다.
+    bool RevealInAncestors(const SharedPtr<Element>& target) noexcept;
     // 원인과 경로의 OnQueryShowFocus로 외곽선을 정한다(UE SetUserFocus 3097–3110행).
     bool ResolveFocusOutline(const Element& target, FocusCause cause) const noexcept;
     bool IsFocusablePath(const Element* element) const noexcept;
@@ -1171,7 +1190,13 @@ private:
     // 배치 뒤·그리기 전에 대상 geometry가 앞 그리기와 다르면 층을 다시 그린다.
     void RepaintMovedDebugHighlight() noexcept;
     SharedPtr<CommandList> globalCommands_;
-    Array<SharedPtr<CommandList>> windowCommands_;
+    struct WindowCommands {
+        SharedPtr<CommandList> list;
+        WeakPtr<Element> scope;
+        // scope를 받은 목록이다(요소가 사라진 뒤에도 창 전체 목록이 되지 않게 한다).
+        bool scoped = false;
+    };
+    Array<WindowCommands> windowCommands_;
     Array<UserNavigation> navigationConfigs_;
     String appStyleName_;
     Result<KeyChord> UpdateChord(uint32 userId, const input::InputEvent& event) noexcept;

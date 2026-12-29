@@ -94,6 +94,7 @@ struct PrefabCookOutput {
     MemoryPackageSink sidecar;
     AssetDiagnostic failure;
     Array<CookDiagnostic> warnings;
+    ContentHash contentHash{};
 };
 
 // 처리기와 그 등록 표다(시험 한도를 바꾼 둘째 처리기도 같은 모양).
@@ -346,7 +347,9 @@ struct PrefabCookScene {
         context.failure = &out.failure;
         context.dependencies = &opener;
         context.warnings = &out.warnings;
-        return (processor != nullptr ? *processor : rig.processor).Cook(context);
+        auto cooked = (processor != nullptr ? *processor : rig.processor).Cook(context);
+        out.contentHash = context.contentHash;
+        return cooked;
     }
 
     // 쿠킹 패키지 byte를 로드 Registry에 읽는다(import 없는 패키지만).
@@ -658,6 +661,49 @@ TEST(PrefabCook_IsDeterministic) {
     const Span<const uint8> b = second.sink.Bytes();
     REQUIRE(a.Size() == b.Size());
     CHECK(memcmp(a.Data(), b.Data(), a.Size()) == 0);
+}
+
+// 콘텐츠 해시는 만들 객체로만 정해진다(Docs/Design/GameNetworking 6.69절). 값 하나를 고치면
+// 달라지고 되돌리면 같다. EditorOnly 노드를 더하면 편집 원본의 개정이 바뀌어 패키지 byte는 다르지만
+// 게임이 만드는 것은 같으므로 해시도 같다.
+TEST(PrefabCook_ContentHashFollowsTheGameObjects) {
+    PrefabCookScene scene("prefab-cook-content");
+    REQUIRE(scene.ready);
+    CHECK(scene.rig.processor.HasContentHash());
+    REQUIRE(scene.NewPrefab(CookStripId, CookStripPath));
+    World& world = scene.Editor();
+    const ObjectHandle kept = scene.save.Spawn<SubobjectActor>();
+    REQUIRE(SetPartSetting(world, kept, CookOuterSetting));
+    CookComponentGuids guids;
+    const auto cook = [&](PrefabCookOutput& out) noexcept {
+        const ObjectHandle roots[] = {kept};
+        PrefabSaveInput input = scene.save.Input({}, roots);
+        input.guids = guids.Guids();
+        return scene.save.Save(input, CookStripId) && scene.Cook(CookStripId, out) &&
+               !(out.contentHash == ContentHash{});
+    };
+    PrefabCookOutput base(scene.Alloc());
+    REQUIRE(cook(base));
+
+    REQUIRE(SetPartSetting(world, kept, ChangedSetting));
+    PrefabCookOutput changed(scene.Alloc());
+    REQUIRE(cook(changed));
+    CHECK(changed.contentHash != base.contentHash);
+
+    REQUIRE(SetPartSetting(world, kept, CookOuterSetting));
+    PrefabCookOutput restored(scene.Alloc());
+    REQUIRE(cook(restored));
+    CHECK(restored.contentHash == base.contentHash);
+
+    auto marker = world.AddComponent<EditorMarkerComponent>(kept);
+    REQUIRE((marker && guids.Add(marker.Value())));
+    PrefabCookOutput marked(scene.Alloc());
+    REQUIRE(cook(marked));
+    CHECK(marked.contentHash == base.contentHash);
+    const Span<const uint8> before = base.sink.Bytes();
+    const Span<const uint8> after = marked.sink.Bytes();
+    CHECK(
+        (before.Size() != after.Size() || memcmp(before.Data(), after.Data(), before.Size()) != 0));
 }
 
 // EditorOnly Actor·Component와 그 아래 노드는 쿠킹 원형에 없다(16.37.2절 C5 3·4): 남은 노드의 weak

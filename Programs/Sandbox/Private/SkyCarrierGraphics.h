@@ -117,8 +117,11 @@ public:
     // Commit한 뒤의 값에서 이 줄이 뜻을 갖는가다(SkyCarrierGraphicsOption::shownWhen). 거짓인 줄은
     // 창에 보이지 않는다.
     bool IsShown(rocks::usize option) const noexcept;
-    // 고를 수 있는 값인가다. 연결되지 않은 모니터는 거짓이고 창은 그 값을 건너뛴다.
+    // Commit한 뒤의 값에서 고를 수 있는 값인가다. 연결되지 않은 모니터와 조건
+    // (SkyCarrierGraphicsChoice::offeredWhen)이 맞지 않는 값은 거짓이고 창은 그 값을 건너뛴다.
     bool IsOffered(rocks::usize option, rocks::usize choice) const noexcept;
+    // 이 값의 조건(offeredWhen)을 초안에서 먼저 고른다. 조건이 없으면 아무것도 하지 않는다.
+    void StageNeeds(rocks::usize option, rocks::usize choice) noexcept;
     // 이 장치에서 쓸 수 없는 값이면 그 이유, 아니면 null이다.
     const char* Blocked(rocks::usize option, rocks::usize choice) const noexcept;
 
@@ -150,10 +153,18 @@ private:
     // 적용된 값이 choice와 같은가다.
     bool Matches(const SkyCarrierGraphicsChoice& choice) const noexcept;
     bool Matches(rocks::StringView name, rocks::StringView value) const noexcept;
+    // 적용된 name의 값이 value인가다. Matches와 달리 반사가 간접광을 따르는 것을 보지 않는다.
+    bool Holds(rocks::StringView name, rocks::StringView value) const noexcept;
     // Commit한 뒤의 값이 choice와 같은가다.
     bool WillMatch(const SkyCarrierGraphicsChoice& choice) const noexcept;
     // Commit한 뒤 name의 값이 value인가다.
     bool WillMatch(rocks::StringView name, rocks::StringView value) const noexcept;
+    // Commit한 뒤의 Holds다.
+    bool WillHold(rocks::StringView name, rocks::StringView value) const noexcept;
+    // 연결되지 않은 모니터가 아닌가다.
+    bool IsConnected(rocks::usize option, rocks::usize choice) const noexcept;
+    // conditions(빈칸으로 이은 `이름=값`과 `이름!=값`)가 Commit한 뒤의 값에서 모두 맞는가다.
+    bool MeetsAll(rocks::StringView conditions) const noexcept;
     void Choose(rocks::usize option, rocks::usize choice) noexcept;
     // 적용할 줄의 설정과 후처리 값을 다시 쓴다.
     void Apply() noexcept;
@@ -174,8 +185,6 @@ private:
     void LinkDisplay(rocks::usize option) noexcept;
     // 업스케일과 맞지 않는 배율과 안티에일리어싱을 맞춘다.
     void LinkScaling() noexcept;
-    // 간접광과 맞지 않는 반사를 맞춘다.
-    void LinkLighting() noexcept;
     // 첫 대입이 name인 줄이다. 표에 늘 있는 이름만 묻는다(없으면 Fatal).
     static rocks::int32 OptionOf(rocks::StringView name) noexcept;
     // choice가 name에 넣는 값이다. 넣지 않으면 거짓이다.
@@ -200,6 +209,10 @@ private:
     rocks::int32 draft_[SkyCarrierGraphicsOptionCount];
     // 시작할 때의 값에 맞던 자리다. 초안이 지운 값이 무엇으로 돌아가는지 안다.
     rocks::int32 start_[SkyCarrierGraphicsOptionCount];
+    // Stage가 다시 적용하려고 chosen_에서 뺀 자리다. 없으면 Custom이다.
+    rocks::int32 repicked_[SkyCarrierGraphicsOptionCount];
+    // 시작할 때의 render.ssr.quality다.
+    rocks::StringView startScreenReflections_ = "3";
     // 후처리 값(PostNames 순서)과 옵션이 덮은 것이다.
     float post_[PostValueCount];
     float postStart_[PostValueCount];

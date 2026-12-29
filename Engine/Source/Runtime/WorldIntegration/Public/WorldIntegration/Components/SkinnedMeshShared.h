@@ -7,6 +7,7 @@
 #include <AnimationRuntime/SkeletonBoneTable.h>
 #include <Collision/BodyMaterial.h>
 #include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
 #include <Core/Containers/Array.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
@@ -98,10 +99,17 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     Array<SkinnedMeshLodInfo> lods;
     // 쿠킹 LOD 순 화면 크기 문턱이다(EngineRuntime 30.9.4절 — lods와 길이가 같다).
     Array<SkinnedMeshLodThreshold> lodThresholds;
+    // LOD 0에 Polyte가 있다(렌더 몫이 있을 때만 — Docs/Design/Polyte 8.1절).
+    bool hasPolyte = false;
     // 메시 본 수 × SkinnedInverseBindMatrixBytes byte다(렌더 몫이 있을 때만).
     Array<uint8> inverseBindMatrices;
     // 만들 때마다 늘어나는 프로세스 단위 번호다(skinning 이력 키 — ERD109). 0은 쓰지 않는다.
     uint64 generation = 0;
+    // 이 사본을 만든 대표 메시 객체다(로더 통지 ComponentAssetReady::object — 로더의 공유 값 키,
+    // 다시 로드하면 바뀐다). 같은 메시를 따로 연 쪽이 같은 판인지 대조한다(Docs/Design/Plume/
+    // 09-DataPorts/09.21.7-Pu8g4Foundation.ko.md — Plume 공유 skinning). 시험이 손으로 만든
+    // 사본은 null일 수 있다(대조가 늘 실패한다).
+    ObjectHandle sourceMesh;
     // 메시 스켈레톤의 대표 에셋 id다(단일 클립 스켈레톤과 대조 — 38.10절 ERD110). 대표 에셋이
     // 아니면 null이다.
     AssetId skeleton;

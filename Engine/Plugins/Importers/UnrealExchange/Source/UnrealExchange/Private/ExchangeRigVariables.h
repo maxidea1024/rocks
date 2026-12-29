@@ -25,7 +25,7 @@ struct ExchangeRigVariableCells {
 };
 
 // rig의 변수와 함수의 지역 변수를 그래프에서 찾고 숨은 변수를 더한다(Docs/Design/UnrealExchange
-// 27.4절, 27.7절, 27.11절).
+// 28.4절, 28.7절, 28.11절).
 //
 // UE의 변수 하나는 칸마다 Rocks의 변수 하나다. 숨은 변수는 읽는 때를 맞추려고 임포터가 더하는
 // 비공개 변수이고, 그래프를 다시 만들 때 BeginAttempt가 모두 뺀다.

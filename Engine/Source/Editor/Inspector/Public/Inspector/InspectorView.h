@@ -31,6 +31,7 @@ struct PropertyGridCustomFilter;
 
 namespace rocks::editor {
 
+class EditorNotifications;
 class InspectorNameArea;
 class InspectorSource;
 
@@ -50,7 +51,9 @@ struct InspectorInstanceLayout;
 // bCustomNameAreaLocation. lockable이 아니면 Initialize가 InvalidArgument다). defaults는
 // 다름·되돌리기 hook이다 (31장 STD132 — null이면 클래스 기본값·노드 기준, 있으면 보기보다 오래
 // 산다). editGate는 행 편집 상태 hook이다(31장 세부 14 c1 — null이면 필드 메타·편집 명령만, 있으면
-// 보기보다 오래 산다). valueColumnRatio는 값 열의 처음 비율이다(UE FDetailsViewArgs::ColumnWidth —
+// 보기보다 오래 산다). notifications는 버튼 함수의 실패를 보일 셸 알림이다(Docs/Design/
+// ScriptRuntime/55-EI13.ko.md b3-D7 — null이면 Warning 로그만, 있으면 보기보다 오래 산다).
+// valueColumnRatio는 값 열의 처음 비율이다(UE FDetailsViewArgs::ColumnWidth —
 // World Settings 패널은 0.5, 41.3절 2). 0 초과 1 미만이 아니거나 NaN이면 Initialize가
 // InvalidArgument다. emptyText는 대상이 없을 때의 안내 글이다(비면 "Select an object to view
 // details.").
@@ -64,6 +67,7 @@ struct InspectorViewArgs {
     bool customNameArea = false;
     InspectorDefaultsProvider* defaults = nullptr;
     InspectorEditGate* editGate = nullptr;
+    EditorNotifications* notifications = nullptr;
     float valueColumnRatio = ui::PropertyGridValueColumnRatio;
     // 이 보기에만 거는 배치다(29장 ST6d4 — 같은 타입의 등록부 배치 대신). 보기가 빌리므로 배열과
     // customize가 잡은 상태는 보기를 놓을 때까지 산다. 같은 타입이 둘이면 Initialize가
@@ -136,6 +140,11 @@ public:
     // 후보·고르기부터 쓴다). 문맥의 세션·브라우저 연결은 보기보다 오래 산다.
     void SetAssetContext(InspectorAssetContext context) noexcept;
 
+    // 도는 게임의 값을 따라가게 다음 프레임에 다시 읽는다(Docs/Design/RocksStrata 54.4절 — 게임
+    // 프레임마다 부른다). 읽는 데 오래 걸리는 대상이면 그 시간에 맞춰 건너뛰어 화면이 느려지지
+    // 않는다. 숨은 탭은 다시 보일 때 읽는다.
+    void FollowLiveValues() noexcept;
+
     // 밀린 다시 읽기를 지금 한다(시험·self-test가 프레임 없이 확인할 때).
     void FlushPending() noexcept;
 
@@ -202,6 +211,8 @@ private:
     // 대상이 없을 때의 안내 글이다(Initialize가 정한다).
     Optional<TextLiteral> emptyText_;
     bool rereadPending_ = false;
+    // 이 시각(platform::MonotonicTicks)이 지나야 FollowLiveValues가 다시 읽는다.
+    uint64 nextLiveReread_ = 0;
     bool initialized_ = false;
     bool locked_ = false;
 };

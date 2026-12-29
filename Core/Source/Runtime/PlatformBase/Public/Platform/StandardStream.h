@@ -4,9 +4,9 @@
 
 #include <Platform/File.h>
 
-// 이 프로세스의 표준 스트림이다(Docs/Design/SparksTools.ko.md T2 — SparksEngineIntegration SE-B7).
-// CLI 도구의 출력과 언어 서버의 stdio 통신이 쓴다. CRT stdio를 거치지 않는다(text 모드 변환이 없다
-// — pipe·파일은 byte 그대로).
+// 이 프로세스의 표준 스트림이다(Docs/Design/SparksTools/02-StagesStructure.ko.md T2 —
+// SparksEngineIntegration SE-B7). CLI 도구의 출력과 언어 서버의 stdio 통신이 쓴다. CRT stdio를
+// 거치지 않는다(text 모드 변환이 없다 — pipe·파일은 byte 그대로).
 //
 // 사용 예:
 //   const char line[] = "ok\n";

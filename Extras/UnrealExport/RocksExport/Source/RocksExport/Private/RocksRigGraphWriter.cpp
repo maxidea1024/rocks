@@ -426,7 +426,7 @@ void FRocksRigGraphWriter::WriteNodeDetails(const FEntry& Entry, const URigVMNod
 		Writer.EndObject();
 		if (!Owner.IsEmpty() && Owner != AssetPath)
 		{
-			// UE에는 soft 경로지만 이것 없이는 rig를 옮길 수 없다(27.2절).
+			// UE에는 soft 경로지만 이것 없이는 rig를 옮길 수 없다(28.2절).
 			Body.References.Add({Owner, true});
 		}
 	}

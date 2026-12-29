@@ -102,7 +102,7 @@ MS2a는 세 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
 | Refraction | Surface `Refraction` | Surface, 반투명 ∧ AlphaHoldout·Modulate 아님 ∧ `refractionMethod` ≠ None(UE `bUsesDistortion` — 5.6.1절 개정 172) ∧ `refractionMethod` ≠ IndexOfRefractionFromF0(SingleLayerWater 조건은 MS2d) |
 | SurfaceThickness | Surface `SurfaceThickness` | Surface ∧ `thinSurface` |
 
-Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하지 않는다: 연결이 있으면 `NotYetLowered`다(Surface·Attributes·Displacement는 MS2d, CustomizedUv는 MS2b). 연결이 없는 핀은 진입점에 기본값을 낸다(7.3절 "쓰지 않는 함수는 기본값").
+Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하지 않는다: 연결이 있으면 `NotYetLowered`다(Surface·Attributes는 MS2d, CustomizedUv는 MS2b, Displacement는 개정 199). 연결이 없는 핀은 진입점에 기본값을 낸다(7.3절 "쓰지 않는 함수는 기본값").
 
 **진단 코드.** 코드는 V 번호(1–15)와 아래 번역 코드다. 문구는 영어다.
 
@@ -118,6 +118,7 @@ Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하
 | 108 | PrerequisiteMissing | 노드가 아직 없는 선행(19.4.1절 MPQ-*)을 기다린다(TODO 노드 — 6.10절 MS2c1) |
 | 109 | ShadingModelRule | shading model과 머티리얼 설정이 맞지 않는다(UE `MaterialShared.cpp:6451` 모델 규칙). 지금은 ThinTranslucent 다섯 가지다(렌더 RS9d2 e2f12fdf1 구현 — Renderer 32.12절): 불투명 블렌드, 조명 방식이 Surface ForwardShading이 아님, 다른 shading model과 섞음, 반투명 pass가 AfterMotionBlur 등. UE의 "ThinTranslucentMaterial 출력 노드 필요"는 Rocks preset이 투과·coverage 핀을 가져 넣지 않는다. Substrate thin slab(thinSurface)은 이 규칙 밖이다. SingleLayerWater 둘(렌더 RS9d3a 295eea93c): 불투명·Masked만, 다른 shading model과 섞음. ThinTranslucent·SingleLayerWater 규칙은 Surface 영역에만 건다(RS9d3b 252e29888 — decal 영역의 물 표면 시험 `MaterialDecalWrites_SpecialBsdfPins`를 깨던 것을 고침). SLW coverage는 표면 opacity 칸이다 — 번역기가 블렌드 모드와 상관없이 Opacity를 그 칸에 담으므로 UE가 불투명 lit(DefaultLit 하나만이 아닌) 모델에서도 MP_Opacity를 컴파일하는 것(`Material.cpp:253`)과 같은 값이다. 물 굴절(RS9d3b): 머티리얼 shading model 칸이 SingleLayerWater면 Refraction 출력 핀은 블렌드 모드와 상관없이 활성이다(UE `Material.cpp:7979`). 굴절 방식이 있으면 `MATERIAL_REFRACTION_*` 정의와 `EvaluateMaterialRefractionInput`을 낸다(`MaterialTraitsDesc`의 IsSingleLayerWaterMaterial·UsesRefractionInput). preset override만 SingleLayerWater이고 머티리얼 칸이 다른 모델이면 굴절은 꺼진다(번역 전 판정이라 UE처럼 머티리얼 칸을 본다) |
 | 110 | DomainBlendRule | 영역·블렌드 모드·반투명 pass의 조합이 맞지 않는다(개정 159 — 아래 "머티리얼 설정 규칙") |
+| 111 | VirtualTextureUnavailable | 런타임 가상 텍스처를 읽는 노드가 상수가 되었다([VirtualTexture](../../VirtualTexture/07-MaterialSampling.ko.md) 7.6절). UI와 PostProcess 영역이면 경고, 셰이더 형식이 지원하지 않으면 정보다 |
 
 **머티리얼 설정 규칙(개정 159 — Ignis 요청에서 시작).** UE `FinalCompileValidation`(`RE/Private/Materials/MaterialShared.cpp:6337–6514`)의 오류 가운데 빠져 있던 것이다. 표면 번역 뒤 `Translator::CheckMaterialSettings`가 정확한 shading model 집합으로 검사하고 출력 노드 위치에 낸다. 어긋난 규칙은 모두 낸다. 블렌드 모드는 인스턴스 override를 합친 값이다.
 
@@ -134,7 +135,7 @@ Surface·Attributes·CustomizedUv0–7·Displacement 핀은 MS2a에서 번역하
 
 - Unlit 판정은 UE `IsUnlit`(`EngineTypes.h:761`)처럼 집합에 Unlit이 **들어 있는지**다. 동적 shading model이 Unlit과 lit을 함께 내면 통과한다.
 - 넣지 않는 것: LightFunction·PostProcess의 Unlit 규칙(Rocks는 영역이 Unlit을 정한다), Modulate의 lit 금지(UE도 Substrate에서는 걸지 않는다), Volume의 skeletal mesh 사용 금지(정점 입력 목록은 번역 입력이 아니다 — 8.4절. 넣는다면 그 목록을 아는 쿠킹 처리기의 몫이다), Modulate의 AfterDOF 제한(모든 데스크톱 백엔드가 dual-source blending을 준다).
-- 규칙이 늘면 성공으로 캐시된 번역도 다시 검사해야 한다. `MaterialTranslationRuleVersion`(MaterialCompiler, 지금 6)을 번역 키와 쿠킹 설정 키에 쓰고, 규칙을 더하거나 조일 때 올린다.
+- 규칙이 늘면 성공으로 캐시된 번역도 다시 검사해야 한다. `MaterialTranslationRuleVersion`(MaterialCompiler, 지금 10)을 번역 키와 쿠킹 설정 키에 쓰고, 규칙을 더하거나 조일 때와 같은 그래프의 생성 원문이 달라질 때 올린다.
 
 - **상수 접기 편차.** Round 상수는 짝수 쪽으로 접는다(GPU `round`와 같다). UE preshader는 0.5에서 올리는 `RoundToFloat`(`ShaderValue.cpp:971`)라 uniform 식에서만 다를 수 있다.
 - **원문 위치.** 같은 값을 여러 노드가 만들면 원인 위치는 NodeId가 가장 작은 노드다(빌더가 다시 만날 때 고친다). 그래서 위치 지도도 노드·간선 저장 순서와 무관하다. 원인 위치는 hash-consing 키·IR hash에 들지 않는다.

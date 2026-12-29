@@ -1,13 +1,13 @@
 #pragma once
 
-#include <Audio/ControlModulationMath.h>
+#include "ControlPatchCaption.h"
+#include "ControlPatchInputState.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Color.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Core/Optional.h>
 #include <Core/Result.h>
-#include <Core/Text/String.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Charts/ChartPoint.h>
 
@@ -19,9 +19,6 @@ class XYChart;
 } // namespace rocks::ui
 
 namespace rocks::editor {
-
-struct ControlPatchAxis;
-struct ControlPatchInputState;
 
 // patch 입력 하나의 곡선을 그리는 차트다(Docs/Design/AudioSystem 3.65.4절). 출력 매개변수의
 // 기본값에 점선을 긋는다. 셸 프레임마다 Show를 부른다. 바뀐 것이 없으면 다시 그리지 않는다. UI
@@ -62,19 +59,9 @@ public:
     }
 
 private:
-    // 곡선을 보이지 못하는 까닭이다.
-    enum class Problem : uint8 {
-        None,
-        ParameterMissing,
-        ParameterOutOfRange,
-        CurveMissing,
-        ScalarOutOfRange,
-        NoValue
-    };
-
-    static TextLiteral ProblemText(Problem problem) noexcept;
+    static TextLiteral ProblemText(ControlPatchProblem problem) noexcept;
     // next_에 점을 만든다. 까닭이 있으면 next_는 비어 있다.
-    Result<Problem> Build(const ControlPatchInputState& state) noexcept;
+    Result<ControlPatchProblem> Build(const ControlPatchInputState& state) noexcept;
     Result<void> Update(const ControlPatchInputState& state) noexcept;
     Result<void> SetTitle(const ControlPatchInputState& state) noexcept;
     Result<void> SetPoints(bool bypass, float defaultValue) noexcept;
@@ -91,13 +78,9 @@ private:
     uint64 revision_ = 0;
     LinearColor color_{};
     LinearColor defaultColor_{};
-    // 판독이 쓰는 매개변수다. 비었으면 정규화 값만 보인다.
-    Optional<audio::ControlParameterValues> input_;
-    Optional<audio::ControlParameterValues> output_;
-    // 지금 보이는 제목을 만든 이름과 상태다. 같으면 제목을 다시 만들지 않는다.
-    String titleKey_;
-    String nextKey_;
-    Problem problem_ = Problem::None;
+    // 제목과 판독이 쓰는 이름과 매개변수다.
+    ControlPatchCaption caption_;
+    ControlPatchProblem problem_ = ControlPatchProblem::None;
     bool bypass_ = false;
     bool clamps_ = true;
     // 한 번이라도 끝까지 보였다.

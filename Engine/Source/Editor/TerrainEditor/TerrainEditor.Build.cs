@@ -46,6 +46,8 @@ public sealed class TerrainEditor : EngineModuleRules
     // Progress: the window shown while grass maps are finished before a save. Engine: the list of background work, which tells whether
     // the shaders that a grass map waits for still make progress. EngineAssets: the asset manager of the edited World, which makes the
     // materials of the paint layer thumbnails (section 8.10.5, stage TN8d3).
+    // WorldIntegration, RenderBase, Graphics and GraphicsTypes: copying heights and weights between the terrain and render targets
+    // through the texture cache of the shell scene (section 17.7, stage TN15r1).
     protected override string[] PrivateDependencies => ["Config", "AssetCooker", "AssetDatabase", "AssetRuntime", "ContentHashing", "DesktopDialogs", "PhysicsAssets", "ModuleLoader", "EditorShellApi",
-        "EditorFramework", "EditorViewport", "Engine", "EngineAssets", "Input", "Inspector", "LevelEditor", "Localization", "MaterialCook", "MaterialSchema", "PlatformWindow", "Progress", "ReflectionText", "Task", "TextureTools", "ToolElements", "UiCore", "UiFramework"];
+        "EditorFramework", "EditorViewport", "Engine", "EngineAssets", "Graphics", "GraphicsTypes", "Input", "Inspector", "LevelEditor", "Localization", "MaterialCook", "MaterialSchema", "PlatformWindow", "Progress", "ReflectionText", "RenderBase", "Task", "TextureTools", "ToolElements", "UiCore", "UiFramework", "WorldIntegration"];
 }

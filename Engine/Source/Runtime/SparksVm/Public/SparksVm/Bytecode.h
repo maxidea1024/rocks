@@ -450,6 +450,16 @@ struct BytecodeEditRange {
     uint64 max = 0;
 };
 
+// `@editorButton` 함수 하나다(형식 26 — ScriptRuntime 55장 55.4절 13b-D3, CLAS 구역 끝). 편집기
+// 세부 패널이 버튼으로 보인다. 에디터 데이터가 있는 host만 읽는다. 클래스 번호, 함수 번호 순이다.
+struct BytecodeEditorButton {
+    uint32 classIndex = NoBytecodeIndex; // 함수를 선언한 클래스(classes 번호)
+    // 그 클래스의 메서드다(functions 번호). 매개변수는 this뿐이고, 돌려주는 값이 없거나
+    // `Result<void>`다(Scalar 1 slot).
+    uint32 function = NoBytecodeIndex;
+    BytecodeStableId id{}; // FunctionId(발급 대기면 0)
+};
+
 struct BytecodeFunction {
     uint32 name = NoBytecodeIndex; // 표시 이름의 문자열 번호
     uint32 firstWord = 0;
@@ -487,7 +497,8 @@ public:
           handlerPaths(allocator), events(allocator), functions(allocator), words(allocator),
           locations(allocator), switches(allocator), cases(allocator), awaits(allocator),
           liveRanges(allocator), cvars(allocator), editRanges(allocator), classNatives(allocator),
-          classInterfaces(allocator), statements(allocator), locals(allocator) {
+          classInterfaces(allocator), editorButtons(allocator), statements(allocator),
+          locals(allocator) {
     }
 
     BytecodeModule(BytecodeModule&&) noexcept = default;
@@ -537,6 +548,8 @@ public:
     // 형식 23: 클래스가 처음 쓴 엔진 interface의 TypeId 표(CLAS 구역 끝 classNatives 뒤 — 클래스
     // 순).
     Array<BytecodeStableId> classInterfaces;
+    // 형식 26: `@editorButton` 함수 표(CLAS 구역 끝 classInterfaces 뒤 — 클래스·함수 순).
+    Array<BytecodeEditorButton> editorButtons;
     // 형식 25: 디버거 표(DBUG 구역 끝). 문장은 단어 번호 순(단어마다 하나까지), 지역 변수는
     // 함수·시작 주소·bank·레지스터 순이다.
     Array<BytecodeStatement> statements;

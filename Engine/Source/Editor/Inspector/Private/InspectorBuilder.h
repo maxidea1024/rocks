@@ -105,9 +105,15 @@ struct InspectorBuildCustom {
     uint32 source = 0;
     StringView tag{};
     StringView field{};
+    // 하위 묶음까지의 범주 경로다(InspectorCustomRow::fieldGroup이 있는 행 — 아니면 빈 글자).
+    StringView groupPath{};
     uint32 parent = InspectorNoCustom;
     bool group = false;
     bool initiallyCollapsed = false;
+    // 행 없이 field의 보통 행을 꾸미는 기록이다(29장 ST6d25).
+    bool inPlace = false;
+    // 그 행을 만들지 않는다(inPlace만).
+    bool hidden = false;
     bool shown = true;
     const InspectorCustomRow* row = nullptr;
     uint32 targets = 0;
@@ -149,7 +155,8 @@ public:
     InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table,
                      InspectorQueries queries = {}) noexcept
         : allocator_(allocator), types_(types), table_(table), queries_(queries),
-          sources_(allocator), pathRows_(allocator), pathSlots_(allocator) {
+          sources_(allocator), pathRows_(allocator), pathSlots_(allocator), fieldEdits_(allocator),
+          editSteps_(allocator) {
     }
 
     // base(클래스 lease)로 표를 다시 짓는다. 마디가 InspectorMaxNodes에 이르면 그 뒤 마디를 만들지
@@ -211,8 +218,9 @@ public:
         // InstancedStruct 안인지다(경로 단계에는 표시가 없다). 배치의 후보는 그 안에 닿지 않는다.
         bool insideInstanced = false;
         // 배치가 이 최상위 필드의 ClassReference 후보를 좁힌 클래스다(RestrictFieldClass — 없으면
-        // 빈 TypeId, 아래 마디가 물려받는다).
+        // 빈 TypeId, 아래 마디가 물려받는다). fieldAsset은 에셋 참조의 것이다(RestrictFieldAsset).
         TypeId fieldClass{};
+        TypeId fieldAsset{};
         // 필드 경로 행(29장 ST6d7)과 그 아래다: 그 행 필드까지의 단계 수(0이면 보통 필드 행), 마디
         // 키 씨앗, 그 행의 persistId(짓는 동안 산다).
         uint32 rowDepth = 0;
@@ -223,6 +231,15 @@ public:
 private:
     struct Entry;
     class PathContents;
+    class EditContents;
+
+    // 푼 제자리 기록 하나다: 대상 묶음과 editSteps_ 안 경로 범위다.
+    struct FieldEdit {
+        uint32 custom = 0;
+        uint32 group = 0;
+        uint32 stepStart = 0;
+        uint32 stepCount = 0;
+    };
 
     // 스키마로 푼 필드 경로 행이다: frame은 끝 필드 앞까지의 경로·상태, counts는 지나는 배열들의
     // 원소 수 해시다.
@@ -297,7 +314,7 @@ private:
     bool IsInitiallyCollapsed(StringView top) const noexcept;
     // source가 top 범주에 낼 행이 있는지다(있어도 짓지 못한 구획이면 빈 묶음이 될 수 있다).
     bool HasRows(uint32 source, StringView top, Span<const Entry> entries) const noexcept;
-    // 그 가운데 객체 구획이나 사용자 정의 행이 있는지다(숨긴 범주면 거짓).
+    // 그 가운데 객체 구획이나 사용자 정의 행이 있는지다(숨긴 범주의 것은 세지 않는다).
     bool HasLayoutRows(uint32 source, StringView top) const noexcept;
     Result<void> AddCategoryFields(StringView top, Span<const Entry> entries) noexcept;
     Result<void> FillCategory(uint32 category, StringView top, Span<const Entry> entries) noexcept;
@@ -311,6 +328,13 @@ private:
     Result<void> AddSections(StringView top, uint32 parent) noexcept;
     // 마디 parent에 지금 source의 top 범주 사용자 정의 행·묶음을 짓는다(기록 순서).
     Result<void> AddCustoms(StringView top, uint32 parent, bool afterFields) noexcept;
+    // 지금 source의 top 범주에서 하위 묶음에 드는 행을 그 묶음의 맨 앞에 짓는다(필드 행을 다 지은
+    // 뒤에 부른다 — 묶음의 차례는 필드가 정하고, 없는 묶음은 끝에 만든다).
+    Result<void> AddGroupedCustoms(StringView top, uint32 parent) noexcept;
+    // 행이 드는 범주의 경로다(하위 묶음에 들면 그 묶음까지).
+    StringView CustomCategory(uint32 custom) const noexcept;
+    // top 범주에 배치가 행으로 준 표시 이름이다(InspectorCustomRow::categoryName — 없으면 null).
+    const Text* CustomCategoryName(StringView top) const noexcept;
     // 지금 source의 범주 자리 이름 "{기준 타입}/{범주}[/{instance}]"를 out에 둔다.
     Result<void> AssignCategoryPath(String& out, StringView category) const noexcept;
     // 사용자 정의 기록 하나와 그 자식을 짓는다. 마디 상한에 닿았으면 거짓이다(그만 짓는다).
@@ -330,6 +354,19 @@ private:
                                 PathRow& row) noexcept;
     // 경로 행을 만들지 못한 까닭을 행마다 한 번 알린다.
     void WarnPathRow(uint32 custom, StringView reason) noexcept;
+    // 제자리 기록(29장 ST6d25)의 경로를 모두 푼다(필드를 모으기 전 — 틀린 경로는 Warning, 값이
+    // 없어 못 푼 것은 조용히 뺀다). 오류는 할당 실패다.
+    Result<void> ResolveFieldEdits() noexcept;
+    Result<void> ResolveFieldEdit(uint32 custom) noexcept;
+    // group 대상의 경로 path에 맞는 제자리 기록의 사용자 정의 기록 번호다(없으면
+    // InspectorNoCustom).
+    uint32 FindFieldEdit(uint32 group, Span<const PathStep> path) const noexcept;
+    // 필드·원소 마디 index에 맞는 제자리 기록이 있으면 단다(이름 Text가 정해진 뒤에 부른다).
+    void ApplyFieldEdit(uint32 index) noexcept;
+    // frame 자리의 field를 보통 행으로 만드는지다: Shown이고 제자리 기록이 숨기지 않았다.
+    bool HasRow(const FieldSchema& field, const Frame& frame) const noexcept;
+    // 제자리 기록을 쓰지 못한 까닭을 기록마다 한 번 알린다.
+    void WarnFieldEdit(uint32 custom, StringView reason) noexcept;
     // 필드 경로 행의 필드 마디(와 자식)를 짓는다.
     Result<uint32> AddPathNode(uint32 custom, uint32 parent, StringView top,
                                StringView groupTag) noexcept;
@@ -388,6 +425,9 @@ private:
     // 푼 필드 경로 행과, 사용자 정의 기록 번호마다 그 자리다(없으면 NoPathRow).
     Array<PathRow> pathRows_;
     Array<uint32> pathSlots_;
+    // 푼 제자리 기록과 그 경로 단계다(ResolveFieldEdits).
+    Array<FieldEdit> fieldEdits_;
+    Array<PathStep> editSteps_;
     const InspectorLayoutBuilder* layout_ = nullptr;
     Span<const InspectorBuildObject> objects_{};
     Span<const InspectorBuildSection> sections_{};

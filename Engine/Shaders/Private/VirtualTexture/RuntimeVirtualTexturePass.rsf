@@ -1,0 +1,150 @@
+// 런타임 가상 텍스처의 페이지를 그린다(머티리얼 셰이더 타입 RuntimeVirtualTextureVertex·RuntimeVirtualTexturePixel —
+// Docs/Design/VirtualTexture 6.3절, UE VirtualTextureMaterial.usf). View는 볼륨을 위에서 내려다보는 직교 view이고, 격자의
+// 타일 하나가 viewport 하나다.
+//
+// PS의 퍼뮤테이션 RUNTIME_VIRTUAL_TEXTURE_OUTPUT이 target의 수와 채널을 정한다. 높이를 뺀 모든 값에 불투명도를 곱해 적고, a는
+// 섞는 데만 쓴다. 블렌드는 색 One, InvSrcAlpha이고 높이는 Max다. 머티리얼이 연결하지 않은 출력의 채널은 렌더러가 색 쓰기
+// mask로 막으므로, 여기서는 0을 적는다.
+//
+// 지형은 LOD 하나의 고정 격자로 그리고, 높이를 픽셀에서 읽을 수도 있다(6.4절).
+//
+// 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#define MATERIAL_SUPPLY_RUNTIME_VIRTUAL_TEXTURE 1
+#define TERRAIN_VERTEX_FIXED_LOD 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Shared/RuntimeVirtualTexturePass.h"
+#if defined(VERTEX_INPUT_TERRAIN)
+#include "/Engine/Private/VirtualTexture/RuntimeVirtualTextureTerrain.rsh"
+#endif
+
+VertexInputVaryings RuntimeVirtualTextureVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    VertexInputVaryings varyings = MeshPassMaterialVertexWithoutOffset(input, instanceId);
+#if defined(VERTEX_INPUT_TERRAIN)
+    // 거친 격자의 높이로 볼륨에서 잘리지 않게 깊이를 가운데에 둔다. 픽셀이 읽은 높이로 다시 자른다.
+    if (RuntimeVirtualTextureReadsTerrainHeight()) {
+        varyings.position.z = 0.5 * varyings.position.w;
+    }
+#endif
+    return varyings;
+}
+
+#if defined(RUNTIME_VIRTUAL_TEXTURE_OUTPUT)
+
+// 머티리얼이 내는 값이다. RuntimeVirtualTextureOutput 노드의 입력이다.
+struct RuntimeVirtualTextureValues {
+    float3 baseColor;
+    float specular;
+    float roughness;
+    float3 normal;
+    // 세계 높이(cm)다.
+    float worldHeight;
+    float opacity;
+    float mask;
+    float displacement;
+    float4 mask4;
+};
+
+RuntimeVirtualTextureValues EvaluateRuntimeVirtualTexture(MaterialInputs inputs) {
+    RuntimeVirtualTextureValues values = (RuntimeVirtualTextureValues)0;
+    values.normal = float3(0.0, 0.0, 1.0);
+    values.opacity = 1.0;
+#if defined(MATERIAL_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT)
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT0)
+    values.baseColor = EvaluateMaterialCustomOutput_VirtualTextureOutput0(inputs).xyz;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT1)
+    values.specular = EvaluateMaterialCustomOutput_VirtualTextureOutput1(inputs).x;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT2)
+    values.roughness = EvaluateMaterialCustomOutput_VirtualTextureOutput2(inputs).x;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT3)
+    values.normal = EvaluateMaterialCustomOutput_VirtualTextureOutput3(inputs).xyz;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT4)
+    values.worldHeight = EvaluateMaterialCustomOutput_VirtualTextureOutput4(inputs).x;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT5)
+    values.opacity = EvaluateMaterialCustomOutput_VirtualTextureOutput5(inputs).x;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT6)
+    values.mask = EvaluateMaterialCustomOutput_VirtualTextureOutput6(inputs).x;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT7)
+    values.displacement = EvaluateMaterialCustomOutput_VirtualTextureOutput7(inputs).x;
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_VIRTUALTEXTUREOUTPUT8)
+    values.mask4 = EvaluateMaterialCustomOutput_VirtualTextureOutput8(inputs);
+#endif
+#else
+    // 노드가 없는 것은 엔진 기본 머티리얼뿐이다. 표면의 값을 낸다.
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+    values.baseColor = surface.baseColor;
+    values.specular = surface.specular;
+    values.roughness = surface.roughness;
+    values.normal = inputs.pixelNormal;
+    values.worldHeight = MaterialDoubleDemote(inputs.worldPosition).z;
+#endif
+    values.opacity = saturate(values.opacity);
+    return values;
+}
+
+// 읽는 쪽이 되돌리는 배치다(7.3절). 길이가 0인 법선은 위를 본다.
+float3 RuntimeVirtualTexturePackNormal(float3 normal) {
+    const float squaredLength = dot(normal, normal);
+    const float3 unit = squaredLength > 1.0e-12 ? normal * rsqrt(squaredLength) : float3(0.0, 0.0, 1.0);
+    return unit * (127.0 / 255.0) + 127.0 / 255.0;
+}
+
+struct RuntimeVirtualTextureTargets {
+    float4 target0 : SV_Target0;
+#if RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_BASE_COLOR_NORMAL_ROUGHNESS || \
+    RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_BASE_COLOR_NORMAL_SPECULAR ||  \
+    RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_MASK4
+    float4 target1 : SV_Target1;
+#endif
+#if RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_BASE_COLOR_NORMAL_SPECULAR
+    float4 target2 : SV_Target2;
+#endif
+};
+
+RuntimeVirtualTextureTargets RuntimeVirtualTexturePixel(VertexInputVaryings varyings,
+                                                        bool isFrontFace : SV_IsFrontFace) {
+#if defined(VERTEX_INPUT_TERRAIN)
+    RuntimeVirtualTextureMoveTerrain(varyings);
+#endif
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MeshPassClipMask(inputs);
+    const RuntimeVirtualTextureValues values = EvaluateRuntimeVirtualTexture(inputs);
+    RuntimeVirtualTextureTargets targets;
+#if RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_BASE_COLOR
+    targets.target0 = float4(saturate(values.baseColor), 1.0) * values.opacity;
+#elif RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_BASE_COLOR_NORMAL_ROUGHNESS
+    const float3 normal = RuntimeVirtualTexturePackNormal(values.normal);
+    targets.target0 = float4(LinearToSrgb(saturate(values.baseColor)), 1.0) * values.opacity;
+    targets.target1 = float4(normal.x, saturate(values.roughness), normal.y, 1.0) * values.opacity;
+#elif RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_BASE_COLOR_NORMAL_SPECULAR
+    const float3 normal = RuntimeVirtualTexturePackNormal(values.normal);
+    targets.target0 = float4(saturate(values.baseColor), 1.0) * values.opacity;
+    targets.target1 = float4(normal.xy, saturate(values.mask), 1.0) * values.opacity;
+    targets.target2 = float4(saturate(values.specular), saturate(values.roughness), normal.z, 1.0) * values.opacity;
+#elif RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_MASK4
+    const float4 mask = saturate(values.mask4);
+    targets.target0 = float4(mask.xyz, 1.0) * values.opacity;
+    targets.target1 = float4(mask.w, 0.0, 0.0, 1.0) * values.opacity;
+#elif RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_WORLD_HEIGHT
+    // 불투명도를 곱하면 Max로 섞을 때 낮은 땅이 된다. 곱하지 않는다.
+    targets.target0 = float4(RuntimeVirtualTexturePackHeight(values.worldHeight), 0.0, 0.0, 1.0);
+#elif RUNTIME_VIRTUAL_TEXTURE_OUTPUT == RUNTIME_VIRTUAL_TEXTURE_OUTPUT_DISPLACEMENT
+    targets.target0 = float4(saturate(values.displacement), 0.0, 0.0, 1.0) * values.opacity;
+#else
+#error "RUNTIME_VIRTUAL_TEXTURE_OUTPUT has no targets"
+#endif
+    return targets;
+}
+
+#endif

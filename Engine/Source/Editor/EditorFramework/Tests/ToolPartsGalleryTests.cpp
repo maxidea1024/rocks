@@ -43,6 +43,7 @@ constexpr TextLiteral FailedText =
     Loc("ToolPartsGalleryTests.Failed", "The page could not be built.");
 constexpr TextLiteral TestPageName = Loc("ToolPartsGalleryTests.Page", "Test Page");
 constexpr float GalleryTestGlyphAdvance = 7.0f;
+constexpr Vec2 GalleryTestSize{640.0f, 480.0f};
 
 // 코드 포인트마다 같은 폭으로 자르는 시험 shaper다(고르기 머리 글자).
 class GalleryTestShaper final : public ui::TextShaper {
@@ -276,6 +277,22 @@ TEST(ToolPartsGallery_ChoosesAndDropsPages) {
     CHECK(gallery.RunSelfChecks({}));
     CHECK(first.checked == 1 && second.checked == 1);
     CHECK(gallery.CurrentPage() == FirstId && choice->SelectedIndex() == 0);
+}
+
+// 갤러리가 받은 크기를 자기 크기로 기록한다.
+TEST(ToolPartsGallery_KeepsItsSize) {
+    SystemAllocator allocator;
+    GalleryScene scene(allocator);
+    REQUIRE(scene.shaper);
+    PageCounters first;
+    auto token = scene.extensions.RegisterGalleryPage(MakePage(FirstId, first));
+    REQUIRE(token);
+    auto made = scene.Make(allocator);
+    REQUIRE(made);
+
+    REQUIRE(made.Value()->Prepass(1.0f));
+    REQUIRE(made.Value()->ArrangeIfNeeded(ui::Geometry::Root(GalleryTestSize, {})));
+    CHECK(made.Value()->GetGeometry().size == GalleryTestSize);
 }
 
 TEST(ToolPartsGallery_ReleaseMovesToNextPage) {

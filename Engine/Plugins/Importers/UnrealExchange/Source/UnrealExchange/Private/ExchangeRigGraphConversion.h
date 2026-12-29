@@ -52,7 +52,7 @@ struct ExchangeRigGraphConversionInput {
 };
 
 // 덤프의 이벤트 그래프를 Rocks의 주 그래프로, 함수를 함수 그래프로 옮긴다
-// (Docs/Design/UnrealExchange 27.6절–27.11절).
+// (Docs/Design/UnrealExchange 28.6절–28.11절).
 //
 // 만든 그래프를 Rocks의 컴파일러로 확인한다. 읽는 때가 다르다는 진단은 숨은 변수로 고치고, 다른
 // 오류가 난 노드는 옮기지 못한 노드로 적고 처음부터 다시 만든다. 이벤트에서 닿는 노드 가운데 옮기지

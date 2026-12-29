@@ -55,6 +55,7 @@ class TagDictionary;
 namespace rocks {
 
 class ConstructionContext;
+class StringBuilderBase;
 class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
@@ -135,6 +136,18 @@ public:
     }
 
     virtual void OnTick(World&, const TickContext&) noexcept {
+    }
+
+    // 매 Tick 프레임 끝에 초기화 차례로 불린다(Docs/Design/EngineRuntime 15.4절 — UE
+    // FWorldDelegates::OnWorldPostActorTick·FinishAsyncTrace 자리). 그 프레임의 모든 tick
+    // phase·엔진 단계·시스템 상태 다시 만들기·파괴 정리 뒤, ScriptFrameEnd 앞이다. pause 중에도,
+    // BeginPlay 전 프레임에도 불린다(판단은 context.paused로). context.phase는 PreRender이고
+    // delta는 그 프레임 값이다. 편집 프레임(UpdateEditorFrame)에는 불리지 않는다.
+    //
+    // 이 안에서는 객체를 만들거나 파괴하지 않는다(그 프레임 정리가 끝났다 — 요청은 다음 프레임
+    // 정리 몫이다). 그 프레임의 장면을 읽고 자기 상태를 마무리하는 자리다(예: Plume 비동기 충돌
+    // 질의를 돌린다 — Docs/Design/Plume/09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md 9.22.4절).
+    virtual void OnFrameEnd(World&, const TickContext&) noexcept {
     }
 
     // World::RegisterSubsystemTickFunction으로 등록한 Tick 함수 function(0–3)이 그 단계에서 불린다
@@ -608,6 +621,11 @@ using WorldSettingsListener = void (*)(void* owner, World& world, ObjectHandle p
 // world가 바라는 스트리밍 셀 가운데 scope의 것이 들어올 때까지 기다리는 함수다
 // (World::SetStreamingBlocker). World Tick 밖에서 불린다.
 using StreamingBlocker = void (*)(void* owner, World& world, StreamingBlockScope scope) noexcept;
+
+// 지금 자리에서 읽어야 할 것을 모두 읽었는지 답한다(World::AddLoadQuery). 읽지 못해 포기한 것은
+// 끝난 것이다. waiting이 null이 아니면 거짓일 때 무엇을 기다리는지 한 구절로 덧붙인다. World 구조를
+// 바꾸지 않는다.
+using LoadQuery = bool (*)(void* owner, World& world, StringBuilderBase* waiting) noexcept;
 
 // Level이 World에 들어오거나 나간다는 알림이다(World::AddLevelListener — Docs/Design/Ignis
 // 14.6.6절).
@@ -2289,8 +2307,9 @@ public:
     Result<void> AddStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
     Result<void> RemoveStreamingSourceProvider(IStreamingSourceProvider& provider) noexcept;
 
-    // 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 오류: 제공자의 오류(이번에 더한
-    // 것은 모두 뺀다), 모으는 중이면 Busy.
+    // 등록된 제공자의 지금 소스를 등록 순으로 out 끝에 더한다. 플레이어를 대신하는 제공자가 있으면
+    // (ReplacesPlayerViews) 플레이어 제공자는 건너뛴다. 오류: 제공자의 오류(이번에 더한 것은 모두
+    // 뺀다), 모으는 중이면 Busy.
     //
     // 사용 예:
     //   Array<StreamingSource> sources(allocator);
@@ -2322,6 +2341,28 @@ public:
     // 부르고, 게임 코드는 RequestStreamingBlock을 쓴다. 오류: Tick이나 hook 안이면 Busy, World가
     // 끝나는 중이면 ShuttingDown.
     Result<void> BlockTillStreamed(StreamingBlockScope scope) noexcept;
+
+    // World에 레벨을 읽어 넣는 쪽이 IsLoadSettled에 답할 함수를 더한다·뺀다(Docs/Design/
+    // GameNetworking 6.67절). owner는 뺄 때까지 산다. 오류: null이면 InvalidArgument, 이미 있으면
+    // AlreadyExists, 뺄 것이 없으면 NotFound, 묻는 중이면 Busy, 할당 실패 OutOfMemory.
+    //
+    // 사용 예(WorldSubsystem::Initialize):
+    //   if (auto added = world.AddLoadQuery(&IsLoadSettled, this); !added) { return added; }
+    Result<void> AddLoadQuery(LoadQuery query, void* owner) noexcept;
+    Result<void> RemoveLoadQuery(LoadQuery query, void* owner) noexcept;
+
+    // 지금 등록된 스트리밍 소스 둘레의 셀과 그 안의 레벨 인스턴스를 모두 읽었는지다. 읽지 못해
+    // 포기한 것은 기다리지 않는다(오류는 읽는 쪽이 이미 남겼다). 답할 쪽이 없으면 참이다. 소스가
+    // 움직이면 다시 거짓이 될 수 있다. 매 프레임 부를 수 있지만 셀을 새로 고르는 만큼 든다.
+    //
+    // 사용 예(로딩 화면을 내릴 때):
+    //   if (GetWorld().IsLoadSettled()) { HideLoadingScreen(); }
+    bool IsLoadSettled() noexcept;
+
+    // IsLoadSettled가 거짓이면 무엇을 기다리는지 out에 덧붙인다("streaming cells Cell_3_1,
+    // Cell_3_2; 1 level instance"). 참이면 아무것도 쓰지 않는다. 로그와 콘솔에 쓴다. 오류: out의
+    // 것.
+    Result<void> DescribeUnsettledLoads(StringBuilderBase& out) noexcept;
 
     // 스트리밍 셀을 고르는 방식이다(Docs/Design/WorldStreaming 4.9절). 기본은 BySources다.
     // GameInstance가 NetMode에 맞춰 World를 만들 때 정한다(WorldDesc::streamingMode). 바꾸면 다음
@@ -2401,6 +2442,12 @@ public:
     // 사용 예:
     //   ObjectHandle script = world.GetLevelScript(level);
     ObjectHandle GetLevelScript(ObjectHandle level) const noexcept;
+
+    // SetLevelScript(level, scriptClass)를 할 수 있는지 아무것도 바꾸지 않고 본다. 오류는
+    // SetLevelScript와 같되 만들어 봐야 아는 것(충돌체·생성·hook)은 빠진다. 옛것을 먼저 지우는
+    // 기록 경로(SetLevelScriptRecorded)가 지우기 전에 부른다.
+    Result<void> CheckSetLevelScript(ObjectHandle level,
+                                     const ClassRef<LevelScript>& scriptClass) noexcept;
 
     // 편집 World에서 level의 레벨 스크립트를 scriptClass로 새로 만든다(UE
     // ULevel::RegenerateLevelScriptActor — LevelScript 11.3절). 새 것을 Level actors 끝에 만들어
@@ -2732,6 +2779,8 @@ public:
     // SceneComponent면 다시 붙인다. onLoaded가 있으면 로드·검사 뒤 Level 배열에 넣기 전(편입·등록
     // 전)에 한 번 부른다(17.5절 개정 22 — native 편집 데이터).
     //
+    // 레벨 스크립트는 RestoreLevelScript로 되살린다(여기서는 InvalidArgument).
+    //
     // 오류: 편집 World가 아니면 Unsupported, Created World InvalidArgument·종료 중 ShuttingDown·
     // hook 안 Busy, 모르거나 파괴 대기인 Level StaleHandle, 로드 오류(이름 점유 AlreadyExists,
     // 붙잡히지 않은 슬롯 InvalidArgument 등 — LoadObjectGraph), 되살린 Actor가 hold에 없으면(빈
@@ -2746,6 +2795,38 @@ public:
     Result<ObjectHandle> RestoreActor(ObjectHandle level, Span<const uint8> snapshot,
                                       Span<const ObjectHandle> imports, const ObjectSlotHold& hold,
                                       uint32 position, WorldRestoreLoaded onLoaded = {}) noexcept;
+
+    // Level의 레벨 스크립트 actor를 되살릴 수 있게 지운다(LevelScript 11.10절 —
+    // SetLevelScriptRecorded의 undo·redo). DestroyActor(actor, hold)와 같고 Level의 levelScript를
+    // 비운다. 실패하면 아무것도 바꾸지 않는다.
+    //
+    // 오류: Created World InvalidArgument, 종료 중 ShuttingDown, 편집 World가 아니면 Unsupported,
+    // hook·스크립트 진입 안 Busy, 이 World의 Actor가 아니면 StaleHandle, hold가 비어 있지 않거나
+    // Level의 레벨 스크립트가 아니면(이미 지운 것 포함) InvalidArgument, 등록 오류
+    // (ObjectRegistry::HoldSlots).
+    //
+    // 사용 예:
+    //   if (auto gone = world.DestroyLevelScript(world.GetLevelScript(level), hold); !gone) {
+    //       return gone;
+    //   }
+    Result<void> DestroyLevelScript(ObjectHandle actor, ObjectSlotHold& hold) noexcept;
+
+    // DestroyLevelScript로 지운 레벨 스크립트를 같은 handle로 되살려 level의 levelScript가
+    // 가리키게 한다. 인자와 규칙은 RestoreActor와 같다.
+    //
+    // 오류: RestoreActor의 오류, level에 레벨 스크립트가 이미 있음 AlreadyExists(아무것도 바꾸지
+    // 않는다), 되살린 것이 LevelScript가 아님 TypeMismatch, PrimitiveComponent가 있음
+    // InvalidArgument(LevelScriptCollider), 등록 hook이 파괴를 요청함 Destroyed. 실패하면 level에
+    // 레벨 스크립트가 없는 채이고 회수 뒤 다시 시도할 수 있다.
+    //
+    // 사용 예:
+    //   auto script = world.RestoreLevelScript(level, record.snapshot.View(),
+    //                                          record.externals.View(), record.hold,
+    //                                          record.position);
+    Result<ObjectHandle> RestoreLevelScript(ObjectHandle level, Span<const uint8> snapshot,
+                                            Span<const ObjectHandle> imports,
+                                            const ObjectSlotHold& hold, uint32 position,
+                                            WorldRestoreLoaded onLoaded = {}) noexcept;
 
     // 편입할 레벨 본문을 만드는 트랜잭션에서(Commit 전 — 레벨 로더의 prepare 콜백) nodes를 Spawn과
     // 같은 규칙으로 GC 클러스터에 넣는다(Docs/Design/LevelPackage/06-World.ko.md 6.9절 LP-W14):
@@ -2809,7 +2890,8 @@ public:
 
     // level의 조명 자료를 바꾸고 레벨 listener에 LevelChange::LightingDataChanged를 알린다. 조명을
     // 구워 저장한 뒤 부른다(Docs/Design/Ignis 14.16.3절). id가 전과 같아도 알린다. 내용이
-    // 바뀌었다는 뜻이다. 조명 등록부가 옛 판을 놓고 새 판을 읽는다. 빈 id면 구운 조명이 없어진다.
+    // 바뀌었다는 뜻이다. 조명 등록부는 id가 다르면 새 자료를 읽고, 같으면 새 판이 준비될 때까지 옛
+    // 판을 둔다(새 판은 AssetManager::RefreshAssets가 알린다). 빈 id면 구운 조명이 없어진다.
     //
     // 예:
     //   (void)world.SetLevelLightingData(world.MainLevel(), published.data);
@@ -4455,6 +4537,10 @@ private:
     bool IsProtectedLevelScript(ObjectHandle actor) const noexcept;
     // 보호된 레벨 스크립트의 파괴 요청을 거부한다(instance마다 Warning 한 번 — InvalidArgument).
     Result<void> RejectLevelScriptDestroy(ObjectHandle actor) noexcept;
+    // 실행 취소로 기록하는 에디터 버튼 호출 안이면 객체 생성·파괴·편입을 거부한다(Docs/Design/
+    // ScriptRuntime/55-EI13.ko.md 13b-D10 — Error 로그 뒤 Unsupported, 그 호출 전체가 실패한다).
+    // 필드 기록으로는 되돌릴 수 없다. request는 로그에 쓸 요청 이름이다.
+    Result<void> CheckEditorButtonChange(StringView request) noexcept;
     // actor가 그 Level의 레벨 스크립트면 Level의 levelScript 간선과 레코드를 비운다(4.4절 — 파괴
     // 대기에 넣을 때, 강한 간선이 회수를 막지 않게).
     void CutLevelScriptEdge(ObjectHandle actor) noexcept;
@@ -4473,6 +4559,22 @@ private:
     // Actor 묶음 편입(AdoptActors·RestoreActor)에 레벨 스크립트가 있으면 Error
     // (LevelScriptSpawnRejected) 뒤 InvalidArgument다(11.4절 — 레벨 편입·SetLevelScript만 만든다).
     Result<void> RejectLevelScriptBatch(const detail::ActorBatch& batch) noexcept;
+    // 묶음의 레벨 스크립트 script에 PrimitiveComponent가 있으면 Error(LevelScriptCollider) 뒤
+    // InvalidArgument다.
+    Result<void> CheckLevelScriptBatchComponents(const detail::ActorBatch& batch,
+                                                 const detail::BatchActor& script) noexcept;
+    // RestoreLevelScript의 묶음이 레벨 스크립트 하나인지다(아니면 TypeMismatch, 충돌체면 위 오류).
+    Result<void> CheckRestoredLevelScript(const detail::ActorBatch& batch) noexcept;
+    // DestroyActor(actor, hold)·DestroyLevelScript의 공통 몸이다: 부분 트리를 hold에 등록하고 파괴
+    // 대기에 넣는다. 레벨 스크립트면 간선을 끊는다(실패하면 다시 잇는다).
+    Result<void> DestroyActorIntoHold(ObjectHandle actor, ObjectSlotHold& hold) noexcept;
+    // RestoreActor·RestoreLevelScript의 공통 몸이다(levelScript면 레벨 스크립트만 받는다. 간선은
+    // 호출자가 잇는다).
+    Result<ObjectHandle> RestoreActorOrLevelScript(ObjectHandle level, Span<const uint8> snapshot,
+                                                   Span<const ObjectHandle> imports,
+                                                   const ObjectSlotHold& hold, uint32 position,
+                                                   WorldRestoreLoaded onLoaded,
+                                                   bool levelScript) noexcept;
     // level 레코드의 levelScript를 actor로 잇는다(Level::levelScript_ 대입 — 옛 간선은 대입이
     // 끊는다).
     Result<void> LinkLevelScript(ObjectHandle level, ObjectHandle actor) noexcept;
@@ -4519,6 +4621,8 @@ private:
     // 편집 프레임에 TickInEditor인 Subsystem만 돌린다(UpdateEditorFrame).
     void RunEditorTickableSubsystems() noexcept;
     void TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame) noexcept;
+    // 모든 Subsystem의 OnFrameEnd를 초기화 차례로 부른다(Tick 끝 — 15.4절).
+    void RunFrameEndSubsystems(const TickPhaseFrame& frame) noexcept;
     // World API 밖에서 파괴(RequestDestroy·Object::Destroy)된 Actor·Component·Level을 찾아 World
     // 파괴로 돌린다(Actor는 DestroyActor, Component는 파괴 큐, Level은 DestroyLevel — 영구 Level은
     // Fatal). 하나라도 있으면 참.
@@ -4766,6 +4870,13 @@ private:
     bool notifyingLevels_ = false;
     Array<StreamingProviderEntry> streamingProviders_;
     bool collectingStreamingSources_ = false;
+    struct LoadQueryEntry {
+        LoadQuery query = nullptr;
+        void* owner = nullptr;
+    };
+    Array<LoadQueryEntry> loadQueries_;
+    // 묻는 중이다(더하기·빼기 Busy).
+    bool askingLoadQueries_ = false;
     // 맡아 둔 유효 WorldSettings 값(3.4.2절)과 비정상 값 Warning 기억(필드마다 마지막 값의
     // bit — 같은 값이 이어지는 동안 한 번)이다.
     WorldSettingsValues settingsValues_;

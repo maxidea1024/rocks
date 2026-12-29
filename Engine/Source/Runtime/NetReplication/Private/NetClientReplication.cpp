@@ -217,6 +217,50 @@ bool NetClientReplication::IsWaitingFor(NetObjectId id, ObjectHandle object,
     return waits;
 }
 
+bool NetClientReplication::IsUnresolved(NetObjectId id, const Guid& field) const noexcept {
+    const NetStateRef ref = StateOf(id);
+    if (!ref.IsValid()) {
+        return false;
+    }
+
+    const NetTypeSchema& type = *store_.Type(ref);
+    const uint32 number = type.Type().NetFieldIndex(field);
+    if (number == NetFieldIndexNone) {
+        return false;
+    }
+
+    const NetTypeSchema::FieldRange range = type.SchemaFields(number);
+    bool unresolved = false;
+    uses_.VisitTargets(ref, [&](uint32 at, const NetReferenceTarget& target) noexcept {
+        unresolved =
+            unresolved || (at >= range.first && at < range.first + range.count && target.missing);
+    });
+    return unresolved;
+}
+
+bool NetClientReplication::IsWaitingForAsset(NetObjectId id) const noexcept {
+    const Slot* slot = FindSlot(id.Index());
+    return slot != nullptr && slot->generation == id.Generation() && !slot->spawned &&
+           !slot->discarded && slot->waitingAsset;
+}
+
+Result<void> NetClientReplication::ListWaitingForAsset(Array<NetObjectId>& out) const noexcept {
+    for (const uint32 index : queue_) {
+        const Slot* slot = FindSlot(index);
+        const NetObjectId id =
+            slot != nullptr ? NetObjectId(index, slot->generation) : NetObjectId{};
+        if (!IsWaitingForAsset(id)) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(id); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 NetObjectOrigin NetClientReplication::OriginOf(NetObjectId id) const noexcept {
     const Slot* slot = FindSlot(id.Index());
     return slot != nullptr && slot->generation == id.Generation() ? OriginOf(slot->origin)

@@ -1,0 +1,138 @@
+// Render target draw test (make_target_draw.py): time, real time and delta time.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "8adb117a-9e09-5b74-80e7-3031b5ab3e19",
+    "graphs": [
+      {
+        "id": "8adb117a-9e09-5b74-80e7-3031b5ab3e19",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "6b884bdc-6f75-566a-bbc8-d2295be54ea3",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "8ce3f1c4-cc88-5ddc-8974-67748658657f",
+            "type": "Material.Time",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TimeProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "bf49ab9f-f7dc-5217-8364-3361e58d3008",
+            "type": "Material.Time",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TimeProperties",
+              "value": {
+                "ignorePause": true
+              }
+            }
+          },
+          {
+            "id": "67c86706-bdf3-54b3-8969-bfceafdbde8e",
+            "type": "Material.DeltaTime",
+            "typeVersion": 1
+          },
+          {
+            "id": "0903beef-bf32-565b-ad2f-1ec7c031e645",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "d988cc0d-42c0-5a6c-8df0-8b2c7ae7aa61",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "09776baf-45fa-517b-beaf-072d92f5c8db",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "8ce3f1c4-cc88-5ddc-8974-67748658657f",
+              "Result"
+            ],
+            "to": [
+              "0903beef-bf32-565b-ad2f-1ec7c031e645",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "bf49ab9f-f7dc-5217-8364-3361e58d3008",
+              "Result"
+            ],
+            "to": [
+              "0903beef-bf32-565b-ad2f-1ec7c031e645",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "0903beef-bf32-565b-ad2f-1ec7c031e645",
+              "Result"
+            ],
+            "to": [
+              "d988cc0d-42c0-5a6c-8df0-8b2c7ae7aa61",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "67c86706-bdf3-54b3-8969-bfceafdbde8e",
+              "Result"
+            ],
+            "to": [
+              "d988cc0d-42c0-5a6c-8df0-8b2c7ae7aa61",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d988cc0d-42c0-5a6c-8df0-8b2c7ae7aa61",
+              "Result"
+            ],
+            "to": [
+              "09776baf-45fa-517b-beaf-072d92f5c8db",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "09776baf-45fa-517b-beaf-072d92f5c8db",
+              "Result"
+            ],
+            "to": [
+              "6b884bdc-6f75-566a-bbc8-d2295be54ea3",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

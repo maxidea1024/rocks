@@ -15,7 +15,7 @@ namespace rocks {
 
 // 발의 목표를 바닥에 맞추고, IK가 끝난 뒤 발가락을 바닥 위로 굽힌다(Docs/Design/PoseRetarget
 // 4.2절 — UE FIKRetargetFloorConstraintOp).
-class FloorGoalStep final : public RetargetGoalStep {
+class ROCKS_POSERETARGET_API FloorGoalStep final : public RetargetGoalStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetGoalStep>> Make(const FloorGoalStepSettings& settings,

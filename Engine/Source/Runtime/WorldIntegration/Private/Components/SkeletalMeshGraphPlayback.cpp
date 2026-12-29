@@ -137,6 +137,7 @@ void SkeletalMeshGraphPlayback::SetData(AssetId asset,
     asset_ = asset;
     data_ = Move(data);
     failedMesh_ = 0;
+    startError_ = ErrorCode::None;
     reportsInitialParameters_ = true;
     invalidValueReported_ = false;
     droppedRequestReported_ = false;
@@ -251,6 +252,7 @@ Result<void> SkeletalMeshGraphPlayback::Start(const SharedPtr<const SkinnedMeshS
                                               Span<const AnimationGraphParameterValue> initial,
                                               uint64 randomSeed) noexcept {
     ROCKS_ASSERT(mesh && CanStart(*mesh));
+    startError_ = ErrorCode::None;
     auto found = FindBinding(data_, mesh);
     if (!found) {
         return Result<void>::Failure(found.Error());
@@ -294,8 +296,9 @@ Result<void> SkeletalMeshGraphPlayback::Start(const SharedPtr<const SkinnedMeshS
     return Result<void>::Success();
 }
 
-void SkeletalMeshGraphPlayback::Fail(const SkinnedMeshShared& mesh) noexcept {
+void SkeletalMeshGraphPlayback::Fail(const SkinnedMeshShared& mesh, ErrorCode error) noexcept {
     Stop();
+    startError_ = error;
     failedMesh_ = mesh.generation;
 }
 

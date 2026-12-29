@@ -188,7 +188,8 @@ public:
     // 호출 노드 call이 검증 리터럴 `Tag`·`Action`·`CVar` 호출이면 그 종류를 kind에 두고 참이다
     // (callee가 prelude 리터럴 심볼 — 같은 이름의 지역·사용자 선언은 아니다, ScriptRuntime 24장
     // 28.8절 h3-D4). 대조와 같은 종류 표다. Check 뒤, 범위 밖 번호는 거짓이다.
-    // 사용 예: 언어 서버의 리터럴 인자 자동완성(Docs/Design/SparksTools.ko.md 11.6절).
+    // 사용 예: 언어 서버의 리터럴 인자
+    // 자동완성(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.6절).
     bool LiteralCallKind(uint32 module, uint32 call, LiteralKind& kind) const noexcept;
 
     // 사전 에셋의 대표 타입 이름 typeName(binding schema 이름)이 `Asset(...)` 호출 식의 타입
@@ -300,7 +301,8 @@ public:
     // [객체]·void 아님 — 3.8절)을 receiver의 첫 타입 인자로 판정하고(타입 검사와 같은 판정), 그
     // 밖의 심볼은 참이다. member나 receiver가 범위 밖이면(심볼 표·타입 표 밖 — NoType은 범위
     // 안) 거짓이다.
-    // 사용 예: 언어 서버 자동완성의 멤버 후보(Docs/Design/SparksTools.ko.md 11.6절).
+    // 사용 예: 언어 서버 자동완성의 멤버
+    // 후보(Docs/Design/SparksTools/07-EditorFeatures.ko.md 11.6절).
     bool MemberAvailable(uint32 member, uint32 receiver) const noexcept;
 
     // 타입의 정규 표기를 붙인다: 내장 타입은 정규 이름(`int64` → `int`), prelude는 그 이름, 엔진

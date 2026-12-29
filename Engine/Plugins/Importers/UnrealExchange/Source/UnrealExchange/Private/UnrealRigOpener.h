@@ -7,7 +7,7 @@
 
 namespace rocks::exchange_detail {
 
-// 프로젝트의 rig 에셋을 여는 길이다(Docs/Design/UnrealExchange 27.5절, 27.11절). 임포트하는 동안과
+// 프로젝트의 rig 에셋을 여는 길이다(Docs/Design/UnrealExchange 28.5절, 28.11절). 임포트하는 동안과
 // 임포트를 마친 뒤에 여는 방법이 다르다.
 class UnrealRigOpener {
 public:

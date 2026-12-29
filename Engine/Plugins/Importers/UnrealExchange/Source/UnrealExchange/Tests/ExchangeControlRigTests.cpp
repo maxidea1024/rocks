@@ -9,7 +9,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <stdio.h>
 
-// 교환 Control Rig의 요소를 옮기는 시험이다(Docs/Design/UnrealExchange 27.4절): 종류와 부모, 이름,
+// 교환 Control Rig의 요소를 옮기는 시험이다(Docs/Design/UnrealExchange 28.4절): 종류와 부모, 이름,
 // 빠지는 요소, 메타데이터, 형식 거부, 에셋에 쓰기, 할당 실패. 컨트롤과 변수와 모듈 rig는 옆 파일에
 // 있다.
 using namespace rocks;

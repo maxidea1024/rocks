@@ -467,7 +467,8 @@ ScreenHost::ScreenHost(Allocator& allocator, graphics::Device& device,
                        const render::PathTracingDenoiserRegistry* denoisers) noexcept
     : device_(device), renderer_(allocator, host, startup, upscalers, denoisers),
       lane_(allocator, device), ui_(allocator, lane_, renderer_.Ui()), allocator_(allocator),
-      scenePostLayers_(allocator), inspectors_(allocator), notices_(allocator) {
+      scenePostLayers_(allocator), hudSwap_(allocator), inspectors_(allocator),
+      notices_(allocator) {
     for (uint32& entry : engineEntries_) {
         entry = NoInspectorEntry;
     }
@@ -670,6 +671,14 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     // 다음 프레임에 다시 싣는다).
     bool scenesBuilt = false;
     if (hudOnly_ && sceneCaches_ != nullptr) {
+        // 장면 연결이 없어 새 판을 여기서 바꾼다(Docs/Design/RenderTargetTexture 6.1절). 앞
+        // 프레임에 바꾼 옛 판은 이번 틱의 UI 해석기 갱신이 새 판을 이은 뒤라 놓아도 된다.
+        sceneCaches_->ReleaseRetired(hudSwap_.retired);
+        sceneCaches_->PublishNext(
+            [](void*, AssetId, const MaterialRenderInfo&) noexcept {
+                return MaterialNextVerdict::Publish;
+            },
+            nullptr, hudSwap_);
         sceneCaches_->Update();
     }
 
@@ -865,6 +874,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.renderPath = render::RenderPathSetting();
     out.editorView = host.editorView_;
     out.viewMode = host.viewMode_;
+    out.showVolumeLightmapSamples = host.volumeLightmapSamples_;
     // 카메라가 앞 프레임과 이어지지 않으면 시간 누적을 버린다(게임 카메라의 cameraCut, 카메라 경로
     // --camera-path cut·cut-reference — 29.9절 RS6d3). 카메라 경로의 cut은 장면 view에 들어간 것만
     // 알린다(ScreenPathCutLog — 월드 화면 시험이 요구한다).
@@ -899,6 +909,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     // 게임 화면은 매 프레임 이어서 갱신되므로 motion blur를 그린다(51.6.2절 PP3).
     render::FillViewMotionBlurSettings(out.motionBlurSettings);
     render::FillViewCustomDepthSettings(out.customDepthSettings);
+    render::FillViewReflectionMixingSettings(out.reflectionMixingSettings);
     render::FillViewPostMaterialSettings(out.postMaterialSettings);
     out.realtimeUpdate = true;
     // 산란 해상도·passthrough 문턱은 설정
@@ -1040,7 +1051,7 @@ void ScreenHost::ProcessNotices() noexcept {
     }
 
     if (scenes_ != nullptr) {
-        scenes_->DeliverTerrainGrassMaps(notices_.View());
+        scenes_->DeliverResults(notices_.View());
     }
 
     for (const render::RenderNotice& notice : notices_) {

@@ -44,4 +44,17 @@ MeshBuildBounds ComputeBounds(Span<const Vec3> positions, const Vec3d& positiveE
     return bounds;
 }
 
+MeshBuildBounds MergeBounds(const MeshBuildBounds& left, const MeshBuildBounds& right) noexcept {
+    MeshBuildBounds merged;
+    merged.boxMin = ComponentMin(left.boxMin, right.boxMin);
+    merged.boxMax = ComponentMax(left.boxMax, right.boxMax);
+    const Vec3d center = (merged.boxMin + merged.boxMax) * 0.5;
+    const auto reach = [&](const MeshBuildBounds& bounds) noexcept {
+        return ((bounds.boxMin + bounds.boxMax) * 0.5 - center).Length() + bounds.sphereRadius;
+    };
+    const double corner = ((merged.boxMax - merged.boxMin) * 0.5).Length();
+    merged.sphereRadius = math::Min(corner, math::Max(reach(left), reach(right)));
+    return merged;
+}
+
 } // namespace rocks::mesh_build

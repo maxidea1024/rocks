@@ -1,4 +1,5 @@
 #include <ContentHashing/DeriveGuid.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <LevelAssets/LevelInstanceActor.generated.h>
@@ -96,6 +97,12 @@ Result<void> LevelInstanceSubsystem::Initialize(World& world) noexcept {
         return added;
     }
 
+    if (auto added = world.AddLoadQuery(&LevelInstanceSubsystem::IsLoadSettled, this); !added) {
+        (void)world.RemoveLevelReloader(&LevelInstanceSubsystem::OnReload, this);
+        (void)world.RemoveLevelListener(&LevelInstanceSubsystem::OnLevelChanged, this);
+        return added;
+    }
+
     listening_ = true;
     return Result<void>::Success();
 }
@@ -110,6 +117,7 @@ void LevelInstanceSubsystem::Deinitialize(World& world) noexcept {
     entries_.Clear();
     snapshot_.Clear();
     if (listening_) {
+        (void)world.RemoveLoadQuery(&LevelInstanceSubsystem::IsLoadSettled, this);
         (void)world.RemoveLevelReloader(&LevelInstanceSubsystem::OnReload, this);
         (void)world.RemoveLevelListener(&LevelInstanceSubsystem::OnLevelChanged, this);
         listening_ = false;
@@ -235,6 +243,25 @@ void LevelInstanceSubsystem::OnLevelChanged(void* owner, World& world, ObjectHan
     entry.pendingLoad = entry.sourceChanged;
     entry.sourceChanged = false;
     self.WriteSource(entry.actor, LevelInstanceSource{});
+}
+
+bool LevelInstanceSubsystem::IsLoadSettled(void* owner, World&,
+                                           StringBuilderBase* waiting) noexcept {
+    // 읽은 레벨 안의 인스턴스는 편입하는 동안 줄에 들어온다.
+    uint32 count = 0;
+    for (const Entry& entry : static_cast<const LevelInstanceSubsystem*>(owner)->entries_) {
+        count += entry.pendingLoad || entry.pendingUnload || entry.pendingReload ||
+                         entry.state == LevelInstanceState::Loading
+                     ? 1
+                     : 0;
+    }
+
+    if (count != 0 && waiting != nullptr) {
+        waiting->AppendFormat("{} level {}", count,
+                              StringView(count == 1 ? "instance" : "instances"));
+    }
+
+    return count == 0;
 }
 
 bool LevelInstanceSubsystem::OnReload(void* owner, World& world, ObjectHandle level) noexcept {

@@ -3,6 +3,15 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 440(2026-12-28): 32.128절 — 레벨 편집 session의 프로그램 변화 알림(`ShellSparksEditScripts::SetChangeListener`, `SparksProgramChange`). 정본은 [SparksLevelScriptCommands](../SparksLevelScriptCommands.ko.md) 3.4절.
+- 개정 439(2026-12-27): EI13b3 리뷰 반영(55.4절) — `ButtonPressResult::failure`로 실패한 단계를 갈라 알림의 원인을 고른다. 버튼만 있는 범주의 제목을 번역되는 범주 문구로, 행 tag를 순번 대신 묶음 경로로, 첫 측정 폭을 2000으로 바꾸고, 검색 글에 도움말을 더했다. 간격은 UE 값으로 적었다.
+- 개정 438(2026-12-27): EI13b3 상세 설계(55.4절 b3-D1–D8) — 버튼 줄을 배치 함수보다 먼저 적는 자리, 하위 묶음, 검색, 누르기, 실패 알림, 버튼을 두지 않는 문서.
+- 개정 437(2026-12-27): EI13b2b 구현(55.4절 b2b-D1–D9) — `PressButton`, `CaptureForRecord`·`RecordCaptured`·`RevertCaptured`, 관찰자 `OnCreated`. 실패는 취소한 뒤 뜬 값을 직접 되쓰는 것으로 바꾸고(b2b-D8), 함수가 Transaction이나 편집을 닫거나 열어 두는 경우를 정함(b2b-D9). 리뷰를 반영해 함수가 도는 동안 Transaction을 붙잡고(`HoldOpen`), 함수 안의 편집이 기록한 필드는 값이 같아도 남기고(b2b-D3), 되돌리지 못한 패키지는 dirty로 둠.
+- 개정 436(2026-12-27): EI13b2b 상세 설계(55.4절 b2b-D1–D7) — 누르기의 순서, 뜬 값을 Transaction 맨 앞의 값 단계로 넣는 규칙, 저장 코드로 바뀐 필드를 찾는 방법, 읽기 전용 패키지와 저장하지 않는 객체의 갈래.
+- 개정 435(2026-12-27): EI13b2a 리뷰 반영(55.4절 13b-D6–D10) — 엔진 함수가 바꾸는 다른 객체가 빠지던 것을 고침. 관찰하는 구간에서 객체를 빌리는 순간을 `MayWrite`로 알리고, 실패는 남기되 알림은 계속하며, 함수 인자를 따로 알리던 것은 뺀다. 레벨 스크립트 바꾸기·Level 편입·Level 목록 옮기기도 거부한다.
+- 개정 434(2026-12-27): EI13b2를 둘로 나누고 EI13b2a 구현(55.4절 — `EditorWriteObserver`, `EditorScriptScope::NoteWrite`·`RefuseChange`, VM `OnFieldWriting`과 fault `EditRefused`, 기록하는 구간의 World 생성·파괴 거부).
+- 개정 433(2026-12-27): EI13b1 구현(55.4절 — bytecode 형식 26의 버튼 테이블, `TypeEditorMeta::buttons`와 등록 검사, `CollectEditorButtons`·`CallEditorButton`, C++ 지정자 `EditorButton`). 13b-D2의 자리를 `TypeEditorMeta`로 정정(Sparks 클래스도 그 블록을 갖는다).
+- 개정 432(2026-12-27): EI13b 설계(55.4절 — `@editorButton`·`ROCKS_FUNCTION(EditorButton)`, 버튼 정보의 자리, 쓰기 직전에 잡는 실행 취소 기록, 세 단계).
 - 개정 431(2026-12-27): EI13a 구현(55.3절 — `EditorScriptScope`, `ScriptEditMode`, 13a-D7–D11, 리뷰 반영). 편집 World의 session은 시계를 멈춘다. 기다림과 `Launch`는 fault `ClockStopped`이고 fault를 격리에 세지 않는다. 스크립트의 생성은 거부한다.
 - 개정 430(2026-12-27): EI13 단계를 더한다(55장 — 설계 초안, 구현 전). 에디터 C++이 편집 World의 Sparks 재정의 함수를 부르는 구간과 세부 패널의 버튼이다. 지형 스크립트 brush의 선행이다.
 - 개정 429(2026-12-27): Visual Studio 찾기의 시간 초과를 NotReady로 나눈다(36장 32.125절 d2-D1). vswhere의 실패 종료는 그대로 DependencyFailed다.

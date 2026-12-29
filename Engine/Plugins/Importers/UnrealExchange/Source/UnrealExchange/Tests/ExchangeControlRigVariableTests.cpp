@@ -5,7 +5,7 @@
 #include <TestSupport/NFailAllocator.h>
 #include <stdio.h>
 
-// 교환 Control Rig의 변수와 값을 옮기는 시험이다(Docs/Design/UnrealExchange 27.4절): 타입마다
+// 교환 Control Rig의 변수와 값을 옮기는 시험이다(Docs/Design/UnrealExchange 28.4절): 타입마다
 // 하나씩, 칸으로 펼친 구조, 열거형, 배열, Rocks에 없는 타입, 옮기지 못한 값.
 using namespace rocks;
 using namespace rocks::exchange_test;

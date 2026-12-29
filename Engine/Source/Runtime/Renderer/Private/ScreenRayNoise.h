@@ -13,7 +13,8 @@ inline constexpr float ScreenRayNoiseFrameStep[2] = {47.0f * 0.695f, 17.0f * 0.6
 inline constexpr float ScreenRayNoiseWeights[2] = {0.06711056f, 0.00583715f};
 inline constexpr float ScreenRayNoiseScale = 52.9829189f;
 
-// [0, 1) 잡음이다. x·y는 픽셀 중심 좌표(SV_Position.xy), frame은 view 프레임 번호 mod 8이다.
+// [0, 1) 잡음이다. x·y는 픽셀 중심 좌표(SV_Position.xy), frame은 view 프레임 번호를 쓰는 쪽의
+// 주기로 나눈 나머지다.
 inline float ScreenRayInterleavedGradientNoise(float x, float y, uint32 frame) noexcept {
     x += static_cast<float>(frame) * ScreenRayNoiseFrameStep[0];
     y += static_cast<float>(frame) * ScreenRayNoiseFrameStep[1];

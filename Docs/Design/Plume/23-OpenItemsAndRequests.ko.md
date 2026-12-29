@@ -9,6 +9,8 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR1 | **닫힘** — ComponentCatalog 개정 11(d2aaf80ed): 8.4·8.5·8.7절, 9장 Niagara 행 |
 | PUR2 | **닫힘** — MaterialSystem 개정 127(d7c8dfc7b): 10.8절 값 모두 6.9절에 있음, 사용 대상 셋(8.4절). 받은 수정 요청 둘(쿠킹 태그 `VertexInputType`, 편집기 자동 켜기 대신 진단·명령 — MD6)은 10.8절에 반영 |
 | PUR3·PUR4·PUR5·PUR11·PUR12·PUR16 | PU6·PU7e·PU9 직전에 렌더링 세션에 보냄 |
+| PUR17 | PU8g3d push 때 렌더링 세션에 알림(TS5 착수 전) |
+| PUR18·PUR19 | PU8g5a 구현과 같은 커밋에서 Plume이 문서 줄을 더하고 물리 세션·엔진 런타임 계획 세션에 알림 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
 | PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 테이블을 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
 | PUR8·PUR9·PUR10·PUR15 | 담당 세션 미상 — 엔진 런타임 계획 세션·로컬라이징 세션에 공지 |
@@ -33,6 +35,9 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR14 | RocksStrata 9장(9.3절 묶음 F 테이블) | 편집기 줄 `EditorPlume` 추가: 선행 `GraphView`·NodeGraph NG7·미리보기 viewport(ST9b)·`EditorCurve`, 이 문서 PU16–PU23 | PU16 |
 | PUR15 | BuildTargets | `PlumeRender` ClientOnly 배치와 Server 타깃 링크 검사에 Plume 모듈을 넣는 확인(3.3절) | PU6 |
 | PUR16 | Renderer(광원) | 입자 광원 입력(UE `FSimpleLightArray` — 광원마다 색·반경·지수·노출 역보정 혼합·산란·diffuse·specular, view마다 위치·이전 위치): light grid 단순 광원 목록(그림자 없음)·반투명 볼륨 주입(52장 TLV2 범위 정리가 이름 붙인 의존)·상한과 버린 수 통계(10.6절). Light 렌더러(10.14절 PU7e)가 쓴다 | PU7e 직전 |
+| PUR17 | TextureStreaming 4.9절(TS5) | 상주 LOD의 정점·index byte를 상주하는 동안 패키지에 남기는 계약(4.9절 "상주 LOD의 CPU 사본" 줄 — Plume이 더함)을 TS5 구현이 지키고 시험해 달라는 요청. StaticMesh 포트의 편집기 문제 판정이 없는 근거다(PUD359) | TS5 |
+| PUR18 | PhysicsModule 4.1절·7.1.32절(PH7b3) | `HitResult` native 칸 `friction`·`restitution`(질의·접촉 hit, 기본 재질 값, `TurnAround`가 지움, 리플렉션 복사·복제에 실리지 않음)과 실패를 알리는 `TryLineTraceFirst`. Plume이 구현하고 문서 줄을 더한다(9.22.4절 — PUD399) | PU8g5a |
+| PUR19 | EngineRuntime 15.4절(프레임 차례) | `WorldSubsystem::OnFrameEnd` — PreRender 뒤·파괴 정리 뒤·`ScriptFrameEnd` 앞, pause 중에도, 초기화 차례(UE `OnWorldPostActorTick`). Plume이 구현하고 문서 줄을 더한다(9.22.4절 — PUD403) | PU8g5a |
 
 ## 23.2 열린 항목
 
@@ -56,7 +61,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO17 | 속성 이름 변수의 FailIfPreviouslyNotSet(생성·갱신 단계): UE `ValidateFailIfPreviouslyNotSet` 진단 (`UsedBeforeSet`)과 함께 연다. 갱신 단계 Binding·Custom과 미룬 속성의 기본값 모드는 PUD116(6.12.20절 PU4f3a)이 닫았다 | PU17(스크립트 변수 진단) | 24.40절 리뷰 6. 지금은 `UnsupportedFeature` |
 | PUO16 | 엔진 모듈 사용 mask를 UE 그대로 옮기기: Gravity Force는 UE 184(생성·보간 생성·갱신·시뮬레이션 단계 — 이벤트 없음)인데 Rocks는 PU4f1c부터 기본 mask(이벤트 포함). PUD106(UE `RequiredDependencies` 그대로)을 사용 mask까지 넓힐지 | 이벤트 단계(PU8 이후)·스택 편집기(PU16) 전 | 6.12.16절 PU4f2c3 리뷰(24.39절 참고 8). 지금은 이벤트 단계가 없어 값 차이가 드러나지 않는다 |
 | PUO18 | (닫음 — 8.18.2절: 보간 스크립트의 생성 부분은 역할 `ParticleSpawn`으로 번역한다) 생성 판정(`spawn_`)에 보간 생성 `ParticleSpawnInterpolated`가 없다(UE `IsSpawnScript`는 넣는다). 지금 그 역할은 `UnsupportedRole`이라 차이가 없다 | 보간 생성 단계를 열 때(PU5) | 판정에 넣는다. 넣지 않으면 PUD108 Binding(Initialize Particle Ribbon 거리)이 `UnsupportedFeature`(24.47절) |
-| PUO19 | 컴파일 태그(PUD118)의 쿠킹 데이터와 실행 조회(UE `GetCompilerTag` — 상수 byte, 아니면 스크립트 즉시 상수 저장소, 그다음 override 저장소)와 매개변수 이름 바꾸기 때 태그 이름 갱신(UE NiagaraScript.cpp 3691–3712) | 첫 소비자: 디버그 그리기 데이터 인터페이스(PU8 — UE에서 태그를 읽는 곳은 여기뿐) | 지금은 컴파일 결과·합성 결과까지만 담는다 |
+| PUO19 | 컴파일 태그(PUD118)의 쿠킹 데이터와 실행 조회(UE `GetCompilerTag` — 상수 byte, 아니면 스크립트 즉시 상수 저장소, 그다음 override 저장소)와 매개변수 이름 바꾸기 때 태그 근원 갱신(UE NiagaraScript.cpp 3691–3712) | 첫 소비자: 디버그 그리기 데이터 인터페이스(PU8 — UE에서 태그를 읽는 곳은 여기뿐) | 설계함(9.19.4절 — 형식 구역 `CompileTags`, `PlumeFindCompileTag`, 이름 바꾸기는 다시 컴파일로 닫음), 구현은 PU8g2 |
 | PUO20 | 입력 표시 메타데이터: UE `UNiagaraScriptVariable` 메타데이터의 `EditCondition`·`VisibleCondition`·`bInlineEditConditionToggle`·`bAdvancedDisplay`·설명·`EditorSortPriority`·`WidgetCustomization`(정수 입력 `EnumStyle` 경우 이름 — Scale Color 1.1 `Scale Mode` 등)·`DisplayInOverviewStack` 등. 저장 자리는 PUO10의 변수 메타데이터 칸(버전 `variables`)이고, 변환기가 옮긴다(지금은 static switch 변수 정렬 값과 Input `callSortPriority`만). PUO10 "나머지 메타데이터" 중 표시 몫을 떼어 앞당긴 항목이다 | 스택 편집기(PU16 — 16장 입력 조건·고급 접기·정수 이름 표시) 착수 전: 저장 칸·변환기 옮기기·라이브러리 다시 만들기 | 그 전엔 원본에 없다. 실행·golden에는 영향이 없다(편집기 표시만) — 6.12.21절 PU4f4. 06.12.15절·06.12.17절의 고급 표시·설명·조건 미룸도 이 항목이다 |
 | PUO21 | `EffectComponent.autoManageAttachment`(UE 자동 부착 — 활성 때 부모에 붙이고 완료 때 떼기, 위치·회전·크기 규칙) | PU12 앞 별도 세부 | 그 전엔 필드 저장만, 기본이 아니면 활성 때 경고 한 번(8.22.1절) |
 | PUO22 | 겹침 실행(UE `Overlapping` pass — `requireCurrentFrameData = false` 시스템이 프레임 끝까지 다른 일과 겹침) | 비동기 묶음 실행 설계 때 | 그 전엔 phase 항목 안에서 끝남, 실효 phase 규칙(`ForceFirst`)만 UE와 같음(8.22.6절) |
@@ -68,6 +73,27 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO28 | 효과 반복·완료 가능 조회(Components 세션 요청 — Ability cue가 효과가 스스로 끝나는지 알아야 함). UE `UNiagaraSystem::IsLooping`은 늘 false를 돌려주는 미완성(`NiagaraSystem.cpp:599–602`)이라 그대로 옮길 것이 없다. 이미터 수명 주기(8장 — 반복 횟수·무한 반복)와 시스템 수명 설정에서 쿠킹 때 계산해 시스템 에셋 조회로 내놓을지 정한다 | PU12(게임플레이 연결) 세부 설계 | 급하지 않음. 그 전엔 조회 없음 |
 | PUO29 | `IdArrayPort`의 실험 표시(UE class meta `Experimental` — 포트 메뉴·Details에서 실험 기능으로 표시) | PU19 포트 메뉴·Details | 그 전엔 다른 배열 포트와 같이 보임(9.13.1절) |
 | PUO30 | UE 판 0 배열 함수 서명의 핀 이름(UE 5.8 소스에 판 0 서명이 없음 — 판 1과 다르면 Plume 판 올림에 `renames`를 더함) | 판 0 배열 자산이나 옛 판 UE 소스를 얻을 때 | 그 전엔 판 1 이름으로 잇고, 다른 핀은 retainedPins → 컴파일 오류(9.13.4절) |
+| PUO32 | Rocks 게임 viewport 분할 화면 배치(UE `GetCurrentSplitscreenConfiguration`)와 CameraPort의 분할 화면 값·viewport 전체 크기 | 분할 화면이 들어올 때(그 기능 세션) | `None`, viewport 크기는 플레이어 장면 자리(지금은 viewport 전체와 같음 — 9.18.8절) |
+| PUO33 | Strata가 World마다 `PlumeWorldSubsystem::SetEditorView`를 프레임마다 넣음(레벨 viewport·Plume 미리보기·Tryout — 9.18.7절) | 구현함(2026-12-28 — RocksStrata 37.21절 STD414). 조종 중인 Tryout은 player 카메라가 있어 넣지 않음 | 편집기 World의 CameraPort는 player 카메라가 없으면 0과 경고 한 줄 |
+| PUO34 | 전역 원근 near clip 설정(UE `r.SetNearClipPlane`)과 `render::ViewDesc::nearPlane` 기본값을 `CameraViewInfo::GlobalPerspectiveNearClipPlane`에 잇기 | PU8g1 push 뒤 렌더 세션에 요청 | CameraPort는 상수 10cm(UE 기본 — 9.18.8절) |
+| PUO35 | 새 매개변수·모듈 입력 등 포트 호출 밖 편집기 길의 기본값이 타입 편집기 기본값(`PlumeTypeEditorDefaultBytes` — 9.19.9절 PUD340)을 쓰는지 확인 | PU13 편집기 단계 | 포트 호출 입력만 고침(PU8g2) |
+| PUO36 | 컴포넌트 정점 색 override(UE `LODData.OverrideVertexColors` — 메시 페인트)가 Rocks에 없어 메시 색만 읽는다(9.20.7절) | 메시 페인트 기능이 생길 때 | `GetVertexColor`·`GetTriangleColor`는 메시 색 |
+| PUO37 | (닫음 — 24.152절 7) CVar 2의 조건은 `allowSamplingFromStreamingLods`만 본다(9.20.4절) | — | — |
+| PUO38 | Actor 찾기 재귀(UE `GetParentActor` — ChildActorComponent)가 Rocks에 없다(9.20.4절) | ChildActor 기능이 생길 때 | 재귀는 아무것도 하지 않음 |
+| PUO39 | UE `DrawDebugHud`(포트 인스턴스 글 — 메시·컴포넌트 이름) | Plume 디버거 HUD 단계(PU22) | 넣지 않음(포트 공용 틀로 더함) |
+| PUO40 | SkeletalMesh 포트 `FilteredBonesLodOut`의 가상 뼈 이름 판정(9.21.11절) | PU8g4e 구현 | — |
+| PUO41 | 천 섹션 표본(UE 변형 geometry 읽기 `readDeformedGeometry`)과 그 설정 켬 글 | PU9 | CPU 길은 칸을 읽지 않음(UE와 같다) |
+| PUO42 | 컴포넌트 연속성: 순간 이동·pose 건너뜀 프레임에 메시 포트 이전 값을 버릴지(StaticMesh·SkeletalMesh 함께) | 컴포넌트가 "이번 프레임 pose 이어짐"을 내놓는 API | 이어지지 않은 항목만 이전 = 지금(9.21.5절) |
+| PUO43 | SkeletalMesh 포트 cloth 시뮬레이션 위치 섞기(UE `GetTypedSkinnedVertexPositionWithCloth`) | PU8g4c 시작 때 ClothSimulation API 확인, 없으면 천 세션 요청 | 천 섹션 정점은 skinning 위치 |
+| PUO44 | 가중치 프로필·override(UE `GetSkinWeightBuffer(LOD)`) | Rocks 컴포넌트 가중치 override 기능 | 쿠킹한 기본 가중치 |
+| PUO45 | StaticMesh 포트 속도 dt를 SkeletalMesh 포트(PUD368 (y) — 프레임 dt)와 맞출지 | PU8g4 구현 뒤 StaticMesh 포트 개정 | step dt·`captureTransformsPerFrame`(9.20.5절) |
+| PUO46 | 스크립트 메타 이슈 보이기: 모듈이 스택에 있는 동안 `usageNote`(Info "Module Usage Note" — 펼침 기본값은 편집기 설정, UE `bExpandModuleNotesByDefault`)·`experimental`(Info)·폐기(추천이 있으면 바꾸기 고침) | PU16 스택 편집기 | 9.21.14절 PUD392(칸과 엔진 원본 값은 PU8g4f) |
+| PUO47 | 스크립트 판의 매개변수 정의 구독(UE `ParameterDefinitionsSubscriptions` — 엔진 원본은 CoreParameters)과 스크립트 검증 규칙(UE `ValidationRules` — 엔진 원본은 NoFixedDeltaTime)을 옮기기 | 4.8절 `PlumeParameterLibrary`·18장 검증 규칙 구현 | 생성 도구가 알려진 값만 알림 줄과 함께 받는다(9.21.14절 PUD395) — 그때 엔진 원본을 다시 만든다 |
+| PUO48 | 스크립트 입력 묶음(UE `InputSections` — UE는 매개변수 계층으로 옮긴다, `UNiagaraGraph::MigrateParameterScriptDataToHierarchyRoot`) 옮기기 | PU16·PU17 매개변수 계층 칸 | 생성 도구가 아는 항목 칸만 알림 줄과 함께 받는다(9.21.14절 PUD395, 개정 192) — 그때 엔진 원본(Shape Location)을 다시 만든다 |
+| PUO49 | SkeletalMesh 포트 공유 skinning 방어 길 시험 둘: 판이 다른 사본(인스턴스 메시는 새 객체·컴포넌트는 옛 사본 — 로더 통지 전)과 pose 길이 어긋남(등록·tick — pose 상태 다시 만들기 실패) | 메시 다시 가져오기(Strata 에셋 다시 가져오기 — PU16)·컴포넌트 pose 상태 실패를 흉내 낼 시험 길 | 코드는 검사하고 Warning 한 번·옛 값 유지(9.21.5절 PUD378). 지금은 두 상태를 만드는 길이 없어 시험이 없다(9.21.12절, 개정 193) |
+| PUO50 | World 호스트 worker 실행(UE `Tick_Concurrent` — 시스템·이미터·입자 VM을 worker에서, 게임 스레드 일과 나눔). 지금은 scheduler 없이 게임 스레드에서 돈다(호스트·VM은 행 병렬 지원). 붙일 때 동기 CollisionQuery 질의(worker에서 World 질의 — 물리 동시 읽기 계약)와 나눔 경계를 정한다 | PU12(규모) 성능 측정과 함께 | 9.22절 PUD398(지금은 다른 스레드면 VM `WrongContext`), 사용자 질문(2026-12-29)으로 단계표에 빠진 일임을 확인 |
+| PUO51 | `PlumeCollisionChannel` 핀에 프로젝트 충돌 채널 이름 보이기·숨김 풀기(UE `UCollisionProfile`) | PU16 편집기 enum 핀 표시 | 지금은 enum 이름, 8–63 숨김(9.22.3절) |
+| PUO52 | 에셋 태그 `CPUCollision`(UE `GetAssetTagsForContext`) | Plume 에셋 태그 길(18장 자산 고르기) | 9.22.7절 |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록

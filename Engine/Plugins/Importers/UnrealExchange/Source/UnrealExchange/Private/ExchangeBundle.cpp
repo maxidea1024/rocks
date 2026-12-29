@@ -72,6 +72,8 @@ constexpr ExchangeClassEntry ExchangeClassTable[] = {
     {ExchangeClass::AimOffsetBlendSpace1D, "AimOffsetBlendSpace1D"},
     {ExchangeClass::IKRigDefinition, "IKRigDefinition"},
     {ExchangeClass::IKRetargeter, "IKRetargeter"},
+    {ExchangeClass::SkeletalMeshLodSettings, "SkeletalMeshLODSettings"},
+    {ExchangeClass::PhysicalMaterialMask, "PhysicalMaterialMask"},
     {ExchangeClass::ControlRig, "ControlRig"},
 };
 
@@ -1234,7 +1236,7 @@ bool IsExchangeMaterialFamily(ExchangeClass type) noexcept {
 namespace exchange_bundle_targets {
 
 // Control Rig가 참조로 옮기는 대상이다. 메시와 스켈레톤은 미리 보기와 본의 출처이고, 없는 rig의
-// 모듈과 함수 노드는 변환이 뺀다(27.2절).
+// 모듈과 함수 노드는 변환이 뺀다(28.2절).
 constexpr bool IsControlRigTarget(ExchangeClass target) noexcept {
     return target == ExchangeClass::ControlRig || target == ExchangeClass::SkeletalMesh ||
            target == ExchangeClass::Skeleton;
@@ -1247,6 +1249,8 @@ bool IsExchangeReplaceableTarget(ExchangeClass source, ExchangeClass target) noe
            target == ExchangeClass::MaterialParameterCollection ||
            target == ExchangeClass::PhysicalMaterial || target == ExchangeClass::PhysicsAsset ||
            target == ExchangeClass::LandscapeGrassType || target == ExchangeClass::CurveFloat ||
+           target == ExchangeClass::SkeletalMeshLodSettings ||
+           target == ExchangeClass::PhysicalMaterialMask ||
            (source == ExchangeClass::LandscapeGrassType && target == ExchangeClass::StaticMesh) ||
            (source == ExchangeClass::IKRigDefinition && target == ExchangeClass::SkeletalMesh) ||
            (source == ExchangeClass::ControlRig &&

@@ -2,7 +2,7 @@
 
 #include <Base/InitializerList.h>
 
-// 반복의 출력을 끝난 뒤에 읽는 시험이다(Docs/Design/UnrealExchange 27.7절). 기대값은 UE의
+// 반복의 출력을 끝난 뒤에 읽는 시험이다(Docs/Design/UnrealExchange 28.7절). 기대값은 UE의
 // RigVMFunction_ForLoop와 RigVMDispatch_ArrayIterator가 메모리에 남기는 값이다.
 using namespace rocks;
 using namespace rocks::exchange_test;

@@ -1,0 +1,335 @@
+// 구름을 걷는 계산의 probe다(Docs/Design/RayScene 13.9절). 잘게 나눈 적분과 견주므로 답(Sandbox LayeredTableSelfTest.cpp)은 모두
+// 0이다.
+//
+// 구름은 고도 5–15 km의 층에 있는 3 km 정육면체들이다. 정육면체마다 짙기와 색, 있는 고도가 다르고 셋 가운데 하나는 비었다. 맵은
+// 한 변 48 km를 8 × 8칸으로 나눈 것이고, 구름을 재는 함수(MeasurePathCloudCell)로 만든다.
+//
+// 광선 넷마다 기록 여섯이다:
+//   0  산란하지 않고 지난 경로의 무게의 평균 − 투과율
+//   1  산란한 경로의 무게의 평균 − 한 번 산란의 적분(뒤의 둘은 다중 산란의 옥타브 셋)
+//   2  발광의 평균 − 발광의 적분
+//   3  소멸을 줄인 그림자 광선이 지난 비율의 평균 − 투과율
+//   4  구름이 holdout일 때 가린 비율의 평균 − 적분
+//   5  그때 걸으며 모은 산란(안개의 것만 남는다)의 평균 − 한 번 산란의 적분
+// 광선은 차례로 땅에서 비스듬히 올려다본 것, 층 위에서 내려다본 것, 층 안에서 떠나 안에서 멈추는 것, 안개와 겹친 것이다.
+//
+// 뒤의 셋은 구름이 섞인 위상 함수다: 방향을 고른 무게의 평균 − 1, 앞쪽 성분의 평균 − 식의 값, 담았다 꺼낸 값의 차이.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+// 경로 추적의 root 상수 가운데 볼륨이 읽는 것이다.
+struct ProbeVolumeRoot {
+    uint4 pathTracingState;
+    uint4 pathTracingSky;
+};
+
+static ProbeVolumeRoot PathTracingRoot;
+// 이 probe는 광선을 직접 채우므로 읽지 않는다.
+ByteAddressBuffer pathTracingVolumes;
+
+// 이질 볼륨의 격자는 쓰지 않는다.
+groupshared uint ProbeGridEmpty[2];
+#define PATH_GRID_TOP ProbeGridEmpty
+#define PATH_GRID_INDIRECTION ProbeGridEmpty
+#define PATH_GRID_DENSEST ProbeGridEmpty
+#define PATH_GRID_EXTINCTION ProbeGridEmpty
+
+#define CloudCellCount 64
+groupshared float3 ProbeCloudMap[CloudCellCount];
+#define PATH_CLOUD_MAP_LOAD(cell) asuint(ProbeCloudMap[(cell)])
+#define PATH_TRACING_CLOUDS 3
+
+#include "/Engine/Private/PathTracing/PathTracingVolumes.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+#define CloudLaneCount 32
+#define CloudCaseCount 4
+#define CloudRowCount 5
+#define CloudRecordCount 6
+#define CloudSumCount 960
+static const uint CloudSamplesPerLane = 4096u;
+static const uint CloudSumSteps = 32768u;
+// 정육면체가 끝나는 높이를 표본이 놓치면 그만큼 어긋난다. 여기서는 걷기만 보려고 촘촘히 잰다.
+static const uint CloudMapSamples = 4096u;
+static const float CloudBlockKm = 3.0;
+static const float CloudShadowFactor = 0.6;
+static const float ProbePlanetKm = 6360.0;
+static const float ProbeCameraKm = 1.5;
+
+groupshared float3 ProbeCloudSums[CloudSumCount];
+// 상수로 접히지 않게 하는 1이다.
+static float ProbeOne;
+
+float3 ProbeCloudRandom(int2 block, uint use) {
+    return float3(HashPcg4D(uint4(uint2(block + 64), use, 17u)).xyz >> 8u) / 16777216.0;
+}
+
+PathAtmosphere ProbeAir() {
+    PathAtmosphere air = (PathAtmosphere)0;
+    air.camera = float3(0.0, 0.0, ProbePlanetKm + ProbeCameraKm);
+    air.radius = ProbePlanetKm;
+    air.cameraTerm = ProbeCameraKm * (2.0 * ProbePlanetKm + ProbeCameraKm) * ProbeOne;
+    return air;
+}
+
+PathClouds ProbeClouds() {
+    const float center = ProbePlanetKm + ProbeCameraKm;
+    PathClouds clouds;
+    clouds.axisX = float3(0.8, 0.6, 0.0) * ProbeOne;
+    clouds.axisY = float3(-0.6, 0.8, 0.0);
+    clouds.up = float3(0.0, 0.0, 1.0);
+    clouds.halfSide = 24.0;
+    clouds.farthest = 1000.0;
+    clouds.center = center;
+    clouds.bottomTerm = (5.0 - ProbeCameraKm) * (ProbePlanetKm + 5.0 + center);
+    clouds.topTerm = (15.0 - ProbeCameraKm) * (ProbePlanetKm + 15.0 + center);
+    clouds.cells = 8;
+    return clouds;
+}
+
+PathCloudMedium PathCloudMediumAt(float3 position) {
+    const float3 offset = position / PathKilometer;
+    const PathClouds clouds = ProbeClouds();
+    const float2 across = float2(dot(offset, clouds.axisX), dot(offset, clouds.axisY));
+    // 고도(km)다. 큰 반지름끼리 빼지 않는다.
+    const float climbed = dot(2.0 * float3(0.0, 0.0, clouds.center) + offset, offset);
+    const float altitude = ProbeCameraKm + climbed / (sqrt(clouds.center * clouds.center + climbed) + clouds.center);
+    const int2 block = int2(floor(across / CloudBlockKm));
+    const float3 shape = ProbeCloudRandom(block, 0u);
+    PathCloudMedium cloud = (PathCloudMedium)0;
+    if (altitude > 6.0 + 3.0 * shape.x && altitude < 10.0 + 3.0 * shape.y && shape.z > 0.33) {
+        cloud.extinction = (ProbeCloudRandom(block, 1u) * 1.5e-6 + 1.0e-7) * ProbeOne;
+        cloud.scattering = cloud.extinction * ProbeCloudRandom(block, 2u);
+        cloud.emission = ProbeCloudRandom(block, 3u) * 1.0e-6;
+        cloud.phaseShape = float3(0.7, -0.2, 0.3);
+        cloud.factors = float3(0.5, 0.4, 0.6);
+    }
+
+    return cloud;
+}
+
+struct ProbeCloudCase {
+    PathVolumeRay ray;
+    float reach;
+    float3 weight;
+    uint octaves;
+};
+
+ProbeCloudCase ProbeCloudCaseOf(uint number) {
+    ProbeCloudCase chosen;
+    float3 start = float3(0.0, 0.0, 0.0);
+    float3 direction = normalize(float3(0.6, 0.35, 0.8));
+    chosen.reach = 1.0e8;
+    chosen.weight = float3(1.0, 1.0, 1.0);
+    chosen.octaves = 1u;
+    if (number == 1u) {
+        start = float3(-9.0e5, 4.0e5, 1.9e6);
+        direction = normalize(float3(0.5, -0.1, -0.7));
+        chosen.weight = float3(1.0, 0.4, 0.1);
+    } else if (number == 2u) {
+        start = float3(2.0e5, -3.0e5, 6.0e5);
+        direction = normalize(float3(-0.9, 0.5, 0.06));
+        chosen.reach = 1.4e6;
+        chosen.octaves = 3u;
+    } else if (number == 3u) {
+        start = float3(-4.0e5, -8.0e5, 1.0e5);
+        direction = normalize(float3(0.3, 0.7, 0.5));
+        chosen.reach = 2.2e6;
+        chosen.weight = float3(0.3, 1.0, 0.6);
+        chosen.octaves = 3u;
+    }
+
+    PathVolumeRay ray = (PathVolumeRay)0;
+    ray.start = start;
+    ray.direction = direction;
+    ray.gridSpan = float2(0.0, -1.0);
+    ray.airSpan = float2(0.0, -1.0);
+    ray.fog.density = float2(3.0e-7, 0.0);
+    ray.fog.height = float2(6.0e5, 0.0);
+    ray.fog.falloff = float2(4.0e-6, 1.0e-3);
+    ray.fog.densest = 1.0;
+    ray.fog.phaseG = 0.4;
+    ray.fog.albedo = float3(0.9, 0.7, 0.4);
+    ray.fog.radiusSquared = 4.0e6 * 4.0e6;
+    ray.fog.bottom = -1.0e6;
+    ray.fog.top = 4.0e6;
+    ray.fogSpan = number == 3u ? PathFogSpan(ray.fog, start, direction) : float2(0.0, -1.0);
+    ray.clouds = ProbeClouds();
+    ray.cloudRay = MakePathCloudRay(ray.clouds, ProbeAir(), start, direction);
+    chosen.ray = ray;
+    return chosen;
+}
+
+struct ProbeCloudAnswer {
+    float3 passed;
+    float3 scattered;
+    float3 emitted;
+    float3 shadow;
+    // 구름이 holdout일 때 가린 비율과, 그때 남는 안개의 산란이다.
+    float3 held;
+    float3 fogged;
+};
+
+// 광선 전체를 고르게 나눈 적분이다.
+ProbeCloudAnswer IntegrateProbe(ProbeCloudCase chosen) {
+    ProbeCloudAnswer answer;
+    answer.passed = float3(1.0, 1.0, 1.0);
+    answer.scattered = float3(0.0, 0.0, 0.0);
+    answer.emitted = float3(0.0, 0.0, 0.0);
+    answer.held = float3(0.0, 0.0, 0.0);
+    answer.fogged = float3(0.0, 0.0, 0.0);
+    float3 clouded = float3(0.0, 0.0, 0.0);
+    const bool foggy = chosen.ray.fogSpan.x < chosen.ray.fogSpan.y;
+    const float from = foggy ? 0.0 : max(chosen.ray.cloudRay.span.x, 0.0);
+    const float to = foggy ? chosen.reach : min(chosen.ray.cloudRay.span.y, chosen.reach);
+    const float width = (to - from) / float(CloudSumSteps);
+    [loop]
+    for (uint step = 0u; step < CloudSumSteps; ++step) {
+        const float along = from + (float(step) + 0.5) * width;
+        PathVolumePlace place = PathVolumePlaceAt(chosen.ray, along);
+        PathCloudMedium cloud = (PathCloudMedium)0;
+        if (InsidePathSpan(chosen.ray.cloudRay.span, along)) {
+            cloud = PathCloudMediumAt(chosen.ray.start + chosen.ray.direction * along);
+        }
+
+        const float3 fogged = place.scattering;
+        AddPathCloud(place, cloud);
+        const float first = cloud.factors.x;
+        const float octaves = chosen.octaves > 1u ? first + first * first * first : 0.0;
+        const float3 across = exp(-0.5 * width * place.extinction);
+        answer.passed *= across;
+        answer.scattered += answer.passed * (place.scattering + cloud.scattering * octaves) * width;
+        answer.emitted += answer.passed * place.emission * width;
+        answer.held += answer.passed * cloud.extinction * width;
+        answer.fogged += answer.passed * fogged * width;
+        answer.passed *= across;
+        clouded += cloud.extinction * width;
+    }
+
+    answer.shadow = exp(-CloudShadowFactor * clouded);
+    return answer;
+}
+
+void WalkProbe(ProbeCloudCase chosen, uint number, uint lane) {
+    float3 sums[CloudRecordCount];
+    [unroll]
+    for (uint record = 0u; record < CloudRecordCount; ++record) {
+        sums[record] = float3(0.0, 0.0, 0.0);
+    }
+
+    ProbeCloudCase held = chosen;
+    held.ray.holds = PathTracingHoldsClouds;
+    PathCloudOctaves = chosen.octaves;
+    [loop]
+    for (uint step = 0u; step < CloudSamplesPerLane; ++step) {
+        const uint4 seed = uint4(lane, step, number, 0u);
+        const PathVolumeWalk walk = WalkPathVolumes(chosen.ray, chosen.reach, chosen.weight, true, seed);
+        const float random = UintToUnitFloat(HashPcg4D(uint4(step, lane, number, 77u)).x);
+        const PathVolumeTurn turn = ChoosePathVolumeTurn(walk, chosen.weight, walk.passed, random);
+        sums[0] += turn.scattered ? float3(0.0, 0.0, 0.0) : turn.weight;
+        sums[1] += turn.scattered ? turn.weight : float3(0.0, 0.0, 0.0);
+        sums[2] += walk.emitted;
+        sums[3] += PathCloudPassed(chosen.ray.clouds, chosen.ray.cloudRay, chosen.reach, CloudShadowFactor, 4096u,
+                                   uint4(lane, step, number + 16u, 0u));
+        const PathVolumeWalk covering = WalkPathVolumes(held.ray, held.reach, held.weight, true, seed);
+        sums[4] += covering.held;
+        sums[5] += covering.gathered;
+    }
+
+    [unroll]
+    for (uint index = 0u; index < CloudRecordCount; ++index) {
+        ProbeCloudSums[(number * CloudLaneCount + lane) * CloudRecordCount + index] = sums[index];
+    }
+}
+
+PathPhase ProbeCloudPhase() {
+    PathPhase phase = MakePathPhase(0.5);
+    phase.rayleigh = float3(0.1, 0.2, 0.3) * ProbeOne;
+    phase.cloud = float3(0.6, 0.5, 0.2);
+    phase.cloudG = float2(0.8, -0.3);
+    phase.cloudBlend = 0.4;
+    phase.cloudEven = 0.25;
+    phase.cloudShadow = 0.36;
+    return UnpackPathPhase(PackPathPhase(phase));
+}
+
+void ProbePhases(uint lane) {
+    const PathPhase phase = ProbeCloudPhase();
+    const float total = float(CloudLaneCount) * float(CloudSamplesPerLane);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float3 forward = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint step = 0u; step < CloudSamplesPerLane; ++step) {
+        const uint index = step * CloudLaneCount + lane;
+        const float2 random = float2((float(index) + 0.5) / total, float(reversebits(index)) * 2.3283064365e-10);
+        const float lobe = frac((float(index % 4096u) + 0.5) * 0.61803399);
+        const float3 direction = SamplePathPhase(phase, random, lobe);
+        const float cosine = -direction.z;
+        const float3 weight = EvaluatePathPhase(phase, cosine) / PathPhasePdf(phase, cosine);
+        sum += weight;
+        forward += weight * direction.z;
+    }
+
+    const uint first = (CloudCaseCount * CloudLaneCount + lane) * CloudRecordCount;
+    ProbeCloudSums[first] = sum;
+    ProbeCloudSums[first + 1u] = forward;
+}
+
+float3 ProbeCloudSum(uint row, uint record) {
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint lane = 0u; lane < CloudLaneCount; ++lane) {
+        sum += ProbeCloudSums[(row * CloudLaneCount + lane) * CloudRecordCount + record];
+    }
+
+    return sum / (float(CloudLaneCount) * float(CloudSamplesPerLane));
+}
+
+[numthreads(CloudLaneCount, CloudRowCount, 1)]
+void PathTracingCloudProbe(uint3 thread : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    ProbeOne = Probe.parameters.x;
+    const uint number = thread.y;
+    PathTracingRoot.pathTracingState = uint4(0u, 0u, PathTracingFog | PathTracingClouds, 0u);
+    PathTracingRoot.pathTracingSky = uint4(0u, 0u, 0u, 4096u);
+    if (index < CloudCellCount) {
+        const PathCloudCell cell = MeasurePathCloudCell(ProbeClouds(), index, CloudMapSamples);
+        ProbeCloudMap[index] = float3(cell.densest, cell.lowest, cell.highest);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    ProbeCloudCase chosen = (ProbeCloudCase)0;
+    [branch]
+    if (number < CloudCaseCount) {
+        chosen = ProbeCloudCaseOf(number);
+        WalkProbe(chosen, number, thread.x);
+    } else {
+        ProbePhases(thread.x);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    if (thread.x != 0u) {
+        return;
+    }
+
+    [branch]
+    if (number < CloudCaseCount) {
+        const ProbeCloudAnswer answer = IntegrateProbe(chosen);
+        const float3 expected[CloudRecordCount] = {answer.passed, answer.scattered, answer.emitted,
+                                                   answer.shadow, answer.held,      answer.fogged};
+        [loop]
+        for (uint record = 0u; record < CloudRecordCount; ++record) {
+            ProbeRecords[number * CloudRecordCount + record] =
+                asuint(float4(ProbeCloudSum(number, record) - expected[record], 0.0));
+        }
+    } else {
+        const PathPhase phase = ProbeCloudPhase();
+        const float inner = (1.0 - phase.cloudEven) * lerp(phase.cloudG.x, phase.cloudG.y, phase.cloudBlend);
+        const float3 forward = phase.cloud * inner + (1.0 - phase.rayleigh - phase.cloud) * phase.g;
+        const uint first = CloudCaseCount * CloudRecordCount;
+        ProbeRecords[first] = asuint(float4(ProbeCloudSum(number, 0u) - 1.0, 0.0));
+        ProbeRecords[first + 1u] = asuint(float4(ProbeCloudSum(number, 1u) - forward, 0.0));
+        ProbeRecords[first + 2u] =
+            asuint(float4(phase.cloudG - float2(0.8, -0.3), phase.cloudBlend - 0.4, phase.cloudShadow - 0.36));
+    }
+}

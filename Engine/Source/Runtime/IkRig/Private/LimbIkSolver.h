@@ -9,7 +9,7 @@
 namespace rocks {
 
 // 사슬의 끝을 목표에 닿게 한다(Docs/Design/IkRig 3.2절 — UE FIKRigLimbSolver).
-class LimbIkSolver final : public IkSolver {
+class ROCKS_IKRIG_API LimbIkSolver final : public IkSolver {
 public:
     LimbIkSolver(const LimbIkSettings& settings, Allocator& allocator) noexcept
         : settings_(settings), chain_(allocator) {

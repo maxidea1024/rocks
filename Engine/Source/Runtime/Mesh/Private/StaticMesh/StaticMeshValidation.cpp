@@ -1,8 +1,9 @@
 #include <Mesh/StaticMesh/StaticMeshCardsValidation.h>
 #include <Mesh/StaticMesh/StaticMeshDistanceFieldValidation.h>
-#include <Mesh/StaticMesh/StaticMeshPolyteValidation.h>
+#include <Mesh/Common/MeshPolyteValidation.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
 
+#include <Mesh/Common/MeshAliasTableData.h>
 #include <Mesh/Common/MeshCluster.h>
 
 #include "../Common/MeshRenderLodChecks.h"
@@ -44,6 +45,36 @@ Result<void> ValidateClusters(const StaticMeshRenderLod& lod, uint32 index, bool
                : mesh_render_checks::Corrupt(failure, MeshIssue::RenderStreamRange, index);
 }
 
+// 면적 가중 표다(Docs/Design/Plume 9.20.8절): 없거나, 섹션 표 하나와 섹션마다 삼각형 표가 있다.
+// 장치 없는 LOD(streams 거짓)는 비어 있어야 한다.
+Result<void> ValidateAreaSampling(const StaticMeshRenderLod& lod, uint32 index, bool streams,
+                                  MeshDiagnostic* failure) noexcept {
+    const StaticMeshAreaSampling& sampling = lod.areaWeightedSampling;
+    const usize sectionCount = lod.sections.Size();
+    if (!sampling.HasTables()) {
+        return IsValidMeshAliasTable(sampling.sections, 0)
+                   ? Result<void>::Success()
+                   : mesh_render_checks::Corrupt(failure, MeshIssue::RenderAreaSampling, index,
+                                                 sectionCount);
+    }
+
+    if (!streams || sampling.sectionTriangles.Size() != sectionCount ||
+        !IsValidMeshAliasTable(sampling.sections, sectionCount)) {
+        return mesh_render_checks::Corrupt(failure, MeshIssue::RenderAreaSampling, index,
+                                           sectionCount);
+    }
+
+    for (usize section = 0; section < sectionCount; ++section) {
+        if (!IsValidMeshAliasTable(sampling.sectionTriangles[section],
+                                   lod.sections[section].triangleCount)) {
+            return mesh_render_checks::Corrupt(failure, MeshIssue::RenderAreaSampling, index,
+                                               section);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> ValidateStaticMeshRenderData(const StaticMeshRenderData& renderData,
@@ -77,6 +108,10 @@ Result<void> ValidateStaticMeshRenderData(const StaticMeshRenderData& renderData
 
         if (auto clusters = ValidateClusters(lod, index, streams, failure); !clusters) {
             return clusters;
+        }
+
+        if (auto sampling = ValidateAreaSampling(lod, index, streams, failure); !sampling) {
+            return sampling;
         }
     }
 
@@ -116,7 +151,7 @@ Result<void> ValidateStaticMesh(const StaticMesh& mesh, const Package& package, 
 
     const usize sections =
         mesh.renderData.lods.IsEmpty() ? 0 : mesh.renderData.lods[0].sections.Size();
-    return ValidateStaticMeshPolyte(mesh.polyte, sections, meshFailure);
+    return ValidateMeshPolyte(mesh.polyte, sections, 0, meshFailure);
 }
 
 MeshBounds StaticMeshExtendedBounds(const StaticMesh& mesh) noexcept {

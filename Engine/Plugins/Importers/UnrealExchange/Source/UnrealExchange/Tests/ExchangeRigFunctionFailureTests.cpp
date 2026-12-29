@@ -2,7 +2,7 @@
 
 #include <Base/InitializerList.h>
 
-// 교환 Control Rig의 옮기지 못하는 함수를 보는 시험이다(Docs/Design/UnrealExchange 27.11절): 없는
+// 교환 Control Rig의 옮기지 못하는 함수를 보는 시험이다(Docs/Design/UnrealExchange 28.11절): 없는
 // 함수와 핀, 옮기지 못한 노드가 든 함수, Rocks에 없는 타입의 핀, 깨진 문서.
 using namespace rocks;
 using namespace rocks::exchange_test;

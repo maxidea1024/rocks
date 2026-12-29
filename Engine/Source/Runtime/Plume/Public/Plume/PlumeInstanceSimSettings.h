@@ -9,6 +9,7 @@
 
 namespace rocks {
 
+class IPlumeInstanceOwner;
 class PlumePortRuntime;
 
 // 시스템 인스턴스 하나의 실행 설정이다(Docs/Design/Plume/08-Simulation/
@@ -31,6 +32,11 @@ class PlumePortRuntime;
 // - systemAsset: 효과의 시스템 자산이다(UE SystemInstance->GetSystem() — Docs/Design/Plume/
 //   09-DataPorts/09.15-Pu8f4ExportPort.ko.md 9.15.5절). Export 포트가 handler에 넘긴다(비면
 //   전달이 Warning 뒤 건너뛴다). 효과 컴포넌트는 자기 시스템 참조의 asset을 넣는다.
+// - owner·ownerTag: 인스턴스를 가진 바깥과 그 바깥이 정한 값이다(Docs/Design/Plume/09-DataPorts/
+//   09.17-Pu8gEngineObjectPorts.ko.md 9.17.2절). 엔진 객체 포트가 World·소유 컴포넌트에 닿는
+//   길이다. 인스턴스 수명 동안 바뀌지 않는다(묶음을 옮기거나 ReInit해도 그대로). 바깥이 없으면
+//   null·0이다(PlumeSimulationHost 시험·도구). World 효과는 PlumeWorldSubsystem::AddEffect가
+//   채운다.
 //
 // 사용 예:
 //   PlumeInstanceSimSettings instanceSettings;
@@ -41,6 +47,7 @@ class PlumePortRuntime;
 //
 // 수명: userValues는 AddInstance 동안만 유효하면 된다(인스턴스 User 저장소에 복사한다). userPorts
 // 배열은 복사하고, 가리키는 실행 객체는 인스턴스가 제거되거나 다른 객체로 바뀔 때까지 살아야 한다.
+// owner는 인스턴스보다 오래 살아야 한다.
 struct PlumeInstanceSimSettings {
     int32 randomSeedOffset = 0;
     int32 warmupTickCount = -1;
@@ -50,6 +57,8 @@ struct PlumeInstanceSimSettings {
     Vec3d ownerVelocity = Vec3d::Zero();
     Span<const PlumePortRuntime* const> userPorts;
     AssetId systemAsset{};
+    const IPlumeInstanceOwner* owner = nullptr;
+    uint64 ownerTag = 0;
 };
 
 } // namespace rocks

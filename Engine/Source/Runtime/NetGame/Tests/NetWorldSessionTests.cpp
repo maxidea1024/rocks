@@ -46,7 +46,8 @@ TEST(NetWorldSession_ClientShowsTheServerWorld) {
     CHECK(ScoreOf(client, mine) == 39);
     REQUIRE(server.world->DestroyActor(early));
     REQUIRE(game.Settle());
-    CHECK((host.ClientReplication()->ObjectCount() == 1 && client.HasActor(mine)));
+    // 다른 하나는 GameState다.
+    CHECK((host.ClientReplication()->ObjectCount() == 2 && client.HasActor(mine)));
 
     host.Disconnect();
     REQUIRE(game.RunUntilOffline());
@@ -59,7 +60,7 @@ TEST(NetWorldSession_ClientShowsTheServerWorld) {
         [&]() noexcept { return host.State() == NetHostState::Playing && game.world.link != 0; }));
     REQUIRE(game.Settle());
     REQUIRE(host.ClientReplication() != nullptr);
-    CHECK(host.ClientReplication()->ObjectCount() == 1);
+    CHECK(host.ClientReplication()->ObjectCount() == 2);
     CHECK(ScoreOf(*game.table.Current(), game.Remote(late)) == 39);
 }
 
@@ -191,6 +192,7 @@ TEST(NetWorldSession_JoinsSurviveFailedAllocations) {
     Joined game;
     ServerWorld& server = game.world.server;
     const ObjectHandle actor = server.Spawn(ObjectTypeIdOf<ReplicatedActor>(), true);
+    (void)game.SpawnGameState();
     REQUIRE(game.table.Start());
     NetHost& host = game.table.Host();
     uint32 refused = 0;
@@ -299,7 +301,7 @@ TEST(NetWorldSession_HooksMayLeaveTheSession) {
             return game.table.Host().State() == NetHostState::Playing && game.world.link != 0;
         }));
         REQUIRE(game.Settle());
-        CHECK(game.table.Host().ClientReplication()->ObjectCount() == 2);
+        CHECK(game.table.Host().ClientReplication()->ObjectCount() == 3);
     }
 }
 

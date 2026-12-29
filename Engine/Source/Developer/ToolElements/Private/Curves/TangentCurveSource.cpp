@@ -107,7 +107,11 @@ TangentCurveSource::TangentCurveSource(Allocator& allocator, TangentCurve& curve
 }
 
 void TangentCurveSource::SetReadOnly(bool readOnly) noexcept {
-    readOnly_ = readOnly;
+    if (readOnly_ != readOnly) {
+        readOnly_ = readOnly;
+        // 화면이 고른 키의 숫자 칸과 메뉴를 다시 켜거나 끈다.
+        ++revision_;
+    }
 }
 
 const Text& TangentCurveSource::Name() const noexcept {

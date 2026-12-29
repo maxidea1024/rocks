@@ -16,6 +16,28 @@ struct RawClearRecord {
 
 } // namespace
 
+Result<GraphBufferView> UploadFloat4Table(RenderGraph& graph,
+                                          Span<const shader::ShaderFloat4> values,
+                                          const char* name) noexcept {
+    using Out = Result<GraphBufferView>;
+    const Span<const uint8> bytes = BytesOf(values);
+    graphics::BufferDesc desc;
+    desc.size = bytes.Size();
+    desc.usage = graphics::BufferUsage::ShaderRead;
+    auto buffer = graph.CreateBuffer(desc, name);
+    if (!buffer) {
+        return Out::Failure(buffer.Error());
+    }
+
+    if (auto uploaded = graph.UploadBuffer(buffer.Value(), bytes); !uploaded) {
+        return Out::Failure(uploaded.Error());
+    }
+
+    graphics::BufferViewDesc view;
+    view.format = graphics::PixelFormat::RGBA32Float;
+    return graph.CreateBufferView(buffer.Value(), view);
+}
+
 Result<void> AddRawClear(RenderGraph& graph, Span<const GraphBufferView> targets, uint32 value,
                          TraceScopeName& name, const char* what) noexcept {
     if (targets.IsEmpty() || targets.Size() > MaxRawClearTargets) {

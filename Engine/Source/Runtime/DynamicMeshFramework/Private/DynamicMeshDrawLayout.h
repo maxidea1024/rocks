@@ -21,11 +21,11 @@ struct DynamicMeshDrawSection {
 };
 
 // 삼각형마다 정점 셋을 둔 메시가 SceneMesh의 버퍼에 들어가는가다.
-bool FitsDrawBuffer(usize triangles, uint32 uvChannels) noexcept;
+ROCKS_DYNAMICMESHFRAMEWORK_API bool FitsDrawBuffer(usize triangles, uint32 uvChannels) noexcept;
 
 // 삼각형을 그리는 차례다. 삼각형마다 정점 셋을 차례로 놓으므로, 배치가 같으면 정점 값만 바꿔 다시
 // 그릴 수 있다. 삼각형의 정점이 바뀐 것(모서리 뒤집기)도 정점 값만 바뀐 것이다.
-class DynamicMeshDrawLayout {
+class ROCKS_DYNAMICMESHFRAMEWORK_API DynamicMeshDrawLayout {
 public:
     explicit DynamicMeshDrawLayout(Allocator& allocator) noexcept
         : triangles_(allocator), sections_(allocator) {

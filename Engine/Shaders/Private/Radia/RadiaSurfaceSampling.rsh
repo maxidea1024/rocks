@@ -174,6 +174,12 @@ void AddRadiaMeshCards(inout RadiaSurfaceSum sum, uint meshCards, float3 positio
     uint mask = RadiaDirectionMask(placed, localNormal.x > 0.0 ? 1u : 0u) |
                 RadiaDirectionMask(placed, localNormal.y > 0.0 ? 3u : 2u) |
                 RadiaDirectionMask(placed, localNormal.z > 0.0 ? 5u : 4u);
+    if (placed.heightfield) {
+        // 지형의 카드는 하나이고 지형의 모든 표면을 담는다. 위치로 거르지도 않는다: 맞은 자리는 전역 거리장의
+        // voxel만큼 어긋날 수 있고, 카드 밖의 자리는 가장자리의 texel을 읽는다.
+        mask = 1u;
+    }
+
     sum.hasCards = true;
     [loop]
     for (uint count = 0u; count < 32u && mask != 0u; ++count) {
@@ -181,8 +187,9 @@ void AddRadiaMeshCards(inout RadiaSurfaceSum sum, uint meshCards, float3 positio
         mask &= mask - 1u;
         const RadiaCardData card = LoadRadiaCard(cardIndex);
         const float3 cardPosition = RadiaMeshCardsToCard(card, localPosition);
-        const float facing = RadiaRotateToCard(card, localNormal).z;
-        if (card.visible && facing > 0.0 && all(abs(cardPosition) <= card.halfExtent + 0.5 * bias)) {
+        const float facing = card.heightfield ? 1.0 : RadiaRotateToCard(card, localNormal).z;
+        const bool inside = card.heightfield || all(abs(cardPosition) <= card.halfExtent + 0.5 * bias);
+        if (card.visible && facing > 0.0 && inside) {
             AddRadiaCard(sum, card, cardIndex, cardPosition, facing, bias, sampling);
         }
     }

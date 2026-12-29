@@ -11,7 +11,7 @@ namespace rocks {
 
 // 목표들이 본에서 벗어난 만큼 몸통 본을 옮기고 돌린다(Docs/Design/IkRig 3.5절 — UE
 // FIKRigBodyMoverSolver).
-class BodyMoverIkSolver final : public IkSolver {
+class ROCKS_IKRIG_API BodyMoverIkSolver final : public IkSolver {
 public:
     BodyMoverIkSolver(BodyMoverIkSettings&& settings, Allocator& allocator) noexcept
         : settings_(Move(settings)), goals_(allocator) {

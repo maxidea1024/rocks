@@ -63,6 +63,12 @@ struct BakeInstance {
     float emissiveBoost = 1.0f;
     // BakeScene::allocations 번호이거나 BakeNoAllocation이다.
     uint32 allocation = BakeNoAllocation;
+    // 이 인스턴스가 만든 볼륨 라이트맵 벽돌을 저장할 Level의 번호다. 0이 주 Level이고, 되돌릴 표는
+    // 추출 결과가 갖는다. 대개 인스턴스를 가진 Level이고, 저장할 에셋이 없는 Level이면 0이다.
+    uint32 level = 0;
+    // 이 LOD가 받을 수 있는 라이트맵의 한 변(texel)이다. 받을 수 없으면 0이다. 굽기 집합 밖이라
+    // 할당이 없는 인스턴스에도 있다. 볼륨 라이트맵의 벽돌이 굽기 집합에 따라 달라지지 않게 한다.
+    uint32 lightmapResolution = 0;
 
     friend constexpr bool operator==(const BakeInstance&, const BakeInstance&) noexcept = default;
 };

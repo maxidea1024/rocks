@@ -362,6 +362,33 @@ TEST(NodeGraph_MutatorConnectReplaceAndConvert) {
     REQUIRE(m.mutator.Undo(TestSource, patch.Value()));
     CHECK(SameBytes(m.Bytes(), before));
 
+    // 찬 입력(Add.A ← ParamB)은 기존 간선을 빼고 변환 노드로 잇는다. 되돌리기도 한 번이다.
+    GraphCommandList replacing(env.allocator);
+    REQUIRE(
+        replacing.Connect(SampleMain, MakeEdge(SampleParamA, env.pinValue, SampleAdd, env.pinA)));
+    const Kind replacingKinds[] = {Kind::NodeAdded, Kind::EdgeRemoved, Kind::EdgeAdded,
+                                   Kind::EdgeAdded};
+    CHECK(RoundTrip(m, replacing, Kinds(replacingKinds), true));
+    const GraphReadView view(m.sample.document, env.registry);
+    const auto sourceOf = [&](Guid node, Name pin) noexcept {
+        Guid source;
+        uint32 count = 0;
+        for (const GraphEdge& edge : view.EdgesInto(m.sample.Main(), node)) {
+            if (edge.toPin == pin) {
+                source = edge.fromNode;
+                ++count;
+            }
+        }
+
+        return count == 1 ? view.FindNode(m.sample.Main(), source) : nullptr;
+    };
+    const GraphNode* converter = sourceOf(SampleAdd, env.pinA);
+    REQUIRE(converter != nullptr);
+    CHECK(converter->type == env.typeConvert);
+    const GraphNode* source = sourceOf(converter->id, env.pinIn);
+    REQUIRE(source != nullptr);
+    CHECK(source->id == SampleParamA);
+
     // 변환 종류가 없거나 속성이 있는 종류면 거부한다.
     env.schema.conversionType = env.typeUnknown;
     CHECK(Rejects(m, convert, GraphCommandReason::ConversionInvalid));

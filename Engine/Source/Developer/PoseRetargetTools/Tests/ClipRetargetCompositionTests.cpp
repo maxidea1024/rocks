@@ -8,6 +8,7 @@
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Tests/ClipTestSupport.h>
+#include <Animation/Tests/EventSettingsTestSupport.h>
 #include <AssetDatabase/ImportRecord.h>
 #include <Base/InitializerList.h>
 #include <IkRig/IkRig.generated.h>
@@ -46,6 +47,8 @@ struct FieldComparer {
             for (usize index = 0; index < value.Size(); ++index) {
                 CHECK(clip_test::SameCurve(value[index], other[index]));
             }
+        } else if constexpr (IsSameV<T, Array<ClipEvent>>) {
+            CHECK(clip_test::SameEvents(value.View(), other.View()));
         } else if constexpr (IsSameV<T, AnimationCompositionBlend>) {
             CHECK(value.time == other.time && value.easing == other.easing);
             CHECK(value.mode == other.mode && value.boneProfile == other.boneProfile);
@@ -76,6 +79,9 @@ void FillSettings(ClipRetargetBatchScene& scene, AnimationComposition& compositi
     event.type = name("Window");
     event.immediate = true;
     event.triggerChance = 0.5f;
+    scene.ready =
+        scene.ready && event_settings_test::RegisterSettings(scene.assets.env.modules) &&
+        event_settings_test::AddAim(scene.assets.env.types, scene.Memory(), event, name("Door"));
     ClipCurve curve(scene.Memory());
     curve.name = name("smile");
     scene.ready = scene.ready && curve.curve.TryAddKey(0.0f, 0.25f).IsOk() &&
@@ -168,6 +174,8 @@ TEST(ClipRetargetComposition_ChangesOnlyTheReferences) {
     FieldComparer comparer{*source, *made};
     GeneratedType<AnimationComposition>::VisitFields(*source, comparer);
     CHECK(comparer.compared != 0);
+    REQUIRE(made->events.Size() == 1);
+    CHECK(event_settings_test::HasAim(made->events[0].settings, scene.assets.Intern("Door")));
 
     // 원본은 그대로다.
     const auto* const kept = project.Asset<AnimationComposition>("/Game/Anims/Attack");

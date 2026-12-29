@@ -11,6 +11,7 @@
 #include <Object/SoftObjectRef.h>
 #include <World/Materials/RenderMaterialScene.h>
 #include <World/Materials/SceneMaterialRef.h>
+#include <World/Physics/TriangleMaterialMask.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <WorldIntegration/Meshes/SceneMesh.h>
 
@@ -56,8 +57,8 @@ public:
     explicit MeshComponent(Allocator& allocator) noexcept
         : PrimitiveComponent(allocator), overrideMaterials_(allocator), overlayMaterial_(allocator),
           materialSlotsOverlayMaterial_(allocator), overrideSlotMaterials_(allocator),
-          overrideSlotStates_(allocator), runtimeMaterials_(allocator),
-          overrideSlotRequests_(allocator) {
+          overrideSlotMasks_(allocator), overrideSlotStates_(allocator),
+          runtimeMaterials_(allocator), overrideSlotRequests_(allocator) {
         castShadow_ = true;
         useAsOccluder_ = true;
         // UE MeshComponent.cpp:32 bCanEverAffectNavigation = true.
@@ -243,12 +244,24 @@ public:
     // 받지 않았거나 로드에 실패했으면 nullptr이고 메시 슬롯 머티리얼을 쓴다, UE GetMaterial).
     const BodyMaterial* OverrideSlotBodyMaterial(usize index) const noexcept;
 
+    // override 슬롯 index 머티리얼의 물리 재질 마스크다(PhysicsModule 14.8절). 머티리얼을 받지
+    // 않았거나 마스크가 없으면 null이다.
+    SharedPtr<const TriangleMaterialMask> OverrideSlotMaterialMask(usize index) const noexcept;
+
     // 준비 통지가 override 슬롯 index의 물리 재질 값을 넣는다(성공이면 material — 머티리얼에 물리
-    // 재질이 없으면 기본 재질 값, 로드·해석 실패면 nullptr). 오류: index가 범위 밖이거나
-    // requested가 지금 override(경로 없는 대표 에셋)와 다름(InvalidArgument — 늦은 옛 요청, 값
-    // 유지), 범위 밖 값(InvalidArgument).
+    // 재질이 없으면 기본 재질 값, 로드·해석 실패면 nullptr). mask는 그 머티리얼의 물리 재질
+    // 마스크다(없으면 null). 오류: index가 범위 밖이거나 requested가 지금 override(경로 없는 대표
+    // 에셋)와 다름(InvalidArgument — 늦은 옛 요청, 값 유지), 범위 밖 값(InvalidArgument).
     Result<void> ApplyOverrideMaterialPhysics(usize index, AssetId requested,
-                                              const BodyMaterial* material) noexcept;
+                                              const BodyMaterial* material,
+                                              SharedPtr<const TriangleMaterialMask> mask =
+                                                  SharedPtr<const TriangleMaterialMask>()) noexcept;
+
+    // 머티리얼의 물리 재질 마스크를 쓰는 컴포넌트인지다. 거짓이면 override 머티리얼의 마스크를 읽지
+    // 않는다. 기본은 거짓이다(정적 메시 계열만 쓴다).
+    virtual bool UsesMaterialMasks() const noexcept {
+        return false;
+    }
 
     // override 머티리얼 요청이 통지를 기다리는지다(World 밖·등록 전이면 거짓).
     bool IsMaterialLoadPending() const noexcept;
@@ -399,6 +412,7 @@ private:
     // override 슬롯마다의 물리 재질 값과 상태다(실행 상태 — 상태 값은 MeshComponent.cpp
     // MaterialSlotState).
     ROCKS_NATIVE() Array<BodyMaterial> overrideSlotMaterials_;
+    ROCKS_NATIVE() Array<SharedPtr<const TriangleMaterialMask>> overrideSlotMasks_;
     ROCKS_NATIVE() Array<uint8> overrideSlotStates_;
     // 슬롯마다의 런타임 머티리얼이다(실행 상태 — null 번호면 없음, 사용자를 잡았다).
     ROCKS_NATIVE() Array<RuntimeMaterialId> runtimeMaterials_;

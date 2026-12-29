@@ -528,6 +528,21 @@ TEST(ShadowSetup_AtlasPacking) {
               views[index].tileResolution < 1024);
     }
 
+    // spot 하나의 두 타일(이동 물체, 구운 물체)도 함께 뺀다. 하나로 센다.
+    constexpr uint32 FullTile = render::ShadowAtlasMinSize;
+    Array<ShadowViewSetup> split(Allocator_());
+    for (const uint32 row : {1u, 2u, 2u}) {
+        REQUIRE(split.TryPushBack(render::MakeSpotShadow(LocalLight(render::RenderLightKind::Spot),
+                                                         row, FullTile - 2 * render::ShadowBorder,
+                                                         1.0f, settings)));
+    }
+
+    split[2].casters = render::ShadowCasterSet::Baked;
+    auto dropped = render::PackShadowAtlas(Allocator_(), split.View(), FullTile, FullTile);
+    REQUIRE(dropped);
+    CHECK(dropped.Value().dropped == 1 && dropped.Value().demoted == 0);
+    CHECK(split[0].placed && !split[1].placed && !split[2].placed);
+
     // 넉넉하면 최소 크기(1024) atlas다.
     Array<ShadowViewSetup> one(Allocator_());
     REQUIRE(one.TryPushBack(
@@ -720,6 +735,11 @@ TEST(ShadowSetup_ShadowCacheProjection) {
     b = a;
     b.viewIndex = 1;
     CHECK(!render::SameShadowCacheProjection(a, b));
+    // 같은 투영의 움직이는 물체 타일과 구운 물체 타일은 항목이 다르다(30.6.6절).
+    b = a;
+    b.casters = render::ShadowCasterSet::Baked;
+    CHECK(!render::SameShadowCacheKey(a, b));
+    CHECK(!render::SameShadowCacheProjection(a, b));
     // local은 투영이 달라도 호환이다(같은 프레임 Refresh).
     b = a;
     b.axisZ = Vec3d(0.0, 1.0, 0.0);
@@ -758,6 +778,28 @@ TEST(ShadowSetup_CsmCacheProjection) {
     b = a;
     b.viewIndex = 1;
     CHECK(!render::ShadowCacheProjectionCompatible(a, b));
+}
+
+// 물체가 받는 정적 그림자는 물체 구가 CSM이 사라지기 시작하는 거리 − 200보다 멀리 닿을 때만
+// 만든다(UE ShadowSetup.cpp:3605–3612).
+TEST(ShadowSetup_NeedsPreshadow) {
+    constexpr double Radius = 50.0;
+    const render::RenderView view = PerspectiveView(Vec3d(100.0, 0.0, 0.0), 0.0);
+    render::ShadowDistanceFade fade;
+    // 1000에서 사라지기 시작한다.
+    fade.scale = 0.01;
+    fade.offset = -10.0;
+    const auto needs = [&](double distance) noexcept {
+        return render::NeedsPreshadow(view, fade, Vec3d(100.0 + distance, 0.0, 0.0), Radius);
+    };
+    CHECK(!needs(700.0));
+    CHECK(!needs(749.0));
+    CHECK(needs(751.0));
+    CHECK(needs(5000.0));
+    // CSM이 없으면 언제나 만든다.
+    fade.scale = 0.0;
+    fade.offset = 1.0;
+    CHECK(needs(0.0));
 }
 
 } // namespace shadow_setup_tests_file

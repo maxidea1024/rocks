@@ -5,7 +5,7 @@
 class FRocksJsonWriter;
 class UScriptStruct;
 
-// 변수와 핀에 나온 구조와 열거형의 표를 쓴다(UnrealExchange 27.3절 types). 구조의 칸의 타입과 열거자의 수는 값의 덤프에 없어, 이것이
+// 변수와 핀에 나온 구조와 열거형의 표를 쓴다(UnrealExchange 28.3절 types). 구조의 칸의 타입과 열거자의 수는 값의 덤프에 없어, 이것이
 // 없으면 Rocks가 구조를 칸으로 펼치지 못한다.
 //
 //   FRocksRigTypeTable Types;

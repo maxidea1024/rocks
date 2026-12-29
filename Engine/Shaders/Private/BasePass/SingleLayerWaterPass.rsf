@@ -6,6 +6,10 @@
 // 반사는 합성 pass(RS9d3c)가 더한다. 물 없는 장면은 scene 공급 칸(sceneDepth·sceneColorCopy)이다. 정점 구름
 // 그림자(44.5d절 VC4b3b — UE NEEDS_BASEPASS_CLOUD_SHADOW_INTERPOLATOR)는 VS가 대표 directional 광원의 맵을
 // 표본해 tangentToWorld0.w로 넘기고 PS가 그 광원 직접광과 물 부피 조명의 해 그림자에 곱한다(상수 표지가 꺼져 있으면 1).
+//
+// 퍼뮤테이션 STATIC_LIGHTING_POLICY(30.7.5절 RS7e5b)가 "없음"이 아니면 구운 확산을 머티리얼 확산에, 그 조도를 물 부피
+// 조명의 환경 조도에 더하고, 직접광과 해 그림자가 구운 mask를 받는다. GBuffer에는 정적 조명 표지를 남기지 않는다. 조명
+// pass가 물 화소를 다시 조명하지 않는다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -14,13 +18,27 @@
 #define SKY_LIGHTING_PREINTEGRATED_GF forwardLight_preintegratedGf
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+// 가상 텍스처의 피드백을 덧그리는 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 이 pass가 깊이를 쓰므로 자르는
+// 머티리얼은 이른 깊이 시험을 켤 수 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 2
+#define MATERIAL_PASS_NEEDS_LATE_DEPTH MATERIAL_USES_OPACITY_MASK
+#include "/Engine/Shared/StaticLightingPolicy.h"
+#ifndef STATIC_LIGHTING_POLICY
+#define STATIC_LIGHTING_POLICY STATIC_LIGHTING_POLICY_NONE
+#endif
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #define DIRECT_LIGHTING_CLOUD_SHADOW 2
 #include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #define FORWARD_OBJECT_SHADOW_RECEIVER ObjectShadowReceiverInset
+// 이 정책의 화소가 갖는 정적 조명 표지다(StaticLighting/StaticLightingMarks.rsh).
+#define FORWARD_STATIC_LIGHTING_MARKS StaticLightingPolicyMarks(MaterialPassInstance.flags)
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+#include "/Engine/Private/BasePass/BasePassStaticLighting.rsh"
+#endif
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Shading/AmbientOcclusion.rsh"
 #include "/Engine/Private/Shading/SingleLayerWater.rsh"
 
@@ -38,9 +56,39 @@ struct WaterShadedSurface {
     SurfaceAttributes surface;
 };
 
-// 주 directional 광원(forward 광원 목록 첫 directional — UE View.DirectionalLightColor·Direction)이다.
-void WaterMainDirectionalLight(MaterialInputs inputs, SurfaceAttributes surface, out float3 illuminance,
-                               out float3 direction, out float shadow) {
+// 구운 조명이 이 화소에 주는 값이다. 정책이 없으면 빛 0, 그림자 1이다.
+struct WaterBakedLighting {
+    float3 diffuse;
+    // 확산 색을 곱하기 전의 조도 ÷ π와 그 휘도다.
+    float3 frontIrradiance;
+    float irradiance;
+    float4 staticShadows;
+};
+
+WaterBakedLighting EvaluateWaterBakedLighting(VertexInputVaryings varyings, MaterialInputs inputs,
+                                              SurfaceAttributes surface, ShadingParameters shading) {
+    WaterBakedLighting baked;
+    baked.diffuse = float3(0.0, 0.0, 0.0);
+    baked.frontIrradiance = float3(0.0, 0.0, 0.0);
+    baked.irradiance = 0.0;
+    baked.staticShadows = float4(1.0, 1.0, 1.0, 1.0);
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    const StaticLightingSource source = BasePassStaticLightingSource(varyings, inputs);
+    const StaticSurfaceLighting lighting =
+        EvaluateStaticLighting(shading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector,
+                              saturate(surface.ambientOcclusion), source);
+    baked.diffuse = lighting.diffuse;
+    baked.frontIrradiance = lighting.frontIrradiance;
+    baked.irradiance = lighting.irradiance;
+    baked.staticShadows = SampleStaticShadows(source);
+#endif
+    return baked;
+}
+
+// 주 directional 광원(forward 광원 목록 첫 directional — UE View.DirectionalLightColor·Direction)이다. shading은 정적
+// 조명 표지와 구운 mask를 담은 값이다.
+void WaterMainDirectionalLight(MaterialInputs inputs, SurfaceAttributes surface, ShadingParameters shading,
+                               out float3 illuminance, out float3 direction, out float shadow) {
     illuminance = float3(0.0, 0.0, 0.0);
     direction = float3(0.0, 0.0, 1.0);
     shadow = 1.0;
@@ -53,14 +101,15 @@ void WaterMainDirectionalLight(MaterialInputs inputs, SurfaceAttributes surface,
             ForwardSubsurfaceProfileTransmission(MakeShadingParameters(surface), P, N);
         illuminance = light.color;
         direction = light.direction;
-        shadow = ForwardLightShadowFiltered(light, P, N, viewDepth, saturate(dot(N, light.direction)), 0.0,
-                                            transmission, false, true, ObjectShadowReceiverInset)
+        shadow = ForwardLightShadowTerms(light, P, N, viewDepth, saturate(dot(N, light.direction)), 0.0, transmission,
+                                         false, true, ObjectShadowReceiverInset,
+                                         EvaluateForwardStaticShadow(light, shading, viewDepth))
                      .x;
     }
 }
 
 // cloudShadow는 대표 directional 광원의 정점 구름 그림자(보간 값)다.
-WaterShadedSurface ShadeWater(MaterialInputs inputs, float cloudShadow) {
+WaterShadedSurface ShadeWater(VertexInputVaryings varyings, MaterialInputs inputs, float cloudShadow) {
     MeshPassClipMask(inputs);
     SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
     ApplyViewModeSurface(surface);
@@ -68,8 +117,13 @@ WaterShadedSurface ShadeWater(MaterialInputs inputs, float cloudShadow) {
     // 불투명이어도 컴파일한다, Material.cpp:253)다. 불투명 머티리얼의 Opacity 진입점은 비활성이라 표면
     // opacity 칸을 읽는다.
     const float coverage = saturate(surface.opacity);
-    const LightingSplit direct = ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow);
-    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
+    ShadingParameters bakedShading = ForwardShadingParameters(inputs, surface);
+    const WaterBakedLighting baked = EvaluateWaterBakedLighting(varyings, inputs, surface, bakedShading);
+    bakedShading.staticShadows = baked.staticShadows;
+    const LightingSplit direct =
+        ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow, baked.staticShadows);
+    const LightingSplit sky =
+        ForwardSkyLightSplit(inputs, surface, baked.irradiance, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     const ShadingParameters shading = MakeViewShadingParameters(surface);
     const float3 N = inputs.pixelNormal;
     const float3 V = inputs.cameraVector;
@@ -82,13 +136,16 @@ WaterShadedSurface ShadeWater(MaterialInputs inputs, float cloudShadow) {
     water.specular = saturate(surface.specular);
     EvaluateMaterialSingleLayerWater(inputs, water.scattering, water.absorption, water.phaseG,
                                      water.colorScaleBehindWater);
-    WaterMainDirectionalLight(inputs, surface, water.sunIlluminance, water.sunDirection, water.sunShadow);
+    WaterMainDirectionalLight(inputs, surface, bakedShading, water.sunIlluminance, water.sunDirection, water.sunShadow);
     // 물 부피 조명의 해 그림자에도 곱한다(UE BasePassPixelShader.usf:1734 DirectionalLightShadow ×
     // DirectionalLightCloudShadow).
     water.sunShadow *= cloudShadow;
-    // UE WaterDiffuseIndirectIlluminance = sky SH 확산 휘도 × π다.
-    water.ambientIlluminance = SkyLightingDiffusePresent(false) ? SkyLightingShDiffuse(N) * skyLightColor.rgb * Pi
-                                                    : float3(0.0, 0.0, 0.0);
+    // UE WaterDiffuseIndirectIlluminance = (sky SH 확산 휘도 + 구운 휘도) × π다. 정책이 하늘을 더한 화소는 구운 쪽에만
+    // 있다.
+    const float3 skyIrradiance = SkyLightingDiffusePresent(bakedShading.hasBakedSkyDiffuse)
+                                     ? SkyLightingShDiffuse(N) * skyLightColor.rgb
+                                     : float3(0.0, 0.0, 0.0);
+    water.ambientIlluminance = (skyIrradiance + baked.frontIrradiance) * Pi;
     water.envBrdf = SkyLightingEnvBrdf(shading.f0, shading.roughness, max(0.0, dot(N, V)));
     water.waterVisibility = 1.0 - coverage;
     // 굴절 offset(UE ComputeBufferUVDistortion — IOR은 specular의 IOR, 굴절 clip 없음)이다.
@@ -98,50 +155,68 @@ WaterShadedSurface ShadeWater(MaterialInputs inputs, float cloudShadow) {
     water.refractionDepthBias = DistortionDepthBias();
     WaterShadedSurface result;
     result.surface = surface;
-    result.color = (direct.diffuse + sky.diffuse) * coverage + direct.specular + surface.emissive +
+    result.color = (direct.diffuse + sky.diffuse + baked.diffuse) * coverage + direct.specular + surface.emissive +
                    EvaluateWaterVolumeLighting(water);
     result.skySpecular = sky.specular;
     return result;
 }
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 void SingleLayerWaterForwardPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                                   out float4 sceneColor : SV_Target0) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
-    const WaterShadedSurface shaded = ShadeWater(inputs, varyings.tangentToWorld0.w);
+    const WaterShadedSurface shaded = ShadeWater(varyings, inputs, varyings.tangentToWorld0.w);
     // forward 렌더러는 물 pass가 반사(IBL)를 더한다(UE BasePassPixelShader.usf:1498 — !SLW || FORWARD_SHADING).
     sceneColor = float4((shaded.color + shaded.skySpecular) * preExposure, 0.0);
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 조명 대신 읽은 페이지의 색이다.
+    if (IsVirtualTextureViewMode()) {
+        sceneColor = float4(MaterialVirtualTextureViewColor() * preExposure, 0.0);
+    }
+
     // holdout(46.8절 HO5 — UE 물도 불투명 base pass holdout, BasePassPixelShader.usf:2598–2630)이다.
     if (MeshPassPrimitiveAlphaHoldout()) {
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);
     }
+
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
 }
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 void SingleLayerWaterGBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
                                   out float4 sceneColor : SV_Target0, out float4 gbufferA : SV_Target1,
                                   out float4 gbufferB : SV_Target2, out float4 gbufferC : SV_Target3) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
-    const WaterShadedSurface shaded = ShadeWater(inputs, varyings.tangentToWorld0.w);
+    const WaterShadedSurface shaded = ShadeWater(varyings, inputs, varyings.tangentToWorld0.w);
     sceneColor = float4(shaded.color * preExposure, 0.0);
     const SurfaceAttributes surface = shaded.surface;
     GBufferData data;
-    data.staticLighting = false;
+    data.staticLightingMarks = 0u;
     data.normal = inputs.pixelNormal;
     data.baseColor = surface.baseColor;
     data.metallic = GBufferStoredMetallic(surface);
     data.specular = GBufferStoredSpecular(surface);
     data.roughness = surface.roughness;
     data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
+    // 물의 합성은 간접 조도를 쓰지 않는다(UE SingleLayerWaterComposite.usf도 0이다).
+    data.indirectIrradiance = 0.0;
     data.shadingModel = surface.shadingModel;
     data.perObjectData = 0.0;
     data.customData = float4(0.0, 0.0, 0.0, 0.0);
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 읽은 페이지의 색이고 물 합성을 건너뛴다.
+    if (IsVirtualTextureViewMode()) {
+        sceneColor = float4(MaterialVirtualTextureViewColor() * preExposure, 0.0);
+        data.shadingModel = ShadingModelUnlit;
+    }
+
     // holdout(46.8절 HO5)은 장면 색 (0, 0, 0, 1)·GBuffer Unlit이다(물 합성이 SingleLayerWater
     // shading model만 읽으므로 건너뛴다 — UE GBuffer 0과 같다).
     if (MeshPassPrimitiveAlphaHoldout()) {
         sceneColor = float4(0.0, 0.0, 0.0, 1.0);
         data.shadingModel = ShadingModelUnlit;
     }
-    const GBufferTargets targets = EncodeGBuffer(data);
+    const GBufferTargets targets = EncodeGBuffer(data, ViewGBufferOcclusion());
     gbufferA = targets.a;
     gbufferB = targets.b;
     gbufferC = targets.c;
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
 }

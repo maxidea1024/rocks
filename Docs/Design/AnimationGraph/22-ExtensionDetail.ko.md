@@ -14,7 +14,7 @@
 
 ```cpp
 struct AnimationNodeAssetField {
-    // 속성 struct에서 에셋의 id를 담은 Guid 필드다.
+    // 속성 struct에서 에셋의 id를 담은 AssetId 필드다. 편집기가 고르게 하려면 Edit과 AllowedTypes를 적는다.
     StringView field;
     // 고를 수 있는 에셋의 타입이다. 파생 타입은 받지 않는다.
     TypeId (*assetType)() noexcept = nullptr;
@@ -23,7 +23,7 @@ struct AnimationNodeAssetField {
 };
 ```
 
-- 참조의 종류는 `AnimationReferenceKind::NodeAsset`(4) 하나다. 에셋은 그래프의 `nodeAssets` 배열에 다른 배열과 같은 규칙으로 들어간다(id 순, 겹치지 않음). 프로그램에는 번호와 id만 적히므로 형식의 버전은 그대로고, 옛 프로그램도 읽힌다.
+- 참조의 종류는 `AnimationReferenceKind::NodeAsset`(4) 하나다. 에셋은 그래프의 `nodeAssets` 배열에 다른 배열과 같은 규칙으로 들어간다(id 순, 겹치지 않음). 엔진 종류의 배열에 있는 에셋이 `nodeAssets`에 또 있는 것은 된다. 커브 노드와 다른 모듈의 노드가 같은 커브를 고른 그래프다. 프로그램에는 번호와 id만 적히므로 형식의 버전은 그대로고, 옛 프로그램도 읽힌다.
 - 참조를 모으는 일은 `assetFields`만으로 된다. 노드가 `collectReferences`를 따로 적으면 둘 다 모은다(가중의 사용자 곡선처럼 엔진 종류의 참조).
 - 에셋 하나의 실행 자료는 하나다. 그래서 타입이 같은 칸은 노드가 달라도 `read`가 같아야 하고, 다르면 등록이 `InvalidArgument`로 실패한다. 파생 타입을 받지 않는 것도 같은 까닭이다. 받으면 바탕을 고르는 칸과 파생을 고르는 칸 가운데 어느 `read`를 쓸지 정할 수 없다.
 - **타입 검사는 세 번 한다.**

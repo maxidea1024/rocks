@@ -79,6 +79,11 @@ struct GraphBench {
         desc.width = size;
         desc.height = size;
         desc.usage = graphics::TextureUsage::RenderTarget;
+        return ExternalTexture(desc);
+    }
+
+    // desc의 텍스처로 같은 일을 한다.
+    RenderHandle ExternalTexture(const graphics::TextureDesc& desc) noexcept {
         auto created = device.CreateTexture(desc, {});
         auto reserved = handles.Reserve(RenderResourceKind::Texture);
         if (!created || !reserved || !handles.BindTexture(reserved.Value(), created.Value())) {

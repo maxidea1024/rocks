@@ -42,6 +42,7 @@ public sealed class EditorMesh : EngineModuleRules
     // Find/Replace (section 17.12 MX9h2): AnimationTools (name matching and the name tags of curves, notifies and sync markers).
     // Find/Replace changes (section 17.12 MX9h3): EditorMaterial (renaming and removing material parameters through the graph session of the
     // material editor).
+    // LOD Group row (Docs/Design/MeshAnimationAssets section 5.8.4 MA10b): TargetProfiles (the LOD group table of the host profile).
     // The later stages add their own dependencies (section 6.2 item 2).
     protected override string[] PrivateDependencies =>
     [
@@ -49,6 +50,7 @@ public sealed class EditorMesh : EngineModuleRules
         "Localization", "Inspector", "EditorBackend", "MeshTools", "MeshSource", "AssetRuntime", "AssetDatabase",
         "Material", "Config", "ReflectionText", "AssetCooker", "MaterialCook", "MaterialSchema", "NodeGraph", "Texture",
         "EditorViewport", "EditorMaterial", "World", "WorldIntegration", "PlatformBase", "PlatformWindow", "Animation",
-        "AnimationTools", "SettingsEditor", "RenderData", "PhysicsAssets", "Collision", "Task", "EngineAssets", "GraphicsTypes"
+        "AnimationTools", "SettingsEditor", "RenderData", "PhysicsAssets", "Collision", "Task", "EngineAssets", "GraphicsTypes",
+        "TargetProfiles"
     ];
 }

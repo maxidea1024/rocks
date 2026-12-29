@@ -12,7 +12,7 @@
 namespace rocks {
 
 // 본을 다른 본에 맞춘다(Docs/Design/PoseRetarget 4.3절 — UE FIKRetargetPinBoneOp).
-class PinBoneStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API PinBoneStep final : public RetargetStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetStep>> Make(const PinBoneSettings& settings,

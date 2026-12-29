@@ -12,7 +12,7 @@
 namespace rocks::commandlet_host {
 
 // clip-retarget이 옮길 에셋이다. 같은 에셋은 한 번만 있다.
-class ClipRetargetSources {
+class ROCKS_POSERETARGETCOMMANDLETS_API ClipRetargetSources {
 public:
     explicit ClipRetargetSources(Allocator& allocator) noexcept;
 

@@ -4,6 +4,7 @@
 #include "WorldStreamingNames.h"
 #include "WorldStreamingTrace.h"
 
+#include <Core/Text/StringBuilder.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -118,6 +119,10 @@ Result<void> WorldStreamingSubsystem::Initialize(World& world) noexcept {
     }
 
     if (added) {
+        added = world.AddLoadQuery(&IsLoadSettled, this);
+    }
+
+    if (added) {
         added = AddDumpCommand(world);
     }
 
@@ -133,6 +138,7 @@ Result<void> WorldStreamingSubsystem::Initialize(World& world) noexcept {
 void WorldStreamingSubsystem::Detach(World& world) noexcept {
     RemoveDumpCommand(world);
     // 달지 못한 것을 떼면 NotFound이고 아무 일도 없다.
+    (void)world.RemoveLoadQuery(&IsLoadSettled, this);
     (void)world.RemoveLevelReloader(&OnReload, this);
     (void)world.RemoveRegenerationPrepareListener(&OnRegenerationPrepare, this);
     (void)world.RemoveLevelListener(&OnLevelChanged, this);
@@ -564,10 +570,19 @@ Result<bool> WorldStreamingSubsystem::IsAllStreamingCompleted() const noexcept {
         return Result<bool>::Success(false);
     }
 
+    StreamingCellSelection selection(*allocator_);
+    if (auto selected = ChooseNow(selection); !selected) {
+        return Result<bool>::Failure(selected.Error());
+    }
+
+    return Result<bool>::Success(HasReached(selection));
+}
+
+Result<void> WorldStreamingSubsystem::ChooseNow(StreamingCellSelection& selection) const noexcept {
     Array<StreamingSource> sources(*allocator_);
     if (mode_ == WorldStreamingMode::BySources) {
         if (auto collected = world_->CollectStreamingSources(sources); !collected) {
-            return Result<bool>::Failure(collected.Error());
+            return collected;
         }
 
         for (usize index = sources.Size(); index > 0; --index) {
@@ -577,12 +592,74 @@ Result<bool> WorldStreamingSubsystem::IsAllStreamingCompleted() const noexcept {
         }
     }
 
+    return Choose(selection, sources.View());
+}
+
+Result<bool> WorldStreamingSubsystem::HasSettled(StringBuilderBase* waiting) const noexcept {
+    if (stopping_ || state_ == WorldStreamingState::Starting) {
+        if (waiting != nullptr) {
+            waiting->Append("the streaming settings of the map");
+        }
+
+        return Result<bool>::Success(false);
+    }
+
+    // 스트리밍하지 않는 맵이거나 시작하지 못한 맵이다. 뒤의 것은 이미 Error를 남겼다.
+    if (state_ != WorldStreamingState::Running) {
+        return Result<bool>::Success(true);
+    }
+
+    if (world_->StreamingMode() != mode_) {
+        return Result<bool>::Success(false);
+    }
+
     StreamingCellSelection selection(*allocator_);
-    if (auto selected = Choose(selection, sources.View()); !selected) {
+    if (auto selected = ChooseNow(selection); !selected) {
         return Result<bool>::Failure(selected.Error());
     }
 
-    return Result<bool>::Success(HasReached(selection));
+    const bool unfinished = HasUnfinishedCells(selection);
+    if (unfinished && waiting != nullptr) {
+        AppendUnfinishedCells(selection, *waiting);
+    }
+
+    return Result<bool>::Success(!unfinished);
+}
+
+void WorldStreamingSubsystem::AppendUnfinishedCells(const StreamingCellSelection& selection,
+                                                    StringBuilderBase& out) const noexcept {
+    constexpr uint32 MaxNames = 3;
+    uint32 count = 0;
+    for (const uint32 cell : selection.Order()) {
+        if (!IsUnfinished(selection, cell)) {
+            continue;
+        }
+
+        if (count < MaxNames) {
+            out.Append(count == 0 ? "streaming cells " : ", ");
+            out.Append(index_.Cells()[cell].name.View());
+        }
+
+        ++count;
+    }
+
+    if (count > MaxNames) {
+        out.AppendFormat(" and {} more", count - MaxNames);
+    }
+}
+
+bool WorldStreamingSubsystem::IsLoadSettled(void* owner, World& world,
+                                            StringBuilderBase* waiting) noexcept {
+    auto& self = *static_cast<WorldStreamingSubsystem*>(owner);
+    const auto settled = self.HasSettled(waiting);
+    if (!settled && !self.settleFailed_) {
+        Log::Warning(LogWorldStreaming,
+                     "Could not tell whether the cells of {World} have been loaded: {Error}",
+                     world.Name(), ErrorCodeName(settled.Error()));
+    }
+
+    self.settleFailed_ = !settled;
+    return settled && settled.Value();
 }
 
 Result<void> WorldStreamingSubsystem::CollectSources(World& world) noexcept {
@@ -626,20 +703,20 @@ Result<void> WorldStreamingSubsystem::CollectSources(World& world) noexcept {
     return Result<void>::Success();
 }
 
-bool WorldStreamingSubsystem::HasUnfinishedCells() const noexcept {
-    for (const uint32 cell : selection_.Order()) {
-        const StreamingCellState state = table_->State(cell);
-        const bool wantsActivated =
-            selection_.Demands()[cell].target == StreamingCellTarget::Activated;
-        const bool finished = state == StreamingCellState::Activated ||
-                              state == StreamingCellState::Failed ||
-                              (state == StreamingCellState::Loaded && !wantsActivated);
-        if (!finished) {
+bool WorldStreamingSubsystem::HasUnfinishedCells(
+    const StreamingCellSelection& selection) const noexcept {
+    for (const uint32 cell : selection.Order()) {
+        if (IsUnfinished(selection, cell)) {
             return true;
         }
     }
 
     return false;
+}
+
+bool WorldStreamingSubsystem::IsUnfinished(const StreamingCellSelection& selection,
+                                           uint32 cell) const noexcept {
+    return !HasReached(selection, cell) && table_->State(cell) != StreamingCellState::Failed;
 }
 
 void WorldStreamingSubsystem::SelectCells(World& world, bool mayReuse) noexcept {
@@ -652,7 +729,7 @@ void WorldStreamingSubsystem::SelectCells(World& world, bool mayReuse) noexcept 
     auto chosen = CollectSources(world);
     // 덜 끝난 셀의 거리는 조금만 움직여도 우선순위와 등급을 바꾼다. 서버 방식은 거리를 쓰지 않는다.
     const bool reusable =
-        mode_ != WorldStreamingMode::BySources || (mayReuse && !HasUnfinishedCells());
+        mode_ != WorldStreamingMode::BySources || (mayReuse && !HasUnfinishedCells(selection_));
     if (chosen && selected_ && !layerTargetsChanged_ && reusable &&
         MatchesStreamingSources(usedSources_.View(), sources_.View())) {
         selectionFailed_ = false;

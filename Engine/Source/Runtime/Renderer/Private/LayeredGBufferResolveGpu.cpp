@@ -51,11 +51,12 @@ Result<void> OpenLayeredGBufferResolve(Allocator& allocator, ShaderSet& shaders,
 
     LayeredGBufferResolveShaders opened;
     opened.vertexEntry = vertex.Value();
-    for (uint32 customData = 0; customData < 2; ++customData) {
+    constexpr uint32 VariantPermutations[LayeredGBufferResolveVariants] = {
+        0, LayeredGBufferResolveCustomData, LayeredGBufferResolveStaticShadow};
+    for (uint32 variant = 0; variant < LayeredGBufferResolveVariants; ++variant) {
         const uint32 permutation =
             (clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u) |
-            (irisNormal ? DeferredLightingIrisNormal : 0u) |
-            (customData != 0 ? LayeredGBufferResolveCustomData : 0u);
+            (irisNormal ? DeferredLightingIrisNormal : 0u) | VariantPermutations[variant];
         auto pixel = shaders.FindEntry(LayeredGBufferResolvePixelType.hash,
                                        shader::NoVertexInputType, permutation);
         if (!pixel) {
@@ -84,8 +85,8 @@ Result<void> OpenLayeredGBufferResolve(Allocator& allocator, ShaderSet& shaders,
             return Result<void>::Failure(map.Error());
         }
 
-        opened.pixelEntries[customData] = pixel.Value();
-        opened.resourceMaps[customData] = Move(map.Value());
+        opened.pixelEntries[variant] = pixel.Value();
+        opened.resourceMaps[variant] = Move(map.Value());
     }
 
     out = Move(opened);
@@ -97,11 +98,12 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
                                           const LayeredGBufferResolveShaders& opened,
                                           const LayeredGBufferResolveInputs& inputs) noexcept {
     if (!opened.IsOpen() || inputs.surface.IsNull() || inputs.topLayer.IsNull() ||
-        inputs.gbufferA.IsNull() || inputs.gbufferB.IsNull() || inputs.gbufferC.IsNull()) {
+        inputs.gbufferA.IsNull() || inputs.gbufferB.IsNull() || inputs.gbufferC.IsNull() ||
+        (inputs.staticShadow && inputs.gbufferD.IsNull())) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const uint32 variant = inputs.gbufferD.IsNull() ? 0u : 1u;
+    const uint32 variant = inputs.gbufferD.IsNull() ? 0u : (inputs.staticShadow ? 2u : 1u);
     auto request =
         FullscreenPipelineRequest(shaders, opened.pixelEntries[variant], RendererGBufferAFormat);
     if (!request) {
@@ -110,11 +112,12 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
 
     GraphicsPipelineRequest pipeline = request.Value();
     pipeline.vertexEntry = opened.vertexEntry;
-    pipeline.state.colorTargetCount = 3 + variant;
+    constexpr uint32 BaseTargets = 3;
+    pipeline.state.colorTargetCount = BaseTargets + variant;
     pipeline.state.colorFormats[1] = RendererGBufferBFormat;
     pipeline.state.colorFormats[2] = RendererGBufferCFormat;
-    if (variant != 0) {
-        pipeline.state.colorFormats[3] = RendererGBufferDFormat;
+    for (uint32 target = BaseTargets; target < pipeline.state.colorTargetCount; ++target) {
+        pipeline.state.colorFormats[target] = RendererGBufferDFormat;
     }
 
     auto handle = cache.FindOrCreate(pipeline);
@@ -135,11 +138,16 @@ Result<void> AddLayeredGBufferResolvePass(RenderGraph& graph, PipelineCache& cac
     parameters->layeredTopLayer.texture = inputs.topLayer;
     GraphPassAccesses accesses(graph);
     const GraphTexture targets[] = {inputs.gbufferA, inputs.gbufferB, inputs.gbufferC,
-                                    inputs.gbufferD};
-    for (uint32 index = 0; index < 3 + variant; ++index) {
+                                    inputs.gbufferD, inputs.gbufferD};
+    for (uint32 index = 0; index < BaseTargets + variant; ++index) {
         GraphColorTarget target;
         target.texture = targets[index];
         target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+        if (index == BaseTargets + GBufferStaticShadowLayer) {
+            target.slice = GBufferStaticShadowLayer;
+            target.clear = graphics::ClearColor{1.0f, 1.0f, 1.0f, 1.0f};
+        }
+
         accesses.ColorTarget(target);
     }
 

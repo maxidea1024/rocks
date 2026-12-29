@@ -6,10 +6,12 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/AnimationReferenceSink.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
+#include <AnimationGraphTools/AnimationGraphAppliedSignature.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <AnimationGraphTools/AnimationGraphSignature.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <NodeGraph/GraphMigration.h>
 #include <NodeGraph/GraphNameOrder.h>
@@ -264,5 +266,26 @@ Result<void> ReadAnimationGraphSignature(ObjectRegistry& registry,
 }
 
 #endif // ROCKS_WITH_EDITOR_DATA
+
+Result<void> UseAppliedAnimationSignature(Span<const AnimationGraphAppliedSignature> applied,
+                                          AssetId graph,
+                                          AnimationGraphSignature& signature) noexcept {
+    for (const AnimationGraphAppliedSignature& entry : applied) {
+        if (!(entry.graph == graph)) {
+            continue;
+        }
+
+        ROCKS_ASSERT(entry.signature != nullptr);
+        signature.inputs.Clear();
+        signature.parameters.Clear();
+        if (auto copied = signature.inputs.TryAppend(entry.signature->inputs.View()); !copied) {
+            return copied;
+        }
+
+        return signature.parameters.TryAppend(entry.signature->parameters.View());
+    }
+
+    return Result<void>::Success();
+}
 
 } // namespace rocks

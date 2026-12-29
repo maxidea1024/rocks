@@ -410,7 +410,7 @@ void SkeletalMeshComponent::StartPostProcess() noexcept {
     SkeletalMeshPostProcess& post = *postProcess_;
     SkeletalMeshGraphPlayback& playback = post.playback;
     if (const usize inputs = playback.Data()->program->InputPoses().Size(); inputs != 1) {
-        playback.Fail(*mesh);
+        playback.Fail(*mesh, ErrorCode::Unsupported);
         Log::Error(skeletal_mesh_post_process::LogSkeletalMeshPostProcess,
                    "Animation graph {Asset} cannot post process skinned mesh {Mesh}: it has "
                    "{Count} input poses instead of one",
@@ -432,7 +432,7 @@ void SkeletalMeshComponent::StartPostProcess() noexcept {
     RefreshPostProcessLayerLoads();
     if (!started) {
         post.isUpdated = false;
-        playback.Fail(*mesh);
+        playback.Fail(*mesh, started.Error());
         Log::Error(skeletal_mesh_post_process::LogSkeletalMeshPostProcess,
                    "Post process animation graph {Asset} could not be played on skinned mesh "
                    "{Mesh}: {Error}",

@@ -19,7 +19,7 @@
 #include "UnrealRigFunctions.h"
 #include "UnrealRigOpener.h"
 
-// 교환 Control Rig A2f 임포터다(Docs/Design/UnrealExchange 27.4절, 10.6절 5–7번).
+// 교환 Control Rig A2f 임포터다(Docs/Design/UnrealExchange 28.4절, 10.6절 5–7번).
 
 namespace rocks {
 
@@ -136,7 +136,7 @@ Result<void> ReadGraphHash(AssetImportContext& context, ObjectHandle output,
 #endif
 }
 
-// 앞 임포트 뒤에 고친 그래프를 지우게 되면 알린다(27.5절).
+// 앞 임포트 뒤에 고친 그래프를 지우게 되면 알린다(28.5절).
 Result<void> WarnGraphReplaced(AssetImportContext& context, ObjectHandle output,
                                StringView path) noexcept {
     // 지금 그래프를 읽기 전에 견줄 것이 있는지 본다.

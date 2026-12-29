@@ -16,6 +16,8 @@
 #include <DynamicMeshFramework/DynamicMeshComponent.generated.h>
 #include <DynamicMeshFramework/DynamicMeshComponent.h>
 #include <DynamicMeshFramework/DynamicMeshFrameworkModule.h>
+#include <Physics/PhysicsSettings.generated.h>
+#include <Physics/PhysicsSettings.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -32,6 +34,7 @@ using namespace rocks::mesh_conversion_test;
 inline constexpr double StepSeconds = 1.0 / 60.0;
 inline constexpr double TraceReach = 1000.0;
 inline constexpr double HeightTolerance = 0.05;
+inline constexpr float UvTolerance = 1.0e-3f;
 inline constexpr double SlabHeight = 10.0;
 inline constexpr double SlabCell = 100.0;
 
@@ -55,6 +58,29 @@ inline Result<void> RaiseAll(DynamicMesh& mesh, double height) noexcept {
     for (const uint32 vertex : mesh.Vertices()) {
         const Vec3d at = mesh.Position(vertex);
         CHECK(mesh.SetPosition(vertex, Vec3d(at.x, at.y, height)) == MeshEditStatus::Ok);
+    }
+
+    return Result<void>::Success();
+}
+
+// 판의 UV 층 둘을 정점마다 채운다: 층 0은 (x, y) / 200 × scale, 층 1은 (y, x) / 200이다.
+inline Result<void> SetSlabUvs(DynamicMesh& mesh, float scale) noexcept {
+    MeshAttributes& attributes = mesh.Attributes();
+    if (auto resized = attributes.SetUvLayerCount(2); !resized) {
+        return resized;
+    }
+
+    for (uint32 layer = 0; layer < 2; ++layer) {
+        MeshUvOverlay& uvs = *attributes.UvLayer(layer);
+        if (auto created = uvs.CreatePerVertex(); !created) {
+            return created;
+        }
+
+        for (const uint32 element : uvs.Elements()) {
+            const Vec3 at(mesh.Position(uvs.ElementVertex(element)) / (2.0 * SlabCell));
+            const Vec2 uv = layer == 0 ? Vec2(at.x * scale, at.y * scale) : Vec2(at.y, at.x);
+            CHECK(uvs.SetValue(element, uv) == MeshEditStatus::Ok);
+        }
     }
 
     return Result<void>::Success();
@@ -112,9 +138,9 @@ private:
 //   CHECK(bench.HitsAt(20.0, 20.0, SlabHeight));
 struct CollisionBench {
     explicit CollisionBench(Span<const WorldSubsystemType> extraSubsystems = {},
-                            WorkerScheduler* scheduler = nullptr) noexcept
+                            WorkerScheduler* scheduler = nullptr, bool hitUvs = false) noexcept
         : types(allocator), modules(types, allocator) {
-        if (!RegisterDynamicMeshFrameworkTypes(modules) ||
+        if (!RegisterDynamicMeshFrameworkTypes(modules) || (hitUvs && !SupportHitUvs()) ||
             !detail::RegisterDynamicMeshConfig(settings.Context()) || !settings.Context().Sync()) {
             return;
         }
@@ -224,6 +250,32 @@ struct CollisionBench {
         return triangle;
     }
 
+    // place는 SlabPoints의 자리다. 맞지 않았으면 InvalidArgument다.
+    Result<Vec2> UvAt(uint32 place, uint32 channel) noexcept {
+        HitResult hit;
+        (void)Trace(SlabPoints[place][0], SlabPoints[place][1], hit, true);
+        return FindCollisionUv(*world, hit, channel);
+    }
+
+    // 네 삼각형에서 두 층의 UV가 SetSlabUvs(scale)로 채운 것과 같은지다.
+    bool HasSlabUvs(float scale) noexcept {
+        for (uint32 place = 0; place < 4; ++place) {
+            const auto x = static_cast<float>(SlabPoints[place][0] / (2.0 * SlabCell));
+            const auto y = static_cast<float>(SlabPoints[place][1] / (2.0 * SlabCell));
+            if (!IsNear(UvAt(place, 0), Vec2(x * scale, y * scale)) ||
+                !IsNear(UvAt(place, 1), Vec2(y, x))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // UV가 없는 메시인지다.
+    bool HasNoUvs() noexcept {
+        return UvAt(0, 0).Error() == ErrorCode::NotFound;
+    }
+
     bool Command(StringView line) noexcept {
         // 모르는 이름과 거부한 값도 성공으로 돌아온다.
         const auto executed = settings.Context().ExecuteConsoleLine(line, nullptr);
@@ -241,6 +293,21 @@ struct CollisionBench {
         }
 
         return true;
+    }
+
+    static bool IsNear(const Result<Vec2>& uv, const Vec2& expected) noexcept {
+        return uv && math::Abs(uv.Value().x - expected.x) <= UvTolerance &&
+               math::Abs(uv.Value().y - expected.y) <= UvTolerance;
+    }
+
+    // 물리 설정이 hit의 UV를 켠다.
+    bool SupportHitUvs() noexcept {
+        return RegisterPhysicsTypes(settings.registration).IsOk() &&
+               settings.Context().RegisterSettings<PhysicsSettings>().IsOk() &&
+               settings.Context()
+                   .AddLayerText(config::ConfigLayer::Engine, "Engine.json5", "Engine", "<engine>",
+                                 R"({ "Physics": { "supportUvFromHitResults": true } })")
+                   .IsOk();
     }
 
     SystemAllocator allocator;

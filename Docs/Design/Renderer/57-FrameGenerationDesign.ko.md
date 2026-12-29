@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-## 57. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 개정 801 — Rendering 설계 리뷰 반영)
+## 57. 프레임 생성 설계(2026-12-26, 개정 800 — 장 신설, 개정 801 — Rendering 설계 리뷰 반영, 개정 809 — 반입 자리·패치 목록 확정)
 
 그린 프레임 두 장 사이에 프레임 한 장을 만들어 끼운다. 화면에 나가는 프레임 수가 두 배가 된다. 엔진 계획 U4(P3 선택 기능)를 사용자 결정(2026-12-26)으로 앞당긴다. 첫 목표 장치는 RTX 3070 Ti이고, 방식은 FSR 3 프레임 생성이다(DLSS 프레임 생성은 RTX 40부터라 이 장치에서 쓰지 못한다).
 
@@ -29,10 +29,12 @@
 |---|---:|---:|---|
 | `include/FidelityFX/gpu/opticalflow` | 11 | 0 | 반입 |
 | `include/FidelityFX/gpu/frameinterpolation` | 15 | 0 | 반입 |
+| `include/FidelityFX/gpu`의 `ffx_core*.h`·`ffx_common_types.h` | 8 | 0 | 6개 반입(`ffx_core_cpu.h`·`ffx_core_glsl.h` 제외) |
+| `include/FidelityFX/gpu/spd/ffx_spd.h` | 1 | 0 | 반입 |
 | `src/components/opticalflow`·`frameinterpolation`·`fsr3` | 6 | 0 | 참고(host를 다시 씀) |
 | `src/backends/dx12`(sparse 반입분: swap chain·두 효과의 진입점) | 28 | 0 | 참고 |
 
-함께 필요한 `gpu/ffx_core*.h`·`ffx_common_types.h`·`gpu/spd/ffx_spd.h`는 FG1에서 파일별로 같은 검사를 한 뒤에 들인다. 검사하지 않은 파일은 저장소에 넣지 않는다. v2.x의 프레임 생성은 바이너리 전용 라이선스라 지금처럼 들이지 않는다(50.1절).
+공용 헤더(`ffx_core*.h`·`ffx_common_types.h`·`spd/ffx_spd.h`)는 2026-12-28에 같은 검사를 했다. 반입할 헤더의 include를 끝까지 따라가 나오는 파일은 모두 이 표 안에 있다. 검사하지 않은 파일은 저장소에 넣지 않는다. v2.x의 프레임 생성은 바이너리 전용 라이선스라 지금처럼 들이지 않는다(50.1절).
 
 ### 57.3 결정(권장안)
 
@@ -75,11 +77,20 @@
 
 ### 57.5 보간(FG1·FG2)
 
-- **반입(FG1a).** `Engine/Source/ThirdParty/FidelityFX/fidelityfx-sdk-v1.1.4/`에 SDK 경로 그대로 둔다. `ThirdParty.json`에 출처·commit·SHA-256을 더하고 `Rocks.patch`에 50.6절 1과 같은 종류의 패치만 한다(전처리기 이름, 상대 include). 셰이더 mount는 `EngineThirdPartyShaderDirectories`에 `/ThirdParty/FidelityFXFrameGeneration`을 더한다. `ffx_core`는 버전마다 제 것을 쓰고 섞지 않는다.
-- **콜백.** 50.6절 2와 같다. `/Engine/Private/PostProcess/FrameGeneration/`에 optical flow와 보간의 Rocks 콜백을 쓰고 자원 선언은 Rocks 규약을 따른다.
+- **반입(FG1a).** 새 라이브러리 폴더 `Engine/Source/ThirdParty/FidelityFXFrameGeneration/`을 만든다. 기존 `FidelityFX/`(v2.4.0)에 함께 둘 수 없다. manifest 하나는 원본 폴더(`upstreamDirectory`)를 하나만 받고, 정책은 가상 루트 이름이 라이브러리 폴더 이름과 같은지 검사한다.
+  - **파일.** 원본 폴더는 `fidelityfx-sdk-v1.1.4/`이고 SDK 경로 그대로 둔다: `LICENSE.txt`와 `sdk/include/FidelityFX/gpu/`의 헤더 28개(공용 6, `spd` 1, `opticalflow` 9, `frameinterpolation` 12). 콜백 헤더 넷과 `ffx_frameinterpolation_debug_view.h`는 들이지 않는다.
+  - **manifest.** `ThirdParty.json`은 `FidelityFX`와 같은 꼴이다(`"kind": "data"`, `embeddedIn`은 `RendererShaders`, 라이선스 파일은 `LICENSE.txt`). 출처는 commit c6efa6bf7f20의 GitHub archive와 그 SHA-256이다.
+  - **mount.** 가상 루트 `/ThirdParty/FidelityFXFrameGeneration`이 `sdk/include/FidelityFX/gpu`를 가리킨다. `EngineThirdPartyShaderDirectories`(`ShaderSourceTree.h`)와 `EngineThirdPartyShaderSources.Directories`(`Rocks.Tooling.Common`)에 같은 순서로 더한다. 한쪽만 고치면 정책 검사가 실패한다.
+  - **패치(`Rocks.patch`).** 넷뿐이다. 까닭은 50.6절 1과 같다.
+    1. `ffx_core.h`: `__hlsl_dx_compiler` 조건 둘을 `ROCKS_COMPILER_DXC`로.
+    2. `ffx_core_hlsl.h`: `__HLSL_VERSION >= 2021`을 `ROCKS_HLSL2021`로.
+    3. `ffx_opticalflow_compute_luminance_pyramid.h`와 보간의 pyramid 헤더 둘: `"spd/ffx_spd.h"`를 `"../spd/ffx_spd.h"`로.
+    4. `ffx_opticalflow_compute_optical_flow_v5.h`: 아래 "wave 연산".
+  - **두 버전.** `ffx_core`는 버전마다 제 것을 쓴다. 두 `ffx_core.h`는 include guard 이름(`FFX_CORE_H`)이 같아, 한 셰이더가 둘을 include하면 뒤의 것이 조용히 빠진다. 그래서 `.rsf` 하나는 두 가상 루트 가운데 하나만 include한다. 함께 쓰는 `FsrPrepareMotion.rsf`는 어느 쪽도 include하지 않는다.
+- **콜백.** 50.6절 2와 같다. `/Engine/Private/PostProcess/FrameGeneration/`에 optical flow와 보간의 Rocks 콜백을 쓰고 자원 선언은 Rocks 규약을 따른다. optical flow의 고정 옵션은 `FFX_OPTICALFLOW_USE_MSAD4_INSTRUCTION` 0, `FFX_OPTICALFLOW_FIX_TOP_LEFT_BIAS` 1, `FFX_LOCAL_SEARCH_FALLBACK` 1이다. FFX1도 wave64를 강제하지 않을 때는 `msad4`를 쓰지 않는다. `FFX_HALF`는 0이고 `FFX_WAVE`는 정의하지 않는다.
 - **pass(FG1b optical flow).** luma 준비 → pyramid(SPD) → 장면 바뀜 히스토그램 → 판정 → 7단계에서 검색·거르기·늘리기(마지막 단계는 늘리기 없음).
 - **pass(FG2 보간).** 준비(`reconstruct_and_dilate`) → 초기화 → 가운데 깊이 → 게임 움직임 field → field pyramid → optical flow field → 가림 마스크 → 보간 → 채움 pyramid → 채움. FFX1의 debug view와 tear line은 들이지 않고, 대신 `render.frame_generation.visualize`(0 끔 · 1 생성 프레임만 표시 · 2 움직임 · 3 가림 마스크)를 둔다.
-- **wave 연산.** 검색 pass의 `BlockSad64`·`SadMapMinReduction256`(`ffx_opticalflow_compute_optical_flow_v5.h`)은 wave가 32나 64라고 가정하고 16 이하에서는 답이 조용히 틀린다. 두 함수의 몸을 `/Engine/Private/Common/WaveOperations.rsh`의 `GroupSumUint`·`GroupMinUint`로 바꾼다(`Rocks.patch`). 이 pass는 `numthreads(64, 1, 1)`이라 1차원 조건에 맞는다. 결과가 wave 크기와 무관하므로 새 장치 능력이 필요 없고 Intel GPU와 WARP에서도 돈다. wave 형식 기능이 없는 Vulkan은 groupshared 경로를 쓴다. SPD는 50장처럼 `FFX_SPD_NO_WAVE_OPERATIONS`다.
+- **wave 연산.** 검색 pass의 `BlockSad64`·`SadMapMinReduction256`(`ffx_opticalflow_compute_optical_flow_v5.h`)은 wave가 32나 64라고 가정하고 16 이하에서는 답이 조용히 틀린다. 두 함수의 몸을 `/Engine/Private/Common/WaveOperations.rsh`의 `GroupSumUint`·`GroupMinUint`로 바꾸고, 쓰지 않게 되는 `sWaveSad`·`sWaveMin`을 지운다(`Rocks.patch`). 패치한 헤더는 `/Engine` 파일을 include하지 않는다. Rocks 진입점이 `GROUP_OPERATION_THREADS` 64를 정의하고 `WaveOperations.rsh`를 먼저 include한다. 두 함수는 그룹의 모든 스레드가 같은 순서로 부르므로 그 API의 조건에 맞는다. 이 pass는 `numthreads(64, 1, 1)`이라 1차원 조건에 맞는다. 결과가 wave 크기와 무관하므로 새 장치 능력이 필요 없고 Intel GPU와 WARP에서도 돈다. wave 형식 기능이 없는 Vulkan은 groupshared 경로를 쓴다. SPD는 50장처럼 `FFX_SPD_NO_WAVE_OPERATIONS`다.
 - **입력 규약.** 깊이는 역 깊이·무한 far다. motion은 현재 → 이전, 렌더 해상도, jitter 없음으로 바꿔 준다. velocity가 없는 픽셀과 반투명이 "쓰지 않음"으로 표시한 픽셀(54.6절)은 깊이와 `clipToPrevClip`으로 채운다(FSR UP2d의 `FsrPrepareMotion`을 함께 쓴다). 길이 단위는 cm이므로 `viewSpaceToMetersFactor`는 0.01이다.
 - **수명.** 창마다 `FrameGenerationHistory` 하나가 앞 장면 층, optical flow pyramid와 히스토그램 두 벌을 갖는다. 나머지는 그래프의 임시 텍스처다. 끄거나 창 크기가 바뀌거나 창을 닫으면 놓는다.
 
@@ -138,6 +149,7 @@
 
 ### 57.9 완료 기준
 
+- **반입(FG1a).** 정책 검사 `third-party`가 통과한다. 새 가상 루트의 헤더를 include한 셰이더가 D3D12와 Vulkan 형식에서 경고 없이 컴파일된다. 설치형 SDK와 엔진 쿠킹 배치에 새 폴더가 들어간다.
 - **단위.** `PresentPacing`: 고른 간격, 흔들리는 간격, 0.1초 넘는 간격 뒤 비움, 음수 방지, 생성 프레임 없음(시각은 시험이 준다 — 실제 시간을 재지 않는다). 건너뛰기 이유 표 전부. HDR 최대값 식. 표시 상태 전이(가짜 queue로 쌍이 없을 때 막힘·돌려받음·닫기·오류 전달).
 - **GPU.** 보간 쪽은 WARP에서도 돈다. 표시 queue는 실제 장치에서 확인한다.
   - wave: 검색 pass의 결과가 groupshared 경로를 강제한 것(`GROUP_OPERATION_FORCE_GROUPSHARED`)과 bit까지 같다.

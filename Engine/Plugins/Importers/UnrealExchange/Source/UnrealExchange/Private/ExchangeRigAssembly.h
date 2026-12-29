@@ -69,7 +69,7 @@ struct ExchangeRigNote {
     StringView reason;
 };
 
-// UE 그래프를 Rocks 노드로 만드는 한 번의 시도다(Docs/Design/UnrealExchange 27.6절–27.8절). 옮기지
+// UE 그래프를 Rocks 노드로 만드는 한 번의 시도다(Docs/Design/UnrealExchange 28.6절–28.8절). 옮기지
 // 못한 노드가 새로 나오면 버리고 처음부터 다시 만든다.
 //
 // 두 단계다. 먼저 규칙(ExchangeRigRules.h)이 UE 노드마다 Rocks 노드를 만들고 출력의 식을 적는다.

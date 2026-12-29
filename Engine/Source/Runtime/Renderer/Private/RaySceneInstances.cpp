@@ -167,9 +167,17 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
     }
 
     terrain_.BeginUpdate(scene.Terrains(), views, records_);
-    const RaySceneTerrain::Input terrain{
-        scene.Id(), scene.Terrains(), materials, geometries, opacity,
-        records_,   maskedRecords_,   settings,  hitBins,    frame};
+    const RaySceneTerrain::Input terrain{scene.Id(),
+                                         scene.Terrains(),
+                                         scene.TerrainVirtualTextures().Rows(),
+                                         materials,
+                                         geometries,
+                                         opacity,
+                                         records_,
+                                         maskedRecords_,
+                                         settings,
+                                         hitBins,
+                                         frame};
     for (const RaySceneViewDesc& view : views) {
         RaySceneViewInstances out;
         out.view = view.view;
@@ -252,9 +260,18 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 }
             }
 
+            // 다른 view가 보이라고 해서 장면에 남은 물체는 화면에서 나간 광선에만 보이지 않는다.
+            // 그림자와 간접 조명은 view마다 나누지 않는다(Docs/Design/VirtualTexture 8.2절 6).
+            const bool offScreen =
+                !view.showVirtualTexturePrimitives && scene.VirtualTextureRows().HidesPerView(row);
+            const uint32 mask = entry.traits.mask & ~(offScreen ? uint32{RayMaskCamera} : 0u);
+            if (mask == 0) {
+                continue;
+            }
+
             for (const uint32 instanceRow : pickedRows_) {
                 graphics::RayInstance instance;
-                instance.SetId(instanceRow, static_cast<uint8>(entry.traits.mask));
+                instance.SetId(instanceRow, static_cast<uint8>(mask));
                 instance.SetHitGroup(entry.records.first, RayInstanceFlagsOf(entry.traits));
                 const RayInstanceCandidate candidate{slot.Value(), instance.idAndMask,
                                                      instance.hitGroupOffsetAndFlags};
@@ -333,10 +350,13 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
     // 마스크와 구획 기록을 정하는 flag다.
     constexpr uint32 RecordFlags = RenderInstanceVisible | RenderInstanceCastShadow |
                                    RenderInstanceIndirectWhileHidden | RenderInstanceNoMainPass |
-                                   RenderInstanceNoDynamicIndirect | RenderInstanceNoDecals;
+                                   RenderInstanceNoDynamicIndirect | RenderInstanceNoDecals |
+                                   RenderInstanceAlphaHoldout;
     Row& entry = rows_[row];
     const uint32 flags = scene.Flags(row) & RecordFlags;
-    const uint32 decalFlag = (flags & RenderInstanceNoDecals) != 0 ? RayGeometryNoDecals : 0u;
+    const uint32 instanceFlags =
+        ((flags & RenderInstanceNoDecals) != 0 ? RayGeometryNoDecals : 0u) |
+        ((flags & RenderInstanceAlphaHoldout) != 0 ? RayGeometryHoldout : 0u);
     const uint32 generation = scene.Generation(row);
     const uint64 stamp = scene.MaterialStamp(row);
     if (entry.records.count == geometry.sectionCount && entry.generation == generation &&
@@ -372,7 +392,7 @@ Result<void> RaySceneInstances::RefreshRow(const RenderScene& scene, const Rende
         }
 
         const uint32 sectionFlags =
-            SectionFlagsOf(scene, materials, row, section, pathTraced_) | decalFlag;
+            SectionFlagsOf(scene, materials, row, section, pathTraced_) | instanceFlags;
         AddRaySection(sectionFlags, flags, record == entry.records.first, firstFlags, traits);
         records_.Set(record, shader::ShaderUint4{triangle, sectionFlags, section, 0});
         opacityRefs_[record] = RayOpacityRef{};
@@ -407,7 +427,9 @@ Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
     for (uint32 index = 0; index < entry.records.count; ++index) {
         const uint32 record = entry.records.first + index;
         const shader::ShaderUint4 value = records_.Values()[record];
-        const bool transmission = pathTraced_ && (value.y & RayGeometryTranslucent) != 0;
+        // 투과 테이블은 그림자 광선만 읽는다.
+        constexpr uint32 Shading = RayGeometryTranslucent | RayGeometryCastShadow;
+        const bool transmission = pathTraced_ && (value.y & Shading) == Shading;
         if ((value.y & RayGeometryMasked) == 0 && !transmission) {
             continue;
         }

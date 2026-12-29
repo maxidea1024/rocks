@@ -79,8 +79,8 @@ Result<void> TerrainLayerOpsCheckFields() noexcept;
 
 // 주인 editLayers를 읽는다. null 항목은 InvalidArgument, 읽을 수 없는 항목(사라진 handle·다른
 // 형)은 그 읽기 오류이고 둘 다 Error 로그다(불변식 위반).
-Result<void> TerrainLayerOpsRead(World& world, ObjectHandle terrain,
-                                 TerrainLayerOpsStack& out) noexcept;
+ROCKS_TERRAINTOOLS_API Result<void> TerrainLayerOpsRead(World& world, ObjectHandle terrain,
+                                                        TerrainLayerOpsStack& out) noexcept;
 
 // 주인 목록을 읽고 layer(GUID)의 번호를 찾는다. 없는 GUID는 NotFound다.
 Result<void> TerrainLayerOpsOpen(World& world, ObjectHandle terrain, const Guid& layer,

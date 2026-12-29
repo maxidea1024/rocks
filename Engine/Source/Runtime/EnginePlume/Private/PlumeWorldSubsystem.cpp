@@ -1,7 +1,10 @@
 #include <EnginePlume/PlumeWorldSubsystem.h>
 
+#include <Base/Compiler.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Core/Move.h>
 #include <Plume/PlumeEmitterSimSettings.h>
@@ -11,10 +14,14 @@
 #include <Plume/PlumeSimulationHostSettings.h>
 #include <Plume/PlumeSystemSimSettings.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Debug/LineBatchSubsystem.h>
 #include <World/SceneComponent.h>
 
 #include "EnginePlumeLog.h"
+#include "PlumeDebugLineSource.h"
 #include "PlumeOwnerVelocity.h"
+#include "PlumeSkinningDataCache.h"
+#include "PlumeUvMappingCache.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeWorldSubsystem)
 
@@ -30,6 +37,26 @@ constexpr uint32 PlumeLastPhase = PlumePhaseCount - 1;
 // 보조 tick이 늘 열린 프레임에서 돈다(PUD188 — solo 전환은 프레임 끝으로 미뤄지고 solo 인스턴스도
 // BeginFrame이 올린 호스트 시간을 본다). 다른 phase 항목은 0이라 보조 tick 뒤에 돈다.
 constexpr int32 PlumeFrameStartPriority = -2;
+// 인스턴스 소유자 종류 key다(9.17.2절 — 주소만 쓴다). 내용이 이 모듈·타입에만 있는 문자열이라
+// 링커가 같은 값의 읽기 전용 데이터를 합쳐(/OPT:ICF 등) 다른 소유자 종류와 주소가 같아질 수 없다.
+constexpr char PlumeWorldOwnerKind[] = "rocks::PlumeWorldSubsystem";
+// 소유자 tag의 효과 번호 자리다(위 32 bit 번호, 아래 32 bit 세대).
+constexpr uint32 PlumeOwnerTagIndexShift = 32;
+constexpr uint64 PlumeOwnerTagGenerationMask = NumericLimits<uint32>::Max();
+
+constexpr uint64 PlumeOwnerTag(uint32 index, uint32 generation) noexcept {
+    return (static_cast<uint64>(index) << PlumeOwnerTagIndexShift) | generation;
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+bool IsFiniteEditorView(const PlumeEditorView& view) noexcept {
+    return math::IsFinite(view.location.x) && math::IsFinite(view.location.y) &&
+           math::IsFinite(view.location.z) && math::IsFinite(view.rotation.pitch) &&
+           math::IsFinite(view.rotation.yaw) && math::IsFinite(view.rotation.roll) &&
+           math::IsFinite(view.fov) && math::IsFinite(view.viewportSize.x) &&
+           math::IsFinite(view.viewportSize.y);
+}
+#endif
 
 } // namespace
 
@@ -59,6 +86,24 @@ WorldSubsystemType PlumeWorldSubsystem::Type() noexcept {
 
 Result<void> PlumeWorldSubsystem::Initialize(World& world) noexcept {
     world_ = &world;
+    auto debugLines = UniquePtr<PlumeDebugLineSource>::TryMake(allocator_, allocator_);
+    if (!debugLines) {
+        return Result<void>::Failure(debugLines.Error());
+    }
+
+    debugLines_ = Move(debugLines.Value());
+    auto uvMappings = UniquePtr<PlumeUvMappingCache>::TryMake(allocator_, allocator_);
+    if (!uvMappings) {
+        return Result<void>::Failure(uvMappings.Error());
+    }
+
+    uvMappings_ = Move(uvMappings.Value());
+    auto skinningData = UniquePtr<PlumeSkinningDataCache>::TryMake(allocator_, allocator_);
+    if (!skinningData) {
+        return Result<void>::Failure(skinningData.Error());
+    }
+
+    skinningData_ = Move(skinningData.Value());
     PlumeSimulationHostSettings settings;
     settings.seed = PlumeWorldHostSeed;
     auto host = UniquePtr<PlumeSimulationHost>::TryMake(allocator_, settings);
@@ -133,6 +178,35 @@ void PlumeWorldSubsystem::Cleanup(World& world) noexcept {
     if (!delivering_) {
         ReleaseHost();
     }
+
+    // 디버그 선 공급자를 뗀다(09.19-Pu8g2DebugDrawPort.ko.md 9.19.8절). 편집 World의
+    // Deinitialize에서 LineBatch가 먼저 정리됐으면 GetSubsystem이 null이고 공급자 목록도 함께
+    // 없어졌다.
+    if (debugLines_) {
+        debugLines_->Detach(world.GetSubsystem<LineBatchSubsystem>());
+    }
+
+    // 캐시가 쥔 매핑(과 그 lease)을 놓는다(9.20.9절). 인스턴스가 쥔 매핑은 인스턴스와 함께 간다.
+    if (uvMappings_) {
+        uvMappings_->Clear();
+    }
+
+    // 공유 skinning 약한 목록을 비운다(9.21.5절 수명 — 항목은 인스턴스와 함께 간다).
+    if (skinningData_) {
+        skinningData_->Clear();
+    }
+}
+
+PlumeDebugLineSource* PlumeWorldSubsystem::DebugLines() const noexcept {
+    return debugLines_.Get();
+}
+
+PlumeUvMappingCache* PlumeWorldSubsystem::UvMappings() const noexcept {
+    return uvMappings_.Get();
+}
+
+PlumeSkinningDataCache* PlumeWorldSubsystem::SkinningData() const noexcept {
+    return skinningData_.Get();
 }
 
 void PlumeWorldSubsystem::ReleaseHost(usize taken) noexcept {
@@ -343,7 +417,12 @@ PlumeWorldSubsystem::AddEffect(SharedPtr<const PlumeSystemRuntimeData> data, uin
         return Result<PlumeEffectHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 기록 자리를 먼저 마련한다(인스턴스를 더한 뒤 실패하지 않게).
+    // 소유자는 subsystem만 정한다(9.17.2절).
+    if (instanceSettings.owner != nullptr || instanceSettings.ownerTag != 0) {
+        return Result<PlumeEffectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 기록 자리를 먼저 마련한다(번호를 고른 뒤 실패하지 않게).
     if (freeEffects_.IsEmpty()) {
         if (auto reserved = effects_.TryEnsureCapacity(effects_.Size() + 1); !reserved) {
             return Result<PlumeEffectHandle>::Failure(reserved.Error());
@@ -356,16 +435,11 @@ PlumeWorldSubsystem::AddEffect(SharedPtr<const PlumeSystemRuntimeData> data, uin
         return Result<PlumeEffectHandle>::Failure(entry.Error());
     }
 
-    PlumeSystemBatch* batch = entry.Value()->batch;
-    auto instance = batch->AddInstance(instanceSettings);
-    if (!instance) {
-        RemoveEmptyEntriesIfIdle();
-        return Result<PlumeEffectHandle>::Failure(instance.Error());
-    }
-
-    ++entry.Value()->effects;
+    // 번호·세대와 기록의 owner를 AddInstance 앞에 정한다: 첫 warmup이 AddInstance 안에서 돌고 그때
+    // 포트 tick이 OwnerComponent로 소유 컴포넌트를 찾는다(9.17.2절 차례).
     uint32 index = 0;
-    if (!freeEffects_.IsEmpty()) {
+    const bool reused = !freeEffects_.IsEmpty();
+    if (reused) {
         index = freeEffects_.Last();
         (void)freeEffects_.TryPopBack();
     } else {
@@ -373,14 +447,37 @@ PlumeWorldSubsystem::AddEffect(SharedPtr<const PlumeSystemRuntimeData> data, uin
         (void)effects_.TryPushBack(EffectRecord{});
     }
 
+    effects_[index].adding = true;
+    effects_[index].owner = owner;
+    PlumeInstanceSimSettings settings = instanceSettings;
+    settings.owner = this;
+    settings.ownerTag = PlumeOwnerTag(index, effects_[index].generation);
+    PlumeSystemBatch* batch = entry.Value()->batch;
+    auto instance = batch->AddInstance(settings);
+    if (!instance) {
+        // handle을 내준 적이 없으므로 세대는 올리지 않고 번호를 돌린다.
+        effects_[index].adding = false;
+        effects_[index].owner = PlumeEffectOwner{};
+        if (reused) {
+            // 방금 꺼낸 자리라 용량이 남아 있다(할당하지 않는다).
+            (void)freeEffects_.TryPushBack(index);
+        } else {
+            (void)effects_.TryPopBack();
+        }
+
+        RemoveEmptyEntriesIfIdle();
+        return Result<PlumeEffectHandle>::Failure(instance.Error());
+    }
+
+    ++entry.Value()->effects;
     EffectRecord& record = effects_[index];
+    record.adding = false;
     record.live = true;
     record.instance = instance.Value();
     record.home = batch;
     record.data = Move(data);
     record.phase = phase;
     record.placed = placed;
-    record.owner = owner;
     // 더하기가 첫 활성이다.
     record.activation = 1;
     record.transformWarned = false;
@@ -438,6 +535,61 @@ Result<void> PlumeWorldSubsystem::RemoveEffect(PlumeEffectHandle effect) noexcep
     RemoveEmptyEntriesIfIdle();
     return Result<void>::Success();
 }
+
+const void* PlumeWorldSubsystem::Kind() const noexcept {
+    return PlumeWorldOwnerKind;
+}
+
+const PlumeWorldSubsystem*
+PlumeWorldSubsystem::FromInstance(const PlumeSystemInstance& instance) noexcept {
+    const IPlumeInstanceOwner* owner = instance.Owner();
+    if (owner == nullptr || owner->Kind() != PlumeWorldOwnerKind) {
+        return nullptr;
+    }
+
+    return static_cast<const PlumeWorldSubsystem*>(owner);
+}
+
+ObjectHandle
+PlumeWorldSubsystem::OwnerComponent(const PlumeSystemInstance& instance) const noexcept {
+    if (instance.Owner() != this) {
+        return ObjectHandle();
+    }
+
+    const uint64 tag = instance.OwnerTag();
+    const uint32 index = static_cast<uint32>(tag >> PlumeOwnerTagIndexShift);
+    const uint32 generation = static_cast<uint32>(tag & PlumeOwnerTagGenerationMask);
+    if (index >= effects_.Size()) {
+        return ObjectHandle();
+    }
+
+    const EffectRecord& record = effects_[index];
+    if (!(record.live || record.adding) || record.generation != generation) {
+        return ObjectHandle();
+    }
+
+    return record.owner.component;
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+Result<void> PlumeWorldSubsystem::SetEditorView(const PlumeEditorView& view) noexcept {
+    if (!IsFiniteEditorView(view)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    editorView_ = view;
+    hasEditorView_ = true;
+    return Result<void>::Success();
+}
+
+void PlumeWorldSubsystem::ClearEditorView() noexcept {
+    hasEditorView_ = false;
+}
+
+const PlumeEditorView* PlumeWorldSubsystem::EditorView() const noexcept {
+    return hasEditorView_ ? &editorView_ : nullptr;
+}
+#endif
 
 PlumeSystemInstance* PlumeWorldSubsystem::FindInstance(PlumeEffectHandle effect) const noexcept {
     const EffectRecord* record = Find(effect);
@@ -581,8 +733,11 @@ Result<void> PlumeWorldSubsystem::TickSoloEffect(PlumeEffectHandle effect, Plume
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    // 완료 함수가 효과 표를 바꿀 수 있으므로 기록을 다시 보지 않는다.
+    // 완료 함수가 효과 표를 바꿀 수 있으므로 기록을 다시 보지 않는다. 포트 앞 tick은 이 효과의
+    // phase를 지금 phase로 본다(9.21.5절 tick 3 — 공유 skinning 부탁).
+    soloPhase_ = static_cast<int32>(record->phase);
     auto ticked = PlumeTickAgeDriver(*host_, *record->instance, driver, deltaTime);
+    soloPhase_ = -1;
     (void)DeliverDeferredCalls();
     return ticked;
 }
@@ -869,6 +1024,8 @@ void PlumeWorldSubsystem::DispatchNotices() noexcept {
 
 void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noexcept {
     if (phase == 0) {
+        frameIndex_ = context.frameIndex;
+        frameDeltaSeconds_ = static_cast<float>(context.deltaSeconds);
         if (host_->IsFrameOpen()) {
             // 앞 프레임의 마지막 항목이 돌지 않았다(꺼짐·해제) — 닫고 프레임 끝 일을 한다.
             (void)host_->EndFrame();
@@ -877,6 +1034,8 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
 
         RefreshPhases();
         RelocateEffects();
+        // 캐시만 쥔 UV 매핑을 지운다(9.20.9절 — UE CanBeDestroyed).
+        uvMappings_->Trim();
         if (auto begun = host_->BeginFrame(static_cast<float>(context.deltaSeconds)); !begun) {
             if (!beginWarned_) {
                 beginWarned_ = true;
@@ -893,6 +1052,12 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
     }
 
     phaseCursor_ = static_cast<int32>(phase);
+    // 공유 skinning 항목을 묶음 일보다 먼저 tick한다(9.21.5절 tick 차례 — phase 0에는 항목 tick이
+    // 없다).
+    if (phase != 0) {
+        skinningData_->TickEntriesInPhase(*world_, phase, frameIndex_);
+    }
+
     SupplyTransforms(phase);
     inGroupTick_ = true;
     auto ticked = host_->TickGroup(phase);
@@ -921,6 +1086,22 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
         RemoveEmptyEntries();
         // 프레임 끝: 위 자리에서 남은 것(프레임 밖 호출)을 비운다.
         (void)DeliverDeferredCalls();
+    }
+}
+
+void PlumeWorldSubsystem::OnFrameEnd(World& world, const TickContext& context) noexcept {
+    static_cast<void>(world);
+    static_cast<void>(context);
+    if (cleanedUp_ || !host_) {
+        return;
+    }
+
+    // 프레임 끝에는 호스트 Tick·알림이 없다. 실패하면 남은 일은 다음 앞 tick이 한다.
+    if (auto ran = host_->RunPortFrameEnd(); !ran && !frameEndWarned_) {
+        frameEndWarned_ = true;
+        Log::Warning(LogEnginePlume,
+                     "Plume port frame end did not run ({Error}); the next tick finishes the work",
+                     ErrorCodeName(ran.Error()));
     }
 }
 

@@ -109,11 +109,12 @@ Result<void> FormatTime(const TimeFormat& format, double seconds, double resolut
     case TimeDisplay::Timecode:
         return AppendTimecode(out, format.FrameAt(seconds), *format.rate);
     case TimeDisplay::Seconds:
+    case TimeDisplay::Number:
         break;
     }
 
     auto written = AppendFixed(out, seconds, DecimalsFor(resolution));
-    return written ? out.TryAppend("s") : Move(written);
+    return written && format.display == TimeDisplay::Seconds ? out.TryAppend("s") : Move(written);
 }
 
 } // namespace rocks::ui

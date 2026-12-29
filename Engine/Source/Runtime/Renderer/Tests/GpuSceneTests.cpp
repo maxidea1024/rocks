@@ -244,7 +244,7 @@ TEST(GpuScene_EntryLayoutAndDirtyOnlyUpload) {
     CHECK(bench.gpu.UploadRanges().IsEmpty());
 }
 
-// 시험 4: UploadGpuScene은 구간마다 UpdateBuffer를 부른다(offset = 첫 행 × 192 byte, 크기·내용
+// 시험 4: UploadGpuScene은 구간마다 UpdateBuffer를 부른다(offset = 첫 행 × 항목 byte, 크기·내용
 // 일치).
 TEST(GpuScene_UploadRecordsBufferUpdates) {
     Bench bench;
@@ -658,6 +658,7 @@ TEST(GpuScene_WorldOffsetEntryFollowsScale) {
                                 {Instance(1), InstanceAt(Mat4d::Identity())}};
     adds[0].desc.worldPositionOffsetDisableDistance = 100.0;
     adds[1].desc.evaluateWorldPositionOffset = false;
+    adds[1].desc.flags |= render::RenderInstanceSingleSampleStationaryShadow;
     REQUIRE(bench.Add(adds));
     const uint32 stride = render::GpuSceneInstanceFloat4Count;
     const shader::ShaderFloat4* data = bench.gpu.UploadData().Data();
@@ -666,7 +667,8 @@ TEST(GpuScene_WorldOffsetEntryFollowsScale) {
     CHECK(data[render::GpuSceneCurrentPositionFloat4].w == 0.0f);
     CHECK(data[stride + render::GpuSceneWorldOffsetFloat4].y == 0.0f);
     CHECK(data[stride + render::GpuSceneCurrentPositionFloat4].w ==
-          static_cast<float>(render::GpuSceneInstanceFlagWorldOffsetOff));
+          static_cast<float>(render::GpuSceneInstanceFlagWorldOffsetOff |
+                             render::GpuSceneInstanceFlagSingleSampleShadow));
 
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(bench.gpu.UploadRanges().IsEmpty());
@@ -712,6 +714,47 @@ TEST(GpuScene_EditorSelectionFlagBits) {
     REQUIRE(bench.Apply(changes));
     REQUIRE(bench.gpu.UploadRanges().Size() == 1);
     CHECK(bench.gpu.UploadData()[render::GpuSceneCurrentPositionFloat4].w == 0.0f);
+}
+
+// RS7e4(30.6.10절): 볼륨 라이트맵 행으로 셰이더와 같은 식을 쓰면 원점에서 먼 볼륨에서도 색인 칸과
+// 벽돌 안 위치가 CPU 배치와 맞는다.
+TEST(GpuScene_VolumeLightmapRow) {
+    render::VolumeLightmapLayout layout;
+    layout.brickSize = 4;
+    layout.bricks = IntVec3(32, 16, 3);
+    layout.indirectionDimensions = IntVec3(8, 20, 5);
+    const Box<double> bounds{Vec3d(12345678.25, -300.5, 1000.0),
+                             Vec3d(12345678.25 + 800.0, -300.5 + 1000.0, 1000.0 + 1000.0)};
+    shader::ShaderFloat4 row[render::GpuSceneInstanceFloat4Count];
+    for (shader::ShaderFloat4& value : row) {
+        value = {-1.0f, -1.0f, -1.0f, -1.0f};
+    }
+
+    render::PackGpuSceneVolumeLightmapRow(bounds, layout, row);
+    const shader::ShaderFloat4 high = row[render::GpuSceneVolumeLightmapOriginHighFloat4];
+    const shader::ShaderFloat4 low = row[render::GpuSceneVolumeLightmapOriginLowFloat4];
+    CHECK(high.w == static_cast<float>(render::GpuSceneInstanceFlagFree));
+    CHECK(static_cast<double>(high.x) + static_cast<double>(low.x) == bounds.min.x);
+    CHECK(static_cast<double>(high.y) + static_cast<double>(low.y) == bounds.min.y);
+    CHECK(static_cast<double>(high.z) + static_cast<double>(low.z) == bounds.min.z);
+    CHECK(low.w == 4.0f);
+    const shader::ShaderFloat4 cells = row[render::GpuSceneVolumeLightmapCellsFloat4];
+    CHECK(cells.x == 0.01f && cells.y == 0.02f && cells.z == 0.005f);
+    CHECK(cells.w == static_cast<float>(layout.IndirectionFirstZ()));
+    const shader::ShaderFloat4 dimensions = row[render::GpuSceneVolumeLightmapIndirectionFloat4];
+    CHECK(dimensions.x == 8.0f && dimensions.y == 20.0f && dimensions.z == 5.0f);
+    CHECK(dimensions.w == 15.0f);
+    const IntVec3 stack = layout.StackSize();
+    const shader::ShaderFloat4 texel = row[render::GpuSceneVolumeLightmapTexelFloat4];
+    CHECK(texel.x == 1.0f / 160.0f && texel.y == 1.0f / 80.0f);
+    CHECK(texel.z == 1.0f / static_cast<float>(stack.z) && texel.w == 1.0f / 15.0f);
+    const shader::ShaderFloat4 size = row[render::GpuSceneVolumeLightmapStackFloat4];
+    CHECK(size.x == 160.0f && size.y == 80.0f);
+    // 나머지는 앞 프레임 값이 남지 않게 지운다.
+    for (uint32 index = render::GpuSceneVolumeLightmapStackFloat4 + 1;
+         index < render::GpuSceneInstanceFloat4Count; ++index) {
+        CHECK(row[index].x == 0.0f && row[index].w == 0.0f);
+    }
 }
 
 } // namespace gpu_scene_tests_file

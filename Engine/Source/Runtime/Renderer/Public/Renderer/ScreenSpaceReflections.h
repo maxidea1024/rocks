@@ -39,6 +39,9 @@ inline constexpr float ScreenSpaceReflectionEndDepthScale = 0.95f;
 // 여러 ray 품질의 거울 문턱 roughness와 step 상한(UE Roughness < 0.1, min(steps × rays, 24))이다.
 inline constexpr float ScreenSpaceReflectionMirrorRoughness = 0.1f;
 inline constexpr uint32 ScreenSpaceReflectionMaxMirrorSteps = 24;
+// ray 시작 노이즈가 되풀이하는 프레임 수다. UE는 8이다. 8이면 픽셀마다 맞는 횟수가 굳어 시간 필터가
+// 지우지 못하는 그물무늬가 남는다(34.2절). 셰이더의 SsrNoiseCycle과 같은 값이다.
+inline constexpr uint32 ScreenSpaceReflectionNoiseCycle = 32;
 // roughness fade의 품질 배율(UE RoughnessMaskScale — High 미만은 × 2)이다.
 inline constexpr float ScreenSpaceReflectionLowQualityFadeScale = 2.0f;
 // 후처리 품질 문턱(UE GetSSRQualityForView — Epic 80, High 60, Medium 40)이다.
@@ -141,7 +144,8 @@ struct ScreenSpaceReflectionReferenceInputs {
     Mat4d viewToClip;
     Mat4d clipToTranslatedWorld;
     Vec4 invDeviceZToWorldZ;
-    uint32 frameIndexMod8 = 0;
+    // 프레임 번호 % ScreenSpaceReflectionNoiseCycle이다.
+    uint32 noiseFrame = 0;
 };
 
 // 픽셀마다 SSR(rgba)과 결정이 경계에 걸린 픽셀 표지(맞음 판정 여유·texel 경계가 문턱 안 — GPU
@@ -160,7 +164,6 @@ inline constexpr uint32 ForwardScreenSpaceReflectionSteps = 8;
 inline constexpr float ForwardScreenSpaceReflectionCutoffScale = 0.5f;
 inline constexpr float ForwardScreenSpaceReflectionMaxRoughnessLimit = 0.6f;
 inline constexpr float ForwardScreenSpaceReflectionNonTemporalIntensity = 0.4f;
-inline constexpr uint32 ForwardScreenSpaceReflectionNoiseCycle = 8;
 
 // view 하나의 세기다(UE MobileSSR.cpp:107–138): 품질이 Off이거나 런타임 세기가 0이면 0, 그 밖은
 // clamp(후처리 세기 × 0.01 × (런타임 세기 ≥ 0 ? 런타임 : 1), 0, 1)이고 시간 AA가 아니며 런타임

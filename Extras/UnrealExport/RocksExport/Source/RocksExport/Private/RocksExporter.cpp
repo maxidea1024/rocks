@@ -10,6 +10,7 @@
 #include "Animation/Skeleton.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/SkeletalMeshLODSettings.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture.h"
 #include "LandscapeGrassType.h"
@@ -20,6 +21,7 @@
 #include "RocksExportCommon.h"
 #include "RocksJsonWriter.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicalMaterials/PhysicalMaterialMask.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Retargeter/IKRetargeter.h"
 #include "Rig/IKRigDefinition.h"
@@ -34,8 +36,10 @@
 #include "RocksMaterialBaker.h"
 #include "RocksMaterialExtractor.h"
 #include "RocksPhysicalMaterialExtractor.h"
+#include "RocksPhysicalMaterialMaskExtractor.h"
 #include "RocksPhysicsAssetExtractor.h"
 #include "RocksSkeletalMeshExtractor.h"
+#include "RocksSkeletalMeshLodSettingsExtractor.h"
 #include "RocksSkeletonExtractor.h"
 #include "RocksStaticMeshExtractor.h"
 #include "RocksTextureExtractor.h"
@@ -49,6 +53,8 @@ namespace RocksExporterPrivate
 	static const TCHAR* const MontageClass = TEXT("AnimMontage");
 	static const TCHAR* const IkRigClass = TEXT("IKRigDefinition");
 	static const TCHAR* const RetargeterClass = TEXT("IKRetargeter");
+	static const TCHAR* const LodSettingsClass = TEXT("SkeletalMeshLODSettings");
+	static const TCHAR* const MaskClass = TEXT("PhysicalMaterialMask");
 
 	static FString PluginVersion()
 	{
@@ -132,7 +138,7 @@ namespace RocksExporterPrivate
 		}
 	}
 
-	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열, UX9a 물리 재질, UX12a 물리 에셋, ACM9b 커브, ACM9c montage, AB7a Blend Space, UX13a 지형 grass 종류, IK7a IK rig, RTG9b 리타기터, CTR13a Control Rig). 로드 실패는 에셋 수준
+	// 범위 안 종류의 본문을 만든다(UX2a 텍스처, UX3a 정적 메시, UX7a 스켈레톤·스킨 메시, UX8a 애니메이션, UX4a 머티리얼 계열, UX9a 물리 재질, UX12a 물리 에셋, ACM9b 커브, ACM9c montage, AB7a Blend Space, UX13a 지형 grass 종류, IK7a IK rig, RTG9b 리타기터, UX14a LOD 설정, UX15a 물리 재질 마스크, CTR13a Control Rig). 로드 실패는 에셋 수준
 	// error 진단이다. blob 쓰기 실패만 false다.
 	static bool ExtractBody(FRocksExportAsset& Asset, const TArray<FRocksExportRedirect>& Redirects, int32 BakeSize, FRocksBundleWriter& Bundle,
 		FRocksAssetBody& OutBody, FString& OutError)
@@ -142,7 +148,7 @@ namespace RocksExporterPrivate
 			|| Asset.ClassName == TEXT("AnimSequence") || FRocksMaterialExtractor::IsMaterialClass(Asset.ClassName) || Asset.ClassName == TEXT("PhysicalMaterial")
 			|| Asset.ClassName == TEXT("PhysicsAsset") || Asset.ClassName == TEXT("CurveFloat") || Asset.ClassName == MontageClass || Asset.ClassName == TEXT("LandscapeGrassType")
 			|| FRocksBlendSpaceExtractor::IsBlendSpaceClass(Asset.ClassName) || Asset.ClassName == IkRigClass
-			|| Asset.ClassName == RetargeterClass || Asset.ClassName == FRocksControlRigExtractor::ClassName;
+			|| Asset.ClassName == RetargeterClass || Asset.ClassName == LodSettingsClass || Asset.ClassName == MaskClass || Asset.ClassName == FRocksControlRigExtractor::ClassName;
 		if (!Asset.bInScope || !bKnown)
 		{
 			return true;
@@ -178,6 +184,10 @@ namespace RocksExporterPrivate
 		{
 			FRocksPhysicalMaterialExtractor::Extract(*PhysicalMaterial, OutBody);
 		}
+		else if (UPhysicalMaterialMask* Mask = Cast<UPhysicalMaterialMask>(Object))
+		{
+			bExtracted = FRocksPhysicalMaterialMaskExtractor::Extract(*Mask, Bundle, OutBody, OutError);
+		}
 		else if (UPhysicsAsset* PhysicsAsset = Cast<UPhysicsAsset>(Object))
 		{
 			FRocksPhysicsAssetExtractor::Extract(*PhysicsAsset, OutBody);
@@ -205,6 +215,10 @@ namespace RocksExporterPrivate
 		else if (UIKRetargeter* Retargeter = Cast<UIKRetargeter>(Object))
 		{
 			FRocksIkRetargeterExtractor::Extract(*Retargeter, OutBody);
+		}
+		else if (USkeletalMeshLODSettings* LodSettings = Cast<USkeletalMeshLODSettings>(Object))
+		{
+			FRocksSkeletalMeshLodSettingsExtractor::Extract(*LodSettings, OutBody);
 		}
 		else if (Object != nullptr && Asset.ClassName == FRocksControlRigExtractor::ClassName && FRocksControlRigExtractor::Extract(*Object, OutBody))
 		{

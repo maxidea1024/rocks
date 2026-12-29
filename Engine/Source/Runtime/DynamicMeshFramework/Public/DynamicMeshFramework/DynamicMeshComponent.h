@@ -309,6 +309,20 @@ public:
     ROCKS_FUNCTION(ScriptCallable)
     void UpdateCollision() noexcept;
 
+    ROCKS_FUNCTION(ScriptCallable, Pure)
+    bool DisablesUvHitResults() const noexcept {
+        return disableUvHitResults_;
+    }
+
+    // 켜면 물리 설정 supportUvFromHitResults가 켜졌어도 이 메시의 충돌에 UV를 두지 않는다(기본 거짓
+    // — UE bDisableMeshUVHitResults). FindCollisionUv는 NotFound가 된다. 메모리가 줄고, UV를 고쳐도
+    // 충돌을 다시 만들지 않는다.
+    //
+    // 사용 예(매 프레임 UV를 흘리는 물결. 맞은 자리의 UV는 묻지 않는다):
+    //   water.SetDisableUvHitResults(true);
+    ROCKS_FUNCTION(ScriptCallable)
+    void SetDisableUvHitResults(bool disabled) noexcept;
+
     // 맞은 면(HitResult::faceIndex)을 메시의 삼각형 번호로 바꾼다. 삼각형을 맞힌 것이 아니면
     // -1이다. 앞 형상으로 부딪치는 동안 삼각형을 더하거나 지웠으면, 맞은 삼각형이 메시의 같은
     // 자리에 그대로 있을 때만 번호를 준다.
@@ -384,7 +398,7 @@ private:
     // 충돌에 아직 반영하지 않은 변경이다. 뒤로 갈수록 많이 바뀐 것이다.
     enum class CollisionDue : uint8 {
         None,
-        // 법선이나 머티리얼 번호 같은 속성
+        // UV, 법선, 머티리얼 번호 같은 속성
         Attributes,
         Positions,
         // 정점이나 삼각형의 번호와 이웃
@@ -435,6 +449,11 @@ private:
     // 아직 시작하지 않은 비동기 작업을 거두어 함께 미룬다.
     void PostponeCook() noexcept;
     CollisionChange CollisionChangeFor(CollisionDue due) const noexcept;
+    // 지금 메시로 만들면 삼각형 메시의 면과 UV가 shape와 같은지다. shape에 삼각형 메시가 있어야
+    // 한다. 정점의 위치는 보지 않는다.
+    bool MatchesCollisionFaces(const RuntimeCollisionShape& shape) const noexcept;
+    // 충돌 메시에 UV를 두는지다.
+    bool WantsCollisionUvs() const noexcept;
     // 설정으로는 메시의 삼각형을 충돌에 넣는지다. 삼각형 상한은 보지 않는다.
     bool UsesCollisionFaces() const noexcept;
     // 메시의 삼각형을 충돌에 넣는지다.
@@ -514,6 +533,13 @@ private:
                           "called.")
     bool deferCollisionUpdates_ = false;
     ROCKS_SETTER(AssignDeferCollisionUpdates, deferCollisionUpdates_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnCollisionSettingAssigned",
+                   Name = "disableUvHitResults", Edit, Category = "Collision",
+                   DisplayName = "Disable UV Hit Results",
+                   Help = "Leaves the UVs out of the collision mesh even when the physics settings "
+                          "support UVs from hit results. Saves memory and build time.")
+    bool disableUvHitResults_ = false;
+    ROCKS_SETTER(AssignDisableUvHitResults, disableUvHitResults_)
 
     // blocks_를 읽은 메시다. 필요할 때 읽는다.
     ROCKS_NATIVE() mutable DynamicMesh mesh_;

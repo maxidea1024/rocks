@@ -33,6 +33,7 @@
 // GBuffer 해독은 shading model 칸만 쓴다. GBuffer 인코딩 전체(Deferred/GBufferEncoding.rsh)는 ClearCoat 아래
 // 법선 설정을 기본값으로 정의해 버려 이 파일(생성 Material.rsh 앞)이 include하면 안 된다.
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Translucency/SceneColorEncoding.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #if MATERIAL_SUPPLY_DBUFFER
@@ -140,8 +141,10 @@ MaterialPassSceneGBufferSample MaterialPassSceneGBufferAtUv(float2 bufferUv) {
     sample.a = sceneGBufferA.Load(texel);
     sample.b = sceneGBufferB.Load(texel);
     sample.c = sceneGBufferC.Load(texel);
-    sceneGBufferD.GetDimensions(width, height);
-    sample.d = sceneGBufferD.Load(MaterialPassScenePointTexel(bufferUv, width, height));
+    uint layers = 0u;
+    sceneGBufferD.GetDimensions(width, height, layers);
+    sample.d = sceneGBufferD.Load(
+        int4(MaterialPassScenePointTexel(bufferUv, width, height).xy, GBufferCustomDataLayer, 0));
     return sample;
 }
 
@@ -210,7 +213,8 @@ float4 MaterialPassSceneGBufferLookup(uint sceneTextureId, MaterialPassSceneGBuf
     }
 
     if (sceneTextureId == SceneTextureIdMaterialAO) {
-        return sample.c.aaaa;
+        // 구운 조명이 있는 view의 GBuffer에는 AO가 없다(30.6.8절 RS7e3 — UE도 1이다).
+        return DecodeGBufferOcclusion(sample.c.a, ViewGBufferOcclusion()).xxxx;
     }
 
     if (sceneTextureId == SceneTextureIdShadingModelColor) {

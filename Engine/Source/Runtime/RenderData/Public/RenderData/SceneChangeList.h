@@ -9,10 +9,13 @@
 #include <RenderData/RenderCustomDepth.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RenderData/RenderLightmapTexelMarks.h>
+#include <RenderData/RenderOverlapLight.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
 #include <RenderData/RenderInstanceGroupUpdate.h>
+#include <RenderData/RenderPrimitiveVirtualTexture.h>
 #include <RenderData/RenderHeterogeneousVolumeDesc.h>
 #include <RenderData/RenderSparseVolumeTextureDesc.h>
 #include <RenderData/RenderSplineMeshDesc.h>
@@ -25,6 +28,10 @@
 #include <RenderData/RenderSpecularProfileDesc.h>
 #include <RenderData/RenderToonProfileDesc.h>
 #include <RenderData/RenderTerrainDesc.h>
+#include <RenderData/RenderVirtualTextureLods.h>
+#include <RenderData/RenderVirtualTextureRequests.h>
+#include <RenderData/RenderVirtualTextureVolumeDesc.h>
+#include <RenderData/RenderVolumeLightmapDesc.h>
 #include <RenderData/TerrainEditorDisplay.h>
 
 // 장면 변경 목록이다(Docs/Design/Renderer 22.2·22.3절, 23.4절, 4.2절). 게임 lane이 프레임마다
@@ -126,9 +133,17 @@ enum RenderInstanceFlagBits : uint32 {
     // 다른 pass와 선택 외곽선은 그대로다. 비트 21–25는 선택 외곽선 묶음
     // 번호(RenderInstanceEditorOutlineMask)다.
     RenderInstanceEditorUnpickable = 1u << 26,
-    // 모든 section의 뒷면도 그린다(UE FMeshBatch::bDisableBackfaceCulling — Renderer 53.3절). 양면
-    // 머티리얼과 달리 뒷면의 법선을 뒤집지 않는다. 입자에는 뜻이 없다.
-    RenderInstanceDrawBackFaces = 1u << 27
+    // 정적 조명을 쓰고 정적 그림자를 드리운다(UE HasStaticLighting ∧ CastsStaticShadow — 움직이지
+    // 않는 정적 메시의 castShadow ∧ castStaticShadow, Renderer 30.6.6절 RS7e2c). 굽지 않은 그림자의
+    // 미리 보기를 끈 게임이 본다.
+    RenderInstanceCastsStaticShadow = 1u << 28,
+    // 그림자가 구운 결과에 있다(RenderInstanceCastsStaticShadow이고, 쓰는 구운 결과에 유효한 항목이
+    // 있다). Stationary 광원이 정적 caster로 본다.
+    RenderInstanceBakedOccluder = 1u << 29,
+    // 볼륨 라이트맵으로 그릴 때 채널 0인 directional 광원의 정적 그림자를 볼륨에서 한 점으로 읽는다
+    // (UE bSingleSampleShadowFromStationaryLights — Renderer 30.6.10절 RS7e4c). 켜진 볼륨이 없거나
+    // 라이트맵이 있으면 뜻이 없다.
+    RenderInstanceSingleSampleStationaryShadow = 1u << 30
 };
 
 // 선택 외곽선 묶음 번호(Renderer 45.2.13절 TNR1e — UE GetStencilValue의 고유 id)가 플래그에서
@@ -153,8 +168,7 @@ inline constexpr uint32 RenderInstanceEditorSelectionMask =
     RenderInstanceEditorSelected | RenderInstanceEditorSubdued | RenderInstanceEditorOutlineMask;
 static_assert((RenderInstanceEditorOutlineMask &
                (RenderInstanceEditorSelected | RenderInstanceEditorSubdued |
-                RenderInstancePolyteForceMasked | RenderInstanceEditorUnpickable |
-                RenderInstanceDrawBackFaces)) == 0,
+                RenderInstancePolyteForceMasked | RenderInstanceEditorUnpickable)) == 0,
               "The selection outline number must not share bits with the instance flags");
 
 // 인스턴스 섹션 하나의 상태 bit다(Renderer 49.10절 SP-RN2d — 메시 편집기의 섹션 격리·강조).
@@ -199,18 +213,28 @@ struct RenderInstanceDesc {
     // 켜진 WPO가 있으면 서 있어도 velocity를 쓰는가다(UE bWorldPositionOffsetWritesVelocity).
     // 거짓이면 물체가 움직인 프레임에만 쓴다.
     bool worldPositionOffsetWritesVelocity = true;
+    // 모든 section의 뒷면도 그린다(UE FMeshBatch::bDisableBackfaceCulling — Renderer 53.3절). 양면
+    // 머티리얼과 달리 뒷면의 법선을 뒤집지 않는다. 입자에는 뜻이 없다. 바꾸려면 인스턴스를 다시
+    // 추가한다.
+    bool drawBackFaces = false;
     // 편집 보기 모드 Wireframe 색(sRGB 8bit — Renderer 42.5c절 RN6c, UE 프록시 WireframeColor)이다.
     // 기본은 흰색(UE 프록시 기본)이고 호스트가 UE 규칙(mobility·재정의)으로 채운다. 바꾸려면
     // 인스턴스를 다시 추가한다(UE 프록시 재생성과 같다).
     Color wireframeColor = Color(255, 255, 255, 255);
     // custom depth(Renderer 51.9.5절 PP6b)다. 바꾸려면 인스턴스를 다시 추가한다.
     RenderCustomDepthDesc customDepth;
+    // 런타임 가상 텍스처에 그리기와 주 pass에서 빼기다(Docs/Design/VirtualTexture 8장). 바꾸려면
+    // 인스턴스를 다시 추가한다.
+    RenderPrimitiveVirtualTextureDesc virtualTexture;
     // 이 거리(cm) 안의 자기 표면은 거리장 그림자를 드리우지 않는다(UE DistanceFieldSelfShadowBias
     // — Renderer 37.5i절, 0 이상). 바꾸려면 인스턴스를 다시 추가한다.
     float distanceFieldSelfShadowBias = 0.0f;
     // 구운 정적 조명(Renderer 30.6.3절 RS7e1)이다. CanHaveLightmap이 참인 종류만 가질 수 있다.
     // 바꾸려면 인스턴스를 다시 추가한다.
     RenderStaticLightingDesc staticLighting;
+    // 굽지 않은 물체의 라이트맵 해상도(Ignis 14.19.3절 — 밀도 보기)다. staticLighting에 atlas가
+    // 있으면 읽지 않는다. 바꾸려면 인스턴스를 다시 추가한다.
+    RenderUnbuiltLightmapDesc unbuiltLightmap;
     // section 순 머티리얼이다(UE GetMaterial(sectionIndex) — 메시 section은 slot 번호를 갖지
     // 않는다). 수가 메시 section 수와 같아야 한다(다르면 계약 위반 — 그 추가를 거부). null은
     // 머티리얼 없음이다. 장면이 복사한다(packet arena 수명). Particles는 비운다.
@@ -300,6 +324,12 @@ struct SceneChangeList {
     // 인스턴스는 그대로고, 품질은 바꿀 수 없다. 추가 다음에 적용한다.
     Span<const RenderLightmapAtlasAdd> lightmapAtlasReplaces;
     Span<const RenderMeshAdd> meshAdds;
+    // 장면의 볼륨 라이트맵(Docs/Design/Renderer 30.6.10절 RS7e4)이다. 인스턴스 변경 앞에서 조각
+    // 제거 → 바탕 제거 → 바탕 추가 → 조각 추가 → 켜기 순으로 적용한다. 그래서 한 packet에서
+    // 바탕을 바꿀 수 있다.
+    Span<const RenderVolumeLightmapId> volumeLightmapRemoves;
+    Span<const RenderVolumeLightmapAdd> volumeLightmapAdds;
+    Span<const RenderVolumeLightmapUse> volumeLightmapUses;
     Span<const RenderInstanceId> removes;
     Span<const RenderInstanceAdd> adds;
     Span<const RenderInstanceTransform> transforms;
@@ -313,6 +343,9 @@ struct SceneChangeList {
     Span<const RenderInstanceFlagsUpdate> flagUpdates;
     // 섹션 상태(49.10절 SP-RN2d — 플래그 갱신 다음, 머티리얼 배정 앞에 적용)다.
     Span<const RenderInstanceSectionStates> sectionStateUpdates;
+    // 가상 텍스처에 그릴 LOD의 목록(VirtualTexture 6.2.1절 — 섹션 상태 다음, 머티리얼 배정 앞에
+    // 적용)이다. 추가한 packet에 없으면 인스턴스의 메시로 그린다.
+    Span<const RenderVirtualTextureLods> virtualTextureLods;
     // skinned 인스턴스 pose(38.5a절 RS12a — 인스턴스 추가·변환 뒤에 적용)다.
     Span<const RenderSkinPose> skinPoses;
     // skinned 인스턴스 천 결과(38.5e절 RS12e — pose 다음에 적용)다.
@@ -358,6 +391,13 @@ struct SceneChangeList {
     Span<const RenderHeterogeneousVolumeId> heterogeneousVolumeRemoves;
     Span<const RenderHeterogeneousVolumeAdd> heterogeneousVolumeAdds;
     Span<const RenderHeterogeneousVolumeUpdate> heterogeneousVolumeUpdates;
+    // 가상 텍스처 볼륨이다(Docs/Design/VirtualTexture 5.3절 — 제거 → 추가 → 값 교체 순).
+    Span<const RenderVirtualTextureVolumeId> virtualTextureVolumeRemoves;
+    Span<const RenderVirtualTextureVolumeAdd> virtualTextureVolumeAdds;
+    Span<const RenderVirtualTextureVolumeUpdate> virtualTextureVolumeUpdates;
+    // 게임이 부른 다시 그리기와 미리 부르기다. 볼륨의 값 교체 다음에 적용한다(8.3–8.4절).
+    Span<const RenderVirtualTextureInvalidate> virtualTextureInvalidates;
+    Span<const RenderVirtualTexturePreload> virtualTexturePreloads;
     // 지형 component(Docs/Design/Renderer 45.2.2절 TNR1 — 지역 안개 볼륨 다음, 머티리얼 제거 앞에
     // 제거 → 추가 → 값 교체 순으로 적용 — 같은 packet의 머티리얼 추가를 가리킬 수 있다)다.
     Span<const RenderTerrainId> terrainRemoves;
@@ -384,6 +424,15 @@ struct SceneChangeList {
     // 참이면 volumetricCloud로 장면 볼륨 구름 값을 바꾼다(present 거짓이면 없앰 — 44.5a절 VC1).
     bool volumetricCloudChanged = false;
     RenderVolumetricCloudDesc volumetricCloud;
+    // 참이면 보기 모드 Stationary Light Overlap이 세는 광원 목록을 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.4절). hasStationaryLightOverlap이 거짓이면 목록이 "없음"이 된다(광원 0개와 다르다).
+    bool stationaryLightOverlapChanged = false;
+    bool hasStationaryLightOverlap = false;
+    Span<const RenderOverlapLight> stationaryLightOverlap;
+    // 참이면 보기 모드 LightmapTexels가 보이는 texel 상태를 통째로 바꾼다(Docs/Design/Ignis
+    // 14.19.6절). 목록에 없는 atlas는 "모름"이다.
+    bool lightmapTexelMarksChanged = false;
+    Span<const RenderLightmapTexelMarks> lightmapTexelMarks;
     // 게임 lane이 아직 보내지 않은 적재 중 항목 수다 — 메시·머티리얼 에셋을 기다리는 인스턴스와
     // 텍스처를 기다리는 지정 cube(sky light·반사 capture)다(Renderer 30.3절 RS7b4·RS7b5a — 0보다
     // 크면 장면이 적재 중이라 렌더러가 반사 capture를 미룬다). packet마다 지금 값을 보낸다.
@@ -405,8 +454,9 @@ struct SceneChangeList {
 // 매 packet 오므로 목록 유무로 보지 않는다(값이 바뀐 갱신은 렌더러가
 // RenderScene::ClothChangeFrame으로 따로 본다 — 38.5e절 RS12e). sparse volume texture 스트리밍
 // 요청(sparseVolumeTextureRequests)도 소비자가 프레임마다 다시 싣는 지금 값이라 보지 않는다(48.9절
-// 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). SceneChangeList에 칸을 더하면 여기에도
-// 더한다.
+// 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). 가상 텍스처를 미리 부르는
+// 요청(virtualTexturePreloads)은 그림을 바꾸지 않아 보지 않는다. SceneChangeList에 칸을 더하면
+// 여기에도 더한다.
 //
 // 사용 예(받아들여진 packet마다):
 //   if (HasSceneChanges(packet.changes)) { views.NotifySceneChanged(packet.scene); }
@@ -421,27 +471,40 @@ inline bool HasSceneChanges(const SceneChangeList& changes) noexcept {
         !changes.removes.IsEmpty() || !changes.adds.IsEmpty() || !changes.transforms.IsEmpty() ||
         !changes.instanceGroupUpdates.IsEmpty() || !changes.splineMeshUpdates.IsEmpty() ||
         !changes.boundsUpdates.IsEmpty() || !changes.flagUpdates.IsEmpty() ||
-        !changes.sectionStateUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
-        !changes.materialAssignments.IsEmpty() || !changes.meshRemoves.IsEmpty() ||
-        !changes.materialRemoves.IsEmpty() || !changes.subsurfaceProfileRemoves.IsEmpty() ||
-        !changes.lightRemoves.IsEmpty() || !changes.lightAdds.IsEmpty() ||
-        !changes.lightUpdates.IsEmpty() || !changes.lightTransforms.IsEmpty() ||
-        !changes.reflectionCaptureRemoves.IsEmpty() || !changes.reflectionCaptureAdds.IsEmpty() ||
-        !changes.reflectionCaptureUpdates.IsEmpty() ||
+        !changes.sectionStateUpdates.IsEmpty() || !changes.virtualTextureLods.IsEmpty() ||
+        !changes.skinPoses.IsEmpty() || !changes.materialAssignments.IsEmpty() ||
+        !changes.meshRemoves.IsEmpty() || !changes.materialRemoves.IsEmpty() ||
+        !changes.subsurfaceProfileRemoves.IsEmpty() || !changes.lightRemoves.IsEmpty() ||
+        !changes.lightAdds.IsEmpty() || !changes.lightUpdates.IsEmpty() ||
+        !changes.lightTransforms.IsEmpty() || !changes.reflectionCaptureRemoves.IsEmpty() ||
+        !changes.reflectionCaptureAdds.IsEmpty() || !changes.reflectionCaptureUpdates.IsEmpty() ||
         !changes.reflectionCaptureRefreshes.IsEmpty() || !changes.decalRemoves.IsEmpty() ||
         !changes.decalAdds.IsEmpty() || !changes.decalUpdates.IsEmpty() ||
         !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
         !changes.localFogVolumeUpdates.IsEmpty() || !changes.heterogeneousVolumeRemoves.IsEmpty() ||
         !changes.heterogeneousVolumeAdds.IsEmpty() ||
-        !changes.heterogeneousVolumeUpdates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
+        !changes.heterogeneousVolumeUpdates.IsEmpty() ||
+        !changes.virtualTextureVolumeRemoves.IsEmpty() ||
+        !changes.virtualTextureVolumeAdds.IsEmpty() ||
+        !changes.virtualTextureVolumeUpdates.IsEmpty() ||
+        !changes.virtualTextureInvalidates.IsEmpty() || !changes.terrainRemoves.IsEmpty() ||
         !changes.terrainAdds.IsEmpty() || !changes.terrainUpdates.IsEmpty() ||
         !changes.terrainEditorFlagUpdates.IsEmpty() || !changes.terrainPolyteUpdates.IsEmpty() ||
         !changes.terrainEditorDisplayUpdates.IsEmpty() || !changes.lightmapAtlasAdds.IsEmpty() ||
         !changes.lightmapAtlasReplaces.IsEmpty() || !changes.lightmapAtlasRemoves.IsEmpty() ||
-        !changes.sparseVolumeTextureAdds.IsEmpty() || !changes.sparseVolumeTextureRemoves.IsEmpty();
+        !changes.volumeLightmapAdds.IsEmpty() || !changes.volumeLightmapUses.IsEmpty() ||
+        !changes.volumeLightmapRemoves.IsEmpty() || !changes.sparseVolumeTextureAdds.IsEmpty() ||
+        !changes.sparseVolumeTextureRemoves.IsEmpty();
     return lists || changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull() ||
+           changes.volumetricCloudChanged || changes.stationaryLightOverlapChanged ||
+           changes.lightmapTexelMarksChanged || !changes.engineDefaultMaterial.IsNull() ||
            changes.releaseEngineDefaultMaterial;
+}
+
+// 장면을 바꾸지 않지만 렌더러가 한 번은 받아야 하는 요청이 있는지다. 그릴 view와 바뀜이 없는
+// packet도 이것이 참이면 보내야 한다. 프레임마다 다시 싣는 요청(SVT 스트리밍)은 세지 않는다.
+inline bool HasSceneRequests(const SceneChangeList& changes) noexcept {
+    return !changes.virtualTexturePreloads.IsEmpty();
 }
 
 // 이미 있는 전역 값(머티리얼·profile·라이트맵 atlas)의 내용을 바꾸는가다. 전역 값은 한 packet에만

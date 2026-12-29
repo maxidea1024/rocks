@@ -6,7 +6,7 @@ namespace rocks::net {
 namespace {
 
 // 표현을 바꾸면 올린다. 다른 판의 빌드끼리는 해시가 달라져 서로 붙지 않는다.
-constexpr uint32 SchemaHashVersion = 2;
+constexpr uint32 SchemaHashVersion = 3;
 
 // 값을 little-endian byte로 이어 넣는다.
 class SchemaHashWriter {
@@ -86,6 +86,18 @@ void HashNode(SchemaHashWriter& writer, const NetSchema& schema,
     }
 }
 
+// 자리(source)를 뺀 필드 하나다.
+void HashField(SchemaHashWriter& writer, const NetSchema& schema,
+               const NetSchemaField& field) noexcept {
+    writer.Id(field.id);
+    writer.Integer(static_cast<uint8>(field.condition));
+    writer.Text(field.group != NetSchemaField::NoGroup ? schema.Groups()[field.group].View()
+                                                       : StringView());
+    writer.Integer(static_cast<uint8>(field.predicted));
+    writer.Integer(static_cast<uint8>(field.memberAddress != nullptr));
+    HashNode(writer, schema, schema.Nodes()[field.node]);
+}
+
 } // namespace
 
 ContentHash HashNetSchema(const NetSchema& schema) noexcept {
@@ -94,17 +106,18 @@ ContentHash HashNetSchema(const NetSchema& schema) noexcept {
     writer.Id(schema.Type());
     writer.Integer(static_cast<uint32>(schema.Fields().Size()));
     for (const NetSchemaField& field : schema.Fields()) {
-        writer.Id(field.id);
-        writer.Integer(static_cast<uint8>(field.condition));
-        writer.Text(field.group != NetSchemaField::NoGroup ? schema.Groups()[field.group].View()
-                                                           : StringView());
-        writer.Integer(static_cast<uint8>(field.predicted));
-        writer.Integer(static_cast<uint8>(field.memberAddress != nullptr));
         // 나뉜 필드가 어느 원본에서 왔는지도 배치다.
         writer.Integer(field.source);
-        HashNode(writer, schema, schema.Nodes()[field.node]);
+        HashField(writer, schema, field);
     }
 
+    return writer.Finish();
+}
+
+ContentHash HashNetSchemaField(const NetSchema& schema, usize field) noexcept {
+    SchemaHashWriter writer;
+    writer.Integer(SchemaHashVersion);
+    HashField(writer, schema, schema.Fields()[field]);
     return writer.Finish();
 }
 

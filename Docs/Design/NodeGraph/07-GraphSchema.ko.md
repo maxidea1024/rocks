@@ -6,7 +6,7 @@
 class GraphSchema {   // 도메인이 구현. 상태 없음, 여러 스레드에서 읽기 가능
 public:
     virtual DomainId Domain() const = 0;
-    // 이미 준 번호의 뜻은 바뀌지 않는다. 노드 종류를 등록하는 스레드에서 끝에 더할 수 있다(개정 82).
+    // 이미 준 번호의 뜻은 바뀌지 않는다. 노드 종류를 등록하는 스레드에서 끝에 더할 수 있다(개정 89).
     virtual const PinTypeTable& PinTypes() const = 0;
 
     // 연결 판정. 동기·빠름(화면 hover마다 호출). 문서는 읽기 전용 view로 받는다.
@@ -34,6 +34,14 @@ public:
     virtual Result<void> FitNewNodeToPin(const NodeTypeDescriptor&, const PinDescriptor& from,
                                          Allocator&, Array<uint8>& properties) const;
 
+    // 화면에서 고칠 수 있는 이름을 읽고(기본: 없음), 새 이름을 검사해 고치는 명령을 만든다
+    // (기본: Unsupported — 11.4.21절 GD-V160)
+    virtual Result<bool> ReadNodeName(const GraphReadView&, const GraphNode&, Allocator&,
+                                      String& out) const;
+    virtual Result<NodeNameCheck> BuildNodeRename(const GraphReadView&, const Graph&,
+                                                  const GraphNode&, StringView name, Allocator&,
+                                                  GraphCommandList& out) const;
+
     // 노드마다 따로 정하는 속성의 최상위 필드 도구 이름(파라미터 이름·id 등 — 개정 43). 세부 보기가
     // 이 필드에는 되돌리기 화살표를 내지 않는다. 기본: 없음
     virtual Span<const StringView> NodeIdentityFields(const NodeTypeDescriptor&) const;
@@ -44,7 +52,7 @@ public:
     // 붙인 노드의 속성을 문서에 넣기 전에 고친다(이름·식별자·서로 가리키는 필드 — 9.4절 GD-V147)
     virtual Result<void> AdjustPastedNodes(const GraphReadView&, Span<const GraphIdMapping>,
                                            GraphIdSource&, Allocator&, Span<GraphNode>) const;
-    // 다른 에셋에서 복사한 노드를 그보다 먼저 고친다(에셋을 비워 둔 필드 — 9.4절 GD-V154)
+    // 다른 에셋에서 복사한 노드를 그보다 먼저 고친다(에셋을 비워 둔 필드 — 9.4절 GD-V185)
     virtual Result<void> AdjustForeignNodes(Guid sourceAsset, Guid targetAsset, Allocator&,
                                             Span<GraphNode>) const;
 
@@ -67,7 +75,7 @@ public:
 // (CanConnect·Validate — NG1, CanPasteNode·AllowExternalEdgeReconnect — NG2, CreateDefaultNodes — NG1,
 // CollectMenuEntries·BuildDropCommands — NG5, FindPassThroughPins — NG5f2, WriteNewNodeProperties — 개정 40,
 // NodeIdentityFields — 개정 43, AdjustPastedNodes — 개정 74,
-// FitNewNodeToPin — 개정 76, AdjustForeignNodes — 개정 85).
+// FitNewNodeToPin — 개정 76, ReadNodeName·BuildNodeRename — 개정 83, AdjustForeignNodes — 개정 92).
 
 enum class ConnectAction : uint8 {
     Deny, Make, MakeReplacingInput, MakeReplacingOutput, MakeReplacingBoth,

@@ -19,6 +19,8 @@
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include "MeshSlotMaterialMask.h"
+
 // 메시 컴포넌트 기반이다(Docs/Design/EngineRuntime 30.2절, D2b). 머티리얼 override 데이터만 있고
 // 해석은 렌더 proxy(RS1)다. override 머티리얼 로드는 물리 몫부터다(PhysicsModule 7.1.32절 PH7b1b).
 namespace rocks {
@@ -347,6 +349,7 @@ void MeshComponent::RestartMaterialSlot(usize index) noexcept {
     if (index >= overrideMaterials_.Size() || overrideMaterials_[index].IsNull()) {
         overrideSlotStates_[index] = StateValue(MaterialSlotState::Unset);
         overrideSlotMaterials_[index] = BodyMaterial{};
+        overrideSlotMasks_[index].Reset();
         return;
     }
 
@@ -496,8 +499,16 @@ const BodyMaterial* MeshComponent::OverrideSlotBodyMaterial(usize index) const n
     return nullptr;
 }
 
-Result<void> MeshComponent::ApplyOverrideMaterialPhysics(usize index, AssetId requested,
-                                                         const BodyMaterial* material) noexcept {
+SharedPtr<const TriangleMaterialMask>
+MeshComponent::OverrideSlotMaterialMask(usize index) const noexcept {
+    return OverrideSlotBodyMaterial(index) != nullptr ? overrideSlotMasks_[index]
+                                                      : SharedPtr<const TriangleMaterialMask>();
+}
+
+Result<void>
+MeshComponent::ApplyOverrideMaterialPhysics(usize index, AssetId requested,
+                                            const BodyMaterial* material,
+                                            SharedPtr<const TriangleMaterialMask> mask) noexcept {
     // 늦은 옛 요청이 새 override에 옛 값을 넣지 않게 요청해 둔 에셋과 대조한다. 편집한 참조는 미룬
     // 효과가 올 때 다시 요청하므로 그 사이의 결과는 요청한 에셋의 값으로 받는다.
     if (index >= overrideSlotStates_.Size() || requested.IsNull() ||
@@ -512,6 +523,8 @@ Result<void> MeshComponent::ApplyOverrideMaterialPhysics(usize index, AssetId re
     overrideSlotStates_[index] =
         StateValue(material != nullptr ? MaterialSlotState::Resolved : MaterialSlotState::Failed);
     overrideSlotMaterials_[index] = material != nullptr ? *material : BodyMaterial{};
+    overrideSlotMasks_[index] =
+        material != nullptr ? Move(mask) : SharedPtr<const TriangleMaterialMask>();
     OnMaterialSlotChanged();
     return Result<void>::Success();
 }
@@ -562,6 +575,7 @@ Result<void> MeshComponent::OnRegister() noexcept {
 
     for (usize index = 0; index < overrideMaterials_.Size(); ++index) {
         overrideSlotMaterials_[index] = BodyMaterial{};
+        overrideSlotMasks_[index].Reset();
         if (overrideMaterials_[index].IsNull()) {
             overrideSlotStates_[index] = StateValue(MaterialSlotState::Unset);
             continue;
@@ -589,6 +603,7 @@ void MeshComponent::OnUnregister() noexcept {
     runtimeMaterials_.Clear();
     overrideSlotStates_.Clear();
     overrideSlotMaterials_.Clear();
+    overrideSlotMasks_.Clear();
     overrideSlotRequests_.Clear();
     materialsSettling_ = false;
     rebuildOnMaterials_ = false;
@@ -694,19 +709,20 @@ void MeshComponent::MarkRenderPrimitiveLodDirty() noexcept {
 }
 
 Result<void> MeshComponent::SizeMaterialSlots(usize count) noexcept {
-    // 세 배열의 길이가 어긋나지 않게 자리를 먼저 모두 잡는다.
+    // 배열들의 길이가 어긋나지 않게 자리를 먼저 모두 잡는다.
     if (count <= overrideSlotStates_.Size()) {
         return Result<void>::Success();
     }
 
     if (!overrideSlotStates_.TryReserve(count) || !overrideSlotMaterials_.TryReserve(count) ||
-        !overrideSlotRequests_.TryReserve(count)) {
+        !overrideSlotMasks_.TryReserve(count) || !overrideSlotRequests_.TryReserve(count)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     while (overrideSlotStates_.Size() < count) {
         (void)overrideSlotStates_.TryPushBack(StateValue(MaterialSlotState::Unset));
         (void)overrideSlotMaterials_.TryPushBack(BodyMaterial{});
+        (void)overrideSlotMasks_.TryPushBack(SharedPtr<const TriangleMaterialMask>());
         (void)overrideSlotRequests_.TryPushBack(AssetId{});
     }
 
@@ -788,7 +804,14 @@ void MeshComponent::OnMaterialReady(const ComponentAssetReady& ready) noexcept {
     // 1) 에셋 범위에서 머티리얼 사슬의 물리 재질 값을 읽는다(사슬·물리 재질은 hard라 상주).
     ErrorCode error = ready.error;
     BodyMaterial value;
+    SharedPtr<const TriangleMaterialMask> mask;
+    // 마스크를 쓰지 않는 컴포넌트면 텍셀을 읽지 않는다.
+    bool readsMask = false;
     if (error == ErrorCode::None) {
+        (void)ready.world->With<MeshComponent>(ready.component,
+                                               [&](const MeshComponent& component) noexcept {
+                                                   readsMask = component.UsesMaterialMasks();
+                                               });
         auto opened = ready.manager->With(*ready.lease, [&](ObjectHandle object) noexcept {
             ObjectRegistry& registry = ready.manager->Registry();
             auto physical =
@@ -804,7 +827,15 @@ void MeshComponent::OnMaterialReady(const ComponentAssetReady& ready) noexcept {
                                                          physical.Value(), value);
                     !read) {
                     error = read.Error();
+                    return;
                 }
+            }
+
+            if (readsMask) {
+                mask = ReadMeshSlotMaterialMask(MeshSlotMaskContext{registry, *ready.loader,
+                                                                    *ready.allocator,
+                                                                    LogMaterialLoad, ready.asset},
+                                                object);
             }
         });
         if (!opened) {
@@ -831,7 +862,8 @@ void MeshComponent::OnMaterialReady(const ComponentAssetReady& ready) noexcept {
         }
 
         const BodyMaterial* material = error == ErrorCode::None ? &value : nullptr;
-        if (auto applied = component.ApplyOverrideMaterialPhysics(index, ready.asset, material);
+        if (auto applied =
+                component.ApplyOverrideMaterialPhysics(index, ready.asset, material, mask);
             !applied) {
             // loader serial이 늦은 통지를 이미 거르므로 실패면 계약 위반이다(ERD77).
             Log::Error(LogMaterialLoad, "Material {Asset} was rejected by mesh component: {Error}",

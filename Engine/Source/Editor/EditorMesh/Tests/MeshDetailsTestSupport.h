@@ -531,6 +531,18 @@ struct Scene {
         return EditMesh<SkeletalMesh>(bodyDoc, body, names, fn);
     }
 
+    // 스킨 메시의 스켈레톤을 바꾼다. 표시 전용 필드라 편집 명령이 받지 않는다(임포트만 쓴다).
+    bool SetBodySkeleton(ObjectHandle skeleton) noexcept {
+        auto borrowed = Registry().ResolveForWrite<SkeletalMesh>(Access(), body);
+        if (!borrowed) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        return value &&
+               Registry().SetReference(Access(), body, value.Value()->skeleton, skeleton).IsOk();
+    }
+
     uint32 RigSlots() noexcept {
         auto borrowed = Registry().Resolve<SkeletalMesh>(Access(), rig);
         if (!borrowed) {
@@ -737,6 +749,10 @@ struct Details {
 };
 
 constexpr Vec2 SectionTestView{800, 600};
+// 행 상한에 하나는 들어가고 둘은 들어가지 않는 섹션 수다.
+constexpr uint32 LimitedSections = 1536;
+static_assert(LimitedSections < editor::InspectorMaxCustomRows &&
+              LimitedSections * 2 > editor::InspectorMaxCustomRows);
 constexpr float SectionTestDpi = 1.0f;
 constexpr uint32 SectionTestUser = 0;
 

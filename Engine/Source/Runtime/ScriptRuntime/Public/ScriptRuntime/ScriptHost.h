@@ -116,6 +116,8 @@ inline constexpr uint64 ScriptHostValueIndexMask = (uint64(1) << ScriptHostValue
 // 52장).
 // AudioLoop은 `World.Audio.StartLoop`이 얻은 loop 재생(유지 자원 `LoopHandle` — 26장 30.1절
 // f-D5)다.
+// RenderTarget은 `World.Rendering`이 만들거나 연 render target의 사용자, DynamicMaterial은 그가
+// 만든 머티리얼의 사용자다(둘 다 유지 자원 — RenderTargetTexture 13장).
 enum class ScriptHostValueKind : uint8 {
     None,
     InputAction,
@@ -127,6 +129,8 @@ enum class ScriptHostValueKind : uint8 {
     SaveRequest,
     StreamingRequest,
     StreamingHold,
+    RenderTarget,
+    DynamicMaterial,
     Count
 };
 
@@ -877,6 +881,11 @@ public:
     Result<void> WriteOverrideResult(const ScriptOverridePlan& plan,
                                      const sparks::VmSyncResult& synced, void* frame) noexcept;
 
+    // 값이 없는 스크립트 함수의 동기 결과(returned.call이 Returned)를 엔진 오류로 옮긴다: 돌려준
+    // 것이 없거나 `Result<void>` 성공이면 None, 실패면 그 Error의 ErrorCode다. 실패: 그런 모양이
+    // 아니거나 범위 밖 Error 코드면 CorruptData다.
+    static Result<ErrorCode> VoidOutcome(const sparks::VmSyncResult& synced) noexcept;
+
     // Sparks 이벤트 `EMIT`의 인자 창(call — OnScriptEventEmitted의 창)을 발행 frame에 쓴다(13장
     // 17.6–17.7절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
     // parameters 배치로 construct된 칸이고 ops는 그 값 연산이다. event는 원인 로그의 이름이다.
@@ -979,6 +988,7 @@ public:
     bool AppendName(uint64 value, StringBuilderBase& out) noexcept override;
     void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
                         uint32 field) noexcept override;
+    sparks::VmFaultKind OnFieldWriting(uint64 handle) noexcept override;
 
     // 캡처한 component 초안 쓰기 하나(call — VmSession::DraftWriteCall)를 subobject target에
     // 재생한다(Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D5 — subobject 기본값 hook). target은
@@ -1550,6 +1560,10 @@ private:
                                   const sparks::VmBuffer* child) noexcept;
     // type의 0 값을 결과 창 0번에 쓴다(건너뛴 호출 — SparksBinding B12).
     sparks::VmFaultKind WriteZero(sparks::VmHostCall& call, const ValueType& type) noexcept;
+    // 관찰하는 편집 호출 구간(EditorScriptScope)이면 바꿀 객체를 알린다. 막혔으면 EditRefused다.
+    sparks::VmFaultKind NoteEditorWrite(ObjectHandle object) noexcept;
+    // 부른 엔진 함수가 막힌 변경을 했으면 EditRefused, 아니면 None이다.
+    sparks::VmFaultKind EditorRefusal() const noexcept;
     // 엔진 오류를 host 반환으로 바꾸고 원인을 남긴다: 할당 실패는 call.Fail(OutOfMemory), 그 밖은
     // 원인 오류 로그(멤버 이름·연산·오류 코드) 뒤 ContractViolation이다(조용히 넘기지 않는다).
     sparks::VmFaultKind Fault(sparks::VmHostCall& call, const Binding& binding,

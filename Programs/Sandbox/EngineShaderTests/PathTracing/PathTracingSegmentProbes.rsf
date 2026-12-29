@@ -1,0 +1,349 @@
+// 광선 위에서 국소 광원을 고르는 계산과 볼륨 조명을 받는 반투명의 lobe의 probe다(Docs/Design/RayScene 13.10·13.11절). 답(Sandbox
+// LayeredTableSelfTest.cpp)은 모두 0이다.
+//
+// 앞의 열여섯은 광원과 광선의 쌍마다 하나다:
+//   x  고른 자리의 확률의 적분 − 1
+//   y  고르는 구간의 밖에 있는 빛 ÷ 광선 전체의 빛
+//   z  고른 자리로 구한 빛 ÷ 광선을 잘게 나눈 적분 − 1
+//   w  광원이 닿지 않는 광선이면 어림한 빛, 닿아야 하는데 어두우면 1, 아니면 0
+//
+// 다음 여섯은 lobe의 방향성마다(0, 0.25, 0.5, 0.75, 1, 1.6) 하나다: 적분 − 1, 고른 코사인의 평균 − 적분, 고른 코사인의 제곱의 평균
+// − 적분, 0. 마지막 둘은 구름 층의 아래쪽 구다: 나가는 자리의 고도의 오차(km) 셋과 밖에서 떠난 광선의 거리, 광원이 층의 아래에
+// 있는지를 잘못 안 수 넷.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#define viewFlags 0u
+#define viewMode 0u
+
+// 사각 광원에 텍스처가 없으므로 읽지 않는다.
+struct ProbeRectAtlas {
+    void GetDimensions(uint mip, out uint width, out uint height, out uint levels) {
+        width = 1u;
+        height = 1u;
+        levels = 1u;
+    }
+
+    float4 SampleLevel(SamplerState state, float2 uv, float level) {
+        return float4(1.0, 1.0, 1.0, 1.0);
+    }
+};
+
+static ProbeRectAtlas ProbeRects;
+
+Texture2D<float4> ProbeUnusedTexture;
+Texture2DArray<float4> ProbeUnusedSlices;
+SamplerState ProbeUnusedSampler;
+StructuredBuffer<float4> ProbeUnusedLights;
+StructuredBuffer<uint> ProbeUnusedGrid;
+
+#define DIRECT_LIGHTING_LIGHT_DATA ProbeUnusedLights
+#define DIRECT_LIGHTING_LIGHT_GRID ProbeUnusedGrid
+#define DIRECT_LIGHTING_SHADOW_ATLAS ProbeUnusedTexture
+#define DIRECT_LIGHTING_SHADOW_SAMPLER ProbeUnusedSampler
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS ProbeUnusedSlices
+#define DIRECT_LIGHTING_LIGHT_PROFILE_ATLAS_SAMPLER ProbeUnusedSampler
+#define DIRECT_LIGHTING_RECT_ATLAS ProbeRects
+#define DIRECT_LIGHTING_RECT_ATLAS_SAMPLER ProbeUnusedSampler
+#define SUBSURFACE_PROFILE_ATLAS ProbeUnusedTexture
+#define DIRECT_LIGHTING_CLOUD_SHADOW 0
+#include "/Engine/Private/Lighting/DirectLighting.rsh"
+
+// 경로 추적의 root 상수 가운데 여기서 부르는 함수가 읽는 것이다.
+struct ProbeSegmentRoot {
+    uint4 pathTracingControl;
+    uint4 pathTracingState;
+    float4 pathTracingScale;
+};
+
+static ProbeSegmentRoot PathTracingRoot;
+// 구름 층의 구는 직접 채우고 적응 표본은 쓰지 않으므로 둘 다 읽지 않는다.
+ByteAddressBuffer pathTracingVolumes;
+Texture2D<float4> pathTracingHistoryStats;
+
+// probe의 광원에는 light function도 IES도 대기도 없다.
+#define DirectLightingCloudShadow(lightIndex, position) 1.0
+#define AtmosphereTransmittanceLightColor(row, color, position, direction) (color)
+#include "/Engine/Private/PathTracing/PathTracingLightSegment.rsh"
+#include "/Engine/Private/PathTracing/PathTracingSegment.rsh"
+#include "/Engine/Private/PathTracing/PathTracingVolumetricLobe.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+#define SegmentLaneCount 32
+#define SegmentCaseCount 16
+#define SegmentLobeCount 6
+#define SegmentRowCount 24
+#define SegmentSumCount 768
+static const uint SegmentStepsPerLane = 4096u;
+static const float SegmentReach = 6000.0;
+
+groupshared float4 ProbeSegmentSums[SegmentSumCount];
+// 상수로 접히지 않게 하는 1이다.
+static float ProbeOne;
+
+struct ProbeSegmentCase {
+    ForwardLight light;
+    float3 start;
+    float3 direction;
+    float2 span;
+};
+
+ProbeSegmentCase MakeProbeCase(uint kind, float3 position, float3 start, float3 toward) {
+    ProbeSegmentCase chosen = (ProbeSegmentCase)0;
+    chosen.light.kind = kind;
+    chosen.light.position = position * ProbeOne;
+    chosen.light.invRadius = 1.0 / 1000.0;
+    chosen.light.color = float3(3.0, 2.0, 1.0);
+    chosen.light.channels = 1u;
+    chosen.light.direction = float3(0.0, 0.0, 1.0);
+    chosen.light.tangent = float3(0.0, 1.0, 0.0);
+    chosen.light.rectAtlasMaxMip = 1000.0;
+    chosen.start = start;
+    chosen.direction = normalize(toward);
+    chosen.span = float2(0.0, SegmentReach);
+    return chosen;
+}
+
+// 바깥 원뿔의 반각이 outer(radian)인 스폿이다. toLight는 비추는 쪽의 반대다.
+ProbeSegmentCase MakeProbeSpot(float3 toLight, float outer, float3 position, float3 start, float3 toward) {
+    ProbeSegmentCase chosen = MakeProbeCase(ForwardLightKindSpot, position, start, toward);
+    chosen.light.direction = normalize(toLight);
+    chosen.light.cosOuterCone = cos(outer);
+    chosen.light.invCosConeDifference = 1.0 / max(cos(0.5 * outer) - cos(outer), 1.0e-4);
+    return chosen;
+}
+
+ProbeSegmentCase MakeProbeRect(float3 toLight, float3 tangent, float3 position, float3 start, float3 toward) {
+    ProbeSegmentCase chosen = MakeProbeCase(ForwardLightKindRect, position, start, toward);
+    chosen.light.direction = normalize(toLight);
+    chosen.light.tangent = normalize(tangent);
+    chosen.light.sourceRadius = 60.0;
+    chosen.light.sourceLength = 30.0;
+    return chosen;
+}
+
+ProbeSegmentCase ProbeCaseOf(uint number) {
+    const float3 center = float3(800.0, 40.0, -30.0);
+    // 옆을 지나는 광선, 구간의 중간부터 있는 볼륨, 먼 곳에서 온 광선, 거리²에 반비례하지 않는 감쇠, 닿지 않는 광선이다.
+    ProbeSegmentCase chosen =
+        MakeProbeCase(ForwardLightKindPoint, center, float3(0.0, 0.0, 0.0), float3(1.0, 0.0, 0.0));
+    if (number == 1u) {
+        chosen.span = float2(700.0, 1100.0);
+        chosen.light.sourceRadius = 10.0;
+    } else if (number == 2u) {
+        chosen = MakeProbeCase(ForwardLightKindPoint, float3(3.0e5, 10.0, 4.0), float3(0.0, 0.0, 0.0),
+                               float3(1.0, 0.0, 0.0));
+        chosen.span = float2(2.97e5, 3.03e5);
+    } else if (number == 3u) {
+        chosen.light.falloffExponent = 3.0;
+        chosen.direction = normalize(float3(1.0, 0.3, 0.1));
+    } else if (number == 4u) {
+        chosen.start = float3(0.0, 1200.0, 0.0);
+    } else if (number == 5u) {
+        // 스폿: 원뿔을 가로지르는 광선, 원뿔의 안에서 축과 나란히 나가는 광선, 안으로 들어와 멈추는 광선, 뒤쪽 원뿔만 지나는
+        // 광선, 꼭짓점의 곁을 비스듬히 지나는 넓은 원뿔이다.
+        chosen = MakeProbeSpot(float3(0.1, 0.0, 1.0), 0.4, float3(500.0, 20.0, 300.0), float3(0.0, 0.0, 0.0),
+                               float3(1.0, 0.0, 0.1));
+    } else if (number == 6u) {
+        chosen = MakeProbeSpot(float3(-1.0, 0.0, 0.05), 0.3, float3(0.0, 0.0, 0.0), float3(-200.0, 15.0, 10.0),
+                               float3(1.0, 0.02, 0.0));
+    } else if (number == 7u) {
+        chosen = MakeProbeSpot(float3(1.0, 0.0, 0.0), 0.5, float3(900.0, 0.0, 0.0), float3(-50.0, 40.0, 0.0),
+                               float3(1.0, 0.01, 0.0));
+        chosen.span.y = 500.0;
+    } else if (number == 8u) {
+        chosen = MakeProbeSpot(float3(0.0, 0.0, 1.0), 0.4, float3(500.0, 0.0, 0.0), float3(0.0, 0.0, 100.0),
+                               float3(1.0, 0.0, 0.0));
+    } else if (number == 9u) {
+        chosen = MakeProbeSpot(float3(0.0, 0.3, 1.0), 1.3, float3(400.0, 5.0, 8.0), float3(0.0, 0.0, 0.0),
+                               float3(1.0, 0.05, -0.04));
+    } else if (number == 10u) {
+        // 사각 광원: 앞을 나란히 지나는 광선, 면을 뚫고 지나는 광선, 뒤만 지나는 광선, 날개가 가린 광선 둘이다.
+        chosen = MakeProbeRect(float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 0.0), float3(500.0, 0.0, 120.0),
+                               float3(0.0, 10.0, 0.0), float3(1.0, 0.0, 0.0));
+    } else if (number == 11u) {
+        chosen = MakeProbeRect(float3(1.0, 0.0, 0.4), float3(0.0, 1.0, 0.0), float3(500.0, 0.0, 20.0),
+                               float3(0.0, 0.0, 0.0), float3(1.0, 0.1, 0.1));
+    } else if (number == 12u) {
+        chosen = MakeProbeRect(float3(0.0, 0.0, -1.0), float3(0.0, 1.0, 0.0), float3(500.0, 0.0, 120.0),
+                               float3(0.0, 0.0, 0.0), float3(1.0, 0.0, 0.0));
+    } else if (number >= 13u && number < 15u) {
+        chosen = MakeProbeRect(float3(0.0, 0.0, 1.0), float3(0.6, 0.8, 0.0), float3(500.0, 0.0, 200.0),
+                               float3(0.0, 30.0, 0.0), float3(1.0, 0.1, number == 13u ? 0.0 : 0.25));
+        chosen.light.rectBarnCosAngle = number == 13u ? 0.8 : 0.4;
+        chosen.light.rectBarnLength = number == 13u ? 80.0 : 50.0;
+    } else if (number == 15u) {
+        // 길쭉한 광원이다.
+        chosen.light.sourceRadius = 4.0;
+        chosen.light.sourceLength = 50.0;
+    }
+
+    return chosen;
+}
+
+float ProbeLit(ProbeSegmentCase chosen, float along, float2 random) {
+    const float3 position = chosen.start + chosen.direction * along;
+    const PathLightRay picked = SamplePathLight(chosen.light, position, random);
+    return picked.valid ? Luminance(picked.radianceOverPdf) : 0.0;
+}
+
+float2 ProbeRandom(uint index, uint number) {
+    return frac(float2(HashPcg4D(uint4(index, number, 5u, 9u)).xy >> 8u) / 16777216.0);
+}
+
+void ProbeSegment(uint number, uint lane) {
+    const ProbeSegmentCase chosen = ProbeCaseOf(number);
+    const PathLightSegment segment =
+        MakePathLightSegment(chosen.light, chosen.start, chosen.direction, chosen.span);
+    const float total = float(SegmentLaneCount) * float(SegmentStepsPerLane);
+    const float width = (chosen.span.y - chosen.span.x) / total;
+    const float inner = (segment.range.y - segment.range.x) / total;
+    float4 sums = float4(0.0, 0.0, 0.0, 0.0);
+    [loop]
+    for (uint step = 0u; step < SegmentStepsPerLane; ++step) {
+        const uint index = step * SegmentLaneCount + lane;
+        const float middle = float(index) + 0.5;
+        const float2 random = ProbeRandom(index, number);
+        const float along = chosen.span.x + middle * width;
+        const float lit = ProbeLit(chosen, along, random) * width;
+        const float offset = along - segment.closest;
+        const bool inside = segment.estimate > 0.0 && offset >= segment.range.x - width &&
+                            offset <= segment.range.y + width;
+        sums.x += lit;
+        sums.y += inside ? 0.0 : lit;
+        if (segment.estimate > 0.0) {
+            float pdf;
+            const float picked = SamplePathLightSegment(segment, middle / total, pdf);
+            sums.z += ProbeLit(chosen, picked, random) / (pdf * total);
+            // 고른 자리의 확률은 광원에서 본 각도로만 정해지므로 구간을 고르게 나눠 적분한다.
+            const float across = segment.range.x + middle * inner;
+            float density = 1.0 / (segment.range.y - segment.range.x);
+            if (segment.height > 0.0) {
+                density = segment.height / (segment.angle * (segment.height * segment.height + across * across));
+            }
+
+            sums.w += density * inner;
+        }
+    }
+
+    ProbeSegmentSums[number * SegmentLaneCount + lane] = sums;
+}
+
+float ProbeDirectionality(uint lobe) {
+    const float values[SegmentLobeCount] = {0.0, 0.25, 0.5, 0.75, 1.0, 1.6};
+    return values[lobe] * ProbeOne;
+}
+
+void ProbeLobe(uint lobe, uint lane) {
+    const float directionality = ProbeDirectionality(lobe);
+    const float total = float(SegmentLaneCount) * float(SegmentStepsPerLane);
+    float4 sums = float4(0.0, 0.0, 0.0, 0.0);
+    [loop]
+    for (uint step = 0u; step < SegmentStepsPerLane; ++step) {
+        const float unit = (float(step * SegmentLaneCount + lane) + 0.5) / total;
+        const float cosine = 2.0 * unit - 1.0;
+        const float share = PathVolumetricLobe(directionality, cosine) * 4.0 * Pi / total;
+        const float picked = SamplePathVolumetricLobe(directionality, unit);
+        sums.x += share;
+        sums.y += picked / total - cosine * share;
+        sums.z += picked * picked / total - cosine * cosine * share;
+    }
+
+    ProbeSegmentSums[(SegmentCaseCount + lobe) * SegmentLaneCount + lane] = sums;
+}
+
+float4 ProbeSegmentSum(uint row) {
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    [loop]
+    for (uint lane = 0u; lane < SegmentLaneCount; ++lane) {
+        sum += ProbeSegmentSums[row * SegmentLaneCount + lane];
+    }
+
+    return sum;
+}
+
+float4 SegmentRecord(uint number) {
+    const ProbeSegmentCase chosen = ProbeCaseOf(number);
+    const PathLightSegment segment =
+        MakePathLightSegment(chosen.light, chosen.start, chosen.direction, chosen.span);
+    const float4 sum = ProbeSegmentSum(number);
+    const bool dark = number == 4u || number == 8u || number == 12u;
+    float4 record = float4(0.0, 0.0, 0.0, dark ? segment.estimate : 1.0);
+    if (sum.x > 0.0) {
+        record = float4(sum.w - 1.0, sum.y / sum.x, sum.z / sum.x - 1.0, 0.0);
+    }
+
+    return record;
+}
+
+// 구름 층의 아래쪽은 고도 5 km, 카메라는 1.5 km에 있다.
+PathCloudFloor ProbeCloudFloor() {
+    const float planet = 6360.0;
+    const float camera = 1.5;
+    PathCloudFloor cloudFloor;
+    cloudFloor.up = float3(0.0, 0.6, 0.8);
+    cloudFloor.center = (planet + camera) * ProbeOne;
+    cloudFloor.bottomTerm = (5.0 - camera) * (planet + 5.0 + planet + camera);
+    return cloudFloor;
+}
+
+float4 CloudFloorRecord() {
+    const PathCloudFloor cloudFloor = ProbeCloudFloor();
+    const float3 starts[3] = {float3(0.0, 0.0, 0.0), float3(2.0e4, 1.0e5, 1.0e5), float3(-3.0e4, 0.0, 0.0)};
+    const float3 directions[3] = {normalize(float3(0.2, 0.6, 0.8)), normalize(float3(1.0, 0.03, 0.04)),
+                                  normalize(float3(0.9, -0.1, -0.05))};
+    float4 record = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll]
+    for (uint index = 0u; index < 3u; ++index) {
+        const float distance = PathCloudFloorExit(cloudFloor, starts[index], directions[index]);
+        const float3 place = (starts[index] + directions[index] * distance) / PathKilometer;
+        const float missed = PathCloudFloorTerm(cloudFloor, place) / (2.0 * cloudFloor.center);
+        record[index] = distance > 0.0 ? missed : 1.0;
+    }
+
+    record.w = PathCloudFloorExit(cloudFloor, float3(0.0, 3.0e5, 4.0e5), float3(0.0, -0.6, -0.8));
+    return record;
+}
+
+float4 CloudFloorLightRecord() {
+    const PathCloudFloor cloudFloor = ProbeCloudFloor();
+    return float4(IsBelowPathClouds(cloudFloor, float3(0.0, 0.0, 0.0), 100.0) ? 0.0 : 1.0,
+                  IsBelowPathClouds(cloudFloor, float3(0.0, 2.09e5, 2.79e5), 100.0) ? 0.0 : 1.0,
+                  IsBelowPathClouds(cloudFloor, float3(0.0, 2.09e5, 2.79e5), 3000.0) ? 1.0 : 0.0,
+                  IsBelowPathClouds(cloudFloor, float3(0.0, 2.11e5, 2.81e5), 100.0) ? 1.0 : 0.0);
+}
+
+[numthreads(SegmentLaneCount, SegmentRowCount, 1)]
+void PathTracingSegmentProbe(uint3 thread : SV_GroupThreadID) {
+    ProbeOne = Probe.parameters.x;
+    PathTracingRoot.pathTracingControl = uint4(1u, 0u, 0u, 0u);
+    PathTracingRoot.pathTracingState = uint4(0u, 0u, 0u, 0u);
+    PathTracingRoot.pathTracingScale = float4(0.0, 0.0, 1.0e6, 0.0);
+    const uint row = thread.y;
+    [branch]
+    if (row < SegmentCaseCount) {
+        ProbeSegment(row, thread.x);
+    } else if (row < SegmentCaseCount + SegmentLobeCount) {
+        ProbeLobe(row - SegmentCaseCount, thread.x);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    if (thread.x == 0u) {
+        float4 record;
+        [branch]
+        if (row < SegmentCaseCount) {
+            record = SegmentRecord(row);
+        } else if (row < SegmentCaseCount + SegmentLobeCount) {
+            const float4 sum = ProbeSegmentSum(row);
+            record = float4(sum.x - 1.0, sum.y, sum.z, 0.0);
+        } else if (row == SegmentCaseCount + SegmentLobeCount) {
+            record = CloudFloorRecord();
+        } else {
+            record = CloudFloorLightRecord();
+        }
+
+        ProbeRecords[row] = asuint(record);
+    }
+}

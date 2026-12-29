@@ -43,6 +43,9 @@ constexpr float CurveKeyBorder = 1.0f;
 // 키와 접선 손잡이를 잇는 선이다.
 constexpr float CurveHandleLineAlpha = 0.6f;
 constexpr float CurveHandleLineThickness = 1.0f;
+// 값 점선의 불투명도와 점 길이다.
+constexpr float CurveGuideAlpha = 0.6f;
+constexpr float CurveGuideDash = 6.0f;
 // 선택 상자의 채움과 테두리 불투명도다.
 constexpr float CurveMarqueeFillAlpha = 0.15f;
 constexpr float CurveMarqueeEdgeAlpha = 0.8f;
@@ -117,6 +120,42 @@ Result<void> CurveView::PaintGrid(PaintList& list, int32 layer) const noexcept {
     }
 
     return labels_->Paint(list, layer);
+}
+
+Result<void> CurveView::PaintGuide(PaintList& list, int32 layer) const noexcept {
+    if (!valueGuide_) {
+        return Result<void>::Success();
+    }
+
+    const Geometry& geometry = GetGeometry();
+    LineStyle style;
+    style.color = WithAlpha(list.Theme().Get(ThemeSlot::Foreground), CurveGuideAlpha);
+    style.thickness = 1;
+    style.dashLength = CurveGuideDash;
+    style.antialias = false;
+    const auto paint = [&](const CurveSpace& space, const Box2<float>& area) noexcept {
+        const auto y = static_cast<float>(space.ValueToPixel(*valueGuide_));
+        if (!(y >= area.min.y && y <= area.max.y)) {
+            return Result<void>::Success();
+        }
+
+        const Vec2 line[] = {{area.min.x, y}, {area.max.x, y}};
+        return list.TryAddLines(geometry, line, style, layer);
+    };
+    const Box2<float> whole{{0, 0}, geometry.size};
+    if (mode_ == CurveViewMode::Absolute) {
+        return paint(space_, whole);
+    }
+
+    for (const auto& track : tracks_) {
+        if (auto painted =
+                paint(SpaceOf(*track), mode_ == CurveViewMode::Stacked ? LaneOf(*track) : whole);
+            !painted) {
+            return painted;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> CurveView::PaintTrack(PaintList& list, const Track& track, bool hovered,
@@ -264,6 +303,10 @@ Result<void> CurveView::OnPaint(PaintList& list, int32 layer) const noexcept {
         painted = PaintGrid(list, layer);
     }
 
+    if (painted) {
+        painted = PaintGuide(list, layer);
+    }
+
     for (usize i = 0; painted && i < tracks_.Size(); ++i) {
         painted = PaintTrack(list, *tracks_[i], tracks_[i]->id == hovered_.curve, layer);
     }
@@ -278,6 +321,12 @@ Result<void> CurveView::OnPaint(PaintList& list, int32 layer) const noexcept {
 
     if (painted && timeScale_) {
         painted = PaintOutsidePlayRange(list, geometry, *timeScale_, layer);
+    }
+
+    if (painted && keyTimeLimit_) {
+        painted =
+            PaintOutside(list, geometry, static_cast<float>(space_.TimeToPixel(keyTimeLimit_->min)),
+                         static_cast<float>(space_.TimeToPixel(keyTimeLimit_->max)), layer);
     }
 
     if (!painted || gesture_ != Gesture::Marquee) {
@@ -313,11 +362,15 @@ Result<Text> CurveView::HoverText() const noexcept {
         value = key->value;
     }
 
+    if (hoverText_.IsBound()) {
+        return hoverText_.Execute(*track->source, time, value);
+    }
+
     // 한 픽셀이 구별되는 만큼의 자릿수다.
     String timeText(allocator_);
     String valueText(allocator_);
     auto written =
-        FormatTime(timeScale_ ? timeScale_->Format() : TimeFormat{}, time,
+        FormatTime(timeScale_ ? timeScale_->Format() : timeFormat_, time,
                    PowerOfTenAtMost(CurveToolTipPixels / space.PixelsPerTime()), timeText);
     if (written) {
         written =

@@ -22,6 +22,7 @@
 #include <World/Physics/BodyShapeElement.h>
 #include <World/Physics/BodyWeldDesc.h>
 #include <World/Physics/HitResult.h>
+#include <World/Physics/TriangleMaterialMask.h>
 
 // Jolt.h가 Jolt의 모든 헤더보다 먼저 와야 한다(Core.h의 설정).
 // clang-format off
@@ -36,6 +37,7 @@
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/TransformedShape.h>
 #include <Jolt/Physics/Body/AllowedDOFs.h>
 #include <Jolt/Physics/Body/MassProperties.h>
 // clang-format on
@@ -308,6 +310,14 @@ struct TriangleMaterialTable {
     Array<BodyMaterial> slots;
 };
 
+// 부분의 슬롯별 물리 재질 마스크 표다(14.8절). 칸이 null이면 마스크가 없는 슬롯이다.
+struct TriangleMaskTable {
+    explicit TriangleMaskTable(Allocator& allocator) noexcept : slots(allocator) {
+    }
+
+    Array<SharedPtr<const TriangleMaterialMask>> slots;
+};
+
 // Jolt 메시 삼각형이 단 슬롯 재질이다(7.1.32절 PH7b2 — 컴포넌트 머티리얼 슬롯 번호만 담는다, 값은
 // 부분 테이블에서 고른다). Rocks가 만드는 형상에서 기본이 아닌 Jolt 재질은 이것뿐이다.
 class SlotPhysicsMaterial final : public JPH::PhysicsMaterial {
@@ -347,6 +357,8 @@ struct ShapePart {
     // 삼각형 슬롯별 재질 테이블이다(7.1.32절 PH7b2 — 없으면 모든 삼각형이 material). 만든 뒤 바꾸지
     // 않는다 (바꿀 때는 새 테이블로 갈아 끼운다 — 부분 값을 복사해도 나눠 쥔다).
     SharedPtr<const TriangleMaterialTable> triangleMaterials;
+    // 슬롯별 마스크 표다(없으면 마스크를 쓰지 않는다). 재질 테이블처럼 만든 뒤 바꾸지 않는다.
+    SharedPtr<const TriangleMaskTable> triangleMasks;
     // physics asset body 번호·뼈 이름·body별 overlap이다(PhysicsModule 9.4절 — 루트 부분은
     // BodyCreateDesc 값, weld 자식은 컴포넌트 body라 NoBodyIndex·None).
     int32 bodyIndex = NoBodyIndex;
@@ -400,6 +412,11 @@ private:
 // 따라 내려가며 처음 만나는 마커 값이다(공유 안쪽 형상은 마커가 없고 body 감싸기가 가진다 — Jolt
 // GetSubShapeUserData는 잎 값이라 쓰지 않는다). 마커가 없으면 0이다.
 JPH::uint64 ElementUserDataAt(const JPH::Shape& shape, const JPH::SubShapeID& subShape) noexcept;
+
+// 하위 형상 ID가 가리키는 잎 형상과 그 월드 자리·배율이다. compound·감싸기를 모두 지나 내려가고,
+// subShape는 잎에서 본 ID로 바뀐다.
+JPH::TransformedShape LeafTransformedShapeAt(const JPH::TransformedShape& root,
+                                             JPH::SubShapeID& subShape) noexcept;
 
 // 원소의 실효 역할이다(motionRule을 body 운동에 적용한 값 — 7.1.29절 PH6d1b).
 struct ElementRoles {

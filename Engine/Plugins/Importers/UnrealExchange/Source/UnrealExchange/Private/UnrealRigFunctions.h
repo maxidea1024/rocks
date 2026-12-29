@@ -21,7 +21,7 @@ namespace exchange_detail {
 
 class UnrealRigOpener;
 
-// 임포트하는 rig가 부르는 함수가 든 rig들의 문서다(Docs/Design/UnrealExchange 27.11절). 그 rig들은
+// 임포트하는 rig가 부르는 함수가 든 rig들의 문서다(Docs/Design/UnrealExchange 28.11절). 그 rig들은
 // 먼저 임포트되어 있다. 열 수 없는 rig는 알리고 없는 것으로 본다.
 //
 //   UnrealRigFunctions functions(allocator);

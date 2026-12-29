@@ -54,8 +54,9 @@ class ModuleLoader;
 // ControlRigAnimation은 Control Rig 노드고 그 의존인 Control Rig 에셋까지
 // 더한다(Docs/Design/ControlRig 11.7절). MotionWarping은 애니메이션 이벤트가 싣는 구간 설정이고
 // MotionWarpingWorld는 프리팹과 레벨에 두는 컴포넌트다(Docs/Design/MotionWarping 2.1, 4.3절).
-// AnimationBudget도 프리팹과 레벨에 두는 컴포넌트다(Docs/Design/AnimationBudget 3.2절). 빠지면 그
-// 형식의 패키지 열기·asset-new·asset-cook이 모르는 타입으로 실패한다(목록 호스트는
+// AnimationBudget도 프리팹과 레벨에 두는 컴포넌트다(Docs/Design/AnimationBudget 3.2절).
+// VirtualTextureTypes는 런타임 가상 텍스처(Docs/Design/VirtualTexture 5.1절)다.
+// 빠지면 그 형식의 패키지 열기·asset-new·asset-cook이 모르는 타입으로 실패한다(목록 호스트는
 // ProductAssetHooks를 거쳐 링크한다).
 inline constexpr StringView AssetTypeModules[] = {"Animation",
                                                   "Mesh",
@@ -87,7 +88,8 @@ inline constexpr StringView AssetTypeModules[] = {"Animation",
                                                   "ControlRigAnimation",
                                                   "MotionWarping",
                                                   "MotionWarpingWorld",
-                                                  "AnimationBudget"};
+                                                  "AnimationBudget",
+                                                  "VirtualTextureTypes"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고

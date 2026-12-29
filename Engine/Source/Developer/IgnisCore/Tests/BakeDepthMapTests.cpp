@@ -65,7 +65,7 @@ public:
 
     // 하나뿐인 깊이 맵 단위를 굽는다.
     bool Bake() noexcept {
-        auto units = ListBakeWorkUnits(builder_.Scene(), allocator_);
+        auto units = ListBakeWorkUnits(builder_.Scene(), 0, allocator_);
         BakeBruteForceBackend backend(allocator_);
         if (!builder_.IsReady() || !units || units.Value().Size() != 1 ||
             !backend.Prepare(builder_.Scene(), {})) {
@@ -86,7 +86,7 @@ public:
 
     // 단위의 크기만 구한다.
     BakeTexelRect Size() noexcept {
-        auto units = ListBakeWorkUnits(builder_.Scene(), allocator_);
+        auto units = ListBakeWorkUnits(builder_.Scene(), 0, allocator_);
         CHECK(static_cast<bool>(units));
         CHECK(units.Value().Size() == 1);
         return units.Value()[0].rect;

@@ -4,6 +4,9 @@
 
 #include "MeshDetailsTestSupport.h"
 
+#include <Animation/AnimationClip.generated.h>
+#include <Animation/Skeleton.generated.h>
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Base/InitializerList.h>
 
 // 메시 편집기 LOD Picker·LOD 설정 행 시험이다(Docs/Design/MeshEditor 8.7절 8 MX2b3b): 콤보 글·툴팁·
@@ -270,8 +273,8 @@ TEST(MeshDetailsLods_SharesPreviewState) {
     details.preview.SetLod(0);
 }
 
-// 행 상한은 보이는 LOD만 센다: 섹션 600개인 LOD 둘은 하나씩 볼 때 모두 보이고, 함께 보면 뒤 LOD가
-// 알림 행이다.
+// 행 상한은 보이는 LOD만 센다: 섹션이 LimitedSections개인 LOD 둘은 하나씩 볼 때 모두 보이고, 함께
+// 보면 뒤 LOD가 알림 행이다.
 TEST(MeshDetailsLods_RowLimitCountsShownLods) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -280,20 +283,81 @@ TEST(MeshDetailsLods_RowLimitCountsShownLods) {
     REQUIRE(scene.EditBody(LodFields, [](SkeletalMesh& mesh) noexcept {
         for (usize lod = 0; lod < 2; ++lod) {
             mesh.sourceLods[lod].source.topology.bulkId = 7800 + lod;
-            mesh.sourceLods[lod].source.polygonGroupCount = 600;
+            mesh.sourceLods[lod].source.polygonGroupCount = LimitedSections;
         }
     }));
-    CHECK(details.Source().ChildCount(details.GroupKey(0)) == 600u);
+    CHECK(details.Source().ChildCount(details.GroupKey(0)) == LimitedSections);
     details.layout->SelectLod(1);
-    CHECK(details.Source().ChildCount(details.GroupKey(1)) == 600u);
+    CHECK(details.Source().ChildCount(details.GroupKey(1)) == LimitedSections);
     details.layout->SetCustomLods(true);
-    CHECK(details.Source().ChildCount(details.GroupKey(0)) == 600u);
+    CHECK(details.Source().ChildCount(details.GroupKey(0)) == LimitedSections);
     CHECK(details.KeyOf(1, "Sections/TooManySections") != 0u);
     // 설정 행은 알림 행과 함께 남는다.
     CHECK(details.KeyOf(1, "LODInfo/ScreenSize") != 0u);
     CHECK(details.KeyOf(1, "BuildSettings") != 0u);
     // LOD 2는 LOD 0의 섹션을 보인다.
     CHECK(details.KeyOf(2, "Sections/TooManySections") != 0u);
+}
+
+// 굽는 pose 칸은 메시와 같은 스켈레톤의 클립만 받는다(UE FilterOutBakePose). 스켈레톤이 없는 메시는
+// 받는 클립이 없다.
+TEST(MeshDetailsLods_BakePoseTakesOwnClips) {
+    constexpr uint64 SkeletonId = 7391;
+    constexpr uint64 OtherSkeletonId = 7392;
+    constexpr uint64 OwnClipId = 7393;
+    constexpr uint64 OtherClipId = 7394;
+    constexpr uint64 LooseClipId = 7395;
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Create("/Game/SK_Body", ObjectTypeIdOf<Skeleton>(), SkeletonId) &&
+            scene.Create("/Game/SK_Other", ObjectTypeIdOf<Skeleton>(), OtherSkeletonId));
+    EditorPackageSet& packages = scene.assets.session.Packages();
+    const auto addClip = [&](StringView path, uint64 id, uint64 skeleton) noexcept {
+        if (!scene.Create(path, ObjectTypeIdOf<AnimationClip>(), id)) {
+            return false;
+        }
+
+        const ObjectHandle clip = RepresentativeOf(packages, id);
+        const ObjectHandle target =
+            skeleton != 0 ? RepresentativeOf(packages, skeleton) : ObjectHandle{};
+        {
+            auto borrowed = scene.Registry().ResolveForWrite<AnimationClip>(scene.Access(), clip);
+            if (!borrowed) {
+                return false;
+            }
+
+            auto value = borrowed.Value().Get();
+            if (!value || !scene.Registry().SetReference(scene.Access(), clip,
+                                                         value.Value()->skeleton, target)) {
+                return false;
+            }
+        }
+
+        // 색인의 의존은 저장할 때 바뀐다.
+        auto scope = scene.assets.session.BeginWrite();
+        return scope && packages.MarkDirty(FixedId(id)) &&
+               packages.Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{});
+    };
+    REQUIRE(addClip("/Game/A_Own", OwnClipId, SkeletonId) &&
+            addClip("/Game/A_Other", OtherClipId, OtherSkeletonId) &&
+            addClip("/Game/A_Loose", LooseClipId, 0));
+    Lods details(scene, MeshEditorKind::Skeletal, true);
+    REQUIRE(details.ready);
+    constexpr StringView Rows[] = {"SkeletalMesh/LOD1/LODInfo/BakePose",
+                                   "SkeletalMesh/LOD1/LODInfo/BakePoseOverride"};
+    const auto takes = [&](StringView row, uint64 clip) noexcept {
+        return details.view->FindField(row).RowAcceptsAsset(FixedId(clip));
+    };
+    for (const StringView row : Rows) {
+        REQUIRE(details.view->FindField(row).Key() != 0u);
+        CHECK(!takes(row, OwnClipId) && !takes(row, LooseClipId));
+    }
+
+    REQUIRE(scene.SetBodySkeleton(RepresentativeOf(packages, SkeletonId)));
+    for (const StringView row : Rows) {
+        CHECK(takes(row, OwnClipId) && !takes(row, OtherClipId) && !takes(row, LooseClipId) &&
+              !takes(row, 7399));
+    }
 }
 
 // LOD Info 묶음은 섹션 뒤에 접혀 있고 행 순서가 UE와 같다. 쓰기와 실행 취소는 그 LOD에만 간다.
@@ -308,11 +372,17 @@ TEST(MeshDetailsLods_LodInfo) {
     REQUIRE(details.Source().Describe(info, item));
     CHECK(ShowsAs(item.displayName.text, "LOD Info"));
     CHECK(!details.Source().InitialExpansion(item, false, true));
-    const StringView order[] = {"LODInfo/ScreenSize", "LODInfo/LodHysteresis",
-                                "LODInfo/BonesToPrioritize", "LODInfo/WeightOfPrioritization",
+    const StringView order[] = {"LODInfo/ScreenSize",
+                                "LODInfo/LodHysteresis",
+                                "LODInfo/BonesToPrioritize",
+                                "LODInfo/SectionsToPrioritize",
+                                "LODInfo/WeightOfPrioritization",
+                                "LODInfo/BakePose",
+                                "LODInfo/BakePoseOverride",
                                 "LODInfo/BonesToRemove"};
-    REQUIRE(details.Source().ChildCount(info) == 5u);
-    for (uint32 index = 0; index < 5; ++index) {
+    constexpr uint32 RowCount = sizeof(order) / sizeof(order[0]);
+    REQUIRE(details.Source().ChildCount(info) == RowCount);
+    for (uint32 index = 0; index < RowCount; ++index) {
         const uint64 row = details.KeyOf(1, order[index]);
         CHECK(row != 0u);
         CHECK(details.Source().ChildKey(info, index) == row);

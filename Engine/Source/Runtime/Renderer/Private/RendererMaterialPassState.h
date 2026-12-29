@@ -9,11 +9,13 @@
 #include <RenderBase/PipelineCache.h>
 #include <Renderer/CustomDepth.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/RendererGpu.h>
 #include <Renderer/TranslucencyComposition.h>
 
 namespace rocks::render {
 
 struct RenderMaterial;
+struct RuntimeVirtualTexturePageTargets;
 
 // pass 하나에서 머티리얼 그리기의 상태를 정하는 값이다.
 struct MaterialPassStateDesc {
@@ -26,10 +28,10 @@ struct MaterialPassStateDesc {
     const RenderMaterial* material = nullptr;
     // 머티리얼 depth pass 셰이더가 있는가다(prepass가 마스크를 이미 적용했는지 판정한다).
     bool hasDepth = false;
-    // Deferred view(GBuffer 타깃)인가, pass에 GBuffer D가 붙었는가, 셰이더가 D를 쓰는가다.
+    // Deferred view(GBuffer 타깃)인가, pass에 붙은 GBuffer D·E, 셰이더가 쓰는 D·E다.
     bool gbuffer = false;
-    bool gbufferD = false;
-    bool writesGBufferD = false;
+    GBufferOptionalTargets attached;
+    GBufferOptionalTargets written;
     // 다층 저장 Deferred view인가다(LayeredSurface 8.6절 — base pass가 다층 저장 대상에 쓴다).
     bool layered = false;
     // depth prepass가 깊이를 만들었는가다(base pass).
@@ -45,6 +47,9 @@ struct MaterialPassStateDesc {
     bool dualSourceBlending = false;
     // custom depth pass의 스텐실 갈래다(51.9.5절 PP6b — 다른 pass는 읽지 않는다).
     CustomDepthStencil customDepthStencil;
+    // 가상 텍스처 페이지의 target이다. 그 pass(RuntimeVirtualTexture)만 읽고, 그때는 material과
+    // 함께 반드시 준다.
+    const RuntimeVirtualTexturePageTargets* pageTargets = nullptr;
     // view 표본 수와 장면 깊이·velocity 형식이다.
     uint32 viewSamples = 1;
     graphics::PixelFormat sceneDepthFormat = graphics::PixelFormat::Unknown;

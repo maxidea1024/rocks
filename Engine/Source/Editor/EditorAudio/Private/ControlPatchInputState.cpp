@@ -14,6 +14,8 @@
 #include <AudioAssets/Modulation/ControlParameter.h>
 #include <AudioAssets/Modulation/ControlPatch.generated.h>
 #include <AudioAssets/Modulation/ControlPatch.h>
+#include <CurveAssets/FloatCurveAsset.generated.h>
+#include <CurveAssets/FloatCurveAsset.h>
 #include <Object/ObjectRegistry.h>
 
 namespace rocks::editor {
@@ -82,7 +84,15 @@ Result<void> ControlPatchInputState::Read(EditorPackageSet& packages, const Cont
     }
 
     customFound = true;
+    externalCurve = ControlReferenceState::Unset;
+    externalCurveName.Clear();
     if (kind == audio::ControlCurveKind::Custom) {
+        auto external = ReadReference<FloatCurveAsset>(packages, source.custom.asset.Handle(),
+                                                       externalCurve, externalCurveName);
+        if (!external) {
+            return Result<void>::Failure(external.Error());
+        }
+
         auto flattened =
             source.custom.TryFlattenInto(packages.Registry(), packages.Access(), custom);
         customFound = flattened.IsOk();
@@ -92,6 +102,28 @@ Result<void> ControlPatchInputState::Read(EditorPackageSet& packages, const Cont
     }
 
     return Result<void>::Success();
+}
+
+ControlPatchProblem FindControlPatchProblem(const ControlPatchInputState& state) noexcept {
+    const ControlPatchAxis* const axes[] = {&state.input, &state.output};
+    for (const ControlPatchAxis* axis : axes) {
+        if (axis->state == ControlReferenceState::Missing) {
+            return ControlPatchProblem::ParameterMissing;
+        }
+
+        if (!audio::ValidateControlParameter(axis->values)) {
+            return ControlPatchProblem::ParameterOutOfRange;
+        }
+    }
+
+    if (!state.customFound) {
+        return ControlPatchProblem::CurveMissing;
+    }
+
+    return state.scalar >= audio::ControlCurveMinScalar &&
+                   state.scalar <= audio::ControlCurveMaxScalar
+               ? ControlPatchProblem::None
+               : ControlPatchProblem::ScalarOutOfRange;
 }
 
 } // namespace rocks::editor

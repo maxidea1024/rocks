@@ -8,11 +8,14 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/Vector3.h>
 #include <Mesh/Common/MeshMaterialSlot.h>
+#include <Mesh/Common/MeshPolyte.h>
 #include <Mesh/Common/MeshSectionInfoEntry.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshContentSources.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshRenderData.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshSamplingRegion.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/SkeletalMesh/SkinWeightProfileInfo.h>
 #include <Mesh/SkeletalMesh/SkinnedAsset.h>
@@ -53,7 +56,8 @@ public:
           contentSources(allocator), sourceLods(allocator), sectionInfo(allocator),
 #endif
           materialSlots(allocator), sockets(allocator), curves(allocator),
-          skinWeightProfiles(allocator), minLod(allocator), renderData(allocator) {
+          skinWeightProfiles(allocator), minLod(allocator), samplingRegions(allocator),
+          renderData(allocator), polyte(allocator) {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -104,6 +108,12 @@ public:
     // 메시 편집기가 그리는 본의 크기(cm)다(UE BoneDrawSize — Docs/Design/MeshEditor 17.5절 5). 쿠킹
     // 키에 넣지 않는다.
     ROCKS_PROPERTY(EditorOnly) float boneDrawSize = 1.0f;
+    // LOD 값을 정하는 에셋이다(UE LODSettings — Docs/Design/MeshAnimationAssets 6.9절, Build 의존).
+    // sourceLods 앞쪽의 값과 minLod는 이 에셋의 것을 옮겨 둔 것이고, 쿠킹이 다시 옮긴다. 지정과
+    // 적용은 메시 편집기가 함께 한다.
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LOD Settings",
+                   Help = "Asset that sets the LOD values of every mesh that uses it.")
+    ObjectRef<SkeletalMeshLodSettings> lodSettings;
     // 원본 LOD다(UE SourceModels·LODInfo는 쿠킹에 남지만 Rocks는 런타임 값을 쿠킹 LOD로 굽는다
     // — 6.7.1절 3).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)
@@ -113,7 +123,8 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "Sections", FixedSize,
                    ElementTitle = "LOD {lod} Section {section}")
     Array<MeshSectionInfoEntry> sectionInfo;
-    // 가상 기하 설정이다(UE NaniteSettings — 보존).
+    // 가상 기하 설정이다(UE NaniteSettings). 대체 메시 설정은 쓰지
+    // 않는다(Docs/Design/Polyte 8.1절).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte Settings", FlattenStruct)
     VirtualGeometrySettings virtualGeometry;
 #endif
@@ -135,9 +146,18 @@ public:
     // 최소 LOD다(쿠킹은 대상 프로파일 값 — UE MinLod).
     ROCKS_PROPERTY(Edit, Category = "LOD Settings", DisplayName = "Minimum LOD")
     PerPlatformInt32 minLod;
+    // 이름 붙은 표본 영역이다(UE SamplingInfo.Regions — Docs/Design/Plume/09-DataPorts/
+    // 09.21.7-Pu8g4Foundation.ko.md). 이름·LOD·flag는 쿠킹에 남고 필터는 EditorOnly다. 쿠킹이
+    // renderData.samplingRegions에 같은 차례로 결과를 둔다.
+    ROCKS_PROPERTY(Edit, Category = "Sampling", DisplayName = "Regions",
+                   Help = "Info defining sampling of named regions on this mesh.")
+    Array<SkeletalMeshSamplingRegion> samplingRegions;
 
     // ---- 쿠킹 데이터(쿠킹 처리기가 채운다 — MA5b2) ----
     ROCKS_PROPERTY() SkeletalMeshRenderData renderData;
+    // 작은 삼각형 묶음의 계층이다(LOD 0에서 만든다 — Docs/Design/Polyte 8장). 본 번호는 LOD 0
+    // boneMap 안의 자리다. 이것이 있어도 renderData의 LOD는 그대로이고 다른 경로가 그린다.
+    ROCKS_PROPERTY() MeshPolyte polyte;
 
 private:
     // 편집 전 공통값이다(편집 빌드의 BeforeEdit가 두고 AfterEdit가 읽는다 — 저장하지 않는다.

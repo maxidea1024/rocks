@@ -33,12 +33,28 @@ struct PolyteMaterialClusterInputs {
     bool everyBin = false;
 };
 
+// 변위 표면을 나눈 작은 삼각형이다(9.4절 — PolyteTessellateGpu). 만든 그래프에서만 쓴다.
+struct PolyteTessellationOutput {
+    // 카운터, 줄 상태, patch와 작은 삼각형의 목록이다(Shared/PolyteTessellationLayout.h).
+    GraphBuffer tessellation;
+    // 줄마다 DrawIndirectArguments 하나다. 줄의 배치는 cluster 목록과 같다.
+    GraphBuffer arguments;
+    // 줄마다의 변위 값(RGBA32Float)이다.
+    GraphBufferView displacement;
+
+    bool IsEmpty() const noexcept {
+        return tessellation.IsNull();
+    }
+};
+
 // 줄(메인 view는 bin)마다의 cluster 목록이다. 만든 그래프에서만 쓴다. 배치는
 // Shared/PolyteShadingLayout.h의 bin 상태이고, 줄 하나를 더 둔 뒤에 목록이 이어진다.
 struct PolyteMaterialClusterOutput {
     GraphBuffer bins;
     // 줄마다 DrawIndirectArguments 하나다(PolyteShadingGpu::ArgumentOffset).
     GraphBuffer arguments;
+    // 변위 섹션은 cluster 목록에 들지 않고 여기에 든다. 변위 머티리얼이 없으면 비었다.
+    PolyteTessellationOutput displaced;
 
     bool IsEmpty() const noexcept {
         return bins.IsNull();

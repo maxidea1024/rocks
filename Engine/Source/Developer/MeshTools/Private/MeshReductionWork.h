@@ -91,8 +91,9 @@ struct SimplifyOptions {
     // 목표에 못 미칠 때 떨어진 작은 조각을 통째로 없앤다. 잠근 정점도 함께 없어지므로, 잠근 정점을
     // 꼭 남기려면 끈다.
     bool removeSmallParts = true;
-    // 늦게 없앨 정점이다(작업 정점마다 하나, 0이 아니면). 나머지의 오차가 holdError(cm)에 이를
-    // 때까지 잠근다(이때는 작은 조각도 없애지 않는다). 비어 있거나 holdError가 0이면 없다.
+    // 늦게 없앨 정점의 단계다(작업 정점마다 하나, 0이면 바로 줄인다). 나머지의 오차가 holdError(cm)
+    // × 단계에 이를 때까지 잠근다(이때는 작은 조각도 없애지 않는다). 비어 있거나 holdError가 0이면
+    // 없다.
     Span<const uint8> heldVertices{};
     float holdError = 0.0f;
 };

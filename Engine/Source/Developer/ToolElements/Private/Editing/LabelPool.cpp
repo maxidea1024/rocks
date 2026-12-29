@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <ToolElements/Editing/LabelPool.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -38,6 +39,34 @@ Result<void> LabelPool::Add(TextShaper& shaper, StringView text, float fontSize,
     return shaped;
 }
 
+Result<void> LabelPool::AddUnlessCovered(usize count, TextShaper& shaper, StringView text,
+                                         float fontSize, ColorRef color, Vec2 at,
+                                         Vec2 pivot) noexcept {
+    const usize before = math::Min(count, used_);
+    if (auto added = Add(shaper, text, fontSize, color, at, pivot); !added) {
+        return added;
+    }
+
+    const Box2<float> box = BoxAt(used_ - 1);
+    for (usize i = 0; i < before; ++i) {
+        const Box2<float> other = BoxAt(i);
+        if (box.min.x < other.max.x && other.min.x < box.max.x && box.min.y < other.max.y &&
+            other.min.y < box.max.y) {
+            --used_;
+            break;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Box2<float> LabelPool::BoxAt(usize index) const noexcept {
+    const Placed& placed = labels_[index];
+    const Vec2 size = SizeAt(index);
+    const Vec2 min{placed.at.x - placed.pivot.x * size.x, placed.at.y - placed.pivot.y * size.y};
+    return {min, min + size};
+}
+
 void LabelPool::End() noexcept {
     while (labels_.Size() > used_) {
         (void)labels_.TryRemoveAt(labels_.Size() - 1);
@@ -64,10 +93,9 @@ void LabelPool::MoveTo(usize index, Vec2 at, Vec2 pivot) noexcept {
 Result<void> LabelPool::Arrange(const Geometry& geometry) noexcept {
     for (usize i = 0; i < used_; ++i) {
         const Placed& placed = labels_[i];
-        const Vec2 size = placed.label->ComputeDesiredSize(1);
-        const Vec2 at{placed.at.x - placed.pivot.x * size.x, placed.at.y - placed.pivot.y * size.y};
-        if (auto arranged =
-                placed.label->Arrange(geometry.MakeChild(size, {1, 0, 0, 1, at.x, at.y}, {}, {}));
+        const Vec2 at = BoxAt(i).min;
+        if (auto arranged = placed.label->Arrange(
+                geometry.MakeChild(SizeAt(i), {1, 0, 0, 1, at.x, at.y}, {}, {}));
             !arranged) {
             return arranged;
         }

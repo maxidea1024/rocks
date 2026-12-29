@@ -109,7 +109,7 @@ RT5a의 대상은 skinned 메시(morph와 천을 포함)와 켜진 WPO가 있는
    - heightmap은 dispatch마다 묶는다. 샘플러는 정점 단계와 같은 point·clamp다. 아직 올라오지 않은 heightmap이면 그 component는 기다리고, 실패한 heightmap이면 래스터처럼 검정 텍스처로 쓴다.
 7. **index.** `TerrainRayGridCache`가 (한 변의 정점 수, subsection 수)마다 만든다. 정점 차례는 subsection y → x → y → x이고 삼각형은 래스터와 같은 방향이다.
 
-지형에 맞은 광선이 받는 빛은 surface cache에 지형 카드가 있어야 한다(Renderer RD2d). 그 전에는 지형이 빛을 가리기만 한다.
+지형에 맞은 광선이 받는 빛은 surface cache의 지형 카드에서 읽는다(Renderer 37.5s절).
 
 ## 4.9 인스턴스 묶음
 

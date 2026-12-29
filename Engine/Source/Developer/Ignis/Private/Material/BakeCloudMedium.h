@@ -24,7 +24,7 @@
 // 수명: program과 그 자료는 매질보다 오래 살아야 한다. 스레드: 한 객체는 한 스레드에서 쓴다.
 namespace rocks::bake_material {
 
-class BakeCloudMedium final : public render::VolumetricCloudMedium {
+class ROCKS_IGNIS_API BakeCloudMedium final : public render::VolumetricCloudMedium {
 public:
     BakeCloudMedium(Allocator& allocator, const BakeCloudProgram& program) noexcept;
 

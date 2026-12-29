@@ -1060,6 +1060,10 @@
       "source": "Graphs",
       "context": "rocks::AnimationGraph::graphs DisplayName"
     },
+    "c9365d61-58ba-faee-d7f9-e7ba804dbe07": {
+      "source": "Node Assets",
+      "context": "rocks::AnimationGraph::nodeAssets DisplayName"
+    },
     "ca4ff879-2b26-d27b-9349-9592eb6337f0": {
       "source": "Max LOD",
       "context": "rocks::AnimationApplyAdditiveProperties::maxLod DisplayName"

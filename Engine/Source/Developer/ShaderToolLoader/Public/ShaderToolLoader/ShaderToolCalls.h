@@ -43,6 +43,10 @@ enum class ShaderToolOutcome : uint8 {
 // DXC 최적화 인자 수(O0–O3)다.
 inline constexpr uint32 ShaderOptimizationLevels = 4;
 
+// 원문이 직접 적은 u register(space 0)를 자동 배정과 구분하려고 SPIR-V binding에 더하는 값이다
+// (SpirvCompileRequest::markExplicitUavs, ShaderSystem 7.2절 13항).
+inline constexpr uint32 ExplicitUavBindingShift = 4096;
+
 // HLSL → SPIR-V(DXC) 입력이다. view는 호출 동안 살아 있어야 한다.
 struct SpirvCompileRequest {
     StringView source;
@@ -60,6 +64,9 @@ struct SpirvCompileRequest {
     // -Zi(OpSource·OpString·OpLine 디버그 정보 — 값 3 SPIR-V debug module, ShaderSystem 16.3절
     // SSD73)다.
     bool debugInfo = false;
+    // -fvk-u-shift다. 원문이 register(uN)을 적은 자원의 binding을 N + ExplicitUavBindingShift로
+    // 낸다. 자동 배정은 그대로다. D3D11 대체 경로가 쓴다(SpirvCrossRequest::hlslAssignRegisters).
+    bool markExplicitUavs = false;
     // -WX(경고는 오류 — ShaderSystem 16.4절 SSD79)다.
     bool warningsAsErrors = true;
 };
@@ -136,7 +143,8 @@ struct SpirvCrossRequest {
     // HLSL 5.0: register를 종류의 공간(b·t·u·s)마다 0부터 (set, binding) 순으로 정하고 이름이
     // RootConstants로 끝나는 cbuffer는 b13, 정점 입력 location n은 시맨틱 ATTRIBUTEn이다(SPIR-V를
     // 먼저 RewriteSpirv로 고쳐 써 location = n이어야 한다 — D3D11 대체 경로, ShaderSystem 16.1절
-    // SSD38).
+    // SSD38). 픽셀 단계의 u는 가장 큰 SV_Target 다음부터다. markExplicitUavs로 만든 SPIR-V에서
+    // 직접 적은 u 번호는 그대로 두고, 나머지는 그 번호를 건너뛴다(7.2절 13항).
     bool hlslAssignRegisters = false;
     // MSL: 자원 인덱스 배정(SSD39)과 구조화 버퍼 크기 side table buffer 인덱스(없으면
     // SpirvMslNoIndex)다.

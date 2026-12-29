@@ -17,6 +17,7 @@
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/EditorPreviewViewportTool.h>
+#include <EnginePlume/PlumeWorldSubsystem.h>
 #include <EditorViewport/EditorViewportGizmoModes.h>
 #include <EditorViewport/EditorViewportCommandIds.h>
 #include <EditorViewport/EditorViewportCommands.h>
@@ -297,9 +298,11 @@ void AnswerPreviewPick(EditorPreviewViewport& viewport, uint64 request,
 // 장면 하나와 그것을 그리는 viewport를 창 루트에 둔 시험대다(셸 렌더 없음 — view는 채우지 않지만
 // 맞추기까지는 간다).
 struct PreviewBench {
-    PreviewBench() noexcept
+    // subsystems는 장면 World가 가질 subsystem이다.
+    explicit PreviewBench(Span<const WorldSubsystemType> subsystems = {}) noexcept
         : views(host.allocator), commands(host.allocator), set(host.allocator),
           app(host.allocator) {
+        host.subsystems = subsystems;
         ok = Make();
     }
 
@@ -783,9 +786,16 @@ TEST(EditorPreviewScene_FloorFitsTarget) {
         return floor.translation.z + floor.scale.z * shape * 0.5;
     };
 
+    const auto reportsFloor = [&]() noexcept {
+        const Transform floor = RelativeOf(world, scene.Floor());
+        return Near(scene.FloorTop(), top()) &&
+               Near(scene.FloorRadius(), floor.scale.x * shape * 0.5);
+    };
+    CHECK(reportsFloor());
+
     // 작은 물체는 최소 지름을 쓰고, 바닥은 물체 아래로 0.1 cm 내려간다.
     REQUIRE(scene.FitToTarget(Box<double>{Vec3d(-10.0, -10.0, 5.0), Vec3d(10.0, 10.0, 25.0)}));
-    CHECK(Near(top(), 4.9));
+    CHECK(Near(top(), 4.9) && reportsFloor());
     CHECK(Near(RelativeOf(world, scene.Floor()).scale.x * shape,
                EditorPreviewScene::MinimumFloorDiameter));
     CHECK(Near(RelativeOf(world, scene.Sky()).scale.x * shape,
@@ -796,6 +806,9 @@ TEST(EditorPreviewScene_FloorFitsTarget) {
     CHECK(Near(top(), -400.1));
     CHECK(Near(RelativeOf(world, scene.Floor()).scale.x * shape,
                500.0 * EditorPreviewScene::FloorDiameterPerRadius));
+    CHECK(reportsFloor());
+    scene.SetFloorVisible(false);
+    CHECK(reportsFloor());
 
     // 하늘 구는 아주 큰 물체도 안에 두게 큰다(반지름 1 km — 최소 구의 반지름과 같다).
     constexpr double huge = 100000.0;
@@ -808,7 +821,7 @@ TEST(EditorPreviewScene_FloorFitsTarget) {
           ErrorCode::InvalidArgument);
     CHECK(scene.FitToTarget(Box<double>{Vec3d(1.0, 1.0, 1.0), Vec3d(0.0, 0.0, 0.0)}).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(Near(top(), -400.1));
+    CHECK(Near(top(), -400.1) && reportsFloor());
 }
 
 TEST(AssetPreviewSettings_SelectsProfile) {
@@ -957,6 +970,28 @@ TEST(EditorPreviewViewport_HiddenTabSkipsFrames) {
     CHECK(bench.viewport->IsFramePending());
 }
 
+// 미리보기의 효과는 미리보기 카메라를 본다(37.21절 STD414).
+TEST(EditorPreviewViewport_SharesViewWithEffects) {
+    const WorldSubsystemType subsystems[] = {PlumeWorldSubsystem::Type()};
+    PreviewBench bench{Span<const WorldSubsystemType>(subsystems)};
+    REQUIRE(bench.ok);
+    const auto* plume = bench.scene->GetWorld().GetSubsystem<PlumeWorldSubsystem>();
+    REQUIRE(plume != nullptr);
+    bench.viewport->SetScene(bench.scene.Get());
+    CHECK(plume->EditorView() == nullptr);
+    bench.views.NotifyWorldFrame();
+    REQUIRE(plume->EditorView() != nullptr);
+    const editor::EditorViewportCamera& camera = bench.viewport->View().Navigation().Camera();
+    CHECK(plume->EditorView()->location == camera.ViewLocation());
+    CHECK(plume->EditorView()->fov == camera.fovDegrees);
+    CHECK(plume->EditorView()->viewportSize == PreviewViewSize);
+
+    bench.viewport->SetScene(nullptr);
+    CHECK(plume->EditorView() == nullptr);
+    bench.views.NotifyWorldFrame();
+    CHECK(plume->EditorView() == nullptr);
+}
+
 TEST(EditorPreviewViewport_FloorAndEnvironmentCommands) {
     PreviewBench bench;
     REQUIRE(bench.ok);
@@ -979,6 +1014,26 @@ TEST(EditorPreviewViewport_FloorAndEnvironmentCommands) {
     CHECK(!commands->IsEnabled(editor::EditorViewportPreviousProfileCommand));
     // 격자는 꺼진 채 시작한다(바닥이 격자다).
     CHECK(!commands->IsChecked(editor::EditorViewportToggleGridCommand));
+}
+
+// 구운 조명을 보는 명령은 미리보기에 없다(Docs/Design/Ignis 14.19.7절): 메뉴에서 빠지고 단축키도
+// 일하지 않는다.
+TEST(EditorPreviewViewport_HasNoLightingViews) {
+    PreviewBench bench;
+    REQUIRE(bench.ok);
+    bench.viewport->SetScene(bench.scene.Get());
+    const ui::CommandList* commands = bench.viewport->Commands();
+    REQUIRE(commands != nullptr);
+    CHECK(commands->IsMapped(editor::EditorViewportLitModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportLightmapDensityModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportStationaryLightOverlapModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportLightmapTexelsModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportToggleVolumeLightmapSamplesCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportVirtualTextureResidencyModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportVirtualTexturePagesModeCommand));
+    CHECK(!commands->IsMapped(editor::EditorViewportToggleVirtualTexturePrimitivesCommand));
+    CHECK(!commands->Process({.key = input::Key::Digit0, .alt = true}, false));
+    CHECK(bench.viewport->View().ViewMode() == render::RenderViewMode::Lit);
 }
 
 TEST(EditorPreviewViewport_RotatesSkyAndLight) {

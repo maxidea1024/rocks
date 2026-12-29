@@ -537,12 +537,12 @@ public:
     bool HasActiveClothingForLod(int32 lod) const noexcept;
 
     // 천을 진행할 수 있다(UE CanSimulateClothing): 메시 사본 ∧ allowClothActors ∧ CVar
-    // physics.cloth.enabled ∧ LOD 문턱(physics.cloth.lod_threshold < 0 ∨ 0 ≤ 예측 LOD ≤ 문턱) ∧
+    // physics.cloth.enabled ∧ LOD 문턱(physics.cloth.lod_threshold < 0 ∨ 0 ≤ RenderLod ≤ 문턱) ∧
     // HasActiveClothing.
     bool CanSimulateClothing() const noexcept;
 
     // 이번 프레임 천 항목을 돌린다(UE ShouldRunClothTick): 멈추지 않음 ∧ CanSimulateClothing ∧
-    // HasActiveClothingForLod(예측 LOD).
+    // HasActiveClothingForLod(RenderLod).
     bool ShouldRunClothTick() const noexcept;
 
     // 앞 천 판정의 루트 본 월드 행렬이다(UE PrevRootBoneMatrix — 등록·래그돌 만들기·teleport 판정이
@@ -1183,6 +1183,32 @@ public:
     // Unsupported.
     Result<void> DebugSetPlaybackPosition(Name graph, const ContentHash& program, uint32 node,
                                           double position) noexcept;
+
+    // role의 그래프를 처음부터 다시 시작한다(편집기의 Restart). 새 판을 로드했을 때와 같은 길을
+    // 간다. 준 파라미터 값과 고른 레이어, 도는 컴포지션은 남는다. 기다리던 전이 요청은 버리고,
+    // 주 그래프면 관성 블렌드도 버려 앞 자세에서 섞지 않는다. 진행 중이던 구간 이벤트는 끝을 낸다.
+    //
+    // 오류: 그 그래프가 돌지 않음 NotReady(LOD 때문에 쉬는 후처리와 애니메이션을 끈 컴포넌트도
+    // 같다), 진행하는 중이거나 애니메이션 이벤트의 처리기 안, AdvanceInEditor가 낸 pose 확정 알림의
+    // 처리기 안 Busy, 다시 시작하지 못함(할당 실패). 마지막 경우에는 새 판을 시작하지 못했을 때처럼
+    // 재생이 멈춘다.
+    Result<void> DebugRestartAnimation(SkeletalMeshGraphRole role) noexcept;
+
+    // 준 파라미터 값을 values로 통째로 바꾼다. SetAnimationParameter로 준 것도 사라지고, 빠진
+    // 파라미터는 시작 값이나 그래프의 기본값으로 돌아간다. 다음 갱신부터 쓴다. 이름은 경로이고
+    // "PostProcess/"로 시작하면 후처리의 것이다. 둘을 함께 바꾼다.
+    //
+    // 지금 그래프에 없거나 타입이 다른 값은 알리지 않고 기억한다. 새 판이 시작할 때 맞으면 첫
+    // 갱신 전에 넣는다. 다른 그래프를 넣으면 버린다. 뒤에 SetAnimationParameter로 준 값이 이것을
+    // 덮는다.
+    //
+    // 사용 예(편집기가 값을 고칠 때마다):
+    //   (void)mesh.DebugReplaceAnimationParameters(values.View());
+    //
+    // 오류: 빈 이름이나 유한하지 않은 수, 이름과 타입이 함께 같은 값이 둘 InvalidArgument, World에
+    // 없고 메시도 없어 경로를 읽을 수 없음 NotReady, 할당 실패. 실패하면 앞의 것이 그대로다.
+    Result<void>
+    DebugReplaceAnimationParameters(Span<const AnimationGraphParameterValue> values) noexcept;
 #endif
 
     // --- 후처리 그래프(Docs/Design/AnimationGraph 19.9절 — UE Post Process Animation Blueprint)
@@ -2897,9 +2923,12 @@ private:
     // 필요 본을 만들 LOD와, 만들어 둔 것이 지금 LOD, 보이기 상태, follower에 맞는지다.
     int32 ClipRequiredLod() const noexcept;
     bool HasCurrentRequiredBones() const noexcept;
-    // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 이 LOD의 천 충돌체,
-    // follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
-    Result<void> CollectClipExtraBones(int32 lod) noexcept;
+    // LOD가 뺐어도 계산할 본을 clipExtraBones_에 모은다: physics asset body, 그리는 LOD의 천
+    // 충돌체, follower(Docs/Design/MeshAnimationAssets 6.8.6절). 오류: 할당 실패.
+    Result<void> CollectClipExtraBones() noexcept;
+    // 평가하는 LOD(lod)보다 자세한 LOD를 그리면 그 LOD의 skinning 본을 clipComponentBones_에
+    // 모은다. follower가 그리는 본도 넣는다. 오류: 할당 실패.
+    Result<void> CollectClipComponentBones(int32 lod) noexcept;
     // 참조 pose로 되돌린다(애니메이션 pose를 썼을 때만).
     void RestoreReferencePose() noexcept;
     // 참조 pose가 아닌 pose를 계산할 까닭이 있는지다: 단일 클립, 그래프, 컴포지션, 남은 관성
@@ -3209,6 +3238,9 @@ private:
     // 필요 본을 만들 때의 FollowerRevision과, LOD 필요 본에 더한 본이다.
     ROCKS_NATIVE() uint32 clipRequiredFollowers_ = 0;
     ROCKS_NATIVE() Array<uint16> clipExtraBones_;
+    // 필요 본을 만들 때의 RenderLod와, 평가하지 않고 component 변환만 채울 본이다.
+    ROCKS_NATIVE() int32 clipRequiredRenderLod_ = 0;
+    ROCKS_NATIVE() Array<uint16> clipComponentBones_;
     // 단일 재생이 모은 구간과, 주 재생의 이벤트를 내는 상태다(38.10절 CM7e3).
     ROCKS_NATIVE() Array<ClipEventHit> clipEventHits_;
     ROCKS_NATIVE() Array<AnimationBlendEventHit> blendEventHits_;
@@ -3295,7 +3327,7 @@ private:
     ROCKS_NATIVE() uint64 tickAdvancedFrame_ = NoTickFrame;
     // 시간을 진행하거나 그 이벤트를 내는 중이다. 처리기가 시간을 다시 진행하지 못하게 한다.
     ROCKS_NATIVE() bool isAnimationBusy_ = false;
-    // AdvanceInEditor가 도는 중이다.
+    // AdvanceInEditor나 DebugRestartAnimation이 도는 중이다.
     ROCKS_NATIVE() bool isAdvancingInEditor_ = false;
     // root motion으로 옮길 수 없는 Actor라는 Warning을 이미 남겼는지다(컴포넌트마다 한 번).
     ROCKS_NATIVE() bool rootMotionBlockedReported_ = false;

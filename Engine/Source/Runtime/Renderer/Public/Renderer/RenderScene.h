@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -21,7 +22,13 @@
 #include <Renderer/RenderInstanceGroup.h>
 #include <Renderer/RenderLocalFogVolumeTable.h>
 #include <Renderer/RenderTerrainTable.h>
+#include <Renderer/RenderLightmapTexelTable.h>
+#include <Renderer/RenderVolumeLightmapTable.h>
+#include <Renderer/RenderTerrainVirtualTextures.h>
+#include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
+#include <Renderer/VirtualTexturePreloadRequest.h>
+#include <Renderer/VirtualTexturePrimitives.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
 // RenderInstanceId.slot.index다(빈 행은 살아 있지 않음). 장면 id마다 하나다(결정 RA2).
@@ -48,6 +55,9 @@ namespace rocks::render {
 
 class RenderLightmapAtlasTable;
 class RenderMeshTable;
+
+// skin 헤더 자리가 없는 행의 값이다.
+inline constexpr uint32 NoSkinSlot = NumericLimits<uint32>::Max();
 
 // 장면 capture sky light(실시간이 아닌 CapturedScene — Docs/Design/Renderer 30.3절 RS7b5c2)를
 // 마지막으로 찍게 한 값이다. Renderer가 다시 찍을지 정하는 데 쓴다(captured가 거짓이면 다음 준비된
@@ -165,6 +175,17 @@ public:
     // 인스턴스 종류다(38.5a절 RS12a).
     RenderInstanceKind Kind(uint32 row) const noexcept {
         return kind_[row];
+    }
+
+    // skin 레코드 머리의 자리다(SkinRecords.h). skinned 행은 추가할 때 받아 지울 때까지 바꾸지
+    // 않고, 다른 행은 NoSkinSlot이다. GPU Scene 항목이 이 번호를 담는다.
+    uint32 SkinSlot(uint32 row) const noexcept {
+        return skinSlot_[row];
+    }
+
+    // 지금까지 쓴 자리의 수다. 자리 번호는 이보다 작고, 빈 자리가 섞일 수 있다.
+    uint32 SkinSlotCount() const noexcept {
+        return skinSlotCount_;
     }
 
     // 묶음을 고칠 때 상자 계산을 나눠 할 scheduler다(없으면 호출 스레드가 모두 한다). 장면보다 오래
@@ -289,6 +310,8 @@ public:
         return actorWorldPosition_[row];
     }
 
+    // RenderInstanceFlagBits다. 런타임 가상 텍스처 때문에 주 pass에서 빠진 행은 게임이 숨긴 행처럼
+    // Visible이 꺼져 있다(UpdateVirtualTexturePrimitives).
     uint32 Flags(uint32 row) const noexcept {
         return flags_[row];
     }
@@ -308,13 +331,30 @@ public:
         return staticLighting_[row];
     }
 
+    // 굽기 전 라이트맵 해상도다(Ignis 14.19.3절). 라이트맵을 가진 행에서는 쓰지 않는다.
+    const RenderUnbuiltLightmapDesc& UnbuiltLightmap(uint32 row) const noexcept {
+        return unbuiltLightmap_[row];
+    }
+
+    // 메시의 라이트맵 UV 채널이다(라이트맵을 받지 않으면 0).
+    uint32 LightmapTexCoordIndex(uint32 row) const noexcept {
+        return HasLightmap(row)                             ? staticLighting_[row].texCoordIndex
+               : unbuiltLightmap_[row].innerResolution != 0 ? unbuiltLightmap_[row].texCoordIndex
+                                                            : 0u;
+    }
+
     // 라이트맵을 가진 행인가다.
     bool HasLightmap(uint32 row) const noexcept {
         return !staticLighting_[row].atlas.IsNull();
     }
 
-    // 그 행의 라이트맵 atlas가 고품질(HQ) 인코딩인가다(라이트맵이 없으면 거짓).
-    bool IsLightmapHighQuality(uint32 row) const noexcept;
+    // 라이트맵을 가진 인스턴스가 하나라도 있는가다(View ViewFlagBakedLighting — 30.6.8절 RS7e3).
+    bool HasLightmapInstances() const noexcept {
+        return lightmapInstanceCount_ > 0;
+    }
+
+    // 그 행의 라이트맵 atlas다. 라이트맵을 가진 행에만 부른다.
+    const RenderLightmapAtlasDesc& LightmapAtlasOf(uint32 row) const noexcept;
 
     const DrawDistanceRange& DrawDistance(uint32 row) const noexcept {
         return drawDistance_[row];
@@ -333,6 +373,16 @@ public:
     // 켜진 WPO의 최대 변위(cm)다. WPO가 꺼져 있거나 제한이 없으면 0이다.
     float WorldOffsetExtent(uint32 row) const noexcept {
         return rows_[row].worldOffsetExtent;
+    }
+
+    // 모든 pass에서 뒷면도 그리는가다(RenderInstanceDesc::drawBackFaces — 53.3절).
+    bool DrawsBackFaces(uint32 row) const noexcept {
+        return drawsBackFaces_[row];
+    }
+
+    // bounds에 더한 길이(cm)다: WPO의 최대 변위와 Polyte가 표면을 미는 가장 긴 거리의 합이다.
+    float BoundsPad(uint32 row) const noexcept {
+        return rows_[row].boundsPad;
     }
 
     // 인스턴스가 WPO를 평가하는가다(RenderInstanceDesc::evaluateWorldPositionOffset).
@@ -387,6 +437,15 @@ public:
     const BoxSphereBounds<double>& WorldBounds(uint32 row) const noexcept {
         return worldBounds_[row];
     }
+
+    // WPO 변위를 더하지 않은 world bounds다. 가상 텍스처의 페이지는 WPO를 그리지 않아 이것을 쓴다.
+    const BoxSphereBounds<double>& MeshBounds(uint32 row) const noexcept {
+        return meshBounds_[row];
+    }
+
+    // 단면 머티리얼로 그릴 때의 컬 방향이다. 거울상으로 시작하는 스플라인 메시는 한 번 더
+    // 뒤집힌다(56.5절). 인스턴스 묶음은 자리마다의 부호를 따로 본다.
+    graphics::CullMode ObjectCull(uint32 row) const noexcept;
 
     // localToWorld 행렬식이 음수인가.
     bool NegativeDeterminant(uint32 row) const noexcept {
@@ -539,6 +598,24 @@ public:
         return captures_;
     }
 
+    // 볼륨 라이트맵 테이블이다(30.6.10절 RS7e4).
+    RenderVolumeLightmapTable& VolumeLightmaps() noexcept {
+        return volumeLightmaps_;
+    }
+
+    const RenderVolumeLightmapTable& VolumeLightmaps() const noexcept {
+        return volumeLightmaps_;
+    }
+
+    // 라이트맵 texel 상태다(42.5g절 — 편집기가 준 장면만 비어 있지 않다).
+    RenderLightmapTexelTable& LightmapTexels() noexcept {
+        return lightmapTexels_;
+    }
+
+    const RenderLightmapTexelTable& LightmapTexels() const noexcept {
+        return lightmapTexels_;
+    }
+
     // 장면 decal 테이블이다(30.5절 RS7d — 렌더러가 반사 capture 뒤에 Apply한다).
     RenderDecalTable& Decals() noexcept {
         return decals_;
@@ -566,8 +643,73 @@ public:
         return heterogeneousVolumes_;
     }
 
-    // 장면 지형 테이블이다(45.2.3절 TNR1 — 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
-    // Apply한다).
+    // 장면의 가상 텍스처 볼륨이다(Docs/Design/VirtualTexture 5.3절). 렌더러가 이종 볼륨 뒤에
+    // Apply하고 Polyte를 쓸지 정한 뒤 Choose한다.
+    RenderVirtualTextureVolumeTable& VirtualTextureVolumes() noexcept {
+        return virtualTextureVolumes_;
+    }
+
+    const RenderVirtualTextureVolumeTable& VirtualTextureVolumes() const noexcept {
+        return virtualTextureVolumes_;
+    }
+
+    // 게임이 부른 다시 그리기와 미리 부르기를 받는다(8.3–8.4절). VirtualTextureVolumes의 Apply 뒤에
+    // 부른다. 볼륨의 가상 텍스처를 실제로 만드는 볼륨이 다른 것이어도 그 가상 텍스처에 적용한다.
+    // 없는 볼륨이면 Error를 남기고 버린다.
+    void ApplyVirtualTextureRequests(const SceneChangeList& changes) noexcept;
+
+    // 아직 시작하지 않은 미리 부르기다. RuntimeVirtualTextures::TakePreloads가 가져가고 비운다.
+    Array<VirtualTexturePreloadRequest>& PendingVirtualTexturePreloads() noexcept {
+        return virtualTexturePreloads_;
+    }
+
+    // 기다리는 미리 부르기를 모두 실패로 끝낸다. 가상 텍스처를 그리지 않는 렌더러가 부른다.
+    void FailVirtualTexturePreloads(ErrorCode error) noexcept;
+
+    // 장면을 그리지 않는 동안 쌓아 두는 미리 부르기의 상한이다. 넘는 것은 CapacityExceeded다.
+    static constexpr usize MaxPendingVirtualTexturePreloads = 256;
+
+    // 이번 적용에서 가상 텍스처의 그림이 바뀐 범위를 모은다(8.3절).
+    // UpdateVirtualTexturePrimitives와 머티리얼 변화의 적용 뒤에 부른다. materials는 이 장면이 쓰는
+    // 테이블이다.
+    void CollectVirtualTextureDamage(const RenderMaterialTable& materials) noexcept;
+
+    // 다시 그려야 하는 가상 텍스처의 범위다. 지형의 것은 TerrainVirtualTextures().Damage()에 따로
+    // 있다. 이 장면의 가상 텍스처를 고치는 쪽이 쓰고 비운다.
+    VirtualTextureDamage& PendingVirtualTextureDamage() noexcept {
+        return virtualTextureRows_.Damage();
+    }
+
+    // 가상 텍스처를 가진 row(VirtualTextureRows에 있는 행)를 지금 페이지에 그리는가다. 게임이 숨긴
+    // 것과 인스턴스가 없는 묶음은 그리지 않는다. 8.2절로 주 pass에서 뺀 것은 그린다.
+    bool DrawsInVirtualTextures(uint32 row) const noexcept;
+
+    // 런타임 가상 텍스처에 그리는 행이다(Docs/Design/VirtualTexture 8.2절).
+    const VirtualTexturePrimitives& VirtualTextureRows() const noexcept {
+        return virtualTextureRows_;
+    }
+
+    // 주 pass에서 뺄 행을 다시 정하고 플래그나 그리기 거리가 바뀐 행을 변경 행으로 둔다. 가상
+    // 텍스처 볼륨을 고른 뒤, Polyte 섹션과 GPU Scene 갱신 앞에 적용마다 부른다. enabled는 가상
+    // 텍스처가 켜졌는가, shown은 뺄 물체를 보이는 view가 이번 packet에 있는가다. 바뀐 행이 있으면
+    // 참이다. packet에 변경이 없어도 장면의 그림이 달라진다.
+    bool UpdateVirtualTexturePrimitives(bool enabled, bool shown) noexcept;
+
+    // 지형 component를 적용한다(45.2.3절 TNR1). 렌더러가 지역 안개 볼륨 뒤, 머티리얼 제거 앞에
+    // 부른다. Reserve가 성공한 뒤에만 부른다.
+    void ApplyTerrains(const SceneChangeList& changes, RenderMaterialTable& materials,
+                       GpuScene& gpuScene) noexcept;
+
+    // 가상 텍스처에 그리는 지형이다(Docs/Design/VirtualTexture 8.2절). 행 번호는 Terrains의 것이다.
+    RenderTerrainVirtualTextures& TerrainVirtualTextures() noexcept {
+        return terrainVirtualTextures_;
+    }
+
+    const RenderTerrainVirtualTextures& TerrainVirtualTextures() const noexcept {
+        return terrainVirtualTextures_;
+    }
+
+    // 장면 지형 테이블이다(45.2.3절 TNR1).
     RenderTerrainTable& Terrains() noexcept {
         return terrains_;
     }
@@ -603,6 +745,23 @@ private:
     // 항목과 bounds가 바뀐다 — 53.5절).
     bool RebuildDrawItems(uint32 row, const RenderMaterialTable& materials) noexcept;
     void MarkSectionsChanged(uint32 row) noexcept;
+    // skinned 행에 skin 헤더 자리를 준다. 용량은 Reserve가 확보했다.
+    void TakeSkinSlot(uint32 row) noexcept;
+    // 가상 텍스처에 그리는 row의 그림을 정하는 값들의 해시다(VirtualTexture 8.3절). 인스턴스 묶음의
+    // 자리마다의 값은 넣지 않는다. 그쪽은 바뀐 자리만 따로 본다.
+    uint64 VirtualTextureStamp(uint32 row, const RenderMaterialTable& materials) const noexcept;
+    // 가상 텍스처에 그릴 LOD의 목록을 받는다(VirtualTexture 6.2.1절). 계약에 맞지 않는 목록은
+    // 버리고 앞의 것을 남긴다.
+    void ApplyVirtualTextureLods(const SceneChangeList& changes, RenderMeshTable& meshes,
+                                 RenderMaterialTable& materials) noexcept;
+    // 목록이 잡은 메시와 머티리얼의 사용자를 놓는다. 목록은 부른 쪽이 비우거나 바꾼다.
+    void ReleaseVirtualTextureLods(uint32 row, RenderMeshTable& meshes,
+                                   RenderMaterialTable& materials) noexcept;
+    // 구조가 바뀐 머티리얼을 목록에 가진 행의 그림을 다시 본다. all이면 목록이 있는 모든 행이다.
+    void TouchVirtualTextureLods(const RenderMaterialTable& materials, bool all) noexcept;
+    // update가 바꾸는 자리들의 지금 세계 상자다. 자리가 너무 많으면 묶음 전체다.
+    Box<double> InstanceGroupUpdateBox(uint32 row, const RenderInstanceGroupUpdate& update,
+                                       bool whole) const noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
 
     // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).
@@ -632,6 +791,9 @@ private:
         // 켜진 WPO 머티리얼이 있는가와 그 최대 변위(cm, 0이면 제한 없음 — 53.5절)다.
         bool worldOffsetActive = false;
         float worldOffsetExtent = 0.0f;
+        // 변위 머티리얼이 표면을 미는 가장 긴 거리(인스턴스 배율 1의 cm)와, bounds에 더한 길이다.
+        float displacementReach = 0.0f;
+        float boundsPad = 0.0f;
         // 화소 애니메이션 머티리얼의 불투명 section이 있는가다(54.1절 5).
         bool pixelAnimation = false;
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
@@ -733,8 +895,10 @@ private:
     Array<Vec3d> actorWorldPosition_;
     Array<uint32> flags_;
     Array<Color> wireframeColor_;
+    Array<bool> drawsBackFaces_;
     Array<RenderCustomDepthDesc> customDepth_;
     Array<RenderStaticLightingDesc> staticLighting_;
+    Array<RenderUnbuiltLightmapDesc> unbuiltLightmap_;
     Array<DrawDistanceRange> drawDistance_;
     Array<float> distanceFieldSelfShadowBias_;
     Array<bool> evaluateWorldOffset_;
@@ -760,6 +924,8 @@ private:
     Array<RowSections> rows_;
     Array<RenderInstanceKind> kind_;
     Array<RowSkin> skins_;
+    Array<uint32> skinSlot_;
+    Array<uint32> freeSkinSlots_;
     Array<RowCloth> cloths_;
     // InstancedStaticMesh 행의 자료다. 다른 행은 null이다.
     Array<UniquePtr<RenderInstanceGroup>> groups_;
@@ -787,10 +953,18 @@ private:
     RenderDecalTable decals_;
     RenderLocalFogVolumeTable localFogVolumes_;
     RenderHeterogeneousVolumeTable heterogeneousVolumes_;
+    RenderVirtualTextureVolumeTable virtualTextureVolumes_;
+    VirtualTexturePrimitives virtualTextureRows_;
+    Array<VirtualTexturePreloadRequest> virtualTexturePreloads_;
     RenderTerrainTable terrains_;
+    RenderTerrainVirtualTextures terrainVirtualTextures_;
+    RenderVolumeLightmapTable volumeLightmaps_;
+    RenderLightmapTexelTable lightmapTexels_;
     SkySceneCaptureState skySceneCapture_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
+    uint32 skinSlotCount_ = 0;
     uint32 liveCount_ = 0;
+    uint32 lightmapInstanceCount_ = 0;
     uint64 lastFrame_ = 0;
     uint64 clothChangeFrame_ = 0;
     uint64 applyCount_ = 0;

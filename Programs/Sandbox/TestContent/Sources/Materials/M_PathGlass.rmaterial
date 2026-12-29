@@ -5,6 +5,7 @@
   "properties": {
     "traits.blendMode": "Translucent",
     "traits.refractionMethod": "IndexOfRefraction",
+    "traits.translucency.lightingMode": "SurfacePerPixelLighting",
     "usage.vertexInputs": "StaticMesh"
   },
   "graph": {

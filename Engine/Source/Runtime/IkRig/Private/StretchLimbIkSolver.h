@@ -13,7 +13,7 @@ class StretchLimbIkWork;
 
 // 사슬을 늘이거나 접어 끝을 목표에 닿게 한다(Docs/Design/IkRig 3.3절 — UE
 // FIKRigStretchLimbSolver).
-class StretchLimbIkSolver final : public IkSolver {
+class ROCKS_IKRIG_API StretchLimbIkSolver final : public IkSolver {
 public:
     StretchLimbIkSolver(StretchLimbIkSettings&& settings, Allocator& allocator) noexcept
         : settings_(Move(settings)), chain_(allocator), alongChain_(allocator), squash_(allocator) {

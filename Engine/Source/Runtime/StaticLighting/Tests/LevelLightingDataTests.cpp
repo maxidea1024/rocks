@@ -68,6 +68,9 @@ const LightBakeKey KeyC = KeyOf(3);
 // 두 번째 볼륨 몫의 레벨 인스턴스 Guid다(빈 Guid 뒤).
 constexpr Guid SecondLevelInstance = {0, 1};
 
+// 게시 번호다.
+constexpr Guid PublishId = {0x505542, 9};
+
 #if ROCKS_WITH_EDITOR_DATA
 // 굽기 때 있던 Level 둘이다(오름차순).
 constexpr Guid BakedLevelA = {0x4c564c, 1};
@@ -286,6 +289,7 @@ TEST(StaticLighting_LevelLightingDataDefaults) {
     REQUIRE(rig.Ready());
     const LevelLightingData& data = *rig.data;
     CHECK(data.formatVersion == LevelLightingDataFormatVersion);
+    CHECK(data.publishId == Guid{});
     CHECK(data.atlases.Size() == 0);
     CHECK(data.instances.IsEmpty());
     CHECK(data.lights.IsEmpty());
@@ -318,6 +322,10 @@ TEST(StaticLighting_LevelLightingDataValidateAcceptsBoundaries) {
     CHECK(data.Validate());
     data.volumes[0].data.shCoefficients[1] =
         LayerOf(graphics::PixelFormat::RGBA8Unorm, FakeBulk(6, BrickTexels * FourByteTexel));
+    CHECK(data.Validate());
+    // 하위 레벨의 자료는 색인 대신 벽돌마다의 색인 자리를 갖는다.
+    data.volumes[0].data.indirection = {};
+    data.volumes[0].data.subLevelBrickPositions[0] = IntVec3(1, 0, 1);
     data.volumes[0].data.skyBentNormal =
         LayerOf(graphics::PixelFormat::BGRA8Unorm, FakeBulk(7, BrickTexels * FourByteTexel));
     CHECK(data.Validate());
@@ -437,6 +445,45 @@ TEST(StaticLighting_LevelLightingDataValidateRejectsVolumes) {
     });
     // 벽돌이 있으면 indirection·ambient·SH 여섯·directional 가림이 모두 찬다(하늘만 조건부).
     CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.indirection = {}; });
+    // 하위 레벨의 자료는 색인 없이 벽돌마다의 색인 자리를 갖는다(자리는 차원 안, 벽돌 수 이하).
+    CheckCorrupt([](LevelLightingData& data) {
+        data.volumes[0].data.indirection = {};
+        data.volumes[0].data.subLevelBrickPositions.Clear();
+    });
+    CheckCorrupt([](LevelLightingData& data) {
+        data.volumes[0].data.indirection = {};
+        data.volumes[0].data.subLevelBrickPositions[0] = IntVec3(0, 0, 0);
+        CHECK(data.volumes[0].data.subLevelBrickPositions.TryPushBack(IntVec3(1, 1, 1)).IsOk());
+    });
+    // 자리는 (z, y, x) 순이고 겹치지 않는다. 벽돌 두 개짜리 atlas로 본다.
+    const auto withPositions = [](LevelLightingData& data, const IntVec3& first,
+                                  const IntVec3& second) noexcept {
+        constexpr usize Texels = BrickTexels * 2;
+        VolumeLightmapData& volume = data.volumes[0].data;
+        volume.indirection = {};
+        volume.brickDataDimensions.x = BrickExtent * 2;
+        volume.ambientVector.data = FakeBulk(20, Texels * FourByteTexel);
+        for (VolumeLightmapLayer& layer : volume.shCoefficients) {
+            layer.data = FakeBulk(21, Texels * FourByteTexel);
+        }
+
+        volume.directionalLightShadowing.data = FakeBulk(22, Texels);
+        volume.subLevelBrickPositions[0] = first;
+        CHECK(volume.subLevelBrickPositions.TryPushBack(second).IsOk());
+    };
+    {
+        LightingRig rig;
+        REQUIRE((rig.Ready() && FillValid(rig)));
+        withPositions(*rig.data, IntVec3(1, 0, 0), IntVec3(0, 1, 0));
+        CHECK(rig.data->Validate());
+    }
+
+    CheckCorrupt(
+        [&](LevelLightingData& data) { withPositions(data, IntVec3(0, 1, 0), IntVec3(1, 0, 0)); });
+    CheckCorrupt(
+        [&](LevelLightingData& data) { withPositions(data, IntVec3(0, 0, 1), IntVec3(1, 1, 0)); });
+    CheckCorrupt(
+        [&](LevelLightingData& data) { withPositions(data, IntVec3(1, 1, 0), IntVec3(1, 1, 0)); });
     CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.ambientVector = {}; });
     CheckCorrupt([](LevelLightingData& data) { data.volumes[0].data.shCoefficients[5] = {}; });
     CheckCorrupt(
@@ -559,6 +606,7 @@ bool FillRoundTrip(LightingRig& rig, const ObjectHandle (&textures)[AtlasTexture
                 return false;
             }
 
+            value.publishId = PublishId;
 #if ROCKS_WITH_EDITOR_DATA
             value.bakeSceneRevision = ContentHasher::Hash(revisionSeed);
             value.checksum = ContentHasher::Hash(checksumSeed);
@@ -737,6 +785,8 @@ void CheckRoundTrip(PackageKind kind) noexcept {
     REQUIRE(loaded != nullptr);
     CHECK(loaded->Id() == asset_test::FixedId(LightingPackageId));
     CHECK(loaded->formatVersion == LevelLightingDataFormatVersion);
+    // 쿠킹한 자료에도 남는다.
+    CHECK(loaded->publishId == PublishId);
     CHECK(loaded->Validate());
     REQUIRE(loaded->atlases.Size() == 1);
     const LightmapAtlas& atlas = loaded->atlases[0];

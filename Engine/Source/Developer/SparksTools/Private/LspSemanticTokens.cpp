@@ -5,7 +5,7 @@
 #include "LspServer.h"
 #include "LspText.h"
 
-// 의미 강조다(Docs/Design/SparksTools.ko.md 10.7절 — T12).
+// 의미 강조다(Docs/Design/SparksTools/06-LanguageServer.ko.md 10.7절 — T12).
 namespace rocks::sparks::tools::detail {
 
 namespace {

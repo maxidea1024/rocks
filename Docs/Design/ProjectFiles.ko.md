@@ -1,6 +1,6 @@
 # Visual Studio 프로젝트 파일 생성 설계
 
-기준일: 2026-12-15, 개정 23. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
+기준일: 2026-12-29, 개정 26. Rocks 저장소와 게임 프로젝트에서 Visual Studio 솔루션·프로젝트 파일을 만드는 방법을 정한다(UE 5.8 GenerateProjectFiles 대응).
 - **엔진 모드**: 저장소 루트에서 `projectfiles --root`로 엔진·Programs·C# 도구 솔루션을 만든다. 엔진에는 `.rocksproject`가 없다.
 - **IntelliSense**: 부작용 없는 IDE 계획 모드로 빌드 계획의 논리 compile 명령(`compile_commands.json`과 같은 원천)을 만들고, 파일별 설정으로 옮긴다.
 - **NMake 빌드**: 프로젝트의 빌드·다시 빌드·정리는 Rocks.Build를 부른다. Visual Studio가 직접 컴파일하지 않는다.
@@ -231,7 +231,7 @@ UE도 Build·Rebuild·Clean 배치 파일을 부르고(`VCProject.cs:2233-2235, 
 2. `dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll build --root <root> --target <T> --configuration <C> --compiler <경로> [--platform android]`. Rebuild는 같은 잠금 안에서 `clean` 다음 `build`다.
 3. 종료 코드를 그대로 돌려준다.
 
-잠금을 기다려야 하면 기다리기 전에 `Waiting for the IDE build lock ...`을 한 줄 낸다(V7이 이 줄로 순서를 단언한다). **환경 정리.** Visual Studio는 Makefile 프로젝트도 NMake 명령 전에 `SetBuildDefaultEnvironmentVariables`로 `INCLUDE`·`EXTERNAL_INCLUDE`·`LIB`·`LIBPATH`·`PATH`를 넣는다(`Microsoft.Cpp.Current.targets:80-114`). `VCToolsInstallDir`는 넣지 않으므로 빌드가 VsDevCmd를 다시 부르고, VsDevCmd는 기존 `INCLUDE` 앞에 자기 경로를 덧붙인다. 그러면 keyed 환경(`INCLUDE`·`LIB`)의 원문이 터미널과 달라 도구 모음 key가 갈라지고(IDE 빌드 뒤 터미널 빌드가 전부 다시 컴파일한다), 같은 `INCLUDE`로 렌더링한 props 때문에 `RPF0001` 거짓 경고가 난다. 그래서 `IdeBuild.ps1`은 CLI를 부르기 전에 이 네 변수를 지운다. UE도 같은 이유로 `INCLUDE`를 비운다(`VCToolChain.cs:151-154`). 최상위 실패는 `error RB0001: …`(CLI)·`error RB0002: …`(도구 준비) 한 줄을 더 내 Visual Studio 오류 목록에 잡히게 한다. `IdeBuild.bat`는 `pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0IdeBuild.ps1" %*`만 하는 얇은 껍데기다. `pwsh`가 없으면 설치 안내를 영어로 내고 1을 돌려준다. 컴파일 진단은 clang-cl의 MSVC 형식(`file(line,col): error`)이라 Visual Studio 오류 목록에 그대로 잡힌다.
+잠금을 기다려야 하면 기다리기 전에 `Waiting for the IDE build lock ...`을 한 줄 낸다(V7이 이 줄로 순서를 단언한다). **환경 정리.** Visual Studio는 Makefile 프로젝트도 NMake 명령 전에 `SetBuildDefaultEnvironmentVariables`로 `INCLUDE`·`EXTERNAL_INCLUDE`·`LIB`·`LIBPATH`·`PATH`를 넣는다(`Microsoft.Cpp.Current.targets:80-114`). `VCToolsInstallDir`는 넣지 않으므로 빌드가 VsDevCmd를 다시 부르고, VsDevCmd는 기존 `INCLUDE` 앞에 자기 경로를 덧붙인다. 그러면 keyed 환경(`INCLUDE`·`LIB`)의 원문이 터미널과 달라 도구 모음 key가 갈라지고(IDE 빌드 뒤 터미널 빌드가 전부 다시 컴파일한다), 같은 `INCLUDE`로 렌더링한 props 때문에 `RPF0001` 거짓 경고가 난다. 그래서 `IdeBuild.ps1`은 CLI를 부르기 전에 이 네 변수를 지운다. UE도 같은 이유로 `INCLUDE`를 비운다(`VCToolChain.cs:151-154`). 최상위 실패는 `error RB0001: …`(CLI)·`error RB0002: …`(도구 준비) 한 줄을 더 내 Visual Studio 오류 목록에 잡히게 한다. 도구의 진단 없이 실패한 action(시간 초과, 출력 게시 실패)도 `error RB0001: …` 한 줄을 낸다. `IdeBuild.bat`는 `pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0IdeBuild.ps1" %*`만 하는 얇은 껍데기다. `pwsh`가 없으면 설치 안내를 영어로 내고 1을 돌려준다. 컴파일 진단은 clang-cl의 MSVC 형식(`file(line,col): error`)이라 Visual Studio 오류 목록에 그대로 잡힌다.
 
 ### 7.2 직렬화와 도구 준비
 
@@ -287,7 +287,26 @@ IntelliSense는 빌드 계획에서 만든다. `compile_commands.json` 파일을
 - **같음의 보장:** 같은 요청을 일반 모드로 계획했을 때의 손으로 쓴 소스 논리 명령과 IDE 모드의 논리 명령이 같다(16절 V1). 다른 점은 검사와 생성 action뿐이다.
 - `compile_commands.json` 파일을 쓰지 않는 이유: 모듈 이름이 없고(`CompilationDatabase.cs:13-18`), 빌드한 구성 하나만 있고, 그 구성을 빌드하기 전에는 없다.
 
-계획은 Windows 타깃 × 구성마다 한 번이다(지금 15 × 4 = 60회. Android 계획은 6.3절에 따라 만들지 않는다). 규칙 어셈블리는 한 번만 올라가고 `LoadAll`이 문맥마다 `Configure`를 다시 부른다(`RuleLoader.cs:47-56`). 도구 모음 탐색은 한 번이다. 계획끼리는 독립이라 병렬로 돈다. 소요 시간은 PJ1에서 재서 기록한다. 목표는 엔진 모드 전체 10초 이하이고, 넘으면 원인을 측정으로 찾는다.
+계획은 Windows 타깃 × 구성마다 한 번이다(2026-12-29 기준 타깃 43개, 계획 162개. Android 계획은 6.3절에 따라 만들지 않는다). 규칙 어셈블리는 한 번만 올라가고 `LoadAll`이 문맥마다 `Configure`를 다시 부른다. 도구 모음 탐색은 한 번이다. 계획끼리는 독립이라 병렬로 돈다.
+
+**계획이 함께 쓰는 것(개정 26).** 계획 수와 소스 수가 함께 늘어 전체가 158초·최대 메모리 23.2GB가 됐다(타깃 15개일 때 7–10초). 계획마다 같은 것을 다시 읽고 다시 만든 것이 원인이라 다음을 한 번만 한다. 생성 파일은 고치기 전과 byte까지 같다.
+
+- **소스 트리 기억(`SourceTreeSnapshot`).** 디렉터리 목록, 헤더 표지, 모듈의 헤더 찾기 결과, 소스 목록, 링크를 푼 경로, 첫 include 앞 매크로 정의 여부를 기억한다. `projectfiles`가 하나를 만들어 모든 계획에 넘긴다(`BuildContext.Snapshot`, `NativeBuildRequest.Snapshot`). 읽은 뒤의 변경은 보이지 않으므로 명령 하나보다 오래 두지 않는다. 빌드는 넘기지 않는다: 배치 계산(`MetadataLayout.Apply`)만 그 계산 동안의 것을 스스로 만든다. 여러 스레드가 같은 것을 물으면 하나만 읽는다.
+- **인자의 공통 부분(`SharedArguments`).** 한 모듈의 번역 단위는 프로필·타깃 인자·include(수백 개)가 같다. 모듈·언어마다 목록 하나를 만들고 명령은 자기 뒷부분만 가진다. 메모리의 대부분이 번역 단위마다 새로 만든 include 문자열이었다. 일반 빌드 계획도 같은 목록을 쓴다.
+- **모델의 값(`IntelliSenseValuePool`).** 소스 × 구성 약 14만 개의 값을 내용이 같으면 하나로 모은다. 묶음을 가르는 key는 값의 번호이고, 묶음 번호는 전과 같이 값의 정규 텍스트 순서다.
+- **낡음 지문(9절).** 정규 텍스트를 한 문자열로 만들지 않고 차례로 해시한다. 지문 값은 그대로다.
+- **가림 검사.** 철자마다 그 파일이 있는 include 디렉터리를 먼저 찾고 소비 모듈의 순서에서 가장 앞선 것을 고른다. 전에는 소비 모듈 × 헤더 × 디렉터리마다 물었다.
+
+| 잰 것(CPU를 다른 빌드가 함께 쓰는 상태) | 전 | 뒤 |
+|---|---:|---:|
+| 전체 시간 | 158초 | 34초 |
+| 계획 | 97초 | 21초 |
+| 계획 뒤(모델·검사·쓰기) | 61초 | 8초 |
+| CPU 시간 | 350초 | 80초 |
+| 읽은 양 | 9.2GB | 0.95GB |
+| 최대 메모리 | 23.2GB | 0.94GB |
+
+PJ1의 목표(전체 10초 이하)는 계획이 60개일 때 정한 값이고, 지금은 CPU가 바쁠 때 재서 넘는다. 남은 시간은 계획마다 하는 규칙 평가(서드파티 명세 읽기 포함)와 action 그래프다. 계획 뒤에 남는 양(live)은 약 340MB다. 최대 메모리의 "전"은 트리 기억만 넣은 중간 판에서 잰 값이다.
 
 ### 8.2 인자 분류표
 
@@ -485,13 +504,18 @@ UE 설치 빌드도 여러 구성의 엔진 바이너리를 함께 싣는다. �
 {
   "fileVersion": 1,
   "templateName": "FoundationTemplate",
+  "displayName": "Foundation",
+  "category": "Games",
+  "sortKey": "1",
   "description": "Minimal C++ game that uses Object and Reflection",
-  "ignore": ["Template.json", "README.ko.md"],
+  "ignore": ["Template.json", "README.ko.md", "Media/"],
   "replaceInExtensions": [".cpp", ".h", ".cs", ".json", ".rocksproject"]
 }
 ```
 
 - 모르는 필드는 오류다(기술자 읽기와 같은 엄격함).
+- `displayName`·`category`·`sortKey`는 선택 필드다(개정 24 — 에디터의 New Project 창이 쓴다, [홈 화면](RocksStrata/43-HomePanel.ko.md) 43.4.3절). 있으면 비지 않은 문자열이어야 한다. 없으면 창은 `templateName`, "Games", 폴더 이름을 쓴다.
+- `Media/<templateName>.svg`와 `Media/<templateName>_Preview.svg`는 그 창이 보이는 타일 그림과 미리 보기 그림이다. 없어도 된다. `Media/`는 `ignore`에 넣어 새 프로젝트로 복사하지 않는다.
 - `templateName`은 C++ 식별자이고 대문자로 시작하며 길이 8 이상이다. 템플릿의 파일 이름과 `replaceInExtensions` 파일 내용에 치환되는 세 철자 밖의 대소문자 변형(예: `Foundationtemplate`)이 있으면 템플릿 검사 오류다. 철자가 섞여 일부만 바뀌는 것을 막는다.
 - `ignore`는 템플릿 루트 기준 경로다. 템플릿 README는 엔진 저장소용 설명이라 복사하지 않는다.
 
@@ -520,7 +544,7 @@ UE 설치 빌드도 여러 구성의 엔진 바이너리를 함께 싣는다. �
 
 `new-project --template <템플릿 디렉터리 이름|경로> --name <이름> --destination <부모 디렉터리> [--sdk <경로>] [--projectfiles on|off]`
 1. 템플릿을 찾는다. `--template`이 경로 구분자를 담으면 그 디렉터리, 아니면 SDK의 `Templates/Game/<값>`(디렉터리 이름, 예: `Foundation`)이다. SDK 내보내기가 `Templates/`를 싣는다. `templateName`(`FoundationTemplate`)은 치환에만 쓰는 내부 값이고 인자로 받지 않는다.
-2. `<부모>/<이름>/`에 `ignore`를 뺀 파일을 이름 치환하며 복사하고 내용을 치환한다. 중간에 실패하면 만든 디렉터리를 지운다(UE도 만든 파일 목록을 지운다).
+2. `<부모>/<이름>/`에 `ignore`를 뺀 파일을 이름 치환하며 복사하고 내용을 치환한다. 중간에 실패하면 만든 파일과 디렉터리를 지운다(UE도 만든 파일 목록을 지운다). 설치 SDK 안에는 만들지 않는다(게임 빌드와 생성기가 거부하는 자리다, 개정 24).
 3. 기술자를 고치고 `ids reissue`를 돈다.
 4. 결과 디렉터리 전체(경로·내용)에 템플릿 이름 세 철자가 남지 않았는지 확인한다. 남으면 오류다.
 5. Windows에서 `--projectfiles on`(기본)이면 게임 모드 생성을 돈다.
@@ -537,7 +561,7 @@ UE는 에디터 대화 상자에서 만든다. Rocks는 에디터 전에도 쓸 
 - **인코딩(개정 16).** 치환 대상 파일은 엄격한 UTF-8로 읽고(잘못된 바이트는 오류), BOM이 있으면 남기며, NUL 바이트가 있으면 텍스트가 아니라 거부한다.
 - **기술자 이름.** 게임 생성기는 `.rocksproject` 이름이 SDK 헤더 프로젝트 이름(`RocksSdk`, 대소문자 무시)이면 거부한다(손으로 만든 프로젝트, 개정 16).
 - **model-only 규칙 디렉터리(개정 16).** 규칙 어셈블리는 기본 load context에 올라 파일이 잠기므로 `rocks-game-rules-<pid>-<guid>` 임시 디렉터리를 지우기는 best-effort이고, 실패하면 남긴다. 다음 생성 때 프로세스가 없는 pid의 디렉터리를 지운다.
-- **실패.** 복사·기술자·재발급·남은 철자 검사 중 실패하면 만든 디렉터리를 지운다(있던 빈 디렉터리는 비우고 남긴다). 비어 있지 않은 대상은 아무것도 쓰기 전에 거부한다.
+- **실패.** 복사·기술자·재발급·남은 철자 검사 중 실패하면 이 명령이 만든 파일과 디렉터리만 지운다(개정 24 — `CreatedEntries`). 있던 빈 디렉터리와 그사이 다른 프로그램이 넣은 파일은 남긴다. 지우지 못한 것은 경고로 알리고 처음 오류로 끝난다. 비어 있지 않은 대상은 아무것도 쓰기 전에 거부한다.
 - **재발급.** 결과의 모든 `*.rocksids.json`에 SDK MetaCompiler `ids reissue --manifest`를 돈다(`StableIdManifest.Reissue` — `Register`와 같은 생성기, aliases 비움, 은퇴 항목 삭제).
 - **프로젝트 파일.** Windows에서 `--projectfiles on`(기본)이면 끝에 게임 모드 생성(10.4절)을 같은 SDK로 돈다(`--compiler`를 넘긴다).
 - **시험(V12).** IntegrationTests의 게임 fixture 셋(기본·리플렉션·드라이브 루트)을 `new-project --name SampleGame`으로 만든다 — 모듈·타깃·기술자 이름이 모두 `SampleGame`이 되고 namespace는 `samplegame`이다. 본 흐름이 남은 철자 0, `Template.json`·README 미복사, ID 전부 재발급(템플릿과 다름, 두 프로젝트끼리도 다름), 비어 있지 않은 대상 거부를 단언하고, 그 fixture로 빌드·실행·리플렉션 시험이 그대로 돈다. `GameProjectTests`가 이름 검사 거부 사례, 두 단계·대소문자 구분 치환, 섞인 철자·모르는 필드 거부를 시험한다.
@@ -790,3 +814,6 @@ Visual Studio 없이 결정적으로 검사한다. 시험은 `Rocks.Build.Tests`
 | 21 | 2026-11-22 | 최종 리뷰 반영. (1) 탐색기 메뉴는 `SystemFileAssociations` 동사, `.rocksproject` 기본값은 비었을 때만, `OpenWithProgids` 추가, 해제는 우리 값만(PJD44, UE와 다른 점). (2) `RPF0001`은 늘 `warning`이고 `Directory.Build.rsp`에 `-warnNotAsError:RPF0001`. (3) 메뉴는 cmd 없이 `pwsh -File <shim> -Project "%1"`, shim이 SDK의 `GenerateProjectFiles.ps1`을 IDE 잠금 안에서 부르고 SDK·dotnet 없음을 안내. (4) 손상된 manifest는 그 SDK만 버린다. (5) "UE도 SHChangeNotify" 문구 정정. (6) 게임 Ctrl+F7도 컴파일하는 타깃 안내, 안내 단계 catch를 넓힘. (7) 시험: `RemoveOrphans`, 대소문자가 다른 경로의 같은 object 이름, 실제 엔진의 안내 문구, 경로 표시와 `ROCKS_REQUIRE_VS_MSBUILD`, 남의 연결을 심은 등록·해제, shim 회귀(`%`·`!`·공백 경로, SDK·dotnet 없음) |
 | 22 | 2026-11-22 | 루트에 `GenerateProjectFiles.ps1`을 더했다(12절, PJD27). bat과 같은 진입점을 PowerShell에서 쓰도록 `Build/GenerateProjectFiles.ps1`에 인자를 그대로 넘기고 종료 코드를 돌려준다. 정책 `build-file-english` 루트 목록에 더했고, IntegrationTests가 인자 전달·종료 코드·5.1 거부를 확인한다 |
 | 23 | 2026-12-15 | 최상위 `Intermediate/`를 게임 입력에서 뺀다(10.6절, PJD19). 편집기가 실행 중에 그 아래 Sparks 사전·에셋 DB 잠금·색인 캐시를 써서, Strata를 연 채 `game`을 돌리면 끝 대조가 가짜로 실패할 수 있었다([ScriptRuntime](ScriptRuntime/33-EI6d.ko.md) 32.91절 f3r-D2). snapshot·규칙 탐색·Sparks 패키지 찾기·템플릿 복사가 같은 `GameProjectLayout.IsExcluded`를 쓴다 |
+| 24 | 2026-12-29 | 도구의 진단 없이 실패한 action도 `error RB0001`을 낸다(7.1절). 시간 초과가 최상위 예외에서 action 실패로 바뀌면서([유니티 빌드·PCH](UnityBuildPch.ko.md) 13.1절) 오류 목록에서 빠지지 않게 했다. 출력 게시 실패처럼 전부터 빠지던 것도 이제 잡힌다 |
+| 25 | 2026-12-29 | `Template.json`에 선택 필드 `displayName`·`category`·`sortKey`와 `Media/` 그림(11.2절 — 에디터 New Project 창). `new-project`는 설치 SDK 안에 만들지 않고, 실패하면 제가 만든 파일과 디렉터리만 지운다(11.5절·11.6절). |
+| 26 | 2026-12-29 | `projectfiles`의 시간과 메모리: 계획 162개가 소스 트리 기억·인자의 공통 부분·모델 값을 함께 쓴다(8.1절). 158초·23.2GB → 34초·0.94GB, 생성 파일은 같다 |

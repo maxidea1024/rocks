@@ -773,14 +773,29 @@
     "ControlPatchEditor.BusUnset": {
       "source": "Bus (Unset)"
     },
+    "ControlPatchEditor.CurveInput": {
+      "source": "Input",
+      "note": "Label: input of the selected curve key."
+    },
+    "ControlPatchEditor.CurveOutput": {
+      "source": "Output",
+      "note": "Label: output of the selected curve key."
+    },
     "ControlPatchEditor.CurveProblem": {
       "source": "No curve: the external curve was not found"
     },
     "ControlPatchEditor.CurveTitle": {
       "source": "{Bus}: {Input} to {Output}"
     },
+    "ControlPatchEditor.CurveToolTip": {
+      "source": "{Name}\nInput: {Input}\nOutput: {Output}",
+      "note": "Tooltip of the patch curve under the cursor; Name is the curve title."
+    },
     "ControlPatchEditor.Default": {
       "source": "Default"
+    },
+    "ControlPatchEditor.ExternalCurveTitle": {
+      "source": "{Bus}: {Input} to {Output}, External Curve ''{Curve}''"
     },
     "ControlPatchEditor.Name": {
       "source": "Control Patch Editor"

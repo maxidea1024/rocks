@@ -1,6 +1,7 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 #include <Base/Compiler.h>
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Math/MathUtility.h>
@@ -11,6 +12,7 @@
 #include <EngineAssets/ComponentAssetSlots.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
+#include <World/ComponentValueChecks.h>
 #include <World/Lights/LightComponentBase.generated.h>
 #include <World/Lights/LightComponentBase.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -37,8 +39,10 @@
 #include <WorldIntegration/Rendering/RenderClothUpdateBuild.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
+#include <WorldIntegration/Rendering/VirtualTextureReferences.h>
 
 #include "RenderLightReader.h"
+#include "ShadowSettings.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::RenderSceneSubsystem)
 
@@ -56,6 +60,18 @@ static_assert(static_cast<uint32>(RendererStencilMask::Default) ==
                   static_cast<uint32>(RendererStencilMask::Mask128) ==
                       static_cast<uint32>(render::RenderStencilMask::Mask128),
               "RendererStencilMask and RenderStencilMask must have the same order");
+
+// component와 렌더 데이터의 가상 텍스처 주 pass 종류도 같은 순서다(VirtualTexture 8.2절).
+static_assert(
+    static_cast<uint32>(VirtualTextureMainPass::Never) ==
+            static_cast<uint32>(render::RenderVirtualTextureMainPass::Never) &&
+        static_cast<uint32>(VirtualTextureMainPass::FromVirtualTexture) ==
+            static_cast<uint32>(render::RenderVirtualTextureMainPass::FromVirtualTexture) &&
+        static_cast<uint32>(VirtualTextureMainPass::Always) ==
+            static_cast<uint32>(render::RenderVirtualTextureMainPass::Always),
+    "VirtualTextureMainPass and RenderVirtualTextureMainPass must have the same order");
+static_assert(PrimitiveComponent::MaxVirtualTextures ==
+              render::RenderMaxVirtualTexturesPerInstance);
 
 inline constexpr LogCategory LogRenderScene{"WorldIntegration.RenderScene"};
 
@@ -77,6 +93,37 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
     return Result<Span<const T>>::Success(Span<const T>(copied.Value().Data(), source.Size()));
 }
 
+// component의 가상 텍스처 값을 렌더 데이터로 옮긴다. 그릴 항목이 없으면 목록이 비어 있다. 손으로
+// 고친 파일의 값은 setter를 지나지 않았을 수 있어 범위로 자른다. 자르지 않으면 렌더러가 물체를
+// 통째로 거부한다.
+Result<render::RenderPrimitiveVirtualTextureDesc>
+BuildVirtualTextureDesc(FrameArena& arena, const PrimitiveComponent& component) noexcept {
+    using Built = Result<render::RenderPrimitiveVirtualTextureDesc>;
+    render::RenderPrimitiveVirtualTextureDesc desc;
+    auto textures = CopyToArena(arena, CollectVirtualTextures(component.VirtualTextures()).View());
+    if (!textures) {
+        return Built::Failure(textures.Error());
+    }
+
+    desc.textures = textures.Value();
+    if (desc.textures.IsEmpty()) {
+        return Built::Success(desc);
+    }
+
+    desc.lodBias = static_cast<int8>(math::Clamp(component.VirtualTextureLodBias(),
+                                                 PrimitiveComponent::MinVirtualTextureLodBias,
+                                                 PrimitiveComponent::MaxVirtualTextureLodBias));
+    desc.cullMips = static_cast<uint8>(math::Clamp(component.VirtualTextureCullMips(), 0,
+                                                   PrimitiveComponent::MaxVirtualTextureCullMips));
+    desc.minCoverage =
+        static_cast<uint8>(math::Clamp(component.VirtualTextureMinCoverage(), 0,
+                                       PrimitiveComponent::MaxVirtualTextureMinCoverage));
+    desc.mainPass =
+        static_cast<render::RenderVirtualTextureMainPass>(component.VirtualTextureMainPass());
+    desc.castHiddenShadow = component.CastsHiddenShadow();
+    return Built::Success(desc);
+}
+
 bool SameSections(Span<const uint32> left, Span<const uint32> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -94,14 +141,16 @@ bool SameSections(Span<const uint32> left, Span<const uint32> right) noexcept {
 } // namespace
 
 RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), runtimeMaterials_(allocator), postProcessAssets_(allocator),
+    : allocator_(allocator), renderTargets_(allocator),
+      runtimeMaterials_(allocator, &renderTargets_.Store()), postProcessAssets_(allocator),
       staticLighting_(allocator), primitives_(allocator), clothScratch_(allocator),
       freePrimitives_(allocator), heldInstances_(allocator), releasedMeshes_(allocator),
       releasedMaterials_(allocator), instanceGenerations_(allocator),
       instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
       sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lodViews_(allocator),
       lodViewIds_(allocator), lodViewsKept_(allocator), measuredMeshes_(allocator),
-      meshLods_(allocator), lodPreloads_(allocator), lights_(allocator), freeLights_(allocator),
+      meshLods_(allocator), lodPreloads_(allocator), polyteBlockers_(allocator),
+      lodMembers_(allocator), lights_(allocator), freeLights_(allocator),
       lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
       captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
       heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
@@ -109,10 +158,13 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
-      editorOutlines_(allocator), editorSections_(allocator), terrainTextures_(allocator),
-      terrainTextureRetires_(allocator), terrains_(allocator), freeTerrains_(allocator),
-      terrainRemoves_(allocator), terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
-      terrainGrassMaps_(allocator), decalRemoves_(allocator) {
+      editorOutlines_(allocator), editorSections_(allocator), stationaryLightOverlap_(allocator),
+      lightmapTexels_(allocator), terrainTextures_(allocator), terrainTextureRetires_(allocator),
+      terrains_(allocator), freeTerrains_(allocator), terrainRemoves_(allocator),
+      terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
+      terrainGrassMaps_(allocator), virtualTextureVolumes_(allocator),
+      virtualTextureVolumeComponents_(allocator), virtualTextureLods_(allocator),
+      decalRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -172,6 +224,8 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
 }
 
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
+    // World를 닫는 중이라 남은 그리기의 done을 부르지 않는다.
+    renderTargets_.Drawing().Detach(false);
     (void)AttachConnection(nullptr);
     ClearWorldScenes(world);
 }
@@ -212,6 +266,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         for (Primitive& primitive : primitives_) {
             if (primitive.state != PrimitiveState::Free) {
                 ReleaseUses(primitive);
+                ReleaseVirtualTextureLods(primitive);
                 primitive.state = PrimitiveState::Free;
             }
         }
@@ -225,6 +280,7 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         removes_.Clear();
         removesInFlight_ = 0;
         ClearTerrain();
+        virtualTextureVolumes_.Clear();
         ClearLights();
         ReleaseVisualizers();
         if (world_ != nullptr) {
@@ -232,9 +288,11 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         }
 
         staticLighting_.Clear(*connection_);
+        renderTargets_.Drawing().Detach(true);
 
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
+        renderTargets_.Detach();
         // 삽입 텍스처가 모두 사라졌다 — 그것을 가리키던 값도 지운다(지형 14.4.2절).
         runtimeMaterials_.DropLaneTextures();
     }
@@ -253,12 +311,24 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         return collected;
     }
 
+    if (TextureRenderCache* textures = connection->RenderTargetCache()) {
+        if (auto attached = renderTargets_.Attach(*textures); !attached) {
+            Log::Error(LogRenderScene,
+                       "The render connection was not attached: its render targets could not be "
+                       "used ({Error})",
+                       ErrorCodeName(attached.Error()));
+            return attached;
+        }
+    }
+
     auto added = connection->AddWorld(*this);
     if (!added) {
+        renderTargets_.Detach();
         return Result<void>::Failure(added.Error());
     }
 
     connection_ = connection;
+    renderTargets_.Drawing().Attach(*connection, runtimeMaterials_, world_);
     ++connectionSerial_;
     scene_ = added.Value();
     defaultSent_ = false;
@@ -388,6 +458,7 @@ Result<uint32> RenderSceneSubsystem::AllocatePrimitive(ObjectHandle component,
 
 void RenderSceneSubsystem::FreePrimitive(uint32 index) noexcept {
     ReleaseUses(primitives_[index]);
+    ReleaseVirtualTextureLods(primitives_[index]);
     primitives_[index].state = PrimitiveState::Free;
     primitives_[index].superseded = false;
     (void)freePrimitives_.TryPushBack(index);
@@ -899,6 +970,7 @@ void RenderSceneSubsystem::FlushReleasedUses() noexcept {
 
     releasedMaterials_.Clear();
     releasedMeshes_.Clear();
+    virtualTextureLods_.Flush(*connection_);
 }
 
 bool RenderSceneSubsystem::AwaitsMeshLoad(ObjectHandle component) const noexcept {
@@ -912,6 +984,11 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     const bool lodOnly = reason == RestartReason::LodChanged &&
                          (primitives_[index].IsDrawn() || primitives_[index].canRestorePredecessor);
     const bool clothReported = primitives_[index].clothInvalidReported;
+    // LOD만 바뀐 물체는 가상 텍스처의 그림이 같다. 새 인스턴스도 같은 목록을 쓴다.
+    const uint32 virtualTextureLods =
+        reason == RestartReason::LodChanged
+            ? virtualTextureLods_.AddUser(primitives_[index].virtualTextureLods)
+            : VirtualTextureLodLists::None;
     const uint32 generation = primitives_[index].generation;
     const ObjectHandle component = primitives_[index].component;
     const render::RenderInstanceKind kind = primitives_[index].kind;
@@ -934,10 +1011,12 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
 
             FreeInstance(primitives_[index]);
             ReleaseUses(primitives_[index]);
+            ReleaseVirtualTextureLods(primitives_[index]);
         }
     } else {
         FreeInstance(primitives_[index]);
         ReleaseUses(primitives_[index]);
+        ReleaseVirtualTextureLods(primitives_[index]);
     }
 
     Primitive& primitive = primitives_[index];
@@ -949,6 +1028,7 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     primitive.predecessor = predecessor;
     primitive.canRestorePredecessor = lodOnly;
     primitive.clothInvalidReported = clothReported;
+    primitive.virtualTextureLods = virtualTextureLods;
 }
 
 void RenderSceneSubsystem::RestartIfLodChanged(uint32 index) noexcept {
@@ -1002,9 +1082,13 @@ void RenderSceneSubsystem::RestorePredecessor(Primitive& primitive) noexcept {
     Primitive& drawn = primitives_[drawnIndex];
     const uint32 drawnGeneration = drawn.generation;
     ReleaseUses(primitive);
+    ReleaseVirtualTextureLods(primitive);
     primitive = Move(drawn);
     primitive.generation = generation;
     primitive.superseded = false;
+    // 기다리는 동안 고정 LOD나 최소 LOD가 바뀌었을 수 있다. 앞 인스턴스의 LOD 목록은 그때 고치지
+    // 않았으므로 다시 본다.
+    primitive.lodDirty = true;
     instancePrimitives_[primitive.instance.slot.index] = index;
 
     drawn = Primitive(allocator_);
@@ -1117,6 +1201,8 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     }
 
     skyDirty_ = skyDirty_ || lighting.usedLevels || lighting.sky;
+    const bool asksEveryPrimitive = lighting.answers || unbuiltLightmapsDirty_;
+    unbuiltLightmapsDirty_ = false;
 
     // 놓은 뒤 다시 들어오지 않은 인스턴스를 뺀다.
     heldInstances_.ForEach(
@@ -1148,7 +1234,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {
         const Primitive& primitive = primitives_[index];
         if (primitive.state == PrimitiveState::Live &&
-            (lighting.answers || primitive.transformDirty ||
+            (asksEveryPrimitive || primitive.transformDirty ||
              (lighting.cells && IsInReadyCell(primitive)))) {
             UpdateLighting(index);
         }
@@ -1201,6 +1287,8 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
             HasRecoveredSection(primitive, swap)) {
             RestartPrimitive(index, RestartReason::MaterialRecovered);
         }
+
+        NoteVirtualTextureLodsRefreshed(primitives_[index], swap);
     }
 
     RefreshFailedTerrain(swap);
@@ -1547,15 +1635,47 @@ RenderSceneSubsystem::FindLighting(const Primitive& primitive) const noexcept {
         primitive.component, [&movable](MeshComponent& component) noexcept {
             movable = component.Mobility() == ComponentMobility::Movable;
         });
-    MeshRenderInfo info;
-    // 라이트맵 UV 채널이 없는 메시는 렌더러가 인스턴스를 거부하므로 굽지 않은 것으로 그린다.
-    if (movable || !connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr ||
-        info.lightmapTexCoordIndex >= info.desc->texCoordCount) {
+    // 움직이는 물체는 변환이 바뀔 때마다 여기로 온다. 물을 것이 없으면 메시도 찾지 않는다.
+    if (movable && unbuiltLightmapQuery_.find == nullptr) {
         return RenderSceneInstanceLighting{};
     }
 
-    return staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
-                                        info.lightmapTexCoordIndex);
+    MeshRenderInfo info;
+    if (!connection_->FindMesh(primitive.mesh, info) || info.desc == nullptr) {
+        return RenderSceneInstanceLighting{};
+    }
+
+    RenderSceneInstanceLighting lighting;
+    if (!movable) {
+        lighting = staticLighting_.FindInstance(*world_, primitive.component, info.lightmapLod,
+                                                info.lightmapTexCoordIndex);
+    }
+
+    // 라이트맵 UV 채널이 없는 메시는 렌더러가 라이트맵을 가진 인스턴스를 거부한다. 굽기에서 빛을
+    // 가린 것은 그대로 남는다.
+    if (info.lightmapTexCoordIndex >= info.desc->texCoordCount) {
+        lighting.desc = render::RenderStaticLightingDesc{};
+        return lighting;
+    }
+
+    if (lighting.desc.atlas.IsNull() && unbuiltLightmapQuery_.find != nullptr) {
+        const RenderUnbuiltLightmap unbuilt =
+            unbuiltLightmapQuery_.find(unbuiltLightmapQuery_.context, *world_, primitive.component);
+        ROCKS_ASSERT(unbuilt.innerResolution <= render::RenderUnbuiltLightmapMaxResolution);
+        if (unbuilt.innerResolution != 0) {
+            lighting.unbuilt.innerResolution = unbuilt.innerResolution;
+            lighting.unbuilt.texCoordIndex = info.lightmapTexCoordIndex;
+            lighting.unbuilt.mark = unbuilt.mark;
+        }
+    }
+
+    return lighting;
+}
+
+void RenderSceneSubsystem::SetUnbuiltLightmapQuery(
+    const RenderUnbuiltLightmapQuery& query) noexcept {
+    unbuiltLightmapQuery_ = query;
+    InvalidateUnbuiltLightmaps();
 }
 
 void RenderSceneSubsystem::UpdateLighting(uint32 index) noexcept {
@@ -1644,6 +1764,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     // 다른 것만 플래그·섹션 상태 갱신으로 싣는다(상한은 각각 보낸 인스턴스 수).
     // 실행 중 메시가 구간을 끄고 켠 인스턴스(DynamicMesh 4.4절)도 섹션 상태를 싣는다.
     const bool selectionScan = selectionSerial_ != selectionSerialSent_;
+    // 한 점 그림자 CVar(30.6.10절 RS7e4c)도 바뀌면 보낸 인스턴스의 플래그를 다시 싣는다.
+    const bool forcesSingleSample = shadow_settings::ForceSingleSampleStationaryVar.GetOrDefault();
+    const bool singleSampleScan = forcesSingleSample != forcesSingleSampleSent_;
+    forcesSingleSampleInFlight_ = forcesSingleSample;
     if (selectionScan) {
         // 지형(BuildTerrainChanges)도 여기서 정한 외곽선 번호를 쓴다.
         editorOutlines_.Assign();
@@ -1651,7 +1775,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     usize flagCapacity = 0;
     for (const Primitive& primitive : primitives_) {
-        const bool rereads = primitive.addSent && (selectionScan || primitive.HasNewVisibility());
+        const bool rereads = primitive.addSent &&
+                             (selectionScan || singleSampleScan || primitive.HasNewVisibility());
         flagCapacity += primitive.state == PrimitiveState::Live && rereads ? 1u : 0u;
     }
 
@@ -1704,7 +1829,8 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             readsEditor ? EditorSectionsOf(primitive.component) : nullptr;
         const uint32 selection = readsEditor ? EditorSelectionFlagsOf(primitive.component, sections)
                                              : primitive.selectionSent;
-        const bool needsFlags = primitive.addSent && selection != primitive.selectionSent;
+        const bool needsFlags =
+            primitive.addSent && (singleSampleScan || selection != primitive.selectionSent);
         const uint64 sectionRevision = sections != nullptr ? sections->revision : 0;
         const bool needsSections =
             meshSectionsChanged ||
@@ -1726,6 +1852,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.states = sectionStates;
             primitive.sectionUpdateInFlight = true;
         }
+
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
         if (primitive.kind == render::RenderInstanceKind::SkinnedMesh &&
@@ -1759,8 +1886,14 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Color wireframeColor;
         render::RenderCustomDepthDesc customDepth;
         render::RenderInstanceDesc distances;
+        // setter가 render state를 다시 만들어 늘 추가로 실린다.
+        auto virtualTexture = Result<render::RenderPrimitiveVirtualTextureDesc>::Success({});
         (void)world_->With<MeshComponent>(
             primitive.component, [&](MeshComponent& component) noexcept {
+                if (needsAdd) {
+                    virtualTexture = BuildVirtualTextureDesc(arena, component);
+                }
+
                 matrix = component.WorldMatrix();
                 location = component.ActorLocationForSceneProxy();
                 // 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor)이다.
@@ -1774,6 +1907,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     component.WorldPositionOffsetDisableDistance();
                 distances.worldPositionOffsetWritesVelocity =
                     component.WorldPositionOffsetWritesVelocity();
+                // 뒷면 그리기(Renderer 53.3절)다. 바꾸는 쪽이 render state를 다시 만들어 늘 추가로
+                // 실린다.
+                distances.drawBackFaces = component.DrawsBackFaces();
                 // 거리장 자기 그림자 거리(Renderer 37.5i절 RD4b)다. setter와 메시 로드가 render
                 // state를 다시 만들어 늘 추가로 실린다.
                 distances.distanceFieldSelfShadowBias =
@@ -1798,8 +1934,27 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceCastShadow;
                 }
 
-                if (component.Mobility() == ComponentMobility::Movable) {
+                const bool movable = component.Mobility() == ComponentMobility::Movable;
+                if (movable) {
                     flags |= render::RenderInstanceMovable;
+                }
+
+                // 정적 그림자(Renderer 30.6.6절 RS7e2c)다. 구운 결과가 바뀌면 인스턴스를 다시
+                // 만든다.
+                if (primitive.kind != render::RenderInstanceKind::SkinnedMesh && !movable &&
+                    component.CastsShadow() && component.CastsStaticShadow()) {
+                    flags |= render::RenderInstanceCastsStaticShadow;
+                    if (primitive.lighting.isBaked) {
+                        flags |= render::RenderInstanceBakedOccluder;
+                    }
+                }
+
+                // 볼륨 라이트맵의 한 점 그림자(Renderer 30.6.10절 RS7e4c)다. 라이트맵이 없는 정적
+                // 물체에는 CSM 밖의 정적 그림자를 받을 다른 길이 없어 늘 켠다(UE는 켜지 않는다).
+                if (forcesSingleSample || component.UsesSingleSampleShadowFromStationaryLights() ||
+                    component.LightmapType() == LightmapType::ForceVolumetric ||
+                    (!movable && primitive.lighting.desc.atlas.IsNull())) {
+                    flags |= render::RenderInstanceSingleSampleStationaryShadow;
                 }
 
                 // decal 수신(Renderer 30.5절 RS7d0 — UE bReceivesDecals, 기본 받음)이다.
@@ -1850,10 +2005,6 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceCastShadowTwoSided;
                 }
 
-                if (component.DrawsBackFaces()) {
-                    flags |= render::RenderInstanceDrawBackFaces;
-                }
-
                 if (component.CastsInsetShadow()) {
                     flags |= render::RenderInstanceCastInsetShadow;
                 }
@@ -1879,7 +2030,18 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     flags |= render::RenderInstanceEmissiveLightSource;
                 }
             });
-        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절 — 정적 메시만).
+        if (!virtualTexture) {
+            return Result<void>::Failure(virtualTexture.Error());
+        }
+
+        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절). Masked를
+        // 강제하는 설정은 정적 메시에만 있다(UE와 같다).
+        (void)world_->With<SkinnedMeshComponent>(
+            primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+                if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
+                    flags |= render::RenderInstanceNoPolyte;
+                }
+            });
         (void)world_->With<StaticMeshComponent>(
             primitive.component, [&](StaticMeshComponent& component) noexcept {
                 if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
@@ -1921,6 +2083,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.flags = flags;
             entry.desc.wireframeColor = wireframeColor;
             entry.desc.customDepth = customDepth;
+            entry.desc.virtualTexture = virtualTexture.Value();
             entry.desc.maxDrawDistance = distances.maxDrawDistance;
             entry.desc.minDrawDistance = distances.minDrawDistance;
             entry.desc.evaluateWorldPositionOffset = distances.evaluateWorldPositionOffset;
@@ -1929,6 +2092,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.worldPositionOffsetWritesVelocity =
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
+            entry.desc.drawBackFaces = distances.drawBackFaces;
             entry.desc.sectionMaterials = materials.Value();
             entry.desc.sectionStates = sectionStates;
             if (primitive.kind == render::RenderInstanceKind::SplineMesh) {
@@ -1936,11 +2100,16 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                     primitive.component, [&entry](SplineMeshComponent& component) noexcept {
                         entry.desc.splineMesh = component.RenderDesc();
                         entry.desc.localBounds = SplineMeshRenderBounds(component.Curve());
+                        // 저장된 값은 setter를 지나지 않았을 수 있다.
+                        const float limit = component.VirtualTextureMainPassMaxDrawDistance();
+                        entry.desc.virtualTexture.mainPassMaxDrawDistance =
+                            component_checks::NonNegative(limit) ? limit : 0.0f;
                     });
                 primitive.splineDirty = false;
             }
 
             entry.desc.staticLighting = primitive.lighting.desc;
+            entry.desc.unbuiltLightmap = primitive.lighting.unbuilt;
             primitive.addInFlight = true;
             primitive.transformDirty = false;
             // 새 인스턴스는 이전 변환이 없다.
@@ -2003,6 +2172,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return built;
     }
 
+    if (auto built = BuildVirtualTextureLods(arena, out); !built) {
+        return built;
+    }
+
     // SVT 요청(48.9절 2)은 추가가 렌더러에 갔거나 이번 packet에 실린 것만 싣는다.
     auto requests = arena.TryNewArray<render::RenderSparseVolumeTextureRequest>(
         sparseVolumeTextureRequests_.Size());
@@ -2025,10 +2198,19 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Span<const render::RenderSparseVolumeTextureRequest>(requests.Value().Data(), request);
     // 아직 보내지 않은 인스턴스 수(30.3절 RS7b4 — 렌더러가 적재 중 반사 capture를 미룬다)다.
     // 적재 중 지정 cube 수는 BuildLightChanges가 더한다(RS7b5a).
-    // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1).
-    out.pendingLoads = PendingLoads();
+    // 올라오는 구운 조명 자료와 라이트맵 atlas도 센다(30.6.11절 RS7e1). 셀의 볼륨은 capture가
+    // 기다리지 않는다.
+    out.pendingLoads = PendingPrimitives() + staticLighting_.PendingLoads();
+    if (auto built = staticLighting_.BuildChanges(arena, out); !built) {
+        return built;
+    }
+
     // 지형 component(Renderer 45.2.1절 TNR1 — 머티리얼을 기다리는 것은 pendingLoads에 더한다)다.
     if (auto built = BuildTerrainChanges(arena, out); !built) {
+        return built;
+    }
+
+    if (auto built = virtualTextureVolumes_.Build(arena, out); !built) {
         return built;
     }
 
@@ -2298,6 +2480,11 @@ Result<bool> RenderSceneSubsystem::BuildClothUpdate(FrameArena& arena, Primitive
 }
 
 void RenderSceneSubsystem::Commit(bool accepted) noexcept {
+    if (connection_ != nullptr) {
+        staticLighting_.Commit(accepted, *connection_);
+    }
+
+    renderTargets_.Drawing().Commit(accepted);
     for (Primitive& primitive : primitives_) {
         if (accepted && primitive.addInFlight) {
             primitive.addSent = true;
@@ -2354,6 +2541,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
                 });
         }
 
+        CommitVirtualTextureLods(primitive, accepted);
         primitive.groupInFlight = false;
         primitive.selectionUpdateInFlight = false;
         primitive.sectionUpdateInFlight = false;
@@ -2375,6 +2563,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         removes_ = Move(kept);
         defaultSent_ = defaultSent_ || defaultInFlight_;
         selectionSerialSent_ = selectionSerialInFlight_;
+        forcesSingleSampleSent_ = forcesSingleSampleInFlight_;
     }
 
     removesInFlight_ = 0;
@@ -2382,6 +2571,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
     // 요청은 프레임마다 새로 받는다(거부된 packet의 요청도 다시 싣지 않는다 — 48.9절 2).
     sparseVolumeTextureRequests_.Clear();
     CommitTerrain(accepted);
+    virtualTextureVolumes_.Commit(accepted);
     CommitLights(accepted);
 }
 
@@ -2721,10 +2911,10 @@ RenderSceneSubsystem::FindSkyDiffuse(ObjectHandle component) const noexcept {
         return render::RenderSkyLightDiffuse::Baked;
     }
 
-    // 저품질 라이트맵만 Stationary sky light를 담는다.
+    // 저품질 라이트맵만 Stationary sky light를 담는다. 고품질은 하늘 가림만 담는다.
     return staticLighting_.UsesLowQualityLightmaps()
                ? render::RenderSkyLightDiffuse::BakedInLightmap
-               : render::RenderSkyLightDiffuse::Dynamic;
+               : render::RenderSkyLightDiffuse::OccludedInLightmap;
 }
 
 void RenderSceneSubsystem::ReportUnsupported(const RenderLightRead& read) noexcept {
@@ -2768,7 +2958,32 @@ RenderSceneLightTextureWant RenderSceneLightTextureOf(const RenderLightRead& rea
 
 } // namespace
 
+void RenderSceneSubsystem::NoteLightTextureContent() noexcept {
+    const uint64 epoch = connection_->TextureContentEpoch();
+    if (epoch == lightContentEpoch_) {
+        return;
+    }
+
+    lightContentEpoch_ = epoch;
+    // Profile 자리는 TextureLightProfile만 받으므로 render target이 없다.
+    for (Light& light : lights_) {
+        const LightTextureUse& use = light.textures[static_cast<usize>(LightTextureSlot::Primary)];
+        TextureRenderInfo info;
+        if (!light.live || !use.used || !connection_->FindTexture(use.texture, info) ||
+            info.contentRevision == use.contentRevision) {
+            continue;
+        }
+
+        if (light.role == static_cast<uint8>(RenderLightRole::Sky)) {
+            skyDirty_ = true;
+        } else {
+            light.valuesDirty = true;
+        }
+    }
+}
+
 void RenderSceneSubsystem::PrepareLightTextures() noexcept {
+    NoteLightTextureContent();
     for (Light& light : lights_) {
         const bool sky = light.role == static_cast<uint8>(RenderLightRole::Sky);
         const bool capture = light.role == static_cast<uint8>(RenderLightRole::ReflectionCapture);
@@ -2956,17 +3171,20 @@ RenderSceneSubsystem::LightTextureState RenderSceneSubsystem::ResolveLightTextur
     }
 
     if (info.state != TextureRenderState::Ready || info.dimension != want.dimension ||
-        info.mips <= info.baseMip) {
+        info.mips <= info.baseMip || !ReadsAsFloat(info)) {
         if (!use.reported) {
             use.reported = true;
             Log::Warning(
                 LogRenderScene,
                 "Light texture {Asset} of a {Kind} cannot be used (state {State}, error {Error}, "
-                "texture dimension {Dimension}, {Mips} mips from {BaseMip}; a ready texture of "
-                "dimension {Required} with GPU mips is required); it is not used",
+                "texture dimension {Dimension}, {Mips} mips from {BaseMip}, format {Format}; a "
+                "ready "
+                "texture of dimension {Required} with GPU mips and a float format is required); it "
+                "is not used",
                 use.texture, want.kind, TextureRenderStateName(info.state),
                 ErrorCodeName(info.error), static_cast<uint32>(info.dimension), info.mips,
-                info.baseMip, static_cast<uint32>(want.dimension));
+                info.baseMip, graphics::PixelFormatName(info.format),
+                static_cast<uint32>(want.dimension));
         }
 
         return LightTextureState::Missing;
@@ -2989,6 +3207,7 @@ RenderSceneSubsystem::LightTextureState RenderSceneSubsystem::ResolveLightTextur
     // GPU mip i는 논리 mip baseMip + i다(렌더러 import 선언 — 30.3절 RS7b5b, 위에서 mips >
     // baseMip).
     outMips = info.mips - info.baseMip;
+    use.contentRevision = info.contentRevision;
     if (outInfo != nullptr) {
         *outInfo = info;
     }
@@ -3132,6 +3351,8 @@ Result<void> RenderSceneSubsystem::BuildCaptureChanges(FrameArena& arena,
 
         LightTextureUse& primary = light.textures[static_cast<usize>(LightTextureSlot::Primary)];
         primary.inFlight = cubemap == LightTextureState::Ready ? primary.texture : AssetId{};
+        desc.cubemapContentRevision =
+            cubemap == LightTextureState::Ready ? primary.contentRevision : 0;
         primary.hasInFlight = true;
         const render::RenderReflectionCaptureId id{light.id.slot};
         if (needsAdd) {
@@ -3428,6 +3649,10 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                 continue;
             }
 
+            if (texture == LightTextureState::Ready) {
+                desc.rectSourceTextureRevision = info.contentRevision;
+            }
+
             // 쓸 수 있는 profile이면 그 밝기로 색을 다시 읽는다(UE ComputeLightBrightness).
             if (profile == LightTextureState::Ready) {
                 const RenderLightRead profiled = ReadRenderLight(
@@ -3524,6 +3749,11 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
                 sky.captureRevision = skyCaptureRevision_;
                 cubemap = ResolveLightTexture(*active, LightTextureSlot::Primary, read, sky.cubemap,
                                               sky.cubemapMips);
+                sky.cubemapContentRevision =
+                    cubemap == LightTextureState::Ready
+                        ? active->textures[static_cast<usize>(LightTextureSlot::Primary)]
+                              .contentRevision
+                        : 0;
             }
         }
 
@@ -3625,7 +3855,22 @@ Result<void> RenderSceneSubsystem::BuildLightChanges(FrameArena& arena,
         cloudDirty_ = loading;
     }
 
-    return Result<void>::Success();
+    if (stationaryLightOverlapDirty_) {
+        auto lights =
+            CopyToArena<render::RenderOverlapLight>(arena, stationaryLightOverlap_.View());
+        if (!lights) {
+            return Result<void>::Failure(lights.Error());
+        }
+
+        out.stationaryLightOverlapChanged = true;
+        out.hasStationaryLightOverlap = hasStationaryLightOverlap_;
+        out.stationaryLightOverlap = lights.Value();
+        stationaryLightOverlapInFlight_ = true;
+        stationaryLightOverlapDirty_ = false;
+    }
+
+    return connection_ != nullptr ? lightmapTexels_.Build(*connection_, arena, out)
+                                  : Result<void>::Success();
 }
 
 void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
@@ -3680,6 +3925,8 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
         fogDirty_ = fogDirty_ || fogInFlight_;
         atmosphereDirty_ = atmosphereDirty_ || atmosphereInFlight_;
         cloudDirty_ = cloudDirty_ || cloudInFlight_;
+        stationaryLightOverlapDirty_ =
+            stationaryLightOverlapDirty_ || stationaryLightOverlapInFlight_;
     }
 
     if (accepted) {
@@ -3714,6 +3961,8 @@ void RenderSceneSubsystem::CommitLights(bool accepted) noexcept {
     fogInFlight_ = false;
     atmosphereInFlight_ = false;
     cloudInFlight_ = false;
+    stationaryLightOverlapInFlight_ = false;
+    lightmapTexels_.Commit(accepted);
 }
 
 void RenderSceneSubsystem::ClearLights() noexcept {
@@ -3753,10 +4002,45 @@ void RenderSceneSubsystem::ClearLights() noexcept {
     atmosphereInFlight_ = false;
     cloudDirty_ = false;
     cloudInFlight_ = false;
+    // 목록은 World의 것이 아니라 편집기가 준 것이라 남긴다. 새 연결의 장면에 다시 보낸다.
+    stationaryLightOverlapDirty_ = hasStationaryLightOverlap_;
+    stationaryLightOverlapInFlight_ = false;
+    lightmapTexels_.Detach();
+}
+
+Result<void> RenderSceneSubsystem::SetStationaryLightOverlap(
+    Span<const render::RenderOverlapLight> lights) noexcept {
+    bool same = hasStationaryLightOverlap_ && lights.Size() == stationaryLightOverlap_.Size();
+    for (usize index = 0; same && index < lights.Size(); ++index) {
+        same = lights[index] == stationaryLightOverlap_[index];
+    }
+
+    if (same) {
+        return Result<void>::Success();
+    }
+
+    Array<render::RenderOverlapLight> copied(allocator_);
+    if (auto appended = copied.TryAppend(lights); !appended) {
+        return appended;
+    }
+
+    stationaryLightOverlap_ = Move(copied);
+    hasStationaryLightOverlap_ = true;
+    stationaryLightOverlapDirty_ = true;
+    return Result<void>::Success();
+}
+
+void RenderSceneSubsystem::ClearStationaryLightOverlap() noexcept {
+    if (hasStationaryLightOverlap_) {
+        stationaryLightOverlap_.Clear();
+        hasStationaryLightOverlap_ = false;
+        stationaryLightOverlapDirty_ = true;
+    }
 }
 
 uint32 RenderSceneSubsystem::PendingLoads() const noexcept {
-    return PendingPrimitives() + staticLighting_.PendingLoads();
+    return PendingPrimitives() + staticLighting_.PendingLoads() +
+           staticLighting_.PendingCellVolumes();
 }
 
 uint32 RenderSceneSubsystem::PendingPrimitives() const noexcept {

@@ -51,6 +51,10 @@ struct PanelSelfCheckContext {
     // 창 밖에 띄운 탭의 내용이 놓인 창을 캡처한다(MeshEditor 12.3절). 에셋 창 검사가 채운다. 비어
     // 있으면 캡처하지 않는다.
     PanelSelfCheckElementCapture captureElement{};
+    // 주 창을 알림이 보이는 채로 캡처한다. 알림은 주 창에만 뜨고 capture는 알림을 숨기므로, 검사가
+    // 낸 알림의 모양을 남길 때 쓴다. 떠 있는 알림이 없으면 Error와 거짓이다. 비어 있으면 캡처하지
+    // 않는다.
+    PanelSelfCheckCapture captureNotifications{};
     // 셸 패널 등록부다(29장 ST6d3b — 검사가 다른 패널의 등록·열림을 본다). 셸 검사가 채우고
     // 검사 동안 산다.
     const PanelRegistry* panels = nullptr;
@@ -58,6 +62,9 @@ struct PanelSelfCheckContext {
     // `--self-test-type=<이름>`). 비면 게임 타입 검사를 하지 않는다. 셸 self-test가 끝날 때까지
     // 산다.
     StringView selfTestType{};
+    // 참이면 self-test가 Sparks 프로그램을 실었다(`--self-test-scripts=<.rocksproject>`). 거짓이면
+    // Sparks 클래스가 있어야 하는 검사를 하지 않는다.
+    bool hasScripts = false;
     // 에셋 편집 창이 열렸는지·닫기다(36장 36.3절 20 — Outliner Edit 검사가 연 창을 뒤 검사 전에
     // 닫는다). 비어 있으면 그 검사를 하지 않는다.
     PanelSelfCheckAssetEditor assetEditorOpen{};
@@ -74,6 +81,10 @@ struct PanelSelfCheckContext {
     // 검사다. 처음 검사 때는 에셋이 없어 보지 못한 것만 본다(에셋 브라우저의 미리듣기 —
     // Docs/Design/AudioSystem 3.60.5절).
     bool sampleAssets = false;
+    // null이 아니면 다른 검사 없이 이 에셋의 문맥 메뉴를 열어 menuFileName으로 캡처만 한다. 기능
+    // 모듈이 종류 메뉴에 더한 묶음의 모습을 남긴다(에셋 브라우저 — Docs/Design/RocksStrata 58.6절).
+    AssetId menuAsset{};
+    StringView menuFileName{};
 };
 
 } // namespace rocks::editor

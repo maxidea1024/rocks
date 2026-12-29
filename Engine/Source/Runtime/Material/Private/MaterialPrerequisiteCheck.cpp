@@ -12,11 +12,12 @@ namespace {
 using material::MaterialAssetReference;
 using material::MaterialPrerequisite;
 
-// 검사 한 줄이다(쓰였는가·선행·필드 경로).
+// 검사 한 줄이다(쓰였는가·선행·필드 경로·파라미터 override 목록인가).
 struct Use {
     bool used;
     MaterialPrerequisite prerequisite;
     StringView field;
+    bool parameterOverride = false;
 };
 
 Result<void> AddUses(Array<MaterialPrerequisiteUse>& out, Span<const Use> uses) noexcept {
@@ -25,7 +26,8 @@ Result<void> AddUses(Array<MaterialPrerequisiteUse>& out, Span<const Use> uses) 
             continue;
         }
 
-        if (auto added = out.TryPushBack(MaterialPrerequisiteUse{use.prerequisite, use.field});
+        if (auto added = out.TryPushBack(
+                MaterialPrerequisiteUse{use.prerequisite, use.field, use.parameterOverride});
             !added) {
             return added;
         }
@@ -34,28 +36,9 @@ Result<void> AddUses(Array<MaterialPrerequisiteUse>& out, Span<const Use> uses) 
     return Result<void>::Success();
 }
 
-bool AnySet(Span<const MaterialAssetReference> references) noexcept {
-    for (const MaterialAssetReference& reference : references) {
-        if (!reference.IsNull()) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 // Optional override는 값이 있으면(없음으로 덮기 포함) 쓰인 것이다.
 bool HasOverride(const Optional<MaterialAssetReference>& reference) noexcept {
     return reference.HasValue();
-}
-
-bool SameDisplacement(const material::MaterialDisplacementTraits& left,
-                      const material::MaterialDisplacementTraits& right) noexcept {
-    return left.enableTessellation == right.enableTessellation &&
-           left.magnitude == right.magnitude && left.center == right.center &&
-           left.enableFade == right.enableFade &&
-           left.fadeStartSizePixels == right.fadeStartSizePixels &&
-           left.fadeEndSizePixels == right.fadeEndSizePixels;
 }
 
 } // namespace
@@ -76,16 +59,10 @@ Result<void> CollectUsedPrerequisites(const Material& material,
     }
 
     const Use uses[] = {
-        {!material.physicalMaterialMask.IsNull(), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterialMask"},
         {!material.renderTracePhysicalMaterials.IsEmpty(), MaterialPrerequisite::PhysicalMaterial,
          "renderTracePhysicalMaterials"},
-        {AnySet(material.physicalMaterialMap), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterialMap"},
         {!material.virtualizedGeometryOverride.IsNull(), MaterialPrerequisite::VirtualizedGeometry,
          "virtualizedGeometryOverride"},
-        {!SameDisplacement(material.traits.displacement, material::MaterialDisplacementTraits{}),
-         MaterialPrerequisite::VirtualizedGeometry, "traits.displacement"},
         {material.traits.relaxVirtualTextureRestrictions, MaterialPrerequisite::VirtualTexture,
          "traits.relaxVirtualTextureRestrictions"},
     };
@@ -99,25 +76,12 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         return base;
     }
 
-    const material::MaterialTraitOverrides& traits = instance.traitOverrides;
-    const bool displacement =
-        traits.enableTessellation.HasValue() || traits.displacementMagnitude.HasValue() ||
-        traits.displacementCenter.HasValue() || traits.enableDisplacementFade.HasValue() ||
-        traits.displacementFadeStartSizePixels.HasValue() ||
-        traits.displacementFadeEndSizePixels.HasValue();
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
-         "textureCollectionOverrides"},
-        {!instance.virtualTextureOverrides.IsEmpty(), MaterialPrerequisite::VirtualTexture,
-         "virtualTextureOverrides"},
-        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
-        {!instance.physicalMaterialMask.IsNull(), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterialMask"},
-        {AnySet(instance.physicalMaterialMap), MaterialPrerequisite::PhysicalMaterial,
-         "physicalMaterialMap"},
+         "textureCollectionOverrides", true},
+        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides", true},
         {HasOverride(instance.virtualizedGeometryOverride),
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
-        {displacement, MaterialPrerequisite::VirtualizedGeometry, "traitOverrides.displacement"},
     };
     return AddUses(out, uses);
 }
@@ -127,10 +91,8 @@ Result<void> CollectUsedPrerequisites(const MaterialFunctionInstance& instance,
 #if ROCKS_WITH_EDITOR_DATA
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
-         "textureCollectionOverrides"},
-        {!instance.virtualTextureOverrides.IsEmpty(), MaterialPrerequisite::VirtualTexture,
-         "virtualTextureOverrides"},
-        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
+         "textureCollectionOverrides", true},
+        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides", true},
     };
     return AddUses(out, uses);
 #else

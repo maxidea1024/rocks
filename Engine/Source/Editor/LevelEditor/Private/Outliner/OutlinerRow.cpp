@@ -31,6 +31,8 @@ constexpr float OutlinerIconGap = 6.0f;
 // 아이콘 색은 행 글자색이다(UE UseForeground — 표 행 글자 TableRowStyle text·selectedText와 같은
 // White).
 constexpr ui::ThemeSlot OutlinerIconColor = ui::ThemeSlot::White;
+// 게임이 만든 Actor의 이름 색이다(UE FSceneOutlinerCommonLabelData::GetForegroundColor).
+constexpr LinearColor OutlinerGameOnlyColor{0.9f, 0.8f, 0.4f, 1.0f};
 // 올린 행·번갈이 행 바탕의 불투명도다(견본·Asset Browser 목록과 같다).
 constexpr float OutlinerHoveredRowOpacity = 0.45f;
 constexpr float OutlinerAlternateRowOpacity = 0.65f;
@@ -75,7 +77,7 @@ Result<void> OutlinerRow::Initialize() noexcept {
         {.text = {},
          .fontSize = ui::NormalFontSize,
          .isSelected =
-             Delegate<bool()>::CreateLambda([self]() noexcept { return self->IsOnlySelected(); }),
+             Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanStartRename(); }),
          .onVerifyTextChanged = Delegate<bool(StringView, Text&)>::CreateLambda(
              [self](StringView text, Text& error) noexcept {
                  return self->view_.ValidateName(self->Key(), text, error);
@@ -129,7 +131,8 @@ Result<void> OutlinerRow::Initialize() noexcept {
     icon_->SetDesiredSize(OutlinerIconSize);
     icon_->SetVisibility(ui::Visibility::HitTestInvisible);
     label_ = label.Value();
-    // World 줄 이름은 툴팁을 받으므로 맞음 대상이다(누름은 처리하지 않아 행 선택으로 간다).
+    // World 줄·레벨 스크립트 줄 이름은 툴팁을 받으므로 맞음 대상이다(누름은 처리하지 않아 행
+    // 선택으로 간다).
     worldLabel_ = worldLabel.Value();
     worldLabel_->SetVisibility(ui::Visibility::Collapsed);
     // 현재 폴더 표시도 툴팁을 받는다(누름은 행 선택으로 간다).
@@ -215,11 +218,18 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
         }
     } else {
         const OutlinerItem& entry = model.Item(index);
-        worldLabel_->SetVisibility(ui::Visibility::Collapsed);
-        label_->SetVisibility(ui::Visibility::Visible);
-        // Actor 행으로 다시 쓰이면 World 툴팁을 뗀다(41장 41.4절 2 — 빈 factory는 뗀다).
-        bound = worldLabel_->SetToolTipFactory(ui::Element::ToolTipFactory{});
         const bool folder = entry.kind == OutlinerItemKind::Folder;
+        const bool script = entry.kind == OutlinerItemKind::LevelScript;
+        // 레벨 스크립트의 이름은 고칠 수 없으므로 World 줄처럼 글만 보이는 레이블을 쓴다.
+        worldLabel_->SetVisibility(script ? ui::Visibility::Visible : ui::Visibility::Collapsed);
+        label_->SetVisibility(script ? ui::Visibility::Collapsed : ui::Visibility::Visible);
+        if (script) {
+            bound = BindLevelScript();
+        } else {
+            // Actor 행으로 다시 쓰이면 World 툴팁을 뗀다(41장 41.4절 2 — 빈 factory는 뗀다).
+            bound = worldLabel_->SetToolTipFactory(ui::Element::ToolTipFactory{});
+        }
+
         if (bound && folder) {
             bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(
                 item.expanded && item.hasChildren ? OutlinerFolderOpenIcon : OutlinerFolderIcon,
@@ -233,7 +243,10 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
             bound = BindCurrentMark(folder && view_.IsCurrentFolder(entry.folder));
         }
 
-        if (bound && !label_->IsInEditMode()) {
+        // 게임이 만든 Actor의 이름이다(54.4절).
+        label_->Label()->SetColor(entry.gameOnly ? ui::ColorRef::Specified(OutlinerGameOnlyColor)
+                                                 : ui::ColorRef{ui::ColorSource::Foreground});
+        if (bound && !script && !label_->IsInEditMode()) {
             bound = label_->SetText(entry.label.View());
         }
 
@@ -256,9 +269,8 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
 
 Result<void> OutlinerRow::BindWorld() noexcept {
     const Text level = Text::FromValue(view_.Model().WorldLabel());
-    auto bound = ui::BindPlainLabel(
-        *worldLabel_, view_.Shaper(),
-        Text::Format(OutlinerWorldLabelText, {{"Level", level.Clone()}}), ui::NormalFontSize);
+    auto bound = ui::BindPlainLabel(*worldLabel_, view_.Shaper(), view_.WorldLabelText(),
+                                    ui::NormalFontSize);
     if (!bound) {
         return bound;
     }
@@ -266,6 +278,17 @@ Result<void> OutlinerRow::BindWorld() noexcept {
     // 툴팁은 이름 글에 단다(UE SWorldTreeLabel의 STextBlock ToolTip).
     return ui::SetTextToolTip(*worldLabel_, allocator_, view_.Shaper(),
                               Text::Format(OutlinerWorldToolTipText, {{"Level", level.Clone()}}));
+}
+
+Result<void> OutlinerRow::BindLevelScript() noexcept {
+    auto bound = ui::BindPlainLabel(*worldLabel_, view_.Shaper(),
+                                    Text(OutlinerLevelScriptLabelText), ui::NormalFontSize);
+    if (!bound) {
+        return bound;
+    }
+
+    return ui::SetTextToolTip(*worldLabel_, allocator_, view_.Shaper(),
+                              Text(OutlinerLevelScriptToolTipText));
 }
 
 Result<void> OutlinerRow::BindCurrentMark(bool current) noexcept {
@@ -311,9 +334,10 @@ void OutlinerRow::SetSelected(bool selected) noexcept {
     }
 }
 
-bool OutlinerRow::IsOnlySelected() const noexcept {
+bool OutlinerRow::CanStartRename() const noexcept {
     const ui::TreeView* tree = view_.Tree();
-    return selected_ && tree != nullptr && tree->SelectedKeys().Size() == 1;
+    return selected_ && view_.AllowsStructure() && tree != nullptr &&
+           tree->SelectedKeys().Size() == 1;
 }
 
 uint64 OutlinerRow::Key() const noexcept {

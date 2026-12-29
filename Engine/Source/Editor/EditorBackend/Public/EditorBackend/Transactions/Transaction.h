@@ -49,6 +49,12 @@ struct TransactionTarget {
     bool redoSide = false;
 };
 
+// 기록된 필드 하나의 자리다(TransactionHistory::CollectOpenFields).
+struct RecordedFieldId {
+    ObjectHandle object{};
+    Guid field{};
+};
+
 // Transaction의 단계 하나다(17.11절 ST4c3b): 값 단계(targets — (객체, 필드)마다 첫 기록) 또는 구조
 // 단계(structural). 구조 단계를 더하면 앞 값 단계가 봉인되고 이후 편집은 새 값 단계를 연다.
 struct TransactionStep {
@@ -106,6 +112,9 @@ public:
     // 수(확정된 값 기록 + 구조 단계 수 — 0이면 빈 Transaction)다.
     usize BoxCount() const noexcept;
     usize ConfirmedCount() const noexcept;
+
+    // object의 확정된 값 기록이 있는지다.
+    bool HasEdit(ObjectHandle object) const noexcept;
 
     // 구조 단계가 지금 쥔 스냅샷 byte 합이다(17.11절 c2 예산).
     usize SnapshotBytes() const noexcept;

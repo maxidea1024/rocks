@@ -102,7 +102,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-B10 | 디버거(DAP) 전송: 소켓과 VM 디버거 연결 | 없음 | `PlatformBase` 공개 헤더에 소켓이 없다 | EI7 | SL 13절 |
 | SE-B11 | (선택) Sparks 전용 시험 실행 파일 | 없음 | Engine 층 시험은 EngineTests에만 들어가고(Graphics·Vulkan까지 링크) CI는 Foundation·Commandlet만 돌린다 | — | UnityBuildPch·빌드 규칙 |
 
-LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World fixture host, 리터럴 인자 자동완성, schema `doc`의 hover 표시)은 [SparksTools](SparksTools.ko.md) 13절에 모았다. 필요한 엔진 항목은 SE-A5·SE-G2(사전)와 EI1(schema 생성)이다. SE-B7은 Commandlet의 표준 출력 구현을 PlatformBase로 올리고 표준 입력 읽기를 더하는 작업이다. SE-B3이 없는 동안 `Math.Sin` 등은 Core의 플랫폼 수학 함수를 부른다. VM과 AOT는 같은 함수를 부르므로 backend 사이 결과는 같고, 플랫폼 사이 비트 동일성만 보장하지 않는다.
+LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World fixture host, 리터럴 인자 자동완성, schema `doc`의 hover 표시)은 [SparksTools](SparksTools/09-Deferred.ko.md) 13절에 모았다. 필요한 엔진 항목은 SE-A5·SE-G2(사전)와 EI1(schema 생성)이다. SE-B7은 Commandlet의 표준 출력 구현을 PlatformBase로 올리고 표준 입력 읽기를 더하는 작업이다. SE-B3이 없는 동안 `Math.Sin` 등은 Core의 플랫폼 수학 함수를 부른다. VM과 AOT는 같은 함수를 부르므로 backend 사이 결과는 같고, 플랫폼 사이 비트 동일성만 보장하지 않는다.
 
 ## 3. 연동 단계
 

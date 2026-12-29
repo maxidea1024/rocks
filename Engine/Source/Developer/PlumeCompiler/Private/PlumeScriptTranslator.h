@@ -149,6 +149,15 @@ public:
         return compileTagsEditorOnly_;
     }
 
+    // 계산 값이 지운 태그 이름·타입이다(값·근원은 빈다 — 보간 생성 link가 생성 쪽에 적용, PUD338).
+    Array<PlumeCompileTag>& CompileTagsErased() noexcept {
+        return compileTagsErased_;
+    }
+
+    Array<PlumeCompileTag>& CompileTagsEditorOnlyErased() noexcept {
+        return compileTagsEditorOnlyErased_;
+    }
+
     // 그래프가 다룬 맵 이름·타입·저장 기본값이다(6.12.9절 PU4d4c1 — 모은 표). 다음 번역에 넘긴다.
     const FrontGatheredTable& Gathered() const noexcept {
         return gathered_;
@@ -187,6 +196,11 @@ public:
     void ReportSeverityAt(PlumeCompileMessageCode code, PlumeCompileSeverity severity, Guid node,
                           Name pin, StringView subject, uint32 line, uint32 column,
                           Guid emitter = Guid()) noexcept;
+    // 문구 틀의 {Detail}·{Suggestion}도 채워 남긴다(위치 없음 — 폐기 호출 ScriptDeprecated).
+    void ReportDetail(PlumeCompileMessageCode code, Guid node, StringView subject,
+                      StringView detail, StringView suggestion) noexcept;
+    // 메시지 틀·위치를 정하고 같은 메시지가 없으면 더한다(Report 갈래의 공통 끝).
+    void AddMessage(PlumeCompileMessage&& message, Guid emitter) noexcept;
     // node Guid가 있는 메시지 틀이다: 지금 낮추는 노드의 틀 → 그 노드가 연 틀 → 조상 틀 순으로
     // 찾고, 없으면 지금 틀이다(틀이 없으면 FrontNone). 같은 모듈을 두 곳에서 부르면 Guid가 겹쳐
     // Guid만으로는 틀을 모른다(06.12.11 PU4e5).
@@ -286,6 +300,14 @@ private:
     uint32 InputValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
     // InputValue와 같되 막힌 포트 마커를 그대로 넘긴다(StaticSwitch·사용 선택이 고른 경우).
     uint32 ForwardValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
+    // 근원이 일반 수치 출력 핀이고 값이 float·int 스칼라이며 type이 벡터(vec2–4·color·quat·
+    // position)라 HLSL 스칼라 확장으로 퍼지는가(06.12.4절 PUD408).
+    bool BroadcastsFromNumeric(const FrontSource& source, uint32 value,
+                               PlumePinTypeRef type) noexcept;
+    // 근원이 일반 수치 출력 핀이고 값과 type이 position·vec3 짝이라 성분을 그대로 받는가(06.12.4절
+    // PUD410 — UE는 일반 수치 핀 연결을 허용하고 시뮬레이션 타입이 둘 다 float3다).
+    bool RelabelsFromNumeric(const FrontSource& source, uint32 value,
+                             PlumePinTypeRef type) noexcept;
     uint32 SourceValue(const FrontSource& source, PlumePinTypeRef type) noexcept;
     // 입력 핀의 저장 값을 찾는다(있으면 true). 값을 읽지 못하면 InvalidPinValue를 남기고 valid가
     // false다.
@@ -375,6 +397,10 @@ private:
     uint32 PortArgumentValue(uint32 node, const PlumePortArgument& argument, PlumeTypeId type,
                              Name key) noexcept;
     // 포트 함수 호출 노드를 낮춘다(9.8.5절 검사 1–14).
+    // 태그 생성 포트 함수의 접두·CompilerTagKey·입력 태그다(09.19.3절). values는 서명 입력 차례
+    // 값이다. 접두가 비면 PortCompileTagPrefixMissing을 남기고 false다(할당 실패면 outOfMemory_).
+    bool PortCompileTags(uint32 node, const PlumePortFunction& function, Span<const uint32> values,
+                         Array<PlumePortSpecifierValue>& specifiers) noexcept;
     bool LowerPortCall(uint32 node) noexcept;
     // 커밋한 사슬의 주 이름공간 포트 쓰기를 원소 mapWrites에 담는다(9.8.4절 쓰기). 할당 실패면
     // 거짓.
@@ -412,6 +438,11 @@ private:
     bool ModeSupported(uint32 node, uint32 frame, PlumeDefaultMode mode, PlumeDefaultMode ownMode,
                        Name key, Name name, StringView aliased, PlumePinTypeRef type, bool rapid,
                        uint32 head, Guid id) noexcept;
+    // FailIfPreviouslyNotSet 읽기가 앞선 설정을 찾는 이름이다: 수식 속성(Particles.Initial.X·
+    // Particles.Previous.X)은 원본 X, 그 밖은 name이다(UE ValidateFailIfPreviouslyNotSet —
+    // GetSourceForInitialValue·GetSourceForPreviousValue). text는 별칭 뒤 이름이다. 원본 이름을
+    // 만들지 못하면 None이다(ModifierOf가 알렸거나 메모리 부족).
+    Name FailIfNotSetSearchName(Name name, StringView text, Guid id, Name pin) noexcept;
     // Binding 모드 맵 읽기다: 사슬 쓰기·떨어진 값 기록, 아니면 binding 이름이 컴파일 상수면 그 값,
     // 아니면 binding 이름(frame 문맥으로 별칭을 푼다) 읽기를 떨어진 값 기록에 남긴다. 읽는 맵은
     // frame이 호출 틀이면 그 호출이 받은 맵(입구), 아니면 MapGet 맵 head다. 생성 단계에서 아무도
@@ -730,8 +761,15 @@ private:
     // 밖 입력마다 태그를 남긴다. 값이 상수·uniform이 아니면 emitMessage일 때 OutputTagNotConstant
     // (severity)를 낸다. false는 할당 실패뿐이다.
     bool LowerOutputTag(uint32 node) noexcept;
-    bool WriteCompileTag(uint32 node, Name pin, uint32 value, bool editorOnly, bool emitMessage,
-                         PlumeCompileSeverity severity) noexcept;
+    // 태그 하나를 남긴다. prefix가 있으면 이름은 "<prefix>.<pinText>"(태그 생성 포트 함수 —
+    // 09.19.3절), 없으면 이미터 별칭(시스템·이미터 단계) + pinText다. 계산 값이면 앞의 같은
+    // 이름·타입 태그를 지우고 지운 목록에 더한다(PUD338). pin은 메시지 자리다. false는 할당
+    // 실패뿐이다.
+    bool WriteCompileTag(uint32 node, StringView prefix, StringView pinText, Name pin, uint32 value,
+                         bool editorOnly, bool emitMessage, PlumeCompileSeverity severity) noexcept;
+    // tags에서 tag와 같은 이름·타입을 지우고 erased에 (이름, 타입)을 한 번 더한다.
+    bool EraseCompileTag(Array<PlumeCompileTag>& tags, Array<PlumeCompileTag>& erased,
+                         PlumeCompileTag&& tag) noexcept;
     // 값의 태그 값(상수 byte 또는 uniform 이름)이다. 상수·uniform이 아니면 found 거짓이다.
     bool CompileTagValue(uint32 value, PlumeCompileTag& tag, bool& found) noexcept;
     // 이미터 slot의 이미터 틀을 연다(열지 못하면 메시지를 남기고 FrontNone).
@@ -1077,6 +1115,8 @@ private:
     // 컴파일 태그(같은 이름·타입은 마지막 값 — PUD118)다.
     Array<PlumeCompileTag> compileTags_;
     Array<PlumeCompileTag> compileTagsEditorOnly_;
+    Array<PlumeCompileTag> compileTagsErased_;
+    Array<PlumeCompileTag> compileTagsEditorOnlyErased_;
     // 이벤트 쓰기·읽기(08.21.3절)다. eventWrites_는 eventsWritten_와 같은 차례이고 eventValues_가
     // payload 값 번호를 차례로 가진다. eventWriteNames_는 값 결함으로 남기지 않은 쓰기까지 본
     // 이름이다(DuplicateEventWrite를 값 결함과 따로 알린다). readEventNode_는 처음 본 ReadEvent

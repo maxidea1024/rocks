@@ -222,6 +222,18 @@ public:
                                                Span<const PathStep> path,
                                                const Guid& entity) const noexcept;
 
+    // id의 루트의 필드(FieldSchema::id)가 참조이고, 권한 쪽이 가리킨 대상이 아직 이쪽에 없어
+    // null인지다. 권한 쪽이 null을 보냈으면 거짓이다.
+    ROCKS_NETREPLICATION_API bool IsUnresolved(NetObjectId id, const Guid& field) const noexcept;
+
+    // 이 객체가 에셋을 읽기를 기다려 아직 만들지 못했는지다(NetObjectHost::Spawn의 NotReady).
+    // 만들었거나, 포기했거나, 권한 쪽이 없앤 번호면 거짓이다.
+    ROCKS_NETREPLICATION_API bool IsWaitingForAsset(NetObjectId id) const noexcept;
+
+    // 지금 IsWaitingForAsset이 참인 것을 모두 out에 더한다. 오류: OutOfMemory(일부만 들어 있다).
+    ROCKS_NETREPLICATION_API Result<void>
+    ListWaitingForAsset(Array<NetObjectId>& out) const noexcept;
+
     // 받은 참조 가운데 대상이 아직 이쪽에 없어 null로 둔 것의 수다.
     usize UnresolvedReferences() const noexcept {
         return uses_.MissingCount();

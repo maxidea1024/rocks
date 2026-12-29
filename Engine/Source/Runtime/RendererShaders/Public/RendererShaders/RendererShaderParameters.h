@@ -165,6 +165,12 @@ ROCKS_SHADER_PARAMETERS(Name = "Scene")
 struct alignas(16) SceneConstants {
     // GPU Scene 인스턴스 수다(21.7절 항목 수).
     uint32 instanceCount = 0;
+    // 볼륨 라이트맵 행의 번호 + 1이다(30.6.10절 RS7e4 — 0이면 켜진 볼륨이 없다).
+    uint32 volumeLightmapRow = 0;
+    // 보기 모드 Lightmap Density의 기준 둘(한 변 밀도 texel ÷ cm의 제곱)의 float
+    // bit다(Ignis 14.19.3절 — 상수 칸 하나에 형을 섞지 못한다, 셰이더는 asfloat).
+    uint32 lightmapDensityIdealSquaredBits = 0;
+    uint32 lightmapDensityMaxSquaredBits = 0;
     // 대기 광원 0·1이다(53.6절 — 머티리얼의 대기 광원 노드, UE View.AtmosphereLight*). 방향은 광원
     // 쪽 단위 벡터(없으면 (0, 0, 1), 0번은 대표 directional), 지면 조도는 색 × 지면 투과율(대기가
     // 없으면 색), 우주 조도는 색이다. w는 0이다.
@@ -252,7 +258,7 @@ struct alignas(16) ForwardLightResources {
     // 광원 profile atlas(Renderer 32.14.6절 RS9e3 — RGBA16Float 2D 배열, bilinear clamp): slice 0
     // 왼쪽 위 64 × 128이 rect light GGX LTC 테이블(위 절반 역행렬 UE GGXLTCMat, 아래 절반 진폭 UE
     // GGXLTCAmp — 32.14절 RS9e2b), slice 1부터 IES profile(.r — UE IESAtlas)이다. 한 배열이라
-    // D3D11· GLES 텍스처 16개 한도 안이다(7.4절).
+    // GLES 텍스처 16개 한도 안이다(7.4절).
     GraphTextureParameter<shader::ShaderTexture2DArray<>> lightProfileAtlas;
     // rect light source texture atlas(Renderer 32.14.5절 RS9e2c — RG11B10Ufloat, mip 있음,
     // trilinear clamp, UE View.RectLightAtlasTexture)다. texture 있는 rect가 없으면 1×1 검은
@@ -361,7 +367,8 @@ struct alignas(16) SkyLightConstants {
     // (색 × 세기 × capture 보정, 셰이딩 있음 1·0)이다.
     shader::ShaderFloat4 skyLightColor;
     // (cube 최대 mip log₂N — UE SkyLightParameters.x, 확산을 더하는 방식
-    // render::RenderSkyLightDiffuse 값 — 30.6.9절 RS7e1, 0, 0)이다.
+    // render::RenderSkyLightDiffuse 값 — 30.6.9절 RS7e1, 라이트맵의 하늘 가림을 곱함 1·0 —
+    // RS7e2d, 0)이다.
     shader::ShaderFloat4 skyLightParameters;
 };
 
@@ -677,7 +684,8 @@ struct alignas(16) HeightFogConstants {
     shader::ShaderFloat4 volumetricFogEmissive;
     // (적용 1·0, 시작 거리 cm, 근접 fade 역수, sky 산란 배율)이다.
     shader::ShaderFloat4 volumetricFogControls;
-    // (역제곱 거리 bias 배율, 광원 색을 안개 inscattering 색으로 바꿈 1·0, 0, 0)이다.
+    // (역제곱 거리 bias 배율, 광원 색을 안개 inscattering 색으로 바꿈 1·0, 볼륨 라이트맵 산란 배율,
+    // 볼륨 라이트맵의 하늘 가림을 곱함 1·0)이다. 뒤의 둘은 볼륨이 없으면 0이다(30.7.3절 RS7e5a).
     shader::ShaderFloat4 volumetricFogLighting;
     // 볼륨 안개 시간 재투영(40.5c절 VF3 — UE UnjitteredClipToTranslatedWorld)이다: jitter 없는 현재
     // clip → translated world다. 이전 프레임 clip은 View 상수의 이전 jitter 없는 행렬에 카메라
@@ -834,6 +842,13 @@ inline constexpr uint32 ViewFlagLayeredRoughRefraction = 1u << 10;
 // View 상수 viewFlags bit: 이 view의 직접광이 거친 확산을 쓴다(LayeredSurface 12.1절, HLSL
 // VIEW_FLAG_ROUGH_DIFFUSE).
 inline constexpr uint32 ViewFlagRoughDiffuse = 1u << 11;
+// View 상수 viewFlags bit: 장면에 구운 조명이 있다(HLSL VIEW_FLAG_BAKED_LIGHTING —
+// Renderer 30.6.8절 RS7e3). GBuffer C 알파가 AO 대신 간접 조도이고, 반사 capture를 그 조도와
+// 섞는다.
+inline constexpr uint32 ViewFlagBakedLighting = 1u << 12;
+// View 상수 viewFlags bit: 이 view는 가상 텍스처의 두 level을 섞는 대신 level에 noise를 더해 하나만
+// 읽는다(Docs/Design/VirtualTexture 7.8절, HLSL VIEW_FLAG_VIRTUAL_TEXTURE_NOISE).
+inline constexpr uint32 ViewFlagVirtualTextureNoise = 1u << 13;
 
 // 메시 pass 루트 상수의 앞 16 byte다(RenderBase 10.5절 루트 상수 배치). 나머지 112 byte는 pass가
 // 쓴다.
@@ -1034,7 +1049,7 @@ struct alignas(16) MeshPassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferC;
-    GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> sceneGBufferD;
     // SceneTextureLookup AmbientOcclusion id의 화면 AO(r — 같은 두 pass가 묶는다, 정수 Load)다.
     // AO가 꺼졌거나 그리지 못한 view는 흰 1×1(UE GetScreenSpaceAOFallback)이다. 투명 조명의
     // forwardLight.indirectOcclusion(흰 자리)과 다른 자원이다.
@@ -1130,11 +1145,14 @@ struct alignas(16) MeshPassParameters {
     // 이름 translucencyLightingVolume_ambientInner 등).
     TranslucencyLightingVolumeResources translucencyLightingVolume;
     // 물체별 반투명 그림자 atlas(Renderer 52.12절 TLV6c3·c4)다. 볼륨 조명 투명 pass(self-shadow)와
-    // Forward+ 불투명 pass(불투명 받기 — D3D11·OpenGL ES 형식 밖)가 묶어 읽는다(HLSL 이름
+    // Forward+ 불투명 pass(불투명 받기 — OpenGL ES 형식 밖)가 묶어 읽는다(HLSL 이름
     // translucentShadow_atlas).
     TranslucentShadowResources translucentShadow;
     // 후처리 머티리얼 입력(Renderer 51.9.6절 PP6c — PostMaterialPixel만 묶어 읽는다)이다.
     PostMaterialResources postMaterial;
+    // 구운 라이트맵의 texel 상태(Ignis 14.19.6절 — 보기 모드 Lightmap Density·LightmapTexels의
+    // pass만 묶는다, RenderLightmapTexelTable의 배치)다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> lightmapTexelMarks;
     // 광선 추적 장면의 움직이는 정점, 불투명도 테이블, 히트의 표면(Docs/Design/RayScene 4.7·8.2·
     // 8.3절)이다: 메시의 정점 버퍼(raw)와 dispatch 레코드(Shared/RaySceneLayout.h), index
     // 버퍼(raw), 히트 기록(raw)과 묶음 목록(raw). RayVertexDeformCompute, RayOpacityCompute,
@@ -1145,6 +1163,18 @@ struct alignas(16) MeshPassParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayDeformIndices;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHits;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> rayHitLists;
+    // 경로가 걷는 볼륨의 자료, 이질 볼륨의 격자, 구름 맵, 적응 표본의 통계(Docs/Design/RayScene
+    // 13.9절)다. 이름과 뜻은 PathTracingParameters와 같고, 구름 머티리얼의
+    // PathTracingCloud*Compute만 묶는다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingVolumes;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridTop;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridIndirection;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridDensest;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridExtinction;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridScattering;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> pathTracingGridEmission;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> pathTracingCloudMap;
+    GraphTextureParameter<shader::ShaderTexture2D<>> pathTracingHistoryStats;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -1162,7 +1192,7 @@ struct alignas(16) ForwardScreenSpaceReflectionConstants {
     shader::ShaderFloat4 forwardSsrHzbUvFactor;
     // (세기 — 0이면 끔, 1/이전 preExposure, roughness 한계 Z, fade 배율 W = 2/Z)다.
     shader::ShaderFloat4 forwardSsrIntensity;
-    // (noise 번호 — 시간 AA면 프레임 mod 8, 아니면 0, 0, 0, 0)이다.
+    // (noise 번호 — 시간 AA면 프레임 mod 32, 아니면 0, 0, 0, 0)이다.
     shader::ShaderUint4 forwardSsrControl;
 };
 
@@ -1178,7 +1208,7 @@ struct alignas(16) DeferredLightingParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     // GBuffer D(RGBA8Unorm — Renderer 32.3절 RS9a1, D를 쓰는 그리기가 없는 view는 1×1 0 텍스처)다.
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // 화면 AO(R — Renderer 30.4절 RS7c1, 꺼지면 1×1 흰 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     // screen-space 반사(34.2절 RS10b — 반사 합성 PS만 읽는다, 없으면 1×1 0)다.
@@ -1248,7 +1278,7 @@ struct alignas(16) SubsurfaceRecombineParameters {
     // Renderer/GBufferEncoding.h 배치)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // 장면 깊이(reversed-Z — HalfRes LerpFactor의 선형 깊이)와 profile atlas(Tint·커널)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
@@ -1278,7 +1308,7 @@ ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceTileResources")
 struct alignas(16) SubsurfaceTileParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileFlagsInput;
     // 종류 목록 CS(SubsurfaceTileTypeListCompute — 32.9절 RS9b4)가 읽는 타일 종류 OR(Burley setup이
@@ -1320,7 +1350,7 @@ struct alignas(16) SubsurfaceSeparableParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceInput;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileList;
@@ -1372,7 +1402,7 @@ struct alignas(16) SubsurfaceBurleyPassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> burleyHistory;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
     // Setup은 읽기 view다(mip CS가 같은 pass에서 mip k − 1을 읽고 mip k에 쓴다).
     GraphTextureSrvParameter<shader::ShaderTexture2D<>> burleySetup;
@@ -1798,10 +1828,11 @@ struct alignas(16) DistanceFieldSampleConstants {
     shader::ShaderUint4 sampleControl;
 };
 
-// 전역 거리장 갱신 CS들의 dispatch별 상수다(Renderer 37.5c절 3.3, 80 byte — 셰이더는
+// 전역 거리장 갱신 CS들의 dispatch별 상수다(Renderer 37.5c절 3.3, 96 byte — 셰이더는
 // GlobalDistanceFieldUpdateRoot.<멤버>): clipmap 중심의 상위 xyz와 반 크기, 하위 xyz와 넣는 객체의
 // 최소 반지름, page 표를 감싸 읽는 시작 xyz와 축마다 page 수, 이 층·움직이지 않는 층·읽는 표의
-// 시작(word)과 층, 객체 수·갱신 상자 수·칸 객체 목록의 크기·atlas의 page 수다.
+// 시작(word)과 층, 객체 수·갱신 상자 수·칸 객체 목록의 크기·atlas의 page 수, 이 pass가 보는 지형의
+// 수·시작·지형을 표시했는가(37.5s절)다.
 ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldUpdateRoot", RootConstants)
 struct alignas(16) GlobalDistanceFieldUpdateConstants {
     shader::ShaderFloat4 clipmapCenterHigh;
@@ -1809,6 +1840,7 @@ struct alignas(16) GlobalDistanceFieldUpdateConstants {
     shader::ShaderUint4 clipmapScroll;
     shader::ShaderUint4 pageTables;
     shader::ShaderUint4 counts;
+    shader::ShaderUint4 terrains;
 };
 
 // 전역 거리장에 넣을 객체를 고르는 CS의 자원이다(엔진 타입 GlobalDistanceFieldObjectsCompute):
@@ -1840,7 +1872,8 @@ struct alignas(16) GlobalDistanceFieldObjectGridParameters {
 };
 
 // page를 잡고 놓는 CS의 자원이다(엔진 타입 GlobalDistanceFieldPagesCompute): 앞의 넷은
-// DistanceField/DistanceFieldSceneCommon.rsh가 읽는 이름이고, page 목록·칸 객체 목록과, page 표·빈
+// DistanceField/DistanceFieldSceneCommon.rsh가 읽는 이름이고, page 목록·칸 객체 목록·지형이 가까운
+// page와, page 표·빈
 // page 목록·놓은 page 목록·합칠 page 목록·간접 인자 쓰기 view다.
 ROCKS_SHADER_PARAMETERS(Name = "GlobalDistanceFieldPages")
 struct alignas(16) GlobalDistanceFieldPagesParameters {
@@ -1850,6 +1883,7 @@ struct alignas(16) GlobalDistanceFieldPagesParameters {
     GraphTextureParameter<shader::ShaderTexture3D<float>> distanceFieldAtlas;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldPages;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldCellObjects;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> globalFieldTerrainPages;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldPageTableOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldFreePagesOutput;
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> globalFieldReturnedOutput;
@@ -2018,6 +2052,8 @@ struct alignas(16) TranslucencyLightingVolumeProbeConstants {
 // ambient·directional(RGBA16Float 3D)이다. 공간 값은 상수 slot TranslucencyLightingVolume, 앞
 // 방향은 View다. 광원 함수(forwardLight 광원 profile atlas)·구름 그림자 맵(상수 slot
 // CloudShadowSampling)·HV 그림자 맵·AVSM 버퍼는 Deferred 조명과 같은 자원이다(52.8절 TLV3b).
+// volumeLightmap 둘은 볼륨 라이트맵의 행(GpuSceneLayout.h GpuSceneVolumeLightmap*Float4)과 층
+// 텍스처다(30.7.4절 RS7e5b — 볼륨이 없으면 0인 행).
 ROCKS_SHADER_PARAMETERS(Name = "TranslucencyLightingVolumeInject")
 struct alignas(16) TranslucencyLightingVolumeInjectParameters {
     ForwardLightResources forwardLight;
@@ -2025,6 +2061,8 @@ struct alignas(16) TranslucencyLightingVolumeInjectParameters {
     GraphTextureParameter<shader::ShaderTexture2DArray<>> heterogeneousVolumeShadowMaps;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> heterogeneousVolumeShadowAvsm;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> translucencyVolumeInjectEntries;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> volumeLightmapConstants;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumeLightmapStack;
     GraphTextureParameter<shader::ShaderTexture3D<>> previousAmbient;
     GraphTextureParameter<shader::ShaderTexture3D<>> previousDirectional;
     GraphTextureUavParameter<
@@ -2092,7 +2130,7 @@ struct alignas(16) AmbientCubemapCompositeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     // D가 없는 view는 1×1 0 텍스처다(Deferred 조명과 같다).
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // 화면 AO(R — 꺼지면 1×1 흰 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     // PreintegratedGF(128×32 RG — sky 자원)다.
@@ -2105,6 +2143,35 @@ struct alignas(16) AmbientCubemapCompositeParameters {
 ROCKS_SHADER_PARAMETERS(Name = "AmbientCubemapCompositeRoot", RootConstants)
 struct alignas(16) AmbientCubemapCompositeConstants {
     shader::ShaderFloat4 tintMulScale;
+};
+
+// 구운 조명에 화면 AO를 곱하는 PS의 자원이다(Renderer 30.6.8절 RS7e3 — 엔진 타입
+// StaticAmbientOcclusionPixel). 둘 다 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "StaticAmbientOcclusion")
+struct alignas(16) StaticAmbientOcclusionParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
+};
+
+// 그 PS의 상수다. fraction.x = 후처리 설정 ambientOcclusionStaticFraction([0, 1])이다.
+ROCKS_SHADER_PARAMETERS(Name = "StaticAmbientOcclusionRoot", RootConstants)
+struct alignas(16) StaticAmbientOcclusionConstants {
+    shader::ShaderFloat4 fraction;
+};
+
+// 편집 보기 모드 Stationary Light Overlap PS의 자원이다(Ignis 14.19.4절 — 엔진 타입
+// StationaryLightOverlapPixel). 깊이는 Load로 읽는다. overlapLights는 광원마다 float4 둘이다
+// (Renderer/StationaryLightOverlap.h PackStationaryLightOverlap).
+ROCKS_SHADER_PARAMETERS(Name = "StationaryLightOverlap")
+struct alignas(16) StationaryLightOverlapParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> overlapLights;
+};
+
+// 그 PS의 상수다. counts = (광원 수, 채널을 받은 광원 수, 0, 0)이다.
+ROCKS_SHADER_PARAMETERS(Name = "StationaryLightOverlapRoot", RootConstants)
+struct alignas(16) StationaryLightOverlapConstants {
+    shader::ShaderUint4 counts;
 };
 
 // 다층 표면 화소 데이터 해독 PS의 자원이다(LayeredSurface 8.7절 — 엔진 타입
@@ -2125,7 +2192,7 @@ struct alignas(16) LayeredVisualizeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferC;
-    GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeGBufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> layeredVisualizeGBufferD;
     // 덮기 전의 화면(sRGB 부호 값)과 후처리 글자의 글꼴이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeSceneColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> layeredVisualizeFont;
@@ -2164,7 +2231,7 @@ struct alignas(16) LayeredRadiaSurfaceParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> layeredRadiaGBufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> layeredRadiaGBufferB;
     // GBuffer D가 있는 view의 퍼뮤테이션만 읽는다.
-    GraphTextureParameter<shader::ShaderTexture2D<>> layeredRadiaGBufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> layeredRadiaGBufferD;
 };
 
 // 겉층의 거친 굴절을 흐리는 PS의 draw 상수와 자원이다(LayeredSurface 11.2절 — 엔진 타입
@@ -2461,9 +2528,9 @@ struct alignas(16) VolumetricCloudSkyAoFilterConstants {
 
 // 볼륨 안개 CS 셋의 자원이다(Renderer 40.5b절 VF2 — 엔진 타입 VolumetricFogMaterialSetupCompute·
 // VolumetricFogLightScatteringCompute·VolumetricFogFinalIntegrationCompute). 모두 3D
-// RGBA16Float이다: VBufferA(산란, 소멸)·VBufferB(발광)를 MaterialSetup이 쓰고 LightScattering이
-// 읽으며, LightScattering이 쓴 산란을 FinalIntegration이 읽어 적분 볼륨을 쓴다. 광원 자원은
-// Deferred 조명과 같은 구조체다.
+// RGBA16Float이다: VBufferA(산란, 소멸)·VBufferB(노출을 곱한 발광과 구운 산란광, 묶은 가림 둘)를
+// MaterialSetup이 쓰고 LightScattering이 읽으며, LightScattering이 쓴 산란을 FinalIntegration이
+// 읽어 적분 볼륨을 쓴다. 광원 자원은 Deferred 조명과 같은 구조체다.
 ROCKS_SHADER_PARAMETERS(Name = "VolumetricFog")
 struct alignas(16) VolumetricFogParameters {
     GraphTextureUavParameter<
@@ -2500,6 +2567,11 @@ struct alignas(16) VolumetricFogParameters {
     // 검정)이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> voxelScattering;
     GraphTextureParameter<shader::ShaderTexture2D<>> voxelEmissive;
+    // 볼륨 라이트맵(30.7.3절 RS7e5a — MaterialSetup만 읽는다)이다: 볼륨 행 float4 12칸(GPU Scene의
+    // 볼륨 행과 같은 값), 층을 쌓은 텍스처, ambient. 볼륨이 없으면 0과 빈 볼륨이고 읽지 않는다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> volumeLightmapConstants;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumeLightmapStack;
+    GraphTextureParameter<shader::ShaderTexture3D<>> volumeLightmapAmbient;
     ForwardLightResources forwardLight;
     // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b4 — LightScattering이 대표 directional에 곱한다,
     // 없으면 1×1 검정)과 표본 값이다. 표본 값은 CloudShadowSamplingConstants·
@@ -2608,6 +2680,15 @@ struct alignas(16) SkyLightParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudShadowSamplingData;
     // 구름 sky AO 맵(capture CS만 묶는다 — 44.5e절 VC5b, 대기 광원 0의 다중 산란 항에 곱한다)이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudSkyAoMap;
+    // 반사 capture slot마다의 평균 밝기(float bit — ReflectionCaptureBrightnessCompute만 묶는다,
+    // 30.6.8절 RS7e3)다.
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        reflectionBrightnessTarget;
+    // irradianceTarget에 쓴 조도 텍스처와, 그 값을 float bit로 옮길 버퍼(32칸 —
+    // SkyIrradianceRowsCompute만 묶는다, 30.6.12절)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> irradianceSource;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>>
+        irradianceRowsTarget;
 };
 
 // 실시간 sky light capture 구름 합성 PS의 자원이다(Renderer 44.5f절 VC6d1 — 엔진 타입
@@ -2983,7 +3064,7 @@ struct alignas(16) ScreenSpaceReflectionParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // furthest HZB(mip 전체)·velocity(없으면 1×1 마커)·추적 색(이전 TAA history 또는 현재 장면
     // 색)이다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> hzb;
@@ -3287,7 +3368,7 @@ struct alignas(16) ExposureIlluminanceParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
     // D가 없는 view는 1×1 0 텍스처다(Deferred 조명과 같다).
-    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> gbufferD;
     // PreintegratedGF(128×32 RG — sky 자원)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> preintegratedGf;
     // 볼륨이 없는 view는 검은 1³이다.
@@ -3693,7 +3774,8 @@ struct alignas(16) DecalConstants {
     shader::ShaderFloat4 decalInvScale;
     // (decal X축 단위 벡터, 0)이다(UE DecalOrientation).
     shader::ShaderFloat4 decalOrientation;
-    // (화면 크기 fade alpha, 수명 alpha, 0, 0)이다(UE DecalParams).
+    // (화면 크기 fade alpha, 수명 alpha, 데칼의 번호, 0)이다(UE DecalParams). 번호는 겹친 데칼이
+    // 가상 텍스처의 피드백을 적을 칸을 고른다.
     shader::ShaderFloat4 decalParams;
     // decal 색이다(UE DecalColorParam).
     shader::ShaderFloat4 decalColor;

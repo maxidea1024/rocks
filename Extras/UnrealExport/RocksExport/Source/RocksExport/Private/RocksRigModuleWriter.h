@@ -10,7 +10,7 @@ struct FModularRigModel;
 struct FRigModuleReference;
 struct FRocksAssetBody;
 
-// 조립 rig의 모듈과 커넥터의 연결을 쓴다(UnrealExchange 27.3절 modules, connections). 값과 이음의 타입은 모듈 rig를 열어 안다.
+// 조립 rig의 모듈과 커넥터의 연결을 쓴다(UnrealExchange 28.3절 modules, connections). 값과 이음의 타입은 모듈 rig를 열어 안다.
 // 그래서 Rocks는 조립 rig의 문서만으로 변수를 칸으로 펼칠 수 있다.
 class FRocksRigModuleWriter
 {

@@ -13,7 +13,7 @@
 
 namespace rocks::exchange_detail {
 
-// UE 그래프의 역할이다(Docs/Design/UnrealExchange 27.3절).
+// UE 그래프의 역할이다(Docs/Design/UnrealExchange 28.3절).
 enum class ExchangeRigGraphRole : uint8 {
     Event,
     Function,

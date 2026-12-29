@@ -42,6 +42,7 @@ constexpr uint64 IesTextureVariant = 7;
 constexpr AssetId MainLevelAsset{Guid{0x49474e4c564c0000ull, 1}};
 constexpr AssetId SubLevelAsset{Guid{0x49474e4c564c0000ull, 2}};
 constexpr AssetId EmptyLevelAsset{Guid{0x49474e4c564c0000ull, 3}};
+constexpr uint64 PersistentSeed = OtherSeed + 1;
 constexpr Guid FirstPlacement{0x504c414345ull, 1};
 constexpr Guid SecondPlacement{0x504c414345ull, 2};
 
@@ -87,6 +88,10 @@ usize ChangedInstances(const BakeExtractResult& left, const BakeExtractResult& r
     }
 
     return changed;
+}
+
+bool CastsShadow(const BakeInstance& instance) noexcept {
+    return (instance.flags & BakeInstanceFlagBit(BakeInstanceFlags::CastShadow)) != 0;
 }
 
 // 표면을 평가하지 않는 추출이다(지문만 본다).
@@ -151,10 +156,13 @@ TEST(BakeFingerprint_SameWithoutSurfaces) {
     CHECK(full.surfaceStats.batches > 0);
     REQUIRE(full.instanceFingerprints.Size() == full.scene.instances.Size());
     REQUIRE(full.lightFingerprints.Size() == full.scene.lights.Size());
+    const LightBakeKey ismKey = fixture.KeyOf(ism);
     for (usize index = 0; index < full.scene.instances.Size(); ++index) {
-        // 라이트맵 할당이 없는 인스턴스(ISM)만 0이다.
-        const bool allocated = full.scene.instances[index].allocation != BakeNoAllocation;
-        CHECK((full.instanceFingerprints[index] != 0) == allocated);
+        // ISM의 인스턴스와, 할당도 정적 그림자도 없는 인스턴스만 0이다.
+        const BakeInstance& instance = full.scene.instances[index];
+        const bool isIsm = instance.key == ismKey;
+        const bool isPublished = instance.allocation != BakeNoAllocation || CastsShadow(instance);
+        CHECK((full.instanceFingerprints[index] != 0) == (!isIsm && isPublished));
     }
 
     for (const uint64 fingerprint : full.lightFingerprints) {
@@ -278,6 +286,16 @@ TEST(BakeFingerprint_MeshAndWorldValues) {
             settings.lightBakeSettings.maxBounces = NewBounces;
         });
     });
+    chain.Step("volume lightmap cell size", Expect::Level, [&]() noexcept {
+        return fixture.EditSettings([](WorldSettings& settings) noexcept {
+            settings.lightBakeSettings.volumeLightmapDetailCellSize = NewReal * 10.0f;
+        });
+    });
+    chain.Step("volume lightmap brick memory", Expect::Level, [&]() noexcept {
+        return fixture.EditSettings([](WorldSettings& settings) noexcept {
+            settings.lightBakeSettings.volumeLightmapMaximumBrickMemoryMiB = NewReal;
+        });
+    });
     chain.Step("environment color", Expect::Level, [&]() noexcept {
         return fixture.EditSettings([](WorldSettings& settings) noexcept {
             settings.lightBakeSettings.environmentColor = NewColor;
@@ -331,15 +349,18 @@ TEST(BakeFingerprint_MeshAndWorldValues) {
         });
     });
 
-    // 볼륨만 굽는 설정이면 라이트맵을 받는 인스턴스가 없다(항목 지문 0). 광원은 그대로다.
+    // 볼륨만 굽는 설정이면 라이트맵을 받는 인스턴스가 없다. 빛을 가리는 것만 항목 지문이 남고
+    // 광원은 그대로다.
     const uint64 levelBefore = chain.last.levelFingerprints[0].fingerprint;
     const uint64 lightBefore = chain.last.lightFingerprints[0];
     REQUIRE(fixture.EditSettings(
         [](WorldSettings& settings) noexcept { settings.forceVolumeLightmapsOnly = true; }));
     BakeExtractResult volumesOnly;
     REQUIRE(ExtractPrints(fixture, fixture.scene, volumesOnly));
-    for (const uint64 fingerprint : volumesOnly.instanceFingerprints) {
-        CHECK(fingerprint == 0);
+    CHECK(volumesOnly.scene.allocations.IsEmpty());
+    for (usize index = 0; index < volumesOnly.scene.instances.Size(); ++index) {
+        CHECK((volumesOnly.instanceFingerprints[index] != 0) ==
+              CastsShadow(volumesOnly.scene.instances[index]));
     }
 
     REQUIRE(volumesOnly.lightFingerprints.Size() == 1);
@@ -745,8 +766,10 @@ TEST(BakeFingerprint_PartialBuild) {
     REQUIRE(ExtractBakeScene(fixture.GetWorld(), partialOptions, partial).IsOk());
     REQUIRE(partial.status == BakeExtractStatus::Ok);
     CHECK(SameLevels(whole, partial));
-    // 굽지 않는 Level의 인스턴스는 할당이 없어 항목 지문이 0이다.
-    CHECK(ChangedInstances(whole, partial) == 1);
+    // 굽지 않는 Level의 인스턴스는 할당이 없다. 직접광을 가리므로 항목 지문은 남고 전체를 구울 때와
+    // 같다(9.6절).
+    CHECK(partial.scene.allocations.Size() + 1 == whole.scene.allocations.Size());
+    CHECK(ChangedInstances(whole, partial) == 0);
 }
 
 // 막힌 추출에는 지문이 없다.
@@ -892,12 +915,29 @@ TEST(BakeFingerprint_PublishLevels) {
     CHECK(hasOnly(mainOnly, true));
     CHECK(SameArray(mainOnly.bakedLevels, whole.bakedLevels));
 
+    // Level 번호는 주 Level이 0이고 나머지는 (에셋 id, 인스턴스 Guid) 순이다. 굽기 집합과 관계없이
+    // 같고, 게시할 번호만 다르다. 저장한 적 없는 Level이 1이다.
+    REQUIRE(whole.levels.Size() == 4);
+    CHECK((whole.levels[0] == BakeTargetLevel{MainLevelAsset, Guid{}}));
+    CHECK(whole.levels[1] == BakeTargetLevel{});
+    CHECK((whole.levels[2] == BakeTargetLevel{SubLevelAsset, Guid{}}));
+    CHECK((whole.levels[3] == BakeTargetLevel{SubLevelAsset, FirstPlacement}));
+    CHECK(whole.levels == mainOnly.levels);
+    REQUIRE(mainOnly.scene.bakedLevels.Size() == 2);
+    CHECK((mainOnly.scene.bakedLevels[0] == 0 && mainOnly.scene.bakedLevels[1] == 3));
+    for (usize index = 0; index < whole.scene.instances.Size(); ++index) {
+        CHECK(whole.levels[whole.scene.instances[index].level] == whole.instanceLevels[index]);
+        CHECK(!whole.instanceLevels[index].level.IsNull());
+    }
+
     const ObjectHandle onlySub[] = {subLevel};
     BakeExtractResult subOnly;
     REQUIRE(extract(onlySub, subOnly) == ErrorCode::None);
     CHECK(subOnly.mainLevel == MainLevelAsset);
     REQUIRE(subOnly.publishLevels.Size() == 1);
     CHECK(subOnly.publishLevels[0] == SubLevelAsset);
+    REQUIRE(subOnly.scene.bakedLevels.Size() == 1);
+    CHECK(subOnly.scene.bakedLevels[0] == 2);
     CHECK(hasOnly(subOnly, false));
     CHECK(mainOnly.scene.allocations.Size() + subOnly.scene.allocations.Size() ==
           whole.scene.allocations.Size());
@@ -925,6 +965,21 @@ TEST(BakeFingerprint_PublishLevels) {
     REQUIRE(emptyResult.publishLevels.Size() == 2);
     CHECK(
         (emptyResult.publishLevels[0].IsNull() && emptyResult.publishLevels[1] == EmptyLevelAsset));
+
+    // 저장할 에셋이 없는 Level의 물체가 만드는 볼륨 벽돌은 주 Level이 갖는다.
+    options.guidSeed = PersistentSeed;
+    REQUIRE(BuildCornellBox(world, world.PersistentLevel(), fixture.mesh, Materials, options));
+    BakeExtractResult persistent;
+    REQUIRE(extract({}, persistent) == ErrorCode::None);
+    usize ownerless = 0;
+    for (usize index = 0; index < persistent.scene.instances.Size(); ++index) {
+        const BakeTargetLevel& level = persistent.instanceLevels[index];
+        const uint32 number = persistent.scene.instances[index].level;
+        ownerless += level.level.IsNull() ? 1 : 0;
+        CHECK((level.level.IsNull() ? number == 0 : persistent.levels[number] == level));
+    }
+
+    CHECK(ownerless == CornellInstances);
 }
 
 // 지문 함수 자체다: −0과 +0이 같고, override가 아니면 값을 보지 않으며, 굽기 대상이 아니면 0이다.

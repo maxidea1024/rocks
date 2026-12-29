@@ -268,6 +268,11 @@ public:
     // 스크롤하는 요소가 자손 child를 보이는 자리로 옮긴다. 옮겼거나 옮기기로 했으면 참이다. 기본은
     // 거짓이다(스크롤하지 않는 요소).
     virtual bool RevealDescendant(const SharedPtr<Element>& child) noexcept;
+    // 내용이 영역보다 길고 direction이 스크롤 축이면 참이다. 참이면 방향 탐색이 이 요소 안의
+    // 초점 대상을 가려진 것까지 먼저 찾는다(Docs/Design/UiToolkit 53.20절). 이 요소와 그 조상의
+    // OnNavigation보다 앞선다. 기본은 거짓이다(스크롤하지 않는 요소). 재정의는 RevealDescendant와
+    // 짝으로 한다. OnNavigation에서 방향을 스스로 처리하는 요소(목록·메뉴)는 재정의하지 않는다.
+    virtual bool ScrollsAlong(FocusDirection direction) const noexcept;
     // 요소가 스스로 주는 화면 판독기 글자다(behavior가 Auto일 때). 보이는 글자를 주는 요소는 이미
     // 푼 글자를 Text::FromValue로 감싸 주고, 고정 문구는 Loc을 준다. 빈 Text·빈 글자면 자식 글자를
     // 잇는다.
@@ -491,6 +496,17 @@ public:
     //   }
     // user는 초점을 쥔 사용자다. 알림 안의 SetFocus는 Busy로 거절된다.
     virtual void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept;
+
+    // 초점을 쥔 동안 창의 IME 기록 마커가 왔다(Docs/Design/UiToolkit 53.19절). 참이면 이 요소가
+    // 기록을 처리하기로 한 것이라 Application은 창의 서비스를 부르지 않는다. 자기 안에 다른
+    // Application을 돌리며 그 입력 차례에 맞춰 기록을 처리해야 하는 요소만 재정의한다. 편집 칸은
+    // 재정의하지 않는다(서비스가 문맥으로 바로 준다). 기본은 거짓이다.
+    //
+    // 사용 예(Strata Tryout의 게임 화면):
+    //   bool OnTextInputRecord(uint32, uint32 record) noexcept override {
+    //       return input_ != nullptr && input_->OnViewTextInput(record);
+    //   }
+    virtual bool OnTextInputRecord(uint32 user, uint32 record) noexcept;
 
     // 키보드 초점 외곽선을 켜고 끈다(Docs/Design/UiToolkit 9.1절 UW4f1). Application이 키보드·
     // 게임패드 이동으로 옮긴 초점에만 켠다. 여러 사용자가 같은 요소에 켤 수 있어 켠 수를 센다.

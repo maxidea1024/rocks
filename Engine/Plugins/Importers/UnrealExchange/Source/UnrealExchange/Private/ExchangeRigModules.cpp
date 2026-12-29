@@ -670,7 +670,7 @@ Result<void> ExchangeRigModules::ReadTarget(uint32 module, bool isAfterConstruct
                                  "rig; that target is not imported");
     }
 
-    // '/'가 없는 이름은 바뀌지 않는다(27.4절).
+    // '/'가 없는 이름은 바뀌지 않는다(28.4절).
     const Place place = Split(text);
     read.name = name.Value();
     if (place.module.IsEmpty()) {

@@ -180,9 +180,9 @@ TEST(MaterialCook_TranslationPreparedInstance) {
     CHECK(translation.succeeded);
 }
 
-// 실패·동기화 밖: 참조 표를 지운 Material은 성공하되 MissingReference가 벽돌 id다. 대표 에셋이
-// 머티리얼이 아니면 TypeMismatch, null이면 InvalidArgument, 부모 없는 인스턴스는 오류, opener
-// 없으면 InvalidArgument다. Prepare 전 키는 InvalidArgument다.
+// 실패: 대표 에셋이 머티리얼이 아니면 TypeMismatch, null이면 InvalidArgument, 부모 없는 인스턴스는
+// 오류, opener가 없으면 InvalidArgument다. Prepare 전 키는 InvalidArgument다. 저장된 참조 표를
+// 지운 Material은 실패가 아니다. 표를 그래프에서 다시 만들어 벽돌 텍스처가 다시 든다.
 TEST(MaterialCook_TranslationPreparedFailures) {
     PreparedScene prepared;
     REQUIRE(prepared.ready);

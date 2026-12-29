@@ -15,7 +15,7 @@ internal sealed record ProjectTemplate(string Directory, string TemplateName, st
 /// [--projectfiles on|off] [--compiler &lt;clang-cl&gt;]</c>: 템플릿에서 새 게임 프로젝트를 만든다(Docs/Design/ProjectFiles.ko.md 11절).
 /// <list type="number">
 /// <item>템플릿: 값에 경로 구분자가 있으면 그 디렉터리, 아니면 SDK의 <c>Templates/Game/&lt;값&gt;</c>. SDK는 <c>--sdk</c>, 없으면 이 CLI가 든 SDK다.</item>
-/// <item><c>&lt;부모&gt;/&lt;이름&gt;</c>(없거나 빈 디렉터리)에 ignore를 뺀 파일을 이름 치환하며 복사한다. 실패하면 만든 것을 지운다.</item>
+/// <item><c>&lt;부모&gt;/&lt;이름&gt;</c>(없거나 빈 디렉터리)에 ignore를 뺀 파일을 이름 치환하며 복사한다. 실패하면 이 명령이 만든 것만 지운다.</item>
 /// <item>기술자의 engineVersion을 SDK 주·부로 맞추고 engineAssociation을 지운다. identity 명세는 SDK MetaCompiler <c>ids reissue</c>로 새 ID를 받는다.</item>
 /// <item>결과의 경로·내용에 템플릿 이름 세 철자가 남으면 오류다. Windows에서 <c>--projectfiles on</c>(기본)이면 게임 프로젝트 파일을 만든다.</item>
 /// </list>
@@ -94,6 +94,11 @@ internal static class NewProjectCommand
         ValidateName(name, InstalledSdk.ManifestModuleNames(sdk));
         RequireDistinctFromTemplate(name, template.TemplateName);
         string destination = Path.Combine(parent, name);
+        if (DirectoryPath.IsAtOrUnder(destination, sdk))
+        {
+            throw new ArgumentException($"{destination} is inside the installed SDK; choose a destination outside {sdk}. Nothing was written.");
+        }
+
         if (File.Exists(destination) || (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any()))
         {
             throw new ArgumentException($"{destination} already exists and is not empty; nothing was written.");
@@ -101,10 +106,10 @@ internal static class NewProjectCommand
 
         EngineVersion engine = InstalledSdk.EngineVersionOf(JsonSerializer.Deserialize<SdkManifest>(File.ReadAllText(Path.Combine(sdk, SdkAssociation.ManifestName)))
             ?? throw new InvalidDataException("Empty SDK manifest."));
-        bool existed = Directory.Exists(destination);
+        var created = new CreatedEntries();
         try
         {
-            Copy(template, destination, name);
+            Copy(template, destination, name, created);
             string[] descriptors = Directory.GetFiles(destination, "*" + Rocks.Build.Descriptors.DescriptorReader.ProjectExtension, SearchOption.TopDirectoryOnly);
             if (descriptors.Length != 1)
             {
@@ -124,29 +129,7 @@ internal static class NewProjectCommand
         }
         catch
         {
-            // 만든 것만 지운다: 있던 빈 디렉터리는 비우고 남긴다.
-            if (Directory.Exists(destination))
-            {
-                if (existed)
-                {
-                    foreach (string entry in Directory.EnumerateFileSystemEntries(destination))
-                    {
-                        if (Directory.Exists(entry))
-                        {
-                            Directory.Delete(entry, recursive: true);
-                        }
-                        else
-                        {
-                            File.Delete(entry);
-                        }
-                    }
-                }
-                else
-                {
-                    Directory.Delete(destination, recursive: true);
-                }
-            }
-
+            created.Remove();
             throw;
         }
 
@@ -176,7 +159,9 @@ internal static class NewProjectCommand
 
         JsonObject root = JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject
             ?? throw new InvalidDataException(path + ": not a JSON object.");
-        string[] known = ["fileVersion", "templateName", "description", "ignore", "replaceInExtensions"];
+        // displayName·category·sortKey는 에디터의 New Project 창이 쓴다. 명령은 형식만 본다.
+        string[] optional = ["displayName", "category", "sortKey"];
+        string[] known = ["fileVersion", "templateName", "description", "ignore", "replaceInExtensions", .. optional];
         if (root.Select(pair => pair.Key).FirstOrDefault(key => !known.Contains(key, StringComparer.Ordinal)) is string unknown)
         {
             throw new InvalidDataException($"{path}: unknown field '{unknown}'.");
@@ -196,6 +181,14 @@ internal static class NewProjectCommand
         {
             throw new InvalidDataException($"{path}: templateName '{templateName}' must be a C++ identifier that starts with an uppercase letter and has at least " +
                 $"{MinimumTemplateNameLength} characters.");
+        }
+
+        foreach (string field in optional.Where(root.ContainsKey))
+        {
+            if (Text(field).Length == 0)
+            {
+                throw new InvalidDataException($"{path}: '{field}' must not be empty.");
+            }
         }
 
         return new(Path.GetFullPath(directory), templateName, Text("description"), [.. List("ignore").Select(entry => entry.Replace('\\', '/'))],
@@ -289,21 +282,26 @@ internal static class NewProjectCommand
         return text;
     }
 
-    private static void Copy(ProjectTemplate template, string destination, string name)
+    private static void Copy(ProjectTemplate template, string destination, string name, CreatedEntries created)
     {
-        Directory.CreateDirectory(destination);
+        created.CreateDirectory(destination);
         foreach ((string relative, string file) in Files(template))
         {
             string target = Path.Combine(destination, Replace(relative, template.TemplateName, name));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            created.CreateDirectory(Path.GetDirectoryName(target)!);
             if (Replaces(template, file))
             {
                 (string text, bool bom) = ReadText(file);
-                File.WriteAllText(target, Replace(text, template.TemplateName, name), new UTF8Encoding(bom));
+                var encoding = new UTF8Encoding(bom);
+                using FileStream output = created.CreateFile(target);
+                output.Write(encoding.GetPreamble());
+                output.Write(encoding.GetBytes(Replace(text, template.TemplateName, name)));
             }
             else
             {
-                File.Copy(file, target);
+                using FileStream input = File.OpenRead(file);
+                using FileStream output = created.CreateFile(target);
+                input.CopyTo(output);
             }
         }
     }

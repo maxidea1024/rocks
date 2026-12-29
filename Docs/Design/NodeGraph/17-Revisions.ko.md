@@ -141,7 +141,11 @@
 - 개정 79(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
 - 개정 80(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
 - 개정 81(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.
-- 개정 82(2026-12-28): `double` 배열 속성의 읽기와 쓰기(11.4.13절). 핀 타입 표는 노드 종류를 등록하는 스레드에서, 그 종류를 등록하기 전에 끝에 더할 수 있다(7장). 이미 준 번호의 뜻은 바뀌지 않고, 더하면 앞서 받은 `Span`은 무효가 된다. [Control Rig](../ControlRig/08-AssetCompiler.ko.md) 8.4절에서 나옴.
-- 개정 83(2026-12-28): 저장된 문서를 두고 옮긴 사본을 읽는 `MigratedGraphDocument`(10.1절). 애니메이션 그래프의 것을 옮겨 Control Rig와 함께 쓴다.
-- 개정 84(2026-12-28): 속성 읽기에 `NodePropertyReader::ReadOptionalFloat`. `Optional<float>` 필드가 비어 있는지와 적은 값을 함께 준다. Control Rig의 `Evaluate Curve`가 곡선의 `defaultValue`를 읽을 때 쓴다.
-- 개정 85(2026-12-29): 다른 에셋에서 온 노드를 고치는 `AdjustForeignNodes`(9.4절 GD-V154). 주인이 없는 도메인 그래프도 `RemoveGraph`가 지울 수 없는 노드까지 함께 지운다(10.2절). [Control Rig](../ControlRig/16-Functions.ko.md) 16.8절에서 나옴.
+- 개정 82(2026-12-28): 하위 그래프 이동의 설계(11.4.20절 GD-V154–GD-V159). 지나온 길, 이동 줄, 키, 안에 진단이 있다는 표시. AnimationGraph 21.8절의 GR1과 GR12에서 나옴. 코드와 시험을 썼고 빌드와 시험 실행은 묶음 끝에 한다. 구현하며 고친 것: 자식 목록은 하나여도 연다(UE와 같음), 알림 까닭의 이름, 그래프 이름의 규칙, 호스트 메뉴 `OpenMenu`. 변환 노드를 끼우는 연결이 찬 입력을 바꿔 잇는다(8.6절, GR2 — `ConnectCheck::replacesInput`). 모든 도메인에 적용된다.
+- 개정 83(2026-12-28): 노드 이름을 화면에서 고치기(11.4.21절 GD-V160–GD-V164, 07장 `ReadNodeName`과 `BuildNodeRename`). AnimationGraph 21.8절의 GR7에서 나옴.
+- 개정 84(2026-12-28): Details에 두는 핀 값 칸 `GraphPinValueField`와 핀 목록, 되돌리기(11.4.22절 GD-V165·GD-V166). 값을 쓰는 부분을 캔버스에서 `GraphPinValueWriter`로 떼어 함께 쓴다. AnimationGraph 24.8.3절에서 나옴.
+- 개정 85(2026-12-29): 이름 칸을 다시 쓸 때도 글 전체를 고르고, 조합하는 동안의 `Esc`는 IME의 것이다(11.4.21절). Details의 핀 값 칸에서 `Esc`가 친 글을 되돌린다(11.4.22절). 시험을 처음 돌려 찾았다.
+- 개정 89(2026-12-28): `double` 배열 속성의 읽기와 쓰기(11.4.13절). 핀 타입 표는 노드 종류를 등록하는 스레드에서, 그 종류를 등록하기 전에 끝에 더할 수 있다(7장). 이미 준 번호의 뜻은 바뀌지 않고, 더하면 앞서 받은 `Span`은 무효가 된다. [Control Rig](../ControlRig/08-AssetCompiler.ko.md) 8.4절에서 나옴.
+- 개정 90(2026-12-28): 저장된 문서를 두고 옮긴 사본을 읽는 `MigratedGraphDocument`(10.1절). 애니메이션 그래프의 것을 옮겨 Control Rig와 함께 쓴다.
+- 개정 91(2026-12-28): 속성 읽기에 `NodePropertyReader::ReadOptionalFloat`. `Optional<float>` 필드가 비어 있는지와 적은 값을 함께 준다. Control Rig의 `Evaluate Curve`가 곡선의 `defaultValue`를 읽을 때 쓴다.
+- 개정 92(2026-12-29): 다른 에셋에서 온 노드를 고치는 `AdjustForeignNodes`(9.4절 GD-V185). 주인이 없는 도메인 그래프도 `RemoveGraph`가 지울 수 없는 노드까지 함께 지운다(10.2절). [Control Rig](../ControlRig/16-Functions.ko.md) 16.8절에서 나옴.

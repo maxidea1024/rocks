@@ -134,6 +134,7 @@ page에서 위치를 읽는 곳은 모두 `Polyte/PolyteDeform.rsh`를 거친다
 | 소프트웨어·하드웨어 래스터, 그림자와 목록의 고정 기능 칸, Overdraw | 지금 |
 | 머티리얼 래스터와 셰이딩의 정점(`MeshPassPolyteCorner.rsh`, `STATIC_MESH_POLYTE`) | 지금과 이전, 법선과 tangent |
 | 깊이와 velocity 내보내기 | 지금과 이전 |
+| 변위의 나누기(`PolyteTessellate.rsf`)와 작은 삼각형(Polyte 9장) | 나눌 삼각형의 자리는 지금, 미는 방향은 휜 법선 |
 
 - 두 래스터는 같은 함수를 부르고 그 함수의 중간값이 모두 `precise`이므로 이웃 cluster의 같은 정점은 같은 clip 값이다. 부르는 쪽의 `precise`는 SPIR-V에서 함수 안으로 이어지지 않으므로 식(`SplineMeshFormula.rsh`) 안에 선언하고, `lerp`, `cross`, `smoothstep` 대신 사칙연산을 쓴다. `sincos`와 `sqrt`는 장치에 맡긴다. 셰이더 단계 사이에서 같은 값을 주는지는 장면 `SM`과 래스터 자기 시험이 본다.
 - 앞뒤는 행의 음수 배율과 곡선 시작 자리의 거울상 가운데 하나만 참일 때 뒤집는다(56.5절).

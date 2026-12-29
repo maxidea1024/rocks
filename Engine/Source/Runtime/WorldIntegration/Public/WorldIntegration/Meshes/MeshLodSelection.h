@@ -34,6 +34,8 @@ struct MeshLodView {
     // 모르는 것이고, 화면에 드는지를 물으면 늘 든다고 한다.
     double halfWidth = 0.0;
     double halfHeight = 0.0;
+    // Polyte를 그리는 view다(Docs/Design/Polyte 8.1.1절). LOD를 고르는 데는 쓰지 않는다.
+    bool drawsPolyte = false;
 };
 
 // view 하나도 고르지 못했다는 값이다(view가 없다).

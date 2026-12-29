@@ -176,6 +176,65 @@ TEST(TextureLinearDecode_Source) {
     CHECK(registration.Unregister().IsOk());
 }
 
+// 첫 채널만 풀기: 형식마다 G나 R을 읽고 감마를 풀지 않는다. mip 0만 읽는다.
+TEST(TextureLinearDecode_SourceChannel) {
+    SystemAllocator allocator;
+    TextureSource source;
+    source.sizeX = 2;
+    source.sizeY = 1;
+    source.numSlices = 1;
+    const uint8 g8[] = {51, 255};
+    const uint8 ga8[] = {51, 1, 255, 2};
+    const uint8 rgba8[] = {51, 1, 2, 3, 255, 4, 5, 6};
+    const uint16 g16[] = {13107, 65535};
+    const uint16 ga16[] = {13107, 1, 65535, 2};
+    const uint16 rgba16[] = {13107, 1, 2, 3, 65535, 4, 5, 6};
+    const uint16 r16f[] = {HalfBits(0.25f), HalfBits(-3.0f)};
+    const uint16 rgba16f[] = {HalfBits(0.25f), 1, 2, 3, HalfBits(-3.0f), 4, 5, 6};
+    const float r32f[] = {0.25f, -3.0f};
+    const float rgba32f[] = {0.25f, 1.0f, 2.0f, 3.0f, -3.0f, 4.0f, 5.0f, 6.0f};
+    const struct {
+        TextureSourceFormat format;
+        Span<const uint8> bytes;
+        float first;
+        float second;
+    } cases[] = {
+        {TextureSourceFormat::G8, BytesOf(g8), 0.2f, 1.0f},
+        {TextureSourceFormat::GA8, BytesOf(ga8), 0.2f, 1.0f},
+        {TextureSourceFormat::RGBA8, BytesOf(rgba8), 0.2f, 1.0f},
+        {TextureSourceFormat::G16, BytesOf(g16), 0.2f, 1.0f},
+        {TextureSourceFormat::GA16, BytesOf(ga16), 0.2f, 1.0f},
+        {TextureSourceFormat::RGBA16, BytesOf(rgba16), 0.2f, 1.0f},
+        {TextureSourceFormat::R16F, BytesOf(r16f), 0.25f, -3.0f},
+        {TextureSourceFormat::RGBA16F, BytesOf(rgba16f), 0.25f, -3.0f},
+        {TextureSourceFormat::R32F, BytesOf(r32f), 0.25f, -3.0f},
+        {TextureSourceFormat::RGBA32F, BytesOf(rgba32f), 0.25f, -3.0f},
+    };
+    Array<float> values(allocator);
+    for (const auto& item : cases) {
+        source.format = item.format;
+        REQUIRE(DecodeTextureSourceChannel(source, item.bytes, values));
+        REQUIRE(values.Size() == 2);
+        CHECK(Near(values[0], item.first) && Near(values[1], item.second));
+        CHECK(DecodeTextureSourceChannel(source, item.bytes.LeftChop(1), values).Error() ==
+              ErrorCode::CorruptData);
+    }
+
+    // 뒤 mip이 이어진 bulk에서도 mip 0만 읽는다.
+    const uint8 chain[] = {51, 255, 7};
+    source.format = TextureSourceFormat::G8;
+    source.numMips = 2;
+    REQUIRE(DecodeTextureSourceChannel(source, BytesOf(chain), values));
+    CHECK(values.Size() == 2);
+    source.format = TextureSourceFormat::Invalid;
+    CHECK(DecodeTextureSourceChannel(source, BytesOf(chain), values).Error() ==
+          ErrorCode::InvalidArgument);
+    source.format = TextureSourceFormat::G8;
+    source.sizeX = 0;
+    CHECK(DecodeTextureSourceChannel(source, BytesOf(chain), values).Error() ==
+          ErrorCode::InvalidArgument);
+}
+
 // 비압축 쿠킹 형식마다 알려진 texel이다: RGBA8(sRGB 짝), BGRA8 순서, R8·R16·R16F·R32F는 (R, 0,
 // 0, 1), RGBA16F·RGBA32F는 그대로, data.srgb도 선형으로 바꾼다. sRGB 변환은 스위즐 앞이다.
 TEST(TextureLinearDecode_PlainFormats) {

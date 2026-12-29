@@ -330,6 +330,15 @@ public:
             out_.Append("\n");
         }
 
+        // `@editorButton` 함수 표(형식 26): 함수 이름(`클래스.메서드`)과 FunctionId.
+        for (usize index = 0; index < module_.editorButtons.Size(); ++index) {
+            const BytecodeEditorButton& button = module_.editorButtons[index];
+            out_.AppendFormat("button{} = {}", index,
+                              module_.String(module_.functions[button.function].name));
+            AppendStableId(button.id);
+            out_.Append("\n");
+        }
+
         for (const BytecodeFunction& function : module_.functions) {
             Function(function);
         }

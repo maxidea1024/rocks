@@ -182,7 +182,8 @@ struct ShaderCompileJob {
     Span<const ShaderParameterLayout> parameterLayouts{};
     // 셰이더 타입 요구 기능(ShaderFeatureBits — 워커의 기능 판정과 키 4행, 16.1절 SSD35)이다.
     uint32 requiredFeatures = 0;
-    // 개발 전용 퍼뮤테이션인가(PS면 SC10이 ROCKS_DEBUG_BUFFER를 넣는다 — 16.1절 SSD34).
+    // 개발 전용 퍼뮤테이션인가(PS면 SC10이 ROCKS_DEBUG_BUFFER를 넣는다 — 16.1절 SSD34). 진단 버퍼를
+    // 쓰지 않는 타입(ShaderTypeWithoutDebugBuffer)은 거짓으로 둔다.
     bool developmentOnly = false;
     // 정점 입력 축 job의 정점 입력 타입 원문(.rsh 가상 경로)이다. 비지 않으면 전처리가
     // VertexInputGeneratedIncludePath include를 이 파일로 잇는다(SSD6, RenderBase 10.6절 2항 —

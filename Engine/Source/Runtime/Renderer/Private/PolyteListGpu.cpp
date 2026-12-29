@@ -7,7 +7,7 @@
 namespace rocks::render {
 
 PolyteListGpu::PolyteListGpu(Allocator& allocator) noexcept
-    : culling_(allocator), clusters_(allocator), allocator_(&allocator) {
+    : culling_(allocator), clusters_(allocator), tessellation_(allocator), allocator_(&allocator) {
 }
 
 Result<void> PolyteListGpu::Open(ShaderSet& shaders) noexcept {
@@ -21,6 +21,10 @@ Result<void> PolyteListGpu::Open(ShaderSet& shaders) noexcept {
     }
 
     if (auto opened = clusters_.Open(shaders); !opened) {
+        return opened;
+    }
+
+    if (auto opened = tessellation_.Open(shaders); !opened) {
         return opened;
     }
 
@@ -42,9 +46,12 @@ void PolyteListGpu::BeginFrame(const SceneGpuFrame& frame,
     culling_.Collect(frame.device, settings);
     // 스트리밍이 낮춘 화질(streamingQuality)은 보지 않는다. 조금씩 자주 바뀌므로 그때마다 캐시를
     // 모두 버리면 자리가 모자란 장면이 더 느려진다.
-    if (!(before == culling_.Capacity()) || pixelsPerEdge_ != settings.maxPixelsPerEdge) {
+    if (!(before == culling_.Capacity()) || pixelsPerEdge_ != settings.maxPixelsPerEdge ||
+        dicingRate_ != settings.dicingRate || tessellates_ != settings.tessellation) {
         ++revision_;
         pixelsPerEdge_ = settings.maxPixelsPerEdge;
+        dicingRate_ = settings.dicingRate;
+        tessellates_ = settings.tessellation;
     }
 
     culling_.Request(frame.device, frame.handles, frame.retired);
@@ -60,6 +67,7 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
 
     PolyteCullInputs cull;
     cull.scene = inputs.scene;
+    cull.skin = inputs.skin;
     cull.instanceGroups = inputs.instanceGroups;
     cull.instanceCustomData = inputs.instanceCustomData;
     cull.meshes = inputs.meshes;
@@ -106,6 +114,17 @@ Result<PolyteListOutput> PolyteListGpu::AddLists(const SceneGpuFrame& frame,
     }
 
     out.clusters = clusters.Value();
+    if (!inputs.displaced.IsEmpty()) {
+        const auto displaced = tessellation_.AddTessellation(
+            frame, settings,
+            PolyteTessellateInputs{list, inputs.views, inputs.displaced, inputs.isShadow});
+        if (!displaced) {
+            return Out::Failure(displaced.Error());
+        }
+
+        out.clusters.displaced = displaced.Value();
+    }
+
     const bool counted = !counted_ && (inputs.mustCount || calls_ == countedCall_);
     ++calls_;
     if (counted) {

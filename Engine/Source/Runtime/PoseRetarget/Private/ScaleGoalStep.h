@@ -12,7 +12,7 @@ namespace rocks {
 
 // 목표의 자리에 수직, 수평, 사슬 방향으로 곱한다(Docs/Design/PoseRetarget 4.2절 — UE
 // FIKRetargetScaleGoalsOp).
-class ScaleGoalStep final : public RetargetGoalStep {
+class ROCKS_POSERETARGET_API ScaleGoalStep final : public RetargetGoalStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetGoalStep>> Make(const ScaleGoalStepSettings& settings,

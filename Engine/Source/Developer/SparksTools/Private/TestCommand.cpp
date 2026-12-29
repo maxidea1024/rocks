@@ -1,7 +1,8 @@
 #include <SparksTestHost/TestRunner.h>
 #include "CommandInternal.h"
 
-// `sparks test`다(Docs/Design/SparksTools.ko.md T10·9.5절): 진단 없는 컴파일에서 인자 아래 모듈의
+// `sparks test`다(Docs/Design/SparksTools/02-StagesStructure.ko.md T10·9.5절): 진단 없는 컴파일에서
+// 인자 아래 모듈의
 // `@test` 함수를 headless host로 돌리고 실패를 진단과 같은 형식으로 보고한다.
 namespace rocks::sparks::tools::detail {
 

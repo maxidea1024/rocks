@@ -90,13 +90,25 @@ Optional<LinearColor> TerrainLayerGroupColor(const TerrainLayerEntry& entry) noe
     }
 
     // 묶음 이름은 대소문자를 가리지 않는다. 같은 묶음이면 같은 색이어야 한다.
+    // ASCII 대문자만 하나씩 바꾸고 나머지 구간은 통째로 붙인다(byte 하나씩 붙이면 여러 byte 글자가
+    // 잘못된 UTF-8로 빠져, 이름이 다른 묶음의 색이 같아진다).
     StringBuilder<LayerGroupKeyCapacity> key(TerrainAllocator());
     (void)key.TryAppendFormat("{}:", static_cast<uint32>(entry.blendMethod));
-    for (const char letter : entry.blendGroup.View()) {
-        const char lower =
-            letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+    const StringView group = entry.blendGroup.View();
+    usize start = 0;
+    for (usize index = 0; index < group.ByteCount(); ++index) {
+        const char letter = group.Data()[index];
+        if (letter < 'A' || letter > 'Z') {
+            continue;
+        }
+
+        const char lower = static_cast<char>(letter - 'A' + 'a');
+        (void)key.TryAppend(group.SliceBytes(start, index - start));
         (void)key.TryAppend(StringView(&lower, 1));
+        start = index + 1;
     }
+
+    (void)key.TryAppend(group.SliceBytes(start, group.ByteCount() - start));
 
     return TerrainLayerInfo::MakeUsageDebugColor(key.View());
 }

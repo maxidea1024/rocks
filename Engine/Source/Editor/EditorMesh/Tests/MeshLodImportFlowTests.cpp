@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/MeshLodImport.h"
+#include "MeshDetailsLodGroupTestSupport.h"
 #include "MeshImportFlowTestSupport.h"
 
 #include <MeshTools/Import/InterchangeMesh.h>
@@ -720,6 +721,57 @@ TEST(MeshLodImportFlow_ComboRows) {
     again->Invoke();
     flow.modal->RunAll();
     CHECK(flow.window.notices == notices && flow.window.errors == 0u);
+}
+
+// LOD 그룹이 만드는 LOD를 파일로 바꾸려 하면 묻는다. Cancel이면 그대로이고, OK면 그룹을 떼고
+// 임포트한다. 그룹의 LOD 뒤에 더하는 것은 묻지 않는다.
+TEST(MeshLodImportFlow_LodGroupQuestion) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(AddLods(scene, 1) && SetGroupName(scene, "SmallProp"));
+    Flow flow(scene, MeshEditorKind::Static);
+    REQUIRE(flow.ready && flow.Put(RockFile, "rock") && flow.Pick(RockFile));
+    FlowRows rows(flow);
+    REQUIRE(rows.ready);
+    LodGroupQuestion question(rows);
+    const auto choose = [&](StringView entry) noexcept {
+        SharedPtr<ui::Element> cell = rows.Cell(rows.SettingsKey("LODImport"));
+        ui::ComboButton* combo = FindCombo(cell.Get(), "LOD 0");
+        MenuBench bench(scene.allocator, cell);
+        ui::MenuRow* row =
+            combo != nullptr && bench.Open(*combo) ? bench.Row(*combo, entry) : nullptr;
+        if (row != nullptr) {
+            row->Invoke();
+        }
+
+        return row != nullptr;
+    };
+    const auto group = [&](StringView name) noexcept {
+        const Name expected = scene.Intern(name);
+        return scene.ReadBox(
+            [&](const StaticMesh& mesh) noexcept { return mesh.lodGroup == expected; });
+    };
+
+    REQUIRE(choose("Reimport LOD Level 1"));
+    REQUIRE(question.asked == 1u);
+    CHECK(ShowsAs(question.shown,
+                  "This static mesh uses the LOD group \"SmallProp\", which controls LOD 1. "
+                  "Continuing resets the LOD group to None and imports the selected file."));
+    question.Answer(false);
+    CHECK(flow.modal->Count() == 0u && flow.script.shown == 0 && group("SmallProp"));
+
+    // 새 LOD 2는 그룹(LOD 0·1) 밖이다.
+    REQUIRE(choose("Import LOD Level 2"));
+    flow.modal->RunAll();
+    CHECK(question.asked == 1u && flow.Lods() == 3u && group("SmallProp"));
+    rows.view->FlushPending();
+
+    REQUIRE(choose("Reimport LOD Level 1"));
+    REQUIRE(question.asked == 2u);
+    question.Answer(true);
+    flow.modal->RunAll();
+    CHECK(group("") && flow.window.errors == 0u && flow.window.notices == 2u);
+    CHECK(flow.script.shown == 2 && flow.Lods() == 3u);
 }
 
 // 파일 이름 칸: 절대 경로를 쓰면 기록만 바뀌고, 상대 경로는 거절해 되돌리고, 비우면 지운다. "…"은

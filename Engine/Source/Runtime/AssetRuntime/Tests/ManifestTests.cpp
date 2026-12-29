@@ -69,7 +69,8 @@ bool SameEntry(const CookedManifestEntry& left, const CookedManifestEntry& right
                           Span<const uint8>(right.optionalSidecarHash.bytes, 32)) &&
                 SameBytes(Span<const uint8>(left.cookKey.bytes, 32),
                           Span<const uint8>(right.cookKey.bytes, 32)) &&
-                left.flags == right.flags && left.bundles.Size() == right.bundles.Size() &&
+                left.contentHash == right.contentHash && left.flags == right.flags &&
+                left.bundles.Size() == right.bundles.Size() &&
                 left.dependencies.Size() == right.dependencies.Size();
     for (usize index = 0; same && index < left.bundles.Size(); ++index) {
         const CookedManifestBundle& a = left.bundles[index];
@@ -96,6 +97,7 @@ bool SameManifest(const CookedManifest& left, const CookedManifest& right) noexc
                           Span<const uint8>(right.cookSettings.bytes, 32)) &&
                 SameBytes(Span<const uint8>(left.engineContentSettings.bytes, 32),
                           Span<const uint8>(right.engineContentSettings.bytes, 32)) &&
+                left.contentHash == right.contentHash &&
                 left.shaderSettings == right.shaderSettings &&
                 left.cookerVersion == right.cookerVersion &&
                 left.cookedBy.majorVersion == right.cookedBy.majorVersion &&
@@ -974,11 +976,11 @@ TEST(CookedManifest_StructureTampering) {
     CookedManifest empty(allocator);
     FillManifestHeader(empty);
     const Array<uint8> emptyBytes = EncodeManifest(allocator, empty);
-    constexpr usize HeaderFieldCount = 9;
+    constexpr usize HeaderFieldCount = 10;
     const CookedManifestField headerFields[HeaderFieldCount] = {
         F::ProfileId,      F::ProfileSettings, F::CookSettings,  F::EngineContentSettings,
         F::ShaderSettings, F::CookerVersion,   F::EngineVersion, F::BackendCount,
-        F::ArtifactCount};
+        F::ArtifactCount,  F::TotalContentHash};
     bool seen[HeaderFieldCount] = {};
     for (usize length = 16; length < emptyBytes.Size(); ++length) {
         Array<uint8> cut = Copy(allocator, emptyBytes.View().Slice(0, length));
@@ -1060,6 +1062,7 @@ TEST(CookedManifest_EntryTruncation) {
         {F::OptionalSidecarBytes, sizeof(uint64)},
         {F::OptionalSidecarHash, DigestBytes},
         {F::CookKey, DigestBytes},
+        {F::EntryContentHash, DigestBytes},
         {F::Flags, sizeof(uint32)},
         {F::BundleCount, CountBytes + MinBundleBytes},
         {F::Bundle, LengthBytes + entry.bundles[0].name.View().ByteCount() - MinBundleBytes},

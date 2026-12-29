@@ -13,7 +13,7 @@
 #include <Object/ObjectRegistry.h>
 #include <UnrealExchange/ExchangeControlRig.h>
 
-// 교환 Control Rig 변환의 시험이 함께 쓰는 환경이다(Docs/Design/UnrealExchange 27.14절).
+// 교환 Control Rig 변환의 시험이 함께 쓰는 환경이다(Docs/Design/UnrealExchange 28.14절).
 namespace rocks::exchange_test {
 
 inline constexpr AssetId ControlRigMeshId{Guid{0x4b, 0x11}};

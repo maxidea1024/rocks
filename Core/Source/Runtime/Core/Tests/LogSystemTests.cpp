@@ -166,6 +166,7 @@ struct Formatter<Wide> {
 
 // 설치된 것을 찾아 도는 중에 sink를 붙이고 뗀다(스크립트 디버거의 출력 창).
 TEST(LogSystemInstalledIsTheOneInScope) {
+    ResetUninstalledDrops();
     SystemAllocator allocator;
     LogSystem* const before = LogSystem::Installed();
     LogSystem logs(allocator, Config(LogMode::Manual));

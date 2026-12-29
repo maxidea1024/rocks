@@ -9,7 +9,7 @@
 
 namespace rocks::exchange_detail {
 
-// UE rig의 값 하나를 어떻게 읽을지다(Docs/Design/UnrealExchange 27.4절).
+// UE rig의 값 하나를 어떻게 읽을지다(Docs/Design/UnrealExchange 28.4절).
 enum class ExchangeRigLeaf : uint8 {
     Bool,
     Int,

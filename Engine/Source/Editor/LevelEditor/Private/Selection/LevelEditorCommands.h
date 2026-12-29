@@ -122,7 +122,7 @@ inline constexpr LevelEditorVisibilityCommand LevelEditorVisibilityCommands[] = 
      LevelVisibilityKind::ShowAll},
 };
 
-// Actor 메뉴 명령 한 줄이다(정의만 — 실행은 Outliner 레벨 명령 목록이 매핑한다).
+// Actor 메뉴 명령 한 줄이다(정의만 — 실행은 Outliner와 레벨 viewport의 명령 목록이 매핑한다).
 struct LevelEditorActorCommand {
     Guid id;
     TextLiteral label;
@@ -138,7 +138,7 @@ inline constexpr TextLiteral LevelEditorDetachDescriptionText =
 
 // Actor 메뉴 명령 전부다(UE와 같은 글·설명·기본 단축키 — Asset Options는 36.3절 20, UE
 // GlobalEditorCommonCommands.cpp 56행·LevelEditorActions.cpp 4466–4467행. Content Browser는
-// Asset Browser로 바꾼다).
+// Asset Browser로 바꾼다. Keep Simulation Changes는 54.7절, UE 4647행).
 inline constexpr LevelEditorActorCommand LevelEditorActorCommands[] = {
     {LevelEditorDetachCommand, LevelEditorDetachLabelText, LevelEditorDetachDescriptionText, {}},
     {LevelEditorBrowseToAssetCommand,
@@ -158,6 +158,11 @@ inline constexpr LevelEditorActorCommand LevelEditorActorCommands[] = {
          "Edits multiple assets associated with the selected actor without a confirmation "
          "prompt"),
      {.key = input::Key::E, .shift = true, .control = true}},
+    {LevelEditorKeepSimulationChangesCommand,
+     Loc("LevelEditor.Commands.KeepSimulationChanges", "Keep Simulation Changes"),
+     Loc("LevelEditor.Commands.KeepSimulationChangesToolTip",
+         "Saves the changes made to this actor in Simulate mode to the actor's default state."),
+     {.key = input::Key::K}},
 };
 
 // Show 메뉴의 표시 명령 한 줄이다(정의만 — 실행은 레벨 viewport 패널이 묶는다).

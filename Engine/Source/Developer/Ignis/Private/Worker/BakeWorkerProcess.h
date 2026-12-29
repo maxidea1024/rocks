@@ -42,7 +42,7 @@ private:
                          Result<String> (*nameOf)(uint32, Allocator&) noexcept,
                          Array<ContentHash>& hashes, bool& areRead) noexcept;
     // 파일 끝의 해시만 읽는다. 파일은 수백 MB일 수 있어 통째로 읽지 않는다.
-    ErrorCode ReadTailHash(StringView folder, const Result<String>& name, ContentHash& hash,
+    ErrorCode ReadTailHash(StringView folder, StringView name, ContentHash& hash,
                            bool& isRead) noexcept;
 
     const BakeWorkerRunDesc& desc_;

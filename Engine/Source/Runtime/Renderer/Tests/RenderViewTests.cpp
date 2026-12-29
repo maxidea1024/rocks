@@ -537,6 +537,7 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     // 산란은 Deferred ∧ enable ∧ 배율 > 0이다(Forward+는 enable이어도 끔).
     desc.subsurfaceTransmittanceDistance = render::DefaultSubsurfaceTransmittanceDistance;
     desc.renderPath = render::RenderPath::ForwardPlus;
+    desc.post.antiAliasing = render::AntiAliasingMethod::Fxaa;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.viewFlags == 0u);
@@ -547,6 +548,14 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
     CHECK(constants.viewFlags == (render::SubsurfaceViewDualSpecular |
                                   render::SubsurfaceViewScattering | render::ViewFlagDeferred));
+    // 시간 누적이 있는 view만 가상 텍스처의 level에 noise를 더한다(VirtualTexture 7.8절).
+    CHECK((constants.viewFlags & render::ViewFlagVirtualTextureNoise) == 0u);
+    desc.realtimeUpdate = true;
+    desc.post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK((constants.viewFlags & render::ViewFlagVirtualTextureNoise) != 0u);
+    desc.realtimeUpdate = false;
+    desc.post.antiAliasing = render::AntiAliasingMethod::Fxaa;
     desc.subsurfaceEnable = false;
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
@@ -585,12 +594,12 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
 // 시험 5d: 공유 slot 등록 — 빈 테이블에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight·
 // ForwardScreenSpaceReflections·VoxelMaterial·VolumetricCloud·VolumetricCloudShadow·
 // CloudShadowSampling·CloudSkyAoSampling·TranslucencyLightingVolume·TranslucencyVolumeMark·
-// TranslucentShadowDepth·PostMaterial 열여섯(26.6절·28장·30.2절·34.2절 RS10d·36.4b절 VC4a·44.5b절
-// VC2·44.5d절 VC4·VC4b·44.5e절 VC5b·52.5절 TLV1·52.11절 TLV5b2·52.12절 TLV6c2·51.9.6절 PP6c), 다시
-// 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 테이블은 실패, 같은
-// 이름 다른 선언은 실패다.
+// TranslucentShadowDepth·PostMaterial·RuntimeVirtualTexturePass 열일곱(26.6절·28장·30.2절·34.2절
+// RS10d·36.4b절 VC4a·44.5b절 VC2·44.5d절 VC4·VC4b·44.5e절 VC5b·52.5절 TLV1·52.11절 TLV5b2·52.12절
+// TLV6c2·51.9.6절 PP6c·VirtualTexture 6.3절), 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤
+// 빈 테이블은 실패, 같은 이름 다른 선언은 실패다.
 TEST(Renderer_SharedConstantSlotRegistration) {
-    constexpr usize RendererSlotCount = 16;
+    constexpr usize RendererSlotCount = 17;
     render::SharedConstantSlotTable table;
     REQUIRE(render::RegisterRendererSharedConstantSlots(table));
     CHECK(table.Count() == RendererSlotCount);
@@ -1236,6 +1245,7 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
     desc.post.quantizationDither = true;
     desc.post.exposureMethod = render::AutoExposureMethod::Histogram;
     desc.post.applyPhysicalCameraExposure = true;
+    desc.showVolumeLightmapSamples = true;
     struct Row {
         render::RenderViewMode mode;
         bool lit;
@@ -1249,7 +1259,12 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
                         {render::RenderViewMode::Wireframe, false, false, true},
                         {render::RenderViewMode::DetailLighting, true, true, false},
                         {render::RenderViewMode::LightingOnly, true, true, false},
-                        {render::RenderViewMode::Reflections, true, false, false}};
+                        {render::RenderViewMode::Reflections, true, false, false},
+                        {render::RenderViewMode::LightmapDensity, false, false, false},
+                        {render::RenderViewMode::StationaryLightOverlap, false, false, false},
+                        {render::RenderViewMode::LightmapTexels, false, false, false},
+                        {render::RenderViewMode::VirtualTextureResidency, false, false, false},
+                        {render::RenderViewMode::VirtualTexturePages, false, false, false}};
     for (const Row& row : rows) {
         desc.viewMode = row.mode;
         REQUIRE(render::ValidateViewDesc(desc) == nullptr);
@@ -1259,6 +1274,14 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
         CHECK(view.postProcessing == row.lit);
         CHECK(view.directLighting == row.direct);
         CHECK(view.wireframe == row.wire);
+        CHECK(view.lightmapDensity == (row.mode == render::RenderViewMode::LightmapDensity ||
+                                       row.mode == render::RenderViewMode::LightmapTexels));
+        CHECK(view.stationaryLightOverlap ==
+              (row.mode == render::RenderViewMode::StationaryLightOverlap));
+        // 볼륨 라이트맵 표본 구는 조명이 있는 보기 모드에서만 그린다(Ignis 14.19.5절).
+        CHECK(view.showVolumeLightmapSamples == row.lit);
+        CHECK(view.IsViewModePass() ==
+              (view.wireframe || view.lightmapDensity || view.stationaryLightOverlap));
         CHECK(view.post.ambientOcclusionIntensity == (row.lit ? 0.5f : 0.0f));
         CHECK(view.post.screenSpaceReflectionIntensity == (row.lit ? 1.0f : 0.0f));
         CHECK(

@@ -21,13 +21,13 @@ public sealed class EditorAudio : EngineModuleRules
     // ModuleLoader: the module entry and the preview engine. EditorShellApi: finding the shell. EditorFramework, EditorBackend: the shell
     // extensions, asset kinds, notifications and the shell asset session. AssetDatabase, AssetRuntime, AssetCooker: the open editor packages,
     // their bulk data and the patch dependency opener. AudioAssets, SoundGraph, SoundGraphTools, NodeGraph: the sound assets and the graph
-    // compiler. Engine, EngineAudio, Audio: the preview engine. Config, Tags: the shell context the preview engine borrows and the editor user settings.
-    // GraphView, NodeGraphTools: the graph canvas, its session model and clipboard text. Inspector: the asset field of clip and bank pins. ToolElements: the dock area of the editor window and the generator output chart. PlatformWindow: the clipboard of the
+    // compiler. CurveAssets: the external curve of a patch input. Engine, EngineAudio, Audio: the preview engine. Config, Tags: the shell context the preview engine borrows and the editor user settings.
+    // GraphView, NodeGraphTools: the graph canvas, its session model and clipboard text. Inspector: the asset field of clip and bank pins. ToolElements: the dock area of the editor window, the generator output chart and the patch curve view. PlatformWindow: the clipboard of the
     // member name boxes. World, PlatformBase: the actor names and the clock of the Audio Inspector.
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "AssetDatabase", "AssetRuntime",
-        "AssetCooker", "AudioAssets", "SoundGraph", "SoundGraphTools", "NodeGraph", "NodeGraphTools", "GraphView", "Inspector", "Engine", "EngineAudio", "Audio", "Config", "Tags",
+        "AssetCooker", "AudioAssets", "CurveAssets", "SoundGraph", "SoundGraphTools", "NodeGraph", "NodeGraphTools", "GraphView", "Inspector", "Engine", "EngineAudio", "Audio", "Config", "Tags",
         "ToolElements", "PlatformWindow", "UiFramework", "UiCore", "Localization", "World", "PlatformBase"
     ];
 }

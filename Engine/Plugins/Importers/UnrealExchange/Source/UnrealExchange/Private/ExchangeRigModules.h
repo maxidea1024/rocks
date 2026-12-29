@@ -18,7 +18,7 @@
 
 namespace rocks::exchange_detail {
 
-// 조립 rig의 모듈과 커넥터의 연결을 읽는다(Docs/Design/UnrealExchange 27.12절). 끼울 수 없는
+// 조립 rig의 모듈과 커넥터의 연결을 읽는다(Docs/Design/UnrealExchange 28.12절). 끼울 수 없는
 // 모듈과 그 자식은 빼고 알린다. Rocks가 조립 rig 전체의 오류로 보는 연결과 이음도 뺀다.
 //
 //   ExchangeRigModules modules({context, types, elementNames, variables, rigs}, rig.modules);

@@ -264,7 +264,8 @@ TraceHit AbilityScriptValues::FromHit(const HitResult& hit) noexcept {
 }
 
 HitResult AbilityScriptValues::ToHit(const TraceHit& hit) noexcept {
-    // 스크립트를 지난 HitResult에는 두 handle이 없다.
+    // 스크립트를 지난 HitResult에는 handle이 없다. body와 삼각형 안의 자리는 되살리지 못하므로
+    // FindCollisionUv는 InvalidArgument다.
     HitResult made = hit.hit;
     made.actor = hit.actor.Handle();
     made.component = hit.component.Handle();

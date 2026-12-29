@@ -18,10 +18,13 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
 #include <Platform/Clock.h>
+#include <StaticLightingWorld/LevelLightingRegistry.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
 #include <World/LightBake/LightBakeImportanceVolume.generated.h>
 #include <World/LightBake/LightBakeImportanceVolume.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponent.h>
 #include <World/Lights/PointLight.generated.h>
 #include <World/Lights/PointLight.h>
 #include <World/SceneComponent.generated.h>
@@ -49,6 +52,8 @@ constexpr Vec3d ImportanceScale{4.0, 4.0, 4.0};
 // 짧게 끝나도록 texel과 표본을 줄인다.
 constexpr int32 FloorLightmapResolution = 8;
 constexpr int32 GiSamples = 1;
+// 다시 굽기 전에 바꾸는 광원의 세기다(놓을 때는 기본값이다).
+constexpr float RebakeIntensity = 1234.0f;
 // 바닥과 광원이다.
 constexpr usize UnbuiltObjects = 2;
 // 다시 구워야 한다는 viewport 안내 캡처다.
@@ -118,6 +123,49 @@ bool PlaceScene(Allocator& allocator, World& world, AssetId floorMesh) noexcept 
         component.SetMobility(ComponentMobility::Static);
     });
     return meshed && meshed.Value() && fixed && world.Settle();
+}
+
+// 놓은 점광원의 세기를 바꾼다. 바닥과 광원이 모두 다시 구워야 하는 것이 된다.
+bool ChangeLight(World& world) noexcept {
+    bool isChanged = false;
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (!world.Resolve<PointLight>(actor)) {
+            return;
+        }
+
+        ObjectHandle light{};
+        (void)world.With<Actor>(actor,
+                                [&](Actor& value) noexcept { light = value.RootComponent(); });
+        isChanged = world
+                        .With<LightComponent>(light,
+                                              [](LightComponent& component) noexcept {
+                                                  return component.SetIntensity(RebakeIntensity);
+                                              })
+                        .IsOk();
+    });
+    return isChanged && world.Settle();
+}
+
+// 화면이 쓰는 구운 조명이다: 올린 자료의 게시와, 기다리는 자료가 없는지다.
+struct ShownLighting {
+    Guid publishId;
+    AssetId data;
+    bool isSettled = false;
+};
+
+ShownLighting ShownLightingOf(World* world) noexcept {
+    ShownLighting shown;
+    auto* registry = world != nullptr ? world->GetSubsystem<LevelLightingRegistry>() : nullptr;
+    if (registry == nullptr) {
+        return shown;
+    }
+
+    const LevelLightingRegistryStats stats = registry->Stats();
+    const auto data = world->GetLevelLightingData(world->MainLevel());
+    shown.publishId = registry->RegisteredPublishId(world->MainLevel());
+    shown.data = data ? data.Value() : AssetId{};
+    shown.isSettled = stats.registered == 1 && stats.pending == 0 && stats.outdated == 0;
+    return shown;
 }
 
 } // namespace
@@ -196,12 +244,33 @@ bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAs
                   message.location.path, message.text);
     }
 
-    World* world = session.GetWorld();
-    auto data = world != nullptr ? world->GetLevelLightingData(world->MainLevel())
-                                 : Result<AssetId>::Failure(ErrorCode::NotReady);
-    expect(data && !data.Value().IsNull(), "the level has its built lighting");
     expect(StepUntil(windows, [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == 0; }),
            "nothing needs lighting to be rebuilt after the build");
+    World* world = session.GetWorld();
+    const ShownLighting first = ShownLightingOf(world);
+    expect(!first.data.IsNull() && first.isSettled && !(first.publishId == Guid{}),
+           "the level has its built lighting");
+
+    // 다시 구우면 같은 id의 새 판이 올라온다(Docs/Design/Ignis 14.16.3절). 렌더 캐시와 등록부가 옛
+    // 판을 쥔 채다.
+    if (expect(world != nullptr && ChangeLight(*world) &&
+                   StepUntil(windows,
+                             [&]() noexcept {
+                                 return lighting.unbuilt->UnbuiltCount() == UnbuiltObjects;
+                             }),
+               "changing the light needs lighting to be rebuilt")) {
+        bake.Build();
+        expect(bake.IsBuilding(), "the second lighting build starts");
+        expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),
+               "the second lighting build ends");
+        expect(StepUntil(windows, [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == 0; }),
+               "nothing needs lighting to be rebuilt after the second build");
+        const ShownLighting second = ShownLightingOf(world);
+        expect(second.data == first.data && second.isSettled &&
+                   !(second.publishId == first.publishId),
+               "the second build replaces the lighting that is shown");
+    }
+
     expect(session.Close(true).IsOk(), "the lighting self-test level closes");
     (void)DrawShellFrames(windows);
     return passed;

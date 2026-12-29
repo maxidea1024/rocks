@@ -45,7 +45,7 @@ struct MaterialTraitOverrides {
     Optional<bool> outputTranslucentVelocity;
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
     Optional<bool> hasPixelAnimation;
-    // TODO(MPQ-VirtualizedGeometry): 아래 여섯은 가상화 geometry·테셀레이션 pass가 읽는다.
+    // 아래 여섯은 Polyte의 변위(Docs/Design/Polyte 9장)다.
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides")
     Optional<bool> enableTessellation;
     ROCKS_PROPERTY(Edit, Category = "General|Material Property Overrides", Min = 0)

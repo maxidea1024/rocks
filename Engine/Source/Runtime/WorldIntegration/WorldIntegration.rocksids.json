@@ -1228,6 +1228,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SplineMeshComponent::virtualTextureMainPassMaxDrawDistance_",
+      "id": "1ec95222e7e147c5a51f48726e3608f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SplineMeshParams::endOffset",
       "id": "1b254ba85915435395974f7680626941",
       "aliases": [],
@@ -1696,6 +1703,76 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::VirtualTexturePreloadHandle::id",
+      "id": "6a705614af9843b79532f32f28d5b1e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::boundsAlignActor_",
+      "id": "aab50a91e8c943e392013e57cc579cea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::enableForPolyteOnly_",
+      "id": "8eb4337a7bc04273819a818e83abf649",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::enableInGame_",
+      "id": "3e6df54147484790be7b270950759740",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::enableScalability_",
+      "id": "be1e5c24159941198010a8b79ffceb6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::expandBounds_",
+      "id": "b5536475b2f548d89f325e28450fe375",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::hidePrimitives_",
+      "id": "b938617fd46e469186d8714a88a92d35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::scalabilityGroup_",
+      "id": "0a7a7e0c8af84fbeae7a4228048ebac4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::snapBoundsToTerrain_",
+      "id": "2b2109553ff646238e4a3c38121a36d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualTextureVolumeComponent::virtualTexture_",
+      "id": "5cac6342cd0d4cd79f1689b586242057",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "function",
       "name": "rocks::MeshComponent::SetMaterial",
       "id": "0e1532f0995c4a1b91561c34507aeb2e",
@@ -2039,6 +2116,41 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::CancelPreload",
+      "id": "3e6bfd424af743de8560b6c7e41b3d8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::IsPreloadFinished",
+      "id": "32b4e10993794074a5ee7dabda990237",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::ScriptInvalidateAll",
+      "id": "3e6037b627f5407e96a36aa9c3c4ab1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::ScriptInvalidateBounds",
+      "id": "6db97935a5de4ae784bacb0332a8edab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::VirtualTextureVolumeComponent::ScriptPreloadBounds",
+      "id": "6b26e32eb52a4b4d8337adb1b5aa937c",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::SkeletalMeshActor::skeletalMeshComponent",
       "id": "eb747d216b2d441cb82c737cea391a59",
@@ -2049,6 +2161,13 @@
       "kind": "subobject",
       "name": "rocks::StaticMeshActor::staticMeshComponent",
       "id": "c5ad09bc20c64113b18e9ebf5f74c86b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::VirtualTextureVolume::virtualTextureVolumeComponent",
+      "id": "4d765c4027854f1f97cc87ef952b0934",
       "aliases": [],
       "retired": false
     },
@@ -2336,6 +2455,27 @@
       "kind": "type",
       "name": "rocks::TimelineVectorTrack",
       "id": "c40c6d76736940b9bf93285d66b4b225",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTexturePreloadHandle",
+      "id": "33f9d6b87ba64c2a8024d14b1b76a9fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTextureVolume",
+      "id": "d2efec3363a8432190501ea437f2ea03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTextureVolumeComponent",
+      "id": "921d935a9778443eb1a1aefd1e8a27b3",
       "aliases": [],
       "retired": false
     },

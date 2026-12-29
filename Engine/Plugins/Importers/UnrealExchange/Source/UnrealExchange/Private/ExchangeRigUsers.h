@@ -10,7 +10,7 @@
 namespace rocks::exchange_detail {
 
 // 이번 실행이 다시 임포트한 rig를 쓰는 rig를 컴파일해 보고, 컴파일되지 않는 것을 RigUserBroken으로
-// 알린다(Docs/Design/UnrealExchange 27.5절). 함수를 부르는 rig와 모듈로 끼운 rig, 그리고 그것들을
+// 알린다(Docs/Design/UnrealExchange 28.5절). 함수를 부르는 rig와 모듈로 끼운 rig, 그리고 그것들을
 // 쓰는 rig를 끝까지 본다. 이번 실행에서 함께 임포트한 rig는 보지 않는다. 에셋은 바꾸지 않고, 이
 // 함수가 연 패키지는 모두 닫는다.
 //

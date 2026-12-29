@@ -11,7 +11,7 @@
 namespace rocks {
 
 // 떨리는 본의 회전을 부드럽게 한다(Docs/Design/PoseRetarget 4.3절 — UE FIKRetargetFilterBoneOp).
-class FilterBoneStep final : public RetargetStep {
+class ROCKS_POSERETARGET_API FilterBoneStep final : public RetargetStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetStep>> Make(const FilterBoneSettings& settings,

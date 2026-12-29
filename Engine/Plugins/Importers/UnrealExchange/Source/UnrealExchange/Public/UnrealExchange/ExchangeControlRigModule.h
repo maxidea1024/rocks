@@ -10,7 +10,7 @@
 
 namespace rocks {
 
-// 조립 rig의 모듈 하나를 옮긴 것이다(Docs/Design/UnrealExchange 27.12절). ControlRigModuleEntry와
+// 조립 rig의 모듈 하나를 옮긴 것이다(Docs/Design/UnrealExchange 28.12절). ControlRigModuleEntry와
 // 같지만 모듈 rig를 id로 가리킨다.
 struct ExchangeControlRigModule {
     explicit ExchangeControlRigModule(Allocator& allocator) noexcept

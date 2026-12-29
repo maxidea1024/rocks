@@ -60,7 +60,7 @@ struct RigGraphScene : GraphAssetScene {
 
     AnimationIkRigProperties Properties(std::initializer_list<StringView> goals) noexcept {
         AnimationIkRigProperties properties(env.Memory());
-        properties.rig = AssetGuid(RigPackageId);
+        properties.rig = AssetId{AssetGuid(RigPackageId)};
         for (const StringView name : goals) {
             AnimationIkGoalPins goal;
             goal.name = env.N(name);
@@ -121,10 +121,10 @@ TEST(IkRigNodeAsset_NeedsARig) {
     RigGraphScene scene;
     REQUIRE(scene.ready);
     AnimationIkRigProperties properties = scene.Properties({"hand"});
-    properties.rig = Guid{};
+    properties.rig = AssetId{};
     CHECK(scene.FailsOnlyWith(Code::UnresolvedAsset, scene.PutRigGraph(properties)));
     // 다른 타입의 에셋도 고를 수 없다.
-    properties.rig = AssetGuid(SkeletonPackageId);
+    properties.rig = AssetId{AssetGuid(SkeletonPackageId)};
     CHECK(scene.FailsOnlyWith(Code::UnresolvedAsset, scene.PutRigGraph(properties)));
 }
 

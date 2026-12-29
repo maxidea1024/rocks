@@ -399,6 +399,47 @@ TEST(NetSchema_HashChangesOnlyWithTheWire) {
     CHECK(!(Make(pair)->Hash() == Make(reversed)->Hash()));
 }
 
+// 두 빌드의 필드를 하나씩 견준다. 앞에 필드가 끼어들어도 뒤의 것은 같아야 한다.
+TEST(NetSchema_FieldHashIgnoresThePlaceAndTheName) {
+    const NetValueShape first{.id = {1, 1}, .name = "first", .kind = ValueKind::Int32};
+    const NetValueShape second{.id = {1, 2}, .name = "second", .kind = ValueKind::Int32};
+    const NetValueShape both[] = {first, second};
+    const auto pair = Make(both);
+    const auto alone = Make(Span<const NetValueShape>(&second, 1));
+    CHECK(pair->FieldHash(1) == alone->FieldHash(0));
+    CHECK(pair->FieldHash(0) != pair->FieldHash(1));
+    NetValueShape renamed = second;
+    renamed.name = "other";
+    CHECK(Make(Span<const NetValueShape>(&renamed, 1))->FieldHash(0) == alone->FieldHash(0));
+    // 소유한 타입의 ID도 들지 않는다. 물려받은 필드가 클래스마다 같다.
+    CHECK(Make(Span<const NetValueShape>(&second, 1), Guid{7, 7})->FieldHash(0) ==
+          alone->FieldHash(0));
+
+    const FieldNetMeta owner{.condition = NetFieldCondition::OwnerOnly};
+    const FieldNetMeta range{.hasRange = true, .integerSpan = 10};
+    NetValueShape changed[] = {second, second, second};
+    changed[0].net = &owner;
+    changed[1].net = &range;
+    changed[2].kind = ValueKind::UInt32;
+    for (const NetValueShape& shape : changed) {
+        CHECK(Make(Span<const NetValueShape>(&shape, 1))->FieldHash(0) != alone->FieldHash(0));
+    }
+
+    // 나뉜 필드는 원본의 자리가 달라도 같다.
+    const FieldNetMeta split{.split = true};
+    const NetValueShape parts{.id = {1, 3},
+                              .name = "pair",
+                              .kind = ValueKind::Struct,
+                              .net = &split,
+                              .children = PairMembers};
+    const NetValueShape later[] = {first, parts};
+    const auto moved = Make(later);
+    const auto kept = Make(Span<const NetValueShape>(&parts, 1));
+    REQUIRE(moved->Fields().Size() == 3 && kept->Fields().Size() == 2);
+    CHECK(moved->FieldHash(1) == kept->FieldHash(0) && moved->FieldHash(2) == kept->FieldHash(1));
+    CHECK(kept->FieldHash(0) != kept->FieldHash(1));
+}
+
 // 최상위 필드의 방식과 상한은 하나만 달라도 배치가 다르다.
 TEST(NetSchema_HashCoversEncodingsAndLimits) {
     const FieldNetMeta metas[] = {{},

@@ -12,7 +12,7 @@ namespace rocks {
 
 // 목표를 메시의 축과 목표의 축으로 옮기고 돌린다(Docs/Design/PoseRetarget 4.2절 — UE
 // FIKRetargetOffsetGoalsOp).
-class OffsetGoalStep final : public RetargetGoalStep {
+class ROCKS_POSERETARGET_API OffsetGoalStep final : public RetargetGoalStep {
 public:
     // settings를 복사한 step이다. 오류: OutOfMemory.
     static Result<UniquePtr<RetargetGoalStep>> Make(const OffsetGoalStepSettings& settings,

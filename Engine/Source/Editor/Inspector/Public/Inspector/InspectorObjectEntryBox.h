@@ -3,6 +3,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Inspector/InspectorEntryStatus.h>
 #include <Inspector/InspectorLayoutBuilder.h>
 #include <Object/ObjectHandle.h>
 #include <Meta/TypeSchema.h>
@@ -28,6 +29,7 @@ class InspectorAssetMenu;
 //   쓰기는 늘 getter를 다시 묻는다 — 꺼졌으면 Warning만 남기고 onChanged를 부르지 않는다.
 // - customContent: 칸 아래 줄 요소다(UE CustomContentSlot — 없으면 줄 없음). 칸 폭을 다 쓴다.
 // - accepts: 고를 수 있는 에셋을 타입보다 더 좁힌다(비면 모두). InspectorAssetEntryArgs와 같다.
+// - status: current로 말할 수 없는 상태다(비면 늘 Value). InspectorEntryStatus를 본다.
 struct InspectorObjectEntryArgs {
     TypeId allowedType{};
     Delegate<ObjectHandle()> current{};
@@ -36,6 +38,7 @@ struct InspectorObjectEntryArgs {
     Delegate<bool()> enabled{};
     SharedPtr<ui::Element> customContent{};
     Delegate<bool(AssetId)> accepts{};
+    Delegate<InspectorEntryStatus()> status{};
 };
 
 // 공개 에셋 칸 요소다(위: 에셋 칸 줄, 아래: customContent). 값은 칸이 모른다 — 배치 주인이 자기

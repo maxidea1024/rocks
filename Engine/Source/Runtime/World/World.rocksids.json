@@ -276,6 +276,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BoundsCopyComponent::boundsSourceActor",
+      "id": "61dce1a2102b4265b2f41502a661b37a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundsCopyComponent::copyXBounds",
+      "id": "377df15efff34899b1968f41e876adf1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundsCopyComponent::copyYBounds",
+      "id": "6075ff2ce5cf41a18e5634fc4211d7b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundsCopyComponent::copyZBounds",
+      "id": "1c2d14d4b3c6496e82976a2b5d25df72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundsCopyComponent::keepOwnBoundsScale",
+      "id": "7632e4c69fa54e078ff2bef26ebb53ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundsCopyComponent::useCollidingComponentsForOwnBounds",
+      "id": "eced738b91ed49d9a575249e7db6b293",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundsCopyComponent::useCollidingComponentsForSourceBounds",
+      "id": "2b90ede58be641ffaf10be53af5af3e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BoxComponent::boxExtent_",
       "id": "ee5c772194b0417a8854272022dfcf44",
       "aliases": [],
@@ -950,6 +999,13 @@
       "kind": "field",
       "name": "rocks::DirectionalLightComponent::shadowSourceAngleFactor_",
       "id": "5a4fe0b51c6347a69fc1f62eb1d28ea8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::useInsetShadowsForMovableObjects_",
+      "id": "5d170fe099bc4b7e99cba8cfdb340105",
       "aliases": [],
       "retired": false
     },
@@ -3174,6 +3230,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PostProcessSettings::ambientOcclusionStaticFraction",
+      "id": "196a63767cd44a99a3ae91d5cf7929b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PostProcessSettings::ambientOcclusionTemporalBlendWeight",
       "id": "843f8b3752fe44c299b4c84f497bf0f3",
       "aliases": [],
@@ -4142,6 +4205,13 @@
       "kind": "field",
       "name": "rocks::PostProcessSettings::overrideAmbientOcclusionRadiusInWorldSpace",
       "id": "aceb2c48d92e49caaa03c7380711d885",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PostProcessSettings::overrideAmbientOcclusionStaticFraction",
+      "id": "2b172ab2fad141b7844b5e64fde13fe0",
       "aliases": [],
       "retired": false
     },
@@ -6249,6 +6319,41 @@
       "kind": "field",
       "name": "rocks::PrimitiveComponent::useAsOccluder_",
       "id": "7b093e8b8f6849debb576cc3a6e75275",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextureCullMips_",
+      "id": "e8f7ec999c6f4c9cb8e410d94f6f2232",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextureLodBias_",
+      "id": "babe4501d7c145bca01de127271164cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextureMainPass_",
+      "id": "f3251dd783694336a032fa2e577e8c86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextureMinCoverage_",
+      "id": "fa471621d4a94979a278f8abe7d1968c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::virtualTextures_",
+      "id": "1ee04ff2996044f8a10c51804ad582a0",
       "aliases": [],
       "retired": false
     },
@@ -8368,6 +8473,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BoundsCopyComponent",
+      "id": "58a5aa11e2bf4deda20bbdbe8d299f9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BoxComponent",
       "id": "deb5da638ae349c7aaf671c170d6679a",
       "aliases": [],
@@ -9364,6 +9476,13 @@
       "kind": "type",
       "name": "rocks::VignetteType",
       "id": "e92d588240704fc292831c57b173d1a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualTextureMainPass",
+      "id": "ffec6d961503420ba75a448c6f2fb60c",
       "aliases": [],
       "retired": false
     },

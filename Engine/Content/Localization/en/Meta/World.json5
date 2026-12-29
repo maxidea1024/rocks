@@ -36,6 +36,10 @@
       "source": "#5 Size",
       "context": "rocks::PostProcessSettings::bloom5Size DisplayName"
     },
+    "00c3b661-7e49-f223-dae8-8118e982b8b6": {
+      "source": "Override Path Tracing Enable Denoiser",
+      "context": "rocks::PostProcessSettings::overridePathTracingEnableDenoiser DisplayName"
+    },
     "00d24d05-b7d2-491c-729c-3bb5dc91a823": {
       "source": "Teleport Mode",
       "context": "rocks::TeleportMode DisplayName"
@@ -91,6 +95,10 @@
     "01ddd9b8-4afd-bf96-27eb-2f51152ea41d": {
       "source": "Use physically based inverse squared falloff instead of the falloff exponent.",
       "context": "rocks::PointLightComponent::useInverseSquaredFalloff_ Help"
+    },
+    "0208832b-36ef-2692-13d7-181f8c7ec1fa": {
+      "source": "Evaluate materials and lights where reflection rays hit.",
+      "context": "rocks::RadiaRayLightingMode::HitLightingForReflections Help"
     },
     "0231a627-c358-5f1b-fa72-da1b2d153662": {
       "source": "Override Lens Flare Intensity",
@@ -219,6 +227,10 @@
     "06d2134c-dfac-d8d4-e720-e2d2f62245f7": {
       "source": "Override Expand Gamut",
       "context": "rocks::PostProcessSettings::overrideExpandGamut DisplayName"
+    },
+    "06ee7c64-ff50-3e2f-5294-7cdbfd01dbba": {
+      "source": "Specular",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeSpecular DisplayName"
     },
     "072d72ad-360e-1e79-bfd8-0578f1822f35": {
       "source": "Height Fog Distribution",
@@ -383,6 +395,10 @@
     "0ba5f860-73e8-5da6-a304-5041fc830fc1": {
       "source": "Fog Start Distance",
       "context": "rocks::LocalFogVolumeComponent::fogStartDistance_ DisplayName"
+    },
+    "0bbb0d0b-5aec-b85c-cad8-c9830fb9cbd1": {
+      "source": "Reflections of other surfaces on visible surfaces.",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeIndirectSpecular Help"
     },
     "0bfa326f-289a-4bea-9345-43fa980232e9": {
       "source": "Constraint Bone 1",
@@ -604,6 +620,10 @@
       "source": "Cube texture used when the source type is a specified cubemap.",
       "context": "rocks::ReflectionCaptureComponent::cubemap_ Help"
     },
+    "13af8416-98ea-a203-ab6d-9f21b2520199": {
+      "source": "Override Path Tracing Max Path Intensity",
+      "context": "rocks::PostProcessSettings::overridePathTracingMaxPathIntensity DisplayName"
+    },
     "13e4922f-b23a-0fb6-c3c3-38b870221fb8": {
       "source": "Projectile Gravity Scale",
       "context": "rocks::ProjectileMovementComponent::projectileGravityScale_ DisplayName"
@@ -771,6 +791,10 @@
     "1835689e-4585-b9cb-5886-40be2d186557": {
       "source": "Density of the radial fog at the center of the unit sphere.",
       "context": "rocks::LocalFogVolumeComponent::radialFogExtinction_ Help"
+    },
+    "186d0d52-f664-0c79-5e3b-7a6975d641c6": {
+      "source": "Prevent the navigation mesh from being generated under the surface of the primitive.",
+      "context": "rocks::PrimitiveComponent::fillCollisionUnderneathForNavigation_ Help"
     },
     "18793653-a8b9-ef10-db69-018445abc917": {
       "source": "Largest number of substeps per tick.",
@@ -1076,6 +1100,10 @@
       "source": "Smallest time dilation the game may set.",
       "context": "rocks::WorldSettings::minGlobalTimeDilation Help"
     },
+    "208ddab4-1172-e1f4-3939-c1bb470f5e50": {
+      "source": "Clamp for the brightness that one bounced ray adds. Lower values remove bright dots but lose energy.",
+      "context": "rocks::PostProcessSettings::pathTracingMaxPathIntensity Help"
+    },
     "20a6853d-5f08-ef51-4b6b-4fe8a5366937": {
       "source": "Override Camera Shutter Speed",
       "context": "rocks::PostProcessSettings::overrideCameraShutterSpeed DisplayName"
@@ -1136,6 +1164,10 @@
       "source": "Receive cascaded shadows from the directional light on mobile.",
       "context": "rocks::PrimitiveComponent::receiveMobileCsmShadows_ Help"
     },
+    "22c6662a-42a7-e3bc-a23c-2d529d6d27c5": {
+      "source": "Override Path Tracing Include Indirect Diffuse",
+      "context": "rocks::PostProcessSettings::overridePathTracingIncludeIndirectDiffuse DisplayName"
+    },
     "22cd20ab-681d-ca60-e720-41f3f4b3375f": {
       "source": "Offset at the end of the arm.",
       "context": "rocks::SpringArmComponent::socketOffset_ Help"
@@ -1159,6 +1191,10 @@
     "232a72ca-d7b7-d1cc-dcd8-907d1c1d2bbb": {
       "source": "How the primitive receives precomputed lighting.",
       "context": "rocks::PrimitiveComponent::lightmapType_ Help"
+    },
+    "234b5fbe-c97f-76cf-ab96-a9826171e04a": {
+      "source": "Override Path Tracing Enable Reference Atmosphere",
+      "context": "rocks::PostProcessSettings::overridePathTracingEnableReferenceAtmosphere DisplayName"
     },
     "236a2da0-0077-eadc-8dc6-c2ba93187937": {
       "source": "Camera Filmback Settings",
@@ -1588,6 +1624,10 @@
       "source": "Default",
       "context": "rocks::RendererStencilMask::Default DisplayName"
     },
+    "306b18a4-2e29-915c-6c06-e6f257be0292": {
+      "source": "1 traces a single reflection ray, so mirrors inside mirrors stay dark. Needs hardware ray tracing with hit lighting.",
+      "context": "rocks::PostProcessSettings::radiaReflectionMaxBounces Help"
+    },
     "306e5740-248f-a5f4-8493-e4cdfb848c71": {
       "source": "Only affects the manual metering mode.",
       "context": "rocks::PostProcessSettings::autoExposureApplyPhysicalCameraExposure Help"
@@ -1660,6 +1700,10 @@
       "source": "Manual",
       "context": "rocks::CameraFocusMethod::Manual DisplayName"
     },
+    "3307ae65-381f-5a2e-59b9-f0018868fb67": {
+      "source": "Ray Lighting Mode",
+      "context": "rocks::PostProcessSettings::radiaRayLightingMode DisplayName"
+    },
     "3317c8c9-ed17-e7d8-c834-18164efb12be": {
       "source": "Manual Focus Distance",
       "context": "rocks::CameraFocusSettings::manualFocusDistance DisplayName"
@@ -1671,6 +1715,10 @@
     "33927959-5144-527b-9522-71a68617e1bd": {
       "source": "Mix snapshot asset active while the map is played. Empty uses the engine default mix.",
       "context": "rocks::WorldSettings::defaultBaseSoundMix Help"
+    },
+    "33ae85fd-067e-1b45-5e00-0f8b37ea707a": {
+      "source": "Max Bounces",
+      "context": "rocks::PostProcessSettings::rayTracedGiMaxBounces DisplayName"
     },
     "33b101d6-9619-b993-f6ab-a75ded739b65": {
       "source": "Dynamic Global Illumination Method",
@@ -1736,6 +1784,10 @@
       "source": "Occlusion of contact shadows from surfaces that do not cast shadows.",
       "context": "rocks::LightComponent::contactShadowNonCastingIntensity_ Help"
     },
+    "35e1589e-7ce1-8d06-9fe0-cf08f5077fb1": {
+      "source": "How the surfaces hit by hardware rays are lit. Hit lighting needs shaders cooked with ray hit materials.",
+      "context": "rocks::PostProcessSettings::radiaRayLightingMode Help"
+    },
     "363f3af4-c64b-a667-6644-4fdc478ace1a": {
       "source": "Restart the animation after the last frame.",
       "context": "rocks::HeterogeneousVolumeComponent::looping_ Help"
@@ -1763,6 +1815,10 @@
     "36bd8853-b35b-30da-6e1e-3fc7e9693347": {
       "source": "Impact Time Weight",
       "context": "rocks::NavCrowdAvoidanceConfig::impactTimeWeight DisplayName"
+    },
+    "36be4095-251f-9998-3712-39fa3bdec1d9": {
+      "source": "Fastest. Surfaces look as detailed as their surface cache.",
+      "context": "rocks::RadiaRayLightingMode::SurfaceCache Help"
     },
     "36c06edc-7ea2-847a-2d44-49ae7bce7ea3": {
       "source": "Physics Handle",
@@ -1823,6 +1879,10 @@
     "37e1b1b0-78bc-3711-313a-ceb5b2a466d7": {
       "source": "Distance over which Mie aerial perspective fades in.",
       "context": "rocks::VolumetricCloudComponent::aerialPerspectiveMieScatteringFadeDistance_ Help"
+    },
+    "37efc1e6-2039-ce8e-56b2-0e1447b06b62": {
+      "source": "Shadow Source Angle Factor",
+      "context": "rocks::DirectionalLightComponent::shadowSourceAngleFactor_ DisplayName"
     },
     "380378d6-7b40-6c65-fd69-6fc0d3ac4f7c": {
       "source": "Time",
@@ -1976,6 +2036,10 @@
       "source": "Tracking Focus",
       "context": "Category Tracking Focus"
     },
+    "3c51df10-d966-3089-a3a6-0e6fdc779c0c": {
+      "source": "Override Path Tracing Include Volume",
+      "context": "rocks::PostProcessSettings::overridePathTracingIncludeVolume DisplayName"
+    },
     "3c6024d5-f7c8-9a14-5bf2-d851e2319f7c": {
       "source": "Component Name 1",
       "context": "rocks::PhysicsConstraintComponent::componentName1_ DisplayName"
@@ -2027,6 +2091,14 @@
     "3d6960c0-a7d4-a51a-2234-113ebec1d71c": {
       "source": "Max Distance Fade Range",
       "context": "rocks::LightComponent::maxDistanceFadeRange_ DisplayName"
+    },
+    "3d962073-3d64-f594-3f23-23252d23d287": {
+      "source": "Diffuse",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeDiffuse DisplayName"
+    },
+    "3dc07bba-43ed-41b3-c4ce-c4c20439ba32": {
+      "source": "Bounced light includes the emission of the surfaces it hits.",
+      "context": "rocks::PostProcessSettings::pathTracingEnableEmissiveMaterials Help"
     },
     "3dc9d452-82c7-a24a-634f-414b7a59456f": {
       "source": "Height Check Margin",
@@ -2159,6 +2231,10 @@
     "419f9a23-95c9-5954-0e92-597e01896126": {
       "source": "Sensor Height",
       "context": "rocks::CameraFilmbackSettings::sensorHeight DisplayName"
+    },
+    "41a31585-d822-abe2-101e-92a3432c1837": {
+      "source": "Give each object without baked shadows its own shadow when the light is stationary, so it keeps a shadow outside the cascades.",
+      "context": "rocks::DirectionalLightComponent::useInsetShadowsForMovableObjects_ Help"
     },
     "41bbed4b-3f82-e43c-8489-055462fb4481": {
       "source": "My Item",
@@ -2312,6 +2388,10 @@
       "source": "Distance from Cloud Layer Entry Point",
       "context": "rocks::VolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint DisplayName"
     },
+    "46476f55-c386-bd5d-e2f5-b66ef119ec9f": {
+      "source": "Disabled",
+      "context": "rocks::RayTracedShadowMode::Disabled DisplayName"
+    },
     "468dae69-597d-a7ce-2cb2-6ae14bc10464": {
       "source": "Force Volumetric Lightmaps Only",
       "context": "rocks::WorldSettings::forceVolumeLightmapsOnly DisplayName"
@@ -2339,10 +2419,6 @@
     "478834a1-2b75-76d0-cd94-a2e16292ddae": {
       "source": "Bloom Tint",
       "context": "rocks::LightComponent::bloomTint_ DisplayName"
-    },
-    "47f451e2-95bd-e02b-eee4-1b28987bfe2c": {
-      "source": "Overrides",
-      "context": "Category Overrides"
     },
     "47fba70f-1f3b-2e5a-8f36-be9bc677f472": {
       "source": "Can Character Step Up On",
@@ -2471,6 +2547,10 @@
     "4c74d24c-a9dc-6b51-24d2-63a86f5656fc": {
       "source": "Largest number of substeps per tick.",
       "context": "rocks::ProjectileMovementComponent::maxSimulationIterations_ Help"
+    },
+    "4c9beedb-80e0-fa9e-d40b-f2980592a736": {
+      "source": "Project Default",
+      "context": "rocks::RadiaRayLightingMode::Default DisplayName"
     },
     "4cdf8b5c-ef59-9068-d2fb-15442d7e53d4": {
       "source": "Transform Mode",
@@ -2684,6 +2764,10 @@
       "source": "Intensity",
       "context": "rocks::PostProcessSettings::sceneFringeIntensity DisplayName"
     },
+    "52e17d2f-12b4-eb5b-9cee-54eba6fefd8a": {
+      "source": "Ray Traced Shadow Samples",
+      "context": "rocks::LightComponent::rayTracedShadowSamples_ DisplayName"
+    },
     "530dfdaa-faeb-3434-f5fb-f59914c797f5": {
       "source": "Intensity",
       "context": "rocks::PostProcessSettings::screenSpaceReflectionIntensity DisplayName"
@@ -2699,6 +2783,10 @@
     "5374cffb-0e31-0843-409f-5d47e88f1406": {
       "source": "Tracing Max Distance",
       "context": "rocks::VolumetricCloudComponent::tracingMaxDistance_ DisplayName"
+    },
+    "537f55cc-d565-6d65-94de-cda2475f8607": {
+      "source": "Override Path Tracing Include Specular",
+      "context": "rocks::PostProcessSettings::overridePathTracingIncludeSpecular DisplayName"
     },
     "53b62ddd-ea6f-b940-39ab-35e50a38ab43": {
       "source": "Group 16",
@@ -2816,6 +2904,10 @@
       "source": "0 turns the material off. 1 applies it fully.",
       "context": "rocks::WeightedBlendable::weight Help"
     },
+    "579f2161-f65b-f53f-e9f0-9c267ee5e100": {
+      "source": "Reference Atmosphere",
+      "context": "rocks::PostProcessSettings::pathTracingEnableReferenceAtmosphere DisplayName"
+    },
     "57a4ae02-40c5-cd5f-3fed-b59f9ec5b454": {
       "source": "Layer Height",
       "context": "rocks::VolumetricCloudComponent::layerHeight_ DisplayName"
@@ -2847,6 +2939,10 @@
     "58ba5a07-5ae8-0ef7-ed4f-d2980d221b47": {
       "source": "Players farther away than this do not receive the actor.",
       "context": "rocks::ActorReplication::cullDistance Help"
+    },
+    "58d596d6-d401-98d0-f5d3-591181d3d387": {
+      "source": "Light that scatters more than once inside visible water and glass.",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeIndirectVolume Help"
     },
     "58e598f2-dca5-07af-88b1-5a8c2181401a": {
       "source": "Focus Settings",
@@ -2923,6 +3019,10 @@
     "5ad5a58b-30c3-5603-fc84-b55fa587371f": {
       "source": "Focus Offset",
       "context": "rocks::CameraFocusSettings::focusOffset DisplayName"
+    },
+    "5b21d1ef-bed6-6761-cffa-d31f7fe69a2c": {
+      "source": "Cast Ray Traced Shadows",
+      "context": "rocks::LightComponent::castRayTracedShadows_ DisplayName"
     },
     "5b2f34e8-71af-9620-1c23-32f918ecfaa9": {
       "source": "Update Nav Agent with Owners Collision",
@@ -3135,6 +3235,10 @@
     "6118b2d9-f993-701b-11ec-c741476923fa": {
       "source": "Streaming Grid",
       "context": "rocks::StreamingGrid DisplayName"
+    },
+    "614c0eaa-64c9-b91b-583e-721c43825c03": {
+      "source": "Fill Collision Underneath for Navigation",
+      "context": "rocks::PrimitiveComponent::fillCollisionUnderneathForNavigation_ DisplayName"
     },
     "6193a941-c38c-cea8-f599-a277e794c294": {
       "source": "Pointer Hit Source",
@@ -3368,6 +3472,10 @@
       "source": "How the camera focuses.",
       "context": "rocks::CinematicCameraComponent::focusSettings_ Help"
     },
+    "67e65ada-4b51-9d50-8a8f-23edffc358f6": {
+      "source": "Direct diffuse light on visible surfaces.",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeDiffuse Help"
+    },
     "6802f534-5526-8a6e-277c-93dc00940080": {
       "source": "Component Tick",
       "context": "Category Component Tick"
@@ -3395,6 +3503,10 @@
     "689fbdd6-b00a-a2d7-6bf1-2315dbd19b42": {
       "source": "IStreaming Source Provider",
       "context": "rocks::IStreamingSourceProvider DisplayName"
+    },
+    "68af248f-3650-0e4f-c084-5edf78479223": {
+      "source": "Enabled",
+      "context": "rocks::RayTracedShadowMode::Enabled DisplayName"
     },
     "68cd3863-5e5c-4481-b018-b67bd3b77082": {
       "source": "Let cull distance volumes set the draw distance.",
@@ -3455,6 +3567,10 @@
     "6ab3e62d-fb1c-6a67-4bbc-baf56a2691d2": {
       "source": "Sensor Vertical Offset",
       "context": "rocks::CameraFilmbackSettings::sensorVerticalOffset DisplayName"
+    },
+    "6b0b5322-3944-51fb-e69b-36042060c125": {
+      "source": "Lighting Components",
+      "context": "Category Path Tracing|Lighting Components"
     },
     "6b10a27d-3c1c-756c-942a-597182204e6c": {
       "source": "User Flags",
@@ -3536,6 +3652,10 @@
       "source": "Default world classes of the project.",
       "context": "rocks::WorldClassesSettings Help"
     },
+    "6d99ccf3-03b1-3ffc-7adb-b9ff04e212f9": {
+      "source": "Emissive Materials",
+      "context": "rocks::PostProcessSettings::pathTracingEnableEmissiveMaterials DisplayName"
+    },
     "6de71d53-e805-6a58-6482-d8d4070ac2eb": {
       "source": "Low Percent",
       "context": "rocks::PostProcessSettings::autoExposureLowPercent DisplayName"
@@ -3596,6 +3716,10 @@
       "source": "Streaming Source",
       "context": "rocks::StreamingSource DisplayName"
     },
+    "6f6f0742-75a0-576a-8814-a051faf51b07": {
+      "source": "Static Fraction",
+      "context": "rocks::PostProcessSettings::ambientOcclusionStaticFraction DisplayName"
+    },
     "6f6f0fef-8218-8e5e-402c-9b426ac28a44": {
       "source": "Duration",
       "context": "rocks::PathMoverComponent::duration_ DisplayName"
@@ -3651,6 +3775,10 @@
     "71827172-96ab-face-21bd-b9500ed3a29b": {
       "source": "Use as Occluder",
       "context": "rocks::PrimitiveComponent::useAsOccluder_ DisplayName"
+    },
+    "71984f6f-b256-e914-91c2-0686980fb8a7": {
+      "source": "Direct specular light on visible surfaces.",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeSpecular Help"
     },
     "71a91261-52d7-61bb-1f66-6e5be36d5147": {
       "source": "Gravity along Z used when Override World Gravity is on.",
@@ -3732,6 +3860,14 @@
       "source": "Additional Grids",
       "context": "rocks::WorldStreamingSettings::additionalGrids DisplayName"
     },
+    "747f7266-6053-8703-cd2b-7c4671228f8a": {
+      "source": "Selectable",
+      "context": "rocks::PrimitiveComponent::selectable_ DisplayName"
+    },
+    "74b7a386-768c-86fd-fc11-3cd492013e3a": {
+      "source": "Indirect Specular",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeIndirectSpecular DisplayName"
+    },
     "74da081f-7fb2-0c85-36f7-eeed247857a6": {
       "source": "Bias added to the mip level the volume streams at.",
       "context": "rocks::HeterogeneousVolumeComponent::streamingMipBias_ Help"
@@ -3751,6 +3887,10 @@
     "7524ced9-cd4e-996c-48bb-e2d62acfe50d": {
       "source": "Owner No See",
       "context": "rocks::PrimitiveComponent::ownerNoSee_ DisplayName"
+    },
+    "753b5221-6b06-f53b-3be9-e4697229214c": {
+      "source": "Use Project Setting",
+      "context": "rocks::RayTracedShadowMode::UseProjectSetting DisplayName"
     },
     "753ef4f0-4ac9-e0e8-5a3f-0f5b1ae3ecac": {
       "source": "Light Shaft Occlusion",
@@ -3807,6 +3947,10 @@
     "772eef03-32a7-7c10-9996-c270b58e6831": {
       "source": "Custom Near Clipping Plane",
       "context": "rocks::CinematicCameraComponent::customNearClippingPlane_ DisplayName"
+    },
+    "77410c8b-c2ba-cc08-0fe3-4e61922d985c": {
+      "source": "Light that bounces diffusely off visible surfaces.",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeIndirectDiffuse Help"
     },
     "77750de1-6b7b-da59-a67e-f406ab5773fc": {
       "source": "Boost Mult",
@@ -3888,6 +4032,10 @@
       "source": "Heterogeneous Volume Component",
       "context": "rocks::HeterogeneousVolume::heterogeneousVolumeComponent DisplayName"
     },
+    "7a832a16-c46b-6f93-0986-654f6380f54b": {
+      "source": "Override Path Tracing Enable Emissive Materials",
+      "context": "rocks::PostProcessSettings::overridePathTracingEnableEmissiveMaterials DisplayName"
+    },
     "7adc6e8f-e1bc-a65a-a206-88f5ec3ffbd9": {
       "source": "Volumetric Cloud",
       "context": "rocks::VolumetricCloud DisplayName"
@@ -3952,6 +4100,10 @@
       "source": "Misc",
       "context": "Category Color Grading|Misc"
     },
+    "7c66ed19-89f0-cf16-1f88-488fef924941": {
+      "source": "Ray Traced Shadow Mode",
+      "context": "rocks::RayTracedShadowMode DisplayName"
+    },
     "7c739bdd-11a9-ad29-1184-ef766ab450cf": {
       "source": "All meshes receive the volumetric lightmap instead of lightmaps.",
       "context": "rocks::WorldSettings::forceVolumeLightmapsOnly Help"
@@ -3980,9 +4132,17 @@
       "source": "Override Bloom Intensity",
       "context": "rocks::PostProcessSettings::overrideBloomIntensity DisplayName"
     },
+    "7d623af2-0e18-4d88-7e6a-3061d363eb24": {
+      "source": "Inset Shadows For Movable Objects",
+      "context": "rocks::DirectionalLightComponent::useInsetShadowsForMovableObjects_ DisplayName"
+    },
     "7d836460-5951-426c-66dc-7d199d7f23d0": {
       "source": "Actor",
       "context": "rocks::Actor DisplayName"
+    },
+    "7dac5411-3e7c-f6d5-47c2-0464cfa0fe35": {
+      "source": "Direct light scattered inside visible water and glass.",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeVolume Help"
     },
     "7db0a3bf-27c2-c413-5de8-a28c1cf334e0": {
       "source": "Radia",
@@ -4011,6 +4171,10 @@
     "7e08b2cd-734b-2842-5f54-822fc902634b": {
       "source": "Interpolate Target",
       "context": "rocks::PhysicsHandleComponent::interpolateTarget_ DisplayName"
+    },
+    "7e5fae3d-ca6b-acbe-ca7b-176d47717c37": {
+      "source": "Shadow rays traced for each pixel. More rays give less noise.",
+      "context": "rocks::LightComponent::rayTracedShadowSamples_ Help"
     },
     "7e8bf530-f65b-16f9-5425-e716b7a79e2b": {
       "source": "Override Auto Exposure Meter Mask",
@@ -4204,6 +4368,10 @@
       "source": "Use Two Sided Lighting",
       "context": "rocks::LightBakePrimitiveSettings::useTwoSidedLighting DisplayName"
     },
+    "82a0cead-73de-b992-2a34-4e91160711ca": {
+      "source": "Trace paths through the sky atmosphere instead of drawing the sky passes. Sky lights are not used then.",
+      "context": "rocks::PostProcessSettings::pathTracingEnableReferenceAtmosphere Help"
+    },
     "82a5a882-b102-e2dd-7962-d6d216d90526": {
       "source": "Sweep when moving.",
       "context": "rocks::PathMoverComponent::sweep_ Help"
@@ -4215,6 +4383,10 @@
     "83265c51-4ecb-bf0a-f50c-ade3c4dfb088": {
       "source": "Frame",
       "context": "rocks::HeterogeneousVolumeComponent::frame_ DisplayName"
+    },
+    "83590828-ed3c-f3dd-f4d8-e2297fcfa7af": {
+      "source": "Override Radia Ray Lighting Mode",
+      "context": "rocks::PostProcessSettings::overrideRadiaRayLightingMode DisplayName"
     },
     "8371b24c-8fb8-67b1-a9ee-1d69f6e3143f": {
       "source": "Add black bars when the view does not match the aspect ratio.",
@@ -4952,6 +5124,10 @@
       "source": "Origin",
       "context": "rocks::StreamingGrid::origin DisplayName"
     },
+    "99b7dda5-a2b3-62bc-88f6-7e7765b5c42e": {
+      "source": "Emissive",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeEmissive DisplayName"
+    },
     "99c04d2a-7a00-c8db-b6d3-339f06689e8c": {
       "source": "Ground Albedo",
       "context": "rocks::SkyAtmosphereSettings::groundAlbedo DisplayName"
@@ -4975,6 +5151,10 @@
     "9ab2b2cd-bd3c-97d7-af39-92700478408c": {
       "source": "How fast the height fog density decreases with height.",
       "context": "rocks::LocalFogVolumeComponent::heightFogFalloff_ Help"
+    },
+    "9ae9167f-bbff-7cf9-de31-b16e019391d1": {
+      "source": "Override Ray Traced Gi Max Bounces",
+      "context": "rocks::PostProcessSettings::overrideRayTracedGiMaxBounces DisplayName"
     },
     "9b382d56-1522-6ac9-3c61-ca725365018d": {
       "source": "Tone Curve Amount",
@@ -5196,6 +5376,10 @@
       "source": "#6 Size",
       "context": "rocks::PostProcessSettings::bloom6Size DisplayName"
     },
+    "a15afe99-bc9b-d043-d078-38b41b269fe6": {
+      "source": "Denoiser",
+      "context": "rocks::PostProcessSettings::pathTracingEnableDenoiser DisplayName"
+    },
     "a164d9ef-18ae-0467-d1c2-52b4d24c4e74": {
       "source": "Counts",
       "context": "rocks::LevelEntityLink::counts DisplayName"
@@ -5227,6 +5411,10 @@
     "a24cac84-3731-9a49-e005-3d1d04bcfaf0": {
       "source": "Specified Cubemap",
       "context": "rocks::SkyLightSourceType::SpecifiedCubemap DisplayName"
+    },
+    "a24f3d37-05c8-b2d2-515e-54e1fe5249d8": {
+      "source": "Ray Traced",
+      "context": "Category Global Illumination|Ray Traced"
     },
     "a25d7e1a-50cb-a43f-b866-7b2806a200cb": {
       "source": "Light Component",
@@ -5424,6 +5612,10 @@
       "source": "Current Velocity Weight",
       "context": "rocks::NavCrowdAvoidanceConfig::currentVelocityWeight DisplayName"
     },
+    "a85e421d-f237-a28a-a19e-e1cf7cffd51c": {
+      "source": "Surface Cache",
+      "context": "rocks::RadiaRayLightingMode::SurfaceCache DisplayName"
+    },
     "a869e862-feed-5924-49ea-adef6925f988": {
       "source": "Radius of the sphere.",
       "context": "rocks::SphereComponent::sphereRadius_ Help"
@@ -5560,6 +5752,10 @@
       "source": "Current Aperture",
       "context": "rocks::CinematicCameraComponent::currentAperture_ DisplayName"
     },
+    "ac78a827-d3cb-1e40-8c64-d65fa62551f4": {
+      "source": "Override Path Tracing Include Diffuse",
+      "context": "rocks::PostProcessSettings::overridePathTracingIncludeDiffuse DisplayName"
+    },
     "ac7a774b-230b-38c7-d331-34c62ab4a037": {
       "source": "Connect the last point back to the first.",
       "context": "rocks::SplineComponent::closedLoop_ Help"
@@ -5587,6 +5783,10 @@
     "ad18999e-6f54-0a43-e186-8e644b9cb417": {
       "source": "Length of screen-space contact shadows. Zero disables them.",
       "context": "rocks::LightComponent::contactShadowLength_ Help"
+    },
+    "ad36209f-0697-f21e-d00a-9c110f303ff8": {
+      "source": "Indirect Diffuse",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeIndirectDiffuse DisplayName"
     },
     "ad9f3e39-343c-ed5c-c41f-3c61c63ffc40": {
       "source": "Use the custom near clipping plane instead of the global one.",
@@ -5816,6 +6016,10 @@
       "source": "Squeeze Factor",
       "context": "rocks::CameraLensSettings::squeezeFactor DisplayName"
     },
+    "b518eef5-11d8-af6c-2ad8-dd49ae0c2126": {
+      "source": "Trace camera rays through a lens instead of blurring the image afterwards.",
+      "context": "rocks::PostProcessSettings::pathTracingEnableReferenceDepthOfField Help"
+    },
     "b53279e4-4524-d590-27ce-b41791d9bc9d": {
       "source": "Rotation",
       "context": "rocks::StreamingSource::rotation DisplayName"
@@ -5855,6 +6059,10 @@
     "b5d29e68-8146-5b8c-f3e6-abbe40cc9bb8": {
       "source": "Scales the cloud shadow map resolution. The base resolution is 512.",
       "context": "rocks::DirectionalLightComponent::cloudShadowMapResolutionScale_ Help"
+    },
+    "b5d89c11-bf37-410a-64bd-0cb6358e8fd5": {
+      "source": "Visible in Ray Tracing",
+      "context": "rocks::PrimitiveComponent::visibleInRayTracing_ DisplayName"
     },
     "b5f25e9d-8c77-a177-0d2f-27b817ce8837": {
       "source": "Perspective",
@@ -6012,6 +6220,10 @@
       "source": "Fade Screen Size",
       "context": "rocks::DecalComponent::fadeScreenSize_ DisplayName"
     },
+    "bac47e1e-5d89-973a-59b6-6a76c6237f9d": {
+      "source": "Evaluate materials and lights where the rays of the global illumination and the reflections hit. Slowest.",
+      "context": "rocks::RadiaRayLightingMode::HitLighting Help"
+    },
     "baddbc34-bb82-7117-d542-bb049b1d4d0f": {
       "source": "Director Override",
       "context": "rocks::WorldSettings::directorOverride DisplayName"
@@ -6079,6 +6291,10 @@
     "bd23af1e-e062-9719-8173-fd8f87fc80e6": {
       "source": "Sends the location and rotation of the component while it replicates.",
       "context": "rocks::SceneComponent::replicateTransform_ Help"
+    },
+    "bd288014-4b1f-862e-c193-e47b9fcf2ff1": {
+      "source": "Visible in ray tracing effects. Turning it off removes the primitive from ray traced reflections, shadows and indirect lighting and from path tracing.",
+      "context": "rocks::PrimitiveComponent::visibleInRayTracing_ Help"
     },
     "bd60ed68-7f84-e621-1ef1-0e2bc6c395e9": {
       "source": "Order within the same phase. Lower values run first.",
@@ -6223,6 +6439,10 @@
     "c179c290-30af-9fba-9711-865a739c9e76": {
       "source": "Cheat Set",
       "context": "rocks::CheatSet DisplayName"
+    },
+    "c18f9128-fa4a-1fcd-d248-ad607806e1da": {
+      "source": "Indirect Volume",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeIndirectVolume DisplayName"
     },
     "c2099035-5012-0ae1-b976-5e0b47f06252": {
       "source": "Camera Tracking Focus Settings",
@@ -6376,6 +6596,10 @@
       "source": "Amount",
       "context": "rocks::PostProcessSettings::motionBlurAmount DisplayName"
     },
+    "c6aedbd7-6b51-166b-8103-ac96fa38342e": {
+      "source": "Hit Lighting",
+      "context": "rocks::RadiaRayLightingMode::HitLighting DisplayName"
+    },
     "c6cb7e7f-3477-746f-3863-52ef54ac18de": {
       "source": "Group 31",
       "context": "rocks::NavAvoidanceMask::Group31 DisplayName"
@@ -6408,9 +6632,17 @@
       "source": "Occlusion",
       "context": "rocks::PostProcessSettings::depthOfFieldOcclusion DisplayName"
     },
+    "c791034b-375f-12f4-1235-00298eb1b3f9": {
+      "source": "Override Ambient Occlusion Static Fraction",
+      "context": "rocks::PostProcessSettings::overrideAmbientOcclusionStaticFraction DisplayName"
+    },
     "c7ef753b-9f7d-f3f0-bb18-22772e1e8f39": {
       "source": "Sky Atmosphere",
       "context": "rocks::SkyAtmosphereComponent DisplayName"
+    },
+    "c806569a-6862-afae-3030-2f85e10fbced": {
+      "source": "Override Path Tracing Include Emissive",
+      "context": "rocks::PostProcessSettings::overridePathTracingIncludeEmissive DisplayName"
     },
     "c819a08c-5296-bc92-2288-fc835471f3e4": {
       "source": "Keep movement on a plane.",
@@ -6459,6 +6691,10 @@
     "c97d1097-2cc1-cc2f-ea62-eba0b0d13605": {
       "source": "Make the updated component track the physics volume it is in.",
       "context": "rocks::MovementComponent::componentShouldUpdatePhysicsVolume_ Help"
+    },
+    "c99b0c15-c501-7ba1-b311-83a2ed0d7db9": {
+      "source": "How many times light bounces before it reaches a visible surface. Higher values brighten enclosed rooms and cost more.",
+      "context": "rocks::PostProcessSettings::rayTracedGiMaxBounces Help"
     },
     "c9b38cac-3918-ceeb-7e14-684109410f4b": {
       "source": "Scale of the shadow map resolution.",
@@ -6720,6 +6956,10 @@
       "source": "Film Grain Texture",
       "context": "rocks::PostProcessAssets::filmGrainTexture DisplayName"
     },
+    "d0835f3e-fc43-c3a0-a3a2-1a608f42a3c2": {
+      "source": "Override Path Tracing Include Indirect Volume",
+      "context": "rocks::PostProcessSettings::overridePathTracingIncludeIndirectVolume DisplayName"
+    },
     "d08c0268-65e3-5e44-4f7f-59f2b92a0812": {
       "source": "Override Lens Flare Threshold",
       "context": "rocks::PostProcessSettings::overrideLensFlareThreshold DisplayName"
@@ -6812,10 +7052,6 @@
       "source": "Whether the component is enabled. A disabled component does not tick.",
       "context": "rocks::Component::enabled_ Help"
     },
-    "d23de79d-605a-fdfd-492e-8847bdf1a061": {
-      "source": "Channels",
-      "context": "Category Channels"
-    },
     "d267ba4d-1d58-fa2b-9f3b-58ae8bdc76d5": {
       "source": "Gamma",
       "context": "rocks::PostProcessSettings::colorGammaHighlights DisplayName"
@@ -6823,6 +7059,10 @@
     "d2b0e378-5910-251a-4063-055e5102869f": {
       "source": "Initial Velocity in Local Space",
       "context": "rocks::ProjectileMovementComponent::initialVelocityInLocalSpace_ DisplayName"
+    },
+    "d2c51c1e-d9fa-6f1e-58f8-e07cafc963e5": {
+      "source": "Override Radia Reflection Max Bounces",
+      "context": "rocks::PostProcessSettings::overrideRadiaReflectionMaxBounces DisplayName"
     },
     "d2d02231-c0d0-05af-a554-63a568cd887f": {
       "source": "Shadow Filter Sharpen",
@@ -6856,6 +7096,10 @@
       "source": "Tonemapping Method",
       "context": "rocks::TonemappingMethod DisplayName"
     },
+    "d38d6e15-8be9-b020-ae49-e046a59cb8d5": {
+      "source": "Max Path Intensity",
+      "context": "rocks::PostProcessSettings::pathTracingMaxPathIntensity DisplayName"
+    },
     "d3abb204-7638-4f26-0b35-ce58f54c5b63": {
       "source": "Cloud Scattered Luminance Scale",
       "context": "rocks::DirectionalLightComponent::cloudScatteredLuminanceScale_ DisplayName"
@@ -6879,6 +7123,10 @@
     "d4029417-bda0-6da0-53ab-c4e8856e9cf9": {
       "source": "Fog Albedo",
       "context": "rocks::LocalFogVolumeComponent::fogAlbedo_ DisplayName"
+    },
+    "d403b290-e2d1-758b-2f77-4c63c30a17e3": {
+      "source": "Override Path Tracing Enable Reference Depth Of Field",
+      "context": "rocks::PostProcessSettings::overridePathTracingEnableReferenceDepthOfField DisplayName"
     },
     "d411dbd9-20ba-2ba8-9a6f-b6f5897ff175": {
       "source": "Sphere Collision",
@@ -6968,6 +7216,10 @@
       "source": "Light Component Base",
       "context": "rocks::LightComponentBase DisplayName"
     },
+    "d75fd3e7-5fc3-ba57-81cb-e9e0eea686d7": {
+      "source": "Emission of directly visible surfaces.",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeEmissive Help"
+    },
     "d7642a21-5862-c75c-e8b5-74d6debb1664": {
       "source": "Utility",
       "context": "Category Utility"
@@ -7056,6 +7308,10 @@
       "source": "Create the physics state even when collision is disabled.",
       "context": "rocks::PrimitiveComponent::alwaysCreatePhysicsState_ Help"
     },
+    "d99f8247-f5a1-f5eb-9424-37024117b6f1": {
+      "source": "Hit Lighting for Reflections",
+      "context": "rocks::RadiaRayLightingMode::HitLightingForReflections DisplayName"
+    },
     "da0422e8-6425-f5b5-190d-bff5e627ec3b": {
       "source": "Volumetric Fog",
       "context": "Category Volumetric Fog"
@@ -7088,9 +7344,17 @@
       "source": "Lights",
       "context": "Category Lights"
     },
+    "db2991ed-2a62-bb22-e38e-a12d9bb6fe37": {
+      "source": "Volume",
+      "context": "rocks::PostProcessSettings::pathTracingIncludeVolume DisplayName"
+    },
     "db2fdb38-5972-6245-a69f-0fb2d655c368": {
       "source": "Override Bloom 3Size",
       "context": "rocks::PostProcessSettings::overrideBloom3Size DisplayName"
+    },
+    "db5f3548-3296-220f-bcec-a7e29998293a": {
+      "source": "Override Path Tracing Include Indirect Specular",
+      "context": "rocks::PostProcessSettings::overridePathTracingIncludeIndirectSpecular DisplayName"
     },
     "db876c2c-52f3-8e08-941b-d2dd50ac67b4": {
       "source": "Reflections",
@@ -7203,6 +7467,10 @@
     "de7fbf26-c417-0b3e-fdcd-d5b9ab4cca6f": {
       "source": "Loop Position",
       "context": "rocks::SplineComponent::loopPosition_ DisplayName"
+    },
+    "de835cd4-1cc7-ff13-1ea5-57e63bcc4892": {
+      "source": "Reference Depth Of Field",
+      "context": "rocks::PostProcessSettings::pathTracingEnableReferenceDepthOfField DisplayName"
     },
     "dea32474-50e3-2ef5-c0ae-67790cefbdaf": {
       "source": "Override World Gravity",
@@ -7388,6 +7656,10 @@
       "source": "Per Object Size",
       "context": "rocks::PostProcessSettings::motionBlurPerObjectSize DisplayName"
     },
+    "e4041f9c-1278-ef7c-af05-fb9970182546": {
+      "source": "Remove the remaining noise after the last sample. Needs a denoiser plugin.",
+      "context": "rocks::PostProcessSettings::pathTracingEnableDenoiser Help"
+    },
     "e4137b68-39aa-d7e8-bb26-138afc932ca5": {
       "source": "Width of the view in orthographic mode.",
       "context": "rocks::CameraComponent::orthoWidth_ Help"
@@ -7555,6 +7827,10 @@
     "e909a2dc-b16c-30a4-8b6d-0382dae81c91": {
       "source": "Blurred Luminance Kernel Size Percent",
       "context": "rocks::PostProcessSettings::localExposureBlurredLuminanceKernelSizePercent DisplayName"
+    },
+    "e90abd16-3192-c2ca-ab40-cba526aff46f": {
+      "source": "Radia Ray Lighting Mode",
+      "context": "rocks::RadiaRayLightingMode DisplayName"
     },
     "e924de35-7df4-e854-041b-d59dabd00cd4": {
       "source": "Override Ambient Occlusion Quality",
@@ -7759,6 +8035,10 @@
     "ef57ef4f-a64a-ee03-ef3c-eef7d8867917": {
       "source": "Pushes bright saturated colors outside the sRGB gamut.",
       "context": "rocks::PostProcessSettings::expandGamut Help"
+    },
+    "ef907d7e-e46a-303b-ea54-d30ebb076309": {
+      "source": "Scale of the source angle used only for ray traced shadows.",
+      "context": "rocks::DirectionalLightComponent::shadowSourceAngleFactor_ Help"
     },
     "efc868a2-1fc9-8058-ebd6-76df9c11637e": {
       "source": "Shadows Max",
@@ -8004,6 +8284,10 @@
       "source": "Contrast",
       "context": "rocks::PostProcessSettings::colorContrastHighlights DisplayName"
     },
+    "f5c2975e-9389-3e0d-4a65-c4e0fad559dc": {
+      "source": "Max Reflection Bounces",
+      "context": "rocks::PostProcessSettings::radiaReflectionMaxBounces DisplayName"
+    },
     "f5d2feac-4504-fb75-3e4c-eda2c51d0e23": {
       "source": "Spatial",
       "context": "rocks::NetFilterKind::Spatial DisplayName"
@@ -8047,6 +8331,10 @@
     "f7752e81-fb0f-53b9-6ba9-6a5b41c467e6": {
       "source": "Name",
       "context": "rocks::StreamingGrid::name DisplayName"
+    },
+    "f79cf8c5-aa0d-bd6d-9e0e-de339d0efbf4": {
+      "source": "Whether shadows are ray traced instead of read from shadow maps.",
+      "context": "rocks::LightComponent::castRayTracedShadows_ Help"
     },
     "f7af5ae4-5a42-777f-b6b1-714acd034b8e": {
       "source": "Treat the emissive surface as a light source: indirect lighting keeps it even when it is small or far away.",
@@ -8299,6 +8587,10 @@
     "feed380c-5fc4-435f-728a-c02292045acc": {
       "source": "Uses the loading range of each grid as the radius.",
       "context": "rocks::StreamingSourceShape::useGridLoadingRange Help"
+    },
+    "ff06dffb-9a75-4dc0-7d88-7b057cc48475": {
+      "source": "Ray Tracing",
+      "context": "Category Ray Tracing"
     },
     "ff11f3fc-71b7-56e5-0856-0e2f840dd765": {
       "source": "Override Screen Space Reflection Quality",

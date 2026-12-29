@@ -499,16 +499,27 @@ enum class AssetDiagnosticCode : uint16 {
     // 9.14.6절 — 오류): 포트 사본이 이 시스템 활성 slot 고른 판의 렌더러가 아닌 렌더러를 가리킨다
     // (detail = 포트 근원 번호, related = 시스템 에셋 id).
     PlumePortRendererOutsideSystem,
+    // 빌드할 때 굽는 변위의 경고다(Docs/Design/Polyte 9.8.4절): trimRelativeError가 0이라 밀지
+    // 않았다(setting 0), 높이 그림의 sRGB가 켜져 있어 머티리얼이 읽는 값과 다르다(1), 삼각형이
+    // 너무 많아 목표에 이르기 전에 멈췄다(2).
+    PolyteDisplacement,
+    // 쿠킹한 레벨이나 prefab에 콘텐츠 해시가 없거나, 갖지 않을 타입에 있다(쿠킹 처리기나 게시의
+    // 결함이다 — 오류, Docs/Design/GameNetworking 6.69절). 그대로 게시하면 서버와 클라이언트가
+    // 서로 다른 콘텐츠를 알아채지 못한다.
+    InvalidContentHash,
+    // 물리 재질 마스크 임포트의 경고다(Docs/Design/PhysicsModule 14.12절 — detail = 텍셀 수): 여덟
+    // 색이 아닌 텍셀이 있다. 그 자리는 머티리얼의 물리 재질을 쓴다.
+    UnknownMaskColors,
     // 컨트롤 rig를 컴파일하지 못했다(Docs/Design/ControlRig 8.9절 — 오류, detail = 첫 오류 진단의
     // 코드 — ControlRigDiagnosticCode나 GI 번호, 진단은 모두 로그).
     ControlRigCompileFailed,
-    // Unreal 교환 Control Rig(Docs/Design/UnrealExchange 27.9절, 경고): 옮기지 못한 노드다
+    // Unreal 교환 Control Rig(Docs/Design/UnrealExchange 28.9절, 경고): 옮기지 못한 노드다
     // (UntranslatedRigNode — detail = 까닭 번호 ExchangeRigNodeProblem, 노드와 그래프의 이름은
     // 로그에 남는다). 이벤트에서 닿는 노드를 옮기지 못해 이벤트의 실행 줄을 끊었다(RigDisabled —
     // rig는 입력 자세를 그대로 낸다. detail = 닿는 노드 가운데 옮기지 못한 것의 수).
     UntranslatedRigNode,
     RigDisabled,
-    // Unreal 교환 Control Rig의 재임포트(27.5절, 경고): 옮긴 rig와 멈춘 rig 사이가
+    // Unreal 교환 Control Rig의 재임포트(28.5절, 경고): 옮긴 rig와 멈춘 rig 사이가
     // 바뀌었다(RigResultChanged — detail = 옛 번호 << 32 | 새 번호, 옮긴 rig 1, 멈춘 rig 2). 앞
     // 임포트 뒤에 고친 그래프를 재임포트가 바꿨다(RigGraphReplaced). 다시 임포트한 rig를 쓰는 rig가
     // 컴파일되지 않는다(RigUserBroken).

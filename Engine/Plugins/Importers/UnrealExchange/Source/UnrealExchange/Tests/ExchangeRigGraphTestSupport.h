@@ -19,7 +19,7 @@
 #include <UnrealExchange/ExchangeRigNodeProblem.h>
 #include <stdio.h>
 
-// 교환 Control Rig의 그래프를 옮기는 시험이 함께 쓰는 환경이다(Docs/Design/UnrealExchange 27.14절).
+// 교환 Control Rig의 그래프를 옮기는 시험이 함께 쓰는 환경이다(Docs/Design/UnrealExchange 28.14절).
 namespace rocks::exchange_test {
 
 // 그래프를 옮겨 에셋에 쓰고, 컴파일해 돌린다.

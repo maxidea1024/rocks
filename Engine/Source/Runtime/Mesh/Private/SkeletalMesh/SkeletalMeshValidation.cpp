@@ -1,5 +1,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshValidation.h>
 
+#include <Mesh/Common/MeshAliasTableData.h>
+#include <Mesh/Common/MeshPolyteValidation.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothRenderMappingCodec.h>
 #include <Mesh/SkeletalMesh/Clothing/SkeletalMeshClothingValidation.h>
 
@@ -367,6 +369,80 @@ Result<void> ValidateInfluenceValues(const SkinnedRenderLod& lod, const MeshRend
     return Result<void>::Success();
 }
 
+// LOD의 삼각형 수다(data 있는 LOD는 index stream 길이로, 없으면 0 — 검증한 stream).
+uint64 SkinnedLodTriangleCount(const SkinnedRenderLod& lod) noexcept {
+    if (lod.data.IsEmpty()) {
+        return 0;
+    }
+
+    const uint64 width =
+        graphics::IndexFormatSize(graphics::IndexFormatFromNumber(lod.indexFormat).Value());
+    return lod.indices.byteSize / width / mesh_render_checks::IndicesPerTriangle;
+}
+
+// 엄격 오름차순이고 [0, limit) 안인지다.
+bool IsAscendingWithin(const Array<int32>& values, uint64 limit) noexcept {
+    for (usize index = 0; index < values.Size(); ++index) {
+        const int32 value = values[index];
+        if (value < 0 || static_cast<uint64>(value) >= limit ||
+            (index > 0 && value <= values[index - 1])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 쿠킹 표본 표다(Docs/Design/Plume 9.21.7절): LOD 전체 표는 비었거나 data 있는 LOD에서 원소 수 =
+// 삼각형 수, 영역은 LOD 번호·삼각형 수·목록·표가 맞는다. 스트림 검사를 통과한 LOD만 받는다.
+Result<void> ValidateSkinnedSampling(const SkeletalMeshRenderData& renderData,
+                                     MeshDiagnostic* failure) noexcept {
+    const usize lodCount = renderData.lods.Size();
+    for (usize lodIndex = 0; lodIndex < lodCount; ++lodIndex) {
+        const SkinnedRenderLod& lod = renderData.lods[lodIndex];
+        const MeshAliasTableData& table = lod.areaWeightedSampling;
+        const uint64 triangles = SkinnedLodTriangleCount(lod);
+        const bool valid = table.probabilities.IsEmpty()
+                               ? IsValidMeshAliasTable(table, 0)
+                               : !lod.data.IsEmpty() && IsValidMeshAliasTable(table, triangles);
+        if (!valid) {
+            return mesh_render_checks::Corrupt(failure, MeshIssue::RenderAreaSampling,
+                                               static_cast<uint32>(lodIndex), triangles);
+        }
+    }
+
+    for (usize regionIndex = 0; regionIndex < renderData.samplingRegions.Size(); ++regionIndex) {
+        const SkeletalMeshRegionSampling& region = renderData.samplingRegions[regionIndex];
+        const auto index = static_cast<uint32>(regionIndex);
+        if (region.lod == -1) {
+            if (region.lodTriangleCount != 0 || !region.triangles.IsEmpty() ||
+                !region.vertices.IsEmpty() || !IsValidMeshAliasTable(region.areaWeighted, 0)) {
+                return mesh_render_checks::Corrupt(failure, MeshIssue::RenderRegionSampling, index);
+            }
+
+            continue;
+        }
+
+        if (region.lod < 0 || static_cast<usize>(region.lod) >= lodCount) {
+            return mesh_render_checks::Corrupt(failure, MeshIssue::RenderRegionSampling, index);
+        }
+
+        const SkinnedRenderLod& lod = renderData.lods[static_cast<usize>(region.lod)];
+        const uint64 triangles = SkinnedLodTriangleCount(lod);
+        const bool tableValid =
+            region.areaWeighted.probabilities.IsEmpty()
+                ? IsValidMeshAliasTable(region.areaWeighted, 0)
+                : IsValidMeshAliasTable(region.areaWeighted, region.triangles.Size());
+        if (lod.data.IsEmpty() || region.lodTriangleCount != triangles ||
+            !IsAscendingWithin(region.triangles, triangles) ||
+            !IsAscendingWithin(region.vertices, lod.vertexCount) || !tableValid) {
+            return mesh_render_checks::Corrupt(failure, MeshIssue::RenderRegionSampling, index);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ValidateSkeletalRenderData(const SkeletalMeshRenderData& renderData, usize boneCount,
                                         const SkeletalClothingRefs& clothing,
                                         MeshDiagnostic* failure) noexcept {
@@ -418,7 +494,7 @@ Result<void> ValidateSkeletalRenderData(const SkeletalMeshRenderData& renderData
         }
     }
 
-    return Result<void>::Success();
+    return ValidateSkinnedSampling(renderData, failure);
 }
 
 Result<void> ValidateSkinnedLodBulk(const SkinnedRenderLod& lod, uint32 lodIndex,
@@ -529,8 +605,23 @@ Result<void> ValidateSkeletalMesh(const SkeletalMesh& mesh, Allocator& scratch,
         return mesh_render_checks::Corrupt(failure, MeshIssue::RenderInverseBind, MeshNoIndex);
     }
 
-    return ValidateSkeletalMeshRenderData(mesh.renderData, mesh.bones.bones.Size(), mesh.clothing,
-                                          failure);
+    if (auto render = ValidateSkeletalMeshRenderData(mesh.renderData, mesh.bones.bones.Size(),
+                                                     mesh.clothing, failure);
+        !render) {
+        return render;
+    }
+
+    // 쿠킹 영역은 메시 영역과 같은 차례·같은 수다. 장치 없는 프로파일·에디터 패키지는 빈다.
+    const usize cookedRegions = mesh.renderData.samplingRegions.Size();
+    if (cookedRegions != 0 && cookedRegions != mesh.samplingRegions.Size()) {
+        return mesh_render_checks::Corrupt(failure, MeshIssue::RenderRegionSampling,
+                                           static_cast<uint32>(cookedRegions));
+    }
+
+    const bool hasLod = !mesh.renderData.lods.IsEmpty();
+    const usize sections = hasLod ? mesh.renderData.lods[0].sections.Size() : 0;
+    const usize mapped = hasLod ? mesh.renderData.lods[0].boneMap.Size() : 0;
+    return ValidateMeshPolyte(mesh.polyte, sections, mapped, failure);
 }
 
 MeshBounds SkeletalMeshExtendedBounds(const SkeletalMesh& mesh) noexcept {

@@ -1460,20 +1460,12 @@ void RocksExportSelfTest::RunPhysicalMaterialExtraction(TArray<FString>& Errors)
 	using namespace RocksExportSelfTestPrivate;
 
 	static const TCHAR* const MaterialPath = TEXT("/Engine/EngineMaterials/DefaultPhysicalMaterial.DefaultPhysicalMaterial");
-	static const TCHAR* const MaskClassPath = TEXT("/Script/Engine.PhysicalMaterialMask");
 	static const TCHAR* const MappedKeys[] = {TEXT("Friction"), TEXT("StaticFriction"), TEXT("FrictionCombineMode"), TEXT("Restitution"),
 		TEXT("RestitutionCombineMode"), TEXT("Density"), TEXT("RaiseMassToPower"), TEXT("SleepLinearVelocityThreshold"),
 		TEXT("SleepAngularVelocityThreshold"), TEXT("SleepCounterThreshold")};
 
 	bool bInScope = false;
 	Expect(Errors, RocksExchangeClassName(UPhysicalMaterial::StaticClass(), bInScope) == TEXT("PhysicalMaterial") && bInScope, TEXT("UPhysicalMaterial is not in scope"));
-	const UClass* MaskClass = FindObject<UClass>(nullptr, MaskClassPath);
-	Expect(Errors, MaskClass != nullptr, TEXT("cannot find the UPhysicalMaterialMask class"));
-	if (MaskClass != nullptr)
-	{
-		RocksExchangeClassName(MaskClass, bInScope);
-		Expect(Errors, !bInScope, TEXT("UPhysicalMaterialMask is in scope"));
-	}
 
 	IAssetRegistry::GetChecked().SearchAllAssets(true);
 	UPhysicalMaterial* Material = LoadObject<UPhysicalMaterial>(nullptr, MaterialPath);
@@ -2237,7 +2229,9 @@ bool RocksExportSelfTest::RunAll(TArray<FString>& Errors)
 	RunControlRigExtraction(Errors);
 	RunRigNodeList(Errors);
 	RunPhysicalMaterialExtraction(Errors);
+	RunPhysicalMaterialMaskExtraction(Errors);
 	RunPhysicsAssetExtraction(Errors);
+	RunSkeletalMeshLodSettingsExtraction(Errors);
 	RunGrassTypeExtraction(Errors);
 	RunMaterialExtraction(Errors);
 	RunSubstrateExtraction(Errors);

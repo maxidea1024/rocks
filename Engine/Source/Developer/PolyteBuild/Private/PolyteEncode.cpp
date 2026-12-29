@@ -16,6 +16,8 @@
 
 static_assert(rocks::PolytePageLayoutVersion == rocks::polyte_layout::PolyteLayoutVersion,
               "The page layout version of the cook key follows the shared layout");
+static_assert(rocks::PolyteMaxInfluences == rocks::polyte_layout::PolyteLayoutMaxInfluences);
+static_assert(rocks::polyte_build::PolyteBoneSetSize == rocks::polyte_layout::PolyteLayoutMaxBones);
 
 namespace rocks {
 
@@ -29,6 +31,7 @@ using namespace polyte_layout;
 // 자동일 때의 정밀도다(UE).
 constexpr uint32 AutoNormalBits = 8;
 constexpr uint32 AutoTangentBits = 7;
+constexpr uint32 AutoBoneWeightBits = 8;
 
 uint32 ChooseBits(int32 requested, uint32 automatic, uint32 least, uint32 most) noexcept {
     if (requested < 0) {
@@ -48,14 +51,21 @@ public:
 
     Result<void> Run() noexcept {
         out_.format = dag_.set.format;
+        out_.boneCount = dag_.boneCount;
         out_.normalBits = ChooseBits(settings_.normalPrecision, AutoNormalBits, PolyteMinNormalBits,
                                      PolyteMaxNormalBits);
         out_.tangentBits = out_.format.tangents
                                ? ChooseBits(settings_.tangentPrecision, AutoTangentBits,
                                             PolyteMinTangentBits, PolyteMaxTangentBits)
                                : 0;
+        out_.boneWeightBits =
+            out_.format.influences != 0
+                ? ChooseBits(settings_.boneWeightPrecision, AutoBoneWeightBits,
+                             PolyteLayoutMinBoneWeightBits, PolyteLayoutMaxBoneWeightBits)
+                : 0;
         format_.normalBits = out_.normalBits;
         format_.tangentBits = out_.tangentBits;
+        format_.boneWeightBits = out_.boneWeightBits;
 
         if (auto ordered = OrderPieces(); !ordered) {
             return ordered;
@@ -279,6 +289,11 @@ private:
             places.attributes += codes_[piece].positionWords;
         }
 
+        places.skin = places.attributes;
+        for (const uint32 piece : pieces) {
+            places.skin += codes_[piece].attributeWords;
+        }
+
         for (uint32 index = 0; index < page.clusterCount; ++index) {
             const ClusterCode& code = codes_[pieces[index]];
             WriteCluster(dag_.set, pieces_[pieces[index]], format_, code, places, index, words);
@@ -286,6 +301,7 @@ private:
             places.triangles += code.triangleWords;
             places.positions += code.positionWords;
             places.attributes += code.attributeWords;
+            places.skin += code.skinWords;
         }
     }
 

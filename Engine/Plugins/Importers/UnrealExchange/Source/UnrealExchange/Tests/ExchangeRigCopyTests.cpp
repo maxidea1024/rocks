@@ -2,7 +2,7 @@
 
 #include <Base/InitializerList.h>
 
-// UE가 값을 베끼는 때를 지키는 시험이다(Docs/Design/UnrealExchange 27.6절, 27.7절): 배열의 복제,
+// UE가 값을 베끼는 때를 지키는 시험이다(Docs/Design/UnrealExchange 28.6절, 28.7절): 배열의 복제,
 // 자기 칸으로 다시 만드는 구조, 처음 쓰는 자리, 구조 변수의 칸, 오차 안의 비교, 깨진 연결.
 using namespace rocks;
 using namespace rocks::exchange_test;

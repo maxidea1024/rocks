@@ -3,18 +3,11 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Private/ControlPatchCurve.h"
-#include "../Private/ControlPatchEditorRegistration.h"
-#include "EditorControlMixesTestSupport.h"
+#include "ControlPatchEditorTestSupport.h"
 
-#include <AudioAssets/Modulation/ControlFilterFrequencyParameter.generated.h>
-#include <AudioAssets/Modulation/ControlFilterFrequencyParameter.h>
-#include <AudioAssets/Modulation/ControlParameter.generated.h>
-#include <AudioAssets/Modulation/ControlPatch.generated.h>
-#include <AudioAssets/Modulation/ControlPatch.h>
-#include <AudioAssets/Modulation/ControlVolumeParameter.generated.h>
-#include <AudioAssets/Modulation/ControlVolumeParameter.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <TestSupport/Test.h>
-#include <ToolElements/Charts/XYChart.h>
+#include <ToolElements/Curves/CurveView.h>
 
 // Patch 편집기 시험이다(Docs/Design/AudioSystem 3.65.4절): 입력마다 곡선이 있고, 고친 값과 되돌린
 // 값이 다음 프레임에 보이며, 제목과 판독이 매개변수를 따르고, 잘못된 입력은 까닭을 보인다.
@@ -23,105 +16,8 @@ namespace control_patch_editor_tests_file {
 using namespace rocks;
 using namespace rocks::control_mix_test;
 
-constexpr uint64 VolumeId = 3660;
-constexpr uint64 FilterId = 3661;
-constexpr uint64 PatchId = 3662;
 constexpr usize DefaultSeries = 0;
 constexpr usize ValueSeries = 1;
-
-struct PatchScene : MixScene {
-    PatchScene(const char* projectTag, const char* engineTag) noexcept
-        : MixScene(projectTag, engineTag), editor(allocator) {
-        made = made && EditorScene::Register() && editor.Register(preview.extensions, {}).IsOk() &&
-               MakePatch();
-    }
-
-    bool MakePatch() noexcept {
-        SoundScene& sounds = preview.sounds;
-        return sounds.Make<ControlFilterFrequencyParameter>(
-                   "/Game/Sounds/Filter", FilterId,
-                   [](ObjectRegistry&, ObjectHandle, ControlFilterFrequencyParameter&) noexcept {
-                       return true;
-                   }) &&
-               sounds.Make<ControlVolumeParameter>(
-                   "/Game/Sounds/Volume", VolumeId,
-                   [](ObjectRegistry&, ObjectHandle, ControlVolumeParameter& volume) noexcept {
-                       volume.defaultNormalized = 0.75f;
-                       return true;
-                   }) &&
-               sounds.Make<ControlPatch>(
-                   "/Game/Sounds/Patch", PatchId,
-                   [](ObjectRegistry&, ObjectHandle, ControlPatch&) noexcept { return true; });
-    }
-
-    bool OpenEditor() noexcept {
-        auto opened = MakeContent(FixedId(PatchId), ObjectTypeIdOf<ControlPatch>());
-        if (!opened) {
-            return false;
-        }
-
-        content = Move(opened.Value());
-        curves = content.element ? editor.CurvesOf(*content.element) : nullptr;
-        return curves != nullptr && Show(content);
-    }
-
-    bool Step() noexcept {
-        editor.Tick();
-        return Paint();
-    }
-
-    template <class Fill>
-    bool EditInputs(const Fill& fill) noexcept {
-        return Edit<ControlPatch>(PatchId, "inputs", fill) && Step();
-    }
-
-    bool AddInput(ControlCurveType curve) noexcept {
-        return EditInputs([curve](ObjectRegistry& objects, const ObjectAccessContext& access,
-                                  ObjectHandle handle, ControlPatch& patch) noexcept {
-            auto index = objects.AddElement(access, handle, patch.inputs);
-            if (index) {
-                patch.inputs[index.Value()].curve = curve;
-            }
-
-            return index.IsOk();
-        });
-    }
-
-    bool SetBus(usize at, ObjectHandle bus) noexcept {
-        return EditInputs([at, bus](ObjectRegistry& objects, const ObjectAccessContext& access,
-                                    ObjectHandle handle, ControlPatch& patch) noexcept {
-            return objects
-                .SetElementReference(access, handle, patch.inputs, at, patch.inputs[at].bus, bus)
-                .IsOk();
-        });
-    }
-
-    bool SetOutput(ObjectHandle parameter) noexcept {
-        return Edit<ControlPatch>(
-                   PatchId, "outputParameter",
-                   [parameter](ObjectRegistry& objects, const ObjectAccessContext& access,
-                               ObjectHandle handle, ControlPatch& patch) noexcept {
-                       return objects.SetReference(access, handle, patch.outputParameter, parameter)
-                           .IsOk();
-                   }) &&
-               Step();
-    }
-
-    ui::XYChart& Chart(usize at) const noexcept {
-        return *curves->At(at).Chart();
-    }
-
-    // 화면 판독기가 읽는 차트의 요약이다. 제목과 판독이 들어 있다.
-    bool Reads(usize at, StringView text) noexcept {
-        String shown(preview.sounds.env.allocator);
-        return Chart(at).GetAccessibleText(shown).IsOk() &&
-               shown.View().Contains(text, StringComparison::CaseSensitive);
-    }
-
-    editor::ControlPatchEditorRegistration editor;
-    editor::AssetEditorContent content;
-    const editor::ControlPatchCurveList* curves = nullptr;
-};
 
 TEST(EditorAudio_ControlPatchEditorShowsInputs) {
     PatchScene scene("PatchEditor", "PatchEditorEngine");
@@ -145,7 +41,7 @@ TEST(EditorAudio_ControlPatchEditorShowsInputs) {
     CHECK(scene.preview.extensions.RunAssetEditorSelfCheck(type, *scene.content.element, {}));
     const float faint = first.Series(ValueSeries)->color.a;
     const float faintLine = first.Series(DefaultSeries)->color.a;
-    REQUIRE(scene.Edit<ControlPatch>(PatchId, "bypass",
+    REQUIRE(scene.Edit<ControlPatch>(ControlPatchId, "bypass",
                                      [](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
                                         ControlPatch& patch) noexcept {
                                          patch.bypass = false;
@@ -156,9 +52,9 @@ TEST(EditorAudio_ControlPatchEditorShowsInputs) {
     CHECK(first.Series(DefaultSeries)->color.a > faintLine);
 
     // 되돌리면 입력도 되돌아온다.
-    REQUIRE(scene.Undo(PatchId) && scene.Undo(PatchId) && scene.Step());
+    REQUIRE(scene.Undo(ControlPatchId) && scene.Undo(ControlPatchId) && scene.Step());
     REQUIRE(scene.curves->Count() == 1);
-    REQUIRE(scene.Undo(PatchId) && scene.Step());
+    REQUIRE(scene.Undo(ControlPatchId) && scene.Step());
     CHECK(scene.curves->Count() == 0 && scene.curves->ShowsEmptyText());
 
     // 놓은 창은 더 따르지 않는다.
@@ -180,11 +76,12 @@ TEST(EditorAudio_ControlPatchEditorFollowsParameters) {
     REQUIRE(scene.Paint());
     CHECK(scene.Reads(0, "x = 0.500\nDefault: 1.00\nValue: 0.500"));
 
-    REQUIRE(scene.Packages().Open(FixedId(BusId)) && scene.Packages().Open(FixedId(FilterId)) &&
-            scene.Packages().Open(FixedId(VolumeId)));
+    REQUIRE(scene.Packages().Open(FixedId(BusId)) &&
+            scene.Packages().Open(FixedId(FilterParameterId)) &&
+            scene.Packages().Open(FixedId(VolumeParameterId)));
     REQUIRE(scene.SetBus(0, RepresentativeOf(scene.Packages(), BusId)));
     CHECK(scene.Reads(0, "Bus: Normalized to Normalized"));
-    REQUIRE(scene.SetOutput(RepresentativeOf(scene.Packages(), VolumeId)));
+    REQUIRE(scene.SetOutput(RepresentativeOf(scene.Packages(), VolumeParameterId)));
     CHECK(scene.Reads(0, "Bus: Normalized to Volume (dB)"));
     CHECK(scene.curves->At(0).DefaultValue() == 0.75);
     CHECK(scene.Reads(0, "dB (0.750)") && scene.Reads(0, "dB (0.500)"));
@@ -194,9 +91,9 @@ TEST(EditorAudio_ControlPatchEditorFollowsParameters) {
                                    [&](ObjectRegistry& objects, const ObjectAccessContext& access,
                                        ObjectHandle handle, ControlBus& bus) noexcept {
                                        return objects
-                                           .SetReference(
-                                               access, handle, bus.parameter,
-                                               RepresentativeOf(scene.Packages(), FilterId))
+                                           .SetReference(access, handle, bus.parameter,
+                                                         RepresentativeOf(scene.Packages(),
+                                                                          FilterParameterId))
                                            .IsOk();
                                    }) &&
             scene.Step());
@@ -208,8 +105,8 @@ TEST(EditorAudio_ControlPatchEditorRangeAndProblems) {
     PatchScene scene("PatchRange", "PatchRangeEngine");
     REQUIRE(scene.made && scene.OpenEditor() && scene.AddInput(ControlCurveType::Custom) &&
             scene.AddInput(ControlCurveType::Exp));
-    REQUIRE(scene.Packages().Open(FixedId(VolumeId)));
-    REQUIRE(scene.SetOutput(RepresentativeOf(scene.Packages(), VolumeId)));
+    REQUIRE(scene.Packages().Open(FixedId(VolumeParameterId)));
+    REQUIRE(scene.SetOutput(RepresentativeOf(scene.Packages(), VolumeParameterId)));
     REQUIRE(scene.EditInputs([](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
                                 ControlPatch& patch) noexcept {
         const TangentCurveKey keys[] = {
@@ -218,10 +115,13 @@ TEST(EditorAudio_ControlPatchEditorRangeAndProblems) {
         return patch.inputs[0].custom.curve.TrySetKeys(keys).IsOk();
     }));
 
-    // 자르는 출력은 0에서 1만 보이고, 자르지 않으면 모든 점이 들어온다.
-    const ui::ChartAxis& vertical = scene.Chart(0).YAxis();
-    CHECK(vertical.Start() < 0.0 && vertical.Start() > -0.5 && vertical.End() < 1.5);
-    REQUIRE(scene.Edit<ControlVolumeParameter>(VolumeId, "clampToNormalizedRange",
+    // 자르는 출력은 0에서 1만 보이고, 자르지 않으면 모든 키가 들어온다. 고치는 곡선도 같다.
+    REQUIRE(scene.curves->EditorAt(0) != nullptr && scene.curves->EditorAt(1) == nullptr);
+    const ui::CurveView& view = *scene.curves->EditorAt(0)->View();
+    Interval<double> vertical = view.Space().Value();
+    CHECK(vertical.min < 0.0 && vertical.min > -0.5 && vertical.max > 1.0 && vertical.max < 1.5);
+    CHECK(view.ValueGuide() == Optional<double>(0.75));
+    REQUIRE(scene.Edit<ControlVolumeParameter>(VolumeParameterId, "clampToNormalizedRange",
                                                [](ObjectRegistry&, const ObjectAccessContext&,
                                                   ObjectHandle,
                                                   ControlVolumeParameter& volume) noexcept {
@@ -229,7 +129,8 @@ TEST(EditorAudio_ControlPatchEditorRangeAndProblems) {
                                                    return true;
                                                }) &&
             scene.Step());
-    CHECK(vertical.Start() < -1.0 && vertical.End() > 3.0);
+    vertical = view.Space().Value();
+    CHECK(vertical.min < -1.0 && vertical.max > 3.0);
 
     // 잘못된 입력만 까닭을 보이고 다른 입력은 그대로다.
     const auto setScalar = [&](float scalar) noexcept {
@@ -244,11 +145,33 @@ TEST(EditorAudio_ControlPatchEditorRangeAndProblems) {
     REQUIRE(scene.Chart(1).NoDataLabel() != nullptr);
     CHECK(scene.Chart(1).NoDataLabel()->GetText() ==
           "No curve: the exponential scalar is out of range");
-    CHECK(!scene.curves->At(0).Points().IsEmpty() && scene.Chart(0).NoDataLabel() == nullptr);
+    CHECK(scene.curves->IsDrawn(0) && !scene.curves->IsDrawn(1));
     CHECK(!scene.preview.extensions.RunAssetEditorSelfCheck(ObjectTypeIdOf<ControlPatch>(),
                                                             *scene.content.element, {}));
     REQUIRE(setScalar(4.0f));
     CHECK(!scene.curves->At(1).Points().IsEmpty() && scene.Chart(1).NoDataLabel() == nullptr);
+}
+
+// 셸 self-test와 같은 검사다: 입력 셋을 더하고, 고치는 곡선의 키를 골라 캡처한다.
+TEST(EditorAudio_ControlPatchEditorSelfCheckCaptures) {
+    PatchScene scene("PatchSelfCheck", "PatchSelfCheckEngine");
+    REQUIRE(scene.made && scene.OpenEditor());
+    uint32 captures = 0;
+    usize selected = 0;
+    editor::PanelSelfCheckContext context;
+    context.scratchProject = true;
+    context.drawFrames = editor::PanelSelfCheckDrawFrames::CreateLambda(
+        [&scene]() noexcept { return scene.Step(); });
+    context.capture =
+        editor::PanelSelfCheckCapture::CreateLambda([&](StringView fileName) noexcept {
+            ++captures;
+            const editor::ControlPatchCurveEditor* curve = scene.curves->EditorAt(0);
+            selected = curve != nullptr ? curve->View()->Selection().Size() : 0;
+            return fileName == "ControlPatchCurves.ppm";
+        });
+    CHECK(scene.preview.extensions.RunAssetEditorSelfCheck(ObjectTypeIdOf<ControlPatch>(),
+                                                           *scene.content.element, context));
+    CHECK(captures == 1 && selected == 1 && scene.curves->Count() == 3);
 }
 
 } // namespace control_patch_editor_tests_file

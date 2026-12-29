@@ -5,10 +5,13 @@
 #include <stdio.h>
 
 #include "MaterialScenePathEnergy.h"
+#include "MaterialScenePathHoldout.h"
 #include "MaterialScenePathMedium.h"
 #include "MaterialScenePathModels.h"
 #include "MaterialScenePathScatter.h"
+#include "MaterialScenePathSmoke.h"
 #include "MaterialScenePathVolume.h"
+#include "MaterialScenePathVolumeLit.h"
 #include "MaterialScenePathTracingReference.h"
 #include "MaterialSceneRadiaCommon.h"
 
@@ -88,14 +91,14 @@ constexpr double ThinCoverage = 0.8;
 constexpr double ThinF0 = 0.04;
 const Vec3d SkyEmissive(0.5, 0.25, 0.125);
 
-// 필터(폭 3픽셀)가 닿는 자리다.
+// 픽셀 필터(폭 3픽셀)의 반이다.
 constexpr double FilterHalf = 1.5;
+constexpr uint32 FilterCorners = 4;
 constexpr double LayerTolerance = 0.01;
 constexpr double LayerFloor = 0.02;
 constexpr uint32 LayerMinimumPixels = 100;
 // 판 하나와 두 겹 이상의 픽셀이다.
 constexpr usize LayerGroups = 3;
-constexpr uint32 ShadowPixelStep = 2;
 constexpr double ShadowTolerance = 0.03;
 constexpr double ShadowPixelTolerance = 0.25;
 constexpr double ShadowFloorValue = 0.05;
@@ -153,6 +156,9 @@ LayerLook LookOf(PathTranslucencyMaterial material) noexcept {
     case PathTranslucencyMaterial::RoughMetal:
     case PathTranslucencyMaterial::White:
     case PathTranslucencyMaterial::RoughGlass:
+    case PathTranslucencyMaterial::VolumeLitNonDirectional:
+    case PathTranslucencyMaterial::VolumeLitDirectional:
+    case PathTranslucencyMaterial::AlphaHoldout:
         break;
     }
 
@@ -201,17 +207,13 @@ LayerColor ColorAlong(Span<const PathTranslucencyBox> boxes, const Vec3d& start,
     return result;
 }
 
-// 필터의 가운데와 네 귀가 모두 같은 색인가다. 물체는 볼록하고 필터보다 커서 귀만 보면 된다.
+// 필터 안의 모든 광선이 같은 색인가다. 판끼리 뚫고 지나가지 않으므로 모서리가 지나지 않으면 만나는
+// 상자와 그 차례가 같다.
 bool IsEven(Span<const PathTranslucencyBox> boxes, const RadiaCameraRays& rays, const Vec3d& start,
-            uint32 column, uint32 row, uint32 traces, const LayerColor& middle) noexcept {
+            uint32 column, uint32 row) noexcept {
     bool even = true;
-    for (uint32 corner = 0; corner < 4; ++corner) {
-        const double x = (corner & 1u) != 0u ? FilterHalf : -FilterHalf;
-        const double y = (corner & 2u) != 0u ? FilterHalf : -FilterHalf;
-        const LayerColor other =
-            ColorAlong(boxes, start, rays.DirectionOf(column + x, row + y), traces);
-        even = even && other.plates == middle.plates &&
-               (other.color - middle.color).LengthSquared() < 1.0e-12;
+    for (const PathTranslucencyBox& box : boxes) {
+        even = even && !PathBoxEdgeCrossesPixel(box, rays, start, column, row);
     }
 
     return even;
@@ -303,6 +305,47 @@ const char* const ShadowGroupNames[] = {
     "open floor",   "modulate shadow",           "thin glass shadow",
     "glass shadow", "behind the modulate plate", "modulate shadow behind its plate"};
 
+// 필터의 네 귀를 지나는 광선이 만드는 뿔의 면이다. 법선은 뿔의 안을 본다.
+struct FilterCone {
+    Vec3d sides[FilterCorners];
+};
+
+FilterCone ConeOf(const RadiaCameraRays& rays, uint32 column, uint32 row) noexcept {
+    // 이웃한 귀끼리 이어지는 차례다.
+    constexpr double Across[FilterCorners] = {-FilterHalf, FilterHalf, FilterHalf, -FilterHalf};
+    constexpr double Down[FilterCorners] = {-FilterHalf, -FilterHalf, FilterHalf, FilterHalf};
+    const Vec3d middle = rays.DirectionOf(column, row);
+    FilterCone cone;
+    for (uint32 side = 0; side < FilterCorners; ++side) {
+        const uint32 next = (side + 1) % FilterCorners;
+        const Vec3d first = rays.DirectionOf(column + Across[side], row + Down[side]);
+        const Vec3d second = rays.DirectionOf(column + Across[next], row + Down[next]);
+        const Vec3d normal = Cross(first, second);
+        cone.sides[side] = Dot(normal, middle) < 0.0 ? normal * -1.0 : normal;
+    }
+
+    return cone;
+}
+
+// 선분이 뿔을 지나는가다. 점은 뿔의 꼭짓점에서 잰다.
+bool SegmentMeetsCone(const FilterCone& cone, const Vec3d& from, const Vec3d& to) noexcept {
+    double first = 0.0;
+    double last = 1.0;
+    for (const Vec3d& side : cone.sides) {
+        const double begin = Dot(side, from);
+        const double change = Dot(side, to) - begin;
+        if (change > 0.0) {
+            first = math::Max(first, -begin / change);
+        } else if (change < 0.0) {
+            last = math::Min(last, -begin / change);
+        } else if (begin < 0.0) {
+            last = -1.0;
+        }
+    }
+
+    return first <= last;
+}
+
 } // namespace
 
 Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent content) noexcept {
@@ -330,8 +373,14 @@ Span<const PathTranslucencyBox> PathTranslucencyBoxes(PathTracingSceneContent co
         boxes = PathScatterPlates(content);
     } else if (PathSceneShowsEnergy(content)) {
         boxes = PathEnergyPlates();
+    } else if (content == PathTracingSceneContent::Holdout) {
+        boxes = PathHoldoutBoxes();
     } else if (PathSceneHasFog(content) || PathSceneHasAtmosphere(content)) {
         boxes = PathVolumeBoxes(content);
+    } else if (PathSceneHasVolumeLitPlates(content)) {
+        boxes = PathVolumeLitBoxes();
+    } else if (PathSceneHasSmoke(content)) {
+        boxes = PathSmokeBoxes();
     }
 
     return boxes;
@@ -361,8 +410,6 @@ PathBoxFace EnterPathBox(const PathTranslucencyBox& box, const Vec3d& start, con
 
 bool PathBoxFillsPixel(const PathTranslucencyBox& box, const RadiaCameraRays& rays,
                        const Vec3d& start, uint32 column, uint32 row, uint32 axis) noexcept {
-    // 픽셀 필터(폭 3픽셀)의 반이다.
-    constexpr double FilterHalf = 1.5;
     bool same = true;
     for (uint32 corner = 0; corner < 4; ++corner) {
         const double x = (corner & 1u) != 0u ? FilterHalf : -FilterHalf;
@@ -373,6 +420,26 @@ bool PathBoxFillsPixel(const PathTranslucencyBox& box, const RadiaCameraRays& ra
     }
 
     return same;
+}
+
+bool PathBoxEdgeCrossesPixel(const PathTranslucencyBox& box, const RadiaCameraRays& rays,
+                             const Vec3d& start, uint32 column, uint32 row) noexcept {
+    const FilterCone cone = ConeOf(rays, column, row);
+    bool crosses = false;
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        // axis에 나란한 모서리 넷이다.
+        for (uint32 edge = 0; edge < 4; ++edge) {
+            double sides[3] = {1.0, 1.0, 1.0};
+            sides[(axis + 1) % 3] = (edge & 1u) != 0u ? 1.0 : -1.0;
+            sides[(axis + 2) % 3] = (edge & 2u) != 0u ? 1.0 : -1.0;
+            const Vec3d to = box.center - start + box.half * Vec3d(sides[0], sides[1], sides[2]);
+            sides[axis] = -1.0;
+            const Vec3d from = box.center - start + box.half * Vec3d(sides[0], sides[1], sides[2]);
+            crosses = crosses || SegmentMeetsCone(cone, from, to);
+        }
+    }
+
+    return crosses;
 }
 
 Mat4d PathTranslucencyTransform(const PathTranslucencyBox& box) noexcept {
@@ -397,7 +464,7 @@ void CheckPathLayers(PathTracingSceneContent content, const PathTracingSceneRead
         for (uint32 column = 0; column < width; ++column) {
             const LayerColor expected =
                 ColorAlong(boxes, view.cameraLocation, rays.DirectionOf(column, row), traces);
-            if (!IsEven(boxes, rays, view.cameraLocation, column, row, traces, expected)) {
+            if (!IsEven(boxes, rays, view.cameraLocation, column, row)) {
                 continue;
             }
 
@@ -442,8 +509,8 @@ void CheckPathColoredShadows(const PathTracingSceneReadback& run,
     RadiaFaceSum groups[Groups];
     uint32 count = 0;
     uint32 wrong = 0;
-    for (uint32 row = 0; row < height; row += ShadowPixelStep) {
-        for (uint32 column = 0; column < width; column += ShadowPixelStep) {
+    for (uint32 row = 0; row < height; ++row) {
+        for (uint32 column = 0; column < width; ++column) {
             const Vec3d direction = rays.DirectionOf(column, row);
             const double distance = EnterBox(ShadowBoxes[ShadowFloor], start, direction, 0.0);
             const Vec3d position = start + direction * distance;

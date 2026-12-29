@@ -23,8 +23,10 @@ namespace rocks::sparks {
 // 재정의·interface 구현 표와 NativeBaseFunction 참조(EI10b1 — ScriptRuntime 41장 33.8.2), 22:
 // 재정의 항목의 엔진 서술자(EI10d1 — ScriptRuntime 44장 33.10.2 d-D3a), 23: interface 구현
 // 항목의 엔진 서술자·구현 이름과 클래스 interface 표(EI10e1 — ScriptRuntime 45장 33.11 e-D1), 24:
-// 떼어 낸 실행 요청 CALLD(ScriptRuntime 50장 dl-D5).
-inline constexpr uint32 BytecodeFormatVersion = 25;
+// 떼어 낸 실행 요청 CALLD(ScriptRuntime 50장 dl-D5), 25:
+// 디버거의 문장·지역 변수 표(SparksDebugger 3절), 26: CLAS 끝의 버튼 테이블(EI13b1 —
+// ScriptRuntime 55장 55.4절).
+inline constexpr uint32 BytecodeFormatVersion = 26;
 
 // bank 하나의 레지스터 수 상한이다(8비트 피연산자 — D3).
 inline constexpr uint32 MaxBankRegisters = 256;

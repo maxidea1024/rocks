@@ -45,12 +45,13 @@ ROCKS_RENDERER_API Result<void> ComputeVisibleRows(const RenderScene& scene, con
 // 지형 테이블의 보이는 행을 visibleRows에 오름차순으로 채운다(Docs/Design/Renderer 45.2.9절 TNR1b3
 // — 앞 내용은 지운다). 살아 있고 GPU 행과 LOD 칸이 있는 행 가운데 IsInstanceVisible(world bounds,
 // visibleInMainPass면 RenderInstanceVisible, maxDrawDistance, view)인 행이다. HZB occlusion은
-// TNR1d다. 행 수가 VisibilityMinBatchRows를 넘으면 ComputeVisibleRows처럼 ParallelFor로 나눈다.
-// 오류: 할당 실패.
-ROCKS_RENDERER_API Result<void> ComputeVisibleTerrain(const RenderTerrainTable& table,
-                                                      const RenderView& view,
-                                                      WorkerScheduler& scheduler,
-                                                      Allocator& scratch,
-                                                      Array<uint32>& visibleRows) noexcept;
+// TNR1d다. 가상 텍스처에만 그리는 component는 그것을 보이는 view가 아니면 뺀다(virtualTextureRows는
+// 그 테이블의 것 — Docs/Design/VirtualTexture 8.2절). 행 수가 VisibilityMinBatchRows를 넘으면
+// ComputeVisibleRows처럼 ParallelFor로 나눈다. 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void>
+ComputeVisibleTerrain(const RenderTerrainTable& table,
+                      const VirtualTexturePrimitives& virtualTextureRows, const RenderView& view,
+                      WorkerScheduler& scheduler, Allocator& scratch,
+                      Array<uint32>& visibleRows) noexcept;
 
 } // namespace rocks::render

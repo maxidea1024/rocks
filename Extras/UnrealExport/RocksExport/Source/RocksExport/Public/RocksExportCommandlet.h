@@ -18,7 +18,7 @@
 // - -BakeMaterials(값 없는 switch)는 Surface 영역 머티리얼·인스턴스를 구워 data.baked에 더한다(8.9절). -BakeSize는
 //   한 변(기본 1024, 1–8192)이다. 렌더링이 필요하다: -AllowCommandletRendering을 주고 -nullrhi를 빼야 한다.
 // - -SelfTest는 BLAKE3·숫자 서식·JSON·덤프·writer·결정성 자기 시험(12.2절)을 돌린다.
-// - -RigNodes는 등록된 rig 노드의 목록을 JSON으로 쓴다(27.3절). RigVM, ControlRig, ControlRigSpline, FullBodyIK 플러그인이 켜져 있어야 한다.
+// - -RigNodes는 등록된 rig 노드의 목록을 JSON으로 쓴다(28.3절). RigVM, ControlRig, ControlRigSpline, FullBodyIK 플러그인이 켜져 있어야 한다.
 // 시작 때 AssetRegistry 검색을 끝낸다(SearchAllAssets(true)). 성공하면 0, 실패하면 1이다.
 UCLASS()
 class URocksExportCommandlet : public UCommandlet

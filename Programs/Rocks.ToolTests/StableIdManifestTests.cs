@@ -7,7 +7,7 @@ internal static class StableIdManifestTests
     public static void Register(TestSuite suite, Options options)
     {
         // `sparks ids`(C++ SparksTools)와 같은 정규형: Sparks 도구 시험의 golden을 읽어 다시 쓰면 byte가 같다(항목은 kind·name ordinal
-        // 순, aliases ordinal 순, 들여쓰기 2칸·LF — Docs/Design/SparksTools.ko.md 7.2절). C++ 시험은 같은 golden을 `sparks ids` 출력과
+        // 순, aliases ordinal 순, 들여쓰기 2칸·LF — Docs/Design/SparksTools/03-CheckBuildIds.ko.md 7.2절). C++ 시험은 같은 golden을 `sparks ids` 출력과
         // 비교한다.
         suite.Add("StableIds.SerializationMatchesSparksIds", () =>
         {

@@ -29,7 +29,7 @@ Result<Array<uint8>> WriteExchangeRigValue(const ControlRigValue& value, NamePoo
 bool ReadExchangeRigRotation(JsonValue value, Quatd& out) noexcept;
 
 // UE rig의 값(변수의 기본값, 핀의 상수, 메타데이터)을 에셋에 적는 값으로 바꾼다
-// (Docs/Design/UnrealExchange 27.4절).
+// (Docs/Design/UnrealExchange 28.4절).
 //
 //   ExchangeRigValueReader reader(pool, elementNames);
 //   auto exact = reader.Read(Member(variable, "value"), cell, out);

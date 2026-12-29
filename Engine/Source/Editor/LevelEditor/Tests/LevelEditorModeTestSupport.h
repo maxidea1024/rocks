@@ -54,6 +54,8 @@ struct ModeScript {
     // 마지막으로 온 맞은 컴포넌트다.
     ObjectHandle picked;
     bool needsTick = false;
+    // 표시를 낸 횟수다.
+    int32 drawn = 0;
     bool usesTransformGizmo = true;
     bool allowsSelection = true;
     EditorModeEditState editState = EditorModeEditState::Skip;
@@ -136,6 +138,11 @@ public:
     bool OnMarquee(EditorViewportView&, const EditorViewportMarquee&) noexcept override {
         script_.Add('M');
         return script_.takesClick;
+    }
+
+    Result<void> AppendElements(const EditorViewportView&, SceneViewElements&) noexcept override {
+        ++script_.drawn;
+        return Result<void>::Success();
     }
 
     bool NeedsTick() const noexcept override {

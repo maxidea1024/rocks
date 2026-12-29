@@ -1,7 +1,7 @@
 #include "../Private/ExchangeRigGraphHash.h"
 #include "ExchangeRigGraphTestSupport.h"
 
-// 재임포트가 그래프를 고쳤는지 볼 때 쓰는 해시의 시험이다(Docs/Design/UnrealExchange 27.5절).
+// 재임포트가 그래프를 고쳤는지 볼 때 쓰는 해시의 시험이다(Docs/Design/UnrealExchange 28.5절).
 using namespace rocks;
 using namespace rocks::exchange_test;
 namespace exchange_rig_graph_hash_tests_file {

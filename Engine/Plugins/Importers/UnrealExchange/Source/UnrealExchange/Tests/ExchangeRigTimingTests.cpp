@@ -1,6 +1,6 @@
 #include "ExchangeRigGraphTestSupport.h"
 
-// 교환 Control Rig의 읽는 때를 맞추는 시험이다(Docs/Design/UnrealExchange 27.7절): 함께 쓰는 배열,
+// 교환 Control Rig의 읽는 때를 맞추는 시험이다(Docs/Design/UnrealExchange 28.7절): 함께 쓰는 배열,
 // 반복이 거듭 고치는 값, 다른 이벤트의 출력, 돌지 않을 수 있는 노드의 출력.
 using namespace rocks;
 using namespace rocks::exchange_test;

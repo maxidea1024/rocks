@@ -12,7 +12,7 @@
 namespace rocks::exchange_control_rig_test {
 
 // GoldenControlRig.rxbundle을 들인 프로젝트를 다시 열어 rig를 컴파일하고 실행할 자료를 만든다
-// (Docs/Design/UnrealExchange 27.14절). 만든 프로그램은 저장하지 않는다.
+// (Docs/Design/UnrealExchange 28.14절). 만든 프로그램은 저장하지 않는다.
 //
 //   ExchangeControlRigGoldenProject project(allocator, scene, tool);
 //   REQUIRE(project.Open());

@@ -56,6 +56,11 @@ public:
         return instances_.View();
     }
 
+    // 카드를 둔 지형마다 uint 둘(RadiaHeightfield*)이다. 갱신마다 모두 다시 적는다.
+    Span<const uint32> Heightfields() const noexcept {
+        return heightfields_.View();
+    }
+
     // MarkUploaded 뒤에 바뀐 인스턴스 표의 구간이다. 나머지 표의 구간은 RadiaScene의 것이다.
     Span<const ElementRange> DirtyInstances() const noexcept {
         return dirtyInstances_.Ranges();
@@ -74,6 +79,7 @@ public:
 private:
     Result<void> Refresh(const RadiaScene& radia, const GpuScene& gpuScene) noexcept;
     Result<void> UpdateInstances(const RadiaScene& radia, const GpuScene& gpuScene) noexcept;
+    Result<void> UpdateHeightfields(const RadiaScene& radia) noexcept;
 
     Array<shader::ShaderUint4> cards_;
     Array<shader::ShaderUint4> meshCards_;
@@ -82,6 +88,7 @@ private:
     Array<uint32> instances_;
     // 메시 카드 번호 → 인스턴스 표에 적어 둔 GPU 행이다.
     Array<uint32> gpuRows_;
+    Array<uint32> heightfields_;
     DirtyElementList dirtyInstances_;
     uint64 resetCount_ = 0;
     bool synced_ = false;

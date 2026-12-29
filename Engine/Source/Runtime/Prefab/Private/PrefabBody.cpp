@@ -741,7 +741,8 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
                              Span<const ObjectHandle> nodes, WorldBodyRewrite rewrite,
                              const PrefabNestedTargets* nested, EncodedNodes& out,
                              AssetDiagnostic* failure, const PrefabOmittedNodes* omitted = nullptr,
-                             const PrefabGraphPeers* peers = nullptr) noexcept {
+                             const PrefabGraphPeers* peers = nullptr,
+                             StringView profileId = {}) noexcept {
     if (nodes.Size() > MaxPrefabNodes) {
         return PrefabFail<void>(failure, AssetDiagnosticCode::PrefabNodeLimit,
                                 ErrorCode::CapacityExceeded);
@@ -790,6 +791,7 @@ Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, Type
     options.unsaveable = UnsaveablePolicy::Keep;
     options.rewrite = rewrite;
     options.hooks = &hooks;
+    options.profileId = profileId;
     if (auto made = EncodeWorldBody(allocator, objects, types, access, nodes, options, out.encoded);
         !made) {
         if (hooks.OmittedStrong()) {
@@ -992,15 +994,13 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
 }
 
 // EncodePrefabNodes 본체다(out은 비어 있다 — 성공하면 채운다).
-Result<void> EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects,
-                                   TypeRegistry& types, const ObjectAccessContext& access,
-                                   ClassDefaultsConfiguration configuration,
-                                   Span<const ObjectHandle> nodes,
-                                   Span<const PrefabNodeInfo> nodeInfo,
-                                   Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out,
-                                   AssetDiagnostic* failure, const PrefabOmittedNodes* omitted,
-                                   const PrefabGraphPeers* peers = nullptr,
-                                   Array<GraphExternal>* externals = nullptr) noexcept {
+Result<void> EncodePrefabNodesImpl(
+    Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
+    const ObjectAccessContext& access, ClassDefaultsConfiguration configuration,
+    Span<const ObjectHandle> nodes, Span<const PrefabNodeInfo> nodeInfo,
+    Span<const Guid> nodeEntities, PrefabBodyEncodeResult& out, AssetDiagnostic* failure,
+    const PrefabOmittedNodes* omitted, const PrefabGraphPeers* peers = nullptr,
+    Array<GraphExternal>* externals = nullptr, StringView profileId = {}) noexcept {
     if (nodeInfo.Size() != nodes.Size() || nodeEntities.Size() != nodes.Size()) {
         Log::Error(LogPrefab,
                    "Prefab body encode was given {Info} node info entries and {Entities} node "
@@ -1011,7 +1011,7 @@ Result<void> EncodePrefabNodesImpl(Allocator& allocator, ObjectRegistry& objects
 
     EncodedNodes encoded(allocator);
     if (auto made = EncodeNodesCore(allocator, objects, types, access, configuration, nodes, {},
-                                    nullptr, encoded, failure, omitted, peers);
+                                    nullptr, encoded, failure, omitted, peers, profileId);
         !made) {
         return made;
     }
@@ -1120,7 +1120,7 @@ EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegist
                        Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
                        Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
                        const PrefabOmittedNodes* omitted, Array<WorldBodySoftUse>* softUses,
-                       Array<TypeId>* classUses) noexcept {
+                       Array<TypeId>* classUses, StringView profileId) noexcept {
     bool shaped = !graphStarts.IsEmpty() && graphStarts[0] == 0 &&
                   graphStarts.Size() <= MaxPrefabGraphs && nodeInfo.Size() == nodes.Size() &&
                   nodeEntities.Size() == nodes.Size();
@@ -1166,9 +1166,9 @@ EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegist
     // 그래프 하나는 지금 인코딩과 같은 byte다(import 없음 — 16.38.1절 E2).
     if (graphStarts.Size() == 1) {
         PrefabBodyEncodeResult encoded(allocator);
-        if (auto made =
-                EncodePrefabNodesImpl(allocator, objects, types, access, configuration, nodes,
-                                      nodeInfo, nodeEntities, encoded, failure, omitted);
+        if (auto made = EncodePrefabNodesImpl(allocator, objects, types, access, configuration,
+                                              nodes, nodeInfo, nodeEntities, encoded, failure,
+                                              omitted, nullptr, nullptr, profileId);
             !made) {
             return made;
         }
@@ -1216,7 +1216,7 @@ EncodePrefabGraphsImpl(Allocator& allocator, ObjectRegistry& objects, TypeRegist
         if (auto made = EncodePrefabNodesImpl(
                 allocator, objects, types, access, configuration, nodes.Slice(first, count),
                 nodeInfo.Slice(first, count), nodeEntities.Slice(first, count), encoded, failure,
-                omitted, &peers, &externals);
+                omitted, &peers, &externals, profileId);
             !made) {
             return made;
         }
@@ -1327,8 +1327,8 @@ Result<void> EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, T
                                 Span<const Guid> nodeEntities, Span<const uint32> graphStarts,
                                 Array<PrefabArchetypeGraph>& out, AssetDiagnostic* failure,
                                 const PrefabOmittedNodes* omitted,
-                                Array<WorldBodySoftUse>* softUses,
-                                Array<TypeId>* classUses) noexcept {
+                                Array<WorldBodySoftUse>* softUses, Array<TypeId>* classUses,
+                                StringView profileId) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
@@ -1344,7 +1344,7 @@ Result<void> EncodePrefabGraphs(Allocator& allocator, ObjectRegistry& objects, T
 
     auto made = EncodePrefabGraphsImpl(allocator, objects, types, access, configuration, nodes,
                                        nodeInfo, nodeEntities, graphStarts, out, failure, omitted,
-                                       softUses, classUses);
+                                       softUses, classUses, profileId);
     if (!made) {
         out.Clear();
         if (softUses != nullptr) {

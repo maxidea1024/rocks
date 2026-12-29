@@ -61,21 +61,30 @@ namespace RocksExportSelfTest
 	void RunIkRigExtraction(TArray<FString>& Errors);
 	void RunIkRetargeterExtraction(TArray<FString>& Errors);
 
-	// Control Rig 추출(27.3절): 작은 rig 둘을 만들어 계층, 변수, 그래프, 올라간 낡은 노드(접은 그래프 안의 것까지), 다른 rig의 함수를
+	// Control Rig 추출(28.3절): 작은 rig 둘을 만들어 계층, 변수, 그래프, 올라간 낡은 노드(접은 그래프 안의 것까지), 다른 rig의 함수를
 	// 보고, 조립 rig와 UE가 내놓는 모듈을 추출한다. 두 번 추출한 bytes가 같은지, 원본의 그래프와 패키지가 그대로인지도 본다.
 	void RunControlRigExtraction(TArray<FString>& Errors);
 
-	// rig 노드의 목록(27.3절): 두 번 만든 bytes가 같은지, 낡은 노드와 그 새 노드, 노드와 dispatch의 핀을 본다.
+	// rig 노드의 목록(28.3절): 두 번 만든 bytes가 같은지, 낡은 노드와 그 새 노드, 노드와 dispatch의 핀을 본다.
 	void RunRigNodeList(TArray<FString>& Errors);
 
 	// 물리 재질 추출(19.1절): 엔진 기본 물리 재질을 내보내 클래스·1:1 설정 키·SurfaceType 이름·빈 data, 추출 전후 덤프가
-	// 같은지, UPhysicalMaterial 범위 안·UPhysicalMaterialMask 범위 밖 분류를 본다.
+	// 같은지, UPhysicalMaterial 범위 안 분류를 본다.
 	void RunPhysicalMaterialExtraction(TArray<FString>& Errors);
+
+	// 물리 재질 마스크 추출(19.4절): 임시 마스크에 여덟 색 그림을 넣어 추출하고 설정 값, 그림의 형식·크기·픽셀 blob,
+	// MaskTexture가 덤프와 참조에 없음, 두 번 추출한 bytes가 같은지, 추출 전후 덤프가 같은지, 그림이 없는 마스크의 null,
+	// 원본이 없는 그림의 진단, 범위 안 분류를 본다.
+	void RunPhysicalMaterialMaskExtraction(TArray<FString>& Errors);
 
 	// 물리 에셋 추출(22.1절): 튜토리얼 물리 에셋의 임시 사본에 충돌 끔 쌍·constraint 프로필·편집 중인 프로필 값을 넣어
 	// 추출하고, body·constraint 수와 이름, 번호 순 쌍, 프로필 정본(DefaultProfile), 뺀 ProfileInstance, 쓸 수 없는 쌍의
 	// CollisionPairDropped, 추출 전후 덤프가 같은지, UPhysicsAsset 범위 안 분류를 본다.
 	void RunPhysicsAssetExtraction(TArray<FString>& Errors);
+
+	// 스킨 메시 LOD 설정 에셋 추출(27.1절): 임시 에셋에 LOD 둘을 넣어 추출하고 값, 본 이름, 굽는 클립의 참조, 범위 안
+	// 분류, 두 번 추출한 bytes가 같은지, 추출 전후 덤프가 같은지 본다.
+	void RunSkeletalMeshLodSettingsExtraction(TArray<FString>& Errors);
 
 	// 지형 grass 종류 추출(23.1절): 임시 grass 종류에 variety 둘(품질 수준 값, 재질 덮어쓰기의 빈 칸, LockXY)을 넣어
 	// 추출하고 이름과 값, 엔진 설정을 따르는 usesQualityLevels, 메시와 재질의 Hard 참조, 뺀 옛 필드, 추출 전후 덤프가

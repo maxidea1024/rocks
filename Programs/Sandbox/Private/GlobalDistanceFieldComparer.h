@@ -14,7 +14,9 @@
 #include <Renderer/GlobalDistanceFieldClipmaps.h>
 #include <Renderer/GlobalDistanceFieldGpu.h>
 #include <Renderer/GlobalDistanceFieldSampling.h>
+#include <Renderer/GlobalDistanceFieldTerrain.h>
 #include <Renderer/RendererDistanceFields.h>
+#include <Renderer/TerrainFieldScene.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 
 namespace sandbox {
@@ -26,6 +28,7 @@ namespace sandbox {
 //   - 빈 목록: 쓰는 page와 겹치지 않고, 둘을 더하면 atlas 전체다,
 //   - mip: page에서 같은 단계로 퍼뜨린 값이다,
 //   - 객체 격자(배치에 있을 때): page의 칸마다 표면이 가까운 객체 넷이 가까운 순서로 있다.
+// 지형은 움직이지 않는 층의 객체로 함께 센다(37.5s절 7).
 //
 // 사용 예:
 //   GlobalDistanceFieldComparer comparer(allocator, meshes);
@@ -43,6 +46,14 @@ public:
     bool Read(rocks::graphics::Device& device, const rocks::render::RenderHandleTable& handles,
               const rocks::render::GlobalDistanceFieldHandles& resources,
               const rocks::render::GlobalDistanceFieldClipmaps& clipmaps) noexcept;
+
+    // 지형이 읽는 텍스처의 CPU 짝과 껍질의 두께(voxel)다. 모든 지형이 이 heightmap과 구멍 텍스처를
+    // 쓴다. 텍스처의 값은 견줄 때까지 살아 있어야 한다.
+    void SetTerrains(const rocks::render::GlobalFieldTerrainImages& images,
+                     double thickness) noexcept {
+        terrainImages_ = images;
+        terrainThickness_ = thickness;
+    }
 
     // 장면의 객체 표에서 기대값의 재료를 만든다.
     bool CollectObjects(const rocks::render::RendererDistanceFields& fields,
@@ -81,7 +92,20 @@ private:
         bool partlyCovered = false;
         // 영향 반경의 경계에 가까워 coverage가 갈릴 수 있다.
         bool coverageAmbiguous = false;
+        // 지형의 가장자리나 껍질의 아래 면이라 반올림으로 거리가 튈 수 있다.
+        bool torn = false;
     };
+
+    // 텍스처가 같은 지형 묶음 하나에서 찾은 거리다.
+    struct TerrainHit {
+        double distance = 0.0;
+        rocks::uint32 sceneRow = 0;
+        bool found = false;
+        bool torn = false;
+    };
+
+    // 시험의 지형이 쓰는 텍스처 쌍의 최대 수다(구멍이 있는 것과 없는 것).
+    static constexpr rocks::uint32 MaxTerrainBatches = 2;
 
     // page 하나와 견준 수다.
     struct Counts {
@@ -103,6 +127,12 @@ private:
     // 이 층에 드는 객체 가운데 page에 닿는 것을 candidates_에 모은다.
     bool CollectCandidates(rocks::uint32 clipmap, rocks::uint32 layer, const rocks::Vec3d& center,
                            double pageExtent) noexcept;
+    // 이 clipmap의 중심으로 지형의 값을 묶는다.
+    bool PackTerrains(rocks::uint32 clipmap) noexcept;
+    // pageTerrains_의 지형 가운데 묶음마다 점을 덮는 첫 지형이다. reach는 상자의 밖으로 더 보는
+    // 거리다.
+    rocks::uint32 HitTerrains(rocks::uint32 clipmap, const rocks::Vec3d& position, double reach,
+                              TerrainHit (&hits)[MaxTerrainBatches]) const noexcept;
     Expected Evaluate(rocks::uint32 clipmap, const rocks::Vec3d& position) const noexcept;
     void ComparePage(rocks::uint32 clipmap, rocks::uint32 layer, const rocks::uint32 (&page)[3],
                      rocks::uint32 entry, bool hasResting, Counts& counts) noexcept;
@@ -130,6 +160,12 @@ private:
     rocks::Array<rocks::shader::ShaderFloat4> rows_;
     rocks::Array<Object> objects_;
     rocks::Array<rocks::uint32> candidates_;
+    rocks::Array<rocks::render::TerrainFieldEntry> terrains_;
+    // 지형마다 GlobalFieldTerrainRowFloat4s개다.
+    rocks::Array<rocks::shader::ShaderFloat4> terrainRows_;
+    rocks::Array<rocks::uint32> pageTerrains_;
+    rocks::render::GlobalFieldTerrainImages terrainImages_;
+    double terrainThickness_ = 0.0;
     rocks::Array<double> mipValues_[2];
 };
 
