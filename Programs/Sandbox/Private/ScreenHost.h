@@ -336,6 +336,9 @@ public:
         fonts_ = fonts;
     }
 
+    // 붙인 글꼴 서비스가 아직 읽는 글꼴 에셋이 있는지다. 글꼴이 없으면 거짓이다.
+    bool IsLoadingFonts() const noexcept;
+
     // 지금 게임 World의 월드 위젯을 화면과 렌더러에서 떼고 Element를 놓는다. 마지막 프레임 뒤, 글꼴
     // 서비스와 게임 viewport를 부수기 전에 부른다(Element가 셰이퍼를 쓴다). 그 뒤로는 SubmitFrame을
     // 부르지 않는다.

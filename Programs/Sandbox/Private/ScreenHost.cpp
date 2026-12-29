@@ -944,6 +944,10 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     return 1;
 }
 
+bool ScreenHost::IsLoadingFonts() const noexcept {
+    return fonts_ != nullptr && fonts_->IsLoading();
+}
+
 bool ScreenHost::IsSceneLoading(World& world) const noexcept {
     const auto* scene = world.GetSubsystem<RenderSceneSubsystem>();
     if (scene == nullptr || scenes_ == nullptr || sceneCaches_ == nullptr || cache_ == nullptr) {

@@ -908,7 +908,8 @@ private:
     // 프레임을 R + K, 종료 프레임을 R + K + 1로 정한다. 준비는 entry 수가 기대 수이고, CVar
     // `ui.input.show_keys`가 참이면 모든 아이콘이 보이고 해석기가 읽는 키가 없으며 한 번 이상
     // 상태를 바꿨을 때, 거짓이면 보이는 아이콘이 없고 아이콘 자료 로드가 끝났을 때다(로드 전
-    // NotReady로 접힌 것과 구분). 상한 프레임까지 준비되지 않으면 Error다.
+    // NotReady로 접힌 것과 구분). 어느 쪽이든 읽는 글꼴 에셋이 없어야 한다. 상한 프레임까지
+    // 준비되지 않으면 Error다.
     void UpdateHudReadyCapture(Engine& engine) noexcept {
         if (options_.captureAfterHudReady == 0 || hudReadyExitRequested_) {
             return;
@@ -922,7 +923,8 @@ private:
             const bool hidden = state && state.Value().entries == state.Value().expected &&
                                 state.Value().iconsShown == 0 && state.Value().pendingIconSets == 0;
             const bool panel = IsWorldPanelReady();
-            if (state && (state.Value().showKeys ? shown : hidden) && panel) {
+            const bool text = !screen_->IsLoadingFonts();
+            if (state && (state.Value().showKeys ? shown : hidden) && panel && text) {
                 hudReadyFrame_ = pumped_;
                 options_.captureAtFrame = pumped_ + options_.captureAfterHudReady;
                 hudReadyExitFrame_ = options_.captureAtFrame + 1;
@@ -953,10 +955,10 @@ private:
                 Log::Error(LogSandboxHost,
                            "The HUD action bar was not ready by frame {Frame} ({Entries} entries, "
                            "{Icons} icons shown, show keys {Show}, resolver loading {Loading}, "
-                           "world panel ready {Panel})",
+                           "world panel ready {Panel}, fonts ready {Fonts})",
                            pumped_, state ? state.Value().entries : 0,
                            state ? state.Value().iconsShown : 0,
-                           state ? state.Value().showKeys : false, brushesLoading_, panel);
+                           state ? state.Value().showKeys : false, brushesLoading_, panel, text);
             }
         }
 
@@ -2356,8 +2358,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (screenHost && (!capturing || options.hud)) {
+        auto* const engineAssets = engine.GetSubsystem<EngineAssetsSubsystem>();
+        AssetManager* const fontAssets =
+            engineAssets != nullptr ? &engineAssets->Manager() : nullptr;
         auto madeFonts = UniquePtr<SandboxFonts>::TryMake(allocator, allocator);
-        auto loadedFonts = madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer())
+        auto loadedFonts = madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer(), fontAssets)
                                      : Result<bool>::Failure(madeFonts.Error());
         if (loadedFonts) {
             fonts = Move(madeFonts.Value());

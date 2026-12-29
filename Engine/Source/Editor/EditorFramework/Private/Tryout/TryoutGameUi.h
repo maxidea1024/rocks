@@ -36,7 +36,8 @@ struct TryoutGameUiArgs {
     ui::VectorImageResolver* vectorImages = nullptr;
     // 게임 위젯이 쓰는 텍스처와 머티리얼을 푼다. null이면 그 그림은 비어 있다.
     ui::UiAssetResolver* assets = nullptr;
-    // 게임 글자의 셰이퍼다. 글꼴은 셸과 나눠 쓰므로 atlas도 하나다.
+    // 게임 글자의 셰이퍼다. FontText는 셸과 나눠 쓰므로 atlas도 하나다. 게임의 글꼴 에셋을 푸는
+    // 소스가 붙은 셰이퍼면 위젯이 고른 글꼴로 그린다(ShellSceneConnection::GameTextShaper).
     SharedPtr<ui::TextShaper> shaper{};
 };
 

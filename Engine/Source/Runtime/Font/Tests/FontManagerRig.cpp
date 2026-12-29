@@ -77,13 +77,14 @@ bool FontManagerRig::Start(Span<const CookedAsset> assets, const FontRigOptions&
         return false;
     }
 
-    if (options.koreanFace != 0) {
+    const auto addKorean = [&](uint64 source, uint64 variant) noexcept {
         CookedManifest& manifest = rig.scene.manifest;
-        if (!asset_test::AddLocalizedVariant(manifest, FontAssetScene::FacePackage, "ko",
-                                             options.koreanFace) ||
-            !ValidateCookedManifest(manifest, env.allocator)) {
-            return false;
-        }
+        return variant == 0 || (asset_test::AddLocalizedVariant(manifest, source, "ko", variant) &&
+                                ValidateCookedManifest(manifest, env.allocator));
+    };
+    if (!addKorean(FontAssetScene::FacePackage, options.koreanFace) ||
+        !addKorean(FontAssetScene::FontPackage, options.koreanFont)) {
+        return false;
     }
 
     if (options.streamedIo) {

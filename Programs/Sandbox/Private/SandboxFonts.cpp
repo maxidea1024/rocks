@@ -13,6 +13,7 @@
 #include <UiWindowHost/Text/FontText.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Text/UiFontSettings.h>
+#include <UiWorld/UiAssetFonts.h>
 #endif
 
 namespace sandbox {
@@ -25,20 +26,22 @@ inline constexpr LogCategory LogSandboxFonts{"Sandbox.Fonts"};
 
 } // namespace
 
-// 부수는 순서는 셰이퍼 → 글꼴 → ICU 자료다(선언의 거꾸로).
+// 부수는 순서는 셰이퍼 → 글꼴 → 글꼴 에셋 → ICU 자료다(선언의 거꾸로).
 struct SandboxFonts::State {
     State(Allocator& allocator, ui::UiRenderer& renderer) noexcept
         : files(allocator), text(allocator, renderer) {
     }
 
     ui::ToolFontSet files;
+    // 글꼴 에셋을 읽을 곳이 없으면 null이다.
+    UniquePtr<ui::UiAssetFonts> fontAssets;
     ui::FontText text;
     SharedPtr<ui::TextShaper> shaper;
     // BeginFrame이 마지막으로 알린 셰이핑 세대다.
     uint64 shapingSeen = 0;
 };
 
-Result<bool> SandboxFonts::Load(ui::UiRenderer& renderer) noexcept {
+Result<bool> SandboxFonts::Load(ui::UiRenderer& renderer, AssetManager* assets) noexcept {
     if (state_) {
         return Result<bool>::Failure(ErrorCode::Busy);
     }
@@ -75,7 +78,24 @@ Result<bool> SandboxFonts::Load(ui::UiRenderer& renderer) noexcept {
         return fail("opening the font files", opened.Error());
     }
 
-    auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator_, allocator_, state.text);
+    ui::UiFontSourceId source = ui::UiFontSourceId::None;
+    if (assets != nullptr) {
+        auto fontAssets = UniquePtr<ui::UiAssetFonts>::TryMake(allocator_, allocator_, *assets);
+        if (!fontAssets) {
+            return fail("allocating the font assets", fontAssets.Error());
+        }
+
+        state.fontAssets = Move(fontAssets.Value());
+        auto added = state.text.AddFontSource(*state.fontAssets);
+        if (!added) {
+            return fail("attaching the font assets", added.Error());
+        }
+
+        source = added.Value();
+    }
+
+    auto shaper =
+        SharedPtr<ui::FontTextShaper>::TryMake(allocator_, allocator_, state.text, source);
     if (!shaper) {
         return fail("allocating the shaper", shaper.Error());
     }
@@ -88,6 +108,10 @@ Result<bool> SandboxFonts::Load(ui::UiRenderer& renderer) noexcept {
 
 SharedPtr<ui::TextShaper> SandboxFonts::Shaper() const noexcept {
     return state_ ? state_->shaper : SharedPtr<ui::TextShaper>{};
+}
+
+bool SandboxFonts::IsLoading() const noexcept {
+    return state_ && state_->fontAssets && state_->fontAssets->IsLoading();
 }
 
 SandboxFonts::Changes SandboxFonts::BeginFrame() noexcept {
@@ -105,6 +129,11 @@ SandboxFonts::Changes SandboxFonts::BeginFrame() noexcept {
         if (auto set = text.SetCulture(provider->Acquire().Culture()); !set) {
             changes.error = set.Error();
         }
+    }
+
+    // 다 읽은 글꼴 에셋은 아래 BeginFrame이 반영한다.
+    if (state_->fontAssets) {
+        (void)state_->fontAssets->Update();
     }
 
     // 글리프가 atlas를 넘쳐 요청된 비움이다. 비우면 셰이핑 세대가 올라 아래에서 알린다.
@@ -132,12 +161,16 @@ Result<void> SandboxFonts::Upload() noexcept {
 // 글꼴 없는 빌드다(Load는 늘 거짓이고 나머지는 하는 일이 없다).
 struct SandboxFonts::State {};
 
-Result<bool> SandboxFonts::Load(ui::UiRenderer&) noexcept {
+Result<bool> SandboxFonts::Load(ui::UiRenderer&, AssetManager*) noexcept {
     return Result<bool>::Success(false);
 }
 
 SharedPtr<ui::TextShaper> SandboxFonts::Shaper() const noexcept {
     return {};
+}
+
+bool SandboxFonts::IsLoading() const noexcept {
+    return false;
 }
 
 SandboxFonts::Changes SandboxFonts::BeginFrame() noexcept {

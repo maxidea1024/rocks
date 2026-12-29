@@ -52,6 +52,8 @@ struct FontRigOptions {
     bool refreshable = false;
     // 0이 아니면 FacePackage의 한국어 판이다.
     uint64 koreanFace = 0;
+    // 0이 아니면 FontPackage의 한국어 판이다.
+    uint64 koreanFont = 0;
 };
 
 struct FontManagerRig {
