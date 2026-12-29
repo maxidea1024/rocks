@@ -12,6 +12,7 @@ World 모듈의 자유 함수(`World/Physics/WorldCollision.h`)다. 장면이 �
 |---|---|---|
 | `LineTraceTest(world, start, end, filter, params)` | `LineTraceTestBy{Channel,ObjectType,Profile}` | bool: 막는 hit가 있는지 |
 | `LineTraceFirst(world, start, end, filter, params, HitResult&)` | `LineTraceSingleBy…` | 첫 막는 hit |
+| `TryLineTraceFirst(world, start, end, filter, params, HitResult&)` | 없음(Rocks — Plume PUR18) | `Result<bool>`: `LineTraceFirst`와 같은 값이고, 장면 질의 실패(`OutOfMemory`)만 오류로 돌려준다(hit는 빈 hit). `LineTraceFirst`는 이 함수의 오류를 hit 없음으로 바꾼 감싸기다 |
 | `LineTraceAll(world, start, end, filter, params, Array<HitResult>&)` | `LineTraceMultiBy…` | 겹침 hit들 + 첫 막는 hit(4.5절) |
 | `ShapeTraceTest/First/All(world, start, end, rotation, shape, filter, params, …)` | `SweepTestBy…`·`SweepSingleBy…`·`SweepMultiBy…` | 같다 |
 | `OverlapBlocking(world, position, rotation, shape, filter, params)` | `OverlapBlockingTestBy{Channel,Profile}` | bool: 막는 겹침이 있는지 |

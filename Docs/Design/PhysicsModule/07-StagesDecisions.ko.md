@@ -105,6 +105,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 147(2026-12-29, Plume PUR18 — [Plume](../Plume/09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md) 9.22.4절): `HitResult::friction`·`restitution`(native 칸 — 재질과 같은 자리에서 그 재질의 마찰·반발, 뒤집은 hit는 지움, 7.1.32절 PH7b3 줄)과 장면 질의 실패를 돌려주는 World `TryLineTraceFirst`(4.1절 표 — `LineTraceFirst`는 그 감싸기).
 - 개정 134(2026-12-28): 물리 재질 마스크의 설계(14장, PH15). 머티리얼 하나의 표면을 그림의 색으로 나눠 질의 hit의 물리 재질을 고른다.
 - 개정 128(2026-12-26): 절차 메시 충돌([동적 메시](../DynamicMesh/02-Physics.ko.md) DM1) — `BodyShapeElement::runtimeSource`·`RuntimeConvex`(Release에서도 hull을 만든다, 7.1.27절), `ReplaceDeformableVertices`가 다른 원소와 함께 있는 deformable 하나를 받음(9.9.1절).
 - 개정 130(2026-12-26): 실행 중에 형상을 바꾸는 컴포넌트의 두 경우를 고쳤다. 재질 override를 기다리는 동안 형상을 바꿔도 이미 있는 body를 지우지 않는다. 물리 상태만 있고 body가 없으면(weld된 부분의 형상이 사라진 뒤) `RefreshBodyGeometry`가 body를 다시 만든다.
