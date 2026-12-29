@@ -131,4 +131,17 @@ TEST(StaticMeshLodVertices_OpenReportsWhatIsMissing) {
     CHECK(StaticMeshLodVertices::Open(scene.data, 1, {}).Error() == ErrorCode::Unsupported);
 }
 
+// 메시 LOD 스트리밍 전에는 모든 LOD가 inline이다(정점 없이 쿠킹한 LOD도 센다 — Plume 9.20.4절).
+TEST(StaticMeshLodVertices_InlinedLodCount) {
+    SystemAllocator allocator;
+    const StaticMeshRenderData editorOnly(allocator);
+    CHECK(StaticMeshInlinedLodCount(editorOnly) == 0);
+    LodScene scene(LodLayout{});
+    REQUIRE(scene.ready);
+    CHECK(StaticMeshInlinedLodCount(scene.data) == 1);
+    StaticMeshRenderLod stripped(allocator);
+    REQUIRE(scene.data.lods.TryPushBack(Move(stripped)));
+    CHECK(StaticMeshInlinedLodCount(scene.data) == 2);
+}
+
 } // namespace static_mesh_lod_vertices_tests_file

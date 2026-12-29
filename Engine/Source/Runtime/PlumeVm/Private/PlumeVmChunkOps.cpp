@@ -193,6 +193,8 @@ ErrorCode RunExternal(PlumeVmChunkContext& context, const uint16* words, uint32 
     fields.outputCount = decl.outputCount;
     fields.seed = context.seed;
     fields.site = site;
+    fields.randomCounters =
+        (decl.flags & PlumeVmExternalUsesRandomCounter) != 0 ? context.randomCounters : nullptr;
     PlumeVmExternalContext external;
     PlumeVmExternalContextAccess::Fill(external, fields);
     return bound.function(external);

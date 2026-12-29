@@ -19,7 +19,9 @@
 // 객체 없음·class 다름 PlumeUserPortParameterInvalid(detail 1·2), 쓰지 않는 시스템·이미터 원소의
 // 규칙 위반은 처리기 경고 PlumePortDefaultUnused(setting = 진단 종류 값)다. 렌더러 정보 포트가
 // 시스템 활성 slot 고른 판 밖 렌더러를 가리키면 PlumePortRendererOutsideSystem(detail = 근원 번호,
-// related = 시스템 — 09.14절 9.14.6)이다.
+// related = 시스템 — 09.14절 9.14.6)이다. 포트 로드 의존(PlumeDataPort::CollectLoadDependencies —
+// 09.20절 9.20.4)은 OpenForReference로 열어 Hard 의존 portLoadDependencies에 적는다: 열지 못하면
+// 그 진단(related = 그 에셋), 경로의 객체가 없으면 MissingDependency(related = 그 에셋)다.
 // 메시지 문구는 영어 로그로 남는다.
 //
 // 사용 예(호스트 — 명령 동안 처리기를 쥔다):
@@ -33,11 +35,12 @@ namespace rocks {
 // 처리기 정체성이다(버전 1: PU5h3b2 첫 판, 2: PU6b cutout 교환, 3: PU8c2 포트 객체 사본
 // portObjects — Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.6절, 4: PU8d2 포트
 // 이미터 의존으로 다시 컴파일 — 09.10-Pu8dPortRuntime.ko.md 9.10.8절, 5: PU8f5 포트 속성 읽기로
-// 다듬기를 막아 다시 컴파일 — 09.16-Pu8f5ParticleRead.ko.md 9.16.6절). 출력 배치가 바뀌면 버전을
+// 다듬기를 막아 다시 컴파일 — 09.16-Pu8f5ParticleRead.ko.md 9.16.6절, 6: PU8g3a 포트 로드 의존
+// portLoadDependencies — 09.20-Pu8g3StaticMeshPort.ko.md 9.20.4절). 출력 배치가 바뀌면 버전을
 // 올린다(컴파일러·형식 버전은 설정 키가 담는다 — PlumeSystemCookVersions).
 inline constexpr NuggetProcessorId PlumeSystemCookProcessorId{
     Guid{0x524f434b504c5359ull, 0x0000000000000001ull},
-    Guid{0x524f434b504c5356ull, 0x0000000000000005ull}};
+    Guid{0x524f434b504c5356ull, 0x0000000000000006ull}};
 
 class ROCKS_PLUMECOOK_API PlumeSystemCookProcessor final : public CookProcessor {
 public:

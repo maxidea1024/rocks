@@ -53,7 +53,8 @@ constexpr PlumePortArgument EchoOutputs[] = {
     {"value", "float", {"Plume.Fixture.Echo.Out", "Same value"}, {}, {}},
 };
 
-// GpuOnly·SystemOnly·EmitterOnly·EventOnly 출력이다(대상·역할 시험 — 09.8.11절).
+// GpuOnly·SystemOnly·EmitterOnly·EventOnly·Counter 출력이다(대상·역할 시험 — 09.8.11절, 행 난수
+// 카운터 시험 — 9.20.6절).
 constexpr PlumePortArgument StageOutputs[] = {
     {"result", "float", {"Plume.Fixture.Stage.Result", "Value"}, {}, {}},
 };
@@ -195,6 +196,16 @@ const PlumePortFunction FixtureFunctions[] = {
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
               PlumePortFunctionFlags::CompileTagGenerator},
+    {.name = "Counter",
+     .inputs = {},
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.Counter", "Returns the row random counter"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::UsesRandomCounter},
 };
 
 constexpr PlumePortArgument OtherOutputs[] = {
@@ -290,7 +301,8 @@ Result<bool> FixtureUpgrade(StringView function, uint32 from, PlumePortCallUpgra
 
 bool PlumeFixturePort::Equals(const PlumeDataPort& other) const noexcept {
     const auto& fixture = static_cast<const PlumeFixturePort&>(other);
-    return fixture.scale == scale && fixture.dependsOn.View() == dependsOn.View();
+    return fixture.scale == scale && fixture.dependsOn.View() == dependsOn.View() &&
+           fixture.loadAsset == loadAsset;
 }
 
 bool PlumeFixtureOtherPort::Equals(const PlumeDataPort& other) const noexcept {
@@ -313,6 +325,10 @@ Result<void> PlumeFixturePort::CopyToInternal(const PlumePortCopyTarget& target,
     (void)target;
     auto& fixture = static_cast<PlumeFixturePort&>(destination);
     fixture.scale = scale;
+    if (auto assigned = fixture.loadAsset.TryAssign(loadAsset); !assigned) {
+        return assigned;
+    }
+
     return fixture.dependsOn.TryAssign(dependsOn.View());
 }
 
@@ -327,6 +343,20 @@ Result<void> PlumeFixturePort::EmitterDependencies(Array<String>& out) const noe
     }
 
     return out.TryPushBack(Move(name));
+}
+
+Result<void>
+PlumeFixturePort::CollectLoadDependencies(Array<SoftObjectRef<Object>>& out) const noexcept {
+    if (loadAsset.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    SoftObjectRef<Object> value(out.GetAllocator());
+    if (auto assigned = value.TryAssign(loadAsset); !assigned) {
+        return assigned;
+    }
+
+    return out.TryPushBack(Move(value));
 }
 
 Result<void> PlumeFixtureOtherPort::CopyToInternal(const PlumePortCopyTarget& target,
