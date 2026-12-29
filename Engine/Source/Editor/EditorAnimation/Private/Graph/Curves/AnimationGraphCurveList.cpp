@@ -163,7 +163,8 @@ Result<void> AnimationGraphCurveList::BuildEmptyLabel() noexcept {
 // --- 보일 커브 ---
 
 bool AnimationGraphCurveList::Shows(const AnimationGraphCurve& curve) const noexcept {
-    const bool isActive = curve.isActive || curve.isOverridden;
+    // 노드의 커브를 보일 때는 덮은 것도 노드가 내야 Active다(28.7절).
+    const bool isActive = curve.isActive || (curve.isOverridden && !state_.IsShowingPose());
     return (!HasFilter(AnimationGraphCurveFilter::Active) || isActive) &&
            (!HasFilter(AnimationGraphCurveFilter::MorphTarget) || curve.isMorphTarget) &&
            (!HasFilter(AnimationGraphCurveFilter::Material) || curve.isMaterial) &&

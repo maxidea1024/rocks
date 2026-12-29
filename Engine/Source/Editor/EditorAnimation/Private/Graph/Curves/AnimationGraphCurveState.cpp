@@ -10,6 +10,12 @@
 #include "../Preview/AnimationGraphPreview.h"
 #include "../Preview/AnimationGraphPreviewCurves.h"
 #include "../Preview/AnimationGraphPreviewValues.h"
+#include "../Watch/AnimationGraphPoseReader.h"
+#include "../Watch/AnimationGraphPoseWatch.h"
+#include "../Watch/AnimationGraphPoseWatches.h"
+#include "../Watch/AnimationGraphPoseWatching.h"
+#include "../Watch/AnimationGraphPoseWatchState.h"
+#include "../Watch/AnimationGraphWatchedPose.h"
 
 #include <Animation/Skeleton.generated.h>
 #include <Animation/Skeleton.h>
@@ -47,7 +53,8 @@ bool HasCurve(Span<const CurveValue> curves, Name name) noexcept {
 
 AnimationGraphCurveState::AnimationGraphCurveState(Allocator& allocator) noexcept
     : allocator_(allocator), skeleton_(allocator), mesh_(allocator), emitted_(allocator),
-      readings_(allocator), curves_(allocator), indices_(allocator), serials_(allocator) {
+      poseEmitted_(allocator), readings_(allocator), curves_(allocator), indices_(allocator),
+      serials_(allocator) {
 }
 
 AnimationGraphCurveState::~AnimationGraphCurveState() noexcept = default;
@@ -57,7 +64,7 @@ Result<void> AnimationGraphCurveState::Start(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!args.preview || args.assets == nullptr || args.object.IsNull()) {
+    if (!args.preview || !args.watching || args.assets == nullptr || args.object.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -68,9 +75,11 @@ Result<void> AnimationGraphCurveState::Start(Args&& args) noexcept {
 
 void AnimationGraphCurveState::Stop() noexcept {
     args_ = {};
+    pose_ = {};
     skeleton_.Clear();
     mesh_.Clear();
     emitted_.Clear();
+    poseEmitted_.Clear();
     readings_.Clear();
     curves_.Clear();
     indices_.Clear();
@@ -85,6 +94,8 @@ AnimationGraphCurveState::Seen AnimationGraphCurveState::Look() const noexcept {
             .skeletonGeneration = package != nullptr ? package->generation : 0,
             .advances = args_.preview->AdvanceCount(),
             .overrides = args_.preview->Curves().Revision(),
+            .pose = pose_,
+            .poseRevision = IsShowingPose() ? args_.watching->Poses().PoseRevision() : 0,
             .isFollowing = args_.preview->IsFollowing()};
 }
 
@@ -93,7 +104,38 @@ bool AnimationGraphCurveState::NeedsUpdate() const noexcept {
 }
 
 bool AnimationGraphCurveState::CanOverride() const noexcept {
+    return CanRelease() && !IsShowingPose();
+}
+
+bool AnimationGraphCurveState::CanRelease() const noexcept {
     return args_.preview && !args_.preview->IsFollowing();
+}
+
+bool AnimationGraphCurveState::IsWatched(Guid node) const noexcept {
+    const AnimationGraphPoseWatch* const watch =
+        args_.watching ? args_.watching->Watches().Find(node) : nullptr;
+    return watch != nullptr && watch->isPresent;
+}
+
+void AnimationGraphCurveState::ShowPose(Guid node) noexcept {
+    if (pose_ == node || (!(node == Guid{}) && !IsWatched(node))) {
+        return;
+    }
+
+    pose_ = node;
+    poseEmitted_.Clear();
+    for (AnimationGraphCurve& curve : curves_) {
+        curve.isEmitted = false;
+    }
+
+    // 낸 적이 있는 커브가 달라져 줄도 달라진다.
+    isStale_ = true;
+}
+
+void AnimationGraphCurveState::DropLostPose() noexcept {
+    if (IsShowingPose() && !IsWatched(pose_)) {
+        ShowPose({});
+    }
 }
 
 const AnimationGraphCurve* AnimationGraphCurveState::Find(Name curve) const noexcept {
@@ -106,6 +148,7 @@ void AnimationGraphCurveState::Update() noexcept {
         return;
     }
 
+    DropLostPose();
     ReadSkeleton(Look());
     // 스켈레톤을 열었으면 세대가 달라졌다.
     seen_ = Look();
@@ -146,6 +189,7 @@ void AnimationGraphCurveState::ReadSkeleton(const Seen& now) noexcept {
 
     if (!(now.skeleton == seen_.skeleton)) {
         emitted_.Clear();
+        poseEmitted_.Clear();
         for (AnimationGraphCurve& curve : curves_) {
             curve.isEmitted = false;
         }
@@ -201,9 +245,33 @@ void AnimationGraphCurveState::ReadCharacter() noexcept {
                 read = ReadMesh(*shared, names, *documentNames);
             }
 
-            read = read ? ReadValues(mesh, names, *documentNames) : Move(read);
+            if (read && !IsShowingPose()) {
+                read = ReadValues(mesh, names, *documentNames);
+            }
+
             Warn(read, "be read");
         }));
+    if (IsShowingPose()) {
+        Warn(ReadPose(), "be read");
+    }
+}
+
+Result<void> AnimationGraphCurveState::ReadPose() noexcept {
+    const AnimationGraphWatchedPose* const pose = args_.watching->Poses().Find(pose_);
+    if (pose == nullptr || pose->state != AnimationGraphPoseWatchState::Captured) {
+        return Result<void>::Success();
+    }
+
+    // 이름은 이미 문서의 pool에 있다.
+    for (const CurveValue& curve : pose->curves.Values()) {
+        if (auto added = readings_.TryPushBack(
+                {.name = curve.name, .value = curve.value, .isAnimated = true});
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> AnimationGraphCurveState::ReadMesh(const SkinnedMeshShared& shared, NamePool& names,
@@ -284,13 +352,16 @@ Result<void> AnimationGraphCurveState::ReadValues(const SkeletalMeshComponent& m
 bool AnimationGraphCurveState::ShowValues() noexcept {
     const AnimationGraphPreviewCurves& overrides = args_.preview->Curves();
     const bool showsOverrides = !args_.preview->IsFollowing();
+    const bool isPose = IsShowingPose();
+    Array<Name>& emitted = isPose ? poseEmitted_ : emitted_;
     bool isComplete = true;
     for (AnimationGraphCurve& curve : curves_) {
         const Optional<float> given =
             showsOverrides ? overrides.Find(curve.name) : Optional<float>();
         curve.isActive = false;
         curve.isOverridden = given.HasValue();
-        curve.value = given.ValueOr(0.0f);
+        // 덮기는 재생이 끝난 커브의 것이다. 노드의 커브에는 노드의 값을 보인다.
+        curve.value = isPose ? 0.0f : given.ValueOr(0.0f);
         isComplete = isComplete && (curve.isListed || curve.isOverridden);
     }
 
@@ -307,7 +378,10 @@ bool AnimationGraphCurveState::ShowValues() noexcept {
         const bool isOwnOverride = showsOverrides && !reading.isAnimated;
         const bool isRemembered = isOwnSkeleton_ && !isOwnOverride;
         if (isRemembered && (curve == nullptr || !curve->isEmitted)) {
-            Warn(emitted_.TryPushBack(reading.name), "be remembered");
+            if (!emitted.Contains(reading.name)) {
+                Warn(emitted.TryPushBack(reading.name), "be remembered");
+            }
+
             isComplete = isComplete && curve != nullptr && curve->isListed;
         }
 
@@ -317,14 +391,15 @@ bool AnimationGraphCurveState::ShowValues() noexcept {
 
         curve->isActive = reading.isAnimated;
         curve->isEmitted = curve->isEmitted || isRemembered;
-        if (!curve->isOverridden && !isOwnOverride) {
+        if (isPose || (!curve->isOverridden && !isOwnOverride)) {
             curve->value = reading.value;
         }
     }
 
     for (AnimationGraphCurve& curve : curves_) {
-        curve.low = math::Min(curve.low, curve.value);
-        curve.high = math::Max(curve.high, curve.value);
+        // 노드의 값은 끌 수 없으므로 범위도 넓히지 않는다.
+        curve.low = isPose ? curve.low : math::Min(curve.low, curve.value);
+        curve.high = isPose ? curve.high : math::Max(curve.high, curve.value);
     }
 
     return isComplete;
@@ -388,7 +463,7 @@ Result<void> AnimationGraphCurveState::Rebuild() noexcept {
         }
     }
 
-    for (const Name name : emitted_) {
+    for (const Name name : IsShowingPose() ? poseEmitted_ : emitted_) {
         const auto curve = require(name);
         if (!curve) {
             return Result<void>::Failure(curve.Error());

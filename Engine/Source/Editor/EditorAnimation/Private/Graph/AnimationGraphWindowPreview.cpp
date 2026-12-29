@@ -115,6 +115,7 @@ Result<void> AnimationGraphWindow::BuildCurves(const AnimationGraphWindowArgs& a
     curves_ = Move(made.Value());
     return curves_->Initialize(
         {.preview = preview_,
+         .watching = watching_,
          .assets = assets_,
          .object = object_,
          .shaper = shaper_,
@@ -126,9 +127,11 @@ void AnimationGraphWindow::UpdateCurves() noexcept {
     const bool isOpen = docks_->IsOpenInGroup(AnimationGraphEditorCurvesTab);
     if (areCurvesOpen_ && !isOpen) {
         preview_->ReleaseCurves();
+        curves_->ShowOutput();
     }
 
     areCurvesOpen_ = isOpen;
+    curves_->DropLostPose();
     if (docks_->IsActiveInGroup(AnimationGraphEditorCurvesTab)) {
         curves_->Update();
     }

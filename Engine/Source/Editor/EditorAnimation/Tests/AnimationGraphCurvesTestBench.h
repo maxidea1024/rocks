@@ -27,6 +27,7 @@
 #include <UiFramework/Controls/SpinBox.h>
 #include <UiFramework/Lists/ListView.h>
 #include <WorldIntegration/Components/SkeletalMeshPoseView.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
 
 // 그래프 창의 Curves 탭 시험이 함께 쓰는 장면이다(Docs/Design/AnimationGraph 27.6절). 캐릭터의
 // 클립은 커브 m0을 늘 ClipWeight로 낸다. 메시에는 morph 커브 Smile과 머티리얼 커브 Tint가 있고,
@@ -38,6 +39,25 @@ struct CurvesBench : TargetBench {
     // 끌기로 보는 거리(5px)를 넘긴다.
     static constexpr float DragStart = 8.0f;
     static constexpr float DragLength = 60.0f;
+
+    // LOD에 morph가 없는 메시로 바꾼다. m0은 클립에만 있다.
+    bool LoadBareMesh() noexcept {
+        const auto bare = MakeLoadedMesh();
+        if (!bare) {
+            return false;
+        }
+
+        // 방금 만든 자료라 아직 아무도 읽지 않는다.
+        for (SkinnedMeshLodInfo& lod : const_cast<SkinnedMeshShared&>(*bare).lods) {
+            lod.morphTargets.Clear();
+            lod.morphDriven.Clear();
+        }
+
+        return With([&](SkeletalMeshComponent& mesh) noexcept {
+                   return mesh.ApplyLoadedSkinnedMesh(mesh.GetSkinnedAsset().asset, bare).IsOk();
+               }) &&
+               Step() && Step();
+    }
 
     // 클립을 재생하는 창의 Curves 탭을 보인다.
     bool OpenCurves() noexcept {

@@ -7,8 +7,10 @@
 #include "../../EditorAnimationLog.h"
 #include "../Preview/AnimationGraphPreview.h"
 #include "../Preview/AnimationGraphPreviewCurves.h"
+#include "../Watch/AnimationGraphPoseWatching.h"
 #include "AnimationGraphCurveFilter.h"
 #include "AnimationGraphCurveList.h"
+#include "AnimationGraphCurveSourceCombo.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -72,10 +74,13 @@ Result<void> AnimationGraphCurvesPanel::Initialize(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Result<void> ready =
-        state_.Start({.preview = args.preview, .assets = args.assets, .object = args.object});
+    Result<void> ready = state_.Start({.preview = args.preview,
+                                       .watching = args.watching,
+                                       .assets = args.assets,
+                                       .object = args.object});
     ready = ready ? BuildList(args) : Move(ready);
     ready = ready ? BuildSearch(args) : Move(ready);
+    ready = ready ? BuildSource(args) : Move(ready);
     ready = ready ? BuildClearButton(args) : Move(ready);
     ready = ready ? BuildFilters(args) : Move(ready);
     return ready ? BuildColumn() : Move(ready);
@@ -106,6 +111,17 @@ Result<void> AnimationGraphCurvesPanel::BuildSearch(const Args& args) noexcept {
              Delegate<void(StringView)>::CreateLambda([this](StringView text) noexcept {
                  animation_graph_curves_panel::WarnPanel(list_->SetSearchText(text), "be searched");
              })});
+}
+
+Result<void> AnimationGraphCurvesPanel::BuildSource(const Args& args) noexcept {
+    auto source = SharedPtr<AnimationGraphCurveSourceCombo>::TryMake(allocator_, allocator_, state_,
+                                                                     args.watching, args.shaper);
+    if (!source) {
+        return Result<void>::Failure(source.Error());
+    }
+
+    source_ = Move(source.Value());
+    return source_->Initialize();
 }
 
 Result<void> AnimationGraphCurvesPanel::BuildClearButton(const Args& args) noexcept {
@@ -179,6 +195,9 @@ Result<void> AnimationGraphCurvesPanel::BuildColumn() noexcept {
                                           .after = PartGap,
                                           .alignment = ui::StackAlignment::Center});
     ready = ready ? top.Value()->TryAddSlot(
+                        source_, {.after = PartGap, .alignment = ui::StackAlignment::Center})
+                  : Move(ready);
+    ready = ready ? top.Value()->TryAddSlot(
                         clear_, {.after = PartGap, .alignment = ui::StackAlignment::Center})
                   : Move(ready);
     ready = ready ? column.Value()->TryAddSlot(top.Value(), {.before = PartGap, .after = PartGap})
@@ -198,7 +217,7 @@ Result<void> AnimationGraphCurvesPanel::BuildColumn() noexcept {
 // --- 갱신 ---
 
 bool AnimationGraphCurvesPanel::NeedsUpdate() const noexcept {
-    return state_.NeedsUpdate();
+    return state_.NeedsUpdate() || source_->NeedsSync();
 }
 
 void AnimationGraphCurvesPanel::Update() noexcept {
@@ -206,11 +225,24 @@ void AnimationGraphCurvesPanel::Update() noexcept {
         state_.Update();
         list_->Sync();
     }
+
+    if (source_->NeedsSync()) {
+        source_->Sync();
+    }
+}
+
+void AnimationGraphCurvesPanel::ShowOutput() noexcept {
+    state_.ShowPose({});
+}
+
+void AnimationGraphCurvesPanel::DropLostPose() noexcept {
+    state_.DropLostPose();
 }
 
 void AnimationGraphCurvesPanel::Release() noexcept {
     if (state_.Preview() != nullptr) {
         state_.Stop();
+        source_->Release();
         list_->Sync();
     }
 }
@@ -222,7 +254,7 @@ void AnimationGraphCurvesPanel::ApplyFilters() noexcept {
 }
 
 bool AnimationGraphCurvesPanel::CanClear() const noexcept {
-    return state_.CanOverride() && !state_.Preview()->Curves().IsEmpty();
+    return state_.CanRelease() && !state_.Preview()->Curves().IsEmpty();
 }
 
 // --- 부품과 배치 ---
@@ -237,6 +269,10 @@ ui::SearchBox* AnimationGraphCurvesPanel::Search() const noexcept {
 
 ui::FilterBar* AnimationGraphCurvesPanel::Filters() const noexcept {
     return filters_.Get();
+}
+
+AnimationGraphCurveSourceCombo* AnimationGraphCurvesPanel::Source() const noexcept {
+    return source_.Get();
 }
 
 ui::ActionButton* AnimationGraphCurvesPanel::ClearButton() const noexcept {

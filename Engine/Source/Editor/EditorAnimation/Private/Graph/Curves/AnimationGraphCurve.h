@@ -22,9 +22,9 @@ struct AnimationGraphCurve {
     bool isMaterial = false;
     // 덮지 않아도 목록에 있을 커브인지다.
     bool isListed = false;
-    // 창이 사는 동안 캐릭터가 낸 적이 있는지다.
+    // 보이는 것(캐릭터의 결과나 고른 노드의 자세)이 낸 적이 있는지다.
     bool isEmitted = false;
-    // 캐릭터가 지금 내는지다. 덮은 것은 세지 않는다.
+    // 보이는 것이 지금 내는지다. 덮은 것은 세지 않는다.
     bool isActive = false;
     // 이 창에서 값을 정하는지다. 다른 캐릭터를 따라 하는 동안에는 거짓이다.
     bool isOverridden = false;

@@ -38,25 +38,6 @@ bool IsVisible(const ui::Element* element) noexcept {
     return element != nullptr && element->GetVisibility() == ui::Visibility::Visible;
 }
 
-// LOD에 morph가 없는 메시로 바꾼다. m0은 클립에만 있다.
-bool LoadBareMesh(CurvesBench& bench) noexcept {
-    const auto bare = bench.MakeLoadedMesh();
-    if (!bare) {
-        return false;
-    }
-
-    // 방금 만든 자료라 아직 아무도 읽지 않는다.
-    for (SkinnedMeshLodInfo& lod : const_cast<SkinnedMeshShared&>(*bare).lods) {
-        lod.morphTargets.Clear();
-        lod.morphDriven.Clear();
-    }
-
-    return bench.With([&](SkeletalMeshComponent& mesh) noexcept {
-        return mesh.ApplyLoadedSkinnedMesh(mesh.GetSkinnedAsset().asset, bare).IsOk();
-    }) && bench.Step() &&
-           bench.Step();
-}
-
 bool UseOtherSkeleton(CurvesBench& bench) noexcept {
     return bench.EditGraph("skeleton",
                            [&](AnimationGraph& graph, ObjectHandle object) noexcept {
@@ -186,7 +167,7 @@ TEST(EditorAnimation_CurvesActiveKeepsOverrides) {
 // 낸 적이 있는 커브는 그만 내도 남고, 스켈레톤을 바꾸면 사라진다.
 TEST(EditorAnimation_CurvesRememberEmitted) {
     CurvesBench bench;
-    REQUIRE(bench.OpenCurves() && bench.ShowAll() && LoadBareMesh(bench));
+    REQUIRE(bench.OpenCurves() && bench.ShowAll() && bench.LoadBareMesh());
     CHECK(bench.Lists({"Blink", "m0", "Smile", "Tint"}));
 
     const SoftObjectRef<AnimationGraph> none(bench.screen.allocator);
@@ -205,7 +186,7 @@ TEST(EditorAnimation_CurvesRememberEmitted) {
 // 스켈레톤을 바꾼 뒤에도 앞의 메시가 아직 돌고 있다. 그것이 내는 커브는 새 목록에 남지 않는다.
 TEST(EditorAnimation_CurvesForgetTheOldSkeleton) {
     CurvesBench bench;
-    REQUIRE(bench.OpenCurves() && bench.ShowAll() && LoadBareMesh(bench));
+    REQUIRE(bench.OpenCurves() && bench.ShowAll() && bench.LoadBareMesh());
     REQUIRE(bench.Curve("m0") != nullptr && bench.Curve("m0")->isEmitted);
     REQUIRE(UseOtherSkeleton(bench));
     CHECK(bench.Curve("m0") == nullptr);
