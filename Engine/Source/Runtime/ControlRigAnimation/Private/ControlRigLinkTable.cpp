@@ -334,6 +334,11 @@ ControlRigLinkState ControlRigLinkTable::Find(World& world, ObjectHandle self,
         FindLinkTarget(world, self, TargetOf(link), nameText_, slot.component);
     if (slot.component != before) {
         slot.instance = {};
+        // 출력의 바탕은 옛 대상의 것이다. 입력의 바탕은 rig 요소의 것이라 그대로다.
+        if (isOutput) {
+            slot.base = {};
+            slot.curveBase = {};
+        }
     }
 
     if (state == ControlRigLinkState::Linked && slot.usesPose) {

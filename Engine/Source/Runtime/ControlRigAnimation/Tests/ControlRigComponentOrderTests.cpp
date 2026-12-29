@@ -319,7 +319,7 @@ TEST(ControlRigComponentOrder_AnIntervalKeepsTheState) {
     lastCount = 0;
     lastSeconds = 0.0;
     RigNodeType count =
-        rig_test::ExecutionNode("Test.Count", ComponentScene::ActionPins,
+        rig_test::ExecutionNode("Test.IntervalCount", ComponentScene::ActionPins,
                                 [](RigExecutionContext& context, const void*,
                                    Span<const RigValueView>, Span<const RigValueSlot>) noexcept {
                                     ++runs;
@@ -332,7 +332,7 @@ TEST(ControlRigComponentOrder_AnIntervalKeepsTheState) {
     REQUIRE(scene.nodes.Register(count, ModuleLease()));
     (void)scene.Bone("arm", NoElement, At(0.0, 0.0, 0.0));
     scene.tables.Event(RigEvent::Forward);
-    (void)scene.tables.Call("Test.Count", scene.tables.Constant(RigValueType::Int, 0));
+    (void)scene.tables.Call("Test.IntervalCount", scene.tables.Constant(RigValueType::Int, 0));
     (void)scene.tables.Emit(RigOpcode::End);
     REQUIRE(scene.Start());
     REQUIRE(scene.world->SetTickInterval(scene.component, 1.0));
@@ -380,6 +380,8 @@ TEST(ControlRigComponentOrder_LeavesASimulatingBodyAlone) {
     simulate(false);
     scene.Step();
     CHECK(scene.State(0) == ControlRigLinkState::Linked);
+    // 옮긴 프레임의 속도가 남지 않게 한 프레임 더 둔다.
+    scene.Step();
     CHECK(NearTransform(scene.Place(box), At(0.0, 0.0, 700.0)));
     simulate(true);
     scene.Step(4);
