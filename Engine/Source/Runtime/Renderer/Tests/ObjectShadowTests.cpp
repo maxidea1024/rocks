@@ -450,6 +450,36 @@ TEST(ObjectShadow_SetupAndShaderData) {
     CHECK(data[6].x == -3.0f);
 }
 
+// 받는 물체를 그리지 않는 preshadow는 깊이 bias와 전이 폭이 없다. 있으면 물체의 광원 쪽 끝이 그늘
+// 속에서도 해를 받는다. 해상도를 낮춘 뒤 bias를 다시 구해도 0이다.
+TEST(ObjectShadow_PreshadowHasNoBias) {
+    const ShadowSettings settings;
+    const RenderLightDesc sun = Sun();
+    render::LocalShadowResolution resolution;
+    resolution.innerResolution = 64;
+    resolution.fadeAlpha = 0.5f;
+    const Vec3d center(400.0, -20.0, 60.0);
+    ShadowViewSetup own =
+        render::MakeObjectShadow(sun, 3, 2, 17, center, 100.0, resolution, false, settings);
+    ShadowViewSetup setup =
+        render::MakePreshadow(sun, 3, 2, 17, center, 100.0, resolution, settings);
+    CHECK(setup.kind == ShadowViewKind::Object && setup.casterRow == 17 && setup.lightRow == 3);
+    CHECK(setup.casters == render::ShadowCasterSet::Baked && setup.forMaskedViews);
+    CHECK(!setup.selfShadowOnly && setup.fadeAlpha == 0.5f && setup.innerResolution == 64);
+    CHECK(own.depthBias > 0.0f && own.slopeBias > 0.0f);
+    CHECK(setup.depthBias == 0.0f && setup.slopeBias == 0.0f);
+
+    own.innerResolution = 8;
+    setup.innerResolution = 8;
+    render::ApplyShadowResolution(sun, settings, own);
+    render::ApplyShadowResolution(sun, settings, setup);
+    CHECK(own.depthBias > 0.0f);
+    CHECK(setup.depthBias == 0.0f && setup.slopeBias == 0.0f);
+
+    CHECK(Near(render::ShadowTransitionScale(setup, sun, settings), 1.0e5));
+    CHECK(render::ShadowTransitionScale(own, sun, settings) < 1.0e3);
+}
+
 // 받는 거리는 max(반지름 × 배율, 하한)이다. 거리가 물체 길이보다 짧으면 물체 뒤끝에서 자른다.
 TEST(ObjectShadow_CastDistanceFade) {
     ShadowSettings settings;

@@ -223,11 +223,9 @@ Result<void> Renderer::AddObjectShadows(const RenderScene& scene, usize firstVie
             continue;
         }
 
-        ShadowViewSetup preshadow =
-            MakeObjectShadow(sun, lightRow, number, object.row, bounds.origin, bounds.sphereRadius,
-                             received, false, shadowSettings_);
-        preshadow.casters = ShadowCasterSet::Baked;
-        preshadow.forMaskedViews = true;
+        const ShadowViewSetup preshadow =
+            MakePreshadow(sun, lightRow, number, object.row, bounds.origin, bounds.sphereRadius,
+                          received, shadowSettings_);
         if (auto pushed = PushShadowView(preshadow, firstView); !pushed) {
             return pushed;
         }
