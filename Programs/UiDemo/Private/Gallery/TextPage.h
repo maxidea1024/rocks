@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FontAssetSample.h"
 #include "GalleryParts.h"
 #include "RichText/GalleryRichTextSamples.h"
 
@@ -9,8 +10,9 @@
 // [typeface·크기][견본]이다.
 namespace rocks::ui::gallery {
 
-// richText는 RICH TEXT 묶음 견본을 받는다(self-test 접근자 — 27.13절).
-Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context,
-                                         GalleryRichTextSamples& richText) noexcept;
+// richText는 RICH TEXT 묶음 견본을 받는다(self-test 접근자 — 27.13절). fontAsset은 FONT ASSET
+// 묶음 견본을 받는다(Docs/Design/Font 14.7절).
+Result<SharedPtr<Element>> BuildTextPage(GalleryContext& context, GalleryRichTextSamples& richText,
+                                         FontAssetSample& fontAsset) noexcept;
 
 } // namespace rocks::ui::gallery

@@ -1,5 +1,6 @@
 #include <UiSampleContent/SampleContentWriter.h>
 
+#include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -284,6 +285,25 @@ Result<ObjectHandle> SampleContentWriter::OpenAsset(AssetId id) noexcept {
     }
 
     return set.Registry().FindChild(set.Access(), package.Value(), StringView());
+}
+
+Result<int32>
+SampleContentWriter::ImportFile(const SampleContentAsset& asset, StringView source,
+                                StringView importer,
+                                Span<const reflection_text::TextAssignment> settings) noexcept {
+    const AssetImportSourceInput sources[] = {{DefaultImportSourceRole, source}};
+    AssetImportResult result(*allocator_);
+    AssetDiagnostic diagnostic;
+    auto imported = session_->service->Import(
+        session_->lock, asset.path, sources, importer, settings, session_->diagnostics, result,
+        &session_->warnings, &diagnostic, AssetImportIds{asset.id, {}});
+    if (auto warned = FlushWarnings(); !warned) {
+        return warned;
+    }
+
+    return imported ? Result<int32>::Success(0)
+                    : WriteFailure(*output_, *allocator_, command_, asset.path,
+                                   session_->diagnostics, diagnostic, imported.Error());
 }
 
 Result<int32> SampleContentWriter::FlushWarnings() noexcept {

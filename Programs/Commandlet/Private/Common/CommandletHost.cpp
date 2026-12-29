@@ -44,6 +44,7 @@
 #include <UiAssetTools/UiValidateCommandlet.h>
 #include <UiConversationSampleTools/ConversationSampleContentCommandlet.h>
 #include <UiInventorySampleTools/InventorySampleContentCommandlet.h>
+#include <UiSampleContent/GalleryContentCommandlet.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <GltfImporter/GltfImporterSet.h>
 #include <UsdImporter/UsdImporterSet.h>
@@ -479,6 +480,13 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({"ui-sample-content", "Write the Sandbox HUD widget asset and save it.",
                            &RunUiSampleContentCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({UiGalleryContentCommandName,
+                                    "Write the font sample assets of the UiDemo gallery.",
+                                    &RunUiGalleryContentCommand, &assetContext});
     if (!registered) {
         return 1;
     }

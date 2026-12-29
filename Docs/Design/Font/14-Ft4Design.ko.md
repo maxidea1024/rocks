@@ -152,7 +152,7 @@ FontFace의 원본이 바뀌면 그것을 가리키는 Font도 다시 검사해�
 
 ### 14.7 UiDemo(FT4e)
 
-1. `GalleryContent`에 글꼴 셋을 임포트한다. 원본은 저장소에 있는 파일을 엔진 원본 루트로 가리키고 복사하지 않는다. 임포트 명령은 `createFont=No`로 부르고 조합 글꼴은 하나만 만든다. `Config/CookSettings.json5`의 `alwaysCook`에 `/Game/Fonts/`를 더한다. 참조하는 에셋이 없어 그러지 않으면 쿠킹에서 빠진다.
+1. `GalleryContent`에 글꼴 셋을 임포트하고 조합 글꼴 하나를 만든다. 원본은 저장소에 있는 파일을 엔진 원본 루트로 가리키고 복사하지 않는다. 보조 typeface는 Font 패키지 안의 객체라 `asset-new`·`asset-set`으로 만들 수 없다. 그래서 다른 견본처럼 명령 하나가 넷을 고정 id로 쓴다: `ui-gallery-content [--project=<dir>] [--replace] [--wait=<초>]`(UiSampleContent 모듈, 잠금·휴지통·되돌리기는 `RunSampleContentCommand`). 임포트는 `createFont=No`다. `Config/CookSettings.json5`의 `alwaysCook`에 `/Game/Fonts/`를 더한다. 참조하는 에셋이 없어 그러지 않으면 쿠킹에서 빠진다.
 
 | 에셋 | 원본 | 로딩 |
 |---|---|---|
@@ -161,9 +161,9 @@ FontFace의 원본이 바뀌면 그것을 가리키는 Font도 다시 검사해�
 | `/Game/Fonts/RobotoArabic` | TestFontGenerated의 `ttc` | Inline |
 
 2. 조합 글꼴 `/Game/Fonts/GalleryFont`: 기본은 RobotoCondensed, 한글 구간은 NanumGothic, 아랍 구간은 ttc의 두 번째 face다. 라틴은 좁은 굵은 기울임이고 한글은 굵기가 달라 기본 UI 글꼴과 눈으로 구별된다. 아랍 face는 기본 UI 글꼴의 것과 자료가 같아 눈으로는 구별되지 않는다. 그래서 self-test가 face의 출처를 본다.
-3. `GalleryMaterials`가 `UiAssetFonts`를 만들어 창의 `FontText`에 단다. `Tick`과 `SettleAssets`가 글꼴 읽기도 기다린다. 쿠킹이 없으면 지금처럼 그 줄을 빼고 안내 글을 둔다.
+3. `GalleryMaterials`가 `UiAssetFonts`를 만들어 창의 `FontText`에 단다. Font 에셋은 텍스처처럼 미리 읽어 둔다(캡처가 시간에 기대지 않게). `Tick`과 `SettleAssets`가 글꼴 갱신도 기다린다. 쿠킹이 없으면 지금처럼 그 줄을 빼고 안내 글을 둔다. 새 판이 준비되면 창 묶음은 스스로 다시 셰이핑하고, 창 없이 그리는 캡처는 `FontText::BeginFrame`과 `Application::InvalidateTextShaping`을 직접 부른다.
 4. 갤러리 Text 탭에 "Font Asset" 줄을 둔다: 라틴·한글·아랍을 섞은 글, 두 크기, 외곽선 하나.
-5. self-test: 세 문자의 face가 모두 에셋의 것인지, 라틴과 한글의 폭이 기본 글꼴과 다른지, 쿠킹의 배치(패키지·sidecar)가 로딩 방식과 맞는지 본다.
+5. self-test: 세 문자의 family·style이 에셋의 것인지, 레이블의 글리프가 기본 글꼴의 face를 하나도 쓰지 않는지, 라틴의 폭이 기본 글꼴과 다른지, 쿠킹의 배치(패키지·sidecar)가 로딩 방식과 맞는지 본다. 한글의 폭은 보지 않는다. NanumGothic은 Regular와 ExtraBold의 한글 폭이 같다(0.94 em).
 
 ### 14.8 쿠킹 geometry(FT4f)
 
@@ -200,4 +200,4 @@ FT4f는 FT4e 다음에 한다. FT7을 막지 않는다.
 - **FT4b**: 확장자 넷과 내용 판정, 어긋난 확장자의 경고, 잘린 파일을 byte마다, WOFF 거부, 글꼴이 아닌 파일, 검사 함수 없음, 다른 스레드의 검사, face의 offset이 큰 collection, 옵션 셋, `entryPerSubFace`의 이름 겹침, 재임포트가 설정과 Font를 건드리지 않음(지운 Font가 되살아나지 않음), face 수 줄어듦, 손상된 새 원본이면 기존 에셋 그대로, 검사 중 할당 실패는 손상이 아니라 `OutOfMemory`.
 - **FT4c**: 로딩 방식 셋의 배치와 압축 여부, 쿠킹 → 로드 → 글자 재기, 서버 쿠킹의 빈 참조와 로드, 검사의 거부와 로그, 번호 초과와 `subFaceCount` 0·불일치, 준비 스레드에서 쿠킹, 실패 뒤 에디터 객체 그대로, 두 번 쿠킹의 byte 같음, FontFace가 바뀌면 Font를 다시 쿠킹.
 - **FT4d**: 창의 칸과 처음 값, 안내 글, 나머지에도 적용(다른 임포터가 섞임, 단일 뒤의 collection은 다시 물음, 고른 No가 뒤 파일에 적용됨, 끄면 다시 물음, 후보에 없는 값, 중간 취소, 다음 임포트에 남지 않음), 새 Font, 열린 패키지가 가리키는 주 출력의 재임포트(값·옵션·실행 취소·저장하지 않은 편집·끌기 중 거부, 편집 기반이 없으면 지금처럼 거부).
-- **FT4e**: 14.7절 5항과 스냅샷 직접 확인.
+- **FT4e**: `ui-gallery-content`(에셋 넷과 임포트 기록, 로딩 방식, 조합 글꼴의 구간과 하위 face 번호, 다시 부르면 거부, `--replace`, 원본이 없을 때의 되돌리기), 14.7절 5항과 스냅샷 직접 확인.

@@ -9,11 +9,12 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistry.h>
+#include <ReflectionText/TextAssignments.h>
 
 // 고정 id 견본 에셋을 쓰는 명령의 공용 도구다(Docs/Design/UiToolkit/53-Ut6Completion/
 // 53.07-Uh3Design.ko.md 53.7.5절 6항 c). 명령은 에셋 표(경로·id·쓰기 함수)만 주고, 인수 읽기·쓰기
-// 잠금·경로 검사·휴지통·되돌리기·출력은 RunSampleContentCommand가 맡는다. ui-sample-content와
-// 플러그인 명령 ui-inventory-content가 쓴다.
+// 잠금·경로 검사·휴지통·되돌리기·출력은 RunSampleContentCommand가 맡는다. ui-sample-content,
+// ui-gallery-content와 플러그인 명령 ui-inventory-content 등이 쓴다.
 //
 // 사용 예(명령 하나):
 //   Result<int32> WriteUseAction(SampleContentWriter& writer,
@@ -96,6 +97,13 @@ public:
         const ObjectHandle object = CreatePackage(asset, type, what, failure);
         return object.IsNull() ? Move(failure) : SavePackage(asset, what, build(object));
     }
+
+    // 원본 파일 source(절대 OS 경로)를 importer로 asset의 경로와 id에 임포트해 저장한다. settings는
+    // 임포트 옵션과 주 출력의 속성이다(AssetService::Import의 assignments). 0이면 성공이고,
+    // 실패하면 줄을 쓰고 1이다(파일은 생기지 않는다). 오류: 할당·출력 쓰기 실패.
+    Result<int32> ImportFile(const SampleContentAsset& asset, StringView source,
+                             StringView importer,
+                             Span<const reflection_text::TextAssignment> settings) noexcept;
 
     // session.warnings를 줄로 쓰고 비운다(0). 오류: 출력 쓰기·할당 실패.
     Result<int32> FlushWarnings() noexcept;

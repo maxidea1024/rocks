@@ -851,6 +851,18 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
+    // Text 탭의 글꼴 에셋 견본이 쓰는 소스다(Docs/Design/Font 14.7절). 갤러리 창이 부서진 뒤 뗀다.
+    if (galleryMaterials.IsLoaded()) {
+        if (auto attached = galleryMaterials.AttachFonts(font); !attached) {
+            Log::Error(LogUiDemo, "The gallery font assets could not be attached ({Error})",
+                       ErrorCodeName(attached.Error()));
+            return 6;
+        }
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        galleryMaterials.DetachFonts();
+    };
     gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
                                    logSink.Value(), config, &remoteImages,
                                    galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr);
