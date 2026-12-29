@@ -206,6 +206,33 @@ public:
                use->texelFactor > factor * 0.9999f && use->texelFactor < factor * 1.0001f;
     }
 
+    // 가상 텍스처의 페이지에 그리는 사용자(쓰임이 모두 FixedSize)의 살아 있는 번호다. 없으면
+    // LiveCount()다.
+    usize PageUser() const noexcept {
+        const usize count = LiveCount();
+        for (usize index = 0; index < count; ++index) {
+            const User& user = *Live(index);
+            usize fixed = 0;
+            for (const TextureUse& use : user.uses) {
+                fixed += use.kind == TextureUseKind::FixedSize ? 1u : 0u;
+            }
+
+            CHECK(fixed == 0 || fixed == user.uses.Size());
+            if (fixed != 0) {
+                return index;
+            }
+        }
+
+        return count;
+    }
+
+    // 페이지의 사용자가 texture를 texels 크기로 쓰는가다.
+    bool Fixes(AssetId texture, double texels) const noexcept {
+        const TextureUse* use = UseOf(texture, PageUser());
+        return use != nullptr && use->kind == TextureUseKind::FixedSize &&
+               math::Abs(static_cast<double>(use->texelFactor) - texels) <= texels * 1.0e-4;
+    }
+
     void ClearCounts() noexcept {
         adds = sets = moves = removes = asks = 0;
     }

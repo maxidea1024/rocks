@@ -707,6 +707,7 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.volumetricCloud = render::VolumetricCloudSettingsFromCVars();
         // 그 밖의 실행 중 렌더러 설정(그림자·안개·SSR 등 — Renderer 53.1절 FU1)도 같이 싣는다.
         packet.system = render::RendererSystemSettingsFromCVars();
+        scenes_->SetVirtualTextureTileSettings(packet.system.virtualTexture.TileSettings());
         UpdateHdrOutput();
         contentReadyThisFrame_ = false;
         RenderSceneFrame frame;

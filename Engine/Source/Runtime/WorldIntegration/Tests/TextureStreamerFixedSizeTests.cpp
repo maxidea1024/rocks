@@ -8,7 +8,7 @@
 using namespace rocks;
 using namespace rocks::texture_streamer_test;
 
-namespace texture_streamer_fixed_size_tests_file {
+namespace rocks::texture_streamer_fixed_size_tests_file {
 
 constexpr TextureUserId NoPicture{};
 constexpr float EveryMip = NumericLimits<float>::Max();
@@ -65,9 +65,9 @@ struct Picture {
     uint64 seen = 0;
 };
 
-} // namespace texture_streamer_fixed_size_tests_file
+} // namespace rocks::texture_streamer_fixed_size_tests_file
 
-using namespace texture_streamer_fixed_size_tests_file;
+using namespace rocks::texture_streamer_fixed_size_tests_file;
 
 // 관찰 지점이나 거리와 상관없이 적은 크기만큼 올라온다. assetScale을 곱하지 않는다.
 TEST(TextureStreamer_FixedSizeNeedsItsTexels) {

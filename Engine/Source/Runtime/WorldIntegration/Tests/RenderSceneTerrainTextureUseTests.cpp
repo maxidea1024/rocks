@@ -2,6 +2,7 @@
 #include "TextureUseTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Material/EngineMaterialIds.h>
 #include <RenderData/RenderTerrainDesc.h>
 #include <TestSupport/Test.h>
@@ -10,7 +11,8 @@
 
 // 지형 component가 텍스처를 쓰는 크기를 적는 규칙의 시험이다(Docs/Design/TextureStreaming 5.10.6절
 // TS3f1): 칸의 길이로 재는 UV 0, 재지 않는 채널, 값 교체, 머티리얼을 기다리는 동안과 실패,
-// 머티리얼의 새 판, 지우기와 연결 해제, 기록 실패, 머티리얼을 바꿀 때 새 텍스처를 기다리기.
+// 머티리얼의 새 판, 지우기와 연결 해제, 기록 실패, 머티리얼을 바꿀 때 새 텍스처를 기다리기, 가상
+// 텍스처의 페이지에 그리는 크기와 다시 그리기.
 namespace rocks::test {
 
 namespace render_scene_terrain_texture_use_tests_file {
@@ -28,6 +30,9 @@ constexpr AssetId RockTexture{Guid{0x5254545500000000ull, 4}};
 constexpr AssetId TerrainDefaultTexture{Guid{0x5254545500000000ull, 5}};
 // 새 텍스처를 기다리는 프레임 수다(RenderSceneTextureUses.cpp의 MaxTextureWaitFrames).
 constexpr uint32 TerrainWaitFrames = 120;
+constexpr AssetId TerrainGround{Guid{0x5254545500000000ull, 6}};
+// 칸이 100 cm인 지형을 200 m 볼륨의 256 × 256 타일에 그리는 크기다.
+constexpr double TerrainPageSize = 100.0 / (20000.0 / 65536.0);
 
 struct TerrainUseRig : TextureUseRig {
     bool Open() noexcept {
@@ -67,6 +72,8 @@ struct TerrainUseRig : TextureUseRig {
         desc.heightmap = render::RenderTextureRef{heightmap};
         desc.lodToMaterial = Lods;
         desc.lastLodIndex = 1;
+        desc.virtualTexture.textures =
+            Span<const render::RenderVirtualTextureId>(ground, paints ? 1 : 0);
         return desc;
     }
 
@@ -91,6 +98,9 @@ struct TerrainUseRig : TextureUseRig {
         const render::SceneChangeList& changes = frame.packets[0].changes;
         adds = changes.terrainAdds.Size();
         updates = changes.terrainUpdates.Size();
+        redrawsOnly = updates != 0 && changes.terrainUpdates[0].onlyVirtualTextureEdit;
+        edit = updates != 0 ? changes.terrainUpdates[0].desc.virtualTextureEdit
+                            : render::RenderTerrainVirtualTextureEdit{};
         pendingLoads = changes.pendingLoads;
         connection->Commit(accepted);
         return Settle();
@@ -104,6 +114,25 @@ struct TerrainUseRig : TextureUseRig {
 
         recorded.settled = false;
         return Update(Values(Vec2d(100.0, 100.0)), rock);
+    }
+
+    // 지형이 TerrainGround에도 그리게 하고 그것을 담는 볼륨을 넣는다. 볼륨은 X축으로 tilt
+    // 라디안만큼 기운다.
+    bool Paint(double tilt = 0.0) noexcept {
+        paints = true;
+        render::RenderVirtualTextureVolumeDesc desc;
+        desc.texture = ground[0];
+        desc.localToWorld.scale = Vec3d(20000.0, 20000.0, 20000.0);
+        desc.localToWorld.rotation = Quatd::FromUnitAxisAngle(Vec3d(1.0, 0.0, 0.0), tilt);
+        desc.order = scene->NextVirtualTextureVolumeOrder();
+        auto added = scene->AddVirtualTextureVolume(desc);
+        volume = added ? added.Value() : render::RenderVirtualTextureVolumeId{};
+        return !volume.IsNull();
+    }
+
+    // 고친 곳이 component 전체인가다.
+    bool RedrawsAll() const noexcept {
+        return updates == 1 && edit.min == IntVec2(0, 0) && edit.max == IntVec2(3, 3);
     }
 
     // 한 프레임을 보내고, 기록자를 한 번도 부르지 않았는가다.
@@ -131,6 +160,13 @@ struct TerrainUseRig : TextureUseRig {
     usize adds = 0;
     usize updates = 0;
     uint32 pendingLoads = 0;
+    // 마지막 값 교체의 것이다.
+    bool redrawsOnly = false;
+    render::RenderTerrainVirtualTextureEdit edit;
+    const render::RenderVirtualTextureId ground[1] = {
+        render::RenderVirtualTextureId{TerrainGround}};
+    bool paints = false;
+    render::RenderVirtualTextureVolumeId volume;
 };
 
 } // namespace render_scene_terrain_texture_use_tests_file
@@ -430,6 +466,104 @@ TEST(WorldIntegration_TerrainTextureWaitRevert) {
     REQUIRE(rig.recorded.LiveCount() == 2);
     rig.terrain->RemoveComponent(rig.component);
     CHECK(rig.recorded.LiveCount() == 0);
+}
+
+// 페이지의 크기는 칸의 길이를 볼륨의 texel로 나눈 것이다. 볼륨이 기울면 texel이 수평으로 더 짧은
+// 길이를 덮으므로 커지고, 수직이면 모든 mip이다.
+TEST(WorldIntegration_TerrainPageTexturesFollowVolumes) {
+    constexpr double Third = math::Pi<double> / 3.0;
+    for (const double tilt : {0.0, Third}) {
+        TerrainUseRig rig;
+        REQUIRE(rig.Open() && rig.Paint(tilt) && rig.Add(Vec2d(50.0, 100.0), rig.grassAndRock));
+        REQUIRE(rig.Step() && rig.adds == 1 && rig.recorded.LiveCount() == 2);
+        const double size = tilt == 0.0 ? TerrainPageSize : TerrainPageSize * 2.0;
+        CHECK(rig.recorded.Fixes(GrassTexture, size) && rig.recorded.Fixes(RockTexture, size));
+        CHECK(rig.recorded.Measures(GrassTexture, 100.0f, 1 - rig.recorded.PageUser()));
+        CHECK(rig.StaysQuiet() && rig.updates == 0);
+
+        rig.scene->RemoveVirtualTextureVolume(rig.volume);
+        REQUIRE(rig.Step());
+        CHECK(rig.recorded.LiveCount() == 1);
+        REQUIRE(rig.Paint(math::Pi<double> / 2.0) && rig.Step());
+        const TextureUse* const use = rig.recorded.UseOf(GrassTexture, rig.recorded.PageUser());
+        REQUIRE(use != nullptr);
+        CHECK(use->texelFactor > 1.0e9f);
+        rig.terrain->RemoveComponent(rig.component);
+        REQUIRE(rig.Step() && rig.Step());
+        CHECK(rig.recorded.LiveCount() == 0);
+    }
+}
+
+// 값 교체와 머티리얼의 새 판을 따른다. 머티리얼을 바꾸는 동안에는 렌더러가 그리는 옛 머티리얼의
+// 것이다.
+TEST(WorldIntegration_TerrainPageTexturesFollowValues) {
+    TerrainUseRig rig;
+    REQUIRE(rig.Open() && rig.Paint() && rig.Add(Vec2d(100.0, 100.0), rig.grass) && rig.Step());
+    REQUIRE(rig.Update(rig.Values(Vec2d(200.0, 100.0), 500.0), rig.grass) && rig.Step());
+    CHECK(rig.recorded.Fixes(GrassTexture, TerrainPageSize * 2.0));
+    CHECK(rig.recorded.Live(rig.recorded.PageUser())->place.bounds.min.x == 350.0);
+
+    rig.recorded.settled = false;
+    REQUIRE(rig.Update(rig.Values(Vec2d(200.0, 100.0), 500.0), rig.rock));
+    for (uint32 frame = 0; frame < 3; ++frame) {
+        REQUIRE(rig.Step());
+        CHECK(rig.updates == 0 && rig.recorded.LiveCount() == 3);
+        CHECK(rig.recorded.UseOf(RockTexture, rig.recorded.PageUser()) == nullptr);
+    }
+
+    rig.recorded.settled = true;
+    REQUIRE(rig.Step() && rig.updates == 1 && rig.Step());
+    CHECK(rig.recorded.LiveCount() == 2 && rig.recorded.Fixes(RockTexture, TerrainPageSize * 2.0));
+
+    // 출력을 잃은 새 판이다.
+    rig.resources.Ensure(RockMaterial).drawsVirtualTextures = false;
+    rig.resources.listedMaterials[0] = RockMaterial;
+    REQUIRE(rig.Step() && rig.Step());
+    CHECK(rig.recorded.LiveCount() == 2 && rig.recorded.PageUser() == 2);
+}
+
+// 텍스처가 선명해지면 component 전체의 페이지만 한 번 다시 그린다. 거부되면 다시 보내고, 같은
+// 프레임에 온 다른 값은 페이지만의 교체가 아니다.
+TEST(WorldIntegration_TerrainPageTexturesRedrawOnce) {
+    TerrainUseRig rig;
+    REQUIRE(rig.Open() && rig.Paint() && rig.Add(Vec2d(100.0, 100.0), rig.grass) && rig.Step());
+    REQUIRE(rig.StaysQuiet() && rig.updates == 0);
+    const usize page = rig.recorded.PageUser();
+    REQUIRE(page < 2);
+    rig.recorded.MarkSharper(1 - page);
+    REQUIRE(rig.Step());
+    CHECK(rig.updates == 0);
+
+    rig.recorded.MarkSharper(page);
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Step(accepted));
+        CHECK(rig.RedrawsAll() && rig.redrawsOnly && !rig.edit.movesSurface);
+    }
+
+    CHECK(rig.StaysQuiet() && rig.updates == 0);
+
+    // 높이를 고친 프레임이다.
+    const uint8 texel[4] = {};
+    rig.recorded.MarkSharper(page);
+    REQUIRE(rig.terrain->UpdateTextureRegion(rig.heightmap, 0, 1, 1, 1, 1, texel));
+    REQUIRE(rig.Step());
+    CHECK(rig.RedrawsAll() && !rig.redrawsOnly && rig.edit.movesSurface);
+
+    // 값 교체와 겹친 프레임이다.
+    rig.recorded.MarkSharper(page);
+    REQUIRE(rig.Update(rig.Values(Vec2d(100.0, 100.0), 500.0), rig.grass) && rig.Step());
+    CHECK(rig.RedrawsAll() && !rig.redrawsOnly);
+    CHECK(rig.StaysQuiet() && rig.updates == 0);
+
+    // 추가가 거부된 동안 선명해지면 다시 보내는 추가가 전체를 그린다. 따로 다시 그리지 않는다.
+    TerrainUseRig refused;
+    REQUIRE(refused.Open() && refused.Paint() && refused.Add(Vec2d(100.0, 100.0), refused.grass));
+    REQUIRE(refused.Step(false) && refused.adds == 1);
+    REQUIRE(refused.recorded.PageUser() < refused.recorded.LiveCount());
+    refused.recorded.MarkSharper(refused.recorded.PageUser());
+    REQUIRE(refused.Step());
+    CHECK(refused.adds == 1 && refused.updates == 0);
+    CHECK(refused.StaysQuiet() && refused.updates == 0);
 }
 
 } // namespace rocks::test

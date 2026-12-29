@@ -157,12 +157,12 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
         return Result<void>::Success();
     }
 
-    return WriteTextureUse(recorder, values, sections, record);
+    return WriteTextureUse(recorder, values, Span<const TextureUserSections>(&sections, 1), record);
 }
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
                                                    const TextureUserValues& values,
-                                                   const TextureUserSections& sections,
+                                                   Span<const TextureUserSections> sections,
                                                    TextureUserRecord& record) noexcept {
     // 아래에서 실패하면 다음 프레임에 다시 적도록 먼저 표시한다.
     const bool added = !record.user.IsNull();
@@ -253,12 +253,24 @@ bool RenderSceneSubsystem::ReadTextureUser(ObjectHandle component, render::Rende
     return found;
 }
 
-Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections& sections,
+Result<void> RenderSceneSubsystem::CollectTextureUses(Span<const TextureUserSections> sections,
                                                       const TextureUserValues& values,
                                                       TextureUserRecord& record) noexcept {
     textureUses_.Clear();
     record.worldOffsetReach = 0.0f;
     record.displacementReach = 0.0f;
+    for (const TextureUserSections& drawn : sections) {
+        if (auto added = AddTextureUses(drawn, values, record); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> RenderSceneSubsystem::AddTextureUses(const TextureUserSections& sections,
+                                                  const TextureUserValues& values,
+                                                  TextureUserRecord& record) noexcept {
     MeshRenderInfo mesh;
     if (sections.sharedDensity == nullptr && sections.mesh != nullptr) {
         (void)connection_->FindMesh(*sections.mesh, mesh);
@@ -288,6 +300,10 @@ Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections&
                                                        : nullptr;
         record.worldOffsetReach = math::Max(record.worldOffsetReach, info.worldOffsetReach);
         record.displacementReach = math::Max(record.displacementReach, info.displacementReach);
+        if (values.fixedSize && !info.drawsVirtualTextures) {
+            continue;
+        }
+
         for (const MaterialTextureScale& scale : info.textureScales) {
             const AssetId texture = info.textureAssets[scale.texture];
             if (texture.IsNull()) {
@@ -298,12 +314,20 @@ Result<void> RenderSceneSubsystem::CollectTextureUses(const TextureUserSections&
             const double density = UvDensityOf(densities, scale.uvChannel);
             TextureUse use;
             use.texture = texture;
-            if (values.ignored) {
-                use.kind = TextureUseKind::Ignored;
-            } else if (density > 0.0 && scale.scale > 0.0) {
-                use.kind = TextureUseKind::Measured;
+            const bool isMeasured = density > 0.0 && scale.scale > 0.0;
+            if (isMeasured) {
                 use.texelFactor = static_cast<float>(math::Clamp(
                     density * values.scale / scale.scale, SmallestTexelFactor, LargestTexelFactor));
+            }
+
+            if (values.fixedSize) {
+                use.kind = TextureUseKind::FixedSize;
+                use.texelFactor =
+                    isMeasured ? use.texelFactor : static_cast<float>(LargestTexelFactor);
+            } else if (values.ignored) {
+                use.kind = TextureUseKind::Ignored;
+            } else if (isMeasured) {
+                use.kind = TextureUseKind::Measured;
             } else {
                 use.kind = TextureUseKind::FullMips;
             }
@@ -340,8 +364,12 @@ void RenderSceneSubsystem::RecordTerrainTextureUse(TextureUseRecorder& recorder,
     const bool replaces =
         entry.addSent && !AreSameMaterials(entry.materials.View(), entry.sentMaterials.View());
     entry.awaitsTextures = false;
-    if (!replaces && !entry.nextTextures.user.IsNull()) {
-        ReleaseTextureUser(entry.nextTextures);
+    if (!replaces) {
+        if (!entry.nextTextures.user.IsNull()) {
+            ReleaseTextureUser(entry.nextTextures);
+        }
+
+        RecordTerrainPages(recorder, entry, failure);
     }
 
     if (!WriteTerrainTextureUse(recorder, entry, replaces ? entry.nextTextures : entry.textures,
@@ -363,29 +391,35 @@ bool RenderSceneSubsystem::WriteTerrainTextureUse(TextureUseRecorder& recorder,
         return true;
     }
 
-    // 지형의 UV 0은 칸마다 1씩 는다(TerrainVertexFetch.rsh의 ComputeTerrainTexCoords). UV 1이 덮는
-    // 길이는 칸 하나의 길이이고, 그것이 곧 배율이다. 나머지 채널은 높이나 배치에 달려 재지 않는다.
-    MeshUvDensity density;
-    density.initialized = true;
-    density.localUvDensities[0] = 1.0f;
-    const Mat4d& matrix = entry.desc.localToWorld;
-    const auto axisLength = [&matrix](uint32 row) noexcept {
-        return Vec3d(matrix.At(row, 0), matrix.At(row, 1), matrix.At(row, 2)).Length();
-    };
-    TextureUserValues values;
-    values.bounds = BoxOf(entry.desc.bounds);
-    values.scale = math::Max(axisLength(0), axisLength(1));
-    values.worldScale = math::Max(values.scale, axisLength(2));
-    TextureUserSections sections;
-    sections.sharedDensity = &density;
-    sections.materials = entry.materials.View();
-    sections.drawn = entry.materialIds.View();
-    auto written = WriteTextureUse(recorder, values, sections, record);
+    TerrainTextureUser user;
+    ReadTerrainTextureUser(entry, user);
+    auto written = WriteTextureUse(recorder, user.values,
+                                   Span<const TextureUserSections>(&user.sections, 1), record);
     if (!written && written.Error() != ErrorCode::ShuttingDown) {
         failure = written.Error();
     }
 
     return written.IsOk();
+}
+
+void RenderSceneSubsystem::ReadTerrainTextureUser(const TerrainEntry& entry,
+                                                  TerrainTextureUser& out) noexcept {
+    // 지형의 UV 0은 칸마다 1씩 는다(TerrainVertexFetch.rsh의 ComputeTerrainTexCoords). UV 1이 덮는
+    // 길이는 칸 하나의 길이이고, 그것이 곧 배율이다. 나머지 채널은 높이나 배치에 달려 재지 않는다.
+    out.density.initialized = true;
+    out.density.localUvDensities[0] = 1.0f;
+    const Mat4d& matrix = entry.desc.localToWorld;
+    const auto axis = [&matrix](uint32 row) noexcept {
+        return Vec3d(matrix.At(row, 0), matrix.At(row, 1), matrix.At(row, 2));
+    };
+    const double height = axis(2).Length();
+    out.values.bounds = BoxOf(entry.desc.bounds);
+    out.values.scale = math::Max(axis(0).Length(), axis(1).Length());
+    out.values.worldScale = math::Max(out.values.scale, height);
+    out.sections.sharedDensity = &out.density;
+    out.sections.materials = entry.materials.View();
+    out.sections.drawn = entry.materialIds.View();
+    out.up = height > 0.0 ? axis(2) / height : Vec3d(0.0, 0.0, 0.0);
 }
 
 // ---- 바꾸기 전에 기다리기 ----

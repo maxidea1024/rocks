@@ -395,9 +395,11 @@ RenderSceneSubsystem::SetTerrainValues(TerrainEntry& entry, const render::Terrai
 
     entry.textures.moved = true;
     entry.nextTextures.moved = true;
+    entry.pageTextures.moved = true;
     if (!AreSameMaterials(entry.materials.View(), materials)) {
         entry.textures.usesDirty = true;
         entry.nextTextures.usesDirty = true;
+        entry.pageTextures.usesDirty = true;
     }
 
     entry.lodToMaterial.Clear();
@@ -640,6 +642,7 @@ void RenderSceneSubsystem::ReleaseTerrainMaterials(TerrainEntry& entry) noexcept
 
     ReleaseTextureUser(entry.textures);
     ReleaseTextureUser(entry.nextTextures);
+    ReleaseTextureUser(entry.pageTextures);
     entry.awaitsTextures = false;
     entry.textureWaitFrames = 0;
     ReleaseStaleTerrainMaterials(entry);
@@ -763,6 +766,7 @@ void RenderSceneSubsystem::RefreshFailedTerrain(const RenderResourceSwap& swap) 
                                IsListed(swap.refilledMaterials, EngineDefaultSurfaceMaterialId)))) {
                 entry.textures.usesDirty = true;
                 entry.nextTextures.usesDirty = true;
+                entry.pageTextures.usesDirty = true;
             }
         }
 

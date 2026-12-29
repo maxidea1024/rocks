@@ -30,7 +30,7 @@
 - 관찰 지점 v의 화면 크기: `S_v = min(sampleWidth_v, maxEffectiveScreenSize) × 0.5 × boost_v`.
 - 사용 기록 i의 크기: `size_i = max_v(texel_i × S_v / max(d(v, AABB_i), 1))`. d는 AABB 표면까지 거리다. 하한 1 cm는 이 거리에만 쓴다. 고정 거리(직교 view, 5.7.4절)는 준 값 그대로다. 보이는 기록의 최대값은 따로 둔다. UE는 컴포넌트의 최소 그리기 거리보다 가까운 거리를 그 거리로 올린다(`ES/TextureInstanceView.cpp:240–256, 397`). Rocks는 올리지 않는다. 그런 물체 가까이에 카메라가 가면 그리지 않는 동안 mip을 더 올릴 수 있지만, 모자라는 일은 없다.
 - 텍스처마다 다음을 구한다.
-  - `size = max_i size_i × assetScale`. assetScale 기본값은 UE와 같은 0.71이고, 그룹별로 덮어쓸 수 있다.
+  - `size = max_i size_i × assetScale`. assetScale 기본값은 UE와 같은 0.71이고, 그룹별로 덮어쓸 수 있다. `FixedSize` 기록에는 곱하지 않는다.
   - `mips(size) = clamp(ceil(1 + log2(max(1, size))), minMips, maxMips)`.
   - 이상적 mip = max(보이는 기록의 mips, 숨은 기록의 mips(size × 0.5)). Terrain·pin·"저해상도로 보임"(assetScale을 곱하기 전의 요구가 최대 해상도 × assetScale × 2 이상)인 텍스처는 숨은 축소를 하지 않는다(UE와 같다). `FullMips` 기록이 있는 텍스처도 같다(4.10절).
   - pin(4.6절)은 목표 mip이다.
@@ -182,7 +182,7 @@ Rocks 규칙:
 | `StreamingUseKind` | 뜻 | UE |
 |---|---|---|
 | `Distance` | 크기 = 계수 × 화면 크기 ÷ 거리 | 양수 texel factor |
-| `FixedSize` | 거리와 상관없이 계수가 곧 크기(texel)다. 지형 heightmap이 쓴다 | 음수 texel factor |
+| `FixedSize` | 거리와 상관없이 계수가 곧 크기(texel)다. 가상 텍스처의 페이지에 그리는 물체와 지형이 쓴다(5.10.6절). 정한 크기를 그대로 요구하므로 assetScale과 mip bias를 넣지 않는다 | 음수 texel factor |
 | `FullMips` | 모든 mip. 관찰 지점이 없어도 같다. 보이는지는 올리고 깎는 순서만 정한다 | `FLT_MAX` |
 | `Unsized` | 크기를 정하지 않는다. 다른 종류의 기록이 없을 때만, 보이는 동안 모든 mip을 요구한다 | 없음 |
 
@@ -196,7 +196,7 @@ Rocks 규칙:
 **식.** 4.2절 그대로다. 순서는 이렇다.
 1. 관찰 지점마다 화면 크기와, 보이는 것에만 곱하는 나머지 boost를 구한다.
 2. 기록마다 자기 World의 관찰 지점하고만 견준다. 관찰 지점에 고정 거리(`fixedDistance`)가 있으면 bounds까지의 거리 대신 쓴다(직교 view — 5.7.4절). 기록마다 (숨은 것까지의 최대 크기, 보이는 것의 최대 크기, 하나라도 절두체에 걸치는지)를 구한다. 기록끼리 상관이 없으므로 `ParallelFor`로 나눈다.
-3. 텍스처마다 기록의 최대값을 모은다. 이 크기가 허용 최대 크기의 (assetScale × 2)배 이상이면 "저해상도로 보임"이다. 그 뒤에 assetScale을 곱한다. 문턱에도 assetScale이 드는 것은 UE와 같다.
+3. 텍스처마다 기록의 최대값을 모은다. 이 크기가 허용 최대 크기의 (assetScale × 2)배 이상이면 "저해상도로 보임"이다. 그 뒤에 assetScale을 곱한다. `FixedSize` 기록의 크기는 따로 모아 곱하지 않은 채로 견준다. 문턱에도 assetScale이 드는 것은 UE와 같다.
 4. 보이는 mip, 숨은 mip, 숨은 축소로 이미 양보한 mip 수를 정한다. 이상적 mip은 앞의 둘 가운데 큰 값이다.
 
 **크기.** 텍스처 desc가 mip 수별 누적 바이트(가장 작은 mip부터)를 갖는다. 장치 할당 크기는 TS2가 GX14로 채운다. 그전에는 쿠킹 mip 바이트의 합이다.

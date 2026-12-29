@@ -552,8 +552,10 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
         return Result<void>::Failure(error);
     };
 
+    const render::SceneFrameSettings settings = EditorSceneFrameSettings();
     RenderSceneFrame connectionFrame;
     if (connectionWork) {
+        connection_->SetVirtualTextureTileSettings(settings.system.virtualTexture.TileSettings());
         if (auto made =
                 connection_->BuildFrame(arena, withViews ? &SceneViewRegistry::ViewSource : nullptr,
                                         withViews ? &views_ : nullptr, connectionFrame);
@@ -624,8 +626,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
     }
 
     // 실패하면 Submit이 slot을 버린다.
-    if (auto sent = scenes_.Submit(Move(frame), packets, removed, EditorSceneFrameSettings());
-        !sent) {
+    if (auto sent = scenes_.Submit(Move(frame), packets, removed, settings); !sent) {
         if (built) {
             connection_->Commit(false);
         }

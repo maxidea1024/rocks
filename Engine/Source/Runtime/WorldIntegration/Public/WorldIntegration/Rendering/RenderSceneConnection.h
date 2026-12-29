@@ -14,6 +14,7 @@
 #include <RenderBase/TerrainTargetDrawing.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/RenderPolyteReport.h>
+#include <RenderData/RenderVirtualTextureTileSettings.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
 #include <WorldIntegration/Rendering/MissingMips.h>
@@ -384,6 +385,30 @@ public:
 
     bool UsesHighQualityLightmaps() const noexcept {
         return highQualityLightmaps_;
+    }
+
+    // 렌더러가 런타임 가상 텍스처의 타일 수를 정하는 설정이다. 페이지에 그리는 텍스처의 크기를 이
+    // 값으로 구하므로(Docs/Design/TextureStreaming 5.10.6절) 렌더러에 주는 것과 같아야 한다.
+    // 호스트가 프레임마다 BuildFrame 전에 준다. 주지 않으면 기본 설정으로 본다.
+    //
+    // 사용 예(호스트의 프레임마다):
+    //   packet.system = render::RendererSystemSettingsFromCVars();
+    //   connection.SetVirtualTextureTileSettings(packet.system.virtualTexture.TileSettings());
+    void SetVirtualTextureTileSettings(
+        const render::RenderVirtualTextureTileSettings& settings) noexcept {
+        if (!(virtualTextureTiles_ == settings)) {
+            virtualTextureTiles_ = settings;
+            ++virtualTextureTilesRevision_;
+        }
+    }
+
+    const render::RenderVirtualTextureTileSettings& VirtualTextureTileSettings() const noexcept {
+        return virtualTextureTiles_;
+    }
+
+    // 설정이 달라질 때마다 바뀐다.
+    uint64 VirtualTextureTileSettingsRevision() const noexcept {
+        return virtualTextureTilesRevision_;
     }
 
     // --- 삽입 텍스처(지형 heightmap·weightmap — Renderer 45.2.1절 TNR1, 에셋이 아니다) ---
@@ -942,6 +967,8 @@ private:
     uint64 contentEpochInFlight_ = 0;
     bool contentEpochCarried_ = false;
     bool highQualityLightmaps_ = true;
+    render::RenderVirtualTextureTileSettings virtualTextureTiles_;
+    uint64 virtualTextureTilesRevision_ = 0;
     bool staticLighting_ = true;
     uint32 notReadyFrames_ = 0;
     bool notReadyReported_ = false;
