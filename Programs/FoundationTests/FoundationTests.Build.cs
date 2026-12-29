@@ -213,11 +213,11 @@ public abstract class TestsModule : ModuleRules
         ["ControlRig"] = ["AssetRuntime", "AssetTestFixtures", "ContentHashing"],
         ["ControlRigTools"] = ["AssetTestFixtures", "ContentHashing"],
         // The control rig node tests (Docs/Design/ControlRig section 11.7) play graphs with the scenes of the AnimationGraph tests, compile a graph
-        // that uses a rig asset, turn the node off through the config test support and attach meshes with the component scene of IkRigAnimation. A component
-        // test places a prefab that holds a rig.
-        ["ControlRigAnimation"] = ["AnimationGraphTools", "AnimationTools", "AssetRuntime", "AssetTestFixtures", "Config", "ConfigTestFixtures",
-            "ContentHashing", "ControlRig", "IkRigAnimation", "ObjectSerialization", "Physics", "Prefab", "ReflectionTestFixtures", "ScriptRuntime", "ScriptWorld",
-            "SparksCompiler", "SparksTestHost", "WorldIntegration", "WorldTestFixtures"],
+        // that uses a rig asset, turn the node off through the config test support and attach meshes with the component scene of IkRigAnimation. The component
+        // tests cook a rig with the cooked scene of the Ai tests and place a prefab that holds a rig.
+        ["ControlRigAnimation"] = ["Ai", "AnimationGraphTools", "AnimationTools", "AssetRuntime", "AssetTestFixtures", "Config", "ConfigTestFixtures",
+            "ContentHashing", "ControlRig", "Gameplay", "IkRigAnimation", "ObjectSerialization", "Physics", "Prefab", "ReflectionTestFixtures", "ScriptRuntime",
+            "ScriptWorld", "SparksCompiler", "SparksTestHost", "WorldIntegration", "WorldTestFixtures"],
         ["PoseRetarget"] = ["PoseRetargetTestFixtures", "IkRigTestFixtures", "AssetRuntime", "AssetTestFixtures", "ContentHashing"],
         // The pose retarget node tests (Docs/Design/PoseRetarget section 5.3) play graphs with the scenes of the AnimationGraph tests, compile a graph
         // that uses a retarget asset, turn the node off through the config test support and attach meshes with the component scene of IkRigAnimation.
