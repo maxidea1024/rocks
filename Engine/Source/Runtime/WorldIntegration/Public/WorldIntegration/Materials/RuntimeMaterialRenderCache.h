@@ -83,7 +83,8 @@ public:
                          MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // 사용자를 하나 뺀다. 0이면 사본·텍스처·부모를 모두 놓는다. 그 머티리얼을 렌더러에서 지운
     // packet 뒤의 lane 마커가 도달한 다음에 부른다(보낸 적이 없으면 바로). 모르는 번호는
-    // 무동작이다. kind는 Acquire에 준 것이다. 다른 사용자가 남아 있으면 바로 불러도 된다.
+    // 무동작이다. kind는 Acquire에 준 것이다. 그 종류의 사용자가 없으면 Error 로그를 남기고 빼지
+    // 않는다. 다른 사용자가 남아 있으면 바로 불러도 된다.
     void Release(RuntimeMaterialId id,
                  MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // 마지막 ClearTextureChanges 뒤에 쓰는 텍스처(MaterialRenderInfo::textureAssets)나 읽는

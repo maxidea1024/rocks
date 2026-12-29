@@ -353,7 +353,7 @@ bool ReportHas(ProjectScene& scene, StringView part) noexcept {
 
 } // namespace
 
-// 쿠킹 요청의 scheduler를 단계가 그대로 받는다(ShaderSystem 16.6절 SSD103). 없으면 null이다.
+// 쿠킹 요청의 scheduler를 단계가 그대로 받는다(ShaderSystem 16.6절 SSD106). 없으면 null이다.
 TEST(CookArtifact_StageReceivesTheScheduler) {
     AssetEnv env;
     REQUIRE(env.Ready());

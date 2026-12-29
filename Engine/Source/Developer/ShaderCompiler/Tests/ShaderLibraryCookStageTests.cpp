@@ -574,7 +574,7 @@ TEST(ShaderLibraryCookStage_ProducesReusesAndRekeys) {
     REQUIRE(stage.Run(verify, verified));
     CHECK(verified.diagnostics.IsEmpty() && verified.produced.Size() == 2);
 
-    // 6. scheduler로 나눠 준비해도 cookKey와 byte가 같다(16.6절 SSD103). 너겟 적중(앞의 캐시)과
+    // 6. scheduler로 나눠 준비해도 cookKey와 byte가 같다(16.6절 SSD106). 너겟 적중(앞의 캐시)과
     // 새 컴파일(verify) 두 길을 모두 본다.
     WorkerScheduler scheduler(TestAllocator());
     WorkerSchedulerConfig workers;

@@ -550,6 +550,17 @@ TEST(MaterialNodeTextures_SharesAndReplaces) {
         textures.ReleaseRetired();
         CHECK(fake.shared == 1 && !textures.NeedsUpdate() && !textures.Update());
 
+        // 보이던 텍스처가 CPU 전용으로 바뀌면 앞 id를 놓는다. 다시 올라오면 다시 잇는다.
+        fake.reading = {.state = MaterialNodeTextureState::Failed};
+        CHECK(textures.NeedsUpdate() && textures.Update());
+        CHECK(textures.StateOf(asset) == MaterialNodeTextureState::Failed);
+        CHECK(textures.Find(asset) == ui::NoUiTexture && fake.shared == 1);
+        textures.ReleaseRetired();
+        CHECK(fake.shared == 0 && !textures.NeedsUpdate() && !textures.Update());
+        fake.Finish(2);
+        CHECK(textures.NeedsUpdate() && !textures.Update());
+        CHECK(textures.StateOf(asset) == MaterialNodeTextureState::Ready && fake.shared == 1);
+
         textures.Drop(asset);
         textures.ReleaseRetired();
         CHECK(fake.held == 1 && fake.shared == 1);
@@ -840,6 +851,14 @@ TEST(MaterialNodePreviews_RecoversWithTheTexture) {
     previews.Update(true);
     CHECK(picture->HasBrush() && !picture->HasProblem() && bench.textures->shared == 1);
     CHECK(previews.TranslationCount() == translations && bench.renderer.LiveMaterials() == 1);
+
+    // 보이던 텍스처를 CPU 전용으로 다시 저장하면 앞 그림을 치우고 까닭을 보인다.
+    bench.textures->reading = {.state = MaterialNodeTextureState::Failed};
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasProblem() && !picture->HasBrush());
+    CHECK(bench.textures->held == 1 && bench.textures->shared == 0);
+    CHECK(previews.IsSettled() && !previews.NeedsFrames(true));
 }
 
 // 텍스처와 셰이더가 모두 실패하면 셰이더의 까닭을 보인다. 셰이더를 고치면 텍스처의 까닭으로 바뀐다.

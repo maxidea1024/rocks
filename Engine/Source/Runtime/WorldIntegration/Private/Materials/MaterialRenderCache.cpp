@@ -189,7 +189,11 @@ Result<void> MaterialRenderCache::Release(AssetId material, MaterialUserKind kin
 
     const bool unmeasured = kind == MaterialUserKind::Unmeasured;
     if ((unmeasured ? entry->unmeasuredUsers : entry->users - entry->unmeasuredUsers) == 0) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+        // 잡은 종류와 다른 종류로 놓았다. 사용자가 새어 머티리얼이 메모리에 남는다.
+        Log::Error(LogMaterialRenderCache,
+                   "Material {Asset} was released as a {Kind} user but has no such user", material,
+                   unmeasured ? "unmeasured" : "measured");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     --entry->users;

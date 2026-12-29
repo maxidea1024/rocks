@@ -9,3 +9,6 @@
 | AssetSystem | A5 플랫폼 데이터 메타, 12.5절 LOD bias | 덩어리 hash, 상주 꼬리 계산 규칙(4.3절), 시네마틱 mip을 쿠킹 편향에 넣지 않는 규칙(4.3절), 메시 UV 밀도(메시 에셋 단계) | 반영(AssetSystem 개정 12, 12.1절 `TexturePlatformData`·12.5.1절, 2026-11-20). 메시 UV 밀도는 메시 에셋 스펙에 반영(MeshAnimationAssets 4.3절 `MeshUvDensity`, 2026-11-20) |
 | ShaderSystem | 셰이더 helper | 스트리밍 텍스처의 명시 LOD·Load 변환 helper(T6) | 반영(셰이더 시스템 개정 20, 5.2절). 진단을 뺀 것은 개정 113 |
 | Renderer | 22.4절 view | 보이는 영역을 구하는 함수를 RenderData로 옮긴다 | 개정 827 |
+| Renderer | 4.2절, 11.2절, 18장 RQ21 | 렌더러가 마지막 그린 프레임 번호와 mip bias를 넘긴다는 요구를 뺀다(T3, 4.1절) | 반영(2026-12-29) |
+| Renderer | 33장 `quality.texture` | 같은 묶음이 풀 크기와 `boost`도 정한다(5.7.5절) | 반영(2026-12-29) |
+| RenderingGuide | 10장, 12장 | 구현 상태와 전송의 순서(5.1절) | 반영(2026-12-29) |

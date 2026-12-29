@@ -1985,14 +1985,16 @@ TEST(WorldIntegration_MaterialRenderCacheUserKinds) {
     CHECK(countOf(TextureB) == 1);
     REQUIRE(cache.Release(material));
     CHECK(cache.UsersOf(material) == 1 && countOf(TextureB) == 0);
-    CHECK(cache.Release(material).Error() == ErrorCode::NotFound);
+    CHECK(cache.Release(material).Error() == ErrorCode::InvalidArgument);
     CHECK(cache.UsersOf(material) == 1);
     // 이미 그리는 머티리얼에 재지 않는 사용자가 다시 생기면 바로 센다.
     REQUIRE(cache.Acquire(material));
     CHECK(countOf(TextureB) == 1);
     REQUIRE(cache.Release(material, MaterialUserKind::Measured));
-    CHECK(cache.Release(material, MaterialUserKind::Measured).Error() == ErrorCode::NotFound);
+    CHECK(cache.Release(material, MaterialUserKind::Measured).Error() ==
+          ErrorCode::InvalidArgument);
     REQUIRE(cache.Release(material));
+    CHECK(cache.Release(material).Error() == ErrorCode::NotFound);
     CHECK(countOf(TextureB) == 0 && rig.textures->Count() == 0);
 }
 

@@ -16076,6 +16076,33 @@ bool BindSpecifiedCaptureCube(graphics::Device& device, Allocator& allocator,
     return true;
 }
 
+// 면이 하나뿐인 2D 텍스처를 만들어 handle을 새로 예약해 묶는다. 렌더러는 지정 cube 자리에 온 이
+// 텍스처를 거부하고 capture의 slot을 비운다. 실패하면 null handle이다.
+render::RenderHandle CreateRejectedCaptureCube(graphics::Device& device,
+                                               render::RenderHandleTable& handles) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = graphics::PixelFormat::RGBA16Float;
+    desc.mipLevels = SpecifiedCaptureCubeMips;
+    // 거부하지 않으면 벽이 밝아져 검사가 잡는다.
+    const uint16 one = platform::PlatformMath::FloatToHalf(1.0f);
+    const uint16 texel[4] = {one, one, one, one};
+    auto created = device.CreateTexture(
+        desc, Span<const uint8>(reinterpret_cast<const uint8*>(texel), sizeof(texel)));
+    if (!created) {
+        return {};
+    }
+
+    auto handle = handles.Reserve(render::RenderResourceKind::Texture);
+    if (!handle || !handles.BindTexture(handle.Value(), created.Value())) {
+        device.Retire(created.Value());
+        return {};
+    }
+
+    return handle.Value();
+}
+
 // 장면 RG(화면 probe의 확산 간접광 — 37.5m절 8, MaterialSceneRadiaGather.h)를 그리고 대조한다.
 // view의 world probe 버퍼를 되읽는다.
 bool ReadRadiaWorldProbes(graphics::Device& device, render::RenderHandleTable& handles,
@@ -17870,6 +17897,9 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
     complete = complete && BindSpecifiedCaptureCube(device, allocator, handles, cubes[0],
                                                     SpecifiedCaptureColor(0));
     Check(complete, "scene SC creates its first cubemap");
+    const render::RenderHandle rejectedCube = CreateRejectedCaptureCube(device, handles);
+    complete = complete && !rejectedCube.IsNull();
+    Check(!rejectedCube.IsNull(), "scene SC creates the texture its renderer rejects");
     SpecifiedCaptureImages images(allocator);
     const render::ViewDesc view = MakeSpecifiedCaptureView(path);
     const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
@@ -17881,7 +17911,9 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
         const auto captureOf = [&](uint32 side) noexcept {
             render::RenderReflectionCaptureDesc capture = SpecifiedCaptureDesc(side, kind);
             if (capture.source == render::RenderReflectionCaptureSource::SpecifiedCubemap) {
-                capture.cubemap = render::RenderTextureRef{cubes[side].slot};
+                const bool rejected = side == 0 && kind == Frame::LeftRejected;
+                capture.cubemap =
+                    render::RenderTextureRef{(rejected ? rejectedCube : cubes[side]).slot};
             }
 
             return capture;
@@ -17995,6 +18027,7 @@ void RunSpecifiedCaptureScene(graphics::Device& device, Allocator& allocator,
         CheckSpecifiedCaptureScene(images, &Check);
     }
 
+    RetireHandle(device, handles, rejectedCube, removals);
     for (const render::RenderHandle handle : cubes) {
         RetireHandle(device, handles, handle, removals);
     }
@@ -18148,6 +18181,9 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
     }
 
     Check(complete, "scene LM creates its reflection cubemaps");
+    const render::RenderHandle rejectedCube = CreateRejectedCaptureCube(device, handles);
+    complete = complete && !rejectedCube.IsNull();
+    Check(!rejectedCube.IsNull(), "scene LM creates the texture its renderer rejects");
     // 화면 AO를 만드는 선반이다. 라이트맵이 없다.
     const render::RenderMaterialId shelfMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
     render::RenderInstanceAdd shelf;
@@ -18237,8 +18273,10 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         render::RenderReflectionCaptureAdd captureAdds[LightmapSceneSideCount];
         render::RenderReflectionCaptureUpdate captureUpdates[LightmapSceneSideCount];
         for (uint32 side = 0; side < LightmapSceneSideCount; ++side) {
-            render::RenderReflectionCaptureDesc capture = LightmapSceneCapture(side, sceneFrame);
-            capture.cubemap = render::RenderTextureRef{cubes[side].slot};
+            const bool rejected = sceneFrame == LightmapSceneFrame::SkyEmptySlots;
+            render::RenderReflectionCaptureDesc capture = LightmapSceneCapture(side);
+            capture.cubemap =
+                render::RenderTextureRef{(rejected ? rejectedCube : cubes[side]).slot};
             captureAdds[side] = render::RenderReflectionCaptureAdd{captureIds[side], capture};
             captureUpdates[side] = render::RenderReflectionCaptureUpdate{captureIds[side], capture};
         }
@@ -18416,6 +18454,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         RetireHandle(device, handles, handle, removals);
     }
 
+    RetireHandle(device, handles, rejectedCube, removals);
     for (const render::RenderHandle handle : cubes) {
         RetireHandle(device, handles, handle, removals);
     }

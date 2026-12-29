@@ -52,9 +52,16 @@ bool MaterialNodeTextures::IsStale(const Entry& entry,
         return false;
     }
 
-    const bool isShown = entry.handle == reading.handle && entry.baseMip == reading.baseMip;
-    return entry.state == MaterialNodeTextureState::Waiting ||
-           (reading.state == MaterialNodeTextureState::Ready && !isShown);
+    if (entry.state == MaterialNodeTextureState::Waiting) {
+        return true;
+    }
+
+    if (reading.state == MaterialNodeTextureState::Failed) {
+        // 보이던 텍스처가 없어졌다(CPU 전용으로 다시 저장했다). 이은 handle은 이미 놓였다.
+        return entry.texture != ui::NoUiTexture;
+    }
+
+    return !(entry.handle == reading.handle && entry.baseMip == reading.baseMip);
 }
 
 bool MaterialNodeTextures::NeedsUpdate() const noexcept {
@@ -78,11 +85,6 @@ bool MaterialNodeTextures::Update() noexcept {
         // 실패해도 같은 판을 프레임마다 다시 잇지 않는다.
         entry.handle = reading.handle;
         entry.baseMip = reading.baseMip;
-        if (reading.state == MaterialNodeTextureState::Failed) {
-            entry.state = MaterialNodeTextureState::Failed;
-            continue;
-        }
-
         if (entry.texture != ui::NoUiTexture) {
             if (auto kept = retired_.TryPushBack(entry.texture); !kept) {
                 // 놓을 자리를 기억하지 못하면 앞 판을 계속 보인다.
@@ -94,6 +96,12 @@ bool MaterialNodeTextures::Update() noexcept {
             }
 
             changed = true;
+            entry.texture = ui::NoUiTexture;
+        }
+
+        if (reading.state == MaterialNodeTextureState::Failed) {
+            entry.state = MaterialNodeTextureState::Failed;
+            continue;
         }
 
         auto shared = access_->Share(entry.asset);

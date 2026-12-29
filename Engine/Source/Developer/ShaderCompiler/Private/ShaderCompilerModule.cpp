@@ -70,7 +70,7 @@ private:
     // 큰 할당의 상위 할당자다.
     SystemAllocator backing_;
     // 단계·등록부 소스·관리자 저장소다. 병렬 전처리가 여러 스레드에서 작은 할당을 많이 하므로
-    // 스레드 캐시가 있는 BinnedAllocator다(ShaderSystem 16.6절 SSD99·SSD103).
+    // 스레드 캐시가 있는 BinnedAllocator다(ShaderSystem 16.6절 SSD99·SSD106).
     BinnedAllocator allocator_{backing_, StageAllocatorConfig()};
     UniquePtr<ModuleShaderCookRegistrySource> source_;
     UniquePtr<ShaderLibraryCookStage> stage_;

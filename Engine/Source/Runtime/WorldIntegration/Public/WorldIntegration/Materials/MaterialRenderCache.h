@@ -87,8 +87,8 @@ public:
                          MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // material 사용자를 하나 뺀다. 0이면 텍스처 사용자를 놓고 lease·티켓을 놓은 뒤 항목을 지운다.
     // 렌더러에서 그 머티리얼을 지운 packet이 처리된 뒤에 부른다(desc가 빌린 artifact). 다른
-    // 사용자가 남아 있으면 바로 불러도 된다. kind는 Acquire에 준 것이다. 오류: 모르는 id, 그 종류의
-    // 사용자가 없음 NotFound.
+    // 사용자가 남아 있으면 바로 불러도 된다. kind는 Acquire에 준 것이다. 오류: 모르는 id
+    // NotFound, 그 종류의 사용자가 없음 InvalidArgument(Error 로그).
     Result<void> Release(AssetId material,
                          MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
     // lease가 온 Loading 항목을 풀어 WaitingTextures로, 텍스처가 모두 정해진 항목을 Ready로 바꾼다.

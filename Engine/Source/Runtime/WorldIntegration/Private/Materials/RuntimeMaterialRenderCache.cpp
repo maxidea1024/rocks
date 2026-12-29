@@ -287,8 +287,16 @@ void RuntimeMaterialRenderCache::Release(RuntimeMaterialId id, MaterialUserKind 
         return;
     }
 
-    if (kind == MaterialUserKind::Unmeasured) {
-        ROCKS_ASSERT(entry->unmeasuredUsers != 0);
+    const bool unmeasured = kind == MaterialUserKind::Unmeasured;
+    if ((unmeasured ? entry->unmeasuredUsers : entry->users - entry->unmeasuredUsers) == 0) {
+        // 잡은 종류와 다른 종류로 놓았다. 사용자가 새어 머티리얼이 메모리에 남는다.
+        Log::Error(LogRuntimeMaterial,
+                   "Runtime material {Index} was released as a {Kind} user but has no such user",
+                   id.slot.index, unmeasured ? "unmeasured" : "measured");
+        return;
+    }
+
+    if (unmeasured) {
         --entry->unmeasuredUsers;
         entry->unmeasuredDirty = true;
     }

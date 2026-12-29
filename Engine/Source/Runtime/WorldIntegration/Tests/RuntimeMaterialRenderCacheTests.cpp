@@ -404,12 +404,17 @@ TEST(WorldIntegration_RuntimeMaterialCacheUserKinds) {
     bench.cache.Release(bench.id);
     CHECK(parent.users == 1 && parent.unmeasuredUsers == 0);
     CHECK(recorded.UnmeasuredCount(FirstTexture) == 0);
+    // 잡지 않은 종류로 놓으면 빼지 않는다.
+    bench.cache.Release(bench.id);
+    CHECK(parent.users == 1 && parent.unmeasuredUsers == 0 && bench.cache.Count() == 1);
     bench.cache.Release(bench.id, MaterialUserKind::Measured);
     CHECK(parent.users == 0 && bench.cache.Count() == 0);
 
     // 마지막 사용자가 재지 않는 쪽이어도 모두 놓는다.
     REQUIRE(bench.cache.Acquire(bench.id));
     CHECK(recorded.UnmeasuredCount(FirstTexture) == 1);
+    bench.cache.Release(bench.id, MaterialUserKind::Measured);
+    CHECK(parent.users == 2 && recorded.UnmeasuredCount(FirstTexture) == 1);
     bench.cache.Release(bench.id);
     CHECK(parent.users == 0 && recorded.UnmeasuredCount(FirstTexture) == 0);
 }
