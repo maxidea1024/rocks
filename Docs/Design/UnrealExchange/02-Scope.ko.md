@@ -13,6 +13,6 @@
 | 지형 grass 종류(개정 87 — 24장) | `ULandscapeGrassType` |
 | IK rig(개정 91 — 25장) | `UIKRigDefinition` |
 | 포즈 리타깃(개정 92 — 26장) | `UIKRetargeter` |
-| Control Rig(개정 94 — 27장, 설계) | `UControlRigBlueprint`, `UControlRigRuntimeAsset` |
+| Control Rig(개정 94 — 27장, 그래프는 아직) | `UControlRigBlueprint`, `UControlRigRuntimeAsset` |
 
 범위 밖(추출 시 `UnsupportedAsset` 진단): 레벨·액터·블루프린트, composite·pose asset, 렌더 타깃·미디어·IES·runtime virtual texture, Niagara, landscape 액터와 layer info, 사운드. Rocks에서 UE로 되돌리는 방향은 없다.

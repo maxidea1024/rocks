@@ -35,6 +35,7 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 | 다른 rig의 함수 | `Rig.CallFunction`의 rig | 옮기지 못한 노드(27.9절) |
 | 조립 rig가 끼운 모듈 | `modules[i].rig` | 그 모듈과 자식을 빼고 경고 |
 
+- rig의 의존 가운데 메시, 스켈레톤, 다른 rig만 순서와 누락 판정에 쓴다. 없으면 `MissingUnrealDependency` 경고이고 rig는 임포트된다. 노드가 가리키는 그 밖의 에셋은 옮기지 않으므로 보지 않는다.
 - rig를 가리키는 의존은 `ControlRig`에서만 순서와 누락 판정에 쓴다. 애니메이션 블루프린트의 노드가 가리키는 rig 등은 어느 임포터도 옮기지 않는다.
 - UE에서는 두 rig가 서로의 함수를 부를 수 있다. Rocks의 함수 참조는 Build 의존이라 이런 묶음은 `UnsupportedCycle`이다. 머티리얼 함수와 같다. 실제로 쓰는 에셋이 나오면 다시 본다.
 
@@ -136,24 +137,24 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 | `Bone` | `Bone` | `imported`면 `isFromSkeleton` |
 | `Null` | `Pivot` | |
 | `Control` | `Control`과 `controls`의 설정 | 아래 표 |
-| `Curve` | `Curve` | |
+| `Curve` | `Curve` | 처음 값은 언제나 0이다. UE의 값이 0이 아니면 경고한다 |
 | `Socket` | `Socket` | 색과 설명은 메타데이터로 온다 |
 | `Connector` | `connectors`에만 적는다 | 요소의 목록에는 넣지 않는다(ControlRig 18.3절). 27.12절 |
 | `Reference` | 뺀다. 경고 | 월드가 자리를 주는 요소다. 이것만 따르던 요소는 자리를 지킨 채 이것의 부모를 따른다. 없으면 rig의 원점이다. 다른 부모도 있으면 이것만 빼고 가중은 그대로다 |
 | `Physics` | 뺀다. 경고 | 낡은 요소다 |
 
 - 부모의 가중은 양쪽 다 이동, 회전, 크기로 나뉜다. 그대로 옮긴다.
-- 이름: UE는 공백, `:`, `/`, `|`, `-`, `.`도 받는다. Rocks가 이름으로 받는 것은 그대로 둔다. `/`는 모듈의 경계이므로 `_`로 바꾸고, 그래프의 상수도 함께 바꾼다. 겹치면 번호를 붙이고 알린다.
-- 메타데이터의 종류는 UE의 `ERigMetadataType`이다(`Quat`, `RotatorArray` 등). `Tags`는 `tags`로 간다. 모르는 종류는 빼고 경고한다.
+- 이름: UE는 공백, `:`, `/`, `|`, `-`, `.`도 받는다. Rocks가 이름으로 받는 것은 그대로 둔다. `/`는 모듈의 경계이므로 `_`로 바꾸고, 그래프의 상수도 함께 바꾼다. 겹치면 번호를 붙이고 알린다. 바꿀 것이 없는 이름이 먼저 자리를 차지한다.
+- 메타데이터의 종류는 UE의 `ERigMetadataType`이다(`Quat`, `RotatorArray` 등). `Tags`는 `tags`로 간다. 모르는 종류는 빼고 경고한다. 그대로 담지 못하는 값은 가까운 값이나 기본값으로 두고 경고한다.
 
 **컨트롤**
 
 | UE | Rocks `ControlRigControl` |
 |---|---|
 | `AnimationType` | `role` |
-| `ControlType` | `type`. `ScaleFloat`, `Scale`, `Rotator` 등은 같은 것이 있다. `TransformNoScale`과 `EulerTransform`은 `Transform`이다. `TransformNoScale`은 크기를 제한으로 1에 묶는다 |
+| `ControlType` | `type`. `ScaleFloat`, `Scale`, `Rotator` 등은 같은 것이 있다. `TransformNoScale`과 `EulerTransform`은 `Transform`이다. `TransformNoScale`은 크기를 제한으로 1에 묶는다. `EulerTransform`과 `Rotator`의 각은 한 바퀴를 넘어도 그대로다 |
 | `PrimaryAxis` | `primaryAxis` |
-| `LimitEnabled`, `MinimumValue`, `MaximumValue` | `limits` |
+| `LimitEnabled`, `MinimumValue`, `MaximumValue` | `limits`. 최소가 최대보다 크면 둘을 바꾼다. UE가 그렇게 쓴다. 켜진 제한의 수를 읽지 못하면 그 컨트롤의 제한을 모두 빼고 경고한다 |
 | `bUsePreferredRotationOrder`, `PreferredRotationOrder` | `rotationOrder`. 쓰지 않으면 `XYZ`다. UE의 값이 `FRotator`이고 그것이 `XYZ`다. 쓰면 값을 그 차례의 각도로 바꾼다. 회전의 제한은 UE에서 언제나 `FRotator`의 성분에 걸리므로, 제한과 다른 차례가 함께 있으면 경고한다 |
 | `bShapeVisible`, `ShapeName`, `ShapeColor`, 모양의 변환 | 같은 뜻. 모르는 모양의 이름도 그대로 적는다 |
 | 오프셋 | 요소의 `transform` |
@@ -178,11 +179,12 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 | 위의 배열 | 같은 타입의 배열. 묶음의 배열은 칸마다 배열이다 |
 | 객체, 배열의 배열, 배열이 든 구조의 배열 | 없다. 쓰는 노드는 옮기지 못한 노드다 |
 
-Rocks에는 구조 타입이 없다. **구조는 칸마다 값 하나로 펼친다**(CTRD65). 변수 하나가 `Aim.Weight`, `Aim.Axis`처럼 여러 변수가 되고, 함수의 핀, `If`, `Select`, 재경유, 배열 노드도 칸마다 하나씩이 된다. 칸이 32개를 넘는 구조는 없는 타입으로 다룬다.
+Rocks에는 구조 타입이 없다. **구조는 칸마다 값 하나로 펼친다**(CTRD65). 변수 하나가 `Aim.Weight`, `Aim.Axis`처럼 여러 변수가 되고, 함수의 핀, `If`, `Select`, 재경유, 배열 노드도 칸마다 하나씩이 된다. 칸이 32개를 넘는 구조, 칸이 없는 구조, 자기를 담는 구조는 없는 타입으로 다룬다. 없는 타입의 변수는 빼고 경고한다. 변수의 이름이 겹치면(UE의 두 이름이 대소문자만 다른 것 등) 번호를 붙이고 알린다.
 
 ### 27.5 임포터 `unreal_control_rig`
 
-- `settings`에서는 미리 보기 메시만 쓴다. 빌드 설정(`VMCompileSettings` 등)은 버린다.
+- `settings`에서는 미리 보기 메시와 본을 가져온 에셋만 쓴다. 모듈 설정은 CTR13f에서 쓴다.
+- 만든 계층을 `BuildRigHierarchy`로 검사하고 잘못은 로그로 알린다. 임포트를 막지 않는다. 편집기에서 고칠 수 있다.
 - 값과 그래프를 모두 만든 뒤에 출력에 쓴다. 읽다가 실패하면 출력은 바뀌지 않는다.
 - **재임포트는 모든 값과 그래프를 바꾼다.** Rocks에서 고친 그래프도 지워진다. 앞 임포트 뒤에 그래프를 고쳤으면 경고 `RigGraphReplaced`를 낸다. 임포트가 끝난 문서의 해시를 ImportRecord에 적어 두고 견준다.
 - 노드의 id는 (그래프의 경로, UE 노드 이름, 표의 노드 이름, 끼워 넣은 노드면 그것이 놓인 핀의 경로와 원소의 번호)의 해시다. 바뀌지 않은 rig를 다시 임포트하면 파일이 bytes까지 같다.
