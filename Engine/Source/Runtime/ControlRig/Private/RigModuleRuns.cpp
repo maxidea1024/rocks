@@ -101,7 +101,7 @@ void RigModuleRuns::BeginConstruction() noexcept {
 }
 
 uint32 RigModuleRuns::Execute(RigEvent event, Name name, const RigExecuteInput& input, uint32 count,
-                              RigExecuteResult& result) noexcept {
+                              RigExecuteResult& result, uint32 only) noexcept {
     ROCKS_ASSERT(count <= runs_.Size());
     const bool isConstructing = IsConstructionEvent(event);
     // 만들기는 이벤트가 없어도 요소를 넣고 커넥터를 잇는다.
@@ -125,6 +125,7 @@ uint32 RigModuleRuns::Execute(RigEvent event, Name name, const RigExecuteInput& 
             canRun = canRun && IsDragged(module, input.draggedControls);
         }
 
+        canRun = canRun && (only == NoModule || only == module);
         // 돌지 않는 모듈의 변수에서 받는 모듈도 있다.
         if (!ReceiveVariables(module, input.maxInstructions, result)) {
             return module;

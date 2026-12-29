@@ -1,4 +1,5 @@
 #include "../Private/ControlRigNodeSettings.h"
+#include "ControlRigModularRig.h"
 #include "ControlRigNodeTestScene.h"
 
 #include <AnimationGraph/AnimationNodePinList.h>
@@ -425,6 +426,38 @@ TEST(ControlRigNodePins_UnusableVariablesAreReported) {
         CHECK(warnings[index].name == scene.N(expected[index].name) &&
               StringView(warnings[index].problem) == expected[index].problem);
     }
+}
+
+// 조립 rig의 모듈의 것은 전체 이름으로 고른다. 이벤트는 모든 모듈이 돈다.
+TEST(ControlRigNodePins_ReachIntoModules) {
+    RigNodeScene scene;
+    REQUIRE(scene.ready);
+    rig_test::ModularRig modular(scene.Memory(), scene.clips.names, scene.rigNodes);
+    (void)modular.own.Variable(scene.N("pace"), modular.own.Number(5.0), true);
+    const RigOperand speed =
+        modular.limb.Variable(scene.N("speed"), modular.limb.Number(1.0), true);
+    (void)modular.limb.Variable(scene.N("given"), modular.limb.Number(1.0), true);
+    modular.limb.Event(RigEvent::Forward);
+    (void)modular.limb.Call("Test.SeeFloat", speed);
+    (void)modular.limb.Emit(RigOpcode::End);
+    CHECK(
+        modular.bindings.TryPushBack(ControlRigModuleData::Binding{1, RigHierarchy::NoModule, 0}));
+    // 마지막에 도는 것은 arm_r이다.
+    scene.AddRig(modular.Make(scene.hierarchy, {"arm_l", "arm_r"}));
+    for (const StringView name : {"arm_r/speed", "arm_l/given", "speed"}) {
+        scene.VariablePin(name, AnimationRigVariableType::Float, {scene.t.Constant(6.0f)});
+    }
+
+    scene.ControlPin("arm_l/dial", RigControlType::Float, {scene.t.Constant(2.0f)});
+    REQUIRE((scene.StartRig() && scene.Frame()));
+    CHECK(scene.seen.x == 6.0 && scene.Rest().IsEmpty());
+    const Span<const AnimationGraphWarning> warnings = scene.binding->Warnings();
+    REQUIRE(warnings.Size() == 2);
+    CHECK(warnings[0].name == scene.N("arm_l/given") &&
+          StringView(warnings[0].problem) ==
+              "the variable of the control rig gets its value from another variable");
+    CHECK(warnings[1].name == scene.N("speed") &&
+          StringView(warnings[1].problem) == "the control rig has no such variable");
 }
 
 // 컨트롤은 만들기가 더할 수 있으므로 만든 뒤에 본다. 다시 만들어도 한 번만 알린다.

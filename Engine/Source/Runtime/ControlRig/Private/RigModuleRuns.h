@@ -51,6 +51,10 @@ public:
         return runs_[module]->runner;
     }
 
+    const RigConnections& Connections(uint32 module) const noexcept {
+        return runs_[module]->connections;
+    }
+
     // 이벤트를 가진 모듈이 있는지다.
     bool HasEvent(RigEvent event, Name name) const noexcept;
 
@@ -63,8 +67,9 @@ public:
     // input.maxInstructions는 밖에서 부른 실행 하나의 한도이고, result.instructionCount가 이미 쓴
     // 수다. 돈 것을 result에 더한다. 한도에 걸려 멈추면 그 모듈의 번호이고, 아니면 NoModule이다.
     // 만들기는 메모리가 모자라도 멈춘다(result.isOutOfMemory). 앞의 count개 모듈만 돈다.
+    // only가 있으면 그 모듈의 그래프만 돌고, 변수는 똑같이 옮긴다.
     uint32 Execute(RigEvent event, Name name, const RigExecuteInput& input, uint32 count,
-                   RigExecuteResult& result) noexcept;
+                   RigExecuteResult& result, uint32 only = NoModule) noexcept;
 
     // module의 Connect를 돈다. 이 모듈의 constructing(만들기 이벤트) 바로 앞까지 만든 채여야 한다.
     // 값은 Execute와 같다.

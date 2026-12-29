@@ -8,7 +8,7 @@
 
 | 묶음 | 노드 | UE |
 |---|---|---|
-| 이벤트 | `Construction`, `Post Construction`, `Pre Forward Solve`, `Forward Solve`, `Post Forward Solve`, `Backward Solve`, `Interaction`, `User Event`, `Run Event` | `RigUnit_*Execution`, `UserDefinedEvent`, `InvokeEvent` |
+| 이벤트 | `Construction`, `Post Construction`, `Pre Forward Solve`, `Forward Solve`, `Post Forward Solve`, `Backward Solve`, `Interaction`, `Connect`, `User Event`, `Run Event` | `RigUnit_*Execution`, `UserDefinedEvent`, `InvokeEvent` |
 | 흐름 | 4.3절 | `RigVMFunction_ForLoop`, `Sequence`, `ControlFlow` |
 | 변환 | `Get Transform`, `Set Transform`, `Get Relative Transform`, `Set Relative Transform`, `Offset Transform`, 이동·회전·크기만 쓰는 것, 배열로 여럿을 한꺼번에, World와 rig 사이 | `RigUnit_GetTransform` 등 |
 | 컨트롤 | 값 읽기와 쓰기, 처음 값, 제한, 오프셋, 모양과 색, 보이기 | `RigUnit_GetControl*`, `SetControl*` |

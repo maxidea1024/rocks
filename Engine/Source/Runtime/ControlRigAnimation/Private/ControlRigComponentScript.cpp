@@ -165,11 +165,10 @@ Optional<T> ControlRigComponent::ScriptVariable(StringView name) const noexcept 
         return {};
     }
 
-    const RigProgram& program = *state_->rig.Rig().program;
-    const auto variable = program.Names().TryFind(name);
-    const uint32 index =
-        variable ? state_->rig.FindVariable(variable.Value()) : RigProgram::NoIndex;
-    if (index == RigProgram::NoIndex || !program.Variables()[index].isPublic) {
+    const ControlRigData& rig = state_->rig.Rig();
+    const auto variable = rig.program->Names().TryFind(name);
+    const uint32 index = variable ? rig.FindVariable(variable.Value()) : RigProgram::NoIndex;
+    if (index == RigProgram::NoIndex || !rig.Variable(index).isPublic) {
         return {};
     }
 
@@ -295,13 +294,7 @@ Result<void> ControlRigComponent::ScriptSetElementTransform(RigElementKind kind,
 }
 
 Result<void> ControlRigComponent::ScriptExecute(StringView name, double seconds) noexcept {
-    const auto event = Instance() != nullptr ? state_->rig.Rig().program->Names().TryFind(name)
-                                             : Result<Name>::Failure(ErrorCode::NotReady);
-    if (!event) {
-        return Result<void>::Failure(event.Error());
-    }
-
-    const auto ran = Execute(event.Value(), seconds);
+    const auto ran = ExecuteEvent(Name(), name, seconds);
     if (!ran) {
         return Result<void>::Failure(ran.Error());
     }

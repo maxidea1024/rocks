@@ -93,7 +93,7 @@ Result<void> ControlRigGameValues::WriteVariables(ControlRigInstance& rig) noexc
         const uint32 found = rig.FindVariable(variable.name);
         ErrorCode error = ErrorCode::NotFound;
         if (found != RigProgram::NoIndex) {
-            if (rig.Rig().program->Variables()[found].isPublic) {
+            if (rig.Rig().IsSettable(found)) {
                 const auto written = WriteRigVariable(variable.View(), rig.Variable(found));
                 error = written ? ErrorCode::None : written.Error();
             } else {

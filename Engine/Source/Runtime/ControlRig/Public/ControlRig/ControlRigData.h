@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <ControlRig/ControlRigEventTarget.h>
 #include <ControlRig/ControlRigModuleData.h>
 #include <ControlRig/ControlRigModuleProblem.h>
 #include <ControlRig/ControlRigModuleRig.h>
@@ -12,7 +13,9 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringView.h>
 #include <Object/AssetId.h>
 
 namespace rocks {
@@ -42,6 +45,24 @@ struct ROCKS_CONTROLRIG_API ControlRigData {
     uint32 ModuleOfVariable(uint32 variable) const noexcept;
     // 다른 변수에서 값을 받는지다. 이벤트를 돌 때마다 덮이므로 밖에서 써도 남지 않는다.
     bool ReceivesValue(uint32 variable) const noexcept;
+    // 밖에서 값을 줄 수 있는지다: 공개 변수이고 다른 변수에서 받지 않는다.
+    bool IsSettable(uint32 variable) const noexcept;
+
+    // --- 이벤트 ---
+
+    // text가 부르는 Named 이벤트다. 이벤트의 이름이면 그것을 가진 것이 모두 돌고, `모듈/이벤트`면
+    // 그 모듈만 돈다. 없으면 IsFound가 거짓이다. 이름을 새로 만들지 않는다.
+    //
+    // 사용 예:
+    //   if (const auto wave = rig.Rig().FindEvent("arm_l/Wave"); wave.IsFound()) {
+    //       (void)rig.Execute(wave, input);
+    //   }
+    ControlRigEventTarget FindEvent(StringView text) const noexcept;
+    ControlRigEventTarget FindEvent(Name name) const noexcept;
+
+    // 입력, 변수, 컨트롤이 그대로여도 Forward의 결과가 달라질 수 있는지다
+    // (RigProgram::ChangesWithoutInput). 모듈 하나라도 그러면 참이다.
+    bool ChangesWithoutInput() const noexcept;
 
     // 자료를 읽은 에셋이다. 로그에 쓴다.
     AssetId asset;
@@ -61,6 +82,10 @@ struct ROCKS_CONTROLRIG_API ControlRigData {
 
     // 조립 rig의 모듈이다. 도는 차례다. 보통 rig와 모듈 rig는 비어 있다.
     Array<ControlRigModuleData> modules;
+
+private:
+    // `모듈/이벤트`만 찾는다.
+    ControlRigEventTarget FindModuleEvent(StringView text) const noexcept;
 };
 
 // rig에서 out을 만든다.

@@ -3,15 +3,18 @@
 #include <Base/Types.h>
 #include <ControlRig/ControlRigBones.h>
 #include <ControlRig/ControlRigData.h>
+#include <ControlRig/ControlRigEventTarget.h>
 #include <ControlRig/ControlRigInstanceOptions.h>
 #include <ControlRig/RigControlType.h>
 #include <ControlRig/RigControlValue.h>
+#include <ControlRig/RigElementKey.h>
 #include <ControlRig/RigEvent.h>
 #include <ControlRig/RigExecuteInput.h>
 #include <ControlRig/RigExecuteResult.h>
 #include <ControlRig/RigHierarchy.h>
 #include <ControlRig/RigNodeFailure.h>
 #include <ControlRig/RigValueSlot.h>
+#include <ControlRig/RigValueView.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
@@ -68,6 +71,15 @@ public:
     // Bind까지 유효하다. 만들기에서 읽는 변수를 바꿨으면 RequestConstruction을
     // 부른다.
     RigValueSlot Variable(uint32 variable) noexcept;
+    RigValueView Variable(uint32 variable) const noexcept;
+
+    // 변수에서 읽은 요소의 키를 전체 이름으로 푼다. 모듈의 변수에는 그 모듈에서만 뜻이 있는 짧은
+    // 이름이나 커넥터가 들어 있을 수 있다(18.3절). 풀지 못하면 그대로다. 보통 rig에서도 그대로다.
+    //
+    // 사용 예:
+    //   const RigElementRef& target = rig.Variable(index).Get<RigElementRef>();
+    //   const uint32 element = rig.Hierarchy().Find(rig.ResolveKey(index, target.key));
+    RigElementKey ResolveKey(uint32 variable, const RigElementKey& key) const noexcept;
 
     // 컨트롤의 지금 값을 정한다. type은 value를 만든 종류다. 만들기를 기다리는 동안 준 값은
     // 기억했다가 만든 뒤에 넣는다. 그때도 없거나 종류가 다르면 버리고 LogNewFailures가 알린다.
@@ -113,6 +125,9 @@ public:
     RigExecuteResult Execute(RigEvent event, const RigExecuteInput& input) noexcept;
     // 이름을 붙인 이벤트다. 조립 rig면 그 이름을 가진 모든 모듈이 차례로 돈다.
     RigExecuteResult Execute(Name event, const RigExecuteInput& input) noexcept;
+    // target의 모듈만 돈다. 모듈이 없으면 위와 같다. 받는 변수는 다른 모듈의 것까지 옮긴다.
+    RigExecuteResult Execute(const ControlRigEventTarget& target,
+                             const RigExecuteInput& input) noexcept;
 
     // 프레임을 잇는 상태(RigStateUse::Continuous)만 처음부터 하게 한다. 한동안 쉬었거나 순간
     // 이동했을 때 부른다.
@@ -169,12 +184,15 @@ private:
         uint32 module = 0;
     };
 
-    RigExecuteResult ExecuteEvent(RigEvent event, Name name, const RigExecuteInput& input) noexcept;
+    // only가 있으면 그 모듈만 돈다.
+    RigExecuteResult ExecuteEvent(RigEvent event, Name name, const RigExecuteInput& input,
+                                  uint32 only = RigHierarchy::NoModule) noexcept;
     // 만들기를 처음부터 시작할 수 있게 비우고 바탕의 계층을 넣는다. 거짓이면 메모리가 모자라다.
     bool BeginConstruction() noexcept;
     // 만들었는지를 보지 않고 event가 뜻하는 이벤트들을 돈다. end가 있으면 거기서 멈춘다.
     RigExecuteResult RunSteps(RigEvent event, Name name, const RigExecuteInput& input,
-                              const ConstructionEnd* end = nullptr) noexcept;
+                              const ConstructionEnd* end = nullptr,
+                              uint32 only = RigHierarchy::NoModule) noexcept;
 
     // 로그에 적을 이름이다. 얻지 못하면 비어 있다.
     NameLease NameText(Name name) const noexcept;

@@ -31,6 +31,7 @@
 | `FRigVMDispatchFactory`(타입마다 펼치는 노드) | 타입을 받는 노드(3.3절) |
 | `RigUnit_PrepareForExecution` / `BeginExecution` / `InverseExecution` / `InteractionExecution` | `Construction` / `Forward` / `Backward` / `Interaction` |
 | `RigUnit_PostPrepareForExecution` / `PreBeginExecution` / `PostBeginExecution` | `PostConstruction` / `PreForward` / `PostForward` |
+| `RigUnit_ConnectorExecution` | `Connect`. 편집기에서만 돈다(18.8절) |
 | `FAnimNode_ControlRig` | 애니메이션 그래프 노드 `ControlRig` |
 | `UControlRigComponent` | `ControlRigComponent` |
 | `UControlRigShapeLibrary` | `ControlShapeLibrary`(CTR11) |

@@ -161,7 +161,8 @@ public:
     //                             RigControlValue::FromVec3(target));
     Result<void> SetControlValue(Name control, RigControlType type,
                                  const RigControlValue& value) noexcept;
-    // 값을 기억하는 것과 오류는 SetControlValue와 같고, 밖에 내놓지 않은 변수면 Unsupported다.
+    // 값을 기억하는 것과 오류는 SetControlValue와 같고, 밖에 내놓지 않았거나 다른 변수에서
+    // 값을 받는 변수면 Unsupported다. 조립 rig의 모듈의 변수는 `모듈/변수`다. 예: arm_l/reach.
     // 만들기가 읽는 변수를 바꿨으면 RequestConstruction을 부른다.
     //
     // 사용 예:
@@ -191,6 +192,7 @@ public:
     Result<void> Update(double seconds) noexcept;
     // Named 이벤트 하나를 돌린다. 입력을 넣지 않고 출력도 쓰지 않는다. beforeSolve에서 부르면
     // 결과가 Forward로 이어진다. 오류: Update와 같고, 없는 이벤트면 NotFound.
+    // 조립 rig면 그 이벤트를 가진 모듈이 모두 돌고, `모듈/이벤트`면 그 모듈만 돈다.
     Result<RigExecuteResult> Execute(Name event, double seconds) noexcept;
     // 다음 프레임에 다시 만든다. 변수와, 바꾼 컨트롤의 값은 남는다.
     ROCKS_FUNCTION(ScriptCallable) void RequestConstruction() noexcept;
@@ -463,6 +465,8 @@ private:
     Result<void> WriteControlValue(Name control, RigControlType type,
                                    const RigControlValue& value) noexcept;
     Result<void> WriteVariable(Name variable, const RigValueView& value) noexcept;
+    // Execute와 같다. name이 비었으면 이벤트는 text다.
+    Result<RigExecuteResult> ExecuteEvent(Name name, StringView text, double seconds) noexcept;
     // --- 디버그 표시(ControlRigComponentDebug.cpp) ---
 
     // 돌지 않는 까닭이다(영어). 돌고 있으면 nullptr이다.

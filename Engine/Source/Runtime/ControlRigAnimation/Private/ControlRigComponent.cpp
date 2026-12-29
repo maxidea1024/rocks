@@ -555,7 +555,7 @@ Result<void> ControlRigComponent::WriteVariable(Name variable, const RigValueVie
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (!state_->rig.Rig().program->Variables()[index].isPublic) {
+    if (!state_->rig.Rig().IsSettable(index)) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 

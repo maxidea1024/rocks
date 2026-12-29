@@ -161,8 +161,11 @@ struct RigNodeScene : PlayScene {
 
     // rig의 자료를 노드의 에셋으로 넣는다. isReadable이 거짓이면 읽지 못한 rig다.
     void AddRig(bool isReadable = true) noexcept {
-        auto asset = SharedPtr<ControlRigNodeAsset>::TryMake(
-            Memory(), isReadable ? MakeRig() : SharedPtr<const ControlRigData>());
+        AddRig(isReadable ? MakeRig() : SharedPtr<const ControlRigData>());
+    }
+
+    void AddRig(const SharedPtr<const ControlRigData>& data) noexcept {
+        auto asset = SharedPtr<ControlRigNodeAsset>::TryMake(Memory(), data);
         REQUIRE(asset);
         REQUIRE(nodeAssets.TryPushBack(SharedPtr<const AnimationNodeAsset>(Move(asset.Value()))));
     }

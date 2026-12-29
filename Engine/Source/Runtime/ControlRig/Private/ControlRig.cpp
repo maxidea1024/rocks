@@ -4,6 +4,7 @@
 
 #include <ControlRig/ControlRigData.h>
 #include <ControlRig/ControlRigHierarchy.h>
+#include <ControlRig/ControlRigModuleOrder.h>
 #include <ControlRig/ControlRigModuleRigs.h>
 #include <ControlRig/ControlRigModules.h>
 #include <ControlRig/RigHierarchyBuilder.h>
@@ -165,6 +166,74 @@ bool ControlRigData::ReceivesValue(uint32 variable) const noexcept {
     }
 
     return false;
+}
+
+bool ControlRigData::IsSettable(uint32 variable) const noexcept {
+    return Variable(variable).isPublic && !ReceivesValue(variable);
+}
+
+namespace {
+
+bool HasNamedEvent(const RigProgram& program, Name event) noexcept {
+    return program.FindEvent(RigEvent::Named, event) != RigProgram::NoIndex;
+}
+
+} // namespace
+
+ControlRigEventTarget ControlRigData::FindEvent(Name name) const noexcept {
+    bool isFound = HasNamedEvent(*program, name);
+    for (const ControlRigModuleData& module : modules) {
+        isFound = isFound || HasNamedEvent(*module.rig->program, name);
+    }
+
+    if (isFound) {
+        return {name, RigHierarchy::NoModule};
+    }
+
+    if (modules.IsEmpty() || name.IsNone()) {
+        return {};
+    }
+
+    const auto text = program->Names().Acquire(name);
+    return text ? FindModuleEvent(text.Value().View()) : ControlRigEventTarget{};
+}
+
+ControlRigEventTarget ControlRigData::FindEvent(StringView text) const noexcept {
+    if (const auto name = program->Names().TryFind(text); name) {
+        return FindEvent(name.Value());
+    }
+
+    return FindModuleEvent(text);
+}
+
+ControlRigEventTarget ControlRigData::FindModuleEvent(StringView text) const noexcept {
+    const StringView prefix = RigModuleNameOf(text);
+    if (prefix.IsEmpty()) {
+        return {};
+    }
+
+    const NamePool& names = program->Names();
+    const usize first = prefix.ByteCount() + 1;
+    const auto owner = names.TryFind(prefix);
+    const auto event = names.TryFind(StringView(text.Data() + first, text.ByteCount() - first));
+    for (uint32 module = 0; owner && event && module < modules.Size(); ++module) {
+        if (modules[module].name == owner.Value()) {
+            return HasNamedEvent(*modules[module].rig->program, event.Value())
+                       ? ControlRigEventTarget{event.Value(), module}
+                       : ControlRigEventTarget{};
+        }
+    }
+
+    return {};
+}
+
+bool ControlRigData::ChangesWithoutInput() const noexcept {
+    bool changes = program->ChangesWithoutInput();
+    for (const ControlRigModuleData& module : modules) {
+        changes = changes || module.rig->program->ChangesWithoutInput();
+    }
+
+    return changes;
 }
 
 uint32 ControlRigData::FindVariable(Name name) const noexcept {

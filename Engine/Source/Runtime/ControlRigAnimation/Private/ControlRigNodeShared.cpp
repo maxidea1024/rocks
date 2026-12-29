@@ -3,6 +3,7 @@
 #include "ControlRigMeshBones.h"
 
 #include <AnimationGraph/AnimationBindContext.h>
+#include <ControlRig/ControlRigData.h>
 #include <ControlRig/RigProgram.h>
 #include <ControlRigAnimation/ControlRigNodeAsset.h>
 #include <Core/Move.h>
@@ -26,15 +27,19 @@ static_assert(IsSameType(AnimationRigVariableType::Bool, RigValueType::Bool) &&
               IsSameType(AnimationRigVariableType::Transform, RigValueType::Transform));
 
 // 핀을 쓸 수 없는 까닭이다. 쓸 수 있으면 nullptr이다.
-const char* ProblemOf(const RigProgram& program, uint32 index,
+const char* ProblemOf(const ControlRigData& rig, uint32 index,
                       AnimationRigVariableType type) noexcept {
     if (index == RigProgram::NoIndex) {
         return "the control rig has no such variable";
     }
 
-    const RigProgram::Variable& variable = program.Variables()[index];
+    const ControlRigModuleRig::Variable variable = rig.Variable(index);
     if (!variable.isPublic) {
         return "the variable of the control rig is not public";
+    }
+
+    if (rig.ReceivesValue(index)) {
+        return "the variable of the control rig gets its value from another variable";
     }
 
     return variable.isArray || !IsSameType(type, variable.type)
@@ -102,9 +107,8 @@ Result<void> ControlRigNodeShared::WarnMissingBones(AnimationBindContext& contex
 Result<void> ControlRigNodeShared::FindVariables(AnimationBindContext& context,
                                                  const ControlRigNodeSettings& settings) noexcept {
     for (const RigVariablePinSettings& pin : settings.variables) {
-        uint32 index = rig_->program->FindVariable(pin.name);
-        const char* const problem =
-            control_rig_node_shared::ProblemOf(*rig_->program, index, pin.type);
+        uint32 index = rig_->FindVariable(pin.name);
+        const char* const problem = control_rig_node_shared::ProblemOf(*rig_, index, pin.type);
         if (problem != nullptr) {
             index = RigProgram::NoIndex;
             if (auto warned = context.WarnProblem(problem, pin.name); !warned) {

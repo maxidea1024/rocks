@@ -240,6 +240,24 @@ RigValueSlot ControlRigInstance::Variable(uint32 variable) noexcept {
                                                   variable - rig_->modules[module].firstVariable);
 }
 
+RigValueView ControlRigInstance::Variable(uint32 variable) const noexcept {
+    // 실행기의 자리는 고치지 않는다.
+    const RigValueSlot slot = const_cast<ControlRigInstance*>(this)->Variable(variable);
+    return slot.IsArray() ? RigValueView(slot.AsArray()) : RigValueView(slot.Type(), slot.Data());
+}
+
+RigElementKey ControlRigInstance::ResolveKey(uint32 variable,
+                                             const RigElementKey& key) const noexcept {
+    ROCKS_ASSERT(IsBound());
+    const uint32 module = rig_->ModuleOfVariable(variable);
+    const RigConnections& connections =
+        module == RigHierarchy::NoModule ? body_->connections : body_->modules.Connections(module);
+    const uint32 found = key.kind == RigElementKind::Connector
+                             ? connections.Find(body_->hierarchy, key.name)
+                             : body_->hierarchy.FindFrom(module, key);
+    return found == RigHierarchy::NoElement ? key : body_->hierarchy.Key(found);
+}
+
 Result<void> ControlRigInstance::SetControlValue(Name control, RigControlType type,
                                                  const RigControlValue& value) noexcept {
     ROCKS_ASSERT(IsBound());
@@ -400,15 +418,21 @@ RigExecuteResult ControlRigInstance::Execute(Name event, const RigExecuteInput& 
     return ExecuteEvent(RigEvent::Named, event, input);
 }
 
+RigExecuteResult ControlRigInstance::Execute(const ControlRigEventTarget& target,
+                                             const RigExecuteInput& input) noexcept {
+    return ExecuteEvent(RigEvent::Named, target.event, input, target.module);
+}
+
 RigExecuteResult ControlRigInstance::ExecuteEvent(RigEvent event, Name name,
-                                                  const RigExecuteInput& input) noexcept {
+                                                  const RigExecuteInput& input,
+                                                  uint32 only) noexcept {
     if (!ConstructIfRequested(input)) {
         RigExecuteResult result;
         result.isComplete = false;
         return result;
     }
 
-    return RunSteps(event, name, input);
+    return RunSteps(event, name, input, nullptr, only);
 }
 
 RigExecuteResult ControlRigInstance::ConstructUntil(uint32 module, RigEvent event,
@@ -463,7 +487,7 @@ RigExecuteResult ControlRigInstance::Connect(RigConnectorCandidates& candidates,
 
 RigExecuteResult ControlRigInstance::RunSteps(RigEvent event, Name name,
                                               const RigExecuteInput& input,
-                                              const ConstructionEnd* end) noexcept {
+                                              const ConstructionEnd* end, uint32 only) noexcept {
     Body& body = *body_;
     RigExecuteInput run = input;
     run.bones = bones_.Get();
@@ -478,7 +502,7 @@ RigExecuteResult ControlRigInstance::RunSteps(RigEvent event, Name name,
 
         // 밖에서 부른 실행 하나가 한도 하나를 나눠 쓴다.
         const uint32 found = rig_->program->FindEvent(step, name);
-        if (found != RigProgram::NoIndex) {
+        if (found != RigProgram::NoIndex && only == RigHierarchy::NoModule) {
             run.maxInstructions = input.maxInstructions - result.instructionCount;
             result.Add(body.runner.Execute(found, run));
         }
@@ -488,7 +512,7 @@ RigExecuteResult ControlRigInstance::RunSteps(RigEvent event, Name name,
             run.maxInstructions = input.maxInstructions;
             const uint32 count =
                 end != nullptr && end->event == step ? end->module : body.modules.Count();
-            stopped = body.modules.Execute(step, name, run, count, result);
+            stopped = body.modules.Execute(step, name, run, count, result, only);
         }
 
         if (!result.isComplete) {

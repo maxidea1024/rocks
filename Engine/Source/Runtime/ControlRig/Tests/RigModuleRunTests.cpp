@@ -73,6 +73,64 @@ TEST(RigModuleRuns_NamedEventsReachEveryModule) {
     CHECK(scene.TakeCalls() == 0);
 }
 
+// 모듈의 이름을 붙이면 그 모듈만 돈다. 글로 찾으면 이름 풀을 채우지 않는다.
+TEST(RigModuleRuns_NamedEventsCanRunOneModule) {
+    using Scene = RigModuleRunScene;
+    RigModuleRunScene scene;
+    scene.action = [](RigModuleRunScene& owner, RigExecutionContext& context, int32) noexcept {
+        owner.Note(static_cast<int32>(context.Module()) + 1);
+    };
+    scene.On(RigEvent::Named, Moving, scene.Text("Recoil"));
+    const uint32 a = scene.AddModule("a", "root");
+    (void)scene.AddModule("still", "root", Bone, true);
+    const uint32 b = scene.AddModule("b", "root");
+    scene.Receive(a, Scene::Speed, NoModule);
+    scene.Start();
+    const ControlRigData& data = *scene.data;
+    const ControlRigEventTarget every = data.FindEvent(StringView("Recoil"));
+    CHECK(every.IsFound() && every.module == NoModule);
+    const ControlRigEventTarget one = data.FindEvent(StringView("b/Recoil"));
+    CHECK(one.event == scene.Text("Recoil") && one.module == b);
+    CHECK(!scene.names.TryFind("b/Recoil"));
+    for (const StringView missing :
+         {"", "/", "b/", "/Recoil", "c/Recoil", "b/Jump", "still/Recoil", "a/b/Recoil", "Jump"}) {
+        CHECK(!data.FindEvent(missing).IsFound());
+    }
+
+    CHECK(scene.rig.Execute(every, scene.Input()).isComplete && scene.TakeCalls() == 13);
+    // 받는 변수는 돌지 않는 모듈의 것도 옮긴다.
+    scene.Pace() = 9.0;
+    CHECK(scene.rig.Execute(one, scene.Input()).isComplete && scene.TakeCalls() == 3);
+    CHECK(scene.SpeedOf(a) == 9.0);
+    const ControlRigEventTarget named = data.FindEvent(scene.Text("a/Recoil"));
+    CHECK(named.module == a && !data.FindEvent(Name()).IsFound());
+    CHECK(scene.rig.Execute(named, scene.Input()).isComplete && scene.TakeCalls() == 1);
+}
+
+// 게임이 모듈의 변수에서 읽은 요소는 모듈 밖에서도 뜻이 있는 이름으로 풀 수 있다.
+TEST(RigModuleRuns_KeysResolveInTheirModule) {
+    RigModuleRunScene scene;
+    const uint32 a = scene.AddModule("a", "root");
+    const uint32 b = scene.AddModule("b", "root");
+    scene.Start();
+    CHECK(scene.Run(RigEvent::Construction).isComplete);
+    const auto resolve = [&](uint32 module, RigElementKind kind, StringView name) noexcept {
+        const uint32 variable = module == NoModule ? 0 : scene.data->modules[module].firstVariable;
+        return scene.rig.ResolveKey(variable, RigElementKey{kind, scene.Text(name)});
+    };
+    const auto key = [&](RigElementKind kind, StringView name) noexcept {
+        return RigElementKey{kind, scene.Text(name)};
+    };
+    CHECK(resolve(a, Control, "foot") == key(Control, "a/foot"));
+    CHECK(resolve(b, Control, "foot") == key(Control, "b/foot"));
+    CHECK(resolve(b, Control, "a/foot") == key(Control, "a/foot"));
+    CHECK(resolve(b, RigElementKind::Connector, "base") == key(Bone, "root"));
+    // 이은 것이 없거나 없는 요소면 그대로다.
+    CHECK(resolve(b, RigElementKind::Connector, "aim") == key(RigElementKind::Connector, "aim"));
+    CHECK(resolve(a, Control, "hand") == key(Control, "hand"));
+    CHECK(resolve(NoModule, Control, "foot") == key(Control, "foot"));
+}
+
 // 에셋의 요소는 그 모듈의 Construction 바로 앞에 들어간다. 앞 모듈이 만든 것에 붙을 수 있다.
 TEST(RigModuleRuns_ElementsEnterRightBeforeTheirModule) {
     RigModuleRunScene scene;

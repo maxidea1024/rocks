@@ -106,6 +106,11 @@ Result<void> ControlRigComponent::Update(double seconds) noexcept {
 }
 
 Result<RigExecuteResult> ControlRigComponent::Execute(Name event, double seconds) noexcept {
+    return ExecuteEvent(event, StringView(), seconds);
+}
+
+Result<RigExecuteResult> ControlRigComponent::ExecuteEvent(Name name, StringView text,
+                                                           double seconds) noexcept {
     using Ran = Result<RigExecuteResult>;
     const bool isIdle = !IsRunning();
     if (!isIdle && state_->phase != ControlRigRunPhase::BeforeSolve &&
@@ -122,13 +127,16 @@ Result<RigExecuteResult> ControlRigComponent::Execute(Name event, double seconds
     }
 
     auto ran = Ran::Failure(ErrorCode::NotFound);
-    if (state_->rig.HasEvent(RigEvent::Named, event)) {
+    const ControlRigData& data = state_->rig.Rig();
+    const ControlRigEventTarget target =
+        name.IsNone() ? data.FindEvent(text) : data.FindEvent(name);
+    if (target.IsFound()) {
         state_->needsSolve = true;
         // 프레임과 같은 차례다. 잇기를 새로 바꿨으면 여기서 먼저 맞춘다.
         const bool isReady =
             !isIdle || (CheckMemory(RefreshLinks()) && CanContinue() && Construct(seconds));
         const ActorCollisionQuery collision(GetWorld(), GetOwner());
-        ran = isReady ? Ran::Success(state_->rig.Execute(event, MakeInput(seconds, collision)))
+        ran = isReady ? Ran::Success(state_->rig.Execute(target, MakeInput(seconds, collision)))
                       : Ran::Failure(ErrorCode::NotReady);
     }
 
@@ -282,7 +290,7 @@ bool ControlRigComponent::CanRest() noexcept {
         return false;
     }
 
-    const bool changes = state_->rig.Rig().program->ChangesWithoutInput();
+    const bool changes = state_->rig.Rig().ChangesWithoutInput();
     if (!changes && resetsToInitial) {
         return true;
     }

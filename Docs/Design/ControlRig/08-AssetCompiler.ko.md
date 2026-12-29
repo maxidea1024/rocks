@@ -76,7 +76,7 @@
 
 | 노드 | 핀 | 비고 |
 |---|---|---|
-| `Rig.Construction`, `Rig.PostConstruction`, `Rig.PreForward`, `Rig.Forward`, `Rig.PostForward`, `Rig.Backward`, `Rig.Interaction` | 실행 출력 | 문서에 하나씩만 |
+| `Rig.Construction`, `Rig.PostConstruction`, `Rig.PreForward`, `Rig.Forward`, `Rig.PostForward`, `Rig.Backward`, `Rig.Interaction`, `Rig.Connect` | 실행 출력 | 문서에 하나씩만 |
 | `Rig.NamedEvent` | 실행 출력 | 속성에 이름. 이름은 문서에서 하나뿐이다 |
 | `Rig.CallEvent` | 실행 입력과 출력 | 속성에 이름. 이름 붙은 이벤트만 부른다. 순환은 거절한다 |
 | `Rig.Sequence` | 실행 입력, 출력 여럿 | 속성에 수. 적힌 차례로 모두 돈다 |
