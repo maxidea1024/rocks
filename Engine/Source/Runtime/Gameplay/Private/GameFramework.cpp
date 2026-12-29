@@ -402,7 +402,14 @@ void GameDirector::OnPlayerStarted(ObjectHandle) noexcept {
 void GameDirector::HandleStartingNewPlayer(ObjectHandle playerController) noexcept {
     if (!MustSpectate(playerController)) {
         RestartPlayer(playerController);
+        return;
     }
+
+    // Pawn이 없어도 시작 자리 둘레를 읽고 받는다(UE InitNewPlayer의 UpdatePlayerStartSpot).
+    const ObjectHandle start = FindPlayerStart(playerController, StringView());
+    (void)GetWorld().With<PlayerController>(
+        playerController,
+        [start](PlayerController& value) noexcept { value.NoteStreamingOrigin(start); });
 }
 
 void GameDirector::RestartPlayer(ObjectHandle controller) noexcept {
