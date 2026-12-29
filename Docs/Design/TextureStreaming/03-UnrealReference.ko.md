@@ -30,7 +30,7 @@
 **예산.**
 - 풀 크기(`ES/StreamingManagerTexture.cpp:1818–1846`)에서 다음을 뺀다: 장치 계측 할당과 계산상 상주 크기의 차이, 여유분(`ES/AsyncTextureStreaming.cpp:656–684`).
 - 넘치면 유지 우선순위가 낮은 것부터 한 mip씩 깎는다(`:740–806`). 가중치(`ES/StreamingTexture.cpp:392–406`):
-  - 강제·terrain·LooksLowRes +2048
+  - 강제·terrain·"huge가 아니고 LooksLowRes" +2048
   - 보임 +1024
   - "huge가 아님"(8 MiB 미만, Lightmap·Shadowmap 제외) +512
   - 높은 우선순위 그룹 또는 200 KiB 이하 +256

@@ -627,6 +627,15 @@ public:
         createTextureError_ = error;
     }
 
+    // 다음 CreateTexture 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 렌더 lane의 작업이
+    // 도는 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 장치를 쓰는 작업이 없을 때
+    // 부른다. 두 이벤트는 그 호출이 끝날 때까지 산다.
+    void HoldNextCreateTexture(platform::ManualResetEvent& entered,
+                               platform::ManualResetEvent& open) noexcept {
+        createTextureEntered_ = &entered;
+        createTextureOpen_ = &open;
+    }
+
     // None이 아니면 UploadTextureFromStaging·CopyTextureMips가 이 오류로 실패하고 아무것도 쌓지
     // 않는다(텍스처를 채우다 실패하는 경로 시험). 장치를 쓰기 전에 부른다.
     void SetStagingUploadError(ErrorCode error) noexcept {
@@ -915,6 +924,8 @@ private:
     graphics::PixelFormat overrideFormat_ = graphics::PixelFormat::Unknown;
     graphics::PixelFormatCaps overrideCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
+    platform::ManualResetEvent* createTextureEntered_ = nullptr;
+    platform::ManualResetEvent* createTextureOpen_ = nullptr;
     ErrorCode createBufferError_ = ErrorCode::None;
     ErrorCode stagingUploadError_ = ErrorCode::None;
     ErrorCode copyTextureMipsError_ = ErrorCode::None;

@@ -28,8 +28,8 @@
             "properties": {
               "type": "TextureCoordinateProperties",
               "value": {
-                "uTiling": 0.25,
-                "vTiling": 0.25
+                "uTiling": 0.2,
+                "vTiling": 0.2
               }
             }
           },
@@ -45,7 +45,7 @@
             "properties": {
               "type": "ConstantProperties",
               "value": {
-                "r": 0.375
+                "r": 0.4
               }
             }
           },

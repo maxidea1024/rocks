@@ -7,6 +7,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
@@ -164,18 +165,58 @@ const TextureStreamingPanel* FindPanel(StringView name) noexcept {
     return nullptr;
 }
 
-// 폭이 screenWidth인 화면에서 판이 덮는 사각형이다. 눕힌 판은 이 안에 든다.
+// 판 위의 점이 화면에서 놓이는 자리다(픽셀, 정수가 픽셀의 경계). right와 up은 판의 가운데에서 잰
+// 비율이고, ±0.5가 가장자리다. 눕힌 판은 원근 때문에 화면의 가운데와 판의 가운데가 다르다.
+Vector2<double> ProjectPanel(const TextureStreamingPanel& panel, double right, double up,
+                             int32 screenWidth, int32 screenHeight) noexcept {
+    // 눕히면 위가 멀어진다(TextureStreamingShowcase.cpp의 PlaceOf).
+    const double angle = math::DegreesToRadians(panel.tilt);
+    const double depth = panel.x + up * panel.size * math::Sin(angle);
+    const double height = panel.z + up * panel.size * math::Cos(angle);
+    const double scale = screenWidth * 0.5 / depth;
+    return Vector2<double>(screenWidth * 0.5 + (panel.y + right * panel.size) * scale,
+                           screenHeight * 0.5 - height * scale);
+}
+
+// 폭이 screenWidth인 화면에서 판이 덮는 픽셀을 모두 담는 가장 작은 사각형이다. 픽셀은 가운데가 판
+// 안에 있으면 덮인다.
 PixelRect RectOf(const TextureStreamingPanel& panel, int32 screenWidth,
                  int32 screenHeight) noexcept {
-    const double scale = screenWidth * 0.5 / panel.x;
-    const int32 side = static_cast<int32>(panel.size * scale + 0.5);
-    const int32 centerX = static_cast<int32>(math::Round(screenWidth * 0.5 + panel.y * scale));
-    const int32 centerY = static_cast<int32>(math::Round(screenHeight * 0.5 - panel.z * scale));
-    return PixelRect{centerX - side / 2, centerY - side / 2, side, side};
+    Vector2<double> low(screenWidth, screenHeight);
+    Vector2<double> high(0.0, 0.0);
+    for (const double right : {-0.5, 0.5}) {
+        for (const double up : {-0.5, 0.5}) {
+            const Vector2<double> corner =
+                ProjectPanel(panel, right, up, screenWidth, screenHeight);
+            low.x = math::Min(low.x, corner.x);
+            low.y = math::Min(low.y, corner.y);
+            high.x = math::Max(high.x, corner.x);
+            high.y = math::Max(high.y, corner.y);
+        }
+    }
+
+    const auto edge = [](double position) noexcept {
+        return static_cast<int32>(math::Ceil(position - 0.5));
+    };
+    const int32 x = edge(low.x);
+    const int32 y = edge(low.y);
+    return PixelRect{x, y, edge(high.x) - x, edge(high.y) - y};
 }
 
 const uint8* PixelAt(const raster::RasterImage& image, int32 x, int32 y) noexcept {
     return image.pixels.Data() + (static_cast<usize>(y) * image.width + static_cast<usize>(x)) * 4;
+}
+
+// 무늬의 네 칸 가운데 하나에서 색을 읽는 자리다. right와 up은 -1이나 1이다. 칸의 경계가 섞이지 않게
+// 판의 가운데에서 한 변의 3/16만큼 떨어진 곳을 읽는다. 이 간격이면 가장 작은 상주 꼬리의 mip에서도
+// 경계까지 반 texel이 넘고, UV를 두 번 되풀이하는 판에서도 한 칸 안이다.
+const uint8* QuadrantAt(const raster::RasterImage& image, const TextureStreamingPanel& panel,
+                        double right, double up) noexcept {
+    constexpr double Offset = 3.0 / 16.0;
+    const Vector2<double> at =
+        ProjectPanel(panel, right * Offset, up * Offset, ScreenWidth, ScreenHeight);
+    return PixelAt(image, static_cast<int32>(math::Floor(at.x)),
+                   static_cast<int32>(math::Floor(at.y)));
 }
 
 bool IsSamePixel(const uint8* left, const uint8* right, int32 tolerance) noexcept {
@@ -531,8 +572,8 @@ private:
         return different == 0;
     }
 
-    // panel의 네 칸이 기준 그림에서 other의 네 칸과 같은 색인가다. 칸의 가운데 쪽만 보므로 필터가
-    // 칸의 경계를 섞는 폭이 달라도 된다.
+    // panel의 네 칸이 기준 그림에서 other의 네 칸과 같은 색인가다. 칸의 안쪽만 보므로 필터가 칸의
+    // 경계를 섞는 폭이 달라도 된다.
     bool AreQuadrantsSame(const TextureStreamingPanel& panel, const char* other,
                           const raster::RasterImage& image,
                           const raster::RasterImage& reference) const noexcept {
@@ -543,20 +584,15 @@ private:
 
         const bool isCompressed = StringView(panel.name) == StringView("Compressed");
         const int32 tolerance = isCompressed ? CompressedTolerance : SameTolerance;
-        const PixelRect drawn = RectOf(panel, ScreenWidth, ScreenHeight);
-        const PixelRect expected = RectOf(*look, ScreenWidth, ScreenHeight);
-        // 눕힌 판도 덮는 자리다.
-        const int32 offset = drawn.width / 8;
-        for (const int32 x : {-offset, offset}) {
-            for (const int32 y : {-offset, offset}) {
-                const uint8* a =
-                    PixelAt(image, drawn.x + drawn.width / 2 + x, drawn.y + drawn.height / 2 + y);
-                const uint8* b = PixelAt(reference, expected.x + expected.width / 2 + x,
-                                         expected.y + expected.height / 2 + y);
+        for (const double right : {-1.0, 1.0}) {
+            for (const double up : {-1.0, 1.0}) {
+                const uint8* a = QuadrantAt(image, panel, right, up);
+                const uint8* b = QuadrantAt(reference, *look, right, up);
                 if (!IsSamePixel(a, b, tolerance)) {
-                    printf("  [INFO] texture streaming %s: panel %s shows (%u, %u, %u) at (%d, "
-                           "%d), panel %s has (%u, %u, %u)\n",
-                           device_, panel.name, a[0], a[1], a[2], x, y, other, b[0], b[1], b[2]);
+                    printf("  [INFO] texture streaming %s: panel %s shows (%u, %u, %u) in the %s "
+                           "%s part, panel %s has (%u, %u, %u)\n",
+                           device_, panel.name, a[0], a[1], a[2], up > 0.0 ? "upper" : "lower",
+                           right > 0.0 ? "right" : "left", other, b[0], b[1], b[2]);
                     return false;
                 }
             }
@@ -567,7 +603,8 @@ private:
 
     // 상주 mip으로 충분한 판은 기준과 같고, 모자란 판은 남은 가장 큰 mip의 색이다. 판이 없는 곳은
     // 기준과 같다.
-    bool CheckResidentLooks(const raster::RasterImage& image, const raster::RasterImage& reference,
+    bool CheckResidentLooks(const Shot& shot, const raster::RasterImage& image,
+                            const raster::RasterImage& reference,
                             const TextureStreamingReport& report) const noexcept {
         bool passed = true;
         uint32 inPanels = 0;
@@ -587,8 +624,11 @@ private:
             bool same = false;
             if (panel.place == TextureStreamingPlace::Masked) {
                 // 구멍과 그림자의 가장자리만 움직인다. 무늬가 사라지거나 뒤집히면 판의 절반을
-                // 차지하는 불투명한 칸이 모두 바뀐다.
-                same = different <= static_cast<uint32>(rect.width * rect.height) / 4;
+                // 차지하는 불투명한 칸이 모두 바뀐다. 예산이 모자라 꼬리만 남으면 뒤집힌 무늬가
+                // 맞는 그림이다(make_streaming.py의 mask_image).
+                constexpr uint32 FlippedMip = 4;
+                same = (shot.expect == Expect::Short && largest >= FlippedMip) ||
+                       different <= static_cast<uint32>(rect.width * rect.height) / 4;
             } else if (largest <= panel.sampledMip) {
                 same = different == 0;
             } else {
@@ -628,7 +668,7 @@ private:
             printf("  [INFO] engine host: texture streaming %s default settings change %.4f%% of "
                    "the pixels\n",
                    device_, percent);
-            return Report(CheckResidentLooks(image, reference, report), shot.name,
+            return Report(CheckResidentLooks(shot, image, reference, report), shot.name,
                           "each panel shows the largest mip it holds");
         }
 
@@ -650,10 +690,7 @@ private:
         }
 
         if (shot.expect == Expect::Short) {
-            bool same = IsPanelSame("Mip5", "Mip5", image, reference);
-            same = IsPanelSame("Gather", "Gather", image, reference) && same;
-            same = IsPanelSame("Load", "Load", image, reference) && same;
-            return Report(same && different != 0, shot.name,
+            return Report(CheckResidentLooks(shot, image, reference, report), shot.name,
                           "only the panels that lost mips are blurred");
         }
 
@@ -663,14 +700,11 @@ private:
     }
 
     // 네 칸의 색이 모두 다른가다. 한 칸만 보이는 판은 뒤집히거나 밀린 것을 드러내지 못한다.
-    static bool HasFourColors(PixelRect rect, const raster::RasterImage& image) noexcept {
-        const int32 centerX = rect.x + rect.width / 2;
-        const int32 centerY = rect.y + rect.height / 2;
-        const int32 offset = rect.width / 8;
-        const uint8* parts[] = {PixelAt(image, centerX - offset, centerY - offset),
-                                PixelAt(image, centerX + offset, centerY - offset),
-                                PixelAt(image, centerX - offset, centerY + offset),
-                                PixelAt(image, centerX + offset, centerY + offset)};
+    static bool HasFourColors(const TextureStreamingPanel& panel,
+                              const raster::RasterImage& image) noexcept {
+        const uint8* parts[] = {
+            QuadrantAt(image, panel, -1.0, 1.0), QuadrantAt(image, panel, 1.0, 1.0),
+            QuadrantAt(image, panel, -1.0, -1.0), QuadrantAt(image, panel, 1.0, -1.0)};
         bool distinct = true;
         for (usize left = 0; left < 4; ++left) {
             for (usize right = left + 1; right < 4; ++right) {
@@ -691,10 +725,7 @@ private:
 
             constexpr uint8 Black[4] = {};
             constexpr int32 Dark = 8;
-            const PixelRect rect = RectOf(panel, ScreenWidth, ScreenHeight);
-            const uint8* center =
-                PixelAt(image, rect.x + rect.width * 3 / 8, rect.y + rect.height * 3 / 8);
-            if (IsSamePixel(center, Black, Dark)) {
+            if (IsSamePixel(QuadrantAt(image, panel, -1.0, 1.0), Black, Dark)) {
                 printf("  [INFO] texture streaming %s %s: panel %s is not drawn\n", device_,
                        shot.name, panel.name);
                 passed = false;
@@ -703,7 +734,7 @@ private:
             // 멀거나 여러 번 되풀이하는 판은 무늬가 이 간격보다 촘촘하다.
             constexpr uint32 LargestWidePattern = 3;
             if (panel.place != TextureStreamingPlace::Masked &&
-                panel.sampledMip <= LargestWidePattern && !HasFourColors(rect, image)) {
+                panel.sampledMip <= LargestWidePattern && !HasFourColors(panel, image)) {
                 printf("  [INFO] texture streaming %s %s: panel %s does not show the four parts of "
                        "the pattern\n",
                        device_, shot.name, panel.name);

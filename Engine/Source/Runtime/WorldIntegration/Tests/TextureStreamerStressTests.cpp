@@ -16,17 +16,27 @@ namespace {
 
 constexpr uint32 TextureCount = 12;
 constexpr uint32 UserCount = 40;
-constexpr uint32 WorldCount = 2;
+// 관찰 지점은 앞의 두 World에만 있다. 셋째 World의 사용자는 크기를 끝내 모른다.
+constexpr uint32 WorldCount = 3;
+constexpr uint32 ViewedWorlds = 2;
 
 // 무작위 장면이다. 같은 씨앗이면 같은 변경을 같은 Tick에 한다.
 class RandomScene {
 public:
     RandomScene(StreamerRig& rig, uint64 seed) noexcept : rig_(rig), random_(seed) {
         for (uint32 index = 0; index < TextureCount; ++index) {
-            descs_[index] = rig.Describe(AssetOf(index + 1), 7 + random_.NextUInt32Below(4), 3);
+            StreamedTextureDesc& desc = descs_[index];
+            desc = rig.Describe(AssetOf(index + 1), 7 + random_.NextUInt32Below(4), 3);
+            desc.plan.mipBias = random_.NextUInt32Below(4) == 0 ? 1 : 0;
+            desc.plan.optionalMips = random_.NextUInt32Below(4) == 0 ? 1 : 0;
+            desc.plan.optionalMipsAvailable = random_.NextBool();
+            desc.plan.terrain = random_.NextUInt32Below(8) == 0;
+            desc.plan.hierarchicalLod = random_.NextUInt32Below(8) == 0;
+            desc.plan.highPriority = random_.NextUInt32Below(8) == 0;
+            desc.plan.forceResident = random_.NextUInt32Below(12) == 0;
         }
 
-        for (uint32 world = 0; world < WorldCount; ++world) {
+        for (uint32 world = 0; world < ViewedWorlds; ++world) {
             views_[world] = streaming::residency_test::ViewAt(world * 200.0);
             views_[world].world = world;
         }
@@ -38,7 +48,7 @@ public:
     void Step() noexcept {
         const uint32 user = random_.NextUInt32Below(UserCount);
         const uint32 texture = random_.NextUInt32Below(TextureCount);
-        switch (random_.NextUInt32Below(10)) {
+        switch (random_.NextUInt32Below(15)) {
         case 0:
             if (textures_[texture].IsNull()) {
                 StreamedTextureDesc& desc = descs_[texture];
@@ -62,7 +72,7 @@ public:
             break;
         case 4:
             if (!users_[user].IsNull()) {
-                places_[user] = StreamerRig::At(1.0 + random_.NextDouble01() * 299.0);
+                places_[user] = RandomPlace();
                 CHECK(rig_.streamer.MoveUser(users_[user], places_[user]));
             }
             break;
@@ -73,6 +83,29 @@ public:
         case 6:
             // mip 하나를 한동안 읽지 못한다.
             rig_.mips.source.failPart = random_.NextBool() ? random_.NextUInt32Below(4) : ~0u;
+            break;
+        case 7:
+            // 자리를 모르는 사용자다.
+            if (isUsedAnywhere_[texture]) {
+                rig_.streamer.RemoveUnmeasuredUser(AssetOf(texture + 1));
+            } else {
+                CHECK(rig_.streamer.AddUnmeasuredUser(AssetOf(texture + 1)));
+            }
+
+            isUsedAnywhere_[texture] = !isUsedAnywhere_[texture];
+            break;
+        case 8:
+            mipBias_ = random_.NextUInt32Below(3);
+            rig_.streamer.SetMipBias(mipBias_);
+            break;
+        case 9: {
+            constexpr float Boosts[] = {0.5f, 1.0f, 2.0f};
+            boost_ = Boosts[random_.NextUInt32Below(3)];
+            CHECK(rig_.streamer.SetBoost(boost_));
+            break;
+        }
+        case 10:
+            MoveView(random_.NextUInt32Below(ViewedWorlds));
             break;
         default:
             SetUses(user);
@@ -96,6 +129,12 @@ public:
         streaming::ResidencySettings settings = rig_.settings;
         settings.framesPerUpdate = 1;
         REQUIRE(planner.SetSettings(settings));
+        streaming::StreamingViewpoint views[ViewedWorlds];
+        for (uint32 world = 0; world < ViewedWorlds; ++world) {
+            views[world] = views_[world];
+            views[world].boost *= boost_;
+        }
+
         usize planned = 0;
         usize planUses = 0;
         uint64 fixedBytes = 0;
@@ -116,13 +155,18 @@ public:
 
             ++planned;
             usize uses = 0;
-            auto texture = planner.AddTexture(descs_[index].plan, resident);
+            bool hasSizedUse = isUsedAnywhere_[index];
+            streaming::StreamingTextureDesc desc = descs_[index].plan;
+            desc.mipBias += desc.terrain || desc.hierarchicalLod ? 0 : mipBias_;
+            desc.usedAnywhere = isUsedAnywhere_[index];
+            auto texture = planner.AddTexture(desc, resident);
             REQUIRE(texture);
             for (uint32 user = 0; user < UserCount; ++user) {
                 for (uint32 use = 0; use < useCounts_[user]; ++use) {
                     const TextureUse& each = uses_[user][use];
                     if (each.texture == descs_[index].asset) {
                         CHECK(planner.AddUse(texture.Value(), PlanUseOf(user, each)));
+                        hasSizedUse = hasSizedUse || each.kind != TextureUseKind::Ignored;
                         ++uses;
                     }
                 }
@@ -130,12 +174,19 @@ public:
 
             planUses += uses;
             streaming::ResidencyInput input;
-            input.viewpoints = rig_.input.viewpoints;
+            input.viewpoints = views;
             REQUIRE(planner.Begin(input));
             REQUIRE(planner.Advance());
             auto expected = planner.FindResidency(texture.Value());
             REQUIRE(expected);
-            CHECK(actual.Value().idealMips == expected.Value().idealMips);
+            // 크기를 정하지 않는 쓰임만 있으면, 지금 화면 밖이어도 보인 적이 있는 것은 숨은 것으로
+            // 친다(전체이거나 한 mip 아래). 처음부터 넣은 계획은 보인 적을 모른다.
+            const uint32 ideal = actual.Value().idealMips;
+            const bool wasSeen = !hasSizedUse && uses != 0 &&
+                                 expected.Value().visibleMips == expected.Value().minMips &&
+                                 ideal + 1 >= expected.Value().maxMips;
+            CHECK(ideal == expected.Value().idealMips || wasSeen);
+            CHECK(actual.Value().maxMips == expected.Value().maxMips);
         }
 
         const TextureStreamerStats stats = rig_.streamer.Stats();
@@ -163,8 +214,29 @@ private:
                                                           : streaming::StreamingUseKind::Distance;
         desc.texelFactor = use.texelFactor;
         desc.bounds = places_[user].bounds;
+        desc.boundsMargin = places_[user].margin;
         desc.world = worlds_[user];
         return desc;
+    }
+
+    // 관찰 지점의 앞이나 뒤에 있고, 가끔 bounds 밖으로도 그려지는 자리다.
+    TextureUserPlace RandomPlace() noexcept {
+        TextureUserPlace place = StreamerRig::At(1.0 + random_.NextDouble01() * 299.0);
+        place.margin = random_.NextUInt32Below(3) == 0 ? random_.NextFloatInRange(0.0f, 80.0f) : 0;
+        return place;
+    }
+
+    // 관찰 지점을 옮기고, 앞이나 뒤만 보거나 모두 보게 한다.
+    void MoveView(uint32 world) noexcept {
+        streaming::StreamingViewpoint& view = views_[world];
+        view = streaming::residency_test::ViewAt(world * 200.0 + random_.NextDouble01() * 60.0);
+        view.world = world;
+        view.boost = random_.NextBool() ? 1.0f : random_.NextFloatInRange(0.5f, 3.0f);
+        const uint32 look = random_.NextUInt32Below(3);
+        if (look != 0) {
+            view.frustum = streaming::residency_test::LooksToward(
+                look == 1 ? streaming::residency_test::Front : streaming::residency_test::Back);
+        }
     }
 
     void Remove(uint32 texture) noexcept {
@@ -189,7 +261,7 @@ private:
 
         const Span<const TextureUse> uses(next, count);
         if (users_[user].IsNull()) {
-            places_[user] = StreamerRig::At(1.0 + random_.NextDouble01() * 299.0);
+            places_[user] = RandomPlace();
             worlds_[user] = random_.NextUInt32Below(WorldCount);
             auto added = rig_.streamer.AddUser(worlds_[user], places_[user], uses);
             REQUIRE(added);
@@ -212,8 +284,10 @@ private:
     TextureUserId users_[UserCount];
     TextureUserPlace places_[UserCount];
     uint32 worlds_[UserCount] = {};
-    // World 둘의 관찰 지점이다.
-    streaming::StreamingViewpoint views_[WorldCount];
+    streaming::StreamingViewpoint views_[ViewedWorlds];
+    bool isUsedAnywhere_[TextureCount] = {};
+    uint32 mipBias_ = 0;
+    float boost_ = 1.0f;
     TextureUse uses_[UserCount][4];
     uint32 useCounts_[UserCount] = {};
 };

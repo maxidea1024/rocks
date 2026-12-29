@@ -279,7 +279,7 @@ bool ShellSceneConnection::HasPendingWork() const noexcept {
 }
 
 bool ShellSceneConnection::NeedsFrames() const noexcept {
-    return connection_.Get() != nullptr && (HasPendingWork() || !textures_->Streamer().IsSettled());
+    return connection_.Get() != nullptr && (HasPendingWork() || !scenes_.AreTexturesSettled());
 }
 
 ui::UiAssetResolver* ShellSceneConnection::UiAssets() const noexcept {

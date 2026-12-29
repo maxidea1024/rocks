@@ -28,11 +28,11 @@
 ### 4.2 계산식
 
 - 관찰 지점 v의 화면 크기: `S_v = min(sampleWidth_v, maxEffectiveScreenSize) × 0.5 × boost_v`.
-- 사용 기록 i의 크기: `size_i = max_v(texel_i × S_v / max(d(v, AABB_i), 1))`. d는 AABB 표면까지 거리다. 하한 1 cm는 이 거리에만 쓴다. 고정 거리(직교 view, 5.7.4절)는 준 값 그대로다. 보이는 기록의 최대값은 따로 둔다.
+- 사용 기록 i의 크기: `size_i = max_v(texel_i × S_v / max(d(v, AABB_i), 1))`. d는 AABB 표면까지 거리다. 하한 1 cm는 이 거리에만 쓴다. 고정 거리(직교 view, 5.7.4절)는 준 값 그대로다. 보이는 기록의 최대값은 따로 둔다. UE는 컴포넌트의 최소 그리기 거리보다 가까운 거리를 그 거리로 올린다(`ES/TextureInstanceView.cpp:240–256, 397`). Rocks는 올리지 않는다. 그런 물체 가까이에 카메라가 가면 그리지 않는 동안 mip을 더 올릴 수 있지만, 모자라는 일은 없다.
 - 텍스처마다 다음을 구한다.
   - `size = max_i size_i × assetScale`. assetScale 기본값은 UE와 같은 0.71이고, 그룹별로 덮어쓸 수 있다.
   - `mips(size) = clamp(ceil(1 + log2(max(1, size))), minMips, maxMips)`.
-  - 이상적 mip = max(보이는 기록의 mips, 숨은 기록의 mips(size × 0.5)). Terrain·pin·"저해상도로 보임"(요구가 최대 해상도의 2배 이상)인 텍스처는 숨은 축소를 하지 않는다(UE와 같다).
+  - 이상적 mip = max(보이는 기록의 mips, 숨은 기록의 mips(size × 0.5)). Terrain·pin·"저해상도로 보임"(assetScale을 곱하기 전의 요구가 최대 해상도 × assetScale × 2 이상)인 텍스처는 숨은 축소를 하지 않는다(UE와 같다).
   - pin(4.6절)은 목표 mip이다.
 - `ceil(log2(x))`는 부동소수 지수 비트로 정확히 구한다(Core `PlatformMath`). 호스트 사이 결과가 같다.
 - 정렬 키(예산 축소·로드 순서)는 늘 텍스처 id를 마지막 키로 넣은 전순서다. 동점에서 호스트·스레드마다 순서가 달라지지 않는다.
@@ -49,8 +49,8 @@
 
 **선택 mip(AssetSystem 21.1절 7–9).** 쿠킹 mip 수 N 중 위 mip O개(`TextureStreamingMeta::numOptionalMips`)는 패키지의 선택 payload(선택 sidecar `.rbso`)에 있다.
 - 패키지 선택 payload 가용 상태(`Package::OptionalPayload()`)가 Available이 아니면(None·Unchecked·Absent·Corrupt) `maxMips` ≤ N − O다. 필수 mip(N − O개)이 아직 다 상주하지 않았을 때도 N − O를 넘겨 요청하지 않는다(UE `Streaming/StreamingTexture.cpp:222–232`, 필수 mip 수는 `TextureDerivedData.cpp:2702–2727` `GetNumNonOptionalMips`). Available이고 필수 mip이 다 상주한 뒤에만 선택 mip을 요청한다.
-- 처음 업로드(상주 상태를 만드는 변환 `MakePlatformTextureSource`)는 위 mip O개를 늘 건너뛴다. 물리 텍스처의 맨 위는 mip O이고, 크기는 mip O 크기다. 선택 entry는 읽지 않는다(Optional entry의 `Package::BulkBytes`는 Unsupported다).
-- 논리 크기(5.3절 `logicalExtent`·`logicalMipCount`)는 mip 0 크기와 N이다(메타 `sizeX`·`numMips` — 처음 업로드 결과의 크기가 아니다). 설치 상태에 따라 셰이더 크기 질의가 바뀌지 않는다. 그래서 선택 mip이 없는 텍스처의 `residentBaseMip`은 O 이상이다. `TextureRenderInfo`는 논리 크기·mip 수와 물리 맨 위 mip(`baseMip` = O)을 따로 둔다.
+- 처음 업로드는 상주 꼬리만 만든다(5.7.3절). 필수 mip은 전송이 올리고, 선택 mip은 위의 조건이 맞을 때만 올린다. 그래서 물리 텍스처의 맨 위 mip은 상주에 따라 바뀐다. 스트리밍하지 않는 경로(`MakePlatformTextureSource`)는 위 mip O개를 늘 건너뛴다. 선택 entry는 읽지 않는다(Optional entry의 `Package::BulkBytes`는 Unsupported다).
+- 논리 크기(5.3절 `logicalExtent`·`logicalMipCount`)는 mip 0 크기와 N이다(메타 `sizeX`·`numMips` — 처음 업로드 결과의 크기가 아니다). 설치 상태에 따라 셰이더 크기 질의가 바뀌지 않는다. 그래서 선택 mip을 읽을 수 없는 텍스처의 맨 위 상주 mip은 O 이상이다. `TextureRenderInfo`는 논리 크기·mip 수와 지금 상주한 맨 위 mip(`baseMip`)을 따로 둔다.
 - 선택 mip은 스트리밍 텍스처에만 있다(이 절 아래 비스트리밍 조건 — 2의 거듭제곱 아님 등 — 이면 O = 0). 그래서 mip O는 2의 거듭제곱이고, 블록 압축이면 아래 상주 꼬리 규칙(스트리밍 mip ≥ 블록 4×4)으로 블록 배수다. 쿠킹(AssetSystem OP3)이 이를 보장하고, 어기면 RenderBase `CheckCookedTexture`가 `CorruptData`(`BlockAlignment`)로 거부한다.
 - 검증: O > 스트리밍 mip 수(N − 상주 꼬리 수)면 쿠킹 데이터 손상(`CorruptData`)이다. O = 스트리밍 mip 수는 정상이다(`optionalMaxLodSize` 0 — 스트리밍 mip 전부가 선택). 그때 처음 업로드는 상주 꼬리만 만든다. UE `GetNumNonOptionalMips`는 전부 선택이면 1을 돌려준다(하나는 필수). Rocks는 상주 꼬리 ≥ 1이 그 몫이라 결과가 같다.
 
@@ -92,7 +92,7 @@
 | 전환 여유분 | 일반 승인이 쓰지 못하는 예약분. 예산이 가득 차도 축소 전환(새 작은 텍스처 생성)이 진행되게 한다 |
 | 임시 peak | 진행 중 전환의 구+신 동시 할당 바이트. 새 전환은 할당 직전에 승인받고, 넘으면 다음 프레임으로 미룬다 |
 | IO·decode staging | staging pool과 압축 해제 버퍼 사용량(5.4절) |
-| 업로드 대역 | 프레임당 업로드 바이트 상한 |
+| 업로드 대역 | 프레임당 업로드 바이트와 새 전송 수의 상한. 아직 없다(TS3) |
 
 **큰 전환의 기아 방지.** 상한보다 큰 전환도 텍스처의 최대 mip을 낮추지 않는다. 큰 올림은 진행 중인 올림이, 큰 내림은 진행 중인 전송이 하나도 없을 때 나간다(4.10절). 상주 계획은 전환 뒤의 전체 크기로 세고(4.10절), 구+신을 함께 세는 승인은 전송 쪽의 몫이다(TS3). UE는 방향마다 첫 전환을 상한과 상관없이 내보낸다. 여기서 한 방향이 상한을 넘기는 것은 이런 큰 전환뿐이다. 올림의 자리에서 내림은 빼지 않는다(UE와 같다). 그래서 큰 올림이 내림과 함께 나갈 수 있다(TX03).
 
@@ -124,16 +124,18 @@
   - 필요한 상주 mip을 내리려 할 때
 - 내림 전송을 먼저 낸다.
 - 올림 순서는 로드 우선순위 내림차순이다. 가중치는 3.1절 UE와 같다. 같으면 desc의 `tieBreaker`, 그다음 텍스처 번호 순이다(4.10절).
-- 프레임당 새 전송 수·업로드 바이트는 4.5절 상한 안이다.
-- **실패 상한.** IO 실패·hash 불일치·할당 실패가 난 mip 구간은 텍스처별 상한으로 기록한다. 그 구간은 다시 요청하지 않는다. 상한은 다음 셋으로만 풀린다(무한 재시도 금지).
+- 프레임당 새 전송 수·업로드 바이트의 상한(4.5절)은 TS3에서 더한다. 지금은 임시 peak만 막는다.
+- **실패 상한.** IO 실패·hash 불일치·할당 실패가 난 mip 구간은 텍스처별 상한으로 기록한다. 그 구간은 다시 요청하지 않는다. 상한은 다음으로만 풀린다(무한 재시도 금지).
   - asset revision 교체
   - device 재생성
-  - 명시 재시도 명령
+  - 명시 재시도 명령(`TextureStreamer::ClearFailures`, 콘솔 명령은 TS3)
+  - 고정 목표를 새로 정하거나(`SetFixedMips`) 스트리밍을 켜고 끌 때. 그 등록의 기록만 지운다
+  - 그 구간의 전송이 성공했을 때(고정 목표가 다시 읽어 성공한 것 등)
 - 보이는 mip까지 먼저 올리는 분할 요청은 TS4다.
 
 ### 4.8 실행 주기와 결정성
 
-- 상주 계획은 렌더 lane이 아니라 게임 쪽 작업(CP2 ParallelFor)으로 돈다.
+- 상주 계획은 렌더 lane이 아니라 worker 작업 하나로 돈다(`TextureStreamer::RunCycle`, 5.7.2절). 정한 Tick에 거둔다.
 - **주기 snapshot.** 계산 주기(기본 N = 5프레임, 설정)의 시작에 사용 기록과 관찰 지점을 고정한다.
   - 주기 중에 추가된 기록은 다음 주기에 넣는다.
   - 삭제된 기록은 즉시 목록에서 빼고, 그 기록이 기여한 결과는 이번 주기 결과에서 무시한다.

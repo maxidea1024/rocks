@@ -779,6 +779,15 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
         return Result<TextureHandle>::Failure(owner.Error());
     }
 
+    if (createTextureEntered_ != nullptr) {
+        platform::ManualResetEvent& entered = *createTextureEntered_;
+        platform::ManualResetEvent& open = *createTextureOpen_;
+        createTextureEntered_ = nullptr;
+        createTextureOpen_ = nullptr;
+        entered.Signal();
+        (void)open.Wait();
+    }
+
     if (createTextureError_ != ErrorCode::None) {
         return Result<TextureHandle>::Failure(createTextureError_);
     }

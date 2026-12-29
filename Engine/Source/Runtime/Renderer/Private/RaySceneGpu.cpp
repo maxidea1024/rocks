@@ -353,7 +353,7 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
         entry.binding.geometries = geometries.Value();
         entry.binding.triangles = triangles.Value();
         entry.binding.origin = view.origin;
-        entry.binding.contents = table->serial;
+        entry.binding.contents = HashCombine(table->serial, view.opacityContents);
         entry.binding.translucents = view.translucents;
         entry.binding.waters = view.waters;
         entry.binding.subsurfaces = view.subsurfaces;
@@ -591,6 +591,9 @@ Result<void> RaySceneGpu::EvaluateOpacity(const SceneGpuFrame& frame, RayOpacity
         opacity.ResetBuilds();
         return Result<void>::Failure(error);
     };
+    opacity.RefreshTextures([&](RenderMaterialId material) noexcept {
+        return evaluator->OpacityTextures(frame, material);
+    });
     bool any = false;
     RayOpacityJob job;
     while (opacity.NextJob(triangleCapacity_, job)) {

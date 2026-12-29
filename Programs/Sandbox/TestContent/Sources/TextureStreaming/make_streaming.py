@@ -221,17 +221,18 @@ ROWS = 4
 
 
 class Panel:
-    """화면 한 칸에서 160 x 160픽셀을 채우는 판이다. 한 변은 거리의 0.25배이고, UV 한 번이 span cm다."""
+    """화면 한 칸의 판이다. UV 한 번이 span cm다. 한 변은 거리의 0.25배(size를 주면 그 cm)이고, 그러면
+    세운 판은 칸 가운데의 160 x 160픽셀을 채운다. 눕힌 판은 그 안에 들어야 한다(check_place)."""
 
     def __init__(self, name, source, distance, texture=None, texture_class="Texture2D", span=200.0,
-                 kind="sample", compression=None, tilt=0.0, place="Mesh"):
+                 kind="sample", compression=None, tilt=0.0, size=None, place="Mesh"):
         self.name = name
         self.source = source
         self.distance = distance
         # 같은 텍스처를 나누어 쓰는 판은 그 이름을 준다.
         self.texture = "T_Stream" + (texture or name)
         self.texture_class = texture_class
-        self.size = distance * 0.25
+        self.size = distance * 0.25 if size is None else size
         self.tiling = self.size / span
         self.span = span
         self.kind = kind
@@ -275,10 +276,11 @@ PANELS = [
     Panel("SharedMiddle", "MipColors", 800.0, texture="Shared"),
     Panel("SharedFar", "MipColors", 3000.0, texture="Shared"),
     Panel("Wide", "MipColorsWide", 200.0),
-    Panel("Tilted", "MipColors", 200.0, tilt=60.0),
     Panel("Uneven", "MipColorsUneven", 200.0),
     Panel("Array", "MipColorsArray", 800.0, texture_class="Texture2DArray"),
     Panel("Volume", "MipColorsVolume", 1600.0, texture_class="VolumeTexture"),
+    # 가운데 열이다. 옆 열에서는 원근 때문에 기울어진 모양이 칸을 벗어난다.
+    Panel("Tilted", "MipColors", 200.0, tilt=60.0, size=40.0),
     Panel("Compressed", "MipColors", 200.0, compression="BC7"),
     # 50 cm 판에 UV가 8번 되풀이된다.
     Panel("Tiled", "MipColors", 200.0, span=6.25),
@@ -302,6 +304,37 @@ PANELS = [
     Panel("Masked", "MipMask", 200.0, place="Masked"),
     Panel("Hidden", "MipColors", 200.0, place="Hidden"),
 ]
+
+
+PANEL_PIXELS = 160.0
+
+
+def check_place(panel, x, y, z):
+    """판의 네 꼭짓점이 칸 가운데의 160 x 160픽셀 안에 드는지 본다. 벗어나면 이웃 판을 가리거나 화면
+    밖으로 나가 비교가 헛된다. 계획은 bounds까지의 거리로 mip을 정하므로, 옆으로 밀리거나 누운 만큼
+    기대하는 mip 수가 달라지지 않는지도 본다."""
+    if panel.place == "Hidden":
+        return
+    half = panel.size / 2
+    angle = math.radians(panel.tilt)
+    for side in (-half, half):
+        for up in (-half, half):
+            # 눕히면 위가 멀어진다.
+            depth = x + up * math.sin(angle)
+            right = (y + side) / depth * HALF_SCREEN - y / x * HALF_SCREEN
+            above = (z + up * math.cos(angle)) / depth * HALF_SCREEN - z / x * HALF_SCREEN
+            assert max(abs(right), abs(above)) <= PANEL_PIXELS / 2 + 1e-6, panel.name
+    # 한 텍스처를 나누어 쓰면 가장 가까운 판이 정한다.
+    decides = panel.distance / panel.span == min(p.distance / p.span for p in PANELS
+                                                 if p.texture == panel.texture)
+    if panel.kind == "sample" and panel.expected_mips(1.0) != 0 and decides:
+        gap = lambda center, extent: max(abs(center) - extent, 0.0)
+        nearest = math.hypot(gap(x, half * math.sin(angle)), gap(y, half),
+                             gap(z, half * math.cos(angle)))
+        for boost in (1.0, 2.0):
+            texels = HALF_SCREEN / nearest * panel.span * 0.71 * boost
+            mips = min(max(math.ceil(math.log2(texels)) + 1, TAIL_MIPS), panel.mips())
+            assert mips == panel.expected_mips(boost), panel.name
 
 
 def write_materials():
@@ -402,6 +435,7 @@ def write_panels_header():
             x = panel.distance
             y = (column - (COLUMNS - 1) / 2) * CELL * x / HALF_SCREEN
             z = ((ROWS - 1) / 2 - row) * CELL * x / HALF_SCREEN
+        check_place(panel, x, y, z)
         lines.append(f'    {{"{panel.name}", "{guid("asset", panel.texture)}", '
                      f'"{guid("asset", panel.texture + "_Whole")}", TextureStreamingPlace::{panel.place}, '
                      f'{x!r}, {y!r}, {z!r}, {panel.size!r}, {panel.tilt!r}, {panel.mips()}, {panel.sampled_mip()}, '

@@ -414,6 +414,47 @@ TEST(RaySceneTerrain_MaskedRecordsPointToTheirTables) {
     CHECK(placeOf(1) == 0 && bench.opacity.TableCount() == 0);
 }
 
+// 지형 테이블의 내용은 그 view의 지문에만 든다. 이웃의 LOD나 텍스처가 바뀌어 다시 구한 것이
+// 드러나고, 다른 view가 움직여도 멈춘 view의 지문은 그대로다.
+TEST(RaySceneTerrain_OpacityContentsBelongToTheView) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.viewCount = 2;
+    bench.material = MaskedMaterialId;
+    REQUIRE(bench.AddPair());
+    uint64 textures = 1;
+    uint64 contents[2] = {};
+    const auto evaluate = [&]() noexcept {
+        bench.opacity.RefreshTextures([&](RenderMaterialId) noexcept { return textures; });
+        RayOpacityJob job;
+        while (bench.opacity.NextJob(MaxRayTriangles, job)) {
+            bench.opacity.Accept(job);
+        }
+
+        const bool applied = bench.instances.ApplyOpacity(bench.opacity).IsOk();
+        const Span<const RaySceneViewInstances> views = bench.instances.Views();
+        for (usize index = 0; index < 2 && applied && views.Size() == 2; ++index) {
+            contents[index] = views[index].opacityContents;
+        }
+
+        return applied && views.Size() == 2;
+    };
+    REQUIRE(evaluate());
+    const uint64 first[2] = {contents[0], contents[1]};
+    REQUIRE(bench.Apply() && evaluate());
+    CHECK(contents[0] == first[0] && contents[1] == first[1]);
+
+    // 첫 view의 카메라만 움직였다.
+    bench.lods[0][1] = 1.0f;
+    REQUIRE(bench.Apply() && evaluate());
+    CHECK(contents[0] != first[0] && contents[1] == first[1]);
+
+    const uint64 moved = contents[0];
+    textures = 2;
+    REQUIRE(bench.Apply() && evaluate());
+    CHECK(contents[0] != moved && contents[1] != first[1]);
+}
+
 // 숨긴 component와 그림자 설정이 마스크를 정하고, 끈 설정과 LOD가 없는 view에는 지형이 없다.
 TEST(RaySceneTerrain_MasksFollowTheTerrainFlags) {
     Bench bench;

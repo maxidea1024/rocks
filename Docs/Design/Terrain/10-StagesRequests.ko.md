@@ -99,7 +99,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | 편집 World subsystem(TNR14) | TN6 | 끝(Strata WS1 624924c9f) |
 | 편집 동반 필드(TNR17) | — | 끝, 지형은 쓰지 않음(개정 36 — UE 5.8은 명시 토글이라 동반 필드가 없다) — Strata EF1(09d7d4f55, engine-runtime 병합 918730652): 형의 `CollectEditCompanions(EditCompanions& out) const`(`Object/EditChange.h`)가 `out.Add(fieldId)`로 알리고 Transaction이 같은 첫 기록 규칙으로 기록한다(Strata 40.9절, ChangeNotification CN-D31). origin으로만 거르고 kind로는 거르지 않는다 |
 | 구조 스냅샷·복제 부가 byte(TNR15) | TN2f | 지형 쪽에 필요한 것 끝 — Strata NP1(6b718f544): 형의 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(`<Object/NativeEditData.h>`, 에디터 데이터 빌드, 판 번호는 형 byte 안, 읽기 실패는 빈 상태와 `CorruptData`), 삭제 undo 스냅샷이 싣고 되읽음. NP2(95f9bf947): 용도 `NativeEditDataPurpose`(Undo·Tryout·Duplicate), Tryout World 복제가 본문에 실리는 노드의 byte를 싣고 편입 전에 읽음. 복제·복사·붙이기(NP3)는 Strata 복제 명령 단계가 같은 hook을 부른다(아직 그 명령이 없다) |
-| 텍스처 스트리밍 시스템 | 지형 mip 스트리밍(TNR3) | 설계만, 착수 전([텍스처 스트리밍](../TextureStreaming/README.ko.md) `:15`) — 그 전까지 mip 전체 상주 |
+| 텍스처 스트리밍 시스템 | 지형 mip 스트리밍(TNR3) | 시스템은 끝(TS2, [텍스처 스트리밍](../TextureStreaming/README.ko.md)). 에셋이 아닌 텍스처를 등록하는 접점이 남았다(3.6절) — 그 전까지 mip 전체 상주 |
 | RVT·render target·Sparks 스크립트 brush | TN15 | 각 문서 |
 
 ### 10.3 요청
@@ -141,7 +141,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝
 | [엔진 셰이더](../EngineShaders/README.ko.md) 05장 | 컴포넌트 이름 `Terrain*`, A34 지형 정점 입력 범위를 이 문서 3장으로 | 개정 1(엔진 셰이더 개정 12) |
 | [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21절 | 21.1절 terrain 항목에 이 문서 링크 | 개정 0 |
 | [머티리얼](../MaterialSystem/README.ko.md) 19장 노드 테이블(`NodeTableRendering.ko.md:218–229` — "Landscape 모듈")·README | `Landscape.*` → `Terrain.*`, 등록 모듈 `TerrainMaterial`. 19.5절 이름 규칙("플러그인 노드는 그 모듈 이름을 접두로")에 "기능 런타임 모듈 이름을 접두로 쓸 수 있다(`Terrain.*` — 등록은 `TerrainMaterial`)"를 더한다. 코드(`MaterialSchema/MaterialNodeCatalog.json` 8개 항목의 `"category": "Landscape"`와 id·`Private/MaterialUnrealClassTable.cpp:123–130`)와 함께 바꾼다. 9장 9.3절 테이블에 정적 파라미터 종류(TNR4) | TN4(사용 마커)·TN5 — TNR4는 8.4절·9.3절에 "받은 요청(접수 전)"으로 적음(개정 74). 노드 이름 바꿈은 TN5c1에서 끝(개정 123) |
-| [텍스처 스트리밍](../TextureStreaming/03-UnrealReference.ko.md) 3.1절 | 지형 그룹 둘(heightmap·weightmap)·삽입 텍스처(TNR3) | 텍스처 스트리밍 착수 때 |
+| [텍스처 스트리밍](../TextureStreaming/03-UnrealReference.ko.md) 3.1절 | 지형 그룹 둘(heightmap·weightmap)·삽입 텍스처(TNR3) | 지형 스트리밍을 착수할 때(3.6절) |
 | [레벨 패키지](../LevelPackage/README.ko.md) | 레벨 안 component별 bulk·쿠킹 sidecar·component 증분 쿠킹(TNR13) | TN2e 전(담당 세션이 적음) |
 | [렌더러](../Renderer/README.ko.md) 4.2절·WorldIntegration | 인스턴스 종류 `Terrain`, World interface `RenderTerrainScene`(TNR1), 텍스처 부분 갱신(TNR2), 편집 표시 상태(TNR5), grass 출력 읽기(TNR10) | TN4 직전 — 17.3절 "받은 요청(접수 전)"으로 적음(개정 74), 본문 개정은 렌더 세션이 접수 때 |
 | [Plume](../Plume/README.ko.md) 9장 | `LandscapePort` → `TerrainPort`(Plume 세션에 요청) | Plume 세션 |

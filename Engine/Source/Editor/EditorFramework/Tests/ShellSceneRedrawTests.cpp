@@ -1,6 +1,8 @@
 #include "../../../Runtime/WorldIntegration/Tests/RenderSceneTestSupport.h"
 #include "TexturePreviewTestBench.h"
 
+#include <Config/ConfigContext.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -8,6 +10,8 @@
 #include <EditorFramework/Rendering/SceneViewRegistry.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
+#include <RenderData/TextureStreamingSettings.h>
+#include <Renderer/RendererSettings.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
@@ -75,6 +79,44 @@ struct SceneWorld {
     UniquePtr<World> world;
     RenderSceneSubsystem* scene = nullptr;
 };
+
+constexpr uint64 StreamedAsset = 31;
+// 한 변이 16이면 mip이 다섯이고, 작은 둘이 상주 꼬리다. 나머지는 스트리머가 올린다.
+constexpr uint32 StreamedMips = 5;
+
+// 큰 mip이 따로 있는 텍스처 하나를 자리를 모르는 사용자가 쓰게 한다(화면과 상관없이 모든 mip을
+// 요구한다).
+bool StartStreaming(texture_preview_test::TexturePreviewTestBench& bench) noexcept {
+    texture_cache_test::TextureNode node{StreamedAsset};
+    node.side = 1u << (StreamedMips - 1);
+    node.sidecar = true;
+    if (!bench.assets.AddTexture(node) || !bench.Start()) {
+        return false;
+    }
+
+    TextureRenderCache& cache = *bench.assets.cache;
+    const AssetId asset = asset_test::FixedId(StreamedAsset);
+    return cache.Acquire(asset, TextureUserKind::Streamed).IsOk() &&
+           cache.Streamer().AddUnmeasuredUser(asset).IsOk();
+}
+
+// 셸의 프레임 하나다. 그 앞에 에셋 읽기를 끝낸다.
+void RunShellFrame(texture_preview_test::TexturePreviewTestBench& bench) noexcept {
+    CHECK(bench.assets.Settle());
+    bench.scenes->Frame();
+}
+
+bool SettleTextures(texture_preview_test::TexturePreviewTestBench& bench) noexcept {
+    constexpr uint32 MaxFrames = 400;
+    for (uint32 frame = 0; frame < MaxFrames; ++frame) {
+        RunShellFrame(bench);
+        if (bench.assets.DeviceMips(StreamedAsset) != 0 && bench.scenes->AreTexturesSettled()) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 } // namespace
 
@@ -152,6 +194,50 @@ TEST(EditorFramework_ShellSceneRedrawsWhenTextureWaitEnds) {
     CHECK((first.changed == 1 && second.changed == 0));
     CHECK(bench.scenes->FramesSubmitted() == 0);
     bench.scenes->AttachConnection(nullptr, nullptr, nullptr);
+}
+
+// 큰 mip이 올라온 프레임에 모든 화면을 한 번 다시 그린다. 텍스처 handle이 그대로라 packet에는 바뀐
+// 것이 없다. 아직 읽는 동안에는 그리지 않지만, 셸이 프레임을 계속 돌리도록 덜 끝났다고 답한다.
+TEST(EditorFramework_ShellSceneRedrawsWhenMipsArrive) {
+    texture_preview_test::TexturePreviewTestBench bench;
+    bench.assets.streamed.hold = true;
+    REQUIRE(StartStreaming(bench));
+    SceneWorld world(0x53535234ull);
+    REQUIRE(world.scene != nullptr);
+    RedrawProvider view;
+    auto added = bench.scenes->Views().Add(*world.world, view);
+    REQUIRE(added);
+    for (uint32 frame = 0; frame < 8; ++frame) {
+        RunShellFrame(bench);
+    }
+
+    const uint32 tail = bench.assets.DeviceMips(StreamedAsset);
+    CHECK((tail != 0 && tail < StreamedMips && !bench.assets.streamed.held.IsEmpty()));
+    CHECK((view.changed == 0 && !bench.scenes->AreTexturesSettled()));
+
+    bench.assets.streamed.hold = false;
+    bench.assets.streamed.Complete();
+    REQUIRE(SettleTextures(bench));
+    CHECK(bench.assets.DeviceMips(StreamedAsset) == StreamedMips);
+    CHECK(view.changed == 1);
+    RunShellFrame(bench);
+    CHECK((view.changed == 1 && bench.scenes->AreTexturesSettled()));
+}
+
+// 편집하는 텍스처가 저절로 흐려지면 안 되므로 `mip_bias`는 에디터 화면에 듣지 않는다.
+TEST(EditorFramework_ShellSceneIgnoresTheTextureMipBias) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.texture_streaming.mip_bias", "3"));
+    REQUIRE((context.Sync() && context.CompleteStartup()));
+    REQUIRE(render::TextureStreamingSettingsFromCVars().mipBias == 3);
+    texture_preview_test::TexturePreviewTestBench bench;
+    REQUIRE(StartStreaming(bench));
+    REQUIRE(SettleTextures(bench));
+    CHECK(bench.assets.cache->Streamer().IsEnabled());
+    CHECK(bench.assets.DeviceMips(StreamedAsset) == StreamedMips);
 }
 
 // 다시 그리지 않은 view도 메시 LOD를 고르는 데 남는다. 그린 적이 없거나 등록을 푼 view는 없다.

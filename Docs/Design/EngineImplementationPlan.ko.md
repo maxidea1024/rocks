@@ -257,7 +257,7 @@ Apple은 Windows용 Metal 제작 도구와 macOS/Windows용 Metal Shader Convert
 | World | AssetRuntime, ObjectRuntime, Task, SpatialIndex | Entity/Component, Scene Graph, Cell, 게임플레이 공간 질의 진입점(물리 scene query 전달, 10.4절), 시스템 실행 순서 |
 | RHI | Core, Task, graphics SDK adapter | device·offscreen은 Window 불필요, interactive swapchain만 Window 사용. World·Object 없음 |
 | RenderGraph / Renderer | RHI, Task, Core, RenderData, SpatialIndex | pass·GPU Scene·조명·메시·visibility 판정 인덱스·광원 상호작용 옥트리 인스턴스. World 순회 없음 |
-| TextureStreaming | Core, Task, Texture | 상주 계획(텍스처마다 몇 mip을 올릴지)과 mip 전송([텍스처 스트리밍](TextureStreaming/README.ko.md)). World·Object·장치를 모르며, 연결은 WorldIntegration과 Renderer가 한다 |
+| TextureStreaming | Core, Task, Texture, RenderData, RenderBase | 상주 계획(텍스처마다 몇 mip을 올릴지, 장치 없음)과 mip 전송(렌더 lane과 장치를 쓴다)([텍스처 스트리밍](TextureStreaming/README.ko.md)). World를 모르며, 연결은 WorldIntegration이 한다 |
 | MaterialSchema / Compiler / Runtime | Core·Schema / Host ShaderWorker / RenderData·RHI | graph 계약·host 컴파일·cooked 실행 분리; 14.6절 세부 의존 |
 | Physics / Audio / Navigation | Core, Task, 각 vendor adapter | 독립 네이티브 runtime. Entity/Renderer 내부 주소 없음. Jolt 타입과 좌표·단위 변환은 Physics adapter 내부에 한정([물리 어댑터 경계](PhysicsJoltAdapter.ko.md)) |
 | Animation / VFX | Core, Task, Asset 데이터 및 해당 backend | 데이터 처리·실행. World 연결은 통합 계층에서 수행 |

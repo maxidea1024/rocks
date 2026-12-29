@@ -61,7 +61,7 @@
   - D3D12: 행의 byte 수가 256의 배수이고 slice마다의 시작이 512 byte 정렬이면 바로 복사한다. RGBA8은 폭 64, BC7·BC3은 폭 64, BC1은 폭 128부터다. 그보다 작은 mip은 ring을 거치지만 작다.
   - Vulkan: 시작이 texel 블록 크기의 정렬이면 바로 복사한다. 전송은 512 byte 정렬로 놓으므로 블록 크기가 2의 거듭제곱인 형식은 늘 그렇다(3채널 형식만 ring을 거칠 수 있다).
 - 회수는 업로드 fence 완료 뒤다. 업로드에 쓰지 않은 staging(읽기 실패, 취소)은 놓는 즉시 돌아온다. 회수를 부를 다음 제출이 없을 수 있기 때문이다. 크기 상한은 4.5절 IO·decode staging 예산이다.
-- IO 우선순위는 둘이다(`RenderStreamPriority`). 고정 전송과 급한 올림은 `Normal`, 나머지는 `Low`다. 급한 올림은 UE의 조건 그대로다(`ES/StreamingTexture.cpp:609`): 강제 전체 상주·지형·먼저 읽는 그룹이거나 mip이 많이 모자라고, 목표가 보이는 크기 안에 든다. 텍스처는 `High` 위로 올리지 않는다. 늦은 텍스처는 잠깐 흐릴 뿐이지만, 같은 IO를 쓰는 소리의 읽기가 늦으면 소리가 끊긴다. 올림을 시작하는 순서는 로드 우선순위(4.7절)다. 비동기 파일 읽기는 Core `Platform/AsyncFile.h`와 `Task/AsyncIoEvent.h`를 쓴다(중복 구현 금지). 덩어리가 패키지 안인지 별도 파일인지는 AssetSystem A1이 정한다.
+- IO 우선순위는 둘이다(`RenderStreamPriority`). 고정 전송과 급한 올림은 `Normal`, 나머지는 `Low`다. 급한 올림은 상주 mip이 min(예산을 나눈 mip, 보이는 mip)보다 적고, 강제 전체 상주·지형·먼저 읽는 그룹이거나 그 차이가 2 mip("저해상도로 보임"이면 1 mip)을 넘는 것이다(5.8.2절). UE(`ES/StreamingTexture.cpp:600–609`)와 다른 점은 둘이다. UE는 목표가 보이는 크기를 넘으면 급하지 않은 것으로 본다. 많이 모자란지는 `r.Streaming.LowResHandlingMode`를 켰을 때만 보고 기본은 끔이다. 텍스처는 `High` 위로 올리지 않는다. 늦은 텍스처는 잠깐 흐릴 뿐이지만, 같은 IO를 쓰는 소리의 읽기가 늦으면 소리가 끊긴다. 올림을 시작하는 순서는 로드 우선순위(4.7절)다. 비동기 파일 읽기는 Core `Platform/AsyncFile.h`와 `Task/AsyncIoEvent.h`를 쓴다(중복 구현 금지). 덩어리가 패키지 안인지 별도 파일인지는 AssetSystem A1이 정한다.
 - IO·hash 실패는 그 전송을 오류로 끝낸다. 그 텍스처는 현재 상주 상태를 유지하고 실패 상한(4.7절)에 기록한다. 상주 꼬리 실패는 4.6절 fallback이다.
 - 선택 mip 읽기(`AssetManager::OpenStreamedBulk`의 Optional entry)의 오류는 둘로 나눈다(AssetSystem 21.1절 5).
   - `NotFound`(가용 상태 Absent — IO 없음)는 "선택 mip 없음"이다. 오류로 세지 않고 실패 상한에도 넣지 않는다. 4.3절 규칙으로 `maxMips`가 N − O로 내려가 다시 요청하지 않는다.
@@ -226,7 +226,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 **계획에 더하는 것.**
 - `StreamingViewpoint::fixedDistance`: 0보다 크면 bounds까지의 거리 대신 쓴다. 직교 view가 쓴다(5.7.4절).
 - `StreamingTextureDesc::tieBreaker`: 우선순위가 같을 때의 순서다. 지금은 등록한 자리 번호인데, 등록은 IO가 끝난 순서라 실행마다 다르다. `AssetId`에서 만든 값을 넣는다. 같으면 자리 번호를 쓴다.
-- 임시 상한보다 큰 전송: 진행 중인 전송이 없으면 하나만 시작한다. UE는 그런 텍스처의 최대 mip을 낮춰서 8K 텍스처가 조용히 흐려진다. 여기서는 낮추지 않는다. `MipLimitReason::TemporaryLimit`과, 임시 상한이 꼬리보다 작을 때의 `CapacityExceeded`는 없앤다.
+- 임시 상한보다 큰 전송: 큰 올림은 진행 중인 올림이 없을 때, 큰 내림은 진행 중인 전송이 하나도 없을 때 하나만 시작한다(4.5절). UE는 그런 텍스처의 최대 mip을 낮춰서 8K 텍스처가 조용히 흐려진다. 여기서는 낮추지 않는다. `MipLimitReason::TemporaryLimit`과, 임시 상한이 꼬리보다 작을 때의 `CapacityExceeded`는 없앤다.
 
 #### 5.7.3 텍스처 캐시(TS2c3)
 
@@ -322,9 +322,9 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 
 **어디에 두는가.** 변수의 정의와 등록은 Renderer다(`TextureStreamingCVars.cpp`). 품질 묶음 `quality.texture`가 Renderer에 있고, 묶음의 항목은 다른 모듈의 변수를 가리킬 수 없다(모듈마다 DLL인 빌드에서 그 주소가 상수가 아니다). 값은 `render::TextureStreamingSettings`(RenderData)로 묶어 읽고(`TextureStreamingSettingsFromCVars`), 호스트가 프레임마다 `TextureStreamer::ApplySettings`에 준다. 앞에서 준 값과 같으면 아무 일도 하지 않는다. 다르면 다음 계산부터 듣는다.
 
-**품질 등급.** `quality.texture`의 등급 0–4가 풀을 400·600·800·1000·3000 MiB로, `boost`를 0.3·1·1·1·1로 정한다(UE TextureQuality와 같다). UE의 등급 0·1은 `r.Streaming.MipBias`도 16·1로 정하지만 옮기지 않는다. UE에서 그 값은 `r.Streaming.UsePerTextureBias`(기본 켬)와 함께, 예산이 모자랄 때 텍스처마다 최대 해상도를 몇 mip까지 깎아도 되는지를 뜻한다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞춘다(4.10절).
+**품질 등급.** `quality.texture`의 등급 0–4가 풀을 400·600·800·1000·3000 MiB로, `boost`를 0.3·1·1·1·1로 정한다(UE TextureQuality와 같다). UE의 등급 0·1은 `r.Streaming.MipBias`도 16·1로 정하지만 옮기지 않는다. UE에서 그 값은 `r.Streaming.UsePerTextureBias`(기본 켬)와 함께, 예산이 모자랄 때 텍스처마다 최대 해상도를 몇 mip까지 깎아도 되는지를 뜻한다. Rocks의 상주 계획은 그런 한도 없이 예산에 맞춘다(4.10절). UE의 등급이 함께 바꾸는 세 값도 아직 없다(TS3): 등급 0만 켜는 `r.Streaming.AmortizeCPUToGPUCopy`와 `MaxNumTexturesToStreamPerFrame` 1, 등급 0–2가 켜는 `r.Streaming.LimitPoolSizeToVRAM`(`Engine/Config/BaseScalability.ini:743–792`).
 
-**`mip_bias`.** 늘 빼는 mip이다. UE에서 `UsePerTextureBias`를 끈 것과 같다. 지형 height·weight 맵과 HierarchicalLOD 그룹에서는 빼지 않는다(UE `IsMaxResolutionAffectedByGlobalBias`). 고정 목표인 등록(재지 않는 쪽이 모든 mip을 요구한 것, 스트리밍을 끈 때)에서도 빼지 않는다. 등록의 desc는 그대로 두고, 계획에 넣을 때 더한다. 에디터 뷰포트에는 0을 준다. 편집하는 텍스처가 저절로 흐려지면 안 된다(UE도 `GIsEditor`면 0이다).
+**`mip_bias`.** 늘 빼는 mip이다. UE에서 `UsePerTextureBias`를 끈 것과 같다. 지형 height·weight 맵과 HierarchicalLOD 그룹에서는 빼지 않는다(UE `IsMaxResolutionAffectedByGlobalBias`, `ES/StreamingTexture.h:251–258`). 그 함수는 `IgnoreStreamingMipBias`를 켜고 강제로 상주시킨 텍스처와, 에디터에서 강제로 상주시킨 텍스처도 뺀다. Rocks에는 그 텍스처별 설정이 없고 에디터에는 아예 0을 주므로, 게임에서 강제로 상주시킨 텍스처는 UE의 기본처럼 bias를 받는다. 고정 목표인 등록(재지 않는 쪽이 모든 mip을 요구한 것, 스트리밍을 끈 때)에서도 빼지 않는다. 등록의 desc는 그대로 두고, 계획에 넣을 때 더한다. 에디터 뷰포트에는 0을 준다. 편집하는 텍스처가 저절로 흐려지면 안 된다(UE도 `GIsEditor`면 0이다).
 
 **`boost`.** 관찰 지점의 배율에 곱한다(UE `AddViewInformation`). 그래서 `max_hidden_boost`가 곱한 값을 자른다.
 
@@ -471,7 +471,7 @@ UE는 머티리얼을 GPU로 그려 배율을 잰다(에디터의 레벨 빌드)
   - 전송의 단계마다 난 메모리 부족: 다시 할 수 있는 것과 없는 것, 쉬는 `Tick` 수, 쉬는 동안의 내림. 내리는 중의 `KeptMips`.
   - 프레임을 한 번도 그리지 않고 여러 번 전송해도 staging과 옛 텍스처가 돌아옴.
   - 처음 올라오기(5.7.7절): 시작하는 때마다 하나씩과 시작하지 않는 때(이미 전체, 배율과 위치만 바뀜). 움직이는 카메라, 읽기 실패, 메모리 부족, 관찰 지점이 없던 계산. 지켜보는 중의 새 쓰임, 쓰임과 등록이 사라짐, 자리를 다시 쓴 에셋. mip이 늘지 않았으면 번호가 그대로임.
-- **계획**: 고정 거리, 동점 키, 임시 상한보다 큰 전송이 혼자일 때만 시작됨, 아무도 쓰지 않는 텍스처가 가장 먼저 깎임.
+- **계획**: 고정 거리, 동점 키, 임시 상한보다 큰 전송이 정한 때(4.5절)에만 시작됨, 아무도 쓰지 않는 텍스처가 가장 먼저 깎임.
 - **장치**: mip 구간 복사를 형식마다(정사각이 아닌 크기, BC7, ETC2, ASTC) 명시 mip으로 읽어 견줌. OpenGL ES의 저장소 오류 확인은 가짜 함수 표로 본다.
 - **캐시**: 꼬리만 올림, `Full` 사용자가 먼저일 때와 나중일 때(handle이 같음), `Full` 사용자가 떠난 뒤, 전체를 올리지 못한 `Full`, sidecar를 열 수 없는 텍스처, 패키지 안의 텍스처가 전과 같음, 새 판의 상주 mip 수, 새 판을 채우는 중의 다시 저장, 실행 중에 켜고 끄기(한 프레임 안에서도), 실패한 텍스처의 회복 알림, 선택 mip까지 기다리는 `Full`과 그것을 다시 올리는 동안의 "준비됨", 바꾼 뒤의 비스트리밍 바이트.
 - **쿠킹 텍스처로 끝까지**: sidecar로 쿠킹한 텍스처를 `AssetManager`로 읽어 전체 mip의 픽셀을 비교한다. 메모리 소스만 쓰면 배치가 틀린 것을 놓친다.

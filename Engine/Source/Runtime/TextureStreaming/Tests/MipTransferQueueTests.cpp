@@ -1,6 +1,7 @@
 #include "MipTransferTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Platform/Atomics.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 
@@ -559,8 +560,8 @@ TEST(MipTransfer_CancelBeforeSubmissionSkipsTheLane) {
     CHECK(rig.device.StagingUploads().IsEmpty());
 }
 
-// lane에 넘긴 뒤, 작업이 시작하기 전의 취소도 텍스처를 바꾸지 않는다. 시작한 뒤의 취소는 성공으로
-// 끝난다.
+// lane에 넘긴 뒤, 작업이 시작하기 전의 취소도 텍스처를 바꾸지 않는다. 작업이 끝난 뒤의 취소는
+// 성공으로 끝난다.
 TEST(MipTransfer_CancelAfterSubmission) {
     TransferRig rig(RenderLaneMode::Thread);
     const graphics::TextureDesc full = TextureOf(64, 64, 7);
@@ -596,6 +597,36 @@ TEST(MipTransfer_CancelAfterSubmission) {
     CHECK(rig.queue.Update(rig.results));
     REQUIRE(rig.results.Size() == 2);
     CHECK(rig.results[1].error == ErrorCode::None && rig.results[1].residentMips == 7);
+}
+
+// 작업이 렌더 lane에서 도는 도중의 취소다. 이미 교체를 시작했으므로 끝까지 가고 성공으로 끝난다.
+TEST(MipTransfer_CancelWhileTheLaneReplaces) {
+    TransferRig rig(RenderLaneMode::Thread);
+    const graphics::TextureDesc full = TextureOf(64, 64, 7);
+    const RenderHandle handle = rig.AddTexture(full, 5);
+    const graphics::TextureHandle before = rig.Current(handle);
+    MipSource source(rig.allocator);
+    source.immediate = true;
+    platform::ManualResetEvent entered;
+    platform::ManualResetEvent open;
+    rig.device.HoldNextCreateTexture(entered, open);
+    auto begun = rig.queue.Begin(TransferOf(handle, full, 5, 7, &source));
+    REQUIRE(begun);
+    CHECK(rig.queue.Update(rig.results));
+    CHECK(entered.Wait() == platform::WaitResult::Signaled);
+    rig.queue.Cancel(begun.Value());
+    CHECK(rig.queue.Update(rig.results));
+    CHECK(rig.results.IsEmpty() && rig.queue.Stats().active == 1);
+    CHECK(source.releases == 0);
+
+    open.Signal();
+    rig.Drain();
+    CHECK(rig.queue.Update(rig.results));
+    REQUIRE(rig.results.Size() == 1);
+    CHECK(rig.results[0].error == ErrorCode::None && rig.results[0].residentMips == 7);
+    CHECK(!(rig.Current(handle) == before) && rig.device.LiveTextures() == 1);
+    CHECK(source.cancels == 0 && source.releases == 1);
+    CHECK(rig.queue.Stats().completed == 1 && rig.queue.Stats().cancelled == 0);
 }
 
 // 기록이 옛 텍스처를 쓰는 동안에는 장치 텍스처를 만들지 않고 기다린다.
@@ -998,36 +1029,60 @@ TEST(MipTransfer_AllocationFailuresLoseNothing) {
 
 namespace {
 
-// 다른 스레드에서 읽기를 끝낸다(IO worker 흉내).
-struct Completer {
+// 다른 스레드에서 읽기를 기다린다. 돌아왔을 때 마지막 읽기가 끝나는 중이었는지 적는다.
+struct ReadWaiter {
     static void Run(void* argument) noexcept {
-        static_cast<Completer*>(argument)->source->CompleteAll();
+        auto& waiter = *static_cast<ReadWaiter*>(argument);
+        waiter.entered.Signal();
+        waiter.queue->WaitForReads();
+        waiter.returnedAfterLast = platform::AtomicLoad(&waiter.isLastCompleting) != 0;
     }
 
-    MipSource* source = nullptr;
+    MipTransferQueue* queue = nullptr;
+    platform::ManualResetEvent entered;
+    uint32 isLastCompleting = 0;
+    // 스레드가 끝난 뒤에 읽는다.
+    bool returnedAfterLast = false;
 };
 
 } // namespace
 
-// 읽기는 다른 스레드에서 끝날 수 있고, WaitForReads는 그때까지 막는다.
+// 읽기는 다른 스레드에서 끝날 수 있고, WaitForReads는 마지막 읽기가 끝날 때까지 막는다. 기다리기
+// 시작한 것을 확인한 뒤에 읽기를 끝내고, 스레드가 갈리는 순서가 달라지도록 여러 번 한다.
 TEST(MipTransfer_WaitForReadsSeesOtherThreads) {
     for (RenderLaneMode mode : BothModes) {
         TransferRig rig(mode);
         const graphics::TextureDesc full = TextureOf(64, 64, 7);
         const RenderHandle handle = rig.AddTexture(full, 2);
         MipSource source(rig.allocator);
+        // 읽는 것이 없으면 바로 돌아온다.
         rig.queue.WaitForReads();
-        REQUIRE(rig.queue.Begin(TransferOf(handle, full, 2, 7, &source)));
-        Completer completer;
-        completer.source = &source;
-        platform::Thread thread;
-        REQUIRE(thread.Start(&Completer::Run, &completer) == platform::ThreadStatus::Success);
-        rig.queue.WaitForReads();
-        CHECK(rig.queue.Stats().reading == 0);
-        rig.Settle();
-        REQUIRE(thread.Join() == platform::ThreadStatus::Success);
-        REQUIRE(rig.results.Size() == 1);
-        CHECK(rig.results[0].error == ErrorCode::None && rig.results[0].residentMips == 7);
+        constexpr uint32 Rounds = 32;
+        for (uint32 round = 0; round < Rounds; ++round) {
+            REQUIRE(rig.queue.Begin(TransferOf(handle, full, 2, 7, &source)));
+            ReadWaiter waiter;
+            waiter.queue = &rig.queue;
+            platform::Thread thread;
+            REQUIRE(thread.Start(&ReadWaiter::Run, &waiter) == platform::ThreadStatus::Success);
+            CHECK(waiter.entered.Wait() == platform::WaitResult::Signaled);
+            while (source.pending.Size() > 1) {
+                source.Complete();
+            }
+
+            platform::AtomicStore(&waiter.isLastCompleting, 1u);
+            source.Complete();
+            REQUIRE(thread.Join() == platform::ThreadStatus::Success);
+            CHECK(waiter.returnedAfterLast && rig.queue.Stats().reading == 0);
+            rig.Settle();
+            REQUIRE(rig.results.Size() == 1);
+            CHECK(rig.results[0].error == ErrorCode::None && rig.results[0].residentMips == 7);
+            rig.results.Clear();
+            REQUIRE(rig.queue.Begin(TransferOf(handle, full, 7, 2, nullptr)));
+            rig.Settle();
+            REQUIRE(rig.results.Size() == 1);
+            CHECK(rig.results[0].error == ErrorCode::None && rig.results[0].residentMips == 2);
+            rig.results.Clear();
+        }
     }
 }
 
