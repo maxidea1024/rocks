@@ -621,21 +621,36 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
 
     prefab_cook::CookValues values(allocator);
     Array<AssetId> hardTargets(allocator);
+    const auto noteMissing = [&](const SoftObjectRef<>& value) noexcept {
+        Log::Warning(prefab_cook::LogPrefabCook,
+                     "Prefab {Prefab} references '{Path}' of asset {Target}, which the cook index "
+                     "or the asset does not contain; it is left out of the dependencies",
+                     id.value, value.objectPath.View(), value.asset.value);
+        if (context.warnings != nullptr) {
+            CookDiagnostic warning;
+            warning.code = AssetDiagnosticCode::MissingDependency;
+            warning.warning = true;
+            warning.asset = id;
+            warning.related = value.asset;
+            if (auto pushed = context.warnings->TryPushBack(warning); !pushed) {
+                return Fail(context, AssetDiagnosticCode::None, pushed.Error());
+            }
+        }
+
+        return Result<void>::Success();
+    };
+    const auto failUnlisted = [&](AssetId target) noexcept {
+        Log::Error(prefab_cook::LogPrefabCook,
+                   "Prefab {Prefab} uses asset {Target} that the saved dependency lists of it and "
+                   "its base and nested prefabs do not contain; resave them to refresh their "
+                   "dependencies before cooking",
+                   id.value, target.value);
+        return Fail(context, AssetDiagnosticCode::MissingDependency, ErrorCode::NotFound, target);
+    };
     for (const WorldBodyReferenceRow& row : rows) {
         if (row.issue == WorldBodyReferenceIssue::Missing) {
-            Log::Warning(prefab_cook::LogPrefabCook,
-                         "Prefab {Prefab} references asset {Target} that is not in the cook index; "
-                         "it is left out of the dependencies",
-                         id.value, row.value.asset.value);
-            if (context.warnings != nullptr) {
-                CookDiagnostic warning;
-                warning.code = AssetDiagnosticCode::MissingDependency;
-                warning.warning = true;
-                warning.asset = id;
-                warning.related = row.value.asset;
-                if (auto pushed = context.warnings->TryPushBack(warning); !pushed) {
-                    return Fail(context, AssetDiagnosticCode::None, pushed.Error());
-                }
+            if (auto noted = noteMissing(row.value); !noted) {
+                return noted;
             }
 
             continue;
@@ -649,17 +664,16 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
         const AssetId target = row.value.asset;
         // 클래스가 쓰는 에셋은 저장한 의존에 없다(프로그램이 바꾼다 — AppendCookDependencies가
         // 쿠킹 대상에 넣었다).
-        const bool inClosure = prefab_cook::ContainsAsset(closure.View(), target) ||
-                               prefab_cook::ContainsAsset(classAssets, target) ||
-                               (soft && prefab_cook::ContainsAsset(closureSoft.View(), target));
-        if (!inClosure) {
-            Log::Error(prefab_cook::LogPrefabCook,
-                       "Prefab {Prefab} uses asset {Target} that the saved dependency lists of it "
-                       "and its base and nested prefabs do not contain; resave them to refresh "
-                       "their dependencies before cooking",
-                       id.value, target.value);
-            return Fail(context, AssetDiagnosticCode::MissingDependency, ErrorCode::NotFound,
-                        target);
+        const bool isHard = prefab_cook::ContainsAsset(closure.View(), target) ||
+                            prefab_cook::ContainsAsset(classAssets, target);
+        const bool isListed = isHard || prefab_cook::ContainsAsset(closureSoft.View(), target);
+        const bool inClosure = soft ? isListed : isHard;
+        // 에셋은 있는데 안쪽 객체가 없으면 저장이 Soft로 남겼다. 없는 대상과 같이
+        // 다룬다(LevelPackage 2.4절).
+        const bool mayBeLost =
+            !soft && !row.required && isListed && row.value.objectPath.ByteCount() != 0;
+        if (!inClosure && !mayBeLost) {
+            return failUnlisted(target);
         }
 
         if (soft) {
@@ -686,8 +700,20 @@ Result<void> PrefabCookProcessor::Cook(CookContext& context) const noexcept {
             row.value.objectPath.ByteCount() == 0
                 ? registry.FindChild(access, package.Value(), StringView())
                 : registry.FindObject(access, package.Value(), row.value.objectPath.View());
+        if (!object && mayBeLost && object.Error() == ErrorCode::NotFound) {
+            if (auto noted = noteMissing(row.value); !noted) {
+                return noted;
+            }
+
+            continue;
+        }
+
         if (!object) {
             return Fail(context, AssetDiagnosticCode::MissingDependency, object.Error(), target);
+        }
+
+        if (!inClosure) {
+            return failUnlisted(target);
         }
 
         if (!values.references.TryPushBack(object.Value()) ||

@@ -11,8 +11,9 @@
 // 편집 창이 붙잡은 에셋의 적용한 상태와 미리보기 에셋이다(Docs/Design/MaterialEditor 12.4절).
 namespace rocks::editor {
 
-UnshownEditsReason ShellUnsavedEdits::PreviewProblemOf(const Held& held,
-                                                       const EditorPackageInfo& package) noexcept {
+UnshownEditsReason
+ShellUnsavedEdits::PreviewProblemOf(const Held& held,
+                                    const EditorPackageInfo& package) const noexcept {
     const UnshownEditsReason problem = CopyProblemOf(package);
     const bool isOnlyProtected =
         problem == UnshownEditsReason::ReadOnly && !package.readOnly && held.writer.IsBound();
@@ -20,8 +21,8 @@ UnshownEditsReason ShellUnsavedEdits::PreviewProblemOf(const Held& held,
         return problem;
     }
 
-    return package.unresolved.IsEmpty() ? UnshownEditsReason::None
-                                        : UnshownEditsReason::MissingReference;
+    return packages_.FirstUnresolved(package) == nullptr ? UnshownEditsReason::None
+                                                         : UnshownEditsReason::MissingReference;
 }
 
 bool ShellUnsavedEdits::CanPreview(const Held& held,
@@ -259,11 +260,13 @@ Result<void> ShellUnsavedEdits::ShowApplied(AssetId asset) noexcept {
 
     // 레벨은 쓸 수 없는 사본 대신 저장된 모습에 머문다. 적용한 것으로 알리지 않는다. 파일이 아직
     // 없는 패키지는 어디에도 보이지 않으므로 적용한 상태로 적기만 한다.
-    if (package->dirty && !package->unresolved.IsEmpty()) {
+    const PackageUnresolvedImport* lost =
+        package->dirty ? packages_.FirstUnresolved(*package) : nullptr;
+    if (lost != nullptr) {
         Log::Error(LogEditorFramework,
-                   "{Asset} refers to {Count} asset(s) that could not be found, so its changes "
+                   "{Asset} refers to an asset that could not be found ({Target}), so its changes "
                    "cannot be shown in the viewport",
-                   asset, static_cast<uint64>(package->unresolved.Size()));
+                   asset, lost->target);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 

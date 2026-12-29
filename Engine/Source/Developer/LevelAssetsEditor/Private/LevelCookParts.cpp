@@ -148,7 +148,9 @@ bool LevelCookReferenceReader::HasDependency(AssetId asset, bool soft) const noe
     return hard != nullptr && (soft || *hard);
 }
 
-Result<void> LevelCookReferenceReader::NoteMissing(AssetId asset, usize known) noexcept {
+Result<void> LevelCookReferenceReader::NoteMissing(const SoftObjectRef<>& value,
+                                                   usize known) noexcept {
+    const AssetId asset = value.asset;
     // 앞 본문이 이미 알린 대상이다.
     for (usize index = 0; index < known; ++index) {
         if (missing_[index] == asset) {
@@ -157,9 +159,9 @@ Result<void> LevelCookReferenceReader::NoteMissing(AssetId asset, usize known) n
     }
 
     Log::Warning(level_cook_parts::LogLevelCookParts,
-                 "Level {Level} references asset {Target} that is not in the cook index; "
-                 "it is left out of the dependencies",
-                 context_.entry->id.value, asset.value);
+                 "Level {Level} references '{Path}' of asset {Target}, which the cook index or the "
+                 "asset does not contain; it is left out of the dependencies",
+                 context_.entry->id.value, value.objectPath.View(), asset.value);
     if (auto pushed = missing_.TryPushBack(asset); !pushed) {
         return LevelCookFail(context_, AssetDiagnosticCode::None, pushed.Error());
     }
@@ -173,26 +175,35 @@ Result<void> LevelCookReferenceReader::NoteMissing(AssetId asset, usize known) n
     return Result<void>::Success();
 }
 
-Result<void> LevelCookReferenceReader::AddHard(const SoftObjectRef<>& value,
-                                               LevelCookReferences& out) noexcept {
-    // Hard 대상은 쿠커가 연 의존 패키지의 객체다(주 본문은 쿠킹 패키지에 import로 쓴다).
+// Hard 대상은 쿠커가 연 의존 패키지의 객체다(주 본문은 쿠킹 패키지에 import로 쓴다).
+Result<ObjectHandle> LevelCookReferenceReader::FindTarget(const SoftObjectRef<>& value) noexcept {
     ObjectRegistry& registry = *context_.registry;
     AssetDiagnostic opened;
     auto package = context_.dependencies->Open(value.asset, &opened);
     if (!package) {
-        return LevelCookFail(context_, opened.code, package.Error(), value.asset);
+        (void)LevelCookFail(context_, opened.code, package.Error(), value.asset);
+        return Result<ObjectHandle>::Failure(package.Error());
     }
 
     auto target =
         value.objectPath.ByteCount() == 0
             ? registry.FindChild(context_.access, package.Value(), StringView())
             : registry.FindObject(context_.access, package.Value(), value.objectPath.View());
-    if (!target) {
-        return LevelCookFail(context_, AssetDiagnosticCode::MissingDependency, target.Error(),
-                             value.asset);
+    if (!target && target.Error() == ErrorCode::NotFound) {
+        return Result<ObjectHandle>::Success(ObjectHandle{});
     }
 
-    auto pushed = out.targets.TryPushBack(target.Value());
+    if (!target) {
+        (void)LevelCookFail(context_, AssetDiagnosticCode::MissingDependency, target.Error(),
+                            value.asset);
+    }
+
+    return target;
+}
+
+Result<void> LevelCookReferenceReader::AddHard(const SoftObjectRef<>& value, ObjectHandle target,
+                                               LevelCookReferences& out) noexcept {
+    auto pushed = out.targets.TryPushBack(target);
     if (pushed) {
         pushed = level_cook_parts::AppendSoft(value, out.assets);
     }
@@ -225,7 +236,7 @@ Result<void> LevelCookReferenceReader::Read(Span<const WorldBodySoftUse> uses,
     const usize known = missing_.Size();
     for (const WorldBodyReferenceRow& row : rows) {
         if (row.issue == WorldBodyReferenceIssue::Missing) {
-            if (auto noted = NoteMissing(row.value.asset, known); !noted) {
+            if (auto noted = NoteMissing(row.value, known); !noted) {
                 return noted;
             }
 
@@ -237,8 +248,30 @@ Result<void> LevelCookReferenceReader::Read(Span<const WorldBodySoftUse> uses,
             continue;
         }
 
+        // 에셋은 있는데 안쪽 객체가 없으면 저장이 Soft로 남겼다. 없는 대상과 같이
+        // 다룬다(LevelPackage 2.4절).
+        const bool isListed = HasDependency(row.value.asset, soft);
+        const bool mayBeLost = !soft && !row.required && row.value.objectPath.ByteCount() != 0 &&
+                               HasDependency(row.value.asset, true);
+        ObjectHandle target{};
+        if (!soft && (isListed || mayBeLost)) {
+            auto found = FindTarget(row.value);
+            if (!found) {
+                return Result<void>::Failure(found.Error());
+            }
+
+            target = found.Value();
+            if (target.IsNull() && mayBeLost) {
+                if (auto noted = NoteMissing(row.value, known); !noted) {
+                    return noted;
+                }
+
+                continue;
+            }
+        }
+
         // 쿠킹 의존은 저장한 의존의 부분집합이다(LP4d — 쿠커 걷기·cookKey는 색인만 본다).
-        if (!HasDependency(row.value.asset, soft)) {
+        if (!isListed) {
             Log::Error(level_cook_parts::LogLevelCookParts,
                        "Level {Level} uses asset {Target} that its saved dependency list does not "
                        "contain; resave the level to refresh its dependencies before cooking",
@@ -248,7 +281,12 @@ Result<void> LevelCookReferenceReader::Read(Span<const WorldBodySoftUse> uses,
         }
 
         if (!soft) {
-            if (auto added = AddHard(row.value, out); !added) {
+            if (target.IsNull()) {
+                return LevelCookFail(context_, AssetDiagnosticCode::MissingDependency,
+                                     ErrorCode::NotFound, row.value.asset);
+            }
+
+            if (auto added = AddHard(row.value, target, out); !added) {
                 return added;
             }
 
