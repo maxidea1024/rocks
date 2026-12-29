@@ -177,11 +177,16 @@ float4 MeshPassPolyteCornerClipPosition(MeshPassPolyteCorner corner) {
     return corner.vertex.position;
 }
 #else
-MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
-    const uint bin = MeshDraw.vertexInputRecord;
+// 이 instance가 그리는 cluster의 보이는 목록 안 자리다.
+uint LoadMeshPassPolyteListItem(uint instanceId) {
     const uint list = MeshDraw.instanceListOffset;
     const uint first = polyteBinStateRead.Load((list * PolyteBinStateWords + PolyteBinStateStart) * 4u);
-    const uint visible = polyteBinStateRead.Load((first + instanceId) * 4u);
+    return polyteBinStateRead.Load((first + instanceId) * 4u);
+}
+
+MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
+    const uint bin = MeshDraw.vertexInputRecord;
+    const uint visible = LoadMeshPassPolyteListItem(instanceId);
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const uint index = vertexId / 3u;

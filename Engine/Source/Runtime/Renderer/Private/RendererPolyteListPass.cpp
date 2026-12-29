@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Result.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/PipelineStatePresets.h>
@@ -30,26 +31,45 @@ namespace rocks::render {
 
 namespace polyte_list_pass {
 
-// pass마다의 이름, 고정 기능 칸의 셰이더, 색 대상의 형식이다. 차례는 PolyteListPass와 같다.
-struct PassInfo {
-    const char* name;
-    // null이면 고정 기능 칸이 없다: 모든 섹션을 머티리얼 셰이더로 그린다(5.8.4절).
+// 머티리얼 셰이더를 쓰지 않는 칸의 셰이더다. 차례는 고정 기능, voxel이다
+// (RendererGpu::PolyteListVoxelColumn).
+constexpr usize ColumnCount = 2;
+
+struct ColumnShaders {
     const shader::ShaderTypeName* vertexType;
     const shader::ShaderTypeName* pixelType;
+};
+
+// pass마다의 이름, 그 셰이더, 색 대상의 형식이다. 차례는 PolyteListPass와 같다.
+struct PassInfo {
+    const char* name;
+    // 비었으면 모든 섹션을 머티리얼 셰이더로 그린다(5.8.4절).
+    Span<const ColumnShaders> columns;
     Span<const graphics::PixelFormat> colorFormats;
 };
 
 // 집기는 인스턴스와 섹션의 대상 둘에 쓴다(Docs/Design/Renderer 49.10절).
 const graphics::PixelFormat HitProxyFormats[] = {RendererHitProxyFormat, RendererHitProxyFormat};
 
+const ColumnShaders ShadowColumns[] = {{&PolyteShadowDepthVertexType, &PolyteShadowDepthPixelType},
+                                       {&PolyteVoxelShadowVertexType, &PolyteVoxelShadowPixelType}};
+const ColumnShaders CustomDepthColumns[] = {
+    {&PolyteViewDepthVertexType, &PolyteViewDepthPixelType},
+    {&PolyteVoxelViewDepthVertexType, &PolyteVoxelViewDepthPixelType}};
+const ColumnShaders HitProxyColumns[] = {
+    {&PolyteViewDepthVertexType, &PolyteHitProxyPixelType},
+    {&PolyteVoxelViewDepthVertexType, &PolyteVoxelHitProxyPixelType}};
+const ColumnShaders EditorSelectionColumns[] = {
+    {&PolyteViewDepthVertexType, &PolyteEditorSelectionPixelType},
+    {&PolyteVoxelViewDepthVertexType, &PolyteVoxelEditorSelectionPixelType}};
+
 const PassInfo Infos[] = {
-    {"shadow depth", &PolyteShadowDepthVertexType, &PolyteShadowDepthPixelType, {}},
-    {"custom depth", &PolyteViewDepthVertexType, &PolyteViewDepthPixelType, {}},
-    {"hit proxy", &PolyteViewDepthVertexType, &PolyteHitProxyPixelType,
-     Span<const graphics::PixelFormat>(HitProxyFormats, 2)},
-    {"editor selection", &PolyteViewDepthVertexType, &PolyteEditorSelectionPixelType,
+    {"shadow depth", ShadowColumns, {}},
+    {"custom depth", CustomDepthColumns, {}},
+    {"hit proxy", HitProxyColumns, Span<const graphics::PixelFormat>(HitProxyFormats, 2)},
+    {"editor selection", EditorSelectionColumns,
      Span<const graphics::PixelFormat>(&RendererEditorSelectionFormat, 1)},
-    {"Radia card capture", nullptr, nullptr,
+    {"Radia card capture", Span<const ColumnShaders>(),
      Span<const graphics::PixelFormat>(RadiaCaptureColorFormats, RadiaCaptureColorCount)}};
 
 TraceScopeName PassNames[] = {
@@ -79,24 +99,27 @@ graphics::DepthStencilState ShadowDepthState() noexcept {
     return state;
 }
 
+// 머티리얼 셰이더를 쓰지 않는 칸 하나의 그리기다. shader가 null이면 그 칸이 없다.
+struct ColumnRecord {
+    const FullscreenPixelShader* shader = nullptr;
+    graphics::PipelineHandle pipeline;
+    uint32 row = 0;
+};
+
 // 목록의 view 하나의 그리기다(그래프 arena).
 struct TileRecord {
     const SharedConstantBindings* bindings = nullptr;
     graphics::Viewport viewport;
     graphics::ScissorRect scissor;
-    graphics::PipelineHandle pipeline;
     uint32 stencilReference = 0;
-    // 고정 기능 칸의 줄과, 머티리얼 칸의 그리기다.
-    uint32 fixedRow = 0;
+    ColumnRecord columns[ColumnCount];
+    // 머티리얼 칸의 그리기다.
     Span<const polyte_bins::Draw> materials;
 };
 
 struct PassRecord {
     Span<const TileRecord> tiles;
     const char* name = "";
-    // 고정 기능 칸이 없는 pass면 null이다.
-    const SharedConstantSlotMap* slotMap = nullptr;
-    const ShaderResourceMap* resourceMap = nullptr;
     const PolyteListDrawParameters* fixed = nullptr;
     const PolyteClusterListParameters* lists = nullptr;
     const MeshPassParameters* parameters = nullptr;
@@ -106,17 +129,19 @@ struct PassRecord {
     uint32* failures = nullptr;
 };
 
-void DrawFixedColumn(GraphPassContext& pass, const PassRecord& record,
-                     const TileRecord& tile) noexcept {
+void DrawColumn(GraphPassContext& pass, const PassRecord& record, const TileRecord& tile,
+                const ColumnRecord& column) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(tile.pipeline);
+    commands.SetPipeline(column.pipeline);
     PolyteListDrawConstants constants{};
-    constants.polyteListDrawControl = shader::ShaderUint4{tile.fixedRow, 0u, 0u, 0u};
-    if (tile.bindings->Apply(commands, *record.slotMap) &&
-        pass.SetParameters(*record.resourceMap, record.fixed) &&
+    constants.polyteListDrawControl =
+        shader::ShaderUint4{column.row, static_cast<uint32>(tile.viewport.width),
+                            static_cast<uint32>(tile.viewport.height), 0u};
+    if (tile.bindings->Apply(commands, column.shader->slotMap) &&
+        pass.SetParameters(*column.shader->resourceMap, record.fixed) &&
         commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
         commands.DrawIndirect(pass.Buffer(record.arguments),
-                              PolyteShadingGpu::ArgumentOffset(tile.fixedRow));
+                              PolyteShadingGpu::ArgumentOffset(column.row));
     } else if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
         Log::Error(LogRenderer,
                    "Polyte {Pass} could not bind its constants or resources; Polyte meshes are "
@@ -131,8 +156,10 @@ void Execute(GraphPassContext& pass, const PassRecord& record) noexcept {
         commands.SetViewport(tile.viewport);
         commands.SetScissor(tile.scissor);
         commands.SetStencilReference(tile.stencilReference);
-        if (record.slotMap != nullptr) {
-            DrawFixedColumn(pass, record, tile);
+        for (const ColumnRecord& column : tile.columns) {
+            if (column.shader != nullptr) {
+                DrawColumn(pass, record, tile, column);
+            }
         }
 
         if (tile.materials.IsEmpty()) {
@@ -184,8 +211,11 @@ Result<void> RendererGpu::OpenPolyteLists(ShaderSet& shaders,
                                           const SharedConstantSlotTable& slots) noexcept {
     static_assert(sizeof(polyte_list_pass::Infos) / sizeof(polyte_list_pass::Infos[0]) ==
                   PolyteListPassCount);
-    for (FullscreenPixelShader& pixel : polyteListPixels_) {
-        pixel = FullscreenPixelShader{};
+    static_assert(polyte_list_pass::ColumnCount == PolyteListColumnCount);
+    for (auto& columns : polyteListPixels_) {
+        for (FullscreenPixelShader& pixel : columns) {
+            pixel = FullscreenPixelShader{};
+        }
     }
 
     for (PolyteListGpu* const lists : {&polyteShadowLists_, &polyteViewLists_, &polyteCardLists_}) {
@@ -196,23 +226,23 @@ Result<void> RendererGpu::OpenPolyteLists(ShaderSet& shaders,
 
     for (usize pass = 0; pass < PolyteListPassCount; ++pass) {
         const polyte_list_pass::PassInfo& info = polyte_list_pass::Infos[pass];
-        if (info.pixelType == nullptr) {
-            continue;
-        }
+        for (usize column = 0; column < info.columns.Size(); ++column) {
+            const polyte_list_pass::ColumnShaders& types = info.columns[column];
+            auto vertex = shaders.FindEntry(types.vertexType->hash, shader::NoVertexInputType);
+            auto pixel = shaders.FindEntry(types.pixelType->hash, shader::NoVertexInputType);
+            if (!vertex || !pixel) {
+                return Result<void>::Failure(!vertex ? vertex.Error() : pixel.Error());
+            }
 
-        auto vertex = shaders.FindEntry(info.vertexType->hash, shader::NoVertexInputType);
-        auto pixel = shaders.FindEntry(info.pixelType->hash, shader::NoVertexInputType);
-        if (!vertex || !pixel) {
-            return Result<void>::Failure(!vertex ? vertex.Error() : pixel.Error());
-        }
-
-        polyteListVertices_[pass] = vertex.Value();
-        if (auto opened = OpenFullscreenPixelShader(
-                *allocator_, shaders, slots, vertex.Value(), pixel.Value(),
-                shader::ShaderParameterLayoutOf<PolyteListDrawParameters>(),
-                polyte_list_pass::FixedBindingNames(), info.name, polyteListPixels_[pass]);
-            !opened) {
-            return opened;
+            polyteListVertices_[pass][column] = vertex.Value();
+            if (auto opened = OpenFullscreenPixelShader(
+                    *allocator_, shaders, slots, vertex.Value(), pixel.Value(),
+                    shader::ShaderParameterLayoutOf<PolyteListDrawParameters>(),
+                    polyte_list_pass::FixedBindingNames(), info.name,
+                    polyteListPixels_[pass][column]);
+                !opened) {
+                return opened;
+            }
         }
     }
 
@@ -315,10 +345,13 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
 
     const usize pass = static_cast<usize>(inputs.pass);
     const polyte_list_pass::PassInfo& info = polyte_list_pass::Infos[pass];
-    const FullscreenPixelShader& pixel = polyteListPixels_[pass];
-    const bool fixedColumn = info.pixelType != nullptr;
-    if (fixedColumn && !pixel.IsOpen()) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    // voxel 칸은 voxel을 가진 메시가 있을 때만 있다.
+    const usize columnCount = math::Min(
+        info.columns.Size(), lists.hasVoxelColumn ? PolyteListColumnCount : PolyteListVoxelColumn);
+    for (usize column = 0; column < columnCount; ++column) {
+        if (!polyteListPixels_[pass][column].IsOpen()) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
     }
 
     if (inputs.colors.Size() != info.colorFormats.Size()) {
@@ -336,13 +369,14 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
 
     GraphicsPipelineRequest request;
     request.set = &frame.shaders;
-    request.vertexEntry = polyteListVertices_[pass];
-    request.pixelEntry = pixel.entry;
     Array<GraphTexture> declared(*allocator_);
     for (usize index = 0; index < inputs.tiles.Size(); ++index) {
         const PolyteListTile& tile = inputs.tiles[index];
         polyte_list_pass::TileRecord& record = tiles.Value()[index];
-        if (fixedColumn) {
+        for (usize column = 0; column < columnCount; ++column) {
+            const FullscreenPixelShader& shader = polyteListPixels_[pass][column];
+            request.vertexEntry = polyteListVertices_[pass][column];
+            request.pixelEntry = shader.entry;
             request.state =
                 PolyteListPipelineState(inputs.pass, tile, sizeof(PolyteListDrawConstants),
                                         polyte_list_pass::FixedBindingNames());
@@ -353,14 +387,16 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
                 return Result<void>::Failure(pipeline.Error());
             }
 
-            record.pipeline = pipeline.Value();
+            record.columns[column] = {&shader, pipeline.Value(),
+                                      column == PolyteListVoxelColumn
+                                          ? lists.VoxelRowOf(tile.listView)
+                                          : lists.RowOf(tile.listView, 0)};
         }
 
         record.bindings = tile.bindings;
         record.viewport = tile.viewport;
         record.scissor = tile.scissor;
         record.stencilReference = tile.stencilReference;
-        record.fixedRow = lists.RowOf(tile.listView, 0);
         if (auto recorded = RecordPolyteListBins(frame, inputs, tile, accesses, importedTextures,
                                                  declared, record.materials);
             !recorded) {
@@ -391,7 +427,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     materials->polyteVisibleRead.view = fixed->polyteVisibleRead.view;
     materials->polyteBinStateRead.view = fixed->polyteBinStateRead.view;
     materials->polyteSections.view = fixed->polyteSections.view;
-    // 고정 기능 칸의 자원이 변위 말고는 머티리얼 칸의 자원을 모두 담는다.
+    // 고정 기능 칸과 voxel 칸의 자원이 변위 말고는 머티리얼 칸의 자원을 모두 담는다.
     if (auto collected = CollectGraphPassAccesses(
             accesses, GraphPassKind::Raster,
             shader::ShaderParameterLayoutOf<PolyteListDrawParameters>(), fixed, nullptr);
@@ -424,8 +460,6 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     record.tiles =
         Span<const polyte_list_pass::TileRecord>(tiles.Value().Data(), inputs.tiles.Size());
     record.name = info.name;
-    record.slotMap = fixedColumn ? &pixel.slotMap : nullptr;
-    record.resourceMap = pixel.resourceMap.Get();
     record.fixed = fixed;
     record.lists = materials;
     record.parameters = inputs.parameters;

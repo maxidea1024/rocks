@@ -6,7 +6,9 @@
 #pragma once
 
 #include "/Engine/Generated/RendererShaders/PolyteSurfaceParameters.rsh"
+#include "/Engine/Private/BasePass/MeshPassPolyteCorners.rsh"
 #include "/Engine/Private/BasePass/MeshPassPolyteTriangle.rsh"
+#include "/Engine/Private/BasePass/MeshPassPolyteVoxel.rsh"
 #include "/Engine/Private/Polyte/PolyteBarycentrics.rsh"
 #include "/Engine/Private/Polyte/PolyteMaterialBin.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
@@ -14,18 +16,6 @@
 #include "/Engine/Private/Common/SceneDepthPosition.rsh"
 #include "/Engine/Private/Polyte/PolyteDisplacement.rsh"
 #endif
-
-// 이 픽셀(center), 오른쪽, 아래의 정점 값이다. 이웃은 같은 표면 위의 자리다.
-struct MeshPassPolyteCorners {
-    VertexInputVaryings center;
-    VertexInputVaryings right;
-    VertexInputVaryings below;
-    bool isFrontFace;
-    // 법선이 이미 보는 쪽이라 양면의 부호가 늘 1이다.
-    bool isVoxel;
-};
-
-#include "/Engine/Private/BasePass/MeshPassPolyteVoxel.rsh"
 
 struct MeshPassVertexInput {
     uint vertexId : SV_VertexID;
@@ -146,25 +136,6 @@ MeshPassPolyteCorners MeshPassPolyteTriangleCorners(PolyteDrawCluster draw, Poly
     return corners;
 }
 
-// 그 자리의 머티리얼 입력이다. corner는 0 = 이 픽셀, 1 = 오른쪽, 2 = 아래다.
-MaterialInputs MeshPassPolyteInputs(VertexInputVaryings varyings, uint corner, MeshPassPolyteCorners corners) {
-    MaterialInputs inputs = VertexInputGetMaterialInputs(varyings, corners.isFrontFace);
-    inputs.twoSidedSign = corners.isVoxel ? 1.0 : inputs.twoSidedSign;
-    inputs.derivativeCorner = corner;
-    MaterialPassStoreTexCoords(corner);
-#if MATERIAL_SUPPLY_LIGHTMAP
-    MaterialPassCornerLightmapUvs[corner] = VertexInputGetLightmapUv(varyings);
-#endif
-    return inputs;
-}
-
-// 이웃 픽셀의 법선은 노멀맵을 다시 읽지 않고, 정점 법선이 달라진 만큼을 이 픽셀의 법선에 더한다.
-void MeshPassFinishNeighbor(inout MaterialInputs neighbor, MaterialInputs inputs) {
-    neighbor.pixelNormal =
-        normalize(inputs.pixelNormal + (neighbor.vertexNormal - inputs.vertexNormal) * inputs.twoSidedSign);
-    neighbor.reflectionVector = VertexInputReflectionVector(neighbor);
-}
-
 // 보이는 픽셀 하나다.
 struct MeshPassPolytePixel {
     PolyteDrawCluster draw;
@@ -198,16 +169,8 @@ MeshPassPolytePixel MeshPassPolyteStagePixel(float2 pixel) {
             MeshPassPolyteTriangleCorners(result.draw, cluster, visible.triangleIndex, pixel, ndc, visible.depth);
     }
 
-    MaterialNeighborX = MeshPassPolyteInputs(corners.right, 1u, corners);
-    MaterialNeighborY = MeshPassPolyteInputs(corners.below, 2u, corners);
     result.varyings = corners.center;
-    MaterialInputs inputs = MeshPassPolyteInputs(corners.center, 0u, corners);
-    // 깊이를 읽는 머티리얼과 뒤의 pass가 같은 값을 쓰게 래스터가 남긴 깊이로 둔다.
-    inputs.svPosition.z = visible.depth;
-    VertexInputFinishMaterialInputs(inputs);
-    MeshPassFinishNeighbor(MaterialNeighborX, inputs);
-    MeshPassFinishNeighbor(MaterialNeighborY, inputs);
-    result.inputs = inputs;
+    result.inputs = MeshPassPolyteCornerInputs(corners, visible.depth);
     return result;
 }
 

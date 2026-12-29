@@ -149,7 +149,7 @@ void FillPolyteBrick(PolyteDrawCluster draw, PolyteCluster cluster, uint visible
     const int2 first = int2(ceil(clamp(low, 0.0.xx, size)));
     // culling이 고른 brick은 이 한계를 넘지 않는다. 넘어도 반복이 끝나게 한다.
     const int2 last = min(int2(floor(clamp(high, -1.0.xx, size - 1.0))), first + int(PolyteSoftwareMaxPixels));
-    if (frame.isSolid && bounds.nearestDevice >= 0.0) {
+    if (frame.isSolid && PolyteBrickDeviceDepth(frame, projection, bounds.nearest) >= 0.0) {
         const uint noiseFrame = LoadPolyteNoiseFrame(draw.view);
         const uint surfaceCode = PolyteSurfaceCode(visible, index);
         [loop]

@@ -50,7 +50,7 @@ constexpr uint32 FixedState(uint32 bin) noexcept {
 struct ClusterInstance {
     double ahead = 0.0;
     double side = 0.0;
-    // 0은 촘촘한 구, 1은 삼각형이 커서 하드웨어로 가는 구다.
+    // 0은 촘촘한 구(voxel 경우는 잎 다발), 1은 삼각형이 커서 하드웨어로 가는 구다.
     uint32 mesh = 0;
     uint32 states[ClusterSections] = {};
 };
@@ -62,6 +62,8 @@ constexpr ClusterInstance ClusterInstances[] = {
     {600.0, -400.0, 1, {MaterialState(3), MaterialState(6, layout::PolyteSectionTwoSided)}},
     {640.0, 420.0, 0, {MaterialState(3, layout::PolyteSectionHidden), MaterialState(6)}},
     {700.0, 30.0, 1, {FixedState(1), FixedState(1)}},
+    // 미는 섹션의 삼각형은 다른 목록이 그린다(9.4절). voxel은 밀지 않으므로 여기에 든다.
+    {680.0, -260.0, 0, {MaterialState(6, layout::PolyteSectionDisplaced), MaterialState(3)}},
     {1000.0, 300.0, 0, {MaterialState(6), MaterialState(3)}},
     {1200.0, -500.0, 1, {MaterialState(2), MaterialState(3)}},
     {4000.0, 100.0, 0, {MaterialState(6), MaterialState(6)}}};
@@ -75,8 +77,10 @@ constexpr uint32 ClusterBinRemap[ClusterBinLimit] = {0, 0, 1, 2, 0, 0, 1};
 constexpr uint32 ClusterEveryBinRemap[ClusterBinLimit] = {0, 2, 1, 2, 0, 0, 1};
 // 원근과 직교다.
 constexpr uint32 ClusterViews = 2;
-constexpr uint32 ClusterMaxRows = 7;
-static_assert(ClusterBinLimit <= ClusterMaxRows && ClusterViews * ClusterColumns <= ClusterMaxRows);
+// 깊이만 그리는 view에는 voxel 칸이 하나 더 있을 수 있다(10.6.5절).
+constexpr uint32 ClusterMaxRows = 8;
+static_assert(ClusterBinLimit <= ClusterMaxRows &&
+              ClusterViews * (ClusterColumns + 1) <= ClusterMaxRows);
 
 struct ClusterCase {
     const char* name = "";
@@ -87,6 +91,25 @@ struct ClusterCase {
     bool columns = false;
     // 고정 기능 섹션도 자기 bin의 칸에 넣는다. columns와 함께 쓴다.
     bool everyBin = false;
+    // 촘촘한 구 대신 voxel로 줄인 잎 다발을 고른다.
+    bool voxels = false;
+
+    // view의 마지막 칸이 voxel이다.
+    constexpr bool HasVoxelColumn() const noexcept {
+        return columns && voxels && !everyBin;
+    }
+
+    // view 하나의 칸 수다.
+    constexpr uint32 ColumnCount() const noexcept {
+        return ClusterColumns + (HasVoxelColumn() ? 1u : 0u);
+    }
+
+    // 줄 하나의 정점 수다. bin을 모두 그리는 목록에는 voxel이 섞인다.
+    constexpr uint32 DrawVertices(uint32 row) const noexcept {
+        const bool draws =
+            columns && voxels && (everyBin || row % ColumnCount() == ColumnCount() - 1);
+        return draws ? layout::PolyteVoxelDrawVertices : layout::PolyteClusterDrawVertices;
+    }
 
     constexpr Span<const uint32> Remap() const noexcept {
         return Span<const uint32>(everyBin ? ClusterEveryBinRemap : ClusterBinRemap,
@@ -94,7 +117,7 @@ struct ClusterCase {
     }
 
     constexpr uint32 Rows() const noexcept {
-        return columns ? ClusterViews * ClusterColumns : ClusterBinLimit;
+        return columns ? ClusterViews * ColumnCount() : ClusterBinLimit;
     }
 
     // 목록 앞의 상태다. 목록의 끝을 세는 줄이 하나 더 있다.
@@ -137,21 +160,36 @@ public:
             return false;
         }
 
-        const uint32 ranges = page->Cluster(number).sectionRangeCount;
+        const PolytePageCluster cluster = page->Cluster(number);
+        const bool voxels = cluster.brickCount != 0;
+        voxelClusters_ += voxels ? 1u : 0u;
+        const uint32 ranges = cluster.sectionRangeCount;
         for (uint32 range = 0; range < ranges; ++range) {
             const uint32 section = page->SectionRange(number, range).section;
             const uint32 state = ClusterInstances[instance].states[section];
             const uint32 bin = state >> layout::PolyteSectionBinShift;
             const bool material = (state & layout::PolyteSectionMaterialRaster) != 0;
-            if ((state & layout::PolyteSectionHidden) != 0 || (!drawn_.columns && !material)) {
+            const bool displaced = (state & layout::PolyteSectionDisplaced) != 0;
+            // 메인 view의 voxel은 고정 기능 래스터가 이미 그렸다(10.6.4절).
+            if ((state & layout::PolyteSectionHidden) != 0 ||
+                (!drawn_.columns && (!material || voxels)) ||
+                (displaced && !voxels && !drawn_.everyBin)) {
                 continue;
             }
 
-            const uint32 column = material || drawn_.everyBin ? drawn_.Remap()[bin] : 0u;
-            visit(drawn_.columns ? view * ClusterColumns + column : bin);
+            const uint32 count = drawn_.ColumnCount();
+            const uint32 column = voxels && !drawn_.everyBin    ? count - 1
+                                  : material || drawn_.everyBin ? drawn_.Remap()[bin]
+                                                                : 0u;
+            visit(drawn_.columns ? view * count + column : bin);
         }
 
         return true;
+    }
+
+    // Run이 읽은 voxel cluster의 수다.
+    uint32 VoxelClusters() const noexcept {
+        return voxelClusters_;
     }
 
 private:
@@ -179,6 +217,7 @@ private:
     ClusterCase drawn_;
     Array<PolytePageView> views_;
     HashMap<uint32, usize> viewOf_;
+    uint32 voxelClusters_ = 0;
 };
 
 class PolyteMaterialClusterRun {
@@ -308,10 +347,11 @@ bool PolyteMaterialClusterRun::AddColumns(const render::SceneGpuFrame& frame,
     inputs.meshes = draw.meshes;
     inputs.sections = draw.sections;
     inputs.rasterArguments = arguments.Value();
-    inputs.columns = ClusterColumns;
+    inputs.columns = drawn.ColumnCount();
     inputs.viewCount = ClusterViews;
     inputs.binRemap = remap.Value();
     inputs.everyBin = drawn.everyBin;
+    inputs.voxels = draw.culled->hasVoxels;
     return ExportClusters(frame, inputs, 0, out);
 }
 
@@ -365,8 +405,13 @@ bool PolyteMaterialClusterRun::AddPasses(const render::SceneGpuFrame& frame,
     inputs.candidates = drawn.columns ? bothViews_.View() : candidates_.View();
     inputs.views = Span<const render::PolyteCullView>(views_, drawn.columns ? ClusterViews : 1u);
     inputs.previousHzb = drawn.twoStages ? wall.Value() : render::GraphTextureView{};
-    auto culled = culling_.AddMain(frame, renderer_.Polyte().Settings(), inputs);
-    if (!test_.Check(culled.IsOk() && !culled.Value().IsEmpty(), "the culling is recorded")) {
+    // 가까운 다발도 voxel이 되게 한다.
+    render::PolyteSettings settings = renderer_.Polyte().Settings();
+    settings.maxPixelsPerEdge = drawn.voxels ? 4.0f : settings.maxPixelsPerEdge;
+    auto culled = culling_.AddMain(frame, settings, inputs);
+    if (!test_.Check(culled.IsOk() && !culled.Value().IsEmpty(), "the culling is recorded") ||
+        !test_.Check(culled.Value().hasVoxels == drawn.voxels,
+                     "the culling knows whether a mesh has voxels")) {
         return false;
     }
 
@@ -445,7 +490,10 @@ bool PolyteMaterialClusterRun::CollectExpected(uint32 stage, const ClusterCase& 
         shared += sectionsInBins > 1 && (taken & (taken - 1)) == 0 ? 1u : 0u;
     }
 
-    return true;
+    printf("    %s Polyte material clusters %s, stage %u: %u of voxels\n", test_.backend,
+           drawn.name, stage, reader.VoxelClusters());
+    return test_.Check(drawn.voxels == (reader.VoxelClusters() != 0),
+                       "only the voxel mesh gives voxel clusters");
 }
 
 // 필요한 목록의 길이를 돌려준다.
@@ -453,7 +501,7 @@ uint32 PolyteMaterialClusterRun::CompareStage(uint32 stage, const ClusterCase& d
     Array<uint32> expected[ClusterMaxRows] = {Array<uint32>(allocator_), Array<uint32>(allocator_),
                                               Array<uint32>(allocator_), Array<uint32>(allocator_),
                                               Array<uint32>(allocator_), Array<uint32>(allocator_),
-                                              Array<uint32>(allocator_)};
+                                              Array<uint32>(allocator_), Array<uint32>(allocator_)};
     uint32 shared = 0;
     // 한 번에 고르면 Main의 수가 0이라 모두 뒤 단계로 보인다.
     if (!test_.Check(CollectExpected(drawn.twoStages ? stage : 1u, drawn, expected, shared),
@@ -475,7 +523,7 @@ uint32 PolyteMaterialClusterRun::CompareStage(uint32 stage, const ClusterCase& d
             &lists.arguments[usize{bin} * layout::PolyteBinArgumentWords];
         const uint32 drawnCount = arguments[1];
         wrong += state[layout::PolyteBinStateCount] != count ? 1u : 0u;
-        wrong += arguments[0] != layout::PolyteClusterDrawVertices || arguments[2] != 0 ||
+        wrong += arguments[0] != drawn.DrawVertices(bin) || arguments[2] != 0 ||
                          arguments[3] != 0 || drawnCount > count
                      ? 1u
                      : 0u;
@@ -512,7 +560,9 @@ uint32 PolyteMaterialClusterRun::CompareStage(uint32 stage, const ClusterCase& d
     (void)test_.Check(wrong == 0, "every bin lists its clusters once");
     (void)test_.Check(wanted != 0 && fitted == math::Min(wanted, drawn.ListCapacity()),
                       "the lists fill the capacity");
-    (void)test_.Check(stage != 0 || shared != 0, "some clusters use one bin twice");
+    // 메인 view의 목록에는 voxel이 들지 않아 잎 다발은 그런 cluster를 주지 않는다.
+    (void)test_.Check(stage != 0 || shared != 0 || (drawn.voxels && !drawn.columns),
+                      "some clusters use one bin twice");
     return wanted;
 }
 
@@ -577,8 +627,16 @@ uint32 RunPolyteMaterialClusterChecks(const char* name, graphics::Device& device
     PolyteTestShape coarseShape(allocator);
     PolyteTestMesh fine(allocator);
     PolyteTestMesh coarse(allocator);
+    PolyteTestShape leaves(allocator);
+    PolyteTestMesh bundle(allocator);
+    PolyteTestMesh coarseBeside(allocator);
+    PolyteVoxelSettings voxels;
+    voxels.enabled = true;
+    voxels.level = 1;
     if (!test.Check(shape.MakeSphere(96, 192) && coarseShape.MakeSphere(12, 24) &&
-                        fine.Build(shape, false) && coarse.Build(coarseShape, false),
+                        leaves.MakeLeaves(3000, 12.0f) && fine.Build(shape, false) &&
+                        coarse.Build(coarseShape, false) && bundle.BuildVoxels(leaves, voxels) &&
+                        coarseBeside.Build(coarseShape, false),
                     "the test meshes are built")) {
         return test.failures;
     }
@@ -599,7 +657,24 @@ uint32 RunPolyteMaterialClusterChecks(const char* name, graphics::Device& device
         run.Close();
     }
 
-    (void)test.Check(fine.IsReleased() && coarse.IsReleased(),
+    {
+        PolyteMaterialClusterRun run(test, device, allocator, *set);
+        if (run.Open(*set, bundle, coarseBeside)) {
+            const ClusterCase cases[] = {
+                {"with voxels", false, ClusterListCapacity, false, false, true},
+                {"with voxels in two stages", true, ClusterListCapacity, false, false, true},
+                {"with voxels for two depth views", false, 50, true, false, true},
+                {"with voxels for two color views", false, 50, true, true, true}};
+            for (const ClusterCase& drawn : cases) {
+                run.Run(drawn);
+            }
+        }
+
+        run.Close();
+    }
+
+    (void)test.Check(fine.IsReleased() && coarse.IsReleased() && bundle.IsReleased() &&
+                         coarseBeside.IsReleased(),
                      "the renderer released every source");
     (void)test.Check(device.ValidationErrorCount() == validationBefore, "no validation errors");
     return test.failures;

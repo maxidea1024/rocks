@@ -3742,6 +3742,9 @@ private:
         RadiaCard
     };
     static constexpr usize PolyteListPassCount = 5;
+    // 머티리얼 셰이더를 쓰지 않는 칸이다: 고정 기능, voxel(10.6.5절).
+    static constexpr usize PolyteListVoxelColumn = 1;
+    static constexpr usize PolyteListColumnCount = 2;
     static constexpr uint32 NoPolyteListView = NumericLimits<uint32>::Max();
 
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
@@ -4838,10 +4841,10 @@ private:
     PolyteListGpu polyteShadowLists_;
     PolyteListGpu polyteViewLists_;
     PolyteListGpu polyteCardLists_;
-    // PolyteListPass마다의 고정 기능 칸 셰이더다.
-    FullscreenPixelShader polyteListPixels_[PolyteListPassCount];
-    uint32 polyteListVertices_[PolyteListPassCount] = {
-        NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
+    // PolyteListPass마다의, 머티리얼 셰이더를 쓰지 않는 칸의 셰이더다. 카드에는 없다. 정점 셰이더는
+    // 픽셀 셰이더가 열렸을 때만 읽는다.
+    FullscreenPixelShader polyteListPixels_[PolyteListPassCount][PolyteListColumnCount];
+    uint32 polyteListVertices_[PolyteListPassCount][PolyteListColumnCount] = {};
     bool polyteVisualizeReported_ = false;
     // 메시마다의 BLAS와 view마다의 TLAS다(Docs/Design/RayScene 4장).
     RaySceneGpu rayScenes_;

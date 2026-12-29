@@ -4,20 +4,11 @@
 #include "/Engine/Private/Polyte/PolyteRasterBrick.rsh"
 
 struct PolyteVoxelVaryings {
-    // PolyteBrickFrame의 inverse(행마다 하나)와 center, nearest다.
-    nointerpolation float4 frame0 : TEXCOORD0;
-    nointerpolation float4 frame1 : TEXCOORD1;
-    nointerpolation float4 frame2 : TEXCOORD2;
-    // nearest와, 가림이 있는 cluster인가(1)다.
-    nointerpolation float2 nearest : TEXCOORD3;
-    // visibility buffer에 적을 word, 채운 칸, 축마다의 칸 수 − 1(2 bit씩)과 첫 voxel(6)이다.
-    nointerpolation uint4 brick : TEXCOORD4;
+    // word는 visibility buffer에 적을 값이다.
+    PolytePackedBrick brick;
     // view 번호와 cluster 자리다.
     nointerpolation uint2 source : TEXCOORD5;
 };
-
-static const uint PolyteVaryingSizeBits = 2u;
-static const uint PolyteVaryingVoxelShift = 6u;
 
 void PolyteRasterVoxelVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
                              out float4 position : SV_Position, out PolyteVoxelVaryings varyings) {
@@ -36,25 +27,13 @@ void PolyteRasterVoxelVertex(uint vertexId : SV_VertexID, uint instanceId : SV_I
         const PolyteBrickProjection projection = LoadPolyteBrickProjection(draw.view);
         const PolyteBrickFrame frame = LoadPolyteBrickFrame(draw, cluster, brick, index, voxels.size, projection);
         const PolyteBrickBounds bounds = BoundPolyteBrick(brick, frame, projection);
-        // 고정소수점 반올림으로 광선이 스치는 픽셀이 빠지지 않게 한 픽셀 부풀린다.
-        const float2 pixel = 2.0 / float2(PolyteRaster.polyteRasterSize.xy);
-        const float2 low = max(bounds.low - pixel, -1.0.xx);
-        const float2 high = min(bounds.high + pixel, 1.0.xx);
-        if (frame.isSolid && bounds.nearestDevice >= 0.0 && all(low < high)) {
-            // 삼각형 둘의 모서리다: 0, 1, 2와 2, 1, 3.
-            const uint side = (0xDA4u >> (vertexId % PolyteBrickDrawVertices * 2u)) & 3u;
-            position = float4((side & 1u) != 0u ? high.x : low.x, (side & 2u) != 0u ? high.y : low.y,
-                              bounds.nearestDevice, 1.0);
+        const float device = PolyteBrickDeviceDepth(frame, projection, bounds.nearest);
+        if (frame.isSolid && device >= 0.0) {
+            position = float4(
+                PolyteBrickQuadCorner(bounds, 2.0 / float2(PolyteRaster.polyteRasterSize.xy), vertexId), device, 1.0);
         }
 
-        varyings.frame0 = float4(frame.inverse[0], frame.center.x);
-        varyings.frame1 = float4(frame.inverse[1], frame.center.y);
-        varyings.frame2 = float4(frame.inverse[2], frame.center.z);
-        varyings.nearest = float2(frame.nearest, voxels.hasCoverage ? 1.0 : 0.0);
-        const uint3 size = brick.size - 1u;
-        varyings.brick = uint4(PolyteSurfaceCode(visible, index), brick.mask,
-                               size.x | (size.y << PolyteVaryingSizeBits) | (size.z << (PolyteVaryingSizeBits * 2u)) |
-                                   (brick.firstVoxel << PolyteVaryingVoxelShift));
+        varyings.brick = PackPolyteBrick(frame, brick, voxels.hasCoverage, PolyteSurfaceCode(visible, index));
         varyings.source = uint2(draw.view, draw.place);
     }
 }
@@ -62,36 +41,15 @@ void PolyteRasterVoxelVertex(uint vertexId : SV_VertexID, uint instanceId : SV_I
 // 사각형의 깊이가 brick의 가장 가까운 자리라 장면 깊이 시험이 보이는 칸을 버리지 않는다.
 [earlydepthstencil]
 void PolyteRasterVoxelPixel(float4 position : SV_Position, PolyteVoxelVaryings varyings) {
-    PolyteBrick brick;
-    brick.mask = varyings.brick.yz;
-    brick.first = int3(0, 0, 0);
-    brick.size =
-        (uint3(varyings.brick.w, varyings.brick.w >> PolyteVaryingSizeBits,
-               varyings.brick.w >> (PolyteVaryingSizeBits * 2u)) & ((1u << PolyteVaryingSizeBits) - 1u)) + 1u;
-    brick.firstVoxel = varyings.brick.w >> PolyteVaryingVoxelShift;
-    PolyteBrickFrame frame = (PolyteBrickFrame)0;
-    frame.isSolid = true;
-    frame.center = float3(varyings.frame0.w, varyings.frame1.w, varyings.frame2.w);
-    frame.inverse = float3x3(varyings.frame0.xyz, varyings.frame1.xyz, varyings.frame2.xyz);
-    frame.nearest = varyings.nearest.x;
     const PolyteBrickProjection projection = LoadPolyteBrickProjection(varyings.source.x);
     // visibility buffer는 view 사각형만 갖는다.
     const uint origin = PolyteRaster.polyteRasterSize.w;
     const uint2 pixel = uint2(position.xy) - uint2(origin & 0xFFFFu, origin >> 16u);
-    PolyteVoxelCluster voxels = (PolyteVoxelCluster)0;
-    [branch] if (varyings.nearest.y != 0.0) {
-        voxels = LoadPolyteVoxelCluster(polytePages, varyings.source.y,
-                                        LoadPolyteCluster(polytePages, varyings.source.y));
-    }
-
-    const PolyteBrickRay ray =
-        MakePolyteBrickRay(frame, projection, PolytePixelNdc(pixel, float2(PolyteRaster.polyteRasterSize.xy)));
-    const PolyteBrickHit hit =
-        TracePolyteBrick(polytePages, voxels, brick, ray, frame.nearest,
-                         varyings.brick.x & PolyteVisibilityTriangleMask, pixel,
-                         LoadPolyteNoiseFrame(varyings.source.x), varyings.source.y);
-    const float device = PolyteBrickDeviceDepth(frame, projection, hit.depth);
+    const PolyteBrickHit hit = TracePackedPolyteBrick(
+        varyings.brick, projection, PolytePixelNdc(pixel, float2(PolyteRaster.polyteRasterSize.xy)), pixel,
+        LoadPolyteNoiseFrame(varyings.source.x), varyings.source.y);
+    const float device = PolyteBrickDeviceDepth(UnpackPolyteBrickFrame(varyings.brick), projection, hit.depth);
     if (hit.found && device >= 0.0) {
-        InterlockedMax(polyteVisibility[pixel], EncodePolyteSurface(device, varyings.brick.x));
+        InterlockedMax(polyteVisibility[pixel], EncodePolyteSurface(device, varyings.brick.brick.x));
     }
 }

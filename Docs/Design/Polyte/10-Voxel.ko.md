@@ -244,15 +244,19 @@ WPO 때문에 넓힌 상자(5.7.3절)는 voxel에도 그대로 쓴다. 느슨할
 
 ### 10.6.5 깊이만 그리는 view
 
-그림자, custom depth, 집기, 선택, 카드의 목록(5.8.1절)에서 voxel cluster는 자기 칸을 갖는다: 칸 수에 하나를 더해 **마지막 칸이 voxel**이다. 카드는 섹션마다 머티리얼이 다르므로 bin마다 voxel 칸을 하나씩 더 갖는다. 후보에 voxel이 있는 메시가 없으면 칸을 더하지 않는다. 칸의 간접 그리기 인자는 voxel이면 정점 768개다(지금은 모든 줄이 384다).
+**목록.** 그림자, custom depth, 집기, 선택의 목록(5.8.1절)에서 voxel cluster는 자기 칸을 갖는다: 칸 수에 하나를 더해 **마지막 칸이 voxel**이다. 머티리얼, 마스크, WPO, 변위와 상관없이 숨지 않은 섹션의 voxel은 모두 거기에 든다. voxel을 가진 메시가 하나도 없으면 칸을 더하지 않는다(`PolyteListVoxels`). 그 칸의 간접 그리기는 정점 768개이고 나머지는 384개다.
 
-그리기는 10.6.3절의 하드웨어 길이고, PS가 깊이를 쓴다. 사각형의 깊이가 가장 가까운 값이고 PS의 깊이는 늘 그보다 멀거나 같으므로 `SV_DepthLessEqual`로 낸다. 그러면 하드웨어가 가린 픽셀을 먼저 버릴 수 있다. 파이프라인은 pass마다 하나씩 는다.
+카드의 목록(`PolyteListEveryBin`)은 칸을 더하지 않는다. voxel도 섹션마다 머티리얼이 다르므로 자기 bin의 칸에 삼각형과 섞여 들고, 같은 머티리얼 셰이더 안에서 가른다. 칸을 나누면 머티리얼마다 셰이더가 둘 는다(PYD78과 같은 까닭). 그래서 voxel이 있으면 모든 줄이 768개다. 삼각형 cluster에서 남는 정점은 NaN이다.
+
+**그리기.** 10.6.3절의 하드웨어 길이고 PS가 깊이를 쓴다. 사각형의 깊이가 가장 가까운 값이므로 `SV_DepthLessEqual`이면 하드웨어가 가린 픽셀을 먼저 버릴 수 있지만, 셰이더 워커가 받는 시맨틱에 없어 `SV_Depth`로 낸다. 가림의 잡음은 프레임 번호를 0으로 두어 멈춘다: 그림자는 캐시에 여러 프레임 남고, 집기와 선택은 프레임을 섞지 않는다. 파이프라인은 pass마다 하나씩 는다.
 
 | pass | 정점 | 픽셀 |
 |---|---|---|
-| 그림자 | `PolyteVoxelShadowVertex` | `PolyteVoxelShadowPixel`: 그림자 깊이 식(`ShadowDepthCommon.rsh`). 기울기 bias는 면의 법선 대신 voxel 대각선 하나만큼의 상수 bias를 더한다. 면의 방향을 믿을 수 없고, 한 칸 안에서는 스스로를 가리면 안 된다. 대각선은 cm이므로 그 view의 깊이 배율(방향광은 clip z의 배율, 나머지는 선형 깊이의 배율)을 곱해 저장하는 깊이의 단위로 바꾼다 |
-| custom depth, 집기, 선택 | `PolyteVoxelViewDepthVertex` | 삼각형 판과 같은 셋. 섹션은 brick 번호로 찾는다 |
-| Radia 카드 | `PolyteRadiaCardVoxelVertex` | `PolyteRadiaCardVoxelPixel`: 머티리얼 셰이더다. 표면 값은 10.7절의 입력으로 `RadiaCardSurface.rsh`를 부른다. 법선은 흩뜨리지 않고 보이는 법선의 평균 방향 `normalize(S · V)`를 쓴다(카드는 여러 프레임을 평균하지 않는다). `t`를 그대로 쓰면 줄기(`α > 1`)에서 축 방향을 법선으로 삼게 된다 |
+| 그림자 | `PolyteVoxelShadowVertex` | `PolyteVoxelShadowPixel`: 그림자 깊이 식(`ShadowDepthCommon.rsh`). 면의 방향을 믿을 수 없으므로 기울기 bias 대신, voxel 하나가 광선 쪽으로 차지하는 깊이(축마다 깊이 변화의 절댓값 합)를 더한다. 한 칸 안에서 스스로를 가리지 않는 가장 작은 상수다. cm를 그 view의 깊이 배율(방향광은 clip z의 배율, 나머지는 선형 깊이의 배율)로 바꿔 더한다 |
+| custom depth, 집기, 선택 | `PolyteVoxelViewDepthVertex` | `PolyteVoxelViewDepthPixel`, `PolyteVoxelHitProxyPixel`, `PolyteVoxelEditorSelectionPixel`. 쓰는 값은 삼각형 판과 같고 섹션은 brick 번호로 찾는다 |
+| Radia 카드 | `PolyteRadiaCardVertex`의 갈래 | `PolyteRadiaCardPixel`의 갈래. 표면 값은 10.7절의 입력으로 `RadiaCardSurface.rsh`를 부른다. 법선은 흩뜨리지 않고 보이는 법선의 평균 방향 `normalize(S · V)`를 쓴다(카드는 여러 프레임을 평균하지 않는다). `t`를 그대로 쓰면 줄기(`α > 1`)에서 축 방향을 법선으로 삼게 된다 |
+
+카드의 텍스처 기울기는 삼각형이면 정점 값의 `ddx`·`ddy`, voxel이면 UV 밀도(10.7절)다. 같은 셰이더에 두 갈래가 있어 이 셰이더도 해석 기울기로 컴파일한다.
 
 ## 10.7 셰이딩과 velocity
 
@@ -303,6 +307,7 @@ WPO 때문에 넓힌 상자(5.7.3절)는 voxel에도 그대로 쓴다. 느슨할
 - 셰이더 컴파일: 모든 머티리얼 사용에서 D3D12와 Vulkan이 컴파일되고, voxel이 없는 메시의 그림이 바뀌지 않는다.
 - 보이는 법선: GPU 표본을 double 기준과 견주고, 분포를 pdf의 적분과 χ²로 대조하고, 뒤를 보는 표본이 없는지 본다(엔진 셰이더 시험의 `SampleSggxVisibleNormal`, 잎, 고른 분포, 줄기).
 - velocity: Polyte 내보내기 시험이 voxel로 줄인 잎 다발을 움직이고, 휘고, 앞뒤 두 pass로 그려 픽셀마다 깊이에서 되돌린 자리의 velocity와 견준다.
+- 목록: Polyte 목록 시험이 잎 다발과 구를 함께 골라, 줄마다의 cluster, 정점 수, 카운터를 CPU 기준과 견준다. 메인 view의 한 단계와 두 단계(voxel은 들지 않음), 깊이 view(마지막 칸), 색 view(bin의 칸)이고, 미는 섹션의 voxel도 넣는다.
 - 장면 PY에 그림을 더한다: 잎 다발의 원본과 voxel을 같은 거리에서 그려 평균 밝기와 덮은 넓이를 견준다. 그림자, custom depth, 집기, 카드, 움직이는 카메라의 velocity, 스킨 다발.
 - 쿠킹: 설정 여섯이 바뀌면 다시 만들고 다른 메시의 너겟은 그대로 쓴다. 범위를 벗어난 값은 실패한다.
 

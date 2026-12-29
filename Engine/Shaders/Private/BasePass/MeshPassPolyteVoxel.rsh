@@ -2,13 +2,20 @@
 // voxel의 정점 하나를 읽는다. 위치는 깊이로 되돌린 자리이고, 법선은 그 voxel에서 보이는 법선 가운데 하나를 픽셀과
 // 프레임마다 고른다. WPO와 변위는 더하지 않는다: 래스터가 brick을 멈춘 채로 그렸다.
 //
-// MeshPassPolyteTriangle.rsh와 polyteBlueNoise를 선언하는 파라미터 묶음을 먼저 include한다.
+// MATERIAL_ANALYTIC_DERIVATIVES가 1인 pass에서 MeshPassPolyteTriangle.rsh와 polyteBlueNoise를 선언하는 파라미터 묶음 뒤에
+// include한다. MESH_PASS_POLYTE_VOXEL_MEAN_NORMAL이 1이면 법선을 고르지 않고 보이는 법선의 평균 방향을 주며
+// polyteBlueNoise가 없어도 된다(프레임을 섞지 않는 Radia 카드).
 #pragma once
+
+#ifndef MESH_PASS_POLYTE_VOXEL_MEAN_NORMAL
+#define MESH_PASS_POLYTE_VOXEL_MEAN_NORMAL 0
+#endif
 
 // voxel의 함수는 장면 버퍼를 엔진 셰이더의 이름으로 읽는다.
 #define polyteScene sceneResources_instanceData
 #define polyteInstanceCustomData sceneResources_instanceCustomData
 
+#include "/Engine/Private/BasePass/MeshPassPolyteCorners.rsh"
 #include "/Engine/Private/Common/SceneDepthPosition.rsh"
 #include "/Engine/Private/Math/SampleWarping.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
@@ -37,22 +44,28 @@ uint MeshPassPolyteNoiseFrame() {
     return temporalAaParams.y > 1.0 ? stateFrameIndex % PolyteNoiseFrameCount : 0u;
 }
 
-// 보이는 법선이다. axis는 분포의 축(world), pixel은 view 안의 픽셀이다.
-float3 MeshPassPolyteVoxelNormal(PolyteVoxelCluster voxels, uint voxel, float3 axis, float3 toViewer, uint2 pixel) {
+// 보이는 법선이다. axis는 분포의 축(world), pixel은 SV_Position의 xy다.
+float3 MeshPassPolyteVoxelNormal(PolyteVoxelCluster voxels, uint voxel, float3 axis, float3 toViewer, float2 pixel) {
     float3 normal = dot(axis, toViewer) < 0.0 ? -axis : axis;
     if (voxels.hasRoughness) {
         const float roughness = LoadPolyteVoxelRoughness(polytePages, voxels, voxel);
         // 완전한 평면의 0은 나눌 수 없으므로 조금 띄운다.
         const float3 spread =
             roughness <= 1.0 ? float3(max(roughness, 1.0e-3).xx, 1.0) : float3(1.0, 1.0, 1.0 / roughness);
-        const uint frame = MeshPassPolyteNoiseFrame();
-        const float2 random = float2(BlueNoiseScalar(polyteBlueNoise, pixel, frame),
-                                     BlueNoiseScalar(polyteBlueNoise, pixel + uint2(64u, 64u), frame));
         float3 tangent;
         float3 bitangent;
         BuildOrthonormalBasis(axis, tangent, bitangent);
         const float3 view = float3(dot(toViewer, tangent), dot(toViewer, bitangent), dot(toViewer, axis));
+#if MESH_PASS_POLYTE_VOXEL_MEAN_NORMAL
+        // 보이는 법선의 평균 방향이다.
+        const float3 local = normalize(view * spread * spread);
+#else
+        const uint2 viewPixel = uint2(pixel - viewRectMin);
+        const uint frame = MeshPassPolyteNoiseFrame();
+        const float2 random = float2(BlueNoiseScalar(polyteBlueNoise, viewPixel, frame),
+                                     BlueNoiseScalar(polyteBlueNoise, viewPixel + uint2(64u, 64u), frame));
         const float3 local = SampleSggxVisibleNormal(view, spread, random);
+#endif
         normal = normalize(tangent * local.x + bitangent * local.y + axis * local.z);
     }
 
@@ -128,61 +141,100 @@ VertexInputVaryings MeshPassPolyteVoxelNeighbor(VertexInputVaryings vertex, Mesh
     return vertex;
 }
 
-// 이 픽셀, 오른쪽, 아래의 정점 값이다. pixel은 SV_Position의 xy, ndc는 그 clip x, y ÷ w, depth는 래스터가 남긴 깊이다.
-MeshPassPolyteCorners MeshPassPolyteVoxelCorners(PolyteDrawCluster draw, PolyteCluster cluster, uint brickIndex,
-                                                 float2 pixel, float2 ndc, float depth) {
-    const PolyteVoxelCluster voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
-    const PolyteBrick brick = LoadPolyteBrick(polytePages, cluster, brickIndex);
+// 화면에 놓은 brick 하나다.
+struct MeshPassPolyteBrick {
+    PolyteVoxelCluster voxels;
+    PolyteBrick brick;
+    PolyteBrickPlacement placement;
+    PolyteTransform transform;
+    PolyteBrickProjection projection;
+    PolyteBrickFrame frame;
+};
+
+MeshPassPolyteBrick LoadMeshPassPolyteBrick(PolyteDrawCluster draw, PolyteCluster cluster, uint brickIndex) {
     const PolyteSkinPose pose =
         LoadPolyteSkinPose(sceneResources_instanceData, sceneResources_skinData, draw.row, cluster);
-    const PolyteBrickPlacement placement = LoadPolyteBrickPlacement(
-        polytePages, sceneResources_skinData, cluster, brick, brickIndex, voxels.size, draw.row, pose.current, false);
-    const PolyteBrickProjection projection = MakePolyteBrickProjection(translatedWorldToClip);
-    const PolyteBrickFrame frame = ProjectPolyteBrick(
-        placement,
-        MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4, cameraPositionHigh,
-                            cameraPositionLow, translatedWorldToClip),
-        projection);
-    const float3 place = FindPolyteBrickPlace(frame, projection, ndc, depth);
-    const uint2 viewPixel = uint2(pixel - viewRectMin);
-    const uint voxel = FindPolyteSurfaceVoxel(polytePages, voxels, brick, frame, projection, ndc, place, brickIndex,
-                                              viewPixel, MeshPassPolyteNoiseFrame(), draw.place);
-    const VertexInputAttributes input = LoadMeshPassPolyteVoxel(
-        cluster, voxels, draw.row, brickIndex, voxel, PolyteUnplacedPosition(brick, voxels.size, place));
+    MeshPassPolyteBrick result;
+    result.voxels = LoadPolyteVoxelCluster(polytePages, draw.place, cluster);
+    result.brick = LoadPolyteBrick(polytePages, cluster, brickIndex);
+    result.placement = LoadPolyteBrickPlacement(polytePages, sceneResources_skinData, cluster, result.brick, brickIndex,
+                                                result.voxels.size, draw.row, pose.current, false);
+    result.transform = MakePolyteTransform(draw.row, GpuSceneCurrentPositionFloat4, GpuSceneCurrentMatrixFloat4,
+                                           cameraPositionHigh, cameraPositionLow, translatedWorldToClip);
+    result.projection = MakePolyteBrickProjection(translatedWorldToClip);
+    result.frame = ProjectPolyteBrick(result.placement, result.transform, result.projection);
+    return result;
+}
+
+// 광선이 맞은 자리다.
+struct MeshPassPolyteVoxelHit {
+    uint brickIndex;
+    uint voxel;
+    // brick 안의 자리(FindPolyteBrickPlace)와 카메라 상대 위치다.
+    float3 place;
+    float3 translated;
+    // SV_Position의 xy와 깊이다.
+    float2 pixel;
+    float depth;
+};
+
+// 이 픽셀, 오른쪽, 아래의 정점 값이다.
+MeshPassPolyteCorners MakeMeshPassPolyteVoxelCorners(PolyteDrawCluster draw, PolyteCluster cluster,
+                                                     MeshPassPolyteBrick brick, MeshPassPolyteVoxelHit hit) {
+    const VertexInputAttributes input =
+        LoadMeshPassPolyteVoxel(cluster, brick.voxels, draw.row, hit.brickIndex, hit.voxel,
+                                PolyteUnplacedPosition(brick.brick, brick.voxels.size, hit.place));
     VertexInputVaryings vertex = MeshPassMaterialVertexWithoutOffset(input, draw.row);
-    const float3 translated = ScreenToTranslatedWorld(pixel, depth);
-    const float viewDepth = mul(float4(translated, 1.0), translatedWorldToClip).w;
-    vertex.position = float4(pixel, depth, viewDepth);
+    const float viewDepth = mul(float4(hit.translated, 1.0), translatedWorldToClip).w;
+    vertex.position = float4(hit.pixel, hit.depth, viewDepth);
 #if VERTEX_INPUT_PREVIOUS_POSITION
     // 휜 brick은 단면 하나로 놓이므로 정점 입력이 휜 자리와 조금 다르다. 움직인 만큼만 옮긴다.
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, draw.row);
-    VertexInputSetPreviousPosition(vertex, translated + (intermediates.previousTranslatedWorldPosition -
-                                                         intermediates.translatedWorldPosition));
+    VertexInputSetPreviousPosition(vertex, hit.translated + (intermediates.previousTranslatedWorldPosition -
+                                                             intermediates.translatedWorldPosition));
 #endif
-    vertex.translatedWorldPosition.xyz = translated;
+    vertex.translatedWorldPosition.xyz = hit.translated;
 #if MATERIAL_USES_WPO
-    vertex.translatedWorldPositionNoOffsets = translated;
+    vertex.translatedWorldPositionNoOffsets = hit.translated;
 #endif
     const float3 viewForward =
         float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
-    const float3 toViewer = MaterialPassIsOrthographicView() ? -viewForward : normalize(-translated);
+    const float3 toViewer = MaterialPassIsOrthographicView() ? -viewForward : normalize(-hit.translated);
     const float3 normal =
-        MeshPassPolyteVoxelNormal(voxels, voxel, normalize(vertex.tangentToWorld2.xyz), toViewer, viewPixel);
+        MeshPassPolyteVoxelNormal(brick.voxels, hit.voxel, normalize(vertex.tangentToWorld2.xyz), toViewer, hit.pixel);
     float3 tangent;
     float3 bitangent;
     BuildOrthonormalBasis(normal, tangent, bitangent);
     vertex.tangentToWorld0.xyz = tangent;
     vertex.tangentToWorld2 = float4(normal, 1.0);
-    const uint section = LoadPolyteSection(polytePages, cluster, brickIndex);
+    const uint section = LoadPolyteSection(polytePages, cluster, hit.brickIndex);
     const MeshPassPolyteVoxelStep next = MeshPassPolyteVoxelStepOf(MeshPassPolyteUvDensities(draw.row, section),
                                                                    LoadGpuSceneInstance(draw.row), viewDepth);
     MeshPassPolyteCorners corners;
     corners.center = vertex;
     corners.right =
-        MeshPassPolyteVoxelNeighbor(vertex, next, 1.0, MeshPassVoxelAxisX, pixel + float2(1.0, 0.0));
+        MeshPassPolyteVoxelNeighbor(vertex, next, 1.0, MeshPassVoxelAxisX, hit.pixel + float2(1.0, 0.0));
     corners.below =
-        MeshPassPolyteVoxelNeighbor(vertex, next, -1.0, MeshPassVoxelAxisY, pixel + float2(0.0, 1.0));
+        MeshPassPolyteVoxelNeighbor(vertex, next, -1.0, MeshPassVoxelAxisY, hit.pixel + float2(0.0, 1.0));
     corners.isFrontFace = true;
     corners.isVoxel = true;
     return corners;
 }
+
+#if !MESH_PASS_POLYTE_VOXEL_MEAN_NORMAL
+// 보이는 voxel의 픽셀이다. pixel은 SV_Position의 xy, ndc는 그 clip x, y ÷ w, depth는 래스터가 남긴 깊이다.
+MeshPassPolyteCorners MeshPassPolyteVoxelCorners(PolyteDrawCluster draw, PolyteCluster cluster, uint brickIndex,
+                                                 float2 pixel, float2 ndc, float depth) {
+    const MeshPassPolyteBrick brick = LoadMeshPassPolyteBrick(draw, cluster, brickIndex);
+    MeshPassPolyteVoxelHit hit;
+    hit.brickIndex = brickIndex;
+    hit.place = FindPolyteBrickPlace(brick.frame, brick.projection, ndc, depth);
+    hit.voxel =
+        FindPolyteSurfaceVoxel(polytePages, brick.voxels, brick.brick, brick.frame, brick.projection, ndc, hit.place,
+                               brickIndex, uint2(pixel - viewRectMin), MeshPassPolyteNoiseFrame(), draw.place);
+    hit.translated = ScreenToTranslatedWorld(pixel, depth);
+    hit.pixel = pixel;
+    hit.depth = depth;
+    return MakeMeshPassPolyteVoxelCorners(draw, cluster, brick, hit);
+}
+#endif

@@ -189,7 +189,7 @@ struct alignas(16) PolyteListDrawParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteBinRemap;
 };
 
-// 그 상수다(16 byte — 뜻은 Polyte/PolyteShadowDepth.rsf).
+// 그 상수다(16 byte — 뜻은 Polyte/PolyteShadowDepth.rsf와 Polyte/PolyteListBrick.rsh).
 ROCKS_SHADER_PARAMETERS(Name = "PolyteListDraw", RootConstants)
 struct alignas(16) PolyteListDrawConstants {
     shader::ShaderUint4 polyteListDrawControl;
