@@ -11,7 +11,7 @@
     "properties": {
       "version.major": 1,
       "libraryVisibility": "Library",
-      "description": "Generates Cartesian Coordinates from a spherical coordinate using normalized 0-1 angles, or radians.\r\n\r\nBy default, uses \r\nX = Cos(a) * Cos(p)\r\nY = Sin(a) * Cos(p)\r\nZ = Sin(p)\r\n\r\nToggling \"Use Polar Coordinate Form\"\r\nX = Cos(a) * Sin(a)\r\nY = Sin(p) * Sin(a)\r\nZ = Cos(a)",
+      "description": "Generates Cartesian Coordinates from a spherical coordinate using normalized 0-1 angles, or radians.\n\nBy default, uses \nX = Cos(a) * Cos(p)\nY = Sin(a) * Cos(p)\nZ = Sin(p)\n\nToggling \"Use Polar Coordinate Form\"\nX = Cos(a) * Sin(a)\nY = Sin(p) * Sin(a)\nZ = Cos(a)",
       "moduleUsageMask": 1,
       "numericOutputTypeSelection": "Largest"
     }

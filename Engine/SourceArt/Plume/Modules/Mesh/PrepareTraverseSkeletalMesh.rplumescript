@@ -37,7 +37,7 @@
       "moduleDependencies[3].type": "PostDependency",
       "moduleDependencies[3].scriptConstraint": "AllScripts",
       "moduleDependencies[3].description": "\"Apply Traverse Skeletal Mesh Update\" sets the particle's position and velocity. It should be placed in it's own Simulation Stage after the simulation stage containing \"Traverse Skeletal Mesh\".",
-      "usageNote": "This module calculates the vector along along the mesh's surface using the particle's velocity.\r\n\r\nThe necessary steps to complete the effect are:\r\n\r\n- Place Initialize Traverse Skeletal Mesh at the end of Particle Spawn. \r\n\r\n- Prepare Traverse Skeletal Mesh at the end of Particle update. \r\n\r\n- Traverse Skeletal Mesh in a simulation stage of it's own after particle update. Increase the simulation stage iteration count as needed.\r\n\r\n- Apply Traverse Skeletal Mesh Update in a second simulation stage after the stage contiaining Traverse Skeletal Mesh.\r\n"
+      "usageNote": "This module calculates the vector along along the mesh's surface using the particle's velocity.\n\nThe necessary steps to complete the effect are:\n\n- Place Initialize Traverse Skeletal Mesh at the end of Particle Spawn. \n\n- Prepare Traverse Skeletal Mesh at the end of Particle update. \n\n- Traverse Skeletal Mesh in a simulation stage of it's own after particle update. Increase the simulation stage iteration count as needed.\n\n- Apply Traverse Skeletal Mesh Update in a second simulation stage after the stage contiaining Traverse Skeletal Mesh.\n"
     },
     "variables": [
       {

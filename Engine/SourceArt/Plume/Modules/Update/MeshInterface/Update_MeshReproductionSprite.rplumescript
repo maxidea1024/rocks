@@ -12,7 +12,7 @@
       "version.major": 1,
       "libraryVisibility": "Library",
       "category": "Mesh",
-      "description": "To reproduce a skeletal mesh with this module do the following: \r\n\r\n-Place this module in the particle update stack\r\n \r\n-Place the \"Initialize_MeshReproductionSprite\" module in the particle spawn stack \r\n\r\n-Set the sprite's render alignment setting to custom alignment\r\n\r\n-Set the facing mode to Custom \r\n\r\n-Set the custom facing vector mask to 1,1,1  \r\n\r\n-Within your material, use \"Niagara_MeshReproductionSpriteUVs\" to sample the mesh's uvs \r\n\r\nIf \"Module.Overwrite Intrinsic Variables\" is set to false make sure that this module's output variables are used to drive the particle's position, alignment, etc.\r\n\r\nNote: this workflow will change as Niagara progresses.",
+      "description": "To reproduce a skeletal mesh with this module do the following: \n\n-Place this module in the particle update stack\n \n-Place the \"Initialize_MeshReproductionSprite\" module in the particle spawn stack \n\n-Set the sprite's render alignment setting to custom alignment\n\n-Set the facing mode to Custom \n\n-Set the custom facing vector mask to 1,1,1  \n\n-Within your material, use \"Niagara_MeshReproductionSpriteUVs\" to sample the mesh's uvs \n\nIf \"Module.Overwrite Intrinsic Variables\" is set to false make sure that this module's output variables are used to drive the particle's position, alignment, etc.\n\nNote: this workflow will change as Niagara progresses.",
       "moduleUsageMask": 248,
       "numericOutputTypeSelection": "Largest",
       "moduleDependencies[0]": "{}",

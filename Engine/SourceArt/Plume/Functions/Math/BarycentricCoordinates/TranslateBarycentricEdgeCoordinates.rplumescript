@@ -13,7 +13,7 @@
       "libraryVisibility": "Library",
       "category": "Utility",
       "keywords": "Barycentric coordinates uvs coords edge transfer",
-      "description": "Given a valid barycentric coordinate on the edge of a triangle, the first triangle's edge index and the neighbor's triangle edge index we can translate the barycentric coordinates from one triangle to another's.\r\n\r\nTo find the neighbor's edge index use the \"Get Triangle Neighor\" function on a skeletal mesh di. \r\n\r\nTo find the current Triangle's Edge Index use the \"FindNearestBarycentricCoordinateEdge\" function. ",
+      "description": "Given a valid barycentric coordinate on the edge of a triangle, the first triangle's edge index and the neighbor's triangle edge index we can translate the barycentric coordinates from one triangle to another's.\n\nTo find the neighbor's edge index use the \"Get Triangle Neighor\" function on a skeletal mesh di. \n\nTo find the current Triangle's Edge Index use the \"FindNearestBarycentricCoordinateEdge\" function. ",
       "moduleUsageMask": 17,
       "numericOutputTypeSelection": "Largest"
     }

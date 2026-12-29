@@ -16,7 +16,7 @@
       "keywords": "Flipbook UV Movie Loop",
       "moduleUsageMask": 1786,
       "numericOutputTypeSelection": "Largest",
-      "changeNote": "In Linear mode, the module assumed SubUV animation was blending and landed on the final frame at the end of the index range exactly. When not blending, this behavior is undesirable as you only see the final frame when the index value is 1, instead of sharing equal playback time between all non blended frames.\r\n\r\nNow, the behavior is different depending on whether blending is enabled on the renderer or not, for a more intuitive result.",
+      "changeNote": "In Linear mode, the module assumed SubUV animation was blending and landed on the final frame at the end of the index range exactly. When not blending, this behavior is undesirable as you only see the final frame when the index value is 1, instead of sharing equal playback time between all non blended frames.\n\nNow, the behavior is different depending on whether blending is enabled on the renderer or not, for a more intuitive result.",
       "usageNote": "Sample the sprite texture with the ParticleSubUV node in your material to ensure frame accuracy when using Sub UV Blending."
     },
     "variables": [

@@ -8,6 +8,7 @@
 #include <Plume/PlumeScriptVersion.generated.h>
 #include <PlumeCompiler/PlumeCompileVariables.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
+#include <PlumeSchema/PlumePortCalls.h>
 
 #include "PlumeCookLog.h"
 
@@ -55,7 +56,9 @@ Result<void> PlumeCookScriptResolver::FindRecommendation(const PlumeScriptVersio
 PlumeResolvedScript
 PlumeCookScriptResolver::MakeResolved(const Resolved& entry,
                                       const PlumeScriptVersion& version) noexcept {
-    return PlumeResolvedScript{&version.graph,
+    const nodegraph::GraphDocument* graph =
+        entry.upgraded.Get() != nullptr ? entry.upgraded.Get() : &version.graph;
+    return PlumeResolvedScript{graph,
                                entry.variables.View(),
                                version.version.id,
                                version.deprecated,
@@ -261,6 +264,31 @@ Result<PlumeResolvedScript> PlumeCookScriptResolver::ResolveScript(AssetId scrip
         }
 
         return discard("a script variable type is unknown", built.Error());
+    }
+
+    // 포트 함수 호출 판 올림(UE 로드 갱신 — 9.7.4절 PUD405). 올릴 노드가 있을 때만 사본을 둔다.
+    {
+        auto made = UniquePtr<nodegraph::GraphDocument>::TryMake(*allocator_, *allocator_);
+        if (!made) {
+            (void)resolved_.TryPopBack();
+            return Result<PlumeResolvedScript>::Failure(made.Error());
+        }
+
+        Array<PlumePortUpgradeEntry> entries(*allocator_);
+        auto upgraded = PlumeUpgradePortCallsCopy(picked.Value()->graph, *registry_, *allocator_,
+                                                  *made.Value(), entries);
+        if (!upgraded) {
+            if (upgraded.Error() == ErrorCode::OutOfMemory) {
+                (void)resolved_.TryPopBack();
+                return Result<PlumeResolvedScript>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return discard("the script graph port calls could not be upgraded", upgraded.Error());
+        }
+
+        if (upgraded.Value()) {
+            entry.upgraded = Move(made.Value());
+        }
     }
 
     if (auto found = FindRecommendation(*picked.Value(), entry.recommendation); !found) {

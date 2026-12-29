@@ -13,7 +13,7 @@
       "libraryVisibility": "Library",
       "category": "Skeletal Mesh",
       "keywords": "Data information triangle edge vertex point sample mesh skeletal topology surface return",
-      "description": "Derive a triangles normal, edge normals, centers and retrieve its vertex positions.  \r\n\r\nNote that the normal will be based off of the vertices and not the mesh's custom/bent/averaged normals. This will result in faceting but it will accurately mimic the geometry. Also note that this will support normal perturbations that would otherwise  be ignored by skeletal meshes. ",
+      "description": "Derive a triangles normal, edge normals, centers and retrieve its vertex positions.  \n\nNote that the normal will be based off of the vertices and not the mesh's custom/bent/averaged normals. This will result in faceting but it will accurately mimic the geometry. Also note that this will support normal perturbations that would otherwise  be ignored by skeletal meshes. ",
       "moduleUsageMask": 17,
       "numericOutputTypeSelection": "Largest",
       "changeNote": "Converting over to position variables."

@@ -13,7 +13,7 @@
       "libraryVisibility": "Hidden",
       "category": "Math",
       "keywords": "Random",
-      "description": "Generates uniform random numbers in an interval for integer types, including booleans and enums.\r\n\r\nReturns values between the Min and Max values, including Min and Max.\r\n\r\nIf \"Override Seed\" is checked, which allows a manual seed input, the user can optionally check \"Fixed Override Seed\" which will remove all additional seeding of the random number w/ Unique Particle ID or Engine.System.TickCount, allowing for a 100% stable random number based on the integer into the \"Seed\" input.",
+      "description": "Generates uniform random numbers in an interval for integer types, including booleans and enums.\n\nReturns values between the Min and Max values, including Min and Max.\n\nIf \"Override Seed\" is checked, which allows a manual seed input, the user can optionally check \"Fixed Override Seed\" which will remove all additional seeding of the random number w/ Unique Particle ID or Engine.System.TickCount, allowing for a 100% stable random number based on the integer into the \"Seed\" input.",
       "moduleUsageMask": 504,
       "numericOutputTypeSelection": "Largest"
     }

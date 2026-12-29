@@ -171,7 +171,9 @@ TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
         CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
     }
 
-    CHECK(PlumeCompileMessageCodeCount ==
+    // 포트 code 뒤에는 폐기 호출 경고(ScriptDeprecated — 09.21.14절 PUD393) 하나만 있다.
+    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::ScriptDeprecated) + 1);
+    CHECK(static_cast<uint32>(Code::ScriptDeprecated) ==
           static_cast<uint32>(Code::PortCompileTagPrefixMissing) + 1);
 }
 

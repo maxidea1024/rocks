@@ -53,15 +53,22 @@ constexpr StringView EnginePackageSourceRoot = "Engine";
 constexpr StringView EnginePackageSourceRole = DefaultImportSourceRole;
 constexpr ContextId EnginePackageRegistryContext{0x504c554d4550414bull, 1};
 
-// 패키지를 열 Registry 환경이다(패키지 정책 — AssetRuntime·NodeGraph·Plume 타입). 그래프 dump는
+// 패키지를 열 Registry 환경이다(패키지 정책 — AssetRuntime·NodeGraph·Plume 타입과, 메시 표본
+// 원본 포트 기본값의 EnginePlume 포트 객체 타입 — World 타입 위). 그래프 dump는
 // 이름 글자로 쓰므로 가져오기 틀(ScriptEnv)과 이름 pool이 달라도 비교할 수 있다.
 struct EnginePackageEnv {
-    EnginePackageEnv() noexcept : types(allocator), modules(types, allocator), names(allocator) {
-        registered = names.Initialize().IsOk() && RegisterAssetRuntimeTypes(modules).IsOk() &&
+    // shared가 있으면 그 이름 pool을 쓴다(포트 기본값 객체의 Name 칸을 새로 가져온 객체와
+    // Equals로 견주려면 pool이 같아야 한다 — shared는 이 환경보다 오래 산다).
+    explicit EnginePackageEnv(NamePool* shared = nullptr) noexcept
+        : types(allocator), modules(types, allocator), names(allocator),
+          pool(shared != nullptr ? shared : &names) {
+        registered = (shared != nullptr || names.Initialize().IsOk()) &&
+                     RegisterAssetRuntimeTypes(modules).IsOk() &&
                      nodegraph::RegisterNodeGraphTypes(modules).IsOk() &&
-                     RegisterPlumeTypes(modules).IsOk();
+                     RegisterPlumeTypes(modules).IsOk() && RegisterWorldTypes(modules).IsOk() &&
+                     RegisterEnginePlumeTypes(modules).IsOk();
         RegistryOptions options;
-        options.names = &names;
+        options.names = pool;
         options.policy.packageNativeType = NativeTypeKey<Package>();
         options.policy.rejectWorldOnly = true;
         auto made = UniquePtr<ObjectRegistry>::TryMake(allocator, allocator, types,
@@ -88,6 +95,8 @@ struct EnginePackageEnv {
     TypeRegistry types;
     ModuleRegistration modules;
     NamePool names;
+    // registry가 쓰는 이름 pool이다(names이거나 생성자의 shared).
+    NamePool* pool;
     bool registered = false;
     UniquePtr<ObjectRegistry> registry;
 };
@@ -334,7 +343,7 @@ void EnginePackagePrintDifference(StringView package, StringView stored,
 // 커밋한 패키지 하나를 열어 표의 줄 entry·새로 가져온 버전 fresh와 대조한다.
 void EnginePackageCheck(const PlumeEngineScriptEntry& entry, ModuleBench& bench,
                         usize index) noexcept {
-    EnginePackageEnv env;
+    EnginePackageEnv env(&bench.env.names);
     REQUIRE(env.Ready());
     String file(env.allocator);
     REQUIRE(EnginePackageFile(entry.packagePath, file));
@@ -410,12 +419,12 @@ void EnginePackageCheck(const PlumeEngineScriptEntry& entry, ModuleBench& bench,
     auto loaded = version.Value().Get();
     REQUIRE(static_cast<bool>(loaded));
     CHECK(loaded.Value()->version.id == entry.versionId);
-    EnginePackageVersionSame(*loaded.Value(), env.names, *env.registry, bench.Version(index),
+    EnginePackageVersionSame(*loaded.Value(), *env.pool, *env.registry, bench.Version(index),
                              bench.env.names, bench.env.objects);
     String stored(env.allocator);
     String fresh(env.allocator);
     REQUIRE(
-        EnginePackageGraphText(env.allocator, env.names, *env.registry, *loaded.Value(), stored));
+        EnginePackageGraphText(env.allocator, *env.pool, *env.registry, *loaded.Value(), stored));
     REQUIRE(EnginePackageGraphText(bench.env.allocator, bench.env.names, bench.env.objects,
                                    bench.Version(index), fresh));
     if (stored.View() != fresh.View()) {

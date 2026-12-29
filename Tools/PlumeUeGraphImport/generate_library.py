@@ -285,7 +285,8 @@ def is_default(value):
 
 
 def text_of(value):
-    return (value or {}).get("text", "")
+    # UE FText 원문의 CRLF 줄끝은 LF로 맞춘다(변환기 Custom HLSL과 같은 규칙 — 원본 글은 LF, PUD406).
+    return (value or {}).get("text", "").replace("\r\n", "\n")
 
 
 # UE 판 데이터 키의 닫힌 목록(09.21.14 PUD395). MOVED는 version_properties가 옮기고, IGNORED는 값이 아니다.

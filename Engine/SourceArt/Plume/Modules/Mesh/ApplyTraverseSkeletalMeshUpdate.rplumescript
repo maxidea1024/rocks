@@ -12,7 +12,7 @@
       "version.major": 1,
       "libraryVisibility": "Library",
       "category": "Mesh",
-      "description": "Set intrinisic variables based off of values calculated by the Traverse Skeletal Mesh Module.\r\n\r\nThe necessary steps to complete the effect are:\r\n\r\n- Place Initialize Traverse Skeletal Mesh at the end of Particle Spawn. \r\n\r\n- Prepare Traverse Skeletal Mesh at the end of Particle update. \r\n\r\n- Traverse Skeletal Mesh in a simulation stage of it's own after particle update. Increase the simulation stage iteration count as needed.\r\n\r\n- Apply Traverse Skeletal Mesh Update in a second simulation stage after the stage contiaining Traverse Skeletal Mesh.\r\n",
+      "description": "Set intrinisic variables based off of values calculated by the Traverse Skeletal Mesh Module.\n\nThe necessary steps to complete the effect are:\n\n- Place Initialize Traverse Skeletal Mesh at the end of Particle Spawn. \n\n- Prepare Traverse Skeletal Mesh at the end of Particle update. \n\n- Traverse Skeletal Mesh in a simulation stage of it's own after particle update. Increase the simulation stage iteration count as needed.\n\n- Apply Traverse Skeletal Mesh Update in a second simulation stage after the stage contiaining Traverse Skeletal Mesh.\n",
       "moduleUsageMask": 144,
       "numericOutputTypeSelection": "Largest",
       "providedDependencies": "Traverse Skeletal Mesh Application",

@@ -300,6 +300,14 @@ private:
     uint32 InputValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
     // InputValue와 같되 막힌 포트 마커를 그대로 넘긴다(StaticSwitch·사용 선택이 고른 경우).
     uint32 ForwardValue(uint32 node, Name pin, PlumePinTypeRef type) noexcept;
+    // 근원이 일반 수치 출력 핀이고 값이 float·int 스칼라이며 type이 벡터(vec2–4·color·quat·
+    // position)라 HLSL 스칼라 확장으로 퍼지는가(06.12.4절 PUD408).
+    bool BroadcastsFromNumeric(const FrontSource& source, uint32 value,
+                               PlumePinTypeRef type) noexcept;
+    // 근원이 일반 수치 출력 핀이고 값과 type이 position·vec3 짝이라 성분을 그대로 받는가(06.12.4절
+    // PUD410 — UE는 일반 수치 핀 연결을 허용하고 시뮬레이션 타입이 둘 다 float3다).
+    bool RelabelsFromNumeric(const FrontSource& source, uint32 value,
+                             PlumePinTypeRef type) noexcept;
     uint32 SourceValue(const FrontSource& source, PlumePinTypeRef type) noexcept;
     // 입력 핀의 저장 값을 찾는다(있으면 true). 값을 읽지 못하면 InvalidPinValue를 남기고 valid가
     // false다.
@@ -430,6 +438,11 @@ private:
     bool ModeSupported(uint32 node, uint32 frame, PlumeDefaultMode mode, PlumeDefaultMode ownMode,
                        Name key, Name name, StringView aliased, PlumePinTypeRef type, bool rapid,
                        uint32 head, Guid id) noexcept;
+    // FailIfPreviouslyNotSet 읽기가 앞선 설정을 찾는 이름이다: 수식 속성(Particles.Initial.X·
+    // Particles.Previous.X)은 원본 X, 그 밖은 name이다(UE ValidateFailIfPreviouslyNotSet —
+    // GetSourceForInitialValue·GetSourceForPreviousValue). text는 별칭 뒤 이름이다. 원본 이름을
+    // 만들지 못하면 None이다(ModifierOf가 알렸거나 메모리 부족).
+    Name FailIfNotSetSearchName(Name name, StringView text, Guid id, Name pin) noexcept;
     // Binding 모드 맵 읽기다: 사슬 쓰기·떨어진 값 기록, 아니면 binding 이름이 컴파일 상수면 그 값,
     // 아니면 binding 이름(frame 문맥으로 별칭을 푼다) 읽기를 떨어진 값 기록에 남긴다. 읽는 맵은
     // frame이 호출 틀이면 그 호출이 받은 맵(입구), 아니면 MapGet 맵 head다. 생성 단계에서 아무도

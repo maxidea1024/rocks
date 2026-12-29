@@ -32,7 +32,7 @@ using plume_compiler_test::PlumeCompilerTestLogs;
 
 constexpr StringView NoMeshInfo = "SkeletalMesh port has no valid mesh - {System}";
 constexpr StringView WaitingInfo =
-    "Plume port SkeletalMeshPort of system {System} is waiting for component {Component} to load "
+    "Plume port SkeletalMeshPort of system {System} is waiting for component #{Component} to load "
     "its mesh";
 constexpr StringView NoLodsInfo =
     "Plume port SkeletalMeshPort of system {System} has no valid LODs on mesh {Mesh}";

@@ -15,7 +15,7 @@
       "suggested": true,
       "category": "Location",
       "keywords": "Skeletal Mesh Sample Vertex Triangle",
-      "description": "Place a particle on a Bone/Socket/Triangle/Vertex of a skeletal Mesh. Also samples many attributes (As Outputs, or optionally written to Particle Attributes) of the underlying skeletal mesh depending on which sampling mode is used.\r\n\r\nSkeleton:\r\nSampledPosition\r\nSampledRotation\r\nSampledVelocity\r\n\r\nTriangles:\r\nSampledPosition\r\nSampledRotation\r\nSampledVelocity\r\nSampledNormal\r\nSampledUV\r\nSampledVertexColor\r\n\r\nVertices:\r\nSampledPosition\r\nSampledRotation\r\nSampledVelocity\r\nSampledNormal\r\nSampledUV\r\nSampledVertexColor\r\n\r\n",
+      "description": "Place a particle on a Bone/Socket/Triangle/Vertex of a skeletal Mesh. Also samples many attributes (As Outputs, or optionally written to Particle Attributes) of the underlying skeletal mesh depending on which sampling mode is used.\n\nSkeleton:\nSampledPosition\nSampledRotation\nSampledVelocity\n\nTriangles:\nSampledPosition\nSampledRotation\nSampledVelocity\nSampledNormal\nSampledUV\nSampledVertexColor\n\nVertices:\nSampledPosition\nSampledRotation\nSampledVelocity\nSampledNormal\nSampledUV\nSampledVertexColor\n\n",
       "moduleUsageMask": 248,
       "numericOutputTypeSelection": "Largest",
       "changeNote": "Exposing Pre Skinned Local Bounds Data to the module as a new option is added in the Advanced properties called \"Output Local Bounds Properties\"",

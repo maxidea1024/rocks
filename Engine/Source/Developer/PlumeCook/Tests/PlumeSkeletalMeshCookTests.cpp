@@ -56,6 +56,8 @@ constexpr StringView ComponentNullWarning =
 constexpr StringView ComponentClassWarning =
     "Component in \"Set Skeletal Mesh Port Component\" is not a skinned mesh component, "
     "OverrideName \"{Name}\", skipping.";
+// 패키지 메시의 뼈도 소켓도 아닌 이름이다(필터 소켓 못 찾음 Warning).
+constexpr StringView NowhereSocketName = "NoSuchSocket";
 constexpr StringView MissingSocketsWarning =
     "Plume port SkeletalMeshPort of system {System} could not find filtered sockets {Sockets} on "
     "mesh {Mesh}";
@@ -510,8 +512,9 @@ TEST(PlumeSkeletalMeshCook_SetComponent) {
 // override 사본 칸을 그 목록으로 바꾸고(같은 값이면 바꾼 것이 없어 다시 만들지 않음 — 성공), 빈
 // 목록은 비운다. 없는 포트 이름은 NotFound, SkeletalMeshPort가 아닌 User 포트는 TypeMismatch다.
 // 패키지 메시에 있는 영역 Body·뼈 leg를 넣으면 다시 초기화한 효과가 계속 돈다. 패키지 메시엔
-// 소켓이 없어 소켓 leg는 Warning 한 번만 남기고 효과는 계속 돈다(UE와 같다 — 영역과 달리
-// 초기화 실패가 아니다). 비운 뒤에도 효과는 계속 돈다.
+// 소켓이 없다: 컴포넌트 없는 메시라 소켓 leg는 같은 이름 뼈로 찾아 Warning이 없고(UE
+// GetComposedRefPoseMatrix의 뼈 이름 우선 — 9.21.9절), 뼈도 소켓도 아닌 이름은 Warning 한 번만
+// 남기고 효과는 계속 돈다(영역과 달리 초기화 실패가 아니다). 비운 뒤에도 효과는 계속 돈다.
 TEST(PlumeSkeletalMeshCook_SetNameLists) {
     PlumeCompilerTestLogs logs;
     LogInstallScope installed(logs.logs);
@@ -523,8 +526,10 @@ TEST(PlumeSkeletalMeshCook_SetNameLists) {
     REQUIRE(CountRows(rig, component, OneQuadVertices) > 0);
     auto region = rig.names.TryIntern(skeletal_mesh_package_test::PackageBodyRegion);
     auto leg = rig.names.TryIntern(skeletal_mesh_package_test::PackageLegBone);
+    auto nowhere = rig.names.TryIntern(NowhereSocketName);
     REQUIRE(region);
     REQUIRE(leg);
+    REQUIRE(nowhere);
     using Setter = Result<void> (EffectComponent::*)(StringView, Span<const Name>) noexcept;
     const struct {
         Setter setter;
@@ -537,7 +542,9 @@ TEST(PlumeSkeletalMeshCook_SetNameLists) {
         {&EffectComponent::SetSkeletalMeshPortFilteredBones, &SkeletalMeshPort::filteredBones,
          leg.Value(), 0},
         {&EffectComponent::SetSkeletalMeshPortFilteredSockets, &SkeletalMeshPort::filteredSockets,
-         leg.Value(), 1},
+         leg.Value(), 0},
+        {&EffectComponent::SetSkeletalMeshPortFilteredSockets, &SkeletalMeshPort::filteredSockets,
+         nowhere.Value(), 1},
     };
     for (const auto& item : cases) {
         const Name values[1] = {item.name};

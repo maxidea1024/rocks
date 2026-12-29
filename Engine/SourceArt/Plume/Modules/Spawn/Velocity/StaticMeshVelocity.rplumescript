@@ -12,7 +12,7 @@
       "version.major": 1,
       "libraryVisibility": "Hidden",
       "category": "Velocity",
-      "description": "Add velocity based on the normals from a static mesh\r\nand the inherited velocity of a static mesh.",
+      "description": "Add velocity based on the normals from a static mesh\nand the inherited velocity of a static mesh.",
       "moduleUsageMask": 504,
       "numericOutputTypeSelection": "Largest",
       "moduleDependencies[0]": "{}",

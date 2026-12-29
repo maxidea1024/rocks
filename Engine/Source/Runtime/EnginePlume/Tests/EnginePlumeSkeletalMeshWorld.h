@@ -569,15 +569,30 @@ struct SkeletalMeshWorldRig {
     }
 
     // actor에 T(SkinnedMeshComponent 파생)를 더한다(mesh 0이면 메시 없음). parent가 있으면 그
-    // 아래에 붙인다.
+    // 아래에 붙이고, 없고 actor에 root가 없으면 root로 둔다(RootIfNone).
     template <class T>
     ObjectHandle AddSkinned(ObjectHandle actor, uint64 mesh, ObjectHandle parent = {}) noexcept {
         auto added = world->AddComponent<T>(actor);
-        if (!added || !SetMesh(added.Value(), mesh) || !Attach(added.Value(), parent)) {
+        if (!added || !SetMesh(added.Value(), mesh) || !Attach(added.Value(), parent) ||
+            !RootIfNone(actor, added.Value(), parent)) {
             return {};
         }
 
         return added.Value();
+    }
+
+    // parent 없이 더한 scene 컴포넌트를, actor에 root가 없으면 root로 둔다. World::AddComponent는
+    // root를 정하지 않는다(Actor::SetRootComponent만 정한다) — 시험 Actor의 첫 scene 컴포넌트가
+    // UE AActor::AddComponent처럼 root가 되게 한다.
+    bool RootIfNone(ObjectHandle actor, ObjectHandle component, ObjectHandle parent) noexcept {
+        if (!parent.IsNull()) {
+            return true;
+        }
+
+        auto set = world->With<Actor>(actor, [&](Actor& value) noexcept {
+            return !value.RootComponent().IsNull() || value.SetRootComponent(component).IsOk();
+        });
+        return set && set.Value();
     }
 
     ObjectHandle AddSkeletal(ObjectHandle actor, uint64 mesh, ObjectHandle parent = {}) noexcept {
@@ -643,7 +658,7 @@ struct SkeletalMeshWorldRig {
 
     ObjectHandle AddSceneComponent(ObjectHandle actor, ObjectHandle parent = {}) noexcept {
         auto added = world->AddComponent<SceneComponent>(actor);
-        if (!added || !Attach(added.Value(), parent)) {
+        if (!added || !Attach(added.Value(), parent) || !RootIfNone(actor, added.Value(), parent)) {
             return {};
         }
 

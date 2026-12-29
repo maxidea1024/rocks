@@ -14,7 +14,7 @@
       "libraryVisibility": "Library",
       "category": "Skeletal Mesh",
       "keywords": "Skeletal Mesh Sample Vertex Triangle",
-      "description": "Sample a skeletal mesh in any stack context, including system or emitter scripts.\r\n\r\nSkeleton:\r\nSampledPosition\r\nSampledRotation\r\nSampledVelocity\r\n\r\nTriangles:\r\nSampledPosition\r\nSampledRotation\r\nSampledVelocity\r\nSampledNormal\r\nSampledUV\r\nSampledVertexColor\r\n\r\nVertices:\r\nSampledPosition\r\nSampledRotation\r\nSampledVelocity\r\nSampledNormal\r\nSampledUV\r\nSampledVertexColor\r\n\r\n",
+      "description": "Sample a skeletal mesh in any stack context, including system or emitter scripts.\n\nSkeleton:\nSampledPosition\nSampledRotation\nSampledVelocity\n\nTriangles:\nSampledPosition\nSampledRotation\nSampledVelocity\nSampledNormal\nSampledUV\nSampledVertexColor\n\nVertices:\nSampledPosition\nSampledRotation\nSampledVelocity\nSampledNormal\nSampledUV\nSampledVertexColor\n\n",
       "moduleUsageMask": 7928,
       "numericOutputTypeSelection": "Largest",
       "changeNote": "Exposing Pre Skinned Local Bounds Data to the module as a new option added in the Advanced properties called \"Output Local Bounds Properties\""

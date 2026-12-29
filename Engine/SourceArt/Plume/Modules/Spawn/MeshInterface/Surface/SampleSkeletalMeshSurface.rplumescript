@@ -13,7 +13,7 @@
       "libraryVisibility": "Hidden",
       "category": "Mesh",
       "keywords": "Skeletal Mesh Sample Vertex Triangle",
-      "description": "Sample a Skeletal mesh Surface (Triangle/Vertex) and write the sampled mesh attributes to particle parameters for use later in the script.\r\n\r\nNote that Vertex Sampling does not yet support Interpolated Sampling between sample positions based on the interpolation factor between frames, nor does it yet sample vertex normal.",
+      "description": "Sample a Skeletal mesh Surface (Triangle/Vertex) and write the sampled mesh attributes to particle parameters for use later in the script.\n\nNote that Vertex Sampling does not yet support Interpolated Sampling between sample positions based on the interpolation factor between frames, nor does it yet sample vertex normal.",
       "moduleUsageMask": 504,
       "numericOutputTypeSelection": "Largest",
       "providedDependencies": "SampleSkeletalMeshSurface"

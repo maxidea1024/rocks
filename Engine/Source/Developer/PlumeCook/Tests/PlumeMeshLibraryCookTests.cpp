@@ -16,8 +16,13 @@
 // 스택의 연결된 DI 입력). 메시지는 폐기 호출 경고 둘(Sample Static Mesh Position Only·옛 Sample
 // Skeletal Mesh Surface — PUD393)뿐이다. Find Skeletal Mesh Triangle Normal(Unexposed — 부르는 원본
 // 없음)은 단계 그래프가 바로 부른다. Traverse Skeletal Mesh는 CPU에 없는 GetTriangleNeighbor 때문에
-// 오류 하나다(UE도 CPU 이미터에서 결합이 없어 실패 — 9.21.9절, GPU 컴파일은 PU9).
+// 오류 하나다(UE도 CPU 이미터에서 결합이 없어 실패 — 9.21.9절, GPU 컴파일은 PU9). 따라가기 모듈의
+// FailIfPreviouslyNotSet 속성(Particles.Previous.Position의 원본 Position,
+// Particles.NextMeshTraversalPosition)은 앞서 설정되어야 하므로(UE UsedBeforeSet) 생성이 위치를
+// 쓰고, Traverse를 뺀 사슬은 그 출력 칸을 bench 쓰기로 대신한다.
 namespace rocks::plume_cook_test {
+
+namespace pct = plume_compiler_test;
 
 namespace {
 
@@ -30,28 +35,41 @@ constexpr StringView MlStaticMeshType = "StaticMeshPort";
 constexpr StringView MlSkeletalMeshType = "SkeletalMeshPort";
 constexpr usize MlUserCount = 3;
 constexpr usize MlDeprecatedCalls = 2;
+// Traverse Skeletal Mesh가 쓰는 다음 위치 칸과 그 칸을 읽는 Apply의 갱신 모듈 차례다.
+constexpr StringView MlTraversalPositionName = "Particles.NextMeshTraversalPosition";
+constexpr usize MlApplyTraverseIndex = 3;
+constexpr StringView MlPositionName = "Particles.Position";
+constexpr StringView MlPositionType = "position";
+
+// 무작위 static 둘(UE 호출 노드가 늘 가진 핀 — 기본값 0: Simulation Defaults·Spawn Only)이다.
+// 무작위를 고르는 static switch 가지가 읽으므로 호출 핀이 있어야 한다.
+constexpr BenchStaticValue MlRandomStatics[] = {
+    {"Randomness Mode", PlumeRandomnessModeTypeName, 0},
+    {"Random Evaluation", PlumeRandomnessEvaluationTypeName, 0},
+};
 
 // 모듈 호출 하나다: 호출 이름, 스크립트, 메시 포트 덮기 칸(<호출>.<이름> — 비면 덮지 않음)과 그
-// User 포트·타입.
+// User 포트·타입, static 핀.
 struct MlModule {
     StringView call;
     AssetId script;
     StringView portAlias;
     StringView user;
     StringView type;
+    Span<const BenchStaticValue> statics = {};
 };
 
 // 입자 생성 모듈이다(의존 차례 — Sample Static Mesh가 쓴 표본을 Static Mesh Velocity가 읽는다).
 constexpr MlModule MlSpawnModules[] = {
     {"SampleStaticMesh", PlumeEngineScriptSampleStaticMeshId, "SampleStaticMesh.StaticMesh",
-     MlStaticMeshUser, MlStaticMeshType},
+     MlStaticMeshUser, MlStaticMeshType, MlRandomStatics},
     {"SampleStaticMeshPositionOnly", PlumeEngineScriptSampleStaticMesh_PositionOnlyId,
      "SampleStaticMeshPositionOnly.StaticMesh", MlStaticMeshUser, MlStaticMeshType},
     {"StaticMeshVelocity", PlumeEngineScriptStaticMeshVelocityId, {}, {}, {}},
     {"StaticMeshLocation", PlumeEngineScriptStaticMeshLocationId, "StaticMeshLocation.Static Mesh",
-     MlStaticMeshUser, MlStaticMeshType},
+     MlStaticMeshUser, MlStaticMeshType, MlRandomStatics},
     {"SkeletalMeshLocation", PlumeEngineScriptSkeletalMeshLocationId,
-     "SkeletalMeshLocation.Skeletal Mesh", MlSkeletalMeshUser, MlSkeletalMeshType},
+     "SkeletalMeshLocation.Skeletal Mesh", MlSkeletalMeshUser, MlSkeletalMeshType, MlRandomStatics},
     {"SampleSkeletalMeshSkeleton", PlumeEngineScriptSampleSkeletalMeshSkeletonId,
      "SampleSkeletalMeshSkeleton.Mesh", MlSkeletalMeshUser, MlSkeletalMeshType},
     {"SampleSkeletalMeshSurfaceOld", PlumeEngineScriptSampleSkeletalMeshSurfaceDeprecatedId,
@@ -70,7 +88,7 @@ constexpr MlModule MlSpawnModules[] = {
 // 입자 갱신 모듈이다(Prepare → Apply — 따라가기 셋의 차례, Traverse는 따로 본다).
 constexpr MlModule MlUpdateModules[] = {
     {"SampleSkeletalMesh", PlumeEngineScriptSampleSkeletalMeshId,
-     "SampleSkeletalMesh.Skeletal Mesh", MlSkeletalMeshUser, MlSkeletalMeshType},
+     "SampleSkeletalMesh.Skeletal Mesh", MlSkeletalMeshUser, MlSkeletalMeshType, MlRandomStatics},
     {"UpdateMeshReproductionSprite", PlumeEngineScriptUpdate_MeshReproductionSpriteId,
      "UpdateMeshReproductionSprite.Mesh", MlSkeletalMeshUser, MlSkeletalMeshType},
     {"PrepareTraverseSkeletalMesh", PlumeEngineScriptPrepareTraverseSkeletalMeshId, {}, {}, {}},
@@ -141,7 +159,8 @@ void MlAddModule(BenchChain& chain, const MlModule& module) noexcept {
         chain.Copy(module.user, module.portAlias, module.type);
     }
 
-    chain.Then(BenchModuleCall(chain.doc, module.call, BenchEntry(module.script)));
+    chain.Then(
+        BenchModuleCallStatics(chain.doc, module.call, BenchEntry(module.script), module.statics));
 }
 
 // chain에 동적 입력 호출을 잇는다: 메시 포트를 덮고 호출 출력을 입자 속성에 쓴다.
@@ -199,8 +218,14 @@ TEST(PlumeCook_MeshLibraryCompiles) {
     }
 
     MlAddTriangleNormal(function, function.spawn);
-    for (const MlModule& module : MlUpdateModules) {
-        MlAddModule(function.update, module);
+    const Span<const MlModule> updates(MlUpdateModules);
+    for (usize index = 0; index < updates.Size(); ++index) {
+        if (index == MlApplyTraverseIndex) {
+            function.update.Write(MlTraversalPositionName, MlPositionType,
+                                  pct::FloatBytes({0.0f, 0.0f, 0.0f}));
+        }
+
+        MlAddModule(function.update, updates[index]);
     }
 
     MlSystem system(bench);
@@ -221,6 +246,7 @@ TEST(PlumeCook_MeshLibraryTraverseNeedsGpu) {
     ModuleBench bench;
     REQUIRE(bench.ready && bench.ImportAll());
     BenchFunctionEmitter function(bench);
+    function.spawn.Write(MlPositionName, MlPositionType, pct::FloatBytes({0.0f, 0.0f, 0.0f}));
     MlAddModule(function.spawn, MlSpawnModules[9]);
     MlAddModule(function.update, MlUpdateModules[2]);
     MlAddModule(function.update,

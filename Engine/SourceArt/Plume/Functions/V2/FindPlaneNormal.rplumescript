@@ -13,7 +13,7 @@
       "libraryVisibility": "Library",
       "category": "Math",
       "keywords": "Normal plane surface triangle",
-      "description": "Calculates the normal of a plane from 3 points along the surface.\r\n\r\nNote that this is version 2 - which is better aligned to Unreal's mesh triangle winding order.",
+      "description": "Calculates the normal of a plane from 3 points along the surface.\n\nNote that this is version 2 - which is better aligned to Unreal's mesh triangle winding order.",
       "moduleUsageMask": 17,
       "numericOutputTypeSelection": "Largest",
       "changeNote": "Switching over to Position variables."
