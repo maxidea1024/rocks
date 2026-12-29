@@ -7,10 +7,11 @@
 
 #include "../Private/Skeleton/SkeletonCommands.h"
 #include "../Private/Skeleton/SkeletonEditing.h"
-#include "../Private/Skeleton/SkeletonWire.h"
-#include "../Private/Viewport/MeshWire.h"
 
 #include <Core/Text/StringBuilder.h>
+#include <SkeletonView/MeshWire.h>
+#include <SkeletonView/SkeletonViewPainter.h>
+#include <SkeletonView/SkeletonWire.h>
 #include <TestSupport/Test.h>
 
 // 스킨 메시 viewport 도구의 시험이다(Docs/Design/MeshEditor 17.5절): 그리기, 클릭과 사각형으로
@@ -325,15 +326,15 @@ TEST(SkeletalMeshViewTool_TooMany) {
         return true;
     };
     REQUIRE(bench.Selection().SelectOne(bench.Bone("spine")));
-    REQUIRE(grow(editor::SkeletalMeshMaxBoneNames) && bench.Draw());
-    const auto skips = [&](SkeletalMeshLayer layer) noexcept {
+    REQUIRE(grow(editor::SkeletonViewMaxNames) && bench.Draw());
+    const auto skips = [&](SkeletonViewLayer layer) noexcept {
         return bench.Tool().Overlay()->Skipped() == 1u << static_cast<uint32>(layer);
     };
     CHECK(bench.Tool().Overlay()->Skipped() == 0u &&
-          bench.Tool().Overlay()->Names().Size() == editor::SkeletalMeshMaxBoneNames);
+          bench.Tool().Overlay()->Names().Size() == editor::SkeletonViewMaxNames);
 
-    REQUIRE(grow(editor::SkeletalMeshMaxBoneNames + 1) && bench.Draw());
-    CHECK(skips(SkeletalMeshLayer::BoneNames) && bench.Lines() > 0u);
+    REQUIRE(grow(editor::SkeletonViewMaxNames + 1) && bench.Draw());
+    CHECK(skips(SkeletonViewLayer::BoneNames) && bench.Lines() > 0u);
     CHECK(bench.Tool().Overlay()->Names().Size() == 1u && bench.Names("spine", {}));
 
     // 고른 이름도 같은 수에서 멈춘다.
@@ -346,12 +347,12 @@ TEST(SkeletalMeshViewTool_TooMany) {
     }
 
     bench.Selection().Select(Move(all));
-    CHECK(bench.Draw() && skips(SkeletalMeshLayer::BoneNames) &&
+    CHECK(bench.Draw() && skips(SkeletonViewLayer::BoneNames) &&
           bench.Tool().Overlay()->Names().IsEmpty());
     REQUIRE(bench.Selection().SelectOne(bench.Bone("spine")));
 
-    REQUIRE(grow(editor::SkeletalMeshMaxLines / editor::BoneSphereLines) && bench.Draw());
-    CHECK(skips(SkeletalMeshLayer::Bones) && bench.Lines() == 0u);
+    REQUIRE(grow(editor::SkeletonViewMaxLines / editor::BoneSphereLines) && bench.Draw());
+    CHECK(skips(SkeletonViewLayer::Bones) && bench.Lines() == 0u);
     bench.Tool().SetBoneDrawMode(BoneDrawMode::Selected);
     CHECK(bench.Draw() && bench.Tool().Overlay()->Skipped() == 0u && bench.Lines() > 0u);
 }

@@ -5,6 +5,7 @@
 #include "StaticMeshShapes.h"
 
 #include "../EditorMeshLog.h"
+#include "CollisionWire.h"
 
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>

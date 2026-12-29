@@ -1,13 +1,12 @@
 #pragma once
 
-#include "SkeletonItemRef.h"
-
 #include <Animation/BoneBlendProfileMode.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <SkeletonView/SkeletonItemRef.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 

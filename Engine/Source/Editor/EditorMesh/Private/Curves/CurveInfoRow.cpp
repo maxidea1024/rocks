@@ -1,7 +1,6 @@
 #include "CurveInfoRow.h"
 
 #include "../EditorMeshLog.h"
-#include "../Skeleton/SkeletonNameHighlight.h"
 #include "CurveInfoList.h"
 #include "CurveInfoState.h"
 
@@ -9,6 +8,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonNameHighlight.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>

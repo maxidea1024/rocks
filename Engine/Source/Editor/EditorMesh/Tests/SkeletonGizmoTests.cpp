@@ -4,13 +4,13 @@
 
 #include "../Private/Skeleton/SkeletonBonePose.h"
 #include "../Private/Skeleton/SkeletonGizmo.h"
-#include "../Private/Viewport/MeshWire.h"
 #include "SkeletalMeshViewTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
+#include <SkeletonView/MeshWire.h>
 #include <UiFramework/Application/Commands.h>
 
 // 스킨 메시 viewport의 소켓과 본 gizmo 시험이다(Docs/Design/MeshEditor 17.8절 3·4, 17.13절 5):

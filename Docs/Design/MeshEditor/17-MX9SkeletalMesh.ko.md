@@ -44,11 +44,11 @@ UE 근거의 경로 약어: `SK/` = `Engine/Source/Editor/SkeletonEditor/Private
 - **MXD37 두 에셋의 편집.** 소켓과 가상 본, 커브 정보는 편집 필드로 드러난 값이 아니다. 그러므로 `EditRecorded`로 고칠 에셋의 객체만 기록하고 쓴다(11.4절 1과 같은 길). 스켈레톤을 고치면 스켈레톤 패키지가 dirty가 된다. 메시 창의 Save는 메시만 저장한다. UE도 같다. 스켈레톤이 읽기 전용이면 스켈레톤 명령만 꺼진다. 메시 창의 Anim Curves는 메시의 커브 정보를 고친다(17.11절).
 - **MXD38 고르기.** 본·가상 본·소켓은 번호가 아니라 종류와 이름, 어느 에셋의 것인지로 고른다. 문서가 바뀌면 이름으로 다시 찾는다. 고르기는 실행 취소 대상이 아니다(MX8d와 같다). UE의 selection도 이름으로 되찾는다(`SK/SSkeletonTree.cpp` FScopedSavedSelection).
 - **MXD39 섹션 고르기와의 관계.** viewport의 클릭은 본과 소켓이 먼저, 섹션이 다음이다. 클릭은 앞에 고른 본·소켓과 섹션 강조를 모두 지우고 누른 것 하나만 고른다(UE `HandleClick`이 먼저 모두 지운다). 빈 곳을 누르면 아무것도 고르지 않은 채가 된다. Ctrl로 본·소켓을 더하거나 뺄 때는 아무것도 지우지 않는다. Ctrl을 누르고 본·소켓이 아닌 곳을 누르면 아무 일도 없다. Skeleton 탭에서 고를 때는 섹션 강조가 그대로다.
-- **MXD40 표시 설정의 자리.** 본 그리기 종류, 로컬 축, 여러 색, 트리의 거르기 옵션(펼친 채 거르기·부모 숨기기·본 번호)은 사용자 설정(`SkeletonViewSettings`)에 저장한다. UE의 `UPersonaOptions`에 있는 값이다. 소켓 보기와 본 이름은 창마다 있고 처음은 꺼져 있다. 본 거르기(All 등)와 소켓 거르기도 창을 열 때마다 처음 값이다(UE와 같다). 본 크기는 메시 에셋에 있다(17.5절 5).
+- **MXD40 표시 설정의 자리.** 본 그리기 종류, 로컬 축, 여러 색, 트리의 거르기 옵션(펼친 채 거르기·부모 숨기기·본 번호)은 사용자 설정(`SkeletonViewSettings` — `SkeletonView` 모듈, 애니메이션 창들도 같은 값을 쓴다)에 저장한다. UE의 `UPersonaOptions`에 있는 값이다. 소켓 보기와 본 이름은 창마다 있고 처음은 꺼져 있다. 본 거르기(All 등)와 소켓 거르기도 창을 열 때마다 처음 값이다(UE와 같다). 본 크기는 메시 에셋에 있다(17.5절 5).
 
 ## 17.3 MX9a — 모델과 고르기 상태
 
-`EditorMesh/Private/Skeleton/`에 둔다.
+`EditorMesh/Private/Skeleton/`에 둔다. 애니메이션 창들도 쓰는 모델, 고른 것, 거르기, 트리의 공용 부분, 뼈대 그리기는 `SkeletonView` 모듈로 옮겼다(AnimationGraph 23.8절). 17.4절과 17.5절의 동작은 그대로다.
 
 1. **`SkeletonModel`.** 트리와 viewport가 함께 읽는 사본이다. 문서의 revision이 바뀌면 다시 읽는다.
    - 본: 이름, 부모 번호, 보일 번호, 메시에 있는지, 지금 그리는 LOD에 필요한지(`SkinnedMeshLodInfo::requiredBones`), 그 LOD에서 가중치가 있는지(`boneMap`). 자손에 가중치가 있는 본도 가중치가 있는 것으로 본다(UE `ActiveBoneIndices`). 기준 변환은 viewport가 쓰는 MX9b에서 더한다. 차례는 메시의 본 차례이고, 스켈레톤에만 있는 본이 그 뒤에 부모가 먼저 오게 붙는다.

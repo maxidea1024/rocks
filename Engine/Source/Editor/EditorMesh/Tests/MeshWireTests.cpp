@@ -2,12 +2,13 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Viewport/MeshWire.h"
+#include "../Private/Viewport/CollisionWire.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <SkeletonView/MeshWire.h>
 #include <TestSupport/Test.h>
 
 // 정적 메시 viewport가 그리는 도형의 선 시험이다(Docs/Design/MeshEditor 16.6절 3): 종류마다 선의

@@ -11,7 +11,6 @@
 #include "../Sockets/MeshSocketEditing.h"
 #include "../Sockets/SocketPose.h"
 #include "../Sockets/SocketViewState.h"
-#include "PickedElement.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -24,6 +23,7 @@
 #include <EditorViewport/EditorViewportGizmoGuideView.h>
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
+#include <EditorViewport/PickedElement.h>
 #include <Object/ObjectRegistry.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <UiCore/KeyEvent.h>

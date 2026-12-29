@@ -3,11 +3,11 @@
 #include "../EditorMeshLog.h"
 #include "../MeshStagedSettings.h"
 #include "StaticMeshViewTexts.h"
-#include "ViewportDigits.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/ViewportDigits.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Text/PlainLabel.h>

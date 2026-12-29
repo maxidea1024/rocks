@@ -2,13 +2,13 @@
 
 #include "../EditorMeshLog.h"
 #include "SkeletonEditing.h"
-#include "SkeletonSelection.h"
 #include "SkeletonState.h"
 
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
+#include <SkeletonView/SkeletonSelection.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/ThemeColors.h>

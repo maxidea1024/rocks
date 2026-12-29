@@ -1,13 +1,8 @@
 #pragma once
 
-#include "SkeletonTreeFilter.h"
-#include "SkeletonViewOptions.h"
-
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
-#include <Core/Text/StringView.h>
-#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -28,6 +23,8 @@ class SkeletonCommands;
 class SkeletonEditing;
 class SkeletonState;
 class SkeletonTree;
+class SkeletonTreeBar;
+class SkeletonViewOptions;
 
 // Skeleton 탭의 내용이다(Docs/Design/MeshEditor 17.4절): 더하기 단추, 찾기 칸, 거르기 단추가
 // 있는 윗줄과 그 아래 트리다. 소유 스레드 전용이다.
@@ -61,9 +58,10 @@ public:
     void Disconnect() noexcept;
 
     SkeletonTree* Tree() const noexcept;
+    ui::ActionButton* NewButton() const noexcept;
+    // 찾기와 거르기 줄의 칸이다(Initialize 뒤에만 부른다).
     ui::SearchBox* Search() const noexcept;
     ui::ActionButton* FilterButton() const noexcept;
-    ui::ActionButton* NewButton() const noexcept;
 
     // 더하기 메뉴다(더하기 단추가 연다).
     Result<SharedPtr<ui::Element>> MakeNewMenu() noexcept;
@@ -74,17 +72,13 @@ public:
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 
 private:
-    Result<void> BuildTop(ui::StackPanel& top) noexcept;
     Result<void> BuildNewButton() noexcept;
-    Result<void> BuildSearch() noexcept;
-    Result<void> BuildFilterButton() noexcept;
-    void ClearSearch() noexcept;
-    Result<void> SyncToolTip() noexcept;
-    void HandleFilterChanged() noexcept;
-
-    void AddOption(ui::MenuBuilder& menu, SkeletonViewFlag flag) noexcept;
-    void AddBoneFilter(ui::MenuBuilder& menu, SkeletonBoneFilter filter) noexcept;
-    void AddSocketFilter(ui::MenuBuilder& menu, SkeletonSocketFilter filter) noexcept;
+    Result<void> BuildBar() noexcept;
+    Result<void> BuildColumn() noexcept;
+    // 거르기 메뉴의 맨 앞에 Blend Profiles를 더한다.
+    Result<void> FillBlendProfiles(ui::MenuBuilder& menu) noexcept;
+    // Options 묶음의 맨 앞에 "Show Retargeting Options"를 더한다.
+    Result<void> FillRetargetingOption(ui::MenuBuilder& menu) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -92,9 +86,8 @@ private:
     SharedPtr<SkeletonCommands> commands_;
     SharedPtr<ui::StackPanel> column_;
     SharedPtr<ui::ActionButton> new_;
-    SharedPtr<ui::SearchBox> search_;
-    SharedPtr<ui::ActionButton> button_;
     SharedPtr<SkeletonTree> tree_;
+    SharedPtr<SkeletonTreeBar> bar_;
 };
 
 } // namespace rocks::editor
