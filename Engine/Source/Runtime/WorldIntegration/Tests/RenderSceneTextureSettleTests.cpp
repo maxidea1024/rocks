@@ -276,16 +276,28 @@ TEST(WorldIntegration_RenderSceneTextureSettleHoldsCaptures) {
     CHECK(countHeld() == CaptureWaitFrames + 1);
     view.renderSize = IntVec2(640, 360);
     REQUIRE(rig.scene->SetStreamingViews(views));
+    (void)rig.scene->TakeTextureWaitEnded();
     CHECK(countHeld() == CaptureWaitFrames);
+    // 상한을 넘겨 그만둔 것도 기다림의 끝이다. 한 번만 알린다.
+    CHECK(rig.scene->TakeTextureWaitEnded());
+    CHECK(!rig.scene->TakeTextureWaitEnded());
     CHECK(!settling());
+    CHECK(!rig.scene->TakeTextureWaitEnded());
+    // 그만둔 뒤 view가 사라져도 다시 기다리지 않는다.
+    REQUIRE(rig.scene->SetStreamingViews({}));
+    CHECK(!settling() && !rig.scene->TakeTextureWaitEnded());
+    REQUIRE(rig.scene->SetStreamingViews(views));
 
     // 두 번째 World는 자기 상한을 처음부터 센다.
     REQUIRE(rig.AttachSecondWorld());
     CHECK(!settling() && rig.frame.packets.Size() == 2);
     CHECK(rig.frame.packets[1].changes.texturesSettling);
 
+    CHECK(!rig.secondScene->TakeTextureWaitEnded());
     rig.resources.settlingTextures = 0;
     CHECK(!settling() && !rig.frame.packets[1].changes.texturesSettling);
+    CHECK(rig.secondScene->TakeTextureWaitEnded());
+    CHECK(!rig.scene->TakeTextureWaitEnded());
     rig.resources.settlingTextures = 1;
     CHECK(countHeld() == CaptureWaitFrames);
 

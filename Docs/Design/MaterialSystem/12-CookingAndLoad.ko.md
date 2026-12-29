@@ -34,7 +34,7 @@
 1. 생성 원문(`/Engine/Generated/Material.rsh` 텍스트)
 2. 상수 블록 layout 테이블(float4 수·멤버)
 3. 상수 식 프로그램과 파라미터 테이블(기본값 0 — 처리기가 노드 hook으로 채운다)
-4. 텍스처 slot 목록(출처·정체·종류·샘플러 출처, 모든 mip이 올라와야 하는지(`wholeResident`, 6.13절) — 기본 텍스처 AssetId는 넣지 않는다, 4.5절)
+4. 텍스처 slot 목록(출처·정체·종류·샘플러 출처, 모든 mip이 올라와야 하는지(`wholeResident`, 6.10절) — 기본 텍스처 AssetId는 넣지 않는다, 4.5절)
 5. `MaterialShaderTraits`
 6. 텍스처 slot마다 읽는 배율(12.5절)
 7. 원문 위치 지도(7.6절)

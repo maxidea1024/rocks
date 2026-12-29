@@ -433,8 +433,9 @@ struct SceneChangeList {
 // 변경 목록에 렌더러가 장면을 바꿀 항목이 있는가다. 렌더러 PathTracing 장면 무효화(Docs/Design/
 // Renderer 35.2절 RS11b — UE InvalidatePathTracedOutput을 부르는 변경들)와 Realtime이 꺼진 에디터
 // viewport의 다시 그리기 판정(Docs/Design/RocksStrata 37.13절 4)이 같이 쓴다. 목록·바뀜 표시·기본
-// 머티리얼을 본다. pendingLoads는 packet마다 싣는 지금 값이라 보지 않는다. 천 갱신(clothUpdates)은
-// 매 packet 오므로 목록 유무로 보지 않는다(값이 바뀐 갱신은 렌더러가
+// 머티리얼을 본다. pendingLoads와 texturesSettling은 packet마다 싣는 지금 값이라 보지 않는다
+// (texturesSettling이 거짓이 된 것은 RenderSceneSubsystem::TakeTextureWaitEnded가 알린다). 천
+// 갱신(clothUpdates)은 매 packet 오므로 목록 유무로 보지 않는다(값이 바뀐 갱신은 렌더러가
 // RenderScene::ClothChangeFrame으로 따로 본다 — 38.5e절 RS12e). sparse volume texture 스트리밍
 // 요청(sparseVolumeTextureRequests)도 소비자가 프레임마다 다시 싣는 지금 값이라 보지 않는다(48.9절
 // 2 — 재생 프레임 바뀜은 이종 볼륨 값 교체로 온다). SceneChangeList에 칸을 더하면 여기에도

@@ -100,13 +100,6 @@ private:
     }
 
     Result<void> Add(uint32 slot, WholeResidentCause cause, Guid node, StringView input) noexcept {
-        for (const WholeResidentTexture& known : out_) {
-            if (known.slot == slot && known.cause == cause && known.node == node &&
-                known.input == input) {
-                return Result<void>::Success();
-            }
-        }
-
         return out_.TryPushBack(WholeResidentTexture{slot, cause, node, input});
     }
 

@@ -138,9 +138,10 @@ void TextureStreamer::WatchWorld(uint32 index) noexcept {
     }
 
     if (watch.watched) {
-        // 지금 지켜보는 것이 끝난 뒤에 본다. 매 프레임 새로 쓰기 시작하거나 새 판이 와도 앞의 것은
-        // 끝난다. 같은 때에 두 번 부른 것은 한 번이다.
-        watch.nextSerial = watch.serial != changeSerial_ ? changeSerial_ : watch.nextSerial;
+        // 아직 계산이 시작하지 않았으면 같은 계산이 둘을 함께 본다. 이미 시작했으면 지금 것이 끝난
+        // 뒤에 본다. 그래서 매 프레임 새로 쓰기 시작하거나 새 판이 와도 앞의 것은 끝난다.
+        uint64& serial = watch.serial > cycleSerial_ ? watch.serial : watch.nextSerial;
+        serial = changeSerial_;
         return;
     }
 

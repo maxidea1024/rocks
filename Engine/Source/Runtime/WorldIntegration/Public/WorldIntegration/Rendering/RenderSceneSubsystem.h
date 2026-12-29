@@ -508,6 +508,15 @@ public:
         return changed;
     }
 
+    // 지난번에 부른 뒤로 packet의 texturesSettling이 참에서 거짓이 됐는지다. 부르면 지운다.
+    // 렌더러는 그 뒤의 프레임에서 미룬 capture를 찍는데, 이 바뀜만으로는 view를 그릴 까닭이 되지
+    // 않는다. 필요할 때만 그리는 화면(에디터 셸)이 프레임을 만든 뒤마다 묻고 그 장면을 다시 그린다.
+    bool TakeTextureWaitEnded() noexcept {
+        const bool ended = textureWaitEnded_;
+        textureWaitEnded_ = false;
+        return ended;
+    }
+
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
     void Commit(bool accepted) noexcept;
 
@@ -1347,6 +1356,9 @@ private:
     uint32 pendingTextures_ = 0;
     // 로드가 끝나고 view가 있는 동안 텍스처의 큰 mip을 기다린 프레임 수다(WaitsForTextures).
     uint32 textureSettleFrames_ = 0;
+    // 마지막으로 만든 packet의 texturesSettling과, 그것이 거짓으로 바뀐 것을 아직 묻지 않았는지다.
+    bool texturesSettling_ = false;
+    bool textureWaitEnded_ = false;
     // 이번 BuildChanges가 컴포넌트를 읽지 못해 옛 값으로 남은 광원 수다.
     uint32 unreadLights_ = 0;
     // height fog 다시 보내기(28.2절 — sky와 같은 규칙)다.

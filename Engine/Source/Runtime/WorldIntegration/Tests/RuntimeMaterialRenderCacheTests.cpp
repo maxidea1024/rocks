@@ -823,9 +823,56 @@ TEST(WorldIntegration_RuntimeMaterialCacheWholeResidentChanges) {
 
         CHECK(shows());
         CHECK(!bench.cache.HasPendingRefresh());
+        // 새 종류로 쥔다. 옛 종류는 렌더러가 다 쓸 때까지 앞 사본이 쥐고 있다.
+        CHECK(whole ? texture.users > texture.streamedUsers : texture.streamedUsers > 0);
         bench.cache.Release(bench.id);
         CHECK(texture.users == 0 && texture.streamedUsers == 0);
         CHECK(bench.resources.Find(ParentAsset)->users == 0);
+    }
+}
+
+// 텍스처를 읽는 동안 부모의 새 판이 종류를 바꾼다. 옛 종류로 쥔 것은 놓고 새 종류로 기다린다. 아직
+// 아무것도 그리지 않았을 때와, 부모의 텍스처로 만든 사본을 아직 보내지 않았을 때다.
+TEST(WorldIntegration_RuntimeMaterialCacheWholeResidentChangesWhileLoading) {
+    for (const bool whole : {false, true}) {
+        for (const bool hasCopy : {false, true}) {
+            Bench bench;
+            REQUIRE(bench.ready);
+            bench.parent.artifacts[0].textures[0].wholeResident = !whole;
+            bench.ParentReady();
+            if (hasCopy) {
+                REQUIRE(bench.cache.Acquire(bench.id));
+                REQUIRE(bench.Info().desc != nullptr);
+            }
+
+            bench.SetTexture(FirstTexture, TextureRenderState::Loading);
+            FakeResources::Entry& texture = bench.resources.Ensure(FirstTexture);
+            REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Weights"),
+                                           RuntimeMaterialTexture(FirstTexture)));
+            if (!hasCopy) {
+                REQUIRE(bench.cache.Acquire(bench.id));
+            }
+
+            bench.cache.Update();
+            REQUIRE((bench.Info().desc != nullptr) == hasCopy);
+            CHECK(texture.users == 1 && texture.streamedUsers == (whole ? 1 : 0));
+
+            bench.parent.artifacts[0].textures[0].wholeResident = whole;
+            RenderResourceSwap swap(bench.allocator);
+            REQUIRE(swap.materials.TryPushBack(ParentAsset));
+            bench.cache.NoteRefreshed(swap);
+            bench.cache.Update();
+            CHECK(texture.users == 1 && texture.streamedUsers == (whole ? 0 : 1));
+
+            texture.textureState = TextureRenderState::Ready;
+            bench.cache.Update();
+            REQUIRE(bench.Info().desc != nullptr);
+            const render::RenderMaterialDesc& desc = *bench.Info().desc;
+            CHECK(desc.textures[desc.parameters[WeightsParameter].texture].slot ==
+                  bench.resources.TextureSlot(FirstTexture));
+            bench.cache.Release(bench.id);
+            CHECK(texture.users == 0 && texture.streamedUsers == 0);
+        }
     }
 }
 

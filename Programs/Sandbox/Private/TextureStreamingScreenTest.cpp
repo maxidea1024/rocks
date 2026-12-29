@@ -38,6 +38,8 @@ constexpr uint64 LoweredBias = 2;
 constexpr uint32 VideoLoweredMips = 3;
 // 같은 그림의 채널 차이다. 바이트로 반올림할 때 갈리는 만큼만 봐준다.
 constexpr int32 SameTolerance = 1;
+// BC7 판의 색을 압축하지 않은 판의 색과 견줄 때다. 한 가지 색인 블록의 오차(1–2)에 여유를 둔다.
+constexpr int32 CompressedTolerance = 4;
 constexpr uint64 Mebibyte = 1024ull * 1024;
 
 // 충분함: 요구가 실제보다 적지 않도록 배율을 2로 올리고 예산을 넉넉히 준다.
@@ -201,6 +203,22 @@ uint32 CountDifferent(const raster::RasterImage& left, PixelRect leftRect,
     return count;
 }
 
+// texture의 가장 큰 상주 mip이 mip번일 때 그 색을 기준 그림에서 보여 주는 판의 이름이다. 없으면
+// null이다. 배열과 3D는 면과 깊이마다 밝기가 달라 저마다의 판이 있다.
+const char* LookOf(const TextureStreamingPanel& panel, uint32 mip) noexcept {
+    constexpr const char* Looks[] = {"Mip0", "Mip1", "Mip2", "Mip3", "Mip4", "Mip5"};
+    const StringView name(panel.name);
+    if (name == StringView("Array") || name == StringView("ArrayMip1")) {
+        return mip == 1 ? "ArrayMip1" : nullptr;
+    }
+
+    if (name == StringView("Volume") || name == StringView("VolumeMip1")) {
+        return mip == 1 ? "VolumeMip1" : nullptr;
+    }
+
+    return mip < sizeof(Looks) / sizeof(Looks[0]) ? Looks[mip] : nullptr;
+}
+
 bool HasScreenSize(const raster::RasterImage& image) noexcept {
     return image.width == static_cast<uint32>(ScreenWidth) &&
            image.height == static_cast<uint32>(ScreenHeight);
@@ -286,13 +304,16 @@ private:
                                                           StringComparison::CaseSensitive);
         }
 
-        // 장치를 만들기까지 했으면 backend가 없는 것이 아니라 도는 중에 실패한 것이다.
-        isMissing_ =
-            child.code != 0 && StringView(device_) == StringView("vulkan") &&
-            !child.stderrText.Contains("Created Vulkan device on", StringComparison::CaseSensitive);
-        if (!passed && !isMissing_) {
-            printf("  [FAIL] engine host: texture streaming %s %s: the run (exit %u%s)\n%.*s\n",
-                   device_, shot, child.code, child.isTruncated ? ", log truncated" : "",
+        // backend가 없다고 보는 것은 아직 어느 실행도 장치를 만들지 못했을 때뿐이다. 한 번이라도
+        // 만들었으면 뒤의 실행이 장치 전에 끝나도 실패다.
+        hasCreatedDevice_ =
+            hasCreatedDevice_ || child.code == 0 ||
+            child.stderrText.Contains("Created Vulkan device on", StringComparison::CaseSensitive);
+        isMissing_ = !hasCreatedDevice_ && StringView(device_) == StringView("vulkan");
+        if (!passed) {
+            printf("  [%s] engine host: texture streaming %s %s: the run (exit %u%s)\n%.*s\n",
+                   isMissing_ ? "INFO" : "FAIL", device_, shot, child.code,
+                   child.isTruncated ? ", log truncated" : "",
                    static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
         }
 
@@ -375,7 +396,7 @@ private:
         }
 
         const bool hasMips = CheckMips(shot, reports_[index]);
-        return CheckImage(shot, drawn.image) && hasMips;
+        return CheckImage(shot, drawn.image, reports_[index]) && hasMips;
     }
 
     // 충분함이 쓴 양의 절반만 주는 예산이다. 앞 실행이 실패했으면 0이다.
@@ -496,7 +517,88 @@ private:
         return different == 0;
     }
 
-    bool CheckImage(const Shot& shot, const raster::RasterImage& image) const noexcept {
+    // panel의 네 칸이 기준 그림에서 other의 네 칸과 같은 색인가다. 칸의 가운데 쪽만 보므로 필터가
+    // 칸의 경계를 섞는 폭이 달라도 된다.
+    bool AreQuadrantsSame(const TextureStreamingPanel& panel, const char* other,
+                          const raster::RasterImage& image,
+                          const raster::RasterImage& reference) const noexcept {
+        const TextureStreamingPanel* look = FindPanel(StringView(other));
+        if (look == nullptr) {
+            return false;
+        }
+
+        const bool isCompressed = StringView(panel.name) == StringView("Compressed");
+        const int32 tolerance = isCompressed ? CompressedTolerance : SameTolerance;
+        const PixelRect drawn = RectOf(panel, ScreenWidth, ScreenHeight);
+        const PixelRect expected = RectOf(*look, ScreenWidth, ScreenHeight);
+        // 눕힌 판도 덮는 자리다.
+        const int32 offset = drawn.width / 8;
+        for (const int32 x : {-offset, offset}) {
+            for (const int32 y : {-offset, offset}) {
+                const uint8* a =
+                    PixelAt(image, drawn.x + drawn.width / 2 + x, drawn.y + drawn.height / 2 + y);
+                const uint8* b = PixelAt(reference, expected.x + expected.width / 2 + x,
+                                         expected.y + expected.height / 2 + y);
+                if (!IsSamePixel(a, b, tolerance)) {
+                    printf("  [INFO] texture streaming %s: panel %s shows (%u, %u, %u) at (%d, "
+                           "%d), panel %s has (%u, %u, %u)\n",
+                           device_, panel.name, a[0], a[1], a[2], x, y, other, b[0], b[1], b[2]);
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // 상주 mip으로 충분한 판은 기준과 같고, 모자란 판은 남은 가장 큰 mip의 색이다. 판이 없는 곳은
+    // 기준과 같다.
+    bool CheckResidentLooks(const raster::RasterImage& image, const raster::RasterImage& reference,
+                            const TextureStreamingReport& report) const noexcept {
+        bool passed = true;
+        uint32 inPanels = 0;
+        uint32 lower = 0;
+        for (const TextureStreamingPanel& panel : TextureStreamingPanels) {
+            if (panel.place == TextureStreamingPlace::Hidden) {
+                continue;
+            }
+
+            const PixelRect rect = RectOf(panel, ScreenWidth, ScreenHeight);
+            const uint32 different = CountDifferent(image, rect, reference, rect);
+            inPanels += different;
+            const TextureStreamingReport::Row* row = report.Find(StringView(panel.texture));
+            const uint32 largest = row != nullptr && row->residentMips < panel.mips
+                                       ? panel.mips - static_cast<uint32>(row->residentMips)
+                                       : 0;
+            bool same = false;
+            if (panel.place == TextureStreamingPlace::Masked) {
+                // 구멍과 그림자의 가장자리만 움직인다. 무늬가 사라지거나 뒤집히면 판의 절반을
+                // 차지하는 불투명한 칸이 모두 바뀐다.
+                same = different <= static_cast<uint32>(rect.width * rect.height) / 4;
+            } else if (largest <= panel.sampledMip) {
+                same = different == 0;
+            } else {
+                const char* look = LookOf(panel, largest);
+                same = look != nullptr && AreQuadrantsSame(panel, look, image, reference);
+                ++lower;
+            }
+
+            if (!same) {
+                printf("  [INFO] texture streaming %s: panel %s, whose largest mip is %u, does not "
+                       "look right (%u different pixels)\n",
+                       device_, panel.name, largest, different);
+            }
+
+            passed = passed && same;
+        }
+
+        // 판의 사각형은 겹치지 않는다. 하나도 모자라지 않으면 아무것도 시험하지 않은 것이다.
+        return passed && lower != 0 &&
+               CountDifferent(image, FullScreen, reference, FullScreen) == inPanels;
+    }
+
+    bool CheckImage(const Shot& shot, const raster::RasterImage& image,
+                    const TextureStreamingReport& report) const noexcept {
         if (shot.reference == nullptr) {
             return CheckReference(shot, image);
         }
@@ -507,12 +609,13 @@ private:
         }
 
         const uint32 different = CountDifferent(image, FullScreen, reference, FullScreen);
-        const double percent = different * 100.0 / (double{ScreenWidth} * ScreenHeight);
         if (shot.expect == Expect::Default) {
+            const double percent = different * 100.0 / (double{ScreenWidth} * ScreenHeight);
             printf("  [INFO] engine host: texture streaming %s default settings change %.4f%% of "
                    "the pixels\n",
                    device_, percent);
-            return true;
+            return Report(CheckResidentLooks(image, reference, report), shot.name,
+                          "each panel shows the largest mip it holds");
         }
 
         if (shot.expect == Expect::Lowered) {
@@ -541,6 +644,25 @@ private:
     }
 
     // 기준 그림에 판이 모두 보이는가다. 검은 화면끼리 같은 것을 통과로 세지 않는다.
+    // 네 칸의 색이 모두 다른가다. 한 칸만 보이는 판은 뒤집히거나 밀린 것을 드러내지 못한다.
+    static bool HasFourColors(PixelRect rect, const raster::RasterImage& image) noexcept {
+        const int32 centerX = rect.x + rect.width / 2;
+        const int32 centerY = rect.y + rect.height / 2;
+        const int32 offset = rect.width / 8;
+        const uint8* parts[] = {PixelAt(image, centerX - offset, centerY - offset),
+                                PixelAt(image, centerX + offset, centerY - offset),
+                                PixelAt(image, centerX - offset, centerY + offset),
+                                PixelAt(image, centerX + offset, centerY + offset)};
+        bool distinct = true;
+        for (usize left = 0; left < 4; ++left) {
+            for (usize right = left + 1; right < 4; ++right) {
+                distinct = distinct && !IsSamePixel(parts[left], parts[right], SameTolerance);
+            }
+        }
+
+        return distinct;
+    }
+
     bool CheckReference(const Shot& shot, const raster::RasterImage& image) const noexcept {
         bool passed = true;
         for (const TextureStreamingPanel& panel : TextureStreamingPanels) {
@@ -556,6 +678,16 @@ private:
             if (IsSamePixel(center, Black, Dark)) {
                 printf("  [INFO] texture streaming %s %s: panel %s is not drawn\n", device_,
                        shot.name, panel.name);
+                passed = false;
+            }
+
+            // 멀거나 여러 번 되풀이하는 판은 무늬가 이 간격보다 촘촘하다.
+            constexpr uint32 LargestWidePattern = 3;
+            if (panel.place != TextureStreamingPlace::Masked &&
+                panel.sampledMip <= LargestWidePattern && !HasFourColors(rect, image)) {
+                printf("  [INFO] texture streaming %s %s: panel %s does not show the four parts of "
+                       "the pattern\n",
+                       device_, shot.name, panel.name);
                 passed = false;
             }
         }
@@ -734,6 +866,7 @@ private:
     const char* device_;
     // 이 기계에 그 backend가 없다.
     bool isMissing_ = false;
+    bool hasCreatedDevice_ = false;
     Array<raster::DecodeResult> images_;
     Array<TextureStreamingReport> reports_;
     // 영상의 프레임 하나다.

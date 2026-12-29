@@ -1,6 +1,8 @@
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
+#include <MaterialSchema/Nodes/Constants/TimeProperties.generated.h>
+#include <MaterialSchema/Nodes/Constants/TimeProperties.h>
 #include <MaterialSchema/Nodes/Custom/CustomHlslProperties.generated.h>
 #include <MaterialSchema/Nodes/Custom/CustomHlslProperties.h>
 #include <MaterialSchema/Nodes/Texture/TextureObjectProperties.generated.h>
@@ -50,12 +52,14 @@ Guid AddTexture(GraphFixture& fixture, Guid asset) noexcept {
     return fixture.Add("Material.TextureObject", fixture.env.Save(properties));
 }
 
-Guid AddGather(GraphFixture& fixture, Guid asset) noexcept {
+// coordinates가 비면 상수 좌표를 읽는다.
+Guid AddGather(GraphFixture& fixture, Guid asset, Guid coordinates = Guid{}) noexcept {
     TextureSampleProperties properties(fixture.env.allocator);
     properties.texture.assetId = AssetId{asset};
     properties.gatherMode = TextureGatherMode::Red;
     const Guid sample = fixture.Add("Material.TextureSample", fixture.env.Save(properties));
-    fixture.Connect(AddConstant(fixture, 0.25f), "Result", sample, "Coordinates");
+    fixture.Connect(coordinates == Guid{} ? AddConstant(fixture, 0.25f) : coordinates, "Result",
+                    sample, "Coordinates");
     return sample;
 }
 
@@ -169,6 +173,8 @@ TEST(MaterialWholeResident_OtherUses) {
         // 다른 함수나 변수로 넘기면 그 뒤를 알 수 없다.
         "return Blur(T, TSampler, uv);", "Texture2D other = T; return other.Sample(TSampler, uv);",
         "#define READ T.Load\nreturn READ(p);",
+        // 이름 뒤에 점이 없거나 메서드 뒤에 괄호가 없으면 표본이 아니다.
+        "return Pick(T, Sample(TSampler, uv));", "return Pick(T.Sample, TSampler, uv);",
         // 괜찮은 표본의 인자 안에서 잘못 쓴다.
         "return T.Sample(TSampler, T.Load(p).xy);",
         // 주석과 문자 리터럴이 뒤의 쓰임을 가리지 않는다.
@@ -281,6 +287,27 @@ TEST(MaterialWholeResident_OneNoticePerInput) {
         CHECK(Notices(out) == 2);
         CHECK(Notices(out, custom) == 2);
     }
+}
+
+// 한 노드가 현재와 이전 프레임의 정점에서 따로 번역되어도 안내는 하나다.
+TEST(MaterialWholeResident_OneNoticeForBothFrames) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    GraphFixture fixture(env);
+    const Guid time = fixture.Add("Material.Time", env.Save(TimeProperties{}));
+    const Guid gather = AddGather(fixture, FirstId, time);
+    fixture.Connect(gather, "R", OutputNodeId, "WorldPositionOffset");
+    MaterialTranslation out(env.allocator);
+    REQUIRE(TranslateTextures(fixture, out));
+    REQUIRE(out.succeeded);
+    usize samples = 0;
+    for (const IrValue& value : out.module.Values()) {
+        samples += value.op == IrOp::TextureSample ? 1 : 0;
+    }
+
+    CHECK(samples == 2);
+    CHECK(IsWhole(out, FirstId));
+    CHECK(Notices(out, gather) == 1);
 }
 
 // gather는 그 텍스처만, include와 정의는 모든 slot이다.

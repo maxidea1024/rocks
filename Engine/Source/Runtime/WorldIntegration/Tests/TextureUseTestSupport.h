@@ -62,6 +62,10 @@ public:
 
     Result<void> MoveUser(TextureUserId id, const TextureUserPlace& place) noexcept override {
         ++moves;
+        if (failure != ErrorCode::None) {
+            return Result<void>::Failure(failure);
+        }
+
         User* user = Find(id);
         CHECK(user != nullptr && IsValid(place));
         user->place = place;

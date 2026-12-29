@@ -321,6 +321,28 @@ TEST(TextureStreamer_FirstArrivalCountsATextureOnce) {
     CHECK(RevisionOf(rig, 1) == 1 && rig.streamer.ResidentMips(replacing) == 8);
 }
 
+// 같은 때에 여럿이 쓰기 시작해도 한 번만 본다. 물체가 많다고 기다림이 길어지지 않는다.
+TEST(TextureStreamer_FirstArrivalOfUsersTogether) {
+    uint32 ticks[2] = {};
+    for (usize extra = 0; extra < 2; ++extra) {
+        StreamerRig rig;
+        const StreamedTextureId texture = rig.Add(AssetOf(1), 8, 4);
+        for (usize user = 0; user <= extra; ++user) {
+            rig.Use(AssetOf(1), 1.0, 128.0f);
+        }
+
+        REQUIRE(Settling(rig) == 1);
+        while (Settling(rig) != 0 && ticks[extra] < 50) {
+            rig.Tick();
+            ++ticks[extra];
+        }
+
+        CHECK(rig.streamer.ResidentMips(texture) == 8);
+    }
+
+    CHECK(ticks[0] < 50 && ticks[0] == ticks[1]);
+}
+
 // 지켜보는 동안 또 쓰기 시작하면 지금 것이 끝난 뒤 한 번 더 본다. 그래서 매 프레임 새 물체가 와도
 // 앞의 것은 끝난다.
 TEST(TextureStreamer_FirstArrivalOfASecondUser) {

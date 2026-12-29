@@ -108,9 +108,9 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
     desc.fullDesc = row.desc.fullDesc;
     desc.residentMips = row.residentMips;
     desc.targetMips = targetMips;
-    // 고정 목표는 텍스처를 기다리는 사용자가 있다. 그래도 소리보다 앞서지는 않는다.
+    // 고정 목표는 텍스처를 기다리는 사용자가 있어 늘 급하다. 그래도 소리보다 앞서지는 않는다.
     desc.priority =
-        fixed || urgent ? render::RenderStreamPriority::Normal : render::RenderStreamPriority::Low;
+        urgent ? render::RenderStreamPriority::Normal : render::RenderStreamPriority::Low;
     const bool grows = targetMips > row.residentMips;
     if (grows) {
         auto source =

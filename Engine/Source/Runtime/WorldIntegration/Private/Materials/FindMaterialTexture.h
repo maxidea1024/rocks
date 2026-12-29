@@ -21,13 +21,9 @@ bool FindMaterialTexture(TextureUserKind user, TextureRenderInfo& out, Finder fi
         return false;
     }
 
-    TextureRenderInfo streamed;
-    if (user == TextureUserKind::Full && out.state == TextureRenderState::Failed &&
-        find(TextureUserKind::Streamed, streamed) && streamed.state != TextureRenderState::Failed) {
-        out = streamed;
-    }
-
-    return true;
+    // 텍스처 자체가 실패했으면 이것도 실패다.
+    const bool lacksMips = user == TextureUserKind::Full && out.state == TextureRenderState::Failed;
+    return !lacksMips || find(TextureUserKind::Streamed, out);
 }
 
 } // namespace rocks

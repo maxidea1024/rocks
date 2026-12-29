@@ -492,6 +492,17 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     }
 }
 
+void ShellSceneRendering::RedrawAfterTextureWait() noexcept {
+    // 다 올라온 프레임에는 끝난 전송도 packet의 바뀜도 없을 수 있다. 이번 프레임에 그린 view는 이미
+    // 찍은 capture로 그리므로 등록부가 건너뛴다.
+    for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
+        RenderSceneSubsystem& scene = connection_->WorldAt(index);
+        if (scene.TakeTextureWaitEnded()) {
+            views_.NotifySceneChanged(scene.SceneId());
+        }
+    }
+}
+
 bool ShellSceneRendering::IsWaitingForShaders() const noexcept {
     return connection_ != nullptr &&
            (!connection_->IsReady() || connection_->IsWaitingForMaterialShaders());
@@ -546,6 +557,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
         } else {
             built = true;
             reportedConnectionError_ = ErrorCode::None;
+            RedrawAfterTextureWait();
         }
     }
 

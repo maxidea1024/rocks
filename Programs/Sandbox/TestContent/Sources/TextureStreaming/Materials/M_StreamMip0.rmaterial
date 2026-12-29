@@ -35,6 +35,22 @@
           },
           {
             "id": "b21b26ef-e3f5-5511-939c-dadc67ba6fe6",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "d56bc133-9fa2-5788-a8c6-5a5c3b237a63",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.375
+              }
+            }
+          },
+          {
+            "id": "d3aab5f6-7d15-512a-b36c-b252d613ea89",
             "type": "Material.TextureSampleParameter2D",
             "typeVersion": 1,
             "properties": {
@@ -54,7 +70,7 @@
             }
           },
           {
-            "id": "d56bc133-9fa2-5788-a8c6-5a5c3b237a63",
+            "id": "80a01848-553b-56ac-bcc0-48bec88395e5",
             "type": "Material.SurfaceFromShadingModel",
             "typeVersion": 1,
             "properties": {
@@ -73,22 +89,42 @@
             ],
             "to": [
               "b21b26ef-e3f5-5511-939c-dadc67ba6fe6",
-              "Coordinates"
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "d56bc133-9fa2-5788-a8c6-5a5c3b237a63",
+              "Result"
+            ],
+            "to": [
+              "b21b26ef-e3f5-5511-939c-dadc67ba6fe6",
+              "B"
             ]
           },
           {
             "from": [
               "b21b26ef-e3f5-5511-939c-dadc67ba6fe6",
+              "Result"
+            ],
+            "to": [
+              "d3aab5f6-7d15-512a-b36c-b252d613ea89",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "d3aab5f6-7d15-512a-b36c-b252d613ea89",
               "RGB"
             ],
             "to": [
-              "d56bc133-9fa2-5788-a8c6-5a5c3b237a63",
+              "80a01848-553b-56ac-bcc0-48bec88395e5",
               "EmissiveColor"
             ]
           },
           {
             "from": [
-              "d56bc133-9fa2-5788-a8c6-5a5c3b237a63",
+              "80a01848-553b-56ac-bcc0-48bec88395e5",
               "Result"
             ],
             "to": [

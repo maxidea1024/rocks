@@ -1,3 +1,4 @@
+#include "../../../Runtime/WorldIntegration/Tests/RenderSceneTestSupport.h"
 #include "TexturePreviewTestBench.h"
 
 #include <Core/Memory/SystemAllocator.h>
@@ -12,8 +13,8 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
-// 필요할 때만 그리는 viewport가 편집 표시(아이콘과 선)의 바뀜을 따라가는지 본다
-// (Docs/Design/AudioSystem 3.63.13절).
+// 필요할 때만 그리는 viewport가 편집 표시(아이콘과 선)의 바뀜(Docs/Design/AudioSystem 3.63.13절)과
+// 텍스처 기다림의 끝(Docs/Design/TextureStreaming 5.7.7절)을 따라가는지 본다.
 using namespace rocks;
 using namespace rocks::editor;
 
@@ -111,6 +112,46 @@ TEST(EditorFramework_ShellSceneRedrawsWhenVisualizersChange) {
     second.scene->RemoveVisualizer(added.Value());
     bench.scenes->Frame();
     CHECK(drawsFirst.changed == 1 && drawsSecond.changed == 2);
+}
+
+// 텍스처의 큰 mip이 다 올라오면 그 장면을 한 번 다시 그린다. 렌더러가 그때까지 첫 캡처를 미루기
+// 때문이다. 그 프레임에는 보낼 바뀜이 없어서 packet만 보아서는 알 수 없다.
+TEST(EditorFramework_ShellSceneRedrawsWhenTextureWaitEnds) {
+    test::render_scene_test_support::SceneRig rig;
+    REQUIRE((rig.Begin() && rig.AttachSecondWorld()));
+    REQUIRE(test::render_scene_test_support::Prime(rig));
+    REQUIRE(rig.Settle());
+    texture_preview_test::TexturePreviewTestBench bench;
+    REQUIRE(bench.Start());
+    bench.scenes->AttachConnection(nullptr, nullptr, nullptr);
+    bench.scenes->AttachConnection(rig.connection.Get(), bench.caches.Get(),
+                                   bench.assets.cache.Get());
+    SceneViewRegistry& views = bench.scenes->Views();
+    RedrawProvider first;
+    RedrawProvider second;
+    auto one = views.Add(*rig.world, first);
+    auto two = views.Add(*rig.secondWorld, second);
+    REQUIRE((one && two));
+    views.NoteScene(*rig.world, rig.scene->SceneId());
+    views.NoteScene(*rig.secondWorld, rig.secondScene->SceneId());
+    bench.scenes->Frame();
+    CHECK((first.changed == 0 && second.changed == 0));
+
+    // 올라오는 동안에는 다시 그리지 않는다.
+    rig.resources.settlingTextures = 1;
+    rig.resources.settlingWorld = rig.scene->TextureWorld();
+    bench.scenes->Frame();
+    bench.scenes->Frame();
+    CHECK((first.changed == 0 && second.changed == 0));
+
+    // 다 올라온 프레임에 그 World의 화면만 한 번 다시 그린다.
+    rig.resources.settlingTextures = 0;
+    bench.scenes->Frame();
+    CHECK((first.changed == 1 && second.changed == 0));
+    bench.scenes->Frame();
+    CHECK((first.changed == 1 && second.changed == 0));
+    CHECK(bench.scenes->FramesSubmitted() == 0);
+    bench.scenes->AttachConnection(nullptr, nullptr, nullptr);
 }
 
 // 다시 그리지 않은 view도 메시 LOD를 고르는 데 남는다. 그린 적이 없거나 등록을 푼 view는 없다.

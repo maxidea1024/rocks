@@ -180,6 +180,14 @@ TEST(TextureStreamer_StatesListEveryTexture) {
     CHECK(two.idealMips == 0 && two.budgetedMips == 0);
     CHECK(two.residentBytes > one.residentBytes && one.residentBytes != 0);
 
+    // 방금 고정한 것은 아직 계획에 있어도 계획의 수를 싣지 않는다.
+    rig.streamer.SetFixedMips(planned, 9);
+    states.Clear();
+    REQUIRE(rig.streamer.AppendStates(states));
+    for (const StreamedTextureState& state : states) {
+        CHECK(state.fixedMips == 9 && state.idealMips == 0 && state.budgetedMips == 0);
+    }
+
     // 끄면 모두 고정 목표다.
     rig.streamer.SetEnabled(false);
     rig.Settle();
@@ -195,6 +203,13 @@ TEST(TextureStreamer_StatesListEveryTexture) {
     Array<StreamedTextureState> none(failing);
     failing.FailOnAttempt(1);
     CHECK(rig.streamer.AppendStates(none).Error() == ErrorCode::OutOfMemory && none.IsEmpty());
+
+    // 이미 있던 것까지 셀 자리가 필요하다.
+    failing.DisableFailure();
+    REQUIRE(none.TryReserve(2));
+    REQUIRE(none.TryPushBack(StreamedTextureState{}));
+    failing.FailOnAttempt(1);
+    CHECK(rig.streamer.AppendStates(none).Error() == ErrorCode::OutOfMemory && none.Size() == 1);
 }
 
 // 계산하는 동안의 변경은 다음 계산이 본다. 지운 것의 요청은 버린다.
@@ -502,6 +517,16 @@ TEST(TextureStreamer_PlannedReadsFollowTheirUrgency) {
         CHECK(rig.mips.opened == 1);
         CHECK(rig.mips.source.lastPriority == (urgent ? Priority::Normal : Priority::Low));
     }
+
+    // 고정 목표는 mip 하나가 모자라도 급하다.
+    StreamerRig fixed;
+    StreamedTextureDesc desc = fixed.Describe(AssetOf(1), 11, 10);
+    desc.plan = streaming::residency_test::SquareTexture(11, 4, 4);
+    desc.fixedMips = 11;
+    fixed.Add(desc);
+    fixed.mips.source.lastPriority = Priority::Low;
+    fixed.Tick(2);
+    CHECK(fixed.mips.opened == 1 && fixed.mips.source.lastPriority == Priority::Normal);
 }
 
 // ---- 실패 ----

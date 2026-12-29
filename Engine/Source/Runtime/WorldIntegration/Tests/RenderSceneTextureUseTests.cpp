@@ -625,11 +625,20 @@ TEST(WorldIntegration_TextureUsesRetryAfterFailure) {
     CHECK(rig.recorded.Measures(SharedTexture, 20.0f));
     CHECK(rig.StaysQuiet());
 
+    // 자리만 바꾸다 실패해도 다음 프레임에 다시 적는다.
+    rig.recorded.failure = ErrorCode::OutOfMemory;
+    REQUIRE(rig.MoveTo(Vec3d(500.0, 0.0, 0.0)) && rig.Step());
+    CHECK(!rig.BoundsMatch<StaticMeshComponent>(rig.component));
+    rig.recorded.failure = ErrorCode::None;
+    REQUIRE(rig.Step());
+    CHECK(rig.BoundsMatch<StaticMeshComponent>(rig.component));
+    CHECK(rig.StaysQuiet());
+
     rig.recorded.failure = ErrorCode::ShuttingDown;
     REQUIRE(rig.SetScale(Vec3d(4.0, 4.0, 4.0)) && rig.Step());
     CHECK(rig.recorded.Measures(SharedTexture, 20.0f));
     (void)logs.Pump();
-    CHECK(warnings.textureUseErrors == 2);
+    CHECK(warnings.textureUseErrors == 3);
 }
 
 // 크기를 재지 않는 쓰임(데칼, 후처리 등)이 있는 동안에만 머티리얼을 그 종류로 하나 더 잡는다.

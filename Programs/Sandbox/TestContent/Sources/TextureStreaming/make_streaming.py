@@ -181,8 +181,14 @@ def texture_object(g, panel):
                  parameter(g, panel))
 
 
-def panel_color(g, panel):
+def panel_uv(g, panel):
+    """판의 UV다. 텍스처의 일부만 보이는 판은 가운데를 보아 네 칸이 모두 나오게 한다."""
     uv = g.uv(panel.tiling, panel.tiling)
+    return g.add_(uv, 0.5 - panel.tiling / 2) if panel.tiling < 1.0 else uv
+
+
+def panel_color(g, panel):
+    uv = panel_uv(g, panel)
     if panel.kind == "load":
         return g.custom("Load the largest mip", LOAD_HLSL, "Float3", Map=texture_object(g, panel),
                         UV=uv)
@@ -237,6 +243,15 @@ class Panel:
     def mips(self):
         return mip_count(*(SOURCES[self.source][i] for i in (0, 1, 3)))
 
+    def sampled_mip(self):
+        """필터가 읽는 가장 큰 mip의 번호다. 이 mip까지 상주하면 그림이 다 올라온 것과 같다."""
+        if self.kind.startswith("mip"):
+            return int(self.kind[3:])
+        if self.kind != "sample":
+            return 0
+        texels = max(SOURCES[self.source][:2]) * self.distance / (HALF_SCREEN * self.span)
+        return max(math.floor(math.log2(texels)), 0)
+
     def expected_mips(self, boost):
         """계획이 정해야 하는 mip 수다. 0이면 계획에 들지 않거나 식으로 정해지지 않는 것이다."""
         if self.kind != "sample" or self.name == "Uneven" or self.place in ("Hidden", "Masked"):
@@ -273,6 +288,9 @@ PANELS = [
     Panel("Mip5", "MipColors", 200.0, kind="mip5"),
     Panel("Gather", "MipColors", 800.0, kind="gather"),
     Panel("Load", "MipColors", 800.0, kind="load"),
+    # 배열과 3D도 정한 mip을 상주 mip으로 바꾸는지 본다. 기본 설정의 두 판이 보여야 하는 색이기도 하다.
+    Panel("ArrayMip1", "MipColorsArray", 800.0, texture_class="Texture2DArray", kind="mip1"),
+    Panel("VolumeMip1", "MipColorsVolume", 1600.0, texture_class="VolumeTexture", kind="mip1"),
     Panel("Masked", "MipMask", 200.0, place="Masked"),
     Panel("Hidden", "MipColors", 200.0, place="Hidden"),
 ]
@@ -377,7 +395,7 @@ def write_panels_header():
             y = (column - (COLUMNS - 1) / 2) * CELL * x / HALF_SCREEN
             z = ((ROWS - 1) / 2 - row) * CELL * x / HALF_SCREEN
         lines.append(f'    {{"{panel.name}", "{guid("asset", panel.texture)}", TextureStreamingPlace::{panel.place}, '
-                     f'{x!r}, {y!r}, {z!r}, {panel.size!r}, {panel.tilt!r}, {panel.mips()}, '
+                     f'{x!r}, {y!r}, {z!r}, {panel.size!r}, {panel.tilt!r}, {panel.mips()}, {panel.sampled_mip()}, '
                      f'{panel.expected_mips(1.0)}, {panel.expected_mips(2.0)}}},')
     lines += ["};", "// clang-format on", "", "} // namespace sandbox"]
     write_text(PANELS_HEADER, "\n".join(lines) + "\n")

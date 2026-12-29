@@ -34,6 +34,9 @@ struct TextureStreamingPanel {
     double tilt;
     // 전체 mip 수다.
     rocks::uint32 mips;
+    // 판이 읽는 가장 큰 mip의 번호다. 머티리얼이 mip을 정했으면 그 mip이다. 이 mip까지 상주하면
+    // 그림은 다 올라온 것과 같고, 모자라면 남은 가장 큰 mip의 색이 된다.
+    rocks::uint32 sampledMip;
     // render.texture_streaming.boost가 1일 때와 2일 때 계획이 정해야 하는 mip 수다. 0이면 표가
     // 값을 정하지 않는다: 계획에 들지 않거나 식으로 정해지지 않는 판이다.
     rocks::uint32 defaultMips;

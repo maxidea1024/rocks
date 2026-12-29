@@ -303,9 +303,10 @@ private:
 
         // 지켜보는 중인가다. 참이면 watchedWorlds_에 들어 있다. 아래는 참일 때만 뜻이 있다.
         bool watched = false;
-        // 쓰기 시작한 때의 changeSerial_이다. 이보다 앞선 계산은 그 크기를 모른다.
+        // 쓰기 시작한 때의 changeSerial_이다(그것을 볼 계산이 시작하기 전에 또 바뀌면 그때다).
+        // 이보다 앞선 계산은 그 크기를 모른다.
         uint64 serial = 0;
-        // 지켜보는 동안 또 새로 쓰기 시작했거나 등록이 바뀐 마지막 때다. 0이면 없다.
+        // 그 계산이 시작한 뒤에 또 새로 쓰기 시작했거나 등록이 바뀐 마지막 때다. 0이면 없다.
         uint64 nextSerial = 0;
         // 그때 있던 mip 수다.
         uint32 startMips = 0;
@@ -389,7 +390,7 @@ private:
     void SettleWatchedUsers() noexcept;
     static bool HasUses(const AssetRow& asset) noexcept;
     // World 하나가 에셋을 새로 쓰기 시작했거나, 쓰던 에셋의 등록이 바뀌었다. 다 올라올 때까지
-    // 지켜본다. 이미 지켜보는 중이면 그것이 끝난 뒤 한 번 더 본다.
+    // 지켜본다. 이미 지켜보는 중이고 그 계산이 시작했으면, 그것이 끝난 뒤 한 번 더 본다.
     void WatchWorld(uint32 assetWorld) noexcept;
     // 에셋의 등록이 바뀌었다. 그 에셋을 쓰는 모든 World가 지켜본다.
     void WatchAsset(uint32 asset) noexcept;

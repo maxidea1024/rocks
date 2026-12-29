@@ -279,9 +279,9 @@ void TextureStreamer::MakePrimary(StreamedTextureId texture) noexcept {
 }
 
 void TextureStreamer::InheritPlan(const TextureRow& previous, TextureRow& row) noexcept {
-    // mip 구성이 다르면 옛 판의 결정으로는 새 판에 몇 개가 필요한지 모른다.
-    if (previous.desc.plan.mipCount == row.desc.plan.mipCount &&
-        previous.desc.plan.residentTailMips == row.desc.plan.residentTailMips) {
+    // 전체 mip 수가 다르면 옛 판의 결정으로는 새 판에 몇 개가 필요한지 모른다. 꼬리의 길이는
+    // 달라도 된다: 새 판은 자기 꼬리보다 적게 갖고 있지 않다.
+    if (previous.desc.plan.mipCount == row.desc.plan.mipCount) {
         row.previousPlan = previous.planned ? previous.planHandle : previous.previousPlan;
     }
 }
@@ -657,8 +657,9 @@ bool TextureStreamer::InheritUses(uint32 first, uint32 previous) noexcept {
                 continue;
             }
 
-            // 종류가 바뀌면 필요한 크기도 바뀐다. 새로 쓰기 시작한 것처럼 다시 기다린다.
-            if (!known && row.kind == use.kind) {
+            // 종류가 바뀌면 필요한 크기도 바뀐다. 새로 쓰기 시작한 것처럼 다시 기다린다. 한
+            // 사용자가 같은 텍스처를 같은 종류로 여러 번 쓰면 기다린 결과는 모두 같다.
+            if (row.kind == use.kind) {
                 known = true;
                 use.settled = row.settled;
                 use.wantedMips = row.wantedMips;

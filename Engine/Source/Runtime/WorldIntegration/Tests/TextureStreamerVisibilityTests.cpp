@@ -20,6 +20,8 @@ constexpr uint32 AllMips = 11;
 constexpr uint32 TailMips = 4;
 // 이 배율이면 1 cm 앞의 물체가 모든 mip을 요구한다.
 constexpr float FullFactor = 1024.0f;
+// 절두체 평면을 이만큼 앞으로 밀면 1 cm 앞의 물체가 밖이다.
+constexpr double HiddenDistance = 100.0;
 
 // 텍스처 하나를 앞쪽 1 cm에 놓인 물체가 쓴다. 관찰 지점은 처음에 앞을 본다.
 struct VisibilityRig : StreamerRig {
@@ -463,20 +465,129 @@ TEST(TextureStreamer_WorldWaitEndsWithItsLastUser) {
     CHECK(rig.streamer.SettlingTextures() == 0);
 }
 
+// 프레임이 지나 숨은 것이 생긴 계산의 내림도, 어느 할당이 실패해도 끝내 한다.
+TEST(TextureStreamer_ShrinkOfATimedCycleIsRetried) {
+    bool finished = false;
+    for (uint64 attempt = 1; !finished && attempt < 100; ++attempt) {
+        SystemAllocator system;
+        test::NFailAllocator allocator(system);
+        StreamerRig rig(nullptr, allocator);
+        rig.Look(Front);
+        // 보이는 동안에는 앞의 텍스처가 먼저 자리를 갖는다. 둘이 모두 바라는 만큼 갖기에는 한 mip이
+        // 모자란다.
+        StreamedTextureDesc important = rig.Describe(AssetOf(1), AllMips, TailMips);
+        important.plan.highPriority = true;
+        const StreamedTextureId hidden = rig.Add(important);
+        rig.Use(AssetOf(1), 1.0, FullFactor);
+        rig.Settle();
+        const StreamedTextureId waiting = rig.Add(AssetOf(2), AllMips, TailMips);
+        rig.Use(AssetOf(2), -1.0, FullFactor);
+        rig.settings.poolBytes =
+            important.plan.BytesFor(AllMips) + important.plan.BytesFor(AllMips - 1);
+        rig.settings.marginBytes = 0;
+        rig.Configure();
+        rig.Look(Back);
+        // 아직 숨은 것으로 치지 않는다. 그때까지 할 일은 모두 끝났다.
+        rig.Tick(20);
+        REQUIRE(rig.streamer.ResidentMips(hidden) == AllMips);
+        REQUIRE(rig.streamer.ResidentMips(waiting) == AllMips - 1);
+        // 올림이 끝나면 어차피 다시 계산하므로 올림은 막아 둔다.
+        rig.mips.openError = ErrorCode::OutOfMemory;
+        allocator.FailOnAttempt(attempt);
+        rig.Tick(60);
+        finished = allocator.Attempts() < attempt;
+        allocator.DisableFailure();
+        rig.mips.openError = ErrorCode::None;
+        rig.Settle();
+        CHECK(rig.streamer.ResidentMips(hidden) == AllMips - 1);
+        CHECK(rig.streamer.ResidentMips(waiting) == AllMips);
+    }
+
+    CHECK(finished);
+}
+
+// 절두체의 방향은 그대로이고 거리만 바뀌어도 다시 계산한다.
+TEST(TextureStreamer_FrustumDistanceStartsACycle) {
+    VisibilityRig rig;
+    // 앞쪽 1 cm의 물체를 뺀다.
+    rig.view.frustum = streaming::residency_test::LooksToward(Front, HiddenDistance);
+    rig.Settle();
+    CHECK(rig.Plan().visibleMips == TailMips);
+    rig.Look(Front);
+    rig.Settle();
+    CHECK(rig.Plan().visibleMips == AllMips);
+}
+
+// 모든 mip이 필요한 사용자가 매 프레임 더 생겨도, 이미 그 요구를 본 계산으로 기다림이 끝난다.
+TEST(TextureStreamer_MoreWholeUsesDoNotRestartTheWait) {
+    for (const bool unmeasured : {false, true}) {
+        VisibilityRig rig(TextureUseKind::FullMips);
+        rig.streamer.SetMipBias(2);
+        rig.input.viewpoints = {};
+        const TextureUse whole = VisibilityRig::UseOf(TextureUseKind::FullMips);
+        for (uint32 tick = 0; tick < 40; ++tick) {
+            if (unmeasured) {
+                REQUIRE(rig.streamer.AddUnmeasuredUser(AssetOf(1)));
+            } else {
+                REQUIRE(rig.streamer.AddUser(OtherWorld, StreamerRig::At(1.0),
+                                             Span<const TextureUse>(&whole, 1)));
+            }
+
+            rig.Tick();
+            if (unmeasured) {
+                rig.streamer.RemoveUnmeasuredUser(AssetOf(1));
+            }
+        }
+
+        CHECK(rig.streamer.ResidentMips(rig.texture) == AllMips - 2);
+        CHECK(rig.streamer.SettlingTextures(MainWorld) == 0);
+    }
+}
+
 // 매 프레임 새 판이 와도 올라온 것이 있으면 번호가 바뀐다. 그림자 캐시가 다시 그리게 된다.
 TEST(TextureStreamer_NewVersionsEveryTickStillGetARevision) {
+    // 계산을 몇 프레임 뒤에 거두면 그사이 계획에 들지 못하고 바뀐 판이 여럿이다.
+    for (const uint32 framesPerUpdate : {1u, 3u}) {
+        StreamerRig rig;
+        rig.settings.framesPerUpdate = framesPerUpdate;
+        rig.Configure();
+        // 32 texel이면 mip 6개다. 새 판마다 이미 그만큼 있다.
+        StreamedTextureId current = rig.Add(AssetOf(1), AllMips, TailMips);
+        rig.Use(AssetOf(1), 1.0, 32.0f);
+        for (uint32 tick = 0; tick < 20; ++tick) {
+            StreamedTextureDesc next = rig.Describe(AssetOf(1), AllMips, 6);
+            next.plan = streaming::residency_test::SquareTexture(AllMips, TailMips, 4);
+            next.primary = false;
+            const StreamedTextureId version = rig.Add(next);
+            rig.streamer.MakePrimary(version);
+            rig.streamer.Remove(current);
+            current = version;
+            rig.Tick();
+        }
+
+        CHECK(rig.streamer.SettledRevisionOf(AssetOf(1)) != 0);
+    }
+}
+
+// 매 프레임 두 판을 번갈아 쓴다. 이미 시작한 계산이 본 판의 기다림은 새 판이 와도 끝난다.
+TEST(TextureStreamer_AlternatingVersionsStillGetARevision) {
     StreamerRig rig;
-    // 32 texel이면 mip 6개다. 새 판마다 이미 그만큼 있다.
-    StreamedTextureId current = rig.Add(AssetOf(1), AllMips, TailMips);
+    rig.Add(AssetOf(1), AllMips, TailMips);
+    StreamedTextureId versions[2];
+    for (StreamedTextureId& version : versions) {
+        StreamedTextureDesc desc = rig.Describe(AssetOf(1), AllMips, 6);
+        desc.plan = streaming::residency_test::SquareTexture(AllMips, TailMips, 4);
+        desc.primary = false;
+        version = rig.Add(desc);
+    }
+
+    // 두 판을 먼저 계획에 넣는다. 계획에 처음 들어가는 것도 변화라서, 쓰기 시작한 때와 계산이
+    // 시작한 때의 번호가 달라진다. 여기서는 둘이 같은 때를 본다.
+    rig.Settle();
+    // 32 texel이면 mip 6개다. 두 판에는 이미 그만큼 있다.
     rig.Use(AssetOf(1), 1.0, 32.0f);
     for (uint32 tick = 0; tick < 20; ++tick) {
-        StreamedTextureDesc next = rig.Describe(AssetOf(1), AllMips, 6);
-        next.plan = streaming::residency_test::SquareTexture(AllMips, TailMips, 4);
-        next.primary = false;
-        const StreamedTextureId version = rig.Add(next);
-        rig.streamer.MakePrimary(version);
-        rig.streamer.Remove(current);
-        current = version;
+        rig.streamer.MakePrimary(versions[tick % 2]);
         rig.Tick();
     }
 
@@ -541,4 +652,28 @@ TEST(TextureStreamer_BiasedFullMipsUseSettlesWithoutAView) {
     rig.Settle();
     CHECK(rig.streamer.ResidentMips(rig.texture) == AllMips - 2);
     CHECK(rig.streamer.SettlingTextures() == 0 && rig.streamer.SettlingTextures(MainWorld) == 0);
+}
+
+// 자리를 모르는 사용자가 모든 mip을 요구해도 같다. 재는 쓰임만 있는 World도 함께 끝난다.
+TEST(TextureStreamer_BiasedUnmeasuredUseSettlesWithoutAView) {
+    VisibilityRig rig;
+    REQUIRE(rig.streamer.AddUnmeasuredUser(AssetOf(1)));
+    rig.streamer.SetMipBias(2);
+    rig.input.viewpoints = {};
+    CHECK(rig.streamer.SettlingTextures(MainWorld) == 2);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(rig.texture) == AllMips - 2);
+    CHECK(rig.streamer.SettlingTextures() == 0 && rig.streamer.SettlingTextures(MainWorld) == 0);
+}
+
+// 다른 World의 물체 때문에 모든 mip이 올라오면, 보는 view가 없는 World도 더 기다릴 것이 없다.
+TEST(TextureStreamer_FullTextureSettlesWithoutAView) {
+    VisibilityRig rig;
+    rig.Use(AssetOf(1), 1.0, FullFactor, OtherWorld);
+    rig.view.world = OtherWorld;
+    CHECK(rig.streamer.SettlingTextures(MainWorld) == 1);
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(rig.texture) == AllMips);
+    CHECK(rig.streamer.SettlingTextures(OtherWorld) == 0);
+    CHECK(rig.streamer.SettlingTextures(MainWorld) == 0);
 }
