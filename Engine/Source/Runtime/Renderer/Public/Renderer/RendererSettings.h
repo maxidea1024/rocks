@@ -58,6 +58,8 @@
 // - render.fsr.sharpness(실행 중 변경, 0–1, 기본 0): FSR RCAS 세기다(50.6절 UP2d — UE
 //   r.FidelityFX.FSR3.Sharpness). 0이면 RCAS를 끄고 사슬 tone map sharpen만 둔다. 호스트가
 //   PostSettings::upscalerSharpness에 준다.
+// - render.dlss.model(실행 중 변경, 0–3, 기본 0): DLSS의 모델이다(50.8a절 — 0 SDK가 정함, 1 K, 2 L,
+//   3 M). 호스트가 PostSettings::dlssModel에 준다.
 // - render.post_processing.propagate_alpha(실행 중 변경, 0·1, 기본 0): 장면 색 알파(배경 보임)를
 //   TAA·tone map·FXAA·upscale을 거쳐 출력 알파로 넘긴다(46.4절 HO1 — UE
 //   r.PostProcessing.PropagateAlpha). 0이면 출력 알파는 1이다. 호스트가
@@ -311,6 +313,9 @@ ROCKS_RENDERER_API UpscalerQualityMode UpscalerQualitySetting() noexcept;
 
 // 설정 render.fsr.sharpness 값이다(0–1, 등록 전이면 기본값 0 — 끔).
 ROCKS_RENDERER_API float FsrSharpnessSetting() noexcept;
+
+// 설정 render.dlss.model 값이다(등록 전이면 기본값 Auto).
+ROCKS_RENDERER_API DlssModel DlssModelSetting() noexcept;
 
 // 설정 render.post_processing.propagate_alpha 값이다(등록 전이면 기본값 — 끔, 46.4절 HO1). 호스트가
 // PostSettings::propagateAlpha에 준다.

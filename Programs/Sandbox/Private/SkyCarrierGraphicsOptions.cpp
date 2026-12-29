@@ -136,10 +136,17 @@ constexpr Choice AntiAliasing[] = {
     {"TSR", "render.anti_aliasing.method=4 render.temporal_upscaler=0"},
     {"NVIDIA DLAA",
      "render.anti_aliasing.method=4 render.temporal_upscaler=2 render.upscaler_quality=1"},
-    {"AMD FSR Native",
-     "render.anti_aliasing.method=4 render.temporal_upscaler=1 render.upscaler_quality=1"},
-    {"Intel XeSS Native",
-     "render.anti_aliasing.method=4 render.temporal_upscaler=3 render.upscaler_quality=1"}};
+    {"AMD FSR Native AA",
+     "render.anti_aliasing.method=4 render.temporal_upscaler=1 render.upscaler_quality=1", "", "",
+     "AMD FSR Native"},
+    {"Intel XeSS Native AA",
+     "render.anti_aliasing.method=4 render.temporal_upscaler=3 render.upscaler_quality=1", "", "",
+     "Intel XeSS Native"}};
+// 글자는 NVIDIA가 붙인 모델의 이름이다. L과 M은 RTX 20·30에서 부담이 크다.
+constexpr Choice DlssModels[] = {{"Auto (Recommended)", "render.dlss.model=0"},
+                                 {"DLSS 4 (K)", "render.dlss.model=1"},
+                                 {"DLSS 4.5 (M)", "render.dlss.model=3"},
+                                 {"DLSS 4.5 (L)", "render.dlss.model=2"}};
 constexpr Choice SmaaQualities[] = {{"Low", "render.smaa.quality=0"},
                                     {"Medium", "render.smaa.quality=1"},
                                     {"High", "render.smaa.quality=2"},
@@ -432,6 +439,8 @@ constexpr Option Options[] = {
      "render.temporal_upscaler=1"},
     {Tab::Scaling, "Anti-Aliasing", "Smooths edges at full resolution. An upscaler brings its own.",
      AntiAliasing, "window.upscaling=0"},
+    {Tab::Scaling, "DLSS Model", "DLSS 4.5 models are slower on GeForce RTX 20 and 30 cards.",
+     DlssModels, "render.temporal_upscaler=2"},
     {Tab::Scaling, "SMAA Quality", "Smoothness of SMAA.", SmaaQualities,
      "window.upscaling=0 render.anti_aliasing.method=5"},
     {Tab::Scaling, "TSR Quality", "Ultra and above keep the history at twice the resolution.",

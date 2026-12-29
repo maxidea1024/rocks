@@ -891,6 +891,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.post.temporalUpscaler = upscaler;
     out.post.upscalerQuality = quality;
     out.post.upscalerSharpness = upscalerSharpness;
+    out.post.dlssModel = render::DlssModelSetting();
     // 출력 알파 전파는 설정 render.post_processing.propagate_alpha다(46.4절 HO1).
     out.post.propagateAlpha = render::PropagateAlphaSetting();
     // Subsurface 투과 기준 거리는 설정

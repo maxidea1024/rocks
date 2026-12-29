@@ -311,6 +311,9 @@ public:
     // 업스케일러 method(render::TemporalUpscalerMethod의 값 1–4)를 쓸 수 있는가다. lane 시작이
     // 정한다: 그 전에는 Missing이다. 아무 스레드에서나 부른다.
     ScreenUpscalerSupport UpscalerSupport(uint32 method) const noexcept;
+    // 그 업스케일러의 버전이다. 모르거나 없으면 모두 0이다. 정하는 때와 스레드 규칙은
+    // UpscalerSupport와 같다.
+    render::UpscalerVersion UpscalerVersionOf(uint32 method) const noexcept;
     // 기능 feature를 이 실행에서 쓸 수 있는가다. 정하는 때와 스레드 규칙은 UpscalerSupport와 같다.
     bool Supports(ScreenFeature feature) const noexcept;
 
@@ -480,6 +483,8 @@ private:
     // Renderer 장면 도우미(RS0b4d)다. 열지 못하면 장면 packet을 무시하고 내장 장면을 그린다.
     // 업스케일러마다 두 비트(등록됨, 지원함)다. lane 시작이 쓰고 게임 lane이 읽는다.
     platform::Atomic<uint32> upscalerSupport_{0};
+    // upscalerSupport_보다 먼저 쓰고 나중에 읽는다.
+    render::UpscalerVersion upscalerVersions_[render::TemporalUpscalerMethodCount];
     // ScreenFeature마다 한 비트다. 위와 같은 규칙이다.
     platform::Atomic<uint32> features_{0};
     WorkerScheduler scheduler_;

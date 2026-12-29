@@ -149,6 +149,16 @@ enum class UpscalerQualityMode : uint8 {
     UltraPerformance = 5
 };
 
+// DLSS Super Resolution의 모델이다(Docs/Design/Renderer 50.8a절). 글자는 NVIDIA가 붙인 preset
+// 이름이다. K는 DLSS 4, L과 M은 DLSS 4.5의 모델이다.
+enum class DlssModel : uint8 {
+    // SDK가 품질 모드마다 정한다.
+    Auto = 0,
+    K = 1,
+    L = 2,
+    M = 3
+};
+
 // 화면 AO 방식이다(UE r.AmbientOcclusion.Method — Docs/Design/Renderer 30.4절 RS7c).
 enum class AmbientOcclusionMethod : uint8 {
     // SSAO(UE 0 — 기본)다.
@@ -295,6 +305,9 @@ struct PostSettings {
     // r.FidelityFX.FSR3.Sharpness 기본 0)다. 호스트는 CVar render.fsr.sharpness를 준다. 사슬 tone
     // map sharpen(sharpen)과 따로다.
     float upscalerSharpness = 0.0f;
+    // DLSS의 모델이다(50.8a절). 업스케일러가 Dlss일 때만 뜻이 있다. 호스트는 CVar
+    // render.dlss.model을 준다.
+    DlssModel dlssModel = DlssModel::Auto;
     // 장면 색 알파(배경 보임 — 불투명 0, 빈 곳 1)를 TAA·tone map·FXAA·upscale을 거쳐 출력 알파로
     // 넘기는가다(Docs/Design/Renderer 46.4절 HO1 — UE r.PostProcessing.PropagateAlpha). 거짓이면
     // 출력 알파는 1이다. 호스트는 CVar render.post_processing.propagate_alpha를 준다.

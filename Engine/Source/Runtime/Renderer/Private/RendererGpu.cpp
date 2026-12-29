@@ -19156,6 +19156,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        static_cast<float>(view.view.tanHalfFov[1]));
                 // RCAS 세기와 반투명 앞 장면 색(50.6절 UP2d)이다.
                 post.upscalerSharpness = math::Clamp(view.view.post.upscalerSharpness, 0.0f, 1.0f);
+                post.dlssModel = view.view.post.dlssModel;
                 post.preTranslucencyColor = output.preTranslucencyColor;
                 post.separateTranslucency = defersAfterDof ? afterDofColor : GraphTexture{};
                 // 왜곡하지 않는 프레임에도 준다(앞 프레임의 이력이 왜곡됐을 수 있다).

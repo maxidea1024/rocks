@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Result.h>
 #include <RenderData/PostSettings.h>
+#include <Renderer/UpscalerVersion.h>
 
 // 외부 temporal 업스케일러 고르기다(Docs/Design/Renderer 50.5절 UP1 — D1·D2). view의
 // PostSettings와 장치에서의 쓸 수 있음으로 이번 프레임 방식을 정하고, 품질 모드의 화면 비율을
@@ -46,6 +47,7 @@ struct TemporalUpscalerAvailabilityEntry {
     bool needsPreTranslucencyColor = false;
     bool composesSeparateTranslucency = false;
     bool distortsLens = false;
+    UpscalerVersion version;
 };
 
 // 방식마다의 쓸 수 있음이다(Builtin 칸은 쓰지 않는다).

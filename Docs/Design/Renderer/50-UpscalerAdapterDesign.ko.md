@@ -170,6 +170,21 @@ FFX 원문을 읽고 정한 것이다(FFX/upscalers/fsr3 — `internal/ffx_fsr3u
    - **run 결과(개정 517, 2026-12-20).** (1) Vulkan: XeSS가 요구 API 1.3을 알리고(Rocks 장치는 1.1) device 확장 질의도 실패(XeSS 결과 −1000)했는데 provider가 기능 사슬을 고쳐 GTX 1060 `vkCreateDevice`가 `VK_ERROR_FEATURE_NOT_PRESENT`로 실패했다 — Vulkan 장치 자체가 안 열렸다. 고침: XeSS 요구 API 판이 Rocks 판(1.1)보다 높으면 provider는 instance·device 확장을 내지 않고 Warning("XeSS is unsupported on Vulkan"), 기능 사슬은 직전 device 확장 질의가 성공했을 때만 고친다. 그래서 1.1 장치의 XeSS Vulkan은 `Unsupported`다(Rocks Vulkan 1.3 장치는 후속). 어댑터는 Vulkan이면 provider의 `VulkanDeviceReady`(장치 생성 때 XeSS가 기능 사슬을 고쳤다)가 참일 때만 지원이다 — 시험 context는 확장 없이도 만들어져 판정이 되지 않는다. (3) D3D12·Vulkan XeSS 평가가 외부 기록 열기에서 WrongContext였다: 창 프레임의 compute pass는 앞 raster 기록에 이어 써 attachment가 묶여 있다 — 50.7절 `BeginNativeCommands` 규칙을 고쳤다. (2) D3D12 FSR: 누적·mask 작업 텍스처(`R8Unorm`)가 clear 도우미 storage 형식 표에 없어 매 프레임 "could not clear its history or work textures (Unsupported)"였다 — EngineShaders 개정 13으로 r8 형식을 더했다. (4) graphics self-test가 끝에서 Fatal이었다: Sandbox `MakeRendererDesc`가 HO2의 boot 설정을 스냅샷 바인딩 없는 스레드에서 읽었다 — 기본값으로 되돌리고 RS-T6 목록에 더했다(46장). (5) 그 뒤 cooked textures 구간이 장치마다 80개 실패였다: TestContent 텍스처가 41개라 프레임 82개가 Sandbox capture 자리 64를 넘어 뒤 텍스처의 작은 mip 검사가 자리 0과 비교됐다 — 자리를 128로 늘리고 넘치면 이름 있는 실패 하나로 알린다. (6) 정책 검사: 두 플러그인의 구현을 `Private/Win64/`로 옮겼다(진입 `*UpscalerModule.cpp`만 `Private/` — D3D12Graphics와 같은 배치, 플랫폼 경계 규칙이 플러그인 모듈의 `Private/<플랫폼>/`도 native backend로 본다). NGX 헤더는 Windows 헤더 쌍 안에 두고 그 경고 억제는 `NvidiaDlssApi.h` 한 자리만 정책 예외다. redist·헤더·import 라이브러리만 가진 vendor SDK는 셰이더 도구 binary가 아니고(ShaderSystem 개정 87), XeSS의 `libxess.dll` 절대 경로 열기는 허용 목록에 있다. 플러그인을 거쳐서만 닿는 SDK 모듈은 쿠커 모듈 집합 대상이 아니다(BuildTargets 개정 47).
 7. **시험(UP4 단위).** Vulkan 기능 요청(4a), XeSS 비율 표(손 계산 다섯 — 1, 1/1.7, 1/2, 1/2.3, 1/3)·가장 가까운 모드(XeSS 행), ThirdParty manifest 해석(헤더·재배포·고지만 — link 없음도 받는다).
 
+### 50.8a 업스케일러의 버전과 DLSS 모델(개정 912)
+
+옵션창이 지금 쓰는 업스케일러의 버전을 보이고, DLSS의 모델을 고르게 한다(2026-12-28 사용자 승인).
+
+1. **버전.** `UpscalerCaps::version`(`UpscalerVersion{major, minor, patch}`, 모두 0이면 모름)을 더하고 등록이 `TemporalUpscalerAvailabilityEntry::version`에 옮긴다. 등록 로그에도 적는다. 상수로 적지 않고 실제로 쓸 것에서 읽는다.
+   - FSR: 엔진이 소스로 싣는 FFX 업스케일러의 버전이다(`FsrUpscalerVersion` 3.1.6 — 50.1절). 라이브러리가 따로 없으므로 이것만 상수다. 반입을 갱신하면 함께 고친다.
+   - XeSS: `xessGetVersion`이다.
+   - DLSS: NGX에는 묻는 함수가 없어 기능 경로(실행 파일 폴더)에 있는 `nvngx_dlss.dll`의 파일 버전을 읽는다(SDK 310.9.16이면 310.9.16). 드라이버나 NVIDIA 앱이 더 새 DLL로 바꿔 돌리면 그것은 알 수 없다. 읽지 못하면 0이고 Warning을 남긴다. DLSS를 쓸 수 있는지와는 상관없다.
+2. **DLSS 모델.** `DlssModel` — `Auto` 0, `K` 1, `L` 2, `M` 3. `PostSettings::dlssModel`(기본 `Auto`)과 CVar `render.dlss.model`(실행 중 변경, 0–3, 기본 0)이다. 호스트가 view에 주고, 사슬이 `UpscaleInputs::dlssModel`로 넘긴다. 다른 업스케일러는 읽지 않는다. SDK가 쓰지 말라고 한 preset(E–J, N, O)은 내놓지 않는다.
+   - 어댑터는 feature를 만들기 전에 품질 모드 다섯 개의 `NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_*`에 같은 preset을 넣는다. NGX parameter 객체가 값을 간직하므로 `Auto`도 매번 넣는다(`..._Preset_Default` 0).
+   - `Auto`는 SDK의 기본값이다. 310.9.16은 DLAA·Quality·Balanced에 K, Performance에 M, Ultra Performance에 L을 쓴다(`nvsdk_ngx_defs.h`).
+   - 모델은 context key에 든다. 바꾸면 옛 feature를 놓고 새로 만들며 이력을 버린다(품질이 바뀔 때와 같다).
+   - 엔진의 기본값을 M이나 L로 고정하지 않는다. RTX 20·30은 두 모델이 쓰는 FP8을 하드웨어로 돌리지 못해 부담이 크다.
+3. **시험.** `PostSettings`·CVar 기본값과 범위, 등록이 버전을 옮기는 것, FSR caps의 버전. preset 전달과 DLL 버전은 RTX 장치의 로그로 사람이 확인한다: feature를 만들 때 품질과 모델을 Info로 남긴다.
+
 ### 50.9 UP5 계획: DLSS Ray Reconstruction(개정 802)
 
 아직 구현하지 않는다. `RayScene`(계획 14.4절) 위의 RT 반사·GI가 들어온 뒤에 시작한다(2026-12-26 사용자 승인). 이 절은 RT 설계가 미리 비워 둘 자리를 정한다. RT를 다 만든 뒤에 붙이면 디노이저 앞뒤를 다시 갈라야 하기 때문이다.
