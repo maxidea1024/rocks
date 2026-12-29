@@ -340,20 +340,29 @@ struct LedgeScene {
 
     HitResult Trace(const Vec3d& start, const Vec3d& delta, const CollisionShape& shape,
                     const Quatd& rotation = Quatd::Identity(), bool requested = true) noexcept {
+        HitResult hit;
+        CHECK(TryTrace(start, delta, shape, hit, rotation, requested));
+        return hit;
+    }
+
+    // 맞지 않으면 거짓이다.
+    bool TryTrace(const Vec3d& start, const Vec3d& delta, const CollisionShape& shape,
+                  HitResult& hit, const Quatd& rotation = Quatd::Identity(),
+                  bool requested = true) noexcept {
         QueryParams params;
         params.traceComplex = true;
         params.returnFaceIndex = requested;
         params.returnPhysicalMaterial = requested;
         const Vec3d from = ToWorld(start);
         const Vec3d to = ToWorld(start + delta);
-        HitResult hit;
+        hit = HitResult{};
         hit.faceIndex = MissedFace;
         auto traced = scene->TraceShape(
             from, to, rotation, shape,
             QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)),
             params, TraceMode::First, &hit, nullptr);
-        CHECK(traced && traced.Value());
-        return hit;
+        CHECK(traced);
+        return traced && traced.Value();
     }
 
     // 모든 hit를 모은다.
@@ -878,7 +887,8 @@ TEST(PhysicsSweepFace_CenteredOnSurface) {
 }
 
 // 평평한 바닥의 이음매에 걸친 채 파묻힌 형상은 All에서도 바닥 밖으로만 밀린다. 이음매 너머의
-// 삼각형은 옆으로 미는 길이 더 짧지만, 그 접촉점은 더 깊이 겹친 삼각형 위에 있다.
+// 삼각형은 옆으로 미는 길이 더 짧지만, 그 접촉점은 더 깊이 겹친 삼각형 위에 있다. heightfield는
+// 법선이 삼각형의 것으로 바뀌어도 변으로 닿은 것을 알아본다.
 TEST(PhysicsSweepFace_AllIgnoresSeams) {
     constexpr double Depth = 3.0;
     constexpr double DepthTolerance = 0.02;
@@ -896,21 +906,32 @@ TEST(PhysicsSweepFace_AllIgnoresSeams) {
         {box, Vec3d(Overlap - ProbeRadius, y, ProbeRadius - Depth)},
         {round, Vec3d(-0.25 * ProbeRadius, y, ProbeHalfHeight - Depth)},
         {CollisionShape::Sphere(ProbeRadius), Vec3d(-0.25 * ProbeRadius, y, ProbeRadius - Depth)}};
-    LedgeScene scene;
-    REQUIRE(scene.scene);
-    BodyShapeElement ground[] = {
-        BodyShapeElement::DeformableTriangleMesh(MakeGentleRidge(0.0, false))};
-    ground[0].doubleSided = true;
-    REQUIRE(scene.Add(ground));
-    for (const SeamCase& seam : cases) {
-        for (const Vec3d& delta : {Vec3d(0.0, 0.0, SweepReach), Forward * SweepReach,
-                                   Down * SweepReach, Vec3d::Zero()}) {
-            const Array<HitResult> hits = scene.TraceAll(seam.start, delta, seam.shape);
-            REQUIRE(!hits.IsEmpty());
-            for (const HitResult& hit : hits) {
-                CHECK(hit.startPenetrating);
-                CHECK(scene.Faces(hit.normal, Vec3d(0.0, 0.0, 1.0)));
-                CHECK(math::Abs(hit.penetrationDepth - Depth) <= DepthTolerance);
+    for (const bool heightfield : {false, true}) {
+        if (heightfield && !LedgeRuntimeShapes) {
+            continue;
+        }
+
+        LedgeScene scene;
+        REQUIRE(scene.scene);
+        BodyShapeElement ground[] = {
+            heightfield ? BodyShapeElement::Heightfield(MakeFlatField())
+                        : BodyShapeElement::DeformableTriangleMesh(MakeGentleRidge(0.0, false))};
+        ground[0].doubleSided = true;
+        REQUIRE(scene.Add(ground));
+        // heightfield의 이음매는 x = LedgeDrop이다.
+        const Vec3d seamOrigin =
+            heightfield ? Vec3d(LedgeDrop, 0.5 * LedgeDrop, 0.0) : Vec3d::Zero();
+        for (const SeamCase& seam : cases) {
+            for (const Vec3d& delta : {Vec3d(0.0, 0.0, SweepReach), Forward * SweepReach,
+                                       Down * SweepReach, Vec3d::Zero()}) {
+                const Array<HitResult> hits =
+                    scene.TraceAll(seamOrigin + seam.start, delta, seam.shape);
+                REQUIRE(!hits.IsEmpty());
+                for (const HitResult& hit : hits) {
+                    CHECK(hit.startPenetrating);
+                    CHECK(scene.Faces(hit.normal, Vec3d(0.0, 0.0, 1.0)));
+                    CHECK(math::Abs(hit.penetrationDepth - Depth) <= DepthTolerance);
+                }
             }
         }
     }
@@ -1081,6 +1102,18 @@ TEST(PhysicsSweepFace_AllGentleClimb) {
     CHECK(math::Abs(last.location.x + ProbeRadius - lines[2].x) <= PointTolerance);
 }
 
+// 시작 겹침이 아닌 첫 hit다(없으면 nullptr). ObjectTypes의 All은 첫 막음에서 자르지 않으므로 그
+// 뒤의 hit도 들어 있다.
+const HitResult* FirstStop(const Array<HitResult>& hits) noexcept {
+    for (const HitResult& hit : hits) {
+        if (!hit.startPenetrating) {
+            return &hit;
+        }
+    }
+
+    return nullptr;
+}
+
 // 낮고 넓은 턱도 5도 이상 솟으면 막는다. 삼각형이 옆으로 길어도 기울기는 면의 것으로 본다. 바닥
 // 높이까지만 도로 올라오는 얕은 홈은 막지 않는다.
 TEST(PhysicsSweepFace_AllLowCurbAndDip) {
@@ -1105,11 +1138,10 @@ TEST(PhysicsSweepFace_AllLowCurbAndDip) {
         ground[0].doubleSided = true;
         REQUIRE(scene.Add(ground));
         const Array<HitResult> hits = scene.TraceAll(start, delta, box);
-        REQUIRE(!hits.IsEmpty());
-        const HitResult& last = hits[hits.Size() - 1];
-        CHECK(!last.startPenetrating);
-        CHECK(last.normal.x < 0.0);
-        CHECK(math::Abs(last.location.x + ProbeRadius) <= PointTolerance);
+        const HitResult* const stop = FirstStop(hits);
+        REQUIRE(stop != nullptr);
+        CHECK(stop->normal.x < 0.0);
+        CHECK(math::Abs(stop->location.x + ProbeRadius) <= PointTolerance);
     }
 
     // 바닥에서 파인 홈과, 4도로 완만하게 올랐다가 20도로 내려가는 언덕이다. 좁은 띠에서는 언덕의
@@ -1157,15 +1189,16 @@ TEST(PhysicsSweepFace_AllSteepeningFan) {
     const Array<HitResult> hits =
         scene.TraceAll(Vec3d(-160.0, -40.0, ProbeRadius - FloorDepth), Vec3d(250.0, 0.0, 2.5),
                        CollisionShape::Box(Vec3d(ProbeRadius, ProbeRadius, ProbeRadius)));
-    REQUIRE(!hits.IsEmpty());
-    const HitResult& last = hits[hits.Size() - 1];
-    CHECK(!last.startPenetrating);
-    CHECK(last.normal.x < 0.0);
-    const double front = last.location.x + ProbeRadius;
+    const HitResult* const stop = FirstStop(hits);
+    REQUIRE(stop != nullptr);
+    CHECK(stop->normal.x < 0.0);
+    const double front = stop->location.x + ProbeRadius;
     CHECK(front > 0.0 && front < FirstSteepReach);
 }
 
-// 촘촘한 바닥에 놓인 상자는 닿은 삼각형이 많다. 모든 hit의 법선이 바닥의 것이다.
+// 촘촘한 바닥에 놓인 상자는 닿은 삼각형이 많다. 시작한 자리에서 닿은 hit의 법선이 모두 바닥의
+// 것이다. 간격이 있으면 떠나거나 나란한 이동은 맞지 않을 수 있다. 바닥과 한 평면에서 나란히 가면
+// Jolt가 앞쪽 삼각형에 옆을 보는 hit를 더 내기도 한다(4.5.3절의 한계).
 TEST(PhysicsSweepFace_AllTouchingDenseFloor) {
     constexpr uint32 Cells = 24;
     constexpr double CellSize = 5.0;
@@ -1185,16 +1218,19 @@ TEST(PhysicsSweepFace_AllTouchingDenseFloor) {
             const Array<HitResult> hits =
                 scene.TraceAll(start, direction * ProbeRadius,
                                CollisionShape::Box(Vec3d(ProbeRadius, ProbeRadius, ProbeRadius)));
-            REQUIRE(!hits.IsEmpty());
+            const bool along = direction.z == 0.0;
+            CHECK(!hits.IsEmpty() || (gap > 0.0 && direction.z >= 0.0));
+            CHECK(hits.IsEmpty() || hits[0].time <= LedgeTolerance);
             for (const HitResult& hit : hits) {
-                CHECK((hit.normal - up).Length() <= TouchNormalTolerance);
+                CHECK((along && hit.time > LedgeTolerance) ||
+                      (hit.normal - up).Length() <= TouchNormalTolerance);
             }
         }
     }
 }
 
 // 닿기만 한 채 시작한 상자의 법선은 닿은 면의 것이다. Jolt cast는 이때 sweep을 마주 보는 방향을
-// 돌려준다. 볼록·메시·heightfield가 같다.
+// 돌려준다. 볼록·메시·heightfield가 같다. 간격이 있으면 떠나거나 나란한 이동은 맞지 않을 수 있다.
 TEST(PhysicsSweepFace_TouchingBoxNormal) {
     const Vec3d up(0.0, 0.0, 1.0);
     const CollisionShape box = CollisionShape::Box(Vec3d(ProbeRadius, ProbeRadius, ProbeRadius));
@@ -1223,7 +1259,12 @@ TEST(PhysicsSweepFace_TouchingBoxNormal) {
         for (const double gap : Gaps) {
             const Vec3d start(0.5 * LedgeDrop, 0.3 * LedgeDrop, ProbeRadius + gap);
             for (const Vec3d& direction : {up, Forward, Down}) {
-                const HitResult hit = scene.Trace(start, direction * SweepReach, box);
+                HitResult hit;
+                if (!scene.TryTrace(start, direction * SweepReach, box, hit)) {
+                    CHECK(gap > 0.0 && direction.z >= 0.0);
+                    continue;
+                }
+
                 CHECK(hit.time <= LedgeTolerance);
                 CHECK((hit.normal - up).Length() <= TouchNormalTolerance);
                 CHECK(hit.penetrationDepth <= PointTolerance);
