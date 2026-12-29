@@ -138,7 +138,9 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, FontHinting hinting,
 
     if (hbFont == nullptr) {
         hbFont = hb_ft_font_create_referenced(face);
-        if (hbFont == nullptr) {
+        // HarfBuzz는 할당에 실패하면 null이 아니라 빈 글꼴을 준다. 두면 모든 글리프가 틀린다.
+        if (hbFont == nullptr || hbFont == hb_font_get_empty()) {
+            hbFont = nullptr;
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -177,6 +179,11 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, FontHinting hinting,
                                       FeatureGlobalEnd};
     hb_shape(hbFont, buffer, request.disableLigatures ? &noLigatures : nullptr,
              request.disableLigatures ? 1u : 0u);
+    if (!hb_buffer_allocation_successful(buffer)) {
+        hb_buffer_destroy(buffer);
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     unsigned int count = 0;
     const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos(buffer, &count);
     const hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer, &count);

@@ -5,6 +5,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Memory.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 
@@ -43,6 +44,8 @@ constexpr FontCase FontCases[] = {
     {"Engine/Source/ThirdParty/TestFontGenerated/generated-2026-11-24/NotoColorEmoji-U1F600.ttf", 0,
      "\xF0\x9F\x98\x80", false, 0x1F600},
     {"Engine/Source/ThirdParty/TestFontGenerated/generated-2026-11-24/Roboto-Regular.woff", 0,
+     "AV office", false, 'g'},
+    {"Engine/Source/ThirdParty/TestFontGenerated/generated-2026-11-24/Roboto-Regular.woff2", 0,
      "AV office", false, 'g'},
 };
 
@@ -311,6 +314,85 @@ TEST(TextLayoutBackend_StreamedFacesSurviveEveryReadFailure) {
     }
 }
 
+// 하위 face 수를 세다가 읽지 못하면 소스의 오류다. 어느 읽기가 실패해도 형식 오류로 바뀌지 않는다.
+TEST(TextLayoutBackend_CountingSubFacesReportsReadFailures) {
+    for (const FontCase& font : FontCases) {
+        Scene scene(font);
+        REQUIRE(scene.MakeBaseline());
+        FontSourceLog clean{.blockBytes = SmallBlock};
+        auto data = scene.Stream(clean, SmallCache);
+        REQUIRE(data && scene.backend->CountSubFaces(*data));
+        REQUIRE(clean.reads > 0);
+        bool sound = true;
+        for (uint64 failAt = 1; failAt <= clean.reads; ++failAt) {
+            FontSourceLog log{.blockBytes = SmallBlock, .failFrom = failAt};
+            auto failing = scene.Stream(log, SmallCache);
+            REQUIRE(failing);
+            sound = sound && scene.backend->CountSubFaces(*failing).Error() == ErrorCode::IoError &&
+                    scene.backend->CountSubFaces(*failing);
+        }
+
+        CHECK(sound);
+    }
+}
+
+// 스트림 자료 하나를 face 둘이 번갈아 써도 서로의 결과와 오류가 섞이지 않는다.
+TEST(TextLayoutBackend_FacesShareAFontStream) {
+    Scene scene(FontCases[0]);
+    REQUIRE(scene.MakeBaseline());
+    FontSourceLog log{.blockBytes = SmallBlock};
+    auto data = scene.Stream(log, 1);
+    REQUIRE(data);
+    auto first = scene.Open(data);
+    auto second = scene.Open(data);
+    REQUIRE(first && second);
+    for (usize step = 0; step < StepCount; ++step) {
+        CHECK((scene.Step(*first.Value(), step, scene.glyph) == scene.baseline[step]));
+        CHECK((scene.Step(*second.Value(), step, scene.glyph) == scene.baseline[step]));
+    }
+
+    // 한 face가 잃어도 자료는 남아 다른 face가 계속 읽는다.
+    log.failFrom = log.reads + 1;
+    CHECK((scene.Step(*first.Value(), 4, scene.glyph) == Outcome{ErrorCode::IoError}));
+    CHECK(first.Value()->Failure() == ErrorCode::IoError);
+    CHECK((scene.Step(*second.Value(), 4, scene.glyph) == scene.baseline[4]));
+    CHECK(second.Value()->Failure() == ErrorCode::None);
+}
+
+// 글꼴 라이브러리의 메모리 부족은 형식 오류로 바뀌지 않고, 메모리가 돌아오면 같은 face가 다시 된다.
+TEST(TextLayoutBackend_FontMemoryShortageIsRetryable) {
+    for (const FontCase& font : FontCases) {
+        Scene scene(font);
+        REQUIRE(scene.MakeBaseline());
+        test::NFailAllocator failing(scene.allocator);
+        auto backend = text::CreateTextBackend({.allocator = &failing});
+        auto data = text::FontFaceData::TryCreate(scene.allocator, scene.bytes.View());
+        REQUIRE(backend && data);
+        const text::FontFaceDesc desc{.data = data.Value(), .subFaceIndex = font.subFace};
+        failing.FailOnAttempt(0);
+        REQUIRE(backend.Value()->OpenFace(desc));
+        const uint64 attempts = failing.Attempts();
+        bool sound = attempts > 0;
+        for (uint64 attempt = 1; attempt <= attempts; ++attempt) {
+            failing.FailFromAttempt(attempt);
+            auto opened = backend.Value()->OpenFace(desc);
+            sound = sound && (opened || opened.Error() == ErrorCode::OutOfMemory);
+        }
+
+        CHECK(sound);
+        failing.DisableFailure();
+        auto face = backend.Value()->OpenFace(desc);
+        REQUIRE(face);
+        // 처음 쓰는 크기라 hinting 문맥과 글리프 버퍼를 새로 잡는다.
+        failing.FailFromAttempt(1);
+        const Outcome starved = scene.Rasterize(*face.Value(), scene.glyph, 0.0f);
+        CHECK((starved == Outcome{ErrorCode::OutOfMemory}));
+        CHECK(face.Value()->Failure() == ErrorCode::None);
+        failing.DisableFailure();
+        CHECK((scene.Rasterize(*face.Value(), scene.glyph, 0.0f) == scene.baseline[6]));
+    }
+}
+
 // 닫은 스트림의 face는 모든 호출이 ShuttingDown이고 잃은 것으로 치지 않는다. 원본이 없는 자료는
 // Unsupported다.
 TEST(TextLayoutBackend_ClosedAndAbsentFontDataFail) {
@@ -393,7 +475,9 @@ TEST(TextLayoutBackend_StreamCacheBoundsTheReads) {
     REQUIRE(hanFace);
     const uint64 opened = hanLog.reads;
     CHECK(rasterAll(fallback, *hanFace.Value(), HanFirst, HanCount));
-    CHECK(hanLog.reads - opened <= HanCount);
+    // 이웃 글자는 같은 블록에 모여 있다. 글꼴 파일의 표로 센 값은 8이고, hinting이 더 읽을 몫을
+    // 둔다.
+    CHECK(hanLog.reads - opened <= 32);
 }
 
 } // namespace font_stream_tests_file

@@ -1,6 +1,7 @@
 #include "../../TextLayout/Tests/FontSourceTestSupport.h"
 #include "FontTextTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Window.h>
@@ -116,6 +117,95 @@ public:
     mutable uint32 paints = 0;
 };
 
+// 래스터할 때 원본을 읽지 못해 잃는 face다. 그 밖의 일은 진짜 face가 한다.
+class RasterLossFace final : public text::BackendFace {
+public:
+    explicit RasterLossFace(UniquePtr<text::BackendFace>&& face) noexcept : face_(Move(face)) {
+    }
+
+    ErrorCode Failure() const noexcept override {
+        return failure_;
+    }
+
+    Result<void> Info(text::FontFaceInfo& out) noexcept override {
+        return face_->Info(out);
+    }
+
+    Result<text::FontMetrics> Metrics(float size, float scale) noexcept override {
+        return face_->Metrics(size, scale);
+    }
+
+    Result<uint32> GlyphIndex(uint32 codePoint) noexcept override {
+        return face_->GlyphIndex(codePoint);
+    }
+
+    Result<void> Shape(const text::ShapeRunRequest& request,
+                       Array<text::ShapedGlyph>& out) noexcept override {
+        return face_->Shape(request, out);
+    }
+
+    Result<void> Rasterize(const text::GlyphRasterRequest&, text::GlyphBitmap&) noexcept override {
+        failure_ = ErrorCode::IoError;
+        return Result<void>::Failure(failure_);
+    }
+
+    Result<void> ExtractGeometry(uint32, text::GlyphGeometry&) noexcept override {
+        failure_ = ErrorCode::IoError;
+        return Result<void>::Failure(failure_);
+    }
+
+private:
+    UniquePtr<text::BackendFace> face_;
+    ErrorCode failure_ = ErrorCode::None;
+};
+
+// fragile 자료의 face만 RasterLossFace로 감싸는 backend다.
+class RasterLossBackend final : public text::TextBackend {
+public:
+    RasterLossBackend(Allocator& allocator, UniquePtr<text::TextBackend>&& backend,
+                      const SharedPtr<const text::FontFaceData>& fragile) noexcept
+        : allocator_(allocator), backend_(Move(backend)), fragile_(fragile) {
+    }
+
+    Result<int32> CountSubFaces(const text::FontFaceData& data) noexcept override {
+        return backend_->CountSubFaces(data);
+    }
+
+    Result<UniquePtr<text::BackendFace>>
+    OpenFace(const text::FontFaceDesc& desc) noexcept override {
+        using Opened = Result<UniquePtr<text::BackendFace>>;
+        auto opened = backend_->OpenFace(desc);
+        if (!opened || desc.data.Get() != fragile_.Get()) {
+            return opened;
+        }
+
+        auto made = UniquePtr<RasterLossFace>::TryMake(allocator_, Move(opened.Value()));
+        return made ? Opened::Success(UniquePtr<text::BackendFace>(Move(made.Value())))
+                    : Opened::Failure(made.Error());
+    }
+
+    Result<void> FindBoundaries(text::TextBoundaryKind kind, StringView utf8, StringView culture,
+                                Array<usize>& out) noexcept override {
+        return backend_->FindBoundaries(kind, utf8, culture, out);
+    }
+
+    Result<void> ResolveBidi(StringView utf8, text::TextBaseDirection base,
+                             Array<text::BidiRun>& out, bool& rightToLeft) noexcept override {
+        return backend_->ResolveBidi(utf8, base, out, rightToLeft);
+    }
+
+    Result<void> GenerateDistanceField(const text::GlyphGeometry& geometry,
+                                       const text::DistanceFieldRequest& request,
+                                       text::GlyphBitmap& out) const noexcept override {
+        return backend_->GenerateDistanceField(geometry, request, out);
+    }
+
+private:
+    Allocator& allocator_;
+    UniquePtr<text::TextBackend> backend_;
+    SharedPtr<const text::FontFaceData> fragile_;
+};
+
 // 창의 그리기 목록에서 텍스처를 쓰는 상자 수다. 없어진 텍스처를 가리키는 상자가 있으면 0이다.
 usize CountLiveTextures(UiRenderer& renderer, UiWindow& window) noexcept {
     auto cache = window.App().UpdateArrangedPaintCache();
@@ -192,9 +282,10 @@ TEST(UiWindowHost_FontTextFlushesAtTheFrameBoundary) {
 TEST(UiWindowHost_FontTextReshapesAfterLosingAFace) {
     SystemAllocator allocator;
     NullUiRenderer renderer(allocator);
-    FontText font(allocator, renderer);
+    // 스트림이 가리키므로 글꼴보다 먼저 둔다.
     Array<uint8> bytes(allocator);
     textlayouttest::FontSourceLog log;
+    FontText font(allocator, renderer);
     REQUIRE(textlayouttest::EnsureTextLibraries());
     REQUIRE(textlayouttest::ReadTestFile(fonttexttest::RobotoPath, bytes));
     auto backend = text::CreateTextBackend({.allocator = &allocator});
@@ -238,6 +329,50 @@ TEST(UiWindowHost_FontTextReshapesAfterLosingAFace) {
     // 자료가 같은 글꼴이라 크기도 같다.
     CHECK((after.size == before.size) && renderer.DescribeTexture(after.resource));
     CHECK(!font.BeginFrame());
+}
+
+// 셰이핑은 끝났는데 글리프를 만들다가 face를 잃어도, 레이블은 빠진 글자 없이 다른 face로
+// 만들어진다. SetText와 문단(ShapeRuns) 모두다.
+TEST(UiWindowHost_FontTextRetriesFacesLostWhileRasterizing) {
+    for (const bool paragraph : {false, true}) {
+        SystemAllocator allocator;
+        NullUiRenderer renderer(allocator);
+        Array<uint8> bytes(allocator);
+        FontText font(allocator, renderer);
+        REQUIRE(textlayouttest::EnsureTextLibraries());
+        REQUIRE(textlayouttest::ReadTestFile(fonttexttest::RobotoPath, bytes));
+        auto real = text::CreateTextBackend({.allocator = &allocator});
+        auto fragile = text::FontFaceData::TryCreate(allocator, bytes.View());
+        auto sound = text::FontFaceData::TryCreate(allocator, bytes.View());
+        REQUIRE(real && fragile && sound);
+        auto backend = UniquePtr<RasterLossBackend>::TryMake(allocator, allocator,
+                                                             Move(real.Value()), fragile.Value());
+        REQUIRE(backend);
+        const text::CompositeTypefaceEntry main[] = {
+            {.name = "Regular", .face = {.data = fragile.Value()}}};
+        const text::CompositeTypefaceEntry backup[] = {
+            {.name = "Regular", .face = {.data = sound.Value()}}};
+        REQUIRE(font.Initialize(UniquePtr<text::TextBackend>(Move(backend.Value())),
+                                {.defaultTypeface = main, .fallbackTypeface = backup}, {}));
+        TextLabel label(allocator);
+        const FontStyle style{.size = LabelSize};
+        if (paragraph) {
+            const TextShapeRun runs[] = {{.byteEnd = 2, .font = style}};
+            REQUIRE(font.ShapeRuns(label, "HW", runs, {.defaultFont = style}));
+        } else {
+            REQUIRE(font.SetText(label, "HW", style));
+        }
+
+        REQUIRE(label.ShapedGlyphs().Size() == 2);
+        CHECK(label.ShapedGlyphs()[0].glyph.source.face ==
+              label.ShapedGlyphs()[1].glyph.source.face);
+        for (const LabelGlyph& glyph : label.ShapedGlyphs()) {
+            CHECK(renderer.DescribeTexture(glyph.glyph.resource));
+        }
+
+        // 잃은 face는 앞서 만든 글자에도 쓰였을 수 있어 다음 프레임 경계가 한 번 알린다.
+        CHECK(font.BeginFrame() && !font.BeginFrame());
+    }
 }
 
 // 비울 때 앞 비움 뒤로 쓰지 않은 face를 닫는다(끄면 열어 둔다). 닫은 face는 다음에 쓸 때 다시

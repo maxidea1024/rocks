@@ -392,8 +392,9 @@ Result<void> RasterizeLoaded(FT_Library library, FT_Face face, const GlyphRaster
 
 } // namespace
 
-Result<void> RasterizeGlyph(FT_Library library, FT_Face face, FontHinting hinting,
-                            const GlyphRasterRequest& request, GlyphBitmap& out) noexcept {
+Result<void> RasterizeGlyph(FT_Library library, FT_Face face, const FontFaceData& data,
+                            FontHinting hinting, const GlyphRasterRequest& request,
+                            GlyphBitmap& out) noexcept {
     out.pixels.Clear();
     out.width = 0;
     out.height = 0;
@@ -418,8 +419,11 @@ Result<void> RasterizeGlyph(FT_Library library, FT_Face face, FontHinting hintin
     const FT_Int32 flags = LoadFlags(hinting, request.antialiasing, FT_IS_SCALABLE(face) != 0);
     Result<void> result = Result<void>::Success();
     if (const FT_Error error = FT_Load_Glyph(face, request.glyphIndex, flags); error != FT_Err_Ok) {
-        Log::Warning(LogTextLayoutRaster, "Cannot load glyph {Glyph}: {Error}", request.glyphIndex,
-                     FreeTypeErrorText(error));
+        if (data.ReadError() == ErrorCode::None) {
+            Log::Warning(LogTextLayoutRaster, "Cannot load glyph {Glyph}: {Error}",
+                         request.glyphIndex, FreeTypeErrorText(error));
+        }
+
         result = Result<void>::Failure(FreeTypeErrorCode(error, ErrorCode::Unsupported));
     } else {
         result = RasterizeLoaded(library, face, request, out);

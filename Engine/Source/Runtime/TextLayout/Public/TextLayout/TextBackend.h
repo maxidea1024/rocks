@@ -43,9 +43,9 @@ struct FontFaceDesc {
 // 열린 face 하나다. 스레드 안전하지 않다 — 한 번에 한 호출자가 쓴다(6.2절 face 잠금은 호출자 몫).
 //
 // 원본을 필요할 때 읽는 face(FontFaceDataKind::Stream)는 모든 호출이 읽기 오류로 실패할 수 있다.
-// 그때 호출은 소스의 오류 코드를 주고 결과를 남기지 않는다. 다시 시도할 수 있는 오류
-// (IsRetryableFontError)면 다음 호출이 원본을 다시 열고, 아니면 face를 잃는다 — 그 뒤의 모든 호출이
-// 같은 오류로 실패하고 Failure가 그 오류다.
+// 그때 호출은 소스의 오류 코드를 주고, 출력은 비운다(Shape는 부르기 전 그대로 둔다). 다시 시도할 수
+// 있는 오류 (IsRetryableFontError)면 다음 호출이 원본을 다시 열고, 아니면 face를 잃는다 — 그 뒤의
+// 모든 호출이 같은 오류로 실패하고 Failure가 그 오류다.
 class ROCKS_TEXTLAYOUT_API BackendFace {
 public:
     virtual ~BackendFace() = default;

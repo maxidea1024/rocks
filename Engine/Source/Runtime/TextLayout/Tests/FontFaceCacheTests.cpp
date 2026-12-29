@@ -4,6 +4,7 @@
 #include <TextLayout/CompositeFont.h>
 #include <TextLayout/FontFaceCache.h>
 #include <TextLayout/GlyphCache.h>
+#include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/TextShaper.h>
 
 using namespace rocks;
@@ -25,6 +26,8 @@ struct FakeFaceDef {
     // None이 아니면 연 face가 다음에 원본을 읽을 때(metric·셰이핑·래스터·윤곽) 이 오류로 실패한다.
     // 다시 시도할 수 없는 오류면 face를 잃는다.
     ErrorCode readError = ErrorCode::None;
+    // 0이 아니면 이 글자의 글리프 번호를 찾다가 IoError로 face를 잃는다.
+    uint32 lostAtCodePoint = 0;
 };
 
 constexpr usize MaxFakeFaces = 8;
@@ -53,6 +56,10 @@ public:
     }
 
     Result<uint32> GlyphIndex(uint32 codePoint) noexcept override {
+        if (def_.lostAtCodePoint != 0 && codePoint == def_.lostAtCodePoint) {
+            failure_ = ErrorCode::IoError;
+        }
+
         if (failure_ != ErrorCode::None) {
             return Result<uint32>::Failure(failure_);
         }
@@ -490,11 +497,53 @@ TEST(TextLayout_LostFacesAreReplacedWhileShaping) {
     CHECK(scene.faces->Contains(lost) && scene.faces->Open(lost).Error() == ErrorCode::IoError);
     CHECK(scene.backend->opens[0] == 1 && scene.faces->LostFaceCount() == 1);
 
-    // 남은 face까지 잃으면 그 오류로 실패한다(되풀이가 끝난다).
+    // 남은 face까지 잃으면 되풀이가 끝나고, 마지막으로 본 face(기본 typeface)의 오류로 실패한다.
     scene.backend->defs[1].readError = ErrorCode::CorruptData;
     CHECK(text::ShapeText(scene.faces->Backend(), *font, "AB", {}, glyphs).Error() ==
-          ErrorCode::CorruptData);
+          ErrorCode::IoError);
     CHECK(scene.faces->LostFaceCount() == 2);
+}
+
+// 글리프 번호를 찾다가 face를 잃으면 뒤의 Open이 손실을 먼저 거둔다. 그래도 다시 고른다.
+TEST(TextLayout_FacesLostWhileSelectingAreReplaced) {
+    Scene scene;
+    REQUIRE(scene.faces);
+    scene.backend->defs[0] = {"Regular", "A"};
+    scene.backend->defs[0].lostAtCodePoint = 'B';
+    scene.backend->defs[1] = {"Regular", "AB"};
+    const text::CompositeTypefaceEntry base[] = {scene.Entry("Regular", 0)};
+    const text::CompositeTypefaceEntry fallback[] = {scene.Entry("Regular", 1)};
+    auto font = scene.Resolve({.defaultTypeface = base, .fallbackTypeface = fallback});
+    REQUIRE(font);
+    Array<text::ShapedGlyph> glyphs(scene.allocator);
+    REQUIRE(text::ShapeText(scene.faces->Backend(), *font, "AB", {}, glyphs));
+    REQUIRE(glyphs.Size() == 2);
+    CHECK(scene.IsFace(glyphs[0].face, 1) && scene.IsFace(glyphs[1].face, 1));
+    CHECK(scene.faces->LostFaceCount() == 1);
+}
+
+// 문단은 줄 metric까지 다시 계산한다. 앞에서 읽은 잃은 face의 metric이 남지 않는다.
+TEST(TextLayout_ParagraphsRestartAfterLosingAFace) {
+    Scene scene;
+    REQUIRE(scene.faces);
+    scene.backend->defs[0] = {"Regular", "A"};
+    scene.backend->defs[0].lostAtCodePoint = 'B';
+    scene.backend->defs[1] = {"Regular", "ABC"};
+    const text::CompositeTypefaceEntry base[] = {scene.Entry("Regular", 0)};
+    const text::CompositeTypefaceEntry fallback[] = {scene.Entry("Regular", 1)};
+    auto font = scene.Resolve({.defaultTypeface = base, .fallbackTypeface = fallback});
+    REQUIRE(font);
+    const text::ParagraphRun runs[] = {{.byteEnd = 1, .typeface = "Regular", .size = 10},
+                                       {.byteEnd = 2, .typeface = "Regular", .size = 10}};
+    text::ShapedParagraph shaped(scene.allocator);
+    REQUIRE(text::ShapeParagraphRuns(scene.faces->Backend(), *font, "AB", runs,
+                                     {.defaultTypeface = "Regular", .defaultSize = 10}, shaped));
+    CHECK(shaped.paragraph.lineHeight == 3.0f);
+    REQUIRE(shaped.runMetrics.Size() == 2 && shaped.glyphs.Size() == 2);
+    CHECK(shaped.runMetrics[0].lineHeight == 3.0f && shaped.runMetrics[1].lineHeight == 3.0f);
+    CHECK(scene.IsFace(shaped.glyphs[0].glyph.face, 1));
+    CHECK(scene.IsFace(shaped.glyphs[1].glyph.face, 1));
+    CHECK(shaped.clusters.Size() == 2 && scene.faces->LostFaceCount() == 1);
 }
 
 // 줄 metric을 읽다가 face를 잃어도 다음 face의 값을 준다.

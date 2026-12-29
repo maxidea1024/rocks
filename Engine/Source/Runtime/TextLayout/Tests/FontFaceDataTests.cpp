@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Thread.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <TextLayout/FontFaceData.h>
 
@@ -284,6 +285,39 @@ TEST(TextLayout_FontStreamKeepsTheFirstError) {
     CHECK(scene.log.closes == 1 && scene.log.destroyed);
     CHECK(data->Read(0, ten).Error() == ErrorCode::ShuttingDown);
     CHECK(data->BeginReads().Error() == ErrorCode::ShuttingDown);
+}
+
+// 버퍼를 얻지 못한 읽기는 기억하지 않는다. 소스도 닫지 않고 다음에 다시 읽는다.
+TEST(TextLayout_FontFaceDataRetriesAfterAllocationFailures) {
+    Scene scene(1000);
+    scene.log.blockBytes = 100;
+    test::NFailAllocator allocator(scene.allocator);
+    auto deferred = FontFaceData::TryCreateDeferred(allocator, scene.Source());
+    REQUIRE(deferred);
+    allocator.FailFromAttempt(1);
+    CHECK(deferred.Value()->Load().Error() == ErrorCode::OutOfMemory);
+    CHECK(scene.log.reads == 0 && scene.log.closes == 0);
+    allocator.DisableFailure();
+    auto loaded = deferred.Value()->Load();
+    REQUIRE(loaded);
+    CHECK(scene.Matches(loaded.Value(), 0));
+
+    Scene other(1000);
+    other.log.blockBytes = 100;
+    auto stream = FontFaceData::TryCreateStream(allocator, other.Source(), 2);
+    REQUIRE(stream && stream.Value()->BeginReads());
+    uint8 ten[10] = {};
+    // 칸 목록과 블록 버퍼의 할당이 차례로 실패한다.
+    for (uint64 attempt = 1; attempt <= 2; ++attempt) {
+        allocator.FailOnAttempt(attempt);
+        CHECK(stream.Value()->Read(150, ten).Error() == ErrorCode::OutOfMemory);
+        CHECK(stream.Value()->ReadError() == ErrorCode::OutOfMemory);
+        allocator.DisableFailure();
+        REQUIRE(stream.Value()->BeginReads());
+    }
+
+    CHECK(other.log.reads == 0);
+    CHECK(other.ReadsBack(*stream.Value(), 150, 10) && other.log.reads == 1);
 }
 
 // 소스를 쥔 자료는 만든 스레드에서만 읽고 닫는다.

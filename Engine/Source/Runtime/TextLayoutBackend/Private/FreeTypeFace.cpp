@@ -194,17 +194,30 @@ Result<void> FreeTypeFace::Rasterize(const GlyphRasterRequest& request, GlyphBit
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    return Use([&]() noexcept -> Result<void> {
+    Result<void> made = Use([&]() noexcept -> Result<void> {
         if (auto applied = ApplySize(ComputeFontPixelSize(request.size, request.scale)); !applied) {
             return applied;
         }
 
-        return RasterizeGlyph(library_, face_, desc_.hinting, request, out);
+        return RasterizeGlyph(library_, face_, *desc_.data, desc_.hinting, request, out);
     });
+    if (!made) {
+        out.pixels.Clear();
+        out.width = 0;
+        out.height = 0;
+    }
+
+    return made;
 }
 
 Result<void> FreeTypeFace::ExtractGeometry(uint32 glyphIndex, GlyphGeometry& out) noexcept {
-    return Use([&]() noexcept { return ExtractGlyphGeometry(face_, glyphIndex, out); });
+    Result<void> made =
+        Use([&]() noexcept { return ExtractGlyphGeometry(face_, glyphIndex, out); });
+    if (!made) {
+        out.Clear();
+    }
+
+    return made;
 }
 
 Result<void> FreeTypeFace::ApplySize(uint32 pixelSize) noexcept {
