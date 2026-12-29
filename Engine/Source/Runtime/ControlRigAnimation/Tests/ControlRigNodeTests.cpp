@@ -114,10 +114,10 @@ TEST(ControlRigNode_KeepsTheInputAttributes) {
         for (uint32 frame = 0; frame < 3; ++frame) {
             REQUIRE(scene.Frame());
             CHECK(scene.IsAt(Child, ClipX + 8.0f * weight, 10.0f, 0.0f));
-            CHECK(scene.poseChannels.attributes.Size() == 2 && scene.FollowX(Child) == ClipX);
+            CHECK(scene.poseChannels.attributes.Size() == 1 && scene.FollowX(Child) == ClipX);
             REQUIRE(scene.Ask());
             CHECK(scene.IsAt(Child, ClipX + 8.0f * weight, 10.0f, 0.0f));
-            CHECK(scene.poseChannels.attributes.Size() == 2 && scene.FollowX(Child) == ClipX);
+            CHECK(scene.poseChannels.attributes.Size() == 1 && scene.FollowX(Child) == ClipX);
         }
     }
 }

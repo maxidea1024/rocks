@@ -128,6 +128,7 @@ TEST(SkeletalMeshAttribute_DropsBonesOfOtherLods) {
     for (const bool isCovered : {false, true}) {
         AttributeRig rig;
         constexpr bool RootOnlyLastLod = true;
+        REQUIRE(rig.assets.AllowEveryLod());
         auto mesh =
             rig.assets.ReadWithLods(rig.fixture.allocator, 2, 0, SkeletonAsset, RootOnlyLastLod);
         REQUIRE(rig.ready && mesh && rig.With([&](SkeletalMeshComponent& c) noexcept {
@@ -287,7 +288,9 @@ TEST(SkeletalMeshAttribute_MeshChanges) {
     REQUIRE(rig.ready && rig.PlayFollowing() && rig.Tick(Step) && rig.AttributeCount() == 2);
     REQUIRE(rig.SetMesh(AssetId{}));
     CHECK(rig.AttributeCount() == 0);
-    REQUIRE(rig.SetMesh(HeroAsset) && rig.ApplyMesh(HeroAsset) && rig.Tick(Step));
+    // 메시를 바꾸면 처음부터 다시 재생한다. 이 World에는 로더가 없어 클립을 다시 준다.
+    REQUIRE(rig.SetMesh(HeroAsset) && rig.ApplyMesh(HeroAsset) && rig.PlayFollowing() &&
+            rig.Tick(Step));
     CHECK(rig.AttributeCount() == 2 && rig.FollowsPose());
 }
 

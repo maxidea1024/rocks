@@ -222,11 +222,13 @@ TEST(AnimationBudgetVisibility_OffScreenCandidatesAreLimited) {
         mesh = scene.AddWatched(OutOfView, [](BudgetedSkeletalMeshComponent& c) noexcept {
             AnimationBudgetPriority priority;
             priority.updateOffScreen = true;
+            priority.significance = 0.5f;
             CHECK(c.SetBudgetPriority(priority));
         });
         REQUIRE(!mesh.IsNull());
     }
 
+    // 중요도가 0인 meshes[0]은 후보가 아니다.
     scene.Run(60);
     CHECK(scene.IsPlanned(6) && scene.Budget().Stats().fullRate == 0);
     int moved = 0;

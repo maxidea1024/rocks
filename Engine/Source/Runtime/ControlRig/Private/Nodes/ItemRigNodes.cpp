@@ -204,14 +204,19 @@ void EvaluateReplace(RigNodeContext& context, const void*, Inputs inputs,
         const bool isOwned =
             element != NoElement && context.Hierarchy().ModuleOf(element) != RigHierarchy::NoModule;
         const StringView shown = isOwned ? WithoutModuleName(whole) : whole;
+        const usize prefix = whole.ByteCount() - shown.ByteCount();
         RigNameText replaced;
-        replaced.Append(whole.SliceBytes(0, whole.ByteCount() - shown.ByteCount()));
+        replaced.Append(whole.SliceBytes(0, prefix));
         if (!text) {
             context.Fail(RigNodeError::InvalidValue, item.key);
             result.key.name = Name();
         } else if (ReplaceNameText(shown, old.Value().View(), replacement.Value().View(), match,
                                    replaced)) {
-            result.key.name = context.MakeName(replaced.View(), item.key);
+            // 남은 이름이 비면 모듈의 이름도 붙이지 않는다.
+            const StringView kept = replaced.View();
+            result.key.name = NameTextEquals(kept.SliceBytes(prefix, kept.ByteCount() - prefix), "")
+                                  ? Name()
+                                  : context.MakeName(kept, item.key);
         }
 
         result = context.Resolve(result);

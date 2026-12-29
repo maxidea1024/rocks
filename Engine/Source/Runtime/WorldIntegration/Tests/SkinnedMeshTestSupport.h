@@ -292,6 +292,20 @@ struct SkinnedAssets {
     // clothLodMask가 0이 아니면 천 데이터 하나(AddTestCloth)를 두고, 비트 LOD는 천 섹션 하나(천
     // 데이터 0번)를 둔다. editCloth가 있으면 만든 천 데이터와 editContext로 부른다(이름·설정
     // 바꾸기).
+    // 메시의 소켓과 최소 LOD를 없앤다. 소켓이 있는 본은 LOD가 빼도 계산하고, 최소 LOD보다 세밀한
+    // LOD는 고를 수 없다. LOD를 바꾸는 시험은 ReadWithLods 앞에 부른다.
+    bool AllowEveryLod() noexcept {
+        auto borrowed = Write();
+        rocks::SkeletalMesh* const mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (mesh == nullptr) {
+            return false;
+        }
+
+        mesh->sockets.Clear();
+        mesh->minLod.defaultValue = 0;
+        return true;
+    }
+
     rocks::SharedPtr<const rocks::SkinnedMeshShared> ReadWithLods(
         rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0,
         rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false, uint32 clothLodMask = 0,

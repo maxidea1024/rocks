@@ -27,6 +27,7 @@ constexpr int32 DrawConstruction = 2;
 struct DrawScene : ComponentScene {
     DrawScene() noexcept : settings(allocator, types) {
         showsDebug = true;
+        CHECK((RegisterControlRigAnimationSettings(*settings.context) && settings.context->Sync()));
         (void)Bone("arm", NoElement, At(0.0, 0.0, 10.0));
         On(RigEvent::Construction, DrawConstruction);
         OnStuck(RigEvent::Forward, Draw, "stuck");
@@ -154,8 +155,7 @@ TEST(ControlRigComponentDebug_ARestingRigDrawsOnce) {
 // 돌지 않으면 까닭을 적고 앞의 그림과 글은 보이지 않는다.
 TEST(ControlRigComponentDebug_SaysWhyItRests) {
     DrawScene scene;
-    REQUIRE(RegisterControlRigAnimationSettings(*scene.settings.context));
-    REQUIRE((scene.settings.context->Sync() && scene.Start()));
+    REQUIRE(scene.Start());
     scene.Show(true);
     CHECK((scene.HasNoShape() && scene.Says(": not running, it has not been solved")));
     scene.Step();
@@ -199,8 +199,7 @@ TEST(ControlRigComponentDebug_SaysWhyItRests) {
 // 콘솔 변수는 모든 rig를 보인다. 없앤 rig의 것은 없다.
 TEST(ControlRigComponentDebug_TheConsoleVariableShowsEveryRig) {
     DrawScene scene;
-    REQUIRE(RegisterControlRigAnimationSettings(*scene.settings.context));
-    REQUIRE((scene.settings.context->Sync() && scene.Start()));
+    REQUIRE(scene.Start());
     const ObjectHandle second = scene.AddRig(scene.AddActor(), "Second");
     REQUIRE(scene.settings.Assign("animation.control_rig.draw", "true"));
     scene.Step(2);

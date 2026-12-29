@@ -28,6 +28,8 @@ ObjectHandle FindNamed(World& world, ObjectHandle actor, Name name, String& text
 
     (void)world.With<Actor>(actor, [&](const Actor& value) noexcept {
         for (const ObjectHandle component : value.Components()) {
+            // GetName은 뒤에 붙인다.
+            text.Clear();
             // 이름을 바꾸거나 지우는 중인 것은 건너뛴다.
             if (found.IsNull() && world.Objects().GetName(world.Access(), component, text) &&
                 NameTextEquals(text.View(), wanted.Value().View()) &&

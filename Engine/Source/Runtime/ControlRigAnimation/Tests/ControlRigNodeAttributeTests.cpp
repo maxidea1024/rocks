@@ -18,6 +18,8 @@ using AttributeType = AnimationAttributeType;
 // 한다.
 struct AttributeScene : RigNodeScene {
     AttributeScene() noexcept : input(Memory()) {
+        // 이동은 참조 pose의 것이고 속성만 는다.
+        ready = ready && MoveTip(0, 0.0f);
         AddBones();
         On(RigEvent::Forward);
         follow = N("Follow");

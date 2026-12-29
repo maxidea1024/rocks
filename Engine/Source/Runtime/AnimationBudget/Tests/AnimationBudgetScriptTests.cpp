@@ -79,11 +79,11 @@ constexpr StringView Text =
         Expect(budget.AddExternalTime(0.25).Error == null);
         Expect(budget.AddExternalTime(-1.0).Error == Error.InvalidArgument);
 
-        let citizen = Citizen ?? return;
-        Expect(citizen.SetBudgetPriority(AnimationBudgetPriority(Significance: 2.0)).Error == null);
-        citizen.UseOwnerVisibility = true;
-        citizen.RequestPoseNow();
-        Expect(!citizen.IsWorkReduced() && !citizen.AutoCalculateSignificance);
+        let mesh = Citizen ?? return;
+        Expect(mesh.SetBudgetPriority(AnimationBudgetPriority(Significance: 2.0)).Error == null);
+        mesh.UseOwnerVisibility = true;
+        mesh.RequestPoseNow();
+        Expect(!mesh.IsWorkReduced() && !mesh.AutoCalculateSignificance);
     }
 
     on Citizen.WorkReductionChanged(reduced: bool) {

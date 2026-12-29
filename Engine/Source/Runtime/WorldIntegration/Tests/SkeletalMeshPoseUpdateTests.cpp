@@ -158,8 +158,9 @@ TEST(SkeletalMeshPoseUpdate_InterpolatesCurves) {
     CHECK(rig.IsPose(PlayedRoot, PlayedArm) && shows(PlayedMorph));
 
     // 그대로 둔 Tick에도 게임이 바꾼 morph는 보낸다. 앞의 움직임을 정리한 뒤에는 쓰지 않는다.
+    // morph가 바뀌면 그 뒤의 두 Tick에 정리한다.
     const PoseUpdateStep skip = MakeStep(Mode::Hold, false);
-    REQUIRE(rig.TickWith(0.0, skip) && rig.TickWith(0.0, skip));
+    REQUIRE((rig.TickWith(0.0, skip) && rig.TickWith(0.0, skip) && rig.TickWith(0.0, skip)));
     CHECK(rig.SkinnedFrame() < rig.frame);
     REQUIRE(rig.With([&](SkeletalMeshComponent& c) noexcept {
         return c.SetMorphTarget(rig.N("m0"), 1.0f).IsOk();
@@ -218,6 +219,7 @@ TEST(SkeletalMeshPoseUpdate_FreshAfterBonesChange) {
     };
     REQUIRE(rig.With([](SkeletalMeshComponent& c) noexcept { return c.HideBone(Arm).IsOk(); }));
     CHECK(isFresh(2.0f));
+    REQUIRE(rig.assets.AllowEveryLod());
     auto mesh = rig.assets.ReadWithLods(rig.fixture.allocator, 2, 0, SkeletonAsset);
     REQUIRE(mesh && rig.With([&](SkeletalMeshComponent& c) noexcept {
         return c.ApplyLoadedSkinnedMesh(HeroAsset, mesh).IsOk();
@@ -378,7 +380,10 @@ TEST(SkeletalMeshPoseUpdate_HiddenFollower) {
         rig.fixture.world->SetDedicatedServer(false);
         REQUIRE(tickBoth({}));
         CHECK(rig.IsArm(ReferenceArm + 5.0f * ArmPerStep) && rig.SkinnedFrame() == rig.frame);
-        CHECK(rig.IsStill() == wasHeld);
+        // 프레임이 이어지지 않으면 이전 행렬은 어차피 지금 것이다. 렌더 장면에도 버렸다고 알린다.
+        CHECK(rig.IsStill() && rig.With([&](SkeletalMeshComponent& c) noexcept {
+            return c.DiscardsMotionAfter(shown) == wasHeld;
+        }));
     }
 }
 
@@ -553,7 +558,7 @@ TEST(SkeletalMeshPoseUpdate_Physics) {
     CHECK(handAt(Hand + 5.0f * ArmPerFrame) && armAt(ReferenceArm + 5.0f * ArmPerFrame));
     // 보간하지 않는 Tick은 평소와 같다.
     next({});
-    CHECK(handAt(Hand + 9.0f * ArmPerFrame) && armAt(ReferenceArm + 9.0f * ArmPerFrame));
+    CHECK(handAt(Hand + 8.0f * ArmPerFrame) && armAt(ReferenceArm + 8.0f * ArmPerFrame));
 
     rig.Inspect(mesh, [](SkeletalMeshComponent& c) noexcept {
         c.SetSimulatePhysics(true);

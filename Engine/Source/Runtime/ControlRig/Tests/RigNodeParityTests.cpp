@@ -410,7 +410,8 @@ struct ParityPair {
 // 노드 하나를 타입 하나로 돌린다. 값은 오류 없이 돈 적이 있는지다.
 bool CheckNode(const RigNodeType& node, RigValueType type, RigEvent event) noexcept {
     bool didWork = false;
-    for (uint64 seed = 1; seed <= 4; ++seed) {
+    // 난수가 맞는 입력을 주지 않아 오류만 났으면 더 해 본다.
+    for (uint64 seed = 1; seed <= (didWork ? 4 : 64); ++seed) {
         ParityPair pair(node, type, event, seed * 7919);
         for (uint32 round = 0; round < 8; ++round) {
             pair.GiveInputs(type);

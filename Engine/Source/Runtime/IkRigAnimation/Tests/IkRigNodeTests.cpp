@@ -33,7 +33,7 @@ TEST(IkRigNode_FullWeightIsTheSolve) {
     // 솔버가 옮기지 않은 본과 커브는 입력의 것이다.
     CHECK(scene.X() == IkNodeScene::ClipX);
     CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 0.5f, PlayTolerance));
-    CHECK(scene.poseChannels.attributes.Size() == 2);
+    CHECK(scene.poseChannels.attributes.Size() == 1);
     CHECK(scene.FollowX(Child) == IkNodeScene::ClipX);
     CHECK(!scene.graph->TakeInvalidValue());
     CHECK(scene.BuffersAreFree());

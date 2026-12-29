@@ -153,10 +153,13 @@ TEST(PoseUpdateRate_ShownAgainAfterHiding) {
 
     const PoseUpdateStep step = rate.Advance(Quarter, Unseen(), 0, {});
     CHECK(step.evaluatesPose && step.mode == PoseUpdateMode::Hold && rate.Interval() == 2);
+    // 꼭 1초까지는 화면에 있는 것으로 본다.
     for (int32 frame = 0; frame < 4; ++frame) {
         (void)rate.Advance(Quarter, Unseen(), 0, {});
+        CHECK(rate.Interval() == 2);
     }
 
+    (void)rate.Advance(Quarter, Unseen(), 0, {});
     CHECK(rate.Interval() == 4);
 }
 

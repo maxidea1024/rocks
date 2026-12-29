@@ -94,18 +94,6 @@ struct LayerScene : PlayScene {
         return clips.AddClip(FrameRate::TryCreate(1, 1).Value(), Tip, at, at);
     }
 
-    // 클립에 tip의 이동을 더한다.
-    bool MoveTip(uint32 clip, float x) noexcept {
-        const Vec3 at(x, 10.0f, 0.0f);
-        ClipPlaybackTrack track(Memory());
-        ClipPlayback& playback = clips.Clip(clip).playback;
-        return track.translation.TryPushBack(at) && track.translation.TryPushBack(at) &&
-               track.rotation.TryPushBack(Quat::Identity()) &&
-               track.rotation.TryPushBack(Quat::Identity()) &&
-               track.scale.TryPushBack(Vec3::One()) && playback.trackToBone.TryPushBack(Tip) &&
-               playback.tracks.TryPushBack(Move(track));
-    }
-
     bool AddMask(StringView name, StringView bone, float scale) noexcept {
         AnimationBoneMask mask(Memory());
         mask.name = N(name);

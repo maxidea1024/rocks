@@ -115,6 +115,11 @@ constexpr StringView Program =
         }
     }
 
+    // 실수는 ==로 견줄 수 없다.
+    fn Is(value: float64, expected: float64): bool {
+        return value >= expected && value <= expected;
+    }
+
     fn Height(place: Transform?): float64 {
         let known = place ?? return -1.0;
         return known.Location.Z;
@@ -124,28 +129,28 @@ constexpr StringView Program =
         let rig = Source ?? return;
         // 이름은 대소문자를 가리지 않는다.
         Expect(rig.SetControlFloat("DIAL", 4.0).Error == null);
-        Expect((rig.ControlFloat("dial") ?? 0.0) == 4.0);
+        Expect(Is(rig.ControlFloat("dial") ?? 0.0, 4.0));
         Expect(rig.SetControlBool("dial", true).Error != null && rig.ControlBool("dial") == null);
         Expect(rig.SetControlFloat("NeverHeard", 1.0).Error == Error.NotFound);
         let hook = Transform(Location: vec3(1.0, 2.0, 3.0));
         Expect(rig.SetControlTransform("hook", hook).Error == null);
-        Expect(Height(rig.ControlTransform("hook")) == 3.0);
+        Expect(Is(Height(rig.ControlTransform("hook")), 3.0));
 
         Expect(rig.SetVariableFloat("speed", 6.0).Error == null);
-        Expect((rig.VariableFloat("speed") ?? 0.0) == 6.0);
+        Expect(Is(rig.VariableFloat("speed") ?? 0.0, 6.0));
         Expect(rig.SetVariableName("label", "Left").Error == null);
         Expect((rig.VariableName("label") ?? "") == "Left");
         Expect(rig.VariableInt("speed") == null && rig.VariableFloat("hidden") == null);
 
         Expect(rig.ExecuteRigEvent("Lift", 0.0).Error == null);
         Expect(rig.ExecuteRigEvent("Nothing", 0.0).Error == Error.NotFound);
-        Expect(Height(rig.ElementTransform(RigElementKind.Bone, "arm",
-                                           ControlRigSpace.Component)) == 10.0);
+        Expect(Is(Height(rig.ElementTransform(RigElementKind.Bone, "arm",
+                                              ControlRigSpace.Component)), 10.0));
         let raised = Transform(Location: vec3(0.0, 0.0, 30.0));
         Expect(rig.SetElementTransform(RigElementKind.Bone, "arm", raised,
                                        ControlRigSpace.Component, 0.5).Error == null);
-        Expect(Height(rig.ElementTransform(RigElementKind.Bone, "arm",
-                                           ControlRigSpace.Component)) == 20.0);
+        Expect(Is(Height(rig.ElementTransform(RigElementKind.Bone, "arm",
+                                              ControlRigSpace.Component)), 20.0));
 
         let link = ControlRigScriptLink(ComponentName: "Part", ElementKind: RigElementKind.Control,
                                         Element: "hook");

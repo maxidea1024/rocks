@@ -441,6 +441,16 @@ TEST(RigModuleNodes_ReplaceKeepsTheModule) {
     scene.Input(3).Get<int32>() = static_cast<int32>(RigTextMatch::Anywhere);
     CHECK(scene.RunIn(scene.left).failureCount == 0 &&
           scene.Gives(0, scene.leftFinger, scene.rightFinger));
+
+    // 이름을 모두 지우면 모듈의 이름만 남기지 않고 빈 이름이 된다.
+    scene.Input(1).Get<Name>() = scene.Text("finger_r");
+    scene.Input(2).Get<Name>() = Name{};
+    scene.Input(3).Get<int32>() = static_cast<int32>(RigTextMatch::Anywhere);
+    scene.Input(4).Get<bool>() = false;
+    scene.WriteAll(0, scene.RefTo(scene.rightFinger));
+    CHECK(scene.RunIn(scene.left).failureCount == 0);
+    REQUIRE(scene.Output(0).AsArray().Count() == 1);
+    CHECK(name(0).IsNone());
 }
 
 TEST(RigModuleNodes_MetadataScopes) {

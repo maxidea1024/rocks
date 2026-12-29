@@ -60,7 +60,7 @@ private:
 
 constexpr StringView AskKey = "Test.AskCollision";
 constexpr AnimationNodePin AskPins[] = {
-    AnimationInputPin("Pose", AnimationPinType::Pose),
+    AnimationInputPin("Source", AnimationPinType::Pose),
     AnimationOutputPin("Pose", AnimationPinType::Pose),
 };
 

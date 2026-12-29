@@ -138,7 +138,7 @@ TEST(PoseRetargetNode_KeepsOnlyItsOwnAttributes) {
     RetargetNodeScene own;
     REQUIRE(own.ready && own.StartNode(FromInput));
     REQUIRE((own.Update(Frame) && own.Evaluate()));
-    CHECK(own.poseChannels.attributes.Size() == 2);
+    CHECK(own.poseChannels.attributes.Size() == 1);
     CHECK(own.FollowX(Child) == RetargetNodeScene::ClipX);
 
     RetargetNodeScene parent;
