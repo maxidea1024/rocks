@@ -212,29 +212,29 @@ hover 10:21-10:24 markdown
 type int
 ```
 == engine fn
-definition Engine.sparkbind.json 48:18-48:36
+definition Engine.sparkbind.json 49:18-49:36
 hover 18:18-18:34 markdown
 ```sparks
 fn Rocks.Actor.GetForwardVector(): vec3
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:49`.
+Declared in the engine schema at `Engine.sparkbind.json:50`.
 == engine enum
-definition Engine.sparkbind.json 523:14-523:32
+definition Engine.sparkbind.json 524:14-524:32
 hover 19:12-19:28 markdown
 ```sparks
 enum Rocks.CollisionChannel
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:524`.
+Declared in the engine schema at `Engine.sparkbind.json:525`.
 == engine case
-definition Engine.sparkbind.json 528:8-528:16
+definition Engine.sparkbind.json 529:8-529:16
 hover 19:29-19:35 markdown
 ```sparks
 Rocks.CollisionChannel.Camera
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:529`.
+Declared in the engine schema at `Engine.sparkbind.json:530`.
 == context name
 definition null
 hover 20:12-20:17 markdown
@@ -285,13 +285,13 @@ Second line.
 
 Declared at `Game/Main.spark:6`.
 == engine base
-definition Engine.sparkbind.json 224:14-224:35
+definition Engine.sparkbind.json 225:14-225:35
 hover 5:13-5:32 markdown
 ```sparks
 class Rocks.ScriptableComponent : Rocks.Component
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:225`.
+Declared in the engine schema at `Engine.sparkbind.json:226`.
 == field decl
 definition Game/Main.spark 7:8-7:13
 hover 7:8-7:13 markdown
@@ -387,13 +387,13 @@ hover 15:33-15:37 markdown
 Clock.Game
 ```
 == engine field
-definition Engine.sparkbind.json 186:18-186:25
+definition Engine.sparkbind.json 187:18-187:25
 hover 16:20-16:25 markdown
 ```sparks
 let Rocks.Component.Owner: Actor
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:187`.
+Declared in the engine schema at `Engine.sparkbind.json:188`.
 == prelude value
 definition null
 hover 17:8-17:11 markdown
@@ -549,13 +549,13 @@ hover 57:12-57:19 markdown
 RpcTime: NetRpcTime
 ```
 == rpc time field
-definition Engine.sparkbind.json 740:18-740:24
+definition Engine.sparkbind.json 741:18-741:24
 hover 57:20-57:24 markdown
 ```sparks
 let Rocks.NetRpcTime.Tick: int
 ```
 
-Declared in the engine schema at `Engine.sparkbind.json:741`.
+Declared in the engine schema at `Engine.sparkbind.json:742`.
 )";
 
 constexpr StringView LspQueryLib = "fn G(): int {\n    return 1;\n}\n";

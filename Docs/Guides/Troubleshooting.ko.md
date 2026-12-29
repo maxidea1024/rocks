@@ -114,6 +114,7 @@
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
+| 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다 | 7.33 |
 | 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
@@ -709,6 +710,7 @@
 
 - **원인 하나:** `Loc` 글의 `'{Name}'`은 인자가 아니라 글자 `{Name}`이다(ICU 규칙). 넘긴 인자가 쓰이지 않아 끝난다. 작은따옴표를 보이려면 `''{Name}''`으로 쓴다.
 - **원인 둘:** 여러 글을 함수 하나로 만들면서 어떤 글이 쓰지 않는 인자까지 넘겼다. 글마다 쓰는 인자만 넘긴다.
+- **미리 찾기:** `RocksCommandlet text-check`가 `Format` 호출의 인자 이름을 글과 견줘 오류로 알린다. 따라가지 못한 호출은 `--formats`로 볼 수 있다. 배포 빌드(Release)는 끝나지 않고 Error 로그를 남긴 뒤 계속한다.
 - **헷갈리는 것:** `Log::Error`의 글은 다른 규칙이라 `'{Name}'`이 맞다.
 
 ### 7.24 Custom HLSL 노드가 `redefinition of 'c'`로 컴파일되지 않는다
@@ -767,6 +769,13 @@
 - **원인:** 병합 전에 만든 `RocksCommandlet`을 썼다. 번역 파일의 내용을 정하는 코드가 도구 안에 있어서, 트렁크에서 그 코드가 바뀌면 옛 도구는 새 파일을 틀렸다고 한다.
 - **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
 - **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
+
+### 7.33 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다
+
+- **증상:** 컴파일 오류는 없는데 네이티브 빌드가 끝에서 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
+- **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 소유 모듈 검사는 컴파일이 모두 끝난 뒤 실제 include 기록으로 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b).
+- **확인한 방법:** plan-only, 문법 검사, policy는 모두 통과했다. 이 셋으로는 찾을 수 없고 네이티브 빌드에서만 나온다.
+- **고침:** 시험이면 `Programs/FoundationTests/FoundationTests.Build.cs`의 `TestGroupModules`에서 그 시험이 속한 모듈의 목록에 헤더의 소유 모듈을 더한다. 시험이 아닌 소스면 그 모듈의 `Build.cs`에 의존을 더한다. 고친 뒤에는 `Rocks.Engine.Rules.csproj`를 먼저 다시 빌드한다. 시험에 새 include를 더할 때는 그 헤더의 모듈이 목록에 있는지 미리 본다.
 
 ### 7.34 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다
 
@@ -844,7 +853,7 @@
 
 ### 8.10 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다
 
-- **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
+- **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal — Release는 Error 로그 뒤 계속), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
 - **고침:** 따옴표를 보이려면 `''{Name}''`처럼 두 번 쓴다. 고친 뒤 `text-sync`로 영어 테이블을 맞춘다. 로그 문구(`Log::Error` 등)는 이 규칙과 상관없다.
 - **다른 원인:** 조건으로 패턴을 고르면서(`Text::Format(shared ? A : B, {…})`) 한쪽 패턴에만 있는 인자를 함께 넘겨도 똑같이 멈춘다. 인자가 다른 패턴은 `Text::Format`을 따로 부른다. 고르는 패턴마다 그 문구를 띄우는 시험을 둔다.
 
