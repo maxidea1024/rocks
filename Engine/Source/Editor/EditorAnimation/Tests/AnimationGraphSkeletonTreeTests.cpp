@@ -129,6 +129,26 @@ TEST(EditorAnimation_GraphSkeletonTreeWithAnUnreadableMesh) {
           hint.GetVisibility() == ui::Visibility::Collapsed);
 }
 
+// 읽지 못한 메시가 나중에 생기면 다시 읽는다. 그동안 고른 본은 그대로다.
+TEST(EditorAnimation_GraphSkeletonTreeReadsTheMeshLater) {
+    GraphTreeBench bench;
+    REQUIRE(bench.OpenPaused() && bench.Furnish(AntId, "Hat") && bench.Step() && bench.Step());
+    const auto name = bench.assets.env.names.TryIntern("arm");
+    REQUIRE(name);
+    const SkeletonItemRef arm{.kind = SkeletonItemKind::Bone, .name = name.Value()};
+    AnimationPreviewSkeleton& skeleton = bench.Skeleton();
+    REQUIRE(skeleton.Selection().SelectOne(arm));
+    REQUIRE(bench.FollowHero() && bench.RunGames(1) && bench.Step() && bench.Step());
+    CHECK(skeleton.Status() == AnimationSkeletonStatus::Unreadable &&
+          skeleton.Selection().Items().Size() == 1u);
+
+    REQUIRE(MakePreviewMesh(bench.assets, "/Game/HeroBody", TargetBench::HeroMeshId, SkeletonId) &&
+            bench.Furnish(TargetBench::HeroMeshId, "Sword") && bench.Step() && bench.Step());
+    CHECK(skeleton.Status() == AnimationSkeletonStatus::Ready && bench.Lists("Sword"));
+    const Span<const SkeletonItemRef> picked = skeleton.Selection().Items();
+    CHECK(picked.Size() == 1u && picked[0] == arm);
+}
+
 } // namespace animation_graph_skeleton_tree_tests_file
 
 #endif // ROCKS_WITH_EDITOR_DATA

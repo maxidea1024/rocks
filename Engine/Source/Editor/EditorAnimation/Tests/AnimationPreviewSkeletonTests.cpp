@@ -221,6 +221,25 @@ TEST(EditorAnimation_PreviewSkeletonBoneSize) {
     CHECK(size.Value() == 1.0 && bench.SavedSize(BearId) == 1.0f);
 }
 
+// 메시에 잘못 적힌 크기는 가장 작은 크기로 그린다. 메시는 사용자가 고칠 때까지 그대로다.
+TEST(EditorAnimation_PreviewSkeletonBoneSizeHasAFloor) {
+    SkeletonBench bench;
+    REQUIRE(bench.ready && bench.OpenPlaying());
+    for (const float wrong : {0.0f, -3.0f}) {
+        REQUIRE(bench.assets.Change<SkeletalMesh>(bench.assets.Asset(AntId),
+                                                  [wrong](SkeletalMesh& value) noexcept {
+                                                      value.boneDrawSize = wrong;
+                                                      return true;
+                                                  }) &&
+                bench.Settle());
+        CHECK(bench.Skeleton().BoneSize().Value() == MinBoneDrawSize &&
+              bench.SavedSize(AntId) == wrong);
+    }
+
+    bench.Skeleton().BoneSize().Commit(2.0);
+    CHECK(bench.SavedSize(AntId) == 2.0f);
+}
+
 // --- 명령 ---
 
 TEST(EditorAnimation_PreviewSkeletonCommands) {
