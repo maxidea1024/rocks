@@ -42,7 +42,7 @@ bool WriteVariable(StringView type, StringView object, bool isArray, StringView 
 }
 
 bool IsReadable(ControlRigImportScene& scene, const ControlRigVariable& variable) noexcept {
-    RigArray read(scene.allocator);
+    RigArray read(RigValueType::Float, scene.allocator);
     return ReadControlRigValue(variable.defaultValue, variable.type, variable.isArray, read).IsOk();
 }
 

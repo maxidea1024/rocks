@@ -130,7 +130,7 @@ TEST(UnrealExchangeControlRig_ConvertsMetadataTypes) {
 
     // 만든 값은 모두 rig가 읽을 수 있는 모양이다.
     for (const ControlRigMetadata& item : items) {
-        RigArray read(scene.allocator);
+        RigArray read(RigValueType::Float, scene.allocator);
         CHECK(ReadControlRigValue(item.value, item.type, item.isArray, read));
     }
 }
