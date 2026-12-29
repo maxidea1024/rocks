@@ -43,11 +43,11 @@ struct UserInput {
         parameters.Last().texture = texture;
     }
 
-    // 런타임 가상 텍스처에 outputs(bit)를 그리는 머티리얼로 만든다.
-    void SetVirtualTextureOutputs(uint8 outputs) noexcept {
+    // artifact owner가 런타임 가상 텍스처에 outputs(bit)를 그리는 머티리얼로 만든다.
+    void SetVirtualTextureOutputs(uint32 owner, uint8 outputs) noexcept {
         for (material::MaterialArtifact& artifact : artifacts) {
             material::MaterialShaderTraits traits(system);
-            traits.virtualTextureOutputs = outputs;
+            traits.virtualTextureOutputs = &artifact == &artifacts[owner] ? outputs : uint8{0};
             artifact.traits.Clear();
             REQUIRE(material::WriteMaterialShaderTraits(traits, artifact.traits));
         }
@@ -97,10 +97,12 @@ TEST(WorldIntegration_MaterialTextureUsersOfAnyShader) {
 TEST(WorldIntegration_MaterialTextureUsersOfVirtualTextureOutput) {
     using material::MaterialTextureKind;
     for (const uint8 outputs : {uint8{0}, uint8{1}, uint8{0x80}}) {
-        for (const MaterialTextureKind other : {MaterialTextureKind::SparseVolumeTexture,
-                                                MaterialTextureKind::RuntimeVirtualTexture}) {
+        for (const uint32 owner : {0u, 1u}) {
+            const MaterialTextureKind other = owner == 0
+                                                  ? MaterialTextureKind::SparseVolumeTexture
+                                                  : MaterialTextureKind::RuntimeVirtualTexture;
             UserInput input;
-            input.SetVirtualTextureOutputs(outputs);
+            input.SetVirtualTextureOutputs(owner, outputs);
             input.AddParameter(1);
             input.AddSlot(1, 0, 0, false);
             input.AddSlot(0, 0, material::NoMaterialReference, false);

@@ -46,7 +46,8 @@ struct StreamingTextureDesc {
     // 요구 크기에 곱하는 계수다. 0보다 큰 유한 값이어야 한다.
     float assetScale = DefaultStreamingAssetScale;
 
-    // 보이는 것을 먼저 올린 뒤 모든 mip을 올린다(전역 강제 상주 설정과 Skybox 그룹).
+    // 모든 mip을 요구한다(전역 강제 상주 설정과 Skybox 그룹). 보이는 mip부터 나눠 올리는 것은
+    // TS4다(Docs/Design/TextureStreaming 4장).
     bool forceResident = false;
     // 지형 height·weight 맵이다. 숨은 축소를 하지 않고, 예산이 모자라도 깎지 않는다.
     bool terrain = false;

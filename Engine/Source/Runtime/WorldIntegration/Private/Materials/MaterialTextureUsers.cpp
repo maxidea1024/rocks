@@ -12,8 +12,12 @@ namespace {
 // 가상 텍스처에 그리는 출력이 있는가다. 가상 텍스처의 페이지는 스트리밍으로 mip이 더 올라와도 다시
 // 그리지 않으므로, 모든 mip이 온 뒤에 그려야 한다.
 bool DrawsVirtualTexturePages(const render::RenderMaterialDesc& desc) noexcept {
-    material::MaterialShaderTraitsFixed traits;
-    return ReadArtifactTraits(desc.artifacts, traits) && traits.virtualTextureOutputs != 0;
+    bool draws = false;
+    ForEachArtifactTraits(desc.artifacts,
+                          [&](const material::MaterialShaderTraitsFixed& traits) noexcept {
+                              draws = draws || traits.virtualTextureOutputs != 0;
+                          });
+    return draws;
 }
 
 // 모든 mip이 필요한 slot마다 visit를 부른다.

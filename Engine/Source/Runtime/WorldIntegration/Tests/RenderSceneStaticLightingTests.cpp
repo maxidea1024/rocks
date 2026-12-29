@@ -1,3 +1,4 @@
+#include "../../RenderBase/Tests/LogErrorCapture.h"
 #include "RenderSceneLitTestSupport.h"
 
 #include <Base/InitializerList.h>
@@ -233,6 +234,8 @@ TEST(WorldIntegration_StaticLightingCanBeDisallowed) {
 // 텍스처 하나가 실패하면 그 Level은 굽지 않은 것으로 그리고 더 기다리지 않는다. Warning은 한
 // 번이다. 텍스처가 회복하면 구운 조명을 쓴다.
 TEST(WorldIntegration_StaticLightingFollowsAFailedTexture) {
+    texture_cache_test::LogErrorCapture logs("WorldIntegration.RenderScene");
+    REQUIRE(logs.started);
     AssetEnv env;
     REQUIRE(RegisterRegistryTypes(env));
     LitRenderRig rig(env);
@@ -258,6 +261,7 @@ TEST(WorldIntegration_StaticLightingFollowsAFailedTexture) {
         CHECK((!change.usedLevels && !change.sky));
         CHECK((lighting.PendingAtlases() == 0u && !lighting.HasUsedLevels()));
         CHECK(lighting.FindInstance(*rig.scene.world, component, 0, 0).serial == 0u);
+        CHECK(logs.Warnings() == 1);
     }
 
     SetTextureState(rig.resources, LitTextureIds[2], TextureRenderState::Ready);

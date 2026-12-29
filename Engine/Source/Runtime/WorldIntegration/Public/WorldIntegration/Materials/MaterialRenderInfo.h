@@ -123,8 +123,8 @@ struct MaterialRenderInfo {
     material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
     // 텍스처를 읽어 표면의 모양을 정할 수 있는가다(마스크, WPO, PDO, 변위). 텍스처의 큰 mip이
     // 올라오면 모양을 그려 둔 것(그림자 캐시, voxel)을 다시 그려야 한다(Docs/Design/
-    // TextureStreaming 5.7.7절). 셰이더가 그 자리에 텍스처를 실제로 쓰는지는 보지 않는다. desc가
-    // 있을 때만 뜻이 있다.
+    // TextureStreaming 5.7.7절). 셰이더가 그 자리에 텍스처를 실제로 쓰는지는 보지 않는다. 쿠킹한
+    // 셰이더 형식 가운데 하나라도 그러면 참이다. desc가 있을 때만 뜻이 있다.
     bool hasTexturedShape = false;
     // 표면이 메시의 bounds 밖으로 나갈 수 있는 길이(cm)다. 앞은 정점을 미는 길이(WPO)로 world의
     // 길이이고, 뒤는 변위로 인스턴스 배율 1의 길이다. 쓰지 않으면 0이다. WPO의 한도를 정하지 않은

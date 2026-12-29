@@ -881,6 +881,35 @@ TEST(MaterialNodePreviews_ShowsTheCurrentProblem) {
     CHECK(picture->HasBrush() && previews.ProblemPattern(PictureTexture).IsEmpty());
 }
 
+// 텍스처를 아직 읽는 중에 틀린 셰이더를 고치면, 텍스처가 올 때까지 끝난 것이 아니다. 기다리기만
+// 하므로 프레임은 그리지 않는다.
+TEST(MaterialNodePreviews_WaitsForTexturesAfterTheShaderIsFixed) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(
+        PictureTexture, "Material.TextureSample",
+        bench.nodes.Filled("Material.TextureSample", {FixedId(MaskTextureId), AssetId{}})));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureTexture);
+    REQUIRE(picture);
+    REQUIRE(bench.Finish());
+    const auto snapshot = bench.table.Current().snapshot;
+    REQUIRE(snapshot && snapshot->Bundles().Size() == 1);
+    REQUIRE(
+        FinishShaders(bench.nodes.env.allocator, bench.table, BundleId(snapshot->Bundles()[0])));
+    previews.Update(true);
+    CHECK(picture->HasProblem() && previews.IsSettled());
+
+    REQUIRE(FinishShaders(bench.nodes.env.allocator, bench.table));
+    previews.Update(true);
+    CHECK(!picture->HasBrush() && !previews.IsSettled() && !previews.NeedsFrames(true));
+
+    bench.textures->Finish(1);
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasBrush() && !picture->HasProblem() && previews.IsSettled());
+}
+
 // 실시간이면 화면에 보이는 동안만 이어 그린다. 켜고 끄면 브러시를 다시 만든다.
 TEST(MaterialNodePreviews_RealtimeRedraws) {
     PictureBench bench;

@@ -69,7 +69,8 @@ struct TextureNode {
     TextureDimension dimension = TextureDimension::Texture2D;
     // mip 0의 한 변이다. 2의 거듭제곱이고 Side 이상, MaxSide 이하다. 꼬리는 늘 작은 mip 둘이다.
     uint32 side = Side;
-    // Volume의 깊이(side 이하의 2의 거듭제곱)와 배열의 slice 수(MaxSlices 이하)다.
+    // Volume의 깊이(side 이하의 2의 거듭제곱)와 배열의 slice 수(MaxSlices 이하)다. mip 0의 texel
+    // 수는 MaxSide² 이하여야 한다(payload의 길이).
     uint32 depth = 1;
     uint32 slices = 1;
     // 참이면 꼬리가 아닌 mip을 sidecar에 둔다. 큰 mip optionalMips개는 선택 sidecar에 둔다.
@@ -110,7 +111,8 @@ struct TexturePayload {
         bool filled = true;
         const uint32 bytes = MipBytesOf(MaxSide, 0) + MaxContentSeed + MipCountOf(MaxSide);
         for (uint32 index = 0; index < bytes; ++index) {
-            filled = filled && mip0.TryPushBack(static_cast<uint8>(index)).IsOk();
+            // slice의 길이는 2의 거듭제곱이라, 소수로 나눈 나머지면 slice마다 내용이 다르다.
+            filled = filled && mip0.TryPushBack(static_cast<uint8>(index % 251)).IsOk();
         }
 
         for (uint32 index = 0; index < TailBytes * MaxSlices; ++index) {

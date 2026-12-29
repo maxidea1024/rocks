@@ -836,6 +836,8 @@ void MaterialNodePreviews::Advance(NodeState& state) noexcept {
 
     const MaterialNodeTextureState textures = TextureStateOf(pending);
     if (textures == MaterialNodeTextureState::Waiting) {
+        // 앞의 까닭은 지난 것이다. 텍스처가 끝나면 그림이나 새 까닭으로 바뀐다.
+        pending.refusal = Refusal::None;
         return;
     }
 

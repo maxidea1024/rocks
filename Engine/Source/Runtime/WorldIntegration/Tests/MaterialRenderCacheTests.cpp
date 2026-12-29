@@ -96,6 +96,13 @@ struct TestSlot {
 
 // 쿠킹 장면·로더·AssetManager·렌더 lane·텍스처·머티리얼 캐시다. 닫는 순서: 머티리얼 캐시 →
 // 텍스처 캐시 → AssetManager → lane.
+// AddTraitMaterial이 특성이 기본값인 셰이더 형식을 어디에 더하는가다.
+enum class PlainArtifact : uint8 {
+    None,
+    Before,
+    After
+};
+
 struct MaterialCacheRig {
     MaterialCacheRig() noexcept
         : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
@@ -411,6 +418,8 @@ struct MaterialCacheRig {
     }
 
     // edit는 머티리얼의 나머지 값을 정한다. 패키지를 쓴 뒤에 바꾼 값은 읽은 쪽에 가지 않는다.
+    // plainArtifact가 None이 아니면 섞기(plainBlend) 말고는 특성이 기본값인 셰이더 형식 하나를
+    // 앞이나 뒤에 더한다.
     template <typename Edit>
     bool AddTraitMaterial(uint64 id, const material::MaterialShaderTraits& traits,
                           const Edit& edit) noexcept {
@@ -425,9 +434,15 @@ struct MaterialCacheRig {
             Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
         const bool filled = WithBorrow<Material>(registry, material, [&](Material& value) {
             edit(value);
-            material::MaterialArtifact artifact(value.artifacts.GetAllocator());
-            return material::WriteMaterialShaderTraits(traits, artifact.traits).IsOk() &&
-                   value.artifacts.TryPushBack(Move(artifact)).IsOk();
+            const auto add = [&](const material::MaterialShaderTraits& written) noexcept {
+                material::MaterialArtifact artifact(value.artifacts.GetAllocator());
+                return material::WriteMaterialShaderTraits(written, artifact.traits).IsOk() &&
+                       value.artifacts.TryPushBack(Move(artifact)).IsOk();
+            };
+            material::MaterialShaderTraits plain(allocator);
+            plain.blendMode = plainBlend;
+            return (plainArtifact != PlainArtifact::Before || add(plain)) && add(traits) &&
+                   (plainArtifact != PlainArtifact::After || add(plain));
         });
         return filled && Publish(id, Move(package.Value()), material);
     }
@@ -948,6 +963,8 @@ struct MaterialCacheRig {
     Array<RuntimeRenderTargetId> changedTargets{allocator};
     Array<AssetId> changed{allocator};
     Array<AssetId> refilled{allocator};
+    PlainArtifact plainArtifact = PlainArtifact::None;
+    BlendMode plainBlend = BlendMode::Opaque;
     bool ready = false;
 };
 
@@ -1020,21 +1037,26 @@ TEST(WorldIntegration_MaterialRenderCacheTexturedShape) {
                           {BrokenMaterial, &Traits::usesDisplacement},
                           {RootMaterial, nullptr}};
     for (const Case& entry : cases) {
-        MaterialCacheRig rig;
-        REQUIRE(rig.ready);
-        Traits traits(rig.allocator);
-        if (entry.trait != nullptr) {
-            traits.*entry.trait = true;
-        }
+        // 어느 셰이더 형식에만 있어도 같다.
+        for (const PlainArtifact plain :
+             {PlainArtifact::None, PlainArtifact::Before, PlainArtifact::After}) {
+            MaterialCacheRig rig;
+            REQUIRE(rig.ready);
+            Traits traits(rig.allocator);
+            if (entry.trait != nullptr) {
+                traits.*entry.trait = true;
+            }
 
-        REQUIRE(rig.AddTraitMaterial(entry.id, traits));
-        REQUIRE(rig.Start());
-        REQUIRE(rig.materials->Acquire(FixedId(entry.id)));
-        MaterialRenderInfo info;
-        REQUIRE(rig.Run(FixedId(entry.id), info));
-        REQUIRE(info.state == MaterialRenderState::Ready);
-        CHECK(info.hasTexturedShape == (entry.trait != nullptr));
-        CHECK(rig.materials->Release(FixedId(entry.id)));
+            rig.plainArtifact = plain;
+            REQUIRE(rig.AddTraitMaterial(entry.id, traits));
+            REQUIRE(rig.Start());
+            REQUIRE(rig.materials->Acquire(FixedId(entry.id)));
+            MaterialRenderInfo info;
+            REQUIRE(rig.Run(FixedId(entry.id), info));
+            REQUIRE(info.state == MaterialRenderState::Ready);
+            CHECK(info.hasTexturedShape == (entry.trait != nullptr));
+            CHECK(rig.materials->Release(FixedId(entry.id)));
+        }
     }
 }
 
@@ -1044,39 +1066,49 @@ TEST(WorldIntegration_MaterialRenderCacheSurfaceReach) {
     constexpr float Offset = 25.0f;
     constexpr float Magnitude = 8.0f;
     constexpr float Center = 0.25f;
-    for (const bool usesWpo : {false, true}) {
-        for (const bool usesDisplacement : {false, true}) {
-            MaterialCacheRig rig;
-            REQUIRE(rig.ready);
-            material::MaterialShaderTraits traits(rig.allocator);
-            traits.usesWpo = usesWpo;
-            traits.usesDisplacement = usesDisplacement;
-            REQUIRE(rig.AddTraitMaterial(MaskedMaterial, traits, [](Material& value) noexcept {
-                value.traits.maxWorldPositionOffset = Offset;
-                value.traits.displacement.magnitude = Magnitude;
-                value.traits.displacement.center = Center;
-            }));
-            REQUIRE(rig.AddPlainInstance(MaskedInstance, MaskedMaterial));
-            REQUIRE(rig.Start());
-            for (const uint64 id : {MaskedMaterial, MaskedInstance}) {
-                REQUIRE(rig.materials->Acquire(FixedId(id)));
-                MaterialRenderInfo info;
-                REQUIRE(rig.Run(FixedId(id), info));
-                REQUIRE(info.state == MaterialRenderState::Ready);
-                CHECK(info.worldOffsetReach == (usesWpo ? Offset : 0.0f));
-                CHECK(info.displacementReach ==
-                      (usesDisplacement ? (1.0f - Center) * Magnitude : 0.0f));
-                CHECK(rig.materials->Release(FixedId(id)));
-            }
+    // 어느 셰이더 형식에만 있어도 같다.
+    const struct {
+        bool usesWpo;
+        bool usesDisplacement;
+        PlainArtifact plain;
+    } cases[] = {{false, false, PlainArtifact::None},  {true, false, PlainArtifact::None},
+                 {false, true, PlainArtifact::None},   {true, true, PlainArtifact::None},
+                 {true, false, PlainArtifact::Before}, {false, true, PlainArtifact::Before},
+                 {true, false, PlainArtifact::After},  {false, true, PlainArtifact::After}};
+    for (const auto& [usesWpo, usesDisplacement, plain] : cases) {
+        MaterialCacheRig rig;
+        REQUIRE(rig.ready);
+        rig.plainArtifact = plain;
+        material::MaterialShaderTraits traits(rig.allocator);
+        traits.usesWpo = usesWpo;
+        traits.usesDisplacement = usesDisplacement;
+        REQUIRE(rig.AddTraitMaterial(MaskedMaterial, traits, [](Material& value) noexcept {
+            value.traits.maxWorldPositionOffset = Offset;
+            value.traits.displacement.magnitude = Magnitude;
+            value.traits.displacement.center = Center;
+        }));
+        REQUIRE(rig.AddPlainInstance(MaskedInstance, MaskedMaterial));
+        REQUIRE(rig.Start());
+        for (const uint64 id : {MaskedMaterial, MaskedInstance}) {
+            REQUIRE(rig.materials->Acquire(FixedId(id)));
+            MaterialRenderInfo info;
+            REQUIRE(rig.Run(FixedId(id), info));
+            REQUIRE(info.state == MaterialRenderState::Ready);
+            CHECK(info.worldOffsetReach == (usesWpo ? Offset : 0.0f));
+            CHECK(info.displacementReach ==
+                  (usesDisplacement ? (1.0f - Center) * Magnitude : 0.0f));
+            CHECK(rig.materials->Release(FixedId(id)));
         }
     }
 }
 
 // Polyte로 그릴 수 있는지를 쿠킹한 셰이더 특성에서 읽는다(Docs/Design/Polyte 8.1.1절). 인스턴스는
 // 셰이더를 가진 부모의 것이고, 셰이더가 없으면 엔진 기본 머티리얼처럼 불투명이다.
-TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
+void CheckPolyteSupport(PlainArtifact plain, BlendMode plainBlend) noexcept {
     MaterialCacheRig rig;
     REQUIRE(rig.ready);
+    rig.plainArtifact = plain;
+    rig.plainBlend = plainBlend;
     const uint64 noProfiles[2] = {ProfileA, ProfileA};
     REQUIRE(rig.AddProfile(ProfileA, DistanceA) && rig.AddMaterial(RootMaterial, noProfiles));
     REQUIRE(rig.AddBlendMaterial(MaskedMaterial, BlendMode::Masked));
@@ -1098,6 +1130,16 @@ TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
         REQUIRE(info.state == MaterialRenderState::Ready);
         CHECK(info.polyte == entry.support);
         CHECK(rig.materials->Release(FixedId(entry.id)));
+    }
+}
+
+TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
+    // 셰이더 형식 하나라도 Polyte로 그리지 못하면 보통 메시로 그린다.
+    for (const PlainArtifact plain :
+         {PlainArtifact::None, PlainArtifact::Before, PlainArtifact::After}) {
+        for (const BlendMode blend : {BlendMode::Opaque, BlendMode::Masked}) {
+            CheckPolyteSupport(plain, blend);
+        }
     }
 }
 

@@ -732,14 +732,21 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
 
         bool usesWorldOffset = false;
         bool usesDisplacement = false;
-        if (material::MaterialShaderTraitsFixed shader;
-            ReadArtifactTraits(desc.artifacts, shader)) {
-            usesWorldOffset = shader.usesWpo;
-            usesDisplacement = shader.usesDisplacement;
-            storage.polyte = material::PolyteMaterialSupportOf(shader);
-            storage.hasTexturedShape = shader.usesOpacityMask || shader.usesWpo || shader.usesPdo ||
-                                       shader.usesDisplacement;
-        }
+        // 렌더러가 어느 형식을 고를지 여기서는 모른다. 한 형식이라도 쓰는 기능은 쓴다고 보고, 한
+        // 형식이라도 Polyte로 그리지 못하면 보통 메시로 그린다.
+        const auto note = [&](const material::MaterialShaderTraitsFixed& shader) noexcept {
+            usesWorldOffset = usesWorldOffset || shader.usesWpo;
+            usesDisplacement = usesDisplacement || shader.usesDisplacement;
+            storage.hasTexturedShape = storage.hasTexturedShape || shader.usesOpacityMask ||
+                                       shader.usesWpo || shader.usesPdo || shader.usesDisplacement;
+            const material::PolyteMaterialSupport polyte =
+                material::PolyteMaterialSupportOf(shader);
+            if (polyte == material::PolyteMaterialSupport::Unsupported ||
+                storage.polyte == material::PolyteMaterialSupport::Opaque) {
+                storage.polyte = polyte;
+            }
+        };
+        ForEachArtifactTraits(desc.artifacts, note);
 
         // artifact 주인의 텍스처·컬렉션 번호 공간(루트 ++ 사슬 레이어 — MS7a 5항)에 parameter 단위
         // override를 덧붙인 표를 만들고 칸마다 에셋 id를 얻는다.

@@ -42,9 +42,19 @@ float4 LoadPS(float4 position : SV_Position) : SV_Target0 {
     return Source.Load(int3(1, 1, 0));
 }
 
+// 가장 긴 변이 side인 텍스처에 있을 수 있는 mip인가다. 일부 mip만 상주한 텍스처를 그리면 뒤쪽 열은
+// 없는 mip을 가리키는데, Vulkan과 OpenGL ES에서는 그 값을 정하지 않는다. 그런 열은 0을 쓴다.
+bool HasMip(uint side, uint level) {
+    return level <= uint(firstbithigh(side));
+}
+
 // 열 x가 mip이다(texel (0, 0)).
 float4 LoadMipPS(float4 position : SV_Position) : SV_Target0 {
-    return Source.Load(int3(0, 0, int(position.x)));
+    uint width;
+    uint height;
+    Source.GetDimensions(width, height);
+    uint level = uint(position.x);
+    return HasMip(max(width, height), level) ? Source.Load(int3(0, 0, int(level))) : 0.0;
 }
 
 Texture2DArray<float4> LayerMips;
@@ -56,19 +66,25 @@ float4 ArrayMipPS(float4 position : SV_Position) : SV_Target0 {
     uint layers;
     LayerMips.GetDimensions(width, height, layers);
     uint column = uint(position.x);
-    return LayerMips.Load(int4(0, 0, int(column % layers), int(column / layers)));
+    uint level = column / layers;
+    return HasMip(max(width, height), level)
+               ? LayerMips.Load(int4(0, 0, int(column % layers), int(level)))
+               : 0.0;
 }
 
 Texture3D<float4> VolumeMips;
 
-// 열 x가 mip × 깊이(mip 0) + slice다(texel (0, 0)). 작은 mip에 없는 slice의 열은 뜻이 없다.
+// 열 x가 mip × 깊이(mip 0) + slice다(texel (0, 0)). 작은 mip에 없는 slice의 열은 0이다.
 float4 VolumeMipPS(float4 position : SV_Position) : SV_Target0 {
     uint width;
     uint height;
     uint depth;
     VolumeMips.GetDimensions(width, height, depth);
     uint column = uint(position.x);
-    return VolumeMips.Load(int4(0, 0, int(column % depth), int(column / depth)));
+    uint level = column / depth;
+    uint slice = column % depth;
+    bool hasTexel = HasMip(max(max(width, height), depth), level) && slice < max(depth >> level, 1u);
+    return hasTexel ? VolumeMips.Load(int4(0, 0, int(slice), int(level))) : 0.0;
 }
 
 Texture3D<float4> Wrapped;
