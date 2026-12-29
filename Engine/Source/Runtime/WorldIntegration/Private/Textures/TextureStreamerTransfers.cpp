@@ -1,3 +1,5 @@
+#include "TextureStreamerLog.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <RenderData/RenderStreamSource.h>
@@ -7,8 +9,6 @@
 namespace rocks {
 
 namespace {
-
-constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 
 // 전송이 메모리 부족으로 끝난 뒤 새로 올리지 않고 쉬는 Tick 수다. 바로 다시 하면 메모리가 돌아올
 // 때까지 매 프레임 같은 mip을 파일에서 읽는다. 메모리가 모자라다고 보는 동안도 이만큼이다.

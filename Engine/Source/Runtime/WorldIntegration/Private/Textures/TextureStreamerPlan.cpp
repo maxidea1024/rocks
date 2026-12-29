@@ -1,3 +1,5 @@
+#include "TextureStreamerLog.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
@@ -9,8 +11,6 @@
 namespace rocks {
 
 namespace {
-
-constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 
 // 기록이 이만큼 늘 때마다 계산을 한 프레임 더 늦게 거둔다. 기록 10만 개의 계산이 worker 하나에서 약
 // 7–11 ms라(Docs/Design/TextureStreaming 4.10절) 초당 60프레임이면 거둘 때까지 끝난다. 걸린 시간이

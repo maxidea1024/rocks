@@ -1,3 +1,5 @@
+#include "TextureStreamerLog.h"
+
 #include <WorldIntegration/Textures/TextureStreamer.h>
 
 #include <Base/NumericLimits.h>
@@ -13,8 +15,6 @@
 namespace rocks {
 
 namespace {
-
-constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 
 bool IsBoostValid(float boost) noexcept {
     constexpr float MaxBoost = 100.0f;
