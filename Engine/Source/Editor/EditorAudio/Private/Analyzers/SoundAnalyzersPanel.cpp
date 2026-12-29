@@ -202,6 +202,8 @@ Result<void> SoundAnalyzersPanel::AddSection(SoundAnalyzerKind kind, TextLiteral
         return Result<void>::Failure(title.Error());
     }
 
+    // 칸은 내용보다 낮을 수 있다. 넘친 글이 다음 칸에 겹치지 않게 한다.
+    stack.Value()->SetClipToBounds(true);
     title.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
     auto added = stack.Value()->TryAddSlot(title.Value(), {.before = SectionGap,
                                                            .after = SectionGap,

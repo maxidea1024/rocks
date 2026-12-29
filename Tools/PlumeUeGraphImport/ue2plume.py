@@ -56,6 +56,7 @@ UE_TYPES = {
     "Vector": "vec3", "Vector2f": "vec2", "Vector2D": "vec2", "Vector4f": "vec4", "Vector4": "vec4",
     "LinearColor": "color", "Quat4f": "quat", "Quat": "quat", "NiagaraPosition": "position",
     "NiagaraNumeric": "genericNumeric", "NiagaraMatrix": "matrix", "NiagaraParameterMap": "parameterMap",
+    "NiagaraID": "id",
 }
 UE_ENUMS = {
     "ENiagaraCoordinateSpace": "PlumeCoordinateSpace", "ENiagaraRandomnessMode": "PlumeRandomnessMode",
@@ -98,6 +99,26 @@ UE_ENUMS = {
     "ENiagaraSpriteFacingMode": "PlumeSpriteFacing",
     # Camera 포트 GetSplitscreenInfo 출력 enum(09.18.9 PU8g1 — EnginePlume 엔진 enum 테이블).
     "ESplitScreenType": "PlumeSplitScreenType", "ENiagaraOrientationAxis": "PlumeOrientationAxis",
+    # 정적·스켈레탈 메시 모듈 enum(9.20.12 PU8g3d — 라이브러리 enum 여섯).
+    "ENiagara_StaticSamplingMode": "PlumeStaticMeshSamplingMode",
+    "ENiagara_StaticSocketMode": "PlumeStaticMeshSocketMode",
+    "ENiagara_StaticTriangleMode": "PlumeStaticMeshTriangleMode",
+    "ENiagara_StaticVertexMode": "PlumeStaticMeshVertexMode",
+    "ENiagaraSkelMeshPositionSamplingMode": "PlumeSkeletalMeshPositionSamplingMode",
+    "ENiagaraSkelMeshTransforms": "PlumeSkeletalMeshTransforms",
+    # SkeletalMesh 원본 열여섯·템플릿 하나가 쓰는 enum(9.21.11 PU8g4e — 값은 UE 표 차례).
+    "ENiagaraBoneSamplingMode": "PlumeBoneSamplingMode",
+    "ENiagaraBoneSocketSamplingMode": "PlumeBoneSocketSamplingMode",
+    "ENiagaraMeshTransforms": "PlumeMeshTransforms",
+    "ENiagaraSkelSamplingModeFull": "PlumeSkeletalMeshSamplingModeFull",
+    "ENiagaraSocketSamplingMode": "PlumeSocketSamplingMode",
+    "ENiagaraTriangleSamplingMode": "PlumeTriangleSamplingMode",
+    "ENiagaraVertexSamplingMode": "PlumeVertexSamplingMode",
+    "ENiagaraSkeletalSpawning": "PlumeSkeletalSpawning",
+    "ENiagaraMeshSamplingMode": "PlumeMeshSamplingMode",
+    "ENiagaraMeshSurfaceSamplingMode": "PlumeMeshSurfaceSamplingMode",
+    # CollisionQuery 포트 채널(9.22.3 PU8g5 — EnginePlume 엔진 enum 테이블, UE 값 0–63 그대로).
+    "ECollisionChannel": "PlumeCollisionChannel",
 }
 # 패키지가 없는 UE C++ enum의 항목 이름(차례 = 값): NiagaraTypes.h 582·632, NiagaraCommon.h 1173·1189.
 NATIVE_ENUMS = {
@@ -120,7 +141,22 @@ NATIVE_ENUMS = {
                          "ThreePlayer_Grid", "FourPlayer_Grid", "FourPlayer_Vertical", "FourPlayer_Horizontal"],
     # NiagaraTypes.h 656(DebugDraw 지속 원기둥 축 — 09.19.9 PU8g2).
     "ENiagaraOrientationAxis": ["XAxis", "YAxis", "ZAxis"],
+    # EngineTypes.h 1098(9.22.3 PU8g5 — 값 0–63, Rocks 이름은 ECC_를 뗀 것). 끝의 ECC_OverlapAll_Deprecated(64)·
+    # ECC_MAX(65)는 대응이 없다(COLLISION_CHANNEL_UNMAPPED).
+    "ECollisionChannel": ["ECC_WorldStatic", "ECC_WorldDynamic", "ECC_Pawn", "ECC_Visibility", "ECC_Camera",
+                          "ECC_PhysicsBody", "ECC_Vehicle", "ECC_Destructible"]
+                         + [f"ECC_EngineTraceChannel{index}" for index in range(1, 7)]
+                         + [f"ECC_GameTraceChannel{index}" for index in range(1, 51)],
 }
+# C++ enum 항목의 UMETA(DisplayName)이다(UE UEnum::GetDisplayNameTextByIndex — static switch 케이스 핀 이름). 없는
+# 항목은 UE처럼 FName::NameToDisplayString(항목 이름)이다(case_name은 빈칸·밑줄을 빼고 견준다). 프로젝트 충돌
+# 설정이 이름을 붙인 게임 채널(UCollisionProfile이 DisplayName을 고친다)은 알 수 없어 "unknown enum case"다.
+NATIVE_ENUM_DISPLAY = {
+    "ECollisionChannel": {f"ECC_{name}": name for name in (
+        "WorldStatic", "WorldDynamic", "Pawn", "Visibility", "Camera", "PhysicsBody", "Vehicle", "Destructible")},
+}
+# 대응하는 Rocks 채널이 없는 UE ECollisionChannel 항목이다(9.22.7 — ConvertError).
+COLLISION_CHANNEL_UNMAPPED = ("ECC_OverlapAll_Deprecated", "ECC_MAX")
 # C++로 옮긴 옛 콘텐츠 enum의 기본값 문자열 대응(DefaultNiagara.ini EnumRedirects ValueChanges — UE
 # UEnum::GetIndexByNameString이 CoreRedirects로 푼다, 06.12.24 PUD126): C++ enum 이름 → {옛 이름: 항목}.
 ENUM_VALUE_REDIRECTS = {
@@ -135,21 +171,28 @@ DATA_INTERFACE_PREFIX = "NiagaraDataInterface"
 # Plume.Call·Plume.Convert 출력이 입력과 같은 이름이면 핀 키에 붙는 접미다(PlumeCallSharedOutputPinSuffix — PUD100·PUD115).
 SHARED_OUTPUT_SUFFIX = "#Out"
 # 노출 판이 아닌 UE 버전을 고른 호출(06.12.19 PUD110): (피호출 경로, UE 버전 Guid) → 처리.
-# rename: UE 핀 → 노출 판 핀, drop: 노출 판에 없는 핀(연결이 있으면 확인 또는 오류), retype: 노출 판 핀 타입
+# rename: UE 핀 → 노출 판 핀, drop: 노출 판에 없는 (방향, 핀)(연결이 있으면 확인 또는 오류 — 같은 이름의 입력·출력이
+# 있을 수 있어 방향까지 본다), retype: 노출 판 핀 타입
 # (연결이 있으면 오류 — vec3 → position Convert 규칙은 쓰는 호출이 생길 때 넣는다), inline: 그 버전 그래프를 펼침.
 OLD_VERSIONS = {
-    ("Functions/Localspace/TransformVector", "E2FA8534416015E3F1F21E9E9155CE60"): {"drop": ["InputMap"]},
+    ("Functions/Localspace/TransformVector", "E2FA8534416015E3F1F21E9E9155CE60"): {"drop": [("in", "InputMap")]},
     ("Functions/Localspace/TransformPosition", "DEFB239040459867E846A4A9D85E0AC1"): {
-        "rename": {"InPosition": "Position", "OutPosition": "Position"}, "drop": ["InputMap"],
+        "rename": {"InPosition": "Position", "OutPosition": "Position"}, "drop": [("in", "InputMap")],
         "retype": {"InPosition": "position", "OutPosition": "position"}},
     ("Functions/DirectionAndLengthSafe", "25933E6F43129927B4A40B91DF6E2B1E"): {
-        "rename": {"V": "Vector", "Fallback": "Fallback Vector"}, "drop": ["Fallback Length"]},
+        "rename": {"V": "Vector", "Fallback": "Fallback Vector"}, "drop": [("in", "Fallback Length")]},
     ("Functions/NormalizedExecutionIndex", "BEFABE4947FE3C7A200F37859488418C"): {"inline": True},
+    # 1.0은 2.0과 핀 이름·식이 같고 Plane Point·TriangleCenter가 Vector3f다(2.0은 Position — 09.21.14 규칙 2).
+    ("Functions/V2/FindPlaneNormal", "AF29DEF34712E8BB960473AD5B65E372"): {
+        "retype": {"Plane Point 1": "position", "Plane Point 2": "position", "Plane Point 3": "position",
+                   "TriangleCenter": "position"}},
+    # 1.0과 노출 1.1은 핀과 식이 같다(1.1은 같은 단위 AngleUnitConverter를 거칠 뿐 — 09.21.14 규칙 8).
+    ("Functions/Rotation/XYZRotationToQuaternion", "AD28D47F44AD2612D8E6F9A08C359A77"): {},
 }
 # UE 변수 목록에만 있고 피호출 그래프에 노드가 없어 Rocks 인터페이스에 넣지 않은 호출 핀(06.12.15절·06.12.16절).
 # 호출 노드의 이 핀과 그 전파는 값이 아무 데도 닿지 않으므로 버린다(연결이 있으면 오류).
 INTERFACE_ONLY_PINS = {
-    ("Functions/Rotation/TransformStack/TransformStack_Rotation", "Rotation Angle Type"),
+    ("Functions/Rotation/TransformStack/TransformStack_Rotation", "in", "Rotation Angle Type"),
 }
 # 커브 DI class → (Rocks 포트 class, [(UE 커브 칸, Rocks 커브 칸)], UE ExposedName 기본값)(09.11.9 PU8e2).
 # 대응이 없는 DI 타입은 dataPort(막힌 포트 마커 — PUD112)이고 그 하위 객체는 ConvertError다.
@@ -175,7 +218,10 @@ DATA_PORTS = {"NiagaraDataInterfaceCurlNoise": "CurlNoisePort",
               "NiagaraDataInterfaceExport": "ExportPort",
               "NiagaraDataInterfaceParticleRead": "ParticleReadPort",
               "NiagaraDataInterfaceCamera": "CameraPort",
-              "NiagaraDataInterfaceDebugDraw": "DebugDrawPort"}
+              "NiagaraDataInterfaceDebugDraw": "DebugDrawPort",
+              "NiagaraDataInterfaceStaticMesh": "StaticMeshPort",
+              "NiagaraDataInterfaceSkeletalMesh": "SkeletalMeshPort",
+              "NiagaraDataInterfaceCollisionQuery": "CollisionQueryPort"}
 # 렌더러 정보 DI class → 렌더러 참조 UE 칸(09.14.11 PU8f3). 스크립트 원본은 렌더러가 없어 빈 참조만 옮긴다.
 RENDERER_INFO_FIELDS = {"NiagaraDataInterfaceSpriteRendererInfo": "SpriteRenderer",
                         "NiagaraDataInterfaceMeshRendererInfo": "MeshRenderer"}
@@ -204,6 +250,112 @@ UE_GPU_SYNC_MODES = {f"ENiagaraGpuSyncMode::{mode}": mode
 UE_EXPORT_GPU_MODES = {f"ENDIExport_GPUAllocationMode::{mode}": mode for mode in ("FixedSize", "PerParticle")}
 # UE UObject 타입 참조다(Export handler binding의 타입 — UE 생성자가 UObject로 정한다).
 UE_OBJECT_TYPE = "/Script/CoreUObject.Object"
+# UE int 타입 참조다(StaticMesh LODIndexUserParameter의 타입 — UE 생성자가 GetIntDef로 정한다).
+UE_INT_TYPE = "/Script/Niagara.NiagaraInt32"
+# binding 타입 오류 글의 타입 이름이다.
+UE_TYPE_LABELS = {UE_OBJECT_TYPE: "UObject", UE_INT_TYPE: "int"}
+# UE ENDIStaticMesh_SourceMode 글 → Rocks PlumeStaticMeshSourceMode 열거자(같은 이름 — 9.20.12 PU8g3d).
+UE_STATIC_MESH_SOURCE_MODES = {f"ENDIStaticMesh_SourceMode::{mode}": mode
+                               for mode in ("Default", "Source", "AttachParent", "DefaultMeshOnly",
+                                            "MeshParameterBinding")}
+# StaticMesh DI 값 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceStaticMesh 칸 초기값).
+STATIC_MESH_PORT_FLAGS = {"bCaptureTransformsPerFrame": ("captureTransformsPerFrame", True),
+                          "bUsePhysicsBodyVelocity": ("usePhysicsBodyVelocity", False),
+                          "bAllowSamplingFromStreamingLODs": ("allowSamplingFromStreamingLods", False)}
+STATIC_MESH_PORT_INTS = {"LODIndex": ("lodIndex", 0), "InstanceIndex": ("instanceIndex", -1)}
+# 메시 참조 칸 — 경로가 있으면 ConvertError(PUD360). 빈 참조는 칸을 내지 않는다(빈 soft 참조가 기본값).
+STATIC_MESH_PORT_MESHES = ("PreviewMesh", "DefaultMesh")
+# 레벨 Actor 참조 칸 — 값이 있으면 Warning 뒤 비운다(9.20.12). Source_DEPRECATED는 UE PostLoad가 옮기는 옛 칸이다.
+STATIC_MESH_PORT_ACTORS = ("SoftSourceActor", "Source_DEPRECATED")
+# 저장 값이 아닌 칸(Transient) — 있으면 무시한다.
+STATIC_MESH_PORT_IGNORED = ("SourceComponent", "ChangeId")
+# 판 0 함수 이름 → 지금 이름(UE UpgradeFunctionCall 2556–2575 — StaticMeshPortDesc.cpp VersionZeroRenames 미러).
+STATIC_MESH_V0_RENAMES = {
+    "RandomSection": "DeprecatedRandomSection", "RandomTriCoord": "DeprecatedRandomTriCoord",
+    "RandomTriCoordOnSection": "DeprecatedRandomTriCoordOnSection",
+    "GetVertexPosition": "DeprecatedGetVertexPosition", "GetVertexPositionWS": "DeprecatedGetVertexPositionWS",
+    "GetTriPosition": "DeprecatedGetTriPosition", "GetTriPositionWS": "DeprecatedGetTriPositionWS",
+    "GetTriNormal": "DeprecatedGetTriNormal", "GetTriNormalWS": "DeprecatedGetTriNormalWS",
+    "GetTriTangents": "DeprecatedGetTriTangents", "GetTriTangentsWS": "DeprecatedGetTriTangentsWS",
+    "GetTriColor": "DeprecatedGetTriColor", "GetTriUV": "DeprecatedGetTriUV",
+    "GetTriPositionAndVelocityWS": "DeprecatedGetTriPositionAndVelocityWS",
+    "GetMeshLocalToWorldInverseTransposed": "GetLocalToWorldInverseTransposed",
+}
+# 판 올리기 뒤 이름으로 본 PUD349 함수(결과가 UE와 일부러 다를 수 있는 함수 — 9.20.7절 고침 자리). WS 함수는
+# SetInstanceIndex 범위 밖 변환·역전치·기저, 소켓은 크기와 빈 필터 목록, 섹션은 한 번 찾기와 삼각형 0 섹션,
+# GetMeshBounds는 SetInstanceIndex 범위 밖 변환의 OwnerToMeshVector다. 포트 단위 고침(CVar LOD 하한 max)은 모든
+# 함수에 닿아 함수 목록으로 알리지 않는다(9.20.12절).
+STATIC_MESH_PUD349_FUNCTIONS = frozenset((
+    "GetVertexWS", "GetVertexWSInterpolated", "GetTriangleWS", "GetTriangleWSInterpolated",
+    "GetFilteredTriangleAt", "GetUnfilteredTriangleAt",
+    "GetSocketTransformWS", "GetSocketTransformWSInterpolated", "GetFilteredSocketTransformWS",
+    "GetFilteredSocketTransformWSInterpolated", "GetUnfilteredSocketTransform", "GetUnfilteredSocketTransformWS",
+    "GetUnfilteredSocketTransformWSInterpolated", "GetUnfilteredSocket", "RandomUnfilteredSocket",
+    "GetSectionTriangleAt", "RandomFilteredSection", "RandomUnfilteredSection", "DeprecatedRandomSection",
+    "GetMeshBounds", "GetMeshBoundsWS", "GetLocalToWorld", "GetLocalToWorldInverseTransposed", "SetInstanceIndex",
+    "DeprecatedGetVertexPositionWS", "DeprecatedGetTriPositionWS", "DeprecatedGetTriPositionAndVelocityWS",
+    "DeprecatedGetTriNormalWS", "DeprecatedGetTriTangentsWS", "GetTriangleCoordAtUV", "GetTriangleCoordInAabb",
+))
+# UE에 서명·CPU 결합·GPU HLSL이 모두 없는 VC 필터 함수(판 올리기 전·뒤 이름 — PUD353).
+STATIC_MESH_VC_FILTER_FUNCTIONS = ("RandomTriCoordUsingVertexColorFilter",
+                                   "DeprecatedRandomTriCoordUsingVertexColorFilter")
+# CollisionQuery DI의 CPU 함수다(9.22.2 PU8g5). 나머지(깊이·거리장·광선 추적 GPU 함수)는 PU9까지 서술에 없다.
+COLLISION_QUERY_FUNCTIONS = ("PerformCollisionQuerySyncCPU", "PerformCollisionQueryAsyncCPU")
+# UE NDICollisionQueryLocal의 GPU 함수다(PU9까지 Rocks 서술에 없다 — 9.22.7).
+COLLISION_QUERY_GPU_FUNCTIONS = ("QuerySceneDepthGPU", "QueryScenePartialDepthGPU", "QueryCustomDepthGPU",
+                                 "QueryMeshDistanceFieldGPU", "IssueAsyncRayTraceGpu", "CreateAsyncRayTraceGpu",
+                                 "ReserveAsyncRayTraceGpu", "ReadAsyncRayTraceGpu")
+# 판 4(UE FNiagaraCollisionDIFunctionVersion) 전에 vec3였던 위치 핀이다(9.22.2 — 지금은 position).
+COLLISION_QUERY_POSITION_VERSION = 4
+COLLISION_QUERY_POSITION_PINS = (("in", "TraceStartWorld"), ("in", "TraceEndWorld"), ("out", "CollisionPosWorld"))
+# UE ENDISkeletalMesh_SourceMode 글 → Rocks PlumeSkeletalMeshSourceMode 열거자(같은 이름 — 9.21.11 PU8g4e).
+UE_SKELETAL_MESH_SOURCE_MODES = {f"ENDISkeletalMesh_SourceMode::{mode}": mode
+                                 for mode in ("Default", "Source", "AttachParent", "DefaultMeshOnly", "ChildrenOnly")}
+# UE ENDISkeletalMesh_SkinningMode 글 → Rocks PlumeSkeletalMeshSkinningMode 열거자(같은 이름). Invalid는 UE 편집기가
+# 고를 수 없는 숨은 값이라 대응이 없다(ConvertError — PUD369).
+UE_SKELETAL_MESH_SKINNING_MODES = {f"ENDISkeletalMesh_SkinningMode::{mode}": mode
+                                   for mode in ("None", "SkinOnTheFly", "PreSkin")}
+# UE OptionalComponentClass(TSubclassOf<USkinnedMeshComponent>) class 경로 → Rocks class 도구 이름(ClassRef 글).
+UE_SKINNED_COMPONENT_CLASSES = {"/Script/Engine.SkeletalMeshComponent": "SkeletalMeshComponent",
+                                "/Script/Engine.PoseableMeshComponent": "PoseableMeshComponent",
+                                "/Script/Engine.SkinnedMeshComponent": "SkinnedMeshComponent"}
+# SkeletalMesh DI 값 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceSkeletalMesh 생성자·칸 초기값).
+SKELETAL_MESH_PORT_FLAGS = {"bExcludeBone": ("excludeBone", False),
+                            "bRequireCurrentFrameData": ("requireCurrentFrameData", True),
+                            "bReadDeformedGeometry": ("readDeformedGeometry", True)}
+SKELETAL_MESH_PORT_INTS = {"WholeMeshLOD": ("wholeMeshLod", -1), "UvSetIndex": ("uvSetIndex", 0)}
+# 이름 목록 칸 → Rocks 칸(UE NAME_None은 빈 이름).
+SKELETAL_MESH_PORT_NAME_LISTS = {"ComponentTags": "componentTags", "SamplingRegions": "samplingRegions",
+                                 "FilteredBones": "filteredBones", "FilteredSockets": "filteredSockets"}
+# UE 생성자 ExcludeBoneName "root" — 기본값과 같으면 저장하지 않는 칸이라 태그가 없으면 이 이름이다(PUD381).
+SKELETAL_MESH_EXCLUDE_BONE_DEFAULT = "root"
+# 판 올리기 이름 표(UE UpgradeFunctionCall 3377–3591 — SkeletalMeshPortDesc.cpp 미러): 판 < 1 표, 판 < 2·< 3 한 이름.
+SKELETAL_MESH_V0_RENAMES = {
+    "RandomSpecificBone": "RandomFilteredBone", "GetSpecificBoneCount": "GetFilteredBoneCount",
+    "GetSpecificBone": "GetFilteredBone", "RandomSpecificSocketBone": "RandomFilteredSocket",
+    "GetSpecificSocketCount": "GetFilteredSocketCount", "GetSpecificSocketTransform": "GetFilteredSocketTransform",
+    "GetSpecificSocketBone": "GetFilteredSocket", "RandomFilteredSocketBone": "RandomFilteredSocket",
+}
+SKELETAL_MESH_V1_RENAMES = {"RandomVertex": "RandomFilteredVertex"}
+SKELETAL_MESH_V2_RENAMES = {"GetFilteredSocketBone": "GetFilteredSocket"}
+# UE ValidateFunction이 검증 오류를 내는 옛 이름 여섯(cpp 3073–3078 — 결합도 서술도 없다, PUD370).
+SKELETAL_MESH_DEPRECATED_FUNCTIONS = (
+    "GetTriPosition", "GetTriPositionWS", "GetTriPositionVelocityAndNormal", "GetTriPositionVelocityAndNormalWS",
+    "GetTriPositionVelocityAndNormalBinormalTangent", "GetTriPositionVelocityAndNormalBinormalTangentWS")
+# 판 올리기 뒤 이름으로 본 PUD368 함수(결과가 UE와 일부러 다를 수 있는 함수 — 9.21.11절 목록). 포트 단위 차이(가상 뼈
+# 기준 pose·무게 0 영향·None 모드 소켓 소스 등)와 방어 값만 바꾼 함수는 함수 목록으로 알리지 않는다.
+SKELETAL_MESH_PUD368_FUNCTIONS = frozenset((
+    "GetSkinnedBoneData", "GetSkinnedBoneDataWS", "GetSkinnedBoneDataInterpolated",
+    "GetSkinnedBoneDataWSInterpolated", "RandomBone", "GetUnfilteredBoneCount", "GetUnfilteredBone",
+    "RandomUnfilteredBone", "GetFilteredSocket", "RandomFilteredSocket", "RandomFilteredSocketOrBone",
+    "GetFilteredSocketOrBoneCount", "GetFilteredSocketOrBone", "GetFilteredSocketTransform", "RandomTriCoord",
+    "RandomFilteredTriangle", "IsValidTriCoord", "GetFilteredTriangle", "GetTriangleData", "GetSkinnedTriangleData",
+    "GetSkinnedTriangleDataWS", "GetSkinnedTriangleDataInterpolated", "GetSkinnedTriangleDataWSInterpolated",
+    "GetSkinnedTriangleVertexData", "GetSkinnedTriangleVertexDataWS", "GetSkinnedTriangleVertexDataInterpolated",
+    "GetSkinnedTriangleVertexDataWSInterpolated", "GetSkinnedVertexData", "GetSkinnedVertexDataWS",
+    "GetSkinnedVertexDataInterpolated", "GetSkinnedVertexDataInterpolatedWS", "IsValidVertex",
+    "IsValidFilteredVertex", "GetVertexColor", "GetVertexUV",
+))
 # 벡터 원소 꼴 → 리플렉션 JSON 성분 이름(CoreTypeBindings Vec2·Vec3·Vec4·Quat·LinearColor 미러).
 ARRAY_COMPONENTS = {"vec2": ("x", "y"), "vec3": ("x", "y", "z"), "position": ("x", "y", "z"),
                     "vec4": ("x", "y", "z", "w"), "quat": ("x", "y", "z", "w"), "color": ("r", "g", "b", "a")}
@@ -226,6 +378,8 @@ CURVE_PORT_FIELDS = {
 CURVE_LUT_FIELDS = {"LUTMinTime": 0.0, "LUTMaxTime": 1.0, "LUTInvTimeRange": 1.0, "LUTNumSamplesMinusOne": 0.0}
 # 옮기지 않는 칸: MergeId(에디터 병합 식별), ExposedTexture(bExposeCurve에서 다시 만드는 유도 데이터 — PU9).
 CURVE_IGNORED_FIELDS = ("MergeId", "ExposedTexture")
+# 모든 DI 기반(UNiagaraMergeable)의 편집 전용 칸이다(데이터 포트는 convert_data_port 입구에서 버린다).
+DI_MERGE_ID_FIELD = "MergeId"
 # UE FRealCurve 기본 DefaultValue(MAX_flt — 기본값 없음)의 float bit다.
 UE_MAX_FLT_BITS = 0x7F7FFFFF
 # UE 키 enum 번호 → Rocks 열거자(번호가 같다 — CurveTypes.h). 빠진 번호는 아래 규칙.
@@ -240,6 +394,7 @@ ROCKS_ENUM_SOURCES = ("Runtime/Plume/Private/PlumeLibraryEnums.cpp", "Runtime/Pl
 # 엔진 모듈 포트가 RegisterEnum으로 올리는 enum: Rocks enum 이름 → (소스, 값 배열 이름)(09.18.9 PU8g1).
 ROCKS_MODULE_ENUM_TABLES = {
     "PlumeSplitScreenType": ("Runtime/EnginePlume/Private/EnginePlumePorts.cpp", "CameraSplitScreenValues"),
+    "PlumeCollisionChannel": ("Runtime/EnginePlume/Private/CollisionQueryPortDesc.cpp", "CollisionChannelValues"),
 }
 # Camera DI 칸 → (Rocks 칸, 생략된 태그의 UE 기본값 — UNiagaraDataInterfaceCamera 칸 초기값, 09.18.9 PU8g1).
 CAMERA_PORT_FIELDS = {"PlayerControllerIndex": ("playerControllerIndex", 0),
@@ -249,8 +404,12 @@ DEBUG_DRAW_PORT_FIELDS = {"OverrideMaxLineInstances": ("overrideMaxLineInstances
 # 번역이 더하는 specifier다(UE FNiagaraHlslTranslator — 저장하지 않는다, 09.19.10 PU8g2). 저장된 값은 옮기지 않는다.
 TRANSLATOR_SPECIFIERS = ("CompilerTagKey",)
 # UE 구조체 → Rocks 엔진 구조체(06.12.23 PU4f5a — RegisterPlumeEngineTypes)와 값 byte 수.
-UE_STRUCTS = {"NiagaraSpawnInfo": "PlumeSpawnInfo", "NiagaraRandInfo": "PlumeRandInfo"}
-STRUCT_BYTES = {"PlumeSpawnInfo": 16, "PlumeRandInfo": 12}
+# MeshTriCoordinate는 메시 포트 삼각형 좌표다(09.20.8 PU8g3a — UE C++ 생성자 값 Tri −1은 옮기지 않는다).
+UE_STRUCTS = {"NiagaraSpawnInfo": "PlumeSpawnInfo", "NiagaraRandInfo": "PlumeRandInfo",
+              "MeshTriCoordinate": "PlumeMeshTriCoordinate"}
+STRUCT_BYTES = {"PlumeSpawnInfo": 16, "PlumeRandInfo": 12, "PlumeMeshTriCoordinate": 16}
+# int32 성분이 여럿인 기본 타입의 성분 수(PlumeTypeRegistry — id는 index·acquireTag). 없는 타입은 성분 하나다.
+INT_WIDTH = {"id": 2}
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}
 # static 타입 핀 category다(UEdGraphSchema_Niagara PinCategoryStaticType·PinCategoryStaticEnum — 06.12.20 PUD117).
 STATIC_PIN_CATEGORIES = ("StaticType", "StaticEnum")
@@ -300,6 +459,8 @@ def pin_type(pin):
 def zero_bytes(type_name):
     if type_name in STRUCT_BYTES:
         return b"\0" * STRUCT_BYTES[type_name]
+    if type_name in INT_WIDTH:
+        return b"\0" * (4 * INT_WIDTH[type_name])
     if type_name in FLOAT_WIDTH:
         return b"\0" * (4 * FLOAT_WIDTH[type_name])
     return b"\0" * 4
@@ -466,10 +627,13 @@ def convert_array_port(di_class, props, where):
                              for index, value in enumerate(values)]}
 
 
-def convert_data_port(di_class, props, where):
+def convert_data_port(di_class, props, where, warnings):
     """데이터만 쓰는 DI 하위 객체 → (포트 class, 리플렉션 JSON 속성)(09.12.6 PU8f1, 배열은 09.13.8 PU8f2,
     렌더러 정보는 09.14.11 PU8f3). 생략된 태그는 UE 기본값(Seed 0, BindingMode Other, EmitterName 빈 이름,
-    빈 렌더러 참조)이고 모르는 칸과 렌더러 객체 경로는 ConvertError다."""
+    빈 렌더러 참조)이고 모르는 칸과 렌더러 객체 경로는 ConvertError다. warnings는 StaticMesh 포트가 쓴다."""
+    # MergeId는 모든 DI의 기반 UNiagaraMergeable의 편집 전용 칸(에디터 병합 식별 — NiagaraMergeable.h)이라 옮기지
+    # 않는다(커브 포트의 CURVE_IGNORED_FIELDS와 같다). SkeletalMesh 함수 원본의 DI 하위 객체가 저장한다.
+    props = {field: value for field, value in props.items() if field != DI_MERGE_ID_FIELD}
     if di_class in ARRAY_PORTS:
         return convert_array_port(di_class, props, where)
     port = DATA_PORTS[di_class]
@@ -500,6 +664,15 @@ def convert_data_port(di_class, props, where):
         return port, convert_camera_port(props, where)
     if di_class == "NiagaraDataInterfaceDebugDraw":
         return port, convert_debug_draw_port(props, where)
+    if di_class == "NiagaraDataInterfaceCollisionQuery":
+        # 칸이 없다(9.22.7 PU8g5c — UE UNiagaraDataInterfaceCollisionQuery의 저장 칸은 없다).
+        if props:
+            raise ConvertError(f"{where}: unknown {di_class} fields {sorted(props)}")
+        return port, {}
+    if di_class == "NiagaraDataInterfaceStaticMesh":
+        return port, convert_static_mesh_port(props, where, warnings)
+    if di_class == "NiagaraDataInterfaceSkeletalMesh":
+        return port, convert_skeletal_mesh_port(props, where, warnings)
     if di_class == "NiagaraDataInterfaceParticleRead":
         # 옛 칸 EmitterName(FString)이 비지 않으면 UE PostLoad처럼 Other 결합으로 이긴다(09.16.9 PU8f5).
         unknown = set(props) - {"EmitterBinding", "EmitterName"}
@@ -545,6 +718,163 @@ def convert_debug_draw_port(props, where):
     if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count < UINT32_LIMIT:
         raise ConvertError(f"{where}.OverrideMaxLineInstances: {count!r} is not a uint32")
     return {field: count}
+
+
+def convert_static_mesh_port(props, where, warnings):
+    """StaticMesh DI 칸 → StaticMeshPort 속성(9.20.12 PU8g3d). 생략된 태그는 UE 기본값(Default, 참·거짓·거짓,
+    LOD 0, instance −1, 빈 목록·binding)이다. 메시 참조 경로는 ConvertError(PUD360 — 에셋 대응은 시스템 변환 PU20),
+    레벨 Actor 참조는 Warning 뒤 비운다. 모르는 칸은 ConvertError다."""
+    known = {"SourceMode", "SectionFilter", "LODIndexUserParameter", "MeshParameterBinding", "FilteredSockets"}
+    known |= set(STATIC_MESH_PORT_FLAGS) | set(STATIC_MESH_PORT_INTS) | set(STATIC_MESH_PORT_MESHES)
+    known |= set(STATIC_MESH_PORT_ACTORS) | set(STATIC_MESH_PORT_IGNORED)
+    unknown = set(props) - known
+    if unknown:
+        raise ConvertError(f"{where}: unknown NiagaraDataInterfaceStaticMesh fields {sorted(unknown)}")
+    for field in STATIC_MESH_PORT_MESHES:
+        if object_reference_set(props.get(field), f"{where}.{field}"):
+            raise ConvertError(f"{where}.{field}: mesh {props[field]!r} cannot be carried "
+                               "(mesh references are converted with systems, PU20)")
+    for field in STATIC_MESH_PORT_ACTORS:
+        if object_reference_set(props.get(field), f"{where}.{field}"):
+            warnings.append(f"{where}.{field}: {props[field]!r} is a level reference and is not converted")
+    mode = props.get("SourceMode", "ENDIStaticMesh_SourceMode::Default")
+    if mode not in UE_STATIC_MESH_SOURCE_MODES:
+        raise ConvertError(f"{where}.SourceMode: {mode!r} has no Rocks value")
+    properties = {"sourceMode": UE_STATIC_MESH_SOURCE_MODES[mode]}
+    section_filter = props.get("SectionFilter", {"_struct": "NDIStaticMeshSectionFilter"})
+    if not isinstance(section_filter, dict) or section_filter.get("_struct") != "NDIStaticMeshSectionFilter" or \
+            set(section_filter) - {"_struct", "AllowedMaterialSlots"}:
+        raise ConvertError(f"{where}.SectionFilter: not a NDIStaticMeshSectionFilter")
+    slots = section_filter.get("AllowedMaterialSlots", [])
+    if not isinstance(slots, list):
+        raise ConvertError(f"{where}.SectionFilter.AllowedMaterialSlots: not an array")
+    properties["sectionFilter"] = {"allowedMaterialSlots": [
+        int32_value(slot, f"{where}.SectionFilter.AllowedMaterialSlots[{index}]") for index, slot in enumerate(slots)]}
+    for ue_field, (field, default) in STATIC_MESH_PORT_FLAGS.items():
+        value = props.get(ue_field, default)
+        if not isinstance(value, bool):
+            raise ConvertError(f"{where}.{ue_field}: {value!r} is not a bool")
+        properties[field] = value
+    for ue_field, (field, default) in STATIC_MESH_PORT_INTS.items():
+        properties[field] = int32_value(props.get(ue_field, default), f"{where}.{ue_field}")
+    # UE 생성자가 LOD binding은 int, 메시 binding은 UObject로 정한다. 메시 binding은 편집기가 고른 User 매개변수의
+    # 타입(Actor·컴포넌트·메시 class — AdditionalAllowedClasses)을 따라가므로 타입을 보지 않는다. Rocks binding은
+    # 이름만 두고 실행 때 이름으로 푼다(9.10절).
+    properties["lodIndexUserParameter"] = {
+        "name": user_parameter_name(props.get("LODIndexUserParameter"), f"{where}.LODIndexUserParameter",
+                                    UE_INT_TYPE)}
+    properties["meshParameterBinding"] = {
+        "name": user_parameter_name(props.get("MeshParameterBinding"), f"{where}.MeshParameterBinding", None)}
+    sockets = props.get("FilteredSockets", [])
+    if not isinstance(sockets, list) or not all(isinstance(socket, str) for socket in sockets):
+        raise ConvertError(f"{where}.FilteredSockets: not an array of names")
+    # UE NAME_None은 빈 이름이다(convert_emitter_binding과 같다).
+    properties["filteredSockets"] = ["" if socket == "None" else socket for socket in sockets]
+    return properties
+
+
+def convert_skeletal_mesh_port(props, where, warnings):
+    """SkeletalMesh DI 칸 → SkeletalMeshPort 속성(9.21.11 PU8g4e). 생략된 태그는 UE 기본값(Default, SkinOnTheFly,
+    빈 목록·binding, LOD −1, 제외 뼈 "root"·꺼짐, UV 셋 0, 참·참)이다. 메시 참조 경로는 ConvertError(PUD360), 레벨
+    Actor 참조는 Warning 뒤 비운다. 빈 OptionalComponentClass는 칸을 내지 않는다(빈 ClassRef — UE처럼
+    SkeletalMeshComponent를 찾는다). 모르는 칸·값은 ConvertError다."""
+    known = {"SourceMode", "SkinningMode", "OptionalComponentClass", "MeshUserParameter", "ExcludeBoneName"}
+    known |= set(SKELETAL_MESH_PORT_FLAGS) | set(SKELETAL_MESH_PORT_INTS) | set(SKELETAL_MESH_PORT_NAME_LISTS)
+    known |= set(STATIC_MESH_PORT_MESHES) | set(STATIC_MESH_PORT_ACTORS) | set(STATIC_MESH_PORT_IGNORED)
+    unknown = set(props) - known
+    if unknown:
+        raise ConvertError(f"{where}: unknown NiagaraDataInterfaceSkeletalMesh fields {sorted(unknown)}")
+    for field in STATIC_MESH_PORT_MESHES:
+        if object_reference_set(props.get(field), f"{where}.{field}"):
+            raise ConvertError(f"{where}.{field}: mesh {props[field]!r} cannot be carried "
+                               "(mesh references are converted with systems, PU20)")
+    for field in STATIC_MESH_PORT_ACTORS:
+        if object_reference_set(props.get(field), f"{where}.{field}"):
+            warnings.append(f"{where}.{field}: {props[field]!r} is a level reference and is not converted")
+    mode = props.get("SourceMode", "ENDISkeletalMesh_SourceMode::Default")
+    if mode not in UE_SKELETAL_MESH_SOURCE_MODES:
+        raise ConvertError(f"{where}.SourceMode: {mode!r} has no Rocks value")
+    skinning = props.get("SkinningMode", "ENDISkeletalMesh_SkinningMode::SkinOnTheFly")
+    if skinning not in UE_SKELETAL_MESH_SKINNING_MODES:
+        raise ConvertError(f"{where}.SkinningMode: {skinning!r} has no Rocks value")
+    exclude = props.get("ExcludeBoneName", SKELETAL_MESH_EXCLUDE_BONE_DEFAULT)
+    if not isinstance(exclude, str):
+        raise ConvertError(f"{where}.ExcludeBoneName: {exclude!r} is not a name")
+    names = {}
+    for ue_field, field in SKELETAL_MESH_PORT_NAME_LISTS.items():
+        values = props.get(ue_field, [])
+        if not isinstance(values, list) or not all(isinstance(name, str) for name in values):
+            raise ConvertError(f"{where}.{ue_field}: not an array of names")
+        names[field] = ["" if name == "None" else name for name in values]
+    flags = {}
+    for ue_field, (field, default) in SKELETAL_MESH_PORT_FLAGS.items():
+        value = props.get(ue_field, default)
+        if not isinstance(value, bool):
+            raise ConvertError(f"{where}.{ue_field}: {value!r} is not a bool")
+        flags[field] = value
+    ints = {field: int32_value(props.get(ue_field, default), f"{where}.{ue_field}")
+            for ue_field, (field, default) in SKELETAL_MESH_PORT_INTS.items()}
+    # 칸 차례는 SkeletalMeshPort 선언 차례다(9.21.2절).
+    properties = {"sourceMode": UE_SKELETAL_MESH_SOURCE_MODES[mode], "componentTags": names["componentTags"]}
+    component_class = props.get("OptionalComponentClass")
+    if object_reference_set(component_class, f"{where}.OptionalComponentClass"):
+        path = component_class.get("ref") if isinstance(component_class, dict) else None
+        if path not in UE_SKINNED_COMPONENT_CLASSES:
+            raise ConvertError(f"{where}.OptionalComponentClass: {component_class!r} has no Rocks class")
+        properties["optionalComponentClass"] = UE_SKINNED_COMPONENT_CLASSES[path]
+    # UE 생성자가 binding 타입을 UObject로 정하고 편집기는 이름만 바꾼다(FNiagaraUserParameterBindingCustomization
+    # OnActionSelected — 타입을 덮지 않는다). 고를 수 있는 매개변수도 같은 타입뿐이다.
+    properties["meshUserParameter"] = {
+        "name": user_parameter_name(props.get("MeshUserParameter"), f"{where}.MeshUserParameter", UE_OBJECT_TYPE)}
+    properties["skinningMode"] = UE_SKELETAL_MESH_SKINNING_MODES[skinning]
+    properties["samplingRegions"] = names["samplingRegions"]
+    properties["wholeMeshLod"] = ints["wholeMeshLod"]
+    properties["filteredBones"] = names["filteredBones"]
+    properties["filteredSockets"] = names["filteredSockets"]
+    properties["excludeBoneName"] = "" if exclude == "None" else exclude
+    properties["excludeBone"] = flags["excludeBone"]
+    properties["uvSetIndex"] = ints["uvSetIndex"]
+    properties["requireCurrentFrameData"] = flags["requireCurrentFrameData"]
+    properties["readDeformedGeometry"] = flags["readDeformedGeometry"]
+    return properties
+
+
+def object_reference_set(value, where):
+    """객체 참조 칸 값이 무엇을 가리키는지(uasset_reader 꼴: 강한 참조 {"ref": 경로}, soft 참조 "패키지.에셋[:하위]"
+    글 또는 soft 경로 목록 번호 {"softIndex": n}). 태그가 없거나 빈 경로면 거짓이다. 번호는 UE가 기본값(null)과 다른
+    값만 저장하므로 늘 참이다. 다른 꼴은 ConvertError다."""
+    if value is None:
+        return False
+    if isinstance(value, dict) and set(value) == {"ref"} and isinstance(value["ref"], str):
+        return bool(value["ref"])
+    if isinstance(value, dict) and set(value) == {"softIndex"}:
+        return True
+    if isinstance(value, str):
+        return value not in ("", ".", "None.None")
+    raise ConvertError(f"{where}: {value!r} is not an object reference")
+
+
+def user_parameter_name(binding, where, expected_type):
+    """FNiagaraUserParameterBinding 칸 → 매개변수 이름(UE NAME_None은 빈 이름). 칸이 없으면 빈 이름이다. 타입 칸이
+    있고 expected_type이 주어졌는데 다르면 ConvertError다(None이면 타입을 보지 않는다)."""
+    if binding is None:
+        return ""
+    if not isinstance(binding, dict) or binding.get("_struct", "NiagaraUserParameterBinding") != \
+            "NiagaraUserParameterBinding" or set(binding) - {"_struct", "Parameter"}:
+        raise ConvertError(f"{where}: not a NiagaraUserParameterBinding")
+    parameter = binding.get("Parameter", {})
+    if not isinstance(parameter, dict) or set(parameter) - {"_struct", "name", "Name", "type", "data"}:
+        raise ConvertError(f"{where}.Parameter: not a parameter variable")
+    name = parameter.get("name", parameter.get("Name", ""))
+    if not isinstance(name, str):
+        raise ConvertError(f"{where}: {name!r} is not a name")
+    kind = parameter.get("type")
+    if kind is not None and expected_type is not None:
+        inner = kind.get("ClassStructOrEnum") if isinstance(kind, dict) else None
+        ref = inner.get("ref") if isinstance(inner, dict) else None
+        if ref != expected_type:
+            raise ConvertError(f"{where}: type {ref!r} is not {UE_TYPE_LABELS[expected_type]}")
+    return "" if name == "None" else name
 
 
 def convert_emitter_binding(props, where):
@@ -600,25 +930,8 @@ def convert_export_port(props, where):
                             "GPUAllocationPerParticleSize"}
     if unknown:
         raise ConvertError(f"{where}: unknown NiagaraDataInterfaceExport fields {sorted(unknown)}")
-    name = ""
-    binding = props.get("CallbackHandlerParameter")
-    if binding is not None:
-        if not isinstance(binding, dict) or binding.get("_struct", "NiagaraUserParameterBinding") != \
-                "NiagaraUserParameterBinding" or set(binding) - {"_struct", "Parameter"}:
-            raise ConvertError(f"{where}.CallbackHandlerParameter: not a NiagaraUserParameterBinding")
-        parameter = binding.get("Parameter", {})
-        if not isinstance(parameter, dict) or set(parameter) - {"_struct", "name", "Name", "type", "data"}:
-            raise ConvertError(f"{where}.CallbackHandlerParameter.Parameter: not a parameter variable")
-        name = parameter.get("name", parameter.get("Name", ""))
-        if not isinstance(name, str):
-            raise ConvertError(f"{where}.CallbackHandlerParameter: {name!r} is not a name")
-        name = "" if name == "None" else name
-        kind = parameter.get("type")
-        if kind is not None:
-            inner = kind.get("ClassStructOrEnum") if isinstance(kind, dict) else None
-            ref = inner.get("ref") if isinstance(inner, dict) else None
-            if ref != UE_OBJECT_TYPE:
-                raise ConvertError(f"{where}.CallbackHandlerParameter: type {ref!r} is not UObject")
+    name = user_parameter_name(props.get("CallbackHandlerParameter"), f"{where}.CallbackHandlerParameter",
+                               UE_OBJECT_TYPE)
     mode = props.get("GPUAllocationMode", "ENDIExport_GPUAllocationMode::FixedSize")
     if mode not in UE_EXPORT_GPU_MODES:
         raise ConvertError(f"{where}.GPUAllocationMode: {mode!r} has no Rocks value")
@@ -669,6 +982,16 @@ def parse_default(text, type_name, enum_value=None):
         return struct.pack("<i", -1 if text.lower() == "true" else 0)
     if type_name == "int":
         return struct.pack("<i", parse_int_default(text))
+    if type_name == "id":
+        # UE FNiagaraEditorNiagaraIDTypeUtilities::SetValueFromPinDefaultString: "0"은 기본 ID(INDEX_NONE 둘 —
+        # NiagaraConstants가 쓰는 옛 값), 아니면 ","로 나눈(빈 조각 버림) 두 int32(LexTryParseString)다. UE는
+        # 실패하면 값을 두지 않는다(타입 0). 여기서는 멈춘다.
+        if text == "0":
+            return struct.pack("<2i", -1, -1)
+        parts = [part for part in text.split(",") if part]
+        if len(parts) != 2:
+            raise ConvertError(f"default {text!r} for id")
+        return struct.pack("<2i", parse_int_default(parts[0]), parse_int_default(parts[1]))
     if type_name in STRUCT_BYTES:
         # 구조체 핀 기본값 글은 그래프에 아직 없다(빈 글 = 타입 0). 나오면 꼴을 정할 때까지 멈춘다.
         raise ConvertError(f"struct default {text!r} for {type_name}")
@@ -736,6 +1059,33 @@ def has_fname_number(name):
             and (digits == 1 or name[-digits] != "0") and int(name[-digits:]) < INT_MAX)
 
 
+# UE 핀 bit(EdGraphPin.cpp 1903–1910): 기본값 무시·orphan 표지.
+PIN_DEFAULT_IGNORED = 1 << 3
+PIN_ORPHANED = 1 << 5
+ZERO_PERSISTENT = "0" * 32
+
+
+def same_pin_kind(expected, actual):
+    """UE ReallocatePins keeps an old pin as it is when the new pin has its type or is numeric: a numeric new pin
+    keeps the old type and value (bRetainOldTypeDueToNumerics, NiagaraNode.cpp 330–368). Unreal wildcard pins have no
+    Plume type, so the type table rejects them before this."""
+    return expected == actual or expected == "genericNumeric"
+
+
+def value_changed(pin):
+    """UE ReallocatePins counts a pin's value as the user's when it is not ignored and differs from the autogenerated
+    default (NiagaraNode.cpp 379)."""
+    return not pin.get("bits", 0) & PIN_DEFAULT_IGNORED and pin["default"] != pin["autoDefault"]
+
+
+def droppable_stale_pin(pin):
+    """UE ReallocatePins drops an unmatched old pin (NiagaraNode.cpp 376–390): no links, an ignored or
+    autogenerated default, not already orphaned. A persistent id could match a renamed pin we cannot see."""
+    bits = pin.get("bits", 0)
+    return (not any(pin["links"]) and not bits & PIN_ORPHANED and pin.get("persistent", ZERO_PERSISTENT) == ZERO_PERSISTENT
+            and not value_changed(pin))
+
+
 def unique_call_name(candidate, taken):
     """UE FNiagaraUtilities::GetUniqueName: the base without a three-digit numeric suffix, then base001, base002, …
 
@@ -788,8 +1138,8 @@ class Callees:
         body = json.loads("".join(line for line in text.splitlines(True) if not line.startswith("//")))
         statics = set()
         required = {}
-        inputs = set()
-        outputs = set()
+        inputs = {}
+        outputs = {}
         takes_map = False
         module_alias = False
         nested = []
@@ -802,17 +1152,18 @@ class Callees:
                     if value["type"] == "parameterMap":
                         takes_map = True
                         continue
-                    inputs.add(value["name"])
+                    inputs[value["name"]] = value["type"]
                     if value.get("isStatic"):
                         statics.add(value["name"])
                     else:
                         required[value["name"]] = value.get("defaultValue", "") == ""
                 elif node["type"] == "Plume.Output":
-                    outputs.update(item["name"] for item in value.get("outputs", []))
+                    outputs.update((item["name"], item["type"]) for item in value.get("outputs", []))
                 elif node["type"] in ("Plume.MapGet", "Plume.MapSet"):
                     names = [item["name"] for item in value["outputs"] + value["inputs"]]
                     module_alias = module_alias or any(uses_module_alias(name) for name in names)
-                elif node["type"] == "Plume.Call" and value.get("script"):
+                elif node["type"] == "Plume.Call" and value.get("script") and not value.get("function"):
+                    # 포트 호출(스크립트 id 0·함수 이름)은 틀을 열지 않아 따라가지 않는다(09.21.14 PU8g4f).
                     nested.append(value["script"])
         for asset in nested:
             if module_alias:
@@ -933,6 +1284,8 @@ class Enums:
         return rows
 
     def value(self, ref, text):
+        if ref_name(ref) == "ECollisionChannel" and text in COLLISION_CHANNEL_UNMAPPED:
+            raise ConvertError(f"ECollisionChannel value {text} has no Rocks collision channel")
         text = ENUM_VALUE_REDIRECTS.get(ref_name(ref), {}).get(text, text)
         for value, (key, _) in enumerate(self.table(ref)):
             if key == text:
@@ -942,8 +1295,15 @@ class Enums:
     def case_name(self, ref, display):
         """UE static switch case display string → Rocks entry name."""
         native = ref_name(ref) in NATIVE_ENUMS
+        meta = NATIVE_ENUM_DISPLAY.get(ref_name(ref), {})
         for value, (key, shown) in enumerate(self.table(ref)):
-            if (native and display.replace(" ", "") == key) or (not native and display == shown):
+            if native and key in meta:
+                matched = display == meta[key]
+            elif native:
+                matched = display.replace(" ", "") == key.replace("_", "")
+            else:
+                matched = display == shown
+            if matched:
                 return self.rocks[rocks_type(ref)][value]
         raise ConvertError(f"{ref}: unknown enum case {display!r}")
 
@@ -951,9 +1311,10 @@ class Enums:
 class UeScripts:
     """UE script packages under the Niagara content dir: exposed version and per-version script source."""
 
-    def __init__(self, content):
+    def __init__(self, content, preloaded=None):
+        # preloaded: UE 경로 → export 목록(시험이 UE 콘텐츠 없이 피호출 패키지를 넣는다).
         self.content = Path(content) if content else None
-        self.cache = {}
+        self.cache = dict(preloaded or {})
 
     def exports(self, path):
         if path not in self.cache:
@@ -971,6 +1332,35 @@ class UeScripts:
 
     def exposed(self, path):
         return self.script(path).get("ExposedVersion", "")
+
+    def call_version(self, path, selected, where):
+        """The version a call uses (UE GetScriptData 463–471·FixupFunctionScriptVersion 999–1026 — PUD386).
+
+        None for a callee without versioning (UE uses VersionData[0] and clears the selection). An empty
+        selection of a versioned callee is its first version, not the exposed one. A selection missing from
+        VersionData is an error: UE falls back to the exposed version with a translator warning.
+        """
+        script = self.script(path)
+        if not script.get("bVersioningEnabled"):
+            return None
+        versions = [data["Version"]["VersionGuid"] for data in script.get("VersionData", [])]
+        if not versions:
+            raise ConvertError(f"{where}: {path} has no version data")
+        if not selected:
+            return versions[0]
+        if selected not in versions:
+            raise ConvertError(f"{where}: {path} version {selected} does not exist (Unreal would use the exposed "
+                               "version with a warning)")
+        return selected
+
+    def call_source(self, path, version):
+        """The graph source export of the version call_version chose (None → VersionData[0])."""
+        if version is None:
+            data = self.script(path).get("VersionData", [])
+            if not data:
+                raise ConvertError(f"{path}: no version data")
+            return data[0]["Source"]["ref"].rsplit(".", 1)[-1]
+        return self.source_for(path, version)
 
     def source_for(self, path, version):
         for data in self.script(path).get("VersionData", []):
@@ -1001,6 +1391,13 @@ def convert(spec):
     order = [ref_name(item["ref"]) for item in graph_export["props"]["Nodes"]]
     callees = Callees(spec["engine"])
     engine_constants = load_engine_constants(spec["engine"])
+    constant_spelling = {constant.lower(): constant for constant in engine_constants}
+
+    def check_constant_case(where, text):
+        """A name that is an engine constant only when case is ignored would read a variable (PUD390)."""
+        spelled = constant_spelling.get(text.lower())
+        if spelled is not None and spelled != text:
+            raise ConvertError(f"{where}: {text!r} differs from the engine constant {spelled!r} only in case")
     prefix = spec["path"] + "/"
     exports_by_path = {f"{export['outer']}.{export['name']}" if export.get("outer") else export["name"]: export
                        for export in exports}
@@ -1010,6 +1407,64 @@ def convert(spec):
     warnings = spec.get("warnings")
     if warnings is None:
         warnings = []
+
+    # StaticMesh 포트 호출 가운데 결과가 UE와 일부러 다를 수 있는 함수(판 올리기 뒤 이름 — 9.20.12 PU8g3d).
+    static_mesh_pud349 = set()
+
+    def note_static_mesh_call(name, function, version):
+        if function in STATIC_MESH_VC_FILTER_FUNCTIONS:
+            warnings.append(f"{name}: {function} has no implementation in Unreal (neither CPU nor GPU); "
+                            "the call is an unknown function")
+        if version < 1:
+            function = STATIC_MESH_V0_RENAMES.get(function, function)
+        if function in STATIC_MESH_PUD349_FUNCTIONS:
+            static_mesh_pud349.add(function)
+
+    # SkeletalMesh 포트 호출 가운데 결과가 UE와 일부러 다를 수 있는 함수(판 올리기 뒤 이름 — 9.21.11 PU8g4e).
+    skeletal_mesh_pud368 = set()
+
+    def note_skeletal_mesh_call(name, function, version):
+        if function in SKELETAL_MESH_DEPRECATED_FUNCTIONS:
+            warnings.append(f"{name}: calls {function}, which is deprecated in Unreal (use GetSkinnedTriangleData "
+                            "or GetSkinnedTriangleDataWS); the call is an unknown function")
+        # 판 올리기 1–3은 차례로 닿는다(판 0의 RandomVertex는 판 < 2에서 RandomFilteredVertex가 된다).
+        for limit, renames in ((1, SKELETAL_MESH_V0_RENAMES), (2, SKELETAL_MESH_V1_RENAMES),
+                               (3, SKELETAL_MESH_V2_RENAMES)):
+            if version < limit:
+                function = renames.get(function, function)
+        if function in SKELETAL_MESH_PUD368_FUNCTIONS:
+            skeletal_mesh_pud368.add(function)
+
+    def collision_query_pins(name, export, function, version):
+        """CollisionQuery 포트 호출 검사와 판 4 전 위치 핀 타입(9.22.2 PU8g5c). GPU 함수는 "unknown function"
+        ConvertError다(PU9까지 서술에 없다). 판 4 전 vec3 위치 핀은 UE ReallocatePins(PUD387)처럼 새 position 핀과
+        짝이고 값은 새 핀 기본값으로 돌아간다. 연결이나 고친 값이 있으면 조용한 손실·변환이라 ConvertError다.
+        돌려주는 값은 (방향, 핀 이름) → 새 타입이다."""
+        if function in COLLISION_QUERY_GPU_FUNCTIONS:
+            raise ConvertError(f"{name}: CollisionQuery function {function} runs on the GPU only (Plume PU9); "
+                               "the call is an unknown function")
+        if function not in COLLISION_QUERY_FUNCTIONS:
+            raise ConvertError(f"{name}: unknown CollisionQuery function {function}")
+        retyped_pins = {}
+        if version >= COLLISION_QUERY_POSITION_VERSION:
+            return retyped_pins
+        for direction, pin_name_text in COLLISION_QUERY_POSITION_PINS:
+            for pin in real_pins(export, direction):
+                if pin["name"] != pin_name_text or pin_type(pin) != "vec3":
+                    continue
+                if pin.get("persistent", ZERO_PERSISTENT) != ZERO_PERSISTENT or pin.get("bits", 0) & PIN_ORPHANED:
+                    # UE는 Guid·orphan 핀을 이름으로 짝짓지 않는다(PUD387) — 짝을 짐작하지 않는다.
+                    raise ConvertError(f"{name}: {function} version {version} has a vec3 {direction}put "
+                                       f"{pin_name_text!r} that is orphaned or has a pin Guid")
+                if linked(pin):
+                    raise ConvertError(f"{name}: {function} version {version} has a vec3 {direction}put "
+                                       f"{pin_name_text!r} with a link; Unreal would move the link onto the position "
+                                       "pin")
+                if direction == "in" and value_changed(pin):
+                    raise ConvertError(f"{name}: {function} version {version} has a vec3 input {pin_name_text!r} "
+                                       "with a set value; Unreal would reset the value")
+                retyped_pins[(direction, pin_name_text)] = "position"
+        return retyped_pins
 
     def node_id(name):
         return str(uuid.uuid5(NAMESPACE, prefix + name))
@@ -1067,7 +1522,7 @@ def convert(spec):
 
     # enum static switch 경우 핀: UE "<출력> if <표시 문자열>" → Rocks "<출력> if <항목 이름>"(PUD111).
     enums = Enums(spec.get("content"), spec["engine"])
-    ue_scripts = UeScripts(spec.get("content"))
+    ue_scripts = UeScripts(spec.get("content"), spec.get("ue_callees"))
     for name in order:
         export = by_name[name]
         if export["class"] != "NiagaraNodeStaticSwitch":
@@ -1127,6 +1582,10 @@ def convert(spec):
                 meta = props.get("Metadata") or {}
                 type_name = rocks_type(variable["type"]["ClassStructOrEnum"]["ref"])
                 default = int(props.get("StaticSwitchDefaultValue", 0))
+                if type_name == "PlumeCollisionChannel" and not 0 <= default < len(NATIVE_ENUMS["ECollisionChannel"]):
+                    # 정수로 저장된 채널 값도 이름과 같은 규칙이다(9.22.7 — 64 이상은 대응이 없다).
+                    raise ConvertError(f"{variable['name']}: ECollisionChannel value {default} has no Rocks "
+                                       "collision channel")
                 if type_name == "bool" and default:
                     default = -1
                 statics[variable["name"]] = {"type": type_name, "default": default,
@@ -1156,7 +1615,8 @@ def convert(spec):
         if export["class"] not in ("NiagaraNodeConvert", "NiagaraNodeFunctionCall"):
             return pin
         dropped = set(plans.get(node, {}).get("drop", ()))
-        inputs = {pin_name(node, "in", item["name"]) for item in real_pins(export, "in") if item["name"] not in dropped}
+        inputs = {pin_name(node, "in", item["name"]) for item in real_pins(export, "in")
+                  if ("in", item["name"]) not in dropped}
         return pin + SHARED_OUTPUT_SUFFIX if pin in inputs else pin
 
     def source_ref(label):
@@ -1172,17 +1632,19 @@ def convert(spec):
             for link in linked(pin):
                 connect(link["label"], name, pin)
 
-    def connect(label, name, pin):
-        """Edge from a UE link into (name, pin). vec3 ↔ position links get a component Convert (06.12.19 PUD110)."""
-        target = [node_id(name), pin_name(name, "in", pin["name"])]
+    def connect(label, name, pin, target_pin=None, target_type=None):
+        """Edge from a UE link into (name, pin). vec3 ↔ position links get a component Convert (06.12.19 PUD110).
+        target_pin·target_type name a Rocks pin that is not the UE pin's own (a map get default pin is
+        "<output> Default" of the output's type)."""
+        target = [node_id(name), target_pin or pin_name(name, "in", pin["name"])]
         source_name, source = ue_source_pin(label)
         # 옛 버전 호출의 retype 핀은 노출 판 타입이다(PUD110 — TransformPosition 1.0 vec3 → position).
         from_type = retyped.get((source_name, "out", source["name"])) or pin_type(source)
-        to_type = retyped.get((name, "in", pin["name"])) or pin_type(pin)
+        to_type = target_type or retyped.get((name, "in", pin["name"])) or pin_type(pin)
         if {from_type, to_type} != {"vec3", "position"}:
             edges.append({"from": source_ref(label), "to": target})
             return
-        key = f"{name}/{pin['name']} Convert"
+        key = f"{name}/{target_pin or pin['name']} Convert"
         source_node = by_name[label.split(".", 1)[0]].get("props", {})
         target_node = by_name[name].get("props", {})
         nodes.append({
@@ -1285,7 +1747,7 @@ def convert(spec):
         # 1.0 피호출이 맵에서 읽는 이름은 외부 상수뿐이어야 한다(입구 평가에서 빠지는 이름 — 결과가 같다).
         props = by_name[name]["props"]
         path = ref_name_path(props["FunctionScript"]["ref"])
-        callee_source = ue_scripts.source_for(path, props["SelectedScriptVersion"])
+        callee_source = ue_scripts.call_source(path, call_versions[name])
         for export in ue_scripts.exports(path):
             if export.get("class") != "NiagaraNodeParameterMapGet":
                 continue
@@ -1299,12 +1761,13 @@ def convert(spec):
     # 호출 계획(06.12.19 PUD110·PUD113): 옛 버전 처리, 맵을 받는 피호출의 Source 핀, 노출 판 핀 이름.
     plans = {}
     retyped = {}
+    call_versions = {}
     for name in order:
         export = by_name[name]
         if export["class"] == "NiagaraNodeOutput":
             pins = real_pins(export, "in")
-            if spec["role"] == "Function":
-                # 함수 출력 노드 핀은 outputs 이름이다. UE는 핀을 차례로 Outputs에 맞춘다
+            if spec["role"] in ("Function", "DynamicInput"):
+                # 함수·동적 입력 출력 노드 핀은 outputs 이름이다(PlumeSchema UsesOutputList — PUD389). UE는 핀을 차례로 Outputs에 맞춘다
                 # (Translator->Output — 핀 이름이 옛 변수 이름이어도 된다, 예: EmitterChangeState "Source").
                 variables = export["props"].get("Outputs", [])
                 if len(variables) != len(pins):
@@ -1339,13 +1802,15 @@ def convert(spec):
                     alias[(name, direction, maps[0]["name"])] = key
             continue
         path = ref_name_path(ref)
-        selected = props.get("SelectedScriptVersion") or ""
+        version = ue_scripts.call_version(path, props.get("SelectedScriptVersion") or "", name)
+        call_versions[name] = version
         rule = {}
-        if selected and selected != ue_scripts.exposed(path):
-            rule = OLD_VERSIONS.get((path, selected))
+        if version is not None and version != ue_scripts.exposed(path):
+            rule = OLD_VERSIONS.get((path, version))
             if rule is None:
-                raise ConvertError(f"{name}: {path} version {selected} is not exposed and has no rule")
-        interface_only = [pin for callee_path, pin in sorted(INTERFACE_ONLY_PINS) if callee_path == path]
+                raise ConvertError(f"{name}: {path} version {version} is not exposed and has no rule")
+        interface_only = [(direction, pin) for callee_path, direction, pin in sorted(INTERFACE_ONLY_PINS)
+                          if callee_path == path]
         if interface_only:
             rule = dict(rule, drop=list(rule.get("drop", ())) + interface_only)
         plans[name] = rule
@@ -1354,7 +1819,7 @@ def convert(spec):
         callee = callees.find(ref)
         for pin in real_pins(export, "in") + real_pins(export, "out"):
             direction = pin["direction"]
-            if pin["name"] in rule.get("drop", ()):
+            if (direction, pin["name"]) in rule.get("drop", ()):
                 continue
             if direction == "in" and pin_type(pin) == "parameterMap":
                 if not callee["takesMap"]:
@@ -1362,11 +1827,37 @@ def convert(spec):
                 alias[(name, "in", pin["name"])] = "Source"
                 continue
             rocks_name = rule.get("rename", {}).get(pin["name"], pin["name"])
+            expected = (callee["inputs"] if direction == "in" else callee["outputs"]).get(rocks_name)
+            actual = rule.get("retype", {}).get(pin["name"]) or pin_type(pin)
+            persistent = pin.get("persistent", ZERO_PERSISTENT) != ZERO_PERSISTENT
+            if expected is not None and not same_pin_kind(expected, actual) and not persistent \
+                    and not pin.get("bits", 0) & PIN_ORPHANED:
+                # UE ReallocatePins(PUD387)의 PinMatchPredicateGuid: 두 핀 모두 Guid가 없으면(정적 스위치가 아닌 호출
+                # 핀은 늘 없다) 같은 이름이면 타입이 달라도 짝이다. 연결은 새 핀으로 옮기고 값은 새 핀 기본값으로
+                # 되돌린다. 고친 값을 잃거나 다른 타입 연결이 되는 경우는 조용한 손실·변환이라 막고, 둘 다 없으면
+                # 새 타입·피호출 기본값으로 다시 짝짓는다(UE 결과와 같다).
+                if linked(pin):
+                    raise ConvertError(f"{name}: {path} has a {expected} {direction}put {rocks_name!r} for a linked "
+                                       f"{actual} pin; Unreal would move the link onto the {expected} pin")
+                if value_changed(pin):
+                    raise ConvertError(f"{name}: {path} has a {expected} {direction}put {rocks_name!r} for a "
+                                       f"{actual} pin with a set value; Unreal would reset the value")
+                rule = plans[name] = dict(rule, rematch={**rule.get("rematch", {}), (direction, pin["name"]): expected})
+                alias[(name, direction, pin["name"])] = rocks_name
+                continue
+            if expected is None or not same_pin_kind(expected, actual):
+                # UE ReallocatePins(PUD387)가 짝을 찾지 못한 옛 핀이다(같은 이름이 없거나, orphan 표지·Guid가 있어
+                # 타입이 같아야 하는데 다르다). UE가 버리는 핀만 버리고, orphan으로 남는 핀(연결·고친 값 — UE
+                # 컴파일은 말없이 건너뜀)은 조용한 손실이라 막는다.
+                if not droppable_stale_pin(pin):
+                    found = "no" if expected is None else f"a {expected}"
+                    raise ConvertError(f"{name}: {path} has {found} {direction}put {rocks_name!r} for a "
+                                       f"{actual} pin that Unreal would keep as an orphan")
+                rule = plans[name] = dict(rule, drop=list(rule.get("drop", ())) + [(direction, pin["name"])])
+                continue
             alias[(name, direction, pin["name"])] = rocks_name
             if pin["name"] in rule.get("retype", {}):
                 retyped[(name, direction, pin["name"])] = rule["retype"][pin["name"]]
-            if rocks_name not in (callee["inputs"] if direction == "in" else callee["outputs"]):
-                raise ConvertError(f"{name}: {path} has no {direction}put {rocks_name!r}")
 
     # 호출 이름(06.12.24 PUD128): UE는 같은 그래프의 같은 이름 호출을 받아 별칭을 합친다(편집기
     # ComputeNodeName이 막지만 배포 EmitterState에 EmitterChangeState002가 둘이다). Plume 컴파일러는
@@ -1384,20 +1875,25 @@ def convert(spec):
             continue
         for pin in pins:
             graph_parts.update(pin["name"].lower().split("."))
+            check_constant_case(name, pin["name"])
     calls = [name for name in order
              if by_name[name]["class"] == "NiagaraNodeFunctionCall" and not plans[name].get("inline")]
     # 처음 나온 이름은 그대로 두고 모든 원래 이름을 먼저 차지한다(새 이름이 뒤 호출 이름과 겹치지 않게).
-    taken = {by_name[name]["props"]["FunctionDisplayName"].lower() for name in calls}
+    # 포트 호출은 이름 겹침 판단에 넣지 않는다: 컴파일러가 포트 호출을 이름 검사에서 빼고(9.8.5절 검사 1)
+    # 이름이 결과에 닿지 않아 UE 이름 그대로 둔다(PUD388).
+    taken = {by_name[name]["props"]["FunctionDisplayName"].lower() for name in calls
+             if not plans[name].get("port")}
     seen = set()
     call_names = {}
     for name in calls:
         export = by_name[name]
         display = export["props"]["FunctionDisplayName"]
         unique = display
+        if plans[name].get("port"):
+            call_names[name] = display
+            continue
         if display.lower() in seen:
             unique = unique_call_name(display, taken)
-            if plans[name].get("port"):
-                raise ConvertError(f"{name}: port call name {display!r} is not unique")
             if callees.find(export["props"]["FunctionScript"]["ref"])["moduleAlias"]:
                 raise ConvertError(f"{name}: call name {display!r} is not unique and the callee uses Module aliases")
             if display.lower() in graph_parts:
@@ -1412,7 +1908,7 @@ def convert(spec):
         path = ref_name_path(props["FunctionScript"]["ref"])
         sub_text, _, _ = convert({
             "engine": spec["engine"], "content": spec.get("content"), "ue_exports": ue_scripts.exports(path),
-            "source": ue_scripts.source_for(path, props["SelectedScriptVersion"]), "path": f"{spec['path']}/{name}",
+            "source": ue_scripts.source_for(path, call_versions[name]), "path": f"{spec['path']}/{name}",
             "role": "Function", "asset_id": ZERO_GUID, "version_id": ZERO_GUID, "properties": {}, "header": []})
         body = json.loads("".join(line for line in sub_text.splitlines(True) if not line.startswith("//")))
         graph = body["graph"]["graphs"][0]
@@ -1480,7 +1976,8 @@ def convert(spec):
                     port, port_properties, lut = convert_curve_port(di["class"], di.get("props", {}), where,
                                                                     warnings)
                 elif di["class"] in DATA_PORTS:
-                    port, port_properties = convert_data_port(di["class"], di.get("props", {}), where)
+                    port, port_properties = convert_data_port(di["class"], di.get("props", {}), where,
+                                                              warnings)
                     lut = None
                 else:
                     raise ConvertError(f"{name}: data interface default of {value['name']!r} is a {di['class']} "
@@ -1498,23 +1995,28 @@ def convert(spec):
                                             "class": port, "lut": lut})
             elif type_name in PORT_CLASSES:
                 raise ConvertError(f"{name}: port input {value['name']!r} has no data interface object")
+            if exposed or not auto_bind or usage != "Parameter":
+                check_constant_case(name, value["name"])
             if not exposed and auto_bind and usage == "Parameter":
                 # 숨은 자동 binding 매개변수 Input은 엔진 상수 읽기다(6.12.15절 SimulationPosition 전례).
                 # 다른 용도(TranslatorConstant·Attribute·SystemConstant)는 UE 값을 그대로 둔다.
-                if value["name"] not in engine_constants:
+                # UE FName은 대소문자를 가리지 않으므로 표 철자로 적는다(Emitter.Localspace — PUD390).
+                spelled = constant_spelling.get(value["name"].lower())
+                if spelled is None:
                     raise ConvertError(f"{name}: hidden auto-bind input {value['name']!r} is not an engine constant")
+                value = dict(value, name=spelled)
                 usage, auto_bind, hidden, data = "SystemConstant", False, False, b""
             add(name, "Plume.Input", "PlumeInputNodeProperties", {
                 "exposed": exposed, "canAutoBind": auto_bind, "hidden": hidden, "name": value["name"],
                 "type": type_name, "defaultValue": b64(data),
-                "callSortPriority": first_sort[value["name"]], "isStatic": False,
+                "callSortPriority": first_sort[props["Input"]["name"]], "isStatic": False,
                 "usage": INPUT_USAGE[usage], "required": bool(exposure.get("bRequired", True))}, export)
         elif cls == "NiagaraNodeOutput":
             outputs = [pin_record(var["name"], rocks_type(var["type"]["ClassStructOrEnum"]["ref"]))
                        for var in props.get("Outputs", [])]
             usage = props.get("ScriptType", "")
             add(name, "Plume.Output", "PlumeOutputNodeProperties",
-                {"outputs": outputs if spec["role"] == "Function" else [], "role": spec["role"], "stageId": ZERO_GUID},
+                {"outputs": outputs if spec["role"] in ("Function", "DynamicInput") else [], "role": spec["role"], "stageId": ZERO_GUID},
                 export)
             wire_inputs(name, export)
         elif cls == "NiagaraNodeOp":
@@ -1617,8 +2119,7 @@ def convert(spec):
                 target = out["name"] + " Default"
                 if linked(default_pin):
                     for link in linked(default_pin):
-                        require_same_kind(link["label"], type_name, f"{name}: default pin {target!r}")
-                        edges.append({"from": source_ref(link["label"]), "to": [node_id(name), target]})
+                        connect(link["label"], name, default_pin, target, type_name)
                     continue
                 raw = pin_default(default_pin, type_name)
                 if raw is None and type_name != "dataPort" and type_name not in PORT_CLASSES:
@@ -1670,9 +2171,19 @@ def convert(spec):
             port_class = ref_name(values[0]["type"].get("object") or "") if values else ""
             if not port_class.startswith(DATA_INTERFACE_PREFIX):
                 raise ConvertError(f"{name}: port call without a data interface first pin")
+            # UE Signature.FunctionVersion(없으면 0)이다. 0은 쓰지 않는다(지금까지의 원본 그대로 — PUD294).
+            version = props["Signature"].get("FunctionVersion", 0)
+            if not isinstance(version, int) or isinstance(version, bool) or not 0 <= version < UINT32_LIMIT:
+                raise ConvertError(f"{name}: function version {version!r} is not a uint32")
+            retyped_pins = {}
+            if port_class == "NiagaraDataInterfaceCollisionQuery":
+                retyped_pins = collision_query_pins(name, export, props["Signature"]["Name"], version)
+
+            def port_pin_type(pin):
+                return retyped_pins.get((pin["direction"], pin["name"])) or pin_type(pin)
             defaults = {}
             for pin in ins:
-                if not linked(pin):
+                if not linked(pin) and (pin["direction"], pin["name"]) not in retyped_pins:
                     raw = pin_default(pin, pin_type(pin))
                     if raw is not None:
                         defaults[pin["name"]] = raw
@@ -1680,15 +2191,15 @@ def convert(spec):
                 "name": call_names[name], "script": ZERO_GUID, "scriptVersion": ZERO_GUID,
                 "function": props["Signature"]["Name"], "portType": rocks_type(port_class),
                 "debugState": "NoDebug",
-                "inputs": [pin_record(pin_name(name, "in", pin["name"]), pin_type(pin)) for pin in ins],
-                "outputs": [pin_record(pin_name(name, "out", pin["name"]), pin_type(pin))
+                "inputs": [pin_record(pin_name(name, "in", pin["name"]), port_pin_type(pin)) for pin in ins],
+                "outputs": [pin_record(pin_name(name, "out", pin["name"]), port_pin_type(pin))
                             for pin in real_pins(export, "out")]}
-            # UE Signature.FunctionVersion(없으면 0)이다. 0은 쓰지 않는다(지금까지의 원본 그대로 — PUD294).
-            version = props["Signature"].get("FunctionVersion", 0)
-            if not isinstance(version, int) or isinstance(version, bool) or not 0 <= version < UINT32_LIMIT:
-                raise ConvertError(f"{name}: function version {version!r} is not a uint32")
             if version:
                 call["functionVersion"] = version
+            if port_class == "NiagaraDataInterfaceStaticMesh":
+                note_static_mesh_call(name, props["Signature"]["Name"], version)
+            elif port_class == "NiagaraDataInterfaceSkeletalMesh":
+                note_skeletal_mesh_call(name, props["Signature"]["Name"], version)
             specifiers = convert_function_specifiers(props, name, warnings)
             if specifiers:
                 call["specifiers"] = specifiers
@@ -1701,25 +2212,27 @@ def convert(spec):
             callee = callees.find(props["FunctionScript"]["ref"])
             dropped = set(plan.get("drop", ()))
             retype = plan.get("retype", {})
-            ins = [pin for pin in real_pins(export, "in") if pin["name"] not in dropped]
-            outs = real_pins(export, "out")
-            for pin in real_pins(export, "in"):
-                if pin["name"] not in dropped:
+            rematch = plan.get("rematch", {})
+            dropped_inputs = {pin for direction, pin in dropped if direction == "in"}
+            ins = [pin for pin in real_pins(export, "in") if pin["name"] not in dropped_inputs]
+            outs = [pin for pin in real_pins(export, "out") if ("out", pin["name"]) not in dropped]
+            for pin in real_pins(export, "in") + real_pins(export, "out"):
+                if (pin["direction"], pin["name"]) not in dropped:
                     continue
-                if pin_type(pin) == "parameterMap":
+                if pin["direction"] == "in" and pin_type(pin) == "parameterMap":
                     check_dropped_map(name, pin)
                 elif linked(pin):
-                    raise ConvertError(f"{name}: dropped pin {pin['name']!r} is linked")
+                    raise ConvertError(f"{name}: dropped {pin['direction']}put {pin['name']!r} is linked")
 
             def call_type(pin):
-                return retype.get(pin["name"]) or pin_type(pin)
+                return rematch.get((pin["direction"], pin["name"])) or retype.get(pin["name"]) or pin_type(pin)
 
             # 전파(UE PropagatedStaticSwitchParameters): 호출 핀 이름 → 이 스크립트 static 이름.
             # PropagatedName이 있으면 그 이름의 static에서 받는다(UE 전파 이름 바꿈 — 6.12.16절 Cone Angle Mode 전례).
             propagated = {}
             for item in props.get("PropagatedStaticSwitchParameters", []):
                 inner = item["SwitchParameter"]["name"]
-                if inner in dropped:
+                if inner in dropped_inputs:
                     continue
                 propagated[inner] = item.get("PropagatedName") or inner
             defaults = {}
@@ -1728,7 +2241,8 @@ def convert(spec):
                     continue
                 type_name = call_type(pin)
                 rocks_name = pin_name(name, "in", pin["name"])
-                raw = pin_default(pin, pin_type(pin))
+                # 다시 짝지은 핀(UE가 값을 새 핀 기본값으로 되돌림)은 피호출 기본값이다.
+                raw = None if ("in", pin["name"]) in rematch else pin_default(pin, pin_type(pin))
                 if raw is None and callee["noDefault"].get(rocks_name):
                     # UE 핀의 빈 기본값 문자열은 0 값이다(피호출 기본값이 없는 필수 입력).
                     raw = zero_bytes(type_name)
@@ -1741,7 +2255,7 @@ def convert(spec):
                                       pin_name(name, "in", pin["name"]) in callee["statics"]) for pin in ins],
                 "outputs": [pin_record(pin_name(name, "out", pin["name"]), call_type(pin)) for pin in outs]},
                 export, defaults or None)
-            wire_inputs(name, export, skip=set(propagated) | dropped)
+            wire_inputs(name, export, skip=set(propagated) | dropped_inputs)
             for parameter, source_static in propagated.items():
                 if source_static not in statics:
                     raise ConvertError(f"{name}: propagated {source_static!r} is not a static of this script")
@@ -1782,6 +2296,14 @@ def convert(spec):
                 item["defaultBinding"] = binding
         variables.append(item)
 
+    if static_mesh_pud349:
+        # 차이의 내용은 PUD349 한 곳에 둔다. 스크립트마다 한 줄이다(9.20.12).
+        warnings.append(f"{spec['path']}: calls functions whose results differ from Unreal by design "
+                        f"(Plume PUD349): {', '.join(sorted(static_mesh_pud349))}")
+    if skeletal_mesh_pud368:
+        # 차이의 내용은 PUD368 한 곳에 둔다. 스크립트마다 한 줄이다(9.21.11).
+        warnings.append(f"{spec['path']}: calls functions whose results differ from Unreal by design "
+                        f"(Plume PUD368): {', '.join(sorted(skeletal_mesh_pud368))}")
     graph_id = str(uuid.uuid5(NAMESPACE, prefix + "graph"))
     version = {"id": spec["version_id"], "properties": spec["properties"]}
     if variables:

@@ -83,6 +83,13 @@ if (args.Length == 1 && args[0] == "--project-files")
     return 0;
 }
 
+// 메타 배치(헤더 찾기·가림 검사) 시험만 돈다.
+if (args.Length == 1 && args[0] == "--metadata-layout")
+{
+    MetadataLayoutTests.Run();
+    return 0;
+}
+
 // Visual Studio 오류 목록 한 줄의 시험만 돈다(7.1절).
 if (args.Length == 1 && args[0] == "--ide-error-line")
 {

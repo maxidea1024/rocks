@@ -13,7 +13,7 @@
       "libraryVisibility": "Library",
       "category": "Forces",
       "keywords": "Force Solve",
-      "description": "Takes the values accumulated into Transient.PhysicsForce, multiplies by Engine.DeltaTime and adds to the current Velocity. Outputs the updated Particles.Velocity and Particles.Position.\r\n\r\nIf the forces have been converted to Velocity (Write to Intrinsic Properties is checked in the advanced tab which means the force was applied to velocity), then zero out Transient.PhysicsForce and Transient.PhysicsDrag.",
+      "description": "Takes the values accumulated into Transient.PhysicsForce, multiplies by Engine.DeltaTime and adds to the current Velocity. Outputs the updated Particles.Velocity and Particles.Position.\n\nIf the forces have been converted to Velocity (Write to Intrinsic Properties is checked in the advanced tab which means the force was applied to velocity), then zero out Transient.PhysicsForce and Transient.PhysicsDrag.",
       "moduleUsageMask": 160,
       "numericOutputTypeSelection": "Largest",
       "providedDependencies": "SolveForcesAndVelocity,SolveForcesAndVelocityUpdate"

@@ -1506,7 +1506,17 @@ Result<void> Translator::TranslateOutputs(const nodegraph::GraphNode& output) no
         }
 
         if (!OutputPinActive(slot.pin, nullptr) || !SlotHasPass(slot, input_.traits)) {
-            if (connected.Value()) {
+            bool isIgnored = connected.Value();
+            if (isIgnored) {
+                auto used = MaskedVariantUsesPin(output, slot.pin);
+                if (!used) {
+                    return Result<void>::Failure(used.Error());
+                }
+
+                isIgnored = !used.Value();
+            }
+
+            if (isIgnored) {
                 if (auto reported = context.Warning(
                         MaterialDiagnosticCode::InactiveOutput, slot.pin,
                         "Output pin is not used by this domain, blend mode and shading model; it "

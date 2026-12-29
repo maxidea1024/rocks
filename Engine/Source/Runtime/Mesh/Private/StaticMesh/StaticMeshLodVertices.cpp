@@ -1,7 +1,7 @@
 // 정적 메시 렌더 LOD의 정점 읽기다. 배치는 StaticMeshRenderLod.h의 설명을 따른다.
 #include <Mesh/StaticMesh/StaticMeshLodVertices.h>
 
-#include "StaticMeshLodReader.h"
+#include "../Common/MeshLodReader.h"
 
 #include <AssetRuntime/Package.h>
 #include <Base/Endian.h>
@@ -27,6 +27,10 @@ VertexFormat FormatOf(const MeshRenderStream& stream) noexcept {
 }
 
 } // namespace
+
+uint32 StaticMeshInlinedLodCount(const StaticMeshRenderData& renderData) noexcept {
+    return static_cast<uint32>(renderData.lods.Size());
+}
 
 Result<StaticMeshLodVertices>
 StaticMeshLodVertices::Open(const StaticMesh& mesh, const Package& package, uint32 lod) noexcept {

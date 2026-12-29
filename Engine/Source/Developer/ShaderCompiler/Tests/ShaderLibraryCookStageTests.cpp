@@ -4,6 +4,7 @@
 #include <AssetNugget/NuggetFileSystemBackend.h>
 #include <Base/InitializerList.h>
 #include <Core/FileRead.h>
+#include <Task/WorkerScheduler.h>
 #include <Core/Text/StringBuilder.h>
 #include <ShaderCompiler/ShaderLibraryCookStage.h>
 #include <ShaderCompiler/ShaderNugget.h>
@@ -572,6 +573,31 @@ TEST(ShaderLibraryCookStage_ProducesReusesAndRekeys) {
     RecordingSink verified(test.staging);
     REQUIRE(stage.Run(verify, verified));
     CHECK(verified.diagnostics.IsEmpty() && verified.produced.Size() == 2);
+
+    // 6. scheduler로 나눠 준비해도 cookKey와 byte가 같다(16.6절 SSD106). 너겟 적중(앞의 캐시)과
+    // 새 컴파일(verify) 두 길을 모두 본다.
+    WorkerScheduler scheduler(TestAllocator());
+    WorkerSchedulerConfig workers;
+    workers.workerCount = 4;
+    REQUIRE(scheduler.Start(workers));
+    for (const bool compileAgain : {false, true}) {
+        CookArtifactRequest parallel = test.Request(profile, settings);
+        parallel.verifyNuggets = compileAgain;
+        RecordingSink serial(test.staging);
+        REQUIRE(stage.Run(parallel, serial));
+        parallel.scheduler = &scheduler;
+        RecordingSink shared(test.staging);
+        REQUIRE(stage.Run(parallel, shared));
+        CHECK(shared.diagnostics.IsEmpty());
+        REQUIRE(serial.produced.Size() == 2 && shared.produced.Size() == 2);
+        CHECK(shared.Stat("cacheHits") == serial.Stat("cacheHits"));
+        for (usize index = 0; index < 2; ++index) {
+            CHECK(shared.produced[index].cookKey == serial.produced[index].cookKey);
+            CHECK(SameBytes(shared.produced[index].bytes, serial.produced[index].bytes));
+        }
+    }
+
+    CHECK(scheduler.Shutdown());
 }
 
 TEST(ShaderLibraryCookStage_RejectsFormatsAgainstDefinitions) {

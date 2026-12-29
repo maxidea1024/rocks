@@ -52,6 +52,16 @@ void Application::Announce(const Text& text) const noexcept {
     }
 }
 
+bool Application::RevealInAncestors(const SharedPtr<Element>& target) noexcept {
+    bool revealed = false;
+    for (Element* current = target ? target->Parent() : nullptr; current;
+         current = current->Parent()) {
+        revealed = current->RevealDescendant(target) || revealed;
+    }
+
+    return revealed;
+}
+
 bool Application::PerformAccessibleAction(const SharedPtr<Element>& element,
                                           AccessibleAction action,
                                           const AccessibleArgument& argument) noexcept {
@@ -69,13 +79,9 @@ bool Application::PerformAccessibleAction(const SharedPtr<Element>& element,
         }
 
         // 구간은 요소가 자기 안에서 보이게 하고, 요소 자체는 조상이 보이게 한다.
-        bool revealed = action == AccessibleAction::RevealText &&
-                        target->PerformAccessibleAction(action, argument);
-        for (Element* current = target->Parent(); current; current = current->Parent()) {
-            revealed = current->RevealDescendant(target) || revealed;
-        }
-
-        return revealed;
+        const bool textRevealed = action == AccessibleAction::RevealText &&
+                                  target->PerformAccessibleAction(action, argument);
+        return RevealInAncestors(target) || textRevealed;
     }
 
     if (!target->IsInputPathActive(*root, false)) {
@@ -83,8 +89,13 @@ bool Application::PerformAccessibleAction(const SharedPtr<Element>& element,
     }
 
     if (action == AccessibleAction::Focus) {
-        return target->SupportsKeyboardFocus() &&
-               static_cast<bool>(SetFocus(argument.user, target, FocusCause::Navigation));
+        if (!target->SupportsKeyboardFocus() ||
+            !SetFocus(argument.user, target, FocusCause::Navigation)) {
+            return false;
+        }
+
+        (void)RevealInAncestors(GetFocus(argument.user));
+        return true;
     }
 
     if (!IsPointerReachable(*target)) {

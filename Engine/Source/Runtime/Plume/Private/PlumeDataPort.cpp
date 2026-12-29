@@ -15,4 +15,10 @@ Result<void> PlumeDataPort::ReadsEmitterAttributes(PlumePortAttributeReads& out)
     return Result<void>::Success();
 }
 
+Result<void>
+PlumeDataPort::CollectLoadDependencies(Array<SoftObjectRef<Object>>& out) const noexcept {
+    (void)out;
+    return Result<void>::Success();
+}
+
 } // namespace rocks

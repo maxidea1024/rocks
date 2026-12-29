@@ -6,9 +6,9 @@
 #include <MaterialSchema/MaterialPrerequisite.h>
 
 // 에셋 TODO 필드 검사다(Docs/Design/MaterialSystem 4.6.1·19.4.1·19.9·19.11절, 결정 MD12). 선행이
-// 없는 필드에 기본값이 아닌 값이 들어 있으면 그 선행 ID와 필드 이름을 모은다. 쿠킹(MS3)은 결과가
-// 비어 있지 않으면 PrerequisiteMissing 진단으로 실패하고, 에디터는 경고로 보인다. 대체 값으로
-// 바꾸지 않는다.
+// 없는 필드에 기본값이 아닌 값이 들어 있으면 그 선행 ID와 필드 이름을 모은다. 쿠킹은 속성이
+// 하나라도 있으면 PrerequisiteMissing 진단으로 실패하고, 파라미터 override는 경고한다. 편집기의
+// 셰이더 다시 만들기는 모두 경고한다(12.8절 개정 208). 대체 값으로 바꾸지 않는다.
 //
 // 사용 예:
 //   Array<MaterialPrerequisiteUse> uses(allocator);
@@ -26,6 +26,9 @@ class MaterialInstance;
 struct MaterialPrerequisiteUse {
     material::MaterialPrerequisite prerequisite = material::MaterialPrerequisite::None;
     StringView field;
+    // 파라미터 override 목록인가. 부모에 그 파라미터가 없으면 효과가 없으므로 쿠킹을 막지 않는다
+    // (살아 있는 파라미터 노드는 번역이 막는다).
+    bool parameterOverride = false;
 };
 
 // MaterialBase 필드(profile 목록·neural profile·조명 굽기 설정)를 본다. out 끝에 더한다. 오류: 할당
@@ -44,7 +47,7 @@ ROCKS_MATERIAL_API Result<void>
 CollectUsedPrerequisites(const MaterialInstance& instance,
                          Array<MaterialPrerequisiteUse>& out) noexcept;
 
-// MaterialFunctionInstance의 TODO 종류 파라미터 override(텍스처 컬렉션·RVT·SVT·글꼴)를 본다.
+// MaterialFunctionInstance의 TODO 종류 파라미터 override(텍스처 컬렉션·글꼴)를 본다.
 ROCKS_MATERIAL_API Result<void>
 CollectUsedPrerequisites(const MaterialFunctionInstance& instance,
                          Array<MaterialPrerequisiteUse>& out) noexcept;

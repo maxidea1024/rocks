@@ -18,10 +18,12 @@
 #include <Localization/MetadataTextId.h>
 #include <Localization/TextKeyView.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <WorldTestFixtures/InspectorButtonFixture.generated.h>
@@ -443,17 +445,20 @@ TEST(InspectorButtons_LabelsOrderAndSearch) {
 
     const SharedPtr<ui::Element> row = bench.Row(PreviewRow);
     REQUIRE(row);
-    REQUIRE(row->ChildCount() == 2u);
-    CHECK(FindLabel(row->ChildAt(0), "Count Up") != nullptr);
-    CHECK(FindLabel(row->ChildAt(1), "Count Down") != nullptr);
+    // 행은 위아래 여백을 주는 Frame이고 버튼은 그 안의 WrapStack에 있다.
+    const ui::WrapStack* wrap = FindElement<ui::WrapStack>(row.Get());
+    REQUIRE(wrap != nullptr);
+    REQUIRE(wrap->ChildCount() == 2u);
+    CHECK(FindLabel(wrap->ChildAt(0), "Count Up") != nullptr);
+    CHECK(FindLabel(wrap->ChildAt(1), "Count Down") != nullptr);
     CHECK(Describe(bench.source, bench.source.FindKey(PreviewRow)).filterText ==
           StringView("Count Up CountUp Count Down Lower Lowers the count by one."));
 
     // 도움말이 없으면 툴팁은 버튼 글이다.
     String toolTip(bench.fixture.allocator);
-    REQUIRE(row->ChildAt(0)->GetToolTipText(toolTip).IsOk());
+    REQUIRE(wrap->ChildAt(0)->GetToolTipText(toolTip).IsOk());
     CHECK(toolTip.View() == StringView("Count Up"));
-    REQUIRE(row->ChildAt(1)->GetToolTipText(toolTip).IsOk());
+    REQUIRE(wrap->ChildAt(1)->GetToolTipText(toolTip).IsOk());
     CHECK(toolTip.View() == StringView("Lowers the count by one."));
 }
 
@@ -560,7 +565,8 @@ TEST(InspectorButtons_DeclaredComponentPressesItself) {
     CHECK(bench.BuildsOf(part) == 1);
 }
 
-// 폭이 모자라면 버튼이 다음 줄로 넘어가고 행도 그만큼 높아진다.
+// 폭이 모자라면 버튼이 다음 줄로 넘어가고 행도 그만큼 높아진다. 한 줄이면 위아래 여백을 더해도 행의
+// 최소 높이 그대로이고, 여러 줄이면 첫 줄 위와 끝 줄 아래에 여백이 남는다.
 TEST(InspectorButtons_WrapAndGrowTheRow) {
     ViewBench bench;
     REQUIRE(bench.ready);
@@ -575,6 +581,11 @@ TEST(InspectorButtons_WrapAndGrowTheRow) {
     REQUIRE(FindLabel(&view, "Presses") != nullptr);
     const float wideField = TopOf(FindLabel(&view, "Presses"));
     CHECK(firstField == wideField);
+    const uint64 row = view.FindField(PreviewRow).Key();
+    REQUIRE(row != 0u);
+    const ui::Element* line = view.Grid()->RowElement(row);
+    REQUIRE(line != nullptr);
+    CHECK(line->GetGeometry().size.y == ui::PropertyGridRowMinHeight);
 
     REQUIRE(bench.Settle(NarrowArea, SettleFrames));
     const ui::Button* lower = FindButton(&view, "Count Down");
@@ -584,6 +595,12 @@ TEST(InspectorButtons_WrapAndGrowTheRow) {
     const float narrowField = TopOf(FindLabel(&view, "Presses"));
     CHECK(narrowField > wideField);
     CHECK(narrowField >= TopOf(lower) + lower->GetGeometry().size.y);
+    line = view.Grid()->RowElement(row);
+    REQUIRE(line != nullptr);
+    const float lineTop = TopOf(line);
+    const float lineBottom = lineTop + line->GetGeometry().size.y;
+    CHECK(TopOf(FindButton(&view, "Count Up")) >= lineTop + 3.0f);
+    CHECK(lineBottom >= TopOf(lower) + lower->GetGeometry().size.y + 3.0f);
 }
 
 // 누른 뒤와 실행 취소 뒤에 보기의 값 칸이 새 값을 보인다. 검색은 버튼 글과 도움말로 줄을 찾는다.

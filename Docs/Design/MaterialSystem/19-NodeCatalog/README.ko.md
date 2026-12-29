@@ -169,7 +169,7 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |
 | `MPQ-NeuralProfile` | neural profile 에셋(`NeuralProfile.h:140`) | 머티리얼 속성 `neuralProfile`(19.9절) | 추론 백엔드 |
 | `MPQ-PhysicalMaterial` | RenderTrace 출력 노드 | 머티리얼 속성 `renderTracePhysicalMaterials`(`physicalMaterial`은 개정 66, 마스크와 색 칸은 물리 PH15c에서 구현) | [물리 모듈](../../PhysicsModule/README.ko.md) |
-| `MPQ-VirtualizedGeometry` | 가상화 geometry·테셀레이션 pass | 속성 displacement·tessellation·override 머티리얼(19.9절) | 후속(스펙 없음) |
+| `MPQ-VirtualizedGeometry` | Polyte로 그릴 때 머티리얼을 바꾸는 규칙(변위와 테셀레이션은 개정 199·200에서 구현) | 속성 `virtualizedGeometryOverride`(19.9절) | [Polyte 1.3절](../../Polyte/01-ScopeNames.ko.md) |
 
 충족되어 표에서 뺀 선행이다. 이름은 다시 쓰지 않는다.
 - `MPQ-ToonShading`(Toon shading model과 profile 에셋 — `SurfaceToon`): [ToonShading](../../ToonShading.ko.md)이 구현했다(개정 162).

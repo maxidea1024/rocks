@@ -23,6 +23,8 @@ enum class FieldShape : rocks::uint8 {
     Box,
     // 한 변이 100 cm다(장면 시험의 cube 메시와 같다).
     Cube,
+    // 한 변이 100 cm이고 두께가 10 cm다(장면 시험의 plane 메시를 감싼다).
+    Plate,
     Large
 };
 

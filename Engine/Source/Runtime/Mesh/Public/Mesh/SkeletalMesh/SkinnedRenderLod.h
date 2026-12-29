@@ -3,6 +3,7 @@
 #include <AssetRuntime/BulkData.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Mesh/Common/MeshAliasTableData.h>
 #include <Mesh/Common/MeshRenderSection.h>
 #include <Mesh/Common/MeshRenderStream.h>
 #include <Mesh/SkeletalMesh/SkinWeightProfileRenderLod.h>
@@ -38,7 +39,8 @@ struct SkinnedRenderLod {
 
     explicit SkinnedRenderLod(Allocator& allocator) noexcept
         : texCoords(allocator), sections(allocator), boneMap(allocator), requiredBones(allocator),
-          morphTargets(allocator), skinWeightProfiles(allocator), clothSections(allocator) {
+          morphTargets(allocator), skinWeightProfiles(allocator), clothSections(allocator),
+          areaWeightedSampling(allocator) {
     }
 
     // 쿠킹 프로파일의 화면 크기와 LOD 전환 여유다(UE ScreenSize·LODHysteresis).
@@ -68,6 +70,10 @@ struct SkinnedRenderLod {
     // 천에 얹는 섹션이다(sectionIndex 엄격 증가 — Docs/Design/ClothSimulation 7.7절). 매핑 stream은
     // morph target 다음, index 앞에 이 순서로 놓인다.
     ROCKS_PROPERTY() Array<SkinnedClothSection> clothSections;
+    // LOD 전체 삼각형의 면적 가중 표다(UE WholeMeshBuiltData[LOD] — 원본 LOD의
+    // supportUniformlyDistributedSampling이 참이고 장치 있는 프로파일일 때만 비지 않는다, 원소 수 =
+    // 삼각형 수 — Docs/Design/Plume/09-DataPorts/09.21.7-Pu8g4Foundation.ko.md).
+    ROCKS_PROPERTY() MeshAliasTableData areaWeightedSampling;
 };
 
 } // namespace rocks

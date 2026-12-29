@@ -196,7 +196,8 @@ Result<void> ScrollView::ScrollIntoView(const Element& child, ScrollIntoViewAlig
             return Result<void>::Success();
         }
 
-        delta = first < 0 ? first : math::Max(last - length, 0.0f);
+        // 영역보다 긴 요소는 끝이 아니라 시작을 맞춘다(53.20절).
+        delta = first < 0 ? first : math::Min(first, math::Max(last - length, 0.0f));
         break;
     }
 

@@ -74,17 +74,6 @@ uint32 PhaseOfTick(TickPhase phase) noexcept {
     return PlumePrePhysicsPhase;
 }
 
-// 선행 phase보다 늦은 첫 Plume phase다(끝을 넘으면 PreRender — UE clamp, 8.22.6절).
-uint32 NextPhaseAfter(TickPhase prerequisite) noexcept {
-    for (uint32 phase = PlumePrePhysicsPhase; phase < PlumePhaseCount; ++phase) {
-        if (static_cast<uint32>(PlumePhaseTickPhase(phase)) > static_cast<uint32>(prerequisite)) {
-            return phase;
-        }
-    }
-
-    return PlumePreRenderPhase;
-}
-
 // 인스턴스가 받는 warmup override인가(PlumeSystemInstance::SetWarmupOverride·AddInstance 조건).
 bool IsUsableWarmup(const EffectWarmupOverride& warmup) noexcept {
     return warmup.tickCount >= 0 && math::IsFinite(warmup.tickDelta);
@@ -525,7 +514,7 @@ uint32 EffectComponent::ComputePhase(bool warn) const noexcept {
                 return Result<void>::Success();
             });
         if (read) {
-            phase = NextPhaseAfter(prerequisite);
+            phase = PlumeNextPhaseAfter(prerequisite);
         } else if (warn) {
             // 프레임마다 다시 보는 계산은 경고하지 않는다(같은 원인은 활성 때 이미 경고했다 —
             // 8.23절).

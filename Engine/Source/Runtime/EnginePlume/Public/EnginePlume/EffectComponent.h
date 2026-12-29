@@ -423,6 +423,57 @@ public:
     // 09-DataPorts/09.10-Pu8dPortRuntime.ko.md 9.10.7절, 시험·진단). 활성하기 전이면 비어 있다.
     // 수명: 다음 override 변경·해제까지 유효하다.
     Span<const PlumePortRuntime* const> UserPorts() const noexcept;
+    // ---- StaticMesh User 포트(EffectComponentStaticMeshPorts.cpp —
+    // Docs/Design/Plume/09-DataPorts/ 09.20.10-Pu8g3EditorTestsDecisions.ko.md 9.20.11절, UE Set
+    // Niagara Static Mesh Component· Set Niagara Static Mesh
+    // Directly·SetNiagaraStaticMeshDIInstanceIndex) ---- 셋 모두 name(User. 앞부분은 있어도 없어도
+    // 된다)의 StaticMeshPort override 사본(UserPortOverride)을 고친 뒤 RefreshUserPort를 부른다.
+    // 실행 객체가 다시 만들어지므로 도는 인스턴스는 메시를 다시 찾는다.
+    //
+    // 사용 예(효과가 바위 컴포넌트 표면에서 입자를 낸다):
+    //   (void)effect.SetStaticMeshPortComponent("SurfaceMesh", rockComponent);
+    //   (void)effect.SetStaticMeshPortInstanceIndex("SurfaceMesh", 3);    // ISM이면 4번째 인스턴스
+    //
+    // 오류: 인자 검사 InvalidArgument(Warning), 그 밖은 UserPortOverride 오류 그대로(Warning은
+    // UserPortOverride가 남김), 선언이 StaticMeshPort가 아님 TypeMismatch, RefreshUserPort 오류.
+    // 실패하면 사본 칸은 그대로다(UserPortOverride가 처음 만든 사본은 남는다 — 기본과 같은 값).
+    //
+    // component(World의 StaticMeshComponent — 파생 포함)에서 메시를 읽게 한다. 원천 Actor는 비운다
+    // (PUD345). 빈 handle이나 StaticMeshComponent가 아닌 객체는 InvalidArgument다. component는
+    // 저장되지 않고(실행 중 원천) 지워지면 다음 찾기 차례로 넘어간다.
+    Result<void> SetStaticMeshPortComponent(StringView name, ObjectHandle component) noexcept;
+    // 기본 메시를 mesh로 바꾸고 원천 컴포넌트·원천 Actor를 비운다. 빈 참조는 InvalidArgument다.
+    Result<void> SetStaticMeshPortMesh(StringView name,
+                                       const SoftObjectRef<StaticMesh>& mesh) noexcept;
+    // ISM에서 읽을 인스턴스 번호다(−1은 컴포넌트 자체 변환). 사본 값과 같으면 실행 객체를 다시
+    // 만들지 않는다(UE ChangeId를 올리지 않음).
+    Result<void> SetStaticMeshPortInstanceIndex(StringView name, int32 index) noexcept;
+    // ---- SkeletalMesh User 포트(EffectComponentSkeletalMeshPorts.cpp — Docs/Design/Plume/
+    // 09-DataPorts/09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.10절, UE Set Niagara Skeletal Mesh
+    // Component·SetSkeletalMeshDataInterfaceSamplingRegions·…FilteredBones·…FilteredSockets) ----
+    // 넷 모두 name(User. 앞부분은 있어도 없어도 된다)의 SkeletalMeshPort override 사본을 고친 뒤
+    // RefreshUserPort를 부른다(도는 인스턴스는 메시를 다시 찾는다).
+    //
+    // 사용 예(캐릭터 손 뼈에서 불꽃을 낸다):
+    //   (void)effect.SetSkeletalMeshPortComponent("Body", characterMesh);
+    //   const Name hands[] = {leftHand, rightHand};
+    //   (void)effect.SetSkeletalMeshPortFilteredBones("Body", hands);
+    //
+    // 오류: World 밖 WrongContext, 인자 검사(아래 — Warning), 그 밖은 UserPortOverride 오류 그대로,
+    // 선언이 SkeletalMeshPort가 아님 TypeMismatch, 할당 실패, RefreshUserPort 오류. 실패하면 사본
+    // 칸은 그대로다.
+    //
+    // component(World의 SkinnedMeshComponent — 파생 포함)의 pose와 메시를 읽게 한다. 원천 Actor는
+    // 비운다(PUD345). 빈 handle은 InvalidArgument, SkinnedMeshComponent가 아닌(또는 없는) 객체는
+    // TypeMismatch다. component는 저장되지 않는다(실행 중 원천).
+    Result<void> SetSkeletalMeshPortComponent(StringView name, ObjectHandle component) noexcept;
+    // 표본 영역·필터 뼈·필터 소켓 이름 목록을 바꾼다(빈 목록은 비우기). 값이 같으면 다시 만들지
+    // 않는다.
+    Result<void> SetSkeletalMeshPortSamplingRegions(StringView name,
+                                                    Span<const Name> regions) noexcept;
+    Result<void> SetSkeletalMeshPortFilteredBones(StringView name, Span<const Name> bones) noexcept;
+    Result<void> SetSkeletalMeshPortFilteredSockets(StringView name,
+                                                    Span<const Name> sockets) noexcept;
 
     // 뒤 단계 setter다(PUD170 — PU6·PU12에서 동작). 지금은 Unsupported이고 필드를 바꾸지 않는다.
     Result<void> SetRenderingEnabled(bool enabled) noexcept;

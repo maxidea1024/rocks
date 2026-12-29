@@ -31,10 +31,11 @@ inline constexpr uint32 SkeletalMeshStreamingBulkAlignment = 4096;
 // (Docs/Design/MeshEditor 5.6절). 4: 섹션 접선 다시 구하기(MeshEditor 8.6절). 5: baked가 있는
 // inline 축소 LOD의 생성 판정(Docs/Design/MeshAnimationAssets 6.7.1절 4, 개정 43 — 너겟 키에는
 // 고른 원본이 들어 있어 아래 정체성은 그대로다). 6: LOD 축소와 본 빼기(6.8절).
-// 7: Polyte(Docs/Design/Polyte 8.4절).
+// 7: Polyte(Docs/Design/Polyte 8.4절). 8: 표본 표·영역(Docs/Design/Plume/09-DataPorts/
+// 09.21.7-Pu8g4Foundation.ko.md — 패키지 값만, 너겟 값은 그대로).
 inline constexpr NuggetProcessorId SkeletalMeshCookProcessorId{
     Guid{0x524f434b534b4d43ull, 0x0000000000000001ull},
-    Guid{0x524f434b534b4d56ull, 0x0000000000000007ull}};
+    Guid{0x524f434b534b4d56ull, 0x0000000000000008ull}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·inverse-bind·LOD byte — 의 뜻이 바뀌면 버전을 올린다).
 // 2: 머리 버전 2·LOD 덩어리의 천 매핑 stream. 3: part 2 천 계산 값(LOD 덩어리는 part 3부터 —

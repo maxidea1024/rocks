@@ -203,7 +203,7 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level,
   - 가리키지 않는 Actor와 Component를 지울 때는 묻지 않는다. 창을 띄우지 못하면 지우지 않고 Warning을 남긴다. 묻는 사이 문서나 선택이 바뀌어도 지우지 않는다.
   - 읽지 못한 값이 있으면 가리키는 자리를 찾지 못했어도 묻고, 창에 그 사실을 적는다. 값 하나가 망가졌다고 레벨의 모든 Actor를 지우지 못하게 하지 않는다. 까닭은 Warning으로 남긴다.
   - `SoftEntityId`는 Actor만 본다. 가리키던 Component가 없어졌어도 레벨을 저장할 때는 Actor를 견주므로(LS2-D1), 이 값을 두고 Actor를 지우면 저장이 막힌다. 저장되지 않는 객체(Transient 클래스, Runtime 출처, 파괴 대기)와 그 아래는 보지 않는다.
-  - 객체 참조는 Actor를 지우면 저절로 비고, 되돌리면 다시 이어진다. `SoftEntityId`는 값이 남아 레벨의 저장을 막으므로(LS2-D1) 지우기와 같은 실행 취소로 비운다. 비우기는 사용자가 필드를 고치는 것이 아니므로 화면에 내놓지 않은 필드, `EnableIf`로 꺼진 필드, `InstancedStruct`에 담긴 값도 비운다(`ClearEntityReference`, RocksStrata 18.6절). setter가 없는 ReadOnly 필드만 비우지 못한다. 그때는 Warning을 남기고 지운 것은 그대로 두며, 레벨을 저장할 때 그 필드를 다시 알린다.
+  - 객체 참조는 Actor를 지우면 빈 값으로 읽히고, 되돌리면 다시 이어진다. 약한 참조(Sparks 필드가 모두 이것이다)는 필드에 옛 handle이 남지만 Inspector는 "None"을 보이고(RocksStrata 29장 ST6b3d 세부 4), "Add Reference to Level Script"도 빈 필드로 본다. `SoftEntityId`는 값이 남아 레벨의 저장을 막으므로(LS2-D1) 지우기와 같은 실행 취소로 비운다. 비우기는 사용자가 필드를 고치는 것이 아니므로 화면에 내놓지 않은 필드, `EnableIf`로 꺼진 필드, `InstancedStruct`에 담긴 값도 비운다(`ClearEntityReference`, RocksStrata 18.6절). setter가 없는 ReadOnly 필드만 비우지 못한다. 그때는 Warning을 남기고 지운 것은 그대로 두며, 레벨을 저장할 때 그 필드를 다시 알린다.
   - prefab 배치를 지우면 펼친 Actor도 사라지지만, 펼친 Actor를 가리키는 참조는 묻지 않는다. 배치 자체를 가리키는 참조만 본다.
 - **창 검사(LS4e)**: 셸 self-test가 만든 프로젝트에는 Sparks 프로그램이 없다. 그래서 `--self-test-scripts=<.rocksproject 경로>`로 이미 컴파일한 Sparks 프로젝트를 함께 싣는다.
   - 그 프로젝트의 Editor 타깃 출력(`Sparks/Program.sparkprogram.json`)을 편집 World와 Tryout이 읽는다. 그 프로젝트의 파일은 바꾸지 않는다. 콘텐츠를 바꾸는 검사는 그대로 self-test 프로젝트에서 돈다.

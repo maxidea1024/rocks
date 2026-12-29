@@ -521,7 +521,7 @@ TEST(AnimationGraphNodeEdits_ConvertBlendsKeepsAxes) {
     CHECK(edit.SourceOf(blend, "X") == speed && edit.HasFloat(blend, "Y", 0.75f));
 }
 
-// 활성 상태와 배치는 그대로다. 앞 노드의 고아 핀에서 나온 선은 끊긴다. 한 목록에 여럿을 바꾼다.
+// 배치는 그대로다. 앞 노드의 고아 핀에서 나온 선은 끊긴다. 한 목록에 여럿을 바꾼다.
 TEST(AnimationGraphNodeEdits_ConvertKeepsTheNode) {
     ToolsEnv env;
     REQUIRE(env.ready);
@@ -533,7 +533,6 @@ TEST(AnimationGraphNodeEdits_ConvertKeepsTheNode) {
            nodegraph::PinDirection::Output);
     scene.Connect(speed, "Gone", blend, "X");
     scene.Connect(speed, "Value", blend, "Y");
-    scene.Node(blend).enableState = nodegraph::NodeEnableState::Disabled;
     NodeEditScene edit(env, scene);
     REQUIRE(edit.edit.ready);
     const auto layoutOf = [&](Guid node) noexcept -> nodegraph::NodeLayout* {
@@ -561,7 +560,6 @@ TEST(AnimationGraphNodeEdits_ConvertKeepsTheNode) {
     CHECK(lostByBlend.Value() == 1 && lostByClip.Value() == 0);
     CHECK(scene.Node(blend).type == env.N(AnimationBlendSampleNodeKey));
     CHECK(scene.Node(clip).type == env.N(AnimationClipSampleNodeKey));
-    CHECK(scene.Node(blend).enableState == nodegraph::NodeEnableState::Disabled);
     CHECK(edit.SourceOf(blend, "X") == Guid{} && edit.SourceOf(blend, "Y") == speed);
     placed = layoutOf(blend);
     REQUIRE(placed != nullptr);

@@ -168,6 +168,8 @@ TEST(EditorAudio_SoundGraphAnalyzersMeasureLoudness) {
     scene.Frames(1);
     CHECK(IsShown(*panel.Loudness().Root()) && IsShown(*panel.Vectorscope()) &&
           IsShown(*panel.Spectrogram()));
+    // 낮은 칸에서 넘친 글이 다음 칸에 겹치지 않는다. 그림은 칸의 바로 아래 자식이다.
+    CHECK(panel.Loudness().Root()->Parent()->GetClipping() == ui::ElementClipping::ClipToBounds);
 
     REQUIRE(scene.Play());
     uint32 frames = 0;

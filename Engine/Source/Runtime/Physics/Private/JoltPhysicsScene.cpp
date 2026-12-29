@@ -60,7 +60,8 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
       maxLinearVelocityMeters_(static_cast<float>(
           math::CentimetersToMeters(static_cast<double>(settings.maxLinearVelocity)))),
       restitutionThreshold_(static_cast<double>(settings.restitutionThreshold)),
-      defaultDegreesOfFreedom_(settings.defaultDegreesOfFreedom), queryHits_(allocator) {
+      defaultDegreesOfFreedom_(settings.defaultDegreesOfFreedom), queryHits_(allocator),
+      seamOrder_(allocator) {
     shapeOptions_.collisionMarginFraction = static_cast<double>(settings.collisionMarginFraction);
     shapeOptions_.collisionMarginMax = static_cast<double>(settings.collisionMarginMax);
     system_.Init(settings.maxBodies, BodyMutexCount, settings.maxBodyPairs,

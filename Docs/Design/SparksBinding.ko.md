@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 엔진 연동의 첫 단계 EI1(SparksEngineIntegration 3절 — 실제 엔진 선언에서 binding schema `<모듈>.sparkbind.json`을 생성하고 컴파일러가 실제 엔진 API로 타입을 검사한다)을 어떻게 만드는지 정한다. schema 파일 형식은 SL 10.2절 "binding schema 파일 형식"이 정본이고, 이 문서는 C++ 리플렉션 선언 → schema 항목의 규칙(노출 지정자·타입 대응·이름·검사)과 생성 위치·시험을 정한다. 리플렉션 지정자 목록의 정본은 구현 문서 ReflectionMetadata(지정자 표)다.
 
+- 개정 19(2026-12-28): 숨은 멤버 이름 `hiddenNames`(13절 B39–B46) — 노출되지 않은 엔진 필드와 이름이 겹치는 스크립트 필드·이벤트를 컴파일할 때 S0310으로, 대소문자만 다른 노출 멤버를 S0313으로 알린다.
 - 개정 18(2026-12-26): 함수의 컨테이너 매개변수도 값 `Array<T>`만(B14 — `Map`·`Set`·`Array<Tag>` 매개변수는 RMC2601, ScriptRuntime 27장 31.6절).
 - 개정 17(2026-12-23): 클래스 지정자 `ScriptWorldAccess`(B1 — schema `worldAccess`, World 안에만 사는 스크립트 객체의 문맥 이름)와 struct `constructible` 규칙(B3 — 스크립트가 채울 수 있는 struct).
 - 개정 16(2026-12-19): 대상이 `rocks::Object`인 약한 참조를 Sparks 루트 타입 `Object`로 보인다(B4·B14·B23 — `ObjectHandle`·`WeakObjectRef<Object>`는 최상위 `Object?`, 원소는 `Object`, RMC2602는 `SoftObjectRef<Object>`·`ClassRef<Object>`에만 남는다 — ScriptRuntime 49장 36절).
@@ -200,3 +201,35 @@ SL 10.2의 계산 속성(getter·setter 함수 쌍으로 만든 속성 — 예 `
   - conformance: 시험 schema(`SparksTestHost/Schema/Engine.sparkbind.json`)의 계산 속성 넷에 접근자 ID, 읽기 전용 계산 속성 `SceneComponent.PivotOffset`을 더함(시험 schema는 실제 엔진과 다른 가상 모양이다 — B9, 실제 모양은 `SparksBinding_EngineSchemasCompile`이 덮는다). `Flow/Assignments`(쓰기 가능한 계산 속성 대입·경로 대입 통과, 읽기 전용 계산 속성 대입·경로 대입 S0704), `Rules/EventPaths`(`changed` 없는 계산 속성의 `Changed` S0809), `Codegen/Computed`(경로 대입의 IR — `GETF` → 수정 → `SETF`).
   - SparksTools `SparksBinding_EngineSchemasCompile`: 실제 schema의 `RelativeLocation` 읽기·대입·경로 대입이 진단 없이 컴파일되고 `SetRelativeLocation` 호출은 진단.
 - **남은 것(EI2 완료 조건으로 옮긴다):** 실행 host가 계산 속성의 `Field` 참조를 getter·setter FunctionId로 묶고 접근자 시그니처로 서술자·slot 수를 대조(어긋나면 링크 거부, 읽기 전용 속성의 `SETF`도 거부), `GETF`·`SETF`가 접근자를 부름(호출 기록 시험), setter 실패의 경고 로그·값 유지·Static 컴포넌트 대입, PendingDestroy 대상의 setter 건너뜀, 가상 getter의 디스패치(기반 FunctionId → 파생 구현). 가짜 host(SparksTestHost)는 언어 단계의 대역이라 계산 속성을 이름으로 저장하는 필드처럼 다룬다(VM 쪽 `GETF`·`SETF`는 같다 — 리뷰 권장을 EI2로 옮김). `X.Changed` 구독은 EI3, 단위·범위는 CU1.
+
+## 13. 숨은 멤버 이름(개정 19)
+
+**문제.** 스크립트 클래스의 필드와 이벤트는 대부분 등록할 때 상속 필드와 같은 이름 공간에 든다(함수는 들지 않는다). TypeRegistry는 상속 필드까지 도구 이름을 ASCII 대소문자를 무시하고 견주어, 겹치면 AlreadyExists로 거부한다(ScriptRuntime 04장). 그런데 컴파일러는 이 겹침을 두 경우에 모른다.
+
+1. 상속한 엔진 필드가 Sparks에 노출되지 않아 schema에 없다(예: 편집 전용 `Actor.label`).
+2. 상속한 엔진 필드가 노출됐지만 대소문자만 다르다(SL 3.9절은 엔진 멤버와 정확히 같을 때만 충돌로 본다).
+
+그래서 컴파일은 통과하고 적재할 때 클래스 전체가 거부된다. 편집 전용 필드와 겹치면 에디터에서만 거부되고 배포 빌드에서는 되므로 원인을 찾기도 어렵다.
+
+**결정.**
+
+- **B39 schema key.** 타입 항목에 `hiddenNames`(문자열 배열, 기본은 없음)를 더한다. `object`와 `asset`만 쓴다. 등록부가 겹침으로 거부할 이름 가운데 그 타입의 `fields`와 `events`로 알 수 없는 것이다. 형식 번호는 1 그대로다(`worldAccess`를 더할 때와 같다).
+- **B40 모으는 규칙.** 메타 컴파일러가 타입의 필드와 이벤트마다 실효 도구 이름을 본다.
+  - 직접 기반이 노출됐으면(schema `base`를 쓰면) 자기 필드와 이벤트만 본다. 아니면 schema의 사슬이 끊기므로 기반의 것까지 모두 본다(import한 기반은 자기 필드 목록이 비어 있으므로 펼친 `Fields`를 쓴다).
+  - 그 타입이 노출한 필드, 계산 속성, 이벤트의 Sparks 이름과 대소문자를 무시하고 같은 이름은 뺀다. B42의 S0313이 이미 알린다. 예: `BoxComponent`의 필드 `boxExtent`는 계산 속성 `BoxExtent`의 뒤에 있고, `SkeletalMeshComponent`의 native 이벤트 `clipEvent`는 스크립트 이벤트 `ClipEvent`와 짝이다.
+  - Sparks 멤버 이름은 ASCII 영문자와 숫자뿐이므로 `_`가 든 이름은 겹칠 수 없어 뺀다.
+  - 대소문자를 무시하고 중복을 없앤 뒤 byte 순으로 정렬한다.
+- **B41 EditorOnly.** 편집 전용 필드도 싣는다. 빌드에 따라 schema가 달라지지 않고, 에디터에서 못 쓰는 이름은 어디서나 컴파일 오류다.
+- **B42 컴파일러의 검사.** 엔진 타입에서 온 Sparks class의 `var`, `let`, `event` 선언에만 한다. 함수, 지역 이름, 매개변수는 보지 않는다. 불완전한 class(SL 3.9절)에서는 S0313과 상속 멤버와의 S0310을 하지 않는 지금 규칙을 따른다.
+  - 노출된 필드, 계산 속성, 이벤트와 대소문자만 다르면 S0313이다. 철자가 정확히 같을 때의 S0313은 지금 그대로다. 엔진 타입의 schema `fields`와 `events`를 훑는다. 함수와 host 확장 이벤트(`extends`)는 등록부의 필드가 아니므로 대소문자만 다른 것은 충돌이 아니다.
+  - `hiddenNames`의 이름과 대소문자를 무시하고 같으면 S0310이다. 문구는 엔진 타입의 이름과 겹친 이름을 말하고, 수정 예는 이름 바꾸기다.
+  - 선언 하나에 충돌 진단은 하나다. 차례는 정확히 같은 상속 멤버(S0313), 대소문자만 다른 노출 멤버(S0313), 타입 이름(S0312), 숨은 이름(S0310), 그 밖(S0310)이다. 단계마다 기반 사슬 전체를 본 뒤 다음 단계로 간다.
+  - 등록부에 들지 않는 선언(유지 자원과 `CVarRef<T>` 필드, 엔진 표기가 없는 인자의 스크립트 전용 이벤트)도 똑같이 검사한다. 이 검사는 추론 타입을 알기 전에 하고, 필드의 타입을 바꿨다고 이름의 옳고 그름이 달라지면 안 되기 때문이다. 그래서 전에는 적재되던 드문 선언(Actor의 `var Owner: LoopHandle?`)도 오류가 된다. 값 이름끼리는 대소문자만 달라도 오류라는 SL 3.1절과 같은 까닭이다.
+- **B43 이름은 보이지 않는다.** 숨은 이름은 이름 해석, 완성, hover에 나오지 않는다. 읽으려 하면 지금처럼 없는 이름이다.
+- **B44 등록부의 거부는 남긴다.** schema와 실행 파일이 어긋날 때의 마지막 검사다.
+- **B45 schema 검사.** 이름은 ASCII 영문자로 시작하는 영문자와 숫자이고(C++ 쪽 이름이라 소문자로 시작할 수 있다), 한 목록 안에서 대소문자를 무시하고 겹치면 안 되며, 그 타입의 노출 필드·이벤트 이름과 대소문자를 무시하고 겹치면 안 된다. 어기면 S1120이다. host 정의 schema(`.sparkbind.json5`)에는 쓸 수 없다.
+- **B46 남는 한계.** 기본 루트 `DefaultSceneRoot`는 런타임이 더하는 필드라 schema에 없다. `let DefaultSceneRoot = SceneComponent()`는 옳은 선언(그 필드가 루트가 된다)이어서 `hiddenNames`로 막을 수 없다. 겹치는 선언은 지금처럼 등록할 때 거부한다(ScriptRuntime).
+
+**버린 대안.** 등록할 때의 거부 문구만 고치는 것은 편집 전용 필드의 문제를 배포 빌드에서 알려 주지 못한다. 이름 앞에 접두사를 붙여 등록하는 것은 인스펙터, 저장, 콘솔이 쓰는 도구 이름을 바꾼다. 숨은 필드를 `fields`에 접근 불가로 싣는 것은 완성과 이름 해석의 모든 자리에서 걸러야 한다.
+
+**시험.** C# meta: 모으는 규칙(비노출, 편집 전용, `ScriptName`, 계산 속성 뒤의 필드, 이름을 넘겨준 native 이벤트, 끊긴 기반과 import한 기반, `_`, 중복, 정렬)과 schema 바이트. SparksCompiler: schema 검사 S1120. conformance: S0310, 대소문자만 다른 S0313, 엔진 함수와 대소문자만 다른 필드·Sparks 함수·지역 이름은 통과, Sparks 기반을 거친 상속. SparksTools: 실제 엔진 schema가 모두 읽히고 `var Label`이 S0310.

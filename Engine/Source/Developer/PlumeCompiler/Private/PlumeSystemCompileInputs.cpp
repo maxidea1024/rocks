@@ -27,7 +27,8 @@ PlumeSystemCompileInputs::PlumeSystemCompileInputs(
       constantValues(detail::PlumeCompilerAllocator()),
       emitterObjects(detail::PlumeCompilerAllocator()),
       versionObjects(detail::PlumeCompilerAllocator()),
-      scriptObjects(detail::PlumeCompilerAllocator()) {
+      scriptObjects(detail::PlumeCompilerAllocator()),
+      upgradedGraphs(detail::PlumeCompilerAllocator()) {
 }
 
 PlumeSystemCompileRequest PlumeSystemCompileInputs::Request() const noexcept {

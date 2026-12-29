@@ -223,8 +223,20 @@ enum class MeshIssue : uint8 {
     // 섹션의 LOD나 그것이 줄이는 앞 LOD가 pose를 굽는데 읽은 pose가 없음(index = 원본 LOD).
     // SkeletonMismatch면 경고: 클립의 스켈레톤이 메시와 달라 굽지 않음
     ClothEditBakePose,
-    ClothEditBone,       // 경고: 복사한 천의 본이 메시에 없어 루트로 둠(index = 천, count = 본 수)
-    ClothLodVertexBudget // 경고: 정점 수가 예산을 넘음(index = 정점 수)
+    ClothEditBone,        // 경고: 복사한 천의 본이 메시에 없어 루트로 둠(index = 천, count = 본 수)
+    ClothLodVertexBudget, // 경고: 정점 수가 예산을 넘음(index = 정점 수)
+    // 정적 메시 쿠킹 면적 가중 표(Mesh ValidateStaticMeshRenderData — Docs/Design/Plume 9.20.8절).
+    // CorruptPackage, index = LOD, count = 섹션(섹션 표·표 수 위반은 섹션 수). 표 수·원소 수가
+    // 섹션·삼각형 수와 다름, 확률·alias·합이 범위 밖, data 없는 LOD에 표가 있음. 스킨 메시(Mesh
+    // ValidateSkeletalMeshRenderData — 9.21.7절)는 LOD 전체 표의 원소 수가 삼각형 수와 다름(count =
+    // 삼각형 수).
+    RenderAreaSampling,
+    // 스킨 메시 쿠킹 표본 영역(Mesh ValidateSkeletalMeshRenderData·ValidateSkeletalMesh —
+    // Docs/Design/Plume 9.21.7절). CorruptPackage, index = 영역(영역 수 불일치는 쿠킹 영역 수).
+    // LOD 번호 범위 밖, 그 LOD 삼각형 수와 다른 lodTriangleCount, 삼각형·정점이 엄격 오름차순이
+    // 아니거나 범위 밖, 표 원소 수가 영역 삼각형 수와 다름, LOD를 못 찾은 영역(−1)에 값이 있음,
+    // 메시 영역 수와 다름.
+    RenderRegionSampling
 };
 
 // name이 prefix(엔진 접두 이름 — MeshAttributeName::SkinWeightsPrefix·MorphPrefix·

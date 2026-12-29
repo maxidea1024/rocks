@@ -53,7 +53,8 @@ constexpr PlumePortArgument EchoOutputs[] = {
     {"value", "float", {"Plume.Fixture.Echo.Out", "Same value"}, {}, {}},
 };
 
-// GpuOnly·SystemOnly·EmitterOnly·EventOnly 출력이다(대상·역할 시험 — 09.8.11절).
+// GpuOnly·SystemOnly·EmitterOnly·EventOnly·Counter 출력이다(대상·역할 시험 — 09.8.11절, 행 난수
+// 카운터 시험 — 9.20.6절).
 constexpr PlumePortArgument StageOutputs[] = {
     {"result", "float", {"Plume.Fixture.Stage.Result", "Value"}, {}, {}},
 };
@@ -79,6 +80,16 @@ constexpr PlumePortArgument MarkInputs[] = {
 
 constexpr PlumePortSpecifier MarkSpecifiers[] = {
     {"Identifier", ""},
+};
+
+// MakeCoord·ReadCoord 입출력이다(포트 함수 struct 출력 → struct 입력 연결 시험 — 09.21.6절
+// PU8g4c 리뷰 R).
+constexpr PlumePortArgument MakeCoordInputs[] = {
+    {"value", "float", {"Plume.Fixture.MakeCoord.Value", "Value"}, {}, {}},
+};
+
+constexpr PlumePortArgument CoordArguments[] = {
+    {"Coord", "PlumeMeshTriCoordinate", {"Plume.Fixture.Coord", "Triangle coordinate"}, {}, {}},
 };
 
 // Tick 포트 함수 입출력이다(9.10.9절 — 인스턴스 데이터 시험).
@@ -195,6 +206,36 @@ const PlumePortFunction FixtureFunctions[] = {
      .roles = 0,
      .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::RequiresExecPin |
               PlumePortFunctionFlags::CompileTagGenerator},
+    {.name = "Counter",
+     .inputs = {},
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.Counter", "Returns the row random counter"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member | PlumePortFunctionFlags::UsesRandomCounter},
+    {.name = "MakeCoord",
+     .inputs = MakeCoordInputs,
+     .outputs = CoordArguments,
+     .specifiers = {},
+     .description = {"Plume.Fixture.MakeCoord", "Makes a triangle coordinate from the value"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
+    {.name = "ReadCoord",
+     .inputs = CoordArguments,
+     .outputs = StageOutputs,
+     .specifiers = {},
+     .description = {"Plume.Fixture.ReadCoord", "Folds a triangle coordinate into one value"},
+     .experimentalMessage = {},
+     .version = 0,
+     .targets = PlumePortTargets::Cpu,
+     .roles = 0,
+     .flags = PlumePortFunctionFlags::Member},
 };
 
 constexpr PlumePortArgument OtherOutputs[] = {
@@ -290,7 +331,8 @@ Result<bool> FixtureUpgrade(StringView function, uint32 from, PlumePortCallUpgra
 
 bool PlumeFixturePort::Equals(const PlumeDataPort& other) const noexcept {
     const auto& fixture = static_cast<const PlumeFixturePort&>(other);
-    return fixture.scale == scale && fixture.dependsOn.View() == dependsOn.View();
+    return fixture.scale == scale && fixture.dependsOn.View() == dependsOn.View() &&
+           fixture.loadAsset == loadAsset;
 }
 
 bool PlumeFixtureOtherPort::Equals(const PlumeDataPort& other) const noexcept {
@@ -313,6 +355,10 @@ Result<void> PlumeFixturePort::CopyToInternal(const PlumePortCopyTarget& target,
     (void)target;
     auto& fixture = static_cast<PlumeFixturePort&>(destination);
     fixture.scale = scale;
+    if (auto assigned = fixture.loadAsset.TryAssign(loadAsset); !assigned) {
+        return assigned;
+    }
+
     return fixture.dependsOn.TryAssign(dependsOn.View());
 }
 
@@ -327,6 +373,20 @@ Result<void> PlumeFixturePort::EmitterDependencies(Array<String>& out) const noe
     }
 
     return out.TryPushBack(Move(name));
+}
+
+Result<void>
+PlumeFixturePort::CollectLoadDependencies(Array<SoftObjectRef<Object>>& out) const noexcept {
+    if (loadAsset.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    SoftObjectRef<Object> value(out.GetAllocator());
+    if (auto assigned = value.TryAssign(loadAsset); !assigned) {
+        return assigned;
+    }
+
+    return out.TryPushBack(Move(value));
 }
 
 Result<void> PlumeFixtureOtherPort::CopyToInternal(const PlumePortCopyTarget& target,
@@ -404,16 +464,16 @@ const PlumePortClassDesc& PlumeFixtureOtherPortDesc() noexcept {
 }
 
 const PlumePortClassDesc& PlumeFixtureTickPortDesc() noexcept {
-    static const PlumePortClassDesc desc{.objectType = TypeIdOf<PlumeFixtureTickPort>(),
-                                         .memberPinName = "Tick",
-                                         .functions = plume_fixture_ports::TickFunctions,
-                                         .targets = PlumePortTargets::Cpu,
-                                         .upgrade = nullptr,
-                                         .instanceDataSize = PlumeFixtureTickDataSize,
-                                         .runtime = PlumePortRuntimeFlags::PreTick |
-                                                    PlumePortRuntimeFlags::PostTick |
-                                                    PlumePortRuntimeFlags::TickGroups,
-                                         .classFlags = PlumePortClassFlags::None};
+    static const PlumePortClassDesc desc{
+        .objectType = TypeIdOf<PlumeFixtureTickPort>(),
+        .memberPinName = "Tick",
+        .functions = plume_fixture_ports::TickFunctions,
+        .targets = PlumePortTargets::Cpu,
+        .upgrade = nullptr,
+        .instanceDataSize = PlumeFixtureTickDataSize,
+        .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
+                   PlumePortRuntimeFlags::TickGroups | PlumePortRuntimeFlags::FrameEnd,
+        .classFlags = PlumePortClassFlags::None};
     return desc;
 }
 

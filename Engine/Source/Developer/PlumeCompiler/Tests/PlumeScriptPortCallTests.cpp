@@ -3,12 +3,14 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
+#include <PlumeCompiler/PlumeIrInstruction.h>
+#include <PlumeCompiler/PlumeIrKind.h>
 #include <PlumeVm/PlumeVmProgram.h>
 #include <TestSupport/Test.h>
 
 // PU8b1 포트 함수 호출 시험이다(Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md 9.8.5·
 // 9.8.6·9.8.11절): 원소·선언·IR 외부 함수·실행 값, exec 사슬, specifier, 같은 이름 입출력, 선언
-// 합치기, 최적화 전후 테이블, 메시지 code마다 음성 하나.
+// 합치기, 최적화 전후 테이블, 메시지 code마다 음성 하나, 행 난수 카운터 flag(09.20.6절).
 namespace rocks::plume_call_port_test {
 
 using namespace plume_compiler_test;
@@ -346,6 +348,116 @@ TEST(PlumeCompiler_PortCall) {
         const PlumeCompiledScript failed = stage.Compile();
         CHECK(!failed.succeeded);
         CHECK(failed.ports.IsEmpty() && failed.externals.IsEmpty());
+    }
+}
+
+namespace {
+
+// IR 외부 함수 선언 name의 번호다(없으면 −1).
+int32 ExternalIndex(const PlumeCompiledScript& compiled, StringView name) noexcept {
+    for (uint32 index = 0; index < compiled.ir.ExternalCount(); ++index) {
+        if (compiled.ir.External(index).name == name) {
+            return static_cast<int32>(index);
+        }
+    }
+
+    return -1;
+}
+
+// 선언 형 목록이 float 셋 뒤 int 하나(struct PlumeMeshTriCoordinate — BaryCoord 0–2, Tri 3)인가다.
+bool IsCoordSlots(Span<const PlumeIrType> types) noexcept {
+    return types.Size() == 4 && types[0] == PlumeIrType::Float && types[1] == PlumeIrType::Float &&
+           types[2] == PlumeIrType::Float && types[3] == PlumeIrType::Int;
+}
+
+} // namespace
+
+// 포트 함수 struct 출력 → 포트 함수 struct 입력(PU8g4c 리뷰 R — 09.21.6절 Coord 핀 연결):
+// MakeCoord.Coord를 ReadCoord.Coord에 바로 잇는다. 두 선언의 struct 성분은 float 먼저(BaryCoord
+// slot 0–2), int 나중(Tri slot 3)이고, 성분마다 다른 무게로 접은 값이 행마다 맞다(성분이 섞이거나
+// 빠지면 값이 어긋난다). optimize 거짓도 같은 테이블·값이다.
+TEST(PlumeCompiler_PortCallStructPins) {
+    PortScriptEnv env;
+    PortCallStage stage(env);
+    const Guid make = PortCall(stage.doc, env.ports.port, "MakeCoord");
+    const Guid read = PortCall(stage.doc, env.ports.port, "ReadCoord");
+    stage.doc.Connect(stage.port, "Output", make, "Fixture");
+    stage.Use(read, "result");
+    stage.doc.Connect(stage.get, "Particles.Y", make, "value");
+    stage.doc.Connect(make, "Coord", read, "Coord");
+    const PlumeCompiledScript compiled = stage.Compile();
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    CHECK(compiled.ports.Size() == 1);
+    REQUIRE(compiled.externals.Size() == 2);
+    const int32 makeIndex = ExternalIndex(compiled, "MakeCoord");
+    const int32 readIndex = ExternalIndex(compiled, "ReadCoord");
+    REQUIRE(makeIndex >= 0);
+    REQUIRE(readIndex >= 0);
+    const PlumeIrExternal made = compiled.ir.External(static_cast<uint32>(makeIndex));
+    const PlumeIrExternal folded = compiled.ir.External(static_cast<uint32>(readIndex));
+    CHECK(made.inputs.Size() == 1 && made.inputs[0] == PlumeIrType::Float);
+    CHECK(IsCoordSlots(made.outputs));
+    CHECK(IsCoordSlots(folded.inputs));
+    CHECK(folded.outputs.Size() == 1 && folded.outputs[0] == PlumeIrType::Float);
+    const auto expected = [](usize row) noexcept {
+        const float y = PortCallY(row);
+        float sum = static_cast<float>(PortRunCoordTri) * PortRunCoordWeights[3];
+        for (uint32 component = 0; component < 3; ++component) {
+            sum += y * static_cast<float>(component + 1) * PortRunCoordWeights[component];
+        }
+
+        return sum;
+    };
+    for (usize row = 0; row < PortCallRows; ++row) {
+        CHECK(PortCallRunX(env, compiled, row) == expected(row));
+    }
+
+    stage.doc.optimize = false;
+    const PlumeCompiledScript plain = stage.Compile();
+    REQUIRE(plain.succeeded);
+    CHECK(PortTablesSame(compiled, plain));
+    for (usize row = 0; row < PortCallRows; ++row) {
+        CHECK(PortCallRunX(env, plain, row) == expected(row));
+    }
+}
+
+namespace {
+
+usize ExternalCallCount(const PlumeCompiledScript& compiled) noexcept {
+    usize calls = 0;
+    for (const PlumeIrInstruction& instruction : compiled.ir.Instructions()) {
+        calls += instruction.kind == PlumeIrKind::ExternalCall ? 1 : 0;
+    }
+
+    return calls;
+}
+
+} // namespace
+
+// 행 난수 카운터(09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절): 서술 flag
+// UsesRandomCounter는 외부 함수 선언 flag PlumeVmExternalUsesRandomCounter가 된다(exec 핀이 없어
+// Pure도). 출력을 읽지 않는 호출은 다듬기에서 빠져 카운터를 쓰지 않는다.
+TEST(PlumeCompiler_PortCallRandomCounter) {
+    PortScriptEnv env;
+    for (const bool unusedCall : {false, true}) {
+        PortCallStage stage(env);
+        if (unusedCall) {
+            const Guid unused = PortCall(stage.doc, env.ports.port, "Counter");
+            stage.doc.Connect(stage.port, "Output", unused, "Fixture");
+        }
+
+        const Guid counter = PortCall(stage.doc, env.ports.port, "Counter");
+        stage.Use(counter, "result");
+        const PlumeCompiledScript compiled = stage.Compile();
+        REQUIRE(compiled.succeeded);
+        REQUIRE(compiled.ir.ExternalCount() == 1);
+        CHECK(compiled.ir.External(0).flags ==
+              (PlumeVmExternalPure | PlumeVmExternalUsesRandomCounter));
+        CHECK(ExternalCallCount(compiled) == 1);
+        for (usize row = 0; row < PortCallRows; ++row) {
+            CHECK(PortCallRunX(env, compiled, row) == 0.0f);
+        }
     }
 }
 

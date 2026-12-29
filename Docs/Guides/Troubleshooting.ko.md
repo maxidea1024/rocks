@@ -47,6 +47,8 @@
 | 굽은 벽이 넓은 판을 이어 붙인 것처럼 각져 보인다 | 3.10 |
 | 빨리 돌 때 유리에 비친 글자가 번진다 | 3.11 |
 | 기본 머티리얼을 입힌 평평한 바닥에 자잘한 줄무늬가 있다 | 3.12 |
+| 같은 장면을 두 번 그렸는데 화소 값이 조금씩 다르다(다층 머티리얼 저장) | 3.13 |
+| subsurface profile을 꽂은 표면이 다층 저장에서만 산란하지 않는다 | 3.14 |
 | SVOTI를 켜면 프레임이 몇 분의 1로 떨어진다 | 4.1 |
 | SVOTI에서 큰 물체가 검거나, 실내에 햇빛이 새거나, 금속에 톱니 경계가 있다 | 4.2 |
 | SVOTI를 켜면 빠른 물체와 그 둘레가 심하게 깜박인다 | 4.3 |
@@ -65,6 +67,11 @@
 | 하드웨어 광선이 맞은 자리가 검다 | 5.7 |
 | D3D12 검증 층이 가속 구조를 다시 빌드할 때 오류를 낸다 | 5.8 |
 | 병합한 뒤 메시의 뒷면이나 그림자가 특정 화면에서만 사라진다 | 5.9 |
+| 새 pass의 셰이더는 컴파일되는데 렌더러가 열리지 않는다 | 5.10 |
+| OpenGL ES 형식에서만 정점·픽셀 셰이더가 컴파일되지 않는다 | 5.11 |
+| 엔진 셰이더는 모두 쿠킹되는데 프로젝트를 쿠킹하면 입자 머티리얼만 실패한다 | 5.12 |
+| 지형이나 양면 메시에 살짝 파묻힌 물체가 위로 떠나지 못한다 | 5.13 |
+| 바닥에 딱 맞게 놓인 상자가 들어 올려지지 않는다. 평평한 메시 바닥에서 벽 같은 법선이 나온다 | 5.14 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -109,10 +116,15 @@
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
-| 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다 | 7.34 |
+| 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다 | 7.33 |
+| 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
+| policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
+| 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다 | 7.37 |
 | 화면 시험에서 누른 자리에 아무 일도 없거나, 단추를 누르는 시험이 프로그램을 끝내거나, Details가 "The selected nodes could not be shown in Details (NotFound)"를 남긴다 | 7.38 |
-| 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`, 조명 굽기가 `IGN017`로 실패한다 | 7.46 |
+| `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다 | 7.44 |
+| 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다 | 7.45 |
+| 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`, 조명 굽기가 `IGN017`로 실패한다 | 7.50 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -128,9 +140,10 @@
 | 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 | 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다 | 8.15 |
-| 블렌드 격자에서 표본을 끄는 사이 실행 취소하면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고친 뒤 내용이 사라진다 | 8.16 |
+| 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다 | 8.16 |
 | "Multiple Values"로 바뀐 숫자 칸에 새 값을 쳐도 그 값이 버려진다 | 8.17 |
 | 격자나 타임라인을 누른 뒤에는 `Left`·`Right` 단축키가 듣지 않고 초점만 옮겨진다 | 8.18 |
+| 블렌드 격자에서 표본을 끄는 사이 실행 취소하면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고친 뒤 내용이 사라진다 | 8.19 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -287,6 +300,21 @@
 - **교훈:** 월드 위치를 내림해 무늬를 만들면 경계에 놓인 면을 시험한다.
 - **스펙:** [머티리얼 11장](../Design/MaterialSystem/11-CompilePreviewReload.ko.md) 11.3절 EC4b.
 
+### 3.13 같은 장면을 두 번 그렸는데 화소 값이 조금씩 다르다(다층 머티리얼 저장)
+
+- **조건:** 다층 GBuffer(`DeferredLayered`)에서 두 프레임을 화소마다 견줄 때다. 단층 저장에서는 같다.
+- **원인:** 다층 저장은 확산색과 F0를 7·7·6 bit로 줄이며 dither를 넣고, 그 무늬가 프레임 번호를 8로 나눈 나머지에 따라 바뀐다.
+- **고침:** 견주는 두 프레임의 번호를 8의 배수만큼 띄운다. 허용 오차를 넓히지 않는다. CPU 기준값과 견줄 때는 줄이는 반올림도 CPU에서 똑같이 셈한다.
+
+### 3.14 subsurface profile을 꽂은 표면이 다층 저장에서만 산란하지 않는다
+
+- **조건:** MFP 입력을 잇지 않고 subsurface profile만 꽂은 slab이다. 단층 저장에서는 산란한다.
+- **원인:** 번역기가 그 slab에 산란 표지(`SurfaceFeature::Sss`)를 켜지 않아, 셰이더의 `LimitSlabFeatures`가 산란을 지웠다.
+- **확인한 방법:** 장면 LS의 구운 조명 비교에서 평균 차이 0.0424가 나왔다. 산란을 뺀 CPU 계산이 같은 값을 냈다. 고친 뒤 D3D12 하드웨어와 WARP에서 통과했다.
+- **고침:** `LowerSurfaceSlab`이 profile이 있는 slab에 표지를 켠다. 번역 규칙이 바뀌므로 머티리얼을 다시 쿠킹해야 화면에 나온다.
+- **아니었던 것:** 저장 형식의 반올림. 차이의 절반만 설명됐다.
+- **스펙:** [MaterialSystem 개정 207](../Design/MaterialSystem/18-Revisions.ko.md).
+
 ### 4.1 SVOTI를 켜면 프레임이 몇 분의 1로 떨어진다
 
 - **증상:** RTX 3070 Ti, 3440×1440에서 60 fps가 10 fps로 떨어졌다. GTX 1060에서는 `Renderer.VoxelMaterial` 하나가 112 ms였다.
@@ -437,6 +465,39 @@
 - **원인:** 두 세션이 `RenderInstanceFlags`의 같은 비트에 다른 뜻을 넣었다. 병합은 충돌 없이 끝나고 컴파일도 된다. 뒷면 그리기와 지형의 Polyte 전용이 모두 비트 27이었다.
 - **확인한 방법:** `ObjectShadow_BackFacesAreDrawnEverywhere`가 실패했다. 두 상수를 나란히 놓고 봤다.
 - **고침:** 뒷면 그리기를 `RenderInstanceDesc::drawBackFaces` 필드로 옮겼다. 비트 32개는 이제 모두 찼다. 새 플래그는 필드로 둔다.
+
+### 5.10 새 pass의 셰이더는 컴파일되는데 렌더러가 열리지 않는다
+
+- **원인:** 셰이더가 읽는 버퍼의 이름이 그 pass의 바인딩 목록에 없었다. 셰이더 컴파일은 이것을 보지 않고, 파이프라인을 만들 때 실패한다.
+- **고침:** pass의 바인딩 목록에 버퍼 이름을 더한다. 새 GPU pass를 더하면 컴파일 통과로 끝내지 말고 장치(WARP라도 된다)로 렌더러를 한 번 연다.
+
+### 5.11 OpenGL ES 형식에서만 정점·픽셀 셰이더가 컴파일되지 않는다
+
+- **원인:** 우리 OpenGL ES 경로의 정점·픽셀 셰이더는 구조화 버퍼와 raw 버퍼를 읽지 못한다. compute 셰이더만 읽는다.
+- **고침:** 두 단계에서 읽는 버퍼는 `Buffer<uint>` 같은 typed 버퍼로 만든다. 원소 수가 장치의 한도를 넘지 않는지도 본다.
+
+### 5.12 엔진 셰이더는 모두 쿠킹되는데 프로젝트를 쿠킹하면 입자 머티리얼만 실패한다
+
+- **원인:** 머티리얼 pass가 `varyings.instanceIndex`를 직접 읽었다. sprite와 ribbon의 정점 입력에는 이 값이 없다. mesh 입자에는 있지만 GPU Scene의 행이 아니라서, 컴파일돼도 다른 물체의 행을 읽는다.
+- **고침:** 정점 입력마다 다른 값은 그 정점 입력이 주는 함수로 얻는다. 머티리얼 셰이더를 고치면 EngineTests의 `MaterialParticleSupply_Compile`로 정점 입력을 모두 컴파일해 본다.
+
+### 5.13 지형이나 양면 메시에 살짝 파묻힌 물체가 위로 떠나지 못한다
+
+- **증상:** 바닥에 1 mm 안쪽으로 파묻힌 형상을 위로 sweep하면 `time` 0에서 막히고 `normal`이 아래를 본다. 더 깊으면 시작 겹침인데 `penetrationDepth`가 0이다. 완만한 능선에 비스듬히 내려앉을 때도 `normal`이 땅속을 볼 수 있다.
+- **조건:** 뒷면도 맞는 바닥(지형, 양면 메시)이고, 이웃 삼각형과 꺾인 각이 5도보다 작거나 오목하게 만날 때다. 단면 메시는 뒷면 hit를 버려서 괜찮다.
+- **원인:** Jolt 형상 질의의 기본 설정이 완만한 모서리의 접촉 법선을 삼각형 법선으로 바꾸고, 이동 방향으로 뒷면이면 뒤집는다.
+- **확인한 방법:** Jolt만 쓰는 작은 프로그램에서 4도 능선에 구를 204번 내렸다. 기본 설정은 삼각형 차례에 따라 16번이나 188번 땅속을 봤고, `CollideWithAll`은 0번이다. 평평한 바닥에 1 mm 파묻힌 구를 위로 옮기면 기본 설정의 법선은 (0, 0, −1), `CollideWithAll`은 (0, 0, 1)이다.
+- **고침:** 형상 질의의 Jolt 설정을 `JoltQuerySettings.h`로 모으고 `EActiveEdgeMode::CollideWithAll`로 한다. 새 형상 질의도 이 함수로 설정을 만든다.
+- **스펙:** [물리 모듈 4.5.2절](../Design/PhysicsModule/04-Queries.ko.md).
+
+### 5.14 바닥에 딱 맞게 놓인 상자가 들어 올려지지 않는다
+
+- **증상:** 바닥이나 벽에 맞닿은 상자를 떼어 놓는 sweep 이동이 `time` 0에서 막힌다. `normal`이 접촉면이 아니라 이동을 정확히 마주 본다. 비슷한 증상으로, 메시 바닥에 조금 파묻힌 채 움직이면 평평한 곳에서 옆을 보는 법선이 나온다.
+- **조건:** 간격이 0–0.01 cm인 채 sweep을 시작할 때다. 대상이 상자·볼록·메시·지형 어느 것이든 같다. 구와 캡슐은 괜찮다. 옆을 보는 법선은 형상이 삼각형 이음매를 조금 넘었을 때 `All` 질의와 컴포넌트 이동에서 나온다.
+- **원인:** Jolt cast는 겹치지 않고 닿기만 한 채 시작하면 접촉 법선 대신 sweep 방향을 돌려준다. 이음매 쪽은 삼각형마다 따로 판정해서, 조금 넘어간 삼각형이 옆으로 미는 짧은 길을 답한다.
+- **확인한 방법:** Jolt만 쓰는 작은 프로그램에서 상자를 바닥에 놓고 위와 옆으로 옮겼다. 법선이 각각 (0, 0, −1)과 (−1, 0, 0)이었고, 1 mm 여유를 둔 제자리 충돌은 두 번 다 (0, 0, 1)이다.
+- **고침:** 닿기만 한 접촉은 축을 다시 구하고(`RefineStartHits`), `All`은 이웃 삼각형이 이미 말한 모서리 접촉을 버린다(`MarkSeamContacts`). 벽과 5도 이상인 오르막의 hit는 남는다.
+- **스펙:** [물리 모듈 4.5.3절](../Design/PhysicsModule/04-Queries.ko.md).
 
 ### 6.1 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다
 
@@ -648,6 +709,7 @@
 - **증상:** `constexpr variable ... must be initialized by a constant expression`. `EngineTests`와 `EditorTests`는 같은 소스를 컴파일한다.
 - **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
 - **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
+- **다른 고침:** 타입만 구분하면 되는 표는 `&GeneratedType<T>::Schema` 대신 `&TypeOf<T>`를 담으면 `constexpr`로 둘 수 있다(예: `InputCurveAssets.cpp`).
 - **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
 
 ### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
@@ -677,6 +739,7 @@
 
 - **원인 하나:** `Loc` 글의 `'{Name}'`은 인자가 아니라 글자 `{Name}`이다(ICU 규칙). 넘긴 인자가 쓰이지 않아 끝난다. 작은따옴표를 보이려면 `''{Name}''`으로 쓴다.
 - **원인 둘:** 여러 글을 함수 하나로 만들면서 어떤 글이 쓰지 않는 인자까지 넘겼다. 글마다 쓰는 인자만 넘긴다.
+- **미리 찾기:** `RocksCommandlet text-check`가 `Format` 호출의 인자 이름을 글과 견줘 오류로 알린다. 따라가지 못한 호출은 `--formats`로 볼 수 있다. 배포 빌드(Release)는 끝나지 않고 Error 로그를 남긴 뒤 계속한다.
 - **헷갈리는 것:** `Log::Error`의 글은 다른 규칙이라 `'{Name}'`이 맞다.
 
 ### 7.24 Custom HLSL 노드가 `redefinition of 'c'`로 컴파일되지 않는다
@@ -736,18 +799,33 @@
 - **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
 - **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
 
-### 7.34 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다
+### 7.33 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다
 
-- **증상:** 어떤 필터로 돌려도 실패한 시험이 없는데 종료 코드가 1이다. 마지막 줄이 `[Error][Localization] 1 Text objects (...) are still alive`이고, 개수가 늘 같다.
-- **원인:** 시험 파일의 파일 범위에 `const Text Label = Text::FromValue("...")`가 있었다. 이 객체는 누수 검사보다 늦게 사라진다. 그 시험을 돌리지 않아도 프로그램이 시작할 때 만들어지므로 모든 실행이 걸린다.
-- **확인한 방법:** EditorTests의 필터 463개가 모두 종료 코드 1이었다. 고친 뒤 같은 필터가 모두 0이다.
-- **고침:** 값을 돌려주는 함수로 바꾼다. `AnimationBlendEditsTests.cpp`의 `MoveLabel()`이 그 예다.
+- **증상:** 컴파일 오류는 없는데 네이티브 빌드가 끝에서 실패한다. 메시지에 소스, 그 소스가 include한 헤더, 헤더의 소유 모듈이 나온다. 시험 파일에서 자주 생긴다.
+- **원인:** 소스가 자기 모듈의 의존에 없는 모듈의 헤더를 include했다. 시험 타깃은 여러 모듈의 include 경로를 함께 쓰므로 컴파일은 된다. 소유 모듈 검사는 컴파일이 모두 끝난 뒤 실제 include 기록으로 한다([BuildTargets](../Design/BuildTargets/README.ko.md) 3.5절 BS1b).
+- **확인한 방법:** plan-only, 문법 검사, policy는 모두 통과했다. 이 셋으로는 찾을 수 없고 네이티브 빌드에서만 나온다.
+- **고침:** 시험이면 `Programs/FoundationTests/FoundationTests.Build.cs`의 `TestGroupModules`에서 그 시험이 속한 모듈의 목록에 헤더의 소유 모듈을 더한다. 시험이 아닌 소스면 그 모듈의 `Build.cs`에 의존을 더한다. 고친 뒤에는 `Rocks.Engine.Rules.csproj`를 먼저 다시 빌드한다. 시험에 새 include를 더할 때는 그 헤더의 모듈이 목록에 있는지 미리 본다.
+
+### 7.34 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다
+
+- **증상:** `UiWindowHost_AccessibilityClientPressesAButton`이 한 번 끝났고, 다시 돌리면 통과했다.
+- **원인:** 시험용 이벤트 기록 객체(`Win64AccessibilityEvents`)의 `Close`가 `Array::Reset`을 불렀다. `Reset`은 원소만 지우고 저장소는 남긴다. UIA 스레드가 이 객체의 마지막 참조를 늦게 놓으면 저장소가 시험의 할당자보다 오래 남는다.
+- **확인한 방법:** 덤프의 할당자 `stats_`에 160 byte 할당 하나가 남아 있었다. 기록 하나가 40 byte이고 첫 할당이 네 칸이라 크기가 맞는다.
+- **고침:** `Close`가 `Array::Empty`로 저장소까지 돌려준다. OS가 참조를 늦게 놓는 상황은 `PlatformWindow_AccessibilityClosedEventsKeepNoStorage`가 만든다.
+- **같은 실수를 피하려면:** 할당자보다 오래 살 수 있는 객체(COM, 다른 스레드가 쥔 참조)가 배열을 비울 때는 `Reset`이나 `Clear`가 아니라 `Empty`를 쓴다.
+
+### 7.35 policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다
+
+- **증상:** 트렁크를 합친 뒤 `Rocks.ToolTests policy`가 고치지 않은 여러 모듈(Ignis·PoseRetarget·DynamicMeshFramework 등)의 Private 헤더에 `ROCKS_…_API is not used in a private header`를 170건쯤 낸다.
+- **원인:** 병합 전에 만든 검사 도구(`Rocks.Tooling.Checks.dll`)를 썼다. 트렁크가 예외 목록(`PolicyChecks.ApiMacros.cs`의 `ExportedPrivateHeaders`)을 고쳤는데, 옛 도구는 그 목록을 모른다. `Rocks.Engine.Rules.csproj`만 다시 빌드하면 검사 도구는 그대로다.
+- **확인한 방법:** 병합 HEAD(2c467e5b38)에서 네 프로젝트를 다시 빌드하고 policy를 돌리니 rc 0, 위반 0건이었다(같은 HEAD에서 옛 도구로는 171건).
+- **고침:** 병합한 뒤에는 `Programs/Rocks.Tools.csproj`·`Programs/Rocks.Build.Cli/Rocks.Build.Cli.csproj`·`Programs/Rocks.ToolTests/Rocks.ToolTests.csproj`·`Build/Rules/Rocks.Engine.Rules.csproj`를 다시 빌드하고 policy를 돌린다(7.32의 text-check와 같은 원인).
 
 ### 7.36 빌드가 `Process/pipe deadline expired: clang-cl.exe`로 끝난다
 
 - **증상:** 컴파일 오류 없이 이 한 줄만 남기고 빌드가 실패한다. 다시 돌리거나 `--jobs`를 낮춰도 같은 자리에서 실패한다. 2026-12-29 뒤의 도구는 앞에 `Link action for … exceeded its 20-minute time limit.`처럼 어느 action인지 적는다.
-- **원인:** 컴파일이 아니라 링크가 5분 제한을 넘긴 것으로 보인다(짐작 — 옛 오류에는 action 이름이 없다). 링크도 `clang-cl`로 돌아서 오류에는 컴파일러 이름만 나왔다. HDD에서 쿠킹이 작은 파일을 많이 쓰는 동안 EngineTests의 링크(실행 파일 400 MB, PDB 1.5 GB)가 밀렸다.
-- **확인한 방법:** 바뀐 묶음의 object는 모두 새 시각인데 `EngineTests.exe`만 옛 시각이라, 남은 단계인 링크로 판단했다. 디스크는 처리량이 초당 3 MB뿐인데 사용률은 100%를 넘었다.
+- **원인:** 컴파일이 아니라 링크가 5분 제한을 넘겼다. 링크도 `clang-cl`로 돌아서 오류에는 컴파일러 이름만 나왔다. HDD에서 쿠킹이 작은 파일을 많이 쓰는 동안 EngineTests의 링크(실행 파일 400 MB, PDB 1.5 GB)가 밀렸다.
+- **확인한 방법:** 바뀐 묶음의 object는 모두 새 시각인데 `EngineTests.exe`만 옛 시각이라, 남은 단계인 링크로 판단했다. 제한을 20분으로 늘린 도구로 다시 빌드하니 같은 링크가 411초 만에 끝났다(쿠킹이 없을 때 — `action-report.json`의 `EngineTests:link`). 디스크는 처리량이 초당 3 MB뿐인데 사용률은 100%를 넘었다.
 - **고침:** 링크의 제한을 20분으로 늘리고, 시간 초과 오류에 action 종류와 출력 파일, 제한 시간을 넣었다. 그래도 넘기면 같은 디스크를 쓰는 쿠킹이나 다른 빌드가 끝난 뒤 다시 빌드한다. 이미 컴파일한 것은 다시 쓴다. 오류가 `Compile action`이면 링크가 아니라 그 소스나 묶음이 오래 걸린 것이다.
 - **스펙:** [유니티 빌드·PCH 설계](../Design/UnityBuildPch.ko.md) 13.1절.
 
@@ -769,12 +847,26 @@
 - **확인한 방법:** 디버거에서 `rocks::*::OnPointerEvent`에 멈춤을 걸어 누름을 받은 요소를 봤다. EditorTests의 실패 37개 가운데 16개가 이 셋이었다.
 - **고침:** 누르기 전에 메뉴를 닫거나 덮는 요소를 뗀다. 요소를 누르는 도우미는 부르는 동안 `SharedPtr`로 쥔다(`InspectorRowsTestSupport.h`의 `Perform`). 다른 모듈의 타입은 `.cpp` 도우미에서 등록한다(`AnimationGraphEditorTestSupport.cpp`). 손으로 쓴 헤더는 `*.module.generated.h`를 include할 수 없다.
 
-### 7.46 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`로, 조명 굽기가 `IGN017 ... CorruptData`로 실패한다
+### 7.44 `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다
+
+- **증상:** `dotnet-trace collect -- dotnet <Rocks.Build.Cli.dll> projectfiles ...`처럼 도구를 직접 띄우면 아무 출력 없이 5분을 기다리다 종료 코드 2로 끝난다. 추적 파일은 만들어지지만 기다리는 시간만 들어 있다. 추적 없이 돌리면 정상이다.
+- **원인:** 확인한 것은 도구 모음을 찾는 단계에서 5분을 기다렸다는 것까지다. `dotnet-trace`가 띄운 프로세스의 환경에는 진단 포트가 들어 있고, 도구 모음을 찾을 때 띄우는 자식이 그것을 물려받아 추적기의 신호를 기다리는 것으로 짐작한다(자식을 직접 확인하지는 않았다).
+- **확인한 방법:** 같은 도구와 인자를 먼저 띄운 뒤 붙이면 끝까지 돌고 추적에 도구의 함수가 나온다.
+- **고침:** 도구를 먼저 띄우고 프로세스 번호로 붙인다: `dotnet-trace collect -p <PID> --profile dotnet-sampled-thread-time --format Speedscope -o <파일>`. 붙기 전의 첫 부분은 추적에 없다.
+
+### 7.45 시험이 모두 통과했는데 종료 코드가 1이고 "Text objects ... are still alive"가 나온다
+
+- **증상:** 어떤 필터로 돌려도 실패한 시험이 없는데 종료 코드가 1이다. 마지막 줄이 `[Error][Localization] 1 Text objects (...) are still alive`이고, 개수가 늘 같다.
+- **원인:** 시험 파일의 파일 범위에 `const Text Label = Text::FromValue("...")`가 있었다. 이 객체는 누수 검사보다 늦게 사라진다. 그 시험을 돌리지 않아도 프로그램이 시작할 때 만들어지므로 모든 실행이 걸린다.
+- **확인한 방법:** EditorTests의 필터 463개가 모두 종료 코드 1이었다. 고친 뒤 같은 필터가 모두 0이다.
+- **고침:** 값을 돌려주는 함수로 바꾼다. `AnimationBlendEditsTests.cpp`의 `MoveLabel()`이 그 예다.
+
+### 7.50 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`로, 조명 굽기가 `IGN017 ... CorruptData`로 실패한다
 
 - **증상:** 방금 빌드한 RocksStrata의 self-test에서 셰이더 컴파일이 모두 `BadInputFile`(invalid format definition)로 끝난다. 조명 굽기는 "The lighting worker could not read the scene file (CorruptData)"로 실패한다.
 - **조건:** 같은 `out`에 출력 폴더를 정한 빌드(`--output`, `NativeOutput`)와 정하지 않은 빌드를 섞어 썼다.
 - **원인:** 옛 워커가 실행됐다. 워커는 출력 폴더를 정하지 않으면 `dotnet-windows-shadercompileworker-development`에, 정하면 `<그 폴더>-shadercompileworker`에 지어진다. 찾는 쪽은 앞의 것을 먼저 보았다. 그래서 새 워커가 있어도 이틀 전 워커가 옛 형식으로 읽었다.
-- **확인한 방법:** 두 폴더에 있는 exe의 시각을 견줬다. 옛 `ShaderCompileWorker.exe`의 이름을 바꾸자 셰이더 단계가 모두 통과했다.
+- **확인한 방법:** 두 폴더에 있는 exe의 시각을 견줬다. 옛 `ShaderCompileWorker.exe`의 이름을 바꾸자 셰이더 단계가 모두 통과했다. 옛 `IgnisWorker.exe`의 이름도 바꾸자 조명 단계까지 모두 통과했다.
 - **고침:** Core의 `FindCompanionProgram`이 두 자리를 모두 보고 나중에 쓴 파일을 고른다. 고치기 전의 실행 파일이면 옛 워커의 이름을 바꾼다.
 - **스펙:** [선행 타깃](../Design/BuildTargets/03-Design/03.11-PrerequisiteTargets.ko.md) 3.11절.
 
@@ -830,7 +922,7 @@
 
 ### 8.10 문구에 `{Name}`이 그대로 나오거나 "Text format arguments do not match the source"로 끝난다
 
-- **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
+- **원인:** `Loc` 문구에서 중괄호 바로 앞의 작은따옴표는 이스케이프다. `'{Name}'`은 인자가 아니라 글자 `{Name}`이 되고, 넘긴 인자는 쓰이지 않은 것이 된다. 코드의 문구면 그 자리에서 프로세스를 멈추고(Fatal — Release는 Error 로그 뒤 계속), 에셋의 문구면 Error 로그를 남기고 원문을 그대로 보인다. 컴파일은 통과하므로 그 문구를 띄워야 드러난다.
 - **고침:** 따옴표를 보이려면 `''{Name}''`처럼 두 번 쓴다. 고친 뒤 `text-sync`로 영어 테이블을 맞춘다. 로그 문구(`Log::Error` 등)는 이 규칙과 상관없다.
 - **다른 원인:** 조건으로 패턴을 고르면서(`Text::Format(shared ? A : B, {…})`) 한쪽 패턴에만 있는 인자를 함께 넘겨도 똑같이 멈춘다. 인자가 다른 패턴은 `Text::Format`을 따로 부른다. 고르는 패턴마다 그 문구를 띄우는 시험을 둔다.
 
@@ -845,7 +937,7 @@
 
 - **증상:** `Editor source preparation of …: InvalidSource`와 뒤따르는 두 줄이 여러 번 나온다. 판정은 통과다.
 - **원인:** 점검이 새로 만든 빈 메시에 기하 없는 원본 LOD와 본 정보 없는 천을 일부러 넣는다. 쿠킹이 거부하는 것이 맞고, 결함이 아니다.
-- **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 그 밖에서 나오면 결함으로 본다.
+- **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 단, 준비는 백그라운드에서 끝나므로 같은 에셋의 마지막 준비는 끝 표시보다 1초쯤 늦게 나올 수 있다. 에셋 ID가 구간 안의 것과 같으면 예상된 오류이고, 그 밖에서 나오면 결함으로 본다.
 - **고침:** 가져온 메시에 치마를 두르는 천 칠하기 점검은 데이터에 본 정보가 빠져 같은 오류를 냈다. `ClothPaintSelfCheck.cpp`가 본 정보를 채운다.
 
 ### 8.13 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다
@@ -870,15 +962,15 @@
 - **확인한 방법:** 목록이 `Invariant("•")`(가운뎃점 모양 기호) 바로 앞에서 끊긴다. 같은 꼴을 코드에서 찾아 함께 고쳤다(화면에서 본 증상은 아니다): `Json5SetMember`는 Settings에 저장하는 값의 한글을 빠뜨린다. 스크립트 디버거는 한글 Map key의 이름을 끊는다. Output Log는 한글이 든 줄을 보이지 않는다. 한글 행 이름이 든 커브 테이블 CSV는 가져오지 못한다. 콘솔 값 덤프는 값의 한글을 빠뜨린다. 에셋 별칭 정리는 Config에 `/Game/한글` 경로가 있으면 실패한다. 이 밖에 Plume 의존 이름, 프로젝트 manifest 경로, 지형 레이어 묶음 색, 기본 표시 이름이 같은 꼴이었다.
 - **고침:** 바꿀 글자 사이의 구간을 통째로 붙인다(예: `TextCheckCommandlet.cpp`의 `AppendEscaped`, `ConsoleInput.cpp`의 `AppendJsonString`). ASCII 소문자로만 바꾸면 `String::TryAssign` 뒤 `ToLowerAscii`를 쓴다. 연쇄로 붙일 때는 실패를 기억하는 `Append`를 쓰고 끝에서 `Status()`를 본다.
 
-### 8.16 끄는 사이 에셋이 바뀌면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고치면 내용이 사라진다
+### 8.16 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다
 
-- **증상:** 블렌드 격자에서 표본을 끄는 동안 실행 취소나 다른 창이 그 블렌드를 바꾸면, 놓을 때 엉뚱한 표본이 옮겨진다. 블렌드를 읽지 못한 창에서 무엇이든 고치면 표본이 모두 사라진다.
-- **원인:** 컴포지션 편집기를 설계하며 코드를 읽다가 찾았다. 화면에서 본 적은 없다.
-  - 화면은 표본을 자리(번호)로 가리킨다. 끄는 동안에도 바뀐 에셋을 다시 읽어서, 같은 번호가 다른 표본을 가리키게 될 수 있었다.
-  - 읽지 못하면 초안이 비어 있다. 그 빈 초안을 고쳐 에셋에 썼다.
-- **고침:** `AnimationBlendEdits`는 끄는 동안 다시 읽지 않는다. 놓을 때 에셋의 세대가 달라졌으면 끌던 것을 버리고 알린다. 마지막에 읽지 못한 에셋은 `CanEdit`이 거짓이다. 컴포지션의 `AnimationCompositionEdits`도 같다.
-- **확인한 방법:** 두 경우의 시험을 더했다(`AnimationBlendEditsTests.cpp`, `AnimationCompositionEditsTests.cpp`).
-- **스펙:** [AnimationBlend 10.6.1절](../Design/AnimationBlend/10-EditorDetail/10.06-DetailsSave.ko.md)
+- **증상:** self-test가 `Delete removes the actor and clears the reference in one step`에서 실패한다. 화면에서는 참조 칸이 None 대신 빈 콤보로 보인다.
+- **조건:** 약한 참조 필드. Sparks의 액터·컴포넌트 참조 필드는 모두 약한 참조다. 강한 참조는 지울 때 엔진이 끊으므로 해당하지 않는다.
+- **원인:** 약한 참조에는 대상을 지운 뒤에도 handle이 남는다. 실행 취소로 객체가 돌아오면 다시 이어지게 하려는 것이라 결함이 아니다. 필드를 읽는 쪽이 그 handle을 살아 있는 객체처럼 다룬 것이 결함이었다.
+- **고침:** 읽은 handle을 `IsObjectGone`(`EditorBackend/ObjectGone.h`)으로 보고, 없어진 객체면 빈 값으로 다룬다. `InspectorSource::ReadReference`와 `ReadLevelScriptField`가 그렇게 한다. 저장된 handle은 지우지 않는다. 지우면 실행 취소 뒤에 참조가 돌아오지 않는다.
+- **아니었던 것:** 처음에는 self-test의 검사만 틀렸다고 보았다. 인스펙터도 같은 handle을 그대로 받아 빈 콤보를 보였다.
+- **비슷한 경우:** 파괴한 컴포넌트는 GC가 거둘 때까지 이름으로도 찾아진다. 이름으로 찾은 뒤에도 `InspectLifecycle`이 `Alive`인지, 파괴를 기다리는 중(`IsPendingDestroy`)은 아닌지 본다.
+- **시험:** `InspectorObjectRef_ShowsNoneForADeletedObject`.
 
 ### 8.17 "Multiple Values"로 바뀐 숫자 칸에 새 값을 쳐도 버려진다
 
@@ -894,6 +986,16 @@
 - **원인:** `Element::OnKeyEvent`는 초점을 받는 요소에서 화살표와 `Tab`을 초점 이동으로 바꾼다. 그 답은 처리한 것이라 창의 단축키까지 가지 않는다. 격자는 쓰지 않는 키를 이 기본 처리에 맡겼다.
 - **고침:** 자기 키를 가진 편집 요소는 쓰지 않는 `KeyDown`에 `KeyReply::Unhandled()`를 준다. `AnimationBlendGridView`, `TimeRuler`, `TrackLaneView`, `CurveView`를 고쳤다. 단축키도 쓰지 않은 키는 전처럼 초점을 옮긴다.
 - **스펙:** [UiToolkit 53장](../Design/UiToolkit/53-Ut6Completion/README.ko.md) 개정 86.
+
+### 8.19 끄는 사이 에셋이 바뀌면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고치면 내용이 사라진다
+
+- **증상:** 블렌드 격자에서 표본을 끄는 동안 실행 취소나 다른 창이 그 블렌드를 바꾸면, 놓을 때 엉뚱한 표본이 옮겨진다. 블렌드를 읽지 못한 창에서 무엇이든 고치면 표본이 모두 사라진다.
+- **원인:** 컴포지션 편집기를 설계하며 코드를 읽다가 찾았다. 화면에서 본 적은 없다.
+  - 화면은 표본을 자리(번호)로 가리킨다. 끄는 동안에도 바뀐 에셋을 다시 읽어서, 같은 번호가 다른 표본을 가리키게 될 수 있었다.
+  - 읽지 못하면 초안이 비어 있다. 그 빈 초안을 고쳐 에셋에 썼다.
+- **고침:** `AnimationBlendEdits`는 끄는 동안 다시 읽지 않는다. 놓을 때 에셋의 세대가 달라졌으면 끌던 것을 버리고 알린다. 마지막에 읽지 못한 에셋은 `CanEdit`이 거짓이다. 컴포지션의 `AnimationCompositionEdits`도 같다.
+- **확인한 방법:** 두 경우의 시험을 더했다(`AnimationBlendEditsTests.cpp`, `AnimationCompositionEditsTests.cpp`).
+- **스펙:** [AnimationBlend 10.6.1절](../Design/AnimationBlend/10-EditorDetail/10.06-DetailsSave.ko.md)
 
 ## 3. 항목을 더하는 방법
 

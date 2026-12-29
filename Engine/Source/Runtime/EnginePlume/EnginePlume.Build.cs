@@ -15,12 +15,18 @@ public sealed class EnginePlume : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // World: the WorldSubsystem base and tick functions. Plume: the simulation host, batches and asset classes. EngineAssets: the
-    // ComponentAssetShared base of the shared runtime data and the ready notice.
-    protected override string[] PublicDependencies => ["World", "Plume", "EngineAssets"];
+    // ComponentAssetShared base of the shared runtime data and the ready notice. Mesh: the public StaticMeshPort header holds
+    // SoftObjectRef<StaticMesh> fields (PU8g3b). WorldIntegration: the public SkeletalMeshPort header holds a
+    // ClassRef<SkinnedMeshComponent> field (PU8g4b — UE OptionalComponentClass); it also brings AnimationRuntime, whose PoseSkeleton,
+    // skinning matrices and CPU skinning the skeletal mesh port reads.
+    protected override string[] PublicDependencies => ["World", "Plume", "EngineAssets", "Mesh", "WorldIntegration"];
 
     // AssetRuntime: the package bulk bytes of the compiled system. ObjectRuntime: resolving the asset objects of a lease. ModuleLoader: the
     // module start context that finds the World subsystem catalog. Mesh: the StaticMesh render data bounds the mesh renderer bounds lookup
     // reads and the expected type of static mesh user object overrides. Material and Texture: the expected types of material and texture
-    // user object overrides. Gameplay: the local player controllers and CameraDirector the CameraPort reads (PU8g1).
-    protected override string[] PrivateDependencies => ["AssetRuntime", "ObjectRuntime", "ModuleLoader", "Mesh", "Material", "Texture", "Gameplay"];
+    // user object overrides. Gameplay: the local player controllers and CameraDirector the CameraPort reads (PU8g1). The static mesh
+    // components, instanced static mesh components and StaticMeshActor the StaticMeshPort finds its mesh on come from the public
+    // WorldIntegration dependency (WorldIntegration does not reference EnginePlume).
+    protected override string[] PrivateDependencies =>
+        ["AssetRuntime", "ObjectRuntime", "ModuleLoader", "Material", "Texture", "Gameplay"];
 }
