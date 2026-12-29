@@ -39,7 +39,9 @@ bool Win64AccessibilityEvents::Wait(AccessibilityClientEvent event, StringView n
 void Win64AccessibilityEvents::Close() noexcept {
     LockGuard lock(mutex_);
     closed_ = true;
-    records_.Reset();
+    // UIA 스레드가 마지막 참조를 할당자가 사라진 뒤에 놓을 수 있어 저장소까지 돌려준다(Reset은
+    // 남긴다).
+    records_.Empty();
 }
 
 void Win64AccessibilityEvents::Write(AccessibilityClientEvent event,

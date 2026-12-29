@@ -60,48 +60,7 @@ internal static class Program
                     parallelism = options.Jobs(Math.Max(1, Environment.ProcessorCount));
                     break;
                 case "policy":
-                    var failures = PolicyChecks.Runtime(root).Concat(PolicyChecks.ReflectionAnnotations(root)).Concat(PolicyChecks.ModuleGeneratedHeaderIncludes(root)).Concat(PolicyChecks.PlatformBoundary(root)).Concat(PolicyChecks.PlacementNewHeaders(root)).Concat(PolicyChecks.PublicHeaderStaticStorage(root)).Concat(PolicyChecks.PublicHeaderTypeTags(root)).Concat(PolicyChecks.ModuleApiMacros(root)).Concat(PolicyChecks.TargetMacros(root))
-                        .Concat(PolicyChecks.TargetIntrinsics(root)).Concat(PolicyChecks.TestAccess(root))
-                        .Concat(PolicyChecks.SourceWarnings(root)).Concat(PolicyChecks.OptimizationOverrides(root))
-                        .Concat(PolicyChecks.CompilerBuiltins(root)).Concat(PolicyChecks.RawLimitLiterals(root)).Concat(PolicyChecks.InitializerListDeductions(root)).Concat(PolicyChecks.CVarRegistrations(root)).Concat(PolicyChecks.CompileTimeMessages(root)).Concat(PolicyChecks.EnglishSourceLiterals(root)).Concat(PolicyChecks.EnglishBuildFiles(root)).Concat(PolicyChecks.DeterministicMathSources(root)).Concat(PolicyChecks.CrtNumberConversions(root)).Concat(UnicodeTables.Check(root)).Concat(CldrTables.Check(root)).Concat(CollationTables.Check(root)).Concat(Json5UnicodeTablesGenerator.Check(root)).Concat(MathTables.Check(root)).Concat(NumberTables.Check(root)).Concat(UeUiParityTables.Check(root)).Concat(UeUiParityDifferenceTable.Check(root))
-                        .Concat(PolicyChecks.PythonFreeMainPath(root)).Concat(PolicyChecks.ThirdParty(root)).Concat(PolicyChecks.EmbreeApproximations(root)).Concat(PolicyChecks.DerivedSources(root)).Concat(PolicyChecks.ForeignEngineBoundary(root)).Concat(PolicyChecks.UiRenderBoundary(root)).Concat(PolicyChecks.EditorBackendHeadless(root)).Concat(PolicyChecks.UiElementCasts(root)).Concat(PolicyChecks.UiDestructorUserCode(root)).Concat(PolicyChecks.PluginModuleRules(root)).Concat(PolicyChecks.ModuleTypeForwarding(root))
-                        .Concat(PolicyChecks.ShaderToolReferences(root)).Concat(PolicyChecks.ProcessEntryPoints(root)).Concat(PolicyChecks.NodeGraphBoundary(root)).Concat(PolicyChecks.MaterialNodeCatalog(root)).Concat(PolicyChecks.Sha256Usage(root)).Concat(PolicyChecks.StructConstructCalls(root)).ToList();
-                    // Release 배제(셰이더 시스템 9절)는 규칙 어셈블리를 평가한다. 알려진 예외는 실패가 아니지만 조용히 넘기지 않고 출력한다.
-                    string rulesAssembly = options.Optional("rules") ?? ReleaseExclusion.DefaultRulesAssembly(root);
-                    ReleaseExclusionResult release = ReleaseExclusion.Check(root, rulesAssembly);
-                    failures.AddRange(release.Failures);
-                    // 쿠커 모듈 집합(Docs/Design/BuildTargets 3.10절 BS10): Commandlet ⊇ 출시 타깃의 엔진 Runtime·ClientOnly 모듈.
-                    failures.AddRange(CookerModuleSet.Check(root, rulesAssembly));
-                    // 유니티 묶음 충돌(Docs/Design/UnityBuildPch.ko.md 9.2절)도 규칙 어셈블리를 평가해 유니티를 켠 모듈만 본다.
-                    failures.AddRange(PolicyChecks.UnityCollisions(root, rulesAssembly));
-                    // PCH 헤더는 빌드가 강제 include한다 — 소스와 헤더가 직접 include하지 않는다(같은 문서 8.1·10절).
-                    failures.AddRange(PolicyChecks.PchHeaderIncludes(root, rulesAssembly));
-                    // Windows SDK 헤더는 Windows 플랫폼의 모든 모듈에서 감싸서 include한다(같은 문서 6.1절 "매크로를 남기는 헤더").
-                    failures.AddRange(PolicyChecks.WindowsMacroLeaks(root, rulesAssembly));
-                    // 현지화 정책 LP1–LP3(Docs/Design/Localization 3.5절). LP2는 경고라 종료 코드에 넣지 않고 출력한다.
-                    LocalizationPolicyResult localization = PolicyChecks.LocalizationPolicy(root);
-                    failures.AddRange(localization.Failures);
-                    foreach (string notice in release.Notices)
-                    {
-                        Console.WriteLine("note: " + notice);
-                    }
-
-                    foreach (CheckFailure warning in localization.Warnings)
-                    {
-                        Console.WriteLine("warning: " + warning);
-                    }
-
-                    if (options.Optional("compile-commands") is string database)
-                    {
-                        failures.AddRange(PolicyChecks.CompilationDatabase(database));
-                    }
-
-                    foreach (var failure in failures)
-                    {
-                        Console.Error.WriteLine(failure);
-                    }
-
-                    return failures.Count == 0 ? 0 : 1;
+                    return PolicyCommand.Run(options);
                 case "unity-audit":
                     // 유니티 묶음 충돌을 모듈의 Unity 설정과 무관하게 모든 엔진 모듈(외부 라이브러리 제외)에 대해 센다
                     // (Docs/Design/UnityBuildPch.ko.md 9.3절 — 어느 모듈을 정리해 켤 수 있는지 본다). 검사가 아니라 조사라서 종료 코드는 0이다.

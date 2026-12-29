@@ -775,7 +775,8 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     }
 
     // PreRender 끝: 다시 만들 시스템 상태(UE SendAllEndOfFrameUpdates 자리) → 파괴 정리 → 우회 파괴
-    // 복구와 그 정리 → 스크립트 프레임 끝 → GC 조각(7.4·15.4절 ERD102). 두 정리는 프레임 예산
+    // 복구와 그 정리 → Subsystem 프레임 끝(OnFrameEnd) → 스크립트 프레임 끝 → GC 조각(7.4·15.4절
+    // ERD102). 두 정리는 프레임 예산
     // MaxFrameDestroyRounds를 나눠 쓰고, 남은 항목은 다음 프레임으로 넘긴다. 우회 파괴 복구는 매
     // 프레임 한다(cycle 시작 전에만 보면 다른 World 파괴가 없을 때 GC가 돌지 않아 영영 정리하지
     // 않는다). 복구 자체는 예산과 무관하게 대상을 큐에 넣는다.
@@ -791,6 +792,9 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     }
 
     NoteCarriedDestroys(emptied);
+    // Subsystem 프레임 끝(15.4절 — UE OnWorldPostActorTick·FinishAsyncTrace 자리): 그 프레임에
+    // 파괴된 body가 장면 질의에 맞지 않도록 파괴 정리 뒤다.
+    RunFrameEndSubsystems(frame);
     // 그 프레임의 수명 hook은 여기까지다. 이 자리에서 요청한 파괴는 다음 프레임 정리 몫이다.
     frameEndHookDepth_ = hookDepth_;
     auto ended = RunEngineStage(EngineStage::ScriptFrameEnd, TickPhase::PreRender, frame);

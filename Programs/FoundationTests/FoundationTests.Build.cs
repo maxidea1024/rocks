@@ -98,6 +98,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSharedShapeSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsSleepSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsSweepFaceTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsTriangleMeshSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsWeldSceneTests.cpp",
         "Engine/Source/Runtime/Navigation/Tests/NavCrowdUpstreamTests.cpp",
@@ -277,7 +278,7 @@ public abstract class TestsModule : ModuleRules
         // The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md section 16.39 PA1f3c3) includes the prefab and product hook headers.
         // The Tryout Sparks test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1) starts the script game service and checks the world service.
         // The Sparks button press test compiles a script class with the compiler and presses its button (section 18.6).
-        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks", "ScriptGame", "ScriptWorld", "SparksCompiler"],
+        ["EditorBackend"] = ["ObjectSerialization", "ReflectionTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ContentHashing", "Prefab", "PrefabEditor", "ProductAssetHooks", "ScriptGame", "ScriptWorld", "SparksCompiler", "StaticLightingWorld"],
         // The sound preview tests save sound packages in an editor asset session (EditorBackend/Tests/EditorAssetSessionTestSupport.h —
         // Docs/Design/AudioSystem section 3.60.5).
         ["EditorAudio"] = ["AssetTestFixtures", "ConfigTestFixtures"],
@@ -429,7 +430,7 @@ public abstract class TestsModule : ModuleRules
         // The cell engine tests stream a cooked map through a real engine asset manager (Docs/Design/WorldStreaming 4.7.3).
         // The level lighting cook tests author lighting data with atlas textures and its role tags (Docs/Design/Ignis section 14.17.8).
         ["LevelAssetsEditor"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "EngineAssets", "Gameplay",
-            "GraphicsTypes", "StaticLightingCook", "Texture", "WorldStreaming", "WorldTestFixtures"],
+            "GraphicsTypes", "StaticLightingCook", "StaticLightingWorld", "Texture", "WorldStreaming", "WorldTestFixtures"],
         ["Material"] = ["AssetTestFixtures", "ContentHashing"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
         ["MaterialSchema"] = ["ObjectSerialization"],
@@ -688,8 +689,9 @@ public abstract class TestsModule : ModuleRules
         ["Plume"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
         // The EnginePlume runtime data and World subsystem tests convert and run the hand assembled system (PlumeTestFixtures — section 8.22.11);
         // the PU7a renderer tests make mesh renderers and static meshes with the asset test rig (AssetTestFixtures, ContentHashing —
-        // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9).
-        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        // Docs/Design/Plume/10-Renderers/10.14-Pu7RibbonMeshLight.ko.md section 10.14.9). The PU8g5 CollisionQuery port tests trace
+        // against a physics World (Physics — Docs/Design/Plume/09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md section 9.22.8).
+        ["EnginePlume"] = ["PlumeTestFixtures", "AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics"],
         // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6); the PU8a
         // port tests use the shared fixture ports and save graph owners with the asset test rig (Docs/Design/Plume/09-DataPorts/
         // 09.7-Pu8aPortFoundation.ko.md section 9.7.7).

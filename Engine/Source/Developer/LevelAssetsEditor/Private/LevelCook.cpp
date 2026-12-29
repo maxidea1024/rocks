@@ -432,7 +432,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     streaming.navigation.SetSource(navigation.Bytes());
     level_detail::LevelLightingCook lighting(context);
     if (!editorLighting.IsNull()) {
-        if (auto read = lighting.Read(editorLighting); !read) {
+        if (auto read = lighting.Read(editorLighting, streaming); !read) {
             return read;
         }
     }

@@ -15,6 +15,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshContentSources.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshLodSettings.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshRenderData.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshSamplingRegion.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/SkeletalMesh/SkinWeightProfileInfo.h>
 #include <Mesh/SkeletalMesh/SkinnedAsset.h>
@@ -55,8 +56,8 @@ public:
           contentSources(allocator), sourceLods(allocator), sectionInfo(allocator),
 #endif
           materialSlots(allocator), sockets(allocator), curves(allocator),
-          skinWeightProfiles(allocator), minLod(allocator), renderData(allocator),
-          polyte(allocator) {
+          skinWeightProfiles(allocator), minLod(allocator), samplingRegions(allocator),
+          renderData(allocator), polyte(allocator) {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -122,7 +123,8 @@ public:
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "Sections", FixedSize,
                    ElementTitle = "LOD {lod} Section {section}")
     Array<MeshSectionInfoEntry> sectionInfo;
-    // 가상 기하 설정이다(UE NaniteSettings). 대체 메시 설정은 쓰지 않는다(Docs/Design/Polyte 8.1절).
+    // 가상 기하 설정이다(UE NaniteSettings). 대체 메시 설정은 쓰지
+    // 않는다(Docs/Design/Polyte 8.1절).
     ROCKS_PROPERTY(EditorOnly, Edit, Category = "Polyte Settings", FlattenStruct)
     VirtualGeometrySettings virtualGeometry;
 #endif
@@ -144,6 +146,12 @@ public:
     // 최소 LOD다(쿠킹은 대상 프로파일 값 — UE MinLod).
     ROCKS_PROPERTY(Edit, Category = "LOD Settings", DisplayName = "Minimum LOD")
     PerPlatformInt32 minLod;
+    // 이름 붙은 표본 영역이다(UE SamplingInfo.Regions — Docs/Design/Plume/09-DataPorts/
+    // 09.21.7-Pu8g4Foundation.ko.md). 이름·LOD·flag는 쿠킹에 남고 필터는 EditorOnly다. 쿠킹이
+    // renderData.samplingRegions에 같은 차례로 결과를 둔다.
+    ROCKS_PROPERTY(Edit, Category = "Sampling", DisplayName = "Regions",
+                   Help = "Info defining sampling of named regions on this mesh.")
+    Array<SkeletalMeshSamplingRegion> samplingRegions;
 
     // ---- 쿠킹 데이터(쿠킹 처리기가 채운다 — MA5b2) ----
     ROCKS_PROPERTY() SkeletalMeshRenderData renderData;

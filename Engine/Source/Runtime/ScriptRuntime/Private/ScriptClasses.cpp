@@ -3737,9 +3737,11 @@ struct ScriptClassOps {
                           "the default root component type is not a registered concrete class");
         }
 
-        // 사용자가 그 이름을 뿌리가 될 수 없는 필드에 쓰면 도구 이름이 겹친다.
+        // 사용자가 그 이름을 뿌리가 될 수 없는 필드에 쓰면 도구 이름이 겹친다(등록부처럼 대소문자를
+        // 무시한다).
         for (const FieldSchema& field : record.fields) {
-            if (StringView(field.name.Data(), field.name.Size()) == DefaultRootName) {
+            if (EqualsIgnoringAsciiCase(StringView(field.name.Data(), field.name.Size()),
+                                        DefaultRootName)) {
                 return refuse(ErrorCode::AlreadyExists,
                               "a field named 'DefaultSceneRoot' hides the default root component; "
                               "rename the field, or declare a SceneComponent");

@@ -29,6 +29,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCachedCompile.h>
 #include <PlumeCompiler/PlumeCompileMessageCode.h>
+#include <PlumeCompiler/PlumeCompileMessageFormat.h>
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeCompiler/PlumeSystemAssetRequest.h>
 #include <PlumeCompiler/PlumeSystemCompileInputs.h>
@@ -89,19 +90,36 @@ AssetId SystemCookAsset(const CookContext& context) noexcept {
 
 #if ROCKS_WITH_EDITOR_DATA
 
-// 메시지 영어 원문이다(PlumeCompileMessageText의 ICU 틀 — {Name} 자리에 subject, '' 는 ').
+// 메시지 영어 원문이다(PlumeCompileMessageSourceText의 ICU 틀 — {Name} 자리에 subject,
+// {Detail}·{Suggestion} 자리에 detail·suggestion, '' 는 ').
 Result<void> SystemCookMessageText(const PlumeCompileMessage& message, String& out) noexcept {
-    constexpr StringView NameArgument = "{Name}";
-    const StringView text = PlumeCompileMessageText(message.code);
+    struct Argument {
+        StringView name;
+        StringView value;
+    };
+
+    const Argument arguments[] = {{"{Name}", message.subject.View()},
+                                  {"{Detail}", message.detail.View()},
+                                  {"{Suggestion}", message.suggestion.View()}};
+    const StringView text = PlumeCompileMessageSourceText(message);
     usize start = 0;
     usize index = 0;
     while (index < text.ByteCount()) {
         const char letter = text.Data()[index];
         const usize rest = text.ByteCount() - index;
         const bool quote = letter == '\'' && rest >= 2 && text.Data()[index + 1] == '\'';
-        const bool name = letter == '{' && rest >= NameArgument.ByteCount() &&
-                          text.SliceBytes(index, NameArgument.ByteCount()) == NameArgument;
-        if (!quote && !name) {
+        const Argument* argument = nullptr;
+        if (letter == '{') {
+            for (const Argument& candidate : arguments) {
+                if (rest >= candidate.name.ByteCount() &&
+                    text.SliceBytes(index, candidate.name.ByteCount()) == candidate.name) {
+                    argument = &candidate;
+                    break;
+                }
+            }
+        }
+
+        if (!quote && argument == nullptr) {
             ++index;
             continue;
         }
@@ -117,11 +135,11 @@ Result<void> SystemCookMessageText(const PlumeCompileMessage& message, String& o
 
             index += 2;
         } else {
-            if (auto appended = out.TryAppend(message.subject.View()); !appended) {
+            if (auto appended = out.TryAppend(argument->value); !appended) {
                 return appended;
             }
 
-            index += NameArgument.ByteCount();
+            index += argument->name.ByteCount();
         }
 
         start = index;
@@ -898,8 +916,8 @@ Result<void> SystemCookCompile(CookContext& context, Allocator& allocator,
                                Array<PlumeCookResolvedVersion>& versions) noexcept {
     ObjectRegistry& registry = *context.registry;
     const AssetId id = SystemCookAsset(context);
-    PlumeCookScriptResolver resolver(allocator, registry, context.access, *context.dependencies,
-                                     id);
+    PlumeCookScriptResolver resolver(allocator, registry, context.access, *context.dependencies, id,
+                                     context.index);
     if (auto opened = resolver.Open(roots); !opened) {
         return SystemCookFail(context, AssetDiagnosticCode::None, opened.Error());
     }

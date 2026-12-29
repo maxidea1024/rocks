@@ -26,6 +26,9 @@ class TypeRegistry;
 // - CaseEcho(판 0): Value float → value float(대소문자만 다른 입출력 — "value#Out" key).
 // - Counter(판 0, → result float): UsesRandomCounter, 대상 CPU(행 난수 카운터 시험 —
 //   09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절).
+// - MakeCoord(판 0): value float → Coord PlumeMeshTriCoordinate, ReadCoord(판 0): Coord
+//   PlumeMeshTriCoordinate → result float. 대상 CPU(포트 함수 struct 출력 → struct 입력 연결
+//   시험 — 실행 객체는 결합하지 않는다).
 ROCKS_PLUMETESTFIXTURES_API const PlumePortClassDesc& PlumeFixturePortDesc() noexcept;
 
 // PlumeFixtureOtherPort 서술이다: 멤버 핀 "Other", 대상 CPU, 함수 Value(판 1, → result float),
@@ -46,7 +49,7 @@ inline constexpr uint32 PlumeFixtureEchoVersion = 1;
 inline constexpr uint32 PlumeFixtureOtherValueVersion = 1;
 
 // PlumeFixtureTickPort 서술이다: 멤버 핀 "Tick", 대상 CPU, 데이터 PlumeFixtureTickDataSize byte,
-// 실행 bit PreTick·PostTick·TickGroups, 갱신 함수 없음. 함수(판 0):
+// 실행 bit PreTick·PostTick·TickGroups·FrameEnd, 갱신 함수 없음. 함수(판 0):
 // - Scale: value float → result float = value × (초기화 때의 port scale).
 // - InitCount: → result float = 이 데이터의 초기화 번호(실행 객체마다 1부터 — 재초기화하면 는다).
 // - PreTicks: → result float = 이 데이터가 받은 앞 tick 수.

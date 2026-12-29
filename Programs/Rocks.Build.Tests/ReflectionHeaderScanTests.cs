@@ -40,7 +40,49 @@ internal static class ReflectionHeaderScanTests
             Check(ReflectionHeaderScan.HasMarkup(reader.ReadToEnd()) == isReflected, "HasMarkup must agree with the file scan for " + name);
         }
 
+        Snapshot(root);
         pass("reflection header scan: byte filter keeps markup, comments and directives are not markup, UTF-8 and UTF-16 BOM, shader parameters");
+    }
+
+    // 소스 트리 기억(SourceTreeSnapshot)은 읽은 때의 트리만 보여 주고, 입력이 다른 찾기의 결과를 섞지 않으며, 기억 없이 찾은 것과 같다.
+    private static void Snapshot(string root)
+    {
+        string module = Path.Combine(root, "source-snapshot", "Module");
+        string first = Directory.CreateDirectory(Path.Combine(module, "Public")).FullName;
+        string second = Directory.CreateDirectory(Path.Combine(module, "Private", "Deep")).FullName;
+        string marked = Path.Combine(first, "Marked.h");
+        File.WriteAllText(marked, "ROCKS_CLASS()\nclass A {};\n");
+        File.WriteAllText(Path.Combine(second, "Hidden.h"), "ROCKS_CLASS()\nclass B {};\n");
+        File.WriteAllText(Path.Combine(second, "b.cpp"), "");
+        File.WriteAllText(Path.Combine(module, "a.cpp"), "");
+        File.WriteAllText(Path.Combine(module, "a.cppm"), "");
+        string hidden = Path.Combine(module, "Private");
+
+        var snapshot = new SourceTreeSnapshot();
+        string Found(IReadOnlyList<string> publics, IReadOnlyList<string> privates, SourceTreeSnapshot? tree) =>
+            string.Join(",", ReflectionHeaderScan.Discover(module, publics, privates, tree).Select(header => header.Include + ":" + header.Private));
+        foreach (SourceTreeSnapshot? tree in new[] { null, snapshot, snapshot })
+        {
+            Check(Found([first], [hidden], tree) == "Deep/Hidden.h:True,Marked.h:False", "both directories: " + Found([first], [hidden], tree));
+            Check(Found([hidden], [first], tree) == "Deep/Hidden.h:False,Marked.h:True", "swapped visibility is another search");
+            Check(Found([first, hidden], [], tree) == "Deep/Hidden.h:False,Marked.h:False", "the public and private lists do not run together");
+            Check(ReflectionHeaderScan.DiscoverShaderParameters(module, [first], [hidden], tree).Count == 0, "the wanted mark is part of the search");
+            Check(ReflectionHeaderScan.MarkedOutside(module, [first], [], tree).SequenceEqual([Path.Combine(second, "Hidden.h")]) &&
+                ReflectionHeaderScan.MarkedOutside(module, [first], [hidden], tree).Count == 0, "the excluded folders are part of the search");
+        }
+
+        string[] listed = [.. Directory.GetFiles(module, "*.cpp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
+        Check(snapshot.FilesUnder(module, ".cpp").SequenceEqual(listed) && listed.Length == 2, "FilesUnder matches Directory.GetFiles");
+        SourceDirectory listing = snapshot.Directory(module)!;
+        Check(listing.HasFile("a.cpp") && !listing.HasFile("Public") && listing.HasDirectory("Public") && !listing.HasDirectory("a.cpp") &&
+            snapshot.Directory(Path.Combine(module, "Missing")) is null, "files and directories are kept apart");
+
+        // 읽은 뒤의 변경은 이 기억에 보이지 않고, 새 기억에는 보인다.
+        File.WriteAllText(marked, "class A {};\n");
+        File.WriteAllText(Path.Combine(module, "c.cpp"), "");
+        Check(Found([first], [], snapshot) == "Marked.h:False" && snapshot.FilesUnder(module, ".cpp").Count == 2, "a snapshot keeps the tree it read");
+        Check(Found([first], [], new()) == "" && Found([first], [], null) == "" && new SourceTreeSnapshot().FilesUnder(module, ".cpp").Count == 3,
+            "a new snapshot reads the changed tree");
     }
 
     private static byte[] Utf8(string text) => new UTF8Encoding(false).GetBytes(text);

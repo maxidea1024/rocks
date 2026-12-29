@@ -1,7 +1,7 @@
 // 정적 메시 렌더 LOD의 정점 읽기다. 배치는 StaticMeshRenderLod.h의 설명을 따른다.
 #include <Mesh/StaticMesh/StaticMeshLodVertices.h>
 
-#include "StaticMeshLodReader.h"
+#include "../Common/MeshLodReader.h"
 
 #include <AssetRuntime/Package.h>
 #include <Base/Endian.h>

@@ -9,6 +9,18 @@ namespace rocks::ui {
 // 35, SScrollBarTrack.cpp 13행 — ScrollView 막대도 같은 값을 쓴다).
 inline constexpr float MinScrollThumbLength = 35.0f;
 
+// 최소 길이가 차지할 수 있는 트랙의 비율이다. 트랙이 짧아도 손잡이를 끌 자리가 남는다.
+inline constexpr float MaxMinimumThumbFraction = 0.5f;
+
+// 길이 track인 트랙에 그릴 손잡이 길이다. fraction은 전체 내용에서 보이는 비율(0–1)이다. 트랙을
+// 넘지 않는다(Docs/Design/UiToolkit 53.20절).
+//
+// 사용 예:
+//   ScrollThumbLength(200, 0.5f);  // 100 — 비율대로다
+//   ScrollThumbLength(200, 0.01f); // 35 — 최소 길이다
+//   ScrollThumbLength(20, 0.1f);   // 10 — 짧은 트랙은 절반까지만 채운다
+ROCKS_UIFRAMEWORK_API float ScrollThumbLength(float track, float fraction) noexcept;
+
 // 원하는 크기의 길이 방향 기본값은 두께의 이 배수다.
 inline constexpr float ScrollBarLengthFactor = 4.0f;
 

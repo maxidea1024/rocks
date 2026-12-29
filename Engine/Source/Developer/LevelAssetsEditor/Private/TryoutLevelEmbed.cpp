@@ -285,6 +285,7 @@ Result<void> EmbedTryoutLevels(Allocator& allocator, World& edit, EditorPackageS
     body.subobjects = Move(embedded.description.subobjects);
     body.actorCount = embedded.actorCount;
     body.streaming.descriptors = Move(streaming.descriptors);
+    body.streaming.embeddedInstances = Move(streaming.embeddedInstances);
     return Result<void>::Success();
 }
 

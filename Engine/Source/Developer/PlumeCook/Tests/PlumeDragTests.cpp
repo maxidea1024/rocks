@@ -182,7 +182,7 @@ TEST(PlumeCook_DragAsset) {
     CHECK(BenchTextIs(drag.category, "Forces"));
     CHECK(BenchTextIs(drag.keywords, "Forces drag slow dampen reduce"));
     CHECK(drag.moduleUsageMask == 160);
-    CHECK(BenchTextIs(drag.changeNote, "Rotational Drag is now enabled by default\r\n\r\n"
+    CHECK(BenchTextIs(drag.changeNote, "Rotational Drag is now enabled by default\n\n"
                                        "Rotational Drag amount is scaled to match the "
                                        "parameterization of Linear Drag"));
     REQUIRE(drag.providedDependencies.Size() == 1);
@@ -196,7 +196,7 @@ TEST(PlumeCook_DragAsset) {
     CHECK(solve.evaluateUsageMask == PlumeModuleDependencyAllUsages);
     CHECK(BenchTextIs(solve.description,
                       "When used in particle update, add a \"Solve Forces and Velocity\" module "
-                      "to the bottom of the stack. \r\n\r\nWhen used within particle spawn, add "
+                      "to the bottom of the stack. \n\nWhen used within particle spawn, add "
                       "an \"Apply Initial Forces\" module to the end of the stack. "));
 }
 

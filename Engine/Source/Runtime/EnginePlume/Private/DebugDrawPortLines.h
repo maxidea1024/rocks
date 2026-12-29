@@ -56,11 +56,10 @@ void AddGrid3D(DebugDrawPortInstanceData& state, const Vec3& center, const Quat&
 void WarnOutOfMemory(DebugDrawPortInstanceData& state) noexcept;
 
 // UE FQuat4f::FindBetweenNormals·FindBetweenVectors(UnrealMath.cpp 1402–1452 — 정규화는 UE
-// Normalize: 제곱 합이 SMALL_NUMBER보다 작으면 단위)와 FVector3f::GetSafeNormal이다. Core 식과
-// 차이(정규화 문턱)를 두지 않으려고 UE 식을 그대로 둔다.
+// Normalize: 제곱 합이 SMALL_NUMBER보다 작으면 단위)다. Core 식과 차이(정규화 문턱)를 두지
+// 않으려고 UE 식을 그대로 둔다. GetSafeNormal은 공용 plume_port_vm::SafeNormal이다.
 Quat FindBetweenNormals(const Vec3& a, const Vec3& b) noexcept;
 Quat FindBetweenVectors(const Vec3& a, const Vec3& b) noexcept;
-Vec3 SafeNormal(const Vec3& vector) noexcept;
 
 } // namespace debug_draw_lines
 

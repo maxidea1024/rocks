@@ -866,6 +866,19 @@ void World::TickSubsystem(WorldSubsystem& subsystem, const TickPhaseFrame& frame
     subsystem.OnTick(*this, context);
 }
 
+void World::RunFrameEndSubsystems(const TickPhaseFrame& frame) noexcept {
+    TickContext context;
+    context.phase = TickPhase::PreRender;
+    context.deltaSeconds = frame.deltaSeconds;
+    context.unscaledDeltaSeconds = frame.unscaledDeltaSeconds;
+    context.frameIndex = frame.frameIndex;
+    context.paused = frame.paused;
+    HookScope hooks(*this);
+    for (usize index = 0; index < subsystems_.Count(); ++index) {
+        subsystems_.At(index)->OnFrameEnd(*this, context);
+    }
+}
+
 Result<void> World::RunEngineStage(EngineStage stage, TickPhase phase,
                                    const TickPhaseFrame& frame) noexcept {
     const EngineStageSlot slot = engineStages_[static_cast<uint32>(stage)];

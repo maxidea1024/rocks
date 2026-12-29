@@ -423,6 +423,42 @@ TEST(ScriptWorld_DefaultRootWithoutSceneComponent) {
     CHECK(logs.Warnings() == 0);
 }
 
+// SceneComponent가 없는 클래스가 기본 root의 이름을 다른 필드에 쓰면 등록이 거부되고 사유가 그
+// 이름을 말한다. 등록부처럼 대소문자를 무시한다(SparksBinding 13절 B46).
+TEST(ScriptWorld_DefaultRootNameRefusesField) {
+    constexpr StringView Programs[] = {
+        "class Clash : Actor {\n    var DefaultSceneRoot: int32 = 0;\n}\n",
+        "class Clash : Actor {\n    var Defaultsceneroot: int32 = 0;\n}\n",
+    };
+    constexpr StringView Manifests[] = {
+        R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Clash.Clash", "id": "00000000000000000000000000000e21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clash.Clash.DefaultSceneRoot", "id": "00000000000000000000000000000e22", "aliases": [], "retired": false }
+] })json",
+        R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Clash.Clash", "id": "00000000000000000000000000000e21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clash.Clash.Defaultsceneroot", "id": "00000000000000000000000000000e22", "aliases": [], "retired": false }
+] })json",
+    };
+    for (usize index = 0; index < 2; ++index) {
+        Logs logs;
+        SystemAllocator allocator;
+        Compiled compiled(allocator);
+        Fixture fixture;
+        REQUIRE(fixture.prepared);
+        REQUIRE(fixture.Open());
+        const sparks::BytecodeModule* module =
+            compiled.Build(fixture.schema.View(), Programs[index], "Clash.spark", Manifests[index]);
+        REQUIRE(module != nullptr || FailWith("compile", compiled.FirstDiagnostic()));
+        StringBuilder<256> reason(allocator);
+        CHECK(!fixture.session.AddModule(*module, reason));
+        CHECK(reason.View().Contains("a field named 'DefaultSceneRoot' hides the default root "
+                                     "component",
+                                     StringComparison::CaseSensitive) ||
+              FailWith("reason", reason.View()));
+    }
+}
+
 // 기본 root를 가진 클래스에 SceneComponent 선언을 더한 reload는 그 component를 root로 바꾸고 기본
 // root를 없앤다. Actor의 자리는 그대로다.
 TEST(ScriptWorld_ReloadReplacesDefaultRoot) {

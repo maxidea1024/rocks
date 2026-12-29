@@ -54,7 +54,7 @@ TEST(UnrealExchangeSkeletal_ImportCommand) {
         CHECK(tool.Out("Bulge") && tool.Out("Tip"));
         const StringView importInfo[] = {ColumnAsset, "--import", scene.project.View()};
         CHECK(tool.Info(importInfo) == 0 &&
-              tool.Out("import.importer=unreal_skeletal_mesh 1 current"));
+              tool.Out("import.importer=unreal_skeletal_mesh 2 current"));
         CHECK(scene.FileContains(ColumnPackage, "UnrealExchange.ObjectPath") &&
               scene.FileContains(ColumnPackage, ColumnPath));
 

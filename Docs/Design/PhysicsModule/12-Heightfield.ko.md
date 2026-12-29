@@ -16,6 +16,7 @@
 | 편집 | 에디터 형상은 바뀐 사각형의 높이만 고친다(`UpdateHeightfieldRegion` → `EditHeights` — 칸 재질은 고치지 않는다). 거울 처리(`:1543–1560`·`:1266`)는 옛 코드의 비일관성이라 따르지 않는다 | `LandscapeCollision.cpp:1128`·`:1518`·`:1572` |
 | 쿠킹 | 형상을 쿠킹해 런타임에 그대로 만든다(`CookedCollisionData`) | `Landscape/Classes/LandscapeHeightfieldCollisionComponent.h:167` |
 | 양면 | heightfield ray는 양면이고 법선을 ray 쪽으로 뒤집는다 | `HeightField.cpp:64–108`, `CH/Public/Chaos/Triangle.h:416–425` |
+| 시작 겹침 | 형상 질의의 시작 겹침은 맞은 삼각형의 앞면 법선으로 민다([4.5.2절](04-Queries.ko.md)) | `HeightField.cpp:368–390` |
 
 ## 12.2 Rocks 데이터
 
