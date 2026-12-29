@@ -1,0 +1,201 @@
+#pragma once
+
+#include "../Details/AnimationCells.h"
+#include "AnimationCompositionEdits.h"
+#include "AnimationCompositionItem.h"
+#include "AnimationCompositionStatus.h"
+#include "AnimationCompositionTracks.h"
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Result.h>
+#include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetPickerConfig.h>
+#include <Object/AssetId.h>
+#include <Object/ObjectHandle.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks::ui {
+
+class DockManager;
+class Element;
+class MenuBuilder;
+class TextShaper;
+class ToolBarBuilder;
+class UiTimer;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class AnimationCompositionCommands;
+class AnimationCompositionDetails;
+class AnimationCompositionDropTarget;
+class AnimationCompositionItemDetails;
+struct AnimationCompositionWorkspace;
+class AnimationTimelinePreferences;
+class AnimationTimelineView;
+class AssetEditorWindow;
+class AssetKindRegistry;
+class EditorAssetSession;
+class ShellAssetBrowsing;
+class ShellExtensions;
+struct PanelSelfCheckContext;
+
+// 컴포지션 편집기 창 하나를 지을 재료다. 포인터가 가리키는 것은 Release까지 산다. editor는 Build
+// 동안만 쓴다.
+struct AnimationCompositionWindowArgs {
+    const AssetEditorArgs* editor = nullptr;
+    ShellExtensions* extensions = nullptr;
+    // 글자 칸의 클립보드다.
+    ui::Platform platform{};
+    // 붙을 곳과 시간의 표시다. 열린 창이 나눠 쓴다.
+    AnimationTimelinePreferences* preferences = nullptr;
+};
+
+// 컴포지션 편집기 창의 내용이다(Docs/Design/AnimationComposition 13.3, 13.14절 — UE
+// FAnimationEditor). 독 영역에 Asset Details, 타임라인, 고른 것의 Details, 놓을 수 있는 클립의
+// Asset Browser를 두고 편집 클래스와 트랙을 잇는다. UI 스레드 전용이다.
+//
+// 수명: 독 영역과 탭 내용은 셸 창이 쥔다. 이 객체는 host가 부를 release가 쥐고, 그 뒤 부서진다.
+//
+// 사용 예(등록의 창 공장):
+//   auto window = SharedPtr<AnimationCompositionWindow>::TryMake(allocator, allocator);
+//   if (auto built = window.Value()->Build({.editor = &args, ...}); !built) { ... }
+//   // Docks()를 창 내용으로 넘긴다
+class AnimationCompositionWindow final : public EnableSharedFromThis<AnimationCompositionWindow> {
+public:
+    explicit AnimationCompositionWindow(Allocator& allocator) noexcept;
+    ~AnimationCompositionWindow() noexcept;
+
+    AnimationCompositionWindow(const AnimationCompositionWindow&) = delete;
+    AnimationCompositionWindow& operator=(const AnimationCompositionWindow&) = delete;
+
+    // 한 번만 부른다. 오류: 재료가 모자람 InvalidArgument, 에셋을 읽거나 부품을 만드는 오류(만든
+    // 것은 모두 놓는다).
+    Result<void> Build(const AnimationCompositionWindowArgs& args) noexcept;
+    // 문서와 셸을 놓는다. 두 번째는 아무것도 하지 않는다.
+    void Release() noexcept;
+
+    // Release가 끝났는지다. 화면 나무가 쥔 창은 놓은 뒤에도 남는다.
+    bool IsReleased() const noexcept {
+        return isReleased_;
+    }
+
+    // 상태 아이콘을 더한다. 놓였으면 아무것도 더하지 않는다.
+    Result<void> FillToolBar(ui::ToolBarBuilder& bar) noexcept;
+    // 재생할 수 없는 컴포지션이면 알린 뒤 저장하게 한다(AssetEditorContent::confirmSave).
+    Result<void> AskBeforeSave(AssetEditorCloseReply&& reply) noexcept;
+
+    const SharedPtr<ui::DockManager>& Docks() const noexcept {
+        return docks_;
+    }
+
+    AnimationCompositionEdits& Edits() noexcept {
+        return edits_;
+    }
+
+    AnimationCompositionTracks& Tracks() noexcept {
+        return tracks_;
+    }
+
+    // Build가 성공한 뒤에만 부른다.
+    AnimationTimelineView& Timeline() const noexcept {
+        return *timeline_;
+    }
+
+    // Release 뒤에는 null이다.
+    AnimationCompositionCommands* Commands() const noexcept {
+        return commands_.Get();
+    }
+
+    // Release 뒤에는 Empty다.
+    AnimationCompositionStatus Status() noexcept;
+
+    // 문제가 있는 자리로 간다(13.14.9절). 세그먼트와 섹션은 고르고 첫째가 보이게 옮긴다. 줄은
+    // 보이게 넘긴다. 고칠 자리가 없으면 아무 일도 하지 않고, 나머지는 Asset Details를 보인다.
+    void ShowProblem(const AnimationCompositionProblem& problem) noexcept;
+
+    // 프레임마다 하는 일이다(시험이 바로 부른다): 길이와 상태와 클립 목록을 에셋에 맞춘다.
+    void Update() noexcept;
+
+    // 셸 self-test의 내용 검사다. 버려도 되는 프로젝트면 클립으로 채워 화면을 찍는다. 실패는
+    // Error 로그와 거짓이다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
+private:
+    Result<void> BuildTimeline(const AnimationCompositionWindowArgs& args) noexcept;
+    // 타임라인의 명령, 메뉴, 끌어 놓기다.
+    Result<void> BuildCommands(const AnimationCompositionWindowArgs& args) noexcept;
+    AnimationCompositionWorkspace MakeWorkspace(const ui::Platform& platform) noexcept;
+    // 에셋의 속성 화면과, 고른 섹션과 세그먼트의 속성 화면이다.
+    Result<void> BuildDetails(const AnimationCompositionWindowArgs& args) noexcept;
+    // 고른 것과 바뀐 값을 두 속성 화면에 맞춘다.
+    void UpdateDetails(bool isChanged) noexcept;
+    // 앞에 읽은 것과 다르면 참이다.
+    bool ReadSelectedItems() noexcept;
+    void ReleaseDetails() noexcept;
+    // 놓을 수 있는 클립만 보이는 에셋 선택기다.
+    Result<void> BuildClips() noexcept;
+    Result<void> BuildDocks() noexcept;
+    Result<void> RegisterTabs(ui::DockManager& area) noexcept;
+    Result<void> PlaceTabs(ui::DockManager& area) noexcept;
+
+    void StartWatching() noexcept;
+    Result<void> FillStatusMenu(ui::MenuBuilder& menu) noexcept;
+    bool HasNotice() const noexcept;
+    usize SegmentTotal() const noexcept;
+
+    // 클립의 문제면 그 클립을 쓰는 세그먼트 모두다.
+    Result<void> CollectProblemItems(const AnimationCompositionProblem& problem,
+                                     Array<ui::TrackItemId>& out) const noexcept;
+    void ShowTab(StringView tab) noexcept;
+
+    bool CanUseClip(AssetId clip) noexcept;
+    void OpenClip(AssetId clip) noexcept;
+    // Asset Browser에서 보인다.
+    void BrowseClip(AssetId clip) noexcept;
+    void Notify(const Text& title, const Text& detail, bool isFailure) noexcept;
+    Result<void> FillForSelfCheck() noexcept;
+
+    Allocator& allocator_;
+    SharedPtr<ui::TextShaper> shaper_;
+    AssetEditorWindow* window_ = nullptr;
+    ShellAssetBrowsing* browsing_ = nullptr;
+    AssetKindRegistry* kinds_ = nullptr;
+    EditorAssetSession* session_ = nullptr;
+    ObjectHandle composition_{};
+
+    // 트랙과 화면이 빌린다. 먼저 선언해 나중에 부순다.
+    AnimationCompositionEdits edits_;
+    AnimationCompositionTracks tracks_;
+    SharedPtr<AnimationTimelineView> timeline_;
+    SharedPtr<AnimationCompositionCommands> commands_;
+    SharedPtr<AnimationCompositionDropTarget> drops_;
+    // 두 속성 화면의 칸이다. 화면을 놓기 전에 비운다.
+    AnimationCells cells_;
+    SharedPtr<AnimationCompositionDetails> layout_;
+    SharedPtr<AnimationCompositionItemDetails> itemLayout_;
+    AssetDetailsContent details_{};
+    AssetDetailsContent itemDetails_{};
+    EditDocument* document_ = nullptr;
+    EditCommands* editCommands_ = nullptr;
+    // 고른 것의 속성 화면이 대상을 보이는지다.
+    bool showsItems_ = false;
+    SharedPtr<ui::Element> clips_;
+    AssetPickerRefresh refreshClips_{};
+    SharedPtr<ui::DockManager> docks_;
+
+    SharedPtr<ui::UiTimer> watch_;
+    // 툴바가 보이는 상태와, 그것을 마지막으로 견준 edits_의 번호다.
+    AnimationCompositionStatus shown_{};
+    uint64 watched_ = 0;
+    // 클립 목록을 마지막으로 거른 에셋 색인의 번호와 스켈레톤이다.
+    uint64 listedIndex_ = 0;
+    ObjectHandle listedSkeleton_{};
+    bool isReleased_ = false;
+};
+
+} // namespace rocks::editor

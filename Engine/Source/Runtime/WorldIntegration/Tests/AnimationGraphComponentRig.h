@@ -62,6 +62,8 @@ struct GraphSpec {
     bool moves = false;
     // 참이면 Speed를 Int로 선언하고 쓰지 않는다(에셋의 새 판이 타입을 바꾼 경우).
     bool speedIsInt = false;
+    // Speed의 기본값이다. speedIsInt면 쓰지 않는다.
+    float defaultSpeed = 0.0f;
     // 앞 클립 대신 BlendRig::NewBlend의 블렌드를 Speed로 재생한다.
     bool usesBlend = false;
     // 출력 바로 앞에 Inertialize 노드가 있다. 없으면 컴포넌트가 관성을 맡는다.
@@ -167,6 +169,10 @@ struct GraphRig : BlendRig {
         TableBuilder t(fixture.allocator);
         const AnimationValueRef speed = Parameter(
             t, N("Speed"), spec.speedIsInt ? AnimationValueType::Int : AnimationValueType::Float);
+        if (!spec.speedIsInt) {
+            t.tables.parameters.Last().defaultValue.x = spec.defaultSpeed;
+        }
+
         const AnimationValueRef flag = Parameter(t, N("Flag"), AnimationValueType::Bool);
         (void)Parameter(t, N("Count"), AnimationValueType::Int);
         t.tables.parameters.Last().defaultValue.intValue = DefaultCount;

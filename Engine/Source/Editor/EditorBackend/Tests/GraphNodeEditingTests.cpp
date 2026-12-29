@@ -385,6 +385,9 @@ TEST(GraphNodeEditing_ShowsNodes) {
     scene.WithProxy(3, [](GraphNodeObject& proxy) noexcept { CHECK(proxy.properties.IsEmpty()); });
 
     const ObjectHandle first = scene.editing->Targets()[0];
+    const Optional<editor::GraphNodePlace> place = scene.editing->FindPlace(first);
+    CHECK((place && *place == editor::GraphNodePlace{SampleMain, EditNodeB}));
+    CHECK(!scene.editing->FindPlace(scene.object));
     REQUIRE(scene.editing->Show(SampleMain, nodes));
     CHECK(scene.editing->Targets()[0] == first);
     CHECK(scene.editing->Document().Contains(first));
@@ -392,6 +395,7 @@ TEST(GraphNodeEditing_ShowsNodes) {
 
     REQUIRE(scene.editing->Show(SampleMain, {}));
     CHECK(scene.editing->Targets().IsEmpty() && !scene.editing->Document().Contains(first));
+    CHECK(!scene.editing->FindPlace(first));
     // 옛 객체를 바로 회수해 struct 형의 등록을 놓는다.
     ObjectRegistry& objects = scene.editing->Document().History().Registry();
     CHECK(!objects.Resolve<GraphNodeObject>(objects.OwnerAccess(), first));

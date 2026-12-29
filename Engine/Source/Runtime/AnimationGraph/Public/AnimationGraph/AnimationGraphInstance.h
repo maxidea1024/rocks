@@ -97,6 +97,9 @@ public:
     // 유한하다.
     Result<void> SetParameter(Name path, AnimationValueType type,
                               AnimationValueSlot value) noexcept;
+    // 다음 갱신부터 파라미터 하나를 그래프가 선언한 기본값으로 되돌린다. 오류는 SetParameter와
+    // 같다.
+    Result<void> ResetParameter(Name path, AnimationValueType type) noexcept;
     // 지금 도는 그래프의 파라미터다. 오류: 없음 NotFound, 타입이 다름 TypeMismatch.
     Result<AnimationParameterState> Parameter(Name path, AnimationValueType type) const noexcept;
 
@@ -342,6 +345,9 @@ private:
     // unit이 nullptr이면 NotFound다.
     Result<ParameterPlace> FindParameter(AnimationGraphUnit* unit, Name name,
                                          AnimationValueType type) const noexcept;
+    // value가 nullptr이면 기본값이다. 오류는 SetParameter와 같다.
+    Result<void> WriteParameter(Name path, AnimationValueType type,
+                                const AnimationValueSlot* value) noexcept;
     // 단위가 totals만큼 있어도 끼우기와 갱신이 할당하지 않게 한다. 오류: 할당 실패.
     Result<void> ReserveUnits(const AnimationUnitTotals& totals) noexcept;
     // units_를 다시 만든다.

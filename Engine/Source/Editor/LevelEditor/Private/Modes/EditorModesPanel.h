@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Selection/LevelDeletion.h"
 #include "LevelEditCommands.h"
 
 #include <Core/Memory/SharedPtr.h>
@@ -89,6 +90,7 @@ private:
 
     PanelContext context_;
     Args args_;
+    LevelDeletion deletion_;
     // 활성 모드의 화면이거나 글을 담은 틀이다.
     SharedPtr<ui::Element> content_;
     SharedPtr<ui::TextLabel> message_;

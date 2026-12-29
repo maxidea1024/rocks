@@ -108,19 +108,19 @@ struct ToolsEnv {
 
     Array<uint8> ClipAsset(Guid clip) noexcept {
         AnimationClipNodeProperties properties;
-        properties.clip = clip;
+        properties.clip = {clip};
         return Save(properties);
     }
 
     Array<uint8> BlendAsset(Guid blend) noexcept {
         AnimationBlendNodeProperties properties;
-        properties.blend = blend;
+        properties.blend = {blend};
         return Save(properties);
     }
 
     Array<uint8> CurveAsset(Guid curve) noexcept {
         AnimationCurveProperties properties;
-        properties.curve = curve;
+        properties.curve = {curve};
         return Save(properties);
     }
 

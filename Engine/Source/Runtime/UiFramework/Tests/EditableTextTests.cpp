@@ -20,6 +20,7 @@
 #include <UiFramework/Window/WindowTitleBar.h>
 
 #include "TextContextTestSupport.h"
+#include "TextInputTestSupport.h"
 
 // Element 층 편집 텍스트 시험이다(Docs/Design/UiToolkit 21.2절 — UE SEditableText). Widget·객체
 // 등록부 없이 Element가 글자·이력·사건을 스스로 드는지 본다: 사용자 편집만 onTextChanged, 프로그램
@@ -1473,50 +1474,6 @@ TEST(UiFramework_EditableTextFocusSelectAllDoesNotScroll) {
     CHECK(editor.ScrollOffset() == 0);
 }
 
-namespace {
-
-// 플랫폼처럼 Deactivate가 만들던 글자를 확정하는 시험 텍스트 입력 서비스다(19.2절).
-class CompletingTextInput final : public TextInputService {
-public:
-    void Activate(TextInputContext& context) noexcept override {
-        active = &context;
-        ++activations;
-    }
-
-    void Deactivate(TextInputContext& context) noexcept override {
-        if (active == &context && context.IsComposing()) {
-            context.EndComposition();
-        }
-
-        active = active == &context ? nullptr : active;
-        ++deactivations;
-    }
-
-    void CancelComposition(TextInputContext&) noexcept override {
-        ++cancels;
-    }
-
-    void NotifyLayoutChanged(TextInputContext&) noexcept override {
-    }
-
-    void Process(uint32) noexcept override {
-        ++processed;
-        if (commitOnProcess && active) {
-            active->EndComposition();
-        }
-    }
-
-    TextInputContext* active = nullptr;
-    // 켜면 기록을 처리할 때 만들던 글자를 확정한다.
-    bool commitOnProcess = false;
-    uint32 activations = 0;
-    uint32 deactivations = 0;
-    uint32 cancels = 0;
-    uint32 processed = 0;
-};
-
-} // namespace
-
 TEST(UiFramework_EditableTextPressCommitsCompositionAndDrawsDottedUnderline) {
     SystemAllocator allocator;
     EditBench bench(allocator);
@@ -1574,6 +1531,57 @@ TEST(UiFramework_EditableTextPressCommitsCompositionAndDrawsDottedUnderline) {
     CHECK(bench.changes.Size() == 1);
     Press(editor, input::Key::Z, {.control = true});
     CHECK(editor.GetText() == "ab");
+    app.Shutdown();
+}
+
+// 화면이 부르는 조합 확정과 잠시 IME 끄기다(22.12절). 확정은 글자, 초점, IME를 남긴다. 끄면
+// 조합을 버리고 글자와 키는 그대로다.
+TEST(UiFramework_EditableTextCommitCompositionAndInputMethodSwitch) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    EditableText& editor = *bench.editor;
+    REQUIRE(editor.Initialize("ab", EditFontSize));
+    auto service = SharedPtr<CompletingTextInput>::TryMake(allocator);
+    REQUIRE(service);
+    Application app(allocator);
+    REQUIRE(app.SetTextInputService(service.Value()));
+    app.SetRoot(bench.editor);
+    REQUIRE(app.PrepareLayout(Geometry::Root({400, 40}, {}), 1));
+    REQUIRE(app.SetFocus(EditUser, bench.editor));
+    REQUIRE(service.Value()->active == &editor && editor.AllowsInputMethod());
+    // 조합 중이 아니면 하는 일이 없다.
+    editor.CommitComposition();
+    CHECK(service.Value()->deactivations == 0 && bench.changes.Size() == 0);
+
+    const auto compose = [&editor](uint32 at) noexcept {
+        const char16_t text[] = {u'x'};
+        editor.MoveCaret(at, false);
+        editor.BeginComposition();
+        editor.SetText(at, 0, text);
+        editor.UpdateCompositionRange(at, 1);
+    };
+    compose(2);
+    REQUIRE(editor.IsComposing() && editor.GetText() == "ab");
+    editor.CommitComposition();
+    CHECK(!editor.IsComposing() && editor.GetText() == "abx" && bench.changes.Size() == 1);
+    CHECK(app.GetFocus(EditUser) == bench.editor && service.Value()->active == &editor);
+
+    compose(3);
+    REQUIRE(editor.IsComposing());
+    const uint32 activations = service.Value()->activations;
+    editor.SetInputMethodAllowed(false);
+    CHECK(!editor.IsComposing() && editor.GetText() == "abx" && !editor.AllowsInputMethod());
+    CHECK(service.Value()->cancels == 1 && !editor.IsReadOnly());
+    // 서비스는 Activate에서 허용을 다시 읽는다. 같은 값이면 부르지 않는다.
+    CHECK(service.Value()->activations == activations + 1);
+    editor.SetInputMethodAllowed(false);
+    CHECK(service.Value()->activations == activations + 1);
+    editor.SetInputMethodAllowed(true);
+    CHECK(editor.AllowsInputMethod() && service.Value()->activations == activations + 2);
+    // 읽기 전용은 따로다.
+    editor.SetReadOnly(true);
+    CHECK(!editor.AllowsInputMethod());
     app.Shutdown();
 }
 
@@ -2073,6 +2081,39 @@ TEST(UiFramework_EditableTextKeyPreviewRunsFirst) {
     Press(editor, input::Key::Left);
     Press(editor, input::Key::Delete);
     CHECK(editor.GetText() == "a" && previewed == 4);
+}
+
+// 확정을 받지 않은 쪽은 Escape가 돌아갈 글을 정한다. 정하지 않으면 Enter로 친 글에 머문다.
+TEST(UiFramework_EditableTextSetRevertTextAfterRejectedEnter) {
+    SystemAllocator allocator;
+    EditBench bench(allocator);
+    REQUIRE(MakeEditor(allocator, bench));
+    auto& editor = *bench.editor;
+    REQUIRE(editor.Initialize("ab", EditFontSize));
+    editor.SetRevertTextOnEscape(true);
+    // 초점이 없으면 하는 일이 없다.
+    editor.SetRevertText("zz");
+    editor.OnFocusReceived(EditUser);
+    bool rejects = false;
+    editor.SetOnTextCommitted(Delegate<void(StringView, TextCommitReason)>::CreateLambda(
+        [&](StringView, TextCommitReason reason) noexcept {
+            if (rejects && reason == TextCommitReason::Enter) {
+                editor.SetRevertText("ab");
+            }
+        }));
+    Press(editor, input::Key::Backspace);
+    REQUIRE(editor.GetText() == "a");
+    Press(editor, input::Key::Escape);
+    CHECK(editor.GetText() == "ab");
+    Press(editor, input::Key::Backspace);
+    Press(editor, input::Key::Enter);
+    Press(editor, input::Key::Escape);
+    CHECK(editor.GetText() == "a");
+    rejects = true;
+    Press(editor, input::Key::Enter);
+    CHECK(editor.GetText() == "a");
+    Press(editor, input::Key::Escape);
+    CHECK(editor.GetText() == "ab");
 }
 
 // 오류 reporter 주입: 내장 표지 대신 reporter에 알리고, 빈 포인터로 돌리면 지금 오류로 표지를 다시

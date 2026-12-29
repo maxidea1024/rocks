@@ -10,6 +10,7 @@
 - **파일:** `package.json`(manifest), `package-lock.json`(의존 고정 — 판마다 integrity hash), `tsconfig.json`, `src/extension.ts`(활성화·클라이언트·명령), `src/serverLocation.ts`(서버 찾기 — 12.3절), `language-configuration.json`, `syntaxes/sparks.tmLanguage.json`, `README.md`(설치·사용 — 한국어 문서). 구현에서 나눈 소스(`serverController`·`serverSlots`)와 `.vscode/launch.json`은 12.6절. 빌드 결과 `out/`과 `node_modules/`는 저장소 `.gitignore`가 뺀다.
 - **의존(정확한 판, 범위 없음):** `vscode-languageclient` 11.0.0(MIT — LSP 클라이언트: JSON-RPC·capabilities·진단·의미 강조·자동완성·빠른 수정 공급자를 VS Code API에 잇는다, 직접 구현은 그 전부를 다시 만든다 — 외부 라이브러리 원칙), 개발 의존 `typescript` 6.0.3·`@types/vscode` 1.91.0(= `engines.vscode` 하한 `^1.91.0` — languageclient 11의 요구)·`@types/node` 20.19.43(VS Code 1.91의 Node 20). 전이 의존은 lock 파일이 고정한다. 판은 공개 뒤 2주 넘은 것을 고른다.
 - **빌드:** `npm ci` → `npm run compile`(`tsc -p .` → `out/`). Rocks 빌드(`Rocks.proj`)와 CI에는 넣지 않는다 — node는 Rocks 필수 도구가 아니고(Setup이 설치하지 않는다) 확장은 개발용이다(T14 — 배포·마켓 등록 없음). 설치는 VS Code `Developer: Install Extension from Location...`에 이 폴더를 주거나 확장 개발 창(F5 — `.vscode/launch.json`)으로 띄운다.
+- **시험:** `npm test`는 `src/test`의 시험을 node의 시험 실행기로 돌린다. `vscode`를 쓰지 않는 소스(레벨 스크립트 요청 넘기기)만 본다. 빌드와 같이 CI에는 넣지 않는다.
 
 ### 12.2 manifest
 

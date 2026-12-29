@@ -1,3 +1,4 @@
+#include "GraphPinValueRead.h"
 #include "GraphViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -78,98 +79,6 @@ Result<void> AddLoose(Array<LoosePin>& pins, Name key, bool connected,
     }
 
     return pins.TryPushBack(LoosePin{key, connected, retained});
-}
-
-// 값의 kind가 쓰는 성분이 모두 유한한지다.
-// 해석한 값을 보일 수 있는지다(유한 성분, Enum은 서술 항목에 있는 값 — 아니면 망가진 값).
-bool ContentPinValueValid(const nodegraph::GraphPinValue& value,
-                          const nodegraph::GraphPinValueInfo& info) noexcept {
-    const uint32 count = nodegraph::GraphPinValueComponentCount(value.kind);
-    for (uint32 index = 0; index < count; ++index) {
-        if (!math::IsFinite(value.components[index])) {
-            return false;
-        }
-    }
-
-    if (value.kind != nodegraph::GraphPinValueKind::Enum) {
-        return true;
-    }
-
-    for (const nodegraph::GraphPinEnumEntry& entry : info.enumEntries) {
-        if (entry.value == value.enumValue) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// 입력 핀의 저장 값 Record다(없으면 null).
-const nodegraph::PropertyRecord* FindStoredValue(const nodegraph::GraphNode& node,
-                                                 Name pin) noexcept {
-    const nodegraph::PinValueEntry* entry = nodegraph::FindInputDefault(node, pin);
-    return entry != nullptr ? &entry->value : nullptr;
-}
-
-// 입력 핀 하나의 값 편집기 내용을 채운다(11.4.7절 GD-V51·GD-V52). descriptor가 null이면 고아 핀이다
-// (type은 lastType). stored가 null이면 저장 값이 없다. 서술 실패는 kind None과 error, 해석 실패는
-// corrupt와 기본값이다 — 오류로 올리는 것은 할당 실패뿐이다.
-Result<void> FillPinValue(const GraphNodeContentInput& input, const nodegraph::GraphSchema& schema,
-                          Allocator& allocator, const nodegraph::PinDescriptor* descriptor,
-                          Name key, nodegraph::PinTypeId type,
-                          const nodegraph::PropertyRecord* stored, bool editable,
-                          GraphNodePinValue& out) noexcept {
-    nodegraph::GraphPinValueQuery query;
-    query.view = &input.view;
-    query.graph = input.graph.id;
-    query.node = &input.node;
-    query.pin = key;
-    query.descriptor = descriptor;
-    query.type = type;
-    query.allocator = &allocator;
-
-    nodegraph::GraphPinValueInfo info;
-    if (auto described = schema.DescribePinValue(query, info); !described) {
-        if (described.Error() == ErrorCode::OutOfMemory) {
-            return described;
-        }
-
-        out.error = described.Error();
-        return Result<void>::Success();
-    }
-
-    if (info.kind == nodegraph::GraphPinValueKind::None) {
-        return Result<void>::Success();
-    }
-
-    nodegraph::GraphPinValue value = info.defaultValue;
-    if (stored != nullptr) {
-        nodegraph::GraphPinValue decoded;
-        decoded.kind = info.kind;
-        auto read = schema.DecodePinValue(query, stored->bytes.View(), decoded);
-        if (!read && read.Error() == ErrorCode::OutOfMemory) {
-            return read;
-        }
-
-        if (read && decoded.kind == info.kind && ContentPinValueValid(decoded, info)) {
-            value = decoded;
-        } else {
-            out.corrupt = true;
-            out.error = read ? ErrorCode::CorruptData : read.Error();
-        }
-    }
-
-    // 글은 Text가 쥔다(Decode의 StringView는 저장 byte를 빌린다 — 이 호출 동안만 유효).
-    if (info.kind == nodegraph::GraphPinValueKind::Text) {
-        out.text = Text::FromValue(value.text);
-    }
-
-    value.text = StringView();
-    out.info = info;
-    out.value = value;
-    out.stored = stored != nullptr;
-    out.editable = editable;
-    return Result<void>::Success();
 }
 
 // 키 순(Name 원문 정규 순서 — GraphNameOrder)으로 정렬한다(작은 목록 삽입 정렬).
@@ -273,9 +182,9 @@ Result<void> AppendLoose(const GraphNodeContentInput& input, const nodegraph::Pi
         if (schema != nullptr && !pin.connected && pin.retained != nullptr &&
             !pin.retained->value.bytes.IsEmpty()) {
             // 고아 입력 핀의 저장 값은 lastType 서술로 읽기 전용 편집기에 보인다(GD-V52).
-            if (auto filled =
-                    FillPinValue(input, *schema, allocator, nullptr, pin.key,
-                                 pin.retained->lastType, &pin.retained->value, false, row.value);
+            if (auto filled = FillGraphPinValue({input.view, input.graph.id, input.node}, *schema,
+                                                allocator, nullptr, pin.key, pin.retained->lastType,
+                                                &pin.retained->value, false, row.value);
                 !filled) {
                 return filled;
             }
@@ -360,6 +269,8 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
     out.marked = input.markSeverity != nodegraph::GraphDiagnosticSeverity::Info;
     out.markSeverity = input.markSeverity;
     out.markMessage = out.marked ? Text::FromValue(input.markMessage) : Text();
+    out.nestedIssueCount = input.nestedIssueCount;
+    out.nestedIssueSeverity = input.nestedIssueSeverity;
 
     auto typeText = NameText(names, node.type);
     if (!typeText) {
@@ -473,8 +384,9 @@ Result<void> BuildGraphNodeContent(Allocator& allocator, const GraphNodeContentI
                 pin.valuePolicy != nodegraph::PinValuePolicy::Hidden) {
                 const bool editable =
                     pin.valuePolicy == nodegraph::PinValuePolicy::Editable && !input.readOnly;
-                if (auto filled = FillPinValue(input, *schema, allocator, &pin, pin.key, pin.type,
-                                               FindStoredValue(node, pin.key), editable, row.value);
+                if (auto filled = FillGraphPinValue(
+                        {input.view, input.graph.id, input.node}, *schema, allocator, &pin, pin.key,
+                        pin.type, FindStoredGraphPinValue(node, pin.key), editable, row.value);
                     !filled) {
                     return filled;
                 }

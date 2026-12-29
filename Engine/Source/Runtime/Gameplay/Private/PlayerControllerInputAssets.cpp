@@ -21,16 +21,12 @@ Result<void> PlayerController::AddInputContext(AssetManager& assets, AssetLease&
         return collected;
     }
 
+    // 대표 에셋의 컨텍스트 id는 AssetId다(InputContext::EffectiveId).
     const AssetId asset = context.Asset();
-    const Guid contextId = bundle.id;
     const usize held = FindInputAsset(asset);
     if (held < inputAssets_.Size()) {
         // 같은 에셋: AddContext의 같은 id 규칙을 따른다. 쥔 lease는 받은 새 lease로 바꾼다(옛
         // lease가 회수됐어도 다시 넣으면 살아난다 — 같은 에셋이라 상주는 그대로다).
-        if (inputAssets_[held].context != contextId) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
         if (auto added = actionInput_.AddContext(Move(bundle), priority, options); !added) {
             return added;
         }
@@ -39,8 +35,8 @@ Result<void> PlayerController::AddInputContext(AssetManager& assets, AssetLease&
         return Result<void>::Success();
     }
 
-    // 한 컨텍스트 id는 한 원천이다(다른 에셋·직접 넣은 bundle).
-    if (actionInput_.HasContext(contextId)) {
+    // 한 컨텍스트 id는 한 소스다(ActionInput에 직접 넣은 bundle이 이미 쓰는 id면 거부한다).
+    if (actionInput_.HasContext(asset.value)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -52,7 +48,7 @@ Result<void> PlayerController::AddInputContext(AssetManager& assets, AssetLease&
         return added;
     }
 
-    AppliedInputAsset entry{asset, contextId, actionInput_.ContextSerial(contextId), Move(context)};
+    AppliedInputAsset entry{asset, actionInput_.ContextSerial(asset.value), Move(context)};
     // 칸을 먼저 확보했으므로 실패하지 않는다.
     (void)inputAssets_.TryPushBack(Move(entry));
     return Result<void>::Success();
@@ -66,8 +62,7 @@ Result<void> PlayerController::RemoveInputContext(AssetId asset,
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    const Guid contextId = inputAssets_[held].context;
-    if (auto removed = actionInput_.RemoveContext(contextId, options); !removed) {
+    if (auto removed = actionInput_.RemoveContext(asset.value, options); !removed) {
         return removed;
     }
 
@@ -92,10 +87,6 @@ Result<void> PlayerController::RefreshInputContext(AssetManager& assets, AssetId
         return collected;
     }
 
-    if (bundle.id != inputAssets_[held].context) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
     return actionInput_.UpdateContext(Move(bundle), forceImmediately);
 }
 
@@ -105,7 +96,7 @@ bool PlayerController::HasInputContext(AssetId asset) const noexcept {
 }
 
 bool PlayerController::IsInputAssetLive(const AppliedInputAsset& entry) const noexcept {
-    return actionInput_.ContextSerial(entry.context) == entry.serial;
+    return actionInput_.ContextSerial(entry.asset.value) == entry.serial;
 }
 
 usize PlayerController::FindInputAsset(AssetId asset) const noexcept {
@@ -129,10 +120,10 @@ void PlayerController::ReleaseRemovedInputAssets() noexcept {
 
 void PlayerController::ReleaseInputAssets() noexcept {
     for (const AppliedInputAsset& entry : inputAssets_) {
-        // 등록 횟수를 세는 컨텍스트는 한 번에 한 횟수씩 빠진다. 끝난 칸(다른 원천의 같은 id)은
+        // 등록 횟수를 세는 컨텍스트는 한 번에 한 횟수씩 빠진다. 끝난 칸(다른 소스의 같은 id)은
         // 건드리지 않는다.
         while (IsInputAssetLive(entry)) {
-            if (!actionInput_.RemoveContext(entry.context)) {
+            if (!actionInput_.RemoveContext(entry.asset.value)) {
                 break;
             }
         }

@@ -14,10 +14,10 @@
 #include <World/Actor.generated.h>
 
 // PlayerController 에셋 컨텍스트 시험이다(Docs/Design/InputActions 5.4절 — IA6b): 쥐기와 전달, 같은
-// 에셋 다시 넣기(lease를 가져가 놓음), 다른 원천의 같은 id 거부, 등록 횟수 0에서 놓기, 데이터 변경
-// 다시 모으기·id 변경·회수 lease, 평가기에서 직접 뺀 컨텍스트와 빼고 다시 넣은 같은 id(세대) 정리,
-// EndPlay 해제, World 전체 다시 모으기.
-// 에셋 장면(AssetManager)은 엔진보다 먼저 만들어 나중에 없앤다(엔진 종료가 lease를 놓는다).
+// 에셋 다시 넣기(lease를 가져가 놓음), 코드 bundle의 같은 id 거부, 등록 횟수 0에서 놓기, 데이터
+// 변경 다시 모으기·적힌 id 무시·회수 lease, 평가기에서 직접 뺀 컨텍스트와 빼고 다시 넣은 같은
+// id(세대) 정리, EndPlay 해제, World 전체 다시 모으기. 에셋 장면(AssetManager)은 엔진보다 먼저
+// 만들어 나중에 없앤다(엔진 종료가 lease를 놓는다).
 namespace rocks::test {
 ModuleLoader& ProcessModules() noexcept;
 } // namespace rocks::test
@@ -32,10 +32,7 @@ constexpr uint64 JumpPackage = 1;
 constexpr uint64 ContextPackage = 2;
 constexpr uint64 TwinPackage = 3;
 constexpr uint64 CountedPackage = 4;
-constexpr uint64 JumpLow = 10;
-constexpr uint64 ContextLow = 20;
-constexpr uint64 CountedLow = 21;
-constexpr uint64 CodeContextLow = 22;
+constexpr uint64 CopiedLow = 20;
 constexpr int32 RaisedPriority = 5;
 
 struct Fixture {
@@ -107,30 +104,36 @@ struct Fixture {
     UniquePtr<Engine> engine;
 };
 
-// 점프 액션(SpaceBar)과 그것을 쓰는 컨텍스트, 같은 id의 다른 컨텍스트, 등록 횟수를 세는 컨텍스트를
-// 만든다.
+// 점프 액션(SpaceBar)과 그것을 쓰는 컨텍스트, 그 컨텍스트를 복제한 것처럼 같은 id가 적힌 다른
+// 컨텍스트, 등록 횟수를 세는 컨텍스트를 만든다.
 bool BuildScene(InputAssetScene& scene) noexcept {
-    const ObjectHandle jump =
-        scene.AddAction(JumpPackage, Id(JumpLow), input::InputValueType::Boolean);
-    const ObjectHandle context = scene.AddContext(ContextPackage, Id(ContextLow));
-    const ObjectHandle twin = scene.AddContext(TwinPackage, Id(ContextLow));
-    const ObjectHandle counted = scene.AddContext(CountedPackage, Id(CountedLow));
+    const ObjectHandle jump = scene.AddAction(JumpPackage, input::InputValueType::Boolean);
+    const ObjectHandle context = scene.AddContext(ContextPackage);
+    const ObjectHandle twin = scene.AddContext(TwinPackage);
+    const ObjectHandle counted = scene.AddContext(CountedPackage);
     if (jump.IsNull() || context.IsNull() || twin.IsNull() || counted.IsNull()) {
         return false;
     }
 
     input::InputContext* countedValue =
         asset_test::Pointer<input::InputContext>(scene.Source(), counted);
-    if (countedValue == nullptr) {
+    input::InputContext* contextValue =
+        asset_test::Pointer<input::InputContext>(scene.Source(), context);
+    input::InputContext* twinValue = asset_test::Pointer<input::InputContext>(scene.Source(), twin);
+    if (countedValue == nullptr || contextValue == nullptr || twinValue == nullptr) {
         return false;
     }
+
+    contextValue->id = Id(CopiedLow);
+    twinValue->id = Id(CopiedLow);
 
     countedValue->data.registrationTracking =
         input::ContextRegistrationTracking::CountRegistrations;
     return scene.LinkAction(context, jump) && scene.LinkAction(twin, jump) &&
-           scene.LinkAction(counted, jump) && scene.AddBinding(context, Id(JumpLow), "SpaceBar") &&
-           scene.AddBinding(twin, Id(JumpLow), "SpaceBar") &&
-           scene.AddBinding(counted, Id(JumpLow), "SpaceBar");
+           scene.LinkAction(counted, jump) &&
+           scene.AddBinding(context, AssetGuid(JumpPackage), "SpaceBar") &&
+           scene.AddBinding(twin, AssetGuid(JumpPackage), "SpaceBar") &&
+           scene.AddBinding(counted, AssetGuid(JumpPackage), "SpaceBar");
 }
 
 // 로드한 컨텍스트 에셋을 고친다(에셋 Registry 쓰기).
@@ -164,7 +167,7 @@ bool BindJump(Fixture& fixture, uint32 index, Allocator& allocator, uint32& jump
 
     auto bound = fixture.WithController(index, [&](PlayerController& value) noexcept {
         return value.ActionBindings()
-            .BindAction(Id(JumpLow), input::ActionEvent::Started, Move(callback.Value()))
+            .BindAction(AssetGuid(JumpPackage), input::ActionEvent::Started, Move(callback.Value()))
             .IsOk();
     });
     return bound && bound.Value();
@@ -186,7 +189,7 @@ bool Tap(Fixture& fixture, input::InputState& keyboard, input::Key key) noexcept
 } // namespace
 
 // 넣으면 lease를 쥐고 평가기가 그 바인딩을 전달한다. 같은 에셋을 다시 넣으면 받은 lease를 가져가
-// 놓고(쥔 것은 처음 lease 하나) 우선순위만 바뀐다. 다른 원천이 같은 id를 넣었으면
+// 놓고(쥔 것은 처음 lease 하나) 우선순위만 바뀐다. 코드로 넣은 bundle이 같은 id를 쓰면
 // InvalidArgument이고 lease는 그대로다. 대표 에셋이 InputContext가 아니면 TypeMismatch다.
 TEST(PlayerControllerInputAssets_AddHoldsLeaseAndRejectsOtherSources) {
     SystemAllocator allocator;
@@ -222,12 +225,15 @@ TEST(PlayerControllerInputAssets_AddHoldsLeaseAndRejectsOtherSources) {
             // 같은 에셋 다시 넣기: 성공하고 받은 lease를 가져간다.
             const bool againAdded =
                 value.AddInputContext(*scene.manager, Move(again.Value()), RaisedPriority).IsOk();
-            // 같은 id의 다른 에셋은 거부한다.
-            CHECK(value.AddInputContext(*scene.manager, Move(twin.Value()), 0).Error() ==
-                  ErrorCode::InvalidArgument);
-            CHECK(twin.Value().IsValid());
-            CHECK(!value.HasInputContext(asset_test::FixedId(TwinPackage)));
-            return firstAdded && againAdded;
+            // 같은 id가 적힌 다른 에셋은 다른 컨텍스트다(실효 id는 AssetId). 하나를 빼도 다른
+            // 하나는 남는다.
+            const AssetId twinAsset = asset_test::FixedId(TwinPackage);
+            const bool twinAdded =
+                value.AddInputContext(*scene.manager, Move(twin.Value()), 0).IsOk();
+            CHECK(value.HasInputContext(twinAsset) && value.HasInputContext(contextAsset));
+            CHECK(value.RemoveInputContext(twinAsset).IsOk());
+            CHECK(!value.HasInputContext(twinAsset) && value.HasInputContext(contextAsset));
+            return firstAdded && againAdded && twinAdded;
         });
         REQUIRE(added && added.Value());
         CHECK(!first.Value().IsValid() && !again.Value().IsValid());
@@ -244,7 +250,7 @@ TEST(PlayerControllerInputAssets_AddHoldsLeaseAndRejectsOtherSources) {
         REQUIRE(counted);
         auto rejected = fixture.WithController(0, [&](PlayerController& value) noexcept {
             input::InputContextBundle code(allocator);
-            code.id = Id(CountedLow);
+            code.id = AssetGuid(CountedPackage);
             CHECK(value.ActionInput().AddContext(Move(code), 0).IsOk());
             return value.AddInputContext(*scene.manager, Move(counted.Value()), 0).Error();
         });
@@ -323,28 +329,29 @@ TEST(PlayerControllerInputAssets_RemoveAndDirectRemovalRelease) {
             return false;
         }
 
-        if (!value.ActionInput().RemoveContext(Id(ContextLow))) {
+        if (!value.ActionInput().RemoveContext(AssetGuid(ContextPackage))) {
             return false;
         }
 
         input::InputContextBundle code(allocator);
-        code.id = Id(ContextLow);
+        code.id = AssetGuid(ContextPackage);
         if (!value.ActionInput().AddContext(Move(code), 0)) {
             return false;
         }
 
         const bool stale = !value.HasInputContext(contextAsset);
         const bool notFound = value.RemoveInputContext(contextAsset).Error() == ErrorCode::NotFound;
-        return stale && notFound && value.ActionInput().HasContext(Id(ContextLow));
+        return stale && notFound && value.ActionInput().HasContext(AssetGuid(ContextPackage));
     });
     REQUIRE(replaced);
     CHECK(replaced.Value());
     CHECK(scene.LeasesAfterPump(ContextPackage) == 0);
 }
 
-// 에셋 데이터를 고친 뒤 Refresh가 평가기 사본을 바꾼다(SpaceBar → Enter). id를 바꾼 데이터는
-// InvalidArgument이고 사본은 그대로다. 회수된 lease는 StaleHandle이다. World 전체 Refresh는 그
-// 에셋을 쥔 플레이어만 다시 모으고, 쥔 플레이어가 없으면 성공한다.
+// 에셋 데이터를 고친 뒤 Refresh가 평가기 사본을 바꾼다(SpaceBar → Enter). 적힌 id를 바꿔도 같은
+// 컨텍스트이고, 검증에 걸리는 데이터는 InvalidArgument이며 사본은 그대로다. 회수된 lease는
+// StaleHandle이다. World 전체 Refresh는 그 에셋을 쥔 플레이어만 다시 모으고, 쥔 플레이어가 없으면
+// 성공한다.
 TEST(PlayerControllerInputAssets_RefreshAndWorldRefresh) {
     SystemAllocator allocator;
     asset_test::AssetEnv env;
@@ -401,32 +408,38 @@ TEST(PlayerControllerInputAssets_RefreshAndWorldRefresh) {
     REQUIRE(other);
     CHECK(!other.Value());
 
-    // id를 바꾼 데이터는 거부하고 사본은 그대로(Enter)다.
+    // 적힌 id를 바꿔도 같은 컨텍스트다(실효 id는 AssetId). 다시 모으기와 다시 넣기가 된다.
     REQUIRE(EditLoadedContext(scene, edit.Value(), [](input::InputContext& context) noexcept {
-        context.id = Id(CodeContextLow);
+        context.id = Guid{};
+        (void)context.data.bindings[0].key.TryAssign("SpaceBar");
     }));
-    auto changed = fixture.WithController(0, [&](PlayerController& value) noexcept {
-        return value.RefreshInputContext(*scene.manager, contextAsset).Error();
-    });
-    REQUIRE(changed);
-    CHECK(changed.Value() == ErrorCode::InvalidArgument);
-    CHECK(gameplay->RefreshInputContext(fixture.Current(), *scene.manager, contextAsset).Error() ==
-          ErrorCode::InvalidArgument);
-    REQUIRE(Tap(fixture, keyboard, input::Key::Enter));
+    REQUIRE(gameplay->RefreshInputContext(fixture.Current(), *scene.manager, contextAsset, true));
+    REQUIRE(Tap(fixture, keyboard, input::Key::Space));
     CHECK(jumps == 3);
-    // 같은 에셋을 바뀐 id로 다시 넣는 것도 거부하고 받은 lease는 호출자 것 그대로다.
     auto readd = scene.Load(ContextPackage);
     REQUIRE(readd);
     auto readded = fixture.WithController(0, [&](PlayerController& value) noexcept {
-        return value.AddInputContext(*scene.manager, Move(readd.Value()), 0).Error();
+        return value.AddInputContext(*scene.manager, Move(readd.Value()), 0).IsOk();
     });
     REQUIRE(readded);
-    CHECK(readded.Value() == ErrorCode::InvalidArgument);
-    CHECK(readd.Value().IsValid());
-    readd.Value() = AssetLease();
+    CHECK(readded.Value());
+    CHECK(!readd.Value().IsValid());
+    // 넣은 뒤 빈 프레임 하나(다시 만들 때 눌린 키는 놓을 때까지 무시한다).
+    REQUIRE(fixture.engine->RunFrame());
+
+    // 검증에 걸리는 데이터는 거부하고 사본은 그대로(SpaceBar)다.
     REQUIRE(EditLoadedContext(scene, edit.Value(), [](input::InputContext& context) noexcept {
-        context.id = Id(ContextLow);
+        context.data.bindings[0].action = Id(CopiedLow);
     }));
+    auto broken = fixture.WithController(0, [&](PlayerController& value) noexcept {
+        return value.RefreshInputContext(*scene.manager, contextAsset).Error();
+    });
+    REQUIRE(broken);
+    CHECK(broken.Value() == ErrorCode::InvalidArgument);
+    CHECK(gameplay->RefreshInputContext(fixture.Current(), *scene.manager, contextAsset).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(Tap(fixture, keyboard, input::Key::Space));
+    CHECK(jumps == 4);
 
     // 회수된 lease: scope로 받은 lease를 넣고 scope를 Revoke한다.
     auto scope = scene.manager->CreateScope();
@@ -487,8 +500,8 @@ TEST(PlayerControllerInputAssets_EndPlayReleasesEverything) {
 
             // plain 칸을 끝낸다: 빼고 같은 id를 코드 bundle로 넣는다.
             input::InputContextBundle code(allocator);
-            code.id = Id(ContextLow);
-            return value.ActionInput().RemoveContext(Id(ContextLow)).IsOk() &&
+            code.id = AssetGuid(ContextPackage);
+            return value.ActionInput().RemoveContext(AssetGuid(ContextPackage)).IsOk() &&
                    value.ActionInput().AddContext(Move(code), 0).IsOk() &&
                    value.HasInputContext(asset_test::FixedId(CountedPackage)) &&
                    !value.HasInputContext(asset_test::FixedId(ContextPackage));
@@ -500,8 +513,8 @@ TEST(PlayerControllerInputAssets_EndPlayReleasesEverything) {
         CHECK(scene.LeasesAfterPump(ContextPackage) == 0);
         CHECK(scene.LeasesAfterPump(CountedPackage) == 1);
         auto code = fixture.WithController(0, [](PlayerController& value) noexcept {
-            return value.ActionInput().HasContext(Id(ContextLow)) &&
-                   value.ActionInput().HasContext(Id(CountedLow));
+            return value.ActionInput().HasContext(AssetGuid(ContextPackage)) &&
+                   value.ActionInput().HasContext(AssetGuid(CountedPackage));
         });
         REQUIRE(code);
         CHECK(code.Value());

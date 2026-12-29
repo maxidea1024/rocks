@@ -30,6 +30,11 @@ public:
     // out을 덮어쓴다. 오류: 할당 실패, 등록부 오류(out은 비어 있다).
     static Result<void> Collect(TypeRegistry& types, Array<ComponentCatalogEntry>& out) noexcept;
 
+    // entries에서 base와 그 파생 타입을 뺀다(순서는 그대로다). 오류: 할당 실패, 등록부
+    // 오류(entries는 비어 있다).
+    static Result<void> Exclude(TypeRegistry& types, TypeId base,
+                                Array<ComponentCatalogEntry>& entries) noexcept;
+
     // 고를 수 있는 타입인지다(Component 파생이고 Abstract·Deprecated·NotPlaceable·HiddenInPicker가
     // 아님).
     static bool IsAddable(const TypeLease& lease) noexcept;
