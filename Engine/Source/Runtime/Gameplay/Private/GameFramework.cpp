@@ -187,6 +187,28 @@ Optional<Color> PlayerStart::RootEditorArrowColor() const noexcept {
 }
 #endif
 
+Result<void> PlayerStart::OnFrameworkPostAwake() noexcept {
+    auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
+    return gameplay != nullptr ? gameplay->playerStarts_.TryPushBack(Handle())
+                               : Result<void>::Success();
+}
+
+void PlayerStart::OnFrameworkEndPlay(EndPlayReason) noexcept {
+    auto* gameplay = GetWorld().GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay == nullptr) {
+        return;
+    }
+
+    const ObjectHandle self = Handle();
+    for (usize index = 0; index < gameplay->playerStarts_.Size(); ++index) {
+        if (gameplay->playerStarts_[index] == self) {
+            auto removed = gameplay->playerStarts_.TryRemoveAt(index);
+            (void)removed;
+            return;
+        }
+    }
+}
+
 // --- GameDirector ---
 
 GameDirector::GameDirector(Allocator& allocator) noexcept
@@ -219,13 +241,13 @@ ObjectHandle GameDirector::FindPlayerStart(ObjectHandle, StringView incomingName
     }
 
     // 이름 일치 중 Spawn 순번 최소 → PlayerStart 중 Spawn 순번 최소 → null(19.2절). Level 배열이나
-    // 레코드 순회 순서에 기대지 않는다.
+    // 목록의 순서에 기대지 않는다.
     World& world = GetWorld();
     ObjectHandle named;
     ObjectHandle first;
     uint64 namedOrder = NumericLimits<uint64>::Max();
     uint64 firstOrder = NumericLimits<uint64>::Max();
-    world.ForEachActor([&](ObjectHandle actor) noexcept {
+    const auto consider = [&](ObjectHandle actor) noexcept {
         if (!IsLiveActor(world, actor)) {
             return;
         }
@@ -247,7 +269,19 @@ ObjectHandle GameDirector::FindPlayerStart(ObjectHandle, StringView incomingName
             namedOrder = order;
             named = actor;
         }
-    });
+    };
+    // 접속마다 부르므로 World의 Actor 수에 비례하면 안 된다(ERD267). 목록은 게임 hook이 도는
+    // World의 Subsystem에만 있다. 나머지(GameInstance 없이 만든 World, 편집 World)는 Actor에서
+    // 찾는다.
+    const auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
+    if (gameplay != nullptr && world.Kind() != WorldKind::Editor) {
+        for (const ObjectHandle start : gameplay->PlayerStarts()) {
+            consider(start);
+        }
+    } else {
+        world.ForEachActor(consider);
+    }
+
     return !named.IsNull() ? named : first;
 }
 
