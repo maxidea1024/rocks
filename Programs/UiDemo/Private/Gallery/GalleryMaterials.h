@@ -144,9 +144,8 @@ public:
 
     // 글꼴 에셋 소스를 text에 붙인다(Docs/Design/Font 14.7절). 그 뒤 FontSource()의 번호로 만든
     // FontTextShaper가 AssetKey(GalleryAsset::Font)를 푼다. 창 하나의 FontText에 한 번 붙이고,
-    // 글꼴을 쓰는 화면을 없앤 뒤 DetachFonts로 뗀다. text가 먼저 부서지면 저절로 떨어지지만, 이
-    // 객체를 부수거나 text를 다시 쓰려면 직접 뗀다. 오류: 읽지 않음 NotReady, 이미 붙임 Busy,
-    // FontText::AddFontSource의 오류.
+    // 글꼴을 쓰는 화면을 없앤 뒤, text를 부수기 전에 DetachFonts로 뗀다. 오류: 읽지 않음 NotReady,
+    // 이미 붙임 Busy, FontText::AddFontSource의 오류.
     //
     // 사용 예:
     //   if (auto attached = materials.AttachFonts(font); !attached) { ... }

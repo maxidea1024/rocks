@@ -27,6 +27,7 @@ asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-sourc
 asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<초>]   (A4f·EC2 — 프로젝트 없이 엔진 전용 배치로: 엔진 필수 에셋(Engine/Config/EngineContent.json5)과 Engine·Project 셰이더 라이브러리, 쿠킹 루트 Engine/Saved/Cooked/<id>, 잠금은 Engine/Intermediate 에셋 DB 잠금 → Engine/Saved/Locks/Cooked-<id>.lock, --project·경로 인자와 함께 쓰면 사용법 오류 — 10.3절 7항·10.4절)
 asset-load-cooked --profile=<id> [<AssetId|경로 힌트>] [--project=<dir> | --engine] [--verify-sidecars]   (--engine: 엔진 쿠킹 루트 — 10.4절)
 ui-sample-content [--replace]   (견본 위젯 에셋 /Game/Ui/W_SandboxHud — 정의는 UiToolkit 51.5절 "Sandbox HUD", UiSampleContent 모듈)
+ui-gallery-content [--replace]   (UiDemo 갤러리의 글꼴 견본 /Game/Fonts/의 FontFace 셋과 Font 하나 — 원본은 엔진 폴더의 시험 글꼴, 정의는 Font 14.7절, UiSampleContent 모듈)
 ui-inventory-content [--replace]   (견본 inventory 화면 /Game/Ui/W_Inventory와 엔트리·입력 에셋 — 프로젝트가 UiInventorySample 플러그인을 켜야 한다(NotEnabled), 정의는 UiToolkit 53.7.5절 6항 c, 플러그인 모듈 UiInventorySampleTools)
 ui-conversation-content [--replace]   (견본 대화·채팅 화면 /Game/Ui/W_Conversation·W_Chat과 엔트리·대본·스타일 시트·입력 에셋 — 프로젝트가 UiConversationSample 플러그인을 켜야 한다(NotEnabled), 정의는 UiToolkit 53.9.5절 17항, 플러그인 모듈 UiConversationSampleTools)
 level-mesh-batch (--level=<레벨> --prefab=<prefab> | --update-of=<레벨|prefab>) [--check]   (레벨의 정적 메시를 묶어 prefab에 저장 — Prefab 16.43.8절)
