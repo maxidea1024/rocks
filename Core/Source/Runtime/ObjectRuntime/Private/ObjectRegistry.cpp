@@ -285,6 +285,10 @@ Result<Object*> ObjectRegistry::AddBorrowOf(const ObjectAccessContext& access, O
         return Result<Object*>::Failure(valid.Error());
     }
 
+    if (editorWriteObserver_ != nullptr) {
+        NoteEditorBorrow(handle, nativeType);
+    }
+
     platform::LockGuard lock(gate_);
     auto slot = AddBorrowLocked(handle, nativeType, false);
     return slot ? Result<Object*>::Success(slot.Value()->object)
@@ -334,6 +338,12 @@ Result<void> ObjectRegistry::AddBorrows(const ObjectAccessContext& access,
 
     if (!valid) {
         return valid;
+    }
+
+    if (editorWriteObserver_ != nullptr) {
+        for (const ObjectHandle handle : handles) {
+            NoteEditorBorrow(handle, nativeType);
+        }
     }
 
     platform::LockGuard lock(gate_);
