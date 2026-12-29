@@ -349,7 +349,7 @@ def wall(name, height, door, wide, tall, arched):
         p.arch_band(band, w, rise, tall, "Trim", 24, (len(band) - 1,))
         steps = 16; arc = [(-w * math.cos(math.pi * i / steps), tall + rise * math.sin(math.pi * i / steps)) for i in range(steps + 1)]
         front = [(x, y0 + deep, z) for x, z in arc]; back = [(x, y1 - .02, z) for x, z in arc]
-        p.shell([front, back[::-1], *[[front[i], front[(i + 1) % len(front)], back[(i + 1) % len(front)], back[i]] for i in range(len(front))]], "Wood", (1,))
+        p.shell([front, back[::-1], *[[front[i], front[(i + 1) % len(front)], back[(i + 1) % len(front)], back[i]] for i in range(len(front))]], "Wood")
         for i in range(1, 4):                            # bars of the fanlight
             t = math.pi * i / 4; p.tube([(0, y0 + deep - .02, tall + .02), (-w * .97 * math.cos(t), y0 + deep - .02, tall + rise * .97 * math.sin(t))], .022, "Iron", 8)
     else:
@@ -358,10 +358,11 @@ def wall(name, height, door, wide, tall, arched):
         p.block((-w, w), (y0, y1), (tall, height), "Plaster", 0, "-x +x +z")
         p.moulding([(y0, tall + .20), (y0 - .10, tall + .20), (y0 - .10, tall + .15), (y0 - .06, tall + .10), (y0 - .05, tall + .0), (y0, tall + .0)], -w - .24, w + .24, "Trim", True, (5,))
     p.block((-w, w), (y0, y0 + deep), (-.05, .02), "Trim", 0, "-x +x +y -z")             # the sill: the floor ends at the wall
+    p.block((-w, w), (y1 - .06, y1 - .02), (-.08, tall), "Wood", 0, "-x +x -z +z")       # shadow rays stop only at faces that look at the sun; the wall below has no top
     for s in (-1, 1):
         p.block(sorted((s * w, s * (w + .20))), (y0 - .06, y0), (0, tall), "Trim", 0, "+y -z +z")
         dado(p, *sorted((s * (w + .20), s * H)), y0)
-        x0, x1 = sorted((s * .008, s * w)); p.block((x0, x1), (y0 + deep, y1 - .02), (0, tall), "Wood", 0, "+y -z +z")
+        x0, x1 = sorted((s * .008, s * w)); p.block((x0, x1), (y0 + deep, y1 - .06), (0, tall), "Wood", 0, "+y -z +z")
         knob = Vector((s * .085, y0 + deep - .045, tall * .445)); p.tube([knob + Vector((.05 * math.cos(t), 0, .05 * math.sin(t))) for t in (math.tau * k / 20 for k in range(20))], .009, "Iron", 8, True)
         for lo, hi in ((.12, .42), (.47, .90)):          # raised panels of the leaf
             m = .09; a, b = x0 + m, x1 - m; za, zb = tall * lo, tall * hi; f, g = y0 + deep, y0 + deep - .028
@@ -514,9 +515,10 @@ def roof():
 
 def roof_corner():
     """The hip over a corner: two slopes that meet on the diagonal."""
-    p = Piece("RoofCorner"); far = DEPTH + WALL; rise = math.tan(PITCH); e = -.62; up = .04 + (far - e) * rise   # a little thinner than the roofs that it runs under
+    p = Piece("RoofCorner"); far = DEPTH + WALL + .02; rise = math.tan(PITCH); e = -.62; up = .04 + (far - e) * rise   # a little thinner than the roofs that it runs under
     a, b, c, d = (e, e), (far, e), (far, far), (e, far)
-    low = {k: (*k, .01) for k in (a, b, c, d)}; top = {a: (*a, .04), b: (*b, .04), c: (*c, up), d: (*d, .04)}
+    # The underside lies in the tops of the walls. One centimetre above them let a line of sun into the gallery.
+    low = {k: (*k, -.02) for k in (a, b, c, d)}; top = {a: (*a, .04), b: (*b, .04), c: (*c, up), d: (*d, .04)}
     p.shell([[top[a], top[b], top[c]], [top[a], top[c], top[d]], [low[a], low[d], low[c], low[b]], *[[low[u], low[v], top[v], top[u]] for u, v in ((a, b), (b, c), (c, d), (d, a))]], "RoofTile")
     p.tube([(e - .05, e - .05, .12), (far, far, up + .07)], .09, "RoofTile", 12)
     return p.done(50)
