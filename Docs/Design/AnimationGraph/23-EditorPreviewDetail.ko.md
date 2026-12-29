@@ -212,11 +212,111 @@ Asset Browser에서 메시를 viewport에 끌어 놓아도 바뀐다. 스켈레�
 
 ## 23.8 뼈대와 소켓(AG9c4)
 
-메시 편집기의 `SkeletonDraw`, `SkeletonPose`, `SkeletonPoseSource`, `SkeletonWire`, `SkeletonModel`, `SkeletonSelection`, `SkeletonItemRef`, `SkeletonTreeFilter`, `SkeletonBlendProfiles`와, 정적 메시도 쓰는 `MeshWire`, `MeshDrawGeometry`, `ViewportNameLabels`, `ViewportDigits`를 새 편집기 모듈 `SkeletonView`로 옮긴다. 사용자 설정 `SkeletonViewSettings`도 `BoneDrawMode`, `LocalAxesMode`와 함께 옮겨 두 편집기가 같은 값을 쓴다. 안정 id의 목록과 문구 테이블도 따라간다. 미리 보기의 자세를 읽는 것(`PreviewSkeletonReader`)은 메시 창에 묶여 있으므로 컴포넌트를 읽는 것을 새로 만든다. gizmo와 천 칠하기는 메시 편집기에 남는다.
+| 단계 | 내용 |
+|---|---|
+| AG9c4a | 새 편집기 모듈 `SkeletonView`. 메시 편집기의 파일을 옮긴다. 동작은 그대로다 |
+| AG9c4b | 그래프, 블렌드, 컴포지션 창의 viewport에 뼈대, 소켓, 이름을 그린다. Show 메뉴의 Bones(23.8.1절) |
+| AG9c4c | Skeleton Tree 탭과 본 고르기(23.8.2절) |
 
-그래프 창의 도구는 그리기와 이름만 한다. Skeleton Tree 탭도 이 단계에서 더하고, 본을 고르는 것은 그 탭과 함께 만든다. 탭을 만들기 전까지 Bones의 "Selected Only"는 이 창의 메뉴에 두지 않고, 설정이 그 값이면 그리지 않는다.
+**옮기는 것.** `SkeletonDraw`, `SkeletonPose`, `SkeletonPoseSource`, `SkeletonWire`, `SkeletonModel`, `SkeletonSelection`, `SkeletonItemRef`, `SkeletonTreeFilter`, `SkeletonBlendProfiles`, `SkinnedBoneNames`, `PoolNames`, `ViewportNameLabels`, `ViewportDigits`. 정적 메시도 쓰는 `MeshWire`는 선, 원, 호, 상자, 소켓의 마름모만 옮기고, 단순 충돌의 도형은 `CollisionWire`로 나누어 메시 편집기에 남긴다. 충돌까지 옮기면 뼈대 모듈이 메시 도구와 물리 에셋에 의존한다. 그래서 `MeshDrawGeometry`도 남는다. gizmo와 천 칠하기도 메시 편집기의 것이다.
+
+사용자 설정 `SkeletonViewSettings`도 `BoneDrawMode`, `LocalAxesMode`와 함께 옮기고 새 모듈이 등록한다. 두 편집기가 같은 값을 쓴다. 안정 id의 목록과 문구 테이블도 따라간다. 컴포넌트의 자세를 읽는 부분은 `ReadSkeletonPose`로 나누어 옮긴다. 메시 창에 묶인 `PreviewSkeletonReader`는 그것을 부른다. 시험은 메시 편집기에 남아 옮긴 것을 그대로 확인한다.
+
+AG9c4b와 AG9c4c는 같은 묶음에 넣는다. 처음 값인 "Selected Only"는 고른 본이 있어야 보이므로, 본을 고르는 탭 없이 b만 넣으면 기본 설정에서 아무것도 보이지 않는다.
 
 옮기지 않고 그래프 창에서 `EditorMesh`를 의존하는 길은 쓰지 않는다. 메시 편집기를 빼면 애니메이션 편집기가 서지 않게 된다.
+
+### 23.8.1 세 창의 뼈대 그리기(AG9c4b)
+
+UE는 Persona의 viewport 하나를 여러 애니메이션 편집기가 함께 쓴다. 그래서 Show 메뉴의 Bones도 모든 창에 있다(`AnimationEditorMenus.cpp`의 `BonesSubMenu`). 여기서도 세 창이 함께 쓰는 `AnimationPreviewPanel`에 넣는다.
+
+**함께 쓰는 것.** 메시 편집기와 겹치는 부분을 `SkeletonView`로 더 옮긴다. 메시 편집기의 동작과 명령 id는 그대로다.
+
+| 클래스 | 맡는 일 |
+|---|---|
+| `SkeletonViewPainter` | 자세, 모델, 고른 것, 설정을 받아 소켓과 관절을 그리고 화면에 쓸 이름을 모은다. 선과 이름의 상한을 지키고, 그리지 않은 것을 `SkeletonViewLayer`로 돌려준다 |
+| `SkeletonViewOverlay` | viewport 위의 이름, "Too many elements to draw: ..." 줄, 맨 윗줄의 글 하나. 메시 편집기는 윗줄에 천 값을 쓴다 |
+| `SkeletonViewControl` | Bones 메뉴가 부르는 조작의 인터페이스. 메시 편집기의 도구와 `AnimationPreviewSkeleton`이 구현한다 |
+| `SkeletonViewCommands` | 명령의 정의와 연결, "Bones" 하위 메뉴 |
+
+상한은 이 모듈의 상수다: 선 400,000개, 이름 2,000개. 전에는 `SkeletalMeshViewTool.h`에 있었다.
+
+**자리.** 메시 창의 캐릭터는 원점에 있지만 여기서는 root motion으로 움직인다. `SkeletonPose::Place(component)`가 메시 공간의 자세를 World로 옮기고 그 원점을 기억한다. root에서 원점까지의 선과 부모가 없는 소켓은 World의 원점이 아니라 캐릭터의 원점에서 잰다(UE `DrawBones`의 `ComponentOrigin`).
+
+**`AnimationPreviewSkeleton`**(`EditorAnimation/Private/Preview`). viewport의 도구다. 패널이 하나를 갖는다. 누름과 키는 받지 않는다. 그릴 때마다 화면에 보이는 캐릭터(`ShownCharacter`)의 자세를 읽으므로, 다른 캐릭터를 따라 하는 동안에는 그 캐릭터의 뼈대다. 메시를 로드하기 전이거나 캐릭터를 감춘 동안에는 아무것도 그리지 않는다.
+
+- **모델.** 소켓은 메시와 스켈레톤 에셋에서 읽는다. 저장하지 않은 편집도 보여야 하므로 로드한 사본이 아니라 `EditorPackageSet`으로 연 에셋을 읽는다. 보이는 메시의 id나 메시와 스켈레톤 객체의 변경 표지(`AssetSources`)가 바뀌면 다시 읽는다. 읽지 못하면 Warning을 한 번 남기고 소켓 없이 뼈대만 그리며, 에셋 색인이 바뀌면 다시 읽어 본다. 뼈대는 도는 메시의 것이라 에셋이 없어도 그릴 수 있다. 스켈레톤만 읽지 못해도 전체를 읽지 못한 것으로 본다. 절반만 보이면 소켓이 없는 메시와 가릴 수 없다. 에셋이 바쁘면 아무것도 바꾸지 않고 다음 프레임에 다시 읽는다.
+- **고른 것.** 새로 읽은 모델에 없는 본과 소켓만 뺀다(종류와 이름으로 견준다). 메시가 잠시 없거나 읽지 못한 동안에는 그대로 둔다. 따라 할 캐릭터를 바꾸면 한 프레임 동안 메시가 없기 때문이다.
+- **설정.** Bone Drawing, Hierarchy Local Axes, Multi-Color Bones는 사용자 설정 `SkeletonViewSettings`다. `AnimationSkeletonPreferences`가 읽고 쓴다. 모듈이 하나를 쥐고 세 편집기가 나눠 쓴다. Sockets와 Bone Names는 창마다의 값이고 처음에는 꺼져 있다. 메시 편집기와 같다.
+- **Bone Draw Size.** 값은 메시 에셋의 `boneDrawSize`다. 끄는 동안에는 이 화면에만 보이고, 확정하면 메시에 창의 실행 취소 한 단계로 쓴다. 저장은 메시의 것이라 창의 Save가 아니라 고친 에셋을 모두 저장할 때 함께 한다. 끌기를 그만두거나 고치는 동안 보이는 메시가 바뀌면 쓰지 않는다. 고칠 수 없는 메시면 칸이 꺼진다. 따라 하는 동안에도 그 메시의 값을 보이지만 고치지는 못한다. 툴바의 메시 고르기와 같은 규칙이다.
+- **다시 그리기.** 자세가 바뀌면 `AnimationPreview`가 이미 부탁한다. 도구는 모델, 고른 것, 값이 바뀔 때만 부탁한다.
+- **명령.** `AnimationSkeletonCommands`가 창마다의 번호를 정하고, 명령과 메뉴는 패널을 약하게 잡아 도구를 찾는다.
+- **더 그릴 것.** `SetExtra`로 받은 함수를 뼈대와 소켓 다음에 부르고 남은 선의 수를 준다. 그래프 창의 pose 지켜보기가 쓴다(28.6절).
+
+**Show 메뉴.** "Animation" 다음에 "Bones"를 둔다(UE의 차례). 묶음은 셋이다: Show(Sockets, Bone Names, Multi-Color Bones), Bone Drawing(Bone Draw Size와 여섯 방식), Hierarchy Local Axes(셋). UE의 Attributes는 두지 않는다. 우리 애니메이션에는 본에 붙는 속성이 없다. `Shift+B`는 메시 편집기처럼 본 보이기를 켜고 끈다. 명령 번호는 창마다 자기 영역의 200번부터다.
+
+**안내 글과의 자리.** viewport의 겹친 글(`SetOverlay`)은 비어 있어 도구가 쓴다. 이벤트의 이름은 왼쪽 아래(`SetNotice`)라 부딪치지 않는다. 경고 띠(`SetAlert`)는 겹친 글보다 위에 있어, 띠가 있는 동안 위쪽 가장자리의 이름과 "Too many elements" 줄을 가린다. 띠의 글이 먼저 볼 것이므로 그대로 둔다.
+
+**시험.** 옮긴 것은 메시 편집기의 시험이 그대로 확인한다. 새로 볼 것: 움직인 캐릭터의 뼈대 자리와 root의 선, 회전과 배율, 메시를 바꿈, 메시가 없음, 따라 하는 캐릭터, 소켓을 더한 뒤 저장하지 않은 스켈레톤, 지운 스켈레톤, 이름과 상한, 설정이 다른 창에도 보임, 설정 문맥이 없는 실행, 본 크기 끌기와 확정과 실행 취소, 끌기 취소, 고치는 동안 바뀐 메시, 고칠 수 없는 메시, 대상을 바꾼 뒤 남는 고른 것, 읽기에 실패했다가 다시 읽은 뒤의 고른 것, 놓은 뒤의 명령, 세 창의 메뉴.
+
+### 23.8.2 Skeleton Tree 탭과 본 고르기(AG9c4c)
+
+UE는 메시, 애니메이션, Animation Blueprint 편집기가 `SSkeletonTree` 하나를 함께 쓴다. 여기서도 메시 편집기의 트리를 나누어 함께 쓰는 부분을 `SkeletonView`로 옮긴다. 트리를 하나 더 만들면 거르기, 펼침, 고르기의 규칙이 두 벌이 된다.
+
+| 단계 | 내용 |
+|---|---|
+| AG9c4c1 | 함께 쓰는 부분을 나눈다. 메시 편집기의 동작, 문구, 명령 id는 그대로다 |
+| AG9c4c2 | 세 애니메이션 창의 탭, viewport에서 고르기, F |
+
+**함께 쓰는 것(`SkeletonView`).**
+
+| 클래스 | 맡는 일 |
+|---|---|
+| `SkeletonTreeSource` | 트리가 읽고 고치는 것의 인터페이스: 모델과 목록 번호(`ItemsRevision`), 고른 것, 소켓 거르기, 보기 옵션, 모델이 바뀐 알림. 메시 편집기의 `SkeletonState`와 `SkeletonViewOptions`를 묶은 것, 그리고 `AnimationPreviewSkeleton`이 구현한다. 알림을 받는 쪽은 고른 것도 다시 읽는다. 모델에 맞춰 빠진 것은 따로 알리지 않는다 |
+| `SkeletonTreeView` | 머리글 줄, 거르기, 찾기, 펼침, 고르기, 오른쪽 단추, 본 이름 복사. 이어받는 쪽의 자리는 다섯이다: 열 더하기(`AddColumns`), 행 만들기(`MakeRow`), 문맥 메뉴(`HasContextMenu`와 `FillContextMenu`), 행을 다시 묶기 전(`PrepareRows` — 고치던 이름과 값을 버린다), 블렌드 프로필만 바뀌었을 때(`HandleProfilesChanged`). 문맥 메뉴는 본이나 가상 본을 골랐을 때만 연다. 메시 편집기는 언제나 연다. F를 누르면 고른 행을 보이고 `onFrame`을 부른다. 넣지 않으면 F를 받지 않는다. 이어받은 쪽은 자기 소멸자에서 `Disconnect`를 먼저 부른다 |
+| `SkeletonTreeRowView` | 펼침 화살표, 아이콘, 레이블로 보이는 이름, 꼬리글, 도움말. 이름 칸을 바꾸고 다른 열의 칸을 놓는 자리는 가상 함수다. 소켓의 도움말에 끌기 안내는 없다. 메시 편집기의 행이 붙인다 |
+| `SkeletonTreeBar` | 찾기 칸과 거르기 단추, 거르기 메뉴(Options, Bones, Sockets). 메뉴의 맨 앞과 Options 묶음의 맨 앞에 항목을 더할 수 있다(메시 편집기의 Blend Profiles와 "Show Retargeting Options") |
+| `SkeletonTreeKeys`, `HighlightSkeletonName`, `SkeletonViewFlag` | 행의 키, 찾은 글의 강조, 뒤집는 옵션의 이름과 그 값(`IsSkeletonViewFlagSet`) |
+| `SkeletonViewPicker` | viewport의 클릭과 사각형으로 고르기. 클릭한 순간의 자세를 기억하고(`Remember`), 답을 읽어(`Answer`) 고른다(`Apply`). 답을 버렸는지, 빈 곳인지, 항목인지를 나누어 돌려주므로 메시 편집기는 그 사이에 섹션의 강조를 지운다. F의 상자는 `SkeletonViewPainter.h`의 `SelectedSkeletonBounds`다. 누른 자리에서 가장 가까운 요소를 찾는 `NearestPickedElement`는 뼈대와 상관없으므로 `EditorViewport`로 옮긴다 |
+| `ReadSkeletonLodBones` | 로드한 메시에서 그 LOD가 평가하는 본과 가중치가 있는 본의 이름 |
+
+메시 편집기의 `SkeletonTree`는 `SkeletonTreeView`를, `SkeletonTreeRow`는 `SkeletonTreeRowView`를 이어받는다. 이름 바꾸기, 소켓 끌기, retargeting 열, 블렌드 프로필 열, 더하기 단추, 편집 메뉴는 메시 편집기에 남는다. 문구의 키는 `SkeletonTree.*` 그대로다.
+
+**탭.** 이름은 "Skeleton Tree", 아이콘은 `Tabs/SkeletonTree`다.
+
+| 창 | 처음 자리 |
+|---|---|
+| 그래프 | 닫혀 있다. 열면 왼쪽 아래 Members의 묶음에 온다(UE `AnimationBlueprintEditorMode`의 `ClosedTab`) |
+| 블렌드, 컴포지션 | 왼쪽 묶음의 첫 탭이고 그 뒤가 에셋의 Details다. 앞에 보이는 것은 Details다(UE `AnimationEditorMode`. 앞 탭을 정하지 않은 묶음은 마지막에 넣은 것을 보인다). 트리를 왼쪽에 먼저 놓고 Details를 그 묶음에 붙인 뒤 Details를 앞에 띄운다 |
+
+세 창의 배치 판 번호를 하나씩 올린다. 미리 보기를 만들지 못하는 실행(셸 밖)에서도 탭은 열리고 안내 글이 있다.
+
+**읽고 고르는 탭이다.** UE는 이 탭에서도 소켓과 가상 본, 블렌드 프로필, retargeting을 고치고, 본에 미리 보기 에셋을 붙인다. 여기서는 메시 편집기에서만 고친다. 그래프 창에서 뼈대를 고치면 그 창의 실행 취소와 저장에 그래프가 아닌 에셋이 섞인다. 본 크기만 예외다(23.8.1절). 보기에 쓰는 값 하나이고 Bones 메뉴에 있기 때문이다. 본에 에셋을 붙여 보는 것은 메시 편집기에도 아직 없다. 그래서 더하기 단추, 두 번 눌러 이름 바꾸기, 끌기가 없고, 메뉴에는 "Copy Bone Names"만 있다. 고른 본의 Details도 보이지 않는다. 노드의 Details를 그대로 둔다.
+
+- 목록은 화면에 보이는 캐릭터의 메시다. 따라 하는 동안에는 그 캐릭터의 것이고, 돌아오면 다시 자기 것이다. 종류와 이름이 같은 것은 고른 채로 남고 없는 것은 빠진다. 빠진 것은 돌아와도 되살아나지 않는다.
+- Viewport 탭이 가려진 동안에는 미리 보기가 돌지 않아 새 대상의 메시를 모른다. 그동안에는 앞의 목록을 두고, 다시 보이면 맞춘다.
+- 지금 그리는 LOD가 바뀌면 필요한 본과 가중치가 있는 본을 다시 읽는다. 메시를 로드하기 전에는 모든 본이 필요하고 가중치가 있는 것으로 본다. 메시가 바뀌면 앞 메시의 것은 잊는다. 에셋을 다시 읽었을 때는 새 모델에도 넣은 뒤에 앞의 모델과 견준다. 그래야 보이는 것이 그대로일 때 트리를 다시 짓지 않는다. 펼침과 고른 것은 그대로다.
+- 소켓 거르기는 viewport도 따른다. 그리기, 이름, 클릭, F가 모두 같은 거르기를 쓴다. 본 거르기는 트리에만 쓴다. 둘 다 창마다의 값이고 저장하지 않는다.
+- Options 셋은 사용자 설정이다. 다른 애니메이션 창이나 Editor Preferences에서 바꾸면 다음 프레임에 트리가 따라온다. 열려 있는 메시 편집기의 트리는 전과 같이 다음에 맞출 때 따라온다.
+- 메시가 없으면 "No preview mesh.", 에셋을 읽지 못했으면 "The preview mesh could not be read."를 가운데에 보인다. 거르기에 걸려 빈 목록에는 글이 없다(메시 편집기와 같다).
+
+**viewport에서 고르기.** 메시 편집기의 규칙과 같다.
+
+- 클릭하면 그 본이나 소켓만 고른다. Ctrl+왼쪽 클릭은 더하거나 뺀다. 빈 곳을 클릭하면 푼다(Ctrl이면 그대로다).
+- 사각형으로 끌면(원근은 Ctrl+Alt+왼쪽 끌기, 직교는 왼쪽 끌기) 닿은 본을 고른다. 닿은 것이 없으면 그대로다. 본을 그리지 않는 방식(None)에서는 고르지 않는다.
+- 고르면 트리에서 부모를 펼치고 행이 보이게 스크롤한다. 닫힌 탭을 열지는 않는다.
+- 답이 오기 전에 보이는 메시나 LOD가 바뀌었거나 모델을 다시 읽었으면 버린다. 관절의 번호는 LOD의 자세에, 소켓의 번호는 모델에 딸린다.
+- 모델을 읽지 못한 동안에도 본은 고를 수 있다. 다음에 읽은 모델에 없으면 빠진다.
+- F는 고른 본과 소켓을 맞춘다. 30cm의 여유를 둔다(UE). viewport와 트리에서 모두 듣고, 트리에서 누르면 고른 행도 보이게 한다(UE `SSkeletonTree`). 고른 것이 없거나 자세에 없으면 전과 같이 캐릭터를 맞춘다. 캐릭터를 따라 움직이지는 않는다.
+- 옮기는 gizmo는 없다. UE도 Animation Blueprint가 도는 동안에는 보이지 않는다(`ShouldDrawWidget`). 블렌드 스페이스와 애니메이션 편집기에서는 보이지만, 옮긴 본은 저장되지 않는 보기용이고 재생하는 자세와 섞여 헷갈리므로 두지 않는다. 도구는 누름과 끌기를 받지 않으므로 카메라 조작은 그대로다.
+
+고르기는 실행 취소 대상이 아니다. 창을 닫으면 잊는다.
+
+**키.** 화살표, Shift, Ctrl은 목록의 기본이다. 트리나 viewport에 초점이 있는 동안 `Delete`, `Ctrl+C` 같은 키가 캔버스에서 고른 노드나 격자의 샘플에 닿으면 안 된다. 노드와 샘플의 키는 창의 명령이 아니라 초점이 있는 캔버스와 격자가 받으므로, 초점이 옮겨 가면 닿지 않는다. 다만 초점을 받는 요소가 없는 곳을 누르면 앞의 초점이 남는다. 그래서 탭의 뿌리가 초점을 받는다. 안내 글이나 빈 곳을 눌러도 캔버스는 초점을 잃는다. Curves와 Pose Watch 탭도 같다.
+
+**수명.** 탭의 내용은 처음 열 때 만들고 닫아도 남긴다. 창을 놓을 때는 트리가 먼저 듣기를 그치고, 그다음 도구를 놓는다. 놓은 뒤에도 요소가 남아 있을 수 있다. 트리는 패널과 소유를 나누는 포인터로 `AnimationPreviewSkeleton`을 쥐고, 놓은 `AnimationPreviewSkeleton`은 빈 모델을 답한다. 내용을 처음 열 때 만드는 모양은 메시 편집기의 `SkeletonTreeTab`과 같다.
+
+**시험.** AG9c4c1은 메시 편집기의 시험이 그대로 통과하는 것으로 본다. AG9c4c2에서 새로 볼 것: 세 창의 탭 자리와 처음 상태, 트리에서 고른 본이 "Selected Only"에서 그려짐, viewport 클릭과 Ctrl과 사각형, 빈 곳, 다른 메시로 바꾼 뒤 늦게 온 답, 메시를 바꾼 뒤 남는 것, 따라 하는 캐릭터의 본, LOD를 바꾼 뒤의 아이콘과 거르기, 소켓 거르기가 viewport에도 보임, 다른 창에서 바꾼 Options, F, 본 이름 복사, 메시 없음과 읽기 실패의 글, 노드를 고른 뒤 탭의 행과 안내 글과 빈 곳을 누르고 `Delete`, 소켓을 더한 직후에 온 클릭의 답, Viewport 탭이 가려진 동안의 목록, 트리에서 F, 멈춘 동안 트리에서 고르면 다시 그림, 창을 닫은 뒤.
 
 ## 23.9 수명
 
@@ -259,3 +359,10 @@ Debug Target이 이 창의 미리 보기가 아니면 `AnimationPreview`가 다�
 | Custom 빠르기의 최소 | 0 | 0.01 | 0은 재생 중으로 보이는데 멈춰 있다. 멈추는 것은 일시정지가 한다 |
 | 메시를 고른 뒤 | 10초 알림에 "Apply To Asset" | 툴바에 늘 있는 "Apply to Asset" | 알림이 사라진 뒤에도 적을 수 있다 |
 | Camera Follow, Turn Table | 있다 | 없다 | viewport 공용 기능이다. 이 단계의 범위가 아니다 |
+| Hierarchy Local Axes의 메뉴 | Advanced | Bones | 뼈대를 그리는 값을 한 메뉴에 둔다 |
+| Skeleton Tree에서 고치기 | 소켓, 가상 본, 블렌드 프로필, retargeting, 미리 보기 에셋 붙이기 | 읽고 고르기만 | 메시 편집기에서 고친다. 다른 에셋의 편집이 이 창의 실행 취소와 저장에 섞이지 않는다 |
+| 고른 본의 Details | 보인다 | 없다 | 고칠 것이 없다. 노드의 Details를 그대로 둔다 |
+| viewport의 Ctrl+클릭 | 언제나 하나만 고른다 | 더하고 뺀다 | 메시 편집기와 같다 |
+| F로 맞추는 것 | 고른 본 하나, 없으면 소켓 | 고른 것 모두 | 메시 편집기와 같다 |
+| 메시를 바꾼 뒤 고른 것 | 모두 푼다 | 종류와 이름이 같은 것은 남는다 | 캐릭터를 바꿔 가며 같은 본을 견준다 |
+| 본을 옮기는 gizmo | 블렌드 스페이스와 애니메이션 편집기에 있다 | 없다 | 재생하는 자세와 섞인다 |

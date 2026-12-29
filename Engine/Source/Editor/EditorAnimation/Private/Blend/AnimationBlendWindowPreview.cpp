@@ -40,6 +40,7 @@ Result<void> AnimationBlendWindow::BuildPreview(const AnimationBlendWindowArgs& 
     if (auto built = preview_->Build(
             {.editor = args.editor,
              .viewports = args.viewports,
+             .skeletons = args.skeletons,
              .edits = &edits_,
              .asset = asset_,
              .notify = Delegate<void(Text&&, Text&&)>::CreateLambda(

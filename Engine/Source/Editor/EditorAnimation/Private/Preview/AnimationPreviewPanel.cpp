@@ -5,8 +5,10 @@
 #include "AnimationPreviewPanel.h"
 
 #include "../AssetName.h"
+#include "../AssetReference.h"
 #include "../EditorAnimationLog.h"
 #include "AnimationPreviewMenus.h"
+#include "AnimationSkeletonCommands.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -52,7 +54,8 @@ constexpr TextLiteral ApplyMeshFailedText =
 } // namespace animation_preview_panel
 
 AnimationPreviewPanel::AnimationPreviewPanel(Allocator& allocator) noexcept
-    : allocator_(allocator), picker_(allocator), events_(allocator), meshName_(allocator) {
+    : allocator_(allocator), picker_(allocator), events_(allocator), skeleton_(allocator),
+      meshName_(allocator) {
 }
 
 AnimationPreviewPanel::~AnimationPreviewPanel() noexcept {
@@ -102,6 +105,15 @@ Result<void> AnimationPreviewPanel::Build(AnimationPreviewPanelArgs&& args) noex
         return started;
     }
 
+    if (auto started = skeleton_.Start({.preview = preview_.Get(),
+                                        .assets = assets_,
+                                        .history = &document_->History(),
+                                        .preferences = args_.skeletons,
+                                        .shaper = editor.details.shaper});
+        !started) {
+        return started;
+    }
+
     isStale_ = true;
     ConnectDrop();
     return preview_->HasScene() ? FollowEvents() : Result<void>::Success();
@@ -139,14 +151,16 @@ void AnimationPreviewPanel::SetShowMenu(const SharedPtr<ui::CommandList>& comman
         return;
     }
 
+    // 메뉴의 함수는 Release가 비운다. 메뉴는 이 객체를 약하게 잡는다.
     preview_->Viewport()->SetShowMenu(
-        ui::MenuFill::CreateLambda([commands, domain, kind](ui::MenuBuilder& menu) noexcept {
+        ui::MenuFill::CreateLambda([this, commands, domain, kind](ui::MenuBuilder& menu) noexcept {
             AddAnimationShowMenu(menu, commands, domain, kind);
-            return Result<void>::Success();
+            return AddAnimationSkeletonMenu(menu, commands, domain, WeakFromThis(), allocator_);
         }));
 }
 
 void AnimationPreviewPanel::Release() noexcept {
+    skeleton_.Release();
     if (preview_) {
         preview_->Viewport()->SetShowMenu({});
         preview_->Viewport()->SetAssetDrop({});
@@ -220,6 +234,7 @@ void AnimationPreviewPanel::Update() noexcept {
     seenRevision_ = assets_->Revision();
     picker_.Update(read_.skeleton, read_.mesh);
     KeepLod();
+    skeleton_.Update();
     if (HidesEvents()) {
         events_.Clear();
     }
@@ -229,11 +244,11 @@ void AnimationPreviewPanel::Update() noexcept {
 }
 
 bool AnimationPreviewPanel::NeedsUpdate() const noexcept {
-    return preview_ &&
-           (isStale_ || !readGeneration_ || *readGeneration_ != Generation() ||
-            seenRevision_ != assets_->Revision() || !shownEvents_ ||
-            *shownEvents_ != events_.Revision() || HidesEvents() ||
-            isFailureShown_ != (preview_->Failure() != ErrorCode::None) || IsLodMissing());
+    return preview_ && (isStale_ || !readGeneration_ || *readGeneration_ != Generation() ||
+                        seenRevision_ != assets_->Revision() || !shownEvents_ ||
+                        *shownEvents_ != events_.Revision() || HidesEvents() ||
+                        isFailureShown_ != (preview_->Failure() != ErrorCode::None) ||
+                        IsLodMissing() || skeleton_.NeedsUpdate());
 }
 
 bool AnimationPreviewPanel::HidesEvents() const noexcept {
@@ -368,7 +383,8 @@ void AnimationPreviewPanel::ChooseMesh(AssetId mesh) noexcept {
 
 bool AnimationPreviewPanel::CanApplyMesh() const noexcept {
     return CanChangeMesh() && picker_.State() == AnimationPreviewMeshChoice::Chosen &&
-           !(picker_.Shown() == read_.mesh) && !document_->IsReadOnly();
+           !(picker_.Shown() == read_.mesh) && !document_->IsReadOnly() &&
+           CanReferenceAsset(assets_->Packages(), args_.id, picker_.Shown());
 }
 
 void AnimationPreviewPanel::ApplyMesh() noexcept {

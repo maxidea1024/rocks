@@ -8,6 +8,7 @@
 #include "../Preview/AnimationPreviewCommands.h"
 #include "../Preview/AnimationPreviewKind.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
+#include "../Preview/AnimationSkeletonCommands.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphNodeActions.h"
 #include "Live/AnimationGraphLiveControl.h"
@@ -246,6 +247,12 @@ Result<void> DefineAnimationGraphCommands(ui::CommandSet& set, Allocator& alloca
         return added;
     }
 
+    if (auto added = DefineAnimationSkeletonCommands(set, AnimationGraphEditorCommandDomain,
+                                                     Text(CategoryText));
+        !added) {
+        return added;
+    }
+
     return DefineAnimationPreviewCommands(set, AnimationGraphEditorCommandDomain,
                                           AnimationPreviewKind::Live, Text(CategoryText),
                                           allocator);
@@ -382,6 +389,15 @@ MakeAnimationGraphCommandList(Allocator& allocator,
             *list.Value(), AnimationGraphEditorCommandDomain, AnimationPreviewKind::Live,
             WeakPtr<AnimationPreviewControl>(
                 SharedPtr<AnimationPreviewControl>(args.preview.Lock())));
+    }
+
+    if (mapped) {
+        const SharedPtr<AnimationGraphPreview> preview = args.preview.Lock();
+        mapped =
+            MapAnimationSkeletonCommands(*list.Value(), AnimationGraphEditorCommandDomain,
+                                         preview ? WeakPtr<AnimationPreviewPanel>(preview->Panel())
+                                                 : WeakPtr<AnimationPreviewPanel>(),
+                                         allocator);
     }
 
     return mapped ? Made::Success(Move(list.Value())) : Made::Failure(mapped.Error());

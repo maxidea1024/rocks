@@ -63,7 +63,7 @@ public:
 
     AnimationGraphTargetFinder(Allocator& allocator, const Args& args) noexcept
         : allocator_(allocator), args_(args), trace_(allocator), actors_(allocator),
-          components_(allocator), graphs_(allocator) {
+          components_(allocator), graphs_(allocator), place_(allocator) {
     }
 
     AnimationGraphTargetFinder(const AnimationGraphTargetFinder&) = delete;
@@ -92,8 +92,11 @@ public:
     // 도는 게임 가운데 세션의 번호가 가장 큰 것이다. 없거나 지금 볼 수 없으면 0이다.
     uint32 LastSession() const noexcept;
 
-    // target의 도는 그래프들 가운데 창의 그래프가 있는 자리다. target이 사는 동안 쓴다.
-    AnimationGraphTracedPlace PlaceOf(const AnimationGraphLiveTarget& target) const noexcept;
+    // target의 도는 그래프들 가운데 창의 그래프가 있는 자리다. target이 다른 창이면 그 창의
+    // 그래프가 지금 있는 자리에서 찾는다. 다음에 부를 때까지, target이 사는 동안 쓴다.
+    AnimationGraphTracedPlace PlaceOf(const AnimationGraphLiveTarget& target) noexcept;
+    // 창의 미리 보기에서 창의 그래프가 있는 자리다.
+    AnimationGraphTracedPlace OwnPlace() const noexcept;
 
 private:
     // 캐릭터 하나에서 찾은 창의 그래프다.
@@ -121,6 +124,8 @@ private:
     Array<ObjectHandle> actors_;
     Array<ObjectHandle> components_;
     Array<Graph> graphs_;
+    // PlaceOf가 만든 경로다.
+    String place_;
 };
 
 } // namespace rocks::editor

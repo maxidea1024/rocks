@@ -8,6 +8,7 @@
 #include "../Preview/AnimationPreviewCommands.h"
 #include "../Preview/AnimationPreviewKind.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
+#include "../Preview/AnimationSkeletonCommands.h"
 #include "Preview/AnimationBlendPreview.h"
 
 #include <EditorAnimation/AnimationBlendEditorIds.h>
@@ -27,6 +28,12 @@ Result<void> DefineAnimationBlendCommands(ui::CommandSet& set, Allocator& alloca
     const Text category(animation_blend_commands::CategoryText);
     if (auto defined = DefineAnimationPreviewMeshCommand(
             set, AnimationBlendEditorApplyPreviewMeshCommand, category);
+        !defined) {
+        return defined;
+    }
+
+    if (auto defined =
+            DefineAnimationSkeletonCommands(set, AnimationBlendEditorCommandDomain, category);
         !defined) {
         return defined;
     }

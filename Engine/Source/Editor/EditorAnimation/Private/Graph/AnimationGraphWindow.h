@@ -5,6 +5,7 @@
 #include "AnimationGraphDetails.h"
 #include "Assets/AnimationGraphAssetDropTarget.h"
 #include "Live/AnimationGraphLive.h"
+#include "Watch/AnimationGraphPoseDrawing.h"
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
@@ -51,6 +52,7 @@ namespace rocks::editor {
 
 class AnimationGraphApplying;
 class AnimationGraphAssetList;
+class AnimationGraphCurvesPanel;
 class AnimationGraphEditorNodes;
 class AnimationGraphEditorRegistration;
 class AnimationGraphLiveCanvas;
@@ -58,11 +60,16 @@ class AnimationGraphLiveControl;
 class AnimationGraphMembersView;
 class AnimationGraphMessages;
 class AnimationGraphNodeActions;
+class AnimationGraphOuterBox;
+class AnimationGraphPoseWatching;
+class AnimationGraphPoseWatchPanel;
+class AnimationGraphPreferences;
 class AnimationGraphPreview;
 class AnimationGraphPreviewParameters;
 class AnimationGraphSignatures;
 class AnimationSlotManagerPanel;
 class AssetEditorWindow;
+class AnimationSkeletonPreferences;
 class AssetKindRegistry;
 class EditorAssetSession;
 class EditorViewportModuleApi;
@@ -88,17 +95,21 @@ struct AnimationGraphWindowArgs {
     const AnimationGraphEditorRegistration* windows = nullptr;
     // 노드가 가리키는 에셋을 연다.
     AssetKindRegistry* kinds = nullptr;
+    // 열린 창이 나눠 쓰는 사용자 설정이다.
+    AnimationGraphPreferences* preferences = nullptr;
     SharedPtr<ui::CommandSet> commandSet{};
     // 캔버스의 편집 명령 셋이다(셸의 Generic과 GraphEditor).
     const ui::CommandSet* generic = nullptr;
     const ui::CommandSet* graphEditor = nullptr;
     // 미리 보기의 조명을 저장하고 Preview Scene Settings 탭을 만드는 모듈이다. 없으면 그 탭이 없다.
     EditorViewportModuleApi* viewports = nullptr;
+    // 스켈레톤 보기의 사용자 설정이다. 없으면 처음 값만 보이고 고칠 수 없다.
+    AnimationSkeletonPreferences* skeletons = nullptr;
 };
 
 // 애니메이션 그래프 편집기의 창 내용이다(Docs/Design/AnimationGraph 24.4–24.7, 23.6, 23.7절):
-// 왼쪽의 미리 보기와 Members, 가운데 그래프 탭들, 오른쪽 Details와 Preview Parameters와 Asset
-// Browser, 닫아 둔 Messages와 Find Results와 Slot Manager.
+// 왼쪽의 미리 보기와 Members와 Pose Watch, 가운데 그래프 탭들, 오른쪽 Details와 Preview
+// Parameters와 Asset Browser, 닫아 둔 Messages와 Find Results와 Slot Manager와 Curves.
 // 고친 그래프를 스스로 검사하고, Compile하거나 저장해야 레벨에 보인다.
 //
 // 사용 예(편집기 공장):
@@ -195,6 +206,31 @@ public:
         return previewParameters_.Get();
     }
 
+    // Curves 탭이다. Release 뒤에는 줄이 없다.
+    AnimationGraphCurvesPanel* Curves() const noexcept {
+        return curves_.Get();
+    }
+
+    // Pose Watch 탭이다. Release 뒤에는 줄이 없다.
+    AnimationGraphPoseWatchPanel* PoseWatch() const noexcept {
+        return poseWatch_.Get();
+    }
+
+    // 지켜보는 자세들이다. Release 뒤에도 있지만 비어 있다.
+    const SharedPtr<AnimationGraphPoseWatching>& Watching() const noexcept {
+        return watching_;
+    }
+
+    // 시험이 선의 상한을 줄여 부른다.
+    AnimationGraphPoseDrawing& PoseDrawing() noexcept {
+        return poseDrawing_;
+    }
+
+    // Preview Scene Settings 탭의 Preview In 묶음이다. 그 탭이 없으면 null이다.
+    const SharedPtr<AnimationGraphOuterBox>& OuterBox() const noexcept {
+        return outerBox_;
+    }
+
     // 노드와 선에 보이는 실행 상태다. Release 뒤에는 비어 있다.
     const AnimationGraphLive& Live() const noexcept {
         return live_;
@@ -210,11 +246,15 @@ public:
     Result<void> VisitPreview(const Delegate<void(SkeletalMeshComponent&, SkeletalMeshGraphRole)>&
                                   visitor) const noexcept;
 
-    // 이 창의 그래프 에셋과 그 미리 보기 사본이다. 자리는 가장 바깥이다.
+    // 이 창의 그래프 에셋과 그 미리 보기 사본이다. 미리 보기가 바깥 그래프를 재생하면 그 Layer의
+    // 자리이고, 아니면 가장 바깥이다. 다음 진행까지 유효하다.
     AnimationGraphTracedPlace TracedPlace() const noexcept;
 
     // 에셋의 지금 이름을 out에 쓴다. 오류: 놓은 뒤 NotReady, ReadAssetName의 오류.
     Result<void> ReadName(String& out) const noexcept;
+    // 미리 보기가 재생하는 바깥 그래프의 이름을 out에 쓴다. 재생하지 않으면 비운다. 오류:
+    // ReadName과 같다.
+    Result<void> ReadOuterName(String& out) const noexcept;
 
     // tab의 캔버스에 실행 상태를 잇는 것이다. 없으면 null이다.
     AnimationGraphLiveCanvas* LiveCanvas(const GraphTab& tab) const noexcept;
@@ -277,9 +317,20 @@ private:
                                 ui::DockManager& area) noexcept;
     // 탭들의 기본 자리다.
     Result<void> PlaceTabs(ui::DockManager& area) noexcept;
-    // Preview Scene Settings 탭을 Details 뒤에 둔다.
+    // Preview Scene Settings 탭을 Details 뒤에 둔다. 설정 위에 Preview In 묶음을 놓는다.
     Result<void> BuildPreviewScene(const AnimationGraphWindowArgs& args,
                                    ui::DockManager& area) noexcept;
+    Result<void> BuildCurves(const AnimationGraphWindowArgs& args) noexcept;
+    // 첫 탭 뒤에 지켜보기를 시작하고 그 탭을 짓는다.
+    Result<void> BuildPoseWatch(const AnimationGraphWindowArgs& args) noexcept;
+    // 지켜보기를 맞추고, 보이는 Pose Watch 탭을 맞춘다.
+    void UpdatePoseWatch() noexcept;
+    bool NeedsPoseWatch() const noexcept;
+    // graph를 보일 탭에서 node를 고르고 보인다.
+    void RevealNode(Guid graph, Guid node) noexcept;
+    // 보이는 Curves 탭을 맞춘다. 탭이 닫히면 덮은 값을 모두 푼다.
+    void UpdateCurves() noexcept;
+    bool NeedsCurves() const noexcept;
     // viewport의 메뉴가 그 탭을 열게 한다.
     void ConnectPreviewScene() noexcept;
     void ReleasePreview() noexcept;
@@ -343,6 +394,10 @@ private:
     // 탭의 처리기들이 쥔 것보다 오래 산다.
     AnimationGraphLive live_;
     SharedPtr<AnimationGraphLiveControl> liveControl_;
+    // 캔버스와 Pose Watch 탭이 함께 쥔다.
+    SharedPtr<AnimationGraphPoseWatching> watching_;
+    // 지켜보는 자세를 viewport에 그린다. 미리 보기보다 먼저 멈춘다.
+    AnimationGraphPoseDrawing poseDrawing_;
     // 탭마다 하나다. EquipTab이 더하고 StripTab이 뺀다.
     Array<SharedPtr<AnimationGraphLiveCanvas>> liveCanvases_;
     GraphTabs tabs_;
@@ -360,9 +415,12 @@ private:
     SharedPtr<AnimationGraphApplying> applying_;
     SharedPtr<AnimationGraphNodeActions> actions_;
     SharedPtr<AnimationGraphPreview> preview_;
-    // 아래의 둘은 미리 보기보다 먼저 놓는다.
+    // 아래의 넷은 미리 보기보다 먼저 놓는다.
     SharedPtr<AnimationGraphPreviewParameters> previewParameters_;
+    SharedPtr<AnimationGraphCurvesPanel> curves_;
+    SharedPtr<AnimationGraphOuterBox> outerBox_;
     SharedPtr<PreviewSceneTab> previewScene_;
+    SharedPtr<AnimationGraphPoseWatchPanel> poseWatch_;
     SharedPtr<ui::DockManager> docks_;
     SharedPtr<ui::CommandList> commands_;
     // 마지막으로 보인 검사의 번호와 진단의 번호다.
@@ -371,6 +429,8 @@ private:
     // 이동 줄의 이름을 읽은 때의 색인 세대다.
     uint64 namedRevision_ = 0;
     bool isNamed_ = false;
+    // 마지막으로 본 Curves 탭이 열려 있었는지다.
+    bool areCurvesOpen_ = false;
     bool released_ = false;
 };
 

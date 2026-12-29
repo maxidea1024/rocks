@@ -6,6 +6,7 @@
 
 #include "../AssetName.h"
 #include "../EditorAnimationLog.h"
+#include "../Preview/AnimationPreviewPanel.h"
 #include "../Slots/AnimationSlotManagerPanel.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphCommands.h"
@@ -14,11 +15,15 @@
 #include "AnimationGraphNodeActions.h"
 #include "AnimationGraphPresenter.h"
 #include "Assets/AnimationGraphAssetList.h"
+#include "Curves/AnimationGraphCurvesPanel.h"
 #include "Live/AnimationGraphLiveCanvas.h"
 #include "Live/AnimationGraphLiveControl.h"
 #include "Members/AnimationGraphMembersView.h"
+#include "Preview/AnimationGraphOuterBox.h"
 #include "Preview/AnimationGraphPreview.h"
 #include "Preview/AnimationGraphPreviewParameters.h"
+#include "Watch/AnimationGraphPoseWatching.h"
+#include "Watch/AnimationGraphPoseWatchPanel.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
@@ -81,12 +86,18 @@ constexpr float MembersShare = 0.5f;
 // 오른쪽 기둥에서 Preview Parameters가 갖는 높이의 비율이다.
 constexpr float PreviewParametersShare = 0.5f;
 
+// 메시 편집기의 Anim Curves 탭과 같은 아이콘이다.
+constexpr ui::VectorImageKey CurvesTabIcon = ui::VectorImageKey::FromPath("Tabs/AnimCurves");
+constexpr ui::VectorImageKey PoseWatchTabIcon = ui::VectorImageKey::FromPath("Tabs/PoseWatch");
+
 constexpr TextLiteral ViewportTabText = Loc("AnimationGraphEditor.Tab.Viewport", "Viewport");
 constexpr TextLiteral GraphTabText = Loc("AnimationGraphEditor.Tab.Graph", "Graph");
 constexpr TextLiteral MembersTabText = Loc("AnimationGraphEditor.Tab.Members", "Members");
 constexpr TextLiteral DetailsTabText = Loc("AnimationGraphEditor.Tab.Details", "Details");
 constexpr TextLiteral PreviewParametersTabText =
     Loc("AnimationGraphEditor.Tab.PreviewParameters", "Preview Parameters");
+constexpr TextLiteral CurvesTabText = Loc("AnimationGraphEditor.Tab.Curves", "Curves");
+constexpr TextLiteral PoseWatchTabText = Loc("AnimationGraphEditor.Tab.PoseWatch", "Pose Watch");
 constexpr TextLiteral FindResultsTabText =
     Loc("AnimationGraphEditor.Tab.FindResults", "Find Results");
 constexpr TextLiteral MessagesTabText = Loc("AnimationGraphEditor.Tab.Messages", "Messages");
@@ -127,8 +138,9 @@ Result<void> AddTab(Allocator& allocator, ui::DockManager& docks,
 } // namespace animation_graph_window
 
 AnimationGraphWindow::AnimationGraphWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), nodeDetails_(allocator), live_(allocator), liveCanvases_(allocator),
-      tabs_(allocator), assetDrop_(allocator), checker_(allocator), saveQuestion_(allocator) {
+    : allocator_(allocator), nodeDetails_(allocator), live_(allocator), poseDrawing_(allocator),
+      liveCanvases_(allocator), tabs_(allocator), assetDrop_(allocator), checker_(allocator),
+      saveQuestion_(allocator) {
 }
 
 AnimationGraphWindow::~AnimationGraphWindow() noexcept {
@@ -137,7 +149,8 @@ AnimationGraphWindow::~AnimationGraphWindow() noexcept {
 
 Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) noexcept {
     if (args.editor == nullptr || args.extensions == nullptr || args.nodes == nullptr ||
-        args.signatures == nullptr || args.kinds == nullptr || !args.commandSet) {
+        args.signatures == nullptr || args.kinds == nullptr || args.preferences == nullptr ||
+        !args.commandSet) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -164,6 +177,10 @@ Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) n
     Result<void> built = BuildDetails(args);
     if (built) {
         built = BuildGraph(args);
+    }
+
+    if (built) {
+        built = BuildPoseWatch(args);
     }
 
     if (built) {
@@ -216,6 +233,10 @@ Result<void> AnimationGraphWindow::Build(const AnimationGraphWindowArgs& args) n
 
     if (built) {
         built = preview_->Connect(commands_);
+    }
+
+    if (built) {
+        poseDrawing_.Start(watching_, *preview_->Panel()->Skeleton());
     }
 
     if (!built) {
@@ -367,7 +388,8 @@ Result<void> AnimationGraphWindow::EquipTab(GraphTab& tab) noexcept {
         return Result<void>::Failure(live.Error());
     }
 
-    if (auto attached = live.Value()->Attach(tab, live_, *liveControl_, shaper_); !attached) {
+    if (auto attached = live.Value()->Attach(tab, live_, *liveControl_, watching_, shaper_);
+        !attached) {
         return attached;
     }
 
@@ -419,6 +441,7 @@ void AnimationGraphWindow::OnGraphSelectionChanged() noexcept {
     }
 
     nodeDetails_.OnGraphSelectionChanged();
+    watching_->NoteSelectionChanged();
     if (members_) {
         members_->OnGraphSelectionChanged();
     }
@@ -613,6 +636,10 @@ Result<void> AnimationGraphWindow::BuildDocks(const AnimationGraphWindowArgs& ar
          details_.lease},
         {AnimationGraphEditorPreviewParametersTab, PreviewParametersTabText,
          panel_icons::Parameters, SharedPtr<ui::Element>(previewParameters_)},
+        {AnimationGraphEditorCurvesTab, CurvesTabText, CurvesTabIcon,
+         SharedPtr<ui::Element>(curves_)},
+        {AnimationGraphEditorPoseWatchTab, PoseWatchTabText, PoseWatchTabIcon,
+         SharedPtr<ui::Element>(poseWatch_)},
         {AnimationGraphEditorMessagesTab, MessagesTabText, panel_icons::MessageLog,
          SharedPtr<ui::Element>(messagesView_)},
         {AnimationGraphEditorFindResultsTab, FindResultsTabText, panel_icons::FindResults,
@@ -703,6 +730,15 @@ Result<void> AnimationGraphWindow::PlaceTabs(ui::DockManager& area) noexcept {
     }
 
     if (ready) {
+        ready = area.Dock(AnimationGraphEditorPoseWatchTab, AnimationGraphEditorMembersTab,
+                          ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.ActivateTab(AnimationGraphEditorMembersTab);
+    }
+
+    if (ready) {
         ready = area.Dock(AnimationGraphEditorPreviewParametersTab, AnimationGraphEditorDetailsTab,
                           ui::DockSide::Bottom, PreviewParametersShare);
     }
@@ -722,6 +758,11 @@ Result<void> AnimationGraphWindow::PlaceTabs(ui::DockManager& area) noexcept {
     if (ready) {
         ready = area.SetClosedPlace(AnimationGraphEditorSlotManagerTab,
                                     AnimationGraphEditorPreviewParametersTab, ui::DockSide::Center);
+    }
+
+    if (ready) {
+        ready = area.SetClosedPlace(AnimationGraphEditorCurvesTab, AnimationGraphEditorMembersTab,
+                                    ui::DockSide::Center);
     }
 
     if (ready) {
@@ -802,6 +843,7 @@ Result<void> AnimationGraphWindow::BuildNodeActions(const AnimationGraphWindowAr
          .nodes = documents_,
          .signatures = args.signatures,
          .live = liveControl_.Get(),
+         .watching = watching_.Get(),
          .asset = asset_,
          .shaper = args.editor->details.shaper,
          .openAsset = Delegate<void(AssetId)>::CreateRaw(this, &AnimationGraphWindow::OpenAsset),
@@ -854,6 +896,12 @@ void AnimationGraphWindow::Update() noexcept {
     actions_->Update();
     preview_->Update();
     previewParameters_->Update();
+    UpdateCurves();
+    UpdatePoseWatch();
+    if (outerBox_) {
+        outerBox_->Update();
+    }
+
     ShowSkeletonSlots();
     slotManager_->Update();
     if (assetList_) {
@@ -866,7 +914,8 @@ bool AnimationGraphWindow::NeedsUpdate() const noexcept {
            (tabs_.NeedsUpdate() || checker_.NeedsUpdate() || checker_.CheckCount() != shownCheck_ ||
             applying_->NeedsUpdate() || NeedsLive() || members_->NeedsUpdate() ||
             nodeDetails_.NeedsUpdate() || actions_->NeedsUpdate() || preview_->NeedsUpdate() ||
-            previewParameters_->NeedsUpdate() || slotManager_->NeedsUpdate() ||
+            previewParameters_->NeedsUpdate() || NeedsCurves() || NeedsPoseWatch() ||
+            slotManager_->NeedsUpdate() || (outerBox_ && outerBox_->NeedsUpdate()) ||
             (assetList_ && assetList_->NeedsUpdate(*docks_)));
 }
 
@@ -941,6 +990,7 @@ void AnimationGraphWindow::ShowAssetName() noexcept {
     if (ReadAssetName(assets_->Packages(), asset_, name, allocator_)) {
         tabs_.SetDocumentName(Text::FromValue(name.View()));
         members_->SetAssetName(name.View());
+        watching_->SetAssetName(name.View());
     }
 }
 
@@ -1105,6 +1155,14 @@ void AnimationGraphWindow::Release() noexcept {
         // 떼기만 하므로 실패하지 않는다.
         find_->SetReveal({});
         (void)find_->Connect({});
+    }
+
+    if (poseWatch_) {
+        poseWatch_->Release();
+    }
+
+    if (watching_) {
+        watching_->Stop();
     }
 
     // 캔버스는 독 영역의 탭 생성기가 쥐어 이 객체보다 오래 산다. 문맥과 모델에서 먼저 뗀다.

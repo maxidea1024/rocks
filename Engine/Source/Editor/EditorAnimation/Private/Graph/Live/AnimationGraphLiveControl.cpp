@@ -91,7 +91,7 @@ void AnimationGraphLiveControl::SetTarget(AnimationGraphLiveTarget&& target) noe
     isPaused_ = false;
     args_.live->ChangeTarget(target_.kind != AnimationGraphLiveTargetKind::None);
     // 멈춘 캐릭터도 다시 모은다.
-    RequestRedraw();
+    RedrawTarget();
     args_.targetChanged.Execute();
 }
 
@@ -121,7 +121,8 @@ void AnimationGraphLiveControl::Update() noexcept {
     const AnimationGraphTargetFinder::Reach reach = finder_->Visit(
         target_, Visitor::CreateLambda([this, &place](SkeletalMeshComponent& mesh,
                                                       SkeletalMeshGraphRole role) noexcept {
-            args_.live->Take(mesh, role, place);
+            const AnimationGraphLiveTaken taken = args_.live->Take(mesh, role, place);
+            args_.taken.ExecuteIfBound(mesh, role, taken);
             args_.follow.ExecuteIfBound(mesh);
         }));
     // 지금 볼 수 없는 것은 사라진 것이 아니다. 표시를 그대로 둔다.
@@ -196,10 +197,18 @@ void AnimationGraphLiveControl::FindRemembered() noexcept {
 }
 
 AnimationGraphTracedPlace AnimationGraphLiveControl::Place() const noexcept {
-    return NeedsUpdate() ? finder_->PlaceOf(target_) : AnimationGraphTracedPlace{};
+    if (!finder_) {
+        return {};
+    }
+
+    return NeedsUpdate() ? finder_->PlaceOf(target_) : finder_->OwnPlace();
 }
 
-void AnimationGraphLiveControl::RequestRedraw() noexcept {
+void AnimationGraphLiveControl::RedrawTarget() noexcept {
+    if (args_.live == nullptr) {
+        return;
+    }
+
     if (NeedsUpdate()) {
         finder_->RequestRedraw(target_);
     } else {
@@ -268,7 +277,7 @@ bool AnimationGraphLiveControl::IsTargetOlder() const noexcept {
 bool AnimationGraphLiveControl::Finish(const Result<void>& changed, StringView action) noexcept {
     if (changed) {
         args_.live->ExpectChange();
-        RequestRedraw();
+        RedrawTarget();
         return true;
     }
 

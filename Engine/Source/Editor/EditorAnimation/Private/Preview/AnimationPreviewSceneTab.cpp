@@ -11,10 +11,10 @@
 
 namespace rocks::editor {
 
-Result<SharedPtr<PreviewSceneTab>>
-AddAnimationPreviewSceneTab(Allocator& allocator, ui::DockManager& area, StringView tab,
-                            const AssetEditorArgs& editor, EditorViewportModuleApi* viewports,
-                            const SharedPtr<AnimationPreviewPanel>& panel) noexcept {
+Result<SharedPtr<PreviewSceneTab>> AddAnimationPreviewSceneTab(
+    Allocator& allocator, ui::DockManager& area, StringView tab, const AssetEditorArgs& editor,
+    EditorViewportModuleApi* viewports, const SharedPtr<AnimationPreviewPanel>& panel,
+    Delegate<Result<SharedPtr<ui::Element>>(const SharedPtr<ui::Element>&)>&& wrap) noexcept {
     using Made = Result<SharedPtr<PreviewSceneTab>>;
     if (!panel || panel->Preview() == nullptr) {
         return Made::Failure(ErrorCode::InvalidArgument);
@@ -39,7 +39,8 @@ AddAnimationPreviewSceneTab(Allocator& allocator, ui::DockManager& area, StringV
                      const SharedPtr<AnimationPreviewPanel> shown = weak.Lock();
                      const AnimationPreview* const preview = shown ? shown->Preview() : nullptr;
                      return preview != nullptr ? preview->Scene() : nullptr;
-                 })});
+                 }),
+             .wrap = Move(wrap)});
         !started) {
         return Made::Failure(started.Error());
     }

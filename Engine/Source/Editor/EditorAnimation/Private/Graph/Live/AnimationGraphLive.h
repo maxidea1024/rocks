@@ -4,6 +4,7 @@
 #include "AnimationGraphLiveFrame.h"
 #include "AnimationGraphLiveNames.h"
 #include "AnimationGraphLivePlan.h"
+#include "AnimationGraphLiveTaken.h"
 #include "AnimationGraphLiveValues.h"
 #include "AnimationGraphMaps.h"
 #include "AnimationGraphTracedPlace.h"
@@ -78,9 +79,9 @@ public:
 
     // mesh의 role 그래프들 가운데 place의 것의 상태를 옮겨 적는다. 캐릭터가 진행할 때마다 부른다.
     // 읽을 수 없거나 그 자리에 창의 그래프가 없으면 다음 Update가 표시를 지운다. 돌지 않는
-    // 것(NotReady)이 아닌 오류는 바뀔 때 한 번 로그를 남긴다.
-    void Take(const SkeletalMeshComponent& mesh, SkeletalMeshGraphRole role,
-              const AnimationGraphTracedPlace& place = {}) noexcept;
+    // 것(NotReady)이 아닌 오류는 바뀔 때 한 번 로그를 남긴다. 방금 본 그래프를 돌려준다.
+    AnimationGraphLiveTaken Take(const SkeletalMeshComponent& mesh, SkeletalMeshGraphRole role,
+                                 const AnimationGraphTracedPlace& place = {}) noexcept;
     // 옮겨 적은 것을 화면의 값으로 바꾼다. 캔버스를 배치하기 전에 프레임마다 부른다.
     void Update() noexcept;
     bool NeedsUpdate() const noexcept;

@@ -7,7 +7,9 @@
 #include "../Private/Graph/AnimationGraphChecker.h"
 #include "../Private/Graph/AnimationGraphCreate.h"
 #include "../Private/Graph/AnimationGraphEditorRegistration.h"
+#include "../Private/Graph/AnimationGraphPreferences.h"
 #include "../Private/Graph/AnimationGraphWindow.h"
+#include "../Private/Preview/AnimationSkeletonPreferences.h"
 #include "AnimationBlendEditorTestBench.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
@@ -91,6 +93,8 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
                 .commands = commands,
                 .menus = menus,
                 .notifications = notifications,
+                .preferences = preferences,
+                .skeletons = skeletons,
                 .viewports = previewModule};
     }
 
@@ -381,6 +385,9 @@ struct GraphEditorBench : GraphBenchClock, BlendEditorBench {
     shell_unsaved_edits_test::FakeEditsHost previews;
     ShellUnsavedEdits unsaved;
     ShellAppliedEdits applied;
+    // 열린 창이 모두 나눠 쓰는 사용자 설정이다. 설정 파일에 붙지 않았다.
+    AnimationGraphPreferences preferences;
+    AnimationSkeletonPreferences skeletons;
     AnimationGraphEditorRegistration registration;
     ShellExtensionToken nodeDetails;
     AssetEditorContent content;

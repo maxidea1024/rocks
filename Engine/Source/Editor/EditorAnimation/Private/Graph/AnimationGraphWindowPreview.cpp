@@ -8,10 +8,14 @@
 #include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewSceneTab.h"
 #include "AnimationGraphApplying.h"
+#include "Curves/AnimationGraphCurvesPanel.h"
 #include "Live/AnimationGraphLiveCanvas.h"
 #include "Live/AnimationGraphLiveControl.h"
+#include "Preview/AnimationGraphOuterBox.h"
 #include "Preview/AnimationGraphPreview.h"
 #include "Preview/AnimationGraphPreviewParameters.h"
+#include "Watch/AnimationGraphPoseWatching.h"
+#include "Watch/AnimationGraphPoseWatchPanel.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Delegate.h>
@@ -23,19 +27,37 @@
 #include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/PreviewSceneTab.h>
+#include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphSessionModel.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiFramework/Layout/VerticalStack.h>
 #include <World/World.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 
-// 그래프 창의 미리 보기 연결이다(Docs/Design/AnimationGraph 23.6, 23.9절): Viewport 탭의 내용과
-// Preview Scene Settings 탭.
+// 그래프 창의 미리 보기 연결이다(Docs/Design/AnimationGraph 23.6, 23.9, 27.5절): Viewport 탭의
+// 내용과 Preview Scene Settings 탭. 자세 지켜보기(28장)도 여기서 잇는다.
 namespace rocks::editor {
+
+namespace animation_graph_window_preview {
+
+// 격자와 줄의 칸이 쓰는 것이다. 에셋 칸은 Details의 것과 같은 후보와 메뉴를 보인다.
+InspectorRowUi RowUiOf(const AssetDetailsArgs& details) noexcept {
+    return {.shaper = details.shaper,
+            .platform = {.readClipboardText = &platform::ReadClipboardText,
+                         .writeClipboardText = &platform::WriteClipboardText},
+            .fontSize = InspectorValueFontSize,
+            .assets = {.assets = details.assets,
+                       .browsing = details.browsing,
+                       .kinds = details.kinds,
+                       .thumbnails = details.thumbnails}};
+}
+
+} // namespace animation_graph_window_preview
 
 Result<void> AnimationGraphWindow::BuildPreview(const AnimationGraphWindowArgs& args) noexcept {
     auto made = SharedPtr<AnimationGraphPreview>::TryMake(allocator_, allocator_);
@@ -47,6 +69,7 @@ Result<void> AnimationGraphWindow::BuildPreview(const AnimationGraphWindowArgs& 
     Result<void> built = preview_->Build(
         {.editor = args.editor,
          .viewports = args.viewports,
+         .skeletons = args.skeletons,
          .nodes = documents_,
          .model = model_,
          .asset = asset_,
@@ -71,19 +94,127 @@ Result<void> AnimationGraphWindow::BuildPreview(const AnimationGraphWindowArgs& 
     }
 
     previewParameters_ = Move(parameters.Value());
-    return previewParameters_->Initialize(
+    if (auto ready = previewParameters_->Initialize(
+            {.preview = preview_,
+             .names = assets_->Packages().Registry().Names(),
+             .ui = animation_graph_window_preview::RowUiOf(args.editor->details)});
+        !ready) {
+        return ready;
+    }
+
+    return BuildCurves(args);
+}
+
+Result<void> AnimationGraphWindow::BuildCurves(const AnimationGraphWindowArgs& args) noexcept {
+    auto made = SharedPtr<AnimationGraphCurvesPanel>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    curves_ = Move(made.Value());
+    return curves_->Initialize(
         {.preview = preview_,
-         .names = assets_->Packages().Registry().Names(),
-         .ui = {.shaper = args.editor->details.shaper,
-                .platform = {.readClipboardText = &platform::ReadClipboardText,
-                             .writeClipboardText = &platform::WriteClipboardText},
-                .fontSize = InspectorValueFontSize}});
+         .assets = assets_,
+         .object = object_,
+         .shaper = shaper_,
+         .platform = animation_graph_window_preview::RowUiOf(args.editor->details).platform});
+}
+
+void AnimationGraphWindow::UpdateCurves() noexcept {
+    // 떼어 낸 창에 있어도 열린 것이다. 다른 탭에 가려도 덮은 값은 남는다.
+    const bool isOpen = docks_->IsOpenInGroup(AnimationGraphEditorCurvesTab);
+    if (areCurvesOpen_ && !isOpen) {
+        preview_->ReleaseCurves();
+    }
+
+    areCurvesOpen_ = isOpen;
+    if (docks_->IsActiveInGroup(AnimationGraphEditorCurvesTab)) {
+        curves_->Update();
+    }
+}
+
+bool AnimationGraphWindow::NeedsCurves() const noexcept {
+    return areCurvesOpen_ != docks_->IsOpenInGroup(AnimationGraphEditorCurvesTab) ||
+           (docks_->IsActiveInGroup(AnimationGraphEditorCurvesTab) && curves_->NeedsUpdate());
+}
+
+Result<void> AnimationGraphWindow::BuildPoseWatch(const AnimationGraphWindowArgs& args) noexcept {
+    Result<void> started = watching_->Start({.model = SharedPtr<GraphViewModel>(model_),
+                                             .catalog = &documents_->Catalog(),
+                                             .names = assets_->Packages().Registry().Names(),
+                                             .active = tabs_.Active(),
+                                             .live = &live_,
+                                             .control = liveControl_.Get(),
+                                             .preferences = args.preferences});
+    if (!started) {
+        return started;
+    }
+
+    auto made = SharedPtr<AnimationGraphPoseWatchPanel>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    poseWatch_ = Move(made.Value());
+    return poseWatch_->Initialize(
+        {.watching = watching_,
+         .shaper = shaper_,
+         .platform = animation_graph_window_preview::RowUiOf(args.editor->details).platform,
+         .generic = generic_,
+         .bindings = bindings_,
+         .reveal = Delegate<void(Guid, Guid)>::CreateRaw(this, &AnimationGraphWindow::RevealNode)});
+}
+
+void AnimationGraphWindow::RevealNode(Guid graph, Guid node) noexcept {
+    // 보일 탭이 없는 까닭은 Reveal이, 노드가 없는 까닭은 ShowNodes가 로그에 남긴다.
+    if (const SharedPtr<GraphCanvas> canvas = tabs_.Reveal(graph)) {
+        (void)canvas->ShowNodes(graph, Span<const Guid>(&node, 1));
+    }
+}
+
+void AnimationGraphWindow::UpdatePoseWatch() noexcept {
+    if (docks_->IsActiveInGroup(AnimationGraphEditorPoseWatchTab)) {
+        poseWatch_->Update();
+    }
+}
+
+bool AnimationGraphWindow::NeedsPoseWatch() const noexcept {
+    return watching_->NeedsUpdate() ||
+           (docks_->IsActiveInGroup(AnimationGraphEditorPoseWatchTab) && poseWatch_->NeedsUpdate());
 }
 
 Result<void> AnimationGraphWindow::BuildPreviewScene(const AnimationGraphWindowArgs& args,
                                                      ui::DockManager& area) noexcept {
-    auto scene = AddAnimationPreviewSceneTab(allocator_, area, AnimationGraphEditorPreviewSceneTab,
-                                             *args.editor, args.viewports, preview_->Panel());
+    auto box = SharedPtr<AnimationGraphOuterBox>::TryMake(allocator_, allocator_);
+    if (!box) {
+        return Result<void>::Failure(box.Error());
+    }
+
+    if (auto built = box.Value()->Initialize(
+            {.preview = preview_,
+             .ui = animation_graph_window_preview::RowUiOf(args.editor->details)});
+        !built) {
+        return built;
+    }
+
+    auto scene = AddAnimationPreviewSceneTab(
+        allocator_, area, AnimationGraphEditorPreviewSceneTab, *args.editor, args.viewports,
+        preview_->Panel(),
+        Delegate<Result<SharedPtr<ui::Element>>(const SharedPtr<ui::Element>&)>::CreateLambda(
+            [&allocator = allocator_, lead = box.Value()](
+                const SharedPtr<ui::Element>& settings) noexcept -> Result<SharedPtr<ui::Element>> {
+                auto stack = SharedPtr<ui::VerticalStack>::TryMake(allocator, allocator);
+                if (!stack) {
+                    return Result<SharedPtr<ui::Element>>::Failure(stack.Error());
+                }
+
+                Result<void> placed =
+                    stack.Value()->TryAddSlot(SharedPtr<ui::Element>(lead), ui::Auto);
+                placed =
+                    placed ? stack.Value()->TryAddSlot(settings, ui::Fill(1.0f)) : Move(placed);
+                return placed ? Result<SharedPtr<ui::Element>>::Success(Move(stack.Value()))
+                              : Result<SharedPtr<ui::Element>>::Failure(placed.Error());
+            }));
     if (!scene) {
         return Result<void>::Failure(scene.Error());
     }
@@ -92,6 +223,8 @@ Result<void> AnimationGraphWindow::BuildPreviewScene(const AnimationGraphWindowA
     if (!previewScene_) {
         return Result<void>::Success();
     }
+
+    outerBox_ = Move(box.Value());
 
     // Details 뒤에 둔다.
     Result<void> docked = area.Dock(AnimationGraphEditorPreviewSceneTab,
@@ -107,9 +240,18 @@ void AnimationGraphWindow::ConnectPreviewScene() noexcept {
 }
 
 void AnimationGraphWindow::ReleasePreview() noexcept {
+    poseDrawing_.Stop();
     // 고치던 칸이 미리 보기에 값을 쓸 수 있어 먼저 놓는다.
     if (previewParameters_) {
         previewParameters_->Release();
+    }
+
+    if (curves_) {
+        curves_->Release();
+    }
+
+    if (outerBox_) {
+        outerBox_->Release();
     }
 
     if (previewScene_) {
@@ -132,6 +274,13 @@ Result<void> AnimationGraphWindow::BuildLive(const AnimationGraphWindowArgs& arg
     }
 
     liveControl_ = Move(made.Value());
+    auto watching = SharedPtr<AnimationGraphPoseWatching>::TryMake(allocator_, allocator_);
+    if (!watching) {
+        return Result<void>::Failure(watching.Error());
+    }
+
+    // 첫 탭의 캔버스가 쥐므로 여기서 만들고, 활성 캔버스가 정해진 뒤에 시작한다.
+    watching_ = Move(watching.Value());
     return liveControl_->Start(
         {.live = &live_,
          .finder = {.extensions = args.extensions, .windows = args.windows, .window = this},
@@ -144,6 +293,7 @@ Result<void> AnimationGraphWindow::BuildLive(const AnimationGraphWindowArgs& arg
              }
          }),
          .targetChanged = Delegate<void()>::CreateLambda([this]() noexcept {
+             watching_->ChangeTarget(live_.HasTarget());
              if (preview_) {
                  preview_->SetFollowing(liveControl_->NeedsUpdate());
              }
@@ -157,14 +307,16 @@ Result<void> AnimationGraphWindow::BuildLive(const AnimationGraphWindowArgs& arg
                  if (preview_) {
                      preview_->Follow(mesh);
                  }
-             })});
+             }),
+         .taken = AnimationGraphLiveControl::TakenHandler::CreateRaw(
+             watching_.Get(), &AnimationGraphPoseWatching::Take)});
 }
 
 Result<void>
 AnimationGraphWindow::VisitFollowed(const AnimationGraphFollowedVisitor& visitor) const noexcept {
     return liveControl_->VisitTarget(AnimationGraphLiveControl::Visitor::CreateLambda(
         [this, &visitor](SkeletalMeshComponent& mesh, SkeletalMeshGraphRole) noexcept {
-            visitor.Execute(mesh, liveControl_->Target().path.View());
+            visitor.Execute(mesh, liveControl_->Place().path);
         }));
 }
 
@@ -185,8 +337,9 @@ Result<void> AnimationGraphWindow::VisitPreview(
 }
 
 AnimationGraphTracedPlace AnimationGraphWindow::TracedPlace() const noexcept {
-    return {.isOutermost = true,
-            .path = {},
+    const bool usesOuter = preview_ && preview_->UsesOuter();
+    return {.isOutermost = !usesOuter,
+            .path = usesOuter ? preview_->OuterPath() : StringView(),
             .asset = asset_,
             .copy = applying_ ? applying_->ShownAsset() : asset_};
 }
@@ -194,6 +347,15 @@ AnimationGraphTracedPlace AnimationGraphWindow::TracedPlace() const noexcept {
 Result<void> AnimationGraphWindow::ReadName(String& out) const noexcept {
     return assets_ != nullptr ? ReadAssetName(assets_->Packages(), asset_, out, allocator_)
                               : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> AnimationGraphWindow::ReadOuterName(String& out) const noexcept {
+    if (preview_ && preview_->UsesOuter()) {
+        return preview_->ReadName(preview_->PlayedAsset(), out);
+    }
+
+    out.Clear();
+    return Result<void>::Success();
 }
 
 AnimationGraphLiveCanvas* AnimationGraphWindow::LiveCanvas(const GraphTab& tab) const noexcept {
@@ -212,8 +374,10 @@ void AnimationGraphWindow::TakeLive(SkeletalMeshComponent& mesh) noexcept {
         return;
     }
 
-    live_.Take(mesh, preview_->IsPostProcess() ? SkeletalMeshGraphRole::PostProcess
-                                               : SkeletalMeshGraphRole::Main);
+    const SkeletalMeshGraphRole role = preview_->IsPostProcess()
+                                           ? SkeletalMeshGraphRole::PostProcess
+                                           : SkeletalMeshGraphRole::Main;
+    watching_->Take(mesh, role, live_.Take(mesh, role, TracedPlace()));
 }
 
 void AnimationGraphWindow::ShowLive() noexcept {
@@ -227,13 +391,19 @@ void AnimationGraphWindow::ShowLive() noexcept {
 
     liveControl_->Update();
     live_.Update();
+    // 노드의 눈보다 먼저 목록을 맞춘다.
+    watching_->Update();
+    if (poseDrawing_.TakeChange()) {
+        preview_->RequestRedraw();
+    }
+
     for (const SharedPtr<AnimationGraphLiveCanvas>& canvas : liveCanvases_) {
         canvas->Refresh(tabs_);
     }
 }
 
 bool AnimationGraphWindow::NeedsLive() const noexcept {
-    if (liveControl_->NeedsUpdate() || live_.NeedsUpdate()) {
+    if (liveControl_->NeedsUpdate() || live_.NeedsUpdate() || poseDrawing_.HasChanged()) {
         return true;
     }
 

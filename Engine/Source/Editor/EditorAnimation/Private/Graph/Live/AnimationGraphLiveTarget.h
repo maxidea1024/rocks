@@ -33,7 +33,7 @@ struct AnimationGraphLiveTarget {
     explicit AnimationGraphLiveTarget(
         Allocator& allocator,
         AnimationGraphLiveTargetKind shown = AnimationGraphLiveTargetKind::None) noexcept
-        : kind(shown), name(allocator), path(allocator) {
+        : kind(shown), name(allocator), outer(allocator), path(allocator) {
     }
 
     // 오류: 할당 실패.
@@ -45,7 +45,11 @@ struct AnimationGraphLiveTarget {
     // 대소문자를 가리지 않는다.
     bool IsNamedLike(const AnimationGraphLiveTarget& other) const noexcept;
 
-    // 화면에 보일 이름이다: "Hero_2 / Body / Upper". 플레이어가 여럿인 게임이면 앞에 Outliner와
+    // Window에서 볼 것의 경로 가운데 그 창의 그래프 안쪽 부분이다. isInside가 거짓이면 뜻이 없다.
+    StringView InnerPath() const noexcept;
+
+    // 화면에 보일 이름이다: "Hero_2 / Body / Upper". 바깥 그래프를 재생하는 창이면 "AG_Aim (in
+    // AG_Hero) / Upper"다. 플레이어가 여럿인 게임이면 앞에 Outliner와
     // 같은 번호가 붙는다. Tryout과 Window에만 있다. 나머지는 빈 Text다. 할당에 실패하면 이름만
     // 보인다.
     Text Label(Allocator& allocator) const noexcept;
@@ -62,8 +66,15 @@ struct AnimationGraphLiveTarget {
     WeakPtr<AnimationGraphWindow> window;
     // Tryout이면 "Hero_2 / Body", Window면 그 창의 그래프 이름이다.
     String name;
+    // Window면 그 창의 미리 보기가 재생하는 바깥 그래프의 이름이다(27.5절). 없으면 비어 있다.
+    String outer;
     // role의 그래프들 가운데 볼 것의 경로다(AnimationTracedGraph::path). 가장 바깥이면 비어 있다.
     String path;
+    // Window에서 볼 것이 그 창의 그래프이거나 그 안에 있는지다. 그 창이 바깥 그래프를 바꾸면 경로의
+    // 앞부분이 달라지므로 안쪽 부분으로 다시 찾는다.
+    bool isInside = false;
+    // isInside면 path에서 그 창의 그래프까지의 byte 수다. 뒤에 구분자가 더 있을 수 있다.
+    uint32 outerBytes = 0;
 };
 
 } // namespace rocks::editor

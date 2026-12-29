@@ -11,6 +11,7 @@
 #include <AnimationGraph/AnimationGraphBinding.h>
 #include <AnimationGraph/AnimationGraphData.h>
 #include <AnimationGraph/AnimationGraphProgram.h>
+#include <AnimationGraph/AnimationPathName.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringView.h>
@@ -46,6 +47,17 @@ Result<void> ReadName(World& world, ObjectHandle actor, ObjectHandle component,
     named = named ? ComponentActions::NameOf(world, component, part) : Move(named);
     named = named ? out.TryAppend(ComponentSeparator) : Move(named);
     return named ? out.TryAppend(part.View()) : Move(named);
+}
+
+// path가 outer이거나 그 안쪽이면 참이다.
+bool IsInsidePath(StringView path, StringView outer) noexcept {
+    if (outer.IsEmpty() || path.ByteCount() <= outer.ByteCount()) {
+        return outer.IsEmpty() || EqualsIgnoringAsciiCase(path, outer);
+    }
+
+    return EqualsIgnoringAsciiCase(path.SliceBytes(0, outer.ByteCount()), outer) &&
+           path.SliceBytes(outer.ByteCount(), AnimationPathSeparator.ByteCount()) ==
+               AnimationPathSeparator;
 }
 
 } // namespace animation_graph_target_finder
@@ -186,7 +198,8 @@ AnimationGraphTargetFinder::ListWindows(Array<AnimationGraphLiveTarget>& out) no
                     AnimationGraphLiveTarget target(allocator_,
                                                     AnimationGraphLiveTargetKind::Window);
                     target.window = WeakPtr<AnimationGraphWindow>(window);
-                    const Result<void> named = window->ReadName(target.name);
+                    Result<void> named = window->ReadName(target.name);
+                    named = named ? window->ReadOuterName(target.outer) : Move(named);
                     // 이름을 바꾸는 동안에는 잠시 없다. 그 창만 뺀다.
                     if (named || named.Error() != ErrorCode::NotFound) {
                         listed =
@@ -239,6 +252,13 @@ Result<void> AnimationGraphTargetFinder::AddTargets(const AnimationGraphLiveTarg
 
         target.Value().role = graph.role;
         target.Value().path = Move(graph.path);
+        if (const SharedPtr<AnimationGraphWindow> window = from.window.Lock()) {
+            const StringView outer = window->TracedPlace().path;
+            target.Value().isInside = IsInsidePath(target.Value().path.View(), outer);
+            target.Value().outerBytes =
+                target.Value().isInside ? static_cast<uint32>(outer.ByteCount()) : 0;
+        }
+
         if (auto added = out.TryPushBack(Move(target.Value())); !added) {
             return added;
         }
@@ -252,12 +272,16 @@ AnimationGraphTargetFinder::Visit(const AnimationGraphLiveTarget& target,
                                   const Visitor& visitor) const noexcept {
     if (target.kind == AnimationGraphLiveTargetKind::Window) {
         const SharedPtr<AnimationGraphWindow> window = target.window.Lock();
-        // 미리 보기의 역할은 메시를 바꾸면 달라진다. 고른 자리는 그대로다.
+        // 미리 보기의 역할은 메시를 바꾸면 달라진다. 고른 자리는 그대로다. 바깥 그래프는 늘 주
+        // 그래프다.
+        const bool usesOuter = window && !window->TracedPlace().isOutermost;
+        const SkeletalMeshGraphRole role =
+            target.isInside && usesOuter ? SkeletalMeshGraphRole::Main : target.role;
         const bool isReached =
             window &&
             window->VisitPreview(Visitor::CreateLambda(
-                [&visitor, &target](SkeletalMeshComponent& mesh, SkeletalMeshGraphRole) noexcept {
-                    visitor.Execute(mesh, target.role);
+                [&visitor, role](SkeletalMeshComponent& mesh, SkeletalMeshGraphRole) noexcept {
+                    visitor.Execute(mesh, role);
                 }));
         return isReached ? Reach::Reached : Reach::Gone;
     }
@@ -352,11 +376,31 @@ uint32 AnimationGraphTargetFinder::LastSession() const noexcept {
 }
 
 AnimationGraphTracedPlace
-AnimationGraphTargetFinder::PlaceOf(const AnimationGraphLiveTarget& target) const noexcept {
-    AnimationGraphTracedPlace place = args_.window->TracedPlace();
+AnimationGraphTargetFinder::PlaceOf(const AnimationGraphLiveTarget& target) noexcept {
+    AnimationGraphTracedPlace place = OwnPlace();
     place.isOutermost = false;
     place.path = target.path.View();
+    const SharedPtr<AnimationGraphWindow> window = target.window.Lock();
+    if (!window || !target.isInside) {
+        return place;
+    }
+
+    // 그 창이 바깥 그래프를 바꿨을 수 있다.
+    const StringView outer = window->TracedPlace().path;
+    const StringView inner = target.InnerPath();
+    Result<void> written = place_.TryAssign(outer);
+    if (written && !outer.IsEmpty() && !inner.IsEmpty()) {
+        written = place_.TryAppend(AnimationPathSeparator);
+    }
+
+    written = written ? place_.TryAppend(inner) : Move(written);
+    // 할당에 실패하면 고른 때의 경로로 찾는다.
+    place.path = written ? place_.View() : place.path;
     return place;
+}
+
+AnimationGraphTracedPlace AnimationGraphTargetFinder::OwnPlace() const noexcept {
+    return args_.window->TracedPlace();
 }
 
 } // namespace rocks::editor

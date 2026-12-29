@@ -1,25 +1,12 @@
 #include "AnimationGraphPreviewValues.h"
 
-#include <AnimationGraph/AnimationPathName.h>
-#include <AnimationGraph/AnimationPathTarget.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
-#include <Core/Text/NamePool.h>
-#include <WorldIntegration/Components/AnimationGraphParameterValue.h>
 
+// 준 값과 문서를 따라가는 일이다. 도는 판은 AnimationGraphPreviewValuesPlayed.cpp에 있다.
 namespace rocks::editor {
 
 namespace animation_graph_preview_values {
-
-// from pool의 이름을 to pool의 같은 이름으로 바꾼다.
-Result<Name> MoveName(NamePool& from, NamePool& to, Name name) noexcept {
-    if (&from == &to || name.IsNone()) {
-        return Result<Name>::Success(name);
-    }
-
-    auto text = from.Acquire(name);
-    return text ? to.TryIntern(text.Value().View()) : Result<Name>::Failure(text.Error());
-}
 
 bool HasName(Span<const AnimationCallValue> items, Name name) noexcept {
     for (const AnimationCallValue& item : items) {
@@ -31,61 +18,10 @@ bool HasName(Span<const AnimationCallValue> items, Name name) noexcept {
     return false;
 }
 
-bool HasParameter(Span<const AnimationCallValue> items, Name name,
-                  AnimationValueType type) noexcept {
-    for (const AnimationCallValue& item : items) {
-        if (item.name == name && item.type == type) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// 컴포넌트에 줄 목록을 만든다.
-class ListWriter {
-public:
-    ListWriter(const AnimationGraphPreviewValues::Target& target, Allocator& allocator) noexcept
-        : target_(target), allocator_(allocator), written_(allocator) {
-    }
-
-    // path와 name은 문서의 pool 것이다.
-    Result<void> Add(Name path, Name name, AnimationValueType type,
-                     const AnimationGraphValue& value) noexcept {
-        auto full = AnimationGraphPreviewValues::NameIn(target_, path, name, allocator_);
-        auto text = MoveName(target_.from, target_.to, value.name);
-        if (!full || !text) {
-            return Result<void>::Failure(!full ? full.Error() : text.Error());
-        }
-
-        for (const AnimationGraphParameterValue& item : written_) {
-            if (item.name == full.Value() && item.type == type) {
-                return Result<void>::Success();
-            }
-        }
-
-        AnimationGraphParameterValue given;
-        given.name = full.Value();
-        given.type = type;
-        given.value = value;
-        given.value.name = text.Value();
-        return written_.TryPushBack(Move(given));
-    }
-
-    void Take(Array<AnimationGraphParameterValue>& out) noexcept {
-        out = Move(written_);
-    }
-
-private:
-    const AnimationGraphPreviewValues::Target& target_;
-    Allocator& allocator_;
-    Array<AnimationGraphParameterValue> written_;
-};
-
 } // namespace animation_graph_preview_values
 
 AnimationGraphPreviewValues::AnimationGraphPreviewValues(Allocator& allocator) noexcept
-    : allocator_(allocator), scopes_(allocator) {
+    : allocator_(allocator), scopes_(allocator), slots_(allocator) {
 }
 
 Result<void> AnimationGraphPreviewValues::Prepare() noexcept {
@@ -93,9 +29,7 @@ Result<void> AnimationGraphPreviewValues::Prepare() noexcept {
         return Result<void>::Success();
     }
 
-    Scope main(allocator_);
-    main.now.isLive = true;
-    return scopes_.TryPushBack(Move(main));
+    return scopes_.TryPushBack(Scope(allocator_));
 }
 
 const AnimationGraphPreviewValues::Parameter*
@@ -181,10 +115,39 @@ const AnimationGraphValue* AnimationGraphPreviewValues::Find(Name name, Animatio
 // ---- 문서를 따라가기 ----
 
 void AnimationGraphPreviewValues::BeginScopes() noexcept {
-    for (usize index = MainScope + 1; index < scopes_.Size(); ++index) {
-        scopes_[index].wasLive = scopes_[index].now.isLive;
-        scopes_[index].now.isLive = false;
+    for (Slot& slot : slots_) {
+        slot.before = slot.now;
+        slot.chosenBefore = slot.chosen;
+        slot.now.scope = MainScope;
+        slot.chosen = MainScope;
     }
+}
+
+uint32 AnimationGraphPreviewValues::FindSlot(const AnimationGraphLayerPlace& place) const noexcept {
+    uint32 index = 0;
+    while (index < slots_.Size() && !(slots_[index].place == place)) {
+        ++index;
+    }
+
+    return index;
+}
+
+Result<uint32> AnimationGraphPreviewValues::RequireScope(uint32 slot, AssetId graph,
+                                                         bool isSeparate) noexcept {
+    const uint32 count = static_cast<uint32>(scopes_.Size());
+    for (uint32 index = MainScope + 1; index < count; ++index) {
+        const Scope& scope = scopes_[index];
+        if (scope.slot == slot && scope.graph == graph && scope.isSeparate == isSeparate) {
+            return Result<uint32>::Success(index);
+        }
+    }
+
+    Scope scope(allocator_);
+    scope.slot = slot;
+    scope.graph = graph;
+    scope.isSeparate = isSeparate;
+    auto added = scopes_.TryPushBack(Move(scope));
+    return added ? Result<uint32>::Success(count) : Result<uint32>::Failure(added.Error());
 }
 
 Result<uint32> AnimationGraphPreviewValues::UseScope(const Call& call) noexcept {
@@ -196,35 +159,58 @@ Result<uint32> AnimationGraphPreviewValues::UseScope(const Call& call) noexcept 
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const uint32 count = static_cast<uint32>(scopes_.Size());
-    for (uint32 index = MainScope + 1; index < count; ++index) {
-        Scope& scope = scopes_[index];
-        if (scope.outer != call.outer || !(scope.node == call.node) ||
-            !(scope.graph == call.graph)) {
-            continue;
+    const AnimationGraphLayerPlace place{.outer = call.outer, .node = call.node};
+    const uint32 index = FindSlot(place);
+    if (index == slots_.Size()) {
+        Slot slot;
+        slot.place = place;
+        if (auto added = slots_.TryPushBack(slot); !added) {
+            return Result<uint32>::Failure(added.Error());
         }
-
-        revision_ += scope.now.path == call.path ? 0 : 1;
-        scope.now = {.path = call.path, .isLive = true};
-        return Result<uint32>::Success(index);
     }
 
-    Scope scope(allocator_);
-    scope.outer = call.outer;
-    scope.node = call.node;
-    scope.graph = call.graph;
-    scope.now = {.path = call.path, .isLive = true};
-    auto added = scopes_.TryPushBack(Move(scope));
-    return added ? Result<uint32>::Success(count) : Result<uint32>::Failure(added.Error());
+    const auto called = RequireScope(index, call.graph, false);
+    if (!called) {
+        return Result<uint32>::Failure(called.Error());
+    }
+
+    uint32 chosen = MainScope;
+    if (call.isLayer && !call.chosen.IsNull() && !(call.chosen == call.graph)) {
+        const auto separate = RequireScope(index, call.chosen, true);
+        if (!separate) {
+            return Result<uint32>::Failure(separate.Error());
+        }
+
+        chosen = separate.Value();
+    }
+
+    Slot& slot = slots_[index];
+    slot.isLayer = call.isLayer;
+    slot.now = {.name = call.name, .scope = called.Value()};
+    slot.chosen = chosen;
+    return Result<uint32>::Success(chosen != MainScope ? chosen : called.Value());
 }
 
 void AnimationGraphPreviewValues::EndScopes() noexcept {
-    for (const Scope& scope : scopes_) {
-        if (&scope != &scopes_[MainScope] && scope.now.isLive != scope.wasLive) {
+    for (const Slot& slot : slots_) {
+        // 없어진 노드의 이름은 견줄 것이 아니다.
+        const bool isGone = slot.now.scope == MainScope && slot.before.scope == MainScope;
+        if (!isGone && (!(slot.now == slot.before) || slot.chosen != slot.chosenBefore)) {
             ++revision_;
+            ++placeRevision_;
             return;
         }
     }
+}
+
+uint32 AnimationGraphPreviewValues::FirstScope(uint32 scope) const noexcept {
+    for (uint32 index = MainScope + 1; index < scope && scope < scopes_.Size(); ++index) {
+        if (scopes_[index].slot == scopes_[scope].slot) {
+            return index;
+        }
+    }
+
+    return scope;
 }
 
 void AnimationGraphPreviewValues::Rename(Scope& scope, Name from, Name to,
@@ -297,128 +283,6 @@ Result<void> AnimationGraphPreviewValues::Follow(Span<const AnimationCallValue> 
 
     followed.hasDeclared = true;
     return Result<void>::Success();
-}
-
-// ---- 도는 판 ----
-
-void AnimationGraphPreviewValues::NoteProgram(const ContentHash& program) noexcept {
-    using namespace animation_graph_preview_values;
-    for (Scope& scope : scopes_) {
-        scope.next = scope.now;
-        for (Parameter& parameter : scope.parameters) {
-            const bool isDeclared =
-                HasParameter(scope.declared.View(), parameter.name, parameter.type);
-            parameter.nextName = isDeclared ? parameter.name : Name{};
-        }
-    }
-
-    nextProgram_ = program;
-    hasNext_ = true;
-}
-
-void AnimationGraphPreviewValues::NotePlayed(const ContentHash& program) noexcept {
-    if (!hasNext_ || !(nextProgram_ == program)) {
-        return;
-    }
-
-    hasNext_ = false;
-    bool isChanged = false;
-    for (Scope& scope : scopes_) {
-        isChanged = isChanged || scope.played.isLive != scope.next.isLive ||
-                    !(scope.played.path == scope.next.path);
-        scope.played = scope.next;
-        for (Parameter& parameter : scope.parameters) {
-            isChanged = isChanged || !(parameter.playedName == parameter.nextName);
-            parameter.playedName = parameter.nextName;
-        }
-    }
-
-    revision_ += isChanged ? 1 : 0;
-}
-
-bool AnimationGraphPreviewValues::IsPlayed(Name path, Name name,
-                                           AnimationValueType type) const noexcept {
-    for (const Scope& scope : scopes_) {
-        if (!scope.played.isLive || !(scope.played.path == path)) {
-            continue;
-        }
-
-        for (const Parameter& parameter : scope.parameters) {
-            if (parameter.playedName == name && parameter.type == type) {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
-Result<void>
-AnimationGraphPreviewValues::Write(const Target& target,
-                                   Array<AnimationGraphParameterValue>& out) const noexcept {
-    animation_graph_preview_values::ListWriter writer(target, allocator_);
-    for (const Scope& scope : scopes_) {
-        for (const Parameter& parameter : scope.parameters) {
-            if (!parameter.isGiven) {
-                continue;
-            }
-
-            if (scope.played.isLive && !parameter.playedName.IsNone()) {
-                if (auto added = writer.Add(scope.played.path, parameter.playedName, parameter.type,
-                                            parameter.value);
-                    !added) {
-                    return added;
-                }
-            }
-
-            // 도는 판에서 다른 파라미터의 이름이면 그 판이 끝날 때까지 주지 않는다.
-            if (scope.now.isLive && !parameter.name.IsNone() &&
-                !IsPlayed(scope.now.path, parameter.name, parameter.type)) {
-                if (auto added =
-                        writer.Add(scope.now.path, parameter.name, parameter.type, parameter.value);
-                    !added) {
-                    return added;
-                }
-            }
-        }
-    }
-
-    writer.Take(out);
-    return Result<void>::Success();
-}
-
-Result<Name> AnimationGraphPreviewValues::NameIn(const Target& target, Name path, Name name,
-                                                 Allocator& allocator) noexcept {
-    Name full;
-    if (target.isPostProcess) {
-        auto root = target.to.TryIntern(AnimationPostProcessPathName);
-        if (!root) {
-            return root;
-        }
-
-        full = root.Value();
-    }
-
-    const Name parts[] = {path, name};
-    for (const Name part : parts) {
-        if (part.IsNone()) {
-            continue;
-        }
-
-        auto moved = animation_graph_preview_values::MoveName(target.from, target.to, part);
-        if (!moved) {
-            return moved;
-        }
-
-        auto joined = JoinAnimationPath(target.to, allocator, full, moved.Value());
-        if (!joined) {
-            return joined;
-        }
-
-        full = joined.Value();
-    }
-
-    return Result<Name>::Success(full);
 }
 
 } // namespace rocks::editor

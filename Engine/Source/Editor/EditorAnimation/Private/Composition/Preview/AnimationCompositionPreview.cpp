@@ -75,6 +75,7 @@ Result<void> AnimationCompositionPreview::Build(AnimationCompositionPreviewArgs&
     if (auto built = panel.Value()->Build({.editor = &editor,
                                            .name = PreviewName,
                                            .viewports = args_.viewports,
+                                           .skeletons = args_.skeletons,
                                            .moving = RootMotionMode::AnimationCompositionsOnly,
                                            .asset = AnimationPreviewAssetOf<AnimationComposition>(),
                                            .id = args_.asset,

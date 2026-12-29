@@ -8,6 +8,7 @@
 
 #include <AnimationGraph/AnimationGraphBinding.h>
 #include <AnimationGraph/AnimationGraphData.h>
+#include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -74,10 +75,12 @@ void AnimationGraphLive::ChangeTarget(bool hasTarget) noexcept {
     names_.Clear();
 }
 
-void AnimationGraphLive::Take(const SkeletalMeshComponent& mesh, SkeletalMeshGraphRole role,
-                              const AnimationGraphTracedPlace& place) noexcept {
+AnimationGraphLiveTaken AnimationGraphLive::Take(const SkeletalMeshComponent& mesh,
+                                                 SkeletalMeshGraphRole role,
+                                                 const AnimationGraphTracedPlace& place) noexcept {
+    AnimationGraphLiveTaken seen;
     if (!model_ || !hasTarget_) {
-        return;
+        return seen;
     }
 
     ++takeCount_;
@@ -93,6 +96,13 @@ void AnimationGraphLive::Take(const SkeletalMeshComponent& mesh, SkeletalMeshGra
         areBlendsChanged = !blends || blends.Value();
         if (taken && !blends) {
             taken = Result<void>::Failure(blends.Error());
+        }
+
+        if (pending_.isValid) {
+            seen = {.isRunning = true,
+                    .path = pending_.path,
+                    .program = pending_.program,
+                    .names = &trace_.graphs[graph].binding->Data().program->Names()};
         }
     } else {
         pending_.Clear();
@@ -112,6 +122,7 @@ void AnimationGraphLive::Take(const SkeletalMeshComponent& mesh, SkeletalMeshGra
     isForced_ = isForced_ || areBlendsChanged || expectsChange_;
     expectsChange_ = false;
     hasPending_ = isForced_ || !(pending_ == shown_);
+    return seen;
 }
 
 bool AnimationGraphLive::NeedsUpdate() const noexcept {

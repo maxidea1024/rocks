@@ -102,6 +102,7 @@ Result<void> AnimationBlendPreview::Build(AnimationBlendPreviewArgs&& args) noex
     if (auto built = panel.Value()->Build({.editor = &editor,
                                            .name = PreviewName,
                                            .viewports = args_.viewports,
+                                           .skeletons = args_.skeletons,
                                            .asset = AnimationPreviewAssetOf<AnimationBlend>(),
                                            .id = args_.asset,
                                            .notify = Delegate<void(Text&&, Text&&)>::CreateLambda(

@@ -262,7 +262,7 @@ TEST(EditorAnimation_GraphLiveDetaches) {
     REQUIRE(own);
     AnimationGraphLiveCanvas& live = *own.Value();
     CHECK(!live.IsOf(tab) && !live.NeedsRefresh(bench.graphWindow->Tabs()));
-    REQUIRE(live.Attach(tab, bench.graphWindow->Live(), *bench.graphWindow->LiveControl(),
+    REQUIRE(live.Attach(tab, bench.graphWindow->Live(), *bench.graphWindow->LiveControl(), {},
                         bench.screen.MakeShaper()));
     REQUIRE(live.IsOf(tab) && live.NeedsRefresh(bench.graphWindow->Tabs()));
     live.Refresh(bench.graphWindow->Tabs());

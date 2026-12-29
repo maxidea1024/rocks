@@ -174,6 +174,7 @@ private:
                        .commands = shell.commands,
                        .menus = menus,
                        .notifications = notifications,
+                       .skeletons = skeletons,
                        .platform = BlendWindowBench::Clipboard(),
                        .viewports = &viewports},
                       {})

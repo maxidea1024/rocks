@@ -7,9 +7,11 @@
 #include "../EditorAnimationLog.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
 #include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationSkeletonPreferences.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphCommands.h"
 #include "AnimationGraphCreate.h"
+#include "AnimationGraphPreferences.h"
 #include "AnimationGraphSaving.h"
 #include "AnimationGraphWindow.h"
 #include "Live/AnimationGraphDebugTargetBar.h"
@@ -34,6 +36,7 @@
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/File.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
@@ -48,7 +51,7 @@ constexpr TextLiteral KindText = Loc("AssetKind.AnimationGraph", "Animation Grap
 constexpr StringView OwnerName = "EditorAnimation.AnimationGraphEditor";
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/AnimationGraph");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 5;
+constexpr uint32 LayoutVersion = 6;
 // viewport 툴바에 더하는 LOD 묶음의 이름이다. 다른 편집기의 것과 달라야 한다.
 constexpr StringView LodSection = "AnimationGraphLod";
 constexpr AnimationPreviewMeshBarDesc MeshBar{.toolBar = AnimationGraphEditorToolBarName,
@@ -75,7 +78,9 @@ Result<void> AnimationGraphEditorRegistration::Register(const Shell& shell,
     extensions_ = &shell.extensions;
     kinds_ = &shell.kinds;
     commands_ = &shell.commands;
+    preferences_ = &shell.preferences;
     viewports_ = shell.viewports;
+    skeletons_ = &shell.skeletons;
     Result<void> ready = RegisterKind(shell, lease);
     if (ready) {
         ready = RegisterCommands(shell, lease);
@@ -127,6 +132,8 @@ void AnimationGraphEditorRegistration::Release() noexcept {
     extensions_ = nullptr;
     kinds_ = nullptr;
     commands_ = nullptr;
+    preferences_ = nullptr;
+    skeletons_ = nullptr;
     viewports_ = nullptr;
 }
 
@@ -287,6 +294,12 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
         return Made::Failure(ready.Error());
     }
 
+    if (args.preview.settings != nullptr) {
+        // 붙이지 못하면 까닭이 로그에 남고, 고른 것은 이번 실행에만 남는다.
+        (void)preferences_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
+        (void)skeletons_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
+    }
+
     auto made = SharedPtr<AnimationGraphWindow>::TryMake(allocator_, allocator_);
     if (!made) {
         return Made::Failure(made.Error());
@@ -301,10 +314,12 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
                        .signatures = &signatures_,
                        .windows = this,
                        .kinds = kinds_,
+                       .preferences = preferences_,
                        .commandSet = commandSet_,
                        .generic = commands_->FindSet(GenericCommandSetName),
                        .graphEditor = commands_->FindSet(GraphEditorCommandSetName),
-                       .viewports = viewports_});
+                       .viewports = viewports_,
+                       .skeletons = skeletons_});
     if (built) {
         built = KeepWindow(window);
     }

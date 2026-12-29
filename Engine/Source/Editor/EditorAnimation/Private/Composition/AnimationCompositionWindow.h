@@ -53,6 +53,7 @@ class AnimationCurveEditorPanel;
 class AnimationSlotManagerPanel;
 struct AnimationCompositionWorkspace;
 struct AnimationTimelineOptions;
+class AnimationSkeletonPreferences;
 class AnimationTimelinePreferences;
 class AnimationTimelineView;
 class AssetEditorWindow;
@@ -77,6 +78,8 @@ struct AnimationCompositionWindowArgs {
     SharedPtr<ui::CommandSet> commandSet{};
     // 미리 보기의 조명 설정을 맡은 모듈이다. 없으면 Preview Scene Settings 탭이 없다.
     EditorViewportModuleApi* viewports = nullptr;
+    // 스켈레톤 보기의 사용자 설정이다. 없으면 처음 값만 보이고 고칠 수 없다.
+    AnimationSkeletonPreferences* skeletons = nullptr;
 };
 
 // 컴포지션 편집기 창의 내용이다(Docs/Design/AnimationComposition 13.3, 13.14절 — UE

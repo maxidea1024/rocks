@@ -12,13 +12,17 @@ namespace animation_graph_cook_tests {
 using namespace animation_graph_tools_test;
 
 constexpr uint64 PreviewMeshId = 0x8130;
+constexpr uint64 PreviewOuterId = 0x8131;
 
 TEST(AnimationGraphAsset_PackageRoundTrip) {
     GraphAssetScene scene;
     REQUIRE(scene.ready);
     scene.PutFullGraph();
     REQUIRE(scene.Prepare() &&
-            scene.Graph().previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()));
+            scene.Graph().previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()) &&
+            scene.Graph().previewOuterGraph.TryAssign(asset_test::FixedId(PreviewOuterId),
+                                                      StringView()));
+    scene.Graph().previewLayer = scene.env.N("Upper");
     Allocator& allocator = scene.env.Memory();
     const ObjectHandle packages[PackageCount] = {
         scene.scene.skeleton.package, scene.scene.swing.package, scene.scene.recover.package,
@@ -47,6 +51,8 @@ TEST(AnimationGraphAsset_PackageRoundTrip) {
     CHECK(graph.clips.Size() == 2 && graph.blends.Size() == 1 && graph.curves.Size() == 1);
     CHECK(!graph.skeleton.Handle().IsNull());
     CHECK(graph.previewMesh.asset == asset_test::FixedId(PreviewMeshId));
+    CHECK(graph.previewOuterGraph.asset == asset_test::FixedId(PreviewOuterId) &&
+          graph.previewLayer == scene.env.N("Upper"));
     CHECK(LoadAnimationProgram(graph.program.View(), scene.env.nodes, scene.env.assets.names,
                                allocator));
     // 에디터 패키지의 클립에는 재생 자료가 없다.
@@ -96,8 +102,8 @@ TEST(AnimationGraphCook_CookedPackage) {
     CHECK(asset_test::SameBytes(again.sink.Bytes(), third.sink.Bytes()));
 }
 
-// 미리 보기의 메시는 편집기만 쓴다. 바꿔도 프로그램과 쿠킹 결과가 같다.
-TEST(AnimationGraphCook_LeavesOutThePreviewMesh) {
+// 미리 보기의 메시와 바깥 그래프는 편집기만 쓴다. 바꿔도 프로그램과 쿠킹 결과가 같다.
+TEST(AnimationGraphCook_LeavesOutThePreviewSettings) {
     GraphCookFixture fixture;
     REQUIRE(fixture.ready);
     fixture.PutFullGraph();
@@ -107,9 +113,11 @@ TEST(AnimationGraphCook_LeavesOutThePreviewMesh) {
     CookedFile before(allocator);
     REQUIRE(fixture.CookGraph(before));
 
-    REQUIRE(
-        fixture.Graph().previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()) &&
-        fixture.Prepare());
+    AnimationGraph& edited = fixture.Graph();
+    edited.previewLayer = fixture.env.N("Upper");
+    REQUIRE(edited.previewMesh.TryAssign(asset_test::FixedId(PreviewMeshId), StringView()) &&
+            edited.previewOuterGraph.TryAssign(asset_test::FixedId(PreviewOuterId), StringView()) &&
+            fixture.Prepare());
     CHECK(asset_test::SameBytes(program.View(), fixture.Graph().program.View()));
     CookedFile after(allocator);
     REQUIRE(fixture.CookGraph(after));
@@ -119,7 +127,8 @@ TEST(AnimationGraphCook_LeavesOutThePreviewMesh) {
     REQUIRE(fixture.CookAll(files));
     LoadedGraph loaded(fixture.env, files.files, PackageKind::Cooked);
     REQUIRE(loaded.graph != nullptr);
-    CHECK(loaded.graph->previewMesh.IsNull());
+    CHECK(loaded.graph->previewMesh.IsNull() && loaded.graph->previewOuterGraph.IsNull() &&
+          loaded.graph->previewLayer.IsNone());
 }
 
 TEST(AnimationGraphCook_Failures) {

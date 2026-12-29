@@ -11,6 +11,7 @@
 #include "../Preview/AnimationPreviewCommands.h"
 #include "../Preview/AnimationPreviewKind.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
+#include "../Preview/AnimationSkeletonCommands.h"
 #include "../Timeline/AnimationTimelineTrackArea.h"
 #include "../Timeline/AnimationTimelineView.h"
 #include "AnimationCompositionEdits.h"
@@ -67,6 +68,11 @@ Result<void> DefineAnimationCompositionCommands(ui::CommandSet& set,
     if (defined) {
         defined = DefineAnimationPreviewMeshCommand(
             set, AnimationCompositionApplyPreviewMeshCommand, category);
+    }
+
+    if (defined) {
+        defined =
+            DefineAnimationSkeletonCommands(set, AnimationCompositionEditorCommandDomain, category);
     }
 
     return defined

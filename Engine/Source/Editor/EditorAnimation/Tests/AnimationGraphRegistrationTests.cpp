@@ -65,7 +65,7 @@ TEST(EditorAnimation_GraphRegistrationRegistersTheKindCreationAndEditor) {
     CHECK(creation.defaultName == NewAnimationGraphName);
 
     CHECK(bench.extensions.AssetEditorName(type) == AnimationGraphEditorName);
-    CHECK(bench.extensions.AssetEditorLayoutVersion(type) == 5);
+    CHECK(bench.extensions.AssetEditorLayoutVersion(type) == 6);
     CHECK(bench.extensions.AssetPreSave().Find(type) != nullptr);
 
     CHECK(bench.registration.Register(bench.Shell(), {}).Error() == ErrorCode::AlreadyExists);

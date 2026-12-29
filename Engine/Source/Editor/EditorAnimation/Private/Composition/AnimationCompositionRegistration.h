@@ -29,6 +29,7 @@ class ToolBarBuilder;
 namespace rocks::editor {
 
 class AnimationCompositionWindow;
+class AnimationSkeletonPreferences;
 class AnimationTimelinePreferences;
 class AssetKindRegistry;
 class EditorCommands;
@@ -47,7 +48,8 @@ class ShellExtensions;
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
 //                                .commands = shell->Commands(), .menus = shell->Menus(),
 //                                .notifications = shell->Notifications(),
-//                                .preferences = timelinePreferences, .platform = clipboard,
+//                                .preferences = timelinePreferences, .skeletons = skeletons,
+//                                .platform = clipboard,
 //                                .viewports = viewports},
 //                               context.Lease());
 //   registration.Release();
@@ -60,7 +62,9 @@ public:
         EditorCommands& commands;
         MenuRegistry& menus;
         EditorNotifications& notifications;
+        // 열린 창이 나눠 쓰는 사용자 설정이다.
         AnimationTimelinePreferences& preferences;
+        AnimationSkeletonPreferences& skeletons;
         ui::Platform platform{};
         // 미리 보기의 조명 설정을 맡은 모듈이다. 없으면 Preview Scene Settings 탭이 없다.
         EditorViewportModuleApi* viewports = nullptr;
@@ -100,6 +104,7 @@ private:
     AnimationTimelinePreferences* preferences_ = nullptr;
     ui::Platform platform_{};
     EditorViewportModuleApi* viewports_ = nullptr;
+    AnimationSkeletonPreferences* skeletons_ = nullptr;
     // 툴바와 self-test가 독 영역으로 찾는다.
     Array<WeakPtr<AnimationCompositionWindow>> windows_;
     AssetKindToken kind_;

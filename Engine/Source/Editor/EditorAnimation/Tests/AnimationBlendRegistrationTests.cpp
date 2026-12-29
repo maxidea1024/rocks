@@ -33,6 +33,7 @@ AnimationBlendRegistration::Shell ShellOf(BlendEditorBench& bench) noexcept {
             .commands = bench.shell.commands,
             .menus = bench.menus,
             .notifications = bench.notifications,
+            .skeletons = bench.skeletons,
             .platform = BlendWindowBench::Clipboard()};
 }
 

@@ -195,6 +195,7 @@ private:
                        .menus = menus,
                        .notifications = notifications,
                        .preferences = preferences,
+                       .skeletons = skeletons,
                        .platform = BlendWindowBench::Clipboard(),
                        .viewports = &viewports},
                       {})

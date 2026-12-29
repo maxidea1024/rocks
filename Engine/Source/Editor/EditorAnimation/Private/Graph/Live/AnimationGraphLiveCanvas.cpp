@@ -4,6 +4,8 @@
 
 #include "AnimationGraphLiveCanvas.h"
 
+#include "../Watch/AnimationGraphPoseWatchEye.h"
+#include "../Watch/AnimationGraphPoseWatching.h"
 #include "AnimationGraphLive.h"
 #include "AnimationGraphLiveControl.h"
 #include "AnimationGraphSourceWalk.h"
@@ -18,6 +20,7 @@
 #include <GraphView/GraphViewModel.h>
 #include <Localization/Loc.h>
 #include <NodeGraph/GraphReadView.h>
+#include <UiCore/ColorRef.h>
 
 #include <Base/InitializerList.h>
 
@@ -31,10 +34,15 @@ constexpr TextLiteral OldVersionText =
         {.note = "A warning over an animation graph whose debug target was started before the last "
                  "changes were applied."});
 
+// 고른 동안만 지켜보는 것은 더 옅다(UE).
+constexpr float LastingOpacity = 0.9f;
+constexpr float TemporaryOpacity = 0.5f;
+
 } // namespace animation_graph_live_canvas
 
 Result<void> AnimationGraphLiveCanvas::Attach(GraphTab& tab, const AnimationGraphLive& live,
                                               AnimationGraphLiveControl& control,
+                                              const SharedPtr<AnimationGraphPoseWatching>& watching,
                                               const SharedPtr<ui::TextShaper>& shaper) noexcept {
     auto content = SharedPtr<AnimationGraphLiveContent>::TryMake(allocator_, allocator_);
     if (!content) {
@@ -44,8 +52,10 @@ Result<void> AnimationGraphLiveCanvas::Attach(GraphTab& tab, const AnimationGrap
     tab_ = &tab;
     live_ = &live;
     control_ = &control;
+    watching_ = watching;
     shown_ = 0;
     shownFrame_ = 0;
+    shownWatches_ = watching ? watching->Watches().Revision() : 0;
     hadTarget_ = live.HasTarget();
     content_ = content.Value();
     content_->Start(live, control, shaper);
@@ -56,6 +66,10 @@ Result<void> AnimationGraphLiveCanvas::Attach(GraphTab& tab, const AnimationGrap
     canvas.SetPinToolTipSource(
         GraphCanvas::PinToolTipSource::CreateRaw(this, &AnimationGraphLiveCanvas::PinToolTip));
     canvas.SetNodeLiveContentSource(SharedPtr<GraphNodeLiveContentSource>(content_));
+    if (watching) {
+        canvas.SetNodeMarkSource(SharedPtr<GraphNodeMarkSource>(SharedFromThis()));
+    }
+
     return Result<void>::Success();
 }
 
@@ -68,10 +82,12 @@ void AnimationGraphLiveCanvas::Detach() noexcept {
     tab_ = nullptr;
     live_ = nullptr;
     control_ = nullptr;
+    watching_.Reset();
     valuePin_.Reset();
     value_.Reset();
     content_->Stop();
     content_.Reset();
+    canvas.SetNodeMarkSource({});
     canvas.SetNodeLiveContentSource({});
     canvas.SetPinToolTipSource({});
     canvas.SetWireActivitySource({});
@@ -82,11 +98,15 @@ void AnimationGraphLiveCanvas::Detach() noexcept {
     }
 }
 
+bool AnimationGraphLiveCanvas::AreMarksStale() const noexcept {
+    return watching_ && shownWatches_ != watching_->Watches().Revision();
+}
+
 bool AnimationGraphLiveCanvas::NeedsRefresh(const GraphTabs& tabs) const noexcept {
     // 노드와 선의 값이 바뀌면 자료의 번호도 바뀐다.
     return tab_ != nullptr && tabs.IsShown(*tab_) &&
            (shown_ != live_->Revision() || shownFrame_ != live_->FrameRevision() ||
-            hadTarget_ != live_->HasTarget());
+            hadTarget_ != live_->HasTarget() || AreMarksStale());
 }
 
 void AnimationGraphLiveCanvas::Refresh(const GraphTabs& tabs) noexcept {
@@ -95,6 +115,11 @@ void AnimationGraphLiveCanvas::Refresh(const GraphTabs& tabs) noexcept {
     }
 
     GraphCanvas& canvas = *tab_->Canvas();
+    if (AreMarksStale()) {
+        shownWatches_ = watching_->Watches().Revision();
+        canvas.RefreshNodeMarks();
+    }
+
     if (hadTarget_ != live_->HasTarget()) {
         hadTarget_ = live_->HasTarget();
         canvas.RefreshNodeLiveContent();
@@ -124,6 +149,31 @@ Result<Text> AnimationGraphLiveCanvas::Caption(Guid node, uint32) const noexcept
     // 번호를 준 뒤 값이 바뀌었으면 지금 글이다. 다음 갱신이 새 번호를 준다.
     return live_ != nullptr ? live_->Values().Caption(node)
                             : Result<Text>::Failure(ErrorCode::NotFound);
+}
+
+GraphNodeMark AnimationGraphLiveCanvas::Mark(Guid node) const noexcept {
+    using namespace animation_graph_live_canvas;
+    const AnimationGraphPoseWatch* const watch =
+        watching_ ? watching_->Watches().Find(node) : nullptr;
+    if (watch == nullptr) {
+        return {};
+    }
+
+    return {.icon = AnimationGraphPoseWatchEyeImage(watch->isVisible),
+            .color = ui::ColorRef::Specified(watch->color),
+            .opacity = watch->isTemporary ? TemporaryOpacity : LastingOpacity};
+}
+
+void AnimationGraphLiveCanvas::Press(Guid node) noexcept {
+    const AnimationGraphPoseWatch* const watch =
+        watching_ ? watching_->Watches().Find(node) : nullptr;
+    if (watch != nullptr) {
+        watching_->SetVisible(node, !watch->isVisible);
+    }
+}
+
+Text AnimationGraphLiveCanvas::ToolTip(Guid) const noexcept {
+    return Text(AnimationGraphPoseWatchEyeToolTip);
 }
 
 GraphWireActivity

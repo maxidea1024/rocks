@@ -4,6 +4,8 @@
 
 #include "AnimationGraphLivePlan.h"
 
+#include "AnimationGraphPoseSource.h"
+
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodeType.h>
 #include <AnimationGraph/AnimationPinType.h>
@@ -15,23 +17,6 @@
 namespace rocks::editor {
 
 namespace animation_graph_live_plan {
-
-// 자세를 내는 종류다.
-bool IsPoseSource(AnimationNodeKind kind) noexcept {
-    switch (kind) {
-    case AnimationNodeKind::Pose:
-    case AnimationNodeKind::SavePose:
-    case AnimationNodeKind::UsePose:
-    case AnimationNodeKind::StateMachine:
-    case AnimationNodeKind::InputPose:
-    case AnimationNodeKind::CallGraph:
-    case AnimationNodeKind::TransitionSource:
-    case AnimationNodeKind::TransitionTarget:
-        return true;
-    default:
-        return false;
-    }
-}
 
 // 가장 큰 입력을 글로 말하는 노드다.
 bool ShowsTopInput(StringView key) noexcept {
@@ -280,8 +265,7 @@ Optional<uint32> AnimationGraphLivePlan::Trace(const Work& work, const nodegraph
 
     const AnimationNodeType* const type =
         end.node != nullptr ? work.catalog.Find(end.node->type) : nullptr;
-    if (end.node == nullptr ||
-        (type != nullptr && !animation_graph_live_plan::IsPoseSource(type->kind))) {
+    if (end.node == nullptr || (type != nullptr && !IsAnimationPoseSource(type->kind))) {
         return {};
     }
 

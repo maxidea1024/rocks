@@ -328,6 +328,49 @@ TEST(EditorAnimation_GraphAssetDropCalls) {
                         "An animation graph cannot call itself"));
 }
 
+TEST(EditorAnimation_GraphAssetDropRemovesConnections) {
+    DropBench bench;
+    REQUIRE(bench.OpenCaller());
+    const auto plain = bench.Create("/Game/Plain", FixedId(SkeletonId));
+    REQUIRE(plain && bench.AddFromMenu("Play Clip", {-900, 300}));
+    REQUIRE(bench.Connect(bench.FindNode(AnimationClipNodeKey), "Pose", bench.call, "Base"));
+    const usize edges = bench.EdgeCount();
+    const AssetDragItem item = Item<AnimationGraph>("/Game/Plain", plain.Value());
+    const Vec2 body = bench.BodyOf(bench.call);
+    CHECK(bench.Accepts({item}, body, "Change Called to Plain. 1 connection will be removed."));
+    REQUIRE(bench.DropAssets({item}, body));
+    CHECK(bench.Uses(bench.call, "graph", plain.Value()) && bench.EdgeCount() == edges - 1);
+    REQUIRE(bench.Undo());
+    CHECK(bench.Uses(bench.call, "graph", bench.called) && bench.EdgeCount() == edges);
+}
+
+// 끄는 사이 끌고 있는 그래프가 이 그래프를 부르게 됐다. 저장하지 않은 편집이다.
+TEST(EditorAnimation_GraphAssetDropBecomesRecursive) {
+    DropBench bench;
+    REQUIRE(bench.OpenCaller());
+    const AssetDragItem items[] = {Item<AnimationGraph>(CalledPath, bench.called)};
+    const auto drag = bench.DragAssets(items);
+    REQUIRE(drag);
+    const ui::DragEvent event = bench.AssetEvent(drag, EmptySpot);
+    REQUIRE(bench.Canvas().OnDragOver(event) == ui::DragOverReply::Accept);
+
+    EditorPackageSet& packages = bench.assets.Packages();
+    const auto main = OpenAssetObject(packages, bench.graphAsset);
+    const auto called = OpenAssetObject(packages, bench.called);
+    REQUIRE(main && called);
+    REQUIRE(
+        bench.assets.Change<AnimationGraph>(called.Value(), [&](AnimationGraph& graph) noexcept {
+            return packages.Registry()
+                .AddReference(packages.Access(), called.Value(), graph.graphs, main.Value())
+                .IsOk();
+        }));
+    const usize undos = bench.UndoCount();
+    CHECK(!bench.Canvas().OnDrop(event) && bench.UndoCount() == undos);
+    CHECK(bench.window.notices == 1 &&
+          ShowsAs(bench.window.detail, "An animation graph cannot call itself"));
+    CHECK(bench.Canvas().OnDragOver(event) == ui::DragOverReply::Reject);
+}
+
 TEST(EditorAnimation_GraphAssetDropRefusesCallers) {
     DropBench bench;
     // 부르는 그래프의 id는 불린 쪽을 열면 바뀐다.
@@ -435,10 +478,79 @@ TEST(EditorAnimation_GraphAssetDropJudgesAgain) {
     CHECK(!bench.Canvas().OnDrop(over));
 }
 
+// 끄는 사이 아래의 노드가 사라지면 빈 곳이다.
+TEST(EditorAnimation_GraphAssetDropOnARemovedNode) {
+    DropBench bench;
+    REQUIRE(bench.OpenMembers() && bench.AddFromMenu("Play Clip", NodeSpot));
+    const Guid clip = bench.FindNode(AnimationClipNodeKey);
+    const Vec2 body = bench.BodyOf(clip);
+    const AssetDragItem items[] = {Run()};
+    const auto drag = bench.DragAssets(items);
+    REQUIRE(drag);
+    const ui::DragEvent event = bench.AssetEvent(drag, body);
+    REQUIRE(bench.Canvas().OnDragOver(event) == ui::DragOverReply::Accept);
+    CHECK(ShowsAs(drag->ShownText(), "Set the asset to Run"));
+
+    nodegraph::GraphCommandList list(bench.screen.allocator);
+    REQUIRE(list.RemoveNodes(bench.Canvas().Graph(), Span<const Guid>(&clip, 1)) &&
+            bench.Execute(list) && bench.Settle());
+    const usize nodes = bench.NodeCount();
+    REQUIRE(bench.Canvas().OnDragOver(event) == ui::DragOverReply::Accept);
+    CHECK(ShowsAs(drag->ShownText(), "Create Play Clip for Run"));
+    CHECK(bench.Canvas().OnDrop(event) && bench.Settle() && bench.NodeCount() == nodes + 1);
+    CHECK(bench.window.notices == 0);
+}
+
+// 클립은 놓을 때 처음 연다. 읽을 수 없으면 까닭을 알리고 아무것도 만들지 않는다.
+TEST(EditorAnimation_GraphAssetDropUnreadableClip) {
+    DropBench bench;
+    REQUIRE(bench.OpenMembers());
+    // 클립이라고 하지만 블렌드다.
+    const AssetDragItem items[] = {Item<AnimationClip>("/Game/Move", FixedId(BlendId))};
+    CHECK(bench.Accepts(items, EmptySpot, "Create Play Clip for Move"));
+    const usize undos = bench.UndoCount();
+    CHECK(!bench.DropAssets(items, EmptySpot) && bench.UndoCount() == undos);
+    CHECK(bench.window.notices == 1 && ShowsAs(bench.window.detail, "Move could not be read"));
+}
+
+// 끄는 블렌드는 처음 한 번만 연다. 나갔다 들어오면 다시 읽는다.
+TEST(EditorAnimation_GraphAssetDropOpensOnce) {
+    DropBench bench;
+    REQUIRE(bench.OpenMembers());
+    const AssetDragItem items[] = {MoveBlend()};
+    const auto drag = bench.DragAssets(items);
+    REQUIRE(drag);
+    const ui::DragEvent event = bench.AssetEvent(drag, EmptySpot);
+    const auto isOpened = [&]() noexcept {
+        return bench.assets.Packages().Find(FixedId(BlendId)) != nullptr;
+    };
+    const auto close = [&]() noexcept {
+        return !isOpened() || bench.editing.ClosePackage(FixedId(BlendId), true);
+    };
+    REQUIRE(close());
+    REQUIRE(bench.Canvas().OnDragOver(event) == ui::DragOverReply::Accept && isOpened());
+    REQUIRE(close() && bench.Canvas().OnDragOver(event) == ui::DragOverReply::Accept);
+    CHECK(!isOpened());
+    bench.Canvas().OnDragLeave(event);
+    REQUIRE(bench.Canvas().OnDragOver(event) == ui::DragOverReply::Accept);
+    CHECK(isOpened());
+}
+
 // 닫은 창과 읽기 전용 그래프는 받지 않는다. 파라미터는 노드의 위에 놓이지 않는다.
 TEST(EditorAnimation_GraphAssetDropStops) {
     DropBench bench;
     REQUIRE(bench.OpenMembers());
+    AssetDocument* const document = bench.editing.FindDocument(bench.graphAsset);
+    REQUIRE(document != nullptr);
+    document->SetReadOnly(true);
+    const AssetDragItem run[] = {Run()};
+    const auto refused = bench.DragAssets(run);
+    REQUIRE(refused);
+    CHECK(bench.Canvas().OnDragOver(bench.AssetEvent(refused, EmptySpot)) ==
+          ui::DragOverReply::Unhandled);
+    CHECK(!bench.DropAssets(run, EmptySpot));
+    document->SetReadOnly(false);
+    CHECK(bench.Accepts({Run()}, EmptySpot, "Create Play Clip for Run"));
     const uint64 speed = bench.AddParameter("Speed");
     REQUIRE(speed != 0 && bench.AddFromMenu("Play Clip", NodeSpot));
     const Vec2 body = bench.BodyOf(bench.FindNode(AnimationClipNodeKey));

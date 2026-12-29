@@ -20,6 +20,8 @@ inline constexpr StringView AnimationGraphEditorPreviewSceneTab =
 inline constexpr StringView AnimationGraphEditorPreviewParametersTab =
     "AnimationGraphEditor.PreviewParameters";
 inline constexpr StringView AnimationGraphEditorSlotManagerTab = "AnimationGraphEditor.SlotManager";
+inline constexpr StringView AnimationGraphEditorCurvesTab = "AnimationGraphEditor.Curves";
+inline constexpr StringView AnimationGraphEditorPoseWatchTab = "AnimationGraphEditor.PoseWatch";
 inline constexpr StringView AnimationGraphEditorAssetBrowserTab =
     "AnimationGraphEditor.AssetBrowser";
 
@@ -71,6 +73,9 @@ inline constexpr Guid AnimationGraphEditorSetActiveStateCommand{AnimationGraphEd
 inline constexpr Guid AnimationGraphEditorDebugPreviewCommand{AnimationGraphEditorCommandDomain,
                                                               21};
 inline constexpr Guid AnimationGraphEditorDebugNoneCommand{AnimationGraphEditorCommandDomain, 22};
+// 고른 노드들의 자세를 지켜보거나 그만둔다. 문서를 바꾸지 않는다. 기본 단축키는 없다.
+inline constexpr Guid AnimationGraphEditorTogglePoseWatchCommand{AnimationGraphEditorCommandDomain,
+                                                                 23};
 // 100부터는 미리 보기의 재생 명령이다(Private/Preview/AnimationPreviewCommands.h).
 
 inline constexpr StringView AnimationGraphEditorToolBarName =

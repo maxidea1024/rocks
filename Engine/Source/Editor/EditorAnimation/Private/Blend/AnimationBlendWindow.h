@@ -38,6 +38,7 @@ class AnimationBlendGridCommands;
 class AnimationBlendPreview;
 class AnimationBlendSampleCells;
 class AssetEditorWindow;
+class AnimationSkeletonPreferences;
 class AssetKindRegistry;
 class EditorViewportModuleApi;
 class PreviewSceneTab;
@@ -56,6 +57,8 @@ struct AnimationBlendWindowArgs {
     SharedPtr<ui::CommandSet> commandSet{};
     // 미리 보기의 조명 설정을 맡은 모듈이다. 없으면 Preview Scene Settings 탭이 없다.
     EditorViewportModuleApi* viewports = nullptr;
+    // 스켈레톤 보기의 사용자 설정이다. 없으면 처음 값만 보이고 고칠 수 없다.
+    AnimationSkeletonPreferences* skeletons = nullptr;
 };
 
 // 블렌드 편집기 창의 내용이다(Docs/Design/AnimationBlend 10.2, 10.11.5절 — UE

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AnimationGraphLiveTaken.h"
 #include "AnimationGraphLiveTarget.h"
 #include "AnimationGraphTargetFinder.h"
 #include "AnimationGraphTracedPlace.h"
@@ -41,6 +42,8 @@ class AnimationGraphLive;
 class AnimationGraphLiveControl final {
 public:
     using Visitor = Delegate<void(SkeletalMeshComponent&, SkeletalMeshGraphRole)>;
+    using TakenHandler = Delegate<void(SkeletalMeshComponent&, SkeletalMeshGraphRole,
+                                       const AnimationGraphLiveTaken&)>;
 
     struct Args {
         // Stop까지 산다.
@@ -56,6 +59,9 @@ public:
         // Tryout이나 Window의 대상을 모을 때마다 부른다. 미리 보기가 그 모습을 따라 한다. 없어도
         // 된다.
         Delegate<void(const SkeletalMeshComponent&)> follow{};
+        // Tryout이나 Window의 대상을 모은 바로 뒤에 부른다. 지켜보는 자세를 옮겨 적는다. 없어도
+        // 된다.
+        TakenHandler taken{};
     };
 
     explicit AnimationGraphLiveControl(Allocator& allocator) noexcept
@@ -102,9 +108,17 @@ public:
                target_.kind == AnimationGraphLiveTargetKind::Window;
     }
 
+    // 대상의 도는 그래프들 가운데 창의 그래프가 있는 자리다. 다음에 부르거나 대상을 바꿀 때까지
+    // 쓴다.
+    AnimationGraphTracedPlace Place() const noexcept;
+
     // 대상의 컴포넌트를 visitor에 준다. 오류: 대상이 없거나 사라짐 NotReady, 지금은 볼 수 없음
     // Busy.
     Result<void> VisitTarget(const Visitor& visitor) noexcept;
+
+    // 멈춰 있어도 대상을 한 번 더 그리게 한다. 멈춘 게임은 다시 돌 때 진행한다. 대상이 없으면 이
+    // 창의 미리 보기다. Stop 뒤에는 아무 일도 하지 않는다. 진행하는 가운데에는 부르지 않는다.
+    void RedrawTarget() noexcept;
 
     // 마지막 Update에 대상의 게임이 멈춰 있었는지다. 옮긴 재생 위치와 상태는 다시 돌 때 바뀐다.
     bool IsTargetPaused() const noexcept {
@@ -139,9 +153,6 @@ private:
     // trace_를 읽는다. 오류: 대상이 없거나 다른 프로그램이 돎 NotReady, 모으기의 오류.
     // graph_는 그 그래프의 번호다.
     Result<void> VisitShown(const Visitor& visitor) noexcept;
-    // 대상이 창의 그래프를 재생하는 자리다.
-    AnimationGraphTracedPlace Place() const noexcept;
-    void RequestRedraw() noexcept;
     void SetTarget(AnimationGraphLiveTarget&& target) noexcept;
     // 기억한 이름의 캐릭터가 새 게임에 있으면 고른다.
     void FindRemembered() noexcept;

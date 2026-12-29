@@ -14,7 +14,7 @@
 | AG9d | `GraphView`의 상태 기계 화면(21.8절)과 상태, 전이, 분기점, 별칭의 편집 | AG9b |
 | AG9e | 실행 표시, 대상 고르기, 상태 강제, 재생 위치 바꾸기([26장](26-LiveDisplayDetail.ko.md)) | AG9c, AG9d |
 | AG9f | 에셋 끌어 놓기, Asset Browser 탭, 레이어 갈아 보기, 다른 그래프의 레이어로 미리 보기, Curves 탭([27장](27-AssetsAndLayersDetail.ko.md)) | AG9d |
-| AG9g | pose 지켜보기: 고른 노드의 자세를 뼈대로 겹쳐 그린다 | AG9e |
+| AG9g | pose 지켜보기: 고른 노드의 자세를 뼈대로 겹쳐 그린다([28장](28-PoseWatchDetail.ko.md)) | AG9e, AG9c4 |
 
 AG9a는 지금 트렁크에서 만들고 시험할 수 있다. 나머지는 Strata의 묶음이 트렁크에 들어온 뒤에 한다.
 
@@ -46,7 +46,7 @@ UE의 기본 배치(`AnimationBlueprintEditorMode.cpp`, v1.6)와 같은 자리, 
 | 자리 | 비율 | 탭 | UE의 탭 |
 |---|---|---|---|
 | 왼쪽 위 | 폭 0.25, 높이 0.5 | Viewport(탭 줄을 숨긴다) | Viewport |
-| 왼쪽 아래 | 높이 0.5 | Members. 닫아 둔 것: Skeleton Tree, Curves, Pose Watch(AG9g) | My Blueprint, Skeleton Tree, Curve Names, Pose Watch |
+| 왼쪽 아래 | 높이 0.5 | Members, Pose Watch(AG9g). 닫아 둔 것: Skeleton Tree, Curves | My Blueprint, Skeleton Tree, Curve Names, Pose Watch |
 | 가운데 위 | 폭 0.55, 높이 0.8 | 그래프 | Document |
 | 가운데 아래 | 높이 0.2 | 닫아 둔 것: Messages, Find Results | Compiler Results, Find Results |
 | 오른쪽 위 | 폭 0.2, 높이 0.5 | Details, Preview Scene Settings | Details, Preview Scene Settings |
@@ -325,11 +325,11 @@ UE의 Set Active State와 재생 노드의 슬라이더다. 앞의 것은 조건
 
 ### 21.7.5 pose 지켜보기(AG9g)
 
-pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세를 미리 보기에 색을 입힌 뼈대로 겹쳐 그린다. Pose Watch 탭에 켠 것의 목록이 있고, 색을 고르고, 잠시 숨기고, 지운다. 켠 것은 창을 닫으면 사라진다. 탭의 "Watch Selected Nodes"를 켜면 고른 pose 노드를 저절로 본다(UE와 같다).
+pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세를 미리 보기에 색을 입힌 뼈대로 겹쳐 그린다. Pose Watch 탭에 켠 것의 목록이 있고, 색을 고르고, 잠시 숨기고, 지운다. 켠 것은 창을 닫으면 사라진다. 탭의 "Watch Selected Nodes"를 켜면 고른 pose 노드를 저절로 본다.
 
-`AnimationGraphInstance::SetPoseCaptures(graph, nodes)`로 물은 노드를 평가할 때 자세의 사본을 남긴다. 물은 것이 없으면 평가에 드는 일이 없다. 그 프레임에 평가하지 않은 노드는 그리지 않는다. 가산 자세는 기준 자세에 더해 그린다.
+`AnimationGraphInstance::DebugCapturePoses(keys)`로 부탁한 노드를 평가할 때 자세의 사본을 남긴다(28.2절). 부탁한 것이 없으면 평가에 드는 일이 없다. 그 프레임에 평가하지 않은 노드는 그리지 않는다. 가산 자세는 기준 자세에 더해 그린다.
 
-- 켠 것은 노드의 id로 기억한다. 새 판이나 새 대상이면 대응표로 번호를 다시 찾아 건다. 지운 노드의 것은 없어진다.
+- 켠 것은 노드의 id로 기억한다. 새 판이나 새 대상이면 대응표로 번호를 다시 찾는다. 지운 노드의 것은 목록에서 빠진다.
 - 화면에 보일 자세를 만드는 평가에서만 남긴다. 다른 물음의 평가(`isQuery`)에서는 남기지 않는다. 한 평가에서 여러 번 계산하는 노드(전이 그래프)는 마지막 것이다.
 - LOD에서 빠진 본은 그리지 않는다.
 - 대상이 Tryout의 캐릭터면 Viewport가 그 캐릭터의 메시를 쓰므로(21.7.1절) 본의 번호가 같다.
@@ -353,6 +353,7 @@ pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세�
 | GR11 | 하위 그래프의 작은 그림을 툴팁에 보이기 | 상태, 전이, 상태 기계 | AG9d |
 | GR12 | 하위 그래프 안에 진단이 있다는 표시 | 21.4절 | AG9b |
 | GR13 | 빈 곳에 끌어 놓아 노드를 만들 때, 사이에 노드를 넣는 판정(`MakeWithConversion`)도 쓰기(16.3절) | 상태에서 끌어 새 상태 만들기 | AG9d |
+| GR14 | 노드의 모서리에 걸친, 누를 수 있는 표시 하나 | pose 지켜보기의 눈 | AG9g |
 
 **전이를 그리는 규칙(GR4–GR6).** 두께와 간격은 UE의 것이다.
 

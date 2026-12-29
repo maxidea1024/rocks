@@ -24,7 +24,9 @@ class CommandSet;
 
 namespace rocks::editor {
 
+class AnimationGraphPreferences;
 class AnimationGraphWindow;
+class AnimationSkeletonPreferences;
 class AssetKindRegistry;
 class EditorCommands;
 class EditorNotifications;
@@ -39,7 +41,9 @@ class ShellExtensions;
 // 사용 예(모듈 Startup과 Shutdown):
 //   (void)registration.Register({.extensions = shell->Extensions(), .kinds = shell->AssetKinds(),
 //                                .commands = shell->Commands(), .menus = shell->Menus(),
-//                                .notifications = shell->Notifications()},
+//                                .notifications = shell->Notifications(),
+//                                .preferences = preferences,
+//                                .skeletons = skeletons},
 //                               context.Lease());
 //   registration.Release();
 class AnimationGraphEditorRegistration final : public AnimationPreviewFinder {
@@ -51,6 +55,9 @@ public:
         EditorCommands& commands;
         MenuRegistry& menus;
         EditorNotifications& notifications;
+        // 열린 창이 나눠 쓰는 사용자 설정이다.
+        AnimationGraphPreferences& preferences;
+        AnimationSkeletonPreferences& skeletons;
         // 미리 보기의 조명 설정을 맡은 모듈이다. 없어도 된다.
         EditorViewportModuleApi* viewports = nullptr;
     };
@@ -112,7 +119,9 @@ private:
     ShellExtensions* extensions_ = nullptr;
     AssetKindRegistry* kinds_ = nullptr;
     EditorCommands* commands_ = nullptr;
+    AnimationGraphPreferences* preferences_ = nullptr;
     EditorViewportModuleApi* viewports_ = nullptr;
+    AnimationSkeletonPreferences* skeletons_ = nullptr;
     AnimationGraphEditorNodes nodes_;
     // 열린 창이 붙잡은 그래프의 적용한 서명이다.
     AnimationGraphSignatures signatures_;

@@ -41,6 +41,7 @@ AnimationCompositionRegistration::Shell ShellOf(CompositionEditorBench& bench) n
             .menus = bench.menus,
             .notifications = bench.notifications,
             .preferences = bench.preferences,
+            .skeletons = bench.skeletons,
             .platform = BlendWindowBench::Clipboard()};
 }
 

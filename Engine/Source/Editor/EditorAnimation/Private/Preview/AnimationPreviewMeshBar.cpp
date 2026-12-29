@@ -48,7 +48,8 @@ constexpr TextLiteral ApplyMeshText =
     Loc("AnimationPreview.Commands.ApplyPreviewMesh", "Apply to Asset");
 constexpr TextLiteral ApplyMeshToolTipText =
     Loc("AnimationPreview.Commands.ApplyPreviewMeshToolTip",
-        "Saves the current preview mesh in this asset.");
+        "Saves the current preview mesh in this asset. The mesh must be in a content folder that "
+        "this asset can reference.");
 constexpr ui::VectorImageKey MeshIcon = ui::VectorImageKey::FromPath("AssetBrowser/SkeletalMesh");
 // 메뉴 안 에셋 선택기의 크기다(Inspector 에셋 칸의 선택기와 같다).
 constexpr Vec2 PickerSize{300.0f, 300.0f};

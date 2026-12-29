@@ -29,6 +29,7 @@ public sealed class EditorAnimation : EngineModuleRules
     // ObjectSerialization: comparing the settings of the events before a composition is written (Docs/Design/AnimationComposition
     // section 13.14.3). EditorViewport, World, WorldIntegration: the character preview (Docs/Design/AnimationGraph section 23.5). Engine: the characters of the games that run in the editor (section 26.6). Mesh: the skeletal meshes of
     // a skeleton (section 23.4). Config: the user settings.
+    // SkeletonView: the bones, sockets and names over the character and the Bones menu (section 23.8.1).
     // ReflectionText: the clipboard text of the events, with their settings (Docs/Design/AnimationComposition section 13.16.7).
     // LevelAssets, LevelAssetsEditor, Prefab, PrefabEditor: the types and index tags of the levels and prefabs that may use a slot of a skeleton (section 13.17.5).
     protected override string[] PrivateDependencies =>
@@ -37,6 +38,6 @@ public sealed class EditorAnimation : EngineModuleRules
         "ToolElements", "UiFramework", "UiCore", "Localization",
         "EditorBackend", "AssetDatabase", "ObjectSerialization", "ReflectionText", "AssetRuntime", "EditorFramework", "Inspector",
         "ModuleLoader", "EditorShellApi", "PlatformWindow", "ContentHashing", "Config",
-        "EditorViewport", "Engine", "LevelAssets", "LevelAssetsEditor", "Mesh", "Prefab", "PrefabEditor", "World", "WorldIntegration"
+        "EditorViewport", "Engine", "LevelAssets", "LevelAssetsEditor", "Mesh", "Prefab", "PrefabEditor", "SkeletonView", "World", "WorldIntegration"
     ];
 }

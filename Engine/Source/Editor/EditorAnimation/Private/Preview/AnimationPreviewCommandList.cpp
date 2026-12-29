@@ -8,6 +8,7 @@
 #include "AnimationPreviewControl.h"
 #include "AnimationPreviewMeshBar.h"
 #include "AnimationPreviewPanel.h"
+#include "AnimationSkeletonCommands.h"
 
 #include <UiFramework/Application/Commands.h>
 
@@ -47,6 +48,10 @@ MakeAnimationPreviewCommandList(Allocator& allocator, const SharedPtr<ui::Comman
     Result<void> mapped = MapAnimationPreviewMeshCommand(list, desc.applyMesh, desc.panel);
     if (mapped) {
         mapped = MapAnimationPreviewCommands(list, desc.domain, desc.kind, desc.control);
+    }
+
+    if (mapped) {
+        mapped = MapAnimationSkeletonCommands(list, desc.domain, desc.panel, allocator);
     }
 
     return mapped ? Made::Success(SharedPtr<ui::CommandList>(owned.Value(), &list))

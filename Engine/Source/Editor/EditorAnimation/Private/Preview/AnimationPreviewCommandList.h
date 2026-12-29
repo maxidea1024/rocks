@@ -32,8 +32,8 @@ struct AnimationPreviewCommandListDesc {
     WeakPtr<AnimationPreviewControl> control{};
 };
 
-// 미리 보기의 재생과 "Apply to Asset"을 묶은 명령 목록이다. 창 전체가 듣는다. 목록은 창보다 오래 살
-// 수 있어 미리 보기를 약하게 잡고, set은 함께 쥔다.
+// 미리 보기의 재생, 본 보기, "Apply to Asset"을 묶은 명령 목록이다. 창 전체가 듣는다. 목록은 창보다
+// 오래 살 수 있어 미리 보기를 약하게 잡고, set은 함께 쥔다.
 //
 // 사용 예:
 //   auto list = MakeAnimationPreviewCommandList(

@@ -8,6 +8,7 @@
 #include "AnimationGraphSignatures.h"
 #include "Live/AnimationGraphLiveControl.h"
 #include "Live/AnimationGraphLiveTarget.h"
+#include "Watch/AnimationGraphPoseWatching.h"
 
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodeType.h>
@@ -138,6 +139,11 @@ constexpr ActionRow ActionRows[] = {
               Loc("AnimationGraphEditor.Commands.SetActiveStateToolTip",
                   "Makes the running state machine enter this state now. The asset does not "
                   "change.")}},
+    {.info = {AnimationGraphEditorTogglePoseWatchCommand,
+              Loc("AnimationGraphEditor.Commands.TogglePoseWatch", "Toggle Pose Watch"),
+              Loc("AnimationGraphEditor.Commands.TogglePoseWatchToolTip",
+                  "Draws the poses of the selected nodes in the viewport, or stops drawing them. "
+                  "The asset does not change.")}},
 };
 
 static_assert(sizeof(ActionRows) / sizeof(ActionRows[0]) ==
@@ -352,6 +358,10 @@ bool AnimationGraphNodeActions::IsOffered(AnimationGraphNodeAction action,
         return OffersSetState(node);
     }
 
+    if (action == AnimationGraphNodeAction::TogglePoseWatch) {
+        return args_.watching != nullptr && args_.watching->CanWatch(node);
+    }
+
     const animation_graph_node_actions::ActionRow& row =
         animation_graph_node_actions::RowOf(action);
     bool isOffered = false;
@@ -400,6 +410,10 @@ bool AnimationGraphNodeActions::CanRun(AnimationGraphNodeAction action) const no
     // 문서를 바꾸지 않으므로 읽기 전용이어도 된다.
     if (action == AnimationGraphNodeAction::SetActiveState) {
         return OffersSetState(single) && args_.live->CanSetState(single);
+    }
+
+    if (action == AnimationGraphNodeAction::TogglePoseWatch) {
+        return args_.watching != nullptr && args_.watching->CanToggleSelected();
     }
 
     if (!EditableModel()) {
@@ -562,6 +576,10 @@ void AnimationGraphNodeActions::Run(AnimationGraphNodeAction action) noexcept {
 
     case AnimationGraphNodeAction::SetActiveState:
         (void)args_.live->SetState(SingleSelection());
+        break;
+
+    case AnimationGraphNodeAction::TogglePoseWatch:
+        args_.watching->ToggleSelected();
         break;
 
     case AnimationGraphNodeAction::Count:

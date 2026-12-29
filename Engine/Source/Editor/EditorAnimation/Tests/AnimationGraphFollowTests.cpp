@@ -5,6 +5,7 @@
 #include "../Private/Graph/Live/AnimationGraphPlaybackSlider.h"
 #include "../Private/Graph/Preview/AnimationGraphPreviewParameters.h"
 #include "../Private/Graph/Preview/AnimationGraphPreviewRows.h"
+#include "../Private/Preview/AnimationPreviewSkeleton.h"
 #include "AnimationGraphMenusTestBench.h"
 #include "AnimationGraphTargetTestBench.h"
 #include "InspectorRowsTestSupport.h"
@@ -12,6 +13,8 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
+#include <EditorFramework/Rendering/SceneViewElements.h>
+#include <RenderData/ViewDesc.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Controls/Slider.h>
 
@@ -164,6 +167,37 @@ TEST(EditorAnimation_GraphFollowEndsWithTheGame) {
     CHECK(bench.Kind() == Kind::Preview && !bench.Preview().IsFollowing() && IsShown(bench));
     bench.Control().ChooseTarget(Kind::None);
     CHECK(!bench.Preview().IsFollowing());
+}
+
+// 뼈대도 따라 하는 캐릭터의 것이다. 그동안 메시의 본 크기는 고칠 수 없다.
+TEST(EditorAnimation_GraphFollowDrawsItsSkeleton) {
+    FollowBench bench;
+    REQUIRE(bench.OpenPaused() && bench.games.Start());
+    REQUIRE(!bench.AddHero(0, "Hero", bench.inner).IsNull() && bench.RunGames(1));
+    AnimationPreviewSkeleton& skeleton = *bench.Preview().Panel()->Skeleton();
+    skeleton.SetBoneDrawMode(BoneDrawMode::All);
+    SceneViewElements out(bench.screen.allocator);
+    const auto draw = [&]() noexcept {
+        out.Clear();
+        return skeleton.DrawElements(render::ViewDesc{}, out).IsOk();
+    };
+    REQUIRE(draw());
+    CHECK(skeleton.Pose().Key().HasValue());
+
+    REQUIRE(bench.Choose("Hero / Body") && bench.RunGames(1) && bench.Step());
+    CHECK(!skeleton.BoneSize().CanEdit());
+    // 메시를 로드하기 전에는 보이는 캐릭터가 없다.
+    REQUIRE(draw());
+    CHECK(!skeleton.Pose().Key().HasValue());
+    REQUIRE(bench.LoadFollowed() && draw());
+    REQUIRE(skeleton.Pose().Transforms().Size() > ArmBone);
+    CHECK(IsNear(skeleton.Pose().Transforms()[ArmBone].translation.x -
+                     skeleton.Pose().Origin().translation.x,
+                 ShownArm(bench)));
+
+    bench.Control().ChooseTarget(Kind::Preview);
+    REQUIRE(bench.Step() && draw());
+    CHECK(skeleton.Pose().Key().HasValue() && skeleton.BoneSize().CanEdit());
 }
 
 // --- 조작 ---

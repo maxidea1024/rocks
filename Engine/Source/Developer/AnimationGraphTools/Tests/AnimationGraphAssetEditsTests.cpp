@@ -7,6 +7,7 @@
 #include <AnimationGraph/Nodes/AnimationLayerProperties.h>
 #include <AnimationGraph/Tests/AnimationNodeExtensionProbes.h>
 #include <AnimationGraphTools/AnimationGraphAssetEdits.h>
+#include <AnimationGraphTools/AnimationGraphSignature.h>
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -461,6 +462,14 @@ TEST(AnimationGraphAssetEdits_ChangesCalls) {
     REQUIRE(scene.Drop(On(call), {graph}, Action::Change));
     CHECK(scene.Uses(call, "graph", CalledGraphId) && scene.Named(call, "Upper"));
     CHECK(scene.SourceOf(call, "Base") == pose && scene.lost == 0);
+
+    // 입력이 없는 그래프다.
+    const AnimationGraphSignature empty(env.Memory());
+    AnimationDroppedAsset plain = Dropped(Kind::Graph, "AG_Plain", OtherCalledGraphId);
+    plain.signature = &empty;
+    REQUIRE(scene.Drop(On(call), {plain}, Action::Change));
+    CHECK(scene.Uses(call, "graph", OtherCalledGraphId) && scene.lost == 1);
+    CHECK(scene.SourceOf(call, "Base") == Guid{});
 
     REQUIRE(scene.Drop(On(layer), {graph}, Action::Change));
     CHECK(scene.Uses(layer, "graph", CalledGraphId));

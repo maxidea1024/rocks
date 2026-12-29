@@ -8,6 +8,7 @@
 #include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
 #include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationSkeletonPreferences.h"
 #include "../Timeline/AnimationTimelinePreferences.h"
 #include "AnimationCompositionCommands.h"
 #include "AnimationCompositionCreate.h"
@@ -126,6 +127,7 @@ Result<void> AnimationCompositionRegistration::Register(const Shell& shell,
     preferences_ = &shell.preferences;
     platform_ = shell.platform;
     viewports_ = shell.viewports;
+    skeletons_ = &shell.skeletons;
     auto ready = RegisterKinds(shell, lease);
     if (ready) {
         ready = RegisterCommands(shell.commands, lease);
@@ -160,6 +162,7 @@ void AnimationCompositionRegistration::Release() noexcept {
     creation_.Reset();
     kind_.Reset();
     windows_.Clear();
+    skeletons_ = nullptr;
     viewports_ = nullptr;
     preferences_ = nullptr;
     extensions_ = nullptr;
@@ -311,6 +314,7 @@ AnimationCompositionRegistration::Make(const AssetEditorArgs& args) noexcept {
     if (args.preview.settings != nullptr) {
         // 붙이지 못하면 까닭이 로그에 남고, 고른 것은 이번 실행에만 남는다.
         (void)preferences_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
+        (void)skeletons_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
     }
 
     auto made = SharedPtr<AnimationCompositionWindow>::TryMake(allocator_, allocator_);
@@ -324,7 +328,8 @@ AnimationCompositionRegistration::Make(const AssetEditorArgs& args) noexcept {
                                 .platform = platform_,
                                 .preferences = preferences_,
                                 .commandSet = commandSet_,
-                                .viewports = viewports_});
+                                .viewports = viewports_,
+                                .skeletons = skeletons_});
     if (built) {
         built = KeepWindow(window);
     }

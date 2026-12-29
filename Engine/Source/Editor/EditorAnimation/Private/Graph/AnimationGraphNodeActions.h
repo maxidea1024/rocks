@@ -42,6 +42,7 @@ class TextShaper;
 namespace rocks::editor {
 
 class AnimationGraphLiveControl;
+class AnimationGraphPoseWatching;
 class AnimationGraphSignatures;
 class GraphCanvas;
 struct GraphActiveCanvas;
@@ -66,6 +67,8 @@ enum class AnimationGraphNodeAction : uint8 {
     EditBlendGraph,
     // 도는 상태 기계를 그 상태로 들어가게 한다(26.4절). 문서를 바꾸지 않는다.
     SetActiveState,
+    // 고른 노드들의 자세를 지켜보거나 그만둔다(28.3절). 문서를 바꾸지 않는다.
+    TogglePoseWatch,
     Count
 };
 
@@ -89,6 +92,8 @@ struct AnimationGraphNodeActionsArgs {
     const AnimationGraphSignatures* signatures = nullptr;
     // 도는 그래프를 조작한다. 없으면 SetActiveState가 나오지 않는다.
     AnimationGraphLiveControl* live = nullptr;
+    // 지켜보는 자세들이다. 없으면 TogglePoseWatch가 나오지 않는다.
+    AnimationGraphPoseWatching* watching = nullptr;
     // 고치는 그래프다.
     AssetId asset{};
     SharedPtr<ui::TextShaper> shaper{};

@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::editor::AnimationGraphUserSettings::watchSelectedNodes",
+      "id": "519f714825484123b390ac976ec5a23a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::editor::AnimationTimelineUserSettings::showCurveKeys",
       "id": "2798c67f837e48c78ffbe5fc99da3568",
       "aliases": [],
@@ -75,6 +82,13 @@
       "kind": "field",
       "name": "rocks::editor::AnimationTimelineUserSettings::timeFormat",
       "id": "e6805aaa154740a2a0937ebe3f480c67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AnimationGraphUserSettings",
+      "id": "de5e2a30688e40db87f92756103bd150",
       "aliases": [],
       "retired": false
     },

@@ -132,7 +132,7 @@ AnimationLayerState DebugAnimationLayer(Name path) const noexcept;   // ROCKS_WI
 ```
 
 - 받아들인 적이 없어 버린 것과 로드하지 못한 것은 컴포넌트에 남지 않는다. 마지막 결과를 경로마다 편집기 빌드에서만 기억하고, 같은 경로를 다시 고르거나 주 그래프를 바꾸면 지운다.
-- `Rejected`, `LoadFailed`면 줄에 노란 아이콘을 두고 까닭을 툴팁으로 보인다. "AG_Rifle does not have the parameter Recoil that this node sets"처럼 상태마다 글이 있다. 처음 알았을 때 창 알림을 한 번 낸다. 같은 까닭이면 되풀이하지 않는다. 고른 것은 지우지 않는다. 고치는 중에는 잠깐 맞지 않는 일이 흔하다.
+- `Rejected`, `LoadFailed`면 줄의 이름 아래에 노란 아이콘과 까닭을 보인다. "AG_Rifle does not have the parameter Recoil that this node sets"처럼 상태마다 글이 있다. 처음 알았을 때 창 알림을 한 번 낸다. 같은 까닭이면 되풀이하지 않는다. 고른 것은 지우지 않는다. 고치는 중에는 잠깐 맞지 않는 일이 흔하다.
 - 받아들인 적이 있는 것은 이 그래프나 고른 그래프의 새 판이 오면 컴포넌트가 스스로 다시 넣는다. 버린 것만 창이 다시 준다. 도는 판이나 고른 그래프의 적용한 판이 바뀐 때 한 번이다.
 
 **따라 하는 동안**(26.6절). 읽기 전용이고, "Graph" 줄은 대상의 `DebugAnimationLayer`가 답하는 도는 그래프를 보인다. 그것이 이 창의 것과 다르면 그 레이어 아래의 파라미터 줄은 숨긴다. 이 창의 트리는 다른 그래프를 읽은 것이다.
@@ -153,7 +153,7 @@ AnimationLayerState DebugAnimationLayer(Name path) const noexcept;   // ROCKS_WI
 - UE처럼 에셋에 바로 적는다. 둘이 함께 바뀌어도 실행 취소 한 단계다. `AnimationGraph`에 편집기 전용 필드 `previewOuterGraph`(`SoftObjectRef`)와 `previewLayer`(`Name`)를 더한다. 쿠킹에 들지 않고 프로그램의 해시를 바꾸지 않는다. 읽기 전용 에셋이면 꺼진다.
 - **편집기 전용 참조로는 센다.** `previewMesh`도 같다. 두 가지가 따라온다. 이 그래프를 열면 바깥 그래프도 열린다. 그리고 참조할 수 없는 마운트의 것이면(`/Engine`의 그래프에서 `/Game`의 그래프) 저장이 `CrossMountReference`로 실패한다. 그래서 고를 때 거른다. Preview Mesh의 "Apply to Asset"도 같은 까닭으로 끄고 툴팁이 말한다. 순환의 판정은 Hard 참조만 보므로 영향이 없다.
 - 바깥 그래프와 그것이 부르는 그래프, 거기서 고른 레이어의 패키지는 27.4절과 같이 창이 바로 연다. 고른 직후에도 목록이 비지 않는다.
-- 줄을 넣을 자리로 `PreviewSceneTab::StartArgs`와 `PreviewSceneSettingsArgs`에 `lead`를 더한다. 탭의 내용 위에 놓을 요소를 만드는 함수다. 설정을 읽지 못해 안내 글만 있는 탭에도 놓는다. 그래프 창만 쓴다.
+- 줄을 넣을 자리로 `PreviewSceneTab::StartArgs`에 `wrap`을 더한다. 설정의 요소를 받아 탭의 내용을 돌려주는 함수다. 그래프 창은 "Animation Graph" 묶음을 그 위에 쌓는다. 설정을 읽지 못해 안내 글만 있는 탭에도 부른다. 그래프 창만 쓴다.
 - UE의 Application Method는 두지 않는다. 부르는 그래프(`Call Graph`)의 자리에는 적용한 그래프가 돌기 때문에 레이어만 된다(21.11절).
 
 **재생.**
@@ -166,7 +166,8 @@ AnimationLayerState DebugAnimationLayer(Name path) const noexcept;   // ROCKS_WI
 
 **바깥 그래프의 파라미터.** 바깥에서 값을 정하지 않으면 레이어가 나오지 않는 그래프가 많다. Preview Parameters의 맨 아래, Request Transition 다음에 "Outer Graph: AG_Hero" 묶음을 두고 두 번째 트리와 값으로 채운다. UE에는 없다. UE의 Preview Editor는 끼운 인스턴스의 값만 보인다.
 
-- `DebugReplaceAnimationParameters`는 목록 전체를 바꾸므로 두 값을 한 목록으로 합쳐 한 번에 준다. 바깥의 것은 앞붙임이 없고 이 그래프의 것은 있다. 바깥의 `Layer` 노드가 핀으로 낸 이 그래프의 파라미터는 읽기 전용이고 핀의 값을 보인다. 컴포넌트가 받지 않는 값이므로 목록에도 넣지 않는다.
+- `DebugReplaceAnimationParameters`는 목록 전체를 바꾸므로 두 값을 한 목록으로 합쳐 한 번에 준다. 바깥의 것은 앞붙임이 없고 이 그래프의 것은 있다. 바깥의 `Layer` 노드가 핀으로 낸 이 그래프의 파라미터는 읽기 전용이고 핀의 값을 보인다. 앞서 준 값은 지우지 않는다. 핀이 정하는 값은 컴포넌트가 무시하고, 핀을 거두면 준 값이 다시 쓰인다.
+- 바깥 그래프가 이 그래프를 거절했거나 이 그래프에 쓸 판이 없어 끼우지 않은 동안에는 이 그래프의 값을 주지 않는다. 그 자리에서 다른 그래프가 돌아, 이름과 타입이 같은 파라미터가 엉뚱한 값을 받을 수 있다.
 - 바깥 트리에서 이 그래프가 든 `Layer`의 묶음은 뺀다. 거기까지의 경로에 있는 `Layer`의 "Graph" 줄은 읽기 전용이다. 갈아 끼우면 이 그래프의 자리가 사라진다.
 - 바깥의 값과 고른 레이어는 Preview In을 비웠다가 같은 그래프로 돌아오면 남아 있다. 다른 그래프를 고르면 비운다.
 - 따라 하는 동안에는 이 묶음을 숨긴다. 대상의 바깥은 다른 그래프일 수 있다.
@@ -177,11 +178,14 @@ AnimationLayerState DebugAnimationLayer(Name path) const noexcept;   // ROCKS_WI
 |---|---|---|
 | 바깥 그래프를 읽을 수 없음 | AG_Hero could not be read; previewing this graph alone | 혼자 |
 | 바깥 그래프에 쓸 판이 없음 | AG_Hero has errors; previewing this graph alone | 혼자 |
-| `previewLayer`가 비었거나 그 `Layer`가 없음 | AG_Hero has no layer named Upper; previewing this graph alone | 혼자 |
+| 그 이름의 `Layer`가 없음 | AG_Hero has no layer named Upper; previewing this graph alone | 혼자 |
+| `previewLayer`가 비었음 | No layer of AG_Hero is chosen; previewing this graph alone | 혼자 |
 | 그 자리가 순환이 됨 | AG_Hero uses this graph around the layer Upper; previewing this graph alone | 혼자 |
 | 이 그래프가 거절됨 | AG_Hero cannot play this graph in the layer Upper: (까닭) | 바깥. 앞의 판이 있으면 그것이 돈다 |
 
 - 이 그래프에 오류가 있어 쓸 판이 없으면 바깥만 재생하고 5의 글을 보인다. 오류가 있고 앞의 판이 그 자리에서 돌면 4다.
+- 바깥 그래프를 열 수 없으면 그 파일이 바뀔 때 다시 연다. 프레임마다 열지 않는다.
+- Preview In을 비웠는데 이 그래프에 쓸 판이 없으면 바깥 그래프도 멈춘다.
 - 바깥 그래프가 고쳐지면 저절로 돌아온다. 바깥의 적용한 판이 바뀔 때 다시 판정한다.
 - 후처리의 7은 Preview In이 쓰이는 동안에는 없다.
 
@@ -198,16 +202,20 @@ UE의 Anim Curves 탭이다. 왼쪽 아래에 닫아 둔다. 창의 Window 메�
 
 | 열 | 내용 |
 |---|---|
-| Curve Name | 스켈레톤의 커브, 메시의 morph, 캐릭터가 낸 적이 있는 커브, 덮은 커브를 합쳐 이름순으로 보인다 |
-| Type | morph와 머티리얼의 아이콘. 스켈레톤과 메시의 커브 설정에서 읽는다. 둘 다일 수 있다 |
+| Curve Name | 스켈레톤의 커브, 메시의 morph, 캐릭터가 낸 적이 있는 커브, 덮은 커브를 합쳐 이름순으로 보인다. 지금 내는 커브는 UE처럼 굵다 |
+| Type | morph와 머티리얼의 아이콘. 스켈레톤의 문서와 로드한 메시의 커브 설정(`SkinnedMeshShared`의 `morphCurves`, `materialCurves`)에서 읽는다. 둘 다일 수 있다. 메시에 있어도 커브로 움직이지 않는 morph에는 아이콘이 없다 |
 | Weight | 지금 값이다. 없으면 0이다. 끌거나 써서 바꾸면 Override가 켜진다 |
 | Override | 이 창에서 값을 정하는지다. 끄면 그래프의 값으로 돌아간다 |
 
 - 위에 검색과 필터 셋(Active, Morph Target, Material)이 있다. UE와 같이 Active는 켜져 있고, 지금 캐릭터가 내는 것만 보인다. Morph Target과 Material을 함께 켜면 둘 다인 것만이다.
 - 덮은 커브는 Active와 상관없이 보인다. Active는 덮기 전의 커브로 판정한다. 아니면 덮은 줄이 사라져 끌 수 없거나, 덮은 것이 모두 내는 것처럼 보인다.
-- 낸 적이 있는 커브는 UE처럼 메시를 바꿔도 창을 닫을 때까지 목록에 남는다. 이 그래프의 스켈레톤을 바꾸면 비운다. UE의 Refresh 단추는 이 목록을 비우는 것이라 두지 않는다. Active를 켜 두면 지난 것은 보이지 않는다.
+- 낸 적이 있는 커브는 UE처럼 메시를 바꿔도 창을 닫을 때까지 목록에 남는다. 이 그래프의 스켈레톤을 바꾸면 비운다. 새 메시가 로드될 때까지 앞의 메시가 내는 커브는 기억하지 않는다. UE의 Refresh 단추는 이 목록을 비우는 것이라 두지 않는다. Active를 켜 두면 지난 것은 보이지 않는다.
+- 줄을 여럿 고를 수 있다. 고른 줄의 값을 바꾸면 고른 줄 모두가 바뀐다. 고르지 않은 줄의 값을 바꾸면 그 줄만 고른다. Override는 UE처럼 그 줄만 켜고 끄며 고른 것을 바꾸지 않는다. 켜면 보이던 값을 덮는다.
+- 값을 끄는 범위는 UE처럼 -1에서 1로 시작하고 본 값에 맞춰 넓어진다.
+- 끌기를 그만두거나 Esc를 누르면 앞의 값과 Override로 돌아간다. 값을 바꾸지 않고 칸을 지나가면 덮지 않는다.
+- 다른 메시를 로드하는 동안에는 앞 메시의 커브를 보인다.
 - 정한 값은 에셋에 적지 않는다. 메시를 바꿔도 남는다. "Clear Overrides" 단추가 모두 풀고, 탭을 닫아도 모두 푼다. 까닭을 볼 곳이 없는데 표정이 굳어 있지 않는다. 다른 탭에 가려진 동안에는 남는다.
-- UE의 Find/Replace, Find Curve Uses는 여러 에셋을 다루는 도구라 두지 않는다(21.3절). 지켜보는 pose의 커브를 고르는 콤보는 AG9g에서 pose 지켜보기와 함께 정한다.
+- UE의 Find/Replace, Find Curve Uses는 여러 에셋을 다루는 도구라 두지 않는다(21.3절). 지켜보는 pose의 커브를 고르는 콤보는 28.7절에 있다.
 
 **컴포넌트.** 편집기용 함수 둘을 더한다.
 
@@ -240,4 +248,5 @@ UE의 Anim Curves 탭이다. 왼쪽 아래에 닫아 둔다. 창의 Window 메�
 | 부르는 그래프의 자리에 끼우기 | 된다 | 레이어만 | 21.11절과 같다 |
 | 커브 목록의 정리 | Refresh 단추 | 없다. 창을 닫거나 스켈레톤을 바꾸면 비운다 | Active가 지난 것을 감춘다 |
 | 덮은 커브의 줄 | 필터에 걸리면 사라진다 | Active와 상관없이 보인다 | 끌 곳이 있어야 한다 |
+| 값 칸에서 초점이 나감 | 바꾸지 않아도 덮는다 | 바꾼 것만 덮는다 | 칸을 지나가기만 해도 표정이 굳는다 |
 | 커브 덮기의 끝 | 미리 보는 에셋을 바꿀 때 | 탭을 닫을 때, Clear Overrides | 미리 보는 에셋이 이 그래프 하나다 |

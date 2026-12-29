@@ -8,6 +8,7 @@
 #include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
 #include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationSkeletonPreferences.h"
 #include "AnimationBlendCommands.h"
 #include "AnimationBlendCreate.h"
 #include "AnimationBlendWindow.h"
@@ -73,6 +74,7 @@ Result<void> AnimationBlendRegistration::Register(const Shell& shell,
     extensions_ = &shell.extensions;
     platform_ = shell.platform;
     viewports_ = shell.viewports;
+    skeletons_ = &shell.skeletons;
     Result<void> ready = RegisterKinds(shell, lease);
     if (ready) {
         ready = RegisterCommands(shell.commands, lease);
@@ -108,6 +110,7 @@ void AnimationBlendRegistration::Release() noexcept {
     oneAxis_.Reset();
     kind_.Reset();
     windows_.Clear();
+    skeletons_ = nullptr;
     viewports_ = nullptr;
     extensions_ = nullptr;
 }
@@ -242,6 +245,11 @@ Result<void> AnimationBlendRegistration::RegisterEditor(const ModuleLease& lease
 
 Result<AssetEditorContent> AnimationBlendRegistration::Make(const AssetEditorArgs& args) noexcept {
     using Made = Result<AssetEditorContent>;
+    if (args.preview.settings != nullptr) {
+        // 붙이지 못하면 까닭이 로그에 남고, 고른 것은 이번 실행에만 남는다.
+        (void)skeletons_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
+    }
+
     auto made = SharedPtr<AnimationBlendWindow>::TryMake(allocator_, allocator_);
     if (!made) {
         return Made::Failure(made.Error());
@@ -252,7 +260,8 @@ Result<AssetEditorContent> AnimationBlendRegistration::Make(const AssetEditorArg
                                         .extensions = extensions_,
                                         .platform = platform_,
                                         .commandSet = commandSet_,
-                                        .viewports = viewports_});
+                                        .viewports = viewports_,
+                                        .skeletons = skeletons_});
     if (built) {
         built = KeepWindow(window);
     }
