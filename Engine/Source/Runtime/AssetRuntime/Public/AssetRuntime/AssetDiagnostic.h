@@ -501,7 +501,13 @@ enum class AssetDiagnosticCode : uint16 {
     PlumePortRendererOutsideSystem,
     // 컨트롤 rig를 컴파일하지 못했다(Docs/Design/ControlRig 8.9절 — 오류, detail = 첫 오류 진단의
     // 코드 — ControlRigDiagnosticCode나 GI 번호, 진단은 모두 로그).
-    ControlRigCompileFailed
+    ControlRigCompileFailed,
+    // Unreal 교환 Control Rig(Docs/Design/UnrealExchange 27.9절, 경고): 옮기지 못한 노드다
+    // (UntranslatedRigNode — detail = 까닭 번호 ExchangeRigNodeProblem, 노드와 그래프의 이름은
+    // 로그에 남는다). 이벤트에서 닿는 노드를 옮기지 못해 이벤트의 실행 줄을 끊었다(RigDisabled —
+    // rig는 입력 자세를 그대로 낸다. detail = 닿는 노드 가운데 옮기지 못한 것의 수).
+    UntranslatedRigNode,
+    RigDisabled
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

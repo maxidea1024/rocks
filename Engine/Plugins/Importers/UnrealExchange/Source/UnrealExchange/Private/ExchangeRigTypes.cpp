@@ -47,6 +47,48 @@ const NamedLeaf* FindLeaf(const NamedLeaf (&leaves)[Count], StringView name) noe
     return nullptr;
 }
 
+// 값 하나인 구조의 칸이다. 이름은 UE의 것이고 차례는 Rocks의 값에 수를 적는 차례다.
+struct KnownField {
+    StringView owner;
+    ExchangeRigField field;
+};
+
+constexpr ExchangeRigTypeRef Double{"double", {}, false};
+constexpr ExchangeRigTypeRef Float{"float", {}, false};
+constexpr ExchangeRigTypeRef Vector{"FVector", "/Script/CoreUObject.Vector", false};
+constexpr ExchangeRigTypeRef Rotator{"FRotator", "/Script/CoreUObject.Rotator", false};
+constexpr ExchangeRigTypeRef Quat{"FQuat", "/Script/CoreUObject.Quat", false};
+
+constexpr KnownField KnownFields[] = {
+    {"/Script/CoreUObject.Vector2D", {"X", Double}},
+    {"/Script/CoreUObject.Vector2D", {"Y", Double}},
+    {"/Script/CoreUObject.Vector", {"X", Double}},
+    {"/Script/CoreUObject.Vector", {"Y", Double}},
+    {"/Script/CoreUObject.Vector", {"Z", Double}},
+    {"/Script/CoreUObject.Rotator", {"Pitch", Double}},
+    {"/Script/CoreUObject.Rotator", {"Yaw", Double}},
+    {"/Script/CoreUObject.Rotator", {"Roll", Double}},
+    {"/Script/CoreUObject.Quat", {"X", Double}},
+    {"/Script/CoreUObject.Quat", {"Y", Double}},
+    {"/Script/CoreUObject.Quat", {"Z", Double}},
+    {"/Script/CoreUObject.Quat", {"W", Double}},
+    {"/Script/CoreUObject.Transform", {"Rotation", Quat}},
+    {"/Script/CoreUObject.Transform", {"Translation", Vector}},
+    {"/Script/CoreUObject.Transform", {"Scale3D", Vector}},
+    {"/Script/CoreUObject.LinearColor", {"R", Float}},
+    {"/Script/CoreUObject.LinearColor", {"G", Float}},
+    {"/Script/CoreUObject.LinearColor", {"B", Float}},
+    {"/Script/CoreUObject.LinearColor", {"A", Float}},
+    {"/Script/AnimationCore.EulerTransform", {"Rotation", Rotator}},
+    {"/Script/AnimationCore.EulerTransform", {"Location", Vector}},
+    {"/Script/AnimationCore.EulerTransform", {"Scale", Vector}},
+    {"/Script/ControlRig.RigElementKey",
+     {"Type", {"ERigElementType", "/Script/ControlRig.ERigElementType", false}}},
+    {"/Script/ControlRig.RigElementKey", {"Name", {"FName", {}, false}}},
+    {"/Script/ControlRig.RigElementKeyCollection",
+     {"Keys", {"FRigElementKey", "/Script/ControlRig.RigElementKey", true}}},
+};
+
 constexpr uint32 MaxDepth = 16;
 constexpr usize MaxFieldReads = 1024;
 
@@ -89,6 +131,13 @@ RigValueType ExchangeRigValueType(ExchangeRigLeaf leaf) noexcept {
     return RigValueType::Float;
 }
 
+bool ExchangeRigTypeRef::Read(JsonValue typed, ExchangeRigTypeRef& out) noexcept {
+    out = {};
+    (void)ReadString(Member(typed, "typeObject"), out.object);
+    return ReadString(Member(typed, "type"), out.type) &&
+           ReadBool(Member(typed, "isArray"), out.isArray);
+}
+
 Result<bool> ExchangeRigTypes::Read(JsonValue types) noexcept {
     types_.Clear();
     if (!types.IsValid()) {
@@ -117,9 +166,17 @@ Result<bool> ExchangeRigTypes::Read(JsonValue types) noexcept {
     return Result<bool>::Success(true);
 }
 
-Result<bool> ExchangeRigTypes::Flatten(JsonValue typed, Array<ExchangeRigCell>& out) noexcept {
+Result<bool> ExchangeRigTypes::Flatten(JsonValue typed,
+                                       Array<ExchangeRigCell>& out) const noexcept {
+    ExchangeRigTypeRef type;
+    return ExchangeRigTypeRef::Read(typed, type) ? Flatten(type, out)
+                                                 : Result<bool>::Success(false);
+}
+
+Result<bool> ExchangeRigTypes::Flatten(const ExchangeRigTypeRef& type,
+                                       Array<ExchangeRigCell>& out) const noexcept {
     Walk walk{out, out.Size(), exchange_rig_types::MaxFieldReads, false, 0};
-    auto added = AddType(typed, StringView(), 0, walk);
+    auto added = AddType(type, StringView(), 0, walk);
     if (!added || !added.Value()) {
         while (out.Size() > walk.first) {
             (void)out.TryPopBack();
@@ -129,40 +186,75 @@ Result<bool> ExchangeRigTypes::Flatten(JsonValue typed, Array<ExchangeRigCell>& 
     return added;
 }
 
-Result<bool> ExchangeRigTypes::AddType(JsonValue typed, StringView path, uint32 depth,
-                                       Walk& walk) noexcept {
-    StringView name;
-    StringView object;
-    bool isArray = false;
-    if (!ReadString(Member(typed, "type"), name) || !ReadBool(Member(typed, "isArray"), isArray) ||
-        depth >= exchange_rig_types::MaxDepth || (isArray && walk.isInArray)) {
+bool ExchangeRigTypes::FindLeaf(const ExchangeRigTypeRef& type, ExchangeRigLeaf& leaf,
+                                JsonValue& enumValues) const noexcept {
+    enumValues = JsonValue();
+    const auto* const found =
+        type.object.IsEmpty()
+            ? exchange_rig_types::FindLeaf(exchange_rig_types::PlainTypes, type.type)
+            : exchange_rig_types::FindLeaf(exchange_rig_types::KnownStructs, type.object);
+    if (found != nullptr) {
+        leaf = found->leaf;
+        return true;
+    }
+
+    const JsonValue* const known = types_.Find(type.object);
+    if (known == nullptr || Member(*known, "fields").IsValid()) {
+        return false;
+    }
+
+    leaf = ExchangeRigLeaf::Enum;
+    enumValues = Member(*known, "values");
+    return true;
+}
+
+bool ExchangeRigTypes::FieldAt(const ExchangeRigTypeRef& owner, usize index,
+                               ExchangeRigField& out) const noexcept {
+    bool isFound = false;
+    if (const JsonValue* const known = types_.Find(owner.object)) {
+        const JsonValue fields = Member(*known, "fields");
+        isFound = fields.IsArray() && index < fields.Size() &&
+                  ReadString(Member(fields.At(index), "name"), out.name) &&
+                  ExchangeRigTypeRef::Read(fields.At(index), out.type);
+    } else {
+        for (const exchange_rig_types::KnownField& field : exchange_rig_types::KnownFields) {
+            if (field.owner == owner.object && index-- == 0) {
+                out = field.field;
+                isFound = true;
+                break;
+            }
+        }
+    }
+
+    if (!isFound || (owner.isArray && out.type.isArray)) {
+        return false;
+    }
+
+    out.type.isArray = out.type.isArray || owner.isArray;
+    return true;
+}
+
+Result<bool> ExchangeRigTypes::AddType(const ExchangeRigTypeRef& type, StringView path,
+                                       uint32 depth, Walk& walk) const noexcept {
+    if (depth >= exchange_rig_types::MaxDepth || (type.isArray && walk.isInArray)) {
         return Result<bool>::Success(false);
     }
 
-    (void)ReadString(Member(typed, "typeObject"), object);
-    if (isArray) {
+    if (type.isArray) {
         walk.isInArray = true;
         walk.arrayBytes = path.ByteCount();
     }
 
     auto added = Result<bool>::Success(false);
-    if (object.IsEmpty()) {
-        const auto* const plain =
-            exchange_rig_types::FindLeaf(exchange_rig_types::PlainTypes, name);
-        if (plain != nullptr) {
-            added = AddLeaf(plain->leaf, JsonValue(), path, walk);
-        }
-    } else if (const auto* const known =
-                   exchange_rig_types::FindLeaf(exchange_rig_types::KnownStructs, object)) {
-        added = AddLeaf(known->leaf, JsonValue(), path, walk);
-    } else if (const JsonValue* const type = types_.Find(object)) {
-        const JsonValue fields = Member(*type, "fields");
-        added = fields.IsValid()
-                    ? AddFields(fields, path, depth + 1, walk)
-                    : AddLeaf(ExchangeRigLeaf::Enum, Member(*type, "values"), path, walk);
+    ExchangeRigLeaf leaf = ExchangeRigLeaf::Float;
+    JsonValue enumValues;
+    if (FindLeaf(type, leaf, enumValues)) {
+        added = AddLeaf(leaf, enumValues, path, walk);
+    } else if (const JsonValue* const known = types_.Find(type.object)) {
+        added = AddFields(Member(*known, "fields"), path, depth + 1, walk);
     }
 
-    if (isArray) {
+    if (type.isArray) {
         walk.isInArray = false;
         walk.arrayBytes = 0;
     }
@@ -194,10 +286,12 @@ Result<bool> ExchangeRigTypes::AddLeaf(ExchangeRigLeaf leaf, JsonValue enumValue
 }
 
 Result<bool> ExchangeRigTypes::AddFields(JsonValue fields, StringView path, uint32 depth,
-                                         Walk& walk) noexcept {
+                                         Walk& walk) const noexcept {
     for (usize index = 0; index < fields.Size(); ++index) {
         StringView name;
-        if (walk.budget == 0 || !ReadString(Member(fields.At(index), "name"), name)) {
+        ExchangeRigTypeRef type;
+        if (walk.budget == 0 || !ReadString(Member(fields.At(index), "name"), name) ||
+            !ExchangeRigTypeRef::Read(fields.At(index), type)) {
             return Result<bool>::Success(false);
         }
 
@@ -209,7 +303,7 @@ Result<bool> ExchangeRigTypes::AddFields(JsonValue fields, StringView path, uint
             return Result<bool>::Failure(placed.Error());
         }
 
-        auto added = AddType(fields.At(index), place.View(), depth, walk);
+        auto added = AddType(type, place.View(), depth, walk);
         if (!added || !added.Value()) {
             return added;
         }

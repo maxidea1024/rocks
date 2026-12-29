@@ -15,16 +15,6 @@
 
 namespace rocks {
 
-// 키가 key인 노드다. properties를 비우면 기본 속성이다. 오류: 등록되지 않은 종류 NotFound, 할당
-// 실패.
-Result<nodegraph::GraphNode> MakeControlRigNode(const ControlRigCatalog& catalog, StringView key,
-                                                Guid id, Span<const uint8> properties,
-                                                Allocator& allocator) noexcept;
-
-// node의 pin에 값을 적는다. 적힌 값이 없는 핀이다. 오류: 할당 실패.
-Result<void> AddControlRigPinValue(nodegraph::GraphNode& node, Name pin,
-                                   Span<const uint8> value) noexcept;
-
 // 그래프 하나에 노드를 더하고 잇는 명령을 만든다. 모두 참조이므로 만드는 동안만 쓴다.
 class ControlRigNodeBuilder {
 public:

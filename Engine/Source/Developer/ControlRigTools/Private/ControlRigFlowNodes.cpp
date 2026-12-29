@@ -1,5 +1,5 @@
 #include "ControlRigFunctionPinRecord.h"
-#include "ControlRigTypeRecord.h"
+#include <ControlRigTools/ControlRigTypeRecord.h>
 
 #include <Base/NumericLimits.h>
 #include <ControlRig/RigPinCountProperties.generated.h>

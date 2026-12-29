@@ -40,6 +40,28 @@ constexpr bool IsExchangeRigList(ExchangeRigLeaf leaf) noexcept {
            leaf == ExchangeRigLeaf::Spline;
 }
 
+// UE 값의 타입이다. 글은 문서나 상수를 가리킨다.
+struct ExchangeRigTypeRef {
+    // UE의 C++ 타입이다. 배열이면 원소의 것이다. 예: "double", "FVector"
+    StringView type;
+    // 구조나 열거형의 경로다. 없으면 비어 있다. 예: "/Script/CoreUObject.Vector"
+    StringView object;
+    bool isArray = false;
+
+    // typed(type, typeObject, isArray가 있는 객체)를 읽는다. 거짓이면 형식이 틀렸다.
+    static bool Read(JsonValue typed, ExchangeRigTypeRef& out) noexcept;
+
+    ExchangeRigTypeRef As(bool array) const noexcept {
+        return {type, object, array};
+    }
+};
+
+// 구조의 칸 하나다.
+struct ExchangeRigField {
+    StringView name;
+    ExchangeRigTypeRef type;
+};
+
 // UE 타입을 펼친 칸 하나다. 구조가 아닌 타입은 칸이 하나이고 path가 비어 있다.
 struct ExchangeRigCell {
     explicit ExchangeRigCell(Allocator& allocator) noexcept : path(allocator) {
@@ -78,7 +100,18 @@ public:
     // typed(type, typeObject, isArray가 있는 객체)의 타입을 칸으로 펼쳐 out 뒤에 더한다. 거짓이면
     // Rocks에 없는 타입이고 out은 그대로다: 객체, 배열의 배열, 배열이 든 구조의 배열, 표에 없는
     // 구조, 칸이 너무 많은 구조. 오류: OutOfMemory.
-    Result<bool> Flatten(JsonValue typed, Array<ExchangeRigCell>& out) noexcept;
+    Result<bool> Flatten(JsonValue typed, Array<ExchangeRigCell>& out) const noexcept;
+    Result<bool> Flatten(const ExchangeRigTypeRef& type,
+                         Array<ExchangeRigCell>& out) const noexcept;
+
+    // type의 원소가 값 하나인지다(구조면 거짓). leaf가 Enum이면 enumValues에 열거자의 목록을 둔다.
+    bool FindLeaf(const ExchangeRigTypeRef& type, ExchangeRigLeaf& leaf,
+                  JsonValue& enumValues) const noexcept;
+
+    // owner의 index번째 칸이다. 벡터와 변환처럼 값 하나인 구조의 칸도 안다. owner가 구조의 배열이면
+    // 칸은 그 칸만 모은 배열이다. 거짓이면 없는 칸이거나 배열 안의 배열이다.
+    bool FieldAt(const ExchangeRigTypeRef& owner, usize index,
+                 ExchangeRigField& out) const noexcept;
 
 private:
     struct Walk {
@@ -91,10 +124,12 @@ private:
     };
 
     // path는 지금 내려간 자리다.
-    Result<bool> AddType(JsonValue typed, StringView path, uint32 depth, Walk& walk) noexcept;
+    Result<bool> AddType(const ExchangeRigTypeRef& type, StringView path, uint32 depth,
+                         Walk& walk) const noexcept;
     static Result<bool> AddLeaf(ExchangeRigLeaf leaf, JsonValue enumValues, StringView path,
                                 Walk& walk) noexcept;
-    Result<bool> AddFields(JsonValue fields, StringView path, uint32 depth, Walk& walk) noexcept;
+    Result<bool> AddFields(JsonValue fields, StringView path, uint32 depth,
+                           Walk& walk) const noexcept;
 
     // 키는 문서를 가리킨다.
     HashMap<StringView, JsonValue> types_;

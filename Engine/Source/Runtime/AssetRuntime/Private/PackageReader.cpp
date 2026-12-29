@@ -1325,6 +1325,10 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "AnimationGraphCompileFailed";
     case AssetDiagnosticCode::ControlRigCompileFailed:
         return "ControlRigCompileFailed";
+    case AssetDiagnosticCode::UntranslatedRigNode:
+        return "UntranslatedRigNode";
+    case AssetDiagnosticCode::RigDisabled:
+        return "RigDisabled";
     case AssetDiagnosticCode::HardDependencyBudgetExceeded:
         return "HardDependencyBudgetExceeded";
     case AssetDiagnosticCode::EmptyMesh:
@@ -1498,6 +1502,8 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::UnmatchedParameterOverride:
     case AssetDiagnosticCode::MaterialBakedFallback:
     case AssetDiagnosticCode::MaterialResultChanged:
+    case AssetDiagnosticCode::UntranslatedRigNode:
+    case AssetDiagnosticCode::RigDisabled:
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
     case AssetDiagnosticCode::PlumeSystemCompileWarning:

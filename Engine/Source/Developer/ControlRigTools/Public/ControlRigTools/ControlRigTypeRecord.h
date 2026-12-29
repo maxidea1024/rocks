@@ -15,7 +15,7 @@ namespace rocks {
 
 // 속성에 적힌 값의 타입이다. 변수, 상수, 함수의 핀이 같은 이름의 필드 셋에 적는다. 글은 속성의
 // 바이트를 가리킨다.
-struct ControlRigTypeRecord {
+struct ROCKS_CONTROLRIGTOOLS_API ControlRigTypeRecord {
     RigValueType type = RigValueType::Float;
     bool isArray = false;
     // type이 Enum일 때만 뜻이 있다.
@@ -31,12 +31,13 @@ struct ControlRigTypeRecord {
 };
 
 // 값 핀의 타입 type을 위의 필드 셋에 적는다. 오류: 할당 실패.
-Result<void> WriteControlRigType(const ControlRigPinTypeTable& types, nodegraph::PinTypeId type,
-                                 nodegraph::NodePropertyWriter& writer) noexcept;
+ROCKS_CONTROLRIGTOOLS_API Result<void>
+WriteControlRigType(const ControlRigPinTypeTable& types, nodegraph::PinTypeId type,
+                    nodegraph::NodePropertyWriter& writer) noexcept;
 
 // 타입이 type인 Constant 노드의 속성이다. 오류: 할당 실패.
-Result<Array<uint8>> WriteControlRigConstant(const ControlRigPinTypeTable& types,
-                                             nodegraph::PinTypeId type,
-                                             Allocator& allocator) noexcept;
+ROCKS_CONTROLRIGTOOLS_API Result<Array<uint8>>
+WriteControlRigConstant(const ControlRigPinTypeTable& types, nodegraph::PinTypeId type,
+                        Allocator& allocator) noexcept;
 
 } // namespace rocks

@@ -1,6 +1,6 @@
 #include "ControlRigCompilation.h"
 #include "ControlRigFunctionPinRecord.h"
-#include "ControlRigTypeRecord.h"
+#include <ControlRigTools/ControlRigTypeRecord.h>
 
 #include <ControlRig/ControlRigVariable.generated.h>
 #include <ControlRig/RigNodeRegistry.h>

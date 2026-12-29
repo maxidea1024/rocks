@@ -48,6 +48,10 @@ public:
         return hasOldName_;
     }
 
+    const ExchangeRigNames& Elements() const noexcept {
+        return elements_;
+    }
+
 private:
     static JsonValue At(JsonValue value, StringView path) noexcept;
     Result<void> AppendLeaf(JsonValue value, const ExchangeRigCell& cell,

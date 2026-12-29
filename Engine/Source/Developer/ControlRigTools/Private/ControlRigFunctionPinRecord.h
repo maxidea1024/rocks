@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ControlRigTypeRecord.h"
+#include <ControlRigTools/ControlRigTypeRecord.h>
 
 #include <Base/Guid.h>
 #include <Base/Types.h>

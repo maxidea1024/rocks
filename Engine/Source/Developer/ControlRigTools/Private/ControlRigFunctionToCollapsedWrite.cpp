@@ -1,7 +1,7 @@
 #include "ControlRigConversion.h"
 #include "ControlRigFunctionToCollapsed.h"
 #include "ControlRigNodeBuilder.h"
-#include "ControlRigTypeRecord.h"
+#include <ControlRigTools/ControlRigTypeRecord.h>
 
 #include <Base/InitializerList.h>
 #include <ControlRig/RigNodeRegistry.h>

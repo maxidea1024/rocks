@@ -1,4 +1,4 @@
-#include "ControlRigTypeRecord.h"
+#include <ControlRigTools/ControlRigTypeRecord.h>
 
 #include <ControlRigTools/ControlRigConstantProperties.generated.h>
 #include <ControlRigTools/ControlRigPinType.h>
