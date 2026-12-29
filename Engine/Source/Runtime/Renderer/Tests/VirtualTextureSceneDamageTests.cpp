@@ -291,7 +291,7 @@ TEST(VirtualTextureSceneDamage_RedrawsWhenATextureArrivesLate) {
             REQUIRE(paint.ready && bench.materials.table.Add(PaintId, paint.Desc()));
             REQUIRE(bench.Add(DamageBench::Painted(InstanceAddOf(0, TranslationOf(0.0)))));
             if (isListedLod) {
-                const RenderVirtualTextureLod lods[] = {
+                const RenderInstanceLod lods[] = {
                     {0, BoxMeshId(0), DrawSectionMaterials},
                     {1, BoxMeshId(1), Span<const RenderMaterialId>(&PaintId, 1)}};
                 REQUIRE(bench.SendLods(InstanceId(0), lods));
