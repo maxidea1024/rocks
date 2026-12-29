@@ -66,15 +66,26 @@ lib.MATERIALS = {name: (row[0], row[1], row[2], 0, row[3], row[4], row[5]) for n
 lib.material = material
 
 
+def run(points):
+    """The way along a line of points, from 0."""
+    out = [0.0]
+    for a, b in zip(points, points[1:]):
+        out.append(out[-1] + math.dist(a, b))
+    return out
+
+
 class Piece(lib.Part):
     """A mesh made of closed shells. Faces that always touch a neighbour are marked hidden: they turn the shell the right way
-    round and are then dropped, so that they take no lightmap."""
+    round and are then dropped, so that they take no lightmap.
+    A surface that bends is unwrapped along its bend. The box mapping of the library turns to another side at 45 degrees and
+    shows a crease there."""
 
     def __init__(self, name):
         super().__init__(f"SM_Sponza_{name}"); self.hidden = []
 
-    def shell(self, quads, mat, hidden=()):
-        """Faces of one closed shell. quads are lists of points; equal points become one vertex."""
+    def shell(self, quads, mat, hidden=(), along=()):
+        """Faces of one closed shell. quads are lists of points; equal points become one vertex. along holds, in the order of
+        quads, the texture place of every point in metres, or None for a face that takes the box mapping."""
         verts, faces = {}, []
 
         def vert(p):
@@ -91,8 +102,13 @@ class Piece(lib.Part):
                     loop.append(v)
             if len(loop) < 3:
                 continue
-            f = self.bm.faces.new(loop); f.material_index = self.slot(mat[i] if isinstance(mat, list) else mat)
+            name = mat[i] if isinstance(mat, list) else mat; f = self.bm.faces.new(loop); f.material_index = self.slot(name)
             faces.append(f)
+            if i < len(along) and along[i]:
+                tile, known = SURFACES[name][1], {}
+                for q, (u, v) in zip(quad, along[i]):
+                    known.setdefault(vert(q), (u / tile, v / tile))
+                self.unwrapped[f] = known
             if i in hidden:
                 self.hidden.append(f)
         # The quads may be wound either way: face_outwards turns whole shells and needs one winding in each.
@@ -110,8 +126,8 @@ class Piece(lib.Part):
     def moulding(self, profile, x0, x1, mat, ends=False, hide=()):
         """A closed (y, z) profile drawn along X. hide lists profile edges that lie against a wall."""
         n = len(profile); a = [(x0, y, z) for y, z in profile]; b = [(x1, y, z) for y, z in profile]
-        quads = [[a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]] for i in range(n)]
-        self.shell([*quads, a, b[::-1]], mat, (*hide, *(() if ends else (n, n + 1))))
+        quads = [[a[i], a[(i + 1) % n], b[(i + 1) % n], b[i]] for i in range(n)]; way = run([*profile, profile[0]])
+        self.shell([*quads, a, b[::-1]], mat, (*hide, *(() if ends else (n, n + 1))), [[(x0, way[i]), (x0, way[i + 1]), (x1, way[i + 1]), (x1, way[i])] for i in range(n)])
 
     def square_moulding(self, profile, mat, at=(0, 0), caps=True, hide=""):
         """A (half width, z) profile led round a square, listed upwards. caps closes both ends, neither (False) or the upper one ("top").
@@ -120,31 +136,40 @@ class Piece(lib.Part):
         quads = [[p[i], p[(i + 1) % 4], q[(i + 1) % 4], q[i]] for p, q in zip(rings, rings[1:]) for i in range(4)]
         n = len(quads); sides = [i for i, name in enumerate(("-y", "+x", "+y", "-x")) if name in hide.split()]
         hidden = [i for i in range(n) if i % 4 in sides] + ([n] if caps == "top" else [] if caps else [n, n + 1])
-        self.shell([*quads, rings[0][::-1], rings[-1]], mat, hidden)
+        way = run(profile); along = [[(-r0, a), (r0, a), (r1, b), (-r1, b)] for (r0, _), (r1, _), a, b in zip(profile, profile[1:], way, way[1:]) for _ in range(4)]
+        self.shell([*quads, rings[0][::-1], rings[-1]], mat, hidden, along)
 
     def turned(self, profile, mat, at=(0, 0, 0), sides=32, caps=(True, True)):
-        """A (radius, z) profile revolved about the vertical, listed upwards; the ends are closed."""
+        """A (radius, z) profile revolved about the vertical, listed upwards; the ends are closed. The texture goes round a whole
+        number of times. On a thin piece that would stretch it: there it goes half way round and comes back."""
         rings = [[(at[0] + r * math.cos(math.tau * i / sides), at[1] + r * math.sin(math.tau * i / sides), at[2] + z) for i in range(sides)] for r, z in profile]
         quads = [[p[i], p[(i + 1) % sides], q[(i + 1) % sides], q[i]] for p, q in zip(rings, rings[1:]) for i in range(sides)]
-        n = len(quads); self.shell([*quads, rings[0][::-1], rings[-1]], mat, [n + i for i in (0, 1) if not caps[i]])
+        tile = SURFACES[mat][1]; girth = math.tau * sum(r for r, _ in profile) / len(profile); times = max(1, round(girth / tile))
+        if .7 < girth / (times * tile) < 1.4:
+            around = [times * tile * i / sides for i in range(sides + 1)]
+        else:
+            around = [girth / 2 * (1 - abs(2 * i / sides - 1)) for i in range(sides + 1)]
+        up = [at[2] + profile[0][1] + s for s in run(profile)]
+        along = [[(around[i], a), (around[i + 1], a), (around[i + 1], b), (around[i], b)] for a, b in zip(up, up[1:]) for i in range(sides)]
+        n = len(quads); self.shell([*quads, rings[0][::-1], rings[-1]], mat, [n + i for i in (0, 1) if not caps[i]], along)
 
     def arch_wall(self, half, a, h, spring, top, y0, y1, mat, inside, segments=28, middle=0.0, hide_back=False):
         """A wall across X with a round (half axes a, h) opening above spring. inside is the material of the reveal."""
         arc = [(-a * math.cos(math.pi * i / segments), spring + h * math.sin(math.pi * i / segments)) for i in range(segments + 1)]
-        path = [(-half, spring), *arc, (half, spring)]; quads, mats, hidden = [], [], []
+        path = [(-half, spring), *arc, (half, spring)]; quads, mats, hidden, along = [], [], [], []; way = run(path)
 
-        def add(quad, m, hide=False):
+        def add(quad, m, hide=False, place=None):
             if hide:
                 hidden.append(len(quads))
-            quads.append([(x + middle, y, z) for x, y, z in quad]); mats.append(m)
+            quads.append([(x + middle, y, z) for x, y, z in quad]); mats.append(m); along.append(place)
 
         for k, ((xa, za), (xb, zb)) in enumerate(zip(path, path[1:])):
             pier = k in (0, len(path) - 2)
             add([(xa, y0, za), (xb, y0, zb), (xb, y0, top), (xa, y0, top)], mat); add([(xa, y1, za), (xb, y1, zb), (xb, y1, top), (xa, y1, top)], mat, hide_back)
-            add([(xa, y0, za), (xb, y0, zb), (xb, y1, zb), (xa, y1, za)], inside, pier); add([(xa, y0, top), (xb, y0, top), (xb, y1, top), (xa, y1, top)], mat, True)
+            add([(xa, y0, za), (xb, y0, zb), (xb, y1, zb), (xa, y1, za)], inside, pier, [(y0, way[k]), (y0, way[k + 1]), (y1, way[k + 1]), (y1, way[k])]); add([(xa, y0, top), (xb, y0, top), (xb, y1, top), (xa, y1, top)], mat, True)
         for x in (-half, half):
             add([(x, y0, spring), (x, y1, spring), (x, y1, top), (x, y0, top)], mat, True)
-        self.shell(quads, mats, hidden)
+        self.shell(quads, mats, hidden, along)
 
     def arch_band(self, profile, a, h, spring, mat, segments=28, hide=()):
         """A closed (distance from the reveal, y) profile led round an arch."""
@@ -152,21 +177,28 @@ class Piece(lib.Part):
         for i in range(segments + 1):
             t = math.pi * i / segments; rows.append([(-(a + d) * math.cos(t), y, spring + (h + d) * math.sin(t)) for d, y in profile])
         n = len(profile); quads = [[p[i], p[(i + 1) % n], q[(i + 1) % n], q[i]] for p, q in zip(rows, rows[1:]) for i in range(n)]
-        hidden = [i for i in range(len(quads)) if i % n in hide]
-        self.shell([*quads, rows[0], rows[-1][::-1]], mat, (*hidden, len(quads), len(quads) + 1))
+        hidden = [i for i in range(len(quads)) if i % n in hide]; across = run([*profile, profile[0]])
+        out = sum(d for d, _ in profile) / n; way = run([((a + out) * math.cos(math.pi * i / segments), (h + out) * math.sin(math.pi * i / segments)) for i in range(segments + 1)])
+        along = [[(s, across[i]), (s, across[i + 1]), (e, across[i + 1]), (e, across[i])] for s, e in zip(way, way[1:]) for i in range(n)]
+        self.shell([*quads, rows[0], rows[-1][::-1]], mat, (*hidden, len(quads), len(quads) + 1), along)
 
     def vault(self, x, y, spring, rise, mat, steps=14):
         """A groined vault over the ranges x and y, seen from below: the higher of two crossing barrels."""
         cx, cy, ax, ay = sum(x) / 2, sum(y) / 2, (x[1] - x[0]) / 2, (y[1] - y[0]) / 2
         at = [math.sin(math.pi / 2 * (2 * i / (2 * steps) * 2 - 2) / 2) for i in range(2 * steps + 1)]
         up = lambda u, v: spring + rise * max(math.sqrt(max(0, 1 - u * u)), math.sqrt(max(0, 1 - v * v)))
-        grid = [[self.bm.verts.new((cx + ax * u, cy + ay * v, up(u, v))) for u in at] for v in at]; slot = self.slot(mat); n = 2 * steps
+        grid = [[self.bm.verts.new((cx + ax * u, cy + ay * v, up(u, v))) for u in at] for v in at]; slot = self.slot(mat); n = 2 * steps; tile = SURFACES[mat][1]
+        # Every barrel is unwrapped along its own bend, so the texture breaks only at the groins.
+        bend = lambda half: [s - w[steps] for w in [run([(half * u, rise * math.sqrt(max(0, 1 - u * u))) for u in at])] for s in w]
+        over_x, over_y, number = bend(ax), bend(ay), {grid[j][i]: (i, j) for j in range(n + 1) for i in range(n + 1)}
         for j in range(n):
             for i in range(n):
                 p, q, r, s = grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]
                 rising = (i - steps + .5) * (j - steps + .5) > 0                     # the groins run along the diagonals of the cells
                 for loop in ([p, r, q], [p, s, r]) if rising else ([p, s, q], [q, s, r]):
-                    f = self.bm.faces.new(loop); f.material_index = slot
+                    f = self.bm.faces.new(loop); f.material_index = slot; places = [number[v] for v in loop]
+                    first = sum(abs(at[a]) for a, _ in places) < sum(abs(at[b]) for _, b in places)      # the barrel that arches over X
+                    self.unwrapped[f] = {v: ((over_x[a] if first else v.co.x) / tile, (-v.co.y if first else -over_y[b]) / tile) for v, (a, b) in zip(loop, places)}
 
     def leaf(self, at, angle, length, width, foot, lean, curl, mat, rows=9, across=6, thick=.012, lobes=4):
         """A carved leaf on a bell: it climbs from radius foot, leans out and curls over at the tip."""
@@ -182,15 +214,16 @@ class Piece(lib.Part):
                     out = r + (rib if side == 0 else -thick) - .22 * w * u * u; x, y = out, u * w
                     line.append((at[0] + x * c - y * s, at[1] + x * s + y * c, at[2] + z))
                 row.append(line)
-        front, back = grid; quads = []
+        front, back = grid; quads, along = [], []; place = lambda i, k: (angle + (k / across - .5) * width, at[2] + length * i / rows)
         for i in range(rows):
             for k in range(across):
+                along += [[place(i, k), place(i, k + 1), place(i + 1, k + 1), place(i + 1, k)], [place(i, k), place(i + 1, k), place(i + 1, k + 1), place(i, k + 1)]]
                 quads += [[front[i][k], front[i][k + 1], front[i + 1][k + 1], front[i + 1][k]], [back[i][k], back[i + 1][k], back[i + 1][k + 1], back[i][k + 1]]]
             for k in (0, across):
-                quads.append([front[i][k], front[i + 1][k], back[i + 1][k], back[i][k]])
+                quads.append([front[i][k], front[i + 1][k], back[i + 1][k], back[i][k]]); along.append(None)
         for k in range(across):
             quads += [[front[rows][k], front[rows][k + 1], back[rows][k + 1], back[rows][k]], [front[0][k], back[0][k], back[0][k + 1], front[0][k + 1]]]
-        self.shell(quads, mat)
+        self.shell(quads, mat, (), along)
 
     def done(self, smooth=38):
         self.face_outwards()
@@ -464,10 +497,11 @@ def tiles(p, along, slope, sides=7):
             for u, r in ((a, .098), (b, .080)):
                 y, z = -.68 + u * math.cos(PITCH), .05 + u * math.sin(PITCH) + (.018 if u == a else 0)
                 quads.append([[(x + (r - d) * math.cos(t), y, z + (r - d) * math.sin(t)) for t in (math.pi * i / sides for i in range(sides + 1))] for d in (0, .018)])
-            (fo, fi), (bo, bi) = quads; faces = []
+            (fo, fi), (bo, bi) = quads; faces, along = [], []; low = x * 1.7 + k * .61; arc = lambda i: x + math.pi * .09 * i / sides
             for i in range(sides):
+                along += [[(arc(i), low), (arc(i + 1), low), (arc(i + 1), low + b - a), (arc(i), low + b - a)], None, None, None]
                 faces += [[fo[i], fo[i + 1], bo[i + 1], bo[i]], [fi[i + 1], fi[i], bi[i], bi[i + 1]], [fo[i + 1], fo[i], fi[i], fi[i + 1]], [bo[i], bo[i + 1], bi[i + 1], bi[i]]]
-            faces += [[fo[0], bo[0], bi[0], fi[0]], [fo[-1], fi[-1], bi[-1], bo[-1]]]; p.shell(faces, "RoofTile")
+            faces += [[fo[0], bo[0], bi[0], fi[0]], [fo[-1], fi[-1], bi[-1], bo[-1]]]; p.shell(faces, "RoofTile", (), along)
 
 
 def roof():

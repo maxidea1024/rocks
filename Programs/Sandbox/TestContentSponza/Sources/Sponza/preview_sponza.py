@@ -1,7 +1,7 @@
 """Path traced pictures of the courtyard: the reference that the baked level is compared with.
 
 Usage: blender -b --factory-startup -P preview_sponza.py -- <camera,camera...|piece:NAME> <width> <samples> <out> [cpu threads]
-Writes <out>_<camera>.png. piece:NAME draws one piece on its own.
+Writes <out>_<camera>.png and .exr (linear; one nit is NITS). piece:NAME draws one piece on its own.
 """
 import math
 import pathlib
@@ -14,6 +14,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import sponza_layout as plan  # noqa: E402
 import sponza_parts as parts  # noqa: E402
 
+SUN = 4.0                                               # irradiance of the sun
+NITS = SUN / plan.SUN["lux"]                            # radiance of one nit (and radiant intensity of one candela)
+SKY = (1000.0, 1900.0, 3500.0)                         # nits of the engine's atmosphere in the level, read from a picture and held even over the sky
+LAMP_Z = -.245                                          # the flame below the hook of a lantern (export_sponza.py)
 cameras, width, samples, out, *rest = sys.argv[sys.argv.index("--") + 1:]
 bpy.ops.wm.read_factory_settings(use_empty=True); scene = bpy.context.scene
 for _ in parts.pieces():
@@ -43,10 +47,20 @@ else:
 print("triangles in the scene", sum(sum(len(p.vertices) - 2 for p in ob.data.polygons) for ob in scene.collection.objects if ob.type == "MESH"))
 sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN")); scene.collection.objects.link(sun); s = plan.SUN; e, a = math.radians(s["elevation"]), math.radians(s["azimuth"])
 sun.rotation_euler = Vector((math.cos(e) * math.cos(a), math.cos(e) * math.sin(a), -math.sin(e))).to_track_quat("-Z", "Y").to_euler()
-# Radiometric units: the sun and the sky keep the ratio of a clear day (the sun gives about 75000 lx, the sky 20000 lx).
-sun.data.energy = 4.0; sun.data.color = s["colour"]; sun.data.angle = math.radians(s["angle"])
+# Radiometric units: the sun, the sky and the lamps keep the ratio that they have in the level.
+sun.data.energy = SUN; sun.data.color = s["colour"]; sun.data.angle = math.radians(s["angle"])
 scene.world = bpy.data.worlds.new("World"); scene.world.use_nodes = True; sky = next(n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND")
-sky.inputs[0].default_value = (.42, .62, 1.0, 1); sky.inputs[1].default_value = .55
+# The table of surfaces gives nits. The lamps of the level are point lights in the lanterns; the flame itself lights nothing there.
+for m in bpy.data.materials:
+    for node in m.node_tree.nodes if m.use_nodes else ():
+        if node.type == "BSDF_PRINCIPLED" and node.inputs["Emission Strength"].default_value > 0:
+            node.inputs["Emission Strength"].default_value = parts.SURFACES[m.name][5] * NITS
+if not cameras.startswith("piece:"):
+    for name, at, _, _, _ in plan.layout():
+        if name == "SM_Sponza_Lantern":
+            lamp = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "POINT")); scene.collection.objects.link(lamp); lamp.location = (at[0], at[1], at[2] + LAMP_Z)
+            lamp.data.energy = 4 * math.pi * plan.LAMP["candela"] * NITS; lamp.data.color = plan.LAMP["colour"]; lamp.data.shadow_soft_size = plan.LAMP["radius"]
+sky.inputs[0].default_value = (*SKY, 1); sky.inputs[1].default_value = NITS
 cam = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera")); scene.collection.objects.link(cam); scene.camera = cam; cam.data.clip_start = .02
 r = scene.render; r.engine = "CYCLES"; r.resolution_x, r.resolution_y = int(width), int(width) * 9 // 16; r.image_settings.file_format = "PNG"
 scene.cycles.samples = int(samples); scene.cycles.use_denoising = True; scene.cycles.max_bounces = 10; scene.cycles.diffuse_bounces = 8
@@ -55,3 +69,6 @@ scene.view_settings.view_transform = "AgX"; scene.view_settings.look = "AgX - Me
 for name, (eye, target, fov) in views.items():
     cam.location = eye; cam.rotation_euler = (Vector(target) - Vector(eye)).to_track_quat("-Z", "Y").to_euler(); cam.data.angle = math.radians(fov)
     r.filepath = f"{out}_{name}.png"; bpy.ops.render.render(write_still=True)
+    # The same picture as linear radiance, to compare it with the engine under one tone curve.
+    r.image_settings.file_format = "OPEN_EXR"; r.image_settings.color_depth = "32"; bpy.data.images["Render Result"].save_render(f"{out}_{name}.exr", scene=scene)
+    r.image_settings.file_format = "PNG"; r.image_settings.color_depth = "8"
