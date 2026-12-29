@@ -62,8 +62,9 @@ Result<void> CopyWork(const WorkMesh& work, Attempt& out) noexcept {
 }
 
 // work를 target개까지 줄여 cluster로 나눈다.
-Result<void> ReduceAndSplit(const WorkMesh& work, const ReductionWeights& weights, uint32 target,
-                            MeshSimplifyMode mode, Attempt& out) noexcept {
+Result<void> ReduceAndSplit(const WorkMesh& work, const ReductionWeights& weights,
+                            Span<const uint8> flags, uint32 target, MeshSimplifyMode mode,
+                            Attempt& out) noexcept {
     if (auto copied = CopyWork(work, out); !copied) {
         return copied;
     }
@@ -74,7 +75,7 @@ Result<void> ReduceAndSplit(const WorkMesh& work, const ReductionWeights& weight
         input.attributes = out.attributes.View();
         input.attributeWeights = Span<const float>(weights.values, work.format.AttributeCount());
         input.attributeStride = work.format.Stride();
-        input.vertexFlags = work.flags.View();
+        input.vertexFlags = flags;
         input.indices = out.indices.View();
         input.targetTriangles = target;
         input.mode = mode;
@@ -107,12 +108,13 @@ bool IsBetter(const Attempt& candidate, const Attempt& best) noexcept {
 // 부모가 parentCount개 이하가 될 때까지 목표를 낮춰 가며 줄인다. best에는 cluster가 가장 적은
 // 결과가 남는다(하나도 쓸 수 없으면 비어 있다).
 Result<void> ReduceToCount(const WorkMesh& work, const ReductionWeights& weights,
-                           uint32 parentCount, MeshSimplifyMode mode, Attempt& best) noexcept {
+                           Span<const uint8> flags, uint32 parentCount, MeshSimplifyMode mode,
+                           Attempt& best) noexcept {
     Allocator& allocator = work.positions.GetAllocator();
     uint32 target = parentCount * TargetTriangles;
     while (target >= parentCount * MinTargetTriangles) {
         Attempt attempt(allocator);
-        if (auto done = ReduceAndSplit(work, weights, target, mode, attempt); !done) {
+        if (auto done = ReduceAndSplit(work, weights, flags, target, mode, attempt); !done) {
             return done;
         }
 
@@ -135,6 +137,25 @@ Result<void> ReduceToCount(const WorkMesh& work, const ReductionWeights& weights
     return Result<void>::Success();
 }
 
+// best(이음매를 넘어 줄인 결과)보다 많이 나쁘지 않으면 UV 이음매를 지킨 결과로 바꾼다. 이음매를
+// 넘으면 UV가 조각 밖으로 나가 다른 조각의 색을 읽는다.
+Result<void> PreferUvSeams(const WorkMesh& work, const ReductionWeights& weights,
+                           uint32 parentCount, Attempt& best) noexcept {
+    Attempt kept(work.positions.GetAllocator());
+    if (auto done = ReduceToCount(work, weights, work.uvSeamFlags.View(), parentCount,
+                                  MeshSimplifyMode::CrossSeams, kept);
+        !done) {
+        return done;
+    }
+
+    if (ClusterCount(kept) != 0 && ClusterCount(kept) <= ClusterCount(best) &&
+        kept.error <= best.error * UvSeamErrorAllowance) {
+        best = Move(kept);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ReduceMerged(const WorkMesh& work, const ReductionWeights& weights, uint32 childCount,
                           uint32 parentCount, Attempt& best) noexcept {
     // KeepSeams는 쓰지 않는다: 셋 넘게 나뉜 정점을 전혀 접지 못해 나머지 부분이 지나치게
@@ -142,8 +163,15 @@ Result<void> ReduceMerged(const WorkMesh& work, const ReductionWeights& weights,
     constexpr MeshSimplifyMode Modes[] = {MeshSimplifyMode::CrossSeams,
                                           MeshSimplifyMode::IgnoreTopology};
     for (const MeshSimplifyMode mode : Modes) {
-        if (auto done = ReduceToCount(work, weights, parentCount, mode, best); !done) {
+        if (auto done = ReduceToCount(work, weights, work.flags.View(), parentCount, mode, best);
+            !done) {
             return done;
+        }
+
+        if (mode == MeshSimplifyMode::CrossSeams && work.hasUvSeams) {
+            if (auto done = PreferUvSeams(work, weights, parentCount, best); !done) {
+                return done;
+            }
         }
 
         const uint32 clusters = ClusterCount(best);

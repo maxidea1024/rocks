@@ -40,8 +40,9 @@ struct Reduced {
     float error = 0.0f;
 };
 
-Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights, uint32 target,
-                          float maxError, Reduced& out) noexcept {
+Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
+                          Span<const uint8> flags, uint32 target, float maxError,
+                          Reduced& out) noexcept {
     out.positions.Clear();
     out.attributes.Clear();
     out.indices.Clear();
@@ -61,7 +62,7 @@ Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
     input.attributes = out.attributes.View();
     input.attributeWeights = Span<const float>(weights.values, work.format.AttributeCount());
     input.attributeStride = work.format.Stride();
-    input.vertexFlags = work.flags.View();
+    input.vertexFlags = flags;
     input.indices = out.indices.View();
     input.targetTriangles = target;
     input.maxError = maxError;
@@ -78,11 +79,12 @@ Result<void> SimplifyOnce(const WorkMesh& work, const ReductionWeights& weights,
 }
 
 // 두 목표를 모두 채울 때까지 줄인다.
-Result<void> SimplifyToTargets(const WorkMesh& work, const ReductionWeights& weights,
-                               const Targets& targets, Reduced& out) noexcept {
+Result<void> SimplifyWithFlags(const WorkMesh& work, const ReductionWeights& weights,
+                               Span<const uint8> flags, const Targets& targets,
+                               Reduced& out) noexcept {
     const uint32 minimum = math::Min(targets.triangles, ErrorModeMinTriangles);
     const bool byError = targets.error > 0.0f && minimum < work.TriangleCount();
-    if (auto done = SimplifyOnce(work, weights, byError ? minimum : work.TriangleCount(),
+    if (auto done = SimplifyOnce(work, weights, flags, byError ? minimum : work.TriangleCount(),
                                  byError ? targets.error : NumericLimits<float>::Max(), out);
         !done) {
         return done;
@@ -90,7 +92,30 @@ Result<void> SimplifyToTargets(const WorkMesh& work, const ReductionWeights& wei
 
     return out.indices.Size() / 3 <= targets.triangles
                ? Result<void>::Success()
-               : SimplifyOnce(work, weights, targets.triangles, NumericLimits<float>::Max(), out);
+               : SimplifyOnce(work, weights, flags, targets.triangles, NumericLimits<float>::Max(),
+                              out);
+}
+
+// 두 목표를 채우되, 많이 나빠지지 않으면 UV 이음매를 지킨다(2.2절).
+Result<void> SimplifyToTargets(const WorkMesh& work, const ReductionWeights& weights,
+                               const Targets& targets, Allocator& scratch, Reduced& out) noexcept {
+    if (auto done = SimplifyWithFlags(work, weights, work.flags.View(), targets, out);
+        !done || !work.hasUvSeams) {
+        return done;
+    }
+
+    Reduced kept(scratch);
+    if (auto done = SimplifyWithFlags(work, weights, work.uvSeamFlags.View(), targets, kept);
+        !done) {
+        return done;
+    }
+
+    if (!kept.indices.IsEmpty() && kept.indices.Size() / 3 <= targets.triangles &&
+        kept.error <= out.error * UvSeamErrorAllowance) {
+        out = Move(kept);
+    }
+
+    return Result<void>::Success();
 }
 
 // 줄인 메시를 섹션 차례로 옮긴다. 쓰이지 않는 정점은 뺀다.
@@ -189,7 +214,7 @@ Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings,
 
     Reduced reduced(scratch);
     const ReductionWeights weights = ChooseReductionWeights(work, settings.lerpUvs);
-    if (auto done = SimplifyToTargets(work, weights, targets, reduced); !done) {
+    if (auto done = SimplifyToTargets(work, weights, targets, scratch, reduced); !done) {
         return done;
     }
 

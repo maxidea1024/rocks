@@ -16,8 +16,8 @@ inline constexpr uint32 WorkMirrorShift = 16;
 
 struct WorkMesh {
     explicit WorkMesh(Allocator& allocator) noexcept
-        : positions(allocator), attributes(allocator), flags(allocator), kinds(allocator),
-          indices(allocator) {
+        : positions(allocator), attributes(allocator), flags(allocator), uvSeamFlags(allocator),
+          kinds(allocator), indices(allocator) {
     }
 
     uint32 VertexCount() const noexcept {
@@ -37,8 +37,12 @@ struct WorkMesh {
     Array<float> attributes;
     // MeshSimplifyVertex* 표시다: 잠금은 입력에서, 섹션 경계는 여기서 정한다.
     Array<uint8> flags;
+    // flags에 UV 이음매(같은 자리에 UV가 다른 정점이 있는 곳)의 KeepSeam을 더한 것이다.
+    Array<uint8> uvSeamFlags;
     Array<uint32> kinds;
     Array<uint32> indices;
+    // UV 이음매인 정점이 있다. 거짓이면 uvSeamFlags는 flags와 같다.
+    bool hasUvSeams = false;
 };
 
 // 모을 삼각형이다.
