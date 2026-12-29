@@ -1,5 +1,8 @@
 #include "RocksRigGraphWriter.h"
 
+#include "RigVMCore/RigVMDispatchFactory.h"
+#include "RigVMCore/RigVMExternalVariable.h"
+#include "RigVMCore/RigVMVariableDescription.h"
 #include "RigVMDeveloperModule.h"
 #include "RigVMEditorAsset.h"
 #include "RigVMModel/Nodes/RigVMAggregateNode.h"
@@ -126,7 +129,8 @@ namespace RocksRigGraphWriterPrivate
 		const UObject* Type = nullptr;
 		if (const URigVMDispatchNode* Dispatch = Cast<URigVMDispatchNode>(&Node))
 		{
-			Type = Dispatch->GetFactoryStruct();
+			const FRigVMDispatchFactory* Factory = Dispatch->GetFactory();
+			Type = Factory != nullptr ? Factory->GetScriptStruct() : nullptr;
 		}
 		else if (const URigVMUnitNode* Unit = Cast<URigVMUnitNode>(&Node))
 		{
@@ -141,10 +145,10 @@ namespace RocksRigGraphWriterPrivate
 	}
 }
 
-FRocksRigGraphWriter::FRocksRigGraphWriter(IRigVMEditorAssetInterface& InAsset, const FString& InAssetPath, FRocksPropertyDumper& InDumper, FRocksAssetBody& InBody)
+FRocksRigGraphWriter::FRocksRigGraphWriter(IRigVMEditorAssetInterface& InAsset, const FString& InAssetPath, FRocksPropertyDumper& InDumper, FRocksRigTypeTable& InTypes, FRocksAssetBody& InBody)
 	: Asset(InAsset)
 	, AssetPath(InAssetPath)
-	, Values(InDumper)
+	, Values(InDumper, InTypes)
 	, Body(InBody)
 {
 }
@@ -266,7 +270,16 @@ bool FRocksRigGraphWriter::Upgrade(URigVMGraph& Graph)
 	Kept.Emplace(Controller);
 	Controller->SetSchemaClass(Graph.GetSchemaClass());
 	Controller->SetGraph(&Graph);
-	Controller->GetExternalVariablesDelegate.BindLambda([this](URigVMGraph*) { return Asset.GetExternalVariables(true); });
+	Controller->GetExternalVariablesDelegate.BindLambda([this](URigVMGraph*) -> TArray<FRigVMExternalVariable>
+		{
+			TArray<FRigVMExternalVariable> Variables;
+			for (const FRigVMGraphVariableDescription& Variable : Asset.GetAssetVariables())
+			{
+				Variables.Add(Variable.ToExternalVariable());
+			}
+
+			return Variables;
+		});
 
 	const int32 LinksBefore = Graph.GetLinks().Num();
 	const TArray<URigVMNode*> Upgraded = Controller->UpgradeNodes(Deprecated, true, false);
@@ -462,7 +475,7 @@ void FRocksRigGraphWriter::WritePin(const FEntry& Entry, const URigVMPin& Pin, b
 	Writer.String(Pin.GetName());
 	Writer.Key(TEXT("direction"));
 	Writer.String(StaticEnum<ERigVMPinDirection>()->GetNameStringByValue(int64(Pin.GetDirection())));
-	FRocksRigValueWriter::WriteType(Pin.GetCPPType(), Pin.GetCPPTypeObject(), Writer);
+	Values.WriteType(Pin.GetCPPType(), Pin.GetCPPTypeObject(), Writer);
 
 	const bool bExecute = Pin.IsExecuteContext();
 	const bool bWildcard = Pin.IsWildCard();

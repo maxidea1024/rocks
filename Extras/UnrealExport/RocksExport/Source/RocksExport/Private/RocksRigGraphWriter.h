@@ -6,6 +6,7 @@
 
 class FRocksJsonWriter;
 class FRocksPropertyDumper;
+class FRocksRigTypeTable;
 class IRigVMEditorAssetInterface;
 class URigVMGraph;
 class URigVMLibraryNode;
@@ -23,8 +24,8 @@ struct FRocksAssetBody;
 class FRocksRigGraphWriter
 {
 public:
-	// AssetPath는 바깥 에셋의 경로다(같은 에셋의 함수를 부르는지 가린다). OutBody에는 진단과 함수의 주인(hard 참조)을 더한다.
-	FRocksRigGraphWriter(IRigVMEditorAssetInterface& InAsset, const FString& InAssetPath, FRocksPropertyDumper& InDumper, FRocksAssetBody& InBody);
+	// AssetPath는 바깥 에셋의 경로다(같은 에셋의 함수를 부르는지 가린다). 핀과 지역 변수의 타입은 InTypes에 더한다. OutBody에는 진단과 함수의 주인(hard 참조)을 더한다.
+	FRocksRigGraphWriter(IRigVMEditorAssetInterface& InAsset, const FString& InAssetPath, FRocksPropertyDumper& InDumper, FRocksRigTypeTable& InTypes, FRocksAssetBody& InBody);
 
 	// 그래프의 배열 하나를 쓴다.
 	void Write(FRocksJsonWriter& Writer);

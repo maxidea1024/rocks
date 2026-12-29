@@ -90,15 +90,17 @@ namespace RocksRigHierarchyWriterPrivate
 	}
 
 	// 규칙은 구조의 경로와 글로 담겨 있다. 구조로 펼쳐 쓴다. 묶는 규칙(And·Or)의 안쪽도 같은 꼴이라 따라 내려간다. 구조를 찾지 못하면
-	// (그 플러그인이 없으면) 경로만 쓴다.
-	static void WriteRule(const FRigConnectionRuleStash& Stash, FRocksPropertyDumper& Dumper, FRocksJsonWriter& Writer)
+	// (그 플러그인이 없으면) 경로만 쓰고 알린다.
+	static void WriteRule(const FRigConnectionRuleStash& Stash, const FString& Connector, FRocksPropertyDumper& Dumper, TArray<FRocksExportDiagnostic>& Diagnostics, FRocksJsonWriter& Writer)
 	{
 		Writer.BeginObject();
 		Writer.Key(TEXT("type"));
 		TSharedPtr<FStructOnScope> Storage;
-		const FRigConnectionRule* Rule = Stash.IsValid() ? Stash.Get(Storage) : nullptr;
+		// Get은 구조를 찾지 못하면 멈춘다.
+		const FRigConnectionRule* Rule = Stash.IsValid() && Stash.GetScriptStruct() != nullptr ? Stash.Get(Storage) : nullptr;
 		if (Rule == nullptr)
 		{
+			Diagnostics.Add({TEXT("UnreadableRigValue"), RocksExport::SeverityWarning, FString::Printf(TEXT("the rule %s of the connector %s could not be read"), *Stash.ScriptStructPath, *Connector)});
 			Writer.String(Stash.ScriptStructPath);
 			Writer.EndObject();
 			return;
@@ -122,7 +124,7 @@ namespace RocksRigHierarchyWriterPrivate
 			Writer.BeginArray();
 			for (const FRigConnectionRuleStash& Child : *Children)
 			{
-				WriteRule(Child, Dumper, Writer);
+				WriteRule(Child, Connector, Dumper, Diagnostics, Writer);
 			}
 
 			Writer.EndArray();
@@ -211,7 +213,7 @@ void FRocksRigHierarchyWriter::WriteElement(URigHierarchy& Hierarchy, const FRig
 		Writer.BeginArray();
 		for (const FRigConnectionRuleStash& Rule : Connector->Settings.Rules)
 		{
-			WriteRule(Rule, Dumper, Writer);
+			WriteRule(Rule, Key.Name.ToString(), Dumper, Diagnostics, Writer);
 		}
 
 		Writer.EndArray();

@@ -48,7 +48,16 @@ namespace RocksExportControlRigTestPrivate
 	{
 		UControlRigAssetFactory* Factory = NewObject<UControlRigAssetFactory>();
 		Factory->ParentClass = ParentClass;
-		UPackage* Package = CreatePackage(*(FString(PackageRoot) + Name));
+		const FString Path = FString(PackageRoot) + Name;
+
+		// 앞에 돌린 시험의 rig가 남아 있으면 이름을 비운다. 살아 있는 에셋 위에 다시 만들지 않는다.
+		if (UPackage* Old = FindPackage(nullptr, *Path))
+		{
+			const FName Unused = MakeUniqueObjectName(nullptr, UPackage::StaticClass(), Old->GetFName());
+			Old->Rename(*Unused.ToString(), nullptr, REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty);
+		}
+
+		UPackage* Package = CreatePackage(*Path);
 		return Cast<UControlRigRuntimeAsset>(Factory->FactoryCreateNew(UControlRigRuntimeAsset::StaticClass(), Package, FName(Name), RF_Public, nullptr, GWarn));
 	}
 
@@ -115,7 +124,7 @@ namespace RocksExportControlRigTestPrivate
 		URigVMLibraryNode* Function = Controller->AddFunctionToLibrary(FunctionName, true, FVector2D::ZeroVector, false);
 		if (Function != nullptr)
 		{
-			Rig->MarkFunctionPublic(FunctionName, true);
+			Controller->MarkFunctionAsPublic(FunctionName, true, false);
 		}
 
 		return Function;
@@ -225,6 +234,25 @@ namespace RocksExportControlRigTestPrivate
 			&& IsText((*Function)->GetObjectField(TEXT("owner")), TEXT("objectPath"), *LibraryPath), TEXT("function call"));
 	}
 
+	// 핀에 나온 구조의 칸과, 그 칸의 열거자의 수가 표에 있는지 본다.
+	static void CheckTypes(const TSharedPtr<FJsonObject>& Data, TArray<FString>& Errors)
+	{
+		const TArray<TSharedPtr<FJsonObject>> Types = Objects(Data, TEXT("types"));
+		const TSharedPtr<FJsonObject> Key = FindNamed(Types, TEXT("path"), TEXT("/Script/ControlRig.RigElementKey"));
+		const TSharedPtr<FJsonObject> ElementType = FindNamed(Types, TEXT("path"), TEXT("/Script/ControlRig.ERigElementType"));
+		const bool bFound = Key.IsValid() && ElementType.IsValid() && IsText(Key, TEXT("kind"), TEXT("Struct")) && IsText(ElementType, TEXT("kind"), TEXT("Enum"));
+		Expect(Errors, bFound, TEXT("Control Rig type table"));
+		if (!bFound)
+		{
+			return;
+		}
+
+		const TSharedPtr<FJsonObject> Field = FindNamed(Objects(Key, TEXT("fields")), TEXT("name"), TEXT("Type"));
+		const TSharedPtr<FJsonObject> Socket = FindNamed(Objects(ElementType, TEXT("values")), TEXT("name"), TEXT("Socket"));
+		Expect(Errors, Field.IsValid() && IsText(Field, TEXT("typeObject"), TEXT("/Script/ControlRig.ERigElementType")) && IsFlag(Field, TEXT("isArray"), false), TEXT("the field of a listed struct"));
+		Expect(Errors, Socket.IsValid() && IsNumber(Socket, TEXT("value"), 128.0), TEXT("the number of a listed enumerator"));
+	}
+
 	static void CheckMadeRigs(TArray<FString>& Errors)
 	{
 		UControlRigRuntimeAsset* Library = CreateRig(LibraryName, UControlRig::StaticClass());
@@ -271,6 +299,7 @@ namespace RocksExportControlRigTestPrivate
 		const URigVMUnitNode* Old = Cast<URigVMUnitNode>(Root->FindNodeByName(TEXT("Old")));
 		Expect(Errors, Old != nullptr && Old->GetScriptStruct() == FRigUnit_SetBoneTransform::StaticStruct(), TEXT("the extraction changed the original graph"));
 		CheckGraphs(Data, Root->GetName(), Library->GetPathName(), Errors);
+		CheckTypes(Data, Errors);
 		Expect(Errors, HasHardReference(Body, Library->GetPathName()), TEXT("the function owner is not a hard dependency"));
 
 		const TArray<TSharedPtr<FJsonObject>> LibraryGraphs = Objects(LibraryData, TEXT("graphs"));

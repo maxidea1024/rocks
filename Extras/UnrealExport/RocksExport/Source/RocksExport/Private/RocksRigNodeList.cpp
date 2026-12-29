@@ -10,6 +10,7 @@
 #include "RigVMTypeUtils.h"
 #include "RocksJsonWriter.h"
 #include "RocksPropertyDumper.h"
+#include "RocksRigTypeTable.h"
 #include "RocksRigValueWriter.h"
 #include "UObject/StructOnScope.h"
 
@@ -82,7 +83,7 @@ namespace RocksRigNodeListPrivate
 		}
 	}
 
-	static void WriteUnit(const UScriptStruct& Struct, FRocksPropertyDumper& Dumper, FRocksJsonWriter& Writer)
+	static void WriteUnit(const UScriptStruct& Struct, FRocksPropertyDumper& Dumper, FRocksRigValueWriter& Values, FRocksJsonWriter& Writer)
 	{
 		const FStructOnScope Instance(&Struct);
 		const FRigVMStruct* Node = reinterpret_cast<const FRigVMStruct*>(Instance.GetStructMemory());
@@ -102,7 +103,7 @@ namespace RocksRigNodeListPrivate
 			const FStructProperty* StructProperty = CastField<FStructProperty>(Property);
 			const bool bExecute = StructProperty != nullptr && StructProperty->Struct->IsChildOf(FRigVMExecutePin::StaticStruct());
 			BeginPin(Property->GetName(), Direction, Writer);
-			FRocksRigValueWriter::WriteType(RigVMTypeUtils::GetCPPTypeFromProperty(Property), RigVMTypeUtils::GetCPPTypeObjectFromProperty(Property), Writer);
+			Values.WriteType(RigVMTypeUtils::GetCPPTypeFromProperty(Property), RigVMTypeUtils::GetCPPTypeObjectFromProperty(Property), Writer);
 			WriteFlag(TEXT("isExecute"), bExecute, Writer);
 			WriteFlag(TEXT("isConstant"), Property->HasMetaData(FRigVMStruct::ConstantMetaName), Writer);
 			if (!bExecute && Direction != ERigVMPinDirection::Output)
@@ -163,12 +164,11 @@ namespace RocksRigNodeListPrivate
 		return Arguments;
 	}
 
-	static void WriteDispatch(const FRigVMDispatchFactory& Factory, FRocksPropertyDumper& Dumper, FRocksJsonWriter& Writer)
+	static void WriteDispatch(const FRigVMDispatchFactory& Factory, FRocksRigValueWriter& Values, FRocksJsonWriter& Writer)
 	{
 		WriteFlag(TEXT("isDeprecated"), Factory.GetScriptStruct()->HasMetaDataHierarchical(FRigVMStruct::DeprecatedMetaName), Writer);
 		Writer.Key(TEXT("pins"));
 		Writer.BeginArray();
-		FRocksRigValueWriter Values(Dumper);
 		for (const FArgument& Argument : CollectArguments(Factory))
 		{
 			BeginPin(Argument.Name.ToString(), Argument.Direction, Writer);
@@ -180,11 +180,10 @@ namespace RocksRigNodeListPrivate
 			{
 				const FRigVMTemplateArgumentType& Type = Argument.Types[0];
 				const FString CppType = Type.CPPType.ToString();
-				FRocksRigValueWriter::WriteType(CppType, Type.CPPTypeObject, Writer);
-				if (Argument.Direction != ERigVMPinDirection::Output && !Type.IsWildCard())
-				{
-					Values.WriteText(CppType, Type.CPPTypeObject, Factory.GetArgumentDefaultValue(Argument.Name, Argument.SingleType), Writer);
-				}
+				Values.WriteType(CppType, Type.CPPTypeObject, Writer);
+				const bool bTakesValue = Argument.Direction != ERigVMPinDirection::Output && !Type.IsWildCard();
+				const bool bUnreadable = bTakesValue && !Values.WriteText(CppType, Type.CPPTypeObject, Factory.GetArgumentDefaultValue(Argument.Name, Argument.SingleType), Writer);
+				WriteFlag(TEXT("isUnreadable"), bUnreadable, Writer);
 			}
 			else if (Argument.Types.IsEmpty())
 			{
@@ -254,6 +253,8 @@ bool FRocksRigNodeList::Build(TArray<uint8>& OutBytes, FString& OutError)
 
 	Nodes.KeySort(IsUtf8Less);
 	FRocksPropertyDumper Dumper(nullptr);
+	FRocksRigTypeTable Types;
+	FRocksRigValueWriter Values(Dumper, Types);
 	FRocksJsonWriter Writer;
 	Writer.BeginObject();
 	Writer.Key(TEXT("engineVersion"));
@@ -269,20 +270,23 @@ bool FRocksRigNodeList::Build(TArray<uint8>& OutBytes, FString& OutError)
 		Writer.Key(TEXT("kind"));
 		Writer.String(Node.Value != nullptr ? TEXT("Dispatch") : TEXT("Unit"));
 		Writer.Key(TEXT("title"));
-		Writer.String(Struct.GetDisplayNameText().ToString());
+		// 표시 문자열은 편집기의 언어마다 다르므로 원문을 쓴다.
+		Writer.String(Struct.HasMetaData(TEXT("DisplayName")) ? Struct.GetMetaData(TEXT("DisplayName")) : Struct.GetName());
 		if (Node.Value != nullptr)
 		{
-			WriteDispatch(*Node.Value, Dumper, Writer);
+			WriteDispatch(*Node.Value, Values, Writer);
 		}
 		else
 		{
-			WriteUnit(Struct, Dumper, Writer);
+			WriteUnit(Struct, Dumper, Values, Writer);
 		}
 
 		Writer.EndObject();
 	}
 
 	Writer.EndArray();
+	Writer.Key(TEXT("types"));
+	Types.Write(Writer);
 	Writer.EndObject();
 	OutBytes = Writer.Finish();
 	return true;

@@ -15,11 +15,13 @@
 #include "RocksPropertyDumper.h"
 #include "RocksRigGraphWriter.h"
 #include "RocksRigHierarchyWriter.h"
+#include "RocksRigTypeTable.h"
 #include "RocksRigValueWriter.h"
 
 namespace RocksControlRigExtractorPrivate
 {
 	static const TCHAR* const GeneratedClassSuffix = TEXT("_C");
+	static const TCHAR* const NativePrefix = TEXT("/Script/");
 
 	// settings에 쓰는 프로퍼티다. 두 에셋 클래스에 같은 이름으로 있다.
 	static const TCHAR* const SettingNames[] = {
@@ -57,9 +59,9 @@ namespace RocksControlRigExtractorPrivate
 		Writer.EndObject();
 	}
 
-	static void WriteVariables(const IRigVMEditorAssetInterface& Rig, FRocksPropertyDumper& Dumper, FRocksAssetBody& Body, FRocksJsonWriter& Writer)
+	static void WriteVariables(const IRigVMEditorAssetInterface& Rig, FRocksPropertyDumper& Dumper, FRocksRigTypeTable& Types, FRocksAssetBody& Body, FRocksJsonWriter& Writer)
 	{
-		FRocksRigValueWriter Values(Dumper);
+		FRocksRigValueWriter Values(Dumper, Types);
 		Writer.BeginArray();
 		for (const FRigVMGraphVariableDescription& Variable : Rig.GetAssetVariables())
 		{
@@ -138,8 +140,16 @@ namespace RocksControlRigExtractorPrivate
 			Writer.String(RigPath);
 			Writer.EndObject();
 
-			// UE에는 soft 경로지만 이것 없이는 조립 rig를 옮길 수 없다(27.2절).
-			Body.References.Add({RigPath, true});
+			if (RigPath.StartsWith(NativePrefix))
+			{
+				// C++로 짠 rig는 에셋이 아니라 내보낼 것이 없다.
+				Body.Diagnostics.Add({TEXT("NativeRigModule"), RocksExport::SeverityWarning, FString::Printf(TEXT("the module %s uses the native rig %s, which cannot be exported"), *Module.Name.ToString(), *RigPath)});
+			}
+			else
+			{
+				// UE에는 soft 경로지만 이것 없이는 조립 rig를 옮길 수 없다(27.2절).
+				Body.References.Add({RigPath, true});
+			}
 		}
 
 		Writer.Key(TEXT("overrides"));
@@ -203,6 +213,7 @@ bool FRocksControlRigExtractor::Extract(UObject& Asset, FRocksAssetBody& OutBody
 	}
 
 	FRocksPropertyDumper Dumper(&Asset);
+	FRocksRigTypeTable Types;
 	FRocksRigHierarchyWriter Elements(Dumper, OutBody.Diagnostics);
 	FRocksJsonWriter Settings(FRocksJsonWriter::EStyle::Pretty, 1);
 	WriteSettings(Asset, Dumper, Settings);
@@ -215,9 +226,9 @@ bool FRocksControlRigExtractor::Extract(UObject& Asset, FRocksAssetBody& OutBody
 	Data.Key(TEXT("elements"));
 	Elements.Write(*Hierarchy, Data);
 	Data.Key(TEXT("variables"));
-	WriteVariables(*Graphs, Dumper, OutBody, Data);
+	WriteVariables(*Graphs, Dumper, Types, OutBody, Data);
 	Data.Key(TEXT("graphs"));
-	FRocksRigGraphWriter(*Graphs, Asset.GetPathName(), Dumper, OutBody).Write(Data);
+	FRocksRigGraphWriter(*Graphs, Asset.GetPathName(), Dumper, Types, OutBody).Write(Data);
 
 	const FModularRigModel& Model = Rig->GetModularRigModel();
 	Data.Key(TEXT("modules"));
@@ -230,6 +241,10 @@ bool FRocksControlRigExtractor::Extract(UObject& Asset, FRocksAssetBody& OutBody
 	Data.EndArray();
 	Data.Key(TEXT("connections"));
 	WriteConnections(Model.Connections, Data);
+
+	// 변수와 그래프를 쓴 뒤라야 쓴 타입을 모두 안다.
+	Data.Key(TEXT("types"));
+	Types.Write(Data);
 	Data.EndObject();
 	OutBody.Data = Data.FinishFragment();
 	OutBody.References.Append(Dumper.GetReferences());

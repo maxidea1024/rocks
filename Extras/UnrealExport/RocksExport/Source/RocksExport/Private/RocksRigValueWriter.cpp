@@ -6,11 +6,67 @@
 #include "RigVMTypeUtils.h"
 #include "RocksJsonWriter.h"
 #include "RocksPropertyDumper.h"
+#include "RocksRigTypeTable.h"
+#include "UObject/Class.h"
 
 namespace RocksRigValueWriterPrivate
 {
 	static const TCHAR* const ValueKey = TEXT("value");
 	static const TCHAR* const PropertyName = TEXT("Value");
+
+	// 타입 객체 없이 담을 수 있는 타입이다.
+	static bool IsPlainType(const FString& CppType)
+	{
+		static const TCHAR* const PlainTypes[] = {
+			TEXT("bool"),
+			TEXT("uint8"),
+			TEXT("int"),
+			TEXT("int32"),
+			TEXT("uint32"),
+			TEXT("int64"),
+			TEXT("uint64"),
+			TEXT("float"),
+			TEXT("double"),
+			TEXT("FName"),
+			TEXT("FString"),
+			TEXT("FText"),
+		};
+		for (const TCHAR* Plain : PlainTypes)
+		{
+			if (CppType.Equals(Plain, ESearchCase::CaseSensitive))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	// UE의 저장소는 모르는 타입에서 ensure를 내고, 구조의 이름이 글자와 다르면 멈춘다(FRigVMPropertyDescription). 이름이 바뀐 구조를
+	// 쓰는 지역 변수는 옛 이름이 남아 있다. 그래서 담을 수 있는지 먼저 보고 구조의 이름은 지금의 것으로 바꾼다.
+	static bool FindStoredType(const FString& CppType, const UObject* TypeObject, FString& OutType)
+	{
+		if (RigVMTypeUtils::IsArrayType(CppType))
+		{
+			FString Element;
+			if (!FindStoredType(RigVMTypeUtils::BaseTypeFromArrayType(CppType), TypeObject, Element))
+			{
+				return false;
+			}
+
+			OutType = RigVMTypeUtils::ArrayTypeFromBaseType(Element);
+			return true;
+		}
+
+		if (CppType.StartsWith(TEXT("TMap<")) || CppType.StartsWith(TEXT("TSet<")) || (TypeObject == nullptr && !IsPlainType(CppType)))
+		{
+			return false;
+		}
+
+		const UScriptStruct* Struct = Cast<UScriptStruct>(TypeObject);
+		OutType = Struct != nullptr ? RigVMTypeUtils::GetUniqueStructTypeName(Struct) : CppType;
+		return true;
+	}
 
 	// UE가 하위 핀의 글자열을 따옴표로만 감싸므로 이 글자가 들어 있으면 모은 글을 믿을 수 없다.
 	static bool HasUnescapedText(const URigVMPin& Pin)
@@ -33,12 +89,19 @@ namespace RocksRigValueWriterPrivate
 	}
 }
 
-FRocksRigValueWriter::FRocksRigValueWriter(FRocksPropertyDumper& InDumper)
+FRocksRigValueWriter::FRocksRigValueWriter(FRocksPropertyDumper& InDumper, FRocksRigTypeTable& InTypes)
 	: Dumper(InDumper)
+	, Types(InTypes)
 {
 }
 
 void FRocksRigValueWriter::WriteType(const FString& CppType, const UObject* TypeObject, FRocksJsonWriter& Writer)
+{
+	Types.Add(TypeObject);
+	WriteTypeKeys(CppType, TypeObject, Writer);
+}
+
+void FRocksRigValueWriter::WriteTypeKeys(const FString& CppType, const UObject* TypeObject, FRocksJsonWriter& Writer)
 {
 	const bool bArray = RigVMTypeUtils::IsArrayType(CppType);
 	Writer.Key(TEXT("type"));
@@ -63,6 +126,11 @@ bool FRocksRigValueWriter::WriteVariable(const FRigVMGraphVariableDescription& V
 	WriteType(Variable.CPPType, TypeObject, Writer);
 	Writer.Key(TEXT("isPublic"));
 	Writer.Bool(Variable.bPublic);
+
+	// 표시 문자열은 언어마다 다르므로 원문을 쓴다.
+	const FString* Tooltip = FTextInspector::GetSourceString(Variable.Tooltip);
+	Writer.Key(TEXT("tooltip"));
+	Writer.String(Tooltip != nullptr ? *Tooltip : FString());
 	const bool bWritten = WriteText(Variable.CPPType, TypeObject, Variable.DefaultValue, Writer);
 	Writer.EndObject();
 	return bWritten;
@@ -77,7 +145,13 @@ bool FRocksRigValueWriter::WriteValue(const FString& CppType, UObject* TypeObjec
 {
 	using namespace RocksRigValueWriterPrivate;
 
-	const FRigVMPropertyDescription Description(PropertyName, CppType, TypeObject, FString());
+	FString StoredType;
+	if (!FindStoredType(CppType, TypeObject, StoredType))
+	{
+		return false;
+	}
+
+	const FRigVMPropertyDescription Description(PropertyName, StoredType, TypeObject, FString());
 	FRigVMMemoryStorageStruct Storage(ERigVMMemoryType::Literal, {Description});
 	if (Storage.Num() != 1 || (!Text.IsEmpty() && !Storage.SetDataFromString(0, Text)))
 	{

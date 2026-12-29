@@ -53,7 +53,7 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
     { "type": "Control", "name": "hand_l_ctrl", "parents": [],
       "offset": {}, "shape": {}, "value": {}, "minimum": {}, "maximum": {}, "settings": {} }
   ],
-  "variables": [ { "name": "Weight", "type": "double", "typeObject": "", "isArray": false, "isPublic": true, "value": 1 } ],
+  "variables": [ { "name": "Weight", "type": "double", "typeObject": "", "isArray": false, "isPublic": true, "tooltip": "", "value": 1 } ],
   "graphs": [
     { "path": "RigVMModel", "role": "Event",
       "nodes": [
@@ -69,7 +69,12 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
       "overrides": [ { "path": "Settings->Length", "value": 2 } ],
       "bindings": [ { "variable": "Blend", "source": "Spine/Blend" } ] }
   ],
-  "connections": [ { "connector": { "type": "Connector", "name": "Arm/Root" }, "targets": [ { "type": "Bone", "name": "clavicle_l" } ] } ]
+  "connections": [ { "connector": { "type": "Connector", "name": "Arm/Root" }, "targets": [ { "type": "Bone", "name": "clavicle_l" } ] } ],
+  "types": [
+    { "path": "/Script/ControlRig.RigElementKey", "kind": "Struct",
+      "fields": [ { "name": "Type", "type": "ERigElementType", "typeObject": "/Script/ControlRig.ERigElementType", "isArray": false } ] },
+    { "path": "/Script/ControlRig.ERigElementType", "kind": "Enum", "values": [ { "name": "Bone", "value": 1 } ] }
+  ]
 }
 ```
 
@@ -87,13 +92,15 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 
 - 함수의 그래프(`role`이 `Function`)에는 `function`이 있다. `name`, `category`, `keywords`, `description`, `isPublic`, `isPure`, `variables`(지역 변수)다.
 - 그래프의 `path`는 뿌리의 이름에 노드의 이름을 `|`로 이은 것이다(`RigVMFunctionLibrary|Shift`).
+- `types`는 변수와 핀에 나온 구조와 열거형의 표다. 구조의 칸이 다시 구조나 열거형이면 그것도 있다. 경로의 차례다. 값의 덤프에는 칸의 타입과 열거자의 수가 없어, 이것이 없으면 구조를 칸으로 펼치지 못한다(27.4절). 클래스는 없다.
 - `settings`에는 `PreviewSkeletalMesh`, `SourceHierarchyImport`, `SourceCurveImport`, `ShapeLibraries`, `RigModuleSettings`만 적는다. 두 에셋 클래스에 같은 이름으로 있는 것이다.
 
 | 진단 | 수준 | 때 |
 |---|---|---|
 | `RigUpgradeFailed` | 경고 | 그래프를 복제하지 못했거나 낡은 노드 하나를 올리지 못했다. 그 뿌리 그래프를 올리지 않은 채 적는다 |
 | `RigLinkLost` | 경고 | 올리면서 핀이 없어진 연결, 없는 핀에 닿는 연결 |
-| `UnreadableRigValue` | 경고 | 값을 읽지 못했다. `value`가 없다. 모듈의 덮어쓰기는 항목이 빠진다 |
+| `UnreadableRigValue` | 경고 | 값을 읽지 못했다. `value`가 없다. 모듈의 덮어쓰기는 항목이 빠지고, 커넥터의 규칙은 경로만 남는다 |
+| `NativeRigModule` | 경고 | 모듈이 C++로 짠 rig를 쓴다. 에셋이 아니라 내보내지 못한다. 경로는 적는다 |
 | `RigComponentSkipped` | 정보 | 요소에 붙은 rig 컴포넌트는 적지 않는다 |
 
 **낡은 노드를 먼저 올린다**(CTRD64). UE의 낡은 노드 구조는 187개이고, 로드할 때 저절로 바뀌지 않는다. 추출은 그래프를 임시 패키지에 `DuplicateObject`로 복제하고, 새 `URigVMController`에 스키마와 그래프를 준 뒤 `UpgradeNodes(노드들, true, false)`를 부른다.
@@ -118,7 +125,7 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 - 요소의 부모 가중, 오프셋, 모양의 변환, 값은 처음 자세(`Initial`)의 것이다. `Settings.ShapeTransform`은 저장되지 않는 값이라 `GetControlShapeTransform`으로 읽는다. 임시 컨트롤(`bIsTransientControl`)은 뺀다.
 - 순서: 요소는 계층의 차례, 그래프와 노드는 경로와 이름의 차례, 연결은 글자의 차례다. 같은 에셋은 같은 bytes를 낸다.
 
-**노드 목록.** commandlet `-run=RocksExport -RigNodes=<파일>`이 등록된 모든 노드의 종류, 핀, 타입, 방향, 기본값, 낡은 것인지와 올라가면 되는 노드(`upgradesTo`)를 적는다. dispatch의 핀이 받는 타입은 하나면 `type`, 16개까지는 `types`, 더 많으면 `isWildcard`다. 시험 자료 `UnrealRigNodes.json`이 이것이다. 플러그인 `ControlRig`, `RigVM`, `ControlRigSpline`, `FullBodyIK`의 노드만 담는다. 다른 플러그인의 노드(`ControlRigPhysics`, `DeformerGraph` 등)는 옮기지 못한 노드다.
+**노드 목록.** commandlet `-run=RocksExport -RigNodes=<파일>`이 등록된 모든 노드의 종류, 핀, 타입, 방향, 기본값, 낡은 것인지와 올라가면 되는 노드(`upgradesTo`)를 적는다. dispatch의 핀이 받는 타입은 하나면 `type`, 16개까지는 `types`, 더 많으면 `isWildcard`다. 기본값을 읽지 못하면 `isUnreadable`이다. `types`는 에셋의 것과 같은 표다. 시험 자료 `UnrealRigNodes.json`이 이것이다. 플러그인 `ControlRig`, `RigVM`, `ControlRigSpline`, `FullBodyIK`의 노드만 담는다. 다른 플러그인의 노드(`ControlRigPhysics`, `DeformerGraph` 등)는 옮기지 못한 노드다.
 
 ### 27.4 계층과 변수의 변환
 
@@ -132,7 +139,7 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 | `Curve` | `Curve` | |
 | `Socket` | `Socket` | 색과 설명은 메타데이터로 온다 |
 | `Connector` | `connectors`에만 적는다 | 요소의 목록에는 넣지 않는다(ControlRig 18.3절). 27.12절 |
-| `Reference` | 뺀다. 경고 | 월드가 자리를 주는 요소다. 따르던 요소는 전역 자리를 지킨 채 남은 부모를 따른다. 없으면 뿌리다 |
+| `Reference` | 뺀다. 경고 | 월드가 자리를 주는 요소다. 이것만 따르던 요소는 자리를 지킨 채 이것의 부모를 따른다. 없으면 rig의 원점이다. 다른 부모도 있으면 이것만 빼고 가중은 그대로다 |
 | `Physics` | 뺀다. 경고 | 낡은 요소다 |
 
 - 부모의 가중은 양쪽 다 이동, 회전, 크기로 나뉜다. 그대로 옮긴다.
@@ -144,10 +151,10 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 | UE | Rocks `ControlRigControl` |
 |---|---|
 | `AnimationType` | `role` |
-| `ControlType` | `type`. `ScaleFloat`, `Scale`, `Rotator` 등은 같은 것이 있다. `TransformNoScale`과 `EulerTransform`은 `Transform`이고 크기는 제한으로 1에 묶는다 |
+| `ControlType` | `type`. `ScaleFloat`, `Scale`, `Rotator` 등은 같은 것이 있다. `TransformNoScale`과 `EulerTransform`은 `Transform`이다. `TransformNoScale`은 크기를 제한으로 1에 묶는다 |
 | `PrimaryAxis` | `primaryAxis` |
 | `LimitEnabled`, `MinimumValue`, `MaximumValue` | `limits` |
-| `bUsePreferredRotationOrder`, `PreferredRotationOrder` | `rotationOrder`. 쓰지 않으면 `YZX` |
+| `bUsePreferredRotationOrder`, `PreferredRotationOrder` | `rotationOrder`. 쓰지 않으면 `XYZ`다. UE의 값이 `FRotator`이고 그것이 `XYZ`다. 쓰면 값을 그 차례의 각도로 바꾼다. 회전의 제한은 UE에서 언제나 `FRotator`의 성분에 걸리므로, 제한과 다른 차례가 함께 있으면 경고한다 |
 | `bShapeVisible`, `ShapeName`, `ShapeColor`, 모양의 변환 | 같은 뜻. 모르는 모양의 이름도 그대로 적는다 |
 | 오프셋 | 요소의 `transform` |
 | `DisplayName` | 이름과 다르면 메타데이터 `DisplayName`. 채널 노드가 이것으로 찾는다(27.10절) |
