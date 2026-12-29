@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2026-12-30, 개정 67. 상태: **PY1–PY12, PY14a 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a는 voxel을 만드는 빌드, [10장](10-Voxel.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2026-12-30, 개정 68. 상태: **PY1–PY12, PY14a 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a는 voxel을 만드는 빌드, [10장](10-Voxel.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -79,3 +79,4 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 64 | 2026-12-29 | UV 이음매를 지켜 줄임(2.2절, PYD71, `PolyteBuildVersion` 5): 이음매를 넘은 정점의 UV가 조각 밖으로 나가 소매에 다른 조각의 색이 찍히던 것을 고침 |
 | 66 | 2026-12-30 | 시각화의 글자에 변위의 patch와 작은 삼각형 수를 더함(6.5.3절). 목록 용량을 정할 때 쓴다. 65는 다른 브랜치가 쓴다 |
 | 67 | 2026-12-30 | PY14(voxel) 설계: [10장](10-Voxel.ko.md), PYD73–PYD78 |
+| 68 | 2026-12-30 | PY14c: brick의 깊이를 누르고 버리는 규칙, 가림 잡음의 프레임을 싣는 자리와 정수 해시, 휜 brick의 진행 축(10.6절) |

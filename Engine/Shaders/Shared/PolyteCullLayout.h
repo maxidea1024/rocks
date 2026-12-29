@@ -37,7 +37,8 @@ ROCKS_POLYTE_CULL_CONSTANT PolyteViewSizes = 13u;
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewPreviousSizes = 14u;
 // 투영의 M22·M32(xy)와 이전 프레임의 값(zw)이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewProjection = 15u;
-// HZB의 mip 수, 이전 HZB의 mip 수, 그리기 거리를 재는 카메라 수(0이면 재지 않는다)다.
+// HZB의 mip 수, 이전 HZB의 mip 수, 그리기 거리를 재는 카메라 수(0이면 재지 않는다), voxel이 가리는 잡음의
+// 프레임이다.
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewMips = 16u;
 // 그 카메라들의 위치다(현재 카메라에 상대적인 world, xyz).
 ROCKS_POLYTE_CULL_CONSTANT PolyteViewCullCameras = 17u;

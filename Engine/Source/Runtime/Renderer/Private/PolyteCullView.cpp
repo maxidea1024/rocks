@@ -105,7 +105,8 @@ void EncodePolyteCullView(const PolyteCullView& view, const PolyteSettings& sett
                              previous.viewToClip[2][2], previous.viewToClip[3][2]};
     out[layout::PolyteViewMips] = shader::ShaderFloat4{
         static_cast<float>(current.hzbMips), static_cast<float>(previous.hzbMips),
-        static_cast<float>(view.cullCameraCount), 0.0f};
+        static_cast<float>(view.cullCameraCount),
+        static_cast<float>(view.noiseFrame % PolyteNoiseFrames)};
     for (usize index = 0; index < PolyteCullCameraCount; ++index) {
         out[layout::PolyteViewCullCameras + index] = view.cullCameras[index];
     }
