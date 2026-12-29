@@ -72,10 +72,16 @@ bool AssetBrowserView::CheckPreview(const PanelSelfCheckContext& context) noexce
     AssetId asset{};
     view->ClearSelection();
     expect(SelectedPreview(asset) == nullptr, "nothing is previewed without a selection");
+    // 실제로 재생해 보므로 소리(Audio 범주)만 고른다. 진동 효과에도 미리듣기가 있지만 게임패드가
+    // 없으면 재생되지 않는다.
     const AssetBrowserItem* sound = nullptr;
     for (usize at = 0; sound == nullptr && at < model_.ItemCount(); ++at) {
         const AssetBrowserItem& item = model_.ItemAt(at);
-        sound = kinds_->Preview(model_.Type(item.type).id) != nullptr ? &item : nullptr;
+        const AssetBrowserType& type = model_.Type(item.type);
+        if ((type.categories & AssetCategoryBit(AssetCategory::Audio)) != 0 &&
+            kinds_->Preview(type.id) != nullptr) {
+            sound = &item;
+        }
     }
 
     if (sound == nullptr && context.sampleAssets) {
@@ -85,7 +91,7 @@ bool AssetBrowserView::CheckPreview(const PanelSelfCheckContext& context) noexce
 
     if (sound == nullptr) {
         Log::Info(LogAssetBrowser,
-                  "The Asset Browser preview checks are skipped without a previewable asset");
+                  "The Asset Browser preview checks are skipped without a sound asset");
         return passed;
     }
 
