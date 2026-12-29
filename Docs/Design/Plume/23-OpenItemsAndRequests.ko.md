@@ -84,6 +84,8 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO43 | SkeletalMesh 포트 cloth 시뮬레이션 위치 섞기(UE `GetTypedSkinnedVertexPositionWithCloth`) | PU8g4c 시작 때 ClothSimulation API 확인, 없으면 천 세션 요청 | 천 섹션 정점은 skinning 위치 |
 | PUO44 | 가중치 프로필·override(UE `GetSkinWeightBuffer(LOD)`) | Rocks 컴포넌트 가중치 override 기능 | 쿠킹한 기본 가중치 |
 | PUO45 | StaticMesh 포트 속도 dt를 SkeletalMesh 포트(PUD368 (y) — 프레임 dt)와 맞출지 | PU8g4 구현 뒤 StaticMesh 포트 개정 | step dt·`captureTransformsPerFrame`(9.20.5절) |
+| PUO46 | 스크립트 메타 이슈 보이기: 모듈이 스택에 있는 동안 `usageNote`(Info "Module Usage Note" — 펼침 기본값은 편집기 설정, UE `bExpandModuleNotesByDefault`)·`experimental`(Info)·폐기(추천이 있으면 바꾸기 고침) | PU16 스택 편집기 | 9.21.14절 PUD392(칸과 엔진 원본 값은 PU8g4f) |
+| PUO47 | 스크립트 판의 매개변수 정의 구독(UE `ParameterDefinitionsSubscriptions` — 엔진 원본은 CoreParameters)과 스크립트 검증 규칙(UE `ValidationRules` — 엔진 원본은 NoFixedDeltaTime)을 옮기기 | 4.8절 `PlumeParameterLibrary`·18장 검증 규칙 구현 | 생성 도구가 알려진 값만 알림 줄과 함께 받는다(9.21.14절 PUD395) — 그때 엔진 원본을 다시 만든다 |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록
