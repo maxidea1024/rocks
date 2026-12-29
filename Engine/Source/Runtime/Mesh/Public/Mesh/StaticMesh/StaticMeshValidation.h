@@ -22,7 +22,8 @@ inline constexpr uint32 MeshMaxTexCoordStreams = (MeshMaxTexCoords + 1) / 2;
 // 패키지)는 정상이다. data가 빈 LOD(장치 없는 프로파일 쿠킹 — 5.5.2절 3)는 모든 stream이 형식
 // 0·구간 0이어야 하고 UV stream 목록이 비어야 한다. 16비트 index LOD는 정점
 // MeshIndex16MaxVertices개까지, 빈 섹션은 정점 범위 0, 0이다. 섹션의 materialIndex는 보지
-// 않는다(슬롯 범위 밖은 엔진 기본 머티리얼 — UE와 같다).
+// 않는다(슬롯 범위 밖은 엔진 기본 머티리얼 — UE와 같다). 면적 가중 표(areaWeightedSampling)는
+// 없거나 섹션·삼각형 수에 맞는 온전한 표이고, data가 빈 LOD에는 없다(Docs/Design/Plume 9.20.8절).
 //
 // 사용 예(업로드 전):
 //   MeshDiagnostic failure;

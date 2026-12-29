@@ -101,6 +101,8 @@ struct StaticMeshImportSpec {
     AssetId distanceFieldReplacementMesh{};
     bool generateMeshDistanceField = false;
     float distanceFieldSelfShadowBias = 0.0f;
+    // 쿠킹이 면적 가중 표본 표를 만든다(UE bSupportUniformlyDistributedSampling — Plume 9.20.8절).
+    bool supportUniformlyDistributedSampling = false;
     int32 lightMapResolution = StaticMeshDefaultLightMapResolution;
     int32 lightMapCoordinateIndex = 0;
     Vec3d positiveBoundsExtension{};

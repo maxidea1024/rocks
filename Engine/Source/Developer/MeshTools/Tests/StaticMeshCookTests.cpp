@@ -86,7 +86,48 @@ TEST(StaticMeshCook_CookedPackage) {
           lod.colors.vertexFormat == MeshRenderStreamNone && !lod.data.IsEmpty());
     CHECK(mesh->renderData.box.max.x == 100.0 && mesh->renderData.box.max.z == 0.0);
     CHECK(StaticMeshExtendedBounds(*mesh).box.max.z == 10.0);
+    // 면적 가중 표는 플래그가 참일 때만 만든다(StaticMeshCook_AreaSampling).
+    CHECK(!lod.areaWeightedSampling.HasTables());
     CHECK(scene.EditorUntouched());
+}
+
+// 면적 가중 표(Docs/Design/Plume 9.20.8절): 플래그가 참이면 쿠킹 LOD마다 표가 패키지 왕복 뒤에도
+// 남는다(사각형 — 넓이 5000 삼각형 둘이라 확률 1·alias 자신, 섹션 표는 합 10000 하나). 장치 없는
+// 프로파일은 stream이 없어 표도 없다.
+TEST(StaticMeshCook_AreaSampling) {
+    for (const bool device : {true, false}) {
+        CookScene scene(device ? "D3D12" : "");
+        REQUIRE(scene.ready);
+        REQUIRE(scene.Make(4));
+        REQUIRE(scene.Edit([](StaticMesh& value) noexcept {
+            value.supportUniformlyDistributedSampling = true;
+            return true;
+        }));
+        StaticMeshCookProcessor processor;
+        CookOut out(scene.allocator);
+        Loaded loaded;
+        const StaticMesh* mesh = CookAndLoad(scene, processor, out, loaded);
+        REQUIRE(mesh != nullptr);
+        CHECK(mesh->supportUniformlyDistributedSampling);
+        REQUIRE(mesh->renderData.lods.Size() == 1);
+        CHECK(ValidateStaticMeshRenderData(mesh->renderData).IsOk());
+        const StaticMeshAreaSampling& sampling = mesh->renderData.lods[0].areaWeightedSampling;
+        if (!device) {
+            CHECK(!sampling.HasTables() && sampling.sections.probabilities.IsEmpty());
+            continue;
+        }
+
+        REQUIRE(sampling.HasTables() && sampling.sectionTriangles.Size() == 1);
+        const MeshAliasTableData& triangles = sampling.sectionTriangles[0];
+        REQUIRE(triangles.probabilities.Size() == 2 && triangles.aliases.Size() == 2);
+        CHECK(triangles.totalWeight == 10000.0f);
+        CHECK(triangles.probabilities[0] == 1.0f && triangles.probabilities[1] == 1.0f &&
+              triangles.aliases[0] == 0 && triangles.aliases[1] == 1);
+        CHECK(sampling.sections.probabilities.Size() == 1 &&
+              sampling.sections.probabilities[0] == 1.0f && sampling.sections.aliases[0] == 0 &&
+              sampling.sections.totalWeight == 10000.0f);
+        CHECK(scene.EditorUntouched());
+    }
 }
 
 // 라이트맵 설정 제약(Docs/Design/Ignis 14.7.3절): 쿠킹 패키지 값은 render 경로 제약을 거친다.

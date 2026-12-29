@@ -23,7 +23,7 @@ namespace rocks {
 
 // 형식 상수다(7.10절).
 inline constexpr uint32 PlumeVmMagic = 0x4D564C50u; // "PLVM"
-inline constexpr uint32 PlumeVmFormatVersion = 1;
+inline constexpr uint32 PlumeVmFormatVersion = 2;
 inline constexpr uint32 PlumeVmOpTableVersion = 1;
 
 // 상한이다(7.10절). 넘으면 CorruptData(LimitExceeded)다.
@@ -47,9 +47,14 @@ inline constexpr uint8 PlumeVmExternalRequiresSerial = 0x01;
 // 효과가 없는(순수) 함수다(UE 서명에 bRequiresExecPin 없음). 실행은 보지 않고, 컴파일러 속성
 // 다듬기가 순수하지 않은 호출만 시작점으로 삼는다(06.12.11 PU4e2b).
 inline constexpr uint8 PlumeVmExternalPure = 0x02;
+// 행 난수 카운터(PlumeVmExternalContext::NextRandomCounter)를 쓰는 함수다(UE 외부 함수의
+// Context.GetRandCounters —
+// Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절). 하나라도 있으면 실행이
+// 행마다 카운터를 0으로 준비한다.
+inline constexpr uint8 PlumeVmExternalUsesRandomCounter = 0x04;
 // 알려진 외부 함수 flag 전부다(그 밖 bit는 CorruptData).
 inline constexpr uint8 PlumeVmExternalKnownFlags =
-    PlumeVmExternalRequiresSerial | PlumeVmExternalPure;
+    PlumeVmExternalRequiresSerial | PlumeVmExternalPure | PlumeVmExternalUsesRandomCounter;
 
 // 거부 사유다(7.11절 규칙 순서).
 enum class PlumeVmLoadError : uint8 {
@@ -210,6 +215,11 @@ public:
         return requiresSerial_;
     }
 
+    // 행 난수 카운터를 쓰는 외부 함수(PlumeVmExternalUsesRandomCounter)가 있다.
+    bool UsesRandomCounter() const noexcept {
+        return usesRandomCounter_;
+    }
+
 private:
     friend class PlumeVmProgramAccess;
 
@@ -246,6 +256,7 @@ private:
     uint32 inputRowsMask_ = 0;
     uint32 inputFirstRowMask_ = 0;
     bool requiresSerial_ = false;
+    bool usesRandomCounter_ = false;
 };
 
 } // namespace rocks

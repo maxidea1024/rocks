@@ -231,6 +231,104 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::PlumeStaticMeshSectionFilter::allowedMaterialSlots",
+      "id": "90d6317e83164530a63688b58b34a0af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::allowSamplingFromStreamingLods",
+      "id": "c1a2b2b9302a4c07ba9ae8031b83e69a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::captureTransformsPerFrame",
+      "id": "24bd5a9fff8341388cd46dc3601f1b80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::defaultMesh",
+      "id": "0d0f7bb33df247dda91c5062ce334cd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::filteredSockets",
+      "id": "b812327ce59448fbbd42753bddeeec12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::instanceIndex",
+      "id": "90ffb4bf6f8f43bdb3bd235399409c36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::lodIndex",
+      "id": "73b231cb20564cd9b6eca444e0c47a15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::lodIndexUserParameter",
+      "id": "e73d645052a442e5a639205344c58340",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::meshParameterBinding",
+      "id": "7da10bf782b84bfe8c0a3fe5f706e13e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::previewMesh",
+      "id": "e4bb6d8e4ee94429b57f9f5aa9caae27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::sectionFilter",
+      "id": "da38293027374ebcaa9f55cc21a62148",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::sourceActor",
+      "id": "5e0b43701b434350bc042750c4c2b72b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::sourceMode",
+      "id": "709e8b15f1854f3f8299b1c32a256e39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::usePhysicsBodyVelocity",
+      "id": "f03efb4a911e474f82213ecf9aa66cfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::CameraPort",
       "id": "5e66f1c2f2ce4051904f22410fb07f87",
@@ -297,6 +395,27 @@
       "kind": "type",
       "name": "rocks::PlumeSplitScreenType",
       "id": "26d1c18844284f4f9bfb38393557b82f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeStaticMeshSectionFilter",
+      "id": "b3a1a8100a6b4335b95b3da836fbdca2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeStaticMeshSourceMode",
+      "id": "9dfa1fd7a7554f1389f23d9c1ed3f969",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshPort",
+      "id": "88e6e05f67e1489f9694572d6d203204",
       "aliases": [],
       "retired": false
     }

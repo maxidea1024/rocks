@@ -159,7 +159,7 @@ constexpr ExchangeSettingRow StaticMeshRows[] = {
     Row("EditorCameraPosition", Kind::Ignore),
     Row("bCustomizedCollision", Kind::Ignore),
     Row("ExtendedBounds", Kind::Ignore),
-    // 27–47: 32·33·36번을 빼고 Rocks 필드가 없다(UE 기본값 — UStaticMesh·UStreamableRenderAsset
+    // 27–47: 32·33·35·36번을 빼고 Rocks 필드가 없다(UE 기본값 — UStaticMesh·UStreamableRenderAsset
     // 생성자).
     UnsupportedRow("LODStreaming", R"("Default")"),
     UnsupportedRow("MinQualityLevelLOD", R"({"Default": 0, "PerQuality": []})"),
@@ -170,7 +170,8 @@ constexpr ExchangeSettingRow StaticMeshRows[] = {
     Row("DistanceFieldSelfShadowBias"),
     Row("bGenerateMeshDistanceField"),
     UnsupportedRow("bHasNavigationData", "true"),
-    UnsupportedRow("bSupportUniformlyDistributedSampling", "false"),
+    // 35: 명세로 옮김(Docs/Design/Plume 9.20.8절 — 면적 가중 표본 표).
+    Row("bSupportUniformlyDistributedSampling"),
     // 36: 명세로 옮김(19.6절 2번).
     Row("bSupportPhysicalMaterialMasks"),
     UnsupportedRow("bUseLegacyTangentScaling", "false"),

@@ -13,6 +13,7 @@
 #include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <Mesh/StaticMesh/StaticMeshLightmapRestrictions.h>
 #include <MeshTools/CookedShapeFormatKey.h>
+#include <MeshTools/StaticMeshAreaSamplingBuild.h>
 #include <MeshTools/StaticMeshLightmapRules.h>
 #include <MeshTools/StaticMeshLodAdjustment.h>
 #include <MeshTools/StaticMeshLodGroup.h>
@@ -1291,6 +1292,8 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     // 6. renderData·플랫폼 값을 채우고 쓰고, 성공·실패 모두 되돌린다.
     CookChainedBulkSource bulk(allocator, context.bulkSource);
     Result<void> filled = Result<void>::Success();
+    // 채우기 실패의 진단 이름이다(메시 내용 탓이면 InvalidMeshData, 그 밖은 None).
+    AssetDiagnosticCode fillCode = AssetDiagnosticCode::None;
     {
         auto borrowed = registry.ResolveForWrite<StaticMesh>(access, asset.Value());
         if (!borrowed) {
@@ -1356,7 +1359,25 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
             // 굽기도 SelectLodInputs의 순서로 번호를 매긴다(BuildStaticMeshBakeLods).
             lod.lightmapLod = sharesLighting ? 0 : static_cast<uint32>(index);
             if (device) {
-                auto added = bulk.Add(fallback ? polyte.fallbackBytes.View() : source.bytes.View());
+                const Span<const uint8> bytes =
+                    fallback ? polyte.fallbackBytes.View() : source.bytes.View();
+                // 면적 가중 표는 그리는 LOD의 byte로 만든다(Docs/Design/Plume 9.20.8절 — 캐시
+                // 적중도 같은 byte라 너겟 형식은 그대로다. 장치 없는 프로파일은 stream이 없어 표도
+                // 없다).
+                if (mesh.supportUniformlyDistributedSampling) {
+                    filled = BuildStaticMeshAreaSampling(lod, bytes, allocator,
+                                                         lod.areaWeightedSampling);
+                    if (!filled) {
+                        // 넓이가 float 범위를 넘는 위치는 메시 내용 탓이다.
+                        if (filled.Error() == ErrorCode::InvalidArgument) {
+                            fillCode = AssetDiagnosticCode::InvalidMeshData;
+                        }
+
+                        break;
+                    }
+                }
+
+                auto added = bulk.Add(bytes);
                 if (!added) {
                     filled = Result<void>::Failure(added.Error());
                     break;
@@ -1432,7 +1453,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
         write.bulkSource = &bulk;
         written = WriteCookedPackage(write, StaticMeshStreamingBulkAlignment);
     } else {
-        written = CookFail(context, AssetDiagnosticCode::None, filled.Error());
+        written = CookFail(context, fillCode, filled.Error());
     }
 
     Result<void> restored = Restore(registry, access, asset.Value(), saved);

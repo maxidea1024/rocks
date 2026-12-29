@@ -120,6 +120,10 @@ constexpr PlumeStructMember SpawnInfoMembers[] = {{"Count", PlumeTypes::Int},
 constexpr PlumeStructMember RandInfoMembers[] = {
     {"Seed1", PlumeTypes::Int}, {"Seed2", PlumeTypes::Int}, {"Seed3", PlumeTypes::Int}};
 
+// UE FMeshTriCoordinate 속성 이름·차례 그대로다(09.20.8절 — 메시 포트가 쓰는 삼각형 좌표).
+constexpr PlumeStructMember MeshTriCoordinateMembers[] = {{"Tri", PlumeTypes::Int},
+                                                          {"BaryCoord", PlumeTypes::Vec3}};
+
 // 컴파일 상수 enum이다(UE 열거 이름·값 그대로 — 06.12.11절 컴파일 상수).
 constexpr PlumeEnumValue SimTargetValues[] = {
     {"CPUSim", static_cast<int32>(PlumeSimTarget::Cpu)},
@@ -200,7 +204,8 @@ bool IsPlumeEngineTypeName(StringView name) noexcept {
 
     return EqualsIgnoringAsciiCase(PlumeEmitterIdTypeName, name) ||
            EqualsIgnoringAsciiCase(PlumeSpawnInfoTypeName, name) ||
-           EqualsIgnoringAsciiCase(PlumeRandInfoTypeName, name);
+           EqualsIgnoringAsciiCase(PlumeRandInfoTypeName, name) ||
+           EqualsIgnoringAsciiCase(PlumeMeshTriCoordinateTypeName, name);
 }
 
 } // namespace detail
@@ -251,6 +256,13 @@ Result<void> RegisterPlumeEngineTypes() noexcept {
 
     if (auto id = PlumeTypeRegistry::RegisterStruct(PlumeRandInfoTypeName,
                                                     Span<const PlumeStructMember>(RandInfoMembers));
+        !id) {
+        return Result<void>::Failure(id.Error());
+    }
+
+    if (auto id = PlumeTypeRegistry::RegisterStruct(
+            PlumeMeshTriCoordinateTypeName,
+            Span<const PlumeStructMember>(MeshTriCoordinateMembers));
         !id) {
         return Result<void>::Failure(id.Error());
     }

@@ -37,6 +37,7 @@ import uasset_reader  # noqa: E402
 
 FLOAT = "/Script/Niagara.NiagaraFloat"
 SPAWN_INFO = "/Script/Niagara.NiagaraSpawnInfo"
+MESH_TRI_COORDINATE = "/Script/Niagara.MeshTriCoordinate"
 BOOL = "/Script/Niagara.NiagaraBool"
 INT = "/Script/Niagara.NiagaraInt32"
 VEC3 = "/Script/CoreUObject.Vector3f"
@@ -349,11 +350,11 @@ def test_int_default():
                 "abc", ".5", "-", "\u0660", "2147483648", "-2147483649")))
 
 
-def usage_selector(info_default=""):
-    props = {"OutputVars": [{"name": "Info", "type": type_ref(SPAWN_INFO)}]}
-    pins = [pin("Info if Particle", "in", SPAWN_INFO, "Struct", default=info_default),
-            pin("Info if Emitter", "in", SPAWN_INFO, "Struct"), pin("Info if System", "in", SPAWN_INFO, "Struct"),
-            pin("Info", "out", SPAWN_INFO, "Struct")]
+def usage_selector(info_default="", ref=SPAWN_INFO):
+    props = {"OutputVars": [{"name": "Info", "type": type_ref(ref)}]}
+    pins = [pin("Info if Particle", "in", ref, "Struct", default=info_default),
+            pin("Info if Emitter", "in", ref, "Struct"), pin("Info if System", "in", ref, "Struct"),
+            pin("Info", "out", ref, "Struct")]
     return node("NiagaraNodeUsageSelector", "Usage", pins, props)
 
 
@@ -369,6 +370,18 @@ def test_usage_selector_struct():
             and set(defaults) == {"Info if Particle", "Info if Emitter", "Info if System"}
             and all(item["value"]["value"] == zero for item in defaults.values())
             and raises([usage_selector("(Count=1)")], "struct default '(Count=1)' for PlumeSpawnInfo"))
+
+
+def test_mesh_tri_coordinate_struct():
+    # UE FMeshTriCoordinate는 PlumeMeshTriCoordinate(Tri int·BaryCoord vec3 — 16 byte)로 옮기고, 빈 기본값은
+    # 0이다(UE C++ 생성자의 Tri −1은 옮기지 않는다 — 09.20.8 PU8g3a). 기본값 글은 ConvertError다.
+    selector = find(run([usage_selector(ref=MESH_TRI_COORDINATE)]), "Usage")
+    zero = base64.b64encode(b"\0" * 16).decode("ascii")
+    return (selector["properties"]["value"]["outputs"] == [
+                {"name": "Info", "type": "PlumeMeshTriCoordinate", "isStatic": False}]
+            and all(item["value"]["value"] == zero for item in selector["inputDefaults"].values())
+            and raises([usage_selector("(Tri=-1)", MESH_TRI_COORDINATE)],
+                       "struct default '(Tri=-1)' for PlumeMeshTriCoordinate"))
 
 
 MANAGEMENT = "/Script/Niagara.ENiagaraExecutionStateManagement"
@@ -1235,7 +1248,7 @@ def test_debug_draw_golden_header():
 
 TESTS = [test_camera_port_mapping, test_split_screen_enum, test_debug_draw_port_mapping, test_debug_draw_specifiers, test_export_port_mapping, test_port_call_map_pins, test_output_tag, test_output_tag_map_pins, test_op_static, test_select_selector, test_empty_binding,
          test_op_enum_numeric_input, test_static_switch_exposed_selector, test_text_dev_notes, test_int_default,
-         test_usage_selector_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
+         test_usage_selector_struct, test_mesh_tri_coordinate_struct, test_enum_value_redirect, test_function_output_pins, test_duplicate_call_names,
          test_nested_module_alias, test_rich_curve_key_read, test_curve_omitted_defaults, test_curve_written_fields,
          test_curve_value_rules, test_curve_class_mapping, test_curve_port_call_types, test_curve_same_name_inputs,
          test_curve_rejected_subobjects, test_ue_luts_header, test_ue_luts_full_list, test_data_port_mapping,

@@ -356,6 +356,10 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EnginePlume/Private/DebugDrawPortRuntime.h",
         "Engine/Source/Runtime/EnginePlume/Private/EnginePlumeVariables.h",
         "Engine/Source/Runtime/EnginePlume/Private/PlumeDebugLineSource.h",
+        // 시험이 StaticMesh 실행 객체·채우기 함수·포트 난수를 직접 부른다(Plume PU8g3b — 9.20.10절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/PlumePortRandom.h",
+        "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortMeshFill.h",
+        "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",
