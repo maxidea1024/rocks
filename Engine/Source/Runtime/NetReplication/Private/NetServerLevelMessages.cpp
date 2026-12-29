@@ -501,7 +501,7 @@ bool NetServerLevels::SendPiece(uint32 connection, Peer& peer, Entry& entry, uin
     // 보낸 뒤에는 실패할 수 없다. 잡지 못하면 아직 약속한 것이 없으므로 다음 패스에 다시 한다.
     NetServerReplication::Connection& target = *owner_->ConnectionOf(connection);
     for (const Member& member : level.members) {
-        if (first == 0 && NetServerReplication::TryTakeRecord(target, member.index) == nullptr) {
+        if (first == 0 && owner_->TryTakeRecord(target, member.index) == nullptr) {
             return false;
         }
     }
@@ -577,7 +577,7 @@ bool NetServerLevels::SendLates(uint32 connection, Peer& peer, Entry& entry,
         }
 
         const bool alive = late.end == NetMemberEnd::None;
-        if (alive && NetServerReplication::TryTakeRecord(target, late.index) == nullptr) {
+        if (alive && owner_->TryTakeRecord(target, late.index) == nullptr) {
             return false;
         }
 

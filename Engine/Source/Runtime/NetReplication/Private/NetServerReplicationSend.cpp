@@ -513,7 +513,7 @@ void NetServerReplication::WriteStructure(const Slot& slot, NetBitWriter& writer
     for (uint32 part = base; part < partCount; ++part) {
         writer.WriteBits(slot.parts[part].serial, NetPartSerialBits);
         writer.WriteBounded(slot.parts[part].schema, table_->Count() - 1);
-        const TypeId type = slot.parts[part].type;
+        const TypeId type = OwnTypeOf(slot, slot.parts[part].object);
         writer.WriteBool(type != TypeId{});
         if (type != TypeId{}) {
             writer.WriteBits(type.high, NetMaxFieldBits);
@@ -589,7 +589,7 @@ void NetServerReplication::CommitRecord(Connection& connection, uint32 index, us
     SetPending(connection, index, isLeft);
     if (isLeft) {
         // 남은 것은 이제부터 기다린다. 두면 패스마다 실리면서 점수만 오른다.
-        connection.pages.Find(index)->waitingSince[index % NetPageSlots] =
+        connection.pages.Find(index)->waitingSince[index % NetRecordPageSlots] =
             static_cast<uint16>(revision_);
     }
 

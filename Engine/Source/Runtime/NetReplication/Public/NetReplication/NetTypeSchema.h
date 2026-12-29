@@ -71,8 +71,9 @@ public:
             bool numberedObjects = false) noexcept;
 
     // TryMake가 쓴다.
-    NetTypeSchema(TypeLease type, UniquePtr<NetSchema> schema, Array<NetRpcSchema> rpcs,
-                  Array<TypeLease> argumentTypes) noexcept;
+    ROCKS_NETREPLICATION_API NetTypeSchema(TypeLease type, UniquePtr<NetSchema> schema,
+                                           Array<NetRpcSchema> rpcs,
+                                           Array<TypeLease> argumentTypes) noexcept;
     NetTypeSchema(const NetTypeSchema&) = delete;
     NetTypeSchema& operator=(const NetTypeSchema&) = delete;
 

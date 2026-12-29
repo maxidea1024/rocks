@@ -151,7 +151,8 @@ void NetServerReplication::DescribePart(const Slot& slot, usize number,
     const NetObjectPart& part = slot.parts[number];
     const NetSchema& schema = table_->At(part.schema)->Schema();
     out.AppendFormat("  part {} ", number);
-    AppendPartName(out, registry_->Types(), schema.Name(), part.serial, part.type);
+    AppendPartName(out, registry_->Types(), schema.Name(), part.serial,
+                   OwnTypeOf(slot, part.object));
     if (slot.state == SlotState::Live && part.object.IsNull()) {
         out.Append(": removed\n");
         return;
@@ -250,7 +251,7 @@ void NetServerReplication::AppendObjectName(StringBuilderBase& out, uint32 index
     if (!slot.parts.IsEmpty()) {
         const NetObjectPart& root = slot.parts[0];
         AppendPartName(out.Append(" "), registry_->Types(),
-                       table_->At(root.schema)->Schema().Name(), 0, root.type);
+                       table_->At(root.schema)->Schema().Name(), 0, TypeId{});
     }
 
     if (!options.label.IsEmpty()) {
@@ -397,7 +398,7 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
             AppendStatePart(
                 out, NetStatePart{.number = number,
                                   .serial = part.serial,
-                                  .type = part.type,
+                                  .type = OwnTypeOf(slot, part.object),
                                   .schema = &schema,
                                   .state = store_.State(ref),
                                   .fields = VisibleFields(connection, slot, part, schema, true),

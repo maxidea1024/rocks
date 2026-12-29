@@ -11,21 +11,35 @@
 
 namespace rocks::net {
 
+namespace {
+
+// nodeOf_를 늘리는 단위다.
+constexpr usize NodeOfGrowth = 1024;
+
+} // namespace
+
 NetOwnerTree::NetOwnerTree(World& world, NetServerReplication& replication,
                            NetPlacementWriter* placements) noexcept
     : world_(world), replication_(replication), placements_(placements), nodes_(NetAllocator()),
-      index_(NetAllocator()), unsettled_(NetAllocator()), pass_(NetAllocator()) {
+      nodeOf_(NetAllocator()), unsettled_(NetAllocator()), pass_(NetAllocator()) {
 }
 
 uint32 NetOwnerTree::Find(ObjectHandle actor) const noexcept {
-    const uint32* found = index_.Find(actor);
-    return found != nullptr ? *found : 0;
+    const uint32 index = actor.slot < nodeOf_.Size() ? nodeOf_[actor.slot] : 0;
+    return index != 0 && nodes_[index].actor == actor ? index : 0;
 }
 
 Result<uint32> NetOwnerTree::TryFindOrAdd(ObjectHandle actor) noexcept {
     using Added = Result<uint32>;
     if (const uint32 known = Find(actor); known != 0) {
         return Added::Success(known);
+    }
+
+    if (actor.slot >= nodeOf_.Size()) {
+        if (auto grown = nodeOf_.TryResize((actor.slot / NodeOfGrowth + 1) * NodeOfGrowth);
+            !grown) {
+            return Added::Failure(grown.Error());
+        }
     }
 
     if (firstFree_ == 0) {
@@ -48,11 +62,21 @@ Result<uint32> NetOwnerTree::TryFindOrAdd(ObjectHandle actor) noexcept {
         firstFree_ = static_cast<uint32>(nodes_.Size() - 1);
     }
 
-    const uint32 index = firstFree_;
-    if (auto inserted = index_.Insert(actor, index); !inserted) {
-        return Added::Failure(inserted.Error());
+    // 시작하지 않고 없어진 Actor는 알림이 없어 마디가 Recheck까지 남는다. 여기서 치우면 그 자식의
+    // 소유자를 다시 읽다가 이 함수로 돌아온다. 새것이 칸을 갖게만 하고 치우는 것은 Recheck에
+    // 맡긴다. 이제 handle로는 찾지 못하므로 들고 있던 것은 비운다.
+    if (const uint32 lost = nodeOf_[actor.slot]; lost != 0) {
+        nodes_[lost].object = NetObjectId{};
+        SetUnsettled(lost, true);
+        if (nodes_[lost].connection != 0) {
+            nodes_[lost].connection = 0;
+            Refresh(lost);
+        }
     }
 
+    const uint32 index = firstFree_;
+    nodeOf_[actor.slot] = index;
+    ++count_;
     firstFree_ = nodes_[index].next;
     nodes_[index] = Node{};
     nodes_[index].actor = actor;
@@ -178,7 +202,11 @@ void NetOwnerTree::Release(uint32 index) noexcept {
         const uint32 parent = node.parent;
         Link(index, 0);
         SetUnsettled(index, false);
-        (void)index_.Erase(node.actor);
+        if (nodeOf_[node.actor.slot] == index) {
+            nodeOf_[node.actor.slot] = 0;
+        }
+
+        --count_;
         node = Node{};
         node.next = firstFree_;
         firstFree_ = index;

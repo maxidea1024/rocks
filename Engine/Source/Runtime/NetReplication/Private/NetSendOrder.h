@@ -46,21 +46,31 @@ inline double ScoreOf(const NetSendSettings& settings, const NetSendScore& of) n
     return ScoreOf(settings, of, WeightOf(settings, of));
 }
 
-// 보낼 객체를 점수가 큰 것부터 준다. 같은 점수면 번호를 순번만큼 돌린 차례다. 할당은 TryCover만
+// 보낼 객체를 점수가 큰 것부터 준다. 같은 점수면 번호를 순번만큼 돌린 차례다. 할당은 TryReserve만
 // 한다.
+//
+// 사용 예:
+//   ROCKS_TRY(queue.TryReserve(knownCount));
+//   queue.Start(slotCount);
+//   queue.Add(object, score, revision); // 객체마다
+//   queue.Build();
+//   while (!queue.IsEmpty()) { Write(queue.Pop()); }
 class ROCKS_NETREPLICATION_API NetSendQueue {
 public:
     NetSendQueue() noexcept;
 
-    // 객체 count개까지 담을 수 있게 한다. 오류: OutOfMemory.
-    Result<void> TryCover(uint32 count) noexcept;
+    // 객체 count개까지 한꺼번에 담을 수 있게 한다. 줄이지 않는다. 오류: OutOfMemory.
+    Result<void> TryReserve(usize count) noexcept;
 
-    void Clear() noexcept {
+    // 비운다. slotCount는 객체 번호의 수이고(담는 수가 아니다), 같은 점수의 차례가 이것으로
+    // 돌아간다.
+    void Start(uint32 slotCount) noexcept {
         entries_.Clear();
         setAside_.Clear();
+        count_ = slotCount;
     }
 
-    // Build 앞에 하나씩 넣는다. 한 객체는 한 번만 넣는다.
+    // Build 앞에 하나씩 넣는다. 한 객체는 한 번만 넣는다. TryReserve한 수를 넘으면 Fatal이다.
     void Add(uint32 index, double score, uint32 revision) noexcept;
     void Build() noexcept;
 
@@ -96,7 +106,7 @@ private:
     Array<Entry> entries_;
     Array<Entry> setAside_;
     Entry last_{};
-    uint32 count_ = 0;
+    uint32 count_ = 0; // Start가 받은 것
 };
 
 } // namespace rocks::net

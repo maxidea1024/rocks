@@ -723,10 +723,19 @@ void NetServerHost::Replicate() noexcept {
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
         if (player != nullptr && replication_->Replication().HasFailed(entry.link)) {
             if (player->Connection().State() == NetConnectionState::Open) {
-                Log::Error(LogNetGame,
-                           "Player {Player} is removed: there was no memory to track an object "
-                           "it receives",
-                           player->Id());
+                if (replication_->Replication().IsTableFull(entry.link)) {
+                    Log::Error(LogNetGame,
+                               "Player {Player} is removed: it receives more objects than one "
+                               "connection can track. Lower net.repl.max_objects or how far "
+                               "objects are visible",
+                               player->Id());
+                } else {
+                    Log::Error(LogNetGame,
+                               "Player {Player} is removed: there was no memory to track an "
+                               "object it receives",
+                               player->Id());
+                }
+
                 player->Connection().Close(NetCloseReason::InternalError);
             }
         } else if (player != nullptr) {

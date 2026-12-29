@@ -122,8 +122,14 @@ public:
                                                    uint32 revision) noexcept;
 
     // 다시 양자화할 필드다. 필드가 없는 schema의 객체도 dirty일 수 있다(생성을 알려야 한다).
-    const NetFieldMask& DirtyFields(NetStateRef ref) const noexcept {
-        return HeadOf(ref).dirtyFields[ref.cell % ChunkObjects];
+    NetFieldMask DirtyFields(NetStateRef ref) const noexcept {
+        NetFieldMask fields;
+        const Span<const uint64> words = DirtyWordsOf(ref);
+        for (usize word = 0; word < words.Size(); ++word) {
+            fields.words[word] = words[word];
+        }
+
+        return fields;
     }
 
     bool IsDirty(NetStateRef ref) const noexcept {
@@ -168,11 +174,11 @@ public:
     }
 
 private:
-    // chunk의 앞부분이다. 뒤에 필드 순번(객체마다 필드 수만큼)과 상태가 이어진다.
+    // chunk의 앞부분이다. 뒤에 객체마다의 dirty 필드(필드 64개마다 word 하나), 필드 순번, 상태가
+    // 차례로 이어진다.
     struct ChunkHead {
         uint64 used = 0;
         uint64 dirty = 0;
-        NetFieldMask dirtyFields[ChunkObjects]{};
         uint32 revisions[ChunkObjects]{};
         uint32 creations[ChunkObjects]{};
         ObjectHandle objects[ChunkObjects]{};
@@ -186,9 +192,11 @@ private:
         Array<uint8*> chunks;
         uint32 live = 0;
         uint32 fieldCount = 0;
+        uint32 dirtyWords = 0;
         // 이 번호 앞의 chunk는 모두 찼다.
         uint32 firstOpen = 0;
         usize stateSize = 0;
+        usize revisionOffset = 0;
         usize stateOffset = 0;
         usize chunkBytes = 0;
     };
@@ -208,10 +216,18 @@ private:
         return *reinterpret_cast<ChunkHead*>(PoolOf(ref).chunks[ref.cell / ChunkObjects]);
     }
 
+    Span<uint64> DirtyWordsOf(NetStateRef ref) const noexcept {
+        const Pool& pool = PoolOf(ref);
+        auto* first =
+            reinterpret_cast<uint64*>(pool.chunks[ref.cell / ChunkObjects] + sizeof(ChunkHead));
+        return Span<uint64>(first + usize{ref.cell % ChunkObjects} * pool.dirtyWords,
+                            pool.dirtyWords);
+    }
+
     Span<uint32> RevisionsOf(NetStateRef ref) const noexcept {
         const Pool& pool = PoolOf(ref);
         auto* first =
-            reinterpret_cast<uint32*>(pool.chunks[ref.cell / ChunkObjects] + sizeof(ChunkHead));
+            reinterpret_cast<uint32*>(pool.chunks[ref.cell / ChunkObjects] + pool.revisionOffset);
         return Span<uint32>(first + usize{ref.cell % ChunkObjects} * pool.fieldCount,
                             pool.fieldCount);
     }

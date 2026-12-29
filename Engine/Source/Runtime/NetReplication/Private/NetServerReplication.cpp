@@ -126,15 +126,12 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         return copied;
     }
 
-    // 자리 0은 null이다. RefreshChanged는 객체가 없어도 slots_의 자리만큼 본다.
-    if (slots_.IsEmpty()) {
-        if (auto grown = changedObjects_.TryResize(1); !grown) {
-            return grown;
-        }
+    if (auto covered = TryCoverSlots(1, desc.maxObjects); !covered) {
+        return covered;
+    }
 
-        if (auto pushed = slots_.TryPushBack(Slot(NetAllocator())); !pushed) {
-            return pushed;
-        }
+    if (slots_.IsEmpty()) {
+        (void)slots_.TryPushBack(Slot(NetAllocator())); // 자리 0은 null이다
     }
 
     if (auto ready = rpcMeter_.TryInitialize(*table_); !ready) {
@@ -181,18 +178,28 @@ NetServerReplication::Record& NetServerReplication::RecordOf(Connection& connect
         platform::Fatal("A replication record was changed before its slot was taken");
     }
 
-    return page->records[index % NetPageSlots];
+    return page->records[index % NetRecordPageSlots];
 }
 
 NetServerReplication::Record* NetServerReplication::TryTakeRecord(Connection& connection,
                                                                   uint32 index) noexcept {
-    Page* page = connection.pages.TryTake(index);
+    Page* page = connection.pages.Find(index);
     if (page == nullptr) {
+        // 보낼 순서도 이 연결이 아는 만큼 커져야 한다. 레코드보다 먼저 잡는다.
+        page = queue_->TryReserve(connection.pages.SlotsAfterTake())
+                   ? connection.pages.TryTake(index)
+                   : nullptr;
+    }
+
+    if (page == nullptr) {
+        // 한계면 다시 해도 같다. 메모리면 부른 쪽이 다시 할 수도 있다.
+        connection.isTableFull = connection.isTableFull || connection.pages.IsFull();
+        connection.hasFailed = connection.hasFailed || connection.isTableFull;
         return nullptr;
     }
 
     connection.pages.NoteIdle(index); // 이번에 쓰지 않을 수도 있다
-    return &page->records[index % NetPageSlots];
+    return &page->records[index % NetRecordPageSlots];
 }
 
 void NetServerReplication::SetState(Connection& connection, uint32 index,
@@ -206,7 +213,7 @@ void NetServerReplication::SetState(Connection& connection, uint32 index,
 const NetServerReplication::Record* NetServerReplication::FindRecord(const Connection& connection,
                                                                      uint32 index) noexcept {
     return connection.pages.Covers(index)
-               ? &connection.pages.Read(index).records[index % NetPageSlots]
+               ? &connection.pages.Read(index).records[index % NetRecordPageSlots]
                : nullptr;
 }
 
@@ -249,7 +256,7 @@ bool NetServerReplication::ArePagesRight(uint32 connection) const noexcept {
 
     target->pages.VisitPages([&](const Page& page, uint32 first) noexcept {
         isRight = isRight && (!IsPageIdle(page) || target->pages.IsNoted(first));
-        for (uint32 at = 0; at < NetPageSlots; ++at) {
+        for (uint32 at = 0; at < NetRecordPageSlots; ++at) {
             // 다시 쓰는 page와 새 page가 같아야 한다.
             const Record& record = page.records[at];
             isRight = isRight && (record.state != NetRecordState::None || record.outstanding != 0 ||
@@ -264,43 +271,53 @@ bool NetServerReplication::HasFailed(uint32 connection) const noexcept {
     return target != nullptr && (target->hasFailed || interest_.HasFailed(connection));
 }
 
+bool NetServerReplication::IsTableFull(uint32 connection) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    return target != nullptr && (target->isTableFull || interest_.IsTableFull(connection));
+}
+
 void NetServerReplication::SetKeepsPages(bool isKept) noexcept {
     keepsPages_ = isKept;
+}
+
+void NetServerReplication::LimitPages(uint32 chunks) noexcept {
+    pageChunks_ = chunks;
+    interest_.LimitPages(chunks);
+    for (const UniquePtr<Connection>& connection : connections_) {
+        if (connection) {
+            connection->pages.LimitChunks(chunks);
+        }
+    }
 }
 
 // 자리 slotCount개를 물을 수 있게 한다. 레코드의 자리는 객체를 들일 때 잡는다.
 Result<void> NetServerReplication::TryCover(Connection& connection, uint32 slotCount) noexcept {
     const usize words = (slotCount + WordBits - 1) / WordBits;
     for (PendingObjects& pending : connection.pending) {
-        while (pending.bits.Size() < words) {
-            if (auto pushed = pending.bits.TryPushBack(0); !pushed) {
-                return pushed;
-            }
-        }
-    }
-
-    if (connection.allowed.Size() < words) {
-        if (auto grown = connection.allowed.TryResize(words); !grown) {
+        if (auto grown = NetTryGrowTo(pending.bits, words); !grown) {
             return grown;
         }
     }
 
-    if (connection.known.Size() < words) {
-        if (auto grown = connection.known.TryResize(words); !grown) {
+    for (Array<uint64>* bits : {&connection.allowed, &connection.known}) {
+        if (auto grown = NetTryGrowTo(*bits, words); !grown) {
             return grown;
         }
     }
 
-    if (connection.streams.Size() < slotCount) {
-        if (auto grown = connection.streams.TryResize(slotCount); !grown) {
-            return grown;
-        }
+    if (auto grown = NetTryGrowTo(connection.streams, slotCount); !grown) {
+        return grown;
     }
 
     return connection.pages.TryCover(slotCount);
 }
 
-Result<void> NetServerReplication::TryCoverSlots(uint32 slotCount) noexcept {
+Result<void> NetServerReplication::TryCoverSlots(uint32 needed, uint32 limit) noexcept {
+    if (needed <= coveredSlots_) {
+        return Result<void>::Success();
+    }
+
+    const uint32 slotCount = NetGrownCapacity(coveredSlots_, needed, limit);
     // 어느 연결이든 slots_의 자리를 모두 담고 있어야 한다. 그래서 자리를 늘리기 전에 잡는다.
     for (const UniquePtr<Connection>& connection : connections_) {
         if (connection) {
@@ -314,32 +331,25 @@ Result<void> NetServerReplication::TryCoverSlots(uint32 slotCount) noexcept {
         return covered;
     }
 
-    if (auto covered = queue_->TryCover(slotCount); !covered) {
-        return covered;
-    }
-
-    const usize words = (slotCount + WordBits - 1) / WordBits;
-    if (customs_.Size() < words) {
-        if (auto grown = customs_.TryResize(words); !grown) {
+    for (Array<uint64>* bits : {&customs_, &changedObjects_}) {
+        if (auto grown = NetTryGrowTo(*bits, (slotCount + WordBits - 1) / WordBits); !grown) {
             return grown;
         }
     }
 
-    if (changedObjects_.Size() < words) {
-        if (auto grown = changedObjects_.TryResize(words); !grown) {
-            return grown;
+    for (Array<uint32>* list : {&touched_, &switching_}) {
+        if (auto reserved = list->TryReserve(slotCount); !reserved) {
+            return reserved;
         }
     }
 
-    if (auto grown = touched_.TryEnsureCapacity(slotCount); !grown) {
-        return grown;
+    if (auto reserved = slots_.TryReserve(slotCount); !reserved) {
+        return reserved;
     }
 
-    if (auto grown = switching_.TryEnsureCapacity(slotCount); !grown) {
-        return grown;
-    }
-
-    return slots_.TryEnsureCapacity(slotCount);
+    // 하나라도 못 잡으면 올리지 않는다. 다음에 남은 것부터 다시 잡는다.
+    coveredSlots_ = slotCount;
+    return Result<void>::Success();
 }
 
 uint32 NetServerReplication::PopFreeSlot() noexcept {
@@ -362,7 +372,7 @@ Result<uint32> NetServerReplication::TakeSlot() noexcept {
         return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    if (auto covered = TryCoverSlots(next + 1); !covered) {
+    if (auto covered = TryCoverSlots(next + 1, maxObjects_); !covered) {
         return Result<uint32>::Failure(covered.Error());
     }
 
@@ -403,6 +413,14 @@ Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object,
         actual = type && type.Value().Id() != sent ? type.Value().Id() : TypeId{};
     }
 
+    Slot& slot = slots_[index];
+    if (done && actual != TypeId{}) {
+        const auto options = OptionsOf(slot);
+        done = options ? options.Value()->partTypes.TryEnsureCapacity(
+                             options.Value()->partTypes.Size() + 1)
+                       : Result<void>::Failure(options.Error());
+    }
+
     if (done && object.slot >= indexOf_.Size()) {
         done = indexOf_.TryResize((object.slot / IndexGrowth + 1) * IndexGrowth);
     }
@@ -413,8 +431,12 @@ Result<void> NetServerReplication::TryAddPart(uint32 index, ObjectHandle object,
     }
 
     indexOf_[object.slot] = index;
-    (void)slots_[index].parts.TryPushBack(
-        NetObjectPart{.object = object, .schema = schema, .serial = serial, .type = actual});
+    (void)slot.parts.TryPushBack(
+        NetObjectPart{.object = object, .schema = schema, .serial = serial});
+    if (actual != TypeId{}) {
+        (void)slot.options->partTypes.TryPushBack(PartType{.object = object, .type = actual});
+    }
+
     capture_.MarkUsers(object); // 등록 전에 null로 담은 참조다
     return done;
 }
@@ -859,6 +881,7 @@ Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle obj
 
     if (auto copied = CopyFieldGroups(*slot, slot->parts.Last().schema); !copied) {
         DropPart(slot->parts.Last());
+        DropPartType(*slot, object);
         (void)slot->parts.TryRemoveAt(slot->parts.Size() - 1);
         return copied;
     }
@@ -943,11 +966,42 @@ void NetServerReplication::DropSubobject(uint32 index, usize number, uint32 revi
         }
     }
 
+    DropPartType(slot, object);
     DropInitialOnly(slot, object);
     DropFieldGroups(index, schema);
     slot.structure = revision;
     NoteTouch(index, NetTouch::Structure);
     Touch(index);
+}
+
+TypeId NetServerReplication::OwnTypeOf(const Slot& slot, ObjectHandle part) noexcept {
+    if (slot.options) {
+        for (const PartType& entry : slot.options->partTypes) {
+            if (entry.object == part) {
+                return entry.type;
+            }
+        }
+    }
+
+    return TypeId{};
+}
+
+TypeId NetServerReplication::OwnTypeOf(NetObjectId id, ObjectHandle part) const noexcept {
+    return IsRegistered(id) ? OwnTypeOf(slots_[id.Index()], part) : TypeId{};
+}
+
+void NetServerReplication::DropPartType(Slot& slot, ObjectHandle part) noexcept {
+    if (!slot.options) {
+        return;
+    }
+
+    Array<PartType>& types = slot.options->partTypes;
+    for (usize entry = 0; entry < types.Size(); ++entry) {
+        if (types[entry].object == part) {
+            (void)types.TryRemoveAtSwap(entry);
+            return;
+        }
+    }
 }
 
 // 이 타입의 부분이 더는 없으면 그 필드 그룹 설정도 지운다. 남기면 같은 타입을 다시 더할 때 옛
@@ -1775,8 +1829,13 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
         return Result<uint32>::Failure(made.Error());
     }
 
-    if (auto covered = TryCover(*made.Value(), static_cast<uint32>(slots_.Size())); !covered) {
+    if (auto covered = TryCover(*made.Value(), coveredSlots_); !covered) {
         return Result<uint32>::Failure(covered.Error());
+    }
+
+    made.Value()->pages.LimitChunks(pageChunks_);
+    if (auto reserved = queue_->TryReserve(made.Value()->pages.SlotsAfterTake()); !reserved) {
+        return Result<uint32>::Failure(reserved.Error());
     }
 
     if (auto reserved = made.Value()->pages.TryReserve(); !reserved) {
@@ -1821,8 +1880,10 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
     }
 
     if (HasFailed(number)) {
+        const bool isFull = IsTableFull(number);
         RemoveConnection(number);
-        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        return Result<uint32>::Failure(isFull ? ErrorCode::CapacityExceeded
+                                              : ErrorCode::OutOfMemory);
     }
 
     return Result<uint32>::Success(number);
@@ -1893,10 +1954,10 @@ void NetServerReplication::ClearRecord(Connection& connection, uint32 index) noe
 
 void NetServerReplication::ResetIfIdle(Connection& connection, uint32 index) noexcept {
     Page& page = *connection.pages.Find(index);
-    Record& record = page.records[index % NetPageSlots];
+    Record& record = page.records[index % NetRecordPageSlots];
     if (record.state == NetRecordState::None && record.outstanding == 0) {
         record = Record{};
-        page.waitingSince[index % NetPageSlots] = 0;
+        page.waitingSince[index % NetRecordPageSlots] = 0;
         connection.pages.NoteIdle(index);
     }
 }
@@ -2100,7 +2161,7 @@ void NetServerReplication::SetPending(Connection& connection, uint32 index, bool
     }
 
     if (on && !wasOn && !isLosing_) {
-        connection.pages.Find(index)->waitingSince[index % NetPageSlots] =
+        connection.pages.Find(index)->waitingSince[index % NetRecordPageSlots] =
             static_cast<uint16>(revision_);
     }
 

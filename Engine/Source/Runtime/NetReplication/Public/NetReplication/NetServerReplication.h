@@ -71,6 +71,9 @@ struct NetObjectAudience {
     NetObjectId judgeAs{};
 };
 
+// 연결마다의 레코드의 표에서 page 하나에 드는 객체의 수다.
+inline constexpr uint32 NetRecordPageSlots = 4;
+
 // 연결 하나가 한꺼번에 보는 객체의 수다. 카메라가 옮겨 가는 동안 둘이다.
 inline constexpr uint32 NetMaxViewTargets = 2;
 
@@ -128,11 +131,10 @@ struct NetObjectPart {
     uint32 schema = 0; // NetSchemaTable의 번호
     // 실행 중에 더한 것의 번호다. 등록 때부터 있던 것은 0이다.
     uint32 serial = 0;
-    // schema가 물려받은 타입의 것이면 실제 타입이다(AddSubobject의 as). 아니면 null이다.
-    TypeId type{};
     // StopReplication 뒤의 상태다. 그 전에는 비어 있다.
     NetStateRef last{};
 };
+static_assert(sizeof(NetObjectPart) == 32);
 
 struct NetServerReplicationDesc {
     // 자리의 수다. 자리 0은 쓰지 않으므로 객체는 하나 적게 들어간다. 2–2^24.
@@ -321,6 +323,9 @@ public:
     // 루트가 앞이고 subobject가 등록한 순서로 뒤다. 옛 번호면 비어 있다. 객체나 subobject를 더하고
     // 빼는 함수, StopReplication, BeginPass 가운데 먼저 부르는 것까지 유효하다.
     ROCKS_NETREPLICATION_API Span<const NetObjectPart> Parts(NetObjectId id) const noexcept;
+    // 이 부분의 schema가 물려받은 타입의 것이면 실제 타입이다(AddSubobject의 as). 아니거나 이
+    // 객체의 부분이 아니면 null이다.
+    ROCKS_NETREPLICATION_API TypeId OwnTypeOf(NetObjectId id, ObjectHandle part) const noexcept;
 
     // 등록할 때 준 출처다. 없거나 옛 번호면 빈 값이다. 등록을 풀 때까지 유효하다.
     ROCKS_NETREPLICATION_API NetObjectOrigin OriginOf(NetObjectId id) const noexcept;
@@ -555,15 +560,22 @@ public:
     // 결말을 넣지 않는다(같은 번호를 다음 연결이 쓴다).
     ROCKS_NETREPLICATION_API void RemoveConnection(uint32 connection) noexcept;
 
-    // 이 연결이 객체의 자리를 잡지 못한 적이 있는가(메모리가 없었다). 그 뒤로는 이 연결에 아무것도
-    // 보내지 않으므로 RemoveConnection을 부르고 끊어야 한다. 다른 연결은 그대로다. BeginPass 뒤마다
-    // 본다. 없는 연결이면 거짓이다.
+    // 이 연결이 객체의 자리를 잡지 못한 적이 있는가. 그 뒤로는 이 연결에 아무것도 보내지 않으므로
+    // RemoveConnection을 부르고 끊어야 한다. 다른 연결은 그대로다. BeginPass 뒤마다 본다. 없는
+    // 연결이면 거짓이다.
     ROCKS_NETREPLICATION_API bool HasFailed(uint32 connection) const noexcept;
+    // 그 까닭이 메모리가 아니라, 연결 하나가 가질 수 있는 자리의
+    // 한계(NetSparsePages::PageLimit)인가. 객체 번호가 262,016 앞이면 닿지 않으므로 maxObjects를
+    // 그보다 크게 정했을 때만 참일 수 있다.
+    ROCKS_NETREPLICATION_API bool IsTableFull(uint32 connection) const noexcept;
     // 아는 객체와 결말을 기다리는 객체에는 자리가 있고, 놓아도 되는 자리는 다음 BeginPass가 볼
     // 것인가. 관심의 것도 본다. 모두 훑으므로 시험이 부른다. 없는 연결이면 참이다.
     ROCKS_NETREPLICATION_API bool ArePagesRight(uint32 connection) const noexcept;
     // 켜면 쓰지 않는 자리를 놓지 않는다. 보내는 것은 같고 메모리만 더 쓴다. 시험이 둘을 견준다.
     ROCKS_NETREPLICATION_API void SetKeepsPages(bool isKept) noexcept;
+    // 지금과 앞으로의 연결이 가질 자리의 한계를 줄인다. page 32개가 묶음 하나다. 이미 가진 자리는
+    // 둔다. 시험이 한계에 닿은 연결을 본다.
+    ROCKS_NETREPLICATION_API void LimitPages(uint32 chunks) noexcept;
 
     // BeginPass와 JudgePass가 이 시계의 단계를 옮긴다. null이면 재지 않는다. 시계는 이 복제보다
     // 오래 산다.
@@ -884,6 +896,13 @@ private:
         }
     };
 
+    // 물려받은 타입의 schema로 보내는 부분과 그 실제 타입이다. 부분의 번호는 앞의 것을 빼면
+    // 당겨지므로 객체로 찾는다.
+    struct PartType {
+        ObjectHandle object{};
+        TypeId type{};
+    };
+
     // 뿌리의 발밑에 있는 레벨과, 그것을 구한 때의 자리와 판이다.
     struct CellList {
         explicit CellList(Allocator& allocator) noexcept : levels(allocator) {
@@ -897,12 +916,14 @@ private:
     // 드문 설정이라 쓰는 객체만 갖는다.
     struct SlotOptions {
         explicit SlotOptions(Allocator& allocator) noexcept
-            : fieldGroups(allocator), closed(allocator), initialOnly(allocator), cells(allocator) {
+            : fieldGroups(allocator), closed(allocator), initialOnly(allocator),
+              partTypes(allocator), cells(allocator) {
         }
 
         Array<FieldGroup> fieldGroups;
         Array<ClosedFields> closed;
         Array<InitialOnlyFields> initialOnly;
+        Array<PartType> partTypes;
         CellList cells;
     };
 
@@ -1027,11 +1048,11 @@ private:
         bool before_;
     };
 
-    // 이웃한 객체 여덟의 것이다(Docs/Design/GameNetworking 7.34절).
+    // 이웃한 객체 넷의 것이다(Docs/Design/GameNetworking 7.34절).
     struct Page {
-        Record records[NetPageSlots]{};
+        Record records[NetRecordPageSlots]{};
         // 보낼 것이 된 순번의 아래 16 bit다. 손실로 돌아온 것은 앞의 값을 둔다.
-        uint16 waitingSince[NetPageSlots]{};
+        uint16 waitingSince[NetRecordPageSlots]{};
     };
 
     // 보낼 것을 나눈 갈래다. 싣는 차례는 WriteState에 있다.
@@ -1087,7 +1108,7 @@ private:
         }
 
         // TryTakeRecord가 잡고 BeginPass가 놓는다.
-        NetSparsePages<Page> pages;
+        NetSparsePages<Page, NetRecordPageSlots> pages;
         // 객체마다 RPC 흐름의 회차다(8.14절). 받는 쪽은 이것이 바뀌면 두 방향의 순번을 처음으로
         // 돌린다. Record::epoch와 달리 소유가 바뀌어 처음부터 다시 보낼 때에는 그대로다. 객체를
         // 잊은 뒤에도 옛 흐름의 늦은 것을 가려야 하므로 page와 함께 놓지 않는다.
@@ -1143,6 +1164,7 @@ private:
         bool hasQueued = false;
         // 레코드의 자리를 잡지 못했다. 다시 끄지 않는다(HasFailed).
         bool hasFailed = false;
+        bool isTableFull = false; // hasFailed인 까닭이다
     };
 
     struct Written {
@@ -1225,8 +1247,9 @@ private:
     // 상대가 아는 객체거나 결말을 기다리는 객체여야 한다. 자리가 없으면 Fatal이다. 모를 수 있는
     // 것은 FindRecord로 먼저 읽는다.
     static Record& RecordOf(Connection& connection, uint32 index) noexcept;
-    // 없으면 자리를 잡는다. 메모리가 없으면 nullptr이다. 쓰지 않은 자리는 다음 BeginPass가 놓는다.
-    static Record* TryTakeRecord(Connection& connection, uint32 index) noexcept;
+    // 없으면 자리를 잡는다. 못 잡으면 nullptr이고, 한계에 닿은 것이면 연결에도 적는다. 쓰지 않은
+    // 자리는 다음 BeginPass가 놓는다.
+    Record* TryTakeRecord(Connection& connection, uint32 index) noexcept;
     // 레코드의 상태는 이것으로만 바꾼다.
     static void SetState(Connection& connection, uint32 index, NetRecordState state) noexcept;
     // 자리가 없는 객체면 처음 값이다. nullptr은 번호가 범위 밖일 때뿐이다.
@@ -1235,8 +1258,9 @@ private:
     // 쓰지 않는 자리를 놓는다. Record&를 쥔 곳이 없을 때만 부른다.
     void ReleasePages() noexcept;
     Result<void> TryCover(Connection& connection, uint32 slotCount) noexcept;
-    // 자리가 slotCount개가 될 때까지 slots_에 더하는 일이 실패하지 않게 한다.
-    Result<void> TryCoverSlots(uint32 slotCount) noexcept;
+    // 자리가 needed개가 될 때까지 slots_에 더하는 일이 실패하지 않게 한다. 모자라면 넉넉히 잡되
+    // limit(maxObjects_)을 넘지 않는다. needed는 limit을 넘지 않아야 한다.
+    Result<void> TryCoverSlots(uint32 needed, uint32 limit) noexcept;
     // 빈 자리가 있어야 한다.
     uint32 PopFreeSlot() noexcept;
     Result<uint32> TakeSlot() noexcept;
@@ -1260,6 +1284,9 @@ private:
     Result<void> TryAddBasePart(uint32 index, const NetBasePart& part,
                                 const NetValueContext& context) noexcept;
     void DropPart(const NetObjectPart& part) noexcept;
+    static TypeId OwnTypeOf(const Slot& slot, ObjectHandle part) noexcept;
+    // 부분을 뺄 때 함께 부른다. 남기면 같은 객체를 다시 더할 때 옛 타입이 실린다.
+    static void DropPartType(Slot& slot, ObjectHandle part) noexcept;
     Result<SlotOptions*> OptionsOf(Slot& slot) noexcept;
 
     // 구한 적이 없으면 null이다.
@@ -1609,6 +1636,8 @@ private:
     UniquePtr<NetServerReferences> references_;
     UniquePtr<NetSumReferences> sumReferences_;
     Array<Slot> slots_;
+    // 객체 수를 따라가는 배열이 모두 이만큼은 갖는다(TryCoverSlots).
+    uint32 coveredSlots_ = 0;
     Array<uint64> customs_;
     // Registry 슬롯 번호로 찾는 자리다.
     Array<uint32> indexOf_;
@@ -1679,6 +1708,7 @@ private:
     bool recordGuards_ = false;
     bool skipUntouched_ = true;
     bool keepsPages_ = false;
+    uint32 pageChunks_ = ~uint32{0}; // LimitPages가 줄인다
     bool sending_ = false;
 };
 

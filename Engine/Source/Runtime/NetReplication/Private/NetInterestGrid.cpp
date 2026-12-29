@@ -4,6 +4,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetCapacity.h>
 
 namespace rocks::net {
 
@@ -30,12 +31,12 @@ Result<void> NetInterestGrid::TryCover(uint32 count) noexcept {
         buckets *= 2;
     }
 
-    if (auto reserved = entries_.TryEnsureCapacity(count); !reserved) {
+    if (auto reserved = entries_.TryReserve(count); !reserved) {
         return reserved;
     }
 
     if (buckets != heads_.Size()) {
-        if (auto grown = heads_.TryResize(buckets); !grown) {
+        if (auto grown = NetTryGrowTo(heads_, buckets); !grown) {
             return grown;
         }
 

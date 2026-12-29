@@ -78,7 +78,7 @@ uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 ind
 
 uint32 NetServerReplication::WaitedOf(const Connection& connection, uint32 index) const noexcept {
     const uint32 waited = static_cast<uint16>(
-        revision_ - connection.pages.Read(index).waitingSince[index % NetPageSlots]);
+        revision_ - connection.pages.Read(index).waitingSince[index % NetRecordPageSlots]);
     return math::Min(waited, net_pack_detail::MaxWaited);
 }
 
@@ -114,7 +114,7 @@ bool NetServerReplication::HasRequiredTurn(const Connection& connection) const n
 }
 
 void NetServerReplication::BuildQueue(Connection& connection) noexcept {
-    queue_->Clear();
+    queue_->Start(static_cast<uint32>(slots_.Size()));
     // 같은 패스에 다시 정하는 것이면 앞의 패킷이 이미 가져간 뒤다. 수는 처음의 것을 둔다.
     NetLinkCounts& counts = connection.counts;
     const bool isFirst = connection.queuedRevision != revision_;
@@ -142,7 +142,7 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
             const uint32 waited = WaitedOf(connection, index);
             if (waited == net_pack_detail::MaxWaited) {
                 // 16 bit가 한 바퀴 돌지 않게 당긴다.
-                connection.pages.Find(index)->waitingSince[index % NetPageSlots] =
+                connection.pages.Find(index)->waitingSince[index % NetRecordPageSlots] =
                     static_cast<uint16>(revision_ - waited);
             }
 

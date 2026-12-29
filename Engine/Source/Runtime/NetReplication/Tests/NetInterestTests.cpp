@@ -1250,10 +1250,31 @@ TEST(NetInterest_FailedPagesEndOnlyThatConnection) {
     }
 }
 
+// 가질 수 있는 자리를 다 쓴 연결이다. 메모리가 없는 것과 같이 멈추고 까닭만 다르다.
+TEST(NetInterest_FullTablesFailTheConnection) {
+    constexpr uint32 Objects = 32 * NetInterestPageSlots + 10;
+    InterestRig rig(Objects, 2);
+    rig.interest.LimitPages(1);
+    rig.View(1, 0.0);
+    rig.View(2, Away);
+    for (uint32 index = 1; index < Objects; ++index) {
+        rig.Spawn(index, 0.0);
+    }
+
+    rig.Pass(2);
+    CHECK((rig.interest.HasFailed(1) && rig.interest.IsTableFull(1)));
+    CHECK((!rig.interest.HasFailed(2) && !rig.interest.IsTableFull(2)));
+    rig.interest.LimitPages(2);
+    rig.Reconnect(1);
+    rig.Pass(2);
+    CHECK((!rig.interest.HasFailed(1) && !rig.interest.IsTableFull(1)));
+    CHECK((rig.Receives(1, 1) && rig.Receives(1, Objects - 1)));
+}
+
 // 받던 묶음에 새로 붙은 것의 자리를 잡지 못한다. 묶음이 이미 멀어 들이지 않고 맞추기만 하는
 // 때다. 그 패스의 나머지가 반쯤 맞춘 묶음을 건드리지 않는다.
 TEST(NetInterest_JoiningAKeptGroupWithoutMemoryFailsTheConnection) {
-    constexpr uint32 Joining = 32 * NetPageSlots; // 접속할 때 잡아 둔 묶음에 들지 않는다
+    constexpr uint32 Joining = 32 * NetInterestPageSlots; // 접속할 때 잡아 둔 묶음에 들지 않는다
     uint32 failures = 0;
     bool wasReached = true;
     for (uint64 attempt = 1; wasReached; ++attempt) {

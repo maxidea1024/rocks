@@ -1,5 +1,6 @@
 #include "NetServerFilterTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Hash/Fnv1a.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <TestSupport/NFailAllocator.h>
@@ -128,7 +129,7 @@ TEST(NetSparseRecords_OnlyTheConnectionWithoutMemoryFails) {
             }
 
             ++failed;
-            CHECK(digests[at] == 0);
+            CHECK((digests[at] == 0 && !crowd.Server().IsTableFull(connection)));
             CHECK(crowd.KnownTo(connection) < Count);
             // 곧 끝날 연결의 어긋남은 잘못이 아니다.
             CHECK(crowd.Server().MatchesScope(connection, crowd.ids[Count - 1]));
@@ -183,6 +184,107 @@ TEST(NetSparseRecords_FailedConnectsLeaveNothing) {
     crowd.Send(first, digest);
     crowd.server.Pass();
     CHECK(crowd.Server().AwaitingReuse() == 0);
+}
+
+// 가질 수 있는 자리를 다 쓴 연결도 메모리가 없는 것과 같이 끝난다. 까닭만 다르다.
+TEST(NetSparseRecords_FullTablesEndTheConnection) {
+    ReplicationTypes types;
+    Crowd crowd(types, NetObjectFilter::OwnerOnly);
+    const uint32 connection = crowd.Connect();
+    crowd.Server().LimitPages(1);
+    CHECK(!crowd.Server().IsTableFull(connection));
+    crowd.SetFilter(NetObjectFilter::Always);
+    CHECK((crowd.Server().HasFailed(connection) && crowd.Server().IsTableFull(connection)));
+    CHECK(crowd.KnownTo(connection) >= 32 * NetRecordPageSlots - 1);
+    CHECK(crowd.KnownTo(connection) < Count);
+    uint64 digest = 0;
+    crowd.server.Pass();
+    crowd.Send(connection, digest);
+    CHECK((digest == 0 && crowd.Server().ArePagesRight(connection)));
+    crowd.Server().RemoveConnection(connection);
+    CHECK(!crowd.Server().IsTableFull(connection));
+    CHECK(crowd.Server().AddConnection(0).Error() == ErrorCode::CapacityExceeded);
+    CHECK(!crowd.Server().HasFailed(connection));
+    crowd.Server().LimitPages(10);
+    CHECK(crowd.Connect() == connection);
+    crowd.server.Pass();
+    crowd.Send(connection, digest);
+    CHECK((digest != 0 && crowd.KnownTo(connection) == Count));
+}
+
+// 객체 수를 따라가는 배열은 모두 한 용량이다. 객체마다 늘리지 않고, 나중에 접속해도 같다.
+TEST(NetSparseRecords_TablesShareOneCapacity) {
+    ReplicationTypes types;
+    ServerSide server(types, {.maxObjects = 1'000});
+    Array<RootRef<ReplicatedWriter>> roots(types.allocator);
+    REQUIRE((server.replication.AddConnection(0) && server.replication.AddConnection(0)));
+    usize before = server.replication.Memory().connectionBytes;
+    uint32 grown = 0;
+    for (uint32 at = 1; at < 1'000; ++at) {
+        RootRef<ReplicatedWriter> root = server.Make<ReplicatedWriter>();
+        REQUIRE(server.replication.Register(
+            {.root = root.Handle(), .filter = NetObjectFilter::OwnerOnly}, server.context));
+        REQUIRE(roots.TryPushBack(Move(root)));
+        const usize now = server.replication.Memory().connectionBytes;
+        CHECK(now >= before);
+        grown += now != before ? 1 : 0;
+        before = now;
+    }
+
+    CHECK(grown == 3); // 256, 512, 768, 1,000
+    REQUIRE(server.replication.AddConnection(0));
+    CHECK(server.replication.Memory().connectionBytes == before / 2 * 3);
+}
+
+// 자리를 늘리다 어디에서 실패해도 그 등록만 없던 것이 되고, 다음 등록이 남은 것부터 잇는다.
+TEST(NetSparseRecords_FailedGrowthIsRetried) {
+    ReplicationTypes types;
+    uint32 failures = 0;
+    bool wasReached = true;
+    for (uint64 attempt = 1; wasReached; ++attempt) {
+        NFailAllocator failing(types.allocator);
+        ScopedNetAllocatorOverride memory(failing);
+        ServerSide server(types, {.maxObjects = 1'000});
+        const auto first = server.replication.AddConnection(0);
+        const auto second = server.replication.AddConnection(0);
+        REQUIRE((first && second));
+        Array<RootRef<ReplicatedWriter>> roots(types.allocator);
+        Array<NetObjectId> ids(types.allocator);
+        const auto add = [&]() noexcept {
+            RootRef<ReplicatedWriter> root = server.Make<ReplicatedWriter>();
+            auto id = server.replication.Register({.root = root.Handle()}, server.context);
+            if (id) {
+                CHECK((roots.TryPushBack(Move(root)) && ids.TryPushBack(id.Value())));
+            }
+
+            return id.IsOk();
+        };
+        while (ids.Size() < 255) {
+            REQUIRE(add());
+        }
+
+        failing.FailOnAttempt(attempt);
+        failures += add() ? 0 : 1;
+        wasReached = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        for (uint32 count = 0; count < 20; ++count) {
+            REQUIRE(add());
+        }
+
+        server.Pass();
+        for (const uint32 connection : {first.Value(), second.Value()}) {
+            if (server.replication.HasFailed(connection)) {
+                continue; // 늘린 뒤 들이다가 실패했다
+            }
+
+            CHECK(server.replication.ArePagesRight(connection));
+            for (const NetObjectId id : ids) {
+                CHECK(server.replication.RecordState(connection, id) == NetRecordState::Creating);
+            }
+        }
+    }
+
+    CHECK(failures > 25);
 }
 
 // 모르게 된 객체의 자리는 돌려준다. 남기게 하면 그대로 갖는다.
@@ -375,7 +477,7 @@ struct FullLevelRig {
 
     // 다음 객체가 새 묶음을 써야 할 때까지 채운다.
     void Fill() noexcept {
-        constexpr uint32 ChunkSlots = 32 * NetPageSlots;
+        constexpr uint32 ChunkSlots = 32 * NetRecordPageSlots;
         for (uint32 next = 0; next % ChunkSlots != ChunkSlots - 1;) {
             RootRef<ReplicatedWriter> root = rig.server.Make<ReplicatedWriter>();
             auto id = rig.server.replication.Register({.root = root.Handle()}, rig.server.context);
@@ -391,7 +493,7 @@ struct FullLevelRig {
 
     // 다음 객체가 자기 page의 마지막 칸을 쓰게 한다. 앞의 칸들은 이 연결이 모르는 객체다.
     void HideNeighbors() noexcept {
-        for (uint32 count = 1; count < NetPageSlots; ++count) {
+        for (uint32 count = 1; count < NetRecordPageSlots; ++count) {
             RootRef<ReplicatedWriter> root = rig.server.Make<ReplicatedWriter>();
             CHECK(rig.server.replication.Register(
                 {.root = root.Handle(), .filter = NetObjectFilter::OwnerOnly}, rig.server.context));
@@ -402,6 +504,26 @@ struct FullLevelRig {
     LevelRig rig;
     Array<RootRef<ReplicatedWriter>> roots;
 };
+
+// 자리의 한계에 닿은 것이면 다시 해도 같으므로 기다리지 않고 연결을 끝낸다.
+TEST(NetSparseRecords_LevelMessagesEndAtTheLimit) {
+    ReplicationTypes types;
+    FullLevelRig full(types);
+    LevelRig& rig = full.rig;
+    full.HideNeighbors();
+    (void)rig.Open(1);
+    (void)rig.Load(1);
+    rig.Report();
+    while (rig.HearReport()) {
+    }
+
+    rig.server.replication.LimitPages(1);
+    const NetObjectId id = rig.IdOf(1, 0);
+    rig.Speak(true);
+    CHECK((rig.server.replication.HasFailed(rig.connection) &&
+           rig.server.replication.IsTableFull(rig.connection)));
+    CHECK(rig.RecordOf(id) == NetRecordState::None);
+}
 
 TEST(NetSparseRecords_LevelMessagesWaitForMemory) {
     ReplicationTypes types;
@@ -434,7 +556,8 @@ TEST(NetSparseRecords_LevelMessagesWaitForMemory) {
             }
 
             const NetObjectId id = isLate != 0 ? late : rig.IdOf(1, 0);
-            CHECK(id.Index() % (32 * NetPageSlots) == (isLate != 0 ? 0 : NetPageSlots - 1));
+            CHECK(id.Index() % (32 * NetRecordPageSlots) ==
+                  (isLate != 0 ? 0 : NetRecordPageSlots - 1));
             failing.FailOnAttempt(attempt);
             rig.Speak(true);
             wasReached = failing.Attempts() >= attempt;

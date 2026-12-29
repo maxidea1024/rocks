@@ -10,6 +10,8 @@
 
 namespace rocks::net {
 
+// 떠나기 시작한 때와 거리의 표에서 page 하나에 드는 객체의 수다.
+inline constexpr uint32 NetInterestPageSlots = 8;
 // 연결 하나의 시점 수의 상한이다. 엔진이 정하는 셋과 게임이 더하는 넷이 든다(7.16절).
 inline constexpr uint32 NetMaxInterestViews = 8;
 // 거리와 무관하게 받는 객체의 수의 상한이다. 조종하는 것, 시점 대상 둘, 딛고 선 것이다.
@@ -145,6 +147,10 @@ public:
     // 이 연결의 자리를 잡지 못한 적이 있는가. 참이면 그 뒤의 가까움은 맞지 않고, Judge도 이 연결을
     // 건너뛴다. 연결을 끝내야 한다. 없는 연결이면 거짓이다.
     ROCKS_NETREPLICATION_API bool HasFailed(uint32 number) const noexcept;
+    // 그 까닭이 메모리가 아니라 연결 하나가 가질 수 있는 자리의 한계인가.
+    ROCKS_NETREPLICATION_API bool IsTableFull(uint32 number) const noexcept;
+    // 지금과 앞으로의 연결이 가질 자리의 한계를 줄인다(NetServerReplication::LimitPages).
+    ROCKS_NETREPLICATION_API void LimitPages(uint32 chunks) noexcept;
     // 가깝지도 떠나는 중이지도 않은 객체의 자리를 놓는다. 부르지 않아도 결과는 같다.
     ROCKS_NETREPLICATION_API void ReleasePages() noexcept;
     // 가깝거나 떠나는 중인 객체에는 자리가 있고, 놓아도 되는 자리는 다음 ReleasePages가 볼 것인가.
@@ -404,7 +410,7 @@ public:
 
         const Connection& receiver = *connections_[connection - 1];
         return Has(receiver.close, index)
-                   ? receiver.marks.Read(index).distance[index % NetPageSlots]
+                   ? receiver.marks.Read(index).distance[index % NetInterestPageSlots]
                    : FarDistance;
     }
 
@@ -522,9 +528,9 @@ private:
     // 이웃한 객체 여덟의 것이다. close나 leaving이 켜진 객체에는 언제나 있다.
     struct Marks {
         // 떠나기 시작한 때(ms)의 아래 16 bit다. leaving일 때만 뜻이 있다.
-        uint16 leftAt[NetPageSlots]{};
+        uint16 leftAt[NetInterestPageSlots]{};
         // DistanceOf다. close일 때만 뜻이 있다.
-        uint8 distance[NetPageSlots]{};
+        uint8 distance[NetInterestPageSlots]{};
     };
 
     struct Connection {
@@ -535,7 +541,7 @@ private:
         Array<uint64> leaving;
         Array<uint64> marked;
         Array<uint64> owned;
-        NetSparsePages<Marks> marks;
+        NetSparsePages<Marks, NetInterestPageSlots> marks;
         Vec3d views[NetMaxInterestViews];
         uint32 viewCount = 0;
         uint32 pins[NetMaxInterestPins] = {};
@@ -547,6 +553,7 @@ private:
         bool isForced = false;
         bool hasJumped = false;
         bool hasFailed = false;
+        bool isTableFull = false; // hasFailed인 까닭이다
     };
 
     static bool Has(const Array<uint64>& bits, uint32 index) noexcept {
@@ -561,11 +568,11 @@ private:
 
     // 이 객체의 자리다. close나 leaving이 켜져 있거나 막 잡았어야 한다.
     static uint16& LeftAt(Connection& connection, uint32 index) noexcept {
-        return connection.marks.Find(index)->leftAt[index % NetPageSlots];
+        return connection.marks.Find(index)->leftAt[index % NetInterestPageSlots];
     }
 
     static uint8& DistanceAt(Connection& connection, uint32 index) noexcept {
-        return connection.marks.Find(index)->distance[index % NetPageSlots];
+        return connection.marks.Find(index)->distance[index % NetInterestPageSlots];
     }
 
     // close나 leaving을 켜기 앞에 부른다. 거짓이면 연결에 적었고, 아무것도 켜지 않는다.
@@ -651,6 +658,7 @@ private:
     NetInterestSettings settings_;
     NetInterestGrid grid_;
     uint32 count_ = 0;
+    uint32 pageChunks_ = ~uint32{0};
     Array<Object> objects_;
     // 0번은 쓰지 않는다. source가 0이면 빈 자리다.
     Array<Dependency> dependencies_;

@@ -126,6 +126,71 @@ TEST(NetStateStore_CellsAreReusedClean) {
     CHECK(!schema->Schema().IsSame(title, store.State(refs[71]), store.State(refs[72])));
 }
 
+// 바뀐 필드의 표시는 필드 수만큼만 가진다. word의 경계와 옆 객체를 넘지 않는다.
+TEST(NetStateStore_WideTypesMarkEveryField) {
+    constexpr usize FieldCount = 130;
+    constexpr usize ObjectCount = 65;
+    Scene scene;
+    Array<NetValueShape> shapes(scene.allocator);
+    REQUIRE(shapes.TryResize(FieldCount));
+    for (usize index = 0; index < shapes.Size(); ++index) {
+        shapes[index].id = Guid{7, index};
+        shapes[index].kind = ValueKind::Bool;
+    }
+
+    auto lease = scene.types.Acquire(TypeIdOf<ReplicatedWriter>());
+    REQUIRE(lease);
+    auto fields = NetSchema::TryMake({.fields = shapes.View()});
+    REQUIRE(fields);
+    auto made = SharedPtr<NetTypeSchema>::TryMake(
+        scene.allocator, Move(lease.Value()), Move(fields.Value()),
+        Array<NetRpcSchema>(scene.allocator), Array<TypeLease>(scene.allocator));
+    REQUIRE(made);
+    const SharedPtr<const NetTypeSchema> schema(Move(made.Value()));
+    NetStateStore store;
+    NetStateRef refs[ObjectCount];
+    for (uint32 index = 0; index < ObjectCount; ++index) {
+        auto added = store.Add(schema, FakeObject(index));
+        REQUIRE(added);
+        refs[index] = added.Value();
+    }
+
+    const auto countOf = [&store](NetStateRef ref) noexcept {
+        const NetFieldMask dirty = store.DirtyFields(ref);
+        usize count = 0;
+        for (usize field = 0; field < NetMaxSchemaFields; ++field) {
+            count += dirty.Test(field) ? 1 : 0;
+        }
+
+        return count;
+    };
+    store.MarkDirty(refs[1], {.first = 60, .count = 8});
+    CHECK(countOf(refs[0]) == 0 && countOf(refs[1]) == 8 && countOf(refs[2]) == 0);
+    for (usize field = 60; field < 68; ++field) {
+        CHECK(store.DirtyFields(refs[1]).Test(field));
+    }
+
+    // chunk의 마지막 객체다. 뒤의 순번과 겹치지 않는다.
+    store.MarkAllDirty(refs[63]);
+    CHECK(countOf(refs[63]) == FieldCount && countOf(refs[62]) == 0 && countOf(refs[64]) == 0);
+    CHECK(store.FieldRevisions(refs[0])[0] == 0 && store.FieldRevisions(refs[63])[0] == 0);
+    store.SetFieldRevision(refs[0], 0, 9);
+    store.SetFieldRevision(refs[63], FieldCount - 1, 9);
+    CHECK(countOf(refs[63]) == FieldCount && countOf(refs[0]) == 0);
+
+    NetFieldMask remaining;
+    remaining.Set(FieldCount - 1);
+    store.KeepDirty(refs[63], remaining);
+    CHECK(countOf(refs[63]) == 1 && store.DirtyFields(refs[63]).Test(FieldCount - 1));
+    CHECK(store.IsDirty(refs[63]) && store.DirtyCount() == 2);
+    store.Remove(refs[63]);
+    auto again = store.Add(schema, FakeObject(500));
+    REQUIRE((again && again.Value() == refs[63]));
+    CHECK(countOf(refs[63]) == 0 && !store.IsDirty(refs[63]));
+    store.KeepDirty(refs[1], NetFieldMask{});
+    CHECK(countOf(refs[1]) == 0 && store.DirtyCount() == 0);
+}
+
 TEST(NetStateStore_PoolsFollowSchemas) {
     Scene scene;
     NetStateStore store;

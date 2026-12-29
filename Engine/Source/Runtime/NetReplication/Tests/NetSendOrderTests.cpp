@@ -113,9 +113,9 @@ TEST(NetSendOrder_ScoresStayInRange) {
 TEST(NetSendOrder_QueueGivesTheHighestFirst) {
     constexpr uint32 Count = 100;
     NetSendQueue queue;
-    REQUIRE(queue.TryCover(Count));
+    REQUIRE(queue.TryReserve(Count - 1)); // 번호의 수보다 적어도 된다
     for (const uint32 revision : {uint32{1}, uint32{7}, uint32{0xFFFF'FFFFu}}) {
-        queue.Clear();
+        queue.Start(Count);
         for (uint32 index = 1; index < Count; ++index) {
             queue.Add(index, index % 5, revision);
         }
@@ -141,7 +141,8 @@ TEST(NetSendOrder_QueueGivesTheHighestFirst) {
 // 들어가지 않은 것은 그 패킷에서는 다시 오지 않고, 다음 패킷에서 자기 자리에 온다.
 TEST(NetSendOrder_QueueReturnsWhatDidNotFit) {
     NetSendQueue queue;
-    REQUIRE(queue.TryCover(10));
+    REQUIRE(queue.TryReserve(9));
+    queue.Start(10);
     for (uint32 index = 1; index < 10; ++index) {
         queue.Add(index, index, 1);
     }

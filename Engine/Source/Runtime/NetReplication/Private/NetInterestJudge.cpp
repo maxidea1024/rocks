@@ -436,7 +436,8 @@ NetInterestWhy NetInterest::Explain(uint32 connection, uint32 index,
     NetInterestWhy why{.isNear = Has(viewer.close, index), .isLeaving = Has(viewer.leaving, index)};
     // 물려받은 것의 때는 다음 Judge가 적는다.
     if (why.isLeaving && (object.flags & InInherited) == 0) {
-        why.leavingMs = NetElapsedMs(nowMs_, viewer.marks.Read(index).leftAt[index % NetPageSlots]);
+        why.leavingMs =
+            NetElapsedMs(nowMs_, viewer.marks.Read(index).leftAt[index % NetInterestPageSlots]);
     }
 
     why.root = object.root;

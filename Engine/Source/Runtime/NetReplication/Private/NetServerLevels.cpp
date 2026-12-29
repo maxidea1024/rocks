@@ -162,7 +162,7 @@ Result<void> NetServerLevels::TryTakeSlots(uint32 number, Level& level, uint32 c
         return reserved;
     }
 
-    if (auto covered = owner_->TryCoverSlots(used + fresh); !covered) {
+    if (auto covered = owner_->TryCoverSlots(used + fresh, owner_->maxObjects_); !covered) {
         return covered;
     }
 

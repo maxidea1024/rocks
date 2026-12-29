@@ -64,8 +64,11 @@ Result<uint32> NetStateStore::PoolFor(const SharedPtr<const NetTypeSchema>& sche
     pool.type = schema;
     pool.fieldCount = static_cast<uint32>(schema->Schema().Fields().Size());
     pool.stateSize = AlignState(schema->Schema().StateSize());
+    pool.dirtyWords = static_cast<uint32>((pool.fieldCount + NetFieldMask::WordBits - 1) /
+                                          NetFieldMask::WordBits);
+    pool.revisionOffset = sizeof(ChunkHead) + sizeof(uint64) * pool.dirtyWords * ChunkObjects;
     pool.stateOffset =
-        AlignState(sizeof(ChunkHead) + sizeof(uint32) * pool.fieldCount * ChunkObjects);
+        AlignState(pool.revisionOffset + sizeof(uint32) * pool.fieldCount * ChunkObjects);
     pool.chunkBytes = pool.stateOffset + pool.stateSize * ChunkObjects;
     if (auto stored = poolOf_.InsertOrAssign(schema.Get(), index); !stored) {
         return Result<uint32>::Failure(stored.Error());
@@ -129,13 +132,16 @@ Result<NetStateRef> NetStateStore::Add(const SharedPtr<const NetTypeSchema>& sch
     auto& head = *reinterpret_cast<ChunkHead*>(pool.chunks[chunk.Value()]);
     const uint32 bit = platform::PlatformMath::CountTrailingZeros64(~head.used);
     head.used |= uint64{1} << bit;
-    head.dirtyFields[bit] = {};
     head.revisions[bit] = 0;
     head.creations[bit] = 0;
     head.objects[bit] = object;
     ++pool.live;
     ++count_;
     const NetStateRef ref{index.Value(), chunk.Value() * ChunkObjects + bit};
+    for (uint64& word : DirtyWordsOf(ref)) {
+        word = 0;
+    }
+
     for (uint32& revision : RevisionsOf(ref)) {
         revision = 0;
     }
@@ -206,13 +212,12 @@ void NetStateStore::SetFieldRevision(NetStateRef ref, usize field, uint32 revisi
 
 void NetStateStore::MarkDirty(NetStateRef ref, NetTypeSchema::FieldRange fields) noexcept {
     ROCKS_ASSERT(fields.first + fields.count <= PoolOf(ref).fieldCount);
-    ChunkHead& head = HeadOf(ref);
-    NetFieldMask& mask = head.dirtyFields[ref.cell % ChunkObjects];
-    for (uint32 offset = 0; offset < fields.count; ++offset) {
-        mask.Set(fields.first + offset);
+    const Span<uint64> words = DirtyWordsOf(ref);
+    for (uint32 field = fields.first; field < fields.first + fields.count; ++field) {
+        words[field / NetFieldMask::WordBits] |= uint64{1} << (field % NetFieldMask::WordBits);
     }
 
-    head.dirty |= uint64{1} << (ref.cell % ChunkObjects);
+    HeadOf(ref).dirty |= uint64{1} << (ref.cell % ChunkObjects);
 }
 
 void NetStateStore::MarkAllDirty(NetStateRef ref) noexcept {
@@ -221,7 +226,14 @@ void NetStateStore::MarkAllDirty(NetStateRef ref) noexcept {
 
 void NetStateStore::KeepDirty(NetStateRef ref, const NetFieldMask& remaining) noexcept {
     ChunkHead& head = HeadOf(ref);
-    head.dirtyFields[ref.cell % ChunkObjects] = remaining;
+    const Span<uint64> words = DirtyWordsOf(ref);
+    for (usize word = 0; word < NetFieldMask::WordCount; ++word) {
+        ROCKS_ASSERT(word < words.Size() || remaining.words[word] == 0);
+        if (word < words.Size()) {
+            words[word] = remaining.words[word];
+        }
+    }
+
     const uint64 bit = uint64{1} << (ref.cell % ChunkObjects);
     if (remaining.IsEmpty()) {
         head.dirty &= ~bit;

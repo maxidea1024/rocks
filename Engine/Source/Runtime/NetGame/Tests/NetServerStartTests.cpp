@@ -238,6 +238,40 @@ TEST(NetServerStart_NoMemoryForItsObjectsEndsThePlayer) {
     }
 }
 
+// 연결 하나가 가질 수 있는 자리를 넘게 받는 접속자도 끝난다. 메모리가 아니라 그 한계를 말한다.
+TEST(NetServerStart_TooManyObjectsEndThePlayer) {
+    SystemAllocator system;
+    ScopedNetAllocatorOverride memory(system);
+    GameLogCounter logs(system);
+    Lobby lobby;
+    Table& table = lobby.table;
+    REQUIRE(table.Start());
+    World& world = lobby.Server();
+    PeerClient& peer = lobby.First();
+    lobby.Enter();
+    REQUIRE(lobby.RunUntilStarted());
+    NetServerReplication& replication = *table.Host().ServerReplication();
+    const uint32 link = LinkAt(table, 0);
+    replication.LimitPages(1);
+    CHECK((link != 0 && !replication.HasFailed(link) && logs.errors == 0));
+
+    // page 하나에 객체 넷이 들고, 묶음 하나는 page 32개다.
+    for (uint32 at = 0; at < 300; ++at) {
+        const ObjectHandle actor = SpawnReplicated(table);
+        CHECK(world.With<Actor>(actor, [](Actor& value) noexcept {
+            return value.SetReplicationFilter(NetFilterKind::Always);
+        }));
+    }
+
+    CHECK(lobby.RunUntil([&]() noexcept { return peer.closed == 1; }));
+    CHECK(peer.reason == NetCloseReason::InternalError);
+    CHECK(logs.errors == 1);
+    CHECK(StringView(logs.last).Contains("receives more objects than one connection can track",
+                                         StringComparison::CaseSensitive));
+    lobby.Run(Second);
+    CHECK((table.Host().PlayerCount() == 0 && table.Current() != nullptr));
+}
+
 // 두 쪽에 있는 레벨은 열리고 달라진 것이 도착해야 하고, 서버에 없는 레벨은 기다리지 않는다.
 TEST(NetServerStart_WaitsForLevelsBothSidesHave) {
     Lobby lobby;

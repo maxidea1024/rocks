@@ -16,11 +16,6 @@ constexpr uint32 MaxRefineMs = 1'000;
 constexpr uint32 MaxLeaveDelayMs = 30'000;
 constexpr uint32 MaxCellWaitMs = 600'000;
 
-template <typename T>
-Result<void> TryGrow(Array<T>& array, usize size) noexcept {
-    return array.Size() < size ? array.TryResize(size) : Result<void>::Success();
-}
-
 } // namespace
 
 NetInterest::Connection::Connection() noexcept
@@ -69,7 +64,7 @@ Result<void> NetInterest::TryCoverConnection(Connection& connection, uint32 coun
     const usize words = (usize{count} + WordBits - 1) / WordBits;
     for (Array<uint64>* bits :
          {&connection.close, &connection.leaving, &connection.marked, &connection.owned}) {
-        if (auto grown = TryGrow(*bits, words); !grown) {
+        if (auto grown = NetTryGrowTo(*bits, words); !grown) {
             return grown;
         }
     }
@@ -86,20 +81,20 @@ Result<void> NetInterest::TryCover(uint32 count) noexcept {
         return covered;
     }
 
-    if (auto grown = TryGrow(objects_, count); !grown) {
+    if (auto grown = NetTryGrowTo(objects_, count); !grown) {
         return grown;
     }
 
     // 목록에는 객체마다 한 번만 든다. 여기서 자리를 잡아 두면 넣는 것이 실패하지 않는다.
     for (Array<uint32>* list : {&stale_, &changed_, &must_, &hurry_, &ungrouped_, &inherited_,
                                 &newRoots_, &instant_, &wantedRoots_}) {
-        if (auto reserved = list->TryEnsureCapacity(count); !reserved) {
+        if (auto reserved = list->TryReserve(count); !reserved) {
             return reserved;
         }
     }
 
     for (Array<uint64>* bits : {&wanted_, &cellObjects_}) {
-        if (auto grown = TryGrow(*bits, (usize{count} + WordBits - 1) / WordBits); !grown) {
+        if (auto grown = NetTryGrowTo(*bits, (usize{count} + WordBits - 1) / WordBits); !grown) {
             return grown;
         }
     }
@@ -118,7 +113,7 @@ Result<void> NetInterest::TryCover(uint32 count) noexcept {
 
 Result<void> NetInterest::TryAddConnection(uint32 number) noexcept {
     ROCKS_ASSERT(number != 0 && ConnectionOf(number) == nullptr);
-    if (auto grown = TryGrow(connections_, number); !grown) {
+    if (auto grown = NetTryGrowTo(connections_, number); !grown) {
         return grown;
     }
 
@@ -131,6 +126,7 @@ Result<void> NetInterest::TryAddConnection(uint32 number) noexcept {
         return covered;
     }
 
+    made.Value()->marks.LimitChunks(pageChunks_);
     if (auto reserved = made.Value()->marks.TryReserve(); !reserved) {
         return reserved;
     }
@@ -142,6 +138,20 @@ Result<void> NetInterest::TryAddConnection(uint32 number) noexcept {
 bool NetInterest::HasFailed(uint32 number) const noexcept {
     const Connection* connection = ConnectionOf(number);
     return connection != nullptr && connection->hasFailed;
+}
+
+bool NetInterest::IsTableFull(uint32 number) const noexcept {
+    const Connection* connection = ConnectionOf(number);
+    return connection != nullptr && connection->isTableFull;
+}
+
+void NetInterest::LimitPages(uint32 chunks) noexcept {
+    pageChunks_ = chunks;
+    for (UniquePtr<Connection>& connection : connections_) {
+        if (connection != nullptr) {
+            connection->marks.LimitChunks(chunks);
+        }
+    }
 }
 
 void NetInterest::ReleasePages() noexcept {
@@ -157,7 +167,7 @@ void NetInterest::ReleasePages() noexcept {
 
 bool NetInterest::IsPageIdle(const Connection& connection, uint32 first) noexcept {
     const uint64 bits = connection.close[first / WordBits] | connection.leaving[first / WordBits];
-    return (bits >> (first % WordBits) & ((uint64{1} << NetPageSlots) - 1)) == 0;
+    return (bits >> (first % WordBits) & ((uint64{1} << NetInterestPageSlots) - 1)) == 0;
 }
 
 bool NetInterest::ArePagesRight(uint32 number) const noexcept {
@@ -167,7 +177,7 @@ bool NetInterest::ArePagesRight(uint32 number) const noexcept {
     }
 
     bool isRight = true;
-    for (uint32 first = 0; first < count_; first += NetPageSlots) {
+    for (uint32 first = 0; first < count_; first += NetInterestPageSlots) {
         const bool isIdle = IsPageIdle(connection, first);
         isRight =
             isRight && (isIdle ? !connection.marks.Has(first) || connection.marks.IsNoted(first)
@@ -179,7 +189,11 @@ bool NetInterest::ArePagesRight(uint32 number) const noexcept {
 
 bool NetInterest::TryTake(Connection& connection, uint32 index) noexcept {
     const bool isTaken = connection.marks.TryTake(index) != nullptr;
-    connection.hasFailed = connection.hasFailed || !isTaken;
+    if (!isTaken && !connection.hasFailed) {
+        connection.hasFailed = true;
+        connection.isTableFull = connection.marks.IsFull();
+    }
+
     return isTaken;
 }
 
@@ -759,7 +773,7 @@ void NetInterest::SetLeaving(uint32 connection, uint32 index, bool isLeaving,
 bool NetInterest::HasLeft(uint32 connection, uint32 index, uint64 nowMs) const noexcept {
     const Connection& receiver = *connections_[connection - 1];
     return Has(receiver.leaving, index) &&
-           NetElapsedMs(nowMs, receiver.marks.Read(index).leftAt[index % NetPageSlots]) >=
+           NetElapsedMs(nowMs, receiver.marks.Read(index).leftAt[index % NetInterestPageSlots]) >=
                settings_.leaveDelayMs;
 }
 

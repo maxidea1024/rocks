@@ -11,13 +11,14 @@ namespace rocks::net::test::net_sparse_pages_tests_file {
 
 namespace {
 
-constexpr uint32 PerChunk = 32 * NetPageSlots;
+constexpr uint32 PageSlots = 8;
+constexpr uint32 PerChunk = 32 * PageSlots;
 
 struct Values {
-    uint32 at[NetPageSlots]{};
+    uint32 at[PageSlots]{};
 };
 
-using Table = NetSparsePages<Values>;
+using Table = NetSparsePages<Values, PageSlots>;
 
 bool IsUnused(const Values& page) noexcept {
     uint32 any = 0;
@@ -35,7 +36,7 @@ void Release(Table& table) noexcept {
 bool Put(Table& table, uint32 index, uint32 value) noexcept {
     if (value == 0) {
         if (Values* page = table.Find(index); page != nullptr) {
-            page->at[index % NetPageSlots] = 0;
+            page->at[index % PageSlots] = 0;
             table.NoteIdle(index);
         }
 
@@ -47,12 +48,12 @@ bool Put(Table& table, uint32 index, uint32 value) noexcept {
         return false;
     }
 
-    page->at[index % NetPageSlots] = value;
+    page->at[index % PageSlots] = value;
     return true;
 }
 
 uint32 Get(const Table& table, uint32 index) noexcept {
-    return table.Read(index).at[index % NetPageSlots];
+    return table.Read(index).at[index % PageSlots];
 }
 
 } // namespace
@@ -124,11 +125,11 @@ TEST(NetSparsePages_TakenAgainPagesAreBlank) {
 // 돌려준 묶음의 빈자리에 새 묶음이 들어온다. 그때 빈 page를 찾는 자리는 이미 그 뒤에 있다.
 TEST(NetSparsePages_NewChunksFillTheHoles) {
     constexpr uint32 Chunks = 8;
-    constexpr uint32 ChunkPages = PerChunk / NetPageSlots;
+    constexpr uint32 ChunkPages = PerChunk / PageSlots;
     Table table;
     REQUIRE(table.TryCover(PerChunk * Chunks * 2));
     const auto put = [&](uint32 page, uint32 value) noexcept {
-        REQUIRE(Put(table, page * NetPageSlots, value));
+        REQUIRE(Put(table, page * PageSlots, value));
     };
     for (uint32 page = 0; page < Chunks * ChunkPages; ++page) {
         put(page, page + 1);
@@ -155,7 +156,7 @@ TEST(NetSparsePages_NewChunksFillTheHoles) {
     for (uint32 page = 0; page < first + 3 * ChunkPages + 1; ++page) {
         const bool isEmpty =
             (page >= 2 * ChunkPages && page < 5 * ChunkPages) || page == 6 * ChunkPages;
-        same = same && Get(table, page * NetPageSlots) == (isEmpty ? 0 : page + 1);
+        same = same && Get(table, page * PageSlots) == (isEmpty ? 0 : page + 1);
     }
 
     CHECK(same);
@@ -165,15 +166,15 @@ TEST(NetSparsePages_NewChunksFillTheHoles) {
 TEST(NetSparsePages_AddressesStay) {
     constexpr uint32 Slots = PerChunk * 40;
     Table table;
-    REQUIRE((table.TryCover(NetPageSlots) && Put(table, 0, 9)));
+    REQUIRE((table.TryCover(PageSlots) && Put(table, 0, 9)));
     Values* first = table.Find(0);
     REQUIRE(table.TryCover(Slots));
-    for (uint32 index = NetPageSlots; index < Slots; index += NetPageSlots) {
+    for (uint32 index = PageSlots; index < Slots; index += PageSlots) {
         REQUIRE(Put(table, index, index));
     }
 
     Values* last = table.Find(Slots - 1);
-    for (uint32 index = NetPageSlots; index < Slots - NetPageSlots; index += NetPageSlots) {
+    for (uint32 index = PageSlots; index < Slots - PageSlots; index += PageSlots) {
         REQUIRE(Put(table, index, 0));
     }
 
@@ -181,7 +182,7 @@ TEST(NetSparsePages_AddressesStay) {
     Release(table);
     CHECK((table.PageCount() == 2 && table.MemoryBytes() < full / 4));
     CHECK((table.Find(0) == first && table.Find(Slots - 1) == last));
-    CHECK((first->at[0] == 9 && last->at[0] == Slots - NetPageSlots));
+    CHECK((first->at[0] == 9 && last->at[0] == Slots - PageSlots));
 }
 
 // 쓰는 수가 여유 안에서 오르내리면 할당하지 않는다.
@@ -194,7 +195,7 @@ TEST(NetSparsePages_SmallSwingsDoNotAllocate) {
     CHECK(counted.Attempts() <= 5);
     const auto fill = [&](uint32 pages, uint32 value) noexcept {
         for (uint32 page = 0; page < pages; ++page) {
-            REQUIRE(Put(table, page * NetPageSlots, page < pages / 2 ? 1 : value));
+            REQUIRE(Put(table, page * PageSlots, page < pages / 2 ? 1 : value));
         }
     };
     constexpr uint32 Most = 40 * 32;
@@ -202,7 +203,7 @@ TEST(NetSparsePages_SmallSwingsDoNotAllocate) {
     const uint64 before = counted.Attempts();
     for (uint32 turn = 0; turn < 20; ++turn) {
         for (uint32 page = Most - 200; page < Most; ++page) {
-            REQUIRE(Put(table, page * NetPageSlots, turn % 2));
+            REQUIRE(Put(table, page * PageSlots, turn % 2));
         }
 
         Release(table);
@@ -226,7 +227,7 @@ TEST(NetSparsePages_FailedAllocationsChangeNothing) {
         }
 
         for (uint32 page = 0; page < 20 * 32; ++page) {
-            const uint32 index = page * NetPageSlots;
+            const uint32 index = page * PageSlots;
             if (!Put(table, index, page + 1)) {
                 ++failures;
                 CHECK((!table.Has(index) && table.PageCount() == page));
@@ -238,7 +239,7 @@ TEST(NetSparsePages_FailedAllocationsChangeNothing) {
         failing.DisableFailure();
         bool same = table.PageCount() == 20 * 32;
         for (uint32 page = 0; page < 20 * 32; ++page) {
-            same = same && Get(table, page * NetPageSlots) == page + 1;
+            same = same && Get(table, page * PageSlots) == page + 1;
         }
 
         CHECK((same && failures <= 1));
@@ -249,6 +250,73 @@ TEST(NetSparsePages_FailedAllocationsChangeNothing) {
     }
 
     CHECK(false); // 끝까지 가 본 적이 없다
+}
+
+// 번호는 16 bit다. 가장 큰 번호까지 쓸 수 있고, 그 다음은 표를 바꾸지 않고 거절한다.
+TEST(NetSparsePages_StopsAtTheLastPageNumber) {
+    constexpr uint32 Limit = Table::PageLimit;
+    CHECK(Limit == 65'504);
+    SystemAllocator system;
+    rocks::test::NFailAllocator counted(system);
+    const ScopedNetAllocatorOverride scope(counted);
+    Table table;
+    REQUIRE(table.TryCover((Limit + 1) * PageSlots));
+    bool same = true;
+    for (uint32 page = 0; page < Limit; ++page) {
+        CHECK(!table.IsFull());
+        same = Put(table, page * PageSlots, page + 1) && same;
+    }
+
+    CHECK((same && table.IsFull() && table.PageCount() == Limit));
+    // 할당해 보지도 않는다.
+    CHECK(table.SlotsAfterTake() == Limit * PageSlots);
+    const uint64 before = counted.Attempts();
+    CHECK(table.TryTake(Limit * PageSlots) == nullptr);
+    CHECK((counted.Attempts() == before && !table.Has(Limit * PageSlots)));
+    CHECK(Put(table, (Limit - 1) * PageSlots + 1, 5)); // 있는 page는 준다
+    for (uint32 page = 0; page < Limit; ++page) {
+        same = same && Get(table, page * PageSlots) == page + 1;
+    }
+
+    CHECK(same);
+    REQUIRE(Put(table, 0, 0));
+    Release(table);
+    CHECK((!table.IsFull() && Put(table, Limit * PageSlots, 7) && table.IsFull()));
+    CHECK((Get(table, Limit * PageSlots) == 7 && Get(table, PageSlots) == 2));
+}
+
+// 함께 커져야 하는 것은 TryTake 앞에 물은 수면 모자라지 않는다.
+TEST(NetSparsePages_TellsHowManyFitAfterATake) {
+    Table table;
+    table.LimitChunks(20);
+    REQUIRE(table.TryCover(PerChunk * 21));
+    CHECK(table.SlotsAfterTake() == PerChunk);
+    uint32 promised = 0;
+    for (uint32 page = 0; page < 20 * 32; ++page) {
+        promised = math::Max(promised, table.SlotsAfterTake());
+        REQUIRE(Put(table, page * PageSlots, 1));
+        CHECK(table.PageCount() * PageSlots <= promised);
+    }
+
+    CHECK((table.IsFull() && promised == PerChunk * 20));
+    CHECK(!Put(table, 20 * PerChunk, 1));
+}
+
+TEST(NetCapacity_GrowsByAnEighthUpToTheLimit) {
+    CHECK(NetGrownCapacity(0, 1, 2) == 2);
+    CHECK(NetGrownCapacity(0, 1, 1'000) == 256);
+    CHECK(NetGrownCapacity(256, 256, 1'000) == 256);
+    CHECK(NetGrownCapacity(256, 257, 1'000) == 512);
+    CHECK(NetGrownCapacity(256, 900, 1'000) == 900);
+    CHECK(NetGrownCapacity(800, 801, 1'000) == 1'000);
+    CHECK(NetGrownCapacity(80'000, 80'001, 1'000'000) == 90'000);
+    CHECK(NetGrownCapacity(16'777'000, 16'777'001, 16'777'216) == 16'777'216);
+    Array<uint32> values(NetAllocator());
+    REQUIRE(NetTryGrowTo(values, 1'000));
+    CHECK((values.Size() == 1'000 && values.Capacity() == 1'000 && values[999] == 0));
+    values[999] = 3;
+    REQUIRE((NetTryGrowTo(values, 10) && NetTryGrowTo(values, 1'001)));
+    CHECK((values.Size() == 1'001 && values.Capacity() == 1'001 && values[999] == 3));
 }
 
 // 모든 자리를 갖는 보통 배열과 견준다.
@@ -278,9 +346,9 @@ TEST(NetSparsePages_RandomAgainstAnArray) {
             if (random.NextUInt32Below(3) == 0) {
                 Release(table);
                 uint32 pages = 0;
-                for (uint32 first = 0; first < slots; first += NetPageSlots) {
+                for (uint32 first = 0; first < slots; first += PageSlots) {
                     bool isUsed = false;
-                    for (uint32 at = first; at < math::Min(first + NetPageSlots, slots); ++at) {
+                    for (uint32 at = first; at < math::Min(first + PageSlots, slots); ++at) {
                         isUsed = isUsed || model[at] != 0;
                     }
 
