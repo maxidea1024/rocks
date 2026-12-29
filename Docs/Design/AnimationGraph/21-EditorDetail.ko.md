@@ -18,7 +18,7 @@
 
 AG9a는 지금 트렁크에서 만들고 시험할 수 있다. 나머지는 Strata의 묶음이 트렁크에 들어온 뒤에 한다.
 
-AG9b의 클래스와 순서는 [24장](24-EditorWindowDetail.ko.md)에 있다.
+AG9b의 클래스와 순서는 [24장](24-EditorWindowDetail.ko.md)에, AG9d의 단계와 규칙은 [25장](25-StateMachineEditorDetail.ko.md)에 있다.
 
 이 장에서 하지 않는 것은 컴포지션 편집기(ACM10)와 블렌드 편집기(AB8)다. 셋은 같은 모듈에 두고 미리 보기를 함께 쓴다(21.2절).
 
