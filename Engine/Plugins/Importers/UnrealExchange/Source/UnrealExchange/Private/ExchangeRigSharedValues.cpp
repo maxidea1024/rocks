@@ -317,58 +317,83 @@ Result<void> ExchangeRigSharedValues::FillVariable(Group& group) noexcept {
 }
 
 Result<void> ExchangeRigSharedValues::WriteComputed() noexcept {
-    for (const ExchangeRigAssembly::Computed& computed : assembly_.computed_) {
-        if (groupOf_[computed.pin] == ExchangeRigNone) {
-            continue;
+    const Span<const ExchangeRigAssembly::Computed> all = assembly_.computed_.View();
+    // 노드 하나의 핀들이다. 결과는 고치는 변수에서 셈하므로 모든 칸을 셈한 뒤에 적는다.
+    Array<uint32> stages(assembly_.allocator_);
+    Array<uint32> moves(assembly_.allocator_);
+    for (usize index = 0; index < all.Size(); ++index) {
+        const ExchangeRigAssembly::Computed& computed = all[index];
+        const bool isFirst = index == 0 || all[index - 1].node != computed.node;
+        const bool isLast = index + 1 == all.Size() || all[index + 1].node != computed.node;
+        if (isFirst) {
+            stages.Clear();
+            moves.Clear();
         }
 
-        const Group& group = groups_[groupOf_[computed.pin]];
-        assembly_.Begin(computed.node);
-        ExchangeRigTypeRef type;
-        Array<ExchangeRigTypeRef> cells(assembly_.allocator_);
-        (void)ExchangeRigTypeRef::Read(assembly_.source_.Pins()[computed.pin].json, type);
-        const auto isKnown = assembly_.types_.CellTypes(type, cells);
-        if (!isKnown) {
-            return Result<void>::Failure(isKnown.Error());
+        auto done = WritePin(computed, !isFirst || !isLast, stages, moves);
+        if (done && isLast) {
+            assembly_.Begin(computed.node);
+            done = stages.TryAppend(moves.View());
+            done = done && !stages.IsEmpty() ? assembly_.ExtendChain(stages.View()) : Move(done);
         }
 
-        Array<Name> names(assembly_.allocator_);
-        if (group.root.kind == RootKind::Variable) {
-            const ExchangeRigSourceNode& getter =
-                assembly_.source_.Nodes()[assembly_.pinNodes_[group.root.pin]];
-            StringView text;
-            (void)ReadString(Member(getter.json, "variable"), text);
-            const auto name = assembly_.draft_.Catalog().Names().TryIntern(text);
-            if (name) {
-                for (const ControlRigVariable& variable : assembly_.variables_.Find(name.Value())) {
-                    if (auto kept = names.TryPushBack(variable.name); !kept) {
-                        return kept;
-                    }
-                }
-            }
-        } else if (auto kept = names.TryAppend(group.names.View()); !kept) {
-            return kept;
-        }
-
-        if (names.IsEmpty() || names.Size() != cells.Size()) {
-            // 변수나 타입을 옮기지 못했다. 그 까닭은 이미 적었다.
-            continue;
-        }
-
-        // 결과는 고치는 변수에서 셈하므로 모든 칸을 셈한 뒤에 적는다.
-        Array<uint32> setters(assembly_.allocator_);
-        ExchangeRigAssembly::Placement value;
-        value.node = computed.node;
-        value.expression = computed.expression;
-        auto done =
-            assembly_.SetVariables(value, names.View(), cells.View(), cells.Size() > 1, setters);
-        done = done ? assembly_.Chain(setters.View()) : Move(done);
         if (!done) {
             return done;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ExchangeRigSharedValues::WritePin(const ExchangeRigAssembly::Computed& computed,
+                                               bool hasOthers, Array<uint32>& stages,
+                                               Array<uint32>& moves) noexcept {
+    if (groupOf_[computed.pin] == ExchangeRigNone) {
+        return Result<void>::Success();
+    }
+
+    const Group& group = groups_[groupOf_[computed.pin]];
+    assembly_.Begin(computed.node);
+    ExchangeRigTypeRef type;
+    Array<ExchangeRigTypeRef> cells(assembly_.allocator_);
+    (void)ExchangeRigTypeRef::Read(assembly_.source_.Pins()[computed.pin].json, type);
+    const auto isKnown = assembly_.types_.CellTypes(type, cells);
+    if (!isKnown) {
+        return Result<void>::Failure(isKnown.Error());
+    }
+
+    Array<Name> names(assembly_.allocator_);
+    if (group.root.kind == RootKind::Variable) {
+        const ExchangeRigSourceNode& getter =
+            assembly_.source_.Nodes()[assembly_.pinNodes_[group.root.pin]];
+        StringView text;
+        (void)ReadString(Member(getter.json, "variable"), text);
+        const auto name = assembly_.draft_.Catalog().Names().TryIntern(text);
+        if (name) {
+            for (const ControlRigVariable& variable : assembly_.variables_.Find(name.Value())) {
+                if (auto kept = names.TryPushBack(variable.name); !kept) {
+                    return kept;
+                }
+            }
+        }
+    } else if (auto kept = names.TryAppend(group.names.View()); !kept) {
+        return kept;
+    }
+
+    if (names.IsEmpty() || names.Size() != cells.Size()) {
+        // 변수나 타입을 옮기지 못했다. 그 까닭은 이미 적었다.
+        return Result<void>::Success();
+    }
+
+    const bool isStaged = hasOthers || cells.Size() > 1;
+    Array<uint32> setters(assembly_.allocator_);
+    ExchangeRigAssembly::Placement value;
+    value.node = computed.node;
+    value.expression = computed.expression;
+    auto done = assembly_.SetVariables(value, names.View(), cells.View(), isStaged, setters);
+    const usize stageCount = isStaged ? cells.Size() : 0;
+    done = done ? stages.TryAppend(setters.View().Slice(0, stageCount)) : Move(done);
+    return done ? moves.TryAppend(setters.View().Slice(stageCount, cells.Size())) : Move(done);
 }
 
 Result<void> ExchangeRigSharedValues::PlacePending() noexcept {

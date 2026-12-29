@@ -111,13 +111,14 @@ UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산�
 | `Get Control Shape` | `Control` → `Visible`, `Color`, `Shape`, `Shape Transform` | |
 | `Set Control Shape` | 위와 같은 입력(`Visible`의 기본은 참) | 네 가지를 모두 쓴다. 쓸 수 없는 것이 하나라도 있으면 아무것도 바꾸지 않는다. 색은 채널마다 1바이트로 담고 0에서 1 밖은 자른다 |
 | `Set Control Color` | `Control`, `Color` | |
+| `Find Channel` | `Control`, `Channel` → `Item`, `Found` | 컨트롤을 따르는 채널 가운데 애니메이터가 보는 이름이 `Channel`인 것. 이름은 `DisplayName` 메타데이터이고, 없으면 모듈을 뗀 요소의 이름이다. 없으면 `Found`가 거짓이고 알리지 않는다 |
 | `Set Control Visibility` | `Control`, `Visible`(기본 참) | 여럿은 `Get Items`와 `For Each`로 한다 |
 
 - `Type`은 `Bool`, `Int`, `Float`, `Vec2`, `Vec3`, `Rotator`, `Transform`이고 기본은 `Float`다. 컨트롤의 종류와 맞아야 한다: `Float`는 `Float`와 `ScaleFloat`, `Vec3`는 `Position`과 `Scale`, `Rotator`는 `Rotator`와 `Transform`이다. 다르면 `WrongElementKind`다. 저절로 바꾸지 않는다. UE는 경고 없이 뜻 없는 값을 읽는다.
 - **`Rotator`로 읽으면** 기억한 각도다. `Transform` 컨트롤의 370°도 그대로 읽는다. `Rotator`로 `Transform` 컨트롤에 쓰면 각도만 바뀐다.
 - **`Transform`으로 읽고 쓰면** 어느 종류에나 된다. 오프셋 기준의 local 변환을 읽고(9.3절의 오프셋을 섞지 않는다), 쓸 때는 종류에 없는 성분을 버린다. 각도는 앞 각도에 가까운 것을 고른다. 부모가 움직이는 동안 제자리를 지킨 컨트롤은 종류에 없는 성분도 local에 남는다. 예: X축 `Float` 컨트롤이 옆으로 밀린 만큼이다. `Transform`으로 읽으면 그것까지 나오고(UE와 같다), 종류에 맞는 타입으로 읽으면 값만 나온다.
 - 열거형을 붙인 `Int` 컨트롤은 `Int`로 읽는다. 에셋의 열거형과 핀의 열거형이 같은지를 컴파일할 때 알 수 없다.
-- 채널도 컨트롤 요소이므로 같은 노드로 읽고 쓴다. UE는 (컨트롤, 채널 이름)으로 찾는 노드를 타입마다 따로 둔다. `Get Children`(9.7절)으로 채널을 찾을 수 있다.
+- 채널도 컨트롤 요소이므로 같은 노드로 읽고 쓴다. UE는 (컨트롤, 채널 이름)으로 찾는 노드를 타입마다 따로 둔다. `Find Channel`로 찾은 뒤 읽고 쓴다.
 - 대리 컨트롤이 움직일 컨트롤의 목록을 읽고 바꾸는 노드는 편집기가 쓰는 자료라 CTR11로 미룬다.
 
 ## 9.5 부모
@@ -157,6 +158,7 @@ UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산�
 | `Get Parent` | `Child` → `Parent`, `Found` | 부모가 없으면 빈 이름과 거짓이고 알리지 않는다 |
 | `Get Siblings` | `Item`, `Include Item`(거짓) → `Items[]` | 부모의 자식 차례. 부모가 없으면 부모 없는 요소들. 커브는 빼고, 커브에 물으면 비어 있다 |
 | `Get Chain` | `Start`, `End`, `Include Start`(참), `Include End`(참), `Reverse`(거짓) → `Items[]` | `Start`에서 `End`까지. `End`에서 부모를 따라 `Start`를 찾는다. 닿지 못하면 비고 `InvalidValue`다. 둘이 같으면 하나다 |
+| `Get First Child Chain` | `Start` → `Items[]` | `Start`, 그 첫 자식, 그 첫 자식의 차례로 끝까지. 첫 부모가 그 요소인 것 가운데 번호가 가장 작은 것이 첫 자식이다. 첫 본만 아는 꼬리와 밧줄에 쓴다 |
 | `Find Closest Item` | `Items[]`, `Point` → `Item`, `Index`, `Distance`, `Found` | global로 잰다. 같으면 앞의 것. 목록이 비면 `Found`가 거짓이다 |
 | `Get Parent Indices` | `Items[]` → `Indices[]` | 배열 안에서 가장 가까운 조상의 자리. 없으면 −1 |
 | `Make Item`, `Break Item` | `Kind`(`RigElementKind`, 기본 `Bone`), `Name` ↔ `Item`. `Break Item`은 `Short Name`도 준다 | 짧은 이름은 조립 rig에서 모듈의 이름을 뗀 것이다(18.3절). 보통 rig에서는 `Name`과 같다 |
@@ -186,7 +188,8 @@ UE의 `Propagate Transform`은 두지 않는다. 낡은 global을 다시 계산�
 | `Remove All Metadata` | `Item` → `Removed` | 태그는 남는다. UE는 태그도 지운다 |
 | `Has Metadata` | `Item`, `Name` → `Found` | 타입은 보지 않는다. UE는 타입을 받는다 |
 | `Get Items With Metadata` | `Name`, `Kind` → `Items[]` | |
-| `Add Tags`, `Remove Tags` | `Item`, `Tags[]` | |
+| `Add Tags` | `Item`, `Tags[]` | |
+| `Remove Tags` | `Item`, `Tags[]` → `Removed` | 하나라도 있어서 지웠으면 참이다 |
 | `Has Tags` | `Item`, `Tags[]` → `Found` | 모두 있으면 참이다. 빈 배열이면 참이다 |
 | `Get Tags` | `Item` → `Tags[]` | 단 차례 |
 | `Get Items With Tags` | `Tags[]`, `Kind` → `Items[]` | 모두 가진 요소 |
@@ -262,6 +265,8 @@ struct RigPoseItem {
 | `Set Pose` | `Pose`, `All Items`, `Items[]`, `Kind`, `Space`(기본 `Global`), `Weight`, `Move Children` | `All Items`면 `Pose`의 모두 |
 | `Make Pose Item` | `Item`, `Local`, `Global`, `Angles`, `Curve Value`, `Has Curve Value` → `Pose Item` | |
 | `Break Pose Item` | `Pose Item` → 위의 여섯 | |
+| `Make Pose` | `Items[]`, `Local[]`, `Global[]`, `Curve Values[]` → `Pose` | 짧은 배열에 없는 변환은 항등이고, 커브 값은 없는 것이다. 유한하지 않은 값이 든 항목은 알리고 뺀다 |
+| `Break Pose` | `Pose`, `Kind` → `Items[]`, `Local[]`, `Global[]`, `Curve Values[]` | 네 배열의 길이가 같다. 계층이 아니라 담은 값이다. UE의 `Pose Get Transform Array` |
 | `Find Pose Item` | `Pose`, `Item` → `Pose Item`, `Index`, `Found` | |
 | `Blend Poses` | `A`, `B`, `Weight`(기본 0.5) → `Pose` | `A`에 있는 요소만. `B`에 없으면 `A`의 것 |
 | `Compare Poses` | `A`, `B`, `All Items`, `Items[]`, `Kind`, `Space`(기본 `Local`), `Position`·`Rotation`·`Scale`·`Curve Threshold`(기본 0.1, 0, 0, 0) → `Equal`, `Changed[]` | UE의 `Get Pose Cache Delta` |
@@ -276,8 +281,8 @@ struct RigPoseItem {
 - **`Set Pose`의 커브**: 값이 있으면 `Weight`로 섞어 쓴다. 값이 없으면 `Weight`가 1일 때만 지운다.
 - **부모.** local은 담을 때의 부모 기준이다. 그 사이에 부모를 바꿨으면 global로 써야 제자리다. UE는 담을 때의 부모로 되돌리는데, 가중을 준 부모 여럿을 담지 못한다. 도움말에 적는다.
 - 요소를 짝지을 때는 번호로 찾는 임시 표를 써서 원소의 수에 비례한다.
-- **`Compare Poses`**(CTR13d)는 달라진 요소를 `A`의 차례로 내고, `B`에만 있는 것을 뒤에 붙인다. 한쪽에만 있는 것은 달라진 것이다. 고른 요소가 두 pose에 모두 없어도 그렇다. 차이가 문턱과 같거나 크면 달라진 것이고, 문턱이 0이면 그것은 견주지 않는다. 이동과 크기는 축마다 보고, 회전은 두 회전 사이의 각을 본다. UE는 오일러 각을 축마다 빼서 179°와 -179°를 358° 다르다고 한다. 그것은 고쳤다. 값이 없는 커브는 0이고, rig에 없는 요소는 견주지 않는다.
-- UE의 `Pose Get Transform Array`는 담은 값을 배열로 푼다. `Break Pose`로 CTR13d에서 더한다. `Pose Asset` 노드(자세 에셋의 이름과 값으로 섞기)는 자세 에셋이 Rocks에 있을 때 CTR9에서 다룬다.
+- **`Compare Poses`**는 달라진 요소를 `A`의 차례로 내고, `B`에만 있는 것을 뒤에 붙인다. 한쪽에만 있는 것은 달라진 것이다. 고른 요소가 두 pose에 모두 없어도 그렇다. 차이가 문턱과 같거나 크면 달라진 것이고, 문턱이 0이면 그것은 견주지 않는다. 이동과 크기는 축마다 보고, 회전은 두 회전 사이의 각을 본다. UE는 오일러 각을 축마다 빼서 179°와 -179°를 358° 다르다고 한다. 그것은 고쳤다. 값이 없는 커브는 0이고, rig에 없는 요소는 견주지 않는다.
+- `Pose Asset` 노드(자세 에셋의 이름과 값으로 섞기)는 자세 에셋이 Rocks에 있을 때 CTR9에서 다룬다.
 
 ## 9.11 디버그 표시
 

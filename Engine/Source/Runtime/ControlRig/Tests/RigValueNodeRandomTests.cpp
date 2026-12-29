@@ -140,7 +140,9 @@ bool MovesValues(StringView key) noexcept {
     // 없으면 Default를 그대로 낸다.
     return key.StartsWith("Rig.Array.") || key.StartsWith("Rig.GetMetadata") ||
            key.StartsWith("Rig.GetModuleMetadata") || key == "Rig.GetAnimationAttribute" ||
-           key == "Rig.BreakPoseItem" || key == "Rig.FindPoseItem" || key == "Rig.BlendPoses";
+           key.StartsWith("Rig.BreakPose") || key == "Rig.Math.BreakTransforms" ||
+           key == "Rig.Math.MakeVectors" || key == "Rig.Math.BreakVectors" ||
+           key == "Rig.FindPoseItem" || key == "Rig.BlendPoses";
 }
 
 } // namespace

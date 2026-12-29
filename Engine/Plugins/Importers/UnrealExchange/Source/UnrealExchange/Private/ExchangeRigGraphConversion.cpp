@@ -67,6 +67,7 @@ Result<void> ExchangeRigGraphConversion::Run() noexcept {
     auto ready = order_.Build();
     ready = ready ? FindOffsets() : Move(ready);
     ready = ready && input_.documentNodes == nullptr ? ownNodes_.Update() : Move(ready);
+    ready = ready ? AddExchangeRigTables(table_) : Move(ready);
     if (!ready) {
         return ready;
     }
@@ -157,8 +158,8 @@ Result<void> ExchangeRigGraphConversion::WriteNodes(ExchangeRigAssembly& assembl
 Result<bool> ExchangeRigGraphConversion::TryBuild() noexcept {
     const usize failureCount = failures_.Items().Size();
     ExchangeRigDraft draft(nodes_.Catalog(), context_.asset, allocator_);
-    const ExchangeRigAssemblyInput input{source_, order_,    input_.types,   input_.variables,
-                                         values_, failures_, offsets_.View()};
+    const ExchangeRigAssemblyInput input{source_,   order_, input_.types, input_.variables, values_,
+                                         failures_, table_, controls_,    offsets_.View()};
     ExchangeRigAssembly assembly(input, draft, allocator_);
     const auto hasChanged = [&]() noexcept { return failures_.Items().Size() != failureCount; };
 
@@ -492,6 +493,40 @@ Result<void> ExchangeRigGraphConversion::WarnAboutValues(Span<const uint32> node
     return Result<void>::Success();
 }
 
+Result<void>
+ExchangeRigGraphConversion::WarnAboutDifferences(Span<const ExchangeRigNote> notes) noexcept {
+    for (usize index = 0; index < notes.Size(); ++index) {
+        // 노드 하나의 것은 이어져 있다.
+        bool isKnown = false;
+        for (usize before = index; before-- > 0 && notes[before].node == notes[index].node;) {
+            isKnown = isKnown || notes[before].reason == notes[index].reason;
+        }
+
+        if (isKnown) {
+            continue;
+        }
+
+        if (auto warned =
+                context_.WarnItem(exchange_rig_graph_conversion::Row::Graphs,
+                                  source_.Nodes()[notes[index].node].name, notes[index].reason);
+            !warned) {
+            return warned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void ExchangeRigGraphConversion::LogSkipped(Span<const uint32> nodes) const noexcept {
+    for (const uint32 index : nodes) {
+        const ExchangeRigSourceNode& node = source_.Nodes()[index];
+        Log::Info(LogUnrealExchangeControlRig,
+                  "Unreal Control Rig {Asset}: {Graph}: the node {Node} ({Type}) does not change "
+                  "the pose and is left out",
+                  context_.asset, source_.Graphs()[node.graph].path, node.name, node.type);
+    }
+}
+
 Result<void> ExchangeRigGraphConversion::Commit(ExchangeRigAssembly& assembly,
                                                 ExchangeRigDraft& draft) noexcept {
     nodegraph::GraphLayout& layout = input_.layout.graphs[0];
@@ -522,9 +557,12 @@ Result<void> ExchangeRigGraphConversion::Commit(ExchangeRigAssembly& assembly,
                                   "value is used")
                 : Move(done);
     done = done ? WarnAboutValues(assembly.OldNameNodes(), ExchangeRigOldNameReason) : Move(done);
-    return done ? WarnAboutValues(assembly.CopiedNodes(),
+    done = done ? WarnAboutValues(assembly.CopiedNodes(),
                                   "it changes a part of a value in place; Rocks changes a copy")
                 : Move(done);
+    done = done ? WarnAboutDifferences(assembly.Differences()) : Move(done);
+    LogSkipped(assembly.SkippedNodes());
+    return done;
 }
 
 } // namespace rocks::exchange_detail

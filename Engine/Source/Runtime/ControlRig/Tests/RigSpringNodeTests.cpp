@@ -533,6 +533,11 @@ TEST(RigSpringNodes_RefuseWrongInput) {
             scene.AimLinks(used);
             CHECK(scene.Refuses(Invalid));
         }
+
+        // 둘째 축은 없어도 된다.
+        scene.AimLinks(scene.count);
+        scene.Input(SecondaryAxis).Get<Vec3d>() = Vec3d();
+        scene.MustRun();
     }
 }
 

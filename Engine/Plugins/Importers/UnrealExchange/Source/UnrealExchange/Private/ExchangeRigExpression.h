@@ -95,13 +95,19 @@ public:
     Result<uint32> Field(uint32 index, uint32 field) noexcept;
     // 배열의 item번째 원소다. 배열보다 크면 기본값이다.
     Result<uint32> Item(uint32 index, uint32 item) noexcept;
-    // 점으로 나뉜 자리로 내려간다. 예: "Settings.Items.2.Weight"
+    // 점으로 나뉜 자리로 내려간다. 배열에서 번호가 아닌 칸으로 내려가면 원소마다의 그 칸을 모은
+    // 배열이다. 예: "Settings.Items.2.Weight", "Settings.Items.Weight"
     Result<uint32> Descend(uint32 index, StringView path) noexcept;
     // 칸 하나(ExchangeRigTypes::Flatten의 차례)다.
     Result<uint32> Cell(uint32 index, uint32 cell) noexcept;
 
     // 식 전체가 상수인지다.
     bool IsConstant(uint32 index) const noexcept;
+
+    // 정수나 열거형인 식의 값 n을 values[n]으로 바꾼 값이다. type은 그 값의 Rocks 타입이고,
+    // 열거형이면 values는 열거자의 값이다. values는 64개까지다.
+    Result<uint32> Mapped(uint32 index, nodegraph::PinTypeId type,
+                          Span<const double> values) noexcept;
 
     // 살아 있는 식(변수)을 처음 쓰일 때의 값 하나로 굳힌다. 살아 있는 부분마다 Constant 노드를
     // 거친다. 그런 부분이 없으면 index 그대로다.
@@ -180,11 +186,23 @@ private:
                                nodegraph::PinTypeId portType) noexcept;
     Result<bool> PlaceOutput(const ExchangeRigExpression& item, const Leaf& leaf,
                              const ExchangeRigPort& port, nodegraph::PinTypeId portType) noexcept;
+    // 열거형의 출력 from을 수로 바꿔 놓는다. item은 그 출력의 식이다.
+    Result<bool> PlaceNumber(const ExchangeRigPort& from, const ExchangeRigExpression& item,
+                             const Leaf& leaf, const ExchangeRigPort& port,
+                             nodegraph::PinTypeId portType) noexcept;
     Result<bool> PlaceFields(uint32 index, const Leaf& leaf, const ExchangeRigPort& port,
                              nodegraph::PinTypeId portType) noexcept;
     Result<bool> PlaceElement(uint32 index, const ExchangeRigPort& port) noexcept;
     Result<bool> PlaceList(uint32 index, const Leaf& leaf, const ExchangeRigPort& port,
                            nodegraph::PinTypeId portType) noexcept;
+    // 정수의 출력 from을 열거형의 핀 port에 잇는다. Rocks는 정수를 열거형으로 바꾸지 않으므로 값을
+    // 고르는 노드를 거친다.
+    Result<bool> PlaceEnumerator(const ExchangeRigPort& from, const Leaf& leaf,
+                                 const ExchangeRigPort& port,
+                                 nodegraph::PinTypeId portType) noexcept;
+    // Index가 index인 Select 노드의 출력이다. n번째 값은 타입이 type인 상수 values[n]이다.
+    Result<ExchangeRigPort> AddPick(const ExchangeRigPort& index, nodegraph::PinTypeId type,
+                                    Span<const double> values) noexcept;
     // 타입이 정해진 Constant 노드에 놓고 그 출력을 port에 잇는다.
     Result<bool> PlaceThroughNode(uint32 index, const Leaf& leaf, const ExchangeRigPort& port,
                                   nodegraph::PinTypeId portType) noexcept;

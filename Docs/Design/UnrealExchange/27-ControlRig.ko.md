@@ -227,7 +227,7 @@ UE 핀 하나는 Rocks 핀 하나가 아닐 때가 많다. `Aim`은 `Primary.Axi
 - 덤프에 값이 없는 배열 핀도 이어진 원소의 가장 큰 번호만큼 원소가 있다. 65536개를 넘으면 옮기지 못한다.
 - 벡터, 변환처럼 Rocks의 값 하나가 되는 구조의 칸은 덤프가 아니라 임포터의 표가 정한 차례를 쓴다. `EulerTransform`은 UE의 칸 차례(이동, 회전, 크기)가 Rocks 변환의 수 차례와 다르다.
 - 연결의 고리(깨진 덤프)를 읽은 노드는 옮기지 못한다.
-- 읽는 쪽의 경로가 출력보다 깊으면(`Transform.Translation.X`) 성분 핀, `Break Item`, `Get At Index`로 내려간다.
+- 읽는 쪽의 경로가 출력보다 깊으면(`Transform.Translation.X`) 성분 핀, `Break Item`, `Get At Index`로 내려간다. `Any` 출력과 변환의 회전에는 성분 핀이 없으므로 그 타입의 `Rig.Constant`를 거친 뒤 내려간다.
 - 요소의 종류는 UE의 비트값(`Null`은 2, `Socket`은 128)이고, Rocks는 요소의 종류와 찾기의 종류가 다른 열거형이다. 핀이 어느 쪽인지 보고 바꾼다. 여러 비트를 합친 값은 찾기에서 `All`이 아니면 옮기지 못한다.
 
 ### 27.7 읽는 때
@@ -255,6 +255,7 @@ UE 핀 하나는 Rocks 핀 하나가 아닐 때가 많다. `Aim`은 `Primary.Axi
 | `For Each`의 `Index` | 배열의 길이 | 멈춘 번호 + 1 | 0 |
 | `For Each`의 `Element` | 마지막 원소 | 다음 원소. 없으면 그대로 | 앞 값 |
 | `Ratio` | 마지막 바퀴의 값 | 멈춘 바퀴의 값 | 0 |
+| `For Each Pose Cache Element`의 항목과 변환, 커브 값 | 빈 요소, 항등 변환, 0 | 멈춘 항목 | 빈 요소, 항등 변환, 0 |
 
 `For Each`의 `Ratio`는 끝난 뒤 UE에서 1보다 크다(길이가 3이면 1.5). 비율이 1을 넘는 것은 UE의 결함이므로 마지막 바퀴의 값을 남긴다.
 
@@ -263,50 +264,52 @@ UE 핀 하나는 Rocks 핀 하나가 아닐 때가 많다. `Aim`은 `Primary.Axi
 
 ### 27.8 노드 표
 
-UE 노드마다 Rocks 노드 여럿, 속성, 핀의 식을 적은 표를 둔다(CTRD67). 표는 짧은 글이고 노드 하나가 한 묶음이다.
+UE 노드마다 Rocks 노드 여럿, 속성, 핀의 식을 적은 표를 둔다(CTRD67). 표는 짧은 글이고 노드 하나가 한 묶음이다. 들여쓰지 않은 줄이 UE 노드의 이름이고, 여럿을 적으면 함께 쓴다. 두 칸 들여쓴 줄이 대응이다. 표는 분야마다 `ExchangeRig…Table.cpp` 하나이고 문법은 `ExchangeRigNodeTable.h`에 있다.
 
 ```text
-RigUnit_GetControlFloat
-  value  = Rig.GetControlValue { Type: Float }
-  limits = Rig.GetControlLimits { Type: Float }
-  value.Control  = control(Control)
-  limits.Control = control(Control)
+GetControlFloat
+  value = Rig.GetControlValue{type: "Float"}(control(Control))
+  limits = Rig.GetControlLimits{type: "Float"}(control(Control))
   FloatValue -> value.Value
   Minimum -> limits.Minimum
   Maximum -> limits.Maximum
-
-RigUnit_GetControlTransform
-  when Space is GlobalSpace
-    value = Rig.GetTransform { }
-    value.Item = control(Control)
-    Transform -> value.Transform
-  when Space is LocalSpace
-    value = Rig.GetControlValue { Type: Transform }
-    value.Control = control(Control)
-    Transform -> value.Value
-
-RigUnit_ParentConstraint
-  move = Rig.ParentConstraint { KeepOffset: bMaintainOffset, Rotation: AdvancedSettings.InterpolationType }
-  move.Child = Child
-  move.Parents = Parents[].Item
-  move.Weights = Parents[].Weight
-  move.Weight = Weight
-  drop AdvancedSettings.RotationOrderForFilter
+PositionConstraintLocalSpaceOffset
+  Rig.PositionConstraint{keepsOffset: bMaintainOffset, followsX: Filter.bX,
+    followsY: Filter.bY, followsZ: Filter.bZ}(Child, Parents.Item, Parents.Weight, Weight)
 ```
 
 | 줄 | 뜻 |
 |---|---|
-| `이름 = 노드 { 속성: 식 }` | Rocks 노드를 하나 만든다 |
-| `이름.핀 = 식` | 입력 핀에 식을 놓는다 |
+| `이름 = 노드{속성: 식}(식, 핀: 식, 핀?: 식)` | Rocks 노드를 하나 만든다. 뒤에서 쓰지 않으면 이름을 적지 않는다. `핀?`은 속성에 따라 없을 수 있는 핀이다 |
 | `UE핀 -> 식` | UE 출력의 식 |
-| `when 핀 is 값` | 핀의 값에 따라 아래 줄을 고른다. `none`과 `empty`는 빈 요소와 빈 배열이다 |
+| `when 설정 is 값 …` | 설정이 값 가운데 하나면 아래 줄을 쓴다. 겹쳐 쓸 수 있다 |
 | `each 배열` | 원소마다 아래의 노드를 만들어 차례로 잇는다(`Set Multiple Controls` 등). 배열이 통째로 이어졌으면 옮기지 못한다 |
-| `latch` | 값 노드를 실행 줄의 자리에서 잰다(27.7절) |
 | `drop UE핀` | 뜻을 알고 버린다. `unless 값`이 있으면 그 값이 아닐 때 경고한다 |
+| `differs 까닭` | 옮기고, 결과가 다를 수 있다고 까닭을 알린다. 이것만 든 `when`은 설정이 이어져 있으면 언제나 알린다 |
+| `none 까닭` | 옮기지 못한다. `when` 안에도 쓴다 |
+| `skip` | 자세에 영향이 없는 노드다. 실행 줄에서 뺀다 |
 
+- `,`, `(`, `{`로 끝나는 줄은 다음 줄로 이어진다. `#`으로 시작하는 줄은 설명이다.
+- 이름 없는 식은 **그 호출에서 이름으로 주지 않은 핀**에 앞에서부터 놓인다. 속성에 따라 가운데에 생기는 핀(`Pole Space`, `Current`)은 이름으로 준다. 그 핀이 있든 없든 뒤의 식이 밀리지 않는다.
 - **고르는 핀이나 속성에 닿은 핀이 이어져 있으면** 값마다 노드를 하나씩 만든다. 실행 노드는 `Branch`나 `Switch`로 가르고 출력은 숨은 변수에 모은다. 값 노드는 `If`로 고른다. `bool`과 값이 여덟 이하인 열거형만이고, 노드 하나에 그런 핀은 하나까지다. 넘거나 수인 속성이면 옮기지 못한다.
 - 상수만 내는 UE 노드(`Rotation Order`, `Ease Type`, `Curve`, `Enum`, `Constant`)에 이은 것은 상수로 본다.
-- 식에 쓰는 함수: `bone`, `control`, `curve`, `pivot`(이름을 요소로), `rotator`(오일러 벡터를 각도로), `radians`, `degrees`, `not`, `scale(식, 수)`, `enum(식, UE이름=Rocks이름 …)`, `isNone`, `isEmpty`. 상수는 바로 계산하고 이어진 것이면 노드를 넣는다.
+- 식에 쓰는 함수는 다음과 같다. 상수는 바로 계산하고 이어진 것이면 노드를 넣는다. 함수의 인자에는 UE의 핀과 상수만 쓴다.
+
+| 함수 | 뜻 |
+|---|---|
+| `bone`, `pivot`, `control`, `curve`, `socket` | 이름을 요소로. 이름의 배열도 된다 |
+| `enum(식, UE이름=Rocks이름 …)`, `axis`, `filter`, `channel`, `controlType` | 열거자를 Rocks의 것으로. 배열도 된다 |
+| `pick(참거짓, 식, 식)`, `not`, `any(식 …)`, `is(식, 값)` | 고르기와 참거짓 |
+| `isNone`, `isEmpty`, `isIdentity` | 빈 이름이나 요소, 빈 배열, 0이나 항등인지. 이어져 있으면 거짓이다 |
+| `hasKeys`, `hasCurveAsset` | 곡선에 키가 있는지, 곡선이 에셋인지 |
+| `typeOf`, `isArray` | 핀의 UE 타입과 배열인지. 메타데이터처럼 타입을 받는 노드의 속성을 고른다 |
+| `columns(배열, 칸 …)` | 구조의 배열에서 적은 칸만 모은 속성. 적지 않은 칸은 이어져 있어도 된다 |
+| `made("속성")` | 이 스플라인을 만든 노드의 설정. rig의 만드는 노드들이 서로 다르면 알 수 없다 |
+| `changesParents()` | rig에 부모를 바꾸는 노드가 있는지 |
+| `isRead(출력)`, `hasMany(배열)` | 출력을 읽는 노드가 있는지, 원소가 둘 이상일 수 있는지 |
+| `isLimited(이름)` | 컨트롤의 모든 성분에 최소와 최대가 있는지. 모르는 컨트롤이면 거짓이다 |
+
+- 상수 낱말 `Identity`는 항등 변환과 회전이다. 속성에는 수, 열거자, 이름, 이름의 배열, 곡선, 전신 IK의 목표와 뼈 설정을 적는다.
 - 실행 노드가 여럿이면 적힌 차례로 실행 줄에 잇는다.
 - 표에 있는 핀은 기본값이어도 UE의 값을 적는다. 표에 없는 핀이 있으면 경고한다.
 - 모든 요소를 고르는 노드는 `Whole Rig`를 켠다. UE는 모듈에서도 rig 전체를 본다(ControlRig 18.3절).
@@ -320,15 +323,14 @@ RigUnit_ParentConstraint
 | `Sequence`, `Branch`, `For Loop`, `For Each`, `Break From Loop`, `Continue Loop` | 같은 흐름 노드. 출력이 64개를 넘는 `Sequence`는 겹쳐 만든다 |
 | `Switch`, `Switch Enum` | `Int`의 `Switch`. 경우의 값이 0부터 이어지지 않거나 64개를 넘으면 `Branch`의 사슬이다 |
 | `Run Once` | `Rig.Once`와 `Branch`. 뒤에 `Completed`를 잇는다 |
-| `Timer`(흐름) | `Rig.Timer`와 `Sequence` 하나, 갈래마다 `Branch`. 한 프레임에 여러 갈래가 돌 수 있다 |
+| `Timer`(흐름) | `Rig.Timer`와, `Completed`로 이은 `Branch` 셋. 한 프레임에 여러 갈래가 돌 수 있다 |
 | `For Each Pose Cache Element` | `For Each`와 `Break Pose Item` |
-| `If`, `Select`, `Equals`, `Not Equals`, 배열 노드, 메타데이터와 애니메이션 속성, `Print` | 타입을 받는 노드. `Union`은 `Join Arrays`와 `Unique`다. `Other`가 비면 UE처럼 겹친 원소를 그대로 둔다. `Equals`는 벡터, 각도, 사원수, 변환, 색이면 `Nearly Equal`(1e-4)이고 나머지는 정확히 견준다 |
+| `If`, `Select`, `Equals`, `Not Equals`, 배열 노드, `Print` | 타입을 받는 노드. `Union`은 `Join Arrays`와 `Unique`다. `Other`가 비면 UE처럼 겹친 원소를 그대로 둔다. `Equals`는 벡터, 각도, 사원수, 변환, 색이면 `Nearly Equal`(1e-4)이고 나머지는 정확히 견준다 |
 | `Aggregate` | 두 값 노드의 사슬. `A`, `B`, `C`의 합은 `(A+B)+C`다. 출력을 모은 것도 같은 방법으로 푼다 |
 | 변수 읽기와 쓰기 | `Get Variable`, `Set Variable` |
 | 함수의 입력 인자 읽기 | `Function Input`의 핀. UE도 그렇게 바꿔 읽는다 |
 | 이름으로 찾는 채널 노드 | 컨트롤과 채널이 상수면 그 컨트롤의 자식 채널에서 `DisplayName`이나 이름이 같은 요소. 이어져 있으면 `Find Channel` |
 | `Set Spline Points`, `Set Spline Transforms` | 처음 점을 만들기에서 담는 노드가 함께 든다(ControlRig 15.2절) |
-| `CCDIK`, `Full Body IK` | 요소마다의 설정이 배열로 흩어진다. 설정이 이어져 있으면 옮기지 못한다 |
 
 **타입 맞추기.** UE의 핀에는 타입이 정해져 있고 Rocks의 `Any`는 연결에서 구한다. 상수만 이은 노드는 타입을 알 수 없고 `Int`와 `Float`가 섞이면 `Float`가 된다. 정수 나눗셈처럼 결과가 달라지는 것이 있다. 그래서 식이 타입을 들고 다니고, 놓는 자리에서 맞춘다.
 
@@ -361,17 +363,19 @@ RigUnit_ParentConstraint
 
 ### 27.10 모자란 노드와 대응이 없는 노드
 
-**CTR13d에서 Rocks에 더하는 것**
+**CTR13d에서 Rocks에 더한 것**
 
 | Rocks | 옮길 UE |
 |---|---|
 | `Compare Poses`(ControlRig 9.10절) | `Get Pose Cache Delta` |
-| `Break Pose`: pose → `Items[]`, `Local[]`, `Global[]`, `Curve Values[]` | `Get Pose Cache Transform Array`, `Get Pose Cache Items`. 계층이 아니라 담은 값을 읽는다 |
-| `Break Transforms`: 변환의 배열 → 이동, 회전, 크기의 배열 | `Transform Array to SRT`. 값 노드라 `For Each`로 나눌 수 없다 |
-| `Find Channel`: 컨트롤과 이름 → 채널 | 이름이 이어진 채널 노드 14개. `DisplayName` 메타데이터와 이름을 본다 |
-| `Get Chain`의 속성 `First Children`: 시작부터 첫 자식을 따라 끝까지 | `Chain Harmonics` |
-| `Closest Points On Rays`의 출력 `Ratio A`, `Ratio B` | `Intersect Ray` |
-| `Alpha Interpolate`의 `Quaternion` | `Alpha Interpolate`(Quat) |
+| `Break Pose`, `Make Pose`(9.10절) | `Get Pose Cache Transform Array`, `Get Pose Cache Items`, `Create Pose Cache`. 계층이 아니라 담은 값을 다룬다 |
+| `Break Transforms`, `Make Vectors`, `Break Vectors`(10.6절) | `Transform Array to SRT`, 부모 가중의 배열. 값 노드라 `For Each`로 나눌 수 없다 |
+| `Find Channel`(9.4절) | 이름이 이어진 채널 노드 14개. `DisplayName` 메타데이터와 이름을 본다 |
+| `Get First Child Chain`(9.7절) | `Chain Harmonics` |
+| `CCDIK`의 `Limit Items`(13.7절) | `CCDIK`의 요소마다의 한도 |
+| `Remove Tags`의 `Removed`(9.8절) | `Remove Metadata Tag` |
+
+`Intersect Ray`의 비율은 `Closest Points On Rays`의 두 점에서, `Alpha Interpolate`(Quat)는 비율을 섞은 뒤 `Scale Rotation`으로 구한다. 그래서 노드를 더하지 않았다.
 
 **대응 없음.** 표에 까닭과 함께 적는다.
 
@@ -380,12 +384,14 @@ RigUnit_ParentConstraint
 | Pose Asset 노드 13개 | Rocks에 자세 에셋이 없다 |
 | `Get User Data`, `Set Shape Library from User Data`, `Shape Exists`, `Cast` | rig가 밖의 객체를 다루지 않는다 |
 | `Spawn`/`Get`/`Set Component` | 요소에 붙는 컴포넌트가 없다 |
-| `Length`, `Split`, `Join`, `To String`, `From String` 등 글자열 노드 | 글자열이 없다(ControlRig 10.7절). 이름에도 있는 것(`Concat`, `Replace`, `Contains`, `Chop`)과 `Pad Integer`는 옮긴다 |
-| `Reset Hierarchy` | 만들기 이벤트가 언제나 처음 계층에서 시작한다. 만들기의 첫 노드면 건너뛰고 아니면 옮기지 못한다 |
-| `Matrix` 노드 | `From Transform`과 `To Transform`이 맞닿으면 지운다. 나머지는 값 타입이 없다 |
-| `Now`, `Send Event` | 현실의 시각과 이벤트 통지다. 결정적이지 않거나 받는 곳이 없다 |
+| `Length`, `Find`, `Reverse`, `Trim Whitespace`, `Split`, `Join`, `To Integer` | 글자열이 없고 이름으로 다룬다(ControlRig 10.7절). 이름에도 있는 것(`Concat`, `Replace`, `Contains`, `Starts With`, `Ends With`, `Chop`, `Left`, `Right`, `Middle`, 대소문자)과 `Pad Integer`는 옮긴다. 이름은 대소문자를 가리지 않는다 |
+| `Reset Hierarchy` | 만들기 이벤트가 언제나 처음 계층에서 시작한다. 노드는 지우면 된다 |
+| `Matrix` 노드 | 값 타입이 없다 |
+| `Now` | 현실의 시각이라 프레임마다 결과가 달라진다 |
+| 곡선 에셋을 고른 노드 | 에셋의 키를 노드에 베껴 넣으면 된다 |
+| `Set Control Visibility`의 `Pattern` | 이름의 조각으로 컨트롤을 찾는다. `Get Items`와 `For Each`로 고친다 |
 
-**건너뛰는 것**(자세에 영향이 없다): `Add Spaces`, `Set Channel Hosts`, `Get`/`Set Driven Controls`, 측정, Visual Log, `Is Asset Editor Open`(거짓), `Get Interaction`(거짓과 빈 목록), `Visual Debug` 값 노드(값은 지나간다).
+**건너뛰는 것**(자세에 영향이 없다): `Add Spaces`, `Set Channel Hosts`, `Get`/`Set Driven Controls`, 측정, Visual Log, `Is Asset Editor Open`(거짓), `Get Interaction`(거짓과 빈 목록), `Visual Debug` 값 노드(값은 지나간다), `Send Event`(편집기에 알릴 뿐이다).
 
 **뜻이 조금 다른 것.** 옮기고 경고한다.
 
@@ -395,6 +401,13 @@ RigUnit_ParentConstraint
 - `Import Skeleton`의 이름공간, 소켓, 가상 본은 고를 수 없다.
 - 디버그 그리기의 `World Offset`이 항등이 아니면 버린다.
 - 벡터의 `Make Relative`와 `Make Absolute`는 부모가 벡터다. 빼기와 더하기로 옮긴다. 사원수의 것과 `Mirror`는 부모를 `Make Transform`으로 만든다.
+- 가중이 1이 아닌 `CCDIK`와 `FABRIK`: UE는 부모를 옮긴 뒤의 자세에서 요소마다 다시 섞어 끝이 가중보다 더 간다. Rocks는 사슬을 한 번 섞는다.
+- 가중이 1이 아닌 지역 공간의 `Set Control Vector`와 `Set Control Rotator`: UE는 컨트롤의 값이 아니라 0에서 섞는다. 정수 컨트롤은 UE가 섞은 수를 버림하고 Rocks는 가중 0.5에서 바꾼다.
+- `Multi FABRIK`: UE는 뿌리의 회전을 쓰지 않는다. Rocks에서는 뿌리도 사슬 쪽으로 돈다.
+- `Spline Constraint`의 `Maximum`이 1이 아니면 UE는 `Stretched`에서 두 번 곱하고 `Front`에서는 쓰지 않는다.
+- `Modify Transforms`의 `Additive Global`에 부모와 자식이 함께 있으면 UE는 자식을 두 번 옮긴다.
+- `Chain Harmonics`의 `Reach`와 물결을 함께 켜면 UE는 요소마다 차례로, Rocks는 사슬마다 차례로 한다.
+- 스프링이 지금 값을 받으면서 목표에서 시작하는 설정, 참에서 시작하는 `Flip Flop`(UE는 언제나 거짓부터다), 제한이 없는 컨트롤의 최소와 최대를 읽는 것, 정수 컨트롤의 열거형.
 - 상자와 광선의 노드는 칸의 묶음과 `Bounds`, `Ray` 노드로 옮긴다. 결과가 다르지 않다.
 
 ### 27.11 함수와 접은 그래프
@@ -420,10 +433,20 @@ RigUnit_ParentConstraint
 
 [ControlRig](../ControlRig/README.ko.md)의 각 장이 적은 차이가 그대로 남는다. 임포터는 값과 연결로 알 수 있는 것만 알린다. 27.7절의 변수, 27.10절의 "뜻이 조금 다른 것"이 그렇다.
 
+다음은 드물거나 UE의 결함이어서 알리지 않는다.
+
+- `Get Chain`의 처음과 끝이 같으면 UE는 빈 배열, Rocks는 요소 하나다. 끝이 소켓이면 UE는 그 부모까지다.
+- 없는 요소와 커브를 담은 `Create Pose Cache`는 UE가 그 원소를 뺀다. Rocks는 남긴다.
+- 태그의 목록이 비면 UE는 태그가 없는 요소를 거짓으로 본다. Rocks는 참이다.
+- 음수를 자릿수에 맞춰 이름으로 바꾼 글, 법선이 0인 평면.
+- `Spring Interpolate`(벡터)의 `Velocity`를 UE는 쓰지 않는다. Rocks는 진짜 속도를 낸다.
+- `Basic IK`에서 UE는 아래 요소의 크기와 굴림을 위 요소에서 가져온다. Rocks는 자기 것을 지킨다.
+
 ### 27.14 시험
 
-- **목록:** `UnrealRigNodes.json`의 낡지 않은 모든 노드가 표, 코드가 다루는 것, 대응 없음, 건너뛰는 것 가운데 정확히 하나에 있다. 표의 노드는 모든 핀이 쓰이거나 버린다고 적혀 있다. 표가 쓰는 Rocks의 노드, 핀, 속성이 있고 타입이 맞다. UE 자기 시험이 목록을 다시 뽑아 자료와 견준다.
-- **표의 노드마다:** 모든 핀이 상수인 것, 모든 핀이 이어진 것을 옮기고 컴파일한다. 출력을 읽는 두 노드 사이에서 변수가 바뀌는 것, 노드와 읽는 노드 사이에서 요소가 움직이는 것, 입출력 핀에 변수를 이은 것은 돌려서 값을 본다.
+- **목록:** `Tests/RigNodes/UnrealRigNodes.json`의 낡지 않은 모든 노드가 표, 코드가 다루는 것, 대응 없음, 건너뛰는 것 가운데 정확히 하나에 있다. 표의 노드는 모든 핀이 쓰이거나 버린다고 적혀 있다. 표가 쓰는 Rocks의 노드, 핀, 속성이 있고 타입이 맞다. UE 자기 시험이 목록을 다시 뽑아 자료와 견준다.
+- **표의 노드마다:** 모든 핀이 상수인 것, 모든 핀이 이어진 것, 벡터·회전·변환의 출력에서 성분만 읽는 것을 옮기고 컴파일한다. 출력을 읽는 두 노드 사이에서 변수가 바뀌는 것, 노드와 읽는 노드 사이에서 요소가 움직이는 것, 입출력 핀에 변수를 이은 것은 돌려서 값을 본다.
+- **결과:** 목록의 노드를 UE의 기본값으로 놓고 몇 핀만 바꿔 돌린다. UE의 식으로 셈한 값과 견준다. 핀이 밀리거나 뒤바뀐 것, 단위가 다른 것은 컴파일로 드러나지 않는다.
 - **식:** 일부만 이어진 구조와 배열, 배열의 구조, 구조의 변수와 함수 핀, 이름과 요소, 오일러 벡터, 열거형과 수, 성분까지 내려가는 출력, `Make`를 건너는 것.
 - **읽는 때:** 27.7절의 네 경우를 이벤트 사이, 반복 안, 함수 안에서.
 - **흐름과 타입:** 이벤트 여럿, 65개 갈래, 띄엄띄엄한 `Switch`, 흐름 `Timer`의 여러 갈래, 상수만 이은 `Any`, 정수 나눗셈을 실수 핀에 이은 것, 사원수의 곱.

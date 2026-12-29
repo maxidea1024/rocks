@@ -18,6 +18,8 @@ Span<const RigNodeType> VectorNodes() noexcept;
 Span<const RigNodeType> LogicNodes() noexcept;
 // 성분을 묶고 나누기다.
 Span<const RigNodeType> MakeNodes() noexcept;
+// 배열의 원소마다 성분을 묶고 나누기다.
+Span<const RigNodeType> ListPartNodes() noexcept;
 // 회전을 만들고 잇고 나누기다.
 Span<const RigNodeType> RotationNodes() noexcept;
 // 변환을 잇고 공간을 바꾸기다.
@@ -60,6 +62,8 @@ Span<const RigNodeType> BuildNodes() noexcept;
 Span<const RigNodeType> ImportNodes() noexcept;
 // 여러 요소의 자세를 담고 섞고 되돌리기다.
 Span<const RigNodeType> PoseNodes() noexcept;
+// pose를 배열들로 묶고 나누기다.
+Span<const RigNodeType> PoseListNodes() noexcept;
 // 두 pose에서 달라진 요소를 찾기다.
 Span<const RigNodeType> ComparePosesNodes() noexcept;
 // 만들기에서 컨트롤을 더하기다.

@@ -43,6 +43,7 @@ constexpr RigNodePin ChainPins[] = {
     Labeled(RigInputPin("IncludeEnd", Type::Bool, true), "Include End"),
     ReversePin,
     ResultsPin};
+constexpr RigNodePin FirstChildrenPins[] = {RigInputPin("Start", Type::Element), ResultsPin};
 
 // 와일드카드는 글을 되짚으므로 이만큼의 글자마다 하나를 더 센다.
 constexpr uint64 WildcardBytesPerInstruction = 8;
@@ -196,6 +197,33 @@ void EvaluateChain(RigNodeContext& context, const void*, Inputs inputs, Outputs 
     found.WriteTo(outputs[0]);
 }
 
+// 번호가 가장 작은 것이 첫 자식이다. 없으면 NoElement다.
+uint32 FindFirstChild(const RigHierarchy& hierarchy, uint32 parent) noexcept {
+    for (uint32 element = 0; element < hierarchy.ElementCount(); ++element) {
+        if (hierarchy.FirstParent(element) == parent) {
+            return element;
+        }
+    }
+
+    return NoElement;
+}
+
+void EvaluateFirstChildren(RigNodeContext& context, const void*, Inputs inputs,
+                           Outputs outputs) noexcept {
+    const RigHierarchy& hierarchy = context.Hierarchy();
+    RigElementList found(context);
+    for (uint32 current = context.FindElement(inputs[0]); current != NoElement;
+         current = FindFirstChild(hierarchy, current)) {
+        if (!context.Spend(hierarchy.ElementCount())) {
+            return;
+        }
+
+        found.Add(current);
+    }
+
+    found.WriteTo(outputs[0]);
+}
+
 constexpr StringView Category = "Hierarchy|Search";
 
 constexpr RigNodeType Nodes[] = {
@@ -231,6 +259,10 @@ constexpr RigNodeType Nodes[] = {
     PureNode("Rig.GetChain", "Get Chain", Category, ChainPins, &EvaluateChain,
              "Collection Bones Between Limb Spine",
              "Returns the items from Start to End. End must be below Start in the hierarchy."),
+    PureNode("Rig.GetFirstChildChain", "Get First Child Chain", Category, FirstChildrenPins,
+             &EvaluateFirstChildren, "Collection Bones Below Tail Rope Tip Descendants",
+             "Returns Start, its first child, the first child of that child, and so on to the end. "
+             "Use it for a tail or a rope when only its first bone is known."),
 };
 
 } // namespace

@@ -184,7 +184,7 @@
 **시간을 세는 노드**
 
 - `Time Loop`는 음수 속도에서도 0과 `Duration` 사이다. `Duration`이 0 이하면 출력이 모두 0이고 `Even`은 참이다.
-- `Timer`는 `Duration`에 닿으면 멈추고 `Just Finished`가 한 프레임 참이다. `Repeats`면 남은 시간을 이어서 다시 시작하고, 한 프레임에 여러 번 넘어도 `Just Finished`는 한 번 참이다. `Reset`이 참인 동안 0에 머물고 모든 출력이 거짓이다. 놓은 실행이 `Just Started`다. `Duration`이 0 이하면 첫 실행에 바로 끝나고 `Ratio`는 1이다. 음수 속도는 0으로 본다.
+- `Timer`는 `Duration`에 닿으면 멈추고 `Just Finished`가 한 프레임 참이다. `Repeats`면 남은 시간을 이어서 다시 시작하고, 한 프레임에 여러 번 넘어도 `Just Finished`는 한 번 참이다. 다시 시작한 것은 시간이 흐른 다음 실행의 `Just Started`가 알린다. 그래서 되풀이할 때마다 끝과 시작이 이 차례로 한 번씩 온다(UE와 같다). `Reset`이 참인 동안 0에 머물고 모든 출력이 거짓이다. 놓은 실행이 `Just Started`다. `Duration`이 0 이하면 첫 실행에 바로 끝나고 `Ratio`는 1이다. 음수 속도는 0으로 본다.
 - `Flip Flop`은 `Duration`마다 뒤집는다. 긴 프레임이면 지나간 횟수만큼 뒤집는다. `Duration`이 0 이하면 실행마다 뒤집는다. 첫 실행은 `Start`다.
 - `Once`는 첫 실행부터 `Duration` 동안 참이고 그 뒤로 거짓이다. 0 이하면 첫 실행에만 참이다. UE의 `Run Once`는 `Once`와 `Branch`다.
 - `Toggled`는 값이 앞 실행과 다르면 참이다. 첫 실행은 거짓이다.

@@ -2,6 +2,7 @@
 #include "BuiltInRigNodes.h"
 #include "RigControlNumbers.h"
 #include "RigElementAccess.h"
+#include "RigNameText.h"
 #include "RigNodeTable.h"
 #include "RigNumbers.h"
 
@@ -43,6 +44,12 @@ constexpr RigNodePin SetOffsetPins[] = {
     SpacePin,
     MoveChildrenPin,
     RigExecuteOutputPin(),
+};
+constexpr RigNodePin FindChannelPins[] = {
+    ControlPin,
+    RigInputPin("Channel", Type::Name),
+    RigOutputPin("Item", Type::Element),
+    RigOutputPin("Found", Type::Bool),
 };
 constexpr RigNodePin GetShapePins[] = {
     ControlPin,
@@ -333,6 +340,48 @@ void ExecuteSetOffset(RigExecutionContext& context, const void*, Inputs inputs, 
     }
 }
 
+// 애니메이터가 보는 채널의 이름을 담은 메타데이터의 이름이다.
+constexpr StringView DisplayNameKey = "DisplayName";
+
+void EvaluateFindChannel(RigNodeContext& context, const void*, Inputs inputs,
+                         Outputs outputs) noexcept {
+    const uint32 control = FindControl(context, inputs[0]);
+    const Name wanted = inputs[1].Get<Name>();
+    const RigHierarchy& hierarchy = context.Hierarchy();
+    if (control == RigHierarchy::NoElement || wanted.IsNone() ||
+        !context.Spend(hierarchy.ElementCount() + NameWorkCost)) {
+        return;
+    }
+
+    const auto text = context.NameText(wanted);
+    if (!text) {
+        context.Fail(RigNodeError::InvalidValue);
+        return;
+    }
+
+    const Name key = context.MakeName(DisplayNameKey);
+    const Span<uint32> children = context.Scratch<uint32>(hierarchy.ElementCount());
+    const uint32 count =
+        children.IsEmpty() ? 0 : hierarchy.CollectFollowers(control, false, children);
+    for (const uint32 child : children.Left(count)) {
+        if (!hierarchy.IsChannel(child)) {
+            continue;
+        }
+
+        RigValueView shown;
+        const bool isRenamed = hierarchy.FindMetadata(child, key, shown) &&
+                               shown.Type() == Type::Name && !shown.IsArray();
+        const bool isWanted = isRenamed ? shown.Get<Name>() == wanted
+                                        : EqualsIgnoringAsciiCase(ShortElementText(context, child),
+                                                                  text.Value().View());
+        if (isWanted) {
+            outputs[0].Get<RigElementRef>() = hierarchy.Reference(child);
+            outputs[1].Get<bool>() = true;
+            return;
+        }
+    }
+}
+
 void EvaluateGetShape(RigNodeContext& context, const void*, Inputs inputs,
                       Outputs outputs) noexcept {
     const uint32 control = FindControl(context, inputs[0]);
@@ -417,6 +466,10 @@ constexpr RigNodeType Nodes[] = {
                   &ExecuteSetOffset, "Transform Zero Rest Place",
                   "Sets where the control is when its value is zero. The value does not change, so "
                   "the control moves. The initial and the current offset are both set."),
+    PureNode("Rig.FindChannel", "Find Channel", Category, FindChannelPins, &EvaluateFindChannel,
+             "Animation Channel Name Get Search Attribute",
+             "Finds a channel of a control by the name that animators see: the name in its "
+             "DisplayName metadata, or its own name without the module when it has none."),
     PureNode("Rig.GetControlShape", "Get Control Shape", Category, GetShapePins, &EvaluateGetShape,
              "Color Gizmo Visible Display", "Returns how the editor draws the control."),
     ExecutionNode("Rig.SetControlShape", "Set Control Shape", Category, SetShapePins,

@@ -132,6 +132,8 @@
 | `Unique` | 값 | 처음 나온 것만 남긴다 |
 | `Intersection`, `Exclude` | 값 | `A`에서 `B`에 있는 것, 없는 것. 겹친 것은 한 번만 |
 | `Difference` | 값 | 한쪽에만 있는 것. `A`의 것, `B`의 것의 차례. 겹친 것은 한 번만 |
+| `Break Transforms` | 값 | 변환의 배열 → `Translations`, `Rotations`, `Scales` |
+| `Make Vectors`, `Break Vectors` | 값 | `X[]`, `Y[]`, `Z[]` ↔ 벡터의 배열. 묶을 때 짧은 배열에 없는 성분은 0이다 |
 | `Set At Index` | 실행 | |
 | `Add To Array` | 실행 | → `Index`. 더하지 못했으면 −1 |
 | `Insert Into Array` | 실행 | 그 번호의 앞에 넣는다. 음수는 뒤에서 세므로 −1은 마지막 원소의 앞이다. 밖이면 가까운 끝이다 |
@@ -225,7 +227,7 @@
 | `String`의 노드, `Int To Name`, `Is Name Valid` | 10.7절. `Append Number`, `Is Name Empty` |
 | `Vector From Float`, `Color From Float`, 변환과 이동·회전·크기를 묶고 푸는 노드 | `Make`와 `Break` |
 | `Is Nearly Zero` | `Nearly Equal`에서 `B`를 비워 둔다 |
-| `Transform Array To SRT` | `Break Transforms`(CTR13d). UE에서는 값 노드라 `For Each`로 나눌 자리가 없다 |
+| `Transform Array To SRT` | `Break Transforms`(10.6절). UE에서는 값 노드라 `For Each`로 나눌 자리가 없다 |
 | `Get Absolute Time`, `Now` | `World Seconds`. 벽시계는 두지 않는다 |
 | 열거형과 곡선의 상수 노드 | `Constant`, `Evaluate Curve`의 속성 |
 | `Cast Object`, `Make Struct`, `Break Struct` | 그 타입이 없다 |

@@ -128,8 +128,7 @@ bool BeginSpring(RigExecutionContext& context, const T& chosen, Inputs inputs, S
     if (!ReadWeightOrZero(context, inputs[last - 1], run.weight) ||
         !HasEnoughItems(context, items, 3) || !ReadTuning(context, inputs, run.tuning) ||
         !ReadGoalPins(context, inputs, next, chosen.poleKind, chosen.isPoleInSpace, pole) ||
-        !ReadAimAxis(context, inputs[last - 3], run.axes.primary) ||
-        !ReadAimAxis(context, inputs[last - 2], run.axes.secondary) ||
+        !ReadAimAxes(context, inputs[last - 3], inputs[last - 2], run.axes) ||
         !SplitScratch(context, RigScratchPart{chain.elements, count},
                       RigScratchPart{chain.before, count}, RigScratchPart{chain.after, count},
                       RigScratchPart{chain.blended, count}, RigScratchPart{run.rest, count},

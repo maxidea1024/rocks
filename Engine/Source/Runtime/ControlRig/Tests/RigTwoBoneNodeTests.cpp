@@ -146,6 +146,20 @@ TEST(RigTwoBoneNodes_ReachTheTarget) {
     }
 }
 
+// 둘째 축이 없어도 닿는다. 굴리지 않을 뿐이다.
+TEST(RigTwoBoneNodes_ReachWithoutASecondaryAxis) {
+    LimbScene scene;
+    scene.AimLimb();
+    const Vec3d root = scene.Place(scene.upper);
+    scene.Goal() = At(0.0, 0.0, 0.0);
+    scene.Goal().translation = root + Vec3d(20.0, 15.0, 10.0);
+    const Transform3d goal = scene.Goal();
+    scene.Input(SecondaryAxis).Get<Vec3d>() = Vec3d();
+    scene.MustRun();
+    CHECK(GapOf(scene.Global(scene.end), goal) < 1.0e-8);
+    CHECK(GapOf(scene.Place(scene.upper), root) < 1.0e-9);
+}
+
 // 팔이 접히는 동안 굴림이 뒤집히지 않는다. 위 마디가 목표의 선에서 90도를 넘게 돌아도 그렇다.
 TEST(RigTwoBoneNodes_FoldWithoutFlipping) {
     LimbScene scene;
@@ -307,8 +321,6 @@ TEST(RigTwoBoneNodes_RejectBadInput) {
         {[](LimbScene& scene) noexcept { scene.Goal().rotation = Quatd(0.0, 0.0, 0.0, 0.0); },
          NotFinite},
         {[](LimbScene& scene) noexcept { scene.Input(PrimaryAxis).Get<Vec3d>() = Vec3d(); },
-         Invalid},
-        {[](LimbScene& scene) noexcept { scene.Input(SecondaryAxis).Get<Vec3d>() = Vec3d(); },
          Invalid},
         {[](LimbScene& scene) noexcept { scene.Number(UpperLength) = NotNumber; }, NotFinite},
         {[](LimbScene& scene) noexcept { scene.Number(Weight) = NotNumber; }, NotFinite},

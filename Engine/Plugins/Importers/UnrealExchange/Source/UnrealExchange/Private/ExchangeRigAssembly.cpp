@@ -41,6 +41,9 @@ constexpr Alias Aliases[] = {
     {"RigVMDispatch_BreakStruct", "Elements", "Struct"},
     {"RigVMDispatch_CastEnumToInt", "Result", "Value", true},
     {"RigVMDispatch_CastIntToEnum", "Result", "Value", true},
+    {"RigVMFunction_AnimEasingType", "Type", "Type"},
+    {"RigVMFunction_AnimRichCurve", "Curve", "Curve"},
+    {"RigVMFunction_MathQuaternionRotationOrder", "RotationOrder", "RotationOrder"},
 };
 
 // inner가 outer의 안쪽 자리인지다. 같은 자리면 거짓이다.
@@ -228,6 +231,31 @@ Result<void> ExchangeRigAssembly::Chain(Span<const uint32> made) noexcept {
                 : Move(done);
 }
 
+Result<void> ExchangeRigAssembly::ExtendChain(Span<const uint32> made) noexcept {
+    using namespace exchange_rig_assembly;
+
+    if (entries_[node_].node == ExchangeRigNone) {
+        return Chain(made);
+    }
+
+    ExchangeRigPort* const exit = exits_.Find(ExitKey(FindExecutePin(true), ExchangeRigNone));
+    const auto entry = draft_.Port(made[0], EnterPin);
+    const auto last = entry ? draft_.Port(made[made.Size() - 1], NextPin)
+                            : Result<ExchangeRigPort>::Failure(entry.Error());
+    if (!last || exit == nullptr) {
+        // 나가는 줄이 없으면 이을 자리도 없다.
+        return last ? Result<void>::Success() : Result<void>::Failure(last.Error());
+    }
+
+    auto done = draft_.Connect(*exit, entry.Value());
+    for (usize index = 1; index < made.Size() && done; ++index) {
+        done = draft_.Connect(made[index - 1], NextPin, made[index], EnterPin);
+    }
+
+    *exit = last.Value();
+    return done;
+}
+
 Result<void> ExchangeRigAssembly::Input(StringView pin, uint32 made, StringView port, uint32 cell,
                                         uint32 item) noexcept {
     const uint32 found = FindPin(pin);
@@ -333,7 +361,7 @@ bool ExchangeRigAssembly::IsPassThrough(uint32 node) const noexcept {
     const StringView type = ExchangeRigTypeName(source);
     for (const exchange_rig_assembly::Alias& alias : exchange_rig_assembly::Aliases) {
         if (alias.type == type) {
-            return source.kind == ExchangeRigNodeKind::Dispatch && alias.input == alias.output;
+            return alias.input == alias.output;
         }
     }
 
@@ -485,10 +513,6 @@ uint32 ExchangeRigAssembly::FindAlias(uint32 pin, uint32 node, bool& isCast) con
         return name == "EnumIndex" ? find("EnumValue") : ExchangeRigNone;
     }
 
-    if (source.kind != ExchangeRigNodeKind::Dispatch) {
-        return ExchangeRigNone;
-    }
-
     const StringView type = ExchangeRigTypeName(source);
     for (const exchange_rig_assembly::Alias& alias : exchange_rig_assembly::Aliases) {
         if (alias.type == type && alias.output == name) {
@@ -541,6 +565,11 @@ Result<uint32> ExchangeRigAssembly::ReadOutput(const ExchangeRigPinPlace& place,
 
     if (outputs_[place.pin] != ExchangeRigNone) {
         return expressions_.Descend(outputs_[place.pin], place.path);
+    }
+
+    if (givenPins_.Contains(place.pin)) {
+        auto value = ReadGiven(place.pin);
+        return value ? expressions_.Descend(value.Value(), place.path) : Move(value);
     }
 
     bool isCast = false;
@@ -873,7 +902,19 @@ Result<void> ExchangeRigAssembly::Place(const Placement& placement) noexcept {
     reader_ = placement.node;
     draft_.SetOwnerOf(placement.target.node);
     auto value = Result<uint32>::Success(uint32(placement.expression));
-    if (placement.expression == ExchangeRigNone) {
+    if (placement.expression == ExchangeRigNone && placement.isGiven) {
+        value = ReadGiven(placement.pin);
+    } else if (placement.expression == ExchangeRigNone &&
+               placement.reading.formula != ExchangeRigNoFormula) {
+        const auto portType = draft_.PinType(placement.target);
+        if (!portType) {
+            return Result<void>::Failure(portType.Error());
+        }
+
+        ExchangeRigTypeRef type;
+        (void)FindTypeOf(portType.Value(), type);
+        value = ReadFormula(placement.reading, type, portType.Value());
+    } else if (placement.expression == ExchangeRigNone) {
         StringBuilder<16> path(allocator_);
         if (placement.item != ExchangeRigNone) {
             if (auto written = path.TryAppendFormat("{}", placement.item); !written) {

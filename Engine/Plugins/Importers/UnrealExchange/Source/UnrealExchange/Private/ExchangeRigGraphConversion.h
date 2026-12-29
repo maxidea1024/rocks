@@ -3,11 +3,13 @@
 #include "ExchangeRigAssembly.h"
 #include "ExchangeRigComments.h"
 #include "ExchangeRigContext.h"
+#include "ExchangeRigControls.h"
 #include "ExchangeRigDraft.h"
 #include "ExchangeRigExecutionOrder.h"
 #include "ExchangeRigFailures.h"
 #include "ExchangeRigGraphSource.h"
 #include "ExchangeRigNames.h"
+#include "ExchangeRigNodeTable.h"
 #include "ExchangeRigTypes.h"
 #include "ExchangeRigValue.h"
 #include "ExchangeRigVariables.h"
@@ -32,6 +34,9 @@ struct ExchangeRigGraphConversionInput {
     // rigVariables 목록에서 UE의 변수를 찾는 표다. 숨은 변수를 더한다.
     ExchangeRigVariables& variables;
     const Array<ControlRigVariable>& rigVariables;
+    // 에셋에 적힌 요소와 컨트롤이다.
+    Span<const ControlRigElement> elements;
+    Span<const ControlRigControl> controls;
     // 빈 주 그래프와 그 배치만 들어 있다.
     nodegraph::GraphDocument& document;
     nodegraph::GraphDocumentLayout& layout;
@@ -55,7 +60,8 @@ public:
         : context_(context), input_(input), allocator_(context.allocator),
           source_(context.allocator), order_(source_, context.allocator),
           failures_(context.allocator), offsets_(context.allocator),
-          values_(context.names, input.elementNames),
+          values_(context.names, input.elementNames), table_(context.allocator),
+          controls_(input.elements, input.controls, input.elementNames, context.names),
           ownNodes_(context.allocator, context.names, EngineRigNodes()),
           nodes_(input.documentNodes != nullptr ? *input.documentNodes : ownNodes_) {
     }
@@ -103,6 +109,8 @@ private:
                                ExchangeRigComments& comments) noexcept;
     Result<void> WarnAboutFailures(uint32 disabledCount) noexcept;
     Result<void> WarnAboutValues(Span<const uint32> nodes, StringView reason) noexcept;
+    Result<void> WarnAboutDifferences(Span<const ExchangeRigNote> notes) noexcept;
+    void LogSkipped(Span<const uint32> nodes) const noexcept;
     uint32 CountReachedFailures() const noexcept;
 
     ExchangeRigContext& context_;
@@ -113,6 +121,8 @@ private:
     ExchangeRigFailures failures_;
     Array<Vec2> offsets_;
     ExchangeRigValueReader values_;
+    ExchangeRigNodeTable table_;
+    ExchangeRigControls controls_;
     // 받은 등록표가 없을 때만 채운다.
     ControlRigDocumentNodeRegistry ownNodes_;
     const ControlRigDocumentNodeRegistry& nodes_;

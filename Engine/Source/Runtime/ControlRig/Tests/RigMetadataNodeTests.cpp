@@ -303,6 +303,10 @@ TEST(RigTagNodes_AddRemoveAndRead) {
     CHECK(remove.Run().failureCount == 0 && remove.hierarchy.TagCount(remove.hand) == 2);
     remove.hierarchy.CopyTags(remove.hand, tags);
     CHECK(tags[0] == remove.Text("a") && tags[1] == remove.Text("c"));
+    // 하나라도 있었으면 지운 것이다.
+    CHECK(remove.Output(0).Get<bool>());
+    remove.NameAll(1, "missing");
+    CHECK(remove.Run().failureCount == 0 && !remove.Output(0).Get<bool>());
     // 지운 자리를 다시 써도 뒤에 붙는다.
     remove.Tag(remove.hand, "d");
     Name after[3];

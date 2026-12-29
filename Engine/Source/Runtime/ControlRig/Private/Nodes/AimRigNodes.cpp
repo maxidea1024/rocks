@@ -156,10 +156,9 @@ bool Aim(RigNodeContext& context, const RigAimProperties& chosen, Inputs inputs,
     const RigValueView& secondaryWeight = inputs[next++];
     // 가중이 0인 축은 돌리지 않는다. 할 일이 없는 것이 아니다.
     if (!ReadWeight(context, inputs[next++], weight) ||
-        !ReadAimAxis(context, primaryAxis, axes.primary) ||
-        !ReadAimAxis(context, secondaryAxis, axes.secondary) ||
         !ReadWeightOrZero(context, primaryWeight, axes.primaryWeight) ||
-        !ReadWeightOrZero(context, secondaryWeight, axes.secondaryWeight)) {
+        !ReadWeightOrZero(context, secondaryWeight, axes.secondaryWeight) ||
+        !ReadAimAxes(context, primaryAxis, secondaryAxis, axes)) {
         return false;
     }
 
@@ -225,8 +224,7 @@ void ExecuteConstraint(RigExecutionContext& context, const void* settings, Input
     const uint32 child = FindPlacedElement(context, inputs[0]);
     RigAimAxes axes;
     RigAimGoal givenUp;
-    if (child == RigHierarchy::NoElement || !ReadAimAxis(context, inputs[3], axes.primary) ||
-        !ReadAimAxis(context, inputs[4], axes.secondary) ||
+    if (child == RigHierarchy::NoElement || !ReadAimAxes(context, inputs[3], inputs[4], axes) ||
         !ReadAimGoal(context, inputs[5], chosen.upKind, givenUp)) {
         return;
     }

@@ -116,6 +116,9 @@ public:
         return graphs_.View();
     }
 
+    // 이름이 types 가운데 하나인 노드가 어느 그래프에든 있는지다. 앞의 "/Script/…."은 뗀 이름이다.
+    bool HasNode(Span<const StringView> types) const noexcept;
+
     Span<const ExchangeRigSourceNode> Nodes() const noexcept {
         return nodes_.View();
     }

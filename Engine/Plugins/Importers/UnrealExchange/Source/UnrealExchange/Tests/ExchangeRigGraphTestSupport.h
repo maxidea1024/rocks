@@ -79,6 +79,7 @@ struct RigGraphText {
             {"FRotator", "/Script/CoreUObject.Rotator"},
             {"FEulerTransform", "/Script/AnimationCore.EulerTransform"},
             {"UObject", "/Script/CoreUObject.Object"},
+            {"ERigMetaDataNameSpace", "/Script/ControlRig.ERigMetaDataNameSpace"},
         };
         for (const auto& item : known) {
             if (item.type == type) {
@@ -303,8 +304,9 @@ struct RigGraphScene : ControlRigImportScene {
         ready = ready && RegisterBuiltInRigNodes(rigNodes) && documentNodes.Update();
     }
 
-    // 지금까지의 글을 변환해 에셋에 쓴다. 할당한 것은 이 객체가 갖는다.
-    bool Import() noexcept {
+    // 지금까지의 글을 변환해 에셋에 쓴다. 할당한 것은 이 객체가 갖는다. types는 그래프가 쓰는
+    // 구조와 열거형이다.
+    bool Import(StringView types = RigGraphTypes) noexcept {
         if (!text.nodes.View().IsEmpty()) {
             text.EndGraph();
         }
@@ -313,13 +315,16 @@ struct RigGraphScene : ControlRigImportScene {
         StringBuilder<> variables(allocator);
         CHECK(graphs.TryAppendFormat("[{}]", text.graphs.View()));
         CHECK(variables.TryAppendFormat("[{}]", text.variables.View()));
+        return Import(variables.View(), types, graphs.View());
+    }
+
+    // JSON 배열 셋으로 준 rig를 변환해 에셋에 쓴다. 준 글은 이 객체보다 오래 살아야 한다.
+    bool Import(StringView variables, StringView types, StringView graphs) noexcept {
         attempt.Reset();
         auto made = UniquePtr<ControlRigAttempt>::TryMake(
             allocator, *this,
-            ControlRigText{.elements = R"([{"type": "Bone", "name": "root"}])",
-                           .variables = variables.View(),
-                           .types = RigGraphTypes,
-                           .graphs = graphs.View()},
+            ControlRigText{
+                .elements = elements, .variables = variables, .types = types, .graphs = graphs},
             Span<const JsonEdit>(), &documentNodes);
         if (!made) {
             return false;
@@ -345,8 +350,8 @@ struct RigGraphScene : ControlRigImportScene {
     }
 
     // 옮기지 못한 것 없이 변환하고 돌 준비를 한다. 남은 진단은 없어야 한다.
-    bool Start() noexcept {
-        if (!Import() || !attempt->Clean()) {
+    bool Start(StringView types = RigGraphTypes) noexcept {
+        if (!Import(types) || !attempt->Clean()) {
             PrintWarnings();
             return false;
         }
@@ -452,11 +457,14 @@ struct RigGraphScene : ControlRigImportScene {
         }
 
         for (const ExchangeSettingWarning& warning : attempt->rig.Warnings()) {
-            printf("  %s: %.*s\n", AssetDiagnosticName(warning.code),
-                   static_cast<int>(warning.key.ByteCount()), warning.key.Data());
+            printf("  %s: %.*s (%llu)\n", AssetDiagnosticName(warning.code),
+                   static_cast<int>(warning.key.ByteCount()), warning.key.Data(),
+                   static_cast<unsigned long long>(warning.detail));
         }
     }
 
+    // 만들 rig의 요소다. Import 앞에서 바꾼다.
+    StringView elements = R"([{"type": "Bone", "name": "root"}])";
     RigGraphText text;
     RigNodeRegistry rigNodes;
     ControlRigDocumentNodeRegistry documentNodes;

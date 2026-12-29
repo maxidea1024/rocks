@@ -21,6 +21,8 @@ constexpr RigNodePin ItemPin = RigInputPin("Item", Type::Element);
 constexpr RigNodePin TagsPin = RigArrayPin(RigInputPin("Tags", Type::Name));
 
 constexpr RigNodePin ChangePins[] = {RigExecuteInputPin(), ItemPin, TagsPin, RigExecuteOutputPin()};
+constexpr RigNodePin RemovePins[] = {RigExecuteInputPin(), ItemPin, TagsPin, RigExecuteOutputPin(),
+                                     RigOutputPin("Removed", Type::Bool)};
 constexpr RigNodePin HasPins[] = {ItemPin, TagsPin, RigOutputPin("Found", Type::Bool)};
 constexpr RigNodePin GetPins[] = {ItemPin, RigArrayPin(RigOutputPin("Tags", Type::Name))};
 constexpr RigNodePin FindPins[] = {TagsPin, RigEnumPin("Kind", RigElementFilter::All),
@@ -65,7 +67,7 @@ void ExecuteAdd(RigExecutionContext& context, const void* settings, Inputs input
 }
 
 void ExecuteRemove(RigExecutionContext& context, const void* settings, Inputs inputs,
-                   Outputs) noexcept {
+                   Outputs outputs) noexcept {
     uint32 module = RigHierarchy::NoModule;
     if (!ReadMetadataModule(context, *static_cast<const RigMetadataScopeProperties*>(settings),
                             inputs, module)) {
@@ -79,7 +81,8 @@ void ExecuteRemove(RigExecutionContext& context, const void* settings, Inputs in
     }
 
     for (const Name tag : tags) {
-        (void)context.Hierarchy().RemoveTag(element, tag, module);
+        outputs[0].Get<bool>() =
+            context.Hierarchy().RemoveTag(element, tag, module) || outputs[0].Get<bool>();
     }
 }
 
@@ -190,9 +193,10 @@ constexpr RigNodeType Nodes[] = {
                                     "Label Mark Group Metadata Set",
                                     "Adds tags to an item. Tags that the item already has stay.")),
     WithMetadataScope(
-        ExecutionNode("Rig.RemoveTags", "Remove Tags", Category, ChangePins, &ExecuteRemove,
+        ExecutionNode("Rig.RemoveTags", "Remove Tags", Category, RemovePins, &ExecuteRemove,
                       "Label Mark Group Metadata Delete Clear",
-                      "Removes tags from an item. Tags that the item does not have are ignored.")),
+                      "Removes tags from an item. Tags that the item does not have are ignored. "
+                      "Removed is true when the item had one of them.")),
     WithMetadataScope(PureNode(
         "Rig.HasTags", "Has Tags", Category, HasPins, &EvaluateHas, "Label Mark Group Contains",
         "Returns true when the item has all of the tags. An empty list returns true.")),

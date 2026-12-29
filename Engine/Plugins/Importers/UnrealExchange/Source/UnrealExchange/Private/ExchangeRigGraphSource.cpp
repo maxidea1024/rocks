@@ -3,6 +3,8 @@
 #include <Core/Algorithms.h>
 #include <Core/Move.h>
 
+#include "ExchangeRigNodeTraits.h"
+
 namespace rocks::exchange_detail {
 
 namespace exchange_rig_graph_source {
@@ -281,6 +283,19 @@ const ExchangeRigSourcePin* ExchangeRigGraphSource::FindPin(const ExchangeRigSou
     }
 
     return nullptr;
+}
+
+bool ExchangeRigGraphSource::HasNode(Span<const StringView> types) const noexcept {
+    for (const ExchangeRigSourceNode& node : nodes_) {
+        const StringView name = ExchangeRigTypeName(node);
+        for (const StringView type : types) {
+            if (name == type) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks::exchange_detail

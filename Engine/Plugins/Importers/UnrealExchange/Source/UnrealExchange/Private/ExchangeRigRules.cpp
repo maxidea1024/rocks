@@ -7,15 +7,13 @@
 
 #include "ExchangeJsonRead.h"
 #include "ExchangeRigNodeTraits.h"
+#include "ExchangeRigTableWriter.h"
 
 namespace rocks::exchange_detail {
 
 namespace exchange_rig_rules {
 
 using Problem = ExchangeRigNodeProblem;
-
-// 결과가 자세와 상관없어 옮기지 않아도 되는 노드다. 앞뒤를 이어 건너뛴다.
-constexpr StringView SkippedTypes[] = {"RigVMDispatch_Print"};
 
 Result<void> WriteGetter(ExchangeRigAssembly& assembly, Span<const Name> names,
                          Span<const ExchangeRigTypeRef> cells) noexcept {
@@ -166,10 +164,9 @@ Result<void> WriteExchangeRigNode(ExchangeRigAssembly& assembly) noexcept {
         return Result<void>::Success();
     }
 
-    for (const StringView skipped : SkippedTypes) {
-        if (skipped == type) {
-            return Result<void>::Success();
-        }
+    if (const StringView block = assembly.Table().Find(type); !block.IsEmpty()) {
+        ExchangeRigTableWriter writer(assembly);
+        return writer.Write(block);
     }
 
     bool isDeprecated = false;

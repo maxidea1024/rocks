@@ -4,8 +4,10 @@
 #include <ControlRig/RigPinCountProperties.generated.h>
 #include <ControlRig/RigPinDefault.h>
 #include <ControlRig/RigValueComponent.h>
+#include <ControlRigTools/ControlRigEnum.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
 #include <ControlRigTools/ControlRigPinType.h>
+#include <ControlRigTools/ControlRigPinTypeTable.h>
 #include <ControlRigTools/ControlRigTypeRecord.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
@@ -29,6 +31,7 @@ constexpr StringView JoinArraysKey = "Rig.Array.Join";
 constexpr StringView GetAtIndexKey = "Rig.Array.GetAtIndex";
 constexpr StringView MakeItemKey = "Rig.MakeItem";
 constexpr StringView BreakItemKey = "Rig.BreakItem";
+constexpr StringView EnumToIntKey = "Rig.Math.EnumToInt";
 
 constexpr StringView NoSuchValue = "Rocks rigs have no value of this type";
 constexpr StringView NoSuchPart = "a connection reads a part that the value does not have";
@@ -367,20 +370,25 @@ Result<uint32> ExchangeRigExpressions::OutputField(uint32 index,
                       : Result<uint32>::Failure(placed.Error());
     }
 
+    const auto declared = draft_.PinType(item.port);
+    if (!declared) {
+        return Result<uint32>::Failure(declared.Error());
+    }
+
     const RigValueType whole = RigPinValueType(item.portType);
     const auto part = FindPart(whole, item.component, PartName(field.name), allocator_);
     if (!part) {
         return Result<uint32>::Failure(part.Error());
     }
 
-    if (!part.Value().IsEmpty()) {
+    if (!part.Value().IsEmpty() && !IsRigAnyPinType(declared.Value())) {
         item.type = field.type;
         item.component = part.Value();
         item.pinType = PartType(whole, part.Value());
         return Add(item);
     }
 
-    // 변환의 회전처럼 성분 핀이 없는 것이다. UE의 타입으로 바꾼 뒤 그 성분을 읽는다.
+    // 변환의 회전이나 Any처럼 성분 핀이 없는 것이다. UE의 타입의 값으로 옮긴 뒤 그 성분을 읽는다.
     const auto value = AddConstantNode(leaf.type);
     if (!value) {
         return Result<uint32>::Failure(value.Error());
@@ -482,13 +490,12 @@ Result<uint32> ExchangeRigExpressions::Descend(uint32 index, StringView path) no
         rest = after;
         const ExchangeRigTypeRef type = items_[current.Value()].type;
         uint32 number = 0;
-        if (type.isArray) {
-            current = exchange_rig_expression::ReadIndex(step, number)
-                          ? Item(current.Value(), number)
-                          : Lost(type.As(false), exchange_rig_expression::NoSuchPart);
+        if (type.isArray && exchange_rig_expression::ReadIndex(step, number)) {
+            current = Item(current.Value(), number);
             continue;
         }
 
+        number = 0;
         ExchangeRigField field;
         while (types_.FieldAt(type, number, field) && field.name != step) {
             ++number;
@@ -883,8 +890,12 @@ Result<bool> ExchangeRigExpressions::PlaceConstant(uint32 index, const Leaf& lea
         return value == RigValueType::Bool || value == RigValueType::Int ||
                value == RigValueType::Float;
     };
-    const bool isSame = portType == leaf.type || (CanConnectRigPinTypes(leaf.type, portType) &&
-                                                  isNumber(leaf.type) && isNumber(portType));
+    const bool isEnumerator =
+        IsRigEnumPinType(portType) &&
+        leaf.type == RigPinTypeOf(RigValueType::Int, IsRigArrayPinType(portType));
+    const bool isSame =
+        portType == leaf.type || isEnumerator ||
+        (CanConnectRigPinTypes(leaf.type, portType) && isNumber(leaf.type) && isNumber(portType));
     if (!isSame) {
         return IsRigAnyPinType(portType) || CanConnectRigPinTypes(leaf.type, portType)
                    ? PlaceThroughNode(index, leaf, port, portType)
@@ -945,6 +956,15 @@ Result<bool> ExchangeRigExpressions::PlaceOutput(const ExchangeRigExpression& it
     }
 
     const bool isAny = IsRigAnyPinType(portType);
+    if (IsRigEnumPinType(portType) && item.pinType == RigPinTypeOf(RigValueType::Int, false)) {
+        return PlaceEnumerator(source.Value(), leaf, port, portType);
+    }
+
+    if (IsRigEnumPinType(item.pinType) && !IsRigArrayPinType(item.pinType) &&
+        item.pinType != portType) {
+        return PlaceNumber(source.Value(), item, leaf, port, portType);
+    }
+
     const nodegraph::PinTypeId wanted = isAny ? leaf.type : portType;
     if (item.pinType != wanted && !CanConnectRigPinTypes(item.pinType, wanted)) {
         return PlaceLost(exchange_rig_expression::OtherType, leaf, port, portType);
@@ -969,6 +989,119 @@ Result<bool> ExchangeRigExpressions::PlaceOutput(const ExchangeRigExpression& it
     }
 
     auto connected = draft_.Connect(from, port);
+    return connected ? Result<bool>::Success(true) : Result<bool>::Failure(connected.Error());
+}
+
+Result<bool> ExchangeRigExpressions::PlaceNumber(const ExchangeRigPort& from,
+                                                 const ExchangeRigExpression& item,
+                                                 const Leaf& leaf, const ExchangeRigPort& port,
+                                                 nodegraph::PinTypeId portType) noexcept {
+    const auto node = draft_.Add(exchange_rig_expression::EnumToIntKey);
+    const auto input =
+        node ? draft_.Port(node.Value(), "Value") : Result<ExchangeRigPort>::Failure(node.Error());
+    const auto connected =
+        input ? draft_.Connect(from, input.Value()) : Result<void>::Failure(input.Error());
+    const auto result = connected ? draft_.Port(node.Value(), "Result")
+                                  : Result<ExchangeRigPort>::Failure(connected.Error());
+    if (!result) {
+        return Result<bool>::Failure(result.Error());
+    }
+
+    ExchangeRigExpression number = item;
+    number.port = result.Value();
+    number.component = StringView();
+    number.portType = RigPinTypeOf(RigValueType::Int, false);
+    number.pinType = number.portType;
+    return PlaceOutput(number, leaf, port, portType);
+}
+
+Result<ExchangeRigPort> ExchangeRigExpressions::AddPick(const ExchangeRigPort& index,
+                                                        nodegraph::PinTypeId type,
+                                                        Span<const double> values) noexcept {
+    using Port = Result<ExchangeRigPort>;
+    nodegraph::NodePropertyWriter properties(allocator_,
+                                             GeneratedType<RigPinCountProperties>::Schema());
+    if (auto written = properties.WriteInteger("count", static_cast<int64>(values.Size()));
+        !written) {
+        return Port::Failure(written.Error());
+    }
+
+    const auto bytes = properties.Finish();
+    const auto pick = bytes ? draft_.Add(ControlRigSelectNodeKey, bytes.Value().View())
+                            : Result<uint32>::Failure(bytes.Error());
+    const auto input = pick ? draft_.Port(pick.Value(), "Index") : Port::Failure(pick.Error());
+    auto done = input ? draft_.Connect(index, input.Value()) : Result<void>::Failure(input.Error());
+    StringBuilder<16> name(allocator_);
+    for (usize item = 0; item < values.Size() && done; ++item) {
+        const auto value = AddConstantNode(type);
+        ControlRigValue number(allocator_);
+        done =
+            value ? number.numbers.TryPushBack(values[item]) : Result<void>::Failure(value.Error());
+        done = done ? draft_.SetValue(value.Value(), number) : Move(done);
+        name.Clear();
+        done = done ? name.TryAppendFormat("Value{}", item) : Move(done);
+        done = done ? draft_.Connect(value.Value().node, exchange_rig_expression::ConstantOutput,
+                                     pick.Value(), name.View())
+                    : Move(done);
+    }
+
+    return done ? draft_.Port(pick.Value(), "Result") : Port::Failure(done.Error());
+}
+
+Result<uint32> ExchangeRigExpressions::Mapped(uint32 index, nodegraph::PinTypeId type,
+                                              Span<const double> values) noexcept {
+    // 식을 놓을 수 있는 정수의 자리다.
+    const auto number = AddConstantNode(RigPinTypeOf(RigValueType::Int, false));
+    const auto placed =
+        number ? Place(index, number.Value()) : Result<bool>::Failure(number.Error());
+    const auto from =
+        placed ? draft_.Port(number.Value().node, exchange_rig_expression::ConstantOutput)
+               : Result<ExchangeRigPort>::Failure(placed.Error());
+    const auto made =
+        from ? AddPick(from.Value(), type, values) : Result<ExchangeRigPort>::Failure(from.Error());
+    if (!made) {
+        return Result<uint32>::Failure(made.Error());
+    }
+
+    ExchangeRigExpression item;
+    item.type = {"int32", StringView(), false};
+    if (!placed.Value()) {
+        item.reason = lostReason_;
+        return Add(item);
+    }
+
+    item.kind = ExchangeRigExpressionKind::Output;
+    item.port = made.Value();
+    item.portType = type;
+    item.pinType = type;
+    item.isLive = items_[index].isLive;
+    auto kept = portTypes_.TryPushBack(PortType{item.port, type});
+    return kept ? Add(item) : Result<uint32>::Failure(kept.Error());
+}
+
+Result<bool> ExchangeRigExpressions::PlaceEnumerator(const ExchangeRigPort& from, const Leaf& leaf,
+                                                     const ExchangeRigPort& port,
+                                                     nodegraph::PinTypeId portType) noexcept {
+    const ControlRigEnum* const known = draft_.Catalog().PinTypes().Enum(portType);
+    int64 last = -1;
+    for (usize entry = 0; known != nullptr && entry < known->entries.Size(); ++entry) {
+        last = known->entries[entry].value > last ? known->entries[entry].value : last;
+    }
+
+    if (last < 0 || last >= static_cast<int64>(MaxListPins)) {
+        return PlaceLost(exchange_rig_expression::OtherType, leaf, port, portType);
+    }
+
+    Array<double> values(allocator_);
+    for (int64 value = 0; value <= last; ++value) {
+        if (auto kept = values.TryPushBack(static_cast<double>(value)); !kept) {
+            return Result<bool>::Failure(kept.Error());
+        }
+    }
+
+    const auto made = AddPick(from, portType, values.View());
+    const auto connected =
+        made ? draft_.Connect(made.Value(), port) : Result<void>::Failure(made.Error());
     return connected ? Result<bool>::Success(true) : Result<bool>::Failure(connected.Error());
 }
 

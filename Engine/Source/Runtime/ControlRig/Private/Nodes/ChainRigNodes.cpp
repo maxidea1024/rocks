@@ -48,6 +48,7 @@ constexpr RigNodePin CcdPins[] = {
     Labeled(RigInputPin("StartFromTail", Type::Bool, true), "Start From Tail"),
     Labeled(RigInputPin("StepLimit", Type::Float, 30.0), "Step Limit (deg)"),
     Labeled(RigArrayPin(RigInputPin("TurnLimits", Type::Float)), "Turn Limits (deg)"),
+    Labeled(RigArrayPin(RigInputPin("LimitItems", Type::Element)), "Limit Items"),
     SetEndPin,
     WeightPin,
     MoveChildrenPin,
@@ -158,18 +159,37 @@ bool ReadTurnLimits(RigNodeContext& context, Span<const double> limits, Span<dou
     return true;
 }
 
+// limits는 limitItems의 한도다. 사슬의 관절마다의 한도로 바꿔 out에 둔다. 적지 않은 관절은
+// stepLimit이다. 사슬에 없는 요소의 한도는 쓰지 않고, 같은 요소가 여럿이면 뒤의 것이다.
+void SpreadTurnLimits(RigNodeContext& context, Span<const uint32> elements,
+                      Span<const RigElementRef> limitItems, Span<const double> limits,
+                      double stepLimit, Span<double> out) noexcept {
+    for (double& limit : out) {
+        limit = stepLimit;
+    }
+
+    for (usize item = 0; item < limitItems.Size(); ++item) {
+        const uint32 element = context.FindElement(limitItems[item]);
+        for (usize index = 0; index < elements.Size(); ++index) {
+            out[index] = elements[index] == element ? limits[item] : out[index];
+        }
+    }
+}
+
 void ExecuteCcd(RigExecutionContext& context, const void*, Inputs inputs, Outputs) noexcept {
     double weight = 0.0;
     CcdIkOptions options;
     const Span<const RigElementRef> items = inputs[0].Values<RigElementRef>();
     const Span<const double> given = inputs[6].Values<double>();
+    const Span<const RigElementRef> limitItems = inputs[7].Values<RigElementRef>();
     const usize count = items.Size();
-    if (!ReadWeight(context, inputs[8], weight) || !HasEnoughItems(context, items, 2) ||
+    if (!ReadWeight(context, inputs[9], weight) || !HasEnoughItems(context, items, 2) ||
         !ReadFinite(context, inputs[5], options.stepLimit)) {
         return;
     }
 
-    if (!given.IsEmpty() && given.Size() != count) {
+    const bool isByItem = !limitItems.IsEmpty();
+    if (isByItem ? given.Size() != limitItems.Size() : !given.IsEmpty() && given.Size() != count) {
         context.Fail(RigNodeError::InvalidValue);
         return;
     }
@@ -177,19 +197,22 @@ void ExecuteCcd(RigExecutionContext& context, const void*, Inputs inputs, Output
     options.startsFromTail = inputs[4].Get<bool>();
     options.stepLimit = math::DegreesToRadians(math::Clamp(options.stepLimit, 0.0, 180.0));
     // 관절 하나를 돌릴 때마다 그 아래를 모두 옮긴다.
-    if (!ReadIterations(context, inputs[2], inputs[3], count * (count + 1) / 2, options)) {
+    if (!ReadIterations(context, inputs[2], inputs[3], count * (count + 1) / 2, options) ||
+        !context.Spend(limitItems.Size() * count)) {
         return;
     }
 
     RigChain chain;
     Span<CcdIkJoint> joints;
-    Span<double> limits;
+    Span<double> read;
+    Span<double> spread;
     Transform3d target = inputs[1].Get<Transform3d>();
     if (!SplitScratch(context, RigScratchPart{chain.elements, count},
                       RigScratchPart{chain.before, count}, RigScratchPart{chain.after, count},
                       RigScratchPart{chain.blended, count}, RigScratchPart{joints, count},
-                      RigScratchPart{limits, given.Size()}) ||
-        !ReadTurnLimits(context, given, limits) || !BeginChain(context, items, chain, target)) {
+                      RigScratchPart{read, given.Size()},
+                      RigScratchPart{spread, isByItem ? count : 0}) ||
+        !ReadTurnLimits(context, given, read) || !BeginChain(context, items, chain, target)) {
         return;
     }
 
@@ -197,7 +220,11 @@ void ExecuteCcd(RigExecutionContext& context, const void*, Inputs inputs, Output
         joints[index] = CcdIkJoint{chain.before[index].translation, chain.before[index].rotation};
     }
 
-    (void)SolveCcdIk(joints, target.translation, options, limits);
+    if (isByItem) {
+        SpreadTurnLimits(context, chain.elements, limitItems, read, options.stepLimit, spread);
+    }
+
+    (void)SolveCcdIk(joints, target.translation, options, isByItem ? spread : read);
     for (usize index = 0; index < count; ++index) {
         chain.after[index].translation = joints[index].position;
         if (index + 1 < count) {
@@ -205,11 +232,11 @@ void ExecuteCcd(RigExecutionContext& context, const void*, Inputs inputs, Output
         }
     }
 
-    if (inputs[7].Get<bool>()) {
+    if (inputs[8].Get<bool>()) {
         chain.after.Last() = target;
     }
 
-    chain.Write(context, weight, ReadChildMotion(inputs[9]));
+    chain.Write(context, weight, ReadChildMotion(inputs[10]));
 }
 
 // 뿌리에서 끝들까지의 요소로 만든 나무다.
@@ -402,12 +429,15 @@ constexpr RigNodeType Nodes[] = {
                   "Bends a chain of items from its root so that the last one reaches Target. A "
                   "nearly straight chain can stay farther than Precision after Max Iterations. "
                   "Set End puts the last item at Target even when the chain cannot reach it."),
-    ExecutionNode("Rig.CCDIK", "CCDIK", Category, CcdPins, &ExecuteCcd,
-                  "IK Chain Spine Tail Tentacle Reach Cyclic Coordinate Descent",
-                  "Turns the items of a chain one by one so that the last one reaches Target. Step "
-                  "Limit is how far an item turns at a time, and Turn Limits is how far each item "
-                  "turns in all. A long chain can stay farther than Precision after Max "
-                  "Iterations."),
+    ExecutionNode(
+        "Rig.CCDIK", "CCDIK", Category, CcdPins, &ExecuteCcd,
+        "IK Chain Spine Tail Tentacle Reach Cyclic Coordinate Descent",
+        "Turns the items of a chain one by one so that the last one reaches Target. Step "
+        "Limit is how far an item turns at a time, and Turn Limits is how far each item "
+        "turns in all. To limit only some items, list them in Limit Items and give a turn "
+        "limit for each of them. The other items then turn up to Step Limit in all. A "
+        "long chain can stay farther than Precision after Max "
+        "Iterations."),
     ExecutionNode("Rig.MultiFABRIK", "Multi FABRIK", Category, BranchPins, &ExecuteBranches,
                   "IK Chain Branch Spine Arms Tree Full Body",
                   "Bends the items between Root and several Ends so that every end reaches its "

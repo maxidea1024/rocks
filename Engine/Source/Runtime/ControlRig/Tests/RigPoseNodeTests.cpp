@@ -15,8 +15,9 @@ namespace {
 using Type = RigValueType;
 
 constexpr StringView PoseNodes[] = {
-    "Rig.GetPose",      "Rig.SetPose",    "Rig.MakePoseItem", "Rig.BreakPoseItem",
-    "Rig.FindPoseItem", "Rig.BlendPoses", "Rig.ComparePoses",
+    "Rig.GetPose",       "Rig.SetPose",      "Rig.MakePoseItem",
+    "Rig.BreakPoseItem", "Rig.FindPoseItem", "Rig.BlendPoses",
+    "Rig.ComparePoses",  "Rig.MakePose",     "Rig.BreakPose",
 };
 
 constexpr int32 LocalSpace = static_cast<int32>(RigSpace::Local);
@@ -95,13 +96,24 @@ struct PoseScene : RigNodeProbe {
 
     // pose의 요소가 차례로 elements인지다.
     template <typename... Elements>
-    bool Stores(Elements... elements) noexcept {
+    bool Holds(Elements... elements) noexcept {
         const uint32 list[] = {elements..., NoElement};
         const Span<const RigPoseItem> found = Pose();
         bool isSame = found.Size() == sizeof...(elements);
         for (uint32 index = 0; isSame && index < found.Size(); ++index) {
-            isSame = found[index].element.key == hierarchy.Key(list[index]) &&
-                     found[index].element.lastFound == list[index];
+            isSame = found[index].element.key == hierarchy.Key(list[index]);
+        }
+
+        return isSame;
+    }
+
+    // Holds이고, 다시 찾지 않도록 자리도 담았는지다.
+    template <typename... Elements>
+    bool Stores(Elements... elements) noexcept {
+        const uint32 list[] = {elements..., NoElement};
+        bool isSame = Holds(elements...);
+        for (uint32 index = 0; isSame && index < sizeof...(elements); ++index) {
+            isSame = Pose()[index].element.lastFound == list[index];
         }
 
         return isSame;
@@ -468,6 +480,50 @@ TEST(RigPoseNodes_MakeAndBreak) {
     make.Input(4).Get<double>() = 0.0;
     make.Input(2).Get<Transform3d>().rotation = Quatd(0.0, 0.0, 0.0, 0.0);
     CHECK(IsFailure(make.Run(), RigNodeError::NotFinite, make.hierarchy.Key(make.tip)));
+}
+
+// 배열로 묶고 나눈다. 짧은 배열의 모자란 값은 기본값이고, 쓸 수 없는 항목은 빠진다.
+TEST(RigPoseNodes_PoseOfArrays) {
+    PoseScene make("Rig.MakePose");
+    CHECK(make.Run().failureCount == 0 && make.Pose().IsEmpty());
+    make.AimAll(0, make.tip, make.smile, make.root, make.blink);
+    CHECK(make.Input(1).Resize(3) && make.Input(2).Resize(1) && make.Input(3).Resize(2));
+    make.Input(1).Values<Transform3d>()[0] = At(1.0, 0.0, 0.0);
+    // 커브의 자리에 놓은 변환은 쓰지 않는다.
+    make.Input(1).Values<Transform3d>()[1].translation.x = NotNumber;
+    make.Input(1).Values<Transform3d>()[2] = At(3.0, 0.0, 0.0);
+    make.Input(2).Values<Transform3d>()[0] = At(4.0, 0.0, 0.0);
+    make.Input(3).Values<double>()[0] = NotNumber;
+    make.Input(3).Values<double>()[1] = 0.5;
+    CHECK(make.Run().failureCount == 0 && make.Holds(make.tip, make.smile, make.root, make.blink));
+    const Span<const RigPoseItem> pose = make.Pose();
+    REQUIRE(pose.Size() == 4);
+    CHECK(pose[0].local.translation.x == 1.0 && pose[0].global.translation.x == 4.0 &&
+          !pose[0].hasCurveValue);
+    CHECK(pose[1].hasCurveValue && pose[1].curveValue == 0.5 && IsIdentity(pose[1].local));
+    CHECK(pose[2].local.translation.x == 3.0 && IsIdentity(pose[2].global));
+    CHECK(!pose[3].hasCurveValue && pose[3].curveValue == 0.0);
+
+    PoseScene split("Rig.BreakPose");
+    CHECK(split.Run().failureCount == 0 && split.Output(0).AsArray().Count() == 0);
+    split.Give(0, pose[0], pose[1], pose[2], pose[3]);
+    CHECK(split.Run().failureCount == 0);
+    for (uint32 pin = 0; pin < 4; ++pin) {
+        CHECK(split.Output(pin).AsArray().Count() == 4);
+    }
+
+    CHECK(split.Output(0).AsArray().Values<RigElementRef>()[2] == pose[2].element &&
+          split.Output(1).AsArray().Values<Transform3d>()[2].translation.x == 3.0 &&
+          split.Output(2).AsArray().Values<Transform3d>()[0].translation.x == 4.0 &&
+          split.Output(3).AsArray().Values<double>()[1] == 0.5);
+    split.Input(1).Get<int32>() = static_cast<int32>(RigElementFilter::Curve);
+    CHECK(split.Run().failureCount == 0 && split.Output(3).AsArray().Count() == 2 &&
+          split.Output(0).AsArray().Values<RigElementRef>()[0] == pose[1].element);
+
+    make.Input(1).Values<Transform3d>()[0].translation.x = NotNumber;
+    make.Input(3).Values<double>()[1] = NotNumber;
+    // 같은 까닭의 실패는 노드마다 하나로 센다.
+    CHECK(make.Run().failureCount == 1 && make.Holds(make.root, make.blink));
 }
 
 TEST(RigPoseNodes_FindTakesTheLast) {

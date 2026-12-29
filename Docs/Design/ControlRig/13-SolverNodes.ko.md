@@ -115,7 +115,7 @@ UE와 다른 것:
 2. 둘째 축을 위쪽에 맞춘다. 첫째 축에 수직인 면에서만 돈다. 정반대면 첫째 축을 축으로 돈다.
 3. `Aim`과 `Aim Transform`의 `Weight`는 겨눈 회전을 지금 회전과 slerp로 섞는다(9.2절). `Primary Weight`와 `Secondary Weight`는 1과 2에서 도는 각에 곱한다.
 
-- 축이 0이거나 유한하지 않으면 저작 실수이므로 `InvalidValue`이고 아무것도 쓰지 않는다.
+- 첫째 축이 0이거나 어느 축이 유한하지 않으면 저작 실수이므로 `InvalidValue`이고 아무것도 쓰지 않는다. 둘째 축이 0이면 2를 건너뛴다. 굴리지 않겠다는 뜻이고 UE도 그렇다. `Two Bone IK`와 `Spring IK`의 둘째 축도 같다.
 - `Aim Transform`은 실패하면 `Value`를 그대로 낸다.
 - 목표가 요소의 자리와 1e-4보다 가까우면 1을 건너뛴다. 위쪽이 첫째 축과 나란해(수직 성분이 1e-4보다 작다) 굴릴 곳을 알 수 없으면 2를 건너뛴다. 둘 다 오류가 아니다. 겨누는 컨트롤이 머리를 지나가는 프레임마다 로그가 쌓이지 않게 한다. 목표가 머리 위를 지나갈 때 굴림이 뒤집히는 것은 위쪽을 하나로 정한 데서 오는 것이라 막지 않는다.
 - UE는 방향 둘을 직선으로 섞고 정규화해서, 정반대를 반만 겨누면 방향이 0이 된다. 각으로 돌리면 언제나 방향이 있다. 정반대 근처에서 어느 쪽으로 도는지가 바뀌는 것은 같다.
@@ -212,7 +212,7 @@ Quatd FitChildRotation(Span<const Vec3d> from, Span<const Vec3d> to, const Vec3d
 | 노드 | 핀 |
 |---|---|
 | `FABRIK` | `Items[]`, `Target`(Transform), `Precision` 1, `Max Iterations` 10(1 이상. 위는 명령의 한도가 막는다), `Set End` 참, `Weight`, `Move Children` |
-| `CCDIK` | `Items[]`, `Target`, `Precision` 1, `Max Iterations` 10, `Start From Tail` 참, `Step Limit` 30°, `Turn Limits[]`(도), `Set End` 참, `Weight`, `Move Children` |
+| `CCDIK` | `Items[]`, `Target`, `Precision` 1, `Max Iterations` 10, `Start From Tail` 참, `Step Limit` 30°, `Turn Limits[]`(도), `Limit Items[]`, `Set End` 참, `Weight`, `Move Children` |
 | `Multi FABRIK` | `Root`, `Ends[]`, `Targets[]`(Vec3), `Precision` 1, `Max Iterations` 4, `Weight`, `Move Children` |
 
 - 요소가 둘보다 적으면 비어 있어도 `InvalidValue`다. 푸는 일의 양을 `Spend`한다. `FABRIK`과 `Multi FABRIK`은 요소 수와 되풀이하는 수의 곱, `CCDIK`는 `n(n + 1) / 2`와 되풀이하는 수의 곱이다.
@@ -222,6 +222,7 @@ Quatd FitChildRotation(Span<const Vec3d> from, Span<const Vec3d> to, const Vec3d
 - **닿지 않는 목표**에 `FABRIK`은 곧게 편다. 닿는 거리의 바로 밖에서 갑자기 펴면 가운데 관절이 몇 cm 튄다. 그래서 `Precision`만큼의 띠를 지나는 동안 되풀이한 모양에서 곧은 모양으로 이어지게 편다. `CCDIK`와 `Multi FABRIK`은 따로 펴지 않는다. 되풀이가 이끄는 만큼 펴지고, `CCDIK`에서 `Turn Limits`가 있으면 한도까지다.
 - **정밀도는 약속이 아니다.** 되풀이하는 수 안에서 가까이 간다. 거의 다 편 사슬과 관절이 많은 `CCDIK`는 기본 10번으로 1cm에 들지 못할 수 있다. 도움말에 적는다.
 - `Set End`가 참이면 끝 요소를 `Target`에 그대로 놓는다. 닿지 않으면 끝이 떨어진다(UE의 기본과 같다). 거짓이면 푼 자리에 두고 회전은 앞의 것이다. UE의 `CCDIK`는 늘 놓는다.
+- `CCDIK`의 `Limit Items`가 비면 `Turn Limits`는 비었거나 사슬과 길이가 같다. `Limit Items`를 적으면 `Turn Limits`는 그 요소들의 한도이고 길이가 같아야 한다. 적지 않은 관절의 한도는 `Step Limit`이다. 사슬에 없는 요소의 한도는 쓰지 않고, 같은 요소가 여럿이면 뒤의 것이다.
 - `CCDIK`의 `Step Limit`은 한 번에 도는 각이다. `Turn Limits`는 돈 각을 모두 더한 것의 한도이고 되돌아간 것도 더한다. UE는 값 하나를 둘로 쓰고, 요소마다의 한도를 하나라도 적어야 합한 각을 본다.
 - **`Multi FABRIK`.** `Root`에서 `Ends`까지의 요소로 나무를 만든다. 끝에서 뿌리로 당기고 뿌리에서 끝으로 잇기를 되풀이한다. 갈라지는 곳의 목표는 갈래들이 원하는 자리의 평균이다.
   - 다른 끝의 조상인 끝도 자기 목표를 따른다. 그 관절에서는 갈래의 평균을 쓰지 않는다. UE는 말없이 뺀다. `Root`의 아래가 아니거나 `Root` 자신이거나 앞에 나온 끝이면 `InvalidValue`이고 그것만 뺀다.

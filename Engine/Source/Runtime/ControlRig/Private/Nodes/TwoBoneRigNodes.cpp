@@ -204,9 +204,8 @@ bool ReadBendPins(RigNodeContext& context, const T& chosen, Inputs inputs, uint3
 // AxisPins를 읽는다.
 bool ReadAxisPins(RigNodeContext& context, Inputs inputs, uint32& next, RigAimAxes& out) noexcept {
     // 가중이 0이면 굴리지 않는다. 할 일이 없는 것이 아니다.
-    const bool hasAxes = ReadAimAxis(context, inputs[next], out.primary) &&
-                         ReadAimAxis(context, inputs[next + 1], out.secondary) &&
-                         ReadWeightOrZero(context, inputs[next + 2], out.secondaryWeight);
+    const bool hasAxes = ReadWeightOrZero(context, inputs[next + 2], out.secondaryWeight) &&
+                         ReadAimAxes(context, inputs[next], inputs[next + 1], out);
     next += 3;
     return hasAxes;
 }

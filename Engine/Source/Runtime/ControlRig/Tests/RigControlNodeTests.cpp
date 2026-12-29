@@ -16,6 +16,7 @@ constexpr StringView ControlNodes[] = {
     "Rig.GetControlValue",  "Rig.SetControlValue",  "Rig.GetControlLimits",
     "Rig.GetControlOffset", "Rig.SetControlOffset", "Rig.GetControlShape",
     "Rig.SetControlShape",  "Rig.SetControlColor",  "Rig.SetControlVisibility",
+    "Rig.FindChannel",
 };
 
 enum ControlNodePin : uint32 {
@@ -364,6 +365,41 @@ TEST(RigControlNodes_ShapesAreForTheEditor) {
         CHECK(hide.Run().failureCount == 0);
         CHECK(shapeOf(hide).isVisible == isVisible && shapeOf(hide).color == shape.color);
     }
+}
+
+// 채널은 보이는 이름으로 찾고, 그것이 없으면 자기 이름으로 찾는다.
+TEST(RigControlNodes_FindChannel) {
+    ControlNodeScene scene("Rig.FindChannel", RigControlType::Transform);
+    RigControlSettings settings;
+    settings.type = RigControlType::Float;
+    settings.role = RigControlRole::Channel;
+    const auto open = scene.builder.AddControl(scene.Text("open_2"), scene.control, settings);
+    const auto close = scene.builder.AddControl(scene.Text("close"), scene.control, settings);
+    REQUIRE(open && close);
+    // 이름이 같아도 채널이 아니면 찾지 않는다.
+    (void)scene.Control("plain", scene.control, RigControlType::Float);
+    auto shown =
+        scene.hierarchy.EnsureMetadata(open.Value(), scene.Text("DisplayName"), Type::Name, false);
+    REQUIRE(shown);
+    shown.Value().Get<Name>() = scene.Text("Open");
+
+    const auto find = [&](StringView name) noexcept {
+        scene.Input(1).Get<Name>() = scene.Text(name);
+        CHECK(scene.Run().failureCount == 0);
+        const RigElementRef found = scene.Output(0).Get<RigElementRef>();
+        CHECK(scene.Output(1).Get<bool>() == !found.key.name.IsNone());
+        return found.key.name;
+    };
+    CHECK(find("open") == scene.Text("open_2") && find("CLOSE") == scene.Text("close"));
+    // 보이는 이름이 있으면 자기 이름으로는 찾지 않는다.
+    CHECK(find("open_2").IsNone() && find("plain").IsNone() && find("other").IsNone());
+    scene.Input(1).Get<Name>() = Name();
+    CHECK(scene.Run().failureCount == 0 && !scene.Output(1).Get<bool>());
+    // 다른 컨트롤의 채널은 찾지 않는다.
+    scene.Aim(0, close.Value());
+    CHECK(find("Open").IsNone());
+    scene.Aim(0, NoElement);
+    CHECK(scene.Run().failureCount == 1);
 }
 
 } // namespace rig_control_node_tests_file

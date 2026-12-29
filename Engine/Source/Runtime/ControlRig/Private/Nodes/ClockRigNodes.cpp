@@ -63,6 +63,8 @@ struct TimerState {
     // 지난 Reset 뒤로 센 적이 있는지다.
     bool isCounting;
     bool isFinished;
+    // 되풀이해서 다시 시작했고, 그 뒤로 아직 시간이 흐르지 않았는지다.
+    bool hasWrapped;
 };
 
 struct ToggledState {
@@ -151,15 +153,17 @@ void EvaluateTimer(RigNodeContext& context, const void*, Inputs inputs, Outputs 
     }
 
     if (inputs[3].Get<bool>()) {
-        state = TimerState{0.0, true, false, false};
+        state = TimerState{0.0, true, false, false, false};
         return;
     }
 
     const bool isStarting = !state.isCounting;
     const bool repeats = inputs[2].Get<bool>() && duration > 0.0;
     const double passed = PassedSeconds(context, state.hasStarted);
+    const bool isRestarting = state.hasWrapped && passed > 0.0;
     bool isFinishing = false;
     state.isCounting = true;
+    state.hasWrapped = state.hasWrapped && !isRestarting;
     if (!state.isFinished && (isStarting || passed > 0.0)) {
         state.time += math::Max(speed, 0.0) * passed;
         isFinishing = state.time >= duration;
@@ -167,6 +171,7 @@ void EvaluateTimer(RigNodeContext& context, const void*, Inputs inputs, Outputs 
             // 아주 큰 속도는 나머지가 없다.
             const double rest = math::Fmod(state.time, duration);
             state.time = math::IsFinite(rest) ? rest : 0.0;
+            state.hasWrapped = true;
         } else {
             state.isFinished = isFinishing;
         }
@@ -176,7 +181,7 @@ void EvaluateTimer(RigNodeContext& context, const void*, Inputs inputs, Outputs 
     const double time = state.isFinished ? length : math::Min(state.time, length);
     outputs[0].Get<double>() = time;
     outputs[1].Get<double>() = length > 0.0 ? time / length : 1.0;
-    outputs[2].Get<bool>() = isStarting;
+    outputs[2].Get<bool>() = isStarting || isRestarting;
     outputs[3].Get<bool>() = isFinishing;
     outputs[4].Get<bool>() = !state.isFinished;
 }

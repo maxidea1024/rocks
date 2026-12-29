@@ -32,6 +32,7 @@ enum CcdPin : uint32 {
     StartFromTail = SetEnd,
     StepLimit,
     TurnLimits,
+    LimitItems,
     CcdSetEnd,
     CcdWeight,
     CcdMoveChildren
@@ -272,6 +273,44 @@ TEST(RigChainNodes_CcdKeepsTheTurnLimits) {
     CHECK(scene.HoldsTogether());
 }
 
+// 요소를 골라 적은 한도는 관절마다 적은 한도와 같다. 적지 않은 관절의 한도는 Step Limit이다.
+TEST(RigChainNodes_CcdLimitsTheListedItems) {
+    Transform3d results[2][LinkCount];
+    for (uint32 way = 0; way < 2; ++way) {
+        ChainScene scene("Rig.CCDIK");
+        scene.AimChain();
+        scene.Input(StepLimit).Get<double>() = 12.0;
+        const RigValueSlot limits = scene.Input(TurnLimits);
+        if (way == 0) {
+            const double degrees[LinkCount] = {12.0, 5.0, 12.0, 40.0, 12.0, 12.0};
+            CHECK(limits.Resize(LinkCount));
+            for (uint32 link = 0; link < LinkCount; ++link) {
+                limits.Values<double>()[link] = degrees[link];
+            }
+        } else {
+            // 사슬에 없는 요소는 무시하고, 두 번 적은 요소는 뒤의 것이다.
+            const double degrees[] = {40.0, 90.0, 3.0, 5.0};
+            CHECK(limits.Resize(4));
+            for (uint32 item = 0; item < 4; ++item) {
+                limits.Values<double>()[item] = degrees[item];
+            }
+
+            scene.AimAll(LimitItems, scene.links[3], scene.body, scene.links[1], scene.links[1]);
+        }
+
+        scene.Goal().translation = scene.Place(0) + Vec3d(-30.0, 5.0, 0.0);
+        scene.MustRun();
+        for (uint32 link = 0; link < LinkCount; ++link) {
+            results[way][link] = scene.Global(scene.links[link]);
+        }
+    }
+
+    for (uint32 link = 0; link < LinkCount; ++link) {
+        CHECK(results[0][link].translation == results[1][link].translation);
+        CHECK(results[0][link].rotation == results[1][link].rotation);
+    }
+}
+
 TEST(RigChainNodes_RejectBadInput) {
     struct BadChain {
         StringView key;
@@ -298,6 +337,14 @@ TEST(RigChainNodes_RejectBadInput) {
          [](ChainScene& scene) noexcept { scene.Input(Precision).Get<double>() = NotNumber; },
          NotFinite},
         {"Rig.CCDIK", [](ChainScene& scene) noexcept { CHECK(scene.Input(TurnLimits).Resize(3)); },
+         Invalid},
+        {"Rig.CCDIK", [](ChainScene& scene) noexcept { scene.AimAll(LimitItems, scene.links[0]); },
+         Invalid},
+        {"Rig.CCDIK",
+         [](ChainScene& scene) noexcept {
+             CHECK(scene.Input(TurnLimits).Resize(LinkCount));
+             scene.AimAll(LimitItems, scene.links[0]);
+         },
          Invalid},
         {"Rig.CCDIK",
          [](ChainScene& scene) noexcept {

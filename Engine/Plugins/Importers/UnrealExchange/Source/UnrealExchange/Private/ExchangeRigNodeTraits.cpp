@@ -48,7 +48,8 @@ bool IsExchangeRigEvent(const ExchangeRigSourceNode& node) noexcept {
 
 bool IsExchangeRigLoop(const ExchangeRigSourceNode& node) noexcept {
     const StringView name = ExchangeRigTypeName(node);
-    return name == "RigVMFunction_ForLoopCount" || name == "RigVMDispatch_ArrayIterator";
+    return name == "RigVMFunction_ForLoopCount" || name == "RigVMDispatch_ArrayIterator" ||
+           name == "RigUnit_PoseLoop";
 }
 
 } // namespace rocks::exchange_detail

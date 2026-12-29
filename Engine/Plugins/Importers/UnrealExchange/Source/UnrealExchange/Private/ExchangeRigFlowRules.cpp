@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <ControlRig/RigPinCountProperties.generated.h>
 #include <ControlRigTools/ControlRigEventProperties.generated.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
@@ -170,9 +171,9 @@ Result<void> WriteSequence(ExchangeRigAssembly& assembly) noexcept {
     return Result<void>::Success();
 }
 
-// 반복의 출력 name(정수나 실수) 하나를 적는다.
-Result<void> OutputNumber(ExchangeRigAssembly& assembly, StringView name, uint32 made,
-                          StringView port) noexcept {
+// 출력 name은 made의 port다. 칸이 하나인 타입이다. 없는 출력이면 그대로 둔다.
+Result<void> OutputPin(ExchangeRigAssembly& assembly, StringView name, uint32 made,
+                       StringView port) noexcept {
     const uint32 pin = assembly.FindPin(name);
     ExchangeRigTypeRef type;
     if (pin == ExchangeRigNone ||
@@ -190,8 +191,8 @@ Result<void> WriteLoopEnds(ExchangeRigAssembly& assembly, uint32 made) noexcept 
     done = done ? assembly.Exit(assembly.FindExecutePin(true), ExchangeRigNone, made, "Body")
                 : Move(done);
     done = done ? assembly.Exit(CompletedPin, made, CompletedPin) : Move(done);
-    done = done ? OutputNumber(assembly, "Index", made, "Index") : Move(done);
-    return done ? OutputNumber(assembly, "Ratio", made, "Ratio") : Move(done);
+    done = done ? OutputPin(assembly, "Index", made, "Index") : Move(done);
+    return done ? OutputPin(assembly, "Ratio", made, "Ratio") : Move(done);
 }
 
 Result<void> WriteForLoop(ExchangeRigAssembly& assembly) noexcept {
@@ -202,6 +203,104 @@ Result<void> WriteForLoop(ExchangeRigAssembly& assembly) noexcept {
 
     auto done = WriteLoopEnds(assembly, made.Value());
     return done ? assembly.Input("Count", made.Value(), "Count") : Move(done);
+}
+
+// 반복 made가 도는 배열 array의 길이를 출력 Count에 적는다. UE는 길이를 반복에 들어갈 때 잰다.
+// 이어진 배열은 그 뒤에 바뀔 수 있다.
+Result<void> WriteLoopCount(ExchangeRigAssembly& assembly, uint32 made, StringView array) noexcept {
+    const uint32 count = assembly.FindPin("Count");
+    if (count == ExchangeRigNone || !assembly.IsRead(count)) {
+        return Result<void>::Success();
+    }
+
+    const ExchangeRigTypeRef number{"int32", StringView(), false};
+    const auto entry = assembly.Draft().Port(made, "Execute");
+    const auto length =
+        entry ? assembly.Add("Rig.Array.Length") : Result<uint32>::Failure(entry.Error());
+    auto value = length ? assembly.Value(length.Value(), "Length", number)
+                        : Result<uint32>::Failure(length.Error());
+    if (value && assembly.IsLinked(assembly.FindPin(array))) {
+        value = assembly.Keep(value.Value(), "Count", number, entry.Value(), true);
+    }
+
+    if (!value) {
+        return Failed(value.Error());
+    }
+
+    const uint32 cell = value.Value();
+    auto done = assembly.Input(array, length.Value(), "Values");
+    return done ? assembly.Output("Count", Span<const uint32>(&cell, 1)) : Move(done);
+}
+
+// 자세의 항목마다 돈다. 끝난 뒤에 읽는 값은 ExchangeRigLoopResults.cpp가 다룬다.
+Result<void> WritePoseLoop(ExchangeRigAssembly& assembly) noexcept {
+    const auto made = assembly.Add(ControlRigForEachNodeKey);
+    const auto parts =
+        made ? assembly.Add("Rig.BreakPoseItem") : Result<uint32>::Failure(made.Error());
+    if (!parts) {
+        return Failed(parts.Error());
+    }
+
+    auto done = WriteLoopEnds(assembly, made.Value());
+    done = done ? assembly.Input("Pose", made.Value(), "Array") : Move(done);
+    done = done ? assembly.Draft().Connect(made.Value(), "Element", parts.Value(), "PoseItem")
+                : Move(done);
+    done = done ? OutputPin(assembly, "Item", parts.Value(), "Item") : Move(done);
+    done = done ? OutputPin(assembly, "GlobalTransform", parts.Value(), "Global") : Move(done);
+    done = done ? OutputPin(assembly, "LocalTransform", parts.Value(), "Local") : Move(done);
+    done = done ? OutputPin(assembly, "CurveValue", parts.Value(), "CurveValue") : Move(done);
+    return done ? WriteLoopCount(assembly, made.Value(), "Pose") : Move(done);
+}
+
+// 처음 한 번만 Once로 간다.
+Result<void> WriteRunOnce(ExchangeRigAssembly& assembly) noexcept {
+    const auto made = assembly.Add(ControlRigBranchNodeKey);
+    const auto once = made ? assembly.Add("Rig.Once") : Result<uint32>::Failure(made.Error());
+    if (!once) {
+        return Failed(once.Error());
+    }
+
+    auto done = assembly.Enter(made.Value());
+    done = done ? assembly.Draft().Connect(once.Value(), "Result", made.Value(), "Condition")
+                : Move(done);
+    done = done ? assembly.Exit("Once", made.Value(), "True") : Move(done);
+    return done ? assembly.Exit(CompletedPin, made.Value(), CompletedPin) : Move(done);
+}
+
+// UE처럼 JustStarted, IsRunning, JustFinished, Completed의 차례로 간다.
+Result<void> WriteTimer(ExchangeRigAssembly& assembly) noexcept {
+    const auto timer = assembly.Add("Rig.Timer");
+    if (!timer) {
+        return Failed(timer.Error());
+    }
+
+    auto done = Result<void>::Success();
+    for (const StringView pin : {StringView("Duration"), StringView("Speed"), StringView("Repeats"),
+                                 StringView("Reset")}) {
+        done = done ? assembly.Input(pin, timer.Value(), pin) : Move(done);
+    }
+
+    uint32 previous = ExchangeRigNone;
+    for (const StringView pin :
+         {StringView("JustStarted"), StringView("IsRunning"), StringView("JustFinished")}) {
+        const auto made =
+            done ? assembly.Add(ControlRigBranchNodeKey) : Result<uint32>::Failure(done.Error());
+        if (!made) {
+            return Failed(made.Error());
+        }
+
+        done = previous == ExchangeRigNone
+                   ? assembly.Enter(made.Value())
+                   : assembly.Draft().Connect(previous, CompletedPin, made.Value(), "Execute");
+        done = done ? assembly.Draft().Connect(timer.Value(), pin, made.Value(), "Condition")
+                    : Move(done);
+        done = done ? assembly.Exit(pin, made.Value(), "True") : Move(done);
+        previous = made.Value();
+    }
+
+    done = done ? assembly.Exit(CompletedPin, previous, CompletedPin) : Move(done);
+    done = done ? OutputPin(assembly, "Time", timer.Value(), "Time") : Move(done);
+    return done ? OutputPin(assembly, "Ratio", timer.Value(), "Ratio") : Move(done);
 }
 
 Result<void> WriteForEach(ExchangeRigAssembly& assembly) noexcept {
@@ -222,9 +321,8 @@ Result<void> WriteForEach(ExchangeRigAssembly& assembly) noexcept {
     // 첫머리에 통째로 베끼므로, 몸통이 배열을 고칠 수 있으면 나머지 칸도 거기서 담아 둔다.
     const bool keepsCells = cells.Size() > 1 && assembly.BodyChangesValues();
     const auto body = assembly.Draft().Port(made.Value(), "Body");
-    const auto entry = assembly.Draft().Port(made.Value(), "Execute");
-    if (!body || !entry) {
-        return Failed(body ? entry.Error() : body.Error());
+    if (!body) {
+        return Failed(body.Error());
     }
 
     Array<uint32> values(assembly.GetAllocator());
@@ -256,27 +354,7 @@ Result<void> WriteForEach(ExchangeRigAssembly& assembly) noexcept {
     }
 
     done = done ? assembly.Output("Element", values.View()) : Move(done);
-    const uint32 count = assembly.FindPin("Count");
-    if (!done || count == ExchangeRigNone || !assembly.IsRead(count)) {
-        return done;
-    }
-
-    // UE는 길이를 반복에 들어갈 때 잰다. 이어진 배열은 그 뒤에 바뀔 수 있다.
-    const ExchangeRigTypeRef number{"int32", StringView(), false};
-    const auto length = assembly.Add("Rig.Array.Length");
-    auto value = length ? assembly.Value(length.Value(), "Length", number)
-                        : Result<uint32>::Failure(length.Error());
-    if (value && assembly.IsLinked(assembly.FindPin("Array"))) {
-        value = assembly.Keep(value.Value(), "Count", number, entry.Value(), true);
-    }
-
-    if (!value) {
-        return Failed(value.Error());
-    }
-
-    const uint32 cell = value.Value();
-    done = assembly.Input("Array", length.Value(), "Values");
-    return done ? assembly.Output("Count", Span<const uint32>(&cell, 1)) : Move(done);
+    return done ? WriteLoopCount(assembly, made.Value(), "Array") : Move(done);
 }
 
 Result<void> WriteBreak(ExchangeRigAssembly& assembly) noexcept {
@@ -444,6 +522,9 @@ constexpr ExchangeRigRule Rules[] = {
     {"RigVMFunction_Sequence", &WriteSequence},
     {"RigVMFunction_ForLoopCount", &WriteForLoop},
     {"RigVMDispatch_ArrayIterator", &WriteForEach},
+    {"RigUnit_PoseLoop", &WritePoseLoop},
+    {"RigVMFunction_ControlFlowRunOnce", &WriteRunOnce},
+    {"RigVMFunction_ControlFlowTimer", &WriteTimer},
     {"RigVMFunction_BreakFromLoop", &WriteBreak},
     {"RigVMFunction_ContinueLoop", &WriteContinue},
     {"RigVMDispatch_SwitchInt32", &WriteSwitchInt},

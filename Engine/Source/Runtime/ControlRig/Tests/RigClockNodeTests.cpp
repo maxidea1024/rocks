@@ -173,8 +173,15 @@ TEST(RigTimer_RepeatsAndResets) {
     CHECK(probe.Shows(0.75, 0.75, false, false, true));
     probe.Step(0.75);
     CHECK(probe.Shows(0.5, 0.5, false, true, true));
+    // 다시 시작한 것은 시간이 흐른 다음 실행이 알린다.
+    probe.Step(0.0);
+    CHECK(probe.Shows(0.5, 0.5, false, false, true));
     probe.Step(3.25);
-    CHECK(probe.Shows(0.75, 0.75, false, true, true));
+    CHECK(probe.Shows(0.75, 0.75, true, true, true));
+    probe.Step(0.125);
+    CHECK(probe.Shows(0.875, 0.875, true, false, true));
+    probe.Step(0.0625);
+    CHECK(probe.Shows(0.9375, 0.9375, false, false, true));
     probe.Give(TimerProbe::Reset, 1.0);
     probe.Step(0.5);
     CHECK(probe.Shows(0.0, 0.0, false, false, false));

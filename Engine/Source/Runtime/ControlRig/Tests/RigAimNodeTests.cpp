@@ -258,8 +258,12 @@ TEST(RigAimNodes_RejectBadAxes) {
         scene.Vector(Target) = Vec3d(0.0, 9.0, 0.0);
         for (const uint32 pin : {PrimaryAxis, SecondaryAxis}) {
             const Vec3d axis = scene.Vector(pin);
-            scene.Vector(pin) = Vec3d();
-            CHECK(IsFailure(scene.Run(), RigNodeError::InvalidValue, RigElementKey()) && rests());
+            if (pin == PrimaryAxis) {
+                scene.Vector(pin) = Vec3d();
+                CHECK(IsFailure(scene.Run(), RigNodeError::InvalidValue, RigElementKey()) &&
+                      rests());
+            }
+
             scene.Vector(pin) = Vec3d(NotNumber, 0.0, 0.0);
             CHECK(IsFailure(scene.Run(), RigNodeError::NotFinite, RigElementKey()) && rests());
             scene.Vector(pin) = axis;
@@ -347,6 +351,18 @@ TEST(RigAimNodes_ConstraintPointsWithoutTheOffset) {
     CHECK(IsFailure(scene.Run(), RigNodeError::ParentCycle, scene.hierarchy.Key(child)));
     scene.Vector(AimAxis) = Vec3d();
     CHECK(IsFailure(scene.Run(), RigNodeError::InvalidValue, RigElementKey()));
+}
+
+// 둘째 축이 없으면 굴리지 않고 겨누기만 한다.
+TEST(RigAimNodes_AimWithoutASecondaryAxis) {
+    AimScene scene("Rig.Aim");
+    const uint32 head = scene.Bone("head", NoElement, At(0.0, 0.0, 0.0));
+    scene.Aim(AimItem, head);
+    scene.Vector(Target) = Vec3d(0.0, 9.0, 0.0);
+    scene.Vector(Up) = Vec3d(1.0, 0.0, 0.0);
+    scene.Vector(SecondaryAxis) = Vec3d();
+    scene.MustRun();
+    CHECK(GapOf(scene.Global(head).rotation, Turned(0.0, 90.0, 0.0).rotation) < 1.0e-12);
 }
 
 // 간격을 지키면 고정한 위쪽은 상쇄되고, 위쪽의 공간이 돌면 함께 구른다.

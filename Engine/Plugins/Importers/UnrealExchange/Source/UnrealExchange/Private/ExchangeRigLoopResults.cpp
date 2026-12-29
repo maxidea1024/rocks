@@ -10,6 +10,8 @@
 //               | 정상으로 끝나면 | Break로 끝나면        | 한 번도 돌지 않으면
 //   For Loop    | Index = Count   | 멈춘 번호             | Index = 0
 //   For Each    | Index = 길이    | 다음 번호와 다음 원소 | Index = 0, Element는 앞 값
+//   Pose Loop   | Index = 길이    | 멈춘 번호와 항목      | Index = 0
+//               | 항목은 기본값   |                       | 항목은 기본값
 //
 // 몸통의 첫머리에서 "이 바퀴가 정상으로 끝나면 남을 값"을 적고, Break 앞에서 고친다. 반복까지 가지
 // 않은 프레임에는 앞 프레임의 값이 남는다.
@@ -22,14 +24,28 @@ constexpr StringView RatioPin = "Ratio";
 constexpr StringView ElementPin = "Element";
 constexpr StringView ArrayPin = "Array";
 
+// Pose Loop가 항목마다 내는 핀이다.
+constexpr StringView PoseParts[] = {"Item", "GlobalTransform", "LocalTransform", "CurveValue"};
+
+bool IsPosePart(StringView type, StringView pin) noexcept {
+    bool isFound = false;
+    for (const StringView part : PoseParts) {
+        isFound = isFound || part == pin;
+    }
+
+    return isFound && type == "RigUnit_PoseLoop";
+}
+
 } // namespace exchange_rig_loop_results
 
 bool ExchangeRigAssembly::IsLoopResult(const ExchangeRigPinPlace& place) const noexcept {
     using namespace exchange_rig_loop_results;
 
     const StringView name = source_.Pins()[place.pin].name;
-    return (name == IndexPin || name == RatioPin || name == ElementPin) &&
-           IsExchangeRigLoop(source_.Nodes()[place.node]);
+    const ExchangeRigSourceNode& node = source_.Nodes()[place.node];
+    return ((name == IndexPin || name == RatioPin || name == ElementPin) &&
+            IsExchangeRigLoop(node)) ||
+           IsPosePart(ExchangeRigTypeName(node), name);
 }
 
 Result<uint32> ExchangeRigAssembly::ReadLoopResult(uint32 pin, uint32 node) noexcept {
@@ -81,6 +97,7 @@ Result<uint32> ExchangeRigAssembly::MakeLoopResult(uint32 pin) noexcept {
     const StringView name = source_.Pins()[pin].name;
     const bool isIndex = name == IndexPin;
     const bool isElement = name == ElementPin;
+    const bool isPosePart = IsPosePart(ExchangeRigTypeName(Node()), name);
 
     // 이 반복을 멈추는 노드들이다.
     Array<uint32> breaks(allocator_);
@@ -93,7 +110,7 @@ Result<uint32> ExchangeRigAssembly::MakeLoopResult(uint32 pin) noexcept {
         }
     }
 
-    const bool changesAtBreak = isEach ? isElement : isIndex;
+    const bool changesAtBreak = isEach ? isElement : isIndex || isPosePart;
     const bool needsNext = isIndex || (isElement && !breaks.IsEmpty());
     auto next = needsNext ? AddNextIndex({"int32", StringView(), false}) : Made::Success(uint32(0));
     if (!next) {
@@ -108,7 +125,7 @@ Result<uint32> ExchangeRigAssembly::MakeLoopResult(uint32 pin) noexcept {
             return part;
         }
 
-        const uint32 kept = isIndex ? next.Value() : part.Value();
+        const uint32 kept = isIndex ? next.Value() : (isPosePart ? ExchangeRigNone : part.Value());
         auto done = isElement
                         ? Result<void>::Success()
                         : WriteHidden(variable.Value(), cells[cell], ExchangeRigNone, entry, true);

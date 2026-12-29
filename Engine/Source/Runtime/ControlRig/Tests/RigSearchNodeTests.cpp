@@ -15,9 +15,10 @@ namespace {
 using Type = RigValueType;
 
 constexpr StringView SearchNodes[] = {
-    "Rig.GetItems",         "Rig.GetChildren", "Rig.GetParents", "Rig.GetParent",
-    "Rig.GetSiblings",      "Rig.GetChain",    "Rig.ItemExists", "Rig.FindClosestItem",
-    "Rig.GetParentIndices", "Rig.MakeItem",    "Rig.BreakItem",  "Rig.ReplaceItems",
+    "Rig.GetItems",           "Rig.GetChildren", "Rig.GetParents", "Rig.GetParent",
+    "Rig.GetSiblings",        "Rig.GetChain",    "Rig.ItemExists", "Rig.FindClosestItem",
+    "Rig.GetParentIndices",   "Rig.MakeItem",    "Rig.BreakItem",  "Rig.ReplaceItems",
+    "Rig.GetFirstChildChain",
 };
 
 constexpr int32 FilterOf(RigElementFilter filter) noexcept {
@@ -192,6 +193,19 @@ TEST(RigSearchNodes_ChainsNeedAPath) {
     CHECK(scene.Gives(0));
 }
 
+// 갈라지면 번호가 가장 작은 자식을 따라간다.
+TEST(RigSearchNodes_FirstChildChainsGoToTheEnd) {
+    SearchScene scene("Rig.GetFirstChildChain");
+    scene.Aim(0, scene.root);
+    CHECK(scene.Run().failureCount == 0 &&
+          scene.Gives(0, scene.root, scene.arm, scene.knuckle, scene.finger));
+    scene.Aim(0, scene.finger);
+    CHECK(scene.Run().failureCount == 0 && scene.Gives(0, scene.finger));
+    scene.Aim(0, uint32{NoElement});
+    CHECK(scene.Run().firstFailure.error == RigNodeError::MissingElement);
+    CHECK(scene.Gives(0));
+}
+
 TEST(RigItemNodes_ExistMakeAndBreak) {
     SearchScene exists("Rig.ItemExists");
     exists.Aim(0, exists.arm);
@@ -314,7 +328,7 @@ TEST(RigItemNodes_ReplaceReportsTheItem) {
 TEST(RigSearchNodes_SearchesSpendInstructions) {
     for (const StringView key :
          {"Rig.GetItems", "Rig.GetChildren", "Rig.GetParents", "Rig.GetSiblings", "Rig.GetChain",
-          "Rig.GetItemsWithTags", "Rig.GetItemsWithMetadata"}) {
+          "Rig.GetFirstChildChain", "Rig.GetItemsWithTags", "Rig.GetItemsWithMetadata"}) {
         SearchScene scene(key);
         for (uint32 index = 0; index < 500; ++index) {
             (void)scene.Bone(scene.Numbered("extra", index), scene.other, At(1.0, 0.0, 0.0));

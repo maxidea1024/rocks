@@ -148,6 +148,7 @@ Span<const NodeCase> EqualNodeCases() noexcept;
 Span<const NodeCase> SpatialNodeCases() noexcept;
 // 모든 타입을 모형과 견주는 배열 노드다.
 Span<const StringView> ArrayModelNodes() noexcept;
+Span<const StringView> ListPartNodeTests() noexcept;
 // 글로 적은 표가 있는 이름 노드인지다.
 bool HasNameNodeCase(StringView key) noexcept;
 // 계층을 두고 따로 시험하는 노드다.

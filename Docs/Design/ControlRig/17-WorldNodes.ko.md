@@ -64,7 +64,7 @@ public:
 
 - `radius`가 0 이하면 선이다. 거의 0(`KindaSmallNumber`)인 구도 World가 선으로 바꾼다.
 - 물리 장면이 없는 World면 닿는 것이 없다. 고르는 값은 그때도 먼저 보므로 잘못된 값은 `InvalidFilter`다.
-- `position`은 `HitResult::impactPoint`, `normal`은 `impactNormal`, `center`는 `location`이다. 구가 상자의 모서리에 닿아도 `normal`은 면의 방향이다. 삼각형, 볼록한 모양, 높이 필드의 모서리에서는 지금 닿은 점에서 구의 중심 쪽을 향한다. UE는 이때도 면의 방향을 준다(`FindGeomOpposingNormal`). 물리 모듈이 고칠 일이고, 고치면 이 노드도 따라간다. 그때까지 메시 계단의 모서리에 발을 맞추려면 닿은 자리에서 `Line Trace`로 한 번 더 묻는다.
+- `position`은 `HitResult::impactPoint`, `normal`은 `impactNormal`, `center`는 `location`이다. 구가 모서리에 닿아도 `normal`은 면의 방향이다. 닿은 점의 면 가운데 쓸고 가는 방향에 가장 맞서는 면이며 UE와 같다(`FindGeomOpposingNormal`, [PhysicsModule 4.5.1절](../PhysicsModule/04-Queries.ko.md)).
 - 처음부터 겹쳐 있으면 닿은 것이다. 구의 `center`는 시작점, `position`은 가장 깊이 겹친 접촉점이고 `normal`은 구를 밀어낼 방향이다. 볼록한 모양 안에서 시작한 선은 `position`이 시작점이고 `normal`이 선의 반대 방향이다. 길이가 0인 선은 닿지 않고, 길이가 0인 구는 겹침만 본다.
 - `traceComplex`가 참이면 단순한 모양 대신 삼각형과 견준다. 둘을 함께 보는 것이 아니다. 삼각형이 없는 메시는 놓친다. 계단 위에 비스듬한 단순 모양이 있으면 캡슐은 비탈을, 발은 계단을 따른다. 움직임의 충돌과 같게 하려면 끈다.
 

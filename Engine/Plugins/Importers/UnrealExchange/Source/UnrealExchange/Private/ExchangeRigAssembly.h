@@ -1,10 +1,13 @@
 #pragma once
 
+#include "ExchangeRigControls.h"
 #include "ExchangeRigDraft.h"
 #include "ExchangeRigExecutionOrder.h"
 #include "ExchangeRigExpression.h"
 #include "ExchangeRigFailures.h"
+#include "ExchangeRigFormula.h"
 #include "ExchangeRigGraphSource.h"
+#include "ExchangeRigNodeTable.h"
 #include "ExchangeRigTypes.h"
 #include "ExchangeRigValue.h"
 #include "ExchangeRigVariables.h"
@@ -14,7 +17,9 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Containers/Span.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Json.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 
@@ -28,8 +33,38 @@ struct ExchangeRigAssemblyInput {
     ExchangeRigVariables& variables;
     ExchangeRigValueReader& values;
     ExchangeRigFailures& failures;
+    // UE 노드의 대응을 적은 표다.
+    const ExchangeRigNodeTable& table;
+    const ExchangeRigControls& controls;
     // UE 그래프마다 노드의 자리에 더하는 값이다.
     Span<const Vec2> offsets;
+};
+
+// 표의 식을 놓을 때 읽는 것이다. 글은 정적이거나 덤프를 가리킨다.
+struct ExchangeRigReading {
+    // 읽는 UE 노드다.
+    uint32 node = 0;
+    // ExchangeRigAssembly::Formulas()의 번호다. 없으면 ExchangeRigNoFormula다.
+    uint32 formula = ExchangeRigNoFormula;
+    // "each"로 도는 핀과 지금의 원소다. 이 핀으로 시작하는 자리는 그 원소의 안이다.
+    StringView each;
+    uint32 item = ExchangeRigNone;
+};
+
+// UE 출력 핀의 한 자리의 값이다. 만든 노드의 출력이면 expression이고, 아니면 읽는 때에 reading을
+// 셈한다.
+struct ExchangeRigGive {
+    uint32 pin = 0;
+    // 핀 안의 자리다. 전체면 비어 있다.
+    StringView path;
+    uint32 expression = ExchangeRigNone;
+    ExchangeRigReading reading;
+};
+
+// UE 노드와 그것에 알릴 정적인 영어 문장이다.
+struct ExchangeRigNote {
+    uint32 node = 0;
+    StringView reason;
 };
 
 // UE 그래프를 Rocks 노드로 만드는 한 번의 시도다(Docs/Design/UnrealExchange 27.6절–27.8절). 옮기지
@@ -52,13 +87,16 @@ public:
     ExchangeRigAssembly(const ExchangeRigAssemblyInput& input, ExchangeRigDraft& draft,
                         Allocator& allocator) noexcept
         : source_(input.source), order_(input.order), variables_(input.variables),
-          types_(input.types), failures_(input.failures), offsets_(input.offsets), draft_(draft),
+          types_(input.types), failures_(input.failures), table_(input.table),
+          controls_(input.controls), offsets_(input.offsets), draft_(draft),
           expressions_(draft, input.types, input.values, allocator), allocator_(allocator),
           pinNodes_(allocator), readerCounts_(allocator), inputs_(allocator), outputs_(allocator),
           sharesInput_(allocator), isFollowing_(allocator), loopResults_(allocator),
           entries_(allocator), exits_(allocator), executeLinks_(allocator), placements_(allocator),
           computed_(allocator), inserts_(allocator), insertedAfter_(allocator), copied_(allocator),
-          inexact_(allocator), oldNames_(allocator) {
+          inexact_(allocator), oldNames_(allocator), formulas_(allocator), gives_(allocator),
+          givenPins_(allocator), literals_(allocator), differences_(allocator),
+          skipped_(allocator) {
     }
 
     ExchangeRigAssembly(const ExchangeRigAssembly&) = delete;
@@ -75,6 +113,10 @@ public:
 
     const ExchangeRigSourceNode& Node() const noexcept {
         return source_.Nodes()[node_];
+    }
+
+    uint32 NodeIndex() const noexcept {
+        return node_;
     }
 
     const ExchangeRigGraphSource& Source() const noexcept {
@@ -179,6 +221,100 @@ public:
     Result<uint32> Keep(uint32 value, StringView pin, const ExchangeRigTypeRef& type,
                         const ExchangeRigPort& place, bool isBefore) noexcept;
 
+    // --- 표를 읽는 쪽이 쓰는 것(ExchangeRigAssemblyFormulas.cpp) ---
+
+    const ExchangeRigNodeTable& Table() const noexcept {
+        return table_;
+    }
+
+    // 표에서 읽은 식의 마디들이다. 읽은 것은 이 객체와 함께 남는다.
+    Array<ExchangeRigFormula>& Formulas() noexcept {
+        return formulas_;
+    }
+
+    // JSON 글 text의 값이다. 글은 베낀다. 오류: JSON이 아니면 InvalidArgument, 할당 실패.
+    Result<JsonValue> Literal(StringView text) noexcept;
+    // 리터럴의 UE 타입이다. 거짓이면 정할 수 없다. 수는 소수점이 있으면 double이고 없으면 int32다.
+    static bool FindLiteralType(JsonValue json, ExchangeRigTypeRef& out) noexcept;
+    // Rocks 핀 타입의 값과 같은 UE의 타입이다. 거짓이면 Any거나 UE에 없는 값이다.
+    static bool FindTypeOf(nodegraph::PinTypeId type, ExchangeRigTypeRef& out) noexcept;
+
+    // 자리 path(핀 이름부터)를 핀과 그 안의 자리로 나눈다. 없는 핀이면 ExchangeRigNone이다. inner는
+    // each의 원소까지 든 자리이고 storage에 적는다. 오류: 할당 실패.
+    Result<uint32> SplitPlace(const ExchangeRigReading& reading, StringView path,
+                              StringBuilderBase& inner) const noexcept;
+    // 핀 안의 자리의 UE 타입이다. 구조의 배열의 칸도 안다. 거짓이면 그런 자리가 없다.
+    bool FindType(uint32 pin, StringView inner, ExchangeRigTypeRef& out) const noexcept;
+    // 자리의 값이 상수면 참이고 out에 덤프의 값을 둔다. 값을 지나 보내는 노드의 상수도 상수다.
+    // 오류: 할당 실패.
+    Result<bool> FindConstant(uint32 pin, StringView inner, JsonValue& out) const noexcept;
+
+    // 상수 value가 표에 적은 값 text와 같은지다. 수는 수로 견준다.
+    static bool IsSameValue(JsonValue value, StringView text) noexcept;
+    // 함수 formula를 상수 value에서 바로 셈한다. 값이 없으면(IsValid가 거짓) 대응하는 값이 없다.
+    // 오류: 모르는 함수 InvalidArgument, 할당 실패.
+    Result<JsonValue> Fold(const ExchangeRigFormula& formula, JsonValue value) noexcept;
+    // 에셋을 보고 셈하는 설정 함수다. 거짓이면 그런 함수가 아니다. value는 첫 인자이고, 상수가
+    // 아니면 IsValid가 거짓이다. 오류: 이름과 할당의 오류.
+    //   controlType(Control)  컨트롤의 RigControlType이다. 모르면 "Unknown"이다.
+    //   isLimited(Control)    컨트롤의 모든 성분에 최소와 최대가 있는지다. 모르면 거짓이다.
+    //   changesParents()      rig의 어느 노드든 요소가 따르는 부모를 바꾼다.
+    //   made("SplineMode")    rig의 스플라인을 만드는 노드들이 이 이름의 핀에 놓은 값이다. 서로
+    //                         다르거나 상수가 아니면 "Unknown"이다.
+    Result<bool> AskAsset(StringView function, JsonValue value, JsonValue& out) noexcept;
+
+    // 식 reading을 target에 놓는다. Finish가 셈한다.
+    Result<void> PlaceReading(const ExchangeRigReading& reading,
+                              const ExchangeRigPort& target) noexcept {
+        Placement placement;
+        placement.node = node_;
+        placement.reading = reading;
+        placement.target = target;
+        return placements_.TryPushBack(placement);
+    }
+
+    Result<void> PlaceExpression(uint32 expression, const ExchangeRigPort& target,
+                                 uint32 cell = 0) noexcept {
+        Placement placement;
+        placement.node = node_;
+        placement.expression = expression;
+        placement.cell = cell;
+        placement.target = target;
+        return placements_.TryPushBack(placement);
+    }
+
+    // gives는 모두 지금 노드의 핀 pin의 것이다. 적지 않은 자리는 타입의 기본값이다. 오류: 할당과
+    // 이름의 오류.
+    Result<void> SetGives(uint32 pin, Span<const ExchangeRigGive> gives) noexcept;
+    // gives로 pin 전체의 식을 만든다. reading은 Constant 노드에 놓는다.
+    Result<uint32> ComposeGives(uint32 pin, Span<const ExchangeRigGive> gives) noexcept;
+    // gives를 WriteBack처럼 입출력 핀 pin에 이어진 변수에 되적는다.
+    Result<void> WriteBackGives(uint32 pin, Span<const ExchangeRigGive> gives) noexcept;
+    // SetGives로 정한 pin의 값을 실행 줄에서 숨은 변수에 담는다. 담는 노드를 out에 더하고, pin의
+    // 출력은 그 변수를 읽는다. 거짓이면 Rocks에 없는 타입이고 노드를 실패로 적었다.
+    Result<bool> HoldOutput(uint32 pin, Array<uint32>& out) noexcept;
+    // 칸이 cells인 식 value를 변수 names에 적는 노드를 out에 더한다.
+    Result<void> SetVariables(uint32 value, Span<const Name> names,
+                              Span<const ExchangeRigTypeRef> cells, Array<uint32>& out) noexcept {
+        Placement placement;
+        placement.node = node_;
+        placement.expression = value;
+        return SetVariables(placement, names, cells, false, out);
+    }
+
+    Result<Name> AddHidden(StringView pin, const ExchangeRigTypeRef& type) noexcept;
+    Result<uint32> ReadHidden(Name name, const ExchangeRigTypeRef& type) noexcept;
+
+    // 지금 노드의 결과가 UE와 다를 수 있다. reason은 정적인 영어 문장이다.
+    Result<void> AddDifference(StringView reason) noexcept {
+        return differences_.TryPushBack(ExchangeRigNote{node_, reason});
+    }
+
+    // 지금 노드는 자세와 상관없어 건너뛴다.
+    Result<void> Skip() noexcept {
+        return skipped_.TryPushBack(node_);
+    }
+
     // 지금 노드를 옮기지 못한다. reason은 정적인 영어 문장이다.
     Result<void> Fail(ExchangeRigNodeProblem problem, StringView reason) noexcept {
         return failures_.Add(node_, problem, reason);
@@ -202,6 +338,14 @@ public:
         return oldNames_.View();
     }
 
+    Span<const ExchangeRigNote> Differences() const noexcept {
+        return differences_.View();
+    }
+
+    Span<const uint32> SkippedNodes() const noexcept {
+        return skipped_.View();
+    }
+
     // 입출력 핀이 변수나 출력의 일부에 이어져 사본을 고치는 UE 노드다.
     Span<const uint32> CopiedNodes() const noexcept {
         return copied_.View();
@@ -213,8 +357,12 @@ private:
     struct Placement {
         // 읽는 UE 노드다.
         uint32 node = 0;
-        // 이미 만든 식이다. 없으면 아래의 핀을 읽는다. 어느 쪽이든 그 가운데 cell번째 칸이다.
+        // 이미 만든 식, 표의 식, SetGives의 값, UE 핀의 값 가운데 있는 것을 이 차례로 고른다.
+        // 어느 쪽이든 그 가운데 cell번째 칸이다.
         uint32 expression = ExchangeRigNone;
+        ExchangeRigReading reading;
+        // 참이면 pin의 SetGives다.
+        bool isGiven = false;
         uint32 pin = 0;
         uint32 item = ExchangeRigNone;
         uint32 cell = 0;
@@ -266,6 +414,70 @@ private:
     // ExchangeRigNone이다. isCast면 타입만 바뀐다.
     uint32 FindAlias(uint32 pin, uint32 node, bool& isCast) const noexcept;
 
+    // --- 표의 식(ExchangeRigAssemblyFormulas.cpp) ---
+
+    struct GiveRange {
+        uint32 first = 0;
+        uint32 count = 0;
+    };
+
+    // 식 reading.formula의 값이다. type은 리터럴의 UE 타입이고 비어 있으면 글에서 정한다. target은
+    // 놓을 Rocks 핀의 타입이다. 모르면 UnresolvedPinType이다.
+    Result<uint32> ReadFormula(const ExchangeRigReading& reading, const ExchangeRigTypeRef& type,
+                               nodegraph::PinTypeId target) noexcept;
+    Result<uint32> ReadFunction(const ExchangeRigReading& reading, const ExchangeRigTypeRef& type,
+                                nodegraph::PinTypeId target) noexcept;
+    // 상수 value에 함수를 쓴다.
+    Result<uint32> ApplyConstant(const ExchangeRigFormula& formula, JsonValue value,
+                                 nodegraph::PinTypeId target) noexcept;
+    // 상수가 아닌 value에 함수를 쓴다.
+    Result<uint32> ApplyFunction(const ExchangeRigFormula& formula, uint32 value,
+                                 nodegraph::PinTypeId target) noexcept;
+    Result<uint32> MapLinkedEnumerator(const ExchangeRigFormula& formula, uint32 value,
+                                       nodegraph::PinTypeId target) noexcept;
+    // name이 배열이면 요소의 배열이다.
+    Result<uint32> MakeElement(StringView kind, uint32 name) noexcept;
+    // 배열 value의 원소마다 apply(원소의 식)를 불러 배열을 만든다. 원소를 모르면 Lost다. 실패한
+    // 결과면 멈춘다. type은 만든 원소의 타입이다.
+    template <typename Apply>
+    Result<uint32> MapItems(uint32 value, const ExchangeRigTypeRef& type,
+                            const Apply& apply) noexcept;
+    // rig의 스플라인을 만드는 노드들의 설정이다. AskAsset의 made다. 오류: 할당 실패.
+    Result<JsonValue> FindSplineSetting(StringView pin) noexcept;
+    // 열거형 target의 열거자 json의 값이거나 json 그대로다.
+    Result<uint32> MakeLiteral(JsonValue json, const ExchangeRigTypeRef& type,
+                               nodegraph::PinTypeId target) noexcept;
+    // 노드의 입력 핀에 놓을 식이다.
+    struct NodeInput {
+        StringView pin;
+        uint32 value = 0;
+    };
+
+    // 노드 key의 입력에 식을 놓고 그 출력을 준다.
+    Result<uint32> AddValueNode(StringView key, Span<const NodeInput> inputs, StringView output,
+                                const ExchangeRigTypeRef& type) noexcept;
+    template <usize Count>
+    Result<uint32> AddValueNode(StringView key, const NodeInput (&inputs)[Count], StringView output,
+                                const ExchangeRigTypeRef& type) noexcept {
+        return AddValueNode(key, Span<const NodeInput>(inputs), output, type);
+    }
+
+    // "pick(조건, 참일 때, 거짓일 때)"이다.
+    Result<uint32> ReadPick(const ExchangeRigReading& reading, const ExchangeRigTypeRef& type,
+                            nodegraph::PinTypeId target) noexcept;
+    // "channel(컨트롤의 이름, 채널의 이름)"인 요소다. 에셋에 없는 것이면 돌 때 찾는다.
+    Result<uint32> ReadChannel(const ExchangeRigReading& reading) noexcept;
+    // SetGives로 정한 핀 전체의 식이다. 처음 쓰일 때의 값으로 굳힌다.
+    Result<uint32> ReadGiven(uint32 pin) noexcept;
+    Result<uint32> ComposeGiven(Span<const ExchangeRigGive> gives, StringView path,
+                                const ExchangeRigTypeRef& type, bool isPlaced,
+                                uint32 depth) noexcept;
+    // 타입이 다른 값 하나를 type의 값으로 만든 식이다. 바꿀 것이 없으면 value 그대로다.
+    Result<uint32> Converted(uint32 value, const ExchangeRigTypeRef& type) noexcept;
+    // reading의 값을 칸마다 Constant 노드에 놓고 그 출력으로 만든 식이다.
+    Result<uint32> PlaceInNodes(const ExchangeRigReading& reading,
+                                const ExchangeRigTypeRef& type) noexcept;
+
     // --- 반복이 끝난 뒤의 값(ExchangeRigLoopResults.cpp) ---
 
     // UE의 반복이 끝난 뒤에 달라지거나 남는 출력인지다.
@@ -285,8 +497,6 @@ private:
     Result<void> SetVariables(Placement value, Span<const Name> names,
                               Span<const ExchangeRigTypeRef> cells, bool isStaged,
                               Array<uint32>& out) noexcept;
-    Result<Name> AddHidden(StringView pin, const ExchangeRigTypeRef& type) noexcept;
-    Result<uint32> ReadHidden(Name name, const ExchangeRigTypeRef& type) noexcept;
     // 식 value를 숨은 변수 name에 담는 노드를 place에 넣는다. value가 ExchangeRigNone이면 타입의
     // 기본값이다.
     Result<void> WriteHidden(Name name, const ExchangeRigTypeRef& type, uint32 value,
@@ -294,6 +504,8 @@ private:
 
     // --- 마무리 ---
 
+    // 지금 노드의 실행 줄의 끝에 made를 차례로 더한다.
+    Result<void> ExtendChain(Span<const uint32> made) noexcept;
     Result<void> ConnectExecution() noexcept;
     // 실행 연결 link가 닿는 Rocks의 입력이다. 노드가 없는 UE 노드는 건너뛴다.
     ExchangeRigPort FollowExecution(uint32 link) const noexcept;
@@ -307,6 +519,8 @@ private:
     ExchangeRigVariables& variables_;
     const ExchangeRigTypes& types_;
     ExchangeRigFailures& failures_;
+    const ExchangeRigNodeTable& table_;
+    const ExchangeRigControls& controls_;
     Span<const Vec2> offsets_;
     ExchangeRigDraft& draft_;
     ExchangeRigExpressions expressions_;
@@ -339,6 +553,14 @@ private:
     Array<uint32> copied_;
     Array<uint32> inexact_;
     Array<uint32> oldNames_;
+    Array<ExchangeRigFormula> formulas_;
+    // SetGives가 받은 것과, 출력 핀 → 그 가운데 자기 것이다.
+    Array<ExchangeRigGive> gives_;
+    HashMap<uint32, GiveRange> givenPins_;
+    // 표의 JSON 값들이다.
+    Array<UniquePtr<JsonDocument>> literals_;
+    Array<ExchangeRigNote> differences_;
+    Array<uint32> skipped_;
     uint32 node_ = 0;
     // 지금 입력을 읽는 UE 노드다.
     uint32 reader_ = 0;

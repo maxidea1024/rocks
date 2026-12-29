@@ -91,6 +91,10 @@ private:
     // 뿌리의 값을 변수에 담는다. 모든 묶음의 변수를 만든 뒤에 부른다.
     Result<void> FillVariable(Group& group) noexcept;
     Result<void> WriteComputed() noexcept;
+    // computed의 결과를 임시 변수에 담는 노드를 stages에, 이어진 변수에 옮기는 노드를 moves에
+    // 더한다. 칸이 하나이고 노드의 다른 핀이 없으면(hasOthers) 바로 적는다.
+    Result<void> WritePin(const ExchangeRigAssembly::Computed& computed, bool hasOthers,
+                          Array<uint32>& stages, Array<uint32>& moves) noexcept;
     Result<void> PlacePending() noexcept;
     ExchangeRigAssembly& assembly_;
     // UE 핀마다 WriteBack을 불렀는지와 든 묶음과 찾은 뿌리다. 뿌리는 출력의 식이 있는 입출력 핀의
