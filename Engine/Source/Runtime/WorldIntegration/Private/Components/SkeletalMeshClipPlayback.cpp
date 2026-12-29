@@ -713,6 +713,9 @@ void SkeletalMeshComponent::EvaluateBaseAttributes(const RequiredBones& required
         evaluated = attributes.TryAssign(givenPose_->Channels().attributes, required);
         if (evaluated && modes != nullptr) {
             modes->ApplyTo(attributes);
+        } else if (evaluated) {
+            // 준 쪽이 적은 방식은 쓰지 않는다.
+            AnimationAttributeBlendModeTable(clipLocal_.GetAllocator()).ApplyTo(attributes);
         }
     } else if (hasClipBinding_ && loadedClip_) {
         evaluated = EvaluateClipAttributes(clipBinding_, loadedClip_->playback, required, clipTime_,

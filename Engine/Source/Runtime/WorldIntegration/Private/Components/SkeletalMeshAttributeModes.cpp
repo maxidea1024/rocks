@@ -35,9 +35,10 @@ bool SkeletalMeshAttributeModes::IsPlain(const AnimationAttributeSettings& setti
            settings.blendModes.IsEmpty();
 }
 
-bool SkeletalMeshAttributeModes::IsCurrent(
-    const AnimationAttributeSettings& settings) const noexcept {
-    if (applied_.defaultBlendMode != settings.defaultBlendMode ||
+bool SkeletalMeshAttributeModes::IsCurrent(const AnimationAttributeSettings& settings,
+                                           const NamePool& names) const noexcept {
+    if ((!settings.blendModes.IsEmpty() && names_ != &names) ||
+        applied_.defaultBlendMode != settings.defaultBlendMode ||
         applied_.blendModes.Size() != settings.blendModes.Size()) {
         return false;
     }
@@ -56,7 +57,7 @@ bool SkeletalMeshAttributeModes::IsCurrent(
 Result<void> SkeletalMeshAttributeModes::Update(const AnimationAttributeSettings& settings,
                                                 NamePool& names) noexcept {
     // 처음의 표는 처음의 설정과 같다.
-    if (IsCurrent(settings)) {
+    if (IsCurrent(settings, names)) {
         return Result<void>::Success();
     }
 
@@ -88,6 +89,8 @@ Result<void> SkeletalMeshAttributeModes::Update(const AnimationAttributeSettings
 
     table_ = Move(table);
     applied_ = Move(applied);
+    names_ = &names;
+    warned_ = false;
     return Result<void>::Success();
 }
 
@@ -95,8 +98,12 @@ Result<void> SkeletalMeshAttributeModes::Update(const AnimationAttributeSettings
 
 const AnimationAttributeBlendModeTable* SkeletalMeshComponent::AttributeModes() noexcept {
     using skeletal_mesh_attribute_modes::LogSkeletalMeshAttributeModes;
-    World& world = GetWorld();
-    const AnimationAttributeSettings* const settings = AnimationAttributeSettings::Find(world);
+    // 설정의 자리는 문맥이 있는 동안 바뀌지 않으므로 한 번만 찾는다.
+    if (attributeSettings_ == nullptr) {
+        attributeSettings_ = AnimationAttributeSettings::Find(GetWorld());
+    }
+
+    const AnimationAttributeSettings* const settings = attributeSettings_;
     if (settings == nullptr || SkeletalMeshAttributeModes::IsPlain(*settings)) {
         return nullptr;
     }
@@ -115,10 +122,10 @@ const AnimationAttributeBlendModeTable* SkeletalMeshComponent::AttributeModes() 
         attributeModes_ = Move(made.Value());
     }
 
-    NamePool* const names = world.Objects().Names();
+    NamePool* const names = AnimationNames();
     auto updated = names != nullptr ? attributeModes_->Update(*settings, *names)
                                     : Result<void>::Failure(ErrorCode::NotReady);
-    if (!updated) {
+    if (!updated && attributeModes_->TakeWarning()) {
         // 앞의 방식을 그대로 쓴다.
         Log::Warning(LogSkeletalMeshAttributeModes,
                      "Changed blend modes of animation attributes were not read for skinned mesh "

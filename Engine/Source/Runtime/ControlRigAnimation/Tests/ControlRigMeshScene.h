@@ -253,6 +253,16 @@ struct MeshScene : ComponentScene {
         return value;
     }
 
+    // 보이는 애니메이션 속성의 수다.
+    uint32 MeshAttributes(ObjectHandle mesh) noexcept {
+        uint32 count = 0;
+        WithMesh(mesh, [&](const SkeletalMeshComponent& component) noexcept {
+            const SkeletalMeshPoseView pose = component.PoseView();
+            count = pose.attributes != nullptr ? pose.attributes->Size() : 0;
+        });
+        return count;
+    }
+
     bool IsAtReference(ObjectHandle mesh) noexcept {
         bool isSame = true;
         for (usize bone = 0; bone < Bones().Size(); ++bone) {
@@ -281,6 +291,7 @@ struct MeshScene : ComponentScene {
 
         PoseChannels channels(allocator);
         CHECK(channels.curves.TrySet(Text("smile"), smile));
+        CHECK(channels.attributes.TrySet(0, Text("Step"), AnimationAttributeValue(1.0f)));
         WithMesh(mesh, [&](SkeletalMeshComponent& component) noexcept {
             CHECK(component.TakePose(poser));
             CHECK(

@@ -3,6 +3,7 @@
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringView.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -19,7 +20,8 @@ AnimationAttributeSettings::Validate(const AnimationAttributeSettings& settings)
     const Array<AnimationAttributeBlendModeSetup>& modes = settings.blendModes;
     for (usize index = 0; index < modes.Size(); ++index) {
         const StringView name = modes[index].name.View();
-        if (name.IsEmpty()) {
+        // "None"은 빈 이름과 같다(Name).
+        if (name.IsEmpty() || EqualsIgnoringAsciiCase(name, "None")) {
             Log::Warning(LogAnimationAttributeSettings,
                          "Animation attribute settings rejected: blend mode {Index} has no name",
                          index);
@@ -27,7 +29,7 @@ AnimationAttributeSettings::Validate(const AnimationAttributeSettings& settings)
         }
 
         for (usize other = 0; other < index; ++other) {
-            if (modes[other].name.View() == name) {
+            if (EqualsIgnoringAsciiCase(modes[other].name.View(), name)) {
                 Log::Warning(LogAnimationAttributeSettings,
                              "Animation attribute settings rejected: attribute {Name} is listed "
                              "twice",

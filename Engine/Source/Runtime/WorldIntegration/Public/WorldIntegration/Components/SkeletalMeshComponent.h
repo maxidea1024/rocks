@@ -77,6 +77,7 @@
 namespace rocks {
 
 class AnimationAttributeBlendModeTable;
+struct AnimationAttributeSettings;
 class AnimationComposition;
 class ClothSimulationInteractor;
 class CollisionQuery;
@@ -3177,6 +3178,8 @@ private:
     ROCKS_NATIVE() PoseChannels clipChannels_;
     // 속성을 섞는 방식을 바꾼 프로젝트에서만 만든다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshAttributeModes> attributeModes_;
+    // World의 설정 문맥에 있는 값이다. 처음 쓸 때 찾는다.
+    ROCKS_NATIVE() const AnimationAttributeSettings* attributeSettings_ = nullptr;
     // component 공간에 애니메이션 pose를 썼는지다(참조 pose로 되돌릴 때 본다).
     ROCKS_NATIVE() bool clipPoseApplied_ = false;
     // component 공간의 pose가 ShownLocalPose와 clipRequired_로 만든 것인지다. 거짓이면 참조

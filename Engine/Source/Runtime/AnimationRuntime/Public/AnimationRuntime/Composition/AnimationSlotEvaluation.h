@@ -33,8 +33,7 @@ class RequiredBones;
 // - playbacks는 이 슬롯을 쓰는 재생을 시작한 순서로 담는다. 세그먼트가 없는 트랙은 이 슬롯을 쓰지
 //   않는 것으로 보고 건너뛴다(UE IsValidSlot).
 // - source와 out의 길이는 bones의 본 수다. 필요 본의 평가 목록 칸만 읽고 쓴다. 평가 목록에 없는
-// 본의
-//   속성은 바탕의 것을 그대로 옮긴다.
+//   본의 속성은 바탕의 것을 그대로 옮긴다.
 //
 // 오류: 할당 실패뿐이다. 실패하면 out과 outChannels의 내용은 정하지 않는다.
 // 계약(ROCKS_ASSERT): 재생의 binding은 composition과 bones로 만든 것이고, track은 있는 번호이고,

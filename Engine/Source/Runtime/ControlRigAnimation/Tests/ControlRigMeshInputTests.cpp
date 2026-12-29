@@ -200,6 +200,8 @@ TEST(ControlRigMeshInput_CopiesToAnotherMesh) {
     }
 
     CHECK(math::Abs(scene.MeshCurve(scene.body, "smile") - 0.7f) < 1.0e-6f);
+    // rig가 준 자세에는 속성이 없다.
+    CHECK((scene.MeshAttributes(source) == 1 && scene.MeshAttributes(scene.body) == 0));
     CHECK(scene.world->DestroyActor(other));
     scene.Step(2);
     CHECK(scene.MeshState(0) == ControlRigLinkState::WaitingForActor);

@@ -209,14 +209,16 @@ struct GivenAttribute {
     float value = 0.0f;
 };
 
-ErrorCode GiveAttributes(AttributeRig& rig, std::initializer_list<GivenAttribute> given) noexcept {
+ErrorCode
+GiveAttributes(AttributeRig& rig, std::initializer_list<GivenAttribute> given,
+               AnimationAttributeBlendMode mode = AnimationAttributeBlendMode::Blend) noexcept {
     Transform3f local[2] = {Transform3f::Identity(), Transform3f::Identity()};
     local[Root].translation.x = GivenRoot;
     local[Arm].translation.x = GivenArm;
     PoseChannels channels(rig.fixture.allocator);
     for (const GivenAttribute& attribute : given) {
         CHECK(channels.attributes.TrySet(attribute.bone, rig.N("Follow"),
-                                         AnimationAttributeValue(attribute.value)));
+                                         AnimationAttributeValue(attribute.value), mode));
     }
 
     ErrorCode error = ErrorCode::OutOfMemory;
@@ -243,6 +245,41 @@ TEST(SkeletalMeshAttribute_GivenPose) {
     CHECK(rig.AttributeCount() == 1 && rig.Shown(Arm) == GivenArm);
     REQUIRE(GiveAttributes(rig, {}) == ErrorCode::None && rig.Tick(Step));
     CHECK(rig.AttributeCount() == 0);
+}
+
+// 섞는 방식은 프로젝트 설정에서만 정한다.
+TEST(SkeletalMeshAttribute_GivenPoseTakesTheProjectModes) {
+    AttributeRig rig;
+    REQUIRE(rig.ready && rig.Take() &&
+            GiveAttributes(rig, {{Root, GivenRoot}, {Arm, GivenArm}},
+                           AnimationAttributeBlendMode::Override) == ErrorCode::None &&
+            rig.Tick(Step) && rig.AttributeCount() == 2);
+    CHECK(rig.With([](SkeletalMeshComponent& c) noexcept {
+        bool isBlend = true;
+        for (const AnimationAttribute& attribute : c.PoseView().attributes->Values()) {
+            isBlend = isBlend && attribute.mode == AnimationAttributeBlendMode::Blend;
+        }
+
+        return isBlend;
+    }));
+}
+
+// 다른 메시를 따르는 메시의 속성은 따르는 메시에 묻는다.
+TEST(SkeletalMeshAttribute_FollowerHasNone) {
+    AttributeRig rig;
+    REQUIRE(rig.ready && rig.PlayFollowing() && rig.Tick(Step) && rig.AttributeCount() == 2);
+    const ObjectHandle leader = rig.component;
+    rig.component = rig.fixture.AddMesh();
+    REQUIRE(!rig.component.IsNull() && rig.SetMesh(HeroAsset) && rig.ApplyMesh(HeroAsset) &&
+            rig.With([&](SkeletalMeshComponent& c) noexcept {
+                return c.SetLeaderPoseComponent(leader).IsOk();
+            }) &&
+            rig.Tick(Step));
+    CHECK(rig.With([](SkeletalMeshComponent& c) noexcept {
+        return c.PoseView().curves != nullptr && c.PoseView().attributes == nullptr;
+    }));
+    rig.component = leader;
+    CHECK(rig.AttributeCount() == 2);
 }
 
 TEST(SkeletalMeshAttribute_MeshChanges) {
@@ -288,23 +325,16 @@ struct SettingsRig : FollowRig<SlotRig> {
     }
 
     ErrorCode SetModes(StringView text) noexcept {
-        const auto added = settings.context->AddLayerText(config::ConfigLayer::Project, "modes",
-                                                          "Engine", "<test>", text);
+        const auto added = settings.context->ReplaceLayerText(config::ConfigLayer::Project, "modes",
+                                                              "Engine", "<test>", text);
         return added ? ErrorOf(settings.context->Sync()) : added.Error();
-    }
-
-    // 설정의 이름은 World의 이름 풀에서 찾는다.
-    Name OfWorld(StringView text) noexcept {
-        auto name = fixture.world->Objects().Names()->TryIntern(text);
-        CHECK(name);
-        return name ? name.Value() : Name{};
     }
 
     // 두 본에 정수 Combo를 넣은 컴포지션이다.
     bool AddCombo(AnimationClipData& data, int32 value) noexcept {
         ClipPlaybackAttribute attribute(fixture.allocator);
         attribute.bone = N("arm");
-        attribute.name = OfWorld("Combo");
+        attribute.name = N("Combo");
         attribute.type = AnimationAttributeType::Int;
         return attribute.times.TryPushBack(0.0f) && attribute.integers.TryPushBack(value) &&
                data.playback.attributes.TryPushBack(Move(attribute));
@@ -312,7 +342,7 @@ struct SettingsRig : FollowRig<SlotRig> {
 
     int32 Combo() noexcept {
         int32 value = -1;
-        const Name name = OfWorld("Combo");
+        const Name name = N("Combo");
         (void)With([&](SkeletalMeshComponent& c) noexcept {
             const SkeletalMeshPoseView view = c.PoseView();
             const AnimationAttributeValue* const found = view.attributes->Find(
@@ -369,17 +399,39 @@ TEST(SkeletalMeshAttribute_RejectsBadSettings) {
     REQUIRE(rig.SetModes(R"({"AnimationAttributes": {"blendModes": [{"name": "Combo"}]}})") ==
                 ErrorCode::None &&
             modes() == 1);
-    (void)rig.SetModes(R"({"AnimationAttributes": {"blendModes": [{"name": ""}, {"name": "A"}]}})");
-    CHECK(modes() != 2);
-    (void)rig.SetModes(
-        R"({"AnimationAttributes": {"blendModes": [{"name": "A"}, {"name": "A"}]}})");
-    CHECK(modes() != 2);
+    // 거부한 글은 넣지 않으므로 앞의 것이 남는다.
+    CHECK(
+        rig.SetModes(R"({"AnimationAttributes": {"blendModes": [{"name": ""}, {"name": "A"}]}})") ==
+        ErrorCode::InvalidArgument);
+    REQUIRE(rig.settings.context->Sync());
+    CHECK(modes() == 1);
+    CHECK(rig.SetModes(
+              R"({"AnimationAttributes": {"blendModes": [{"name": "A"}, {"name": "a"}]}})") ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(rig.settings.context->Sync());
+    CHECK(modes() == 1);
+}
 
-    AnimationAttributeSettings settings(rig.fixture.allocator);
-    CHECK(AnimationAttributeSettings::Validate(settings).IsOk());
-    AnimationAttributeBlendModeSetup setup(rig.fixture.allocator);
-    REQUIRE(setup.name.TryAssign("Combo") && settings.blendModes.TryPushBack(Move(setup)));
-    CHECK(AnimationAttributeSettings::Validate(settings).IsOk());
+TEST(SkeletalMeshAttribute_ValidatesSettings) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    const auto check = [&](std::initializer_list<StringView> names) noexcept {
+        AnimationAttributeSettings settings(fixture.allocator);
+        for (const StringView name : names) {
+            AnimationAttributeBlendModeSetup setup(fixture.allocator);
+            if (!setup.name.TryAssign(name) || !settings.blendModes.TryPushBack(Move(setup))) {
+                return ErrorCode::OutOfMemory;
+            }
+        }
+
+        return ErrorOf(AnimationAttributeSettings::Validate(settings));
+    };
+    CHECK(check({}) == ErrorCode::None);
+    CHECK((check({"Combo", "Step"}) == ErrorCode::None));
+    CHECK(check({""}) == ErrorCode::InvalidArgument);
+    CHECK(check({"none"}) == ErrorCode::InvalidArgument);
+    CHECK((check({"Combo", "Step", "Combo"}) == ErrorCode::InvalidArgument));
+    CHECK((check({"ComboStep", "combostep"}) == ErrorCode::InvalidArgument));
 }
 
 } // namespace skeletal_mesh_attribute_tests_file
