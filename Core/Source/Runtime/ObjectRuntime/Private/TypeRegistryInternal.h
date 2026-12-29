@@ -85,6 +85,12 @@ struct TypeRegistry::Record {
     uint32* netFields = nullptr;
     uint32* netNumbers = nullptr;
     uint32 netFieldCount = 0;
+    // RPC 표다(8.10절 — 클래스만): netRpcs는 RPC 번호 → 함수 서술(기반의 것은 기반 레코드를
+    // 가리킨다. 의존 계수로 기반이 더 오래 산다), netRpcOrder는 함수 ID 정렬 순의 번호다. 같은
+    // 블록이고 RPC가 없으면 둘 다 null이다.
+    const FunctionSchema** netRpcs = nullptr;
+    uint32* netRpcOrder = nullptr;
+    uint32 netRpcCount = 0;
     // 클래스 기본값 슬롯이다(null = 아직 없음). acquire로 읽고 생성 잠금(defaultsGate_) 안에서
     // release로 한 번만 게시한다(TypeLease::ResolveClassDefaults).
     ClassDefaultsState* defaults = nullptr;

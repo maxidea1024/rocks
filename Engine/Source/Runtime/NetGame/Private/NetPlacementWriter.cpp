@@ -1,6 +1,7 @@
 #include "NetPlacementWriter.h"
 
 #include "NetGameLog.h"
+#include "NetInterestSource.h"
 #include "NetPlaceSearch.h"
 #include "NetTold.h"
 #include "NetWorldErrors.h"
@@ -20,11 +21,12 @@
 namespace rocks::net {
 
 NetPlacementWriter::NetPlacementWriter(World& world, NetServerReplication& replication,
-                                       const NetPlacementSource& source) noexcept
-    : world_(world), replication_(replication), source_(source), moved_(NetAllocator()),
-      taken_(NetAllocator()), fields_(NetAllocator()), links_(NetAllocator()),
-      recheck_(NetAllocator()), toldUnreachable_(NetAllocator()), toldInvalid_(NetAllocator()),
-      toldSocket_(NetAllocator()), toldLoose_(NetAllocator()) {
+                                       const NetPlacementSource& source,
+                                       NetInterestSource& interest) noexcept
+    : world_(world), replication_(replication), source_(source), interest_(interest),
+      moved_(NetAllocator()), taken_(NetAllocator()), fields_(NetAllocator()),
+      links_(NetAllocator()), recheck_(NetAllocator()), toldUnreachable_(NetAllocator()),
+      toldInvalid_(NetAllocator()), toldSocket_(NetAllocator()), toldLoose_(NetAllocator()) {
 }
 
 Result<ObjectHandle> NetPlacementWriter::TryCreate(ObjectHandle actor, bool companion) noexcept {
@@ -167,7 +169,7 @@ Result<Span<const MovedActor>> NetPlacementWriter::Take() noexcept {
 
     if (auto kept = moved_.TryAppend(taken_.View()); !kept) {
         for (const MovedActor& moved : taken_) {
-            world_.MarkActorMoved(moved.actor, moved.teleported);
+            world_.MarkActorMoved(moved);
         }
 
         return Taken::Failure(kept.Error());
@@ -187,10 +189,14 @@ void NetPlacementWriter::Update() noexcept {
                                    .object = object,
                                    .transform = TransformOf(object),
                                    .companion = replication_.IsCompanion(object),
-                                   .teleported = moved.teleported};
+                                   .teleported = moved.teleported,
+                                   .ownMoved = moved.ownMoved,
+                                   .ownTeleported = moved.ownTeleported};
         if (!Write(request)) {
-            world_.MarkActorMoved(moved.actor, moved.teleported);
+            world_.MarkActorMoved(moved);
         }
+
+        interest_.NoteMoved(moved, object);
     }
 
     moved_.Clear();
@@ -202,17 +208,21 @@ void NetPlacementWriter::WriteLast(ObjectHandle actor) noexcept {
         return;
     }
 
-    bool teleported = world_.TakeActorTeleport(actor);
+    MovedActor last = world_.TakeActorTeleport(actor);
     // 꺼냈지만 아직 쓰지 않은 순간이동이 있을 수 있다.
     for (const MovedActor& moved : moved_) {
-        teleported = teleported || (moved.actor == actor && moved.teleported);
+        if (moved.actor == actor) {
+            last.teleported = last.teleported || moved.teleported;
+            last.ownTeleported = last.ownTeleported || moved.ownTeleported;
+        }
     }
 
     (void)Write({.actor = actor,
                  .object = object,
                  .transform = TransformOf(object),
                  .companion = replication_.IsCompanion(object),
-                 .teleported = teleported,
+                 .teleported = last.teleported,
+                 .ownTeleported = last.ownTeleported,
                  .last = true});
 }
 
@@ -220,6 +230,13 @@ ObjectHandle NetPlacementWriter::TransformOf(NetObjectId object) const noexcept 
     // 언제나 있는 첫 기본 부분이다(NetReplicatedTypes::ReadBaseParts).
     const Span<const NetObjectPart> parts = replication_.Parts(object);
     return parts.Size() > 1 ? parts[1].object : ObjectHandle{};
+}
+
+Result<void> NetPlacementWriter::Track(ObjectHandle actor, NetObjectId object,
+                                       bool followsParent) noexcept {
+    const bool wide = followsParent || interest_.NeedsParentMoves(actor, object);
+    return world_.TrackActorTransform(actor, wide ? ActorTransformTracking::WithParent
+                                                  : ActorTransformTracking::Own);
 }
 
 Result<void> NetPlacementWriter::Write(const WriteRequest& request) noexcept {
@@ -248,24 +265,29 @@ Result<void> NetPlacementWriter::Write(const WriteRequest& request) noexcept {
     }
 
     const NetPlacement& current = known.Value();
+    if (!request.ownMoved && !last && !request.companion &&
+        current.mode == NetPlacementMode::Attached) {
+        return Track(actor, object, false); // 상대 값은 그대로다
+    }
+
     NetPlacement next = current;
     // 딸린 것은 받는 쪽이 옮기지만 붙은 채로 보낸다. 등록하기 앞에는 월드 자리다.
     const bool follows = state.Value().follows && !request.companion;
     const bool toggled = current.Follows() != follows;
     next.follows = toggled ? NetPlacement::NextCount(current.follows) : current.follows;
-    next.teleports =
-        request.teleported ? NetPlacement::NextCount(current.teleports) : current.teleports;
     Transform world;
     bool hasWorld = false;
     if (current.mode == NetPlacementMode::None && !follows && IsKeptInPlace(actor)) {
         // 받는 쪽에도 저장된 자리에 있다.
+        next.teleports =
+            request.ownTeleported ? NetPlacement::NextCount(current.teleports) : current.teleports;
         auto written = world_.With<NetTransform>(
             transform, [&](NetTransform& value) noexcept { value.SetPlacement(next); });
         if (!written) {
             return written;
         }
 
-        return world_.TrackActorTransform(actor, ActorTransformTracking::Own);
+        return Track(actor, object, false);
     }
 
     auto read =
@@ -276,6 +298,10 @@ Result<void> NetPlacementWriter::Write(const WriteRequest& request) noexcept {
         return read;
     }
 
+    // 월드 값으로 보내는 것만 부모와 함께 순간이동한다. 붙은 것의 상대 값은 이어진다.
+    const bool teleported =
+        next.mode == NetPlacementMode::World ? request.teleported : request.ownTeleported;
+    next.teleports = teleported ? NetPlacement::NextCount(current.teleports) : current.teleports;
     bool repaired = NetPlacementSource::Repair(next, current);
     // 용접된 동안의 속도는 부모의 것이라 받는 쪽도 부모에서 읽는다. 끝낼 때는 부모가 없을 수 있다.
     Vec3d velocity = next.welded && !last ? Vec3d() : state.Value().velocity;
@@ -354,15 +380,14 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
                                           Transform& world, bool& hasWorld) noexcept {
     NetPlacementSource::Clear(next);
     if (root.IsNull()) {
-        return world_.TrackActorTransform(actor, ActorTransformTracking::Own);
+        return Track(actor, object, false);
     }
 
     auto read = NetPlacementSource::ReadValues(world_, root);
     if (!read) {
         // 없어지는 루트다. 바뀌면 World가 다시 적는다.
-        return IsGoneError(read.Error())
-                   ? world_.TrackActorTransform(actor, ActorTransformTracking::Own)
-                   : Result<void>::Failure(read.Error());
+        return IsGoneError(read.Error()) ? Track(actor, object, false)
+                                         : Result<void>::Failure(read.Error());
     }
 
     const ObjectHandle parent = read.Value().parent;
@@ -391,10 +416,7 @@ Result<void> NetPlacementWriter::ReadRoot(ObjectHandle actor, NetObjectId object
     // 붙은 채 월드 값으로 보내는 것만 부모의 이동도 본다. 정한 뒤에 월드 자리를 읽어야 다음 이동을
     // 적는다.
     const bool followsParent = !parent.IsNull() && !attachment.found;
-    if (auto tracked =
-            world_.TrackActorTransform(actor, followsParent ? ActorTransformTracking::WithParent
-                                                            : ActorTransformTracking::Own);
-        !tracked) {
+    if (auto tracked = Track(actor, object, followsParent); !tracked) {
         return tracked;
     }
 
@@ -545,14 +567,13 @@ Result<void> NetPlacementWriter::ReadCompanion(ObjectHandle actor, NetObjectId o
                                                Transform& world, bool& hasWorld) noexcept {
     NetPlacementSource::Clear(next);
     if (root.IsNull()) {
-        return world_.TrackActorTransform(actor, ActorTransformTracking::Own);
+        return Track(actor, object, false);
     }
 
     auto read = NetPlacementSource::ReadValues(world_, root);
     if (!read) {
-        return IsGoneError(read.Error())
-                   ? world_.TrackActorTransform(actor, ActorTransformTracking::Own)
-                   : Result<void>::Failure(read.Error());
+        return IsGoneError(read.Error()) ? Track(actor, object, false)
+                                         : Result<void>::Failure(read.Error());
     }
 
     const NetComponentValues& own = read.Value();
@@ -565,10 +586,7 @@ Result<void> NetPlacementWriter::ReadCompanion(ObjectHandle actor, NetObjectId o
     const NetFoundPlace& place = found.Value();
     const bool attached = place.attachment.found;
     const bool followsParent = !own.parent.IsNull() && (!attached || place.link != root);
-    if (auto tracked =
-            world_.TrackActorTransform(actor, followsParent ? ActorTransformTracking::WithParent
-                                                            : ActorTransformTracking::Own);
-        !tracked) {
+    if (auto tracked = Track(actor, object, followsParent); !tracked) {
         return tracked;
     }
 

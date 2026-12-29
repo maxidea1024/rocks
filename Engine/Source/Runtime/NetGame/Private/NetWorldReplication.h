@@ -1,6 +1,8 @@
 #pragma once
 
+#include "NetActorDependencies.h"
 #include "NetComponentWriter.h"
+#include "NetInterestSource.h"
 #include "NetOwnerTree.h"
 #include "NetPlacedValues.h"
 #include "NetPlacedObjects.h"
@@ -36,7 +38,7 @@ namespace rocks::net {
 //   // 송신 때마다
 //   replication.Prepare();
 //   replication.SyncPlayer(connection.Value(), controller, pawn);
-//   replication.Capture(tick);
+//   replication.Capture(tick, {.nowMs = now, .tickMs = 16.7});
 //   replication.SendMessages(connection.Value(), sender);
 //   // 그다음 세션의 송신이 WriteState를 부른다
 class ROCKS_NETGAME_API NetWorldReplication {
@@ -71,11 +73,26 @@ public:
     // Busy다.
     Result<void> RemoveGroup(NetGroupId group) noexcept;
 
+    // source를 받는 연결은 target도 거리와 무관하게 받는다(NetHost::AddDependency). 등록과 무관하게
+    // 어느 한쪽이 없어질 때까지 남는다. 오류: NetActorDependencies::TryAdd의 것.
+    Result<void> AddDependency(ObjectHandle source, ObjectHandle target) noexcept {
+        return dependencies_.TryAdd(source, target);
+    }
+
+    void RemoveDependency(ObjectHandle source, ObjectHandle target) noexcept {
+        dependencies_.Remove(source, target);
+    }
+
+    usize DependencyCount() const noexcept {
+        return dependencies_.Count();
+    }
+
     // 못 한 등록과 알림이 오지 않는 소유 변경을 처리한다. Capture 앞에 부른다.
     void Prepare() noexcept;
-    // 움직인 Actor의 배치를 쓰고 바뀐 상태를 읽는다. 소유와 조종을 적은 뒤에 부른다. 실패해도 담긴
-    // 것은 보낼 수 있다.
-    void Capture(uint32 serverTick) noexcept;
+    // 움직인 Actor의 배치를 쓰고, 바뀐 상태를 읽고, 거리로 받을 연결을 정한다. 소유와 조종, 연결의
+    // 시점과 고정(NetInterest::SetViews·SetPins)을 적은 뒤에 부른다. 실패해도 담긴 것은 보낼 수
+    // 있다.
+    void Capture(uint32 serverTick, const NetInterestPass& pass) noexcept;
     // 등록한 객체의 1/portion에서 표시 없이 바뀐 필드를 찾아 알린다(net.debug.verify_dirty). 0이면
     // 하지 않는다. Capture 뒤에 부른다.
     void VerifyDirty(uint32 portion) noexcept;
@@ -105,6 +122,20 @@ public:
 
     const NetServerReplication& Replication() const noexcept {
         return replication_;
+    }
+
+    // 등록하지 않은 object가 앞으로 등록될 수 있으면 그것이 속할 Actor이고, 아니면 null이다
+    // (NetRpcOutboxHost::PendingRootOf). object는 Actor, component, 함께 복제할 객체다. 거의 언제나
+    // 다음 Prepare까지 등록된다.
+    ObjectHandle PendingRootOf(ObjectHandle object) noexcept;
+    // 등록하지 않은 object에 앞으로 번호가 생길 수 있는지다. 딸린 Actor도 번호는 있다.
+    bool WillHaveNumber(ObjectHandle object) noexcept;
+    // object(Actor, component, 함께 복제할 객체)가 내리는 중인 Level의 것인지다.
+    bool IsInLeavingLevel(ObjectHandle object) const noexcept;
+
+    // 레벨에 저장된 객체의 이름이다. RPC 인자가 쓴다.
+    NetPlacedDirectory& Placed() noexcept {
+        return placed_;
     }
 
     const NetReplicatedTypes& Types() const noexcept {
@@ -259,10 +290,12 @@ private:
     // actor가 등록되지 않은 채 CanReplicate가 거짓이 되었다. 등록을 기다리던 딸린 것이 그 위의 것을
     // 따르게 한다.
     void NoteCannotLead(ObjectHandle actor) noexcept;
-    // 딸린 actor를 받는 연결을 붙은 곳의 것과 맞춘다. 바뀌었으면 참이다. 오류: OutOfMemory.
+    // 딸린 actor를 받는 연결과 묶음을 붙은 곳의 것과 맞춘다. 바뀌었으면 참이다. 오류: OutOfMemory.
     Result<bool> FollowAudience(ObjectHandle actor, NetObjectId object) noexcept;
-    // 움직인 딸린 것 모두를 맞춘다. 배치를 쓰기 앞에 부른다. 메모리가 없어 못 한 것은 표시가 남아
-    // 다음에 다시 한다.
+    // 묶음이 바뀌었는지다. 함께 뿌리가 된 것이 있으면 거기에 붙은 것도 다시 정하게 한다.
+    bool NoteFollowed(const NetInterestSource::Followed& followed) noexcept;
+    // 움직인 것 모두의 묶음(7.15절)과 딸린 것의 받는 연결을 맞춘다. 배치를 쓰기 앞에 부른다.
+    // 메모리가 없어 못 한 것은 표시가 남아 다음에 다시 한다.
     void FollowAudiences() noexcept;
     // actor를 클라이언트에 남기며 끝내기 앞이다. LeaderOf가 actor인 딸린 것을 가장 아래의 것부터
     // 같은 방식으로 끝낸다.
@@ -286,12 +319,15 @@ private:
     NetGroupId GroupOf(ObjectHandle actor) const noexcept;
     void Unregister(ObjectHandle actor) noexcept;
     // 등록을 풀고 NetTransform과 상태 객체를 놓는다. 등록하지 않은 것이면 아무것도 하지 않는다.
-    void EndObject(ObjectHandle actor) noexcept;
+    // withLevel이면 받는 쪽도 그 레벨을 내린다. 남은 RPC를 보내지 않는다.
+    void EndObject(ObjectHandle actor, bool withLevel = false) noexcept;
     void StopObject(ObjectHandle actor) noexcept;
     // actor의 복제를 끝내고 클라이언트에 남긴다. 거기에 붙은 딸린 것도 함께 끝낸다. 등록한 적이
     // 없으면 클라이언트에 남을 것도 없으므로 딸린 것은 그 위의 것을 따른다.
     void LeaveOnClients(ObjectHandle actor) noexcept;
+    // 정리 hook이 돌기 앞이다. 그 안에서 부른 RPC도 가도록 등록은 그대로 둔다.
     void OnEnding(ObjectHandle actor) noexcept;
+    void OnEnded(ObjectHandle actor) noexcept;
     // 모든 component를 SyncComponent로 맞추고 게임이 더한 객체 가운데 아직 없는 것을 더한다.
     // 클래스가 선언한 component의 상태 객체를 메모리가 없어 만들지 못했으면 거짓이다. 다음
     // Prepare가 다시 한다.
@@ -301,6 +337,12 @@ private:
     bool SyncComponent(ObjectHandle actor, NetObjectId object, ObjectHandle component) noexcept;
     void AddPart(ObjectHandle actor, NetObjectId object, ObjectHandle part) noexcept;
     void RemovePart(ObjectHandle part) noexcept;
+    // 등록하지 않은 actor가 등록될 수 있는지다. 딸린 것은 아니다.
+    bool MayRegister(ObjectHandle actor) noexcept;
+    // 등록하지 않은 component가 actor의 부분이 될 수 있는지다.
+    bool MayAddComponent(ObjectHandle actor, ObjectHandle component) noexcept;
+    // object가 속한 Actor다. Actor면 자신이고, 없으면 null이다.
+    ObjectHandle ActorOf(ObjectHandle object) const noexcept;
     // 부분 하나를 더하지 못했다. 다시 하면 될 수 있으면 다음 Prepare가 하게 하고 참이다. 아니면 한
     // 번 알린다.
     bool NoteRefusal(ObjectHandle actor, ObjectHandle part, ErrorCode error) noexcept;
@@ -311,7 +353,11 @@ private:
     // 위치를 복제하지 않는 Actor의 배치를 처음 한 번만 싣게 하고, 배치를 다시 쓰게 한다. 메모리가
     // 없으면 Sweep이 다시 한다. 등록하지 않은 Actor면 아무 일도 하지 않는다.
     void RestartPlacement(ObjectHandle actor) noexcept;
-    NetObjectFilter FilterOf(const ActorReplication& settings) noexcept;
+    // 설정대로 받을 연결을 정하는 값이다. 붙은 곳은 보지 않는다.
+    NetObjectAudience AudienceOf(ObjectHandle actor, const ActorReplication& settings,
+                                 uint32 owner) const noexcept;
+    // Actor::SetReplicationFilterData가 같은 값을 다시 정했다.
+    void AskFilterAgain(ObjectHandle actor) noexcept;
     // 클라이언트의 레벨에도 있지만 명단이 없어 가리킬 수 없는 Actor인지다.
     bool IsInUnknownLevel(ObjectHandle actor) const noexcept;
     // 등록할 수 없는 자리의 Actor면 한 번 알리고 참이다. 다시 묻지 않게 한다.
@@ -325,9 +371,11 @@ private:
     NetPlacedObjects placed_;
     NetServerReplication replication_;
     NetPlacementSource placementSource_;
+    NetInterestSource interestSource_;
     NetPlacementWriter placements_;
     NetComponentWriter componentStates_;
     NetOwnerTree owners_;
+    NetActorDependencies dependencies_;
     // 연결 번호 - 1의 자리다.
     Array<PlayerLink> players_;
     Array<NetBasePart> baseParts_;
@@ -371,7 +419,6 @@ private:
     bool captureFailed_ = false;
     bool verifyFailed_ = false;
     bool toldPlaced_ = false;
-    bool toldCustom_ = false;
     bool skipsUntouched_ = false;
     // TryAddCompanion이 번호나 메모리가 없어 실패했다.
     bool companionsFull_ = false;

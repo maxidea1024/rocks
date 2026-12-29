@@ -1,0 +1,621 @@
+#include "NetSendOrder.h"
+#include "NetServerReferences.h"
+#include "NetStateWire.h"
+#include "NetTrafficMeter.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
+#include <NetReplication/NetReplicationMessages.h>
+#include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetRpcOutbox.h>
+#include <NetReplication/NetServerReplication.h>
+#include <Platform/PlatformMath.h>
+
+// 패킷 하나에 무엇을 어떤 차례로 싣는지다(Docs/Design/GameNetworking 7.18·7.19절): 미룬 것, 필수
+// 객체, 파괴, 점수 순의 나머지, 남은 파괴, 남은 RPC.
+namespace rocks::net {
+
+namespace net_pack_detail {
+
+constexpr uint32 WordBits = 64;
+constexpr usize EmptyPacketBits = NetGuaranteedContentBytes * NetBitsPerByte;
+// 미룬 차례에 한 단계가 쓰는 몫이다.
+constexpr usize DeferredShare = EmptyPacketBits / 4;
+// 한 갈래에서 이만큼 들어가지 않으면 이 패킷은 다 찬 것으로 친다.
+constexpr uint32 MaxMisses = 4;
+
+// first부터 끝까지, 이어서 처음부터 first 앞까지 켜진 bit를 준다. fn이 거짓을 답하면 멈춘다. fn은
+// bit를 끌 수 있다.
+template <typename Fn>
+void VisitFrom(const Array<uint64>& bits, uint32 first, uint32 count, Fn&& fn) noexcept {
+    const uint32 start = first < count ? first : 0;
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        uint32 index = pass == 0 ? start : 0;
+        const uint32 end = pass == 0 ? count : start;
+        while (index < end) {
+            const uint64 rest = bits[index / WordBits] >> (index % WordBits);
+            if (rest == 0) {
+                index = (index / WordBits + 1) * WordBits;
+                continue;
+            }
+
+            index += platform::PlatformMath::CountTrailingZeros64(rest);
+            if (index < end && !fn(index)) {
+                return;
+            }
+
+            ++index;
+        }
+    }
+}
+
+} // namespace net_pack_detail
+
+bool NetServerReplication::IsPending(const Connection& connection, Phase phase,
+                                     uint32 index) noexcept {
+    using namespace net_pack_detail;
+    const Array<uint64>& bits = connection.pending[static_cast<usize>(phase)].bits;
+    return (bits[index / WordBits] >> (index % WordBits) & 1) != 0;
+}
+
+uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 index) const noexcept {
+    const Slot& slot = slots_[index];
+    const Record& record = *FindRecord(connection, index);
+    // 만들기와 없애기, 아직 싣지 않은 역할이나 구성, RPC, 끝내는 객체의 마지막 값이다.
+    if (record.state != NetRecordState::Present || record.sent == 0 ||
+        slot.structure > record.sent || (record.rpcs && !record.rpcsStalled) ||
+        slot.state != SlotState::Live) {
+        return 1;
+    }
+
+    const bool usesDistance = slot.schedule.usesDistance && slot.owner != connection.number &&
+                              !IsRequired(slot, connection, index);
+    return NetSendInterval(sendSettings_, slot.schedule.minInterval,
+                           interest_.DistanceOf(connection.number, index), usesDistance);
+}
+
+bool NetServerReplication::IsSendTurn(const Connection& connection, uint32 index) const noexcept {
+    const uint32 interval = IntervalOf(connection, index);
+    const uint32 root = interest_.RootOf(index);
+    return interval == 1 || NetIsSendTurn(revision_, FindRecord(connection, index)->sent,
+                                          root != 0 ? root : index, interval);
+}
+
+bool NetServerReplication::HasRequiredTurn(const Connection& connection) const noexcept {
+    bool isFound = false;
+    net_pack_detail::VisitFrom(connection.pending[static_cast<usize>(Phase::Required)].bits, 0,
+                               static_cast<uint32>(slots_.Size()), [&](uint32 index) noexcept {
+                                   isFound = IsSendTurn(connection, index);
+                                   return !isFound;
+                               });
+    return isFound;
+}
+
+void NetServerReplication::BuildQueue(Connection& connection) noexcept {
+    constexpr uint32 MaxWaited = 32'767;
+    queue_->Clear();
+    // 같은 패스에 다시 정하는 것이면 앞의 패킷이 이미 가져간 뒤다. 수는 처음의 것을 둔다.
+    NetLinkCounts& counts = connection.counts;
+    const bool isFirst = connection.queuedRevision != revision_;
+    connection.queuedRevision = revision_;
+    if (isFirst) {
+        counts.pending = 0;
+        counts.starved = 0;
+        counts.longestWait = 0;
+    }
+
+    net_pack_detail::VisitFrom(
+        connection.pending[static_cast<usize>(Phase::Rest)].bits, 0,
+        static_cast<uint32>(slots_.Size()), [&](uint32 index) noexcept {
+            if (!IsSendTurn(connection, index)) {
+                counts.skipped += isFirst ? 1 : 0;
+                return true;
+            }
+
+            uint32 waited = static_cast<uint16>(revision_ - connection.waitingSince[index]);
+            if (waited > MaxWaited) {
+                waited = MaxWaited; // 16 bit가 한 바퀴 돌지 않게 당긴다
+                connection.waitingSince[index] = static_cast<uint16>(revision_ - MaxWaited);
+            }
+
+            const Slot& slot = slots_[index];
+            const Record& record = RecordOf(connection, index);
+            const uint32 interval = IntervalOf(connection, index);
+            if (isFirst && IsWritable(slot)) {
+                const uint32 passes = NetWaitedPasses(waited, interval);
+                ++counts.pending;
+                counts.starved += passes > sendSettings_.starvePasses ? 1 : 0;
+                counts.longestWait = math::Max(counts.longestWait, passes);
+            }
+
+            const NetSendScore of{.priority = slot.schedule.priority,
+                                  .distance = interest_.DistanceOf(connection.number, index),
+                                  .isOwned = slot.owner == connection.number,
+                                  .isNew = record.state == NetRecordState::Creating,
+                                  .hasReliable = record.rpcs && !record.rpcsStalled &&
+                                                 rpcs_->HasReliable(connection.number, index),
+                                  .waited = waited,
+                                  .interval = interval};
+            double weight = WeightOf(sendSettings_, of);
+            if (prioritizer_ != nullptr) {
+                weight = Weigh(connection, index,
+                               {.object = FilterObjectOf(index),
+                                .engineWeight = weight,
+                                .priority = of.priority,
+                                .distance = of.distance / 255.0f,
+                                .isOwned = of.isOwned,
+                                .isNew = of.isNew,
+                                .hasReliableRpc = of.hasReliable});
+            }
+
+            queue_->Add(index, ScoreOf(sendSettings_, of, weight), revision_);
+            return true;
+        });
+    queue_->Build();
+}
+
+bool NetServerReplication::IsInPacket(uint32 index) const noexcept {
+    for (const Written& written : written_) {
+        if (written.index == index) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+usize NetServerReplication::PickDeferred(Connection& connection) const noexcept {
+    const auto keep = [&](Deferred kind, bool isKept) noexcept {
+        uint32& index = connection.deferred[static_cast<usize>(kind)];
+        index = isKept ? index : 0;
+    };
+    const uint32 destroy = connection.deferred[static_cast<usize>(Deferred::Destroy)];
+    const uint32 rest = connection.deferred[static_cast<usize>(Deferred::Rest)];
+    const uint32 call = connection.deferred[static_cast<usize>(Deferred::RequiredRpc)];
+    keep(Deferred::Destroy, destroy != 0 && IsPending(connection, Phase::Destroy, destroy));
+    keep(Deferred::Rest,
+         rest != 0 && IsPending(connection, Phase::Rest, rest) && IsSendTurn(connection, rest));
+    keep(Deferred::RequiredRpc, call != 0 && IsPending(connection, Phase::Required, call) &&
+                                    FindRecord(connection, call)->rpcs);
+    for (usize step = 0; step < DeferredCount; ++step) {
+        const usize kind = (connection.nextDeferred + step) % DeferredCount;
+        if (connection.deferred[kind] != 0) {
+            return kind;
+        }
+    }
+
+    return DeferredCount;
+}
+
+void NetServerReplication::Defer(Connection& connection, Deferred kind, uint32 index) noexcept {
+    uint32& kept = connection.deferred[static_cast<usize>(kind)];
+    kept = kept == 0 ? index : kept; // 실리거나 잊을 때까지 바꾸지 않는다
+}
+
+void NetServerReplication::Forget(Connection& connection, Deferred kind, uint32 index) noexcept {
+    uint32& kept = connection.deferred[static_cast<usize>(kind)];
+    kept = kept == index ? 0 : kept;
+}
+
+NetServerReplication::Attempt NetServerReplication::TryRecord(Packing& packing, uint32 index,
+                                                              usize maxBits,
+                                                              usize maxRpcBits) noexcept {
+    Connection& connection = packing.connection;
+    NetPacketWriter& packet = packing.packet;
+    if (packet.RemainingItems() == 0) {
+        packing.hasMore = true;
+        return Attempt{.fit = Fit::NoItems};
+    }
+
+    NetBitWriter& writer = packet.Bits();
+    Record& record = RecordOf(connection, index);
+    // 여기에 들어가지 않으면 어느 패킷에도 들어가지 않는다.
+    const bool isAlone = packing.isRoomy && written_.IsEmpty();
+    const NetBitMark mark = writer.Mark();
+    const usize start = writer.BitPosition();
+    // 항목 하나는 레코드의 것이다.
+    references_->BeginRecord(packet.RemainingItems() - 1);
+    const usize fields = meter_->PendingFields();
+    const usize firstRpc = rpcs_->WrittenCount();
+    RpcSpace rpcs{
+        .items = packet.RemainingItems() - 1, .wanted = record.rpcs, .maxBits = maxRpcBits};
+    const WriteOutcome outcome =
+        WriteRecord(packing.number, record, index, writer, rpcs, packing.context);
+    const bool isWritten = outcome == WriteOutcome::Written;
+    const bool isPresent = record.state == NetRecordState::Present;
+    Attempt result{.bits = writer.BitPosition() - start,
+                   .rpcBits = rpcs.bits,
+                   .isFirst = !packing.hasTried,
+                   .isRpcHeadLeft = rpcs.isHeadLeft,
+                   .isReliableLeft = rpcs.headLeft};
+    // RPC만 남은 객체다. 하나도 들어가지 않은 레코드는 되풀이해도 나아가지 않는다.
+    const bool isIdle = isWritten && isPresent && rpcs.left && rpcs.count == 0 &&
+                        slots_[index].revision <= record.sent;
+    // 필드가 자리를 다 썼다. 이어지면 메시지로 함께 보낸다. 몫에 걸린 것은 자리가 없던 것이 아니다.
+    const bool isCrowded = isWritten && isPresent && !isIdle && rpcs.headLeft &&
+                           maxRpcBits == NoLimit &&
+                           rpcs_->NoteCrowded(packing.number, index, isAlone);
+    const bool isOver = isWritten && result.bits > maxBits;
+    if (isWritten && !isIdle && !isCrowded && !isOver) {
+        packet.Track(
+            NetPacketItem{.kind = static_cast<uint32>(
+                              record.state == NetRecordState::Destroying ? NetRecordKind::Destroy
+                              : record.state == NetRecordState::Creating ? NetRecordKind::Create
+                                                                         : NetRecordKind::Update),
+                          .id = (index | uint32{record.epoch} << NetObjectId::IndexBits),
+                          .first = record.sent,
+                          .second = revision_});
+        for (const uint32 token : references_->RecordDefinitions()) {
+            packet.Track(NetPacketItem{.kind = NetTokenItemKind, .id = token});
+        }
+
+        rpcs_->Track(packing.number, packet, firstRpc);
+        (void)written_.TryPushBack(Written{.index = index,
+                                           .bits = static_cast<uint32>(result.bits),
+                                           .fieldsEnd = meter_->PendingFields()});
+        packing.hasTried = true;
+        packing.hasMore = packing.hasMore || (rpcs.left && isPresent);
+        result.fit = Fit::Written;
+        return result;
+    }
+
+    writer.RollBack(mark);
+    references_->RollBackRecord();
+    meter_->DropFields(fields);
+    rpcs_->DropWritten(firstRpc);
+    if (outcome == WriteOutcome::Nothing) {
+        SettleNothing(connection, index);
+        return result;
+    }
+
+    if (outcome == WriteOutcome::NotReady) {
+        return result;
+    }
+
+    if (isCrowded) {
+        record.large = true;
+        SetPending(connection, index, true);
+        return result;
+    }
+
+    if (isIdle && rpcs.isCut) {
+        packing.hasMore = true;
+        result.fit = Fit::RpcsCut;
+        return result;
+    }
+
+    if (isOver || !isAlone) {
+        packing.hasTried = true;
+        packing.hasMore = true;
+        result.fit = Fit::Missed;
+        return result;
+    }
+
+    if (isIdle) {
+        // 가는 중인 것이 구성을 확정하면 자리가 난다. 없으면 다음 패스에 다시 한다.
+        record.rpcsStalled = record.inFlight != 0;
+        SetPending(connection, index, !record.rpcsStalled);
+        return result;
+    }
+
+    // SendLargeRecords가 보낸다.
+    record.large = true;
+    SetPending(connection, index, true);
+    return result;
+}
+
+void NetServerReplication::WriteDeferred(Packing& packing, usize kind) noexcept {
+    constexpr usize Share = net_pack_detail::DeferredShare;
+    Connection& connection = packing.connection;
+    const auto deferred = static_cast<Deferred>(kind);
+    const uint32 index = connection.deferred[kind];
+    const Attempt done = TryRecord(packing, index, NoLimit, NoLimit);
+    if (done.fit == Fit::NoItems) {
+        return;
+    }
+
+    if (done.fit == Fit::Missed) {
+        packing.isBlocked = !packing.isRoomy; // 다음 패킷의 맨 앞에 다시 온다
+        return;
+    }
+
+    if (deferred == Deferred::RequiredRpc && done.isRpcHeadLeft && !packing.isRoomy) {
+        packing.isBlocked = true; // 상태는 갔지만 RPC의 자리를 메시지가 썼다
+        return;
+    }
+
+    connection.nextDeferred = static_cast<uint8>((kind + 1) % DeferredCount);
+    // 상태만 나간 필수 객체의 신뢰 RPC는 아직 가지 못했다. 이어지면 상태와 함께 메시지로 간다.
+    // 비신뢰는 그 길이 없으므로 놓는다. 쥐고 있으면 다른 객체의 큰 RPC가 차례를 얻지 못한다.
+    if (deferred != Deferred::RequiredRpc || done.fit != Fit::Written || !done.isReliableLeft) {
+        Forget(connection, deferred, index);
+    }
+
+    // 하나씩만 실으면 필수 객체가 패킷을 채우는 동안 작은 것이 쌓인다.
+    const usize used = done.fit == Fit::Written ? done.bits : 0;
+    const usize rest = used < Share ? Share - used : 0;
+    if (deferred == Deferred::Destroy) {
+        WriteDestroys(packing, NoLimit, rest);
+    } else if (deferred == Deferred::Rest) {
+        WriteRest(packing, rest);
+    }
+}
+
+void NetServerReplication::WriteRequired(Packing& packing, usize maxRpcBits) noexcept {
+    using namespace net_pack_detail;
+    Connection& connection = packing.connection;
+    PendingObjects& pending = connection.pending[static_cast<usize>(Phase::Required)];
+    const auto count = static_cast<uint32>(slots_.Size());
+    usize share = maxRpcBits;
+    uint32 misses = 0;
+    uint32 next = 0;   // 다음 패킷의 첫 객체다
+    uint32 caller = 0; // 앞에 미룬 것의 다음 차례다
+    const auto turnOf = [&](uint32 index) noexcept {
+        return (index + count - connection.lastCaller - 1) % count;
+    };
+    VisitFrom(pending.bits, pending.cursor, count, [&](uint32 index) noexcept {
+        if (IsInPacket(index) || !IsSendTurn(connection, index)) {
+            return true;
+        }
+
+        // 앞의 것이 몫을 쓰지 않았다. 그래도 들어가지 않은 RPC는 맨 앞에 두어도 같다.
+        const bool isAmple = share == maxRpcBits;
+        const Attempt done = TryRecord(packing, index, NoLimit, share);
+        if (done.fit == Fit::Settled) {
+            return true;
+        }
+
+        if (done.fit == Fit::Written) {
+            share -= done.rpcBits;
+            if (!done.isRpcHeadLeft) {
+                Forget(connection, Deferred::RequiredRpc, index);
+                return true;
+            }
+        }
+
+        const bool isMissed = done.fit == Fit::Missed || done.fit == Fit::NoItems;
+        // 몫을 걸지 않는 차례가 있어야 하는 것이다. 몫이 모자랐던 것도, 레코드가 들어가지 않은 것도
+        // 후보여야 한다. 빼면 그럴 때마다 다른 객체가 뽑혀 그것은 영영 뽑히지 않는다.
+        const Record& record = RecordOf(connection, index);
+        if (done.isRpcHeadLeft || (done.fit == Fit::Missed && record.rpcs && !record.rpcsStalled)) {
+            caller = caller == 0 || turnOf(index) < turnOf(caller) ? index : caller;
+        }
+
+        // 맨 앞이면 나아지는 것만 시작으로 삼는다. 큰 RPC를 이어 부르는 객체가 시작을
+        // 붙들면 그 뒤의 상태가 늦는다.
+        next = next == 0 && (isMissed || !isAmple) ? index : next;
+        // 맨 앞의 레코드가 메시지에 자리를 빼앗겼다. 그대로 두면 시작이 여기 머물러 뒤의 것도 맨
+        // 앞에 오지 못한다. 상태는 실리고 RPC만 남은 것은 미룬 차례가 맡는다.
+        packing.isBlocked =
+            packing.isBlocked || (done.isFirst && !packing.isRoomy && done.fit == Fit::Missed);
+        misses += done.fit == Fit::Missed ? 1 : 0;
+
+        return done.fit != Fit::NoItems && misses < MaxMisses;
+    });
+    pending.cursor = next != 0 ? next : pending.cursor;
+    if (caller != 0 && connection.deferred[static_cast<usize>(Deferred::RequiredRpc)] == 0) {
+        Defer(connection, Deferred::RequiredRpc, caller);
+        connection.lastCaller = caller;
+    }
+}
+
+void NetServerReplication::WriteDestroys(Packing& packing, usize maxBits, usize stopBits) noexcept {
+    using namespace net_pack_detail;
+    Connection& connection = packing.connection;
+    PendingObjects& pending = connection.pending[static_cast<usize>(Phase::Destroy)];
+    usize used = 0;
+    uint32 misses = 0;
+    uint32 next = 0;
+    if (stopBits == 0) {
+        return;
+    }
+
+    VisitFrom(pending.bits, pending.cursor, static_cast<uint32>(slots_.Size()),
+              [&](uint32 index) noexcept {
+                  if (IsInPacket(index)) {
+                      return true;
+                  }
+
+                  if (used >= stopBits) {
+                      next = next == 0 ? index : next;
+                      return false;
+                  }
+
+                  const Attempt done = TryRecord(packing, index, maxBits - used, NoLimit);
+                  if (done.fit == Fit::Written) {
+                      used += done.bits;
+                      packing.destroyedBits += done.bits;
+                      Forget(connection, Deferred::Destroy, index);
+                      return true;
+                  }
+
+                  if (done.fit == Fit::Settled) {
+                      return true;
+                  }
+
+                  next = next == 0 ? index : next;
+                  // 하나라도 실렸는지로 가르면, 필수 객체가 몇 byte만 남기는 동안 패킷마다 하나씩
+                  // 새어 나가며 쌓인다.
+                  if (done.fit == Fit::Missed && packing.destroyedBits < DeferredShare) {
+                      Defer(connection, Deferred::Destroy, index);
+                  }
+
+                  return done.fit == Fit::Missed && ++misses < MaxMisses;
+              });
+    pending.cursor = next != 0 ? next : pending.cursor;
+}
+
+void NetServerReplication::WriteRest(Packing& packing, usize stopBits) noexcept {
+    Connection& connection = packing.connection;
+    usize used = 0;
+    while (!queue_->IsEmpty() && packing.restMisses < net_pack_detail::MaxMisses &&
+           used < stopBits) {
+        if (packing.packet.RemainingItems() == 0) {
+            return; // 꺼내면 잊는다
+        }
+
+        const uint32 index = queue_->Pop();
+        // 순서를 정한 뒤에 보낼 것이 없어졌을 수 있다.
+        if (!IsPending(connection, Phase::Rest, index) || IsInPacket(index)) {
+            continue;
+        }
+
+        const Attempt done = TryRecord(packing, index, NoLimit, NoLimit);
+        if (done.fit == Fit::Written) {
+            used += done.bits;
+            Forget(connection, Deferred::Rest, index);
+        } else if (done.fit == Fit::Missed) {
+            queue_->SetAside();
+            ++packing.restMisses;
+            Defer(connection, Deferred::Rest, index);
+        }
+    }
+}
+
+void NetServerReplication::WriteLeftRpcs(Packing& packing) noexcept {
+    using namespace net_pack_detail;
+    if (!queue_->IsEmpty() || queue_->SetAsideCount() != 0) {
+        return; // 아직 상태를 싣지 못한 것이 먼저다
+    }
+
+    Connection& connection = packing.connection;
+    for (const Phase phase : {Phase::Required, Phase::Rest}) {
+        PendingObjects& pending = connection.pending[static_cast<usize>(phase)];
+        uint32 misses = 0;
+        uint32 firstMissed = 0;
+        uint32 firstCut = 0; // 하나라도 실은 뒤에 들어가지 않은 첫째다
+        bool hasWritten = false;
+        VisitFrom(pending.bits, pending.cursor, static_cast<uint32>(slots_.Size()),
+                  [&](uint32 index) noexcept {
+                      const Record& record = RecordOf(connection, index);
+                      if (!record.rpcs || record.rpcsStalled || IsInPacket(index)) {
+                          return true;
+                      }
+
+                      const Attempt done = TryRecord(packing, index, NoLimit, NoLimit);
+                      if (done.fit == Fit::Written) {
+                          hasWritten = true;
+                          if (phase == Phase::Required && !done.isRpcHeadLeft) {
+                              Forget(connection, Deferred::RequiredRpc, index);
+                          }
+                      } else if (done.fit != Fit::Settled) {
+                          firstMissed = firstMissed == 0 ? index : firstMissed;
+                          firstCut = firstCut == 0 && hasWritten ? index : firstCut;
+                          ++misses;
+                      }
+
+                      return done.fit != Fit::NoItems && misses < MaxMisses;
+                  });
+        // 언제나 같은 객체부터면 많이 부르는 하나가 나머지를 굶긴다. 실은 것보다 앞에서 들어가지
+        // 않은 것은 여기에 들지 않는 큰 RPC일 수 있다. 그것을 시작으로 삼으면 바로 뒤의 객체가
+        // 언제나 자리를 얻는다. 필수 객체의 시작은 WriteRequired가 정한다.
+        if (phase == Phase::Rest && firstMissed != 0) {
+            pending.cursor = firstCut != 0 ? firstCut : firstMissed;
+        }
+    }
+}
+
+bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet,
+                                      const NetValueContext& given) noexcept {
+    RequireNotSending();
+    Connection* target = ConnectionOf(connection);
+    if (target == nullptr || revision_ == 0) {
+        return false;
+    }
+
+    const NetValueContext context = WithReferences(given);
+    references_->BeginFrame(target->knownTokens, context.stats);
+    // 같은 패스의 다음 패킷은 정해 둔 순서를 이어 쓴다.
+    if (queueConnection_ != connection || queueRevision_ != revision_) {
+        BuildQueue(*target);
+    }
+
+    // 메시지가 앞을 차지한 패킷에서는 들어가지 않아도 다음 패킷에 들어갈 수 있다.
+    const bool isRoomy = packet.RemainingContentBytes() >= NetGuaranteedContentBytes;
+    NetBitWriter& writer = packet.BeginFrame(NetFrameKind::State);
+    WriteStateHeader(writer, NetStateHeader{.worldEpoch = worldEpoch_,
+                                            .revision = revision_,
+                                            .serverTick = serverTick_,
+                                            .indexBits = indexBits_});
+    written_.Clear();
+    Packing packing{.number = connection,
+                    .connection = *target,
+                    .packet = packet,
+                    .context = context,
+                    .isRoomy = isRoomy};
+    constexpr usize Half = net_pack_detail::EmptyPacketBits / 2;
+    const usize deferred = PickDeferred(*target);
+    const bool isDeferredTurn =
+        deferred != DeferredCount && (target->isDeferredTurn || !HasRequiredTurn(*target));
+    if (isDeferredTurn) {
+        WriteDeferred(packing, deferred);
+    }
+
+    WriteRequired(packing, Half);
+    if (!queue_->IsEmpty()) {
+        // 한꺼번에 많이 없어져도 가까운 것의 갱신이 멈추지 않는다.
+        WriteDestroys(packing, Half, NoLimit);
+        WriteRest(packing, NoLimit);
+    }
+
+    WriteDestroys(packing, NoLimit, NoLimit);
+    WriteLeftRpcs(packing);
+    queue_->ReturnSetAside();
+    const bool hasMore = packing.hasMore || !queue_->IsEmpty();
+    const bool isEmpty = written_.IsEmpty();
+    const bool isKept = !isEmpty && packet.EndFrame();
+    if (!isKept) {
+        if (isEmpty) {
+            packet.CancelFrame();
+        }
+
+        written_.Clear();
+        rpcs_->DropWritten(0);
+    } else if (context.stats != nullptr) {
+        context.stats->Add(StatReplTokenBytes, references_->DefinitionBits() / NetBitsPerByte);
+    }
+
+    target->counts.deferred += isKept && isDeferredTurn ? 1 : 0;
+
+    CommitWritten(*target, context);
+    // 메시지가 앞을 차지한 패킷에 아무것도 들어가지 않았으면 다음 것도 같다. 무엇이 막혔는지와
+    // 무관하게 빈 패킷이 있어야 나아간다.
+    target->wantsWholePacket = packing.isBlocked || (isEmpty && !isRoomy && hasMore);
+    if (isKept && !packing.isBlocked) {
+        target->isDeferredTurn = !isDeferredTurn;
+    }
+
+    // 닫지 못했으면 꺼낸 것이 순서에 없다.
+    queueConnection_ = isKept || isEmpty ? connection : 0;
+    queueRevision_ = revision_;
+    // 앞에서 들어가지 않은 것을 뒤의 단계가 실었을 수 있다.
+    return hasMore && packet.HasLedgerSpace() && HasUnsent(*target);
+}
+
+bool NetServerReplication::HasUnsent(const Connection& connection) const noexcept {
+    const auto count = static_cast<uint32>(slots_.Size());
+    bool isFound = !queue_->IsEmpty() || HasRequiredTurn(connection);
+    const auto visit = [&](Phase phase, bool needsRpcs) noexcept {
+        if (isFound) {
+            return;
+        }
+
+        net_pack_detail::VisitFrom(connection.pending[static_cast<usize>(phase)].bits, 0, count,
+                                   [&](uint32 index) noexcept {
+                                       const Record& record = *FindRecord(connection, index);
+                                       isFound = !needsRpcs || (record.rpcs && !record.rpcsStalled);
+                                       return !isFound;
+                                   });
+    };
+    visit(Phase::Destroy, false);
+    visit(Phase::Rest, true);
+    return isFound;
+}
+
+bool NetServerReplication::WantsWholePacket(uint32 connection) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    return target != nullptr && target->wantsWholePacket;
+}
+
+} // namespace rocks::net

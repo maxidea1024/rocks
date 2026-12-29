@@ -164,6 +164,10 @@ NetFrameOutcome NetServerLevels::ApplyItem(uint32 connection, Peer& peer,
 
         entry->unloaded = true;
         peer.byKey.Erase(entry->key);
+        if (PublishedNumber(entry->key) != 0) {
+            NoteCells(connection); // 바닥이 없는 채로 다음 전체 판정까지 두지 않는다
+        }
+
         if (entry->closeDelivered) {
             EraseEntry(peer, *entry);
         } else if (entry->link != NetLevelLink::Closing) {
@@ -200,9 +204,10 @@ NetFrameOutcome NetServerLevels::ApplyItem(uint32 connection, Peer& peer,
         stats->Add(StatReplLevelReports);
     }
 
-    const uint32* number = byKey_.Find(item.key);
-    if (number != nullptr && levels_[*number - 1]->published) {
-        Compare(peer, peer.entries.Last(), *levels_[*number - 1]);
+    if (const uint32 number = PublishedNumber(item.key); number != 0) {
+        peer.awaited[number - 1] = false;
+        NoteCells(connection);
+        Compare(peer, peer.entries.Last(), *levels_[number - 1]);
     }
 
     return NetFrameOutcome::Accepted;
@@ -216,7 +221,7 @@ void NetServerLevels::Close(uint32 connection, Peer& peer, Entry& entry) noexcep
             // 날아가던 레코드의 결말이 기록을 되살리지 못하게 한다.
             NetServerReplication::NextEpoch(NetServerReplication::RecordOf(target, index));
             owner_->SetPending(target, index, false);
-            NetServerReplication::ClearRecord(target, index);
+            owner_->ClearRecord(target, index);
         };
         for (const Member& member : levels_[entry.level - 1]->members) {
             if (NetServerReplication::RecordOf(target, member.index).state !=

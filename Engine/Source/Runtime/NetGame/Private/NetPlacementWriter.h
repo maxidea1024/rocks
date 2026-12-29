@@ -17,6 +17,7 @@ class World;
 
 namespace rocks::net {
 
+class NetInterestSource;
 class NetServerReplication;
 
 // 서버 World에서 복제하는 Actor의 자리를 NetTransform에 쓴다(Docs/Design/GameNetworking
@@ -25,6 +26,9 @@ class NetServerReplication;
 //
 // 딸린 Actor(NetObjectOrigin::companion)의 자리는 처음에만 가고, 붙은 곳이 바뀔 때마다 한 번 더
 // 간다(6.59절). 그래서 마지막으로 쓴 붙은 곳을 기억한다.
+//
+// 읽은 Actor마다 NetInterestSource에도 알린다. 거리로 거르려고만 적은 이동(부모만 움직였고 붙은 채
+// 보내는 것)이면 배치를 다시 쓰지 않는다(7.14절).
 //
 // 사용 예:
 //   auto transform = placements.TryCreate(actor); // 등록하기 앞
@@ -35,9 +39,9 @@ class NetServerReplication;
 //   placements.Drop(actor, transform.Value()); // 등록을 푼 뒤
 class NetPlacementWriter {
 public:
-    // source는 이것보다 오래 산다.
+    // source와 interest는 이것보다 오래 산다.
     NetPlacementWriter(World& world, NetServerReplication& replication,
-                       const NetPlacementSource& source) noexcept;
+                       const NetPlacementSource& source, NetInterestSource& interest) noexcept;
     NetPlacementWriter(const NetPlacementWriter&) = delete;
     NetPlacementWriter& operator=(const NetPlacementWriter&) = delete;
 
@@ -107,12 +111,18 @@ private:
         NetObjectId object{};
         ObjectHandle transform{};
         bool companion = false;
+        // MovedActor의 것이다.
         bool teleported = false;
+        bool ownMoved = true;
+        bool ownTeleported = false;
         // 끝내기 직전이다.
         bool last = false;
     };
 
     Result<void> Write(const WriteRequest& request) noexcept;
+    // 배치를 쓰거나 거리를 재는 데 필요한 이동을 적게 한다. 둘 가운데 넓은 쪽이다. 이 뒤에 월드
+    // 자리를 읽어야 부모의 다음 이동을 적는다.
+    Result<void> Track(ObjectHandle actor, NetObjectId object, bool followsParent) noexcept;
     // next의 모드와 자리를 채운다. 끝낼 때 붙어 있으면 world에 월드 자리를 넣고 hasWorld를 세운다.
     // 부모의 이동을 볼지도 여기서 정한다.
     Result<void> ReadRoot(ObjectHandle actor, NetObjectId object, ObjectHandle root, bool follows,
@@ -146,6 +156,7 @@ private:
     World& world_;
     NetServerReplication& replication_;
     const NetPlacementSource& source_;
+    NetInterestSource& interest_;
     // 꺼냈고 아직 쓰지 않은 것이다.
     Array<MovedActor> moved_;
     // Take가 마지막으로 꺼낸 것이다.

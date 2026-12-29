@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetGame/NetHostTypes.h>
 #include <Object/ObjectHandle.h>
@@ -23,6 +24,8 @@ struct NetHostTestAccess;
 class NetClientHost;
 class NetClientJob;
 class NetClientReplication;
+class NetFilter;
+class NetPrioritizer;
 class NetServerHost;
 class NetServerReplication;
 class NetSessionClient;
@@ -112,6 +115,14 @@ public:
     // 둘과 연결을 준 것은 net.stats.fields를 켠 뒤에 있다. 오류: 다른 view면 InvalidArgument.
     Result<void> DescribeTraffic(StringView view, uint32 connectionId,
                                  StringBuilderBase& out) noexcept;
+    // 이 World가 시작한 뒤 RPC마다 보낸 수, 돈 수, 버린 수와 까닭, byte를 많은 것부터
+    // 적는다(net.rpcs). name을 주면 이름이 그것으로 시작하는 RPC마다 까닭별 수와 지금 남아 있는
+    // 흐름, 기다리는 까닭까지 적는다.
+    //
+    // 사용 예:
+    //   host.DescribeRpcs("", text);
+    //   host.DescribeRpcs("Door::Open", text);
+    Result<void> DescribeRpcs(StringView name, StringBuilderBase& out) noexcept;
     // 받았거나 그 연결이 받았어야 할 상태를 NetHostDesc::stateDirectory에 파일로 쓰고 경로를 적는다
     // (net.dump_state). 서버와 클라이언트의 파일은 앞의 세 줄만 다르면 같은 상태다. 쓰지 못하면 그
     // 까닭을 적고 성공한다.
@@ -136,6 +147,15 @@ public:
     // 서버는 접속자마다, 연결 번호를 주면 그 접속자만 적는다. 클라이언트는 자기 것을 적고, 받은
     // 것과 게임이 아는 것이 다르면 그 차이도 적는다. 계정은 적지 않는다.
     Result<void> DescribePlayers(uint32 connectionId, StringBuilderBase& out) noexcept;
+
+    // 접속한 서버의 콘솔에서 line을 돌려 달라고 한다(net.server.exec). 서버는 이 계정의 권한을 보고
+    // 돌리고, 출력을 로그로 돌려준다. 보냈는지, 보내지 않았으면 왜인지를 out에 쓴다. 오류: out의
+    // 것.
+    //
+    // 사용 예:
+    //   StringBuilder<> text(allocator);
+    //   host.SendServerLine("net.kick 3 Too many team kills", text);
+    Result<void> SendServerLine(StringView line, StringBuilderBase& out) noexcept;
 
     // 서버의 net.tick.* 통계를 읽을 곳이다. tick마다 부른다. null이면 뗀다. context는 NetHost보다
     // 오래 살거나 먼저 뗀다. DedicatedServer가 부르므로 스스로 루프를 돌리는 서버만 쓴다.
@@ -168,8 +188,81 @@ public:
     Result<void> SetActorGroup(ObjectHandle actor, NetGroupId group) noexcept;
     // 그룹을 없앤다. 오류: ServerReplication이 null이면 NotReady, 없는 그룹이면 InvalidArgument,
     // 쓰는 Actor나 필드가 남았거나, 붙은 것이 아직 풀리지 않았으면(메모리가 없거나 붙은 곳의 등록을
-    // 기다린다) Busy다. 다음 송신 뒤에 다시 부른다.
+    // 기다린다) Busy다. 다음 송신 뒤에 다시 부른다. 없어지는 중인 Actor도 OnDestroy가 끝날 때까지는
+    // 쓰는 것이다. 그 안에서 부른 RPC가 이 그룹에 간다. 그래서 마지막 Actor의 OnDestroy에서 부르면
+    // Busy다.
     Result<void> RemoveGroup(NetGroupId group) noexcept;
+
+    // source를 받는 연결은 target이 멀어도 받는다. 거리만 이긴다. 그룹, OwnerOnly, 게임이 더한
+    // 필터, 올리지 않은 레벨이 막는 것은 여전히 가지 않는다. 등록하지 않은 Actor도 되고, 복제를
+    // 껐다 켜도 남는다. 어느 한쪽이 없어지거나 World가 끝나면 함께 없어진다. 레벨을 다시 올리거나
+    // Actor를 재생성하면 새 Actor이므로 다시 더한다.
+    //
+    // 누가 받는지는 source가 정한다. 한 사람에게만 보이려면 그 사람의 PlayerController를 source로
+    // 쓴다. Pawn을 쓰면 그 Pawn을 보는 적에게도 target이 간다.
+    //
+    // 이미 있으면 성공이다. 오류: ServerReplication이 null이면 NotReady, 어느 쪽이든 살아 있는
+    // Actor가 아니면 NotFound, 둘이 같으면 InvalidArgument, source의 것이
+    // 16개(NetMaxInterestTargets)를 넘으면 CapacityExceeded, OutOfMemory.
+    //
+    // 사용 예:
+    //   host.AddDependency(myController, partyMember); // 파티원은 멀어도 보인다
+    //   host.RemoveDependency(myController, partyMember);
+    Result<void> AddDependency(ObjectHandle source, ObjectHandle target) noexcept;
+    // 없으면 아무것도 하지 않는다.
+    void RemoveDependency(ObjectHandle source, ObjectHandle target) noexcept;
+    // 접속자가 볼 자리를 더한다. 그 둘레의 Spatial Actor도 그 접속자에게 간다. 카메라가 보는 대상과
+    // 조종하는 Pawn은 저절로 들어 있으므로, 서버가 모르는 것만 더한다: 감시 카메라 화면,
+    // 클라이언트만 바꾼 카메라. 접속자마다 NetMaxAddedViews개까지다. actor면 그 눈의 위치를
+    // 따라가고, actor가 없어지면 시점도 없어진다. 접속이나 World가 끝나도 없어진다. 오류: 서버의
+    // World가 없으면 NotReady, 그런 접속자나 actor가 없으면 NotFound, 루트가 없는 actor나 유한하지
+    // 않은 자리면 InvalidArgument, 넘으면 CapacityExceeded.
+    //
+    // 사용 예:
+    //   auto view = host.AddView(player.ConnectionId(), securityCamera);
+    //   ...
+    //   host.RemoveView(view.Value()); // 화면을 껐다
+    Result<NetViewId> AddView(uint32 connectionId, ObjectHandle actor) noexcept;
+    Result<NetViewId> AddView(uint32 connectionId, const Vec3d& place) noexcept;
+    // 더한 시점을 옮긴다. actor를 따라가던 것에 자리를 주면 그 자리에 멈춘다. 오류: AddView와 같다.
+    // 없어진 view면 NotFound다.
+    Result<void> SetView(NetViewId view, ObjectHandle actor) noexcept;
+    Result<void> SetView(NetViewId view, const Vec3d& place) noexcept;
+    // 이미 없어진 view면 아무것도 하지 않는다.
+    void RemoveView(NetViewId view) noexcept;
+
+    // --- 게임이 정하는 필터와 우선순위(Docs/Design/GameNetworking 7.25–7.27절) ---
+    // 서버를 열기 전에도 되고 World가 바뀌어도 남는다. NetFilter와 NetPrioritizer의 함수 안에서
+    // 그룹, 의존, 시점, 필터, 우선순위를 바꾸거나 TryKick을 부르면 프로세스를 끝낸다.
+
+    // Actor가 고를 필터를 더한다(ActorReplication::filterName). filter는 RemoveFilter까지 살아
+    // 있어야 한다. 그 이름을 이미 쓰는 Actor에는 다음 송신에 묻는다. 오류: 빈 이름이거나
+    // SlicePasses가 1–NetMaxSlicePasses 밖이면 InvalidArgument, 이미 있는 이름이면 AlreadyExists,
+    // OutOfMemory, 게임이 끝났으면 NotReady.
+    //
+    // 사용 예(같은 팀에만 보인다. 0은 정하지 않은 것이다):
+    //   class TeamFilter final : public net::NetFilter {
+    //       bool Allows(const net::NetFilterConnection& connection,
+    //                   const net::NetFilterObject& object) const noexcept override {
+    //           return object.filterData != 0 && object.filterData == connection.filterData;
+    //       }
+    //   };
+    //   host.AddFilter(teamName, teamFilter_);                   // 게임이 시작할 때
+    //   host.SetFilterData(player.ConnectionId(), teamNumber);   // 팀을 정했다
+    //   marker.SetReplicationFilter(NetFilterKind::Custom, teamName);
+    //   marker.SetReplicationFilterData(teamNumber);
+    Result<void> AddFilter(Name name, const NetFilter& filter) noexcept;
+    Result<void> AddFilter(Name name, const NetFilter&& filter) = delete;
+    // 필터를 뺀다. 돌아오면 바로 지워도 된다. 그 이름을 쓰는 Actor는 다시 더할 때까지 소유한
+    // 연결에만 간다. 없는 이름이면 아무것도 하지 않는다.
+    void RemoveFilter(Name name) noexcept;
+    // 필터에 줄 접속자(NetPlayer::ConnectionId)의 값이다. 처음은 0이고 접속이 끝날 때까지 남는다.
+    // 아직 World에 들지 않은 접속자에게도 된다. 같은 값이어도 그 접속자의 것을 모두 다시 묻는다.
+    // 오류: 그런 접속자가 없으면 NotFound.
+    Result<void> SetFilterData(uint32 connectionId, uint32 data) noexcept;
+    // 무엇부터 보낼지 정하는 것을 바꾼다. 뺄 때까지 살아 있어야 한다. null이면 엔진의 식이다.
+    void SetPrioritizer(const NetPrioritizer* prioritizer) noexcept;
+
     // 접속자(NetPlayer::ConnectionId)의 NetServerReplication 연결 번호다. 없으면 0이다.
     uint32 ReplicationLinkOf(uint32 connectionId) const noexcept;
 
@@ -189,8 +282,12 @@ private:
     void Tick(GameInstance& game) noexcept;
 
     static Result<void> RunReceive(World& world, const TickContext& context, void* user) noexcept;
+    static Result<void> RunStarted(World& world, const TickContext& context, void* user) noexcept;
+    static Result<void> RunStepBegin(World& world, const TickContext& context, void* user) noexcept;
     static Result<void> RunSend(World& world, const TickContext& context, void* user) noexcept;
 
+    // 필터나 우선순위가 부르는 중이면 끝낸다. 세션만 바꾸는 함수는 복제를 지나지 않는다.
+    void RequireNotSending() noexcept;
     void FinishClient(GameInstance& game) noexcept;
     void EndReceiver() noexcept;
     // net.connect가 있으면 접속한다. 기본 맵을 연 뒤 한 번이다.

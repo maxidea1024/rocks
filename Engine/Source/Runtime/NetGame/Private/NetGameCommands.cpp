@@ -194,6 +194,17 @@ Result<void> RunTop(cvar::CommandContext& context, StringView arguments) noexcep
     return Finish(context, Move(described), text);
 }
 
+// "[이름]": "Door::Open"의 앞부분이나 전체다.
+Result<void> RunRpcs(cvar::CommandContext& context, StringView arguments) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeRpcs(arguments.TrimAscii(), text), text);
+}
+
 // "[연결]"
 Result<void> RunDumpState(cvar::CommandContext& context, StringView arguments) noexcept {
     NetHost* host = HostOf(context);
@@ -261,6 +272,20 @@ Result<void> RunPlayer(cvar::CommandContext& context, StringView arguments) noex
     return Finish(context, host->DescribePlayers(connection, text), text);
 }
 
+Result<void> RunServerExec(cvar::CommandContext& context, StringView line) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (line.IsEmpty()) {
+        return context.Write("usage: net.server.exec <console line>\n");
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->SendServerLine(line, text), text);
+}
+
 constinit cvar::ConsoleCommand OpenCommand =
     cvar::Command<&RunOpen>("net.open").Help("Join a server: net.open 127.0.0.1:7777");
 constinit cvar::ConsoleCommand DisconnectCommand =
@@ -284,6 +309,10 @@ constinit cvar::ConsoleCommand SchemasCommand =
 constinit cvar::ConsoleCommand TopCommand = cvar::Command<&RunTop>("net.top").Help(
     "Print what the server sent most in the last second: net.top schemas, or objects "
     "and fields while net.stats.fields is on");
+constinit cvar::ConsoleCommand RpcsCommand =
+    cvar::Command<&RunRpcs>("net.rpcs")
+        .Help("Count what happened to each RPC of this world and why some were dropped. With a "
+              "name, also list the objects where it is waiting and for what: net.rpcs Door::Open");
 constinit cvar::ConsoleCommand DumpStateCommand =
     cvar::Command<&RunDumpState>("net.dump_state")
         .Help("Write the whole replicated state to Saved/NetStates to compare a server with a "
@@ -301,20 +330,25 @@ constinit cvar::ConsoleCommand PlayerCommand =
     cvar::Command<&RunPlayer>("net.player")
         .Help("Print the controller, player state and pawn of each player and how far this side "
               "has linked them: net.player, net.player 3 for connection 3");
+constinit cvar::ConsoleCommand ServerExecCommand =
+    cvar::Command<&RunServerExec>("net.server.exec")
+        .Help("Run a console line on the server this game is connected to. The account needs the "
+              "right to do so: net.server.exec net.status");
 
 } // namespace
 
 Result<void> RegisterCommands(config::ConfigContext& context) noexcept {
     return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand,
-                            SchemaCommand, ObjectCommand, SchemasCommand, TopCommand,
-                            DumpStateCommand, LevelsCommand, AssetsCommand, PlayerCommand);
+                            SchemaCommand, ObjectCommand, SchemasCommand, TopCommand, RpcsCommand,
+                            DumpStateCommand, LevelsCommand, AssetsCommand, PlayerCommand,
+                            ServerExecCommand);
 }
 
 Span<const cvar::ConsoleCommand* const> Commands() noexcept {
     static const cvar::ConsoleCommand* const List[] = {
-        &OpenCommand,      &DisconnectCommand, &StatusCommand,  &KickCommand,
-        &SchemaCommand,    &ObjectCommand,     &SchemasCommand, &TopCommand,
-        &DumpStateCommand, &LevelsCommand,     &AssetsCommand,  &PlayerCommand};
+        &OpenCommand,   &DisconnectCommand, &StatusCommand, &KickCommand,      &SchemaCommand,
+        &ObjectCommand, &SchemasCommand,    &TopCommand,    &RpcsCommand,      &DumpStateCommand,
+        &LevelsCommand, &AssetsCommand,     &PlayerCommand, &ServerExecCommand};
     return Span<const cvar::ConsoleCommand* const>(List);
 }
 

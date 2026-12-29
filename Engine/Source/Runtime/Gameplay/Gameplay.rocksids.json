@@ -1570,6 +1570,20 @@
       "retired": false
     },
     {
+      "kind": "function",
+      "name": "rocks::PlayerController::RunServerCommand",
+      "id": "3248f51863a24d0795594b2cff1d086f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::PlayerController::ShowServerReply",
+      "id": "076208c2fe0b47929dd6e8c3fa7c12f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "subobject",
       "name": "rocks::AiController::pathFollowing",
       "id": "b09f7aa1b7e740f1847030d7fc712f9c",

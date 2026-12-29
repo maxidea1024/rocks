@@ -74,6 +74,7 @@ class PlacedActor : public Actor {
 
 public:
     explicit PlacedActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     // 아래의 때마다 부른다. Awake에서만 오류를 돌려줄 수 있다. 끝나면 null로 돌려놓는다.
@@ -124,6 +125,7 @@ class LateRootActor final : public Actor {
 
 public:
     explicit LateRootActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     // 거짓이면 OnAwake에서, 참이면 component를 등록할 때 만든다. 시험이 정한다.
@@ -141,6 +143,7 @@ class PlacedCrate final : public Actor {
 
 public:
     explicit PlacedCrate(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     // 다른 Actor와 겹치기 시작하면 부른다. 끝나면 null로 돌려놓는다.

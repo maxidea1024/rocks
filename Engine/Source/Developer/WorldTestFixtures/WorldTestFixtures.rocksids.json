@@ -2868,6 +2868,97 @@
     },
     {
       "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Buy",
+      "id": "95b00b1ee6774fb8b9c52c3210786485",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Flash",
+      "id": "003451ecf7b5479d973d4b99529812a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Point",
+      "id": "a49bc29d65cd4ff1af28cba4a9f90630",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Shout",
+      "id": "1f836a5d151c47398cebf5e04984171d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Spread",
+      "id": "4cd6df28b73e437c86df2dd3de42e3c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Tell",
+      "id": "8a305f1883de4f9bbef8bd5416ee3cc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Upload",
+      "id": "eee40b48eef84311a11f35123ea32806",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Use",
+      "id": "7be51e6430e442f8b9fc7586a1d3d201",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcActor::Wave",
+      "id": "2ce326014ff04cf1a4ae001dd5e36867",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcComponent::Press",
+      "id": "c10197a293234e7a9d186436f1739c3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcComponent::Ring",
+      "id": "7958d849d2e94883a4ee51ca4b53515a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcItem::Drop",
+      "id": "32e6bcbbc32b4f84bd293ba79ee88db4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::RpcItem::Glow",
+      "id": "b905e66ddac34ac8963df582b4f68622",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::world_fixture::ScriptTagActor::Echo",
       "id": "6cbe0d2d0eb74780bacceb4df785ac74",
       "aliases": [],
@@ -4032,6 +4123,27 @@
       "kind": "type",
       "name": "rocks::world_fixture::RootMotionFixture",
       "id": "6a116db3f4a04e95ad31e47f03c4d534",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::RpcActor",
+      "id": "690e982fdec142428b0e00a4ed035fa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::RpcComponent",
+      "id": "d3fa29bd73d24009bf647b93ef007484",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::RpcItem",
+      "id": "e94e39f71e5c4fd7aeb807e6adc3bf21",
       "aliases": [],
       "retired": false
     },

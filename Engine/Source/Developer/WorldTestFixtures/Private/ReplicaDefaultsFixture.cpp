@@ -21,6 +21,7 @@ ReplicaDefaultsPart::ReplicaDefaultsPart(Allocator& allocator) noexcept
 
 ReplicaDefaultsActor::ReplicaDefaultsActor(Allocator& allocator) noexcept
     : Actor(allocator), level(replicaDefaults.level) {
+    PrimaryReplication().filter = NetFilterKind::Always;
     replicaDefaults.level += replicaDefaults.levelStep;
 #if ROCKS_WITH_EDITOR_DATA
     note = replicaDefaults.note;

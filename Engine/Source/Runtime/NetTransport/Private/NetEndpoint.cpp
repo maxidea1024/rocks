@@ -395,8 +395,8 @@ void NetEndpoint::HandleHello(const NetReceiveSlot& slot, Span<const uint8> data
 
     const Span<uint8> reply = NextSendBuffer();
     const usize byteCount =
-        server_->HandleHello(datagram, NetMaxDatagramBytes, slot.address, slot.receiveTimeNs,
-                             publisher_.Host(), reply, [this]() noexcept { return MakeIndex(); });
+        server_->HandleHello(datagram, slot.address, slot.receiveTimeNs, publisher_.Host(), reply,
+                             [this]() noexcept { return MakeIndex(); });
     if (byteCount != 0) {
         CommitSend(slot.address, byteCount);
     }

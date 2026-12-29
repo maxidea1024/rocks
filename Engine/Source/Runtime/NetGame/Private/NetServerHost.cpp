@@ -8,6 +8,7 @@
 #include "NetSchemaCompare.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -20,15 +21,19 @@
 #include <Gameplay/GameplayWorldSubsystem.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <NetBase/NetTime.h>
 #include <NetGame/NetGameSettings.h>
 #include <NetGame/NetGameStats.h>
 #include <NetGame/NetPlayer.generated.h>
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetSession/NetSessionSettings.h>
 #include <NetTransport/NetTransportStats.h>
+#include <World/Component.generated.h>
+#include <World/Component.h>
 #include <World/World.h>
 #include <math.h>
 
@@ -37,6 +42,15 @@ namespace {
 
 // 명단 파일은 레벨이 달라도 이만큼까지만 쓴다. 상대가 디스크를 채우지 못한다.
 constexpr usize MaxWrittenRosters = 16;
+
+// 고정 스텝이 이만큼 없으면 받은 RPC가 스텝을 기다리지 않는다. 시간 배율이 0에 가깝거나 고정 누적을
+// 멈춘 World다.
+constexpr uint64 MaxStepWaitNs = 250'000'000;
+// 한 접속자의 규칙 위반을 로그에 다시 적는 간격이다.
+constexpr uint64 ViolationReportNs = 10'000'000'000;
+// 이만큼마다 보고, 그동안 이보다 많은 객체가 범위에 들고 났으면 이벤트 이력에 적는다.
+constexpr uint64 ScopeNoteIntervalNs = 1'000'000'000;
+constexpr uint64 ScopeNoteChanges = 100;
 
 // World의 고정 스텝에 맞는 tick rate다. 오류: 정수가 아니거나 범위 밖이면 InvalidArgument.
 Result<uint16> TickRateOf(const World& world) noexcept {
@@ -115,6 +129,7 @@ Result<void> NetServerHost::TryOpenWorld(World& world, const MapDesc& map) noexc
     }
 
     world_ = &world;
+    commands_.Attach(world);
     UpdateTick();
     return opened;
 }
@@ -150,21 +165,71 @@ Result<void> NetServerHost::TryOpenReplication(World& world) noexcept {
         return opened;
     }
 
+    // 필터 하나라도 빠지면 그것을 쓰는 Actor가 보이지 않는다. 열지 않는 편이 낫다.
+    NetServerReplication& replication = made.Value()->Replication();
+    for (uint32 number = 1; number < shared_.filters.End(); ++number) {
+        const NetFilterSet::Entry& entry = shared_.filters.At(number);
+        if (entry.filter != nullptr) {
+            if (auto added = replication.AddFilter(entry.name, *entry.filter); !added) {
+                return added;
+            }
+        }
+    }
+
+    replication.SetPrioritizer(shared_.prioritizer);
+
     // World를 바꾸는 사이 모듈이 타입을 더했을 수 있으므로 이 World가 쓰는 표로 구한다.
     NetSchemaDigest schema;
     if (auto hashed = schema.TryBuild(world.Objects(), made.Value()->Types().Table()); !hashed) {
         return hashed;
     }
 
+    NetStatBlock& stats = session_.Endpoint().Stats().Host();
+    auto rpcs = UniquePtr<NetServerRpcs>::TryMake(
+        NetAllocator(), made.Value()->Replication(), world.Objects(), world.Access(),
+        static_cast<NetServerRpcHost&>(*this),
+        NetServerRpcsDesc{
+            .settings = settings.rpc, .placed = &made.Value()->Placed(), .stats = &stats});
+    if (!rpcs) {
+        return Result<void>::Failure(rpcs.Error());
+    }
+
+    made.Value()->Replication().Rpcs().Configure(settings.rpc, &stats);
+    made.Value()->Replication().RpcLog().BeginPass(settings.logRpc, session_.Endpoint().NowNs());
+    auto calls = UniquePtr<NetServerCalls>::TryMake(NetAllocator(), world, *made.Value(),
+                                                    session_.Endpoint(), tick_);
+    if (!calls) {
+        return Result<void>::Failure(calls.Error());
+    }
+
+    auto views = UniquePtr<NetServerViews>::TryMake(NetAllocator(), world,
+                                                    made.Value()->Replication(), lastView_);
+    if (!views) {
+        return Result<void>::Failure(views.Error());
+    }
+
+    if (auto attached = calls.Value()->TryAttach(); !attached) {
+        return attached;
+    }
+
     schema_ = Move(schema);
     session_.SetSchemaHash(schema_.Hash());
     replication_ = Move(made.Value());
+    rpcs_ = Move(rpcs.Value());
+    calls_ = Move(calls.Value());
+    views_ = Move(views.Value());
+    lastStepNs_ = session_.Endpoint().NowNs();
     return Result<void>::Success();
 }
 
 void NetServerHost::EndWorld() noexcept {
+    commands_.Detach();
     // 이어지는 Actor의 정리와 로그아웃은 복제하지 않는다. 접속자는 이 World를 떠난다.
+    views_.Reset();
+    calls_.Reset();
+    rpcs_.Reset();
     replication_.Reset();
+    session_.Endpoint().Stats().Host().Set(StatInterestEverywhere, 0);
     for (Entry& entry : players_) {
         entry.link = 0;
     }
@@ -214,6 +279,7 @@ Result<void> NetServerHost::TryListen(World& world, const MapDesc& map) noexcept
                                                               : NetDefaultGamePort;
     desc.describeMismatch = ROCKS_BUILD_RELEASE == 0;
     desc.tickRate = tickRate.Value();
+    tickMs_ = 1'000.0 / tickRate.Value();
     const NetReplicationSettings settings = shared_.Replication();
     recordGuards_ = settings.recordGuards;
     checksumInterval_ = settings.checksumInterval;
@@ -375,12 +441,131 @@ bool NetServerHost::TryStart(GameInstance& game, Entry& entry, NetSessionPlayer&
         return true;
     }
 
+    // 이 뒤로 온 RPC는 받는다. 상대는 시작하라는 메시지를 받은 뒤에만 보낸다.
+    rpcs_->SetStarted(entry.link);
     entry.start.Finish(*replication_, entry.link, player.Id(), session_.Endpoint().NowNs(),
                        player.Connection().Stats().Total(StatPacketSentBytes),
                        session_.Endpoint().Stats().Host());
     // 그사이 게임이 내보냈으면 부를 것이 없다.
     (void)game.NotifyPlayerStarted(entry.player.Handle());
     return true;
+}
+
+void NetServerHost::BeginStep() noexcept {
+    if (rpcs_) {
+        lastStepNs_ = session_.Endpoint().NowNs();
+        rpcs_->Run(lastStepNs_);
+    }
+}
+
+void NetServerHost::RunCallsWithoutSteps() noexcept {
+    // 이 frame에 스텝이 있으면 거기서 돈다. 스텝 사이의 frame도 다음 스텝을 기다린다.
+    if (!rpcs_ || world_->LastStep().fixedSteps != 0) {
+        return;
+    }
+
+    const uint64 now = session_.Endpoint().NowNs();
+    if (world_->IsPaused() || now - lastStepNs_ >= MaxStepWaitNs) {
+        rpcs_->Run(now);
+    }
+}
+
+NetFrameOutcome NetServerHost::OnFrame(NetSessionPlayer& player, NetFrameKind kind,
+                                       NetBitReader& reader) noexcept {
+    if (kind != NetFrameKind::Rpc) {
+        return NetFrameOutcome::Rejected;
+    }
+
+    // World를 바꾸는 동안 엇갈린 것은 버린다.
+    const uint32 link = ReplicationLinkOf(player.Id());
+    return link != 0 ? rpcs_->ReadFrame(link, reader, session_.Endpoint().NowNs(), tick_.value)
+                     : NetFrameOutcome::Accepted;
+}
+
+NetSessionPlayer* NetServerHost::PlayerOfLink(uint32 link) noexcept {
+    for (const Entry& entry : players_) {
+        if (entry.link == link) {
+            return entry.left ? nullptr : session_.FindPlayer(entry.connectionId);
+        }
+    }
+
+    return nullptr;
+}
+
+bool NetServerHost::FindSender(uint32 link, NetRpcSender& sender) noexcept {
+    for (const Entry& entry : players_) {
+        if (entry.link != link) {
+            continue;
+        }
+
+        sender = {.player = entry.player.Handle(), .connection = entry.connectionId};
+        const NetSessionPlayer* player =
+            entry.left ? nullptr : session_.FindPlayer(entry.connectionId);
+        return player != nullptr && player->Connection().State() == NetConnectionState::Open;
+    }
+
+    return false;
+}
+
+bool NetServerHost::CanRun(ObjectHandle object) noexcept {
+    if (world_->IsDestroyRequested(object)) {
+        return false;
+    }
+
+    const auto owner = world_->With<Component>(
+        object, [](Component& component) noexcept { return component.GetOwner(); });
+    return !owner || !world_->IsDestroyRequested(owner.Value());
+}
+
+void NetServerHost::OnViolation(uint32 link, StringView rpc, StringView what) noexcept {
+    NetSessionPlayer* player = PlayerOfLink(link);
+    if (player == nullptr) {
+        return;
+    }
+
+    // 한도 아래로 계속 어기는 접속자가 로그를 채우지 못하게 한다. 연결의 이력과 통계는 모두 센다.
+    const uint64 now = session_.Endpoint().NowNs();
+    for (Entry& entry : players_) {
+        if (entry.link != link) {
+            continue;
+        }
+
+        if (entry.violationNs != 0 && now - entry.violationNs < ViolationReportNs) {
+            ++entry.violations;
+            break;
+        }
+
+        Log::Warning(LogNetGame,
+                     "Player {Player} {What}{Separator}{Rpc}. {Count} violations were not reported "
+                     "since the last one",
+                     player->Id(), what, rpc.IsEmpty() ? "" : ": ", rpc, entry.violations);
+        entry.violationNs = now;
+        entry.violations = 0;
+        break;
+    }
+
+    player->Connection().ReportClientViolation(static_cast<uint32>(NetFrameKind::Rpc));
+}
+
+void NetServerHost::OnFlood(uint32 link, StringView rpc) noexcept {
+    if (NetSessionPlayer* player = PlayerOfLink(link)) {
+        Log::Warning(LogNetGame,
+                     "Player {Player} keeps calling far more RPCs than allowed and is removed; the "
+                     "last one was {Rpc}",
+                     player->Id(),
+                     rpc.IsEmpty() ? StringView("empty or of an object it may not call") : rpc);
+        player->Connection().Close(NetCloseReason::RpcFlood);
+    }
+}
+
+void NetServerHost::OnValidationFailed(uint32 link, StringView rpc) noexcept {
+    if (NetSessionPlayer* player = PlayerOfLink(link)) {
+        Log::Warning(LogNetGame,
+                     "Player {Player} is removed: the validation function of {Rpc} refused what it "
+                     "sent",
+                     player->Id(), rpc);
+        player->Connection().Close(NetCloseReason::RpcValidationFailed);
+    }
 }
 
 void NetServerHost::RecordTickStats() noexcept {
@@ -413,6 +598,7 @@ void NetServerHost::Send() noexcept {
     }
 
     if (replication_) {
+        commands_.SendReplies();
         Replicate();
     }
 
@@ -422,13 +608,29 @@ void NetServerHost::Send() noexcept {
 }
 
 void NetServerHost::Replicate() noexcept {
+    const NetReplicationSettings settings = shared_.Replication();
+    replication_->Replication().Interest().SetSettings(settings.interest);
+    replication_->Replication().SetSendSettings(settings.send);
     replication_->Prepare();
     for (const Entry& entry : players_) {
         SyncPlayer(entry);
     }
 
-    const NetReplicationSettings settings = shared_.Replication();
-    replication_->Capture(tick_.ToWire());
+    replication_->Replication().RpcLog().BeginPass(settings.logRpc, session_.Endpoint().NowNs());
+    rpcs_->SetSettings(settings.rpc);
+    NetRpcOutbox& sent = replication_->Replication().Rpcs();
+    sent.Configure(settings.rpc, &session_.Endpoint().Stats().Host());
+    replication_->Capture(tick_.ToWire(),
+                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1), .tickMs = tickMs_});
+    for (const Entry& entry : players_) {
+        if (entry.link != 0) {
+            NetSessionPlayer* player =
+                entry.left ? nullptr : session_.FindPlayer(entry.connectionId);
+            sent.SetSilent(entry.link, player == nullptr || player->Connection().IsUnstable());
+        }
+    }
+
+    sent.BeginPass(session_.Endpoint().NowNs());
     replication_->VerifyDirty(settings.verifyDirty);
     replication_->Replication().SetTrafficDetail(settings.fieldStats);
     replication_->Replication().AdvanceTraffic(session_.Endpoint().NowNs());
@@ -438,12 +640,19 @@ void NetServerHost::Replicate() noexcept {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
         if (player != nullptr) {
+            PublishScope(entry, player->Connection());
             NetConnectionSender sender(player->Connection());
             replication_->SendMessages(entry.link, sender);
             if (const NetLevelMismatch* mismatch = levels.MismatchOf(entry.link)) {
                 WriteRoster(mismatch->key);
                 // 다른 내용의 레벨로는 이어 갈 수 없다. 까닭은 등록한 쪽이 남겼다.
                 player->Connection().Close(NetCloseReason::ContentMismatch);
+            } else if (const NetRpcOutboxFailure failure = sent.FailureOf(entry.link);
+                       failure != NetRpcOutboxFailure::None) {
+                // 닿는다고 약속한 RPC를 잃었다. 까닭은 그것이 난 자리에서 남겼다.
+                player->Connection().Close(failure == NetRpcOutboxFailure::Overflow
+                                               ? NetCloseReason::ReliableOverflow
+                                               : NetCloseReason::InternalError);
             } else {
                 entry.start.Advance(*replication_, entry.link, session_.Endpoint().NowNs());
             }
@@ -493,6 +702,34 @@ ObjectHandle NetServerHost::ControllerOf(uint32 connectionId) const noexcept {
     return {};
 }
 
+NetSessionPlayer* NetServerHost::PlayerOf(ObjectHandle controller) noexcept {
+    for (const Entry& entry : players_) {
+        if (!entry.left && ControllerOf(entry) == controller) {
+            NetSessionPlayer* player = session_.FindPlayer(entry.connectionId);
+            return player != nullptr && player->Connection().State() == NetConnectionState::Open
+                       ? player
+                       : nullptr;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> NetServerHost::SetFilterData(uint32 connectionId, uint32 data) noexcept {
+    NetSessionPlayer* player = listening_ ? session_.FindPlayer(connectionId) : nullptr;
+    if (player == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    player->SetFilterData(data);
+    // 아직 World에 들지 않았으면 들 때 넘긴다.
+    if (const uint32 link = ReplicationLinkOf(connectionId); link != 0) {
+        replication_->Replication().SetFilterData(link, data);
+    }
+
+    return Result<void>::Success();
+}
+
 void NetServerHost::SyncPlayer(const Entry& entry) noexcept {
     if (entry.link == 0) {
         return;
@@ -502,6 +739,7 @@ void NetServerHost::SyncPlayer(const Entry& entry) noexcept {
     auto pawn = world_->With<PlayerController>(
         owner, [](PlayerController& value) noexcept { return value.PawnHandle(); });
     replication_->SyncPlayer(entry.link, owner, pawn ? pawn.Value() : ObjectHandle{});
+    views_->Sync(entry.link, owner, entry.connectionId);
 }
 
 Result<void> NetServerHost::ListConnectionIds(Array<uint32>& ids) const noexcept {
@@ -545,8 +783,65 @@ uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
 }
 
 bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept {
+    for (Entry& entry : players_) {
+        if (entry.connectionId == player.Id() && entry.link != 0) {
+            const bool hasMore = replication_->WriteState(entry.link, packet);
+            PublishSending(entry, player.Connection().Stats());
+            return hasMore;
+        }
+    }
+
+    // 앞 World의 것이 남지 않게 한다.
+    for (const NetStat* stat :
+         {&StatInterestScopeSize, &StatInterestLeavePending, &StatPriorityUnsentPasses,
+          &StatPriorityPending, &StatPriorityStarved, &StatPriorityMaxWait}) {
+        player.Connection().Stats().Set(*stat, 0);
+    }
+
+    return false;
+}
+
+void NetServerHost::PublishScope(Entry& entry, NetConnection& connection) noexcept {
+    const NetLinkCounts counts = replication_->Replication().LinkCounts(entry.link);
+    NetStatBlock& stats = connection.Stats();
+    stats.Set(StatInterestScopeSize, counts.scope);
+    stats.Set(StatInterestLeavePending, counts.leaving);
+    stats.Set(StatPriorityUnsentPasses, counts.unsentPasses);
+    stats.Add(StatInterestEntered, counts.entered - entry.counted.entered);
+    stats.Add(StatInterestLeft, counts.left - entry.counted.left);
+    entry.counted.entered = counts.entered;
+    entry.counted.left = counts.left;
+
+    const uint64 nowNs = session_.Endpoint().NowNs();
+    if (nowNs - entry.scopeNoteNs < ScopeNoteIntervalNs) {
+        return;
+    }
+
+    const uint64 entered = counts.entered - entry.notedEntered;
+    const uint64 left = counts.left - entry.notedLeft;
+    if (entered + left > ScopeNoteChanges) {
+        connection.NoteScopeChange(static_cast<uint32>(entered), static_cast<uint32>(left));
+    }
+
+    entry.scopeNoteNs = nowNs;
+    entry.notedEntered = counts.entered;
+    entry.notedLeft = counts.left;
+}
+
+void NetServerHost::PublishSending(Entry& entry, NetStatBlock& stats) noexcept {
+    const NetLinkCounts counts = replication_->Replication().LinkCounts(entry.link);
+    stats.Set(StatPriorityPending, counts.pending);
+    stats.Set(StatPriorityStarved, counts.starved);
+    stats.Set(StatPriorityMaxWait, counts.longestWait);
+    stats.Add(StatPriorityDeferred, counts.deferred - entry.counted.deferred);
+    stats.Add(StatLodSkipped, counts.skipped - entry.counted.skipped);
+    entry.counted.deferred = counts.deferred;
+    entry.counted.skipped = counts.skipped;
+}
+
+bool NetServerHost::WantsWholePacket(NetSessionPlayer& player) noexcept {
     const uint32 link = ReplicationLinkOf(player.Id());
-    return link != 0 && replication_->WriteState(link, packet);
+    return link != 0 && replication_->Replication().WantsWholePacket(link);
 }
 
 NetFrameOutcome NetServerHost::OnMessage(NetSessionPlayer& player,
@@ -557,6 +852,13 @@ NetFrameOutcome NetServerHost::OnMessage(NetSessionPlayer& player,
         return sender != 0 ? replication_->Replication().Levels().ReadReport(
                                  sender, message, &session_.Endpoint().Stats().Host())
                            : NetFrameOutcome::Accepted;
+    }
+
+    if (!message.IsEmpty() && message[0] == NetRpcMessageKind) {
+        const uint32 sender = ReplicationLinkOf(player.Id());
+        return sender != 0 && rpcs_
+                   ? rpcs_->ReadMessage(sender, message, session_.Endpoint().NowNs(), tick_.value)
+                   : NetFrameOutcome::Accepted;
     }
 
     NetStateRequest request;
@@ -690,6 +992,18 @@ Result<void> NetServerHost::LoginPlayer(NetSessionPlayer& player) noexcept {
     }
 
     players_.Last().link = link.Value();
+    replication_->Replication().SetLogNumber(link.Value(), player.Id());
+    replication_->Replication().SetFilterData(link.Value(), player.FilterData());
+    if (auto added = views_->TryAddConnection(link.Value()); !added) {
+        RemoveEntry(handle);
+        return added;
+    }
+
+    if (auto added = rpcs_->AddConnection(link.Value(), session_.Endpoint().NowNs()); !added) {
+        RemoveEntry(handle);
+        return added;
+    }
+
     auto ready = game_->WithPlayer<NetPlayer>(handle, [&](NetPlayer& value) noexcept {
         value.connectionId_ = player.Id();
         return value.SetJoinInfo(info.Value());
@@ -719,6 +1033,8 @@ void NetServerHost::RemoveEntry(ObjectHandle player) noexcept {
     for (usize index = 0; index < players_.Size(); ++index) {
         if (players_[index].player.Handle() == player) {
             if (players_[index].link != 0) {
+                rpcs_->RemoveConnection(players_[index].link);
+                views_->RemoveConnection(players_[index].link);
                 replication_->RemoveConnection(players_[index].link);
             }
 
@@ -729,11 +1045,29 @@ void NetServerHost::RemoveEntry(ObjectHandle player) noexcept {
     }
 }
 
+void NetServerHost::ReportUnconfirmed(const Entry& entry, NetCloseReason reason) const noexcept {
+    if (entry.link == 0 || !replication_ || !IsAbnormalClose(reason)) {
+        return;
+    }
+
+    const NetRpcOutbox& sent = replication_->Replication().Rpcs();
+    StringBuilder<> names(NetAllocator());
+    (void)sent.DescribePending(entry.link, names);
+    if (!names.View().IsEmpty()) {
+        Log::Info(LogNetGame,
+                  "Connection {Id} ended ({Reason}) before it confirmed these reliable RPCs, "
+                  "{Bytes} bytes: {Rpcs}",
+                  entry.connectionId, NetCloseReasonName(reason), sent.PendingBytes(entry.link),
+                  names.View());
+    }
+}
+
 void NetServerHost::OnPlayerLeft(NetSessionPlayer& player) noexcept {
     // Send 중에도 온다. 그때는 게임 객체를 파괴할 수 없으므로 표시만 한다.
     for (Entry& entry : players_) {
         if (entry.connectionId == player.Id()) {
             entry.left = true;
+            ReportUnconfirmed(entry, player.Connection().CloseReason());
             auto marked = rocks::detail::WithEngineObject<NetPlayer>(
                 shared_.engine->Objects(), entry.player.Handle(),
                 [](NetPlayer& value) noexcept { value.connectionId_ = 0; });

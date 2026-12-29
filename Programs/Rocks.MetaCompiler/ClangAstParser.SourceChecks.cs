@@ -199,6 +199,21 @@ internal sealed partial class ClangAstParser
             }
         }
 
+        if (Annotation(node, "rocks.rpc.sender") is not null && (kind != "CXXMethodDecl" || !directReflectedMember) &&
+            !(kind == "CXXMethodDecl" && InheritedAnnotation(node, "rocks.rpc.sender")))
+        {
+            throw new MetadataException("ROCKS_RPC_SENDER must be written directly in the body of a reflected CLASS", "RMC3514",
+                "Write ROCKS_RPC_SENDER(SendName, Class::Name) in the ROCKS_CLASS body after the ROCKS_FUNCTION(Rpc = …) declaration.");
+        }
+
+        // 리플렉션 함수가 아닌 함수의 매개변수다. 리플렉션 함수의 것은 ParseFunctions가 읽는다.
+        if (Annotation(node, "rocks.function") is null &&
+            Children(node).Any(child => Annotation(child, "rocks.parameter") is not null))
+        {
+            throw new MetadataException("ROCKS_PARAMETER must annotate a parameter of a ROCKS_FUNCTION", "RMC3513",
+                "Its specifiers tell how an RPC argument is sent; put it before a parameter of a ROCKS_FUNCTION(Rpc = …) function.");
+        }
+
         if (Annotation(node, "rocks.field.native") is not null && (kind != "FieldDecl" || !reflectedOwner))
         {
             throw new MetadataException("ROCKS_NATIVE must annotate a nonstatic data field owned by a reflected CLASS or STRUCT");

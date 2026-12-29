@@ -272,6 +272,9 @@ public:
     // 자신·순환·World 장부 밖 객체(이 객체나 parent)는 InvalidArgument, SceneComponent가 아니면
     // TypeMismatch, 다른 World·파괴된 대상은 StaleHandle, 자식 목록 할당 실패는 OutOfMemory이며
     // 실패하면 기존 계층을 유지한다.
+    //
+    // 복제하는 Actor의 루트를 다른 복제하는 Actor에 붙이면 거리로 거를 때 둘을 함께 본다. 어느
+    // 한쪽만 받는 연결이 없다(ActorReplication, Actor::SetOwner).
     Result<void> AttachTo(ObjectHandle parent) noexcept;
 
     // 부모에서 뗀다. 부모가 없으면 성공이다. World 장부 밖 객체는 InvalidArgument다.

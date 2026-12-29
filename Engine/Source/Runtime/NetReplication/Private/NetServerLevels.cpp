@@ -115,6 +115,10 @@ Result<NetServerLevelId> NetServerLevels::TryAdd(const NetServerLevelDesc& desc)
                 if (auto grown = peer->serialOf.TryResize(number); !grown) {
                     return Added::Failure(grown.Error());
                 }
+
+                if (auto grown = peer->awaited.TryResize(number); !grown) {
+                    return Added::Failure(grown.Error());
+                }
             }
         }
 
@@ -231,8 +235,19 @@ bool NetServerLevels::Publish(NetServerLevelId id) noexcept {
 
     level->published = true;
     ++publishedCount_;
+    ++owner_->cellVersion_;
     for (const UniquePtr<Peer>& peer : peers_) {
-        const uint32* serial = peer ? peer->byKey.Find(level->key) : nullptr;
+        if (!peer) {
+            continue;
+        }
+
+        // 이쪽이 먼저 올렸다고 가까이 있던 것이 사라지면 안 된다.
+        if (!Holds(*peer, level->key)) {
+            peer->awaited[id.number - 1] = true;
+            level->isAwaited = true;
+        }
+
+        const uint32* serial = peer->byKey.Find(level->key);
         if (serial == nullptr) {
             continue;
         }
@@ -263,9 +278,19 @@ void NetServerLevels::Remove(NetServerLevelId id) noexcept {
     byKey_.Erase(level->key);
     publishedCount_ -= level->published ? 1 : 0;
     level->removed = true;
+    ++owner_->cellVersion_;
     for (uint32 connection = 1; connection <= peers_.Size(); ++connection) {
         Peer* peer = PeerOf(connection);
-        Entry* entry = peer != nullptr ? OpenEntry(*peer, id.number) : nullptr;
+        if (peer == nullptr) {
+            continue;
+        }
+
+        if (level->published) {
+            peer->awaited[id.number - 1] = false;
+            NoteCells(connection);
+        }
+
+        Entry* entry = OpenEntry(*peer, id.number);
         if (entry != nullptr && !entry->told) {
             Unopen(*peer, *entry);
         } else if (entry != nullptr) {
@@ -540,6 +565,10 @@ Result<void> NetServerLevels::TryAddPeer(uint32 connection) noexcept {
         return sized;
     }
 
+    if (auto sized = made.Value()->awaited.TryResize(levels_.Size()); !sized) {
+        return sized;
+    }
+
     if (connection > peers_.Size()) {
         if (auto grown = peers_.TryResize(connection); !grown) {
             return grown;
@@ -571,6 +600,63 @@ void NetServerLevels::RemovePeer(uint32 connection) noexcept {
 bool NetServerLevels::IsSettled(uint32 connection) const noexcept {
     const Peer* peer = PeerOf(connection);
     return peer == nullptr || (!peer->dirty && peer->sent.IsEmpty());
+}
+
+bool NetServerLevels::Holds(Peer& peer, const Guid& key) noexcept {
+    const uint32* serial = peer.byKey.Find(key);
+    return serial != nullptr && FindEntry(peer, *serial)->link != NetLevelLink::Closing;
+}
+
+uint32 NetServerLevels::PublishedNumber(const Guid& key) const noexcept {
+    const uint32* number = byKey_.Find(key);
+    return number != nullptr && levels_[*number - 1]->published ? *number : 0;
+}
+
+bool NetServerLevels::HasCells(uint32 connection, Span<const NetServerLevelId> levels,
+                               bool isKept) const noexcept {
+    Peer& peer = *PeerOf(connection);
+    for (const NetServerLevelId id : levels) {
+        const Level* level = LevelOf(id);
+        if (level != nullptr && level->published && !(isKept && peer.awaited[id.number - 1]) &&
+            !Holds(peer, level->key)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void NetServerLevels::AdvanceWaits(uint64 nowMs) noexcept {
+    for (uint32 number = 1; number <= levels_.Size(); ++number) {
+        Level* level = levels_[number - 1].Get();
+        if (level == nullptr || !level->isAwaited) {
+            continue;
+        }
+
+        if (!level->hasWaitStart) {
+            level->hasWaitStart = true;
+            level->waitStartMs = nowMs;
+        }
+
+        if (nowMs - level->waitStartMs < owner_->interest_.CellWaitMs()) {
+            continue;
+        }
+
+        level->isAwaited = false;
+        for (uint32 connection = 1; connection <= peers_.Size(); ++connection) {
+            Peer* peer = PeerOf(connection);
+            if (peer != nullptr && peer->awaited[number - 1]) {
+                peer->awaited[number - 1] = false;
+                NoteCells(connection);
+            }
+        }
+    }
+}
+
+void NetServerLevels::NoteCells(uint32 connection) noexcept {
+    if (owner_->interest_.HasCellObjects()) {
+        owner_->interest_.ForceFull(connection);
+    }
 }
 
 bool NetServerLevels::IsPersistent(uint32 level) const noexcept {

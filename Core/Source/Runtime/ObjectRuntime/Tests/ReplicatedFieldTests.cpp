@@ -168,9 +168,15 @@ TEST(ReplicatedField_OpsCarryStorageContainersAndHandlers) {
         const RuntimeReplicatedHandler* shield = opsOf("shield").onReplicated;
         REQUIRE(health != nullptr && ammo != nullptr && title != nullptr && shield != nullptr);
         CHECK(health->previousOps == nullptr);
-        CHECK(ammo->previousOps == &detail::ValueOpsOf<uint16>());
-        CHECK(title->previousOps == &detail::ValueOpsOf<String>());
-        CHECK(shield->previousOps == &detail::ValueOpsOf<int32>());
+        // 함수표는 모듈마다 따로 생겨 주소로는 가릴 수 없다(EngineModular). 크기와 복사로 본다.
+        const auto describes = [](const RuntimeValueOps* ops, usize size,
+                                  usize alignment) noexcept {
+            return ops != nullptr && ops->size == size && ops->alignment == alignment &&
+                   ops->construct != nullptr && ops->copy != nullptr && ops->destroy != nullptr;
+        };
+        REQUIRE(describes(ammo->previousOps, sizeof(uint16), alignof(uint16)));
+        REQUIRE(describes(title->previousOps, sizeof(String), alignof(String)));
+        REQUIRE(describes(shield->previousOps, sizeof(int32), alignof(int32)));
         health->call(model, nullptr);
         CHECK(model.healthCalls == 1);
         const uint16 oldAmmo = 7;
@@ -178,7 +184,14 @@ TEST(ReplicatedField_OpsCarryStorageContainersAndHandlers) {
         CHECK(model.previousAmmo == 7);
         String oldTitle(allocator);
         REQUIRE(oldTitle.TryAssign("Captain"));
-        title->call(model, &oldTitle);
+        // 받는 쪽처럼 함수표로 만든 사본을 넘긴다.
+        alignas(String) uint8 copied[sizeof(String)];
+        title->previousOps->construct(copied, allocator);
+        const bool copies =
+            static_cast<bool>(title->previousOps->copy(copied, &oldTitle, allocator));
+        CHECK(copies);
+        title->call(model, copied);
+        title->previousOps->destroy(copied);
         CHECK(model.previousTitleBytes == 7);
         const int32 oldShield = 50;
         shield->call(model, &oldShield);

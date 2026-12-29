@@ -10,6 +10,7 @@
 #include <Object/ObjectRefs.h>
 #include <Object/FieldNotifications.h>
 #include <Object/NetDirtySink.h>
+#include <Object/NetRpcSink.h>
 #include <Object/ObjectDiagnostics.h>
 #include <Object/ObjectIdentity.h>
 #include <Object/ObjectOrigin.h>
@@ -1002,6 +1003,28 @@ public:
     Result<void> MarkNetDirty(const ObjectAccessContext& access, ObjectHandle object,
                               Guid field) noexcept;
 
+    // --- RPC(Docs/Design/GameNetworking 8.11절) ---
+
+    // 보내는 함수의 호출을 받을 sink를 건다(nullptr이면 뗀다). sink는 걸린 동안 살아야 한다. 오류:
+    // 접근, 다른 sink가 이미 걸려 있으면 Busy, 다른 Registry에 걸린 sink면 InvalidArgument. 같은
+    // sink를 다시 걸면 성공이다.
+    Result<void> SetNetRpcSink(const ObjectAccessContext& access, NetRpcSink* sink) noexcept;
+
+    // 이 Registry를 가진 World의 역할과 주소를 적는다. sink가 없을 때의 갈래와 RpcContext가 쓴다.
+    // 적지 않으면 Standalone이고 주소는 null이다. 오류: 접근.
+    Result<void> SetRpcWorld(const ObjectAccessContext& access, RpcWorldKind kind,
+                             void* world) noexcept;
+
+    // SetRpcWorld가 적은 주소다. 소유 스레드에서만 부른다.
+    void* RpcWorld() const noexcept {
+        return rpcWorld_;
+    }
+
+    // sink가 없어 버린 RPC 호출의 수다. 소유 스레드에서만 부른다.
+    uint64 DroppedRpcs() const noexcept {
+        return droppedRpcs_;
+    }
+
     // 편집 진입점(EditObjects·InteractiveEdit — CN-D27)이 들어갈 수 있는지다: 접근(WrongThread·
     // WrongContext), 종료 뒤 ShuttingDown, 처리 표시·묶음 게시 구간 안 Busy, 진행 중인 Interactive
     // 편집이 있으면 Busy(allowInteractive면 그 검사를 뺀다 — Interactive 편집 자신의 갱신).
@@ -1203,6 +1226,7 @@ private:
     friend class NotifyGroup;
     friend class NotifySuppression;
     friend class ObjectSlotHold;
+    friend class detail::RpcSend;
 
     struct Slot;
     struct SlotCold;
@@ -1452,6 +1476,12 @@ private:
     void BindNetContainers(const Slot& slot) noexcept;
     void SetNetWatched(Slot& slot, bool on) noexcept;
     void NetReclaimed(ReclaimWork& work) noexcept;
+    // 보내는 함수 하나의 갈래다(ObjectRegistryNetRpc.cpp). 받는 쪽이 없어 버리면 세고 알린다.
+    // name은 진단에 쓴다.
+    RpcRoute RouteRpc(ObjectHandle object, uint32 rpc, RpcTarget target, Guid function,
+                      StringView name) noexcept;
+    void ReportDroppedRpc(Guid function, StringView name) noexcept;
+    void DetachNetRpcSink() noexcept;
     // 쓰기 경로의 통지(CN1b — CN-D10). NotifyWatched는 객체에 통지 상태가 있는지(구독자 있음 — 소유
     // 스레드, 접근 검사를 마친 쓰기 경로만)다. NotifyMember는 Registry 참조·컨테이너 API가 성공한
     // 뒤 받은 멤버 주소를 담은 Notify 필드를 알리고 복제 필드면 표시를 세운다(owner가 살아 있지
@@ -1960,6 +1990,20 @@ private:
     // 복제 변경을 받는 sink(소유 스레드만)와 켠 객체 수(Stats가 읽으므로 잠금 안에서 바꾼다)다.
     NetDirtySink* netDirtySink_ = nullptr;
     uint32 netWatched_ = 0;
+    // 보내는 함수의 호출을 받는 sink와, sink가 없을 때 쓰는 World의 역할이다(소유 스레드만).
+    NetRpcSink* netRpcSink_ = nullptr;
+    void* rpcWorld_ = nullptr;
+    uint64 droppedRpcs_ = 0;
+    // 알린 지 얼마 안 된 RPC다. 이름은 생성 코드의 글자라 모듈과 함께 내려갈 수 있으므로 ID로
+    // 가른다.
+    struct RpcDropReport {
+        Guid function;
+        uint64 reportedNs = 0;
+    };
+
+    static constexpr usize MaxRpcDropReports = 16;
+    RpcDropReport rpcDropReports_[MaxRpcDropReports];
+    RpcWorldKind rpcWorldKind_ = RpcWorldKind::Standalone;
     // 살아 있는 슬롯 묶음(ObjectSlotHold) 수다. 소멸 때 0이 아니면 Fatal이다(소유 스레드에서만
     // 바꾼다).
     uint32 liveHolds_ = 0;

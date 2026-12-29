@@ -60,9 +60,9 @@ NW6d의 구현 규칙이다. 6.17절에 이어지고, 7.11절(수신 쪽 적용)
 - 시작에 실패했거나 끝나는 중이면 버리고 센다.
 - 대기열은 루트마다 하나다. 맨 앞 RPC의 대상이 기다리면 뒤의 것도 기다린다. 같은 루트의 신뢰 RPC 순서를 지킨다. 그래서 대기열이 비지 않은 객체에 온 RPC는 대상이 준비됐어도 뒤에 붙는다.
 - 준비되지 않은 Actor(`IsReadyToStart`)와, World의 BeginPlay를 기다리는 객체는 계속 기다린다. 5 s가 넘으면 경고한다(6.25절).
-- 대기열은 그 frame의 시작 처리가 모두 끝난 뒤에 객체가 실린 순서로 돈다. 시작 처리의 알림 안에서 돌리지 않는다. 같은 묶음의 다른 객체가 아직 시작 전이다. World의 단계 하나를 NW7에서 더한다.
-- 객체가 파괴되면 남은 RPC는 버리고 `net.rpc.dropped.not_started`로 센다. 떼어 내기는 대기열이 빌 때까지 기다린다.
-- 대기열의 상한과 넘칠 때의 동작은 NW7에서 8.5절의 한도와 함께 정한다.
+- 대기열은 그 frame의 시작 처리가 모두 끝난 뒤에 객체가 실린 순서로 돈다. 시작 처리의 알림 안에서 돌리지 않는다. 같은 묶음의 다른 객체가 아직 시작 전이다. World의 자리는 `NetStarted`다(8.15절).
+- 객체의 파괴를 받으면 남은 RPC를 같은 프레임의 `NetStarted`에서 돌린 뒤에 없앤다. 그때도 시작하지 않았으면 남은 것을 버리고 `not_started`로 센다(8.15절). 떼어 내기는 대기열이 빌 때까지 기다린다.
+- 비신뢰 RPC는 `NetStarted`에서도 돌 수 없으면 버린다. 대기열의 상한과 넘칠 때의 동작은 8.15절이다.
 
 **끝내지 못한 떼어 내기를 놓는 법.** 묶음을 끊는 때와 `Clear`가 함께 쓴다. 다 쓰지 못한 채 놓더라도 값이 조용히 바뀐 채로 남기지 않고, 끝내지 않은 객체를 World에 남기지 않는다. 놓을 객체가 여럿이면 걸음마다 모든 객체를 지난 뒤 다음 걸음으로 간다. 한 객체의 통지가 돌 때 다른 객체도 끝나 있어야 한다.
 
@@ -213,6 +213,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 | 함수 | UE | 알림 |
 | --- | --- | --- |
 | `Actor::SetReplicated(bool)` | `SetReplicates` | `ReplicationChanged` |
+| `Actor::SetReplicationFilter(filter, name)`·`SetReplicationFilterData(data)`(NW8e, 7.25절) | `bAlwaysRelevant` 등을 직접 바꿈 | `ReplicationChanged`. 같은 값이면 `ReplicationFilterRepeated` |
 | `Actor::StopReplication(keepOnClients)` | `TearOff` | `ReplicationStopped` |
 | `Actor::AddReplicatedSubobject(object)` | `AddReplicatedSubObject` | `SubobjectAdded` |
 | `Actor::RemoveReplicatedSubobject(object)` | `RemoveReplicatedSubObject` | `SubobjectRemoved` |
@@ -224,21 +225,21 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 - 게임이 빼지 않고 버린 객체는 다음에 더할 때 목록에서 빠지고, 그때도 `SubobjectRemoved`를 알린다.
 - 끝냈거나 포기한 Actor의 설정을 편집 화면에서 켜도 복제하지 않는다. 다시 켜는 것은 `SetReplicated(true)`뿐이다. 까닭은 `net.object`가 보여 준다(NW6d6).
 - 받은 Actor(6.22절)에 부르면 `InvalidArgument`이고 Actor마다 한 번 경고한다. 서버가 옮기는 레벨에 배치된 Actor도 같다(6.50절).
-- `cullDistance`·`priority`·`minInterval`은 NW8부터 쓴다. 그 전에는 `Spatial`과 `Custom`도 모든 연결에 간다. `Custom`은 World마다 한 번 경고한다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
+- `cullDistance`는 `Spatial`이 쓴다(7.14절). `priority`·`minInterval`·`distanceInterval`은 7.18·7.19절이 쓴다. `Custom`은 `filterName`의 필터가 정하고 `filterData`를 그 필터에 준다(7.25절). 그 이름의 필터가 없으면 소유 연결에만 가고 이름마다 한 번 오류를 남긴다. 모두에게 보내면 감추려던 것이 샌다. Pawn·PlayerController 같은 프레임워크 클래스의 기본값은 NW6f에서 정한다.
 
-**타입 표.** World를 열 때 등록된 클래스를 TypeId 순으로 훑어 만들 수 있고 복제 필드가 있는 것의 schema를 모은다. component는 `Component` 자신의 복제 필드(`enabled`)보다 많이 가진 것만 넣는다. 모든 component가 `enabled`를 물려받으므로 그것까지 세면 모든 component가 복제 부분이 된다. 양쪽이 같은 순서로 만들므로 번호가 같다. 목록이 다른 상대는 NW6f의 해시가 거절한다. schema를 만들 수 없는 타입은 까닭을 한 번 남기고 뺀다. 메모리가 없어 만들지 못한 것은 표 전체의 실패다. 그 타입만 빼면 양쪽의 번호가 어긋난다. 그 타입의 객체는 등록을 포기한다. World를 닫을 때 비운다. 쥐고 있으면 모듈을 내릴 수 없다. 연 뒤에 등록된 타입은 표에 없다. 만드는 시간은 World를 열 때 한 번이고 로그로 남긴다. SandboxServer(Debug, 클래스 39개, 다른 빌드로 CPU가 100%인 기계)에서 다섯 번 잰 값은 0.71·0.71·0.73·1.38·7.66 ms다.
+**타입 표.** World를 열 때 등록된 클래스를 TypeId 순으로 훑어 만들 수 있고 복제 필드가 있는 것의 schema를 모은다. component는 `Component` 자신의 복제 필드(`enabled`)보다 많이 가진 것만 넣는다. 모든 component가 `enabled`를 물려받으므로 그것까지 세면 모든 component가 복제 부분이 된다. 양쪽이 같은 순서로 만들므로 번호가 같다. 목록이 다른 상대는 NW6f의 해시가 거절한다. schema를 만들 수 없는 타입(복제할 수 없는 필드나 RPC의 인자)이 하나라도 있으면 표 전체의 실패이고 복제를 열지 않는다. 까닭은 타입마다 로그에 남기고, 고칠 것이 한 번에 보이게 끝까지 살핀다. 빼고 열면 두 쪽이 똑같이 빼므로 접속은 되고, 그 클래스의 복제만 조용히 사라진다. 메모리가 없어 만들지 못한 것도 표 전체의 실패다. 표에 없는 타입의 객체는 등록을 포기한다. World를 닫을 때 비운다. 쥐고 있으면 모듈을 내릴 수 없다. 연 뒤에 등록된 타입은 표에 없다. 만드는 시간은 World를 열 때 한 번이고 로그로 남긴다. SandboxServer(Debug, 클래스 39개, 다른 빌드로 CPU가 100%인 기계)에서 다섯 번 잰 값은 0.71·0.71·0.73·1.38·7.66 ms다.
 
 **등록.** `Starting`에서 `replication.enabled`인 Actor를 등록한다. 이미 등록됐으면 그대로 둔다. 레벨에 배치된 Actor는 편입이 끝날 때 레벨과 함께 등록된다(6.55절). 시작 전에 `replication.enabled`를 바꾸면 그때의 값을 본다. 시작한 뒤에 켜고 끄는 것은 `Actor::SetReplicated`이고, 켜면 등록, 끄면 `Unregister`다. 한 tick 안에서 켜고 끄기를 되풀이해도 마지막 값대로 된다.
 
 알림을 받는 규칙은 넷이다. 관찰자가 여럿이고 알림이 겹칠 수 있어, 알림의 순서를 믿지 않고 지금 상태를 다시 묻는다.
 
-- `ReplicationChanged`는 언제나 `WantsActorReplication`을 다시 묻는다. 참이면 등록하고 거짓이면 푼다. 이미 등록한 것이면 거르기만 바꾼다(`NetServerReplication::SetFilter`). 다시 등록하면 클라이언트의 객체가 새로 생긴다.
+- `ReplicationChanged`는 언제나 `WantsActorReplication`을 다시 묻는다. 참이면 등록하고 거짓이면 푼다. 이미 등록한 것이면 필터의 설정과 반경만 바꾼다(`NetServerReplication::SetAudience`, 7.14·7.26절). 다시 등록하면 클라이언트의 객체가 새로 생긴다.
 - 등록하지 않은 Actor의 `SubobjectAdded`·`SubobjectRemoved`·`ReplicationStopped`는 버린다. 등록할 때 목록을 읽는다.
 - 이미 더한 객체의 `SubobjectAdded`는 건너뛴다.
 - World를 `GameInstance`를 거치지 않고 직접 파괴하면 `OnWorldEnding`이 오지 않는다. 그때는 복제가 살아 있는 채로 모든 Actor의 `Ending`을 받아 푼다.
 - `ReplicationStopped`는 `keepOnClients`면 떼어 내고, 아니면 `Unregister`다.
 
-`OwnerOnly`만 소유 연결에 가고 나머지는 모든 연결에 간다(NW8 전). `keepWhenOutOfScope`는 `OwnerOnly`의 소유자가 바뀔 때 이미 쓴다. 배치된 Actor는 편입 때 등록하므로 `OnAwake`가 등록 뒤에 바꾼 설정과 목록을 `Starting`에서 다시 맞춘다.
+누가 받는지는 7.13절이 정한다. `keepWhenOutOfScope`는 `OwnerOnly`의 소유자가 바뀔 때 이미 쓴다. 배치된 Actor는 편입 때 등록하므로 `OnAwake`가 등록 뒤에 바꾼 설정과 목록을 `Starting`에서 다시 맞춘다.
 
 - **실행 중에 prefab으로 만든 Actor**는 NW6e5(6.59절)까지 등록하지 않는다. 클라이언트가 같은 prefab으로 만들려면 생성 레코드에 prefab 에셋이 있어야 하고, 그 에셋을 기다리는 길(6.6절)이 있어야 한다. 클래스만 보내면 부분의 목록이 달라 연결이 닫힌다. 복제가 켜져 있으면 prefab마다 한 번 경고한다. 레벨에 배치된 prefab은 레벨의 것으로 등록한다(6.50절).
 - **기본 부분**의 1번은 언제나 `NetTransform`이다(6.28절). 그 뒤는 클래스 기본 객체가 가진 복제 component다. 양쪽이 같은 목록을 갖는다. 순서는 기본 객체의 순서이고, 이 Actor의 component와는 `SubobjectGuid`로 맞춘다. 이름은 실행 중에 바뀔 수 있다.

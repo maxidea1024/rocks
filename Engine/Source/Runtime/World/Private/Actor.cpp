@@ -187,6 +187,41 @@ Result<void> Actor::SetReplicateTransform(bool replicated) noexcept {
     return AssignReplication(next);
 }
 
+Result<void> Actor::SetReplicationFilter(NetFilterKind filter, Name filterName) noexcept {
+    if (world_ != nullptr) {
+        if (auto allowed = world_->CheckActorReplicationChange(Handle()); !allowed) {
+            return allowed;
+        }
+    }
+
+    ActorReplication next = replication_;
+    next.filter = filter;
+    next.filterName = filterName;
+    return AssignReplication(next);
+}
+
+Result<void> Actor::SetReplicationFilterData(uint32 filterData) noexcept {
+    if (world_ != nullptr) {
+        if (auto allowed = world_->CheckActorReplicationChange(Handle()); !allowed) {
+            return allowed;
+        }
+    }
+
+    if (replication_.filterData == filterData) {
+        // setter는 같은 값을 알리지 않는다.
+        if (world_ != nullptr) {
+            world_->NoticeAnnouncedActor(ActorNoticeKind::ReplicationFilterRepeated, Handle(),
+                                         ObjectHandle{});
+        }
+
+        return Result<void>::Success();
+    }
+
+    ActorReplication next = replication_;
+    next.filterData = filterData;
+    return AssignReplication(next);
+}
+
 Result<void> Actor::StopReplication(bool keepOnClients) noexcept {
     if (world_ == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

@@ -17,7 +17,7 @@ constexpr uint32 IndexWidthBits = 5;
 
 constexpr uint32 RawMaskFields = 8;
 constexpr uint32 GuardLengthBits = 24; // 메시지 하나(256 KiB)의 bit 수를 담는다
-constexpr uint32 GuardMarkBits = 8;
+constexpr uint32 GuardMarkBits = NetRecordGuardWriter::TailBits;
 constexpr uint64 GuardMark = 0xA5;
 
 // 필드가 9개 이상인 mask의 방식이다.

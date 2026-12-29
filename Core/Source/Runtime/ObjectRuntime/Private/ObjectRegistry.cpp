@@ -94,6 +94,8 @@ ObjectRegistry::~ObjectRegistry() {
         netDirtySink_ = nullptr;
     }
 
+    DetachNetRpcSink();
+
     // 관찰자를 떼어 낸다(남은 변화는 관찰자가 계속 갖는다).
     if (ReferenceObserver* observer = options_.referenceObserver) {
         observer->registry_ = nullptr;

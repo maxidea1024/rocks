@@ -59,6 +59,15 @@ public:
     Result<void> FindCells(uint32 grid, const StreamingVolume& volume,
                            Array<uint32>& out) const noexcept;
 
+    // 이보다 높이 뜬 자리는 그 셀 위에 선 것으로 보지 않는다(cm). 점프와 계단이 넘지 않는 높이다.
+    static constexpr double MaxHeightAboveCell = 1'000.0;
+
+    // place에 선 것의 바닥이 있을 수 있는 주 격자의 공간 셀을 out 끝에 더한다. 내용 상자의 가로
+    // 범위에 드는 것이다. 3D 격자면 상자의 바닥보다 낮거나 MaxHeightAboveCell보다 높이 뜬 자리의
+    // 것은 뺀다. 만든 것이 없으면 아무것도 더하지 않는다. place는 유한해야 한다. 오류는 할당
+    // 실패뿐이고, 그때는 더한 것을 모두 뺀다.
+    Result<void> FindCellsUnder(const Vec3d& place, Array<uint32>& out) const noexcept;
+
 private:
     struct Tile {
         int64 x = 0;

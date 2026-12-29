@@ -1,5 +1,6 @@
 #pragma once
 
+#include "NetClientCalls.h"
 #include "NetClientJob.h"
 #include "NetClientStart.h"
 #include "NetSchemaDigest.h"
@@ -10,6 +11,7 @@
 #include <NetGame/NetHostTypes.h>
 #include <NetSession/NetServerBrowser.h>
 #include <NetSession/NetSessionClient.h>
+#include <World/CheatSystem.h>
 
 namespace rocks {
 class GameInstance;
@@ -24,7 +26,9 @@ struct NetHostShared;
 
 // 클라이언트 쪽 NetHost다: 접속 한 번(Docs/Design/GameNetworking 5.11.3절). 주소와 공개키, 비밀번호
 // 키를 차례로 준비한 뒤 세션을 열고, 받아들여지면 서버의 월드를 연다. 끝나면(IsDone) 버린다.
-class NetClientHost final : private NetSessionClientHandler, private NetServerBrowserHandler {
+class NetClientHost final : private NetSessionClientHandler,
+                            private NetServerBrowserHandler,
+                            private CheatForwarder {
 public:
     explicit NetClientHost(NetHostShared& shared) noexcept;
     ~NetClientHost() noexcept;
@@ -44,6 +48,10 @@ public:
     // OnInstanceTick에서 부른다. World에 붙어 있으면 송수신은 하지 않는다.
     void Tick(GameInstance& game) noexcept;
 
+    // 서버에서 돌려 달라고 콘솔 줄을 보낸다. 보냈는지, 아니면 왜인지를 out에 쓴다. 답은 나중에
+    // 로그로 온다(PlayerController::ShowServerReply). 오류: out의 것.
+    Result<void> SendServerLine(StringView line, StringBuilderBase& out) noexcept;
+
     // 세션 World의 NetReceive·NetSend에서 부른다.
     void Receive() noexcept;
     void Send() noexcept;
@@ -57,10 +65,8 @@ public:
     // 전에 ReleaseReceiver를 부른다. 접속을 청한 뒤 복제하는 타입이 바뀌었으면 닫고 NotReady다. 그
     // 밖의 오류: GameClock::SetPolicy, NetWorldReceiver::TryOpen, NetSchemaDigest::TryBuild의 것.
     Result<UniquePtr<NetWorldReceiver>> AttachWorld(World& world) noexcept;
-    // World가 끝나기 시작한다. 그 뒤에 온 상태는 읽지 않는다.
-    void ReleaseReceiver() noexcept {
-        receiver_ = nullptr;
-    }
+    // World가 끝나기 시작한다. 그 뒤에 온 상태는 읽지 않고 RPC도 보내지 않는다.
+    void ReleaseReceiver() noexcept;
 
     // world의 단계가 이 접속을 돌리는지다. 아니면 UpdateSession이 돌린다.
     bool IsAttachedTo(const World& world) const noexcept {
@@ -73,6 +79,9 @@ public:
 
     // 수신 단계의 끝이다. 못 한 적용을 다시 하고, 이 접속으로는 이어 갈 수 없으면 닫는다.
     void SettleReceiver() noexcept;
+
+    // 시작 처리 바로 뒤다. 대상이 시작하기를 기다린 RPC를 돌린다. 게임 코드가 돈다.
+    void RunStarted() noexcept;
 
     // World가 끝났다. 붙은 World가 아니면 아무것도 하지 않는다(앞 접속의 것일 수 있다). 여는 데
     // 실패한 것이 아니면 게임이 세션을 떠난 것이다.
@@ -93,6 +102,11 @@ public:
 
     NetSessionClient* Session() noexcept {
         return session_.Get();
+    }
+
+    // 이쪽에서 부른 RPC다. World를 붙이지 않았으면 null이다.
+    const NetClientRpcs* CalledRpcs() const noexcept {
+        return calls_ ? &calls_->Rpcs() : nullptr;
     }
 
     // IsDone이 참이 된 뒤에 부른다.
@@ -116,10 +130,20 @@ private:
     void OnSchemaDiff(const NetSchemaDiff& diff) noexcept override;
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
+    void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;
+    void OnPacketFate(NetConnection& connection, const NetPacketFate& fate) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
                               Span<const uint8> message) noexcept override;
     void OnServerFound(uint32 query, const NetFoundServer& server) noexcept override;
     void OnQueryFinished(uint32 query, uint32 serverCount) noexcept override;
+
+    Result<void> ForwardCheat(StringView line, StringBuilderBase& out) noexcept override {
+        return SendServerLine(line, out);
+    }
+
+    // 붙은 World의 Authority 치트를 이쪽으로 받거나 그만 받는다.
+    void ForwardCheats(bool enabled) noexcept;
 
     // 상태를 읽은 결과를 세션에 돌려줄 답으로 바꾼다. 틀린 내용이면 접속을 닫게 적어 둔다.
     NetFrameOutcome Judge(const Result<void>& read) noexcept;
@@ -153,6 +177,12 @@ private:
     Result<void> TryOpenSessionWorld(GameInstance& game, const char*& failure) noexcept;
     void ReturnToStandalone(GameInstance& game) noexcept;
     void CloseSession(NetCloseReason reason, StringView text) noexcept;
+    // 닫히기 시작했거나 닫혔다. 두 방향의 RPC를 버리고 더 받지 않는다.
+    void EndCalls(NetCloseReason reason) noexcept;
+    // 비정상으로 끝날 때 서버가 받았다고 알리지 않은 신뢰 RPC를 남긴다.
+    void ReportUnconfirmed() const noexcept;
+    // 보낼 RPC를 고른다. 신뢰 RPC를 지킬 수 없게 됐으면 닫는다.
+    void PrepareCalls() noexcept;
 
     // 세션 없이 끝낸다.
     void Fail(ErrorCode error, StringView text) noexcept;
@@ -181,6 +211,8 @@ private:
     World* world_ = nullptr;
     // World가 끝나기 시작할 때까지다.
     NetWorldReceiver* receiver_ = nullptr;
+    // 붙은 World에서 부른 RPC다. 세션과 받는 쪽보다 먼저 없앤다.
+    UniquePtr<NetClientCalls> calls_;
     NetClientStart start_;
     NetTick tick_{1};
     // 세션이 살아 있는 동안의 마지막 수신 단계다. 닫힌 뒤에는 기다림을 세지 않는다.

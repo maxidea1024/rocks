@@ -10,9 +10,9 @@
 //   State     := header record* (End 또는 frame 끝)
 //   record    := kind(2) index body
 //   Destroy   := reason(2)
-//   Create    := generation(8) owned controlling hasOrigin(1) [origin] baseParts schema*
+//   Create    := generation(8) stream(8) owned controlling hasOrigin(1) [origin] baseParts schema*
 //                [structure] fields* tail
-//   Update    := extra(1) [hasRole(1) [owned controlling] hasStructure(1) [structure]]
+//   Update    := extra(1) [hasRole(1) [stream(8) owned controlling] hasStructure(1) [structure]]
 //                [partMask] fields* tail
 //   structure := [hasRemoved(1) [removedMask]] count (serial(16) schema hasType(1) [typeId(128)])*
 //   fields    := fieldMask value*
@@ -49,6 +49,8 @@ inline constexpr uint32 NetRecordSumBits = 32;
 // 송신 기록의 회차다(NetPacketItem::id의 위 4 bit). 같은 순번 안에서 처음부터 다시 보내기도 하므로
 // 받는 쪽은 회차까지 같아야 앞의 것을 다 받았다고 본다.
 inline constexpr uint32 NetRecordEpochBits = 4;
+// 객체의 RPC 흐름의 회차다(8.14절).
+inline constexpr uint32 NetRpcStreamBits = 8;
 
 struct NetStateHeader {
     uint8 worldEpoch = 0; // 하위 4 bit만 싣는다
@@ -89,6 +91,9 @@ ROCKS_NETREPLICATION_API Result<uint32> SumFields(const NetSchema& schema, Span<
 // 잡는다.
 class ROCKS_NETREPLICATION_API NetRecordGuardWriter {
 public:
+    // Finish가 쓰는 bit 수다.
+    static constexpr uint32 TailBits = 8;
+
     NetRecordGuardWriter(NetBitWriter& writer, bool enabled) noexcept;
     void Finish() noexcept;
 

@@ -81,8 +81,9 @@ Result<SharedPtr<const NetTypeSchema>> NetStateCapture::SchemaOf(ObjectHandle ob
         return Found::Failure(base.Error());
     }
 
-    // 더한 필드가 조용히 빠지지 않게 한다. 같으면 필드의 번호도 같다.
-    if (base.Value().NetFieldCount() != type.Value().NetFieldCount()) {
+    // 더한 필드와 RPC가 조용히 빠지지 않게 한다. 같으면 번호도 같다.
+    if (base.Value().NetFieldCount() != type.Value().NetFieldCount() ||
+        base.Value().NetRpcCount() != type.Value().NetRpcCount()) {
         return Found::Failure(ErrorCode::InvalidArgument);
     }
 

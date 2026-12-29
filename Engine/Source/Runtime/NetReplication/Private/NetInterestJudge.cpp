@@ -1,0 +1,516 @@
+#include <NetReplication/NetInterest.h>
+
+#include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
+
+namespace rocks::net {
+
+namespace {
+
+constexpr uint8 FarDistance = 255;
+
+} // namespace
+
+void NetInterest::Judge(const NetInterestPass& pass, const NetInterestGates& gates) noexcept {
+    ++pass_;
+    nowMs_ = pass.nowMs;
+    counts_ = NetInterestCounts{};
+    RefreshReach();
+    counts_.cellMoves = cellMoves_;
+    cellMoves_ = 0;
+
+    const double passes = pass.tickMs > 0.0 ? settings_.refineMs / pass.tickMs : 0.0;
+    const uint64 period = passes < 1.5 ? 1 : static_cast<uint64>(math::Min(passes, 1.0e9) + 0.5);
+    const bool isOverflow = GatherInstant();
+    StartInherited();
+
+    for (uint32 number = 1; number <= connections_.Size(); ++number) {
+        Connection* connection = ConnectionOf(number);
+        if (connection == nullptr) {
+            continue;
+        }
+
+        const bool isDue = IsFullDue(number, *connection, period);
+        const bool isFull = isDue || isOverflow || connection->instantCount > MaxOwnInstant;
+        counts_.full += isFull ? 1 : 0;
+        counts_.fullForced += isFull && !isDue ? 1 : 0;
+        JudgeConnection(number, *connection, isFull, gates);
+    }
+
+    const auto empty = [this](Array<uint32>& list, Flags flag) noexcept {
+        for (const uint32 index : list) {
+            uint16& flags = objects_[index].flags;
+            flags = static_cast<uint16>(flags & ~uint32{flag});
+        }
+
+        list.Clear();
+    };
+    empty(changed_, InChanged);
+    empty(must_, InMust);
+    empty(hurry_, InHurry);
+    empty(inherited_, InInherited);
+}
+
+// 바로 판정할 것을 묶음마다 하나로 모은다. 구성원마다 하면, 큰 묶음에 여럿이 붙은 패스에 그 고리를
+// 구성원의 수만큼 되풀이해 돈다. 꼭 해야 하는 것이 넘치면 참이고, 모든 연결이 전체 판정을 한다.
+bool NetInterest::GatherInstant() noexcept {
+    instant_.Clear();
+    const auto add = [this](uint32 index) noexcept {
+        const Object& object = objects_[index];
+        const uint32 unit = (object.flags & Spatial) != 0 ? object.root : index;
+        if ((object.flags & Live) != 0 && unit != 0 && !Has(wanted_, unit)) {
+            Put(wanted_, unit, true); // 겹친 것을 거르는 데 잠시 빌린다
+            [[maybe_unused]] const auto added = instant_.TryPushBack(unit);
+            ROCKS_ASSERT(static_cast<bool>(added));
+        }
+    };
+    for (const uint32 index : must_) {
+        add(index);
+    }
+
+    const usize required = instant_.Size();
+    for (const uint32 index : hurry_) {
+        add(index);
+    }
+
+    for (const uint32 unit : instant_) {
+        Put(wanted_, unit, false);
+    }
+
+    if (required > MaxInstant) {
+        instant_.Clear();
+        return true;
+    }
+
+    const usize kept = math::Min(instant_.Size(), required + MaxInstant);
+    counts_.instantDeferred = static_cast<uint32>(instant_.Size() - kept);
+    counts_.instant = static_cast<uint32>(kept);
+    [[maybe_unused]] const auto cut = instant_.TryResize(kept);
+    ROCKS_ASSERT(static_cast<bool>(cut));
+    return false;
+}
+
+// 앞의 Judge가 오래전일 수 있다. 물려받은 것의 지연은 지금부터 센다.
+void NetInterest::StartInherited() noexcept {
+    for (const uint32 index : inherited_) {
+        for (UniquePtr<Connection>& connection : connections_) {
+            if (connection != nullptr && Has(connection->leaving, index)) {
+                connection->leftAt[index] = static_cast<uint16>(nowMs_);
+            }
+        }
+    }
+}
+
+void NetInterest::RefreshReach() noexcept {
+    for (const uint32 root : stale_) {
+        Object& object = objects_[root];
+        object.flags = static_cast<uint16>(object.flags & ~uint32{InStale});
+        if (object.root != root) {
+            continue;
+        }
+
+        if ((object.flags & Placed) == 0) {
+            grid_.PlaceEverywhere(root);
+            continue;
+        }
+
+        double reach = object.range;
+        for (uint32 at = object.next; at != root; at = objects_[at].next) {
+            if ((objects_[at].flags & CountsRange) != 0) {
+                reach = math::Max(reach, objects_[at].range + objects_[at].offset);
+            }
+        }
+
+        // 설정이 아니라 구성원의 움직임으로 커진 것이다. 놓쳐도 전체 판정이 잡는다.
+        if (reach > ReachOf(root)) {
+            AddTo(hurry_, InHurry, root);
+        }
+
+        PlaceRoot(root, reach);
+    }
+
+    stale_.Clear();
+}
+
+void NetInterest::PlaceRoot(uint32 root, double reach) noexcept {
+    cellMoves_ += grid_.Place(root, objects_[root].place, reach) ? 1 : 0;
+}
+
+bool NetInterest::IsFullDue(uint32 number, const Connection& connection,
+                            uint64 period) const noexcept {
+    return !connection.isJudged || connection.isForced || connection.hasJumped ||
+           (pass_ + number) / period != (connection.lastFull + number) / period;
+}
+
+void NetInterest::JudgeConnection(uint32 number, Connection& connection, bool isFull,
+                                  const NetInterestGates& gates) noexcept {
+    if (isFull) {
+        WantAll(number, connection, gates);
+    } else {
+        WantInstant(number, connection, gates);
+    }
+
+    WantTargets(number, connection, gates);
+
+    // 떠나기를 시작하기 앞에 맞춘다. 뒤에 하면 지금 막 떠나기 시작한 것이 지연 없이 나간다.
+    for (const uint32 root : changed_) {
+        if (objects_[root].root == root && !Has(wanted_, root)) {
+            AgreeGroup(number, connection, root, gates);
+        }
+    }
+
+    AdmitWanted(connection);
+    if (isFull) {
+        ReleaseUnwanted(number, connection, gates);
+        connection.lastFull = pass_;
+        connection.isJudged = true;
+        connection.isForced = false;
+        connection.hasJumped = false;
+    }
+
+    for (const uint32 root : wantedRoots_) {
+        Put(wanted_, root, false);
+    }
+
+    wantedRoots_.Clear();
+    connection.instantCount = 0;
+}
+
+void NetInterest::Want(uint32 root) noexcept {
+    if (Has(wanted_, root)) {
+        return;
+    }
+
+    Put(wanted_, root, true);
+    [[maybe_unused]] const auto added = wantedRoots_.TryPushBack(root);
+    ROCKS_ASSERT(static_cast<bool>(added));
+}
+
+void NetInterest::WantAll(uint32 number, const Connection& connection,
+                          const NetInterestGates& gates) noexcept {
+    for (uint32 at = 0; at < connection.viewCount; ++at) {
+        const Span<const Vec3d> view(&connection.views[at], 1);
+        grid_.VisitAround(view[0], [&](uint32 root) noexcept {
+            if (!Has(wanted_, root) && IsInRange(connection, view, root) &&
+                !IsBlocked(number, connection, root, gates)) {
+                Want(root);
+            }
+        });
+    }
+
+    grid_.VisitEverywhere([&](uint32 root) noexcept { Want(root); });
+
+    for (usize word = 0; word < connection.owned.Size(); ++word) {
+        for (uint64 bits = connection.owned[word]; bits != 0; bits &= bits - 1) {
+            const uint32 root =
+                objects_[word * WordBits + platform::PlatformMath::CountTrailingZeros64(bits)].root;
+            if (root != 0) {
+                Want(root);
+            }
+        }
+    }
+
+    for (const uint32 pin : connection.pins) {
+        if (pin != 0 && objects_[pin].root != 0) {
+            Want(objects_[pin].root);
+        }
+    }
+
+    // Spatial인 원본은 원한 묶음에서 만난다. 나머지는 여기서 본다.
+    for (const Dependency& dependency : dependencies_) {
+        if (dependency.source != 0 && (objects_[dependency.source].flags & Spatial) == 0 &&
+            IsStaying(number, connection, dependency.source, gates)) {
+            BringTarget(number, connection, dependency.target, gates);
+        }
+    }
+}
+
+void NetInterest::WantInstant(uint32 number, const Connection& connection,
+                              const NetInterestGates& gates) noexcept {
+    for (const uint32 unit : instant_) {
+        WantOne(number, connection, unit, gates);
+    }
+
+    // 한 묶음의 것이 여럿이면 한 번만 본다.
+    uint32 seen[MaxOwnInstant] = {};
+    for (uint32 at = 0; at < connection.instantCount; ++at) {
+        const uint32 index = connection.instant[at];
+        const uint32 root = objects_[index].root;
+        bool isSeen = false;
+        for (uint32 before = 0; before < at; ++before) {
+            isSeen = isSeen || (root != 0 && seen[before] == root);
+        }
+
+        seen[at] = root;
+        if (!isSeen) {
+            WantOne(number, connection, index, gates);
+        }
+    }
+}
+
+void NetInterest::WantOne(uint32 number, const Connection& connection, uint32 index,
+                          const NetInterestGates& gates) noexcept {
+    const Object& object = objects_[index];
+    if ((object.flags & Live) == 0) {
+        return;
+    }
+
+    if ((object.flags & Spatial) == 0) {
+        if (object.firstOut != 0 && IsStaying(number, connection, index, gates)) {
+            BringTargets(number, connection, index, gates);
+        }
+
+        return;
+    }
+
+    const uint32 root = object.root;
+    if (root == 0 || Has(wanted_, root)) {
+        return;
+    }
+
+    if (IsHeld(connection, root) ||
+        ((IsInRange(connection, Span<const Vec3d>(connection.views, connection.viewCount), root) ||
+          IsBrought(number, connection, root, gates)) &&
+         !IsBlocked(number, connection, root, gates))) {
+        Want(root);
+    }
+}
+
+void NetInterest::WantTargets(uint32 number, const Connection& connection,
+                              const NetInterestGates& gates) noexcept {
+    // 더한 것이 뒤에 붙으므로 끝까지 가면 닫힌다. 묶음마다 한 번이라 고리도 끝난다.
+    for (usize at = 0; at < wantedRoots_.Size(); ++at) {
+        const uint32 root = wantedRoots_[at];
+        uint32 member = root;
+        do {
+            if (objects_[member].firstOut != 0 && gates.IsOpen(number, member)) {
+                BringTargets(number, connection, member, gates);
+            }
+
+            member = objects_[member].next;
+        } while (member != root);
+    }
+}
+
+bool NetInterest::IsStaying(uint32 number, const Connection& connection, uint32 source,
+                            const NetInterestGates& gates) noexcept {
+    return gates.IsOpen(number, source) &&
+           (!Has(connection.leaving, source) || Has(connection.owned, source));
+}
+
+void NetInterest::BringTargets(uint32 number, const Connection& connection, uint32 source,
+                               const NetInterestGates& gates) noexcept {
+    for (uint32 at = objects_[source].firstOut; at != 0; at = dependencies_[at].nextOut) {
+        BringTarget(number, connection, dependencies_[at].target, gates);
+    }
+}
+
+void NetInterest::BringTarget(uint32 number, const Connection& connection, uint32 target,
+                              const NetInterestGates& gates) noexcept {
+    const uint32 root = objects_[target].root;
+    if (root != 0 && !Has(wanted_, root) && gates.IsOpen(number, target) &&
+        !IsBlocked(number, connection, root, gates)) {
+        Want(root);
+    }
+}
+
+bool NetInterest::IsKept(const Connection& connection, uint32 root) const noexcept {
+    // 바뀐 묶음은 아직 구성원마다 다를 수 있다. 하나라도 가까우면 가깝던 것이다.
+    if ((objects_[root].flags & InChanged) != 0) {
+        for (uint32 at = objects_[root].next; at != root; at = objects_[at].next) {
+            if (Has(connection.close, at)) {
+                return true;
+            }
+        }
+    }
+
+    return Has(connection.close, root);
+}
+
+bool NetInterest::IsInRange(const Connection& connection, Span<const Vec3d> views,
+                            uint32 root) noexcept {
+    if (grid_.IsEverywhere(root)) {
+        return true;
+    }
+
+    ++counts_.candidates;
+    const double scale = IsKept(connection, root) ? NetInterestKeepScale : 1.0;
+    const double reach = grid_.ReachOf(root) * scale;
+    for (const Vec3d& view : views) {
+        if (DistanceSquared(view, grid_.CenterOf(root)) <= reach * reach) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool NetInterest::IsHeld(const Connection& connection, uint32 root) const noexcept {
+    for (const uint32 pin : connection.pins) {
+        if (objects_[pin].root == root) {
+            return true;
+        }
+    }
+
+    uint32 at = root;
+    do {
+        if (Has(connection.owned, at)) {
+            return true;
+        }
+
+        at = objects_[at].next;
+    } while (at != root);
+
+    return false;
+}
+
+bool NetInterest::IsBrought(uint32 number, const Connection& connection, uint32 root,
+                            const NetInterestGates& gates) const noexcept {
+    uint32 member = root;
+    do {
+        for (uint32 at = objects_[member].firstIn; at != 0; at = dependencies_[at].nextIn) {
+            // 떠나는 중인 것은 끌어오지 못한다. 묶음이 바뀐 원본은 bit가 아직 정해지지 않았다.
+            // 이번에 함께 판정하므로 원하게 되면 스스로 끌어온다.
+            const uint32 source = dependencies_[at].source;
+            const Object& from = objects_[source];
+            const bool isStaying =
+                (from.flags & Spatial) == 0
+                    ? IsStaying(number, connection, source, gates)
+                    : from.root != 0 && (objects_[from.root].flags & InChanged) == 0 &&
+                          Has(connection.close, source) && !Has(connection.leaving, source) &&
+                          gates.IsOpen(number, source);
+            if (isStaying && gates.IsOpen(number, member)) {
+                return true;
+            }
+        }
+
+        member = objects_[member].next;
+    } while (member != root);
+
+    return false;
+}
+
+bool NetInterest::IsBlocked(uint32 number, const Connection& connection, uint32 root,
+                            const NetInterestGates& gates) const noexcept {
+    return (objects_[root].flags & RequiresCell) != 0 && !grid_.IsEverywhere(root) &&
+           !gates.HasCells(number, root, IsKept(connection, root));
+}
+
+uint8 NetInterest::Measure(const Connection& connection, uint32 root) const noexcept {
+    if (grid_.IsEverywhere(root) || connection.viewCount == 0) {
+        return 0;
+    }
+
+    double nearest = DistanceSquared(connection.views[0], grid_.CenterOf(root));
+    for (uint32 at = 1; at < connection.viewCount; ++at) {
+        nearest = math::Min(nearest, DistanceSquared(connection.views[at], grid_.CenterOf(root)));
+    }
+
+    const double distance = math::Sqrt(nearest);
+    const double reach = grid_.ReachOf(root);
+    if (distance >= reach) {
+        return distance > 0.0 ? FarDistance : uint8{0};
+    }
+
+    return static_cast<uint8>(distance / reach * FarDistance + 0.5);
+}
+
+void NetInterest::AgreeGroup(uint32 number, Connection& connection, uint32 root,
+                             const NetInterestGates& gates) noexcept {
+    if (objects_[root].next == root) {
+        return;
+    }
+
+    // 자리 잡지 않은 구성원은 아직 어느 연결도 받지 않으므로 세지 않는다. 자리 잡지 않은 뿌리는
+    // bit가 없어 먼 것으로 센다(7.15절의 표).
+    bool isAnyClose = false;
+    bool isAnyStaying = false;
+    bool isAllClose = true;
+    uint32 longest = 0;
+    uint32 member = root;
+    do {
+        if (member == root || IsSettled(member)) {
+            const bool isClose = Has(connection.close, member);
+            isAnyClose = isAnyClose || isClose;
+            isAllClose = isAllClose && isClose;
+            if (isClose && !Has(connection.leaving, member)) {
+                isAnyStaying = true;
+            } else if (isClose) {
+                longest = math::Max(longest, NetElapsedMs(nowMs_, connection.leftAt[member]));
+            }
+        }
+
+        member = objects_[member].next;
+    } while (member != root);
+
+    const bool isStaying = isAnyStaying && !IsBlocked(number, connection, root, gates);
+    const bool isLeaving =
+        !isAnyStaying && isAnyClose && isAllClose && !IsBlocked(number, connection, root, gates);
+    const bool isClose = isStaying || isLeaving;
+    do {
+        if (Has(connection.close, member) != isClose) {
+            Put(connection.close, member, isClose);
+            Put(connection.marked, member, true);
+        }
+
+        Put(connection.leaving, member, isLeaving);
+        connection.leftAt[member] = static_cast<uint16>(nowMs_ - longest);
+        connection.distance[member] = FarDistance;
+        member = objects_[member].next;
+    } while (member != root);
+}
+
+void NetInterest::AdmitWanted(Connection& connection) noexcept {
+    for (const uint32 root : wantedRoots_) {
+        const uint8 distance = Measure(connection, root);
+        uint32 member = root;
+        do {
+            if (!Has(connection.close, member)) {
+                Put(connection.close, member, true);
+                Put(connection.marked, member, true);
+            }
+
+            Put(connection.leaving, member, false);
+            connection.distance[member] = distance;
+            member = objects_[member].next;
+        } while (member != root);
+    }
+}
+
+void NetInterest::ReleaseUnwanted(uint32 number, Connection& connection,
+                                  const NetInterestGates& gates) noexcept {
+    for (usize word = 0; word < connection.close.Size(); ++word) {
+        for (uint64 bits = connection.close[word]; bits != 0; bits &= bits - 1) {
+            const uint32 index = static_cast<uint32>(word * WordBits) +
+                                 platform::PlatformMath::CountTrailingZeros64(bits);
+            // 표와 들이기를 지난 묶음은 bit가 모두 같으므로 뿌리를 만났을 때 한 번에 한다. 묶음이
+            // 없는 것은 판정하지 않는다. 끝내는 중이거나 묶음을 다시 구하지 못했다.
+            if (objects_[index].root == index && !Has(wanted_, index)) {
+                ReleaseGroup(number, connection, index, gates);
+            }
+        }
+    }
+}
+
+void NetInterest::ReleaseGroup(uint32 number, Connection& connection, uint32 root,
+                               const NetInterestGates& gates) noexcept {
+    const bool isLeaving = Has(connection.leaving, root);
+    const uint16 leftAt = isLeaving ? connection.leftAt[root] : static_cast<uint16>(nowMs_);
+    // 바닥이 없는 연결에는 지연을 주지 않는다. 떨어지는 것이 보인다.
+    const bool isOut = NetElapsedMs(nowMs_, leftAt) >= settings_.leaveDelayMs ||
+                       IsBlocked(number, connection, root, gates);
+    uint32 member = root;
+    do {
+        Put(connection.close, member, !isOut);
+        Put(connection.leaving, member, !isOut);
+        connection.leftAt[member] = leftAt;
+        connection.distance[member] = FarDistance;
+        if (isOut) {
+            Put(connection.marked, member, true);
+        }
+
+        member = objects_[member].next;
+    } while (member != root);
+}
+
+} // namespace rocks::net

@@ -20,7 +20,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | `GameState` | 켬 | `Always` | 모든 클라이언트의 World가 이것으로 시작한다 |
 | `PlayerState` | 켬 | `Always` | 순위표처럼 멀리 있는 플레이어의 것도 쓴다. 봇의 것도 같다 |
 | `PlayerController` | 켬 | `OwnerOnly` | 남의 것은 없다 |
-| `Pawn` | 켬 | `Spatial` | NW8 전에는 모든 연결에 간다(6c장) |
+| `Pawn` | 켬 | `Spatial` | 루트가 없으면 자리를 몰라 모두에게 가고 경고한다(7.14절) |
 | `Controller`·`AiController`·`GameDirector` | 끔 | — | 서버에만 있다 |
 
 - 기본값은 생성자에서 넣는다. 게임의 파생 클래스와 클래스 기본값이 바꿀 수 있다.
@@ -149,7 +149,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 클라이언트 World의 PlayerController는 `Player`와 잇기 전에도 로컬이다(44.6절). 스트리밍 소스를 내야 공간 셀을 읽고, 셀을 읽어야 `ready`인 `LevelReport`를 보낸다.
 
 - **`ready`는 Pawn을 기다리지 않는다.** Pawn을 만들지 못할 수도 있고(그래도 접속은 유지한다), 공간 셀에 놓인 Pawn을 조종하며 시작하면 셀과 Pawn이 서로를 기다린다.
-- 대신 PlayerController가 `streamingOrigin`(World 자리)을 싣는다. 서버가 `RestartPlayer`에서 시작 자리를 고른 때(Pawn을 만들지 못해도 남는다), 조종을 잡을 때, 놓을 때 그 자리로 정한다. 놓을 때도 정하므로 다음 Pawn을 받을 때까지 죽은 자리 둘레의 셀이 남는다. Pawn 없이 시작하는 게임은 `PlayerController::SetStreamingOrigin`으로 정한다. 스트리밍 소스는 view target의 눈 → Pawn의 눈 → `streamingOrigin`의 순서로 고른다. 지금은 Pawn이 없으면 소스를 아예 내지 않아(`PlayerController::AppendStreamingSources`), 관전자로 시작하면 둘레의 셀 없이 시작한다.
+- 대신 PlayerController가 `streamingOrigin`(World 자리)을 싣는다. 서버가 `RestartPlayer`에서 시작 자리를 고른 때(Pawn을 만들지 못해도 남는다), 조종을 잡을 때, 놓을 때 그 자리로 정한다. 놓을 때도 정하므로 다음 Pawn을 받을 때까지 죽은 자리 둘레의 셀이 남는다. Pawn 없이 시작하는 게임은 `PlayerController::SetStreamingOrigin`으로 정한다. 스트리밍 소스는 view target의 눈 → Pawn의 눈 → `streamingOrigin`의 순서로 고른다. 지금은 Pawn이 없으면 소스를 아예 내지 않아(`PlayerController::AppendStreamingSources`), 관전자로 시작하면 둘레의 셀 없이 시작한다. 관심의 시점(7.16절)은 순서가 다르다. 대상이 없으면 이 자리보다 마지막 시점을 먼저 쓴다.
 - 게임이 시작 자리를 정하지 않으면(관전자, 자리 없음) 원점이 아니라 "정하지 않음"이다. 이때는 소스 없이 공간 밖 셀만으로 `ready`가 선다.
 - 남은 것: 처음부터 구경만 하는 접속(`GameDirector::MustSpectate`)은 `RestartPlayer`를 지나지 않아 시작 자리가 없다. UE는 이때도 `InitNewPlayer` → `UpdatePlayerStartSpot`으로 자리를 준다(GameModeBase.cpp:787). `MustSpectate`가 트렁크에 들어오면 `RestartPlayer`를 건너뛸 때도 `FindPlayerStart`의 자리를 `streamingOrigin`에 적는다. 이 기기의 구경꾼(`?SpectatorOnly=1`)도 Pawn이 없어 소스가 없으므로 UE처럼 함께 적는다. 편집기의 Simulate는 Strata가 편집 카메라의 자리를 소스로 내고 그동안 PlayerController의 소스를 빼므로 겹치지 않는다(UE WorldPartitionSubsystem.cpp:1016–1025).
 - `ready`의 조건: World가 `Playing`이고, 고른 PlayerController가 있고, 그 소스가 고른 셀과 그 안의 레벨 인스턴스를 모두 끝냈다. **읽지 못한 것과 보고할 수 없는 레벨(key가 없음, 온전하지 않은 명단)은 끝난 것으로 친다.** 하나 때문에 접속이 멈추지 않게 한다. 읽지 못한 것은 이미 Error로 남는다.
@@ -289,7 +289,7 @@ f1과 f2가 끝나야 클라이언트가 실제로 플레이할 수 있다. f3 �
 | [5.1절](05-Session.ko.md) | `PlayerStart`는 번호 대신 PlayerState 유무, `JoinRejected`의 `asksForTypes`, `JoinRequest`의 콘텐츠 요약, 종류 8 `SchemaList`·9 `SchemaDiff` | f2·f4 |
 | 5.2절 | 콘텐츠 해시는 레벨과 prefab의 저장 내용. 목록을 견주는 순서와 한도 | f4 |
 | 5.6절 | 이 장의 6.66–6.68절을 가리킨다. 로딩 화면은 `Started`에서 내린다 | f2·f3 |
-| 5.8절 | 사유 23 `StartTimeout`: 월드에 들어온 뒤 시한 안에 시작하지 못함 | f2 |
+| 5.8절 | 사유 `StartTimeout`: 월드에 들어온 뒤 시한 안에 시작하지 못함 | f2 |
 | 월드 스트리밍·레벨 인스턴스 | `World::AddLoadQuery`와 `World::IsLoadSettled`, Pawn이 없을 때의 스트리밍 소스 | f2 |
 | 에셋 시스템의 manifest | 항목의 `contentHash`, 전체 콘텐츠 해시, 형식 번호 | f4 |
 | 엔진 런타임 44.6절 | 잇기와 알리기를 나눔, 부르는 hook의 목록, 시작 자리 | f1·f2 |

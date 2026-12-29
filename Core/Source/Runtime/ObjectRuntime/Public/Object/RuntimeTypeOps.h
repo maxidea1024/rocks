@@ -933,6 +933,9 @@ struct RuntimeParameterOps {
                                 Allocator& valueAllocator) noexcept = nullptr;
     // 칸이 Array<E>(Registry 배열 아님)일 때의 보기다(31.4절 i3-D1). 그 밖은 null이다.
     const RuntimeArrayView* array = nullptr;
+    // 칸이 컨테이너일 때 원소를 읽고 바꾸는 연산이다(RuntimeFieldOps::container와 같다 — RPC의
+    // 인자를 싣는다, Docs/Design/GameNetworking 8.13절). 컨테이너가 아니면 null이다.
+    const RuntimeContainerOps* container = nullptr;
 };
 
 namespace detail {
@@ -1219,6 +1222,8 @@ struct RuntimeExternalInstanceOps {
 // 대리 연산(RuntimeScriptProxyOps::baseCalls)이 맡는다(40-EI10-Plan.ko.md e10-D4).
 // invokeUnpublished는 같은 호출을 공개 전 객체의 주소로 바로 한다(FunctionCall::InvokeUnpublished —
 // 선언 subobject의 생성 인자). ScriptSetter 함수에만 있고 그 밖은 null이다.
+// validate는 받은 RPC를 돌리기 전에 묻는 함수다(FunctionCall::Validate — Docs/Design/GameNetworking
+// 8.10절). 대상을 읽기로 열고 frame의 인자로 검증 함수를 부른다. Server RPC에만 있을 수 있다.
 struct RuntimeFunctionOps {
     Guid functionId{};
     Result<void> (*construct)(void* frame, Allocator& allocator) noexcept = nullptr;
@@ -1231,6 +1236,8 @@ struct RuntimeFunctionOps {
     // 않는다).
     uint32 errorOffset = 0;
     Result<void> (*invokeUnpublished)(Object& self, void* frame) noexcept = nullptr;
+    Result<bool> (*validate)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             ObjectHandle self, const void* frame) noexcept = nullptr;
 };
 
 // 리플렉션 interface 등록의 실행 정보다(TypeRegistry::RegisterInterface — Docs/Design/
