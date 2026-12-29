@@ -135,8 +135,9 @@ public:
     // ResidentMips와 같다. "모두 올라왔다"를 이것으로 판단하면 곧 내려갈 mip을 세지 않는다. 죽은
     // id는 0이다.
     uint32 KeptMips(StreamedTextureId texture) const noexcept;
-    // 지금 읽을 수 있는 mip이 모두 있고, 진행 중인 전송이 끝나도 그대로인지다. 설치되지 않았거나
-    // 읽지 못한 선택 mip은 세지 않는다. 죽은 id는 거짓이다.
+    // 지금 읽을 수 있는 mip이 모두 있고, 진행 중인 전송이 끝나도 그대로인지다. 설치되지 않은 선택
+    // mip과, 고정 목표로 올리다 읽지 못한 선택 mip은 세지 않는다. 계획이 올리다 읽지 못한 것은
+    // 모자란 것으로 본다. 고정 목표가 생기면 그 mip을 다시 읽어 보기 때문이다. 죽은 id는 거짓이다.
     bool HasAllMips(StreamedTextureId texture) const noexcept;
     // 고정 목표에 닿았는지, 닿지 못하고 멈췄는지다. 고정 목표가 없거나 죽은 id면 둘 다 거짓이다.
     bool HasReachedFixedMips(StreamedTextureId texture) const noexcept;

@@ -532,6 +532,19 @@ TEST(MaterialNodeTextures_SharesAndReplaces) {
         textures.ReleaseRetired();
         CHECK(fake.shared == 1);
 
+        // 읽지 못했던 큰 mip이 뒤에 올라오면 handle은 그대로여도 다시 잇는다. 그대로 두면 다시 그릴
+        // 까닭이 없어 흐린 그림이 남는다.
+        fake.reading.baseMip = 2;
+        CHECK(textures.Update());
+        textures.ReleaseRetired();
+        const ui::UiTextureId blurred = textures.Find(asset);
+        CHECK(!textures.NeedsUpdate());
+        fake.reading.baseMip = 0;
+        CHECK(textures.NeedsUpdate() && textures.Update());
+        CHECK(!(textures.Find(asset) == blurred) && fake.shared == 2);
+        textures.ReleaseRetired();
+        CHECK(fake.shared == 1 && !textures.NeedsUpdate() && !textures.Update());
+
         textures.Drop(asset);
         textures.ReleaseRetired();
         CHECK(fake.held == 1 && fake.shared == 1);

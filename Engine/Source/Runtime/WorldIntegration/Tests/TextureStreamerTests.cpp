@@ -953,6 +953,28 @@ TEST(TextureStreamer_PlanRetriesWhatTheFixedTargetFailed) {
     }
 }
 
+// 계획이 올리다 읽지 못한 선택 mip은 모자란 것으로 본다. 고정 목표가 생기면 다시 읽어 보고, 그때도
+// 안 되면 그 mip 없이 다 올라온 것이다.
+TEST(TextureStreamer_PlannedOptionalFailureIsStillMissing) {
+    StreamerRig rig;
+    StreamedTextureDesc desc = rig.Describe(AssetOf(1), 9, 4);
+    desc.plan.optionalMips = 1;
+    desc.plan.optionalMipsAvailable = true;
+    const StreamedTextureId texture = rig.Add(desc);
+    rig.Use(AssetOf(1), 1.0, 256.0f);
+    rig.mips.source.failPart = 0;
+    rig.Settle();
+    CHECK(rig.streamer.ResidentMips(texture) == 8);
+    CHECK(!rig.streamer.HasAllMips(texture));
+
+    const uint64 failed = rig.streamer.Stats().transfers.failed;
+    rig.streamer.SetFixedMips(texture, 9);
+    rig.Settle();
+    CHECK(rig.streamer.Stats().transfers.failed == failed + 1);
+    CHECK(rig.streamer.ResidentMips(texture) == 8);
+    CHECK(rig.streamer.HasAllMips(texture) && !rig.streamer.HasFixedFailed(texture));
+}
+
 // 두 계산 사이에 목표가 갔다가 돌아와도, 계획이 올리다 실패한 mip을 다시 시도한다. 계획에서 빼고
 // 다시 넣는 일이 없으므로 계획의 실패를 따로 지워야 한다.
 TEST(TextureStreamer_PlanRetriesAfterTheTargetComesBack) {

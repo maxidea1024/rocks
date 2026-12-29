@@ -52,8 +52,9 @@ bool MaterialNodeTextures::IsStale(const Entry& entry,
         return false;
     }
 
+    const bool isShown = entry.handle == reading.handle && entry.baseMip == reading.baseMip;
     return entry.state == MaterialNodeTextureState::Waiting ||
-           (reading.state == MaterialNodeTextureState::Ready && !(entry.handle == reading.handle));
+           (reading.state == MaterialNodeTextureState::Ready && !isShown);
 }
 
 bool MaterialNodeTextures::NeedsUpdate() const noexcept {
@@ -76,6 +77,7 @@ bool MaterialNodeTextures::Update() noexcept {
 
         // 실패해도 같은 판을 프레임마다 다시 잇지 않는다.
         entry.handle = reading.handle;
+        entry.baseMip = reading.baseMip;
         if (reading.state == MaterialNodeTextureState::Failed) {
             entry.state = MaterialNodeTextureState::Failed;
             continue;

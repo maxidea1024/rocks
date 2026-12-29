@@ -782,6 +782,36 @@ TEST(WorldIntegration_TextureCacheChecksTheFullSize) {
     CHECK(rig.CountOps(RecordingDevice::Op::CreateTexture) == 0);
 }
 
+// 읽지 않은 mip의 메타가 틀린 텍스처는 꼬리를 올리기 전에 실패한다. 길이와 bulk가 똑같이 틀리면
+// 읽기도 해시도 이상을 알지 못하므로, 여기서 거르지 않으면 앞부분만 읽은 틀린 그림이 된다.
+TEST(WorldIntegration_TextureCacheChecksTheMipsItDoesNotRead) {
+    const TextureMipFault faults[] = {TextureMipFault::Long, TextureMipFault::Short,
+                                      TextureMipFault::Width, TextureMipFault::Height};
+    for (const TextureMipFault fault : faults) {
+        for (uint32 level = 0; level < LargeStreamed; ++level) {
+            for (const bool isOptional : {false, true}) {
+                // 선택 mip은 설치하지 않은 배포에서도 메타가 있으므로 똑같이 본다.
+                TextureNode node = LargeNode();
+                node.optionalMips = isOptional ? 1 : 0;
+                node.fault = fault;
+                node.faultyMip = level;
+                TextureRenderCacheRig rig;
+                REQUIRE(StartWith(rig, node, Streamed, true));
+                REQUIRE(rig.SettleStreaming());
+                const TextureRenderInfo info = rig.InfoOf(TextureA, Streamed);
+                CHECK(info.state == TextureRenderState::Failed && info.handle.IsNull());
+                const bool hasWrongBytes =
+                    fault == TextureMipFault::Long || fault == TextureMipFault::Short;
+                CHECK(info.error == ErrorCode::CorruptData);
+                CHECK(info.issue == (hasWrongBytes ? render::CookedTextureIssue::MipByteSize
+                                                   : render::CookedTextureIssue::MipExtent));
+                CHECK(rig.cache->Streamer().Stats().textures == 0);
+                CHECK(rig.CountOps(RecordingDevice::Op::CreateTexture) == 0);
+            }
+        }
+    }
+}
+
 // ---- 선택 mip ----
 
 TextureNode OptionalNode(uint32 optionalMips, bool installed) noexcept {

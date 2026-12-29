@@ -17,6 +17,29 @@ uint32 MipExtent(const TextureRenderInfo& texture, uint32 mip) noexcept {
     return math::Max(math::Max(math::Max(texture.width, texture.height), texture.depth) >> mip, 1u);
 }
 
+// 읽지 않은 mip까지 쿠킹 값의 크기와 byte 수를 본다. 꼬리의 업로드 검사(CheckCookedTexture)는
+// 꼬리만 본다. 여기서 거르지 않으면, 데이터가 식보다 긴 mip은 앞부분만 읽어 틀린 그림이 된다.
+// 해시는 파일의 내용만 보므로 이것을 알지 못한다. full은 모든 mip이 있는 장치 텍스처의 설명이다.
+render::CookedTextureIssue CheckStreamedMips(const TexturePlatformData& data,
+                                             const graphics::TextureDesc& full) noexcept {
+    const bool isVolume = data.dimension == TextureDimension::Volume;
+    for (uint32 level = 0; level < data.numMips; ++level) {
+        const TextureMipData& mip = data.mips[level];
+        const bool hasExtent = mip.sizeX == graphics::MipExtent(full.width, level) &&
+                               mip.sizeY == graphics::MipExtent(full.height, level) &&
+                               (!isVolume || mip.sizeZ == graphics::MipExtent(full.depth, level));
+        if (!hasExtent) {
+            return render::CookedTextureIssue::MipExtent;
+        }
+
+        if (mip.byteSize != graphics::TextureMipBytes(full, level)) {
+            return render::CookedTextureIssue::MipByteSize;
+        }
+    }
+
+    return render::CookedTextureIssue::None;
+}
+
 } // namespace
 
 // ---- 등록 ----
@@ -45,12 +68,22 @@ Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Textur
                                                    const graphics::TextureDesc& tail,
                                                    render::CookedTextureIssue& issue) noexcept {
     const TexturePlatformData& data = asset.platformData;
+    graphics::TextureDesc full = tail;
+    full.width = data.sizeX;
+    full.height = data.sizeY;
+    full.depth = data.dimension == TextureDimension::Volume ? data.sizeZ : tail.depth;
+    full.mipLevels = data.numMips;
+    issue = CheckStreamedMips(data, full);
+    if (issue != render::CookedTextureIssue::None) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
     const auto describe = [&](uint32 firstMip) noexcept {
         const TextureMipData& top = data.mips[firstMip];
-        graphics::TextureDesc desc = tail;
+        graphics::TextureDesc desc = full;
         desc.width = top.sizeX;
         desc.height = top.sizeY;
-        desc.depth = data.dimension == TextureDimension::Volume ? top.sizeZ : tail.depth;
+        desc.depth = data.dimension == TextureDimension::Volume ? top.sizeZ : full.depth;
         desc.mipLevels = data.numMips - firstMip;
         return desc;
     };
@@ -64,9 +97,8 @@ Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Textur
     // 선택 mip은 파일이 있고 장치가 그 크기를 만들 수 있을 때만 올린다. 아니면 필수 mip까지 쓴다.
     streaming::StreamingTextureOptions options;
     options.revision = version.serial;
-    options.optionalMipsAvailable =
-        package.OptionalPayload() == OptionalPayloadState::Available &&
-        graphics::CheckTextureLimits(device_.Caps(), describe(0)).IsOk();
+    options.optionalMipsAvailable = package.OptionalPayload() == OptionalPayloadState::Available &&
+                                    graphics::CheckTextureLimits(device_.Caps(), full).IsOk();
     auto plan = streaming::MakeStreamingTextureDesc(asset, options);
     if (!plan) {
         return Result<void>::Failure(plan.Error());
@@ -80,7 +112,7 @@ Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Textur
     StreamedTextureDesc& desc = *pending.Value();
     desc.asset = texture;
     desc.handle = version.info.handle;
-    desc.fullDesc = describe(0);
+    desc.fullDesc = full;
     desc.plan = plan.Value();
     desc.residentMips = tail.mipLevels;
     version.requiredMips = data.numMips - optional;

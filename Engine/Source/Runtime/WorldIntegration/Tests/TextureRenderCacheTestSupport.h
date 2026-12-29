@@ -41,6 +41,17 @@ inline uint32 MipBytesOf(uint32 side, uint32 level) noexcept {
     return (side >> level) * (side >> level) * 4;
 }
 
+// 쿠킹 데이터의 mip 하나가 틀린 모양이다.
+enum class TextureMipFault : uint8 {
+    None,
+    // byte 수와 bulk가 똑같이 식보다 길거나 짧다.
+    Long,
+    Short,
+    // 폭이나 높이가 mip 사슬과 다르다.
+    Width,
+    Height
+};
+
 // 장면 텍스처 하나의 정의다.
 struct TextureNode {
     uint64 id = 0;
@@ -59,6 +70,9 @@ struct TextureNode {
     uint32 optionalMips = 0;
     // 거짓이면 선택 sidecar가 매니페스트에만 있고 파일은 없다. 내려받지 않은 배포와 같다.
     bool optionalInstalled = false;
+    // mip faultyMip이 틀린 모양이다. 꼬리가 아닌 mip이어야 한다.
+    TextureMipFault fault = TextureMipFault::None;
+    uint32 faultyMip = 0;
     // mip byte의 시작 값이다(판을 구별하는 데 쓴다). 꼬리가 아닌 mip의 첫 byte는 seed + mip이다.
     uint32 seed = 0;
 };
@@ -117,14 +131,27 @@ inline bool FillTexture(Texture2D& value, const TextureNode& node, const Texture
         mip.sizeZ = 1;
         mip.byteSize = MipBytesOf(node.side, level);
         mip.tailOffset = level + 1 == mipCount ? TailMip2Offset : 0;
+        Span<const uint8> bytes = payload.MipBytes(node, level);
+        if (node.fault != TextureMipFault::None && level == node.faultyMip) {
+            constexpr uint32 FaultBytes = 4;
+            const bool isLong = node.fault == TextureMipFault::Long;
+            if (isLong || node.fault == TextureMipFault::Short) {
+                mip.byteSize = isLong ? mip.byteSize + FaultBytes : mip.byteSize - FaultBytes;
+                bytes =
+                    payload.mip0.View().Slice(node.seed + level, static_cast<usize>(mip.byteSize));
+            }
+
+            mip.sizeX += node.fault == TextureMipFault::Width ? 1u : 0u;
+            mip.sizeY += node.fault == TextureMipFault::Height ? 1u : 0u;
+        }
+
         if (level + ResidentTailMips < mipCount) {
             // 꼬리의 bulk 번호가 2다.
             const PackageBulkPlacement placement = !node.sidecar ? PackageBulkPlacement::Package
                                                    : level < node.optionalMips
                                                        ? PackageBulkPlacement::Optional
                                                        : PackageBulkPlacement::Sidecar;
-            mip.bulk =
-                bulk.Add(level == 0 ? 1 : level + 2, payload.MipBytes(node, level), placement);
+            mip.bulk = bulk.Add(level == 0 ? 1 : level + 2, bytes, placement);
         }
 
         if (level == 0) {

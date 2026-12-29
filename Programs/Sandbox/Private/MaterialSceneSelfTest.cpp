@@ -13199,7 +13199,8 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
 
     const render::RenderLightAdd lightAdds[] = {{render::RenderLightId{SlotHandle{0, 1}},
                                                  ShadowQualityLight(ShadowQualityFrame::Quality0)}};
-    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
+    const render::StaticShadowCaps staticShadows = gpu.StaticShadowCapsFor(device);
+    renderer.SetStaticShadowCaps(staticShadows);
     const render::ViewDesc view = MakeShadowQualityView(path);
     Array<Array<uint8>> images(allocator);
     for (uint32 index = 0; index < ShadowQualityFrameCount; ++index) {
@@ -13290,7 +13291,7 @@ void RunShadowQualityScene(graphics::Device& device, Allocator& allocator,
 
     close();
     if (complete) {
-        CheckShadowQualityScene(images, &Check);
+        CheckShadowQualityScene(images, render::ReadsStaticShadows(path, staticShadows), &Check);
     }
 }
 

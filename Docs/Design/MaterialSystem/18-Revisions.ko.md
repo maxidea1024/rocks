@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 211 | 2026-12-29 | 번역 규칙 버전 15: 전체 상주 표시가 런타임 가상 텍스처 slot의 번호를 보통 텍스처의 번호로 읽지 않는다(TextureStreaming 개정 37). 같은 머티리얼의 번역 결과가 달라지므로 올렸다. 12장의 버전 숫자는 개정 210을 가리키게 했다. |
 | 210 | 2026-12-29 | 6.10절, 7.4절: 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾸는 IR `ResidentTextureMip`(109)과 전체 상주 표시 `IrTexture::wholeResident`(TextureStreaming 5.8.1절). 6.13절: Custom HLSL이 생성한 텍스처 이름을 직접 쓰면 오류다. 문맥 값 `PrecomputedAoMask`와 `TangentToWorld`는 픽셀마다 변하는 값이다(UE 선언의 `Zero`를 옮기지 않는다). 번역 규칙 14, 번역 값 버전 9, 너겟 0x14, 공통 계약 2다(트렁크와 합치며 정한 번호). 모든 머티리얼 셰이더를 다시 컴파일한다 |
 | 209 | 2026-12-29 | 12.5절: 텍스처마다 메시 UV를 몇 배로 읽는지를 번역이 IR에서 구해 `MaterialArtifact::textureSamples`·`textureSampleFactors`로 쿠킹한다(TextureStreaming 5.7.6절, 개정 22). 번역 너겟의 part 6에 값이 생겨 처리기 버전은 5(인스턴스 6)다. 번역 너겟과 번역 값의 버전은 개정 210에 있다. 채우지 않던 `MaterialBase::textureSamplingScales`는 지웠다. 생성 원문은 바뀌지 않는다. 202–208은 다른 세션 몫 |
 | 207 | 2026-12-28 | 6.8절·6.11절 LS-G3: subsurface profile을 가진 slab에 SSS·SecondRoughness 표지를 켠다(UE MES:1239·1244). MFP를 잇지 않은 slab은 표지가 없어, 다층 closure로 내보낼 때 profile 산란이 사라졌다(장면 LS). 번역 규칙 버전 9. 버전 8과 개정 206은 머티리얼 묶음이 쓴다 |

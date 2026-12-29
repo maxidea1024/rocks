@@ -1090,16 +1090,28 @@ private:
     }
 
     // 찍기 직전과 직후에 텍스처 스트리밍이 가라앉아 있는지 보고, 찍은 뒤 mip 수를 파일로 쓴다.
-    // 준비를 판단한 뒤에 새로 올라오기 시작한 것이 있으면 그림이 실행마다 다르다.
+    // 준비를 판단한 뒤에 새로 올라오기 시작한 것이 있으면 그림이 실행마다 다를 수 있다. 보고를 쓰는
+    // 실행은 실패다. 그 밖의 실행은 움직이는 장면을 찍은 것일 수 있으므로 Warning만 남긴다.
     void CheckTextureStreaming() noexcept {
         const bool before = pumped_ == options_.captureAtFrame;
         const bool after = pumped_ == options_.captureAtFrame + 1;
-        if (!textureStreaming_.HasReport() || (!before && !after)) {
+        if (!before && !after) {
             return;
         }
 
         TextureRenderCache* textures = screen_->TextureCache();
         const bool settled = textures != nullptr && textures->Streamer().IsSettled();
+        if (!textureStreaming_.HasReport()) {
+            if (textures != nullptr && !settled) {
+                Log::Warning(LogSandboxHost,
+                             "Texture streaming was still moving at capture frame {Frame}: the "
+                             "image may differ between runs",
+                             options_.captureAtFrame);
+            }
+
+            return;
+        }
+
         if (!settled) {
             Log::Error(LogSandboxHost,
                        "Texture streaming was still moving at capture frame {Frame}",
