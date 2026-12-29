@@ -10,6 +10,8 @@ namespace Rocks.MetaCompiler;
 /// depfile을 쓴다(실측). 다만 치명 오류(include한 헤더가 없음 등)로 멈춘 실행은 depfile을 쓰지 않는다(실측 — 탐침이 이 모듈의 출력 루트를 뺀
 /// 순서로 컴파일할 때 생긴다). 그 실행은 실패로 다루지 않고(탐침의 판정 그대로) 이 실행의 의존 기록만 쓸 수 없다고 알린다
 /// (<see cref="MetaRunRecorder.NoteUnrecordable"/> — 빌드는 그 모듈을 기록하지 않는다). 성공한 실행에 depfile이 없거나 읽을 수 없으면 RMC3200이다.
+/// include 디렉터리가 많은 모듈은 clang 명령줄도 호스트 한도를 넘는다. 그때는 native compile과 같이 인자 전체를 응답 파일로 넘긴다
+/// (<see cref="ResponseFile.ExceedsHostLimit"/>).
 /// </summary>
 internal static class ClangInvocation
 {
@@ -25,11 +27,20 @@ internal static class ClangInvocation
     /// <exception cref="MetadataException">depfile이 없거나 깨졌다(RMC3200).</exception>
     public static async Task<ProcessResult> RunAsync(ProcessSpec spec, bool clangCl)
     {
-        string depfile = Path.Combine(Path.GetTempPath(), "rocks-meta-" + Guid.NewGuid().ToString("N") + ".d");
+        string temporary = Path.Combine(Path.GetTempPath(), "rocks-meta-" + Guid.NewGuid().ToString("N"));
+        string depfile = temporary + ".d";
+        string responseFile = temporary + ".rsp";
         string[] dependencyArguments = clangCl ? ["/clang:-MD", "/clang:-MF" + depfile] : ["-MD", "-MF", depfile];
         try
         {
-            ProcessResult result = await ProcessRunner.RunAsync(spec with { Arguments = [.. spec.Arguments, .. dependencyArguments], MeasureUsage = true });
+            IReadOnlyList<string> arguments = [.. spec.Arguments, .. dependencyArguments];
+            if (ResponseFile.ExceedsHostLimit(spec.FileName, arguments))
+            {
+                File.WriteAllBytes(responseFile, ResponseFile.Encode(arguments, clangCl ? ResponseFileQuoting.Windows : ResponseFileQuoting.Gnu));
+                arguments = ["@" + responseFile];
+            }
+
+            ProcessResult result = await ProcessRunner.RunAsync(spec with { Arguments = arguments, MeasureUsage = true });
             IReadOnlyList<string> opened;
             try
             {
@@ -52,10 +63,9 @@ internal static class ClangInvocation
         }
         finally
         {
-            if (File.Exists(depfile))
-            {
-                File.Delete(depfile);
-            }
+            // 없는 파일은 오류가 아니다.
+            File.Delete(depfile);
+            File.Delete(responseFile);
         }
     }
 }

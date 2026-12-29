@@ -905,7 +905,7 @@ void CheckRestoredChain(AssetEnv& env, Span<const uint64> links) noexcept {
         CHECK(outcomes[index].error == ErrorCode::None);
         const EditorPackageInfo* info = scene.set->Find(FixedId(chain[index]));
         REQUIRE(info != nullptr);
-        CHECK(info->unresolved.IsEmpty());
+        CHECK(info->openUnresolved.IsEmpty());
         CHECK(!scene.autosave->FindEntry(FixedId(chain[index]))->carried);
     }
 

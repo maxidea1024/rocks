@@ -46,6 +46,15 @@ enum class IrTextureGather : uint8 {
     Alpha = 4
 };
 
+// ResidentTextureMip이 받은 mip의 뜻이다(TextureStreaming 5.8.1절).
+enum class IrResidentMip : uint8 {
+    // SampleLevel에 넘길 mip이다. 늘 장치의 mip으로 바꾼다.
+    Level = 0,
+    // SampleBias에 넘길 bias다. 하드웨어 미분이 없어 bias를 mip으로 쓰는 셰이더(볼륨 구름 등)에서만
+    // 바꾸고, 그 밖에서는 받은 값 그대로다.
+    Bias = 1
+};
+
 // TextureSample 값 즉시값 [3]의 묶음이다(하위 4 bit gather 채널, bit 4 decal).
 inline constexpr uint64 IrTextureGatherMask = 0xF;
 inline constexpr uint32 IrTextureDecalShift = 4;

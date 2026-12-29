@@ -38,6 +38,9 @@ constexpr AssetId Cube{Guid{0x5050415353455400ull, 4}};
 constexpr AssetId Rain{Guid{0x5050415353455400ull, 5}};
 constexpr AssetId Storm{Guid{0x5050415353455400ull, 6}};
 constexpr AssetId RainRoot{Guid{0x5050415353455400ull, 7}};
+// 후처리가 쥔 머티리얼의 사용자 수다. 텍스처 크기를 재지 않는 쓰임이라 연결이
+// MaterialUserKind::Unmeasured로 하나 더 잡는다.
+constexpr int32 MaterialUsers = 2;
 
 bool Same(float value, float expected) noexcept {
     const float difference = value - expected;
@@ -267,7 +270,7 @@ TEST(PostProcessAssets_MaterialsBlendInLayerOrder) {
     rainEntry.materialInfo = &rain.Info();
     stormEntry.materialInfo = &storm.Info();
     REQUIRE(rig.Frame());
-    CHECK(rig.Users(Rain) == 1 && rig.Users(Storm) == 1);
+    CHECK(rig.Users(Rain) == MaterialUsers && rig.Users(Storm) == MaterialUsers);
     CHECK(rig.Materials().IsEmpty());
 
     rainEntry.state = MaterialRenderState::Ready;
@@ -294,7 +297,7 @@ TEST(PostProcessAssets_MaterialsBlendInLayerOrder) {
         low, [](PostProcessAssets& assets) noexcept { assets.weightedBlendables.Clear(); }));
     REQUIRE(rig.Frame());
     REQUIRE(rig.Frame());
-    CHECK(rig.Users(Rain) == 0 && rig.Users(Storm) == 1);
+    CHECK(rig.Users(Rain) == 0 && rig.Users(Storm) == MaterialUsers);
     list = rig.Materials();
     REQUIRE(list.Size() == 1);
     CHECK(!(list[0].material == rainId) && list[0].parameterValues[0].x == 8.0);
@@ -304,8 +307,8 @@ TEST(PostProcessAssets_MaterialsBlendInLayerOrder) {
     CHECK(rig.Users(Storm) == 0);
 }
 
-// 실패한 머티리얼과 다른 영역의 머티리얼은 건너뛴다. 같은 머티리얼이 배열에 여럿이면 사용자는
-// 하나다.
+// 실패한 머티리얼과 다른 영역의 머티리얼은 건너뛴다. 같은 머티리얼이 배열에 여럿이어도 한
+// 번만 잡는다.
 TEST(PostProcessAssets_MaterialsSkipUnusable) {
     PostRig rig;
     REQUIRE(rig.scene.Begin());
@@ -319,7 +322,7 @@ TEST(PostProcessAssets_MaterialsSkipUnusable) {
     // materialInfo가 없으면 postProcess 없는 표면 머티리얼이다.
     rig.scene.resources.Ensure(Storm).state = MaterialRenderState::Ready;
     REQUIRE(rig.Frame());
-    CHECK(rig.Users(Rain) == 1 && rig.Users(Storm) == 1);
+    CHECK(rig.Users(Rain) == MaterialUsers && rig.Users(Storm) == MaterialUsers);
     CHECK(rig.Materials().IsEmpty());
 }
 

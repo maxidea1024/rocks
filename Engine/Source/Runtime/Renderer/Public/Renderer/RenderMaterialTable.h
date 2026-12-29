@@ -208,6 +208,9 @@ struct RenderMaterial {
     Array<RenderVirtualTextureId> virtualTextures;
     // 마지막으로 받은 삽입 텍스처 내용의 번호다(RenderMaterialDesc::textureContentRevision).
     uint64 textureContentRevision = 0;
+    // RenderMaterialDesc::lateTextureRevision이다. 가상 텍스처의 페이지를 다시 그릴지 정할 때만
+    // 본다.
+    uint64 lateTextureRevision = 0;
     // 후처리 속성(복사본 — 51.9.6절 PP6c, hasPostProcess가 거짓이면 기본값)과 사용자 장면 텍스처
     // 이름 바꾸기다.
     bool hasPostProcess = false;

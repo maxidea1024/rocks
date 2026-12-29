@@ -1,5 +1,6 @@
 #include "LayeredVisualizeSelfTest.h"
 
+#include "GBufferDTestDesc.h"
 #include "LayeredVisualizeCases.h"
 #include "RenderGraphTestRig.h"
 #include "SandboxShaders.h"
@@ -304,10 +305,8 @@ public:
     }
 
 private:
-    // 화소마다 한 값인 텍스처를 올린다. 자리는 (slice, 사례)다. view 밖은 OutsideWord다.
-    template <class ValueOf>
-    GraphTexture Upload(RenderGraph& graph, graphics::PixelFormat format, uint32 slices,
-                        const char* name, ValueOf valueOf) noexcept {
+    // 장면 텍스처의 설명이다. 장이 하나면 배열이 아니다.
+    static graphics::TextureDesc SceneDesc(graphics::PixelFormat format, uint32 slices) noexcept {
         graphics::TextureDesc desc;
         desc.width = static_cast<uint32>(SceneSize.x);
         desc.height = static_cast<uint32>(SceneSize.y);
@@ -318,8 +317,15 @@ private:
             desc.arraySize = slices;
         }
 
+        return desc;
+    }
+
+    // 화소마다 한 값인 텍스처를 올린다. 자리는 (slice, 사례)다. view 밖은 OutsideWord다.
+    template <class ValueOf>
+    GraphTexture Upload(RenderGraph& graph, const graphics::TextureDesc& desc, const char* name,
+                        ValueOf valueOf) noexcept {
         Array<uint32> texels(rig_.allocator);
-        if (!texels.TryResize(SceneTexels * slices)) {
+        if (!texels.TryResize(SceneTexels * desc.arraySize)) {
             return GraphTexture{};
         }
 
@@ -378,8 +384,8 @@ private:
         inputs.storage.closures = scene.layered ? LayeredMaxClosures : 1;
         if (scene.layered) {
             inputs.layeredSurface =
-                Upload(graph, LayeredSurfaceFormat, SliceCount, "LayeredVisualizeTestWords",
-                       [&](uint32 slice, uint32 index) noexcept {
+                Upload(graph, SceneDesc(LayeredSurfaceFormat, SliceCount),
+                       "LayeredVisualizeTestWords", [&](uint32 slice, uint32 index) noexcept {
                            // 산란 데이터의 장은 시각화가 읽지 않는다.
                            if (slice >= LayeredScatterSlice && slice < LayeredExtraWordSlice) {
                                return OutsideWord;
@@ -391,16 +397,17 @@ private:
                            return word < drawn.wordCount ? drawn.words[word] : 0u;
                        });
             inputs.layeredTopLayer =
-                Upload(graph, LayeredSurfaceFormat, 1, "LayeredVisualizeTestTopLayer",
+                Upload(graph, SceneDesc(LayeredSurfaceFormat, 1), "LayeredVisualizeTestTopLayer",
                        [&](uint32, uint32 index) noexcept { return scene.cases[index].topLayer; });
         } else {
-            constexpr graphics::PixelFormat Formats[4] = {
-                RendererGBufferAFormat, RendererGBufferBFormat, RendererGBufferCFormat,
-                RendererGBufferDFormat};
+            const graphics::TextureDesc descs[4] = {
+                SceneDesc(RendererGBufferAFormat, 1), SceneDesc(RendererGBufferBFormat, 1),
+                SceneDesc(RendererGBufferCFormat, 1),
+                GBufferDTestDesc(SceneDesc(RendererGBufferDFormat, 1))};
             GraphTexture* const slots[4] = {&inputs.gbufferA, &inputs.gbufferB, &inputs.gbufferC,
                                             &inputs.gbufferD};
             for (uint32 slot = 0; slot < 4; ++slot) {
-                *slots[slot] = Upload(graph, Formats[slot], 1, "LayeredVisualizeTestGBuffer",
+                *slots[slot] = Upload(graph, descs[slot], "LayeredVisualizeTestGBuffer",
                                       [&](uint32, uint32 index) noexcept {
                                           return scene.cases[index].gbuffer[slot];
                                       });

@@ -20,7 +20,7 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/AssetEditing/ObjectValue.h>
-#include <EditorBackend/AssetEditing/SuggestAssetPath.h>
+#include <EditorBackend/AssetEditing/SiblingAssetPath.h>
 #include <EditorFramework/Shell/AssetInlineCreateArgs.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -183,7 +183,7 @@ void CreateAnimationCompositionsFromClips(const SkeletonAssetCreateServices& ser
     String folder(services.allocator);
     String name(services.allocator);
     for (const AssetId clip : clips) {
-        auto done = SuggestAssetPath(*session, clip, NameSuffix, folder, name);
+        auto done = SuggestSiblingAssetPath(*session, clip, {.suffix = NameSuffix}, folder, name);
         if (done && clips.Size() == 1 && browsing != nullptr) {
             done = browsing->BeginCreate(
                 {.folder = folder.View(),

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Object/GeneratedPathAccess.h>
+#include <Object/NativeTypeName.h>
 
 // Registry 컨테이너 준비 사본(리플렉션 B9i3c3 — Object/PreparedReferences.h,
 // Docs/Design/ReflectionExtensions.ko.md 10.2절)의 생성 thunk 템플릿이다. 선언은
@@ -28,8 +29,13 @@ struct ReferenceArrayStage {
     // 대상 타입 키는 NativeTypeKey<T>()다. 리플렉션 클래스의 키는 생성 .cpp가 정의해 상수식이
     // 아니므로 처음 쓸 때 한 번 만든다(Docs/Design/BuildTargets 3.8절 BS8b).
     static const ReferenceStageOps& Ops() noexcept {
-        static const ReferenceStageOps ops{NativeTypeKey<T>(), nullptr, nullptr, &Publish,
-                                           &PublishStaged};
+        static const ReferenceStageOps ops{NativeTypeKey<T>(),
+                                           nullptr,
+                                           nullptr,
+                                           &Publish,
+                                           &PublishStaged,
+                                           nullptr,
+                                           NativeTypeName<ObjectRefArray<T>>()};
         return ops;
     }
 };
@@ -124,8 +130,13 @@ struct ReferenceMapStage {
 
     // 대상 타입 키는 ReferenceArrayStage::Ops와 같이 처음 쓸 때 NativeTypeKey<T>()로 만든다.
     static const ReferenceStageOps& Ops() noexcept {
-        static const ReferenceStageOps ops{NativeTypeKey<T>(), &DestroyClone,  &Collect,
-                                           &Publish,           &PublishStaged, &ReplaceMatching};
+        static const ReferenceStageOps ops{NativeTypeKey<T>(),
+                                           &DestroyClone,
+                                           &Collect,
+                                           &Publish,
+                                           &PublishStaged,
+                                           &ReplaceMatching,
+                                           NativeTypeName<ObjectRefMap<K, T>>()};
         return ops;
     }
 };

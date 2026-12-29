@@ -9,6 +9,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Result.h>
 #include <RenderData/ViewDesc.h>
+#include <RenderData/ViewFrustum.h>
 #include <Renderer/IndirectLighting.h>
 #include <Renderer/PostExposure.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -22,11 +23,6 @@
 //   auto view = render::MakeRenderView(desc);   // 극단 입력이면 InvalidArgument
 //   render::FillViewConstants(view, previous, frame, constants);
 namespace rocks::render {
-
-// 원근 frustum 평면 수(옆 넷 — UE 주 view처럼 near 없음, 무한 원평면이라 far 없음)와 직교 view·먼
-// 거리를 준 원근 view(ViewDesc::maxViewDistance — 53.9절)의 평면 수(옆 넷 + far)다.
-inline constexpr uint32 PerspectiveFrustumPlanes = 4;
-inline constexpr uint32 OrthographicFrustumPlanes = 5;
 
 // 화면 공간 산란 모드다(UE ESubsurfaceMode — Docs/Design/Renderer 32.8.3절 RS9b3a): Bypass는
 // setup·합성곱 없이 재합성만, FullRes·HalfRes는 그 해상도로 분리형 산란을 한다.

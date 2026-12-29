@@ -636,6 +636,7 @@ Result<bool> RendererGpu::PostMaterialPasses::AddMaterialPass(
     MaterialDraw& bound = *drawMaterial.Value();
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
+    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
     bound.constants = materialConstants;
     for (uint32 bindStage = 0; bindStage < MaterialStageCount; ++bindStage) {
         bound.constantSlots[bindStage] = shaders.constantSlots[bindStage];

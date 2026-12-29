@@ -315,6 +315,17 @@ TEST(MaterialFlatImage_FollowsTextures) {
         image.ReleaseRetired();
         CHECK(fakes.renderer.LiveTextures() == 1);
 
+        // 보이던 텍스처를 더는 그릴 수 없으면 앞 그림을 치운다. 돌아오면 다시 그린다.
+        fakes.textures->reading = {.state = MaterialNodeTextureState::Failed};
+        CHECK(image.Update() && !image.Brush());
+        CHECK(image.Problem() == MaterialFlatProblem::Texture);
+        image.ReleaseRetired();
+        CHECK(fakes.renderer.LiveTextures() == 0 && !image.Update());
+        fakes.textures->Finish(2);
+        CHECK(image.Update() && image.Brush() && image.Problem() == MaterialFlatProblem::None);
+        image.ReleaseRetired();
+        CHECK(fakes.renderer.LiveTextures() == 1);
+
         // 텍스처를 읽지 않는 판으로 바뀌면 놓는다.
         REQUIRE(fakes.materials->Finish(MaterialDomain::UserInterface));
         CHECK(image.Update() && image.Brush());

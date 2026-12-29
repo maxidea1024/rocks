@@ -23,6 +23,7 @@ public:
           sources_(*gpu.allocator_), dispatches_(*gpu.allocator_) {
     }
 
+    uint64 OpacityTextures(const SceneGpuFrame& frame, RenderMaterialId material) noexcept override;
     Result<bool> PlanOpacity(const SceneGpuFrame& frame, const RayOpacityJob& job,
                              const RenderMesh* mesh,
                              Array<ImportedBuffer>& imported) noexcept override;

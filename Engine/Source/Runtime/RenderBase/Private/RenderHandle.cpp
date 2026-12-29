@@ -62,6 +62,40 @@ Result<void> RenderHandleTable::BindPipeline(RenderHandle handle,
     return Bind(handle, RenderResourceKind::Pipeline, pipeline.slot, nullptr);
 }
 
+Result<graphics::TextureHandle>
+RenderHandleTable::ExchangeTexture(RenderHandle handle, graphics::TextureHandle texture) noexcept {
+    using Outcome = Result<graphics::TextureHandle>;
+    platform::LockGuard lock(gate_);
+    Entry* entry = entries_.Find(handle.slot);
+    if (entry == nullptr) {
+        return Outcome::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (entry->kind != RenderResourceKind::Texture) {
+        return Outcome::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (entry->state == RenderResourceState::Retired) {
+        return Outcome::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (entry->state != RenderResourceState::Ready) {
+        return Outcome::Failure(ErrorCode::NotFound);
+    }
+
+    if (texture.IsNull() || entry->sink != nullptr) {
+        return Outcome::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (entry->leases != 0) {
+        return Outcome::Failure(ErrorCode::Busy);
+    }
+
+    const graphics::TextureHandle previous{entry->device};
+    entry->device = texture.slot;
+    return Outcome::Success(previous);
+}
+
 Result<void> RenderHandleTable::MarkFailed(RenderHandle handle, ErrorCode error) noexcept {
     platform::LockGuard lock(gate_);
     Entry* entry = entries_.Find(handle.slot);

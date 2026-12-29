@@ -1,9 +1,11 @@
 #pragma once
 
 #include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorRowCompanion.h>
 #include <Inspector/InspectorSliderRange.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <EditorBackend/Commands/CommandTypes.h>
@@ -25,6 +27,8 @@ namespace rocks::editor {
 
 class InspectorSource;
 class ShellAssetBrowsing;
+struct InspectorValueArgs;
+struct InspectorValueCell;
 
 // 여러 대상 값 읽기의 결과다(Docs/Design/RocksStrata 29.4절 3 — UE FPropertyAccess). Single이면
 // 모든 대상의 값이 같고, Multiple이면 대상마다 값이 다르다(값 칸은 "Multiple Values" 모양).
@@ -116,6 +120,14 @@ enum class InspectorRotationAxis : uint8 {
 
 // 회전 축 수다(InspectorRotationAxis 값이 0부터 이 수 앞까지의 번호다).
 inline constexpr uint32 InspectorRotationAxisCount = 3;
+
+// struct 멤버를 C++ 값으로 보는 함수다(FieldHandle::VisitMember). value는 멤버 값의 사본이고 부르는
+// 동안만 유효하다. target은 대상 번호다.
+using InspectorMemberVisitor = Delegate<void(const void* value, uint32 target)>;
+
+// struct 멤버를 C++ 값으로 고치는 함수다(FieldHandle::EditMember). value는 대상 값의 사본이고, 참을
+// 돌려주면 그 사본이 대상에 들어간다. 거짓이면 그 대상은 그대로다. 실패하면 그 대상은 쓰지 않는다.
+using InspectorMemberEditor = Delegate<Result<bool>(void* value, uint32 target)>;
 
 // Inspector 행 하나의 값 연결이다(Docs/Design/RocksStrata 29장 STD109 — UE IPropertyHandle). 원본과
 // 행 키만 쥐고, 부를 때마다 원본이 지금 마디를 다시 찾는다(원본이 다시 지어 행이 없어졌으면
@@ -392,6 +404,15 @@ public:
     //   });
     Result<bool> AcceptsAsset(AssetId asset) const noexcept;
 
+    // 이 행의 값으로 새 에셋을 만들 때 경로 대화상자의 처음 값이다. folder는 첫 대상을 담은 에셋의
+    // 폴더(쓸 수 없는 콘텐츠면 `/Game`)이고, name은 "{이름}{suffix}"에서 시작하는 빈 이름이다.
+    // {이름}은 대상이 그 에셋 자신이면 에셋 이름, 그 안의 객체면 형식 이름이다. 오류: 없는 행이나
+    // 에셋이 아닌 대상 NotFound, 프로젝트가 열리지 않음 NotReady, 경로 찾기의 오류, 할당 실패.
+    //
+    // 사용 예:
+    //   (void)handle.SuggestAssetPath("_ExternalCurve", folder, name);
+    Result<void> SuggestAssetPath(StringView suffix, String& folder, String& name) const noexcept;
+
     // asset의 표시 이름(논리 경로의 마지막 구성 요소 — AssetChoices의 displayName)을 out 끝에
     // 붙인다(에셋 칸 메뉴 콤보 글). 오류: 색인에 없음 NotFound, 행 조건은 AssetChoices와 같다, 할당
     // 실패.
@@ -545,6 +566,21 @@ public:
     // struct 행의 멤버 행 handle이다(member는 멤버 필드 도구 이름 — 예: "x"). 없는 행·struct가
     // 아닌 행·없는 멤버면 IsValid가 거짓인 handle이다(29장 ST6b3a 세부 2).
     FieldHandle Child(StringView member) const noexcept;
+    // 이 멤버 행을 담은 struct 행이다. struct의 멤버가 아닌 행이면 IsValid가 거짓이다. 필드 공장이
+    // 이웃 멤버를 함께 고칠 때 쓴다.
+    //
+    // 사용 예(외부 곡선 칸에서 인라인 곡선으로):
+    //   const FieldHandle source = args.handle.Parent();
+    //   (void)source.EditMember("curve", TypeIdOf<TangentCurve>(), copy);
+    FieldHandle Parent() const noexcept;
+    // 이 행이 보는 대상 객체의 수다. 없는 행이면 0이다.
+    uint32 TargetCount() const noexcept;
+    // 이 행의 짝이다(InspectorRowCompanion — 값 칸보다 오래 사는 상태). 행 하나에 하나다. 원본이
+    // 쥐고, 돌려준 포인터는 대상을 바꾸거나 다시 짓기 전까지 쓴다. 오류: 없는 행 NotFound, 빈 값
+    // InvalidArgument, 이미 있으면 AlreadyExists, 할당 실패.
+    Result<void> SetCompanion(UniquePtr<InspectorRowCompanion> companion) const noexcept;
+    // 없으면 null이다.
+    InspectorRowCompanion* Companion() const noexcept;
 
     // 이 행의 값 칸을 만든다(격자가 행에 넣는 것과 같은 칸이고, 값이 바뀌면 원본이 다시 보인다).
     // 다른 행의 칸 안에 넣을 때 쓴다(MakeMemberCell). 오류: 없는 행 NotFound, 범주처럼 값 칸이
@@ -553,9 +589,44 @@ public:
 
     // struct 행 하나의 여러 멤버를 Transaction 하나("Edit {Name}" — 이 행 이름)로 쓴다(ST6b3a 세부
     // 3). 모든 대상이 이미 그 값인 멤버는 건너뛰고, 모두 같으면 명령 없이 성공이다. 멤버 쓰기가
-    // Success가 아니면 Transaction을 취소하고 그 결과를 돌려준다. 오류: struct가 아닌 행
+    // Success가 아니면 Transaction을 취소하고 그 결과를 돌려준다. 이 행의 BeginEdit와 EndEdit
+    // 사이에서는 그 되돌리기에 든다. 그때 실패하면 EndEdit가 전부 취소한다. 오류: struct가 아닌 행
     // Unsupported, 없는 멤버 NotFound, 나머지는 Set과 같다.
     Result<CommandResult> SetMembers(Span<const InspectorMemberValue> values) const noexcept;
+
+    // struct 행의 멤버를 C++ 값으로 읽고 고친다(29장 ST6d23, STD415). 행으로 보이지 않는
+    // 멤버(내놓지 않은 필드)도 된다. FieldValue로 나타낼 수 없는 값을 칸 하나가 통째로 편집할 때
+    // 쓴다(곡선). member는 멤버 필드의 도구 이름, type은 그 멤버의 struct 형식이다. 함수가 받는
+    // 주소는 그 C++ 형식의 사본이다.
+    //
+    // EditMember는 되돌리기 하나다. 모든 대상이 거짓이면 기록 없이 성공이다. title이 비면 "Edit
+    // {이름}"이다. 값의 검증 hook이 거부한 사본은 들어가지 않는다(Failed). 최상위 필드에 setter가
+    // 있으면 명령이 거부한다(NotEditable).
+    // BeginEdit와 EndEdit 사이의 EditMember는 되돌리기 하나로 모인다(이 행의 끌기다 — IsDragging,
+    // 그동안 이 행의 SetMembers를 뺀 다른 쓰기는 Busy). EndEdit(false), CancelDrag, 다시 짓기는
+    // 시작 값으로 되돌린다. 그 사이에 실패한 쓰기가 있으면 EndEdit(true)도 취소한다. 쓴 것이 없으면
+    // 기록을 남기지 않는다.
+    //
+    // 오류: 없는 행이나 멤버 NotFound, struct 행이 아님 Unsupported, 멤버가 type이 아님
+    // TypeMismatch, 읽기 전용 PermissionDenied, 끌기 중인 다른 행 Busy, 열지 않은 EndEdit
+    // WrongContext, 묶이지 않은 함수 InvalidArgument, 사본을 뜰 수 없는 값(강한 참조를 담음)
+    // Unsupported, 할당 실패. 명령의 거부·충돌·실패는 성공 결과 안의 CommandResult다.
+    //
+    // 사용 예(곡선에 키 하나 더하기):
+    //   auto edited = handle.EditMember(
+    //       "curve", GeneratedType<TangentCurve>::Id(),
+    //       InspectorMemberEditor::CreateLambda([&](void* value, uint32) -> Result<bool> {
+    //           auto added = static_cast<TangentCurve*>(value)->TryAddKey(key);
+    //           return added ? Result<bool>::Success(true)
+    //                        : Result<bool>::Failure(added.Error());
+    //       }));
+    Result<void> VisitMember(StringView member, TypeId type,
+                             const InspectorMemberVisitor& visitor) const noexcept;
+    Result<CommandResult> EditMember(StringView member, TypeId type,
+                                     const InspectorMemberEditor& editor,
+                                     StringView title = {}) const noexcept;
+    Result<CommandResult> BeginEdit(StringView title = {}) const noexcept;
+    Result<CommandResult> EndEdit(bool keep) const noexcept;
 
     // 값 칸이 쓰는 대상 Registry 도움이다(29.4절 4).
     // enum 필드의 enum 스키마 lease다(Enum()으로 읽는다 — 쥐는 동안 스키마가 산다). 오류: 없는 행
@@ -569,6 +640,9 @@ public:
     Result<void> NameText(Name name, String& out) const noexcept;
 
 private:
+    friend ROCKS_INSPECTOR_API Result<InspectorValueCell>
+    MakeTypeCell(const InspectorValueArgs& args) noexcept;
+
     InspectorSource* source_ = nullptr;
     uint64 key_ = 0;
 };

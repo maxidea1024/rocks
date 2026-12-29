@@ -430,6 +430,17 @@ struct ROCKS_CORE_API LinearColor {
         return static_cast<float>(luminance);
     }
 
+    // 휘도를 지킨 채 RGB를 회색 쪽으로 amount만큼 옮긴다: Lerp(RGB, Luminance(), amount). 0이면
+    // 그대로, 1이면 회색이다. alpha는 그대로다(UE Desaturate는 alpha도 0 쪽으로 옮긴다). 고칠 수
+    // 없는 곡선처럼 흐리게 보일 색에 쓴다.
+    //
+    // 사용 예:
+    //   const LinearColor faded = color.Desaturated(0.35f);
+    constexpr LinearColor Desaturated(float amount) const noexcept {
+        const float gray = Luminance();
+        return Lerp(*this, LinearColor(gray, gray, gray, a), amount);
+    }
+
     // alpha를 포함한 성분별 선형 보간이다. 유한한 입력에서 t=0이면 정확히 from, t=1이면 정확히
     // to이고 [0,1] 밖의 t는 외삽한다. double로 계산해 float로 한 번 반올림하며 float 범위를 넘는
     // 외삽은 ±Inf가 된다. NaN t는 NaN이다. straight alpha이므로 alpha가 다른 색을 보간하면 투명한

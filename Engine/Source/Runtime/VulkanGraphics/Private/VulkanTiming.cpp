@@ -164,9 +164,10 @@ VKAPI_ATTR VkBool32 VKAPI_CALL VulkanDevice::OnValidationMessage(
     }
 
     // 로더·드라이버의 GENERAL 메시지는 ID 표에 넣지 않고 늘 남긴다(드물다). 그 ID(보통 0)가 같은
-    // 번호의 validation 오류 로그를 가리지 않게 한다.
+    // 번호의 validation 오류 로그를 가리지 않게 한다. PC에 무엇이 깔렸는지에 달린 것이라 검증
+    // 범주에도 넣지 않는다.
     if ((types & VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT) == 0) {
-        Log::Warning(LogGraphicsVulkanValidation, "{MessageId}: {Message}",
+        Log::Warning(LogGraphicsVulkan, "Vulkan loader or driver message {MessageId}: {Message}",
                      data->pMessageIdName != nullptr ? data->pMessageIdName : "",
                      data->pMessage != nullptr ? data->pMessage : "");
         return VK_FALSE;

@@ -60,6 +60,9 @@ using InspectorValueSync =
 struct InspectorValueCell {
     SharedPtr<ui::Element> element{};
     InspectorValueSync sync{};
+    // 참이면 초점이 칸 안에 있어도 sync를 부른다(29장 ST6d23). 치던 글자를 잃을 일이 없는 칸에
+    // 쓴다: 곡선 화면에 초점을 둔 채 되돌려도 곡선이 따라온다. 이 행의 끌기 중에는 부르지 않는다.
+    bool syncsWhileFocused = false;
 };
 
 // 값 칸 공장이다(UE IPropertyTypeCustomization::CustomizeHeader의 값 칸 몫). 실패는 그 오류다(행
@@ -277,6 +280,17 @@ MakeCheckedTextCell(const InspectorValueArgs& args, InspectorTextCheck&& check) 
 //   return MakeMemberCell(args, usesInteger ? "integerValue" : "floatValue");
 ROCKS_INSPECTOR_API Result<InspectorValueCell> MakeMemberCell(const InspectorValueArgs& args,
                                                               StringView member) noexcept;
+
+// 필드 공장이 없었다면 이 행이 보였을 칸이다: 값 형식의 공장으로 만든다. 필드 공장이 기본 칸 옆에
+// 단추를 더할 때 쓴다. 돌려받은 칸은 부른 쪽이 자기 칸 안에 넣고, 다시 보이기(sync)도 자기 sync에서
+// 부른다. 오류: 없는 행이나 형식 공장이 없음 NotFound, 공장의 오류.
+//
+// 사용 예(필드 공장 안):
+//   auto inner = MakeTypeCell(args);
+//   if (!inner) { return inner; }
+//   (void)column->TryAddChild(inner.Value().element);
+ROCKS_INSPECTOR_API Result<InspectorValueCell>
+MakeTypeCell(const InspectorValueArgs& args) noexcept;
 
 // 기본 공장을 InspectorDefaultEditorsOwner 이름으로 등록한다(29장 STD112 — bool 체크 상자,
 // 정수·실수 숫자 칸, 문자열·Name 글자 상자, enum 콤보, Text·Guid·AssetId·Digest256 읽기 전용 글자,

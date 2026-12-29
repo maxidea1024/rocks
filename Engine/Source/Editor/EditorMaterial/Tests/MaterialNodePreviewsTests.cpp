@@ -43,6 +43,27 @@ constexpr Guid PictureConstant{0x4e50, 2};
 constexpr Guid PictureSum{0x4e50, 3};
 constexpr Guid PictureNormalize{0x4e50, 4};
 constexpr Guid PictureTexture{0x4e50, 5};
+
+// isRefusing인 동안 새 할당을 모두 실패로 돌려준다.
+class RefusingAllocator final : public Allocator {
+public:
+    explicit RefusingAllocator(Allocator& inner) noexcept : inner_(inner) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        return isRefusing ? Result<void*>::Failure(ErrorCode::OutOfMemory)
+                          : inner_.Allocate(bytes, alignment, tag);
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner_.Deallocate(address);
+    }
+
+    bool isRefusing = false;
+
+private:
+    Allocator& inner_;
+};
 constexpr Guid PictureOther{0x4e50, 6};
 
 // 텍스처를 시험이 정한 때에 준비하는 대역이다.
@@ -64,6 +85,10 @@ struct FakeNodeTextures final : MaterialNodeTextureAccess {
     }
 
     Result<ui::UiTextureId> Share(AssetId) noexcept override {
+        if (refusesShare) {
+            return Result<ui::UiTextureId>::Failure(ErrorCode::OutOfMemory);
+        }
+
         const uint8 pixel[] = {255, 255, 255, 255};
         auto made = renderer.CreateTexture({.width = 1, .height = 1}, pixel);
         shared += made ? 1 : 0;
@@ -86,6 +111,7 @@ struct FakeNodeTextures final : MaterialNodeTextureAccess {
     MaterialNodeTextureReading reading{};
     int32 held = 0;
     int32 shared = 0;
+    bool refusesShare = false;
 };
 
 // 표에 오른 묶음을 모두 컴파일한 것으로 한다. failing 형식 묶음은 실패다.
@@ -532,6 +558,30 @@ TEST(MaterialNodeTextures_SharesAndReplaces) {
         textures.ReleaseRetired();
         CHECK(fake.shared == 1);
 
+        // 읽지 못했던 큰 mip이 뒤에 올라오면 handle은 그대로여도 다시 잇는다. 그대로 두면 다시 그릴
+        // 까닭이 없어 흐린 그림이 남는다.
+        fake.reading.baseMip = 2;
+        CHECK(textures.Update());
+        textures.ReleaseRetired();
+        const ui::UiTextureId blurred = textures.Find(asset);
+        CHECK(!textures.NeedsUpdate());
+        fake.reading.baseMip = 0;
+        CHECK(textures.NeedsUpdate() && textures.Update());
+        CHECK(!(textures.Find(asset) == blurred) && fake.shared == 2);
+        textures.ReleaseRetired();
+        CHECK(fake.shared == 1 && !textures.NeedsUpdate() && !textures.Update());
+
+        // 보이던 텍스처가 CPU 전용으로 바뀌면 앞 id를 놓는다. 다시 올라오면 다시 잇는다.
+        fake.reading = {.state = MaterialNodeTextureState::Failed};
+        CHECK(textures.NeedsUpdate() && textures.Update());
+        CHECK(textures.StateOf(asset) == MaterialNodeTextureState::Failed);
+        CHECK(textures.Find(asset) == ui::NoUiTexture && fake.shared == 1);
+        textures.ReleaseRetired();
+        CHECK(fake.shared == 0 && !textures.NeedsUpdate() && !textures.Update());
+        fake.Finish(2);
+        CHECK(textures.NeedsUpdate() && !textures.Update());
+        CHECK(textures.StateOf(asset) == MaterialNodeTextureState::Ready && fake.shared == 1);
+
         textures.Drop(asset);
         textures.ReleaseRetired();
         CHECK(fake.held == 1 && fake.shared == 1);
@@ -543,6 +593,42 @@ TEST(MaterialNodeTextures_SharesAndReplaces) {
         REQUIRE(textures.Hold(asset));
         CHECK(!textures.Update());
         CHECK(textures.StateOf(asset) == MaterialNodeTextureState::Failed);
+    }
+
+    CHECK(fake.held == 0);
+}
+
+// 메모리가 모자라도 이미 쓰는 텍스처는 새 판으로 바뀐다. 놓을 자리는 처음 쓸 때 잡는다.
+TEST(MaterialNodeTextures_ReplacesWithoutMemory) {
+    SystemAllocator allocator;
+    ui::NullUiRenderer renderer(allocator);
+    auto access = SharedPtr<FakeNodeTextures>::TryMake(allocator, renderer);
+    REQUIRE(access);
+    FakeNodeTextures& fake = *access.Value();
+    const AssetId asset = FixedId(NormalTextureId);
+    RefusingAllocator limited(allocator);
+    {
+        MaterialNodeTextures textures(limited,
+                                      SharedPtr<MaterialNodeTextureAccess>(access.Value()));
+        limited.isRefusing = true;
+        CHECK(!textures.Hold(asset) && fake.held == 0);
+        limited.isRefusing = false;
+        REQUIRE(textures.Hold(asset));
+        fake.Finish(1);
+        CHECK(!textures.Update());
+        const ui::UiTextureId before = textures.Find(asset);
+
+        limited.isRefusing = true;
+        fake.Finish(2);
+        CHECK(textures.Update() && !textures.NeedsUpdate());
+        CHECK(!(textures.Find(asset) == before) && fake.shared == 2);
+        textures.ReleaseRetired();
+        CHECK(fake.shared == 1);
+
+        fake.reading = {.state = MaterialNodeTextureState::Failed};
+        CHECK(textures.Update() && !textures.NeedsUpdate());
+        textures.ReleaseRetired();
+        CHECK(fake.shared == 0);
     }
 
     CHECK(fake.held == 0);
@@ -781,6 +867,123 @@ TEST(MaterialNodePreviews_WaitsForTextures) {
     CHECK(bench.renderer.LiveMaterials() == 0 && bench.renderer.LiveTextures() == 0);
     CHECK(bench.textures->held == 0);
     CHECK(previews.MakeBody(PictureTexture).Error() == ErrorCode::NotReady);
+}
+
+// 텍스처를 읽지 못하면 까닭을 보이고 텍스처는 계속 쥔다. 텍스처가 회복하면 그래프를 고치지 않아도
+// 그림이 나온다. 보이던 텍스처의 새 판을 잇지 못했을 때도 같다.
+TEST(MaterialNodePreviews_RecoversWithTheTexture) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(
+        PictureTexture, "Material.TextureSample",
+        bench.nodes.Filled("Material.TextureSample", {FixedId(MaskTextureId), AssetId{}})));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureTexture);
+    REQUIRE(picture);
+    REQUIRE(bench.Finish());
+    bench.textures->reading.state = MaterialNodeTextureState::Failed;
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasProblem() && !picture->HasBrush() && bench.textures->held == 1);
+    // 기다리는 동안 프레임을 계속 그리지 않는다.
+    CHECK(previews.IsSettled() && !previews.NeedsFrames(true));
+    const uint64 translations = previews.TranslationCount();
+
+    bench.textures->Finish(1);
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasBrush() && !picture->HasProblem() && bench.textures->shared == 1);
+    CHECK(previews.IsSettled() && !previews.NeedsFrames(true));
+
+    bench.textures->refusesShare = true;
+    bench.textures->Finish(2);
+    previews.Update(true);
+    CHECK(picture->HasProblem() && !picture->HasBrush());
+    CHECK(bench.textures->held == 1 && bench.textures->shared == 0);
+    CHECK(previews.IsSettled() && !previews.NeedsFrames(true));
+
+    bench.textures->refusesShare = false;
+    bench.textures->Finish(3);
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasBrush() && !picture->HasProblem() && bench.textures->shared == 1);
+    CHECK(previews.TranslationCount() == translations && bench.renderer.LiveMaterials() == 1);
+
+    // 보이던 텍스처를 CPU 전용으로 다시 저장하면 앞 그림을 치우고 까닭을 보인다.
+    bench.textures->reading = {.state = MaterialNodeTextureState::Failed};
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasProblem() && !picture->HasBrush());
+    CHECK(bench.textures->held == 1 && bench.textures->shared == 0);
+    CHECK(previews.IsSettled() && !previews.NeedsFrames(true));
+}
+
+// 텍스처와 셰이더가 모두 실패하면 셰이더의 까닭을 보인다. 셰이더를 고치면 텍스처의 까닭으로 바뀐다.
+TEST(MaterialNodePreviews_ShowsTheCurrentProblem) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(
+        PictureTexture, "Material.TextureSample",
+        bench.nodes.Filled("Material.TextureSample", {FixedId(MaskTextureId), AssetId{}})));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureTexture);
+    REQUIRE(picture);
+    REQUIRE(bench.Finish());
+    CHECK(previews.ProblemPattern(PictureTexture).IsEmpty());
+    bench.textures->reading.state = MaterialNodeTextureState::Failed;
+    previews.Update(true);
+    constexpr StringView TextureProblem = "A texture that this node uses could not be loaded";
+    constexpr StringView ShaderProblem = "The material shaders could not be compiled";
+    CHECK(previews.ProblemPattern(PictureTexture) == TextureProblem);
+
+    const auto snapshot = bench.table.Current().snapshot;
+    REQUIRE(snapshot && snapshot->Bundles().Size() == 1);
+    REQUIRE(
+        FinishShaders(bench.nodes.env.allocator, bench.table, BundleId(snapshot->Bundles()[0])));
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(previews.ProblemPattern(PictureTexture).StartsWith(ShaderProblem) &&
+          picture->HasProblem());
+    CHECK(previews.IsSettled() && !previews.NeedsFrames(true));
+
+    REQUIRE(FinishShaders(bench.nodes.env.allocator, bench.table));
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(previews.ProblemPattern(PictureTexture) == TextureProblem && picture->HasProblem());
+    CHECK(previews.IsSettled() && !previews.NeedsFrames(true));
+
+    bench.textures->Finish(1);
+    previews.Update(true);
+    CHECK(picture->HasBrush() && previews.ProblemPattern(PictureTexture).IsEmpty());
+}
+
+// 텍스처를 아직 읽는 중에 틀린 셰이더를 고치면, 텍스처가 올 때까지 끝난 것이 아니다. 기다리기만
+// 하므로 프레임은 그리지 않는다.
+TEST(MaterialNodePreviews_WaitsForTexturesAfterTheShaderIsFixed) {
+    PictureBench bench;
+    REQUIRE(bench.ok);
+    MaterialNodePreviews& previews = *bench.previews;
+    REQUIRE(bench.Add(
+        PictureTexture, "Material.TextureSample",
+        bench.nodes.Filled("Material.TextureSample", {FixedId(MaskTextureId), AssetId{}})));
+    const SharedPtr<MaterialNodePicture> picture = bench.Show(PictureTexture);
+    REQUIRE(picture);
+    REQUIRE(bench.Finish());
+    const auto snapshot = bench.table.Current().snapshot;
+    REQUIRE(snapshot && snapshot->Bundles().Size() == 1);
+    REQUIRE(
+        FinishShaders(bench.nodes.env.allocator, bench.table, BundleId(snapshot->Bundles()[0])));
+    previews.Update(true);
+    CHECK(picture->HasProblem() && previews.IsSettled());
+
+    REQUIRE(FinishShaders(bench.nodes.env.allocator, bench.table));
+    previews.Update(true);
+    CHECK(!picture->HasBrush() && !previews.IsSettled() && !previews.NeedsFrames(true));
+
+    bench.textures->Finish(1);
+    CHECK(previews.NeedsFrames(true));
+    previews.Update(true);
+    CHECK(picture->HasBrush() && !picture->HasProblem() && previews.IsSettled());
 }
 
 // 실시간이면 화면에 보이는 동안만 이어 그린다. 켜고 끄면 브러시를 다시 만든다.

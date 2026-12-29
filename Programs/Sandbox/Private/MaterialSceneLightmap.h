@@ -59,7 +59,8 @@ enum class LightmapSceneFrame : rocks::uint8 {
     CaptureBoth,
     // 섞기를 끈다.
     CapturePlain,
-    // capture의 원본이 모두 맞지 않아 slot이 비고, SkyOccluded의 하늘이 있다.
+    // 두 capture의 cube 자리에 면이 하나뿐인 2D 텍스처를 줘서 slot이 비고, SkyOccluded의 하늘이
+    // 있다.
     SkyEmptySlots,
     // capture를 지운다.
     SkyMixed,
@@ -115,8 +116,7 @@ rocks::render::RenderLightDesc LightmapSceneSun(LightmapSceneFrame frame) noexce
 rocks::render::ViewDesc MakeLightmapSceneView(rocks::render::RenderPath path,
                                               LightmapSceneFrame frame) noexcept;
 // 벽 하나를 비추는 지정 cube capture다. cubemap은 호출자가 채운다.
-rocks::render::RenderReflectionCaptureDesc LightmapSceneCapture(rocks::uint32 side,
-                                                                LightmapSceneFrame frame) noexcept;
+rocks::render::RenderReflectionCaptureDesc LightmapSceneCapture(rocks::uint32 side) noexcept;
 // 원본 cube의 색이다. 두 벽의 반사 배율이 모두 1에서 멀어지는 밝기다.
 rocks::Vec3 LightmapSceneCaptureColor(rocks::uint32 side) noexcept;
 // 왼쪽 벽에서 카메라 쪽으로 나온 선반(cube 메시)이다.

@@ -33,9 +33,11 @@ inline constexpr uint32 TextureNuggetMaxMips = 32;
 // 버전 2: 상주 꼬리 mip 16 byte 정렬(2026-11-25 A5k — RenderBase 6.5절).
 // 버전 4: BC 상주 꼬리 규칙·OnlyFirstMip 단일 mip(AssetSystem 12.5.1절 7 SC1·SC2).
 // 버전 5: 선택 mip(선택 sidecar — AssetSystem 21.1 7 OP3).
+// 버전 6: 스트리밍 mip은 sidecar에 두고(Docs/Design/TextureStreaming 5.7.3절), 품질 등급의 상한은
+// 빈 등급을 채워 적는다.
 inline constexpr NuggetProcessorId TextureCookProcessorId{
     Guid{0x524f434b54455843ull, 0x0000000000000001ull},
-    Guid{0x524f434b54455856ull, 0x0000000000000005ull}};
+    Guid{0x524f434b54455856ull, 0x0000000000000006ull}};
 
 // 텍스처 쿠킹 패키지 bulk 정렬의 하한이다(스트리밍 mip bulk·tailBulk 시작 4 KiB — 렌더 요구,
 // RenderBase 6.5절, AssetSystem 12.14절 A5j3). 프로파일 정렬이 더 크면 그것을 쓴다.

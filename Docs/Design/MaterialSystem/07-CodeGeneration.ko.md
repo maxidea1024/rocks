@@ -76,9 +76,10 @@ pass 셰이더(.rsf, Renderer 스펙)                 MaterialCommon.rsh와 Vert
 
 **레이아웃 서명.** 머티리얼 상수 블록의 정규 layout 표(멤버 이름·타입·offset·크기, 텍스처·샘플러 순번)의 SHA-256이다. job 키 8항(셰이더 시스템 10절)에 들어가고, 쿠킹 셰이더 집합 항목에도 기록되어 실행 때 상수 블록 layout과 대조한다(RenderBase 9.3절·SX6 서명 검증과 같다).
 
-**스트리밍 텍스처 규칙(TextureStreaming 5.3절).**
+**스트리밍 텍스처 규칙(TextureStreaming 5.3·5.8.1절).**
 - Texture Size 노드는 텍스처 slot의 **논리 크기** 상수(상수 블록)를 읽는다. 논리 크기는 바뀌지 않으므로 스트리밍 교체 때 상수 블록을 다시 쓰지 않는다.
-- 명시 LOD 샘플과 정수 Load는 TextureStreaming의 상주 mip helper를 거쳐 생성한다. helper를 쓸 수 없는 식이면 그 텍스처 slot에 "전체 상주 전용" 표지를 달아 번역 결과로 넘긴다(TextureStreaming이 비스트리밍으로 돌린다).
+- 노드가 정한 mip은 원본의 mip이다. 명시 LOD 표본은 IR `ResidentTextureMip`(6.10절)으로 장치의 mip으로 바꾼다. 생성 원문은 `MaterialResidentTextureMip(텍스처, 논리 크기, mip)`이다. 볼륨 머티리얼의 2D bias 표본은 `MaterialResidentTextureBias(…)`이고, bias를 mip으로 읽는 셰이더에서만 바뀐다.
+- 바꿀 수 없는 읽기(gather, Custom HLSL이 mip이나 크기를 직접 다루는 것)를 쓰는 텍스처 slot은 `IrTexture::wholeResident`가 참이다. 머티리얼 캐시가 모든 mip을 올린 뒤에 그린다.
 - 도함수 기반 샘플은 변환하지 않는다.
 
 ### 7.5 임의 HLSL 노드

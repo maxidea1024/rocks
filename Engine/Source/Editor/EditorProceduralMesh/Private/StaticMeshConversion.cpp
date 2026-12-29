@@ -4,7 +4,6 @@
 
 #include "EditorProceduralMeshLog.h"
 #include "StaticMeshConversion.h"
-#include "StaticMeshConversionDialogs.h"
 #include "StaticMeshDraft.h"
 
 #include <AssetDatabase/AssetIndex.h>
@@ -18,6 +17,7 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Shell/NewAssetDialogs.h>
 #include <Localization/Loc.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
@@ -57,19 +57,19 @@ constexpr StringView DefaultName = "ProcMesh";
 // 경로를 묻는 동안 살아 있는 값이다. 경로 대화 상자의 콜백이 쥐고, 취소하면 함께 사라진다.
 struct PendingConversion {
     PendingConversion(Allocator& allocatorIn, EditorAssetSession& assetsIn,
-                      const SharedPtr<StaticMeshConversionDialogs>& dialogsIn) noexcept
+                      const SharedPtr<NewAssetDialogs>& dialogsIn) noexcept
         : allocator(allocatorIn), assets(assetsIn), dialogs(dialogsIn), draft(allocatorIn) {
     }
 
     Allocator& allocator;
     EditorAssetSession& assets;
-    SharedPtr<StaticMeshConversionDialogs> dialogs;
+    SharedPtr<NewAssetDialogs> dialogs;
     // 누른 단추가 붙어 있던 창의 루트다. 단추는 Details가 다시 지어지면 사라진다.
     WeakPtr<ui::Element> window;
     StaticMeshDraft draft;
 };
 
-void ShowConversionError(StaticMeshConversionDialogs& dialogs, const ui::Element& from,
+void ShowConversionError(NewAssetDialogs& dialogs, const ui::Element& from,
                          Text&& message) noexcept {
     if (auto shown = dialogs.ShowError(from, Move(message)); !shown) {
         Log::Warning(LogEditorProceduralMesh,
@@ -232,7 +232,7 @@ void CreateAtPath(const PendingConversion& pending, StringView path) noexcept {
 
 void StartStaticMeshConversion(Allocator& allocator, const ProceduralMeshComponent& component,
                                const ui::Element& from, EditorAssetSession& assets,
-                               const SharedPtr<StaticMeshConversionDialogs>& dialogs) noexcept {
+                               const SharedPtr<NewAssetDialogs>& dialogs) noexcept {
     const auto fail = [&](const TextLiteral& text, ErrorCode error) noexcept {
         Log::Error(LogEditorProceduralMesh,
                    "The procedural mesh could not be saved as a static mesh ({Error})",
