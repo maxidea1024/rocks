@@ -27,6 +27,8 @@
 #include <GraphView/GraphNodeButton.h>
 #include <GraphView/GraphNodeControls.h>
 #include <GraphView/GraphNodeLiveContentSource.h>
+#include <GraphView/GraphNodeMark.h>
+#include <GraphView/GraphNodeMarkSource.h>
 #include <GraphView/GraphPinPresenter.h>
 #include <GraphView/GraphPinVisibility.h>
 #include <GraphView/GraphPreviewWire.h>
@@ -86,6 +88,7 @@ struct GraphNodeContent;
 struct GraphNodeToolTip;
 class GraphNodeElement;
 class GraphNodeLayer;
+class GraphNodeMarkLayer;
 class GraphOverlayLayer;
 struct GraphPointerModifiers;
 class GraphThumbnail;
@@ -600,6 +603,16 @@ public:
     // 지금 그래프의 모든 노드에 실행 칸의 크기를 다시 묻고, 달라진 노드만 다시 채운다. 대상을
     // 고르거나 없앨 때 부른다.
     void RefreshNodeLiveContent() noexcept;
+
+    // 노드의 왼쪽 위 모서리에 누를 수 있는 작은 표시를 다는 처리기다(11.4.25절 GD-V184). null이면
+    // 표시가 없다. 처리기가 쓰는 재료보다 캔버스가 오래 살면 먼저 뗀다. 문서는 바뀌지 않는다.
+    void SetNodeMarkSource(const SharedPtr<GraphNodeMarkSource>& source) noexcept;
+    // 화면 둘레의 노드에 표시를 다시 묻는다(다음 배치에서). 표시가 바뀐 때만 부른다. 새로 보이는
+    // 노드에는 부르지 않아도 묻는다.
+    void RefreshNodeMarks() noexcept;
+    // 마지막 배치에서 놓인 node의 표시 상자(패널 좌표)다. 표시가 없거나, 화면 둘레에 없거나, 다른
+    // 노드가 가렸으면 비었다.
+    Optional<Box2<float>> NodeMarkBounds(Guid node) const noexcept;
 
     // 마지막 배치에서 화면 안에 있는 연결선을 edges 끝에 더한다. 오류: 할당 실패.
     Result<void> CollectVisibleWires(Array<nodegraph::GraphEdge>& edges) const noexcept;
@@ -1204,6 +1217,8 @@ private:
         // 노드의 단추를 눌렀다(11.4.11절 ME0c·11.4.17절 — 놓을 때 위에 있으면 그 일을 한다, drag
         // 없음).
         ButtonPress,
+        // 노드의 표시를 눌렀다(11.4.25절 GD-V184 — 놓을 때 정한다, drag 없음).
+        NodeMarkPress,
         // 취소·실패한 몸짓이다(버튼을 뗄 때 capture만 놓는다).
         Ended
     };
@@ -1251,6 +1266,9 @@ private:
         uint32 dimEpoch = 0;
         // 처리기가 마지막으로 답한 상태다(범위 안으로 자른 값). 노드를 다시 채워도 남는다.
         GraphNodeActivity activity;
+        // 처리기가 답한 표시와 그때의 nodeMarkRevision_이다. 다르면 보일 때 다시 묻는다.
+        GraphNodeMark mark;
+        uint64 markRevision = 0;
     };
 
     // 노드 하나의 진단 표지다(가장 높은 심각도와 줄로 나눈 글 전부).
@@ -1937,6 +1955,22 @@ private:
     void RefreshArrowActivity() noexcept;
     // 화면 둘레의 노드 위에 글을 놓는다(배치에서, 노드를 놓은 뒤).
     Result<void> PlaceCaptions(const ui::Geometry& geometry) noexcept;
+
+    // 노드의 표시다(GraphCanvasNodeMarks.cpp — 11.4.25절 GD-V184).
+    // 패널 점 위의 표시의 노드다. 연결이나 에셋을 끌어 놓을 자리에는 쓰지 않는다.
+    Optional<Guid> NodeMarkAt(Vec2 panelPoint) const noexcept;
+    // 올린 표시를 바꾸고 툴팁을 맞춘다. 노드의 hover는 SetHoverNode가 따로 바꾼다.
+    void SetHoverNodeMark(const Optional<Guid>& node) noexcept;
+    Text HoveredNodeMarkToolTip() const noexcept;
+    Result<SharedPtr<ui::Element>> MakeNodeMarkToolTip() noexcept;
+    ui::PointerReply PressNodeMark(const ui::PointerEvent& event, Guid node) noexcept;
+    void EndNodeMarkPress(const ui::PointerEvent& event) noexcept;
+    // 표시를 누르고 있으면 버린다. 버튼을 떼도 아무 일이 없다.
+    void DropNodeMarkPress() noexcept;
+    // node의 표시다. 다시 물을 때가 되었으면 묻는다.
+    GraphNodeMark NodeMarkOf(Guid node, NodeEntry& entry) noexcept;
+    // 화면 둘레의 노드의 표시를 놓는다(배치에서, 노드를 놓은 뒤).
+    Result<void> PlaceNodeMarks(const ui::Geometry& geometry) noexcept;
     // 시작 핀 가운데 하나라도 pin에 이을 수 있는가다. 판정하지 못하면 참이다(놓을 때 다시 본다).
     bool AcceptsConnect(const nodegraph::GraphReadView& view, const GraphPinRef& pin) noexcept;
     // 재경유 점의 direction 쪽 핀이다(점이 아니면 비었다).
@@ -2019,6 +2053,7 @@ private:
     SharedPtr<GraphArrowLayer> arrowLayer_;
     SharedPtr<GraphNodeLayer> nodeLayer_;
     SharedPtr<GraphCaptionLayer> captionLayer_;
+    SharedPtr<GraphNodeMarkLayer> nodeMarkLayer_;
     SharedPtr<GraphOverlayLayer> overlayLayer_;
     SharedPtr<const GraphVisualRegistry> visuals_;
     // visuals_가 없을 때 쓰는 빈 등록표다(공통 기본색).
@@ -2071,6 +2106,11 @@ private:
     bool hasCaptions_ = false;
     // 배치에서 다시 쓰는 목록이다.
     Array<Guid> captionNodes_;
+    SharedPtr<GraphNodeMarkSource> nodeMarkSource_;
+    // 표시를 다시 물을 때마다 커진다. 0은 묻지 않은 노드다.
+    uint64 nodeMarkRevision_ = 1;
+    Array<Guid> nodeMarkNodes_;
+    Optional<Guid> hoveredNodeMark_;
     SharedPtr<GraphNodeControls> controls_;
     SharedPtr<GraphNodeInnerPins> innerPins_;
     PreviewNodeHandler onPreviewNode_;

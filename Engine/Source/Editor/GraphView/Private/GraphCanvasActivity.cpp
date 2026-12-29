@@ -81,13 +81,18 @@ void GraphCanvas::UpdateToolTip() noexcept {
     toolTipNode_.Reset();
     pinToolTipLabel_ = {};
     const bool wire = !hoveredPin_ && hoveredWire_;
-    Text text = !shaper_ ? Text() : wire ? HoveredWireToolTip() : HoveredPinToolTip();
+    Text text = !shaper_           ? Text()
+                : hoveredNodeMark_ ? HoveredNodeMarkToolTip()
+                : wire             ? HoveredWireToolTip()
+                                   : HoveredPinToolTip();
 
     Result<void> set = Result<void>::Success();
     if (!text.IsEmpty()) {
         // factory가 바뀌면 떠 있는 툴팁이 닫히고 지연부터 다시 센다.
         set = SetToolTipFactory(ToolTipFactory::CreateLambda([this]() noexcept {
-                                    return hoveredPin_ ? MakePinToolTip() : MakeWireToolTip();
+                                    return hoveredNodeMark_ ? MakeNodeMarkToolTip()
+                                           : hoveredPin_    ? MakePinToolTip()
+                                                            : MakeWireToolTip();
                                 }),
                                 text);
     } else if (offersNode) {

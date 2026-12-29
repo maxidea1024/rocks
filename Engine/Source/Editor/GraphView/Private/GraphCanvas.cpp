@@ -4,6 +4,7 @@
 #include "GraphLayoutLookup.h"
 #include "GraphNodeDirty.h"
 #include "GraphNodeLayer.h"
+#include "GraphNodeMarkLayer.h"
 #include "GraphOverlayLayer.h"
 #include "GraphTipBox.h"
 #include "GraphViewClipboard.h"
@@ -118,16 +119,17 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
       diagnostics_(allocator), nestedIssues_(allocator), nodes_(allocator), dirtyNodes_(allocator),
       edgeOps_(allocator), loggedPinFailures_(allocator), loggedFormMismatches_(allocator),
       staleWireNodes_(allocator), staleLookNodes_(allocator), relatedNodes_(allocator),
-      captionNodes_(allocator), fadedItems_(allocator), unusedNodes_(allocator), states_(allocator),
-      gridLines_(allocator), selection_(allocator), preview_(allocator),
-      commentSelection_(allocator), commentPreview_(allocator), shownSelection_(allocator),
-      dragNodes_(allocator), dragComments_(allocator), renameText_(allocator),
-      connectPins_(allocator), connectChecks_(allocator), connectMessages_(allocator),
-      connectTexts_(allocator), connectDimmed_(allocator), connectMoveNodes_(allocator),
-      menuPins_(allocator), menuEntries_(allocator), contextLinks_(allocator),
-      contextLinkNodes_(allocator), contextBreakLabels_(allocator), contextJumpLabels_(allocator),
-      contextStraightenLabels_(allocator), selectionScratch_(allocator),
-      platform_(GraphViewClipboard()), loggedPinValues_(allocator), pinValues_(allocator, this) {
+      captionNodes_(allocator), nodeMarkNodes_(allocator), fadedItems_(allocator),
+      unusedNodes_(allocator), states_(allocator), gridLines_(allocator), selection_(allocator),
+      preview_(allocator), commentSelection_(allocator), commentPreview_(allocator),
+      shownSelection_(allocator), dragNodes_(allocator), dragComments_(allocator),
+      renameText_(allocator), connectPins_(allocator), connectChecks_(allocator),
+      connectMessages_(allocator), connectTexts_(allocator), connectDimmed_(allocator),
+      connectMoveNodes_(allocator), menuPins_(allocator), menuEntries_(allocator),
+      contextLinks_(allocator), contextLinkNodes_(allocator), contextBreakLabels_(allocator),
+      contextJumpLabels_(allocator), contextStraightenLabels_(allocator),
+      selectionScratch_(allocator), platform_(GraphViewClipboard()), loggedPinValues_(allocator),
+      pinValues_(allocator, this) {
     SetClipToBounds(true);
     // 주석 층이 맨 아래다(GD-V90 — 격자 위, 연결선 아래).
     auto comments = SharedPtr<GraphCommentLayer>::TryMake(allocator, allocator, shaper_);
@@ -206,6 +208,21 @@ GraphCanvas::GraphCanvas(Allocator& allocator, SharedPtr<ui::TextShaper> shaper)
 
     captionLayer_ = captions.Value();
     captionLayer_->SetNodeStyle(nodeStyle_);
+    // 노드의 표시는 글 위, 덧층 아래다(11.4.25절 GD-V184).
+    auto marks = SharedPtr<GraphNodeMarkLayer>::TryMake(allocator, allocator);
+    if (!marks) {
+        Log::Error(LogGraphView, "A graph canvas could not create its node mark layer ({Error})",
+                   ErrorCodeName(marks.Error()));
+        return;
+    }
+
+    if (auto added = TryAddChild(marks.Value()); !added) {
+        Log::Error(LogGraphView, "A graph canvas could not attach its node mark layer ({Error})",
+                   ErrorCodeName(added.Error()));
+        return;
+    }
+
+    nodeMarkLayer_ = marks.Value();
     // 덧층이 맨 위다(marquee — GD-V23).
     auto overlay = SharedPtr<GraphOverlayLayer>::TryMake(allocator, allocator);
     if (!overlay) {
@@ -647,6 +664,10 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
         return placed;
     }
 
+    if (auto placed = PlaceNodeMarks(geometry); !placed) {
+        return placed;
+    }
+
     if (overlayLayer_.Get() == nullptr) {
         return Result<void>::Success();
     }
@@ -802,6 +823,15 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
         if (!panning_) {
             // capture 없는 이동은 hover 핀·연결선을 기억한다(강조 — NG5b2).
             GraphHit hit = HitTestGraph(*local);
+            // 표시 위는 그 노드의 몸통이다(11.4.25절 GD-V184).
+            const Optional<Guid> mark = NodeMarkAt(*local);
+            if (mark) {
+                hit = GraphHit{};
+                hit.kind = GraphHitKind::Node;
+                hit.node = *mark;
+            }
+
+            SetHoverNodeMark(mark);
             if (!WiresEditable()) {
                 // 이을 수 없으면 테두리를 밝히지 않는다.
                 hit = BorderAsNode(hit);
@@ -878,6 +908,7 @@ void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
 }
 
 void GraphCanvas::OnMouseLeave(uint32 user) noexcept {
+    SetHoverNodeMark({});
     SetHover({}, {});
     ShowMarkFeedback({}, false);
     SetHoverNode({});
@@ -925,6 +956,12 @@ void GraphCanvas::OnModelChanged(const nodegraph::GraphChangeBatch& batch, bool)
         }
 
         DropLostNodeRename(change);
+        // 누르고 있던 표시의 노드가 사라졌다.
+        if (change.kind == Kind::GraphRemoved || change.kind == Kind::DocumentReloaded ||
+            (change.kind == Kind::NodeRemoved && change.node == pressNode_)) {
+            DropNodeMarkPress();
+        }
+
         switch (change.kind) {
         case Kind::GraphRemoved:
             if (change.graph == graph_) {
@@ -1764,6 +1801,11 @@ void GraphCanvas::ClearNodes() noexcept {
         captionLayer_->ClearCaptions();
     }
 
+    if (nodeMarkLayer_.Get() != nullptr) {
+        nodeMarkLayer_->Clear();
+    }
+
+    SetHoverNodeMark({});
     hasCaptions_ = false;
     arrowsStale_ = false;
     arrowLooksStale_ = false;

@@ -722,6 +722,10 @@ ui::PointerReply GraphCanvas::BeginLeftGesture(const ui::PointerEvent& event, Ve
     // 고치던 이름을 먼저 넣는다. 초점은 이 누름 뒤에 옮겨지므로, 누르자마자 bracket을 여는 연결선
     // 옮기기가 이름을 막지 않게 한다.
     CloseRename(true, false);
+    if (const Optional<Guid> mark = NodeMarkAt(local)) {
+        return PressNodeMark(event, *mark);
+    }
+
     GraphHit hit = HitTestGraph(local);
     if (const Optional<GraphNodeButton> button = ButtonOfHit(hit.kind)) {
         // 단추 누름은 선택을 그대로 둔다(11.4.11절 ME0c). 누를 수 없으면 노드 누름이다.
@@ -881,6 +885,11 @@ ui::PointerReply GraphCanvas::MoveLeftGesture(const ui::PointerEvent& event, Vec
                       ButtonUnder(local, pressNode_, pressButton_)
                           ? GraphAdvancedArrowState::Pressed
                           : GraphAdvancedArrowState::Normal);
+        return {.handled = true};
+    }
+
+    // 표시도 끌지 않는다. 놓을 때 정한다.
+    if (leftGesture_ == LeftGesture::NodeMarkPress) {
         return {.handled = true};
     }
 
@@ -1177,6 +1186,11 @@ ui::PointerReply GraphCanvas::EndLeftGesture(const ui::PointerEvent& event) noex
             PressButton(node, button, event.userId);
         }
 
+        return reply;
+    }
+
+    if (leftGesture_ == LeftGesture::NodeMarkPress) {
+        EndNodeMarkPress(event);
         return reply;
     }
 

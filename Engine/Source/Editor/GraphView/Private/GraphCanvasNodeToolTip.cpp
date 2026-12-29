@@ -39,8 +39,8 @@ bool GraphCanvas::IsReadOnly() const noexcept {
 
 bool GraphCanvas::OffersNodeToolTip() const noexcept {
     // 핀의 글과 표시한 핀의 판정이 앞선다. 테두리의 툴팁은 노드의 것이다.
-    return shaper_ && hoveredNode_ && !hoveredWire_ && !markTarget_ && pinPresenter_ &&
-           pinPresenter_->HasNodeToolTips() &&
+    return shaper_ && hoveredNode_ && !hoveredNodeMark_ && !hoveredWire_ && !markTarget_ &&
+           pinPresenter_ && pinPresenter_->HasNodeToolTips() &&
            (!hoveredPin_ || BorderNode(hoveredPin_->node) != nullptr);
 }
 
