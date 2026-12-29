@@ -264,6 +264,7 @@ struct RigPoseItem {
 | `Break Pose Item` | `Pose Item` → 위의 여섯 | |
 | `Find Pose Item` | `Pose`, `Item` → `Pose Item`, `Index`, `Found` | |
 | `Blend Poses` | `A`, `B`, `Weight`(기본 0.5) → `Pose` | `A`에 있는 요소만. `B`에 없으면 `A`의 것 |
+| `Compare Poses` | `A`, `B`, `All Items`, `Items[]`, `Kind`, `Space`(기본 `Local`), `Position`·`Rotation`·`Scale`·`Curve Threshold`(기본 0.1, 0, 0, 0) → `Equal`, `Changed[]` | UE의 `Get Pose Cache Delta` |
 
 - **같은 요소가 여럿이면** 뒤의 것이 이긴다. 담은 자세의 끝에 `Add`로 하나를 덧붙여 그 요소만 바꿀 수 있다. `Set Pose`는 쓸 수 없는 값인 항목을 먼저 빼므로, 뒤의 것이 틀렸으면 앞의 것을 쓴다. `Set Pose`, `Find Pose Item`, `Blend Poses`가 같다. `Get Pose`는 요소마다 하나만 담는다.
 - **담지 못하는 요소**(없는 요소, 넘친 변환)는 알리고 뺀다. 부모의 차례로 다시 늘어놓으므로 `Items`의 번호와 맞지 않고, 자리를 남길 까닭이 없다. `Initial`의 커브는 값이 없다.
@@ -275,7 +276,8 @@ struct RigPoseItem {
 - **`Set Pose`의 커브**: 값이 있으면 `Weight`로 섞어 쓴다. 값이 없으면 `Weight`가 1일 때만 지운다.
 - **부모.** local은 담을 때의 부모 기준이다. 그 사이에 부모를 바꿨으면 global로 써야 제자리다. UE는 담을 때의 부모로 되돌리는데, 가중을 준 부모 여럿을 담지 못한다. 도움말에 적는다.
 - 요소를 짝지을 때는 번호로 찾는 임시 표를 써서 원소의 수에 비례한다.
-- UE의 `Pose Get Delta`(두 pose가 다른지)는 쓰는 rig를 옮길 때(CTR13) 넣는다. `Pose Get Transform Array`는 `Get Transforms`로 된다. `Pose Asset` 노드(자세 에셋의 이름과 값으로 섞기)는 자세 에셋이 Rocks에 있을 때 CTR9에서 다룬다.
+- **`Compare Poses`**(CTR13d)는 달라진 요소를 `A`의 차례로 내고, `B`에만 있는 것을 뒤에 붙인다. 한쪽에만 있는 것은 달라진 것이다. 고른 요소가 두 pose에 모두 없어도 그렇다. 차이가 문턱과 같거나 크면 달라진 것이고, 문턱이 0이면 그것은 견주지 않는다. 이동과 크기는 축마다 보고, 회전은 두 회전 사이의 각을 본다. UE는 오일러 각을 축마다 빼서 179°와 -179°를 358° 다르다고 한다. 그것은 고쳤다. 값이 없는 커브는 0이고, rig에 없는 요소는 견주지 않는다.
+- UE의 `Pose Get Transform Array`는 담은 값을 배열로 푼다. `Break Pose`로 CTR13d에서 더한다. `Pose Asset` 노드(자세 에셋의 이름과 값으로 섞기)는 자세 에셋이 Rocks에 있을 때 CTR9에서 다룬다.
 
 ## 9.11 디버그 표시
 

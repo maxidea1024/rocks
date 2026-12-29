@@ -225,7 +225,7 @@
 | `String`의 노드, `Int To Name`, `Is Name Valid` | 10.7절. `Append Number`, `Is Name Empty` |
 | `Vector From Float`, `Color From Float`, 변환과 이동·회전·크기를 묶고 푸는 노드 | `Make`와 `Break` |
 | `Is Nearly Zero` | `Nearly Equal`에서 `B`를 비워 둔다 |
-| `Transform Array To SRT` | `For Each`로 나눈다 |
+| `Transform Array To SRT` | `Break Transforms`(CTR13d). UE에서는 값 노드라 `For Each`로 나눌 자리가 없다 |
 | `Get Absolute Time`, `Now` | `World Seconds`. 벽시계는 두지 않는다 |
 | 열거형과 곡선의 상수 노드 | `Constant`, `Evaluate Curve`의 속성 |
 | `Cast Object`, `Make Struct`, `Break Struct` | 그 타입이 없다 |

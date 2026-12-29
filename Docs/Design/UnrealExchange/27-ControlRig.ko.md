@@ -1,0 +1,379 @@
+## 27. Control Rig(UE Control Rig)
+
+UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../ControlRig/README.ko.md) CTR13). UE 경로는 `Engine/Plugins/Animation/ControlRig/Source/`와 `Engine/Plugins/Runtime/RigVM/Source/` 아래다.
+
+### 27.1 단계
+
+| 단계 | 내용 | 선행 |
+|---|---|---|
+| CTR13a | 추출과 UE 노드 목록(UE 플러그인, 27.3절). 낡은 노드를 사본에서 올리는 것을 먼저 시험한다 | CTR10 |
+| CTR13b | 임포터 `unreal_control_rig`, 계층, 컨트롤, 커넥터, 변수(27.4절, 27.5절). 그래프는 비운다 | CTR13a의 형식 |
+| CTR13c | 그래프 변환의 뼈대: 식, 읽는 때, 이벤트와 흐름, 변수, 배열, 타입 맞추기(27.6절–27.8절) | CTR13b |
+| CTR13d | 노드 표 전부와 목록 시험, 모자란 Rocks 노드(27.8절, 27.10절) | CTR13c |
+| CTR13e | 함수, 접은 그래프, 다른 에셋의 함수(27.11절) | CTR13d |
+| CTR13f | 모듈과 조립 rig(27.12절) | CTR13e |
+| CTR13g | golden 묶음과 UE 자세 비교(27.14절) | CTR13a–CTR13f |
+
+자세 비교는 CTR13d부터 노드를 더하면서 함께 한다. 컴파일은 되지만 뜻이 다른 변환은 이것으로만 드러난다.
+
+### 27.2 클래스와 의존
+
+- 교환 클래스 `ControlRig`를 더한다. UE의 두 에셋 클래스가 모두 이 이름으로 나간다. 실제 클래스는 `ueClass`에 남는다.
+
+| UE 클래스 | 그래프가 있는 곳 |
+|---|---|
+| `/Script/ControlRigDeveloper.ControlRigBlueprint`(옛) | 자신 |
+| `/Script/ControlRig.ControlRigRuntimeAsset`(5.8의 새 에셋) | 편집기 전용 하위 객체 `UControlRigEditorAsset`. `GetEditorAsset()`으로 얻는다 |
+
+- 둘 다 `IControlRigEditorAssetInterface`와 `IRigVMEditorAssetInterface`로 같은 것을 준다. 참조와 `objectPath`는 언제나 바깥 에셋이다. `…_C`나 하위 객체를 가리키는 함수의 주인은 바깥 에셋으로 바꾼다.
+- RocksExport가 UE의 `ControlRig`와 `RigVM` 플러그인에 기댄다(모듈 `ControlRig`, `ControlRigDeveloper`, `RigVM`, `RigVMDeveloper`).
+- **함수의 주인과 모듈은 UE에서 soft 경로다.** 닫힘(9.3절)은 hard만 따라가므로, 추출이 이 둘을 hard 의존으로 더한다. 그러지 않으면 함수 라이브러리가 말없이 빠진다. UE의 콘텐츠(`/ControlRig/…`, `/ControlRigModules/…`)도 닫힘이 담는다. Rocks는 이 콘텐츠를 배포하지 않는다. 사용자가 자기 UE에서 내보낸다.
+
+| UE의 참조 | Rocks | 묶음에도 프로젝트에도 없을 때 |
+|---|---|---|
+| 미리 보기 메시, 본을 가져온 메시나 스켈레톤 | `previewMesh`, `skeletonSource`(편집기 전용) | 비우고 경고 `MissingUnrealDependency` |
+| 다른 rig의 함수 | `Rig.CallFunction`의 rig | 옮기지 못한 노드(27.9절) |
+| 조립 rig가 끼운 모듈 | `modules[i].rig` | 그 모듈과 자식을 빼고 경고 |
+
+- rig를 가리키는 의존은 `ControlRig`에서만 순서와 누락 판정에 쓴다. 애니메이션 블루프린트의 노드가 가리키는 rig 등은 어느 임포터도 옮기지 않는다.
+- UE에서는 두 rig가 서로의 함수를 부를 수 있다. Rocks의 함수 참조는 Build 의존이라 이런 묶음은 `UnsupportedCycle`이다. 머티리얼 함수와 같다. 실제로 쓰는 에셋이 나오면 다시 본다.
+
+### 27.3 추출
+
+`FRocksControlRigExtractor`가 쓴다. 에셋의 내용은 그래프와 계층 객체 안에 있어 UPROPERTY 덤프로는 나오지 않는다. 그래서 `data`에 쓴다.
+
+```json
+{
+  "isModular": false,
+  "elements": [
+    { "type": "Bone", "name": "pelvis", "imported": true,
+      "parents": [ { "type": "Bone", "name": "root", "weight": { "Location": 1, "Rotation": 1, "Scale": 1 } } ],
+      "local": { "Translation": { "X": 0, "Y": 0, "Z": 96 } },
+      "metadata": [ { "name": "Tags", "type": "NameArray", "value": ["body"] } ] },
+    { "type": "Control", "name": "hand_l_ctrl", "parents": [],
+      "offset": {}, "shape": {}, "value": {}, "minimum": {}, "maximum": {}, "settings": {} }
+  ],
+  "variables": [ { "name": "Weight", "type": "double", "typeObject": "", "isArray": false, "isPublic": true, "value": 1 } ],
+  "graphs": [
+    { "path": "RigVMModel", "role": "Event",
+      "nodes": [
+        { "name": "SetTransform", "kind": "Unit", "type": "/Script/ControlRig.RigUnit_SetTransform",
+          "position": [240, 0],
+          "pins": [ { "name": "Item", "direction": "Input", "type": "FRigElementKey",
+                      "typeObject": "/Script/ControlRig.RigElementKey", "isArray": false,
+                      "value": { "Type": "Bone", "Name": "hand_l" } } ] } ],
+      "links": [ [ "GetTransform.Transform", "SetTransform.Value" ] ] }
+  ],
+  "modules": [], "connections": [], "bindings": []
+}
+```
+
+**낡은 노드를 먼저 올린다**(CTRD64). UE의 낡은 노드 구조는 187개이고, 로드할 때 저절로 바뀌지 않는다. 추출은 그래프를 임시 패키지에 `DuplicateObject`로 복제하고, 새 `URigVMController`에 스키마와 그래프를 준 뒤 `UpgradeNodes(노드들, true, false)`를 부른다.
+
+- 에셋 전체를 복제하지 않는다. 복제하면 함수의 식별자가 다시 쓰인다.
+- `UpgradeNodes`의 `bRecursive`는 결과를 다시 올린다는 뜻이다. 안쪽 그래프로 내려가지 않으므로 그래프마다 안쪽부터 부른다.
+- 약 60개는 UE에도 올리는 길이 없다. `"isDeprecated": true`로 적어 내보낸다. 흔한 것(`FABRIK`, `CCDIK`, `Twist Bones`, `Distribute Rotation`, `Slide Chain`의 옛 판)은 Rocks의 표에 넣고 나머지는 옮기지 못한 노드다.
+- UE 안에 이렇게 쓰는 선례가 없다. CTR13a가 먼저 확인한다. 되지 않으면 낡은 노드를 그대로 내보내고 UE의 `GetUpgradeInfo`가 주는 새 구조와 핀의 짝을 함께 적는다.
+- 원래 에셋은 건드리지 않는다. 다만 UE가 로드하면서 패키지를 바뀐 것으로 표시하는 일은 이 추출과 상관없이 있다.
+
+**값은 구조로 적는다.** 핀의 값은 UE 안에서 글자다. 뿌리 핀의 `GetDefaultValue()`가 하위 핀을 모두 모아 주므로 그것을 핀의 타입으로 읽어 들인 뒤 11.5절의 덤프로 적는다. Rocks는 UE의 글자 문법을 모른다. 이어지지 않은 입력은 기본값이어도 적는다. 두 엔진의 기본값이 다르다. UE의 글자는 구조 안의 따옴표를 가리지 않으므로, 읽지 못한 값은 하위 핀을 하나씩 읽고, 그래도 안 되면 `value`를 빼고 알린다.
+
+**그 밖의 규칙**
+
+- 연결은 경로의 짝이다. `노드.핀.하위핀`이고 배열의 원소는 번호다(`Parents.0.Weight`).
+- 노드의 `kind`는 `Unit`, `Dispatch`, `Variable`, `FunctionReference`, `FunctionEntry`, `FunctionReturn`, `Collapse`, `Aggregate`, `Reroute`, `Comment`, `Enum`, `InvokeEntry`다. `Aggregate`는 UE에서 `Collapse`의 하위 클래스라 먼저 가린다. 안의 노드 종류와 핀만 적는다.
+- `Dispatch`의 `type`은 factory 구조의 경로다. 핀마다 정해진 타입이 있고, 정해지지 않았으면 `"isWildcard": true`다.
+- 핀에 묶은 변수는 UE가 핀 안에 숨겨 둔 변수 노드다. 보통의 변수 노드와 연결로 풀어 적는다.
+- 숨은 핀(`Hidden`)은 빼고, 상수만 받는 핀(`Visible`)은 넣는다.
+- `GetAllModels`에는 접은 그래프, 함수 라이브러리와 함수의 그래프가 이미 들어 있다. `role`로 `Event`, `Function`, `Collapse`를 가리고 라이브러리 자체와 `Aggregate` 안의 그래프는 뺀다.
+- 함수에는 이름, 분류, 설명, 공개 여부, 값 함수인지, 지역 변수가 붙는다. 함수를 부르는 노드에는 주인의 `objectPath`, 함수 이름, 핀의 목록, 묶은 바깥 변수의 경로가 있다.
+- 요소의 부모 가중, 오프셋, 모양의 변환, 값은 처음 자세(`Initial`)의 것이다. `Settings.ShapeTransform`은 저장되지 않는 값이라 `GetControlShapeTransform`으로 읽는다. 임시 컨트롤(`bIsTransientControl`)은 뺀다.
+- 순서: 요소는 계층의 차례, 그래프와 노드는 경로와 이름의 차례, 연결은 글자의 차례다. 같은 에셋은 같은 bytes를 낸다.
+
+**노드 목록.** commandlet `-run=RocksExport -RigNodes=<파일>`이 등록된 모든 노드의 종류, 핀, 타입, 방향, 기본값, 낡은 것인지를 적는다. 시험 자료 `UnrealRigNodes.json`이 이것이다. 플러그인 `ControlRig`, `RigVM`, `ControlRigSpline`, `FullBodyIK`의 노드만 담는다. 다른 플러그인의 노드(`ControlRigPhysics`, `DeformerGraph` 등)는 옮기지 못한 노드다.
+
+### 27.4 계층과 변수의 변환
+
+**요소**
+
+| UE | Rocks | 비고 |
+|---|---|---|
+| `Bone` | `Bone` | `imported`면 `isFromSkeleton` |
+| `Null` | `Pivot` | |
+| `Control` | `Control`과 `controls`의 설정 | 아래 표 |
+| `Curve` | `Curve` | |
+| `Socket` | `Socket` | 색과 설명은 메타데이터로 온다 |
+| `Connector` | `connectors`에만 적는다 | 요소의 목록에는 넣지 않는다(ControlRig 18.3절). 27.12절 |
+| `Reference` | 뺀다. 경고 | 월드가 자리를 주는 요소다. 따르던 요소는 전역 자리를 지킨 채 남은 부모를 따른다. 없으면 뿌리다 |
+| `Physics` | 뺀다. 경고 | 낡은 요소다 |
+
+- 부모의 가중은 양쪽 다 이동, 회전, 크기로 나뉜다. 그대로 옮긴다.
+- 이름: UE는 공백, `:`, `/`, `|`, `-`, `.`도 받는다. Rocks가 이름으로 받는 것은 그대로 둔다. `/`는 모듈의 경계이므로 `_`로 바꾸고, 그래프의 상수도 함께 바꾼다. 겹치면 번호를 붙이고 알린다.
+- 메타데이터의 종류는 UE의 `ERigMetadataType`이다(`Quat`, `RotatorArray` 등). `Tags`는 `tags`로 간다. 모르는 종류는 빼고 경고한다.
+
+**컨트롤**
+
+| UE | Rocks `ControlRigControl` |
+|---|---|
+| `AnimationType` | `role` |
+| `ControlType` | `type`. `ScaleFloat`, `Scale`, `Rotator` 등은 같은 것이 있다. `TransformNoScale`과 `EulerTransform`은 `Transform`이고 크기는 제한으로 1에 묶는다 |
+| `PrimaryAxis` | `primaryAxis` |
+| `LimitEnabled`, `MinimumValue`, `MaximumValue` | `limits` |
+| `bUsePreferredRotationOrder`, `PreferredRotationOrder` | `rotationOrder`. 쓰지 않으면 `YZX` |
+| `bShapeVisible`, `ShapeName`, `ShapeColor`, 모양의 변환 | 같은 뜻. 모르는 모양의 이름도 그대로 적는다 |
+| 오프셋 | 요소의 `transform` |
+| `DisplayName` | 이름과 다르면 메타데이터 `DisplayName`. 채널 노드가 이것으로 찾는다(27.10절) |
+| `PreferredEulerAngles` | 처음 값의 각도 |
+| `bDrawLimits`, `ShapeVisibility`, `DrivenControls`, `bGroupWithParentControl`, `bRestrictSpaceSwitching`, `FilteredChannels`, `Customization`, `ControlEnum` | 버린다. 편집기의 조작에만 쓴다. 기본값과 다르면 정보로 알린다 |
+
+**변수와 값의 타입**
+
+| UE 타입 | Rocks |
+|---|---|
+| `bool`, `int32`, `float`와 `double`, `FName` | `Bool`, `Int`, `Float`, `Name` |
+| `FString`, `FText` | `Name`. 글자열은 없다. 이름이 될 수 없는 값은 비우고 경고한다 |
+| `FVector2D`, `FVector`, `FQuat`, `FRotator`, `FTransform`, `FLinearColor` | 같은 뜻 |
+| `FEulerTransform` | `Transform`. 180°를 넘는 각은 줄어든다. 넘는 값이면 경고한다 |
+| `FRigElementKey`, `FRigElementKeyCollection` | `Element`, `Element[]` |
+| `FRigPose` | `PoseItem[]` |
+| `FControlRigSpline` | `Transform[]`(ControlRig 15.2절). 조절점과 방식은 남지 않는다 |
+| 열거형, `uint8` | `Int`. 값은 UE의 수다. 핀에 놓을 때 바꾼다(27.6절) |
+| `FBox` | 칸의 묶음 `Min`, `Max`, `IsValid` |
+| 그 밖의 구조 | 칸의 묶음. 칸마다 위의 규칙을 따른다 |
+| 위의 배열 | 같은 타입의 배열. 묶음의 배열은 칸마다 배열이다 |
+| 객체, 배열의 배열, 배열이 든 구조의 배열 | 없다. 쓰는 노드는 옮기지 못한 노드다 |
+
+Rocks에는 구조 타입이 없다. **구조는 칸마다 값 하나로 펼친다**(CTRD65). 변수 하나가 `Aim.Weight`, `Aim.Axis`처럼 여러 변수가 되고, 함수의 핀, `If`, `Select`, 재경유, 배열 노드도 칸마다 하나씩이 된다. 칸이 32개를 넘는 구조는 없는 타입으로 다룬다.
+
+### 27.5 임포터 `unreal_control_rig`
+
+- `settings`에서는 미리 보기 메시만 쓴다. 빌드 설정(`VMCompileSettings` 등)은 버린다.
+- 값과 그래프를 모두 만든 뒤에 출력에 쓴다. 읽다가 실패하면 출력은 바뀌지 않는다.
+- **재임포트는 모든 값과 그래프를 바꾼다.** Rocks에서 고친 그래프도 지워진다. 앞 임포트 뒤에 그래프를 고쳤으면 경고 `RigGraphReplaced`를 낸다. 임포트가 끝난 문서의 해시를 ImportRecord에 적어 두고 견준다.
+- 노드의 id는 (그래프의 경로, UE 노드 이름, 표의 노드 이름, 끼워 넣은 노드면 그것이 놓인 핀의 경로와 원소의 번호)의 해시다. 바뀌지 않은 rig를 다시 임포트하면 파일이 bytes까지 같다.
+- 저장 묶음의 rig를 모두 쓴 뒤 컴파일러를 불러 본다. 오류가 있으면 27.9절의 멈춘 rig로 만들고 진단을 UE 노드의 이름과 함께 남긴다. 옮긴 노드가 컴파일되지 않는 것은 이 임포터의 결함이다. 그래도 프로젝트의 쿠킹을 막지 않는다.
+- 결과를 태그에 적고, 재임포트로 옮긴 rig와 멈춘 rig 사이가 바뀌면 경고 `RigResultChanged`를 낸다(머티리얼의 `MaterialResultChanged`와 같다).
+- 함수 라이브러리만 다시 임포트하면 부르는 rig가 깨질 수 있다. 명령이 그 라이브러리를 쓰는 rig의 검사를 함께 돌리고 깨진 것을 알린다.
+- 보고: 옮긴 노드, 옮기지 못한 노드의 수와 종류별 빈도(10.2절).
+
+### 27.6 식
+
+UE 핀 하나는 Rocks 핀 하나가 아닐 때가 많다. `Aim`은 `Primary.Axis`처럼 구조 하나에 여러 칸을 묶고, `Parent Constraint`의 부모는 (요소, 가중)의 배열이고, `FName` 핀이 컨트롤을 가리킨다. 핀마다 따로 처리하면 연결된 것, 상수인 것, 일부만 연결된 것마다 갈래가 생긴다.
+
+그래서 변환은 핀이 아니라 **식**을 다룬다(CTRD65). UE 핀의 경로 하나는 다음 가운데 하나로 읽힌다.
+
+| 식 | 뜻 |
+|---|---|
+| 상수 | 핀의 값 |
+| 출력 | Rocks 노드의 출력 핀과 그 성분 |
+| 칸의 묶음 | 구조의 칸마다 식 하나 |
+| 원소의 목록 | 배열의 원소마다 식 하나 |
+
+식을 Rocks 핀에 놓을 때 타입을 보고 정한다.
+
+| 놓을 핀 | 식 | 하는 일 |
+|---|---|---|
+| 어느 것이나 | 상수, 타입이 맞는 출력 | 값을 적거나 잇는다 |
+| 벡터, 각도, 색, 변환 | 칸의 묶음 | 상수 칸을 핀에 적고 이어진 칸을 성분 핀에 잇는다. 변환의 회전 아래와 `Any` 핀에는 성분이 없으므로 `Make` 노드를 넣는다 |
+| 요소 | 이어진 `Name`이나 `Type` | `Make Item`을 넣는다 |
+| 배열 | 이어진 원소가 있는 목록 | `Make Array`. 64개를 넘으면 나눠 만들어 `Join Arrays`로 잇는다 |
+| 각도와 벡터 사이 | 출력 | `Break`와 `Make`를 넣는다 |
+| `Name` | 요소 | `Break Item`의 이름 |
+| 열거형 | 이어진 `Int` | 값마다 견주는 `If`의 사슬. 열거자가 16개를 넘으면 옮기지 못한다 |
+| `Int` | Rocks 열거형의 출력 | `Select`로 UE의 수로 바꾼다 |
+
+- UE 구조를 만드는 `Make`와 푸는 `Break`는 노드가 되지 않고 식으로 풀린다.
+- 읽는 쪽의 경로가 출력보다 깊으면(`Transform.Translation.X`) 성분 핀, `Break Item`, `Get At Index`로 내려간다.
+- 요소의 종류는 UE의 비트값(`Null`은 2, `Socket`은 128)이고, Rocks는 요소의 종류와 찾기의 종류가 다른 열거형이다. 핀이 어느 쪽인지 보고 바꾼다. 여러 비트를 합친 값은 찾기에서 `All`이 아니면 옮기지 못한다.
+
+### 27.7 읽는 때
+
+값이 맞아도 읽는 때가 다르면 결과가 다르다. 두 엔진 모두 값 노드를 처음 쓰일 때 한 번 계산하고 다시 쓴다(ControlRig 3.4절). 다른 것은 다음 넷이고, 모두 **숨은 변수**로 맞춘다(CTRD66). 숨은 변수는 임포터가 rig에 더하는 비공개 변수다. 이름은 `UE노드_핀`이고 겹치면 번호를 붙인다.
+
+| 경우 | UE | 하는 일 |
+|---|---|---|
+| UE의 실행 노드가 Rocks에서는 값 노드다(`Find Closest Item`, `Spherical Pose Reader`, `Make Transform Array Relative` 등) | 실행 줄의 그 자리에서 잰다 | 그 자리에서 숨은 변수에 적고, 읽는 쪽은 변수를 읽는다 |
+| 다른 이벤트의 출력, 뒤에 도는 노드의 출력, 돌지 않을 수 있는 노드의 출력을 읽는다 | 앞에 적힌 값이 남아 있다 | 낸 노드 바로 뒤에서 숨은 변수에 적고, 읽는 쪽은 변수를 읽는다 |
+| 입출력 핀에 변수를 통째로 이었다 | 노드가 그 변수를 고친다 | Rocks 노드의 핀도 `InOut`이면 그대로 잇는다. 아니면 노드 뒤에 그 출력을 변수에 적는 `Set Variable`을 넣는다. 배열만이 아니라 모든 타입이 그렇다 |
+| 변수에서 온 값을 풀거나 바꾸는 노드를 끼운다 | 읽을 때마다 변수의 지금 값이다 | 읽는 노드마다 따로 끼운다. 뿌리가 변수이거나 제자리에서 고친 출력일 때만이다. 그 밖에는 같은 출력에 하나만 끼운다 |
+
+- 입출력 핀에 변수가 아닌 출력을 이었으면 UE는 원래 노드의 값까지 바꾼다. 원래 출력을 뒤에서 다시 읽는 노드는 고친 뒤의 출력으로 옮겨 잇는다. 앞뒤를 정할 수 없으면(다른 이벤트, 반복) 경고한다.
+- `Critical Spring Damp`는 자리와 속도를 핀으로 넘긴다. `Use Current`를 켠 `Spring Interpolate`로 옮기고 두 변수에 되적는다. 속도 변수만 밖에서 바꾸는 rig는 결과가 다르므로 경고한다.
+- 함수에 변수를 이은 입력은 UE에서 변수 자체다. Rocks는 복사한다(CTRD51). 함수 안에서 그 변수를 고친 뒤 입력을 다시 읽으면 결과가 다르다. 그런 함수를 부르면 경고한다.
+
+### 27.8 노드 표
+
+UE 노드마다 Rocks 노드 여럿, 속성, 핀의 식을 적은 표를 둔다(CTRD67). 표는 짧은 글이고 노드 하나가 한 묶음이다.
+
+```text
+RigUnit_GetControlFloat
+  value  = Rig.GetControlValue { Type: Float }
+  limits = Rig.GetControlLimits { Type: Float }
+  value.Control  = control(Control)
+  limits.Control = control(Control)
+  FloatValue -> value.Value
+  Minimum -> limits.Minimum
+  Maximum -> limits.Maximum
+
+RigUnit_GetControlTransform
+  when Space is GlobalSpace
+    value = Rig.GetTransform { }
+    value.Item = control(Control)
+    Transform -> value.Transform
+  when Space is LocalSpace
+    value = Rig.GetControlValue { Type: Transform }
+    value.Control = control(Control)
+    Transform -> value.Value
+
+RigUnit_ParentConstraint
+  move = Rig.ParentConstraint { KeepOffset: bMaintainOffset, Rotation: AdvancedSettings.InterpolationType }
+  move.Child = Child
+  move.Parents = Parents[].Item
+  move.Weights = Parents[].Weight
+  move.Weight = Weight
+  drop AdvancedSettings.RotationOrderForFilter
+```
+
+| 줄 | 뜻 |
+|---|---|
+| `이름 = 노드 { 속성: 식 }` | Rocks 노드를 하나 만든다 |
+| `이름.핀 = 식` | 입력 핀에 식을 놓는다 |
+| `UE핀 -> 식` | UE 출력의 식 |
+| `when 핀 is 값` | 핀의 값에 따라 아래 줄을 고른다. `none`과 `empty`는 빈 요소와 빈 배열이다 |
+| `each 배열` | 원소마다 아래의 노드를 만들어 차례로 잇는다(`Set Multiple Controls` 등). 배열이 통째로 이어졌으면 옮기지 못한다 |
+| `latch` | 값 노드를 실행 줄의 자리에서 잰다(27.7절) |
+| `drop UE핀` | 뜻을 알고 버린다. `unless 값`이 있으면 그 값이 아닐 때 경고한다 |
+
+- **고르는 핀이나 속성에 닿은 핀이 이어져 있으면** 값마다 노드를 하나씩 만든다. 실행 노드는 `Branch`나 `Switch`로 가르고 출력은 숨은 변수에 모은다. 값 노드는 `If`로 고른다. `bool`과 값이 여덟 이하인 열거형만이고, 노드 하나에 그런 핀은 하나까지다. 넘거나 수인 속성이면 옮기지 못한다.
+- 상수만 내는 UE 노드(`Rotation Order`, `Ease Type`, `Curve`, `Enum`, `Constant`)에 이은 것은 상수로 본다.
+- 식에 쓰는 함수: `bone`, `control`, `curve`, `pivot`(이름을 요소로), `rotator`(오일러 벡터를 각도로), `radians`, `degrees`, `not`, `scale(식, 수)`, `enum(식, UE이름=Rocks이름 …)`, `isNone`, `isEmpty`. 상수는 바로 계산하고 이어진 것이면 노드를 넣는다.
+- 실행 노드가 여럿이면 적힌 차례로 실행 줄에 잇는다.
+- 표에 있는 핀은 기본값이어도 UE의 값을 적는다. 표에 없는 핀이 있으면 경고한다.
+- 모든 요소를 고르는 노드는 `Whole Rig`를 켠다. UE는 모듈에서도 rig 전체를 본다(ControlRig 18.3절).
+
+**코드가 다루는 노드.** 핀의 수나 타입이 노드마다 다르거나 실행 줄을 가르는 것이다.
+
+| UE | Rocks |
+|---|---|
+| 이벤트 노드 여덟 | 같은 이벤트. 이벤트 그래프가 여럿이면 하나로 모으고 뒤의 그래프를 아래에 놓는다 |
+| `User Defined Event`, `InvokeEntry` | `Rig.NamedEvent`, `Rig.CallEvent`. 이름 없는 이벤트를 부르면 옮기지 못한다 |
+| `Sequence`, `Branch`, `For Loop`, `For Each`, `Break From Loop`, `Continue Loop` | 같은 흐름 노드. 출력이 64개를 넘는 `Sequence`는 겹쳐 만든다 |
+| `Switch`, `Switch Enum` | `Int`의 `Switch`. 경우의 값이 0부터 이어지지 않거나 64개를 넘으면 `Branch`의 사슬이다 |
+| `Run Once` | `Rig.Once`와 `Branch`. 뒤에 `Completed`를 잇는다 |
+| `Timer`(흐름) | `Rig.Timer`와 `Sequence` 하나, 갈래마다 `Branch`. 한 프레임에 여러 갈래가 돌 수 있다 |
+| `For Each Pose Cache Element` | `For Each`와 `Break Pose Item` |
+| `If`, `Select`, `Equals`, `Not Equals`, 배열 노드, 메타데이터와 애니메이션 속성, `Print` | 타입을 받는 노드. `Union`은 `Join Arrays`와 `Unique`다 |
+| `Aggregate` | 두 값 노드의 사슬. `A`, `B`, `C`의 합은 `(A+B)+C`다. 출력을 모은 것도 같은 방법으로 푼다 |
+| 변수 읽기와 쓰기 | `Get Variable`, `Set Variable` |
+| 함수의 입력 인자 읽기 | `Function Input`의 핀. UE도 그렇게 바꿔 읽는다 |
+| 이름으로 찾는 채널 노드 | 컨트롤과 채널이 상수면 그 컨트롤의 자식 채널에서 `DisplayName`이나 이름이 같은 요소. 이어져 있으면 `Find Channel` |
+| `Set Spline Points`, `Set Spline Transforms` | 처음 점을 만들기에서 담는 노드가 함께 든다(ControlRig 15.2절) |
+| `CCDIK`, `Full Body IK` | 요소마다의 설정이 배열로 흩어진다. 설정이 이어져 있으면 옮기지 못한다 |
+
+**타입 맞추기.** UE의 핀에는 타입이 정해져 있고 Rocks의 `Any`는 연결에서 구한다. 상수만 이은 노드는 타입을 알 수 없고 `Int`와 `Float`가 섞이면 `Float`가 된다. 정수 나눗셈처럼 결과가 달라지는 것이 있다. 그래프를 다 만든 뒤 Rocks의 규칙으로 타입을 풀어 UE의 타입과 견준다. 다르면 그 노드의 묶음에서 밖으로 나가는 연결 가운데 타입이 다른 것마다 `Constant`나 변환 노드를 넣고, 이어지지 않은 입력에는 타입을 정한 `Constant`를 넣어 다시 푼다. 그래도 다르면 옮기지 못한 노드다.
+
+사원수의 곱(`Quat Mul`)은 `B`가 먼저다. `Combine Rotations`에 핀을 바꿔 잇는다(ControlRig 10.7절).
+
+### 27.9 옮기지 못한 노드
+
+쿠킹은 에셋 하나만 실패해도 게시하지 않으므로 컴파일되지 않는 rig를 남기지 않는다. 그렇다고 IK 하나가 빠진 rig를 말없이 돌리면 틀린 자세가 나온다. 그래서 결과는 둘이다(CTRD68).
+
+| 결과 | 언제 | 하는 일 |
+|---|---|---|
+| **옮긴 rig** | 이벤트에서 닿는 노드가 모두 옮겨졌다 | 그대로 쓴다 |
+| **멈춘 rig** | 닿는 노드 하나라도 옮기지 못했거나 컴파일 오류가 있다 | 계층, 컨트롤, 변수, 옮긴 노드를 모두 남기고 이벤트의 실행 줄만 끊는다. 입력 자세가 그대로 나간다 |
+
+- 멈춘 rig는 끊은 이벤트마다 주석을 둔다. 무엇을 채워야 하는지, 그 뒤 어느 핀을 다시 이으면 되는지 적는다. 사람이 몇 군데를 채우고 이으면 돈다.
+- 옮기지 못한 노드의 자리는 앞뒤를 이어 둔다. 다시 이었을 때 컴파일되게 하려는 것이다.
+  - 실행 노드는 앞과 뒤를 잇는다. 반복과 갈래는 `Completed`로 잇고 몸통과 갈래에만 있던 노드는 함께 옮기지 못한 것이 된다.
+  - 입출력 핀의 출력은 그 입력을 그대로 낸다. 다른 출력을 읽던 핀은 자기 값을 쓴다.
+  - 그 결과 타입을 잃은 `Any`에는 UE의 타입으로 `Constant`를 넣는다. 더 바뀌지 않을 때까지 되풀이한다.
+  - 그 자리에 주석을 둔다. 제목은 UE 노드의 이름이고 글은 이어졌던 핀과 값이다.
+- 자세와 상관없는 노드(디버그 그리기, `Print`, 측정, Visual Log)는 옮기지 못해도 멈추지 않는다. 건너뛰고 정보로 알린다.
+- 이벤트에서 닿지 않는 노드는 옮기지 못해도 멈추지 않는다. 다만 없는 rig의 함수를 부르는 노드는 닿지 않아도 지운다. 쿠킹의 의존은 닿지 않는 것도 모은다(ControlRig 16.7절).
+- 공개 함수를 옮기지 못했으면 라이브러리는 경고만 하고, 그것을 부르는 rig가 멈춘 rig가 된다. 함수에 표시를 남겨 부르는 쪽이 안다.
+- 노드마다 경고 `UntranslatedRigNode`를 낸다. `detail`은 까닭(대응 없음, 타입, 이어진 속성, 낡은 노드, 없는 함수, 컴파일 오류)이고 로그에 그래프와 노드의 이름이 남는다. 멈춘 rig는 경고 `RigDisabled`를 하나 더 낸다.
+
+### 27.10 모자란 노드와 대응이 없는 노드
+
+**CTR13d에서 Rocks에 더하는 것**
+
+| Rocks | 옮길 UE |
+|---|---|
+| `Compare Poses`(ControlRig 9.10절) | `Get Pose Cache Delta` |
+| `Break Pose`: pose → `Items[]`, `Local[]`, `Global[]`, `Curve Values[]` | `Get Pose Cache Transform Array`, `Get Pose Cache Items`. 계층이 아니라 담은 값을 읽는다 |
+| `Break Transforms`: 변환의 배열 → 이동, 회전, 크기의 배열 | `Transform Array to SRT`. 값 노드라 `For Each`로 나눌 수 없다 |
+| `Find Channel`: 컨트롤과 이름 → 채널 | 이름이 이어진 채널 노드 14개. `DisplayName` 메타데이터와 이름을 본다 |
+| `Get Chain`의 속성 `First Children`: 시작부터 첫 자식을 따라 끝까지 | `Chain Harmonics` |
+| `Closest Points On Rays`의 출력 `Ratio A`, `Ratio B` | `Intersect Ray` |
+| `Alpha Interpolate`의 `Quaternion` | `Alpha Interpolate`(Quat) |
+
+**대응 없음.** 표에 까닭과 함께 적는다.
+
+| UE 노드 | 까닭 |
+|---|---|
+| Pose Asset 노드 13개 | Rocks에 자세 에셋이 없다 |
+| `Get User Data`, `Set Shape Library from User Data`, `Shape Exists`, `Cast` | rig가 밖의 객체를 다루지 않는다 |
+| `Spawn`/`Get`/`Set Component` | 요소에 붙는 컴포넌트가 없다 |
+| `Length`, `Split`, `Join`, `To String`, `From String` 등 글자열 노드 | 글자열이 없다(ControlRig 10.7절). 이름에도 있는 것(`Concat`, `Replace`, `Contains`, `Chop`)과 `Pad Integer`는 옮긴다 |
+| `Reset Hierarchy` | 만들기 이벤트가 언제나 처음 계층에서 시작한다. 만들기의 첫 노드면 건너뛰고 아니면 옮기지 못한다 |
+| `Matrix` 노드 | `From Transform`과 `To Transform`이 맞닿으면 지운다. 나머지는 값 타입이 없다 |
+| `Now`, `Send Event` | 현실의 시각과 이벤트 통지다. 결정적이지 않거나 받는 곳이 없다 |
+
+**건너뛰는 것**(자세에 영향이 없다): `Add Spaces`, `Set Channel Hosts`, `Get`/`Set Driven Controls`, 측정, Visual Log, `Is Asset Editor Open`(거짓), `Get Interaction`(거짓과 빈 목록), `Visual Debug` 값 노드(값은 지나간다).
+
+**뜻이 조금 다른 것.** 옮기고 경고한다.
+
+- `Set Default Parent`는 `Set Parent`다(모든 부모를 바꾸고 전역 자리를 지킨다). `Get Parent` 등의 `bDefault…`가 참이면 처음 부모를 묻는 것인데 Rocks는 지금 따르는 부모를 준다. 부모를 바꾸는 노드가 rig에 없으면 같으므로 그때는 경고하지 않는다.
+- `Average Over Time`과 `Value Over Time`의 프레임 수는 60으로 나눈 초다.
+- 컨트롤을 만드는 노드의 성분마다 다른 제한은 하나로 합친다(ControlRig 9.9절).
+- `Import Skeleton`의 이름공간, 소켓, 가상 본은 고를 수 없다.
+- 디버그 그리기의 `World Offset`이 항등이 아니면 버린다.
+- 벡터의 `Make Relative`와 `Make Absolute`는 부모가 벡터다. 빼기와 더하기로 옮긴다. 사원수의 것과 `Mirror`는 부모를 `Make Transform`으로 만든다.
+- 상자와 광선의 노드는 칸의 묶음과 `Bounds`, `Ray` 노드로 옮긴다. 결과가 다르지 않다.
+
+### 27.11 함수와 접은 그래프
+
+- 함수의 그래프 id는 함수 이름의 해시다. 영문자의 대소문자를 맞춘 뒤 구한다. 핀의 id는 (함수 이름, 핀 이름, 칸, 입력인지)의 해시다. 부르는 쪽은 자기 묶음에 든 핀의 목록만으로 같은 id를 안다. UE에서 함수의 이름을 바꾸면 다른 함수가 되므로 부르던 rig도 함께 다시 임포트한다. UE의 `Variant.Guid`는 갈래끼리 같아서 쓰지 않는다.
+- 불리는 rig가 이미 있으면 함수와 핀이 정말 있는지 확인한다. 없으면 옮기지 못한 노드다.
+- 바깥 변수에 묶은 핀(`bIsInputVariable`)은 `Function Input`이 아니라 함수가 쓰는 바깥 변수다. `Rig.CallFunction`의 변수 잇기로 옮긴다. 묶은 경로가 변수의 칸이면(`Var.X`) 칸의 변수로, 칸이 없는 타입의 성분이면 부르기 앞뒤에서 숨은 변수로 옮긴다.
+- 핀의 타입이 없는 것이면(객체 등) 그 핀을 빼고, 그 핀을 쓰는 노드는 옮기지 못한 노드다.
+- `Function Return`이 실행 줄에 닿지 않는 함수는 출력이 기본값이다. Rocks는 이것을 오류로 보므로 출력을 `Constant`로 채운 `Function Output`을 실행 줄의 끝에 둔다.
+- 접은 그래프는 NodeGraph의 접은 그래프다. 경계의 구조 핀은 칸마다 핀이 된다. 경계의 핀이 64개를 넘으면 펼쳐 옮긴다.
+
+### 27.12 모듈과 조립 rig
+
+- 커넥터의 설정: `Type`(기본, 보조), `bOptional`, `bIsArray`, `bPostConstruction`(→ `isAfterConstruction`), `Description`, `Rules`. 규칙은 UE의 여섯(`And`, `Or`, `Type`, `Tag`, `ChildOfPrimary`, `ArraySize`)을 같은 규칙으로 옮긴다([ControlRig 18.8절](../ControlRig/18-Modules.ko.md)). 플러그인이 더한 규칙은 빼고 경고한다.
+- **모듈 rig의 에셋에 적힌 요소는 옮기지 않는다.** UE의 모듈 인스턴스에는 커넥터만 들어가고, 적힌 본과 컨트롤은 미리 보기에만 쓰인다. Rocks는 적힌 요소를 캐릭터에 넣는다(CTRD61). 그대로 옮기면 만들기 그래프가 만든 것과 겹친다. 스켈레톤에서 온 본만 남기고 나머지는 정보로 알린다.
+- 모듈 설정(`Identifier`, `Icon`, `Category`, `Keywords`, `Description`)은 분류와 검색어, 설명만 쓴다. `ExposedConnectors`는 커넥터의 목록과 같으므로 버린다.
+- 조립 rig의 모듈은 `modules[i]`다. `ParentModuleName`은 `parent`다. 변수 잇기는 모듈에 있고(`Bindings`), 커넥터의 연결은 모델에 `모듈/커넥터`의 목록으로 있다. 대상이 여럿이면 배열 연결이다.
+- `ConfigOverrides`는 변수의 값이다. 변수 안쪽의 경로(`Var->X`)면 모듈의 기본값에 그 칸만 바꾼 값을 적는다. 공개 변수가 아니면 빼고 경고한다.
+- 조립 rig 자신의 그래프는 옮기지 않는다. UE도 돌리지 않는다. Rocks에서는 이벤트가 있으면 컴파일 오류다. 비어 있지 않으면 알린다.
+- 모듈이 멈춘 rig여도 커넥터는 남으므로 조립 rig는 컴파일되고 다른 모듈은 돈다.
+
+### 27.13 결과가 UE와 다른 곳
+
+[ControlRig](../ControlRig/README.ko.md)의 각 장이 적은 차이가 그대로 남는다. 임포터는 값과 연결로 알 수 있는 것만 알린다. 27.7절의 변수, 27.10절의 "뜻이 조금 다른 것"이 그렇다.
+
+### 27.14 시험
+
+- **목록:** `UnrealRigNodes.json`의 낡지 않은 모든 노드가 표, 코드가 다루는 것, 대응 없음, 건너뛰는 것 가운데 정확히 하나에 있다. 표의 노드는 모든 핀이 쓰이거나 버린다고 적혀 있다. 표가 쓰는 Rocks의 노드, 핀, 속성이 있고 타입이 맞다. UE 자기 시험이 목록을 다시 뽑아 자료와 견준다.
+- **표의 노드마다:** 모든 핀이 상수인 것, 모든 핀이 이어진 것을 옮기고 컴파일한다. 출력을 읽는 두 노드 사이에서 변수가 바뀌는 것, 노드와 읽는 노드 사이에서 요소가 움직이는 것, 입출력 핀에 변수를 이은 것은 돌려서 값을 본다.
+- **식:** 일부만 이어진 구조와 배열, 배열의 구조, 구조의 변수와 함수 핀, 이름과 요소, 오일러 벡터, 열거형과 수, 성분까지 내려가는 출력, `Make`를 건너는 것.
+- **읽는 때:** 27.7절의 네 경우를 이벤트 사이, 반복 안, 함수 안에서.
+- **흐름과 타입:** 이벤트 여럿, 65개 갈래, 띄엄띄엄한 `Switch`, 흐름 `Timer`의 여러 갈래, 상수만 이은 `Any`, 정수 나눗셈을 실수 핀에 이은 것, 사원수의 곱.
+- **못 옮긴 노드:** 실행 줄의 가운데와 끝, 값 노드, 반복, 배열을 고치는 노드, 함수 안. 프로젝트가 쿠킹되고, 입력 자세가 그대로 나가고, 실행 줄을 다시 이으면 컴파일된다.
+- **함수와 조립 rig:** 다른 에셋의 함수, 없는 rig, 없는 함수, 서로 부르는 두 rig(오류), 접은 그래프, 묶은 변수, 모듈의 값과 연결, 요소가 적힌 모듈.
+- **명령:** 새 임포트, 재임포트의 bytes, 고친 그래프의 재임포트, 라이브러리만 다시 임포트, 형식 거부, 할당 실패.
+- **UE 자기 시험:** 두 번 내보낸 bytes가 같고, 내보낸 뒤 에셋이 바뀐 것으로 표시되지 않는다. 낡은 노드가 올라간다. 함수의 주인과 모듈이 닫힘에 든다.
+- **golden:** 묶음 `GoldenControlRig.rxbundle`에 UE가 만든 rig들을 넣는다. 팔 IK와 폴, 척추의 스플라인, 조준과 제약, 함수와 반복, 조립한 팔이다. UE가 정한 입력으로 여러 프레임을 돌린 뒤의 모든 요소의 전역 변환을 함께 담고, Rocks가 임포트하고 컴파일해 같은 입력으로 돌린 값과 견준다. 허용 오차는 노드의 장이 적은 차이를 따른다.
+
+### 27.15 결정
+
+| 번호 | 결정 | 까닭 |
+|---|---|---|
+| CTRD64 | 낡은 노드는 UE 안에서 새 노드로 올려 내보낸다 | 낡은 구조 187개를 Rocks가 알 필요가 없다. 핀이 어디로 갔는지는 UE가 안다 |
+| CTRD65 | 핀이 아니라 식을 옮기고, 구조는 칸마다 값 하나로 펼친다 | 상수, 연결, 일부만 연결된 것을 한 방법으로 다룬다. 구조를 버리면 제약의 부모 목록과 상자가 모두 빠진다 |
+| CTRD66 | 읽는 때가 다른 값은 숨은 변수에 담는다 | 값은 맞는데 때가 달라 틀린 자세는 컴파일러도 사람도 찾기 어렵다 |
+| CTRD67 | 노드의 대응은 코드가 아니라 짧은 글의 표로 적는다 | 노드가 600개를 넘는다. 표는 UE의 목록과 기계로 견줄 수 있어 빠진 핀을 시험이 찾는다 |
+| CTRD68 | 닿는 노드 하나라도 옮기지 못하면 이벤트를 끊고 나머지는 모두 남긴다 | 그 노드만 건너뛰면 틀린 자세가 말없이 나가고, 컴파일 오류로 두면 프로젝트의 쿠킹이 막힌다 |

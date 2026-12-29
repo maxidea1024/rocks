@@ -49,3 +49,4 @@ ID는 이 문서가 부여한다(UX). 고정 구현 순서를 바꾸지 않으�
 | IK7a, IK7b | 양쪽 | **구현(2026-12-28, 개정 91)** IK rig 추출, 설정 읽기 도구, 임포터 `unreal_ik_rig`(25.1절) | IkRig IK3 |
 | RTG9a, RTG9b | 양쪽 | **구현(2026-12-28, 개정 92)** 리타기터 추출, 임포터 `unreal_ik_retargeter`(26.1절) | IK7a, IK7b, PoseRetarget RTG6d |
 | IK7c | 양쪽 | **구현(2026-12-28, 개정 92)** golden 묶음 `GoldenRetarget.rxbundle`과 UE 자세 비교(12.3절, 26.7절) | IK7a, IK7b, RTG9a, RTG9b |
+| CTR13a–CTR13g | 양쪽 | UE Control Rig 추출과 임포터 `unreal_control_rig`(27.1절). 설계만 있다 | ControlRig CTR10 |
