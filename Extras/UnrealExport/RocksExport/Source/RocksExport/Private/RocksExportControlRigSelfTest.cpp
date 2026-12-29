@@ -3,6 +3,7 @@
 #include "ControlRigAssetReference.h"
 #include "ControlRigBlueprintLegacy.h"
 #include "ControlRigEditorAsset.h"
+#include "ControlRigOverride.h"
 #include "ControlRigRuntimeAsset.h"
 #include "ModularRig.h"
 #include "ModularRigController.h"
@@ -426,7 +427,7 @@ namespace RocksExportControlRigTestPrivate
 
 		const FString Value = Variables[0].DefaultValue.ToBool() ? TEXT("False") : TEXT("True");
 		Rig->AddMemberVariable(TEXT("Flag"), TEXT("bool"), true, false, TEXT("True"));
-		Expect(Errors, Controller->SetConfigValueInModule(Name, Variables[0].Name, Value, false) && Controller->BindModuleVariable(Name, Variables[1].Name, TEXT("Flag"), false), TEXT("the arm module could not be set up"));
+		Expect(Errors, Controller->SetConfigValueInModule(Name, FControlRigOverrideValue(Variables[0].Name.ToString(), ArmReference.GetVariablesStruct(), Value, Name), false) && Controller->BindModuleVariable(Name, Variables[1].Name, TEXT("Flag"), false), TEXT("the arm module could not be set up"));
 
 		FRocksAssetBody Body;
 		const TSharedPtr<FJsonObject> Data = ExtractTwice(*Modular, Body, Errors) ? Parse(Body.Data) : nullptr;
@@ -464,10 +465,16 @@ namespace RocksExportControlRigTestPrivate
 		LimbVariables->AddMemberVariable(TEXT("Lengths"), TEXT("TArray<double>"), true, false, TEXT("(1.000000,2.000000,3.000000)"));
 		FString Reason;
 		Expect(Errors, LimbRig->TurnIntoControlRigModule(false, &Reason), TEXT("the limb could not be turned into a rig module"));
+		// UE는 저장할 때 종류를 적는다. 저장하지 않은 모듈도 종류가 맞게 나온다.
+		FRocksAssetBody LimbBody;
+		const TSharedPtr<FJsonObject> LimbData = ExtractTwice(*Limb, LimbBody, Errors) ? Parse(LimbBody.Data) : nullptr;
+		Expect(Errors, LimbData.IsValid() && IsText(LimbData, TEXT("rigType"), TEXT("RigModule")), TEXT("the type of a rig module that was not saved"));
+		LimbRig->SetControlRigType(EControlRigType::RigModule);
 
 		UModularRigController* Controller = Cast<IControlRigEditorAssetInterface>(Modular->GetEditorAsset())->GetModularRigController();
-		const FName Name = Controller->AddModuleFromAssetReference(TEXT("Limb"), FControlRigAssetStrongReference(static_cast<UObject*>(Limb)), NAME_None, false);
-		Expect(Errors, !Name.IsNone() && Controller->SetConfigValueInModule(Name, TEXT("Lengths[1]"), TEXT("9.000000"), false), TEXT("the array of the limb module could not be overridden"));
+		const FControlRigAssetStrongReference LimbReference(static_cast<UObject*>(Limb));
+		const FName Name = Controller->AddModuleFromAssetReference(TEXT("Limb"), LimbReference, NAME_None, false);
+		Expect(Errors, !Name.IsNone() && Controller->SetConfigValueInModule(Name, FControlRigOverrideValue(TEXT("Lengths[1]"), LimbReference.GetVariablesStruct(), FString(TEXT("9.000000")), Name), false), TEXT("the array of the limb module could not be overridden"));
 
 		FRocksAssetBody Body;
 		const TSharedPtr<FJsonObject> Data = ExtractTwice(*Modular, Body, Errors) ? Parse(Body.Data) : nullptr;

@@ -87,7 +87,7 @@ namespace RocksRigNodeListPrivate
 	{
 		const FStructOnScope Instance(&Struct);
 		const FRigVMStruct* Node = reinterpret_cast<const FRigVMStruct*>(Instance.GetStructMemory());
-		WriteFlag(TEXT("isDeprecated"), Struct.HasMetaDataHierarchical(FRigVMStruct::DeprecatedMetaName), Writer);
+		WriteFlag(TEXT("isDeprecated"), Struct.HasMetaDataHierarchical(FRigVMStruct::DeprecatedMetaName) != nullptr, Writer);
 		WriteUpgrade(Node->GetUpgradeInfo(), Writer);
 		Writer.Key(TEXT("pins"));
 		Writer.BeginArray();
@@ -166,7 +166,7 @@ namespace RocksRigNodeListPrivate
 
 	static void WriteDispatch(const FRigVMDispatchFactory& Factory, FRocksRigValueWriter& Values, FRocksJsonWriter& Writer)
 	{
-		WriteFlag(TEXT("isDeprecated"), Factory.GetScriptStruct()->HasMetaDataHierarchical(FRigVMStruct::DeprecatedMetaName), Writer);
+		WriteFlag(TEXT("isDeprecated"), Factory.GetScriptStruct()->HasMetaDataHierarchical(FRigVMStruct::DeprecatedMetaName) != nullptr, Writer);
 		Writer.Key(TEXT("pins"));
 		Writer.BeginArray();
 		for (const FArgument& Argument : CollectArguments(Factory))

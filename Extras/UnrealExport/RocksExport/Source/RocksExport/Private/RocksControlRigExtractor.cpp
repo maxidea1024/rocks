@@ -108,7 +108,9 @@ bool FRocksControlRigExtractor::Extract(UObject& Asset, FRocksAssetBody& OutBody
 	FRocksJsonWriter Data(FRocksJsonWriter::EStyle::Pretty, 1);
 	Data.BeginObject();
 	Data.Key(TEXT("rigType"));
-	Data.String(StaticEnum<EControlRigType>()->GetNameStringByValue(int64(Rig->GetControlRigType())));
+	// UE는 GetControlRigType의 값을 저장할 때에야 고친다. 저장하기 전의 rig도 맞도록 같은 규칙으로 정한다.
+	const EControlRigType Type = Rig->IsControlRigModule() ? EControlRigType::RigModule : Rig->IsModularRig() ? EControlRigType::ModularRig : EControlRigType::IndependentRig;
+	Data.String(StaticEnum<EControlRigType>()->GetNameStringByValue(int64(Type)));
 	Data.Key(TEXT("elements"));
 	Elements.Write(*Hierarchy, Data);
 	Data.Key(TEXT("variables"));

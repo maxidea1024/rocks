@@ -565,6 +565,30 @@ TEST(UnrealExchangeControlRig_RejectsBrokenAssemblies) {
     }
 }
 
+// 모듈은 256개까지 옮긴다. 넘은 것은 이름을 알리고 뺀다.
+TEST(UnrealExchangeControlRig_LimitsModules) {
+    constexpr usize MaxModules = 256;
+    ControlRigImportScene scene;
+    REQUIRE(scene.ready);
+    StringBuilder<> modules(scene.allocator);
+    REQUIRE(modules.TryAppend("["));
+    for (usize index = 0; index <= MaxModules; ++index) {
+        REQUIRE(modules.TryAppendFormat(
+            R"({}{{"name": "M{}", "parent": "", "rig": {{"objectPath": "/Game/A/Limb.Limb"}},)"
+            R"( "overrides": [], "bindings": []}})",
+            index == 0 ? "" : ",", index));
+    }
+
+    REQUIRE(modules.TryAppend("]"));
+    ControlRigText text = Assembly();
+    text.modules = modules.View();
+    text.connections = "[]";
+    AssemblyAttempt attempt(scene, text, {});
+    CHECK(attempt.Warned("M256", AssetDiagnosticCode::UnsupportedSetting));
+    REQUIRE(attempt.rig.Modules().Size() == MaxModules);
+    CHECK(attempt.rig.Modules()[MaxModules - 1].name == scene.Text("M255"));
+}
+
 TEST(UnrealExchangeControlRig_AssemblyAllocationFailures) {
     ControlRigImportScene scene;
     REQUIRE(scene.ready);

@@ -254,7 +254,8 @@ ExchangeRigTableWriter::ReadSetting(const ExchangeRigReading& reading, JsonValue
             return ReadTypeSetting(reading, out);
         }
 
-        if (formula.text == "isRead" || formula.text == "hasMany") {
+        if (formula.text == "isRead" || formula.text == "hasMany" ||
+            formula.text == "isLongerThan") {
             return ReadUseSetting(reading, out);
         }
 
@@ -433,7 +434,19 @@ ExchangeRigTableWriter::ReadUseSetting(const ExchangeRigReading& reading, JsonVa
             return State::Failure(count.Error());
         }
 
-        isTrue = isLinked || count.Value() > 1;
+        if (formula.text == "hasMany") {
+            isTrue = isLinked || count.Value() > 1;
+        } else {
+            const uint32 limit = FormulaAt(formula.first).next;
+            const auto most = limit != ExchangeRigNoFormula
+                                  ? TryParseUInt32(FormulaAt(limit).text)
+                                  : Result<uint32>::Failure(ErrorCode::InvalidArgument);
+            if (!most) {
+                return State::Failure(most.Error());
+            }
+
+            isTrue = count.Value() > most.Value();
+        }
     }
 
     const auto value = assembly_.Literal(isTrue ? StringView("true") : StringView("false"));

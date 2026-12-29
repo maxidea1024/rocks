@@ -73,6 +73,12 @@ namespace RocksExportClosurePrivate
 
 	static bool IsNonAssetPackage(const FString& PackageName)
 	{
+		// 조립 rig의 계층이 저장된 뒤에도 약하게 가리킨다.
+		if (PackageName.Equals(TEXT("/Engine/Transient"), ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+
 		for (const TCHAR* Prefix : NonAssetPackagePrefixes)
 		{
 			if (PackageName.StartsWith(Prefix, ESearchCase::IgnoreCase))

@@ -112,6 +112,7 @@ PositionConstraintLocalSpaceOffset
 | `made("속성")` | 이 스플라인을 만든 노드의 설정. rig의 만드는 노드들이 서로 다르면 알 수 없다 |
 | `changesParents()` | rig에 부모를 바꾸는 노드가 있는지 |
 | `isRead(출력)`, `hasMany(배열)` | 출력을 읽는 노드가 있는지, 원소가 둘 이상일 수 있는지 |
+| `isLongerThan(배열, 수)` | 적힌 원소가 그 수보다 많은지. 통째로 이어진 배열은 알 수 없어 거짓이다 |
 | `isLimited(이름)` | 컨트롤의 모든 성분에 최소와 최대가 있는지. 모르는 컨트롤이면 거짓이다 |
 
 - 상수 낱말 `Identity`는 항등 변환과 회전이다. 속성에는 수, 열거자, 이름, 이름의 배열, 곡선, 전신 IK의 목표와 뼈 설정을 적는다.
@@ -210,6 +211,7 @@ PositionConstraintLocalSpaceOffset
 - 가중이 1이 아닌 지역 공간의 `Set Control Vector`와 `Set Control Rotator`: UE는 컨트롤의 값이 아니라 0에서 섞는다. 정수 컨트롤은 UE가 섞은 수를 버림하고 Rocks는 가중 0.5에서 바꾼다.
 - `Multi FABRIK`: UE는 뿌리의 회전을 쓰지 않는다. Rocks에서는 뿌리도 사슬 쪽으로 돈다.
 - `Spline Constraint`의 `Maximum`이 1이 아니면 UE는 `Stretched`에서 두 번 곱하고 `Front`에서는 쓰지 않는다.
+- `RBF Quaternion`과 `RBF Vector` 노드 10개는 `RBF Interpolate`다. UE의 `Gaussian`은 `Radius`를 `2 × Radius²`으로 준 `Exponential`로 옮긴다(ControlRig 14.4절). 결과가 회전이나 변환이면 경고한다. UE는 섞은 회전에 항등 회전을 늘 더해, 목표 위에서도 그 회전의 절반이다. 변환의 크기도 목표에서 멀면 0으로 간다. UE의 결함이라 따르지 않는다. `Swing Angle`은 재는 각이 달라(ControlRig 14.4절) 경고한다. 두 목표가 같은 평면에서 돌 때만 같다. 적힌 목표가 64개를 넘으면 옮기지 못한다.
 - `Modify Transforms`의 `Additive Global`에 부모와 자식이 함께 있으면 UE는 자식을 두 번 옮긴다.
 - `Chain Harmonics`의 `Reach`와 물결을 함께 켜면 UE는 요소마다 차례로, Rocks는 사슬마다 차례로 한다.
 - 스프링이 지금 값을 받으면서 목표에서 시작하는 설정, 참에서 시작하는 `Flip Flop`(UE는 언제나 거짓부터다), 제한이 없는 컨트롤의 최소와 최대를 읽는 것, 정수 컨트롤의 열거형.

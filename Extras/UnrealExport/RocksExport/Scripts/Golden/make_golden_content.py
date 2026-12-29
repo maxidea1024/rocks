@@ -405,6 +405,8 @@ def make_montage(clip_path):
 
 BLEND_ROOT = "/Game/RxGoldenBlend"
 RETARGET_ROOT = "/Game/RxGoldenRetarget"
+CONTROL_RIG_ROOT = "/Game/RxGoldenControlRig"
+ATTRIBUTE_ROOT = "/Game/RxGoldenAttributes"
 
 
 def find_clip(paths):
@@ -463,6 +465,26 @@ def make_retarget(folder):
         log("retarget %s/%s" % (RETARGET_ROOT, name))
 
 
+def make_control_rigs(folder):
+    if not unreal.RocksExportGoldenLibrary.create_control_rig_assets(CONTROL_RIG_ROOT):
+        raise RuntimeError("cannot create the Control Rigs of %s" % CONTROL_RIG_ROOT)
+
+    for name in ("Library", "Limb", "Arm", "Spine", "Aim", "Loop", "Body"):
+        save("%s/CR_Golden%s" % (CONTROL_RIG_ROOT, name))
+        log("control rig %s/CR_Golden%s" % (CONTROL_RIG_ROOT, name))
+
+    if not unreal.RocksExportGoldenLibrary.write_control_rig_poses(CONTROL_RIG_ROOT, "%s/GoldenControlRigPoses.txt" % folder):
+        raise RuntimeError("cannot write the poses of the Control Rigs")
+
+
+def make_attributes(clip_path):
+    if not unreal.RocksExportGoldenLibrary.add_clip_attributes(unreal.load_asset(clip_path)):
+        raise RuntimeError("cannot add the attributes to %s" % clip_path)
+
+    save(clip_path)
+    log("attributes %s" % clip_path)
+
+
 step = sys.argv[1] if len(sys.argv) > 1 else ""
 # Commandlets do not scan the asset registry by themselves (engine content would be missing).
 unreal.AssetRegistryHelpers.get_asset_registry().search_all_assets(True)
@@ -506,8 +528,19 @@ elif step == "retarget" and len(sys.argv) > 2:
         library.delete_directory(RETARGET_ROOT)
 
     make_retarget(sys.argv[2])
+elif step == "controlrig" and len(sys.argv) > 2:
+    if library.does_directory_exist(CONTROL_RIG_ROOT):
+        library.delete_directory(CONTROL_RIG_ROOT)
+
+    make_control_rigs(sys.argv[2])
+elif step == "attributes" and len(sys.argv) > 2:
+    if library.does_directory_exist(ATTRIBUTE_ROOT):
+        library.delete_directory(ATTRIBUTE_ROOT)
+
+    make_attributes(find_clip(import_column(sys.argv[2], ATTRIBUTE_ROOT)))
 else:
     raise RuntimeError("usage: make_golden_content.py content <path to SK_Column.gltf> | redirect | substrate"
-                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf> | grass | retarget <glTF folder>")
+                       " | cloth <path to SK_GoldenCloth.gltf> | blend <path to SK_Column.gltf> | grass | retarget <glTF folder>"
+                       " | controlrig <output folder> | attributes <path to SK_Column.gltf>")
 
 log("done %s" % step)

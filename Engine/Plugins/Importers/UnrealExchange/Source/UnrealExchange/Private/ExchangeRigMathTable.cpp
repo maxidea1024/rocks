@@ -553,10 +553,172 @@ IsNameValid
   Result -> Rig.Logic.Not(Rig.Name.IsEmpty(Value))
 )";
 
+constexpr StringView Interpolations = R"(
+# UE의 Gaussian은 exp(-거리 / 반지름²)이다. 반지름을 2 × 반지름²으로 준 Exponential과 같다(Docs/Design/
+# ControlRig 14.4절). UE의 각은 도, 벡터의 ArcLength의 반지름은 라디안이다.
+MathRBFInterpolateQuatFloat MathRBFInterpolateQuatVector
+  when isLongerThan(Targets,64) is true
+    none Rocks mixes 64 targets at most
+  when DistanceFunction is SwingAngle
+    differs the swing is the angle between the directions of the twist axis, and Unreal measures the angle between the rotations without their twist
+  when SmoothingFunction is Gaussian
+    Output -> Rig.RbfInterpolate{inputType: "Quaternion", rotationDistance: DistanceFunction,
+      kernel: "Exponential"}(Input, Targets.Target, Targets.Value,
+      TwistAxis?: TwistAxis,
+      Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingAngle, SmoothingAngle), 0.03490658503988659),
+      Normalize: bNormalizeOutput)
+  when SmoothingFunction is Exponential Linear Cubic Quintic
+    Output -> Rig.RbfInterpolate{inputType: "Quaternion", rotationDistance: DistanceFunction,
+      kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value,
+      TwistAxis?: TwistAxis, Radius: SmoothingAngle, Normalize: bNormalizeOutput)
+MathRBFInterpolateQuatColor
+  when isLongerThan(Targets,64) is true
+    none Rocks mixes 64 targets at most
+  when DistanceFunction is SwingAngle
+    differs the swing is the angle between the directions of the twist axis, and Unreal measures the angle between the rotations without their twist
+  when SmoothingFunction is Gaussian
+    Output -> Rig.RbfInterpolate{inputType: "Quaternion", rotationDistance: DistanceFunction,
+      kernel: "Exponential"}(Input, Targets.Target, Targets.Value, Default: {"R":0,"G":0,"B":0,"A":0},
+      TwistAxis?: TwistAxis,
+      Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingAngle, SmoothingAngle), 0.03490658503988659),
+      Normalize: bNormalizeOutput)
+  when SmoothingFunction is Exponential Linear Cubic Quintic
+    Output -> Rig.RbfInterpolate{inputType: "Quaternion", rotationDistance: DistanceFunction,
+      kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value, Default: {"R":0,"G":0,"B":0,"A":0},
+      TwistAxis?: TwistAxis, Radius: SmoothingAngle, Normalize: bNormalizeOutput)
+MathRBFInterpolateQuatQuat
+  when isLongerThan(Targets,64) is true
+    none Rocks mixes 64 targets at most
+  when DistanceFunction is SwingAngle
+    differs the swing is the angle between the directions of the twist axis, and Unreal measures the angle between the rotations without their twist
+  when SmoothingFunction is Gaussian
+    Output -> Rig.RbfInterpolate{inputType: "Quaternion", rotationDistance: DistanceFunction,
+      kernel: "Exponential"}(Input, Targets.Target, Targets.Value,
+      TwistAxis?: TwistAxis,
+      Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingAngle, SmoothingAngle), 0.03490658503988659),
+      Normalize: bNormalizeOutput)
+  when SmoothingFunction is Exponential Linear Cubic Quintic
+    Output -> Rig.RbfInterpolate{inputType: "Quaternion", rotationDistance: DistanceFunction,
+      kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value,
+      TwistAxis?: TwistAxis, Radius: SmoothingAngle, Normalize: bNormalizeOutput)
+  differs Unreal adds the identity rotation to every result, which halves the rotation on a target
+MathRBFInterpolateQuatXform
+  when isLongerThan(Targets,64) is true
+    none Rocks mixes 64 targets at most
+  when DistanceFunction is SwingAngle
+    differs the swing is the angle between the directions of the twist axis, and Unreal measures the angle between the rotations without their twist
+  when SmoothingFunction is Gaussian
+    Output -> Rig.RbfInterpolate{inputType: "Quaternion", rotationDistance: DistanceFunction,
+      kernel: "Exponential"}(Input, Targets.Target, Targets.Value,
+      TwistAxis?: TwistAxis,
+      Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingAngle, SmoothingAngle), 0.03490658503988659),
+      Normalize: bNormalizeOutput)
+  when SmoothingFunction is Exponential Linear Cubic Quintic
+    Output -> Rig.RbfInterpolate{inputType: "Quaternion", rotationDistance: DistanceFunction,
+      kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value,
+      TwistAxis?: TwistAxis, Radius: SmoothingAngle, Normalize: bNormalizeOutput)
+  differs Unreal adds the identity rotation to every result, which halves the rotation on a target, and shrinks the scale away from the targets
+MathRBFInterpolateVectorFloat MathRBFInterpolateVectorVector
+  when isLongerThan(Targets,64) is true
+    none Rocks mixes 64 targets at most
+  when SmoothingFunction is Gaussian
+    when DistanceFunction is Euclidean Manhattan
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: "Exponential"}(Input, Targets.Target, Targets.Value,
+        Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingRadius, SmoothingRadius), 2.0),
+        Normalize: bNormalizeOutput)
+    when DistanceFunction is ArcLength
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: "Exponential"}(Input, Targets.Target, Targets.Value,
+        Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingRadius, SmoothingRadius), 114.59155902616465),
+        Normalize: bNormalizeOutput)
+  when SmoothingFunction is Exponential Linear Cubic Quintic
+    when DistanceFunction is Euclidean Manhattan
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value,
+        Radius: SmoothingRadius, Normalize: bNormalizeOutput)
+    when DistanceFunction is ArcLength
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value,
+        Radius: Rig.Math.Multiply(SmoothingRadius, 57.29577951308232), Normalize: bNormalizeOutput)
+MathRBFInterpolateVectorColor
+  when isLongerThan(Targets,64) is true
+    none Rocks mixes 64 targets at most
+  when SmoothingFunction is Gaussian
+    when DistanceFunction is Euclidean Manhattan
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: "Exponential"}(Input, Targets.Target, Targets.Value, Default: {"R":0,"G":0,"B":0,"A":0},
+        Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingRadius, SmoothingRadius), 2.0),
+        Normalize: bNormalizeOutput)
+    when DistanceFunction is ArcLength
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: "Exponential"}(Input, Targets.Target, Targets.Value, Default: {"R":0,"G":0,"B":0,"A":0},
+        Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingRadius, SmoothingRadius), 114.59155902616465),
+        Normalize: bNormalizeOutput)
+  when SmoothingFunction is Exponential Linear Cubic Quintic
+    when DistanceFunction is Euclidean Manhattan
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value, Default: {"R":0,"G":0,"B":0,"A":0},
+        Radius: SmoothingRadius, Normalize: bNormalizeOutput)
+    when DistanceFunction is ArcLength
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value, Default: {"R":0,"G":0,"B":0,"A":0},
+        Radius: Rig.Math.Multiply(SmoothingRadius, 57.29577951308232), Normalize: bNormalizeOutput)
+MathRBFInterpolateVectorQuat
+  when isLongerThan(Targets,64) is true
+    none Rocks mixes 64 targets at most
+  when SmoothingFunction is Gaussian
+    when DistanceFunction is Euclidean Manhattan
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: "Exponential"}(Input, Targets.Target, Targets.Value,
+        Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingRadius, SmoothingRadius), 2.0),
+        Normalize: bNormalizeOutput)
+    when DistanceFunction is ArcLength
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: "Exponential"}(Input, Targets.Target, Targets.Value,
+        Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingRadius, SmoothingRadius), 114.59155902616465),
+        Normalize: bNormalizeOutput)
+  when SmoothingFunction is Exponential Linear Cubic Quintic
+    when DistanceFunction is Euclidean Manhattan
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value,
+        Radius: SmoothingRadius, Normalize: bNormalizeOutput)
+    when DistanceFunction is ArcLength
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value,
+        Radius: Rig.Math.Multiply(SmoothingRadius, 57.29577951308232), Normalize: bNormalizeOutput)
+  differs Unreal adds the identity rotation to every result, which halves the rotation on a target
+MathRBFInterpolateVectorXform
+  when isLongerThan(Targets,64) is true
+    none Rocks mixes 64 targets at most
+  when SmoothingFunction is Gaussian
+    when DistanceFunction is Euclidean Manhattan
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: "Exponential"}(Input, Targets.Target, Targets.Value,
+        Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingRadius, SmoothingRadius), 2.0),
+        Normalize: bNormalizeOutput)
+    when DistanceFunction is ArcLength
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: "Exponential"}(Input, Targets.Target, Targets.Value,
+        Radius: Rig.Math.Multiply(Rig.Math.Multiply(SmoothingRadius, SmoothingRadius), 114.59155902616465),
+        Normalize: bNormalizeOutput)
+  when SmoothingFunction is Exponential Linear Cubic Quintic
+    when DistanceFunction is Euclidean Manhattan
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value,
+        Radius: SmoothingRadius, Normalize: bNormalizeOutput)
+    when DistanceFunction is ArcLength
+      Output -> Rig.RbfInterpolate{inputType: "Vector", vectorDistance: DistanceFunction,
+        kernel: SmoothingFunction}(Input, Targets.Target, Targets.Value,
+        Radius: Rig.Math.Multiply(SmoothingRadius, 57.29577951308232), Normalize: bNormalizeOutput)
+  differs Unreal adds the identity rotation to every result, which halves the rotation on a target, and shrinks the scale away from the targets
+)";
+
 constexpr StringView Prefix = "RigVMFunction_";
 
 constexpr ExchangeRigTableText Tables[] = {
-    {Prefix, Numbers}, {Prefix, Vectors}, {Prefix, Rotations}, {Prefix, Times}, {Prefix, Names},
+    {Prefix, Numbers}, {Prefix, Vectors}, {Prefix, Rotations},
+    {Prefix, Times},   {Prefix, Names},   {Prefix, Interpolations},
 };
 
 } // namespace exchange_rig_math_table

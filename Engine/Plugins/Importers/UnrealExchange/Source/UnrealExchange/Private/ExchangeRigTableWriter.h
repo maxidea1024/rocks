@@ -127,7 +127,8 @@ private:
     Result<SettingState> ReadTypeSetting(const ExchangeRigReading& reading,
                                          JsonValue& out) noexcept;
     // "isRead(핀)"은 UE 출력을 읽는 노드가 있는지, "hasMany(핀)"은 배열의 원소가 둘 이상일 수
-    // 있는지다.
+    // 있는지다. "isLongerThan(핀, 수)"는 적힌 원소가 그 수보다 많은지다. 통째로 이어진 배열은
+    // 모른다.
     Result<SettingState> ReadUseSetting(const ExchangeRigReading& reading, JsonValue& out) noexcept;
     // "columns(핀, 칸…)"은 구조의 배열에서 적은 칸만 담은 값이다. 다른 칸은 이어져 있어도 된다.
     Result<SettingState> ReadColumns(const ExchangeRigReading& reading, JsonValue& out) noexcept;
