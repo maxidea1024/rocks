@@ -28,8 +28,10 @@ public:
     // 포트 클래스를 등록하고 그 Plume 타입을 돌려준다. types로 desc.objectType의 lease를 얻어
     // 클래스를 검사한다. 타입 이름은 리플렉션 클래스 이름이다(namespace 뺌 — "CurvePort"). 같은
     // 서술(같은 objectType·functions 주소·크기·멤버 핀·대상·upgrade·인스턴스 데이터 크기·실행
-    // bit)을 다시 주면 같은 타입이다. 오류(Error 로그 한 줄 — 포트·함수·인자 이름):
-    // InvalidArgument(9.7.3절 검사, 인스턴스 데이터 크기 상한·모르는 실행 bit — 9.10.2절),
+    // bit·class flag·문제 종류 테이블 주소·크기·수집 함수)을 다시 주면 같은 타입이다. 오류(Error
+    // 로그 한 줄 — 포트·함수·인자 이름): InvalidArgument(9.7.3절 검사, 인스턴스 데이터 크기
+    // 상한·모르는 실행 bit — 9.10.2절, 문제 종류 검사 —
+    // 09.23-Pu8hExternalPortAndIssues.ko.md 9.23.2절: kind 겹침·빈 키·테이블과 수집 함수 한쪽만),
     // AlreadyExists(같은 objectType의 다른 서술, 타입 이름이 포트가 아닌 타입),
     // CapacityExceeded(포트 수·사용자 타입 상한), OutOfMemory, types 조회 오류(ShuttingDown 등).
     static Result<PlumeTypeId> Register(TypeRegistry& types,
@@ -43,6 +45,10 @@ public:
 
     // 서술 안 함수(대소문자 구별)다. 포트 타입이 아니거나 함수가 없으면 null이다.
     static const PlumePortFunction* FindFunction(PlumeTypeId type, StringView function) noexcept;
+
+    // 서술의 문제 종류(PlumePortIssue::kind)다. 포트 타입이 아니거나 종류가 없으면 null이다.
+    // 수명: 프로세스 끝까지.
+    static const PlumePortIssueKindDesc* FindIssueKind(PlumeTypeId type, uint32 kind) noexcept;
 };
 
 // 등록표가 받는 포트 클래스 수 상한이다(넘으면 Register가 CapacityExceeded).

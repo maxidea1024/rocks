@@ -97,6 +97,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO51 | `PlumeCollisionChannel` 핀에 프로젝트 충돌 채널 이름 보이기·숨김 풀기(UE `UCollisionProfile`) | PU16 편집기 enum 핀 표시 | 지금은 enum 이름, 8–63 숨김(9.22.3절) |
 | PUO52 | 에셋 태그 `CPUCollision`(UE `GetAssetTagsForContext`) | Plume 에셋 태그 길(18장 자산 고르기) | 9.22.7절 |
 | PUO53 | `MousePositionPort` viewport 두 경우: 화면 나눔의 viewport 전체 크기(UE `GetViewportSize` — PlayerController에 viewport 전체 크기가 필요), 플레이어 없는 편집기 미리보기의 마우스(UE `GCurrentLevelEditingViewportClient`) | 화면 나눔 호스트, PU16 Strata 미리보기 viewport | 9.23.4절 |
+| PUO54 | 포트 글(`PlumePortText` — 함수 설명 9.7.2절·문제 종류 글 9.23.2절)의 영어 Loc 테이블 수집. 글이 `Loc("키", "원문")` 호출이 아니라 정적 테이블 값이라 text-sync가 모으지 못한다(9.16절 "text-sync로 영어 테이블을 맞춘다"도 지금 테이블에 없다). text-sync가 `PlumePortText` 초기화를 모으게 하거나(Localization 세션 요청) 편집기가 등록표에서 글을 내보내는 길 가운데 고른다 | PU17 |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록

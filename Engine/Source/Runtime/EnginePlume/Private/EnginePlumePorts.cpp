@@ -208,7 +208,9 @@ constexpr PlumePortClassDesc CameraDesc{
     .instanceDataSize = static_cast<uint32>(sizeof(CameraPortInstanceData)),
     .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::TickGroups |
                PlumePortRuntimeFlags::RefreshInPlace,
-    .classFlags = PlumePortClassFlags::None};
+    .classFlags = PlumePortClassFlags::None,
+    .issueKinds = {},
+    .collectIssues = nullptr};
 
 } // namespace
 

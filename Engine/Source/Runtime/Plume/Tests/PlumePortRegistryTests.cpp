@@ -432,7 +432,9 @@ TEST(Plume_PortRegistryRejects) {
                                       .upgrade = nullptr,
                                       .instanceDataSize = 0,
                                       .runtime = PlumePortRuntimeFlags::None,
-                                      .classFlags = PlumePortClassFlags::None};
+                                      .classFlags = PlumePortClassFlags::None,
+                                      .issueKinds = {},
+                                      .collectIssues = nullptr};
         auto registered = PlumePortRegistry::Register(scene.types, desc);
         CHECK((!registered && registered.Error() == ErrorCode::AlreadyExists));
         CHECK(logs.CountWith(LogLevel::Error, NameUsedTemplate, "Port=PlumeFixtureClashPort;") >=
@@ -509,7 +511,9 @@ TEST(Plume_PortRegistryConcurrentFind) {
                                          .upgrade = nullptr,
                                          .instanceDataSize = 0,
                                          .runtime = PlumePortRuntimeFlags::None,
-                                         .classFlags = PlumePortClassFlags::None};
+                                         .classFlags = PlumePortClassFlags::None,
+                                         .issueKinds = {},
+                                         .collectIssues = nullptr};
     auto registered = PlumePortRegistry::Register(scene.types, desc);
     shared.registered.Signal();
     CHECK(worker.Join() == platform::ThreadStatus::Success);

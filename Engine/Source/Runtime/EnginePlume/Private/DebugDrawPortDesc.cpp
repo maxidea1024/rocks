@@ -453,7 +453,9 @@ constexpr PlumePortClassDesc DebugDrawDesc{
     .instanceDataSize = static_cast<uint32>(sizeof(DebugDrawPortInstanceData)),
     .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
                PlumePortRuntimeFlags::RefreshInPlace,
-    .classFlags = PlumePortClassFlags::None};
+    .classFlags = PlumePortClassFlags::None,
+    .issueKinds = {},
+    .collectIssues = nullptr};
 
 } // namespace
 
