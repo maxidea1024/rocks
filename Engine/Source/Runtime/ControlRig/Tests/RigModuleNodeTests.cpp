@@ -541,9 +541,9 @@ TEST(RigModuleNodes_RemovesOnlyItsOwn) {
     RigModuleScene remove("Rig.RemoveItem", Type::Float, {}, RigEvent::Construction);
     const uint32 count = remove.hierarchy.ElementCount();
     for (const uint32 element : {remove.root, remove.hand, remove.rightFinger}) {
-        remove.Aim(0, element);
-        CHECK(remove.RunIn(remove.left).firstFailure.error == RigNodeError::NotAllowed &&
-              remove.hierarchy.ElementCount() == count);
+        remove.Input(0).Get<RigElementRef>() = remove.Found(element);
+        CHECK(remove.RunIn(remove.left).firstFailure.error == RigNodeError::NotAllowed);
+        REQUIRE(remove.hierarchy.ElementCount() == count);
     }
 
     // 다른 모듈의 요소가 따르는 것도 빼지 못한다.

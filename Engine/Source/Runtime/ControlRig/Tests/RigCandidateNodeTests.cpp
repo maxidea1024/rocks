@@ -144,7 +144,7 @@ TEST(RigCandidateNodes_DiscardIgnoresTheRest) {
 TEST(RigCandidateNodes_DefaultsAreAllKept) {
     CandidateScene scene("Rig.SetDefaultTargets");
     CHECK(scene.candidates.AddDefault(scene.root));
-    scene.AimAll(0, scene.rightFinger, scene.hand);
+    scene.WriteAll(0, scene.Found(scene.rightFinger), scene.Found(scene.hand));
     CHECK(scene.RunIn(scene.left).failureCount == 0 &&
           DefaultsAre(scene.candidates, scene.rightFinger, scene.hand));
     // 후보가 아닌 것은 알리고 나머지는 고른다.

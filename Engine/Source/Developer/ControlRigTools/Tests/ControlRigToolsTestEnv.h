@@ -321,7 +321,15 @@ struct GraphScene {
         nodegraph::PinValueEntry entry(env.allocator);
         entry.pin = env.N(pin);
         CHECK(record && entry.value.bytes.TryAppend(record.Value().View()));
-        CHECK(NodeIn(graph, node).inputDefaults.TryPushBack(Move(entry)));
+        Array<nodegraph::PinValueEntry>& defaults = NodeIn(graph, node).inputDefaults;
+        for (nodegraph::PinValueEntry& each : defaults) {
+            if (each.pin == entry.pin) {
+                each = Move(entry);
+                return;
+            }
+        }
+
+        CHECK(defaults.TryPushBack(Move(entry)));
     }
 
     void Canonicalize() noexcept {

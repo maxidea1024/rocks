@@ -48,6 +48,11 @@ struct RigModuleScene : RigNodeProbe {
         return item;
     }
 
+    // 노드가 낸 요소처럼 찾은 번호가 있다. 이름만으로는 바탕의 hand가 자기 모듈의 것에 가려진다.
+    RigElementRef Found(uint32 element) const noexcept {
+        return RigElementRef{hierarchy.Key(element), element};
+    }
+
     void Write(uint32 pin, StringView name, RigElementKind kind = RigElementKind::Bone) noexcept {
         Input(pin).Get<RigElementRef>() = Written(name, kind);
     }

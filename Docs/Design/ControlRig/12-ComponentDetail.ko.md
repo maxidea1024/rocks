@@ -244,7 +244,7 @@ void ResetSimulation() noexcept;
 - `SetLinkWeight`는 섞던 바탕과 잇기의 상태를 지킨다. 입력의 가중이 바뀌면 쉬는 rig도 다시 푼다. 출력의 가중은 풀지 않고 다시 쓰기만 한다.
 - **함수로 준 값.** 컨트롤과 변수의 값은 이름마다 마지막 것을 기억한다. 컨트롤의 `Current`를 `SetElementTransform`으로 옮긴 것도 값이다. 로드를 기다리는 동안 준 값은 연결할 때 들어간다. 변수는 연결할 때, 컨트롤은 만든 뒤에 넣는다. 수 하나(`Float`)는 `ScaleFloat` 컨트롤에도 넣는다. 에셋을 다시 저장하거나 `referenceMesh`가 늦게 와서 다시 연결해도 게임이 준 값이 남는다. 게임이 주지 않은 값은 rig의 새 기본값이다. `SetRig`로 다른 rig를 고르면 모두 잊는다. 새 rig에 이름이 없거나 타입이 맞지 않으면 한 번 경고하고 버린다. 메모리가 모자라 다시 연결하지 못하면 다음 프레임에 다시 하고 값은 남는다. 다른 rig를 로드하는 동안 준 값은 새 rig의 것이다. 도는 rig에도 넣어 보고, 맞지 않아도 오류가 아니다. 고른 rig가 없거나 로드에 실패했으면 `NotReady`다. 본에 쓰는 것은 기억하지 않는다. 로드 전이면 `NotReady`다. 만들기를 기다리는 동안에도 컨트롤의 `Current`가 아니면 `NotReady`다. 만들기가 지운다.
 - 새 rig를 로드하는 동안 앞의 rig가 돈다. 로드에 실패하면 멈추고 오류를 한 번 적는다. 비우면 바로 멈춘다. 다시 저장된 에셋이 틀렸으면 옛 판으로 계속한다.
-- 공통 오류: `NotReady`(연결 전), `NotFound`, `TypeMismatch`, `InvalidArgument`, `Unsupported`(변수의 `isPublic`이 거짓). UE처럼 실패를 단위 변환으로 돌려주지 않는다.
+- 공통 오류: `NotReady`(연결 전), `NotFound`, `TypeMismatch`, `InvalidArgument`, `Unsupported`(변수의 `isPublic`이 거짓이거나 다른 변수에서 값을 받는다). UE처럼 실패를 단위 변환으로 돌려주지 않는다.
 
 ### Sparks
 
