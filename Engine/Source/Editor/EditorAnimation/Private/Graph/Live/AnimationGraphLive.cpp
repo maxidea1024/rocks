@@ -62,20 +62,20 @@ void AnimationGraphLive::Stop() noexcept {
     blends_.Clear();
 }
 
-void AnimationGraphLive::SetHasTarget(bool hasTarget) noexcept {
-    if (hasTarget_ == hasTarget) {
-        return;
-    }
-
+void AnimationGraphLive::ChangeTarget(bool hasTarget) noexcept {
     hasTarget_ = hasTarget;
     expectsChange_ = false;
     isForced_ = false;
     pending_.Clear();
     hasPending_ = true;
+    // 화면의 자료에 있는 이름의 번호는 앞 대상의 것이다.
+    shown_.Clear();
+    ClearValues();
+    names_.Clear();
 }
 
-void AnimationGraphLive::Take(const SkeletalMeshComponent& mesh,
-                              SkeletalMeshGraphRole role) noexcept {
+void AnimationGraphLive::Take(const SkeletalMeshComponent& mesh, SkeletalMeshGraphRole role,
+                              const AnimationGraphTracedPlace& place) noexcept {
     if (!model_ || !hasTarget_) {
         return;
     }
@@ -84,11 +84,12 @@ void AnimationGraphLive::Take(const SkeletalMeshComponent& mesh,
     bool areBlendsChanged = false;
     Result<void> taken = mesh.CollectAnimationTrace(role, trace_);
     if (taken) {
-        // 창의 미리 보기는 이 그래프를 가장 바깥에서 재생한다.
-        taken = pending_.Read(trace_, 0, names_);
-        const auto blends =
-            blends_.Read(trace_.graphs.IsEmpty() ? Span<const SharedPtr<const AnimationBlendData>>()
-                                                 : trace_.graphs[0].binding->Data().blends.View());
+        // 자리에 없으면 비운다.
+        const uint32 graph = place.Find(trace_);
+        taken = pending_.Read(trace_, graph, names_);
+        const auto blends = blends_.Read(graph == NoAnimationGraphLiveIndex
+                                             ? Span<const SharedPtr<const AnimationBlendData>>()
+                                             : trace_.graphs[graph].binding->Data().blends.View());
         areBlendsChanged = !blends || blends.Value();
         if (taken && !blends) {
             taken = Result<void>::Failure(blends.Error());

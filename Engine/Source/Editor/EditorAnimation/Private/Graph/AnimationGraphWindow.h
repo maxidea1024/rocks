@@ -10,7 +10,9 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Delegate.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/String.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <GraphView/GraphTabs.h>
@@ -47,6 +49,7 @@ namespace rocks::editor {
 
 class AnimationGraphApplying;
 class AnimationGraphEditorNodes;
+class AnimationGraphEditorRegistration;
 class AnimationGraphLiveCanvas;
 class AnimationGraphLiveControl;
 class AnimationGraphMembersView;
@@ -78,6 +81,8 @@ struct AnimationGraphWindowArgs {
     AnimationGraphEditorNodes* nodes = nullptr;
     // 열린 창들의 적용한 서명이다.
     AnimationGraphSignatures* signatures = nullptr;
+    // 열린 창들이다. 다른 창의 캐릭터를 볼 때 쓴다. 없으면 Debug Target에 나오지 않는다.
+    const AnimationGraphEditorRegistration* windows = nullptr;
     // 노드가 가리키는 에셋을 연다.
     AssetKindRegistry* kinds = nullptr;
     SharedPtr<ui::CommandSet> commandSet{};
@@ -197,6 +202,17 @@ public:
         return liveControl_;
     }
 
+    // 미리 보기의 캐릭터와 이 그래프를 재생하는 역할을 visitor에 준다. 오류: 놓은 뒤이거나 장면이
+    // 없음 NotReady, World의 오류.
+    Result<void> VisitPreview(const Delegate<void(SkeletalMeshComponent&, SkeletalMeshGraphRole)>&
+                                  visitor) const noexcept;
+
+    // 이 창의 그래프 에셋과 그 미리 보기 사본이다. 자리는 가장 바깥이다.
+    AnimationGraphTracedPlace TracedPlace() const noexcept;
+
+    // 에셋의 지금 이름을 out에 쓴다. 오류: 놓은 뒤 NotReady, ReadAssetName의 오류.
+    Result<void> ReadName(String& out) const noexcept;
+
     // tab의 캔버스에 실행 상태를 잇는 것이다. 없으면 null이다.
     AnimationGraphLiveCanvas* LiveCanvas(const GraphTab& tab) const noexcept;
 
@@ -264,10 +280,7 @@ private:
     // 미리 보기의 캐릭터가 진행할 때마다 실행 상태를 옮겨 적는다.
     void TakeLive(SkeletalMeshComponent& mesh) noexcept;
     // 볼 대상을 고르는 것을 만든다. 첫 탭보다 먼저다.
-    Result<void> BuildLive() noexcept;
-    // 미리 보기의 캐릭터를 visitor에 준다. 오류: 장면이 없음 NotReady, World의 오류.
-    Result<void> VisitPreview(
-        const Delegate<void(SkeletalMeshComponent&, SkeletalMeshGraphRole)>& visitor) noexcept;
+    Result<void> BuildLive(const AnimationGraphWindowArgs& args) noexcept;
     // 적용한 프로그램을 적고, 실행 상태를 보이는 캔버스들에 보인다.
     void ShowLive() noexcept;
     bool NeedsLive() const noexcept;

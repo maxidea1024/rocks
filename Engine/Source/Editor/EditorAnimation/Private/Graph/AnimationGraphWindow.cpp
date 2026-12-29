@@ -280,7 +280,7 @@ Result<void> AnimationGraphWindow::BuildGraph(const AnimationGraphWindowArgs& ar
         return started;
     }
 
-    if (auto built = BuildLive(); !built) {
+    if (auto built = BuildLive(args); !built) {
         return built;
     }
 

@@ -51,7 +51,8 @@ Result<void> FillSection(ui::ToolBarBuilder& bar, const MenuFillContext& fill,
         return Result<void>::Success();
     }
 
-    const bool hasTarget = window->LiveControl()->Target() != AnimationGraphLiveTarget::None;
+    const bool hasTarget =
+        window->LiveControl()->TargetKind() != AnimationGraphLiveTargetKind::None;
     bar.BeginSection(AnimationGraphEditorDebugTargetSection);
     bar.AddComboButton(
         Text(hasTarget ? PreviewText : NoneText), TargetIcon,

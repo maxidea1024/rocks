@@ -4,6 +4,7 @@
 
 #include "AnimationGraphWindow.h"
 
+#include "../AssetName.h"
 #include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewSceneTab.h"
 #include "AnimationGraphApplying.h"
@@ -121,7 +122,7 @@ void AnimationGraphWindow::ReleasePreview() noexcept {
     }
 }
 
-Result<void> AnimationGraphWindow::BuildLive() noexcept {
+Result<void> AnimationGraphWindow::BuildLive(const AnimationGraphWindowArgs& args) noexcept {
     auto made = SharedPtr<AnimationGraphLiveControl>::TryMake(allocator_, allocator_);
     if (!made) {
         return Result<void>::Failure(made.Error());
@@ -130,6 +131,7 @@ Result<void> AnimationGraphWindow::BuildLive() noexcept {
     liveControl_ = Move(made.Value());
     return liveControl_->Start(
         {.live = &live_,
+         .finder = {.extensions = args.extensions, .windows = args.windows, .window = this},
          .visit = Delegate<Result<void>(const AnimationGraphLiveControl::Visitor&)>::CreateRaw(
              this, &AnimationGraphWindow::VisitPreview),
          .redraw = Delegate<void()>::CreateLambda([this]() noexcept {
@@ -146,7 +148,7 @@ Result<void> AnimationGraphWindow::BuildLive() noexcept {
 }
 
 Result<void> AnimationGraphWindow::VisitPreview(
-    const Delegate<void(SkeletalMeshComponent&, SkeletalMeshGraphRole)>& visitor) noexcept {
+    const Delegate<void(SkeletalMeshComponent&, SkeletalMeshGraphRole)>& visitor) const noexcept {
     const AnimationPreview* const shown = preview_ ? preview_->Preview() : nullptr;
     EditorPreviewScene* const scene = shown != nullptr ? shown->Scene() : nullptr;
     if (scene == nullptr) {
@@ -161,6 +163,18 @@ Result<void> AnimationGraphWindow::VisitPreview(
         [&visitor, role](SkeletalMeshComponent& mesh) noexcept { visitor.Execute(mesh, role); });
 }
 
+AnimationGraphTracedPlace AnimationGraphWindow::TracedPlace() const noexcept {
+    return {.isOutermost = true,
+            .path = {},
+            .asset = asset_,
+            .copy = applying_ ? applying_->ShownAsset() : asset_};
+}
+
+Result<void> AnimationGraphWindow::ReadName(String& out) const noexcept {
+    return assets_ != nullptr ? ReadAssetName(assets_->Packages(), asset_, out, allocator_)
+                              : Result<void>::Failure(ErrorCode::NotReady);
+}
+
 AnimationGraphLiveCanvas* AnimationGraphWindow::LiveCanvas(const GraphTab& tab) const noexcept {
     for (const SharedPtr<AnimationGraphLiveCanvas>& canvas : liveCanvases_) {
         if (canvas->IsOf(tab)) {
@@ -172,6 +186,11 @@ AnimationGraphLiveCanvas* AnimationGraphWindow::LiveCanvas(const GraphTab& tab) 
 }
 
 void AnimationGraphWindow::TakeLive(SkeletalMeshComponent& mesh) noexcept {
+    // 다른 캐릭터를 보는 동안에는 LiveControl이 모은다.
+    if (liveControl_->TargetKind() != AnimationGraphLiveTargetKind::Preview) {
+        return;
+    }
+
     live_.Take(mesh, preview_->IsPostProcess() ? SkeletalMeshGraphRole::PostProcess
                                                : SkeletalMeshGraphRole::Main);
 }
@@ -185,6 +204,7 @@ void AnimationGraphWindow::ShowLive() noexcept {
         live_.Maps().SetApplied(checker_.Map().program);
     }
 
+    liveControl_->Update();
     live_.Update();
     for (const SharedPtr<AnimationGraphLiveCanvas>& canvas : liveCanvases_) {
         canvas->Refresh(tabs_);
@@ -192,7 +212,7 @@ void AnimationGraphWindow::ShowLive() noexcept {
 }
 
 bool AnimationGraphWindow::NeedsLive() const noexcept {
-    if (live_.NeedsUpdate()) {
+    if (liveControl_->NeedsUpdate() || live_.NeedsUpdate()) {
         return true;
     }
 

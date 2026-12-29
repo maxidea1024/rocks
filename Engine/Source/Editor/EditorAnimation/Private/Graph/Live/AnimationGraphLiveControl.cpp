@@ -6,12 +6,14 @@
 
 #include "../../EditorAnimationLog.h"
 #include "AnimationGraphLive.h"
+#include "AnimationGraphLiveFrame.h"
 #include "AnimationGraphLiveValueText.h"
 
 #include <AnimationGraph/AnimationGraphBinding.h>
 #include <AnimationGraph/AnimationGraphData.h>
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraphTools/AnimationSourceValue.h>
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/Name.h>
@@ -23,6 +25,11 @@
 namespace rocks::editor {
 
 namespace animation_graph_live_control {
+
+// 기억한 캐릭터를 다시 찾는 간격(Update의 수)이다. 게임이 시작하고 캐릭터가 늦게 생기거나 그래프를
+// 늦게 로드하기도 한다. 못 찾을 때마다 두 배로 늘려, 없는 캐릭터를 찾느라 큰 World를 계속 훑지
+// 않는다.
+constexpr uint32 FirstSearchInterval = 30;
 
 constexpr TextLiteral ValueText =
     Loc("AnimationGraphEditor.Live.PinValue", "Value: {Value}",
@@ -38,53 +45,192 @@ Result<void> AnimationGraphLiveControl::Start(Args&& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (args.live == nullptr || !args.visit.IsBound() || !args.redraw.IsBound() ||
-        !args.targetChanged.IsBound()) {
+    if (args.live == nullptr || args.finder.window == nullptr || !args.visit.IsBound() ||
+        !args.redraw.IsBound() || !args.targetChanged.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    auto finder =
+        UniquePtr<AnimationGraphTargetFinder>::TryMake(allocator_, allocator_, args.finder);
+    if (!finder) {
+        return Result<void>::Failure(finder.Error());
+    }
+
+    finder_ = Move(finder.Value());
     args_ = Move(args);
+    target_.kind = AnimationGraphLiveTargetKind::Preview;
     return Result<void>::Success();
 }
 
 void AnimationGraphLiveControl::Stop() noexcept {
     args_ = {};
+    finder_.Reset();
+    target_ = AnimationGraphLiveTarget(allocator_);
+    remembered_.Reset();
     trace_.Clear();
 }
 
-AnimationGraphLiveTarget AnimationGraphLiveControl::Target() const noexcept {
-    return args_.live != nullptr && args_.live->HasTarget() ? AnimationGraphLiveTarget::Preview
-                                                            : AnimationGraphLiveTarget::None;
-}
-
-void AnimationGraphLiveControl::ChooseTarget(AnimationGraphLiveTarget target) noexcept {
-    if (args_.live == nullptr || target == Target()) {
+void AnimationGraphLiveControl::ChooseTarget(AnimationGraphLiveTarget&& target) noexcept {
+    if (args_.live == nullptr) {
         return;
     }
 
-    args_.live->SetHasTarget(target != AnimationGraphLiveTarget::None);
+    remembered_.Reset();
+    if (!target.IsSame(target_)) {
+        SetTarget(Move(target));
+    }
+}
+
+void AnimationGraphLiveControl::ChooseTarget(AnimationGraphLiveTargetKind kind) noexcept {
+    ChooseTarget(AnimationGraphLiveTarget(allocator_, kind));
+}
+
+void AnimationGraphLiveControl::SetTarget(AnimationGraphLiveTarget&& target) noexcept {
+    target_ = Move(target);
+    args_.live->ChangeTarget(target_.kind != AnimationGraphLiveTargetKind::None);
     // 멈춘 캐릭터도 다시 모은다.
-    args_.redraw.Execute();
+    RequestRedraw();
     args_.targetChanged.Execute();
 }
 
+Result<void> AnimationGraphLiveControl::ListTargets(Array<AnimationGraphLiveTarget>& out) noexcept {
+    return finder_ ? finder_->List(out) : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void AnimationGraphLiveControl::Update() noexcept {
+    if (args_.live == nullptr) {
+        return;
+    }
+
+    if (!NeedsUpdate()) {
+        FindRemembered();
+        return;
+    }
+
+    const AnimationGraphTracedPlace place = Place();
+    const AnimationGraphTargetFinder::Reach reach = finder_->Visit(
+        target_, Visitor::CreateLambda([this, &place](SkeletalMeshComponent& mesh,
+                                                      SkeletalMeshGraphRole role) noexcept {
+            args_.live->Take(mesh, role, place);
+        }));
+    // 지금 볼 수 없는 것은 사라진 것이 아니다. 표시를 그대로 둔다.
+    if (reach != AnimationGraphTargetFinder::Reach::Gone) {
+        return;
+    }
+
+    remembered_.Reset();
+    if (target_.kind == AnimationGraphLiveTargetKind::Tryout) {
+        searchedSession_ = target_.session;
+        remembered_ = Optional<AnimationGraphLiveTarget>(Move(target_));
+    }
+
+    SetTarget(AnimationGraphLiveTarget(allocator_, AnimationGraphLiveTargetKind::Preview));
+}
+
+void AnimationGraphLiveControl::FindRemembered() noexcept {
+    using namespace animation_graph_live_control;
+    if (!remembered_) {
+        return;
+    }
+
+    // 번호는 다시 쓰지 않고 커진다. 캐릭터가 사라진 게임에서는 찾지 않는다.
+    const uint32 session = finder_->LastSession();
+    if (session <= remembered_->session) {
+        return;
+    }
+
+    if (session != searchedSession_) {
+        searchedSession_ = session;
+        searchInterval_ = FirstSearchInterval;
+        searchWait_ = 0;
+    }
+
+    if (searchWait_ > 0) {
+        --searchWait_;
+        return;
+    }
+
+    Array<AnimationGraphLiveTarget> targets(allocator_);
+    if (auto listed = finder_->List(targets); !listed) {
+        // 게임을 볼 수 없는 프레임이면 다음에 다시 본다. 그 밖의 오류도 화면에는 영향이 없다.
+        return;
+    }
+
+    AnimationGraphLiveTarget* found = nullptr;
+    for (AnimationGraphLiveTarget& target : targets) {
+        if (target.session <= remembered_->session || !target.IsNamedLike(*remembered_)) {
+            continue;
+        }
+
+        if (found != nullptr) {
+            // 어느 것인지 알 수 없다.
+            remembered_.Reset();
+            return;
+        }
+
+        found = &target;
+    }
+
+    if (found != nullptr) {
+        remembered_.Reset();
+        SetTarget(Move(*found));
+        return;
+    }
+
+    searchWait_ = searchInterval_;
+    searchInterval_ =
+        searchInterval_ < NumericLimits<uint32>::Max() / 2 ? searchInterval_ * 2 : searchInterval_;
+}
+
+AnimationGraphTracedPlace AnimationGraphLiveControl::Place() const noexcept {
+    return NeedsUpdate() ? finder_->PlaceOf(target_) : AnimationGraphTracedPlace{};
+}
+
+void AnimationGraphLiveControl::RequestRedraw() noexcept {
+    if (NeedsUpdate()) {
+        finder_->RequestRedraw(target_);
+    } else {
+        args_.redraw.Execute();
+    }
+}
+
+Result<void> AnimationGraphLiveControl::VisitTarget(const Visitor& visitor) noexcept {
+    using Reach = AnimationGraphTargetFinder::Reach;
+    if (args_.live == nullptr || target_.kind == AnimationGraphLiveTargetKind::None) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (target_.kind == AnimationGraphLiveTargetKind::Preview) {
+        return args_.visit.Execute(visitor);
+    }
+
+    const Reach reach = finder_->Visit(target_, visitor);
+    return reach == Reach::Reached
+               ? Result<void>::Success()
+               : Result<void>::Failure(reach == Reach::Busy ? ErrorCode::Busy
+                                                            : ErrorCode::NotReady);
+}
+
 Result<void> AnimationGraphLiveControl::VisitShown(const Visitor& visitor) noexcept {
-    if (args_.live == nullptr || !args_.live->HasTarget() || !args_.live->IsShowing()) {
+    if (args_.live == nullptr || !args_.live->IsShowing()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     Result<void> read = Result<void>::Failure(ErrorCode::NotReady);
-    const Result<void> visited = args_.visit.Execute(Visitor::CreateLambda(
-        [this, &visitor, &read](SkeletalMeshComponent& mesh, SkeletalMeshGraphRole role) noexcept {
+    const AnimationGraphTracedPlace place = Place();
+    const Result<void> visited = VisitTarget(
+        Visitor::CreateLambda([this, &visitor, &read, &place](SkeletalMeshComponent& mesh,
+                                                              SkeletalMeshGraphRole role) noexcept {
             read = mesh.CollectAnimationTrace(role, trace_);
             if (!read) {
                 return;
             }
 
             // 화면의 자료를 모은 뒤에 다른 판이 들어왔으면 번호의 뜻이 다르다.
+            graph_ = place.Find(trace_);
             const bool isShown =
-                !trace_.graphs.IsEmpty() && !trace_.updateFailed &&
-                trace_.graphs[0].binding->Data().programHash == args_.live->Shown().program;
+                graph_ != NoAnimationGraphLiveIndex && !trace_.updateFailed &&
+                trace_.graphs[graph_].binding->Data().programHash == args_.live->Shown().program;
             if (isShown) {
                 visitor.Execute(mesh, role);
             } else {
@@ -99,7 +245,7 @@ Result<void> AnimationGraphLiveControl::VisitShown(const Visitor& visitor) noexc
 bool AnimationGraphLiveControl::Finish(const Result<void>& changed, StringView action) noexcept {
     if (changed) {
         args_.live->ExpectChange();
-        args_.redraw.Execute();
+        RequestRedraw();
         return true;
     }
 
@@ -119,7 +265,7 @@ bool AnimationGraphLiveControl::MovePlayback(Guid node, float ratio) noexcept {
     const AnimationGraphLive& live = *args_.live;
     const Optional<uint32> pose = live.FindPose(node);
     const AnimationGraphLiveFrame::Playback* const playback = live.FindPlayback(node);
-    if (!live.HasTarget() || !pose || playback == nullptr) {
+    if (!pose || playback == nullptr) {
         return false;
     }
 
@@ -127,7 +273,7 @@ bool AnimationGraphLiveControl::MovePlayback(Guid node, float ratio) noexcept {
     const double position = static_cast<double>(ratio) * playback->length;
     Result<void> moved = Result<void>::Failure(ErrorCode::NotReady);
     // 다른 판이 도는지는 함수가 본다.
-    const Result<void> visited = args_.visit.Execute(
+    const Result<void> visited = VisitTarget(
         Visitor::CreateLambda([&live, &moved, index, position](SkeletalMeshComponent& mesh,
                                                                SkeletalMeshGraphRole) noexcept {
             moved = mesh.DebugSetPlaybackPosition(live.Shown().path, live.Shown().program, index,
@@ -137,7 +283,7 @@ bool AnimationGraphLiveControl::MovePlayback(Guid node, float ratio) noexcept {
 }
 
 bool AnimationGraphLiveControl::CanSetState(Guid node) const noexcept {
-    if (args_.live == nullptr || !args_.live->HasTarget()) {
+    if (args_.live == nullptr) {
         return false;
     }
 
@@ -164,10 +310,11 @@ bool AnimationGraphLiveControl::SetState(Guid node) noexcept {
     Result<void> entered = Result<void>::Failure(ErrorCode::NotReady);
     const Result<void> visited = VisitShown(Visitor::CreateLambda(
         [this, &entered, &found](SkeletalMeshComponent& mesh, SkeletalMeshGraphRole) noexcept {
-            const Name state =
-                trace_.graphs[0].binding->Data().program->FindStateName(found.machine, found.state);
+            const Name state = trace_.graphs[graph_].binding->Data().program->FindStateName(
+                found.machine, found.state);
             for (const AnimationTracedMachine& machine : trace_.machines) {
-                if (machine.machine == found.machine && trace_.nodes[machine.node].graph == 0) {
+                if (machine.machine == found.machine &&
+                    trace_.nodes[machine.node].graph == graph_) {
                     entered = mesh.DebugSetAnimationState(machine.path, state);
                     return;
                 }
@@ -183,14 +330,15 @@ Text AnimationGraphLiveControl::DescribeValue(const AnimationSourceValue& value)
     (void)VisitShown(Visitor::CreateLambda(
         [this, &shown, &value](SkeletalMeshComponent& mesh, SkeletalMeshGraphRole role) noexcept {
             const Optional<AnimationValueSlot> slot =
-                mesh.TracedAnimationValue(role, 0, value.value);
+                mesh.TracedAnimationValue(role, graph_, value.value);
             if (!slot) {
                 shown = Text(NotEvaluatedText);
                 return;
             }
 
             const Text text = MakeAnimationGraphLiveValueText(
-                value.type, *slot, trace_.graphs[0].binding->Data().program->Names(), allocator_);
+                value.type, *slot, trace_.graphs[graph_].binding->Data().program->Names(),
+                allocator_);
             shown = text.IsEmpty() ? Text() : Text::Format(ValueText, {{"Value", text}});
         }));
     return shown;

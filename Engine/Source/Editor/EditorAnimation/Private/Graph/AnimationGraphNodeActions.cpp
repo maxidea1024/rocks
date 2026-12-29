@@ -438,7 +438,7 @@ bool AnimationGraphNodeActions::CanRun(AnimationGraphNodeAction action) const no
 }
 
 bool AnimationGraphNodeActions::OffersSetState(Guid node) const noexcept {
-    if (args_.live == nullptr || args_.live->Target() == AnimationGraphLiveTarget::None) {
+    if (args_.live == nullptr || args_.live->TargetKind() == AnimationGraphLiveTargetKind::None) {
         return false;
     }
 

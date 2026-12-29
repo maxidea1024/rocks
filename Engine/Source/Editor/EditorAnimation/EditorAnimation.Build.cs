@@ -27,7 +27,7 @@ public sealed class EditorAnimation : EngineModuleRules
     // comparison of its content (section 24.5). EditorFramework: the shell extensions and asset kinds, the assets dragged from the Asset Browser and the
     // shared edit commands (section 10.5.5). Inspector: the layout of the Asset Details and its asset fields (section 10.6.2).
     // ObjectSerialization: comparing the settings of the events before a composition is written (Docs/Design/AnimationComposition
-    // section 13.14.3). EditorViewport, World, WorldIntegration: the character preview (Docs/Design/AnimationGraph section 23.5). Mesh: the skeletal meshes of
+    // section 13.14.3). EditorViewport, World, WorldIntegration: the character preview (Docs/Design/AnimationGraph section 23.5). Engine: the characters of the games that run in the editor (section 26.6). Mesh: the skeletal meshes of
     // a skeleton (section 23.4). Config: the user settings.
     // ReflectionText: the clipboard text of the events, with their settings (Docs/Design/AnimationComposition section 13.16.7).
     // LevelAssets, LevelAssetsEditor, Prefab, PrefabEditor: the types and index tags of the levels and prefabs that may use a slot of a skeleton (section 13.17.5).
@@ -37,6 +37,6 @@ public sealed class EditorAnimation : EngineModuleRules
         "ToolElements", "UiFramework", "UiCore", "Localization",
         "EditorBackend", "AssetDatabase", "ObjectSerialization", "ReflectionText", "AssetRuntime", "EditorFramework", "Inspector",
         "ModuleLoader", "EditorShellApi", "PlatformWindow", "ContentHashing", "Config",
-        "EditorViewport", "LevelAssets", "LevelAssetsEditor", "Mesh", "Prefab", "PrefabEditor", "World", "WorldIntegration"
+        "EditorViewport", "Engine", "LevelAssets", "LevelAssetsEditor", "Mesh", "Prefab", "PrefabEditor", "World", "WorldIntegration"
     ];
 }

@@ -137,11 +137,7 @@ struct LivePlayBench : GraphPreviewBench {
         return shown && shown.Value().value.View().EndsWith(expected);
     }
 
-    // 블렌드의 둘째 표본이 있는 자리다. 첫째는 0에 있다.
-    float secondSample = 1.0f;
-    Guid output{};
-
-private:
+    // 저장한 문서를 컴파일한 자료다. 실패하면 null이다.
     SharedPtr<const AnimationGraphShared> MakeCompiled() noexcept {
         auto made = SharedPtr<AnimationGraphShared>::TryMake(host.allocator, host.allocator);
         Array<uint8> bytes(host.allocator);
@@ -161,6 +157,7 @@ private:
         }
 
         AnimationGraphShared& graph = *made.Value();
+        graph.asset = graphAsset;
         graph.skeleton = FixedId(SkeletonId);
         graph.programHash = Checker().Map().program;
         graph.program = Move(program.Value());
@@ -173,6 +170,11 @@ private:
         return SharedPtr<const AnimationGraphShared>(made.Value());
     }
 
+    // 블렌드의 둘째 표본이 있는 자리다. 첫째는 0에 있다.
+    float secondSample = 1.0f;
+    Guid output{};
+
+private:
     bool AddReference(AnimationGraphShared& graph, const AnimationReference& reference) noexcept {
         if (reference.kind == AnimationReferenceKind::Clip) {
             SharedAnimationClip walk = MakeWalk(false);

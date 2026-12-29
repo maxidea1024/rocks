@@ -43,6 +43,9 @@ AG9e3까지 하면 창 하나로 그래프를 만들고 도는 모습을 볼 수
 | `AnimationGraphLive` | 위의 것을 갖고 모으기와 갱신의 차례를 정한다 | 창마다 |
 | `AnimationGraphLiveBlends` | 도는 블렌드들의 축과 표본의 사본(`AnimationGraphLiveBlend`)이다. 여러 노드의 그림이 함께 쓴다 | 창마다 |
 | `AnimationGraphLiveControl` | 대상을 고르고 도는 그래프를 조작한다: 재생 위치, 상태, 값 읽기(26.4, 26.5절) | 창마다 |
+| `AnimationGraphLiveTarget` | 대상 하나다: 종류, 세션, 컴포넌트, 창, 이름, 경로(26.6절) | 창마다 |
+| `AnimationGraphTargetFinder` | Tryout과 다른 창에서 대상의 목록을 만들고, 고른 대상에 다시 닿는다 | 창마다 |
+| `AnimationGraphTracedPlace` | 모은 자료의 그래프들 가운데 경로와 에셋이 맞는 것을 찾는다 | 쓸 때마다 |
 | `AnimationGraphLiveCanvas` | 캔버스의 처리기들이다: 노드와 선의 활동, 핀의 툴팁, 실행 칸 | 탭마다 |
 | `AnimationGraphLiveContent` | 실행 칸에 `AnimationGraphPlaybackSlider`와 `AnimationGraphBlendPicture`를 만들고 자료를 넣는다. 요소는 노드가 쥐고 여기서는 약하게 잡는다 | 탭마다 |
 
@@ -161,13 +164,16 @@ AG9e3까지 하면 창 하나로 그래프를 만들고 도는 모습을 볼 수
 
 | 대상 | 찾는 법 | 이름 |
 |---|---|---|
-| Tryout의 캐릭터 | 세션의 World마다 `SkeletalMeshComponent`를 훑어, 도는 그래프 가운데 에셋이 이 그래프인 것 | `Hero_2 / Body`. 불린 그래프면 뒤에 경로, 후처리면 `PostProcess`. 게임이 여럿이면 앞에 플레이어의 이름 |
+| Tryout의 캐릭터 | 세션의 World마다 `SkeletalMeshComponent`를 훑어, 도는 그래프 가운데 에셋이 이 그래프인 것 | `Hero_2 / Body`. 불린 그래프면 뒤에 경로, 후처리면 `PostProcess`. 게임이 여럿이면 앞에 `Tryout 0 / `처럼 Outliner와 같은 번호 |
 | 다른 창의 미리 보기 | 열린 그래프 창들의 목록에서 이 그래프를 부르는 것 | 그 그래프의 이름과 경로 |
 
 - **먼저 만들 것.** 지금 `ShellTryoutHost::RunInEverySession`은 `Engine&`만 준다. 다시 쓰지 않는 세션 번호와 플레이어의 이름을 함께 주게 한다. 주소로 구별하면 다시 시작한 세션이 같은 주소를 쓸 때 옛 핸들을 새 World에서 풀 수 있다.
 - 대상은 (세션 번호, 컴포넌트의 핸들, 주 그래프인지 후처리인지, 경로)로 기억한다. 포인터를 두지 않는다. 읽을 때마다 세션 안에서 핸들을 푼다. 핸들은 세션 번호가 같을 때만 푼다.
 - 여러 세션 가운데 하나라도 `Busy`면 전체가 `Busy`다. 그때까지 모은 것을 버린다. 반만 모은 목록을 보이지 않고, 대상이 사라진 것으로 보지도 않는다.
-- 세션이 끝나거나 컴포넌트가 사라지면 Preview로 돌아가고 이름과 경로를 기억한다. 다음 세션이 시작되고 이름과 경로가 같은 것이 하나 있으면 다시 고른다. 둘이면 고르지 않는다. 사용자가 그 사이에 다른 것을 고르면 잊는다.
+- 세션이 끝나거나 컴포넌트가 사라지면 Preview로 돌아가고 이름과 경로를 기억한다. 다음 세션이 시작되고 이름과 경로가 같은 것이 하나 있으면 다시 고른다. 둘이면 고르지 않고 잊는다. 사용자가 그 사이에 다른 것을 고르거나 Preview를 다시 골라도 잊는다. 이름은 플레이어의 번호, `Hero_2 / Body`, 경로이고 대소문자를 가리지 않는다. 캐릭터만 사라진 게임에서는 다시 찾지 않는다.
+- 다시 찾는 일은 World를 모두 훑는다. 새 세션을 처음 본 프레임에 한 번 찾고, 못 찾으면 30프레임 뒤에, 그 뒤로는 간격을 두 배씩 늘려 찾는다. 캐릭터가 늦게 생기거나 그래프를 늦게 로드해도 찾고, 없는 캐릭터를 찾느라 큰 World를 계속 훑지 않는다.
+- 경로가 같아도 그 자리의 그래프가 이 그래프(원래 에셋이나 미리 보기 사본)가 아니면 표시를 지운다. 캐릭터는 그대로 있으므로 대상은 남는다.
+- 보이는 이름의 Actor 부분은 Outliner의 행과 같다. `EditorBackend`의 `ReadActorDisplayName`으로 읽는다.
 - 다른 창의 미리 보기는 그 창의 Viewport가 가려지면 멈춘다. 표시는 남는다. 그 창이 닫히면 Preview로 돌아간다.
 - 도는 그래프의 해시가 목록에 없으면 그래프의 왼쪽 위에 "The target runs an older version of this graph"를 보인다. Compile하면 새 판이 게임에 들어가 저절로 맞는다.
 

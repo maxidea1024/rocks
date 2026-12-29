@@ -6,6 +6,7 @@
 #include "AnimationGraphLivePlan.h"
 #include "AnimationGraphLiveValues.h"
 #include "AnimationGraphMaps.h"
+#include "AnimationGraphTracedPlace.h"
 
 #include <AnimationGraph/Trace/AnimationGraphTrace.h>
 #include <Base/Guid.h>
@@ -63,7 +64,8 @@ public:
         return hasTarget_;
     }
 
-    void SetHasTarget(bool hasTarget) noexcept;
+    // 볼 대상을 바꿨다. 앞 대상의 표시를 모두 지운다.
+    void ChangeTarget(bool hasTarget) noexcept;
 
     // 프로그램의 대응표들이다. 창이 검사하고 적용할 때 넣는다.
     AnimationGraphMaps& Maps() noexcept {
@@ -74,9 +76,11 @@ public:
         return maps_;
     }
 
-    // mesh의 role 그래프의 상태를 옮겨 적는다. 캐릭터가 진행할 때마다 부른다. 읽을 수 없으면 다음
-    // Update가 표시를 지운다. 돌지 않는 것(NotReady)이 아닌 오류는 바뀔 때 한 번 로그를 남긴다.
-    void Take(const SkeletalMeshComponent& mesh, SkeletalMeshGraphRole role) noexcept;
+    // mesh의 role 그래프들 가운데 place의 것의 상태를 옮겨 적는다. 캐릭터가 진행할 때마다 부른다.
+    // 읽을 수 없거나 그 자리에 창의 그래프가 없으면 다음 Update가 표시를 지운다. 돌지 않는
+    // 것(NotReady)이 아닌 오류는 바뀔 때 한 번 로그를 남긴다.
+    void Take(const SkeletalMeshComponent& mesh, SkeletalMeshGraphRole role,
+              const AnimationGraphTracedPlace& place = {}) noexcept;
     // 옮겨 적은 것을 화면의 값으로 바꾼다. 캔버스를 배치하기 전에 프레임마다 부른다.
     void Update() noexcept;
     bool NeedsUpdate() const noexcept;

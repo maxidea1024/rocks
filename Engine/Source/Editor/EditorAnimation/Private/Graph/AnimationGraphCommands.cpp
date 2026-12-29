@@ -202,7 +202,7 @@ ui::CommandAction NodeAction(const WeakPtr<AnimationGraphNodeActions>& weak,
 }
 
 ui::CommandAction TargetAction(const WeakPtr<AnimationGraphLiveControl>& weak,
-                               AnimationGraphLiveTarget target) noexcept {
+                               AnimationGraphLiveTargetKind target) noexcept {
     return {.execute = Delegate<void()>::CreateLambda([weak, target]() noexcept {
                 if (const SharedPtr<AnimationGraphLiveControl> live = weak.Lock()) {
                     live->ChooseTarget(target);
@@ -214,7 +214,7 @@ ui::CommandAction TargetAction(const WeakPtr<AnimationGraphLiveControl>& weak,
             }),
             .isChecked = Delegate<bool()>::CreateLambda([weak, target]() noexcept {
                 const SharedPtr<AnimationGraphLiveControl> live = weak.Lock();
-                return live && live->Target() == target;
+                return live && live->TargetKind() == target;
             })};
 }
 
@@ -354,12 +354,12 @@ MakeAnimationGraphCommandList(Allocator& allocator,
 
     if (mapped) {
         mapped = list.Value()->Map(AnimationGraphEditorDebugPreviewCommand,
-                                   TargetAction(args.live, AnimationGraphLiveTarget::Preview));
+                                   TargetAction(args.live, AnimationGraphLiveTargetKind::Preview));
     }
 
     if (mapped) {
         mapped = list.Value()->Map(AnimationGraphEditorDebugNoneCommand,
-                                   TargetAction(args.live, AnimationGraphLiveTarget::None));
+                                   TargetAction(args.live, AnimationGraphLiveTargetKind::None));
     }
 
     for (usize index = 0; mapped && index < static_cast<usize>(AnimationGraphNodeAction::Count);

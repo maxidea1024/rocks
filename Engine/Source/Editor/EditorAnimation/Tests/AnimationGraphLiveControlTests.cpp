@@ -433,7 +433,7 @@ TEST(EditorAnimation_GraphLiveDebugTarget) {
     ui::CommandList& commands = bench.Commands();
     CHECK(commands.IsChecked(AnimationGraphEditorDebugPreviewCommand) &&
           !commands.IsChecked(AnimationGraphEditorDebugNoneCommand));
-    CHECK(bench.Control().Target() == AnimationGraphLiveTarget::Preview);
+    CHECK(bench.Control().TargetKind() == AnimationGraphLiveTargetKind::Preview);
     const float shown = bench.Height(bench.clip);
     const auto rebuilds = bench.window.rebuilds;
 
@@ -479,8 +479,8 @@ TEST(EditorAnimation_GraphLiveControlAfterRelease) {
     bench.CloseContent();
     (void)slider->Bar()->PerformAccessibleAction(ui::AccessibleAction::SetNumber, {.number = 0.75});
     CHECK(slider->Bar()->GetValue() == value);
-    control->ChooseTarget(AnimationGraphLiveTarget::Preview);
-    CHECK(!control->IsStarted() && control->Target() == AnimationGraphLiveTarget::None &&
+    control->ChooseTarget(AnimationGraphLiveTargetKind::Preview);
+    CHECK(!control->IsStarted() && control->TargetKind() == AnimationGraphLiveTargetKind::None &&
           !control->MovePlayback(clip, 0.5f) && !control->CanSetState(clip) &&
           !control->SetState(clip) && control->DescribeValue({}).IsEmpty());
 }

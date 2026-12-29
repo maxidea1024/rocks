@@ -5,6 +5,7 @@
 #include "AnimationGraphSignatures.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
@@ -71,6 +72,10 @@ public:
 
     // 독 영역이 docks인 살아 있는 창이다. 없으면 빈 참조다.
     SharedPtr<AnimationGraphWindow> FindWindow(const ui::Element* docks) const noexcept;
+
+    // 살아 있는 창마다 visitor를 부른다. 그동안 창을 만들지 않는다.
+    void VisitWindows(
+        const Delegate<void(const SharedPtr<AnimationGraphWindow>&)>& visitor) const noexcept;
 
     // viewport가 이 편집기의 창의 것이면 그 미리 보기다. 아니면 빈 참조다.
     SharedPtr<AnimationPreviewControl>

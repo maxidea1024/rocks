@@ -39,8 +39,9 @@ usize ActorLabelIndexDigits(StringView label) noexcept {
 // MakeUniqueActorLabel이 끝 숫자로 읽는 최대 자릿수다(uint64가 넘치지 않는 자릿수 — 10^19 < 2^64).
 constexpr usize ActorLabelScanMaxDigits = 19;
 
-// 스키마 이름 칸을 글자로 본다(Outliner 행 이름과 같은 규칙).
-StringView ActorLabelSchemaText(Span<const char> text) noexcept {
+// label이 빈 Actor의 이름이다: 타입의 도구 이름, 없으면 타입 이름(Outliner 행 이름과 같은 규칙).
+StringView ActorLabelTypeText(const TypeSchema& schema) noexcept {
+    const Span<const char> text = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
     return StringView(text.Data(), text.Size());
 }
 
@@ -111,9 +112,7 @@ Result<void> ActorLabelNoteActor(World& world, ObjectHandle actor, ActorLabelSca
         return Result<void>::Failure(lease.Error());
     }
 
-    const auto& schema = lease.Value().Schema();
-    return ActorLabelNote(scan, schema.toolName.Size() != 0 ? ActorLabelSchemaText(schema.toolName)
-                                                            : ActorLabelSchemaText(schema.name));
+    return ActorLabelNote(scan, ActorLabelTypeText(lease.Value().Schema()));
 }
 
 // prefix 뒤에 index의 10진 숫자를 붙여 out에 쓴다.
@@ -206,6 +205,24 @@ Result<void> MakeUniqueActorLabel(World& world, StringView base, ObjectHandle ig
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ReadActorDisplayName(World& world, ObjectHandle actor, String& out) noexcept {
+    out.Clear();
+    Result<void> copied = Result<void>::Success();
+    auto read = world.With<Actor>(
+        actor, [&](Actor& value) noexcept { copied = out.TryAssign(value.Label()); });
+    if (!read) {
+        return read;
+    }
+
+    if (!copied || !out.IsEmpty()) {
+        return copied;
+    }
+
+    auto lease = world.Objects().AcquireType(world.Access(), actor);
+    return lease ? out.TryAssign(ActorLabelTypeText(lease.Value().Schema()))
+                 : Result<void>::Failure(lease.Error());
 }
 
 } // namespace rocks::editor

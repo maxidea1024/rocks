@@ -299,6 +299,7 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
                        .extensions = extensions_,
                        .nodes = &nodes_,
                        .signatures = &signatures_,
+                       .windows = this,
                        .kinds = kinds_,
                        .commandSet = commandSet_,
                        .generic = commands_->FindSet(GenericCommandSetName),
@@ -367,6 +368,16 @@ AnimationGraphEditorRegistration::FindWindow(const ui::Element* docks) const noe
     }
 
     return {};
+}
+
+void AnimationGraphEditorRegistration::VisitWindows(
+    const Delegate<void(const SharedPtr<AnimationGraphWindow>&)>& visitor) const noexcept {
+    for (const WeakPtr<AnimationGraphWindow>& weak : windows_) {
+        const SharedPtr<AnimationGraphWindow> window = weak.Lock();
+        if (window && !window->IsReleased()) {
+            visitor.Execute(window);
+        }
+    }
 }
 
 AnimationPreviewWindow
