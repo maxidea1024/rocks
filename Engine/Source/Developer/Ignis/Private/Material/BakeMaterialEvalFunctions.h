@@ -107,12 +107,14 @@ ROCKS_IGNIS_API Result<void> OpDerivative(const BakeMaterialEvalContext& context
                                           BakeMaterialSlot out) noexcept;
 
 // 텍스처(BakeMaterialEvalTexture.cpp). Texture는 slot 번호 한 word, TextureSample은 공급이 준
-// 자료의 표본이다. 오류: 공급에 그 slot이 없음·종류 다름, 정점 단계의 미분 표본, decal 표본
-// (InvalidArgument).
+// 자료의 표본이다. ResidentTextureMip은 받은 mip이다(굽는 텍스처에는 모든 mip이 있다). 오류: 공급에
+// 그 slot이 없음·종류 다름, 정점 단계의 미분 표본, decal 표본 (InvalidArgument).
 Result<void> OpTexture(const BakeMaterialEvalContext& context, const material::IrValue& value,
                        BakeMaterialSlot out) noexcept;
 Result<void> OpTextureSample(const BakeMaterialEvalContext& context, const material::IrValue& value,
                              BakeMaterialSlot out) noexcept;
+Result<void> OpResidentTextureMip(const BakeMaterialEvalContext& context,
+                                  const material::IrValue& value, BakeMaterialSlot out) noexcept;
 
 // 정점 → 픽셀 보간(BakeMaterialEvalInterpolate.cpp). 꼭짓점 칸은 평가기가 채운다(context.stage).
 ROCKS_IGNIS_API Result<void> OpInterpolate(const BakeMaterialEvalContext& context,

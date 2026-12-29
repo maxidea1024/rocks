@@ -43,6 +43,7 @@
 #include <WorldIntegration/Rendering/RenderUnbuiltLightmapQuery.h>
 #include <WorldIntegration/Rendering/SparseVolumeStreamingMip.h>
 #include <WorldIntegration/Textures/SparseVolumeTextureRenderInfo.h>
+#include <WorldIntegration/Textures/TextureStreamerTypes.h>
 
 namespace rocks {
 
@@ -51,6 +52,8 @@ struct TerrainTextureEdit;
 struct TextureRenderInfo;
 
 class RenderSceneConnection;
+class RuntimeMaterialRenderCache;
+class TextureUseRecorder;
 class MeshComponent;
 class SceneMesh;
 class StaticMeshComponent;
@@ -376,14 +379,27 @@ public:
     Result<void> SetStreamingViews(Span<const render::ViewDesc> views) noexcept;
 
     // 이번 프레임에는 다시 그리지 않지만 앞 그림이 화면에 남아 있는 view다. 다음
-    // SetStreamingViews가 이 view를 메시 LOD 고르기에 계속 쓴다. 알리지 않으면 그 view가 빠진 채로
-    // LOD를 골라, 필요할 때만 그리는 viewport와 늘 그리는 viewport가 함께 있을 때 LOD가 오간다.
+    // SetStreamingViews가 이 view를 메시 LOD 고르기와 텍스처의 관찰 지점에 계속 쓴다. 알리지 않으면
+    // 그 view가 빠진 채로 LOD를 골라, 필요할 때만 그리는 viewport와 늘 그리는 viewport가 함께 있을
+    // 때 LOD가 오간다. 텍스처도 한 번 그린 뒤 흐려진다.
     // 연결의 view 함수 안에서 부른다. 모르는 id는 무동작이다.
     void KeepLodView(render::ViewId view) noexcept;
 
     // 다음 Prepare가 메시 LOD를 고를 view들이다(진단·시험).
     Span<const MeshLodView> LodViews() const noexcept {
         return lodViews_.View();
+    }
+
+    // LodViews와 같은 view들의 텍스처 관찰 지점이다(순서가 같다). 그릴 것이 없는 view는 비어
+    // 있다(TextureViewpointOf).
+    Span<const Optional<streaming::StreamingViewpoint>> TextureViewpoints() const noexcept {
+        return textureViewpoints_.View();
+    }
+
+    // 텍스처 스트리밍이 이 World를 가리키는 번호다(streaming::StreamingViewpoint::world). 한
+    // 연결에 붙은 World끼리 겹치지 않는다.
+    uint32 TextureWorld() const noexcept {
+        return scene_.index;
     }
 
     // --- 광원(RenderLightScene — 광원 컴포넌트가 부른다) ---
@@ -507,6 +523,9 @@ public:
     // 새 판으로 바뀐 텍스처·머티리얼을 쓰는 광원·sky·구름·볼륨을 다시 보내게 한다(Docs/Design/
     // RocksStrata 49.4절 5항 — 연결이 BuildFrame 시작에서 부른다).
     void NoteResourcesRefreshed(const RenderResourceSwap& swap) noexcept;
+    // 쓰는 텍스처가 바뀐 런타임 머티리얼의 사용 기록을 다음 Prepare가 다시 적게 한다(연결이
+    // Prepare 앞에서 부른다). materials의 바뀐 기록은 그 Prepare가 끝날 때까지 남아 있어야 한다.
+    void NoteRuntimeTexturesChanged(const RuntimeMaterialRenderCache& materials) noexcept;
     // 마지막 BuildChanges에서 텍스처·머티리얼을 기다리거나 컴포넌트를 읽지 못해 싣지 못한 광원
     // 수다(렌더러가 아직 옛 값을 쓴다).
     uint32 PendingLightResources() const noexcept {
@@ -546,6 +565,15 @@ public:
         const bool changed = visualizersChanged_;
         visualizersChanged_ = false;
         return changed;
+    }
+
+    // 지난번에 부른 뒤로 packet의 texturesSettling이 참에서 거짓이 됐는지다. 부르면 지운다.
+    // 렌더러는 그 뒤의 프레임에서 미룬 capture를 찍는데, 이 바뀜만으로는 view를 그릴 까닭이 되지
+    // 않는다. 필요할 때만 그리는 화면(에디터 셸)이 프레임을 만든 뒤마다 묻고 그 장면을 다시 그린다.
+    bool TakeTextureWaitEnded() noexcept {
+        const bool ended = textureWaitEnded_;
+        textureWaitEnded_ = false;
+        return ended;
     }
 
     // 마지막 BuildChanges가 받아들여졌는지다(참이면 실은 변경을 지운다).
@@ -591,6 +619,20 @@ private:
     };
 
     static constexpr uint32 NoPrimitive = NumericLimits<uint32>::Max();
+
+    // 텍스처를 쓰는 크기의 기록 하나다(RenderSceneTextureUses.cpp).
+    struct TextureUserRecord {
+        TextureUserId user;
+        // 마지막으로 적은 자리와 배율이다.
+        TextureUserPlace place;
+        double scale = 0.0;
+        // 쓰는 머티리얼이 bounds 밖으로 밀 수 있는 길이다(MaterialRenderInfo의 같은 이름).
+        float worldOffsetReach = 0.0f;
+        float displacementReach = 0.0f;
+        // 쓰는 텍스처나 배율을 다시 적어야 하는지, 자리를 다시 봐야 하는지다.
+        bool usesDirty = true;
+        bool moved = false;
+    };
 
     struct Primitive {
         explicit Primitive(Allocator& allocator) noexcept
@@ -686,6 +728,13 @@ private:
         uint64 sectionRevisionSent = 0;
         uint64 sectionRevisionInFlight = 0;
         bool sectionUpdateInFlight = false;
+        // Live인 동안과, 옛 모습을 대신하려고 텍스처를 기다리는 동안 있다.
+        TextureUserRecord textures;
+        // 이 모습을 대신할 것이 텍스처를 기다린 프레임 수다. 대신할 것이 매 프레임 새로 만들어져도
+        // 이어서 센다.
+        uint32 textureWaitFrames = 0;
+        // materials에 런타임 머티리얼이 있다.
+        bool usesRuntimeMaterial = false;
         // 가상 텍스처에 그릴 LOD의 목록(VirtualTexture 6.2.1절)이다: 쓰려는 것과 렌더러가 이
         // 인스턴스에 갖고 있는 것이다. 각각 사용자 하나를 잡는다.
         uint32 virtualTextureLods = VirtualTextureLodLists::None;
@@ -852,6 +901,10 @@ private:
     Result<render::RenderLightId> AllocateLightId() noexcept;
     void ResolveLights() noexcept;
     Result<void> BuildLightChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 처음 찍는 capture를 미룰 만큼 텍스처의 큰 mip이 덜 올라왔는가다(SceneChangeList::
+    // texturesSettling). 로드가 끝나고 view가 생긴 뒤 정한 프레임이 지나면 거짓이다. 프레임마다 한
+    // 번 부른다.
+    bool WaitsForTextures(uint32 pendingLoads) noexcept;
     Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // 렌더러가 받은 capture의 다시 찍기 요청을 싣는다(Renderer 53.9절).
     Result<void> BuildCaptureRefreshes(FrameArena& arena, render::SceneChangeList& out) noexcept;
@@ -895,6 +948,52 @@ private:
     void ClearLights() noexcept;
     void PreparePrimitive(Primitive& primitive) noexcept;
 
+    // 컴포넌트에서 읽은 텍스처 사용자의 값이다.
+    struct TextureUserValues {
+        Box<double> bounds;
+        // 그려지는 배율이다(컴포넌트·인스턴스·스플라인 scale). 변위의 길이에 곱한다.
+        double worldScale = 1.0;
+        // UV 밀도에 곱할 배율이다(worldScale × 스트리밍 거리 배율).
+        double scale = 1.0;
+        // 크기를 정하는 데 넣지 않는다(StaticMeshComponent::IgnoresInstanceForTextureStreaming).
+        bool ignored = false;
+    };
+
+    // 사용자 하나가 그리는 것이다. mesh가 null이면 밀도를 재지 않은 메시다. drawn은 section마다
+    // 렌더러에 보낼 id이고, 비어 있으면 아직 정하지 않은 것이다.
+    struct TextureUserSections {
+        const RenderMeshKey* mesh = nullptr;
+        Span<const SceneMaterialRef> materials;
+        Span<const render::RenderMaterialId> drawn;
+    };
+
+    // 텍스처를 쓰는 크기를 TextureUseRecorder에 적는다(Docs/Design/TextureStreaming 5.7.4절).
+    // Prepare가 프리미티브마다 부른다. 바뀐 것이 없으면 기록자를 부르지 않는다.
+    void RecordTextureUse(TextureUseRecorder& recorder, Primitive& primitive,
+                          ErrorCode& failure) noexcept;
+    void ReportTextureUseFailure(ErrorCode failure) noexcept;
+    Result<void> WriteTextureUse(TextureUseRecorder& recorder, ObjectHandle component,
+                                 render::RenderInstanceKind kind,
+                                 const TextureUserSections& sections,
+                                 TextureUserRecord& record) noexcept;
+    Result<void> WriteTextureUse(TextureUseRecorder& recorder, Primitive& primitive) noexcept;
+    // 컴포넌트가 없으면 거짓이다(놓은 뒤에도 그리는 옛 인스턴스).
+    bool ReadTextureUser(ObjectHandle component, render::RenderInstanceKind kind,
+                         TextureUserValues& out) noexcept;
+    // section마다의 텍스처를 textureUses_에 모으고, 머티리얼이 밀 수 있는 길이를 record에 적는다.
+    // 오류: 할당 실패.
+    Result<void> CollectTextureUses(const TextureUserSections& sections,
+                                    const TextureUserValues& values,
+                                    TextureUserRecord& record) noexcept;
+    void ReleaseTextureUser(TextureUserRecord& record) noexcept;
+    // 쓰는 런타임 머티리얼의 텍스처가 바뀌었는가다(NoteRuntimeTexturesChanged).
+    bool HasChangedRuntimeTextures(Span<const SceneMaterialRef> materials) const noexcept;
+    // 옛 모습을 새 모습으로 바꾸기 전에 새 텍스처를 기다려야 하는가다. 먼저 바꾸면 가장 작은 mip이
+    // 보였다가 선명해진다.
+    bool AwaitsTextures(Primitive& primitive) noexcept;
+    // component의 그려지고 있는 프리미티브다(없으면 null).
+    Primitive* DrawnPrimitiveOf(ObjectHandle component) noexcept;
+
     // 스킨 메시가 다음에 그릴 LOD의 자원이다(EngineRuntime 30.9.4절).
     struct SkinnedLodPreload {
         explicit SkinnedLodPreload(Allocator& allocator) noexcept : materials(allocator) {
@@ -908,6 +1007,9 @@ private:
         uint32 serial = 0;
         // section마다 잡은 머티리얼이다(잡지 않은 칸은 비어 있다).
         Array<SceneMaterialRef> materials;
+        // 다음에 그릴 크기로 텍스처를 미리 올리게 하는 기록과, 그것을 기다린 프레임 수다.
+        TextureUserRecord textures;
+        uint32 textureWaitFrames = 0;
     };
 
     // LOD 0의 Polyte를 쓰지 못하게 하는 것이다(Docs/Design/Polyte 8.1.1절). 다른 LOD를 그리는
@@ -972,6 +1074,8 @@ private:
                              SkinnedLodPreload& preload) noexcept;
     void ReleasePreloadMaterial(SceneMaterialRef& material) noexcept;
     void ReleasePreload(SkinnedLodPreload& preload) noexcept;
+    // preload의 텍스처를 적고, 아직 기다려야 하는지 본다(AwaitsTextures와 같은 규칙).
+    bool AwaitsPreloadTextures(ObjectHandle component, SkinnedLodPreload& preload) noexcept;
     // 메모리가 모자라 LOD를 바꾸지 못했다고 알린다. 모두 되는 프레임이 올 때까지 한 번만 적는다.
     void ReportLodFailure(ObjectHandle component, ErrorCode error) noexcept;
     void ClearMeshLods() noexcept;
@@ -1272,8 +1376,14 @@ private:
     Array<MeshLodView> lodViews_;
     Array<render::ViewId> lodViewIds_;
     Array<bool> lodViewsKept_;
+    Array<Optional<streaming::StreamingViewpoint>> textureViewpoints_;
     // lodViews_ 가운데 Polyte를 그리는 것이 있는지다. 아직 view가 없으면 그린다고 본다.
     bool lodViewsDrawPolyte_ = true;
+    // CollectTextureUses가 다시 쓰는 목록과, 기록 실패를 이미 알렸는지다.
+    Array<TextureUse> textureUses_;
+    bool textureUseFailureReported_ = false;
+    // NoteRuntimeTexturesChanged가 준 것이다. 다음 Prepare의 끝까지만 가리킨다.
+    const RuntimeMaterialRenderCache* changedRuntimeMaterials_ = nullptr;
     MeshLodTable meshLods_;
     HashMap<ObjectHandle, SkinnedLodPreload> lodPreloads_;
     HashMap<ObjectHandle, SkinnedPolyteBlocker> polyteBlockers_;
@@ -1375,6 +1485,11 @@ private:
     uint64 lightContentEpoch_ = 0;
     // 이번 BuildChanges의 적재 중 지정 cube 수다(pendingLoads에 더한다).
     uint32 pendingTextures_ = 0;
+    // 로드가 끝나고 view가 있는 동안 텍스처의 큰 mip을 기다린 프레임 수다(WaitsForTextures).
+    uint32 textureSettleFrames_ = 0;
+    // 마지막으로 만든 packet의 texturesSettling과, 그것이 거짓으로 바뀐 것을 아직 묻지 않았는지다.
+    bool texturesSettling_ = false;
+    bool textureWaitEnded_ = false;
     // 이번 BuildChanges가 컴포넌트를 읽지 못해 옛 값으로 남은 광원 수다.
     uint32 unreadLights_ = 0;
     // height fog 다시 보내기(28.2절 — sky와 같은 규칙)다.

@@ -297,7 +297,7 @@ uint8 ReadFirstByte(SvtCacheRig& rig, render::RenderStreamSource& source) noexce
     read.destination = buffer.View();
     read.complete = &RecordComplete;
     read.owner = &record;
-    if (!source.Read(read, false)) {
+    if (!source.Read(read, render::RenderStreamPriority::Low)) {
         return 0;
     }
 
@@ -374,7 +374,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     read.destination = buffer.View();
     read.complete = &RecordComplete;
     read.owner = &record;
-    REQUIRE(desc.streamSource->Read(read, false));
+    REQUIRE(desc.streamSource->Read(read, render::RenderStreamPriority::Low));
     CHECK(record.calls == 1 && record.error == ErrorCode::None);
     CHECK(SameCacheBytes(buffer.View(), rig.streamable.View()));
     CHECK(owned->PendingReads() == 0);
@@ -389,7 +389,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     part.offset = 10;
     part.destination = buffer.View().Slice(0, 20);
     part.owner = &held;
-    REQUIRE(desc.streamSource->Read(part, true));
+    REQUIRE(desc.streamSource->Read(part, render::RenderStreamPriority::Critical));
     CHECK(held.calls == 0 && owned->PendingReads() == 1);
     rig.Drain();
     CHECK(held.calls == 1 && held.error == ErrorCode::None);
@@ -402,7 +402,8 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheBuildsDesc) {
     render::RenderStreamRead missing = read;
     missing.part = 1;
     missing.owner = &rejected;
-    CHECK(desc.streamSource->Read(missing, false).Error() == ErrorCode::InvalidArgument);
+    CHECK(desc.streamSource->Read(missing, render::RenderStreamPriority::Low).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(rejected.calls == 0);
 
     // streamable이 없으면 소스가 없다. 프레임보다 적은 mip 수는 Failed다.
@@ -458,7 +459,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheSourceLifetime) {
     rig.worker.hold = true;
     ReadRecord cancelled;
     read.owner = &cancelled;
-    REQUIRE(source.Read(read, false));
+    REQUIRE(source.Read(read, render::RenderStreamPriority::Low));
     CHECK(owned->PendingReads() == 1);
     source.Cancel(read);
     rig.Drain();
@@ -471,7 +472,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheSourceLifetime) {
     rig.streamed.hold = true;
     ReadRecord submitted;
     read.owner = &submitted;
-    REQUIRE(source.Read(read, false));
+    REQUIRE(source.Read(read, render::RenderStreamPriority::Low));
     CHECK(submitted.calls == 0 && owned->PendingReads() == 1);
     source.Cancel(read);
     rig.Drain();
@@ -485,7 +486,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheSourceLifetime) {
     file.bytes[FirstSidecarEntry + 10] ^= 1;
     ReadRecord corrupt;
     read.owner = &corrupt;
-    REQUIRE(source.Read(read, false));
+    REQUIRE(source.Read(read, render::RenderStreamPriority::Low));
     rig.Drain();
     CHECK(corrupt.calls == 1 && corrupt.error == ErrorCode::CorruptData);
     file.bytes[FirstSidecarEntry + 10] ^= 1;
@@ -495,7 +496,7 @@ TEST(WorldIntegration_SparseVolumeTextureRenderCacheSourceLifetime) {
     CHECK(owned->References() == 1);
     ReadRecord late;
     read.owner = &late;
-    CHECK(source.Read(read, false).Error() == ErrorCode::ShuttingDown);
+    CHECK(source.Read(read, render::RenderStreamPriority::Low).Error() == ErrorCode::ShuttingDown);
     CHECK(late.calls == 0);
     // 렌더러가 놓는다(마지막 참조 — 소스가 사라진다).
     source.OnRendererReleased();

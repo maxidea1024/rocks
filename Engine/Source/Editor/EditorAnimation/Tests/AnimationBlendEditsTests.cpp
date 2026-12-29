@@ -2,7 +2,9 @@
 
 #include "../Private/Blend/AnimationBlendIssueTexts.h"
 #include "../Private/Blend/AnimationBlendSampleText.h"
+#include "SwitchedAllocator.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/PlatformMath.h>
 
@@ -131,20 +133,35 @@ TEST(EditorAnimation_BlendEditsOutsideChangeDuringADrag) {
     REQUIRE(bench.Drag(1, 450.0f));
     REQUIRE(place(100.0f));
     (void)edits.Revision();
-    CHECK(edits.Samples()[0].position.x == 100.0f && edits.Samples()[1].position.x == 300.0f);
-    // 새 값에서 이어 간다.
+    // 끄는 동안에는 끌기 전의 값에서 이어 간다.
+    CHECK(edits.Samples()[0].position.x == 0.0f && edits.Samples()[1].position.x == 450.0f);
     REQUIRE(bench.Drag(1, 500.0f));
-    CHECK(edits.Samples()[0].position.x == 100.0f);
-    // 놓기 직전에 바뀌면 옛 값으로 덮지 않는다.
-    REQUIRE(place(200.0f));
+    CHECK(edits.Samples()[0].position.x == 0.0f);
+    // 놓으면 옛 값으로 덮지 않고 알린다.
+    const usize records = bench.History().UndoCount();
     edits.EndEdit(true);
-    CHECK(bench.Stored(0) == 200.0f && bench.Stored(1) == 300.0f);
-    CHECK(edits.Samples()[0].position.x == 200.0f);
+    CHECK(bench.Stored(0) == 100.0f && bench.Stored(1) == 300.0f);
+    CHECK(edits.Samples()[0].position.x == 100.0f && edits.Samples()[1].position.x == 300.0f);
+    CHECK(bench.History().UndoCount() == records && bench.failures == 1);
+    CHECK(ShowsAs(bench.lastFailure,
+                  "The change was dropped because the asset changed while you were dragging."));
 
-    // 묶음을 열기 전에 바뀐 것은 옮긴 자리를 버리게 하지 않는다.
+    // 취소하면 알리지 않고 새 값을 본다.
+    edits.BeginEdit(MoveLabel());
+    REQUIRE(bench.Drag(1, 450.0f) && place(200.0f));
+    edits.EndEdit(false);
+    CHECK(edits.Samples()[0].position.x == 200.0f && bench.failures == 1);
+
+    // 화면이 읽기 전에 바뀐 것이면 시작한 자리가 옛 값이다. 이것도 버린다.
     REQUIRE(place(150.0f) && edits.BeginEdit(MoveLabel()) && bench.Drag(1, 450.0f));
     edits.EndEdit(true);
-    CHECK(bench.Stored(0) == 150.0f && bench.Stored(1) == 450.0f);
+    CHECK(bench.Stored(0) == 150.0f && bench.Stored(1) == 300.0f && bench.failures == 2);
+    // 화면이 읽은 뒤에 시작한 끌기는 쓴다.
+    REQUIRE(place(120.0f));
+    (void)edits.Revision();
+    REQUIRE(edits.BeginEdit(MoveLabel()) && bench.Drag(1, 450.0f));
+    edits.EndEdit(true);
+    CHECK(bench.Stored(0) == 120.0f && bench.Stored(1) == 450.0f && bench.failures == 2);
 
     // 편집 하나도 먼저 다시 읽는다.
     REQUIRE(place(50.0f));
@@ -155,6 +172,41 @@ TEST(EditorAnimation_BlendEditsOutsideChangeDuringADrag) {
             return draft.SetSample(1, sample);
         })));
     CHECK(bench.Stored(0) == 50.0f && edits.Samples()[1].rateScale == 2.0f);
+}
+
+TEST(EditorAnimation_BlendEditsUnreadAssetCannotBeEdited) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    SwitchedAllocator allocator(bench.env.allocator);
+    AnimationBlendEdits edits(allocator);
+    REQUIRE(edits.Start({.document = bench.document,
+                         .packages = &bench.Packages(),
+                         .blend = bench.Asset(BlendId)}));
+    const auto place = [&](float x) noexcept {
+        return bench.Change<AnimationBlend>(bench.Asset(BlendId),
+                                            [x](AnimationBlend& blend) noexcept {
+                                                blend.samples[0].position.x = x;
+                                                return true;
+                                            });
+    };
+    REQUIRE(place(100.0f));
+    allocator.fails = true;
+    (void)edits.Revision();
+    allocator.fails = false;
+    CHECK(edits.Samples().IsEmpty() && !edits.CanEdit());
+    // 빈 초안을 쓰면 축과 표본이 지워진다.
+    CHECK(!edits.Edit("Same",
+                      AnimationBlendDraftEdit::CreateLambda(
+                          [](AnimationBlendDraft&) noexcept { return Result<void>::Success(); })));
+    CHECK(bench.Stored(0) == 100.0f && bench.StoredClips() == 2);
+
+    // 다음에 읽으면 다시 고칠 수 있다.
+    REQUIRE(place(150.0f));
+    (void)edits.Revision();
+    CHECK(edits.Samples().Size() == 2 && edits.CanEdit());
+    CHECK(edits.RemoveSample("Delete Sample", 0));
+    CHECK(bench.StoredClips() == 1);
+    edits.Release();
 }
 
 TEST(EditorAnimation_BlendEditsSameValueLeavesNoRecord) {
@@ -258,7 +310,7 @@ TEST(EditorAnimation_BlendEditsPlacementIssues) {
 }
 
 TEST(EditorAnimation_BlendEditsReadClipProblems) {
-    using Problem = AnimationBlendClipProblem;
+    using Problem = AnimationClipProblem;
     EditsBench bench;
     REQUIRE(bench.ready);
     const auto additive = [&](uint64 id, uint64 base) noexcept {
@@ -305,6 +357,87 @@ TEST(EditorAnimation_BlendEditsReadClipProblems) {
         }));
     CHECK(added.Error() == ErrorCode::TypeMismatch && bench.failures == 1);
     CHECK(bench.edits.Samples().Size() == 2 && bench.StoredClips() == 2);
+}
+
+// 목록을 거를 때는 패키지를 열지 않는다. 닫힌 클립은 색인을 본다.
+TEST(EditorAnimation_BlendEditsCouldUse) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    const auto lean = [](AnimationClip& clip) noexcept {
+        clip.additive.type = AdditiveType::LocalSpace;
+        return true;
+    };
+    REQUIRE(bench.MakeClip("/Game/Horse_Run", ExtraId, OtherSkeletonId) &&
+            bench.MakeClip("/Game/Lean", ExtraId + 1, SkeletonId, lean));
+    AnimationBlendEdits& edits = bench.edits;
+    for (const bool isOpen : {true, false}) {
+        CHECK(edits.CouldUse(FixedId(JogId), {}) && edits.CouldUse(FixedId(JogId), 1));
+        CHECK(!edits.CouldUse(FixedId(ExtraId), {}));
+        CHECK(!edits.CouldUse(FixedId(ExtraId + 1), {}));
+        for (const uint64 id : {JogId, ExtraId, ExtraId + 1}) {
+            REQUIRE(!isOpen || bench.Packages().Close(FixedId(id)));
+            CHECK(bench.Packages().Find(FixedId(id)) == nullptr);
+        }
+    }
+
+    CHECK(!edits.CouldUse({}, {}) && !edits.CouldUse(FixedId(0x9999), {}));
+    CHECK(!edits.CouldUse(FixedId(SkeletonId), {}) && !edits.CouldUse(FixedId(BlendId), {}));
+    // 표본이 하나면 그 표본의 클립은 가산 종류를 바꿀 수 있다.
+    REQUIRE(edits.RemoveSample("Remove", 1));
+    CHECK(edits.CouldUse(FixedId(ExtraId + 1), 0) && !edits.CouldUse(FixedId(ExtraId + 1), {}));
+    // 표본이 없으면 가산 종류를 가리지 않는다.
+    REQUIRE(edits.RemoveSample("Remove", 0));
+    CHECK(edits.CouldUse(FixedId(ExtraId + 1), {}) && !edits.CouldUse(FixedId(ExtraId), {}));
+    edits.Release();
+    CHECK(!edits.CouldUse(FixedId(JogId), {}));
+}
+
+TEST(EditorAnimation_BlendEditsReplaceClip) {
+    EditsBench bench;
+    REQUIRE(bench.ready && bench.MakeClip("/Game/Horse_Run", ExtraId, OtherSkeletonId));
+    AnimationBlendEdits& edits = bench.edits;
+    REQUIRE(bench.Packages().Close(FixedId(JogId)));
+    REQUIRE(edits.ReplaceClip(1, FixedId(JogId)));
+    // 닫힌 클립은 열고, 쓰지 않게 된 클립은 뺀다.
+    CHECK(edits.SampleClip(1) == FixedId(JogId) && bench.StoredClips() == 2);
+    CHECK(edits.Samples()[1].position.x == 300.0f);
+    CHECK(edits.ReplaceClip(1, FixedId(ExtraId)).Error() == ErrorCode::InvalidArgument);
+    CHECK(!edits.ReplaceClip(1, FixedId(0x9999)) && !edits.ReplaceClip(7, FixedId(RunId)));
+    CHECK(bench.failures == 3 && edits.SampleClip(1) == FixedId(JogId));
+
+    const auto frames = edits.SampleFrames(1);
+    REQUIRE(frames.HasValue());
+    CHECK(frames->rate == 30.0 && frames->last == 30 && frames->length == 1.0);
+    CHECK(!edits.SampleFrames(2));
+}
+
+TEST(EditorAnimation_BlendEditsEditAsset) {
+    EditsBench bench;
+    REQUIRE(bench.ready);
+    AnimationBlendEdits& edits = bench.edits;
+    const auto smooth = AnimationBlendAssetEdit::CreateLambda([](AnimationBlend& blend) noexcept {
+        blend.weightSpeed = 3.0f;
+        return Result<void>::Success();
+    });
+    const auto stored = [&edits]() noexcept {
+        float speed = -1.0f;
+        CHECK(edits.ReadBlend(Delegate<void(const AnimationBlend&)>::CreateLambda(
+            [&speed](const AnimationBlend& blend) noexcept { speed = blend.weightSpeed; })));
+        return speed;
+    };
+    const float before = stored();
+    const usize records = bench.History().UndoCount();
+    REQUIRE(edits.EditAsset("Smooth", smooth));
+    CHECK(stored() == 3.0f && bench.History().UndoCount() == records + 1);
+    REQUIRE(bench.History().Undo());
+    CHECK(stored() == before);
+
+    REQUIRE(edits.BeginEdit(MoveLabel()));
+    CHECK(edits.EditAsset("Smooth", smooth).Error() == ErrorCode::Busy);
+    edits.EndEdit(false);
+    bench.document->SetReadOnly(true);
+    CHECK(edits.EditAsset("Smooth", smooth).Error() == ErrorCode::PermissionDenied);
+    CHECK(stored() == before && bench.failures == 2);
 }
 
 TEST(EditorAnimation_BlendEditsCopyAndPaste) {
@@ -469,7 +602,7 @@ TEST(EditorAnimation_BlendIssueTextsCoverEveryIssue) {
         CHECK(ResolveText(text, TextContextSnapshot::Source()).IsOk());
     }
 
-    CHECK(AnimationBlendClipProblemText(AnimationBlendClipProblem::None).IsEmpty());
+    CHECK(AnimationBlendClipProblemText(AnimationClipProblem::None).IsEmpty());
     CHECK(AnimationBlendEditErrorText(ErrorCode::None).IsEmpty());
 }
 

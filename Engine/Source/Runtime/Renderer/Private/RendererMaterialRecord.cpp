@@ -49,7 +49,7 @@ bool RendererGpu::MaterialPassShaders::ResetTextureSlots(uint32 textureCount) no
 
         return true;
     };
-    return reset(textureSlots, places) &&
+    return reset(textureSlots, places) && reset(textureSamplerSlots, places) &&
            reset(sparseVolumeSlots, places * MaterialSparseVolumeSlotsPerStage) &&
            reset(virtualTextureSlots, places * MaterialVirtualTextureSlotsPerStage);
 }
@@ -61,6 +61,8 @@ void RendererGpu::MaterialPassShaders::FindTextureSlots(const shader::ShaderBind
         char name[material::MaterialTextureNameBytes];
         textureSlots[place] = SlotOrNone(
             graphics::FindTextureSlot(layout, material::MaterialTextureName(slot, name)));
+        textureSamplerSlots[place] = SlotOrNone(graphics::FindSamplerSlot(
+            layout, material::MaterialTextureName(slot, material::MaterialSamplerSuffix, name)));
         FindMaterialSparseVolumeSlots(
             layout, slot, &sparseVolumeSlots[place * MaterialSparseVolumeSlotsPerStage]);
         FindMaterialVirtualTextureSlots(
@@ -248,6 +250,7 @@ Result<MaterialDraw*> RendererGpu::BuildMaterialDraw(
     bound.compute = shaders.compute;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
+    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
     bound.constants = overrides.constants.IsNull() ? material.constants : overrides.constants;
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
         bound.constantSlots[stage] = shaders.constantSlots[stage];

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <Core/Result.h>
@@ -59,14 +60,17 @@ public:
         (void)mesh;
     }
 
-    rocks::Result<void> AcquireMaterial(rocks::AssetId material) noexcept override {
+    rocks::Result<void> AcquireMaterial(rocks::AssetId material,
+                                        rocks::MaterialUserKind kind) noexcept override {
+        (void)kind;
         return FindDesc(material) != nullptr
                    ? rocks::Result<void>::Success()
                    : rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    void ReleaseMaterial(rocks::AssetId material) noexcept override {
+    void ReleaseMaterial(rocks::AssetId material, rocks::MaterialUserKind kind) noexcept override {
         (void)material;
+        (void)kind;
     }
 
     bool FindMaterial(rocks::AssetId material,
@@ -81,20 +85,39 @@ public:
         return true;
     }
 
-    rocks::Result<void> AcquireTexture(const rocks::RenderTargetRef& texture) noexcept override {
+    rocks::Result<void> AcquireTexture(const rocks::RenderTargetRef& texture,
+                                       rocks::TextureUserKind kind) noexcept override {
+        (void)kind;
         (void)texture;
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    void ReleaseTexture(const rocks::RenderTargetRef& texture) noexcept override {
+    void ReleaseTexture(const rocks::RenderTargetRef& texture,
+                        rocks::TextureUserKind kind) noexcept override {
+        (void)kind;
         (void)texture;
     }
 
-    bool FindTexture(const rocks::RenderTargetRef& texture,
+    bool FindTexture(const rocks::RenderTargetRef& texture, rocks::TextureUserKind kind,
                      rocks::TextureRenderInfo& out) const noexcept override {
+        (void)kind;
         (void)texture;
         (void)out;
         return false;
+    }
+
+    rocks::TextureUseRecorder* TextureUses() noexcept override {
+        return nullptr;
+    }
+
+    // 텍스처를 스트리밍하지 않으므로 큰 mip을 기다리는 것도, 다 올라온 때도 없다.
+    rocks::uint32 SettlingTextures(rocks::uint32 world) const noexcept override {
+        (void)world;
+        return 0;
+    }
+
+    rocks::uint64 SettledTextureRevision() const noexcept override {
+        return 0;
     }
 
     rocks::TextureRenderCache* RenderTargetCache() noexcept override {

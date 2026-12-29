@@ -1032,6 +1032,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellUnbuiltLighting* unbuiltLighting;
         const ShellLightingViewFeed* lightingViews;
         const ShellSceneConnection* sceneConnection;
+        const ShellSceneRendering* scenes;
         const SourceCodeAccess* sourceCode;
         const ShellUnsavedEdits* unsavedEdits;
         const ShellThumbnails* thumbnails;
@@ -1049,6 +1050,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .unbuiltLighting = &unbuiltLighting,
                                         .lightingViews = &lightingViews,
                                         .sceneConnection = &sceneConnection,
+                                        .scenes = &scenes,
                                         .sourceCode = &sourceCode,
                                         .unsavedEdits = &unsavedEdits,
                                         .thumbnails = &thumbnails,
@@ -1134,7 +1136,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4). 편집 World의 남은
         // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232). 조명 유효성이 읽을 에셋도 프레임이
         // 정한 수만큼 읽는다(Ignis 14.9.10절). 조명 굽기와 다시 구울 물체 세기, 구운
-        // 조명 보기의 자료도 프레임이 잇는다(Ignis 14.16.7·14.19.7절).
+        // 조명 보기의 자료도 프레임이 잇는다(Ignis 14.16.7·14.19.7절). 텍스처의 큰 mip이 올라오는
+        // 동안에도 프레임을 이어서 돌려야 Realtime을 끈 viewport가 선명해진다(TextureStreaming
+        // 5.7.7절).
         return progressPending || background->tryout->NeedsFrames() ||
                background->unsavedEdits->HasPendingWork() ||
                background->thumbnails->HasPendingWork() ||
@@ -1145,6 +1149,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                background->unbuiltLighting->HasPendingWork() ||
                background->lightingViews->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
+               !background->scenes->AreTexturesSettled() ||
                background->levels->Session().HasPendingWorldFrame() ||
                background->sourceCode->HasPendingOpen() ||
                background->extensions->FrameExtensionsNeedFrames();
@@ -1911,7 +1916,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
              .bake = &lightBake,
              .results = &lightingResults,
              .unbuilt = &unbuiltLighting},
-            {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar});
+            {.majorTabs = majorTabs, .levelBar = menuBar, .homeBar = homeMenuBar}, assetBrowsing);
     }
 
     if (args.snapshot) {

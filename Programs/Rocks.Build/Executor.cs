@@ -361,7 +361,7 @@ internal static class Executor
                 NativeCommandLine.Display(action.Tool, action.ResolveArguments(action.Outputs, Path.ChangeExtension(action.Outputs[0], ".d")));
         }
 
-        if (startFailed && NativeCommandLine.ExceedsHostLimit(action.Tool, executed))
+        if (startFailed && ResponseFile.ExceedsHostLimit(action.Tool, executed))
         {
             string reason = quoting is null
                 ? $"{Path.GetFileName(action.Tool)} has no known response file syntax"
@@ -369,7 +369,7 @@ internal static class Executor
             string size = OperatingSystem.IsWindows()
                 ? $"{ResponseFile.WindowsCommandLineLength(action.Tool, executed)} characters"
                 : $"{ResponseFile.PosixArgumentBytes(action.Tool, executed)} argument bytes";
-            return $"\nThe command line is {size} ({NativeCommandLine.LimitText(action.Tool)}) and {reason}.";
+            return $"\nThe command line is {size} ({ResponseFile.LimitText(action.Tool)}) and {reason}.";
         }
 
         return "";

@@ -109,7 +109,7 @@ public:
     // 원인을 Error로 남기고 엔진 문맥을 정리한다(조용히 대체하지 않는다 — 41.15절 개정 22 4항). 한
     // 번만 부른다. lane·device는 이 객체보다 오래 산다.
     Result<void> Load(ModuleLoader& modules, StringView root, LaneUiRenderer& renderer,
-                      render::RenderLane& lane, const graphics::Device& device) noexcept;
+                      render::RenderLane& lane, graphics::Device& device) noexcept;
 
     bool IsLoaded() const noexcept {
         return loaded_;
@@ -161,7 +161,7 @@ private:
     Result<const Material*> LoadMaterial(AssetId id) noexcept;
     // 캐시·해석기를 만들고 미리 읽을 에셋을 상주시킨다(Load의 마지막 단계).
     Result<void> StartAssetBrushes(LaneUiRenderer& renderer, render::RenderLane& lane,
-                                   const graphics::Device& device) noexcept;
+                                   graphics::Device& device) noexcept;
     // 준비된 키의 callback을 부른다(Tick 끝).
     void RunSettledWaits() noexcept;
     // 기본 머티리얼 해제 → lease → 엔진 종료 → 설정 순으로 비우고 크래시 기록 단계를 되돌린다.

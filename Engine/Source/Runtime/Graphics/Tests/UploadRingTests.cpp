@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Graphics/StagingPool.h>
 #include <Graphics/UploadRing.h>
@@ -71,8 +72,10 @@ TEST(UploadRing_RegionsAreNotReusedBeforeTheirFence) {
     // 열린(닫히지 않은) 구간은 어떤 fence로도 회수하지 않는다.
     ring.Reclaim(1000);
     CHECK(ring.HasOpenAllocations());
-    CHECK(ring.Allocate(200, 16).Error() == ErrorCode::CapacityExceeded ||
-          ring.UsedBytes() <= ring.Capacity());
+    CHECK(ring.UsedBytes() >= 300);
+    auto after = ring.Allocate(400, 16);
+    REQUIRE(after);
+    CHECK(after.Value() >= 300);
     ring.CloseBatch(3);
     ring.Reclaim(3);
     CHECK(ring.UsedBytes() == 0);
@@ -175,7 +178,7 @@ TEST(StagingPool_BudgetTrimsFreeStagingFirst) {
     CountingSource source(allocator);
     StagingPool pool(allocator, source, 8192);
     CHECK(pool.Acquire(0).Error() == ErrorCode::InvalidArgument);
-    CHECK(pool.Acquire(8193).Error() == ErrorCode::InvalidArgument);
+    CHECK(pool.Stats().budgetBytes == 8192);
     auto first = pool.Acquire(4096);
     auto second = pool.Acquire(4096);
     REQUIRE(first && second);
@@ -189,5 +192,124 @@ TEST(StagingPool_BudgetTrimsFreeStagingFirst) {
     CHECK(pool.Stats().createdBytes == 4096 + 1024);
     pool.Clear();
     CHECK(source.destroyed == 3);
+}
+
+// 예산보다 큰 요청은 다른 staging이 하나도 없을 때만 된다. 다 쓰면 바로 지운다.
+TEST(StagingPool_OversizedStagingIsAlone) {
+    SystemAllocator allocator;
+    CountingSource source(allocator);
+    StagingPool pool(allocator, source, 8192);
+    auto small = pool.Acquire(1024);
+    REQUIRE(small);
+    CHECK(pool.Acquire(10000).Error() == ErrorCode::CapacityExceeded);
+    // 가진 것과 더하면 넘치는 크기도 예산 안으로 보지 않는다.
+    CHECK(pool.Acquire(~uint64{0}).Error() == ErrorCode::CapacityExceeded);
+    REQUIRE(pool.MarkPending(small.Value().handle));
+    pool.AssignPending(1);
+    pool.Release(small.Value().handle);
+    CHECK(pool.Acquire(10000).Error() == ErrorCode::CapacityExceeded);
+    pool.Reclaim(1);
+    auto large = pool.Acquire(10000);
+    REQUIRE(large);
+    CHECK(source.destroyed == 1);
+    CHECK(pool.Stats().createdBytes == 10000);
+    // 큰 것이 있는 동안에는 아무것도 더 주지 않는다.
+    CHECK(pool.Acquire(16).Error() == ErrorCode::CapacityExceeded);
+    REQUIRE(pool.MarkPending(large.Value().handle));
+    pool.AssignPending(3);
+    pool.Release(large.Value().handle);
+    pool.Reclaim(2);
+    CHECK(source.destroyed == 1);
+    pool.Reclaim(3);
+    CHECK(source.destroyed == 2);
+    CHECK(pool.Stats().createdBytes == 0 && pool.Stats().free == 0);
+    CHECK(pool.Acquire(16));
+}
+
+// 기다릴 업로드가 없는 staging은 회수를 부르지 않아도 돌아온다. 제출이 더 없으면 회수도 없다.
+TEST(StagingPool_ReleaseWithoutAnUploadFreesAtOnce) {
+    SystemAllocator allocator;
+    CountingSource source(allocator);
+    StagingPool pool(allocator, source, 8192);
+    auto unused = pool.Acquire(4096);
+    auto finished = pool.Acquire(4096);
+    REQUIRE(unused && finished);
+    pool.Release(unused.Value().handle);
+    CHECK(pool.Stats().free == 1 && pool.Stats().waiting == 0);
+
+    // 쥐고 있는 동안 업로드가 끝났다.
+    REQUIRE(pool.MarkPending(finished.Value().handle));
+    pool.AssignPending(4);
+    pool.Reclaim(4);
+    CHECK(pool.Stats().acquired == 1);
+    pool.Release(finished.Value().handle);
+    CHECK(pool.Stats().free == 2 && pool.Stats().waiting == 0);
+
+    // 예산을 모두 쓰는 요청이 바로 된다. 예산보다 큰 것은 돌려받는 대로 지운다.
+    auto whole = pool.Acquire(8192);
+    REQUIRE(whole);
+    CHECK(source.destroyed == 2);
+    pool.Release(whole.Value().handle);
+    auto large = pool.Acquire(10000);
+    REQUIRE(large);
+    pool.Release(large.Value().handle);
+    CHECK(pool.Stats().createdBytes == 0 && pool.Stats().free == 0);
+
+    // 다시 쓴 staging은 옛 fence를 물려받지 않고, 새 업로드의 fence를 기다린다.
+    auto again = pool.Acquire(4096);
+    REQUIRE(again && pool.MarkPending(again.Value().handle));
+    pool.Release(again.Value().handle);
+    CHECK(pool.Stats().waiting == 1);
+    pool.AssignPending(9);
+    pool.Reclaim(8);
+    CHECK(pool.Stats().waiting == 1);
+    pool.Reclaim(9);
+    CHECK(pool.Stats().free == 1);
+}
+
+// 표시한 뒤 기록에 실패하면 표시만 지운다. 전에 받은 fence는 그대로 기다린다.
+TEST(StagingPool_ClearPendingKeepsEarlierFences) {
+    SystemAllocator allocator;
+    CountingSource source(allocator);
+    StagingPool pool(allocator, source, 1 << 20);
+    auto unused = pool.Acquire(64);
+    auto uploaded = pool.Acquire(64);
+    REQUIRE(unused && uploaded);
+    REQUIRE(pool.MarkPending(uploaded.Value().handle));
+    pool.AssignPending(5);
+    REQUIRE(pool.MarkPending(unused.Value().handle) && pool.MarkPending(uploaded.Value().handle));
+    pool.ClearPending();
+    pool.Release(unused.Value().handle);
+    pool.Release(uploaded.Value().handle);
+    // 한 번도 제출되지 않은 것은 바로, 제출된 것은 fence 5 뒤에 다시 쓴다.
+    pool.Reclaim(4);
+    CHECK(pool.Stats().free == 1 && pool.Stats().waiting == 1);
+    pool.Reclaim(5);
+    CHECK(pool.Stats().free == 2 && pool.Stats().waiting == 0);
+}
+
+// 자리가 모자라면 빈 staging을 필요한 만큼만 지운다. 쥐고 있는 것은 건드리지 않는다.
+TEST(StagingPool_TrimsOnlyWhatItNeeds) {
+    SystemAllocator allocator;
+    CountingSource source(allocator);
+    StagingPool pool(allocator, source, 4096);
+    StagingHandle handles[4];
+    for (StagingHandle& handle : handles) {
+        auto staging = pool.Acquire(1024);
+        REQUIRE(staging);
+        handle = staging.Value().handle;
+    }
+
+    for (const uint32 index : {0u, 2u, 3u}) {
+        pool.Release(handles[index]);
+    }
+
+    pool.Reclaim(0);
+    CHECK(pool.Stats().free == 3);
+    auto larger = pool.Acquire(2048);
+    REQUIRE(larger);
+    CHECK(source.destroyed == 2 && pool.Stats().free == 1);
+    CHECK(pool.Find(handles[1]));
+    CHECK(pool.Stats().createdBytes == 4096);
 }
 } // namespace upload_ring_tests_file

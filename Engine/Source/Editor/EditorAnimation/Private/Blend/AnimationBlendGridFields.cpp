@@ -45,19 +45,24 @@ AnimationBlendGridFields::~AnimationBlendGridFields() noexcept {
     }
 }
 
-Result<void> AnimationBlendGridFields::Initialize(float fontSize,
-                                                  const ui::Platform& platform) noexcept {
+Result<void> AnimationBlendGridFields::Initialize(float fontSize, const ui::Platform& platform,
+                                                  const Optional<uint32>& onlyAxis) noexcept {
     if (fontSize_ > 0) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || !(fontSize > 0) || !math::IsFinite(fontSize)) {
+    if (!shaper_ || !(fontSize > 0) || !math::IsFinite(fontSize) ||
+        (onlyAxis && *onlyAxis >= AnimationBlendGridAxes)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     fontSize_ = fontSize;
     for (uint32 axis = 0; axis < AnimationBlendGridAxes; ++axis) {
-        if (auto made = MakeField(axis, platform); !made) {
+        if (onlyAxis && *onlyAxis != axis) {
+            continue;
+        }
+
+        if (auto made = MakeField(axis, platform, onlyAxis.HasValue()); !made) {
             return made;
         }
     }
@@ -71,8 +76,8 @@ Result<void> AnimationBlendGridFields::Initialize(float fontSize,
     return Result<void>::Success();
 }
 
-Result<void> AnimationBlendGridFields::MakeField(uint32 axis,
-                                                 const ui::Platform& platform) noexcept {
+Result<void> AnimationBlendGridFields::MakeField(uint32 axis, const ui::Platform& platform,
+                                                 bool isOnly) noexcept {
     using namespace animation_blend_grid_fields;
     auto box = SharedPtr<ui::NumericEntryBox>::TryMake(allocator_, allocator_, shaper_, platform);
     auto label = ui::MakePlainLabel(allocator_, shaper_, Text::FromValue(StringView()), fontSize_);
@@ -86,7 +91,7 @@ Result<void> AnimationBlendGridFields::MakeField(uint32 axis,
         ready = entry.SetFractionalDigits(0, FieldDigits);
     }
 
-    if (ready) {
+    if (ready && !isOnly) {
         ready = entry.SetLabel(label.Value(), ui::NumericLabelLocation::Outside);
     }
 
@@ -95,7 +100,7 @@ Result<void> AnimationBlendGridFields::MakeField(uint32 axis,
     }
 
     if (ready) {
-        ready = TryAddSlot(box.Value(), ui::Auto);
+        ready = TryAddSlot(box.Value(), isOnly ? ui::Fill(1) : ui::Auto);
     }
 
     if (!ready) {
@@ -120,7 +125,8 @@ Result<void> AnimationBlendGridFields::MakeField(uint32 axis,
         [this, axis](double value, ui::SpinCommitReason reason) noexcept {
             Commit(axis, value, reason);
         }));
-    fields_[axis] = {.box = box.Value(), .label = label.Value()};
+    fields_[axis] = {.box = box.Value(),
+                     .label = isOnly ? SharedPtr<ui::TextLabel>{} : label.Value()};
     return Result<void>::Success();
 }
 
@@ -181,6 +187,10 @@ void AnimationBlendGridFields::Refresh(bool isOther) noexcept {
     }
 
     for (uint32 axis = 0; axis < AnimationBlendGridAxes; ++axis) {
+        if (!fields_[axis].box) {
+            continue;
+        }
+
         if (auto shown = RefreshField(axis, isOther); !shown) {
             Log::Warning(LogEditorAnimation,
                          "A blend sample field could not show its value: {Error}",
@@ -201,8 +211,12 @@ Result<void> AnimationBlendGridFields::RefreshField(uint32 axis, bool isOther) n
     // 범위를 쓸 수 없는 축에서는 값만 보인다.
     const bool isUsable = HasUsableAnimationBlendRange(axes[axis]);
     box.SetEnabled(isUsable);
-    auto shown = ui::BindPlainLabel(*fields_[axis].label, shaper_,
-                                    AnimationBlendAxisTitle(*source_, axis), fontSize_);
+    Result<void> shown = Result<void>::Success();
+    if (fields_[axis].label) {
+        shown = ui::BindPlainLabel(*fields_[axis].label, shaper_,
+                                   AnimationBlendAxisTitle(*source_, axis), fontSize_);
+    }
+
     if (shown && isUsable) {
         shown = box.SetSliderRange(static_cast<double>(axes[axis].min),
                                    static_cast<double>(axes[axis].max));

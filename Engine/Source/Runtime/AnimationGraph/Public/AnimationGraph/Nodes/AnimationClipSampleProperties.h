@@ -2,9 +2,9 @@
 
 #include <AnimationGraph/AnimationSyncMethod.h>
 #include <AnimationGraph/AnimationSyncRole.h>
-#include <Base/Guid.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -14,7 +14,8 @@ struct AnimationClipSampleProperties {
     ROCKS_GENERATED_BODY()
 
     // AnimationClip의 id다.
-    ROCKS_PROPERTY() Guid clip;
+    ROCKS_PROPERTY(Edit, Category = "Sample", AllowedTypes = "rocks::AnimationClip")
+    AssetId clip{};
     // 참이면 시간이 가까운 쪽으로 간 것으로 본다. advance가 거짓이면 뜻이 없다.
     ROCKS_PROPERTY(Edit, Category = "Sample") bool loop = true;
     // 참이면 지난 시간에서 준 시간까지 지나가며 이벤트와 root motion을 낸다.

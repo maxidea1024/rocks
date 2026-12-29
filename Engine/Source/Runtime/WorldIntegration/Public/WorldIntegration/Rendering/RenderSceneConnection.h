@@ -16,6 +16,7 @@
 #include <RenderData/RenderPolyteReport.h>
 #include <World/Materials/SceneMaterialRef.h>
 #include <WorldIntegration/Materials/RuntimeMaterialRenderCache.h>
+#include <WorldIntegration/Rendering/MissingMips.h>
 #include <WorldIntegration/Rendering/RenderLightmapAtlasKey.h>
 #include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Rendering/RenderSceneShaderReadiness.h>
@@ -175,6 +176,13 @@ public:
     // 그대로면 쉬는 호스트는 그동안 프레임을 낸다(Docs/Design/RenderTargetTexture 7.1절).
     bool HasRenderTargetDraws() const noexcept;
 
+    // world가 새로 쓰기 시작한 뒤 큰 mip이 아직 다 올라오지 않은 텍스처의 수다(TextureStreamer::
+    // SettlingTextures(world)). 스트리밍하지 않으면 0이다. world는
+    // RenderSceneSubsystem::TextureWorld다.
+    uint32 SettlingTextures(uint32 world) const noexcept {
+        return resources_.SettlingTextures(world);
+    }
+
     // 공급자가 마지막으로 만든 엔진·머티리얼 셰이더 라이브러리의 순번이다. 어느 쪽이든 다시
     // 만들면 오른다. 렌더 lane은 프레임을 받을 때만 새 라이브러리를 채택하므로, 호스트는 순번이
     // 바뀌면 그릴 것이 없어도 프레임을 하나 보낸다. 셰이더 호스트나 공급자가 없는 실행(쿠킹된
@@ -203,9 +211,26 @@ public:
     // (머티리얼 없음 — 기본 머티리얼로 대체). 런타임 머티리얼의 값이 바뀌면 BuildFrame이 스스로
     // 값 교체(SceneChangeList::materialUpdates)를 싣는다 — 쓰는 쪽은 아무것도 다시 보내지 않는다.
     // 오류: 이 연결에 붙은 World의 것이 아닌 런타임 머티리얼 NotFound, 자원 요청 오류, id 한도
-    // CapacityExceeded, 할당 실패.
-    Result<render::RenderMaterialId> UseMaterial(const SceneMaterialRef& material) noexcept;
-    void UnuseMaterial(const SceneMaterialRef& material) noexcept;
+    // CapacityExceeded, 할당 실패. kind는 쓰는 쪽이 텍스처의 크기를 TextureUses로 따로 알리는지다
+    // (Docs/Design/TextureStreaming 5.7.4절). 놓을 때 같은 값을 준다.
+    Result<render::RenderMaterialId>
+    UseMaterial(const SceneMaterialRef& material,
+                MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
+    void UnuseMaterial(const SceneMaterialRef& material,
+                       MaterialUserKind kind = MaterialUserKind::Unmeasured) noexcept;
+    // 텍스처를 쓰는 크기를 적는 곳이다(RenderSceneResources::TextureUses — null 가능).
+    TextureUseRecorder* TextureUses() noexcept {
+        return resources_.TextureUses();
+    }
+
+    // 붙은 모든 World의 텍스처 관찰 지점이다(Docs/Design/TextureStreaming 5.7.4절). 호스트가
+    // TextureRenderCache::Update에 넣는다. 다음에 부를 때까지 유효하다. 메모리가 모자라면 앞의
+    // 목록을 준다(비우면 화면에 있는 텍스처가 흐려진다).
+    //
+    // 사용 예(호스트의 프레임마다):
+    //   (void)textures.Update({.viewpoints = connection.TextureViewpoints()});
+    Span<const streaming::StreamingViewpoint> TextureViewpoints() noexcept;
+
     bool FindMesh(const RenderMeshKey& mesh, MeshRenderInfo& out) const noexcept;
     // 메시·머티리얼 추가가 렌더러에 갔거나 이번 BuildFrame에 실렸는가다(인스턴스 추가 조건 — null
     // 머티리얼은 참).
@@ -230,12 +255,26 @@ public:
         return runtimeMaterials_;
     }
 
-    // 이번 packet까지 보내면 렌더러가 material을 저장한 내용 그대로 그리는가다. 옛 판이나 엔진 기본
-    // 머티리얼로 그린 것을 받으면 안 되는 쪽(지형 grass map — Renderer 55.7절)이 월드의 변경을
-    // 만든 뒤(RenderSceneSubsystem::BuildChanges) 묻는다. 참이 아니면 NotReady(셰이더, 텍스처나 새
-    // 판을 기다린다) 또는 DependencyFailed(머티리얼, 셰이더나 가장 나중의 새 판이 실패했다)다.
-    // null 머티리얼과 사용자가 없는 머티리얼은 DependencyFailed다.
-    Result<void> CheckMaterialIsLatest(const SceneMaterialRef& material) const noexcept;
+    // 이번 packet까지 보내면 렌더러가 material을 저장한 내용 그대로, 텍스처의 모든 mip과 함께
+    // 그리는가다. 한 번 그린 결과를 두고 쓰는 쪽(지형 grass map — Renderer 55.7절, 머티리얼로
+    // render target 그리기 — RenderTargetTexture 7.4절)이 월드의 변경을 만든 뒤
+    // (RenderSceneSubsystem::BuildChanges) 묻는다. 모든 mip을 스스로 요구하므로
+    // (RequireFullTextures) 답을 받을 때까지 프레임마다 다시 물으면 된다.
+    //
+    // missingMips는 큰 mip을 끝내 읽지 못했을 때의 동작이다.
+    //
+    // 오류: 셰이더, 텍스처나 새 판을 기다리면 NotReady. 머티리얼, 텍스처, 셰이더나 가장 나중의 새
+    // 판이 실패했거나, null 머티리얼이거나, 사용자가 없는 머티리얼이면 DependencyFailed.
+    //
+    // 사용 예(보내기 직전):
+    //   auto latest = connection.RequireLatestMaterial(material, MissingMips::UseResident);
+    //   if (!latest && latest.Error() == ErrorCode::NotReady) { return; } // 다음 프레임에 다시
+    Result<void> RequireLatestMaterial(const SceneMaterialRef& material,
+                                       MissingMips missingMips) noexcept;
+    // material이 읽는 텍스처의 모든 mip을 요구한다. 아직 물을 차례가 아닌 머티리얼을 미리 올릴 때
+    // 부른다. 요구는 마지막으로 부른 뒤 BuildFrame 120번 동안 남는다. 준비되지 않은 머티리얼과
+    // null에는 아무것도 하지 않는다. 할당에 실패하면 다음 호출이 다시 한다.
+    void RequireFullTextures(const SceneMaterialRef& material) noexcept;
     // material의 에셋(런타임 머티리얼은 부모)이 보이는 값의 번호다(MaterialRenderInfo::revision).
     // 사용자가 없으면 0이다.
     uint64 MaterialRevision(const SceneMaterialRef& material) const noexcept;
@@ -494,6 +533,9 @@ private:
     struct Shared {
         SlotHandle slot;
         uint32 users = 0;
+        // users 가운데 텍스처의 크기를 재지 않는 머티리얼 사용자다. 하나라도 있는 동안 자원을
+        // MaterialUserKind::Unmeasured로 하나 더 잡는다.
+        uint32 unmeasuredUsers = 0;
         // 렌더러에 추가를 보냈다(받아들여짐).
         bool added = false;
         // 이번 BuildFrame에 추가를 실었다.
@@ -508,8 +550,14 @@ private:
         // 이번 BuildFrame에 교체를 실었다.
         bool replaceInFlight = false;
         // 이번 BuildFrame에 머티리얼 값 교체를 실었다(런타임 머티리얼의 새 값, render target의 새
-        // 내용).
+        // 내용, 아래의 새 횟수).
         bool updateInFlight = false;
+        // 쓰는 텍스처의 settledRevision 가운데 가장 큰 것과, 그것이 커진 횟수다. 렌더러에 간
+        // 머티리얼의 모양이 텍스처에 달렸을 때만 센다. 새 횟수를 아직 보내지 못했으면
+        // settledUpdateNeeded가 참이다(받아들여지면 지운다).
+        uint64 settledTextures = 0;
+        uint64 settledCount = 0;
+        bool settledUpdateNeeded = false;
         // 머티리얼이 render target을 읽는다(마지막으로 실은 텍스처 기준).
         bool readsRenderTarget = false;
         // 렌더러가 받은, 그리고 이번 BuildFrame에 실은 render target 내용 번호다.
@@ -666,6 +714,10 @@ private:
     Result<void> AcquireShared(const RenderLightmapAtlasKey& atlas, const AssetLease*) noexcept;
     void ReleaseShared(const RenderMeshKey& mesh) noexcept;
     void ReleaseShared(const SceneMaterialRef& material) noexcept;
+    // 머티리얼 자원의 사용자를 하나 더하고 뺀다. 종류마다 따로 센다.
+    Result<void> AcquireMaterialResource(const SceneMaterialRef& material,
+                                         MaterialUserKind kind) noexcept;
+    void ReleaseMaterialResource(const SceneMaterialRef& material, MaterialUserKind kind) noexcept;
     void ReleaseShared(const RenderLightmapAtlasKey& atlas) noexcept;
     // 마지막 사용자를 놓을 때의 키별 일이다(머티리얼은 profile·SVT 사용자를 놓는다).
     void OnLastUnuse(const RenderMeshKey& mesh, Retiring& entry) noexcept;
@@ -740,8 +792,15 @@ private:
     // 렌더러가 마지막으로 받은 추가·교체의 id를 채운다. 오류: arena 할당 실패.
     Result<void> FillSentIds(FrameArena& arena, const SceneMaterialRef& material,
                              render::RenderMaterialDesc& desc) const noexcept;
-    // 렌더러가 가진 머티리얼 가운데 값이 바뀐 런타임 머티리얼과, 읽는 render target의 내용이 바뀐
-    // 머티리얼의 값 교체를 arena에 만든다(updateInFlight를 세운다). 오류: arena 할당 실패.
+    // 큰 mip이 새로 올라온 텍스처로 모양을 정하는 머티리얼을 표시한다(Docs/Design/TextureStreaming
+    // 5.7.7절). 그림자 캐시와 voxel이 다시 그려진다.
+    void NoteSettledTextures() noexcept;
+    // material이 쓰는 텍스처의 settledRevision 가운데 가장 큰 것이다. 모양이 텍스처에 달리지 않은
+    // 머티리얼은 0이다.
+    uint64 SettledTexturesOf(const MaterialRenderInfo& material) const noexcept;
+    // 렌더러가 가진 머티리얼 가운데 값이 바뀐 런타임 머티리얼, 읽는 render target의 내용이 바뀐
+    // 머티리얼, NoteSettledTextures가 표시한 머티리얼의 값 교체를 arena에 만든다(updateInFlight를
+    // 세운다). 오류: arena 할당 실패.
     Result<Span<const render::RenderMaterialUpdate>>
     BuildMaterialUpdates(FrameArena& arena) noexcept;
     // 머티리얼이 읽는 render target의 내용 번호 가운데 가장 큰 것이다(없으면 0).
@@ -778,13 +837,17 @@ private:
     // render target 그리기 하나의 결과를 그 World에 넘기고 lane의 자리를 비운다.
     void DeliverTargetDraw(const render::RenderNotice& notice,
                            const render::RenderTargetDrawTag& draw) noexcept;
-    // info의 텍스처가 모두 저장한 내용 그대로 보이는가다(CheckMaterialIsLatest의 텍스처 몫). info는
-    // Ready다. 오류: 읽거나 올리는 중이면 NotReady, 실패한 텍스처나 읽지 못하는 칸이 있으면
-    // DependencyFailed.
-    Result<void> CheckMaterialTextures(const MaterialRenderInfo& info) const noexcept;
+    // info의 텍스처가 모두 저장한 내용 그대로, 모든 mip과 함께 보이는가다(RequireLatestMaterial의
+    // 텍스처 몫). info는 Ready다. 오류: 읽거나 올리는 중이거나 아직 덜 올라왔으면 NotReady, 실패한
+    // 텍스처나 읽지 못하는 칸이 있으면 DependencyFailed. 큰 mip만 읽지 못한 텍스처는 missingMips를
+    // 따른다.
+    Result<void> CheckMaterialTextures(const MaterialRenderInfo& info,
+                                       MissingMips missingMips) const noexcept;
     // asset과 asset을 부모로 쓰는 런타임 머티리얼을 다시 보내게 표시한다. listsStale이면
     // profile·SVT 목록도 새로 잡는다. 쓰는 머티리얼이 있었으면 참이다.
     bool MarkMaterialRefreshed(AssetId asset, bool listsStale) noexcept;
+    // RequireFullTextures의 요구를 하나씩 늙히고 오래된 것을 놓는다. all이면 모두 놓는다.
+    void ReleaseFullTextures(bool all) noexcept;
     // 새 판 머티리얼을 셰이더 묶음 판정으로 가른다(MaterialNextJudge).
     static MaterialNextVerdict JudgeNext(void* context, AssetId material,
                                          const MaterialRenderInfo& next) noexcept;
@@ -809,6 +872,12 @@ private:
     HashMap<const SceneMesh*, SharedPtr<SceneMeshRecord>, AddressHash> sceneMeshes_;
     // 텍스처 사용자 수다(Shared::users만 쓴다).
     HashMap<AssetId, Shared, AssetIdHash> textures_;
+    // RequireFullTextures가 UseTexture로 잡은 텍스처와, 마지막 요구 뒤의 BuildFrame 수다.
+    struct FullTextureHold {
+        AssetId texture;
+        uint32 idleBuilds = 0;
+    };
+    Array<FullTextureHold> fullTextureHolds_;
     SubsurfaceProfileTable subsurfaceProfiles_;
     ToonProfileTable toonProfiles_;
     SpecularProfileTable specularProfiles_;
@@ -833,6 +902,9 @@ private:
     // 용량은 늘 살아 있는 볼륨 수를 더 담는다(RetireVolumeLightmap이 실패하지 않는다).
     Array<VolumeRelease> volumeReleases_;
     uint32 liveVolumeLightmaps_ = 0;
+    // TextureViewpoints가 준 목록과, 만들지 못한 것을 이미 알렸는지다.
+    Array<streaming::StreamingViewpoint> textureViewpoints_;
+    bool textureViewpointFailureReported_ = false;
     Array<render::RenderSceneId> removedScenes_;
     // 렌더 lane이 World마다 답을 적는 자리다. 보낸 packet이 가리키므로 연결이 사라질 때 놓고,
     // 떠난 World의 자리(world가 null)는 다음 World가 쓴다.
@@ -846,6 +918,8 @@ private:
     Array<PolyteReportSlot> polyteReports_;
     // PublishRefreshed가 다시 쓰는 목록이다.
     RenderResourceSwap swap_;
+    // NoteSettledTextures가 마지막으로 본 RenderSceneResources::SettledTextureRevision이다.
+    uint64 seenSettledTextures_ = 0;
     // DeliverResults가 본, lane이 메모리 부족으로 버린 통지 수다.
     uint64 noticesDropped_ = 0;
     // 이번 PublishRefreshed에서 셰이더 묶음을 기다리느라 미룬 새 판이 있다.

@@ -14,6 +14,7 @@
 ### 22.2 나눔(UE `SEditableText`·`SMultiLineEditableText` ↔ `SEditableTextBox`·`SMultiLineEditableTextBox`)
 
 - **`EditableText`**: 글자 편집만 맡는다. 글자·선택·caret·IME 조합·이력·힌트·클립보드·비밀번호·읽기 전용. 바탕이 없다. 생성자에서 `boxed`를 뺀다(하위호환 없이 바꾼다).
+  - `Escape`가 되돌릴 글(`SetRevertTextOnEscape`)은 초점을 받을 때의 글이고, `Enter`로 확정하면 그 글로 바뀐다. 확정 콜백보다 먼저 바뀌므로, 확정을 받지 않고 친 글을 남기는 쪽은 콜백 안에서 `SetRevertText`로 되돌릴 글을 정한다. 글이 밖에서 바뀌었을 때도 쓴다.
 - **`EditableTextBox`**(새 Element, UiFramework `Controls/EditableTextBox`): `EditableText` 하나를 담는 상자다.
   - 상태(보통·hover·초점·읽기 전용)마다 바탕 brush·전경색을 고르고 여백을 둔다(`EditableTextBoxStyle`).
   - 오류 표지와 오류 팝업을 든다(22.6절).
@@ -173,6 +174,8 @@ Editable Text, Editable Text Box(힌트), Read Only, Password, Error(표지·팝
   - 조합 중 왼쪽·오른쪽 누름은 먼저 조합을 확정한다. 서비스를 Deactivate한 뒤 다시 Activate한다. Deactivate가 OS 조합을 완료하고(`CPS_COMPLETE`) 확정을 적용한다. 한국어에서 취소하면 쓰던 음절이 사라지므로 취소가 아니라 확정이다.
   - 그다음 누름을 평소대로 처리한다(caret 이동·단어·줄 선택·문맥 메뉴). 지금은 조합 중 누름을 삼켜 아무 일도 하지 않는다.
   - 서비스가 없거나 Deactivate 뒤에도 조합 중이면 미리보기를 그대로 확정한다(`EndComposition` — 19.2절 Deactivate 규칙과 같다).
+  - 같은 확정을 `CommitComposition`으로 부를 수 있다. 초점이 옮겨지기 전에 입력란의 글을 읽고 닫는 화면(그래프의 이름 칸)이 쓴다. `GetText`는 확정한 글자만 준다.
+  - `SetInputMethodAllowed(false)`는 잠시 IME를 끈다. 읽기 전용과 달리 글자와 모양은 그대로다. 입력란을 연 키를 아직 누르고 있는 동안 쓴다.
   - 휠은 지금처럼 조합 중에도 스크롤한다. 조합 중 키보드 caret 이동은 IME 몫이다(지금 규칙 — UE 2257행과 같다).
 - **UW4f3a: 조합 점선 밑줄**(UE `FTextCompositionHighlighter::OnPaint` — SlateEditableTextTypes.cpp 170–194행, brush는 `FEditableTextStyle::CompositionBackground` "Old/HyperlinkDotted", 색은 전경 × tint)
   - 조합 구간의 글자 아래에 1 px 두께 점선을 긋는다(지금은 실선). 칠 1 px·빔 1 px를 되풀이한다(`CompositionDashLength`·`CompositionGapLength`).

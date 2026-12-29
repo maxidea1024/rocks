@@ -24,7 +24,7 @@ enum class SpecifiedCaptureFrame : rocks::uint8 {
     RightNotReady,
     // 오른쪽 cube가 준비된다. 장면은 바꾸지 않는다.
     RightReady,
-    // 왼쪽 capture의 선언 밉 수가 장치 텍스처와 다르다.
+    // 왼쪽 capture의 cube 자리에 면이 하나뿐인 2D 텍스처를 준다.
     LeftRejected,
     // 왼쪽 capture가 장면을 찍는다.
     SceneFaces,
@@ -44,7 +44,7 @@ rocks::Vec3 SpecifiedCaptureColor(rocks::uint32 side) noexcept;
 rocks::render::ViewDesc MakeSpecifiedCaptureView(rocks::render::RenderPath path) noexcept;
 // 벽(cube 메시 — M_LitConstant)이다.
 rocks::Mat4d SpecifiedCaptureWall(rocks::uint32 side) noexcept;
-// cubemap은 호출자가 채운다.
+// cubemap은 호출자가 채운다. LeftRejected의 왼쪽은 cube가 아니라 2D 텍스처다.
 rocks::render::RenderReflectionCaptureDesc
 SpecifiedCaptureDesc(rocks::uint32 side, SpecifiedCaptureFrame frame) noexcept;
 rocks::render::RenderLightDesc SpecifiedCaptureLight() noexcept;

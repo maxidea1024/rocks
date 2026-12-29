@@ -218,7 +218,7 @@
 | `UMaterialExpressionTextureSampleParameterSubUV` | `Material.TextureSampleParameterSubUv` | 구현 | MS2c | `particle` |  |
 | `UMaterialExpressionTextureProperty` | `Material.TextureProperty` | 구현 | MS2c | — | 크기·texel 크기를 상수 식으로 |
 | `UMaterialExpressionAntialiasedTextureMask` | `Material.AntialiasedTextureMask` | 구현 | MS2c | — |  |
-| `UMaterialExpressionRecordTextureStreamingInfo` | `Material.RecordTextureStreamingInfo` | 구현 | MS2c | — | TextureStreaming T4 sampling scale 기록(12.5절) |
+| `UMaterialExpressionRecordTextureStreamingInfo` | `Material.RecordTextureStreamingInfo` | 구현 | MS2c | — | 텍스처를 넘기기만 한다. 배율은 IR에서 구한다(12.5절) |
 | `UMaterialExpressionTextureCollection` | `Material.TextureCollection` | TODO | MS2c | `MPQ-TextureCollection` |  |
 | `UMaterialExpressionTextureCollectionParameter` | `Material.TextureCollectionParameter` | TODO | MS2c | `MPQ-TextureCollection` |  |
 | `UMaterialExpressionTextureObjectFromCollection` | `Material.TextureObjectFromCollection` | TODO | MS2c | `MPQ-TextureCollection` |  |

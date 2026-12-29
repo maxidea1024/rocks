@@ -30,7 +30,7 @@
 | RQ18 | 머티리얼 시스템 | 14절 계약 전체, 특히 `SurfaceAttributes`·생성 함수(14.1절)·번호표 참조(`RenderData`, 결정 RN5)·pass 셰이더 목록과 경로·`MaterialShaderTraits` 거르기, (pass, 퍼뮤테이션, 형식)별 머티리얼 텍스처 상한 표시(7.4절), Render Path Switch의 깊이 일치 검사(14.3절). 머티리얼 시스템 개정 2가 10.1·10.4절에 반영했다 | MS2(MAT0) |
 | RQ19 | AssetSystem 메시 단계 | 정적 메시: 위치·패킹 법선·tangent·UV, section·머티리얼 slot, bounds, LOD. 이동 물체 velocity를 위한 이전 위치는 렌더러가 변환으로 계산(skinned는 이전 pose를 렌더러에 넘김). **명세됨(2026-11-20)**: [메시·스켈레톤·애니메이션 에셋](../MeshAnimationAssets/05-StaticMesh.ko.md) 5.3절 `StaticMeshRenderData`(stream 집합은 RenderBase 10.4절 끝 "메시 에셋 요구"), 6.3절 `SkinnedRenderLod`(RS12용 영향·palette·inverse-bind·morph 희소 목록). 구현은 MA2·MA5 | RS0 |
 | RQ20 | WorldIntegration | `SceneChangeList`·`ViewDesc` 생성, teleport·cut 표시, `RenderNotices` 처리 | RS0 |
-| RQ21 | TextureStreaming | 렌더러가 텍스처 사용 기록별 마지막 그린 프레임 번호(4.2절)와 view별 mip bias(11.2절)를 넘기는 형식. TextureStreaming 4.1절 요구를 렌더러 쪽에서 받은 것 | RS0(사용 기록)·RS6(mip bias) |
+| RQ21 | TextureStreaming | 없음. 렌더러가 텍스처 스트리밍에 넘기는 값은 없다. 보이는지는 상주 계획이 절두체로 판단하고(결정 T3), 표본 해상도는 WorldIntegration이 view 설정에서 구한다(TextureStreaming 4.1절) | 닫음(2026-12-29) |
 | RQ22 | 셰이더 시스템 12.1절(형식 정의 `limits`)·7.2절 4항 | 결정 RN13 개정(2026-11-18 사용자 결정). (1) `sampledTextures`를 형식별로: `D3D12_SM6`·`METAL_SM5` 128 유지, `VULKAN_SM5`는 넓히고 `deviceRequirements`에 `maxPerStageDescriptorSampledImages`·`maxPerStageDescriptorSamplers` 하한을 넣는다(값은 GX1 장치 분포 확인 뒤, RQ11과 같은 방식), `D3D11_SM5`는 16, GLES는 16 유지. (2) 단계당 SRV 텍스처 상한 검사는 프로필 공통 상한(형식들의 최소값)이 아니라 job 형식의 상한으로 하고, 오류에 머티리얼·pass·퍼뮤테이션·형식을 담는다. 원문은 형식마다 바꾸지 않는다. **반영(셰이더 시스템 개정 13)**: (2)와 (1)의 D3D11 16은 7.2절 4항·12.1절에 들어갔다. D3D11은 2026-12-25 사용자 결정으로 128(셰이더 시스템 개정 93). Vulkan은 개정 14에서 128(장치 요구는 `limits`와 `DeviceCaps` 대조, `maxDescriptorSetSampledImages`·`maxPerStageResources` 합산 포함) | MS2·RS1 |
 | RQ23 | 셰이더 시스템 7.2절 9항 | 짝 규칙의 예외로 머티리얼 텍스처의 **공유 샘플러**(UE `SSM_Wrap_WorldGroupSettings`·`SSM_Clamp_WorldGroupSettings`와 같은 Wrap·Clamp 두 종, view 상수 쪽 샘플러, mip bias 포함)를 후속에서 앞당긴다. GLES는 공유 샘플러 객체를 각 텍스처 유닛에 묶어 combined sampler 규칙을 유지한다. 이것이 없으면 RQ22로 넓힌 형식도 샘플러 16에 묶인다(7.4절). **반영(셰이더 시스템 개정 13, 7.2절 9항)**: SH2와 함께 구현한다. 공유 샘플러 상태(필터·이방성·mip bias)는 렌더러가 view마다 정해 파이프라인 layout의 공유 slot에 준다 | 머티리얼 텍스처가 16장을 넘는 콘텐츠 전(측정 MM5로 시점 판단) |
 | RQ24 | RenderBase GX13·GX2 텍스처 | 메모리 없는 attachment 용도 비트: Vulkan `TRANSIENT_ATTACHMENT` + `LAZILY_ALLOCATED`, Metal memoryless, D3D는 일반 텍스처(21.10절, UE `TexCreate_Memoryless`) | RS8 |
@@ -57,7 +57,7 @@
 | 〃 | 12.2절 P14 | 셰이더 타입·거르기 | RQ13. **반영(셰이더 시스템 개정 16)** |
 | 〃 | 7.2절 7항 | 시스템 값 목록 | RQ14. **반영(셰이더 시스템 개정 16, 4·7항)** |
 | PixelFormat | 8.6절 texel buffer 열 | "미대조" | RQ9 |
-| TextureStreaming | 4.1절 사용 기록·표본 해상도 입력 | 렌더러 쪽 형식 미정 | 렌더러가 넘기는 사용 기록·mip bias 형식(RQ21) |
+| TextureStreaming | 4.1절 사용 기록·표본 해상도 입력 | 렌더러가 넘기는 값이 없다 | RQ21. **닫음** |
 | RenderingGuide | 9절 | 계획 기반 개요 | 이 문서 6.2절 순서와 13절 지원표 참조 |
 | EngineRuntime | 10.3절 범위 밖 | "Deferred/Forward 경로" | 이 문서 참조 |
 | 머티리얼 시스템 | 10.1절 경계·10.4절 정합 결과 | 개정 2에서 반영 | 14절 계약(RQ18). 이 문서 쪽 처리는 14.7절 |

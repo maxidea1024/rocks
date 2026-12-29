@@ -30,6 +30,49 @@ uint32 MirrorBits(const WorkSource& source, const uint32* corners) noexcept {
     return bits;
 }
 
+// 두 정점이 UV로 이어져 있다. 거울처럼 뒤집히는 곳은 값이 같아도 조각의 가장자리다.
+bool SameUvs(const WorkMesh& work, uint32 left, uint32 right) noexcept {
+    if (((work.kinds[left] ^ work.kinds[right]) >> WorkMirrorShift) != 0) {
+        return false;
+    }
+
+    const usize stride = work.format.Stride();
+    for (uint32 channel = 0; channel < work.format.texCoordChannels; ++channel) {
+        const uint32 at = work.format.UvAt(channel);
+        const float* const a = &work.attributes[left * stride + at];
+        const float* const b = &work.attributes[right * stride + at];
+        if (a[0] != b[0] || a[1] != b[1]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// uvSeamFlags와 hasUvSeams를 채운다. heads는 자리마다 마지막으로 만든 정점이고, previous는 같은
+// 자리에 앞서 만든 정점이다.
+Result<void> MarkUvSeams(Span<const uint32> heads, Span<const uint32> previous,
+                         WorkMesh& work) noexcept {
+    if (auto copied = work.uvSeamFlags.TryAppend(work.flags.View()); !copied) {
+        return copied;
+    }
+
+    for (const uint32 head : heads) {
+        bool seam = false;
+        for (uint32 other = head; other != NoVertex && !seam; other = previous[other]) {
+            seam = !SameUvs(work, head, other);
+        }
+
+        for (uint32 other = head; seam && other != NoVertex; other = previous[other]) {
+            work.uvSeamFlags[other] |= MeshSimplifyVertexKeepSeam;
+        }
+
+        work.hasUvSeams = work.hasUvSeams || seam;
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace polyte_work_mesh
 
 } // namespace
@@ -51,6 +94,8 @@ Result<void> BuildWorkMesh(const WorkSource& source, WorkMesh& work) noexcept {
     work.positions.Clear();
     work.attributes.Clear();
     work.flags.Clear();
+    work.uvSeamFlags.Clear();
+    work.hasUvSeams = false;
     work.kinds.Clear();
     work.indices.Clear();
     Allocator& allocator = work.positions.GetAllocator();
@@ -126,7 +171,7 @@ Result<void> BuildWorkMesh(const WorkSource& source, WorkMesh& work) noexcept {
         }
     }
 
-    return Result<void>::Success();
+    return polyte_work_mesh::MarkUvSeams(chain.View(), previous.View(), work);
 }
 
 } // namespace rocks::polyte_build

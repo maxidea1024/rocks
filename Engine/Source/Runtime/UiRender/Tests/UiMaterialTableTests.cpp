@@ -83,7 +83,10 @@ bool AddArtifact(Array<material::MaterialArtifact>& artifacts, const TestOptions
         volumeSlot.kind = material::MaterialTextureKind::SparseVolumeTexture;
         volumeSlot.sampler = material::MaterialSamplerSource::Own;
         volumeSlot.texture = 0;
-        if (!artifact.textures.TryPushBack(volumeSlot)) {
+        material::MaterialTextureSample volumeSample;
+        volumeSample.kind = material::MaterialTextureSampleKind::NotSampled;
+        if (!artifact.textures.TryPushBack(volumeSlot) ||
+            !artifact.textureSamples.TryPushBack(volumeSample)) {
             return false;
         }
     }
@@ -111,10 +114,13 @@ bool AddArtifact(Array<material::MaterialArtifact>& artifacts, const TestOptions
             textureSlot.source = material::MaterialTextureSource::Parameter;
             textureSlot.parameter = 0;
         }
+        material::MaterialTextureSample textureSample;
+        textureSample.texture = static_cast<uint32>(artifact.textures.Size());
         artifact.floatVectors = 2;
         if (!artifact.program.TryPushBack(texture) || !artifact.program.TryPushBack(size) ||
             !artifact.constants.TryPushBack(sizeSlot) ||
-            !artifact.textures.TryPushBack(textureSlot)) {
+            !artifact.textures.TryPushBack(textureSlot) ||
+            !artifact.textureSamples.TryPushBack(textureSample)) {
             return false;
         }
     }

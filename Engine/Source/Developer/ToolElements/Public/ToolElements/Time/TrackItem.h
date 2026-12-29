@@ -1,8 +1,8 @@
 #pragma once
 
-#include <Core/Math/Color.h>
 #include <Curves/CurveTypes.h>
 #include <Localization/Text.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/VectorImageKey.h>
 
 namespace rocks::ui {
@@ -28,15 +28,20 @@ struct TrackItem {
     TrackItemKind kind = TrackItemKind::Key;
     double start = 0;
     double end = 0;
-    LinearColor color = LinearColor::White();
+    // 막대와 표시와 키의 색이다. 고르거나 가리킨 것은 테두리나 전체가 테마의 색이 된다.
+    ColorRef color = ColorRef::FromTheme(ThemeSlot::White);
     // 읽기 전용 항목은 고를 수만 있다.
     bool readOnly = false;
     // 키 그림을 정한다. 막대에는 뜻이 없다.
     CurveInterp interp = CurveInterp::Cubic;
     // 막대나 표시의 안, 키의 옆(TrackLane::keyNames), 툴팁에 보이는 이름이다.
     Text name;
+    // 항목의 툴팁이다. 비어 있으면 이름과 시간을 보인다.
+    Text toolTip;
     // 이름 앞의 작은 그림이다. 비어 있으면 없다. 키에서는 이름을 그리는 줄에만 있다.
     VectorImageKey icon{};
+    // 아이콘의 색이다. SVG는 흰색으로 그린다.
+    ColorRef iconColor = ColorRef::FromTheme(ThemeSlot::ForegroundHover);
     // 아이콘 위의 툴팁이다. 비어 있으면 항목의 툴팁이다.
     Text iconToolTip;
     // 줄을 TrackLane::tiers로 나눈 단이다. 위가 0이다. 넘으면 마지막 단이다.

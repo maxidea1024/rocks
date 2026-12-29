@@ -267,6 +267,72 @@ TEST(TerrainVisibilityMask_HoleLayer) {
     CHECK(MatchesBuiltin(scene, WeightInput{{}, true}, terrain, visible));
 }
 
+// 불투명 머티리얼의 OpacityMask는 구멍 조합만 읽는다. 위쪽에 구멍 mask가 있으면 쓰이지 않는
+// 핀이라고 경고하지 않고, 핀 아래는 번역하지 않는다. mask가 아닌 값과 다른 블렌드 모드는 전처럼
+// 경고한다.
+TEST(TerrainVisibilityMask_OpaqueMaterial) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    enum class Source : uint8 {
+        Mask,
+        Scaled,
+        Function,
+        DisabledMask,
+        Number
+    };
+    const struct {
+        Source source;
+        BlendMode blendMode;
+        usize warnings;
+        bool hasResult;
+    } cases[] = {{Source::Mask, BlendMode::Opaque, 0, false},
+                 {Source::Scaled, BlendMode::Opaque, 0, false},
+                 {Source::Function, BlendMode::Opaque, 0, false},
+                 {Source::DisabledMask, BlendMode::Opaque, 1, false},
+                 {Source::Number, BlendMode::Opaque, 1, false},
+                 {Source::Mask, BlendMode::Additive, 1, false},
+                 {Source::Mask, BlendMode::Masked, 0, true}};
+    constexpr Guid FunctionAsset{0x5445525241494eull, 900};
+    constexpr Guid FunctionResult{0x5445525241494eull, 901};
+    FunctionFixture function(scene.env, FunctionAsset, "HoleMask");
+    function.graph.Connect(function.graph.Add(TerrainVisibilityMaskNodeType), "Result",
+                           AddFunctionOutput(function.graph, FunctionResult), "A");
+    REQUIRE(function.graph.ready);
+    MemorySources sources(scene.env.allocator);
+    REQUIRE(sources.AddFunction(function.snapshot));
+    for (const auto& item : cases) {
+        GraphFixture fixture(scene.env);
+        GraphMath math(fixture);
+        Term mask = math.Constant(1.0f);
+        if (item.source == Source::Function) {
+            mask = Term{AddCall(fixture, FunctionAsset, {}, Span<const Guid>(&FunctionResult, 1)),
+                        PinKey(scene.env, FunctionResult)};
+        } else if (item.source != Source::Number) {
+            mask = Term{fixture.Add(TerrainVisibilityMaskNodeType)};
+        }
+
+        if (item.source == Source::DisabledMask) {
+            fixture.Main().nodes.Last().enableState = nodegraph::NodeEnableState::Disabled;
+        }
+
+        if (item.source == Source::Scaled || item.source == Source::DisabledMask) {
+            mask = math.Multiply(math.Varying(LayerValue), mask);
+        }
+
+        math.Connect(mask, OutputNodeId, "OpacityMask");
+        REQUIRE(fixture.ready);
+        const MaterialTraitsDesc traits = Traits(item.blendMode);
+        MaterialTranslationInput input = scene.InputOf(fixture, traits);
+        input.sources = &sources;
+        MaterialTranslation out(scene.env.allocator);
+        REQUIRE(TranslateMaterial(scene.env.allocator, input, out));
+        CHECK(out.succeeded);
+        CHECK(CountDiagnostics(out, MaterialDiagnosticCode::InactiveOutput,
+                               nodegraph::GraphDiagnosticSeverity::Warning) == item.warnings);
+        CHECK((FindResult(out, "OpacityMask") != nullptr) == item.hasResult);
+    }
+}
+
 } // namespace terrain_layer_nodes_tests_file
 
 } // namespace rocks::terrain_material_test

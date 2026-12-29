@@ -273,8 +273,8 @@ TEST(MeshDetailsLods_SharesPreviewState) {
     details.preview.SetLod(0);
 }
 
-// 행 상한은 보이는 LOD만 센다: 섹션 600개인 LOD 둘은 하나씩 볼 때 모두 보이고, 함께 보면 뒤 LOD가
-// 알림 행이다.
+// 행 상한은 보이는 LOD만 센다: 섹션이 LimitedSections개인 LOD 둘은 하나씩 볼 때 모두 보이고, 함께
+// 보면 뒤 LOD가 알림 행이다.
 TEST(MeshDetailsLods_RowLimitCountsShownLods) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -283,14 +283,14 @@ TEST(MeshDetailsLods_RowLimitCountsShownLods) {
     REQUIRE(scene.EditBody(LodFields, [](SkeletalMesh& mesh) noexcept {
         for (usize lod = 0; lod < 2; ++lod) {
             mesh.sourceLods[lod].source.topology.bulkId = 7800 + lod;
-            mesh.sourceLods[lod].source.polygonGroupCount = 600;
+            mesh.sourceLods[lod].source.polygonGroupCount = LimitedSections;
         }
     }));
-    CHECK(details.Source().ChildCount(details.GroupKey(0)) == 600u);
+    CHECK(details.Source().ChildCount(details.GroupKey(0)) == LimitedSections);
     details.layout->SelectLod(1);
-    CHECK(details.Source().ChildCount(details.GroupKey(1)) == 600u);
+    CHECK(details.Source().ChildCount(details.GroupKey(1)) == LimitedSections);
     details.layout->SetCustomLods(true);
-    CHECK(details.Source().ChildCount(details.GroupKey(0)) == 600u);
+    CHECK(details.Source().ChildCount(details.GroupKey(0)) == LimitedSections);
     CHECK(details.KeyOf(1, "Sections/TooManySections") != 0u);
     // 설정 행은 알림 행과 함께 남는다.
     CHECK(details.KeyOf(1, "LODInfo/ScreenSize") != 0u);

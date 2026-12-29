@@ -1,6 +1,10 @@
 #include <WorldIntegration/Materials/MaterialRenderCache.h>
 
+#include "FindMaterialTexture.h"
 #include "MaterialTextureExtentOf.h"
+#include "MaterialTextureScales.h"
+#include "MaterialArtifactTraits.h"
+#include "MaterialTextureUsers.h"
 #include "ResolvedAssetId.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -24,6 +28,7 @@
 #include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <RenderData/PolyteDisplacementRange.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
@@ -38,20 +43,6 @@ namespace rocks {
 namespace {
 
 inline constexpr LogCategory LogMaterialRenderCache{"WorldIntegration.Materials"};
-
-// 쿠킹한 셰이더 특성으로 Polyte로 그릴 수 있는지 정한다. 읽지 못하면 렌더러가 엔진 기본
-// 머티리얼(불투명)로 바꾸므로 Opaque다.
-material::PolyteMaterialSupport
-PolyteSupportOf(Span<const material::MaterialArtifact> artifacts) noexcept {
-    material::MaterialShaderTraitsFixed traits;
-    usize consumed = 0;
-    if (artifacts.IsEmpty() ||
-        !material::ReadMaterialShaderTraitsFixed(artifacts[0].traits.View(), traits, consumed)) {
-        return material::PolyteMaterialSupport::Opaque;
-    }
-
-    return material::PolyteMaterialSupportOf(traits);
-}
 
 // 화면에 같은 값이다(NaN은 NaN과 같다).
 bool SameNumber(double left, double right) noexcept {
@@ -131,7 +122,8 @@ MaterialRenderCache::~MaterialRenderCache() noexcept {
     Shutdown();
 }
 
-Result<void> MaterialRenderCache::Acquire(AssetId material) noexcept {
+Result<void> MaterialRenderCache::Acquire(AssetId material, MaterialUserKind kind) noexcept {
+    const uint32 unmeasured = kind == MaterialUserKind::Unmeasured ? 1u : 0u;
     if (material.IsNull()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -142,11 +134,14 @@ Result<void> MaterialRenderCache::Acquire(AssetId material) noexcept {
 
     if (Entry* existing = entries_.Find(material)) {
         ++existing->users;
+        existing->unmeasuredUsers += unmeasured;
+        SyncUnmeasured(material, *existing);
         return Result<void>::Success();
     }
 
     Entry entry;
     entry.users = 1;
+    entry.unmeasuredUsers = unmeasured;
     entry.revision = nextRevision_++;
     entry.watch.Note(manager_, material);
     if (auto inserted = entries_.Insert(material, Move(entry)); !inserted) {
@@ -186,13 +181,25 @@ Result<void> MaterialRenderCache::Request(AssetId material, Version& version) no
     return manager_.OnReady(version.ticket, TaskLane::Game, Move(callback.Value()));
 }
 
-Result<void> MaterialRenderCache::Release(AssetId material) noexcept {
+Result<void> MaterialRenderCache::Release(AssetId material, MaterialUserKind kind) noexcept {
     Entry* entry = entries_.Find(material);
     if (entry == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (--entry->users != 0) {
+    const bool unmeasured = kind == MaterialUserKind::Unmeasured;
+    if ((unmeasured ? entry->unmeasuredUsers : entry->users - entry->unmeasuredUsers) == 0) {
+        // 잡은 종류와 다른 종류로 놓았다. 사용자가 새어 머티리얼이 메모리에 남는다.
+        Log::Error(LogMaterialRenderCache,
+                   "Material {Asset} was released as a {Kind} user but has no such user", material,
+                   unmeasured ? "unmeasured" : "measured");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    --entry->users;
+    entry->unmeasuredUsers -= unmeasured ? 1u : 0u;
+    if (entry->users != 0) {
+        SyncUnmeasured(material, *entry);
         return Result<void>::Success();
     }
 
@@ -298,15 +305,15 @@ uint32 MaterialRenderCache::Update() noexcept {
     entries_.ForEach([this, &changed](const AssetId& material, Entry& entry) noexcept {
         StartNext(material, entry);
         changed += Advance(material, entry, entry.current);
-        if (!entry.next) {
-            return;
+        if (entry.next) {
+            changed += Advance(material, entry, *entry.next);
+            if (entry.next->info.state == MaterialRenderState::Failed) {
+                DropNext(entry);
+                NoteNextFailed(entry);
+            }
         }
 
-        changed += Advance(material, entry, *entry.next);
-        if (entry.next->info.state == MaterialRenderState::Failed) {
-            DropNext(entry);
-            NoteNextFailed(entry);
-        }
+        SyncUnmeasured(material, entry);
     });
     return changed;
 }
@@ -329,6 +336,7 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.desc = &storage.desc;
         info.textureAssets = storage.textureAssets.View();
         info.textureErrors = storage.textureErrors.View();
+        info.textureScales = storage.textureScales.View();
         info.subsurfaceProfileAssets = profiles.assets.View();
         info.subsurfaceProfileSettings = profiles.settings.View();
         info.subsurfaceProfileOverride = profiles.overrideProfile;
@@ -347,6 +355,9 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.sparseVolumeTextureAssets = storage.sparseVolumeTextureAssets.View();
         info.firstSparseVolumeTexture = storage.firstSparseVolumeTexture;
         info.polyte = storage.polyte;
+        info.hasTexturedShape = storage.hasTexturedShape;
+        info.worldOffsetReach = storage.worldOffsetReach;
+        info.displacementReach = storage.displacementReach;
         if (storage.hasPostProcess) {
             info.rootMaterial = storage.rootMaterial;
             info.isInstance = storage.isInstance;
@@ -543,6 +554,9 @@ bool MaterialRenderCache::RefillDrafts(AssetId material, Version& version,
                 return;
             }
 
+            version.info.textureScales = state == MaterialRenderState::Ready
+                                             ? storage.textureScales.View()
+                                             : Span<const MaterialTextureScale>{};
             ++retired;
             changed = true;
         }
@@ -596,12 +610,21 @@ Result<void> MaterialRenderCache::ReplaceParameters(
         return reserved;
     }
 
+    Array<MaterialTextureScale> scales(allocator_);
+    render::RenderMaterialDesc changed = storage.desc;
+    changed.parameters = parameters.View();
+    if (auto built = BuildMaterialTextureScales(changed, scales); !built) {
+        return built;
+    }
+
     kept.Value()->parameters = Move(storage.parameters);
+    kept.Value()->textureScales = Move(storage.textureScales);
     Version old;
     old.storage = Move(kept.Value());
     (void)retired_.TryPushBack(Move(old));
     storage.parameters = Move(parameters);
     storage.desc.parameters = storage.parameters.View();
+    storage.textureScales = Move(scales);
     return Result<void>::Success();
 }
 
@@ -711,7 +734,23 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             ownerParameters = ownerValue.Value()->staticPermutation.parameters.View();
         }
 
-        storage.polyte = PolyteSupportOf(desc.artifacts);
+        bool usesWorldOffset = false;
+        bool usesDisplacement = false;
+        // 렌더러가 어느 형식을 고를지 여기서는 모른다. 한 형식이라도 쓰는 기능은 쓴다고 보고, 한
+        // 형식이라도 Polyte로 그리지 못하면 보통 메시로 그린다.
+        const auto note = [&](const material::MaterialShaderTraitsFixed& shader) noexcept {
+            usesWorldOffset = usesWorldOffset || shader.usesWpo;
+            usesDisplacement = usesDisplacement || shader.usesDisplacement;
+            storage.hasTexturedShape = storage.hasTexturedShape || shader.usesOpacityMask ||
+                                       shader.usesWpo || shader.usesPdo || shader.usesDisplacement;
+            const material::PolyteMaterialSupport polyte =
+                material::PolyteMaterialSupportOf(shader);
+            if (polyte == material::PolyteMaterialSupport::Unsupported ||
+                storage.polyte == material::PolyteMaterialSupport::Opaque) {
+                storage.polyte = polyte;
+            }
+        };
+        ForEachArtifactTraits(desc.artifacts, note);
 
         // artifact 주인의 텍스처·컬렉션 번호 공간(루트 ++ 사슬 레이어 — MS7a 5항)에 parameter 단위
         // override를 덧붙인 표를 만들고 칸마다 에셋 id를 얻는다.
@@ -859,6 +898,9 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         desc.displacement.fadeStartSizePixels = traits.enableFade ? traits.fadeStartSizePixels : 0;
         desc.displacement.fadeEndSizePixels = traits.enableFade ? traits.fadeEndSizePixels : 0;
         desc.maxWorldPositionOffset = worldOffset.Value();
+        storage.worldOffsetReach = usesWorldOffset ? desc.maxWorldPositionOffset : 0.0f;
+        storage.displacementReach =
+            usesDisplacement ? render::PolyteDisplacementRangeOf(desc.displacement).Reach() : 0.0f;
         desc.parameters = storage.parameters.View();
         desc.subsurfaceProfileCount = static_cast<uint32>(storage.profiles.assets.Size());
         desc.toonProfileCount = static_cast<uint32>(storage.profiles.toonAssets.Size());
@@ -867,6 +909,15 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
         desc.referencedSparseVolumeTextureCount =
             static_cast<uint32>(storage.sparseVolumeTextureAssets.Size());
+        if (auto scales = BuildMaterialTextureScales(desc, storage.textureScales); !scales) {
+            error = scales.Error();
+            return;
+        }
+
+        if (auto users = BuildMaterialTextureUsers(desc, storage.textureUsers); !users) {
+            error = users.Error();
+        }
+
         desc.virtualTextures = storage.virtualTextures.View();
     });
     if (!opened) {
@@ -875,7 +926,9 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
 
     if (error != ErrorCode::None) {
         storage.textureAssets.Clear();
+        storage.textureUsers.Clear();
         storage.textureErrors.Clear();
+        storage.textureScales.Clear();
         storage.profiles.Clear();
         storage.sparseVolumeTextureAssets.Clear();
         storage.virtualTextures.Clear();
@@ -891,7 +944,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             continue;
         }
 
-        if (auto acquired = textures_.Acquire(texture); !acquired) {
+        if (auto acquired = textures_.Acquire(texture, storage.textureUsers[index]); !acquired) {
             Log::Warning(LogMaterialRenderCache,
                          "Material {Asset} texture {Texture} could not be requested: {Error}",
                          material, texture, ErrorCodeName(acquired.Error()));
@@ -992,7 +1045,8 @@ void MaterialRenderCache::ForEachProfileTexture(Storage& storage, Visitor visit)
 void MaterialRenderCache::AcquireProfileTextures(AssetId material, Storage& storage) noexcept {
     ForEachProfileTexture(
         storage, [this, &material](AssetId& asset, render::RenderProfileTexture&) noexcept {
-            if (auto acquired = textures_.Acquire(asset); !acquired) {
+            // 셰이더가 mip 수를 기술에서 읽으므로 모든 mip을 올려 둔다.
+            if (auto acquired = textures_.Acquire(asset, TextureUserKind::Full); !acquired) {
                 Log::Warning(LogMaterialRenderCache,
                              "Material {Asset} profile texture {Texture} could not be requested: "
                              "{Error}; it is drawn without that texture",
@@ -1006,7 +1060,8 @@ render::RenderProfileTexture MaterialRenderCache::ProfileTexture(AssetId materia
                                                                  AssetId texture) const noexcept {
     render::RenderProfileTexture out;
     TextureRenderInfo info;
-    if (texture.IsNull() || !textures_.Find(texture, info) || info.handle.IsNull()) {
+    if (texture.IsNull() || !textures_.Find(texture, info, TextureUserKind::Full) ||
+        info.handle.IsNull()) {
         return out;
     }
 
@@ -1029,12 +1084,13 @@ render::RenderProfileTexture MaterialRenderCache::ProfileTexture(AssetId materia
 
 bool MaterialRenderCache::ProfileTexturesSettled(AssetId material, Storage& storage) noexcept {
     bool settled = true;
-    ForEachProfileTexture(storage, [this, &settled](const AssetId& asset,
-                                                    render::RenderProfileTexture&) noexcept {
-        TextureRenderInfo info;
-        settled =
-            settled && (!textures_.Find(asset, info) || info.state != TextureRenderState::Loading);
-    });
+    ForEachProfileTexture(
+        storage, [this, &settled](const AssetId& asset, render::RenderProfileTexture&) noexcept {
+            TextureRenderInfo info;
+            settled = settled && (!textures_.Find(asset, info, TextureUserKind::Full) ||
+                                  (info.state != TextureRenderState::Loading &&
+                                   info.state != TextureRenderState::Uploading));
+        });
     if (!settled) {
         return false;
     }
@@ -1047,6 +1103,14 @@ bool MaterialRenderCache::ProfileTexturesSettled(AssetId material, Storage& stor
             texture = ProfileTexture(material, asset);
         });
     return true;
+}
+
+bool MaterialRenderCache::FindTexture(const Storage& storage, usize index,
+                                      TextureRenderInfo& out) const noexcept {
+    return FindMaterialTexture(storage.textureUsers[index], out,
+                               [&](TextureUserKind kind, TextureRenderInfo& info) noexcept {
+                                   return textures_.Find(storage.textureAssets[index], info, kind);
+                               });
 }
 
 bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version,
@@ -1068,11 +1132,14 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version,
         }
 
         TextureRenderInfo info;
-        if (!textures_.Find(texture, info)) {
+        if (!FindTexture(storage, index, info)) {
             continue;
         }
 
-        if (info.state == TextureRenderState::Loading) {
+        // 그릴 만큼 올라올 때까지 기다린다. render target은 올릴 내용이 없어 만들기만 기다리므로
+        // 바로 쓴다. 표에는 상주 mip과 상관없는 원래 크기를 적는다.
+        if (info.state == TextureRenderState::Loading ||
+            (info.state == TextureRenderState::Uploading && !info.isRenderTarget)) {
             return false;
         }
 
@@ -1094,8 +1161,8 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version,
             continue;
         }
 
-        // Uploading·Ready·Failed(장치 생성 실패)는 handle이 있다. CpuPlaceholder·로드 실패는
-        // null이다.
+        // Ready·Failed(장치 생성 실패)와 올리는 중인 render target은 handle이 있다.
+        // CpuPlaceholder·로드 실패는 null이다.
         storage.textures[index] = render::RenderTextureRef{info.handle.slot};
         storage.textureExtents[index] = MaterialTextureExtentOf(info);
         storage.textureShapes[index] = TextureShape{!info.handle.IsNull(), false, info.dimension};
@@ -1180,7 +1247,7 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version, con
 
         TextureRenderInfo info;
         TextureShape& shape = storage.textureShapes[index];
-        if (!(listed || shape.waiting) || texture.IsNull() || !textures_.Find(texture, info)) {
+        if (!(listed || shape.waiting) || texture.IsNull() || !FindTexture(storage, index, info)) {
             continue;
         }
 
@@ -1247,20 +1314,91 @@ void MaterialRenderCache::ReleaseTextures(Version& version) noexcept {
         return;
     }
 
-    for (const AssetId texture : version.storage->textureAssets) {
-        if (!texture.IsNull()) {
-            (void)textures_.Release(texture);
+    RemoveUnmeasured(version);
+    const Storage& storage = *version.storage;
+    for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
+        if (!storage.textureAssets[index].IsNull()) {
+            (void)textures_.Release(storage.textureAssets[index], storage.textureUsers[index]);
         }
     }
 
     ForEachProfileTexture(*version.storage,
                           [this](const AssetId& asset, render::RenderProfileTexture&) noexcept {
-                              (void)textures_.Release(asset);
+                              (void)textures_.Release(asset, TextureUserKind::Full);
                           });
 
     version.storage->textureAssets.Clear();
+    version.storage->textureUsers.Clear();
     version.storage->textureErrors.Clear();
     version.storage->profiles.Clear();
+}
+
+void MaterialRenderCache::SyncUnmeasured(AssetId material, Entry& entry) noexcept {
+    const bool wanted = entry.unmeasuredUsers != 0;
+    SyncUnmeasured(material, wanted, entry.current);
+    if (entry.next) {
+        SyncUnmeasured(material, wanted, *entry.next);
+    }
+}
+
+void MaterialRenderCache::SyncUnmeasured(AssetId material, bool wanted, Version& version) noexcept {
+    // 풀기 전이거나 실패한 판에는 텍스처가 없다. 풀고 나면 Update가 다시 부른다.
+    const MaterialRenderState state = version.info.state;
+    const bool hasTextures =
+        state == MaterialRenderState::WaitingTextures || state == MaterialRenderState::Ready;
+    if (!hasTextures || version.unmeasuredCounted == wanted) {
+        return;
+    }
+
+    if (!wanted) {
+        RemoveUnmeasured(version);
+        return;
+    }
+
+    TextureStreamer& streamer = textures_.Streamer();
+    const Array<AssetId>& textures = version.storage->textureAssets;
+    for (usize index = 0; index < textures.Size(); ++index) {
+        if (textures[index].IsNull()) {
+            continue;
+        }
+
+        auto added = streamer.AddUnmeasuredUser(textures[index]);
+        if (added) {
+            continue;
+        }
+
+        for (usize taken = 0; taken < index; ++taken) {
+            if (!textures[taken].IsNull()) {
+                streamer.RemoveUnmeasuredUser(textures[taken]);
+            }
+        }
+
+        if (!unmeasuredFailureLogged_) {
+            unmeasuredFailureLogged_ = true;
+            Log::Warning(LogMaterialRenderCache,
+                         "The textures of material {Asset} could not be kept at full resolution: "
+                         "{Error}; this is tried again every frame",
+                         material, ErrorCodeName(added.Error()));
+        }
+
+        return;
+    }
+
+    version.unmeasuredCounted = true;
+    unmeasuredFailureLogged_ = false;
+}
+
+void MaterialRenderCache::RemoveUnmeasured(Version& version) noexcept {
+    if (!version.unmeasuredCounted) {
+        return;
+    }
+
+    version.unmeasuredCounted = false;
+    for (const AssetId& texture : version.storage->textureAssets) {
+        if (!texture.IsNull()) {
+            textures_.Streamer().RemoveUnmeasuredUser(texture);
+        }
+    }
 }
 
 bool MaterialRenderCache::Find(AssetId material, MaterialRenderInfo& out) const noexcept {
@@ -1303,6 +1441,11 @@ uint32 MaterialRenderCache::CountIn(MaterialRenderState state) const noexcept {
 uint32 MaterialRenderCache::UsersOf(AssetId material) const noexcept {
     const Entry* entry = entries_.Find(material);
     return entry != nullptr ? entry->users : 0u;
+}
+
+uint32 MaterialRenderCache::UnmeasuredUsersOf(AssetId material) const noexcept {
+    const Entry* entry = entries_.Find(material);
+    return entry != nullptr ? entry->unmeasuredUsers : 0u;
 }
 
 } // namespace rocks

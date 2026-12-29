@@ -467,8 +467,9 @@ struct BufferViewInfo {
 //   desc.usage = TextureUsage::RenderTarget | TextureUsage::Storage;
 enum class TextureUsage : uint8 {
     None = 0,
-    // 셰이더에서 샘플링만 한다(초기 픽셀 필요, 다른 비트와 묶지 않는다). 형식 능력 Sampled가
-    // 필요하고 mip이 2개 이상이면 Mipmaps도 필요하다.
+    // 셰이더에서 샘플링만 한다(초기 픽셀이 필요하다 — TextureDesc::deferredContents면 나중에
+    // 채운다. 다른 비트와 묶지 않는다). 형식 능력 Sampled가 필요하고 mip이 2개 이상이면 Mipmaps도
+    // 필요하다.
     Sampled = 1u << 0,
     // 색 attachment로 그린다. 형식 능력 RenderTarget·Sampled가 필요하다.
     RenderTarget = 1u << 1,
@@ -566,7 +567,25 @@ struct TextureDesc {
     // resolveTarget으로 1표본 텍스처에 resolve한 뒤 읽거나 복사한다(RenderBase 4.4절 텍스처 GX2
     // B부).
     uint32 sampleCount = 1;
+    // 내용을 나중에 채운다: Sampled 텍스처를 초기 픽셀 없이 만든다(TextureStreaming 5.6절). 만든
+    // 뒤 상태는 초기 픽셀로 만든 텍스처와 같은 셰이더 읽기다. 올리거나 복사하지 않은 mip의 내용은
+    // 정해지지 않으므로, 그리기 전에 모든 mip을 채운다(UploadTextureFromStaging·CopyTextureMips·
+    // UpdateTexture). 초기 픽셀을 함께 주면 InvalidArgument다. 렌더 타깃·깊이·Storage·
+    // CopyDestination은 원래 초기 픽셀이 없어 이 값의 영향이 없다. 렌더 그래프 텍스처에는 쓰지
+    // 않는다(그래프는 UploadTexture로 받은 픽셀로 만든다).
+    //
+    // 사용 예(상주 mip을 늘린 새 텍스처):
+    //   desc.deferredContents = true;
+    //   auto grown = device.CreateTexture(desc, {});
+    //   device.CopyTextureMips(grown.Value(), 1, current, 0, currentMips);
+    //   device.UploadTextureFromStaging(grown.Value(), 0, staging, 0);
+    bool deferredContents = false;
 };
+
+// 초기 픽셀 없이 만드는 텍스처인가다(TakesInitialPixels가 거짓인 용도이거나 deferredContents:
+// 렌더 타깃·깊이·Storage·CopyDestination). 참이면
+// CreateTexture의 pixels가 비어 있어야 하고, 거짓이면 TextureDataBytes 크기여야 한다.
+ROCKS_GRAPHICS_API bool TextureStartsEmpty(const TextureDesc& desc) noexcept;
 
 // sampleCount가 1 이상 MaxSampleCount 이하의 2의 거듭제곱인지다(텍스처·파이프라인 공용).
 ROCKS_GRAPHICS_API bool IsValidSampleCount(uint32 sampleCount) noexcept;
@@ -645,6 +664,21 @@ struct TextureRegionLayout {
 ROCKS_GRAPHICS_API Result<TextureRegionLayout>
 CheckTextureRegion(const TextureDesc& desc, uint32 mipLevel, const TextureRegion2D& region,
                    uint64 sourceRowPitch, uint64 pixelBytes) noexcept;
+
+// mip 구간 복사 규칙이다(Device::CopyTextureMips — 모든 backend가 같은 검사를 쓴다).
+// destination의 mip [destinationMip, + mipCount)에 source의 mip [sourceMip, + mipCount)를 모든
+// slice·깊이 면과 함께 옮길 수 있는가다. view인지와 같은 텍스처인지는 backend가 따로 본다.
+// 실패는 모두 InvalidArgument다:
+// - mipCount 0, 어느 쪽이든 mip 범위 밖
+// - 차원·형식·slice 수가 다르거나, 짝이 되는 mip의 크기(3D는 깊이도)가 다름
+// - MSAA, 색·블록 압축이 아닌 형식(깊이·비디오), 렌더 타깃·깊이 타깃
+// 사용 예:
+//   auto valid = CheckTextureMipCopy(DescOf(*to), toMip, DescOf(*from), fromMip, count);
+//   if (!valid) { return valid; }
+ROCKS_GRAPHICS_API Result<void> CheckTextureMipCopy(const TextureDesc& destination,
+                                                    uint32 destinationMip,
+                                                    const TextureDesc& source, uint32 sourceMip,
+                                                    uint32 mipCount) noexcept;
 
 // 검사한 사각형의 블록 행 layout.blockRows개를 source(행 간격 sourceRowPitch)에서
 // destination(행 간격 destinationRowPitch ≥ layout.rowBytes)으로 옮긴다. 행 사이 padding은 쓰지
@@ -1341,6 +1375,9 @@ struct StagingStats {
     uint64 createdBytes = 0;
     uint64 created = 0;
     uint64 reused = 0;
+    // pool의 예산이다(GraphicsDeviceDesc::stagingBudgetBytes). 이보다 큰 요청은 다른 staging이
+    // 하나도 없을 때만 된다.
+    uint64 budgetBytes = 0;
 };
 
 // 비동기 readback handle이다(Device::RequestReadback).

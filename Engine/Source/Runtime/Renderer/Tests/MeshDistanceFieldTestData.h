@@ -162,7 +162,8 @@ public:
         : pending(allocator), field_(&field) {
     }
 
-    Result<void> Read(render::RenderStreamRead& read, bool) noexcept override {
+    Result<void> Read(render::RenderStreamRead& read,
+                      render::RenderStreamPriority) noexcept override {
         ++reads;
         lastPart = read.part;
         if (order != nullptr) {

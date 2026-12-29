@@ -59,6 +59,22 @@ uint64 CopyOffsetAlignment(PixelFormat format) noexcept {
     return alignment;
 }
 
+// CheckTextureMipCopy에 줄 텍스처 모양이다. arraySize는 slice 수를 그대로 둔다: 차원이 같은 두
+// 텍스처의 slice 수 비교만 하므로 cube의 6배수도 같은 결과다.
+TextureDesc MipCopyDescOf(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = record.slices;
+    desc.format = record.format;
+    desc.usage = record.usage;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
 } // namespace
 
 Result<StagingMemory> StagingSourceImpl::CreateStaging(uint64 bytes) noexcept {
@@ -620,6 +636,60 @@ Result<void> VulkanDevice::UploadTextureFromStaging(TextureHandle handle, uint32
     const auto* block = static_cast<const StagingBlock*>(memory.Value().resource);
     const uint64 offsets[2] = {offset, 0};
     RecordTextureCopy(copy, mipLevel, block->buffer, offsets, false);
+    return Result<void>::Success();
+}
+
+Result<void> VulkanDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                           TextureHandle source, uint32 sourceMip,
+                                           uint32 mipCount) noexcept {
+    platform::LockGuard lock(gate_);
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->isView || from->isView) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(MipCopyDescOf(*to), destinationMip, MipCopyDescOf(*from),
+                                     sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    auto opened = OpenUploadList();
+    if (!opened) {
+        return opened;
+    }
+
+    // 업로드 기록의 상태 중립 규칙은 RecordTextureCopy와 같다: 제출한 상태에서 바꿨다가 되돌린다.
+    const auto transition = [&](bool toResting) noexcept {
+        for (uint32 index = 0; index < mipCount; ++index) {
+            MipLayerBarriers(upload_, *to, to->committed, destinationMip + index,
+                             ResourceAccess::CopyDestination, toResting);
+            MipLayerBarriers(upload_, *from, from->committed, sourceMip + index,
+                             ResourceAccess::CopySource, toResting);
+        }
+    };
+    transition(false);
+    // mip 하나가 복사 영역 하나다(모든 layer·깊이 면). 두 텍스처의 mip 수가 MaxMipLevels 이하라
+    // 배열이 넘치지 않는다(CreateTexture 검사).
+    VkImageCopy regions[MaxMipLevels] = {};
+    for (uint32 index = 0; index < mipCount; ++index) {
+        const uint32 level = sourceMip + index;
+        VkImageCopy& region = regions[index];
+        region.srcSubresource = {from->aspect, level, 0, from->slices};
+        region.dstSubresource = {to->aspect, destinationMip + index, 0, to->slices};
+        region.extent = {
+            MipExtent(from->width, level), MipExtent(from->height, level),
+            from->dimension == TextureDimension::Texture3D ? MipExtent(from->depth, level) : 1u};
+    }
+
+    functions_.vkCmdCopyImage(upload_, from->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to->image,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, mipCount, regions);
+    transition(true);
     return Result<void>::Success();
 }
 

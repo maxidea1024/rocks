@@ -56,8 +56,8 @@ struct RaySceneBinding {
     bool translucents = false;
     bool waters = false;
     bool subsurfaces = false;
-    // TLAS에 든 인스턴스와 구획 레코드의 지문이다. BLAS나 불투명도가 늦게 준비되어도 바뀐다. 자리는
-    // 들지 않는다.
+    // TLAS에 든 인스턴스와 구획 레코드, 불투명도 테이블의 내용의 지문이다. BLAS나 불투명도가 늦게
+    // 준비되거나 텍스처의 큰 mip으로 다시 구해도 바뀐다. 자리는 들지 않는다.
     uint64 contents = 0;
 };
 

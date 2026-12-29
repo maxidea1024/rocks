@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <Mesh/Common/MeshBounds.h>
+#include <Mesh/Common/MeshUvDensity.h>
 #include <Mesh/StaticMesh/StaticMeshRenderLod.h>
 #include <RenderData/RenderMeshDesc.h>
 
@@ -20,7 +21,8 @@ inline constexpr uint32 StaticMeshRenderTexCoordPairs = 4;
 // 옮기거나 복사하지 않는다(필요하면 다시 만든다).
 struct StaticMeshRenderStreams {
     explicit StaticMeshRenderStreams(Allocator& allocator) noexcept
-        : sections(allocator), clusters(allocator), sectionMaterialIndices(allocator) {
+        : sections(allocator), clusters(allocator), sectionMaterialIndices(allocator),
+          sectionUvDensities(allocator) {
     }
 
     StaticMeshRenderStreams(const StaticMeshRenderStreams&) = delete;
@@ -33,6 +35,8 @@ struct StaticMeshRenderStreams {
     // section마다 메시 머티리얼 slot 번호다(LOD section materialIndex — 송신기가 인스턴스 section
     // 머티리얼을 고른다).
     Array<uint32> sectionMaterialIndices;
+    // section마다 그 slot의 UV 밀도다(MeshRenderCache가 에셋의 slot에서 채운다).
+    Array<MeshUvDensity> sectionUvDensities;
     render::RenderMeshDesc desc;
 };
 

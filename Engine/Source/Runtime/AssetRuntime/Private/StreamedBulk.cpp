@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
+#include <Platform/Sync/ParkingLot.h>
 
 #include <string.h>
 #include <ContentHashing/ContentHasher.h>
@@ -309,7 +310,9 @@ void StartRead(StreamedBulkReadOp* op) noexcept {
     const StreamedBulkFileRecord& file = *op->file;
     uint64 rangeEnd = 0;
     WidenToBlocks(file, op->fileOffset, op->destination.Size(), op->rangeStart, rangeEnd);
-    if (auto sized = op->scratch.TryResize(static_cast<usize>(rangeEnd - op->rangeStart)); !sized) {
+    // IO가 전부 채우므로 0으로 지우지 않는다(mip 하나가 수 MB다).
+    const usize scratchBytes = static_cast<usize>(rangeEnd - op->rangeStart);
+    if (auto sized = op->scratch.TryAppendUninitialized(scratchBytes); !sized) {
         FailSubmitted(op, sized.Error());
         return;
     }
@@ -391,6 +394,7 @@ void OpenJob(void* context) noexcept {
 
     {
         platform::LockGuard lock(system.mutex);
+        --system.opening;
         file->phase =
             failure == ErrorCode::None ? StreamedFilePhase::Open : StreamedFilePhase::Failed;
         file->failure = failure;
@@ -655,7 +659,7 @@ void StreamedBulkSystem::Dispatch() noexcept {
             for (StreamedBulkReadOp* op : queue) {
                 const StreamedFilePhase phase = op->file->phase;
                 const bool ready = phase == StreamedFilePhase::Failed ||
-                                   phase == StreamedFilePhase::Closed ||
+                                   (phase == StreamedFilePhase::Closed && opening < maxInFlight) ||
                                    (phase == StreamedFilePhase::Open && inFlight < maxInFlight);
                 if (ready && (best == nullptr || Before(*op, *best))) {
                     best = op;
@@ -668,8 +672,10 @@ void StreamedBulkSystem::Dispatch() noexcept {
 
             StreamedBulkFileRecord& file = *best->file;
             if (file.phase == StreamedFilePhase::Closed) {
-                // 열기 작업이 계수를 쥔다. 요청은 큐에 남아 열기를 기다린다.
+                // 열기 작업이 계수를 쥔다. 요청은 큐에 남아 열기를 기다린다. 상한 때문에 남은
+                // 파일은 열기 작업이 끝날 때 부르는 Dispatch가 잇는다.
                 file.phase = StreamedFilePhase::Opening;
+                ++opening;
                 ++file.refs;
                 ++outstanding;
                 open = &file;
@@ -702,6 +708,7 @@ void StreamedBulkSystem::Dispatch() noexcept {
                              ErrorCodeName(ran.Error()));
                 {
                     platform::LockGuard lock(mutex);
+                    --opening;
                     open->phase = StreamedFilePhase::Failed;
                     open->failure = ran.Error();
                 }
@@ -810,6 +817,36 @@ void StreamedBulk::Drop() noexcept {
         file_ = nullptr;
         rawBytes_ = 0;
     }
+}
+
+Result<void> StreamedBulk::ReadBlocking(uint64 offset, Span<uint8> destination) noexcept {
+    // 기다리던 쪽이 돌아가면 waiter는 사라진다. 그래서 깨우는 쪽은 done을 쓴 뒤로 주소만 쓴다
+    // (ManualResetEvent는 Signal이 끝나기 전에 없애면 안 된다).
+    struct Waiter {
+        platform::Atomic<bool> done{false};
+        ErrorCode error = ErrorCode::None;
+    } waiter;
+    const auto finish = [](void* context, const BulkReadResult& result) noexcept {
+        auto& self = *static_cast<Waiter*>(context);
+        self.error = result.error;
+        self.done.Store<platform::MemoryOrder::Release>(true);
+        (void)platform::ParkingLot::WakeAll(&self.done);
+    };
+    auto handle = Read(offset, destination, BulkReadPriority::Critical, finish, &waiter);
+    if (!handle) {
+        return Result<void>::Failure(handle.Error());
+    }
+
+    // callback은 정확히 한 번 온다. 시간 제한 없이 기다린다.
+    const auto isPending = [&waiter]() noexcept {
+        return !waiter.done.Load<platform::MemoryOrder::Acquire>();
+    };
+    while (isPending()) {
+        (void)platform::ParkingLot::Wait(&waiter.done, isPending, []() noexcept {});
+    }
+
+    return waiter.error == ErrorCode::None ? Result<void>::Success()
+                                           : Result<void>::Failure(waiter.error);
 }
 
 Result<BulkReadHandle> StreamedBulk::Read(uint64 offset, Span<uint8> destination,

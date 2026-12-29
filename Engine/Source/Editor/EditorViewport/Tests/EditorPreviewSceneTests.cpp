@@ -786,9 +786,16 @@ TEST(EditorPreviewScene_FloorFitsTarget) {
         return floor.translation.z + floor.scale.z * shape * 0.5;
     };
 
+    const auto reportsFloor = [&]() noexcept {
+        const Transform floor = RelativeOf(world, scene.Floor());
+        return Near(scene.FloorTop(), top()) &&
+               Near(scene.FloorRadius(), floor.scale.x * shape * 0.5);
+    };
+    CHECK(reportsFloor());
+
     // 작은 물체는 최소 지름을 쓰고, 바닥은 물체 아래로 0.1 cm 내려간다.
     REQUIRE(scene.FitToTarget(Box<double>{Vec3d(-10.0, -10.0, 5.0), Vec3d(10.0, 10.0, 25.0)}));
-    CHECK(Near(top(), 4.9));
+    CHECK(Near(top(), 4.9) && reportsFloor());
     CHECK(Near(RelativeOf(world, scene.Floor()).scale.x * shape,
                EditorPreviewScene::MinimumFloorDiameter));
     CHECK(Near(RelativeOf(world, scene.Sky()).scale.x * shape,
@@ -799,6 +806,9 @@ TEST(EditorPreviewScene_FloorFitsTarget) {
     CHECK(Near(top(), -400.1));
     CHECK(Near(RelativeOf(world, scene.Floor()).scale.x * shape,
                500.0 * EditorPreviewScene::FloorDiameterPerRadius));
+    CHECK(reportsFloor());
+    scene.SetFloorVisible(false);
+    CHECK(reportsFloor());
 
     // 하늘 구는 아주 큰 물체도 안에 두게 큰다(반지름 1 km — 최소 구의 반지름과 같다).
     constexpr double huge = 100000.0;
@@ -811,7 +821,7 @@ TEST(EditorPreviewScene_FloorFitsTarget) {
           ErrorCode::InvalidArgument);
     CHECK(scene.FitToTarget(Box<double>{Vec3d(1.0, 1.0, 1.0), Vec3d(0.0, 0.0, 0.0)}).Error() ==
           ErrorCode::InvalidArgument);
-    CHECK(Near(top(), -400.1));
+    CHECK(Near(top(), -400.1) && reportsFloor());
 }
 
 TEST(AssetPreviewSettings_SelectsProfile) {

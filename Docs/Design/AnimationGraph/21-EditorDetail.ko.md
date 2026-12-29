@@ -10,13 +10,15 @@
 |---|---|---|
 | AG9a | 컴파일러의 노드 대응표, 불린 그래프의 적용한 서명, 프로그램 해시, 도는 전이의 진단, 편집기용 진행 함수, 디버그 함수(21.4–21.7절의 런타임과 도구) | AG8 |
 | AG9b | `EditorAnimation`의 셸 등록, 새로 만들기, 창과 배치, 그래프 화면, Members, Details, 자동 검사, 컴파일과 저장 | AG9a, Strata의 머티리얼 편집기 묶음(ME6) |
-| AG9c | 캐릭터 미리 보기, 파라미터 값 넣기, 재생 조작 | AG9b |
+| AG9c | 캐릭터 미리 보기, 파라미터 값 넣기, 재생 조작([23장](23-EditorPreviewDetail.ko.md)) | AG9b |
 | AG9d | `GraphView`의 상태 기계 화면(21.8절)과 상태, 전이, 분기점, 별칭의 편집 | AG9b |
 | AG9e | 실행 표시, 대상 고르기, 상태 강제, 재생 위치 바꾸기 | AG9c, AG9d |
 | AG9f | 에셋 끌어 놓기, 노드 바꾸기, 서명 맞추기, 레이어 갈아 보기, 다른 그래프의 레이어로 미리 보기 | AG9d |
 | AG9g | pose 지켜보기: 고른 노드의 자세를 뼈대로 겹쳐 그린다 | AG9e |
 
 AG9a는 지금 트렁크에서 만들고 시험할 수 있다. 나머지는 Strata의 묶음이 트렁크에 들어온 뒤에 한다.
+
+AG9b의 클래스와 순서는 [24장](24-EditorWindowDetail.ko.md)에 있다.
 
 이 장에서 하지 않는 것은 컴포지션 편집기(ACM10)와 블렌드 편집기(AB8)다. 셋은 같은 모듈에 두고 미리 보기를 함께 쓴다(21.2절).
 
@@ -31,7 +33,7 @@ AG9a는 지금 트렁크에서 만들고 시험할 수 있다. 나머지는 Stra
 | 저장 전 hook | `SyncAnimationGraphReferences`로 참조 배열을 맞추고 `UpdateAnimationGraphProgram`으로 컴파일한다. 창이 없어도 돈다. 문서의 컴파일 오류면 `program`을 비우고 경고 로그를 남긴 뒤 성공을 돌려준다. hook이 실패하면 저장이 되지 않기 때문이다. 할당과 registry의 오류만 실패다 |
 | 섬네일 | 스켈레톤의 섬네일이 아니라 종류 아이콘(SVG)이다. UE도 Animation Blueprint에 그림이 없다 |
 
-새 그래프에는 `Output` 노드 하나가 있다. 파라미터는 없다. 만들 때 한 번 컴파일해 `program`을 채운다. 새 에셋의 첫 저장과 자동 저장의 사본은 hook을 거치지 않는다(MaterialEditor 5장). 자동 저장의 사본에는 앞의 `program`이 남을 수 있지만, 쿠킹이 문서를 다시 컴파일하므로 재생에는 쓰이지 않는다.
+새 그래프에는 `Output` 노드 하나가 있다. 파라미터는 없다. 결과에 아무것도 이어지지 않은 그래프는 오류라서(3.4절) `program`은 비어 있고, 무엇이든 이으면 채워진다. 새 에셋의 첫 저장과 자동 저장의 사본은 hook을 거치지 않는다(MaterialEditor 5장). 자동 저장의 사본에는 앞의 `program`이 남을 수 있지만, 쿠킹이 문서를 다시 컴파일하므로 재생에는 쓰이지 않는다.
 
 스켈레톤은 만든 뒤에도 Details에서 바꿀 수 있다. 바꾸면 스켈레톤이 다른 클립과 블렌드를 컴파일이 알린다. 저절로 지우거나 바꾸지 않는다.
 
@@ -55,7 +57,7 @@ UE의 기본 배치(`AnimationBlueprintEditorMode.cpp`, v1.6)와 같은 자리, 
 - Asset Browser 탭은 이 그래프와 스켈레톤이 같은 클립, 블렌드, 컴포지션, 그래프만 보여 준다. 거르는 것은 UE와 같고 끌 수 있다.
 - 컴파일 오류가 새로 생기면 Messages 탭을 앞에 띄운다. 자동 검사(21.4절)에서는 띄우지 않고 Compile을 눌렀을 때만 띄운다. 고치는 도중에 화면이 바뀌지 않는다.
 
-**툴바.** 왼쪽부터 Save, Browse, Compile(상태 아이콘), Preview Mesh, Debug Target. UE의 툴바에서 클래스 설정과 기본값은 뺀다. Rocks의 그래프에는 클래스가 없다.
+**툴바.** 왼쪽부터 Save, Browse, Compile(상태 아이콘), Find, Home, Auto Arrange, Wires, Preview Mesh, Debug Target. UE의 툴바에서 클래스 설정과 기본값은 뺀다. Rocks의 그래프에는 클래스가 없다. Find는 UE처럼 `Ctrl+F`다. Home, Auto Arrange, Wires는 UE의 이 창에는 없고, 머티리얼과 SoundGraph 편집기의 툴바와 맞춘 것이다. Home은 보이는 그래프의 결과로 간다. 상태 기계에서는 입구, 조건 그래프에서는 조건의 결과다. UE의 Hide Unrelated는 AG9b에서 두지 않는다. 구현이 머티리얼 창에 있어 `GraphView`로 옮긴 뒤 더한다.
 
 **Members.** 접을 수 있는 묶음 넷이다.
 
@@ -85,8 +87,8 @@ UE의 기본 배치(`AnimationBlueprintEditorMode.cpp`, v1.6)와 같은 자리, 
 - **Compile의 아이콘**은 넷이다: 적용됨, 적용하지 않은 변경 있음, 경고 있음, 오류 있음. UE의 상태 아이콘과 같은 뜻이다. "적용하지 않은 변경 있음"은 내용을 비교한 것이 아니라 적용한 뒤 고친 적이 있다는 뜻이다(`HasUnapplied`). 실행 취소로 돌아와도 켜져 있다.
 - **오류가 있는 동안** 미리 보기는 마지막으로 오류가 없던 그래프를 계속 재생하고, 화면 위쪽에 "Preview is showing the last valid graph"라고 알린다. 선 하나를 끊을 때마다 캐릭터가 기준 자세로 돌아가지 않는다.
 - **새 그래프가 미리 보기에 들어가면** 처음부터 재생한다. 넣어 둔 파라미터 값과 바꿔 둔 레이어는 이름이 남아 있으면 그대로다(19.8절의 새 판의 규칙). 컴파일한 프로그램의 바이트와 참조 배열이 앞의 것과 같으면 미리 보기 에셋을 다시 쓰지 않는다. 노드를 옮기거나 주석을 다는 동안에는 재생이 이어진다. Compile만 눌러도 이어진다.
-- **맞추는 때를 창이 정한다.** `AppliedEditsHold`에는 편집마다 맞추는 것(`SetLive(true)`)과 `Apply`밖에 없다. `EditorFramework`에 둘을 더한다: 지금 상태로 한 번 맞추는 함수와, 미리 보기는 건드리지 않고 적용만 하는 `Apply`의 선택. 이 창은 `SetLive(false)`로 두고 검사가 끝난 뒤 맞출 것이 있을 때만 앞의 함수를 부른다.
-- **이 그래프가 부르는 그래프**가 적용되면 다시 컴파일한다. 부르는 그래프를 다른 창에서 고치는 중이면 그 그래프의 적용한 서명을 쓴다. UE도 부르는 그래프를 컴파일해야 바깥에 보인다.
+- **맞추는 때를 창이 정한다.** `AppliedEditsHold`에는 편집마다 맞추는 것(`SetLive(true)`)과 `Apply`밖에 없다. `EditorFramework`에 둘을 더한다: 지금 상태로 한 번 맞추는 `UpdatePreview`와, 미리 보기는 건드리지 않고 적용만 하는 `Apply(ApplyPreview::Keep)`. 이 창은 `SetLive(false)`로 두고 검사가 끝난 뒤 맞출 것이 있을 때만 `UpdatePreview`를 부른다. 거짓이면(앞에 쓴 것이 아직 나오는 중) 다음 프레임에 다시 부른다. 그 사이에 문서가 바뀌었으면 검사부터 다시 한다.
+- **이 그래프가 부르는 그래프**가 적용되면 다시 컴파일한다. 적용하거나 저장한 때는 `AppliedAssetReader::StampApplied`를 프레임마다 견주어 안다(머티리얼 창이 부르는 함수를 보는 방법과 같다). 부르는 그래프를 다른 창에서 고치는 중이면 그 그래프의 적용한 서명을 쓴다. UE도 부르는 그래프를 컴파일해야 바깥에 보인다.
 - 컴파일은 게임 스레드에서 한다. 노드 2,000개짜리 그래프에서 10 ms를 넘으면 자동 검사를 작업 스레드로 옮긴다. AG9b에서 재고 결과를 이 절에 적는다. 그때 게임 스레드에서 문서, 파라미터, 서명, 에셋 정보의 사본을 뜨고 `CompileAnimationGraph`만 옮긴다. `CompileAnimationGraphAsset`은 registry의 소유 스레드에서만 부를 수 있다.
 - 창이 없는 Save All은 21.2절의 hook이 맡는다. 오류가 있어도 멈추지 않고 로그에 남긴다.
 
@@ -113,13 +115,13 @@ struct AnimationGraphAppliedSignature {
 
 메시는 다음 순서로 고른다.
 
-1. 이 그래프에 적어 둔 미리 보기 메시. 에셋에 편집기 전용 필드 `previewMesh`(`Soft<SkeletalMesh>`)를 더한다. 쿠킹에 들지 않고 참조로 세지 않는다.
+1. 이 그래프에 적어 둔 미리 보기 메시. 에셋에 편집기 전용 필드 `previewMesh`를 더한다(23.3절). 쿠킹에 들지 않고 참조로 세지 않는다.
 2. 같은 스켈레톤을 쓰는 메시 가운데 경로 순서로 첫째.
 3. 없으면 메시 없이 "No skeletal mesh uses this skeleton"이라고 알린다. 그래프는 그대로 고칠 수 있다.
 
 툴바의 Preview Mesh에서 바꾼다. 목록에는 스켈레톤이 같은 메시만 있다. 바꾼 메시는 적어 두지 않고 이 창에서만 쓴다. "Apply to Asset"을 누르면 `previewMesh`에 적는다(UE와 같다).
 
-메시의 후처리 그래프(19.9절)는 함께 돈다. 게임에서 보이는 자세와 같아야 하기 때문이다. Preview Scene Settings에서 끌 수 있다. 이 그래프가 그 메시의 후처리 그래프면 메시의 것 대신 미리 보기 에셋을 후처리로 재생하고, 주 재생은 기준 자세다. 그동안 Preview Parameters와 디버그 함수는 `PostProcess/`를 앞에 붙인 경로를 쓴다(19.9절). 후처리로 쓸 수 없는 그래프(입력 pose가 하나가 아님)면 그 까닭을 화면 위쪽에 알린다.
+메시의 후처리 그래프(19.9절)는 함께 돈다. 게임에서 보이는 자세와 같아야 하기 때문이다. viewport의 Show 메뉴에서 끌 수 있다. 이 그래프가 그 메시의 후처리 그래프면 메시의 것 대신 미리 보기 에셋을 후처리로 재생하고, 주 재생은 기준 자세다. 그동안 Preview Parameters와 디버그 함수는 `PostProcess/`를 앞에 붙인 경로를 쓴다(19.9절). 후처리로 쓸 수 없는 그래프(입력 pose가 하나가 아님)면 그 까닭을 화면 위쪽에 알린다.
 
 **다른 그래프의 레이어로 보기(AG9f).** 입력 pose가 있는 그래프를 혼자 재생하면 입력이 기준 자세다. Preview Scene Settings의 "Preview In"에서 바깥 그래프와 그 안의 `Layer`를 고르면, 바깥 그래프를 재생하고 그 자리에 이 그래프의 미리 보기 에셋을 `SetLayer`로 넣는다. `CallGraph`로 부르는 자리는 고를 수 없다. 거기에는 적용한 그래프가 돌기 때문이다. UE의 Preview Animation Blueprint와 같은 자리다.
 
@@ -142,17 +144,17 @@ Result<void> AdvanceInEditor(double deltaSeconds) noexcept;
 ```
 
 - OnTick의 본문을 함께 쓴다. 순서를 두 벌로 적지 않는다. 물리의 끝 단계와 천을 등록하는 부분만 건너뛴다.
-- `TickContext`의 `frameIndex`는 `World::LastStep().frameIndex`다. root motion의 중복 진행과 skinning의 지난 프레임을 이 번호로 가른다.
+- `TickContext`의 `frameIndex`는 `World::LastStep().frameIndex`다. 렌더 장면이 새 자세를 받을지와 skinning의 지난 프레임을 이 번호로 가른다.
 - **편집 시계.** 컴포넌트가 진행한 시간의 합을 갖는다. 종류가 `Editor`나 `Preview`인 World에서 그래프의 `worldSeconds`는 늘 이 시계다. 읽는 곳이 셋이고(주 그래프의 갱신, 후처리의 갱신, `RequestAnimationTransition`) 한 함수로 모은다. 그래야 멈춘 동안 요청의 유지 시간과 `minTimeBeforeReentry`가 함께 멈춘다. `Reset`하거나 새 그래프가 들어와도 0으로 돌리지 않는다. 시계가 뒤로 가면 남은 요청의 시각이 미래가 된다. `Preview` World는 `World::Tick`으로 돌 수도 있으므로(썸네일) `OnTick`이 진행한 시간도 같은 시계에 더한다. 캐릭터 이동이 `AdvanceRootMotion`으로 먼저 진행하면 그때 더하고, 이어지는 `OnTick`은 다시 더하지 않는다.
 - 이벤트는 로그가 아니라 화면 아래쪽에 이름을 잠깐 보인다. 이벤트의 동작(소리, 효과)은 하지 않는다. 컴포지션 편집기가 필요로 하면 ACM10에서 더한다.
 
 | 조작 | 동작 |
 |---|---|
 | 재생, 일시정지(`Space`) | 멈춘 동안에도 파라미터를 바꾸면 시간 0의 갱신으로 자세가 바뀐다. UE도 멈추면 재생 빠르기만 0이 된다 |
-| 한 프레임 | 멈춘 뒤 1/30초를 진행한다. 되감기는 없다. 그래프의 상태는 앞으로만 간다 |
+| 한 프레임 | 멈춘 뒤 1/30초에 빠르기를 곱한 만큼 진행한다(UE와 같다). 되감기는 없다. 그래프의 상태는 앞으로만 간다 |
 | 빠르기 | 0.1, 0.25, 0.5, 0.75, 1, 2, 5, 10배와 직접 넣기 |
 | 다시 시작 | 그래프를 `Reset`한다. 파라미터는 그대로다 |
-| Root Motion | Ignore, Loop. 기본은 Loop다. Loop면 컴포넌트의 `rootMotionMode`를 `Everything`으로 두고 나온 이동을 캐릭터에 준다. 바닥의 끝을 넘으면 반대쪽에서 이어진다. 컴포넌트의 기본값(`AnimationCompositionsOnly`)으로는 그래프의 이동이 나오지 않는다. UE의 Loop and Reset은 에셋 하나를 되풀이할 때의 것이라 UE도 그래프에서는 끈다. 컴포지션과 블렌드 편집기에서 정한다 |
+| Root Motion | Ignore, Loop. 기본은 Loop다. Loop면 컴포넌트의 `rootMotionMode`를 `Everything`으로 두고 나온 이동을 캐릭터에 준다. 바닥의 끝을 넘으면 반대쪽에서 이어진다(23.5절). 컴포넌트의 기본값(`AnimationCompositionsOnly`)으로는 그래프의 이동이 나오지 않는다. UE의 Loop and Reset은 에셋 하나를 되풀이할 때의 것이라 UE도 그래프에서는 끈다. 컴포지션과 블렌드 편집기에서 정한다 |
 | Show | 뼈, 소켓, 이름, 경계. 메시 편집기와 같은 메뉴를 쓴다 |
 | LOD | 자동, 0부터 끝까지. `maxLod`를 확인할 때 쓴다 |
 
@@ -344,7 +346,7 @@ pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세�
 | GR4 | 두 노드 사이에 놓이는 노드. 자리는 두 노드에서 계산하고 끌어 옮길 수 없다 | 전이 | AG9d |
 | GR5 | 화살표가 있는 직선. 양쪽 방향과 여러 선이 겹치지 않는다 | 전이 | AG9d |
 | GR6 | 선의 머리와 꼬리를 끌어 다른 노드에 다시 잇기 | 전이 | AG9d |
-| GR7 | 노드 이름을 제자리에서 고치기(`F2`, 이름을 두 번 누르기). 주석의 이름 고치기(`RenameComment`)를 노드로 넓힌다 | 상태, 상태 기계, 저장한 pose, 부르는 노드 | AG9b |
+| GR7 | 노드 이름을 제자리에서 고치기(`F2`, 이름을 두 번 누르기). 주석의 이름 고치기(`RenameComment`)를 노드로 넓힌다(NodeGraph 11.4.21절) | 상태, 상태 기계, 저장한 pose, 부르는 노드 | AG9b |
 | GR8 | 노드마다 프레임의 모양: 흐림, 강조 비율, 위쪽 글 | 실행 표시 | AG9e |
 | GR9 | 선마다 굵기와 밝기의 비율. `SetWireActivitySource`의 `Value`는 밝기만 바꾼다. 굵기도 바꾸는 종류를 더한다 | 실행 표시 | AG9e |
 | GR10 | 노드마다 다른 크기의 안쪽 내용. `GraphNodeBodySource`는 모든 노드의 크기가 같고 접으면 사라진다. 크기를 노드마다 묻고, 접지 않는 내용을 더한다 | 재생 위치 슬라이더, 블렌드의 그림 | AG9e |
@@ -368,10 +370,12 @@ pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세�
 
 | 번호 | 바라는 것 | 곳 | 단계 |
 |---|---|---|---|
-| ER1 | 미리 보기 에셋을 지금 상태로 한 번 맞추기(21.4절) | `AppliedEditsHold` | AG9b |
-| ER2 | 미리 보기는 건드리지 않고 적용만 하기(21.4절) | `AppliedEditsHold::Apply` | AG9b |
-| ER3 | 적용하거나 저장한 때를 다른 창에 알리기. 불린 그래프의 서명을 다시 읽고, 부르는 그래프를 다시 컴파일한다 | `ShellAppliedEdits` | AG9b |
-| ER4 | 스킨 메시의 자세를 편집기가 맡기. 지금은 기준 자세뿐이고 `Update`가 skinning을 스스로 한다. 맡으면 `Update`는 LOD만 정하고 나머지는 `AdvanceInEditor`가 한다 | `EditorPreviewMesh` | AG9c |
+| ER1 | 미리 보기 에셋을 지금 상태로 한 번 맞추기(21.4절) — `UpdatePreview` | `AppliedEditsHold` | AG9b |
+| ER2 | 미리 보기는 건드리지 않고 적용만 하기(21.4절) — `ApplyPreview::Keep` | `AppliedEditsHold::Apply` | AG9b |
+| ER3 | 적용하거나 저장한 때를 다른 창에 알리기. 불린 그래프의 서명을 다시 읽고, 부르는 그래프를 다시 컴파일한다. 새로 만들 것이 없다. `StampApplied`와 `OpenApplied`(MED118)를 쓴다 | `ShellAppliedEdits` | AG9b |
+| ER4 | 하지 않는다. 미리 보기가 컴포넌트를 직접 진행하므로 `EditorPreviewMesh::Update`를 부르지 않는다(23.5절) | 없음 | 없음 |
+| ER5 | 편집 세대는 그대로인데 컴파일한 프로그램이 바뀐 미리 보기 에셋을 다시 쓰기(24.5절) — `PreviewChange::Derived` | `AppliedEditsHold::UpdatePreview` | AG9b |
+| ER6 | 첫 미리 보기도 창이 청할 때만 쓰기(24.5절) | `AppliedEditsHold::UpdateOnRequestOnly` | AG9b |
 
 ## 21.9 조작
 
@@ -391,7 +395,7 @@ pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세�
 | Set Active State | 대상을 그 상태로 바꾼다(21.7.4절). 대상이 있을 때만 켜진다 | 같다 |
 | Enable, Disable | 전이의 `disabled`를 바꾼다. 여럿을 함께 바꿀 수 있다 | Details에 있다 |
 | Convert to … | 클립 재생과 클립 표본, 블렌드 재생과 블렌드 표본을 서로 바꾼다. 이름과 타입이 같은 속성과 선은 남는다 | 같다. UE에는 Aim Offset과 Blend Space Graph로 바꾸는 것도 있다(21.11절) |
-| Add Pose Pin, Remove Pose Pin | 고르기, 여럿 섞기, 본별 섞기의 입력 수를 바꾼다. 핀을 고르고 빼면 그 핀을 뺀다 | 같다 |
+| Add Pose Pin, Remove Pose Pin | 고르기, 여럿 섞기, 본별 섞기의 입력 수를 바꾼다. 빼기는 핀 위에서 연 메뉴에 있고 그 핀을 뺀다. 커브 고치기의 값 핀도 같다(Add Curve Pin) | 같다 |
 | Refresh Pins | `CallGraph`, `Layer`의 핀을 불린 그래프의 서명에 맞춘다(19.2절). 없어지는 선이 있으면 수를 알리고 묻는다 | Refresh Nodes |
 | Add Missing Parameter Pins | 불린 그래프의 파라미터 가운데 핀이 없는 것을 골라 더한다 | Details의 노출 표시 |
 | Collapse to Graph, Expand | NodeGraph의 접기와 펴기다 | 같다 |
@@ -424,11 +428,11 @@ pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세�
 | 전이 | Transition(우선순위, 켜기, 조건 그래프 열기, 자동 전이), Blend Settings(방식, 시간, 곡선, 본별 프로필), Notifications(시작, 끝, 중단의 이름). UE의 묶음과 같다 |
 | 별칭 | 상태마다 확인란. 위에 "All States" |
 | 상태 이름을 고르는 값 노드 | 상태 기계와 상태의 목록 |
-| 슬롯, 동기 그룹, 본, 커브, 프로필의 이름 | 스켈레톤이나 그래프에서 읽은 목록. 직접 쓸 수도 있다. 목록에 없는 이름은 노란 표시를 한다 |
+| 슬롯, 동기 그룹, 본, 커브, 프로필의 이름 | 스켈레톤이나 그래프에서 읽은 목록. 직접 쓸 수도 있다. 목록에 없는 이름은 노란 표시를 한다. 커브와 동기 그룹은 표시하지 않는다(24.8.3절) |
 
 - 전이의 방식을 `Custom`으로 바꾸면 전이 그래프를 같은 실행 취소 단계에서 만든다(`AppendTransitionGraph`). 이미 있으면 그것을 쓴다. 다른 방식으로 돌아가도 그래프는 지우지 않고 "Edit Blend Graph"만 숨긴다.
-- 여러 노드를 고르면 같은 이름과 타입의 속성만 보이고 함께 바꾼다.
-- 핀으로 이어진 속성은 "Connected"라고 보이고 고칠 수 없다.
+- 여러 노드를 고르면 종류가 같을 때 속성을 보이고 함께 바꾼다(24.8.3절).
+- 입력 핀의 값도 보인다. 이어진 핀은 "Connected"라고 보이고 고칠 수 없다.
 - 규칙 공유와 섞기 공유(UE)는 없다. 별칭으로 전이 하나를 여러 상태에 쓴다.
 
 ## 21.11 UE와 다른 점
@@ -437,6 +441,7 @@ pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세�
 |---|---|---|---|
 | 미리 보기에 보이는 때 | Compile을 눌러야 보인다. 핀의 기본값만 바로 보인다 | 오류가 없으면 바로 보인다. 레벨에는 Compile이나 Save 때 보인다 | 컴파일이 짧아 기다릴 일이 없다 |
 | 오류가 있을 때의 미리 보기 | 기준 자세 | 마지막으로 오류가 없던 그래프 | 고치는 동안 화면이 튀지 않는다 |
+| 새 그래프 | 기준 자세로 재생한다 | 결과에 무엇을 이을 때까지 오류다 | 잇는 것을 잊은 그래프를 저장하거나 쿠킹할 때 안다(3.4절) |
 | 오류가 있는 Compile | 레벨의 캐릭터도 재생을 멈춘다 | 레벨은 앞의 그래프를 계속 쓴다 | 레벨의 다른 일을 막지 않는다 |
 | 다시 컴파일한 뒤의 파라미터 | 기본값으로 돌아간다 | 넣어 둔 값이 남는다 | 같은 상황을 다시 만들지 않아도 된다 |
 | 연결선의 거품 | 있다 | 굵기와 밝기만 | 뜻이 같고 화면이 조용하다 |

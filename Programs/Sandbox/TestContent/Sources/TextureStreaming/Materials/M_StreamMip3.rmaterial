@@ -1,0 +1,141 @@
+// Texture streaming test: panel Mip3 (Docs/Design/TextureStreaming 5.9.2).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "850c1bb7-5c1f-5c1f-a5ba-ee912bff59ce",
+    "graphs": [
+      {
+        "id": "850c1bb7-5c1f-5c1f-a5ba-ee912bff59ce",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "25868098-8dcd-588c-8c70-5947a5b72eaa",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "c094a745-7109-55ad-b2a5-c455a0232623",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 0.25,
+                "vTiling": 0.25
+              }
+            }
+          },
+          {
+            "id": "b4fd29b5-9719-58f1-9991-01ca4adee0c5",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "82b28050-af94-5fc9-822b-cf592abafd22",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.375
+              }
+            }
+          },
+          {
+            "id": "21fef2e3-724d-53c0-8de1-396136d59388",
+            "type": "Material.TextureSampleParameter2D",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleParameter2DProperties",
+              "value": {
+                "texture": {
+                  "assetId": "11ded1b0-8d33-5fde-9c3c-7d47a8f345d2",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Color",
+                "parameterName": "Map",
+                "parameterId": "3fc0ba26-d6cc-5ebb-a89b-c6a3f5790301",
+                "samplerSource": "FromTextureAsset",
+                "mipValueMode": "MipLevel",
+                "constMipValue": 3
+              }
+            }
+          },
+          {
+            "id": "686ec6a8-dc3f-52b0-9d51-5e4d47de3ed5",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "c094a745-7109-55ad-b2a5-c455a0232623",
+              "Result"
+            ],
+            "to": [
+              "b4fd29b5-9719-58f1-9991-01ca4adee0c5",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "82b28050-af94-5fc9-822b-cf592abafd22",
+              "Result"
+            ],
+            "to": [
+              "b4fd29b5-9719-58f1-9991-01ca4adee0c5",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "b4fd29b5-9719-58f1-9991-01ca4adee0c5",
+              "Result"
+            ],
+            "to": [
+              "21fef2e3-724d-53c0-8de1-396136d59388",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "21fef2e3-724d-53c0-8de1-396136d59388",
+              "RGB"
+            ],
+            "to": [
+              "686ec6a8-dc3f-52b0-9d51-5e4d47de3ed5",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "686ec6a8-dc3f-52b0-9d51-5e4d47de3ed5",
+              "Result"
+            ],
+            "to": [
+              "25868098-8dcd-588c-8c70-5947a5b72eaa",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

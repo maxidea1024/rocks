@@ -95,6 +95,15 @@ enum class RenderViewMode : uint8 {
 };
 inline constexpr uint8 LastRenderViewMode = static_cast<uint8>(RenderViewMode::VirtualTexturePages);
 
+// 조명과 후처리가 있는 보기 모드인가다(UE EngineShowFlagOverride).
+constexpr bool HasSceneLighting(RenderViewMode mode) noexcept {
+    return mode != RenderViewMode::Unlit && mode != RenderViewMode::Wireframe &&
+           mode != RenderViewMode::LightmapDensity && mode != RenderViewMode::LightmapTexels &&
+           mode != RenderViewMode::StationaryLightOverlap &&
+           mode != RenderViewMode::VirtualTextureResidency &&
+           mode != RenderViewMode::VirtualTexturePages;
+}
+
 // 노출 전 배율을 정하는 방식이다(Renderer 51.4.1절 PP1a). Fixed는 ViewDesc::preExposure 그대로,
 // Automatic은 렌더러가 직전 프레임 노출 readback으로 정한다(UE FViewInfo::UpdatePreExposure — 실제
 // 게임·편집 view).

@@ -44,6 +44,22 @@ uint64 BytesPerImageOf(const TextureRecord& record, uint64 image) noexcept {
     }
 }
 
+// CheckTextureMipCopy에 줄 텍스처 모양이다. arraySize는 slice 수를 그대로 둔다: 차원이 같은 두
+// 텍스처의 slice 수 비교만 하므로 cube의 6배수도 같은 결과다.
+TextureDesc MipCopyDescOf(const TextureRecord& record) noexcept {
+    TextureDesc desc;
+    desc.dimension = record.dimension;
+    desc.width = record.width;
+    desc.height = record.height;
+    desc.depth = record.depth;
+    desc.arraySize = record.slices;
+    desc.format = record.format;
+    desc.usage = record.usage;
+    desc.mipLevels = record.mipLevels;
+    desc.sampleCount = record.sampleCount;
+    return desc;
+}
+
 } // namespace
 
 Result<void> MetalDevice::UpdateBuffer(BufferHandle handle, uint64 offset,
@@ -260,8 +276,21 @@ Result<void> MetalDevice::UploadTextureFromStaging(TextureHandle handle, uint32 
         return marked;
     }
 
-    return RecordTextureUpload(*record, mipLevel,
-                               static_cast<id<MTLBuffer>>(memory.Value().resource), offset);
+    auto recorded = RecordTextureUpload(
+        *record, mipLevel, static_cast<id<MTLBuffer>>(memory.Value().resource), offset);
+    if (!recorded) {
+        DropPendingWithoutRecords();
+    }
+
+    return recorded;
+}
+
+// 쌓인 기록이 하나도 없으면 staging의 제출 전 표시를 지운다(잠금 안). 기록에 실패한 뒤 그대로 두면
+// 다른 업로드가 제출될 때까지 staging이 돌아오지 않는다.
+void MetalDevice::DropPendingWithoutRecords() noexcept {
+    if (uploadOps_.IsEmpty()) {
+        staging_->ClearPending();
+    }
 }
 
 Result<void> MetalDevice::UploadBufferFromStaging(BufferHandle handle, uint64 destinationOffset,
@@ -291,6 +320,43 @@ Result<void> MetalDevice::UploadBufferFromStaging(BufferHandle handle, uint64 de
     op.target = record->buffer.Get();
     op.targetOffset = destinationOffset;
     op.size = size;
+    auto pushed = PushUpload(op);
+    if (!pushed) {
+        DropPendingWithoutRecords();
+    }
+
+    return pushed;
+}
+
+Result<void> MetalDevice::CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                          TextureHandle source, uint32 sourceMip,
+                                          uint32 mipCount) noexcept {
+    platform::LockGuard lock(gate_);
+    const TextureRecord* to = textures_.Find(destination.slot);
+    const TextureRecord* from = textures_.Find(source.slot);
+    if (to == nullptr || from == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (destination == source || to->view || from->view) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto valid = CheckTextureMipCopy(MipCopyDescOf(*to), destinationMip, MipCopyDescOf(*from),
+                                     sourceMip, mipCount);
+    if (!valid) {
+        return valid;
+    }
+
+    // 3D의 slice 수는 1이고 blit 하나가 모든 깊이 면이다.
+    UploadOp op;
+    op.kind = UploadOp::Kind::TextureToTexture;
+    op.texture = from->texture.Get();
+    op.level = sourceMip;
+    op.targetTexture = to->texture.Get();
+    op.targetLevel = destinationMip;
+    op.sliceCount = from->slices;
+    op.mipCount = mipCount;
     return PushUpload(op);
 }
 
@@ -322,6 +388,12 @@ Result<MetalDevice::UploadSpace> MetalDevice::StageUpload(uint64 size) noexcept 
             auto flushed = FlushUploadsLocked();
             if (!flushed) {
                 return Result<UploadSpace>::Failure(flushed.Error());
+            }
+
+            // 기록 없이 ring에만 남은 할당이다(기록을 쌓지 못한 뒤). 제출할 것이 없어 더 비지
+            // 않으므로 전용 공간으로 간다.
+            if (flushed.Value() == 0) {
+                break;
             }
 
             continue;
@@ -666,6 +738,16 @@ Result<uint64> MetalDevice::FlushUploadsLocked() noexcept {
                           destinationBytesPerRow:static_cast<NSUInteger>(op.bytesPerRow)
                         destinationBytesPerImage:static_cast<NSUInteger>(op.bytesPerImage)
                                          options:op.options];
+                    break;
+                case UploadOp::Kind::TextureToTexture:
+                    [blit copyFromTexture:op.texture
+                              sourceSlice:0
+                              sourceLevel:op.level
+                                toTexture:op.targetTexture
+                         destinationSlice:0
+                         destinationLevel:op.targetLevel
+                               sliceCount:op.sliceCount
+                               levelCount:op.mipCount];
                     break;
                 }
             }

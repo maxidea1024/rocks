@@ -75,9 +75,8 @@ public:
     using ContentQuery = Delegate<ShellSceneContent()>;
 
     // device는 lane의 장치다(재료의 텍스처 캐시가 쓴다 — Device()).
-    ShellSceneRendering(Allocator& allocator, render::RenderLane& lane,
-                        const graphics::Device& device, render::SceneLaneRenderer& laneRenderer,
-                        ui::LaneUiRenderer& ui) noexcept;
+    ShellSceneRendering(Allocator& allocator, render::RenderLane& lane, graphics::Device& device,
+                        render::SceneLaneRenderer& laneRenderer, ui::LaneUiRenderer& ui) noexcept;
     // 남은 렌더 타깃은 수를 Warning 한 줄로 남기고 놓는다. 연결이 아직 붙어 있으면 Error다(재료가
     // 먼저 떼야 한다 — STD201).
     ~ShellSceneRendering() noexcept;
@@ -277,6 +276,15 @@ public:
     // self-test가 다 갖춘 그림을 기다리는 gate다.
     bool IsContentLoading() const noexcept;
 
+    // 로드가 끝난 뒤 텍스처의 큰 mip을 기다릴 때 쓴다(Docs/Design/TextureStreaming 5.7.7절). 연결이
+    // 없으면 0과 참이다.
+    // - SettlingTextures: 새로 쓰기 시작한 뒤 아직 다 올라오지 않은 텍스처의 수다. 장면이 움직여도
+    //   0이 된다.
+    // - AreTexturesSettled: 지금 카메라에 필요한 mip이 모두 올라왔는가다. 어느 뷰포트든 움직이는
+    //   것이 있으면 끝내 참이 되지 않을 수 있으므로 상한을 둔다.
+    uint32 SettlingTextures() const noexcept;
+    bool AreTexturesSettled() const noexcept;
+
     // 셸 UI 렌더러다(재료가 쿠킹 텍스처와 머티리얼을 UI에 잇는다).
     ui::LaneUiRenderer& UiRenderer() const noexcept {
         return ui_;
@@ -299,7 +307,7 @@ public:
         return lane_;
     }
 
-    const graphics::Device& Device() const noexcept {
+    graphics::Device& Device() noexcept {
         return device_;
     }
 
@@ -311,6 +319,9 @@ private:
     // 거둔 통지를 캐시에 나누고 텍스처 캐시 → 장면 캐시 → 연결 순으로 올린다(연결이 없으면
     // 무동작).
     void UpdateConnection() noexcept;
+    // 방금 만든 packet에서 텍스처 기다림이 끝난 장면을 다시 그리게 한다. 미룬 첫 반사 캡처와 sky
+    // 캡처가 Realtime을 끈 viewport에도 나온다(Docs/Design/TextureStreaming 5.7.7절).
+    void RedrawAfterTextureWait() noexcept;
     // 이번 프레임에 연결 packet을 만들 일이 있는가다(World가 있거나 남은 제거·놓기가 있다 — 준비된
     // 연결만).
     bool HasConnectionWork() const noexcept;
@@ -351,7 +362,7 @@ private:
     static bool ContentLoading(void* user) noexcept;
 
     render::RenderLane& lane_;
-    const graphics::Device& device_;
+    graphics::Device& device_;
     render::LaneSceneRenderer scenes_;
     ui::LaneUiRenderer& ui_;
     RenderSceneConnection* connection_ = nullptr;

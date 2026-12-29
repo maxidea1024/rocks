@@ -22,6 +22,9 @@ internal static partial class MetaTests
 
         public string Shader(string name) => File.ReadAllText(Path.Combine(OutputRoot, "Shaders", name + ".rsh"));
 
+        // 참이면 명령줄 한도를 넘는 인자를 응답 파일로 넘긴다. MetaCompiler가 부르는 clang의 명령줄도 한도를 넘는다.
+        public bool OverTheLimit { get; init; }
+
         public async Task<int> RunAsync(string body, string? preamble = null, string? virtualModule = null)
         {
             temporary.Write("Probe.h", (preamble ?? ShaderParameterPreamble) + body + "}\n");
@@ -50,6 +53,19 @@ internal static partial class MetaTests
             foreach (string argument in options.ClangArguments)
             {
                 arguments.Add("--clang-arg=" + argument);
+            }
+
+            if (OverTheLimit)
+            {
+                foreach (int index in Enumerable.Range(0, 400))
+                {
+                    arguments.AddRange(["--include-dir", temporary.FilePath($"깊은 폴더/{index:D3}-" + new string('d', 100))]);
+                }
+
+                Verify.That(ResponseFile.ExceedsHostLimit(executable, arguments) || !OperatingSystem.IsWindows(), "the arguments must exceed the limit");
+                int command = arguments.IndexOf("shader-parameters");
+                temporary.Write("probe.rsp", string.Join('\n', arguments.Skip(command)) + "\n");
+                arguments = [.. arguments.Take(command), "@" + temporary.FilePath("probe.rsp")];
             }
 
             ProcessResult result = await ProcessRunner.RunAsync(new(executable, arguments, options.Root, environment, Timeout: ProbeTimeout));
@@ -108,6 +124,18 @@ internal static partial class MetaTests
             // 지운 구조체의 생성물은 다음 실행이 지운다.
             Verify.Equal(0, await probe.RunAsync("ROCKS_SHADER_PARAMETERS()\nstruct alignas(16) Only {\nShaderFloat4 value;\n};\n"), probe.LastStdErr);
             Verify.That(!File.Exists(Path.Combine(probe.OutputRoot, "Shaders", "PassParameters.rsh")), "stale generated shader source is removed");
+        });
+
+        // 명령줄 한도를 넘는 인자도 짧은 인자와 같은 것을 낸다.
+        suite.Add("Meta.ShaderParametersReadResponseFile", async () =>
+        {
+            const string Body = "ROCKS_SHADER_PARAMETERS()\nstruct alignas(16) Long {\nShaderFloat4 value;\nfloat scale;\n};\n";
+            using ShaderParameterProbe direct = new(options, actualEnvironment, generator, compiler);
+            using ShaderParameterProbe filed = new(options, actualEnvironment, generator, compiler) { OverTheLimit = true };
+            Verify.Equal(0, await direct.RunAsync(Body), direct.LastStdErr);
+            Verify.Equal(0, await filed.RunAsync(Body), filed.LastStdErr);
+            Verify.Equal(direct.Header, filed.Header, "the generated header must not depend on how the arguments arrive");
+            Verify.Equal(direct.Shader("Long"), filed.Shader("Long"), "the generated shader must not depend on how the arguments arrive");
         });
 
         // 금지 입력이다(7.3절 (f)를 생성 구조체로).
