@@ -522,6 +522,56 @@ TEST(WorldIntegration_RenderTargetDrawNeedsAllMips) {
     CHECK(!rig.Targets().Drawing().IsBusy());
 }
 
+// 기다리는 요청의 텍스처는 다음 packet에 실을 수 있는 만큼만 미리 올린다. 앞의 요청이 나가면 그
+// 뒤의 것도 올린다.
+TEST(WorldIntegration_RenderTargetDrawLimitsEarlyMips) {
+    constexpr uint32 Capacity = RenderTargetDrawQueue::PacketCapacity;
+    for (const uint32 between : {Capacity - 1, Capacity}) {
+        DrawRig rig;
+        REQUIRE(rig.Begin());
+        FakeResources& resources = rig.rig.resources;
+        const AssetId assets[] = {FlatAsset, FirstTexture};
+        const AssetId materials[] = {MaterialAsset, ParentAsset};
+        render::RenderTextureRef slots[2];
+        render::RenderMaterialDesc descs[2] = {resources.materialDesc, resources.materialDesc};
+        for (usize index = 0; index < 2; ++index) {
+            REQUIRE(resources.AcquireTexture(assets[index], TextureUserKind::Streamed));
+            FakeResources::Entry& texture = resources.Ensure(assets[index]);
+            texture.textureState = TextureRenderState::Ready;
+            texture.dimension = graphics::TextureDimension::Texture2D;
+            texture.textureTailOnly = true;
+            slots[index] = {resources.TextureSlot(assets[index])};
+            descs[index].textures = Span<const render::RenderTextureRef>(&slots[index], 1);
+            FakeResources::Entry& material = resources.Ensure(materials[index]);
+            material.desc = &descs[index];
+            material.textures = Span<const AssetId>(&assets[index], 1);
+        }
+
+        const auto lastFullUsers = [&resources]() noexcept {
+            const FakeResources::Entry& texture = resources.Ensure(FirstTexture);
+            return texture.users - texture.streamedUsers;
+        };
+        REQUIRE(rig.Draw(MaterialAsset) != 0);
+        for (uint32 index = 0; index < between; ++index) {
+            REQUIRE(rig.Targets().Clear(rig.target, LinearColor()));
+        }
+
+        REQUIRE(rig.Draw(ParentAsset) != 0);
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            CHECK(rig.Send() == 0);
+            CHECK(lastFullUsers() == (between < Capacity ? 1 : 0));
+        }
+
+        resources.Ensure(FlatAsset).textureTailOnly = false;
+        REQUIRE(rig.Send() == Capacity);
+        for (usize index = 0; index < Capacity; ++index) {
+            REQUIRE(rig.Answer(rig.sent[index].number));
+        }
+
+        CHECK(lastFullUsers() == 1);
+    }
+}
+
 // 머티리얼에 없는 값의 Warning은 그릴 때마다 되풀이하지 않는다.
 TEST(WorldIntegration_RenderTargetDrawReportsMissingValuesOnce) {
     LogErrorCapture logs("WorldIntegration.Materials");
