@@ -83,6 +83,7 @@ Sparks에서는 `var MaxHealth: int32`(편집·저장), 읽기 전용 속성 `Cu
 | 타입 | `base` | 아니오 | 기반 타입 이름. `object`·`asset`·`interface`·`struct`만 쓴다. `struct`의 기반은 `struct`이고 필드만 물려받는다(struct 사이 변환·대입은 없다 — EI1a, C++ 리플렉션 struct 상속 B9k) |
 | 타입 | `scriptExtensible` | 아니오 | bool(기본 false). Sparks class가 상속할 수 있는지. `object`·`asset`만 |
 | 타입 | `worldAccess` | 아니오 | bool(기본 false). 이 타입의 객체가 World 안에만 있는지. 이 타입과 파생에서 온 Sparks class는 문맥 이름 `World`·`Session`·`Time`을 쓴다(§3.9). `object`만 |
+| 타입 | `hiddenNames` | 아니오 | 이름 문자열 배열. Sparks에 보이지 않지만 이 타입을 상속한 class의 필드·이벤트가 쓸 수 없는 이름이다(대소문자 무시 — S0310, [SparksBinding](../SparksBinding.ko.md) 13절). `object`·`asset`만. ASCII 영문자로 시작하는 영문자·숫자이고 중복과 노출 필드·이벤트와의 겹침은 S1120이다. host 정의 schema에는 쓰지 않는다 |
 | 타입 | `constructible` | 아니오 | bool(기본 true). 이름 지정 인자로 생성할 수 있는지. `struct`만 |
 | 타입 | `fields` | 아니오 | 필드 객체 배열. `object`·`asset`·`struct`만 |
 | 타입 | `functions` | 아니오 | 함수 객체 배열. `enum` 밖 |

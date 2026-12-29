@@ -33,6 +33,9 @@ struct ShaderLibraryCombination {
     uint32 permutationId = 0;
     // 타입이나 퍼뮤테이션이 개발 전용이다.
     bool developmentOnly = false;
+    // 이 조합의 머티리얼 때문에 더 요구하는 기능이다(ShaderTypeDesc::materialFeatures가 정한 값).
+    // 요구 기능 전체는 ShaderLibraryCombinationFeatures다.
+    uint32 materialFeatures = 0;
 };
 
 // types(등록부 순서 — 이름 해시 순) 가운데 library 소속이고 형식 facts에서 컴파일되는 조합을 결정적
@@ -62,8 +65,9 @@ ROCKS_SHADERCORE_API Result<void> EnumerateShaderLibraryCombinations(
 //                                                     traitsBytes, MaterialShaderBundleId(setId),
 //                                                     false, plans);
 //
-// 실패: bundleId가 0이면 InvalidArgument, 퍼뮤테이션 도메인 위반은 그 오류, 할당 실패 OutOfMemory
-// (실패하면 out에 일부가 더해져 있을 수 있다).
+// 실패: bundleId가 0이거나 materialFeatures가 형식에 없는 기능을 돌려주면 InvalidArgument,
+// 퍼뮤테이션 도메인 위반은 그 오류, 할당 실패 OutOfMemory(실패하면 out에 일부가 더해져 있을 수
+// 있다).
 ROCKS_SHADERCORE_API Result<void> EnumerateMaterialShaderCombinations(
     Span<const ShaderTypeDesc* const> types, Span<const ShaderVertexInputType> inputs,
     const ShaderFormatFacts& facts, Span<const uint8> materialTraits, uint64 bundleId,
@@ -85,11 +89,13 @@ constexpr bool ShaderUsesDebugBuffer(const ShaderTypeDesc& type, bool developmen
            (type.flags & ShaderTypeWithoutDebugBuffer) == 0;
 }
 
-// 조합의 요구 기능이다(타입 요구 기능 + 개발 전용 PS의 진단 버퍼 — 16.1절 SSD34·SSD35).
+// 조합의 요구 기능이다(타입 요구 기능 + 머티리얼에 따른 기능(SSD105) + 개발 전용 PS의 진단 버퍼 —
+// 16.1절 SSD34·SSD35). 컴파일 job과 라이브러리 항목의 런타임 확인 기능이 모두 이 값에서 나온다.
 constexpr uint32
 ShaderLibraryCombinationFeatures(const ShaderLibraryCombination& combination) noexcept {
     const bool debugPixel = ShaderUsesDebugBuffer(*combination.type, combination.developmentOnly);
-    return combination.type->requiredFeatures | (debugPixel ? ShaderFeatureDebugPixelUav : 0u);
+    return combination.type->requiredFeatures | combination.materialFeatures |
+           (debugPixel ? ShaderFeatureDebugPixelUav : 0u);
 }
 
 // 조합의 라이브러리 키다(RenderBase SX5).

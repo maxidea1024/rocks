@@ -374,8 +374,12 @@ Result<void> VolumeLightmapGpu::RecordIndirection(RenderGraph& graph, PipelineCa
                                                   ShaderSet& shaderSet,
                                                   const VolumeLightmapShaders& shaders) noexcept {
     using namespace volume_lightmap_gpu_cpp;
-    auto cells = engine_compute::UploadRawBuffer(graph, engine_compute::BytesOf(plan_.indirection),
-                                                 "VolumeLightmapIndirectionCells");
+    const bool isWhole = !plan_.indirection.IsEmpty();
+    auto cells =
+        engine_compute::UploadRawBuffer(graph,
+                                        isWhole ? engine_compute::BytesOf(plan_.indirection)
+                                                : engine_compute::BytesOf(plan_.cellEdits),
+                                        "VolumeLightmapIndirectionCells");
     if (!cells) {
         return Result<void>::Failure(cells.Error());
     }
@@ -395,10 +399,12 @@ Result<void> VolumeLightmapGpu::RecordIndirection(RenderGraph& graph, PipelineCa
     parameters->volumeLightmapIndirectionCells.view = cells.Value();
     parameters->volumeLightmapStackTarget.view = stack.Value();
     const IntVec3 size = plan_.layout.StackSize();
-    const uint32 count = static_cast<uint32>(plan_.indirection.Size());
+    const uint32 count =
+        static_cast<uint32>(isWhole ? plan_.indirection.Size() : plan_.cellEdits.Size());
     VolumeLightmapIndirectionConstants constants{};
     constants.indirectionRegion = {count, static_cast<uint32>(size.x), static_cast<uint32>(size.y),
                                    plan_.layout.IndirectionFirstZ()};
+    constants.indirectionInput = {isWhole ? 0u : 1u, 0u, 0u, 0u};
     return AddComputeParametersPass(
         graph, cache, shaderSet, shaders.indirection.entry, *shaders.indirection.map,
         IndirectionNames(), parameters, &constants,
@@ -421,7 +427,7 @@ Result<void> VolumeLightmapGpu::Record(RenderGraph& graph, PipelineCache& cache,
     }
 
     const bool isGrown = resident_.IsNull() || resident_.layout != plan_.layout;
-    const bool isWritten = isGrown || !plan_.uploads.IsEmpty() || !plan_.indirection.IsEmpty();
+    const bool isWritten = isGrown || !plan_.uploads.IsEmpty() || plan_.WritesIndirection();
     if (isWritten && !shaders.IsOpen(ambientFormat_)) {
         Log::Error(LogRenderer, "The engine shader set has no volume lightmap shaders");
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -458,7 +464,7 @@ Result<void> VolumeLightmapGpu::Record(RenderGraph& graph, PipelineCache& cache,
         }
     }
 
-    if (!plan_.indirection.IsEmpty()) {
+    if (plan_.WritesIndirection()) {
         if (auto written = RecordIndirection(graph, cache, shaderSet, shaders); !written) {
             return written;
         }
@@ -517,6 +523,8 @@ VolumeLightmapGpu::Stats(const RenderVolumeLightmapTable& table) const noexcept 
     VolumeLightmapStats stats;
     stats.bricks = table.UsedSlotCount();
     stats.pendingBricks = table.PendingBrickCount();
+    stats.usedParts = table.UsedPartCount();
+    stats.usedCellParts = table.UsedCellPartCount();
     if (!table.Layout().IsEmpty()) {
         stats.freeSlots = table.Layout().Capacity() - stats.bricks;
     }

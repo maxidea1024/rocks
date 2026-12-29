@@ -137,21 +137,19 @@ Result<void> CookRecodedPlacements(Allocator& allocator, ObjectRegistry& registr
 // carried에 둔다(LevelRecodeNodeCheck). componentData를 주면 Strip 전에 componentData->locate를,
 // 인코딩·nodeCheck 뒤에 componentData->cook을 부른다(LevelRecodeComponentData — 나누었으면 모든
 // 본문의 노드로 한 번). cells를 주면 본문을 나누고 out에는 남은 주 본문을 둔다(LevelRecodeCells).
-// hook은 null이면 하지 않는다.
-// 소유 스레드(registry 소유) 전용이다.
+// hook은 null이면 하지 않는다. profileId(쿠킹 — 대상 프로파일 id)를 주면 모든 본문의 플랫폼별 값을
+// 그 프로파일의 값으로 쓴다(EncodeLevelBody). Tryout은 비운다. 소유 스레드(registry 소유) 전용이다.
 //
 // 오류: 본문 해석·검증 오류(report.code에 진단 — CorruptPackage 등, 모르는 타입 NotFound),
 // 쿠킹 검증 위반 InvalidArgument(위반마다 Error 로그, report.violations), Strip·인코딩 오류,
 // 배치 기록 꺼내기·고치기(cook)·Soft 값·Entity 값 모으기 오류(Error 로그), nodeCheck 노드가 본문에
 // 없음 InvalidArgument(Error 로그), componentData->locate·cook의 오류, 임시 Registry 닫기 오류,
 // 할당 실패.
-Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
-                                   Span<const uint8> editorBytes, const WorldBodyTables& tables,
-                                   ContextId context, StringView use, LevelBodyEncodeResult& out,
-                                   LevelRecodeReport& report,
-                                   const LevelRecodePlacements* placements,
-                                   const LevelRecodeNodeCheck* nodeCheck,
-                                   const LevelRecodeComponentData* componentData,
-                                   const LevelRecodeCells* cells) noexcept;
+Result<void> RecodeLevelBodyCooked(
+    Allocator& allocator, ObjectRegistry& registry, AssetId asset, Span<const uint8> editorBytes,
+    const WorldBodyTables& tables, ContextId context, StringView use, LevelBodyEncodeResult& out,
+    LevelRecodeReport& report, const LevelRecodePlacements* placements,
+    const LevelRecodeNodeCheck* nodeCheck, const LevelRecodeComponentData* componentData,
+    const LevelRecodeCells* cells, StringView profileId = {}) noexcept;
 
 } // namespace rocks::level_detail

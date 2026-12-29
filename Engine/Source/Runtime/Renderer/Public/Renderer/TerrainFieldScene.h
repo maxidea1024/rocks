@@ -38,6 +38,7 @@ struct ROCKS_RENDERER_API TerrainFieldEntry {
     // 구멍의 weightmap이다(null이면 구멍이 없고 아래 값은 0이다).
     RenderTextureRef holes;
     uint32 holeChannel = 0;
+    uint32 holeRevision = 0;
     Vec4 holeScaleBias;
     Vec2 holeOffset;
 

@@ -28,6 +28,10 @@ constexpr StringView PlacementVisualEffectTypes[] = {
     "LocalFogVolume",    "SphereReflectionCapture", "BoxReflectionCapture", "PlanarReflection",
     "DecalActor"};
 
+// `Volume`의 파생이 아니지만 Volumes에 보이는 타입이다(UE는 자기 모듈이 OnPlacementModeRefresh에서
+// 더한다).
+constexpr StringView PlacementOtherVolumeTypes[] = {"VirtualTextureVolume"};
+
 // 기본 도형을 놓는 타입이다(36.3절 24 STD230 — 도형 표는 EditorFramework BasicShapes).
 constexpr StringView PlacementShapeActorType = "StaticMeshActor";
 
@@ -119,6 +123,13 @@ Result<void> PlacementCatalog::Collect(PlacementCategory category, Span<const St
 
         return Result<void>::Success();
     case PlacementCategory::Volumes:
+        for (const StringView name : PlacementOtherVolumeTypes) {
+            if (auto added = AppendNamed(name, out); !added) {
+                return added;
+            }
+        }
+
+        // 위의 항목까지 함께 줄 세운다.
         return AppendDerived(ObjectTypeIdOf<Volume>(), out);
     case PlacementCategory::All:
         return AppendDerived(ObjectTypeIdOf<Actor>(), out);

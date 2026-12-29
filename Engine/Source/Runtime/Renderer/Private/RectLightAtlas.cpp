@@ -99,6 +99,8 @@ Result<uint32> AddRectLightAtlasSource(Array<RectLightAtlasSource>& sources,
                                        const RectLightAtlasSource& source) noexcept {
     for (usize index = 0; index < sources.Size(); ++index) {
         if (SameSource(sources[index], source)) {
+            sources[index].contentRevision =
+                math::Max(sources[index].contentRevision, source.contentRevision);
             return Result<uint32>::Success(static_cast<uint32>(index));
         }
     }
@@ -198,6 +200,7 @@ bool SameRectLightAtlasLayout(const RectLightAtlasLayout& a,
         const RectLightAtlasSlot& left = a.slots[index];
         const RectLightAtlasSlot& right = b.slots[index];
         if (!SameSource(left.source, right.source) || left.source.mips != right.source.mips ||
+            left.source.contentRevision != right.source.contentRevision ||
             !(left.source.swizzle == right.source.swizzle) || !(left.origin == right.origin) ||
             !(left.size == right.size)) {
             return false;

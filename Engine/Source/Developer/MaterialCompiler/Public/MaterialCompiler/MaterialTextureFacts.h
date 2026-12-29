@@ -28,6 +28,8 @@ struct MaterialTextureFacts {
     TextureGroup lodGroup = TextureGroup::World;
     bool srgb = true;
     bool virtualTexture = false;
+    // 정수 형식의 render target이다. 머티리얼은 float으로 읽으므로 쓰면 번역 오류다.
+    bool integerFormat = false;
     // X·Y·Z 주소 모드다(2D는 Z를 쓰지 않는다).
     TextureAddress address[MaterialTextureAddressAxes] = {
         TextureAddress::Wrap, TextureAddress::Wrap, TextureAddress::Wrap};

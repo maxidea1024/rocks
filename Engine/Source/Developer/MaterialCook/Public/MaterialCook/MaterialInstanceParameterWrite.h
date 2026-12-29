@@ -23,8 +23,8 @@ MaterialParameterOverrideField(material::MaterialParameterType type) noexcept;
 // 같은 파라미터를 가리키는 나머지 override는 지운다. 바뀐 것이 있으면 참이다. 기록·통지는 하지
 // 않으므로 편집 명령 안에서 부른다.
 //
-// asset은 value.asset을 연 에셋 객체다. Texture·SparseVolumeTexture만 쓰고(둘은 Hard 참조다),
-// 나머지 종류는 id만 저장한다.
+// asset은 value.asset을 연 에셋 객체다. Hard 참조인 Texture·SparseVolumeTexture·
+// RuntimeVirtualTexture만 쓰고, 나머지 종류는 id만 저장한다.
 //
 // 사용 예:
 //   MaterialParameterValue value;

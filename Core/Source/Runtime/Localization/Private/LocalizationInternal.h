@@ -251,11 +251,18 @@ void ReleaseText(TextNode*) noexcept;
 Result<void> RetainCatalog(CatalogData*) noexcept;
 void ReleaseCatalog(CatalogData*) noexcept;
 // Format의 pattern과 인자를 대조한다(Docs/Design/Localization 4.6절). provided는 인자마다 넘긴 값의
-// 종류(Text·Number·DateTime·Duration·Currency)다. pattern이 원문 Text가 아니면 Fatal이다. 문법
-// 오류·인자 불일치는 pattern이 코드 문구(intern 노드·Invariant·FromValue)면 Error 로그 뒤 Fatal,
-// 데이터(에셋 Localized)면 Error 로그와 false(호출자가 pattern 그대로를 돌려준다)다.
+// 종류(Text·Number·DateTime·Duration·Currency)다. dropped는 인자마다 거짓으로 채워 넘긴다. 참이면
+// dropped가 참인 인자를 뺀 나머지로 문구를 만들고, 거짓이면 호출자가 pattern 그대로를 돌려준다.
+// 원문 Text가 아닌 pattern과, pattern이 코드 문구(intern 노드·Invariant·FromValue)일 때의 문법
+// 오류·인자 불일치는 계약 위반이다: Stop이면 Fatal, Report면 Error 로그 뒤 남는 인자는 dropped,
+// 그 밖은 거짓이다(4.6절 "LZ21b 구현 규칙"). 데이터(에셋 Localized)의 불일치는 늘 Error 로그와
+// 거짓이다.
 bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgument> arguments,
-                                 Span<const TextArgumentUse> provided) noexcept;
+                                 Span<const TextArgumentUse> provided, Span<bool> dropped) noexcept;
+
+// Text::Format의 계약 위반을 처리한다: Stop이면 Fatal(돌아오지 않는다), Report면 Error 로그를
+// 남기고 돌아온다(TextContractOverride.h).
+void ReportTextContract(const char* message) noexcept;
 
 // 인자 이름 규칙(PascalCase [A-Z][A-Za-z0-9]*, MaxTextArgumentNameBytes 이하)이다.
 bool IsArgumentName(StringView) noexcept;

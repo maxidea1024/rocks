@@ -10,6 +10,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/RuntimeVirtualTextureUnsettledViews.h>
 
 namespace rocks::render {
 
@@ -90,6 +91,12 @@ public:
     void FinishFrame(RenderLane& lane, bool executed, Span<const RendererFramePacket> packets,
                      Array<RenderHandle>& retired) noexcept;
 
+    // 마지막으로 닫은 프레임에 그린 view 가운데 다음 프레임에 다시 그려야 하는 것이다. 바뀔 때만
+    // 그리는 view만 든다(RuntimeVirtualTextureUnsettledViews). 다음 FinishFrame까지 유효하다.
+    Span<const ViewId> ViewsToRedraw() const noexcept {
+        return viewsToRedraw_.View();
+    }
+
     // 모든 장면 GPU 자원을 놓는다(handle은 retired). 그 뒤 Open 전 상태다.
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
 
@@ -156,6 +163,12 @@ public:
         return renderer_;
     }
 
+    // scene의 볼륨 라이트맵이 지금 쓰는 벽돌과 조각의 수다(진단 —
+    // RendererGpu::VolumeLightmapStatsOf). 없는 장면이면 모두 0이다.
+    VolumeLightmapStats VolumeLightmapStatsOf(RenderSceneId scene) const noexcept {
+        return gpu_.VolumeLightmapStatsOf(scene);
+    }
+
     // 외부 업스케일러마다 이 장치에서 쓸 수 있는가다(Renderer 50.5절). Open이 채운다. 렌더 lane
     // 전용이다: 게임 lane에 보일 호스트는 Open 뒤에 값을 옮겨 둔다.
     //
@@ -182,6 +195,7 @@ public:
     }
 
 private:
+    void CollectViewsToRedraw(Span<const RendererFramePacket> packets) noexcept;
     // 플러그인 업스케일러 공장을 칸마다 불러 등록한다(Open — 실패는 로그만).
     void RegisterPluginUpscalers(graphics::Device& device) noexcept;
     // 플러그인의 잡음 제거기를 만들어 넣는다. 경로를 추적하지 못하는 장치면 만들지 않는다(Open —
@@ -199,6 +213,10 @@ private:
     bool open_ = false;
     // 이번 프레임 Record가 packet마다 ApplyFrame을 불렀다(FinishFrame이 지운다).
     bool packetsApplied_ = false;
+    // 마지막 Record의 프레임이다.
+    uint64 frameNumber_ = 0;
+    RuntimeVirtualTextureUnsettledViews unsettledViews_;
+    Array<ViewId> viewsToRedraw_;
 };
 
 } // namespace rocks::render

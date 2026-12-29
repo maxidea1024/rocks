@@ -26,6 +26,7 @@ internal static partial class MetaTests
             await probe.GenerateAsync(SparksFunctionThing(
                 LevelGetter +
                 "ROCKS_PROPERTY(ScriptReadOnly) rocks::int32 score = 0;\n" +
+                "ROCKS_PROPERTY() rocks::int32 level = 0;\nROCKS_PROPERTY() rocks::int32 secret = 0;\n" +
                 "ROCKS_FUNCTION(Pure, Notify, ScriptGetter = \"Title\") rocks::String GetTitle() const noexcept;\n" +
                 "ROCKS_FUNCTION(ScriptSetter = \"Title\") void SetTitle(const rocks::String& value) noexcept;\n" +
                 LevelSetter +
@@ -52,6 +53,8 @@ internal static partial class MetaTests
                 ];
                 Verify.That(shapes.SequenceEqual(expected.Select(Compact)), "fields:\n" + string.Join("\n", shapes));
                 string[] exposed = [.. thing.GetProperty("functions").EnumerateArray().Select(function => function.GetProperty("name").GetString() ?? "")];
+                // 계산 속성 Level의 뒤에 있는 필드 level은 보이는 이름과 겹치므로 숨은 이름이 아니다(13절 B40).
+                Verify.That(BindingHiddenNames(thing).SequenceEqual(["secret"]), "hidden names: " + string.Join(",", BindingHiddenNames(thing)));
                 Verify.That(exposed.SequenceEqual(["Jump"]), "accessors are not functions: " + string.Join(",", exposed));
 
                 JsonElement Function(string name) => functions.Single(function => function.GetProperty("name").GetString() == name);

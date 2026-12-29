@@ -36,11 +36,14 @@ enum class MaterialAssetReferenceRole : uint8 {
     // 이 테이블이 클래스를 모르는 에셋(확장 모듈의 노드 — 지형 TerrainGrassType). 참조 선언이
     // 클래스를 준다(MaterialAssetReferenceField::assetType). Build 의존이고 번역은 내용을 읽지
     // 않는다. 클래스는 그 참조를 읽는 쪽이 확인한다(Docs/Design/Terrain 6.8.1절).
-    Opaque = 12
+    Opaque = 12,
+    // 런타임 가상 텍스처(RuntimeVirtualTexture — Hard, referencedVirtualTextures,
+    // Docs/Design/VirtualTexture 7.5절).
+    VirtualTexture = 13
 };
 
 // 마지막 역할이다(등록 검사의 범위).
 inline constexpr MaterialAssetReferenceRole LastMaterialAssetReferenceRole =
-    MaterialAssetReferenceRole::Opaque;
+    MaterialAssetReferenceRole::VirtualTexture;
 
 } // namespace rocks::material

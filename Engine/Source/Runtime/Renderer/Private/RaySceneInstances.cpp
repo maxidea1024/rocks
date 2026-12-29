@@ -167,9 +167,17 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
     }
 
     terrain_.BeginUpdate(scene.Terrains(), views, records_);
-    const RaySceneTerrain::Input terrain{
-        scene.Id(), scene.Terrains(), materials, geometries, opacity,
-        records_,   maskedRecords_,   settings,  hitBins,    frame};
+    const RaySceneTerrain::Input terrain{scene.Id(),
+                                         scene.Terrains(),
+                                         scene.TerrainVirtualTextures().Rows(),
+                                         materials,
+                                         geometries,
+                                         opacity,
+                                         records_,
+                                         maskedRecords_,
+                                         settings,
+                                         hitBins,
+                                         frame};
     for (const RaySceneViewDesc& view : views) {
         RaySceneViewInstances out;
         out.view = view.view;
@@ -252,9 +260,18 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 }
             }
 
+            // 다른 view가 보이라고 해서 장면에 남은 물체는 화면에서 나간 광선에만 보이지 않는다.
+            // 그림자와 간접 조명은 view마다 나누지 않는다(Docs/Design/VirtualTexture 8.2절 6).
+            const bool offScreen =
+                !view.showVirtualTexturePrimitives && scene.VirtualTextureRows().HidesPerView(row);
+            const uint32 mask = entry.traits.mask & ~(offScreen ? uint32{RayMaskCamera} : 0u);
+            if (mask == 0) {
+                continue;
+            }
+
             for (const uint32 instanceRow : pickedRows_) {
                 graphics::RayInstance instance;
-                instance.SetId(instanceRow, static_cast<uint8>(entry.traits.mask));
+                instance.SetId(instanceRow, static_cast<uint8>(mask));
                 instance.SetHitGroup(entry.records.first, RayInstanceFlagsOf(entry.traits));
                 const RayInstanceCandidate candidate{slot.Value(), instance.idAndMask,
                                                      instance.hitGroupOffsetAndFlags};

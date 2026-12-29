@@ -31,10 +31,11 @@ namespace {
 constexpr StringView TextCheckName = "text-check";
 constexpr StringView TextCheckUsageText =
     "usage: text-check [--root=<repository folder>] [--project=<project folder>] "
-    "[--cultures=<tag>,<tag>...] [--strict] [--invariants] [--assets]\n";
+    "[--cultures=<tag>,<tag>...] [--strict] [--invariants] [--formats] [--assets]\n";
 constexpr StringView TextCheckCulturesOption = "--cultures=";
 constexpr StringView TextCheckAssetsOption = "--assets";
 constexpr StringView TextCheckInvariantsOption = "--invariants";
+constexpr StringView TextCheckFormatsOption = "--formats";
 constexpr StringView TextCheckStrictOption = "--strict";
 constexpr char TextCheckCultureSeparator = ',';
 
@@ -171,6 +172,7 @@ public:
             return parsed;
         }
 
+        tool_.IncludeFormats();
         if (auto collected = tool_.Collect(invariants_); !collected) {
             return tool_.Failed(collected.Error());
         }
@@ -203,6 +205,10 @@ public:
         }
 
         if (auto checked = CheckCodeTexts(); !checked) {
+            return tool_.Failed(checked.Error());
+        }
+
+        if (auto checked = CheckFormats(); !checked) {
             return tool_.Failed(checked.Error());
         }
 
@@ -371,6 +377,15 @@ private:
                 }
 
                 invariants_ = true;
+                continue;
+            }
+
+            if (arg == TextCheckFormatsOption) {
+                if (formats_) {
+                    return tool_.Usage("--formats is given twice");
+                }
+
+                formats_ = true;
                 continue;
             }
 
@@ -850,6 +865,99 @@ private:
                       "text '{}' looks like a sentence fragment: the source has no letters or "
                       "digits; write whole sentences and put values in arguments",
                       text.key.View());
+    }
+
+    // `Format` 호출마다 넘긴 인자 이름을 패턴의 인자 이름과 견준다(7.7절 text-check (3a)). 틀린
+    // 후보마다 오류를 내고, 끝에 호출 수와 다 대조하지 못한 수를 표준 출력에 낸다.
+    Result<void> CheckFormats() noexcept {
+        const Span<const CodeFormatFile> files = tool_.Formats();
+        const CodeFormatMatcher matcher(files);
+        ResolvedFormatCall resolved;
+        usize calls = 0;
+        usize gaps = 0;
+        for (const CodeFormatFile& file : files) {
+            for (const CodeFormatCall& call : file.scan.calls) {
+                if (auto done = matcher.Resolve(file, call, resolved); !done) {
+                    return done;
+                }
+
+                if (!resolved.isTextCall) {
+                    continue;
+                }
+
+                ++calls;
+
+                for (const CodeFormatPattern* pattern : resolved.patterns) {
+                    if (auto checked = CheckFormat(file, call, *pattern, resolved.arguments.View());
+                        !checked) {
+                        return checked;
+                    }
+                }
+
+                if (resolved.gap == CodeFormatGap::None) {
+                    continue;
+                }
+
+                ++gaps;
+                if (!formats_) {
+                    continue;
+                }
+
+                if (auto printed = tool_.Print(
+                        CommandletStream::Output, "{}:{}:{}: format call not compared: {}\n",
+                        file.path.View(), call.line, call.column, CodeFormatGapText(resolved.gap));
+                    !printed) {
+                    return printed;
+                }
+            }
+        }
+
+        if (calls == 0) {
+            return Result<void>::Success();
+        }
+
+        return tool_.Print(CommandletStream::Output,
+                           "text-check: {} format calls, {} not compared\n", calls, gaps);
+    }
+
+    // 후보 하나를 견준다.
+    Result<void> CheckFormat(const CodeFormatFile& file, const CodeFormatCall& call,
+                             const CodeFormatPattern& pattern,
+                             Span<const StringView> arguments) noexcept {
+        StringBuilder<TextCheckMessageBytes> problem(tool_.TextMemory());
+        auto compared = CompareFormatArguments(pattern.source.View(), arguments, problem);
+        if (!compared) {
+            return Result<void>::Failure(compared.Error());
+        }
+
+        const bool isValid = compared.Value();
+        if (isValid && problem.View().IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        if (!pattern.key.IsEmpty()) {
+            // Loc의 문법은 lexer가 이미 보았다.
+            return isValid ? Report(true, file.path.View(), call.line, call.column,
+                                    "the format arguments do not match text '{}': {}",
+                                    pattern.key.View(), problem.View())
+                           : Result<void>::Success();
+        }
+
+        // 원문은 --invariants처럼 한 줄로 적는다.
+        StringBuilder<TextCheckMessageBytes> source(tool_.TextMemory());
+        AppendEscaped(source, pattern.source.View());
+        if (auto built = source.Status(); !built) {
+            return built;
+        }
+
+        if (!isValid) {
+            return Report(true, file.path.View(), call.line, call.column,
+                          "the Invariant text \"{}\" is not a valid format pattern", source.View());
+        }
+
+        return Report(true, file.path.View(), call.line, call.column,
+                      "the format arguments do not match the Invariant text \"{}\": {}",
+                      source.View(), problem.View());
     }
 
     // 언어 하나를 검사한다(7.7절 text-check (4)). 원문 파일을 합칠 수 없으면 거짓(나머지 언어도
@@ -1397,6 +1505,8 @@ private:
     Array<TextAssetCodeUse> codeUses_;
     bool culturesGiven_ = false;
     bool invariants_ = false;
+    // 대조하지 못한 `Format` 호출을 적는지다(--formats).
+    bool formats_ = false;
     bool strict_ = false;
     // 언어별 에셋 판을 보는지다(--assets — 6.5절 "LZ5d1 구현 규칙").
     bool localizedAssets_ = false;

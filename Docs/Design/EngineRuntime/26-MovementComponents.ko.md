@@ -31,6 +31,7 @@ UE 이벤트 delegate는 protected virtual hook(파생이 재정의)과 그 바�
 
 **SceneComponent.**
 - `SetWorldLocationAndRotation(location, rotation)`(UE `InternalSetWorldLocationAndRotation` — `SceneComponent.cpp:3265`): 월드 값을 부모 frame(부모 월드 × 부착 socket) 기준 상대 값으로 바꿔 `SetRelativeTransform`으로 쓴다. 알려진 차이: UE는 상대·부모 scale에 음수가 있으면 `FTransform::GetRelativeTransform`(반사로 회전을 뒤집는 행렬 경로 — `:3283`)을 쓴다. Rocks는 회전을 TRS 사슬(`WorldQuaternion`)로만 풀어 반사 부모 아래 상대 회전이 UE와 다를 수 있다(반사 부모를 쓰는 콘텐츠가 생기면 그 경로를 더한다). 위치는 부모 frame 행렬의 역(Rocks 월드 행렬과 짝), 회전은 (부모 `WorldQuaternion` × socket 회전)⁻¹ × 회전이다. 절대 위치·회전 성분은 월드 값을 그대로 둔다. Mobility 검사(23.3절)를 거친다. 부모 frame을 역변환할 수 없으면 `InvalidArgument`다.
+- `TryRelativeTransformForWorld(Transform)`: 월드 변환이 크기까지 같아지는 상대 변환을 구한다. 부모 때문에 기울어지는 자리면 Unsupported다. `BoundsUnder(world, source)`: 월드 행렬이 `world`일 때의 경계다. 둘 다 편집기가 볼륨을 범위에 맞출 때 쓴다([VirtualTexture](../VirtualTexture/09-EditorAdaptiveStreaming.ko.md) 9.1.1절).
 - **부착 socket 규칙 변경:** UE는 socket 이름이 비어도 부모의 `GetSocketTransform(빈 이름)`을 쓴다(`SceneComponent.cpp:727–754`). 그래서 SpringArm의 이름 없는 자식이 팔 끝에 붙는다. Rocks도 `WorldMatrix`·`WorldScale3D`·`WorldQuaternion`에서 이름과 무관하게 부모의 `GetSocketTransform`을 쓴다(기본 구현은 빈 이름에 단위를 준다 — 다른 동작은 같다). 23.3절의 "부착 socket이 있으면"을 고친다.
 - `NotifyChildSocketsChanged()`(protected, UE `UpdateChildTransforms`): socket Transform이 바뀐 컴포넌트가 자식들의 월드 행렬을 무효로 하고 Transform 통지를 보낸다.
 

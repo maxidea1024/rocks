@@ -9,6 +9,7 @@
 #include <ScriptAudio/ScriptAudioBridge.h>
 #include <ScriptInput/ScriptInputBridge.h>
 #include <ScriptPrefab/ScriptPrefabBridge.h>
+#include <ScriptRendering/ScriptRenderingBridge.h>
 #include <ScriptSave/ScriptSaveBridge.h>
 #include <ScriptStreaming/ScriptStreamingBridge.h>
 #include "ScriptGameLog.h"
@@ -66,22 +67,24 @@ Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridg
                                                     assets_.Get())
             : UniquePtr<ScriptInputBridge>::TryMake(allocator_, bridges.actions, assets_.Get());
     auto audio = UniquePtr<ScriptAudioBridge>::TryMake(allocator_, *assets_);
+    auto rendering = UniquePtr<ScriptRenderingBridge>::TryMake(allocator_, *assets_);
     auto prefab = UniquePtr<ScriptPrefabBridge>::TryMake(allocator_, *assets_);
     auto saves =
         UniquePtr<ScriptSaveBridge>::TryMake(allocator_, bridges.saves, bridges.worldSaves);
     auto streaming = UniquePtr<ScriptStreamingBridge>::TryMake(allocator_, *assets_);
-    if (!input || !audio || !prefab || !saves || !streaming) {
+    if (!input || !audio || !rendering || !prefab || !saves || !streaming) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     input_ = Move(input.Value());
     audio_ = Move(audio.Value());
+    rendering_ = Move(rendering.Value());
     prefab_ = Move(prefab.Value());
     saves_ = Move(saves.Value());
     streaming_ = Move(streaming.Value());
-    const ScriptSessionExtension extensions[] = {assets_->Extension(), input_->Extension(),
-                                                 audio_->Extension(),  prefab_->Extension(),
-                                                 saves_->Extension(),  streaming_->Extension()};
+    const ScriptSessionExtension extensions[] = {
+        assets_->Extension(), input_->Extension(), audio_->Extension(),    rendering_->Extension(),
+        prefab_->Extension(), saves_->Extension(), streaming_->Extension()};
     for (const ScriptSessionExtension& extension : extensions) {
         if (auto added = session_.AddExtension(extension); !added) {
             return added;

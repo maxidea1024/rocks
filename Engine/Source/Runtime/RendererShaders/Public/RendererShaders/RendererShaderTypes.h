@@ -54,6 +54,26 @@ enum class StaticLightingPolicy : uint8 {
 };
 
 inline constexpr uint32 StaticLightingPolicyCount = 3;
+
+// 가상 텍스처의 피드백을 적을 수 있는 픽셀 셰이더의
+// 퍼뮤테이션이다(Docs/Design/VirtualTexture 7.8절, 차원 VIRTUAL_TEXTURE_FEEDBACK). 적는 쪽은
+// VirtualTextureFeedbackPassNeeded인 머티리얼에만 있다. 정적 조명 정책(StaticLightingPolicy)이 있는
+// 타입은 정책이 앞 차원이고 StaticLightingFeedbackPermutation을 쓴다.
+//
+// 사용 예:
+//   const bool writes = VirtualTextureFeedbackPassNeeded(traits, facts) && device pixelStores;
+//   set.FindMaterialEntry(bundleId, ForwardOpaquePixelType.hash, vertexInput,
+//                         StaticLightingFeedbackPermutation(StaticLightingPolicy::None, writes));
+constexpr uint32 VirtualTextureFeedbackPermutation(bool writesFeedback) noexcept {
+    return writesFeedback ? 1u : 0u;
+}
+
+constexpr uint32 StaticLightingFeedbackPermutation(StaticLightingPolicy policy,
+                                                   bool writesFeedback) noexcept {
+    return static_cast<uint32>(policy) +
+           StaticLightingPolicyCount * VirtualTextureFeedbackPermutation(writesFeedback);
+}
+
 // Deferred 조명 pass PS다(25.4절 RS2b, 원문 /Engine/Private/Deferred/DeferredLighting.rsf — 엔진
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
@@ -689,6 +709,12 @@ ROCKS_SHADER_TYPE_NAME(LayeredVisualizePixelType, "LayeredVisualizePixel");
 // LayeredGBufferPixel의 저장 이미지 이름이다(LayeredSurface 8.6절 — 쓰기 텍스처 slot 0, R32Uint
 // 배열).
 inline constexpr char LayeredStorageName[] = "LayeredStorage";
+// 그 셰이더가 피드백 판 말고 쓰는 저장 이미지의 수다.
+inline constexpr uint32 LayeredStorageImages = 1;
+// 피드백을 적는 픽셀 셰이더의 저장 이미지 이름이다(VirtualTextureFeedbackPass.rsh — R32Uint).
+inline constexpr char VirtualTextureFeedbackBoardName[] = "VirtualTextureFeedbackBoard";
+// 그 셰이더의 상수 블록 이름이다(VirtualTextureFeedbackConstants). 그리기마다 판과 함께 묶는다.
+inline constexpr char VirtualTextureFeedbackConstantsName[] = "VirtualTextureFeedback";
 inline constexpr char TranslucencyVolumeMarkInnerName[] = "TranslucencyVolumeMarkInner";
 inline constexpr char TranslucencyVolumeMarkOuterName[] = "TranslucencyVolumeMarkOuter";
 inline constexpr char SparseVolumeUploadDstCoordsName[] = "sparseVolumeUploadDstCoords";
@@ -1104,6 +1130,11 @@ ROCKS_SHADER_TYPE_NAME(EditorSelectionMaterialPixelType, "EditorSelectionMateria
 // 머티리얼 타입, Terrain 정점 입력만, TerrainGrassMaterialNeeded일 때만).
 ROCKS_SHADER_TYPE_NAME(TerrainGrassVertexType, "TerrainGrassVertex");
 ROCKS_SHADER_TYPE_NAME(TerrainGrassPixelType, "TerrainGrassPixel");
+// 머티리얼을 render target에 그린다(Docs/Design/RenderTargetTexture 7장, 원문
+// /Engine/Private/BasePass/RenderTargetQuadPass.rsf — 머티리얼 타입, RenderTargetQuad 정점 입력만,
+// Surface 영역만).
+ROCKS_SHADER_TYPE_NAME(RenderTargetQuadVertexType, "RenderTargetQuadVertex");
+ROCKS_SHADER_TYPE_NAME(RenderTargetQuadPixelType, "RenderTargetQuadPixel");
 // 편집 picking 모음 CS(49.4절, 원문 /Engine/Private/Editor/EditorPick.rsf — 엔진 타입)다.
 // 퍼뮤테이션 EDITOR_PICK_STEP(EditorPickStep 값 — 0 점, 1–5 사각형 지우기·표시·세기·scan·쓰기, 6
 // 거부), 파라미터 EditorPickConstants(루트 상수)·EditorPickParameters, 1차원 64 스레드(감싼
@@ -1343,6 +1374,9 @@ ROCKS_SHADER_TYPE_NAME(PolyteVertexInputName, "Polyte");
 // 스플라인 메시 정점 입력 타입이다(56.5절 — 사용 대상 "SplineMesh", UE FSplineMeshVertexFactory).
 // 재질 voxel화와 Radia 카드 캡처가 없다.
 ROCKS_SHADER_TYPE_NAME(SplineMeshVertexInputName, "SplineMesh");
+// render target을 덮는 사각형의 정점 입력 타입이다(Docs/Design/RenderTargetTexture 7.3절 — 사용
+// 대상 "RenderTargetQuad"). RenderTargetQuad pass만 있다.
+ROCKS_SHADER_TYPE_NAME(RenderTargetQuadVertexInputName, "RenderTargetQuad");
 
 // shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
 // 배치)다.
@@ -1517,6 +1551,23 @@ HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexce
 // TerrainGrass*: Surface 영역이고 GrassWeight 출력이 있다(Renderer 55.7절).
 ROCKS_RENDERERSHADERS_API bool
 TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// RuntimeVirtualTexture*: Surface 영역이고 RuntimeVirtualTextureOutput 노드에 연결한 출력이 있거나
+// 엔진 기본 머티리얼이다(Docs/Design/VirtualTexture 6.3절). PS는 출력마다 더 거른다
+// (RendererShaders/VirtualTextureShaderTypes.h RuntimeVirtualTexturePassOutputs).
+ROCKS_RENDERERSHADERS_API bool
+RuntimeVirtualTexturePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// RuntimeVirtualTexturePixel의 퍼뮤테이션(RuntimeVirtualTexturePassOutput)마다다: 머티리얼이 그
+// 출력을 하나라도 낸다. 엔진 기본 머티리얼은 표면의 값으로 모두 낸다.
+ROCKS_RENDERERSHADERS_API bool
+RuntimeVirtualTexturePixelNeeded(const material::MaterialShaderTraitsFixed& traits,
+                                 uint32 permutationId) noexcept;
+
+// 이 머티리얼의 픽셀 셰이더에 피드백을 적는 퍼뮤테이션이
+// 있는가다(Docs/Design/VirtualTexture 7.8절): 가상 텍스처를 읽고, 형식이 픽셀 단계의 저장 이미지를
+// 지원한다. 장치에 그 기능이 없으면 렌더러가 적지 않는 쪽을 쓴다.
+ROCKS_RENDERERSHADERS_API bool
+VirtualTextureFeedbackPassNeeded(const material::MaterialShaderTraitsFixed& traits,
+                                 const shader::ShaderFormatFacts& format) noexcept;
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
@@ -1607,7 +1658,9 @@ enum class MaterialBundleState : uint8 {
 // 경로에서 쓰이는 머티리얼 pass 타입 모두를 요구한다(21.4절 — 대체 대상이 어떤 pass든 그린다).
 // base pass 둘과 투명·물 pass는 형식 사실 staticLighting이 참이고 StaticLightingPassNeeded면 그
 // 정점 입력이 받는 정적 조명 정책(StaticLightingPolicy) 퍼뮤테이션도 모두 있어야 한다(30.6.4절
-// RS7e1·30.6.10절 RS7e4c). 다른 타입은 퍼뮤테이션 0만 본다.
+// RS7e1·30.6.10절 RS7e4c). 가상 텍스처를 읽는 머티리얼은 그 조합마다 피드백을 적는 PS도 있어야
+// 한다(VirtualTexture 7.8절). 가상 텍스처의 페이지를 그리는 PS는 머티리얼이 내는 출력의
+// 퍼뮤테이션마다 있어야 한다(VirtualTexture 6.3절). 다른 타입은 퍼뮤테이션 0만 본다.
 //
 // 사용 예(렌더러가 머티리얼을 테이블에 넣을 때):
 //   if (render::MaterialBundlePasses(*project, bundle, StaticMeshVertexInputName.hash, traits) !=
@@ -1624,6 +1677,20 @@ ROCKS_RENDERERSHADERS_API MaterialBundleState MaterialBundlePasses(
 ROCKS_RENDERERSHADERS_API bool
 MaterialHasPolytePasses(const ShaderSet& set, uint64 bundleId,
                         const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// 이 머티리얼을 render target에 그릴 수 있는 종류인가다(Docs/Design/RenderTargetTexture 7.2절):
+// Surface는 RendererSupportsMaterial과 같고, UserInterface는 형식 등급과 블렌드를 본다. 다른 영역과
+// 엔진 기본 머티리얼은 아니다. 셰이더가 있는지는 보지 않는다.
+ROCKS_RENDERERSHADERS_API bool
+RenderTargetDrawSupported(const material::MaterialShaderTraitsFixed& traits,
+                          const shader::ShaderFormatFacts& format) noexcept;
+
+// 묶음이 머티리얼을 render target에 그릴 셰이더를 가졌는가다. Surface는 RenderTargetQuad 정점
+// 입력의 pass(머티리얼의 Usage에 그 이름을 넣은 때만 쿠킹된다), UserInterface는 UI 머티리얼 pass의
+// 사각형 모양(이 영역은 늘 쿠킹된다)을 본다. RenderTargetDrawSupported가 거짓이면 거짓이다.
+ROCKS_RENDERERSHADERS_API bool
+MaterialHasRenderTargetDrawPasses(const ShaderSet& set, uint64 bundleId,
+                                  const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 등록할 셰이더 타입 desc 목록이다(정적 수명).
 ROCKS_RENDERERSHADERS_API Span<const shader::ShaderTypeDesc* const> RendererShaderTypes() noexcept;

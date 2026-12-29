@@ -578,7 +578,8 @@ void ReportClothRestoreLost(const ClothCookValues* swapped, ErrorCode error) noe
 // 맞바꾸면 제자리다). 천 칸을 되돌리지 못하면 원본 천 값(원본 LOD 번호의 lodMap·정규화 전
 // boneData 등)을 잃으므로 Error 로그로 알린다.
 Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
-                     ObjectHandle handle, int32 savedMinLod, ClothCookValues* swapped) noexcept {
+                     ObjectHandle handle, PerPlatformInt32& savedMinLod,
+                     ClothCookValues* swapped) noexcept {
     auto borrowed = registry.ResolveForWrite<SkeletalMesh>(access, handle);
     if (!borrowed) {
         ReportClothRestoreLost(swapped, borrowed.Error());
@@ -595,7 +596,7 @@ Result<void> Restore(ObjectRegistry& registry, const ObjectAccessContext& access
     SkeletalMeshRenderData empty(mesh.renderData.lods.GetAllocator());
     mesh.renderData = Move(empty);
     mesh.polyte.Reset();
-    mesh.minLod.defaultValue = savedMinLod;
+    mesh.minLod = Move(savedMinLod);
     if (swapped != nullptr) {
         if (auto restored = skeletal_mesh_cloth_cook::SwapClothValues(mesh, *swapped); !restored) {
             ReportClothRestoreLost(swapped, restored.Error());
@@ -685,7 +686,7 @@ Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
     Array<Array<MeshBuildSectionInfo>> buildSections(allocator);
     Array<Array<MeshSectionInfo>> packSections(allocator);
     BoneHierarchy bones(allocator);
-    int32 savedMinLod = 0;
+    PerPlatformInt32 savedMinLod(allocator);
     int32 minLod = 0;
     NuggetCache* nuggets = context.nuggets;
     ContentHash sccKey{};
@@ -725,7 +726,6 @@ Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
         }
 
         polyteSettings = mesh.virtualGeometry;
-        savedMinLod = mesh.minLod.defaultValue;
         minLod = mesh.minLod.Resolve(profileName);
         for (uint32 index = 0; index < mesh.sourceLods.Size(); ++index) {
             const SkeletalMeshSourceLod& lod = mesh.sourceLods[index];
@@ -1137,6 +1137,9 @@ Result<void> SkeletalMeshCookProcessor::CookMesh(CookContext& context,
         }
 
         swapped = &cloth;
+        // 덮어쓴 값의 표까지 옮겨 둔다. 표가 남으면 패키지 쓰기가 쿠킹 LOD 번호로 옮긴 값 대신 원본
+        // LOD 번호의 값을 다시 고른다(PerPlatformResolver).
+        savedMinLod = Move(mesh.minLod);
         mesh.minLod.defaultValue = mesh_cook::MapLod(inputs.View(), minLod);
         SkeletalMeshRenderData& data = mesh.renderData;
         data.lods.Clear();

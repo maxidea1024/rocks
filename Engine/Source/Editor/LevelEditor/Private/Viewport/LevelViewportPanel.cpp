@@ -727,6 +727,7 @@ void LevelViewportPanel::ApplySavedSettings() noexcept {
 
     viewport_->SetRealtime(saved.Value().realtime);
     viewport_->SetVolumeLightmapSamplesVisible(saved.Value().volumeLightmapSamples);
+    viewport_->SetVirtualTexturePrimitivesVisible(saved.Value().virtualTexturePrimitives);
     const EditorViewportExposure exposure{.fixed = saved.Value().fixedExposure,
                                           .ev100 = saved.Value().fixedEv100};
     if (!viewport_->SetExposure(exposure)) {
@@ -1426,7 +1427,7 @@ Result<void> LevelViewportPanel::BuildCommands() noexcept {
     // 보기 명령은 에셋 미리보기와 같다(48.4절 4).
     Result<void> mapped = MapEditorViewportViewCommands(*list.Value(), *viewport_);
     if (mapped) {
-        mapped = MapEditorViewportLightingCommands(*list.Value(), *viewport_);
+        mapped = MapEditorViewportLevelCommands(*list.Value(), *viewport_);
     }
 
     if (mapped) {
@@ -1683,6 +1684,7 @@ void LevelViewportPanel::SaveViewportSettings() noexcept {
     value.fixedExposure = viewport_->Exposure().fixed;
     value.fixedEv100 = viewport_->Exposure().ev100;
     value.volumeLightmapSamples = viewport_->IsVolumeLightmapSamplesVisible();
+    value.virtualTexturePrimitives = viewport_->IsVirtualTexturePrimitivesVisible();
     if (auto saved = args_.preferences->SetViewport(LevelViewportDefaultKey, value); !saved) {
         Log::Warning(LogLevelEditor, "The viewport settings could not be saved ({Error})",
                      ErrorCodeName(saved.Error()));

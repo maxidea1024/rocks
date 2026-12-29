@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Material/MaterialFunctionBase.h>
 #include <Material/MaterialPreviewSettings.h>
+#include <Material/RuntimeVirtualTextureParameterOverride.h>
 #include <Material/SparseVolumeTextureParameterOverride.h>
 #include <Material/TextureParameterOverride.h>
 #include <MaterialSchema/AssetParameterOverride.h>
@@ -56,8 +57,9 @@ public:
     ROCKS_PROPERTY(EditorOnly) Array<material::AssetParameterOverride> collectionOverrides;
     // TODO(MPQ-TextureCollection): 텍스처 컬렉션 에셋이 생기면 대상 클래스를 검사한다.
     ROCKS_PROPERTY(EditorOnly) Array<material::AssetParameterOverride> textureCollectionOverrides;
-    // TODO(MPQ-VirtualTexture): RVT 에셋이 생기면 대상 클래스를 검사한다.
-    ROCKS_PROPERTY(EditorOnly) Array<material::AssetParameterOverride> virtualTextureOverrides;
+    // 런타임 가상 텍스처 교체다(UE RuntimeVirtualTextureParameterValues).
+    ROCKS_PROPERTY(EditorOnly)
+    StructRefArray<RuntimeVirtualTextureParameterOverride> virtualTextureOverrides;
     // sparse volume texture 교체다(UE SparseVolumeTextureParameterValues — 6.14절 3항).
     ROCKS_PROPERTY(EditorOnly)
     StructRefArray<SparseVolumeTextureParameterOverride> sparseVolumeTextureOverrides;

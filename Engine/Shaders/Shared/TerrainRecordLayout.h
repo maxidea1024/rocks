@@ -41,6 +41,12 @@ ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordInstanceFloat4 = 8;
 // GPU Scene 행을 둘로 나누는 bit 수와 아래 몫의 mask다.
 ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordGpuRowHighShift = 16;
 ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordGpuRowLowMask = 0xFFFF;
+// LOD 블록을 읽지 않는 그리기(TERRAIN_VERTEX_FIXED_LOD)의 MeshDraw.instanceListOffset이다: 아래 bit가
+// 그리는 LOD, 그 위 두 bit가 픽셀마다 높이를 읽는 방식이다(Docs/Design/VirtualTexture 6.4절). 두 bit
+// 가운데 하나만 켜고, 둘 다 없으면 정점의 높이다. C++는 PackTerrainFixedLod가 만든다.
+ROCKS_TERRAIN_RECORD_CONSTANT TerrainFixedLodMask = 15;
+ROCKS_TERRAIN_RECORD_CONSTANT TerrainFixedLodPixelBilinear = 16;
+ROCKS_TERRAIN_RECORD_CONSTANT TerrainFixedLodPixelTriangle = 32;
 // 레코드 하나의 float4 수다.
 ROCKS_TERRAIN_RECORD_CONSTANT TerrainRecordFloat4Count = 9;
 

@@ -49,11 +49,11 @@ struct ChoiceBench {
     }
 
     bool ApplyTerrain(const SceneChangeList& changes) noexcept {
-        if (!scene.scene.Terrains().Reserve(changes)) {
+        if (!scene.scene.Reserve(changes)) {
             return false;
         }
 
-        scene.scene.Terrains().Apply(changes, scene.materials, scene.gpu);
+        scene.scene.ApplyTerrains(changes, scene.materials, scene.gpu);
         return scene.Apply();
     }
 
@@ -273,6 +273,30 @@ TEST(TerrainPolyteChoice_DifferentComponentsKeepTheHeightmap) {
     REQUIRE(bench.PointAt(InstanceId(0)));
     CHECK(bench.DrawsPolyte());
     REQUIRE(bench.SetFlags(PolyteFlags & ~RenderInstanceCastShadow));
+    CHECK(!bench.DrawsPolyte() && !bench.broken);
+}
+
+// 가상 텍스처에만 그리는 component를 어떤 view만 보이면 묶음의 모양이 view마다 다르다. 그때는
+// heightmap이다. 모든 view에서 빠지면 메시와 보이는 값이 달라 역시 heightmap이다.
+TEST(TerrainPolyteChoice_VirtualTextureOnlyTerrainKeepsTheHeightmap) {
+    ChoiceBench bench;
+    REQUIRE(bench.ready && bench.DrawsPolyte());
+    const RenderVirtualTextureId texture{AssetId{Guid{0x5450, 1}}};
+    const auto paint = [&texture](TerrainRenderDesc& desc, RenderVirtualTextureMainPass pass) {
+        desc.virtualTexture.textures = Span<const RenderVirtualTextureId>(&texture, 1);
+        desc.virtualTexture.mainPass = pass;
+    };
+    REQUIRE(bench.PointAt(InstanceId(0), [&](TerrainRenderDesc& desc) noexcept {
+        paint(desc, RenderVirtualTextureMainPass::Always);
+    }));
+    (void)bench.scene.scene.UpdateVirtualTexturePrimitives(true, true);
+    CHECK(bench.DrawsPolyte());
+    REQUIRE(bench.PointAt(InstanceId(0), [&](TerrainRenderDesc& desc) noexcept {
+        paint(desc, RenderVirtualTextureMainPass::Never);
+    }));
+    (void)bench.scene.scene.UpdateVirtualTexturePrimitives(true, true);
+    CHECK(!bench.DrawsPolyte());
+    (void)bench.scene.scene.UpdateVirtualTexturePrimitives(true, false);
     CHECK(!bench.DrawsPolyte() && !bench.broken);
 }
 

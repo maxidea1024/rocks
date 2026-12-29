@@ -16,6 +16,7 @@
 #include <World/Terrain/RenderTerrainScene.h>
 #include <World/Terrain/SceneTerrainGrassMap.h>
 #include <World/Terrain/SceneTerrainOverlay.h>
+#include <World/Terrain/SceneTerrainTarget.h>
 
 namespace rocks::test::terrain_render_send {
 
@@ -43,6 +44,8 @@ public:
     // LOD 보기 모드의 바탕이 여덟이다.
     static constexpr usize MaxItemMaterials = 8;
     static constexpr usize MaxItemLods = 8;
+    // 층 넷이 한 장이다. 편집 표시 시험이 층 17개(다섯 장)를 칠한다.
+    static constexpr usize MaxItemWeightmaps = 8;
 
     struct Item {
         SlotHandle handle{};
@@ -63,6 +66,11 @@ public:
         usize overlayCount = 0;
         SceneTerrainOverlay overlays[MaxItemMaterials]{};
         ObjectHandle polyteMesh;
+        usize weightmapCount = 0;
+        render::RenderTextureRef weightmaps[MaxItemWeightmaps]{};
+        usize virtualTextureCount = 0;
+        render::RenderVirtualTextureId
+            virtualTextures[render::RenderMaxVirtualTexturesPerInstance]{};
     };
 
     // 텍스처 하나와 지금까지 올린 내용이다(mip 0부터 꽉 찬 행).
@@ -71,6 +79,13 @@ public:
         IntVec2 size{};
         int32 mipCount = 0;
         Array<uint8> pixels{TerrainAllocator()};
+    };
+
+    // DrawToTarget 하나가 받은 값이다(wanted의 Span은 비운다).
+    struct TargetDraw {
+        SceneTerrainTarget wanted;
+        Array<SceneTerrainTargetComponent> components{TerrainAllocator()};
+        Array<SceneTerrainTargetSource> sources{TerrainAllocator()};
     };
 
     // 취소하거나 결과를 받지 않은 grass map 요청이다.
@@ -297,6 +312,26 @@ public:
         }
     }
 
+    // 받은 값을 targetDraws에 옮긴다. 그때 텍스처가 모두 이 연결에 있어야 한다.
+    Result<void> DrawToTarget(const SceneTerrainTarget& wanted) noexcept override {
+        if (!connected || failDrawToTarget != ErrorCode::None) {
+            return Result<void>::Failure(connected ? failDrawToTarget : ErrorCode::Unsupported);
+        }
+
+        TargetDraw draw;
+        draw.wanted = wanted;
+        draw.wanted.components = {};
+        draw.wanted.sources = {};
+        CHECK(draw.components.TryAppend(wanted.components));
+        CHECK(draw.sources.TryAppend(wanted.sources));
+        for (const SceneTerrainTargetSource& source : wanted.sources) {
+            unknownHandles += source.texture.IsNull() || HasTexture(source.texture) ? 0u : 1u;
+        }
+
+        CHECK(targetDraws.TryPushBack(Move(draw)));
+        return Result<void>::Success();
+    }
+
     // 끝낸 요청의 결과를 낸다. 높이, weight, 물리 머티리얼 번호는 요청 번호로 채운다.
     bool TakeGrassMap(SceneTerrainGrassMap& out) noexcept override {
         for (usize index = 0; index < grassRequests.Size(); ++index) {
@@ -395,6 +430,9 @@ public:
     // None이 아니면 RequestGrassMap이 이 오류로 실패한다.
     ErrorCode failGrassMap = ErrorCode::None;
     Array<GrassRequest> grassRequests{TerrainAllocator()};
+    // None이 아니면 DrawToTarget이 이 오류로 실패한다.
+    ErrorCode failDrawToTarget = ErrorCode::None;
+    Array<TargetDraw> targetDraws{TerrainAllocator()};
     uint32 lastGrassRequest = 0;
     uint32 grassCancels = 0;
     // UpdateTextureRegion이 올린 texel 수(모든 mip)와 잘못된 사각형의 수다.
@@ -443,6 +481,20 @@ private:
         item.deltaCount = desc.mipToMipMaxDeltas.Size();
         item.blockCount = desc.heightBlocks.Size();
         item.firstBlock = desc.heightBlocks.IsEmpty() ? Vec2{} : desc.heightBlocks[0];
+        REQUIRE(desc.weightmaps.Size() <= MaxItemWeightmaps &&
+                desc.virtualTexture.textures.Size() <= render::RenderMaxVirtualTexturesPerInstance);
+        item.weightmapCount = desc.weightmaps.Size();
+        for (usize index = 0; index < item.weightmapCount; ++index) {
+            item.weightmaps[index] = desc.weightmaps[index];
+        }
+
+        item.virtualTextureCount = desc.virtualTexture.textures.Size();
+        for (usize index = 0; index < item.virtualTextureCount; ++index) {
+            item.virtualTextures[index] = desc.virtualTexture.textures[index];
+        }
+
+        item.desc.weightmaps = {};
+        item.desc.virtualTexture.textures = {};
         item.desc.lodToMaterial = {};
         item.desc.mipToMipMaxDeltas = {};
         item.desc.heightBlocks = {};

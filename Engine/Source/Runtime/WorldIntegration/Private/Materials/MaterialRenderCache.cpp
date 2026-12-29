@@ -28,6 +28,8 @@
 #include <Texture/SparseVolumeTexture.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.generated.h>
+#include <VirtualTextureTypes/RuntimeVirtualTexture.h>
 #include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Materials/MaterialTextureTable.h>
 
@@ -319,7 +321,8 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
     }
 
     if (info.state == MaterialRenderState::WaitingTextures &&
-        TexturesSettled(material, version, &version == entry.next.Get())) {
+        TexturesSettled(material, version,
+                        &version == entry.next.Get() ? &entry.current : nullptr)) {
         const Storage& storage = *version.storage;
         const MaterialProfileTable& profiles = storage.profiles;
         info.state = MaterialRenderState::Ready;
@@ -363,10 +366,11 @@ uint32 MaterialRenderCache::PublishNext(Span<const AssetId> changedTextures,
     uint32 count = 0;
     entries_.ForEach([&](const AssetId& material, Entry& entry) noexcept {
         const bool redrawn = RefillDrafts(material, entry.current, count);
-        const bool filled = RefillTextures(material, entry.current, changedTextures) || redrawn;
+        const bool filled =
+            RefillTextures(material, entry.current, nullptr, changedTextures) || redrawn;
         if (entry.next) {
             (void)RefillDrafts(material, *entry.next, count);
-            (void)RefillTextures(material, *entry.next, changedTextures);
+            (void)RefillTextures(material, *entry.next, &entry.current, changedTextures);
         }
 
         if (entry.next && entry.next->info.state == MaterialRenderState::Ready) {
@@ -771,6 +775,32 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             storage.sparseVolumeTextureAssets[index] = asset.Value();
         }
 
+        // 런타임 가상 텍스처 표다. 렌더러의 id가 에셋의 id라 바로 채운다(VirtualTexture 7.7절).
+        Array<ObjectHandle> virtualTextures(allocator_);
+        if (auto built = BuildMaterialVirtualTextureTable(owner.virtualTextures.View(),
+                                                          parameterTextures.View(),
+                                                          storage.parameters, virtualTextures);
+            !built) {
+            error = built.Error();
+            return;
+        }
+
+        if (!storage.virtualTextures.TryResize(virtualTextures.Size())) {
+            error = ErrorCode::OutOfMemory;
+            return;
+        }
+
+        for (usize index = 0; index < virtualTextures.Size(); ++index) {
+            auto asset = detail::ResolvedAssetId<RuntimeVirtualTexture>(registry, access,
+                                                                        virtualTextures[index]);
+            if (!asset) {
+                error = asset.Error();
+                return;
+            }
+
+            storage.virtualTextures[index] = render::RenderVirtualTextureId{asset.Value()};
+        }
+
         // 이종 볼륨이 쓰는 첫 SVT 파라미터다(Renderer 47.5g절 6). SVT를 쓰지 않는 머티리얼은 찾지
         // 않는다.
         if (!volumes.IsEmpty()) {
@@ -837,6 +867,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         desc.parameterCollectionCount = static_cast<uint32>(owner.collections.Size());
         desc.referencedSparseVolumeTextureCount =
             static_cast<uint32>(storage.sparseVolumeTextureAssets.Size());
+        desc.virtualTextures = storage.virtualTextures.View();
     });
     if (!opened) {
         error = opened.Error();
@@ -847,6 +878,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         storage.textureErrors.Clear();
         storage.profiles.Clear();
         storage.sparseVolumeTextureAssets.Clear();
+        storage.virtualTextures.Clear();
         storage.firstSparseVolumeTexture = AssetId{};
         Fail(material, entry, version, error);
         return;
@@ -978,11 +1010,12 @@ render::RenderProfileTexture MaterialRenderCache::ProfileTexture(AssetId materia
         return out;
     }
 
-    if (info.dimension != graphics::TextureDimension::Texture2D) {
-        Log::Warning(LogMaterialRenderCache,
-                     "Material {Asset} profile texture {Texture} is not a 2D texture; it is drawn "
-                     "without that texture",
-                     material, texture);
+    if (info.dimension != graphics::TextureDimension::Texture2D || !ReadsAsFloat(info)) {
+        Log::Warning(
+            LogMaterialRenderCache,
+            "Material {Asset} profile texture {Texture} is not a 2D texture that shaders read "
+            "as float; it is drawn without that texture",
+            material, texture);
         return out;
     }
 
@@ -1016,7 +1049,8 @@ bool MaterialRenderCache::ProfileTexturesSettled(AssetId material, Storage& stor
     return true;
 }
 
-bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bool next) noexcept {
+bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version,
+                                          const Version* shown) noexcept {
     Storage& storage = *version.storage;
     if (!storage.textures.TryResize(storage.textureAssets.Size()) ||
         !storage.textureExtents.TryResize(storage.textureAssets.Size()) ||
@@ -1046,11 +1080,17 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
             // 이 판은 텍스처의 새 판에 맞춰 만들었을 수 있다(차원이 바뀌면 옛 텍스처를 읽지
             // 못한다). 새 판은 텍스처가 바뀔 때까지 기다리고, 처음 보이는 판은 빈 칸으로 시작해
             // RefillTextures가 채운다(연결이 첫 머티리얼을 기다리므로 여기서 막지 않는다).
-            if (next) {
+            if (shown != nullptr) {
                 return false;
             }
 
             storage.textureShapes[index].waiting = true;
+            continue;
+        }
+
+        if (!ReadsAsFloat(info)) {
+            // 빈 칸으로 둔다. 형식이 바뀌면 RefillTextures가 채운다.
+            storage.textureShapes[index] = TextureShape{true, false, info.dimension};
             continue;
         }
 
@@ -1063,10 +1103,53 @@ bool MaterialRenderCache::TexturesSettled(AssetId material, Version& version, bo
 
     storage.desc.textures = storage.textures.View();
     storage.desc.textureExtents = storage.textureExtents.View();
-    return ProfileTexturesSettled(material, storage);
+    if (!ProfileTexturesSettled(material, storage)) {
+        return false;
+    }
+
+    // 칸을 다 채운 때에 한 번만 알린다(위 loop는 다른 텍스처를 기다리는 동안 되풀이된다).
+    // 새 판을 기다리는 칸은 RefillTextures가 그 새 판으로 정한다.
+    for (usize index = 0; index < storage.textureAssets.Size(); ++index) {
+        const AssetId texture = storage.textureAssets[index];
+        TextureShape& shape = storage.textureShapes[index];
+        TextureRenderInfo info;
+        if (!shape.waiting && !texture.IsNull() && textures_.Find(texture, info) &&
+            !ReadsAsFloat(info)) {
+            shape.reportedInteger = true;
+            if (!HasReportedInteger(shown, texture)) {
+                ReportIntegerTexture(material, texture);
+            }
+        }
+    }
+
+    return true;
 }
 
-bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
+void MaterialRenderCache::ReportIntegerTexture(AssetId material, AssetId texture) const noexcept {
+    Log::Error(LogMaterialRenderCache,
+               "Material {Asset} cannot sample texture {Texture}: it is a render target with an "
+               "integer format; the material is drawn without it",
+               material, texture);
+}
+
+bool MaterialRenderCache::HasReportedInteger(const Version* shown, AssetId texture) noexcept {
+    if (shown == nullptr || !shown->storage) {
+        return false;
+    }
+
+    // 아직 Ready가 아닌 판은 칸의 상태를 채우지 않았다.
+    const Storage& storage = *shown->storage;
+    for (usize index = 0; index < storage.textureShapes.Size(); ++index) {
+        if (storage.textureShapes[index].reportedInteger &&
+            storage.textureAssets[index] == texture) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool MaterialRenderCache::RefillTextures(AssetId material, Version& version, const Version* shown,
                                          Span<const AssetId> changedTextures) noexcept {
     // Ready 전이면 표를 아직 채우지 않았다(TexturesSettled가 새 handle로 채운다).
     if (version.info.state != MaterialRenderState::Ready) {
@@ -1116,6 +1199,17 @@ bool MaterialRenderCache::RefillTextures(AssetId material, Version& version,
                          texture, material);
             storage.textures[index] = render::RenderTextureRef{};
             storage.textureExtents[index] = render::RenderTextureExtent{};
+            continue;
+        }
+
+        if (!ReadsAsFloat(info)) {
+            if (!shape.reportedInteger && !HasReportedInteger(shown, texture)) {
+                ReportIntegerTexture(material, texture);
+            }
+
+            storage.textures[index] = render::RenderTextureRef{};
+            storage.textureExtents[index] = render::RenderTextureExtent{};
+            shape = TextureShape{true, false, info.dimension, true};
             continue;
         }
 

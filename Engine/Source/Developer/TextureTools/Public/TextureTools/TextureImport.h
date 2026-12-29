@@ -124,8 +124,8 @@ ROCKS_TEXTURETOOLS_API Result<void>
 RegisterTextureImporters(void* state, AssetImporterTable& table,
                          Array<AssetImporterRegistration>& tokens) noexcept;
 
-// Texture의 설정 정규화 hook을 table에 등록한다(AssetTypeHookSetup 모양 — state는 쓰지 않는다).
-// 오류: 등록 오류, 할당 실패.
+// Texture와 render target의 설정 정규화 hook을 table에 등록한다(AssetTypeHookSetup 모양 — state는
+// 쓰지 않는다). 오류: 등록 오류, 할당 실패.
 ROCKS_TEXTURETOOLS_API Result<void>
 RegisterTextureTypeHooks(void* state, AssetTypeHookTable& table,
                          Array<AssetTypeHookRegistration>& tokens) noexcept;

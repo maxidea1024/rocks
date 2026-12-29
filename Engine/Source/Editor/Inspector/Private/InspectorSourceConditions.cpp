@@ -74,6 +74,10 @@ bool InspectorSource::FieldShown(uint32 group, const FieldSchema& field,
         }
     }
 
+    if (ownerPath.steps.IsEmpty() && HiddenByTargetClass(group, field)) {
+        return false;
+    }
+
     if (meta.showIf.ops.IsEmpty()) {
         return true;
     }
@@ -106,6 +110,40 @@ bool InspectorSource::FieldShown(uint32 group, const FieldSchema& field,
     }
 
     return !hidden;
+}
+
+bool InspectorSource::HiddenByTargetClass(uint32 group, const FieldSchema& field) const noexcept {
+    ObjectRegistry& registry = Registry();
+    TypeId checked;
+    for (const ObjectHandle target : TargetsOf(group)) {
+        auto type = registry.AcquireType(Access(), target);
+        // 같은 클래스가 이어지면 앞 판정과 같다. 읽지 못한 대상은 대상 확인이 따로 알린다.
+        if (!type || type.Value().Id() == checked) {
+            continue;
+        }
+
+        checked = type.Value().Id();
+        // 편집 블록이 없는 클래스(Sparks)는 블록이 있는 가장 가까운 조상의 목록을 쓴다.
+        TypeLease at = Move(type.Value());
+        while (at.Schema().editor == nullptr && at.Schema().baseType != TypeId{}) {
+            auto parent = registry.Types().Acquire(at.Schema().baseType);
+            if (!parent) {
+                Log::Warning(LogInspector,
+                             "The Inspector could not read the base class of {Type} ({Error}); its "
+                             "hidden fields are shown",
+                             at.Name(), ErrorCodeName(parent.Error()));
+                break;
+            }
+
+            at = Move(parent.Value());
+        }
+
+        if (IsFieldHiddenByType(at.Schema().editor, field.id)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 Result<EditConditionResult>

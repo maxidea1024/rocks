@@ -1,0 +1,81 @@
+// Render target draw test (make_target_draw.py): User Interface: Modulate blend.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.domain": "UserInterface",
+    "traits.blendMode": "Modulate"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "43cf9e50-8a27-583e-9669-0622e84e233a",
+    "graphs": [
+      {
+        "id": "43cf9e50-8a27-583e-9669-0622e84e233a",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "8946525c-010f-5865-84aa-cd1d8de684b1",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "eca6cf46-8806-5072-8e39-1084e4a8b46a",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.3,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "1464e2a0-3db4-56fa-ae03-ae790bb6987c",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "eca6cf46-8806-5072-8e39-1084e4a8b46a",
+              "Result"
+            ],
+            "to": [
+              "8946525c-010f-5865-84aa-cd1d8de684b1",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "1464e2a0-3db4-56fa-ae03-ae790bb6987c",
+              "Result"
+            ],
+            "to": [
+              "8946525c-010f-5865-84aa-cd1d8de684b1",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

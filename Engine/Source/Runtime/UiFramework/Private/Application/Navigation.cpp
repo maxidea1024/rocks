@@ -75,6 +75,113 @@ bool PrecedesInTabOrder(const Element& a, const Element& b) noexcept {
     return false;
 }
 
+// 앞 변과 뒤 변을 견줄 때의 허용오차다(hit grid 탐색과 같다 — 20.9절).
+constexpr float ClippedSearchTolerance = 0.1f;
+
+// 스크롤 영역 안의 후보 하나를 초점 요소와 견준 값이다.
+struct ClippedCandidate {
+    // 수직 축으로 겹치는지다.
+    bool overlaps;
+    // 초점 요소의 뒤 변에서 후보의 앞 변까지의 거리(진행 축)다.
+    float along;
+    // 두 중심 사이 거리의 제곱이다.
+    float centerDistance;
+
+    bool CloserThan(const ClippedCandidate& other) const noexcept {
+        if (overlaps != other.overlaps) {
+            return overlaps;
+        }
+
+        if (math::Abs(along - other.along) > ClippedSearchTolerance) {
+            return along < other.along;
+        }
+
+        return centerDistance < other.centerDistance;
+    }
+};
+
+// scroller 안의 다른 자르는 요소에 완전히 가려졌는지다. scroller 자신이 가린 것은 스크롤하면
+// 보이므로 세지 않는다.
+bool HiddenByInnerClip(const Element& candidate, const Box2<float>& bounds,
+                       const Element& scroller) noexcept {
+    for (const Element* node = candidate.Parent(); node && node != &scroller;
+         node = node->Parent()) {
+        if (!node->ClipsToBounds()) {
+            continue;
+        }
+
+        // Box2::Overlaps는 변이 닿기만 해도 참이라 쓰지 않는다(바로 위로 밀려난 칸도 가려진
+        // 것이다).
+        const auto clip = node->ClipGeometry().WindowBounds();
+        if (!clip) {
+            return true;
+        }
+
+        const Box2<float> area = clip.Value();
+        if (bounds.max.x - ClippedSearchTolerance <= area.min.x ||
+            bounds.max.y - ClippedSearchTolerance <= area.min.y ||
+            bounds.min.x + ClippedSearchTolerance >= area.max.x ||
+            bounds.min.y + ClippedSearchTolerance >= area.max.y) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// scroller 안에서 focus의 direction 쪽에 있는 가장 가까운 초점 대상이다. 스크롤로 가려진 것도
+// 찾는다(Docs/Design/UiToolkit 53.20절 — UE SScrollBox::OnNavigation). 없으면 비어 있다.
+SharedPtr<Element> FindInScroller(const Element& focus, const Element& scroller,
+                                  FocusDirection direction,
+                                  const Array<SharedPtr<Element>>& targets) noexcept {
+    const auto origin = focus.GetGeometry().WindowBounds();
+    if (!origin) {
+        return {};
+    }
+
+    const bool horizontal = direction == FocusDirection::Left || direction == FocusDirection::Right;
+    const bool forward = direction == FocusDirection::Right || direction == FocusDirection::Down;
+    const auto low = [horizontal](const Box2<float>& box, bool main) noexcept {
+        return main == horizontal ? box.min.x : box.min.y;
+    };
+    const auto high = [horizontal](const Box2<float>& box, bool main) noexcept {
+        return main == horizontal ? box.max.x : box.max.y;
+    };
+    const Box2<float> from = origin.Value();
+    SharedPtr<Element> best;
+    ClippedCandidate nearest{};
+    for (const auto& target : targets) {
+        if (target.Get() == &focus || !target->IsWithin(scroller)) {
+            continue;
+        }
+
+        const Vec2 size = target->GetGeometry().size;
+        const auto bounds = target->GetGeometry().WindowBounds();
+        if (!bounds || size.x <= 0 || size.y <= 0) {
+            continue;
+        }
+
+        const Box2<float> box = bounds.Value();
+        const float along =
+            forward ? low(box, true) - high(from, true) : low(from, true) - high(box, true);
+        if (along < -ClippedSearchTolerance) {
+            continue;
+        }
+
+        const ClippedCandidate candidate{
+            low(box, false) + ClippedSearchTolerance < high(from, false) &&
+                high(box, false) - ClippedSearchTolerance > low(from, false),
+            along, (box.Center() - from.Center()).LengthSquared()};
+        if ((!best || candidate.CloserThan(nearest)) &&
+            !HiddenByInnerClip(*target, box, scroller)) {
+            best = target;
+            nearest = candidate;
+        }
+    }
+
+    return best;
+}
+
 } // namespace
 
 Result<bool> Application::Navigate(uint32 userId, FocusDirection direction,
@@ -110,8 +217,17 @@ Result<bool> Application::NavigateInternal(uint32 userId, FocusDirection directi
             return Result<bool>::Success(false);
         }
 
-        auto moved = SetFocus(userId, target, cause);
-        return moved ? Result<bool>::Success(true) : Result<bool>::Failure(moved.Error());
+        if (auto moved = SetFocus(userId, target, cause); !moved) {
+            return Result<bool>::Failure(moved.Error());
+        }
+
+        // 사용자가 옮긴 초점은 스크롤 영역 안에서 보이게 한다(53.20절). 위임이 있으면 실제로
+        // 초점을 받은 요소를 보인다.
+        if (cause == FocusCause::Navigation) {
+            (void)RevealInAncestors(GetFocus(userId));
+        }
+
+        return Result<bool>::Success(true);
     };
     // 비활성이 된 초점 보유자(20.5절)도 출발점이다 — 활성은 보지 않는다.
     if (!focus || !focus->IsInputPathActive(*root, false, false)) {
@@ -127,9 +243,20 @@ Result<bool> Application::NavigateInternal(uint32 userId, FocusDirection directi
         }
     }
 
+    const bool directional =
+        direction != FocusDirection::Next && direction != FocusDirection::Previous;
     Element* boundary = root.Get();
     NavigationBoundary policy;
     for (auto* node = walkStart; node; node = node->Parent()) {
+        // 스크롤 영역은 자기 안의 다음 대상을 먼저 찾는다. 찾으면 자기와 조상의 규칙은 보지 않는다
+        // (UE SScrollBox::OnNavigation이 Explicit로 답한다 — 53.20절). 완전히 잘린 요소는 hit
+        // grid에 없으므로 여기서만 찾을 수 있다.
+        if (directional && node->ScrollsAlong(direction)) {
+            if (const auto found = FindInScroller(*focus, *node, direction, targets)) {
+                return move(found);
+            }
+        }
+
         // 초점 경로의 OnNavigation이 경계 규칙을 정한다(UE AttemptNavigation — 20.7절).
         policy = node->OnNavigation(userId, direction);
         if (policy.rule != NavigationRule::Escape) {
@@ -173,7 +300,7 @@ Result<bool> Application::NavigateInternal(uint32 userId, FocusDirection directi
 
     const bool shouldWrap =
         policy.rule == NavigationRule::Wrap || (policy.rule == NavigationRule::Escape && wrap);
-    if (direction == FocusDirection::Next || direction == FocusDirection::Previous) {
+    if (!directional) {
         // 탐색 대상이 아닌 초점(비활성 보유자·Tab 멈춤 아님)은 Tab 순서 자리에 끼워 거기서
         // 출발한다(UE ToNextFocusedPath는 초점 위젯 자리에서 출발한다).
         bool listed = false;
