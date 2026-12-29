@@ -12,6 +12,63 @@ internal static partial class SelfTests
     // 등록한다.
     private static void RegisterPolicy(TestSuite suite, Options options)
     {
+        suite.Add("Policy.CommandKeepsOrderAcrossJobs", () =>
+        {
+            // 앞 검사가 뒤 검사를 기다리게 해서 끝나는 순서를 뒤집는다. 출력은 그래도 목록 순서다.
+            foreach (int jobs in new[] { 1, 2, 8 })
+            {
+                using ManualResetEventSlim second = new(jobs == 1);
+                using StringWriter output = new();
+                using StringWriter error = new();
+                int code = PolicyCommand.Run(
+                [
+                    () =>
+                    {
+                        second.Wait();
+                        return new([new CheckFailure("a", 1, "first", "x"), new CheckFailure("b", 2, "first", "y")], ["note: 1"]);
+                    },
+                    () =>
+                    {
+                        second.Set();
+                        return new([new CheckFailure("c", 3, "second", "z")], ["note: 2"]);
+                    },
+                    () => new([]),
+                ], jobs, output, error);
+                Verify.Equal(1, code, "exit code with failures");
+                Verify.Equal("note: 1\nnote: 2\n", output.ToString().ReplaceLineEndings("\n"), "messages in list order");
+                string[] rules = [.. error.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Trim())];
+                Verify.Equal(3, rules.Length, "every failure is written");
+                Verify.Contains("first", rules[0], "first check, first failure");
+                Verify.Contains("first", rules[1], "first check, second failure");
+                Verify.Contains("second", rules[2], "second check");
+                Verify.Equal(0, PolicyCommand.Run([() => new([]), () => new([], ["note: only"])], jobs, output, error), "messages do not fail the command");
+            }
+        });
+        suite.Add("Policy.CommandReportsFirstException", () =>
+        {
+            // 검사가 던진 예외는 통과로 새지 않는다. 지연 열거 중에 던진 것도 같다.
+            static IEnumerable<CheckFailure> Lazy()
+            {
+                yield return new CheckFailure("a", 1, "lazy", "x");
+                throw new InvalidDataException("lazy failure");
+            }
+
+            foreach (int jobs in new[] { 1, 4 })
+            {
+                try
+                {
+                    PolicyCommand.Run([() => new([]), () => new(Lazy()), () => throw new InvalidOperationException("later")], jobs,
+                        TextWriter.Null, TextWriter.Null);
+                }
+                catch (InvalidDataException exception)
+                {
+                    Verify.Equal("lazy failure", exception.Message, "first exception in list order");
+                    continue;
+                }
+
+                throw new InvalidOperationException("The exception was swallowed");
+            }
+        });
         suite.Add("Policy.RepositoryRuntime", () => NoFailures(PolicyChecks.Runtime(options.Root)));
         suite.Add("Policy.RepositoryReflectionAnnotations", () => NoFailures(PolicyChecks.ReflectionAnnotations(options.Root)));
         suite.Add("Policy.RepositoryModuleGeneratedHeaderIncludes", () => NoFailures(PolicyChecks.ModuleGeneratedHeaderIncludes(options.Root)));
