@@ -8,8 +8,10 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimNotifies/AnimNotifyState_DisableRootMotion.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/AttributeCurve.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/BlendSpace1D.h"
+#include "Animation/BuiltInAttributeTypes.h"
 #include "Animation/Skeleton.h"
 #include "BlendSpaceAnalysis.h"
 #include "Curves/CurveFloat.h"
@@ -34,6 +36,7 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "RocksAnimMontageExtractor.h"
+#include "RocksAnimationDataWriter.h"
 #include "RocksAssetBody.h"
 #include "RocksBlendSpaceExtractor.h"
 #include "RocksBundleWriter.h"
@@ -1025,6 +1028,83 @@ void RocksExportSelfTest::RunAnimationExtraction(TArray<FString>& Errors)
 
 	Expect(Errors, bTracks, TEXT("animation bone tracks differ from the data model"));
 	IFileManager::Get().DeleteDirectory(*Root, false, true);
+}
+
+void RocksExportSelfTest::RunAttributeExtraction(TArray<FString>& Errors)
+{
+	using namespace RocksExportSelfTestPrivate;
+
+	TArray<FAnimatedBoneAttribute> Attributes;
+	const auto Add = [&Attributes](FName Bone, FName Name, UScriptStruct* Type) -> FAttributeCurve&
+	{
+		FAnimatedBoneAttribute& Attribute = Attributes.AddDefaulted_GetRef();
+		Attribute.Identifier = FAnimationAttributeIdentifier(Name, 0, Bone, Type);
+		Attribute.Curve.SetScriptStruct(Type);
+		return Attribute.Curve;
+	};
+	FAttributeCurve& Grip = Add(TEXT("hand"), TEXT("Grip"), FTransformAnimationAttribute::StaticStruct());
+	FTransformAnimationAttribute Hold;
+	Hold.Value = FTransform(FQuat(0.0, 0.0, 1.0, 0.0), FVector(1.0, 2.0, 3.0), FVector(2.0, 4.0, 8.0));
+	Grip.AddTypedKey(0.5f, Hold);
+	FAttributeCurve& Step = Add(TEXT("arm"), TEXT("Step"), FIntegerAnimationAttribute::StaticStruct());
+	FIntegerAnimationAttribute Count;
+	Count.Value = -7;
+	Step.AddTypedKey(0.0f, Count);
+	Count.Value = MAX_int32;
+	Step.AddTypedKey(0.25f, Count);
+	FFloatAnimationAttribute Weight;
+	Weight.Value = 0.1f;
+	Add(TEXT("arm"), TEXT("Weight"), FFloatAnimationAttribute::StaticStruct()).AddTypedKey(0.0f, Weight);
+	FVectorAnimationAttribute Aim;
+	Aim.Value = FVector(4.0, 5.0, 6.0);
+	Add(TEXT("arm"), TEXT("Aim"), FVectorAnimationAttribute::StaticStruct()).AddTypedKey(0.0f, Aim);
+	FQuaternionAnimationAttribute Turn;
+	Turn.Value = FQuat(1.0, 0.0, 0.0, 0.0);
+	Add(TEXT("arm"), TEXT("Turn"), FQuaternionAnimationAttribute::StaticStruct()).AddTypedKey(0.0f, Turn);
+	FStringAnimationAttribute Note;
+	Note.Value = TEXT("left \"hand\"");
+	Add(TEXT("arm"), TEXT("Note"), FStringAnimationAttribute::StaticStruct()).AddTypedKey(0.0f, Note);
+	// 여섯 타입이 아닌 struct다.
+	Add(TEXT("arm"), TEXT("Custom"), TBaseStructure<FColor>::Get());
+
+	FRocksJsonWriter Writer(FRocksJsonWriter::EStyle::Compact);
+	Writer.BeginObject();
+	const int32 Unsupported = FRocksAnimationDataWriter::WriteAttributes(Attributes, Writer);
+	Writer.EndObject();
+	const TSharedPtr<FJsonObject> Written = ParseJson(Writer.Finish());
+	Expect(Errors, Written.IsValid() && Unsupported == 1, TEXT("attribute JSON or the number of unsupported attributes"));
+	const TArray<TSharedPtr<FJsonValue>>* Items = nullptr;
+	if (!Written.IsValid() || !Written->TryGetArrayField(TEXT("attributes"), Items) || Items->Num() != 7)
+	{
+		Errors.Add(TEXT("attributes are missing"));
+		return;
+	}
+
+	// 본, 이름 순이다.
+	static const TCHAR* const Names[] = {TEXT("Aim"), TEXT("Custom"), TEXT("Note"), TEXT("Step"), TEXT("Turn"), TEXT("Weight"), TEXT("Grip")};
+	static const TCHAR* const Types[] = {TEXT("Vector"), TEXT("/Script/CoreUObject.Color"), TEXT("Text"), TEXT("Int"), TEXT("Quaternion"), TEXT("Float"), TEXT("Transform")};
+	static const int32 ValueCounts[] = {3, 0, 1, 2, 4, 1, 10};
+	for (int32 Index = 0; Index < Items->Num(); ++Index)
+	{
+		const TSharedPtr<FJsonObject> Item = (*Items)[Index]->AsObject();
+		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+		const int32 Count = Item->TryGetArrayField(TEXT("values"), Values) ? Values->Num() : 0;
+		Expect(Errors, Item->GetStringField(TEXT("name")) == Names[Index] && Item->GetStringField(TEXT("type")) == Types[Index] && Count == ValueCounts[Index],
+			FString::Printf(TEXT("attribute %d is not %s"), Index, Names[Index]));
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>& Steps = (*Items)[3]->AsObject()->GetArrayField(TEXT("values"));
+	Expect(Errors, Steps.Num() == 2 && Steps[0]->AsNumber() == -7.0 && Steps[1]->AsNumber() == double(MAX_int32), TEXT("integer attribute keys"));
+	const TArray<TSharedPtr<FJsonValue>>& Grips = (*Items)[6]->AsObject()->GetArrayField(TEXT("values"));
+	static const double Expected[] = {1.0, 2.0, 3.0, 0.0, 0.0, 1.0, 0.0, 2.0, 4.0, 8.0};
+	bool bGrip = Grips.Num() == UE_ARRAY_COUNT(Expected);
+	for (int32 Index = 0; bGrip && Index < Grips.Num(); ++Index)
+	{
+		bGrip = Grips[Index]->AsNumber() == Expected[Index];
+	}
+
+	Expect(Errors, bGrip, TEXT("transform attribute keys are not translation, rotation and scale"));
+	Expect(Errors, (*Items)[2]->AsObject()->GetArrayField(TEXT("values"))[0]->AsString() == Note.Value, TEXT("text attribute key"));
 }
 
 void RocksExportSelfTest::RunMontageExtraction(TArray<FString>& Errors)
@@ -2147,6 +2227,7 @@ bool RocksExportSelfTest::RunAll(TArray<FString>& Errors)
 	RunSkeletalExtraction(Errors);
 	RunClothingExtraction(Errors);
 	RunAnimationExtraction(Errors);
+	RunAttributeExtraction(Errors);
 	RunMontageExtraction(Errors);
 	RunBlendSpaceExtraction(Errors);
 	RunIkRigExtraction(Errors);

@@ -45,6 +45,9 @@ namespace RocksExportSelfTest
 	// 모델 값과 대조하고, settings에 데이터 모델이 없고 추출 전후 덤프가 같은지 본다.
 	void RunAnimationExtraction(TArray<FString>& Errors);
 
+	// 본의 속성(7.1절 10번): 여섯 타입과 사용자 struct를 써서 순서, 타입 이름, 키의 수와 값을 본다.
+	void RunAttributeExtraction(TArray<FString>& Errors);
+
 	// montage와 커브 추출(21.3–21.4절): golden과 같은 내용의 montage를 만들어 트랙·세그먼트(반복, 역재생, 배율 0),
 	// 섹션 연결, 즉시 이벤트, 커브, 클립 참조, 빼는 설정 키를 보고 두 번 추출한 bytes가 같은지 본다.
 	void RunMontageExtraction(TArray<FString>& Errors);
