@@ -145,7 +145,11 @@ Result<void> ExchangeRigConnectors::ReadRule(JsonValue rule, StringView text, in
         return done;
     }
 
-    return out.Size() == index + 1 ? out.TryPopBack() : Result<void>::Success();
+    if (out.Size() == index + 1) {
+        (void)out.TryPopBack();
+    }
+
+    return Result<void>::Success();
 }
 
 Result<bool> ExchangeRigConnectors::ReadCondition(JsonValue properties, StringView type,

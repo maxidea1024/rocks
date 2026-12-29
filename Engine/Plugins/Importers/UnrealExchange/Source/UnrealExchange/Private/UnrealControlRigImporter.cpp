@@ -47,14 +47,15 @@ Result<void> LogProblems(AssetImportContext& context, ObjectHandle output,
 
     RigHierarchy hierarchy(registry.ObjectAllocator());
     Array<ControlRigProblem> problems(registry.ObjectAllocator());
-    const auto built = BuildRigHierarchy(*rig.Value(), hierarchy, &problems);
+    const auto built = BuildRigHierarchy(*rig.Value().Get(), hierarchy, &problems);
     if (!built && built.Error() == ErrorCode::OutOfMemory) {
         return Result<void>::Failure(built.Error());
     }
 
     for (const ControlRigProblem& problem : problems) {
+        auto name = registry.Names()->Acquire(FindProblemName(*rig.Value().Get(), problem));
         Log::Warning(LogUnrealControlRigImport, "Unreal Control Rig {Asset}: {Item}: {Problem}",
-                     path, registry.Names()->ToString(FindProblemName(*rig.Value(), problem)),
+                     path, name ? name.Value().View() : StringView("the rig"),
                      DescribeControlRigProblem(problem.kind));
     }
 

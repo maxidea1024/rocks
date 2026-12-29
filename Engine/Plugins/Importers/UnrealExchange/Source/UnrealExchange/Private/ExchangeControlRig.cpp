@@ -114,9 +114,8 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
                              const exchange_detail::ExchangeRigCell& cell) noexcept {
         using exchange_detail::Member;
         StringBuilder<128> place(allocator);
-        const auto placed = cell.path.IsEmpty()
-                                ? place.TryAppend(text)
-                                : place.TryAppendFormat("{}.{}", text, cell.path.View());
+        auto placed = cell.path.IsEmpty() ? place.TryAppend(text)
+                                          : place.TryAppendFormat("{}.{}", text, cell.path.View());
         if (!placed) {
             return placed;
         }

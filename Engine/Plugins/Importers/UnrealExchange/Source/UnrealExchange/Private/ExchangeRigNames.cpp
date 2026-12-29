@@ -24,7 +24,7 @@ Result<Name> ExchangeRigNames::Add(const RigElementKey& source, StringView text)
             return Result<Name>::Failure(written.Error());
         }
 
-        const auto name = pool_.TryIntern(numbered.View());
+        auto name = pool_.TryIntern(numbered.View());
         if (!name) {
             return name;
         }
