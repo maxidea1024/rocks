@@ -8,6 +8,7 @@
       "id": "5a7e0000000000000000000000000001",
       "kind": "object",
       "scriptExtensible": true,
+      "hiddenNames": ["label", "layer"],
       "fields": [
         {
           "name": "Location",

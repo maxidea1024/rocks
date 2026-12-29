@@ -904,6 +904,79 @@ TEST(PhysicsMaterial_HitMaterials) {
     CHECK(found && floorFound);
 }
 
+// hit 재질 계수(PH7b3 — Plume PUR18, UE PhysMaterial->Friction·Restitution):
+// returnPhysicalMaterial이면 질의 hit가 맞은 재질의 마찰·반발을 싣고(끄면 0), 기본 재질이면
+// 0.7·0.3이다. 접촉 hit는 상대 재질 값이다.
+TEST(PhysicsMaterial_HitMaterialCoefficients) {
+    constexpr double FloorFriction = 0.4;
+    constexpr double FloorRestitution = 0.6;
+    MaterialScene scene;
+    REQUIRE(scene.scene);
+    scene.settings.notifyRigidBodyCollision = true;
+    BodyMaterial floorMaterial = WithSource(FloorFriction, CombineMode::Average);
+    floorMaterial.restitution = FloorRestitution;
+    floorMaterial.surfaceType = FloorSurface;
+    const BodyShapeElement ground[] = {
+        BodyShapeElement::Box(Vec3d(FloorHalf, FloorHalf, FloorThickness))};
+    const BodyShapeElement sphere[] = {BodyShapeElement::Sphere(BoxHalf)};
+    const BodyShapeElement pillar[] = {BodyShapeElement::Box(Vec3d(BoxHalf, BoxHalf, BoxHalf))};
+    uint32 ballTag = 0;
+    uint32 floorTag = 0;
+    REQUIRE(!scene
+                 .Add(ground, Vec3d(0.0, 0.0, -FloorThickness), BodyMotion::Static, floorMaterial,
+                      &floorTag)
+                 .IsNull());
+    REQUIRE(!scene
+                 .Add(sphere, Vec3d(0.0, 0.0, DropHeight), BodyMotion::Dynamic, BodyMaterial{},
+                      &ballTag)
+                 .IsNull());
+    // 기본 재질 기둥(바닥 위, 구와 떨어진 자리)이다.
+    const Vec3d pillarAt(-FloorHalf * 0.5, 0.0, BoxHalf);
+    REQUIRE(!scene.Add(pillar, pillarAt, BodyMotion::Static, BodyMaterial{}, nullptr).IsNull());
+
+    const QueryFilter filter =
+        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic));
+    const Vec3d down(0.0, 0.0, 2.0 * TraceHeight);
+    const Vec3d side(FloorHalf * 0.5, 0.0, TraceHeight);
+    QueryParams plain;
+    HitResult hit;
+    REQUIRE(
+        scene.scene->TraceLine(side, side - down, filter, plain, TraceMode::First, &hit, nullptr));
+    CHECK(hit.blockingHit && hit.friction == 0.0 && hit.restitution == 0.0);
+    QueryParams withMaterial;
+    withMaterial.returnPhysicalMaterial = true;
+    REQUIRE(scene.scene->TraceLine(side, side - down, filter, withMaterial, TraceMode::First, &hit,
+                                   nullptr));
+    CHECK(hit.friction == FloorFriction && hit.restitution == FloorRestitution);
+    const Vec3d overPillar = pillarAt + Vec3d(0.0, 0.0, TraceHeight);
+    REQUIRE(scene.scene->TraceLine(overPillar, overPillar - down, filter, withMaterial,
+                                   TraceMode::First, &hit, nullptr));
+    CHECK(hit.physicalMaterial.IsNull());
+    CHECK(hit.friction == DefaultPhysicalMaterialFriction &&
+          hit.restitution == DefaultPhysicalMaterialRestitution);
+
+    const ObjectHandle ball{FakeRegistry, ballTag, FakeGeneration};
+    const ObjectHandle floorComponent{FakeRegistry, floorTag, FakeGeneration};
+    bool ballFound = false;
+    bool floorFound = false;
+    for (int step = 0; step < MaxDropSteps && !(ballFound && floorFound); ++step) {
+        REQUIRE(scene.Steps(1));
+        for (const PhysicsContactHit& contact : scene.scene->TakeContactHits()) {
+            if (contact.myComponent == ball) {
+                ballFound = true;
+                CHECK(contact.hit.friction == FloorFriction &&
+                      contact.hit.restitution == FloorRestitution);
+            } else if (contact.myComponent == floorComponent && contact.otherComponent == ball) {
+                floorFound = true;
+                CHECK(contact.hit.friction == DefaultPhysicalMaterialFriction &&
+                      contact.hit.restitution == DefaultPhysicalMaterialRestitution);
+            }
+        }
+    }
+
+    CHECK(ballFound && floorFound);
+}
+
 // 삼각형 hit 재질(PH7b3): complex trace가 띠 1에 맞으면 슬롯 1 재질이다.
 TEST(PhysicsMaterial_TriangleHitMaterial) {
     MaterialScene scene;
@@ -912,6 +985,8 @@ TEST(PhysicsMaterial_TriangleHitMaterial) {
     table[0].source = MaterialAsset;
     table[1].source = OtherMaterialAsset;
     table[1].surfaceType = BallSurface;
+    table[1].friction = 0.25;
+    table[1].restitution = 0.5;
     const BodyShapeElement ground[] = {StripsElement(scene.allocator, 2, !RuntimeMeshes)};
     REQUIRE(!scene.Add(ground, Vec3d::Zero(), BodyMotion::Static, BodyMaterial{}, nullptr, table)
                  .IsNull());
@@ -925,6 +1000,8 @@ TEST(PhysicsMaterial_TriangleHitMaterial) {
         QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)), params,
         TraceMode::First, &hit, nullptr));
     CHECK(hit.physicalMaterial == OtherMaterialAsset && hit.surfaceType == BallSurface);
+    // 계수도 그 슬롯 재질이다(Plume PUR18).
+    CHECK(hit.friction == 0.25 && hit.restitution == 0.5);
 }
 
 // 접촉 마찰 결합: 마찰 0·Min 재질 바닥과 기본 재질 상자는 Min(장면 기본 Average보다 크다)이라 결합

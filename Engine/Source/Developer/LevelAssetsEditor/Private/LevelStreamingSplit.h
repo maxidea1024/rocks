@@ -4,6 +4,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <LevelAssets/StreamingActorDescriptor.h>
@@ -16,6 +17,7 @@
 #include <WorldStreamingEditor/StreamingPartition.h>
 
 #include "LevelNavigationSplit.h"
+#include "LevelVolumeSplit.h"
 
 // 스트리밍 레벨의 임시 본문을 셀로 나눈다(Docs/Design/WorldStreaming 3장). 레벨 쿠킹과 Tryout
 // 복제(4.12절)가 함께 쓰므로 편집기에서 돌린 셀이 쿠킹한 셀과 같다.
@@ -39,9 +41,9 @@ public:
 struct LevelStreamingSplitState {
     explicit LevelStreamingSplitState(Allocator& stateAllocator) noexcept
         : allocator(stateAllocator), descriptors(allocator), navigation(allocator),
-          partition(allocator), actorCells(allocator), placementCells(allocator),
-          blockingGrids(allocator), clientOnlyGrids(allocator), layerTypes(allocator),
-          baseLayers(allocator) {
+          volumes(allocator), embeddedInstances(allocator), partition(allocator),
+          actorCells(allocator), placementCells(allocator), blockingGrids(allocator),
+          clientOnlyGrids(allocator), layerTypes(allocator), baseLayers(allocator) {
     }
 
     Allocator& allocator;
@@ -55,6 +57,10 @@ struct LevelStreamingSplitState {
     Array<StreamingActorDescriptor> descriptors;
     // 레벨의 navigation 데이터다(부르는 쪽이 SetSource로 넣는다). 나누기가 묶음을 셀에 놓는다.
     LevelNavigationSplit navigation;
+    // 레벨의 구운 볼륨 라이트맵이다(부르는 쪽이 SetSource로 넣는다). 나누기가 벽돌을 셀에 놓는다.
+    LevelVolumeSplit volumes;
+    // 셀을 나누기 전에 레벨에 합친 레벨 인스턴스다(World::GetLevelInstanceGuid의 값, 중첩 포함).
+    Array<Guid> embeddedInstances;
     // 나눈 결과다. 셀 번호는 partition.cells의 자리다.
     StreamingPartition partition;
     // 셀로 간 Actor의 entity와 셀 번호다.
@@ -68,6 +74,17 @@ struct LevelStreamingSplitState {
     Array<WorldLayerType> layerTypes;
     // 맵 층 번호마다, 그 층의 Actor가 저장한 navmesh에 드는지다.
     Array<bool> baseLayers;
+
+    // 셀 cell에 든 navigation 묶음의 번호다(navigation.Regions의 번호, 오름차순). 셀 나누기의 공간
+    // 자료는 navigation 묶음 뒤에 볼륨의 벽돌이 이어진 것이다.
+    Span<const uint32> NavigationRegions(usize cell) const noexcept;
+    // 셀 cell에 든 벽돌의 공간 자료 번호다(오름차순). FirstVolumeRegion을 빼면 volumes.Bricks의
+    // 번호다.
+    Span<const uint32> VolumeRegions(usize cell) const noexcept;
+
+    uint32 FirstVolumeRegion() const noexcept {
+        return static_cast<uint32>(navigation.Regions().Size());
+    }
 };
 
 // LevelRecodeCells::split이다(user = LevelStreamingSplitState*). level(Strip하고 배치를 고친 임시

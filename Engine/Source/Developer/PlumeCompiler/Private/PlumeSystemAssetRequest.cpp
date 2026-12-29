@@ -22,6 +22,7 @@
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeNodeKind.h>
+#include <PlumeSchema/PlumePortCalls.h>
 #include <PlumeSchema/PlumeOutputNodeProperties.generated.h>
 
 namespace rocks {
@@ -498,6 +499,36 @@ Result<PlumeSystemCompileEmitter> AssetRequestEmitter(const nodegraph::NodeTypeR
     return Out::Success(emitter);
 }
 
+// graph의 포트 함수 호출 판을 올린 사본이 있으면 out.upgradedGraphs에 두고 graph가 그 사본을
+// 가리키게 한다(9.7.4절 PUD405 — UE 로드 갱신, 자산은 그대로). 올릴 노드가 없으면 graph는 그대로다.
+// NoUpgrade·Newer 노드는 사본에서도 그대로라 컴파일이 Error로 알린다.
+Result<void> AssetRequestUpgrade(ObjectRegistry& objects, const nodegraph::GraphDocument*& graph,
+                                 PlumeSystemCompileInputs& out) noexcept {
+    Allocator& allocator = detail::PlumeCompilerAllocator();
+    auto made = UniquePtr<nodegraph::GraphDocument>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    Array<PlumePortUpgradeEntry> entries(allocator);
+    auto upgraded = PlumeUpgradePortCallsCopy(*graph, objects, allocator, *made.Value(), entries);
+    if (!upgraded) {
+        return Result<void>::Failure(upgraded.Error());
+    }
+
+    if (!upgraded.Value()) {
+        return Result<void>::Success();
+    }
+
+    const nodegraph::GraphDocument* copy = made.Value().Get();
+    if (auto pushed = out.upgradedGraphs.TryPushBack(Move(made.Value())); !pushed) {
+        return pushed;
+    }
+
+    graph = copy;
+    return Result<void>::Success();
+}
+
 Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandle, bool forCook,
                                PlumeSystemCompileInputs& out) noexcept {
     const nodegraph::NodeTypeRegistry& registry = *out.registry;
@@ -622,6 +653,17 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
                                             out.constantValues[index].View()};
         if (!out.rapidIterationValues.TryPushBack(constant)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 포트 함수 호출 판 올림(출력 노드 id는 그대로라 위에서 찾은 출력을 그대로 쓴다).
+    if (auto upgraded = AssetRequestUpgrade(objects, out.systemGraph, out); !upgraded) {
+        return upgraded;
+    }
+
+    for (PlumeSystemCompileEmitter& emitter : out.emitters) {
+        if (auto upgraded = AssetRequestUpgrade(objects, emitter.document, out); !upgraded) {
+            return upgraded;
         }
     }
 

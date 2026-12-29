@@ -671,6 +671,10 @@ TEST(Plume_EmitterAndScriptPackageRoundTrip) {
     data->category = Text::FromValue("Forces");
     data->description = Text::FromValue("Pushes particles");
     data->keywords = Text::FromValue("wind gust");
+    data->deprecationNote = Text::FromValue("Use Wind 2");
+    data->experimental = true;
+    data->experimentalNote = Text::FromValue("Early gusts");
+    data->usageNote = Text::FromValue("Place after forces");
     data->libraryVisibility = PlumeLibraryVisibility::Library;
     data->moduleUsageMask = 1u << static_cast<uint32>(PlumeScriptRole::ParticleUpdate);
     auto dependency =
@@ -733,6 +737,10 @@ TEST(Plume_EmitterAndScriptPackageRoundTrip) {
     CHECK(dataCopy->description.SourcePattern() == StringView("Pushes particles"));
     CHECK(dataCopy->category.SourcePattern() == StringView("Forces"));
     CHECK(dataCopy->keywords.SourcePattern() == StringView("wind gust"));
+    CHECK(dataCopy->deprecationNote.SourcePattern() == StringView("Use Wind 2"));
+    CHECK(dataCopy->experimental);
+    CHECK(dataCopy->experimentalNote.SourcePattern() == StringView("Early gusts"));
+    CHECK(dataCopy->usageNote.SourcePattern() == StringView("Place after forces"));
     CHECK(dataCopy->libraryVisibility == PlumeLibraryVisibility::Library);
     CHECK(dataCopy->moduleUsageMask ==
           (1u << static_cast<uint32>(PlumeScriptRole::ParticleUpdate)));

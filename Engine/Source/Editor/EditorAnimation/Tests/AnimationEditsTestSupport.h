@@ -37,7 +37,12 @@ inline constexpr uint64 JogId = 0x9205;
 // 시험이 더 만드는 클립의 첫 id다.
 inline constexpr uint64 ExtraId = 0x9210;
 
+// text가 expected로 보이는지다. 빈 Text는 ResolveText가 받지 않으므로 빈 글로 본다.
 inline bool ShowsAs(const Text& text, StringView expected) noexcept {
+    if (text.IsEmpty()) {
+        return expected.IsEmpty();
+    }
+
     auto shown = ResolveText(text, TextContextSnapshot::Source());
     return shown && shown.Value().value.View() == expected;
 }

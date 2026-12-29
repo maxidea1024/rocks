@@ -15,7 +15,8 @@ namespace rocks::level_detail {
 
 // EncodeLevelForTryout이 뜬 body를 안쪽 레벨까지 든 편집 구성 본문으로 바꾼다. 쿠킹과 같은
 // 합치기(EmbedLevelInstances)라 셀을 나눈 결과가 쿠킹과 같다. body.streaming.descriptors는 바깥
-// 레벨의 행이고, 합친 행으로 바뀐다. instances는 바깥 레벨의 굽는 인스턴스 행(entity 순)이며 비면
+// 레벨의 행이고, 합친 행으로 바뀐다. 합친 인스턴스의 Guid는 body.streaming.embeddedInstances에
+// 둔다. instances는 바깥 레벨의 굽는 인스턴스 행(entity 순)이며 비면
 // 본문을 그대로 둔다. standalone은 따로 읽는 인스턴스 행이고, 그 행의 상자를 안쪽 레벨의 크기로
 // 바꾼다(3.10절). 안쪽 레벨은 packages의 레벨 에셋에서 읽는다.
 //

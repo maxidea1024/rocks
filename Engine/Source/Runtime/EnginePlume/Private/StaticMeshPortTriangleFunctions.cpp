@@ -2,7 +2,7 @@
 #include "StaticMeshPortFunctionShared.h"
 #include "StaticMeshPortRowFunctions.h"
 
-#include <Core/Math/WeightedAliasTable.h>
+#include <Mesh/Common/MeshAliasTableData.h>
 #include <Mesh/StaticMesh/StaticMeshRenderLod.h>
 
 // StaticMesh 포트 삼각형
@@ -48,12 +48,9 @@ Group UnfilteredGroup(const StaticMeshPortInstanceData& state) noexcept {
                  state.unfilteredTriangleCount};
 }
 
-// 저장된 alias 표에서 고른다. UE GetEntryIndex(Rand, Rand)의 인자 평가가 오른쪽부터라 비교 난수
-// r1을 먼저, 칸 난수 r0를 다음에 뽑는다(9.20.7절 alias 표 뽑기의 난수 차례 — PUD356).
+// 저장된 alias 표에서 고른다(난수 차례는 PlumePortRandom::PickAlias).
 int32 PickTable(PlumePortRandom& random, const MeshAliasTableData& table) noexcept {
-    const float r1 = random.Rand();
-    const float r0 = random.Rand();
-    return math::PickWeightedAlias(table.probabilities.View(), table.aliases.View(), r0, r1);
+    return random.PickAlias(table.probabilities.View(), table.aliases.View());
 }
 
 // 섹션 section 안 삼각형을 넓이로 고른다(UE RandomSectionUniformTriangle — 표가 비면 삼각형 0).

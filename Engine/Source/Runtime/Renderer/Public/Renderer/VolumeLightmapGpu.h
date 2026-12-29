@@ -60,6 +60,9 @@ struct VolumeLightmapStats {
     uint32 bricks = 0;
     uint32 freeSlots = 0;
     uint32 pendingBricks = 0;
+    // 켜진 조각의 수와, 그 가운데 스트리밍 셀의 조각 수다.
+    uint32 usedParts = 0;
+    uint32 usedCellParts = 0;
     // 텍스처 두 장의 byte다.
     uint64 textureBytes = 0;
 };

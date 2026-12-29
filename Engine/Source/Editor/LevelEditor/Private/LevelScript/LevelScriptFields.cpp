@@ -3,6 +3,7 @@
 #include "LevelScriptSources.h"
 
 #include <Core/Move.h>
+#include <EditorBackend/ObjectGone.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
 #include <Object/PropertyPath.h>
@@ -123,8 +124,13 @@ Result<ObjectHandle> ReadLevelScriptField(World& world, ObjectHandle object, Gui
     FieldValue value(allocator);
     auto read =
         PathRead(world.Objects(), world.Access(), object, PropertyPath{.steps = steps}, value);
-    return read ? Result<ObjectHandle>::Success(value.reference)
-                : Result<ObjectHandle>::Failure(read.Error());
+    if (!read) {
+        return Result<ObjectHandle>::Failure(read.Error());
+    }
+
+    // 약한 참조에는 지운 객체의 handle이 남는다.
+    const bool isGone = IsObjectGone(world.Objects(), world.Access(), value.reference);
+    return Result<ObjectHandle>::Success(isGone ? ObjectHandle{} : value.reference);
 }
 
 Result<void> FindLevelScriptFieldsOf(World& world, ObjectHandle script, ObjectHandle actor,

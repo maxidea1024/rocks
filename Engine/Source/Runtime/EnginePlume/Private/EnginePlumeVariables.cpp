@@ -20,6 +20,11 @@ constinit CVar<bool> StaticMeshFailPortVar =
     cvar::Var("plume.static_mesh.fail_data_interface", false)
         .Help("Makes every Plume StaticMesh port fail to initialize (for testing).");
 
+constinit CVar<int32> CollisionCpuEnabledVar =
+    cvar::Var("plume.collision.cpu_enabled", 1)
+        .Help("Enables the CPU line traces of Plume CollisionQuery ports. 0 makes synchronous "
+              "traces report no hit and asynchronous traces queue nothing.");
+
 Result<void> Register(config::ConfigContext& context) noexcept {
     // 다른 Plume 모듈도 이 영역을 쓸 수 있다. 먼저 등록한 쪽의 것을 그대로 쓴다.
     if (auto region = context.RegisterConsoleRegion("plume");
@@ -35,7 +40,11 @@ Result<void> Register(config::ConfigContext& context) noexcept {
         return registered;
     }
 
-    return context.Register(StaticMeshFailPortVar);
+    if (auto registered = context.Register(StaticMeshFailPortVar); !registered) {
+        return registered;
+    }
+
+    return context.Register(CollisionCpuEnabledVar);
 }
 
 } // namespace rocks::engine_plume_variables

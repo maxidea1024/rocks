@@ -26,6 +26,7 @@
 namespace rocks {
 
 class PlumeDebugLineSource;
+class PlumeSkinningDataCache;
 class PlumeUvMappingCache;
 
 // Plume phase 수다(PrePhysics·PostPhysics·LateUpdate·PreRender — Docs/Design/Plume/08-Simulation/
@@ -50,6 +51,20 @@ constexpr TickPhase PlumePhaseTickPhase(uint32 phase) noexcept {
     default:
         return TickPhase::PreRender;
     }
+}
+
+// 선행 tick 단계보다 늦은 첫 Plume phase다(끝을 넘으면 PreRender — UE clamp, 08.22.6절). 효과
+// 컴포넌트의 부착 부모 선행과 SkeletalMeshPort의 스킨 메시 컴포넌트 선행(09.21.5절 tick 차례)이
+// 같이 쓴다.
+//   PlumeNextPhaseAfter(TickPhase::LateUpdate) == PlumePreRenderPhase
+constexpr uint32 PlumeNextPhaseAfter(TickPhase prerequisite) noexcept {
+    for (uint32 phase = PlumePrePhysicsPhase; phase < PlumePhaseCount; ++phase) {
+        if (static_cast<uint32>(PlumePhaseTickPhase(phase)) > static_cast<uint32>(prerequisite)) {
+            return phase;
+        }
+    }
+
+    return PlumePreRenderPhase;
 }
 
 // World 하나의 Plume 효과를 Plume phase마다 묶음으로 도는 World subsystem이다(UE
@@ -112,6 +127,10 @@ public:
     void OnWorldEndPlay(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
     void OnTickFunction(World& world, uint8 function, const TickContext& context) noexcept override;
+    // 포트 프레임 끝 호출을 돌린다(PlumeSimulationHost::RunPortFrameEnd — Docs/Design/Plume/
+    // 09-DataPorts/09.22-Pu8g5CollisionQueryPort.ko.md 9.22.4절: 그 프레임의 모든 Plume step·다른
+    // tick·파괴 정리 뒤). pause 중에도 돈다(쌓인 일이 없으면 아무것도 하지 않는다).
+    void OnFrameEnd(World& world, const TickContext& context) noexcept override;
 
     // 효과 하나를 더한다: (data, 놓을 phase) 묶음을 찾거나 만들고 인스턴스를 더해 활성한 뒤
     // (PlumeSystemBatch::AddInstance — 다음 무리 tick에 생성) 완료 처리기를 건다. phase는 원하는
@@ -218,6 +237,26 @@ public:
     // Docs/Design/Plume/09-DataPorts/09.20.9-Pu8g3UvMapping.ko.md "World 캐시"). Initialize가
     // 만들고 phase 0 시작마다 캐시만 쥔 항목을 지운다. 정리는 모두 놓는다(초기화 전 null).
     PlumeUvMappingCache* UvMappings() const noexcept;
+
+    // 이 World의 공유 skinning 캐시다(EnginePlume 내부 — SkeletalMesh 포트가 항목을 얻는다,
+    // Docs/Design/Plume/09-DataPorts/09.21-Pu8g4SkeletalMeshPort.ko.md 9.21.5절). Initialize가
+    // 만들고 phase 1–3 tick 맨 앞에서 항목을 tick한다. 정리는 약한 목록을 비운다(초기화 전 null).
+    PlumeSkinningDataCache* SkinningData() const noexcept;
+
+    // 마지막 phase 0이 받은 World 프레임 번호와 dt다(9.21.5절 tick 2 — 처음 프레임 전 0).
+    uint64 FrameIndex() const noexcept {
+        return frameIndex_;
+    }
+
+    float FrameDeltaSeconds() const noexcept {
+        return frameDeltaSeconds_;
+    }
+
+    // 지금 도는 Plume phase다: 묶음 일(phase tick) 안이면 그 phase, solo 보조 tick 안이면 그 효과의
+    // phase, 아니면(무리 밖 API·phase 밖) −1이다(9.21.5절 tick 3).
+    int32 ActivePhase() const noexcept {
+        return inGroupTick_ ? phaseCursor_ : soloPhase_;
+    }
 
 #if ROCKS_WITH_EDITOR_DATA
     // ---- 편집기 시점(Docs/Design/Plume/09-DataPorts/09.18-Pu8g1CameraPort.ko.md 9.18.7절) ----
@@ -361,6 +400,9 @@ private:
     // 캐시는 정리(Cleanup)가 비우고, 인스턴스가 쥔 매핑은 호스트가 인스턴스를 없앨 때 놓인다(둘 다
     // World가 AssetManager보다 먼저 끝나는 동안). 인스턴스는 매핑을 놓을 때 캐시에 닿지 않는다.
     UniquePtr<PlumeUvMappingCache> uvMappings_;
+    // 공유 skinning 캐시다(9.21.5절). 약한 목록만 갖고 항목(과 PreSkin lease)은 인스턴스가 쥔다 —
+    // 인스턴스는 호스트와 함께 없어진다(UV 캐시와 같은 수명 규칙).
+    UniquePtr<PlumeSkinningDataCache> skinningData_;
     // 호스트는 표 뒤에 선언한다: 먼저 없어져야 이미터가 놓는 추정 기록·공유 값이 살아 있다.
     UniquePtr<PlumeSimulationHost> host_;
     usize liveEffects_ = 0;
@@ -368,6 +410,10 @@ private:
     // 0까지 PreRender로 남는다).
     int32 phaseCursor_ = -1;
     bool inGroupTick_ = false;
+    // solo 보조 tick 중인 효과의 phase다(밖이면 −1).
+    int32 soloPhase_ = -1;
+    uint64 frameIndex_ = 0;
+    float frameDeltaSeconds_ = 0.0f;
     // 옮기기 중(알림을 모은다)인 깊이다.
     uint32 deferNotices_ = 0;
     bool dispatching_ = false;
@@ -375,6 +421,7 @@ private:
     bool delivering_ = false;
     bool cleanedUp_ = false;
     bool beginWarned_ = false;
+    bool frameEndWarned_ = false;
     bool tickWarned_ = false;
 #if ROCKS_WITH_EDITOR_DATA
     PlumeEditorView editorView_;

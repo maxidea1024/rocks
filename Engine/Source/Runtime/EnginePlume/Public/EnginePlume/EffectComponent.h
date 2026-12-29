@@ -448,6 +448,32 @@ public:
     // ISM에서 읽을 인스턴스 번호다(−1은 컴포넌트 자체 변환). 사본 값과 같으면 실행 객체를 다시
     // 만들지 않는다(UE ChangeId를 올리지 않음).
     Result<void> SetStaticMeshPortInstanceIndex(StringView name, int32 index) noexcept;
+    // ---- SkeletalMesh User 포트(EffectComponentSkeletalMeshPorts.cpp — Docs/Design/Plume/
+    // 09-DataPorts/09.21.9-Pu8g4EditorTestsDecisions.ko.md 9.21.10절, UE Set Niagara Skeletal Mesh
+    // Component·SetSkeletalMeshDataInterfaceSamplingRegions·…FilteredBones·…FilteredSockets) ----
+    // 넷 모두 name(User. 앞부분은 있어도 없어도 된다)의 SkeletalMeshPort override 사본을 고친 뒤
+    // RefreshUserPort를 부른다(도는 인스턴스는 메시를 다시 찾는다).
+    //
+    // 사용 예(캐릭터 손 뼈에서 불꽃을 낸다):
+    //   (void)effect.SetSkeletalMeshPortComponent("Body", characterMesh);
+    //   const Name hands[] = {leftHand, rightHand};
+    //   (void)effect.SetSkeletalMeshPortFilteredBones("Body", hands);
+    //
+    // 오류: World 밖 WrongContext, 인자 검사(아래 — Warning), 그 밖은 UserPortOverride 오류 그대로,
+    // 선언이 SkeletalMeshPort가 아님 TypeMismatch, 할당 실패, RefreshUserPort 오류. 실패하면 사본
+    // 칸은 그대로다.
+    //
+    // component(World의 SkinnedMeshComponent — 파생 포함)의 pose와 메시를 읽게 한다. 원천 Actor는
+    // 비운다(PUD345). 빈 handle은 InvalidArgument, SkinnedMeshComponent가 아닌(또는 없는) 객체는
+    // TypeMismatch다. component는 저장되지 않는다(실행 중 원천).
+    Result<void> SetSkeletalMeshPortComponent(StringView name, ObjectHandle component) noexcept;
+    // 표본 영역·필터 뼈·필터 소켓 이름 목록을 바꾼다(빈 목록은 비우기). 값이 같으면 다시 만들지
+    // 않는다.
+    Result<void> SetSkeletalMeshPortSamplingRegions(StringView name,
+                                                    Span<const Name> regions) noexcept;
+    Result<void> SetSkeletalMeshPortFilteredBones(StringView name, Span<const Name> bones) noexcept;
+    Result<void> SetSkeletalMeshPortFilteredSockets(StringView name,
+                                                    Span<const Name> sockets) noexcept;
 
     // 뒤 단계 setter다(PUD170 — PU6·PU12에서 동작). 지금은 Unsupported이고 필드를 바꾸지 않는다.
     Result<void> SetRenderingEnabled(bool enabled) noexcept;

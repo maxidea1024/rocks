@@ -51,7 +51,7 @@ const FieldSchema* FindLevelScriptField(const TypeSchema& schema, StringView nam
 Result<void> FindLevelScriptFieldsOf(World& world, ObjectHandle script, ObjectHandle actor,
                                      Array<LevelScriptField>& out) noexcept;
 
-// object의 참조 필드 field가 가리키는 객체다(없으면 null handle). 오류: 읽기의 원인.
+// object의 참조 필드 field가 가리키는 객체다(없거나 지운 객체면 null handle). 오류: 읽기의 원인.
 Result<ObjectHandle> ReadLevelScriptField(World& world, ObjectHandle object, Guid field,
                                           Allocator& allocator) noexcept;
 

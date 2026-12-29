@@ -15,6 +15,7 @@ public static partial class PolicyChecks
     [
         // 문구 allocator 바꾸기(Docs/Design/Localization 4.8절) — 제품 코드가 쓰면 실패 주입 모드가 출하된다.
         TestOnlyHeader("Localization/TextAllocatorOverride.h", "Core/Source/Runtime/Localization/Private/TextAllocator.cpp"),
+        TestOnlyHeader("Localization/TextContractOverride.h", "Core/Source/Runtime/Localization/Private/TextFormatCheck.cpp"),
     ];
 
     private static (string, string, Regex) TestOnlyHeader(string header, string implementation) =>

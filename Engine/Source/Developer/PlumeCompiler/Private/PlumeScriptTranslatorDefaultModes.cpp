@@ -150,7 +150,7 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
     // 입자 갱신 단계 속성은 LowerMapGet이 모드 없이 읽는다(06.12.20절 PUD116 — static 읽기만 여기
     // 온다).
     // 시스템·이미터 갱신 단계 Custom은 연결 그래프를 컴파일하지 않고, Binding은 막는다.
-    // FailIfPreviouslyNotSet 속성은 막는다.
+    // FailIfPreviouslyNotSet은 아래 규칙이 속성과 그 밖 이름을 함께 정한다.
     const bool attribute = ReadsAttribute(aliased);
     const bool custom = mode == PlumeDefaultMode::Custom;
     const bool binding = mode == PlumeDefaultMode::Binding;
@@ -164,13 +164,28 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
         }
     }
 
-    if (!attribute && mode == PlumeDefaultMode::FailIfPreviouslyNotSet) {
+    if (mode == PlumeDefaultMode::FailIfPreviouslyNotSet) {
         // 진단이 나지 않는 경우만 Value로 컴파일한다(규칙 3 — 진단은 PU17). 앞선 쓰기는 사슬
         // 쓰기와 보이는 기본값 핀 읽기의 기록이다(숨은 핀 기록은 UE에서 명시 정의가 아니다).
+        // 속성 이름도 같다(06.12.16절 규칙 5 개정 — PUD409): 앞서 설정되었으면 보통 속성 읽기다
+        // (UE는 모드를 읽기에 쓰지 않고 진단만 한다 — 7360–7368). 수식 속성은 원본 이름으로 찾는다.
+        const Name search = FailIfNotSetSearchName(name, aliased, id, key);
+        if (search.IsNone()) {
+            return false;
+        }
+
         uint32 written = FrontNone;
-        bool set = LatestWrite(head, name, written);
+        bool set = LatestWrite(head, search, written);
         for (const FrontMapEntry& entry : implicit_) {
-            set = set || (entry.name == name && !entry.hidden);
+            set = set || (entry.name == search && !entry.hidden);
+        }
+
+        // 입자 갱신 단계 속성(여기는 static 읽기만 온다)은 입자 생성의 사슬 쓰기 이름도 본다
+        // (6.12.20절 규칙 7 — 데이터셋 읽기 길과 같은 판정).
+        if (attribute && !spawn_ && !instance_) {
+            for (const Name spawned : request_.spawnWrittenAttributes) {
+                set = set || spawned == search;
+            }
         }
 
         const bool dependencyFree = ModeNamespaceIs(keyText, TranslatorEngineNamespace) ||
@@ -188,6 +203,16 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
     }
 
     return supported;
+}
+
+Name PlumeScriptTranslator::FailIfNotSetSearchName(Name name, StringView text, Guid id,
+                                                   Name pin) noexcept {
+    Name source;
+    if (!ReadsAttribute(text) || ModifierOf(text, source, id, pin) == FrontModifier::None) {
+        return name;
+    }
+
+    return source;
 }
 
 bool PlumeScriptTranslator::DefaultPinHidden(Name key,

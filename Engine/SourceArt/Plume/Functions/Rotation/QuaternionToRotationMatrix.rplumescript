@@ -1,0 +1,135 @@
+// QuaternionToRotationMatrix: mesh sampling function, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id c6347cf3-9d27-4938-a5ba-3cce4e30435d.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "58d63df8-8810-4d64-9f8f-5765fed1f2cd",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "ab782bfe-3780-5db6-9200-a3e298118b13",
+    "graphs": [
+      {
+        "id": "ab782bfe-3780-5db6-9200-a3e298118b13",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "b3370d85-f039-5f23-93f9-8b86a428d4b4",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Matrix",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": -288.0,
+              "y": 384.0
+            }
+          },
+          {
+            "id": "acbd4f8d-ee5a-5340-8f08-f19ad6e62889",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Quaternion",
+                "type": "quat",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 5,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -1168.0,
+              "y": 384.0
+            }
+          },
+          {
+            "id": "119bfb41-0c0e-59ea-8d6f-1dc95187bc88",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "\tconst float x2 = Q.x + Q.x;  const float y2 = Q.y + Q.y;  const float z2 = Q.z + Q.z;\n\tconst float xx = Q.x * x2;   const float xy = Q.x * y2;   const float xz = Q.x * z2;\n\tconst float yy = Q.y * y2;   const float yz = Q.y * z2;   const float zz = Q.z * z2;\n\tconst float wx = Q.w * x2;   const float wy = Q.w * y2;   const float wz = Q.w * z2;\n\n\tM[0][0] = 1.0f - (yy + zz);\tM[1][0] = xy - wz;\t\t\t\tM[2][0] = xz + wy;\t\t\tM[3][0] = 0.0f;\n\tM[0][1] = xy + wz;\t\t\tM[1][1] = 1.0f - (xx + zz);\t\tM[2][1] = yz - wx;\t\t\tM[3][1] = 0.0f;\n\tM[0][2] = xz - wy;\t\t\tM[1][2] = yz + wx;\t\t\t\tM[2][2] = 1.0f - (xx + yy);\tM[3][2] = 0.0f;\n\tM[0][3] = 0.0f;\t\t\t\tM[1][3] = 0.0f;\t\t\t\t\tM[2][3] = 0.0f;\t\t\t\tM[3][3] = 1.0f;\n",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "Q",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "M",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -880.0,
+              "y": 384.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "119bfb41-0c0e-59ea-8d6f-1dc95187bc88",
+              "M"
+            ],
+            "to": [
+              "b3370d85-f039-5f23-93f9-8b86a428d4b4",
+              "Matrix"
+            ]
+          },
+          {
+            "from": [
+              "acbd4f8d-ee5a-5340-8f08-f19ad6e62889",
+              "Output"
+            ],
+            "to": [
+              "119bfb41-0c0e-59ea-8d6f-1dc95187bc88",
+              "Q"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

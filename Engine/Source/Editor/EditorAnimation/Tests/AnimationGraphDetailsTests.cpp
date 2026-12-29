@@ -610,11 +610,12 @@ TEST(EditorAnimation_GraphDetailsChecksWrittenGraphs) {
     };
     const usize undos = bench.UndoCount();
     int32 notices = bench.window.notices;
-    CHECK(!bench.WriteCalled(bench.graphAsset));
+    // 대리 객체는 값을 받고, 그래프에 쓸 때 거절한다.
+    CHECK(bench.WriteCalled(bench.graphAsset));
     CHECK(bench.UndoCount() == undos && hasInputs(false));
     CHECK(bench.window.notices == ++notices);
     CHECK(ShowsAs(bench.window.detail, "An animation graph cannot call itself"));
-    CHECK(!bench.WriteCalled(FixedId(MissingGraphId)));
+    CHECK(bench.WriteCalled(FixedId(MissingGraphId)));
     CHECK(bench.UndoCount() == undos && hasInputs(false));
     CHECK(bench.window.notices == ++notices);
     CHECK(ShowsAs(bench.window.detail, "The animation graph could not be read; see the log"));

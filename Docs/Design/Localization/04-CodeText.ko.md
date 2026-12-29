@@ -154,14 +154,29 @@ struct TextArgument {
 - 값은 `Format`이 이력 노드로 복사하므로 호출 뒤 수명이 필요 없다.
 - 숫자를 문자열로 바꿔 넘기지 않는다. 숫자 그대로 넘겨야 언어를 바꿀 때 복수형과 숫자 표기가 다시 계산된다(LR6·LR7).
 - **이름 검사**: `Format` 때 원문의 인자 이름 집합과 비교한다. 모자라거나 남으면 잘못이다. 형식 검사(원문이 숫자를 요구하는 `plural`·`selectordinal`·`number` 자리에 Text)도 같다.
-- **처리는 패턴의 출처로 나눈다.** 패턴이 코드 문구(C++ `Loc`)면 코드 버그라 계약 위반이다: 모든 구성에서 Fatal(`"Text format arguments do not match the source of <key>: missing Count"`)이다 — 저장소 규칙 "계약 위반 검사(Fatal)는 모든 구성에서 유지한다"(`Base/Compiler.h`)를 따른다. 빈 패턴, `MaxTextArguments` 초과, 잘못된 인자 이름, 빈 Text 인자, 같은 이름 두 번도 같은 계약 위반이다(LZ1a). 패턴이 데이터(에셋 문구)면 디자이너의 데이터 편집이 에디터를 죽이지 않도록 언제나 Error와 원문 패턴 그대로의 Text다(화면에 `{Name}`이 보여 문제가 숨지 않는다). Sparks는 컴파일 때 대조하므로 실행 중에는 생기지 않는다.
+- **처리는 패턴의 출처로 나눈다.** 패턴이 코드 문구(C++ `Loc`)면 코드 버그라 계약 위반이다: Debug·Asan·Development는 Error 로그(`"Text format arguments do not match the source of '<key>': missing Count"`) 뒤 Fatal이고, Release는 멈추지 않는다(아래 "LZ21b 구현 규칙"). 빈 패턴, `MaxTextArguments` 초과, 잘못된 인자 이름, 빈 Text 인자, 같은 이름 두 번도 같은 계약 위반이다(LZ1a). 패턴이 데이터(에셋 문구)면 디자이너의 데이터 편집이 에디터를 죽이지 않도록 언제나 Error와 원문 패턴 그대로의 Text다(화면에 `{Name}`이 보여 문제가 숨지 않는다). Sparks는 컴파일 때 대조하므로 실행 중에는 생기지 않는다.
 - `IsCharType`(구현 이름 `detail::IsTextCharType`)은 Localization 안에 둔다(`char`·`wchar_t`·`char8_t`·`char16_t`·`char32_t` — Base에 없음).
 - 번역문은 원문 이름의 부분집합만 쓸 수 있다. 이는 들어오는 문(7.9절)이 막는다.
 - 지금 `Text::Format`의 "쓰지 않는 인자 허용" 규칙은 원문 기준으로 거부로 바꾼다.
 - **구현(LZ1c)** — `Localization/Private/TextFormatCheck.cpp`:
-  - pattern은 원문을 가진 Text(Localized·Invariant)여야 한다(아니면 Fatal). intern한 Loc은 intern 때 모아 둔 인자 목록을, 그 밖은 `Format` 때 원문을 읽는다.
-  - "코드 문구"는 intern 노드(`Loc`·`Invariant`)와 Invariant·`FromValue` pattern이다. 불일치·문법 오류는 원인(키 또는 TextId, 빠진·남은·종류가 틀린 인자 이름)을 Error 로그로 남긴 뒤 Fatal이다. "데이터"(intern 아닌 Localized — 에셋)는 Error 로그 뒤 pattern 그대로를 돌려준다.
+  - pattern은 원문을 가진 Text(Localized·Invariant)여야 한다(아니면 계약 위반). intern한 Loc은 intern 때 모아 둔 인자 목록을, 그 밖은 `Format` 때 원문을 읽는다.
+  - "코드 문구"는 intern 노드(`Loc`·`Invariant`)와 Invariant·`FromValue` pattern이다. 불일치·문법 오류는 원인(키 또는 TextId, 빠진·남은·종류가 틀린 인자 이름)을 Error 로그로 남긴 뒤 Fatal이다(Release는 LZ21b). "데이터"(intern 아닌 Localized — 에셋)는 Error 로그 뒤 pattern 그대로를 돌려준다.
   - 인자 이름 규칙은 PascalCase(`[A-Z][A-Za-z0-9]*`)다. 넘긴 값의 종류는 Text·코드 문구가 Text, 정수·실수가 Number다. `{Name}`·`josa` 자리는 어느 쪽이든 받는다.
+
+- **LZ21b 구현 규칙 — 배포 빌드에서는 멈추지 않는다**(2026-12-28, 조율 세션 요청). 문구를 만들다 멈추면 그 문구가 알리려던 일보다 피해가 크다: 저장 실패를 알리는 창이 인자 하나 때문에 에디터를 끝내면 저장하지 못한 작업까지 잃는다. UE `FText::Format`은 어느 구성에서도 멈추지 않는다(남는 인자는 무시하고, 모자란 자리는 `{Name}`을 그대로 보인다). 그래서 `Text::Format`의 계약 위반만 `Base/Compiler.h`의 "계약 위반 검사(Fatal)는 모든 구성에서 유지한다"에서 뺀다. 검사는 모든 구성에 그대로 있고 Error 로그도 늘 남긴다. 바뀌는 것은 그다음뿐이다. `Base/Compiler.h`의 주석은 고치지 않는다(모든 파일을 다시 빌드하게 하고, 예외는 이 절이 정본이다). `Text.h`(`Metadata`·`Format`)와 `Loc.h`(`Format`)의 주석도 같은 까닭으로 아직 "모든 구성에서 Fatal"이라고 적혀 있다. 두 헤더의 코드를 고칠 때 이 절에 맞춘다(고친 주석은 11장 LZ21 행의 커밋에 있다). 이 위반은 메모리나 상태를 망가뜨리지 않고, 계속할 때의 값이 아래처럼 분명하다.
+  - Debug·Asan·Development: Error 로그 뒤 Fatal(지금과 같다). 틀린 문구를 처음 띄운 사람이 바로 안다. 개발용 에디터도 여기에 든다. 그 전에 잡는 것은 text-check의 인자 대조(7.7절 (3), LZ21a)다.
+  - Release(`IsReleaseBuild`): Error 로그 뒤 계속한다.
+
+    | 위반 | 돌려주는 값 |
+    |---|---|
+    | 쓰지 않는 인자만 남음 | 그 인자를 빼고 만든 문구 |
+    | 빈 Text 인자 | 그 자리가 빈 글자인 문구 |
+    | 빈 패턴 | 빈 Text |
+    | 그 밖(모자란 인자, 종류가 틀림, 문법 오류, 잘못된 이름, 같은 이름 두 번, 너무 많은 인자, 원문이 아닌 패턴, 메타데이터 패턴) | 패턴 그대로의 Text(`{Name}`이 보인다 — 데이터 패턴의 지금 처리와 같다) |
+
+  - 데이터 패턴(에셋 문구)의 처리는 구성과 상관없이 그대로다(Error 로그와 패턴 그대로).
+  - 참조 수 넘침은 상태가 이미 망가진 것이라 모든 구성에서 Fatal이다.
+  - 두 처리를 어느 구성에서나 시험하도록 시험 전용 공개 헤더 `<Localization/TextContractOverride.h>`의 `ScopedTextContractOverride(TextContractMode)`가 그 범위 동안 **그 스레드의** 처리(`Stop`·`Report`)를 바꾼다. 정책 `test-only-header`가 시험 밖의 include를 거부한다.
 
 ### 4.7 지금 코드에서 바뀌는 것
 

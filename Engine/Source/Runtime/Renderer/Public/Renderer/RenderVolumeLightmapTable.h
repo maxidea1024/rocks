@@ -85,7 +85,7 @@ public:
     }
 
     // 켜진 볼륨의 벽돌 목록이다(표본 구 보기 — Docs/Design/Ignis 14.19.5절). 바탕의 벽돌 다음에
-    // 켠 차례로 조각의 벽돌이 온다. 꺼져 있으면 비어 있다. 합친 색인이 바뀐 뒤 처음 부를 때
+    // 덮는 차례로 조각의 벽돌이 온다. 꺼져 있으면 비어 있다. 합친 색인이 바뀐 뒤 처음 부를 때
     // 만들고, 다음 Apply나 Plan까지 유효하다. Plan 뒤에 부른다. 오류: 할당 실패.
     Result<Span<const VolumeLightmapSampleBrick>> SampleBricks() noexcept;
 
@@ -98,6 +98,15 @@ public:
     }
 
     uint32 PendingBrickCount() const noexcept;
+
+    // 켜진 조각의 수와, 그 가운데 스트리밍 셀의 조각 수다(통계).
+    uint32 UsedPartCount() const noexcept {
+        return static_cast<uint32>(usedParts_.Size());
+    }
+
+    uint32 UsedCellPartCount() const noexcept {
+        return usedCellPartCount_;
+    }
 
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
@@ -115,14 +124,13 @@ private:
         uint32 generation = 0;
         bool alive = false;
         bool isBase = false;
+        // 스트리밍 셀의 조각인가다(RenderVolumeLightmapDesc::isCell).
+        bool isCell = false;
         bool isUsed = false;
         // 자리를 배정받았는가다.
         bool isPlaced = false;
         RenderVolumeLightmapState state = RenderVolumeLightmapState::Rejected;
         RenderVolumeLightmapStatus* status = nullptr;
-        // 추가한 차례와 켠 차례다.
-        uint64 addSerial = 0;
-        uint64 useSerial = 0;
         Box<double> bounds;
         IntVec3 indirectionDimensions;
         uint32 brickSize = 0;
@@ -130,8 +138,11 @@ private:
         uint32 uploadedBricks = 0;
         // 바탕의 색인이다(칸마다 자기 벽돌 번호와 칸 수).
         Array<uint32> indirection;
-        // 조각의 벽돌마다 바탕 색인의 칸 번호다.
+        // 조각의 벽돌마다 바탕 색인의 칸 번호다. 커지는 순서이고 겹치지 않는다.
         Array<uint32> positions;
+        // 조각의 칸을 모두 담는 상자다(양 끝을 포함한다).
+        IntVec3 firstCell;
+        IntVec3 lastCell;
         // 올리지 않은 벽돌의 texel이다(다 올리면 비운다).
         Array<uint32> texels;
         Array<uint32> slots;
@@ -144,20 +155,36 @@ private:
     void Use(const RenderVolumeLightmapUse& use) noexcept;
     void Reject(uint32 row, ErrorCode error, const char* reason) noexcept;
     void ReleaseSlots(Row& row) noexcept;
+    // 켜거나 끈 볼륨을 목록과 고칠 칸에 반영한다. 끄기는 행의 칸과 자리를 비우기 전에 부른다.
+    void StartUsing(uint32 row) noexcept;
+    void StopUsing(uint32 row) noexcept;
+    void StopUploading(uint32 row) noexcept;
+    void MarkPartCells(const Row& row) noexcept;
     // 거부되지 않은 조각의 수다.
     uint32 AcceptedParts() const noexcept;
-    // 차례가 afterSerial보다 뒤인 첫 행이다(없으면 NoRow): 올리는 중인 볼륨은 추가한 차례, 켜진
-    // 조각은 켠 차례다.
-    uint32 NextUploading(uint64 afterSerial) const noexcept;
-    uint32 NextUsedPart(uint64 afterSerial) const noexcept;
     Result<void> CopyBricks(Row& row, const RenderVolumeLightmapDesc& desc) noexcept;
     Result<void> Place(uint32 row, const VolumeLightmapUploadLimits& limits) noexcept;
-    Result<void> MergeIndirection() noexcept;
+    // 합친 색인을 지금 상태로 맞추고 올릴 것을 out에 담는다.
+    Result<void> UpdateIndirection(VolumeLightmapUploadPlan& out) noexcept;
+    Result<void> RebuildIndirection() noexcept;
+    // 켜진 볼륨들에서 구한 칸 하나의 색인 값이다.
+    uint32 EntryOf(uint32 cell) const noexcept;
 
     Array<Row> rows_;
+    // 올리는 중인 행이다. 추가한 차례다.
+    Array<uint32> uploading_;
+    // 켜진 조각의 행이다. 뒤의 것이 앞의 것을 덮는다: 셀의 조각이 먼저이고, 그 안에서 켠 차례다.
+    Array<uint32> usedParts_;
+    uint32 usedCellPartCount_ = 0;
     // 벽돌 자리마다 쓰는가다.
     Array<bool> slotUsed_;
     Array<uint32> merged_;
+    // GPU의 색인이 지금 상태와 다를 수 있는 곳이다: 전부이거나 칸의 목록이다. 색인을 올린 계획을
+    // 확정할 때만 지운다. 그래서 실패한 프레임 뒤에도 고칠 곳을 잃지 않는다.
+    bool isRebuildNeeded_ = true;
+    Array<uint32> dirtyCells_;
+    // 이번 계획이 올리는 칸이다.
+    Array<VolumeLightmapCellEdit> edits_;
     // 표본 구 보기의 벽돌 목록이다.
     Array<VolumeLightmapSampleBrick> sampleBricks_;
     VolumeLightmapLayout layout_;
@@ -167,11 +194,7 @@ private:
     // 거부되지 않은 바탕의 행이다(없으면 NoRow).
     uint32 baseRow_;
     uint32 usedSlotCount_ = 0;
-    uint64 nextSerial_ = 1;
     uint64 contractViolations_ = 0;
-    // 합친 색인을 다시 만들어야 하는가와, 만든 것을 아직 올리지 않았는가다.
-    bool isMergeDirty_ = false;
-    bool isIndirectionPending_ = false;
     // 벽돌 목록이 합친 색인보다 오래됐는가다.
     bool areSampleBricksDirty_ = false;
 };

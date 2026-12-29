@@ -6,6 +6,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/ObjectGone.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/ActorListing.h>
 #include <EditorBackend/WorldEditing/EntityReferenceRead.h>
@@ -474,8 +475,10 @@ Result<InspectorReferenceValue> InspectorSource::ReadReference(uint64 key) const
             return Read::Failure(read.Error());
         }
 
-        return Read::Success(
-            InspectorReferenceValue{.state = read.Value(), .object = value.reference});
+        // 지운 객체를 가리키던 약한 참조는 빈 값이다. 실행 취소로 객체가 돌아오면 다시 그 객체다.
+        const bool isGone = IsObjectGone(Registry(), Access(), value.reference);
+        return Read::Success(InspectorReferenceValue{
+            .state = read.Value(), .object = isGone ? ObjectHandle{} : value.reference});
     }
 
     // 지난 원소 번호일 수 있다(다시 짓기를 기다린다).

@@ -203,6 +203,15 @@ private:
     void CheckServices() noexcept;
     // 기반 체인(자기 제외)에서 이름이 같은 멤버다. folded면 Sparks 멤버를 대소문자 무시로 찾는다.
     uint32 FindInherited(uint32 owner, StringView name, bool foldSparks) const noexcept;
+    // class 멤버 이름(필드·이벤트)이 엔진 기반의 필드·이벤트와 등록부에서 겹치는지다(대소문자
+    // 무시 — SparksBinding 13절 B42). Visible은 schema에 보이는 것, Hidden은 `hiddenNames`다. 겹친
+    // 엔진 타입의 심볼을 돌려주고 found에 엔진 쪽 이름을 준다. 없으면 NoSymbol이다.
+    enum class EngineNameSet : uint8 {
+        Visible,
+        Hidden
+    };
+    uint32 FindEngineFieldName(uint32 owner, StringView name, EngineNameSet set,
+                               StringView& found) const noexcept;
     // 타입 심볼(자기 포함)과 기반 체인에서 멤버를 정확한 이름으로 찾는다.
     uint32 FindMemberInChain(uint32 type, StringView name) const noexcept;
     bool SameSignature(uint32 left, uint32 right) const noexcept;

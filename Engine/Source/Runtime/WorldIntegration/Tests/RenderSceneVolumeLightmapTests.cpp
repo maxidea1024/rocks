@@ -22,6 +22,8 @@ constexpr double FrameSeconds = 1.0 / 60.0;
 // 다른 Level 자료의 인스턴스 키다(광원 키는 하나 큰 값).
 constexpr uint64 OtherLevelKey = 0x200;
 
+constexpr AssetId MapAsset{Guid{0x4d4150, 1}};
+
 // 벽돌이 있는 볼륨과 Static 점광원을 가진 주 Level의 장면이다.
 struct VolumeRig {
     explicit VolumeRig(AssetEnv& sceneEnv) noexcept
@@ -55,7 +57,12 @@ struct VolumeRig {
             rebaked.lowQualityOnly = true;
         }
 
-        const LitSpec specs[] = {spec, rebaked};
+        // 셀 조각의 byte를 가진 자료다.
+        LitSpec bricks = SpecOf(LitCId, OtherLevelKey * 2);
+        bricks.hasVolumeBricks = true;
+        bricks.isOwnVolumePart = true;
+        bricks.isVolumeStreamed = isCellStreamed;
+        const LitSpec specs[] = {spec, rebaked, bricks};
         lit.scene.streamedIo = &io;
         if (areTexturesReady) {
             MakeTexturesReady(lit.resources);
@@ -72,7 +79,7 @@ struct VolumeRig {
             return false;
         }
 
-        level = lit.scene.Adopt(source, LitAId, {}, true);
+        level = lit.scene.Adopt(source, LitAId, {}, true, MapAsset);
         return !level.IsNull() && world.BeginPlay().IsOk() && lit.scene.rig.Settle() &&
                world.Tick(FrameSeconds).IsOk();
     }
@@ -82,6 +89,14 @@ struct VolumeRig {
         const bool built = lit.Frame(frame, accepted) && frame.packets.Size() == 1u;
         CHECK(built);
         return built ? &frame.packets[0].changes : nullptr;
+    }
+
+    // 고운 벽돌이 든 셀을 편입한다(실패하면 null).
+    ObjectHandle AdoptCell(AssetId texture = {}) noexcept {
+        auto part = lit.scene.MakeBrickPart(LitCId, texture);
+        const AuthoredLevel cell = lit.scene.Author(false);
+        return part ? lit.scene.Adopt(cell, 0, {}, false, MapAsset, nextCell++, Move(part))
+                    : ObjectHandle{};
     }
 
     bool End() noexcept {
@@ -95,6 +110,9 @@ struct VolumeRig {
     // LitBId를 주 Level이 아닌 Level의 자료로 만든다. 볼륨은 조각이고, atlas는 주 Level의 자료가
     // 쓰지 않는 텍스처(LitTextureIds[1])를 기다린다.
     bool isOtherLevelPart = false;
+    // 셀 조각의 byte를 sidecar에 둔다.
+    bool isCellStreamed = false;
+    int32 nextCell = 0;
     AuthoredLevel source;
     AuthoredLevel body;
     LightBakeKey lampKey;
@@ -503,6 +521,253 @@ TEST(WorldIntegration_DetachedSceneKeepsVolumeStatus) {
     CHECK(rig.lit.connection->PendingReleases() == 0u);
 }
 
+// 스트리밍 셀의 조각은 바탕이 준비된 뒤 보내고, capture를 기다리게도 다시 찍게도 하지 않는다.
+// 화면을 견주는 쪽은 PendingLoads로 기다린다.
+TEST(WorldIntegration_CellVolumeLeavesCapturesAlone) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    VolumeRig rig(env);
+    REQUIRE(rig.Begin(true));
+    World& world = *rig.lit.scene.world;
+    const ObjectHandle cell = rig.AdoptCell();
+    REQUIRE(!cell.IsNull());
+    // 바탕보다 먼저 온 셀은 기다린다.
+    const render::SceneChangeList* changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+    const render::RenderVolumeLightmapAdd base = changes->volumeLightmapAdds[0];
+    CHECK((base.desc.IsBase() && !base.desc.isCell));
+    base.desc.status->PublishReady();
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+    const render::RenderVolumeLightmapAdd part = changes->volumeLightmapAdds[0];
+    CHECK((!part.desc.IsBase() && part.desc.isCell));
+    CHECK(part.desc.ambientVector.texels[1] == LitVolumeByte(LitOwnVolumeSeed, 1));
+    CHECK((changes->pendingLoads == 0u && rig.lit.subsystem->PendingLoads() == 1u));
+    CHECK(changes->skyLightChanged);
+    part.desc.status->PublishReady();
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapUses.Size() == 1u));
+    CHECK((changes->volumeLightmapUses[0].id == part.id && changes->volumeLightmapUses[0].used));
+    CHECK((!changes->skyLightChanged && rig.lit.subsystem->PendingLoads() == 0u));
+
+    REQUIRE((world.DestroyLevel(cell) && world.Tick(FrameSeconds)));
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapRemoves.Size() == 1u));
+    CHECK((changes->volumeLightmapRemoves[0] == part.id && !changes->skyLightChanged));
+    CHECK(changes->lightAdds.IsEmpty());
+    REQUIRE(rig.End());
+}
+
+// 셀의 라이트맵 텍스처가 실패해도 그 셀의 벽돌은 쓴다.
+TEST(WorldIntegration_CellVolumeIgnoresItsLightmaps) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    VolumeRig rig(env);
+    REQUIRE(rig.Begin(true));
+    REQUIRE(!StartBase(rig).IsNull());
+    SetTextureState(rig.lit.resources, LitTextureIds[1], TextureRenderState::Failed);
+    REQUIRE(!rig.AdoptCell(FixedId(LitTextureIds[1])).IsNull());
+    const render::SceneChangeList* changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+    const render::RenderVolumeLightmapAdd part = changes->volumeLightmapAdds[0];
+    part.desc.status->PublishReady();
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapUses.Size() == 1u));
+    CHECK((changes->volumeLightmapUses[0].id == part.id && changes->volumeLightmapUses[0].used));
+    REQUIRE(rig.End());
+}
+
+// 본문을 주 Level에 합친 레벨 인스턴스의 볼륨은 자기 Level이 없어도 조각으로 보내고 켠다.
+TEST(WorldIntegration_EmbeddedInstanceVolumeIsUsed) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    VolumeRig rig(env);
+    REQUIRE(rig.Begin(true));
+    auto* registry = rig.lit.scene.world->GetSubsystem<LevelLightingRegistry>();
+    REQUIRE(registry != nullptr);
+    REQUIRE(registry->SetEmbeddedInstances(Span<const Guid>(&LitInstanceGuid, 1)));
+    REQUIRE(!StartBase(rig).IsNull());
+    const render::SceneChangeList* changes = &rig.frame.packets[0].changes;
+    if (changes->volumeLightmapAdds.IsEmpty()) {
+        changes = rig.Frame();
+    }
+
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+    const render::RenderVolumeLightmapAdd part = changes->volumeLightmapAdds[0];
+    // 셀의 조각이 아니므로 capture가 기다린다.
+    CHECK((!part.desc.IsBase() && !part.desc.isCell && changes->pendingLoads != 0u));
+    part.desc.status->PublishReady();
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapUses.Size() == 1u));
+    CHECK((changes->volumeLightmapUses[0].id == part.id && changes->volumeLightmapUses[0].used));
+    CHECK(changes->pendingLoads == 0u);
+    REQUIRE(registry->SetEmbeddedInstances({}));
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapRemoves.Size() == 1u));
+    CHECK(changes->volumeLightmapRemoves[0] == part.id);
+    REQUIRE(rig.End());
+}
+
+// 셀 조각은 정한 수까지만 함께 올린다. 하나가 끝나면 다음 것이 가고, 떠나는 셀은 자리를 차지하지
+// 않는다. 차례를 기다리는 것도 PendingLoads에 남는다.
+TEST(WorldIntegration_CellVolumesTakeTurns) {
+    constexpr uint32 Limit = RenderSceneVolumeLightmaps::MaximumCellLoads;
+    constexpr uint32 Cells = Limit + 3;
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    VolumeRig rig(env);
+    REQUIRE(rig.Begin(true));
+    REQUIRE(!StartBase(rig).IsNull());
+    World& world = *rig.lit.scene.world;
+    ObjectHandle cells[Cells];
+    for (ObjectHandle& cell : cells) {
+        cell = rig.AdoptCell();
+        REQUIRE(!cell.IsNull());
+    }
+
+    const render::SceneChangeList* changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == Limit));
+    CHECK((changes->pendingLoads == 0u && rig.lit.subsystem->PendingLoads() == Cells));
+    changes->volumeLightmapAdds[0].desc.status->PublishReady();
+    changes = rig.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK((changes->volumeLightmapUses.Size() == 1u && changes->volumeLightmapAdds.Size() == 1u));
+    CHECK(rig.lit.subsystem->PendingLoads() == Cells - 1);
+
+    // 올리는 중인 셀과 기다리는 셀이 떠난다. 남은 하나가 바로 간다.
+    REQUIRE((world.DestroyLevel(cells[1]) && world.DestroyLevel(cells[Cells - 1])));
+    changes = rig.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK((changes->volumeLightmapAdds.Size() == 1u && changes->volumeLightmapRemoves.IsEmpty()));
+    CHECK(rig.lit.subsystem->PendingLoads() == Cells - 3);
+    REQUIRE(world.Tick(FrameSeconds));
+    changes = rig.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK((changes->volumeLightmapAdds.IsEmpty() && changes->volumeLightmapRemoves.Size() == 1u));
+    CHECK(rig.lit.subsystem->PendingLoads() == Cells - 3);
+    // 바탕과 남은 셀이다.
+    CHECK(rig.lit.connection->LiveVolumeLightmaps() == 1u + Cells - 2u);
+    REQUIRE(rig.End());
+}
+
+// 읽는 중에 떠나는 셀은 읽기를 취소하고 보내지 않는다.
+TEST(WorldIntegration_LeavingCellCancelsItsVolume) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    VolumeRig rig(env);
+    rig.isCellStreamed = true;
+    REQUIRE(rig.Begin(true));
+    REQUIRE(!StartBase(rig).IsNull());
+    rig.io.hold = true;
+    const ObjectHandle cell = rig.AdoptCell();
+    REQUIRE((!cell.IsNull() && rig.io.held.IsEmpty()));
+    const render::SceneChangeList* changes = rig.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK((HasNoVolumeChanges(*changes) && !rig.io.held.IsEmpty()));
+    CHECK((changes->pendingLoads == 0u && rig.lit.subsystem->PendingLoads() == 1u));
+    REQUIRE(rig.lit.scene.world->DestroyLevel(cell));
+    changes = rig.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK((HasNoVolumeChanges(*changes) && rig.lit.subsystem->PendingLoads() == 0u));
+    CHECK(rig.lit.connection->LiveVolumeLightmaps() == 1u);
+    REQUIRE(!rig.io.held.IsEmpty());
+    for (const asset_test::GateStreamedIo::Held& read : rig.io.held) {
+        CHECK(read.cancelled);
+    }
+
+    rig.lit.scene.CompleteStreamedReads();
+    REQUIRE(rig.lit.scene.world->Tick(FrameSeconds));
+    changes = rig.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK(HasNoVolumeChanges(*changes));
+    REQUIRE(rig.End());
+}
+
+// 옛 Level이 파괴를 기다리는 동안 다시 올린 셀은 새 조각이다. 옛 조각은 Level이 사라질 때까지 쓴다.
+TEST(WorldIntegration_ReloadedCellGetsNewVolume) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    VolumeRig rig(env);
+    REQUIRE(rig.Begin(true));
+    REQUIRE(!StartBase(rig).IsNull());
+    World& world = *rig.lit.scene.world;
+    const ObjectHandle old = rig.AdoptCell();
+    REQUIRE(!old.IsNull());
+    const render::SceneChangeList* changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+    const render::RenderVolumeLightmapAdd first = changes->volumeLightmapAdds[0];
+    first.desc.status->PublishReady();
+    REQUIRE(rig.Frame() != nullptr);
+
+    REQUIRE(world.DestroyLevel(old));
+    REQUIRE(!rig.AdoptCell().IsNull());
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+    CHECK((changes->volumeLightmapUses.IsEmpty() && changes->volumeLightmapRemoves.IsEmpty()));
+    const render::RenderVolumeLightmapAdd second = changes->volumeLightmapAdds[0];
+    CHECK(second.id != first.id);
+    second.desc.status->PublishReady();
+    REQUIRE(world.Tick(FrameSeconds));
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapRemoves.Size() == 1u));
+    CHECK(changes->volumeLightmapRemoves[0] == first.id);
+    REQUIRE(changes->volumeLightmapUses.Size() == 1u);
+    CHECK((changes->volumeLightmapUses[0].id == second.id && changes->volumeLightmapUses[0].used));
+    REQUIRE(rig.End());
+}
+
+// 바탕이 거부되면 셀 조각도 빼고, 기다리는 것으로 세지 않는다.
+TEST(WorldIntegration_RejectedBaseDropsCellVolumes) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    VolumeRig rig(env);
+    REQUIRE(rig.Begin(true));
+    const render::SceneChangeList* changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+    const render::RenderVolumeLightmapAdd base = changes->volumeLightmapAdds[0];
+    base.desc.status->PublishReady();
+    REQUIRE(!rig.AdoptCell().IsNull());
+    changes = rig.Frame();
+    REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+    changes->volumeLightmapAdds[0].desc.status->PublishReady();
+    REQUIRE(rig.Frame() != nullptr);
+    base.desc.status->PublishRejected(ErrorCode::DependencyFailed);
+    changes = rig.Frame();
+    REQUIRE(changes != nullptr);
+    CHECK((changes->volumeLightmapRemoves.Size() == 2u && changes->volumeLightmapAdds.IsEmpty()));
+    CHECK(rig.lit.subsystem->PendingLoads() == 0u);
+    CHECK(rig.lit.connection->LiveVolumeLightmaps() == 0u);
+    REQUIRE(rig.End());
+}
+
+// 같은 셀을 여러 번 올리고 내려도 남는 것이 없다.
+TEST(WorldIntegration_CellVolumesDoNotPileUp) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    VolumeRig rig(env);
+    REQUIRE(rig.Begin(true));
+    REQUIRE(!StartBase(rig).IsNull());
+    World& world = *rig.lit.scene.world;
+    for (uint32 round = 0; round < 10; ++round) {
+        const ObjectHandle cell = rig.AdoptCell();
+        REQUIRE(!cell.IsNull());
+        const render::SceneChangeList* changes = rig.Frame();
+        REQUIRE((changes != nullptr && changes->volumeLightmapAdds.Size() == 1u));
+        changes->volumeLightmapAdds[0].desc.status->PublishReady();
+        changes = rig.Frame();
+        REQUIRE((changes != nullptr && changes->volumeLightmapUses.Size() == 1u));
+        REQUIRE((world.DestroyLevel(cell) && world.Tick(FrameSeconds)));
+        changes = rig.Frame();
+        REQUIRE((changes != nullptr && changes->volumeLightmapRemoves.Size() == 1u));
+        CHECK(rig.lit.connection->LiveVolumeLightmaps() == 1u);
+        REQUIRE(rig.lit.Settle());
+        rig.lit.connection->Update();
+        CHECK(rig.lit.connection->PendingReleases() == 0u);
+    }
+
+    REQUIRE(rig.End());
+}
+
 #if ROCKS_WITH_EDITOR_DATA
 
 // 광원의 답을 시험이 정하는 유효성 hook이다.
@@ -557,6 +822,7 @@ bool FillLampTable(AssetEnv& env, const LightBakeKey& key, LightingValidityTable
     return !handle.IsNull() &&
            asset_test::WithBorrow<LevelLightingData>(
                registry, handle, [&](LevelLightingData& value) noexcept {
+                   value.publishId = LitPublishId(LitAId);
                    auto volume = value.volumes.TryEmplaceBack(env.allocator);
                    LightBakeLightEntry light;
                    light.key = key;

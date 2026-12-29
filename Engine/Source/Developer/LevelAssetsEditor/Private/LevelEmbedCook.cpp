@@ -544,6 +544,10 @@ private:
             return Forward(context, kept);
         }
 
+        if (auto kept = state_.streaming->embeddedInstances.TryPushBack(task.instance); !kept) {
+            return Forward(context, kept);
+        }
+
         if (auto added = AddRows(task, *source, facts); !added) {
             return Forward(context, added);
         }

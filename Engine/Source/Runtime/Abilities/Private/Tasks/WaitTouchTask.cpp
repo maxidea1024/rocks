@@ -45,6 +45,8 @@ void TurnAround(HitResult& hit) noexcept {
     hit.elementIndex = 0;
     hit.physicalMaterial = {};
     hit.surfaceType = 0;
+    hit.friction = 0.0;
+    hit.restitution = 0.0;
 }
 
 } // namespace

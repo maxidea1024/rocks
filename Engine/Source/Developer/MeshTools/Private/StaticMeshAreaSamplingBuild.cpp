@@ -6,31 +6,19 @@
 #include <Core/Move.h>
 #include <Mesh/StaticMesh/StaticMeshLodGeometry.h>
 
+#include "MeshAliasTableCopy.h"
+
 // 정적 메시 면적 가중 표본 표 만들기다(Docs/Design/Plume/09-DataPorts/
 // 09.20.8-Pu8g3SampleTables.ko.md).
 namespace rocks {
 
 namespace {
 
-// 만든 표의 값을 쿠킹 데이터로 옮긴다(out은 빈 표여야 한다).
-Result<void> CopyTable(const math::WeightedAliasTable& table, MeshAliasTableData& out) noexcept {
-    if (auto copied = out.probabilities.TryAppend(table.Probabilities()); !copied) {
-        return copied;
-    }
-
-    if (auto copied = out.aliases.TryAppend(table.Aliases()); !copied) {
-        return copied;
-    }
-
-    out.totalWeight = table.TotalWeight();
-    return Result<void>::Success();
-}
+using mesh_alias_table::CopyTable;
 
 // 빈 표로 되돌린다.
 void ClearSampling(StaticMeshAreaSampling& sampling) noexcept {
-    sampling.sections.probabilities.Clear();
-    sampling.sections.aliases.Clear();
-    sampling.sections.totalWeight = 0.0f;
+    mesh_alias_table::ClearTable(sampling.sections);
     sampling.sectionTriangles.Clear();
 }
 

@@ -62,6 +62,8 @@ namespace rocks {
 // 26: 태그 생성 포트 함수(09.19.3절 PU8g2 — 접두 → CompilerTagKey specifier, 입력마다 태그),
 // 계산 값 태그가 앞 태그를 지움(PUD338), 연결 없는 포트 입력의 타입 편집기 기본값(PUD340), 보간
 // 생성 link의 태그 합치기, 형식 판 10(CompileTags 구역), 메시지 code 하나 더함.
-inline constexpr uint32 PlumeCompilerVersion = 26;
+// 27: 폐기 스크립트 호출 경고 ScriptDeprecated(09.21.14절 PUD393), 메시지 칸 detail·suggestion
+// (메시지 byte 판 3 — PUD397).
+inline constexpr uint32 PlumeCompilerVersion = 27;
 
 } // namespace rocks

@@ -159,7 +159,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 1. **대리 객체.** 창은 자기 문서 하나에 객체를 둘 종류 만든다. 속성 객체 `MaterialInstanceObject` 하나와, 줄마다 `MaterialParameterObject` 하나다. UE `UMaterialEditorInstanceConstant`와 `UDEditor*ParameterValue`의 구실이다. 값 객체가 담는 것은 `isOverridden`과 값의 칸(수, 색, 벡터, 켜고 끔, 정수, 마스크, 채널, 종류마다의 에셋 참조)이다. 줄은 종류에 맞는 칸 하나를 보인다. 노드의 속성 사본에서 슬라이더 범위, 채널 이름, 텍스처의 종류 제한을 읽어 그 칸에 준다. 노드 속성을 그대로 고치게 하지 않는 까닭은 줄마다 다른 타입의 객체가 되어 묶음 단위 일과 복사가 갈라지기 때문이다.
    - 대리 편집이 확정되면 바뀐 줄과 속성을 인스턴스에 `EditCommands::EditFields` 하나로 쓴다. UE처럼 꺼진 줄의 칸은 회색이고, 이름 앞의 체크로 켠다.
    - 켜고 끈 사용 대상과 사용자 scene texture의 이름도 배열이므로 줄이다. 파라미터의 줄과 같은 객체를 쓴다. 머티리얼이 쓰는 출력 이름의 override는 키 None에 담는다(UE와 같다). 렌더도 그 키를 읽는다.
-   - 줄을 두지 않는 종류: 에셋 클래스가 아직 없거나(글꼴, 텍스처 컬렉션, Specular Profile) 값이 렌더에 닿지 않는 것(파라미터 컬렉션), custom primitive data에서 값을 얻는 것이다. 저장된 override는 그대로 둔다.
+   - 줄을 두지 않는 종류: 에셋 클래스가 아직 없거나(글꼴, 텍스처 컬렉션) 값이 렌더에 닿지 않는 것(파라미터 컬렉션), custom primitive data에서 값을 얻는 것이다. 저장된 override는 그대로 둔다.
    - override 배열은 키 순서로 둔다. 같은 키가 둘이면 처음 것만 쓰고 편집할 때 나머지를 지운다.
    - 끄는 동안은 프레임마다 지금 값을 열린 Transaction에 쓴다. 놓으면 undo 하나가 남고 취소하면 끌기 전 값이다. Transaction은 필드마다 처음 값만 담으므로 여러 번 써도 자라지 않는다.
    - 끄는 동안의 값도 미리보기와 레벨에 보인다(ME9b4). 창은 자기 에셋을 `ShellAppliedEdits::SetShownWhileEditing`으로 표시하고, 저장하지 않은 사본은 이 에셋만 Transaction이 열려 있어도 쓴다(RocksStrata 50장 STD320).
@@ -170,7 +170,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
    - **Previewing.** Preview Mesh다.
    - **Post Process Overrides.** 바탕이 후처리 도메인일 때만 보이고 처음에는 접힌 채다. Blendable Location, Blendable Priority, User Scene Texture Inputs 묶음(이름마다 새 이름 한 줄), User Scene Texture Output 순이다.
    - Material Property Overrides의 줄은 Optional이다. 끈 줄에는 부모의 값이 보인다. 지금 Inspector는 빈 Optional에 값을 보이지 않으므로, 이 분류는 대리 객체로 짓는다.
-   - Subsurface Profile, Specular Profile, Toon Profile은 바탕이 그 표면을 쓸 때만 보인다.
+   - Subsurface Profile, Specular Profile, Toon Profile은 바탕이 그 표면을 쓸 때만 보인다. Specular와 Toon은 그래프에 profile이 없어도 자기나 조상이 profile로 덮었으면 보인다(UE `ShouldShowSpecularProfile`·`ShouldShowToonProfile`). 안 보이면 남은 override를 끌 수 없다. None으로 덮은 것은 치지 않는다.
    - 끝에 Polyte Override Material이다(`virtualizedGeometryOverride`, UE Nanite Override Material).
    - **줄의 모양.** 이름은 파라미터의 이름이다(겹치면 MED104). 툴팁은 "설명, 빈 줄 없이 다음 줄에 Found in: 경로"다. 함수 안의 파라미터면 호출 경로가 한 줄 더 있다. 슬라이더는 노드의 최댓값이 최솟값보다 클 때만 범위를 갖는다. 벡터와 마스크의 성분은 노드가 준 채널 이름으로 보인다. 텍스처의 채널 이름은 이름 아래에 적는다. 커브 atlas의 행은 그 atlas의 커브만 고를 수 있다. 사용 대상의 이름은 표로 정한다("Skeletal Mesh", "Morph Targets"). 표에 없는 정점 입력은 제 이름이다. 줄을 저장하는 이름은 파라미터의 키라서 이름을 바꿔도 펼침이 남는다. 레이어의 파라미터는 Layer Parameters 탭(15.8절)에만 있다.
    - Inspector에 더하는 것: 필드 행 뒤에 오는 맞춤 줄, 처음에 접힌 분류, 흐린 이름, 이름 아래 글(RocksStrata 29장 ST6d13).
@@ -462,7 +462,7 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 단계 | 시험 | 캡처 |
 |---|---|---|
 | ME9a | 15.4절 | — |
-| ME9b·c | 대리 객체와 override 배열(켜기·끄기·되돌리기·끌기·undo·겹친 키), 부모 거절과 없는 부모, 적용하지 않은 부모, 복사·붙여넣기(끈 줄 포함), 거르기, 남은 override 지우기, Save Child가 덮은 값만 복사, 저장 전 참조 맞춤, Hierarchy 목록(저장하지 않은 부모 포함), 파생 열 | `MaterialInstanceEditor`, `MaterialInstanceInactive`, `MaterialInstanceGroupMenu`, `MaterialInstanceHierarchy`, `MaterialInstanceStats` |
+| ME9b·c | 대리 객체와 override 배열(켜기·끄기·되돌리기·끌기·undo·겹친 키), 부모 거절과 없는 부모, 적용하지 않은 부모, 복사·붙여넣기(끈 줄 포함), 거르기, 남은 override 지우기, Save Child가 덮은 값만 복사, 저장 전 참조 맞춤, Hierarchy 목록(저장하지 않은 부모 포함), 파생 열 | `MaterialInstanceEditor`, `MaterialInstanceInactive`, `MaterialInstanceGroupMenu`, `MaterialInstanceHierarchy`, `MaterialInstanceSpecularProfile`, `MaterialInstanceUsages`, `MaterialInstanceStats` |
 | ME9d1 | 없어진 입력과 출력, 새 입력, 뒤처진 참조 표, 타입이 다른 사본의 준비, 임시 머티리얼 | — |
 | ME9d2 | 출력 노드 보기, 모든 출력의 진단, 이름 겹침, 물음, 도는 호출(두 창), 적용 뒤 핀, 새 함수 셋. self-test는 함수와 레이어를 하나씩 만들어 Home, 출력에 이은 값의 미리보기, 물음의 No와 Yes를 본다 | `MaterialFunctionEditor`, `MaterialLayerEditor`, `MaterialFunctionDeleteQuestion` |
 | ME9e | 사슬 읽기(끊긴 것과 도는 것), 함수 인스턴스의 override 쓰기, 합친 값(None 텍스처, 겹친 키), 사본 둘의 붙들기와 놓기, 끄는 동안의 미리보기, 적용과 되돌리기, 부모 줄. self-test는 파라미터가 있는 함수를 만들어 부모로 고르고 창과 적용을 본다 | `MaterialFunctionInstanceEditor`, `MaterialFunctionInstanceInactive`, `MaterialFunctionInstanceGroupMenu`, `MaterialFunctionInstanceHierarchy`, `MaterialFunctionInstanceWarnings` |
@@ -472,7 +472,8 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 ### 15.11 알려진 차이
 
 - 같은 이름의 파라미터를 함수 호출마다 따로 덮는다(MaterialSystem 9.2절). UE는 하나로 합친다. static 파라미터는 우리도 하나다(MED104).
-- 물리 재질 마스크, 가상 텍스처, 텍스처 컬렉션, Specular Profile의 칸은 그 에셋이 생길 때 넣는다(MPQ 목록).
+- 가상 텍스처와 텍스처 컬렉션의 칸은 그 에셋이 생길 때 넣는다(MPQ 목록).
+- 물리 재질 마스크와 색마다의 물리 재질은 인스턴스 창에 칸이 없다. UE의 인스턴스 창에도 없다(`UMaterialEditorInstanceConstant`). 값은 부모에게서 물려받지 않는다(MaterialSystem 4.6.2절).
 - 파라미터 컬렉션 override는 UE처럼 데이터만 있고 렌더에 닿지 않는다(MaterialSystem 12.9절). 닿지 않는 칸은 보이지 않는다.
 - Diff 메뉴는 NG7 뒤에 한다(4.1절).
 
@@ -515,3 +516,4 @@ Result<void> ReadMaterialParameterValue(registry, access, asset, parameter,
 | 33 | 2026-12-26 | ME9g: Layer Stack의 입력을 쓸 수 있는 레이어와 혼합에 맞춤, 핀 이름에 종류를 붙임(15.9절) |
 | 34 | 2026-12-26 | ME9g: 숫자 기본값을 Apply 전에도 레벨에 보임(MED116) |
 | 35 | 2026-12-26 | ME9g 리뷰 반영: 묶음을 옮기면 안의 묶음도 함께 감, 취소한 끌기의 값을 레벨에서 되돌림, 렌더 lane이 읽는 파라미터를 제자리에서 고치지 않음(15.9절) |
+| 36 | 2026-12-28 | 15.5절 2: 빠져 있던 Specular Profile 칸을 넣음. Specular와 Toon은 덮은 profile이 있으면 그래프가 쓰지 않아도 보임. 사용 대상에 빠져 있던 SplineMesh와 RenderTargetQuad를 넣음. 15.11절: 물리 재질 마스크는 UE처럼 칸을 두지 않음 |

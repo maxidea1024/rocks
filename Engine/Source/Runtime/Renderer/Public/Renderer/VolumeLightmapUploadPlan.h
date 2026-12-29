@@ -39,8 +39,17 @@ struct VolumeLightmapBrickUpload {
     Span<const uint32> texels;
 };
 
+// 합친 색인에서 고칠 칸 하나다. 셰이더(VolumeLightmapIndirection.rsf)가 낱말 둘로 읽는다.
+struct VolumeLightmapCellEdit {
+    uint32 cell = 0;
+    // 새 색인 값이다(VolumeLightmapUploadPlan::indirection의 낱말과 같다).
+    uint32 entry = 0;
+};
+
+static_assert(sizeof(VolumeLightmapCellEdit) == 2 * sizeof(uint32));
+
 // 한 프레임의 볼륨 라이트맵 갱신이다(RenderVolumeLightmapTable::Plan이 채운다). GPU는 previous의
-// 벽돌 옮기기 → uploads → indirection 순으로 적용한다.
+// 벽돌 옮기기 → uploads → 색인(indirection이나 cellEdits) 순으로 적용한다.
 struct VolumeLightmapUploadPlan {
     explicit VolumeLightmapUploadPlan(Allocator& allocator) noexcept : uploads(allocator) {
     }
@@ -51,8 +60,15 @@ struct VolumeLightmapUploadPlan {
     VolumeLightmapLayout previous;
     uint32 copiedSlots = 0;
     Array<VolumeLightmapBrickUpload> uploads;
-    // 합친 색인이다(칸마다 벽돌 x, y, z, 칸 수를 아래 byte부터 담는다). 비면 올리지 않는다.
+    // 합친 색인 전체다(칸마다 벽돌 x, y, z, 칸 수를 아래 byte부터 담는다). 비면 올리지 않는다.
     Span<const uint32> indirection;
+    // 색인에서 바뀐 칸만이다. 칸 번호가 커지는 순서이고 겹치지 않는다. indirection이 있으면 비어
+    // 있다.
+    Span<const VolumeLightmapCellEdit> cellEdits;
+
+    bool WritesIndirection() const noexcept {
+        return !indirection.IsEmpty() || !cellEdits.IsEmpty();
+    }
 };
 
 } // namespace rocks::render

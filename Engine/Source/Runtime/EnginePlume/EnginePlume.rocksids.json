@@ -239,6 +239,125 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshPort::componentTags",
+      "id": "9ee720da4ceb45f49145d8189401c6dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::defaultMesh",
+      "id": "003c0c06f53a40dc93a13727c6bec5e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::excludeBone",
+      "id": "a99d061a204343ad8696ba2c154c3142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::excludeBoneName",
+      "id": "95be4fa63b8c420c90672ffc18028c00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::filteredBones",
+      "id": "626e1e188a8f4a92bd3cef93c2152bdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::filteredSockets",
+      "id": "38269d5859ef4fd180b8e0bed29da018",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::meshUserParameter",
+      "id": "9081b3e4a88e4c528d349dc2717e021b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::optionalComponentClass",
+      "id": "ad0888bfcc014b12b30833a6b08da624",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::previewMesh",
+      "id": "8bbb4b9ceb064320af75079fb1ce0b46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::readDeformedGeometry",
+      "id": "0dca7d45228a4a73a63ec7fe2eeecdd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::requireCurrentFrameData",
+      "id": "d809b73642d34bc8b1e444a0d9c256b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::samplingRegions",
+      "id": "943d197d21ff4622863e09c03a8c4fc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::skinningMode",
+      "id": "8a3445063421408c9384d75ab78d3581",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::sourceActor",
+      "id": "125956641d2944dfb8e7f218b69de311",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::sourceMode",
+      "id": "07ae81941fd44fe4a51d11a94d4d7d8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::uvSetIndex",
+      "id": "434cde7ea795463dab5627f79605081c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::wholeMeshLod",
+      "id": "92bc0bdad6f443b39869ab2329f8e7c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::StaticMeshPort::allowSamplingFromStreamingLods",
       "id": "c1a2b2b9302a4c07ba9ae8031b83e69a",
       "aliases": [],
@@ -337,6 +456,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CollisionQueryPort",
+      "id": "552498d852464626b5b291c32dbb2ad7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::DebugDrawPort",
       "id": "d51c1a0563494be48ac94664a774bb68",
       "aliases": [],
@@ -393,6 +519,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeSkeletalMeshSkinningMode",
+      "id": "ce1f6d74ceb741f6b9376056a71aff41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSkeletalMeshSourceMode",
+      "id": "acca496a902b438ca96354b6a99f413e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeSplitScreenType",
       "id": "26d1c18844284f4f9bfb38393557b82f",
       "aliases": [],
@@ -409,6 +549,13 @@
       "kind": "type",
       "name": "rocks::PlumeStaticMeshSourceMode",
       "id": "9dfa1fd7a7554f1389f23d9c1ed3f969",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshPort",
+      "id": "b2b63bffdbfa4edbab9e2c95e4903a01",
       "aliases": [],
       "retired": false
     },
