@@ -3027,6 +3027,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeSystem::portLoadDependencies",
+      "id": "4683cab1e7894777937c2a770d471785",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeSystem::portObjects",
       "id": "06812b0bfc3e420bb6beedd3818e3acc",
       "aliases": [],

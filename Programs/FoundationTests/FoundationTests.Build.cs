@@ -708,8 +708,9 @@ public abstract class TestsModule : ModuleRules
         ["PlumeCompiler"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures", "Task"],
         // The Plume script source importer tests assemble their graphs with the shared Plume test environment (PlumeTestFixtures, PU4f1c); the system cook
         // processor tests (PU5h3b2) write and load cooked packages (ObjectSerialization, AssetTestFixtures, AssetRuntime, ContentHashing), use the nugget cache
-        // (AssetNugget) and drive effect components in a World (EnginePlume, EngineAssets, World).
-        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing"],
+        // (AssetNugget) and drive effect components in a World (EnginePlume, EngineAssets, World); the static mesh port cook tests place static mesh
+        // actors as the port source (WorldIntegration — Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md PU8g3b).
+        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization", "AssetTestFixtures", "EnginePlume", "EngineAssets", "AssetCooker", "AssetNugget", "AssetRuntime", "World", "ContentHashing", "WorldIntegration"],
         // The Plume tools tests make mesh renderers and static meshes in an editor package with the asset test rig and count the flipbook
         // warnings with the Plume log capture (PlumeTestFixtures — Docs/Design/Plume/10-Renderers/10.17-Pu7dMeshPrep.ko.md section 10.17.8).
         ["PlumeTools"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
@@ -833,6 +834,8 @@ public abstract class TestsModule : ModuleRules
         ["GameFeaturesCook"] = ["AssetRuntime"],
         ["Ignis"] = ["AssetRuntime"],
         ["PlumeCook"] = ["AssetRuntime"],
+        // The static mesh port tests load cooked mesh packages with the loader test support (LoaderTestSupport.h through PackageEditing.h).
+        ["EnginePlume"] = ["AssetRuntime"],
         // AssetThumbnailKey.h, AssetThumbnailStore.h: the asset cell thumbnail tests run the thumbnail service on the in-memory store of
         // the EditorFramework thumbnail tests (Docs/Design/RocksStrata section 52.6).
         ["Inspector"] = ["EditorFramework"],
