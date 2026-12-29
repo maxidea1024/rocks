@@ -2,6 +2,7 @@
 
 #include "ControlRigModuleDraftEntry.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <ControlRig/ControlRigModuleProblem.h>

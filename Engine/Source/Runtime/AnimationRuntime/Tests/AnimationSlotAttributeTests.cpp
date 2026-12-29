@@ -2,6 +2,7 @@
 
 #include <Animation/ClipPlaybackAttribute.h>
 #include <AnimationRuntime/Attributes/AnimationAttributeBlendModeTable.h>
+#include <Base/InitializerList.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 

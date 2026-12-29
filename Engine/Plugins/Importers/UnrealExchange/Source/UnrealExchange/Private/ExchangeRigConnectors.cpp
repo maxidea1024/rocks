@@ -2,6 +2,7 @@
 
 #include "ExchangeRigValue.h"
 
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 
 namespace rocks::exchange_detail {

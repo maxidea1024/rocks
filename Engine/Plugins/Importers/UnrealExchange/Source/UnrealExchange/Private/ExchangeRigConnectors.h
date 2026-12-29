@@ -2,6 +2,7 @@
 
 #include "ExchangeRigContext.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRigConnector.h>
 
 namespace rocks::exchange_detail {

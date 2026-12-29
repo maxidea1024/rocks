@@ -1,5 +1,6 @@
 #include "ControlRigModuleDraftEntry.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRigModuleConnection.generated.h>
 #include <ControlRig/ControlRigModuleValue.generated.h>
 #include <Object/ValueCopy.h>

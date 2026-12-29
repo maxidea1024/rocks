@@ -4,6 +4,7 @@
 
 #include <AnimationGraph/AnimationNodePinList.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
+#include <Base/InitializerList.h>
 #include <ControlRig/Tests/RigInstanceTestScene.h>
 #include <Platform/PlatformMath.h>
 

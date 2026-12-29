@@ -1,5 +1,6 @@
 #include "ControlRigTestAsset.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 
 // 커넥터가 있는 rig를 혼자 돌릴 때의 계층과 커넥터의 검사다(Docs/Design/ControlRig 18.4절).

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Types.h>
 #include <ControlRig/ControlRigConnectorRule.h>
 #include <ControlRig/RigHierarchy.h>

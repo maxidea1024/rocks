@@ -9,6 +9,7 @@
 #include <Core/Math/PerlinNoise.h>
 #include <Core/Math/RandomStream.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <Platform/PlatformMath.h>
 
 // 난수와 소음의 노드다(Docs/Design/ControlRig 10.9절).
 namespace rocks::rig_nodes {
@@ -19,7 +20,7 @@ namespace {
 
 using Type = RigValueType;
 
-constexpr double NotNumber = __builtin_nan("");
+constexpr double NotNumber = platform::PlatformMath::QuietNaN<double>();
 
 // 두 노드의 설정이다.
 template <typename E>

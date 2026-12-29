@@ -9,6 +9,7 @@
 #include <Curves/CurveTypes.generated.h>
 #include <Curves/TangentCurve.generated.h>
 #include <ObjectSerialization/StructRecord.h>
+#include <Platform/PlatformMath.h>
 
 // 시간과, 시간에 따라 변하는 값의 모양을 정하는 노드를 시험한다(Docs/Design/ControlRig 10.8절).
 using namespace rocks;
@@ -359,8 +360,8 @@ TEST(RigTimeNodes_WrongCurvesAreRefused) {
     const auto refusesNotFinite = [&](const RigNodeSettings& settings) noexcept {
         return linkMarked(settings, 3.0f) == ErrorCode::None &&
                linkMarked(settings, static_cast<float>(NotNumber)) != ErrorCode::None &&
-               linkMarked(settings, __builtin_inff()) != ErrorCode::None &&
-               linkMarked(settings, -__builtin_inff()) != ErrorCode::None;
+               linkMarked(settings, platform::PlatformMath::Infinity<float>()) != ErrorCode::None &&
+               linkMarked(settings, -platform::PlatformMath::Infinity<float>()) != ErrorCode::None;
     };
     constexpr float MarkedTimes[] = {0.0f, Marker};
     CHECK(refusesNotFinite(raw.Write(MarkedTimes, keep)));

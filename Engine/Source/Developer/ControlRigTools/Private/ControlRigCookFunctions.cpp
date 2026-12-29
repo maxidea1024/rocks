@@ -1,5 +1,6 @@
 #include "ControlRigCookFunctions.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRig.h>
 #include <ControlRigTools/ControlRigDocumentNodeRegistry.h>

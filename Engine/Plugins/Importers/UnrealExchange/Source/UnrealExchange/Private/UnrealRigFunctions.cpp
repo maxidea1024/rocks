@@ -1,5 +1,6 @@
 #include "UnrealRigFunctions.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRigTools/ControlRigFunctionReferences.h>

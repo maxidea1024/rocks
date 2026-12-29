@@ -1,6 +1,7 @@
 #include "MotionWarpingScene.h"
 #include "WarpWarningLog.h"
 
+#include <Base/InitializerList.h>
 #include <World/Movement/MovementComponent.generated.h>
 #include <World/Movement/RotatingMovementComponent.generated.h>
 #include <World/Movement/RotatingMovementComponent.h>

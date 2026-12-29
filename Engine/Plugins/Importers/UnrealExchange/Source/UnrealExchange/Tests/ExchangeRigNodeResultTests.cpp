@@ -1,5 +1,7 @@
 #include "ExchangeRigListTestSupport.h"
 
+#include <Base/InitializerList.h>
+
 // 옮긴 노드가 UE의 노드와 같은 결과를 내는지 보는 시험이다(Docs/Design/UnrealExchange 28.8절).
 // 기대값은 UE 노드의 식을 손으로 셈한 것이다.
 using namespace rocks;

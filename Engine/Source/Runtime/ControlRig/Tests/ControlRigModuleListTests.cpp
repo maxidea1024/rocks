@@ -1,5 +1,7 @@
 #include "RigModuleListScene.h"
 
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <TestSupport/NFailAllocator.h>
 

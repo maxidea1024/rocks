@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <ControlRigTools/Tests/ControlRigRandomGraph.h>
 
 #include <ContentHashing/ContentHasher.h>

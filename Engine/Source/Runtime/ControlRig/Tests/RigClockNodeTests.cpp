@@ -1,5 +1,7 @@
 #include "RigTimedProbe.h"
 
+#include <Base/InitializerList.h>
+
 // 시간을 세고 때가 되면 바뀌는 노드를 시험한다(Docs/Design/ControlRig 14.3절).
 using namespace rocks;
 using namespace rocks::rig_test;

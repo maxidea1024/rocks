@@ -2,6 +2,7 @@
 
 #include "ControlRigLog.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRig.h>
 #include <ControlRig/ControlRigHierarchy.h>
 #include <ControlRig/RigProgramFile.h>

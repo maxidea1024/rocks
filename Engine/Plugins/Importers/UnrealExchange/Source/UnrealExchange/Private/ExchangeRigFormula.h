@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
@@ -7,7 +8,7 @@
 
 namespace rocks::exchange_detail {
 
-inline constexpr uint32 ExchangeRigNoFormula = 0xFFFFFFFF;
+inline constexpr uint32 ExchangeRigNoFormula = NumericLimits<uint32>::Max();
 
 enum class ExchangeRigFormulaKind : uint8 {
     // JSON 값이다. 열거형의 핀에 놓는 글은 열거자의 이름이다. 예: 1.0, true, "XYZ", {"X":0}

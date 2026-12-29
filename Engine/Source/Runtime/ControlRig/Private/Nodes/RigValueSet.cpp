@@ -9,6 +9,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/Name.h>
+#include <Platform/Memory.h>
 
 namespace rocks::rig_nodes {
 
@@ -21,8 +22,8 @@ bool MixNumbers(const double* numbers, uint32 count, uint64& hash) noexcept {
             return false;
         }
 
-        hash = HashCombine(
-            hash, __builtin_bit_cast(uint64, numbers[index] == 0.0 ? 0.0 : numbers[index]));
+        hash = HashCombine(hash,
+                           platform::BitCast<uint64>(numbers[index] == 0.0 ? 0.0 : numbers[index]));
     }
 
     return true;

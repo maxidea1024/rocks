@@ -245,7 +245,7 @@ HierarchyGetShapeSettings
   Settings.Transform -> shape.ShapeTransform
 HierarchySetShapeSettings
   Rig.SetControlShape(Item, Settings.bVisible, Settings.Color, Settings.Name, Settings.Transform)
-# 어느 컨트롤이 따라 움직이는지는 편집기만 쓴다.
+# Only the editor uses which controls move along.
 GetControlDrivenList
   Driven -> []
   drop Control

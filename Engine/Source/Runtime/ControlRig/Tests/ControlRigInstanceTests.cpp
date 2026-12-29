@@ -1,5 +1,6 @@
 #include "RigInstanceTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <Platform/PlatformMath.h>
 #include <Platform/Sync.h>

@@ -191,7 +191,7 @@ MathVectorMakeAbsolute
 MathVectorMirrorTransform MathQuaternionMirrorTransform MathTransformMirrorTransform
   Result -> Rig.Math.Mirror(Value, axis(MirrorAxis), axis(AxisToFlip), CentralTransform)
 
-# UE는 평면이 시작점의 뒤에 있어도 만나는 자리를 낸다. 나란하면 모두 0이다.
+# UE gives the hit even when the plane is behind the start. Parallel gives all zeros.
 MathIntersectPlane
   normal = Rig.Math.Normalize(PlaneNormal)
   facing = Rig.Math.Dot(normal.Result, Direction)
@@ -211,7 +211,7 @@ MathRayIntersectPlane
   Result -> Rig.If(flat.Result, {"X":0,"Y":0,"Z":0}, Rig.Math.Add(Ray.Origin, way.Result))
   Distance -> Rig.If(flat.Result, 0.0, Rig.Math.Length(way.Result))
   Ratio -> Rig.If(flat.Result, 0.0, ratio.Result)
-# UE는 반직선이 아니라 양쪽으로 10000배까지 뻗은 선분으로 본다. 시작점을 그만큼 뒤로 옮긴다.
+# UE takes a segment stretched 10000 times both ways, not a ray. The start moves back by that much.
 MathRayIntersectRay
   startA = Rig.Math.Subtract(A.Origin, Rig.Math.Scale(A.Direction, 10000.0))
   startB = Rig.Math.Subtract(B.Origin, Rig.Math.Scale(B.Direction, 10000.0))
@@ -308,12 +308,12 @@ MathQuaternionToEuler
   Result.Z -> turn.Yaw
 MathQuaternionToRotator
   Result -> Rig.Math.RotationToEuler(Value, "XYZ")
-# UE의 사원수 곱은 B가 먼저다.
+# The UE quaternion product applies B first.
 MathQuaternionMul
   Result -> Rig.Math.CombineRotations(B, A)
 MathQuaternionInverse MathTransformInverse
   Result -> Rig.Math.Inverse(Value)
-# Rocks는 사원수를 언제나 길이 1로 읽는다.
+# Rocks always reads quaternions at unit length.
 MathQuaternionUnit
   Result -> Value
 MathQuaternionRotateVector
@@ -383,7 +383,7 @@ AnimEvalRichCurve
         Rig.EvaluateCurve{curve: Curve}(ratio.Result))
     when hasKeys(Curve) is false
       Result -> Rig.Math.Lerp(TargetMinimum, TargetMaximum, ratio.Result)
-# 앞 값을 핀으로 받는다. 남는 비율은 e^(-시간 / Smoothing Time)이다.
+# The previous value comes in through a pin. What remains is e^(-time / Smoothing Time).
 DampFloat DampVector DampQuaternion
   kept = Rig.Math.Exponential(Rig.Math.Divide(Rig.Math.Negate(Rig.DeltaSeconds()),
     Rig.Math.Maximum(SmoothingTime, 0.0001)))
@@ -417,7 +417,7 @@ RandomVector
   Result -> Rig.Math.Random{type: "Vec3"}(Seed, Rig.Math.MakeVector(Minimum, Minimum, Minimum),
     Rig.Math.MakeVector(Maximum, Maximum, Maximum), Duration)
 
-# 임계 감쇠인 스프링이다. 1초에 떠는 수는 1 / (pi * SmoothingTime)이다. 0이면 UE처럼 바로 닿는다.
+# A critically damped spring with 1 / (pi * SmoothingTime) cycles a second. Zero arrives at once, like UE.
 SpringDampFloat SpringDampVector
   spring = Rig.SpringInterpolate{usesCurrent: true}(Target: Target, Current: Value,
     Strength: Rig.Math.Divide(0.3183098861837907, Rig.Math.Maximum(SmoothingTime, 0.0001)))
@@ -435,7 +435,7 @@ AccumulateFloatAdd AccumulateVectorAdd
   Result -> Rig.Accumulate(Increment, InitialValue, bIntegrateDeltaTime)
 AccumulateFloatMul AccumulateVectorMul
   Result -> Rig.AccumulateMultiply(Multiplier, InitialValue, bIntegrateDeltaTime)
-# bFlipOrder의 뜻은 회전과 변환에서 서로 반대다.
+# bFlipOrder means the opposite for rotations and for transforms.
 AccumulateQuatMul
   Result -> Rig.AccumulateMultiply(Multiplier, InitialValue, bIntegrateDeltaTime,
     Rig.Logic.Not(bFlipOrder))
@@ -448,7 +448,7 @@ AccumulateFloatRange AccumulateVectorRange
   Minimum -> range.Minimum
   Maximum -> range.Maximum
 
-# 수와 벡터의 차는 UE에서 부호가 거꾸로다.
+# The differences of numbers and vectors have the opposite sign in UE.
 DeltaFromPreviousFloat DeltaFromPreviousVector
   change = Rig.DeltaFromPrevious(Value)
   Delta -> Rig.Math.Negate(change.Delta)
@@ -458,7 +458,7 @@ DeltaFromPreviousQuat DeltaFromPreviousTransform
   Delta -> change.Delta
   PreviousValue -> change.Previous
 
-# UE는 초가 아니라 프레임의 수를 받는다. 60프레임으로 본다.
+# UE takes a number of frames, not seconds. It is read at 60 frames a second.
 KalmanFloat KalmanVector KalmanTransform
   Result -> Rig.AverageOverTime(Value, Rig.Math.Divide(Rig.Math.ToFloat(BufferSize), 60.0))
   differs the number of frames became seconds at 60 frames per second
@@ -492,7 +492,7 @@ AlphaInterp AlphaInterpVector
     SourceMinimum?: InRange.Min, SourceMaximum?: InRange.Max, TargetMinimum?: OutRange.Min,
     TargetMaximum?: OutRange.Max, ClampMinimum?: ClampMin, ClampMaximum?: ClampMax,
     SpeedUp?: InterpSpeedIncreasing, SpeedDown?: InterpSpeedDecreasing)
-# 회전은 1을 다듬은 비율만큼 돌린다.
+# A rotation turns one by the eased ratio.
 AlphaInterpQuat
   ratio = Rig.AlphaInterpolate{mapsRange: bMapRange, clampsResult: bClampResult,
     interpolatesResult: bInterpResult}(Value: 1.0, Scale: Scale, Bias: Bias,
@@ -544,7 +544,7 @@ StringMiddle
   Result -> Rig.If(Rig.Logic.Less(Count, 0), rest.Result, cut.Removed)
 StringPadInteger
   Result -> Rig.Name.AppendNumber("", Value, Digits)
-# Rocks의 rig에서 글은 이름이고, 이름은 대문자와 소문자를 가리지 않는다.
+# Text is a name in Rocks rigs, and names do not tell upper and lower case apart.
 StringToUppercase StringToLowercase
   Result -> Value
 StringLength StringTrimWhitespace StringReverse StringFind StringSplit StringJoin StringToInteger
@@ -554,8 +554,8 @@ IsNameValid
 )";
 
 constexpr StringView Interpolations = R"(
-# UE의 Gaussian은 exp(-거리 / 반지름²)이다. 반지름을 2 × 반지름²으로 준 Exponential과 같다(Docs/Design/
-# ControlRig 14.4절). UE의 각은 도, 벡터의 ArcLength의 반지름은 라디안이다.
+# The UE Gaussian is exp(-distance / radius^2). It equals Exponential with the radius 2 * radius^2 (Docs/Design/
+# ControlRig section 14.4). The UE angles are degrees; the ArcLength radius of vectors is in radians.
 MathRBFInterpolateQuatFloat MathRBFInterpolateQuatVector
   when isLongerThan(Targets,64) is true
     none Rocks mixes 64 targets at most

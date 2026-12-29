@@ -3,6 +3,7 @@
 #include <ControlRig/RigAxis.h>
 #include <ControlRig/RigClampShape.h>
 #include <ControlRig/RigRotationOrder.h>
+#include <Platform/PlatformMath.h>
 
 // 회전, 변환, 도형의 노드를 시험한다(Docs/Design/ControlRig 10.5절과 10.11절).
 using namespace rocks;
@@ -17,7 +18,7 @@ using Type = RigValueType;
 // 45°의 사인과 코사인이다. 90°를 도는 사원수의 성분이다.
 constexpr double Half = 0.70710678118654752440;
 
-constexpr double Inf = __builtin_inf();
+constexpr double Inf = platform::PlatformMath::Infinity<double>();
 
 // 자주 쓰는 사원수다.
 #define NO_TURN 0, 0, 0, 1

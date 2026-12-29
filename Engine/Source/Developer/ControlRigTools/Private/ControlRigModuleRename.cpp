@@ -1,6 +1,7 @@
 #include "ControlRigModuleEdit.h"
 #include "ControlRigModuleNames.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRigElement.h>
 #include <ControlRig/ControlRigMetadata.h>
 #include <ControlRig/ControlRigValue.h>

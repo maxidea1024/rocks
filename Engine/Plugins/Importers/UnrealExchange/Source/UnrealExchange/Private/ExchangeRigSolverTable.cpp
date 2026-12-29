@@ -116,8 +116,8 @@ MultiFABRIK
   Rig.MultiFABRIK(bone(RootBone), bone(Effectors.Bone), Effectors.Location, Precision,
     MaxIterations, MoveChildren: bPropagateToChildren)
   differs its root turns with the chains, and in Unreal the root keeps its rotation
-# UE의 극은 방향이면 두 끝의 가운데에서 그 벡터만큼 떨어진 자리다. 1cm면 둘째 축이 보는 쪽이 멀리 있는
-# 극과 다르다.
+# A direction pole in UE is the place that far from the middle of both ends. At 1 cm the side the second axis
+# faces differs from that of a far pole.
 SpringIK
   when PoleVectorKind is Direction
     first = Rig.GetTransform(bone(StartBone), "Global")

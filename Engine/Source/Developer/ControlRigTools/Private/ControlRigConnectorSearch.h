@@ -2,6 +2,7 @@
 
 #include "ControlRigModuleDraft.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRigInstance.h>
 #include <ControlRigTools/ControlRigConnectorTargets.h>
 #include <Core/Result.h>

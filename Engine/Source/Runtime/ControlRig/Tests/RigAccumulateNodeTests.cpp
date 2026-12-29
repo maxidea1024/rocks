@@ -1,5 +1,6 @@
 #include "RigTimedProbe.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigTransformMath.h>
 
 // 값을 쌓거나 앞 실행의 값과 견주는 노드를 시험한다(Docs/Design/ControlRig 14.3절).

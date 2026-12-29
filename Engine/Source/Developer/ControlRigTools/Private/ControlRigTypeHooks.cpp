@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <ControlRigTools/ControlRigTypeHooks.h>
 
 #include <AssetRuntime/OutermostPackage.h>

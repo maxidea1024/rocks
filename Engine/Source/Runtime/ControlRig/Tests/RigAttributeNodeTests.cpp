@@ -6,6 +6,7 @@
 #include <ControlRig/RigAttributeType.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Platform/PlatformMath.h>
 
 // pose의 애니메이션 속성을 읽고 쓰는 노드를 가짜 상대로 시험한다(Docs/Design/ControlRig 17.7절).
 using namespace rocks;
@@ -17,7 +18,7 @@ namespace {
 
 using Type = RigValueType;
 
-constexpr double Infinite = __builtin_inf();
+constexpr double Infinite = platform::PlatformMath::Infinity<double>();
 
 constexpr StringView GetNode = "Rig.GetAnimationAttribute";
 constexpr StringView SetNode = "Rig.SetAnimationAttribute";

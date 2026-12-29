@@ -116,6 +116,11 @@ TEST(ControlRigPrefab_LinksPointAtTheirOwnInstance) {
     away.usesOtherActor = true;
     away.actor = WeakObjectRef<Actor>(scene.other);
     (void)scene.Link(away);
+    ControlRigMeshLink mesh;
+    mesh.usesOtherActor = true;
+    mesh.actor = WeakObjectRef<Actor>(scene.other);
+    mesh.componentName = scene.Text("Body");
+    scene.With([&](ControlRigComponent& value) noexcept { CHECK(value.AddMeshLink(mesh)); });
     const auto archetype = scene.Make();
     REQUIRE(archetype);
     const auto nodeOf = [&](ObjectHandle source) noexcept {
@@ -152,6 +157,9 @@ TEST(ControlRigPrefab_LinksPointAtTheirOwnInstance) {
             CHECK(!value.Links()[0].usesOtherActor);
             CHECK(value.Links()[1].usesOtherActor);
             CHECK(value.Links()[1].actor.Handle() == other);
+            REQUIRE(value.MeshLinks().Size() == 1);
+            CHECK(value.MeshLinks()[0].componentName == scene.Text("Body"));
+            CHECK(value.MeshLinks()[0].actor.Handle() == other);
             detail::ControlRigComponentTestAccess::Use(value, scene.data);
         });
         scene.Step();

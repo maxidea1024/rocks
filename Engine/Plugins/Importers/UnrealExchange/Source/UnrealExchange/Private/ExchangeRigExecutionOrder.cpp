@@ -2,6 +2,7 @@
 
 #include "ExchangeRigNodeTraits.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Move.h>
 
@@ -46,7 +47,7 @@ void ExchangeRigExecutionOrder::FindParents() noexcept {
 }
 
 Result<void> ExchangeRigExecutionOrder::FindDepths() noexcept {
-    constexpr uint32 InProgress = 0xFFFFFFFF;
+    constexpr uint32 InProgress = NumericLimits<uint32>::Max();
     Array<uint32> path(allocator_);
     for (uint32 node = 0; node < places_.Size(); ++node) {
         uint32 current = node;

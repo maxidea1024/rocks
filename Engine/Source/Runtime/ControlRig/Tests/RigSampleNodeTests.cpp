@@ -1,5 +1,6 @@
 #include "RigTimedProbe.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigSampleProperties.generated.h>
 
 // 지난 값을 기억하는 노드를 시험한다(Docs/Design/ControlRig 14.3절).

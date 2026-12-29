@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRigValue.h>
 #include <ControlRig/RigElementKey.h>
 #include <ControlRig/RigElementKind.h>

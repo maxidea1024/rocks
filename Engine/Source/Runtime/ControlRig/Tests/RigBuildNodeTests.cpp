@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <ControlRig/ControlRigBones.h>
+#include <Platform/PlatformMath.h>
 
 // 만들기 이벤트에서 요소를 더하고 빼는 노드를 시험한다(Docs/Design/ControlRig 9.9절).
 using namespace rocks;
@@ -400,7 +401,7 @@ TEST(RigBuildNodes_ControlOffsetShapeAndFailures) {
     failsWith(Offset, broken);
     failsWith(Value, NotNumber);
     failsWith(Maximum, NotNumber);
-    failsWith(ColorPin, LinearColor(0.0f, __builtin_nanf(""), 0.0f, 1.0f));
+    failsWith(ColorPin, LinearColor(0.0f, platform::PlatformMath::QuietNaN<float>(), 0.0f, 1.0f));
     failsWith(ShapeTransform, broken);
 
     // 채널은 부모가 될 수 없다.

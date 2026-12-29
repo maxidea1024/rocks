@@ -1,5 +1,6 @@
 #include "ControlRigModuleDraft.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRig.h>
 #include <ControlRig/ControlRigHierarchy.h>
 #include <ControlRig/ControlRigModuleOrder.h>

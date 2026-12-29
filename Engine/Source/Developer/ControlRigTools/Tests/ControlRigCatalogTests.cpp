@@ -1,5 +1,6 @@
 #include "ControlRigToolsTestEnv.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigComponentPath.h>
 #include <ControlRigTools/ControlRigPinPath.h>
 #include <TestSupport/NFailAllocator.h>

@@ -1,6 +1,8 @@
 #include "MotionWarpingScene.h"
 #include "WarpWarningLog.h"
 
+#include <Base/InitializerList.h>
+
 // MotionWarpingComponent가 구간을 찾아 목표에 닿게 하는
 // 시험이다(Docs/Design/MotionWarping 4.2, 4.3, 4.7절).
 namespace rocks::test {

@@ -1,6 +1,7 @@
 #include "RigNodeProbe.h"
 
 #include <Base/InitializerList.h>
+#include <Platform/PlatformMath.h>
 #include <stdio.h>
 
 // 값 노드에 무작위 값을 넣는 시험이다(Docs/Design/ControlRig 10.11절).
@@ -13,8 +14,8 @@ namespace {
 
 using Type = RigValueType;
 
-constexpr double NotNumber = __builtin_nan("");
-constexpr double Infinite = __builtin_inf();
+constexpr double NotNumber = platform::PlatformMath::QuietNaN<double>();
+constexpr double Infinite = platform::PlatformMath::Infinity<double>();
 
 double Between(RandomStream& random, double low, double high) noexcept {
     return low + (high - low) * random.NextDouble01();

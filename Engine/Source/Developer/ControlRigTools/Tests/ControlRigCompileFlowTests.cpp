@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <ControlRigTools/Tests/ControlRigCompileTestScene.h>
 
 using namespace rocks;

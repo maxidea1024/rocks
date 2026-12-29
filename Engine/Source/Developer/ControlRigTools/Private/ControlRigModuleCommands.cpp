@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <ControlRigTools/ControlRigModuleCommands.h>
 
 #include "ControlRigConnectorSearch.h"

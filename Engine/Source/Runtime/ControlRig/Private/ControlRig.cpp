@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRig.h>
 
 #include "ControlRigLog.h"

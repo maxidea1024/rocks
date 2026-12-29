@@ -6,6 +6,7 @@
 #include <Collision/CollisionQuery.h>
 #include <ControlRig/RigCollisionTraceProperties.generated.h>
 #include <ControlRig/RigCollisionTraceProperties.h>
+#include <Platform/PlatformMath.h>
 
 // World의 충돌을 묻는 노드를 가짜 상대로 시험한다(Docs/Design/ControlRig 17.8절).
 using namespace rocks;
@@ -260,7 +261,7 @@ TEST(RigCollision_RefusesPlacesThatAreNotFinite) {
     TraceScene scene(SphereTrace);
     for (const uint32 pin : {Start, End}) {
         const Vec3d given = scene.Input(pin).Get<Vec3d>();
-        for (const double wrong : {NotNumber, __builtin_inf()}) {
+        for (const double wrong : {NotNumber, platform::PlatformMath::Infinity<double>()}) {
             scene.Input(pin).Get<Vec3d>() = Vec3d(0.0, wrong, 0.0);
             CHECK(scene.Refuses(NotFinite));
         }
@@ -268,7 +269,7 @@ TEST(RigCollision_RefusesPlacesThatAreNotFinite) {
         scene.Input(pin).Get<Vec3d>() = given;
     }
 
-    for (const double wrong : {NotNumber, __builtin_inf()}) {
+    for (const double wrong : {NotNumber, platform::PlatformMath::Infinity<double>()}) {
         scene.Input(Radius).Get<double>() = wrong;
         CHECK(scene.Refuses(NotFinite));
     }

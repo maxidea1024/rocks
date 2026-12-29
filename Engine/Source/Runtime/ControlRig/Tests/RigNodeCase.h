@@ -2,6 +2,7 @@
 
 #include "RigNodeProbe.h"
 
+#include <Platform/PlatformMath.h>
 #include <stdio.h>
 
 // 노드의 표 시험이 함께 쓰는 것이다(Docs/Design/ControlRig 10.11절).
@@ -9,7 +10,7 @@ namespace rocks::rig_test {
 
 inline constexpr double Huge = 1.0e308;
 inline constexpr double Pi = math::Pi<double>;
-inline constexpr double NotNumber = __builtin_nan("");
+inline constexpr double NotNumber = platform::PlatformMath::QuietNaN<double>();
 
 struct Numbers {
     static constexpr uint32 MaxCount = 40;

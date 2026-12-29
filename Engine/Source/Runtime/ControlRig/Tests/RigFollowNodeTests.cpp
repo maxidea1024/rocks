@@ -1,5 +1,6 @@
 #include "RigTimedProbe.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigAlphaInterpolateProperties.generated.h>
 #include <ControlRig/RigSpringInterpolateProperties.generated.h>
 

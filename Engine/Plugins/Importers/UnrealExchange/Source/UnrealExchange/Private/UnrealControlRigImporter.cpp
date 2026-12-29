@@ -1,5 +1,6 @@
 #include "ExchangeImporterCommon.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRigHierarchy.h>
 #include <ControlRig/ControlRigProblem.h>

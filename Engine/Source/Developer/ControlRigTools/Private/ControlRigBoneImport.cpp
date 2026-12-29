@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <ControlRigTools/ControlRigBoneImport.h>
 
 #include <Animation/Skeleton.h>

@@ -1,5 +1,6 @@
 #include "ControlRigModuleEditScene.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRigTools/ControlRigNodeKeys.h>
 
 // 커넥터를 이을 수 있는 요소를 찾는 시험이다(Docs/Design/ControlRig 18.8절).

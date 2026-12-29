@@ -133,7 +133,7 @@ CollectionNameSearchArray
   Items -> Rig.GetItems{isWholeRig: true}(PartialName, filter(TypeToSearch))
 CollectionGetAll
   Items -> Rig.GetItems{isWholeRig: true}(Kind: filter(TypeToSearch))
-# 부모는 종류를 가리지 않고 넣는다.
+# Any kind of parent can be given.
 CollectionChildrenArray
   when bIncludeParent is true
     Items -> Rig.Array.Join(Rig.Array.Make{count: 1}(Parent), Rig.GetChildren(Parent, false,
@@ -221,7 +221,7 @@ PoseGetCurve
   parts = Rig.BreakPoseItem(found.PoseItem)
   Valid -> found.Found
   CurveValue -> parts.CurveValue
-# 오일러 각은 한 바퀴 넘게 돈 것만 가른다. 회전은 변환에 있다.
+# The Euler angles only tell turns of more than one revolution apart. The rotation is in the transform.
 HierarchyCreatePoseItemArray
   Pose -> Rig.MakePose(Entries.Item, Entries.LocalTransform, Entries.GlobalTransform,
     Entries.CurveValue)

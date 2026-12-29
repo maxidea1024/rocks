@@ -1,5 +1,6 @@
 #include "ControlRigFunctionLookup.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRigTools/ControlRigFunctionCommands.h>
 #include <ControlRigTools/ControlRigFunctionEntry.h>
 #include <NodeGraph/GraphNameOrder.h>

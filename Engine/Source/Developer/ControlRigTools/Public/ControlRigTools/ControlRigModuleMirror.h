@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <ControlRig/RigAxis.h>
 #include <ControlRigTools/ControlRigModuleChange.h>
 #include <ControlRigTools/ControlRigModuleEditContext.h>

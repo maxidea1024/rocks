@@ -1,6 +1,7 @@
 #include "../Private/ControlRigAnimationSettings.h"
 #include "ControlRigNodeTestScene.h"
 
+#include <Base/InitializerList.h>
 #include <Collision/CollisionQuery.h>
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>

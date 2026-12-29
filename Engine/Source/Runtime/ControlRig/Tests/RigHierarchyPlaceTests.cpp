@@ -1,6 +1,7 @@
 #include "RigTestHierarchy.h"
 
 #include <Base/InitializerList.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 노드가 쓰는 계층의 함수를 시험한다: 컨트롤을 놓기, 부모의 차례, 부모를 한꺼번에 바꾸기
@@ -103,7 +104,7 @@ TEST(RigHierarchyPlace_ZeroScaleKeepsTheOldOffset) {
           NearRotation(placed.rotation, target.rotation));
 
     // 쓸 수 없는 것은 바꾸지 않는다.
-    target.translation.x = __builtin_nan("");
+    target.translation.x = platform::PlatformMath::QuietNaN<double>();
     CHECK(!scene.hierarchy.PlaceControl(control, target, RigSpace::Local));
     CHECK(NearTransform(scene.hierarchy.PlacedLocal(control), placed));
 }
@@ -267,7 +268,8 @@ TEST(RigHierarchyPlace_SetParentsReplacesTheWeights) {
     CHECK(set(self, unfollowed) == ErrorCode::CycleDetected && isUnchanged());
     CHECK(set(cycle, Span<const RigParentWeight>(ones, 1)) == ErrorCode::InvalidArgument &&
           isUnchanged());
-    const RigParentWeight bad[] = {RigParentWeight(1.0), RigParentWeight(__builtin_nan(""))};
+    const RigParentWeight bad[] = {RigParentWeight(1.0),
+                                   RigParentWeight(platform::PlatformMath::QuietNaN<double>())};
     const uint32 both[] = {b, a};
     CHECK(set(both, bad) == ErrorCode::InvalidArgument && isUnchanged());
     CHECK(rig.SetParents(a, both, Span<const RigParentWeight>(ones, 2)).Error() ==

@@ -1,6 +1,7 @@
 #include "UnrealModuleRigs.h"
 
 #include <AssetDatabase/AssetImporter.h>
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRig.generated.h>
 #include <ControlRig/ControlRigHierarchy.h>
 #include <Core/Diagnostics/Log.h>

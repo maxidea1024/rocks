@@ -68,7 +68,7 @@ TangentFromControlRigSpline
 TransformFromControlRigSpline
   Transform -> Rig.SampleSpline{upKind: "Direction"}(Spline, U, {"X": 1.0, "Y": 0.0, "Z": 0.0},
     {"X": 0.0, "Y": 1.0, "Z": 0.0}, Up: UpVector, Roll: Roll)
-# 축을 적지 않으면 표본의 회전 그대로다.
+# Without an axis it is the rotation of the sample itself.
 TransformFromControlRigSpline2
   Transform -> Rig.SampleSpline(Spline, U,
     pick(isIdentity(PrimaryAxis), {"X": 1.0, "Y": 0.0, "Z": 0.0}, PrimaryAxis),

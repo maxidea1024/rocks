@@ -5,6 +5,7 @@
 #include "ExchangeRigTypes.h"
 #include "ExchangeRigVariables.h"
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -53,7 +54,7 @@ public:
     Result<void> ReadConnections(JsonValue items) noexcept;
 
 private:
-    static constexpr uint32 NoModule = ~uint32{0};
+    static constexpr uint32 NoModule = NumericLimits<uint32>::Max();
 
     // 덤프의 모듈 하나다.
     struct Source {

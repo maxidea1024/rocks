@@ -1,5 +1,7 @@
 #include "RigModuleRunScene.h"
 
+#include <Base/InitializerList.h>
+
 // 조립 rig의 인스턴스가 모듈들을 도는 시험이다(Docs/Design/ControlRig 18.7절).
 using namespace rocks;
 using namespace rocks::rig_test;

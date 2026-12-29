@@ -1,5 +1,7 @@
 #include "RigInstanceTestScene.h"
 
+#include <Base/InitializerList.h>
+
 // 만들기와 정방향의 앞뒤에서 도는 이벤트를 시험한다(Docs/Design/ControlRig 18.7절).
 using namespace rocks;
 using namespace rocks::rig_test;

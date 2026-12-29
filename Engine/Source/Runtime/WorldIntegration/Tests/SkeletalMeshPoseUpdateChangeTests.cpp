@@ -1,6 +1,7 @@
 #include "AnimationPostProcessRig.h"
 #include "PoseUpdateRig.h"
 
+#include <Base/Compiler.h>
 #include <WorldIntegration/Components/PreviewBoneOffset.h>
 
 #include <Base/InitializerList.h>

@@ -4,6 +4,7 @@
 #include "ControlRigElementValue.h"
 #include "ControlRigSolvedInput.h"
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
@@ -16,7 +17,7 @@ namespace detail {
 
 // 요소 하나에 넣을 자리다.
 struct ControlRigElementInput {
-    static constexpr uint32 NoLink = ~uint32{0};
+    static constexpr uint32 NoLink = NumericLimits<uint32>::Max();
 
     uint32 element = 0;
     // rig 기준이다.

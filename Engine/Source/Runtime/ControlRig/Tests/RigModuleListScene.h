@@ -3,6 +3,7 @@
 #include "RigTestHierarchy.h"
 
 #include <AssetRuntime/Tests/AssetTestSupport.h>
+#include <Base/Compiler.h>
 
 #include <Base/InitializerList.h>
 #include <ControlRig/ControlRig.generated.h>

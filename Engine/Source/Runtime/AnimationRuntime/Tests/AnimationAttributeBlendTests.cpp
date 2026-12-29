@@ -2,6 +2,7 @@
 #include <AnimationRuntime/Attributes/AnimationAttributeAccumulator.h>
 #include <AnimationRuntime/Attributes/AnimationAttributeBlend.h>
 #include <AnimationRuntime/Attributes/AnimationAttributeBlender.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/RandomStream.h>
 #include <TestSupport/NFailAllocator.h>

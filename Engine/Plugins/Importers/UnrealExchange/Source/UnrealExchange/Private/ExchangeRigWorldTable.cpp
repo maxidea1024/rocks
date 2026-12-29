@@ -103,7 +103,7 @@ DebugTransformArrayMutableNoSpace
     differs it does not draw the lines to the parents
   drop Thickness
   drop WorldOffset unless Identity
-# UE의 값 노드는 읽힐 때 그린다. Rocks의 값 노드는 값만 낸다.
+# UE value nodes draw when they are read. Rocks value nodes only give the value.
 VisualDebugVectorNoSpace
   Value -> Value
   differs it passes the value on and draws nothing

@@ -1,5 +1,6 @@
 #include "RigTimedProbe.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigRbfInputType.generated.h>
 #include <ControlRig/RigRbfInterpolateProperties.generated.h>
 #include <ControlRig/RigRbfKernel.generated.h>

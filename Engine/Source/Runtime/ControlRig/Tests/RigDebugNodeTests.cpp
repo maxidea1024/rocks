@@ -4,6 +4,7 @@
 #include <ControlRig/RigDebugOutput.h>
 #include <ControlRig/RigPoseItem.h>
 #include <Core/Text/String.h>
+#include <Platform/PlatformMath.h>
 
 // 화면에 그리고 적는 노드를 시험한다(Docs/Design/ControlRig 9.11절).
 using namespace rocks;
@@ -418,7 +419,7 @@ TEST(RigDebugNodes_ArcTurnsFromTheXAxis) {
     // 한 바퀴보다 길면 한 바퀴다.
     CHECK(ends(0.0, 100000.0, Vec3d(10.0, 0.0, 0.0), Vec3d(10.0, 0.0, 0.0)));
     CHECK(probe.recorder.HasLine(Vec3d(10.0, 0.0, 0.0), Vec3d(0.0, 10.0, 0.0)));
-    probe.Input(4).Get<double>() = __builtin_inf();
+    probe.Input(4).Get<double>() = platform::PlatformMath::Infinity<double>();
     CHECK(probe.Refuses(NotFinite));
     probe.Input(4).Get<double>() = 90.0;
     probe.Input(3).Get<double>() = NotNumber;

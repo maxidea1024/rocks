@@ -1,6 +1,8 @@
 #include "WarpCharacterScene.h"
 #include "WarpWarningLog.h"
 
+#include <Base/InitializerList.h>
+
 // 캐릭터 이동이 옮기는 구간의 시험이다(Docs/Design/MotionWarping 4.1, 4.7절).
 namespace rocks::test {
 namespace motion_warping_character_tests_file {

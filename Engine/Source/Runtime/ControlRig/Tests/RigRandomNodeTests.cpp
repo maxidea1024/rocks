@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/PerlinNoise.h>
+#include <Platform/PlatformMath.h>
 
 // 난수와 소음의 노드를 시험한다(Docs/Design/ControlRig 10.9절).
 using namespace rocks;
@@ -250,7 +251,7 @@ TEST(RigRandomNodes_RangesOfNumbers) {
         place = place * -1.0123456789 + 0.001;
     }
 
-    for (const double wrong : {NotNumber, static_cast<double>(__builtin_inf())}) {
+    for (const double wrong : {NotNumber, platform::PlatformMath::Infinity<double>()}) {
         probe.Input(RandomMaximum).Get<double>() = wrong;
         CHECK(IsFailure(probe.Run(), NotFinite, RigElementKey()));
         CHECK(probe.Output(0).Get<double>() == 0.0);
@@ -456,7 +457,7 @@ TEST(RigNoiseNodes_WrongInputsAreReported) {
     probe.input.deltaSeconds = 0.0;
     const Vec3d before = probe.Next<Vec3d>();
     probe.input.deltaSeconds = 0.25;
-    for (const double wrong : {NotNumber, static_cast<double>(__builtin_inf())}) {
+    for (const double wrong : {NotNumber, platform::PlatformMath::Infinity<double>()}) {
         probe.Input(Speed).Get<Vec3d>() = Vec3d(wrong, wrong, wrong);
         CHECK(IsFailure(probe.Run(), NotFinite, RigElementKey()));
         CHECK(probe.Output(0).Get<Vec3d>() == before);

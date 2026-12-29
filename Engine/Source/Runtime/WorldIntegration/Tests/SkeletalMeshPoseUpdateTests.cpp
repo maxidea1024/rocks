@@ -3,6 +3,8 @@
 #include "RootMotionRig.h"
 
 #include <Animation/Composition/CompositionBlendMode.h>
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <World/SceneComponent.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 

@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <UnrealExchange/ExchangeControlRig.h>
 
 #include <ControlRig/ControlRig.generated.h>

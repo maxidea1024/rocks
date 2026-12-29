@@ -1,5 +1,6 @@
 #include "ControlRigEditScene.h"
 
+#include <Base/InitializerList.h>
 #include <ControlRig/RigAttributeType.h>
 #include <ControlRig/RigMetadataType.h>
 #include <ControlRig/RigNodeRegistry.h>

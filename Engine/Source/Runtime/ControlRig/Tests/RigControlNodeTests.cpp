@@ -1,6 +1,7 @@
 #include "RigNodeCase.h"
 
 #include <Base/InitializerList.h>
+#include <Platform/PlatformMath.h>
 
 // 컨트롤의 값, 제한, 오프셋, 모양을 다루는 노드를 시험한다(Docs/Design/ControlRig 9.4절).
 using namespace rocks;
@@ -336,7 +337,8 @@ TEST(RigControlNodes_ShapesAreForTheEditor) {
 
     // 하나라도 쓸 수 없으면 아무것도 바꾸지 않는다.
     set.Input(1).Get<bool>() = true;
-    set.Input(2).Get<LinearColor>() = LinearColor(0.0f, __builtin_nanf(""), 0.0f, 1.0f);
+    set.Input(2).Get<LinearColor>() =
+        LinearColor(0.0f, platform::PlatformMath::QuietNaN<float>(), 0.0f, 1.0f);
     CHECK(IsFailure(set.Run(), RigNodeError::NotFinite, rig.Key(set.control)));
     CHECK(!shapeOf(set).isVisible);
 

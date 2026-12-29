@@ -7,6 +7,7 @@
 #include <AnimationRuntime/ClipBinding.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <AnimationRuntime/RequiredBones.h>
+#include <Base/InitializerList.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Core/Math/RandomStream.h>
 #include <TestSupport/NFailAllocator.h>

@@ -1,6 +1,7 @@
 #include "PhysicsPoseRig.h"
 #include "PoseUpdateRig.h"
 
+#include <Base/InitializerList.h>
 #include <World/World.h>
 
 // 화면 크기로 정한 간격이 스켈레탈 메시에 닿는 시험이다(Docs/Design/AnimationBudget 6장). 움직이는

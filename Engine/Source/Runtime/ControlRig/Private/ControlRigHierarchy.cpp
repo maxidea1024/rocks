@@ -1,5 +1,6 @@
 #include "ControlRigModuleElements.h"
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <ControlRig/ControlRig.h>
 #include <ControlRig/ControlRigHierarchy.h>

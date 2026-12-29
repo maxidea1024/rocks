@@ -4,6 +4,7 @@
 #include "ExchangeRigNames.h"
 #include "ExchangeRigValue.h"
 
+#include <Base/NumericLimits.h>
 #include <ControlRig/ControlRigConnector.h>
 #include <ControlRig/ControlRigControl.h>
 #include <ControlRig/ControlRigElement.h>
@@ -74,7 +75,7 @@ private:
         Vec3d weight;
     };
 
-    static constexpr uint32 NoSource = ~uint32{0};
+    static constexpr uint32 NoSource = NumericLimits<uint32>::Max();
 
     static bool ReadKey(JsonValue item, StringView& text, RigElementKind& kind) noexcept;
     Result<void> Collect(JsonValue items) noexcept;

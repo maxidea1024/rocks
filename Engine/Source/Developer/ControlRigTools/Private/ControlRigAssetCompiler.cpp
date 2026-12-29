@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <ControlRigTools/ControlRigAssetCompiler.h>
 
 #include <ControlRig/ControlRig.generated.h>

@@ -3,6 +3,7 @@
 #include "ControlRigFunctionNames.h"
 #include "ControlRigModuleDraft.h"
 
+#include <Base/Compiler.h>
 #include <ControlRig/ControlRigModuleOrder.h>
 #include <Core/Text/StringBuilder.h>
 

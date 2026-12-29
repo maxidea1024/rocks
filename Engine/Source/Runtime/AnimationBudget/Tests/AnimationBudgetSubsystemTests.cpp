@@ -2,6 +2,7 @@
 // (Docs/Design/AnimationBudget 3장, 5.1절).
 #include "AnimationBudgetScene.h"
 
+#include <Base/InitializerList.h>
 #include <Platform/PlatformMath.h>
 
 namespace rocks::test {
