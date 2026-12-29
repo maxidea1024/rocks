@@ -1,4 +1,5 @@
 #include "NetLoadField.h"
+#include "NetLoadLevel.h"
 #include "NetLoadServer.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -9,6 +10,7 @@
 #include <NetGame/NetGameStats.h>
 #include <NetLoad/NetLoadBot.h>
 #include <NetReplication/NetRpcStats.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetSession/NetSessionServer.h>
 #include <NetSocket/NetSocketStats.h>
@@ -24,9 +26,12 @@ constexpr uint64 LoadNsPerSecond = 1'000'000'000;
 constexpr uint32 LoadJoinsPerTick = 4;
 // 봇이 모두 들어오기를 기다리는 시간이다.
 constexpr uint32 LoadJoinSeconds = 60;
-// Burst가 재기 시작한 뒤 일을 벌이는 때(초)다. 들어오는 것은 1초 걸린다.
+// Burst가 재기 시작한 뒤 일을 벌이는 때(초)다. 들어오는 것은 1초 걸린다. 레벨은 모두 들어온 뒤에
+// 올리고, 만든 것을 없애기 앞에 내린다.
 constexpr uint32 LoadBurstSpawnSeconds = 1;
 constexpr uint32 LoadBurstJoinSeconds = 2;
+constexpr double LoadBurstOpenSeconds = 3.5;
+constexpr double LoadBurstCloseSeconds = 4.5;
 constexpr uint32 LoadBurstDestroySeconds = 5;
 // 맵이 가질 수 있는 가장 긴 변(cm)이다.
 constexpr double LoadMaxMapSide = 1e9;
@@ -43,6 +48,12 @@ public:
     Result<void> Run(ModuleLoader& modules) noexcept;
 
 private:
+    enum class LevelWork : uint8 {
+        None,
+        Open,
+        Close
+    };
+
     Result<void> TryJoin() noexcept;
     // measured는 재는 tick의 번호다. 재는 중이 아니면 0이다.
     Result<void> Step(uint32 measured = 0) noexcept;
@@ -51,6 +62,11 @@ private:
     // 재는 tick의 일이다. 들어오는 봇은 재는 시간에 넣지 않고, 만들고 없애는 것은 넣는다.
     Result<void> JoinBurst(uint32 tick) noexcept;
     Result<void> ChangeBurst(uint32 tick) noexcept;
+    Result<void> ChangeLevel(uint32 tick) noexcept;
+    // 서버가 바꾼 레벨을 봇이 따라 바꿨다고 한다. 아직 말하지 못한 봇은 다음 tick에 잇는다.
+    void ReportLevel() noexcept;
+    // 레벨을 link만큼 아는 연결의 수다.
+    uint32 CountLevelLinks(NetLevelLink link) noexcept;
     bool AreAllPlaying() const noexcept;
     void CallRpcs() noexcept;
     void Record() noexcept;
@@ -65,11 +81,15 @@ private:
     // server_가 가리킨다.
     NetLoadField field_;
     NetLoadServer server_;
+    NetLoadLevel level_;
     // server_의 망을 쓴다.
     Array<UniquePtr<NetLoadBot>> bots_{botMemory_};
     uint32 tick_ = 0;
     uint32 calls_ = 0;
     uint64 frameNs_ = 0;
+    // 봇이 보고할 것과, 이미 보고한 봇의 수다.
+    LevelWork levelWork_ = LevelWork::None;
+    usize levelReports_ = 0;
 };
 
 Result<void> LoadRun::Run(ModuleLoader& modules) noexcept {
@@ -81,8 +101,14 @@ Result<void> LoadRun::Run(ModuleLoader& modules) noexcept {
         return filled;
     }
 
-    // Burst의 나머지 절반은 재는 동안 들어온다.
     const bool isBurst = desc_.scene == NetLoadScene::Burst;
+    if (isBurst) {
+        if (auto saved = level_.TrySave(server_, field_, desc_); !saved) {
+            return saved;
+        }
+    }
+
+    // Burst의 나머지 절반은 재는 동안 들어온다.
     if (auto joined = RunUntilAllPlay(isBurst ? desc_.connections / 2 : desc_.connections);
         !joined) {
         return joined;
@@ -171,6 +197,7 @@ Result<void> LoadRun::Step(uint32 measured) noexcept {
     }
 
     frameNs_ = platform::MonotonicNanoseconds() - startNs;
+    ReportLevel();
     if (auto stepped = StepBots(); !stepped) {
         return stepped;
     }
@@ -224,7 +251,68 @@ bool LoadRun::AreAllPlaying() const noexcept {
     return true;
 }
 
+Result<void> LoadRun::ChangeLevel(uint32 tick) noexcept {
+    if (desc_.burstLevelActors == 0) {
+        return Result<void>::Success();
+    }
+
+    if (tick == static_cast<uint32>(LoadBurstOpenSeconds * desc_.tickRate)) {
+        levelWork_ = LevelWork::Open;
+        levelReports_ = 0;
+        return level_.TryOpen(server_);
+    }
+
+    if (tick == static_cast<uint32>(LoadBurstCloseSeconds * desc_.tickRate)) {
+        report_.totals.levelsOpened = CountLevelLinks(NetLevelLink::Open);
+        if (levelReports_ != bots_.Size()) {
+            Log::Error(LogNetLoad, "Only {Bots} bots reported the level of the burst scene",
+                       levelReports_);
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
+        levelWork_ = LevelWork::Close;
+        levelReports_ = 0;
+        return level_.Close(server_);
+    }
+
+    return Result<void>::Success();
+}
+
+void LoadRun::ReportLevel() noexcept {
+    if (levelWork_ == LevelWork::None) {
+        return;
+    }
+
+    const ScopedNetAllocatorOverride scope(botMemory_);
+    const NetServerLevels& levels = server_.Host().ServerReplication()->Levels();
+    while (levelReports_ < bots_.Size()) {
+        NetLoadBot& bot = *bots_[levelReports_];
+        const bool isSent = levelWork_ == LevelWork::Open ? bot.TryReportLevel(levels, level_.Key())
+                                                          : bot.TryReportUnload(levels);
+        if (!isSent) {
+            return;
+        }
+
+        ++levelReports_;
+    }
+}
+
+uint32 LoadRun::CountLevelLinks(NetLevelLink link) noexcept {
+    const NetServerLevels& levels = server_.Host().ServerReplication()->Levels();
+    uint32 count = 0;
+    server_.Host().ServerSession()->Endpoint().ForEachConnection(
+        [&](NetConnection& connection) noexcept {
+            const uint32 number = server_.Host().ReplicationLinkOf(connection.Id());
+            count += number != 0 && levels.LinkOf(number, level_.Key()) == link ? 1 : 0;
+        });
+    return count;
+}
+
 Result<void> LoadRun::ChangeBurst(uint32 tick) noexcept {
+    if (auto changed = ChangeLevel(tick); !changed) {
+        return changed;
+    }
+
     if (tick == LoadBurstSpawnSeconds * desc_.tickRate) {
         return field_.TrySpawnBurst(server_);
     }
@@ -323,6 +411,10 @@ void LoadRun::Finish() noexcept {
     totals.connectionBytes = memory.connectionBytes;
     totals.objectBytes = replication.ObjectBytes();
     totals.objectsAtEnd = CountObjects();
+    if (levelWork_ == LevelWork::Close) {
+        totals.levelsClosed = CountLevelLinks(NetLevelLink::None);
+    }
+
     totals.mapSide = field_.Side();
     for (const UniquePtr<NetLoadBot>& bot : bots_) {
         totals.plaintextHash =
