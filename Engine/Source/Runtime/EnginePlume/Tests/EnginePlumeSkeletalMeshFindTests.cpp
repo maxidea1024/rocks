@@ -4,6 +4,7 @@
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
 #include <EnginePlume/PlumeSkeletalMeshSourceMode.h>
+#include <Plume/PlumeLimits.h>
 #include <Plume/PlumeObjectSpace.h>
 #include <Plume/PlumeParameterStore.h>
 #include <Plume/PlumeTypeId.h>
@@ -742,6 +743,27 @@ TEST(EnginePlumeSkeletalMeshFind_Transforms) {
     CHECK(!port.Tick());
     CHECK(state.prevTransform.m[12] == 1.0f);
     CHECK(state.transform.m[12] == 7.0f);
+}
+
+// 변환(tile): 메시 컴포넌트가 없어도 tile offset을 더한다(효과 tile (3, −1, 0) — UE 시스템 변환도
+// tile 상대라 같은 뜻, StaticMesh 포트와 같음).
+TEST(EnginePlumeSkeletalMeshFind_TransformTile) {
+    SkeletalMeshWorldRig rig;
+    REQUIRE(rig.ready);
+    const double tile = static_cast<double>(PlumeLwcTileSize);
+    const Vec3d distant(3.4 * tile, -1.2 * tile, 0.0);
+    PlumeSystemInstance* instance =
+        rig.AddEffect(ObjectHandle{}, Transform(Quatd::Identity(), distant, Vec3d(1.0, 1.0, 1.0)));
+    REQUIRE(instance != nullptr);
+    REQUIRE((rig.Tick() && rig.Tick()));
+    SkinnedPortInstance port(rig.allocator, SkinnedSettings(rig, Mode::Default), instance);
+    REQUIRE(port.live);
+    CHECK(!port.State().componentValid);
+    const Vec3d tileOrigin = Vec3d(instance->LwcTile()) * tile;
+    CHECK(tileOrigin == Vec3d(3.0 * tile, -1.0 * tile, 0.0));
+    const Vec3d local = distant - tileOrigin;
+    CHECK(port.State().transform.m[12] == static_cast<float>(local.x));
+    CHECK(port.State().transform.m[13] == static_cast<float>(local.y));
 }
 
 } // namespace engine_plume_skeletal_mesh_find_tests_file
