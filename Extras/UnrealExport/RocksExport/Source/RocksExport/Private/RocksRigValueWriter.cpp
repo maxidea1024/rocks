@@ -14,6 +14,12 @@ namespace RocksRigValueWriterPrivate
 	static const TCHAR* const ValueKey = TEXT("value");
 	static const TCHAR* const PropertyName = TEXT("Value");
 
+	static UObject* TypeObjectOf(const FRigVMGraphVariableDescription& Variable)
+	{
+		UObject* TypeObject = Variable.CPPTypeObject;
+		return TypeObject == nullptr && !Variable.CPPTypeObjectPath.IsNone() ? FSoftObjectPath(Variable.CPPTypeObjectPath.ToString()).TryLoad() : TypeObject;
+	}
+
 	// 타입 객체 없이 담을 수 있는 타입이다.
 	static bool IsPlainType(const FString& CppType)
 	{
@@ -112,18 +118,19 @@ void FRocksRigValueWriter::WriteTypeKeys(const FString& CppType, const UObject* 
 	Writer.Bool(bArray);
 }
 
+void FRocksRigValueWriter::WriteVariableType(const FRigVMGraphVariableDescription& Variable, FRocksJsonWriter& Writer)
+{
+	WriteType(Variable.CPPType, RocksRigValueWriterPrivate::TypeObjectOf(Variable), Writer);
+}
+
 bool FRocksRigValueWriter::WriteVariable(const FRigVMGraphVariableDescription& Variable, FRocksJsonWriter& Writer)
 {
-	UObject* TypeObject = Variable.CPPTypeObject;
-	if (TypeObject == nullptr && !Variable.CPPTypeObjectPath.IsNone())
-	{
-		TypeObject = FSoftObjectPath(Variable.CPPTypeObjectPath.ToString()).TryLoad();
-	}
+	using namespace RocksRigValueWriterPrivate;
 
 	Writer.BeginObject();
 	Writer.Key(TEXT("name"));
 	Writer.String(Variable.Name.ToString());
-	WriteType(Variable.CPPType, TypeObject, Writer);
+	WriteVariableType(Variable, Writer);
 	Writer.Key(TEXT("isPublic"));
 	Writer.Bool(Variable.bPublic);
 
@@ -131,7 +138,7 @@ bool FRocksRigValueWriter::WriteVariable(const FRigVMGraphVariableDescription& V
 	const FString* Tooltip = FTextInspector::GetSourceString(Variable.Tooltip);
 	Writer.Key(TEXT("tooltip"));
 	Writer.String(Tooltip != nullptr ? *Tooltip : FString());
-	const bool bWritten = WriteText(Variable.CPPType, TypeObject, Variable.DefaultValue, Writer);
+	const bool bWritten = WriteText(Variable.CPPType, TypeObjectOf(Variable), Variable.DefaultValue, Writer);
 	Writer.EndObject();
 	return bWritten;
 }

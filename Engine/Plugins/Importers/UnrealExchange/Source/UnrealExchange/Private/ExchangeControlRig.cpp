@@ -9,6 +9,7 @@
 #include "ExchangeRigContext.h"
 #include "ExchangeRigElements.h"
 #include "ExchangeRigGraphConversion.h"
+#include "ExchangeRigModules.h"
 #include "ExchangeRigNames.h"
 #include "ExchangeRigTypes.h"
 #include "ExchangeRigVariableReader.h"
@@ -79,23 +80,45 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
         return ReadSource("SourceHierarchyImport", out.skeletonSource_);
     }
 
-    // 아직 옮기지 않는 목록이다. 말없이 버리지 않는다.
-    Result<void> WarnIfAny(StringView key, Row row, StringView place, StringView reason) noexcept {
-        const JsonValue items = exchange_detail::Member(input.asset->data, key);
-        if (items.IsValid() && !items.IsArray()) {
-            return CorruptRow(row, place);
+    // UE도 조립 rig 자신의 그래프는 돌리지 않는다. 빈 그래프는 언제나 있다.
+    Result<void> WarnAboutGraphs(JsonValue graphs) noexcept {
+        bool hasNodes = false;
+        const auto read = [&](JsonValue graph, usize) noexcept -> Result<void> {
+            const JsonValue nodes = exchange_detail::Member(graph, "nodes");
+            hasNodes = hasNodes || (nodes.IsArray() && nodes.Size() != 0);
+            return exchange_detail::OptArray(nodes) ? Result<void>::Success()
+                                                    : CorruptRow(Row::Graphs, "data.graphs");
+        };
+        auto done = ForEach(graphs, Row::Graphs, "data.graphs", read);
+        return done && hasNodes
+                   ? WarnItem(Row::Graphs, "data.graphs",
+                              "the graphs of a modular rig do not run; they are not imported")
+                   : Move(done);
+    }
+
+    Result<void> ReadModules(JsonValue items, JsonValue connections) noexcept {
+        if (out.type_ == ExchangeControlRigType::ModularRig) {
+            exchange_detail::ExchangeRigModules modules(
+                {*this, types, elementNames, variables, input.moduleRigs}, out.modules_);
+            auto done = modules.Read(items);
+            return done ? modules.ReadConnections(connections) : Move(done);
         }
 
-        return items.IsValid() && items.Size() != 0 ? WarnItem(row, place, reason)
-                                                    : Result<void>::Success();
+        if (!exchange_detail::OptArray(items) || !exchange_detail::OptArray(connections)) {
+            return CorruptRow(Row::Modules, "data.modules");
+        }
+
+        const bool isEmpty = (!items.IsValid() || items.Size() == 0) &&
+                             (!connections.IsValid() || connections.Size() == 0);
+        return isEmpty ? Result<void>::Success()
+                       : WarnItem(Row::Modules, "data.modules",
+                                  "only a modular rig has modules; they are not imported");
     }
 
     Result<void> ConvertGraphs(JsonValue graphs,
                                exchange_detail::ExchangeRigVariableReader& reader) noexcept {
         if (out.type_ == ExchangeControlRigType::ModularRig) {
-            // UE도 조립 rig 자신의 그래프는 돌리지 않는다.
-            return WarnIfAny("graphs", Row::Graphs, "data.graphs",
-                             "the graphs of a modular rig do not run; they are not imported");
+            return WarnAboutGraphs(graphs);
         }
 
         const exchange_detail::ExchangeRigGraphConversionInput conversionInput{
@@ -187,20 +210,14 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
             return converted;
         }
 
-        if (auto warned = WarnIfAny("modules", Row::Modules, "data.modules",
-                                    "the modules are not imported; add them by hand");
-            !warned) {
-            return warned;
-        }
-
-        return WarnIfAny("connections", Row::Modules, "data.connections",
-                         "the connections of the modules are not imported; add them by hand");
+        return ReadModules(Member(data, "modules"), Member(data, "connections"));
     }
 };
 
 ExchangeControlRig::ExchangeControlRig(Allocator& allocator) noexcept
     : allocator_(&allocator), elements_(allocator), controls_(allocator), connectors_(allocator),
-      variables_(allocator), document_(allocator), layout_(allocator), warnings_(allocator) {
+      variables_(allocator), modules_(allocator), document_(allocator), layout_(allocator),
+      warnings_(allocator) {
 }
 
 Result<void> ExchangeControlRig::Build(const ExchangeControlRigInput& input,
@@ -225,12 +242,44 @@ Result<void> ExchangeControlRig::Build(const ExchangeControlRigInput& input,
     return builder.Run();
 }
 
+Result<void> ExchangeControlRig::WriteModule(ObjectRegistry& registry,
+                                             const ObjectAccessContext& access, ObjectHandle output,
+                                             ControlRig& rig, usize index,
+                                             ObjectHandle moduleRig) noexcept {
+    const auto added = registry.AddElement(access, output, rig.modules);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    ExchangeControlRigModule& source = modules_[index];
+    ControlRigModuleEntry& entry = rig.modules[added.Value()];
+    entry.name = source.name;
+    entry.parent = source.parent;
+    entry.values = Move(source.values);
+    entry.bindings = Move(source.bindings);
+    entry.connections = Move(source.connections);
+    return registry.SetElementReference(access, output, rig.modules, added.Value(), entry.rig,
+                                        moduleRig);
+}
+
 Result<void> ExchangeControlRig::Write(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                       ObjectHandle output) noexcept {
+                                       ObjectHandle output,
+                                       Span<const ObjectHandle> moduleRigs) noexcept {
+    if (moduleRigs.Size() != modules_.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     exchange_detail::ExchangeObjectWriter writer{registry, access, *allocator_};
     return writer.With<ControlRig>(output, [&](ControlRig& rig) noexcept -> Result<void> {
         if (auto cleared = registry.ClearElements(access, output, rig.modules); !cleared) {
             return cleared;
+        }
+
+        for (usize index = 0; index < modules_.Size(); ++index) {
+            if (auto added = WriteModule(registry, access, output, rig, index, moduleRigs[index]);
+                !added) {
+                return added;
+            }
         }
 
         rig.elements = Move(elements_);

@@ -144,6 +144,27 @@ TEST(UnrealExchangeControlRig_ImportCommand) {
 
 namespace {
 
+// Library와 그것을 쓰는 Rig, 두 에셋의 묶음 name을 쓴다.
+bool WritePair(Scene& scene, StringView name, StringView library, StringView rig,
+               StringBuilderBase& path) noexcept {
+    StringBuilder<256> file(scene.allocator);
+    const auto write = [&](StringView place, StringView text) noexcept {
+        file.Clear();
+        return file.TryAppendFormat("{}/{}", name, place).IsOk() &&
+               scene.WriteText(file.View(), text);
+    };
+    return write("assets/Game/A/Library.json", library) && write("assets/Game/A/Rig.json", rig) &&
+           write("bundle.json",
+                 "{\"formatVersion\": 2, \"exporter\": {\"plugin\": \"RocksExport\", "
+                 "\"pluginVersion\": \"1.0.0\", \"engineVersion\": \"5.8.4\", \"engineCommit\": "
+                 "\"0\"}, \"projectSettings\": {\"substrate\": false, \"retainJpegFormat\": true}, "
+                 "\"assets\": [{\"objectPath\": \"/Game/A/Library.Library\", \"class\": "
+                 "\"ControlRig\", \"file\": \"assets/Game/A/Library.json\"}, {\"objectPath\": "
+                 "\"/Game/A/Rig.Rig\", \"class\": \"ControlRig\", \"file\": "
+                 "\"assets/Game/A/Rig.json\"}], \"redirects\": []}\n") &&
+           path.TryAppendFormat("{}/{}", scene.root.Root(), name);
+}
+
 // 라이브러리의 함수 Reach를 부르는 rig와 그 라이브러리다. isPublic이 거짓이면 부를 수 없다.
 bool WriteCaller(Scene& scene, bool isPublic, StringBuilderBase& path) noexcept {
     constexpr StringView Head =
@@ -156,7 +177,6 @@ bool WriteCaller(Scene& scene, bool isPublic, StringBuilderBase& path) noexcept 
         R"({"name": "ExecuteContext", "type": "FRigVMExecutePin", "isExecute": true, "direction": )";
     StringBuilder<4096> library(scene.allocator);
     StringBuilder<4096> caller(scene.allocator);
-    StringBuilder<256> manifest(scene.allocator);
     const bool isMade =
         library.TryAppendFormat(Head, "Library", "Library", "") &&
         library.TryAppendFormat(
@@ -174,19 +194,36 @@ bool WriteCaller(Scene& scene, bool isPublic, StringBuilderBase& path) noexcept 
             R"({{"objectPath": "/Game/A/Library.Library"}}, "name": "Reach"}}, "pins": [{}"IO"}}]}}], )"
             R"("links": [["Begin.ExecuteContext", "Call.ExecuteContext"]]}}]}}}})",
             Execute, Execute);
-    return isMade &&
-           scene.WriteText("Caller.rxbundle/assets/Game/A/Library.json", library.View()) &&
-           scene.WriteText("Caller.rxbundle/assets/Game/A/Rig.json", caller.View()) &&
-           scene.WriteText(
-               "Caller.rxbundle/bundle.json",
-               "{\"formatVersion\": 2, \"exporter\": {\"plugin\": \"RocksExport\", "
-               "\"pluginVersion\": \"1.0.0\", \"engineVersion\": \"5.8.4\", \"engineCommit\": "
-               "\"0\"}, \"projectSettings\": {\"substrate\": false, \"retainJpegFormat\": true}, "
-               "\"assets\": [{\"objectPath\": \"/Game/A/Library.Library\", \"class\": "
-               "\"ControlRig\", \"file\": \"assets/Game/A/Library.json\"}, {\"objectPath\": "
-               "\"/Game/A/Rig.Rig\", \"class\": \"ControlRig\", \"file\": "
-               "\"assets/Game/A/Rig.json\"}], \"redirects\": []}\n") &&
-           path.TryAppendFormat("{}/Caller.rxbundle", scene.root.Root());
+    return isMade && WritePair(scene, "Caller.rxbundle", library.View(), caller.View(), path);
+}
+
+// rigType인 rig library와 그것을 끼운 조립 rig다. 조립 rig는 모듈 rig로 used를 가리킨다.
+bool WriteAssembly(Scene& scene, StringView rigType, StringView used,
+                   StringBuilderBase& path) noexcept {
+    constexpr StringView Module =
+        R"({{"objectPath": "/Game/A/Library.Library", "class": "ControlRig", "ueClass": )"
+        R"("/Script/ControlRigDeveloper.ControlRigBlueprint", "dependencies": [], )"
+        R"("diagnostics": [], "settings": {{}}, "data": {{"rigType": "{}", "elements": [)"
+        R"({{"type": "Connector", "name": "Base", "rules": [], "settings": {{"Type": "Primary"}}}}], )"
+        R"("variables": [{{"name": "Speed", "type": "double", "typeObject": "", "isArray": false, )"
+        R"("isPublic": true, "value": 1}}], "modules": [], "connections": [], "types": [], )"
+        R"("graphs": []}}}})";
+    constexpr StringView Assembly =
+        R"({{"objectPath": "/Game/A/Rig.Rig", "class": "ControlRig", "ueClass": )"
+        R"("/Script/ControlRigDeveloper.ControlRigBlueprint", "dependencies": [{{"objectPath": )"
+        R"("/Game/A/Library.Library", "class": "ControlRig", "kind": "hard"}}], )"
+        R"("diagnostics": [], "settings": {{}}, "data": {{"rigType": "ModularRig", )"
+        R"("elements": [{{"type": "Bone", "name": "root", "imported": true}}], )"
+        R"("variables": [], "types": [], "graphs": [], "modules": [{{"name": "Limb", )"
+        R"("parent": "", "rig": {{"objectPath": "/Game/A/{}"}}, "overrides": [{{"name": )"
+        R"("Speed", "type": "double", "typeObject": "", "isArray": false, "isPublic": true, )"
+        R"("paths": ["Speed"], "value": 4}}], "bindings": []}}], "connections": [{{"connector": )"
+        R"({{"type": "Connector", "name": "Limb/Base"}}, "isPostConstruction": false, )"
+        R"("targets": [{{"type": "Bone", "name": "root"}}]}}]}}}})";
+    StringBuilder<4096> library(scene.allocator);
+    StringBuilder<4096> assembly(scene.allocator);
+    return library.TryAppendFormat(Module, rigType) && assembly.TryAppendFormat(Assembly, used) &&
+           WritePair(scene, "Assembly.rxbundle", library.View(), assembly.View(), path);
 }
 
 } // namespace
@@ -209,6 +246,47 @@ TEST(UnrealExchangeControlRig_ImportsCallsToOtherRigs) {
         const StringView info[] = {RigAsset, "--json", scene.project.View()};
         CHECK(Ran(tool, tool.Info(info), "Rig.Forward"));
         CHECK(tool.Out("Rig.CallFunction") == isPublic);
+    }
+}
+
+// 조립 rig는 먼저 임포트한 모듈 rig를 가리킨다. 다시 임포트해도 파일이 같다.
+TEST(UnrealExchangeControlRig_ImportsAssemblies) {
+    SystemAllocator allocator;
+    REQUIRE(StartExchangeModule());
+    const struct {
+        StringView rigType;
+        StringView used;
+        bool isWhole;
+        // 모듈을 뺐다고 알리는 코드다.
+        StringView warning;
+    } cases[] = {
+        {"RigModule", "Library.Library", true, ""},
+        {"RigModule", "Gone.Gone", false, "MissingUnrealDependency"},
+        // 독립 rig에는 커넥터가 없어 끼울 수 없다.
+        {"IndependentRig", "Library.Library", false, "UnsupportedSetting"},
+    };
+    for (const auto& item : cases) {
+        const bool isWhole = item.isWhole;
+        Scene scene(allocator, "ctr13f-assembly");
+        REQUIRE(scene.ready);
+        Tool tool(allocator);
+        StringBuilder<512> bundle(allocator);
+        REQUIRE(WriteAssembly(scene, item.rigType, item.used, bundle));
+        const StringView run[] = {bundle.View(), scene.project.View()};
+        CHECK(Ran(tool, tool.Unreal(run),
+                  "asset-import-unreal: 2 created, 0 reimported, 0 failed, 0 skipped"));
+        CHECK(isWhole ? !tool.Error("MissingUnrealDependency") && !tool.Error("UnsupportedSetting")
+                      : tool.Error(item.warning));
+        const StringView info[] = {RigAsset, "--json", scene.project.View()};
+        CHECK(Ran(tool, tool.Info(info), "\"root\""));
+        CHECK(tool.Out("Limb") == isWhole && tool.Out("Speed") == isWhole &&
+              tool.Out("Base") == isWhole);
+        Array<char> before(allocator);
+        Array<char> after(allocator);
+        REQUIRE(scene.ReadBytes(RigFile, before));
+        CHECK(Ran(tool, tool.Unreal(run), "0 created, 2 reimported, 0 failed"));
+        REQUIRE(scene.ReadBytes(RigFile, after));
+        CHECK(StringView(before.Data(), before.Size()) == StringView(after.Data(), after.Size()));
     }
 }
 

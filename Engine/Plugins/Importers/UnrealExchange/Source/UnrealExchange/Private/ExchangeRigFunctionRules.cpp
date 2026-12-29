@@ -7,7 +7,6 @@
 #include <ControlRigTools/ControlRigVariableLink.generated.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
-#include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyWriter.h>
 
@@ -255,19 +254,8 @@ Result<Name> InnerNameOf(ExchangeRigAssembly& assembly, const ExchangeRigSourceP
         return Result<Name>::Success(own.Size() == cells.cells.Size() ? own[cell].name : Name());
     }
 
-    // 다른 rig의 변수에도 같은 규칙(ExchangeRigNames)으로 이름을 붙였다.
-    StringBuilder<128> text(assembly.GetAllocator());
-    const StringView path = cells.cells[cell].path.View();
-    auto written =
-        path.IsEmpty() ? text.TryAppend(pin.name) : text.TryAppendFormat("{}.{}", pin.name, path);
-    String base(assembly.GetAllocator());
-    written = written ? base.TryAssign(text.View()) : Move(written);
-    if (written) {
-        const auto replaced = base.TryReplace("/", "_");
-        written = replaced ? Result<void>::Success() : Failed(replaced.Error());
-    }
-
-    return written ? names.TryIntern(base.View()) : Result<Name>::Failure(written.Error());
+    return ExchangeRigNames::CellName(names, assembly.GetAllocator(), pin.name,
+                                      cells.cells[cell].path.View());
 }
 
 // rig 변수의 성분 하나를 부르기 앞에서 숨은 변수에 담는다. cell은 그 성분을 담은 변수이고 part는 그

@@ -25,6 +25,9 @@ public:
 	// WriteType과 같지만 타입을 표에 더하지 않는다.
 	static void WriteTypeKeys(const FString& CppType, const UObject* TypeObject, FRocksJsonWriter& Writer);
 
+	// 변수의 타입의 세 키를 쓴다.
+	void WriteVariableType(const FRigVMGraphVariableDescription& Variable, FRocksJsonWriter& Writer);
+
 	// 변수 하나를 객체로 쓴다(rig의 변수와 함수의 지역 변수). 값을 읽지 못했으면 "value"가 없는 객체를 쓰고 false다.
 	bool WriteVariable(const FRigVMGraphVariableDescription& Variable, FRocksJsonWriter& Writer);
 

@@ -392,17 +392,26 @@ TEST(UnrealExchangeControlRig_HandlesManyElements) {
     }
 }
 
-// 다음 단계까지 옮기지 않는 목록은 말없이 버리지 않는다.
+// 옮기지 않는 목록은 말없이 버리지 않는다.
 TEST(UnrealExchangeControlRig_WarnsAboutMissingParts) {
     ControlRigImportScene scene;
     REQUIRE(scene.ready);
     ControlRigAttempt modular(
-        scene, {.rigType = "ModularRig", .graphs = R"([{"path": "RigVMModel", "role": "Event"}])"});
+        scene,
+        {.rigType = "ModularRig",
+         .graphs = R"([{"path": "RigVMModel", "role": "Event", "nodes": [{"name": "A"}]}])"});
     CHECK(modular.Warned("data.graphs", Row::Graphs));
+    // UE의 조립 rig에는 빈 그래프가 늘 있다.
+    ControlRigAttempt empty(
+        scene, {.rigType = "ModularRig",
+                .graphs = R"([{"path": "RigVMModel", "role": "Event", "nodes": []}])"});
+    CHECK(empty.Clean());
     ControlRigAttempt modules(scene, {.modules = R"([{"name": "Arm"}])"});
     CHECK(modules.Warned("data.modules", Row::Modules));
     ControlRigAttempt connections(scene, {.connections = "[{}]"});
-    CHECK(connections.Warned("data.connections", Row::Modules));
+    CHECK(connections.Warned("data.modules", Row::Modules));
+    ControlRigAttempt brokenModules(scene, {.modules = "{}"});
+    CHECK(brokenModules.Rejected(Row::Modules));
     ControlRigAttempt broken(scene, {.graphs = "{}"});
     CHECK(broken.Rejected(Row::Graphs));
 }

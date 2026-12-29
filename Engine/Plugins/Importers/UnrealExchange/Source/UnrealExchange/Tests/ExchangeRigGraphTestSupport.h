@@ -58,6 +58,7 @@ struct RigGraphScene : ControlRigImportScene {
                                                           ControlRigText{.elements = elements,
                                                                          .variables = variables,
                                                                          .types = types,
+                                                                         .rigType = rigType,
                                                                          .graphs = graphs,
                                                                          .objectPath = objectPath},
                                                           Span<const JsonEdit>(), &documentNodes,
@@ -236,6 +237,7 @@ struct RigGraphScene : ControlRigImportScene {
 
     // 만들 rig의 요소다. Import 앞에서 바꾼다.
     StringView elements = R"([{"type": "Bone", "name": "root"}])";
+    StringView rigType = "IndependentRig";
     StringView objectPath = RigObjectPath;
     RigGraphText text;
     RigLibraries libraries;

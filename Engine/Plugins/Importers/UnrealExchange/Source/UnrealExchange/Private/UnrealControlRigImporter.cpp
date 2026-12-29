@@ -9,6 +9,7 @@
 #include <UnrealExchange/UnrealExchangeFormat.h>
 #include <UnrealExchange/UnrealExchangeImportOptions.generated.h>
 
+#include "UnrealModuleRigs.h"
 #include "UnrealRigFunctions.h"
 
 // 교환 Control Rig A2f 임포터다(Docs/Design/UnrealExchange 27.4절, 10.6절 5–7번).
@@ -114,6 +115,11 @@ Result<void> UnrealControlRigImporter::Import(AssetImportContext& context) noexc
         return read;
     }
 
+    exchange_detail::UnrealModuleRigs rigs(allocator);
+    if (auto read = rigs.Gather(context, asset, options->references); !read) {
+        return read;
+    }
+
     // 값을 모두 읽은 뒤에 출력에 쓴다.
     ExchangeControlRigInput input;
     input.asset = &asset;
@@ -121,6 +127,7 @@ Result<void> UnrealControlRigImporter::Import(AssetImportContext& context) noexc
     input.registry = &registry;
     input.access = context.Access();
     input.functions = &functions;
+    input.moduleRigs = rigs.Infos();
     input.documentNodes = functions.Nodes();
     ExchangeControlRig rig(allocator);
     ExchangeMeshFailure failure;
@@ -138,7 +145,13 @@ Result<void> UnrealControlRigImporter::Import(AssetImportContext& context) noexc
         return Result<void>::Failure(output.Error());
     }
 
-    if (auto written = rig.Write(registry, context.Access(), output.Value()); !written) {
+    Array<ObjectHandle> moduleRigs(allocator);
+    if (auto collected = rigs.Collect(rig.Modules(), moduleRigs); !collected) {
+        return collected;
+    }
+
+    if (auto written = rig.Write(registry, context.Access(), output.Value(), moduleRigs.View());
+        !written) {
         return written;
     }
 

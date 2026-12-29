@@ -1,9 +1,11 @@
 #include "ControlRig.h"
 #include "ControlRigAssetFactory.h"
+#include "ControlRigAssetReference.h"
 #include "ControlRigBlueprintLegacy.h"
 #include "ControlRigEditorAsset.h"
 #include "ControlRigRuntimeAsset.h"
 #include "ModularRig.h"
+#include "ModularRigController.h"
 #include "RigVMEditorAsset.h"
 #include "RigVMModel/Nodes/RigVMCollapseNode.h"
 #include "RigVMModel/Nodes/RigVMFunctionReferenceNode.h"
@@ -33,15 +35,18 @@ namespace RocksExportControlRigTestPrivate
 	static const TCHAR* const LibraryName = TEXT("CR_Library");
 	static const TCHAR* const CallerName = TEXT("CR_Caller");
 	static const TCHAR* const ModularName = TEXT("CR_Modular");
+	static const TCHAR* const LimbName = TEXT("CR_Limb");
 	static const TCHAR* const FunctionName = TEXT("Shift");
 	static const FRotator TurnedPose(10.0, 20.0, 30.0);
 	static const TCHAR* const SetTransformType = TEXT("/Script/ControlRig.RigUnit_SetTransform");
 	static const TCHAR* const SetBoneTransformType = TEXT("/Script/ControlRig.RigUnit_SetBoneTransform");
 
+	static const TCHAR* const ArmRig = TEXT("/ControlRigModules/Modules/Arm.Arm");
+
 	// UE가 내놓는 모듈이다. 플러그인이 없는 프로젝트에서는 건너뛴다.
 	static const TCHAR* const StockRigs[] = {
 		TEXT("/ControlRig/Modules/Modules56/Root.Root"),
-		TEXT("/ControlRigModules/Modules/Arm.Arm"),
+		ArmRig,
 		TEXT("/ControlRigModules/Modules/Leg.Leg"),
 	};
 
@@ -391,6 +396,88 @@ namespace RocksExportControlRigTestPrivate
 			&& Modules[0]->TryGetObjectField(TEXT("rig"), Rig) && (*Rig)->TryGetStringField(TEXT("objectPath"), RigPath) && HasHardReference(Body, RigPath), TEXT("modular rig modules"));
 	}
 
+	// 모듈 하나를 더해 값을 덮어쓰고 변수를 잇는다. 추출은 덮어쓴 뒤의 값 전체와 타입을 적는다.
+	static void CheckModuleValues(TArray<FString>& Errors)
+	{
+		UObject* Arm = LoadObject<UObject>(nullptr, ArmRig, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		UControlRigRuntimeAsset* Modular = Arm != nullptr ? CreateRig(ModularName, UModularRig::StaticClass()) : nullptr;
+		if (Modular == nullptr)
+		{
+			return;
+		}
+
+		UObject* EditorAsset = Modular->GetEditorAsset();
+		IRigVMEditorAssetInterface* Rig = Cast<IRigVMEditorAssetInterface>(EditorAsset);
+		UModularRigController* Controller = Cast<IControlRigEditorAssetInterface>(EditorAsset)->GetModularRigController();
+		const FControlRigAssetStrongReference ArmReference(Arm);
+		const FName Name = Controller->AddModuleFromAssetReference(TEXT("Arm"), ArmReference, NAME_None, false);
+		const IRigVMEditorAssetInterface* ArmEditor = Cast<IRigVMEditorAssetInterface>(ArmReference.GetEditorAsset());
+		TArray<FRigVMGraphVariableDescription> Variables;
+		if (ArmEditor != nullptr)
+		{
+			Variables = ArmEditor->GetAssetVariables().FilterByPredicate([](const FRigVMGraphVariableDescription& Variable) { return Variable.bPublic && Variable.CPPType == TEXT("bool"); });
+		}
+
+		Expect(Errors, !Name.IsNone() && Variables.Num() >= 2, TEXT("the arm module has no two public flags to test with"));
+		if (Name.IsNone() || Variables.Num() < 2)
+		{
+			return;
+		}
+
+		const FString Value = Variables[0].DefaultValue.ToBool() ? TEXT("False") : TEXT("True");
+		Rig->AddMemberVariable(TEXT("Flag"), TEXT("bool"), true, false, TEXT("True"));
+		Expect(Errors, Controller->SetConfigValueInModule(Name, Variables[0].Name, Value, false) && Controller->BindModuleVariable(Name, Variables[1].Name, TEXT("Flag"), false), TEXT("the arm module could not be set up"));
+
+		FRocksAssetBody Body;
+		const TSharedPtr<FJsonObject> Data = ExtractTwice(*Modular, Body, Errors) ? Parse(Body.Data) : nullptr;
+		const TSharedPtr<FJsonObject> Module = Data.IsValid() ? FindNamed(Objects(Data, TEXT("modules")), TEXT("name"), Name.ToString()) : nullptr;
+		Expect(Errors, Module.IsValid(), TEXT("the arm module"));
+		if (!Module.IsValid())
+		{
+			return;
+		}
+
+		const TArray<TSharedPtr<FJsonObject>> Overrides = Objects(Module, TEXT("overrides"));
+		const TArray<TSharedPtr<FJsonObject>> Bindings = Objects(Module, TEXT("bindings"));
+		bool bValue = false;
+		Expect(Errors, Overrides.Num() == 1 && IsText(Overrides[0], TEXT("name"), *Variables[0].Name.ToString()) && IsText(Overrides[0], TEXT("type"), TEXT("bool"))
+			&& Overrides[0]->TryGetBoolField(TEXT("value"), bValue) && bValue == Value.ToBool(), TEXT("the value of the arm module"));
+		Expect(Errors, Bindings.Num() == 1 && IsText(Bindings[0], TEXT("variable"), *Variables[1].Name.ToString()) && IsText(Bindings[0], TEXT("type"), TEXT("bool")) && IsText(Bindings[0], TEXT("source"), TEXT("Flag")),
+			TEXT("the binding of the arm module"));
+	}
+
+	// 배열 변수의 원소 하나를 덮어쓴다. UE는 배열이 아니라 원소의 프로퍼티로 덮어쓴 자리를 기억하므로 값 전체를 읽는지 본다.
+	static void CheckArrayOverride(TArray<FString>& Errors)
+	{
+		UControlRigRuntimeAsset* Limb = CreateRig(LimbName, UControlRig::StaticClass());
+		UControlRigRuntimeAsset* Modular = CreateRig(ModularName, UModularRig::StaticClass());
+		IControlRigEditorAssetInterface* LimbRig = Limb != nullptr ? Cast<IControlRigEditorAssetInterface>(Limb->GetEditorAsset()) : nullptr;
+		if (LimbRig == nullptr || Modular == nullptr)
+		{
+			Errors.Add(TEXT("the rigs of the array override could not be made"));
+			return;
+		}
+
+		// 앞의 변수가 있어야 배열이 구조의 맨 앞에 있지 않다.
+		IRigVMEditorAssetInterface* LimbVariables = Cast<IRigVMEditorAssetInterface>(Limb->GetEditorAsset());
+		LimbVariables->AddMemberVariable(TEXT("Before"), TEXT("double"), true, false, TEXT("5.000000"));
+		LimbVariables->AddMemberVariable(TEXT("Lengths"), TEXT("TArray<double>"), true, false, TEXT("(1.000000,2.000000,3.000000)"));
+		FString Reason;
+		Expect(Errors, LimbRig->TurnIntoControlRigModule(false, &Reason), TEXT("the limb could not be turned into a rig module"));
+
+		UModularRigController* Controller = Cast<IControlRigEditorAssetInterface>(Modular->GetEditorAsset())->GetModularRigController();
+		const FName Name = Controller->AddModuleFromAssetReference(TEXT("Limb"), FControlRigAssetStrongReference(static_cast<UObject*>(Limb)), NAME_None, false);
+		Expect(Errors, !Name.IsNone() && Controller->SetConfigValueInModule(Name, TEXT("Lengths[1]"), TEXT("9.000000"), false), TEXT("the array of the limb module could not be overridden"));
+
+		FRocksAssetBody Body;
+		const TSharedPtr<FJsonObject> Data = ExtractTwice(*Modular, Body, Errors) ? Parse(Body.Data) : nullptr;
+		const TSharedPtr<FJsonObject> Module = Data.IsValid() ? FindNamed(Objects(Data, TEXT("modules")), TEXT("name"), Name.ToString()) : nullptr;
+		const TArray<TSharedPtr<FJsonObject>> Overrides = Module.IsValid() ? Objects(Module, TEXT("overrides")) : TArray<TSharedPtr<FJsonObject>>();
+		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+		Expect(Errors, Overrides.Num() == 1 && IsText(Overrides[0], TEXT("name"), TEXT("Lengths")) && IsFlag(Overrides[0], TEXT("isArray"), true) && Overrides[0]->TryGetArrayField(TEXT("value"), Values)
+			&& Values->Num() == 3 && (*Values)[0]->AsNumber() == 1.0 && (*Values)[1]->AsNumber() == 9.0 && (*Values)[2]->AsNumber() == 3.0, TEXT("the array of the limb module"));
+	}
+
 	static void CheckPaths(TArray<FString>& Errors)
 	{
 		bool bOldInScope = false;
@@ -415,6 +502,8 @@ void RocksExportSelfTest::RunControlRigExtraction(TArray<FString>& Errors)
 	CheckPaths(Errors);
 	CheckMadeRigs(Errors);
 	CheckModularRig(Errors);
+	CheckModuleValues(Errors);
+	CheckArrayOverride(Errors);
 	CheckStockRigs(Errors);
 }
 

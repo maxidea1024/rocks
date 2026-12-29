@@ -1,17 +1,38 @@
 #include "ExchangeRigNames.h"
 
+#include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 
 namespace rocks::exchange_detail {
 
-Result<Name> ExchangeRigNames::Add(const RigElementKey& source, StringView text) noexcept {
-    String base(allocator_);
-    if (auto assigned = base.TryAssign(text); !assigned) {
-        return Result<Name>::Failure(assigned.Error());
+namespace exchange_rig_names {
+
+// text의 '/'를 '_'로 바꿔 out에 둔다.
+Result<void> ReplaceSeparators(StringView text, String& out) noexcept {
+    if (auto assigned = out.TryAssign(text); !assigned) {
+        return assigned;
     }
 
-    if (auto replaced = base.TryReplace("/", "_"); !replaced) {
+    const auto replaced = out.TryReplace("/", "_");
+    return replaced ? Result<void>::Success() : Result<void>::Failure(replaced.Error());
+}
+
+} // namespace exchange_rig_names
+
+Result<Name> ExchangeRigNames::CellName(NamePool& pool, Allocator& allocator, StringView text,
+                                        StringView path) noexcept {
+    StringBuilder<128> whole(allocator);
+    auto written =
+        path.IsEmpty() ? whole.TryAppend(text) : whole.TryAppendFormat("{}.{}", text, path);
+    String name(allocator);
+    written = written ? exchange_rig_names::ReplaceSeparators(whole.View(), name) : Move(written);
+    return written ? pool.TryIntern(name.View()) : Result<Name>::Failure(written.Error());
+}
+
+Result<Name> ExchangeRigNames::Add(const RigElementKey& source, StringView text) noexcept {
+    String base(allocator_);
+    if (auto replaced = exchange_rig_names::ReplaceSeparators(text, base); !replaced) {
         return Result<Name>::Failure(replaced.Error());
     }
 

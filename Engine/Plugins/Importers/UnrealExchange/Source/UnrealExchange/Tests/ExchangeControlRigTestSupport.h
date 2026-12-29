@@ -26,14 +26,16 @@ inline constexpr StringView ControlRigSkeletonPath = "/Game/A/Skeleton.Skeleton"
 // 빈 ControlRig 에셋 하나가 있는 Registry다.
 struct ControlRigImportScene : rig_test::RigScene {
     ControlRigImportScene() noexcept : env(&names) {
-        if (!env.Ready() || !RegisterControlRigTypes(env.modules)) {
-            return;
-        }
+        ready =
+            env.Ready() && RegisterControlRigTypes(env.modules).IsOk() && Create(0x4352, root, rig);
+    }
 
+    // 빈 ControlRig 에셋을 새로 만든다. asset은 madeRoot가 살아 있는 동안 산다.
+    bool Create(uint64 packageId, RootRef<Object>& madeRoot, ObjectHandle& asset) noexcept {
         ConstructionContext transaction(Registry(), Access());
-        auto package = NewPackage(transaction, asset_test::FixedId(0x4352), PackageKind::Editor);
+        auto package = NewPackage(transaction, asset_test::FixedId(packageId), PackageKind::Editor);
         if (!package) {
-            return;
+            return false;
         }
 
         auto made =
@@ -41,12 +43,12 @@ struct ControlRigImportScene : rig_test::RigScene {
         auto committed = made ? transaction.Commit()
                               : Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
         if (!committed) {
-            return;
+            return false;
         }
 
-        root = Move(committed.Value());
-        rig = made.Value();
-        ready = true;
+        madeRoot = Move(committed.Value());
+        asset = made.Value();
+        return true;
     }
 
     ObjectRegistry& Registry() noexcept {
@@ -120,7 +122,8 @@ struct ControlRigAttempt {
         asset.state = ExchangeAssetState::Ready;
         asset.settings = document.Root().Find("settings");
         asset.data = document.Root().Find("data");
-        input = {&asset, &references, &scene.Registry(), scene.Access(), documentNodes, libraries};
+        input = {&asset,    &references, &scene.Registry(), scene.Access(), documentNodes,
+                 libraries, {}};
         error = rig.Build(input, failure).Error();
     }
 

@@ -32,6 +32,12 @@ public:
         return text.Contains("/");
     }
 
+    // UE의 변수나 커넥터 text의 칸 path가 겹치지 않을 때 갖는 이름이다: "text.path"에서 '/'를 '_'로
+    // 바꾼 것이다. 다른 rig의 이름은 그 rig가 무엇과 겹쳤는지 알 수 없어 이것으로 찾는다. 칸이
+    // 하나인 타입은 path가 비어 있다. 오류: Add와 같다.
+    static Result<Name> CellName(NamePool& pool, Allocator& allocator, StringView text,
+                                 StringView path) noexcept;
+
     // source(글자는 text)의 이름을 정해 돌려준다. 오류: InvalidArgument(이름이 될 수 없는 글자),
     // NamePool과 할당의 오류.
     Result<Name> Add(const RigElementKey& source, StringView text) noexcept;
