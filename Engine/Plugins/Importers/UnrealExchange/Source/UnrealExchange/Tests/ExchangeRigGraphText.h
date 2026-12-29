@@ -80,6 +80,8 @@ struct RigGraphText {
             {"FEulerTransform", "/Script/AnimationCore.EulerTransform"},
             {"UObject", "/Script/CoreUObject.Object"},
             {"ERigMetaDataNameSpace", "/Script/ControlRig.ERigMetaDataNameSpace"},
+            {"ETraceTypeQuery", "/Script/Engine.ETraceTypeQuery"},
+            {"ERigVMClampSpatialMode", "/Script/RigVM.ERigVMClampSpatialMode"},
         };
         for (const auto& item : known) {
             if (item.type == type) {

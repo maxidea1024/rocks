@@ -505,6 +505,42 @@ TEST(UnrealExchangeRigResult_WarnsOnlyWhenItMatters) {
     }
 }
 
+// 열거자가 이어져 있으면 돌 때 어느 것이든 올 수 있다. Rocks에 없는 것이 섞인 열거형이면 알린다.
+TEST(UnrealExchangeRigResult_WarnsAboutLinkedEnumerators) {
+    const struct {
+        StringView type;
+        StringView value;
+        StringView node;
+        StringView pin;
+        bool isWhole;
+    } cases[] = {
+        {"ETraceTypeQuery", R"("TraceTypeQuery2")", "RigUnit_SphereTraceByTraceChannel",
+         "TraceChannel", false},
+        {"ERigVMClampSpatialMode", R"("Sphere")", "RigVMFunction_MathVectorClampSpatially", "Type",
+         true},
+    };
+    for (const auto& each : cases) {
+        for (const bool isLinked : {false, true}) {
+            RigListScene scene;
+            REQUIRE(scene.ready);
+            scene.text.Variable("mode", each.type, each.value);
+            scene.text.Event();
+            scene.text.Get("Read", "mode", each.type);
+            scene.Place("Node", each.node, {{each.pin, each.value}});
+            scene.text.Log(each.isWhole ? StringView("Node.Result.X")
+                                        : StringView("Node.HitLocation.X"));
+            if (isLinked) {
+                StringBuilder<> target(scene.allocator);
+                REQUIRE(target.TryAppendFormat("Node.{}", each.pin));
+                scene.text.Link("Read.Value", target.View());
+            }
+
+            REQUIRE(scene.BeginLoosely());
+            CHECK(scene.attempt->Clean() == (each.isWhole || !isLinked));
+        }
+    }
+}
+
 // 지금 값을 주면 거기서 떠난다. 세기는 1초에 떠는 수라 2/π면 0.25초에 1만큼 줄어든다. 첫 실행은
 // 시간을 쓰지 않는다(ControlRig 14.3절).
 TEST(UnrealExchangeRigResult_SpringFromCurrent) {
