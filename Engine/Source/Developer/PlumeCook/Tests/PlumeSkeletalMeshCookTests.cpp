@@ -24,6 +24,7 @@
 #include <WorldIntegration/Components/PoseableMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 
 // PU8g4c SkeletalMesh 포트 쿠킹·끝에서 끝 시험이다(Docs/Design/Plume/09-DataPorts/
@@ -426,6 +427,11 @@ TEST(PlumeSkeletalMeshCook_SoloCurrentFrame) {
     PlumeWorldSubsystem* plume = rig.world->GetSubsystem<PlumeWorldSubsystem>();
     REQUIRE(plume != nullptr);
     REQUIRE(plume->IsEffectSolo(effect));
+    bool forced = false;
+    rig.On(component, [&](EffectComponent& value) noexcept {
+        forced = value.Instance() != nullptr && value.Instance()->IsForcedSolo();
+    });
+    REQUIRE(forced);
     auto led =
         rig.world->With<SkinnedMeshComponent>(root, [&](SkinnedMeshComponent& mesh) noexcept {
             return mesh.SetLeaderPoseComponent(leader).IsOk();

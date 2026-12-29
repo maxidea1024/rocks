@@ -38,6 +38,8 @@ constexpr usize LegMatrix = static_cast<usize>(BoneLeg);
 // leg 기준 pose(component 공간 z)와 옮긴 값이다.
 constexpr float LegRestZ = -10.0f;
 constexpr float LegPosedZ = -30.0f;
+// lateTick 시험에서 OnLateTick이 leg를 옮기는 z다.
+constexpr float LegLateZ = -50.0f;
 // Skinned 출력 칸(위치·속도·Normal·Binormal·Tangent 차례 — 9.21.6절)이다.
 constexpr uint32 PositionSlot = 0;
 constexpr uint32 NormalSlot = 6;
@@ -344,7 +346,8 @@ TEST(EnginePlumeSkeletalMeshSkinningValue_TickPhase) {
 
 // lateTick 컴포넌트(시험 클래스 — lateTick은 생성자에서만 정한다): 항목 tick phase와
 // requireCurrentFrameData 인스턴스의 TickGroups first는 선행 LateUpdate 다음 phase(PreRender)다.
-// 그 phase 머리의 항목 tick이 이 프레임 pose를 읽는다(지금·이전이 옮기기 뒤·앞 값).
+// 한 프레임에 OnTick이 leg를 LegPosedZ로, OnLateTick이 LegLateZ로 옮기면 항목 지금 값은
+// LateUpdate에서 쓴 LegLateZ다(phase 1·2에서 tick했다면 LegPosedZ). 이전 값은 옮기기 앞 pose다.
 TEST(EnginePlumeSkeletalMeshSkinningValue_LateTickComponent) {
     ValueScene scene;
     REQUIRE(scene.ready);
@@ -362,9 +365,17 @@ TEST(EnginePlumeSkeletalMeshSkinningValue_LateTickComponent) {
     CHECK(port.runtime.TickGroups(port.storage).first == PlumePreRenderPhase);
     REQUIRE(port.State().skinning);
     const PlumeSkinningData& data = *port.State().skinning;
+    const Name leg = scene.rig.Intern("leg");
+    auto armed = world.With<LateTickPoseableMesh>(late, [&](LateTickPoseableMesh& mesh) noexcept {
+        mesh.MoveInLateTick(leg, Vec3d(0.0, 0.0, static_cast<double>(LegLateZ)));
+    });
+    REQUIRE(armed);
     REQUIRE(scene.PoseLeg(late, LegPosedZ));
+    auto moved = world.With<LateTickPoseableMesh>(
+        late, [](LateTickPoseableMesh& mesh) noexcept { return mesh.lateMoved; });
+    REQUIRE((moved && moved.Value()));
     CHECK(data.tickedFrame == scene.rig.plume->FrameIndex());
-    CHECK(Near(data.componentSpace[data.Current()][LegMatrix].translation.z, LegPosedZ));
+    CHECK(Near(data.componentSpace[data.Current()][LegMatrix].translation.z, LegLateZ));
     CHECK(Near(data.componentSpace[data.Previous()][LegMatrix].translation.z, LegRestZ));
 }
 

@@ -17,7 +17,7 @@
 // 9.21.12절 "변환"·"tick 차례"). SkeletalMesh 포트는 앞 tick에서 PlumeWorldSubsystem::ActivePhase가
 // 0 이상일 때만 공유 skinning 항목 tick을 부탁한다. 무리 밖 API(AddEffect warmup·다시 활성 warmup·
 // AdvanceSimulation·AdvanceSimulationByTime)는 −1이고, 묶음 tick과 solo 보조 tick(나이 driver의
-// ManualTick 포함)은 그 효과의 phase다. 시험 Tick 포트(TickGroups first = LateUpdate)의 앞 tick
+// MultiTick step 포함)은 그 효과의 phase다. 시험 Tick 포트(TickGroups first = LateUpdate)의 앞 tick
 // hook이 부를 때마다 그 값을 센다.
 namespace rocks::plume_port_active_phase_test {
 
@@ -32,7 +32,7 @@ constexpr float PhaseAdvanceDelta = 0.125f;
 constexpr int32 PhaseAdvanceTicks = 3;
 constexpr float PhaseAdvanceSeconds = 0.25f;
 constexpr int32 PhaseAdvanceByTimeTicks = 2;
-// seek 목표 나이다(seek 한 번이 여러 ManualTick을 돈다).
+// seek 목표 나이다(seek 한 번이 MultiTick step을 여러 번 돈다).
 constexpr float PhaseSeekAge = 4.0f;
 
 // hook이 센 값이다(시험 스레드 — 묶음 tick도 같은 스레드다).
@@ -148,7 +148,7 @@ TEST(EnginePlume_PortActivePhaseOutsideBatch) {
 }
 
 // solo 효과: 보조 tick의 앞 tick은 효과 phase다(TickDeltaTime — ManualTick 한 번). 나이 갱신
-// DesiredAge의 seek는 같은 보조 tick 안에서 ManualTick을 여러 번 돌고 모두 효과 phase다. solo
+// DesiredAge의 seek는 같은 보조 tick 안에서 MultiTick step을 여러 번 돌고 모두 효과 phase다. solo
 // 효과도 전진(AdvanceSimulation)은 무리 밖이다.
 TEST(EnginePlume_PortActivePhaseSolo) {
     CookLoadRig rig;
@@ -168,6 +168,12 @@ TEST(EnginePlume_PortActivePhaseSolo) {
         CHECK(value.SetForceSolo(true).IsOk());
     });
     REQUIRE(plume->IsEffectSolo(effect));
+    // 표지만이 아니라 인스턴스가 solo 묶음으로 옮겼다(묶음 tick과 구별 — 아래 +1은 보조 tick이다).
+    bool forced = false;
+    rig.On(component, [&](EffectComponent& value) noexcept {
+        forced = value.Instance() != nullptr && value.Instance()->IsForcedSolo();
+    });
+    REQUIRE(forced);
     CHECK(counts.outside == 0);
 
     Seen before = Snapshot();
@@ -185,6 +191,8 @@ TEST(EnginePlume_PortActivePhaseSolo) {
     before = Snapshot();
     rig.On(component, [](EffectComponent& value) noexcept {
         value.SetAgeUpdateMode(PlumeAgeUpdateMode::DesiredAge);
+        // 한 번에 끝까지 seek한다(기본 상한 0.033초는 실제 시간이라 step 수가 흔들린다).
+        CHECK(value.SetMaxSimTime(0.0f).IsOk());
         CHECK(value.SetSeekDelta(PhaseAdvanceDelta).IsOk());
         CHECK(value.SeekToDesiredAge(PhaseSeekAge).IsOk());
     });
@@ -192,6 +200,7 @@ TEST(EnginePlume_PortActivePhaseSolo) {
     REQUIRE(rig.Tick());
     CHECK(counts.outside == before.outside);
     CHECK(counts.inside >= before.inside + 2);
+    rig.On(component, [](EffectComponent& value) noexcept { CHECK(!value.IsSeeking()); });
     CHECK(counts.other == 0);
     CHECK(counts.worldless == 0);
 }
