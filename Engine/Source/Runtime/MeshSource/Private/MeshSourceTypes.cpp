@@ -304,6 +304,8 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "RenderCards";
     case MeshIssue::RenderPolyte:
         return "RenderPolyte";
+    case MeshIssue::RenderAreaSampling:
+        return "RenderAreaSampling";
     case MeshIssue::RenderSectionRange:
         return "RenderSectionRange";
     case MeshIssue::RenderInfluenceLayout:

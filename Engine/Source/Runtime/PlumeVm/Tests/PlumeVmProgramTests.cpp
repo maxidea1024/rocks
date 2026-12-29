@@ -268,8 +268,12 @@ TEST(PlumeVm_LoadRejectsHeaderAndLength) {
     };
 
     CHECK(Rejected(patched(MagicAt, 0x12345678u, true), PlumeVmLoadError::BadMagic));
-    CHECK(Rejected(patched(FormatVersionAt, 2, true), PlumeVmLoadError::UnsupportedFormatVersion,
-                   ErrorCode::Unsupported));
+    // 옛 판(1 — 행 난수 카운터 flag 전)과 다음 판은 다시 쿠킹을 요구한다.
+    for (const uint32 version : {PlumeVmFormatVersion - 1, PlumeVmFormatVersion + 1}) {
+        CHECK(Rejected(patched(FormatVersionAt, version, true),
+                       PlumeVmLoadError::UnsupportedFormatVersion, ErrorCode::Unsupported));
+    }
+
     CHECK(Rejected(patched(OpTableVersionAt, 0, true), PlumeVmLoadError::OpTableVersionMismatch,
                    ErrorCode::Unsupported));
     CHECK(Rejected(patched(FlagsAt, 1, true), PlumeVmLoadError::BadFlags));
@@ -625,8 +629,8 @@ TEST(PlumeVm_VerifierRejectsExternalDeclarations) {
     }
 
     {
-        // 정의되지 않은 flag bit(RequiresSerial·Pure 밖).
-        constexpr uint8 UnknownFlag = 0x04;
+        // 정의되지 않은 flag bit(RequiresSerial·Pure·UsesRandomCounter 밖).
+        constexpr uint8 UnknownFlag = 0x08;
         PlumeVmProgramBuilder builder;
         builder.AddExternal(0, "Flags", 0, 0, UnknownFlag);
         builder.Emit(PlumeVmOp::Done, {});
@@ -642,6 +646,20 @@ TEST(PlumeVm_VerifierRejectsExternalDeclarations) {
         PlumeVmProgram program;
         PlumeVmLoadRejection rejection;
         REQUIRE(static_cast<bool>(PlumeVmProgram::Load(bytes.View(), program, rejection)));
+        CHECK(!program.RequiresSerial());
+        CHECK(!program.UsesRandomCounter());
+    }
+
+    {
+        // 행 난수 카운터 표지는 받고 프로그램이 카운터를 쓴다고 알린다(9.20.6절).
+        PlumeVmProgramBuilder builder;
+        builder.AddExternal(0, "Counter", 0, 0, PlumeVmExternalUsesRandomCounter);
+        builder.Emit(PlumeVmOp::Done, {});
+        const Array<uint8> bytes = Assemble(builder);
+        PlumeVmProgram program;
+        PlumeVmLoadRejection rejection;
+        REQUIRE(static_cast<bool>(PlumeVmProgram::Load(bytes.View(), program, rejection)));
+        CHECK(program.UsesRandomCounter());
         CHECK(!program.RequiresSerial());
     }
 

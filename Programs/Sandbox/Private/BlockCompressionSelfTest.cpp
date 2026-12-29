@@ -52,7 +52,7 @@ enum class BlockDecoder : uint8 {
 };
 
 // 압축 종류 하나다. 오차 상한은 8 bit 눈금의 평균 제곱이고, 같은 그림을 D3D11 참조 장치(WARP)에서
-// 잰 값에 여유 25%를 더했다.
+// 잰 값에 여유 25%를 더했다. BC 색의 한 색 무늬는 셰이더의 식을 CPU로 계산한 0.797에 더했다.
 struct Compression {
     const char* name;
     const shaders::ShaderTypeDesc& shader;
@@ -64,8 +64,6 @@ struct Compression {
     uint32 channels;
     bool alpha;
     bool yCoCg;
-    // 장치가 푼 값과 CPU 디코더의 값이 다를 수 있는 폭이다. BC 색은 장치마다 섞는 식이 다르다.
-    uint32 decodeTolerance;
     float limits[PatternCount];
     float alphaLimits[PatternCount];
 };
@@ -80,8 +78,7 @@ const Compression Compressions[] = {
      3,
      false,
      false,
-     8,
-     {0.75f, 87.0f, 15.0f, 6.5f},
+     {1.0f, 87.0f, 15.0f, 6.5f},
      {}},
     {"BC3",
      shaders::BlockCompressionBc3CS,
@@ -92,8 +89,7 @@ const Compression Compressions[] = {
      3,
      true,
      false,
-     8,
-     {0.75f, 87.0f, 15.0f, 6.5f},
+     {1.0f, 87.0f, 15.0f, 6.5f},
      {0.0f, 25.0f, 1.0f, 1.2f}},
     {"BC3 YCoCg",
      shaders::BlockCompressionBc3YCoCgCS,
@@ -104,7 +100,6 @@ const Compression Compressions[] = {
      3,
      false,
      true,
-     8,
      {1.0f, 73.0f, 6.7f, 5.3f},
      {}},
     {"BC4",
@@ -116,7 +111,6 @@ const Compression Compressions[] = {
      1,
      false,
      false,
-     2,
      {0.0f, 27.0f, 1.2f, 1.3f},
      {}},
     {"BC5",
@@ -128,7 +122,6 @@ const Compression Compressions[] = {
      2,
      false,
      false,
-     2,
      {0.0f, 29.0f, 1.2f, 1.2f},
      {}},
     {"ETC2 RGB",
@@ -140,7 +133,6 @@ const Compression Compressions[] = {
      3,
      false,
      false,
-     1,
      {1.4f, 1.7f, 1.3f, 38.0f},
      {}},
     {"ETC2 RGBA",
@@ -152,7 +144,6 @@ const Compression Compressions[] = {
      3,
      true,
      false,
-     1,
      {1.4f, 1.7f, 1.3f, 38.0f},
      {0.0f, 16.0f, 1.2f, 1.2f}},
     {"ETC2 YCoCg",
@@ -164,7 +155,6 @@ const Compression Compressions[] = {
      3,
      false,
      true,
-     1,
      {1.2f, 9.0f, 1.1f, 36.0f},
      {}},
     {"EAC R11",
@@ -176,7 +166,6 @@ const Compression Compressions[] = {
      1,
      false,
      false,
-     1,
      {0.0f, 16.0f, 1.4f, 1.2f},
      {}},
     {"EAC RG11",
@@ -188,7 +177,6 @@ const Compression Compressions[] = {
      2,
      false,
      false,
-     1,
      {0.0f, 17.5f, 1.2f, 1.2f},
      {}},
 };
@@ -525,20 +513,59 @@ bool WithinLimits(const Compression& compression, Span<const uint8> blocks, Span
     return within;
 }
 
+// 장치가 푼 값과 CPU 디코더의 값이 8 bit 눈금에서 다를 수 있는 폭이다. BC1–BC5는 장치마다 섞는 식이
+// 달라, 두 끝점이 멀수록 오차가 커도 된다(Direct3D 11.3 Functional Specification 19.5.2절).
+float DecodeTolerance(const Compression& compression, const uint8* block, uint32 channel) noexcept {
+    if (compression.decoder != BlockDecoder::Bc) {
+        return 1.0f;
+    }
+
+    constexpr float EndpointFactor = 0.03f;
+    // CPU 디코더가 버리는 소수와, 장치가 대상에 적을 때의 반올림이다.
+    constexpr float Rounding = 1.5f;
+    const TextureBlockFormat format = compression.blockFormat;
+    const bool wide = format == TextureBlockFormat::Bc3;
+    if (format == TextureBlockFormat::Bc1 || (wide && channel < 3)) {
+        constexpr uint32 Shifts[3] = {11, 5, 0};
+        constexpr uint32 Levels[3] = {31, 63, 31};
+        const uint8* const color = block + (wide ? SmallBlockBytes : 0);
+        const auto level = [&](uint32 endpoint) noexcept {
+            const uint32 packed = color[endpoint * 2] | (uint32{color[endpoint * 2 + 1]} << 8);
+            return static_cast<float>((packed >> Shifts[channel]) & Levels[channel]);
+        };
+        const float distance =
+            math::Abs(level(0) - level(1)) * 255.0f / static_cast<float>(Levels[channel]);
+        return Rounding + 1.0f + distance * EndpointFactor;
+    }
+
+    const uint8* const single =
+        block + (format == TextureBlockFormat::Bc5 ? channel * SmallBlockBytes : 0);
+    const float distance = math::Abs(static_cast<float>(single[0]) - static_cast<float>(single[1]));
+    return Rounding + (wide ? 1.0f : 0.0f) + distance * EndpointFactor;
+}
+
 // 장치가 푼 값이 CPU 디코더와 같은지다.
-bool DeviceDecodesTheSame(const Compression& compression, Span<const uint8> drawn,
-                          Span<const uint8> decoded) noexcept {
+bool DeviceDecodesTheSame(const Compression& compression, Span<const uint8> blocks,
+                          Span<const uint8> drawn, Span<const uint8> decoded) noexcept {
     for (uint32 index = 0; index < ImageBytes; ++index) {
         const uint32 channel = index % TextureBlockTexelBytes;
         const bool stored = channel < compression.channels ||
                             (channel == 3 && (compression.alpha || compression.yCoCg));
-        const int32 difference =
-            static_cast<int32>(drawn[index]) - static_cast<int32>(decoded[index]);
-        if (stored && math::Abs(difference) > static_cast<int32>(compression.decodeTolerance)) {
-            printf("    texel (%u, %u) channel %u = %u, the CPU decoder gives %u\n",
-                   index / TextureBlockTexelBytes % ImageExtent,
-                   index / TextureBlockTexelBytes / ImageExtent, channel, drawn[index],
-                   decoded[index]);
+        if (!stored) {
+            continue;
+        }
+
+        const uint32 x = index / TextureBlockTexelBytes % ImageExtent;
+        const uint32 y = index / TextureBlockTexelBytes / ImageExtent;
+        const uint32 block = y / TextureBlockSize * BlocksPerSide + x / TextureBlockSize;
+        const float tolerance =
+            DecodeTolerance(compression, blocks.Data() + block * compression.blockBytes, channel);
+        const float difference =
+            static_cast<float>(drawn[index]) - static_cast<float>(decoded[index]);
+        if (math::Abs(difference) > tolerance) {
+            printf(
+                "    texel (%u, %u) channel %u = %u, the CPU decoder gives %u (tolerance %.2f)\n",
+                x, y, channel, drawn[index], decoded[index], static_cast<double>(tolerance));
             return false;
         }
     }
@@ -640,7 +667,8 @@ bool RunCompression(Canvas& canvas, const Compression& compression, TextureHandl
                 snprintf(what, sizeof(what), "the device decodes %s blocks like the CPU decoder",
                          compression.name);
                 Check(canvas.Draw(compressed, drawn.View()) &&
-                          DeviceDecodesTheSame(compression, drawn.View(), decoded.View()),
+                          DeviceDecodesTheSame(compression, words.View(), drawn.View(),
+                                               decoded.View()),
                       what);
             }
         }

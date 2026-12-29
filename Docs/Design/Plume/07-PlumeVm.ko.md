@@ -63,6 +63,7 @@ public:
     void SetOutputFloat(uint32 output, int32 row, float value) const;  // 버림 출력(0xFFFF)이면 버려진다
     void SetOutputInt(uint32 output, int32 row, int32 value) const;
     float Random01(int32 row, uint32 stream = 0) const;  // 7.13절 Rand01
+    int32 NextRandomCounter(int32 row) const;            // 행 난수 카운터(돌려주고 하나 올림)
 };
 
 struct PlumeVmBoundExternal {
@@ -72,6 +73,8 @@ struct PlumeVmBoundExternal {
 ```
 
 `Random01`의 site는 호출 명령의 code word 번호 + `stream × 2²⁰`(32 bit 감싸기)이다. code word 번호는 2²⁰보다 작으므로 stream마다 겹치지 않는 난수열이고, 한 함수가 행마다 난수를 여러 개 쓸 때 stream으로 구분한다.
+
+`NextRandomCounter`는 UE `Context.GetRandCounters()[row]++`이다(09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절). 선언 flag bit2(`PlumeVmExternalUsesRandomCounter`)가 있는 함수만 부른다(없으면 `platform::Fatal` — 개발 오류). 프로그램에 그런 함수가 하나라도 있으면 실행이 시작할 때(병렬 분할 앞) 행 수만큼 int32 카운터를 0으로 만든다(할당 실패는 실행 `OutOfMemory`). 카운터는 실행 행 번호(`StartRow() + row`)로 세므로 chunk 분할·병렬과 무관하다(PUD344 — UE는 chunk 안 자리로 센다). `PlumeVmCallRows`도 같은 카운터를 넘긴다. 시험은 `ScopedPlumeVmAllocatorOverride`(`PlumeVm/PlumeVmAllocatorOverride.h` — 호출 스레드에서 모듈 할당기를 바꿈, NetBase `ScopedNetAllocatorOverride`와 같은 꼴)로 실행 계획의 할당 실패를 넣어 `OutOfMemory`를 보고, 카운터를 선언한 프로그램만 할당이 하나 많음(배열)과 선언 없는 사용의 Fatal(자식 프로세스 probe)을 본다.
 
 ## 7.6 영속 ID
 
@@ -109,11 +112,11 @@ struct PlumeVmBoundExternal {
 
 ## 7.10 바이트코드 부호화
 
-little-endian, `formatVersion` 1, `opTableVersion` 1.
+little-endian, `formatVersion` 2(1 → 2: 외부 함수 flag bit2 `UsesRandomCounter` — PU8g3a), `opTableVersion` 1.
 
 ```text
 u32 magic            0x4D564C50 ("PLVM")
-u32 formatVersion    1
+u32 formatVersion    2
 u32 opTableVersion   1
 u32 flags            0(예약 — 0이 아니면 CorruptData)
 u16 registerCount    임시 register 수(≤ 4096)
@@ -127,7 +130,7 @@ u32 literal[literalCount]                        상수 bit
 dataSet[dataSetCount]  u16 × 6                   입력 float·int32·half, 출력 float·int32·half component 수
 external[externalCount]
     u16 portSlot, u16 nameBytes, u8 name[nameBytes](UTF-8),
-    u8 inputCount, u8 outputCount, u8 flags(bit0 직렬 실행 필요, bit1 순수 — 실행은 보지 않음, 06.12.11 PU4e2b), u8 0
+    u8 inputCount, u8 outputCount, u8 flags(bit0 직렬 실행 필요, bit1 순수 — 실행은 보지 않음, 06.12.11 PU4e2b, bit2 행 난수 카운터 사용 — 9.20.6절), u8 0
 statScope[statScopeCount]  u16 nameBytes, u8 name[nameBytes]
 u16 code[codeWordCount]
 ```

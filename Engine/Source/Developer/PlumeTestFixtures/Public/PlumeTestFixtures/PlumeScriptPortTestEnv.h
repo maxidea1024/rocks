@@ -181,6 +181,15 @@ inline ErrorCode PortRunEmit(const PlumeVmExternalContext& context) noexcept {
     return ErrorCode::None;
 }
 
+// 출력 0 = 그 행 난수 카운터(Counter — UsesRandomCounter 선언이 있어야 한다).
+inline ErrorCode PortRunCounter(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        context.SetOutputFloat(0, row, static_cast<float>(context.NextRandomCounter(row)));
+    }
+
+    return ErrorCode::None;
+}
+
 inline ErrorCode PortRunValue(const PlumeVmExternalContext& context) noexcept {
     for (int32 row = 0; row < context.RowCount(); ++row) {
         context.SetOutputFloat(0, row, PortRunScaleFactor);
@@ -200,6 +209,8 @@ struct PortBindings {
                 entry.function = &PortRunScale;
             } else if (function == "Echo" || function == "CaseEcho") {
                 entry.function = &PortRunEcho;
+            } else if (function == "Counter") {
+                entry.function = &PortRunCounter;
             } else if (function == "Emit") {
                 entry.function = &PortRunEmit;
                 entry.userData = &emit;
