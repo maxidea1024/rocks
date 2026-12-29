@@ -15,37 +15,50 @@ Result<Name> ExchangeRigNames::Add(const RigElementKey& source, StringView text)
         return Result<Name>::Failure(replaced.Error());
     }
 
+    auto name = pool_.TryIntern(base.View());
+    if (!name) {
+        return name;
+    }
+
+    const RigElementKey first{source.kind, name.Value()};
+    auto outcome = used_.Add(first);
     StringBuilder<128> numbered(allocator_);
-    for (uint32 number = 0;; ++number) {
+    while (outcome && outcome.Value() != InsertOutcome::Inserted) {
+        const auto number = numbers_.FindOrAdd(first, uint32{0});
+        if (!number) {
+            return Result<Name>::Failure(number.Error());
+        }
+
         numbered.Clear();
-        const auto written = number == 0 ? numbered.TryAppend(base.View())
-                                         : numbered.TryAppendFormat("{}_{}", base.View(), number);
-        if (!written) {
+        ++*number.Value().value;
+        if (auto written = numbered.TryAppendFormat("{}_{}", base.View(), *number.Value().value);
+            !written) {
             return Result<Name>::Failure(written.Error());
         }
 
-        auto name = pool_.TryIntern(numbered.View());
+        name = pool_.TryIntern(numbered.View());
         if (!name) {
             return name;
         }
 
-        const auto outcome = used_.Add(RigElementKey{source.kind, name.Value()});
-        if (!outcome) {
-            return Result<Name>::Failure(outcome.Error());
-        }
-
-        if (outcome.Value() != InsertOutcome::Inserted) {
-            continue;
-        }
-
-        if (name.Value() != source.name) {
-            if (auto kept = renamed_.Insert(source, name.Value()); !kept) {
-                return Result<Name>::Failure(kept.Error());
-            }
-        }
-
-        return name;
+        outcome = used_.Add(RigElementKey{source.kind, name.Value()});
     }
+
+    if (!outcome) {
+        return Result<Name>::Failure(outcome.Error());
+    }
+
+    if (name.Value() != source.name) {
+        if (auto kept = renamed_.Insert(source, name.Value()); !kept) {
+            return Result<Name>::Failure(kept.Error());
+        }
+
+        if (auto kept = oldNames_.Add(source.name); !kept) {
+            return Result<Name>::Failure(kept.Error());
+        }
+    }
+
+    return name;
 }
 
 } // namespace rocks::exchange_detail

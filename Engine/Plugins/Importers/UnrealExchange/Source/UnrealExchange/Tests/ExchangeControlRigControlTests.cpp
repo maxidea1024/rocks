@@ -25,14 +25,17 @@ struct ControlText {
     StringView limits = "";
     // settings에 더할 칸이다. 앞에 쉼표가 있다.
     StringView more = "";
+    StringView transform = "null";
 };
 
 bool Write(const ControlText& text, StringBuilderBase& out) noexcept {
     return out
-        .TryAppendFormat(R"([{{"type": "Control", "name": "ctrl", "parents": [], "offset": {{}}, )"
-                         R"("shape": {{}}, "value": {}, "minimum": {}, "maximum": {}, )"
-                         R"("settings": {{"ControlType": "{}", "LimitEnabled": [{}]{}}}}}])",
-                         text.value, text.minimum, text.maximum, text.type, text.limits, text.more)
+        .TryAppendFormat(
+            R"([{{"type": "Control", "name": "ctrl", "parents": [], "offset": {{}}, )"
+            R"("shape": {{}}, "transform": {}, "value": {}, "minimum": {}, "maximum": {}, )"
+            R"("settings": {{"ControlType": "{}", "LimitEnabled": [{}]{}}}}}])",
+            text.transform, text.value, text.minimum, text.maximum, text.type, text.limits,
+            text.more)
         .IsOk();
 }
 
@@ -167,19 +170,93 @@ TEST(UnrealExchangeControlRig_ConvertsLimits) {
         Write({.type = "Float", .value = "0", .minimum = "null", .maximum = "1", .limits = Both},
               elements));
     ControlRigAttempt broken(scene, {.elements = elements.View()});
-    CHECK(broken.Warned("ctrl", Row::Controls) && broken.rig.Controls()[0].limits.IsEmpty());
+    REQUIRE(broken.Warned("ctrl", Row::Controls) && broken.rig.Controls()[0].limits.Size() == 1);
+    CHECK(!broken.rig.Controls()[0].limits[0].hasMinimum &&
+          broken.rig.Controls()[0].limits[0].hasMaximum &&
+          broken.rig.Controls()[0].limits[0].maximum == 1.0);
 }
 
-// UE의 각도는 FRotator이고 그것이 XYZ다. 다른 차례를 쓰면 같은 회전을 내는 각도로 바꾼다.
+// UE는 종류마다 제한을 다른 차례로 센다. 하나씩 켜서 Rocks의 어느 수에 걸리는지 본다.
+TEST(UnrealExchangeControlRig_MapsLimitsToNumbers) {
+    ControlRigImportScene scene;
+    REQUIRE(scene.ready);
+    constexpr StringView Vector = R"({"X": 1, "Y": 2, "Z": 3})";
+    constexpr StringView Place = R"({"Translation": {"X": 1, "Y": 2, "Z": 3},
+      "Rotation": {"X": 0, "Y": 0, "Z": 0, "W": 1}, "Scale3D": {"X": 4, "Y": 5, "Z": 6}})";
+    constexpr StringView Euler = R"({"Location": {"X": 1, "Y": 2, "Z": 3},
+      "Rotation": {"Pitch": 10, "Yaw": 20, "Roll": 30}, "Scale": {"X": 4, "Y": 5, "Z": 6}})";
+    const struct {
+        StringView type;
+        StringView value;
+        // UE가 세는 수다.
+        uint32 count;
+    } cases[] = {
+        {"Float", "1", 1},
+        {"Vector2D", Vector, 2},
+        {"Position", Vector, 3},
+        {"Scale", Vector, 3},
+        {"Rotator", Turned, 3},
+        {"Transform", Place, 9},
+        {"EulerTransform", Euler, 9},
+        {"TransformNoScale", Place, 6},
+    };
+    for (const auto& item : cases) {
+        for (uint32 on = 0; on < item.count; ++on) {
+            // 마지막 것을 빼면 목록이 짧고, 그러면 UE는 하나도 쓰지 않는다.
+            for (const bool isShort : {false, true}) {
+                StringBuilder<> limits(scene.allocator);
+                StringBuilder<> elements(scene.allocator);
+                for (uint32 index = 0; index < item.count - (isShort ? 1 : 0); ++index) {
+                    REQUIRE(limits.TryAppendFormat("{}{}", index == 0 ? "" : ", ",
+                                                   index == on ? R"({"bMinimum": true})" : "{}"));
+                }
+
+                REQUIRE(Write({.type = item.type,
+                               .value = item.value,
+                               .minimum = item.value,
+                               .maximum = item.value,
+                               .limits = limits.View()},
+                              elements));
+                ControlRigAttempt attempt(scene, {.elements = elements.View()});
+                REQUIRE(attempt.Clean());
+                const ControlRigControl& control = attempt.rig.Controls()[0];
+                const bool hasFixedScale = item.type == "TransformNoScale";
+                REQUIRE(control.limits.Size() ==
+                        (isShort && !hasFixedScale ? 0u : control.value.Size()));
+                // UE의 Rotator는 Roll, Pitch, Yaw의 차례고 Rocks는 Pitch, Yaw, Roll이다.
+                const uint32 expected = item.type == "Rotator" ? (on + 2) % 3 : on;
+                for (uint32 index = 0; index < control.limits.Size(); ++index) {
+                    const bool isFixed = hasFixedScale && index >= 6;
+                    CHECK(control.limits[index].hasMinimum ==
+                          (isFixed || (!isShort && index == expected)));
+                    CHECK(control.limits[index].hasMaximum == isFixed);
+                }
+
+                if (!isShort) {
+                    CHECK(math::Abs(control.limits[expected].minimum - control.value[expected]) <
+                          1.0e-9);
+                }
+            }
+        }
+    }
+}
+
+// UE가 적은 각도는 이미 그 차례의 각도다. 변환으로 오는 회전만 그 차례의 각도로 바꾼다.
 TEST(UnrealExchangeControlRig_ConvertsRotationOrders) {
     ControlRigImportScene scene;
     REQUIRE(scene.ready);
     constexpr StringView Names[] = {"XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX"};
-    const Quatd expected = Rotator<double>(10.0, 20.0, 30.0).ToQuaternion();
+    const Rotator<double> written(10.0, 20.0, 30.0);
+    const Quatd turn = written.ToQuaternion();
+    StringBuilder<> place(scene.allocator);
+    REQUIRE(place.TryAppendFormat(R"({{"Rotation": {{"X": {}, "Y": {}, "Z": {}, "W": {}}}}})",
+                                  turn.x, turn.y, turn.z, turn.w));
     for (uint32 order = 0; order < 6; ++order) {
         for (const bool isUsed : {false, true}) {
             StringBuilder<128> more(scene.allocator);
             StringBuilder<> elements(scene.allocator);
+            const RigRotationOrder expected =
+                isUsed ? static_cast<RigRotationOrder>(order) : RigRotationOrder::XYZ;
             REQUIRE(more.TryAppendFormat(R"(, "PreferredRotationOrder": "{}", )"
                                          R"("bUsePreferredRotationOrder": {})",
                                          Names[order], isUsed ? "true" : "false") &&
@@ -192,13 +269,45 @@ TEST(UnrealExchangeControlRig_ConvertsRotationOrders) {
             ControlRigAttempt attempt(scene, {.elements = elements.View()});
             REQUIRE(attempt.Clean());
             const ControlRigControl& control = attempt.rig.Controls()[0];
-            CHECK(control.rotationOrder ==
-                  (isUsed ? static_cast<RigRotationOrder>(order) : RigRotationOrder::XYZ));
-            const Rotator<double> angles(control.value[0], control.value[1], control.value[2]);
-            CHECK(rig_test::NearRotation(RigRotationFromAngles(angles, control.rotationOrder),
-                                         expected));
+            CHECK(control.rotationOrder == expected &&
+                  HasNumbers(control.value.View(), 10, 20, 30));
+
+            // 각도와 자세가 다르면 자세가 맞다. 변환으로만 오는 종류도 같은 회전이 된다.
+            for (const bool isTransform : {false, true}) {
+                elements.Clear();
+                REQUIRE(Write(
+                    {.type = isTransform ? StringView("Transform") : StringView("Rotator"),
+                     .value = isTransform ? place.View()
+                                          : StringView(R"({"Pitch": 0, "Yaw": 0, "Roll": 0})"),
+                     .minimum = isTransform ? place.View() : Turned,
+                     .maximum = isTransform ? place.View() : Turned,
+                     .more = more.View(),
+                     .transform = place.View()},
+                    elements));
+                ControlRigAttempt posed(scene, {.elements = elements.View()});
+                REQUIRE(posed.Clean());
+                const Array<double>& value = posed.rig.Controls()[0].value;
+                const usize first = isTransform ? 3 : 0;
+                CHECK(rig_test::NearRotation(
+                    RigRotationFromAngles(
+                        Rotator<double>(value[first], value[first + 1], value[first + 2]),
+                        expected),
+                    turn));
+            }
         }
     }
+
+    // 자세와 같은 회전을 내는 각도는 한 바퀴를 넘어도 그대로다.
+    StringBuilder<> wound(scene.allocator);
+    REQUIRE(Write({.type = "Rotator",
+                   .value = R"({"Pitch": 10, "Yaw": 380, "Roll": 30})",
+                   .minimum = Turned,
+                   .maximum = Turned,
+                   .transform = place.View()},
+                  wound));
+    ControlRigAttempt over(scene, {.elements = wound.View()});
+    REQUIRE(over.Clean());
+    CHECK(HasNumbers(over.rig.Controls()[0].value.View(), 10, 380, 30));
 
     // 제한은 UE에서 언제나 FRotator의 성분에 걸린다.
     StringBuilder<> elements(scene.allocator);
@@ -207,7 +316,7 @@ TEST(UnrealExchangeControlRig_ConvertsRotationOrders) {
                .value = Turned,
                .minimum = Turned,
                .maximum = Turned,
-               .limits = Both,
+               .limits = R"({"bMinimum": true}, {}, {})",
                .more = R"(, "PreferredRotationOrder": "ZYX", "bUsePreferredRotationOrder": true)"},
               elements));
     ControlRigAttempt attempt(scene, {.elements = elements.View()});

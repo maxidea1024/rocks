@@ -34,6 +34,7 @@ namespace RocksExportControlRigTestPrivate
 	static const TCHAR* const CallerName = TEXT("CR_Caller");
 	static const TCHAR* const ModularName = TEXT("CR_Modular");
 	static const TCHAR* const FunctionName = TEXT("Shift");
+	static const FRotator TurnedPose(10.0, 20.0, 30.0);
 	static const TCHAR* const SetTransformType = TEXT("/Script/ControlRig.RigUnit_SetTransform");
 	static const TCHAR* const SetBoneTransformType = TEXT("/Script/ControlRig.RigUnit_SetBoneTransform");
 
@@ -130,7 +131,7 @@ namespace RocksExportControlRigTestPrivate
 		return Function;
 	}
 
-	// 본 둘, 컨트롤 하나, 변수 하나와, 낡은 노드 둘(하나는 접은 그래프 안)과 다른 rig의 함수를 부르는 그래프다.
+	// 본 둘, 컨트롤 둘, 변수 하나와, 낡은 노드 둘(하나는 접은 그래프 안)과 다른 rig의 함수를 부르는 그래프다.
 	static bool FillCaller(UControlRigRuntimeAsset& Asset, const URigVMLibraryNode& Function)
 	{
 		UObject* EditorAsset = Asset.GetEditorAsset();
@@ -143,6 +144,15 @@ namespace RocksExportControlRigTestPrivate
 		Settings.MinimumValue = FRigControlValue::Make<float>(-2.0f);
 		Settings.MaximumValue = FRigControlValue::Make<float>(3.0f);
 		Hierarchy->AddControl(TEXT("slider"), Root, Settings, FRigControlValue::Make<float>(0.25f), FTransform(FVector(5.0, 0.0, 0.0)), FTransform::Identity, false);
+
+		FRigControlSettings TurnSettings;
+		TurnSettings.ControlType = ERigControlType::Rotator;
+		TurnSettings.bUsePreferredRotationOrder = true;
+		TurnSettings.PreferredRotationOrder = EEulerRotationOrder::ZYX;
+		TurnSettings.LimitEnabled = {FRigControlLimitEnabled(true, false), FRigControlLimitEnabled(false, true), FRigControlLimitEnabled(false, false)};
+		TurnSettings.MinimumValue = URigHierarchy::MakeControlValueFromRotator(FRotator(-10.0, -20.0, -30.0));
+		TurnSettings.MaximumValue = URigHierarchy::MakeControlValueFromRotator(FRotator(40.0, 50.0, 60.0));
+		Hierarchy->AddControl(TEXT("turn"), Root, TurnSettings, URigHierarchy::MakeControlValueFromRotator(TurnedPose), FTransform::Identity, FTransform::Identity, false);
 		Rig->AddMemberVariable(TEXT("Blend"), TEXT("double"), true, false, TEXT("0.500000"));
 
 		URigVMController* Controller = Rig->GetOrCreateController();
@@ -179,7 +189,8 @@ namespace RocksExportControlRigTestPrivate
 		const TSharedPtr<FJsonObject> Child = FindNamed(Elements, TEXT("name"), TEXT("child"));
 		const TSharedPtr<FJsonObject> Root = FindNamed(Elements, TEXT("name"), TEXT("root"));
 		const TSharedPtr<FJsonObject> Slider = FindNamed(Elements, TEXT("name"), TEXT("slider"));
-		const bool bFound = Elements.Num() == 3 && Child.IsValid() && Root.IsValid() && Slider.IsValid();
+		const TSharedPtr<FJsonObject> Turn = FindNamed(Elements, TEXT("name"), TEXT("turn"));
+		const bool bFound = Elements.Num() == 4 && Child.IsValid() && Root.IsValid() && Slider.IsValid() && Turn.IsValid();
 		Expect(Errors, bFound, TEXT("Control Rig elements"));
 		if (!bFound)
 		{
@@ -191,6 +202,13 @@ namespace RocksExportControlRigTestPrivate
 			&& IsNumber(Child->GetObjectField(TEXT("local"))->GetObjectField(TEXT("Translation")), TEXT("Z"), 96.0), TEXT("Control Rig bones"));
 		Expect(Errors, IsText(Slider, TEXT("type"), TEXT("Control")) && IsNumber(Slider, TEXT("value"), 0.25) && IsNumber(Slider, TEXT("minimum"), -2.0) && IsNumber(Slider, TEXT("maximum"), 3.0)
 			&& IsNumber(Slider->GetObjectField(TEXT("offset"))->GetObjectField(TEXT("Translation")), TEXT("X"), 5.0) && IsText(Slider->GetObjectField(TEXT("settings")), TEXT("ControlType"), TEXT("Float")), TEXT("Control Rig control"));
+
+		// 회전의 자세는 변환으로 온다. 제한은 X, Y, Z(Roll, Pitch, Yaw)의 차례다.
+		const TSharedPtr<FJsonObject> Rotation = Turn->GetObjectField(TEXT("transform"))->GetObjectField(TEXT("Rotation"));
+		const FQuat Pose(Rotation->GetNumberField(TEXT("X")), Rotation->GetNumberField(TEXT("Y")), Rotation->GetNumberField(TEXT("Z")), Rotation->GetNumberField(TEXT("W")));
+		const TArray<TSharedPtr<FJsonObject>> Limits = Objects(Turn->GetObjectField(TEXT("settings")), TEXT("LimitEnabled"));
+		Expect(Errors, Pose.AngularDistance(TurnedPose.Quaternion()) < 1.0e-4 && IsNumber(Turn->GetObjectField(TEXT("minimum")), TEXT("Roll"), -30.0) && IsNumber(Turn->GetObjectField(TEXT("maximum")), TEXT("Pitch"), 40.0)
+			&& IsText(Turn->GetObjectField(TEXT("settings")), TEXT("PreferredRotationOrder"), TEXT("ZYX")) && Limits.Num() == 3 && IsFlag(Limits[0], TEXT("bMinimum"), true) && IsFlag(Limits[1], TEXT("bMaximum"), true), TEXT("Control Rig rotation control"));
 	}
 
 	// 낡은 노드가 새 노드가 되고, 값과 연결이 새 핀으로 옮겨 갔는지 본다.

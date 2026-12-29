@@ -21,7 +21,8 @@ namespace rocks::exchange_detail {
 class ExchangeRigNames {
 public:
     ExchangeRigNames(NamePool& pool, Allocator& allocator) noexcept
-        : allocator_(allocator), pool_(pool), renamed_(allocator), used_(allocator) {
+        : allocator_(allocator), pool_(pool), renamed_(allocator), oldNames_(allocator),
+          used_(allocator), numbers_(allocator) {
     }
 
     ExchangeRigNames(const ExchangeRigNames&) = delete;
@@ -32,7 +33,7 @@ public:
     }
 
     // source(글자는 text)의 이름을 정해 돌려준다. 오류: InvalidArgument(이름이 될 수 없는 글자),
-    // 할당 실패.
+    // NamePool과 할당의 오류.
     Result<Name> Add(const RigElementKey& source, StringView text) noexcept;
 
     // Add가 정한 이름이다. 더하지 않은 것은 그대로다.
@@ -41,12 +42,21 @@ public:
         return renamed != nullptr ? *renamed : source.name;
     }
 
+    // 종류가 무엇이든 name을 다른 이름으로 바꾼 적이 있는지다. 종류를 모르는 값이 옛 이름을 담고
+    // 있는지 볼 때 쓴다.
+    bool IsOldName(Name name) const noexcept {
+        return oldNames_.Contains(name);
+    }
+
 private:
     Allocator& allocator_;
     NamePool& pool_;
     // 바뀐 것만 있다.
     HashMap<RigElementKey, Name> renamed_;
+    HashSet<Name> oldNames_;
     HashSet<RigElementKey> used_;
+    // 겹친 이름 → 마지막으로 붙인 번호다. 같은 이름이 많아도 1부터 다시 세지 않는다.
+    HashMap<RigElementKey, uint32> numbers_;
 };
 
 } // namespace rocks::exchange_detail

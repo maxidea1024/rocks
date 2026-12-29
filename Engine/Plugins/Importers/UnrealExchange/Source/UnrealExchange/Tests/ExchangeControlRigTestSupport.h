@@ -71,6 +71,9 @@ struct ControlRigText {
     StringView types = "[]";
     StringView rigType = "IndependentRig";
     StringView settings = "{}";
+    StringView graphs = "[]";
+    StringView modules = "[]";
+    StringView connections = "[]";
 };
 
 // 문서 하나를 변환한 결과다.
@@ -87,9 +90,10 @@ struct ControlRigAttempt {
         ready = scene.ready &&
                 made.TryAppendFormat(
                         R"({{"settings": {}, "data": {{"rigType": "{}", "elements": {}, )"
-                        R"("variables": {}, "graphs": [], "modules": [], "connections": [], )"
+                        R"("variables": {}, "graphs": {}, "modules": {}, "connections": {}, )"
                         R"("types": {}}}}})",
-                        text.settings, text.rigType, text.elements, text.variables, text.types)
+                        text.settings, text.rigType, text.elements, text.variables, text.graphs,
+                        text.modules, text.connections, text.types)
                     .IsOk() &&
                 source.Parse(made.View()).Succeeded() &&
                 ToText(source.Root(), edits, scene.allocator, edited) &&

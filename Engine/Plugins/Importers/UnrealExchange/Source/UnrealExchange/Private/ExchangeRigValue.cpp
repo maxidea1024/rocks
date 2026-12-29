@@ -52,6 +52,7 @@ Result<bool> ExchangeRigValueReader::Read(JsonValue value, const ExchangeRigCell
                                           ControlRigValue& out) noexcept {
     out.numbers.Clear();
     out.names.Clear();
+    hasOldName_ = false;
     if (!value.IsValid()) {
         return Result<bool>::Success(true);
     }
@@ -98,10 +99,10 @@ JsonValue ExchangeRigValueReader::At(JsonValue value, StringView path) noexcept 
         StringView key;
         StringView rest;
         if (!path.Split(".", key, rest)) {
-            return Member(value, path);
+            return DumpedMember(value, path);
         }
 
-        value = Member(value, key);
+        value = DumpedMember(value, key);
         path = rest;
     }
 
@@ -125,8 +126,12 @@ Result<void> ExchangeRigValueReader::AppendLeaf(JsonValue value, const ExchangeR
     case Leaf::Float:
         return out.numbers.TryPushBack(ReadNumber(value, 0.0));
     case Leaf::Name:
-    case Leaf::Text:
-        return AppendName(value, out);
+    case Leaf::Text: {
+        auto added = AppendName(value, out);
+        hasOldName_ =
+            hasOldName_ || (added && elements_.IsOldName(out.names[out.names.Size() - 1]));
+        return added;
+    }
     case Leaf::Vec2:
         return AppendMembers(value, Span<const StringView>(VectorKeys, 2), out);
     case Leaf::Vec3:
@@ -161,7 +166,7 @@ Result<void> ExchangeRigValueReader::AppendName(JsonValue value, ControlRigValue
     Name name;
     if (ReadString(value, text)) {
         const auto interned = pool_.TryIntern(text);
-        if (!interned && interned.Error() == ErrorCode::OutOfMemory) {
+        if (!interned && interned.Error() != ErrorCode::InvalidArgument) {
             return Result<void>::Failure(interned.Error());
         }
 

@@ -64,6 +64,48 @@ bool Compiles(ControlRigImportScene& scene) noexcept {
            !program.IsEmpty();
 }
 
+constexpr StringView Everything = R"([
+  {"type": "Bone", "name": "arm/root", "imported": true},
+  {"type": "Bone", "name": "arm_root", "imported": true,
+    "metadata": [{"name": "to", "type": "Name", "value": "arm/root"}]},
+  {"type": "Reference", "name": "world", "parents": [{"type": "Bone", "name": "arm/root"}]},
+  {"type": "Physics", "name": "body", "parents": [{"type": "Reference", "name": "world"}]},
+  {"type": "Control", "name": "hand", "imported": true,
+    "parents": [{"type": "Physics", "name": "body"}], "value": 1, "minimum": 0, "maximum": 2,
+    "settings": {"ControlType": "Float", "DisplayName": "Hand",
+      "LimitEnabled": [{"bMinimum": true}]}},
+  {"type": "Connector", "name": "Root", "rules": [], "settings": {"Type": "Primary"}},
+  {"type": "Connector", "name": "Aim/At",
+    "settings": {"Type": "Secondary", "Description": "Where it looks"},
+    "rules": [{"type": "/Script/ControlRig.RigAndConnectionRule", "children": [
+      {"type": "/Script/ControlRig.RigTagConnectionRule", "properties": {"Tag": "hand"}}]}]}])";
+
+constexpr StringView RenamedVariable = R"([{"name": "a/b", "type": "FString", "typeObject": "",
+  "isArray": false, "isPublic": true, "tooltip": "", "value": "word"},
+  {"name": "a_b", "type": "double", "typeObject": "", "isArray": false, "isPublic": true,
+    "tooltip": "", "value": 1}])";
+
+// 할당이 어디서 실패해도 오류로 끝나고 새는 것이 없다.
+void CheckAllocationFailures(ControlRigImportScene& scene,
+                             const ExchangeControlRigInput& input) noexcept {
+    test::NFailAllocator failing(scene.allocator);
+    const usize live = scene.allocator.Stats().liveAllocations;
+    bool isFinished = false;
+    for (uint64 attempt = 1; !isFinished && attempt < 2000; ++attempt) {
+        ExchangeControlRig rig(failing);
+        ExchangeMeshFailure failure;
+        failing.FailOnAttempt(attempt);
+        const auto built = rig.Build(input, failure);
+        isFinished = failing.Attempts() < attempt;
+        CHECK(isFinished ? built.IsOk()
+                         : built.Error() == ErrorCode::OutOfMemory &&
+                               failure.code == AssetDiagnosticCode::None);
+    }
+
+    failing.DisableFailure();
+    CHECK(isFinished && scene.allocator.Stats().liveAllocations == live);
+}
+
 } // namespace
 
 TEST(UnrealExchangeControlRig_ConvertsElements) {
@@ -205,21 +247,163 @@ TEST(UnrealExchangeControlRig_FollowsParentsOfDroppedElements) {
       {"type": "Reference", "name": "free", "local": {"Translation": {"X": 3, "Y": 0, "Z": 0}}},
       {"type": "Null", "name": "top", "parents": [{"type": "Reference", "name": "free"}],
         "local": {}}])"});
-    REQUIRE(attempt.Built() && attempt.rig.Warnings().Size() == 3);
-    CHECK(attempt.Has("world", Row::Elements) && attempt.Has("body", Row::Elements) &&
-          attempt.Has("free", Row::Elements));
+    REQUIRE(attempt.Built() && attempt.rig.Warnings().Size() == 4);
+    CHECK(attempt.Has("both", Row::Elements) && attempt.Has("world", Row::Elements) &&
+          attempt.Has("body", Row::Elements) && attempt.Has("free", Row::Elements));
     REQUIRE(attempt.rig.Elements().Size() == 4);
     const ControlRigElement& under = attempt.rig.Elements()[1];
     CHECK(under.parents.Size() == 1 && under.parents[0].name == scene.Text("root") &&
           rig_test::NearTransform(
               under.transform,
               Transform3d(Quatd(0.0, 0.0, 1.0, 0.0), Vec3d(-1.0, 10.0, 7.0), Vec3d::One())));
-    // 다른 부모가 있으면 그것만 뺀다.
+    // 다른 부모도 따르면 그것만 빼고 알린다.
     const ControlRigElement& both = attempt.rig.Elements()[2];
     CHECK(both.parents.Size() == 1 && both.parents[0].weight.x == 0.25 &&
           both.transform.translation == Vec3d(0.0, 0.0, 7.0));
     const ControlRigElement& top = attempt.rig.Elements()[3];
     CHECK(top.parents.IsEmpty() && top.transform.translation == Vec3d(3.0, 0.0, 0.0));
+}
+
+// UE는 가중이 0인 부모를 따르지 않는다. 뺀 부모와 남는 부모 가운데 누구를 따르는지에 따라 다르다.
+TEST(UnrealExchangeControlRig_WeighsDroppedParents) {
+    ControlRigImportScene scene;
+    REQUIRE(scene.ready);
+    constexpr StringView None = R"({"Location": 0, "Rotation": 0, "Scale": 0})";
+    constexpr StringView Whole = R"({"Location": 1, "Rotation": 1, "Scale": 1})";
+    constexpr StringView Move = R"({"Location": 1, "Rotation": 0, "Scale": 0})";
+    constexpr StringView Turn = R"({"Location": 0, "Rotation": 1, "Scale": 1})";
+    const struct {
+        StringView world;
+        StringView hand;
+        // 남는 부모의 수, 자리, 경고다. 뺀 요소의 경고 하나는 언제나 있다.
+        usize parents;
+        double place;
+        bool isWarned;
+    } cases[] = {
+        // 뺀 것만 따른다. hand는 가중이 0인 채로 남고 world의 부모가 더해진다.
+        {Whole, None, 2, 10.0, false},
+        // 뺀 것을 따르지 않는다.
+        {None, Whole, 1, 0.0, false},
+        {None, None, 1, 0.0, false},
+        // 둘을 섞거나 성분마다 다르게 따르면 하나로 옮길 수 없다.
+        {Whole, Whole, 1, 0.0, true},
+        {Move, Turn, 1, 0.0, true},
+        {Move, None, 1, 0.0, true},
+    };
+    for (const auto& item : cases) {
+        StringBuilder<> elements(scene.allocator);
+        REQUIRE(elements.TryAppendFormat(
+            R"([{{"type": "Bone", "name": "root"}}, {{"type": "Bone", "name": "hand"}},
+              {{"type": "Reference", "name": "world", "parents": [{{"type": "Bone", "name": "root"}}],
+                "local": {{"Translation": {{"X": 10, "Y": 0, "Z": 0}}}}}},
+              {{"type": "Null", "name": "space", "parents": [
+                {{"type": "Reference", "name": "world", "weight": {}}},
+                {{"type": "Bone", "name": "hand", "weight": {}}}]}}])",
+            item.world, item.hand));
+        ControlRigAttempt attempt(scene, {.elements = elements.View()});
+        REQUIRE(attempt.Built() && attempt.rig.Elements().Size() == 3);
+        CHECK(attempt.rig.Warnings().Size() == (item.isWarned ? 2u : 1u) &&
+              attempt.Has("space", Row::Elements) == item.isWarned);
+        const ControlRigElement& space = attempt.rig.Elements()[2];
+        REQUIRE(space.parents.Size() == item.parents);
+        CHECK(space.parents[0].name == scene.Text("hand") &&
+              space.transform.translation == Vec3d(item.place, 0.0, 0.0));
+        if (item.parents == 2) {
+            CHECK(space.parents[0].weight == Vec3d::Zero() &&
+                  space.parents[1].name == scene.Text("root") &&
+                  space.parents[1].weight == Vec3d::One());
+        }
+    }
+
+    // 뺀 요소를 따라 올라가 닿은 부모가 이미 있으면 하나로 합친다.
+    ControlRigAttempt same(scene, {.elements = R"([
+      {"type": "Bone", "name": "root"},
+      {"type": "Reference", "name": "world", "parents": [{"type": "Bone", "name": "root"}]},
+      {"type": "Null", "name": "space", "parents": [
+        {"type": "Bone", "name": "root", "weight": {"Location": 0, "Rotation": 0, "Scale": 0}},
+        {"type": "Reference", "name": "world"}]}])"});
+    REQUIRE(same.Built() && same.rig.Warnings().Size() == 1);
+    CHECK(same.rig.Elements()[1].parents.Size() == 1 &&
+          same.rig.Elements()[1].parents[0].weight == Vec3d::One());
+}
+
+// 요소를 가리키는지 모르는 이름은 고치지 않고 알린다.
+TEST(UnrealExchangeControlRig_WarnsAboutOldNames) {
+    ControlRigImportScene scene;
+    REQUIRE(scene.ready);
+    constexpr StringView Renamed = R"([{"type": "Bone", "name": "arm/hand", "metadata": [
+      {"name": "to", "type": "Name", "value": "word"}]}])";
+    constexpr StringView Words = R"([{"name": "V", "type": "FString", "typeObject": "",
+      "isArray": true, "value": ["word", "other"]}])";
+    ControlRigAttempt clean(scene, {.elements = Renamed, .variables = Words});
+    CHECK(clean.Clean());
+    const JsonEdit metadata{"data.elements.0.metadata.0.value", R"("Arm/Hand")"};
+    ControlRigAttempt first(scene, {.elements = Renamed, .variables = Words},
+                            Span<const JsonEdit>(&metadata, 1));
+    CHECK(first.Warned("arm/hand", Row::Elements) &&
+          first.rig.Elements()[0].metadata[0].value.names[0] == scene.Text("arm/hand"));
+    const JsonEdit variable{"data.variables.0.value.0", R"("arm/hand")"};
+    ControlRigAttempt second(scene, {.elements = Renamed, .variables = Words},
+                             Span<const JsonEdit>(&variable, 1));
+    CHECK(second.Warned("V", Row::Variables));
+}
+
+// 이름이 많이 겹쳐도 번호를 1부터 다시 세지 않고, 뺀 요소의 긴 사슬도 한 번만 올라간다.
+TEST(UnrealExchangeControlRig_HandlesManyElements) {
+    ControlRigImportScene scene;
+    REQUIRE(scene.ready);
+    // '/'와 '_'를 섞은 이름 1024개는 모두 a_a_a_a_a_a_a_a_a_a_a가 된다.
+    constexpr uint32 Count = 1024;
+    StringBuilder<> elements(scene.allocator);
+    REQUIRE(elements.TryAppend("["));
+    for (uint32 index = 0; index < Count; ++index) {
+        StringBuilder<64> name(scene.allocator);
+        for (uint32 bit = 0; bit < 10; ++bit) {
+            REQUIRE(name.TryAppend((index >> bit) % 2 == 0 ? "a_" : "a/"));
+        }
+
+        REQUIRE(elements.TryAppendFormat(R"({}{{"type": "Bone", "name": "{}a"}})",
+                                         index == 0 ? "" : ", ", name.View()));
+    }
+
+    // p0 ← p1 ← p2 …를 따르는 요소가 하나씩 있다.
+    for (uint32 index = 0; index < Count; ++index) {
+        StringBuilder<64> parent(scene.allocator);
+        REQUIRE(index == 0
+                    ? parent.TryAppend(R"("type": "Bone", "name": "a/a_a_a_a_a_a_a_a_a_a")")
+                    : parent.TryAppendFormat(R"("type": "Physics", "name": "p{}")", index - 1));
+        REQUIRE(elements.TryAppendFormat(
+            R"(, {{"type": "Physics", "name": "p{}", "parents": [{{{}}}],
+              "local": {{"Translation": {{"X": 1, "Y": 0, "Z": 0}}}}}},
+              {{"type": "Null", "name": "n{}", "parents": [{{"type": "Physics", "name": "p{}"}}]}})",
+            index, parent.View(), index, index));
+    }
+
+    REQUIRE(elements.TryAppend("]"));
+    ControlRigAttempt attempt(scene, {.elements = elements.View()});
+    REQUIRE(attempt.Built() && attempt.rig.Elements().Size() == 2 * Count);
+    CHECK(attempt.rig.Elements()[0].name == scene.Text("a_a_a_a_a_a_a_a_a_a_a") &&
+          attempt.rig.Elements()[Count - 1].name == scene.Text("a_a_a_a_a_a_a_a_a_a_a_1023"));
+    for (uint32 index = 0; index < Count; ++index) {
+        const ControlRigElement& end = attempt.rig.Elements()[Count + index];
+        REQUIRE(end.parents.Size() == 1);
+        CHECK(end.parents[0].name == attempt.rig.Elements()[1].name &&
+              end.transform.translation == Vec3d(index + 1.0, 0.0, 0.0));
+    }
+}
+
+// 다음 단계까지 옮기지 않는 목록은 말없이 버리지 않는다.
+TEST(UnrealExchangeControlRig_WarnsAboutMissingParts) {
+    ControlRigImportScene scene;
+    REQUIRE(scene.ready);
+    ControlRigAttempt graphs(scene, {.graphs = R"([{"path": "RigVMModel"}])"});
+    CHECK(graphs.Warned("data.graphs", Row::Graphs));
+    ControlRigAttempt modules(scene, {.modules = R"([{"name": "Arm"}])"});
+    CHECK(modules.Warned("data.modules", Row::Modules));
+    ControlRigAttempt connections(scene, {.connections = "[{}]"});
+    CHECK(connections.Warned("data.connections", Row::Modules));
+    ControlRigAttempt broken(scene, {.graphs = "{}"});
+    CHECK(broken.Rejected(Row::Graphs));
 }
 
 TEST(UnrealExchangeControlRig_WarnsAboutElements) {
@@ -400,25 +584,16 @@ TEST(UnrealExchangeControlRig_Writes) {
 TEST(UnrealExchangeControlRig_AllocationFailures) {
     ControlRigImportScene scene;
     REQUIRE(scene.ready);
-    ControlRigAttempt source(scene,
-                             {.elements = Elements, .variables = Variable, .settings = Settings});
-    REQUIRE(source.Clean());
-    test::NFailAllocator failing(scene.allocator);
-    const usize live = scene.allocator.Stats().liveAllocations;
-    bool isFinished = false;
-    for (uint64 attempt = 1; !isFinished && attempt < 1000; ++attempt) {
-        ExchangeControlRig rig(failing);
-        ExchangeMeshFailure failure;
-        failing.FailOnAttempt(attempt);
-        const auto built = rig.Build(source.input, failure);
-        isFinished = failing.Attempts() < attempt;
-        CHECK(isFinished ? built.IsOk()
-                         : built.Error() == ErrorCode::OutOfMemory &&
-                               failure.code == AssetDiagnosticCode::None);
+    const ControlRigText texts[] = {
+        {.elements = Elements, .variables = Variable, .settings = Settings},
+        // 컨트롤, 바뀌는 이름, 뺀 요소의 사슬, 커넥터다.
+        {.elements = Everything, .variables = RenamedVariable, .rigType = "RigModule"},
+    };
+    for (const ControlRigText& text : texts) {
+        ControlRigAttempt source(scene, text);
+        REQUIRE(source.Built());
+        CheckAllocationFailures(scene, source.input);
     }
-
-    failing.DisableFailure();
-    CHECK(isFinished && scene.allocator.Stats().liveAllocations == live);
 }
 
 } // namespace exchange_control_rig_tests_file

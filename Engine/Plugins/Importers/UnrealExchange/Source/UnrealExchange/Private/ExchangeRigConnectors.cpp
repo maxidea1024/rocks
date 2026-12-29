@@ -114,6 +114,8 @@ Result<void> ExchangeRigConnectors::ReadRule(JsonValue rule, StringView text, in
     read.parent = parent;
     bool isKnown = depth < MaxDepth && out.Size() < MaxRules;
     if (isGroup) {
+        // 추출이 읽지 못한 규칙에는 경로만 있다. 아래의 ReadCondition도 같다.
+        isKnown = isKnown && Member(rule, "children").IsValid();
         read.kind =
             type == AllRule ? ControlRigConnectorRuleKind::All : ControlRigConnectorRuleKind::Any;
     } else if (isKnown) {
@@ -157,6 +159,10 @@ Result<bool> ExchangeRigConnectors::ReadCondition(JsonValue properties, StringVi
                                                   ControlRigConnectorRule& out) noexcept {
     using namespace exchange_rig_connectors;
     using RuleKind = ControlRigConnectorRuleKind;
+    if (!properties.IsValid()) {
+        return Result<bool>::Success(false);
+    }
+
     if (type == ChildRule) {
         out.kind = RuleKind::ChildOfPrimary;
         return Result<bool>::Success(true);
@@ -197,9 +203,14 @@ Result<bool> ExchangeRigConnectors::ReadCondition(JsonValue properties, StringVi
         return Result<bool>::Success(!out.tag.IsNone());
     }
 
+    // Rocks에서 최대 0은 제한이 없다는 뜻이다. 하나도 잇지 못하게 하는 규칙은 적을 수 없다.
     out.kind = RuleKind::Count;
+    if (hasMaximum && maximum <= 0) {
+        return Result<bool>::Success(false);
+    }
+
     out.minimum = hasMinimum && minimum > 0 ? static_cast<uint32>(minimum) : 0;
-    out.maximum = hasMaximum && maximum > 0 ? static_cast<uint32>(maximum) : 0;
+    out.maximum = hasMaximum ? static_cast<uint32>(maximum) : 0;
     return Result<bool>::Success(out.maximum == 0 || out.minimum <= out.maximum);
 }
 

@@ -261,6 +261,8 @@ void FRocksRigHierarchyWriter::WriteControl(URigHierarchy& Hierarchy, FRigContro
 	const FRigControlSettings& Settings = Control.Settings;
 	WriteTransform(TEXT("offset"), Hierarchy.GetControlOffsetTransform(&Control, ERigTransformType::InitialLocal), Dumper, Writer);
 	WriteTransform(TEXT("shape"), Hierarchy.GetControlShapeTransform(&Control, ERigTransformType::InitialLocal), Dumper, Writer);
+	// 값의 각도는 UE가 따로 들고 있어 자세와 다를 수 있다. 자세는 이 변환이다.
+	WriteTransform(TEXT("transform"), Hierarchy.GetInitialLocalTransform(Control.GetKey()), Dumper, Writer);
 	WriteControlValue(TEXT("value"), Hierarchy.GetControlValue(&Control, ERigControlValueType::Initial), Settings.ControlType, Dumper, Writer);
 	WriteControlValue(TEXT("minimum"), Settings.MinimumValue, Settings.ControlType, Dumper, Writer);
 	WriteControlValue(TEXT("maximum"), Settings.MaximumValue, Settings.ControlType, Dumper, Writer);

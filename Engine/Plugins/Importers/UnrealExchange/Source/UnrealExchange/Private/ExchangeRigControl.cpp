@@ -54,6 +54,11 @@ constexpr StringView RotatorKeys[] = {"Pitch", "Yaw", "Roll"};
 constexpr uint32 AngleStart = 3;
 constexpr uint32 ScaleStart = 6;
 
+// UE는 Rotator의 제한만 X, Y, Z(Roll, Pitch, Yaw)의 차례로 센다. Transform의 제한은 Rocks와 같다.
+constexpr uint32 RotatorLimits[] = {2, 0, 1};
+// 두 회전이 같은지 보는 문턱이다. 약 0.005도다.
+constexpr double SameRotation = 1.0 - 1.0e-9;
+
 RigControlType RocksType(ValueType type) noexcept {
     switch (type) {
     case ValueType::Bool:
@@ -83,15 +88,34 @@ RigControlType RocksType(ValueType type) noexcept {
 
 // 값의 수다. 크기의 수는 1에서, 나머지는 0에서 시작한다.
 struct Numbers {
-    double values[RigControlNumberCount(RigControlType::Transform)] = {};
-    bool isExact = true;
+    static constexpr uint32 Capacity = RigControlNumberCount(RigControlType::Transform);
+
+    double values[Capacity] = {};
+    // 문서에 쓸 수 있는 수가 없다.
+    bool isLost[Capacity] = {};
+
+    bool IsExact() const noexcept {
+        for (const bool lost : isLost) {
+            if (lost) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    void LoseAll() noexcept {
+        for (bool& lost : isLost) {
+            lost = true;
+        }
+    }
 
     void Read(JsonValue value, uint32 index) noexcept {
         double number = 0.0;
         if (Number(value, number) && math::IsFinite(number)) {
             values[index] = number;
         } else {
-            isExact = false;
+            isLost[index] = true;
         }
     }
 
@@ -114,7 +138,7 @@ Numbers ReadNumbers(JsonValue value, ValueType type) noexcept {
     switch (type) {
     case ValueType::Bool: {
         bool isOn = false;
-        numbers.isExact = ReadBool(value, isOn);
+        numbers.isLost[0] = !ReadBool(value, isOn);
         numbers.values[0] = isOn ? 1.0 : 0.0;
         break;
     }
@@ -151,9 +175,12 @@ Numbers ReadNumbers(JsonValue value, ValueType type) noexcept {
     case ValueType::Transform:
     case ValueType::TransformNoScale: {
         Transform3d transform;
-        numbers.isExact = ExchangeRigContext::ReadTransform(value, transform);
+        const bool isExact = ExchangeRigContext::ReadTransform(value, transform);
         const auto angles = Rotator<double>::TryFromQuaternion(transform.rotation);
-        numbers.isExact = numbers.isExact && angles.IsOk();
+        if (!isExact || !angles) {
+            numbers.LoseAll();
+        }
+
         numbers.Set(angles ? angles.Value() : Rotator<double>(), AngleStart);
         for (uint32 axis = 0; axis < 3; ++axis) {
             numbers.values[axis] = transform.translation[axis];
@@ -190,14 +217,28 @@ Result<void> ReadShapeColor(ExchangeRigContext& context, JsonValue color, String
     return Result<void>::Success();
 }
 
-// UE의 제한은 값의 수마다 하나고 차례가 Rocks와 같다. Bool에는 없다.
+// UE가 제한을 세는 수다. Bool에는 없고 TransformNoScale에는 크기가 없다.
+uint32 LimitCount(ValueType type) noexcept {
+    switch (type) {
+    case ValueType::Bool:
+        return 0;
+    case ValueType::TransformNoScale:
+        return ScaleStart;
+    default:
+        return RigControlNumberCount(RocksType(type));
+    }
+}
+
 Result<void> ReadLimits(ExchangeRigContext& context, JsonValue element, JsonValue enabled,
                         ValueType type, StringView name, ControlRigControl& control) noexcept {
-    const uint32 count = RigControlNumberCount(control.type);
+    const uint32 count = LimitCount(type);
+    // 목록이 수보다 짧으면 UE는 하나도 쓰지 않는다.
+    const bool isUsed = enabled.IsArray() && enabled.Size() >= count;
     const Numbers minimum = ReadNumbers(Member(element, "minimum"), type);
     const Numbers maximum = ReadNumbers(Member(element, "maximum"), type);
     ControlRigLimit limits[RigControlNumberCount(RigControlType::Transform)];
     bool hasAny = false;
+    bool isLost = false;
     const auto read = [&](JsonValue item, usize index) noexcept -> Result<void> {
         bool hasMinimum = false;
         bool hasMaximum = false;
@@ -206,36 +247,35 @@ Result<void> ReadLimits(ExchangeRigContext& context, JsonValue element, JsonValu
             return context.CorruptRow(Row, name);
         }
 
-        if (index >= count || type == ValueType::Bool) {
+        if (!isUsed || index >= count) {
             return Result<void>::Success();
         }
 
-        ControlRigLimit& limit = limits[index];
-        limit.minimum = minimum.values[index];
-        limit.maximum = maximum.values[index];
-        limit.hasMinimum = hasMinimum;
-        limit.hasMaximum = hasMaximum;
+        const uint32 number =
+            type == ValueType::Rotator ? RotatorLimits[index] : static_cast<uint32>(index);
+        isLost = isLost || (hasMinimum && minimum.isLost[number]) ||
+                 (hasMaximum && maximum.isLost[number]);
+        ControlRigLimit& limit = limits[number];
+        limit.minimum = minimum.values[number];
+        limit.maximum = maximum.values[number];
+        limit.hasMinimum = hasMinimum && !minimum.isLost[number];
+        limit.hasMaximum = hasMaximum && !maximum.isLost[number];
         // UE는 둘이 거꾸로면 바꿔서 쓰고, Rocks는 최소를 쓴다.
-        if (hasMinimum && hasMaximum && limit.minimum > limit.maximum) {
-            limit.minimum = maximum.values[index];
-            limit.maximum = minimum.values[index];
+        if (limit.hasMinimum && limit.hasMaximum && limit.minimum > limit.maximum) {
+            limit.minimum = maximum.values[number];
+            limit.maximum = minimum.values[number];
         }
 
-        hasAny = hasAny || hasMinimum || hasMaximum;
+        hasAny = hasAny || limit.hasMinimum || limit.hasMaximum;
         return Result<void>::Success();
     };
     if (auto done = context.ForEach(enabled, Row, name, read); !done) {
         return done;
     }
 
-    if (hasAny && (!minimum.isExact || !maximum.isExact)) {
-        hasAny = false;
-        for (ControlRigLimit& limit : limits) {
-            limit = {};
-        }
-
+    if (isLost) {
         if (auto warned = context.WarnItem(
-                Row, name, "a limit is not a usable number; the limits are not imported");
+                Row, name, "a limit is not a usable number; that limit is not imported");
             !warned) {
             return warned;
         }
@@ -268,8 +308,38 @@ Result<void> ReadLimits(ExchangeRigContext& context, JsonValue element, JsonValu
         }
     }
 
-    return hasAny ? control.limits.TryAppend(Span<const ControlRigLimit>(limits, count))
+    return hasAny ? control.limits.TryAppend(
+                        Span<const ControlRigLimit>(limits, RigControlNumberCount(control.type)))
                   : Result<void>::Success();
+}
+
+// value의 각도를 컨트롤의 차례로 맞춘다. 회전이 없는 종류면 하는 일이 없다.
+void ConvertAngles(JsonValue element, ValueType type, RigRotationOrder order,
+                   Numbers& value) noexcept {
+    uint32 first = 0;
+    if (!FindAngles(RocksType(type), first)) {
+        return;
+    }
+
+    const Rotator<double> angles(value.values[first], value.values[first + 1],
+                                 value.values[first + 2]);
+    if (type == ValueType::Transform || type == ValueType::TransformNoScale) {
+        if (order != RigRotationOrder::XYZ) {
+            value.Set(RigAnglesFromRotation(angles.ToQuaternion(), order, Rotator<double>()),
+                      first);
+        }
+
+        return;
+    }
+
+    // UE가 적은 각도는 이미 컨트롤의 차례다. 다만 UE의 자세는 각도가 아니라 변환에 있고, 옛
+    // 에셋에서는 각도가 0으로 남아 있기도 하다. 둘이 다르면 변환이 맞다.
+    const JsonValue transform = Member(element, "transform");
+    Transform3d pose;
+    if (transform.IsValid() && ExchangeRigContext::ReadTransform(transform, pose) &&
+        math::Abs(Dot(RigRotationFromAngles(angles, order), pose.rotation)) < SameRotation) {
+        value.Set(RigAnglesFromRotation(pose.rotation, order, Rotator<double>()), first);
+    }
 }
 
 bool HasItems(JsonValue value) noexcept {
@@ -337,12 +407,12 @@ Result<void> ReadExchangeRigControl(ExchangeRigContext& context, JsonValue eleme
     }
 
     control.type = RocksType(type);
-    // 쓰지 않으면 UE의 값은 FRotator이고 그것이 XYZ다.
+    // 쓰지 않으면 UE의 각도는 FRotator이고 그것이 XYZ다.
     control.rotationOrder = usesOrder ? order : RigRotationOrder::XYZ;
     Numbers value = ReadNumbers(Member(element, "value"), type);
     const bool hasShape =
         ExchangeRigContext::ReadTransform(Member(element, "shape"), control.shapeTransform);
-    if (!value.isExact || !hasShape) {
+    if (!value.IsExact() || !hasShape) {
         if (auto warned = context.WarnItem(
                 Row, name, "the value or the shape cannot be used; the default is used");
             !warned) {
@@ -350,15 +420,7 @@ Result<void> ReadExchangeRigControl(ExchangeRigContext& context, JsonValue eleme
         }
     }
 
-    uint32 angles = 0;
-    if (FindAngles(control.type, angles) && control.rotationOrder != RigRotationOrder::XYZ) {
-        const Rotator<double> turn(value.values[angles], value.values[angles + 1],
-                                   value.values[angles + 2]);
-        value.Set(
-            RigAnglesFromRotation(turn.ToQuaternion(), control.rotationOrder, Rotator<double>()),
-            angles);
-    }
-
+    ConvertAngles(element, type, control.rotationOrder, value);
     const Span<const double> numbers(value.values, RigControlNumberCount(control.type));
     if (auto added = control.value.TryAppend(numbers); !added) {
         return added;

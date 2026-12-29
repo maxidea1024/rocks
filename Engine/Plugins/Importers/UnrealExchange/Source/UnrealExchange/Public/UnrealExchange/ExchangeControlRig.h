@@ -35,7 +35,10 @@ enum class ExchangeControlRigRow : uint32 {
     Controls = 3,
     Connectors = 4,
     Variables = 5,
-    Types = 6
+    Types = 6,
+    Graphs = 7,
+    // 모듈과 그 연결이다.
+    Modules = 8
 };
 
 // UE EControlRigType이다.
@@ -65,7 +68,7 @@ public:
     // 덤프를 읽는다. 한 객체에 한 번만 부른다.
     //
     // 경고(detail은 ExchangeControlRigRow, 무엇인지는 로그에 남는다): Rocks에 없는 요소,
-    // 메타데이터, 커넥터 규칙, 변수 타입을 뺌, 그대로 옮기지 못한 값, 모르는 키 —
+    // 메타데이터, 커넥터 규칙, 변수 타입, 그래프, 모듈을 뺌, 그대로 옮기지 못한 값, 모르는 키 —
     // UnsupportedSetting. references에 없는 미리 보기 메시와 본의 에셋을 비움 —
     // MissingUnrealDependency. UE 편집기에서만 쓰는 컨트롤 설정과 모듈 rig의 미리 보기 요소는
     // 로그에만 남긴다.

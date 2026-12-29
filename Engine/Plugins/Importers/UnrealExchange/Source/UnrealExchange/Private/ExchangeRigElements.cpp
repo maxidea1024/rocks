@@ -19,6 +19,12 @@ constexpr StringView DisplayNameKey = "DisplayName";
 constexpr StringView ArraySuffix = "Array";
 // ControlRigElement::parents의 상한이다.
 constexpr usize MaxParents = 255;
+// UE는 가중이 이보다 크지 않은 부모를 따르지 않는다(SMALL_NUMBER).
+constexpr double SmallWeight = 1.0e-8;
+
+bool IsFollowed(const Vec3d& weight) noexcept {
+    return weight.x > SmallWeight || weight.y > SmallWeight || weight.z > SmallWeight;
+}
 
 struct MetadataLeaf {
     StringView name;
@@ -57,6 +63,10 @@ Result<void> ExchangeRigElements::Read(JsonValue items) noexcept {
 
     if (auto named = NameSources(); !named) {
         return named;
+    }
+
+    if (auto collected = CollectParents(); !collected) {
+        return collected;
     }
 
     for (const Source& source : sources_) {
@@ -123,7 +133,7 @@ Result<void> ExchangeRigElements::Collect(JsonValue items) noexcept {
                                 }
 
                                 const auto name = context_.names.TryIntern(source.text);
-                                if (!name && name.Error() == ErrorCode::OutOfMemory) {
+                                if (!name && name.Error() != ErrorCode::InvalidArgument) {
                                     return Result<void>::Failure(name.Error());
                                 }
 
@@ -154,7 +164,10 @@ Result<void> ExchangeRigElements::Place(Source& source) noexcept {
     using exchange_rig_elements::Row;
     const RigElementKind kind = source.key.kind;
     const bool isModule = type_ == ExchangeControlRigType::RigModule;
-    if (kind == RigElementKind::Connector) {
+    // 조립 rig에 이름공간이 있는 요소는 모듈이 만든 것이다.
+    source.isFromModule =
+        type_ == ExchangeControlRigType::ModularRig && ExchangeRigNames::NeedsChange(source.text);
+    if (kind == RigElementKind::Connector && !source.isFromModule) {
         source.isParent = isModule;
         return isModule ? Result<void>::Success()
                         : context_.WarnItem(Row::Elements, source.text,
@@ -165,6 +178,12 @@ Result<void> ExchangeRigElements::Place(Source& source) noexcept {
     const bool isControl = kind == RigElementKind::Control;
     const bool isExact = ExchangeRigContext::ReadTransform(
         Member(source.json, isControl ? StringView("offset") : StringView("local")), source.local);
+    if (source.isFromModule) {
+        ++moduleElements_;
+        AddControlPose(source);
+        return Result<void>::Success();
+    }
+
     if (kind == Reference || kind == Physics) {
         return context_.WarnItem(Row::Elements, source.text,
                                  kind == Reference
@@ -182,12 +201,7 @@ Result<void> ExchangeRigElements::Place(Source& source) noexcept {
     // UE는 모듈을 끼울 때 커넥터만 넣는다. 적힌 요소는 미리 보기다.
     if (isModule && !isImported) {
         ++previewElements_;
-        return Result<void>::Success();
-    }
-
-    // 조립 rig에 이름공간이 있는 요소는 모듈이 만든 것이다.
-    if (type_ == ExchangeControlRigType::ModularRig && ExchangeRigNames::NeedsChange(source.text)) {
-        ++moduleElements_;
+        AddControlPose(source);
         return Result<void>::Success();
     }
 
@@ -198,11 +212,21 @@ Result<void> ExchangeRigElements::Place(Source& source) noexcept {
                                        "its transform cannot be used; the identity is used");
 }
 
+void ExchangeRigElements::AddControlPose(Source& source) noexcept {
+    Transform3d pose;
+    if (source.key.kind == RigElementKind::Control &&
+        ExchangeRigContext::ReadTransform(Member(source.json, "transform"), pose)) {
+        source.local = Transform3d::MultiplyDiscardShear(pose, source.local);
+    }
+}
+
 Result<void> ExchangeRigElements::NameSources() noexcept {
     // 바꿀 것이 없는 이름을 먼저 정한다. 바꾼 이름이 그것과 겹치면 바꾼 쪽에 번호가 붙는다.
     for (const bool isChanged : {false, true}) {
         for (Source& source : sources_) {
-            const bool isNamed = source.isElement || source.key.kind == RigElementKind::Connector;
+            const bool isNamed =
+                source.isElement ||
+                (source.key.kind == RigElementKind::Connector && !source.isFromModule);
             if (!isNamed || ExchangeRigNames::NeedsChange(source.text) != isChanged) {
                 continue;
             }
@@ -266,61 +290,207 @@ Result<void> ExchangeRigElements::ReadElement(const Source& source) noexcept {
     return out_.elements.TryPushBack(Move(element));
 }
 
+Result<void> ExchangeRigElements::CollectParents() noexcept {
+    using exchange_rig_elements::Row;
+    for (Source& source : sources_) {
+        source.firstParent = static_cast<uint32>(parents_.Size());
+        if (source.key.kind == RigElementKind::Curve ||
+            source.key.kind == RigElementKind::Connector) {
+            continue;
+        }
+
+        const auto read = [&](JsonValue item, usize) noexcept {
+            return CollectParent(source, item);
+        };
+        if (auto done =
+                context_.ForEach(Member(source.json, "parents"), Row::Elements, source.text, read);
+            !done) {
+            return done;
+        }
+
+        source.parentCount = static_cast<uint32>(parents_.Size()) - source.firstParent;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ExchangeRigElements::CollectParent(Source& source, JsonValue item) noexcept {
+    using exchange_rig_elements::Row;
+    StringView text;
+    RigElementKey key;
+    const JsonValue weight = Member(item, "weight");
+    Parent parent{NoSource, Vec3d::One()};
+    if (!ReadKey(item, text, key.kind) || !OptNumber(Member(weight, "Location"), parent.weight.x) ||
+        !OptNumber(Member(weight, "Rotation"), parent.weight.y) ||
+        !OptNumber(Member(weight, "Scale"), parent.weight.z)) {
+        return context_.CorruptRow(Row::Elements, source.text);
+    }
+
+    const auto name = context_.names.TryIntern(text);
+    if (!name && name.Error() != ErrorCode::InvalidArgument) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    if (name) {
+        key.name = name.Value();
+        const uint32* const index = indices_.Find(key);
+        parent.source = index != nullptr ? *index : NoSource;
+    }
+
+    if (parent.source == NoSource) {
+        return context_.WarnItem(Row::Elements, source.text,
+                                 "one of its parents is not in the rig");
+    }
+
+    if (!parent.weight.IsFinite()) {
+        parent.weight = Vec3d::One();
+        if (auto warned = context_.WarnItem(Row::Elements, source.text,
+                                            "a parent weight is not a number; 1 is used");
+            !warned) {
+            return warned;
+        }
+    }
+
+    // 부모가 하나인 종류는 가중을 보지 않는다.
+    if (!HasRigParentWeights(source.key.kind)) {
+        parent.weight = Vec3d::One();
+    }
+
+    return parents_.TryPushBack(parent);
+}
+
+uint32 ExchangeRigElements::FindDroppedParent(const Source& source) const noexcept {
+    using namespace exchange_rig_elements;
+    uint32 found = NoSource;
+    for (const Parent& parent : ParentsOf(source)) {
+        if (!IsFollowed(parent.weight)) {
+            continue;
+        }
+
+        const bool isWhole = parent.weight.x > SmallWeight && parent.weight.y > SmallWeight &&
+                             parent.weight.z > SmallWeight;
+        if (found != NoSource || !isWhole || sources_[parent.source].isParent) {
+            return NoSource;
+        }
+
+        found = parent.source;
+    }
+
+    return found;
+}
+
+Result<void> ExchangeRigElements::Climb(uint32 index) noexcept {
+    chain_.Clear();
+    uint32 current = index;
+    while (!sources_[current].isClimbed) {
+        Source& source = sources_[current];
+        const uint32 next = FindDroppedParent(source);
+        if (next == NoSource) {
+            source.isClimbed = true;
+            source.passesModule = source.isFromModule;
+            source.end = current;
+            source.toEnd = source.local;
+            break;
+        }
+
+        // 뺀 요소끼리 서로를 따른다.
+        if (chain_.Size() == sources_.Size()) {
+            return context_.CorruptRow(exchange_rig_elements::Row::Elements, source.text);
+        }
+
+        if (auto added = chain_.TryPushBack(current); !added) {
+            return added;
+        }
+
+        current = next;
+    }
+
+    for (usize step = chain_.Size(); step > 0; --step) {
+        const Source& above = sources_[current];
+        current = chain_[step - 1];
+        Source& source = sources_[current];
+        source.isClimbed = true;
+        source.passesModule = source.isFromModule || above.passesModule;
+        source.end = above.end;
+        source.toEnd = Transform3d::MultiplyDiscardShear(source.local, above.toEnd);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ExchangeRigElements::ReadParents(const Source& source,
                                               ControlRigElement& out) noexcept {
+    using exchange_rig_elements::IsFollowed;
     using exchange_rig_elements::Row;
     if (out.kind == RigElementKind::Curve) {
         return Result<void>::Success();
     }
 
     out.transform = source.local;
-    JsonValue parents = Member(source.json, "parents");
-    // 부모가 모두 빠졌으면 그 부모의 부모로 올라간다. 요소의 수만큼이면 뿌리에 닿는다.
-    for (usize step = 0; step <= sources_.Size(); ++step) {
-        const Source* dropped = nullptr;
-        const auto add = [&](JsonValue item, usize) noexcept -> Result<void> {
-            StringView text;
-            RigElementKey key;
-            if (!ReadKey(item, text, key.kind)) {
-                return context_.CorruptRow(Row::Elements, source.text);
+    bool isLost = false;
+    bool passesModule = false;
+    const uint32 dropped = FindDroppedParent(source);
+    for (const Parent& parent : ParentsOf(source)) {
+        if (sources_[parent.source].isParent) {
+            if (auto added = AddParent(source, parent, out); !added) {
+                return added;
             }
-
-            const auto name = context_.names.TryIntern(text);
-            const uint32* const index =
-                name ? indices_.Find(RigElementKey{key.kind, name.Value()}) : nullptr;
-            if (index == nullptr) {
-                return !name && name.Error() == ErrorCode::OutOfMemory
-                           ? Result<void>::Failure(name.Error())
-                           : context_.WarnItem(Row::Elements, source.text,
-                                               "one of its parents is not in the rig");
-            }
-
-            const Source& parent = sources_[*index];
-            if (!parent.isParent) {
-                dropped = dropped == nullptr ? &parent : dropped;
-                return Result<void>::Success();
-            }
-
-            return AddParent(source, parent, Member(item, "weight"), out);
-        };
-        if (auto done = context_.ForEach(parents, Row::Elements, source.text, add); !done) {
-            return done;
+        } else if (dropped == NoSource && IsFollowed(parent.weight)) {
+            isLost = true;
         }
-
-        if (!out.parents.IsEmpty() || dropped == nullptr) {
-            return Result<void>::Success();
-        }
-
-        out.transform = Transform3d::MultiplyDiscardShear(out.transform, dropped->local);
-        parents = Member(dropped->json, "parents");
     }
 
-    return context_.CorruptRow(Row::Elements, source.text);
+    if (dropped != NoSource) {
+        if (auto climbed = Climb(dropped); !climbed) {
+            return climbed;
+        }
+
+        const Source& child = sources_[dropped];
+        passesModule = child.passesModule;
+        out.transform = Transform3d::MultiplyDiscardShear(source.local, child.toEnd);
+        for (const Parent& parent : ParentsOf(sources_[child.end])) {
+            if (!IsFollowed(parent.weight)) {
+                continue;
+            }
+
+            if (!sources_[parent.source].isParent) {
+                isLost = true;
+                continue;
+            }
+
+            if (auto added = AddParent(source, parent, out); !added) {
+                return added;
+            }
+        }
+    }
+
+    if (passesModule) {
+        if (auto warned = context_.WarnItem(Row::Elements, source.text,
+                                            "it follows an element that a module makes; it now "
+                                            "follows the parent of that element");
+            !warned) {
+            return warned;
+        }
+    }
+
+    return isLost ? context_.WarnItem(Row::Elements, source.text,
+                                      "it follows several elements and Rocks does not have one of "
+                                      "them; it now follows only the others and may move "
+                                      "differently")
+                  : Result<void>::Success();
 }
 
-Result<void> ExchangeRigElements::AddParent(const Source& source, const Source& parent,
-                                            JsonValue weight, ControlRigElement& out) noexcept {
+Result<void> ExchangeRigElements::AddParent(const Source& source, const Parent& parent,
+                                            ControlRigElement& out) noexcept {
     using exchange_rig_elements::Row;
+    const Source& target = sources_[parent.source];
+    for (ControlRigParent& known : out.parents) {
+        if (known.kind == target.key.kind && known.name == target.name) {
+            known.weight += parent.weight;
+            return Result<void>::Success();
+        }
+    }
+
     const usize limit = HasRigParentWeights(out.kind) ? exchange_rig_elements::MaxParents : 1;
     if (out.parents.Size() >= limit) {
         return context_.WarnItem(Row::Elements, source.text,
@@ -329,23 +499,9 @@ Result<void> ExchangeRigElements::AddParent(const Source& source, const Source& 
     }
 
     ControlRigParent added;
-    added.kind = parent.key.kind;
-    added.name = parent.name;
-    if (!OptNumber(Member(weight, "Location"), added.weight.x) ||
-        !OptNumber(Member(weight, "Rotation"), added.weight.y) ||
-        !OptNumber(Member(weight, "Scale"), added.weight.z)) {
-        return context_.CorruptRow(Row::Elements, source.text);
-    }
-
-    if (!added.weight.IsFinite()) {
-        added.weight = Vec3d::One();
-        if (auto warned = context_.WarnItem(Row::Elements, source.text,
-                                            "a parent weight is not a number; 1 is used");
-            !warned) {
-            return warned;
-        }
-    }
-
+    added.kind = target.key.kind;
+    added.name = target.name;
+    added.weight = parent.weight;
     return out.parents.TryPushBack(added);
 }
 
@@ -368,7 +524,7 @@ Result<void> ExchangeRigElements::ReadMetadataItem(const Source& source, JsonVal
     }
 
     const auto name = context_.names.TryIntern(text);
-    if (!name && name.Error() == ErrorCode::OutOfMemory) {
+    if (!name && name.Error() != ErrorCode::InvalidArgument) {
         return Result<void>::Failure(name.Error());
     }
 
@@ -388,6 +544,13 @@ Result<void> ExchangeRigElements::ReadMetadataItem(const Source& source, JsonVal
         if (auto warned = context_.WarnItem(Row::Elements, source.text,
                                             "a metadata value cannot be kept as it is; the nearest "
                                             "or default value is used");
+            !warned) {
+            return warned;
+        }
+    }
+
+    if (values_.HasOldName()) {
+        if (auto warned = context_.WarnItem(Row::Elements, source.text, ExchangeRigOldNameReason);
             !warned) {
             return warned;
         }

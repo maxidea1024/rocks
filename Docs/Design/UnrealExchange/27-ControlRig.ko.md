@@ -52,7 +52,7 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
       "local": { "Translation": { "X": 0, "Y": 0, "Z": 96 } },
       "metadata": [ { "name": "Tags", "type": "NameArray", "value": ["body"] } ] },
     { "type": "Control", "name": "hand_l_ctrl", "parents": [],
-      "offset": {}, "shape": {}, "value": {}, "minimum": {}, "maximum": {}, "settings": {} }
+      "offset": {}, "shape": {}, "transform": {}, "value": {}, "minimum": {}, "maximum": {}, "settings": {} }
   ],
   "variables": [ { "name": "Weight", "type": "double", "typeObject": "", "isArray": false, "isPublic": true, "tooltip": "", "value": 1 } ],
   "graphs": [
@@ -80,7 +80,7 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 ```
 
 - `rigType`은 `IndependentRig`, `RigModule`, `ModularRig`다. `modules`와 `connections`는 조립 rig에만 내용이 있다. 모듈의 순서는 UE의 차례다.
-- 요소마다 종류에 맞는 칸이 있다. 본은 `imported`, 컨트롤은 `offset`, `shape`, `value`, `minimum`, `maximum`, `settings`, 커브는 `value`, 커넥터는 `settings`와 `rules`다. 컨트롤과 커브, 커넥터가 아니면 `local`이 있다. 컨트롤의 값은 `ControlType`이 뜻하는 타입으로 적는다.
+- 요소마다 종류에 맞는 칸이 있다. 본은 `imported`, 컨트롤은 `offset`, `shape`, `transform`, `value`, `minimum`, `maximum`, `settings`, 커브는 `value`, 커넥터는 `settings`와 `rules`다. 컨트롤과 커브, 커넥터가 아니면 `local`이 있다. 컨트롤의 값은 `ControlType`이 뜻하는 타입으로 적는다. `transform`은 처음 자세의 변환이다. UE는 `Rotator`와 `EulerTransform`의 각도를 변환과 따로 저장하므로 둘이 다를 수 있다(옛 에셋의 각도는 0이다). 자세는 변환이다.
 - 노드마다 종류에 맞는 칸이 있다.
 
 | `kind` | 더 있는 칸 |
@@ -140,11 +140,13 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 | `Curve` | `Curve` | 처음 값은 언제나 0이다. UE의 값이 0이 아니면 경고한다 |
 | `Socket` | `Socket` | 색과 설명은 메타데이터로 온다 |
 | `Connector` | `connectors`에만 적는다 | 요소의 목록에는 넣지 않는다(ControlRig 18.3절). 27.12절 |
-| `Reference` | 뺀다. 경고 | 월드가 자리를 주는 요소다. 이것만 따르던 요소는 자리를 지킨 채 이것의 부모를 따른다. 없으면 rig의 원점이다. 다른 부모도 있으면 이것만 빼고 가중은 그대로다 |
+| `Reference` | 뺀다. 경고 | 월드가 자리를 주는 요소다. 아래의 "뺀 부모" |
 | `Physics` | 뺀다. 경고 | 낡은 요소다 |
 
 - 부모의 가중은 양쪽 다 이동, 회전, 크기로 나뉜다. 그대로 옮긴다.
-- 이름: UE는 공백, `:`, `/`, `|`, `-`, `.`도 받는다. Rocks가 이름으로 받는 것은 그대로 둔다. `/`는 모듈의 경계이므로 `_`로 바꾸고, 그래프의 상수도 함께 바꾼다. 겹치면 번호를 붙이고 알린다. 바꿀 것이 없는 이름이 먼저 자리를 차지한다.
+- 뺀 부모: UE는 가중이 0인 부모를 따르지 않는다. 따르는 부모가 뺀 요소 하나뿐이고 세 성분을 모두 따르면, 자리를 지킨 채 뺀 요소가 따르던 부모를 따른다. 그 부모도 뺀 요소면 더 올라가고, 없으면 rig의 원점이다. 가중이 0인 나머지 부모는 그대로 남는다. 뺀 요소의 가중이 0이면 그것만 뺀다. 여럿을 섞어 따르거나 성분마다 다른 부모를 따르면 하나로 옮길 수 없으므로, 뺀 요소를 빼고 경고한다.
+- 조립 rig에서 이름에 `/`가 있는 요소와 커넥터는 모듈이 만든 것이라 옮기지 않는다. 모듈의 요소를 따르던 요소는 위의 규칙으로 옮기고 경고한다. 모듈이 움직여도 따라가지 않기 때문이다. 자리를 셈할 때 컨트롤의 변환은 처음 값(`transform`)과 오프셋의 곱이다.
+- 이름: UE는 공백, `:`, `/`, `|`, `-`, `.`도 받는다. Rocks가 이름으로 받는 것은 그대로 둔다. `/`는 모듈의 경계이므로 `_`로 바꾸고, 그래프의 상수도 함께 바꾼다. 겹치면 번호를 붙이고 알린다. 바꿀 것이 없는 이름이 먼저 자리를 차지한다. 변수도 같다. `Name`이나 글의 값이 바뀐 요소의 옛 이름과 같으면 그대로 두고 경고한다. 요소를 가리키는지는 값만 보고 알 수 없다.
 - 메타데이터의 종류는 UE의 `ERigMetadataType`이다(`Quat`, `RotatorArray` 등). `Tags`는 `tags`로 간다. 모르는 종류는 빼고 경고한다. 그대로 담지 못하는 값은 가까운 값이나 기본값으로 두고 경고한다.
 
 **컨트롤**
@@ -154,12 +156,12 @@ UE의 Control Rig 에셋을 Rocks `ControlRig`로 옮긴다([ControlRig](../Cont
 | `AnimationType` | `role` |
 | `ControlType` | `type`. `ScaleFloat`, `Scale`, `Rotator` 등은 같은 것이 있다. `TransformNoScale`과 `EulerTransform`은 `Transform`이다. `TransformNoScale`은 크기를 제한으로 1에 묶는다. `EulerTransform`과 `Rotator`의 각은 한 바퀴를 넘어도 그대로다 |
 | `PrimaryAxis` | `primaryAxis` |
-| `LimitEnabled`, `MinimumValue`, `MaximumValue` | `limits`. 최소가 최대보다 크면 둘을 바꾼다. UE가 그렇게 쓴다. 켜진 제한의 수를 읽지 못하면 그 컨트롤의 제한을 모두 빼고 경고한다 |
-| `bUsePreferredRotationOrder`, `PreferredRotationOrder` | `rotationOrder`. 쓰지 않으면 `XYZ`다. UE의 값이 `FRotator`이고 그것이 `XYZ`다. 쓰면 값을 그 차례의 각도로 바꾼다. 회전의 제한은 UE에서 언제나 `FRotator`의 성분에 걸리므로, 제한과 다른 차례가 함께 있으면 경고한다 |
-| `bShapeVisible`, `ShapeName`, `ShapeColor`, 모양의 변환 | 같은 뜻. 모르는 모양의 이름도 그대로 적는다 |
+| `LimitEnabled`, `MinimumValue`, `MaximumValue` | `limits`. UE의 `Rotator`는 X, Y, Z(Roll, Pitch, Yaw)의 차례로 세고, 나머지는 Rocks와 차례가 같다. 최소가 최대보다 크면 둘을 바꾼다. UE가 그렇게 쓴다. 목록이 종류의 수보다 짧으면 쓰지 않는다. UE도 그렇다. 켜진 제한의 수를 읽지 못하면 그 제한만 빼고 경고한다 |
+| `bUsePreferredRotationOrder`, `PreferredRotationOrder` | `rotationOrder`. 쓰지 않으면 `XYZ`다. UE의 값이 `FRotator`이고 그것이 `XYZ`다. 쓰면 `Rotator`와 `EulerTransform`의 값은 이미 그 차례의 각도라 그대로 두고, 변환으로 오는 `Transform`과 `TransformNoScale`만 그 차례의 각도로 바꾼다. 회전의 제한은 UE에서 언제나 `FRotator`의 성분에 걸리므로, 제한과 다른 차례가 함께 있으면 경고한다 |
+| `bShapeVisible`, `ShapeName`, `ShapeColor`, 모양의 변환 | 같은 뜻. 모르는 모양의 이름도 그대로 적는다. 색은 8비트 `Color`라 1을 넘는 밝기는 1이 된다 |
 | 오프셋 | 요소의 `transform` |
 | `DisplayName` | 이름과 다르면 메타데이터 `DisplayName`. 채널 노드가 이것으로 찾는다(27.10절) |
-| `PreferredEulerAngles` | 처음 값의 각도 |
+| `PreferredEulerAngles` | 처음 값의 각도. 처음 자세의 변환과 다른 회전이면 변환에서 각도를 다시 구한다 |
 | `bDrawLimits`, `ShapeVisibility`, `DrivenControls`, `bGroupWithParentControl`, `bRestrictSpaceSwitching`, `FilteredChannels`, `Customization`, `ControlEnum` | 버린다. 편집기의 조작에만 쓴다. 기본값과 다르면 정보로 알린다 |
 
 **변수와 값의 타입**
@@ -380,7 +382,7 @@ RigUnit_ParentConstraint
 
 ### 27.12 모듈과 조립 rig
 
-- 커넥터의 설정: `Type`(기본, 보조), `bOptional`, `bIsArray`, `bPostConstruction`(→ `isAfterConstruction`), `Description`, `Rules`. 규칙은 UE의 여섯(`And`, `Or`, `Type`, `Tag`, `ChildOfPrimary`, `ArraySize`)을 같은 규칙으로 옮긴다([ControlRig 18.8절](../ControlRig/18-Modules.ko.md)). 플러그인이 더한 규칙은 빼고 경고한다.
+- 커넥터의 설정: `Type`(기본, 보조), `bOptional`, `bIsArray`, `bPostConstruction`(→ `isAfterConstruction`), `Description`, `Rules`. 규칙은 UE의 여섯(`And`, `Or`, `Type`, `Tag`, `ChildOfPrimary`, `ArraySize`)을 같은 규칙으로 옮긴다([ControlRig 18.8절](../ControlRig/18-Modules.ko.md)). 플러그인이 더한 규칙, 추출이 읽지 못해 경로만 있는 규칙, 최대가 0인 `ArraySize`는 빼고 경고한다. Rocks에서 최대 0은 제한이 없다는 뜻이다.
 - **모듈 rig의 에셋에 적힌 요소는 옮기지 않는다.** UE의 모듈 인스턴스에는 커넥터만 들어가고, 적힌 본과 컨트롤은 미리 보기에만 쓰인다. Rocks는 적힌 요소를 캐릭터에 넣는다(CTRD61). 그대로 옮기면 만들기 그래프가 만든 것과 겹친다. 스켈레톤에서 온 본만 남기고 나머지는 정보로 알린다.
 - 모듈 설정(`Identifier`, `Icon`, `Category`, `Keywords`, `Description`)은 분류와 검색어, 설명만 쓴다. `ExposedConnectors`는 커넥터의 목록과 같으므로 버린다.
 - 조립 rig의 모듈은 `modules[i]`다. `ParentModuleName`은 `parent`다. 변수 잇기는 모듈에 있고(`Bindings`), 커넥터의 연결은 모델에 `모듈/커넥터`의 목록으로 있다. 대상이 여럿이면 배열 연결이다.

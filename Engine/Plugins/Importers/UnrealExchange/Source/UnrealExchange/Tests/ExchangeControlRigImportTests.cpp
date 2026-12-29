@@ -113,12 +113,12 @@ TEST(UnrealExchangeControlRig_ImportCommand) {
         const StringView importInfo[] = {RigAsset, "--import", scene.project.View()};
         CHECK(Ran(tool, tool.Info(importInfo), "import.importer=unreal_control_rig 1 current"));
 
-        const StringView edit[] = {RigAsset, "connectors=((name=Extra))", scene.project.View()};
+        const StringView edit[] = {RigAsset, "variables[0].name=Edited", scene.project.View()};
         CHECK(Ran(tool, tool.Set(edit), ""));
-        CHECK(tool.Info(info) == 0 && tool.Out("Extra"));
+        CHECK(tool.Info(info) == 0 && tool.Out("Edited"));
         CHECK(Ran(tool, tool.Unreal(run),
                   "asset-import-unreal: 0 created, 1 reimported, 0 failed, 0 skipped"));
-        CHECK(tool.Info(info) == 0);
+        CHECK(tool.Info(info) == 0 && !tool.Out("Edited"));
         CHECK(StringView(tool.captured.out.View()) == before.View());
         CHECK(isSameFile());
 

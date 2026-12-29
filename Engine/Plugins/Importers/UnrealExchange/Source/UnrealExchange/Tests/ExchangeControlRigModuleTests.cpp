@@ -111,8 +111,18 @@ TEST(UnrealExchangeControlRig_WarnsAboutConnectors) {
          0},
         {{Rules, R"([{"type": "/Script/ControlRig.RigOrConnectionRule", "children": [
                       {"type": "/Script/Game.MyRule"},
-                      {"type": "/Script/ControlRig.RigChildOfPrimaryConnectionRule"}]}])"},
+                      {"type": "/Script/ControlRig.RigChildOfPrimaryConnectionRule",
+                       "properties": {}}]}])"},
          2},
+        {{Rules, R"([{"type": "/Script/ControlRig.RigTagConnectionRule"}])"}, 0},
+        {{Rules, R"([{"type": "/Script/ControlRig.RigArraySizeConnectionRule"}])"}, 0},
+        {{Rules, R"([{"type": "/Script/ControlRig.RigChildOfPrimaryConnectionRule"}])"}, 0},
+        {{Rules, R"([{"type": "/Script/ControlRig.RigAndConnectionRule"}])"}, 0},
+        {{Rules, R"([{"type": "/Script/ControlRig.RigOrConnectionRule"}])"}, 0},
+        // 하나도 잇지 못하게 하는 규칙이다. Rocks의 최대 0은 제한이 없다는 뜻이다.
+        {{Rules, R"([{"type": "/Script/ControlRig.RigArraySizeConnectionRule", "properties":
+                      {"MaxNumConnections": 0, "bMaxEnabled": true}}])"},
+         0},
     };
     for (const auto& item : cases) {
         ControlRigAttempt attempt(scene, Module(), Span<const JsonEdit>(&item.edit, 1));
@@ -178,6 +188,23 @@ TEST(UnrealExchangeControlRig_ConvertsModularRigs) {
     REQUIRE(attempt.rig.Elements().Size() == 2 && attempt.rig.Controls().IsEmpty());
     CHECK(attempt.rig.Elements()[0].metadata[0].value.names[0] == scene.Text("Arm/hand") &&
           attempt.rig.Elements()[1].name == scene.Text("mine"));
+
+    // 모듈의 커넥터도 모듈이 만든다. 모듈의 요소를 따르던 것은 그 자리를 지킨 채 그 위를 따르고,
+    // 모듈이 움직여도 따라가지 않으므로 알린다. 컨트롤의 자리는 오프셋과 처음 값의 곱이다.
+    ControlRigAttempt under(scene, {.elements = R"([
+      {"type": "Bone", "name": "root", "imported": true},
+      {"type": "Connector", "name": "Arm/Root", "settings": {"Type": "Primary"}, "rules": []},
+      {"type": "Control", "name": "Arm/hand", "parents": [{"type": "Bone", "name": "root"}],
+        "offset": {"Translation": {"X": 1, "Y": 0, "Z": 0}},
+        "transform": {"Translation": {"X": 0, "Y": 2, "Z": 0}},
+        "settings": {"ControlType": "Position"}},
+      {"type": "Null", "name": "mine", "parents": [{"type": "Control", "name": "Arm/hand"}],
+        "local": {"Translation": {"X": 0, "Y": 0, "Z": 3}}}])",
+                                    .rigType = "ModularRig"});
+    REQUIRE(under.Warned("mine", Row::Elements) && under.rig.Elements().Size() == 2);
+    const ControlRigElement& mine = under.rig.Elements()[1];
+    CHECK(mine.parents.Size() == 1 && mine.parents[0].name == scene.Text("root") &&
+          mine.transform.translation == Vec3d(1.0, 2.0, 3.0));
 }
 
 } // namespace exchange_control_rig_module_tests_file

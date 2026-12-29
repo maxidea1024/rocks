@@ -12,6 +12,10 @@
 
 namespace rocks::exchange_detail {
 
+// HasOldName일 때의 경고다.
+inline constexpr StringView ExchangeRigOldNameReason =
+    "its value is the old name of a renamed element; change it by hand if it names that element";
+
 // UE ERigElementType의 이름을 Rocks의 종류로 바꾼다. 거짓이면 Rocks에 없는 종류다(Reference,
 // Physics, 여러 종류를 합친 값).
 bool FindExchangeRigKind(StringView name, RigElementKind& out) noexcept;
@@ -35,8 +39,14 @@ public:
     // value에서 cell의 칸을 읽어 out에 둔다(앞 내용은 지운다). value가 없으면 out은 비고, 그것은
     // 타입의 기본값이다. 거짓이면 그대로 옮기지 못한 값이 있다: 유한하지 않은 수, 회전이 아닌
     // 사원수, 이름이 될 수 없는 글, Rocks에 없는 종류의 요소, 180°를 넘는 각도, 너무 긴 배열,
-    // UE가 저장하지 않는 자세와 스플라인. 오류: OutOfMemory.
+    // UE가 저장하지 않는 자세와 스플라인. 오류: NamePool과 할당의 오류.
     Result<bool> Read(JsonValue value, const ExchangeRigCell& cell, ControlRigValue& out) noexcept;
+
+    // 마지막으로 읽은 이름이나 글 가운데 이름이 바뀐 요소의 옛 이름과 같은 것이 있는지다. 요소를
+    // 가리키는지는 값만 보고 알 수 없어 고치지 않았다.
+    bool HasOldName() const noexcept {
+        return hasOldName_;
+    }
 
 private:
     static JsonValue At(JsonValue value, StringView path) noexcept;
@@ -56,6 +66,7 @@ private:
     NamePool& pool_;
     const ExchangeRigNames& elements_;
     bool isExact_ = true;
+    bool hasOldName_ = false;
 };
 
 } // namespace rocks::exchange_detail

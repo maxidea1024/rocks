@@ -163,6 +163,32 @@ TEST(UnrealExchangeControlRig_ConvertsVariableValues) {
                      5, 6));
 }
 
+// 바꿀 것이 없는 이름이 먼저 자리를 차지한다. 덤프가 이름 앞에 '@'를 붙인 칸도 읽는다.
+TEST(UnrealExchangeControlRig_NamesVariables) {
+    ControlRigImportScene scene;
+    REQUIRE(scene.ready);
+    ControlRigAttempt names(scene, {.variables = R"([
+      {"name": "a/b", "type": "bool", "typeObject": "", "isArray": false, "value": true},
+      {"name": "a_b", "type": "int32", "typeObject": "", "isArray": false, "value": 1},
+      {"name": "c/d", "type": "bool", "typeObject": "", "isArray": false, "value": true}])"});
+    REQUIRE(names.Clean() && names.rig.Variables().Size() == 3);
+    CHECK(names.rig.Variables()[0].name == scene.Text("a_b_1") &&
+          names.rig.Variables()[1].name == scene.Text("a_b") &&
+          names.rig.Variables()[2].name == scene.Text("c_d"));
+
+    ControlRigAttempt reserved(scene, {.variables = R"([{"name": "V", "type": "FLink",
+      "typeObject": "/Script/T.Link", "isArray": false,
+      "value": {"@blob": 1, "@objectPath": 2, "@subobject": 3}}])",
+                                       .types = R"([{"path": "/Script/T.Link", "kind": "Struct",
+      "fields": [{"name": "blob", "type": "int32", "typeObject": "", "isArray": false},
+        {"name": "objectPath", "type": "int32", "typeObject": "", "isArray": false},
+        {"name": "subobject", "type": "int32", "typeObject": "", "isArray": false}]}])"});
+    REQUIRE(reserved.Clean() && reserved.rig.Variables().Size() == 3);
+    for (uint32 index = 0; index < 3; ++index) {
+        CHECK(HasNumbers(reserved.rig.Variables()[index].defaultValue.numbers.View(), index + 1));
+    }
+}
+
 // 구조는 칸마다 변수 하나가 된다. 구조의 배열은 칸마다 배열이다.
 TEST(UnrealExchangeControlRig_FlattensStructures) {
     ControlRigImportScene scene;

@@ -30,6 +30,17 @@ static_assert(static_cast<usize>(ExchangeControlRigType::ModularRig) == 2,
 // ControlRig::variables의 상한이다.
 constexpr usize MaxVariables = 4096;
 
+// 이름을 바꿔야 해 뒤로 미룬 변수다.
+struct RenamedVariable {
+    explicit RenamedVariable(Allocator& allocator) noexcept : place(allocator) {
+    }
+
+    usize index = 0;
+    Name source;
+    // UE의 이름과 구조 안의 자리다.
+    String place;
+};
+
 } // namespace exchange_control_rig
 
 // ExchangeControlRig::Build의 단계들이다.
@@ -42,6 +53,7 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
     exchange_detail::ExchangeRigNames elementNames;
     exchange_detail::ExchangeRigNames variableNames;
     exchange_detail::ExchangeRigTypes types;
+    Array<exchange_control_rig::RenamedVariable> renamedVariables;
 
     // settings의 key가 가리키는 에셋이다. 묶음에 없으면 비우고 알린다.
     Result<void> ReadSource(StringView key, AssetId& id) noexcept {
@@ -124,26 +136,28 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
 
         const auto source = names.TryIntern(place.View());
         if (!source) {
-            return source.Error() == ErrorCode::OutOfMemory
-                       ? Result<void>::Failure(source.Error())
-                       : CorruptRow(Row::Variables, "data.variables");
-        }
-
-        // 변수에는 종류가 없다. 이름만 견준다.
-        const auto name = variableNames.Add({RigElementKind::Bone, source.Value()}, place.View());
-        if (!name) {
-            return Result<void>::Failure(name.Error());
-        }
-
-        if (name.Value() != source.Value()) {
-            Log::Info(exchange_detail::LogUnrealExchangeControlRig,
-                      "Unreal Control Rig {Asset}: the variable {Item} is renamed; its name is "
-                      "taken or has \"/\"",
-                      asset, place.View());
+            return source.Error() == ErrorCode::InvalidArgument
+                       ? CorruptRow(Row::Variables, "data.variables")
+                       : Result<void>::Failure(source.Error());
         }
 
         ControlRigVariable variable(allocator);
-        variable.name = name.Value();
+        // 바꿀 것이 없는 이름이 먼저 자리를 차지한다.
+        if (exchange_detail::ExchangeRigNames::NeedsChange(place.View())) {
+            exchange_control_rig::RenamedVariable renamed(allocator);
+            renamed.index = out.variables_.Size();
+            renamed.source = source.Value();
+            if (auto kept = renamed.place.TryAssign(place.View()); !kept) {
+                return kept;
+            }
+
+            if (auto kept = renamedVariables.TryPushBack(Move(renamed)); !kept) {
+                return kept;
+            }
+        } else if (auto named = NameVariable(source.Value(), place.View(), variable); !named) {
+            return named;
+        }
+
         variable.type = exchange_detail::ExchangeRigValueType(cell.leaf);
         variable.isArray = cell.isArray;
         StringView tooltip;
@@ -174,7 +188,62 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
             }
         }
 
+        if (values.HasOldName()) {
+            if (auto warned =
+                    WarnItem(Row::Variables, text, exchange_detail::ExchangeRigOldNameReason);
+                !warned) {
+                return warned;
+            }
+        }
+
         return out.variables_.TryPushBack(Move(variable));
+    }
+
+    Result<void> NameVariable(Name source, StringView place,
+                              ControlRigVariable& variable) noexcept {
+        // 변수에는 종류가 없다. 이름만 견준다.
+        const auto name = variableNames.Add({RigElementKind::Bone, source}, place);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        variable.name = name.Value();
+        if (variable.name != source) {
+            Log::Info(exchange_detail::LogUnrealExchangeControlRig,
+                      "Unreal Control Rig {Asset}: the variable {Item} is renamed; its name is "
+                      "taken or has \"/\"",
+                      asset, place);
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> ReadVariables(JsonValue items) noexcept {
+        const auto read = [&](JsonValue item, usize) noexcept { return ReadVariable(item); };
+        if (auto done = ForEach(items, Row::Variables, "data.variables", read); !done) {
+            return done;
+        }
+
+        for (const exchange_control_rig::RenamedVariable& renamed : renamedVariables) {
+            if (auto named = NameVariable(renamed.source, renamed.place.View(),
+                                          out.variables_[renamed.index]);
+                !named) {
+                return named;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 아직 옮기지 않는 목록이다. 말없이 버리지 않는다.
+    Result<void> WarnIfAny(StringView key, Row row, StringView place, StringView reason) noexcept {
+        const JsonValue items = exchange_detail::Member(input.asset->data, key);
+        if (items.IsValid() && !items.IsArray()) {
+            return CorruptRow(row, place);
+        }
+
+        return items.IsValid() && items.Size() != 0 ? WarnItem(row, place, reason)
+                                                    : Result<void>::Success();
     }
 
     // 빈 주 그래프를 만든다.
@@ -240,8 +309,24 @@ struct ExchangeControlRigBuilder : exchange_detail::ExchangeRigContext {
             return read;
         }
 
-        return ForEach(Member(data, "variables"), Row::Variables, "data.variables",
-                       [&](JsonValue item, usize) noexcept { return ReadVariable(item); });
+        if (auto read = ReadVariables(Member(data, "variables")); !read) {
+            return read;
+        }
+
+        if (auto warned = WarnIfAny("graphs", Row::Graphs, "data.graphs",
+                                    "the graphs are not imported; the rig has no nodes");
+            !warned) {
+            return warned;
+        }
+
+        if (auto warned = WarnIfAny("modules", Row::Modules, "data.modules",
+                                    "the modules are not imported; add them by hand");
+            !warned) {
+            return warned;
+        }
+
+        return WarnIfAny("connections", Row::Modules, "data.connections",
+                         "the connections of the modules are not imported; add them by hand");
     }
 };
 
@@ -268,7 +353,8 @@ Result<void> ExchangeControlRig::Build(const ExchangeControlRigInput& input,
         input,
         {names, *allocator_},
         {names, *allocator_},
-        exchange_detail::ExchangeRigTypes(*allocator_)};
+        exchange_detail::ExchangeRigTypes(*allocator_),
+        Array<exchange_control_rig::RenamedVariable>(*allocator_)};
     return builder.Run();
 }
 
