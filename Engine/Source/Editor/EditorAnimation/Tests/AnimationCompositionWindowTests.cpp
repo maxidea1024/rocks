@@ -5,6 +5,9 @@
 #include "../Private/Composition/AnimationCompositionCommands.h"
 #include "../Private/Composition/AnimationCompositionIssueTexts.h"
 #include "../Private/Composition/AnimationCompositionWindow.h"
+#include "../Private/Slots/AnimationSlotManagerPanel.h"
+#include "../Private/Slots/AnimationSlotTree.h"
+#include "../Private/Slots/AnimationSlotTreeItem.h"
 #include "../Private/Timeline/AnimationTimelineReveal.h"
 #include "../Private/Timeline/AnimationTimelineRowList.h"
 #include "../Private/Timeline/AnimationTimelineTrackArea.h"
@@ -494,6 +497,36 @@ TEST(EditorAnimation_CompositionWindowRunsTimelineCommands) {
     bench.editor->Release();
     CHECK(!area.Menu()->IsOpen() && bench.editor->Commands() == nullptr);
     CHECK(area.OnDragOver(event) == ui::DragOverReply::Unhandled && bench.screen.Paint());
+}
+
+// 슬롯 줄의 메뉴는 Slot Manager를 열고 그 슬롯을 고른다.
+TEST(EditorAnimation_CompositionWindowOpensTheSlotManager) {
+    WindowBench bench;
+    REQUIRE(bench.ready);
+    bench.screen.size = {1200, 800};
+    // 툴바가 창 위에 겹쳐 있어 누름을 가로챈다.
+    REQUIRE(bench.root->RemoveChild(*bench.bar));
+    bench.bar.Reset();
+    REQUIRE(bench.screen.Paint());
+    CHECK(!bench.editor->Docks()->IsOpen(AnimationCompositionSlotManagerTab));
+    AnimationTimelineTrackArea& area = bench.editor->Timeline().TrackArea();
+    const auto box = bench.Lanes().NameBox(bench.Segment(1, 0));
+    REQUIRE(box);
+    // 막대 위의 메뉴에도 줄의 메뉴가 이어진다. 오른쪽 끝의 빈 곳을 누른다.
+    const ui::Geometry& lanes = bench.Lanes().GetGeometry();
+    REQUIRE(bench.screen.Click(
+                lanes.render.Apply({lanes.size.x - 4.0f, (box->min.y + box->max.y) * 0.5f}),
+                input::MouseButton::Right) &&
+            area.Menu()->IsOpen() && bench.screen.Paint());
+    ui::MenuRow* const row =
+        BlendWindowBench::FindRow(area.Menu()->MenuContent(), "Slot Manager...");
+    REQUIRE(row != nullptr && row->IsEnabled());
+    row->Invoke();
+    REQUIRE(bench.screen.Paint());
+    CHECK(bench.editor->Docks()->IsOpen(AnimationCompositionSlotManagerTab));
+    const AnimationSlotTreeItem* const item = bench.editor->SlotManager()->Tree()->Selected();
+    REQUIRE(item != nullptr);
+    CHECK(!item->isGroup && item->name == bench.assets.N("UpperBody"));
 }
 
 TEST(EditorAnimation_CompositionStatusSummary) {

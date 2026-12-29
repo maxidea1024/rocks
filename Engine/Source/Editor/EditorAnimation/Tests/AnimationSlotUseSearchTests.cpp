@@ -4,7 +4,7 @@
 
 #include "../Private/SkeletonSlots.h"
 #include "../Private/Slots/AnimationSlotUseSearch.h"
-#include "AnimationCompositionEditsTestBench.h"
+#include "AnimationSlotAssetsTestBench.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
 #include <AnimationGraph/AnimationGraph.h>
@@ -40,7 +40,7 @@ namespace animation_slot_use_search_tests_file {
 
 using namespace rocks;
 using namespace rocks::editor;
-using namespace rocks::editor::animation_composition_edits_test_support;
+using namespace rocks::editor::animation_slot_assets_test_support;
 using asset_fixture::EditableAsset;
 
 constexpr uint64 KickId = ExtraId;
@@ -132,14 +132,7 @@ Result<void> PrefabDependencies(const AssetTypeHookContext& context,
                                                    : Result<void>::Success();
 }
 
-// 컴포지션 Attack(DefaultSlot과 UpperBody)이 열려 있는 장면이다. 스켈레톤에는 FaceGroup의 Face도
-// 있다.
-struct UsesBench : CompositionBench {
-    UsesBench() noexcept {
-        ready = ready && RegisterAnimationGraphTypes(env.modules).IsOk() &&
-                RegisterAnimationGraphTypeHooks(nullptr, assets.hooks, hooks).IsOk();
-    }
-
+struct UsesBench : SlotAssetsBench {
     // 지금 스켈레톤의 슬롯에 edit(초안)를 한 것으로 찾는다. edit는 bool을 준다.
     template <class Edit>
     bool Find(Edit&& edit) noexcept {
@@ -174,77 +167,6 @@ struct UsesBench : CompositionBench {
         }
 
         return false;
-    }
-
-    // 트랙마다 슬롯 하나인 컴포지션을 만든다.
-    bool MakeComposition(StringView path, uint64 id, uint64 skeleton,
-                         Span<const StringView> slots) noexcept {
-        return Create<AnimationComposition>(path, id) &&
-               Change<AnimationComposition>(Asset(id), [&](AnimationComposition& target) noexcept {
-                   for (const StringView slot : slots) {
-                       AnimationCompositionSlotTrack track(target.slotTracks.GetAllocator());
-                       track.slot = N(slot);
-                       if (!target.slotTracks.TryPushBack(Move(track))) {
-                           return false;
-                       }
-                   }
-
-                   return Packages()
-                       .Registry()
-                       .SetReference(Packages().Access(), Asset(id), target.skeleton,
-                                     Asset(skeleton))
-                       .IsOk();
-               });
-    }
-
-    bool SaveAndClose(uint64 id) noexcept {
-        return Save(id) && Packages().Close(FixedId(id)).IsOk();
-    }
-
-    // 슬롯 노드 하나가 하위 그래프에 있는 그래프다. slot이 비면 읽을 수 없는 속성이다.
-    bool MakeGraph(StringView path, uint64 id, StringView slot) noexcept {
-        Array<uint8> bytes(env.allocator);
-        if (slot.IsEmpty()) {
-            if (!bytes.TryPushBack(uint8{0xff})) {
-                return false;
-            }
-        } else {
-            nodegraph::NodePropertyWriter writer(
-                env.allocator, GeneratedType<AnimationSlotNodeProperties>::Schema());
-            if (!writer.WriteText("slot", slot)) {
-                return false;
-            }
-
-            auto written = writer.Finish();
-            if (!written) {
-                return false;
-            }
-
-            bytes = Move(written.Value());
-        }
-
-        return Create<AnimationGraph>(path, id) &&
-               Change<AnimationGraph>(Asset(id), [&](AnimationGraph& graph) noexcept {
-                   Allocator& allocator = graph.document.graphs.GetAllocator();
-                   nodegraph::Graph main(allocator);
-                   main.id = Guid{1, 1};
-                   graph.document.mainGraph = main.id;
-                   nodegraph::Graph inner(allocator);
-                   inner.id = Guid{1, 2};
-                   inner.role = nodegraph::GraphRole::Collapsed;
-                   nodegraph::GraphNode node(allocator);
-                   node.id = Guid{1, 3};
-                   node.type = N(AnimationSlotNodeKey);
-                   return node.properties.bytes.TryAppend(bytes.View()) &&
-                          inner.nodes.TryPushBack(Move(node)) &&
-                          graph.document.graphs.TryPushBack(Move(main)) &&
-                          graph.document.graphs.TryPushBack(Move(inner)) &&
-                          Packages()
-                              .Registry()
-                              .SetReference(Packages().Access(), Asset(id), graph.skeleton,
-                                            Asset(SkeletonId))
-                              .IsOk();
-               });
     }
 
     // 밖에서 바꾸거나 더한 파일을 색인이 다시 읽게 한다.
