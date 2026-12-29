@@ -114,6 +114,7 @@
 | 편집 World에서 Sparks 클래스를 만들 수 없다(`NotFound`) | 7.30 |
 | 시험 묶음 하나가 관련 없는 셰이더 시험에서 오래 걸린다 | 7.31 |
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
+| 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
@@ -764,6 +765,14 @@
 - **원인:** 병합 전에 만든 `RocksCommandlet`을 썼다. 번역 파일의 내용을 정하는 코드가 도구 안에 있어서, 트렁크에서 그 코드가 바뀌면 옛 도구는 새 파일을 틀렸다고 한다.
 - **확인한 방법:** 같은 트리로 만든 EngineTests의 `TextCheckCommand_RepositoryHasNoErrors`와 `TextSyncCommand_RepositoryFilesMatchTheCode`는 통과했다.
 - **고침:** 병합한 뒤에는 도구를 다시 빌드하거나 위의 두 시험으로 본다. 옛 도구로 `text-sync`를 실행해 파일을 되돌려 쓰지 않는다.
+
+### 7.34 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다
+
+- **증상:** `UiWindowHost_AccessibilityClientPressesAButton`이 한 번 끝났고, 다시 돌리면 통과했다.
+- **원인:** 시험용 이벤트 기록 객체(`Win64AccessibilityEvents`)의 `Close`가 `Array::Reset`을 불렀다. `Reset`은 원소만 지우고 저장소는 남긴다. UIA 스레드가 이 객체의 마지막 참조를 늦게 놓으면 저장소가 시험의 할당자보다 오래 남는다.
+- **확인한 방법:** 덤프의 할당자 `stats_`에 160 byte 할당 하나가 남아 있었다. 기록 하나가 40 byte이고 첫 할당이 네 칸이라 크기가 맞는다.
+- **고침:** `Close`가 `Array::Empty`로 저장소까지 돌려준다. OS가 참조를 늦게 놓는 상황은 `PlatformWindow_AccessibilityClosedEventsKeepNoStorage`가 만든다.
+- **같은 실수를 피하려면:** 할당자보다 오래 살 수 있는 객체(COM, 다른 스레드가 쥔 참조)가 배열을 비울 때는 `Reset`이나 `Clear`가 아니라 `Empty`를 쓴다.
 
 ### 7.36 빌드가 `Process/pipe deadline expired: clang-cl.exe`로 끝난다
 
