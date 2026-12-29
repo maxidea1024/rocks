@@ -451,6 +451,14 @@ TEST(RigModuleNodes_ReplaceKeepsTheModule) {
     CHECK(scene.RunIn(scene.left).failureCount == 0);
     REQUIRE(scene.Output(0).AsArray().Count() == 1);
     CHECK(name(0).IsNone());
+    // "_7"은 이름이 되지 못한다. 모듈의 요소도 그렇게 알린다.
+    scene.Input(1).Get<Name>() = scene.Text("finger");
+    scene.Input(2).Get<Name>() = Name{};
+    const uint32 numbered = AddOwned(scene, scene.right, RigElementKind::Bone, "finger_7",
+                                     scene.rightHand, At(0.0, 0.0, 0.0));
+    scene.WriteAll(0, scene.RefTo(numbered));
+    CHECK(IsFailure(scene.RunIn(scene.left), RigNodeError::InvalidValue,
+                    scene.hierarchy.Key(numbered)));
 }
 
 TEST(RigModuleNodes_MetadataScopes) {

@@ -30,11 +30,21 @@ inline bool NearRotation(const Quatd& left, const Quatd& right,
     return 1.0 - math::Abs(Dot(left, right)) < tolerance;
 }
 
+// 성분마다 견준다. float로 좁힌 회전은 길이가 1에서 조금 벗어나 내적으로는 견줄 수 없다.
+inline bool NearRotationParts(const Quatd& left, const Quatd& right, double tolerance) noexcept {
+    const double sign = Dot(left, right) < 0.0 ? -1.0 : 1.0;
+    return math::Abs(left.x - sign * right.x) < tolerance &&
+           math::Abs(left.y - sign * right.y) < tolerance &&
+           math::Abs(left.z - sign * right.z) < tolerance &&
+           math::Abs(left.w - sign * right.w) < tolerance;
+}
+
 inline bool NearTransform(const Transform3d& left, const Transform3d& right,
                           double tolerance = 1.0e-6) noexcept {
     return (left.translation - right.translation).GetAbs().MaxComponent() < tolerance &&
            (left.scale - right.scale).GetAbs().MaxComponent() < tolerance &&
-           NearRotation(left.rotation, right.rotation);
+           (NearRotation(left.rotation, right.rotation) ||
+            NearRotationParts(left.rotation, right.rotation, tolerance));
 }
 
 inline bool IsIdentity(const Transform3d& value) noexcept {

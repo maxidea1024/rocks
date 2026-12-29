@@ -128,7 +128,7 @@ TEST(RigProgramLink_ChecksConstants) {
     }));
     CHECK(IsCorrupt([](LinkScene& s, T& t) noexcept {
         (void)t.Element(RigElementKind::Bone, s.Text("a"));
-        t.numbers[t.numbers.Size() - 2] = RigElementKindCount;
+        t.numbers[t.numbers.Size() - 2] = RigElementKeyKindCount;
     }));
     CHECK(IsCorrupt(
         [](LinkScene&, T& t) noexcept { (void)t.Constant(RigValueType::Quaternion, 0, 0, 0, 0); }));

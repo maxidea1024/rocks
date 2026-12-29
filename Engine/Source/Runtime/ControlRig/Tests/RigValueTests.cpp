@@ -127,7 +127,7 @@ TEST(RigValue_RefusesNumbersOutsideTheType) {
           out.As<Quatd>() == Quatd::Identity());
     CHECK(!Reads(RigValueType::Transform, out, names, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1));
     CHECK(!Reads(RigValueType::Color, out, names, 1.0e300, 0, 0, 0));
-    CHECK(!Reads(RigValueType::Element, out, names, RigElementKindCount, 1));
+    CHECK(!Reads(RigValueType::Element, out, names, RigElementKeyKindCount, 1));
     CHECK(!Reads(RigValueType::Element, out, names, 0, 2));
     CHECK(!Reads(static_cast<RigValueType>(RigValueTypeCount), out, names));
 }

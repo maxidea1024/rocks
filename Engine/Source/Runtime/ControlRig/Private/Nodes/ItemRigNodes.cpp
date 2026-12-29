@@ -212,11 +212,11 @@ void EvaluateReplace(RigNodeContext& context, const void*, Inputs inputs,
             result.key.name = Name();
         } else if (ReplaceNameText(shown, old.Value().View(), replacement.Value().View(), match,
                                    replaced)) {
-            // 남은 이름이 비면 모듈의 이름도 붙이지 않는다.
+            // 남은 이름이 비거나 이름이 되지 못하면 모듈의 이름도 붙이지 않는다. 그러면 모듈이
+            // 아닌 요소와 결과도 오류도 같다.
             const StringView kept = replaced.View();
-            result.key.name = NameTextEquals(kept.SliceBytes(prefix, kept.ByteCount() - prefix), "")
-                                  ? Name()
-                                  : context.MakeName(kept, item.key);
+            const StringView own = kept.SliceBytes(prefix, kept.ByteCount() - prefix);
+            result.key.name = context.MakeName(NameTextEquals(own, "") ? own : kept, item.key);
         }
 
         result = context.Resolve(result);
