@@ -423,6 +423,15 @@ Result<PlumeTypeId> PlumePortRegistry::Register(TypeRegistry& types,
     return PublishDesc(name, desc, false);
 }
 
+uint32 PlumePortRegistry::PublishedCount() noexcept {
+    return static_cast<uint32>(Published().Size());
+}
+
+PlumeTypeId PlumePortRegistry::PublishedTypeAt(uint32 index) noexcept {
+    const Span<const PortEntry> published = Published();
+    return index < published.Size() ? published[index].type : PlumeTypeId{};
+}
+
 const PlumePortClassDesc* PlumePortRegistry::Find(PlumeTypeId type) noexcept {
     for (const PortEntry& entry : Published()) {
         if (entry.type == type) {

@@ -49,6 +49,21 @@ public:
     // 서술의 문제 종류(PlumePortIssue::kind)다. 포트 타입이 아니거나 종류가 없으면 null이다.
     // 수명: 프로세스 끝까지.
     static const PlumePortIssueKindDesc* FindIssueKind(PlumeTypeId type, uint32 kind) noexcept;
+
+    // 게시된 포트 클래스 수다(09.23-Pu8hExternalPortAndIssues.ko.md 9.23.5절 — golden 목록 시험이
+    // 훑는다). 게시는 더하기만 하므로 읽은 수 안의 차례는 바뀌지 않는다. Plume 엔진 포트는 첫
+    // FindByObjectType(엔진 포트 class) 때, 다른 모듈의 포트는 그 모듈의 등록(EnginePlume은
+    // RegisterEnginePlumePorts·모듈 시작) 때 게시된다.
+    //
+    // 사용 예:
+    //   for (uint32 index = 0; index < PlumePortRegistry::PublishedCount(); ++index) {
+    //       StringView name = PlumeTypeRegistry::Name(PlumePortRegistry::PublishedTypeAt(index));
+    //   }
+    static uint32 PublishedCount() noexcept;
+
+    // 게시 차례 index의 Plume 타입이다. index가 PublishedCount() 이상이면 무효 타입(IsValid 거짓)
+    // 이다.
+    static PlumeTypeId PublishedTypeAt(uint32 index) noexcept;
 };
 
 // 등록표가 받는 포트 클래스 수 상한이다(넘으면 Register가 CapacityExceeded).

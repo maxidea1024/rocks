@@ -104,7 +104,7 @@ UE 5.8 DI를 모두 대응한다. **등급**은 단계 배치다: A = PU8(첫 �
 | `StaticMeshIndirectPort` | StaticMeshIndirect | GPU | C | GPU scene 메시 |
 | `ArrayMeshPort` | ArrayMesh | CPU·GPU | C | — |
 | `DynamicMeshPort` | DynamicMesh | CPU·GPU | C | 동적 메시(CR37) |
-| `LandscapePort` | Landscape | GPU(UE와 같음 — `NiagaraDataInterfaceLandscape.h:62`) | C | 지형(CM18) |
+| `TerrainPort` | Landscape | GPU(UE와 같음 — `NiagaraDataInterfaceLandscape.h:62`) | C | 지형(CM18) |
 | `AudioSpectrumPort`·`AudioOscilloscopePort` | AudioSpectrum·Oscilloscope | CPU·GPU | C | Audio submix 분석 |
 | `AudioPlayerPort` | AudioPlayer | CPU | C | Audio 재생 |
 | `DataTablePort` | DataTable | CPU·GPU | C | 데이터 표 자산(PUO8) |
