@@ -442,9 +442,6 @@ bool TerrainEditorBrushes::Finish() noexcept {
     if (isCurrent) {
         stage->stale = static_cast<TerrainMergeKind>(static_cast<uint8>(stage->stale) &
                                                      ~static_cast<uint8>(kinds));
-    } else {
-        // 행의 상태가 바뀌었다. 다음 견주기가 낡음을 다시 적는다.
-        member->hasRows = false;
     }
 
     stage->hold = Hold::None;
@@ -459,7 +456,13 @@ bool TerrainEditorBrushes::Finish() noexcept {
                times.prepare / BrushRunMicrosecond, times.input / BrushRunMicrosecond,
                times.record / BrushRunMicrosecond, times.draw / BrushRunMicrosecond,
                times.store / BrushRunMicrosecond);
-    return stored.Value() > 0;
+    if (isCurrent) {
+        return stored.Value() > 0;
+    }
+
+    // 넣은 결과가 이미 낡았다. 다음 프레임의 견주기 전에 저장해도 낡은 것으로 남게 지금 적는다.
+    member->hasRows = false;
+    return CheckRows(*member) || stored.Value() > 0;
 }
 
 void TerrainEditorBrushes::DropRun(bool keepsRequest) noexcept {
