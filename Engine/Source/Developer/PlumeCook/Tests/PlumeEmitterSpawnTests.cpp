@@ -609,8 +609,8 @@ TEST(PlumeCook_EmitterSpawnAssets) {
     CHECK(BenchTextIs(range.keywords, "Random"));
     CHECK(BenchTextIs(
         range.description,
-        "Generates uniform random numbers in an interval for floating point types.\r\n\r\nReturns "
-        "values between the Min and Max values, including Min but not Max.\r\n\r\nIf \"Override "
+        "Generates uniform random numbers in an interval for floating point types.\n\nReturns "
+        "values between the Min and Max values, including Min but not Max.\n\nIf \"Override "
         "Seed\" is checked, which allows a manual seed input, the user can optionally check "
         "\"Fixed Override Seed\" which will remove all additional seeding of the random number "
         "w/ Unique Particle ID or Engine.System.TickCount, allowing for a 100% stable random "
@@ -633,9 +633,9 @@ TEST(PlumeCook_EmitterSpawnAssets) {
     CHECK(BenchTextIs(burst.description, "Spawns a burst of particles instantaneously."));
     CHECK(burst.moduleUsageMask == 3074);
     CHECK(BenchTextIs(burst.changeNote,
-                      "\r\n\r\nBurst Count defaults to 1 so particles are seen when the module "
-                      "is first placed\r\n\r\nOptimized out a few comparison operations and "
-                      "selects\r\n\r\nAdded a loop count limit to constrain bursting to only a "
+                      "\n\nBurst Count defaults to 1 so particles are seen when the module "
+                      "is first placed\n\nOptimized out a few comparison operations and "
+                      "selects\n\nAdded a loop count limit to constrain bursting to only a "
                       "limited number of loops"));
 
     for (const PlumeScriptVersion* version : {&rate, &burst}) {

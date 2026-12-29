@@ -1,6 +1,7 @@
 #include <EnginePlume/StaticMeshPort.h>
 
 #include "EnginePlumeAllocator.h"
+#include "PlumePortFieldCopy.h"
 #include "StaticMeshPortRuntime.h"
 #include "StaticMeshPortSettings.h"
 
@@ -17,61 +18,14 @@ namespace rocks {
 
 namespace {
 
+using plume_port_fields::CopyActor;
+using plume_port_fields::CopyValues;
+using plume_port_fields::NameText;
+using plume_port_fields::SameActor;
+using plume_port_fields::SameValues;
+
 bool SameMesh(const SoftObjectRef<StaticMesh>& a, const SoftObjectRef<StaticMesh>& b) noexcept {
-    return a.asset == b.asset && a.objectPath.View() == b.objectPath.View();
-}
-
-bool SameActor(const SoftEntityId& a, const SoftEntityId& b) noexcept {
-    return a.entity == b.entity && a.subPath.View() == b.subPath.View();
-}
-
-template <class T>
-bool SameValues(const Array<T>& a, const Array<T>& b) noexcept {
-    if (a.Size() != b.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < a.Size(); ++index) {
-        if (!(a[index] == b[index])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-template <class T>
-Result<void> CopyValues(const Array<T>& from, Array<T>& to) noexcept {
-    to.Clear();
-    return to.TryAppend(from.View());
-}
-
-Result<void> CopyActor(const SoftEntityId& from, SoftEntityId& to) noexcept {
-    if (auto copied = to.subPath.TryAssign(from.subPath.View()); !copied) {
-        return copied;
-    }
-
-    to.entity = from.entity;
-    return Result<void>::Success();
-}
-
-// 이름표 names의 name을 글 out으로 옮긴다(None이면 빈 글).
-Result<void> NameText(NamePool* names, Name name, String& out) noexcept {
-    out.Clear();
-    if (name.IsNone()) {
-        return Result<void>::Success();
-    }
-
-    if (names == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    auto lease = names->Acquire(name);
-    if (!lease) {
-        return Result<void>::Failure(lease.Error());
-    }
-
-    return out.TryAssign(lease.Value().View());
+    return plume_port_fields::SameRef(a, b);
 }
 
 } // namespace

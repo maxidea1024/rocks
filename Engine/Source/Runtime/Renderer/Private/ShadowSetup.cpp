@@ -99,6 +99,14 @@ double ClampShadowResolution(double unclamped, float resolutionScale, uint32 max
 // 대신 평균 0.5)다.
 void ObjectBias(const RenderLightDesc& light, const ShadowSettings& settings,
                 ShadowViewSetup& out) noexcept {
+    // preshadow의 caster에는 받는 물체가 없어 자기 그림자 얼룩이 생기지 않는다.
+    if (out.casters == ShadowCasterSet::Baked) {
+        out.depthBias = 0.0f;
+        out.slopeBias = 0.0f;
+        out.maxSlopeBias = settings.maxSlopeScaleDepthBias;
+        return;
+    }
+
     constexpr double AverageUserBias = 0.5;
     constexpr double MaxObjectDepthBias = 0.1;
     double depthBias = settings.objectDepthBias / (2.0 * out.depthRange);
@@ -154,6 +162,39 @@ void LocalBias(const RenderLightDesc& light, const ShadowSettings& settings,
     out.depthBias = static_cast<float>(math::Max(depthBias, 0.0));
     out.slopeBias = static_cast<float>(math::Max(depthBias * slope, 0.0));
     out.maxSlopeBias = settings.maxSlopeScaleDepthBias;
+}
+
+// 물체별 그림자의 해상도 규칙이다: 원하는 해상도에 곱하는 배율과, 곱한 값이 사라지기 시작하는
+// 해상도와 없어지는 해상도다.
+struct ObjectResolutionRule {
+    double factor;
+    uint32 fadeResolution;
+    uint32 minResolution;
+};
+
+// UE CreatePerObjectProjectedShadow의 해상도와 fade다(ShadowSetup.cpp:3570–3592, 3660, 3729).
+LocalShadowResolution ResolveObjectResolution(double screenRadius, float resolutionScale,
+                                              const ShadowSettings& settings,
+                                              const ObjectResolutionRule& rule) noexcept {
+    LocalShadowResolution result;
+    const uint32 maxInner = MaxInnerResolution(settings);
+    const double clamped =
+        ClampShadowResolution(screenRadius * settings.texelsPerPixel, resolutionScale, maxInner);
+    // fade는 배율과 상한을 거친 해상도로 계산한다(UE r.Shadow.DoesFadeUseResolutionScale 기본 1).
+    const float fade = ShadowFadeAlpha(clamped * rule.factor, rule.fadeResolution,
+                                       rule.minResolution, settings.fadeExponent);
+    if (fade < ShadowMinFadeAlpha) {
+        return result;
+    }
+
+    // UE MaxDesiredResolution(정수 — 자름) → 2^(⌈log2⌉ − 1), 상한.
+    const uint32 desired =
+        MaxU(static_cast<uint32>(clamped), MinU(settings.minResolution, maxInner));
+    const uint32 log =
+        CeilLogTwo(MaxU(static_cast<uint32>(static_cast<double>(desired) * rule.factor), 1u));
+    result.innerResolution = MinU(log > 0 ? (1u << (log - 1)) : 1u, maxInner);
+    result.fadeAlpha = fade;
+    return result;
 }
 
 // 물체별 그림자를 누가 받는가다(셰이더 ObjectShadowWeight — 0 모두, 1 자기만, 2 구운 mask가 없는
@@ -464,26 +505,17 @@ LocalShadowResolution ComputeLocalShadowResolution(double unclampedResolution,
 }
 
 LocalShadowResolution ComputeObjectShadowResolution(double screenRadius, float resolutionScale,
-                                                    const ShadowSettings& settings,
-                                                    float factor) noexcept {
-    const double unclamped = screenRadius * settings.texelsPerPixel;
-    // fade와 안쪽 0 판정은 local 그림자와 같은 식이다.
-    LocalShadowResolution result =
-        ComputeLocalShadowResolution(unclamped, resolutionScale, settings);
-    if (result.innerResolution == 0) {
-        result.fadeAlpha = 0.0f;
-        return result;
-    }
+                                                    const ShadowSettings& settings) noexcept {
+    const ObjectResolutionRule rule{1.0, settings.fadeResolution, settings.minResolution};
+    return ResolveObjectResolution(screenRadius, resolutionScale, settings, rule);
+}
 
-    // UE MaxDesiredResolution(정수 — 자름) → 2^(⌈log2⌉ − 1), 상한.
-    const uint32 maxInner = MaxInnerResolution(settings);
-    const double clamped = ClampShadowResolution(unclamped, resolutionScale, maxInner);
-    const uint32 desired =
-        MaxU(static_cast<uint32>(clamped), MinU(settings.minResolution, maxInner));
-    const uint32 scaled = static_cast<uint32>(static_cast<double>(desired) * factor);
-    const uint32 log = CeilLogTwo(MaxU(scaled, 1u));
-    result.innerResolution = MinU(log > 0 ? (1u << (log - 1)) : 1u, maxInner);
-    return result;
+LocalShadowResolution ComputePreshadowResolution(double screenRadius, float resolutionScale,
+                                                 const ShadowSettings& settings) noexcept {
+    const ObjectResolutionRule rule{static_cast<double>(settings.objectPreshadowResolutionFactor),
+                                    settings.objectPreshadowFadeResolution,
+                                    settings.objectPreshadowMinResolution};
+    return ResolveObjectResolution(screenRadius, resolutionScale, settings, rule);
 }
 
 ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light, uint32 lightRow, uint32 index,
@@ -504,6 +536,18 @@ ShadowViewSetup MakeObjectShadow(const RenderLightDesc& light, uint32 lightRow, 
     setup.innerResolution = resolution.innerResolution;
     setup.tileResolution = resolution.innerResolution + 2 * ShadowBorder;
     setup.fadeAlpha = resolution.fadeAlpha;
+    ObjectBias(light, settings, setup);
+    return setup;
+}
+
+ShadowViewSetup MakePreshadow(const RenderLightDesc& light, uint32 lightRow, uint32 index,
+                              uint32 receiverRow, const Vec3d& center, double radius,
+                              const LocalShadowResolution& resolution,
+                              const ShadowSettings& settings) noexcept {
+    ShadowViewSetup setup = MakeObjectShadow(light, lightRow, index, receiverRow, center, radius,
+                                             resolution, false, settings);
+    setup.casters = ShadowCasterSet::Baked;
+    setup.forMaskedViews = true;
     ObjectBias(light, settings, setup);
     return setup;
 }
@@ -714,7 +758,10 @@ double ShadowTransitionScale(const ShadowViewSetup& setup, const RenderLightDesc
     // UE FProjectedShadowInfo::ComputeTransitionSize(ShadowRendering.cpp:2059–).
     constexpr double MinTransitionSize = 0.00001;
     double size;
-    if (setup.kind == ShadowViewKind::Object) {
+    if (setup.kind == ShadowViewKind::Object && setup.casters == ShadowCasterSet::Baked) {
+        // 깊이 bias와 같은 까닭으로 caster에 바로 붙은 곳부터 그늘이다.
+        size = 0.0;
+    } else if (setup.kind == ShadowViewKind::Object) {
         size = 1.0 / math::Max(static_cast<double>(settings.objectTransitionScale), 1.0e-6);
         size *= 2.0 * light.shadowBias;
     } else if (IsOrthographicShadow(setup.kind)) {

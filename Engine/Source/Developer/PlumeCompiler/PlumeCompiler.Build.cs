@@ -20,5 +20,5 @@ public sealed class PlumeCompiler : EngineModuleRules
     protected override string[] PublicDependencies => ["Core", "Localization", "NodeGraph", "PlumeSchema", "Plume", "PlumeVm"];
 
     // ContentHashing for the compile key hash (PU4e4 — the shared content hash, no local hashing).
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    protected override string[] PrivateDependencies => ["ContentHashing", "TextLayout"];
 }

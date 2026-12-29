@@ -24,21 +24,24 @@ constexpr D3D_FEATURE_LEVEL FeatureLevels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATU
 bool FenceEventSource::WaitSubmission(uint64 value, void* token) noexcept {
     (void)token;
     uint64 completed = fence->GetCompletedValue();
+    if (completed != RemovedFenceValue && completed < value) {
+        const HRESULT requested = fence->SetEventOnCompletion(value, event);
+        if (FAILED(requested)) {
+            device->DetectLost(requested);
+            return false;
+        }
+
+        WaitForSingleObject(event, INFINITE);
+        completed = fence->GetCompletedValue();
+    }
+
     if (completed == RemovedFenceValue) {
+        // 다른 스레드는 타임라인의 손실만 보고 돌아설 수 있다. 이유는 여기서 남긴다.
+        device->DetectLost(DXGI_ERROR_DEVICE_REMOVED);
         return false;
     }
 
-    if (completed >= value) {
-        return true;
-    }
-
-    if (FAILED(fence->SetEventOnCompletion(value, event))) {
-        return false;
-    }
-
-    WaitForSingleObject(event, INFINITE);
-    completed = fence->GetCompletedValue();
-    return completed != RemovedFenceValue;
+    return true;
 }
 
 D3D11Device::D3D11Device(Allocator& allocator) noexcept
@@ -203,6 +206,7 @@ Result<void> D3D11Device::Initialize(const DeviceDesc& desc) noexcept {
         return Fail("CreateEvent", HRESULT_FROM_WIN32(GetLastError()));
     }
 
+    fenceSource_.device = this;
     fenceSource_.fence = fence_.Get();
     fenceSource_.event = watcherEvent_;
     auto watching = timeline_.StartWatcher(fenceSource_, "D3D11Fence");
@@ -666,7 +670,8 @@ Result<uint64> D3D11Device::SignalQueue() noexcept {
 uint64 D3D11Device::CompletedFence() noexcept {
     const uint64 completed = fence_->GetCompletedValue();
     if (completed == RemovedFenceValue) {
-        timeline_.MarkLost();
+        // 실패한 호출이 없어도 이유를 남긴다.
+        DetectLost(DXGI_ERROR_DEVICE_REMOVED);
         return RemovedFenceValue;
     }
 

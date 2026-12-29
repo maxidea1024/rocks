@@ -3,7 +3,7 @@
 #include "StaticMeshPortRowFunctions.h"
 #include "StaticMeshPortTransforms.h"
 
-#include <Core/Math/WeightedAliasTable.h>
+#include <Mesh/Common/MeshAliasTableData.h>
 #include <Mesh/StaticMesh/StaticMeshRenderLod.h>
 
 // StaticMesh 포트 섹션·기타
@@ -151,11 +151,8 @@ ErrorCode RandomSectionTriangleRows(const PlumeVmExternalContext& context) noexc
                 const MeshAliasTableData& table =
                     sampling.sectionTriangles[static_cast<usize>(section)];
                 if (!table.probabilities.IsEmpty()) {
-                    const float r1 = random.Rand();
-                    const float r0 = random.Rand();
                     triangle = SectionFirstTriangle(state, section) +
-                               math::PickWeightedAlias(table.probabilities.View(),
-                                                       table.aliases.View(), r0, r1);
+                               random.PickAlias(table.probabilities.View(), table.aliases.View());
                 }
             } else {
                 triangle = SectionFirstTriangle(state, section) +
@@ -218,10 +215,7 @@ ErrorCode RandomSectionRows(const PlumeVmExternalContext& context) noexcept {
         int32 section = 0;
         if (state.areaWeighted) {
             const MeshAliasTableData& table = state.renderLod->areaWeightedSampling.sections;
-            const float r1 = random.Rand();
-            const float r0 = random.Rand();
-            section =
-                math::PickWeightedAlias(table.probabilities.View(), table.aliases.View(), r0, r1);
+            section = random.PickAlias(table.probabilities.View(), table.aliases.View());
         } else {
             section = random.RandRange(0, sections - 1 > 0 ? sections - 1 : 0);
         }

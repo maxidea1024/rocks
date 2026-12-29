@@ -20,6 +20,7 @@
 #include "EnginePlumeLog.h"
 #include "PlumeDebugLineSource.h"
 #include "PlumeOwnerVelocity.h"
+#include "PlumeSkinningDataCache.h"
 #include "PlumeUvMappingCache.h"
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlumeWorldSubsystem)
@@ -97,6 +98,12 @@ Result<void> PlumeWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     uvMappings_ = Move(uvMappings.Value());
+    auto skinningData = UniquePtr<PlumeSkinningDataCache>::TryMake(allocator_, allocator_);
+    if (!skinningData) {
+        return Result<void>::Failure(skinningData.Error());
+    }
+
+    skinningData_ = Move(skinningData.Value());
     PlumeSimulationHostSettings settings;
     settings.seed = PlumeWorldHostSeed;
     auto host = UniquePtr<PlumeSimulationHost>::TryMake(allocator_, settings);
@@ -183,6 +190,11 @@ void PlumeWorldSubsystem::Cleanup(World& world) noexcept {
     if (uvMappings_) {
         uvMappings_->Clear();
     }
+
+    // 공유 skinning 약한 목록을 비운다(9.21.5절 수명 — 항목은 인스턴스와 함께 간다).
+    if (skinningData_) {
+        skinningData_->Clear();
+    }
 }
 
 PlumeDebugLineSource* PlumeWorldSubsystem::DebugLines() const noexcept {
@@ -191,6 +203,10 @@ PlumeDebugLineSource* PlumeWorldSubsystem::DebugLines() const noexcept {
 
 PlumeUvMappingCache* PlumeWorldSubsystem::UvMappings() const noexcept {
     return uvMappings_.Get();
+}
+
+PlumeSkinningDataCache* PlumeWorldSubsystem::SkinningData() const noexcept {
+    return skinningData_.Get();
 }
 
 void PlumeWorldSubsystem::ReleaseHost(usize taken) noexcept {
@@ -717,8 +733,11 @@ Result<void> PlumeWorldSubsystem::TickSoloEffect(PlumeEffectHandle effect, Plume
         return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    // 완료 함수가 효과 표를 바꿀 수 있으므로 기록을 다시 보지 않는다.
+    // 완료 함수가 효과 표를 바꿀 수 있으므로 기록을 다시 보지 않는다. 포트 앞 tick은 이 효과의
+    // phase를 지금 phase로 본다(9.21.5절 tick 3 — 공유 skinning 부탁).
+    soloPhase_ = static_cast<int32>(record->phase);
     auto ticked = PlumeTickAgeDriver(*host_, *record->instance, driver, deltaTime);
+    soloPhase_ = -1;
     (void)DeliverDeferredCalls();
     return ticked;
 }
@@ -1005,6 +1024,8 @@ void PlumeWorldSubsystem::DispatchNotices() noexcept {
 
 void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noexcept {
     if (phase == 0) {
+        frameIndex_ = context.frameIndex;
+        frameDeltaSeconds_ = static_cast<float>(context.deltaSeconds);
         if (host_->IsFrameOpen()) {
             // 앞 프레임의 마지막 항목이 돌지 않았다(꺼짐·해제) — 닫고 프레임 끝 일을 한다.
             (void)host_->EndFrame();
@@ -1031,6 +1052,12 @@ void PlumeWorldSubsystem::RunPhase(uint32 phase, const TickContext& context) noe
     }
 
     phaseCursor_ = static_cast<int32>(phase);
+    // 공유 skinning 항목을 묶음 일보다 먼저 tick한다(9.21.5절 tick 차례 — phase 0에는 항목 tick이
+    // 없다).
+    if (phase != 0) {
+        skinningData_->TickEntriesInPhase(*world_, phase, frameIndex_);
+    }
+
     SupplyTransforms(phase);
     inGroupTick_ = true;
     auto ticked = host_->TickGroup(phase);

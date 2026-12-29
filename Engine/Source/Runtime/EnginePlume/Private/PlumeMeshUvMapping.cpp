@@ -12,8 +12,16 @@ PlumeMeshUvMapping::PlumeMeshUvMapping(Allocator& allocator, AssetLease lease,
     : lease_(Move(lease)), vertices_(vertices), uvSet_(uvSet), tree_(allocator) {
 }
 
+PlumeMeshUvMapping::PlumeMeshUvMapping(Allocator& allocator, AssetLease lease,
+                                       const SkinnedMeshLodVertices& vertices,
+                                       uint32 uvSet) noexcept
+    : lease_(Move(lease)), vertices_(vertices), uvSet_(uvSet), tree_(allocator) {
+}
+
 Result<void> PlumeMeshUvMapping::Build() noexcept {
-    const int32 triangles = static_cast<int32>(vertices_.IndexCount() / 3);
+    const usize indices =
+        Visit([](const auto& window) noexcept { return window.IndexCount(); }, vertices_);
+    const int32 triangles = static_cast<int32>(indices / 3);
     if (auto built = PlumeBuildUvQuadTree(tree_, triangles, Uvs()); !built) {
         tree_.Clear();
         return built;

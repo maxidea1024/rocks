@@ -477,21 +477,35 @@ inline void WriteSectionKey(NuggetKeyWriter& writer, Span<const MeshSectionInfoE
     }
 }
 
-// 원본 LOD 번호 source를 쿠킹 LOD 번호로 옮기고 [0, 쿠킹 LOD 수 − 1]로 자른다(5.5.2절 9). Input은
-// sourceLod 필드를 가진다.
-template <class Input>
-int32 MapLod(Span<Input> inputs, int32 source) noexcept {
-    if (inputs.IsEmpty() || source <= 0) {
+// 원본 LOD 번호 source를 쿠킹 LOD 번호로 옮기고 [0, 쿠킹 LOD 수 − 1]로 자른다(5.5.2절 9).
+// sourceAt(i)는 쿠킹 LOD i의 원본 LOD 번호다(쿠킹 LOD 차례로 오름차순).
+template <class SourceAt>
+int32 MapLodWith(usize count, SourceAt sourceAt, int32 source) noexcept {
+    if (count == 0 || source <= 0) {
         return 0;
     }
 
-    for (usize index = 0; index < inputs.Size(); ++index) {
-        if (static_cast<int32>(inputs[index].sourceLod) >= source) {
+    for (usize index = 0; index < count; ++index) {
+        if (static_cast<int32>(sourceAt(index)) >= source) {
             return static_cast<int32>(index);
         }
     }
 
-    return static_cast<int32>(inputs.Size() - 1);
+    return static_cast<int32>(count - 1);
+}
+
+// 위와 같다. Input은 sourceLod 필드를 가진다.
+template <class Input>
+int32 MapLod(Span<Input> inputs, int32 source) noexcept {
+    return MapLodWith(
+        inputs.Size(), [inputs](usize index) noexcept { return inputs[index].sourceLod; }, source);
+}
+
+// 위와 같다. sourceLods는 쿠킹 LOD 차례의 원본 LOD 번호다.
+inline int32 MapLod(Span<const uint32> sourceLods, int32 source) noexcept {
+    return MapLodWith(
+        sourceLods.Size(), [sourceLods](usize index) noexcept { return sourceLods[index]; },
+        source);
 }
 
 } // namespace rocks::mesh_cook

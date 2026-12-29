@@ -20,21 +20,21 @@ using rocks::test::runtime_material_test_support::ParentAsset;
 using rocks::test::runtime_material_test_support::ParentMaterial;
 using rocks::test::runtime_material_test_support::SecondTexture;
 
-constexpr AssetId OtherMaterial{Guid{0x5254575400000000ull, 1}};
+constexpr AssetId WaitOtherMaterial{Guid{0x5254575400000000ull, 1}};
 constexpr AssetId OldTexture{Guid{0x5254575400000000ull, 2}};
 constexpr AssetId NewTexture{Guid{0x5254575400000000ull, 3}};
-constexpr AssetId NextTexture{Guid{0x5254575400000000ull, 4}};
+constexpr AssetId WaitNextTexture{Guid{0x5254575400000000ull, 4}};
 // 장면이 새 텍스처를 기다리는 프레임 수다(RenderSceneTextureUses.cpp의 MaxTextureWaitFrames).
 constexpr uint32 WaitFrames = 120;
 
-// 정적 메시 하나를 그리는 장면이다. MaterialAsset은 OldTexture를, OtherMaterial은 NewTexture를
+// 정적 메시 하나를 그리는 장면이다. MaterialAsset은 OldTexture를, WaitOtherMaterial은 NewTexture를
 // 쓴다.
 struct StaticWaitRig : TextureUseRig {
     bool Open() noexcept {
         density = DensityOf(10.0f);
         resources.sectionUvDensities = Span<const MeshUvDensity>(&density, 1);
         SetTextures(MaterialAsset, oldTextures);
-        SetTextures(OtherMaterial, newTextures);
+        SetTextures(WaitOtherMaterial, newTextures);
         ObjectHandle actor;
         if (!Begin() || (component = AddMesh(actor)).IsNull() || !Step()) {
             return false;
@@ -115,7 +115,7 @@ struct StaticWaitRig : TextureUseRig {
 
 constexpr auto NoEdit = []() noexcept {};
 
-// 스킨 메시의 LOD 2만 slot 1의 OtherMaterial(NewTexture)도 쓰는 장면이다.
+// 스킨 메시의 LOD 2만 slot 1의 WaitOtherMaterial(NewTexture)도 쓰는 장면이다.
 struct SkinnedWaitRig : SkinnedLodRig {
     SkinnedWaitRig() noexcept : recorded(allocator) {
         density = DensityOf(10.0f);
@@ -123,7 +123,7 @@ struct SkinnedWaitRig : SkinnedLodRig {
         resources.textureUses = &recorded;
         resources.lodSectionSlots[2] = Span<const uint32>(slots, 2);
         resources.Ensure(MaterialAsset).textures = Span<const AssetId>(&OldTexture, 1);
-        FakeResources::Entry& other = resources.Ensure(OtherMaterial);
+        FakeResources::Entry& other = resources.Ensure(WaitOtherMaterial);
         other.state = MaterialRenderState::Ready;
         other.textures = Span<const AssetId>(&NewTexture, 1);
     }
@@ -136,7 +136,7 @@ struct SkinnedWaitRig : SkinnedLodRig {
     }
 
     bool Open() noexcept {
-        return ShowSkinned() && SetMaterial(1, OtherMaterial) && Run(2);
+        return ShowSkinned() && SetMaterial(1, WaitOtherMaterial) && Run(2);
     }
 
     bool SetMaterial(int32 slot, AssetId asset) noexcept {
@@ -163,29 +163,29 @@ TEST(WorldIntegration_TextureWaitKeepsOldMaterial) {
     REQUIRE(rig.Open());
     CHECK(rig.recorded.asks == 0);
 
-    REQUIRE(rig.Reload(OtherMaterial) && rig.Step() && rig.Step());
+    REQUIRE(rig.Reload(WaitOtherMaterial) && rig.Step() && rig.Step());
     CHECK(rig.Drawn() == rig.first && rig.scene->PendingPrimitives() == 1);
     REQUIRE(rig.recorded.LiveCount() == 2);
     CHECK(rig.recorded.UseOf(OldTexture, 0) != nullptr &&
           rig.recorded.UseOf(NewTexture, 1) != nullptr);
 
     // 기다리는 동안 머티리얼의 새 판이 텍스처를 바꾸면 그것을 기다린다.
-    const AssetId edited[] = {NextTexture};
-    rig.SetTextures(OtherMaterial, edited);
-    rig.resources.listedMaterials[0] = OtherMaterial;
+    const AssetId edited[] = {WaitNextTexture};
+    rig.SetTextures(WaitOtherMaterial, edited);
+    rig.resources.listedMaterials[0] = WaitOtherMaterial;
     REQUIRE(rig.Step());
-    CHECK(rig.Drawn() == rig.first && rig.recorded.UseOf(NextTexture, 1) != nullptr);
+    CHECK(rig.Drawn() == rig.first && rig.recorded.UseOf(WaitNextTexture, 1) != nullptr);
 
     rig.recorded.settled = true;
     REQUIRE(rig.Step());
     CHECK(!(rig.Drawn() == rig.first));
     // 옛 모습의 기록은 놓을 때 사라진다.
     REQUIRE(rig.Step());
-    CHECK(rig.recorded.LiveCount() == 1 && rig.recorded.UseOf(NextTexture) != nullptr);
+    CHECK(rig.recorded.LiveCount() == 1 && rig.recorded.UseOf(WaitNextTexture) != nullptr);
 
     rig.recorded.settled = false;
     const render::RenderInstanceId second = rig.Drawn();
-    REQUIRE(rig.Reload(OtherMaterial) && rig.Step());
+    REQUIRE(rig.Reload(WaitOtherMaterial) && rig.Step());
     CHECK(!(rig.Drawn() == second));
 }
 
@@ -201,7 +201,7 @@ TEST(WorldIntegration_TextureWaitBeforeStaticLod) {
             info.materialSlotCount = 2;
             info.renderLodCount = MeshLodCount;
             return info.renderSlotMaterials.TryPushBack(MaterialAsset).IsOk() &&
-                   info.renderSlotMaterials.TryPushBack(OtherMaterial).IsOk() &&
+                   info.renderSlotMaterials.TryPushBack(WaitOtherMaterial).IsOk() &&
                    mesh.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
         })));
     REQUIRE(rig.Step());
@@ -226,7 +226,7 @@ TEST(WorldIntegration_TextureWaitHasALimit) {
     StaticWaitRig rig;
     REQUIRE(rig.Open());
     rig.recorded.settled = false;
-    REQUIRE(rig.Reload(OtherMaterial));
+    REQUIRE(rig.Reload(WaitOtherMaterial));
     CHECK(rig.FramesUntilSwitch(NoEdit) == WaitFrames);
     CHECK(rig.FramesUntilSwitch([&rig]() noexcept { CHECK(rig.Reload(MaterialAsset)); }) ==
           WaitFrames);
@@ -242,7 +242,7 @@ TEST(WorldIntegration_TextureWaitNeedsARecord) {
     REQUIRE(rig.Open());
     rig.recorded.settled = false;
     rig.recorded.failure = ErrorCode::OutOfMemory;
-    REQUIRE(rig.Reload(OtherMaterial) && rig.Step());
+    REQUIRE(rig.Reload(WaitOtherMaterial) && rig.Step());
     CHECK(!(rig.Drawn() == rig.first));
     rig.recorded.failure = ErrorCode::None;
     REQUIRE(rig.Step());
@@ -264,11 +264,11 @@ TEST(WorldIntegration_TextureWaitBeforeSkinnedLod) {
           rig.recorded.UseOf(NewTexture, 1) != nullptr);
 
     // 기다리는 LOD의 머티리얼을 바꾸면 그 텍스처로 다시 적는다.
-    const AssetId edited[] = {NextTexture};
-    rig.resources.Ensure(OtherMaterial).textures = edited;
-    rig.resources.listedMaterials[0] = OtherMaterial;
+    const AssetId edited[] = {WaitNextTexture};
+    rig.resources.Ensure(WaitOtherMaterial).textures = edited;
+    rig.resources.listedMaterials[0] = WaitOtherMaterial;
     REQUIRE(rig.StaysFor(1));
-    CHECK(rig.recorded.UseOf(NextTexture, 1) != nullptr);
+    CHECK(rig.recorded.UseOf(WaitNextTexture, 1) != nullptr);
 
     // 돌아오면 미리 적은 것을 놓는다.
     REQUIRE(rig.MoveCamera(SkinnedDistances[0]));
@@ -280,7 +280,7 @@ TEST(WorldIntegration_TextureWaitBeforeSkinnedLod) {
     rig.recorded.settled = true;
     CHECK(rig.SwitchesTo(2));
     REQUIRE(Accept(rig) && rig.Run(2));
-    CHECK(rig.recorded.LiveCount() == 1 && rig.recorded.UseOf(NextTexture) != nullptr);
+    CHECK(rig.recorded.LiveCount() == 1 && rig.recorded.UseOf(WaitNextTexture) != nullptr);
 
     // 이미 그리던 텍스처만 쓰는 LOD는 기다리지 않는다.
     rig.recorded.settled = false;
@@ -320,16 +320,16 @@ TEST(WorldIntegration_TextureWaitFollowsSlotMaterial) {
                rig.recorded.UseOf(texture, 1) != nullptr ||
                rig.recorded.UseOf(texture, 2) != nullptr;
     };
-    REQUIRE(records(NewTexture) && !records(NextTexture));
+    REQUIRE(records(NewTexture) && !records(WaitNextTexture));
 
-    // LOD 0은 slot 1을 쓰지 않는다. NextTexture는 기다리는 LOD 2의 것이다.
-    const AssetId next[] = {NextTexture};
+    // LOD 0은 slot 1을 쓰지 않는다. WaitNextTexture는 기다리는 LOD 2의 것이다.
+    const AssetId next[] = {WaitNextTexture};
     FakeResources::Entry& entry = rig.resources.Ensure(LightFunctionAsset);
     entry.state = MaterialRenderState::Ready;
     entry.textures = next;
     REQUIRE(rig.SetMaterial(1, LightFunctionAsset) && rig.Run(3));
     CHECK(rig.Lod(rig.component) == 0);
-    CHECK(records(NextTexture) && !records(NewTexture));
+    CHECK(records(WaitNextTexture) && !records(NewTexture));
 }
 
 // 스킨 메시 에셋을 바꾸면 텍스처를 기다리지 않는다. 기다리는 동안 옛 메시의 자세가 멈춘다.
@@ -337,7 +337,7 @@ TEST(WorldIntegration_TextureWaitSkipsAnotherSkinnedAsset) {
     SkinnedWaitRig rig;
     REQUIRE(rig.Open());
     rig.recorded.settled = false;
-    REQUIRE(rig.SetMaterial(0, OtherMaterial));
+    REQUIRE(rig.SetMaterial(0, WaitOtherMaterial));
     REQUIRE(rig.StaysFor(3));
     REQUIRE(rig.Skinned(rig.component, [&rig](SkeletalMeshComponent& mesh) noexcept {
         SoftObjectRef<SkinnedAsset> villain(rig.allocator);
@@ -365,7 +365,7 @@ TEST(WorldIntegration_TextureWaitLimitsSkinned) {
     REQUIRE(rig.Run(2));
     CHECK(rig.recorded.LiveCount() == 1);
 
-    const AssetId next[] = {NextTexture};
+    const AssetId next[] = {WaitNextTexture};
     FakeResources::Entry& entry = rig.resources.Ensure(LightFunctionAsset);
     entry.state = MaterialRenderState::Ready;
     entry.textures = next;
@@ -426,7 +426,7 @@ struct StreamedSceneRig {
         scene.resources.sectionUvDensities = Span<const MeshUvDensity>(&density, 1);
         scene.resources.textureUses = &streamed.streamer;
         scene.resources.Ensure(MaterialAsset).textures = Span<const AssetId>(&OldTexture, 1);
-        FakeResources::Entry& other = scene.resources.Ensure(OtherMaterial);
+        FakeResources::Entry& other = scene.resources.Ensure(WaitOtherMaterial);
         other.state = MaterialRenderState::Ready;
         other.textures = Span<const AssetId>(&NewTexture, 1);
     }
@@ -514,7 +514,7 @@ TEST(WorldIntegration_TextureStreamingFollowsTheScene) {
 
     // 가까운 자리에서 읽기를 붙잡아 두면 바뀌지 않는다.
     StaticMeshLoadInfo info = rig.scene.MeshInfo();
-    info.renderSlotMaterials[0] = OtherMaterial;
+    info.renderSlotMaterials[0] = WaitOtherMaterial;
     rig.streamed.mips.source.immediate = false;
     REQUIRE(rig.scene.ApplyMesh(info));
     for (uint32 frame = 0; frame < 20; ++frame) {
@@ -559,7 +559,7 @@ TEST(WorldIntegration_TextureStreamingFollowsTheCameraDirection) {
     rig.LookNear(180.0);
     REQUIRE(rig.Run(HiddenFrames));
     StaticMeshLoadInfo info = rig.scene.MeshInfo();
-    info.renderSlotMaterials[0] = OtherMaterial;
+    info.renderSlotMaterials[0] = WaitOtherMaterial;
     rig.streamed.mips.source.immediate = false;
     REQUIRE(rig.scene.ApplyMesh(info));
     for (uint32 frame = 0; frame < 20; ++frame) {

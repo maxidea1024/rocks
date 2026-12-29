@@ -402,6 +402,67 @@ TEST(PlumeSchema_PortCallUpgrade) {
     CHECK(succeeded);
 }
 
+TEST(PlumeSchema_PortCallUpgradeCopy) {
+    // 사본 판 올리기(9.7.4절 PUD405): 원본은 그대로이고 올린 사본을 out에 준다. 올릴 노드가 없으면
+    // 거짓이고 out은 그대로다. 결과 항목은 PlumeUpgradePortCalls와 같다.
+    (void)PlumeEnsureFixturePorts();
+    PlumeSchemaEnv env;
+    REQUIRE(env.ready);
+    PlumeSchemaDocument doc(env);
+    const PlumeGraphPin fixture = env.Pin("Fixture", "PlumeFixturePort");
+    const Guid scale =
+        AddPortCall(doc, "PlumeFixturePort", "Scale", 0, {fixture, env.Pin("in", "float")}, {});
+    const Guid number = AddInput(doc, "Number", "float");
+    SetValue(doc, scale, "in", 5.0f);
+    doc.Connect(number, "Output", scale, "in");
+    REQUIRE(doc.ready);
+
+    nodegraph::GraphDocument upgraded(env.allocator);
+    Array<PlumePortUpgradeEntry> entries(env.allocator);
+    auto made =
+        PlumeUpgradePortCallsCopy(doc.document, env.objects, env.allocator, upgraded, entries);
+    REQUIRE(made);
+    CHECK(made.Value());
+    REQUIRE(entries.Size() == 1);
+    CHECK(entries[0].node == scale);
+    CHECK(entries[0].result == PlumePortUpgradeResult::Upgraded);
+
+    // 원본은 판 0·옛 핀·옛 간선 그대로다.
+    PlumeCallNodeProperties original(env.objects.ObjectAllocator());
+    LoadCall(env, *doc.Find(scale), original);
+    CHECK(original.functionVersion == 0);
+    CHECK(FindPin(env, original.inputs, "in") != nullptr);
+    CHECK(FindEdge(doc, number, "Output", scale, "in") != nullptr);
+
+    // 사본은 판 1·새 핀·새 간선이다.
+    const nodegraph::GraphNode* copied = nullptr;
+    for (const nodegraph::GraphNode& candidate : upgraded.graphs[0].nodes) {
+        copied = candidate.id == scale ? &candidate : copied;
+    }
+
+    REQUIRE(copied != nullptr);
+    PlumeCallNodeProperties after(env.objects.ObjectAllocator());
+    LoadCall(env, *copied, after);
+    CHECK(after.functionVersion == 1);
+    CHECK(FindPin(env, after.inputs, "value") != nullptr);
+    bool movedEdge = false;
+    for (const nodegraph::GraphEdge& edge : upgraded.graphs[0].edges) {
+        movedEdge = movedEdge || (edge.fromNode == number && edge.toNode == scale &&
+                                  edge.toPin == env.Intern("value"));
+    }
+
+    CHECK(movedEdge);
+
+    // 올린 사본을 다시 넣으면 올릴 노드가 없다: 거짓, out 그대로(AlreadyCurrent 항목).
+    nodegraph::GraphDocument again(env.allocator);
+    auto none = PlumeUpgradePortCallsCopy(upgraded, env.objects, env.allocator, again, entries);
+    REQUIRE(none);
+    CHECK(!none.Value());
+    CHECK(again.graphs.IsEmpty());
+    REQUIRE(entries.Size() == 1);
+    CHECK(entries[0].result == PlumePortUpgradeResult::AlreadyCurrent);
+}
+
 TEST(PlumeSchema_PortCallUpgradeKeyConflict) {
     (void)PlumeEnsureFixturePorts();
     PlumeSchemaEnv env;

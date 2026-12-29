@@ -119,6 +119,7 @@
 | text-check가 고치지 않은 번역 파일을 틀렸다고 한다 | 7.32 |
 | 모두 컴파일된 뒤 빌드가 `Include ownership check failed`로 실패한다 | 7.33 |
 | 접근성 시험이 드물게 `SystemAllocator destroyed with live allocations`로 끝난다 | 7.34 |
+| policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다 | 7.35 |
 | 빌드가 `Process/pipe deadline expired: clang-cl.exe`나 `exceeded its 20-minute time limit`로 끝난다 | 7.36 |
 | 머티리얼 소스를 고쳤는데 화면은 옛 설정으로 나온다 | 7.37 |
 | 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다 | 7.38 |
@@ -126,6 +127,9 @@
 | 다층 저장의 밝기가 CPU 기준과 1% 안팎으로 다르다 | 7.40 |
 | 다시 쿠킹했는데 장면 시험이 옛 결과로 실패한다 | 7.41 |
 | Sandbox에서 텍스처 스트리밍이 전혀 일어나지 않는다 | 7.42 |
+| 텍스처를 CPU 전용으로 바꿔도 머티리얼 노드에 앞 그림이 남는다 | 7.43 |
+| 시험 파일을 더했더니 EngineTests만 `reference to ... is ambiguous`로 컴파일되지 않는다 | 7.44 |
+| GPU 장치가 끊겼는데(`Destroyed`) 로그에 이유가 없다 | 7.45 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -819,6 +823,13 @@
 - **고침:** `Close`가 `Array::Empty`로 저장소까지 돌려준다. OS가 참조를 늦게 놓는 상황은 `PlatformWindow_AccessibilityClosedEventsKeepNoStorage`가 만든다.
 - **같은 실수를 피하려면:** 할당자보다 오래 살 수 있는 객체(COM, 다른 스레드가 쥔 참조)가 배열을 비울 때는 `Reset`이나 `Clear`가 아니라 `Empty`를 쓴다.
 
+### 7.35 policy가 많은 모듈의 Private 헤더에 `module-api-macro`를 낸다
+
+- **증상:** 트렁크를 합친 뒤 `Rocks.ToolTests policy`가 고치지 않은 여러 모듈(Ignis·PoseRetarget·DynamicMeshFramework 등)의 Private 헤더에 `ROCKS_…_API is not used in a private header`를 170건쯤 낸다.
+- **원인:** 병합 전에 만든 검사 도구(`Rocks.Tooling.Checks.dll`)를 썼다. 트렁크가 예외 목록(`PolicyChecks.ApiMacros.cs`의 `ExportedPrivateHeaders`)을 고쳤는데, 옛 도구는 그 목록을 모른다. `Rocks.Engine.Rules.csproj`만 다시 빌드하면 검사 도구는 그대로다.
+- **확인한 방법:** 병합 HEAD(2c467e5b38)에서 네 프로젝트를 다시 빌드하고 policy를 돌리니 rc 0, 위반 0건이었다(같은 HEAD에서 옛 도구로는 171건).
+- **고침:** 병합한 뒤에는 `Programs/Rocks.Tools.csproj`·`Programs/Rocks.Build.Cli/Rocks.Build.Cli.csproj`·`Programs/Rocks.ToolTests/Rocks.ToolTests.csproj`·`Build/Rules/Rocks.Engine.Rules.csproj`를 다시 빌드하고 policy를 돌린다(7.32의 text-check와 같은 원인).
+
 ### 7.36 빌드가 `Process/pipe deadline expired: clang-cl.exe`로 끝난다
 
 - **증상:** 컴파일 오류 없이 이 한 줄만 남기고 빌드가 실패한다. 다시 돌리거나 `--jobs`를 낮춰도 같은 자리에서 실패한다. 2026-12-29 뒤의 도구는 앞에 `Link action for … exceeded its 20-minute time limit.`처럼 어느 action인지 적는다.
@@ -868,6 +879,18 @@
 - **증상:** 머티리얼 노드나 UI 머티리얼 미리보기에 보이는 텍스처를 CPU 전용으로 다시 저장하면, 그림이 이미 놓은 GPU 텍스처를 계속 가리킨다.
 - **원인:** 노드가 쓰는 텍스처의 목록은 새 판이 준비되었을 때만 다시 이었다. 그릴 수 없게 된 경우는 바뀐 것으로 보지 않았다.
 - **고침:** 보이던 텍스처를 그릴 수 없게 되면 앞 그림을 치우고 까닭을 보인다(`MaterialNodeTextures::IsStale`). 텍스처가 돌아오면 다시 그린다.
+
+### 7.44 시험 파일을 더했더니 EngineTests만 `reference to ... is ambiguous`로 컴파일되지 않는다
+
+- **원인:** 시험의 `.cpp`도 여러 개를 한 번에 묶어 컴파일한다. 시험 파일은 자기 이름이 붙은 namespace를 `using namespace`로 열므로, 같은 묶음에 든 두 파일이 같은 상수나 타입 이름을 쓰면 어느 것인지 정하지 못한다. 파일을 하나씩 컴파일해 보면 드러나지 않는다.
+- **고침:** 이름을 파일마다 다르게 짓는다. `TextureCount`나 `OtherMaterial`처럼 흔한 이름은 시험 대상을 붙인다.
+- **미리 보는 법:** `out/dotnet-windows-enginetests-debug/Unity/EngineTests/`의 묶음 파일에서 새 파일과 함께 묶인 파일을 찾아 이름을 견준다.
+
+### 7.45 GPU 장치가 끊겼는데(`Destroyed`) 로그에 이유가 없다
+
+- **증상:** 렌더 lane이 몇 초 기다린 뒤 `Destroyed`로 멈춘다. `device removed` 줄은 없다.
+- **원인:** 장치가 끊긴 것을 실패한 호출이 아니라 fence의 완료 값으로 먼저 알 때가 있다. 그 길은 손실만 알리고 이유를 남기지 않았다.
+- **고침:** D3D12와 D3D11 모두, 어느 길로 알든 `GetDeviceRemovedReason`의 값을 Error로 한 번 남긴다. `DXGI_ERROR_DEVICE_HUNG`이면 GPU 작업 하나가 너무 오래 걸렸거나 잘못된 명령이고, `DXGI_ERROR_DEVICE_RESET`이나 `DXGI_ERROR_DRIVER_INTERNAL_ERROR`면 드라이버 쪽부터 본다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 

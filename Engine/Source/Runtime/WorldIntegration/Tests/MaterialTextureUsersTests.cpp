@@ -15,7 +15,7 @@ using namespace rocks;
 
 namespace material_texture_users_tests_file {
 
-constexpr uint32 TextureCount = 3;
+constexpr uint32 UsedTextureCount = 3;
 
 // 텍스처 셋을 쓰는 머티리얼 기술 하나다. artifact는 둘이다.
 struct UserInput {
@@ -57,7 +57,7 @@ struct UserInput {
         render::RenderMaterialDesc desc;
         desc.artifacts = artifacts.View();
         desc.parameters = parameters.View();
-        desc.referencedTextureCount = TextureCount;
+        desc.referencedTextureCount = UsedTextureCount;
         return desc;
     }
 
@@ -84,7 +84,7 @@ TEST(WorldIntegration_MaterialTextureUsersOfAnyShader) {
         const render::RenderMaterialDesc desc = input.Desc();
         Array<TextureUserKind> users(input.system);
         REQUIRE(BuildMaterialTextureUsers(desc, users));
-        REQUIRE(users.Size() == TextureCount);
+        REQUIRE(users.Size() == UsedTextureCount);
         CHECK(users[0] == TextureUserKind::Streamed);
         CHECK(users[1] == TextureUserKind::Full && users[2] == TextureUserKind::Full);
         CHECK(MaterialTextureParameterUser(desc, 0) == TextureUserKind::Full);
@@ -112,7 +112,7 @@ TEST(WorldIntegration_MaterialTextureUsersOfVirtualTextureOutput) {
             const render::RenderMaterialDesc desc = input.Desc();
             Array<TextureUserKind> users(input.system);
             REQUIRE(BuildMaterialTextureUsers(desc, users));
-            REQUIRE(users.Size() == TextureCount);
+            REQUIRE(users.Size() == UsedTextureCount);
             CHECK(users[0] == expected && users[1] == expected);
             CHECK(users[2] == TextureUserKind::Streamed);
             CHECK(MaterialTextureParameterUser(desc, 0) == expected);
@@ -125,7 +125,7 @@ TEST(WorldIntegration_MaterialTextureUsersOfVirtualTextureOutput) {
 // 바꾸지 않는다.
 TEST(WorldIntegration_MaterialTextureUsersSkipOtherTables) {
     UserInput input;
-    input.AddParameter(TextureCount);
+    input.AddParameter(UsedTextureCount);
     input.AddParameter(0);
     for (const material::MaterialTextureKind kind :
          {material::MaterialTextureKind::SparseVolumeTexture,
@@ -134,13 +134,13 @@ TEST(WorldIntegration_MaterialTextureUsersSkipOtherTables) {
         input.AddSlot(0, 1, 1, true, kind);
     }
 
-    input.AddSlot(0, TextureCount, material::NoMaterialReference, true);
+    input.AddSlot(0, UsedTextureCount, material::NoMaterialReference, true);
     input.AddSlot(0, 0, 0, true);
     input.AddSlot(0, 0, 7, true);
     const render::RenderMaterialDesc desc = input.Desc();
     Array<TextureUserKind> users(input.system);
     REQUIRE(BuildMaterialTextureUsers(desc, users));
-    REQUIRE(users.Size() == TextureCount);
+    REQUIRE(users.Size() == UsedTextureCount);
     for (const TextureUserKind user : users) {
         CHECK(user == TextureUserKind::Streamed);
     }

@@ -621,38 +621,26 @@ struct ReadbackRecord {
     uint32 images = 1;
 };
 
+class D3D12Device;
+
 // fence 관찰 스레드가 제출 하나의 완료를 기다리는 경계다. 장치가 제거되면 fence 완료 값이
 // UINT64_MAX가 되어 대기가 풀린다(D3D12 device removed 규칙).
 class D3D12FenceSource final : public FenceWaitSource {
 public:
-    bool WaitSubmission(uint64 value, void* token) noexcept override {
-        (void)token;
-        uint64 completed = fence->GetCompletedValue();
-        if (completed == RemovedFenceValue) {
-            return false;
-        }
-
-        if (completed >= value) {
-            return true;
-        }
-
-        if (FAILED(fence->SetEventOnCompletion(value, event))) {
-            return false;
-        }
-
-        WaitForSingleObject(event, INFINITE);
-        completed = fence->GetCompletedValue();
-        return completed != RemovedFenceValue;
-    }
+    bool WaitSubmission(uint64 value, void* token) noexcept override;
 
     // 장치 제거 뒤 fence가 돌려주는 완료 값이다.
     static constexpr uint64 RemovedFenceValue = NumericLimits<uint64>::Max();
 
+    // 손실의 이유를 남길 장치다. 관찰 스레드가 도는 동안 살아 있다.
+    D3D12Device* device = nullptr;
     ID3D12Fence* fence = nullptr;
     HANDLE event = nullptr;
 };
 
 class D3D12Device final : public Device, private CommandContext {
+    friend class D3D12FenceSource;
+
 public:
     explicit D3D12Device(Allocator& allocator) noexcept;
 
@@ -1043,8 +1031,11 @@ private:
     bool CopyStage(const char* stage) noexcept;
 
     // API 실패가 장치 제거 때문이면 손실을 게시한다(기다리는 쪽을 Destroyed로 깨운다). 손실 전이 때
-    // GetDeviceRemovedReason과 함께 Error를 한 번 남긴다.
+    // GetDeviceRemovedReason과 함께 Error를 한 번 남긴다. 어느 스레드에서나 부른다.
     void DetectLost(HRESULT failure) noexcept;
+
+    // fence의 완료 값이 RemovedFenceValue였다. 실패한 호출이 없어도 이유를 남기고 손실을 게시한다.
+    void DetectRemovedFence() noexcept;
 
 public:
     // DeviceCreateReport를 채운다(생성 실패, CreateD3D12Device가 부른다).

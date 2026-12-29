@@ -306,6 +306,8 @@ const char* MeshIssueName(MeshIssue issue) noexcept {
         return "RenderPolyte";
     case MeshIssue::RenderAreaSampling:
         return "RenderAreaSampling";
+    case MeshIssue::RenderRegionSampling:
+        return "RenderRegionSampling";
     case MeshIssue::RenderSectionRange:
         return "RenderSectionRange";
     case MeshIssue::RenderInfluenceLayout:
