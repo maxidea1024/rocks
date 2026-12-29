@@ -82,24 +82,41 @@ public:
     // 첫 LOD가 준비됐는가다. 인스턴스 묶음은 이때부터 준비된 LOD만으로 그린다.
     bool HasFirstLod(uint32 list) const noexcept;
 
-    // LOD가 하나 준비될 때마다 커진다. 보낸 뒤에 늘어난 LOD가 있는지를 안다.
-    uint32 RevisionOf(uint32 list) const noexcept;
+    // 준비된 LOD(ForEachReadyLod)가 달라질 때마다 바뀐다. 보낸 뒤에 늘어난 LOD가 있는지를 안다.
+    // 목록마다 달라서 같은 번호를 다시 쓰는 목록도 구분한다. None은 0이다.
+    uint64 RevisionOf(uint32 list) const noexcept;
 
-    // LOD가 머티리얼을 잡거나 준비될 때마다 커진다. 목록이 쓰는 텍스처를 다시 적을 때를 안다.
-    uint32 TextureRevisionOf(uint32 list) const noexcept;
+    // 머티리얼을 잡은 LOD(ForEachUsedLod)가 달라지거나 준비될 때마다 바뀐다. 목록이 쓰는 텍스처를
+    // 다시 적을 때를 안다. 목록마다 다르다. None은 0이다.
+    uint64 TextureRevisionOf(uint32 list) const noexcept;
 
     // 잡은 섹션 머티리얼과 섹션마다 렌더러에 보낼 id다. 둘의 크기는 같다. None이면 비어 있다.
     // 목록을 준비하거나 놓을 때까지 유효하다.
     Span<const SceneMaterialRef> MaterialsOf(uint32 list) const noexcept;
     Span<const render::RenderMaterialId> MaterialIdsOf(uint32 list) const noexcept;
 
-    // 머티리얼을 잡은 LOD마다 use(mesh, materials, drawn)를 부른다. drawn은 섹션마다 렌더러에 보낼
-    // id이고, LOD가 아직 준비되지 않았으면 비어 있다. None이면 무동작이다. use가 실패하면 멈추고 그
-    // 오류를 돌려준다.
-    template <class Use>
-    Result<void> ForEachUsedLod(uint32 list, Use&& use) const noexcept {
+    // 준비된 LOD마다 visit(메시, 섹션 머티리얼)을 부른다. None이면 무동작이다.
+    template <class Visitor>
+    void ForEachReadyLod(uint32 list, Visitor&& visit) const noexcept {
         if (list == None) {
-            return Result<void>::Success();
+            return;
+        }
+
+        const List& entry = *lists_[list];
+        for (const Lod& lod : entry.lods) {
+            if (lod.state == LodState::Ready) {
+                visit(lod.mesh, entry.materials.View().Slice(lod.firstMaterial, lod.materialCount));
+            }
+        }
+    }
+
+    // 머티리얼을 잡은 LOD마다 visit(메시, 섹션 머티리얼, drawn)을 부른다. 아직 읽는 LOD도 준다.
+    // drawn은 섹션마다 렌더러에 보낼 id이고, LOD가 준비되지 않았으면 비어 있다. None이면
+    // 무동작이다.
+    template <class Visitor>
+    void ForEachUsedLod(uint32 list, Visitor&& visit) const noexcept {
+        if (list == None) {
+            return;
         }
 
         const List& entry = *lists_[list];
@@ -114,12 +131,8 @@ public:
                 lod.state == LodState::Ready
                     ? entry.materialIds.View().Slice(lod.firstMaterial, lod.materialCount)
                     : Span<const render::RenderMaterialId>{};
-            if (auto used = use(lod.mesh, materials, drawn); !used) {
-                return used;
-            }
+            visit(lod.mesh, materials, drawn);
         }
-
-        return Result<void>::Success();
     }
 
     // 목록의 섹션 머티리얼이 component가 지금 쓰는 것과 같은가다. 끝나지 않은 목록은 거짓이다.
@@ -183,8 +196,8 @@ private:
 
         InstanceLodSource source;
         uint32 users = 0;
-        uint32 revision = 0;
-        uint32 textureRevision = 0;
+        uint64 revision = 0;
+        uint64 textureRevision = 0;
         bool complete = false;
         Array<Lod> lods;
         // 잡은 것만 있다. 머티리얼이 없거나 잡을 수 없는 섹션은 null이고, 실패한 머티리얼은 id만
@@ -197,9 +210,8 @@ private:
     Result<void> PrepareLod(List& list, Lod& lod, RenderSceneConnection& connection,
                             const AssetLease* held, const MeshComponent& component) noexcept;
     // slots의 머티리얼을 모두 잡거나 하나도 잡지 않는다.
-    static Result<void> UseMaterials(List& list, Lod& lod, RenderSceneConnection& connection,
-                                     Span<const uint32> slots,
-                                     const MeshComponent& component) noexcept;
+    Result<void> UseMaterials(List& list, Lod& lod, RenderSceneConnection& connection,
+                              Span<const uint32> slots, const MeshComponent& component) noexcept;
     static bool AreMaterialsReady(List& list, const Lod& lod,
                                   const RenderSceneConnection& connection) noexcept;
 
@@ -210,6 +222,7 @@ private:
     // 사용자가 없어 Flush를 기다리는 목록이다.
     uint32 releasedCount_ = 0;
     uint32 liveCount_ = 0;
+    uint64 lastRevision_ = 0;
 };
 
 } // namespace rocks

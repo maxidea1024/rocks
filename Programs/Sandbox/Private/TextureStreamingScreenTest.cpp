@@ -48,6 +48,8 @@ constexpr const char* Enable = "--set=render.texture_streaming.enable=true";
 constexpr const char* Disable = "--set=render.texture_streaming.enable=false";
 constexpr const char* AmpleBoost = "--set=render.texture_streaming.boost=2";
 constexpr const char* AmplePool = "--set=render.texture_streaming.pool_size_mb=4096";
+// 풀을 장치 메모리에 맞추면 장치마다 예산이 달라 견줄 수 없다.
+constexpr const char* FixedPool = "--set=render.texture_streaming.vram_percent=0";
 constexpr const char* LowerMips = "--set=render.texture_streaming.mip_bias=2";
 // 표시 색의 dither는 자리와 프레임마다 다르다. 8 bit로 반올림하면 보이지 않을 만큼 줄인다.
 constexpr const char* NoDither = "--set=render.post_processing.quantization_dither_bits=16";
@@ -330,7 +332,7 @@ private:
         (void)graphics.TryAppendFormat("--graphics={}", StringView(device_));
         (void)cooked.TryAppendFormat("--set=asset.cooked_root={}", root_);
         for (const char* text : {"--engine", "--window", "--fixed-frame-delta", "--no-splash",
-                                 "--ignore-input", NoDither, "--showcase"}) {
+                                 "--ignore-input", NoDither, FixedPool, "--showcase"}) {
             arguments.Add(StringView(text));
         }
     }

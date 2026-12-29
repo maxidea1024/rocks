@@ -580,6 +580,9 @@ struct TextureDesc {
     //   device.CopyTextureMips(grown.Value(), 1, current, 0, currentMips);
     //   device.UploadTextureFromStaging(grown.Value(), 0, staging, 0);
     bool deferredContents = false;
+    // mip을 스트리밍하는 텍스처다. 장치가 그 메모리를 따로 센다(DeviceMemoryUsage::
+    // streamedTextureBytes). 만드는 방법과 그리는 결과는 바꾸지 않는다.
+    bool isStreamed = false;
 };
 
 // 초기 픽셀 없이 만드는 텍스처인가다(TakesInitialPixels가 거짓인 용도이거나 deferredContents:
@@ -1396,6 +1399,19 @@ struct ReadbackRequest {
     ReadbackHandle handle;
     GpuFencePoint completion;
     uint64 bytes = 0;
+};
+
+// 장치가 만들어 아직 해제하지 않은 자원이 차지하는 장치 메모리다(Device::QueryMemoryUsage). 놓은
+// 자원은 fence가 끝나 실제로 해제될 때 빠진다. 장치가 스스로 센 값이라 드라이버와 다른 프로그램의
+// 몫은 들지 않는다. 스왑체인의 화면 버퍼와 시스템 메모리(업로드 ring, staging, readback, 상수)도
+// 세지 않는다.
+struct DeviceMemoryUsage {
+    // TextureDesc::isStreamed로 만든 텍스처다. 해제를 기다리는 것도 든다.
+    uint64 streamedTextureBytes = 0;
+    // 그 가운데 놓았지만 fence를 기다리는 것이다.
+    uint64 retiringStreamedBytes = 0;
+    // 그 밖의 텍스처, 버퍼, transient heap, 가속 구조다.
+    uint64 otherBytes = 0;
 };
 
 // 업로드 경로 진단이다(RenderBase GX8).

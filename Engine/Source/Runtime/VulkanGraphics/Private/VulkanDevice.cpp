@@ -639,6 +639,12 @@ Result<void> VulkanDevice::CreateLogicalDevice(const DeviceDesc& desc) noexcept 
         enabled[enabledCount++] = VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
     }
 
+    memoryBudgetExtension_ =
+        HasExtension(extensions, extensionCount, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (memoryBudgetExtension_) {
+        enabled[enabledCount++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+    }
+
     // ASTC HDR 형식(VK_FORMAT_ASTC_*_SFLOAT_BLOCK)은 확장 형식이다. 확장과 기능을 켜지 않으면 그
     // 형식을 묻거나 쓸 수 없다(Docs/Design/PixelFormat 14.2절).
     const bool astcHdrExtension = HasExtension(extensions, extensionCount,

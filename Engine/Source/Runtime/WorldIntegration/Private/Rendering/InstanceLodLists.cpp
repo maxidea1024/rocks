@@ -42,6 +42,8 @@ Result<uint32> InstanceLodLists::Create(const InstanceLodSource& source,
 
     list.source = source;
     list.users = 1;
+    list.revision = ++lastRevision_;
+    list.textureRevision = list.revision;
     for (uint32 index = 0; index < source.lodCount; ++index) {
         const uint32 lod = source.firstLod + index;
         list.lods[index].mesh =
@@ -107,17 +109,18 @@ Result<void> InstanceLodLists::Prepare(uint32 list, RenderSceneConnection& conne
     Result<void> first = Result<void>::Success();
     bool complete = true;
     for (Lod& lod : entry.lods) {
-        const bool wasLoading = lod.state == LodState::Loading;
-        if (wasLoading) {
+        if (lod.state == LodState::Loading) {
             if (auto prepared = PrepareLod(entry, lod, connection, held, component);
                 !prepared && first) {
                 first = Move(prepared);
             }
+
+            if (lod.state == LodState::Ready) {
+                entry.revision = ++lastRevision_;
+                entry.textureRevision = entry.revision;
+            }
         }
 
-        const bool isReady = wasLoading && lod.state == LodState::Ready;
-        entry.revision += isReady ? 1u : 0u;
-        entry.textureRevision += isReady ? 1u : 0u;
         complete = complete && lod.state != LodState::Loading;
     }
 
@@ -216,7 +219,7 @@ Result<void> InstanceLodLists::UseMaterials(List& list, Lod& lod, RenderSceneCon
     lod.firstMaterial = static_cast<uint32>(first);
     lod.materialCount = static_cast<uint32>(slots.Size());
     lod.materialsUsed = true;
-    ++list.textureRevision;
+    list.textureRevision = ++lastRevision_;
     return Result<void>::Success();
 }
 
@@ -269,12 +272,12 @@ bool InstanceLodLists::HasFirstLod(uint32 list) const noexcept {
     return lists_[list]->lods[0].state == LodState::Ready;
 }
 
-uint32 InstanceLodLists::RevisionOf(uint32 list) const noexcept {
-    return lists_[list]->revision;
+uint64 InstanceLodLists::RevisionOf(uint32 list) const noexcept {
+    return list != None ? lists_[list]->revision : 0;
 }
 
-uint32 InstanceLodLists::TextureRevisionOf(uint32 list) const noexcept {
-    return lists_[list]->textureRevision;
+uint64 InstanceLodLists::TextureRevisionOf(uint32 list) const noexcept {
+    return list != None ? lists_[list]->textureRevision : 0;
 }
 
 Span<const SceneMaterialRef> InstanceLodLists::MaterialsOf(uint32 list) const noexcept {

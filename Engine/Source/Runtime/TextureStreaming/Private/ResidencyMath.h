@@ -20,6 +20,11 @@ inline constexpr int32 HiddenPriorityRange = 255;
 // 비스트리밍이 조금 줄어 생긴 몫은 이 프레임 수(1초) 동안 이어져야 예산에 돌려준다.
 inline constexpr uint32 BudgetGrowthFrames = 60;
 
+// 0보다 작아지지 않는 뺄셈이다.
+constexpr uint64 SaturatingSubtract(uint64 value, uint64 amount) noexcept {
+    return value > amount ? value - amount : 0;
+}
+
 // 우선순위가 같은 두 텍스처 가운데 left가 먼저인지다. 등록 순서는 실행마다 다를 수 있으므로 desc의
 // 값을 먼저 보고, 그것도 같으면 자리 번호가 큰 것이 먼저다.
 constexpr bool WinsTie(uint64 leftBreaker, uint32 leftIndex, uint64 rightBreaker,

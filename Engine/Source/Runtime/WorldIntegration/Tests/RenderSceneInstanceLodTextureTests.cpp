@@ -23,7 +23,10 @@ constexpr AssetId NearTexture{Guid{0x494c545500000000ull, 2}};
 constexpr AssetId FarTexture{Guid{0x494c545500000000ull, 3}};
 constexpr AssetId CommonTexture{Guid{0x494c545500000000ull, 4}};
 constexpr AssetId EditedTexture{Guid{0x494c545500000000ull, 5}};
+constexpr AssetId Ground{Guid{0x494c545500000000ull, 6}};
 constexpr float LodSizes[] = {1.0f, 0.5f, 0.25f};
+// 200 m 볼륨을 256 × 256 타일로 나눈 texel의 길이(cm)다.
+constexpr double PageTexel = 20000.0 / 65536.0;
 
 // 인스턴스 하나인 묶음이다. LOD 2만 섹션이 둘이고, 둘째 섹션(슬롯 1)은 FarMaterial이다. 첫 섹션의
 // 밀도는 10, 둘째는 40이다.
@@ -71,6 +74,22 @@ struct LodTextureRig : TextureUseRig {
     template <class Function>
     bool Edit(Function&& function) noexcept {
         return IsTrue(world->With<InstancedStaticMeshComponent>(component, function));
+    }
+
+    // 묶음이 Ground에 그리게 하고, 그것을 담는 200 m 볼륨을 놓는다.
+    bool PaintGround() noexcept {
+        render::RenderVirtualTextureVolumeDesc volume;
+        volume.texture = render::RenderVirtualTextureId{Ground};
+        volume.localToWorld.translation = Vec3d(-10000.0, -10000.0, -10000.0);
+        volume.localToWorld.scale = Vec3d(20000.0, 20000.0, 20000.0);
+        volume.order = scene->NextVirtualTextureVolumeOrder();
+        return scene->AddVirtualTextureVolume(volume).IsOk() &&
+               Edit([this](InstancedStaticMeshComponent& group) noexcept {
+                   SoftObjectRef<Object> reference(allocator);
+                   reference.asset = Ground;
+                   return group.SetVirtualTextures(Span<const SoftObjectRef<Object>>(&reference, 1))
+                       .IsOk();
+               });
     }
 
     bool Steps(int32 count) noexcept {
@@ -140,6 +159,35 @@ TEST(WorldIntegration_InstanceLodTexturesFollowArrival) {
     CHECK(rig.recorded.Measures(CommonTexture, 40.0f));
     CHECK(rig.recorded.LiveCount() == 1 && rig.recorded.removes == 0);
     CHECK(rig.StaysQuiet());
+}
+
+// 가상 텍스처에도 그리는 묶음은 목록 하나를 화면과 페이지의 기록이 함께 쓴다. 화면은 잰 크기로,
+// 페이지는 texel에 맞는 크기로 적고, 늦게 온 LOD는 두 기록에 모두 더한다.
+TEST(WorldIntegration_InstanceLodTexturesFillPages) {
+    LodTextureRig rig;
+    rig.resources.waitingLod = 2;
+    REQUIRE(rig.Open() && rig.PaintGround() && rig.Steps(3));
+    REQUIRE(rig.recorded.LiveCount() == 2 && rig.recorded.PageUser() < 2);
+    CHECK(rig.recorded.Fixes(NearTexture, 10.0 / PageTexel));
+    CHECK(rig.recorded.Fixes(CommonTexture, 10.0 / PageTexel));
+    CHECK(rig.recorded.UseOf(FarTexture, rig.recorded.PageUser()) == nullptr);
+    CHECK(rig.recorded.UseOf(FarTexture, 1 - rig.recorded.PageUser()) == nullptr);
+
+    rig.resources.waitingLod = NumericLimits<uint32>::Max();
+    REQUIRE(rig.Steps(3));
+    REQUIRE(rig.recorded.LiveCount() == 2 && rig.recorded.PageUser() < 2);
+    CHECK(rig.recorded.Fixes(NearTexture, 10.0 / PageTexel));
+    CHECK(rig.recorded.Fixes(FarTexture, 40.0 / PageTexel));
+    CHECK(rig.recorded.Fixes(CommonTexture, 40.0 / PageTexel));
+    const TextureUse* const screen = rig.recorded.UseOf(FarTexture, 1 - rig.recorded.PageUser());
+    REQUIRE(screen != nullptr);
+    CHECK(screen->kind == TextureUseKind::Measured);
+    CHECK(rig.resources.Ensure(FarMaterial).unmeasuredUsers == 0);
+    CHECK(rig.StaysQuiet());
+
+    REQUIRE(rig.world->DestroyComponent(rig.component));
+    REQUIRE(rig.Steps(3));
+    CHECK(rig.recorded.LiveCount() == 0 && rig.resources.Ensure(FarMaterial).users == 0);
 }
 
 // 먼 LOD만 쓰는 머티리얼을 고쳐 저장하면 목록을 다시 적는다.

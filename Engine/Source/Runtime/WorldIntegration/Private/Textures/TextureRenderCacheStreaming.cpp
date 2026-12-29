@@ -40,6 +40,35 @@ render::CookedTextureIssue CheckStreamedMips(const TexturePlatformData& data,
     return render::CookedTextureIssue::None;
 }
 
+// 쿠킹 바이트로 채운 mipBytes를 장치가 할당하는 크기로 바꾼다. describe(첫 mip)는 그 mip부터 가진
+// 텍스처의 설정이다. 장치가 답하지 못한 mip 수는 앞의 크기에 쿠킹 바이트만 더한다: 아무것도 답하지
+// 못하는 장치에서는 모두 쿠킹 바이트 그대로다.
+template <class Describe>
+void UseAllocatedSizes(TextureAllocationSizes& sizes, const Describe& describe,
+                       streaming::StreamingTextureDesc& plan) noexcept {
+    const uint32 tail = plan.residentTailMips;
+    uint64 cookedBefore = plan.BytesFor(tail);
+    uint64 bytesBefore = 0;
+    for (uint32 mips = tail; mips <= plan.mipCount; ++mips) {
+        const uint64 cooked = plan.BytesFor(mips);
+        uint64 bytes = sizes.BytesOf(describe(plan.mipCount - mips));
+        if (bytes == 0) {
+            bytes = mips == tail ? cooked : bytesBefore + (cooked - cookedBefore);
+        }
+
+        // 계획은 mip이 늘 때 바이트가 줄지 않는다고 본다.
+        bytes = math::Max(bytes, bytesBefore);
+        plan.mipBytes[mips - 1] = bytes;
+        cookedBefore = cooked;
+        bytesBefore = bytes;
+    }
+
+    // 꼬리보다 적은 mip 수는 쓰이지 않는다. 커지기만 한다는 규칙만 지킨다.
+    for (uint32 mips = 1; mips < tail; ++mips) {
+        plan.mipBytes[mips - 1] = math::Min(plan.BytesFor(mips), plan.BytesFor(tail));
+    }
+}
+
 } // namespace
 
 // ---- 등록 ----
@@ -114,8 +143,9 @@ Result<void> TextureRenderCache::DescribeStreaming(AssetId texture, const Textur
     desc.handle = version.info.handle;
     desc.fullDesc = full;
     desc.plan = plan.Value();
+    desc.group = streaming::MakeTextureGroupLimits(data.streaming);
+    UseAllocatedSizes(sizes_, describe, desc.plan);
     desc.residentMips = tail.mipLevels;
-    version.requiredMips = data.numMips - optional;
     version.pending = Move(pending.Value());
     return Result<void>::Success();
 }
@@ -216,7 +246,7 @@ bool TextureRenderCache::IsStreamedReady(const Version& version) const noexcept 
     // 한 번이라도 켜져 있었으면 그때 이미 보였다.
     return version.streamed.IsNull() || version.shownStreamed || streamer_.IsEnabled() ||
            version.enabledChanges != streamer_.EnabledChanges() ||
-           streamer_.KeptMips(version.streamed) >= version.requiredMips ||
+           streamer_.KeptMips(version.streamed) >= streamer_.RequiredMips(version.streamed) ||
            streamer_.HasFixedFailed(version.streamed);
 }
 
@@ -246,6 +276,27 @@ TextureRenderInfo TextureRenderCache::InfoOf(const Version& version,
     info.state = failed ? TextureRenderState::Failed : TextureRenderState::Uploading;
     info.error = failed ? version.streamError : ErrorCode::None;
     return info;
+}
+
+TexturePinStatus TextureRenderCache::PinStatus(TexturePinId pin) const noexcept {
+    TexturePinStatus status = streamer_.PinStatus(pin);
+    const TexturePinDesc* desc = streamer_.FindPin(pin);
+    const Entry* entry = desc != nullptr ? entries_.Find(desc->texture) : nullptr;
+    // 등록한 텍스처는 streamer가 답한다.
+    if (entry == nullptr || !entry->current.streamed.IsNull()) {
+        return status;
+    }
+
+    const TextureRenderInfo& info = entry->current.info;
+    if (info.state == TextureRenderState::Ready) {
+        status.state = TexturePinState::Ready;
+        status.mips = math::Min(desc->mips, info.mips - info.baseMip);
+    } else if (info.state == TextureRenderState::Failed ||
+               info.state == TextureRenderState::CpuPlaceholder) {
+        status.state = TexturePinState::Failed;
+    }
+
+    return status;
 }
 
 void TextureRenderCache::CollectChanges() noexcept {

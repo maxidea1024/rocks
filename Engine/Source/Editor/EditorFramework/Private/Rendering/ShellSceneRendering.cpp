@@ -455,7 +455,12 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     connection_->DeliverResults(notices_.View());
     render::TextureStreamingSettings settings = render::TextureStreamingSettingsFromCVars();
     // 편집하는 텍스처가 저절로 흐려지면 안 된다(Docs/Design/TextureStreaming 5.7.5절).
-    settings.mipBias = 0;
+    constexpr render::TextureStreamingSettings Defaults;
+    settings.mipBias = Defaults.mipBias;
+    settings.groupQualityLevel = Defaults.groupQualityLevel;
+    settings.groupMaxQualityLevel = Defaults.groupMaxQualityLevel;
+    settings.groupMemoryTier = Defaults.groupMemoryTier;
+    settings.limitToVram = Defaults.limitToVram;
     (void)textures_->Streamer().ApplySettings(settings);
     TextureStreamerInput streaming;
     streaming.viewpoints = connection_->TextureViewpoints();
@@ -547,8 +552,10 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
         return Result<void>::Failure(error);
     };
 
+    const render::SceneFrameSettings settings = EditorSceneFrameSettings();
     RenderSceneFrame connectionFrame;
     if (connectionWork) {
+        connection_->SetVirtualTextureTileSettings(settings.system.virtualTexture.TileSettings());
         if (auto made =
                 connection_->BuildFrame(arena, withViews ? &SceneViewRegistry::ViewSource : nullptr,
                                         withViews ? &views_ : nullptr, connectionFrame);
@@ -619,8 +626,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
     }
 
     // 실패하면 Submit이 slot을 버린다.
-    if (auto sent = scenes_.Submit(Move(frame), packets, removed, EditorSceneFrameSettings());
-        !sent) {
+    if (auto sent = scenes_.Submit(Move(frame), packets, removed, settings); !sent) {
         if (built) {
             connection_->Commit(false);
         }
