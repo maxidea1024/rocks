@@ -10,6 +10,7 @@
 #include "../SelfCheckAssets.h"
 #include "../SkeletonAssetCreate.h"
 #include "AnimationGraphApplying.h"
+#include "AnimationGraphChecker.h"
 #include "AnimationGraphCreate.h"
 #include "AnimationGraphWindow.h"
 #include "Members/AnimationGraphMemberDragOperation.h"
@@ -43,6 +44,7 @@
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNavigator.h>
+#include <GraphView/GraphNodeActivityKind.h>
 #include <GraphView/GraphViewModel.h>
 #include <GraphView/GraphViewRead.h>
 #include <Input/InputEvent.h>
@@ -50,6 +52,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <NodeGraph/GraphCommand.h>
+#include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodePropertyWriter.h>
 #include <Object/NativeClass.h>
 #include <Platform/Clock.h>
@@ -68,6 +71,7 @@ namespace animation_graph_self_check {
 constexpr StringView EditorName = "Animation graph editor";
 constexpr StringView IdleClipPath = "/Game/SelfTest/A_SelfTestGraphIdle";
 constexpr StringView WalkClipPath = "/Game/SelfTest/A_SelfTestGraphWalk";
+constexpr usize ClipCount = 2;
 constexpr uint32 ClipFrames = 30;
 constexpr StringView ParameterName = "Moving";
 constexpr StringView IdleName = "Idle";
@@ -131,8 +135,10 @@ private:
 
     // ---- 다시 연 그래프 ----
     void CheckSaved() noexcept {
-        Expect(window_.Checker().ErrorCount() == 0 && !window_.Applying()->HasUnapplied(),
+        Expect(HasNoErrors() && !window_.Applying()->HasUnapplied(),
                "the saved graph has no errors and nothing to apply");
+        Expect(HasSavedProgram(), "the saved graph plays the two clips");
+        Expect(HasLinkedCondition(), "the saved condition is still linked");
         const AnimationGraphMember* const parameter =
             FindMember(AnimationGraphMemberKind::Parameter, ParameterName);
         Expect(parameter != nullptr && parameter->type == AnimationValueType::Bool,
@@ -140,6 +146,44 @@ private:
         Expect(FindMember(AnimationGraphMemberKind::Graph, IdleName) != nullptr &&
                    FindMember(AnimationGraphMemberKind::Graph, WalkName) != nullptr,
                "the saved states are still there");
+    }
+
+    // 마지막 검사가 지금 문서의 것이고 오류가 없는지다. 검사하지 못한 그래프에도 오류의 수는 0이다.
+    bool HasNoErrors() const noexcept {
+        const AnimationGraphChecker& checker = window_.Checker();
+        return checker.IsCurrent() && (checker.State() == AnimationGraphCheckState::Valid ||
+                                       checker.State() == AnimationGraphCheckState::Warnings);
+    }
+
+    // 컴파일러는 쓰이는 노드의 클립만 프로그램에 담으므로, 상태들이 이어져 있어야 둘이다.
+    bool HasSavedProgram() const noexcept {
+        bool isComplete = false;
+        EditorPackageSet& packages = args_.assets.Packages();
+        const auto read = ReadObject<AnimationGraph>(
+            packages.Registry(), packages.Access(), args_.object,
+            [&](const AnimationGraph& graph) noexcept {
+                isComplete = !graph.program.IsEmpty() && graph.clips.Size() == ClipCount;
+                return Result<void>::Success();
+            });
+        return read && isComplete;
+    }
+
+    bool HasLinkedCondition() const noexcept {
+        const Name type = args_.nodes.Catalog().FindName(AnimationConditionOutputNodeKey);
+        const auto read = Canvas().Model()->Read();
+        if (!read) {
+            return false;
+        }
+
+        for (const nodegraph::Graph& graph : read.Value().Document().graphs) {
+            for (const nodegraph::GraphNode& node : graph.nodes) {
+                if (node.type == type) {
+                    return !graph.edges.IsEmpty();
+                }
+            }
+        }
+
+        return false;
     }
 
     const AnimationGraphMember* FindMember(AnimationGraphMemberKind kind,
@@ -162,8 +206,7 @@ private:
                Expect(FillState(idle_, idleClip_) && FillState(walk_, walkClip_),
                       "each state plays its clip") &&
                Expect(FillCondition(), "the parameter dropped on the condition decides it") &&
-               Expect(ShowMachine() && window_.Checker().ErrorCount() == 0,
-                      "the filled graph has no errors");
+               Expect(ShowMachine() && HasNoErrors(), "the filled graph has no errors");
     }
 
     bool MakeClips() noexcept {
@@ -277,8 +320,8 @@ private:
 
         auto drag = SharedPtr<AnimationGraphMemberDragOperation>::TryMake(
             args_.allocator, window_.Members()->Shaper(), args_.asset, parameter_);
-        const Guid result = Find(AnimationOutputNodeKey);
-        const Optional<Vec2> spot = ResultSide();
+        const Guid result = Find(AnimationConditionOutputNodeKey);
+        const Optional<Vec2> spot = SideOf(result);
         if (!drag || !spot) {
             return false;
         }
@@ -324,12 +367,14 @@ private:
         Expect(DrawUntilOnlyRuns(walk_, idle_), "the parameter moves the preview to Walk");
         Expect(context_.capture.Execute(WalkCapture), "the running Walk state is captured");
 
+        Expect(window_.Applying()->HasUnapplied(), "the new graph waits to be applied");
         Expect(window_.Commands()->Execute(AnimationGraphEditorCompileCommand) && Draw() &&
                    !window_.Applying()->HasUnapplied(),
                "Compile applies the graph");
     }
 
-    // running만 돌 때까지 그린다. 기다림의 끝은 화면의 상태가 정하고, 시간은 상한일 뿐이다.
+    // running만 돌 때까지 그린다. 섞는 동안에는 앞 상태도 돈다. 기다림의 끝은 화면의 상태가 정하고,
+    // 시간은 상한일 뿐이다.
     bool DrawUntilOnlyRuns(Guid running, Guid still) noexcept {
         const uint64 start = platform::MonotonicTicks();
         const uint64 limit = PlayTimeoutSeconds * platform::MonotonicTickFrequency();
@@ -339,7 +384,7 @@ private:
             }
 
             if (Canvas().NodeActivity(running).kind == GraphNodeActivityKind::Running &&
-                Canvas().NodeActivity(still).kind == GraphNodeActivityKind::Idle) {
+                Canvas().NodeActivity(still).kind != GraphNodeActivityKind::Running) {
                 return true;
             }
         } while (platform::MonotonicTicks() - start < limit);
@@ -373,13 +418,14 @@ private:
         return {};
     }
 
-    Optional<Vec2> ResultSide() noexcept {
-        const Optional<Box2<float>> result = Canvas().NodeBounds(Find(AnimationOutputNodeKey));
-        return result ? Optional<Vec2>(result->min - Vec2{BesideResult, 0.0f}) : Optional<Vec2>();
+    // node의 왼쪽 자리다. 없는 노드면 비어 있다.
+    Optional<Vec2> SideOf(Guid node) const noexcept {
+        const Optional<Box2<float>> bounds = Canvas().NodeBounds(node);
+        return bounds ? Optional<Vec2>(bounds->min - Vec2{BesideResult, 0.0f}) : Optional<Vec2>();
     }
 
     Guid AddBesideResult(StringView item) noexcept {
-        const Optional<Vec2> at = ResultSide();
+        const Optional<Vec2> at = SideOf(Find(AnimationOutputNodeKey));
         return at ? Add(item, *at) : Guid{};
     }
 
