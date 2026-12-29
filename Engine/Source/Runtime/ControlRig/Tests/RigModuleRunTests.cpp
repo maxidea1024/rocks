@@ -116,7 +116,7 @@ TEST(RigModuleRuns_KeysResolveInTheirModule) {
     CHECK(scene.Run(RigEvent::Construction).isComplete);
     const auto resolve = [&](uint32 module, RigElementKind kind, StringView name) noexcept {
         const uint32 variable = module == NoModule ? 0 : scene.data->modules[module].firstVariable;
-        return scene.rig.ResolveKey(variable, RigElementKey{kind, scene.Text(name)});
+        return scene.rig.ResolveKey(variable, RigElementRef{{kind, scene.Text(name)}});
     };
     const auto key = [&](RigElementKind kind, StringView name) noexcept {
         return RigElementKey{kind, scene.Text(name)};
@@ -129,6 +129,62 @@ TEST(RigModuleRuns_KeysResolveInTheirModule) {
     CHECK(resolve(b, RigElementKind::Connector, "aim") == key(RigElementKind::Connector, "aim"));
     CHECK(resolve(a, Control, "hand") == key(Control, "hand"));
     CHECK(resolve(NoModule, Control, "foot") == key(Control, "foot"));
+    // 이미 풀린 요소는 어느 모듈의 변수에 있든 같다.
+    const RigElementRef found = scene.rig.Hierarchy().Reference(scene.Find(Control, "a/foot"));
+    CHECK(scene.rig.ResolveKey(scene.data->modules[b].firstVariable, found) == found.key);
+    CHECK(scene.rig.ResolveKey(0, RigElementRef{{Control, scene.Text("foot")}, NoElement, b}) ==
+          key(Control, "b/foot"));
+}
+
+// 주는 쪽에서 아직 찾지 못한 요소도 받는 쪽의 같은 이름이 되지 않는다.
+TEST(RigModuleRuns_MissingElementsKeepTheirModule) {
+    using Scene = RigModuleRunScene;
+    RigModuleRunScene scene;
+    scene.action = [](RigModuleRunScene& owner, RigExecutionContext& context, int32) noexcept {
+        const auto target = owner.VariableOf(1, Scene::Target).Get<RigElementRef>();
+        if (context.Module() == 1) {
+            const uint32 found = context.TryFindElement(target);
+            owner.Note(found == NoElement ? 1 : 2);
+            CHECK(found == owner.Find(target.key.kind, "a/eye") ||
+                  target.key.kind == RigElementKind::Connector);
+        }
+    };
+    scene.On(RigEvent::Forward, Moving);
+    const uint32 a = scene.AddModule("a", "root");
+    const uint32 b = scene.AddModule("b", "root");
+    // eye는 b에만 있다. a는 aim을 잇지 않았다.
+    scene.Connect(b, "aim", "root");
+    scene.Receive(b, Scene::Target, a, Scene::Target);
+    scene.Start();
+    CHECK(scene.Run(RigEvent::Construction).isComplete);
+    CHECK(scene.Find(Pivot, "a/eye") == NoElement && scene.Find(Pivot, "b/eye") != NoElement);
+    RigElementRef& given = scene.VariableOf(a, Scene::Target).Get<RigElementRef>();
+    given = RigElementRef{{Pivot, scene.Text("eye")}};
+    CHECK(scene.Run().isComplete && scene.TakeCalls() == 1);
+    given = RigElementRef{{RigElementKind::Connector, scene.Text("aim")}};
+    CHECK(scene.Run().isComplete && scene.TakeCalls() == 1);
+    given = RigElementRef{{RigElementKind::Connector, scene.Text("base")}};
+    CHECK(scene.Run().isComplete && scene.TakeCalls() == 2);
+}
+
+// 에셋에 적은 메타데이터의 요소도 적은 모듈의 이름으로 읽는다.
+TEST(RigModuleRuns_AssetMetadataKeepsItsModule) {
+    RigModuleRunScene scene;
+    scene.metadataTarget = scene.Text("foot");
+    scene.action = [](RigModuleRunScene& owner, RigExecutionContext& context, int32) noexcept {
+        const RigHierarchy& hierarchy = context.Hierarchy();
+        RigValueView value;
+        // 도는 모듈과 상관없이 a의 것이다.
+        REQUIRE(hierarchy.FindMetadata(owner.Find(Pivot, "a/hip"), owner.Text("goal"), value, 0));
+        CHECK(context.FindElement(value.Get<RigElementRef>()) == owner.Find(Control, "a/foot"));
+        ++owner.calls;
+    };
+    scene.On(RigEvent::Forward, Moving);
+    (void)scene.AddModule("a", "root");
+    (void)scene.AddModule("b", "root");
+    scene.Start();
+    CHECK(scene.Run(RigEvent::Construction).isComplete);
+    CHECK(scene.Run().isComplete && scene.TakeCalls() == 2);
 }
 
 // 에셋의 요소는 그 모듈의 Construction 바로 앞에 들어간다. 앞 모듈이 만든 것에 붙을 수 있다.
@@ -462,13 +518,31 @@ TEST(RigModuleRuns_TakenNamesStopTheModule) {
     CHECK(logs.Count(0) == 1);
 }
 
+// 넣지 않을 요소의 이름은 누가 가져도 된다.
+TEST(RigModuleRuns_LeftOutElementsNeedNoRoom) {
+    RigModuleRunScene scene;
+    CHECK(scene.builder.AddPivot(scene.Text("a/eye"), NoElement, At(0.0, 0.0, 0.0)));
+    const uint32 a = scene.AddModule("a", "root");
+    scene.Start();
+    CHECK(scene.Run(RigEvent::Construction).isComplete);
+    CHECK(scene.Find(Pivot, "a/hip") != NoElement);
+    scene.Connect(a, "aim", "root");
+    scene.Start();
+    CHECK(scene.Run(RigEvent::Construction).isComplete);
+    CHECK(scene.Find(Pivot, "a/hip") == NoElement);
+}
+
 TEST(RigModuleRuns_TooManyElementsStopTheModule) {
     RigLogCapture logs;
     logs.Find(0, "module \"b\": the module does not run: the rig has too many items");
     RigModuleRunScene scene;
     // a의 셋까지 들어가고 b의 셋은 들어가지 않는다.
     while (scene.hierarchy.ElementCount() < RigHierarchy::MaxElements - 5) {
-        REQUIRE(scene.builder.AddCurve(scene.Numbered("c", scene.hierarchy.ElementCount())));
+        // 이름 풀의 한도에 닿지 않게 종류 둘이 이름을 함께 쓴다.
+        const uint32 count = scene.hierarchy.ElementCount();
+        const Name name = scene.Numbered("c", count / 2);
+        REQUIRE(count % 2 == 0 ? scene.builder.AddCurve(name)
+                               : scene.builder.AddPivot(name, NoElement, At(0.0, 0.0, 0.0)));
     }
 
     (void)scene.AddModule("a", "root");

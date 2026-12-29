@@ -113,7 +113,7 @@ template <RigElementKind Kind>
 void ExecuteAddPlaced(RigExecutionContext& context, const void*, Inputs inputs,
                       Outputs outputs) noexcept {
     if (const uint32 added = BuildPlaced<Kind>(context, inputs); added != NoElement) {
-        outputs[0].Get<RigElementRef>() = RigElementRef{context.Hierarchy().Key(added), added};
+        outputs[0].Get<RigElementRef>() = context.Hierarchy().Reference(added);
     }
 }
 
@@ -162,7 +162,7 @@ void ExecuteAddSocket(RigExecutionContext& context, const void*, Inputs inputs,
         return;
     }
 
-    outputs[0].Get<RigElementRef>() = RigElementRef{context.Hierarchy().Key(socket), socket};
+    outputs[0].Get<RigElementRef>() = context.Hierarchy().Reference(socket);
 }
 
 void ExecuteAddCurve(RigExecutionContext& context, const void*, Inputs inputs,
@@ -183,7 +183,7 @@ void ExecuteAddCurve(RigExecutionContext& context, const void*, Inputs inputs,
     if (!added) {
         ReportBuild(context, key, added.Error());
     } else if (FinishBuild(context, *builder, added.Value(), name)) {
-        outputs[0].Get<RigElementRef>() = RigElementRef{key, added.Value()};
+        outputs[0].Get<RigElementRef>() = context.Hierarchy().Reference(added.Value());
     }
 }
 
@@ -304,6 +304,8 @@ void ExecuteRemoveAll(RigExecutionContext& context, const void*, Inputs, Outputs
         return;
     }
 
+    // 혼자 돌면 rig에 단 메타데이터도 함께 비운다.
+    context.Hierarchy().ClearModuleMetadata(context.Module());
     // 뒤에서부터 빼면 앞의 번호가 그대로다.
     for (uint32 element = hierarchy.ElementCount(); element-- != 0;) {
         if (hierarchy.ModuleOf(element) != context.Module()) {

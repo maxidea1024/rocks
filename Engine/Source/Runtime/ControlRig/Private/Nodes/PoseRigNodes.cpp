@@ -136,7 +136,7 @@ bool ReadPoseItem(RigNodeContext& context, uint32 element, RigPoseKind pose,
                   RigPoseItem& out) noexcept {
     const RigHierarchy& hierarchy = context.Hierarchy();
     out = RigPoseItem();
-    out.element = RigElementRef{hierarchy.Key(element), element};
+    out.element = hierarchy.Reference(element);
     if (!HasRigTransform(hierarchy.Kind(element))) {
         // 커브는 Initial이 없다.
         const bool hasValue = pose == RigPoseKind::Current && hierarchy.HasCurveValue(element);

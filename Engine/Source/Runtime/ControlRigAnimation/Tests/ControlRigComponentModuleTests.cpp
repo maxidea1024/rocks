@@ -126,6 +126,8 @@ TEST(ControlRigComponentModules_EventsRunAllOrOne) {
     ModuleScene scene;
     scene.modular.On(RigEvent::Named, 1, scene.Text("Wave"));
     REQUIRE(scene.StartModules());
+    scene.Step();
+    CHECK(scene.TakeCalls() == 0);
     CHECK(scene.Run("Wave") == ErrorCode::None && scene.TakeCalls() == 12);
     CHECK(scene.Run("arm_r/Wave") == ErrorCode::None && scene.TakeCalls() == 2);
     CHECK(scene.Run("arm_l/Wave") == ErrorCode::None && scene.TakeCalls() == 1);

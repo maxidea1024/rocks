@@ -36,7 +36,7 @@ Result<void> RigConnections::Add(Name connector, Span<const RigElementKey> targe
     }
 
     for (const RigElementKey& target : targets) {
-        (void)targets_.TryPushBack(RigElementRef{target});
+        (void)targets_.TryPushBack(RigElementRef{.key = target, .scope = RigHierarchy::NoModule});
     }
 
     return Result<void>::Success();

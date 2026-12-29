@@ -222,7 +222,29 @@ bool RigModuleRuns::IsConnected(uint32 module, bool isAfterConstruction) noexcep
 
 bool RigModuleRuns::HasRoom(uint32 module) noexcept {
     const ControlRigModuleData& data = rig_->modules[module];
-    if (data.elementNames.Size() > RigHierarchy::MaxElements - hierarchy_->ElementCount()) {
+    const Span<const ControlRigModuleRig::Dependent> dependents = data.rig->dependents.View();
+    // 잇지 않은 선택 커넥터에 딸린 요소는 넣지 않는다.
+    const auto isSkipped = [&](const ControlRigModuleRig::Dependent& dependent) noexcept {
+        return !IsRigConnected(*hierarchy_, runs_[module]->connections,
+                               data.rig->connectors[dependent.connector].name);
+    };
+    const auto isLeftOut = [&](uint32 element) noexcept {
+        for (const ControlRigModuleRig::Dependent& dependent : dependents) {
+            if (dependent.element == element && isSkipped(dependent)) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    const usize room = RigHierarchy::MaxElements - hierarchy_->ElementCount();
+    usize count = data.elementNames.Size();
+    // 거의 찬 rig에서만 하나씩 본다.
+    for (uint32 element = 0; count > room && element < data.elementNames.Size(); ++element) {
+        count -= isLeftOut(element) ? 1 : 0;
+    }
+
+    if (count > room) {
         Note({RigModuleNotice::Kind::TooManyElements, module, RigElementKey()});
         return false;
     }
@@ -230,7 +252,7 @@ bool RigModuleRuns::HasRoom(uint32 module) noexcept {
     // 메시의 본이 이 이름일 수 있다. 읽을 때는 메시를 모른다.
     for (uint32 element = 0; element < data.elementNames.Size(); ++element) {
         const RigElementKey key{data.rig->elements[element].kind, data.elementNames[element]};
-        if (hierarchy_->Find(key) != RigHierarchy::NoElement) {
+        if (hierarchy_->Find(key) != RigHierarchy::NoElement && !isLeftOut(element)) {
             Note({RigModuleNotice::Kind::TakenName, module, key});
             return false;
         }

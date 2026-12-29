@@ -40,8 +40,7 @@ void EvaluateGet(RigNodeContext& context, const void*, Inputs, Outputs outputs) 
     uint32 written = 0;
     for (const RigConnectorCandidates::Candidate& candidate : candidates->All()) {
         if (!candidate.isDiscarded) {
-            items[written++] =
-                RigElementRef{context.Hierarchy().Key(candidate.element), candidate.element};
+            items[written++] = context.Hierarchy().Reference(candidate.element);
         }
     }
 }

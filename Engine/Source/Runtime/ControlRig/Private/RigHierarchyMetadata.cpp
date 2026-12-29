@@ -184,6 +184,15 @@ bool RigHierarchy::ClearMetadata(uint32 element, uint32 module) noexcept {
     return isCleared;
 }
 
+void RigHierarchy::ClearModuleMetadata(uint32 module) noexcept {
+    uint32& first = FirstModuleMetadata(module);
+    while (first != NoElement) {
+        const uint32 index = first;
+        first = metadata_[index].next;
+        FreeMetadata(index);
+    }
+}
+
 void RigHierarchy::FreeMetadata(uint32 index) noexcept {
     // 비우면 계층을 복사할 때 쓰지 않는 내용을 옮기지 않는다.
     metadata_[index].value.Clear();

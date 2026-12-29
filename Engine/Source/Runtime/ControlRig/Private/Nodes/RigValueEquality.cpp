@@ -18,8 +18,8 @@ bool AreTransformsEqual(const Transform3d& left, const Transform3d& right) noexc
 
 bool AreElementsEqual(const RigNodeContext& context, const RigElementRef& left,
                       const RigElementRef& right) noexcept {
-    return left == right ||
-           (context.NeedsResolve() && context.Resolve(left) == context.Resolve(right));
+    // 모듈에서는 키가 같아도 바탕의 것과 자기 것일 수 있다.
+    return context.NeedsResolve() ? context.Resolve(left) == context.Resolve(right) : left == right;
 }
 
 bool ArePoseItemsEqual(const RigNodeContext& context, const RigPoseItem& left,

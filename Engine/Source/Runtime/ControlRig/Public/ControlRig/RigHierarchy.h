@@ -8,6 +8,7 @@
 #include <ControlRig/RigControlShape.h>
 #include <ControlRig/RigControlValue.h>
 #include <ControlRig/RigElementKey.h>
+#include <ControlRig/RigElementRef.h>
 #include <ControlRig/RigModuleElementKey.h>
 #include <ControlRig/RigParentChange.h>
 #include <ControlRig/RigParentWeight.h>
@@ -121,6 +122,11 @@ public:
     // module의 그래프에 적은 키가 가리키는 요소다. 그 모듈의 짧은 이름을 먼저 보고 전체 이름을
     // 본다. 없으면 NoElement다. module이 NoModule이면 Find와 같다.
     uint32 FindFrom(uint32 module, const RigElementKey& key) const noexcept;
+
+    // element를 어느 모듈에서나 가리키는 값이다. 요소를 내는 노드가 쓴다.
+    RigElementRef Reference(uint32 element) const noexcept {
+        return RigElementRef{elements_[element].key, element, NoModule};
+    }
 
     // FindFrom(module, key)가 element인지를 찾지 않고 안다. 거짓이면 모르는 것이니 찾는다.
     // element는 범위 밖이어도 된다.
@@ -366,6 +372,8 @@ public:
     Result<RigValueSlot> EnsureModuleMetadata(uint32 module, Name name, RigValueType type,
                                               bool isArray) noexcept;
     Result<void> SetModuleMetadataArray(uint32 module, Name name, const RigArray& source) noexcept;
+    // module에 단 것을 모두 뺀다.
+    void ClearModuleMetadata(uint32 module) noexcept;
 
 private:
     friend class RigHierarchyBuilder;

@@ -278,7 +278,7 @@ void ExecuteAddControl(RigExecutionContext& context, const void* settings, Input
         (void)context.Hierarchy().SetControlValue(added.Value(), value, pose);
     }
 
-    outputs[0].Get<RigElementRef>() = RigElementRef{key, added.Value()};
+    outputs[0].Get<RigElementRef>() = context.Hierarchy().Reference(added.Value());
 }
 
 constexpr RigNodeType Nodes[] = {

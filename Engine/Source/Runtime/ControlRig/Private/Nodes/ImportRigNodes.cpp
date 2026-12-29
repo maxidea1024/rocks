@@ -95,7 +95,7 @@ void ExecuteImport(RigExecutionContext& context, const void*, Inputs inputs,
 
     const Span<RigElementRef> items = outputs[0].Values<RigElementRef>();
     for (uint32 index = 0; index < addedCount; ++index) {
-        items[index] = RigElementRef{context.Hierarchy().Key(added[index]), added[index]};
+        items[index] = context.Hierarchy().Reference(added[index]);
     }
 }
 

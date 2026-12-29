@@ -78,8 +78,11 @@ public:
     //
     // 사용 예:
     //   const RigElementRef& target = rig.Variable(index).Get<RigElementRef>();
-    //   const uint32 element = rig.Hierarchy().Find(rig.ResolveKey(index, target.key));
-    RigElementKey ResolveKey(uint32 variable, const RigElementKey& key) const noexcept;
+    //   const uint32 element = rig.Hierarchy().Find(rig.ResolveKey(index, target));
+    //
+    // 요소를 변수에 쓸 때는 Hierarchy().Reference(element)를 쓴다. 이름만 쓰면 변수를 가진 모듈의
+    // 짧은 이름을 먼저 본다.
+    RigElementKey ResolveKey(uint32 variable, const RigElementRef& element) const noexcept;
 
     // 컨트롤의 지금 값을 정한다. type은 value를 만든 종류다. 만들기를 기다리는 동안 준 값은
     // 기억했다가 만든 뒤에 넣는다. 그때도 없거나 종류가 다르면 버리고 LogNewFailures가 알린다.

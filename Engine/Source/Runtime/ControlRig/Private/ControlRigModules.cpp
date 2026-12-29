@@ -558,6 +558,7 @@ Result<void> ModulesReader::ReadBinding(uint32 module, uint32 item) noexcept {
     };
     const Span<const Variable> variables = data.rig->variables.View();
     ControlRigModuleData::Binding binding;
+    binding.item = item;
     binding.variable = FindVariable(variables, source.variable);
     if (binding.variable == NoIndex || !variables[binding.variable].isPublic) {
         return report(Kind::UnknownBinding, source.variable);
@@ -635,15 +636,9 @@ Result<void> ModulesReader::FindBindingCycles() noexcept {
                 continue;
             }
 
-            // 쓰지 못한 항목이 앞에 있으면 번호가 에셋과 다르다.
             const Name variable = out_[module].rig->variables[first.variable].name;
-            const Span<const ControlRigModuleBinding> sources = Entry(module).bindings;
-            uint32 item = 0;
-            while (sources[item].variable != variable) {
-                ++item;
-            }
-
-            if (auto reported = Report(Kind::BindingCycle, out_[module].entry, variable, item);
+            if (auto reported =
+                    Report(Kind::BindingCycle, out_[module].entry, variable, first.item);
                 !reported) {
                 return reported;
             }

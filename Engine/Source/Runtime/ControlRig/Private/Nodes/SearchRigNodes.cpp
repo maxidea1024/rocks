@@ -124,7 +124,7 @@ void EvaluateParent(RigNodeContext& context, const void*, Inputs inputs, Outputs
     const uint32 child = context.FindElement(inputs[0]);
     const uint32 parent = child != NoElement ? context.Hierarchy().FirstParent(child) : NoElement;
     if (parent != NoElement) {
-        outputs[0].Get<RigElementRef>() = RigElementRef{context.Hierarchy().Key(parent), parent};
+        outputs[0].Get<RigElementRef>() = context.Hierarchy().Reference(parent);
         outputs[1].Get<bool>() = true;
     }
 }

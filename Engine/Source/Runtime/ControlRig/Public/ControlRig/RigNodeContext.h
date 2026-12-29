@@ -108,6 +108,12 @@ public:
         return connections_;
     }
 
+    // connector를 적은 곳의 커넥터가 이은 것이다. 다른 모듈에서 풀지 못한 채 온 커넥터는 이 모듈의
+    // 같은 이름의 커넥터가 아니므로 nullptr이다.
+    const RigConnections* ConnectionsOf(const RigElementRef& connector) const noexcept {
+        return ScopeOf(connector) == module_ ? connections_ : nullptr;
+    }
+
     // Connect 이벤트에서 고를 후보다. 다른 이벤트에서는 nullptr이고 노드는 NotAllowed를 알린다.
     const RigConnectorCandidates* Candidates() const noexcept {
         return candidates_;
@@ -153,13 +159,14 @@ public:
     uint32 TryFindElement(const RigElementRef& element) const noexcept;
 
     // element를 어느 모듈에서나 같은 요소를 가리키는 값으로 바꾼다(18.3절). 모듈의 그래프에 적은
-    // 짧은 이름과 커넥터가 전체 이름이 된다. 찾지 못하면 그대로다. 요소의 키를 견주거나, 받은 키를
-    // 그대로 내는 노드가 쓴다. 계층에서 얻은 키는 이미 전체 이름이다.
+    // 짧은 이름과 커넥터가 전체 이름이 된다. 찾지 못하면 키는 그대로이고, 다른 모듈에서도 이 모듈의
+    // 이름으로 읽힌다. 요소의 키를 견주거나, 받은 키를 그대로 내는 노드가 쓴다. 계층에서 얻은
+    // 요소는 RigHierarchy::Reference로 만들면 이미 풀린 것이다.
     RigElementRef Resolve(const RigElementRef& element) const noexcept;
 
     // Resolve가 값을 바꿀 수 있는지다. 거짓이면 부르지 않아도 된다.
     bool NeedsResolve() const noexcept {
-        return module_ != RigHierarchy::NoModule || connections_ != nullptr;
+        return hierarchy_->ModuleCount() != 0 || connections_ != nullptr;
     }
 
     // 배열 출력의 길이를 바꾼다. 늘어난 자리는 기본값이다. 거짓이면 길이가 한도를 넘거나 메모리가
@@ -288,9 +295,15 @@ protected:
 private:
     friend class RigProgramRunner;
 
-    uint32 FindUnknownElement(const RigElementKey& key) const noexcept;
+    uint32 FindUnknownElement(const RigElementRef& element) const noexcept;
+
+    // element의 key를 읽는 모듈이다.
+    uint32 ScopeOf(const RigElementRef& element) const noexcept {
+        return element.scope == RigElementRef::RunningModule ? module_ : element.scope;
+    }
+
     // 요소를 찾지 못한 까닭을 알린다.
-    void FailToFind(const RigElementKey& key) noexcept;
+    void FailToFind(const RigElementRef& element) noexcept;
     Result<Name> FindOrMakeName(StringView text, bool isExact) noexcept;
     // 실패했으면 오류를 알리고 빈 이름이다.
     Name Reported(const Result<Name>& name, const RigElementKey& element) noexcept;

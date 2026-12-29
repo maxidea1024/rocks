@@ -73,7 +73,7 @@ void RigElementList::WriteTo(const RigValueSlot& items, RigElementFilter filter)
     for (uint32 index = 0; index < count_; ++index) {
         const uint32 element = memory_[index];
         if (PassesFilter(hierarchy.Kind(element), filter)) {
-            results[next++] = RigElementRef{hierarchy.Key(element), element};
+            results[next++] = hierarchy.Reference(element);
         }
     }
 }

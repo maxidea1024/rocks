@@ -169,7 +169,7 @@ void EvaluateFilter(RigNodeContext& context, const void* settings, Inputs inputs
         const uint32 element = context.FindElement(item);
         if (element != NoElement &&
             CountTags(context.Hierarchy(), element, tags, module) == wanted) {
-            results[used++] = RigElementRef{context.Hierarchy().Key(element), element};
+            results[used++] = context.Hierarchy().Reference(element);
         }
     }
 

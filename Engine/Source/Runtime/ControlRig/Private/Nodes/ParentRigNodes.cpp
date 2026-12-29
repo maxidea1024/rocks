@@ -162,7 +162,7 @@ void EvaluateGetWeights(RigNodeContext& context, const void*, Inputs inputs,
     const Span<Vec3d> weights = outputs[1].Values<Vec3d>();
     for (uint32 index = 0; index < count; ++index) {
         const uint32 parent = hierarchy.Parent(child, index);
-        parents[index] = RigElementRef{hierarchy.Key(parent), parent};
+        parents[index] = hierarchy.Reference(parent);
         const RigParentWeight weight = hierarchy.ParentWeight(child, index, ReadPose(inputs[1]));
         weights[index] = Vec3d(weight.translation, weight.rotation, weight.scale);
     }

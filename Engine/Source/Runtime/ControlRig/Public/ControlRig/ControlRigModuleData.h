@@ -30,6 +30,8 @@ struct ControlRigModuleData {
         // RigHierarchy::NoModule이면 조립 rig 자신이다.
         uint32 sourceModule = RigHierarchy::NoModule;
         uint32 sourceVariable = 0;
+        // ControlRigModuleEntry::bindings의 번호다.
+        uint32 item = 0;
     };
 
     explicit ControlRigModuleData(Allocator& allocator) noexcept

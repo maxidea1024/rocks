@@ -189,6 +189,65 @@ TEST(RigModuleNodes_EqualResolvesBothSides) {
     }
 }
 
+// 노드가 낸 바탕의 hand는 hand를 가진 모듈에서도 바탕의 것이다.
+TEST(RigModuleNodes_FoundItemsAreNotHidden) {
+    RigModuleScene equal("Rig.Logic.Equal", Type::Element);
+    const auto isSame = [&](const RigElementRef& left, const RigElementRef& right) noexcept {
+        equal.Input(0).Get<RigElementRef>() = left;
+        equal.Input(1).Get<RigElementRef>() = right;
+        CHECK(equal.RunIn(equal.left).failureCount == 0);
+        return equal.Output(0).Get<bool>();
+    };
+    const RigElementRef base = equal.Found(equal.hand);
+    CHECK(!isSame(base, equal.Written("hand")) && isSame(base, base));
+    CHECK(!isSame(base, equal.Found(equal.leftHand)));
+    CHECK(isSame(equal.Written("hand"), equal.Found(equal.leftHand)));
+
+    // 계층이 바뀌어 번호가 낡아도 같다.
+    RigModuleScene set("Rig.SetTranslation");
+    for (const uint32 last : {set.hand, set.leftHand, 9999u}) {
+        RigElementRef target = set.Found(set.hand);
+        target.lastFound = last;
+        set.Input(0).Get<RigElementRef>() = target;
+        set.Input(3).Get<Vec3d>() = Vec3d(7.0, 0.0, 0.0);
+        const Transform3d own = set.Global(set.leftHand);
+        CHECK(set.RunIn(set.left).failureCount == 0);
+        CHECK(NearTransform(set.Global(set.hand), At(7.0, 0.0, 0.0)));
+        CHECK(NearTransform(set.Global(set.leftHand), own));
+        CHECK(set.hierarchy.SetTransform(set.hand, At(1.0, 0.0, 0.0), RigSpace::Global));
+    }
+
+    // 자세를 읽어 그대로 쓰면 아무것도 바뀌지 않는다.
+    RigModuleScene get("Rig.GetPose");
+    CHECK(get.RunIn(get.left).failureCount == 0);
+    const Span<const RigPoseItem> pose = get.Output(0).Values<RigPoseItem>();
+    RigModuleScene put("Rig.SetPose");
+    CHECK(put.Input(0).Resize(static_cast<uint32>(pose.Size())));
+    for (usize index = 0; index < pose.Size(); ++index) {
+        RigPoseItem& item = put.Input(0).Values<RigPoseItem>()[index];
+        item = pose[index];
+        // 두 장면의 이름은 서로 다른 풀의 것이다.
+        item.element = put.Found(pose[index].element.lastFound);
+    }
+
+    const Transform3d hand = put.Global(put.hand);
+    const Transform3d own = put.Global(put.leftHand);
+    CHECK(put.RunIn(put.left).failureCount == 0);
+    CHECK(NearTransform(put.Global(put.hand), hand) &&
+          NearTransform(put.Global(put.leftHand), own));
+
+    // 커넥터가 바탕의 hand를 이었다.
+    RigModuleScene connected("Rig.GetConnection");
+    const RigElementKey target = connected.hierarchy.Key(connected.hand);
+    CHECK(
+        connected.connections.Add(connected.Text("wrist"), Span<const RigElementKey>(&target, 1)));
+    connected.Write(0, "wrist", Connector);
+    CHECK(connected.RunIn(connected.left).failureCount == 0);
+    const RigElementRef& item = connected.Output(0).Get<RigElementRef>();
+    CHECK(item.key == target && item.lastFound == connected.hand &&
+          item.scope == RigHierarchy::NoModule);
+}
+
 TEST(RigModuleNodes_ArraysCompareResolvedItems) {
     RigModuleScene unique("Rig.Array.Unique", Type::Element);
     unique.WriteAll(0, unique.Written("hand"), unique.Written("arm_l/hand"),
@@ -586,11 +645,20 @@ TEST(RigModuleNodes_RemovesOnlyItsOwn) {
           NoElement);
 
     RigModuleScene all("Rig.RemoveAllItems", Type::Float, {}, RigEvent::Construction);
+    const Name length = all.Text("length");
+    for (const uint32 module : {all.left, all.right}) {
+        CHECK(all.hierarchy.EnsureModuleMetadata(module, length, Type::Float, false));
+    }
+
     CHECK(all.RunIn(all.left).failureCount == 0);
     CHECK(all.hierarchy.ElementCount() == 4 && all.hierarchy.ModuleCount() == 3);
     for (uint32 element = 0; element < all.hierarchy.ElementCount(); ++element) {
         CHECK(all.hierarchy.ModuleOf(element) != all.left);
     }
+
+    RigValueView value;
+    CHECK(!all.hierarchy.FindModuleMetadata(all.left, length, value) &&
+          all.hierarchy.FindModuleMetadata(all.right, length, value));
 }
 
 } // namespace rig_module_node_tests_file

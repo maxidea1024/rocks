@@ -138,6 +138,13 @@ TEST(ControlRigConnectorTargets_CombinesRules) {
 TEST(ControlRigConnectorTargets_AsksTheGraph) {
     TargetScene scene;
     REQUIRE(scene.ready);
+    // 이 시험 환경에는 시험 노드만 있다.
+    for (const StringView key : {"Rig.DiscardCandidates", "Rig.SetDefaultTargets"}) {
+        const RegisteredRigNode* const node = EngineRigNodes().Find(key);
+        REQUIRE(node != nullptr && scene.env.nodes.Register(node->type, ModuleLease()));
+    }
+
+    REQUIRE(scene.env.documentNodes.Update());
     CompileScene content(scene.env);
     content.From(content.Add(ControlRigConnectNodeKey), "Then");
     const Guid discard = content.Step("Rig.DiscardCandidates");

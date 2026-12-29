@@ -639,6 +639,13 @@ Result<void> HierarchyReader::AddMetadata(uint32 index, uint32 item) noexcept {
                    : Result<void>::Failure(read.Error());
     }
 
+    // 다른 모듈이 읽어도 적은 모듈의 이름으로 찾는다.
+    if (source.type == RigValueType::Element) {
+        for (RigElementRef& item : value_.Values<RigElementRef>()) {
+            item.scope = source_.moduleIndex;
+        }
+    }
+
     auto slot =
         out_.EnsureMetadata(element, source.name, source.type, source.isArray, source_.moduleIndex);
     if (!slot) {

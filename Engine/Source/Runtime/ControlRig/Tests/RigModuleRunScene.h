@@ -134,6 +134,15 @@ struct RigModuleRunScene : RigScene {
                    At(0.0, 7.0, 0.0));
         CHECK(out.dependents.TryPushBack({1, 2}));
         CHECK(out.elements[0].tags.TryPushBack(Text("leg")));
+        if (!metadataTarget.IsNone()) {
+            ControlRigMetadata goal(allocator);
+            goal.name = Text("goal");
+            goal.type = RigValueType::Element;
+            CHECK(goal.value.numbers.TryPushBack(static_cast<double>(RigElementKind::Control)));
+            CHECK(goal.value.names.TryPushBack(Name(metadataTarget)));
+            CHECK(out.elements[0].metadata.TryPushBack(Move(goal)));
+        }
+
         ControlRigControl foot(allocator);
         foot.name = Text("foot");
         foot.type = RigControlType::Float;
@@ -265,6 +274,8 @@ struct RigModuleRunScene : RigScene {
     SharedPtr<const ControlRigBones> bones;
     ControlRigInstance rig;
     Action action = [](RigModuleRunScene&, RigExecutionContext&, int32) noexcept {};
+    // 비어 있지 않으면 hip의 메타데이터 goal이 이 컨트롤을 가리킨다. Load보다 먼저 정한다.
+    Name metadataTarget;
     // 참이면 late를 꼭 이어야 한다. Load보다 먼저 정한다.
     bool needsLate = false;
     int64 calls = 0;

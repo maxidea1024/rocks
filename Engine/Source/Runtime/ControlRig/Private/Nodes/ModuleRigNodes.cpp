@@ -49,13 +49,14 @@ Result<void> ReadConnection(RigSettingsReader& reader, RigConnectionProperties& 
 // 읽을 수 없는 커넥터면 알리고 비어 있다.
 Span<const RigElementRef> FindTargets(RigNodeContext& context,
                                       const RigValueView& connector) noexcept {
-    const RigElementKey& key = connector.Get<RigElementRef>().key;
+    const RigElementRef& reference = connector.Get<RigElementRef>();
+    const RigElementKey& key = reference.key;
     if (key.kind != RigElementKind::Connector) {
         context.Fail(RigNodeError::WrongElementKind, key);
         return {};
     }
 
-    const RigConnections* const connections = context.Connections();
+    const RigConnections* const connections = context.ConnectionsOf(reference);
     if (connections == nullptr) {
         return {};
     }
@@ -98,7 +99,7 @@ void EvaluateConnection(RigNodeContext& context, const void* settings, Inputs in
     const uint32 found = FindTarget(
         hierarchy, targets[0], static_cast<const RigConnectionProperties*>(settings)->skipsSocket);
     if (found != NoElement) {
-        outputs[0].Get<RigElementRef>() = RigElementRef{hierarchy.Key(found), found};
+        outputs[0].Get<RigElementRef>() = hierarchy.Reference(found);
         outputs[1].Get<bool>() = true;
     }
 }
@@ -117,7 +118,7 @@ void EvaluateConnections(RigNodeContext& context, const void* settings, Inputs i
     uint32 written = 0;
     for (const RigElementRef& target : targets) {
         if (const uint32 found = FindTarget(hierarchy, target, skipsSocket); found != NoElement) {
-            items[written++] = RigElementRef{hierarchy.Key(found), found};
+            items[written++] = hierarchy.Reference(found);
         }
     }
 

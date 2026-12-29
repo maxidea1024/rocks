@@ -247,9 +247,12 @@ RigValueView ControlRigInstance::Variable(uint32 variable) const noexcept {
 }
 
 RigElementKey ControlRigInstance::ResolveKey(uint32 variable,
-                                             const RigElementKey& key) const noexcept {
+                                             const RigElementRef& element) const noexcept {
     ROCKS_ASSERT(IsBound());
-    const uint32 module = rig_->ModuleOfVariable(variable);
+    const RigElementKey& key = element.key;
+    const uint32 module = element.scope == RigElementRef::RunningModule
+                              ? rig_->ModuleOfVariable(variable)
+                              : element.scope;
     const RigConnections& connections =
         module == RigHierarchy::NoModule ? body_->connections : body_->modules.Connections(module);
     const uint32 found = key.kind == RigElementKind::Connector

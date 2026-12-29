@@ -14,17 +14,18 @@ uint32 RigNodeContext::TryFindElement(const RigElementRef& element) const noexce
     // 번호는 계층의 구조가 바뀌거나, 노드가 key를 바꾸거나, 다른 계층에서 옮겨 온 값이면 낡는다.
     // 그 번호의 요소가 key와 같은지 보면 모두 걸러진다.
     const uint32 last = element.lastFound;
-    return hierarchy_->IsKnownAs(last, module_, element.key) ? last
-                                                             : FindUnknownElement(element.key);
+    return hierarchy_->IsKnownAs(last, ScopeOf(element), element.key) ? last
+                                                                      : FindUnknownElement(element);
 }
 
-uint32 RigNodeContext::FindUnknownElement(const RigElementKey& key) const noexcept {
-    if (key.kind == RigElementKind::Connector) {
-        return connections_ != nullptr ? connections_->Find(*hierarchy_, key.name)
-                                       : RigHierarchy::NoElement;
+uint32 RigNodeContext::FindUnknownElement(const RigElementRef& element) const noexcept {
+    if (element.key.kind == RigElementKind::Connector) {
+        const RigConnections* const connections = ConnectionsOf(element);
+        return connections != nullptr ? connections->Find(*hierarchy_, element.key.name)
+                                      : RigHierarchy::NoElement;
     }
 
-    return hierarchy_->FindFrom(module_, key);
+    return hierarchy_->FindFrom(ScopeOf(element), element.key);
 }
 
 RigElementRef RigNodeContext::Resolve(const RigElementRef& element) const noexcept {
@@ -33,19 +34,23 @@ RigElementRef RigNodeContext::Resolve(const RigElementRef& element) const noexce
     }
 
     const uint32 found = TryFindElement(element);
-    return found == RigHierarchy::NoElement ? element
-                                            : RigElementRef{hierarchy_->Key(found), found};
+    // 아직 없는 요소도 이 모듈이 뒤에 만들 수 있다. 어디에서 찾든 이 모듈의 이름으로 읽게 한다.
+    return found == RigHierarchy::NoElement
+               ? RigElementRef{element.key, element.lastFound, ScopeOf(element)}
+               : hierarchy_->Reference(found);
 }
 
-void RigNodeContext::FailToFind(const RigElementKey& key) noexcept {
-    const bool isConnector = key.kind == RigElementKind::Connector && connections_ != nullptr;
-    if (isConnector && connections_->IsWaiting(key.name)) {
+void RigNodeContext::FailToFind(const RigElementRef& element) noexcept {
+    const RigElementKey& key = element.key;
+    const RigConnections* const connections =
+        key.kind == RigElementKind::Connector ? ConnectionsOf(element) : nullptr;
+    if (connections != nullptr && connections->IsWaiting(key.name)) {
         Fail(RigNodeError::NotAllowed, key);
         return;
     }
 
     // 여럿을 이은 커넥터는 요소 하나로 쓸 수 없다.
-    const bool hasMany = isConnector && connections_->Targets(key.name).Size() > 1;
+    const bool hasMany = connections != nullptr && connections->Targets(key.name).Size() > 1;
     Fail(hasMany ? RigNodeError::InvalidValue : RigNodeError::MissingElement, key);
 }
 
@@ -63,7 +68,7 @@ uint32 RigNodeContext::TryFindElement(const RigValueView& element) noexcept {
 uint32 RigNodeContext::FindElement(const RigElementRef& element) noexcept {
     const uint32 found = TryFindElement(element);
     if (found == RigHierarchy::NoElement) {
-        FailToFind(element.key);
+        FailToFind(element);
     }
 
     return found;
@@ -72,7 +77,7 @@ uint32 RigNodeContext::FindElement(const RigElementRef& element) noexcept {
 uint32 RigNodeContext::FindElement(const RigValueView& element) noexcept {
     const uint32 found = TryFindElement(element);
     if (found == RigHierarchy::NoElement) {
-        FailToFind(element.Get<RigElementRef>().key);
+        FailToFind(element.Get<RigElementRef>());
     }
 
     return found;

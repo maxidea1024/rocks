@@ -113,7 +113,7 @@ void EvaluateClosest(RigNodeContext& context, const void*, Inputs inputs,
     }
 
     if (closest != NoElement) {
-        outputs[0].Get<RigElementRef>() = RigElementRef{context.Hierarchy().Key(closest), closest};
+        outputs[0].Get<RigElementRef>() = context.Hierarchy().Reference(closest);
         outputs[1].Get<int32>() = static_cast<int32>(closestItem);
         WriteNumber(context, shortest, false, outputs[2]);
         outputs[3].Get<bool>() = true;

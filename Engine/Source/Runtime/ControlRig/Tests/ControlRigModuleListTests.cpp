@@ -474,6 +474,18 @@ TEST(ControlRigModuleList_ReportsBindingCycles) {
               problem.item == 0 && problem.name == scene.Text("speed"));
     }
 
+    // 쓰지 못한 항목이 앞에 있어도 번호는 에셋의 것이다.
+    ControlRigModuleBinding unknown;
+    unknown.variable = scene.Text("speed");
+    unknown.sourceModule = scene.Text("a");
+    unknown.sourceVariable = scene.Text("nothing");
+    CHECK(scene.Module(b).bindings.TryInsert(ControlRigModuleBinding(unknown), 0));
+    CHECK(scene.Read() == ErrorCode::InvalidArgument && scene.problems.Size() == 5);
+    CHECK(scene.problems[1].kind == Kind::UnknownSource && scene.problems[1].item == 0);
+    CHECK(scene.problems[3].kind == Kind::BindingCycle && scene.problems[3].module == b &&
+          scene.problems[3].item == 1);
+    CHECK(scene.Module(b).bindings.TryRemoveAt(0));
+
     // 다른 변수를 거치면 돌지 않는다.
     scene.Module(a).bindings[0].sourceVariable = scene.Text("steps");
     CHECK(scene.HasOnly(Kind::LaterSource, a, "steps", 0));
