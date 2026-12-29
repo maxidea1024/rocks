@@ -418,7 +418,8 @@ public abstract class TestsModule : ModuleRules
         // The font text distance field tests (Docs/Design/UiToolkit section 49 UO1b) shape and place glyphs of the real Roboto face through the
         // TextLayoutBackend text libraries (TextLibrariesTestSupport.h); UiWindowHost itself never depends on the backend.
         // The accessibility tests read the window through the UI Automation client in PlatformWindowTestFixtures (section 53.14).
-        ["UiWindowHost"] = ["PlatformWindowTestFixtures", "TextLayoutBackend"],
+        // The font cache command tests run the console command on a Config test fixture context (Docs/Design/Font section 13).
+        ["UiWindowHost"] = ["ConfigTestFixtures", "PlatformWindowTestFixtures", "TextLayoutBackend"],
         // The level body tests save and read the reflection fixture's declared-subobject owner (Docs/Design/LevelPackage 3.1). The WorldBody
         // commit root tests live here too: WorldBody has no World dependency, but its tests use Level objects and the world fixture types.
         ["LevelAssets"] = ["ReflectionTestFixtures", "WorldTestFixtures"],
@@ -755,7 +756,8 @@ public abstract class TestsModule : ModuleRules
         // section 51.7 UG3a).
         // The world widget interaction tests trace rays against a real physics world (section 53.11).
         // The world widget surface tests read the required engine content list from the engine directory (section 53.11.7).
-        ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "Projects"],
+        // The engine font settings tests shape text with the real text libraries through FontText (Docs/Design/Font section 15.6).
+        ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "Physics", "Projects", "TextLayoutBackend", "UiWindowHost"],
         // The terrain material tests register the TerrainMaterial nodes and compare the hole layer name with Terrain
         // (Docs/Design/UnrealExchange section 8.7 item 15).
         ["UnrealExchange"] = ["Animation", "AnimationRuntime", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools", "Terrain", "TerrainMaterial"],
