@@ -261,6 +261,8 @@ public abstract class TestsModule : ModuleRules
         // The cloth collision extraction tests build physics assets in test packages (ClothSimulation 11.2.5).
         ["Cloth"] = ["AssetTestFixtures", "ContentHashing"],
         ["Collision"] = ["ConfigTestFixtures"],
+        // The font asset tests (Docs/Design/Font section 10 FV8) save and load packages with the asset test support.
+        ["Font"] = ["AssetTestFixtures", "ContentHashing"],
         ["Config"] = ["ConfigTestFixtures", "CoreTypeBindings"],
         // The segment stream negative tests compress their payloads.
         ["Crypto"] = ["Compression"],

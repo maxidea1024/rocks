@@ -33,7 +33,7 @@ TextLayout은 Object를 모르므로 `FontHinting`·`FontLayoutMethod`·`FontRas
 | `sourceData` | `BulkDataRef` | 원본 파일 byte 그대로(SHA-256). 쿠킹 배치는 4.4절 | `FontFaceData->Data` |
 | `subFaceCount` | int32(Transient) | 하위 face 수 — 로드 뒤 backend로 다시 센다 | `SubFaces`(transient) |
 
-하위 face의 family·style 이름 목록은 저장하지 않는다. UE와 같이 transient로 두고 편집기가 열 때 backend로 다시 읽는다(낡은 값이 남지 않게). 저장 검증(`subFaceIndex` 범위)도 그때 계산한 값으로 한다.
+하위 face의 family·style 이름 목록은 저장하지 않는다. UE와 같이 transient로 두고 편집기가 열 때 backend로 다시 읽는다(낡은 값이 남지 않게). `subFaceIndex` 범위 검사(4.3.1절)도 그때 계산한 값으로 한다.
 
 `FontDistanceFieldSettings`(`ROCKS_STRUCT`):
 

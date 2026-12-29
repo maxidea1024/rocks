@@ -8,7 +8,7 @@
 - **검사**(backend로 열어 본다): 열기 실패·하위 face 0개·`maxp`/`head`/`hhea`/`cmap` 표 누락·글꼴 단위(unitsPerEm) 0은 임포트 오류(`InvalidFormat`, 원본 FreeType 오류 코드 보존). 비트맵 전용 글꼴(윤곽 없음)은 받되, 거리장을 켤 수 없다는 진단을 단다.
 - **결과**: FontFace 하나. `sourceData` = 파일 byte, ImportRecord = 원본 경로·SHA-256·임포터 버전. 설정(hinting 등)은 기본값이고 재임포트 때 유지한다.
 - **같은 이름 Font 생성**: 임포트 옵션 `createFont`(`FontCreateMode` = Yes·No·IfMissing, 기본 Yes — UE `EBatchCreateFontAsset`의 Yes·No·CreateIfNoFontExists). 만들면 UE와 같이 같은 폴더에 `<FontFace 이름>_Font`, 이미 있으면 기존 고유 이름 규칙으로 번호를 붙인다(UE `CreateUniqueAssetName` — `EF` 5156·5226–5229행). `cacheType` = OnDemand, 기본 typeface entry는 UE와 같이 하나(이름 "Default", 하위 face 0 — 5242–5244행)다. TTC·OTC면 하위 face마다 entry를 더하는 선택 `entryPerSubFace`(기본 false, 이름은 하위 face의 style 이름)를 둔다 — Rocks 추가 기능(11.2절). UE의 대화상자 묶음 선택(Yes to All 등)은 Rocks 임포트 옵션의 일괄 적용으로 대신한다.
-- **재임포트**: 같은 경로·새 byte. SHA-256이 같으면 아무것도 바꾸지 않는다. 바뀌면 `sourceData`를 바꾸고, 하위 face 수가 줄어 기존 Font entry의 `subFaceIndex`가 범위를 벗어나면 그 Font들에 저장 검증 진단을 단다(자동 수정하지 않는다).
+- **재임포트**: 같은 경로·새 byte. SHA-256이 같으면 아무것도 바꾸지 않는다. 바뀌면 `sourceData`를 바꾸고, 하위 face 수가 줄어 기존 Font entry의 `subFaceIndex`가 범위를 벗어나면 그 Font들에 검사 진단(4.3.1절)을 단다(자동 수정하지 않는다).
 
 ### 5.2 미리 구운 글꼴 생성기(`PrebakedFontBuilder`)
 
@@ -32,6 +32,7 @@ UE `UTrueTypeFontFactory`(`TTF`·`TTI`) 대응. UE는 **설치된 시스템 글�
 | `padding` | {x 1, y 1} | `XPadding`·`YPadding` |
 | `extendBox` | {top 0, bottom 0, left 0, right 0} | `ExtendBox*` |
 | `kerning` | 0 | `Kerning` |
+| 없음 | — | `bEnableLegacyMode`(GDI 옛 방식 — 11.2절) |
 | `distanceFieldAlpha` · `distanceFieldScale` · `distanceFieldScanRadiusScale` | false · 16 · 1.0 | `bUseDistanceFieldAlpha` · `DistanceFieldScaleFactor` · `DistanceFieldScanRadiusScale` |
 
 - `bold`·`italic`: 입력 face가 그 스타일이 아니면 FreeType 합성(`FT_GlyphSlot_Embolden`·`FT_GlyphSlot_Oblique` — `ftsynth.c`)으로 만든다. UE GDI 경로의 합성 굵게·기울임과 같은 의미다.

@@ -43,6 +43,7 @@ void FillEveryField(FontAssetScene& scene, asset_test::TestBulkSource& bulk) noe
     const ObjectHandle sub = scene.AddSub("Hangul");
     REQUIRE(scene.ready);
     scene.AddEntry<FontSubTypeface>(sub, scene.EditSub(sub).typeface, "Regular", scene.face, 1);
+    scene.AddPage({});
     scene.AddPage(scene.page);
     REQUIRE(scene.ready);
 
@@ -63,11 +64,12 @@ void FillEveryField(FontAssetScene& scene, asset_test::TestBulkSource& bulk) noe
     character.startV = 2;
     character.sizeU = 3;
     character.sizeV = 4;
-    character.pageIndex = 0;
+    character.pageIndex = 1;
     character.verticalOffset = -5;
+    REQUIRE(font.prebaked.characters.TryPushBack(FontCharacter()));
     REQUIRE(font.prebaked.characters.TryPushBack(character));
     // UTF-16 한 단위에 들지 않는 문자다(FD7).
-    REQUIRE(font.prebaked.codePointMap.Insert(uint32{0x1F600}, uint16{0}));
+    REQUIRE(font.prebaked.codePointMap.Insert(uint32{0x1F600}, uint16{1}));
     font.prebaked.emScale = 1.5f;
     font.prebaked.ascent = 12.0f;
     font.prebaked.descent = 3.0f;
@@ -114,6 +116,38 @@ template <class T>
 T* Representative(ObjectRegistry& registry, ObjectHandle package) noexcept {
     auto found = registry.FindObject(registry.OwnerAccess(), package, StringView());
     return found ? asset_test::Pointer<T>(registry, found.Value()) : nullptr;
+}
+
+// scene의 세 패키지를 다른 Registry로 옮긴 것이다. 차례는 scene.packages와 같다.
+struct LoadedPackages {
+    RootRef<Object> roots[3];
+    ObjectHandle handles[3];
+};
+
+// scene을 kind 형식으로 저장하고 env.target에 로드한다.
+bool SaveAndLoad(FontAssetScene& scene, asset_test::TestBulkSource& bulk, PackageKind kind,
+                 LoadedPackages& out) noexcept {
+    asset_test::AssetEnv& env = scene.env;
+    PackageWriteOptions options =
+        kind == PackageKind::Cooked ? asset_test::CookedOptions() : asset_test::EditorOptions();
+    options.bulkSource = &bulk;
+    const uint64 ids[] = {FontAssetScene::FacePackage, FontAssetScene::PagePackage,
+                          FontAssetScene::FontPackage};
+    asset_test::TestResolver resolver;
+    for (usize index = 0; index < 3; ++index) {
+        Array<uint8> files[1] = {
+            asset_test::Write(env.allocator, *env.source, scene.packages[index].Handle(), options)};
+        if (files[0].IsEmpty() ||
+            !asset_test::LoadAll(env, *env.target, files, kind, &resolver,
+                                 Span<RootRef<Object>>(&out.roots[index], 1),
+                                 Span<ObjectHandle>(&out.handles[index], 1))) {
+            return false;
+        }
+
+        resolver.Add(asset_test::FixedId(ids[index]), out.handles[index]);
+    }
+
+    return true;
 }
 
 } // namespace
@@ -189,27 +223,10 @@ TEST(Font_EveryFieldSurvivesPackages) {
         FillEveryField(scene, bulk);
         REQUIRE(scene.ready);
 
-        asset_test::AssetEnv& env = scene.env;
-        PackageWriteOptions options =
-            kind == PackageKind::Cooked ? asset_test::CookedOptions() : asset_test::EditorOptions();
-        options.bulkSource = &bulk;
-        constexpr usize Count = 3;
-        const uint64 ids[Count] = {FontAssetScene::FacePackage, FontAssetScene::PagePackage,
-                                   FontAssetScene::FontPackage};
-        asset_test::TestResolver resolver;
-        RootRef<Object> roots[Count];
-        ObjectHandle handles[Count];
-        for (usize index = 0; index < Count; ++index) {
-            Array<uint8> files[1] = {asset_test::Write(env.allocator, *env.source,
-                                                       scene.packages[index].Handle(), options)};
-            REQUIRE(!files[0].IsEmpty());
-            REQUIRE(asset_test::LoadAll(env, *env.target, files, kind, &resolver,
-                                        Span<RootRef<Object>>(&roots[index], 1),
-                                        Span<ObjectHandle>(&handles[index], 1)));
-            resolver.Add(asset_test::FixedId(ids[index]), handles[index]);
-        }
-
-        ObjectRegistry& target = *env.target;
+        LoadedPackages loadedPackages;
+        REQUIRE(SaveAndLoad(scene, bulk, kind, loadedPackages));
+        const ObjectHandle(&handles)[3] = loadedPackages.handles;
+        ObjectRegistry& target = *scene.env.target;
         const FontFace* face = Representative<FontFace>(target, handles[0]);
         const Font* font = Representative<Font>(target, handles[2]);
         REQUIRE(face != nullptr && font != nullptr);
@@ -258,12 +275,14 @@ TEST(Font_EveryFieldSurvivesPackages) {
         CHECK(font->defaultSize == 1000 && font->defaultTypeface == scene.Intern("Bold"));
         CHECK(font->scalingFactor == 2.0f);
         const PrebakedFontData& prebaked = font->prebaked;
-        REQUIRE(prebaked.characters.Size() == 1 && prebaked.pages.Size() == 1);
-        CHECK(prebaked.characters[0] == scene.EditFont().prebaked.characters[0]);
-        CHECK(asset_test::Pointer<Texture2D>(target, prebaked.pages[0]) ==
+        REQUIRE(prebaked.characters.Size() == 2 && prebaked.pages.Size() == 2);
+        CHECK(prebaked.characters[0] == FontCharacter());
+        CHECK(prebaked.characters[1] == scene.EditFont().prebaked.characters[1]);
+        CHECK(prebaked.pages[0].IsNull());
+        CHECK(asset_test::Pointer<Texture2D>(target, prebaked.pages[1]) ==
               Representative<Texture2D>(target, handles[1]));
         const uint16* mapped = prebaked.codePointMap.Find(0x1F600);
-        CHECK(prebaked.codePointMap.Count() == 1 && mapped != nullptr && *mapped == 0);
+        CHECK(prebaked.codePointMap.Count() == 1 && mapped != nullptr && *mapped == 1);
         CHECK(prebaked.emScale == 1.5f && prebaked.ascent == 12.0f);
         CHECK(prebaked.descent == 3.0f && prebaked.leading == 0.5f && prebaked.kerning == -1);
 
@@ -293,6 +312,65 @@ TEST(Font_EveryFieldSurvivesPackages) {
         CHECK(loaded.kerning == 5 && loaded.distanceFieldScale == 8);
         CHECK(loaded.distanceFieldScanRadiusScale == 0.5f);
 #endif
+    }
+}
+
+// 잘못된 글꼴도 저장되고(FD28), 다시 읽은 것은 고쳐지지 않은 채 같은 잘못을 알린다.
+TEST(Font_WrongFontsSurvivePackages) {
+    for (PackageKind kind : {PackageKind::Editor, PackageKind::Cooked}) {
+        for (FontCacheType cacheType : {FontCacheType::OnDemand, FontCacheType::Prebaked}) {
+            FontAssetScene scene;
+            REQUIRE(scene.ready);
+            Font& font = scene.EditFont();
+            font.cacheType = cacheType;
+            font.defaultSize = 0;
+            font.scalingFactor = -1.0f;
+            font.compositeFont.fallbackTypeface.scalingFactor = 0.0f;
+            scene.AddEntry<Font>(scene.font, font.compositeFont.fallbackTypeface.typeface, "Same",
+                                 {});
+            scene.AddEntry<Font>(scene.font, font.compositeFont.fallbackTypeface.typeface, "Same",
+                                 {});
+            FontSubTypeface& sub = scene.EditSub(scene.AddSub("Wrong"));
+            sub.scalingFactor = -2.0f;
+            REQUIRE(sub.characterRanges.TryPushBack(FontCodePointRange(2, 1)));
+            REQUIRE(sub.cultures.TryPushBack(Name()));
+            ObjectRegistry& source = scene.Registry();
+            REQUIRE(asset_test::WithBorrow<Font>(source, scene.font, [&](Font& data) noexcept {
+                return source
+                    .AddReference(source.OwnerAccess(), scene.font, data.compositeFont.subTypefaces,
+                                  ObjectHandle())
+                    .IsOk();
+            }));
+            scene.AddPage({});
+            FontCharacter character;
+            character.pageIndex = 7;
+            character.sizeU = -1;
+            REQUIRE(font.prebaked.characters.TryPushBack(character));
+            REQUIRE(font.prebaked.codePointMap.Insert(uint32{0x110000}, uint16{9}));
+            FontFace& face = scene.EditFace();
+            face.ascentOverride = 500;
+            face.strikeHeightPercent = -7;
+            const Array<FontIssue> before = scene.Issues();
+            REQUIRE(scene.ready && before.Size() > 3);
+
+            asset_test::TestBulkSource bulk;
+            LoadedPackages loaded;
+            REQUIRE(SaveAndLoad(scene, bulk, kind, loaded));
+            ObjectRegistry& target = *scene.env.target;
+            const ObjectAccessContext& access = target.OwnerAccess();
+            auto loadedFont = target.FindObject(access, loaded.handles[2], StringView());
+            REQUIRE(loadedFont);
+            Array<FontIssue> after(scene.env.allocator);
+            REQUIRE(ValidateFont(target, access, loadedFont.Value(), after));
+            REQUIRE(after.Size() == before.Size());
+            for (usize index = 0; index < before.Size(); ++index) {
+                CHECK(after[index] == before[index]);
+            }
+
+            const FontFace* loadedFace = Representative<FontFace>(target, loaded.handles[0]);
+            REQUIRE(loadedFace != nullptr);
+            CHECK(loadedFace->ascentOverride == 500 && loadedFace->strikeHeightPercent == -7);
+        }
     }
 }
 

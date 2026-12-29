@@ -49,6 +49,7 @@
 | 미리 굽기 입력 | 시스템 글꼴 이름·GDI | FontFace·글꼴 파일·FreeType | FD11 |
 | 미리 굽기 페이지 | Font 하위 Texture2D | 별도 Texture2D 패키지 | FD18 |
 | 미리 굽기 페이지 채널 | A 채널 마스크 | R 채널(`DistanceFieldFont` 규칙) | 5.2절 |
+| 미리 굽기 옛 방식(`bEnableLegacyMode`) | GDI `TextOut`으로 그리는 선택 | 없음(FreeType만 쓴다) | 5.2절 |
 | 미리 굽기 문자 구간 | 문자열, 파일 와일드카드 | `FontCodePointRange` 배열, 파일 하나(결과 목록 저장) | 5.2절 |
 | sub-font culture | `;` 문자열 | `Array<Name>` | 4.3.1절 |
 | 하위 face마다 entry | 없음(entry 하나) | 선택 `entryPerSubFace` | 5.1절 |

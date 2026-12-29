@@ -265,13 +265,71 @@ TEST(FontValidation_ReportsUnreadableTargetsAsErrors) {
     REQUIRE(ValidateFont(scene.Registry(), access, scene.font, issues));
     REQUIRE(ValidateFont(scene.Registry(), access, scene.font, issues));
     CHECK(issues.Size() == 2);
+}
 
+// 파괴된 대상은 잘못으로 알리고 검사는 끝까지 간다.
+TEST(FontValidation_DestroyedTargetsAreIssues) {
+    ValidFont scene;
+    REQUIRE(scene.ready);
+    const ObjectHandle doomed = scene.AddSub("Doomed");
+    REQUIRE(scene.ready);
+    scene.AddEntry<FontSubTypeface>(doomed, scene.EditSub(doomed).typeface, "Regular", scene.face);
+    scene.AddPage(scene.page);
+    CHECK(scene.ready && HasNoIssues(scene));
+
+    ObjectRegistry& registry = scene.Registry();
+    REQUIRE(registry.RequestDestroy(registry.OwnerAccess(), doomed));
+    CHECK(IssuesAre(scene, {{Kind::EmptySubTypeface, Part::SubTypeface, 0, 0}}));
+    REQUIRE(registry.RequestDestroy(registry.OwnerAccess(), scene.face));
+    CHECK(IssuesAre(scene, {{Kind::UnreadableFace, Part::DefaultTypeface, 0, 0},
+                            {Kind::EmptySubTypeface, Part::SubTypeface, 0, 0}}));
+    scene.EditFont().cacheType = FontCacheType::Prebaked;
+    CHECK(HasNoIssues(scene));
+    REQUIRE(registry.RequestDestroy(registry.OwnerAccess(), scene.page));
+    CHECK(IssuesAre(scene, {{Kind::UnreadablePage, Part::Prebaked, 0, 0}}));
+    CHECK(scene.ready);
+}
+
+// 몇 번째 잘못을 적다가 메모리가 모자라도 그 오류를 돌려준다.
+TEST(FontValidation_ReportsOutOfMemoryAtEveryIssue) {
+    ValidFont scene;
+    REQUIRE(scene.ready);
+    scene.AddDefaultEntry("Regular", 5);
+    CompositeFontDesc& composite = scene.EditFont().compositeFont;
+    composite.fallbackTypeface.scalingFactor = 0.0f;
+    scene.AddEntry<Font>(scene.font, composite.fallbackTypeface.typeface, "Regular", {});
+    FontSubTypeface& sub = scene.EditSub(scene.AddSub("Wrong"));
+    sub.scalingFactor = 0.0f;
+    REQUIRE(sub.characterRanges.TryPushBack(FontCodePointRange(2, 1)));
+    REQUIRE(sub.cultures.TryPushBack(Name()));
+    scene.AddPage({});
+    Font& font = scene.EditFont();
+    font.defaultSize = 0;
+    font.scalingFactor = 0.0f;
+    font.prebaked.ascent = Infinity;
+    FontCharacter character;
+    character.pageIndex = 9;
+    character.sizeU = -1;
+    REQUIRE(font.prebaked.characters.TryPushBack(character));
+    REQUIRE(font.prebaked.codePointMap.Insert(uint32{0x41}, uint16{9}));
+    REQUIRE(scene.ready);
+
+    const ObjectAccessContext& access = scene.Registry().OwnerAccess();
     test::NFailAllocator failing(scene.env.allocator);
-    failing.FailFromAttempt(1);
-    Array<FontIssue> starved(failing);
-    auto outOfMemory = ValidateFont(scene.Registry(), access, scene.font, starved);
-    CHECK(!outOfMemory && outOfMemory.Error() == ErrorCode::OutOfMemory);
-    failing.DisableFailure();
+    for (FontCacheType cacheType : {FontCacheType::OnDemand, FontCacheType::Prebaked}) {
+        font.cacheType = cacheType;
+        const usize count = scene.Issues().Size();
+        CHECK(count >= 7);
+        for (usize room = 0; room < count; ++room) {
+            Array<FontIssue> issues(failing);
+            REQUIRE(issues.TryReserve(room));
+            REQUIRE(issues.Capacity() == room);
+            failing.FailFromAttempt(1);
+            auto checked = ValidateFont(scene.Registry(), access, scene.font, issues);
+            failing.DisableFailure();
+            CHECK(!checked && checked.Error() == ErrorCode::OutOfMemory);
+        }
+    }
 }
 
 TEST(FontValidation_EveryIssueHasAnEnglishText) {
