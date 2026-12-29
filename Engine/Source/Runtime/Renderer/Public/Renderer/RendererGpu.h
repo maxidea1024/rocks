@@ -2447,7 +2447,7 @@ private:
     // 배열은 단계(0 정점, 1 픽셀)마다이고 없으면 NoMaterialBindingSlot이다.
     struct MaterialPassShaders {
         explicit MaterialPassShaders(Allocator& allocator) noexcept
-            : textureSlots(allocator), sparseVolumeSlots(allocator),
+            : textureSlots(allocator), textureSamplerSlots(allocator), sparseVolumeSlots(allocator),
               virtualTextureSlots(allocator) {
         }
 
@@ -2459,6 +2459,7 @@ private:
 
         void ClearTextureSlots() noexcept {
             textureSlots.Clear();
+            textureSamplerSlots.Clear();
             sparseVolumeSlots.Clear();
             virtualTextureSlots.Clear();
         }
@@ -2486,6 +2487,8 @@ private:
         uint32 sharedClampSlots[2] = {};
         // 텍스처 slot k의 단계 s 자리는 [k × 2 + s]다.
         Array<uint32> textureSlots;
+        // 텍스처 slot k의 자기 샘플러(MaterialTexture<k>Sampler)의 단계 s 자리는 [k × 2 + s]다.
+        Array<uint32> textureSamplerSlots;
         // SVT slot k의 단계 s 자리 j(MaterialSparseVolume*Slot — tile A·B·샘플러·상수 블록)는
         // [(k × 2 + s) × 4 + j]다(48.10절 4 — SVT slot이 아니면 모두 없음).
         Array<uint32> sparseVolumeSlots;

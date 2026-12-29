@@ -736,6 +736,7 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     bound.compute = shaders.compute;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
+    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
     bound.constants = material->constants;
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
         bound.constantSlots[stage] = shaders.constantSlots[stage];
@@ -906,6 +907,7 @@ Result<GraphTexture> RendererGpu::AddVolumetricCloudEmptySpaceSkippingPass(
     bound.compute = shaders.compute;
     bound.slotMap = shaders.slotMap;
     bound.resourceMap = shaders.resourceMap.Get();
+    bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
     bound.constants = material.constants;
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
         bound.constantSlots[stage] = shaders.constantSlots[stage];
@@ -1113,6 +1115,7 @@ Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricClou
         MaterialDraw& bound = *drawMaterial.Value();
         bound.slotMap = shaders.slotMap;
         bound.resourceMap = shaders.resourceMap.Get();
+        bound.textureSamplerSlots = shaders.textureSamplerSlots.View();
         bound.constants = material->constants;
         for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
             bound.constantSlots[stage] = shaders.constantSlots[stage];
