@@ -168,7 +168,8 @@ constinit CVar<int32> PolyteLoadAllPagesVar =
 constinit CVar<float> PolyteMaxPixelsPerEdgeVar =
     cvar::Var("render.polyte.max_pixels_per_edge", PolyteSettings{}.maxPixelsPerEdge)
         .Help("Triangle edge length in pixels that Polyte aims for. Smaller values keep more "
-              "detail and draw more triangles (UE r.Nanite.MaxPixelsPerEdge).")
+              "detail and draw more triangles (UE r.Nanite.MaxPixelsPerEdge). Radia cards "
+              "always use 1.")
         .Range(0.05f, 64.0f);
 
 constinit CVar<float> PolyteMinPixelsPerEdgeHardwareVar =
