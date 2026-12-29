@@ -1,6 +1,7 @@
 #include "AnimationGraphCookTestScene.h"
 
 #include <AnimationGraphTools/AnimationGraphTypeHooks.h>
+#include <AnimationTools/AnimationSlotTag.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetNugget/NuggetKey.h>
@@ -304,6 +305,54 @@ TEST(AnimationGraphCook_BuildDependencies) {
     REQUIRE(table.CollectBuildDependencies(scene.Registry(), scene.Access(), scene.asset.object,
                                            type, id, partial));
     CHECK(partial.Dependencies().Size() == 2);
+}
+
+// 슬롯 노드의 이름이 태그가 된다. 이어지지 않은 노드도 세고, 읽을 수 없는 노드는 따로 알린다. 저장
+// 전 단계(SyncAnimationGraphReferences)를 거치지 않아도 지금 문서의 것이다.
+TEST(AnimationGraphCook_TagsSlots) {
+    GraphAssetScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.Memory();
+    AssetTypeHookTable table(allocator, scene.env.assets.types);
+    Array<AssetTypeHookRegistration> tokens(allocator);
+    REQUIRE(RegisterAnimationGraphTypeHooks(nullptr, table, tokens));
+    const auto collect = [&](AssetTagSink& sink) noexcept {
+        return table
+            .CollectTags(scene.Registry(), scene.Access(), scene.asset.object,
+                         GeneratedType<AnimationGraph>::Id(), asset_test::FixedId(GraphPackageId),
+                         sink)
+            .IsOk();
+    };
+    {
+        AssetTagSink none(allocator);
+        REQUIRE((collect(none) && none.Tags().Size() == 1));
+        CHECK(none.Tags()[0].key.View() == AnimationSlotTagKey &&
+              none.Tags()[0].value.View() == NoAnimationSlotTagValue);
+    }
+
+    GraphScene content(scene.env);
+    (void)content.Add(AnimationSlotNodeKey, scene.env.SlotName("UpperBody"));
+    (void)content.Add(AnimationSlotNodeKey, scene.env.SlotName("DefaultSlot"));
+    // 고르지 않은 노드는 세지 않는다.
+    (void)content.Add(AnimationSlotNodeKey);
+    content.AddReferenceOutput();
+    scene.Put(content);
+    AssetTagSink used(allocator);
+    REQUIRE((collect(used) && used.Tags().Size() == 2));
+    CHECK(used.Tags()[0].key.View() == AnimationSlotTagKey &&
+          used.Tags()[0].value.View() == "DefaultSlot" &&
+          used.Tags()[1].value.View() == "UpperBody");
+
+    GraphScene broken(scene.env);
+    Array<uint8> bytes(allocator);
+    REQUIRE(bytes.TryPushBack(uint8{0xff}));
+    (void)broken.Add(AnimationSlotNodeKey, bytes);
+    broken.AddReferenceOutput();
+    scene.Put(broken);
+    AssetTagSink unreadable(allocator);
+    REQUIRE((collect(unreadable) && unreadable.Tags().Size() == 2));
+    CHECK(unreadable.Tags()[0].value.View() == NoAnimationSlotTagValue &&
+          unreadable.Tags()[1].key.View() == AnimationSlotUnreadableTagKey);
 }
 
 TEST(AnimationGraphCook_Registration) {

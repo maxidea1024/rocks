@@ -18,6 +18,6 @@ public sealed class AnimationGraphTools : EngineModuleRules
     // migration. AssetCooker: the animation graph cook processor.
     protected override string[] PublicDependencies => ["AnimationGraph", "NodeGraph", "AssetCooker"];
 
-    // ContentHashing: the program hash of the source map the editor matches with a running graph.
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // ContentHashing: the program hash of the source map the editor matches with a running graph. AnimationTools: the key of the slot tags.
+    protected override string[] PrivateDependencies => ["AnimationTools", "ContentHashing"];
 }

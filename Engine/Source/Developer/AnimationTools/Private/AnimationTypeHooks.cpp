@@ -9,6 +9,7 @@
 #include <Animation/Skeleton.generated.h>
 #include <AnimationTools/AnimationAdditiveTag.h>
 #include <AnimationTools/AnimationNameEditing.h>
+#include <AnimationTools/AnimationSlotTag.h>
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
@@ -199,7 +200,35 @@ Result<void> AddNameTags(NamePool* pool, Span<const Name> names, AnimationNameKi
     return Result<void>::Success();
 }
 
-// 커브 정보의 이름을 색인에 남긴다(Docs/Design/MeshEditor 17.12절 MX9h1 2).
+// 슬롯의 이름을 태그로 쓴다. 하나도 없어도 태그 하나를 쓴다(AnimationSlotTag.h).
+Result<void> AddSlotTags(NamePool* pool, Span<const Name> slots, AssetTagSink& sink) noexcept {
+    if (pool == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bool isEmpty = true;
+    for (const Name slot : slots) {
+        if (slot.IsNone()) {
+            continue;
+        }
+
+        const auto text = pool->Acquire(slot);
+        if (!text) {
+            return Result<void>::Failure(text.Error());
+        }
+
+        if (auto added = sink.Add(AnimationSlotTagKey, text.Value().View()); !added) {
+            return added;
+        }
+
+        isEmpty = false;
+    }
+
+    return isEmpty ? sink.Add(AnimationSlotTagKey, NoAnimationSlotTagValue)
+                   : Result<void>::Success();
+}
+
+// 스켈레톤이 가진 커브 정보(Docs/Design/MeshEditor 17.12절 MX9h1 2)와 슬롯의 이름이다.
 Result<void> SkeletonTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
         return base;
@@ -211,8 +240,23 @@ Result<void> SkeletonTags(const AssetTypeHookContext& context, AssetTagSink& sin
     }
 
     auto value = borrowed.Value().Get();
-    return value ? AddCurveInfoTags(context.registry.Names(), value.Value()->curves, sink)
-                 : Result<void>::Failure(value.Error());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    const Skeleton& skeleton = *value.Value();
+    if (auto added = AddCurveInfoTags(context.registry.Names(), skeleton.curves, sink); !added) {
+        return added;
+    }
+
+    Array<Name> slots(context.registry.ObjectAllocator());
+    for (const AnimationSlotGroup& group : skeleton.slotGroups) {
+        if (auto added = slots.TryAppend(group.slots.View()); !added) {
+            return added;
+        }
+    }
+
+    return AddSlotTags(context.registry.Names(), slots.View(), sink);
 }
 
 // 종류마다 collect(kind, names)가 모은 이름의 태그를 쓴다.
@@ -235,7 +279,7 @@ Result<void> AddKindTags(const AssetTypeHookContext& context, AssetTagSink& sink
     return Result<void>::Success();
 }
 
-// 컴포지션의 커브와 이벤트 이름이다.
+// 컴포지션의 커브와 이벤트와 슬롯의 이름이다.
 Result<void> CompositionTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
     if (auto base = context.CallBaseTags(sink); !base) {
         return base;
@@ -252,6 +296,17 @@ Result<void> CompositionTags(const AssetTypeHookContext& context, AssetTagSink& 
     }
 
     const AnimationComposition& composition = *value.Value();
+    Array<Name> slots(context.registry.ObjectAllocator());
+    for (const AnimationCompositionSlotTrack& track : composition.slotTracks) {
+        if (auto added = slots.TryPushBack(track.slot); !added) {
+            return added;
+        }
+    }
+
+    if (auto added = AddSlotTags(context.registry.Names(), slots.View(), sink); !added) {
+        return added;
+    }
+
     return AddKindTags(context, sink,
                        [&composition](AnimationNameKind kind, Array<Name>& names) noexcept {
                            return CollectCompositionNames(composition, kind, names);

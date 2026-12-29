@@ -4,6 +4,7 @@
 #include <AnimationTools/AnimationClipCook.h>
 #include <AnimationTools/AnimationCompositionCook.h>
 #include <AnimationTools/AnimationNameEditing.h>
+#include <AnimationTools/AnimationSlotTag.h>
 #include <AnimationTools/AnimationTypeHooks.h>
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <AssetRuntime/PackageWriter.h>
@@ -191,11 +192,22 @@ TEST(AnimationCompositionCook_TagsNames) {
     REQUIRE(table.CollectTags(registry, registry.OwnerAccess(), fixture.scene.composition.object,
                               GeneratedType<AnimationComposition>::Id(),
                               asset_test::FixedId(CompositionPackageId), sink));
-    REQUIRE(sink.Tags().Size() == 3u);
+    REQUIRE(sink.Tags().Size() == 3u + value.slotTracks.Size());
     CHECK(sink.Tags()[0].key.View() == AnimationNameTagKey(AnimationNameKind::Curve) &&
           sink.Tags()[0].value.View() == "Smile" && sink.Tags()[1].value.View() == "Stretch");
     CHECK(sink.Tags()[2].key.View() == AnimationNameTagKey(AnimationNameKind::Notify) &&
           sink.Tags()[2].value.View() == "Hit");
+    CHECK(value.slotTracks.Size() > 0 && sink.Tags()[3].key.View() == AnimationSlotTagKey);
+
+    // 쓰는 슬롯이 없어도 태그가 남는다.
+    value.slotTracks.Clear();
+    AssetTagSink empty(fixture.env.allocator);
+    REQUIRE(table.CollectTags(registry, registry.OwnerAccess(), fixture.scene.composition.object,
+                              GeneratedType<AnimationComposition>::Id(),
+                              asset_test::FixedId(CompositionPackageId), empty));
+    REQUIRE(empty.Tags().Size() == 4u);
+    CHECK(empty.Tags()[3].key.View() == AnimationSlotTagKey &&
+          empty.Tags()[3].value.View() == NoAnimationSlotTagValue);
     tokens.Clear();
 }
 

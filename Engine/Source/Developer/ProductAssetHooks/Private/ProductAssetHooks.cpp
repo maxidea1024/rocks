@@ -8,6 +8,7 @@
 #include <CurveAtlasTools/CurveAtlasTypeHooks.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Material/MaterialAssetHooks.h>
+#include <MeshComponentCook/SkeletalMeshSlotTags.h>
 #include <MeshComponentCook/SplineMeshAssetTags.h>
 #include <MeshTools/MeshTypeHooks.h>
 #include <PlumeSchema/PlumeAssetHooks.h>
@@ -148,6 +149,11 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
     // Docs/Design/Renderer 56.8절).
     if (auto spline = RegisterSplineMeshAssetTags(table, tokens); !spline) {
         return spline;
+    }
+
+    // 레벨의 컴포넌트가 보이는 애니메이션 슬롯의 이름(Docs/Design/AnimationComposition 13.17.5절).
+    if (auto slots = RegisterSkeletalMeshSlotTags(table, tokens); !slots) {
+        return slots;
     }
 
     // 레벨 저장의 지형 머티리얼 태그(머티리얼 쿠킹의 지형 정점 입력 —

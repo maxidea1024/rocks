@@ -454,7 +454,7 @@ public abstract class TestsModule : ModuleRules
         // The spline mesh collision cooker tests (Docs/Design/EngineRuntime section 46.10 item 8) build editor mesh packages with the asset and mesh
         // source test support, cook a saved level and trace the cooked rows in the spline mesh world of the WorldIntegration tests.
         // The tag tests save a prefab that contains a spline mesh.
-        ["MeshComponentCook"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "MeshSource", "PhysicsAssets",
+        ["MeshComponentCook"] = ["AnimationTools", "AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "LevelAssets", "MeshSource", "PhysicsAssets",
             "Prefab", "PrefabEditor", "WorldBody", "WorldIntegration"],
         // The distance field tests check thread independence with a worker scheduler; the BVH tests draw triangles from LcgFractionStream.
         ["MeshRepresentation"] = ["RenderBase", "Task"],
