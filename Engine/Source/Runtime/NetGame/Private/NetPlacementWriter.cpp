@@ -167,6 +167,14 @@ Result<Span<const MovedActor>> NetPlacementWriter::Take() noexcept {
         return Taken::Failure(taken.Error()); // 적힌 것은 World에 남아 있다
     }
 
+    // 거의 모든 것이 패스의 첫 Take에서 나온다. 옮겨 적으면 큰 목록이 둘 필요하다.
+    if (moved_.IsEmpty()) {
+        Array<MovedActor> spare = Move(moved_);
+        moved_ = Move(taken_);
+        taken_ = Move(spare);
+        return Taken::Success(moved_.View());
+    }
+
     if (auto kept = moved_.TryAppend(taken_.View()); !kept) {
         for (const MovedActor& moved : taken_) {
             world_.MarkActorMoved(moved);
@@ -202,7 +210,10 @@ void NetPlacementWriter::Update() noexcept {
         interest_.NoteMoved(moved, object, atOnce ? &location : nullptr);
     }
 
+    const usize used = moved_.Size();
     moved_.Clear();
+    taken_.Clear();
+    movedTrim_.EndPass(used, moved_, taken_);
 }
 
 void NetPlacementWriter::WriteLast(ObjectHandle actor) noexcept {

@@ -278,6 +278,7 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision,
 
     // 자리를 먼저 잡는다. 순번을 적은 객체가 목록에서 빠지면 변경이 나가지 않는다.
     changed_.Clear();
+    changedTrim_.EndPass(store_->DirtyCount(), changed_);
     if (auto reserved = changed_.TryReserve(store_->DirtyCount()); !reserved) {
         return Result<NetCaptureResult>::Failure(reserved.Error());
     }

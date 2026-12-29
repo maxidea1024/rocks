@@ -1,5 +1,6 @@
 #pragma once
 
+#include <NetReplication/NetListTrim.h>
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetStateStore.h>
 #include <Object/NetDirtySink.h>
@@ -196,6 +197,7 @@ private:
     // Registry 슬롯 번호로 찾는 자리다. 세대는 store의 Object와 비교한다.
     Array<NetStateRef> refs_;
     Array<NetStateRef> changed_;
+    NetListTrim changedTrim_;
     NetReferenceIndex uses_;
     // 지금 양자화하는 필드의 대상이다.
     Array<NetReferenceTarget> targets_;

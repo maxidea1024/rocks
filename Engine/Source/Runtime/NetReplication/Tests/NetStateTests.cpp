@@ -2,6 +2,7 @@
 
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
 #include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
+#include <Core/Memory/BinnedAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetStateCapture.h>
@@ -283,6 +284,38 @@ TEST(NetStateCapture_FirstPassSendsEveryFieldOfANewObject) {
     }
 
     CHECK(store.Count() == 0);
+}
+
+// 한 패스에 많이 바뀐 뒤에도 그 목록을 끝까지 쥐지 않는다.
+TEST(NetStateCapture_ABurstIsGivenBack) {
+    constexpr usize Count = NetListTrim::LeastItems * 2;
+    SystemAllocator system;
+    BinnedAllocator heap(system);
+    ScopedNetAllocatorOverride scope(heap);
+    Scene scene;
+    NetStateStore store;
+    NetStateCapture capture(scene.registry, scene.access, scene.schemas, store);
+    REQUIRE(capture.TryAttach());
+    Array<RootRef<ReplicatedWriter>> roots(scene.allocator);
+    for (usize index = 0; index < Count; ++index) {
+        REQUIRE(roots.TryPushBack(scene.Make<ReplicatedWriter>()));
+        REQUIRE(capture.Add(roots.Last().Handle(), NetStateOrigin::Spawned, {}));
+    }
+
+    REQUIRE(capture.Capture(1, {}));
+    CHECK(capture.Changed().Size() == Count);
+    const usize burst = heap.Stats().liveBytes;
+    uint32 revision = 1;
+    for (uint32 pass = 0; pass < NetListTrim::Window * 2; ++pass) {
+        REQUIRE(capture.Capture(++revision, {}));
+    }
+
+    CHECK(heap.Stats().liveBytes + Count * sizeof(NetStateRef) <= burst);
+    capture.MarkAllDirty(roots[0].Handle());
+    REQUIRE(capture.Capture(++revision, {}));
+    for (const RootRef<ReplicatedWriter>& root : roots) {
+        capture.Remove(root.Handle());
+    }
 }
 
 TEST(NetStateCapture_OnlyChangedFieldsGetTheRevision) {

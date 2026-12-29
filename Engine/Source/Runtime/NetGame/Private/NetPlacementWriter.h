@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <NetGame/NetTransform.h>
+#include <NetReplication/NetListTrim.h>
 #include <NetReplication/NetObjectId.h>
 #include <NetReplication/NetObjectReference.h>
 #include <World/ActorPlacement.h>
@@ -66,8 +67,8 @@ public:
     // actor에 붙은 다른 Actor를 다시 정하게 한다. 메모리가 들지 않는다.
     void MarkAttachedTo(ObjectHandle actor) noexcept;
 
-    // 표시된 Actor를 꺼낸다. Update가 쓸 것에 더하고, 이번에 꺼낸 것만 돌려준다. 다음에 부를
-    // 때까지 유효하다. 오류: OutOfMemory. 표시는 남는다.
+    // 표시된 Actor를 꺼낸다. Update가 쓸 것에 더하고, 이번에 꺼낸 것만 돌려준다. 다음
+    // Take나 Update까지 유효하다. 오류: OutOfMemory. 표시는 남는다.
     Result<Span<const MovedActor>> Take() noexcept;
 
     // Take가 꺼낸 Actor의 배치를 쓴다. 꺼내지 않은 것은 쓰지 않는다. 받는 연결을 아직 맞추지 않은
@@ -185,8 +186,9 @@ private:
     uint64 writtenAtOnce_ = 0;
     // 꺼냈고 아직 쓰지 않은 것이다.
     Array<MovedActor> moved_;
-    // Take가 마지막으로 꺼낸 것이다.
+    // World가 채우는 자리다. moved_가 비어 있었으면 둘을 바꾼다.
     Array<MovedActor> taken_;
+    NetListTrim movedTrim_;
     // SendAllOnlyFirst가 쓰는 자리다.
     Array<Guid> fields_;
     // 등록한 딸린 Actor마다 마지막으로 쓴 붙은 곳이다.

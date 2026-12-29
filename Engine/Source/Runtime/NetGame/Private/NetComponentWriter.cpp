@@ -180,6 +180,10 @@ void NetComponentWriter::Update() noexcept {
             world_.MarkComponentMoved(moved.component, moved.teleported);
         }
     }
+
+    const usize used = moved_.Size();
+    moved_.Clear();
+    movedTrim_.EndPass(used, moved_);
 }
 
 void NetComponentWriter::WriteLast(ObjectHandle actor, NetObjectId object,
