@@ -305,8 +305,14 @@ bool D3D12Device::ActivatePlaced(SlotHandle heap, SlotHandle resource,
         }
     }
 
-    // 이미 활성이면 그 뒤 이 구간을 다른 자원이 쓰지 않았으므로 메모리가 그대로다.
-    if (acquired == nullptr || acquired->active) {
+    if (acquired == nullptr) {
+        return false;
+    }
+
+    // 이미 활성이면 그 뒤 이 구간을 다른 자원이 쓰지 않았으므로 메모리가 그대로다. 텍스처는 추적한
+    // 상태의 전이와 UAV barrier가 앞 기록과의 순서를 맞춘다. 버퍼는 추적이 기록마다 새로 시작하므로
+    // 활성이어도 barrier를 내 앞 기록의 사용을 기다린다(RenderBase 8절 "프레임 사이 heap 재사용").
+    if (acquired->active && record->kind != TransientHeapKind::Buffers) {
         return false;
     }
 

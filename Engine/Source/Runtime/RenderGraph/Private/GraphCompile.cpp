@@ -524,6 +524,7 @@ Result<void> PlanTransientResources(FrameArena& arena, GraphState& state) noexce
                 resource.regionEnd = allocEnd;
                 TransientHeapPlan& plan = state.transientHeaps[heap];
                 plan.highWater = allocEnd > plan.highWater ? allocEnd : plan.highWater;
+                plan.asyncUse = plan.asyncUse || usedByAsync[index] != 0;
                 ++state.stats.transientResources;
                 state.stats.transientBytes += placement.bytes;
                 state.stats.aliasedResources += aliased ? 1u : 0u;
