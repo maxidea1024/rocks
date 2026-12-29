@@ -39,7 +39,8 @@ constexpr TextLiteral AddParameterTitle =
     Loc("AnimationGraphEditor.Members.Edit.AddParameter", "Add Parameter");
 constexpr TextLiteral AddInputPoseTitle =
     Loc("AnimationGraphEditor.Members.Edit.AddInputPose", "Add Input Pose");
-constexpr TextLiteral RenameTitle = Loc("AnimationGraphEditor.Members.Edit.Rename", "Rename");
+constexpr TextLiteral RenameTitle =
+    Loc("AnimationGraphEditor.Members.Edit.Rename", "Rename Member");
 constexpr TextLiteral DuplicateTitle =
     Loc("AnimationGraphEditor.Members.Edit.Duplicate", "Duplicate Parameter");
 constexpr TextLiteral RetypeTitle =

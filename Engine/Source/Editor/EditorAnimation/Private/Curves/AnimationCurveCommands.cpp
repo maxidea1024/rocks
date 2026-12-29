@@ -15,6 +15,7 @@
 #include <Core/Text/NamePool.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::editor {
 
@@ -54,7 +55,6 @@ constexpr TextLiteral RemoveAllText = Loc("AnimationCurves.Menu.RemoveAll", "Rem
 constexpr TextLiteral EditText = Loc("AnimationCurves.Menu.Edit", "Edit Curve");
 constexpr TextLiteral EditToolTip =
     Loc("AnimationCurves.Menu.EditToolTip", "Shows the keys of the curve in the Curve Editor.");
-constexpr TextLiteral RenameText = Loc("AnimationCurves.Menu.Rename", "Rename");
 constexpr TextLiteral ToMetadataText =
     Loc("AnimationCurves.Menu.ToMetadata", "Convert to Metadata");
 constexpr TextLiteral ToMetadataToolTip =
@@ -418,7 +418,7 @@ void AnimationCurveCommands::FillCurveMenu(ui::MenuBuilder& menu, uint32 number)
                        .toolTip = Text(EditToolTip)});
     }
 
-    menu.AddEntry(Text(RenameText),
+    menu.AddEntry(Text(ui::CommonText::Rename),
                   {.execute = Delegate<void()>::CreateLambda([weak, number]() noexcept {
                        const SharedPtr<AnimationCurveCommands> self = weak.Lock();
                        if (self && self->workspace_.IsReady()) {

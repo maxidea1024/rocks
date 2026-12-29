@@ -22,6 +22,7 @@
 #include <Localization/Loc.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 // 이벤트와 이벤트 트랙의 메뉴다(Docs/Design/AnimationComposition 13.16.7절).
 namespace rocks::editor {
@@ -76,7 +77,6 @@ constexpr TextLiteral InsertTrackText =
     Loc("AnimationEvents.Menu.InsertTrack", "Insert Event Track");
 constexpr TextLiteral InsertTrackToolTip =
     Loc("AnimationEvents.Menu.InsertTrackToolTip", "Adds an event track above this one.");
-constexpr TextLiteral RenameTrackText = Loc("AnimationEvents.Menu.RenameTrack", "Rename");
 constexpr TextLiteral RemoveTrackText =
     Loc("AnimationEvents.Menu.RemoveTrack", "Remove Event Track");
 constexpr TextLiteral RemoveTrackToolTip =
@@ -353,7 +353,7 @@ void AnimationEventCommands::FillTrackMenu(ui::MenuBuilder& menu,
     }
 
     const uint32 number = *track;
-    menu.AddEntry(Text(RenameTrackText),
+    menu.AddEntry(Text(ui::CommonText::Rename),
                   {.execute = Delegate<void()>::CreateLambda([weak, number]() noexcept {
                        const SharedPtr<AnimationEventCommands> self = weak.Lock();
                        if (self && self->workspace_.IsReady()) {

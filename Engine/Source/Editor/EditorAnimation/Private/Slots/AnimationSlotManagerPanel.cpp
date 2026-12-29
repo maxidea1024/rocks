@@ -22,6 +22,7 @@
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -39,7 +40,6 @@ constexpr float TreeShare = 1.0f;
 constexpr float UsesShare = 1.0f;
 constexpr double NoticeSeconds = 6.0;
 
-constexpr TextLiteral SaveText = Loc("AnimationSlots.Save", "Save");
 constexpr TextLiteral SaveToolTip = Loc("AnimationSlots.SaveToolTip", "Saves the skeleton.");
 constexpr TextLiteral AddSlotText = Loc("AnimationSlots.AddSlot", "Add Slot");
 constexpr TextLiteral AddSlotToolTip =
@@ -230,7 +230,7 @@ Result<SharedPtr<ui::Element>> AnimationSlotManagerPanel::MakeToolBar() noexcept
                                                                        : Text();
         });
     };
-    bar.AddButton(Text(SaveText), ui::icons::Save,
+    bar.AddButton(Text(ui::CommonText::Save), ui::icons::Save,
                   {.execute = Delegate<void()>::CreateRaw(this, &Panel::Save),
                    .canExecute = Delegate<bool()>::CreateRaw(this, &Panel::CanSave),
                    .toolTip = Text(SaveToolTip)});

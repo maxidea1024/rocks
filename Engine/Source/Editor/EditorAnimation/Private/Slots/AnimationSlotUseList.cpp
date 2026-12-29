@@ -8,6 +8,7 @@
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -42,7 +43,6 @@ constexpr TextLiteral SaveText = Loc("AnimationSlots.Uses.Save", "Save Listed",
 constexpr TextLiteral RetryText =
     Loc("AnimationSlots.Uses.Retry", "Retry",
         {.note = "Button. It tries the blocked change of the animation slots again."});
-constexpr TextLiteral CloseText = Loc("AnimationSlots.Uses.Close", "Close");
 
 ui::StackSlot Cell(float share) noexcept {
     ui::StackSlot slot = ui::Fill(share);
@@ -136,7 +136,7 @@ Result<SharedPtr<ui::StackPanel>> AnimationSlotUseList::MakeButtons() noexcept {
     };
     const Button buttons[] = {{save_, SaveText, &Calls::onSaved},
                               {retry_, RetryText, &Calls::onRetried},
-                              {close_, CloseText, &Calls::onClosed}};
+                              {close_, ui::CommonText::Close, &Calls::onClosed}};
     for (const Button& made : buttons) {
         auto button = SharedPtr<ui::ActionButton>::TryMake(allocator_, allocator_, shaper_);
         if (!button) {
