@@ -138,6 +138,10 @@
 | 새 pass를 더한 뒤 렌더러가 아예 열리지 않는다 | 7.49 |
 
 | 새로 빌드했는데 셰이더 컴파일이 `BadInputFile`, 조명 굽기가 `IGN017`로 실패한다 | 7.50 |
+| `PublicHeaderChecks_*`만 "undefined template 'rocks::detail::SetterAccess<…>'"로 컴파일되지 않는다 | 7.51 |
+| `EngineTests`를 직접 돌리면 셰이더 워커 시험만 실패한다 | 7.52 |
+| 경고나 오류의 수를 세는 시험이 묶어 돌릴 때만 실패한다 | 7.53 |
+| 에디터에서 부른 함수가 바꾼 객체를 관찰자가 보지 못하고, 실행 취소에 앞 값이 없다 | 7.54 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -962,6 +966,32 @@
 - **확인한 방법:** 두 폴더에 있는 exe의 시각을 견줬다. 옛 `ShaderCompileWorker.exe`의 이름을 바꾸자 셰이더 단계가 모두 통과했다. 옛 `IgnisWorker.exe`의 이름도 바꾸자 조명 단계까지 모두 통과했다.
 - **고침:** Core의 `FindCompanionProgram`이 두 자리를 모두 보고 나중에 쓴 파일을 고른다. 고치기 전의 실행 파일이면 옛 워커의 이름을 바꾼다.
 - **스펙:** [선행 타깃](../Design/BuildTargets/03-Design/03.11-PrerequisiteTargets.ko.md) 3.11절.
+
+### 7.51 `PublicHeaderChecks_*`만 "implicit instantiation of undefined template 'rocks::detail::SetterAccess<…>'"로 컴파일되지 않는다
+
+- **증상:** 모듈의 .cpp는 모두 컴파일되는데 헤더를 하나씩 컴파일하는 검사만 실패한다. 오류는 `Object.h`를 가리키고, note에 `ROCKS_NET_DIRTY`가 나온다.
+- **원인:** 헤더 안의 함수 본문에서 `ROCKS_NET_DIRTY(field)`를 불렀다. 이 매크로는 그 클래스의 생성 헤더(`*.generated.h`)에 있는 정의를 쓴다. .cpp가 생성 헤더를 먼저 include하면 컴파일되지만, 헤더만 따로 컴파일하면 정의가 없다.
+- **고침:** 본문을 .cpp로 옮기고 그 파일에서 생성 헤더를 include한다. 예는 `NetLoadActors.cpp`다.
+
+### 7.52 `EngineTests`를 직접 돌리면 셰이더 워커 시험만 실패한다
+
+- **증상:** `ShaderWorkerChannel_*`와 `ShaderWorkerProtocol_HeaderAndToolTable`이 `AddFormat("D3D12_SM6")`나 `LoadShaderFormatDefinition`에서 실패한다. 워커는 새로 지은 것이다.
+- **원인:** 셰이더 형식 폴더를 저장소 기준의 상대 경로로 읽는데, 저장소가 아닌 폴더에서 실행 파일을 불렀다.
+- **확인한 방법:** 같은 실행 파일을 저장소 맨 위 폴더에서 다시 부르자 모두 통과했다.
+- **고침:** 저장소(worktree)의 맨 위 폴더에서 실행한다.
+
+### 7.53 경고나 오류의 수를 세는 시험이 묶어 돌릴 때만 실패한다
+
+- **증상:** 혼자 돌리면 통과하는 시험이, 다른 시험과 한 프로세스에서 돌리면 로그 수가 모자라 실패한다.
+- **원인:** "처음 한 번만 알림" 표시가 프로세스에 하나다. 앞의 시험이 이미 써 버렸다.
+- **고침:** 표시를 그 객체(World, 연결, 서버)로 옮긴다. 옮길 수 없으면 시험이 표시를 되돌리고 시작한다.
+
+### 7.54 에디터에서 부른 함수가 바꾼 객체를 관찰자가 보지 못하고, 실행 취소에 앞 값이 없다
+
+- **증상:** 버튼 함수가 `World::With`로 다른 객체를 바꾸면 값은 바뀌는데 `EditorWriteObserver::OnBeforeWrite`가 불리지 않는다. 시험은 `WorldEditorButtonChange_ActorLocationTellsTheRootComponent`에서 드러났다.
+- **원인:** 편집 호출 구간에서는 `ObjectRegistry`가 객체를 빌려주기 전에 관찰자에게 알린다. 새로 더한 빌리는 길(주소를 함께 주는 `Resolve`, `ResolveMany`)이 이 알림을 하지 않았다.
+- **고침:** 두 길도 잠그기 전에 `NoteEditorBorrow`를 부른다. 시험은 `EditorWriteObserver_AddressLoansAreTold`다.
+- **더할 때 볼 것:** `ObjectRegistry`에 빌리는 함수를 더하면 `editorWriteObserver_`가 있을 때 빌려줄 객체를 모두 알려야 한다.
 
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
