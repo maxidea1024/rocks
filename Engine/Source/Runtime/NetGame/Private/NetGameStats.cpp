@@ -64,13 +64,103 @@ constinit NetStat StatPriorityStarved{
     NetStatAlways,
     NetStatUnit::Count,
     "Objects that waited longer than net.priority.starve_ticks to be sent, as of the last packet"};
+constinit NetStat StatInterestCellMoves{
+    "net.interest.cell_moves", NetStatKind::Counter,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Groups of objects that moved to another grid cell"};
+constinit NetStat StatInterestCandidates{
+    "net.interest.candidates", NetStatKind::Counter,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Distances measured between a view and a group of objects"};
+constinit NetStat StatInterestInstant{
+    "net.interest.instant", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,          NetStatUnit::Count,   "Groups judged against every connection at once"};
+constinit NetStat StatInterestInstantDeferred{
+    "net.interest.instant_deferred",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Groups left to the next full judgement because too many changed at once"};
+constinit NetStat StatInterestFull{"net.interest.full", NetStatKind::Counter,
+                                   NetStatScope::Host,  NetStatAlways,
+                                   NetStatUnit::Count,  "Full judgements of a connection"};
+constinit NetStat StatInterestFullForced{
+    "net.interest.full_forced",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Full judgements made early because too many groups changed at once"};
+constinit NetStat StatInterestEverywhere{
+    "net.interest.everywhere", NetStatKind::Gauge,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Groups in reach of everyone because their location is unknown"};
+constinit NetStat StatInterestScopeSize{
+    "net.interest.scope_size", NetStatKind::Gauge,
+    NetStatScope::Connection,  NetStatAlways,
+    NetStatUnit::Count,        "Objects this connection receives"};
+constinit NetStat StatInterestLeavePending{
+    "net.interest.leave_pending",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Objects this connection keeps only until net.interest.leave_delay_ms passes"};
+constinit NetStat StatInterestEntered{
+    "net.interest.entered",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Objects that came into scope after the connection and the object had settled"};
+constinit NetStat StatInterestLeft{
+    "net.interest.left", NetStatKind::Counter, NetStatScope::Connection,
+    NetStatAlways,       NetStatUnit::Count,   "Objects that went out of scope without ending"};
+constinit NetStat StatPriorityUnsentPasses{
+    "net.priority.unsent_passes",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Ticks since objects were last ordered for sending; above 0 the next three are old"};
+constinit NetStat StatPriorityPending{
+    "net.priority.pending",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Objects whose turn it was when objects were last ordered for sending"};
+constinit NetStat StatPriorityMaxWait{
+    "net.priority.max_wait_ticks",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Longest wait of an object, in ticks, when objects were last ordered for sending"};
+constinit NetStat StatPriorityDeferred{
+    "net.priority.deferred",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Packets that began with an object that did not fit the packet before"};
+constinit NetStat StatLodSkipped{
+    "net.lod.skipped",        NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Objects passed over in a tick because of their send interval"};
 
 Result<void> TryRegisterNetGameStats() noexcept {
     NetStat* const stats[] = {
-        &StatTickMeasuredHz,      &StatTickDurationMs,      &StatTickDropped,
-        &StatTickOverrun,         &StatInitialSyncLevelsMs, &StatInitialSyncMs,
-        &StatInitialSyncBytes,    &StatInitialSyncObjects,  &StatInitialSyncBlocked,
-        &StatInitialSyncTimeouts, &StatPriorityStarved};
+        &StatTickMeasuredHz,      &StatTickDurationMs,       &StatTickDropped,
+        &StatTickOverrun,         &StatInitialSyncLevelsMs,  &StatInitialSyncMs,
+        &StatInitialSyncBytes,    &StatInitialSyncObjects,   &StatInitialSyncBlocked,
+        &StatInitialSyncTimeouts, &StatPriorityStarved,      &StatInterestCellMoves,
+        &StatInterestCandidates,  &StatInterestInstant,      &StatInterestInstantDeferred,
+        &StatInterestFull,        &StatInterestFullForced,   &StatInterestEverywhere,
+        &StatInterestScopeSize,   &StatInterestLeavePending, &StatInterestEntered,
+        &StatInterestLeft,        &StatPriorityUnsentPasses, &StatPriorityPending,
+        &StatPriorityMaxWait,     &StatPriorityDeferred,     &StatLodSkipped};
     return NetStatRegistry::TryRegister(Span<NetStat* const>(stats));
 }
 

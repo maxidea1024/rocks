@@ -6,7 +6,9 @@
 #include <Base/InitializerList.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
+#include <Core/Math/MathUtility.h>
 #include <Gameplay/GameplayWorldSubsystem.h>
+#include <NetGame/NetGameStats.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Platform/PlatformMath.h>
 #include <World/SceneComponent.generated.h>
@@ -147,6 +149,21 @@ struct Watched {
         const NetObjectId id = replication.Find(actor);
         CHECK(!id.IsNull());
         return !id.IsNull() && replication.Interest().IsNear(LinkAt(table, 0), id.Index());
+    }
+
+    const NetConnection& Link() noexcept {
+        const NetConnection* found =
+            table.Host().ServerSession()->Endpoint().FindConnection(connection);
+        CHECK(found != nullptr);
+        return *found;
+    }
+
+    const NetStatBlock& HostStats() noexcept {
+        return table.Host().ServerSession()->Endpoint().Stats().Host();
+    }
+
+    NetLinkCounts Counts() noexcept {
+        return table.Host().ServerReplication()->LinkCounts(LinkAt(table, 0));
     }
 
     GameLogCounter logs{NetAllocator()};
@@ -616,6 +633,130 @@ TEST(NetHostViews_SendSettingsReachTheServer) {
         CHECK((now.intervals[1] == 3 && now.intervals[2] == 9 && now.createBoost == 4.0));
         CHECK((now.rpcBoost == 5.0 && now.starvePasses == 6));
     }
+}
+
+// 연결마다의 수는 복제가 센 것과 같고, 쌓이는 것은 한 번씩만 더한다(7.31절).
+TEST(NetHostViews_StatsFollowTheScope) {
+    SettingsTable settings;
+    settings.Set("net.rate.max", "8000");
+    settings.Set("net.rate.min", "8000");
+    settings.Set("net.lod.far_interval", "15"); // 패킷 사이의 패스보다 길어 차례가 아닌 것이 있다
+    Watched seat({}, &settings.fixture.Context());
+    Array<ObjectHandle> things(NetAllocator());
+    for (uint32 count = 0; count < 60; ++count) {
+        CHECK(things.TryPushBack(seat.Thing(900.0)));
+    }
+
+    seat.table.Run(5); // 등록하면서 든 것은 세지 않는다
+    seat.StartAt(0.0);
+    uint32 unsent = 0;
+    const auto agrees = [&]() noexcept {
+        const NetStatBlock& stats = seat.Link().Stats();
+        const NetLinkCounts counts = seat.Counts();
+        unsent = counts.unsentPasses > unsent ? counts.unsentPasses : unsent;
+        return stats.Value(StatInterestScopeSize) == counts.scope &&
+               stats.Value(StatInterestLeavePending) == counts.leaving &&
+               stats.Value(StatPriorityUnsentPasses) == counts.unsentPasses &&
+               stats.Value(StatPriorityPending) == counts.pending &&
+               stats.Value(StatPriorityStarved) == counts.starved &&
+               stats.Value(StatPriorityMaxWait) == counts.longestWait &&
+               stats.Total(StatInterestEntered) == counts.entered &&
+               stats.Total(StatInterestLeft) == counts.left &&
+               stats.Total(StatPriorityDeferred) == counts.deferred &&
+               stats.Total(StatLodSkipped) == counts.skipped;
+    };
+    double waited = 0.0;
+    double leaving = 0.0;
+    for (uint32 frame = 0; frame < 4 * LeaveFrames; ++frame) {
+        for (const ObjectHandle thing : things) {
+            MoveActor(seat.Here(), thing, Vec3d(900.0 + frame % 7, 0.0, 0.0));
+        }
+
+        // 가운데서 한 번 떠난다.
+        if (frame == 2 * LeaveFrames) {
+            seat.StartAt(Away);
+        }
+
+        seat.table.Step();
+        CHECK(agrees());
+        const NetStatBlock& stats = seat.Link().Stats();
+        waited = math::Max(waited, stats.Value(StatPriorityMaxWait));
+        leaving = math::Max(leaving, stats.Value(StatInterestLeavePending));
+        if (frame == 2 * LeaveFrames - 1) {
+            CHECK(stats.Value(StatInterestScopeSize) >= 61.0);
+        }
+    }
+
+    const NetStatBlock& stats = seat.Link().Stats();
+    CHECK((unsent >= 1 && waited >= 2.0 && leaving >= 60.0));
+    CHECK((stats.Total(StatInterestEntered) >= 61 && stats.Total(StatInterestLeft) >= 61));
+    CHECK((stats.Total(StatPriorityDeferred) >= 1 && stats.Total(StatLodSkipped) >= 60));
+    const NetStatBlock& host = seat.HostStats();
+    CHECK((host.Total(StatInterestFull) >= 1 && host.Total(StatInterestCandidates) >= 61));
+    CHECK((host.Total(StatInterestInstant) >= 1 && host.Total(StatInterestCellMoves) >= 1));
+}
+
+// World를 떠나면 앞 World의 것이 남지 않는다. 쌓인 것은 남는다. 연결의 것은 접속과 함께 없어진다.
+TEST(NetHostViews_StatsLeaveTheWorld) {
+    Watched seat;
+    seat.logs.expectedText = "";
+    seat.StartAt(0.0);
+    // 자리를 모르면 모두에게 간다.
+    auto placeless = seat.Here().SpawnActor<PlayedPawn>();
+    REQUIRE(placeless);
+    WriteFilter(seat.Here(), placeless.Value(), NetFilterKind::Spatial);
+    seat.table.Run(LeaveFrames);
+    const NetStatBlock& host = seat.HostStats();
+    CHECK(host.Value(StatInterestEverywhere) == 1.0);
+    CHECK(seat.Link().Stats().Value(StatInterestScopeSize) >= 2.0);
+    const uint64 full = host.Total(StatInterestFull);
+    REQUIRE((full >= 1 && seat.Sees(true, false, false) && seat.Sees(placeless.Value())));
+
+    REQUIRE(seat.table.Open("Harbor"));
+    seat.table.Run(5);
+    CHECK((host.Value(StatInterestEverywhere) == 0.0 && host.Total(StatInterestFull) >= full));
+}
+
+// 많은 것이 한꺼번에 들고 나면 연결의 이벤트 이력에 남는다. 적은 것은 남지 않는다.
+TEST(NetHostViews_CrowdsAreNotedOnce) {
+    Watched seat;
+    for (uint32 count = 0; count < 120; ++count) {
+        (void)seat.Thing(Away);
+    }
+
+    const auto notes = [&]() noexcept {
+        const NetConnectionEventLog& events = seat.Link().Events();
+        uint32 count = 0;
+        for (uint32 index = 0; index < events.Count(); ++index) {
+            count += events.At(index).kind == NetConnectionEventKind::ScopeChanged ? 1 : 0;
+        }
+
+        return count;
+    };
+    const auto isLast = [&](bool entered) noexcept {
+        const NetConnectionEventLog& events = seat.Link().Events();
+        for (uint32 index = events.Count(); index-- > 0;) {
+            const NetConnectionEvent& event = events.At(index);
+            if (event.kind == NetConnectionEventKind::ScopeChanged) {
+                // 반대쪽의 하나는 떠남 지연 때문에 다른 때에 셀 수 있다.
+                return (entered ? event.first : event.second) == 121 &&
+                       (entered ? event.second : event.first) <= 1;
+            }
+        }
+
+        return false;
+    };
+    seat.StartAt(Side);
+    seat.table.Run(2 * Second);
+    CHECK((notes() == 0 && seat.Sees(false, false, true)));
+    seat.StartAt(Away);
+    seat.table.Run(2 * Second);
+    CHECK((notes() == 1 && isLast(true) && seat.Sees(false, true, false)));
+    seat.StartAt(Side);
+    seat.table.Run(2 * Second);
+    CHECK((seat.Sees(false, false, true) && notes() == 2 && isLast(false)));
+    seat.table.Run(2 * Second);
+    CHECK(notes() == 2);
 }
 
 } // namespace rocks::net::test::net_host_views_tests_file

@@ -1008,11 +1008,7 @@ void NetServerReplication::Rescope(uint32 connection, uint32 index, bool reveale
 
     target.checksRequired = target.checksRequired || IsRequired(slot, target, index);
     interest_.NoteOpened(connection, index);
-    if (inScope) {
-        Enter(connection, index);
-    } else {
-        Leave(connection, index);
-    }
+    FollowScope(connection, index, inScope, NetScopeCause::Gates);
 }
 
 Result<void> NetServerReplication::SetOwner(NetObjectId id, uint32 connection) noexcept {
@@ -1661,6 +1657,10 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
         return Result<uint32>::Failure(covered.Error());
     }
 
+    if (auto ready = made.Value()->history.TryInitialize(); !ready) {
+        return Result<uint32>::Failure(ready.Error());
+    }
+
     if (number > connections_.Size()) {
         if (auto grown = connections_.TryResize(number); !grown) {
             return Result<uint32>::Failure(grown.Error());
@@ -1686,6 +1686,7 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
     made.Value()->number = number;
     made.Value()->serial = ++lastConnectionSerial_;
     made.Value()->checksRequired = true;
+    made.Value()->queuedRevision = revision_;
     connections_[number - 1] = Move(made.Value());
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         if (InScope(index, number)) {

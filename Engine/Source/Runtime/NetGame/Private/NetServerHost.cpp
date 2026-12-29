@@ -8,6 +8,7 @@
 #include "NetSchemaCompare.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
@@ -47,6 +48,9 @@ constexpr usize MaxWrittenRosters = 16;
 constexpr uint64 MaxStepWaitNs = 250'000'000;
 // 한 접속자의 규칙 위반을 로그에 다시 적는 간격이다.
 constexpr uint64 ViolationReportNs = 10'000'000'000;
+// 이만큼마다 보고, 그동안 이보다 많은 객체가 범위에 들고 났으면 이벤트 이력에 적는다.
+constexpr uint64 ScopeNoteIntervalNs = 1'000'000'000;
+constexpr uint64 ScopeNoteChanges = 100;
 
 // World의 고정 스텝에 맞는 tick rate다. 오류: 정수가 아니거나 범위 밖이면 InvalidArgument.
 Result<uint16> TickRateOf(const World& world) noexcept {
@@ -225,6 +229,7 @@ void NetServerHost::EndWorld() noexcept {
     calls_.Reset();
     rpcs_.Reset();
     replication_.Reset();
+    session_.Endpoint().Stats().Host().Set(StatInterestEverywhere, 0);
     for (Entry& entry : players_) {
         entry.link = 0;
     }
@@ -635,6 +640,7 @@ void NetServerHost::Replicate() noexcept {
         NetSessionPlayer* player =
             entry.link != 0 && !entry.left ? session_.FindPlayer(entry.connectionId) : nullptr;
         if (player != nullptr) {
+            PublishScope(entry, player->Connection());
             NetConnectionSender sender(player->Connection());
             replication_->SendMessages(entry.link, sender);
             if (const NetLevelMismatch* mismatch = levels.MismatchOf(entry.link)) {
@@ -777,16 +783,60 @@ uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
 }
 
 bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept {
-    const uint32 link = ReplicationLinkOf(player.Id());
-    if (link == 0) {
-        player.Connection().Stats().Set(StatPriorityStarved, 0); // 앞 World의 것이 남지 않게 한다
-        return false;
+    for (Entry& entry : players_) {
+        if (entry.connectionId == player.Id() && entry.link != 0) {
+            const bool hasMore = replication_->WriteState(entry.link, packet);
+            PublishSending(entry, player.Connection().Stats());
+            return hasMore;
+        }
     }
 
-    const bool hasMore = replication_->WriteState(link, packet);
-    player.Connection().Stats().Set(StatPriorityStarved,
-                                    replication_->Replication().StarvedCount(link));
-    return hasMore;
+    // 앞 World의 것이 남지 않게 한다.
+    for (const NetStat* stat :
+         {&StatInterestScopeSize, &StatInterestLeavePending, &StatPriorityUnsentPasses,
+          &StatPriorityPending, &StatPriorityStarved, &StatPriorityMaxWait}) {
+        player.Connection().Stats().Set(*stat, 0);
+    }
+
+    return false;
+}
+
+void NetServerHost::PublishScope(Entry& entry, NetConnection& connection) noexcept {
+    const NetLinkCounts counts = replication_->Replication().LinkCounts(entry.link);
+    NetStatBlock& stats = connection.Stats();
+    stats.Set(StatInterestScopeSize, counts.scope);
+    stats.Set(StatInterestLeavePending, counts.leaving);
+    stats.Set(StatPriorityUnsentPasses, counts.unsentPasses);
+    stats.Add(StatInterestEntered, counts.entered - entry.counted.entered);
+    stats.Add(StatInterestLeft, counts.left - entry.counted.left);
+    entry.counted.entered = counts.entered;
+    entry.counted.left = counts.left;
+
+    const uint64 nowNs = session_.Endpoint().NowNs();
+    if (nowNs - entry.scopeNoteNs < ScopeNoteIntervalNs) {
+        return;
+    }
+
+    const uint64 entered = counts.entered - entry.notedEntered;
+    const uint64 left = counts.left - entry.notedLeft;
+    if (entered + left > ScopeNoteChanges) {
+        connection.NoteScopeChange(static_cast<uint32>(entered), static_cast<uint32>(left));
+    }
+
+    entry.scopeNoteNs = nowNs;
+    entry.notedEntered = counts.entered;
+    entry.notedLeft = counts.left;
+}
+
+void NetServerHost::PublishSending(Entry& entry, NetStatBlock& stats) noexcept {
+    const NetLinkCounts counts = replication_->Replication().LinkCounts(entry.link);
+    stats.Set(StatPriorityPending, counts.pending);
+    stats.Set(StatPriorityStarved, counts.starved);
+    stats.Set(StatPriorityMaxWait, counts.longestWait);
+    stats.Add(StatPriorityDeferred, counts.deferred - entry.counted.deferred);
+    stats.Add(StatLodSkipped, counts.skipped - entry.counted.skipped);
+    entry.counted.deferred = counts.deferred;
+    entry.counted.skipped = counts.skipped;
 }
 
 bool NetServerHost::WantsWholePacket(NetSessionPlayer& player) noexcept {

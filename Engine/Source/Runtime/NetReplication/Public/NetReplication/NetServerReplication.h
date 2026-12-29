@@ -12,6 +12,7 @@
 #include <NetReplication/NetRpcLog.h>
 #include <NetReplication/NetRpcMeter.h>
 #include <NetReplication/NetSchemaTable.h>
+#include <NetReplication/NetScopeHistory.h>
 #include <NetReplication/NetSendSettings.h>
 #include <NetReplication/NetServerLevelId.h>
 #include <NetReplication/NetStateCapture.h>
@@ -415,9 +416,17 @@ public:
     // 못했다. 없는 연결이면 거짓이다(NetConnectionClient::WantsWholePacket).
     ROCKS_NETREPLICATION_API bool WantsWholePacket(uint32 connection) const noexcept;
 
-    // 마지막 순서를 정할 때 NetSendSettings::starvePasses보다 오래 기다린 객체의 수다. 0이 아니면
-    // 회선이 모자라다. 없는 연결이면 0이다.
-    ROCKS_NETREPLICATION_API uint32 StarvedCount(uint32 connection) const noexcept;
+    // 연결의 범위와 송신의 수다. 읽어도 바뀌지 않는다. 없는 연결이면 모두 0이다.
+    ROCKS_NETREPLICATION_API NetLinkCounts LinkCounts(uint32 connection) const noexcept;
+
+    // 연결이 최근에 들이고 뺀 것이다. 없는 연결이면 null이다. 연결을 뺄 때까지 산다.
+    ROCKS_NETREPLICATION_API const NetScopeHistory*
+    ScopeHistoryOf(uint32 connection) const noexcept;
+
+    // 이 연결의 레코드가 범위와 맞는지다. JudgePass 뒤에는 언제나 참이어야 한다. 거짓이면 복제의
+    // 버그다. 끝내는 중인 객체는 받던 연결이 마지막 값을 받으므로 보지 않는다. 옛 번호와 없는
+    // 연결이면 참이다.
+    ROCKS_NETREPLICATION_API bool MatchesScope(uint32 connection, NetObjectId id) const noexcept;
 
     // 복제 그룹을 만든다. 오류는 NetGroupSet::TryAdd와 같다.
     //
@@ -1060,7 +1069,11 @@ private:
         // 필수 객체가 문에 막혔는지 다음 판정에서 본다.
         bool checksRequired = false;
         bool isToldRequired = false;
-        uint32 starved = 0;
+        // 첫 JudgePass가 끝났다. 그 앞에 든 것은 접속해서 든 것이다.
+        bool isJudged = false;
+        NetScopeHistory history;
+        NetLinkCounts counts;
+        uint32 queuedRevision = 0; // 마지막으로 보낼 순서를 정한 패스다
     };
 
     struct Written {
@@ -1231,6 +1244,12 @@ private:
     // 설정과 거리가 이 연결에 보내라고 하는지다. 객체가 살아 있는지와 레벨의 번호는 보지 않는다.
     bool Reaches(uint32 index, uint32 connection) const noexcept;
     bool InScope(uint32 index, uint32 connection) const noexcept;
+    // 보내는 중이거나 상대가 갖고 있다. 끝내는 것과 멈춘 것은 아니다.
+    static bool IsReceiving(const Record& record) noexcept;
+    // 범위대로 들이거나 빼고, 바뀌었으면 적는다. Judged이면 무엇이 정했는지를 찾아 적는다.
+    void FollowScope(uint32 connection, uint32 index, bool isInScope, NetScopeCause cause) noexcept;
+    NetScopeCause JudgedCause(uint32 connection, uint32 index, bool isInScope) const noexcept;
+    void CountScope(uint32 connection) noexcept;
     // 필터가 before의 것에서 바뀌었다. Spatial이 되었으면 받던 연결이 이어 받게 한다. 범위를 다시
     // 정하기 앞에 부른다.
     void FollowFilter(uint32 index, const Doors& before) noexcept;
@@ -1409,6 +1428,8 @@ private:
     // queue_가 어느 연결의 어느 패스의 것인지다. 연결이 0이면 다시 만든다.
     uint32 queueConnection_ = 0;
     uint32 queueRevision_ = 0;
+    // CountScope가 마지막으로 센 연결이다.
+    uint32 countedConnection_ = 0;
     // 손실을 처리하는 동안이다. 다시 보낼 것이 기다린 만큼 앞서게 한다.
     bool isLosing_ = false;
     // 다음 패스에 바뀐 것으로 칠 자리다. slots_만큼 자리를 잡아 둔다.

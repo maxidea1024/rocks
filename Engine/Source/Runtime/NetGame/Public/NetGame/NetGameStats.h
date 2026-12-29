@@ -26,6 +26,34 @@ extern ROCKS_NETGAME_API constinit NetStat StatInitialSyncTimeouts;
 // 이 접속자에게 보낼 것 가운데 net.priority.starve_ticks보다 오래 기다린 객체의 수다. 0이 아니면
 // 회선이나 net.rate.max가 모자라거나 priority를 잘못 준 것이다.
 extern ROCKS_NETGAME_API constinit NetStat StatPriorityStarved;
+// 마지막으로 보낼 순서를 정한 뒤의 tick이다. 0이 아니면 회선이 막혀 위와 아래의 둘이 그만큼 묵었다.
+extern ROCKS_NETGAME_API constinit NetStat StatPriorityUnsentPasses;
+// 그때 차례가 온 것의 수와, 가장 오래 기다린 tick이다. 필수 객체와 파괴는 따로 보내므로 세지
+// 않는다.
+extern ROCKS_NETGAME_API constinit NetStat StatPriorityPending;
+extern ROCKS_NETGAME_API constinit NetStat StatPriorityMaxWait;
+// 앞의 패킷에 들어가지 않던 것부터 실은 패킷이다.
+extern ROCKS_NETGAME_API constinit NetStat StatPriorityDeferred;
+// 간격(net.lod.*와 Actor의 설정) 때문에 그 tick에 넘긴 객체다. 보낼 것이 있는 것만 센다.
+extern ROCKS_NETGAME_API constinit NetStat StatLodSkipped;
+
+// 거리로 거르는 판정이 한 일이다(NetInterestCounts). tick마다 더한다.
+extern ROCKS_NETGAME_API constinit NetStat StatInterestCellMoves;
+extern ROCKS_NETGAME_API constinit NetStat StatInterestCandidates;
+extern ROCKS_NETGAME_API constinit NetStat StatInterestInstant;
+extern ROCKS_NETGAME_API constinit NetStat StatInterestInstantDeferred;
+extern ROCKS_NETGAME_API constinit NetStat StatInterestFull;
+extern ROCKS_NETGAME_API constinit NetStat StatInterestFullForced;
+// 자리를 몰라 모두에게 보내는 묶음의 수다. 0이 아니면 루트가 없는 Actor가 거리로 거르고 있다.
+extern ROCKS_NETGAME_API constinit NetStat StatInterestEverywhere;
+// 이 접속자가 받는 객체와, 그 가운데 떠남 지연을 기다리는 것의 수다. 접속자의 수만큼의 tick마다
+// 새로 센다.
+extern ROCKS_NETGAME_API constinit NetStat StatInterestScopeSize;
+extern ROCKS_NETGAME_API constinit NetStat StatInterestLeavePending;
+// 범위에 들고 난 객체다. 접속, 만들기, 없애기, 레벨을 내린 것 때문인 것은 세지 않으므로 둘의 차가
+// 받는 수의 변화와 같지는 않다.
+extern ROCKS_NETGAME_API constinit NetStat StatInterestEntered;
+extern ROCKS_NETGAME_API constinit NetStat StatInterestLeft;
 
 // 끝점을 만들기 전에 부른다. NetHost가 부르고, 다시 불러도 된다. 오류: OutOfMemory.
 ROCKS_NETGAME_API Result<void> TryRegisterNetGameStats() noexcept;

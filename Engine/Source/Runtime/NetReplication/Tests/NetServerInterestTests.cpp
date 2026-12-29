@@ -1009,6 +1009,7 @@ private:
     bool Matches() noexcept {
         for (uint32 at = 0; at < Clients; ++at) {
             for (const Item& item : items_) {
+                CHECK(scene_.Server().MatchesScope(scene_.bed.Connection(at), item.object.id));
                 const NetRecordState state = scene_.State(item.object.id, at);
                 const bool isLate = isSettling_ && item.filter == NetObjectFilter::Custom;
                 if ((!isLate && scene_.Has(item.object.id, at) != Expects(item, at)) ||

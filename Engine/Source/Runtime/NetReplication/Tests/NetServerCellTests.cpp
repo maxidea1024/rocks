@@ -258,13 +258,45 @@ TEST(NetServerCell_OnlyConnectionsWithTheCellReceive) {
 
     // 전체 판정의 차례가 아니어도 보고한 패스에 온다. 나갈 때는 지연도 없다.
     bed.SetTick(1.0);
+    const NetScopeHistory* history = bed.Server().ScopeHistoryOf(bed.connections[1]);
+    REQUIRE((history != nullptr && history->Count() == 0));
     (void)bed.Load(1, 1);
     bed.Pass();
     CHECK(bed.Has(inside, 1));
+    CHECK((history->Count() == 1 && history->At(0).entered &&
+           history->At(0).cause == NetScopeCause::Judged));
     bed.Unload(1, 1);
     bed.Pass();
+    CHECK((history->Count() == 2 && !history->At(0).entered && history->At(0).object == inside &&
+           history->At(0).cause == NetScopeCause::Cells));
     CHECK((!bed.Has(inside, 1) && bed.Has(outside, 1) && bed.Has(careless, 1)));
     CHECK((bed.Has(inside, 0) && bed.Spawned(0) == 3));
+}
+
+// 셀이 없어도 셀 때문이 아니면 그렇게 적지 않는다: 고정해서 든 것과, 이제 셀을 요구하지 않는 것이
+// 멀어져 난 것이다.
+TEST(NetServerCell_OnlyMissingCellsAreTheCause) {
+    ReplicationTypes types;
+    CellBed bed(types);
+    bed.StopWaiting();
+    (void)bed.Open(1);
+    const NetObjectId pinned = bed.Spawn(10.0);
+    const NetObjectId careless = bed.Spawn(10.0);
+    bed.Pass(2);
+    CHECK((!bed.Has(pinned) && !bed.Has(careless)));
+    const NetScopeHistory* history = bed.Server().ScopeHistoryOf(bed.connections[0]);
+    REQUIRE((history != nullptr && history->Count() == 0));
+    const uint32 pins[] = {pinned.Index()};
+    bed.Interest().SetPins(bed.connections[0], pins);
+    bed.Interest().SetRequiresCell(careless.Index(), false);
+    bed.Pass();
+    CHECK((bed.Has(pinned) && bed.Has(careless) && history->Count() == 2));
+    CHECK((history->At(0).entered && history->At(0).cause == NetScopeCause::Judged));
+    CHECK((history->At(1).entered && history->At(1).cause == NetScopeCause::Judged));
+    bed.MoveTo(careless, Away);
+    bed.Pass(4);
+    CHECK((!bed.Has(careless) && history->Count() == 3 && !history->At(0).entered &&
+           history->At(0).cause == NetScopeCause::Judged));
 }
 
 // 내용이 겹친 셀은 모두 있어야 한다. 자리를 옮기면 그 자리의 셀을 본다.
@@ -856,6 +888,12 @@ public:
 
         bed_.canFind = random_.NextUInt32Below(6) != 0;
         Pass();
+        for (uint32 at = 0; at < MaxClients; ++at) {
+            for (const Model& model : models_) {
+                CHECK(bed_.Server().MatchesScope(bed_.connections[at], model.id));
+            }
+        }
+
         return Agrees();
     }
 

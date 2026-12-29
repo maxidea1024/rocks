@@ -301,20 +301,20 @@ TEST(NetSendInterval_StarvedObjectsAreCounted) {
 
     line.Settle();
     const uint32 connection = line.bed.Connection();
-    CHECK(line.Server().StarvedCount(connection) == 0);
+    CHECK(line.Server().LinkCounts(connection).starved == 0);
     TouchAll(line);
     uint32 most = 0;
     for (uint32 pass = 0; pass < 45; ++pass) {
         line.Step();
-        const uint32 starved = line.Server().StarvedCount(connection);
+        const uint32 starved = line.Server().LinkCounts(connection).starved;
         CHECK((pass > 29 || starved == 0));
         most = starved > most ? starved : most;
     }
 
     CHECK((most >= 13 && most <= 15));
     line.Step();
-    CHECK(line.Server().StarvedCount(connection) == 0);
-    CHECK((line.Server().StarvedCount(0) == 0 && line.Server().StarvedCount(9) == 0));
+    CHECK(line.Server().LinkCounts(connection).starved == 0);
+    CHECK((line.Server().LinkCounts(0).starved == 0 && line.Server().LinkCounts(9).starved == 0));
 }
 
 } // namespace net_send_interval_tests_file

@@ -281,6 +281,12 @@ public:
         return capture_;
     }
 
+    // 짧은 동안 많은 객체가 이 연결의 범위에 들고 났음을 이벤트 이력에 적는다. 다른 사건을 밀어내지
+    // 않게 할 빈도는 부르는 쪽이 정한다.
+    void NoteScopeChange(uint32 entered, uint32 left) noexcept {
+        AddEvent(NetConnectionEventKind::ScopeChanged, entered, left);
+    }
+
     const NetConnectionSettings& Settings() const noexcept {
         return settings_;
     }

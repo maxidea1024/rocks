@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-29 · 개정 131 · 상태: **구현 중(NW1–NW6f push, NW7·NW8a–NW8d·NW8e 구현 끝(push 전), NW8 구현 중)**
+기준일: 2026-12-29 · 개정 132 · 상태: **구현 중(NW1–NW6f push, NW7·NW8a–NW8e·NW8f1 구현 끝(push 전), NW8 구현 중)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -217,3 +217,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 129 | 2026-12-29 | NW8e2 구현(7.25·7.28절): `NetActorDependencies`, 시작하기 전에 없어진 Actor의 쌍은 자리가 찼거나 수가 두 배가 될 때 훑어 지움, 부르는 동안 막는 함수에 의존의 둘 |
 | 130 | 2026-12-29 | NW8e3 구현(7.29절): `requireLoadedCell`, `World::AppendStreamingCellLevels`, `StreamingCellIndex::FindCellsUnder`, CVar `net.interest.cell_wait_ms`. 찾는 쪽은 World에 달릴 때 달고, `Publish`에는 전체 판정을 하지 않음. 리뷰 반영: 셀 때문에 처음부터 판정해도 필터의 조각은 그대로, 의존의 찬 원본은 그 원본의 것만 훑음, 문에 막혀 있던 가까운 것은 기다리는 동안 문이 열리면 옴 |
 | 131 | 2026-12-29 | NW8f의 스펙과 교차 검증 둘의 반영(7.31·7.32절, NWD157–NWD160): 판정과 함께 쓰는 까닭의 함수, 최근에 들고 난 것, `net.scope`·`net.filters`를 더함, 예산이 없는 패스에도 맞는 통계, 엔진의 판정과 무관하게 셈하는 무작위 시험, 그리기는 NW13으로 |
+| 132 | 2026-12-29 | NW8f1 구현(7.31절): `NetScopeHistory`, `NetServerReplication::LinkCounts`·`MatchesScope`, `net.interest.*`·`net.priority.*`·`net.lod.skipped` 통계, `ScopeChanged` 이벤트. 고리의 까닭에서 "끝남"을 빼고 필터를 더함, 이벤트는 1초마다 보고 정함 |

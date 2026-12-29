@@ -247,15 +247,103 @@ void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
                 return; // 끝내는 중인 것은 받던 연결이 마지막 값까지 받는다
             }
 
-            if (Reaches(index, number)) {
-                Enter(number, index);
-            } else {
-                Leave(number, index);
-            }
+            FollowScope(number, index, Reaches(index, number), NetScopeCause::Judged);
         });
+        Connection& connection = *connections_[number - 1];
+        connection.isJudged = true;
+        connection.counts.unsentPasses = revision_ - connection.queuedRevision - 1;
     }
 
     interest_.EndPass();
+    // 하나씩 돌아가며 센다. 상태를 바꾸는 자리마다 고치면 하나만 빠져도 끝내 틀린 수가 된다.
+    for (uint32 step = 0; step < connections_.Size(); ++step) {
+        countedConnection_ = countedConnection_ % static_cast<uint32>(connections_.Size()) + 1;
+        if (connections_[countedConnection_ - 1]) {
+            CountScope(countedConnection_);
+            break;
+        }
+    }
+}
+
+bool NetServerReplication::IsReceiving(const Record& record) noexcept {
+    return (record.state == NetRecordState::Creating || record.state == NetRecordState::Present) &&
+           !record.paused;
+}
+
+NetScopeCause NetServerReplication::JudgedCause(uint32 connection, uint32 index,
+                                                bool isInScope) const noexcept {
+    if (slots_[index].filter == NetObjectFilter::Custom) {
+        return NetScopeCause::Filter;
+    }
+
+    const uint32 root = interest_.RootOf(index);
+    const bool isBlocked = !isInScope && root != 0 && interest_.IsCellRequired(root) &&
+                           !Gates(*this).HasCells(connection, root, true);
+    return isBlocked ? NetScopeCause::Cells : NetScopeCause::Judged;
+}
+
+void NetServerReplication::FollowScope(uint32 connection, uint32 index, bool isInScope,
+                                       NetScopeCause cause) noexcept {
+    Connection& target = *ConnectionOf(connection);
+    const bool wasReceiving = IsReceiving(RecordOf(target, index));
+    if (isInScope) {
+        Enter(connection, index);
+    } else {
+        Leave(connection, index);
+    }
+
+    const bool isReceiving = IsReceiving(RecordOf(target, index));
+    if (isReceiving == wasReceiving || !target.isJudged || !interest_.IsSettled(index)) {
+        return;
+    }
+
+    ++(isReceiving ? target.counts.entered : target.counts.left);
+    target.history.Add({.pass = revision_,
+                        .object = NetObjectId(index, slots_[index].generation),
+                        .entered = isReceiving,
+                        .cause = cause == NetScopeCause::Judged
+                                     ? JudgedCause(connection, index, isInScope)
+                                     : cause});
+}
+
+void NetServerReplication::CountScope(uint32 connection) noexcept {
+    Connection& target = *ConnectionOf(connection);
+    target.counts.scope = 0;
+    target.counts.leaving = 0;
+    for (uint32 index = 1; index < slots_.Size(); ++index) {
+        const Record* record = FindRecord(target, index);
+        if (slots_[index].state == SlotState::Live && record != nullptr && IsReceiving(*record)) {
+            ++target.counts.scope;
+            target.counts.leaving += interest_.IsLeaving(connection, index) ? 1 : 0;
+        }
+    }
+}
+
+NetLinkCounts NetServerReplication::LinkCounts(uint32 connection) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    return target != nullptr ? target->counts : NetLinkCounts{};
+}
+
+const NetScopeHistory* NetServerReplication::ScopeHistoryOf(uint32 connection) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    return target != nullptr ? &target->history : nullptr;
+}
+
+bool NetServerReplication::MatchesScope(uint32 connection, NetObjectId id) const noexcept {
+    const Connection* target = ConnectionOf(connection);
+    const uint32 index = id.Index();
+    if (target == nullptr || id.IsNull() || !(IdAt(index) == id) ||
+        slots_[index].state != SlotState::Live) {
+        return true;
+    }
+
+    const Record* record = FindRecord(*target, index);
+    const NetRecordState state = record != nullptr ? record->state : NetRecordState::None;
+    const bool isReceiving = record != nullptr && IsReceiving(*record);
+    // 레벨에 놓인 객체는 레벨의 번호가 도착해야 보낸다.
+    const bool isBinding = slots_[index].level != 0 &&
+                           (state == NetRecordState::None || state == NetRecordState::Binding);
+    return Reaches(index, connection) ? isReceiving || isBinding : !isReceiving;
 }
 
 } // namespace rocks::net

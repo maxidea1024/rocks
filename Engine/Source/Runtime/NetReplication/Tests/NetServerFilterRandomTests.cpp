@@ -293,6 +293,10 @@ private:
         scene_.bed.Pass();
         const bool isRight = Matches();
         for (uint32 at = 0; at < Clients; ++at) {
+            for (const Item& item : items_) {
+                CHECK(Server().MatchesScope(scene_.bed.Connection(at), item.object.id));
+            }
+
             (void)Deliver(scene_.bed.server, scene_.bed.Client(at), scene_.bed.Connection(at));
             isFresh_[at] = false;
         }

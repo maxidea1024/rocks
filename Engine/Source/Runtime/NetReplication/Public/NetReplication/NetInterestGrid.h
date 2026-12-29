@@ -65,6 +65,11 @@ public:
         return counts_[layer];
     }
 
+    // 자리를 모르는 것의 수다.
+    uint32 EverywhereCount() const noexcept {
+        return counts_[Everywhere];
+    }
+
     // view를 1.1배 안에 담을 수 있는 것을 하나씩 한 번 준다. 순서는 정하지 않는다. fn은 격자를
     // 바꾸지 않는다. 어디서나 찾는 것은 주지 않는다.
     template <typename Fn>
@@ -130,7 +135,7 @@ private:
     // 크기는 2의 거듭제곱이고 번호의 수보다 작지 않다.
     Array<uint32> heads_;
     uint32 everywhere_ = 0;
-    uint32 counts_[LayerCount] = {};
+    uint32 counts_[LayerCount + 1] = {}; // 마지막은 Everywhere다
     double cellSize_ = DefaultCellSize;
 };
 

@@ -239,7 +239,8 @@ TEST(NetSendTurn_LongWaitsDoNotWrap) {
         line.bed.Pass();
         TestPacket packet;
         line.bed.Write(packet, 0, 60); // 여기에는 들어가지 않는다
-        wrong += packet.bytes != 0 || (pass > 40 && line.Server().StarvedCount(connection) != 1);
+        wrong +=
+            packet.bytes != 0 || (pass > 40 && line.Server().LinkCounts(connection).starved != 1);
     }
 
     CHECK(wrong == 0);

@@ -10,7 +10,7 @@ namespace rocks::net {
 namespace {
 
 constexpr uint8 CaptureMagic[] = {'R', 'N', 'E', 'T', 'C', 'A', 'P', 0};
-constexpr uint32 CaptureFormatVersion = 2;
+constexpr uint32 CaptureFormatVersion = 3;
 // 본문 자리를 이 크기로 나눈 수만큼 패킷을 담는다. 이보다 작은 패킷만 오면 개수가 먼저 찬다.
 constexpr usize CaptureBytesPerEntry = 64;
 

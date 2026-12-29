@@ -263,14 +263,14 @@ NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& 
 - `isPending`은 뿌리가 `InStale`이나 `InChanged`이거나 격자에 없는 것이다. 격자의 빈 자리에는 앞에 그 번호를 쓰던 것의 값이 남아 있어 읽으면 안 된다.
 - `isWanted`와 `isNear`가 다를 수 있다. 들어오는 것은 늦어도 다음 전체 판정에서, 나가는 것은 떠남 지연이 지난 뒤의 전체 판정에서 바뀐다. 의존은 원본의 마지막 판정을 보므로, 이번에 범위가 바뀔 `Spatial` 원본의 대상은 어느 쪽으로든 다를 수 있다.
 
-**범위와 레코드가 맞는가**는 `NetServerReplication::MatchesScope(index, connection)`이 참·거짓으로 답한다. `net.why`와 시험이 함께 쓴다. `Live`인 객체만 본다. 끝내는 중인 것은 받던 연결이 마지막 값을 받으므로 언제나 맞다.
+**범위와 레코드가 맞는가**는 `NetServerReplication::MatchesScope(connection, id)`가 참·거짓으로 답한다. `net.why`와 시험이 함께 쓴다. `Live`인 객체만 본다. 끝내는 중인 것은 받던 연결이 마지막 값을 받으므로 언제나 맞다.
 
 | | 맞는 레코드 |
 | --- | --- |
 | 범위 안 | `Creating`이나 `Present`이고 멈추지 않음. 레벨에 놓인 것이면 `None`과 `Binding`도(번호가 아직 열리지 않았다) |
 | 범위 밖 | `None`, `Destroying`, `Binding`, 멈춘 것 |
 
-**최근에 들고 난 것.** 연결마다 256개의 고리에 적는다: 패스, 객체 번호, 들었는지 났는지, 까닭(판정, 셀, 문, 끝남). "언제 왜 나갔나"는 지금의 상태로 답할 수 없다. 적는 자리는 둘이다. 판정의 결과를 반영하는 곳과 `Rescope`다. `Enter`나 `Leave`의 앞뒤로 받는 중(`Creating`이나 `Present`이고 멈추지 않음)인지가 바뀐 때만 적는다. 등록이나 접속 때문에 처음 드는 것(객체가 자리 잡지 않았거나 연결이 첫 판정 앞이다)과 레벨의 번호가 열리고 닫혀 들고 나는 것은 적지 않는다. 자리는 접속을 더할 때 잡는다. 4 KB다.
+**최근에 들고 난 것.** 연결마다 256개의 고리에 적는다: 패스, 객체 번호, 들었는지 났는지, 까닭(판정, 셀, 필터, 문). 끝난 것은 적지 않는다. "언제 왜 나갔나"는 지금의 상태로 답할 수 없다. 적는 자리는 둘이다. 판정의 결과를 반영하는 곳과 `Rescope`다. `Enter`나 `Leave`의 앞뒤로 받는 중(`Creating`이나 `Present`이고 멈추지 않음)인지가 바뀐 때만 적는다. 등록이나 접속 때문에 처음 드는 것(객체가 자리 잡지 않았거나 연결이 첫 판정 앞이다)과 레벨의 번호가 열리고 닫혀 들고 나는 것은 적지 않는다. 자리는 접속을 더할 때 잡는다. 4 KB다.
 
 ### 명령
 
@@ -333,7 +333,7 @@ NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& 
 - `scope_size`와 `leave_pending`은 한 패스에 연결 하나씩 돌아가며 레코드를 훑어 센다. 상태를 바꾸는 자리가 아홉이라 하나만 빠뜨려도 끝내 틀린 수가 된다. 접속이 100이면 100패스에 한 번 새 값이다.
 - World를 바꾸면 gauge는 0으로 되돌리고 counter는 이어진다.
 - 사용자 필터는 이름이 실행 중에 정해지므로 통계에 넣지 않는다(`rpc.<이름>`과 같다). `priority.whole_packets`도 두지 않는다. 송신 규칙 안쪽의 수이고 연결이 정한다. 단계마다의 시간은 NW9의 `tick.stage.*`가 잰다.
-- 연결의 이벤트 이력에 `ScopeChanged`(들어온 수, 나간 수)를 더한다. 앞에 본 뒤로 둘의 합이 100을 넘으면 적고, 1초에 하나까지다. 붐비는 곳을 지날 때 다른 사건을 밀어내지 않게 한다. `NetConnection`에 공개 함수 `NoteScopeChange`를 둔다. 모르는 종류를 만난 옛 도구가 손상된 파일이라고 하지 않게 `CaptureFormatVersion`을 올린다.
+- 연결의 이벤트 이력에 `ScopeChanged`(들어온 수, 나간 수)를 더한다. 1초마다 보고, 그동안의 합이 100을 넘으면 적는다. 붐비는 곳을 지날 때 다른 사건을 밀어내지 않게 한다. `NetConnection`에 공개 함수 `NoteScopeChange`를 둔다. 모르는 종류를 만난 옛 도구가 손상된 파일이라고 하지 않게 `CaptureFormatVersion`을 올린다.
 
 **그리기는 NW13으로 미룬다.** 게임 서버는 전용 서버뿐이라 화면이 없다. `net.debug.draw_grid`와 `net.debug.draw_scope`는 서버의 디버그 도형을 `Developer` 연결에 보내는 길(10.12절)과 함께 만든다. 그때까지 `net.scope`와 `net.grid`의 글로 본다.
 

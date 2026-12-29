@@ -87,17 +87,12 @@ void NetInterestGrid::Link(uint32 index) noexcept {
     }
 
     head = index;
-    if (entry.layer < LayerCount) {
-        ++counts_[entry.layer];
-    }
+    ++counts_[entry.layer];
 }
 
 void NetInterestGrid::Unlink(uint32 index) noexcept {
     Entry& entry = entries_[index];
-    if (entry.layer < LayerCount) {
-        --counts_[entry.layer];
-    }
-
+    --counts_[entry.layer];
     if (entry.prev != 0) {
         entries_[entry.prev].next = entry.next;
     } else {

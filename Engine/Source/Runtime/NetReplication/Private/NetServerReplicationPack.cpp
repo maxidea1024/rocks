@@ -5,6 +5,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <NetReplication/NetReplicationMessages.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetRpcOutbox.h>
@@ -94,11 +95,21 @@ bool NetServerReplication::HasRequiredTurn(const Connection& connection) const n
 void NetServerReplication::BuildQueue(Connection& connection) noexcept {
     constexpr uint32 MaxWaited = 32'767;
     queue_->Clear();
-    connection.starved = 0;
+    // 같은 패스에 다시 정하는 것이면 앞의 패킷이 이미 가져간 뒤다. 수는 처음의 것을 둔다.
+    NetLinkCounts& counts = connection.counts;
+    const bool isFirst = connection.queuedRevision != revision_;
+    connection.queuedRevision = revision_;
+    if (isFirst) {
+        counts.pending = 0;
+        counts.starved = 0;
+        counts.longestWait = 0;
+    }
+
     net_pack_detail::VisitFrom(
         connection.pending[static_cast<usize>(Phase::Rest)].bits, 0,
         static_cast<uint32>(slots_.Size()), [&](uint32 index) noexcept {
             if (!IsSendTurn(connection, index)) {
+                counts.skipped += isFirst ? 1 : 0;
                 return true;
             }
 
@@ -111,10 +122,13 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
             const Slot& slot = slots_[index];
             const Record& record = RecordOf(connection, index);
             const uint32 interval = IntervalOf(connection, index);
-            connection.starved +=
-                NetWaitedPasses(waited, interval) > sendSettings_.starvePasses && IsWritable(slot)
-                    ? 1
-                    : 0;
+            if (isFirst && IsWritable(slot)) {
+                const uint32 passes = NetWaitedPasses(waited, interval);
+                ++counts.pending;
+                counts.starved += passes > sendSettings_.starvePasses ? 1 : 0;
+                counts.longestWait = math::Max(counts.longestWait, passes);
+            }
+
             const NetSendScore of{.priority = slot.schedule.priority,
                                   .distance = interest_.DistanceOf(connection.number, index),
                                   .isOwned = slot.owner == connection.number,
@@ -562,6 +576,8 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
         context.stats->Add(StatReplTokenBytes, references_->DefinitionBits() / NetBitsPerByte);
     }
 
+    target->counts.deferred += isKept && isDeferredTurn ? 1 : 0;
+
     CommitWritten(*target, context);
     // 메시지가 앞을 차지한 패킷에 아무것도 들어가지 않았으면 다음 것도 같다. 무엇이 막혔는지와
     // 무관하게 빈 패킷이 있어야 나아간다.
@@ -600,11 +616,6 @@ bool NetServerReplication::HasUnsent(const Connection& connection) const noexcep
 bool NetServerReplication::WantsWholePacket(uint32 connection) const noexcept {
     const Connection* target = ConnectionOf(connection);
     return target != nullptr && target->wantsWholePacket;
-}
-
-uint32 NetServerReplication::StarvedCount(uint32 connection) const noexcept {
-    const Connection* target = ConnectionOf(connection);
-    return target != nullptr ? target->starved : 0;
 }
 
 } // namespace rocks::net

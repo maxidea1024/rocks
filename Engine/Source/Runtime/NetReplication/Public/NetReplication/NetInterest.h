@@ -202,6 +202,10 @@ public:
         }
     }
 
+    bool IsCellRequired(uint32 index) const noexcept {
+        return (objects_[index].flags & RequiresCell) != 0;
+    }
+
     // SetRequiresCell을 켠 객체가 있는지다.
     bool HasCellObjects() const noexcept {
         return cellObjectCount_ != 0;
@@ -376,6 +380,11 @@ public:
 
     const NetInterestCounts& Counts() const noexcept {
         return counts_;
+    }
+
+    // 자리를 몰라 어디서나 가까운 묶음의 수다.
+    uint32 EverywhereCount() const noexcept {
+        return grid_.EverywhereCount();
     }
 
 private:

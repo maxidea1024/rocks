@@ -12,6 +12,7 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <NetBase/NetMemory.h>
+#include <NetGame/NetGameStats.h>
 #include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetTypeNames.h>
@@ -267,6 +268,14 @@ void NetWorldReplication::Capture(uint32 serverTick, const NetInterestPass& pass
     replication_.JudgePass(pass); // 담지 못한 것이 있어도 받을 연결은 정한다
     if (stats_ != nullptr) {
         stats_->Set(StatReplCompanions, static_cast<double>(placements_.CompanionCount()));
+        const NetInterestCounts& judged = replication_.Interest().Counts();
+        stats_->Add(StatInterestCellMoves, judged.cellMoves);
+        stats_->Add(StatInterestCandidates, judged.candidates);
+        stats_->Add(StatInterestInstant, judged.instant);
+        stats_->Add(StatInterestInstantDeferred, judged.instantDeferred);
+        stats_->Add(StatInterestFull, judged.full);
+        stats_->Add(StatInterestFullForced, judged.fullForced);
+        stats_->Set(StatInterestEverywhere, replication_.Interest().EverywhereCount());
     }
 
     // 이어지는 실패는 처음 한 번만 남긴다.

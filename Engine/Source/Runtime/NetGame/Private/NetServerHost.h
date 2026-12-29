@@ -117,6 +117,11 @@ private:
         // 규칙을 어긴 것을 마지막으로 알린 때와 그 뒤의 수다.
         uint64 violationNs = 0;
         uint32 violations = 0;
+        // 통계에 이미 더한 수와, 이벤트 이력이 마지막으로 본 때와 그때의 수다.
+        NetLinkCounts counted;
+        uint64 scopeNoteNs = 0;
+        uint64 notedEntered = 0;
+        uint64 notedLeft = 0;
         // 연결이 닫혔다. 로그아웃은 다음에 객체를 파괴할 수 있을 때 한다.
         bool left = false;
     };
@@ -162,6 +167,10 @@ private:
     ObjectHandle ControllerOf(const Entry& entry) const noexcept;
     // 복제에 그 사람의 PlayerController와 Pawn, 보는 자리를 알린다.
     void SyncPlayer(const Entry& entry) noexcept;
+    // 연결의 범위와 송신의 수를 통계에 넣는다. 앞의 것은 판정 뒤에, 뒤의 것은 패킷을 채운 뒤에
+    // 부른다.
+    void PublishScope(Entry& entry, NetConnection& connection) noexcept;
+    void PublishSending(Entry& entry, NetStatBlock& stats) noexcept;
     void RemoveEntry(ObjectHandle player) noexcept;
     void RemoveLeftPlayers(GameInstance& game) noexcept;
     void HandleSocketFailure(ErrorCode error) noexcept;

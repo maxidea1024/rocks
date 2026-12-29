@@ -167,6 +167,7 @@ TEST(NetInterestGrid_MatchesMeasuringEverything) {
         }
 
         bool isRight = true;
+        uint32 everywhere = grid.EverywhereCount();
         for (uint32 at = 1; at < covered; ++at) {
             const Circle& each = circles[at];
             const bool isPlaced = each.isIn && !each.isEverywhere;
@@ -177,9 +178,10 @@ TEST(NetInterestGrid_MatchesMeasuringEverything) {
                 (isPlaced || times[at] == 0) &&
                 (!isPlaced || DistanceSquared(view, each.center) > edge * edge || times[at] == 1);
             inLayers -= isPlaced ? 1 : 0;
+            everywhere -= each.isEverywhere ? 1 : 0;
         }
 
-        CHECK((isRight && inLayers == 0));
+        CHECK((isRight && inLayers == 0 && everywhere == 0));
     }
 
     CHECK(covered == Most);
@@ -195,6 +197,7 @@ TEST(NetInterestGrid_CellSizeIsClampedAndKeepsEverything) {
          {1.0, 1.0e12, platform::PlatformMath::QuietNaN<double>(), 7'000.0, 7'000.0}) {
         grid.SetCellSize(size);
         CHECK((TimesFound(grid, Vec3d{9'400.0, 0.0, 0.0}, 1) == 1 && grid.IsEverywhere(2)));
+        CHECK(grid.EverywhereCount() == 1);
         CHECK(grid.ReachOf(1) == 4'000.0);
     }
 }
