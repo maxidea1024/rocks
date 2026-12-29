@@ -454,8 +454,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    // 마지막 값은 물리 재질 마스크 원본에 여덟 색이 아닌 픽셀이 있다는 경고다(물리 모듈 14.12절).
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::UnknownMaskColors);
+    // 마지막 값은 글꼴 파일에 윤곽이 없는 하위 face가 있다는 경고다(Font 14.4절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::FontFaceNotScalable);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
@@ -515,6 +515,10 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::UnknownMaskColors));
     CHECK(StringView(AssetDiagnosticName(AssetDiagnosticCode::UnknownMaskColors)) ==
           "UnknownMaskColors");
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidFontAsset));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontExtensionMismatch));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontFaceCountReduced));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::FontFaceNotScalable));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::ImportedMorphDropped));
 }
 } // namespace package_load_tests_file

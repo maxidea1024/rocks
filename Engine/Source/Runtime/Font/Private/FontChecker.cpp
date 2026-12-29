@@ -183,8 +183,12 @@ Result<void> FontChecker::CheckFace(ObjectHandle face, int32 subFaceIndex, usize
         return Result<void>::Failure(data.Error());
     }
 
-    // 음수는 수를 몰라도 잘못이다.
+    // 음수는 수를 몰라도 잘못이다. 쿠킹한 face는 수를 갖고 있지 않다.
+#if ROCKS_WITH_EDITOR_DATA
     const int32 count = data.Value()->subFaceCount;
+#else
+    constexpr int32 count = 0;
+#endif
     if (subFaceIndex < 0 || (count > 0 && subFaceIndex >= count)) {
         return Add(Kind::SubFaceOutOfRange, item);
     }

@@ -318,6 +318,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::FontFaceImportOptions::createFont",
+      "id": "fc9b90b5f9a2430085c54adabbd95d7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::FontFaceImportOptions::entryPerSubFace",
+      "id": "d645219365e94ea8bcd49a30520dfc96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FontPagePadding::x",
       "id": "1d508744050242aa83c13d03e9f98f2e",
       "aliases": [],
@@ -696,6 +710,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::FontCreateMode",
+      "id": "46f4e47bb42e4ffabaf278c328cf3a93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::FontDistanceFieldPpem",
       "id": "fe8b9d6f6be44a2b99a98dbc88bd8a6a",
       "aliases": [],
@@ -712,6 +733,13 @@
       "kind": "type",
       "name": "rocks::FontFace",
       "id": "2ad039a965a44202bdfd15cc37f3b5ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::FontFaceImportOptions",
+      "id": "ee8a07e48dde4fd0b2dcba879cebe640",
       "aliases": [],
       "retired": false
     },

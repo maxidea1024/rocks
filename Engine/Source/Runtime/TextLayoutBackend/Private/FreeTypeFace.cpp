@@ -4,6 +4,7 @@
 #include "FontRaster.h"
 #include "FontShaping.h"
 #include "FreeTypeErrors.h"
+#include "FreeTypeFaceInfo.h"
 #include "FreeTypeStream.h"
 
 namespace rocks::text::detail {
@@ -88,28 +89,7 @@ auto FreeTypeFace::Use(Call&& call) noexcept -> decltype(call()) {
 }
 
 Result<void> FreeTypeFace::Info(FontFaceInfo& out) noexcept {
-    return Use([&]() noexcept -> Result<void> {
-        if (auto family = out.family.TryAssign(
-                StringView(face_->family_name != nullptr ? face_->family_name : ""));
-            !family) {
-            return family;
-        }
-
-        if (auto style = out.style.TryAssign(
-                StringView(face_->style_name != nullptr ? face_->style_name : ""));
-            !style) {
-            return style;
-        }
-
-        out.glyphCount = static_cast<uint32>(face_->num_glyphs);
-        out.unitsPerEm = face_->units_per_EM;
-        out.scalable = FT_IS_SCALABLE(face_) != 0;
-        out.color = FT_HAS_COLOR(face_) != 0;
-        out.fixedSizeCount = face_->num_fixed_sizes;
-        out.bold = (face_->style_flags & FT_STYLE_FLAG_BOLD) != 0;
-        out.italic = (face_->style_flags & FT_STYLE_FLAG_ITALIC) != 0;
-        return Result<void>::Success();
-    });
+    return Use([&]() noexcept { return ReadFreeTypeFaceInfo(face_, out); });
 }
 
 Result<FontMetrics> FreeTypeFace::Metrics(float size, float scale) noexcept {

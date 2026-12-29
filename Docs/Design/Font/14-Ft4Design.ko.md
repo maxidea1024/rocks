@@ -64,16 +64,16 @@ Result<FontFileInfo> ReadFontFileInfo(Span<const uint8> bytes) noexcept;
 
 - 단일 글꼴의 태그는 `0x00010000`과 `true`(TrueType), `OTTO`(OpenType)다. collection은 `ttcf`이고 첫 face의 태그로 종류를 나눈다. WOFF와 WOFF2는 `Unsupported`다(FT8).
 - face 수와 face마다의 offset이 파일 안인지 본다. face 수가 0이거나 `MaxFontSubFaces`(256)를 넘으면 `CorruptData`다.
+- 글자에 쓰는 테이블(`cmap`·`head`·`hhea`·`maxp`, 윤곽 `glyf`·`loca`·`CFF `·`CFF2`, 비트맵 `CBDT`·`CBLC`·`EBDT`·`EBLC`·`sbix`)이 파일 끝을 넘으면 `CorruptData`다. FreeType은 끝을 넘는 테이블을 조용히 버린다. 그래서 뒤가 잘린 파일도 열리고, 글자만 비어 나온다. 그 밖의 테이블은 FreeType처럼 봐준다.
 
 **파일을 여는 검사.** 실행과 같은 라이브러리로 하위 face를 모두 열어 본다. 계약은 TextLayout에, 구현은 TextLayoutBackend에 두고 호스트가 잇는다.
 
 ```cpp
-struct FontSubFaceInfo { String family; String style; bool scalable; };
-// bytes의 하위 face를 모두 연다. 어느 스레드에서나 부른다. 열지 못하거나 문자 맵이 없는 face가
-// 있으면 CorruptData이고
-// out에는 그 앞의 face까지 있다.
+// bytes의 하위 face를 모두 연다. 어느 스레드에서나 부른다. 열지 못하거나 유니코드 문자 맵이 없는
+// face가 있으면 CorruptData이고 out에는 그 앞의 face까지 있다. FontFaceInfo는 이미 있는
+// 형식(family, style, scalable, unitsPerEm …)이다.
 using FontFileInspector = Result<void> (*)(Allocator& allocator, Span<const uint8> bytes,
-                                           Array<FontSubFaceInfo>& out) noexcept;
+                                           Array<FontFaceInfo>& out) noexcept;
 ```
 
 - `TextBackend`를 쓰지 않는다. 그것은 ICU 데이터를 먼저 읽어야 만들 수 있고(없으면 `NotReady`), 그 byte가 프로세스 끝까지 살아야 하며, 한 스레드 것이다. 검사는 FreeType만 있으면 된다. `InspectFontFile`은 부를 때마다 라이브러리를 만들고 부순다. 그래서 상태가 없고, 명령줄이 ICU 데이터를 읽을 일도 없다.
@@ -83,7 +83,7 @@ using FontFileInspector = Result<void> (*)(Allocator& allocator, Span<const uint
 **임포트 차례.**
 
 1. `ReadFontFileInfo`. 실패하면 `UnsupportedSourceFormat` 또는 `InvalidSource`.
-2. 확장자가 내용과 다르면(`otf`에 TrueType 등) 내용을 따르고 경고 `FontExtensionMismatch`를 남긴다. `ttf`에 든 OpenType처럼 이름만 틀린 파일이 있을 수 있다.
+2. 확장자가 내용과 다르면 내용을 따르고 경고 `FontExtensionMismatch`(detail = `FontFileKind` 값)를 남긴다. 단일 글꼴과 collection이 어긋나거나 `ttf`에 CFF 윤곽이 든 때다. OpenType 규격은 `otf`에 TrueType 윤곽도 허용하고, CFF collection은 `ttc`로도 널리 쓰므로(Noto Sans CJK) 그것들은 어긋난 것이 아니다.
 3. 하위 face를 모두 연다. 하나라도 열리지 않으면 `InvalidSource`이고 face 번호를 detail에 둔다. 연 수가 1항의 수와 달라도 같다. 여기까지의 검사는 출력을 만들기 전에 끝낸다. 재임포트가 실패해도 기존 에셋은 그대로다.
 4. 주 출력 `FontFace`의 `sourceData`에 파일 byte를 그대로 넣는다. `subFaceCount`에 하위 face 수를 적는다. 임포트가 정하는 칸은 이 둘뿐이다. hinting, 로딩 방식 같은 설정은 새 에셋이면 기본값, 재임포트면 사용자가 고친 값이다.
 5. 새 임포트이고 `createFont`가 No가 아니면 독립 에셋 `<이름>_Font`를 만든다. `cacheType`은 OnDemand, 기본 typeface에 entry 하나(이름 `Default`, 하위 face 0)다. `entryPerSubFace`이고 face가 둘 이상이면 face마다 entry 하나씩이고, 이름은 face의 style 이름이다. style이 서로 겹치는 collection이 흔하므로(family만 다르다) 겹치면 모든 entry를 "family style"로 짓는다. 그래도 겹치면 뒤의 것에 ` 2`처럼 번호를 붙이고, 빈 이름은 `Default`로 한다.
@@ -103,7 +103,7 @@ UE의 자동 임포트(명령줄)는 묻지 않고, 스크립트가 `BatchCreate
 
 **윤곽이 없는 face.** 비트맵만 든 face도 받는다. 크기가 정해져 있어 거리장을 만들 수 없으므로 임포트가 경고 `FontFaceNotScalable`(detail = face 번호)을 남긴다.
 
-**필수 테이블.** 5.1절의 `maxp`·`head`·`hhea`·`cmap` 검사는 따로 하지 않는다. FreeType이 face를 열 때 앞의 셋을 읽고, 없으면 열기가 실패한다. `cmap`이 없는 face는 글자를 하나도 그리지 못하므로 검사 함수가 유니코드 문자 맵이 있는지 보고, 없으면 `InvalidSource`다. 기호 글꼴의 기호 문자 맵은 있는 것으로 본다.
+**필수 테이블.** 5.1절의 `maxp`·`head`·`hhea`·`cmap` 검사는 따로 하지 않는다. FreeType이 face를 열 때 앞의 셋을 읽고, 없으면 열기가 실패한다. `cmap`이 없는 face는 글자를 하나도 그리지 못하므로 검사 함수가 유니코드 문자 맵이 있는지 보고, 없으면 `InvalidSource`다. 기호 문자 맵만 있는 옛 기호 글꼴도 거부한다. 실행의 backend는 유니코드 문자 맵만 고르므로(UE도 다른 것을 고르지 않는다) 임포트해도 글자가 하나도 나오지 않는다. 글리프 이름이 있는 글꼴은 FreeType이 유니코드 문자 맵을 만들어 준다.
 
 **`subFaceCount`를 저장한다.** 지금은 저장하지 않는 칸(Transient)이라 다시 열면 0이고, Font 검사는 번호의 위쪽 범위를 보지 못한다. 원본을 열어 세려면 쿠킹마다 큰 CJK 파일을 통째로 읽고 풀어야 한다. bulk의 앞부분만 읽는 길은 없다. 그래서 `EditorOnly`로 저장하고 임포트가 채운다. 쿠킹한 패키지에는 없고, 실행 중의 검사는 지금처럼 "검사하지 못함"이다.
 
@@ -174,7 +174,8 @@ FT4f는 FT4e 다음에 한다. FT7을 막지 않는다.
 | 쿠킹이 빈 참조 규칙(FP6)을 기다림 | 지금 규칙으로 됨 | 로더가 이미 빈 참조를 받는다 |
 | 쿠킹 geometry를 FT4에 | FT2f와 함께 | 14.8절 |
 | 열지 못한 파일은 `InvalidFormat` | `InvalidSource` | 다른 임포터와 같은 진단이다 |
-| 필수 테이블 넷을 검사 | FreeType의 열기와 문자 맵 유무로 대신함 | 14.4절 |
+| 필수 테이블 넷을 검사 | FreeType의 열기와 유니코드 문자 맵 유무로 대신함. 글자에 쓰는 테이블이 파일 끝을 넘는지는 직접 봄 | 14.4절 |
+| 기호 글꼴을 말하지 않음 | 기호 문자 맵만 있는 글꼴은 거부 | 실행에서 글자가 나오지 않는다 |
 | 두 처리기의 에셋 너겟 키 | 너겟을 쓰지 않음 | byte를 옮기기만 하므로 패키지 cookKey로 충분하다. FT4f가 geometry와 함께 정한다 |
 | 같은 SHA-256이면 재임포트가 아무것도 하지 않음 | 임포트 서비스의 공용 규칙을 따름(다시 넣고 저장) | 옵션이나 임포터 판이 달라졌을 수 있고, 다른 에셋과 같다 |
 | 하위 face별 entry 이름은 style | 겹치면 "family style", 그래도 겹치면 번호 | 14.4절 |
@@ -188,7 +189,7 @@ FT4f는 FT4e 다음에 한다. FT7을 막지 않는다.
 ### 14.11 시험
 
 - **FT4a**: 새 임포트의 독립 에셋에 기록과 ImportOwner가 없음, 저장 차례와 실패마다의 되돌리기(할당·파일 쓰기), 이름 규칙(차 있음·별칭·열린 새 패키지·디스크에만 있음·예약 경로·64 byte에 가까운 이름), `SkipExisting`, 재임포트에서 거부, 상한, 묶음 임포트, 재임포트에 고아 경고가 없음, Font가 다른 face를 가리키면 처음 FontFace를 지울 수 있음, 임포트 → 실행 취소 → 다시 하기(Replace 묶음 포함, EditorTests).
-- **FT4b**: 확장자 넷과 내용 판정, 어긋난 확장자의 경고, 잘린 파일을 byte마다, WOFF 거부, 글꼴이 아닌 파일, 검사 함수 없음, 다른 스레드의 검사, face의 offset이 큰 collection, 옵션 셋, `entryPerSubFace`의 이름 겹침, 재임포트가 설정과 Font를 건드리지 않음(지운 Font가 되살아나지 않음), face 수 줄어듦, 손상된 새 원본이면 기존 에셋 그대로, 원본이 빈 에셋의 재임포트.
+- **FT4b**: 확장자 넷과 내용 판정, 어긋난 확장자의 경고, 잘린 파일을 byte마다, WOFF 거부, 글꼴이 아닌 파일, 검사 함수 없음, 다른 스레드의 검사, face의 offset이 큰 collection, 옵션 셋, `entryPerSubFace`의 이름 겹침, 재임포트가 설정과 Font를 건드리지 않음(지운 Font가 되살아나지 않음), face 수 줄어듦, 손상된 새 원본이면 기존 에셋 그대로, 검사 중 할당 실패는 손상이 아니라 `OutOfMemory`.
 - **FT4c**: 로딩 방식 셋의 배치와 압축 여부, 쿠킹 → 로드 → 글자 재기, 서버 쿠킹의 빈 참조와 로드, 검사의 거부와 로그, 번호 초과와 `subFaceCount` 0·불일치, 준비 스레드에서 쿠킹, 실패 뒤 에디터 객체 그대로, 두 번 쿠킹의 byte 같음, FontFace가 바뀌면 Font를 다시 쿠킹.
 - **FT4d**: 창의 칸과 처음 값, 나머지에도 적용(다른 임포터가 섞임, 단일 뒤의 collection은 다시 물음, 고른 No가 뒤 파일에 적용됨, 중간 취소), 새 Font.
 - **FT4e**: 14.7절 5항과 스냅샷 직접 확인.

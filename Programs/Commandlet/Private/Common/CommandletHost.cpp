@@ -37,6 +37,7 @@
 #include <ShaderCompiler/ModuleShaderCookRegistrySource.h>
 #include <ShaderCompiler/ShaderCompileCommandlet.h>
 #include <TraceAnalysis/TraceModel.h>
+#include <TextLayoutBackend/InspectFontFile.h>
 #include <TextureTools/TextureCook.h>
 #include <TextureTools/TextureImport.h>
 #include <TraceAnalysis/TraceReport.h>
@@ -78,6 +79,7 @@ Result<void> RegisterHostImporters(void* state, AssetImporterTable& table,
     }
 
     auto& importers = *static_cast<HostImporters*>(state);
+    importers.product.font.SetInspector(&text::InspectFontFile);
     if (auto product = RegisterProductImporters(&importers.product, table, tokens); !product) {
         return product;
     }

@@ -1,0 +1,19 @@
+using Rocks.Build;
+using Rocks.Build.Rules;
+
+// Font asset tools (Docs/Design/Font chapter 14, stage FT4b): the font file importer (font_face for ttf, ttc, otf and otc files — UE
+// UFontFileImportFactory). It makes a FontFace and, on a new import, a Font that uses it. Developer module: editors and tool programs link
+// it. It doesn't depend on TextLayoutBackend, which only client targets link; the host passes the function that opens the faces.
+public sealed class FontTools : EngineModuleRules
+{
+    protected override string Group => "Developer";
+
+    protected override string ModuleName => "FontTools";
+
+    // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
+    protected override UnityMode Unity => UnityMode.On;
+
+    // AssetDatabase: AssetImporter and AssetImportContext. Font: the font asset classes and the import options. TextLayout: the font file
+    // header reader and the inspection function type.
+    protected override string[] PublicDependencies => ["Core", "AssetDatabase", "Font", "TextLayout"];
+}

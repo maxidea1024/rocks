@@ -1337,6 +1337,14 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "ImportedMorphDropped";
     case AssetDiagnosticCode::UnknownMaskColors:
         return "UnknownMaskColors";
+    case AssetDiagnosticCode::InvalidFontAsset:
+        return "InvalidFontAsset";
+    case AssetDiagnosticCode::FontExtensionMismatch:
+        return "FontExtensionMismatch";
+    case AssetDiagnosticCode::FontFaceCountReduced:
+        return "FontFaceCountReduced";
+    case AssetDiagnosticCode::FontFaceNotScalable:
+        return "FontFaceNotScalable";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1516,6 +1524,9 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::EmptyMesh:
     case AssetDiagnosticCode::ImportedMorphDropped:
     case AssetDiagnosticCode::UnknownMaskColors:
+    case AssetDiagnosticCode::FontExtensionMismatch:
+    case AssetDiagnosticCode::FontFaceCountReduced:
+    case AssetDiagnosticCode::FontFaceNotScalable:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

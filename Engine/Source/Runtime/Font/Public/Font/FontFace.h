@@ -14,8 +14,10 @@ namespace rocks {
 // TTC·OTC는 한 파일에 하위 face가 여럿이고 Font의 entry가 번호로 고른다. 글자를 쓰는 쪽은 이것을
 // 바로 쓰지 않고 Font를 쓴다.
 //
-// 사용 예(임포터가 채운다):
-//   face.sourceData = bulk.Add(fileBytes).Value();
+// 글꼴 파일을 임포트해 만든다(FontTools의 FontFaceImporter). 임포터는 sourceData와 subFaceCount만
+// 채우고, 나머지는 사용자의 설정이라 재임포트해도 남는다.
+//
+// 사용 예:
 //   face.loadingPolicy = FontLoadingPolicy::Stream;   // 큰 CJK 글꼴
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드(게임 스레드) 전용이다.
@@ -60,8 +62,12 @@ public:
     // 원본 파일의 byte 그대로다. 서버 쿠킹에서는 비어 있다(5.4절).
     ROCKS_PROPERTY() BulkDataRef sourceData;
 
-    // 원본에 든 하위 face의 수다. 저장하지 않고 원본을 연 쪽이 채운다. 0이면 아직 모른다.
-    ROCKS_PROPERTY(Transient) int32 subFaceCount = 0;
+#if ROCKS_WITH_EDITOR_DATA
+    // 원본에 든 하위 face의 수다. 임포터가 채운다. 0이면 모른다(원본이 없다).
+    ROCKS_PROPERTY(EditorOnly, Edit, ReadOnly, Category = "Font Face", DisplayName = "Face Count",
+                   Help = "Number of faces in the font file.")
+    int32 subFaceCount = 0;
+#endif
 };
 
 } // namespace rocks

@@ -34,7 +34,9 @@ void FillEveryField(FontAssetScene& scene, asset_test::TestBulkSource& bulk) noe
     face.distanceField.modeOverride.sdf = FontRasterMode::SdfApproximation;
     face.distanceField.modeOverride.sdfApproximation = FontRasterMode::Bitmap;
     face.sourceData = bulk.Add(1, FaceBytes);
+#if ROCKS_WITH_EDITOR_DATA
     face.subFaceCount = 3;
+#endif
 
     scene.AddDefaultEntry("Regular");
     scene.AddDefaultEntry("Bold", 2);
@@ -162,7 +164,7 @@ TEST(Font_DefaultsMatchUnreal) {
     CHECK(!face.overrideAscent && face.ascentOverride == 0);
     CHECK(!face.overrideDescent && face.descentOverride == 0);
     CHECK(face.strikeHeightPercent == 60);
-    CHECK(face.sourceData.IsEmpty() && face.subFaceCount == 0);
+    CHECK(face.sourceData.IsEmpty());
     // 에셋의 거리장 기본값은 TextLayout의 기본값과 같다.
     CHECK(ToTextFont(face.distanceField) == text::FontDistanceFieldSettings());
 
@@ -178,6 +180,7 @@ TEST(Font_DefaultsMatchUnreal) {
     CHECK(font.scalingFactor == 1.0f && font.prebaked.kerning == 0);
     CHECK(font.prebaked.characters.IsEmpty() && font.prebaked.pages.IsEmpty());
 #if ROCKS_WITH_EDITOR_DATA
+    CHECK(face.subFaceCount == 0);
     const PrebakedFontImportOptions& options = font.importOptions;
     CHECK(options.height == 16.0f && options.antialiasing && options.includeAsciiRange);
     CHECK(!options.bold && !options.italic && !options.underline && !options.alphaOnly);
@@ -240,7 +243,6 @@ TEST(Font_EveryFieldSurvivesPackages) {
         CHECK(face->strikeHeightPercent == 45);
         CHECK(face->distanceField == sourceFace.distanceField);
         CHECK(face->sourceData.SameContent(sourceFace.sourceData));
-        CHECK(face->subFaceCount == 0);
         auto bytes = asset_test::Pointer<Package>(target, handles[0])->BulkBytes(face->sourceData);
         REQUIRE(bytes);
         CHECK(asset_test::SameBytes(bytes.Value(), FaceBytes));
@@ -288,6 +290,7 @@ TEST(Font_EveryFieldSurvivesPackages) {
 
 #if ROCKS_WITH_EDITOR_DATA
         const bool editor = kind == PackageKind::Editor;
+        CHECK(face->subFaceCount == (editor ? 3 : 0));
         CHECK(sub->editorName.View() == (editor ? StringView("Hangul") : StringView()));
         const PrebakedFontImportOptions& loaded = font->importOptions;
         CHECK(loaded.height == (editor ? 24.0f : 16.0f));

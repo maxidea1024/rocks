@@ -71,4 +71,14 @@ enum class FontImportCharacterSet : uint8 {
     Symbol = 2,
 };
 
+// 글꼴 파일을 임포트할 때 Font도 만들지다(UE EBatchCreateFontAsset의 Yes·No·CreateIfNoFontExists).
+ROCKS_ENUM()
+enum class FontCreateMode : uint8 {
+    // 만든다. 이름이 찼으면 다음 빈 이름을 쓴다.
+    Yes = 0,
+    No = 1,
+    // 같은 이름의 에셋이 없을 때만 만든다.
+    IfMissing = 2,
+};
+
 } // namespace rocks
