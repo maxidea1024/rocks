@@ -2,6 +2,7 @@
 
 #include <AnimationGraph/AnimationGraphBinding.h>
 #include <AnimationGraph/AnimationPathTarget.h>
+#include <Base/Compiler.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
 

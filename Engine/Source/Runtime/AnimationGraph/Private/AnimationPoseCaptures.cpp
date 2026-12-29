@@ -8,6 +8,7 @@
 #include <AnimationRuntime/PoseAdditive.h>
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <Base/Compiler.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogCategory.h>
 #include <Core/Move.h>

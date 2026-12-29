@@ -1,6 +1,7 @@
 #include <Animation/AnimationClip.generated.h>
 #include <Animation/Composition/AnimationComposition.generated.h>
 #include <Animation/Composition/AnimationComposition.h>
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
