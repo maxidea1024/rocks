@@ -42,8 +42,9 @@ bool IsFlow(const ControlRigCatalogNode* type, Kind kind) noexcept {
 
 // 노드의 속성에 있는 이름이다. 노드의 바이트를 가리킨다. 읽을 수 없으면 비어 있다. 컴파일이
 // 진단한다. 오류: 할당 실패.
-Result<StringView> ReadNodeName(const nodegraph::GraphNode& node, const ControlRigCatalogNode& type,
-                                Allocator& allocator) noexcept {
+Result<StringView> ReadRigNodeName(const nodegraph::GraphNode& node,
+                                   const ControlRigCatalogNode& type,
+                                   Allocator& allocator) noexcept {
     using Read = Result<StringView>;
     auto reader =
         OpenRigNodeProperties(type.Properties()(), node.properties.bytes.View(), allocator);
@@ -73,11 +74,11 @@ Result<StringView> FunctionTitle(const nodegraph::GraphDocument& document,
                 ? FindControlRigFunction(document, target.Value().function, catalog)
                 : ControlRigFunctionNodes();
         if (found.isValid) {
-            return ReadNodeName(*found.input, *catalog.Find(found.input->type), allocator);
+            return ReadRigNodeName(*found.input, *catalog.Find(found.input->type), allocator);
         }
     }
 
-    return ReadNodeName(node, type, allocator);
+    return ReadRigNodeName(node, type, allocator);
 }
 
 // 문서에 있는 이벤트의 이름을 모은다.
@@ -91,7 +92,7 @@ Result<void> CollectEventNames(const nodegraph::GraphDocument& document,
                 continue;
             }
 
-            auto read = ReadNodeName(node, *type, allocator);
+            auto read = ReadRigNodeName(node, *type, allocator);
             if (!read) {
                 return Result<void>::Failure(read.Error());
             }
@@ -396,7 +397,7 @@ ControlRigGraphSchema::AdjustPastedNodes(const nodegraph::GraphReadView& view,
             continue;
         }
 
-        auto name = ReadNodeName(node, *type, allocator);
+        auto name = ReadRigNodeName(node, *type, allocator);
         if (!name) {
             return Result<void>::Failure(name.Error());
         }
@@ -543,7 +544,7 @@ ControlRigGraphSchema::DescribeNodeTitle(const nodegraph::GraphReadView& view,
         return Result<void>::Success();
     }
 
-    auto name = ReadNodeName(node, *type, allocator);
+    auto name = ReadRigNodeName(node, *type, allocator);
     if (!name) {
         return Result<void>::Failure(name.Error());
     }

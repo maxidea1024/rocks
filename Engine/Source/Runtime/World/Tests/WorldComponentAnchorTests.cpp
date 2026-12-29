@@ -1,4 +1,5 @@
 #include <Base/InitializerList.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -581,6 +582,36 @@ TEST(ComponentAnchor_SetWorldTransformMatchesTheTarget) {
         const Vec3d forward = value.WorldQuaternion().RotateVector(Vec3d(1.0, 0.0, 0.0));
         CHECK(NearVector(forward, 0.0, 1.0, 0.0));
     });
+    REQUIRE(world.Shutdown());
+}
+
+// 비균일 scale 아래에서 돌아간 자리는 성분마다 맞춘다. 행렬까지 같은 상대 변환은 없다.
+TEST(ComponentAnchor_SetWorldTransformAllowsShear) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActor<AnchorActor>();
+    REQUIRE(actor);
+    const ObjectHandle parent = fixture.AddScene(
+        actor.Value(), Transform(Quatd::Identity(), Vec3d(10.0, 0.0, 0.0), Vec3d(2.0, 4.0, 1.0)));
+    const ObjectHandle child =
+        fixture.AddScene<AnchorCountingScene>(actor.Value(), Transform::Identity());
+    REQUIRE(!parent.IsNull() && !child.IsNull());
+    const Transform target(Rotator<double>(0.0, 45.0, 0.0).ToQuaternion(), Vec3d(30.0, 40.0, 5.0),
+                           Vec3d(6.0, 8.0, 3.0));
+    CHECK(world.With<AnchorCountingScene>(child, [&](AnchorCountingScene& value) noexcept {
+        CHECK(value.AttachTo(parent, AttachmentRules::KeepRelativeTransform()));
+        const auto exact = value.TryRelativeTransformForWorld(target);
+        CHECK(!exact && exact.Error() == ErrorCode::Unsupported);
+        CHECK(value.SetWorldTransform(target));
+        CHECK(NearVector(value.RelativeTransform().translation, 10.0, 10.0, 5.0));
+        CHECK(NearVector(value.RelativeTransform().scale, 3.0, 2.0, 3.0));
+        CHECK(NearVector(value.WorldLocation(), 30.0, 40.0, 5.0));
+        CHECK(NearVector(value.WorldScale3D(), 6.0, 8.0, 3.0));
+        const Vec3d forward = value.WorldQuaternion().RotateVector(Vec3d(1.0, 0.0, 0.0));
+        CHECK(NearVector(forward, math::Sqrt(0.5), math::Sqrt(0.5), 0.0));
+    }));
     REQUIRE(world.Shutdown());
 }
 
