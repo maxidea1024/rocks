@@ -1014,7 +1014,7 @@ TEST(MipTransfer_AllocationFailuresLoseNothing) {
     }
 
     REQUIRE(begun);
-    CHECK(failures == 2);
+    CHECK(failures == 3);
     Array<MipTransferResult> results(failing);
     failing.FailFromAttempt(1);
     CHECK(rig.queue.Update(results).Error() == ErrorCode::OutOfMemory);

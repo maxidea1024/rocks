@@ -230,3 +230,7 @@
   - 기기 프로필의 Small 등급이 6 GiB에서 시작한다. 전에는 4 GiB였다.
   - 전역 `mip_bias`를 등급의 bias와 다른 칸으로 나눴다. 등급의 상한을 적용한 뒤에 뺀다.
   - 텍스처 캐시는 필수 mip 수를 따로 적어 두지 않고 `TextureStreamer`에 묻는다.
+- 개정 50(2026-12-29): TS3c를 구현했다(5.10.3절). 전송은 장치가 실제로 쓰는 바이트를 보고 시작한다. 함께 정한 것:
+  - 고정 목표는 다 올린 크기로 계획에 알린다. 그래야 계획이 자리를 비운다.
+  - 내림의 승인은 두지 않는다. 계획이 이미 같은 상한으로 막는다.
+  - 새 CVar `render.texture_streaming.max_uploads_per_frame`, `upload_mb_per_frame`과 콘솔 명령 `render.texture_streaming.retry_failed`가 생겼다.

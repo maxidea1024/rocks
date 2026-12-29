@@ -17,6 +17,7 @@ namespace texture_streaming_cvars_detail {
 extern CVar<int32> PoolSizeVar;
 extern CVar<bool> LimitToVramVar;
 extern CVar<float> BoostVar;
+extern CVar<int32> MaxUploadsVar;
 
 } // namespace texture_streaming_cvars_detail
 

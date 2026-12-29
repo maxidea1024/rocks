@@ -1,5 +1,7 @@
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Graphics/Device.h>
 #include <RenderData/RenderStreamSource.h>
 #include <WorldIntegration/Textures/TextureStreamer.h>
 
@@ -13,6 +15,11 @@ constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 // 전송이 메모리 부족으로 끝난 뒤 새로 올리지 않고 쉬는 Tick 수다. 바로 다시 하면 메모리가 돌아올
 // 때까지 매 프레임 같은 mip을 파일에서 읽는다. 메모리가 모자라다고 보는 동안도 이만큼이다.
 constexpr uint32 RetryTicks = 30;
+
+// 제한이 없는 풀은 가장 큰 값이므로 넘치지 않게 더한다.
+constexpr uint64 AddSaturated(uint64 left, uint64 right) noexcept {
+    return left + math::Min(right, NumericLimits<uint64>::Max() - left);
+}
 
 } // namespace
 
@@ -94,9 +101,55 @@ TextureStreamer::TransferStart TextureStreamer::FailTransfer(uint32 index, uint3
 
 // ---- 시작 ----
 
+uint64 TextureStreamer::MemoryCeiling() const noexcept {
+    return AddSaturated(streaming::StreamingShare(settings_, nonStreamingBytes_, deviceBytes_),
+                        settings_.temporaryBytes);
+}
+
+bool TextureStreamer::Admits(const TextureRow& row, uint32 targetMips, bool fixed) noexcept {
+    if (targetMips < row.residentMips) {
+        // 지금 쓰는 양은 보지 않는다. 풀을 크게 줄이면 쓰는 양이 상한보다 한참 커서, 내림까지
+        // 막으면 하나씩만 나가 오래 걸린다. 함께 내리는 양은 계획이 temporaryBytes로 막는다.
+        return true;
+    }
+
+    const uint64 bytes = row.desc.plan.BytesFor(targetMips);
+    // 곧 만들 것을 먼저 읽는다. 거꾸로 읽으면 그 사이 만든 텍스처가 두 값 모두에서 빠진다.
+    const uint64 promised = transfers_.PromisedBytes();
+    const graphics::DeviceMemoryUsage usage = device_.QueryMemoryUsage();
+    const uint64 ceiling = MemoryCeiling();
+    const uint64 used = AddSaturated(usage.streamedTextureBytes, promised);
+    if (AddSaturated(used, bytes) <= ceiling) {
+        return true;
+    }
+
+    // 고정 목표를 모두 올리고 나면 계획을 다 줄여도 자리가 모자란다. 스트리밍을 끈 장면이 그렇다.
+    // 기다려도 나아지지 않으므로 시작한다. 전환하는 동안 겹치는 옛 텍스처는 부른
+    // 쪽(StartFixedTransfers)이 막는다.
+    const uint64 kept = AddSaturated(fixedBytes_, tailBytes_);
+    if (fixed && AddSaturated(kept, row.desc.plan.BytesFor(row.residentMips)) > ceiling) {
+        return true;
+    }
+
+    if (usage.retiringStreamedBytes != 0) {
+        // 그리는 프레임이 없으면 다 쓴 옛 텍스처를 돌려받을 때가 없다.
+        transfers_.RequestReclaim();
+        return false;
+    }
+
+    // 돌아올 메모리가 없는데도 자리가 없으면 상한보다 큰 것이다. 하나만 보낸다. 계획이 고정 목표의
+    // 몫을 아직 보지 못했으면 곧 줄일 것이 있다.
+    const bool planSawFixed = plannedTextures_ == 0 || finishedSerial_ >= fixedSerial_;
+    return transfers_.ActiveCount() == 0 && !shrinksLeft_ && (!fixed || planSawFixed);
+}
+
 TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint32 targetMips,
                                                               bool fixed, bool urgent) noexcept {
     TextureRow& row = textures_.ElementAt(index);
+    if (!Admits(row, targetMips, fixed)) {
+        return TransferStart::Later;
+    }
+
     // 결과를 받는 일이 실패하지 않도록 자리를 먼저 잡는다.
     if (!results_.TryEnsureCapacity(transfers_.ActiveCount() + 1)) {
         NoteTransferShortage(ErrorCode::OutOfMemory);
@@ -131,10 +184,12 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
 
     // 새 mip들이 staging 예산보다 크면 들어가는 만큼만 올린다. 소스는 더 큰 mip까지 열려 있어도
     // 된다.
+    desc.textureBytes = row.desc.plan.BytesFor(desc.targetMips);
     auto begun = transfers_.Begin(desc);
     while (!begun && begun.Error() == ErrorCode::InvalidArgument && grows &&
            desc.targetMips > row.residentMips + 1) {
         --desc.targetMips;
+        desc.textureBytes = row.desc.plan.BytesFor(desc.targetMips);
         begun = transfers_.Begin(desc);
     }
 
@@ -247,7 +302,7 @@ void TextureStreamer::CancelRequested() noexcept {
     }
 }
 
-void TextureStreamer::StartRequests(Span<const streaming::MipTransferRequest> requests) noexcept {
+bool TextureStreamer::StartRequests(Span<const streaming::MipTransferRequest> requests) noexcept {
     for (const streaming::MipTransferRequest& request : requests) {
         // 계산하는 동안 상주 mip 수가 바뀌었으면 버린다. 다음 계산이 새로 정한다.
         const uint32 index = FindPlanned(request.texture);
@@ -258,9 +313,11 @@ void TextureStreamer::StartRequests(Span<const streaming::MipTransferRequest> re
 
         if (StartTransfer(index, request.targetMips, false, request.urgent) ==
             TransferStart::Later) {
-            break;
+            return false;
         }
     }
+
+    return true;
 }
 
 } // namespace rocks

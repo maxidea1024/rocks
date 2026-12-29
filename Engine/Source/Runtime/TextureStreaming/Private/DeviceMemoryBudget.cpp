@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <TextureStreaming/DeviceMemoryBudget.h>
 
@@ -32,6 +33,21 @@ uint64 DeviceMemoryBudget::Update(const DeviceBudgetSettings& settings, uint64 b
     }
 
     return bytes_;
+}
+
+uint64 StreamingShare(const ResidencySettings& settings, uint64 nonStreamingBytes,
+                      uint64 deviceBytes) noexcept {
+    const uint64 pool = settings.poolBytes;
+    const uint64 margin = settings.marginBytes;
+    const uint64 available = SubtractToZero(SubtractToZero(pool, nonStreamingBytes), margin);
+    if (deviceBytes == UnknownDeviceBytes || pool == NumericLimits<uint64>::Max()) {
+        return available;
+    }
+
+    // 장치에 자리가 넉넉하면 비스트리밍의 몫을 풀에서 빼지 않는다. 풀이 작은 등급에서 비스트리밍이
+    // 풀을 다 차지하는 일을 막는다(UE와 같다).
+    const uint64 device = math::Min(SubtractToZero(deviceBytes, margin), pool);
+    return settings.limitToDevice || device > available ? device : available;
 }
 
 } // namespace rocks::streaming

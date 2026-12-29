@@ -217,6 +217,8 @@ struct ResidencyStats {
     uint64 keptMips = 0;
     // 임시 상한 때문에 이번에 내지 못한 전송의 수다.
     usize deferredTransfers = 0;
+    // deferredTransfers 가운데 내림이다.
+    usize deferredStreamOuts = 0;
     // 내려야 하지만 앞서 내림이 실패해 요청하지 않은 텍스처의 수다.
     usize failedStreamOuts = 0;
     // 지금은 화면 밖이지만 아직 보이는 것으로 치는 기록의 수다. 0이 아니면 프레임이 지나는 것만으로

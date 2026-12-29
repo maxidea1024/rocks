@@ -279,8 +279,6 @@ private:
     void GatherAgain(usize textureIndex) noexcept;
     void PlanTextures() noexcept;
     void PlanTexture(detail::PlannedTexture& texture) const noexcept;
-    // 풀과 장치 메모리에서 스트리밍 텍스처의 몫을 구한다.
-    uint64 AvailableBytes() const noexcept;
     void UpdateEffectiveBudget() noexcept;
     // 조금 는 몫 available이 충분히 이어졌으면 예산에 돌려준다.
     void GrowBudgetSlowly(uint64 available) noexcept;

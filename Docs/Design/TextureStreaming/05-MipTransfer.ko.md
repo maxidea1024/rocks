@@ -317,6 +317,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 | `render.texture_streaming.enable` | true | 끄면 모든 텍스처의 목표가 전체 mip이 된다. 켜면 계획이 정한다 |
 | `render.texture_streaming.pool_size_mb` | 1000 | 상주 풀. 0이면 제한이 없다(UE와 같다. UE는 이때 전송의 상한도 풀지만 여기서는 `temporary_mb`를 지킨다) |
 | `render.texture_streaming.temporary_mb` | 50 | 진행 중인 전송의 상한 |
+| `render.texture_streaming.max_uploads_per_frame`, `upload_mb_per_frame` | 0, 0(없음) | 한 프레임에 올리는 수와 바이트의 상한. [5.10.3절](05d-BudgetEnforcement.ko.md) |
 | `render.texture_streaming.vram_percent`, `vram_reserve_mb`, `limit_to_vram` | 70, 1024, false | 풀을 장치 메모리에 맞춘다. [5.10.1절](05d-BudgetEnforcement.ko.md) |
 | `render.texture_streaming.frames_per_update` | 5 | 계산을 시작해서 거둘 때까지의 프레임 수. 기록 10만 개마다 하나씩 더한다(5.7.2절) |
 | `render.texture_streaming.mip_bias` | 0 | 모든 스트리밍 텍스처의 최대 mip을 줄인다 |

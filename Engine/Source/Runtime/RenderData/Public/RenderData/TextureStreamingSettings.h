@@ -24,6 +24,10 @@ struct TextureStreamingSettings {
     bool limitToVram = false;
     // 진행 중인 전송이 새로 만드는 텍스처를 합친 크기의 상한(MiB)이다. 1 이상이다.
     uint32 temporaryMebibytes = 50;
+    // 한 프레임에 렌더 lane으로 넘기는 올림의 수와, 그 새 mip을 합친 크기(MiB)의 상한이다. 0이면
+    // 없다. 상한보다 큰 텍스처도 프레임마다 하나는 올린다.
+    uint32 maxUploadsPerFrame = 0;
+    uint32 uploadMebibytesPerFrame = 0;
     // 계산을 시작해서 거둘 때까지의 프레임 수다. 기록 10만 개마다 하나씩 더한다. 1 이상이다.
     uint32 framesPerUpdate = 5;
     // 모든 스트리밍 텍스처에서 빼는 위쪽 mip의 수다. 지형 height·weight 맵과 멀리 있는 물체를 합친
@@ -43,6 +47,9 @@ struct TextureStreamingSettings {
     float maxHiddenBoost = 1.5f;
     // 표본 해상도(가로 texel)의 상한이다. 0이면 상한이 없다.
     float maxScreenSize = 0.0f;
+    // 실패한 텍스처를 다시 읽어 보라고 한 횟수다(콘솔 명령 render.texture_streaming.retry_failed).
+    // 전에 준 값과 다르면 텍스처 캐시가 실패 기록을 지운다.
+    uint32 retryRequests = 0;
 
     friend constexpr bool operator==(const TextureStreamingSettings&,
                                      const TextureStreamingSettings&) noexcept = default;

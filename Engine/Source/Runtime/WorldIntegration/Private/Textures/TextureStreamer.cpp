@@ -80,7 +80,14 @@ TextureStreamer::ApplySettings(const render::TextureStreamingSettings& settings)
     (void)SetBoost(settings.boost);
     (void)SetGroupLevels(levels);
     SetMipBias(settings.mipBias);
+    SetUploadLimits({.maxUploads = settings.maxUploadsPerFrame,
+                     .maxUploadBytes = settings.uploadMebibytesPerFrame * Mebibyte});
     SetEnabled(settings.enabled);
+    if (settings.retryRequests != retryRequests_) {
+        retryRequests_ = settings.retryRequests;
+        ClearFailures();
+    }
+
     return Result<void>::Success();
 }
 
@@ -269,6 +276,7 @@ void TextureStreamer::Remove(StreamedTextureId texture) noexcept {
     }
 
     fixedBytes_ -= row.countedBytes;
+    tailBytes_ -= row.countedTailBytes;
     // dirtyTextures_와 waitingFixed_의 옛 항목은 꺼낼 때 살아 있는지 보고 거른다.
     (void)textures_.TryRemove(texture.slot);
     --assetRow.textures;
@@ -817,9 +825,18 @@ void TextureStreamer::MarkTexture(uint32 index) noexcept {
     ++changeSerial_;
     TextureRow& row = textures_.ElementAt(index);
     const uint64 bytes = FixedBytesOf(row);
+    if (bytes > row.countedBytes) {
+        fixedSerial_ = changeSerial_;
+    }
+
     fixedBytes_ += bytes;
     fixedBytes_ -= row.countedBytes;
     row.countedBytes = bytes;
+    const uint64 tailBytes =
+        FixedTarget(row) == 0 ? row.desc.plan.BytesFor(row.desc.plan.residentTailMips) : 0;
+    tailBytes_ += tailBytes;
+    tailBytes_ -= row.countedTailBytes;
+    row.countedTailBytes = tailBytes;
     if (!row.dirty) {
         row.dirty = true;
         (void)dirtyTextures_.TryPushBack(index);
@@ -831,9 +848,10 @@ uint64 TextureStreamer::FixedBytesOf(const TextureRow& row) const noexcept {
         return 0;
     }
 
-    const uint32 mips =
-        row.transferring ? math::Max(row.residentMips, row.requestedMips) : row.residentMips;
-    return row.desc.plan.BytesFor(mips);
+    // 아직 올리지 않은 것도 목표의 크기로 센다. 그래야 계획이 그만큼 자리를 비운다.
+    const uint32 requested = row.transferring ? row.requestedMips : row.residentMips;
+    const uint32 wanted = row.fixedFailed ? 0 : FixedTarget(row);
+    return row.desc.plan.BytesFor(math::Max(row.residentMips, math::Max(requested, wanted)));
 }
 
 void TextureStreamer::MarkUse(uint32 index) noexcept {
@@ -869,6 +887,7 @@ TextureStreamerStats TextureStreamer::Stats() const noexcept {
     }
 
     stats.fixedBytes = fixedBytes_;
+    stats.memoryCeiling = MemoryCeiling();
     stats.pendingChanges =
         dirtyTextures_.Size() + dirtyUses_.Size() + removedTextures_.Size() + removedUses_.Size();
     // 계산 작업이 쓰는 중일 수 있으므로 거둘 때 적어 둔 값을 준다.

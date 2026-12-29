@@ -448,6 +448,8 @@ TEST(TextureStreamer_LargeTexturesGrowInSteps) {
     // 가장 큰 mip(8192×8192, 256 MiB)이 staging 예산 전부다. 나머지를 먼저 올린다.
     rig.Tick();
     CHECK(rig.mips.opened == 1 && rig.mips.source.pending.Size() == 8);
+    // 만들기로 한 크기도 줄인 mip 수의 것이다.
+    CHECK(rig.streamer.Stats().transfers.promisedBytes == desc.plan.BytesFor(13));
     rig.mips.source.CompleteAll();
     rig.Tick();
     CHECK(rig.streamer.ResidentMips(texture) == 13);
@@ -1078,7 +1080,7 @@ TEST(TextureStreamer_CountsTheBytesOfFixedTargets) {
     CHECK(fixedBytes() == 0);
     rig.mips.source.immediate = false;
     rig.streamer.SetFixedMips(texture, 9);
-    CHECK(fixedBytes() == desc.plan.BytesFor(4));
+    CHECK(fixedBytes() == desc.plan.BytesFor(9));
     rig.Tick(2);
     REQUIRE(!rig.mips.source.pending.IsEmpty());
     CHECK(rig.streamer.ResidentMips(texture) == 4 && fixedBytes() == desc.plan.BytesFor(9));

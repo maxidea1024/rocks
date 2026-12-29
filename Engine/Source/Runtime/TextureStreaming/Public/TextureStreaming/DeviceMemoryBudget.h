@@ -39,4 +39,11 @@ private:
     uint64 bytes_ = UnknownDeviceBytes;
 };
 
+// 풀과 장치 메모리 가운데 스트리밍 텍스처가 쓸 수 있는 바이트다(5.10.1절의 share). 고정분을 빼기
+// 전의 값이다. nonStreamingBytes는 스트리밍하지 않는 텍스처의 바이트이고, deviceBytes는
+// DeviceMemoryBudget::Update의 값이다.
+ROCKS_TEXTURESTREAMING_API uint64 StreamingShare(const ResidencySettings& settings,
+                                                 uint64 nonStreamingBytes,
+                                                 uint64 deviceBytes) noexcept;
+
 } // namespace rocks::streaming

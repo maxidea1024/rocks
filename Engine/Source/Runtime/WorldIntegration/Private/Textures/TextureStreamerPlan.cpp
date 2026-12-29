@@ -92,11 +92,12 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
     // 메모리가 모자라 쉬는 동안에도 올리지 않는다.
     if (collected) {
         CancelRequested();
-        StartRequests(planner_.StreamOuts());
+        const bool started = StartRequests(planner_.StreamOuts());
+        shrinksLeft_ = !started || planStats_.deferredStreamOuts != 0;
     }
 
     if (StartFixedTransfers() && collected) {
-        StartRequests(planner_.StreamIns());
+        (void)StartRequests(planner_.StreamIns());
     }
 
     if (!cycleRunning_) {
@@ -248,6 +249,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     if (plannedTextures_ == 0) {
         // 스트리밍이 꺼져 있으면 여기다. 정할 것이 없으므로 계산하지 않고, 등록을 훑지도 않는다.
         planStats_ = {};
+        shrinksLeft_ = false;
         planFailureLogged_ = false;
         settledSerial_ = cycleSerial_;
         elapsedFrames_ = 0;
@@ -503,6 +505,8 @@ void TextureStreamer::Shutdown() noexcept {
     activeTransfers_.Clear();
     fixedTransferBytes_ = 0;
     fixedBytes_ = 0;
+    tailBytes_ = 0;
+    shrinksLeft_ = false;
     waitingFixed_.Clear();
     watchedUsers_.Clear();
     watchedWorlds_.Clear();

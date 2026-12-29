@@ -109,6 +109,12 @@ public:
     // InvalidArgument.
     Result<void> SetBoost(float boost) noexcept;
 
+    // 한 Tick에 렌더 lane으로 넘기는 올림의 상한이다(Docs/Design/TextureStreaming 5.10.3절).
+    // 처음에는 없다. 고정 목표의 올림도 센다.
+    void SetUploadLimits(const streaming::MipTransferLimits& limits) noexcept {
+        transfers_.SetLimits(limits);
+    }
+
     // SetEnabled가 값을 바꾼 횟수다. 적어 둔 값과 다르면 그 사이에 켜져 있던 때가 있다.
     uint32 EnabledChanges() const noexcept {
         return enabledChanges_;
@@ -290,8 +296,9 @@ private:
         bool dirty = false;
         // 등록한 뒤 desc(재지 않는 사용자 포함)가 바뀌었다.
         bool descChanged = false;
-        // fixedBytes_에 더해 둔 바이트다.
+        // fixedBytes_와 tailBytes_에 더해 둔 바이트다.
         uint64 countedBytes = 0;
+        uint64 countedTailBytes = 0;
     };
 
     // 등록이나 기록이 가리키는 에셋 하나다. 둘 다 없으면 지운다.
@@ -440,6 +447,10 @@ private:
 
     // ---- 전송 ----
     void CollectTransfers() noexcept;
+    // 스트리밍 텍스처가 전송하는 동안까지 쓸 수 있는 장치 메모리다.
+    uint64 MemoryCeiling() const noexcept;
+    // 메모리에 자리가 있어 전송을 시작해도 되는지다(Docs/Design/TextureStreaming 5.10.3절).
+    bool Admits(const TextureRow& row, uint32 targetMips, bool fixed) noexcept;
     // fixed는 고정 목표의 전송이다. urgent면 다른 텍스처의 읽기보다 먼저 읽는다.
     TransferStart StartTransfer(uint32 index, uint32 targetMips, bool fixed, bool urgent) noexcept;
     void ReportChange(uint32 index, ErrorCode error) noexcept;
@@ -447,7 +458,8 @@ private:
     // 거짓이면 staging이나 메모리가 모자라 멈췄거나 쉬는 중이다.
     bool StartFixedTransfers() noexcept;
     void CancelRequested() noexcept;
-    void StartRequests(Span<const streaming::MipTransferRequest> requests) noexcept;
+    // 모두 시작했으면 참이다. 그 사이 뜻이 없어진 요청은 시작한 것으로 친다.
+    bool StartRequests(Span<const streaming::MipTransferRequest> requests) noexcept;
     // 계획의 핸들이 가리키는 등록이다. 그 사이 지웠거나 고정 목표가 되었으면 NoIndex다.
     uint32 FindPlanned(streaming::StreamingTextureHandle texture) const noexcept;
 
@@ -552,10 +564,19 @@ private:
     streaming::ResidencyStats planStats_;
     // 계획에 등록된 텍스처의 수다.
     usize plannedTextures_ = 0;
-    // 고정 목표인 등록이 쓰는 바이트의 합이다. 계산할 때마다 등록을 모두 훑지 않게 바뀔 때 고친다.
+    // 고정 목표인 등록을 목표까지 올린 바이트의 합이다. 계산할 때마다 등록을 모두 훑지 않게 바뀔 때
+    // 고친다.
     uint64 fixedBytes_ = 0;
     // ActiveTransfer::fixedBytes의 합이다(지운 등록의 것도 끝날 때까지 센다).
     uint64 fixedTransferBytes_ = 0;
+    // fixedBytes_가 마지막으로 는 때의 changeSerial_이다.
+    uint64 fixedSerial_ = 0;
+    // 계획이 정하는 등록의 꼬리를 합친 바이트다. 계획이 아무리 줄여도 남는다.
+    uint64 tailBytes_ = 0;
+    // 마지막 계산의 내림이 남았다: 시작하지 못했거나, 계산이 상한 때문에 다음으로 미뤘다.
+    bool shrinksLeft_ = false;
+    // 마지막으로 본 TextureStreamingSettings::retryRequests다.
+    uint32 retryRequests_ = 0;
     // 메모리 부족으로 끝난 전송 뒤에 새 올림을 쉬는, 남은 Tick 수다.
     uint32 retryTicks_ = 0;
     // 전송의 메모리가 모자란 적이 있는 뒤로 남은 Tick 수다. 이 동안은 언제 올라올지 모르므로

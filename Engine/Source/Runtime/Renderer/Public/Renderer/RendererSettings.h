@@ -203,11 +203,12 @@
 //   BaseScalability.ini). 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼친다. 그래서 묶음을
 //   적용한 시작 값은 8이다(UE 기본 scalability Epic과 같다). 텍스처 스트리밍의 풀
 //   (render.texture_streaming.pool_size_mb — 400·600·800·1000·3000)과 풀을 장치에 남은 메모리로
-//   줄일지(…limit_to_vram — 등급 0–2만 켬), 배율(…boost — 등급 0만 0.3)도 정한다.
+//   줄일지(…limit_to_vram — 등급 0–2만 켬), 배율(…boost — 등급 0만 0.3), 프레임당 올림 수
+//   (…max_uploads_per_frame — 등급 0만 1)도 정한다.
 // - render.texture_streaming.*(실행 중 변경): 텍스처 스트리밍의 켬·끔, 풀, 전송 상한, 배율이다
 //   (Docs/Design/TextureStreaming 5.7.5절). 호스트가 프레임마다
 //   TextureStreamingSettingsFromCVars로 읽어 텍스처 캐시(TextureStreamer::ApplySettings)에
-//   준다.
+//   준다. 콘솔 명령 retry_failed는 읽지 못한 텍스처를 다시 읽게 한다.
 // - render.texture_group.*: 텍스처 그룹의 등급별 최대 크기 가운데 쓸 것을 고른다(같은 문서
 //   5.10.2절). quality_level만 실행 중에 바꾼다. memory_tier는 기기 프로필이 정한다.
 // - quality.anti_aliasing(품질 묶음, 등급 0–4, 기본 3): super resolution의 이력 크기·형식·갱신

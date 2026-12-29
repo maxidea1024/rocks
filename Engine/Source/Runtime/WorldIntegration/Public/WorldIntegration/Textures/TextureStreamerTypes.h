@@ -150,9 +150,13 @@ struct TextureStreamerStats {
     // 고정 목표에 아직 닿지 못한 등록과, 실패해서 멈춘 등록의 수다.
     usize fixedWaiting = 0;
     usize fixedFailed = 0;
-    // 고정 목표인 등록이 쓰는 바이트다. 올리는 중이면 다 올린 뒤의 크기로 센다. 계획의 예산에서
-    // 이만큼을 뺀다.
+    // 고정 목표인 등록이 쓰는 바이트다. 아직 올리지 않았어도 목표까지 올린 크기로 센다(실패해 멈춘
+    // 것은 지금 크기). 계획의 예산에서 이만큼을 뺀다.
     uint64 fixedBytes = 0;
+    // 스트리밍 텍스처가 전송하는 동안까지 쓸 수 있는 장치 메모리다. 새 전송은 장치가 센 것과 곧
+    // 만들 것(transfers.promisedBytes)의 합이 이것을 넘지 않을 때 시작한다. 넘게 되는 때는 다른
+    // 길이 없을 때뿐이다(Docs/Design/TextureStreaming 5.10.3절).
+    uint64 memoryCeiling = 0;
     // 계획에 넣지 못하고 남은 변경의 수다.
     usize pendingChanges = 0;
     // 시작한 상주 계산의 수다. 더 바뀔 것이 없는 동안에는 늘지 않는다.

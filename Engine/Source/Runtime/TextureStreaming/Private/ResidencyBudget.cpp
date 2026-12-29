@@ -1,6 +1,7 @@
 #include "ResidencyMath.h"
 
 #include <Base/NumericLimits.h>
+#include <TextureStreaming/DeviceMemoryBudget.h>
 
 // 풀 예산을 텍스처에 나눈다(Docs/Design/TextureStreaming 4.5·4.10절).
 namespace rocks::streaming {
@@ -55,26 +56,10 @@ uint32 CheaperMipsOf(const PlannedTexture& texture) noexcept {
 
 } // namespace
 
-// 문서 5.10.1절의 share다.
-uint64 ResidencyPlanner::AvailableBytes() const noexcept {
-    const uint64 pool = cycleSettings_.poolBytes;
-    const uint64 margin = cycleSettings_.marginBytes;
-    uint64 available = pool > nonStreamingBytes_ ? pool - nonStreamingBytes_ : 0;
-    available = available > margin ? available - margin : 0;
-    if (deviceBytes_ == UnknownDeviceBytes || pool == NumericLimits<uint64>::Max()) {
-        return available;
-    }
-
-    // 장치에 자리가 넉넉하면 비스트리밍의 몫을 풀에서 빼지 않는다. 풀이 작은 등급에서 비스트리밍이
-    // 풀을 다 차지하는 일을 막는다(UE와 같다).
-    const uint64 device = math::Min(deviceBytes_ > margin ? deviceBytes_ - margin : 0, pool);
-    return cycleSettings_.limitToDevice || device > available ? device : available;
-}
-
 void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
     const uint64 pool = cycleSettings_.poolBytes;
     const uint64 margin = cycleSettings_.marginBytes;
-    const uint64 available = AvailableBytes();
+    const uint64 available = StreamingShare(cycleSettings_, nonStreamingBytes_, deviceBytes_);
 
     // 줄 때는 바로 줄인다. 늘 때는 잠깐 흔들린 것이 아닌지 보고 늘린다: 많이 늘었으면 바로, 조금
     // 늘었으면 그대로 이어진 뒤에 늘린다.

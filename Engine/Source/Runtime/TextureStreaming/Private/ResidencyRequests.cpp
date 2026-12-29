@@ -170,6 +170,7 @@ void ResidencyPlanner::BuildRequests() noexcept {
     // 내림의 자리는 진행 중인 올림도 뺀 것이다. 올림이 끊이지 않으면 큰 내림이 끝내 나가지
     // 못하므로, 막힌 내림이 쓸 자리를 새 올림에서 남겨 둔다.
     const uint64 blockedOutBytes = addRequests(streamOuts_, true, outBytes);
+    stats_.deferredStreamOuts = stats_.deferredTransfers;
     (void)addRequests(streamIns_, false, SaturatingSubtract(inBytes, blockedOutBytes));
 }
 
