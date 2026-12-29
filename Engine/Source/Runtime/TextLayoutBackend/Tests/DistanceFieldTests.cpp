@@ -293,16 +293,24 @@ TEST(TextLayoutBackend_ResolvesSelfCrossingGlyphs) {
     }
 }
 
-// 시험 글꼴의 모든 글리프를 풀 수 있다(CFF의 3차 곡선과 합성 글리프 포함).
+// 시험 글꼴의 글리프를 모두 풀 수 있다(CFF의 3차 곡선, 합성 글리프 포함). 한글은 많고 서로 비슷해
+// 띄엄띄엄 본다.
 TEST(TextLayoutBackend_ResolvesEveryTestGlyph) {
-    constexpr const char* Paths[] = {
-        RobotoPath,
-        "Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static/"
-        "RobotoCondensed-BoldItalic.ttf",
-        "Engine/Source/ThirdParty/TestFontGenerated/generated-2026-11-24/Roboto-Ascii.otf"};
-    for (const char* path : Paths) {
+    struct Font {
+        const char* path;
+        uint32 stride = 1;
+    };
+    constexpr Font Fonts[] = {
+        {RobotoPath},
+        {"Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static/"
+         "RobotoCondensed-BoldItalic.ttf"},
+        {"Engine/Source/ThirdParty/TestFontGenerated/generated-2026-11-24/Roboto-Ascii.otf"},
+        {"Engine/Source/ThirdParty/TestFontNanumGothic/google-fonts-06bfe0d62a98/ofl/nanumgothic/"
+         "NanumGothic-Regular.ttf",
+         16}};
+    for (const Font& font : Fonts) {
         Fixture fixture;
-        CHECK(fixture.Open(path));
+        CHECK(fixture.Open(font.path));
         if (fixture.face == nullptr) {
             return;
         }
@@ -310,7 +318,7 @@ TEST(TextLayoutBackend_ResolvesEveryTestGlyph) {
         uint32 resolvedCount = 0;
         uint32 unresolvedCount = 0;
         text::GlyphGeometry geometry(fixture.allocator);
-        for (uint32 glyph = 0;; ++glyph) {
+        for (uint32 glyph = 0;; glyph += font.stride) {
             const Result<void> extracted = fixture.face->ExtractGeometry(glyph, geometry);
             if (!extracted && extracted.Error() == ErrorCode::InvalidArgument) {
                 break;

@@ -98,8 +98,8 @@ struct OutlineCurves {
 };
 
 // geometry의 edge를 곡선과 구간으로 바꾼다. 한 점으로 줄어든 edge는 빼고, 제어점이 한 직선 위에
-// 있는 edge는 선분으로 바꾼다. 점의 수가 맞지 않거나 좌표가 int16 범위를 넘으면 거짓이다. 오류:
-// 할당 실패 OutOfMemory.
+// 있는 edge는 선분으로 바꾼다. 점의 수나 edge 종류가 맞지 않거나 좌표가 int16 범위를 넘으면
+// 거짓이다. 오류: 할당 실패 OutOfMemory.
 Result<bool> BuildOutlineCurves(const GlyphGeometry& geometry, OutlineCurves& out) noexcept;
 
 // 구간에서 axis 좌표가 value인 t다. value가 구간 안에 있어야 한다.

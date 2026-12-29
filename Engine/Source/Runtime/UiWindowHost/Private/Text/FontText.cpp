@@ -301,10 +301,11 @@ void FontText::LogCacheStats() const noexcept {
     Log::Info(LogUiWindowHost,
               "Glyph cache: {Glyphs} glyphs use {Used} of {Total} texture pixels ({Percent}%, "
               "{Bytes} bytes); pages: {Alpha} alpha, {Color} color, {Field} distance field; "
-              "{Separate} separate textures; {Open} of {Faces} faces open",
+              "{Separate} separate textures; {Open} of {Faces} faces open; {Unresolved} outlines "
+              "could not be checked for overlaps",
               stats.glyphs, stats.glyphPixels, stats.texturePixels, percent, stats.textureBytes,
               stats.alphaPages, stats.colorPages, stats.distanceFieldPages, stats.nonAtlasTextures,
-              faces_->OpenFaceCount(), faces_->FaceCount());
+              faces_->OpenFaceCount(), faces_->FaceCount(), stats.unresolvedOutlines);
     Array<text::GlyphCacheUsage> usage(allocator_);
     if (auto collected = cache_->CollectUsage(usage); !collected) {
         Log::Warning(LogUiWindowHost, "The glyph cache contents could not be listed: {Error}",

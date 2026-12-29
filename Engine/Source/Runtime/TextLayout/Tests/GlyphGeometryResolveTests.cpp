@@ -426,6 +426,14 @@ TEST(TextLayout_ResolveKeepsWhatItCannotResolve) {
     CHECK(static_cast<bool>(torn.geometry.points.TryPopBack()));
     CHECK(Resolve(torn) == GeometryResolution::Unresolved);
 
+    // 모르는 종류의 edge다.
+    Shape unknown(allocator);
+    Box(unknown, 100, 100, 900, 900);
+    unknown.geometry.edgeKinds[0] = static_cast<GeometryEdgeKind>(7);
+    CHECK(Resolve(unknown) == GeometryResolution::Unresolved);
+    unknown.geometry.edgeKinds[0] = static_cast<GeometryEdgeKind>(0);
+    CHECK(Resolve(unknown) == GeometryResolution::Unresolved);
+
     // 닫히지 않은 윤곽이다. 교차가 있어 이어야 하지만 이을 수 없다.
     Shape open(allocator);
     open.Edge({{100, 100}, {900, 900}});
@@ -433,6 +441,67 @@ TEST(TextLayout_ResolveKeepsWhatItCannotResolve) {
     open.Edge({{900, 100}, {100, 900}});
     open.Close();
     CHECK(Resolve(open) == GeometryResolution::Unresolved);
+}
+
+// 망가진 글꼴의 글리프 하나가 글자를 그리는 스레드를 오래 붙잡지 못한다. 상한마다 원본으로 둔다.
+TEST(TextLayout_ResolveStopsAtItsLimits) {
+    SystemAllocator allocator;
+    // 톱니가 많아도 교차가 없으면 상한에 닿지 않는다(이웃 edge가 함께 쓰는 점은 세지 않는다).
+    constexpr int32 Teeth = 1500;
+    Shape saw(allocator);
+    GeometryPoint current{0, 0};
+    const auto lineTo = [&current](Shape& shape, GeometryPoint next) noexcept {
+        shape.Edge({current, next});
+        current = next;
+    };
+    for (int32 index = 0; index < Teeth; ++index) {
+        lineTo(saw, {static_cast<float>(index * 20 + 10), 1000});
+        lineTo(saw, {static_cast<float>(index * 20 + 20), 500});
+    }
+
+    lineTo(saw, {static_cast<float>(Teeth * 20), 0});
+    lineTo(saw, {0, 0});
+    saw.Close();
+    CHECK(Resolve(saw) == GeometryResolution::Unchanged);
+
+    // 두 점을 오가기만 하는 선분이다. 서로 같은 edge라 교점은 없고 구간만 많다.
+    Shape pacing(allocator);
+    current = {100, 100};
+    for (int32 index = 0; index < 5000; ++index) {
+        lineTo(pacing, {900, 500});
+        lineTo(pacing, {100, 100});
+    }
+
+    pacing.Close();
+    CHECK(Resolve(pacing) == GeometryResolution::Unresolved);
+
+    // 만나지 않는 나란한 곡선이다. 교점은 없고 쌍마다 나누는 횟수가 많다.
+    Shape waves(allocator);
+    current = {0, 0};
+    for (int32 index = 0; index < 500; ++index) {
+        const float y = static_cast<float>(index * 32);
+        const GeometryPoint left{0, y};
+        const GeometryPoint right{32000, y};
+        const bool forward = index % 2 == 0;
+        const GeometryPoint next = forward ? right : left;
+        lineTo(waves, forward ? left : right);
+        waves.Edge({current, {16000, y + 8000}, next});
+        current = next;
+    }
+
+    lineTo(waves, {0, 0});
+    waves.Close();
+    CHECK(Resolve(waves) == GeometryResolution::Unresolved);
+
+    // 가로줄과 세로줄이 모두 만나는 격자다. 교점이 많다.
+    Shape grid(allocator);
+    for (int32 index = 0; index < 60; ++index) {
+        const float low = static_cast<float>(index * 16);
+        Box(grid, low, 0, low + 8, 1000);
+        Box(grid, 0, low, 1000, low + 8);
+    }
+
+    CHECK(Resolve(grid) == GeometryResolution::Unresolved);
 }
 
 TEST(TextLayout_ResolveKeepsTheInputWhenOutOfMemory) {

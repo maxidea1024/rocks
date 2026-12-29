@@ -26,6 +26,9 @@ constexpr double BoundaryTolerance = 1.0 / 16.0;
 // 검사하는 가로 줄의 상한이다. 더 많으면 고르게 건너뛴다.
 constexpr usize MaxCheckRows = 128;
 
+// 채움이 달라 보이는 자리를 원본과 다시 견주는 횟수의 상한이다. 한 번이 모든 구간을 훑는다.
+constexpr uint32 MaxNearChecks = 1u << 10;
+
 // 회전수를 세는 자리(조각 안의 비율)다. 대칭 모양의 꼭짓점과 같은 높이를 피한다.
 constexpr double SampleFraction = 0.487;
 
@@ -714,6 +717,13 @@ private:
             }
         }
 
+        // 풀기가 결과에서 빠뜨린 교점도 본다.
+        for (const OutlinePoint& vertex : vertices_) {
+            if (auto added = rows_.TryPushBack(vertex.y); !added) {
+                return Result<bool>::Failure(added.Error());
+            }
+        }
+
         // 꼭짓점 높이 사이의 가운데만 남긴다.
         algo::Sort(Span<double>(rows_.Data(), rows_.Size()));
         usize count = 0;
@@ -724,7 +734,7 @@ private:
             }
         }
 
-        const usize stride = count / MaxCheckRows + 1;
+        const usize stride = math::Max((count + MaxCheckRows - 1) / MaxCheckRows, usize{1});
         for (usize index = 0; index < count; index += stride) {
             auto same = IsSameRow(rows_[index]);
             if (!same || !same.Value()) {
@@ -770,7 +780,7 @@ private:
             }
 
             const OutlinePoint middle{(left + right) * 0.5, y};
-            if (!IsNearFill(middle, after != 0)) {
+            if (++nearChecks_ > MaxNearChecks || !IsNearFill(middle, after != 0)) {
                 return Result<bool>::Success(false);
             }
         }
@@ -806,6 +816,7 @@ private:
     OutlineCurves resolvedOutline_;
     Array<double> rows_;
     Array<RowCrossing> crossings_;
+    uint32 nearChecks_ = 0;
 };
 
 } // namespace

@@ -14,6 +14,8 @@ namespace {
 // 받아들이는 좌표의 절댓값이다. 글꼴 파일의 좌표는 int16이다.
 constexpr double MaxOutlineCoordinate = 32768.0;
 
+constexpr uint32 MaxCurveDegree = 3;
+
 // 곡선 하나를 나누는 극값의 최대 수(3차에서 축마다 둘)다.
 constexpr usize MaxCurveExtrema = 4;
 
@@ -161,7 +163,8 @@ Result<bool> BuildOutlineCurves(const GlyphGeometry& geometry, OutlineCurves& ou
             OutlineCurve curve;
             curve.contour = static_cast<uint32>(contour);
             curve.degree = static_cast<uint32>(geometry.edgeKinds[edge]);
-            if (point + curve.degree >= geometry.points.Size()) {
+            if (curve.degree < 1 || curve.degree > MaxCurveDegree ||
+                point + curve.degree >= geometry.points.Size()) {
                 return Result<bool>::Success(false);
             }
 

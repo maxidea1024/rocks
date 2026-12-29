@@ -18,7 +18,8 @@ struct OutlineHit {
 
 // 구간끼리 만나는 점을 모두 찾아 out에 쓴다(Docs/Design/Font 14.8절 2항). 두 곡선이 함께 쓰는
 // 끝점도 들어가고 같은 점이 여러 번 나올 수 있다. 부르는 쪽이 꼭짓점으로 묶는다. 처음부터 끝까지
-// 같은 두 곡선은 건너뛴다. 상한을 넘으면 거짓이다. 오류: 할당 실패 OutOfMemory.
+// 같은 두 곡선은 건너뛴다. 구간·교점·나누는 횟수의 상한을 넘으면 거짓이다. 오류: 할당 실패
+// OutOfMemory.
 Result<bool> FindOutlineHits(const OutlineCurves& outline, Array<OutlineHit>& out) noexcept;
 
 } // namespace rocks::text::detail

@@ -16,9 +16,13 @@ constexpr double FlatTolerance = 1.0 / 1024.0;
 // 닿은 것으로 보는 거리다. 두 현의 오차보다 크고 꼭짓점을 묶는 거리보다 작다.
 constexpr double TouchTolerance = 1.0 / 128.0;
 
-// 구간 쌍 하나를 나누는 횟수와 글리프 하나의 교점 수의 상한이다. 정상 글꼴은 여기에 닿지 않는다.
-constexpr uint32 MaxPairSteps = 1u << 14;
-constexpr usize MaxOutlineHits = 1u << 11;
+// 글리프 하나에 들이는 일의 상한이다. 글자를 그리는 스레드가 부르므로 망가진 글꼴이 오래 붙잡지
+// 못하게 한다. 정상 글꼴은 여기에 닿지 않는다.
+constexpr usize MaxOutlineSpans = 1u << 13;
+// 구간 쌍을 나누는 횟수의 합이다. 같은 edge라 건너뛴 쌍도 센다.
+constexpr uint32 MaxSplitSteps = 1u << 18;
+// 이웃 edge가 함께 쓰는 끝점 말고 더 있을 수 있는 교점의 수다.
+constexpr usize MaxExtraHits = 1u << 11;
 
 // 반으로 나누는 깊이의 상한이다. 가장 굽은 곡선도 이보다 먼저 평평해진다.
 constexpr usize MaxSplitDepth = 48;
@@ -37,8 +41,8 @@ struct Section {
 };
 
 struct SectionPair {
-    Section a;
-    Section b;
+    Section a = {};
+    Section b = {};
 };
 
 bool RangesTouch(double a0, double a1, double b0, double b1) noexcept {
@@ -79,24 +83,27 @@ public:
         : outline_(outline), out_(out) {
     }
 
+    // 같은 edge라 건너뛴 쌍을 센다. 상한을 넘으면 거짓이다.
+    bool Skip() noexcept {
+        return ++steps_ <= MaxSplitSteps;
+    }
+
     // 상한을 넘으면 거짓이다.
     Result<bool> Pair(const OutlineSpan& first, const OutlineSpan& second) noexcept {
         curveA_ = first.curve;
         curveB_ = second.curve;
         const OutlineCurve& a = outline_.curves[curveA_];
         const OutlineCurve& b = outline_.curves[curveB_];
-        SectionPair stack[MaxSplitDepth * 2];
         usize depth = 0;
-        stack[depth++] = {{first.t0, first.t1, first.p0, first.p1},
-                          {second.t0, second.t1, second.p0, second.p1}};
-        uint32 steps = 0;
+        stack_[depth++] = {{first.t0, first.t1, first.p0, first.p1},
+                           {second.t0, second.t1, second.p0, second.p1}};
         while (depth != 0) {
-            const SectionPair pair = stack[--depth];
+            const SectionPair pair = stack_[--depth];
             if (!SectionsTouch(pair.a, pair.b)) {
                 continue;
             }
 
-            if (++steps > MaxPairSteps || depth + 2 > MaxSplitDepth * 2) {
+            if (++steps_ > MaxSplitSteps || depth + 2 > MaxSplitDepth * 2) {
                 return Result<bool>::Success(false);
             }
 
@@ -118,8 +125,8 @@ public:
             const OutlinePoint point = (splitA ? a : b).At(middle);
             const Section left{source.t0, middle, source.p0, point};
             const Section right{middle, source.t1, point, source.p1};
-            stack[depth++] = splitA ? SectionPair{right, pair.b} : SectionPair{pair.a, right};
-            stack[depth++] = splitA ? SectionPair{left, pair.b} : SectionPair{pair.a, left};
+            stack_[depth++] = splitA ? SectionPair{right, pair.b} : SectionPair{pair.a, right};
+            stack_[depth++] = splitA ? SectionPair{left, pair.b} : SectionPair{pair.a, left};
         }
 
         return Result<bool>::Success(true);
@@ -234,7 +241,7 @@ private:
             }
         }
 
-        if (out_.Size() >= MaxOutlineHits) {
+        if (out_.Size() >= outline_.curves.Size() + MaxExtraHits) {
             return Result<bool>::Success(false);
         }
 
@@ -255,12 +262,18 @@ private:
     Array<OutlineHit>& out_;
     uint32 curveA_ = 0;
     uint32 curveB_ = 0;
+    uint32 steps_ = 0;
+    SectionPair stack_[MaxSplitDepth * 2];
 };
 
 } // namespace
 
 Result<bool> FindOutlineHits(const OutlineCurves& outline, Array<OutlineHit>& out) noexcept {
     out.Clear();
+    if (outline.spans.Size() > MaxOutlineSpans) {
+        return Result<bool>::Success(false);
+    }
+
     // 왼쪽 끝의 차례로 훑어 x가 겹치는 쌍만 본다.
     Array<uint32> order(out.GetAllocator());
     if (auto reserved = order.TryReserve(outline.spans.Size()); !reserved) {
@@ -287,9 +300,16 @@ Result<bool> FindOutlineHits(const OutlineCurves& outline, Array<OutlineHit>& ou
                 break;
             }
 
-            if (!RangesTouch(first.p0.y, first.p1.y, second.p0.y, second.p1.y) ||
-                (first.curve != second.curve &&
-                 IsSameCurve(outline.curves[first.curve], outline.curves[second.curve]))) {
+            if (!RangesTouch(first.p0.y, first.p1.y, second.p0.y, second.p1.y)) {
+                continue;
+            }
+
+            if (first.curve != second.curve &&
+                IsSameCurve(outline.curves[first.curve], outline.curves[second.curve])) {
+                if (!finder.Skip()) {
+                    return Result<bool>::Success(false);
+                }
+
                 continue;
             }
 

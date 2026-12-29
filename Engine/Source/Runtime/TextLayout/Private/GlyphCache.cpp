@@ -264,8 +264,8 @@ Result<SharedPtr<const GlyphGeometry>> GlyphCache::GeometryOf(FontFaceId faceId,
     if (unresolved && unresolvedOutlines_++ == 0) {
         const FontFaceName name = faces_.Name(faceId);
         Log::Warning(LogTextLayout,
-                     "The overlapping outline of glyph {Glyph} in \"{Family}\" ({Style}) could not "
-                     "be resolved; its distance field may show notches",
+                     "The outline of glyph {Glyph} in \"{Family}\" ({Style}) could not be checked "
+                     "for overlaps; its distance field may show notches",
                      glyphIndex, name.family, name.style);
     }
 

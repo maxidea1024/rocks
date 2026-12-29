@@ -1,5 +1,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/ContainerDetail.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -249,6 +251,19 @@ text::GlyphKey FieldKey(text::FontFaceId face, float outline) noexcept {
             .mode = text::FontRasterMode::Msdf,
             .distanceFieldPpem = FieldPpem};
 }
+
+// 풀지 못한 윤곽의 경고를 센다.
+class OutlineWarningCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        const bool counted = event.level == LogLevel::Warning &&
+                             event.messageTemplate.StartsWith("The outline of glyph ");
+        count += counted ? 1 : 0;
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+};
 
 UniquePtr<text::GlyphCache> MakeCache(SystemAllocator& allocator, FakeFaces& faces) noexcept {
     auto cache = text::GlyphCache::TryCreate(
@@ -646,6 +661,13 @@ TEST(TextLayout_GlyphCacheResolvesOutlinesOnce) {
         FakeFieldBackend& backend = *faces.backend;
         backend.geometry = true;
         backend.oversized = oversized;
+        OutlineWarningCounter warnings;
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        LogSystem logs(allocator, config);
+        REQUIRE(logs.Start());
+        REQUIRE(logs.AddSink(warnings));
+        const LogInstallScope installed(logs);
         auto created = text::GlyphCache::TryCreate(allocator, *faces.cache, {});
         REQUIRE(created);
         text::GlyphCache& cache = *created.Value();
@@ -660,6 +682,16 @@ TEST(TextLayout_GlyphCacheResolvesOutlinesOnce) {
         CHECK(made && made.Value() == 2 && backend.contourCount == contours);
         CHECK(backend.extractCount == 1);
         CHECK(cache.Stats().unresolvedOutlines == (oversized ? 1u : 0u));
+        CHECK(logs.Flush());
+        CHECK(warnings.count == (oversized ? 1u : 0u));
+
+        // 다음 글리프부터는 세기만 한다.
+        text::GlyphKey other = FieldKey(faces.id, 0);
+        ++other.glyphIndex;
+        CHECK(cache.FindOrAdd(other));
+        CHECK(cache.Stats().unresolvedOutlines == (oversized ? 2u : 0u));
+        CHECK(logs.Flush());
+        CHECK(warnings.count == (oversized ? 1u : 0u));
     }
 }
 
