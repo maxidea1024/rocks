@@ -959,10 +959,14 @@ private:
         bool ignored = false;
     };
 
-    // 사용자 하나가 그리는 것이다. mesh가 null이면 밀도를 재지 않은 메시다. drawn은 section마다
-    // 렌더러에 보낼 id이고, 비어 있으면 아직 정하지 않은 것이다.
+    // 사용자 하나가 그리는 것이다. drawn은 section마다 렌더러에 보낼 id이고, 비어 있으면 아직
+    // 정하지 않은 것이다.
     struct TextureUserSections {
+        // 밀도를 잰 메시다.
         const RenderMeshKey* mesh = nullptr;
+        // 있으면 mesh를 보지 않고 모든 section이 이 밀도를 쓴다(지형). 둘 다 null이면 밀도를 재지
+        // 않은 것이다.
+        const MeshUvDensity* sharedDensity = nullptr;
         Span<const SceneMaterialRef> materials;
         Span<const render::RenderMaterialId> drawn;
     };
@@ -977,6 +981,9 @@ private:
                                  const TextureUserSections& sections,
                                  TextureUserRecord& record) noexcept;
     Result<void> WriteTextureUse(TextureUseRecorder& recorder, Primitive& primitive) noexcept;
+    Result<void> WriteTextureUse(TextureUseRecorder& recorder, const TextureUserValues& values,
+                                 const TextureUserSections& sections,
+                                 TextureUserRecord& record) noexcept;
     // 컴포넌트가 없으면 거짓이다(놓은 뒤에도 그리는 옛 인스턴스).
     bool ReadTextureUser(ObjectHandle component, render::RenderInstanceKind kind,
                          TextureUserValues& out) noexcept;
@@ -1285,6 +1292,14 @@ private:
         bool waitReported = false;
         // 값을 받을 때마다 오른다(grass map 요청이 요청한 때의 값인지 본다).
         uint64 valueSerial = 0;
+        // 텍스처를 쓰는 크기의 기록이다. 새 값의 머티리얼이 준비되기 전에는 앞 값의 것이 남는다.
+        TextureUserRecord textures;
+        // 그리던 것과 다른 머티리얼로 바꾸는 동안 새 머티리얼의 기록이다. 렌더러가 새 값을 받으면
+        // textures를 대신한다.
+        TextureUserRecord nextTextures;
+        // 새 머티리얼의 텍스처가 올라오기를 기다린다. 그동안 새 값을 보내지 않는다.
+        bool awaitsTextures = false;
+        uint32 textureWaitFrames = 0;
     };
 
     // 요청이 그릴 데이터가 요청한 때의 것이고 이번 packet까지 보내면 렌더러에 있는가다. 아니면
@@ -1311,7 +1326,18 @@ private:
     // 보낼 머티리얼의 사용자를 잡고 준비됐는지 본다(실패는 null로 바꾼다).
     bool PrepareTerrain(TerrainEntry& entry) noexcept;
     void ReleaseStaleTerrainMaterials(TerrainEntry& entry) noexcept;
+    // 머티리얼의 사용자와 텍스처의 기록을 모두 놓는다.
     void ReleaseTerrainMaterials(TerrainEntry& entry) noexcept;
+    static bool AreSameMaterials(Span<const SceneMaterialRef> left,
+                                 Span<const SceneMaterialRef> right) noexcept;
+    // 머티리얼이 준비된 component의 텍스처를 쓰는 크기를 적고, 머티리얼을 바꾸는 값이 새 텍스처를
+    // 기다려야 하는지 정한다(Docs/Design/TextureStreaming 5.10.6절).
+    void RecordTerrainTextureUse(TextureUseRecorder& recorder, TerrainEntry& entry,
+                                 ErrorCode& failure) noexcept;
+    // component의 지금 값을 record에 적는다. 바뀐 것이 없으면 기록자를 부르지 않는다. 적지 못하면
+    // 거짓이고 failure에 까닭을 둔다.
+    bool WriteTerrainTextureUse(TextureUseRecorder& recorder, const TerrainEntry& entry,
+                                TextureUserRecord& record, ErrorCode& failure) noexcept;
     // 렌더러에 간 산 component 값이 가리키는 텍스처들이다(TerrainTextureKey 값). 오류: 할당
     // 실패.
     Result<void> CollectSentTerrainTextures(HashSet<uint64>& out) const noexcept;

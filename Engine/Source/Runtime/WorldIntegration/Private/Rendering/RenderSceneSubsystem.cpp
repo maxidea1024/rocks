@@ -1270,17 +1270,27 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         }
     }
 
-    ReportTextureUseFailure(textureFailure);
-    changedRuntimeMaterials_ = nullptr;
     FlushReleasedUses();
 
     // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
     for (TerrainEntry& entry : terrains_) {
-        if (entry.live && entry.dirty) {
-            (void)PrepareTerrain(entry);
+        if (!entry.live) {
+            continue;
+        }
+
+        if (HasChangedRuntimeTextures(entry.materials.View())) {
+            entry.textures.usesDirty = true;
+            entry.nextTextures.usesDirty = true;
+        }
+
+        const bool isReady = !entry.dirty || PrepareTerrain(entry);
+        if (recorder != nullptr && isReady) {
+            RecordTerrainTextureUse(*recorder, entry, textureFailure);
         }
     }
 
+    ReportTextureUseFailure(textureFailure);
+    changedRuntimeMaterials_ = nullptr;
     terrainEditorDisplays_.Prepare(*connection_, runtimeMaterialScene_);
 
     // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절

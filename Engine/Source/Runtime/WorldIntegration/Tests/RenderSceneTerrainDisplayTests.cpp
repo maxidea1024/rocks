@@ -19,6 +19,7 @@ using namespace rocks::test::render_scene_test_support;
 constexpr AssetId BaseAsset{Guid{0x7465646973706c61ull, 1}};
 constexpr AssetId BrushAsset{Guid{0x7465646973706c61ull, 2}};
 constexpr AssetId WireAsset{Guid{0x7465646973706c61ull, 3}};
+constexpr int32 HeldUsers = 2;
 constexpr uint32 DisplayTextureSize = 4;
 constexpr usize DisplayTextureBytes = usize{DisplayTextureSize} * DisplayTextureSize * 4;
 
@@ -90,6 +91,8 @@ struct DisplayRig {
         rig.resources.Ensure(asset).state = MaterialRenderState::Ready;
     }
 
+    // 표시가 쥔 머티리얼은 사용자가 둘이다. 텍스처 크기를 재지 않는 쓰임이라 연결이
+    // MaterialUserKind::Unmeasured로 하나 더 잡는다. 놓으면 0이다.
     int32 Users(AssetId asset) const noexcept {
         const FakeResources::Entry* entry = rig.resources.Find(asset);
         return entry != nullptr ? entry->users : 0;
@@ -156,13 +159,13 @@ TEST(WorldIntegration_RenderSceneTerrainEditorDisplay) {
     const SceneTerrainOverlay wire[] = {{SceneMaterialRef(WireAsset), true}};
     REQUIRE(display.terrain->SetEditorDisplay(display.component, {}, wire));
     REQUIRE(display.Step());
-    CHECK(display.updates == 0 && display.Users(BaseAsset) == 1);
+    CHECK(display.updates == 0 && display.Users(BaseAsset) == HeldUsers);
     display.SetReady(WireAsset);
     REQUIRE(display.Step());
     CHECK(display.updates == 1 && display.baseCount == 0 && display.wireframe);
     REQUIRE(display.ReleaseUnused());
     CHECK(display.Users(BaseAsset) == 0 && display.Users(BrushAsset) == 0 &&
-          display.Users(WireAsset) == 1);
+          display.Users(WireAsset) == HeldUsers);
 
     REQUIRE(display.terrain->SetEditorDisplay(display.component, {}, {}));
     REQUIRE(display.Step());
@@ -228,7 +231,7 @@ TEST(WorldIntegration_RenderSceneTerrainEditorDisplayFailedMaterials) {
     REQUIRE(display.Step());
     CHECK(display.updates == 1 && display.baseCount == 0 && display.overlayCount == 1);
     REQUIRE(display.ReleaseUnused());
-    CHECK(display.Users(BaseAsset) == 0 && display.Users(WireAsset) == 1);
+    CHECK(display.Users(BaseAsset) == 0 && display.Users(WireAsset) == HeldUsers);
     display.End();
 }
 

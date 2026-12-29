@@ -202,8 +202,10 @@ private:
     }
 
     User* Find(TextureUserId id) noexcept {
+        // null id의 번호는 첫 사용자의 것과 같다.
         const usize index = id.slot.index;
-        return index < users_.Size() && users_[index].live ? &users_[index] : nullptr;
+        return !id.IsNull() && index < users_.Size() && users_[index].live ? &users_[index]
+                                                                           : nullptr;
     }
 
     Allocator& allocator_;
