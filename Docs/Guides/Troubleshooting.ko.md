@@ -131,6 +131,7 @@
 | 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 | 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다 | 8.15 |
+| 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다 | 8.16 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -678,6 +679,7 @@
 - **증상:** `constexpr variable ... must be initialized by a constant expression`. `EngineTests`와 `EditorTests`는 같은 소스를 컴파일한다.
 - **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
 - **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
+- **다른 고침:** 타입만 구분하면 되는 표는 `&GeneratedType<T>::Schema` 대신 `&TypeOf<T>`를 담으면 `constexpr`로 둘 수 있다(예: `InputCurveAssets.cpp`).
 - **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
 
 ### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
@@ -881,6 +883,16 @@
 - **원인:** 원문을 byte 하나씩 `StringView(&c, 1)`로 `StringBuilder`에 붙였다. `StringBuilder`와 `String`은 붙이는 조각마다 UTF-8을 검사하므로 여러 byte 글자의 조각을 `InvalidArgument`로 거절한다. `Append`는 그 실패를 기억해 뒤의 출력도 멈추고, `TryAppend`의 결과를 버리면 그 글자만 조용히 빠진다.
 - **확인한 방법:** 목록이 `Invariant("•")`(가운뎃점 모양 기호) 바로 앞에서 끊긴다. 같은 꼴을 코드에서 찾아 함께 고쳤다(화면에서 본 증상은 아니다): `Json5SetMember`는 Settings에 저장하는 값의 한글을 빠뜨린다. 스크립트 디버거는 한글 Map key의 이름을 끊는다. Output Log는 한글이 든 줄을 보이지 않는다. 한글 행 이름이 든 커브 테이블 CSV는 가져오지 못한다. 콘솔 값 덤프는 값의 한글을 빠뜨린다. 에셋 별칭 정리는 Config에 `/Game/한글` 경로가 있으면 실패한다. 이 밖에 Plume 의존 이름, 프로젝트 manifest 경로, 지형 레이어 묶음 색, 기본 표시 이름이 같은 꼴이었다.
 - **고침:** 바꿀 글자 사이의 구간을 통째로 붙인다(예: `TextCheckCommandlet.cpp`의 `AppendEscaped`, `ConsoleInput.cpp`의 `AppendJsonString`). ASCII 소문자로만 바꾸면 `String::TryAssign` 뒤 `ToLowerAscii`를 쓴다. 연쇄로 붙일 때는 실패를 기억하는 `Append`를 쓰고 끝에서 `Status()`를 본다.
+
+### 8.16 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다
+
+- **증상:** self-test가 `Delete removes the actor and clears the reference in one step`에서 실패한다. 화면에서는 참조 칸이 None 대신 빈 콤보로 보인다.
+- **조건:** 약한 참조 필드. Sparks의 액터·컴포넌트 참조 필드는 모두 약한 참조다. 강한 참조는 지울 때 엔진이 끊으므로 해당하지 않는다.
+- **원인:** 약한 참조에는 대상을 지운 뒤에도 handle이 남는다. 실행 취소로 객체가 돌아오면 다시 이어지게 하려는 것이라 결함이 아니다. 필드를 읽는 쪽이 그 handle을 살아 있는 객체처럼 다룬 것이 결함이었다.
+- **고침:** 읽은 handle을 `IsObjectGone`(`EditorBackend/ObjectGone.h`)으로 보고, 없어진 객체면 빈 값으로 다룬다. `InspectorSource::ReadReference`와 `ReadLevelScriptField`가 그렇게 한다. 저장된 handle은 지우지 않는다. 지우면 실행 취소 뒤에 참조가 돌아오지 않는다.
+- **아니었던 것:** 처음에는 self-test의 검사만 틀렸다고 보았다. 인스펙터도 같은 handle을 그대로 받아 빈 콤보를 보였다.
+- **비슷한 경우:** 파괴한 컴포넌트는 GC가 거둘 때까지 이름으로도 찾아진다. 이름으로 찾은 뒤에도 `InspectLifecycle`이 `Alive`인지, 파괴를 기다리는 중(`IsPendingDestroy`)은 아닌지 본다.
+- **시험:** `InspectorObjectRef_ShowsNoneForADeletedObject`.
 
 ## 3. 항목을 더하는 방법
 
