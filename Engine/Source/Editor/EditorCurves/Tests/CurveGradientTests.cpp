@@ -11,7 +11,6 @@
 #include <Localization/Loc.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Curves/GradientEditor.h>
-#include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Menus/MenuRow.h>
 
 // 색 원천의 그라데이션 시험이다(Docs/Design/RocksStrata 29.8절 ST6d23 CC4 — 창 없이): 처음 보기,
@@ -106,13 +105,6 @@ TEST(EditorCurves_ColorCellStartsWithTheGradient) {
 TEST(EditorCurves_CurveActionsMenuTogglesTheViews) {
     CurveCellScene scene("CurveGradientMenu", "CurveGradientMenuEngine");
     REQUIRE(scene.ready && scene.Open());
-    auto host = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
-    REQUIRE(host);
-    // 메뉴가 붙을 층이 있어야 한다.
-    scene.app.SetRoot({});
-    REQUIRE(host.Value()->TryAddChild(scene.view));
-    scene.app.SetRoot(host.Value());
-    REQUIRE(scene.Step() && scene.Step());
     CurveCell* cell = scene.Cell(ColorCell);
     REQUIRE(cell != nullptr);
     editor::CurvePane* pane = cell->Pane().Get();
@@ -142,7 +134,6 @@ TEST(EditorCurves_CurveActionsMenuTogglesTheViews) {
     CHECK(gradient->IsEnabled());
     REQUIRE(scene.Click(*gradient));
     CHECK(!pane->ShowsGradient() && pane->ShowsCurveView());
-    scene.app.SetRoot({});
 }
 
 // 곡선이 꺼져 있으면 키에 맞추고, 켜져 있으면 곡선 화면과 같은 시간이다.
@@ -227,12 +218,6 @@ TEST(EditorCurves_GradientDoubleClick) {
     CurveCellScene scene("CurveGradientDouble", "CurveGradientDoubleEngine");
     const float times[] = {0.0f, 0.5f, 1.0f};
     REQUIRE(scene.ready && FillColor(scene, times) && scene.Open());
-    auto host = SharedPtr<ui::Overlay>::TryMake(scene.allocator, scene.allocator);
-    REQUIRE(host);
-    scene.app.SetRoot({});
-    REQUIRE(host.Value()->TryAddChild(scene.view));
-    scene.app.SetRoot(host.Value());
-    REQUIRE(scene.Step() && scene.Step());
     CurveCell* cell = scene.Cell(ColorCell);
     REQUIRE(cell != nullptr);
     ui::GradientEditor& gradient = *cell->Pane()->Gradient();
@@ -245,10 +230,10 @@ TEST(EditorCurves_GradientDoubleClick) {
     REQUIRE(scene.DoubleClick(bar.render.Apply(bar.size * 0.5f)));
     CHECK(scene.windows->opened == 1);
     CHECK(scene.Stored(scene.holder).colorSource.r.KeyCount() == 3);
-    scene.app.SetRoot({});
 }
 
-// 고칠 수 없는 정지점에는 색 고르기가 없다. 두 번 누르면 막대와 같이 창이나 에셋 편집기를 연다.
+// 고칠 수 없는 정지점에는 색 고르기가 없다. 행이 잠겼으면 값 칸이 꺼져 아무것도 열리지 않고, 외부
+// 곡선이면 막대와 같이 에셋 편집기를 연다.
 TEST(EditorCurves_GradientDoubleClickOnALockedStop) {
     CurveCellScene scene("CurveGradientLocked", "CurveGradientLockedEngine");
     const float times[] = {0.0f, 0.5f, 1.0f};
@@ -259,6 +244,7 @@ TEST(EditorCurves_GradientDoubleClickOnALockedStop) {
         return FillKeys(asset.MutableChannel(0), 0.5f) && FillKeys(asset.MutableChannel(1), 0.5f) &&
                FillKeys(asset.MutableChannel(2), 0.5f);
     }));
+    REQUIRE(scene.Save(TintId));
     const auto press = [&scene]() noexcept {
         CurveCell* cell = scene.Cell(ColorCell);
         if (cell == nullptr) {
@@ -272,7 +258,7 @@ TEST(EditorCurves_GradientDoubleClickOnALockedStop) {
     };
     REQUIRE(scene.Open({}, false));
     REQUIRE(press());
-    CHECK(scene.windows->opened == 1);
+    CHECK(scene.windows->opened == 0);
 
     editor::AssetKindRegistry kinds(scene.allocator);
     AssetId opened{};
@@ -288,9 +274,8 @@ TEST(EditorCurves_GradientDoubleClickOnALockedStop) {
     auto set = scene.view->FindField(ColorRow).Child("asset").SetReference(tint);
     REQUIRE(set && set.Value().IsSuccess() && scene.Step() && scene.Step());
     REQUIRE(press());
-    CHECK(opened == FixedId(TintId) && scene.windows->opened == 1);
-    scene.app.SetRoot({});
-    scene.view.Reset();
+    CHECK(opened == FixedId(TintId) && scene.windows->opened == 0);
+    scene.Close();
 }
 
 } // namespace curve_gradient_tests_file

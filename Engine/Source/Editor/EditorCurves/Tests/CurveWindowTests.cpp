@@ -300,7 +300,8 @@ TEST(EditorCurves_WindowTurnsReadOnly) {
 // 외부 곡선을 두 번 누르면 그 에셋의 편집기를 연다.
 TEST(EditorCurves_DoubleClickOpensTheExternalAsset) {
     CurveCellScene scene("CurveWindowExternal", "CurveWindowExternalEngine");
-    REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.SetRamp(0.2f) && scene.Open());
+    REQUIRE(scene.ready && scene.SetMiddle(0.5f) && scene.SetRamp(0.2f) && scene.Save(RampId) &&
+            scene.Open());
     editor::AssetKindRegistry kinds(scene.allocator);
     AssetId opened{};
     auto token =
@@ -318,8 +319,7 @@ TEST(EditorCurves_DoubleClickOpensTheExternalAsset) {
     REQUIRE(scene.DoubleClick(scene.At(*cell, 0.25, 0.8)));
     CHECK(opened == FixedId(RampId));
     CHECK(scene.windows->opened == 0);
-    scene.app.SetRoot({});
-    scene.view.Reset();
+    scene.Close();
 }
 
 } // namespace curve_window_tests_file
