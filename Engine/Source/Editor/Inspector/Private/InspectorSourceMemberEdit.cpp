@@ -27,7 +27,7 @@ Result<void> InspectorSource::MemberPath(uint64 key, StringView member, TypeId t
     // 형이 찬 InstancedStruct 행의 멤버는 그 형의 것이다.
     const TypeId owner =
         node->kind == InspectorNodeKind::Instanced ? node->shape.type : node->value.type;
-    auto lease = Registry().Types().Acquire(owner);
+    auto lease = Registry().Types().AcquireValueType(owner, TypeKind::Struct);
     if (!lease) {
         return Result<void>::Failure(lease.Error());
     }
