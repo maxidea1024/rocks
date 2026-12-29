@@ -29,10 +29,11 @@ public:
     virtual void DrawPoints(Span<const Vec3d> points, const LinearColor& color,
                             double size) noexcept = 0;
 
-    // 화면이나 로그에 보일 글이다. node는 프로그램의 노드 번호이고, 편집기는 소스 맵으로 문서의
-    // 노드를 찾는다. 같은 node와 iteration의 앞 글을 바꾼다. 반복 안의 글이 마지막 차례만 남지
-    // 않는다.
-    virtual void Print(uint32 node, uint32 iteration, StringView text) noexcept = 0;
+    // 화면이나 로그에 보일 글이다. node는 module의 프로그램의 노드 번호이고, 편집기는 소스 맵으로
+    // 문서의 노드를 찾는다. module은 조립 rig의 모듈이 아니면 RigHierarchy::NoModule이다. 셋이 모두
+    // 같은 앞 글을 바꾼다. 반복 안의 글이 마지막 차례만 남지 않고, 같은 rig를 쓰는 두 모듈의 글도
+    // 따로 남는다.
+    virtual void Print(uint32 module, uint32 node, uint32 iteration, StringView text) noexcept = 0;
 
 protected:
     ~RigDebugOutput() noexcept = default;

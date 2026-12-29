@@ -119,6 +119,39 @@ TEST(RigModuleNodes_ConnectorsFindOneItem) {
     CHECK(scene.RunIn(scene.left).firstFailure.error == RigNodeError::MissingElement);
 }
 
+// 만드는 동안 기다리는 커넥터는 이은 것이 없는 것으로 보이고, 까닭을 따로 알린다.
+TEST(RigModuleNodes_LateConnectorsAreEmptyWhileConstructing) {
+    SystemAllocator allocator;
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    RigHierarchy hierarchy(allocator);
+    const Name root = names.TryIntern("root").Value();
+    const Name soon = names.TryIntern("soon").Value();
+    const Name late = names.TryIntern("late").Value();
+    REQUIRE(RigHierarchyBuilder(hierarchy).AddBone(root, RigHierarchy::NoElement,
+                                                   Transform3d::Identity()));
+    const RigElementKey key{RigElementKind::Bone, root};
+    RigConnections connections(allocator);
+    CHECK(connections.IsEmpty());
+    REQUIRE(connections.Add(soon, Span<const RigElementKey>(&key, 1)));
+    REQUIRE(connections.Add(late, Span<const RigElementKey>(&key, 1), true));
+    CHECK(!connections.IsEmpty() && !connections.IsWaiting(late));
+    connections.Refresh(hierarchy);
+    CHECK(connections.Find(hierarchy, late) == 0);
+
+    connections.SetConstructed(false);
+    CHECK(connections.IsWaiting(late) && !connections.IsWaiting(soon) &&
+          !connections.IsWaiting(root));
+    CHECK(connections.Targets(late).IsEmpty() && connections.Targets(soon).Size() == 1);
+    CHECK(connections.Find(hierarchy, late) == RigHierarchy::NoElement &&
+          connections.Find(hierarchy, soon) == 0);
+    RigConnections copy(allocator);
+    REQUIRE(copy.CopyFrom(connections));
+    CHECK(copy.IsWaiting(late) && copy.Targets(late).IsEmpty());
+    copy.SetConstructed(true);
+    CHECK(copy.Targets(late).Size() == 1 && connections.IsWaiting(late));
+}
+
 TEST(RigModuleNodes_EqualResolvesBothSides) {
     struct Pair {
         StringView first;

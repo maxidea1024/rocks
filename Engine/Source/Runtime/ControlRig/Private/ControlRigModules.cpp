@@ -481,7 +481,8 @@ Result<void> ModulesReader::ReadConnection(uint32 module, uint32 item,
     }
 
     connected[index] = true;
-    return out_[module].connections.Add(connection.connector, keys_.View());
+    return out_[module].connections.Add(connection.connector, keys_.View(),
+                                        connector.isAfterConstruction);
 }
 
 Result<uint32> ModulesReader::FindOwner(const RigElementKey& key) noexcept {

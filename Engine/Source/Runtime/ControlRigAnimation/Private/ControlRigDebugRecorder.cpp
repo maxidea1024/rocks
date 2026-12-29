@@ -36,12 +36,14 @@ void ControlRigDebugRecorder::Add(Span<const Vec3d> points, const LinearColor& c
     }
 }
 
-void ControlRigDebugRecorder::Print(uint32 node, uint32 iteration, StringView text) noexcept {
+void ControlRigDebugRecorder::Print(uint32 module, uint32 node, uint32 iteration,
+                                    StringView text) noexcept {
     if (text.ByteCount() > MaxTextBytes - bytes_.Size()) {
         return;
     }
 
     Text entry;
+    entry.module = module;
     entry.node = node;
     entry.iteration = iteration;
     entry.firstByte = static_cast<uint32>(bytes_.Size());
@@ -51,7 +53,7 @@ void ControlRigDebugRecorder::Print(uint32 node, uint32 iteration, StringView te
     }
 
     for (Text& known : texts_) {
-        if (known.node == node && known.iteration == iteration) {
+        if (known.module == module && known.node == node && known.iteration == iteration) {
             known = entry;
             return;
         }

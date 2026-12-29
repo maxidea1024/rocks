@@ -1,3 +1,5 @@
+#include "ControlRigModuleElements.h"
+
 #include <Base/InitializerList.h>
 #include <ControlRig/ControlRig.h>
 #include <ControlRig/ControlRigHierarchy.h>
@@ -79,17 +81,33 @@ bool ReadControlSettings(const ControlRigControl& control, RigControlSettings& s
     return settings.IsValid();
 }
 
+// 계층에 넣을 요소들이다. rig 하나를 혼자 읽거나, 조립 rig의 계층에 모듈 하나를 더한다.
+struct ElementSource {
+    Span<const ControlRigElement> elements;
+    Span<const ControlRigControl> controls;
+    // 모듈이면 비어 있다. 앞에서 검사했다.
+    Span<const ControlRigConnector> connectors;
+    // 여기부터는 모듈일 때만 있다.
+    const ControlRigModuleData* module = nullptr;
+    uint32 moduleIndex = RigHierarchy::NoModule;
+    const RigConnections* connections = nullptr;
+};
+
 // 잘못을 만나면 적고 다음으로 간다. 돌려주는 오류는 할당처럼 에셋을 고쳐도 남는 것뿐이다.
 class HierarchyReader {
 public:
-    HierarchyReader(const ControlRig& rig, RigHierarchy& out,
+    HierarchyReader(const ElementSource& source, RigHierarchy& out,
                     Array<ControlRigProblem>* problems) noexcept
-        : rig_(rig), out_(out), builder_(out), problems_(problems), controls_(out.GetAllocator()),
-          usedControls_(out.GetAllocator()), added_(out.GetAllocator()),
-          sources_(out.GetAllocator()), value_(RigValueType::Float, out.GetAllocator()) {
+        : source_(source), out_(out), builder_(out), problems_(problems),
+          controls_(out.GetAllocator()), usedControls_(out.GetAllocator()),
+          skipped_(out.GetAllocator()), added_(out.GetAllocator()), sources_(out.GetAllocator()),
+          value_(RigValueType::Float, out.GetAllocator()) {
     }
 
     Result<void> Read() noexcept;
+
+    // 선택 커넥터를 잇지 않아 넣지 않을 요소다. Read보다 먼저 부른다.
+    Result<void> SkipDependents(Span<const ControlRigModuleRig::Dependent> dependents) noexcept;
 
 private:
     Result<void> Report(const ControlRigProblem& problem) noexcept {
@@ -129,28 +147,33 @@ private:
     const ControlRigConnector* FindConnector(Name connector) const noexcept;
     // 부모로 적은 커넥터가 이은 요소다. 없으면 NoElement다.
     uint32 PreviewTarget(const ControlRigConnector& connector) const noexcept;
+    // 부모로 적은 것이 가리키는 요소다. 없으면 NoElement다.
+    uint32 FindParent(const ControlRigParent& parent,
+                      const ControlRigConnector* connector) const noexcept;
     // 부모 목록의 item과 앞의 다른 부모가 같은 요소다. 큰 가중으로 합친다.
     Result<void> MergeParent(uint32 index, uint32 item, uint32 target) noexcept;
     void SetControlValue(uint32 index) noexcept;
     Result<void> AddMetadata(uint32 index, uint32 item) noexcept;
 
-    const ControlRig& rig_;
+    const ElementSource& source_;
     RigHierarchy& out_;
     RigHierarchyBuilder builder_;
     Array<ControlRigProblem>* problems_ = nullptr;
-    // 이름마다 rig_.controls의 번호다.
+    // 이름마다 source_.controls의 번호다.
     HashMap<Name, uint32> controls_;
     Array<bool> usedControls_;
-    // rig_.elements의 번호마다 계층의 번호다. 잘못이 있어 더하지 않았으면 NoElement다.
+    // source_.elements의 번호마다 넣지 않을 것인지다. 넣지 않을 것이 없으면 비어 있다.
+    Array<bool> skipped_;
+    // source_.elements의 번호마다 계층의 번호다. 잘못이 있어 더하지 않았으면 NoElement다.
     Array<uint32> added_;
-    // 계층의 번호마다 rig_.elements의 번호다.
+    // 계층의 번호마다 source_.elements의 번호다.
     Array<uint32> sources_;
     RigArray value_;
     bool hasProblems_ = false;
 };
 
 Result<void> HierarchyReader::Read() noexcept {
-    if (rig_.elements.Size() > RigHierarchy::MaxElements) {
+    if (source_.elements.Size() > RigHierarchy::MaxElements) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
@@ -169,18 +192,43 @@ Result<void> HierarchyReader::Read() noexcept {
                         : Result<void>::Success();
 }
 
+Result<void>
+HierarchyReader::SkipDependents(Span<const ControlRigModuleRig::Dependent> dependents) noexcept {
+    const ControlRigModuleRig& rig = *source_.module->rig;
+    for (const ControlRigModuleRig::Dependent& dependent : dependents) {
+        const Name connector = rig.connectors[dependent.connector].name;
+        if (IsRigConnected(out_, *source_.connections, connector)) {
+            continue;
+        }
+
+        if (skipped_.IsEmpty()) {
+            if (auto resized = skipped_.TryResize(source_.elements.Size()); !resized) {
+                return resized;
+            }
+
+            for (bool& isSkipped : skipped_) {
+                isSkipped = false;
+            }
+        }
+
+        skipped_[dependent.element] = true;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> HierarchyReader::CheckConnectors() noexcept {
-    if (rig_.connectors.IsEmpty()) {
+    if (source_.connectors.IsEmpty()) {
         return Result<void>::Success();
     }
 
     bool hasPrimary = false;
-    for (uint32 index = 0; index < rig_.connectors.Size(); ++index) {
+    for (uint32 index = 0; index < source_.connectors.Size(); ++index) {
         if (auto checked = CheckConnector(index); !checked) {
             return checked;
         }
 
-        if (!rig_.connectors[index].isPrimary) {
+        if (!source_.connectors[index].isPrimary) {
             continue;
         }
 
@@ -197,7 +245,7 @@ Result<void> HierarchyReader::CheckConnectors() noexcept {
 }
 
 Result<void> HierarchyReader::CheckConnector(uint32 index) noexcept {
-    const ControlRigConnector& connector = rig_.connectors[index];
+    const ControlRigConnector& connector = source_.connectors[index];
     if (IsEmptyName(connector.name)) {
         if (auto reported = ReportConnector(Kind::EmptyName, index); !reported) {
             return reported;
@@ -233,7 +281,7 @@ Result<void> HierarchyReader::CheckConnector(uint32 index) noexcept {
 Result<void> HierarchyReader::CheckRules(uint32 index) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
     using RuleKind = ControlRigConnectorRuleKind;
-    const Span<const ControlRigConnectorRule> rules = rig_.connectors[index].rules.View();
+    const Span<const ControlRigConnectorRule> rules = source_.connectors[index].rules.View();
     for (uint32 item = 0; item < rules.Size(); ++item) {
         const ControlRigConnectorRule& rule = rules[item];
         const bool isOutside = rule.parent == ControlRigConnectorRule::NoParent;
@@ -268,7 +316,7 @@ Result<void> HierarchyReader::CheckRules(uint32 index) noexcept {
 }
 
 const ControlRigConnector* HierarchyReader::FindConnector(Name connector) const noexcept {
-    for (const ControlRigConnector& candidate : rig_.connectors) {
+    for (const ControlRigConnector& candidate : source_.connectors) {
         if (candidate.name == connector) {
             return &candidate;
         }
@@ -277,18 +325,30 @@ const ControlRigConnector* HierarchyReader::FindConnector(Name connector) const 
     return nullptr;
 }
 
+uint32 HierarchyReader::FindParent(const ControlRigParent& parent,
+                                   const ControlRigConnector* connector) const noexcept {
+    if (source_.module != nullptr && parent.kind == RigElementKind::Connector) {
+        return source_.connections->Find(out_, parent.name);
+    }
+
+    // 모듈이면 자기 요소의 짧은 이름을 먼저 본다.
+    return connector != nullptr
+               ? PreviewTarget(*connector)
+               : out_.FindFrom(source_.moduleIndex, RigElementKey{parent.kind, parent.name});
+}
+
 uint32 HierarchyReader::PreviewTarget(const ControlRigConnector& connector) const noexcept {
     return connector.previewTargets.IsEmpty() ? NoElement
                                               : out_.Find(connector.previewTargets[0].Key());
 }
 
 Result<void> HierarchyReader::IndexControls() noexcept {
-    if (auto resized = usedControls_.TryResize(rig_.controls.Size()); !resized) {
+    if (auto resized = usedControls_.TryResize(source_.controls.Size()); !resized) {
         return resized;
     }
 
-    for (uint32 index = 0; index < rig_.controls.Size(); ++index) {
-        const Name name = rig_.controls[index].name;
+    for (uint32 index = 0; index < source_.controls.Size(); ++index) {
+        const Name name = source_.controls[index].name;
         if (!IsEmptyName(name) && !controls_.Contains(name)) {
             if (auto inserted = controls_.Insert(name, index); !inserted) {
                 return Result<void>::Failure(inserted.Error());
@@ -309,11 +369,11 @@ Result<void> HierarchyReader::IndexControls() noexcept {
 }
 
 Result<void> HierarchyReader::AddElements() noexcept {
-    if (auto reserved = added_.TryReserve(rig_.elements.Size()); !reserved) {
+    if (auto reserved = added_.TryReserve(source_.elements.Size()); !reserved) {
         return reserved;
     }
 
-    for (uint32 index = 0; index < rig_.elements.Size(); ++index) {
+    for (uint32 index = 0; index < source_.elements.Size(); ++index) {
         (void)added_.TryPushBack(NoElement);
         if (auto added = AddElement(index); !added) {
             return added;
@@ -324,7 +384,11 @@ Result<void> HierarchyReader::AddElements() noexcept {
 }
 
 Result<void> HierarchyReader::AddElement(uint32 index) noexcept {
-    const ControlRigElement& element = rig_.elements[index];
+    const ControlRigElement& element = source_.elements[index];
+    if (!skipped_.IsEmpty() && skipped_[index]) {
+        return Result<void>::Success();
+    }
+
     if (!IsWithin(element.kind, RigElementKind::Socket)) {
         return ReportElement(Kind::InvalidKind, index);
     }
@@ -333,23 +397,25 @@ Result<void> HierarchyReader::AddElement(uint32 index) noexcept {
         return ReportElement(Kind::EmptyName, index);
     }
 
-    if (out_.Find({element.kind, element.name}) != NoElement) {
+    const Name name =
+        source_.module != nullptr ? source_.module->elementNames[index] : element.name;
+    if (out_.Find({element.kind, name}) != NoElement) {
         return ReportElement(Kind::RepeatedName, index);
     }
 
     Result<uint32> added = Result<uint32>::Failure(ErrorCode::InvalidArgument);
     switch (element.kind) {
     case RigElementKind::Bone:
-        added = builder_.AddBone(element.name, NoElement, element.transform);
+        added = builder_.AddBone(name, NoElement, element.transform);
         break;
     case RigElementKind::Pivot:
-        added = builder_.AddPivot(element.name, NoElement, element.transform);
+        added = builder_.AddPivot(name, NoElement, element.transform);
         break;
     case RigElementKind::Curve:
-        added = builder_.AddCurve(element.name);
+        added = builder_.AddCurve(name);
         break;
     case RigElementKind::Socket:
-        added = builder_.AddSocket(element.name, NoElement, element.transform);
+        added = builder_.AddSocket(name, NoElement, element.transform);
         break;
     case RigElementKind::Connector:
         // 앞에서 거른다.
@@ -365,13 +431,17 @@ Result<void> HierarchyReader::AddElement(uint32 index) noexcept {
             return Result<void>::Success();
         }
 
-        added = builder_.AddControl(element.name, NoElement, settings, element.transform);
+        added = builder_.AddControl(name, NoElement, settings, element.transform);
         break;
     }
     }
 
     if (added) {
         added_[index] = added.Value();
+        if (source_.module != nullptr) {
+            return builder_.SetModule(added.Value(), source_.moduleIndex, element.name);
+        }
+
         return sources_.TryPushBack(uint32(index));
     }
 
@@ -385,21 +455,21 @@ Result<bool> HierarchyReader::FindControlSettings(uint32 index,
     const auto reject = [](Result<void> reported) noexcept {
         return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
     };
-    const uint32* const found = controls_.Find(rig_.elements[index].name);
+    const uint32* const found = controls_.Find(source_.elements[index].name);
     if (found == nullptr) {
         return reject(ReportElement(Kind::MissingControl, index));
     }
 
     usedControls_[*found] = true;
     Kind kind = Kind::InvalidKind;
-    return ReadControlSettings(rig_.controls[*found], settings, kind)
+    return ReadControlSettings(source_.controls[*found], settings, kind)
                ? Result<bool>::Success(true)
                : reject(ReportControl(kind, *found));
 }
 
 Result<void> HierarchyReader::AddParents() noexcept {
-    for (uint32 index = 0; index < rig_.elements.Size(); ++index) {
-        const usize count = added_[index] != NoElement ? rig_.elements[index].parents.Size() : 0;
+    for (uint32 index = 0; index < source_.elements.Size(); ++index) {
+        const usize count = added_[index] != NoElement ? source_.elements[index].parents.Size() : 0;
         for (uint32 item = 0; item < count; ++item) {
             if (auto added = AddParent(index, item); !added) {
                 return added;
@@ -412,23 +482,22 @@ Result<void> HierarchyReader::AddParents() noexcept {
 
 Result<void> HierarchyReader::AddParent(uint32 index, uint32 item) noexcept {
     const uint32 element = added_[index];
-    const ControlRigParent& parent = rig_.elements[index].parents[item];
+    const ControlRigParent& parent = source_.elements[index].parents[item];
     if (!IsWithin(parent.kind, RigElementKind::Connector)) {
         return ReportElement(Kind::InvalidKind, index, item);
     }
 
     const ControlRigConnector* const connector =
         parent.kind == RigElementKind::Connector ? FindConnector(parent.name) : nullptr;
-    const uint32 target =
-        connector != nullptr ? PreviewTarget(*connector) : out_.Find({parent.kind, parent.name});
+    const uint32 target = FindParent(parent, connector);
     if (connector != nullptr) {
         if (connector->isArray || connector->isAfterConstruction) {
             return ReportElement(Kind::InvalidParent, index, item);
         }
     } else if (target == NoElement) {
         return ReportElement(Kind::UnknownParent, index, item);
-    } else if (!rig_.connectors.IsEmpty() && !rig_.elements[index].isFromSkeleton &&
-               rig_.elements[sources_[target]].isFromSkeleton) {
+    } else if (!source_.connectors.IsEmpty() && !source_.elements[index].isFromSkeleton &&
+               source_.elements[sources_[target]].isFromSkeleton) {
         return ReportElement(Kind::SkeletonParent, index, item);
     }
 
@@ -473,7 +542,7 @@ Result<void> HierarchyReader::AddParent(uint32 index, uint32 item) noexcept {
 }
 
 Result<void> HierarchyReader::MergeParent(uint32 index, uint32 item, uint32 target) noexcept {
-    const Array<ControlRigParent>& parents = rig_.elements[index].parents;
+    const Array<ControlRigParent>& parents = source_.elements[index].parents;
     for (uint32 earlier = 0; earlier < item; ++earlier) {
         if (parents[earlier].kind == parents[item].kind &&
             parents[earlier].name == parents[item].name) {
@@ -506,7 +575,7 @@ Result<void> HierarchyReader::MergeParent(uint32 index, uint32 item, uint32 targ
 }
 
 Result<void> HierarchyReader::AddDetails() noexcept {
-    for (uint32 index = 0; index < rig_.elements.Size(); ++index) {
+    for (uint32 index = 0; index < source_.elements.Size(); ++index) {
         const uint32 element = added_[index];
         if (element == NoElement) {
             continue;
@@ -516,10 +585,11 @@ Result<void> HierarchyReader::AddDetails() noexcept {
             SetControlValue(index);
         }
 
-        const ControlRigElement& source = rig_.elements[index];
+        const ControlRigElement& source = source_.elements[index];
         for (uint32 item = 0; item < source.tags.Size(); ++item) {
-            auto added = IsEmptyName(source.tags[item]) ? ReportElement(Kind::EmptyTag, index, item)
-                                                        : out_.AddTag(element, source.tags[item]);
+            auto added = IsEmptyName(source.tags[item])
+                             ? ReportElement(Kind::EmptyTag, index, item)
+                             : out_.AddTag(element, source.tags[item], source_.moduleIndex);
             if (!added) {
                 return added;
             }
@@ -537,7 +607,8 @@ Result<void> HierarchyReader::AddDetails() noexcept {
 
 void HierarchyReader::SetControlValue(uint32 index) noexcept {
     const uint32 element = added_[index];
-    const ControlRigControl& control = rig_.controls[*controls_.Find(rig_.elements[index].name)];
+    const ControlRigControl& control =
+        source_.controls[*controls_.Find(source_.elements[index].name)];
     if (control.value.IsEmpty()) {
         return;
     }
@@ -554,10 +625,10 @@ void HierarchyReader::SetControlValue(uint32 index) noexcept {
 
 Result<void> HierarchyReader::AddMetadata(uint32 index, uint32 item) noexcept {
     const uint32 element = added_[index];
-    const ControlRigMetadata& source = rig_.elements[index].metadata[item];
+    const ControlRigMetadata& source = source_.elements[index].metadata[item];
     RigValueView previous;
     if (IsEmptyName(source.name) || source.type == RigValueType::PoseItem ||
-        out_.FindMetadata(element, source.name, previous)) {
+        out_.FindMetadata(element, source.name, previous, source_.moduleIndex)) {
         return ReportElement(Kind::InvalidMetadata, index, item);
     }
 
@@ -568,7 +639,8 @@ Result<void> HierarchyReader::AddMetadata(uint32 index, uint32 item) noexcept {
                    : Result<void>::Failure(read.Error());
     }
 
-    auto slot = out_.EnsureMetadata(element, source.name, source.type, source.isArray);
+    auto slot =
+        out_.EnsureMetadata(element, source.name, source.type, source.isArray, source_.moduleIndex);
     if (!slot) {
         return Result<void>::Failure(slot.Error());
     }
@@ -582,6 +654,11 @@ Result<void> HierarchyReader::AddMetadata(uint32 index, uint32 item) noexcept {
 }
 
 Result<void> HierarchyReader::FindUnusedControls() noexcept {
+    // 넣지 않은 요소의 설정이 남는다. 모듈 rig를 읽을 때 이미 보았다.
+    if (source_.module != nullptr) {
+        return Result<void>::Success();
+    }
+
     for (uint32 index = 0; index < usedControls_.Size(); ++index) {
         if (usedControls_[index]) {
             continue;
@@ -652,13 +729,45 @@ Result<void> BuildRigHierarchy(const ControlRig& rig, RigHierarchy& out,
     }
 
     RigHierarchyBuilder(out).Clear();
-    HierarchyReader reader(rig, out, problems);
+    const ElementSource source{
+        .elements = rig.elements.View(),
+        .controls = rig.controls.View(),
+        .connectors = rig.connectors.View(),
+    };
+    HierarchyReader reader(source, out, problems);
     auto read = reader.Read();
     if (!read) {
         RigHierarchyBuilder(out).Clear();
     }
 
     return read;
+}
+
+bool IsRigConnected(const RigHierarchy& hierarchy, const RigConnections& connections,
+                    Name connector) noexcept {
+    const Span<const RigElementRef> targets = connections.Targets(connector);
+    for (const RigElementRef& target : targets) {
+        const uint32 found = hierarchy.Find(target.key);
+        if (found == NoElement || !hierarchy.AllowsChildren(found)) {
+            return false;
+        }
+    }
+
+    return !targets.IsEmpty();
+}
+
+Result<void> AddModuleElements(const ControlRigModuleData& module, uint32 moduleIndex,
+                               const RigConnections& connections, RigHierarchy& out) noexcept {
+    const ElementSource source{
+        .elements = module.rig->elements.View(),
+        .controls = module.rig->controls.View(),
+        .module = &module,
+        .moduleIndex = moduleIndex,
+        .connections = &connections,
+    };
+    HierarchyReader reader(source, out, nullptr);
+    auto skipped = reader.SkipDependents(module.rig->dependents.View());
+    return skipped ? reader.Read() : Move(skipped);
 }
 
 } // namespace rocks

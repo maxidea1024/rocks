@@ -2,6 +2,7 @@
 
 #include <Base/InitializerList.h>
 #include <ControlRig/ControlRigData.h>
+#include <ControlRig/ControlRigInstance.h>
 #include <ControlRig/ControlRigModuleRigs.h>
 #include <ControlRigTools/ControlRigTypeHooks.h>
 #include <TestSupport/NFailAllocator.h>
@@ -178,6 +179,68 @@ TEST(ControlRigModuleAsset_BecomesTheDataOfARig) {
     CHECK(ReadControlRigData(scene.RigOf(scene.limb), scene.env.names, alone, scene.env.nodes));
     CHECK(alone.modules.IsEmpty() && alone.VariableCount() == 2);
     CHECK(RigPlayer(scene.env, scene.RigOf(scene.limb)).FirstLog() == 1.0);
+}
+
+// 에셋에 적은 값, 받는 변수, 이은 곳이 그대로 돈다.
+TEST(ControlRigModuleAsset_RunsWhatTheAssetSays) {
+    ModularScene scene;
+    REQUIRE(scene.ready);
+    scene.Rig().elements[0].transform.translation = Vec3d(3.0, 0.0, 0.0);
+    ControlRig& limb = scene.RigOf(scene.limb);
+    limb.elements[0].transform.translation = Vec3d(0.0, 2.0, 0.0);
+    const uint32 left = scene.AddModule("leg_l", scene.limb.object);
+    const uint32 right = scene.AddModule("leg_r", scene.limb.object);
+    (void)scene.AddModule("leg_m", scene.limb.object);
+    scene.Give(left, "speed", 4.0);
+    scene.Bind(right, "speed", "pace");
+    REQUIRE(scene.Update() && scene.UpdateLimb());
+    auto data = SharedPtr<ControlRigData>::TryMake(scene.env.allocator, scene.env.allocator);
+    REQUIRE(data);
+    REQUIRE(scene.Read(scene.Registry(), scene.Rig(), *data.Value()) == ErrorCode::None);
+    ControlRigInstance instance(scene.env.allocator);
+    REQUIRE(instance.Bind(SharedPtr<const ControlRigData>(Move(data.Value())),
+                          SharedPtr<const ControlRigBones>()));
+    instance.Variable(instance.FindVariable(scene.env.N("pace"))).Get<double>() = 6.0;
+    const RigExecuteResult ran = instance.Execute(RigEvent::Forward, RigExecuteInput{});
+    CHECK(ran.isComplete && ran.failureCount == 0);
+    const auto logged = [&](StringView variable) noexcept {
+        const Span<const double> values =
+            instance.Variable(instance.FindVariable(scene.env.N(variable))).Values<double>();
+        return values.Size() == 1 ? values[0] : -1.0;
+    };
+    CHECK(logged("leg_l/log") == 4.0 && logged("leg_r/log") == 6.0 && logged("leg_m/log") == 1.0);
+    const uint32 hip =
+        instance.Hierarchy().Find(RigElementKey{RigElementKind::Pivot, scene.env.N("leg_r/hip")});
+    REQUIRE(hip != RigHierarchy::NoElement && instance.Hierarchy().ElementCount() == 4);
+    CHECK(instance.Hierarchy().ModuleOf(hip) == 1);
+    CHECK(instance.Hierarchy().Transform(hip, RigSpace::Global).translation ==
+          Vec3d(3.0, 2.0, 0.0));
+
+    // 혼자 돌면 커넥터에 적은 미리 보기의 요소를 따른다.
+    ControlRigElement bone(scene.env.allocator);
+    bone.name = scene.env.N("thigh");
+    bone.isFromSkeleton = true;
+    bone.transform.translation = Vec3d(0.0, 0.0, 9.0);
+    REQUIRE(limb.elements.TryInsert(0, Move(bone)));
+    ControlRigTarget preview;
+    preview.kind = RigElementKind::Bone;
+    preview.name = scene.env.N("thigh");
+    CHECK(limb.connectors[0].previewTargets.TryPushBack(preview));
+    REQUIRE(scene.UpdateLimb());
+    auto alone = SharedPtr<ControlRigData>::TryMake(scene.env.allocator, scene.env.allocator);
+    REQUIRE(alone);
+    REQUIRE(ReadControlRigData(limb, scene.env.names, *alone.Value(), scene.env.nodes));
+    const RigConnections& connections = alone.Value()->connections;
+    CHECK(connections.Targets(scene.env.N("base")).Size() == 1);
+    ControlRigInstance single(scene.env.allocator);
+    REQUIRE(single.Bind(SharedPtr<const ControlRigData>(Move(alone.Value())),
+                        SharedPtr<const ControlRigBones>()));
+    CHECK(single.Execute(RigEvent::Forward, RigExecuteInput{}).isComplete);
+    const uint32 followed =
+        single.Hierarchy().Find(RigElementKey{RigElementKind::Pivot, scene.env.N("hip")});
+    REQUIRE(followed != RigHierarchy::NoElement);
+    CHECK(single.Hierarchy().Transform(followed, RigSpace::Global).translation ==
+          Vec3d(0.0, 2.0, 9.0));
 }
 
 TEST(ControlRigModuleAsset_CookedRigsReadTheSame) {

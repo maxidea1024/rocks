@@ -50,6 +50,7 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
     ROCKS_ASSERT(program_ != nullptr && event < program_->events_.Size());
     ROCKS_ASSERT(math::IsFinite(input.deltaSeconds) && input.deltaSeconds >= 0.0);
     ROCKS_ASSERT(math::IsFinite(input.worldSeconds) && input.rigToWorld.IsValid());
+    module_ = input.module;
     RigExecutionContext context(*hierarchy_);
     context.event_ = program_->events_[event].event;
     context.deltaSeconds_ = input.deltaSeconds;
@@ -65,7 +66,7 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
     context.remaining_ = input.maxInstructions;
     context.countedVisits_ = context.hierarchy_->VisitedCount();
     if (context.IsConstructing()) {
-        newNameCount_ = 0;
+        memory_->newNameCount_ = 0;
     }
 
     Run run{context, RigExecuteResult()};
@@ -76,12 +77,13 @@ RigExecuteResult RigProgramRunner::Execute(uint32 event, const RigExecuteInput& 
 
 void* RigProgramRunner::ScratchMemory(usize bytes) noexcept {
     const usize blocks = (bytes - 1) / sizeof(Block) + 1;
-    if (blocks > scratch_.Size() &&
-        (!scratch_.TryEnsureCapacity(blocks) || !scratch_.TryResize(blocks))) {
+    Array<Block>& scratch = memory_->scratch_;
+    if (blocks > scratch.Size() &&
+        (!scratch.TryEnsureCapacity(blocks) || !scratch.TryResize(blocks))) {
         return nullptr;
     }
 
-    return scratch_.Data();
+    return scratch.Data();
 }
 
 bool RigProgramRunner::RunEvent(uint32 index, Run& run) noexcept {
@@ -415,7 +417,8 @@ void RigProgramRunner::Record(uint32 node, uint32 errors, RigExecuteResult& resu
         }
 
         const RigNodeFailure failure{node, static_cast<RigNodeError>(error),
-                                     elements.IsEmpty() ? RigElementKey() : elements[error]};
+                                     elements.IsEmpty() ? RigElementKey() : elements[error],
+                                     module_};
         result.isOutOfMemory = result.isOutOfMemory || failure.error == RigNodeError::OutOfMemory;
         if (result.failureCount++ == 0) {
             result.firstFailure = failure;

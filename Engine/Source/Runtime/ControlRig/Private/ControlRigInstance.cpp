@@ -1,8 +1,10 @@
 #include "ControlRigLog.h"
 #include "RigBoneParent.h"
 #include "RigKeptControls.h"
+#include "RigModuleRuns.h"
 
 #include <ControlRig/ControlRigInstance.h>
+#include <ControlRig/RigNameBudget.h>
 #include <ControlRig/RigNodeError.h>
 #include <ControlRig/RigProgramRunner.h>
 #include <Core/Algorithms.h>
@@ -10,6 +12,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/StringBuilder.h>
 #include <Platform/Atomics.h>
 
 namespace rocks {
@@ -23,6 +26,7 @@ uint64 constructionCount = 0;
 struct StoppedEvent {
     RigEvent event = RigEvent::Forward;
     Name name;
+    uint32 module = RigHierarchy::NoModule;
 
     friend bool operator==(const StoppedEvent&, const StoppedEvent&) noexcept = default;
 };
@@ -59,18 +63,6 @@ Span<const RigEvent> StepsOf(const RigEvent& event) noexcept {
     return event == RigEvent::Construction ? Span<const RigEvent>(Constructions)
            : event == RigEvent::Forward    ? Span<const RigEvent>(Forwards)
                                            : Span<const RigEvent>(&event, 1);
-}
-
-// 이어서 돈 것의 결과를 하나로 모은다. 처음 난 오류가 남는다.
-void AddResult(const RigExecuteResult& added, RigExecuteResult& result) noexcept {
-    if (result.failureCount == 0) {
-        result.firstFailure = added.firstFailure;
-    }
-
-    result.isComplete = added.isComplete;
-    result.isOutOfMemory = result.isOutOfMemory || added.isOutOfMemory;
-    result.failureCount += added.failureCount;
-    result.instructionCount += added.instructionCount;
 }
 
 // 메시와 이름이 같은 본의 Initial에 메시의 기준 자세를 넣는다. 오류: OutOfMemory.
@@ -127,14 +119,16 @@ struct ControlRigInstance::Body {
     };
 
     explicit Body(Allocator& allocator) noexcept
-        : hierarchy(allocator), runner(allocator), kept(allocator), reported(allocator),
-          dropped(allocator), stopped(allocator) {
+        : hierarchy(allocator), memory(allocator), runner(allocator), connections(allocator),
+          modules(allocator), kept(allocator), reported(allocator), dropped(allocator),
+          stopped(allocator) {
     }
 
     // 걸린 요소는 보지 않는다. 실행기의 목록도 노드와 오류로 하나씩이다.
     bool IsReported(const RigNodeFailure& failure) const noexcept {
         for (const RigNodeFailure& known : reported) {
-            if (known.node == failure.node && known.error == failure.error) {
+            if (known.node == failure.node && known.error == failure.error &&
+                known.module == failure.module) {
                 return true;
             }
         }
@@ -142,8 +136,8 @@ struct ControlRigInstance::Body {
         return false;
     }
 
-    void NoteStop(RigEvent event, Name name) noexcept {
-        const StoppedEvent stop{event, name};
+    void NoteStop(RigEvent event, Name name, uint32 module) noexcept {
+        const StoppedEvent stop{event, name, module};
         for (const StoppedEvent& known : stopped) {
             if (known == stop) {
                 return;
@@ -155,7 +149,12 @@ struct ControlRigInstance::Body {
     }
 
     RigHierarchy hierarchy;
+    RigProgramRunner::Memory memory;
+    // rig 자신의 프로그램이다. 조립 rig면 변수만 있다.
     RigProgramRunner runner;
+    // 모듈 rig를 혼자 돌릴 때 커넥터가 이은 것이다.
+    RigConnections connections;
+    RigModuleRuns modules;
     RigKeptControls kept;
     // 로그에 적은 노드의 오류다.
     Array<RigNodeFailure> reported;
@@ -166,6 +165,7 @@ struct ControlRigInstance::Body {
     usize loggedFailures = 0;
     usize loggedDropped = 0;
     usize loggedStops = 0;
+    usize loggedNotices = 0;
     uint64 serial = 0;
     // 마지막으로 만든 결과다.
     RigExecuteResult construction;
@@ -193,7 +193,18 @@ Result<void> ControlRigInstance::Bind(const SharedPtr<const ControlRigData>& rig
         return copied;
     }
 
-    if (auto created = body.runner.Create(*rig->program, body.hierarchy); !created) {
+    if (auto created =
+            body.runner.Create(*rig->program, body.hierarchy, EngineRigNameBudget(), &body.memory);
+        !created) {
+        return created;
+    }
+
+    if (auto copied = body.connections.CopyFrom(rig->connections); !copied) {
+        return copied;
+    }
+
+    if (auto created = body.modules.Create(*rig, body.hierarchy, body.runner, body.memory);
+        !created) {
         return created;
     }
 
@@ -213,12 +224,15 @@ const ControlRigData& ControlRigInstance::Rig() const noexcept {
 
 uint32 ControlRigInstance::FindVariable(Name name) const noexcept {
     ROCKS_ASSERT(IsBound());
-    return rig_->program->FindVariable(name);
+    return rig_->FindVariable(name);
 }
 
 RigValueSlot ControlRigInstance::Variable(uint32 variable) noexcept {
     ROCKS_ASSERT(IsBound());
-    return body_->runner.Variable(variable);
+    const uint32 module = rig_->ModuleOfVariable(variable);
+    return module == RigHierarchy::NoModule ? body_->runner.Variable(variable)
+                                            : body_->modules.Runner(module).Variable(
+                                                  variable - rig_->modules[module].firstVariable);
 }
 
 Result<void> ControlRigInstance::SetControlValue(Name control, RigControlType type,
@@ -272,6 +286,7 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
     // 만들기와 다른 이벤트가 함께 부르는 노드가 앞의 프레임을 이어받지 않게 한다.
     body.runner.ClearFailures();
     body.runner.ResetState();
+    body.modules.BeginConstruction();
     body.loggedFailures = 0;
     if (!body.kept.Collect(body.hierarchy)) {
         return false;
@@ -312,6 +327,8 @@ bool ControlRigInstance::ConstructIfRequested(const RigExecuteInput& input) noex
     }
 
     body.runner.ResetState();
+    body.connections.Refresh(body.hierarchy);
+    body.modules.EndConstruction(bones_.Get());
     body.construction = result;
     body.serial = platform::AtomicFetchAdd(&control_rig_instance::constructionCount, uint64{1}) + 1;
     body.state = Body::State::Ready;
@@ -336,7 +353,8 @@ uint64 ControlRigInstance::ConstructionSerial() const noexcept {
 bool ControlRigInstance::HasEvent(RigEvent event, Name name) const noexcept {
     ROCKS_ASSERT(IsBound());
     for (const RigEvent step : control_rig_instance::StepsOf(event)) {
-        if (rig_->program->FindEvent(step, name) != RigProgram::NoIndex) {
+        if (rig_->program->FindEvent(step, name) != RigProgram::NoIndex ||
+            body_->modules.HasEvent(step, name)) {
             return true;
         }
     }
@@ -380,20 +398,32 @@ RigExecuteResult ControlRigInstance::ExecuteEvent(RigEvent event, Name name,
 
 RigExecuteResult ControlRigInstance::RunSteps(RigEvent event, Name name,
                                               const RigExecuteInput& input) noexcept {
+    Body& body = *body_;
     RigExecuteInput run = input;
     run.bones = bones_.Get();
+    run.connections = body.connections.IsEmpty() ? nullptr : &body.connections;
     RigExecuteResult result;
     for (const RigEvent step : control_rig_instance::StepsOf(event)) {
-        const uint32 found = rig_->program->FindEvent(step, name);
-        if (found == RigProgram::NoIndex) {
-            continue;
+        if (IsConstructionEvent(step)) {
+            body.connections.SetConstructed(step == RigEvent::PostConstruction);
+            body.connections.Refresh(body.hierarchy);
         }
 
         // 밖에서 부른 실행 하나가 한도 하나를 나눠 쓴다.
-        run.maxInstructions = input.maxInstructions - result.instructionCount;
-        control_rig_instance::AddResult(body_->runner.Execute(found, run), result);
+        const uint32 found = rig_->program->FindEvent(step, name);
+        if (found != RigProgram::NoIndex) {
+            run.maxInstructions = input.maxInstructions - result.instructionCount;
+            result.Add(body.runner.Execute(found, run));
+        }
+
+        uint32 stopped = RigHierarchy::NoModule;
+        if (result.isComplete && !body.modules.IsEmpty()) {
+            run.maxInstructions = input.maxInstructions;
+            stopped = body.modules.Execute(step, name, run, result);
+        }
+
         if (!result.isComplete) {
-            body_->NoteStop(step, name);
+            body.NoteStop(step, name, stopped);
             break;
         }
 
@@ -409,16 +439,22 @@ RigExecuteResult ControlRigInstance::RunSteps(RigEvent event, Name name,
 void ControlRigInstance::InterruptState() noexcept {
     ROCKS_ASSERT(IsBound());
     body_->runner.InterruptState();
+    body_->modules.InterruptState();
 }
 
 void ControlRigInstance::ResetSimulation() noexcept {
     ROCKS_ASSERT(IsBound());
     body_->runner.ResetState();
+    body_->modules.ResetState();
 }
 
 Result<void> ControlRigInstance::Reset() noexcept {
     ROCKS_ASSERT(IsBound());
     if (auto reset = body_->runner.ResetVariables(); !reset) {
+        return reset;
+    }
+
+    if (auto reset = body_->modules.ResetVariables(); !reset) {
         return reset;
     }
 
@@ -452,6 +488,14 @@ Result<void> ControlRigInstance::CopyFrom(const ControlRigInstance& source) noex
         return copied;
     }
 
+    if (auto copied = body.connections.CopyFrom(from.connections); !copied) {
+        return copied;
+    }
+
+    if (auto copied = body.modules.CopyFrom(from.modules); !copied) {
+        return copied;
+    }
+
     if (auto copied = body.kept.CopyFrom(from.kept); !copied) {
         return copied;
     }
@@ -474,6 +518,7 @@ Result<void> ControlRigInstance::CopyFrom(const ControlRigInstance& source) noex
     body.loggedFailures = from.loggedFailures;
     body.loggedDropped = from.loggedDropped;
     body.loggedStops = from.loggedStops;
+    body.loggedNotices = from.loggedNotices;
     body.serial = from.serial;
     body.construction = from.construction;
     body.stoppedLimit = from.stoppedLimit;
@@ -494,37 +539,25 @@ const RigHierarchy& ControlRigInstance::Hierarchy() const noexcept {
 void ControlRigInstance::LogNewFailures() noexcept {
     ROCKS_ASSERT(IsBound());
     Body& body = *body_;
-    const RigProgram& program = *rig_->program;
-    const auto textOf = [&](Name name) noexcept {
-        auto lease =
-            name.IsNone() ? Result<NameLease>::Success(NameLease()) : program.Names().Acquire(name);
-        return lease ? Move(lease.Value()) : NameLease();
-    };
-
     const Span<const RigNodeFailure> failures = body.runner.Failures();
-    for (; body.loggedFailures < failures.Size(); ++body.loggedFailures) {
-        const RigNodeFailure& failure = failures[body.loggedFailures];
-        if (body.IsReported(failure)) {
-            continue;
-        }
+    LogFailures(failures.Slice(body.loggedFailures, failures.Size() - body.loggedFailures));
+    body.loggedFailures = failures.Size();
+    for (uint32 module = 0; module < body.modules.Count(); ++module) {
+        LogFailures(body.modules.TakeFailures(module));
+    }
 
-        // 적지 못하면 다시 만든 뒤에 또 알릴 뿐이다.
-        (void)body.reported.TryPushBack(failure);
-        const NameLease element = textOf(failure.element.name);
-        if (failure.node == RigNodeFailure::NoNode) {
-            Log::Warning(LogControlRig, "Control rig {Asset}: a value was not copied: {Error}",
-                         rig_->asset, DescribeRigNodeError(failure.error));
-        } else {
-            Log::Warning(LogControlRig,
-                         "Control rig {Asset}: node {Index} ({Node}) failed: {Error} "
-                         "(item \"{Item}\")",
-                         rig_->asset, failure.node, program.NodeKey(failure.node),
-                         DescribeRigNodeError(failure.error), element.View());
-        }
+    const Span<const RigModuleNotice> notices = body.modules.Notices();
+    for (; body.loggedNotices < notices.Size(); ++body.loggedNotices) {
+        const RigModuleNotice& notice = notices[body.loggedNotices];
+        const NameLease module = NameText(rig_->modules[notice.module].name);
+        const NameLease item = NameText(notice.item.name);
+        Log::Warning(LogControlRig,
+                     "Control rig {Asset}, module \"{Module}\": {Problem} (item \"{Item}\")",
+                     rig_->asset, module.View(), DescribeRigModuleNotice(notice.kind), item.View());
     }
 
     for (; body.loggedDropped < body.dropped.Size(); ++body.loggedDropped) {
-        const NameLease control = textOf(body.dropped[body.loggedDropped]);
+        const NameLease control = NameText(body.dropped[body.loggedDropped]);
         Log::Warning(LogControlRig,
                      "Control rig {Asset}: the value of control \"{Control}\" is not used: the rig "
                      "has no such control of this type",
@@ -533,12 +566,60 @@ void ControlRigInstance::LogNewFailures() noexcept {
 
     for (; body.loggedStops < body.stopped.Size(); ++body.loggedStops) {
         const StoppedEvent& stop = body.stopped[body.loggedStops];
-        const NameLease name = textOf(stop.name);
-        Log::Warning(LogControlRig,
-                     "Control rig {Asset}: event {Event} stopped at the instruction limit",
-                     rig_->asset,
-                     stop.event == RigEvent::Named ? name.View()
-                                                   : control_rig_instance::EventText(stop.event));
+        const NameLease name = NameText(stop.name);
+        const StringView event = stop.event == RigEvent::Named
+                                     ? name.View()
+                                     : control_rig_instance::EventText(stop.event);
+        if (stop.module == RigHierarchy::NoModule) {
+            Log::Warning(LogControlRig,
+                         "Control rig {Asset}: event {Event} stopped at the instruction limit",
+                         rig_->asset, event);
+        } else {
+            const NameLease module = NameText(rig_->modules[stop.module].name);
+            Log::Warning(LogControlRig,
+                         "Control rig {Asset}, module \"{Module}\": event {Event} stopped at the "
+                         "instruction limit",
+                         rig_->asset, module.View(), event);
+        }
+    }
+}
+
+NameLease ControlRigInstance::NameText(Name name) const noexcept {
+    auto lease = name.IsNone() ? Result<NameLease>::Success(NameLease())
+                               : rig_->program->Names().Acquire(name);
+    return lease ? Move(lease.Value()) : NameLease();
+}
+
+void ControlRigInstance::LogFailures(Span<const RigNodeFailure> failures) noexcept {
+    for (const RigNodeFailure& failure : failures) {
+        if (body_->IsReported(failure)) {
+            continue;
+        }
+
+        // 적지 못하면 다시 만든 뒤에 또 알릴 뿐이다.
+        (void)body_->reported.TryPushBack(failure);
+        const bool isInModule = failure.module != RigHierarchy::NoModule;
+        const RigProgram& program =
+            isInModule ? *rig_->modules[failure.module].rig->program : *rig_->program;
+        // 모듈이 아니면 빈 글이다. 예: , module "arm_l"
+        StringBuilder<> where(allocator_);
+        if (isInModule) {
+            (void)where.TryAppendFormat(", module \"{}\"",
+                                        NameText(rig_->modules[failure.module].name).View());
+        }
+
+        const NameLease element = NameText(failure.element.name);
+        if (failure.node == RigNodeFailure::NoNode) {
+            Log::Warning(LogControlRig,
+                         "Control rig {Asset}{Module}: a value was not copied: {Error}",
+                         rig_->asset, where.View(), DescribeRigNodeError(failure.error));
+        } else {
+            Log::Warning(LogControlRig,
+                         "Control rig {Asset}{Module}: node {Index} ({Node}) failed: {Error} "
+                         "(item \"{Item}\")",
+                         rig_->asset, where.View(), failure.node, program.NodeKey(failure.node),
+                         DescribeRigNodeError(failure.error), element.View());
+        }
     }
 }
 

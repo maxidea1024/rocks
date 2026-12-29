@@ -5,6 +5,8 @@
 #include <ControlRig/ControlRig.h>
 #include <ControlRig/ControlRigHierarchy.h>
 #include <ControlRig/RigProgramFile.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Assert.h>
 #include <Core/Move.h>
 
 namespace rocks {
@@ -97,6 +99,127 @@ Result<void> ReadContents(const ControlRig& rig, ControlRigModuleRig& out) noexc
     return Result<void>::Success();
 }
 
+// 선택 커넥터마다 딸린 요소를 찾는다. 요소의 부모는 앞에서 검사했다.
+class DependentFinder {
+public:
+    explicit DependentFinder(ControlRigModuleRig& rig) noexcept
+        : rig_(rig), links_(rig.elements.GetAllocator()), firstLinks_(rig.elements.GetAllocator()),
+          visits_(rig.elements.GetAllocator()), open_(rig.elements.GetAllocator()) {
+    }
+
+    Result<void> Find() noexcept {
+        if (auto linked = LinkParents(); !linked) {
+            return linked;
+        }
+
+        for (uint32 connector = 0; connector < rig_.connectors.Size(); ++connector) {
+            if (!rig_.connectors[connector].isOptional) {
+                continue;
+            }
+
+            if (auto added = AddFollowers(connector); !added) {
+                return added;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+private:
+    static constexpr uint32 NoIndex = ControlRigModuleRig::NoIndex;
+
+    // 부모 하나를 적은 요소의 목록이다.
+    struct Link {
+        uint32 element = 0;
+        uint32 next = NoIndex;
+    };
+
+    // 요소가 앞이고 커넥터가 그 뒤인 번호다.
+    uint32 ConnectorNode(uint32 connector) const noexcept {
+        return static_cast<uint32>(rig_.elements.Size()) + connector;
+    }
+
+    Result<void> LinkParents() noexcept {
+        const uint32 count = ConnectorNode(static_cast<uint32>(rig_.connectors.Size()));
+        if (auto resized = firstLinks_.TryResize(count); !resized) {
+            return resized;
+        }
+
+        if (auto resized = visits_.TryResize(rig_.elements.Size()); !resized) {
+            return resized;
+        }
+
+        for (uint32& link : firstLinks_) {
+            link = NoIndex;
+        }
+
+        HashMap<RigElementKey, uint32> places(rig_.elements.GetAllocator());
+        for (uint32 element = 0; element < rig_.elements.Size(); ++element) {
+            visits_[element] = NoIndex;
+            const RigElementKey key{rig_.elements[element].kind, rig_.elements[element].name};
+            if (auto inserted = places.Insert(key, element); !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+        }
+
+        for (uint32 element = 0; element < rig_.elements.Size(); ++element) {
+            for (const ControlRigParent& parent : rig_.elements[element].parents) {
+                const bool isConnector = parent.kind == RigElementKind::Connector;
+                const uint32* const place =
+                    isConnector ? nullptr : places.Find(RigElementKey{parent.kind, parent.name});
+                ROCKS_ASSERT(isConnector || place != nullptr);
+                const uint32 node =
+                    isConnector ? ConnectorNode(rig_.FindConnector(parent.name)) : *place;
+                const Link link{element, firstLinks_[node]};
+                if (auto pushed = links_.TryPushBack(link); !pushed) {
+                    return pushed;
+                }
+
+                firstLinks_[node] = static_cast<uint32>(links_.Size()) - 1;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> AddFollowers(uint32 connector) noexcept {
+        open_.Clear();
+        uint32 node = ConnectorNode(connector);
+        for (;;) {
+            for (uint32 link = firstLinks_[node]; link != NoIndex; link = links_[link].next) {
+                const uint32 element = links_[link].element;
+                if (visits_[element] == connector) {
+                    continue;
+                }
+
+                visits_[element] = connector;
+                const ControlRigModuleRig::Dependent dependent{connector, element};
+                if (auto pushed = rig_.dependents.TryPushBack(dependent); !pushed) {
+                    return pushed;
+                }
+
+                if (auto pushed = open_.TryPushBack(uint32(element)); !pushed) {
+                    return pushed;
+                }
+            }
+
+            if (open_.IsEmpty()) {
+                return Result<void>::Success();
+            }
+
+            node = open_[open_.Size() - 1];
+            (void)open_.TryPopBack();
+        }
+    }
+
+    ControlRigModuleRig& rig_;
+    Array<Link> links_;
+    Array<uint32> firstLinks_;
+    // 요소마다 마지막으로 거친 커넥터다.
+    Array<uint32> visits_;
+    Array<uint32> open_;
+};
+
 Result<void> ReadProgram(const ControlRig& rig, const RigNodeRegistry& nodes, NamePool& names,
                          ControlRigModuleRig& out) noexcept {
     if (rig.program.IsEmpty()) {
@@ -153,6 +276,10 @@ Result<void> Read(const ControlRig& rig, const RigNodeRegistry* nodes, NamePool&
 
     if (auto read = ReadContents(rig, out); !read) {
         return read;
+    }
+
+    if (auto found = DependentFinder(out).Find(); !found) {
+        return found;
     }
 
     return nodes != nullptr ? ReadProgram(rig, *nodes, names, out) : ReadVariables(rig, out);

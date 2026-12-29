@@ -38,9 +38,14 @@ RigElementRef RigNodeContext::Resolve(const RigElementRef& element) const noexce
 }
 
 void RigNodeContext::FailToFind(const RigElementKey& key) noexcept {
+    const bool isConnector = key.kind == RigElementKind::Connector && connections_ != nullptr;
+    if (isConnector && connections_->IsWaiting(key.name)) {
+        Fail(RigNodeError::NotAllowed, key);
+        return;
+    }
+
     // 여럿을 이은 커넥터는 요소 하나로 쓸 수 없다.
-    const bool hasMany = key.kind == RigElementKind::Connector && connections_ != nullptr &&
-                         connections_->Targets(key.name).Size() > 1;
+    const bool hasMany = isConnector && connections_->Targets(key.name).Size() > 1;
     Fail(hasMany ? RigNodeError::InvalidValue : RigNodeError::MissingElement, key);
 }
 
@@ -158,7 +163,7 @@ Result<NameLease> RigNodeContext::NameText(Name name) noexcept {
 }
 
 StringView RigNodeContext::ElementText(uint32 element) noexcept {
-    Array<NameLease>& texts = runner_->elementTexts_;
+    Array<NameLease>& texts = runner_->memory_->elementTexts_;
     const uint32 count = hierarchy_->ElementCount();
     if (texts.Size() < count && (!texts.TryEnsureCapacity(count) || !texts.TryResize(count))) {
         Fail(RigNodeError::OutOfMemory);
@@ -198,13 +203,14 @@ Result<Name> RigNodeContext::FindOrMakeName(StringView text, bool isExact) noexc
     // 캐릭터마다 거는 한도는 만들기에 걸지 않는다. 같은 rig의 둘째 캐릭터는 첫 캐릭터가 만든 이름을
     // 쓰므로 만들기의 이름은 캐릭터의 수만큼 늘지 않는다.
     const bool isCounted = !IsConstructing();
-    uint32 remaining = isCounted ? RigProgramRunner::MaxNewNames - runner_->newNameCount_ : 1;
+    uint32 remaining =
+        isCounted ? RigProgramRunner::MaxNewNames - runner_->memory_->newNameCount_ : 1;
     RigNameBudget& budget = *runner_->nameBudget_;
     NamePool& names = *runner_->program_->names_;
     auto name = isExact ? budget.FindOrMakeExact(names, text, remaining)
                         : budget.FindOrMake(names, text, remaining);
     if (isCounted) {
-        runner_->newNameCount_ = RigProgramRunner::MaxNewNames - remaining;
+        runner_->memory_->newNameCount_ = RigProgramRunner::MaxNewNames - remaining;
     }
 
     // 풀은 "_7"과 "None"을 빈 이름으로 읽는다.

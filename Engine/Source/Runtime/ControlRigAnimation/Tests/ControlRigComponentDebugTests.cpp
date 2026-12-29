@@ -43,7 +43,8 @@ struct DrawScene : ComponentScene {
             const LinearColor red(1.0f, 0.0f, 0.0f, 1.0f);
             if (step == Draw) {
                 debug->DrawLines(ends, red, 1.0);
-                debug->Print(context.NodeIndex(), context.Iteration(), "arm raised");
+                debug->Print(context.Module(), context.NodeIndex(), context.Iteration(),
+                             "arm raised");
             }
 
             debug->DrawPoints(Span<const Vec3d>(ends + 1, 1), red, 4.0);

@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <ControlRig/ControlRigModuleData.h>
 #include <ControlRig/ControlRigModuleRig.h>
+#include <ControlRig/RigConnections.h>
 #include <ControlRig/RigHierarchy.h>
 #include <ControlRig/RigNodeRegistry.h>
 #include <ControlRig/RigProgram.h>
@@ -22,7 +23,8 @@ class ControlRigModuleRigs;
 // 만든 뒤 바꾸지 않으며, 같은 rig를 쓰는 캐릭터가 함께 쓴다.
 struct ROCKS_CONTROLRIG_API ControlRigData {
     explicit ControlRigData(Allocator& allocator) noexcept
-        : hierarchy(allocator), skeletonBones(allocator), modules(allocator) {
+        : hierarchy(allocator), skeletonBones(allocator), connections(allocator),
+          modules(allocator) {
     }
 
     // --- 변수 ---
@@ -35,6 +37,10 @@ struct ROCKS_CONTROLRIG_API ControlRigData {
     ControlRigModuleRig::Variable Variable(uint32 variable) const noexcept;
     // 없으면 RigProgram::NoIndex다.
     uint32 FindVariable(Name name) const noexcept;
+    // 변수를 가진 모듈이다. 자기 변수면 RigHierarchy::NoModule이다.
+    uint32 ModuleOfVariable(uint32 variable) const noexcept;
+    // 다른 변수에서 값을 받는지다. 이벤트를 돌 때마다 덮이므로 밖에서 써도 남지 않는다.
+    bool ReceivesValue(uint32 variable) const noexcept;
 
     // 자료를 읽은 에셋이다. 로그에 쓴다.
     AssetId asset;
@@ -48,6 +54,9 @@ struct ROCKS_CONTROLRIG_API ControlRigData {
 
     // 조립 rig면 변수만 있고 이벤트가 없다.
     SharedPtr<const RigProgram> program;
+
+    // 모듈 rig를 혼자 돌릴 때 커넥터가 이은 것이다(ControlRigConnector::previewTargets).
+    RigConnections connections;
 
     // 조립 rig의 모듈이다. 도는 차례다. 보통 rig와 모듈 rig는 비어 있다.
     Array<ControlRigModuleData> modules;

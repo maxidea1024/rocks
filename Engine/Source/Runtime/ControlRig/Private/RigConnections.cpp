@@ -7,7 +7,8 @@ RigConnections::RigConnections(Allocator& allocator) noexcept
     : connections_(allocator), targets_(allocator) {
 }
 
-Result<void> RigConnections::Add(Name connector, Span<const RigElementKey> targets) noexcept {
+Result<void> RigConnections::Add(Name connector, Span<const RigElementKey> targets,
+                                 bool isAfterConstruction) noexcept {
     if (!connector.IsValid() || connector.IsNone()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -19,10 +20,8 @@ Result<void> RigConnections::Add(Name connector, Span<const RigElementKey> targe
         }
     }
 
-    for (const Connection& connection : connections_) {
-        if (connection.connector == connector) {
-            return Result<void>::Failure(ErrorCode::AlreadyExists);
-        }
+    if (FindConnection(connector) != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
     const usize first = targets_.Size();
@@ -31,7 +30,7 @@ Result<void> RigConnections::Add(Name connector, Span<const RigElementKey> targe
     }
 
     const Connection added{connector, static_cast<uint32>(first),
-                           static_cast<uint32>(targets.Size())};
+                           static_cast<uint32>(targets.Size()), isAfterConstruction};
     if (auto pushed = connections_.TryPushBack(added); !pushed) {
         return pushed;
     }
@@ -54,14 +53,26 @@ void RigConnections::Refresh(const RigHierarchy& hierarchy) noexcept {
     }
 }
 
-Span<const RigElementRef> RigConnections::Targets(Name connector) const noexcept {
+const RigConnections::Connection* RigConnections::FindConnection(Name connector) const noexcept {
     for (const Connection& connection : connections_) {
         if (connection.connector == connector) {
-            return targets_.View().Slice(connection.first, connection.count);
+            return &connection;
         }
     }
 
-    return Span<const RigElementRef>();
+    return nullptr;
+}
+
+bool RigConnections::IsWaiting(Name connector) const noexcept {
+    const Connection* const found = isConstructed_ ? nullptr : FindConnection(connector);
+    return found != nullptr && found->isAfterConstruction;
+}
+
+Span<const RigElementRef> RigConnections::Targets(Name connector) const noexcept {
+    const Connection* const found = FindConnection(connector);
+    return found == nullptr || (found->isAfterConstruction && !isConstructed_)
+               ? Span<const RigElementRef>()
+               : targets_.View().Slice(found->first, found->count);
 }
 
 uint32 RigConnections::Find(const RigHierarchy& hierarchy, Name connector) const noexcept {
@@ -82,6 +93,7 @@ Result<void> RigConnections::CopyFrom(const RigConnections& source) noexcept {
     }
 
     Clear();
+    isConstructed_ = source.isConstructed_;
     if (auto copied = targets_.TryAppend(source.targets_.View()); !copied) {
         return copied;
     }

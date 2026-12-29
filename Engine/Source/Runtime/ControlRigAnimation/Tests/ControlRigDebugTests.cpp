@@ -35,10 +35,10 @@ TEST(ControlRigDebug_RecordsShapesAndTexts) {
     CHECK(recorder.PointsOf(dots)[2] == points[2]);
 
     // 한 노드가 같은 반복에서 다시 적으면 자리를 지키고 글만 바뀐다.
-    recorder.Print(1, 0, "speed 1");
-    recorder.Print(2, 0, "side");
-    recorder.Print(1, 1, "next");
-    recorder.Print(1, 0, "speed 22");
+    recorder.Print(RigHierarchy::NoModule, 1, 0, "speed 1");
+    recorder.Print(RigHierarchy::NoModule, 2, 0, "side");
+    recorder.Print(RigHierarchy::NoModule, 1, 1, "next");
+    recorder.Print(RigHierarchy::NoModule, 1, 0, "speed 22");
     REQUIRE(recorder.Texts().Size() == 3);
     CHECK(recorder.TextOf(recorder.Texts()[0]) == "speed 22");
     CHECK(recorder.TextOf(recorder.Texts()[1]) == "side");
@@ -63,8 +63,8 @@ TEST(ControlRigDebug_RecorderHasLimits) {
         letter = 'a';
     }
 
-    recorder.Print(0, 0, StringView(text.Data(), text.Size()));
-    recorder.Print(1, 0, "b");
+    recorder.Print(RigHierarchy::NoModule, 0, 0, StringView(text.Data(), text.Size()));
+    recorder.Print(RigHierarchy::NoModule, 1, 0, "b");
     CHECK(recorder.Texts().Size() == 1);
 
     ControlRigDebugRecorder small(failing);
@@ -74,13 +74,13 @@ TEST(ControlRigDebug_RecorderHasLimits) {
         small.DrawLines(line, LinearColor(), 1.0);
         CHECK(small.Shapes().IsEmpty());
         failing.FailOnAttempt(attempt);
-        small.Print(0, 0, "text");
+        small.Print(RigHierarchy::NoModule, 0, 0, "text");
         CHECK(small.Texts().IsEmpty());
     }
 
     failing.DisableFailure();
     small.DrawLines(line, LinearColor(), 1.0);
-    small.Print(0, 0, "text");
+    small.Print(RigHierarchy::NoModule, 0, 0, "text");
     CHECK(small.Shapes().Size() == 1 && small.PointsOf(small.Shapes()[0]).Size() == 2);
     CHECK(small.Texts().Size() == 1 && small.TextOf(small.Texts()[0]) == "text");
 }
@@ -110,7 +110,7 @@ void ExecuteDraw(RigExecutionContext& context, const void*, Span<const RigValueV
         const Vec3d ends[] = {Vec3d(0.0, 0.0, 0.0), Vec3d(10.0, 0.0, 5.0)};
         debug->DrawLines(ends, LinearColor(1.0f, 0.0f, 0.0f, 1.0f), 1.5);
         debug->DrawPoints(Span<const Vec3d>(ends + 1, 1), LinearColor(0.0f, 0.0f, 1.0f, 1.0f), 6.0);
-        debug->Print(context.NodeIndex(), context.Iteration(), "arm raised");
+        debug->Print(context.Module(), context.NodeIndex(), context.Iteration(), "arm raised");
     }
 }
 

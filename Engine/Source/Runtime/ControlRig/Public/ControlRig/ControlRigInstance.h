@@ -10,12 +10,15 @@
 #include <ControlRig/RigExecuteInput.h>
 #include <ControlRig/RigExecuteResult.h>
 #include <ControlRig/RigHierarchy.h>
+#include <ControlRig/RigNodeFailure.h>
 #include <ControlRig/RigValueSlot.h>
+#include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Core/Text/NamePool.h>
 
 namespace rocks {
 
@@ -57,10 +60,12 @@ public:
 
     const ControlRigData& Rig() const noexcept;
 
-    // 변수의 번호다. 없으면 RigProgram::NoIndex다.
+    // 변수의 번호다. 없으면 RigProgram::NoIndex다. 조립 rig면 모듈의 변수도 찾는다. 예:
+    // arm_l/speed. 번호는 ControlRigData::Variable의 것이다.
     uint32 FindVariable(Name name) const noexcept;
 
-    // 변수의 자리다. 다음 Bind까지 유효하다. 만들기에서 읽는 변수를 바꿨으면 RequestConstruction을
+    // 변수의 자리다. ControlRigData::ReceivesValue인 변수에 쓴 값은 다음 이벤트 앞에 덮인다. 다음
+    // Bind까지 유효하다. 만들기에서 읽는 변수를 바꿨으면 RequestConstruction을
     // 부른다.
     RigValueSlot Variable(uint32 variable) noexcept;
 
@@ -96,16 +101,17 @@ public:
     uint64 ConstructionSerial() const noexcept;
 
     // name은 Named에만 쓴다. Forward는 PreForward와 PostForward만 있어도 참이고, Construction은
-    // PostConstruction만 있어도 참이다.
+    // PostConstruction만 있어도 참이다. 조립 rig면 어느 모듈에 있어도 참이다.
     bool HasEvent(RigEvent event, Name name = Name()) const noexcept;
 
     // 이벤트 하나를 끝까지 실행한다. Forward는 PreForward, Forward, PostForward를 차례로 돌고, 셋이
     // 명령의 한도 하나를 나눠 쓴다. event는 Named보다 앞의 것이다. 예약된 만들기를 먼저 한다. rig에
     // 없는 이벤트면 아무 일도 하지 않고 isComplete가 참이다. 쓸 수 없는 rig면 거짓이다.
-    // Construction이면 다시 만든다. input의 bones는 이 인스턴스의 것으로 바꾼다. 로그는 적지
-    // 않는다.
+    // Construction이면 다시 만든다. 조립 rig면 단계마다 모든 모듈을 차례로 돈다. 다만 Interaction은
+    // input의 draggedControls를 가진 모듈만 돈다. input의 bones는 이 인스턴스의 것으로 바꾼다.
+    // 로그는 적지 않는다.
     RigExecuteResult Execute(RigEvent event, const RigExecuteInput& input) noexcept;
-    // 이름을 붙인 이벤트다.
+    // 이름을 붙인 이벤트다. 조립 rig면 그 이름을 가진 모든 모듈이 차례로 돈다.
     RigExecuteResult Execute(Name event, const RigExecuteInput& input) noexcept;
 
     // 프레임을 잇는 상태(RigStateUse::Continuous)만 처음부터 하게 한다. 한동안 쉬었거나 순간
@@ -126,8 +132,8 @@ public:
     RigHierarchy& Hierarchy() noexcept;
     const RigHierarchy& Hierarchy() const noexcept;
 
-    // 앞에서 알린 뒤 새로 난 오류를 로그에 적는다. 노드와 오류의 종류마다 연결 한 번에 한 번이다.
-    // 다시 만들어도 되풀이하지 않는다.
+    // 앞에서 알린 뒤 새로 난 오류를 로그에 적는다. 모듈, 노드, 오류의 종류마다 연결 한 번에 한
+    // 번이다. 다시 만들어도 되풀이하지 않는다.
     void LogNewFailures() noexcept;
 
 private:
@@ -136,6 +142,10 @@ private:
     RigExecuteResult ExecuteEvent(RigEvent event, Name name, const RigExecuteInput& input) noexcept;
     // 만들었는지를 보지 않고 event가 뜻하는 이벤트들을 돈다.
     RigExecuteResult RunSteps(RigEvent event, Name name, const RigExecuteInput& input) noexcept;
+
+    // 로그에 적을 이름이다. 얻지 못하면 비어 있다.
+    NameLease NameText(Name name) const noexcept;
+    void LogFailures(Span<const RigNodeFailure> failures) noexcept;
 
     Allocator& allocator_;
     SharedPtr<const ControlRigData> rig_;

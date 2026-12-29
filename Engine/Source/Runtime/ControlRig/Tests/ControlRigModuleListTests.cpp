@@ -85,6 +85,73 @@ TEST(ControlRigModuleList_ReadsWhatAModuleNeeds) {
     CHECK(first.connections.Targets(scene.Text("aim")).IsEmpty());
 }
 
+// 선택 커넥터를 잇지 않으면 넣지 않을 요소다. 부모를 거쳐 닿으면 모두 딸린 것이다.
+TEST(ControlRigModuleList_FindsWhatFollowsOptionalConnectors) {
+    RandomStream random(0x10d);
+    constexpr uint32 OptionalCount = 3;
+    for (uint32 round = 0; round < 20; ++round) {
+        RigModuleListScene scene;
+        REQUIRE(scene.ready);
+        ControlRig& limb = scene.Of(scene.limb);
+        limb.elements.Clear();
+        limb.controls.Clear();
+        const uint32 firstOptional = static_cast<uint32>(limb.connectors.Size());
+        for (uint32 index = 0; index < OptionalCount; ++index) {
+            scene
+                .AddConnector(scene.limb,
+                              scene.names.Acquire(scene.Numbered("o", index)).Value().View())
+                .isOptional = true;
+        }
+
+        // 요소마다 앞의 요소와 커넥터를 섞어 부모로 삼고, 닿는 커넥터를 비트로 적어 둔다.
+        const uint32 count = 1 + random.NextUInt32Below(20);
+        Array<uint32> reached(scene.allocator);
+        for (uint32 element = 0; element < count; ++element) {
+            ControlRigElement added(scene.allocator);
+            added.kind = RigElementKind::Pivot;
+            added.name = scene.Numbered("e", element);
+            uint32 bits = 0;
+            const uint32 places = element + OptionalCount;
+            const uint32 step = 1 + random.NextUInt32Below(5);
+            uint32 parents = random.NextUInt32Below(4);
+            for (uint32 place = random.NextUInt32Below(step); place < places && parents > 0;
+                 place += step, --parents) {
+                ControlRigParent parent;
+                const bool isElement = place < element;
+                parent.kind = isElement ? RigElementKind::Pivot : RigElementKind::Connector;
+                parent.name =
+                    isElement ? scene.Numbered("e", place) : scene.Numbered("o", place - element);
+                CHECK(added.parents.TryPushBack(parent));
+                bits |= isElement ? reached[place] : 1u << (place - element);
+            }
+
+            CHECK(limb.elements.TryPushBack(Move(added)));
+            CHECK(reached.TryPushBack(uint32(bits)));
+        }
+
+        (void)scene.AddLimb("leg");
+        REQUIRE(scene.Read() == ErrorCode::None);
+        Array<uint32> found(scene.allocator);
+        CHECK(found.TryResize(count));
+        for (uint32& bits : found) {
+            bits = 0;
+        }
+
+        for (const ControlRigModuleRig::Dependent& dependent : scene.data[0].rig->dependents) {
+            REQUIRE(dependent.element < count && dependent.connector >= firstOptional &&
+                    dependent.connector < firstOptional + OptionalCount);
+            const uint32 bit = 1u << (dependent.connector - firstOptional);
+            // 한 번만 적는다.
+            CHECK((found[dependent.element] & bit) == 0);
+            found[dependent.element] |= bit;
+        }
+
+        for (uint32 element = 0; element < count; ++element) {
+            CHECK(found[element] == reached[element]);
+        }
+    }
+}
+
 TEST(ControlRigModuleList_ParentsRunFirst) {
     RigModuleListScene scene;
     REQUIRE(scene.ready);

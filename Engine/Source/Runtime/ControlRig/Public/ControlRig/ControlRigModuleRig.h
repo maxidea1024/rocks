@@ -35,8 +35,16 @@ struct ROCKS_CONTROLRIG_API ControlRigModuleRig {
         bool isAfterConstruction = false;
     };
 
+    // 선택 커넥터를 잇지 않으면 넣지 않는 요소다. 그 커넥터를 부모로 적었거나, 그런 요소를 부모로
+    // 적었다. 번호는 connectors와 elements의 것이다.
+    struct Dependent {
+        uint32 connector = 0;
+        uint32 element = 0;
+    };
+
     explicit ControlRigModuleRig(Allocator& allocator) noexcept
-        : variables(allocator), connectors(allocator), elements(allocator), controls(allocator) {
+        : variables(allocator), connectors(allocator), elements(allocator), controls(allocator),
+          dependents(allocator) {
     }
 
     // 없으면 NoIndex다.
@@ -52,6 +60,7 @@ struct ROCKS_CONTROLRIG_API ControlRigModuleRig {
     // 스켈레톤에서 가져온 것은 뺐다. 이름은 짧은 이름이다.
     Array<ControlRigElement> elements;
     Array<ControlRigControl> controls;
+    Array<Dependent> dependents;
 };
 
 } // namespace rocks

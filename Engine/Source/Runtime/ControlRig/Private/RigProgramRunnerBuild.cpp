@@ -18,7 +18,7 @@ RigProgramRunner::RigProgramRunner(Allocator& allocator) noexcept
     : allocator_(allocator), values_(allocator), arrays_(allocator), inputs_(allocator),
       outputs_(allocator), conditions_(allocator), copies_(allocator), loops_(allocator),
       slices_(allocator), states_(allocator), eventRuns_(allocator), failures_(allocator),
-      recordedErrors_(allocator), scratch_(allocator), elementTexts_(allocator) {
+      recordedErrors_(allocator), ownMemory_(allocator) {
 }
 
 void RigProgramRunner::Clear() noexcept {
@@ -37,13 +37,14 @@ void RigProgramRunner::Clear() noexcept {
     recordedErrors_.Clear();
     arrays_.Clear();
     values_.Clear();
-    elementTexts_.Clear();
+    ownMemory_.elementTexts_.Clear();
+    ownMemory_.newNameCount_ = 0;
+    memory_ = &ownMemory_;
     nameBudget_ = nullptr;
-    newNameCount_ = 0;
 }
 
 Result<void> RigProgramRunner::Create(const RigProgram& program, RigHierarchy& hierarchy,
-                                      RigNameBudget& nameBudget) noexcept {
+                                      RigNameBudget& nameBudget, Memory* memory) noexcept {
     ROCKS_ASSERT(program.IsLinked());
     Clear();
     if (auto built = Build(program); !built) {
@@ -54,6 +55,7 @@ Result<void> RigProgramRunner::Create(const RigProgram& program, RigHierarchy& h
     program_ = &program;
     hierarchy_ = &hierarchy;
     nameBudget_ = &nameBudget;
+    memory_ = memory != nullptr ? memory : &ownMemory_;
     return Result<void>::Success();
 }
 
@@ -338,7 +340,7 @@ Result<void> RigProgramRunner::CopyFrom(const RigProgramRunner& source) noexcept
     (void)copy(eventRuns_, source.eventRuns_);
     (void)copy(failures_, source.failures_);
     (void)copy(recordedErrors_, source.recordedErrors_);
-    newNameCount_ = source.newNameCount_;
+    memory_->newNameCount_ = source.memory_->newNameCount_;
     return Result<void>::Success();
 }
 

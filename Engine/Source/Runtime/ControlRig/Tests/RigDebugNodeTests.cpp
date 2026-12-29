@@ -63,7 +63,7 @@ struct Recorder final : RigDebugOutput {
         }
     }
 
-    void Print(uint32 node, uint32 iteration, StringView text) noexcept override {
+    void Print(uint32, uint32 node, uint32 iteration, StringView text) noexcept override {
         Line line(memory);
         CHECK(line.text.TryAssign(text));
         line.node = node;

@@ -507,7 +507,7 @@ void ExecutePrint(RigExecutionContext& context, const void*, Inputs inputs, Outp
     }
 
     AppendDebugValue(context, inputs[1], text);
-    context.Debug()->Print(context.NodeIndex(), context.Iteration(), text.View());
+    context.Debug()->Print(context.Module(), context.NodeIndex(), context.Iteration(), text.View());
 }
 
 constexpr StringView Category = "Debug";

@@ -30,6 +30,7 @@ public:
     };
 
     struct Text {
+        uint32 module = 0;
         uint32 node = 0;
         uint32 iteration = 0;
         uint32 firstByte = 0;
@@ -46,7 +47,7 @@ public:
                    double thickness) noexcept override;
     void DrawPoints(Span<const Vec3d> points, const LinearColor& color,
                     double size) noexcept override;
-    void Print(uint32 node, uint32 iteration, StringView text) noexcept override;
+    void Print(uint32 module, uint32 node, uint32 iteration, StringView text) noexcept override;
 
     Span<const Shape> Shapes() const noexcept {
         return shapes_.View();

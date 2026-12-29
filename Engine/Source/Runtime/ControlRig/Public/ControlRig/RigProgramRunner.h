@@ -37,7 +37,40 @@ class RigExecutionContext;
 //       const RigExecuteResult result = runner.Execute(forward, input);
 //   }
 class ROCKS_CONTROLRIG_API RigProgramRunner {
+private:
+    using Block = RigProgram::Block;
+
 public:
+    // 실행기가 도는 동안 쓰는 임시 메모리와, 계층에 딸린 기억이다. 한 계층을 차례로 도는 실행기들이
+    // 하나를 함께 쓴다(18.2절). 모듈이 많은 rig가 요소의 글자를 모듈마다 쥐지 않게 한다.
+    class Memory {
+    public:
+        explicit Memory(Allocator& allocator) noexcept
+            : scratch_(allocator), elementTexts_(allocator) {
+        }
+
+        Memory(const Memory&) = delete;
+        Memory& operator=(const Memory&) = delete;
+
+    private:
+        friend class RigProgramRunner;
+        friend class RigNodeContext;
+
+        Array<Block> scratch_;
+        // 요소의 번호마다 이름의 글자다(RigNodeContext::ElementText).
+        Array<NameLease> elementTexts_;
+        uint32 newNameCount_ = 0;
+    };
+
+    // 다른 실행기에서 받아 올 변수다.
+    struct VariableSource {
+        RigProgramRunner& runner;
+        uint32 variable = 0;
+        // runner가 도는 모듈과 그 커넥터다. 요소의 짧은 이름을 여기에서 푼다.
+        uint32 module = RigHierarchy::NoModule;
+        const RigConnections* connections = nullptr;
+    };
+
     // Failures()가 갖는 기록의 수의 상한이다.
     static constexpr uint32 MaxFailures = 64;
     // 반복 안의 노드 하나가 가질 수 있는 상태의 수다. 넘는 차례에서는 그 노드가 LimitExceeded로
@@ -60,11 +93,13 @@ public:
 
     // program을 hierarchy에 대고 돌 준비를 한다. 전에 만든 것은 버린다. 변수는 기본값이고 상태는
     // 없다. program은 연결된 것이어야 한다. nameBudget은 노드가 만드는 이름을 세는 곳이다. 엔진의
-    // 것을 그대로 쓰고, 시험만 따로 준다.
+    // 것을 그대로 쓰고, 시험만 따로 준다. 같은 계층을 도는 실행기가 여럿이면 memory 하나를 함께
+    // 준다. 실행기보다 오래 살아야 한다. 비우면 자기 것을 쓴다.
     //
     // 오류: 할당 실패. 그때 실행기는 비어 있다.
     Result<void> Create(const RigProgram& program, RigHierarchy& hierarchy,
-                        RigNameBudget& nameBudget = EngineRigNameBudget()) noexcept;
+                        RigNameBudget& nameBudget = EngineRigNameBudget(),
+                        Memory* memory = nullptr) noexcept;
 
     // 이벤트 하나를 끝까지 돈다. event는 RigProgram::FindEvent의 번호다.
     //
@@ -78,6 +113,15 @@ public:
     // 사용 예:
     //   runner.Variable(speed).Get<double>() = 120.0;
     RigValueSlot Variable(uint32 variable) noexcept;
+
+    // source의 값을 변수 variable로 옮긴다(18.7절). 타입이 다르면 핀을 이을 때처럼 바꾼다. 배열은
+    // 타입이 같아야 한다. 요소의 키는 source의 모듈에서 풀어 전체 이름으로 옮긴다. 두 실행기의
+    // 계층은 같아야 한다.
+    //
+    // 옮긴 만큼 명령으로 센다. 바꿀 수 없는 값이나 할당 실패는 노드가 없는 오류로 적고 앞의 값을
+    // 둔다. input에서는 maxInstructions와 module만 본다.
+    RigExecuteResult ReceiveVariable(uint32 variable, const VariableSource& source,
+                                     const RigExecuteInput& input) noexcept;
 
     // 변수를 모두 기본값으로 되돌린다. 오류: 배열의 할당 실패. 그때 앞의 변수만 되돌아갔을 수 있다.
     Result<void> ResetVariables() noexcept;
@@ -106,7 +150,6 @@ public:
 private:
     friend class RigNodeContext;
 
-    using Block = RigProgram::Block;
     using CopyMode = RigProgram::CopyMode;
 
     struct Copy {
@@ -235,11 +278,12 @@ private:
     Array<RigNodeFailure> failures_;
     // 노드마다 failures_에 적은 오류의 bit이다. 마지막은 노드가 없는 오류의 것이다.
     Array<uint16> recordedErrors_;
-    Array<Block> scratch_;
-    // 요소의 번호마다 이름의 글자다(RigNodeContext::ElementText).
-    Array<NameLease> elementTexts_;
+    // 함께 쓸 것을 받지 않았을 때 쓴다.
+    Memory ownMemory_;
+    Memory* memory_ = &ownMemory_;
     RigNameBudget* nameBudget_ = nullptr;
-    uint32 newNameCount_ = 0;
+    // 지금 도는 모듈이다. 오류에 적는다.
+    uint32 module_ = RigHierarchy::NoModule;
 };
 
 } // namespace rocks

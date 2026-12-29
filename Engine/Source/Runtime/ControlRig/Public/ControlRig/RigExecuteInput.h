@@ -2,7 +2,9 @@
 
 #include <Base/Types.h>
 #include <ControlRig/RigHierarchy.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
+#include <Core/Text/Name.h>
 
 namespace rocks {
 
@@ -41,6 +43,9 @@ struct RigExecuteInput {
     uint32 module = RigHierarchy::NoModule;
     // module의 커넥터가 이은 것이다. 커넥터가 없는 rig면 nullptr이다. 부르는 동안만 쓴다.
     const RigConnections* connections = nullptr;
+    // 편집기에서 끌고 있는 컨트롤들의 전체 이름이다. 조립 rig에서 Interaction은 이 컨트롤을 가진
+    // 모듈만 돈다. 다른 이벤트와 보통 rig는 보지 않는다. 부르는 동안만 쓴다.
+    Span<const Name> draggedControls;
 };
 
 } // namespace rocks

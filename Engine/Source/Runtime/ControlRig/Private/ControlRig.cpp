@@ -6,6 +6,7 @@
 #include <ControlRig/ControlRigHierarchy.h>
 #include <ControlRig/ControlRigModuleRigs.h>
 #include <ControlRig/ControlRigModules.h>
+#include <ControlRig/RigHierarchyBuilder.h>
 #include <ControlRig/RigProgramFile.h>
 #include <Core/Assert.h>
 #include <Core/Move.h>
@@ -72,7 +73,43 @@ Result<void> ReadModules(const ControlRig& rig, const ControlRigModuleRigs* modu
         LogModuleProblem(rig, problem, names);
     }
 
+    if (!read) {
+        return read;
+    }
+
+    // 모듈의 번호는 목록의 차례와 같다. 이름은 앞에서 검사했다.
+    RigHierarchyBuilder builder(data.hierarchy);
+    for (const ControlRigModuleData& module : data.modules) {
+        if (auto added = builder.AddModule(module.name, module.parent); !added) {
+            return Result<void>::Failure(added.Error());
+        }
+    }
+
     return read;
+}
+
+// 혼자 돌릴 때의 이음이다.
+Result<void> ReadPreview(const ControlRig& rig, RigConnections& out) noexcept {
+    Array<RigElementKey> keys(rig.connectors.GetAllocator());
+    for (const ControlRigConnector& connector : rig.connectors) {
+        if (connector.previewTargets.IsEmpty()) {
+            continue;
+        }
+
+        keys.Clear();
+        for (const ControlRigTarget& target : connector.previewTargets) {
+            if (auto pushed = keys.TryPushBack(target.Key()); !pushed) {
+                return pushed;
+            }
+        }
+
+        if (auto added = out.Add(connector.name, keys.View(), connector.isAfterConstruction);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -93,16 +130,41 @@ ControlRigModuleRig::Variable ControlRigData::Variable(uint32 variable) const no
         return {found.name, found.type, found.isArray, found.isPublic, Name()};
     }
 
-    ROCKS_ASSERT(variable < VariableCount());
-    usize module = modules.Size() - 1;
-    while (modules[module].firstVariable > variable) {
-        --module;
-    }
-
+    const uint32 module = ModuleOfVariable(variable);
     const uint32 index = variable - modules[module].firstVariable;
     ControlRigModuleRig::Variable found = modules[module].rig->variables[index];
     found.name = modules[module].variableNames[index];
     return found;
+}
+
+uint32 ControlRigData::ModuleOfVariable(uint32 variable) const noexcept {
+    ROCKS_ASSERT(variable < VariableCount());
+    if (variable < program->Variables().Size()) {
+        return RigHierarchy::NoModule;
+    }
+
+    // 변수가 없는 모듈은 다음 모듈과 첫 번호가 같다. 뒤에서부터 보면 가진 모듈이 먼저 나온다.
+    uint32 module = static_cast<uint32>(modules.Size()) - 1;
+    while (modules[module].firstVariable > variable || modules[module].rig->variables.IsEmpty()) {
+        --module;
+    }
+
+    return module;
+}
+
+bool ControlRigData::ReceivesValue(uint32 variable) const noexcept {
+    const uint32 module = ModuleOfVariable(variable);
+    if (module == RigHierarchy::NoModule) {
+        return false;
+    }
+
+    for (const ControlRigModuleData::Binding& binding : modules[module].bindings) {
+        if (modules[module].firstVariable + binding.variable == variable) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 uint32 ControlRigData::FindVariable(Name name) const noexcept {
@@ -139,6 +201,10 @@ Result<void> ReadControlRigData(const ControlRig& rig, NamePool& names, ControlR
         }
 
         return built;
+    }
+
+    if (auto read = ReadPreview(rig, data.connections); !read) {
+        return read;
     }
 
     for (const ControlRigElement& element : rig.elements) {
