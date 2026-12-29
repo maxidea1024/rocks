@@ -1301,7 +1301,7 @@ bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDes
                             left.capturePosition.z == right.capturePosition.z)) &&
            left.realTimeCapture == right.realTimeCapture &&
            left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
-           left.cubemap == right.cubemap &&
+           left.cubemap == right.cubemap && left.cubemapMips == right.cubemapMips &&
            left.cubemapContentRevision == right.cubemapContentRevision &&
            left.sourceCubemapAngle == right.sourceCubemapAngle &&
            (!sceneViews || (left.skyDistanceThreshold == right.skyDistanceThreshold &&

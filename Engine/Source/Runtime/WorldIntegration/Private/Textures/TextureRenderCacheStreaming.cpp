@@ -212,8 +212,8 @@ bool TextureRenderCache::IsStreamedReady(const Version& version) const noexcept 
         return false;
     }
 
-    // 꺼져 있으면 모든 mip을 기다린다. 더 올릴 수 없으면 지금 있는 mip으로 그린다. 등록한 뒤 한
-    // 번이라도 켜져 있었으면 그때 이미 보였다.
+    // 꺼져 있으면 필수 mip을 모두 기다린다. 더 올릴 수 없으면 지금 있는 mip으로 그린다. 등록한 뒤
+    // 한 번이라도 켜져 있었으면 그때 이미 보였다.
     return version.streamed.IsNull() || version.shownStreamed || streamer_.IsEnabled() ||
            version.enabledChanges != streamer_.EnabledChanges() ||
            streamer_.KeptMips(version.streamed) >= version.requiredMips ||

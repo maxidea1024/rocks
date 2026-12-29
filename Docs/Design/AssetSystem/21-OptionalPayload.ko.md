@@ -44,7 +44,7 @@
    - 메타: `TextureStreamingMeta::numOptionalMips`(uint32 = O). 렌더는 패키지 가용 상태가 Available이 아니면 mip [0, O)를 쓸 수 없는 것으로 본다(UE `NumNonOptionalMips`).
    - 쿠킹 처리기 버전을 올린다(플랫폼 데이터 배치가 바뀐다). `TextureBuildVersion`·너겟은 그대로다.
 8. **렌더 경로 보호(H1).** OP3 때의 렌더 업로드(`MakePlatformTextureSource`)는 스트리밍 mip을 모두 `Package::BulkBytes`로 읽는다(TextureRenderCache.cpp 25). O > 0인 텍스처(기본값으로도 8K는 O = 1)는 Optional entry에서 Unsupported라 변환이 실패한다. 그래서 OP3는 렌더가 위 mip O개를 건너뛰고 mip O부터 만드는 처리(논리 크기 — TextureStreaming 5.3절 logicalExtent — 는 렌더가 정한다)를 넣은 뒤에 병합한다. OP1·OP2는 지금 엔진 처리기가 Optional을 고르지 않아 먼저 병합해도 출력이 같다.
-9. **렌더 개정 요청(TextureStreaming).** 4.3절 `maxMips`: 가용 상태가 Available이 아니거나 필수 mip(N − O)이 아직 다 상주하지 않았으면 maxMips ≤ N − O(UE `NumNonOptionalLODs`). 5.4절: `NotFound`(Absent)는 "선택 mip 없음", `CorruptData`는 실패 상한. 10절 "optional mip" 행. 8번의 업로드 처리.
+9. **렌더 개정 요청(TextureStreaming).** 4.3절 `maxMips`: 가용 상태가 Available이 아니거나 필수 mip(N − O)이 아직 다 상주하지 않았으면 maxMips ≤ N − O(UE `NumNonOptionalLODs`). 5.4절: 가용 상태가 Absent나 Corrupt면 "선택 mip 없음"이고, Available인데 열거나 읽지 못하면 실패 상한이다. 10절 "optional mip" 행. 8번의 업로드 처리.
 10. **UE와 다른 점.** UE는 선택 payload를 IoStore·pak 단위로도 묶는다(패키징 몫) — Rocks는 패키지마다 선택 sidecar 하나다. 가용 재확인은 후속이다. `DuplicateNonOptionalMips` 사본은 만들지 않는다. mip마다 따로 읽으므로 한 파일에 이어 둘 까닭이 없다.
 
 ### 21.2 바꿀 위치(교차 검증 M4 — 함수를 복제하지 않고 파일 종류 인자로 일반화)

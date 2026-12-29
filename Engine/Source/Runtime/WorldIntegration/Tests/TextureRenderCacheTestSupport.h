@@ -83,6 +83,8 @@ struct TextureNode {
     uint32 faultyMip = 0;
     // mip byte의 시작 값이다(판을 구별하는 데 쓴다). 꼬리가 아닌 mip의 첫 byte는 seed + mip이다.
     uint32 seed = 0;
+    // 메타에 적는 꼬리의 mip 수다. mip을 놓는 자리는 이 값과 상관없이 늘 작은 mip 둘이 꼬리다.
+    uint32 tailMips = ResidentTailMips;
 };
 
 inline uint32 MipDepthOf(const TextureNode& node, uint32 level) noexcept {
@@ -148,7 +150,7 @@ inline bool FillTexture(Texture2D& value, const TextureNode& node, const Texture
     data.numSlices = node.slices;
     data.numMips = mipCount;
     data.streaming.numOptionalMips = node.optionalMips;
-    data.residentTailMips = ResidentTailMips;
+    data.residentTailMips = node.tailMips;
     data.tailBulk = tailRef;
     data.swizzleA = node.alpha;
     for (uint32 level = 0; level < mipCount; ++level) {

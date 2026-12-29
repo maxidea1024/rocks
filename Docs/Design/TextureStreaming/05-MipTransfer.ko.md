@@ -145,7 +145,7 @@ TS2c는 텍스처 캐시, 상주 계획, 전송 큐를 잇고 장면에서 사�
 | TS2c6 | 머티리얼의 표본 배율(`MaterialArtifact::textureSamples`)을 번역이 채운다 |
 | TS2c7 | 다시 그리기와 완료 판단: 에디터 뷰포트, 썸네일, 반사 캡처, 그림자 캐시 |
 
-**켜는 때.** CVar `render.texture_streaming.enable`의 기본값은 TS2d3부터 참이다. 명시 LOD 표본이 상주한 mip으로 바꿔 읽게 된(TS2d1) 뒤라야 켤 수 있다. 꺼져 있으면 모든 텍스처의 목표가 전체 mip이고, 다 올라올 때까지 `Uploading`이다. 화면은 스트리밍이 없는 것과 같다. 머티리얼도 텍스처가 `Uploading`인 동안 기다린다(5.7.3절).
+**켜는 때.** CVar `render.texture_streaming.enable`의 기본값은 TS2d3부터 참이다. 명시 LOD 표본이 상주한 mip으로 바꿔 읽게 된(TS2d1) 뒤라야 켤 수 있다. 꺼져 있으면 모든 텍스처의 목표가 전체 mip이고, 필수 mip이 다 올라올 때까지 `Uploading`이다. 선택 mip이 있으면 그 뒤에 올라와 한 단계 더 선명해진다. 머티리얼도 텍스처가 `Uploading`인 동안 기다린다(5.7.3절).
 
 #### 5.7.1 슬롯의 UV 밀도(TS2c1)
 
@@ -250,7 +250,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 - `Full` 사용자가 모두 떠나면 고정 목표를 푼다.
 - 한 번 그린 결과를 두고 쓰는 쪽은 그리기 전에 `RenderSceneConnection::RequireLatestMaterial`로 묻는다. 이 함수가 머티리얼의 텍스처를 `Full`로 잡고, 다 올라올 때까지 `NotReady`를 준다. 잡는 것과 묻는 것을 두 함수로 나누면 잡지 않고 묻는 쪽이 끝없이 기다린다. 큰 mip을 읽지 못한 텍스처는 부르는 쪽이 고른다(`MissingMips`). 저장되는 grass map은 실패로 끝내고, render target 그리기는 있는 mip으로 그린다.
 - 고정 목표까지 올리지 못하면 `Find(Full)`은 `Failed`이고 `Streamed`는 지금 mip으로 계속 그린다. Warning을 한 번 남긴다. 회복하는 길은 둘이다. 에셋이 다시 저장되면(어느 에셋이든) 다른 실패한 텍스처와 같이 새 판을 만든다. 새 판은 handle이 새것이고, `PublishNext`가 옮긴 수에 든다. 같은 등록이 다시 올라오기도 한다(스트리밍을 껐다 켬, `ClearFailures`, 새 `Full` 사용자). 이때는 handle이 그대로라 handle만 보는 쪽이 회복을 알 수 없으므로, 모두 올라오면 `PublishNext`가 id만 알리고 옮긴 수에는 넣지 않는다. UI brush와 노드 그림처럼 캐시를 직접 묻는 쪽은 handle, 상태, `baseMip`을 함께 견준다. 읽지 못했던 선택 mip이 뒤에 올라오면 `baseMip`만 바뀐다. 실패를 보고 텍스처를 놓으면 회복한 것을 알 수 없다. 그래서 라이트맵과 노드 그림은 실패한 텍스처도 쥔 채 상태를 계속 본다.
-- 스트리밍이 꺼져 있으면 `Streamed` 사용자도 전체가 상주할 때까지 `Uploading`을 받는다. 한 번 `Ready`를 준 텍스처는 다시 `Uploading`으로 돌아가지 않는다. 켰다가 끈 것은 `TextureStreamer::EnabledChanges`로 안다. 등록할 때의 값과 다르면 그 사이에 켜져 있던 때가 있고, 그때 꼬리로 이미 보였다. 프레임마다 켜져 있는지를 견주면, 같은 프레임에 켰다 끈 것을 놓친다.
+- 스트리밍이 꺼져 있으면 `Streamed` 사용자도 필수 mip이 다 상주할 때까지 `Uploading`을 받는다. 선택 mip은 기다리지 않는다. `Full` 사용자는 선택 mip까지 기다린다. 한 번 `Ready`를 준 텍스처는 다시 `Uploading`으로 돌아가지 않는다. 켰다가 끈 것은 `TextureStreamer::EnabledChanges`로 안다. 등록할 때의 값과 다르면 그 사이에 켜져 있던 때가 있고, 그때 꼬리로 이미 보였다. 프레임마다 켜져 있는지를 견주면, 같은 프레임에 켰다 끈 것을 놓친다.
 
 **올리는 mip.** 꼬리는 쿠킹이 정한 `residentTailMips`다. 블록 압축 텍스처의 꼬리는 쿠킹이 이미 블록 규칙에 맞춘다(AssetSystem 12.5.1절 7 SC1). 꼬리부터 전체까지 어느 단계든 장치가 만들 수 없으면 등록할 때 `InvalidArgument`로 거른다. 스트리밍 mip이 sidecar에 있는데 꼬리가 0인 데이터는 손상(`CorruptData`)이다.
 - 등록하기 전에 읽지 않은 mip까지 메타를 검사한다. 크기가 mip 사슬과 다르거나 바이트 수가 형식과 크기로 계산한 값과 다르면 `CorruptData`다(`MipExtent`, `MipByteSize`). 꼬리의 업로드 검사는 꼬리만 본다. 바이트 수와 파일의 구간이 똑같이 길면 읽기도 해시도 이상을 알지 못하고, 앞부분만 읽은 틀린 그림이 된다.
@@ -297,6 +297,7 @@ streamer.Remove(id.Value());                                 // handle을 Retire
 - 런타임 머티리얼도 부모를 같은 방식으로 잡는다. 부모를 기본값으로 잡으면 런타임 머티리얼 하나가 부모의 텍스처를 모두 전체 상주로 만든다. 자기가 바꾼 텍스처는 스스로 센다.
 - 장면을 거치지 않고 캐시를 바로 쓰는 쪽(머티리얼 미리보기, UI)도 이 기본값으로 안전하다.
 - 재지 않는 사용자가 하나라도 있는 머티리얼은 텍스처마다 `AddUnmeasuredUser`를 부른다. 놓기를 기다리는 옛 판도 놓을 때까지 센다. 세다가 메모리가 모자라면 되돌리고 다음 `Update`에서 다시 한다.
+- 기록이 없는 쓰임은 머티리얼을 바꿀 때 새 텍스처를 기다리지 않는다. 처음에는 작은 mip으로 보이고, 모든 mip을 요구하므로 곧 선명해진다.
 - 데칼과 지형의 기록은 그쪽 단계에서 더한다.
 
 **관찰 지점.** 등록된 모든 view에서 만든다(`TextureViewpointOf`). 모은 것은 `RenderSceneConnection::TextureViewpoints()`가 주고, 호스트가 텍스처 캐시의 `Update`에 넘긴다. 다음 계산이 쓴다.

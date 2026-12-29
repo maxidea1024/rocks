@@ -37,7 +37,7 @@ struct MeshMaterialSlot {                                            // 참조 s
     ROCKS_PROPERTY(EditorOnly) Name importedSlotName;                // 다각형 묶음 MaterialSlotName과 맞추는 키
     ROCKS_PROPERTY() ObjectRef<MaterialBase> material;               // Hard. 비면 엔진 기본 머티리얼
     ROCKS_PROPERTY() ObjectRef<MaterialBase> overlayMaterial;        // Hard. 비어도 됨
-    ROCKS_PROPERTY() MeshUvDensity uvDensity;                        // 텍스처 스트리밍 sampling scale 입력
+    ROCKS_PROPERTY() MeshUvDensity uvDensity;                        // 텍스처 스트리밍 UV 밀도 입력
 };
 // StaticMesh·SkeletalMesh 필드: ROCKS_PROPERTY() StructRefArray<MeshMaterialSlot> materialSlots;
 ```

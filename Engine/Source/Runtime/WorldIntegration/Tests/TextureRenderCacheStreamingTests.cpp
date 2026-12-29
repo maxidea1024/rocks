@@ -844,6 +844,20 @@ TEST(WorldIntegration_TextureCacheChecksTheMipsItDoesNotRead) {
     }
 }
 
+// 스트리밍 mip이 있는데 꼬리가 0이라고 적힌 텍스처는 손상이다. 처음 보일 mip이 없다.
+TEST(WorldIntegration_TextureCacheRejectsAMissingTail) {
+    TextureNode node = LargeNode();
+    node.tailMips = 0;
+    TextureRenderCacheRig rig;
+    REQUIRE(StartWith(rig, node, Streamed, true));
+    REQUIRE(rig.SettleStreaming());
+    const TextureRenderInfo info = rig.InfoOf(TextureA, Streamed);
+    CHECK(info.state == TextureRenderState::Failed && info.handle.IsNull());
+    CHECK(info.error == ErrorCode::CorruptData);
+    CHECK(rig.cache->Streamer().Stats().textures == 0);
+    CHECK(rig.CountOps(RecordingDevice::Op::CreateTexture) == 0);
+}
+
 // ---- 선택 mip ----
 
 TextureNode OptionalNode(uint32 optionalMips, bool installed) noexcept {

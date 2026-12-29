@@ -19,7 +19,7 @@ enum class TextureUserKind : uint8 {
     // mip이 상주할 때까지 Uploading이고, 이 사용자가 있는 동안 내리지 않는다.
     Full,
     // 지금 있는 mip으로 표본하면 된다. 머티리얼의 텍스처 테이블이다. 상주 mip이 프레임 사이에 바뀔
-    // 수 있다. 스트리밍이 꺼져 있으면 Full처럼 모든 mip을 기다린다.
+    // 수 있다. 스트리밍이 꺼져 있으면 필수 mip을 모두 기다린다. 선택 mip은 기다리지 않는다.
     Streamed
 };
 

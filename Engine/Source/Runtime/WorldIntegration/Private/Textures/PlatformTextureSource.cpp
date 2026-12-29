@@ -146,10 +146,9 @@ Result<void> MakePlatformTextureSource(const TexturePlatformData& data, Platform
 
     const uint32 resident = data.residentTailMips <= count ? data.residentTailMips : count;
     const uint32 streamed = count - resident;
-    // 선택 mip은 스트리밍 mip의 위쪽이다(꼬리·비스트리밍 mip은 선택일 수 없고, 남는 mip이 하나
-    // 이상이어야 한다 — 4.3절).
+    // 선택 mip은 스트리밍 mip의 위쪽이다. 꼬리는 선택일 수 없으므로 남는 mip이 늘 있다(4.3절).
     const uint32 optional = data.streaming.numOptionalMips;
-    if (optional > streamed || (optional != 0 && optional == count)) {
+    if (optional > streamed) {
         return Corrupt();
     }
 

@@ -246,8 +246,8 @@ TEST(WorldIntegration_PlatformTextureSourceStartsAtTheResidentMip) {
     CHECK(!inTail && inTail.Error() == ErrorCode::InvalidArgument);
 }
 
-// 음성: 번호·enum 범위 밖, mip 수 불일치, 빈 bulk ref, 선택 mip 수 > 스트리밍 mip 수(꼬리나
-// 비스트리밍 mip은 선택일 수 없다)는 CorruptData이고 reader 오류는 그대로다.
+// 음성: 번호·enum 범위 밖, mip 수 불일치, 빈 bulk ref, 없는 꼬리, 선택 mip 수 > 스트리밍 mip
+// 수(꼬리나 비스트리밍 mip은 선택일 수 없다)는 CorruptData이고 reader 오류는 그대로다.
 TEST(WorldIntegration_PlatformTextureSourceRejectsCorruptData) {
     TexturePlatformData data(Allocator_());
     MemoryBulk bulk;
@@ -280,8 +280,13 @@ TEST(WorldIntegration_PlatformTextureSourceRejectsCorruptData) {
     expect(ErrorCode::CorruptData);
     data.streaming.numOptionalMips = MipCount - ResidentTailMips + 1;
     expect(ErrorCode::CorruptData);
+    // 꼬리가 없다. 다른 것은 모두 맞아서, 꼬리를 보지 않으면 성공한다.
     data.residentTailMips = 0;
-    data.streaming.numOptionalMips = MipCount;
+    for (uint32 level = 1; level < MipCount; ++level) {
+        data.mips[level].bulk.bulkId = 3;
+        data.mips[level].bulk.rawBytes = 16;
+    }
+
     expect(ErrorCode::CorruptData);
     bulk.failId = 1;
     bulk.failError = ErrorCode::IoError;

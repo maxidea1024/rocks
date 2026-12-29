@@ -32,7 +32,7 @@
 - 텍스처마다 다음을 구한다.
   - `size = max_i size_i × assetScale`. assetScale 기본값은 UE와 같은 0.71이고, 그룹별로 덮어쓸 수 있다.
   - `mips(size) = clamp(ceil(1 + log2(max(1, size))), minMips, maxMips)`.
-  - 이상적 mip = max(보이는 기록의 mips, 숨은 기록의 mips(size × 0.5)). Terrain·pin·"저해상도로 보임"(assetScale을 곱하기 전의 요구가 최대 해상도 × assetScale × 2 이상)인 텍스처는 숨은 축소를 하지 않는다(UE와 같다).
+  - 이상적 mip = max(보이는 기록의 mips, 숨은 기록의 mips(size × 0.5)). Terrain·pin·"저해상도로 보임"(assetScale을 곱하기 전의 요구가 최대 해상도 × assetScale × 2 이상)인 텍스처는 숨은 축소를 하지 않는다(UE와 같다). `FullMips` 기록이 있는 텍스처도 같다(4.10절).
   - pin(4.6절)은 목표 mip이다.
 - `ceil(log2(x))`는 부동소수 지수 비트로 정확히 구한다(Core `PlatformMath`). 호스트 사이 결과가 같다.
 - 정렬 키(예산 축소·로드 순서)는 늘 텍스처 id를 마지막 키로 넣은 전순서다. 동점에서 호스트·스레드마다 순서가 달라지지 않는다.
