@@ -20,6 +20,7 @@
 #define DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS 0
 #endif
 
+#include "/Engine/Private/Common/DeviceDepthSlope.rsh"
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 #include "/Engine/Private/Lighting/ScreenRayNoise.rsh"
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
@@ -27,6 +28,8 @@
 // 추적 step 수(UE 8)와 비교 허용 배율(UE ShadowRayCast CompareToleranceScale 2 — moire 완화)이다.
 static const uint ContactShadowSteps = 8u;
 static const float ContactShadowCompareToleranceScale = 2.0;
+// 읽은 깊이가 시작 면보다 앞이라고 볼 최소 차이다(비교 허용에 곱한다 — UE에는 없다, 아래 추적 함수).
+static const float ContactShadowSelfPlaneScale = 0.05;
 // 동적 그림자가 없는 광원의 Hair 묵시 길이(화면 배율 곱)와 Eye 길이(world cm — 눈꺼풀·속눈썹)다.
 static const float ContactShadowHairScreenLength = 0.2;
 static const float ContactShadowEyeWorldLength = 0.5;
@@ -54,6 +57,11 @@ bool ContactShadowHitCasts(int2 texel) {
 
 // 화면 ray 하나의 맞은 거리다(UE CastScreenSpaceShadowRay 고전 갈래 — 못 맞으면·화면 밖이면 음수). P는 translated
 // world, L은 광원 쪽 단위 벡터, rayLength는 cm, dither는 [0, 1) 잡음이다. 맞은 texel을 hitTexel에 쓴다.
+//
+// UE와 다른 점(34.2절): 시작 표면의 평면보다 앞에 있는 깊이만 가림으로 친다. 깊이는 texel 중심의 값인데 광선은 그
+// texel의 아무 데나 지나므로, 비스듬히 본 평면에서는 최대 반 texel만큼의 깊이 차이가 광선이 면에서 뜬 높이보다 크다.
+// UE의 식은 그때 평평한 면 전체를 자기 그림자로 검게 칠한다. Hair의 묵시 추적은 자기 자신에 맞아야 하므로 이
+// 검사를 하지 않는다. 반투명 머티리얼의 표면은 깊이 버퍼에 없어 자기에게 맞을 일이 없으므로 역시 하지 않는다.
 float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bool hairNoShadowLight, out int2 hitTexel) {
     hitTexel = int2(0, 0);
     const float4 rayStartClip = mul(float4(P, 1.0), translatedWorldToClip);
@@ -67,7 +75,12 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
     const float stepOffset = dither - 0.5;
     const float stepSize = 1.0 / float(ContactShadowSteps);
     const float compareTolerance = abs(rayDepth.z - rayStart.z) * stepSize * ContactShadowCompareToleranceScale;
-    const float startDepth = CONTACT_SHADOW_DEPTH.Load(int3(ContactShadowTexel(rayStart.xy), 0));
+    const int2 startTexel = ContactShadowTexel(rayStart.xy);
+    const float startDepth = CONTACT_SHADOW_DEPTH.Load(int3(startTexel, 0));
+#if !DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
+    const float2 startSlope = float2(DeviceDepthSlope(CONTACT_SHADOW_DEPTH, startTexel, int2(1, 0), startDepth),
+                                     DeviceDepthSlope(CONTACT_SHADOW_DEPTH, startTexel, int2(0, 1), startDepth));
+#endif
     float sampleTime = stepOffset * stepSize + stepSize;
     float hitDistance = -1.0;
     // 첫 맞음에서 끝난다(UE return — 펼친 반복이라 표지로 막는다).
@@ -79,7 +92,14 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
         // 시작 픽셀 자기 교차를 정확 비교로 피한다(point 표본 깊이 — 그림자 없는 광원의 Hair는 예외, UE).
         if (!ended && (sampleDepth != startDepth || hairNoShadowLight)) {
             const float depthDiff = samplePos.z - sampleDepth;
-            if (abs(depthDiff + compareTolerance) < compareTolerance) {
+#if DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
+            const bool inFrontOfStart = true;
+#else
+            const float startPlane = startDepth + dot(float2(texel - startTexel), startSlope);
+            const bool inFrontOfStart =
+                hairNoShadowLight || sampleDepth - startPlane > compareTolerance * ContactShadowSelfPlaneScale;
+#endif
+            if (inFrontOfStart && abs(depthDiff + compareTolerance) < compareTolerance) {
                 ended = true;
                 hitTexel = texel;
                 // 화면 밖이면 −1(UE NDC [−1, 1] 검사)이다.

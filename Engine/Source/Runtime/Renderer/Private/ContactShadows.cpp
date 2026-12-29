@@ -71,6 +71,24 @@ float ContactDepth(const ContactShadowReferenceInputs& inputs, IntVec2 texel) no
     return inputs.deviceZ[static_cast<usize>(texel.y) * inputs.bufferSize.x + texel.x];
 }
 
+// 한 축으로 한 texel 갈 때의 device Z 차이(셰이더 Common/DeviceDepthSlope.rsh)다. 두 이웃 가운데
+// 가운데와 가까운 쪽을 쓰고, view 사각형 밖의 이웃은 쓰지 않는다. 둘 다 밖이면 0이다.
+double ContactDepthSlope(const ContactShadowReferenceInputs& inputs, IntVec2 texel, IntVec2 axis,
+                         double centerZ) noexcept {
+    const IntVec2 before = texel - axis;
+    const IntVec2 after = texel + axis;
+    const bool hasBefore = before.x >= inputs.viewRectMin.x && before.y >= inputs.viewRectMin.y;
+    const bool hasAfter = after.x < inputs.viewRectMin.x + inputs.viewRectSize.x &&
+                          after.y < inputs.viewRectMin.y + inputs.viewRectSize.y;
+    const double beforeDelta =
+        hasBefore ? centerZ - static_cast<double>(ContactDepth(inputs, before)) : 0.0;
+    const double afterDelta =
+        hasAfter ? static_cast<double>(ContactDepth(inputs, after)) - centerZ : 0.0;
+    const bool usesAfter =
+        hasAfter && (!hasBefore || math::Abs(afterDelta) < math::Abs(beforeDelta));
+    return usesAfter ? afterDelta : beforeDelta;
+}
+
 // 화면 ray 하나(셰이더 ContactShadowRayCast)다. 맞은 거리(못 맞으면·화면 밖이면 음수)를 돌려주고
 // 맞은 texel을 hit에 쓴다. 끝나기 전 step의 판정이 경계에 걸리면 ambiguous를 세운다.
 double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p, const Vec3d& l,
@@ -93,8 +111,15 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
     const double stepSize = 1.0 / static_cast<double>(ContactShadowSteps);
     const double tolerance =
         math::Abs(depthZ - start.z) * stepSize * ContactShadowCompareToleranceScale;
-    const float startDepth =
-        ContactDepth(inputs, ContactTexel(start.x, start.y, inputs, ambiguous));
+    const IntVec2 startTexel = ContactTexel(start.x, start.y, inputs, ambiguous);
+    const float startDepth = ContactDepth(inputs, startTexel);
+    // 자기 자신에 맞아야 하는 Hair의 묵시 추적과 깊이 버퍼에 없는 반투명 표면은 시작 면을 보지
+    // 않는다.
+    const bool testsStartPlane = !hairNoShadowLight && !inputs.materialRule;
+    const double slopeX =
+        ContactDepthSlope(inputs, startTexel, IntVec2(1, 0), static_cast<double>(startDepth));
+    const double slopeY =
+        ContactDepthSlope(inputs, startTexel, IntVec2(0, 1), static_cast<double>(startDepth));
     double sampleTime = (dither - 0.5) * stepSize + stepSize;
     for (uint32 index = 0; index < ContactShadowSteps; ++index) {
         const Vec3d sample = start + step * sampleTime;
@@ -105,8 +130,17 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
         if (sampleDepth != startDepth || hairNoShadowLight) {
             const double difference = sample.z - static_cast<double>(sampleDepth);
             const double margin = math::Abs(difference + tolerance) - tolerance;
-            ambiguous = ambiguous || math::Abs(margin) < ContactHitMargin * tolerance;
-            if (margin < 0.0) {
+            const double startPlane = static_cast<double>(startDepth) +
+                                      (texel.x - startTexel.x) * slopeX +
+                                      (texel.y - startTexel.y) * slopeY;
+            const double rise = static_cast<double>(sampleDepth) - startPlane -
+                                tolerance * ContactShadowSelfPlaneScale;
+            const double edge = ContactHitMargin * tolerance;
+            // 두 판정 가운데 하나가 확실히 아니면 다른 하나가 경계에 걸려도 결과가 같다.
+            ambiguous = ambiguous ||
+                        (math::Abs(margin) < edge && (!testsStartPlane || rise > -edge)) ||
+                        (testsStartPlane && math::Abs(rise) < edge && margin < edge);
+            if (margin < 0.0 && (!testsStartPlane || rise > 0.0)) {
                 hit = texel;
                 const bool onScreen =
                     -1.0 < sample.x && sample.x < 1.0 && -1.0 < sample.y && sample.y < 1.0;

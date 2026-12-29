@@ -185,6 +185,78 @@ TEST(ContactShadows_ReferenceOccludesBeforeTheOccluder) {
     CHECK(Near(data.occlusion[5], 0.3));
 }
 
+// 비스듬히 본 평면(픽셀마다 device Z 0.06씩 앞으로 온다)을 낮은 빛이 스친다. 광선은 픽셀마다
+// 0.065씩 떠올라 늘 면보다 앞이지만, 반 texel 넘게 가면 읽는 깊이는 다음 texel의 것이라 광선보다
+// 앞이다. 평면은 자기를 가리지 않고, 그 위로 솟은 두 픽셀은 앞 픽셀을 가린다. 어느 프레임의
+// 잡음에서도 같다.
+TEST(ContactShadows_ReferenceKeepsASlantedPlaneLit) {
+    constexpr float FirstZ = 0.02f;
+    constexpr float SlopeZ = 0.06f;
+    constexpr float RiseZ = 0.1f;
+    // ndc 한 픽셀(0.125)에 0.065를 오르는 단위 벡터다.
+    constexpr double LightX = 0.88723;
+    constexpr double LightZ = 0.46136;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    render::ContactShadowLight light = ShadowedLight();
+    light.direction = Vec3d(LightX, 0.0, LightZ);
+    bool blocked[ContactTestWidth] = {};
+    for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            data.deviceZ[x] = FirstZ + SlopeZ * static_cast<float>(x);
+        }
+
+        render::ContactShadowReferenceInputs inputs = data.Inputs();
+        inputs.frameIndexMod8 = frame;
+        CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                    data.ambiguous.View()));
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            CHECK(data.occlusion[x] == 0.0f);
+        }
+
+        for (int32 x = ContactTestOccluderFirst; x <= ContactTestOccluderLast; ++x) {
+            data.deviceZ[x] += RiseZ;
+        }
+
+        CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                    data.ambiguous.View()));
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            blocked[x] = blocked[x] || data.occlusion[x] > 0.0f;
+        }
+
+        // 광선은 잡음에 따라 최대 5.7픽셀을 간다. 솟은 곳이 그보다 먼 픽셀은 밝다.
+        CHECK(data.occlusion[0] == 0.0f && data.occlusion[2] == 0.0f);
+    }
+
+    CHECK(blocked[ContactTestOccluderFirst - 1]);
+    CHECK(blocked[ContactTestOccluderFirst - 2]);
+}
+
+// 기울기는 view 사각형 안의 이웃으로만 구한다. 옆 view의 깊이가 어떤 값이어도 가장자리 픽셀의
+// 결과가 같다.
+TEST(ContactShadows_ReferenceIgnoresTheNeighborView) {
+    constexpr int32 ViewWidth = 8;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    render::ContactShadowLight light = ShadowedLight();
+    light.direction = Vec3d(0.88723, 0.0, 0.46136);
+    const float neighbors[] = {0.0f, 0.5f, 1.0f};
+    for (const float neighbor : neighbors) {
+        for (int32 x = 0; x < ContactTestWidth; ++x) {
+            data.deviceZ[x] = x < ViewWidth ? neighbor : 0.02f + 0.06f * static_cast<float>(x);
+        }
+
+        render::ContactShadowReferenceInputs inputs = data.Inputs();
+        inputs.viewRectMin = IntVec2(ViewWidth, 0);
+        inputs.viewRectSize = IntVec2(ViewWidth, 1);
+        CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                    data.ambiguous.View()));
+        for (int32 x = ViewWidth; x < ContactTestWidth; ++x) {
+            CHECK(data.occlusion[x] == 0.0f);
+        }
+    }
+}
+
 // 길이 규칙: 평가 대상이 아니면 0, 동적 그림자가 없으면 원본 길이를 버린다(DefaultLit 0), 그래도
 // Eye 픽셀은 0.5 world 길이로 추적한다. 화면 길이(양수)는 직교 배율 1이다. 하늘·Unlit은 0이다.
 TEST(ContactShadows_ReferenceLengthRules) {

@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 912(2026-12-29): contact shadow에서 시작 면보다 앞에 있는 깊이만 가림으로 친다(34.2절). 비스듬히 본 평평한 면이 자기 그림자로 검어지던 UE 식의 오차를 고쳤다. decal의 깊이 기울기 함수를 `Common/DeviceDepthSlope.rsh`로 옮겨 함께 쓴다. 엔진 셰이더가 바뀌어 다시 쿠킹해야 한다.
 - 개정 911(2026-12-28): 렌더 lane이 바뀔 때만 그리는 view(`ViewDesc::realtimeUpdate`가 거짓)를 더 그려 달라고 게임 lane에 알린다: `RendererLaneScenes::ViewsToRedraw`, `SceneLaneRenderer::TakeViewsToRedraw`, `LaneSceneRenderer::IsWaitingForViews`. 지금은 가상 텍스처만 쓴다(VirtualTexture 4.6절).
 - 개정 910(2026-12-28): 보기 모드 `VirtualTextureResidency`(9)와 `VirtualTexturePages`(10), 후처리 사슬의 글자 단 `PostChainStage::OverlayText`를 더한다(42.5h절). `PostChainScreenSize`가 사슬이 그리는 화면의 크기를 돌려준다.
 - 개정 909(2026-12-28): 지형의 구멍을 거리장과 Radia 카드에 넣는다(37.5s절 RDD161). 지형 모듈이 구멍 weightmap과 channel을 채우고, 구멍을 칠하면 `TerrainRenderDesc::holeRevision`이 올라 그 자리의 거리장과 카드와 voxel을 다시 만든다.
