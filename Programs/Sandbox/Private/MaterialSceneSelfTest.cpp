@@ -12686,6 +12686,7 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TN renderer opens with its material context");
+    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -12746,6 +12747,12 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
     const render::RenderLightAdd shadowLight{
         render::RenderLightId{SlotHandle{ToonSceneShadowLight, 1}},
         ToonSceneLight(ToonSceneShadowLight)};
+    // 상자 대신 볼륨 라이트맵이 같은 태양을 가린다.
+    const render::RenderLightUpdate bakedLight{shadowLight.id, ToonSceneBakedLight()};
+    ToonSceneVolume volume;
+    const render::RenderVolumeLightmapAdd volumeAdd{
+        render::RenderVolumeLightmapId{SlotHandle{0, 1}}, volume.Desc()};
+    const render::RenderVolumeLightmapUse volumeUse{volumeAdd.id, true};
     const render::RenderSkyLightDesc sky = SceneESkyLight();
     const render::ViewDesc view =
         MakeToonSceneView(run == ToonSceneRun::ForwardPlus ? render::RenderPath::ForwardPlus
@@ -12778,6 +12785,8 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
             packet.changes.adds = Span<const render::RenderInstanceAdd>(&instances[WallIndex], 1);
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = sky;
+            packet.changes.volumeLightmapAdds =
+                Span<const render::RenderVolumeLightmapAdd>(&volumeAdd, 1);
         } else {
             packet.changes.materialAssignments =
                 Span<const render::RenderMaterialAssignment>(&assignment, 1);
@@ -12792,6 +12801,12 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&shadowLight, 1);
             packet.changes.adds =
                 Span<const render::RenderInstanceAdd>(&instances[OccluderIndex], 1);
+        } else if (kind == ToonSceneFrame::ShadowVolume) {
+            packet.changes.removes =
+                Span<const render::RenderInstanceId>(&instances[OccluderIndex].id, 1);
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&bakedLight, 1);
+            packet.changes.volumeLightmapUses =
+                Span<const render::RenderVolumeLightmapUse>(&volumeUse, 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -12820,6 +12835,10 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
                       "scene TN lights toon pixels in their own deferred passes");
             }
 
+            if (ok && kind == ToonSceneFrame::ShadowVolume) {
+                images.readsMasks = renderer.Views()[0].readsStaticShadows;
+            }
+
             if (ok && read) {
                 auto handle = graph.ExportTexture(outputs[0].sceneColor);
                 ok = handle.IsOk();
@@ -12835,10 +12854,15 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
                        graph.LastError().Data());
             }
 
+            gpu.FinishVolumeLightmaps(executed.IsOk(), frameRetired);
             ok = executed.IsOk();
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene TN frame");
+        if (ok && step == 0) {
+            Check(volume.IsReady(), "scene TN uploads its volume lightmap in one frame");
+        }
+
         if (ok && read) {
             const usize bytes =
                 static_cast<usize>(ToonSceneSize.x) * static_cast<usize>(ToonSceneSize.y) * 8;
@@ -17475,6 +17499,7 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
     Check(opened, "the scene RS renderer opens with its material context");
     const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
     renderer.SetRaySceneCaps(rayCaps);
+    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
@@ -18660,6 +18685,25 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
     complete = complete && BuildVolumeLightmapSceneParticle(particleObject.id, material,
                                                             meshAdds[0].id, origin, particles);
 
+    // preshadow 프레임의 판과 태양을 가리는 구운 상자, 볼륨 밖의 판이다.
+    render::RenderInstanceAdd receiver;
+    receiver.id = render::RenderInstanceId{SlotHandle{InstanceCount + 1, 1}};
+    receiver.desc = instances[static_cast<uint32>(VolumeLightmapScenePlate::Unmarked)].desc;
+    receiver.desc.flags |= render::RenderInstanceCastShadow;
+    render::RenderInstanceAdd sunBlocker = instances[VolumeLightmapScenePlateCount];
+    sunBlocker.id = render::RenderInstanceId{SlotHandle{InstanceCount + 2, 1}};
+    sunBlocker.desc.localToWorld = VolumeLightmapSceneSunBlocker(origin);
+    sunBlocker.desc.actorWorldPosition = sunBlocker.desc.localToWorld.GetTranslation();
+    render::RenderInstanceAdd outsidePlate =
+        instances[static_cast<uint32>(VolumeLightmapScenePlate::Unmarked)];
+    outsidePlate.id = render::RenderInstanceId{SlotHandle{InstanceCount + 3, 1}};
+    outsidePlate.desc.localToWorld = VolumeLightmapSceneOutsidePlate(origin);
+    outsidePlate.desc.actorWorldPosition = outsidePlate.desc.localToWorld.GetTranslation();
+    const render::RenderInstanceId particleObjectRemoves[] = {particleObject.id};
+    const render::RenderInstanceAdd preshadowAdds[] = {receiver, sunBlocker};
+    const render::RenderInstanceId preshadowRemoves[] = {receiver.id, sunBlocker.id};
+    VolumeLightmapScenePreshadows preshadows;
+
     VolumeLightmapSceneVolume base(allocator);
     VolumeLightmapSceneVolume part(allocator);
     complete = complete && base.Build(origin, false) && part.Build(origin, true);
@@ -18681,6 +18725,16 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                                                     VolumeLightmapSceneLight(sceneFrame, origin)};
         const render::ViewDesc view = MakeVolumeLightmapSceneView(path, sceneFrame, origin);
         const uint64 frame = BakedSceneFrame(step);
+        // 뒤의 프레임에는 안개가 없어 나머지 설정이 기본값이어도 된다.
+        const bool drawsPreshadow = sceneFrame == VolumeLightmapSceneFrame::PreshadowFull ||
+                                    sceneFrame == VolumeLightmapSceneFrame::PreshadowFaded ||
+                                    sceneFrame == VolumeLightmapSceneFrame::PreshadowGone;
+        if (drawsPreshadow) {
+            render::RendererSystemSettings settings;
+            settings.shadows = VolumeLightmapSceneShadowSettings(sceneFrame, desc.shadows);
+            renderer.SetSystemSettings(settings);
+        }
+
         render::RenderVolumeLightmapUse use;
         render::RendererFramePacket packet;
         packet.scene = VolumeLightmapSceneId;
@@ -18738,6 +18792,14 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.adds = Span<const render::RenderInstanceAdd>(&particleObject, 1);
             packet.particles = particles.Packet();
             break;
+        case VolumeLightmapSceneFrame::PreshadowFull:
+            packet.changes.removes = particleObjectRemoves;
+            packet.changes.adds = preshadowAdds;
+            break;
+        case VolumeLightmapSceneFrame::OutsideVolume:
+            packet.changes.removes = preshadowRemoves;
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&outsidePlate, 1);
+            break;
         default:
             break;
         }
@@ -18766,6 +18828,19 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
             Check(!ok || !layeredStorage ||
                       outputs[0].deferredStorage == render::DeferredStorage::LayeredSurface,
                   "scene VL draws with the requested surface storage");
+            if (ok && drawsPreshadow) {
+                double& fade =
+                    sceneFrame == VolumeLightmapSceneFrame::PreshadowFull    ? preshadows.full
+                    : sceneFrame == VolumeLightmapSceneFrame::PreshadowFaded ? preshadows.faded
+                                                                             : preshadows.gone;
+                for (const render::ShadowViewSetup& setup : renderer.Shadows().views) {
+                    if (setup.kind == render::ShadowViewKind::Object &&
+                        setup.casters == render::ShadowCasterSet::Baked) {
+                        fade = static_cast<double>(setup.fadeAlpha);
+                    }
+                }
+            }
+
             if (sceneFrame == VolumeLightmapSceneFrame::SunMasked) {
                 readsMasks = ok && renderer.Views()[0].readsStaticShadows;
             } else if (ok && sceneFrame == VolumeLightmapSceneFrame::Fog) {
@@ -18825,8 +18900,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
         printf("    scene VL %s at (%.0f, %.0f, %.0f)\n",
                path == render::RenderPath::Deferred ? "Deferred" : "Forward+", origin.x, origin.y,
                origin.z);
-        CheckVolumeLightmapScene(images, base, part, sky, origin, layeredStorage, readsMasks,
-                                 &Check);
+        CheckVolumeLightmapScene(images, base, part, sky, preshadows, origin, layeredStorage,
+                                 readsMasks, &Check);
         CheckVolumeLightmapSceneSamples(images, base, part, origin, path, &Check);
         CheckVolumeLightmapSceneFog(images, base, fogVolume, origin, readsMasks, &Check);
     }
