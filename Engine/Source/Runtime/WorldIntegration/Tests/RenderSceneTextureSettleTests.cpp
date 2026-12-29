@@ -10,7 +10,7 @@ using namespace rocks;
 using namespace rocks::test::render_scene_test_support;
 using namespace rocks::test::runtime_material_test_support;
 
-namespace render_scene_texture_settle_tests_file {
+namespace rocks::render_scene_texture_settle_tests_file {
 
 constexpr AssetId ShapeTexture{Guid{0x5254535400000000ull, 1}};
 constexpr AssetId ColorTexture{Guid{0x5254535400000000ull, 2}};
@@ -66,9 +66,9 @@ struct SettleRig : SceneRig {
     RenderSceneFrame frame;
 };
 
-} // namespace render_scene_texture_settle_tests_file
+} // namespace rocks::render_scene_texture_settle_tests_file
 
-using namespace render_scene_texture_settle_tests_file;
+using namespace rocks::render_scene_texture_settle_tests_file;
 
 // 마스크 머티리얼은 쓰는 텍스처가 다 올라올 때마다 한 번 다시 보낸다. 거부되면 다시 싣는다. 쓰지
 // 않는 텍스처는 상관없다.

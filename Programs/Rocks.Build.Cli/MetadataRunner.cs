@@ -331,10 +331,9 @@ public static class MetadataRunner
                 // 인자는 응답 파일로 넘긴다: 헤더가 많은 모듈은 --input·--include 쌍만으로 Windows 명령줄 상한(32,767자)을 넘는다
                 // (Docs/Design/ReflectionGeneratedSources.ko.md 6.3절). 파일은 한 줄에 인자 하나이고 모듈 출력 루트 밖(stage 바로
                 // 아래)에 둔다 — 출력 루트 안이면 --check의 남는 파일 검사와 게시 대상에 섞인다.
-                string responseFile = Path.Combine(stage, run.Name + ".metacompiler.rsp");
-                File.WriteAllText(responseFile, string.Join('\n', arguments.Skip(1)) + "\n", new System.Text.UTF8Encoding(false));
+                string response = MetadataActions.WriteResponseFile(Path.Combine(stage, run.Name + ".metacompiler.rsp"), arguments.Skip(1));
                 long moduleStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                var generated = await Service().RunAsync(["@" + responseFile], MetaCompilerModuleTimeout, cancellationToken);
+                var generated = await Service().RunAsync([response], MetaCompilerModuleTimeout, cancellationToken);
                 TimeSpan moduleElapsed = System.Diagnostics.Stopwatch.GetElapsedTime(moduleStart);
                 Console.Write(generated.StdOut);
                 Console.Error.Write(generated.StdErr);
@@ -380,10 +379,10 @@ public static class MetadataRunner
                     string shadowBinding = shadowRoot + MetadataModule.BindingSchemaSuffix;
                     string shadowInventory = shadowRoot + ".inventory.json";
                     List<string> shadowArguments = MetadataFrontEnds.ShadowArguments(arguments, shadowRoot, shadowDescriptor, shadowBinding, shadowInventory);
-                    string shadowResponse = Path.Combine(stage, run.Name + ".frontend-shadow.rsp");
-                    File.WriteAllText(shadowResponse, string.Join('\n', shadowArguments.Skip(1)) + "\n", new System.Text.UTF8Encoding(false));
+                    string shadowResponse = MetadataActions.WriteResponseFile(Path.Combine(stage, run.Name + ".frontend-shadow.rsp"),
+                        shadowArguments.Skip(1));
                     long shadowStart = System.Diagnostics.Stopwatch.GetTimestamp();
-                    var shadowRun = await Service().RunAsync(["@" + shadowResponse], MetaCompilerModuleTimeout, cancellationToken);
+                    var shadowRun = await Service().RunAsync([shadowResponse], MetaCompilerModuleTimeout, cancellationToken);
                     lock (moduleGate)
                     {
                         if (reports.TryGetValue(run.Name, out System.Text.Json.Nodes.JsonObject? shadowEntry))

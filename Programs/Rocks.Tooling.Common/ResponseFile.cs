@@ -135,6 +135,45 @@ public static class ResponseFile
         return length;
     }
 
+    /// <summary>
+    /// POSIX 호스트의 기준(인자 영역 byte)이다. macOS ARG_MAX(1 MiB, 환경 포함)보다 훨씬 작게 잡아 환경 크기와 무관하게 안전하다.
+    /// 이보다 짧은 명령은 지금처럼 직접 넘긴다 — macOS는 CI에서만 검증하므로 실제로 필요한 경우에만 경로를 바꾼다.
+    /// </summary>
+    public const long PosixArgumentLimit = 128 * 1024;
+
+    /// <summary>
+    /// Windows 배치 파일 도구(<c>.cmd</c>·<c>.bat</c> — <c>--compiler</c>나 PATH의 wrapper)의 기준이다. CreateProcess가 배치 파일을
+    /// <c>cmd.exe /c</c>로 실행하므로 cmd.exe의 명령줄 한계 8,191자가 적용된다. cmd.exe 경로와 <c>/c</c> 몫으로 512자를 남긴다.
+    /// </summary>
+    public const int WindowsBatchCommandLineLimit = 8191 - 512;
+
+    /// <summary>
+    /// 이 호스트에서 그대로는 프로세스를 시작할 수 없는(또는 기준을 넘는) 명령이면 참이다. Windows는 .NET이 만드는 명령줄이
+    /// <see cref="WindowsCommandLineLimit"/>(끝 NUL 포함, 배치 파일 도구는 <see cref="WindowsBatchCommandLineLimit"/>)를
+    /// 넘을 때, POSIX는 인자 영역이 <see cref="PosixArgumentLimit"/>를 넘을 때다.
+    /// </summary>
+    public static bool ExceedsHostLimit(string tool, IReadOnlyList<string> arguments)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return PosixArgumentBytes(tool, arguments) > PosixArgumentLimit;
+        }
+
+        int limit = IsBatchFile(tool) ? WindowsBatchCommandLineLimit : WindowsCommandLineLimit;
+        return WindowsCommandLineLength(tool, arguments) + 1 > limit;
+    }
+
+    /// <summary>이 호스트의 기준을 진단 문구로 돌려준다(예: "limit 32767 including NUL").</summary>
+    public static string LimitText(string tool) => !OperatingSystem.IsWindows()
+        ? $"response file threshold {PosixArgumentLimit} argument bytes"
+        : IsBatchFile(tool)
+            ? $"limit {WindowsBatchCommandLineLimit} for a batch file run by cmd.exe"
+            : $"limit {WindowsCommandLineLimit} including NUL";
+
+    private static bool IsBatchFile(string tool) =>
+        Path.GetExtension(tool).Equals(".cmd", StringComparison.OrdinalIgnoreCase) ||
+        Path.GetExtension(tool).Equals(".bat", StringComparison.OrdinalIgnoreCase);
+
     // .NET PasteArguments(Windows)와 같은 규칙이다 — 그래서 WindowsCommandLineLength가 실제 명령줄 길이와 같다.
     private static string QuoteWindows(string argument)
     {

@@ -9,7 +9,7 @@
 using namespace rocks;
 using namespace rocks::material;
 
-namespace material_texture_sample_scale_tests_file {
+namespace rocks::material_texture_sample_scale_tests_file {
 
 constexpr float Infinite = platform::PlatformMath::Infinity<float>();
 
@@ -77,9 +77,9 @@ bool Rejects(Edit edit) noexcept {
     return list.ready && list.Check() == ErrorCode::CorruptData;
 }
 
-} // namespace material_texture_sample_scale_tests_file
+} // namespace rocks::material_texture_sample_scale_tests_file
 
-using namespace material_texture_sample_scale_tests_file;
+using namespace rocks::material_texture_sample_scale_tests_file;
 
 // 배율은 행렬의 작은 특이값이다. 매우 크거나 작은 계수에서도 자릿수를 잃지 않는다.
 TEST(MaterialTextureSampleScale_SmallestSingularValue) {

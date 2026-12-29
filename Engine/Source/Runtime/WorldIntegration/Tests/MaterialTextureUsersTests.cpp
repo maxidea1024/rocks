@@ -13,7 +13,7 @@
 // TextureStreaming 5.8.1절).
 using namespace rocks;
 
-namespace material_texture_users_tests_file {
+namespace rocks::material_texture_users_tests_file {
 
 constexpr uint32 UsedTextureCount = 3;
 
@@ -66,9 +66,9 @@ struct UserInput {
     Array<material::MaterialParameterInfo> parameters;
 };
 
-} // namespace material_texture_users_tests_file
+} // namespace rocks::material_texture_users_tests_file
 
-using namespace material_texture_users_tests_file;
+using namespace rocks::material_texture_users_tests_file;
 
 // 셰이더 하나라도 모든 mip이 필요하면 그 칸은 Full이다. 다른 셰이더가 뒤에서 달리 읽어도 그렇다.
 TEST(WorldIntegration_MaterialTextureUsersOfAnyShader) {

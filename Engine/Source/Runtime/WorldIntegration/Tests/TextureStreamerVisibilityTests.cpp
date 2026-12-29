@@ -9,7 +9,7 @@
 using namespace rocks;
 using namespace rocks::texture_streamer_test;
 
-namespace texture_streamer_visibility_tests_file {
+namespace rocks::texture_streamer_visibility_tests_file {
 
 using streaming::residency_test::Above;
 using streaming::residency_test::Back;
@@ -65,9 +65,9 @@ bool IsGracePeriod(uint32 ticks, uint32 framesPerUpdate = 1) noexcept {
     return ticks > 30 && ticks <= 31 + 3 * framesPerUpdate;
 }
 
-} // namespace texture_streamer_visibility_tests_file
+} // namespace rocks::texture_streamer_visibility_tests_file
 
-using namespace texture_streamer_visibility_tests_file;
+using namespace rocks::texture_streamer_visibility_tests_file;
 
 // 고개를 돌려도 잠깐은 그대로이고, 그 뒤 한 mip 낮아진다. 입력이 바뀌지 않아도 시간이 지나면
 // 계산한다. 다시 보면 곧바로 돌아온다.

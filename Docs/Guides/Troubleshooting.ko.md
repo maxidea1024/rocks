@@ -892,6 +892,13 @@
 - **원인:** 장치가 끊긴 것을 실패한 호출이 아니라 fence의 완료 값으로 먼저 알 때가 있다. 그 길은 손실만 알리고 이유를 남기지 않았다.
 - **고침:** D3D12와 D3D11 모두, 어느 길로 알든 `GetDeviceRemovedReason`의 값을 Error로 한 번 남긴다. `DXGI_ERROR_DEVICE_HUNG`이면 GPU 작업 하나가 너무 오래 걸렸거나 잘못된 명령이고, `DXGI_ERROR_DEVICE_RESET`이나 `DXGI_ERROR_DRIVER_INTERNAL_ERROR`면 드라이버 쪽부터 본다.
 
+### 7.46 빌드가 `파일 이름이나 확장명이 너무 깁니다`로 멈춘다
+
+- **증상:** `ROCKS-BUILD-ERROR: An error occurred trying to start process 'dotnet'` 뒤에 이 문구가 나온다. 같은 커밋이 짧은 폴더에서는 빌드된다.
+- **원인:** 파일 이름이 아니라 명령줄이 길다. Windows는 명령줄을 32,767자까지만 받는다. include 디렉터리마다 작업 폴더의 전체 경로가 들어가므로, 폴더가 깊고 의존 모듈이 많으면 넘는다.
+- **고침:** 도구에 인자를 파일로 넘긴다. MetaCompiler에는 `MetadataActions.WriteResponseFile`, clang에는 `ResponseFile`을 쓴다. 컴파일, 링크, 메타 단계는 이미 그렇게 한다. 새 단계를 더할 때 include 목록을 명령줄로 넘기지 않는다.
+- **바로 피하는 법:** 작업 폴더를 드라이브 가까이로 옮긴다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
