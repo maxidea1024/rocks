@@ -50,7 +50,7 @@ World `PrimitiveComponent`(UE 이름, 모두 const — 상태를 바꾸지 않�
 - line은 길이가 `KindaSmallNumber` 이하면 거짓이다(`PIC:917–919`). sweep은 `shape.IsNearlyZero()`면 line이다(`PIC:1009–1011`). sweep 길이 0은 시작 겹침만 찾는다(7.1.8절과 같다).
 - 원소마다 가장 가까운 hit를 보고 그중 가장 가까운 하나다. fraction이 같으면 원소 순서가 먼저인 것이다(UE `Distance < BestHit.Distance` — 형상 순서상 먼저).
 - `blockingHit`는 거짓이다(UE `BuildOverlapAll` → `CalcQueryHitType` Touch — CollisionConversions.cpp:362–365).
-- 위치·법선·시작 겹침은 장면 질의 규칙 그대로다: line 시작 겹침은 점 = 시작·법선 = −trace 방향(7.1.7절), sweep 시작 겹침은 MTD(7.1.8절), 구·캡슐이 상자를 맞히면 맞서는 면 법선(7.1.8절). 단면 삼각형 메시 뒷면은 line·길이 있는 sweep에서 버리고, 양면 메시 뒷면 ray hit는 법선을 ray 쪽으로 뒤집는다(7.1.29절 PH6d2).
+- 위치·법선·시작 겹침은 장면 질의 규칙 그대로다: line 시작 겹침은 점 = 시작·법선 = −trace 방향(7.1.7절), sweep 시작 겹침은 MTD(7.1.8절), 구·캡슐이 상자·볼록·메시·heightfield를 맞히면 맞서는 면 법선(4.5.1절). 단면 삼각형 메시 뒷면은 line·길이 있는 sweep에서 버리고, 양면 메시 뒷면 ray hit는 법선을 ray 쪽으로 뒤집는다(7.1.29절 PH6d2).
 - `component`·`actor`·`item`·`boneName`·`elementIndex`는 맞은 부분 값이다. `physicalMaterial`·`surfaceType`은 line trace의 `returnPhysicalMaterial`일 때만 채운다(UE `SweepComponent`는 재질을 채우지 않는다 — `PIC:1102` bReturnPhysMat 거짓).
 
 ### 11.2.4 overlap·거리

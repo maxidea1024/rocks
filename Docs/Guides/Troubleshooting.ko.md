@@ -72,7 +72,9 @@
 | 새 pass의 셰이더는 컴파일되는데 렌더러가 열리지 않는다 | 5.10 |
 | OpenGL ES 형식에서만 정점·픽셀 셰이더가 컴파일되지 않는다 | 5.11 |
 | 엔진 셰이더는 모두 쿠킹되는데 프로젝트를 쿠킹하면 입자 머티리얼만 실패한다 | 5.12 |
-| 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다 | 5.13 |
+| 지형이나 양면 메시에 살짝 파묻힌 물체가 위로 떠나지 못한다 | 5.13 |
+| 바닥에 딱 맞게 놓인 상자가 들어 올려지지 않는다. 평평한 메시 바닥에서 벽 같은 법선이 나온다 | 5.14 |
+| 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다 | 5.15 |
 | 전체 화면을 켜면 고른 해상도가 아니라 모니터 해상도가 된다 | 6.1 |
 | 다른 컴퓨터에서 스플래시만 보이고 꺼진다 | 6.2 |
 | DLSS와 XeSS가 unsupported로 나온다 | 6.3 |
@@ -128,8 +130,10 @@
 | 다시 쿠킹했는데 장면 시험이 옛 결과로 실패한다 | 7.41 |
 | Sandbox에서 텍스처 스트리밍이 전혀 일어나지 않는다 | 7.42 |
 | 텍스처를 CPU 전용으로 바꿔도 머티리얼 노드에 앞 그림이 남는다 | 7.43 |
-| 시험 파일을 더했더니 EngineTests만 `reference to ... is ambiguous`로 컴파일되지 않는다 | 7.44 |
-| GPU 장치가 끊겼는데(`Destroyed`) 로그에 이유가 없다 | 7.45 |
+| `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다 | 7.44 |
+| 시험 파일을 더했더니 EngineTests만 `reference to ... is ambiguous`로 컴파일되지 않는다 | 7.45 |
+| GPU 장치가 끊겼는데(`Destroyed`) 로그에 이유가 없다 | 7.46 |
+| 빌드가 `파일 이름이나 확장명이 너무 깁니다`로 멈춘다 | 7.48 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -145,6 +149,7 @@
 | 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다 | 8.13 |
 | self-test에서 패널을 닫고 다시 여는 검사만 실패한다 | 8.14 |
 | 한글이나 기호가 든 글자만 빠지거나, 그 글자에서 출력이 끊긴다 | 8.15 |
+| 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다 | 8.16 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -500,7 +505,25 @@
 - **원인:** 머티리얼 pass가 `varyings.instanceIndex`를 직접 읽었다. sprite와 ribbon의 정점 입력에는 이 값이 없다. mesh 입자에는 있지만 GPU Scene의 행이 아니라서, 컴파일돼도 다른 물체의 행을 읽는다.
 - **고침:** 정점 입력마다 다른 값은 그 정점 입력이 주는 함수로 얻는다. 머티리얼 셰이더를 고치면 EngineTests의 `MaterialParticleSupply_Compile`로 정점 입력을 모두 컴파일해 본다.
 
-### 5.13 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다
+### 5.13 지형이나 양면 메시에 살짝 파묻힌 물체가 위로 떠나지 못한다
+
+- **증상:** 바닥에 1 mm 안쪽으로 파묻힌 형상을 위로 sweep하면 `time` 0에서 막히고 `normal`이 아래를 본다. 더 깊으면 시작 겹침인데 `penetrationDepth`가 0이다. 완만한 능선에 비스듬히 내려앉을 때도 `normal`이 땅속을 볼 수 있다.
+- **조건:** 뒷면도 맞는 바닥(지형, 양면 메시)이고, 이웃 삼각형과 꺾인 각이 5도보다 작거나 오목하게 만날 때다. 단면 메시는 뒷면 hit를 버려서 괜찮다.
+- **원인:** Jolt 형상 질의의 기본 설정이 완만한 모서리의 접촉 법선을 삼각형 법선으로 바꾸고, 이동 방향으로 뒷면이면 뒤집는다.
+- **확인한 방법:** Jolt만 쓰는 작은 프로그램에서 4도 능선에 구를 204번 내렸다. 기본 설정은 삼각형 차례에 따라 16번이나 188번 땅속을 봤고, `CollideWithAll`은 0번이다. 평평한 바닥에 1 mm 파묻힌 구를 위로 옮기면 기본 설정의 법선은 (0, 0, −1), `CollideWithAll`은 (0, 0, 1)이다.
+- **고침:** 형상 질의의 Jolt 설정을 `JoltQuerySettings.h`로 모으고 `EActiveEdgeMode::CollideWithAll`로 한다. 새 형상 질의도 이 함수로 설정을 만든다.
+- **스펙:** [물리 모듈 4.5.2절](../Design/PhysicsModule/04-Queries.ko.md).
+
+### 5.14 바닥에 딱 맞게 놓인 상자가 들어 올려지지 않는다
+
+- **증상:** 바닥이나 벽에 맞닿은 상자를 떼어 놓는 sweep 이동이 `time` 0에서 막힌다. `normal`이 접촉면이 아니라 이동을 정확히 마주 본다. 비슷한 증상으로, 메시 바닥에 조금 파묻힌 채 움직이면 평평한 곳에서 옆을 보는 법선이 나온다.
+- **조건:** 간격이 0–0.01 cm인 채 sweep을 시작할 때다. 대상이 상자·볼록·메시·지형 어느 것이든 같다. 구와 캡슐은 괜찮다. 옆을 보는 법선은 형상이 삼각형 이음매를 조금 넘었을 때 `All` 질의와 컴포넌트 이동에서 나온다.
+- **원인:** Jolt cast는 겹치지 않고 닿기만 한 채 시작하면 접촉 법선 대신 sweep 방향을 돌려준다. 이음매 쪽은 삼각형마다 따로 판정해서, 조금 넘어간 삼각형이 옆으로 미는 짧은 길을 답한다.
+- **확인한 방법:** Jolt만 쓰는 작은 프로그램에서 상자를 바닥에 놓고 위와 옆으로 옮겼다. 법선이 각각 (0, 0, −1)과 (−1, 0, 0)이었고, 1 mm 여유를 둔 제자리 충돌은 두 번 다 (0, 0, 1)이다.
+- **고침:** 닿기만 한 접촉은 축을 다시 구하고(`RefineStartHits`), `All`은 이웃 삼각형이 이미 말한 모서리 접촉을 버린다(`MarkSeamContacts`). 벽과 5도 이상인 오르막의 hit는 남는다.
+- **스펙:** [물리 모듈 4.5.3절](../Design/PhysicsModule/04-Queries.ko.md).
+
+### 5.15 라이트맵이 있는 장면에서 반복하는 텍스처가 줄무늬로 늘어난다
 
 - **증상:** 벽돌이나 바닥 타일이 첫 타일 밖에서 가장자리 색의 긴 줄로 늘어난다. 같은 머티리얼도 물체마다 다르고, 그리기 순서가 바뀌면 다른 물체가 늘어난다.
 - **조건:** 라이트맵이나 볼륨 라이트맵으로 그리는 물체와, 바인딩 배치가 다른 머티리얼이 한 프레임에 섞일 때다. 텍스처 에셋의 주소 방식은 Wrap이다.
@@ -719,6 +742,7 @@
 - **증상:** `constexpr variable ... must be initialized by a constant expression`. `EngineTests`와 `EditorTests`는 같은 소스를 컴파일한다.
 - **원인:** EngineModular는 모듈을 DLL로 나눈다. 다른 DLL 함수의 주소(`&GeneratedType<T>::Schema` 등)는 로드할 때 정해지므로 상수식이 아니다.
 - **고침:** 그 주소를 담는 표를 `inline constexpr` 대신 `inline const`로 둔다.
+- **다른 고침:** 타입만 구분하면 되는 표는 `&GeneratedType<T>::Schema` 대신 `&TypeOf<T>`를 담으면 `constexpr`로 둘 수 있다(예: `InputCurveAssets.cpp`).
 - **빨리 알아채는 법:** 다른 모듈의 함수 주소를 담는 표를 헤더에 더했으면 EngineModular도 한 번 빌드한다.
 
 ### 7.19 렌더 장면 시험이 `CVar ... is not registered`로 끝난다
@@ -880,19 +904,26 @@
 - **원인:** 노드가 쓰는 텍스처의 목록은 새 판이 준비되었을 때만 다시 이었다. 그릴 수 없게 된 경우는 바뀐 것으로 보지 않았다.
 - **고침:** 보이던 텍스처를 그릴 수 없게 되면 앞 그림을 치우고 까닭을 보인다(`MaterialNodeTextures::IsStale`). 텍스처가 돌아오면 다시 그린다.
 
-### 7.44 시험 파일을 더했더니 EngineTests만 `reference to ... is ambiguous`로 컴파일되지 않는다
+### 7.44 `dotnet-trace`로 빌드 도구를 재면 도구가 5분 뒤 오류로 끝난다
+
+- **증상:** `dotnet-trace collect -- dotnet <Rocks.Build.Cli.dll> projectfiles ...`처럼 도구를 직접 띄우면 아무 출력 없이 5분을 기다리다 종료 코드 2로 끝난다. 추적 파일은 만들어지지만 기다리는 시간만 들어 있다. 추적 없이 돌리면 정상이다.
+- **원인:** 확인한 것은 도구 모음을 찾는 단계에서 5분을 기다렸다는 것까지다. `dotnet-trace`가 띄운 프로세스의 환경에는 진단 포트가 들어 있고, 도구 모음을 찾을 때 띄우는 자식이 그것을 물려받아 추적기의 신호를 기다리는 것으로 짐작한다(자식을 직접 확인하지는 않았다).
+- **확인한 방법:** 같은 도구와 인자를 먼저 띄운 뒤 붙이면 끝까지 돌고 추적에 도구의 함수가 나온다.
+- **고침:** 도구를 먼저 띄우고 프로세스 번호로 붙인다: `dotnet-trace collect -p <PID> --profile dotnet-sampled-thread-time --format Speedscope -o <파일>`. 붙기 전의 첫 부분은 추적에 없다.
+
+### 7.45 시험 파일을 더했더니 EngineTests만 `reference to ... is ambiguous`로 컴파일되지 않는다
 
 - **원인:** 시험의 `.cpp`도 여러 개를 한 번에 묶어 컴파일한다. 시험 파일은 자기 이름이 붙은 namespace를 `using namespace`로 열므로, 같은 묶음에 든 두 파일이 같은 상수나 타입 이름을 쓰면 어느 것인지 정하지 못한다. 파일을 하나씩 컴파일해 보면 드러나지 않는다.
 - **고침:** 이름을 파일마다 다르게 짓는다. `TextureCount`나 `OtherMaterial`처럼 흔한 이름은 시험 대상을 붙인다.
 - **미리 보는 법:** `out/dotnet-windows-enginetests-debug/Unity/EngineTests/`의 묶음 파일에서 새 파일과 함께 묶인 파일을 찾아 이름을 견준다.
 
-### 7.45 GPU 장치가 끊겼는데(`Destroyed`) 로그에 이유가 없다
+### 7.46 GPU 장치가 끊겼는데(`Destroyed`) 로그에 이유가 없다
 
 - **증상:** 렌더 lane이 몇 초 기다린 뒤 `Destroyed`로 멈춘다. `device removed` 줄은 없다.
 - **원인:** 장치가 끊긴 것을 실패한 호출이 아니라 fence의 완료 값으로 먼저 알 때가 있다. 그 길은 손실만 알리고 이유를 남기지 않았다.
 - **고침:** D3D12와 D3D11 모두, 어느 길로 알든 `GetDeviceRemovedReason`의 값을 Error로 한 번 남긴다. `DXGI_ERROR_DEVICE_HUNG`이면 GPU 작업 하나가 너무 오래 걸렸거나 잘못된 명령이고, `DXGI_ERROR_DEVICE_RESET`이나 `DXGI_ERROR_DRIVER_INTERNAL_ERROR`면 드라이버 쪽부터 본다.
 
-### 7.46 빌드가 `파일 이름이나 확장명이 너무 깁니다`로 멈춘다
+### 7.48 빌드가 `파일 이름이나 확장명이 너무 깁니다`로 멈춘다
 
 - **증상:** `ROCKS-BUILD-ERROR: An error occurred trying to start process 'dotnet'` 뒤에 이 문구가 나온다. 같은 커밋이 짧은 폴더에서는 빌드된다.
 - **원인:** 파일 이름이 아니라 명령줄이 길다. Windows는 명령줄을 32,767자까지만 받는다. include 디렉터리마다 작업 폴더의 전체 경로가 들어가므로, 폴더가 깊고 의존 모듈이 많으면 넘는다.
@@ -966,7 +997,7 @@
 
 - **증상:** `Editor source preparation of …: InvalidSource`와 뒤따르는 두 줄이 여러 번 나온다. 판정은 통과다.
 - **원인:** 점검이 새로 만든 빈 메시에 기하 없는 원본 LOD와 본 정보 없는 천을 일부러 넣는다. 쿠킹이 거부하는 것이 맞고, 결함이 아니다.
-- **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 그 밖에서 나오면 결함으로 본다.
+- **구분:** `The self check edits a mesh without geometry`와 `The self check finished editing the mesh without geometry` 사이의 `InvalidSource`만 예상된 오류다. 단, 준비는 백그라운드에서 끝나므로 같은 에셋의 마지막 준비는 끝 표시보다 1초쯤 늦게 나올 수 있다. 에셋 ID가 구간 안의 것과 같으면 예상된 오류이고, 그 밖에서 나오면 결함으로 본다.
 - **고침:** 가져온 메시에 치마를 두르는 천 칠하기 점검은 데이터에 본 정보가 빠져 같은 오류를 냈다. `ClothPaintSelfCheck.cpp`가 본 정보를 채운다.
 
 ### 8.13 컴퓨터가 바쁠 때만 "Morph target self check failed"가 나온다
@@ -990,6 +1021,16 @@
 - **원인:** 원문을 byte 하나씩 `StringView(&c, 1)`로 `StringBuilder`에 붙였다. `StringBuilder`와 `String`은 붙이는 조각마다 UTF-8을 검사하므로 여러 byte 글자의 조각을 `InvalidArgument`로 거절한다. `Append`는 그 실패를 기억해 뒤의 출력도 멈추고, `TryAppend`의 결과를 버리면 그 글자만 조용히 빠진다.
 - **확인한 방법:** 목록이 `Invariant("•")`(가운뎃점 모양 기호) 바로 앞에서 끊긴다. 같은 꼴을 코드에서 찾아 함께 고쳤다(화면에서 본 증상은 아니다): `Json5SetMember`는 Settings에 저장하는 값의 한글을 빠뜨린다. 스크립트 디버거는 한글 Map key의 이름을 끊는다. Output Log는 한글이 든 줄을 보이지 않는다. 한글 행 이름이 든 커브 테이블 CSV는 가져오지 못한다. 콘솔 값 덤프는 값의 한글을 빠뜨린다. 에셋 별칭 정리는 Config에 `/Game/한글` 경로가 있으면 실패한다. 이 밖에 Plume 의존 이름, 프로젝트 manifest 경로, 지형 레이어 묶음 색, 기본 표시 이름이 같은 꼴이었다.
 - **고침:** 바꿀 글자 사이의 구간을 통째로 붙인다(예: `TextCheckCommandlet.cpp`의 `AppendEscaped`, `ConsoleInput.cpp`의 `AppendJsonString`). ASCII 소문자로만 바꾸면 `String::TryAssign` 뒤 `ToLowerAscii`를 쓴다. 연쇄로 붙일 때는 실패를 기억하는 `Append`를 쓰고 끝에서 `Status()`를 본다.
+
+### 8.16 액터를 지웠는데 그 액터를 가리키던 참조 필드가 빈 값(None)이 되지 않는다
+
+- **증상:** self-test가 `Delete removes the actor and clears the reference in one step`에서 실패한다. 화면에서는 참조 칸이 None 대신 빈 콤보로 보인다.
+- **조건:** 약한 참조 필드. Sparks의 액터·컴포넌트 참조 필드는 모두 약한 참조다. 강한 참조는 지울 때 엔진이 끊으므로 해당하지 않는다.
+- **원인:** 약한 참조에는 대상을 지운 뒤에도 handle이 남는다. 실행 취소로 객체가 돌아오면 다시 이어지게 하려는 것이라 결함이 아니다. 필드를 읽는 쪽이 그 handle을 살아 있는 객체처럼 다룬 것이 결함이었다.
+- **고침:** 읽은 handle을 `IsObjectGone`(`EditorBackend/ObjectGone.h`)으로 보고, 없어진 객체면 빈 값으로 다룬다. `InspectorSource::ReadReference`와 `ReadLevelScriptField`가 그렇게 한다. 저장된 handle은 지우지 않는다. 지우면 실행 취소 뒤에 참조가 돌아오지 않는다.
+- **아니었던 것:** 처음에는 self-test의 검사만 틀렸다고 보았다. 인스펙터도 같은 handle을 그대로 받아 빈 콤보를 보였다.
+- **비슷한 경우:** 파괴한 컴포넌트는 GC가 거둘 때까지 이름으로도 찾아진다. 이름으로 찾은 뒤에도 `InspectLifecycle`이 `Alive`인지, 파괴를 기다리는 중(`IsPendingDestroy`)은 아닌지 본다.
+- **시험:** `InspectorObjectRef_ShowsNoneForADeletedObject`.
 
 ## 3. 항목을 더하는 방법
 

@@ -312,6 +312,20 @@ void InspectorSource::ApplyShowAdvanced(ui::PropertyGrid& grid) noexcept {
     }
 
     applyingAdvanced_ = false;
+    for (const InspectorNode& node : table_.nodes) {
+        const InspectorLayoutBuilder::Custom* custom = CustomOf(node.key);
+        if (custom == nullptr || !custom->group || !custom->expandOnBuild) {
+            continue;
+        }
+
+        // 검색에 걸러진 묶음은 격자에 없다.
+        if (auto set = grid.SetExpanded(node.key, true);
+            !set && set.Error() != ErrorCode::NotFound) {
+            Log::Warning(LogInspector, "The Inspector could not expand the group {Group} ({Error})",
+                         node.persistId.View(), ErrorCodeName(set.Error()));
+        }
+    }
+
     // 덮어쓰기를 더한 머리 행을 펼친다(29장 ST6d8 — UE RequestExpandItem, 사용자가 펼친 것처럼
     // 기억한다).
     const uint64 expanded = expandPlatform_;
@@ -419,6 +433,13 @@ void InspectorSource::DescribeCustom(const InspectorNode& node,
     const CustomCall call(*this);
     if (node.custom == InspectorNoCustom || node.custom >= Customs().Size()) {
         return;
+    }
+
+    const Delegate<Text()>& currentName = Customs()[node.custom].currentName;
+    if (currentName.IsBound()) {
+        if (Text name = currentName.Execute(); name.IsValid()) {
+            out.displayName = Move(name);
+        }
     }
 
     const InspectorCustomRow& row = Customs()[node.custom].row;

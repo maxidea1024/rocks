@@ -80,8 +80,9 @@ OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
                            EditorAssetSession* assets) noexcept
     : Element(allocator), allocator_(allocator), session_(session), worldSource_(worldSource),
       assets_(assets), shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator),
-      classIcons_(allocator), syncedActors_(allocator), ownSelection_(allocator),
-      collapsed_(allocator), expandedBeforeFilter_(allocator) {
+      levelScriptEvents_(allocator), classIcons_(allocator), deletion_(allocator),
+      syncedActors_(allocator), ownSelection_(allocator), collapsed_(allocator),
+      expandedBeforeFilter_(allocator) {
 }
 
 OutlinerView::~OutlinerView() noexcept {
@@ -371,6 +372,7 @@ void OutlinerView::OnWorldReleasing(EditorWorldSource&) noexcept {
     visibilitySortPending_ = false;
     // 앞 World에 대한 물음이다.
     CloseEditConfirm();
+    deletion_.Close();
     StopWatchingDocument();
     releasedTryout_ = ShowsTryout();
     RememberCollapsed();
@@ -842,7 +844,8 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
     Array<uint64> wanted(allocator_);
     usize treeActorKeys = 0;
     for (const uint64 key : tree_->SelectedKeys()) {
-        treeActorKeys += model_.IsActor(model_.FindByKey(key)) ? 1u : 0u;
+        const uint32 index = model_.FindByKey(key);
+        treeActorKeys += model_.IsActor(index) || model_.IsLevelScript(index) ? 1u : 0u;
     }
 
     bool same = DocumentSelectionKeys(wanted) && wanted.Size() == treeActorKeys;

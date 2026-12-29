@@ -172,8 +172,9 @@ TEST(MaterialInstanceDetails_OrderAndInactive) {
     REQUIRE(usage != 0);
     const uint64 general = panel.Find({"General"});
     CHECK(panel.KeyAt(general, panel.CountOf(general) - 1) == usage);
-    CHECK(panel.CountOf(usage) == 8);
-    CHECK(panel.Find({"General", "Usage Flag Overrides", "Skeletal Mesh"}) != 0);
+    CHECK(panel.Lists(usage, {"Static Mesh", "Skeletal Mesh", "Morph Targets", "Clothing",
+                              "Spline Mesh", "Terrain", "Plume Sprites", "Plume Ribbons",
+                              "Plume Mesh Particles", "Render Target"}));
 
     panel.details->SetFilter({.showInactive = true});
     CHECK(panel.Lists(panel.Find({ParameterRoot}), {ScalarGroup, "Static Switch Parameter Values",

@@ -49,7 +49,7 @@ inline constexpr uint32 PlumeFixtureEchoVersion = 1;
 inline constexpr uint32 PlumeFixtureOtherValueVersion = 1;
 
 // PlumeFixtureTickPort 서술이다: 멤버 핀 "Tick", 대상 CPU, 데이터 PlumeFixtureTickDataSize byte,
-// 실행 bit PreTick·PostTick·TickGroups, 갱신 함수 없음. 함수(판 0):
+// 실행 bit PreTick·PostTick·TickGroups·FrameEnd, 갱신 함수 없음. 함수(판 0):
 // - Scale: value float → result float = value × (초기화 때의 port scale).
 // - InitCount: → result float = 이 데이터의 초기화 번호(실행 객체마다 1부터 — 재초기화하면 는다).
 // - PreTicks: → result float = 이 데이터가 받은 앞 tick 수.

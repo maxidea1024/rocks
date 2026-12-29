@@ -157,6 +157,7 @@ constexpr UsageName UsageNames[] = {
     {material::SkinnedMeshMorphVertexInputName,
      Loc("MaterialEditor.Usage.MorphTargets", "Morph Targets")},
     {material::SkinnedMeshClothVertexInputName, Loc("MaterialEditor.Usage.Clothing", "Clothing")},
+    {material::SplineMeshVertexInputName, Loc("MaterialEditor.Usage.SplineMesh", "Spline Mesh")},
     {material::TerrainVertexInputName, Loc("MaterialEditor.Usage.Terrain", "Terrain")},
     {material::PlumeSpriteVertexInputName,
      Loc("MaterialEditor.Usage.PlumeSprites", "Plume Sprites")},
@@ -164,6 +165,8 @@ constexpr UsageName UsageNames[] = {
      Loc("MaterialEditor.Usage.PlumeRibbons", "Plume Ribbons")},
     {material::PlumeMeshVertexInputName,
      Loc("MaterialEditor.Usage.PlumeMeshes", "Plume Mesh Particles")},
+    {material::RenderTargetQuadVertexInputName,
+     Loc("MaterialEditor.Usage.RenderTarget", "Render Target")},
 };
 
 constexpr StringView InstanceChannelNames[MaterialInstanceChannelCount] = {"R", "G", "B", "A"};

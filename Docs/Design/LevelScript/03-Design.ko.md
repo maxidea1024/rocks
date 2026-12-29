@@ -95,13 +95,43 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 
 **명령**(EIP 22.1절 편집기 backend 명령, transaction 하나):
 
-- **레벨 스크립트 열기**: Level에 LevelScript가 없으면 아래 규칙의 경로에 템플릿 파일을 만들고(이미 그 경로에 LevelScript 파생 클래스가 있으면 그 파일을 쓴다 — LD19), 컴파일이 끝났다는 통지를 받은 뒤 `World::SetLevelScript`로 instance를 만들고 VS Code(또는 Rocks Strata Script Editor)로 연다. 있으면 그 클래스 파일을 연다.
-- **레벨 스크립트에 참조 추가**: Outliner에서 Actor를 우클릭해 고르면 언어 서버가 `@edit var <이름>: <타입>?;` 줄을 클래스에 넣고, 편집기가 새 revision 컴파일 완료 통지를 받은 뒤 그 필드에 해당 Actor를 지정한다. `<이름>`은 Actor 표시 이름을 아래 이름 규칙으로 바꾼 것이며 기존 멤버와 겹치면 아래 생성 경로의 충돌 규칙대로 번호 접미(`Door2`)를 붙인다. `<타입>`은 Actor 클래스이고 Sparks에 노출되지 않은 클래스면 노출된 가장 가까운 기반이다. 같은 Level의 Actor에만 켜진다(LD6). UE의 "레벨 BP에 액터 참조 추가"에 해당한다.
-- **이벤트 추가**: 같은 메뉴에서 그 Actor 필드 타입의 이벤트(엔진 Actor 물리 이벤트 포함)를 고르면 `on <필드>.<이벤트>(<인자>) { }` 틀을 넣는다. 필드가 없으면 참조 추가를 먼저 한다.
+- **레벨 스크립트 열기**: Level에 LevelScript가 없으면 아래 규칙의 경로에 템플릿 파일을 만들고(이미 그 경로에 LevelScript 파생 클래스가 있으면 그 파일을 쓴다 — LD19), 컴파일된 클래스를 찾은 뒤(아래 "기다리기") `World::SetLevelScript`로 instance를 만들고 VS Code(또는 Rocks Strata Script Editor)로 연다. 있으면 그 클래스 파일을 연다.
+- **레벨 스크립트에 참조 추가**: Outliner에서 Actor를 우클릭해 고르면 언어 서버가 `@edit var <이름>: <타입>?;` 줄을 클래스에 넣고, 에디터가 컴파일된 클래스에서 그 필드를 찾은 뒤(아래 "기다리기") 그 필드에 해당 Actor를 지정한다. `<이름>`은 Actor 표시 이름을 아래 이름 규칙으로 바꾼 것이며 기존 멤버와 겹치면 아래 생성 경로의 충돌 규칙대로 번호 접미(`Door2`)를 붙인다. `<타입>`은 Actor 클래스이고 Sparks에 노출되지 않은 클래스면 노출된 가장 가까운 기반이다. 같은 Level의 Actor에만 켜진다(LD6). UE의 "레벨 BP에 액터 참조 추가"에 해당한다.
+- **이벤트 추가**: 같은 메뉴에서 그 Actor 필드 타입의 이벤트(엔진 Actor 물리 이벤트 포함)를 고르면 `on <필드>.<이벤트>(<인자>) { }` 틀을 넣는다. 필드가 없으면 필드와 틀을 편집 하나로 넣는다.
 - **레벨 스크립트 제거**: `World::SetLevelScript(level, null)`. 파일은 지우지 않는다.
 - **배치 Actor에 컴포넌트 추가**(LD15): 직접 배치 Actor는 `components`에 추가해 레벨에 저장하고, prefab 배치는 override "노드 추가"로 저장한다(PF4 선행). core에서도 된다(실행 중 추가가 full 전용인 것과 다른 일이다 — SL 4.5절).
 
-**언어 서버 채널**(SL 13절): 편집기가 `sparks-lsp`에 LSP `workspace/executeCommand`(서버 명령 `sparks.levelScript.addReference`·`sparks.levelScript.addEvent`)로 요청하면, 서버가 소스 위치를 정해 `workspace/applyEdit`로 VS Code·Script Editor에 편집을 보낸다. 서버가 파일을 직접 쓰지 않으므로 열린 편집기의 미저장 내용과 충돌하지 않는다. 편집이 저장되면 일반 증분 컴파일 경로를 탄다. 편집기는 시간 대기 없이 컴파일 완료 통지(revision 번호)로 다음 단계를 진행한다.
+**언어 서버 채널**(SL 13절): `sparks-lsp`는 VS Code 확장이 표준 입출력으로 띄우는 자식 프로세스라 에디터가 직접 말할 길이 없다. 에디터가 서버를 따로 띄우면 VS Code의 저장하지 않은 내용을 모른다. 그래서 요청은 확장을 거친다.
+
+1. 에디터가 `vscode://rocks.sparks/levelScript/addReference?<JSON>` 또는 `…/addEvent?<JSON>`을 연다. query는 percent-encoding한 JSON 객체 하나다. URI는 마지막에 쓴 창이 받는다. 그 창이 프로젝트의 창이 아니면 확장이 맞는 창으로 넘긴다(아래 "창 고르기").
+2. 확장이 서버에 `sparks/levelScript/addReference`·`addEvent`를 요청한다. 서버는 편집·문서 버전·커서 위치 또는 오류 문구로 답하고, 파일을 쓰지 않는다. 적용·저장·커서 이동은 확장이 한다. 파일에 저장하지 않은 변경이 있었으면 저장하지 않고 알린다.
+3. 저장하면 일반 증분 컴파일 경로를 탄다.
+
+| 키 | 명령 | 값 |
+|---|---|---|
+| `uri` | 둘 다 | 레벨 스크립트 파일의 file URI. 네트워크 경로(`\\server\share`)면 서버 이름이 host 자리에 온다(`file://server/share/…` — VS Code와 같은 모양). 서버는 EI13b부터 이 모양을 받는다 |
+| `class` | 둘 다 | LevelScript 파생 클래스 이름 |
+| `name` | addReference | 필드 이름. 에디터가 컴파일된 클래스를 보고 정한다 |
+| `type` | addReference | 타입 이름 |
+| `import` | addReference | 타입이 Sparks 클래스일 때 그 모듈 `<패키지>/<모듈 경로>`. 생략할 수 있다 |
+| `folder` | 둘 다 | 프로젝트 폴더의 file URI. 받은 창에 파일이 없을 때 넘길 창을 고르는 데만 쓴다. 생략하면 넘기지 않고 오류를 보인다 |
+| `field`, `event` | addEvent | 이벤트를 받을 필드와 이벤트 이름. 매개변수 목록은 서버가 이벤트 선언에서 짓는다 |
+| `reference` | addEvent | `{name, type, import}`. 필드가 없을 때 필드와 handler를 편집 하나로 넣는다. `name`은 `field`와 같다. 생략할 수 있다 |
+
+- 넣는 자리: 필드는 마지막 `@edit` 필드 뒤, 없으면 클래스 본문의 처음이다. handler는 클래스의 끝이다. 같은 handler가 있으면 편집하지 않고 그 자리로 커서를 옮긴다.
+- 저장하지 않은 내용에 같은 이름의 멤버가 있으면 서버는 번호를 붙이지 않고 오류로 답한다. URI는 답을 돌려주지 못하므로 이름을 바꾸면 에디터가 어느 필드인지 알 수 없다.
+- 웹 페이지도 이 URI를 열 수 있다. 확장과 서버는 신뢰한 작업 공간 안의 `.spark` 파일이고, `class`가 LevelScript 파생이며, 이름과 타입이 식별자 규칙에 맞을 때만 편집한다.
+- VS Code가 아닌 편집기를 쓰면 에디터가 같은 편집 계산(SparksTools의 공개 함수)으로 디스크의 파일을 고친다.
+
+**창 고르기**(LS4d5): VS Code는 `--open-url`과 함께 준 폴더 인자를 쓰지 않는다(1.151.1 `LaunchMainService.start`). 폴더 창을 앞으로 가져오는 실행과 URI를 여는 실행은 프로세스가 둘이라 순서를 정할 수 없다. 그래서 에디터는 URI만 열고 확장이 창을 고른다.
+
+1. 받은 창의 작업 공간에 파일이 있으면 그 창이 처리한다.
+2. 아니면 글자만 보고 먼저 거른다: `uri`와 `folder`가 file URI이고, 파일이 `.spark`이며, `path.resolve`한 뒤 파일이 `folder` 안에 있다. 네트워크 경로면 서버 이름을 보이고 사용자가 허락한 뒤에만 디스크를 본다. 웹 페이지가 만든 주소로 그 서버에 로그인 정보가 나가지 않게 한다.
+3. 폴더와 파일이 있고 파일이 SparksPackage.json5가 있는 폴더 안에 있으면, 요청을 `globalStorageUri`의 전용 하위 폴더에 남기고 `vscode.openFolder`로 그 폴더의 창을 연다. 이미 열려 있으면 VS Code가 그 창을 앞으로 가져온다. 아무것도 열지 않은 창은 그 자리에서 폴더를 열고, 그 밖의 창은 그대로 둔다. 임시 이름으로 다 쓴 뒤 이름을 바꾼다. 창을 열지 못하면 요청을 거둔다.
+4. 창마다 확장이 시작할 때 감시를 먼저 등록하고 폴더를 한 번 읽는다. 작업 공간이 바로 그 `folder` 하나인 창만 요청을 가져간다. 상위 폴더를 연 창이 가져가면 앞에는 빈 창이 남는다. 가져가기는 표시 파일을 새로 만드는 것이고(이미 있으면 실패한다) 한 창만 성공한다. 이름 바꾸기로는 고를 수 없다. Windows에서는 여러 창이 같은 파일의 이름을 바꿔도 모두 성공할 수 있다(2026-12-28 시험으로 확인).
+5. 가져간 요청은 URI로 받은 요청과 같은 줄에서 같은 검사를 거치고, 다시 넘기지 않는다. 10분이 지난 요청은 처리하지 않고 지우며 출력 창에 한 줄 남긴다. 신뢰하지 않은 작업 공간에서는 확장이 시작하지 않으므로, 신뢰 창에 답할 여유를 둔 기한이다.
+
+**기다리기**: 에디터는 시간으로 기다리지 않는다. `ShellSparksEditScripts`가 프로그램이 바뀌었다고 알릴 때마다 그 클래스와 필드를 다시 찾고, 있으면 다음 단계로 간다. 알림은 객체 교체 구간이 닫힌 뒤에 오므로 값 지정은 새 transaction이다. 적용이 거부되면 컴파일 오류 때문에 기다린다고 보이고 계속 기다린다. 사용자는 언제든 취소할 수 있다. "레벨 스크립트 열기"가 새 클래스를 기다리는 방법도 같다.
 
 **생성 경로**: `<패키지>/Levels/<레벨 경로 이름>.spark`.
 
@@ -109,11 +139,12 @@ Result<ObjectHandle> World::SetLevelScript(ObjectHandle level, ClassRef<LevelScr
 - `<레벨 경로 이름>`은 레벨 에셋의 콘텐츠 루트 기준 경로(폴더 + 이름, 확장자 제외)를 마디마다 Sparks 경로 이름 규칙(SL 3.1절 — 대문자로 시작하는 ASCII 영문자·숫자, `_` 없음, SL 3.4절)으로 바꾼 것이다. 바꾸는 규칙:
   1. 마디를 ASCII 영문자·숫자가 아닌 문자(`_`·`-`·공백·`.` 등)에서 나눈다.
   2. 조각마다 첫 글자를 대문자로 바꾸고 이어 붙인다(`stage_01` → `Stage01`, `forest-night` → `ForestNight`).
-  3. 결과가 숫자로 시작하면 `Level`을 앞에 붙인다(`01_Intro` → `Level01Intro`).
-  4. ASCII가 아닌 글자(한글 등)는 버린다. 버린 글자가 있거나 결과가 비면 명령이 이름 입력 창을 띄우고 변환 결과를 초안으로 채운다(사용자가 고친 이름도 같은 규칙으로 검사한다).
+  3. 결과가 숫자로 시작하면 `Level`을 앞에 붙인다(`01_Intro` → `Level01Intro`). 참조 추가의 필드 이름이면 `Actor`를 붙인다(`3rd door` → `Actor3rdDoor`).
+  4. ASCII가 아닌 글자(한글 등)는 버린다. 버린 글자가 있거나 결과가 비면 명령이 이름 입력 창을 띄우고 변환 결과를 초안으로 채운다(사용자가 고친 이름도 같은 규칙으로 검사한다). 비면 초안은 접두(`Level`)다.
+  5. 결과가 Windows 예약 이름(`Con`·`Aux`·`Com1` 등)이면 아래 충돌 규칙으로 번호를 붙인다(`Aux2`, `Com1V2`). Windows는 확장자가 있어도 그 이름의 파일을 만들지 못한다. 충돌 번호를 고를 때도 예약 이름은 건너뛴다.
 - **충돌**: 경로 비교는 대소문자를 무시한다(SL 3.4절 — 대소문자만 다른 두 경로 금지, `X.spark`와 폴더 `X/` 공존 금지). 같은 경로에 LevelScript 파생이 아닌 파일이나 폴더가 있으면 마지막 마디에 2부터 가장 작은 빈 번호를 접미로 붙인다. 이름이 숫자로 끝나면 사이에 `V`를 넣어 숫자가 섞이지 않게 한다(`Forest` → `Forest2`, `Stage01` → `Stage01V2`). 참조 추가의 필드 이름 접미도 같은 규칙이다. 클래스 이름은 마지막 마디와 같다. 같은 패키지의 다른 최상위 선언과 이름이 겹치면 같은 접미 규칙을 클래스 이름에도 적용한다.
 
-**템플릿**(EIP 22.3절 기본 카탈로그, Copy 방식): 기반 클래스는 프로젝트 설정 `DefaultLevelScriptClass`(`ClassRef<LevelScript>`, 기본값 `LevelScript`)로 고른다(LD20, UE `LevelScriptActorClass` 대응 — 2.2절). core 패키지에서는 Sparks 클래스를 기반으로 쓸 수 없으므로(SL SD27) 프로젝트 공통 기반은 C++ LevelScript 파생으로 둔다. 설정이 Sparks 클래스를 가리키는데 대상 패키지가 core면 명령이 그 이유와 대안(C++ 기반 또는 full 패키지)을 보이고 멈춘다. Sparks 클래스끼리 상속은 full의 `open class`로 한다.
+**템플릿**(EIP 22.3절 기본 카탈로그, Copy 방식): 기반 클래스는 프로젝트 설정 `DefaultLevelScriptClass`(`GameplayClassesSettings::defaultLevelScriptClass` — Project Settings의 Default Classes, UE와 같은 범주. 다른 기본 클래스처럼 도구 이름이나 TypeId 글자로 저장하고, 비면 `LevelScript`)로 고른다(LD20, UE `LevelScriptActorClass` 대응 — 2.2절). core 패키지에서는 Sparks 클래스를 기반으로 쓸 수 없으므로(SL SD27) 프로젝트 공통 기반은 C++ LevelScript 파생으로 둔다. 설정이 Sparks 클래스를 가리키는데 대상 패키지가 core면 명령이 그 이유와 대안(C++ 기반 또는 full 패키지)을 보이고 멈춘다. Sparks 클래스끼리 상속은 full의 `open class`로 한다.
 
 ~~~text
 // 템플릿 결과 예: Levels/Stage01.spark

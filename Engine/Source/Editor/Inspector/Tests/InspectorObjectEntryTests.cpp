@@ -42,6 +42,7 @@ using editor::EditDocuments;
 using editor::InspectorAssetEntryArgs;
 using editor::InspectorAssetEntryBox;
 using editor::InspectorAssetMenu;
+using editor::InspectorEntryStatus;
 using editor::InspectorInstanceLayout;
 using editor::InspectorLayoutBuilder;
 using editor::InspectorObjectEntryArgs;
@@ -429,6 +430,52 @@ TEST(InspectorObjectEntry_RefreshAndContent) {
     CHECK(
         InspectorObjectEntryBox::Make(scene.allocator, noShaper, owner.Args(AxleType())).Error() ==
         ErrorCode::InvalidArgument);
+}
+
+// current로 말할 수 없는 상태: 섞인 값은 "Multiple Values", 찾을 수 없는 값은 "Missing Asset"이고,
+// None이나 current와 같은 것을 골라도 부른다. Value로 돌아오면 같은 값은 부르지 않는다.
+TEST(InspectorObjectEntry_Status) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Owner owner;
+    InspectorEntryStatus status = InspectorEntryStatus::Mixed;
+    InspectorObjectEntryArgs args = owner.Args(AxleType());
+    args.status =
+        Delegate<InspectorEntryStatus()>::CreateLambda([&status]() noexcept { return status; });
+    SharedPtr<InspectorObjectEntryBox> box = MakeBox(scene, Move(args));
+    REQUIRE(box);
+    InspectorAssetMenu& menu = *box->Menu();
+    CHECK(LabelIs(menu, StringView("Multiple Values")) && !menu.HasValue());
+    menu.Clear();
+    CHECK(owner.changes == 1u && owner.last.IsNull());
+    status = InspectorEntryStatus::Missing;
+    CHECK(LabelIs(menu, StringView("Missing Asset")) && !menu.HasValue() && !menu.CanBrowse());
+    menu.Clear();
+    CHECK(owner.changes == 2u);
+    status = InspectorEntryStatus::Value;
+    CHECK(LabelIs(menu, StringView("None")));
+    menu.Clear();
+    CHECK(owner.changes == 2u);
+
+    AssetId value{};
+    uint32 changes = 0;
+    status = InspectorEntryStatus::Mixed;
+    auto made = InspectorAssetEntryBox::Make(
+        scene.allocator, scene.RowUi(),
+        {.allowedType = AxleType(),
+         .current = Delegate<AssetId()>::CreateLambda([&value]() noexcept { return value; }),
+         .onChanged =
+             Delegate<void(AssetId)>::CreateLambda([&changes](AssetId) noexcept { ++changes; }),
+         .status = Delegate<InspectorEntryStatus()>::CreateLambda(
+             [&status]() noexcept { return status; })});
+    REQUIRE(made);
+    InspectorAssetMenu& ids = *made.Value()->Menu();
+    CHECK(LabelIs(ids, StringView("Multiple Values")));
+    ids.Clear();
+    CHECK(changes == 1u);
+    status = InspectorEntryStatus::Value;
+    ids.Clear();
+    CHECK(changes == 1u && LabelIs(ids, StringView("None")));
 }
 
 // 에셋 id 칸: 고르면 id만 주고 패키지를 열지 않는다. 같은 값, 다른 타입, 모르는 id는 부르지 않는다.

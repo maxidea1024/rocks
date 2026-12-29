@@ -331,8 +331,12 @@ internal static class ActionGraph
                 generatedFiles.Add(new(definitionsHeader, definitionsContent));
             }
 
-            // 번역 단위 인자의 공통 부분이다(모듈 인자·프로필·타깃 인자·include). 언어마다 프로필이 다르다.
-            List<string> Common(NativeLanguage language)
+            // 번역 단위 인자의 공통 부분이다(모듈 인자·프로필·타깃 인자·include). 언어마다 프로필이 다르다. 모듈·언어마다 한 번만 만들고 모든
+            // 번역 단위가 같은 문자열을 함께 쓴다 — include가 수백 개라 번역 단위마다 만들면 계획을 여럿 드는 IDE 계획이 수십 GB를 쓴다.
+            var commonArguments = new Dictionary<NativeLanguage, IReadOnlyList<string>>();
+            IReadOnlyList<string> Common(NativeLanguage language) =>
+                commonArguments.TryGetValue(language, out var made) ? made : commonArguments[language] = MakeCommon(language);
+            List<string> MakeCommon(NativeLanguage language)
             {
                 var arguments = new List<string>();
                 arguments.AddRange(module.AdditionalCompileArguments);
@@ -425,7 +429,8 @@ internal static class ActionGraph
                 {
                     singles.Add(source);
                 }
-                else if (UnityBuild.DefinesBeforeFirstInclude(File.ReadAllText(source)))
+                else if (request.Snapshot?.DefinesBeforeFirstInclude(source) ??
+                    UnityBuild.DefinesBeforeFirstInclude(File.ReadAllText(source)))
                 {
                     if (unity)
                     {
@@ -567,7 +572,7 @@ internal static class ActionGraph
             {
                 bool batch = unit.Members.Length != 1 || !NativeToolchains.PathComparer.Equals(unit.File, unit.Members[0]);
                 NativeLanguage language = LanguageOf(unit.File);
-                List<string> arguments = Common(language);
+                IReadOnlyList<string> arguments = Common(language);
                 string objectPath = ObjectOf(unit.File);
                 // Id에 변형을 넣는다: 증분 기록은 Id로 찾으므로, 넣지 않으면 일반 빌드와 검증 빌드를 번갈아 돌릴 때 서로의 기록을 덮어써
                 // 매번 전부 다시 컴파일한다.
@@ -601,7 +606,7 @@ internal static class ActionGraph
                 {
                     // 논리 명령은 묶음과 무관하게 원본 소스 하나의 단독 컴파일이다(8.6절). 출력은 그 소스가 단독 TU일 때의 object 경로다.
                     logicalCompiles.Add(new(module.Name, member, request.Toolchain.CompilerPath,
-                        [.. batch ? Common(LanguageOf(member)) : arguments, .. logicalForced, .. TranslationUnit(member, LanguageOf(member))],
+                        new SharedArguments(batch ? Common(LanguageOf(member)) : arguments, [.. logicalForced, .. TranslationUnit(member, LanguageOf(member))]),
                         batch ? ObjectOf(member) : objectPath, id, forcedFiles, logicalPch ? pch!.Action.Source : null));
                 }
 

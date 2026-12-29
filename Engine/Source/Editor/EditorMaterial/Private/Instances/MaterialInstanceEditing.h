@@ -335,6 +335,7 @@ private:
     usize unknownOverrides_ = 0;
     // 지금 그래프가 profile을 쓰는가다(줄을 만들 때 함께 읽는다).
     bool usesSubsurfaceProfile_ = false;
+    bool usesSpecularProfile_ = false;
     bool usesToonProfile_ = false;
     ErrorCode listError_ = ErrorCode::None;
     uint64 revision_ = 1;

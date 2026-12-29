@@ -13,12 +13,15 @@ public:
     EntryIdValue(Allocator& allocator, const InspectorAssetContext& context,
                  InspectorAssetEntryArgs&& args) noexcept
         : InspectorEntryAssetValue(allocator, context, args.allowedType, args.allowClear,
-                                   Move(args.enabled), Move(args.accepts)),
+                                   Move(args.enabled), Move(args.accepts), Move(args.status)),
           current_(Move(args.current)), onChanged_(Move(args.onChanged)) {
     }
 
     Current Read() const noexcept override {
-        return {.same = true, .pickable = true, .asset = current_.Execute()};
+        const InspectorEntryStatus status = Status();
+        return status == InspectorEntryStatus::Value
+                   ? Current{.same = true, .pickable = true, .asset = current_.Execute()}
+                   : ReadStatus(status);
     }
 
     void Write(AssetId asset) noexcept override {
@@ -36,7 +39,7 @@ public:
             }
         }
 
-        if (!(asset == current_.Execute())) {
+        if (Status() != InspectorEntryStatus::Value || !(asset == current_.Execute())) {
             onChanged_.Execute(asset);
         }
     }

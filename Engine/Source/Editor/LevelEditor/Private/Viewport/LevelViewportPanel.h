@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Modes/LevelEditCommands.h"
+#include "../Selection/LevelDeletion.h"
 #include "LevelNavigationDisplay.h"
 #include "LevelSelectionOutline.h"
 #include "LevelViewportAssetDrop.h"
@@ -471,6 +472,7 @@ private:
     SharedPtr<ui::CommandList> forwardedCommands_;
     // Generic 편집 명령을 모드에 먼저 묻는다(목록이 가리킨다).
     LevelEditCommands edits_;
+    LevelDeletion deletion_;
     // 셸 Generic 셋을 매핑한 목록이다(편집 명령·Select All).
     SharedPtr<ui::CommandList> genericCommands_;
     // LevelEditor 셋을 매핑한 목록이다(선택·보이기).

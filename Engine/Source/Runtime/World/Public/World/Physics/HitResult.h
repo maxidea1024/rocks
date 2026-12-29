@@ -40,7 +40,8 @@ struct HitResult {
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d impactPoint;
     // 쓸고 간 형상 쪽 법선이다(line은 impactNormal과 같다).
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d normal;
-    // 맞은 표면의 바깥 법선이다.
+    // 맞은 표면의 바깥 법선이다. 구·캡슐 sweep이 모서리에 닿으면 접촉점의 면 가운데 sweep에 가장
+    // 맞서는 면의 법선이다(normal은 모서리에서 형상 쪽으로 기운다 — PhysicsModule 4.5.1절).
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d impactNormal;
     // 시작·시도한 끝이다.
     ROCKS_PROPERTY(ScriptReadOnly) Vec3d traceStart;
@@ -81,6 +82,14 @@ struct HitResult {
     // 맞은 점의 삼각형 안 자리다(세 모서리의 비율, 합 1). QueryParams::returnFaceIndex이고 맞은
     // 삼각형 메시가 UV를 가질 때만 채운다. 아니면 0이다. FindCollisionUv가 읽는다.
     ROCKS_NATIVE() Vec3 triangleWeights = Vec3::Zero();
+    // 맞은 표면 재질의 마찰·반발 계수다(접촉 결합 전 재질 자체 값 — UE PhysMaterial->Friction·
+    // Restitution, PhysicsModule 7.1.32절 PH7b3). physicalMaterial과 같은 때(QueryParams::
+    // returnPhysicalMaterial, 접촉 hit는 상대 재질) 채운다. 기본 재질이면
+    // DefaultPhysicalMaterialFriction·DefaultPhysicalMaterialRestitution이다. 채우지 않으면 0이다.
+    // 리플렉션 칸이 아니라서 리플렉션으로 복사하거나 복제한 hit(InstancedStruct·스크립트 속성)에는
+    // 실리지 않는다(0이다).
+    ROCKS_NATIVE() double friction = 0.0;
+    ROCKS_NATIVE() double restitution = 0.0;
 
     // 시작 겹침이 아닌 막는 hit인지다(UE IsValidBlockingHit).
     bool IsValidBlockingHit() const noexcept {

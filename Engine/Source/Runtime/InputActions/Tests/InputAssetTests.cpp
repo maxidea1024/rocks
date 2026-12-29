@@ -3,6 +3,9 @@
 #include <AssetTestFixtures/CombinationAssets.generated.h>
 #include <AssetTestFixtures/CombinationAssets.h>
 #include <Base/InitializerList.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <InputActions/Haptics/HapticPlayer.h>
 #include <InputActions/InputAssetAccess.h>
@@ -12,8 +15,8 @@
 
 // 입력 에셋 타입 시험이다(Docs/Design/InputActions 2.8절 — IA6a): Asset 기반과 필드, 쿠킹 패키지
 // 로드와 lease로 모으기(Hard 참조 액션 함께 로드·하위 객체 액션·source에서 모은 bundle과 같음),
-// 실효 id(0이면 AssetId), 도우미 오류(TypeMismatch·무효·회수 lease·다른 스레드·할당 실패마다 — 출력
-// 그대로), 진동 효과 사본과 lease 재생.
+// 실효 id(대표 에셋은 AssetId), 도우미 오류(TypeMismatch·무효·회수 lease·다른 스레드·할당 실패마다
+// — 출력 그대로), 진동 효과 사본과 lease 재생.
 using namespace rocks;
 using namespace rocks::input;
 using namespace rocks::input_asset_test;
@@ -25,11 +28,8 @@ constexpr uint64 JumpPackage = 1;
 constexpr uint64 MovePackage = 2;
 constexpr uint64 ContextPackage = 3;
 constexpr uint64 HapticPackage = 4;
-constexpr uint64 JumpLow = 10;
-constexpr uint64 MoveLow = 11;
+constexpr uint64 IgnoredLow = 10;
 constexpr uint64 FireLow = 12;
-constexpr uint64 ContextLow = 20;
-constexpr uint64 EffectLow = 30;
 constexpr uint64 UntouchedLow = 99;
 constexpr float EffectSeconds = 0.5f;
 constexpr float HoldSeconds = 0.4f;
@@ -89,16 +89,51 @@ bool SetMapping(Optional<PlayerMappingSettings>& out, Allocator& allocator,
     return true;
 }
 
+// 대표 에셋의 적힌 id를 무시했다는 경고 수를 센다.
+class IgnoredIdCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        ignored += event.message.Contains("(InputAssetIdIgnored)") ? 1 : 0;
+        return Result<void>::Success();
+    }
+
+    uint32 ignored = 0;
+};
+
+// 시험 하나 동안 경고를 IgnoredIdCounter로 모은다.
+struct IgnoredIdLogs {
+    IgnoredIdLogs() noexcept : system(allocator, Config()), installed(system) {
+        started = system.Start().IsOk() && system.AddSink(counter).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    // 지금까지 모은 경고 수다.
+    uint32 Pump() noexcept {
+        (void)system.Pump();
+        return counter.ignored;
+    }
+
+    SystemAllocator allocator;
+    IgnoredIdCounter counter;
+    LogSystem system;
+    LogInstallScope installed;
+    bool started = false;
+};
+
 // 액션 둘(다른 패키지 — 트리거·모디파이어·매핑 설정을 채운다)과 컨텍스트 패키지 안 하위 액션,
 // 그것을 쓰는 컨텍스트(바인딩 트리거·모디파이어·매핑 설정·프로필 override·등록 횟수 세기), 진동
-// 효과 에셋을 만든다. jumpId·contextId·effectId가 0이면 실효 id는 AssetId다.
-bool BuildScene(InputAssetScene& scene, Allocator& allocator, const Guid& jumpId,
-                const Guid& contextId, const Guid& effectId,
-                const Guid& fireId = Id(FireLow)) noexcept {
+// 효과 에셋을 만든다. fireId는 하위 액션의 id다.
+bool BuildScene(InputAssetScene& scene, Allocator& allocator, const Guid& fireId) noexcept {
     ObjectRegistry& source = scene.Source();
-    const ObjectHandle jump = scene.AddAction(JumpPackage, jumpId, InputValueType::Boolean);
-    const ObjectHandle move = scene.AddAction(MovePackage, Id(MoveLow), InputValueType::Axis2D);
-    const ObjectHandle context = scene.AddContext(ContextPackage, contextId);
+    const ObjectHandle jump = scene.AddAction(JumpPackage, InputValueType::Boolean);
+    const ObjectHandle move = scene.AddAction(MovePackage, InputValueType::Axis2D);
+    const ObjectHandle context = scene.AddContext(ContextPackage);
     const ObjectHandle fire =
         scene.AddInnerAction(ContextPackage, "Fire", fireId, InputValueType::Boolean);
     if (jump.IsNull() || move.IsNull() || context.IsNull() || fire.IsNull()) {
@@ -136,11 +171,11 @@ bool BuildScene(InputAssetScene& scene, Allocator& allocator, const Guid& jumpId
 
     point->x = MetadataX;
 
-    // 바인딩은 액션의 실효 id를 적는다(jumpId가 0이면 액션 패키지 AssetId).
-    const Guid jumpTarget = jumpId != Guid{} ? jumpId : asset_test::FixedId(JumpPackage).value;
+    // 바인딩은 액션의 실효 id를 적는다(대표 에셋이면 AssetId).
     if (!scene.LinkAction(context, jump) || !scene.LinkAction(context, move) ||
-        !scene.LinkAction(context, fire) || !scene.AddBinding(context, jumpTarget, "SpaceBar") ||
-        !scene.AddBinding(context, Id(MoveLow), "Gamepad_Left2D") ||
+        !scene.LinkAction(context, fire) ||
+        !scene.AddBinding(context, AssetGuid(JumpPackage), "SpaceBar") ||
+        !scene.AddBinding(context, AssetGuid(MovePackage), "Gamepad_Left2D") ||
         !scene.AddBinding(context, fireId, "LeftMouseButton")) {
         return false;
     }
@@ -155,14 +190,14 @@ bool BuildScene(InputAssetScene& scene, Allocator& allocator, const Guid& jumpId
 
     InputProfileBindings southpaw(allocator);
     InputBinding right(allocator);
-    right.action = Id(MoveLow);
+    right.action = AssetGuid(MovePackage);
     if (!southpaw.profile.TryAssign("Southpaw") || !right.key.TryAssign("Gamepad_Right2D") ||
         !southpaw.bindings.TryPushBack(Move(right)) ||
         !data.profileOverrides.TryPushBack(Move(southpaw))) {
         return false;
     }
 
-    return !scene.AddHaptic(HapticPackage, effectId, EffectSeconds).IsNull();
+    return !scene.AddHaptic(HapticPackage, EffectSeconds).IsNull();
 }
 
 bool SameTriggers(Span<const InputTrigger> left, Span<const InputTrigger> right) noexcept {
@@ -366,15 +401,29 @@ TEST(InputAssets_ReflectionShape) {
     CHECK(SchemaFieldFlags(env.types, TypeIdOf<InputContext>(), "data", count) != Missing);
     CHECK(SchemaFieldFlags(env.types, TypeIdOf<InputContext>(), "curveAssets", count) != Missing);
     CHECK(count == 5);
+    // ChordBlocker는 데이터에 있을 수 있지만 고르기 목록과 텍스트 입력에는 없다(9.6절). 나머지
+    // 종류는 고를 수 있다.
+    auto triggers = env.types.AcquireValueType(TypeIdOf<InputTriggerType>(), TypeKind::Enum);
+    REQUIRE(triggers.IsOk());
+    uint32 hidden = 0;
+    for (const EnumeratorSchema& enumerator : triggers.Value().Enum().values) {
+        if ((enumerator.flags & static_cast<uint32>(EnumeratorFlags::Hidden)) != 0) {
+            ++hidden;
+            CHECK(enumerator.value == static_cast<int64>(InputTriggerType::ChordBlocker));
+        }
+    }
+
+    CHECK(hidden == 1);
+
     const uint32 assetIdFlags = SchemaFieldFlags(env.types, asset, "assetId_", count);
     REQUIRE(assetIdFlags != Missing);
     CHECK(count == 1);
     CHECK((assetIdFlags & static_cast<uint32>(FieldFlags::Transient)) != 0);
 
     InputAction action(env.allocator);
-    action.id = Id(JumpLow);
+    action.id = Id(FireLow);
     CHECK(action.Id() == AssetId{});
-    CHECK(action.EffectiveId() == Id(JumpLow));
+    CHECK(action.EffectiveId() == Id(FireLow));
     action.id = Guid{};
     CHECK(action.EffectiveId() == Guid{});
 }
@@ -386,7 +435,7 @@ TEST(InputAssets_CookedContextMatchesSource) {
     asset_test::AssetEnv env;
     InputAssetScene scene(env);
     REQUIRE(scene.Ready());
-    REQUIRE(BuildScene(scene, env.allocator, Id(JumpLow), Id(ContextLow), Id(EffectLow)));
+    REQUIRE(BuildScene(scene, env.allocator, Id(FireLow)));
     REQUIRE(scene.Start());
     ObjectRegistry& source = scene.Source();
     {
@@ -396,7 +445,7 @@ TEST(InputAssets_CookedContextMatchesSource) {
         InputContextBundle bundle(env.allocator);
         REQUIRE(CollectInputContext(*scene.manager, lease.Value(), bundle));
         CHECK(ValidateInputContextBundle(bundle));
-        CHECK(bundle.id == Id(ContextLow));
+        CHECK(bundle.id == AssetGuid(ContextPackage));
         REQUIRE(bundle.actions.Size() == 3);
         CHECK(FindAction(bundle, Id(FireLow)) != nullptr);
         REQUIRE(bundle.data.bindings.Size() == 3);
@@ -410,7 +459,7 @@ TEST(InputAssets_CookedContextMatchesSource) {
         REQUIRE(CollectInputContext(source, source.OwnerAccess(), sourceContext, expected));
         CHECK(SameBundle(expected, bundle));
         // 비교가 헛되지 않게: 쿠킹한 Jump 매핑 metadata가 담긴 값이다(IA11).
-        const InputActionData* jumpData = FindAction(bundle, Id(JumpLow));
+        const InputActionData* jumpData = FindAction(bundle, AssetGuid(JumpPackage));
         REQUIRE(jumpData != nullptr && jumpData->settings.mappingSettings.HasValue());
         const asset_fixture::ComboPoint* point =
             jumpData->settings.mappingSettings->metadata.Get<asset_fixture::ComboPoint>();
@@ -427,28 +476,51 @@ TEST(InputAssets_CookedContextMatchesSource) {
     }
 }
 
-// 실효 id: id를 0으로 둔 액션·컨텍스트·진동 효과는 패키지 AssetId를 쓴다(바인딩은 액션의 AssetId를
-// 적는다). 직접 적은 id는 그대로이고, 모은 bundle은 검증을 통과한다.
-TEST(InputAssets_EffectiveIdFallsBackToAssetId) {
+// 실효 id(IAD20): 대표 에셋은 적힌 id를 쓰지 않고 언제나 AssetId를 쓴다. 적힌 id마다 Warning을
+// 낸다. 하위 객체 액션은 적은 id가 실효 id이고 Warning이 없다.
+TEST(InputAssets_RepresentativeIgnoresWrittenId) {
     asset_test::AssetEnv env;
     InputAssetScene scene(env);
     REQUIRE(scene.Ready());
-    REQUIRE(BuildScene(scene, env.allocator, Guid{}, Guid{}, Guid{}));
+    REQUIRE(BuildScene(scene, env.allocator, Id(FireLow)));
+    ObjectRegistry& source = scene.Source();
+    {
+        InputAction* jump =
+            asset_test::Pointer<InputAction>(source, scene.SourceAsset(JumpPackage));
+        InputContext* context =
+            asset_test::Pointer<InputContext>(source, scene.SourceAsset(ContextPackage));
+        HapticEffectAsset* haptic =
+            asset_test::Pointer<HapticEffectAsset>(source, scene.SourceAsset(HapticPackage));
+        REQUIRE(jump != nullptr && context != nullptr && haptic != nullptr);
+        jump->id = Id(IgnoredLow);
+        context->id = Id(IgnoredLow);
+        haptic->effect.id = Id(IgnoredLow);
+        CHECK(jump->EffectiveId() == AssetGuid(JumpPackage));
+        CHECK(context->EffectiveId() == AssetGuid(ContextPackage));
+        CHECK(haptic->EffectiveId() == AssetGuid(HapticPackage));
+    }
+
     REQUIRE(scene.Start());
+    IgnoredIdLogs logs;
+    REQUIRE(logs.started);
     {
         auto context = scene.Load(ContextPackage);
         auto haptic = scene.Load(HapticPackage);
         REQUIRE(context && haptic);
         InputContextBundle bundle(env.allocator);
         REQUIRE(CollectInputContext(*scene.manager, context.Value(), bundle));
-        CHECK(bundle.id == asset_test::FixedId(ContextPackage).value);
-        CHECK(FindAction(bundle, asset_test::FixedId(JumpPackage).value) != nullptr);
-        CHECK(FindAction(bundle, Id(MoveLow)) != nullptr);
+        CHECK(bundle.id == AssetGuid(ContextPackage));
+        CHECK(FindAction(bundle, AssetGuid(JumpPackage)) != nullptr);
+        CHECK(FindAction(bundle, AssetGuid(MovePackage)) != nullptr);
+        CHECK(FindAction(bundle, Id(FireLow)) != nullptr);
         CHECK(ValidateInputContextBundle(bundle));
+        // 컨텍스트와 Jump다. Move는 적힌 id가 없고 Fire는 하위 객체다.
+        CHECK(logs.Pump() == 2);
 
         HapticEffect effect(env.allocator);
         REQUIRE(CopyHapticEffect(*scene.manager, haptic.Value(), effect));
-        CHECK(effect.id == asset_test::FixedId(HapticPackage).value);
+        CHECK(effect.id == AssetGuid(HapticPackage));
+        CHECK(logs.Pump() == 3);
     }
 }
 
@@ -458,7 +530,7 @@ TEST(InputAssets_InnerActionNeedsExplicitId) {
     asset_test::AssetEnv env;
     InputAssetScene scene(env);
     REQUIRE(scene.Ready());
-    REQUIRE(BuildScene(scene, env.allocator, Id(JumpLow), Id(ContextLow), Id(EffectLow), Guid{}));
+    REQUIRE(BuildScene(scene, env.allocator, Guid{}));
     REQUIRE(scene.Start());
     {
         auto context = scene.Load(ContextPackage);
@@ -479,7 +551,7 @@ TEST(InputAssets_HelperErrorsKeepOutput) {
     asset_test::AssetEnv env;
     InputAssetScene scene(env);
     REQUIRE(scene.Ready());
-    REQUIRE(BuildScene(scene, env.allocator, Id(JumpLow), Id(ContextLow), Id(EffectLow)));
+    REQUIRE(BuildScene(scene, env.allocator, Id(FireLow)));
     REQUIRE(scene.Start());
     {
         auto action = scene.Load(JumpPackage);
@@ -533,7 +605,7 @@ TEST(InputAssets_AllocationFailuresKeepOutput) {
     asset_test::AssetEnv env;
     InputAssetScene scene(env);
     REQUIRE(scene.Ready());
-    REQUIRE(BuildScene(scene, env.allocator, Id(JumpLow), Id(ContextLow), Id(EffectLow)));
+    REQUIRE(BuildScene(scene, env.allocator, Id(FireLow)));
     REQUIRE(scene.Start());
     {
         auto context = scene.Load(ContextPackage);
@@ -549,7 +621,7 @@ TEST(InputAssets_AllocationFailuresKeepOutput) {
             auto result = CollectInputContext(*scene.manager, context.Value(), bundle);
             if (result) {
                 collected = true;
-                CHECK(bundle.id == Id(ContextLow));
+                CHECK(bundle.id == AssetGuid(ContextPackage));
             } else {
                 ++collectFailures;
                 CHECK(result.Error() == ErrorCode::OutOfMemory);
@@ -570,7 +642,7 @@ TEST(InputAssets_AllocationFailuresKeepOutput) {
             auto result = CopyHapticEffect(*scene.manager, haptic.Value(), effect);
             if (result) {
                 copied = true;
-                CHECK(effect.id == Id(EffectLow) && effect.channels.Size() == 1);
+                CHECK(effect.id == AssetGuid(HapticPackage) && effect.channels.Size() == 1);
             } else {
                 ++copyFailures;
                 CHECK(result.Error() == ErrorCode::OutOfMemory);
@@ -588,7 +660,7 @@ TEST(InputAssets_HapticCopyAndPlay) {
     asset_test::AssetEnv env;
     InputAssetScene scene(env);
     REQUIRE(scene.Ready());
-    REQUIRE(BuildScene(scene, env.allocator, Id(JumpLow), Id(ContextLow), Id(EffectLow)));
+    REQUIRE(BuildScene(scene, env.allocator, Id(FireLow)));
     REQUIRE(scene.Start());
     HapticPlayer player(env.allocator);
     {
@@ -597,7 +669,7 @@ TEST(InputAssets_HapticCopyAndPlay) {
         REQUIRE(lease && context);
         HapticEffect effect(env.allocator);
         REQUIRE(CopyHapticEffect(*scene.manager, lease.Value(), effect));
-        CHECK(effect.id == Id(EffectLow));
+        CHECK(effect.id == AssetGuid(HapticPackage));
         REQUIRE(effect.channels.Size() == 1);
         CHECK(effect.Duration() == EffectSeconds);
 
@@ -643,7 +715,7 @@ TEST(InputAssets_CurveAssetSlotsFlatten) {
     REQUIRE(curveValue->curve.TryAddKey(2.0f, 3.0f));
 
     // 액션: 설정 모디파이어 X 축 slot 0 → 액션의 curveAssets[0].
-    const ObjectHandle action = scene.AddAction(ActionPackage, Id(JumpLow), InputValueType::Axis2D);
+    const ObjectHandle action = scene.AddAction(ActionPackage, InputValueType::Axis2D);
     REQUIRE(!action.IsNull());
     REQUIRE(AddCurveRef<InputAction>(source, action, curve));
     {
@@ -656,10 +728,10 @@ TEST(InputAssets_CurveAssetSlotsFlatten) {
     }
 
     // 컨텍스트: 기본 바인딩과 프로필 override 바인딩의 모디파이어 Y 축 slot 0.
-    const ObjectHandle context = scene.AddContext(CurveContextPackage, Id(ContextLow));
+    const ObjectHandle context = scene.AddContext(CurveContextPackage);
     REQUIRE(!context.IsNull());
     REQUIRE(scene.LinkAction(context, action));
-    REQUIRE(scene.AddBinding(context, Id(JumpLow), "Gamepad_Left2D"));
+    REQUIRE(scene.AddBinding(context, AssetGuid(ActionPackage), "Gamepad_Left2D"));
     REQUIRE(AddCurveRef<InputContext>(source, context, curve));
     {
         InputContext* value = asset_test::Pointer<InputContext>(source, context);
@@ -673,7 +745,7 @@ TEST(InputAssets_CurveAssetSlotsFlatten) {
         InputProfileBindings profile(env.allocator);
         REQUIRE(profile.profile.TryAssign("Arcade"));
         InputBinding binding(env.allocator);
-        binding.action = Id(JumpLow);
+        binding.action = AssetGuid(ActionPackage);
         REQUIRE(binding.key.TryAssign("Gamepad_Right2D"));
         REQUIRE(binding.modifiers.TryPushBack(Move(copy)));
         REQUIRE(profile.bindings.TryPushBack(Move(binding)));
@@ -681,7 +753,7 @@ TEST(InputAssets_CurveAssetSlotsFlatten) {
     }
 
     // 진동: 채널 slot 0(인라인 커브는 남지만 에셋이 이긴다).
-    const ObjectHandle haptic = scene.AddHaptic(CurveHapticPackage, Id(EffectLow), 5.0f);
+    const ObjectHandle haptic = scene.AddHaptic(CurveHapticPackage, 5.0f);
     REQUIRE(!haptic.IsNull());
     REQUIRE(AddCurveRef<HapticEffectAsset>(source, haptic, curve));
     asset_test::Pointer<HapticEffectAsset>(source, haptic)->effect.channels[0].curveAsset = 0;
@@ -739,7 +811,7 @@ TEST(InputAssets_HapticCurveSlotErrorKeepsOutput) {
     InputAssetScene scene(env);
     REQUIRE(scene.Ready());
     constexpr uint64 BadHapticPackage = 1;
-    const ObjectHandle haptic = scene.AddHaptic(BadHapticPackage, Id(EffectLow), 5.0f);
+    const ObjectHandle haptic = scene.AddHaptic(BadHapticPackage, 5.0f);
     REQUIRE(!haptic.IsNull());
     asset_test::Pointer<HapticEffectAsset>(scene.Source(), haptic)->effect.channels[0].curveAsset =
         2;
