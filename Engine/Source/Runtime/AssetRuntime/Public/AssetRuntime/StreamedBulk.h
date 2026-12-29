@@ -127,6 +127,12 @@ struct BulkReadResult {
     uint64 bytes = 0;
 };
 
+// bulk 안의 byte 범위다.
+struct BulkByteRange {
+    uint64 offset = 0;
+    uint64 size = 0;
+};
+
 using BulkReadCallback = void (*)(void* context, const BulkReadResult& result) noexcept;
 
 namespace detail {
@@ -192,6 +198,11 @@ public:
         return rawBytes_;
     }
 
+    // offset을 담은 해시 블록을 bulk 안으로 자른 범위다(AS 20.6 13). 읽기는 블록 단위로 검증하므로
+    // 이 경계로 끊어 읽으면 같은 블록을 두 번 읽지 않는다. 빈 StreamedBulk이거나 offset이 Bytes()
+    // 이상이면 빈 범위다. IO가 없다.
+    BulkByteRange HashBlock(uint64 offset) const noexcept;
+
     // [offset, offset + destination.Size())를 destination에 읽는다. destination은 callback이 돌아올
     // 때까지 살아 있어야 한다(Cancelled면 내용은 정하지 않는다). callback(context, result)은 worker
     // 스레드에서 정확히 한 번이다(0 byte도 — IO 없이 Done).
@@ -211,6 +222,8 @@ private:
     }
 
     void Drop() noexcept;
+    // 범위가 bulk 안이고 IO 한 번으로 읽을 수 있는지다.
+    bool CanRead(uint64 offset, usize bytes) const noexcept;
 
     detail::StreamedBulkFileRecord* file_ = nullptr;
     // sidecar 파일 안 bulk 시작 위치와 크기다.

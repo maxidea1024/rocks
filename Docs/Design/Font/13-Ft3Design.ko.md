@@ -1,6 +1,6 @@
 ## 13. FT3 세부 설계
 
-상태: 확정(2026-12-29, 개정 4 — 사실 확인·반례·독립 설계 교차 검증을 반영했다. 13.10절). FT3a·FT3b는 구현했고(13.3·13.4절 끝), FT3c부터는 구현 전이다. 4장의 에셋 필드는 그대로 두고, 지금 코드(TextLayout FT2, 에셋 시스템 20.6·22절)에 맞춰 로딩과 연결을 정한다.
+상태: 확정(2026-12-29, 개정 4 — 사실 확인·반례·독립 설계 교차 검증을 반영했다. 13.10절). FT3a–FT3d는 구현했고(13.3·13.4·13.6절 끝), FT3e부터는 구현 전이다. 4장의 에셋 필드는 그대로 두고, 지금 코드(TextLayout FT2, 에셋 시스템 20.6·22절)에 맞춰 로딩과 연결을 정한다.
 
 ### 13.1 지금 상태
 
@@ -82,7 +82,7 @@ public:
 - `StreamedBulk`에 해시 블록 범위를 주는 함수를 더한다(에셋 시스템 20.6절 개정). bulk는 sidecar 머리 뒤에서 시작하므로 bulk 시작부터 64 KiB씩 읽으면 매번 블록 둘을 읽고 검증한다.
 - 지연 읽기는 해시 블록에 맞춘 약 1 MiB 조각으로 나눈다. 한 번에 읽으면 `StreamedBulk`가 같은 크기의 임시 버퍼를 하나 더 잡는다.
 - 스트림 자료는 블록 cache(처음 값 16블록, 오래 안 쓴 것부터)를 둔다. `hmtx`는 글자마다 몇 byte씩 읽힌다. 값은 Roboto와 DroidSansFallback으로 읽기 횟수를 재어 확정한다.
-- **동기 다리.** 기다릴 자리를 먼저 준비하고, 잠금을 쥐지 않은 채 `Read(BulkReadPriority::Critical)`을 부른 뒤 기다린다. callback은 `Read` 안에서, 로더 worker에서, IO 완료 스레드에서 올 수 있다. `Read`가 오류를 돌려주면 callback이 없으므로 기다리지 않는다. 손잡이는 callback 뒤에 놓는다.
+- **동기 다리**는 `AssetManager::ReadStreamedBlocking`이다(에셋 시스템 20.6절 14 — `BulkReadPriority::Critical`로 읽고 기다린다). callback은 `Read` 안에서, 로더 worker에서, IO 완료 스레드에서 올 수 있다. `Read`가 오류를 돌려주면 callback이 없으므로 기다리지 않는다.
 - **스레드.** 소스와 face cache는 만든 스레드(게임 lane)를 적어 두고 다른 스레드의 호출을 `WrongThread`로 거절한다. 거리장 Task는 뽑아 둔 윤곽만 쓰므로 걸리지 않는다. 종료도 게임 lane에서 하므로 기다리는 중에 종료가 겹치지 않는다.
 - 게임 스레드 동기 IO는 에셋 시스템 11.7절의 규칙에서 벗어난다. UE의 기본 동작이라 이름 있는 예외로 적고, 기다린 시간과 글꼴 이름을 11장의 동기 대기 기록에 남긴다.
 - **스트림 오류 검사.** FreeType과 HarfBuzz는 읽기 오류를 다 알리지 않는다: `hmtx`를 못 읽으면 폭 0으로 성공하고, HarfBuzz는 못 읽은 표를 빈 표로 기억한다. 그래서 backend는 face를 쓰는 모든 호출(열기·하위 face 수·metric·글리프 번호·shaping·래스터·윤곽) 앞에서 자료의 오류를 지우고 뒤에서 다시 본다. 오류가 있으면 그 호출을 원래 코드로 실패시키고, HarfBuzz 글꼴을 버리고, face를 실패로 둔다. `GlyphIndex`는 오류를 돌려줄 수 있게 `Result`로 바꾼다. 글리프 cache는 IO 오류로 실패한 글리프를 기억하지 않는다.
@@ -127,8 +127,8 @@ public:
 
 - 복사하는 까닭은 패키지가 내려가도 글꼴이 살아야 해서다. Inline 글꼴은 패키지의 byte와 복사본이 함께 산다. 그래서 Inline은 작은 글꼴에만 맞는다.
 - **종료.** `Shutdown()`은 모든 소스를 닫는다. 호스트가 AssetManager를 끝내기 전에 부른다(`UiAssetBrushes::Shutdown`과 같은 자리). 닫힌 뒤에도 이미 메모리에 있는 자료는 그대로 쓴다. 스트림 자료는 `ShuttingDown`으로 실패한다. 4.5절의 "객체가 사라져도 source가 산다"는 AssetManager가 사는 동안만 맞다.
-- **바뀜.** 자료는 고치지 않고 새로 만든다. 실행 쪽은 Font의 `AssetVersionWatch`로 새 판을 알고, 새 판이 준비될 때까지 옛것을 쓴다. 에디터에서 객체를 바로 고치면 Font와 그 FontFace의 개정 번호를 합쳐 본다. 언어를 바꾸면 다시 요청한다. 바꾸기는 `BeginFrame`에서 비움과 같은 순서로 한다. 스트림의 옛 자료를 먼저 닫아야 같은 파일의 실패 기록이 이어지지 않는다.
-- `runtimeSource`가 `DefaultStyle`이면 호스트가 준 기본 조합을 쓴다. 없으면 `NotReady`다. 엔진 기본 글꼴 콘텐츠는 FT7이 채운다.
+- **바뀜.** 자료는 고치지 않고 새로 만든다. 실행 쪽은 Font의 `AssetVersionWatch`로 새 판을 알고, 새 판이 준비될 때까지 옛것을 쓴다. 에디터에서 객체를 바로 고치면 Font와 그 FontFace의 개정 번호를 합쳐 본다. 언어를 바꾸면 다시 요청한다. 바꾸기는 `BeginFrame`에서 비움과 같은 순서로 한다. 옛 자료는 옛 조합 글꼴이 놓을 때까지 읽을 수 있다.
+- `runtimeSource`가 `DefaultStyle`이면 `ResolvedFontSpec::UsesHostDefault()`가 참이고 조합이 비어 있다. 쓰는 쪽이 호스트의 기본 글꼴로 바꾸고, 호스트에 없으면 `NotReady`다(FT3e). 엔진 기본 글꼴 콘텐츠는 FT7이 채운다.
 - 검사는 4.3.1절과 같다. 하위 face 수를 모르면(backend 없음) `subFaceIndex`의 위쪽 범위는 "검사하지 못함"으로 알린다. 통과로 치지 않는다.
 
 **구현하며 정한 것(FT3c).**
@@ -138,6 +138,17 @@ public:
 - `Min`·`Max`는 편집기 쓰기만 자른다. 파일에서 읽은 값과 코드가 쓴 값은 검사 함수가 본다.
 - 미리 구운 글꼴의 문자 수와 최대 높이(4.3.2절의 로드 뒤 계산)는 그리는 쪽이 생길 때 함께 만든다.
 - `Font`는 에셋 타입 모듈 목록에 든다. 그래야 명령과 에디터가 이 에셋을 연다. 임포터와 쿠킹 처리기는 FT4다.
+
+**구현하며 정한 것(FT3d).**
+
+- `FontAssetProvider::Resolve(lease)`는 다음 차례로 한다: `ValidateFont`(잘못이면 자리와 까닭을 Error 로그로 남기고 `InvalidArgument`) → 의존 lease → FontFace마다 `ValidateFontFace`와 자료 → 값 복사. 결과는 에셋과 패키지를 가리키지 않으므로 lease를 놓아도 된다. 미리 구운 글꼴은 `Unsupported`다.
+- 공급자는 자료를 붙잡지 않는다. 쓰는 곳이 모두 놓으면 자료가 사라지고, 기록은 다음 `Resolve`가 치운다. 공급자는 소스가 있는 자료(지연·스트림)를 종료 때 닫으려고 안다.
+- **자료를 함께 쓰는 조건**: 같은 FontFace이고 원본의 내용(`BulkDataRef::SameContent`)과 읽는 방법이 같을 때다. 소스가 있는 자료는 패키지 객체까지 같아야 한다. 그래서 에셋을 다시 읽으면(새 판) 실패를 기억한 자료를 물려받지 않는다. 메모리 자료는 새 판이어도 같은 것을 쓴다(힌팅만 고쳐 저장하면 원본을 다시 복사하지 않는다).
+- FontFace의 패키지는 face 객체의 바깥 패키지로 찾는다. 의존 lease 가운데 그 에셋 번호의 것이고, Font 패키지 안의 face면 Font의 lease다.
+- `enableAscentDescentOverride`가 꺼져 있으면 재정의를 넘기지 않는다.
+- **이름 비교.** 에셋의 entry 이름은 `Name`이라 대소문자를 가리지 않는다. 조합 글꼴은 가렸으므로 "bold" entry가 `Typeface::Bold`에 맞지 않았다. `NameTextEquals`로 바꾸고, 언어 비교도 ASCII 대소문자를 가리지 않게 한다.
+- sidecar 안의 bulk인데 호스트가 범위 IO를 주지 않았으면 `Unsupported`다(전체를 대신 읽지 않는다).
+- 기다린 자리의 이름은 `FontAssetSource::Read`이고 에셋은 FontFace다. 블록마다 한 번 남는다.
 
 ### 13.7 UI에서 고르기(FT3e — 방향)
 

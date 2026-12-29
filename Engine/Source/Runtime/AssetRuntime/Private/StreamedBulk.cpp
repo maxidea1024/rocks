@@ -422,7 +422,8 @@ StreamedBulkSystem::Acquire(StringView path, const PackageSidecarState& sidecar)
     }
 
     for (StreamedBulkFileRecord* file : files) {
-        if (file->path.View() == path) {
+        // 열지 못한 파일은 물려주지 않는다. 새로 여는 쪽은 다시 시도한다(AS 20.6 5).
+        if (file->phase != StreamedFilePhase::Failed && file->path.View() == path) {
             ++file->refs;
             return Result<StreamedBulkFileRecord*>::Success(file);
         }
@@ -528,6 +529,40 @@ Result<StreamedBulkReadOp*> StreamedBulkSystem::Submit(StreamedBulkFileRecord* f
     }
 
     return Result<StreamedBulkReadOp*>::Success(op);
+}
+
+Result<void> StreamedBulkSystem::ReadBlocking(StreamedBulkFileRecord* file, uint64 fileOffset,
+                                              Span<uint8> destination) noexcept {
+    struct Wait {
+        StreamedBulkSystem* system;
+        bool done = false;
+        ErrorCode error = ErrorCode::None;
+    };
+    Wait wait{.system = this};
+    // 이 callback이 뮤텍스를 놓으면 wait가 사라질 수 있으므로 알림까지 뮤텍스 안에서 한다.
+    const auto finish = [](void* context, const BulkReadResult& result) noexcept {
+        auto& waiting = *static_cast<Wait*>(context);
+        StreamedBulkSystem& system = *waiting.system;
+        platform::LockGuard lock(system.mutex);
+        waiting.done = true;
+        waiting.error = result.error;
+        system.blockingDone.NotifyAll();
+    };
+    auto op = Submit(file, fileOffset, destination, BulkReadPriority::Critical, finish, &wait);
+    if (!op) {
+        return Result<void>::Failure(op.Error());
+    }
+
+    {
+        platform::LockGuard lock(mutex);
+        while (!wait.done) {
+            (void)blockingDone.Wait(mutex);
+        }
+    }
+
+    ReleaseOp(op.Value());
+    return wait.error == ErrorCode::None ? Result<void>::Success()
+                                         : Result<void>::Failure(wait.error);
 }
 
 void StreamedBulkSystem::Cancel(StreamedBulkReadOp* op) noexcept {
@@ -812,23 +847,41 @@ void StreamedBulk::Drop() noexcept {
     }
 }
 
-Result<BulkReadHandle> StreamedBulk::Read(uint64 offset, Span<uint8> destination,
-                                          BulkReadPriority priority, BulkReadCallback callback,
-                                          void* context) noexcept {
-    if (file_ == nullptr || callback == nullptr || offset > rawBytes_ ||
-        destination.Size() > rawBytes_ - offset ||
-        static_cast<uint8>(priority) > static_cast<uint8>(BulkReadPriority::Critical)) {
-        return Result<BulkReadHandle>::Failure(ErrorCode::InvalidArgument);
+BulkByteRange StreamedBulk::HashBlock(uint64 offset) const noexcept {
+    if (file_ == nullptr || offset >= rawBytes_) {
+        return {};
+    }
+
+    const uint64 blockBytes = file_->hashBlockBytes;
+    const uint64 blockStart = (offset_ + offset) / blockBytes * blockBytes;
+    const uint64 bulkEnd = offset_ + rawBytes_;
+    const uint64 start = blockStart > offset_ ? blockStart : offset_;
+    const uint64 end = bulkEnd - blockStart > blockBytes ? blockStart + blockBytes : bulkEnd;
+    return {.offset = start - offset_, .size = end - start};
+}
+
+bool StreamedBulk::CanRead(uint64 offset, usize bytes) const noexcept {
+    if (file_ == nullptr || offset > rawBytes_ || bytes > rawBytes_ - offset) {
+        return false;
+    }
+
+    if (bytes == 0) {
+        return true;
     }
 
     // IO 한 번이 읽는 것은 블록 경계로 넓힌 범위다.
-    if (!destination.IsEmpty()) {
-        uint64 rangeStart = 0;
-        uint64 rangeEnd = 0;
-        detail::WidenToBlocks(*file_, offset_ + offset, destination.Size(), rangeStart, rangeEnd);
-        if (rangeEnd - rangeStart > StreamedBulkMaxReadBytes) {
-            return Result<BulkReadHandle>::Failure(ErrorCode::InvalidArgument);
-        }
+    uint64 rangeStart = 0;
+    uint64 rangeEnd = 0;
+    detail::WidenToBlocks(*file_, offset_ + offset, bytes, rangeStart, rangeEnd);
+    return rangeEnd - rangeStart <= StreamedBulkMaxReadBytes;
+}
+
+Result<BulkReadHandle> StreamedBulk::Read(uint64 offset, Span<uint8> destination,
+                                          BulkReadPriority priority, BulkReadCallback callback,
+                                          void* context) noexcept {
+    if (callback == nullptr || !CanRead(offset, destination.Size()) ||
+        static_cast<uint8>(priority) > static_cast<uint8>(BulkReadPriority::Critical)) {
+        return Result<BulkReadHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto op =

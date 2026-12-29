@@ -43,6 +43,10 @@ struct FontAssetScene {
 
     Name Intern(StringView text) noexcept;
 
+    // 대표 에셋이 type인 빈 에디터 패키지를 하나 더 만든다. 실패하면 거짓이다.
+    bool AddPackage(uint64 package, TypeId type, RootRef<Object>& root,
+                    ObjectHandle& asset) noexcept;
+
     // owner(타입 Owner) 안의 typeface 끝에 entry를 더한다. target이 null이면 face를 비워 둔다.
     template <class Owner>
     void AddEntry(ObjectHandle owner, TypefaceDesc& typeface, StringView name, ObjectHandle target,

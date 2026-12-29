@@ -991,6 +991,36 @@ Result<StreamedBulk> AssetManager::OpenStreamedBulk(const AssetLease& lease,
         StreamedBulk(file.Value(), bulkSlot.Value().offset, bulkSlot.Value().rawBytes));
 }
 
+Result<void> AssetManager::ReadStreamedBlocking(const StreamedBulk& bulk, uint64 offset,
+                                                Span<uint8> destination, AssetId asset,
+                                                const char* site) noexcept {
+    if (impl_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<void>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (!bulk.CanRead(offset, destination.Size()) || bulk.file_->system != impl.streamed.Get()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto start = impl.loader->BeginSyncWait();
+    if (!start) {
+        return Result<void>::Failure(start.Error());
+    }
+
+    auto read = impl.streamed->ReadBlocking(bulk.file_, bulk.offset_ + offset, destination);
+    impl.loader->EndSyncWait(start.Value(), asset, site);
+    return read;
+}
+
 // ---- handle 클래스 ----
 
 AssetLease::AssetLease(AssetLease&& other) noexcept

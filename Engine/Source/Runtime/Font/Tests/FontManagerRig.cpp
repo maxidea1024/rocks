@@ -1,0 +1,137 @@
+#include "FontManagerRig.h"
+
+namespace rocks::font_test {
+
+namespace {
+
+// assets를 scene의 노드로 더한다. 쿠킹은 부른 쪽이 한다.
+void AddCookedNodes(asset_test::LoaderScene& scene, Span<const CookedAsset> assets) noexcept {
+    for (const CookedAsset& asset : assets) {
+        asset_test::LoaderNode& node = scene.Add(asset.id);
+        node.cookedPackage = asset.package.View();
+        node.cookedSidecar = asset.sidecar.View();
+    }
+
+    // 준비자가 글꼴과 함께 넘길 것을 안다. 실제 의존은 쿠킹한 패키지에 있다.
+    if (scene.Find(FontAssetScene::FontPackage) != nullptr &&
+        scene.Find(FontAssetScene::FacePackage) != nullptr) {
+        scene.Hard(FontAssetScene::FontPackage, FontAssetScene::FacePackage);
+    }
+}
+
+} // namespace
+
+CookedAsset CookFace(FontAssetScene& scene, uint64 id, ObjectHandle package, ObjectHandle face,
+                     Span<const uint8> source, PackageBulkPlacement placement) noexcept {
+    Allocator& allocator = scene.env.allocator;
+    asset_test::TestBulkSource bulk;
+    MemoryPackageSink sidecar(allocator);
+    PackageWriteOptions options = asset_test::CookedOptions();
+    options.bulkSource = &bulk;
+    options.sidecar = &sidecar;
+    asset_test::Pointer<FontFace>(scene.Registry(), face)->sourceData =
+        source.IsEmpty() ? BulkDataRef{} : bulk.Add(1, source, placement);
+    CookedAsset cooked(allocator);
+    cooked.id = id;
+    cooked.package = asset_test::Write(allocator, scene.Registry(), package, options);
+    cooked.sidecar = sidecar.Take();
+    scene.ready = scene.ready && !cooked.package.IsEmpty();
+    return cooked;
+}
+
+CookedAsset CookFace(FontAssetScene& scene, Span<const uint8> source,
+                     PackageBulkPlacement placement) noexcept {
+    return CookFace(scene, FontAssetScene::FacePackage, scene.packages[0].Handle(), scene.face,
+                    source, placement);
+}
+
+CookedAsset CookFont(FontAssetScene& scene) noexcept {
+    return CookFont(scene, FontAssetScene::FontPackage, scene.packages[2].Handle());
+}
+
+CookedAsset CookFont(FontAssetScene& scene, uint64 id, ObjectHandle package) noexcept {
+    CookedAsset cooked(scene.env.allocator);
+    cooked.id = id;
+    cooked.package = asset_test::Write(scene.env.allocator, scene.Registry(), package,
+                                       asset_test::CookedOptions());
+    scene.ready = scene.ready && !cooked.package.IsEmpty();
+    return cooked;
+}
+
+bool SavedFonts::Cook(Span<const CookedAsset> assets) noexcept {
+    if (!env.Ready()) {
+        return false;
+    }
+
+    AddCookedNodes(scene, assets);
+    return scene.Cook();
+}
+
+bool FontManagerRig::Start(Span<const CookedAsset> assets, const FontRigOptions& options) noexcept {
+    if (!env.Ready() || !RegisterFontTypes(env.modules)) {
+        return false;
+    }
+
+    AddCookedNodes(rig.scene, assets);
+    if (!rig.Cook() || (options.sidecars && !AddSidecars(rig.scene))) {
+        return false;
+    }
+
+    if (options.koreanFace != 0) {
+        CookedManifest& manifest = rig.scene.manifest;
+        if (!asset_test::AddLocalizedVariant(manifest, FontAssetScene::FacePackage, "ko",
+                                             options.koreanFace) ||
+            !ValidateCookedManifest(manifest, env.allocator)) {
+            return false;
+        }
+    }
+
+    if (options.streamedIo) {
+        rig.config.streamedIo = &streamed;
+    }
+
+    if (options.refreshable) {
+        for (const CookedAsset& asset : assets) {
+            preparer.Know({asset.id});
+        }
+
+        asset_test::FillManifestHeader(emptyManifest);
+        preparer.scene = &rig.scene;
+        preparer.allocator = &env.allocator;
+        preparer.autoCook = true;
+        rig.config.loader.manifest = &emptyManifest;
+        rig.config.preparer = &preparer;
+    }
+
+    return rig.Start();
+}
+
+bool FontManagerRig::AddSidecars(asset_test::LoaderScene& scene) noexcept {
+    for (usize index = 0; index < scene.FileCount(); ++index) {
+        if (!scene.SidecarAt(index).IsEmpty() &&
+            !streamed.Add(scene.SidecarPathAt(index), scene.SidecarAt(index).View())) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+AssetLease FontManagerRig::Load(uint64 id) noexcept {
+    auto lease = rig.manager->LoadBlocking(asset_test::RequestOf(id), "FontManagerRig");
+    return lease ? Move(lease.Value()) : AssetLease();
+}
+
+UniquePtr<ResolvedFontSpec> FontManagerRig::Resolve(FontAssetProvider& provider) noexcept {
+    const AssetLease lease = Load(FontAssetScene::FontPackage);
+    auto spec = provider.Resolve(lease);
+    return spec ? Move(spec.Value()) : UniquePtr<ResolvedFontSpec>();
+}
+
+bool FontManagerRig::Refresh(SavedFonts& saved, uint64 id) noexcept {
+    preparer.scene = &saved.scene;
+    const AssetId changed[] = {asset_test::FixedId(id)};
+    return rig.io.AddScene(saved.scene) && rig.manager->RefreshAssets(changed) && rig.Pump();
+}
+
+} // namespace rocks::font_test

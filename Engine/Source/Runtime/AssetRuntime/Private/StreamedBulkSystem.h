@@ -101,6 +101,10 @@ struct StreamedBulkSystem {
     Result<StreamedBulkReadOp*> Submit(StreamedBulkFileRecord* file, uint64 fileOffset,
                                        Span<uint8> destination, BulkReadPriority priority,
                                        BulkReadCallback callback, void* context) noexcept;
+    // 요청을 Critical로 내고 끝날 때까지 기다린다(AssetManager::ReadStreamedBlocking — AS 20.6 14).
+    // 오류: Submit의 오류, 읽기 결과의 오류.
+    Result<void> ReadBlocking(StreamedBulkFileRecord* file, uint64 fileOffset,
+                              Span<uint8> destination) noexcept;
     // 손잡이 쪽 연산이다.
     void Cancel(StreamedBulkReadOp* op) noexcept;
     void SetPriority(StreamedBulkReadOp* op, BulkReadPriority priority) noexcept;
@@ -124,6 +128,8 @@ struct StreamedBulkSystem {
     platform::ConditionVariable idle;
     // 요청의 ioPins가 0이 될 때 깨운다(검증 작업이 기다린다).
     platform::ConditionVariable unpinned;
+    // ReadBlocking의 읽기가 끝날 때 깨운다.
+    platform::ConditionVariable blockingDone;
     Array<StreamedBulkFileRecord*> files;
     Array<StreamedBulkReadOp*> queue;
     // 제출해 IO가 진행 중인 요청이다(Shutdown이 취소를 요청한다).

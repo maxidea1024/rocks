@@ -187,6 +187,10 @@ TEST(TextLayout_CompositeCulturePriority) {
     CHECK(static_cast<bool>(font->SetCulture("ko")));
     CHECK(IsFamily(fixture, font->Select(HangulHan, {}, text::FontFallback::None).face,
                    "NanumGothic"));
+    // 언어 태그는 대소문자를 가리지 않는다.
+    CHECK(static_cast<bool>(font->SetCulture("KO-kr")));
+    CHECK(IsFamily(fixture, font->Select(HangulHan, {}, text::FontFallback::None).face,
+                   "NanumGothic"));
     // "kor"는 "ko"의 자식이 아니다(구분자 뒤만 부모로 본다).
     CHECK(static_cast<bool>(font->SetCulture("kor")));
     CHECK(IsFamily(fixture, font->Select(HangulHan, {}, text::FontFallback::None).face, "Roboto"));
@@ -261,6 +265,9 @@ TEST(TextLayout_CompositeTypefaceNameAndInvalidSpecs) {
     CHECK(font.Get() != nullptr);
     if (font.Get() != nullptr) {
         CHECK(IsFamily(fixture, font->Select(LetterA, "Korean", text::FontFallback::None).face,
+                       "NanumGothic"));
+        // 이름은 에셋의 Name처럼 대소문자를 가리지 않는다.
+        CHECK(IsFamily(fixture, font->Select(LetterA, "KOREAN", text::FontFallback::None).face,
                        "NanumGothic"));
         // 기본 typeface에 없는 이름은 먼저 선언한 entry다.
         CHECK(IsFamily(fixture, font->Select(LetterA, "Missing", text::FontFallback::None).face,

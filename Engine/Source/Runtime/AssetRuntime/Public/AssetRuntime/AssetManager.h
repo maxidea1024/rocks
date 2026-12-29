@@ -581,6 +581,21 @@ public:
     // 안 bulk Unsupported, 선택 payload Absent NotFound·Corrupt CorruptData, 할당 실패.
     Result<StreamedBulk> OpenStreamedBulk(const AssetLease& lease, const BulkDataRef& ref) noexcept;
 
+    // bulk의 [offset, offset + destination.Size())를 읽고 끝날 때까지 기다린다(AS 20.6 14). 프레임
+    // 안에서도 되는 이름 있는 예외다. 그리는 도중에 글꼴 파일의 일부가 필요한 경우만 쓰고, 그 밖은
+    // StreamedBulk::Read로 비동기로 읽는다. 기다린 시간이 site(정적 문자열)·asset과 함께 동기 대기
+    // 기록에 남는다. 실패하면 destination의 내용은 정하지 않는다.
+    //
+    // 사용 예:
+    //   auto read = manager.ReadStreamedBlocking(bulk, block.offset, bytes, face, "Font.Read");
+    //
+    // 오류: 시작 전·다른 매니저의 bulk·bulk 밖의 범위 InvalidArgument, WrongThread, 로더 callback
+    // 안 WrongContext, Shutdown 뒤 ShuttingDown, 할당 실패, 읽기 결과의 오류(손상 CorruptData, IO
+    // 오류).
+    Result<void> ReadStreamedBlocking(const StreamedBulk& bulk, uint64 offset,
+                                      Span<uint8> destination, AssetId asset,
+                                      const char* site) noexcept;
+
     // 보류 명령을 취소한다(fail에 Cancelled를 다음 Pump에서 한 번). 이미 끝났으면 무동작.
     // 오류: WrongThread, 무효 handle StaleHandle.
     Result<void> Cancel(DeferredCommand& command) noexcept;

@@ -474,6 +474,12 @@ public:
     // StaleHandle·WrongThread, Shutdown 뒤 ShuttingDown.
     Result<AssetLoadStatus> WaitFor(AssetLoadHandle handle, const char* site) noexcept;
 
+    // 로더 밖에서 기다리는 일(스트리밍 bulk — AS 20.6 14)을 동기 대기 기록에 남긴다. Begin이 준
+    // 값을 기다린 뒤 End에 넘긴다. Begin의 오류: 초기화 전 InvalidArgument, WrongThread, 로더
+    // callback 안 WrongContext, Shutdown 뒤 ShuttingDown. 실패하면 End를 부르지 않는다.
+    Result<uint64> BeginSyncWait() const noexcept;
+    void EndSyncWait(uint64 start, AssetId asset, const char* site) noexcept;
+
     // 상태 표를 채운다(out의 배열은 비우고 다시 채운다). 오류: WrongThread, 할당 실패.
     Result<void> Describe(AssetLoaderSnapshot& out) const noexcept;
 

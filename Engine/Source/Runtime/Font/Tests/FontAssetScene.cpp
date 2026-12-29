@@ -20,31 +20,38 @@ FontAssetScene::FontAssetScene() noexcept {
         {PagePackage, TypeIdOf<Texture2D>(), &page},
         {FontPackage, TypeIdOf<Font>(), &font},
     };
-    ObjectRegistry& registry = Registry();
     usize index = 0;
     for (const Row& row : rows) {
-        ConstructionContext transaction(registry, registry.OwnerAccess());
-        auto package =
-            NewPackage(transaction, asset_test::FixedId(row.package), PackageKind::Editor);
-        if (!package) {
+        if (!AddPackage(row.package, row.type, packages[index++], *row.asset)) {
             return;
         }
-
-        auto asset = NewRepresentativeAsset(transaction, package.Value(), row.type);
-        if (!asset) {
-            return;
-        }
-
-        auto root = transaction.Commit();
-        if (!root) {
-            return;
-        }
-
-        packages[index++] = Move(root.Value());
-        *row.asset = asset.Value();
     }
 
     ready = true;
+}
+
+bool FontAssetScene::AddPackage(uint64 package, TypeId type, RootRef<Object>& root,
+                                ObjectHandle& asset) noexcept {
+    ObjectRegistry& registry = Registry();
+    ConstructionContext transaction(registry, registry.OwnerAccess());
+    auto made = NewPackage(transaction, asset_test::FixedId(package), PackageKind::Editor);
+    if (!made) {
+        return false;
+    }
+
+    auto created = NewRepresentativeAsset(transaction, made.Value(), type);
+    if (!created) {
+        return false;
+    }
+
+    auto committed = transaction.Commit();
+    if (!committed) {
+        return false;
+    }
+
+    root = Move(committed.Value());
+    asset = created.Value();
+    return true;
 }
 
 Name FontAssetScene::Intern(StringView text) noexcept {

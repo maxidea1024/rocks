@@ -1,5 +1,6 @@
 // 조합 글꼴 탐색이다(Docs/Design/Font 6.3·6.8절). 규칙은 UE
 // FCompositeFontCache(FontCacheCompositeFont.cpp 198–208·394–406·610–679·917–944행)와 같다.
+#include <Core/Text/Name.h>
 #include <TextLayout/CompositeFont.h>
 #include <TextLayout/LostFaceRetry.h>
 
@@ -29,7 +30,8 @@ bool MatchesCulture(const Array<String>& cultures, StringView culture) noexcept 
             continue;
         }
 
-        if (!culture.StartsWith(candidate)) {
+        if (!EqualsIgnoringAsciiCase(StringView(culture.Data(), candidate.ByteCount()),
+                                     candidate)) {
             continue;
         }
 
@@ -42,10 +44,11 @@ bool MatchesCulture(const Array<String>& cultures, StringView culture) noexcept 
     return false;
 }
 
+// 이름은 에셋의 Name과 같은 규칙으로 견준다("bold"와 "Bold"는 같다).
 const CompositeFontEntry* FindTypefaceEntry(const CompositeFontTypeface& typeface,
                                             StringView name) noexcept {
     for (const CompositeFontEntry& entry : typeface.entries) {
-        if (entry.name.View() == name) {
+        if (NameTextEquals(entry.name.View(), name)) {
             return &entry;
         }
     }
@@ -68,25 +71,6 @@ bool NextStyleWord(StringView style, usize& offset, StringView& word) noexcept {
     return offset != start;
 }
 
-char ToLowerStyleByte(char value) noexcept {
-    return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
-}
-
-// ASCII 대소문자를 가리지 않는다(UE 속성은 FName이다).
-bool IsSameStyleWord(StringView left, StringView right) noexcept {
-    if (left.ByteCount() != right.ByteCount()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.ByteCount(); ++index) {
-        if (ToLowerStyleByte(left.Data()[index]) != ToLowerStyleByte(right.Data()[index])) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // reference의 낱말 가운데 style에 든 수다(UE GetBestMatchFontForAttributes의 MatchCount).
 uint32 CountSharedStyleWords(StringView reference, StringView style) noexcept {
     uint32 count = 0;
@@ -96,7 +80,7 @@ uint32 CountSharedStyleWords(StringView reference, StringView style) noexcept {
         usize offset = 0;
         StringView word;
         while (NextStyleWord(style, offset, word)) {
-            if (IsSameStyleWord(wanted, word)) {
+            if (EqualsIgnoringAsciiCase(wanted, word)) {
                 ++count;
                 break;
             }
