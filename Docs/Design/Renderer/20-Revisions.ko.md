@@ -7,6 +7,7 @@
 - 개정 911(2026-12-28): 렌더 lane이 바뀔 때만 그리는 view(`ViewDesc::realtimeUpdate`가 거짓)를 더 그려 달라고 게임 lane에 알린다: `RendererLaneScenes::ViewsToRedraw`, `SceneLaneRenderer::TakeViewsToRedraw`, `LaneSceneRenderer::IsWaitingForViews`. 지금은 가상 텍스처만 쓴다(VirtualTexture 4.6절).
 - 개정 910(2026-12-28): 보기 모드 `VirtualTextureResidency`(9)와 `VirtualTexturePages`(10), 후처리 사슬의 글자 단 `PostChainStage::OverlayText`를 더한다(42.5h절). `PostChainScreenSize`가 사슬이 그리는 화면의 크기를 돌려준다.
 - 개정 909(2026-12-28): 지형의 구멍을 거리장과 Radia 카드에 넣는다(37.5s절 RDD161). 지형 모듈이 구멍 weightmap과 channel을 채우고, 구멍을 칠하면 `TerrainRenderDesc::holeRevision`이 올라 그 자리의 거리장과 카드와 voxel을 다시 만든다.
+- 개정 828(2026-12-29): GLES Deferred에서 voxel GI를 켜면 구운 간접광이 두 번 더해지던 것을 고침 — 배율을 유지하는 규칙은 Forward+만이다(30.6.5절). 장면 LM은 메시 UV를 계산으로 구해 LightmapUvs 노드가 없는 형식에서도 밀도와 texel 상태를 견준다(30.6.13절).
 - 개정 827(2026-12-28): 다시 구운 조명 자료를 새 판으로 바꾸는 순서와 지난 자료의 그리기(30.6.11절, Ignis IG7d3).
 - 개정 826(2026-12-28): 스트리밍 셀의 볼륨 라이트맵(30.6.10·30.6.11절, Ignis 14.17.7절). 셀마다 조각 하나를 바탕 위에, 따로 구운 인스턴스의 조각 아래에 덮는다. 합친 색인은 바뀐 칸만 고치고, 조각의 색인 자리는 z, y, x 순이며 겹치지 않아야 한다. 셀 조각은 라이트맵 atlas를 기다리지 않고 capture를 다시 찍지 않으며, 한 번에 여덟 개까지 읽는다.
 - 개정 820(2026-12-28): Radia 지형 카드의 최소 크기는 여유(`terrain_margin`)만큼 넓히기 전의 상자로 잰다(37.5s절 4). 전에는 넓힌 상자로 재서 `mesh_cards.min_size`보다 작은 지형도 카드를 받았다.
