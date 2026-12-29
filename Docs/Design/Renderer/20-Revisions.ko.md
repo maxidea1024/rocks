@@ -4,7 +4,7 @@
 
 ## 20. 개정 이력
 
-- 개정 913(2026-12-29): 인스턴스 묶음의 LOD를 정했다(55.6절, MRD56–MRD60, 단계 RSI5). 렌더러가 view마다 인스턴스마다 고르고, 가상 텍스처가 쓰던 LOD 목록을 나눠 쓴다.
+- 개정 913(2026-12-29): 인스턴스 묶음의 LOD를 정했다(55.6절, MRD56–MRD63, 단계 RSI5). 렌더러가 카메라 집합마다 표 하나로 인스턴스의 LOD를 고르고, 가상 텍스처가 쓰던 LOD 목록을 나눠 쓴다. picking 결과가 그 LOD를 싣는다(49.10절, 형식 6). 교차 검증 셋(독립 설계, 반례, 사실 확인)을 반영했다.
 - 개정 912(2026-12-29): contact shadow에서 시작 면보다 앞에 있는 깊이만 가림으로 친다(34.2절). 비스듬히 본 평평한 면이 자기 그림자로 검어지던 UE 식의 오차를 고쳤다. decal의 깊이 기울기 함수를 `Common/DeviceDepthSlope.rsh`로 옮겨 함께 쓴다. 엔진 셰이더가 바뀌어 다시 쿠킹해야 한다.
 - 개정 911(2026-12-28): 렌더 lane이 바뀔 때만 그리는 view(`ViewDesc::realtimeUpdate`가 거짓)를 더 그려 달라고 게임 lane에 알린다: `RendererLaneScenes::ViewsToRedraw`, `SceneLaneRenderer::TakeViewsToRedraw`, `LaneSceneRenderer::IsWaitingForViews`. 지금은 가상 텍스처만 쓴다(VirtualTexture 4.6절).
 - 개정 910(2026-12-28): 보기 모드 `VirtualTextureResidency`(9)와 `VirtualTexturePages`(10), 후처리 사슬의 글자 단 `PostChainStage::OverlayText`를 더한다(42.5h절). `PostChainScreenSize`가 사슬이 그리는 화면의 크기를 돌려준다.
