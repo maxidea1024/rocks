@@ -9,7 +9,7 @@
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
-#include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
+#include <AssetDatabase/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <ToolElements/Controls/InlineEditableText.h>

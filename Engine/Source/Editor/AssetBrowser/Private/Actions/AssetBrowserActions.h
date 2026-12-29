@@ -294,6 +294,9 @@ private:
     // 지금 항목의 임포트 창에서 고른 값이다(창이 없었으면 기본값 — 세션이 고른다).
     Result<EditorImportChoice>
     ChosenImport(Array<reflection_text::TextAssignment>& options) const noexcept;
+    // 이 일괄에서 지금 파일을 뺀 다른 파일들의 계획 경로 키를 out에 모은다(곧 쓸 이름이라 비워 둔다
+    // — 23.4절 세부 3). 가리키는 글은 imports_의 것이다. 오류: 할당 실패.
+    Result<void> CollectPlannedKeys(Array<StringView>& out) const noexcept;
     ImportStep ApplyImport(AssetBrowserImportChoice choice) noexcept;
     // 지금 파일을 target으로 임포트한다(성공하면 고르기·로그). 실패면 report_가 사유다.
     Result<void> ImportAt(StringView target) noexcept;

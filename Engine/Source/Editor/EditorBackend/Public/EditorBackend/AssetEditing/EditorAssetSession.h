@@ -4,6 +4,7 @@
 #include <AssetDatabase/AssetImportArguments.h>
 #include <AssetDatabase/AssetIndexWatch.h>
 #include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/DuplicateNameSequence.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <Base/NumericLimits.h>
 #include <Core/Build/EngineVersion.h>
@@ -44,9 +45,6 @@
 namespace rocks::editor {
 
 class AssetEditing;
-
-// 복제 새 이름의 시도 상한이다(넘으면 AlreadyExists — 22.3절).
-inline constexpr uint32 MaxDuplicateNameAttempts = 1000;
 
 // 세션 에셋 Registry의 문맥 id다("EDASSET" 표지).
 inline constexpr ContextId EditorAssetContext{0x4544415353455400ull, 1};
@@ -435,7 +433,8 @@ public:
     // Import: sourceFile(절대 OS 경로 — 원본 하나)을 targetPath(`/Game` 아래 논리 경로 — 새
     // 패키지)로 임포트한다(23장 STD51·23.3절 4). 쓰기 구간 → 임포터 선택(FindImporter와 같은 규칙,
     // 번역 원본·옵션 대입 포함) → AssetService::Import. 성공하면 report.path·id = 주 출력,
-    // report.imported = 만든 패키지 경로(주 출력 먼저, 그다음 추가 출력 — 임포터 순서)이고, 만든
+    // report.imported = 만든 패키지 경로(주 출력, 추가 출력, 독립 에셋 순서 — 각각 임포터 순서,
+    // 독립 에셋 수는 report.companionCount)이고, 만든
     // 패키지마다 Import 단계를 기록 하나에 남긴다(묶음 안이면 대기 기록에). 서비스 경고는
     // report.warnings다. 오류: 열리지 않음·임포터 표 없음·대상 마운트가 `/Game`이 아님
     // InvalidArgument(진단 None), 대상 경로 규칙 InvalidPath, 임포터를 고를 수 없음

@@ -48,3 +48,4 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)다. 경
 - [11. 대응표와 UE와 다르게 정한 점](11-UnrealMapping.ko.md)
 - [12. 다른 문서 개정·범위 밖·개정 이력](12-Revisions.ko.md)
 - [13. FT3 세부 설계(에셋과 로딩)](13-Ft3Design.ko.md)
+- [14. FT4 세부 설계(임포트와 쿠킹)](14-Ft4Design.ko.md)

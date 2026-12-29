@@ -43,8 +43,8 @@
 | FV9 | 로딩 방식 | Inline·LazyLoad(동기·비동기, 준비 사건·Layout 무효화)·Stream(패키지 해제 뒤에도 handle 수명), geometry가 로딩 방식을 따름, IO 실패 → Failed와 다음 단계, 편집기·Tryout에서 비동기 금지 |
 | FV10 | Resolve | Font 편집·재임포트 뒤 cache 버림, DefaultStyle, 서버 타깃에서 Resolve 성공·측정 `Unsupported` |
 | FV11 | 임포트 | 확장자 넷, 내용 판정(확장자 어긋남 Warning), Font 생성 Yes·No·IfMissing과 `_Font` 이름·충돌 번호, `entryPerSubFace`, 일괄 적용 |
-| FV12 | 재임포트 | 같은 SHA-256이면 변경 없음, 하위 face 감소 시 Font 진단 |
-| FV13 | 쿠킹 | 로딩 방식별 entry 배치·압축 여부, geometry는 거리장 켬일 때만, 너겟 키(처리기·코어·FreeType·msdfgen 판·프로젝트 설정), 서버 쿠킹의 빈 참조와 로드, 결정성(두 번·두 플랫폼 쿠킹 byte 같음) |
+| FV12 | 재임포트 | 설정과 Font를 건드리지 않음, 하위 face 감소 시 경고(14.4절) |
+| FV13 | 쿠킹 | 로딩 방식별 entry 배치·압축 여부, geometry는 거리장 켬일 때만, geometry의 너겟 키(FT4f), 서버 쿠킹의 빈 참조와 로드, 결정성(두 번·두 플랫폼 쿠킹 byte 같음) |
 | FV14 | 미리 굽기 | 문자 지정 방식(문자열·구간·파일(결과 목록 저장)·문자 집합·인쇄 가능·ASCII 포함), 페이지 배치 결정성, 합성 굵게·기울임, 거리장 alpha 강제값, 페이지 채널(R·RGBA), 페이지 패키지 이름·소유자, 보조 평면 문자, 없는 문자 대체 |
 | FV15 | GPU | atlas 형식 셋·atlas 밖 텍스처 업로드, 갱신 사각형, 비움 뒤 재생성, 거리장 셰이더 픽셀 비교(UiToolkit UV6) |
 | FV16 | 사용처 | `TextRenderComponent`에 OnDemand 지정 시 Warning·그리지 않음, 머티리얼 Font 파라미터에 OnDemand·페이지 범위 밖 컴파일 오류, 엔진 글꼴 설정 로드, 내장 UI 글꼴이 에셋 없이 측정됨 |

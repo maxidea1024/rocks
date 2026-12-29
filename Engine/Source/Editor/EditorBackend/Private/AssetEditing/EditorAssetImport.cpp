@@ -49,12 +49,13 @@ Result<void> TakeImportResult(AssetImportResult& result, AssetOperationReport& r
         return assigned;
     }
 
-    if (auto reserved = report.imported.TryReserve(1 + result.outputs.Size()); !reserved) {
+    const usize count = 1 + result.outputs.Size() + result.companions.Size();
+    if (auto reserved = report.imported.TryReserve(count); !reserved) {
         return reserved;
     }
 
     if (ids != nullptr) {
-        if (auto reserved = ids->TryReserve(1 + result.outputs.Size()); !reserved) {
+        if (auto reserved = ids->TryReserve(count); !reserved) {
             return reserved;
         }
 
@@ -62,14 +63,18 @@ Result<void> TakeImportResult(AssetImportResult& result, AssetOperationReport& r
     }
 
     (void)report.imported.TryPushBack(rocks::Move(result.path));
-    for (AssetImportOutput& output : result.outputs) {
-        if (ids != nullptr) {
-            (void)ids->TryPushBack(output.id);
+    const auto take = [&](Array<AssetImportOutput>& outputs) noexcept {
+        for (AssetImportOutput& output : outputs) {
+            if (ids != nullptr) {
+                (void)ids->TryPushBack(output.id);
+            }
+
+            (void)report.imported.TryPushBack(rocks::Move(output.path));
         }
-
-        (void)report.imported.TryPushBack(rocks::Move(output.path));
-    }
-
+    };
+    take(result.outputs);
+    take(result.companions);
+    report.companionCount = result.companions.Size();
     return Result<void>::Success();
 }
 
@@ -209,10 +214,10 @@ Result<void> EditorAssetSession::Import(StringView sourceFile, StringView target
 
     reflection_text::TextDiagnostics diagnostics(*allocator_);
     AssetImportResult result(*allocator_);
-    if (auto imported =
-            service_->Import(scope.Value().Lock(), target.Value().Text(), sources, importer,
-                             choice.options.IsEmpty() ? translation.options.View() : choice.options,
-                             diagnostics, result, &report.warnings, &report.diagnostic);
+    if (auto imported = service_->Import(
+            scope.Value().Lock(), target.Value().Text(), sources, importer,
+            choice.options.IsEmpty() ? translation.options.View() : choice.options, diagnostics,
+            result, &report.warnings, &report.diagnostic, {}, choice.reservedKeys);
         !imported) {
         return imported;
     }

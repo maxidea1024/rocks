@@ -1,7 +1,7 @@
-#include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
+#include <AssetDatabase/DuplicateNameSequence.h>
 
 // 고유 이름 후보 차례다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.3절).
-namespace rocks::editor {
+namespace rocks {
 
 namespace {
 
@@ -76,4 +76,4 @@ Result<void> DuplicateNameSequence::Next(String& out) noexcept {
     return out.TryAppend(StringView(digits + MaxSuffixDigits - count, count));
 }
 
-} // namespace rocks::editor
+} // namespace rocks

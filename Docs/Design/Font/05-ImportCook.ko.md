@@ -4,6 +4,8 @@
 
 ### 5.1 글꼴 파일 임포터(`FontFaceImporter`)
 
+세부와 이 절에서 바뀐 것은 [14장](14-Ft4Design.ko.md)(표는 14.9절)이 정한다. 다르면 14장을 따른다.
+
 - **입력 확장자**: `ttf`·`ttc`(TrueType), `otf`·`otc`(OpenType) — UE와 같다(`EF` 5140–5143행). 확장자가 아니라 내용으로 판정한다: sfnt 버전 태그 `0x00010000`·`'true'`·`'OTTO'`, collection 태그 `'ttcf'`. 확장자와 내용이 어긋나면 내용을 따르고 Warning을 남긴다. WOFF·WOFF2는 1단계 범위 밖이다(FT8, FD10).
 - **검사**(backend로 열어 본다): 열기 실패·하위 face 0개·`maxp`/`head`/`hhea`/`cmap` 표 누락·글꼴 단위(unitsPerEm) 0은 임포트 오류(`InvalidFormat`, 원본 FreeType 오류 코드 보존). 비트맵 전용 글꼴(윤곽 없음)은 받되, 거리장을 켤 수 없다는 진단을 단다.
 - **결과**: FontFace 하나. `sourceData` = 파일 byte, ImportRecord = 원본 경로·SHA-256·임포터 버전. 설정(hinting 등)은 기본값이고 재임포트 때 유지한다.

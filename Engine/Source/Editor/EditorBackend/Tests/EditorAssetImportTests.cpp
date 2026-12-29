@@ -486,6 +486,72 @@ TEST(EditorAssetImport_GroupReplace) {
     CHECK(history.UndoCount() == 2 && history.RedoCount() == 0);
 }
 
+// 함께 만든 독립 에셋(Docs/Design/Font 14.3절)도 임포트와 같은 기록에 든다. 주 출력을 가리키므로
+// 빠지면 임포트를 되돌릴 수 없다.
+TEST(EditorAssetImport_CompanionUndoRedo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportSessionScene fixture(env, "import-companion", "import-companion-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    EditorAssetSession& session = scene.session;
+    const AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+    REQUIRE(fixture.PutSource("Rock.trock", "value=3\noutputs=extra\ncompanion=_Font\n"));
+    const String source = fixture.SourcePath("Rock.trock");
+    REQUIRE(session.Import(source.View(), "/Game/Rock", report));
+    REQUIRE(report.imported.Size() == 3 && report.companionCount == 1);
+    CHECK(report.recorded && report.imported[0].View() == "/Game/Rock" &&
+          report.imported[2].View() == "/Game/Rock_Font");
+    const AssetId main = report.id;
+    const AssetIndexEntry* entry = scene.Entry("/Game/Rock_Font");
+    REQUIRE(entry != nullptr);
+    const AssetId companion = entry->id;
+    REQUIRE(history.UndoCount() == 1);
+    const AssetOperationRecord* top = history.PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 3);
+    CHECK(top->steps[2].kind == AssetOperationKind::Import && top->steps[2].id == companion &&
+          top->steps[2].after.View() == "/Game/Rock_Font");
+
+    REQUIRE(session.Undo(report));
+    CHECK(scene.Entry("/Game/Rock") == nullptr && scene.Entry("/Game/Rock_Font") == nullptr);
+    REQUIRE(session.Redo(report));
+    entry = scene.Entry("/Game/Rock_Font");
+    CHECK(entry != nullptr && entry->id == companion && fixture.ValueOf(companion) == 3 &&
+          scene.Entry("/Game/Rock") != nullptr);
+
+    // 재임포트는 만들지 않는다.
+    REQUIRE(session.Packages().Close(companion) && session.Packages().Close(main));
+    REQUIRE(session.Reimport("/Game/Rock", StringView(), false, report));
+    CHECK(report.imported.Size() == 2 && report.companionCount == 0 && history.UndoCount() == 1);
+
+    // Replace 묶음(지우고 새로 임포트)도 한 번에 되돌리고 다시 한다. 옛 독립 에셋이 옛 주 출력을
+    // 가리키므로 함께 지운다.
+    AssetId fresh;
+    {
+        auto group = session.BeginGroup();
+        REQUIRE(group);
+        REQUIRE(session.Delete("/Game/Rock_Font", editor::AssetDeleteMode::Normal, report));
+        REQUIRE(session.Delete("/Game/Rock", editor::AssetDeleteMode::Normal, report));
+        REQUIRE(session.Delete("/Game/Rock_extra", editor::AssetDeleteMode::Normal, report));
+        REQUIRE(session.Import(source.View(), "/Game/Rock", report));
+        fresh = report.id;
+    }
+
+    entry = scene.Entry("/Game/Rock_Font");
+    REQUIRE(entry != nullptr && history.UndoCount() == 2);
+    const AssetId freshCompanion = entry->id;
+    CHECK(!(freshCompanion == companion) && !(fresh == main));
+    REQUIRE(session.Undo(report));
+    entry = scene.Entry("/Game/Rock_Font");
+    CHECK(entry != nullptr && entry->id == companion && scene.Entry("/Game/Rock") != nullptr &&
+          scene.Entry("/Game/Rock")->id == main);
+    REQUIRE(session.Redo(report));
+    entry = scene.Entry("/Game/Rock_Font");
+    CHECK(entry != nullptr && entry->id == freshCompanion && scene.Entry("/Game/Rock") != nullptr &&
+          scene.Entry("/Game/Rock")->id == fresh);
+}
+
 TEST(EditorAssetImport_FreePathAndRevert) {
     AssetEnv env;
     REQUIRE(env.Ready());

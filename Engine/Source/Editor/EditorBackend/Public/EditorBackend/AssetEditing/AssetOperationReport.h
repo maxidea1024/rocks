@@ -62,6 +62,7 @@ struct AssetOperationReport {
         warnings.Clear();
         path.Clear();
         imported.Clear();
+        companionCount = 0;
         copied.Clear();
         id = AssetId{};
         referencerPaths.Clear();
@@ -83,8 +84,11 @@ struct AssetOperationReport {
     // 결과 경로다: 이름 바꾸기·이동은 새 경로, 복제는 사본 경로, 삭제는 지운 경로(정규화한 논리
     // 경로).
     String path;
-    // 임포트·재임포트가 만든·고친 패키지 경로다(주 출력 먼저, 그다음 추가 출력 — 23장 STD51).
+    // 임포트·재임포트가 만든·고친 패키지 경로다(주 출력 먼저, 그다음 추가 출력, 끝에 독립 에셋 —
+    // 23장 STD51).
     Array<String> imported;
+    // imported의 끝에서 이만큼이 임포트 기록에 묶이지 않는 독립 에셋이다(Docs/Design/Font 14.3절).
+    usize companionCount = 0;
     // AdvancedCopy가 만든 사본이다(항목 차례 — 실패하면 비어 있다).
     Array<AssetCopyResult> copied;
     // 대상 패키지 id다(이동한 것이 패키지면 그 id, 삭제·복제는 지운 것·사본, 임포트는 주 출력 —

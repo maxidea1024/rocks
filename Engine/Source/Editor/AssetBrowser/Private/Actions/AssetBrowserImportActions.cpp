@@ -10,7 +10,7 @@
 #include <Core/Text/NameComponent.h>
 #include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
-#include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
+#include <AssetDatabase/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditableContent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Import/ImportProgress.h>
@@ -626,6 +626,20 @@ AssetBrowserActions::ChosenImport(Array<reflection_text::TextAssignment>& option
     return Out::Success(choice);
 }
 
+Result<void> AssetBrowserActions::CollectPlannedKeys(Array<StringView>& out) const noexcept {
+    if (auto sized = out.TryReserve(imports_.Size()); !sized) {
+        return sized;
+    }
+
+    for (usize at = 0; at < imports_.Size(); ++at) {
+        if (at != next_ && !imports_[at].key.IsEmpty()) {
+            (void)out.TryPushBack(imports_[at].key.View());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 AssetBrowserActions::ImportStep
 AssetBrowserActions::ApplyImport(AssetBrowserImportChoice choice) noexcept {
     const AssetBrowserImportItem& item = imports_[next_];
@@ -669,16 +683,10 @@ AssetBrowserActions::ApplyImport(AssetBrowserImportChoice choice) noexcept {
     case AssetBrowserImportChoice::KeepBoth: {
         // 이 일괄의 다른 계획 경로는 비워 둔다(곧 쓸 이름 — 23.4절 세부 3).
         Array<StringView> reserved(allocator_);
-        if (auto sized = reserved.TryReserve(imports_.Size()); !sized) {
-            AddImportFailure(source, AssetBrowserImportFailureReason::Failed, sized.Error(),
+        if (auto collected = CollectPlannedKeys(reserved); !collected) {
+            AddImportFailure(source, AssetBrowserImportFailureReason::Failed, collected.Error(),
                              AssetDiagnosticCode::None);
             return ImportStep::Advance;
-        }
-
-        for (usize at = 0; at < imports_.Size(); ++at) {
-            if (at != next_ && !imports_[at].key.IsEmpty()) {
-                (void)reserved.TryPushBack(imports_[at].key.View());
-            }
         }
 
         // 비었으면 그 경로 그대로다. FindFreePath는 숫자뿐인 이름을 비었어도 `_2`부터 준다.
@@ -800,6 +808,12 @@ Result<void> AssetBrowserActions::ImportAt(StringView target) noexcept {
         return Result<void>::Failure(chosen.Error());
     }
 
+    Array<StringView> planned(allocator_);
+    if (auto collected = CollectPlannedKeys(planned); !collected) {
+        return collected;
+    }
+
+    chosen.Value().reservedKeys = planned.View();
     if (auto imported = session_.Import(source, target, chosen.Value(), report_); !imported) {
         return imported;
     }
@@ -810,6 +824,16 @@ Result<void> AssetBrowserActions::ImportAt(StringView target) noexcept {
     if (!AddSelect(report_.path.View())) {
         Log::Warning(LogAssetBrowser, "The imported asset '{Path}' could not be selected",
                      report_.path.View());
+    }
+
+    // 함께 만든 독립 에셋도 고른다(Docs/Design/Font 14.3절 5항).
+    for (usize at = report_.imported.Size() - report_.companionCount; at < report_.imported.Size();
+         ++at) {
+        const StringView path = report_.imported[at].View();
+        Log::Info(LogAssetBrowser, "Created '{Path}' with '{Source}'", path, source);
+        if (!AddSelect(path)) {
+            Log::Warning(LogAssetBrowser, "The created asset '{Path}' could not be selected", path);
+        }
     }
 
     return Result<void>::Success();
