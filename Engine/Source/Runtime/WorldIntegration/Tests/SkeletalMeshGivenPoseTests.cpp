@@ -174,7 +174,10 @@ TEST(SkeletalMeshGivenPose_RequestsWhileTaken) {
     // 파라미터는 기억한다.
     REQUIRE(rig.Set("Speed", 1.0f));
 
+    // morph 가중치는 skinning과 함께 다음 Tick에 쓴다.
     REQUIRE(rig.Release());
+    CHECK(rig.IsReference());
+    REQUIRE(rig.Tick(Step));
     CHECK(rig.IsReference() && rig.IsMorph(0.0f));
     REQUIRE(rig.ApplyGraphError(rig.NewGraph()) == ErrorCode::None && rig.Tick(Step));
     CHECK(rig.IsArm(graph_component_fixture::FastestArm));

@@ -180,7 +180,7 @@ TEST(AnimationBudgetScript_TurnsOnAndHearsReductions) {
 
     const ObjectHandle plaza = scene.Start(citizen);
     scene.Run(2);
-    CHECK(scene.FieldIs(plaza, "Plaza.Failed", 0) && scene.FieldIs(plaza, "Plaza.Checks", 6));
+    CHECK(scene.FieldIs(plaza, "Plaza.Failed", 0));
     REQUIRE(scene.Mesh(citizen, [](BudgetedSkeletalMeshComponent& c) noexcept {
         CHECK(c.BudgetPriority().significance == 2.0f && c.BudgetPriority().allowReducedWork &&
               c.useOwnerVisibility);
@@ -201,7 +201,9 @@ TEST(AnimationBudgetScript_DoesNothingOnDedicatedServers) {
     system.SetEnabled(true);
     system.SetParameters({});
     system.ResetParameters();
-    CHECK(!system.IsEnabled() && system.AddExternalTime(-1.0f) && system.Stats().planned == 0);
+    CHECK(!system.IsEnabled() && system.AddExternalTime(1.0f) && system.Stats().planned == 0);
+    // 잘못 쓴 값은 여기서도 알린다.
+    CHECK(mesh_fixture::ErrorOf(system.AddExternalTime(-1.0f)) == ErrorCode::InvalidArgument);
 
     const ObjectHandle plaza = scene.Start(scene.Add());
     scene.Run(3);

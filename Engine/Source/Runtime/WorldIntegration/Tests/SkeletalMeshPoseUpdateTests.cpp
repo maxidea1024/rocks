@@ -582,12 +582,20 @@ TEST(SkeletalMeshPoseUpdate_Physics) {
                   .IsOk());
     });
     next(MakeStep(Mode::Hold, false));
+    // 시뮬레이션하는 동안 메시는 root body를 따라 옮겨졌다.
     float seconds = 0.0f;
-    rig.Inspect(mesh, [&](SkeletalMeshComponent& c) noexcept { seconds = c.Position(); });
-    CHECK(armAt(ReferenceArm + 30.0f * seconds) && handAt(Hand + 30.0f * seconds));
+    float meshX = 0.0f;
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        seconds = c.Position();
+        const auto placed = c.TryWorldTransform();
+        CHECK(placed);
+        meshX = placed ? static_cast<float>(placed.Value().translation.x) : 0.0f;
+    });
+    const float handX = meshX + Hand + 30.0f * seconds;
+    CHECK(armAt(ReferenceArm + 30.0f * seconds) && handAt(handX));
     CHECK(finalized == 1);
     next(MakeStep(Mode::Hold, false));
-    CHECK(armAt(ReferenceArm + 30.0f * seconds) && handAt(Hand + 30.0f * seconds));
+    CHECK(armAt(ReferenceArm + 30.0f * seconds) && handAt(handX));
     CHECK(finalized == 1);
 }
 

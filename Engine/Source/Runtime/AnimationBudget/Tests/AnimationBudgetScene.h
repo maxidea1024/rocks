@@ -161,7 +161,7 @@ struct BudgetScene : StepRig<SlotRig> {
             edit(mesh);
         });
         return isPlaced && Current().FinishAddingComponent(component) && SetMesh(HeroAsset) &&
-                       ApplyMesh(HeroAsset) && PlayMoving()
+                       ApplyCrowdMesh() && PlayMoving()
                    ? component
                    : ObjectHandle{};
     }
@@ -190,6 +190,18 @@ struct BudgetScene : StepRig<SlotRig> {
     float ArmOf(ObjectHandle mesh) noexcept {
         component = mesh;
         return ArmX();
+    }
+
+    // 무리가 함께 쓰는 메시다. World가 처리기를 부르는 동안에는 다른 registry의 에셋을 읽을 수
+    // 없으므로 처음 한 번만 읽는다.
+    bool ApplyCrowdMesh() noexcept {
+        if (!crowdMesh) {
+            crowdMesh = assets.ReadWithLods(fixture.allocator, 1, 0, SkeletonAsset);
+        }
+
+        return crowdMesh && With([&](SkeletalMeshComponent& mesh) noexcept {
+                   return mesh.ApplyLoadedSkinnedMesh(HeroAsset, crowdMesh).IsOk();
+               });
     }
 
     // --- 진행 ---
@@ -226,6 +238,8 @@ struct BudgetScene : StepRig<SlotRig> {
                 player, [&](PlayerController& value) noexcept { value.SetSceneView(&view); })
             .IsOk();
     }
+
+    SharedPtr<const SkinnedMeshShared> crowdMesh;
 };
 
 } // namespace rocks::test::animation_budget_fixture
