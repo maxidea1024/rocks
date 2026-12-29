@@ -172,10 +172,8 @@ TEST(EditorCurves_ExternalCreateRefusesATakenPath) {
 TEST(EditorCurves_ExternalPathOfAnInnerObject) {
     CurveCellScene scene("CurveCreateInner", "CurveCreateInnerEngine");
     REQUIRE(scene.ready);
-    const EditorPackageInfo* info = scene.Packages().Find(FixedId(HolderId));
-    REQUIRE(info != nullptr);
     auto inner = scene.Packages().Registry().NewObject<CurveSourceHolder>(
-        scene.Packages().Access(), GeneratedType<CurveSourceHolder>::Id(), info->package, "Inner");
+        scene.Packages().Access(), GeneratedType<CurveSourceHolder>::Id(), scene.holder, "Inner");
     REQUIRE(inner);
     const ObjectHandle objects[] = {inner.Value().Handle()};
     REQUIRE(scene.Open(objects));
@@ -200,10 +198,8 @@ TEST(EditorCurves_ExternalButtonsNeedOneEditableTarget) {
     CHECK(!row->ConvertButton()->IsEnabled() && !row->CreateButton()->IsEnabled());
     CHECK(row->CreateButton()->GetVisibility() == ui::Visibility::Visible);
 
-    const EditorPackageInfo* info = scene.Packages().Find(FixedId(HolderId));
-    REQUIRE(info != nullptr);
     auto second = scene.Packages().Registry().NewObject<CurveSourceHolder>(
-        scene.Packages().Access(), GeneratedType<CurveSourceHolder>::Id(), info->package, "Second");
+        scene.Packages().Access(), GeneratedType<CurveSourceHolder>::Id(), scene.holder, "Second");
     REQUIRE(second);
     const ObjectHandle both[] = {scene.holder, second.Value().Handle()};
     REQUIRE(scene.Open(both) && scene.Expand(FloatRow));

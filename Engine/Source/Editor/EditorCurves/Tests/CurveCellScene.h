@@ -25,6 +25,7 @@
 #include <ToolElements/Curves/CurveView.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
 
 // 곡선 칸 시험들이 함께 쓰는 장면이다(Docs/Design/RocksStrata 29.8절 ST6d23).
 namespace rocks::curve_cell_test {
@@ -104,9 +105,15 @@ struct CurveCellScene {
     }
 
     ~CurveCellScene() {
-        app.SetRoot({});
-        view.Reset();
+        Close();
         editing.Reset();
+    }
+
+    // 화면을 닫는다. 화면이 가리키는 것을 시험이 지역 변수로 가졌으면 그것보다 먼저 부른다.
+    void Close() noexcept {
+        app.SetRoot({});
+        host.Reset();
+        view.Reset();
     }
 
     EditorPackageSet& Packages() noexcept {
@@ -116,6 +123,13 @@ struct CurveCellScene {
     bool Create(StringView text, TypeId type, uint64 id) noexcept {
         auto path = ParseLogicalPath(allocator, text);
         return path && Packages().Create(path.Value(), type, FixedId(id)).IsOk();
+    }
+
+    // 저장한다. 에셋 편집기를 여는 길은 저장된 에셋의 색인에서 찾는다.
+    bool Save(uint64 id) noexcept {
+        auto scope = assets.session.BeginWrite();
+        return scope &&
+               Packages().Save(FixedId(id), scope.Value().Lock(), EditorSaveOptions{}).IsOk();
     }
 
     // 문서를 거치지 않고 객체를 고친다(열기 전의 준비와 다른 문서의 편집).
@@ -141,7 +155,7 @@ struct CurveCellScene {
     // Inspector를 연다. objects가 비면 holder 하나다.
     bool Open(Span<const ObjectHandle> objects = {}, bool writes = true,
               bool withAssets = true) noexcept {
-        app.SetRoot({});
+        Close();
         auto made = SharedPtr<InspectorView>::TryMake(
             allocator, allocator, SharedPtr<ui::TextShaper>(shaper), ui::Platform{});
         if (!made) {
@@ -165,7 +179,15 @@ struct CurveCellScene {
             return false;
         }
 
-        app.SetRoot(view);
+        // 셸처럼 부모 아래에 둔다. 부모가 없으면 Inspector가 다시 읽기를 다음 프레임으로 미루지
+        // 못하고, 메뉴와 색 고르기가 붙을 층도 없다.
+        auto layer = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+        if (!layer || !layer.Value()->TryAddChild(view)) {
+            return false;
+        }
+
+        host = layer.Value();
+        app.SetRoot(host);
         return Step() && Step();
     }
 
@@ -314,6 +336,7 @@ struct CurveCellScene {
     SharedPtr<editor::test::GraphViewTestShaper> shaper;
     SharedPtr<FakeChildWindows> windows;
     SharedPtr<InspectorView> view;
+    SharedPtr<ui::Overlay> host;
     editor::AssetDocument* document = nullptr;
     editor::InspectorTargets shown{};
     ObjectHandle targets[1];

@@ -207,10 +207,8 @@ TEST(EditorCurves_CellShowsAnAssetThatComesBack) {
 TEST(EditorCurves_CellRefusesManyTargets) {
     CurveCellScene scene("CurveCellMany", "CurveCellManyEngine");
     REQUIRE(scene.ready && scene.SetMiddle(0.5f));
-    const EditorPackageInfo* info = scene.Packages().Find(FixedId(HolderId));
-    REQUIRE(info != nullptr);
     auto second = scene.Packages().Registry().NewObject<CurveSourceHolder>(
-        scene.Packages().Access(), GeneratedType<CurveSourceHolder>::Id(), info->package, "Second");
+        scene.Packages().Access(), GeneratedType<CurveSourceHolder>::Id(), scene.holder, "Second");
     REQUIRE(second);
     const ObjectHandle both[] = {scene.holder, second.Value().Handle()};
     REQUIRE(scene.Open(both));
