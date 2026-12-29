@@ -957,6 +957,38 @@ void RunDeviceMemory(Device& device) noexcept {
           "the allocation size of a wrong texture is refused");
 }
 
+// 만들 수 없을 만큼 큰 텍스처의 실패가 OutOfMemory이고 장치는 살아 있는지 본다. 스트리밍이 이
+// 오류로 풀을 줄인다(Docs/Design/TextureStreaming 5.10.5·5.10.7절). 하드웨어 장치에서는 드라이버가
+// 화면까지 멈출 수 있어 소프트웨어 장치에서만 한다.
+void RunTextureTooLarge(Device& device) noexcept {
+    const DeviceInfo info = device.Info();
+    if (!info.software || (info.backend != Backend::D3D12 && info.backend != Backend::D3D11)) {
+        return;
+    }
+
+    // 4 TiB다. API가 받는 크기 안에서 어느 기계의 메모리보다도 크다.
+    TextureDesc desc;
+    desc.dimension = TextureDimension::Texture2DArray;
+    desc.width = 16384;
+    desc.height = 16384;
+    desc.arraySize = 1024;
+    desc.format = PixelFormat::RGBA32Float;
+    desc.mipLevels = 1;
+    desc.deferredContents = true;
+    desc.isStreamed = true;
+    const DeviceMemoryUsage before = device.QueryMemoryUsage();
+    auto texture = device.CreateTexture(desc, {});
+    Check(!texture && texture.Error() == ErrorCode::OutOfMemory,
+          "a texture larger than any memory fails with OutOfMemory");
+    if (texture) {
+        device.Retire(texture.Value());
+    }
+
+    Check(!device.IsLost(), "running out of memory does not lose the device");
+    Check(device.QueryMemoryUsage().streamedTextureBytes == before.streamedTextureBytes,
+          "a texture that was not created is not counted");
+}
+
 // 블록 압축(BC1) 배열·cube·3D 왕복이다. OpenGL ES는 블록 압축 텍스처를 읽지 못한다(ReadTexture
 // Unsupported, Docs/Design/PixelFormat 14.2절).
 void RunCompressed(Device& device, Allocator& allocator) noexcept {
@@ -1129,6 +1161,7 @@ uint32 RunTextureChecks(const char* name, Device& device, Allocator& allocator) 
     RunStagingUploads(device, allocator);
     RunMipCopies(device, allocator);
     RunDeviceMemory(device);
+    RunTextureTooLarge(device);
     RunCompressed(device, allocator);
     RunSwizzle(device);
     RunSwizzleIsolation(device);

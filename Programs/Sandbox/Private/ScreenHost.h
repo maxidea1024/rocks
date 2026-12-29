@@ -90,7 +90,11 @@ enum class ScreenCameraPath : uint8 {
     // cut이다.
     Cut,
     // 늘 플레이어 카메라이고 ScreenPathCutFrame 프레임 view가 cut이다(Cut의 비교 기준).
-    CutReference
+    CutReference,
+    // 오른쪽으로 ScreenPathSweepYaw만큼 돌면서 +X로 ScreenPathSweepDistance만큼 나아갔다가
+    // 되돌아오는 일을 ScreenPathSweepFrames 프레임 동안 되풀이한다. 그 뒤로는 플레이어 카메라다.
+    // 명령줄 이름은 없고 `--texture-streaming-sweep`이 쓴다(Docs/Design/TextureStreaming 5.10.7절).
+    Sweep
 };
 
 // 카메라 경로 값이다(29.9절 RS6d3): rotate yaw 0.5°·프레임(60프레임 30° — 큰 카메라 이동 75°
@@ -102,6 +106,11 @@ inline constexpr double ScreenPathRotateDegrees = 0.5;
 inline constexpr double ScreenPathFastStep = 25.0;
 inline constexpr uint64 ScreenPathCutFrame = 56;
 inline constexpr double ScreenPathCutYaw = 60.0;
+// 한 번 갔다 오는 프레임 수와, 모두 네 번 도는 동안의 프레임 수다. 거리는 cm다.
+inline constexpr uint64 ScreenPathSweepPeriod = 120;
+inline constexpr uint64 ScreenPathSweepFrames = 4 * ScreenPathSweepPeriod;
+inline constexpr double ScreenPathSweepYaw = 180.0;
+inline constexpr double ScreenPathSweepDistance = 150.0;
 inline constexpr char ScreenPathCutLog[] = "Camera path cut applied";
 
 // --camera-path 값(rotate·fast·cut·cut-reference)을 푼다. 모르는 이름이면 false다.
@@ -217,7 +226,7 @@ public:
         overlayEnabled_ = true;
     }
 
-    // 시험용 장면 카메라 경로를 고른다(Start 전에 부른다 — `--camera-path`).
+    // 시험용 장면 카메라 경로를 고른다(`--camera-path`). 다음에 제출하는 프레임부터 듣는다.
     void SetCameraPath(ScreenCameraPath path) noexcept {
         cameraPath_ = path;
     }
