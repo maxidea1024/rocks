@@ -145,6 +145,9 @@ public:
         return *tabs_[index];
     }
 
+    // tab이 자기 묶음의 앞에 있어 캔버스가 화면에 보이는지다. Register 전이면 거짓이다.
+    bool IsShown(const GraphTab& tab) const noexcept;
+
     // 활성 캔버스가 적힌 자리다. 명령 목록처럼 오래 사는 것이 함께 쥔다.
     const SharedPtr<GraphActiveCanvas>& Active() const noexcept {
         return shared_;
@@ -182,7 +185,6 @@ private:
     // 활성 캔버스가 가려졌으면 새로 앞에 나온 캔버스를 활성으로 한다.
     void FollowShown() noexcept;
     void NoteShown() noexcept;
-    bool IsShown(const GraphTab& tab) const noexcept;
     void OnFocusEntered(GraphTab& tab) noexcept;
     // 탭을 앞에 낸다.
     void BringForward(GraphTab& tab) noexcept;

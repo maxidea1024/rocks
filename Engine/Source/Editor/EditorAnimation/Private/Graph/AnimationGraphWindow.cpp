@@ -13,6 +13,7 @@
 #include "AnimationGraphMessages.h"
 #include "AnimationGraphNodeActions.h"
 #include "AnimationGraphPresenter.h"
+#include "Live/AnimationGraphLiveCanvas.h"
 #include "Members/AnimationGraphMembersView.h"
 #include "Preview/AnimationGraphPreview.h"
 #include "Preview/AnimationGraphPreviewParameters.h"
@@ -123,8 +124,8 @@ Result<void> AddTab(Allocator& allocator, ui::DockManager& docks,
 } // namespace animation_graph_window
 
 AnimationGraphWindow::AnimationGraphWindow(Allocator& allocator) noexcept
-    : allocator_(allocator), nodeDetails_(allocator), tabs_(allocator), checker_(allocator),
-      saveQuestion_(allocator) {
+    : allocator_(allocator), nodeDetails_(allocator), live_(allocator), liveCanvases_(allocator),
+      tabs_(allocator), checker_(allocator), saveQuestion_(allocator) {
 }
 
 AnimationGraphWindow::~AnimationGraphWindow() noexcept {
@@ -273,6 +274,11 @@ Result<void> AnimationGraphWindow::BuildGraph(const AnimationGraphWindowArgs& ar
     generic_ = args.generic;
     graphEditor_ = args.graphEditor;
     bindings_ = editor.bindings;
+    if (auto started = live_.Start(SharedPtr<GraphViewModel>(model_), documents_->Catalog());
+        !started) {
+        return started;
+    }
+
     return tabs_.Start(
         {.shaper = shaper_,
          .model = SharedPtr<GraphViewModel>(model_),
@@ -342,6 +348,18 @@ Result<void> AnimationGraphWindow::EquipTab(GraphTab& tab) noexcept {
         return commanded;
     }
 
+    auto live = SharedPtr<AnimationGraphLiveCanvas>::TryMake(allocator_);
+    if (!live) {
+        return Result<void>::Failure(live.Error());
+    }
+
+    live.Value()->Attach(tab, live_);
+    if (auto added = liveCanvases_.TryPushBack(SharedPtr<AnimationGraphLiveCanvas>(live.Value()));
+        !added) {
+        live.Value()->Detach();
+        return added;
+    }
+
     // 뒤에 연 탭도 지금의 진단을 바로 보인다.
     return shownCheck_ != 0 ? canvas.SetDiagnostics(checker_.Diagnostics())
                             : Result<void>::Success();
@@ -354,6 +372,13 @@ void AnimationGraphWindow::StripTab(GraphTab& tab) noexcept {
     canvas.SetOnExtendContextMenu({});
     canvas.SetOnNodeDoubleClicked({});
     canvas.SetPinPresenter({});
+    for (usize index = 0; index < liveCanvases_.Size(); ++index) {
+        if (liveCanvases_[index]->IsOf(tab)) {
+            liveCanvases_[index]->Detach();
+            (void)liveCanvases_.TryRemoveAt(index);
+            break;
+        }
+    }
 }
 
 void AnimationGraphWindow::FollowActiveCanvas() noexcept {
@@ -754,6 +779,7 @@ void AnimationGraphWindow::Update() noexcept {
     checker_.Update();
     ShowCheck();
     applying_->Update();
+    ShowLive();
     ShowAssetName();
     members_->Update();
     nodeDetails_.Update();
@@ -767,8 +793,8 @@ void AnimationGraphWindow::Update() noexcept {
 bool AnimationGraphWindow::NeedsUpdate() const noexcept {
     return !released_ && applying_ &&
            (tabs_.NeedsUpdate() || checker_.NeedsUpdate() || checker_.CheckCount() != shownCheck_ ||
-            applying_->NeedsUpdate() || members_->NeedsUpdate() || nodeDetails_.NeedsUpdate() ||
-            actions_->NeedsUpdate() || preview_->NeedsUpdate() ||
+            applying_->NeedsUpdate() || NeedsLive() || members_->NeedsUpdate() ||
+            nodeDetails_.NeedsUpdate() || actions_->NeedsUpdate() || preview_->NeedsUpdate() ||
             previewParameters_->NeedsUpdate() || slotManager_->NeedsUpdate());
 }
 
@@ -778,6 +804,14 @@ void AnimationGraphWindow::ShowCheck() noexcept {
     }
 
     shownCheck_ = checker_.CheckCount();
+    // 검사기의 표는 다음 검사에서 비워진다. 캐릭터는 그동안에도 이 프로그램을 재생할 수 있다.
+    if (auto kept = live_.Maps().Add(checker_.Map()); !kept) {
+        Log::Warning(LogEditorAnimation,
+                     "The nodes of the animation graph {Asset} could not be kept for showing the "
+                     "running state ({Error})",
+                     asset_, ErrorCodeName(kept.Error()));
+    }
+
     Result<void> shown = Result<void>::Success();
     if (checker_.DiagnosticsRevision() != shownDiagnostics_) {
         // 표지를 바꾸면 노드를 다시 만들므로 진단이 바뀐 때만 준다.
@@ -998,6 +1032,7 @@ void AnimationGraphWindow::Release() noexcept {
 
     // 캔버스는 독 영역의 탭 생성기가 쥐어 이 객체보다 오래 산다. 문맥과 모델에서 먼저 뗀다.
     tabs_.Stop();
+    live_.Stop();
     clipboardText_.Reset();
     visuals_.Reset();
     generic_ = nullptr;

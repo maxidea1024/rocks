@@ -4,8 +4,10 @@
 
 #include "AnimationGraphWindow.h"
 
+#include "../Preview/AnimationPreview.h"
 #include "../Preview/AnimationPreviewSceneTab.h"
 #include "AnimationGraphApplying.h"
+#include "Live/AnimationGraphLiveCanvas.h"
 #include "Preview/AnimationGraphPreview.h"
 #include "Preview/AnimationGraphPreviewParameters.h"
 
@@ -22,6 +24,8 @@
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 
 // 그래프 창의 미리 보기 연결이다(Docs/Design/AnimationGraph 23.6, 23.9절): Viewport 탭의 내용과
 // Preview Scene Settings 탭.
@@ -44,6 +48,12 @@ Result<void> AnimationGraphWindow::BuildPreview(const AnimationGraphWindowArgs& 
                                               this, &AnimationGraphWindow::NotifyProblem)});
     if (!built) {
         return built;
+    }
+
+    // 장면을 만들 수 없는 곳이면 없다.
+    if (preview_->Preview() != nullptr) {
+        preview_->Preview()->SetAfterDrive(
+            AnimationPreview::AfterDrive::CreateRaw(this, &AnimationGraphWindow::TakeLive));
     }
 
     auto parameters = SharedPtr<AnimationGraphPreviewParameters>::TryMake(allocator_, allocator_);
@@ -98,8 +108,46 @@ void AnimationGraphWindow::ReleasePreview() noexcept {
     }
 
     if (preview_) {
+        if (preview_->Preview() != nullptr) {
+            preview_->Preview()->SetAfterDrive({});
+        }
+
         preview_->Release();
     }
+}
+
+void AnimationGraphWindow::TakeLive(SkeletalMeshComponent& mesh) noexcept {
+    live_.Take(mesh, preview_->IsPostProcess() ? SkeletalMeshGraphRole::PostProcess
+                                               : SkeletalMeshGraphRole::Main);
+}
+
+void AnimationGraphWindow::ShowLive() noexcept {
+    // 적용하지 않은 변경이 있으면 앞에 적용한 것이 그대로다.
+    const AnimationGraphCheckState state = checker_.State();
+    const bool isValid =
+        state == AnimationGraphCheckState::Valid || state == AnimationGraphCheckState::Warnings;
+    if (isValid && checker_.IsCurrent() && !applying_->HasUnapplied()) {
+        live_.Maps().SetApplied(checker_.Map().program);
+    }
+
+    live_.Update();
+    for (const SharedPtr<AnimationGraphLiveCanvas>& canvas : liveCanvases_) {
+        canvas->Refresh(tabs_);
+    }
+}
+
+bool AnimationGraphWindow::NeedsLive() const noexcept {
+    if (live_.NeedsUpdate()) {
+        return true;
+    }
+
+    for (const SharedPtr<AnimationGraphLiveCanvas>& canvas : liveCanvases_) {
+        if (canvas->NeedsRefresh(tabs_)) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 } // namespace rocks::editor

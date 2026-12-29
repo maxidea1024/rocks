@@ -3,8 +3,10 @@
 #include "../Slots/AnimationSlotSaveQuestion.h"
 #include "AnimationGraphChecker.h"
 #include "AnimationGraphDetails.h"
+#include "Live/AnimationGraphLive.h"
 
 #include <Base/Guid.h>
+#include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -20,6 +22,7 @@ namespace rocks {
 
 class AnimationDocumentNodeRegistry;
 class EditorPackageSet;
+class SkeletalMeshComponent;
 
 } // namespace rocks
 
@@ -44,6 +47,7 @@ namespace rocks::editor {
 
 class AnimationGraphApplying;
 class AnimationGraphEditorNodes;
+class AnimationGraphLiveCanvas;
 class AnimationGraphMembersView;
 class AnimationGraphMessages;
 class AnimationGraphNodeActions;
@@ -182,6 +186,11 @@ public:
         return previewParameters_.Get();
     }
 
+    // 노드와 선에 보이는 실행 상태다. Release 뒤에는 비어 있다.
+    const AnimationGraphLive& Live() const noexcept {
+        return live_;
+    }
+
     // 노드 메뉴의 명령이다. Build가 성공한 뒤부터 있다.
     AnimationGraphNodeActions* NodeActions() const noexcept {
         return actions_.Get();
@@ -243,6 +252,11 @@ private:
     // viewport의 메뉴가 그 탭을 열게 한다.
     void ConnectPreviewScene() noexcept;
     void ReleasePreview() noexcept;
+    // 미리 보기의 캐릭터가 진행할 때마다 실행 상태를 옮겨 적는다.
+    void TakeLive(SkeletalMeshComponent& mesh) noexcept;
+    // 적용한 프로그램을 적고, 실행 상태를 보이는 캔버스들에 보인다.
+    void ShowLive() noexcept;
+    bool NeedsLive() const noexcept;
     // Members와 Details가 그래프의 선택을 따라가게 한다.
     Result<void> FollowSelection(const AnimationGraphWindowArgs& args) noexcept;
     // 에셋을 적용한 상태로 붙잡는다.
@@ -289,6 +303,10 @@ private:
     const ui::CommandSet* generic_ = nullptr;
     const ui::CommandSet* graphEditor_ = nullptr;
     const ui::BindingManager* bindings_ = nullptr;
+    // 탭의 처리기들이 쥔 것보다 오래 산다.
+    AnimationGraphLive live_;
+    // 탭마다 하나다. EquipTab이 더하고 StripTab이 뺀다.
+    Array<SharedPtr<AnimationGraphLiveCanvas>> liveCanvases_;
     GraphTabs tabs_;
     SharedPtr<GraphFindResults> find_;
     SharedPtr<AnimationGraphMembersView> members_;
