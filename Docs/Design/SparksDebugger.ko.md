@@ -1,6 +1,6 @@
 # Sparks 디버거(DAP)
 
-기준일: 2026-12-23 · 개정 1 · 상위 문서: [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL) §6·§8·§9.4·§11·§12.4·§13, [bytecode](SparksBytecode.ko.md)(BC), [VM](SparksVm.ko.md), [실행 문맥](SparksRuntime.ko.md)(SR), [도구](SparksTools/README.ko.md)(ST), 요구 항목 SE-B10
+기준일: 2026-12-29 · 개정 2 · 상위 문서: [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL) §6·§8·§9.4·§11·§12.4·§13, [bytecode](SparksBytecode.ko.md)(BC), [VM](SparksVm.ko.md), [실행 문맥](SparksRuntime.ko.md)(SR), [도구](SparksTools/README.ko.md)(ST), 요구 항목 SE-B10
 
 VS Code에서 실행 중인 게임이나 Tryout의 Sparks 코드를 멈추고, 한 문장씩 진행하고, 값을 본다. 이 문서는 VM의 정지 지점부터 편집기 확장까지의 설계와 단계(DB1–DB6)를 정한다.
 
@@ -65,7 +65,17 @@ VS Code ── stdio(DAP) ── SparksLsp dap ── 로컬 채널 ── 게�
 
 ### 4.1 정지 지점
 
-- **DB-D7. opcode를 바꿔 끼우지 않는다.** 모듈은 여러 session과 실행이 함께 읽는 불변 표다. `VmExecution::Run`의 명령 loop 맨 앞에서 `debugger_`(기본 null)를 보고, 있으면 `VmDebugger::Before(at)`를 부른다. 붙지 않은 실행의 비용은 예측되는 분기 하나다. DB2에서 붙지 않은 상태의 앞뒤 시간을 재서 기록한다. Release 빌드에는 이 분기가 없다(`Attach`는 Unsupported).
+- **DB-D7. opcode를 바꿔 끼우지 않는다.** 모듈은 여러 session과 실행이 함께 읽는 불변 표다. 명령 loop의 맨 앞에서 `VmDebugger::Before(at)`를 부른다. Release 빌드에는 이 호출이 없다(`Attach`는 Unsupported).
+- **명령 loop를 디버거용과 보통용으로 따로 컴파일한다**(개정 2). `VmExecution::Run`이 시작할 때 `debugger_`를 한 번 보고 `RunLoop<true>`나 `RunLoop<false>`를 고른다. 실행 중에는 붙이거나 떼지 못하므로 한 번이면 된다. 보통용 loop에는 디버거 코드가 없다. Release는 보통용만 만든다.
+  - 개정 1은 loop 하나가 명령마다 `debugger_`를 확인했다. 예측되는 분기 하나라 거의 공짜라고 보았지만, 재 보니 붙지 않은 실행이 7% 안팎 느렸다. 비교가 아니라 loop 안의 호출이 원인이다: 그 호출이 있으면 컴파일러가 loop 전체를 다르게 만든다. 확인을 예산 비교에 합쳐 분기를 없애도 나아지지 않았다.
+
+  | loop | 확인을 뺀 것과의 차이(쌍별 중앙값) | 느린 횟수 | 확인을 뺀 것과 다른 명령 줄(호출 줄 제외) |
+  |---|---|---|---|
+  | 명령마다 확인(개정 1) | +6.9%, +7.7%(두 번 잼) | 34/36, 32/36 | 2,511 |
+  | 예산 비교에 합침(버림) | +8.6% | 35/36 | 재지 않음 |
+  | 따로 컴파일(개정 2) | +2.5% | 28/36 | 27 |
+
+  - 잰 조건(2026-12-29): Windows, SparksCli Development, 정수·실수·함수 호출 반복 300개, process의 CPU cycle에서 컴파일만 한 몫을 뺀 값, 순서를 바꿔 가며 36번. 다른 빌드가 함께 도는 중에 쟀다. 따로 컴파일한 것의 2.5%는 명령이 거의 같으므로 코드가 놓인 자리나 측정의 흔들림으로 본다. 조용할 때 다시 재지는 않았다.
 - 붙어 있을 때도 매 명령의 일은 비트 검사 한 번이다. 모듈마다 단어 수만큼의 비트 표 둘(문장 시작, breakpoint)을 두고, step이나 pause 요청이 있으면 문장 시작 표를, 없으면 breakpoint 표를 본다. 표는 모듈의 링크 세대마다 처음 실행할 때 만들고, 모듈을 더하거나 빼거나 reload하거나 breakpoint를 바꾸면 버린다. 링크 세대는 process 전체에서 겹치지 않는다(같은 주소에 다시 만든 모듈을 옛 모듈로 알지 않는다). 만들다 할당에 실패하면 client에 알린다(`OnModuleUnavailable`).
 - 붙어 있는 동안 명령마다 지금 자리를 맨 위 frame의 `pc`에 적는다. host 호출 안의 중첩 진입에서 멈춰도 바깥 frame의 자리가 맞는다.
 - `VmDebugger`는 session마다 하나다(`Attach`·`Detach`). 실행 중에 붙이거나 떼지 않는다. session이 먼저 사라지면 스스로 떨어진다.
