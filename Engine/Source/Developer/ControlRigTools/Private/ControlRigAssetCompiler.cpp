@@ -176,6 +176,52 @@ Result<void> ReportModuleProblem(const ControlRig& rig, const ControlRigModulePr
                                     : nodegraph::GraphDiagnosticSeverity::Warning);
 }
 
+// 여럿을 잇는 커넥터의 Count 규칙을 본다. 실행은 규칙을 모르므로 경고다.
+Result<void> CheckTargetCounts(const ControlRig& rig, const ControlRigModuleView& module,
+                               NamePool& names, Allocator& allocator,
+                               nodegraph::GraphDiagnosticList& diagnostics) noexcept {
+    for (const ControlRigModuleConnection& connection : module.connections) {
+        const auto count = static_cast<uint32>(connection.targets.Size());
+        for (const ControlRigConnector& connector : module.rig->connectors) {
+            if (connector.name != connection.connector || count == 0) {
+                continue;
+            }
+
+            for (const ControlRigConnectorRule& rule : connector.rules) {
+                if (rule.kind != ControlRigConnectorRuleKind::Count ||
+                    (count >= rule.minimum && (rule.maximum == 0 || count <= rule.maximum))) {
+                    continue;
+                }
+
+                auto moduleText = names.Acquire(module.name);
+                auto text = names.Acquire(connector.name);
+                if (!moduleText || !text) {
+                    return Result<void>::Failure(!moduleText ? moduleText.Error() : text.Error());
+                }
+
+                StringBuilder<> message(allocator);
+                auto built = message.TryAppendFormat(
+                    "Module '{}': connector '{}' is connected to {} elements, but its rules ask "
+                    "for {} {}",
+                    moduleText.Value().View(), text.Value().View(), count,
+                    count < rule.minimum ? "at least" : "at most",
+                    count < rule.minimum ? rule.minimum : rule.maximum);
+                if (built) {
+                    built = Report(rig, module.name, message.View(), diagnostics,
+                                   ControlRigDiagnosticCode::InvalidModule,
+                                   nodegraph::GraphDiagnosticSeverity::Warning);
+                }
+
+                if (!built) {
+                    return built;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 // 모듈의 목록을 읽어 본다. 오류가 있으면 거짓이다.
 Result<bool> CheckModules(const ControlRig& rig, const ControlRigModuleRigs* modules,
                           const RigHierarchy& hierarchy, NamePool& names, Allocator& allocator,
@@ -215,6 +261,17 @@ Result<bool> CheckModules(const ControlRig& rig, const ControlRigModuleRigs* mod
         if (auto reported = ReportModuleProblem(rig, problem, names, allocator, diagnostics);
             !reported) {
             return Checked::Failure(reported.Error());
+        }
+    }
+
+    for (const ControlRigModuleView& module : modules->Views()) {
+        if (module.rig == nullptr) {
+            continue;
+        }
+
+        if (auto counted = CheckTargetCounts(rig, module, names, allocator, diagnostics);
+            !counted) {
+            return Checked::Failure(counted.Error());
         }
     }
 

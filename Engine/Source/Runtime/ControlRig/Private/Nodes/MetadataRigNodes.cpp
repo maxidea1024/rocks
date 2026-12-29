@@ -72,8 +72,8 @@ Result<void> DescribeReadPins(nodegraph::NodePropertyReader& properties,
 template <bool IsArray>
 Result<void> DescribeGetPins(nodegraph::NodePropertyReader& properties,
                              RigNodePinList& pins) noexcept {
-    const auto placed = DescribeReadPins<IsArray>(properties, pins);
-    return placed ? AddModulePin(properties, pins) : placed;
+    auto placed = DescribeReadPins<IsArray>(properties, pins);
+    return placed ? AddModulePin(properties, pins) : Move(placed);
 }
 
 template <bool IsArray>
@@ -91,8 +91,8 @@ Result<void> DescribeSetPins(nodegraph::NodePropertyReader& properties,
         ValuePin(RigInputPin(IsArray ? "Values" : "Value", type.Value()), IsArray),
         RigExecuteOutputPin(),
     };
-    const auto placed = AddPins(pins, added);
-    return placed ? AddModulePin(properties, pins) : placed;
+    auto placed = AddPins(pins, added);
+    return placed ? AddModulePin(properties, pins) : Move(placed);
 }
 
 template <bool IsArray>

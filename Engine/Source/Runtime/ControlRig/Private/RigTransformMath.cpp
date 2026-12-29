@@ -95,4 +95,23 @@ Transform3d InverseRigTransform(const Transform3d& value) noexcept {
     return inverse;
 }
 
+Vec3d ReflectRigPoint(const Vec3d& point, uint32 axis) noexcept {
+    return Vec3d(axis == 0 ? -point.x : point.x, axis == 1 ? -point.y : point.y,
+                 axis == 2 ? -point.z : point.z);
+}
+
+Quatd ReflectRigRotation(const Quatd& rotation, uint32 axis, uint32 flip) noexcept {
+    // 거울을 앞뒤로 곱한 회전이다. 거울 축을 뺀 성분의 부호가 바뀐다.
+    const Quatd mirrored(axis == 0 ? rotation.x : -rotation.x, axis == 1 ? rotation.y : -rotation.y,
+                         axis == 2 ? rotation.z : -rotation.z, rotation.w);
+    if (axis == flip) {
+        return mirrored;
+    }
+
+    // 자기 축 둘을 뒤집는 것은 나머지 축으로 반 바퀴 도는 것이다.
+    const uint32 rest = 3 - axis - flip;
+    return mirrored *
+           Quatd(rest == 0 ? 1.0 : 0.0, rest == 1 ? 1.0 : 0.0, rest == 2 ? 1.0 : 0.0, 0.0);
+}
+
 } // namespace rocks

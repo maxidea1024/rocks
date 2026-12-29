@@ -4,6 +4,7 @@
 #include "RigSpatialMath.h"
 
 #include <ControlRig/RigAxis.generated.h>
+#include <ControlRig/RigTransformMath.h>
 #include <Core/Math/MathUtility.h>
 
 // 변환의 노드다(Docs/Design/ControlRig 10.5절).
@@ -144,27 +145,6 @@ uint32 AxisIndex(const RigValueView& value) noexcept {
     return static_cast<uint32>(value.Get<int32>()) % 3u;
 }
 
-Vec3d MirrorPoint(const Vec3d& point, uint32 axis) noexcept {
-    return Vec3d(axis == 0 ? -point.x : point.x, axis == 1 ? -point.y : point.y,
-                 axis == 2 ? -point.z : point.z);
-}
-
-// 뒤집을 축을 뺀 두 축은 거울에 비친 방향이고, 뒤집을 축은 오른손과 왼손이 바뀌지 않게 정해진다(UE
-// FRigVMMirrorSettings).
-Quatd MirrorRotation(const Quatd& rotation, uint32 axis, uint32 flip) noexcept {
-    // 거울을 앞뒤로 곱한 회전이다. 거울 축을 뺀 성분의 부호가 바뀐다.
-    const Quatd mirrored(axis == 0 ? rotation.x : -rotation.x, axis == 1 ? rotation.y : -rotation.y,
-                         axis == 2 ? rotation.z : -rotation.z, rotation.w);
-    if (axis == flip) {
-        return mirrored;
-    }
-
-    // 자기 축 둘을 뒤집는 것은 나머지 축으로 반 바퀴 도는 것이다.
-    const uint32 rest = 3 - axis - flip;
-    return mirrored *
-           Quatd(rest == 0 ? 1.0 : 0.0, rest == 1 ? 1.0 : 0.0, rest == 2 ? 1.0 : 0.0, 0.0);
-}
-
 void EvaluateMirror(RigNodeContext& context, const void*, Inputs inputs, Outputs outputs) noexcept {
     const uint32 axis = AxisIndex(inputs[1]);
     const uint32 flip = AxisIndex(inputs[2]);
@@ -175,13 +155,13 @@ void EvaluateMirror(RigNodeContext& context, const void*, Inputs inputs, Outputs
 
     if (inputs[0].Type() == Type::Vec3) {
         const Vec3d local = InverseTransformPoint(center, inputs[0].Get<Vec3d>());
-        WriteVector(context, center.TransformPoint(MirrorPoint(local, axis)), outputs[0]);
+        WriteVector(context, center.TransformPoint(ReflectRigPoint(local, axis)), outputs[0]);
         return;
     }
 
     if (inputs[0].Type() == Type::Quaternion) {
         const Quatd local = center.rotation.Conjugate() * inputs[0].Get<Quatd>();
-        WriteRotation(context, center.rotation * MirrorRotation(local, axis, flip), outputs[0]);
+        WriteRotation(context, center.rotation * ReflectRigRotation(local, axis, flip), outputs[0]);
         return;
     }
 
@@ -191,8 +171,8 @@ void EvaluateMirror(RigNodeContext& context, const void*, Inputs inputs, Outputs
     }
 
     Transform3d local = RelativeTo(value, center);
-    local.translation = MirrorPoint(local.translation, axis);
-    local.rotation = MirrorRotation(local.rotation, axis, flip);
+    local.translation = ReflectRigPoint(local.translation, axis);
+    local.rotation = ReflectRigRotation(local.rotation, axis, flip);
     WriteTransform(context, PlacedIn(local, center), outputs[0]);
 }
 

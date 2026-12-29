@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Types.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Transform.h>
 #include <Core/Math/Vector3.h>
@@ -28,6 +29,14 @@ Vec3d RigScaleSigns(const Vec3d& scale) noexcept;
 // signs로 뒤집은 공간에서 본 회전이다. 두 번 하면 처음으로 돌아온다. 예: x만 뒤집으면 왼손의 회전이
 // 오른손의 회전이 된다.
 Quatd MirroredRigRotation(const Quatd& rotation, const Vec3d& signs) noexcept;
+
+// axis번째 축(0부터 2)에 수직인 거울에 비친 자리다. 거울은 원점을 지난다.
+ROCKS_CONTROLRIG_API Vec3d ReflectRigPoint(const Vec3d& point, uint32 axis) noexcept;
+
+// 거울에 비친 회전이다. 뒤집을 축 flip을 뺀 두 축은 거울에 비친 방향이고, flip은 오른손과 왼손이
+// 바뀌지 않게 정해진다(UE FRigVMMirrorSettings).
+ROCKS_CONTROLRIG_API Quatd ReflectRigRotation(const Quatd& rotation, uint32 axis,
+                                              uint32 flip) noexcept;
 
 // base를 parent에 붙인다. 회전의 길이는 1이다.
 ROCKS_CONTROLRIG_API Transform3d PlaceRigTransform(const Transform3d& base,

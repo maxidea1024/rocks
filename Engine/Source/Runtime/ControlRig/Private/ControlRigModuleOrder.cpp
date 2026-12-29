@@ -53,9 +53,18 @@ Result<void> OrderControlRigModules(Span<uint32> parents, Array<uint32>& order,
         }
     }
 
-    // 뿌리에서 닿지 못했으면 부모를 따라 올라가다 돌고 있다.
+    // 뿌리에서 닿지 못했으면 부모를 따라 올라가다 돌고 있다. 도는 것에 매달리기만 한 것은 그
+    // 자손으로 놓이므로 넘어간다.
+    const auto isInCycle = [&](uint32 entry) noexcept {
+        uint32 above = parents[entry];
+        for (uint32 step = 1; step < count && above != entry; ++step) {
+            above = parents[above];
+        }
+
+        return above == entry;
+    };
     for (uint32 entry = 0; entry < count; ++entry) {
-        if (isPlaced[entry]) {
+        if (isPlaced[entry] || !isInCycle(entry)) {
             continue;
         }
 
