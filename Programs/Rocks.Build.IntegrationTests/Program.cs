@@ -52,6 +52,28 @@ if (args.Length is 1 or 2 && args[0] == "--sparks-compile")
     return 0;
 }
 
+// 셰이더 파라미터 단계 시험의 MetaCompiler 대역이다(ShaderParameterRunnerTests).
+if (args.Length == 1 && args[0].StartsWith('@'))
+{
+    return ShaderParameterRunnerTests.ToolStandIn(args[0][1..]);
+}
+
+// 셰이더 파라미터 단계의 인자 넘기기만 본다(빠른 확인 — 전체 실행에도 들어 있다).
+if (args.Length == 1 && args[0] == "--shader-parameter-command")
+{
+    string temporary = Path.Combine(Path.GetTempPath(), "Rocks shader parameters " + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(temporary);
+    try
+    {
+        await ShaderParameterRunnerTests.RunAsync(await NativeToolchains.DiscoverAsync(), temporary);
+        return 0;
+    }
+    finally
+    {
+        Directory.Delete(temporary, recursive: true);
+    }
+}
+
 // SDK 파일 목록 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 if (args.Length == 1 && args[0] == "--sdk-inventory")
 {
@@ -223,6 +245,7 @@ try
     MetadataTemporaryCleanupTests.Run();
     MetadataFrontEndTests.Run();
     await PlatformPrivateHeaderTests.RunAsync(toolchain, Path.Combine(fixture, "platform-header"));
+    await ShaderParameterRunnerTests.RunAsync(toolchain, Directory.CreateDirectory(Path.Combine(fixture, "shader-parameter-command")).FullName);
     await PublicHeaderCheckTests.RunAsync(toolchain, Path.Combine(fixture, "public-header-checks"));
     await UnityProfileCommandTests.RunAsync(root, Directory.CreateDirectory(Path.Combine(fixture, "unity-profile-command")).FullName,
         options.GetValueOrDefault("--compiler"));
