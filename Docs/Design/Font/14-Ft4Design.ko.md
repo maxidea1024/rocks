@@ -122,6 +122,7 @@ UE의 자동 임포트(명령줄)는 묻지 않고, 스크립트가 `BatchCreate
 | Inline | `PackageBulkPlacement::Package`(프로파일 압축) |
 | LazyLoad·Stream | `PackageBulkPlacement::Sidecar`(압축 없음) |
 
+- 새 자리에 두면 해시를 다시 계산한다. 그 값이 에셋의 ref와 다르면 `InvalidSource`(CorruptData)다. 손상된 원본이 새 해시로 통과하지 않게 한다.
 - byte는 바꾸지 않으므로 에셋 너겟을 쓰지 않는다. 쿠킹 재사용은 패키지 cookKey가 맡는다.
 - 에디터 객체의 `sourceData`는 쓰는 동안만 바꾸고, 성공과 실패 모두 되돌린다(사운드 처리기와 같다).
 

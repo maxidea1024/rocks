@@ -272,8 +272,8 @@ public abstract class TestsModule : ModuleRules
         // The curve table cook tests write and load packages with the asset test support (AssetTestSupport.h uses the fixture types).
         ["CurveAssetTools"] = ["AssetTestFixtures"],
         // The font importer tests (Docs/Design/Font section 14.11) import into the AssetDatabase test scene and open the files with
-        // TextLayoutBackend.
-        ["FontTools"] = ["AssetTestFixtures", "CoreTypeBindings", "Curves", "TextLayoutBackend"],
+        // TextLayoutBackend. The cook tests (section 14.5) write packages with the font asset test scene and load them in an asset manager.
+        ["FontTools"] = ["AssetTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "TextLayoutBackend"],
         // The atlas cook test opens and saves editor packages with the AssetDatabase test scenes (Tests headers) and cooks the atlas with
         // the texture processor (CurveAssets 4.3, AssetSystem 12.14 A5j2c); the hook tests register the Texture hooks under the atlas hooks.
         ["CurveAtlasTools"] = ["AssetTestFixtures", "AssetDatabase", "AssetCooker", "TargetProfiles", "TextureTools", "CoreTypeBindings", "Curves"],

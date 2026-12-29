@@ -3,6 +3,8 @@
 // 등록과 설정 없는 등록은 거부한다.
 #include <AssetCooker/CookProcessor.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Font/Font.generated.h>
+#include <Font/FontFace.generated.h>
 #include <HostConfig/HostSettings.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
@@ -45,6 +47,10 @@ TEST(ProductCookProcessors_RegistersLevelComponentCookers) {
         auto renderTarget = table.Find(GeneratedType<RenderTargetTexture>::Id());
         REQUIRE(renderTarget);
         CHECK(renderTarget.Value() == &processors.renderTargetTexture);
+        auto fontFace = table.Find(GeneratedType<FontFace>::Id());
+        auto font = table.Find(GeneratedType<Font>::Id());
+        REQUIRE(fontFace && font);
+        CHECK(fontFace.Value() == &processors.fontFace && font.Value() == &processors.font);
         // 이미 걸린 타입은 다시 걸 수 없다.
         const TerrainComponentDataCooker components;
         const TerrainCollisionDataCooker collision;
