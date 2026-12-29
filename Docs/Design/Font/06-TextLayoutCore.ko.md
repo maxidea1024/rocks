@@ -77,8 +77,8 @@ UE `FSlateFontInfo`(`SFI`)의 material을 뺀 부분이다. material 두 개(`Fo
 
 - 거리장 글리프는 크기·기울임과 무관하게 재사용되지만, cache 키에는 **spread 범주**(floor(ln(바깥 spread)) — UE `FSdfGlyphEntryKey::GetSpreadCategory`, `FontCache.cpp` 181–185행)가 들어간다. spread는 외곽선 크기와 목표 ppem에서 정해진다(UE `FontCache.cpp` 1346–1349행). 같은 범주에 저장된 거리장의 안·바깥 spread가 요청 이상이면 그대로 쓰고, 모자라면 둘 중 큰 spread로 새로 만들어 항목을 바꾼다(UE 1396–1456행 — 옛 칸은 flush까지 남는다). 그래서 "글리프마다 한 번"이 아니라 "(글리프, 채널, ppem, spread 범주)마다 하나"다(Docs/Design/UiToolkit 49.2절 UO1b2 리뷰 L4).
 - 거리장 ppem: face의 `distanceField` low·medium·high 중 `ui.font.distance_field_level`(1–3, 기본 2 — UE `UI.SlateSDFText.ResolutionLevel`)이 고른 값. 최종 모드가 Msdf면 `msdfPpem`, 아니면 `sdfPpem` 표에서 고른다. 모드는 `ui.font.distance_field_mode`(Bitmap·Msdf·Sdf·SdfApproximation, 기본 Bitmap — UE `UI.SlateSDFText.RasterizationMode`)이며 face의 `modeOverride`가 있으면 그 표를 거친다. 계산은 face 로드 뒤와 편집 때, 그리고 CVar 변경 때 한다. 두 CVar은 기기 프로필 값이다([CVar](../CVarSystem/README.ko.md)·[Config](../ConfigSystem.ko.md) CF4). 거리장 기능 전체 스위치는 `ui.font.distance_field_enable`(UE `UI.SlateSDFText.Enable`).
-- **전처리 geometry**(UE `FPreprocessedFontGeometry`): 하위 face별 모든 글리프의 윤곽(contour·edge·정수 좌표·winding)을 담는다. msdfgen 색 배정(edge coloring)은 저장하지 않고 생성 때 한다(UE `SlateSdfGenerator.cpp` 448행과 같다). 쿠킹 때 만들고(4.4절), 없으면(편집기·쿠킹 전) 처음 쓸 때 face 잠금 안에서 만든다. 윤곽 변환은 UE처럼 msdfgen의 FreeType 연결(`ext/import-font.cpp`의 윤곽 읽기)을 쓴다(8.2절). 형식·버전은 TextLayout이 소유하며 버전이 다르면 다시 만든다.
-- **결정성**: 쿠킹 산출물(전처리 geometry)은 정수 경로라 플랫폼 사이 bit 일치를 요구한다(5.3절). 실행 중 거리장 생성·래스터는 cache 내용일 뿐 저장되지 않으므로 플랫폼마다 golden을 둘 수 있다(10.3절).
+- **거리장 geometry**(UE `FPreprocessedFontGeometry`): 글리프 하나의 윤곽(contour·edge·점)이다. 처음 쓸 때 cache 잠금 안에서 뽑아 자기 교차를 풀고 (face, 글리프)마다 공유한다(14.8절). msdfgen 색 배정(edge coloring)은 담지 않고 생성 때 한다(UE `SlateSdfGenerator.cpp` 448행과 같다). 윤곽 변환은 UE처럼 msdfgen의 FreeType 연결(`ext/import-font.cpp`의 윤곽 읽기)을 쓴다(8.2절). 저장하지 않는다.
+- **결정성**: geometry·거리장·래스터는 cache 내용일 뿐 저장되지 않으므로 플랫폼마다 golden을 둘 수 있다(10.3절).
 
 ### 6.6 글리프 cache(CPU 부분)
 
@@ -102,7 +102,7 @@ UiToolkit 3.4절 lane 모델을 따른다: 측정·shaping·cache 조회는 UI l
 | FT2c | shaping·측정(6.4절) |
 | FT2d | 래스터·글리프 cache CPU(6.5–6.6절) |
 | FT2e | 전처리 geometry·거리장(6.5절) |
-| FT2f | **남음.** 전처리 geometry에서 윤곽의 자기 교차 풀기(10장 FT2f 행) |
+| FT2f | 윤곽의 자기 교차 풀기. FT4f가 한다(14.8절) |
 
 **FT2a API.**
 - `TextLayout`(Runtime, Core만 의존):
@@ -143,10 +143,10 @@ UiToolkit 3.4절 lane 모델을 따른다: 측정·shaping·cache 조회는 UI l
 - CVar(`ui.font.*`) 등록과 `GlyphCacheSettings` 연결은 UiToolkit UT2가 한다. `ui.font.unload_face_data_on_flush`는 face cache를 가진 `FontText`가 `AdvanceFrame` 결과를 보고 한다(FT3a, 13.3절). FT2d는 설정 구조와 동작만 둔다.
 
 **FT2e API(전처리 geometry·거리장, 6.5절).**
-- `TextLayout/GlyphGeometry.h`(라이브러리 중립): `FontRasterMode`(Bitmap·Msdf·Sdf·SdfApproximation — UE `EFontRasterizationMode`), `GlyphGeometry`(unitsPerEm, 윤곽 끝, edge 종류(Line·Quadratic·Cubic), 글꼴 단위 정수 제어점 — FreeType `FT_Outline_Decompose`가 생략된 on-curve 중점도 정수로 계산하므로 정수로 충분하다), `WriteGlyphGeometry`·`ReadGlyphGeometry`(형식 버전 1, little-endian, 다른 버전은 `Unsupported`로 다시 만들게 하고 손상은 `InvalidArgument`), `DistanceFieldRequest`(채널(MTSDF 4·단일 1)·근사 여부·ppem·em 바깥·안쪽 spread). 한 face 전체를 묶는 쿠킹 산출물 형식(4.4절)은 FT3에서 이 글리프 형식 위에 둔다.
+- `TextLayout/GlyphGeometry.h`(라이브러리 중립): `FontRasterMode`(Bitmap·Msdf·Sdf·SdfApproximation — UE `EFontRasterizationMode`), `GlyphGeometry`(unitsPerEm, 윤곽 끝, edge 종류(Line·Quadratic·Cubic), 글꼴 단위 실수 제어점), `DistanceFieldRequest`(채널(MTSDF 4·단일 1)·근사 여부·ppem·em 바깥·안쪽 spread). FT4f가 정수 좌표와 직렬화 함수를 없앴다(14.8절).
 - backend 계약 추가: `BackendFace::ExtractGeometry(glyph, out)`(UE `FFreeTypeShapeBuilder::Build`의 FreeType 경로 — tricky·비 scalable face, 윤곽 아님, 크기 0(공백)은 `Unsupported`), `TextBackend::GenerateDistanceField(geometry, request, out) const`(face를 쓰지 않아 스레드 안전).
 - 생성 규칙은 UE `SlateSdfGenerator.cpp`와 같다: 뒤집힌 윤곽 보정(바깥 점의 부호 거리 > 0이면 모든 윤곽을 뒤집음), 상자 = 경계 + 바깥 spread, `boundMiters`(한계 1), 화소로 옮겨 ±0.5, 내림·올림. 한 변 상한 4096. 거리 범위 = (−upem × 바깥, upem × 안쪽). MTSDF는 `edgeColoringInkTrap`(3.0) + 오류 보정(EDGE_PRIORITY·CHECK_DISTANCE_AT_EDGE), 단일 채널은 `generateSDF`, 근사는 `approximateSDF`를 모든 채널에 쓴다. bearing = (상자 최소 x, 최대 y). 첫 행이 위다. msdfgen 1.13.1은 출력 bitmap의 y축 방향을 받으므로 UE의 `inverseYAxis` 뒤집기 대신 `Y_DOWNWARD` 출력을 쓴다(근사 함수는 UE와 같은 `inverseYAxis`).
 - `GlyphCache`: `GlyphKey`에 `mode`·`distanceFieldPpem`을 더했다. 거리장 모드이고 backend가 있으면 목표 ppem(`ComputeFontPixelSize`, 최소 1)에서 안쪽 = clamp(2/목표, 0.05, 0.25), 바깥 = min(안쪽 + 외곽선 em, 8)을 구해 거리장 ppem에서 2의 거듭제곱 화소(최소 2)로 올리고, (face, 글리프, 채널, ppem, 바깥, 안쪽) 키로 한 번만 만든다(UE `FSdfGlyphEntryKey`·`CeilSdfHalfSpread` — 기울임은 쓰지 않는다). 처음에는 근사 자리표시를 atlas에 넣고(MTSDF는 DistanceField 페이지, 단일 채널은 Alpha 페이지), Msdf·Sdf는 생성 작업을 줄에 넣는다. SdfApproximation은 자리표시만 쓴다. geometry는 (face, 글리프)마다 face 잠금(=cache 잠금) 안에서 한 번 뽑아 공유한다.
 - `RunPendingDistanceFields(maxJobs)`: 작업을 cache 잠금 밖에서 생성하고 잠금 안에서 같은 칸을 덮어쓴다(`FontAtlasPage::Replace`, 바뀐 사각형 기록). 생성 중 flush되면 세대 번호가 달라 버린다. 호스트가 Task에서 부른다 — 결과는 시점과 무관하게 결정적이다. 생성 실패는 자리표시를 그대로 둔다(UE와 같이 다시 시도하지 않는다).
 - 거리장 `CachedGlyph`: rect는 여백을 뺀 거리장 화소, bearing은 거리장 상자 값, `quad*`는 목표 크기 사각형(배율 = 목표 ppem / 거리장 ppem, 가장자리 반 화소를 뺀다 — UE `FinalizeEntry`), `emOuterSpread`·`emInnerSpread`, `pending`. 거리장을 만들 수 없는 글리프는 비트맵 경로로 그린다(UE `bSupportsSdf` = false).
-- face 설정의 ppem 표·모드 재정의·`ui.font.distance_field_*` CVar로 `mode`·`distanceFieldPpem`을 고르는 것은 Font 에셋(FT3)과 UiToolkit UT2가 한다. 쿠킹 때 face 전체 geometry를 미리 만드는 것도 FT3이다(그 전에는 처음 쓸 때 만든다 — 6.5절).
+- face 설정의 ppem 표·모드 재정의·`ui.font.distance_field_*` CVar로 `mode`·`distanceFieldPpem`을 고르는 것은 Font 에셋(FT3)과 UiToolkit UT2가 한다.

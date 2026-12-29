@@ -19,7 +19,7 @@
 | `FontFaceImporter` · `FontCreateMode` | `UFontFileImportFactory` · `EBatchCreateFontAsset` | FontTools |
 | `PrebakedFontBuilder` | `UTrueTypeFontFactory` | FontTools |
 | `FontMeasure` · `ShapedGlyphSequence` · `TextShaper` · `FontCache` | `FSlateFontMeasure` · `FShapedGlyphSequence` · `FSlateTextShaper` · `FSlateFontCache` | TextLayout |
-| 전처리 geometry | `FPreprocessedFontGeometry` | TextLayout |
+| 거리장 geometry(실행 중에 만듦) | `FPreprocessedFontGeometry`(쿠킹) | TextLayout |
 | `ui.font.async_lazy_load` | `Slate.Font.AsyncLazyLoad` | CVar |
 | `ui.font.antialiasing` | `Slate.EnableFontAntiAliasing` | CVar |
 | `ui.text.default_shaping_method` | `Slate.DefaultTextShapingMethod` | CVar |
@@ -28,7 +28,7 @@
 | `ui.font.unload_face_data_on_flush` | `Slate.UnloadFreeTypeDataOnFlush` | CVar |
 | `ui.font.flush_cache` · `ui.font.dump_cache_stats` | `Slate.FlushFontCache` · `Slate.DumpFontCacheStats` | 콘솔 명령 |
 | `ui.font.distance_field_enable` · `ui.font.distance_field_mode` · `ui.font.distance_field_level` | `UI.SlateSDFText.Enable` · `UI.SlateSDFText.RasterizationMode` · `UI.SlateSDFText.ResolutionLevel` | CVar(기기 프로필) |
-| `ui.font.distance_field_rasterization` | `UUserInterfaceSettings::bEnableDistanceFieldFontRasterization` | 프로젝트 설정 |
+| 없음(face `distanceField.enabled`와 `ui.font.distance_field_enable`·`_mode`) | `UUserInterfaceSettings::bEnableDistanceFieldFontRasterization` | 14.8절 |
 | `ui.font.alpha_atlas_size` · `ui.font.color_atlas_size` · `ui.font.distance_field_atlas_size` | `[SlateRenderer] GrayscaleFontAtlasSize`·`ColorFontAtlasSize`·`SdfFontAtlasSize` | Config |
 | 엔진 글꼴 설정(여섯 + 배열) | `UEngine::TinyFont`…`MonospaceFont`·`AdditionalFonts` | Config 엔진 설정 |
 | 머티리얼 `FontSample`·`FontSampleParameter`·`FontSignedDistance` | `UMaterialExpressionFontSample`·`…FontSampleParameter`·`…FontSignedDistance` | Material |

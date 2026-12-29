@@ -47,14 +47,12 @@ UE `UTrueTypeFontFactory`(`TTF`·`TTI`) 대응. UE는 **설치된 시스템 글�
 
 ### 5.3 쿠킹 처리기(`FontFaceCookProcessor`·`FontCookProcessor`)
 
-- FontFace: 로딩 방식별 bulk 배치(4.4절), 거리장 전처리 geometry 생성(6.5절), EditorOnly 필드 제외. 너겟 키에 처리기 버전·TextLayout 글꼴 코어 버전·FreeType 버전·msdfgen 버전(geometry 형식이 msdfgen 입력이라)·프로젝트 설정 `ui.font.distance_field_rasterization` 값을 넣는다.
-- 전처리 geometry는 FreeType 윤곽(26.6 고정소수)에서 정수 좌표로 만든다(UE `FPreprocessedFontGeometry`도 int16 좌표). 그래서 플랫폼 사이 bit 일치를 요구하고 너겟 키에 호스트를 넣지 않는다(오디오 선례 — 너겟 키는 기기마다 같아야 한다).
+- FontFace: 로딩 방식별 bulk 배치(4.4절), EditorOnly 필드 제외. 거리장 geometry는 만들지 않는다(14.8절).
 - Font: `compositeFont` 검증(4.3.1절)을 다시 한다. Prebaked 페이지는 텍스처 처리기가 쿠킹한다.
-- 거리장 사용 여부(프로젝트 설정 `ui.font.distance_field_rasterization` — UE `UUserInterfaceSettings::bEnableDistanceFieldFontRasterization` 대응, 기본 false)가 거짓이면 전처리 geometry를 만들지 않는다.
 
 ### 5.4 서버 타깃 쿠킹
 
-서버 타깃은 글꼴을 그리지 않는다(FR8). 쿠킹은 FontFace의 원본 byte·전처리 geometry entry를 쓰지 않고, 그 `BulkDataRef`를 **빈 참조**(id 0·크기 0·SHA 0)로 바꿔 쓴다. 지금 패키지 형식은 EditorOnly가 아닌 `BulkDataRef`에 entry가 없으면 로드가 `CorruptPackage`라([에셋 시스템](../AssetSystem/05-PackageFormat.ko.md) 5.2·5.7절), 쿠커에 "타깃별 payload 제외" 절차와 빈 참조 규칙을 더해야 한다(선행 FP6 — 오디오 AD24 "서버 쿠킹은 오디오 payload 제외"와 같은 절차를 함께 쓴다). Prebaked 페이지 Texture2D의 서버 쿠킹은 텍스처의 서버 규칙(픽셀 제외)을 따른다. 서버에서 이 byte를 요청하면 `Unsupported`다. UE는 서버 쿠킹에서도 `.ufont`를 쓴다 — Rocks는 계획 9.6절 908행에 따라 뺀다(11.2절).
+서버 타깃은 글꼴을 그리지 않는다(FR8). 쿠킹은 FontFace의 원본 byte entry를 쓰지 않고, 그 `BulkDataRef`를 **빈 참조**(id 0·크기 0·SHA 0)로 바꿔 쓴다. 지금 패키지 형식은 EditorOnly가 아닌 `BulkDataRef`에 entry가 없으면 로드가 `CorruptPackage`라([에셋 시스템](../AssetSystem/05-PackageFormat.ko.md) 5.2·5.7절), 쿠커에 "타깃별 payload 제외" 절차와 빈 참조 규칙을 더해야 한다(선행 FP6 — 오디오 AD24 "서버 쿠킹은 오디오 payload 제외"와 같은 절차를 함께 쓴다). Prebaked 페이지 Texture2D의 서버 쿠킹은 텍스처의 서버 규칙(픽셀 제외)을 따른다. 서버에서 이 byte를 요청하면 `Unsupported`다. UE는 서버 쿠킹에서도 `.ufont`를 쓴다 — Rocks는 계획 9.6절 908행에 따라 뺀다(11.2절).
 
 ### 5.5 편집기(UiToolkit UT4 이후)
 
