@@ -1,16 +1,13 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <TextureStreaming/DeviceMemoryBudget.h>
+#include <TextureStreaming/SaturatedMath.h>
 
 namespace rocks::streaming {
 
 namespace {
 
 constexpr uint64 Unlimited = NumericLimits<uint64>::Max();
-
-constexpr uint64 AddSaturated(uint64 left, uint64 right) noexcept {
-    return left + math::Min(right, Unlimited - left);
-}
 
 } // namespace
 

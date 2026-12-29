@@ -2,6 +2,7 @@
 
 #include "CookedSelfTestShaders.h"
 #include "EngineHostChild.h"
+#include "ScreenHost.h"
 #include "TextureStreamingPanels.h"
 #include "TextureStreamingReport.h"
 
@@ -51,6 +52,9 @@ constexpr const char* AmplePool = "--set=render.texture_streaming.pool_size_mb=4
 // 풀을 장치 메모리에 맞추면 장치마다 예산이 달라 견줄 수 없다.
 constexpr const char* FixedPool = "--set=render.texture_streaming.vram_percent=0";
 constexpr const char* LowerMips = "--set=render.texture_streaming.mip_bias=2";
+// 1024 텍스처 하나를 바꿀 만큼이다. 기본값은 이 장면의 텍스처를 모두 합친 것의 절반이라 상한에 닿지
+// 않는다.
+constexpr const char* SmallTemporary = "--set=render.texture_streaming.temporary_mb=8";
 // 표시 색의 dither는 자리와 프레임마다 다르다. 8 bit로 반올림하면 보이지 않을 만큼 줄인다.
 constexpr const char* NoDither = "--set=render.post_processing.quantization_dither_bits=16";
 constexpr const char* NoAntiAliasing = "--set=render.anti_aliasing.method=0";
@@ -86,6 +90,10 @@ struct Shot {
     bool validatesGraphics = false;
     // D3D11에서도 돈다.
     bool runsOnD3D11 = false;
+    // 찍기 전에 카메라를 왕복시킨다.
+    bool sweeps = false;
+    // null이 아니면 이 판의 텍스처에 pin을 걸었다가 철회시킨다.
+    const char* pinnedPanel = nullptr;
 };
 
 constexpr Shot Shots[] = {
@@ -116,6 +124,18 @@ constexpr Shot Shots[] = {
      .expect = Expect::Restored,
      .settings = {Enable, AmpleBoost, AmplePool},
      .reference = "whole"},
+    // 남는 예산으로 지킨 mip은 실행마다 달라도 그림을 바꾸지 않는다.
+    {.name = "sweep",
+     .expect = Expect::Short,
+     .settings = {Enable, AmpleBoost, SmallTemporary},
+     .reference = "short",
+     .sweeps = true},
+    // 멀어서 꼬리만 필요한 판이다. pin이 없으면 큰 mip을 올릴 까닭이 없다.
+    {.name = "pin",
+     .expect = Expect::Restored,
+     .settings = {Enable, AmpleBoost, AmplePool},
+     .reference = "whole",
+     .pinnedPanel = "Far"},
     {.name = "deferred-whole", .expect = Expect::Whole, .settings = {DeferredPath}},
     {.name = "deferred",
      .expect = Expect::Ample,
@@ -416,7 +436,17 @@ private:
             arguments.Add("--graphics-validation");
         }
 
-        if (shot.expect == Expect::Restored) {
+        if (shot.sweeps) {
+            arguments.Add("--texture-streaming-sweep");
+        } else if (shot.pinnedPanel != nullptr) {
+            const TextureStreamingPanel* panel = FindPanel(StringView(shot.pinnedPanel));
+            if (panel == nullptr) {
+                return Report(false, shot.name, "the panel to pin is not in the table");
+            }
+
+            arguments.Add("--texture-streaming-pin");
+            arguments.Add(StringView(panel->texture));
+        } else if (shot.expect == Expect::Restored) {
             arguments.Add("--texture-streaming-lower");
             arguments.Add("3");
         }
@@ -456,7 +486,40 @@ private:
         }
 
         const bool hasMips = CheckMips(shot, reports_[index]);
-        return CheckImage(shot, drawn.image, reports_[index]) && hasMips;
+        const bool isSwept = !shot.sweeps || CheckSweep(shot, reports_[index]);
+        return CheckImage(shot, drawn.image, reports_[index]) && hasMips && isSwept;
+    }
+
+    // 왕복하는 동안 텍스처가 오르내렸고 장치 메모리가 상한을 지켰는가다. 잰 값도 적는다
+    // (Docs/Design/TextureStreaming 5.10.7절).
+    bool CheckSweep(const Shot& shot, const TextureStreamingReport& report) const noexcept {
+        const auto total = [&report](TextureStreamingTotal value) noexcept {
+            return static_cast<unsigned long long>(report.Total(value));
+        };
+        printf("  [INFO] texture streaming %s %s: %llu frames, %llu grown, %llu shrunk, %llu bytes "
+               "uploaded (per frame: average %llu, highest percent %llu, most %llu)\n",
+               device_, shot.name, total(TextureStreamingTotal::SweepFrames),
+               total(TextureStreamingTotal::SweepGrown), total(TextureStreamingTotal::SweepShrunk),
+               total(TextureStreamingTotal::SweepUploadedBytes),
+               total(TextureStreamingTotal::SweepAverageUploadBytes),
+               total(TextureStreamingTotal::SweepHighUploadBytes),
+               total(TextureStreamingTotal::SweepPeakUploadBytes));
+        printf("  [INFO] texture streaming %s %s: at most %llu bytes of device memory with a "
+               "ceiling of %llu (%llu frames above it, %llu above the limit), cache update %llu ns "
+               "on average, %llu ns at most\n",
+               device_, shot.name, total(TextureStreamingTotal::SweepPeakBytes),
+               total(TextureStreamingTotal::SweepCeilingBytes),
+               total(TextureStreamingTotal::SweepFramesOverCeiling),
+               total(TextureStreamingTotal::SweepFramesOverLimit),
+               total(TextureStreamingTotal::SweepAverageUpdateNanoseconds),
+               total(TextureStreamingTotal::SweepPeakUpdateNanoseconds));
+        const bool passed =
+            report.Total(TextureStreamingTotal::SweepFrames) == screen::ScreenPathSweepFrames &&
+            report.Total(TextureStreamingTotal::SweepGrown) != 0 &&
+            report.Total(TextureStreamingTotal::SweepShrunk) != 0 &&
+            report.Total(TextureStreamingTotal::SweepPeakBytes) != 0 &&
+            report.Total(TextureStreamingTotal::SweepFramesOverLimit) == 0;
+        return Report(passed, shot.name, "the device memory stays within the limit");
     }
 
     // 충분함이 쓴 양의 절반만 주는 예산이다. 앞 실행이 실패했으면 0이다.
@@ -708,7 +771,7 @@ private:
             return Report(same, shot.name, "the panels that must not change are the same");
         }
 
-        if (shot.expect == Expect::Short) {
+        if (shot.expect == Expect::Short && !shot.sweeps) {
             return Report(CheckResidentLooks(shot, image, reference, report), shot.name,
                           "only the panels that lost mips are blurred");
         }

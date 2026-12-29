@@ -5,6 +5,7 @@
 #include "SandboxSky.h"
 #include "ScreenHost.h"
 #include "StreamingCellsView.h"
+#include "TextureStreamingCaptureOptions.h"
 
 #include <Base/Guid.h>
 #include <Core/Math/Transform.h>
@@ -216,14 +217,13 @@ struct EngineHostOptions {
     // captureAfterSceneReady가 있어야 한다(Main이 확인한다). 셀을 내리거나 올리지 못하면 실행
     // 실패(1)다.
     StreamingCellsView streamingCells = StreamingCellsView::None;
-    // 0이 아니면 장면이 준비된 뒤 텍스처 스트리밍의 mip을 이만큼 내렸다가 다시 올리고, 그때부터 K
-    // 프레임 뒤에 capture한다(`--texture-streaming-lower` — Docs/Design/TextureStreaming 5.9.2절).
-    // captureAfterSceneReady가 있어야 하고 streamingCells와 같이 쓰지 않는다(Main이 확인한다).
-    rocks::uint64 textureStreamingLower = 0;
-    // null이 아니면 찍은 프레임의 텍스처마다 mip 수를 이 파일에 쓴다(`--texture-streaming-report` —
-    // TextureStreamingCapture::WriteReport). 그 프레임에 스트리밍이 가라앉아 있지 않으면 실행
-    // 실패(1)다. captureAfterSceneReady가 있어야 한다.
-    const char* textureStreamingReport = nullptr;
+    // 장면이 준비된 뒤 텍스처 스트리밍을 움직이고 보고를 쓰는 일이다(Docs/Design/TextureStreaming
+    // 5.9.2·5.10.7절): `--texture-streaming-lower`, `--texture-streaming-sweep`,
+    // `--texture-streaming-pin`, `--texture-streaming-report`. 일을 마친 뒤부터 K 프레임을 세어
+    // 찍고, 찍은 프레임에 스트리밍이 가라앉아 있지 않으면 보고를 쓰는 실행은 실패(1)다.
+    // captureAfterSceneReady가 있어야 하고 streamingCells와 같이 쓰지 않는다. 앞의 셋은 많아야
+    // 하나이고, 왕복은 cameraPath와 같이 쓰지 않는다(Main이 확인한다).
+    TextureStreamingCaptureOptions textureStreaming;
     // 볼륨 라이트맵의 표본을 구로 보인다(`--volume-lightmap-samples` —
     // Docs/Design/Ignis 14.17.7절). 볼륨은 장면이 준비된 뒤에도 올라올 수 있으므로,
     // captureAfterSceneReady와 함께 쓰면 장면이 기다리는 것이 없을 때부터 K를 센다.

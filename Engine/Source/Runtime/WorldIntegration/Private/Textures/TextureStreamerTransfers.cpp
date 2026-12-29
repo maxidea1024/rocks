@@ -1,10 +1,10 @@
 #include "TextureStreamerLog.h"
 
-#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Graphics/Device.h>
 #include <RenderData/RenderStreamSource.h>
+#include <TextureStreaming/SaturatedMath.h>
 #include <WorldIntegration/Textures/TextureStreamer.h>
 
 // 전송의 시작과 결과다(Docs/Design/TextureStreaming 5.7.2절).
@@ -15,11 +15,6 @@ namespace {
 // 전송이 메모리 부족으로 끝난 뒤 새로 올리지 않고 쉬는 Tick 수다. 바로 다시 하면 메모리가 돌아올
 // 때까지 매 프레임 같은 mip을 파일에서 읽는다. 메모리가 모자라다고 보는 동안도 이만큼이다.
 constexpr uint32 RetryTicks = 30;
-
-// 제한이 없는 풀은 가장 큰 값이므로 넘치지 않게 더한다.
-constexpr uint64 AddSaturated(uint64 left, uint64 right) noexcept {
-    return left + math::Min(right, NumericLimits<uint64>::Max() - left);
-}
 
 } // namespace
 
@@ -120,16 +115,17 @@ bool TextureStreamer::Admits(const TextureRow& row, uint32 targetMips, bool fixe
     const uint64 promised = transfers_.PromisedBytes();
     const graphics::DeviceMemoryUsage usage = device_.QueryMemoryUsage();
     const uint64 ceiling = MemoryCeiling();
-    const uint64 used = AddSaturated(usage.streamedTextureBytes, promised);
-    if (AddSaturated(used, bytes) <= ceiling) {
+    const uint64 used = streaming::AddSaturated(usage.streamedTextureBytes, promised);
+    if (streaming::AddSaturated(used, bytes) <= ceiling) {
         return true;
     }
 
     // 고정 목표를 모두 올리고 나면 계획을 다 줄여도 자리가 모자란다. 스트리밍을 끈 장면이 그렇다.
     // 기다려도 나아지지 않으므로 시작한다. 전환하는 동안 겹치는 옛 텍스처는 부른
     // 쪽(StartFixedTransfers)이 막는다.
-    const uint64 kept = AddSaturated(fixedBytes_, tailBytes_);
-    if (fixed && AddSaturated(kept, row.desc.plan.BytesFor(row.residentMips)) > ceiling) {
+    const uint64 kept = streaming::AddSaturated(fixedBytes_, tailBytes_);
+    if (fixed &&
+        streaming::AddSaturated(kept, row.desc.plan.BytesFor(row.residentMips)) > ceiling) {
         return true;
     }
 

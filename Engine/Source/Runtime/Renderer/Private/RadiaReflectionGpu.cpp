@@ -541,7 +541,8 @@ Result<GraphTexture> AddRadiaSceneDepthPass(const SceneGpuFrame& frame,
         return Out::Failure(made.Error());
     }
 
-    RadiaReflectionRecorder recorder(frame, parameters, RadiaProbeConstants{}, *inputs.bindings);
+    const RadiaProbeConstants constants{};
+    RadiaReflectionRecorder recorder(frame, parameters, constants, *inputs.bindings);
     recorder.Add(shaders.sceneDepth, RadiaSceneDepthNames(), RadiaSceneDepthPassName,
                  ComputeGroupCount{
                      GroupsFor(static_cast<uint32>(inputs.renderSize.x), RadiaSceneDepthGroup),

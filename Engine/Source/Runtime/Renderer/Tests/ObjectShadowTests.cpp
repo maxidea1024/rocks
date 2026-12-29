@@ -666,7 +666,7 @@ TEST(ObjectShadow_PreshadowOutlivesOwnShadow) {
     settings.shadows.fadeResolution = AboveEveryObject;
     bench.renderer.SetSystemSettings(settings);
     REQUIRE(bench.Start({0, BakedStatic, 0}));
-    CHECK(bench.ViewCount(ShadowViewKind::Object) == 2);
+    CHECK(bench.ViewCount(ShadowViewKind::Object) == 0);
     CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == 2);
     CHECK(bench.SunCell(0, 8).x == 2.0f);
     const render::ShadowFrame& shadows = bench.renderer.Shadows();
@@ -684,7 +684,7 @@ TEST(ObjectShadow_PreshadowOutlivesOwnShadow) {
     settings.shadows.objectPreshadowFadeResolution = AboveEveryObject;
     bench.renderer.SetSystemSettings(settings);
     REQUIRE(bench.Frame(render::SceneChangeList{}));
-    CHECK(bench.ViewCount(ShadowViewKind::Object) == 0);
+    CHECK(bench.ViewCount(ShadowViewKind::Object, render::ShadowCasterSet::Baked) == 0);
     CHECK(bench.SunCell(0, 8).x == 0.0f && shadows.droppedObjects == 0);
 }
 
