@@ -4,6 +4,7 @@
 
 ## 20. 개정 이력
 
+- 개정 851(2026-12-30): preshadow가 옅어지거나 없는 몫을 볼륨 라이트맵의 directional 가림으로 메운다(30.6.6절 "볼륨이 메우는 몫", RL28). 전에는 화면에서 반지름이 약 25픽셀보다 작은 이동 물체가 그늘에서 해를 60–80% 받았다. 광선 추적 그림자는 구운 mask가 없는 화소에 fade로 1을 섞지 않는다. Toon의 확산도 구운 그림자를 받고, 볼륨 밖의 태양 가림은 1이다. 리뷰 지적 10건을 반영했다.
 - 개정 850(2026-12-29): 이동 물체가 받는 정적 그림자(preshadow)의 사라지는 기준을 자기 그림자와 나눈다(30.6.6절, UE `r.Shadow.PreShadowFadeResolution`·`r.Shadow.MinPreShadowResolution`). 전에는 화면에서 반지름이 약 25픽셀보다 작은 물체가 그늘에서도 해를 받았다. preshadow의 깊이 bias와 전이 폭도 UE처럼 0으로 둔다. 전에는 물체의 광원 쪽 끝이 밝게 남았다. 831–849는 다른 작업에 쓴다.
 - 개정 834(2026-12-29): 라이트맵 텍스처를 읽지 못한 Level도 텍스처가 회복하면 구운 결과를 쓴다(30.6절). 전에는 Level을 다시 열 때까지 "굽지 않음"으로 남았다.
 - 개정 833(2026-12-29): 양자화 dither의 비트 수를 CVar `render.post_processing.quantization_dither_bits`로 정한다(29장 RS6c). UE `r.BackbufferQuantizationDitheringOverride`와 같다. 기본값에서는 화면이 그대로다.
@@ -13,9 +14,6 @@
 - 개정 911(2026-12-28): 렌더 lane이 바뀔 때만 그리는 view(`ViewDesc::realtimeUpdate`가 거짓)를 더 그려 달라고 게임 lane에 알린다: `RendererLaneScenes::ViewsToRedraw`, `SceneLaneRenderer::TakeViewsToRedraw`, `LaneSceneRenderer::IsWaitingForViews`. 지금은 가상 텍스처만 쓴다(VirtualTexture 4.6절).
 - 개정 910(2026-12-28): 보기 모드 `VirtualTextureResidency`(9)와 `VirtualTexturePages`(10), 후처리 사슬의 글자 단 `PostChainStage::OverlayText`를 더한다(42.5h절). `PostChainScreenSize`가 사슬이 그리는 화면의 크기를 돌려준다.
 - 개정 909(2026-12-28): 지형의 구멍을 거리장과 Radia 카드에 넣는다(37.5s절 RDD161). 지형 모듈이 구멍 weightmap과 channel을 채우고, 구멍을 칠하면 `TerrainRenderDesc::holeRevision`이 올라 그 자리의 거리장과 카드와 voxel을 다시 만든다.
-- 개정 851(2026-12-30): preshadow가 옅어지거나 없는 몫을 볼륨 라이트맵의 directional 가림으로 메운다(30.6.6절 "볼륨이 메우는 몫", RL28). 전에는 화면에서 반지름이 약 25픽셀보다 작은 이동 물체가 그늘에서 해를 60–80% 받았다. 광선 추적 그림자는 구운 mask가 없는 화소에 fade로 1을 섞지 않는다. Toon의 확산도 구운 그림자를 받고, 볼륨 밖의 태양 가림은 1이다. 리뷰 지적 10건을 반영했다.
-- 개정 850(2026-12-29): 이동 물체가 받는 정적 그림자(preshadow)의 사라지는 기준을 자기 그림자와 나눈다(30.6.6절, UE `r.Shadow.PreShadowFadeResolution`·`r.Shadow.MinPreShadowResolution`). 전에는 화면에서 반지름이 약 25픽셀보다 작은 물체가 그늘에서도 해를 받았다. preshadow의 깊이 bias와 전이 폭도 UE처럼 0으로 둔다. 전에는 물체의 광원 쪽 끝이 밝게 남았다. 831–849는 다른 작업에 쓴다.
-- 개정 830(2026-12-29): 머티리얼을 묶을 때 머티리얼 텍스처마다의 샘플러 자리를 비운다(30.6.4절). 앞 그리기가 같은 자리에 준 라이트맵의 clamp 샘플러가 남아, 반복하는 텍스처가 가장자리 색으로 늘어났다.
 - 개정 828(2026-12-29): GLES Deferred에서 voxel GI를 켜면 구운 간접광이 두 번 더해지던 것을 고침 — 배율을 유지하는 규칙은 Forward+만이다(30.6.5절). 장면 LM은 메시 UV를 계산으로 구해 LightmapUvs 노드가 없는 형식에서도 밀도와 texel 상태를 견준다(30.6.13절).
 - 개정 827(2026-12-28): 다시 구운 조명 자료를 새 판으로 바꾸는 순서와 지난 자료의 그리기(30.6.11절, Ignis IG7d3).
 - 개정 826(2026-12-28): 스트리밍 셀의 볼륨 라이트맵(30.6.10·30.6.11절, Ignis 14.17.7절). 셀마다 조각 하나를 바탕 위에, 따로 구운 인스턴스의 조각 아래에 덮는다. 합친 색인은 바뀐 칸만 고치고, 조각의 색인 자리는 z, y, x 순이며 겹치지 않아야 한다. 셀 조각은 라이트맵 atlas를 기다리지 않고 capture를 다시 찍지 않으며, 한 번에 여덟 개까지 읽는다.
