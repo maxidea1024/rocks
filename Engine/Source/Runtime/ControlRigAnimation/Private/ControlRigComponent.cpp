@@ -158,6 +158,7 @@ Result<uint32> ControlRigComponent::AddLink(const ControlRigLink& link) noexcept
         WarnFieldNotify(notified.Error());
     }
 
+    OrderChangedLinks();
     return Result<uint32>::Success(static_cast<uint32>(links_.Size() - 1));
 }
 
@@ -237,6 +238,7 @@ Result<void> ControlRigComponent::SetLinks(Span<const ControlRigLink> links) noe
         WarnFieldNotify(notified.Error());
     }
 
+    OrderChangedLinks();
     return Result<void>::Success();
 }
 
@@ -258,6 +260,7 @@ Result<uint32> ControlRigComponent::AddMeshLink(const ControlRigMeshLink& link) 
     }
 
     OnMeshLinksChanged();
+    OrderChangedLinks();
     return Result<uint32>::Success(static_cast<uint32>(meshLinks_.Size() - 1));
 }
 
@@ -287,6 +290,7 @@ Result<void> ControlRigComponent::SetMeshLinks(Span<const ControlRigMeshLink> li
 
     meshLinks_ = Move(copy);
     OnMeshLinksChanged();
+    OrderChangedLinks();
     return Result<void>::Success();
 }
 
@@ -330,7 +334,18 @@ void ControlRigComponent::ReleasePoses() noexcept {
     }
 }
 
-Result<void> ControlRigComponent::RefreshLinks() noexcept {
+void ControlRigComponent::OrderChangedLinks() noexcept {
+    if (!state_ || state_->needsBind || GetState() != ComponentState::Playing) {
+        return;
+    }
+
+    // 메모리가 모자라면 다음에 돌 때 다시 한다. 메시를 잡고 놓는 것도 그때 한다.
+    if (RefreshLinkTable()) {
+        (void)UpdateTickOrder();
+    }
+}
+
+Result<void> ControlRigComponent::RefreshLinkTable() noexcept {
     if (state_->needsLinks || state_->needsMeshLinks) {
         // 메시 잇기에는 지킬 바탕이 없으므로 언제나 처음부터 찾는다.
         if (auto reset = state_->links.ResetMeshes(meshLinks_.Size()); !reset) {
@@ -348,9 +363,12 @@ Result<void> ControlRigComponent::RefreshLinks() noexcept {
         state_->needsLinks = false;
     }
 
-    if (auto refreshed = state_->links.Refresh(GetWorld(), Handle(), state_->rig, links_.View(),
-                                               meshLinks_.View());
-        !refreshed) {
+    return state_->links.Refresh(GetWorld(), Handle(), state_->rig, links_.View(),
+                                 meshLinks_.View());
+}
+
+Result<void> ControlRigComponent::RefreshLinks() noexcept {
+    if (auto refreshed = RefreshLinkTable(); !refreshed) {
         return refreshed;
     }
 

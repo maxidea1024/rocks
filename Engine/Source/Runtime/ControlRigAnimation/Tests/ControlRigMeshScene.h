@@ -57,7 +57,7 @@ public:
     MeshKit& operator=(const MeshKit&) = delete;
 
     // 커브는 smile(morph)과 tint다. 소켓 grip은 마지막 본에 있다. 앞의 evaluated개 본만
-    // 평가한다(0이면 모두).
+    // 평가한다(0이면 모두). 소켓이 있는 본은 LOD가 빼지 못하므로 그때는 소켓을 두지 않는다.
     SharedPtr<const SkinnedMeshShared> Make(Span<const MeshBoneSpec> bones,
                                             uint32 evaluated = 0) noexcept {
         Skeleton skeleton(*allocator_);
@@ -99,8 +99,8 @@ public:
         grip.boneName = Intern(bones[bones.Size() - 1].name);
         source.renderData.box = Box<double>{Vec3d(-50.0, -50.0, 0.0), Vec3d(50.0, 50.0, 100.0)};
         SkinnedMeshShared& shared = *made.Value();
-        if (!source.sockets.TryPushBack(grip) || !AddCurve(skeleton, "smile", true) ||
-            !AddCurve(skeleton, "tint", false) ||
+        if ((evaluated == 0 && !source.sockets.TryPushBack(grip)) ||
+            !AddCurve(skeleton, "smile", true) || !AddCurve(skeleton, "tint", false) ||
             !ReadSkinnedMeshShared(source, skeleton, nullptr, &registry_, shared) ||
             !AddLod(shared, evaluated == 0 ? static_cast<uint32>(bones.Size()) : evaluated)) {
             return {};

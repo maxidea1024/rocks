@@ -397,8 +397,12 @@ private:
     // --- 잇기 ---
 
     void OnLinksAssigned() noexcept;
-    // 잇기를 다시 찾고 Tick 순서를 맞춘다. 오류: OutOfMemory.
+    // 잇기를 다시 찾고 메시를 잡거나 놓고 Tick 순서를 맞춘다. 오류: OutOfMemory.
     Result<void> RefreshLinks() noexcept;
+    // 잇기의 표만 다시 만든다. 메시는 그대로다. 오류: OutOfMemory.
+    Result<void> RefreshLinkTable() noexcept;
+    // 도는 동안 더한 잇기도 다음 프레임부터 맞는 차례로 돌게 한다. 게임의 코드는 돌지 않는다.
+    void OrderChangedLinks() noexcept;
     void OnMeshLinksChanged() noexcept;
     // 자세를 주던 메시를 놓는다. 다시 돌면 잡는다. 게임의 코드가 돌아 state_가 없어질 수 있다.
     void ReleasePoses() noexcept;
