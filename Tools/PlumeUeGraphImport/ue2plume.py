@@ -245,7 +245,7 @@ STATIC_MESH_V0_RENAMES = {
     "GetMeshLocalToWorldInverseTransposed": "GetLocalToWorldInverseTransposed",
 }
 # 판 올리기 뒤 이름으로 본 PUD349 함수(결과가 UE와 일부러 다를 수 있는 함수 — 9.20.7절 고침 자리). WS 함수는
-# 컴포넌트 없는 변환의 tile offset·역전치·기저, 소켓은 크기와 빈 필터 목록, 섹션은 한 번 찾기와 삼각형 0 섹션,
+# SetInstanceIndex 범위 밖 변환·역전치·기저, 소켓은 크기와 빈 필터 목록, 섹션은 한 번 찾기와 삼각형 0 섹션,
 # GetMeshBounds는 SetInstanceIndex 범위 밖 변환의 OwnerToMeshVector다. 포트 단위 고침(CVar LOD 하한 max)은 모든
 # 함수에 닿아 함수 목록으로 알리지 않는다(9.20.12절).
 STATIC_MESH_PUD349_FUNCTIONS = frozenset((

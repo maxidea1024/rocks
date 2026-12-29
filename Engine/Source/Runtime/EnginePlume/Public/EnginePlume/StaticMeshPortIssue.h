@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <EnginePlume/StaticMeshPortIssueKind.h>
 
 #if ROCKS_WITH_EDITOR_DATA

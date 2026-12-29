@@ -1,5 +1,7 @@
 #include <EnginePlume/StaticMeshPortIssues.h>
 
+#include <Base/Compiler.h>
+
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <EnginePlume/StaticMeshPort.generated.h>
