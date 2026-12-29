@@ -757,7 +757,8 @@ public abstract class TestsModule : ModuleRules
         ["Inspector"] = ["EditorFramework"],
         // LevelStripAccess.h: the placed reference tests edit the saved entity links of a level (Docs/Design/GameNetworking section 6.51).
         // PackageInternal.h: the Prefab test scene of the prefab tests.
-        ["NetGame"] = ["AssetRuntime", "Gameplay", "World"],
+        // NetRpcWire.h: the rogue peer of the RPC tests writes Rpc frames no client would send (Docs/Design/GameNetworking section 8.16).
+        ["NetGame"] = ["AssetRuntime", "Gameplay", "NetReplication", "World"],
         // LevelGraphTestAccess.h: the level body tests build level graphs the World edit path rejects (Docs/Design/LevelScript section 11.8).
         ["LevelAssets"] = ["World"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.
