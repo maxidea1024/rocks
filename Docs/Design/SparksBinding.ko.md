@@ -2,7 +2,7 @@
 
 이 문서는 Sparks 엔진 연동의 첫 단계 EI1(SparksEngineIntegration 3절 — 실제 엔진 선언에서 binding schema `<모듈>.sparkbind.json`을 생성하고 컴파일러가 실제 엔진 API로 타입을 검사한다)을 어떻게 만드는지 정한다. schema 파일 형식은 SL 10.2절 "binding schema 파일 형식"이 정본이고, 이 문서는 C++ 리플렉션 선언 → schema 항목의 규칙(노출 지정자·타입 대응·이름·검사)과 생성 위치·시험을 정한다. 리플렉션 지정자 목록의 정본은 구현 문서 ReflectionMetadata(지정자 표)다.
 
-- 개정 19(2026-12-28): 숨은 멤버 이름 `hiddenNames` 설계(13절 B39–B46) — 노출되지 않은 엔진 필드와 이름이 겹치는 스크립트 필드·이벤트를 컴파일할 때 S0310으로, 대소문자만 다른 노출 멤버를 S0313으로 알린다.
+- 개정 19(2026-12-28): 숨은 멤버 이름 `hiddenNames`(13절 B39–B46) — 노출되지 않은 엔진 필드와 이름이 겹치는 스크립트 필드·이벤트를 컴파일할 때 S0310으로, 대소문자만 다른 노출 멤버를 S0313으로 알린다.
 - 개정 18(2026-12-26): 함수의 컨테이너 매개변수도 값 `Array<T>`만(B14 — `Map`·`Set`·`Array<Tag>` 매개변수는 RMC2601, ScriptRuntime 27장 31.6절).
 - 개정 17(2026-12-23): 클래스 지정자 `ScriptWorldAccess`(B1 — schema `worldAccess`, World 안에만 사는 스크립트 객체의 문맥 이름)와 struct `constructible` 규칙(B3 — 스크립트가 채울 수 있는 struct).
 - 개정 16(2026-12-19): 대상이 `rocks::Object`인 약한 참조를 Sparks 루트 타입 `Object`로 보인다(B4·B14·B23 — `ObjectHandle`·`WeakObjectRef<Object>`는 최상위 `Object?`, 원소는 `Object`, RMC2602는 `SoftObjectRef<Object>`·`ClassRef<Object>`에만 남는다 — ScriptRuntime 49장 36절).
@@ -202,7 +202,7 @@ SL 10.2의 계산 속성(getter·setter 함수 쌍으로 만든 속성 — 예 `
   - SparksTools `SparksBinding_EngineSchemasCompile`: 실제 schema의 `RelativeLocation` 읽기·대입·경로 대입이 진단 없이 컴파일되고 `SetRelativeLocation` 호출은 진단.
 - **남은 것(EI2 완료 조건으로 옮긴다):** 실행 host가 계산 속성의 `Field` 참조를 getter·setter FunctionId로 묶고 접근자 시그니처로 서술자·slot 수를 대조(어긋나면 링크 거부, 읽기 전용 속성의 `SETF`도 거부), `GETF`·`SETF`가 접근자를 부름(호출 기록 시험), setter 실패의 경고 로그·값 유지·Static 컴포넌트 대입, PendingDestroy 대상의 setter 건너뜀, 가상 getter의 디스패치(기반 FunctionId → 파생 구현). 가짜 host(SparksTestHost)는 언어 단계의 대역이라 계산 속성을 이름으로 저장하는 필드처럼 다룬다(VM 쪽 `GETF`·`SETF`는 같다 — 리뷰 권장을 EI2로 옮김). `X.Changed` 구독은 EI3, 단위·범위는 CU1.
 
-## 13. 숨은 멤버 이름(개정 19 — 설계)
+## 13. 숨은 멤버 이름(개정 19)
 
 **문제.** 스크립트 클래스의 필드와 이벤트는 대부분 등록할 때 상속 필드와 같은 이름 공간에 든다(함수는 들지 않는다). TypeRegistry는 상속 필드까지 도구 이름을 ASCII 대소문자를 무시하고 견주어, 겹치면 AlreadyExists로 거부한다(ScriptRuntime 04장). 그런데 컴파일러는 이 겹침을 두 경우에 모른다.
 
