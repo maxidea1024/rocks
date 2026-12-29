@@ -176,6 +176,32 @@ TEST(EditorAnimation_GraphPreviewMeshComboWithoutMeshes) {
     CHECK(!combo->canExecute.Execute());
 }
 
+// 실행 상태를 보일 대상이다. 콤보의 글이 지금 고른 것이다.
+TEST(EditorAnimation_GraphDebugTargetCombo) {
+    MenusBench bench;
+    REQUIRE(bench.OpenPreview() && bench.RegisterHost());
+    SharedPtr<ui::ToolBar> bar = bench.WindowBar();
+    REQUIRE(bar);
+    const ui::ToolBarBlock* const combo = ComboNamed(*bar, "Preview");
+    REQUIRE(combo != nullptr);
+    const SharedPtr<ui::Element> menu = bench.MakeMenu(*combo->fill);
+    REQUIRE(menu);
+    ui::MenuRow* const preview = RowOf(menu, "Preview");
+    ui::MenuRow* const none = RowOf(menu, "No Debug Target");
+    REQUIRE(preview != nullptr && none != nullptr);
+    CHECK(preview->IsChecked() && !none->IsChecked());
+    none->Invoke();
+    CHECK(!preview->IsChecked() && none->IsChecked());
+    bar = bench.WindowBar();
+    CHECK(bar && ComboNamed(*bar, "No Debug Target") != nullptr &&
+          ComboNamed(*bar, "Preview") == nullptr);
+
+    // 내용을 놓은 창에는 없다.
+    bench.CloseContent();
+    bar = bench.WindowBar();
+    CHECK(bar && ComboNamed(*bar, "No Debug Target") == nullptr);
+}
+
 TEST(EditorAnimation_GraphPreviewLodCombo) {
     MenusBench bench;
     REQUIRE(bench.OpenPreview() && bench.RegisterHost() && bench.LoadMesh());

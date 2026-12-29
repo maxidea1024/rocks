@@ -83,7 +83,7 @@ TEST(EditorAnimation_GraphCommandsAndToolBar) {
     const ui::CommandSet* const set = bench.commands.FindSet(AnimationGraphEditorCommandSetName);
     REQUIRE(set != nullptr);
     CHECK(set->Parent() == &bench.sets.graphEditor);
-    constexpr usize OwnCommands = 6;
+    constexpr usize OwnCommands = 8;
     constexpr usize NodeCommands = static_cast<usize>(AnimationGraphNodeAction::Count);
     usize previewCommands = 0;
     for (usize index = 0; index < static_cast<usize>(AnimationPreviewCommand::Count); ++index) {
@@ -118,11 +118,12 @@ TEST(EditorAnimation_GraphCommandsAndToolBar) {
     REQUIRE(host);
     REQUIRE(bench.menus.RegisterMenu(host.Value(), AnimationGraphEditorToolBarName,
                                      {.kind = MenuKind::ToolBar}));
-    const StringView toolBar[] = {AnimationGraphEditorToolsSection, "Compile", "Find", "Home",
-                                  AnimationGraphEditorGraphSection, "AutoArrange", "Wires",
-                                  // 묶음과 그것을 채우는 것이다.
-                                  AnimationGraphEditorPreviewMeshSection,
-                                  AnimationGraphEditorPreviewMeshSection};
+    const StringView toolBar[] = {
+        AnimationGraphEditorToolsSection, "Compile", "Find", "Home",
+        AnimationGraphEditorGraphSection, "AutoArrange", "Wires",
+        // 묶음과 그것을 채우는 것이다.
+        AnimationGraphEditorPreviewMeshSection, AnimationGraphEditorPreviewMeshSection,
+        AnimationGraphEditorDebugTargetSection, AnimationGraphEditorDebugTargetSection};
     const StringView wires[] = {AnimationGraphEditorWireShapeSection, "CurveWires", "LineWires"};
     CHECK(OutlineIs(bench, AnimationGraphEditorToolBarName, toolBar));
     CHECK(OutlineIs(bench, AnimationGraphEditorWiresMenuName, wires));

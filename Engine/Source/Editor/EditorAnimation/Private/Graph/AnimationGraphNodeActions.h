@@ -41,6 +41,7 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class AnimationGraphLiveControl;
 class AnimationGraphSignatures;
 class GraphCanvas;
 struct GraphActiveCanvas;
@@ -63,6 +64,8 @@ enum class AnimationGraphNodeAction : uint8 {
     EnableTransition,
     DisableTransition,
     EditBlendGraph,
+    // 도는 상태 기계를 그 상태로 들어가게 한다(26.4절). 문서를 바꾸지 않는다.
+    SetActiveState,
     Count
 };
 
@@ -84,6 +87,8 @@ struct AnimationGraphNodeActionsArgs {
     const AnimationDocumentNodeRegistry* nodes = nullptr;
     // 불린 그래프의 적용한 서명이다.
     const AnimationGraphSignatures* signatures = nullptr;
+    // 도는 그래프를 조작한다. 없으면 SetActiveState가 나오지 않는다.
+    AnimationGraphLiveControl* live = nullptr;
     // 고치는 그래프다.
     AssetId asset{};
     SharedPtr<ui::TextShaper> shaper{};
@@ -174,6 +179,8 @@ private:
     Guid SingleSelection() const noexcept;
     Result<void> CollectSelection(Array<Guid>& out) const noexcept;
     bool CanRefresh() const noexcept;
+    // node가 하나만 고른 상태이고 볼 대상이 있는지다.
+    bool OffersSetState(Guid node) const noexcept;
     // nodes로 상태 기계의 명령 action을 할 수 있는지다. 고칠 수 있는지는 보지 않는다.
     bool SuitsMachineAction(AnimationGraphNodeAction action, Span<const Guid> nodes) const noexcept;
     // 고른 Custom 전이의 전이 그래프다. 그런 전이가 아니거나 아직 없으면 0이다.

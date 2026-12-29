@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
 #include <Platform/Thread.h>
@@ -786,4 +787,42 @@ TEST(NameTextSplit_FollowsUe58NumberBounds) {
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+
+// 비교 id와 번호만으로 처음 게시한 표시를 찾는다.
+TEST(NamePool_FindsTheDisplayOfAnId) {
+    SystemAllocator allocator;
+    for (const uint64 mask : HashMasks) {
+        NamePool pool(allocator);
+        NamePoolConfig config;
+        config.hashMask = mask;
+        REQUIRE(pool.Initialize(config));
+        const auto first = pool.TryIntern("Walk");
+        const auto other = pool.TryIntern("WALK");
+        const auto numbered = pool.TryIntern("walk_3");
+        const auto unrelated = pool.TryIntern("Run");
+        const auto none = pool.TryIntern("none_2");
+        REQUIRE(first && other && numbered && unrelated && none);
+        const auto shows = [&pool](Name name, StringView expected) noexcept {
+            const auto found = pool.TryFindDisplay(name.id, name.number);
+            return found && found.Value() == name && DisplayIs(pool, found.Value(), expected);
+        };
+        CHECK(shows(first.Value(), "Walk") && shows(other.Value(), "Walk"));
+        CHECK(shows(numbered.Value(), "walk_3") && shows(unrelated.Value(), "Run") &&
+              shows(none.Value(), "none_2"));
+        const auto empty = pool.TryFindDisplay(0, 0);
+        CHECK(empty && SameFields(empty.Value(), Name{}));
+
+        // 번호가 다르거나 없는 이름이다. 찾기는 pool을 바꾸지 않는다.
+        const NamePoolStats before = pool.Stats();
+        const auto missing = pool.TryFindDisplay(first.Value().id, 9);
+        const auto unknown = pool.TryFindDisplay(NumericLimits<uint64>::Max(), 0);
+        CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+        CHECK(!unknown && unknown.Error() == ErrorCode::NotFound);
+        CHECK(SameStats(before, pool.Stats()));
+        REQUIRE(pool.Shutdown());
+        const auto closed = pool.TryFindDisplay(first.Value().id, 0);
+        CHECK(!closed && closed.Error() == ErrorCode::ShuttingDown);
+    }
+}
+
 } // namespace name_lookup_tests_file

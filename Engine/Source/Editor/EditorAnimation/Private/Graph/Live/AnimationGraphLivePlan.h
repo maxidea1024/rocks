@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AnimationGraphSourceWalk.h"
+
 #include <AnimationGraphTools/AnimationGraphSourceMap.h>
 #include <Base/Guid.h>
 #include <Base/NumericLimits.h>
@@ -98,40 +100,29 @@ public:
     // 상태 기계 안의 번호로 찾은 노드다. 없으면 NoIndex다.
     uint32 FindState(uint32 machine, uint32 state) const noexcept;
     uint32 FindTransition(uint32 machine, uint32 transition) const noexcept;
+    // State나 Junction인 노드의 상태 번호다(그 상태 기계 안의 것). 다른 노드면 NoIndex다.
+    uint32 StateNumber(uint32 node) const noexcept;
 
     // node의 index번째 자세 입력의 이름이다. 모르면 비어 있다.
     StringView InputName(uint32 node, uint32 index) const noexcept;
 
 private:
-    // 접은 그래프 하나다. 문서가 깨졌으면 null이나 빈 id가 있다.
-    struct Collapsed {
-        const nodegraph::Graph* inside = nullptr;
-        const nodegraph::Graph* outside = nullptr;
-        Guid output;
-    };
-
     // Build 동안만 있는 것이다.
     struct Work {
         Work(Allocator& allocator, const nodegraph::GraphReadView& view,
              const AnimationGraphCatalog& catalog, const AnimationGraphSourceMap& map) noexcept
-            : view(view), catalog(catalog), map(map), collapsed(allocator), byOwner(allocator) {
+            : view(view), catalog(catalog), map(map), walk(allocator) {
         }
 
         const nodegraph::GraphReadView& view;
         const AnimationGraphCatalog& catalog;
         const AnimationGraphSourceMap& map;
-        Array<Collapsed> collapsed;
-        // 접은 그래프의 노드로 collapsed의 번호를 찾는다.
-        HashMap<Guid, uint32> byOwner;
-        usize nodeCount = 0;
+        AnimationGraphSourceWalk walk;
     };
 
     Result<void> Fill(Work& work) noexcept;
     Result<void> AddProgram(const AnimationGraphSourceMap& map) noexcept;
-    // 접은 그래프들과 노드의 수를 적는다.
-    Result<void> CollectGraphs(Work& work) noexcept;
-    Result<void> AddDocumentNode(Work& work, const nodegraph::Graph& graph,
-                                 const nodegraph::GraphNode& node) noexcept;
+    Result<void> AddDocumentNode(const Work& work, const nodegraph::GraphNode& node) noexcept;
     Result<void> AddInputNames(Node& entry, const AnimationGraphSourceMap& map) noexcept;
     Result<void> AddSources(const Work& work, const nodegraph::Graph& graph) noexcept;
     Result<void> AddSource(uint32 node, Name pin, const Work& work, const nodegraph::Graph& graph,

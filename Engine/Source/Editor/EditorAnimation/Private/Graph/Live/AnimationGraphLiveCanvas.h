@@ -1,33 +1,51 @@
 #pragma once
 
+#include "AnimationGraphLiveContent.h"
+
+#include <AnimationGraphTools/AnimationSourceValue.h>
 #include <Base/Guid.h>
 #include <Base/Types.h>
+#include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
 #include <Core/Result.h>
+#include <GraphView/GraphHit.h>
 #include <GraphView/GraphNodeActivity.h>
 #include <GraphView/GraphNodeActivitySource.h>
 #include <GraphView/GraphWireActivity.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphDocument.h>
 
+namespace rocks::ui {
+
+class TextShaper;
+
+} // namespace rocks::ui
+
 namespace rocks::editor {
 
 class AnimationGraphLive;
+class AnimationGraphLiveControl;
 class GraphTab;
 class GraphTabs;
 
-// 캔버스 하나에 창의 실행 상태를 잇는다(Docs/Design/AnimationGraph 26.2절). 탭마다 하나다. UI
-// 스레드 전용이다.
+// 캔버스 하나에 창의 실행 상태를 잇는다(Docs/Design/AnimationGraph 26.2절): 노드와 선의 활동, 노드
+// 안의 막대와 그림, 값 핀의 툴팁. 탭마다 하나다. UI 스레드 전용이다.
 //
 // 사용 예(창):
-//   canvas->Attach(tab, live);      // 탭을 갖출 때. live는 Detach까지 산다
+//   (void)canvas->Attach(tab, live, control, shaper);   // 탭을 갖출 때. Detach까지 산다
 //   ... 프레임마다: canvas->Refresh(tabs);
 //   canvas->Detach();               // 탭을 뗄 때
 class AnimationGraphLiveCanvas final : public GraphNodeActivitySource,
                                        public EnableSharedFromThis<AnimationGraphLiveCanvas> {
 public:
-    // tab의 캔버스에 처리기를 단다. 한 번만 부른다.
-    void Attach(GraphTab& tab, const AnimationGraphLive& live) noexcept;
+    explicit AnimationGraphLiveCanvas(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    // tab의 캔버스에 처리기를 단다. 한 번만 부른다. 오류: 할당 실패. 그때는 달지 않는다.
+    Result<void> Attach(GraphTab& tab, const AnimationGraphLive& live,
+                        AnimationGraphLiveControl& control,
+                        const SharedPtr<ui::TextShaper>& shaper) noexcept;
     // 처리기를 뗀다. 여러 번 불러도 된다. 캔버스가 이 객체를 더 쥐고 있어도 live를 보지 않는다.
     void Detach() noexcept;
 
@@ -41,17 +59,38 @@ public:
     void Refresh(const GraphTabs& tabs) noexcept;
     bool NeedsRefresh(const GraphTabs& tabs) const noexcept;
 
+    // 노드 안의 것들이다. Detach 뒤에는 null이다.
+    const SharedPtr<AnimationGraphLiveContent>& Content() const noexcept {
+        return content_;
+    }
+
+    // 핀의 글에 지금 값을 더한 것이다. 더할 값이 없으면 빈 글이고 캔버스가 핀의 글을 쓴다. 툴팁이
+    // 뜬 핀마다 캔버스가 묻는다.
+    Text PinToolTip(const GraphPinRef& pin) noexcept;
+
     // --- GraphNodeActivitySource ---
     GraphNodeActivity Activity(const nodegraph::GraphNode& node) const noexcept override;
     Result<Text> Caption(Guid node, uint32 caption) const noexcept override;
 
 private:
     GraphWireActivity WireActivity(const nodegraph::GraphEdge& edge) noexcept;
+    // pin이 내거나 받는 값이다. 재경유 점과 접은 그래프를 지난다. 프로그램에 없는 값이면 비어
+    // 있다.
+    Optional<AnimationSourceValue> FindPinValue(const GraphPinRef& pin) const noexcept;
 
+    Allocator& allocator_;
     GraphTab* tab_ = nullptr;
     const AnimationGraphLive* live_ = nullptr;
-    // 0은 보인 적이 없다는 뜻이다.
+    AnimationGraphLiveControl* control_ = nullptr;
+    SharedPtr<AnimationGraphLiveContent> content_;
+    // 마지막으로 보인 번호들이다. 0은 보인 적이 없다는 뜻이다.
     uint64 shown_ = 0;
+    uint64 shownFrame_ = 0;
+    bool hadTarget_ = false;
+    // 툴팁이 떠 있는 동안 프레임마다 문서를 거슬러 올라가지 않으려고 둔다.
+    Optional<GraphPinRef> valuePin_;
+    uint64 valuePlan_ = 0;
+    Optional<AnimationSourceValue> value_;
 };
 
 } // namespace rocks::editor

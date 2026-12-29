@@ -17,6 +17,7 @@ class DockManager;
 namespace rocks::editor {
 
 class AnimationGraphApplying;
+class AnimationGraphLiveControl;
 class AnimationGraphNodeActions;
 class AnimationGraphPreview;
 class GraphFindResults;
@@ -36,6 +37,7 @@ struct AnimationGraphCommandArgs {
     WeakPtr<AnimationGraphApplying> applying{};
     WeakPtr<AnimationGraphNodeActions> actions{};
     WeakPtr<AnimationGraphPreview> preview{};
+    WeakPtr<AnimationGraphLiveControl> live{};
     // Home이 찾는 노드 종류다(복사한다).
     Span<const Name> homeTypes{};
 };

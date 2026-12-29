@@ -12,6 +12,7 @@
 #include "AnimationGraphCreate.h"
 #include "AnimationGraphSaving.h"
 #include "AnimationGraphWindow.h"
+#include "Live/AnimationGraphDebugTargetBar.h"
 #include "Preview/AnimationGraphPreview.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
@@ -216,6 +217,10 @@ Result<void> AnimationGraphEditorRegistration::RegisterToolBar(MenuRegistry& men
     if (added) {
         added = AddAnimationPreviewMeshBar(
             menus, menuOwner_, animation_graph_editor_registration::MeshBar, *this, GetAllocator());
+    }
+
+    if (added) {
+        added = AddAnimationGraphDebugTargetBar(menus, menuOwner_, *this);
     }
 
     return added ? RegisterAnimationPreviewLod(

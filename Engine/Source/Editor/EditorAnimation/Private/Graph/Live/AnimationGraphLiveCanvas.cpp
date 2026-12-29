@@ -5,21 +5,54 @@
 #include "AnimationGraphLiveCanvas.h"
 
 #include "AnimationGraphLive.h"
+#include "AnimationGraphLiveControl.h"
+#include "AnimationGraphSourceWalk.h"
 
+#include <AnimationGraphTools/AnimationGraphSourceMap.h>
+#include <Core/Containers/Array.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphNodeContent.h>
+#include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphTab.h>
 #include <GraphView/GraphTabs.h>
+#include <GraphView/GraphViewModel.h>
+#include <Localization/Loc.h>
+#include <NodeGraph/GraphReadView.h>
+
+#include <Base/InitializerList.h>
 
 namespace rocks::editor {
 
-void AnimationGraphLiveCanvas::Attach(GraphTab& tab, const AnimationGraphLive& live) noexcept {
+namespace animation_graph_live_canvas {
+
+constexpr TextLiteral PinLinesText = Invariant("{First}\n{Second}");
+
+} // namespace animation_graph_live_canvas
+
+Result<void> AnimationGraphLiveCanvas::Attach(GraphTab& tab, const AnimationGraphLive& live,
+                                              AnimationGraphLiveControl& control,
+                                              const SharedPtr<ui::TextShaper>& shaper) noexcept {
+    auto content = SharedPtr<AnimationGraphLiveContent>::TryMake(allocator_, allocator_);
+    if (!content) {
+        return Result<void>::Failure(content.Error());
+    }
+
     tab_ = &tab;
     live_ = &live;
+    control_ = &control;
     shown_ = 0;
+    shownFrame_ = 0;
+    hadTarget_ = live.HasTarget();
+    content_ = content.Value();
+    content_->Start(live, control, shaper);
     GraphCanvas& canvas = *tab.Canvas();
     canvas.SetNodeActivitySource(SharedPtr<GraphNodeActivitySource>(SharedFromThis()));
     canvas.SetWireActivitySource(
         GraphWireActivitySource::CreateRaw(this, &AnimationGraphLiveCanvas::WireActivity));
+    canvas.SetPinToolTipSource(
+        GraphCanvas::PinToolTipSource::CreateRaw(this, &AnimationGraphLiveCanvas::PinToolTip));
+    canvas.SetNodeLiveContentSource(SharedPtr<GraphNodeLiveContentSource>(content_));
+    return Result<void>::Success();
 }
 
 void AnimationGraphLiveCanvas::Detach() noexcept {
@@ -30,12 +63,22 @@ void AnimationGraphLiveCanvas::Detach() noexcept {
     GraphCanvas& canvas = *tab_->Canvas();
     tab_ = nullptr;
     live_ = nullptr;
+    control_ = nullptr;
+    valuePin_.Reset();
+    value_.Reset();
+    content_->Stop();
+    content_.Reset();
+    canvas.SetNodeLiveContentSource({});
+    canvas.SetPinToolTipSource({});
     canvas.SetWireActivitySource({});
     canvas.SetNodeActivitySource({});
 }
 
 bool AnimationGraphLiveCanvas::NeedsRefresh(const GraphTabs& tabs) const noexcept {
-    return tab_ != nullptr && shown_ != live_->Revision() && tabs.IsShown(*tab_);
+    // 노드와 선의 값이 바뀌면 자료의 번호도 바뀐다.
+    return tab_ != nullptr && tabs.IsShown(*tab_) &&
+           (shown_ != live_->Revision() || shownFrame_ != live_->FrameRevision() ||
+            hadTarget_ != live_->HasTarget());
 }
 
 void AnimationGraphLiveCanvas::Refresh(const GraphTabs& tabs) noexcept {
@@ -43,10 +86,21 @@ void AnimationGraphLiveCanvas::Refresh(const GraphTabs& tabs) noexcept {
         return;
     }
 
-    shown_ = live_->Revision();
     GraphCanvas& canvas = *tab_->Canvas();
-    canvas.RefreshNodeActivity();
-    canvas.RefreshWireActivity();
+    if (hadTarget_ != live_->HasTarget()) {
+        hadTarget_ = live_->HasTarget();
+        canvas.RefreshNodeLiveContent();
+    }
+
+    if (shown_ != live_->Revision()) {
+        shown_ = live_->Revision();
+        canvas.RefreshNodeActivity();
+        canvas.RefreshWireActivity();
+    }
+
+    shownFrame_ = live_->FrameRevision();
+    content_->Refresh();
+    canvas.RefreshPinToolTip();
 }
 
 GraphNodeActivity
@@ -63,6 +117,82 @@ Result<Text> AnimationGraphLiveCanvas::Caption(Guid node, uint32) const noexcept
 GraphWireActivity
 AnimationGraphLiveCanvas::WireActivity(const nodegraph::GraphEdge& edge) noexcept {
     return live_ != nullptr ? live_->Values().WireActivity(edge) : GraphWireActivity{};
+}
+
+Optional<AnimationSourceValue>
+AnimationGraphLiveCanvas::FindPinValue(const GraphPinRef& pin) const noexcept {
+    const AnimationGraphSourceMap* const map = live_->ShownMap();
+    const auto read = live_->Model()->Read();
+    if (map == nullptr || !read) {
+        return {};
+    }
+
+    const nodegraph::GraphReadView view = read.Value().View();
+    const nodegraph::Graph* const graph = view.FindGraph(tab_->Canvas()->Graph());
+    if (graph == nullptr) {
+        return {};
+    }
+
+    nodegraph::GraphEdge edge;
+    if (pin.direction == nodegraph::PinDirection::Input) {
+        const nodegraph::GraphEdge* const into =
+            AnimationGraphSourceWalk::FindInto(view, *graph, pin.node, pin.pin);
+        if (into == nullptr) {
+            return {};
+        }
+
+        edge = *into;
+    } else {
+        // 재경유 점과 접은 그래프의 출력도 같은 길로 찾는다.
+        edge.fromNode = pin.node;
+        edge.fromPin = pin.pin;
+    }
+
+    AnimationGraphSourceWalk walk(allocator_);
+    if (!walk.Build(view)) {
+        // 값이 없는 툴팁이 된다.
+        return {};
+    }
+
+    const AnimationGraphSourceWalk::End end = walk.Follow(*graph, edge);
+    const AnimationSourceValue* const value =
+        end.node != nullptr ? map->FindValue(end.node->id, end.pin) : nullptr;
+    return value != nullptr ? Optional<AnimationSourceValue>(*value)
+                            : Optional<AnimationSourceValue>();
+}
+
+Text AnimationGraphLiveCanvas::PinToolTip(const GraphPinRef& pin) noexcept {
+    using namespace animation_graph_live_canvas;
+    if (live_ == nullptr || !live_->IsShowing()) {
+        return {};
+    }
+
+    if (!valuePin_ || !(*valuePin_ == pin) || valuePlan_ != live_->PlanRevision()) {
+        value_ = FindPinValue(pin);
+        valuePin_ = pin;
+        valuePlan_ = live_->PlanRevision();
+    }
+
+    if (!value_) {
+        return {};
+    }
+
+    Text shown = control_->DescribeValue(*value_);
+    const GraphNodeElement* const node = tab_->Canvas()->FindNodeElement(pin.node);
+    if (shown.IsEmpty() || node == nullptr) {
+        return shown;
+    }
+
+    const bool isInput = pin.direction == nodegraph::PinDirection::Input;
+    const Array<GraphNodePinContent>& pins =
+        isInput ? node->Content().inputs : node->Content().outputs;
+    for (const GraphNodePinContent& content : pins) {
+        if (content.key == pin.pin && !content.toolTip.IsEmpty()) {
+            return Text::Format(PinLinesText, {{"First", content.toolTip}, {"Second", shown}});
+        }
+    }
+
+    return shown;
 }
 
 } // namespace rocks::editor

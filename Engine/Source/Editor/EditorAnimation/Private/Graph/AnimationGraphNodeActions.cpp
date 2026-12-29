@@ -6,6 +6,8 @@
 
 #include "../EditorAnimationLog.h"
 #include "AnimationGraphSignatures.h"
+#include "Live/AnimationGraphLiveControl.h"
+#include "Live/AnimationGraphLiveTarget.h"
 
 #include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodeType.h>
@@ -131,6 +133,11 @@ constexpr ActionRow ActionRows[] = {
               Loc("AnimationGraphEditor.Commands.EditBlendGraph", "Edit Blend Graph"),
               Loc("AnimationGraphEditor.Commands.EditBlendGraphToolTip",
                   "Opens the graph that blends the two states. Creates it if there is none.")}},
+    {.info = {AnimationGraphEditorSetActiveStateCommand,
+              Loc("AnimationGraphEditor.Commands.SetActiveState", "Set Active State"),
+              Loc("AnimationGraphEditor.Commands.SetActiveStateToolTip",
+                  "Makes the running state machine enter this state now. The asset does not "
+                  "change.")}},
 };
 
 static_assert(sizeof(ActionRows) / sizeof(ActionRows[0]) ==
@@ -341,6 +348,10 @@ bool AnimationGraphNodeActions::IsOffered(AnimationGraphNodeAction action,
                                   isSelected ? selected.View() : Span<const Guid>(&node, 1));
     }
 
+    if (action == AnimationGraphNodeAction::SetActiveState) {
+        return OffersSetState(node);
+    }
+
     const animation_graph_node_actions::ActionRow& row =
         animation_graph_node_actions::RowOf(action);
     bool isOffered = false;
@@ -386,6 +397,11 @@ bool AnimationGraphNodeActions::CanRun(AnimationGraphNodeAction action) const no
         return true;
     }
 
+    // 문서를 바꾸지 않으므로 읽기 전용이어도 된다.
+    if (action == AnimationGraphNodeAction::SetActiveState) {
+        return OffersSetState(single) && args_.live->CanSetState(single);
+    }
+
     if (!EditableModel()) {
         return false;
     }
@@ -419,6 +435,26 @@ bool AnimationGraphNodeActions::CanRun(AnimationGraphNodeAction action) const no
     }
 
     return false;
+}
+
+bool AnimationGraphNodeActions::OffersSetState(Guid node) const noexcept {
+    if (args_.live == nullptr || args_.live->Target() == AnimationGraphLiveTarget::None) {
+        return false;
+    }
+
+    // 여럿을 고르면 어느 상태인지 알 수 없다.
+    const SharedPtr<GraphCanvas> canvas = Canvas();
+    if (!canvas || (canvas->IsSelected(node) && !(SingleSelection() == node))) {
+        return false;
+    }
+
+    bool isState = false;
+    (void)ReadNodes(ShownGraph(), [&](const NodeRead& nodes) noexcept {
+        const AnimationNodeType* const type = nodes.FindType(node);
+        isState = type != nullptr && type->kind == AnimationNodeKind::State;
+        return Result<void>::Success();
+    });
+    return isState;
 }
 
 bool AnimationGraphNodeActions::CanRefresh() const noexcept {
@@ -522,6 +558,10 @@ void AnimationGraphNodeActions::Run(AnimationGraphNodeAction action) noexcept {
 
     case AnimationGraphNodeAction::EditBlendGraph:
         EditBlendGraph();
+        break;
+
+    case AnimationGraphNodeAction::SetActiveState:
+        (void)args_.live->SetState(SingleSelection());
         break;
 
     case AnimationGraphNodeAction::Count:

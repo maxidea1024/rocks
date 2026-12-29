@@ -6,6 +6,8 @@
 
 #include "../../EditorAnimationLog.h"
 
+#include <AnimationGraph/AnimationGraphBinding.h>
+#include <AnimationGraph/AnimationGraphData.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -16,8 +18,8 @@
 namespace rocks::editor {
 
 AnimationGraphLive::AnimationGraphLive(Allocator& allocator) noexcept
-    : maps_(allocator), names_(allocator), plan_(allocator), values_(allocator, plan_, names_),
-      trace_(allocator), shown_(allocator), pending_(allocator) {
+    : maps_(allocator), names_(allocator), blends_(allocator), plan_(allocator),
+      values_(allocator, plan_, names_), trace_(allocator), shown_(allocator), pending_(allocator) {
 }
 
 AnimationGraphLive::~AnimationGraphLive() noexcept {
@@ -57,18 +59,40 @@ void AnimationGraphLive::Stop() noexcept {
     hasPending_ = false;
     ClearValues();
     names_.Clear();
+    blends_.Clear();
+}
+
+void AnimationGraphLive::SetHasTarget(bool hasTarget) noexcept {
+    if (hasTarget_ == hasTarget) {
+        return;
+    }
+
+    hasTarget_ = hasTarget;
+    expectsChange_ = false;
+    isForced_ = false;
+    pending_.Clear();
+    hasPending_ = true;
 }
 
 void AnimationGraphLive::Take(const SkeletalMeshComponent& mesh,
                               SkeletalMeshGraphRole role) noexcept {
-    if (!model_) {
+    if (!model_ || !hasTarget_) {
         return;
     }
 
+    ++takeCount_;
+    bool areBlendsChanged = false;
     Result<void> taken = mesh.CollectAnimationTrace(role, trace_);
     if (taken) {
         // 창의 미리 보기는 이 그래프를 가장 바깥에서 재생한다.
         taken = pending_.Read(trace_, 0, names_);
+        const auto blends =
+            blends_.Read(trace_.graphs.IsEmpty() ? Span<const SharedPtr<const AnimationBlendData>>()
+                                                 : trace_.graphs[0].binding->Data().blends.View());
+        areBlendsChanged = !blends || blends.Value();
+        if (taken && !blends) {
+            taken = Result<void>::Failure(blends.Error());
+        }
     } else {
         pending_.Clear();
     }
@@ -83,7 +107,10 @@ void AnimationGraphLive::Take(const SkeletalMeshComponent& mesh,
     }
 
     takeError_ = error;
-    hasPending_ = !(pending_ == shown_);
+    // 다음 Update 전에 다시 모으기도 한다. 앞의 까닭을 잊지 않는다.
+    isForced_ = isForced_ || areBlendsChanged || expectsChange_;
+    expectsChange_ = false;
+    hasPending_ = isForced_ || !(pending_ == shown_);
 }
 
 bool AnimationGraphLive::NeedsUpdate() const noexcept {
@@ -100,8 +127,11 @@ void AnimationGraphLive::Update() noexcept {
         shown_ = Move(pending_);
         pending_ = Move(before);
         hasPending_ = false;
+        isForced_ = false;
+        shownTake_ = takeCount_;
     }
 
+    ++frameRevision_;
     isDocumentTouched_ = false;
     seenMap_ = maps_.LastVersion();
     if (!shown_.isValid || isModelClosed_ || !Prepare()) {
@@ -123,7 +153,58 @@ void AnimationGraphLive::Update() noexcept {
         return;
     }
 
+    isShowing_ = true;
     revision_ += updated.Value() ? 1 : 0;
+}
+
+const AnimationGraphSourceMap* AnimationGraphLive::ShownMap() const noexcept {
+    const AnimationGraphMaps::Known* const known =
+        isShowing_ ? maps_.Find(shown_.program) : nullptr;
+    return known != nullptr ? &known->map : nullptr;
+}
+
+Optional<uint32> AnimationGraphLive::FindPose(Guid node) const noexcept {
+    const uint32 found = isShowing_ ? plan_.Find(node) : AnimationGraphLivePlan::NoIndex;
+    if (found == AnimationGraphLivePlan::NoIndex ||
+        plan_.Nodes()[found].kind != AnimationGraphLivePlan::NodeKind::Pose) {
+        return {};
+    }
+
+    return Optional<uint32>(plan_.Nodes()[found].index);
+}
+
+const AnimationGraphLiveFrame::Playback*
+AnimationGraphLive::FindPlayback(Guid node) const noexcept {
+    const Optional<uint32> pose = FindPose(node);
+    if (!pose || *pose >= shown_.poses.Size()) {
+        return nullptr;
+    }
+
+    const uint32 playback = shown_.poses[*pose].playback;
+    return playback != NoAnimationGraphLiveIndex ? &shown_.playbacks[playback] : nullptr;
+}
+
+Optional<AnimationGraphLive::State> AnimationGraphLive::FindState(Guid node) const noexcept {
+    const uint32 found = isShowing_ ? plan_.Find(node) : AnimationGraphLivePlan::NoIndex;
+    if (found == AnimationGraphLivePlan::NoIndex ||
+        plan_.Nodes()[found].kind != AnimationGraphLivePlan::NodeKind::State) {
+        return {};
+    }
+
+    const uint32 state = plan_.StateNumber(found);
+    return state != AnimationGraphLivePlan::NoIndex
+               ? Optional<State>(State{.machine = plan_.Nodes()[found].index, .state = state})
+               : Optional<State>();
+}
+
+SharedPtr<AnimationGraphLiveBlend> AnimationGraphLive::FindBlend(Guid node) const noexcept {
+    const AnimationGraphSourceMap* const map = ShownMap();
+    const Optional<uint32> pose = FindPose(node);
+    if (map == nullptr || !pose || *pose >= map->blends.Size() || !map->blends[*pose]) {
+        return {};
+    }
+
+    return blends_.Find(*map->blends[*pose]);
 }
 
 bool AnimationGraphLive::Prepare() noexcept {
@@ -158,6 +239,7 @@ bool AnimationGraphLive::Prepare() noexcept {
     // 실패해도 같은 문서와 표로 프레임마다 다시 만들지 않는다. 준비물이 비어 모든 노드가 평소
     // 모양이다.
     planned_ = known->version;
+    ++planRevision_;
     isPlanStale_ = false;
     if (auto built = plan_.Build(read.Value().View(), *catalog_, known->map); !built) {
         Log::Warning(LogEditorAnimation,
@@ -170,6 +252,7 @@ bool AnimationGraphLive::Prepare() noexcept {
 }
 
 void AnimationGraphLive::ClearValues() noexcept {
+    isShowing_ = false;
     revision_ += values_.Clear() ? 1 : 0;
 }
 

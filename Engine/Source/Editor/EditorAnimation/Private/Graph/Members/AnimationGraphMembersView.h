@@ -54,6 +54,7 @@ struct DragEvent;
 
 namespace rocks::editor {
 
+class AnimationGraphLive;
 class AnimationGraphMemberDragOperation;
 class AnimationGraphMemberRow;
 class AnimationGraphSignatures;
@@ -74,6 +75,8 @@ struct AnimationGraphMembersArgs {
     SharedPtr<GraphSessionModel> model;
     // 활성 캔버스와 그 이동이다. 선택과 붙여넣기는 이 캔버스에 한다.
     SharedPtr<GraphActiveCanvas> active;
+    // 도는 그래프의 줄을 강조한다. 없으면 강조하지 않는다.
+    const AnimationGraphLive* live = nullptr;
     AssetId asset{};
     ObjectHandle object{};
     // 공용 편집 명령 셋(Rename, Delete, Copy 등)과 단축키다.
@@ -170,6 +173,9 @@ public:
     uint64 SelectedKey() const noexcept;
     // 멤버를 고르고 보인다. 그래프 선택은 비운다. 보이지 않는 멤버면 아무 일도 하지 않는다.
     void SelectMember(uint64 key) noexcept;
+    // key가 지금 도는 그래프인지다: 그 그래프를 가진 노드가 돈다. 주 그래프면 도는 상태를 보이고
+    // 있는 동안이다.
+    bool IsRunning(uint64 key) const noexcept;
     // 화면에 있는 줄이다. 없으면 null이다.
     AnimationGraphMemberRow* RowFor(uint64 key) const noexcept;
     uint32 CommandUser() const noexcept;
@@ -257,6 +263,8 @@ private:
     // 끄는 중이거나 이름을 고치는 중이면 다시 채우기를 미룬다.
     bool MustWait() const noexcept;
     bool IsRenaming() const noexcept;
+    // 도는 그래프의 줄을 강조한다.
+    void ShowRunning() noexcept;
     void OnTreeSelectionChanged(ui::SelectionCause cause) noexcept;
     void SelectSilently(uint64 key) noexcept;
     void RevealMember(uint64 key) noexcept;
@@ -370,6 +378,8 @@ private:
     bool started_ = false;
     bool rebuildPending_ = false;
     bool shownEditable_ = false;
+    // 마지막으로 강조한 실행 자료의 번호다. 0은 없다는 뜻이다.
+    uint64 shownLive_ = 0;
     // 이 보기가 고르거나 그래프로 옮기는 중이다. 서로의 선택을 풀지 않는다.
     bool syncing_ = false;
 };

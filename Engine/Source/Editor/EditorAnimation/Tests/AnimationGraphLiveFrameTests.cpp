@@ -96,11 +96,15 @@ TEST(EditorAnimation_GraphLiveReadsNodes) {
     REQUIRE(scene.Update(0.125) && reader.Read(scene));
     CHECK(reader.frame.isValid && reader.frame.poses.Size() == 3 &&
           reader.frame.playbacks.Size() == 1);
+    CHECK(reader.frame.path == reader.trace.graphs[0].path &&
+          reader.frame.playbacks[0].frameRate > 0.0);
     CHECK(reader.frame.poses[0].weight == 1.0f && reader.frame.poses[2].hasRun &&
           Near(reader.frame.poses[2].weight, 0.25f, PlayTolerance));
 
     // 불린 그래프의 재생은 그 그래프의 것에만 있다.
+    const Name outer = reader.frame.path;
     REQUIRE(reader.Read(scene, 1));
+    CHECK(!(reader.frame.path == outer));
     REQUIRE(reader.frame.poses.Size() == 4 && reader.frame.playbacks.Size() == 1);
     const AnimationGraphLiveFrame::Pose& blend = reader.frame.poses[1];
     CHECK(blend.inputCount == 2 && blend.topInput == 0 &&

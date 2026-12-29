@@ -154,8 +154,8 @@ AnimationGraphCompilation::AddValueSources(uint32 index,
                 ? AnimationValueRef::Make(AnimationValueTable::Parameter, node.parameter)
                 : AnimationValueRef::Make(AnimationValueTable::Result, node.firstResult + output);
         ++output;
-        if (auto added =
-                out.values.TryPushBack(AnimationSourceValue{SourceOf(index), pin.name, value});
+        if (auto added = out.values.TryPushBack(AnimationSourceValue{
+                SourceOf(index), pin.name, value, ToAnimationValueType(pin.type.type)});
             !added) {
             return added;
         }

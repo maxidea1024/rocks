@@ -5,6 +5,7 @@
 #include "AnimationGraphMembersView.h"
 
 #include "../../EditorAnimationLog.h"
+#include "../Live/AnimationGraphLive.h"
 #include "AnimationGraphMemberRow.h"
 #include "AnimationGraphMembersRowMetrics.h"
 #include "AnimationGraphMembersSectionRow.h"
@@ -15,6 +16,7 @@
 #include <Core/Move.h>
 #include <GraphView/GraphActiveCanvas.h>
 #include <GraphView/GraphCanvas.h>
+#include <GraphView/GraphNodeActivity.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
@@ -241,6 +243,7 @@ void AnimationGraphMembersView::Update() noexcept {
         tree_->Refresh();
     }
 
+    ShowRunning();
     AskPending();
     OpenPendingName();
 }
@@ -508,6 +511,33 @@ AnimationGraphMemberRow* AnimationGraphMembersView::RowFor(uint64 key) const noe
     }
 
     return nullptr;
+}
+
+bool AnimationGraphMembersView::IsRunning(uint64 key) const noexcept {
+    const AnimationGraphMember* const member = model_.Find(key);
+    if (args_.live == nullptr || member == nullptr ||
+        member->kind != AnimationGraphMemberKind::Graph) {
+        return false;
+    }
+
+    const Guid owner = member->place.node;
+    return owner == Guid{}
+               ? args_.live->IsShowing()
+               : args_.live->Values().Activity(owner).kind == GraphNodeActivityKind::Running;
+}
+
+void AnimationGraphMembersView::ShowRunning() noexcept {
+    if (args_.live == nullptr || shownLive_ == args_.live->FrameRevision()) {
+        return;
+    }
+
+    // 줄은 다시 묶일 때 스스로 묻는다.
+    shownLive_ = args_.live->FrameRevision();
+    for (usize at = 0; at < tree_->ChildCount(); ++at) {
+        if (auto* row = ui::ElementCast<AnimationGraphMemberRow>(tree_->ChildAt(at))) {
+            row->SetRunning(IsRunning(row->Key()));
+        }
+    }
 }
 
 uint64 AnimationGraphMembersView::RowKeyAt(Vec2 window) const noexcept {

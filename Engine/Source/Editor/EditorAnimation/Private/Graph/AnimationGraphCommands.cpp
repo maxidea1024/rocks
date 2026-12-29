@@ -10,6 +10,7 @@
 #include "../Preview/AnimationPreviewMeshBar.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphNodeActions.h"
+#include "Live/AnimationGraphLiveControl.h"
 #include "Preview/AnimationGraphPreview.h"
 
 #include <Core/Containers/Array.h>
@@ -75,7 +76,14 @@ constexpr CommandRow CommandRows[] = {
      Loc("AnimationGraphEditor.Commands.CurveWiresToolTip", "Draws wires as curves.")},
     {AnimationGraphEditorLineWiresCommand, Loc("AnimationGraphEditor.Commands.LineWires", "Line"),
      Loc("AnimationGraphEditor.Commands.LineWiresToolTip",
-         "Draws wires as straight lines with rounded corners.")}};
+         "Draws wires as straight lines with rounded corners.")},
+    {AnimationGraphEditorDebugPreviewCommand,
+     Loc("AnimationGraphEditor.Commands.DebugPreview", "Preview"),
+     Loc("AnimationGraphEditor.Commands.DebugPreviewToolTip",
+         "Shows on the nodes what the character in the viewport of this window is playing.")},
+    {AnimationGraphEditorDebugNoneCommand, Loc("AnimationGraphEditor.Commands.DebugNone", "None"),
+     Loc("AnimationGraphEditor.Commands.DebugNoneToolTip",
+         "Does not show the running state on the nodes.")}};
 
 MenuEntryDesc CommandEntry(StringView name, Guid command, ui::VectorImageKey icon = {},
                            ui::MenuCheckKind check = ui::MenuCheckKind::None) noexcept {
@@ -190,6 +198,23 @@ ui::CommandAction NodeAction(const WeakPtr<AnimationGraphNodeActions>& weak,
             .canExecute = Delegate<bool()>::CreateLambda([weak, action]() noexcept {
                 const SharedPtr<AnimationGraphNodeActions> actions = weak.Lock();
                 return actions && actions->CanRun(action);
+            })};
+}
+
+ui::CommandAction TargetAction(const WeakPtr<AnimationGraphLiveControl>& weak,
+                               AnimationGraphLiveTarget target) noexcept {
+    return {.execute = Delegate<void()>::CreateLambda([weak, target]() noexcept {
+                if (const SharedPtr<AnimationGraphLiveControl> live = weak.Lock()) {
+                    live->ChooseTarget(target);
+                }
+            }),
+            .canExecute = Delegate<bool()>::CreateLambda([weak]() noexcept {
+                const SharedPtr<AnimationGraphLiveControl> live = weak.Lock();
+                return live && live->IsStarted();
+            }),
+            .isChecked = Delegate<bool()>::CreateLambda([weak, target]() noexcept {
+                const SharedPtr<AnimationGraphLiveControl> live = weak.Lock();
+                return live && live->Target() == target;
             })};
 }
 
@@ -325,6 +350,16 @@ MakeAnimationGraphCommandList(Allocator& allocator,
     if (mapped) {
         mapped = list.Value()->Map(AnimationGraphEditorLineWiresCommand,
                                    GraphWireShapeAction(args.active, GraphWireShape::Line));
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(AnimationGraphEditorDebugPreviewCommand,
+                                   TargetAction(args.live, AnimationGraphLiveTarget::Preview));
+    }
+
+    if (mapped) {
+        mapped = list.Value()->Map(AnimationGraphEditorDebugNoneCommand,
+                                   TargetAction(args.live, AnimationGraphLiveTarget::None));
     }
 
     for (usize index = 0; mapped && index < static_cast<usize>(AnimationGraphNodeAction::Count);

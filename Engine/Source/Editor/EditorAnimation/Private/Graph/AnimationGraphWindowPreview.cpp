@@ -8,6 +8,7 @@
 #include "../Preview/AnimationPreviewSceneTab.h"
 #include "AnimationGraphApplying.h"
 #include "Live/AnimationGraphLiveCanvas.h"
+#include "Live/AnimationGraphLiveControl.h"
 #include "Preview/AnimationGraphPreview.h"
 #include "Preview/AnimationGraphPreviewParameters.h"
 
@@ -17,6 +18,8 @@
 #include <EditorAnimation/AnimationGraphEditorIds.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
+#include <EditorFramework/Shell/AssetEditorWindow.h>
+#include <EditorViewport/EditorPreviewScene.h>
 #include <EditorViewport/EditorPreviewViewport.h>
 #include <EditorViewport/PreviewSceneTab.h>
 #include <GraphView/GraphSessionModel.h>
@@ -24,6 +27,8 @@
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <World/World.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkeletalMeshGraphRole.h>
 
@@ -114,6 +119,56 @@ void AnimationGraphWindow::ReleasePreview() noexcept {
 
         preview_->Release();
     }
+}
+
+Result<void> AnimationGraphWindow::BuildLive() noexcept {
+    auto made = SharedPtr<AnimationGraphLiveControl>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    liveControl_ = Move(made.Value());
+    return liveControl_->Start(
+        {.live = &live_,
+         .visit = Delegate<Result<void>(const AnimationGraphLiveControl::Visitor&)>::CreateRaw(
+             this, &AnimationGraphWindow::VisitPreview),
+         .redraw = Delegate<void()>::CreateLambda([this]() noexcept {
+             // 미리 보기는 첫 탭 뒤에 생긴다.
+             if (preview_) {
+                 preview_->RequestRedraw();
+             }
+         }),
+         .targetChanged = Delegate<void()>::CreateLambda([this]() noexcept {
+             if (window_ != nullptr) {
+                 window_->RequestToolBarRebuild();
+             }
+         })});
+}
+
+Result<void> AnimationGraphWindow::VisitPreview(
+    const Delegate<void(SkeletalMeshComponent&, SkeletalMeshGraphRole)>& visitor) noexcept {
+    const AnimationPreview* const shown = preview_ ? preview_->Preview() : nullptr;
+    EditorPreviewScene* const scene = shown != nullptr ? shown->Scene() : nullptr;
+    if (scene == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const SkeletalMeshGraphRole role = preview_->IsPostProcess()
+                                           ? SkeletalMeshGraphRole::PostProcess
+                                           : SkeletalMeshGraphRole::Main;
+    return scene->GetWorld().With<SkeletalMeshComponent>(
+        shown->Character(),
+        [&visitor, role](SkeletalMeshComponent& mesh) noexcept { visitor.Execute(mesh, role); });
+}
+
+AnimationGraphLiveCanvas* AnimationGraphWindow::LiveCanvas(const GraphTab& tab) const noexcept {
+    for (const SharedPtr<AnimationGraphLiveCanvas>& canvas : liveCanvases_) {
+        if (canvas->IsOf(tab)) {
+            return canvas.Get();
+        }
+    }
+
+    return nullptr;
 }
 
 void AnimationGraphWindow::TakeLive(SkeletalMeshComponent& mesh) noexcept {

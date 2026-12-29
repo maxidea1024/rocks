@@ -14,6 +14,7 @@
 #include "AnimationGraphNodeActions.h"
 #include "AnimationGraphPresenter.h"
 #include "Live/AnimationGraphLiveCanvas.h"
+#include "Live/AnimationGraphLiveControl.h"
 #include "Members/AnimationGraphMembersView.h"
 #include "Preview/AnimationGraphPreview.h"
 #include "Preview/AnimationGraphPreviewParameters.h"
@@ -279,6 +280,10 @@ Result<void> AnimationGraphWindow::BuildGraph(const AnimationGraphWindowArgs& ar
         return started;
     }
 
+    if (auto built = BuildLive(); !built) {
+        return built;
+    }
+
     return tabs_.Start(
         {.shaper = shaper_,
          .model = SharedPtr<GraphViewModel>(model_),
@@ -348,12 +353,15 @@ Result<void> AnimationGraphWindow::EquipTab(GraphTab& tab) noexcept {
         return commanded;
     }
 
-    auto live = SharedPtr<AnimationGraphLiveCanvas>::TryMake(allocator_);
+    auto live = SharedPtr<AnimationGraphLiveCanvas>::TryMake(allocator_, allocator_);
     if (!live) {
         return Result<void>::Failure(live.Error());
     }
 
-    live.Value()->Attach(tab, live_);
+    if (auto attached = live.Value()->Attach(tab, live_, *liveControl_, shaper_); !attached) {
+        return attached;
+    }
+
     if (auto added = liveCanvases_.TryPushBack(SharedPtr<AnimationGraphLiveCanvas>(live.Value()));
         !added) {
         live.Value()->Detach();
@@ -459,6 +467,7 @@ Result<void> AnimationGraphWindow::BuildMembers(const AnimationGraphWindowArgs& 
              .signatures = args.signatures,
              .model = model_,
              .active = tabs_.Active(),
+             .live = &live_,
              .asset = asset_,
              .object = object_,
              .generic = args.generic,
@@ -735,6 +744,7 @@ Result<void> AnimationGraphWindow::BuildNodeActions(const AnimationGraphWindowAr
          .packages = &assets_->Packages(),
          .nodes = documents_,
          .signatures = args.signatures,
+         .live = liveControl_.Get(),
          .asset = asset_,
          .shaper = args.editor->details.shaper,
          .openAsset = Delegate<void(AssetId)>::CreateRaw(this, &AnimationGraphWindow::OpenAsset),
@@ -760,6 +770,7 @@ Result<void> AnimationGraphWindow::BuildCommands(const AnimationGraphWindowArgs&
                      .applying = WeakPtr<AnimationGraphApplying>(applying_),
                      .actions = WeakPtr<AnimationGraphNodeActions>(actions_),
                      .preview = WeakPtr<AnimationGraphPreview>(preview_),
+                     .live = WeakPtr<AnimationGraphLiveControl>(liveControl_),
                      .homeTypes = homeTypes});
     if (!commands) {
         return Result<void>::Failure(commands.Error());
@@ -1032,6 +1043,10 @@ void AnimationGraphWindow::Release() noexcept {
 
     // 캔버스는 독 영역의 탭 생성기가 쥐어 이 객체보다 오래 산다. 문맥과 모델에서 먼저 뗀다.
     tabs_.Stop();
+    if (liveControl_) {
+        liveControl_->Stop();
+    }
+
     live_.Stop();
     clipboardText_.Reset();
     visuals_.Reset();

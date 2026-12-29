@@ -577,7 +577,11 @@ Result<void> AnimationBlendGridView::Arrange(const ui::Geometry& geometry) noexc
         return Result<void>::Success();
     }
 
-    StartPolling();
+    // 그리기만 하는 화면은 스스로 읽지 않는다. 프레임 타이머가 쉬는 창을 계속 깨운다.
+    if (!readOnly_) {
+        StartPolling();
+    }
+
     if (!isRead_) {
         Sync();
     }

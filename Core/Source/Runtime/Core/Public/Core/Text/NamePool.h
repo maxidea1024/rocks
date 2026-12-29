@@ -95,6 +95,20 @@ public:
     //   }
     Result<Name> TryFind(StringView source) const noexcept;
 
+    // 비교 identity(Name::id)와 번호(Name::number)만 남긴 이름을 읽을 수 있는 토큰으로 되돌린다.
+    // displayId를 버리고 작게 담는 자료(애니메이션 그래프의 값)를 사람에게 보일 때 쓴다. 결과는 이
+    // pool이 같은 이름에 준 토큰과 ==이고, 표시는 가장 먼저 게시된 것이다(TryFind의 셋째 규칙).
+    // 둘 다 0이면 기본 None이다. 프레임마다 여러 번 부를 자리에는 쓰지 않는다. bucket 하나를
+    // 끝까지 훑는다.
+    //
+    // 오류: 그런 이름이 없음 NotFound, 실행 중이 아니면 ShuttingDown. pool을 바꾸지 않는다.
+    // 다른 pool이나 앞 domain의 id인지는 알 수 없다. 부르는 쪽이 같은 pool의 것만 준다.
+    //
+    // 사용 예:
+    //   auto name = names.TryFindDisplay(slot.NameId(), slot.NameNumber());
+    //   auto text = name ? names.Acquire(name.Value()) : ...;
+    Result<Name> TryFindDisplay(uint64 id, uint32 number) const noexcept;
+
     // 기본 None은 실행 중인 임의 pool에서 조회하며 정적 "None" 문자열 lease를 제공한다.
     // 표시를 보존하는 None을 포함한 발급 entry는 현재 domain과 게시 id를 함께 검사한다.
     // foreign/이전 token은 StaleHandle이다.

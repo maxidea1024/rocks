@@ -48,6 +48,7 @@ namespace rocks::editor {
 class AnimationGraphApplying;
 class AnimationGraphEditorNodes;
 class AnimationGraphLiveCanvas;
+class AnimationGraphLiveControl;
 class AnimationGraphMembersView;
 class AnimationGraphMessages;
 class AnimationGraphNodeActions;
@@ -191,6 +192,14 @@ public:
         return live_;
     }
 
+    // 볼 대상을 고르고 도는 그래프를 조작한다. Release 뒤에도 있지만 아무 일도 하지 않는다.
+    const SharedPtr<AnimationGraphLiveControl>& LiveControl() const noexcept {
+        return liveControl_;
+    }
+
+    // tab의 캔버스에 실행 상태를 잇는 것이다. 없으면 null이다.
+    AnimationGraphLiveCanvas* LiveCanvas(const GraphTab& tab) const noexcept;
+
     // 노드 메뉴의 명령이다. Build가 성공한 뒤부터 있다.
     AnimationGraphNodeActions* NodeActions() const noexcept {
         return actions_.Get();
@@ -254,6 +263,11 @@ private:
     void ReleasePreview() noexcept;
     // 미리 보기의 캐릭터가 진행할 때마다 실행 상태를 옮겨 적는다.
     void TakeLive(SkeletalMeshComponent& mesh) noexcept;
+    // 볼 대상을 고르는 것을 만든다. 첫 탭보다 먼저다.
+    Result<void> BuildLive() noexcept;
+    // 미리 보기의 캐릭터를 visitor에 준다. 오류: 장면이 없음 NotReady, World의 오류.
+    Result<void> VisitPreview(
+        const Delegate<void(SkeletalMeshComponent&, SkeletalMeshGraphRole)>& visitor) noexcept;
     // 적용한 프로그램을 적고, 실행 상태를 보이는 캔버스들에 보인다.
     void ShowLive() noexcept;
     bool NeedsLive() const noexcept;
@@ -305,6 +319,7 @@ private:
     const ui::BindingManager* bindings_ = nullptr;
     // 탭의 처리기들이 쥔 것보다 오래 산다.
     AnimationGraphLive live_;
+    SharedPtr<AnimationGraphLiveControl> liveControl_;
     // 탭마다 하나다. EquipTab이 더하고 StripTab이 뺀다.
     Array<SharedPtr<AnimationGraphLiveCanvas>> liveCanvases_;
     GraphTabs tabs_;

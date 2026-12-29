@@ -13,7 +13,8 @@ struct AnimationGraphValue;
 // 쪽이 타입을 안다. 프로그램을 로드할 때 핀의 타입을 모두 확인하므로 실행 중에는 다시 보지 않는다.
 //
 // 기본값은 어느 타입으로 읽어도 0, 거짓, 빈 이름이다. 이름은 비교에 필요한 것만 담는다. 한 NamePool
-// 안에서는 Name의 ==와 결과가 같고, 원문은 되찾을 수 없다.
+// 안에서는 Name의 ==와 결과가 같다. 원문은 그 pool의 TryFindDisplay로 찾는다. 대소문자는 처음 만든
+// 표시의 것이다.
 //
 // 사용 예(값 노드의 계산 함수):
 //   outputs[0] = AnimationValueSlot::FromFloat(inputs[0].AsFloat() + inputs[1].AsFloat());
@@ -68,6 +69,15 @@ public:
     // 벡터의 성분이다. index는 ComponentCount보다 작아야 한다.
     constexpr float Component(uint32 index) const noexcept {
         return platform::BitCast<float>(words_[index]);
+    }
+
+    // 이름의 비교 id와 번호다(Name::id, Name::number). NamePool::TryFindDisplay에 준다.
+    constexpr uint64 NameId() const noexcept {
+        return static_cast<uint64>(words_[1]) << 32 | words_[0];
+    }
+
+    constexpr uint32 NameNumber() const noexcept {
+        return words_[2];
     }
 
     // 두 자리의 bit가 같은지다. Bool, Int, Name은 값의 비교와 같다. Float는 다르다: 0과 -0을 다르게

@@ -44,7 +44,8 @@ inline constexpr float AnimationBlendLowSelfWeight = 0.2f;
 // 보이는 것과 재생이 같다. 단추와 숫자 칸, 상태 줄은 AnimationBlendGrid가 둘러싼다.
 //
 // 자료는 AnimationBlendGridSource로 빌린다. 화면이 소스보다 먼저 사라지거나 SetSource(nullptr)를
-// 불러야 한다. 밖에서 소스를 바꾸면(되돌리기 등) 다음 프레임에 스스로 다시 읽는다.
+// 불러야 한다. 밖에서 소스를 바꾸면(되돌리기 등) 다음 프레임에 스스로 다시 읽는다. readOnly면 읽지
+// 않는다.
 //
 // 스레드: UI 스레드 전용이다.
 //
@@ -63,6 +64,7 @@ public:
         // 글자의 크기다. 0이면 작은 글자 크기다.
         float fontSize = 0.0f;
         // 그리기만 한다. 고르기, 끌기, 포커스가 없고 입력을 부모가 받는다(그래프 노드 안의 그림).
+        // 소스가 바뀌는 것을 스스로 확인하지 않는다. 쓰는 쪽이 SetSource나 Refresh를 부른다.
         bool readOnly = false;
         // 축의 이름, 화살표, 양 끝의 값을 그린다.
         bool showsAxes = true;

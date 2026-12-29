@@ -257,11 +257,13 @@ TEST(EditorAnimation_GraphLiveDetaches) {
     LiveBench bench;
     REQUIRE(bench.OpenLive());
     GraphTab& tab = bench.graphWindow->Tabs().FirstTab();
-    auto own = SharedPtr<AnimationGraphLiveCanvas>::TryMake(bench.screen.allocator);
+    auto own = SharedPtr<AnimationGraphLiveCanvas>::TryMake(bench.screen.allocator,
+                                                            bench.screen.allocator);
     REQUIRE(own);
     AnimationGraphLiveCanvas& live = *own.Value();
     CHECK(!live.IsOf(tab) && !live.NeedsRefresh(bench.graphWindow->Tabs()));
-    live.Attach(tab, bench.graphWindow->Live());
+    REQUIRE(live.Attach(tab, bench.graphWindow->Live(), *bench.graphWindow->LiveControl(),
+                        bench.screen.MakeShaper()));
     REQUIRE(live.IsOf(tab) && live.NeedsRefresh(bench.graphWindow->Tabs()));
     live.Refresh(bench.graphWindow->Tabs());
     CHECK(bench.Shown(bench.clip) == LiveKind::Running &&

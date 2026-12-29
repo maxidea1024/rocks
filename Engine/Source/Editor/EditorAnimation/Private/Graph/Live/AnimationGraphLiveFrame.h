@@ -9,6 +9,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Core/Text/Name.h>
 
 namespace rocks {
 
@@ -54,6 +55,8 @@ struct AnimationGraphLiveFrame {
         uint32 asset = 0;
         double position = 0.0;
         double length = 0.0;
+        // 클립의 1초에 든 프레임 수다(ClipPlayback::sampleRate). 블렌드면 0이다.
+        double frameRate = 0.0;
         float weight = 0.0f;
         // AnimationGraphLiveNames의 번호다. 혼자 갔으면 없다.
         uint32 syncGroup = NoAnimationGraphLiveIndex;
@@ -114,6 +117,9 @@ struct AnimationGraphLiveFrame {
     bool isValid = false;
     // 도는 프로그램이다.
     ContentHash program;
+    // 도는 그래프의 경로다(AnimationTracedGraph::path). 그래프를 조작할 때 준다. 이름은 게임의
+    // pool에 있으므로 글로 읽지 않는다.
+    Name path;
     // 프로그램의 pose 노드 전부다.
     Array<Pose> poses;
     // 진행한 순서다.

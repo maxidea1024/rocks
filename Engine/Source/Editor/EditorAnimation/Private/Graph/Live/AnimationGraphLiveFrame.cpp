@@ -10,9 +10,11 @@
 #include <AnimationGraph/AnimationGraphData.h>
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/Trace/AnimationGraphTrace.h>
+#include <AnimationRuntime/AnimationClipData.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Move.h>
+#include <Core/Time/FrameRate.h>
 
 namespace rocks::editor {
 
@@ -33,6 +35,7 @@ Vec2d Finite(Vec2d value) noexcept {
 void AnimationGraphLiveFrame::Clear() noexcept {
     isValid = false;
     program = ContentHash{};
+    path = Name{};
     poses.Clear();
     playbacks.Clear();
     machines.Clear();
@@ -49,6 +52,7 @@ Result<void> AnimationGraphLiveFrame::Read(const AnimationGraphTrace& trace, uin
     }
 
     program = trace.graphs[graph].binding->Data().programHash;
+    path = trace.graphs[graph].path;
     Result<void> read = ReadPoses(trace, graph);
     read = read ? ReadPlaybacks(trace, graph, names) : Move(read);
     read = read ? ReadMachines(trace, graph) : Move(read);
@@ -102,7 +106,8 @@ Result<void> AnimationGraphLiveFrame::ReadPoses(const AnimationGraphTrace& trace
 Result<void> AnimationGraphLiveFrame::ReadPlaybacks(const AnimationGraphTrace& trace, uint32 graph,
                                                     AnimationGraphLiveNames& names) noexcept {
     using namespace animation_graph_live_frame;
-    NamePool& pool = trace.graphs[graph].binding->Data().program->Names();
+    const AnimationGraphData& data = trace.graphs[graph].binding->Data();
+    NamePool& pool = data.program->Names();
     for (const AnimationTracedPlayback& traced : trace.playbacks) {
         const AnimationTracedNode& node = trace.nodes[traced.node];
         if (node.graph != graph) {
@@ -114,6 +119,10 @@ Result<void> AnimationGraphLiveFrame::ReadPlaybacks(const AnimationGraphTrace& t
         playback.asset = traced.asset;
         playback.position = Finite(traced.position);
         playback.length = Finite(traced.length);
+        if (traced.kind == AnimationReferenceKind::Clip) {
+            playback.frameRate = data.clips[traced.asset].data->playback.sampleRate.AsDecimal();
+        }
+
         playback.weight = Finite(traced.weight);
         playback.leadsSync = traced.leadsSync;
         playback.followsComposition = traced.followsComposition;

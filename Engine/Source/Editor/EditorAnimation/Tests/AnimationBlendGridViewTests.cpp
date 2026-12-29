@@ -360,6 +360,21 @@ TEST(EditorAnimation_BlendGridReadOnlyIgnoresInput) {
     CHECK(bench.PaintedBoxes() > 0 && view.TriangleCount() == 4);
 }
 
+// 그리기만 하는 화면은 프레임마다 소스를 보지 않는다. 쓰는 쪽이 부를 때 다시 읽는다.
+TEST(EditorAnimation_BlendGridReadOnlyWaits) {
+    GridViewBench bench;
+    REQUIRE(bench.Make(true) && bench.view->TriangleCount() == 4);
+    REQUIRE(bench.blend.Add({150, 0}));
+    for (int32 frame = 0; frame < 3; ++frame) {
+        bench.app.BeginFrame();
+        REQUIRE(bench.Paint());
+    }
+
+    CHECK(bench.view->TriangleCount() == 4);
+    REQUIRE(bench.Refresh());
+    CHECK(bench.view->TriangleCount() > 4);
+}
+
 TEST(EditorAnimation_BlendGridShowsPlaybackWeights) {
     GridViewBench bench;
     REQUIRE(bench.Make());

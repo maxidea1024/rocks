@@ -16,11 +16,6 @@ namespace rocks::editor {
 
 namespace animation_graph_live_plan {
 
-using nodegraph::Graph;
-using nodegraph::GraphEdge;
-using nodegraph::GraphNode;
-using nodegraph::GraphReadView;
-
 // 자세를 내는 종류다.
 bool IsPoseSource(AnimationNodeKind kind) noexcept {
     switch (kind) {
@@ -42,17 +37,6 @@ bool IsPoseSource(AnimationNodeKind kind) noexcept {
 bool ShowsTopInput(StringView key) noexcept {
     return key == AnimationMultiBlendNodeKey || key == AnimationSelectByBoolNodeKey ||
            key == AnimationSelectByIntNodeKey || key == AnimationSelectByNameNodeKey;
-}
-
-const GraphEdge* FindInto(const GraphReadView& view, const Graph& graph, Guid node,
-                          Name pin) noexcept {
-    for (const GraphEdge& edge : view.EdgesInto(graph, node)) {
-        if (edge.toPin == pin) {
-            return &edge;
-        }
-    }
-
-    return nullptr;
 }
 
 } // namespace animation_graph_live_plan
@@ -86,8 +70,8 @@ Result<void> AnimationGraphLivePlan::Build(const nodegraph::GraphReadView& view,
 }
 
 Result<void> AnimationGraphLivePlan::Fill(Work& work) noexcept {
-    if (auto collected = CollectGraphs(work); !collected) {
-        return collected;
+    if (auto built = work.walk.Build(work.view); !built) {
+        return built;
     }
 
     if (auto added = AddProgram(work.map); !added) {
@@ -97,38 +81,16 @@ Result<void> AnimationGraphLivePlan::Fill(Work& work) noexcept {
     const Span<const nodegraph::Graph> graphs = work.view.Document().graphs.View();
     for (const nodegraph::Graph& graph : graphs) {
         for (const nodegraph::GraphNode& node : graph.nodes) {
-            if (auto added = AddDocumentNode(work, graph, node); !added) {
+            if (auto added = AddDocumentNode(work, node); !added) {
                 return added;
             }
         }
     }
 
-    // 접은 그래프의 안팎을 모두 안 뒤다.
+    // 문서의 노드를 모두 안 뒤다.
     for (const nodegraph::Graph& graph : graphs) {
         if (auto added = AddSources(work, graph); !added) {
             return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> AnimationGraphLivePlan::CollectGraphs(Work& work) noexcept {
-    for (const nodegraph::Graph& graph : work.view.Document().graphs) {
-        work.nodeCount += graph.nodes.Size();
-        if (graph.role != nodegraph::GraphRole::Collapsed) {
-            continue;
-        }
-
-        const auto index = static_cast<uint32>(work.collapsed.Size());
-        if (auto added = work.collapsed.TryPushBack(
-                Collapsed{.inside = &graph, .outside = nullptr, .output = {}});
-            !added) {
-            return added;
-        }
-
-        if (auto added = work.byOwner.Insert(Guid(graph.ownerNode), uint32(index)); !added) {
-            return Result<void>::Failure(added.Error());
         }
     }
 
@@ -189,28 +151,14 @@ Result<void> AnimationGraphLivePlan::AddProgram(const AnimationGraphSourceMap& m
     return machines_.TryAppend(map.machines.View());
 }
 
-Result<void> AnimationGraphLivePlan::AddDocumentNode(Work& work, const nodegraph::Graph& graph,
+Result<void> AnimationGraphLivePlan::AddDocumentNode(const Work& work,
                                                      const nodegraph::GraphNode& node) noexcept {
     using namespace animation_graph_live_plan;
     const nodegraph::NodeTypeRegistry& registry = work.view.Registry();
     if (registry.IsReroute(node.type) || registry.IsBoundary(node.type) ||
         registry.IsCollapsed(node.type)) {
         const auto added = AddNode(node.id, NodeKind::Relay, 0);
-        if (!added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        if (registry.IsCollapsed(node.type)) {
-            if (const uint32* const owned = work.byOwner.Find(node.id)) {
-                work.collapsed[*owned].outside = &graph;
-            }
-        } else if (registry.IsGraphOutput(node.type)) {
-            if (const uint32* const owned = work.byOwner.Find(graph.ownerNode)) {
-                work.collapsed[*owned].output = node.id;
-            }
-        }
-
-        return Result<void>::Success();
+        return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
     const AnimationNodeType* const type = work.catalog.Find(node.type);
@@ -325,49 +273,21 @@ Result<void> AnimationGraphLivePlan::AddSource(uint32 node, Name pin, const Work
 
 Optional<uint32> AnimationGraphLivePlan::Trace(const Work& work, const nodegraph::Graph& graph,
                                                const nodegraph::GraphEdge& edge) const noexcept {
-    using namespace animation_graph_live_plan;
-    const nodegraph::NodeTypeRegistry& registry = work.view.Registry();
-    const Graph* inside = &graph;
-    const GraphEdge* shown = &edge;
-    // 고리가 없으면 한 노드를 두 번 지나지 않는다.
-    for (usize step = 0; step <= work.nodeCount; ++step) {
-        const GraphNode* const node = work.view.FindNode(*inside, shown->fromNode);
-        if (node == nullptr) {
-            return {};
-        }
-
-        const Name pin = shown->fromPin;
-        if (registry.IsReroute(node->type)) {
-            const Span<const GraphEdge> into = work.view.EdgesInto(*inside, node->id);
-            shown = into.IsEmpty() ? nullptr : &into[0];
-        } else if (registry.IsCollapsed(node->type)) {
-            const uint32* const owned = work.byOwner.Find(node->id);
-            inside = owned != nullptr ? work.collapsed[*owned].inside : nullptr;
-            shown = inside != nullptr
-                        ? FindInto(work.view, *inside, work.collapsed[*owned].output, pin)
-                        : nullptr;
-        } else if (registry.IsGraphInput(node->type)) {
-            const Guid owner = inside->ownerNode;
-            const uint32* const owned = work.byOwner.Find(owner);
-            inside = owned != nullptr ? work.collapsed[*owned].outside : nullptr;
-            shown = inside != nullptr ? FindInto(work.view, *inside, owner, pin) : nullptr;
-        } else {
-            const AnimationNodeType* const type = work.catalog.Find(node->type);
-            if (type != nullptr && !IsPoseSource(type->kind)) {
-                return {};
-            }
-
-            const uint32 found = Find(node->id);
-            const bool isKnown = found != NoIndex && nodes_[found].kind == NodeKind::Pose;
-            return Optional<uint32>(isKnown ? found : NoIndex);
-        }
-
-        if (shown == nullptr) {
-            return {};
-        }
+    const AnimationGraphSourceWalk::End end = work.walk.Follow(graph, edge);
+    if (end.isLoop) {
+        return Optional<uint32>(NoIndex);
     }
 
-    return Optional<uint32>(NoIndex);
+    const AnimationNodeType* const type =
+        end.node != nullptr ? work.catalog.Find(end.node->type) : nullptr;
+    if (end.node == nullptr ||
+        (type != nullptr && !animation_graph_live_plan::IsPoseSource(type->kind))) {
+        return {};
+    }
+
+    const uint32 found = Find(end.node->id);
+    const bool isKnown = found != NoIndex && nodes_[found].kind == NodeKind::Pose;
+    return Optional<uint32>(isKnown ? found : NoIndex);
 }
 
 uint32 AnimationGraphLivePlan::Find(Guid id) const noexcept {
@@ -396,6 +316,22 @@ uint32 AnimationGraphLivePlan::FindTransition(uint32 machine, uint32 transition)
     return machine < machines_.Size() && transition < machines_[machine].transitionCount
                ? transitions_[machines_[machine].firstTransition + transition]
                : NoIndex;
+}
+
+uint32 AnimationGraphLivePlan::StateNumber(uint32 node) const noexcept {
+    const NodeKind kind = nodes_[node].kind;
+    const uint32 machine = nodes_[node].index;
+    if ((kind != NodeKind::State && kind != NodeKind::Junction) || machine >= machines_.Size()) {
+        return NoIndex;
+    }
+
+    for (uint32 state = 0; state < machines_[machine].stateCount; ++state) {
+        if (states_[machines_[machine].firstState + state] == node) {
+            return state;
+        }
+    }
+
+    return NoIndex;
 }
 
 StringView AnimationGraphLivePlan::InputName(uint32 node, uint32 index) const noexcept {

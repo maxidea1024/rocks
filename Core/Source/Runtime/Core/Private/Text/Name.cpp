@@ -409,6 +409,32 @@ Result<Name> NamePool::TryFind(StringView source) const noexcept {
     return Result<Name>::Failure(ErrorCode::NotFound);
 }
 
+Result<Name> NamePool::TryFindDisplay(uint64 id, uint32 number) const noexcept {
+    // None의 비교 id는 0이라 bucket을 알려 주지 않는다. 그 표시들은 "None"의 bucket에 있다.
+    constexpr StringView NoneText = "None";
+    const uint64 hash = id != 0 ? id : HashBytes(NoneText, NoneText.ByteCount()) & config_.hashMask;
+    platform::LockGuard lock(gate_);
+    if (state_ != State::Running) {
+        return Result<Name>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (id == 0 && number == 0) {
+        return Result<Name>::Success(Name{});
+    }
+
+    const Entry* first = nullptr;
+    const usize bucket = static_cast<usize>(hash & (BucketCount - 1));
+    for (const Entry* entry = buckets_[bucket]; entry != nullptr; entry = entry->next) {
+        if (entry->comparisonId == id && entry->number == number &&
+            (first == nullptr || entry->id < first->id)) {
+            first = entry;
+        }
+    }
+
+    return first != nullptr ? Result<Name>::Success(TokenFor(*first))
+                            : Result<Name>::Failure(ErrorCode::NotFound);
+}
+
 // gate를 쥔 상태에서 부른다(domain을 읽는다).
 Name NamePool::TokenFor(const Entry& entry) const noexcept {
     return Name{stats_.domain, entry.comparisonId, entry.id, entry.number,

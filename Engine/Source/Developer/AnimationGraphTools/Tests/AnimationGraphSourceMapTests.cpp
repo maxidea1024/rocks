@@ -202,6 +202,9 @@ TEST(AnimationGraphSourceMap_PosesAndValues) {
           mapped.map.FindValue(move, env.N("Value"))->value.Index() == 2);
     REQUIRE(mapped.IsIn(AnimationValueTable::Result, split, "X") &&
             mapped.IsIn(AnimationValueTable::Result, split, "Y"));
+    CHECK(mapped.map.FindValue(speed, env.N("Value"))->type == AnimationValueType::Float &&
+          mapped.map.FindValue(move, env.N("Value"))->type == AnimationValueType::Vec2 &&
+          mapped.map.FindValue(split, env.N("Y"))->type == AnimationValueType::Float);
     CHECK(mapped.map.FindValue(split, env.N("Y"))->value.Index() ==
           mapped.map.FindValue(split, env.N("X"))->value.Index() + 1);
     CHECK(mapped.IsIn(AnimationValueTable::Result, sum, "Result") &&

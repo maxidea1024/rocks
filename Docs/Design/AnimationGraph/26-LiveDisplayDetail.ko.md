@@ -24,6 +24,10 @@ AG9e3까지 하면 창 하나로 그래프를 만들고 도는 모습을 볼 수
 | `AnimationBlendData` | 배치를 만들 때 쓴 `usesGrid`와 `diagonal` | 격자 화면이 삼각형을 다시 만든다. 없으면 재생과 다른 삼각형이 그려질 수 있다 |
 | `AnimationGraphSourceMap`의 pose | `blend`(그래프의 `blends`의 번호, 없으면 비움) | 돌지 않는 블렌드 노드의 그림이 어느 블렌드인지 안다 |
 | `AnimationGraphSourceMap`의 pose | `InputNames`(자세 입력이 컴파일한 때 화면에 보이던 이름, 자세 입력의 핀이 둘 이상인 노드만) | 입력의 번호는 도는 프로그램의 것이다. 지금 문서의 이름을 쓰면 고치는 동안 다른 입력의 이름을 말할 수 있다 |
+| `AnimationSourceValue` | `type`(값의 타입) | 실행 중의 값에는 타입이 없다. 툴팁의 글을 만들 때 쓴다 |
+| `AnimationGraphProgram` | `FindStateName(machine, state)` | 도는 프로그램의 상태를 이름으로 가리킨다. 문서의 이름은 고친 뒤일 수 있다 |
+| `NamePool` | `TryFindDisplay(id, number)` | 실행 중의 이름 값에는 비교에 쓰는 id만 있다. 처음 만든 표시로 글을 찾는다 |
+| `AnimationBlendGridView` | 읽기 전용이면 소스가 바뀌었는지 프레임마다 확인하지 않는다 | 노드 안의 그림마다 도는 확인이 쉬는 창을 계속 깨운다. 쓰는 쪽이 `SetSource`나 `Refresh`를 부른다 |
 | `AnimationPreview` | `AfterDrive`를 진행에 실패한 프레임에도 부른다 | 실패한 뒤 앞의 표시가 남지 않는다. 지금 쓰는 곳은 없다 |
 
 ## 26.2 자료를 문서에 잇기
@@ -37,7 +41,12 @@ AG9e3까지 하면 창 하나로 그래프를 만들고 도는 모습을 볼 수
 | `AnimationGraphLiveFrame` | 모은 자료(`AnimationGraphTrace`)에서 옮겨 적은 그래프 하나의 상태다. 이름은 `AnimationGraphLiveNames`에 글로 둔다 | 창마다 둘 |
 | `AnimationGraphLiveValues` | 준비물과 옮겨 적은 상태로 노드와 선의 값, 글의 번호를 낸다. 글은 `AnimationGraphLiveCaption`이 만든다 | 창마다 |
 | `AnimationGraphLive` | 위의 것을 갖고 모으기와 갱신의 차례를 정한다 | 창마다 |
-| `AnimationGraphLiveCanvas` | 캔버스의 처리기 셋이다. 슬라이더와 그림을 만들고 끄는 상태를 가진다 | 탭마다 |
+| `AnimationGraphLiveBlends` | 도는 블렌드들의 축과 표본의 사본(`AnimationGraphLiveBlend`)이다. 여러 노드의 그림이 함께 쓴다 | 창마다 |
+| `AnimationGraphLiveControl` | 대상을 고르고 도는 그래프를 조작한다: 재생 위치, 상태, 값 읽기(26.4, 26.5절) | 창마다 |
+| `AnimationGraphLiveCanvas` | 캔버스의 처리기들이다: 노드와 선의 활동, 핀의 툴팁, 실행 칸 | 탭마다 |
+| `AnimationGraphLiveContent` | 실행 칸에 `AnimationGraphPlaybackSlider`와 `AnimationGraphBlendPicture`를 만들고 자료를 넣는다. 요소는 노드가 쥐고 여기서는 약하게 잡는다 | 탭마다 |
+
+`AnimationGraphSourceWalk`는 재경유 점과 접은 그래프를 거슬러 올라가는 공용 도구다. 준비물과 핀의 툴팁이 함께 쓴다. 값의 글은 `MakeAnimationGraphLiveValueText`, 툴바의 콤보는 `AddAnimationGraphDebugTargetBar`가 만든다.
 
 값은 창에 하나이고 처리기는 탭마다 하나다. 같은 그래프를 두 탭에서 볼 수 있고, Element 하나를 두 캔버스에 둘 수는 없다. 탭을 닫거나 창을 놓을 때 처리기를 먼저 뗀다.
 
@@ -114,6 +123,7 @@ AG9e3까지 하면 창 하나로 그래프를 만들고 도는 모습을 볼 수
 
 - 노드가 돌지 않거나, 표시를 지운 동안이거나, 클립의 길이가 0이면 꺼진 채 0에 있다. UE는 끄지 않는다. 여기서는 옮겨도 `NotReady`라 듣지 않으므로 끈다.
 - 끌면 `DebugSetPlaybackPosition`을 부른다. 경로, 해시, 노드의 번호는 지금 화면에 쓰는 것이다. 재생은 멈추지 않는다. 손잡이는 포인터의 자리에 있다가, 부른 뒤에 모은 자료가 오면 그것을 따른다. 포인터를 누른 채 멈추면 손잡이는 재생을 따라 간다. UE와 같다. 자료에는 모은 번호가 있어 부르기 전의 자료로 손잡이가 되돌아가지 않는다. 한자리를 보려면 먼저 멈춘다.
+- 놓을 때 포인터가 마지막으로 옮긴 자리에 그대로 있으면 다시 옮기지 않는다. 누른 채 두는 동안 나아간 재생이 되감기지 않는다. 놓은 뒤에도 옮긴 뒤에 모은 자료가 올 때까지 손잡이는 그 자리에 있다.
 - 멈춘 Tryout의 캐릭터면 다시 돌 때 바뀐다. 끄는 동안은 포인터의 자리에 있고 놓으면 지금 값으로 돌아간다. 툴팁이 "The game is paused. The change applies when it resumes"를 더한다.
 - 툴팁은 시간과 프레임이다: `Frame 12 (0.40s)`. 프레임은 쿠킹한 클립의 `sampleRate`로 센다. 재생이 쓰는 것이다.
 - `followsComposition`이면 꺼지고 툴팁이 까닭을 말한다: "A composition leads this sync group".
@@ -124,21 +134,22 @@ AG9e3까지 하면 창 하나로 그래프를 만들고 도는 모습을 볼 수
 
 - 표본과 축은 도는 블렌드의 자료(`AnimationBlendData`)에서 복사한다. 편집 중인 블렌드 에셋이 아니다. 자료의 포인터가 바뀐 때만 다시 복사한다. 어느 블렌드인지는 대응표가 안다. 대응표에 없는 노드는 빈 그림이다.
 - 점은 입력과 완화한 입력이다. 노드가 돌지 않으면 점이 없다.
+- 표시를 지운 동안에는 앞의 그림을 두고 점만 없앤다. 새 판을 로드할 때마다 그림이 비었다 차면 깜빡인다.
 
 **Set Active State.** 상태의 메뉴다. 상태 하나를 골랐고 대상이 None이 아닐 때 나온다. `DebugSetAnimationState(machine, state)`를 부른다. `machine`은 도는 상태 기계의 경로이고 `state`는 이름이다. 분기점과 별칭에는 없다. 상태 기계가 마지막 갱신에 돌지 않았거나 그 상태가 표에 없으면 꺼진다. 문서를 바꾸지 않으므로 읽기 전용에서도 된다. 이름을 고치고 아직 적용하지 않았으면 도는 그래프의 이름을 쓴다. 표의 번호로 프로그램에서 읽는다.
 
 **값 핀의 툴팁.** 캔버스의 `SetPinToolTipSource`로 준다. 이 처리기의 글은 핀의 툴팁을 대신하므로 핀의 이름과 설명을 함께 짓고, 그 아래에 지금 값을 한 줄로 더한다. 툴팁이 떠 있는 핀 하나만 `TracedAnimationValue`로 읽고 프레임마다 고친다.
 
-- 출력 핀은 표의 `values`에서 찾는다. 입력 핀은 재경유 점과 접은 그래프를 지나 이어진 출력까지 거슬러 올라간다.
+- 표의 `values`에서 찾는다. 입력 핀은 이어진 출력에서 시작한다. 출력이 재경유 점이나 접은 그래프의 것이면 값을 내는 노드까지 거슬러 올라간다.
 - 표에 없는 값(상수, 이어지지 않은 입력, 적용한 뒤에 더한 노드)이면 줄을 더하지 않는다. 상수는 노드에 값이 보인다.
 - 표에 있는데 마지막 갱신에 계산하지 않았으면 "Not evaluated"다.
-- 실수는 소수 셋째 자리까지이고 뒤의 0은 뺀다. 참과 거짓은 `true`, `false`다. 벡터는 성분을 쉼표로 잇는다. 이름과 enum은 그 글이다.
+- 실수는 소수 셋째 자리까지이고 뒤의 0은 뺀다. 참과 거짓은 `true`, `false`다. 벡터는 성분을 쉼표로 잇는다. 이름은 그 글이고 비었으면 `None`이다. 대소문자는 게임에서 처음 만든 것이다.
 
-**Members의 Graphs.** 상태, 상태 기계, 접은 그래프의 줄은 그 노드가 `Running`이면 이름이 활동의 색이다. 주 그래프는 표시가 있는 동안 활동의 색이다.
+**Members의 Graphs.** 그래프의 줄은 그것을 가진 노드가 `Running`이면 이름이 활동의 색이다. 상태, 상태 기계, 접은 그래프, 전이의 그래프가 모두 같다. 주 그래프는 가진 노드가 없으므로 표시가 있는 동안 활동의 색이다.
 
 ## 26.5 Debug Target
 
-툴바의 콤보다. AG9e3에는 Preview와 None이 있다. 기본은 Preview다. 고른 것은 창을 닫으면 잊는다. None은 사용자가 고른 것이라 저절로 바뀌지 않는다. None이면 활동, 글, 실행 칸이 모두 없고 노드는 처음 크기다. `CollectAnimationTrace`도 부르지 않는다.
+툴바의 콤보다. AG9e3에는 Preview와 None이 있다. 콤보의 글은 고른 것이다: "Preview" 또는 "No Debug Target". 바뀌면 창이 툴바를 다시 짓는다. 기본은 Preview다. 고른 것은 창을 닫으면 잊는다. None은 사용자가 고른 것이라 저절로 바뀌지 않는다. None이면 활동, 글, 실행 칸이 모두 없고 노드는 처음 크기다. `CollectAnimationTrace`도 부르지 않는다.
 
 실행 칸이 생기면 노드가 커져 아래 노드와 겹칠 수 있다. 자리는 저절로 옮기지 않는다. 자동 배치는 커진 크기로 한다.
 
