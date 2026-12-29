@@ -119,11 +119,7 @@ private:
             return Result<void>::Success();
         }
 
-        for (const PackageTag& tag : entry.tags) {
-            read.isIncomplete =
-                read.isIncomplete || tag.key.View() == AnimationSlotUnreadableTagKey;
-        }
-
+        read.isIncomplete = HasUnreadableTag(entry);
         bool hasTag = false;
         auto done = ReadTags(entry, AnimationSlotTagKey, read.slots, hasTag);
         // 태그가 없으면 태그를 쓰기 전에 저장한 것이다.
@@ -403,14 +399,16 @@ private:
             return found;
         }
 
-        out_.uncheckedPrefabs = prefabs.Count();
         for (usize at = 0; at < index_.Count(); ++at) {
             const AssetIndexEntry& entry = index_.At(at);
-            if (entry.type != ObjectTypeIdOf<LevelAsset>() && !HasLevelTags(entry)) {
+            const bool isPrefab = entry.type == ObjectTypeIdOf<PrefabAsset>();
+            if (!isPrefab && entry.type != ObjectTypeIdOf<LevelAsset>() && !HasLevelTags(entry)) {
                 continue;
             }
 
-            if (auto done = CheckLevel(entry, prefabs); !done) {
+            auto done = isPrefab ? CheckLayers(entry, prefabs, out_.prefabs, out_.uncheckedPrefabs)
+                                 : CheckLayers(entry, prefabs, out_.levels, out_.uncheckedLevels);
+            if (!done) {
                 return done;
             }
         }
@@ -500,7 +498,10 @@ private:
         return Result<void>::Success();
     }
 
-    Result<void> CheckLevel(const AssetIndexEntry& entry, const AssetIdSet& prefabs) noexcept {
+    // 레벨이나 prefab이 저장한 슬롯 레이어를 본다. 없어지는 슬롯을 쓰면 users에 더하고, 알 수
+    // 없으면 unchecked를 센다. prefabs는 SkeletalMeshComponent가 있을 수 있는 prefab이다.
+    Result<void> CheckLayers(const AssetIndexEntry& entry, const AssetIdSet& prefabs,
+                             Array<AssetId>& users, usize& unchecked) noexcept {
         Array<Name> slots(allocator_);
         bool hasTag = false;
         if (auto read = ReadTags(entry, AnimationSlotLayerTagKey, slots, hasTag); !read) {
@@ -508,22 +509,40 @@ private:
         }
 
         if (HasLostSlot(slots.View())) {
-            return out_.levels.TryPushBack(entry.id);
+            // 같은 id의 파일이 여럿일 수 있다.
+            return users.Contains(entry.id) ? Result<void>::Success() : users.TryPushBack(entry.id);
+        }
+
+        const auto isUnknown =
+            hasTag ? Result<bool>::Success(HasUnreadableTag(entry)) : MayHoldLayers(entry, prefabs);
+        if (!isUnknown) {
+            return Result<void>::Failure(isUnknown.Error());
+        }
+
+        unchecked += isUnknown.Value() ? 1 : 0;
+        return Result<void>::Success();
+    }
+
+    static bool HasUnreadableTag(const AssetIndexEntry& entry) noexcept {
+        for (const PackageTag& tag : entry.tags) {
+            if (tag.key.View() == AnimationSlotUnreadableTagKey) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 슬롯 레이어의 태그가 없는 레벨이나 prefab에 슬롯 레이어가 있을 수 있는지다.
+    Result<bool> MayHoldLayers(const AssetIndexEntry& entry, const AssetIdSet& prefabs) noexcept {
+        if (entry.type == ObjectTypeIdOf<PrefabAsset>()) {
+            return Result<bool>::Success(prefabs.Contains(entry.id));
         }
 
         // 태그를 읽지 못한 레벨은 무엇이 있는지 모른다.
-        bool isUnchecked = DependsOnAny(entry, prefabs) || !HasLevelTags(entry);
-        if (!isUnchecked && !hasTag) {
-            const auto found = MayHaveSkeletalMesh(entry, LevelBodyTypeTagKey);
-            if (!found) {
-                return Result<void>::Failure(found.Error());
-            }
-
-            isUnchecked = found.Value();
-        }
-
-        out_.uncheckedLevels += isUnchecked ? 1 : 0;
-        return Result<void>::Success();
+        return DependsOnAny(entry, prefabs) || !HasLevelTags(entry)
+                   ? Result<bool>::Success(true)
+                   : MayHaveSkeletalMesh(entry, LevelBodyTypeTagKey);
     }
 
     EditorPackageSet& packages_;
@@ -552,6 +571,7 @@ Result<void> FindAnimationSlotUses(EditorPackageSet& packages, ObjectHandle skel
     out.splitCompositions.Clear();
     out.uncheckedAssets.Clear();
     out.levels.Clear();
+    out.prefabs.Clear();
     out.uncheckedLevels = 0;
     out.uncheckedPrefabs = 0;
     out.uncheckedFiles = 0;

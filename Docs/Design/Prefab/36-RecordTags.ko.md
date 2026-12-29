@@ -88,7 +88,8 @@ UE에는 대응하는 것이 없다. UE는 쓰는 곳을 찾을 때 에셋을 �
 - `ScanWireRecords`: 중첩 record, 배열, Map 값, Optional, `InstancedStruct`, `Bytes`는 세지 않음, 모르는 wire, 손상.
 - `CollectExtensions`: 종류 거르기, 순서, 등록 해제 뒤.
 - 등록: 빈 글, 예약된 키(`Prefab.` 포함), 같은 타입 두 번.
-- prefab: 본문의 값, variant의 값 override, 추가 노드(기본값 포함), 중첩 배치, record가 빈 추가 노드, 다른 필드만 덮어쓴 variant("없음"), 메시 묶음 prefab, 할당 실패 때 그대로인 패키지.
+- 모으기: 값 안의 기록마다 부르기, 옛 버전과 새 버전의 기록, hook의 오류, 손상, 모르는 wire, 배치 원소의 hook.
+- prefab: 본문의 값, variant의 값 override, 추가 노드(기본값 포함), 중첩 배치, record가 빈 추가 노드, 다른 필드만 덮어쓴 variant("없음"), 메시 묶음 prefab, hook이 실패하면 저장을 거부하고 그대로인 패키지.
 - 레벨: 본문의 값, 배치가 덮어쓴 값, 추가 노드, 펼치지 못해 보관한 배치, 빈 레벨의 "없음".
 - 읽지 못함: 필드가 없는 옛 버전 record를 가진 보관 배치(저장은 성공), 배치 hook이 없을 때의 경고, 이름과 "읽지 못함"이 함께 나오는 경우.
 - 한계: struct 하나인 필드의 멤버만 덮어쓰면 hook이 불리지 않음(정한 동작임을 고정).

@@ -5,8 +5,8 @@ using Rocks.Build.Rules;
 // section 46.6, stage CM6b2) bends the collision of a static mesh along the curve of each spline mesh component of a level and cooks
 // the convex hulls and the triangle mesh, which shipping builds cannot create at run time. ProductCookProcessors adds the cooker to the
 // level cook processor. SplineMeshAssetTags registers the package tags that tell the material cooker which meshes are drawn along a
-// curve (Docs/Design/Renderer section 56.8). SkeletalMeshSlotTags registers the tag that names the animation slots the components of a
-// level show (Docs/Design/AnimationComposition section 13.17.5). Developer module: the cooker and the editor link it, shipping runtime targets do not.
+// curve (Docs/Design/Renderer section 56.8). SkeletalMeshSlotTags registers the tag that names the animation slots stored in the
+// slot layers of a level or prefab (Docs/Design/AnimationComposition section 13.17.5). Developer module: the cooker and the editor link it, shipping runtime targets do not.
 public sealed class MeshComponentCook : EngineModuleRules
 {
     protected override string Group => "Developer";

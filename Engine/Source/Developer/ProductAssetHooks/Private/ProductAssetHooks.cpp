@@ -15,6 +15,7 @@
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
 #include <PrefabEditor/PrefabPlacementEntityValues.h>
+#include <PrefabEditor/PrefabPlacementRecordTags.h>
 #include <PrefabEditor/PrefabPlacementSoftValues.h>
 #include <PrefabEditor/PrefabPlacementTypes.h>
 #include <SoundGraph/SoundGraphAssetHooks.h>
@@ -118,6 +119,16 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return pushed;
     }
 
+    // 레벨 저장의 프리팹 배치 override 기록의 색인 태그(Docs/Design/Prefab 16.44절).
+    auto records = RegisterPrefabPlacementRecordTags(table);
+    if (!records) {
+        return Result<void>::Failure(records.Error());
+    }
+
+    if (auto pushed = tokens.TryPushBack(Move(records.Value())); !pushed) {
+        return pushed;
+    }
+
     // 레벨 저장·쿠킹의 프리팹 배치 override Entity 값(다른 Level 값의 entityLevels 행 — Docs/
     // Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
     auto entities = RegisterPrefabPlacementEntityValues(table);
@@ -151,7 +162,7 @@ Result<void> RegisterProductTypeHooks(void* state, AssetTypeHookTable& table,
         return spline;
     }
 
-    // 레벨의 컴포넌트가 보이는 애니메이션 슬롯의 이름(Docs/Design/AnimationComposition 13.17.5절).
+    // 레벨과 prefab이 보이는 애니메이션 슬롯의 이름(Docs/Design/AnimationComposition 13.17.5절).
     if (auto slots = RegisterSkeletalMeshSlotTags(table, tokens); !slots) {
         return slots;
     }

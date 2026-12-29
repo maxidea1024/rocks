@@ -48,7 +48,10 @@ constexpr uint64 GraphId = ExtraId + 1;
 constexpr uint64 SkeletalPrefabId = ExtraId + 2;
 constexpr uint64 OuterPrefabId = ExtraId + 3;
 constexpr uint64 PropPrefabId = ExtraId + 4;
-constexpr uint64 FirstLevelId = ExtraId + 5;
+constexpr uint64 UpperPrefabId = ExtraId + 5;
+constexpr uint64 FreePrefabId = ExtraId + 6;
+constexpr uint64 UnreadablePrefabId = ExtraId + 7;
+constexpr uint64 FirstLevelId = ExtraId + 8;
 // 읽을 시험 에셋의 상한이다.
 constexpr usize MaxAssetBytes = usize{1} << 20;
 
@@ -61,6 +64,7 @@ enum LevelContent : int32 {
     PlacesOuterPrefab = 16,
     PlacesPropPrefab = 32,
     HasUnknownType = 64,
+    HasUnreadable = 128,
 };
 
 Result<void> AddTypeTag(AssetTagSink& sink, StringView key, const TypeId& type) noexcept {
@@ -98,6 +102,10 @@ Result<void> LevelTags(const AssetTypeHookContext& context, AssetTagSink& sink) 
         done = sink.Add(AnimationSlotLayerTagKey, NoAnimationSlotTagValue);
     }
 
+    if (done && (bits.Value() & HasUnreadable) != 0) {
+        done = sink.Add(AnimationSlotUnreadableTagKey, "true");
+    }
+
     // 이름은 대소문자를 가리지 않는다.
     return done && (bits.Value() & HasUpperLayer) != 0
                ? sink.Add(AnimationSlotLayerTagKey, "upperBODY")
@@ -117,8 +125,17 @@ Result<void> LevelDependencies(const AssetTypeHookContext& context,
 }
 
 Result<void> PrefabTags(const AssetTypeHookContext& context, AssetTagSink& sink) noexcept {
-    if (context.asset == FixedId(SkeletalPrefabId)) {
-        return AddTypeTag(sink, PrefabBodyTypeTagKey, ObjectTypeIdOf<SkeletalMeshComponent>());
+    const bool isUpper = context.asset == FixedId(UpperPrefabId);
+    const bool isUnreadable = context.asset == FixedId(UnreadablePrefabId);
+    const bool isTagged = isUpper || isUnreadable || context.asset == FixedId(FreePrefabId);
+    if (isTagged || context.asset == FixedId(SkeletalPrefabId)) {
+        auto done = AddTypeTag(sink, PrefabBodyTypeTagKey, ObjectTypeIdOf<SkeletalMeshComponent>());
+        if (done && isTagged) {
+            done = sink.Add(AnimationSlotLayerTagKey,
+                            isUpper ? StringView("UpperBody") : NoAnimationSlotTagValue);
+        }
+
+        return done && isUnreadable ? sink.Add(AnimationSlotUnreadableTagKey, "true") : Move(done);
     }
 
     return context.asset == FixedId(PropPrefabId)
@@ -336,7 +353,10 @@ TEST(EditorAnimation_SlotUsesInLevelsAndPrefabs) {
     };
     REQUIRE(addPrefab("/Game/Prefabs/Z_Hero", SkeletalPrefabId) &&
             addPrefab("/Game/Prefabs/A_Squad", OuterPrefabId) &&
-            addPrefab("/Game/Prefabs/Crate", PropPrefabId));
+            addPrefab("/Game/Prefabs/Crate", PropPrefabId) &&
+            addPrefab("/Game/Prefabs/Upper", UpperPrefabId) &&
+            addPrefab("/Game/Prefabs/Free", FreePrefabId) &&
+            addPrefab("/Game/Prefabs/Unreadable", UnreadablePrefabId));
     const auto addLevel = [&](StringView path, uint64 at, int32 content) noexcept {
         const uint64 id = FirstLevelId + at;
         return bench.Create<EditableAsset>(path, id) &&
@@ -352,16 +372,22 @@ TEST(EditorAnimation_SlotUsesInLevelsAndPrefabs) {
             addLevel("/Game/Levels/Old", 2, HasMesh) &&
             addLevel("/Game/Levels/Props", 3, HasProp | PlacesPropPrefab) &&
             addLevel("/Game/Levels/Squad", 4, PlacesOuterPrefab) &&
-            addLevel("/Game/Levels/Plugin", 5, HasUnknownType));
+            addLevel("/Game/Levels/Plugin", 5, HasUnknownType) &&
+            // 태그가 있으면 타입과 의존은 보지 않는다.
+            addLevel("/Game/Levels/Saved", 6, HasNoLayer | PlacesOuterPrefab | HasUnknownType) &&
+            addLevel("/Game/Levels/Unreadable", 7, HasNoLayer | HasUnreadable));
 
     REQUIRE(bench.Lose("UpperBody"));
     REQUIRE(bench.uses.levels.Size() == 1);
     CHECK(bench.uses.levels[0] == FixedId(FirstLevelId));
-    CHECK(bench.uses.uncheckedLevels == 3 && bench.uses.uncheckedPrefabs == 2);
-    // 옮기는 것은 레벨에 영향이 없다.
+    REQUIRE(bench.uses.prefabs.Size() == 1);
+    CHECK(bench.uses.prefabs[0] == FixedId(UpperPrefabId));
+    // 레벨은 Old, Squad, Plugin, Unreadable이고 prefab은 Z_Hero, A_Squad, Unreadable이다.
+    CHECK(bench.uses.uncheckedLevels == 4 && bench.uses.uncheckedPrefabs == 3);
+    // 옮기는 것은 레벨과 prefab에 영향이 없다.
     REQUIRE(bench.MoveTo("UpperBody", "FaceGroup"));
-    CHECK(bench.uses.levels.IsEmpty() && bench.uses.uncheckedLevels == 0 &&
-          bench.uses.uncheckedPrefabs == 0);
+    CHECK(bench.uses.levels.IsEmpty() && bench.uses.prefabs.IsEmpty() &&
+          bench.uses.uncheckedLevels == 0 && bench.uses.uncheckedPrefabs == 0);
 }
 
 // 손상된 파일은 무슨 에셋인지 모르므로 센다. 쓰지 않는 것으로 보지 않는다.

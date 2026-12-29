@@ -55,6 +55,10 @@ constexpr TextLiteral LevelsText = Loc(
     "AnimationSlots.Ask.Levels",
     "{Count, plural, one {# level has} other {# levels have}} slot layers that use the slots to "
     "be removed, possibly for another skeleton: {Assets}");
+constexpr TextLiteral PrefabsText = Loc(
+    "AnimationSlots.Ask.Prefabs",
+    "{Count, plural, one {# prefab has} other {# prefabs have}} slot layers that use the slots to "
+    "be removed, possibly for another skeleton: {Assets}");
 constexpr TextLiteral UncheckedAssetsText =
     Loc("AnimationSlots.Ask.UncheckedAssets",
         "{Count, plural, one {# animation asset} other {# animation assets}} could not be checked: "
@@ -70,7 +74,8 @@ constexpr TextLiteral UncheckedFilesText =
         "{Count, plural, one {# asset file} other {# asset files}} could not be read.");
 constexpr TextLiteral LimitsText =
     Loc("AnimationSlots.Ask.Limits",
-        "Levels are checked as they were last saved. Slot names in game code are not checked.");
+        "Levels and prefabs are checked as they were last saved. Slot names in game code are "
+        "not checked.");
 constexpr TextLiteral ParagraphsText = Loc("AnimationSlots.Ask.Paragraphs", "{First}\n\n{Second}");
 constexpr TextLiteral ListText = Loc("AnimationSlots.Ask.List", "{First}, {Second}",
                                      {.note = "Joins the names of assets in a list."});
@@ -192,6 +197,10 @@ Text AnimationSlotEditQuestion(EditorPackageSet& packages, const AnimationSlotEd
         AddParagraph(text, Counted(LevelsText, packages, uses.levels.View(), allocator));
     }
 
+    if (!uses.prefabs.IsEmpty()) {
+        AddParagraph(text, Counted(PrefabsText, packages, uses.prefabs.View(), allocator));
+    }
+
     if (!uses.uncheckedAssets.IsEmpty()) {
         AddParagraph(
             text, Counted(UncheckedAssetsText, packages, uses.uncheckedAssets.View(), allocator));
@@ -216,7 +225,7 @@ Text AnimationSlotEditQuestion(EditorPackageSet& packages, const AnimationSlotEd
         return text;
     }
 
-    // 레벨과 코드는 슬롯이 없어질 때만 뜻이 있다.
+    // 레벨과 prefab과 코드는 슬롯이 없어질 때만 뜻이 있다.
     bool isLost = false;
     for (const AnimationSlotChange& change : uses.changes) {
         isLost = isLost || change.isLost;
@@ -251,7 +260,8 @@ bool AreSameAnimationSlotUses(const AnimationSlotUses& left,
 
     return HaveSameAssets(left.splitCompositions.View(), right.splitCompositions.View()) &&
            HaveSameAssets(left.uncheckedAssets.View(), right.uncheckedAssets.View()) &&
-           HaveSameAssets(left.levels.View(), right.levels.View());
+           HaveSameAssets(left.levels.View(), right.levels.View()) &&
+           HaveSameAssets(left.prefabs.View(), right.prefabs.View());
 }
 
 } // namespace rocks::editor

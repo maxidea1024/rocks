@@ -20,9 +20,10 @@ namespace rocks {
 
 // 컴포지션의 슬롯 트랙, 애니메이션 그래프의 슬롯 노드, 스켈레톤이 가진 슬롯이다.
 inline constexpr StringView AnimationSlotTagKey = "Animation.Slot";
-// 레벨에 있는 컴포넌트의 슬롯 레이어다.
+// 레벨이나 prefab에 저장한 컴포넌트의 슬롯 레이어다.
 inline constexpr StringView AnimationSlotLayerTagKey = "Animation.SlotLayer";
-// 속성을 읽을 수 없는 슬롯 노드가 있는 애니메이션 그래프다. 값은 늘 "true"다.
+// 읽을 수 없는 슬롯이 있는 에셋이다: 속성을 읽을 수 없는 슬롯 노드가 있는 애니메이션 그래프, 읽지
+// 못한 기록이 있는 레벨이나 prefab. 값은 늘 "true"다.
 inline constexpr StringView AnimationSlotUnreadableTagKey = "Animation.SlotUnreadable";
 // 쓰는 슬롯이 없다. 빈 이름의 글과 같아 슬롯의 이름이 될 수 없다.
 inline constexpr StringView NoAnimationSlotTagValue = "None";
