@@ -6,7 +6,7 @@
 
 레벨에서 고른 Actor를 복제하는 화면 쪽 설계다. 복제하고 기록하는 일은 [59장](59-ActorDuplicate.ko.md) `DuplicateActorsRecorded`가 한다. 편집 명령을 편집 모드에 먼저 묻는 규칙은 [51장](51-EditorModes.ko.md) STD336, gizmo 끌기는 [42장](42-LevelViewportEditing.ko.md) 42.8절이다.
 
-상태: 개정 4(2026-12-29 — DC1, DC2, DC3 구현, 빌드 전). 검증에서 바뀐 것은 61.9절에 있다.
+상태: 개정 5(2026-12-29 — DC1, DC2, DC3 구현과 리뷰 반영, 빌드 전). 검증에서 바뀐 것은 61.9절에 있다.
 
 ### 61.1 확인한 UE 5.8 사실
 
@@ -137,10 +137,11 @@ public:
 
 **Alt 끌기(DC3).** `LevelViewportGizmo`가 한다.
 
-- 시작 조건: STD440의 누름이고, 편집 모드의 대상이 없고, 모드의 `EditCommandState(Duplicate)`가 `Skip`이고, `CanRun`이고, `PlanActorDuplicate`가 거부한 것이 없다. 하나라도 아니면 누름을 받지 않는다. 기록의 제목은 "Duplicate and Transform"이다.
+- 시작 조건: STD440의 누름이고, Tryout이 돌지 않고, 편집 모드의 대상이 없고, 모드의 `EditCommandState(Duplicate)`가 `Skip`이고, `CanRun`이고, `PlanActorDuplicate`가 거부한 것이 없다. 하나라도 아니면 누름을 받지 않는다. 기록의 제목은 "Duplicate and Transform"이다.
 - 문턱을 넘은 첫 걸음에서 `DuplicateActors(offset 0, select)`를 이미 열린 Transaction 안에서 부르고, 사본으로 끌기 대상을 다시 모은 뒤 그 걸음을 쓴다. 복제할 목록은 끌기 대상이 아니라 문서의 선택이다. 끌기 대상에는 함께 고른 부착 자식이 없다. 끌기의 중심과 시작 틀은 그대로다.
 - 복제한 뒤에는 제자리로 돌아와 놓아도 사본을 남긴다. 실패하면 끌기를 되돌리고 실패 알림을 낸다.
-- 끄는 중에 Alt를 새로 누르면 그 걸음을 쓰기 전의 자리에 사본을 하나 남기고 선택은 그대로 둔다. 앞의 기록을 닫고 "Drop Duplicate"를 새로 열어, 그 뒤의 움직임까지 담는다(UE). 처음 움직인 뒤에만 한다. 조건은 시작 조건과 같고, 맞지 않으면 아무 일도 하지 않고 끌기를 이어 간다. 움직이기 전에 누른 Alt는 떼었다가 다시 눌러야 한다. 사본을 만들지 못하면 알림을 내고 끌기를 이어 간다.
+- 끄는 중에 Alt를 새로 누르면 그 걸음을 쓰기 전의 자리에 사본을 하나 남기고 선택은 그대로 둔다. 앞의 기록을 닫고 "Drop Duplicate"를 새로 열어, 그 뒤의 움직임까지 담는다(UE). 처음 움직인 뒤에만 한다. 조건은 시작 조건과 같고, 맞지 않으면 아무 일도 하지 않고 끌기를 이어 간다. 움직이기 전에 누른 Alt는 떼었다가 다시 눌러야 한다. 사본을 만들지 못하면 알림을 내고 끌기를 이어 간다. 마우스가 멈춰 있어도 누른 자리에서 바로 남긴다(UE). viewport에 초점이 있으면 키가 오고, 없으면 다음 움직임에서 본다.
+- UE와 다른 점: 모드의 답이 `Process`이면 UE는 Alt 누름을 받아 복제하지 않고 끈다. 여기서는 받지 않고 viewport의 원래 조작에 넘긴다. Alt 끌기가 원래 것을 옮기는 일이 없게 한다.
 
 ### 61.7 단계
 
@@ -164,7 +165,8 @@ UE는 복제를 편집 모드에 알린다(`ActorsDuplicatedNotify`). 듣는 모
 | `LevelEditCommands_*` | Duplicate가 지우지 않음, 모드가 `Skip`, `Process`, `Halt`일 때, gizmo를 끄는 동안, Tryout 중 |
 | `ActorFolders_Duplicate*` | 빈 폴더, 이름 번호, 부모와 하위 폴더를 함께, 부모만, 부착 자식, 다른 레벨의 사본, 부모가 다른 같은 이름, undo. 폴더 수 상한(65,536)은 Debug에서 폴더를 채우는 데 오래 걸려 시험하지 않는다 |
 | `OutlinerFolderActions_Duplicate*` | Actor와 폴더가 기록 하나, 사본의 폴더와 선택, 폴더만, 모두 거부, 실패하면 아무것도 남지 않음 |
-| `LevelViewportGizmo_AltDrag*` | 문턱 전에는 아무것도 바뀌지 않고 기록도 없음, 원래 것은 제자리, undo 하나로 사본이 사라지고 redo가 옮긴 자리로 되살림, 제자리로 돌아와도 사본이 남음, 부착 자식을 함께 고름, 회전과 크기 부위와 Ctrl+Alt는 받지 않음, 컴포넌트를 골랐을 때, 복제 실패와 그 뒤의 쓰기 실패, 끄는 중의 Alt(기록 둘), 움직이기 전의 Alt, capture를 잃음 |
+| `LevelViewportGizmo_AltDrag*` | 문턱 전에는 아무것도 바뀌지 않고 기록도 없음, 원래 것은 제자리, undo 하나로 사본이 사라지고 redo가 옮긴 자리로 되살림, 제자리로 돌아와도 사본이 남음, 부착 자식을 함께 고름, 회전과 크기 부위와 Ctrl+Alt는 받지 않음, Tryout 중, 컴포넌트를 골랐을 때, 복제 실패와 그 뒤의 쓰기 실패, 끄는 중의 Alt(기록 둘), 움직이기 전의 Alt, capture를 잃음 |
+| `LevelViewportMode_AltKeyDropsDuplicate` | 마우스가 멈춰 있을 때의 Alt, 누름 하나에 사본 하나, 되풀이와 Ctrl+Alt는 남기지 않음, 모드에 키가 가지 않음 |
 | self-test | Outliner의 Ctrl+D, 주 메뉴 Edit(`MainMenuEdit`)와 문맥 메뉴의 화면, 거부 알림의 화면(`OutlinerDuplicateRefused`), 폴더와 함께 복제한 Outliner(`OutlinerFolderDuplicate`), 검색 중의 Duplicate Hierarchy, Alt 끌기(`LevelViewportAltDrag`) |
 | 실제 에디터 | Asset Browser에 초점이 있을 때 Ctrl+D는 에셋만 복제하고 레벨을 바꾸지 않음. 패널마다 명령 목록이 달라 한 패널의 self-test로는 보지 못한다 |
 

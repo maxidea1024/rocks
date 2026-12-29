@@ -11,6 +11,7 @@
 #include <EditorBackend/WorldEditing/EditorWorldSource.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Shell/ShellTryoutState.h>
 #include <EditorViewport/Modes/EditorMode.h>
 #include <World/World.h>
 
@@ -26,6 +27,11 @@ constexpr StringView DropDuplicateTitle = "Drop Duplicate";
 } // namespace
 
 bool LevelViewportGizmo::ReadDuplicateActors(Array<ObjectHandle>& actors) const noexcept {
+    // 새 창의 Tryout 중에도 이 viewport는 편집 World를 보인다. Ctrl+D와 같이 하지 않는다.
+    if (tryout_ != nullptr && tryout_->IsTryoutInProgress()) {
+        return false;
+    }
+
     // 복제를 스스로 하거나 막는 모드에서는 끌어 복제하지 않는다.
     const EditorMode* mode = ActiveMode();
     if (mode != nullptr &&
@@ -60,14 +66,23 @@ bool LevelViewportGizmo::ReadDuplicateActors(Array<ObjectHandle>& actors) const 
 }
 
 bool LevelViewportGizmo::DuplicateForDrag() noexcept {
-    Array<ObjectHandle> actors(allocator_);
-    if (listened_ == nullptr || !ReadDuplicateActors(actors)) {
-        Log::Warning(LogLevelEditor,
-                     "The gizmo stopped the drag: the selection can no longer be duplicated");
+    const OutlinerEditTarget target = MakeOutlinerLevelTarget(allocator_, worldSource_);
+    if (listened_ == nullptr || target.world == nullptr) {
+        Log::Warning(LogLevelEditor, "The gizmo stopped the drag: the level was closed");
         return false;
     }
 
-    const OutlinerEditTarget target = MakeOutlinerLevelTarget(allocator_, worldSource_);
+    // 명령이 거부한 것이 아니라서 결과를 만들어 알린다.
+    CommandResult stopped;
+    stopped.status = CommandStatus::Failed;
+    Array<ObjectHandle> actors(allocator_);
+    if (!ReadDuplicateActors(actors)) {
+        Log::Warning(LogLevelEditor,
+                     "The gizmo stopped the drag: the selection can no longer be duplicated");
+        NotifyDuplication(notifications_, allocator_, *target.world, stopped, {});
+        return false;
+    }
+
     CommandHeader header;
     header.document = listened_->Id();
     header.transactionId = transaction_;
@@ -82,6 +97,7 @@ bool LevelViewportGizmo::DuplicateForDrag() noexcept {
     // 사본은 원래 것과 같은 자리라 끌기의 틀과 중심은 그대로다.
     if (!CollectTargets()) {
         Log::Warning(LogLevelEditor, "The gizmo cannot move the duplicated actors");
+        NotifyDuplication(notifications_, allocator_, *target.world, stopped, {});
         return false;
     }
 
@@ -91,14 +107,19 @@ bool LevelViewportGizmo::DuplicateForDrag() noexcept {
 }
 
 void LevelViewportGizmo::DropDuplicate() noexcept {
-    Array<ObjectHandle> actors(allocator_);
-    if (dragTarget_ != nullptr || listened_ == nullptr || !written_ || failed_ ||
-        EditorViewportGizmoModeOf(drag_.Part()) != EditorViewportGizmoMode::Translate ||
-        !ReadDuplicateActors(actors)) {
+    const OutlinerEditTarget target = MakeOutlinerLevelTarget(allocator_, worldSource_);
+    if (dragTarget_ != nullptr || listened_ == nullptr || target.world == nullptr || !written_ ||
+        failed_ || EditorViewportGizmoModeOf(drag_.Part()) != EditorViewportGizmoMode::Translate) {
         return;
     }
 
-    const OutlinerEditTarget target = MakeOutlinerLevelTarget(allocator_, worldSource_);
+    // 앞 걸음이 쓴 자리를 world 변환에 반영한다. 사본은 원래 것의 world 변환을 읽을 수 있다.
+    target.world->FlushDeferredEditEffects();
+    Array<ObjectHandle> actors(allocator_);
+    if (!ReadDuplicateActors(actors)) {
+        return;
+    }
+
     CommandHeader header;
     header.document = listened_->Id();
     header.transactionId = transaction_;

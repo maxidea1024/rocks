@@ -11,6 +11,8 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <World/Actor.generated.h>
+#include <World/World.h>
 
 // Outliner 복제 self-test다(Docs/Design/RocksStrata/61-DuplicateCommand.ko.md 61.8절): Ctrl+D가
 // 고른 Actor를 복제해 고르고, 복제할 수 없는 것은 알림으로 까닭을 말한다. 폴더만 고른 Duplicate는
@@ -24,6 +26,8 @@ namespace {
 constexpr StringView FolderDuplicateCapture = "OutlinerFolderDuplicate.ppm";
 // 복제할 수 없는 Actor의 알림이다.
 constexpr StringView DuplicateRefusedCapture = "OutlinerDuplicateRefused.ppm";
+// 복제할 수 없는 Actor의 이름이다.
+constexpr StringView UnsavedActorLabel = "SelfTestUnsaved";
 
 } // namespace
 
@@ -67,16 +71,32 @@ bool OutlinerView::CheckDuplicateCommand(ObjectHandle parent, ObjectHandle child
     expect(model_.ItemCount() == itemsBefore && document->Selection().Contains(child),
            "undo removes the copy and selects the source again");
 
-    // 복제할 수 없는 것만 고르면 아무것도 바꾸지 않고 알린다.
-    const ObjectHandle settings[] = {world->WorldSettingsActor()};
-    WarnOutlinerCommand(OutlinerActions::Select(Target(), settings),
-                        "select the self-test world settings");
+    // 복제할 수 없는 것만 고르면 아무것도 바꾸지 않고 알린다. World Settings는 고를 수 없으므로
+    // 저장하지 않는 Actor를 잠시 만든다.
+    SpawnParams params;
+    params.transient = true;
+    auto unsaved = world->SpawnActor<Actor>(params);
+    if (!expect(unsaved.IsOk(), "the self-test creates an actor that is not saved")) {
+        return false;
+    }
+
+    auto labeled = world->With<Actor>(unsaved.Value(), [](Actor& value) noexcept {
+        return value.SetLabel(UnsavedActorLabel).IsOk();
+    });
+    expect(labeled && labeled.Value(), "the self-test names the unsaved actor");
+    const ObjectHandle refused[] = {unsaved.Value()};
+    WarnOutlinerCommand(OutlinerActions::Select(Target(), refused),
+                        "select the self-test unsaved actor");
+    ScheduleRebuild(false);
     FlushRebuild();
+    expect(document->Selection().Count() == 1 && document->Selection().Contains(unsaved.Value()),
+           "the unsaved actor can be selected");
+    const uint32 itemsSelected = model_.ItemCount();
     const usize undoSelected = document->History().UndoCount();
     expect(commands_->Process(CommandShortcut(*commands_, GenericDuplicateCommand), false),
            "the Duplicate chord answers for an actor that cannot be duplicated");
     FlushRebuild();
-    expect(model_.ItemCount() == itemsBefore && document->History().UndoCount() == undoSelected,
+    expect(model_.ItemCount() == itemsSelected && document->History().UndoCount() == undoSelected,
            "a refused duplicate changes nothing");
     if (context.capture.IsBound() && context.drawFrames.IsBound()) {
         expect(context.drawFrames.Execute() && context.capture.Execute(DuplicateRefusedCapture),
@@ -85,7 +105,10 @@ bool OutlinerView::CheckDuplicateCommand(ObjectHandle parent, ObjectHandle child
 
     const ObjectHandle only[] = {child};
     WarnOutlinerCommand(OutlinerActions::Select(Target(), only), "select the self-test child");
+    WarnOutlinerFailure(world->DestroyActor(unsaved.Value()), "remove the self-test actor");
+    ScheduleRebuild(false);
     FlushRebuild();
+    expect(model_.ItemCount() == itemsBefore, "the unsaved self-test actor is gone");
     return passed;
 }
 

@@ -11,13 +11,18 @@
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <EditorViewport/Modes/EditorModeIds.h>
+#include <Object/ClassRef.h>
+#include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ManualClock.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/World.h>
 
 // 레벨 viewport gizmo의 복제 끌기 시험이다(Docs/Design/RocksStrata/61-DuplicateCommand.ko.md
@@ -36,6 +41,24 @@ namespace {
 
 constexpr StringView DuplicateDragTitle = "Duplicate and Transform";
 constexpr StringView DropTitle = "Drop Duplicate";
+// 회전 고리를 찾는 거리(픽셀)다.
+constexpr int32 RingSearchPixels = 400;
+
+// 켜 두면 등록에 실패하는 component다(사본을 만들지 못하게 한다).
+bool g_failRegister = false;
+
+class FailingPart final : public Component {
+    ROCKS_NATIVE_TYPE(FailingPart, Component, 0x3c91e7d25ab8046full, 0xa17f4be8d3065c92ull)
+
+public:
+    explicit FailingPart(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+    Result<void> OnRegister() noexcept override {
+        return g_failRegister ? Result<void>::Failure(ErrorCode::DependencyFailed)
+                              : Component::OnRegister();
+    }
+};
 
 // 열린 레벨과 창에 붙은 viewport 패널이다. 원점의 Actor 하나를 고른 채 시작한다.
 struct DragScene {
@@ -45,9 +68,14 @@ struct DragScene {
         auto shaper =
             SharedPtr<ui::test::ToolElementsTestShaper>::TryMake(env.allocator, env.allocator);
         auto host = SharedPtr<ui::Overlay>::TryMake(env.allocator, env.allocator);
+        auto notices =
+            shaper ? SharedPtr<ui::NotificationList>::TryMake(
+                         env.allocator, env.allocator, SharedPtr<ui::TextShaper>(shaper.Value()),
+                         ui::Platform{})
+                   : Result<SharedPtr<ui::NotificationList>>::Failure(ErrorCode::OutOfMemory);
         ProvideModeServices(modes);
         auto registered = RegisterScriptedMode(modes, script, "A", 1);
-        if (!shaper || !host || !registered || !scene.Start(env)) {
+        if (!shaper || !host || !notices || !registered || !scene.Start(env)) {
             return;
         }
 
@@ -56,15 +84,21 @@ struct DragScene {
             env.allocator, env.allocator, *scene.levels, shaper.Value(),
             LevelViewportPanelArgs{.views = &scene.views,
                                    .commands = &scene.commands,
+                                   .tryout = &tryout,
                                    .tracker = &scene.tracker,
-                                   .modes = &modes});
-        if (!made || !made.Value()->Initialize() || !host.Value()->TryAddChild(made.Value())) {
+                                   .modes = &modes,
+                                   .notifications = &notifications});
+        if (!made || !made.Value()->Initialize() || !host.Value()->TryAddChild(made.Value()) ||
+            !host.Value()->TryAddSlot(notices.Value(), 1)) {
             return;
         }
 
         panel = made.Value();
+        list = notices.Value();
         app.SetClock(clock.Function());
         app.SetRoot(host.Value());
+        app.SetNotificationList(list);
+        notifications.Attach(list, {});
         clock.Advance(ViewportPanelFrameSeconds);
         app.BeginFrame();
         if (!app.PrepareLayout(ui::Geometry::Root(ViewportPanelFrameSize, {}), 1) ||
@@ -79,7 +113,9 @@ struct DragScene {
     }
 
     ~DragScene() {
+        notifications.Detach();
         app.SetRoot({});
+        list.Reset();
         panel.Reset();
         token.Reset();
     }
@@ -108,6 +144,37 @@ struct DragScene {
 
         pointer.pixel = *handle;
         return true;
+    }
+
+    // 원점에 놓인 gizmo의 회전 고리에 포인터를 둔다.
+    bool GrabRing() noexcept {
+        const auto projection = EditorViewportProjection::Make(
+            panel->Viewport().Navigation().Camera(), panel->Viewport().PixelSize());
+        const Optional<Vec2d> center =
+            projection ? projection->WorldToPixel(Vec3d()) : Optional<Vec2d>();
+        if (!center) {
+            return false;
+        }
+
+        for (int32 step = 0; step < RingSearchPixels; ++step) {
+            pointer.pixel = Vec2d(center->x + step, center->y);
+            gizmo->OnHover(Optional<EditorViewportPointer>(pointer));
+            const EditorViewportGizmoPart part = gizmo->Hovered();
+            if (part != EditorViewportGizmoPart::None &&
+                EditorViewportGizmoModeOf(part) == EditorViewportGizmoMode::Rotate) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 저장하지 않아 복제할 수 없는 Actor다.
+    ObjectHandle SpawnUnsaved() noexcept {
+        SpawnParams params;
+        params.transient = true;
+        auto spawned = world->SpawnActor<Actor>(params);
+        return spawned ? spawned.Value() : ObjectHandle();
     }
 
     bool Press(bool alt) noexcept {
@@ -205,8 +272,11 @@ struct DragScene {
     ModeScript script;
     EditorModeManager modes;
     EditorModeToken token;
+    ViewportPanelTryout tryout;
+    EditorNotifications notifications;
     ui::ManualClock clock;
     ui::Application app;
+    SharedPtr<ui::NotificationList> list;
     SharedPtr<LevelViewportPanel> panel;
     LevelViewportGizmo* gizmo = nullptr;
     World* world = nullptr;
@@ -331,7 +401,21 @@ TEST(LevelViewportGizmo_AltDragRefusals) {
     REQUIRE(drag.Press(false));
     drag.Release();
     CHECK(refuses());
+
+    // 회전 고리도 Alt가 없을 때만 잡힌다.
+    drag.gizmo->SetMode(EditorViewportGizmoMode::Rotate);
+    REQUIRE(drag.GrabRing());
+    REQUIRE(drag.Press(false));
+    drag.Release();
+    CHECK(refuses());
     drag.gizmo->SetMode(EditorViewportGizmoMode::Translate);
+    REQUIRE(drag.Grab(Vec3d()));
+
+    // Tryout이 도는 동안 편집 레벨에 사본을 만들지 않는다(새 창에서 돌면 이 viewport는 편집 World를
+    // 보인다).
+    drag.tryout.inProgress = true;
+    CHECK(refuses());
+    drag.tryout.inProgress = false;
 
     // 모드가 복제를 맡거나 막는다.
     REQUIRE(drag.modes.Activate("A"));
@@ -348,19 +432,22 @@ TEST(LevelViewportGizmo_AltDragRefusals) {
     const ObjectHandle component[] = {drag.source, ViewportPanelRoot(*drag.world, drag.source)};
     REQUIRE(OutlinerActions::Select(drag.Target(), component).IsSuccess());
     CHECK(refuses());
-    const ObjectHandle mixed[] = {drag.world->WorldSettingsActor(), drag.source};
+    const ObjectHandle unsaved = drag.SpawnUnsaved();
+    REQUIRE(!unsaved.IsNull());
+    const ObjectHandle mixed[] = {unsaved, drag.source};
     REQUIRE(OutlinerActions::Select(drag.Target(), mixed).IsSuccess());
+    REQUIRE(drag.Selection().Count() == 2);
     CHECK(refuses());
-    CHECK(drag.ActorCount() == actors && drag.History().UndoCount() <= undos + 2);
+    CHECK(drag.ActorCount() == actors + 1 && drag.History().UndoCount() == undos + 2);
 
     // 막힌 것이 없으면 받는다(위의 누름이 자리를 잃어 거부된 것이 아니다).
     REQUIRE(drag.SelectOnly(drag.source));
     REQUIRE(drag.Press(true));
     drag.Release();
-    CHECK(drag.ActorCount() == actors);
+    CHECK(drag.ActorCount() == actors + 1 && drag.list->Count() == 0);
 }
 
-// 누른 뒤 복제할 수 없게 되면 끌기를 되돌린다.
+// 누른 뒤 복제할 수 없게 되면 끌기를 되돌리고 알린다.
 TEST(LevelViewportGizmo_AltDragFailureChangesNothing) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -378,7 +465,70 @@ TEST(LevelViewportGizmo_AltDragFailureChangesNothing) {
     CHECK(drag.ActorCount() == actors && drag.IsAt(drag.source, 0.0));
     CHECK(drag.History().UndoCount() == undos);
     CHECK(drag.Selection().Count() == 1 && drag.Selection().Contains(drag.source));
+    CHECK(drag.list->Count() == 1);
     REQUIRE(drag.modes.Activate(SelectionModeId));
+}
+
+// 사본을 만들지 못하면 알린다. 복제 끌기는 되돌리고, 끄는 중의 Alt는 끌기를 이어 간다.
+TEST(LevelViewportGizmo_AltDragCopyFails) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    auto part = RegisterNativeClass<FailingPart>(env.types);
+    REQUIRE(part);
+    {
+        DragScene drag(env);
+        REQUIRE(drag.ready);
+        REQUIRE(drag.world->AddComponent<FailingPart>(drag.source));
+        const usize actors = drag.ActorCount();
+        const usize undos = drag.History().UndoCount();
+        REQUIRE(drag.Press(true));
+        g_failRegister = true;
+        drag.Drag(20.0);
+        drag.Drag(20.0);
+        drag.Release();
+        g_failRegister = false;
+        CHECK(!drag.gizmo->IsDragging() && !drag.History().IsOpen());
+        CHECK(drag.ActorCount() == actors && drag.IsAt(drag.source, 0.0));
+        CHECK(drag.History().UndoCount() == undos && drag.list->Count() == 1);
+        CHECK(drag.Selection().Count() == 1 && drag.Selection().Contains(drag.source));
+
+        REQUIRE(drag.Grab(Vec3d()) && drag.Press(false));
+        drag.Drag(20.0);
+        const double dropped = drag.X(drag.source);
+        g_failRegister = true;
+        drag.Alt(true);
+        g_failRegister = false;
+        CHECK(drag.ActorCount() == actors && drag.list->Count() == 2);
+        CHECK(drag.gizmo->IsDragging());
+        drag.Drag(20.0);
+        drag.Release();
+        CHECK(drag.X(drag.source) > dropped + 1.0);
+        CHECK(drag.History().UndoCount() == undos + 2);
+    }
+
+    CHECK(env.types.Unregister(part.Value()));
+}
+
+// 복제한 뒤의 쓰기가 실패하면 사본까지 되돌린다.
+TEST(LevelViewportGizmo_AltDragWriteFailsAfterTheCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    DragScene drag(env);
+    REQUIRE(drag.ready);
+    const usize actors = drag.ActorCount();
+    const usize undos = drag.History().UndoCount();
+    REQUIRE(drag.Press(true));
+    drag.Drag(20.0);
+    CHECK(drag.ActorCount() == actors + 1);
+    // 다른 배타 상호작용이 선 동안의 명령은 Busy로 거부된다.
+    REQUIRE(drag.History().BeginExclusiveInteraction());
+    drag.Drag(20.0);
+    drag.History().EndExclusiveInteraction();
+    drag.Release();
+    CHECK(!drag.gizmo->IsDragging() && !drag.History().IsOpen());
+    CHECK(drag.ActorCount() == actors && drag.IsAt(drag.source, 0.0));
+    CHECK(drag.History().UndoCount() == undos);
+    CHECK(drag.Selection().Count() == 1 && drag.Selection().Contains(drag.source));
 }
 
 // 끄는 중에 Alt를 새로 누르면 그 자리에 사본을 하나 남기고 원래 것을 계속 끈다. 기록은 둘이다.

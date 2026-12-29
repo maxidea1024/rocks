@@ -517,6 +517,21 @@ void LevelViewportGizmo::OnDrag(const EditorViewportPointer& pointer) noexcept {
     StepDrag(pointer.pixel);
 }
 
+bool LevelViewportGizmo::OnAltPressed(bool control) noexcept {
+    if (!drag_.IsActive() || dragTarget_ != nullptr) {
+        return false;
+    }
+
+    // 다음 걸음이 같은 누름을 다시 세지 않는다.
+    altHeld_ = true;
+    if (!control) {
+        DropDuplicate();
+        viewport_.RequestRedraw();
+    }
+
+    return true;
+}
+
 void LevelViewportGizmo::OnRelease(const EditorViewportPointer& pointer) noexcept {
     if (!drag_.IsActive()) {
         return;
