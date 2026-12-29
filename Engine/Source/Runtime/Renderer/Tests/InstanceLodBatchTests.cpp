@@ -237,6 +237,36 @@ TEST(InstanceLodScene_ListsChangeTheShape) {
     CHECK(bench.scene.ShapeFrame(0) == bench.frame);
 }
 
+// 자리마다의 값(random, custom data)은 깊이가 머티리얼을 읽을 때만 모양을 바꾼다. 셋째 LOD만
+// masked여도 바뀐 것이다: 정적 그림자 캐시가 옛 구멍을 남기지 않는다.
+TEST(InstanceLodScene_MaskedLodFollowsInstanceValues) {
+    SystemAllocator allocator;
+    renderer_test::TestMaterialOptions options;
+    options.blendMode = BlendMode::Masked;
+    options.usesOpacityMask = true;
+    const renderer_test::TestMaterial masked(allocator, options);
+    InstanceLodBench bench;
+    REQUIRE(bench.ready && masked.ready && bench.materials.table.Add(OtherId, masked.Desc()));
+    REQUIRE(bench.Fill());
+    const auto sendRandom = [&](float random) noexcept {
+        GroupUpdate update(allocator, GroupId(0), LodGroupValues(70));
+        GroupUpdate::Push(update.randomSlots, 3u);
+        GroupUpdate::Push(update.randoms, random);
+        SceneChangeList changes;
+        changes.instanceGroupUpdates =
+            Span<const render::RenderInstanceGroupUpdate>(&update.View(), 1);
+        return bench.Apply(changes);
+    };
+    REQUIRE(bench.Apply(SceneChangeList{}) && sendRandom(0.25f));
+    CHECK(bench.scene.ShapeFrame(0) < bench.frame);
+
+    LodList list;
+    list.lods[2].sectionMaterials = Span<const RenderMaterialId>(OtherIds, 1);
+    REQUIRE(bench.SendLods(GroupId(0), list.View()) && bench.Apply(SceneChangeList{}));
+    REQUIRE(bench.scene.ShapeFrame(0) < bench.frame && sendRandom(0.75f));
+    CHECK(bench.scene.ShapeFrame(0) == bench.frame);
+}
+
 // 기다리는 섹션, 하늘 섹션, 메시와 머티리얼의 사용자는 모든 LOD를 세고 함께 놓는다.
 TEST(InstanceLodScene_ReleasesWhatItCounts) {
     SystemAllocator allocator;
