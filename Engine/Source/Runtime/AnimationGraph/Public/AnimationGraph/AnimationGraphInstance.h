@@ -430,7 +430,7 @@ private:
 
     // --- 평가 ---
     // Evaluate의 본문이다. 밖에서 남길 자세의 시작과 끝을 알린다.
-    Result<void> EvaluateGraph(const RequiredBones& required, Pose& pose, CurveSet& curves,
+    Result<void> EvaluateGraph(const RequiredBones& required, Pose& pose, PoseChannels& channels,
                                const AnimationGraphEvaluation& options) noexcept;
     Result<void> SizeWorkPose(Array<Transform3f>& pose) noexcept;
 

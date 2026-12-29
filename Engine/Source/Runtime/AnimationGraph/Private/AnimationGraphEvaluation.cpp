@@ -19,7 +19,7 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
     // 노드가 받는 isQuery로 정하지 않는다. 같은 전이 그래프를 되풀이하는 평가가 그 값을 켠다.
     if (captures_ && !options.isQuery) {
         captures_->Begin();
-        auto evaluated = EvaluateGraph(required, pose, curves, options);
+        auto evaluated = EvaluateGraph(required, pose, channels, options);
         captures_->End(evaluated.IsOk());
         if (captures_->IsEmpty()) {
             captures_.Reset();
@@ -29,11 +29,12 @@ Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pos
     }
 #endif
 
-    return EvaluateGraph(required, pose, curves, options);
+    return EvaluateGraph(required, pose, channels, options);
 }
 
 Result<void>
-AnimationGraphInstance::EvaluateGraph(const RequiredBones& required, Pose& pose, CurveSet& curves,
+AnimationGraphInstance::EvaluateGraph(const RequiredBones& required, Pose& pose,
+                                      PoseChannels& channels,
                                       const AnimationGraphEvaluation& options) noexcept {
     ROCKS_ASSERT(unit_);
     const PoseSkeleton& bones = unit_->Binding().Bones();

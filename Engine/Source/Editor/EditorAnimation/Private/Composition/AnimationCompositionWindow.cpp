@@ -745,13 +745,17 @@ Result<void> AnimationCompositionWindow::FillStatusMenu(ui::MenuBuilder& menu) n
     const WeakPtr<AnimationCompositionWindow> weak(SharedFromThis());
     if (status.state == AnimationCompositionState::HasIssues) {
         for (const AnimationCompositionProblem& problem : edits_.Problems()) {
+            auto show = Delegate<void()>::TryCreateLambda(allocator_, [weak, problem]() noexcept {
+                if (const auto self = weak.Lock()) {
+                    self->ShowProblem(problem);
+                }
+            });
+            if (!show) {
+                return Result<void>::Failure(show.Error());
+            }
+
             menu.AddEntry(AnimationCompositionIssueText(problem.diagnostic),
-                          {.execute = Delegate<void()>::CreateLambda([weak, problem]() noexcept {
-                               if (const auto self = weak.Lock()) {
-                                   self->ShowProblem(problem);
-                               }
-                           }),
-                           .icon = look.icon});
+                          {.execute = Move(show.Value()), .icon = look.icon});
         }
 
         return Result<void>::Success();
@@ -767,12 +771,12 @@ Result<void> AnimationCompositionWindow::FillStatusMenu(ui::MenuBuilder& menu) n
             continue;
         }
 
-        const AnimationCompositionProblem at{.kind = AnimationTimelineItemKind::Track,
-                                             .number = edits_.TrackNumber(track)};
+        const uint32 number = edits_.TrackNumber(track);
         menu.AddEntry(AnimationCompositionShortTrackText(),
-                      {.execute = Delegate<void()>::CreateLambda([weak, at]() noexcept {
+                      {.execute = Delegate<void()>::CreateLambda([weak, number]() noexcept {
                            if (const auto self = weak.Lock()) {
-                               self->ShowProblem(at);
+                               self->ShowProblem(
+                                   {.kind = AnimationTimelineItemKind::Track, .number = number});
                            }
                        }),
                        .icon = look.icon});

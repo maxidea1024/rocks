@@ -190,14 +190,14 @@ TEST(AnimationGraphPoseCapture_QueriesDoNotCount) {
     AnimationGraphEvaluation query;
     query.isQuery = true;
     for (uint32 count = 0; count <= AnimationPoseCaptureEvaluations; ++count) {
-        REQUIRE(graph.Evaluate(scene.clips.required, scene.pose, scene.poseCurves, query));
+        REQUIRE(graph.Evaluate(scene.clips.required, scene.pose, scene.poseChannels, query));
     }
 
     CHECK(IsState(graph, MainKey(1), State::Waiting));
     REQUIRE(scene.Evaluate());
     CHECK(ShowsX(graph, MainKey(1), 7.0f));
     const uint64 evaluation = graph.DebugCapturedPose(MainKey(1))->evaluation;
-    REQUIRE(graph.Evaluate(scene.clips.required, scene.pose, scene.poseCurves, query));
+    REQUIRE(graph.Evaluate(scene.clips.required, scene.pose, scene.poseChannels, query));
     CHECK(ShowsX(graph, MainKey(1), 7.0f) &&
           graph.DebugCapturedPose(MainKey(1))->evaluation == evaluation);
 }
@@ -226,7 +226,7 @@ TEST(AnimationGraphPoseCapture_FailedUpdateKeepsNothing) {
     AnimationGraphStep step;
     step.deltaSeconds = 0.125;
     const auto evaluate = [&]() noexcept {
-        return graph.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+        return graph.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
     };
     REQUIRE(graph.Update(step) && evaluate());
     REQUIRE(ShowsX(graph, MainKey(1), 7.0f));
@@ -441,7 +441,7 @@ TEST(AnimationGraphPoseCapture_OnlyTheEvaluatedBones) {
     RequiredBones required(scene.Memory());
     const uint16 last[] = {Child};
     REQUIRE(BuildBoneChains(scene.clips.bones, last, required) && Ask(*scene.graph, MainKey(1)));
-    REQUIRE(scene.graph->Evaluate(required, scene.pose, scene.poseCurves));
+    REQUIRE(scene.graph->Evaluate(required, scene.pose, scene.poseChannels));
     REQUIRE(IsState(*scene.graph, MainKey(1), State::Captured));
     const AnimationCapturedPose& pose = *scene.graph->DebugCapturedPose(MainKey(1));
     CHECK(pose.component.Size() == PlayBoneCount && pose.bones.Size() == 2 &&
@@ -468,16 +468,16 @@ TEST(AnimationGraphPoseCapture_NeverChangesTheResult) {
         AnimationGraphStep step;
         step.deltaSeconds = 0.125;
         Pose pose(scene.Memory());
-        CurveSet curves(scene.Memory());
+        PoseChannels channels(scene.Memory());
         REQUIRE(pose.Reset(scene.clips.bones) && graph.Update(step));
         // 버퍼의 자리를 먼저 잡아, 뒤에는 남기는 데만 할당한다.
         for (uint32 warm = 0; warm < 8; ++warm) {
-            REQUIRE(graph.Evaluate(scene.clips.required, pose, curves));
+            REQUIRE(graph.Evaluate(scene.clips.required, pose, channels));
         }
 
         REQUIRE(Ask(graph, keys));
         failing.FailOnAttempt(attempt + 1);
-        const auto evaluated = graph.Evaluate(scene.clips.required, pose, curves);
+        const auto evaluated = graph.Evaluate(scene.clips.required, pose, channels);
         complete = failing.Attempts() <= attempt;
         failing.DisableFailure();
         REQUIRE(evaluated);
@@ -485,8 +485,9 @@ TEST(AnimationGraphPoseCapture_NeverChangesTheResult) {
             CHECK(SameBits(pose.Local()[bone], scene.pose.Local()[bone]));
         }
 
-        REQUIRE(curves.Size() == scene.poseCurves.Size());
-        CHECK(curves.Get(scene.N("Smile")) == scene.poseCurves.Get(scene.N("Smile")));
+        REQUIRE(channels.curves.Size() == scene.poseChannels.curves.Size());
+        CHECK(channels.curves.Get(scene.N("Smile")) ==
+              scene.poseChannels.curves.Get(scene.N("Smile")));
         uint32 missing = 0;
         for (const Key& key : keys) {
             CHECK(graph.DebugCapturedPose(key) != nullptr);
@@ -496,7 +497,7 @@ TEST(AnimationGraphPoseCapture_NeverChangesTheResult) {
         // 그 노드 하나만 없고, 다음 평가에는 있다.
         CHECK(missing == (complete ? 0u : 1u));
         failures += complete ? 0u : 1u;
-        REQUIRE(graph.Evaluate(scene.clips.required, pose, curves));
+        REQUIRE(graph.Evaluate(scene.clips.required, pose, channels));
         CHECK(ShowsX(graph, keys[0], 7.0f) && ShowsX(graph, keys[1], 7.0f) &&
               ShowsX(graph, keys[2], 4.0f) && ShowsX(graph, keys[3], 10.0f));
     }

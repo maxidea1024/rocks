@@ -134,7 +134,7 @@ Result<void> AnimationPoseCaptures::Fill(AnimationCapturedPose& out, AnimationPo
         return copied;
     }
 
-    if (auto copied = OverrideCurves(out.curves, pose.Curves()); !copied) {
+    if (auto copied = OverrideCurves(out.curves, pose.Channels().curves); !copied) {
         return copied;
     }
 
