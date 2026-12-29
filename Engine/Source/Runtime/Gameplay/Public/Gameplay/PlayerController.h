@@ -2,10 +2,10 @@
 
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Containers/Array.h>
-#include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Controller.h>
+#include <Gameplay/GameScreenState.h>
 #include <Gameplay/PlayerInputInterceptor.h>
 #include <Gameplay/PlayerSceneView.h>
 #include <Input/InputState.h>
@@ -180,10 +180,10 @@ public:
     bool HitResultUnderFinger(uint32 finger, const QueryFilter& filter, bool traceComplex,
                               HitResult& hit) const noexcept;
 
-    // 지금 마우스 커서의 자리다(UE GetMousePosition). 게임 화면 왼쪽 위가 (0, 0)인 pixel이고,
-    // 화면을 나눠도 화면 전체 기준이다. PlayerInput()의 스냅숏이 아니라 입력 원천의 지금 값이라, 한
-    // 프레임의 어디에서 불러도 같다. 커서 자리를 모르면(입력 원천이 없음, 커서가 화면을 벗어남)
-    // 거짓이고 x·y를 바꾸지 않는다. 게임 스레드 전용이다.
+    // 마우스 커서의 자리다(UE GetMousePosition). 게임 화면 왼쪽 위가 (0, 0)인 pixel이고, 화면을
+    // 나눠도 화면 전체 기준이다. PlayerInput()과 달리 메뉴나 게임 UI가 입력을 가져간 동안에도
+    // 맞는다. 커서 자리를 모르면(커서가 화면을 벗어남, 화면이 없음, 이 기기의 플레이어가 아님)
+    // 거짓이고 x·y를 바꾸지 않는다. 값은 프레임 시작의 것이다. 게임 스레드 전용이다.
     //
     // 사용 예(화면에서 커서가 있는 비율):
     //   float x = 0.0f;
@@ -410,9 +410,9 @@ public:
         gestures_.Reset();
     }
 
-    // 게임 화면의 크기를 넣는다(GameInstance::SetGameViewportSize가 부른다).
-    void SetGameViewportSize(IntVec2 size) noexcept {
-        gameViewportSize_ = size;
+    // 게임 화면의 상태를 넣는다(GameInstance::SetGameScreen이 부른다).
+    void SetGameScreen(const GameScreenState& screen) noexcept {
+        gameScreen_ = screen;
     }
 
     // 터치 제스처 인식(Pinch·Rotate·Flick — Docs/Design/TouchInput.ko.md 5.1절)을 켜고 끈다. 명시로
@@ -484,7 +484,7 @@ public:
     void ClearPlayer() noexcept {
         player_ = {};
         hasSceneView_ = false;
-        gameViewportSize_ = {};
+        gameScreen_ = {};
         inputSource_ = nullptr;
         gamepad_ = 0;
         actionInput_.SetUserSettings(nullptr);
@@ -669,7 +669,7 @@ private:
     ROCKS_NATIVE() bool inputEvaluationFailing_ = false;
     ROCKS_NATIVE() PlayerSceneView sceneView_;
     ROCKS_NATIVE() bool hasSceneView_ = false;
-    ROCKS_NATIVE() IntVec2 gameViewportSize_;
+    ROCKS_NATIVE() GameScreenState gameScreen_;
     // 모르는 clickKeys 이름을 한 번 알렸다.
     ROCKS_NATIVE() bool warnedClickKey_ = false;
     // 마우스와 손가락마다 지금 가리키는 것이다(들어옴을 보낸 대상).

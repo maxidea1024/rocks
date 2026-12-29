@@ -360,8 +360,7 @@ void TryoutGameScreen::ShareSceneView(GameInstanceClient& client) noexcept {
         view.Value().cursorOverWorld = viewport == nullptr || viewport->IsCursorOverWorld();
     }
 
-    (void)client.WithInstance([&view, size](GameInstance& instance) noexcept {
-        (void)instance.SetGameViewportSize(size);
+    (void)client.WithInstance([&view](GameInstance& instance) noexcept {
         if (instance.LocalPlayerCount() == 0) {
             return;
         }

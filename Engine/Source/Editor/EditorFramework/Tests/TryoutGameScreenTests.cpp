@@ -314,6 +314,7 @@ TEST(TryoutGameScreen_SharesTheSceneViewWithTheGame) {
         CHECK(SceneViewOf(session).HasValue());
 
         REQUIRE(screen.View()->Arrange(ui::Geometry::Root({320.0f, 200.0f}, {})));
+        REQUIRE(session.Step());
         screen.Update(*session.Client());
         CHECK(ViewportSizeOf(session) == IntVec2(320, 200));
 

@@ -1427,8 +1427,6 @@ void ScreenHost::ShareSceneView(GameInstanceClient* client, const ScreenView* vi
 
     // 첫 플레이어가 화면 전체를 본다. 플레이어가 없으면 넣을 곳이 없다.
     (void)client->WithInstance([this, view](GameInstance& instance) noexcept {
-        (void)instance.SetGameViewportSize(
-            IntVec2(static_cast<int32>(width_), static_cast<int32>(height_)));
         const ObjectHandle first = instance.LocalPlayerAt(0);
         (void)(view != nullptr ? instance.SetLocalPlayerView(first, PlayerViewOf(*view))
                                : instance.ClearLocalPlayerView(first));

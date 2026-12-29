@@ -4,6 +4,7 @@
 #include <Config/CVarCommand.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Optional.h>
 #include <Core/ScopeExit.h>
 #include <Engine/ClassAssetHolder.h>
@@ -284,16 +285,15 @@ Result<void> GameInstance::ClearLocalPlayerView(ObjectHandle player) noexcept {
                            [](LocalPlayer& local) noexcept { local.hasSceneView_ = false; });
 }
 
-Result<void> GameInstance::SetGameViewportSize(IntVec2 size) noexcept {
-    if (size.x < 0 || size.y < 0) {
+Result<void> GameInstance::SetGameScreen(const GameScreenState& screen) noexcept {
+    const bool placed = screen.mousePosition.HasValue();
+    const Vec2 mouse = placed ? screen.mousePosition.Value() : Vec2();
+    if (screen.size.x < 0 || screen.size.y < 0 || !math::IsFinite(mouse.x) ||
+        !math::IsFinite(mouse.y)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (size == gameViewportSize_) {
-        return Result<void>::Success();
-    }
-
-    gameViewportSize_ = size;
+    gameScreen_ = screen;
     if (currentWorld_ == nullptr) {
         return Result<void>::Success();
     }
@@ -306,7 +306,7 @@ Result<void> GameInstance::SetGameViewportSize(IntVec2 size) noexcept {
         if (!controller.IsNull() && currentWorld_->HasActor(controller)) {
             (void)currentWorld_->With<PlayerController>(
                 controller,
-                [size](PlayerController& value) noexcept { value.SetGameViewportSize(size); });
+                [&screen](PlayerController& value) noexcept { value.SetGameScreen(screen); });
         }
     }
 
@@ -703,7 +703,7 @@ Result<void> GameInstance::AttachPlayer(World& world, ObjectHandle player,
     return world.With<PlayerController>(controller, [&](PlayerController& value) noexcept {
         if (local) {
             value.SetPlayer(player, input, gamepad, settings);
-            value.SetGameViewportSize(gameViewportSize_);
+            value.SetGameScreen(gameScreen_);
         } else {
             value.SetRemotePlayer(player);
         }
@@ -1805,6 +1805,14 @@ Result<void> GameInstanceClient::OnEngineStart(Engine& engine) noexcept {
         game.config_ = &config_;
         game.services_ = &services_;
         game.netMode_ = config_.netMode;
+        GameScreenState screen;
+        screen.size = config_.gameScreenSize;
+        if (auto shown = game.SetGameScreen(screen); !shown) {
+            Log::Error(LogGameplay, "The game screen size is not valid ({Width}x{Height})",
+                       screen.size.x, screen.size.y);
+            return shown;
+        }
+
         // 2) OnInit(UE ReceiveInit) → 3) GameInstance Subsystem → 4) OnPostInit.
         if (auto init = game.OnInit(); !init) {
             Log::Error(LogGameplay, "GameInstance OnInit failed: {Error}",
