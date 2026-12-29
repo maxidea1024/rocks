@@ -66,6 +66,9 @@ struct FontManagerRig {
     AssetLease Load(uint64 id) noexcept;
     // Font를 로드해 provider로 푼다. 실패하면 null이다.
     UniquePtr<ResolvedFontSpec> Resolve(FontAssetProvider& provider) noexcept;
+    // 아무도 쥐지 않은 패키지가 모두 내려갈 때까지 진행한다. 의존은 그것을 쥔 패키지보다 한 번 늦게
+    // 내려간다.
+    bool Drain() noexcept;
     // saved를 디스크의 내용으로 삼고 id를 새 판으로 바꾼다.
     bool Refresh(SavedFonts& saved, uint64 id) noexcept;
 

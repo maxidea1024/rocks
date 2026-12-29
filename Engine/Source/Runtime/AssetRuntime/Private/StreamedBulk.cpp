@@ -391,10 +391,12 @@ void OpenJob(void* context) noexcept {
 
     {
         platform::LockGuard lock(system.mutex);
-        file->phase =
-            failure == ErrorCode::None ? StreamedFilePhase::Open : StreamedFilePhase::Failed;
-        file->failure = failure;
-        file->file = handle;
+        if (failure == ErrorCode::None) {
+            file->phase = StreamedFilePhase::Open;
+            file->file = handle;
+        } else {
+            system.FailOpen(*file, failure, failure == ErrorCode::OutOfMemory);
+        }
     }
 
     system.ReleaseFile(file);
@@ -572,6 +574,7 @@ void StreamedBulkSystem::Cancel(StreamedBulkReadOp* op) noexcept {
         platform::LockGuard lock(mutex);
         if (op->phase == StreamedReadPhase::Queued) {
             RemoveFrom(queue, op);
+            ForgetPassedFailure(*op->file);
             op->phase = StreamedReadPhase::Finishing;
             op->finishError = ErrorCode::Cancelled;
             finish = true;
@@ -679,6 +682,30 @@ void StreamedBulkSystem::Shutdown() noexcept {
     }
 }
 
+void StreamedBulkSystem::FailOpen(StreamedBulkFileRecord& file, ErrorCode failure,
+                                  bool passes) noexcept {
+    file.phase = StreamedFilePhase::Failed;
+    file.failure = failure;
+    file.failurePasses = passes;
+    ForgetPassedFailure(file);
+}
+
+void StreamedBulkSystem::ForgetPassedFailure(StreamedBulkFileRecord& file) noexcept {
+    if (file.phase != StreamedFilePhase::Failed || !file.failurePasses) {
+        return;
+    }
+
+    for (const StreamedBulkReadOp* op : queue) {
+        if (op->file == &file) {
+            return;
+        }
+    }
+
+    file.phase = StreamedFilePhase::Closed;
+    file.failure = ErrorCode::None;
+    file.failurePasses = false;
+}
+
 void StreamedBulkSystem::Dispatch() noexcept {
     for (;;) {
         StreamedBulkReadOp* submit = nullptr;
@@ -713,6 +740,7 @@ void StreamedBulkSystem::Dispatch() noexcept {
                 best->phase = StreamedReadPhase::Finishing;
                 best->finishError = file.failure;
                 failed = best;
+                ForgetPassedFailure(file);
             } else {
                 // 진행 목록 push가 실패하면 IO를 시작하지 않고 그 오류로 끝낸다.
                 RemoveFrom(queue, best);
@@ -730,15 +758,14 @@ void StreamedBulkSystem::Dispatch() noexcept {
 
         if (open != nullptr) {
             if (auto ran = worker.Run(OpenJob, open); !ran) {
-                // 열기는 지금 스레드에서 돌리지 않는다(Game 스레드 동기 IO 금지) — 파일 실패로
-                // 둔다.
+                // 열기는 지금 스레드에서 돌리지 않는다(Game 스레드 동기 IO 금지) — 기다리던 요청을
+                // 실패시킨다.
                 Log::Warning(LogStreamedBulk,
                              "Streamed bulk file open could not be scheduled ({Error})",
                              ErrorCodeName(ran.Error()));
                 {
                     platform::LockGuard lock(mutex);
-                    open->phase = StreamedFilePhase::Failed;
-                    open->failure = ran.Error();
+                    FailOpen(*open, ran.Error(), true);
                 }
 
                 // 열기 작업 몫의 계수는 파일을 놓은 뒤 내린다(OpenJob과 같은 순서).

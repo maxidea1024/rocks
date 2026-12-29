@@ -141,13 +141,14 @@ public:
 
 **구현하며 정한 것(FT3d).**
 
-- `FontAssetProvider::Resolve(lease)`는 다음 차례로 한다: `ValidateFont`(잘못이면 자리와 까닭을 Error 로그로 남기고 `InvalidArgument`) → 의존 lease → FontFace마다 `ValidateFontFace`와 자료 → 값 복사. 결과는 에셋과 패키지를 가리키지 않으므로 lease를 놓아도 된다. 미리 구운 글꼴은 `Unsupported`다.
+- `FontAssetProvider::Resolve(lease)`는 다음 차례로 한다: 의존 lease → `ValidateFont`(잘못이면 자리와 까닭을 Error 로그로 남기고 `InvalidArgument`) → FontFace마다 `ValidateFontFace`와 자료 → 값 복사. 결과는 에셋과 패키지를 가리키지 않으므로 lease를 놓아도 된다. 미리 구운 글꼴은 `Unsupported`다.
 - 공급자는 자료를 붙잡지 않는다. 쓰는 곳이 모두 놓으면 자료가 사라지고, 기록은 다음 `Resolve`가 치운다. 공급자는 소스가 있는 자료(지연·스트림)를 종료 때 닫으려고 안다.
 - **자료를 함께 쓰는 조건**: 같은 FontFace이고 원본의 내용(`BulkDataRef::SameContent`)과 읽는 방법이 같을 때다. 소스가 있는 자료는 패키지 객체까지 같아야 한다. 그래서 에셋을 다시 읽으면(새 판) 실패를 기억한 자료를 물려받지 않는다. 메모리 자료는 새 판이어도 같은 것을 쓴다(힌팅만 고쳐 저장하면 원본을 다시 복사하지 않는다).
-- FontFace의 패키지는 face 객체의 바깥 패키지로 찾는다. 의존 lease 가운데 그 에셋 번호의 것이고, Font 패키지 안의 face면 Font의 lease다.
+- FontFace의 패키지는 face 객체의 바깥 패키지로 찾는다. 의존 lease 가운데 그 패키지의 것이고, Font 패키지 안의 face면 Font의 lease다. 로드한 뒤 바꿔 넣은 face는 의존 목록에 없으므로 상주한 패키지에서 lease를 따로 얻는다.
 - `enableAscentDescentOverride`가 꺼져 있으면 재정의를 넘기지 않는다.
 - **이름 비교.** 에셋의 entry 이름은 `Name`이라 대소문자를 가리지 않는다. 조합 글꼴은 가렸으므로 "bold" entry가 `Typeface::Bold`에 맞지 않았다. `NameTextEquals`로 바꾸고, 언어 비교도 ASCII 대소문자를 가리지 않게 한다.
 - sidecar 안의 bulk인데 호스트가 범위 IO를 주지 않았으면 `Unsupported`다(전체를 대신 읽지 않는다).
+- 작업 큐가 차서(`CapacityExceeded`) 읽지 못한 것과 로더 callback 안이라(`WrongContext`) 읽지 못한 것은 다시 시도할 수 있는 `Cancelled`로 바꾼다.
 - 기다린 자리의 이름은 `FontAssetSource::Read`이고 에셋은 FontFace다. 블록마다 한 번 남는다.
 
 ### 13.7 UI에서 고르기(FT3e — 방향)

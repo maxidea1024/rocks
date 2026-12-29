@@ -615,6 +615,54 @@ TEST(StreamedBulk_CorruptionAndIoErrors) {
     }
 }
 
+// 메모리가 모자라 열지 못한 것은 기다리던 요청만의 실패다(AS 20.6 5). 같은 손잡이의 다음 요청이
+// 다시 연다. 기다리던 요청이 없었으면 다음 요청은 실패를 받지 않는다.
+TEST(StreamedBulk_OpensAgainAfterAPassingFailure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    StreamRig stream(env);
+    REQUIRE(stream.Start());
+    AssetLease lease;
+    StreamedBulk bulk = stream.Open(1, lease);
+    REQUIRE(bulk.IsValid());
+    TestStreamedIo::File* file = stream.io.Find(stream.rig.scene.SidecarPathOf(1));
+    REQUIRE(file != nullptr);
+    uint8 bytes[3] = {};
+    Recorder recorders[3];
+    BulkReadHandle handles[3];
+    const auto read = [&](usize index) noexcept {
+        auto handle = bulk.Read(index, Span<uint8>(&bytes[index], 1), BulkReadPriority::Normal,
+                                Record, &recorders[index]);
+        if (handle) {
+            handles[index] = Move(handle.Value());
+        }
+
+        return handle.IsOk();
+    };
+    stream.rig.worker.hold = true;
+    file->openError = ErrorCode::OutOfMemory;
+    REQUIRE(read(0) && read(1));
+    stream.Drain();
+    CHECK(stream.io.opens == 1);
+    for (usize index = 0; index < 2; ++index) {
+        CHECK(recorders[index].calls == 1 && recorders[index].last.error == ErrorCode::OutOfMemory);
+    }
+
+    // 여는 동안 취소하면 실패를 받을 요청이 없다.
+    REQUIRE(read(0));
+    handles[0].Cancel();
+    stream.Drain();
+    CHECK(stream.io.opens == 2 && recorders[0].calls == 2 &&
+          recorders[0].last.error == ErrorCode::Cancelled);
+
+    file->openError = ErrorCode::None;
+    REQUIRE(read(2));
+    stream.Drain();
+    CHECK(stream.io.opens == 3 && recorders[2].calls == 1 &&
+          recorders[2].last.error == ErrorCode::None);
+    CHECK(stream.Matches(Span<const uint8>(&bytes[2], 1), 2));
+}
+
 // 블록 범위(AS 20.6 13): bulk 안으로 자른 블록들이 빈틈과 겹침 없이 bulk를 덮고, 그 범위대로 읽으면
 // IO 한 번이 블록 하나만 읽는다.
 TEST(StreamedBulk_HashBlocksCoverTheBulk) {
@@ -1027,9 +1075,9 @@ TEST(StreamedBulk_AllocationFailures) {
     CHECK(readFailures >= 2);
 }
 
-// worker 제출 실패(AS 20.6 8): 열기 작업을 못 걸면 파일이 그 오류로 실패해 읽기마다 그 오류이고
+// worker 제출 실패(AS 20.6 8): 열기 작업을 못 걸면 기다리던 읽기가 그 오류로 실패하고
 // (IO 열기 없음 — Game 스레드에서 열지 않는다) callback은 그 자리에서 한 번이다. 0 byte 읽기의
-// 끝내기 작업도 그 자리에서 Done이다. 마지막 StreamedBulk를 놓고 다시 열면 새로 연다. 검증 작업을
+// 끝내기 작업도 그 자리에서 Done이다. 걸 수 있게 되면 같은 손잡이로 읽힌다. 검증 작업을
 // 못 걸면 해시 없이 그 오류로 끝나고 IO 자원은 돌려준다.
 TEST(StreamedBulk_WorkerRunFailures) {
     AssetEnv env;
@@ -1061,6 +1109,10 @@ TEST(StreamedBulk_WorkerRunFailures) {
         REQUIRE(none);
         CHECK(empty.calls == 1 && empty.last.error == ErrorCode::None);
         stream.rig.worker.failRun = ErrorCode::None;
+        uint8 byte = 0;
+        CHECK(manager.ReadStreamedBlocking(opened.Value(), 0, Span<uint8>(&byte, 1), FixedId(1),
+                                           "Test"));
+        CHECK(stream.io.opens == 1);
     }
 
     auto reopened = manager.OpenStreamedBulk(lease, pixels);
@@ -1071,7 +1123,7 @@ TEST(StreamedBulk_WorkerRunFailures) {
         reopened.Value().Read(0, Span<uint8>(&byte, 1), BulkReadPriority::Normal, Record, &warm);
     REQUIRE(warmHandle);
     stream.Drain();
-    CHECK(warm.last.error == ErrorCode::None && stream.io.opens == 1);
+    CHECK(warm.last.error == ErrorCode::None && stream.io.opens == 2);
 
     stream.io.hold = true;
     uint8 buffer[8] = {};

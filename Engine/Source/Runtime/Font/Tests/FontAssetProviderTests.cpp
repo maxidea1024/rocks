@@ -117,7 +117,7 @@ TEST(FontAssetProvider_ReadsAsThePackageAndPolicySay) {
         FontAssetProvider provider(rig.env.allocator, rig.Manager());
         const UniquePtr<ResolvedFontSpec> spec = rig.Resolve(provider);
         REQUIRE(spec);
-        REQUIRE(rig.rig.Settle());
+        REQUIRE(rig.Drain());
         CHECK(!rig.rig.IsLoaded(FontAssetScene::FacePackage));
         CHECK(rig.streamed.reads == 0 && provider.LiveFaceCount() == 1);
 
@@ -140,9 +140,10 @@ TEST(FontAssetProvider_ReadsAsThePackageAndPolicySay) {
             CHECK(Holds(data, source.View()));
         }
 
+        // 전체를 가진 자료는 다시 읽지 않는다. Stream은 처음 읽은 블록만 가지고 있다.
         const uint32 reads = rig.streamed.reads;
         CHECK((reads == 0) == (row.kind == DataKind::Memory));
-        CHECK(row.kind == DataKind::Stream ? ReadsPart(data, source.View(), 0, SourceBytes)
+        CHECK(row.kind == DataKind::Stream ? ReadsPart(data, source.View(), 200, 16)
                                            : Holds(data, source.View()));
         CHECK(rig.streamed.reads == reads);
 
@@ -207,7 +208,7 @@ TEST(FontAssetProvider_CopiesTheComposite) {
     FontAssetProvider provider(rig.env.allocator, rig.Manager());
     UniquePtr<ResolvedFontSpec> spec = rig.Resolve(provider);
     REQUIRE(spec);
-    REQUIRE(rig.rig.Settle());
+    REQUIRE(rig.Drain());
     CHECK(!spec->UsesHostDefault());
     const text::CompositeFontSpec& made = spec->Composite();
     const text::FontFaceData* shared = FirstFace(spec).data.Get();
@@ -299,6 +300,42 @@ TEST(FontAssetProvider_ResolvesEditsMadeInPlace) {
     CHECK(ReadsPart(FirstData(streamed.Value()), source.View(), 70'000, 64));
 }
 
+// 로드한 글꼴의 face를 다른 에셋으로 바꿔도 된다. 글꼴의 저장된 의존에는 없는 에셋이다.
+TEST(FontAssetProvider_ResolvesAFaceSetInPlace) {
+    const Source source(1);
+    const Source otherSource(2);
+    SimpleFont scene;
+    REQUIRE(scene.ready);
+    RootRef<Object> otherPackage;
+    ObjectHandle otherFace;
+    REQUIRE(scene.AddPackage(SecondFacePackage, TypeIdOf<FontFace>(), otherPackage, otherFace));
+    const CookedAsset assets[] = {CookFace(scene, source.View(), Placement::Sidecar),
+                                  CookFace(scene, SecondFacePackage, otherPackage.Handle(),
+                                           otherFace, otherSource.View(), Placement::Sidecar),
+                                  CookFont(scene)};
+    REQUIRE(scene.ready);
+    FontManagerRig rig;
+    REQUIRE(rig.Start(assets));
+    const AssetLease lease = rig.Load(FontAssetScene::FontPackage);
+    AssetLease other = rig.Load(SecondFacePackage);
+    REQUIRE(lease.IsValid() && other.IsValid());
+    ObjectRegistry& registry = rig.Manager().Registry();
+    REQUIRE(asset_test::WithBorrow<Font>(registry, lease.Object(), [&](Font& font) noexcept {
+        auto& entries = font.compositeFont.defaultTypeface.entries;
+        return registry
+            .SetElementReference(registry.OwnerAccess(), lease.Object(), entries, 0,
+                                 entries[0].face, other.Object())
+            .IsOk();
+    }));
+    // 이제 글꼴의 참조만 새 face를 붙잡는다.
+    other = AssetLease();
+    REQUIRE(rig.Drain());
+    FontAssetProvider provider(rig.env.allocator, rig.Manager());
+    auto spec = provider.Resolve(lease);
+    REQUIRE(spec);
+    CHECK(Holds(FirstData(spec.Value()), otherSource.View()));
+}
+
 TEST(FontAssetProvider_RefusesWhatItCannotUse) {
     using Change = void (*)(FontAssetScene&) noexcept;
     struct Row {
@@ -383,11 +420,12 @@ TEST(FontAssetProvider_ShutsDownBeforeTheAssets) {
                 CHECK(stream ? ReadsPart(data, source.View(), 0, 32) : Holds(data, source.View()));
             }
 
-            const AssetLease lease = rig.Load(FontAssetScene::FontPackage);
+            AssetLease lease = rig.Load(FontAssetScene::FontPackage);
             provider.Shutdown();
             provider.Shutdown();
             CHECK(ResolveError(provider, lease) == ErrorCode::ShuttingDown);
             CHECK(provider.LiveFaceCount() == 0);
+            lease = AssetLease();
             REQUIRE(rig.Manager().Shutdown());
             rig.rig.manager.Reset();
             if (stream) {
@@ -433,6 +471,41 @@ TEST(FontAssetProvider_ReadsLaterWhenItCannotWait) {
     CHECK(observer.data == nullptr && observer.error == ErrorCode::Cancelled);
     CHECK(rig.streamed.reads == 0);
     CHECK(Holds(FirstData(spec), source.View()));
+}
+
+// 작업을 걸지 못한 읽기는 그때만 실패한다. 같은 자료로 다시 읽는다.
+TEST(FontAssetProvider_ReadsAgainAfterAPassingFailure) {
+    const Source source;
+    for (ErrorCode failure : {ErrorCode::CapacityExceeded, ErrorCode::OutOfMemory}) {
+        for (Policy policy : {Policy::LazyLoad, Policy::Stream}) {
+            SimpleFont scene(policy);
+            const CookedAsset assets[] = {CookFace(scene, source.View(), Placement::Sidecar),
+                                          CookFont(scene)};
+            REQUIRE(scene.ready);
+            FontManagerRig rig;
+            REQUIRE(rig.Start(assets));
+            FontAssetProvider provider(rig.env.allocator, rig.Manager());
+            const UniquePtr<ResolvedFontSpec> spec = rig.Resolve(provider);
+            REQUIRE(spec);
+            const text::FontFaceData& data = FirstData(spec);
+            const auto reads = [&](usize offset) noexcept {
+                return policy == Policy::Stream ? ReadsPart(data, source.View(), offset, 16)
+                                                : Holds(data, source.View());
+            };
+            // 열기 작업을 걸지 못한다.
+            rig.rig.worker.failRun = failure;
+            CHECK(!reads(100) && !reads(100));
+            rig.rig.worker.failRun = ErrorCode::None;
+            CHECK(reads(100));
+            if (policy == Policy::Stream) {
+                // 연 뒤에는 검증 작업을 걸지 못한다.
+                rig.rig.worker.failRun = failure;
+                CHECK(!reads(SourceBytes - 16));
+                rig.rig.worker.failRun = ErrorCode::None;
+                CHECK(reads(SourceBytes - 16));
+            }
+        }
+    }
 }
 
 // 내용이 같은 메모리 원본은 새 판도 함께 쓴다. 먼저 만든 결과는 그대로다.

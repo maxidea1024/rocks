@@ -4,6 +4,7 @@
 
 #include <AssetRuntime/OutermostPackage.h>
 #include <AssetRuntime/Package.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/NamePool.h>
 #include <Font/Font.generated.h>
 #include <Font/Font.h>
@@ -19,7 +20,7 @@ FontSpecBuilder::FontSpecBuilder(Allocator& allocator, FontAssetProvider& provid
                                  const AssetLease& font, Span<const AssetLease> dependencies,
                                  ResolvedFontSpec& out) noexcept
     : allocator_(allocator), provider_(provider), registry_(provider.assets_.Registry()),
-      font_(font), dependencies_(dependencies), out_(out) {
+      font_(font), dependencies_(dependencies), added_(allocator), out_(out) {
 }
 
 Result<void> FontSpecBuilder::Build(ObjectHandle font) noexcept {
@@ -319,22 +320,47 @@ Result<StringView> FontSpecBuilder::AddName(Name name) noexcept {
 
 Result<const AssetLease*> FontSpecBuilder::FindLease(ObjectHandle face) noexcept {
     using Out = Result<const AssetLease*>;
+    // 에셋 번호로 찾지 않는다. 같은 번호의 옛 판과 새 판이 함께 있을 수 있다.
+    auto package = registry_.GetOutermost(registry_.OwnerAccess(), face);
+    if (!package) {
+        return Out::Failure(package.Error());
+    }
+
+    if (font_.Package() == package.Value()) {
+        return Out::Success(&font_);
+    }
+
+    const Span<const AssetLease> added = added_.View();
+    for (const Span<const AssetLease> leases : {dependencies_, added}) {
+        for (const AssetLease& lease : leases) {
+            if (lease.Package() == package.Value()) {
+                return Out::Success(&lease);
+            }
+        }
+    }
+
     auto asset = OutermostPackageId(registry_, registry_.OwnerAccess(), face);
     if (!asset) {
         return Out::Failure(asset.Error());
     }
 
-    if (asset.Value() == font_.Asset()) {
-        return Out::Success(&font_);
+    auto lease = provider_.assets_.AcquireResidentLease(asset.Value());
+    const ErrorCode error = !lease                                       ? lease.Error()
+                            : lease.Value().Package() == package.Value() ? ErrorCode::None
+                                                                         : ErrorCode::NotFound;
+    if (error != ErrorCode::None) {
+        Log::Error(LogFont,
+                   "Font {Font} can't use a face of {Asset}: its package isn't loaded "
+                   "({Error})",
+                   font_.Asset(), asset.Value(), ErrorCodeName(error));
+        return Out::Failure(error);
     }
 
-    for (const AssetLease& dependency : dependencies_) {
-        if (dependency.Asset() == asset.Value()) {
-            return Out::Success(&dependency);
-        }
+    if (auto kept = added_.TryPushBack(Move(lease.Value())); !kept) {
+        return Out::Failure(kept.Error());
     }
 
-    return Out::Failure(ErrorCode::NotFound);
+    return Out::Success(&added_.Last());
 }
 
 } // namespace rocks

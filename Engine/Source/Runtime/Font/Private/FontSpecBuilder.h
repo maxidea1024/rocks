@@ -38,7 +38,7 @@ private:
     Result<text::FontFaceDesc> DescribeFace(ObjectHandle face, int32 subFaceIndex) noexcept;
     // name의 글을 out이 소유한다. None은 빈 글이다.
     Result<StringView> AddName(Name name) noexcept;
-    // face를 담은 패키지의 lease다.
+    // face를 담은 패키지의 lease다. 다음 호출까지 유효하다.
     Result<const AssetLease*> FindLease(ObjectHandle face) noexcept;
 
     Allocator& allocator_;
@@ -46,6 +46,8 @@ private:
     ObjectRegistry& registry_;
     const AssetLease& font_;
     Span<const AssetLease> dependencies_;
+    // 로드한 뒤 글꼴에 넣은 face의 패키지다(글꼴의 의존 목록에 없다).
+    Array<AssetLease> added_;
     ResolvedFontSpec& out_;
     bool useLineOverrides_ = true;
 };

@@ -128,6 +128,22 @@ UniquePtr<ResolvedFontSpec> FontManagerRig::Resolve(FontAssetProvider& provider)
     return spec ? Move(spec.Value()) : UniquePtr<ResolvedFontSpec>();
 }
 
+bool FontManagerRig::Drain() noexcept {
+    // 내려갈 것이 없을 때까지 한 단계씩 내려가므로 두 번 이어 그대로면 끝이다.
+    usize previous = MaxSize;
+    for (uint32 same = 0; same < 2;) {
+        if (!rig.Settle() || !rig.Pump()) {
+            return false;
+        }
+
+        const usize now = rig.UnitCount();
+        same = now == previous ? same + 1 : 0;
+        previous = now;
+    }
+
+    return true;
+}
+
 bool FontManagerRig::Refresh(SavedFonts& saved, uint64 id) noexcept {
     preparer.scene = &saved.scene;
     const AssetId changed[] = {asset_test::FixedId(id)};
