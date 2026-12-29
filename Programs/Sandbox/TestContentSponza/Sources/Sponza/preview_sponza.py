@@ -16,7 +16,7 @@ import sponza_parts as parts  # noqa: E402
 
 SUN = 4.0                                               # irradiance of the sun
 NITS = SUN / plan.SUN["lux"]                            # radiance of one nit (and radiant intensity of one candela)
-SKY = (1000.0, 1900.0, 3500.0)                         # nits of the engine's atmosphere in the level, read from a picture and held even over the sky
+SKY = .0297                                             # strength of the scattering sky that gives the light of the engine's atmosphere in the level
 LAMP_Z = -.245                                          # the flame below the hook of a lantern (export_sponza.py)
 cameras, width, samples, out, *rest = sys.argv[sys.argv.index("--") + 1:]
 bpy.ops.wm.read_factory_settings(use_empty=True); scene = bpy.context.scene
@@ -60,7 +60,10 @@ if not cameras.startswith("piece:"):
         if name == "SM_Sponza_Lantern":
             lamp = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "POINT")); scene.collection.objects.link(lamp); lamp.location = (at[0], at[1], at[2] + LAMP_Z)
             lamp.data.energy = 4 * math.pi * plan.LAMP["candela"] * NITS; lamp.data.color = plan.LAMP["colour"]; lamp.data.shadow_soft_size = plan.LAMP["radius"]
-sky.inputs[0].default_value = (*SKY, 1); sky.inputs[1].default_value = NITS
+air = scene.world.node_tree.nodes.new("ShaderNodeTexSky"); air.sky_type = "MULTIPLE_SCATTERING"; air.sun_disc = False; air.sun_elevation = e
+# The sun of this texture stands at +Y for no rotation and turns clockwise. It is on the side that the light comes from.
+air.sun_rotation = math.radians(90) - (a + math.pi)
+scene.world.node_tree.links.new(air.outputs[0], sky.inputs[0]); sky.inputs[1].default_value = SKY
 cam = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera")); scene.collection.objects.link(cam); scene.camera = cam; cam.data.clip_start = .02
 r = scene.render; r.engine = "CYCLES"; r.resolution_x, r.resolution_y = int(width), int(width) * 9 // 16; r.image_settings.file_format = "PNG"
 scene.cycles.samples = int(samples); scene.cycles.use_denoising = True; scene.cycles.max_bounces = 10; scene.cycles.diffuse_bounces = 8
