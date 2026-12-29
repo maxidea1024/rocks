@@ -79,6 +79,16 @@ public:
         return loaded_.Get();
     }
 
+    // 로드 사본의 공유 값이다(없으면 null). 사본을 오래 들고 있어야 하는 쪽이 쓴다: 파생 컴포넌트,
+    // 천 인스턴스(Docs/Design/ClothSimulation 13.3.5절), Plume 공유 skinning(Docs/Design/Plume/
+    // 09-DataPorts/09.21-Pu8g4SkeletalMeshPort.ko.md 9.21.5절).
+    //
+    // 수명: 복사한 SharedPtr가 사본을 살린다. 컴포넌트가 메시를 바꿔 사본을 놓아도 쥔 쪽의 값은
+    // 그대로다(새 사본은 다른 generation·sourceMesh). 스레드: 게임 스레드에서 읽는다.
+    const SharedPtr<const SkinnedMeshShared>& LoadedSkinnedMeshShared() const noexcept {
+        return loaded_;
+    }
+
     // 메시 요청이 통지를 기다리는지다(IsReadyToStart가 본다 — 33.4절). World 밖·등록 전·loader
     // 없음이면 거짓이다.
     bool IsMeshLoadPending() const noexcept;
@@ -663,12 +673,6 @@ protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
-
-    // 로드 사본의 공유 값이다(없으면 null). 사본을 오래 들고 있어야 하는 쪽(천 인스턴스 — Docs/
-    // Design/ClothSimulation 13.3.5절)이 쓴다.
-    const SharedPtr<const SkinnedMeshShared>& LoadedSkinnedMeshShared() const noexcept {
-        return loaded_;
-    }
 
     // morph 가중치를 채우는 쪽(CM7e)이 쓴다. 길이는 MorphWeights와 같다.
     Span<float> MutableMorphWeights() noexcept {

@@ -165,10 +165,15 @@ enum class PlumeCompileMessageCode : uint16 {
     PortNamespaceNotAllowed,
     // 태그 생성 포트 함수(Docs/Design/Plume/09-DataPorts/09.19-Pu8g2DebugDrawPort.ko.md 9.19.3절 —
     // subject는 함수 이름): 접두 specifier 값이 비었음(UE "unable to resolve prefix").
-    PortCompileTagPrefixMissing
+    PortCompileTagPrefixMissing,
+    // 폐기된 스크립트 판을 부르는 켜진 호출(Docs/Design/Plume/09-DataPorts/
+    // 09.21.14-Pu8g4fEngineSourceLibrary.ko.md PUD393 — UE NiagaraNodeFunctionCall Compile의
+    // Warning): subject는 호출 이름, detail은 폐기 이유, suggestion은 추천 스크립트 경로다(문구는
+    // 둘의 유무에 따라 UE 넷 중 하나).
+    ScriptDeprecated
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 106;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 107;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.
@@ -178,8 +183,9 @@ ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCo
 // ComparePositions까지), CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode, 결합
 // code 넷(ParameterNotProvided·EmitterStateNotWritten·SystemStateNotWritten·
 // LiveConstantTypeMismatch), DefaultPinLinkIgnored, EventSourceDisabled·EmitterOrderCycle·
-// StaticVariableScriptsDiffer는 Warning(결과는 성공할 수 있다), OutputTagNotConstant는 Display(노드
-// 기본값 — 실제 메시지는 노드 failureSeverity), 나머지는 Error다.
+// StaticVariableScriptsDiffer·ScriptDeprecated는 Warning(결과는 성공할 수 있다),
+// OutputTagNotConstant는 Display(노드 기본값 — 실제 메시지는 노드 failureSeverity), 나머지는
+// Error다.
 ROCKS_PLUMECOMPILER_API PlumeCompileSeverity
 PlumeCompileMessageSeverity(PlumeCompileMessageCode code) noexcept;
 

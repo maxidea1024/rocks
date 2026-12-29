@@ -17,7 +17,7 @@
       "description": "Spawns a burst of particles instantaneously.",
       "moduleUsageMask": 3074,
       "numericOutputTypeSelection": "Largest",
-      "changeNote": "\r\n\r\nBurst Count defaults to 1 so particles are seen when the module is first placed\r\n\r\nOptimized out a few comparison operations and selects\r\n\r\nAdded a loop count limit to constrain bursting to only a limited number of loops",
+      "changeNote": "\n\nBurst Count defaults to 1 so particles are seen when the module is first placed\n\nOptimized out a few comparison operations and selects\n\nAdded a loop count limit to constrain bursting to only a limited number of loops",
       "moduleDependencies[0]": "{}",
       "moduleDependencies[0].id": "EmitterLifeCycle",
       "moduleDependencies[0].type": "PreDependency",

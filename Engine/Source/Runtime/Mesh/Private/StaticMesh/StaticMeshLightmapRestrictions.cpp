@@ -6,19 +6,13 @@
 #include <GraphicsTypes/VertexFormat.h>
 #include <MeshSource/MeshSourceTypes.h>
 
+#include "../Common/MeshLodReader.h"
+
 // 정적 메시 라이트맵 설정 제약이다(Docs/Design/Ignis 14.7.3절, UE
 // UStaticMesh::EnforceLightmapRestrictions).
 namespace rocks {
 
 namespace {
-
-// UV stream 하나가 담는 채널 수다(Half4·Float4는 둘, Half2·Float2는 하나).
-constexpr uint32 ChannelsPerStream = 2;
-
-bool IsSingleChannelStream(uint32 format) noexcept {
-    return format == static_cast<uint32>(graphics::VertexFormat::Half2) ||
-           format == static_cast<uint32>(graphics::VertexFormat::Float2);
-}
 
 StaticMeshLightmapSettings Apply(const StaticMesh& mesh, uint32 numUvs) noexcept {
     StaticMeshLightmapSettings out;
@@ -33,13 +27,7 @@ StaticMeshLightmapSettings Apply(const StaticMesh& mesh, uint32 numUvs) noexcept
 } // namespace
 
 uint32 StaticMeshRenderLodTexCoordCount(const StaticMeshRenderLod& lod) noexcept {
-    const uint32 streams = static_cast<uint32>(lod.texCoords.Size());
-    if (streams == 0) {
-        return 0;
-    }
-
-    const bool lastSingle = IsSingleChannelStream(lod.texCoords[streams - 1].vertexFormat);
-    return streams * ChannelsPerStream - (lastSingle ? 1 : 0);
+    return mesh_render_lod::TexCoordChannelCount(lod);
 }
 
 StaticMeshLightmapSettings

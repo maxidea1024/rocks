@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -130,6 +131,20 @@ bool UeLutWithPort(ModuleBench& bench, ObjectHandle handle, StringView portClass
     return false;
 }
 
+// handle이 커브 포트 class(UeLutWithPort가 읽는 다섯) 객체다 — 메시 포트 같은 다른 기본 포트
+// 객체는 거짓이다.
+bool UeLutIsCurvePort(ModuleBench& bench, ObjectHandle handle) noexcept {
+    for (StringView portClass :
+         {StringView("CurvePort"), StringView("Vector2CurvePort"), StringView("VectorCurvePort"),
+          StringView("Vector4CurvePort"), StringView("ColorCurvePort")}) {
+        if (UeLutWithPort(bench, handle, portClass, [](const CurvePortBase&) noexcept {})) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // value의 IEEE 754 비트다(UE 기록과 비트로 비교).
 uint32 UeLutBits(float value) noexcept {
     return plume_compiler_test::FloatBits(value);
@@ -240,8 +255,9 @@ TEST(PlumeCurvePort_UeStoredLuts) {
     CHECK(rebaked == sizeof(UeLutRebakes) / sizeof(UeLutRebakes[0]));
 }
 
-// 엔진 스크립트마다 판 테이블 원소 수가 그 스크립트의 기록 수와 같다 — 커브 Input이 없는
-// 스크립트에는 원소가 없고, 합은 기록 수다(9.11.12절 PU8e3 — 다섯 스크립트 1·1·1·2·2).
+// 엔진 스크립트마다 판 테이블의 커브 포트 원소 수가 그 스크립트의 기록 수와 같다 — 커브 Input이
+// 없는 스크립트에는 커브 원소가 없고, 합은 기록 수다(9.11.12절 PU8e3 — 다섯 스크립트 1·1·1·2·2).
+// 메시 포트 같은 다른 기본 포트 객체(PU8g4f 메시 라이브러리)는 세지 않는다.
 TEST(PlumeCurvePort_UeStoredLutsCoverPortDefaults) {
     ModuleBench bench;
     REQUIRE(bench.ready && bench.ImportAll());
@@ -252,9 +268,13 @@ TEST(PlumeCurvePort_UeStoredLutsCoverPortDefaults) {
             records += UeLutEntry(record) == &entry ? 1 : 0;
         }
 
-        const usize defaults = bench.VersionOf(entry.id).portDefaults.Size();
+        const PlumeScriptVersion& version = bench.VersionOf(entry.id);
+        usize defaults = 0;
+        for (usize index = 0; index < version.portDefaults.Size(); ++index) {
+            defaults += UeLutIsCurvePort(bench, version.portDefaults[index].port.Handle()) ? 1 : 0;
+        }
         if (defaults != records) {
-            fprintf(stderr, "%.*s: %zu port defaults, %zu UE LUT records\n",
+            fprintf(stderr, "%.*s: %zu curve port defaults, %zu UE LUT records\n",
                     static_cast<int>(entry.sourcePath.ByteCount()), entry.sourcePath.Data(),
                     defaults, records);
         }

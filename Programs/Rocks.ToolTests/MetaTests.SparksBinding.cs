@@ -39,6 +39,10 @@ internal static partial class MetaTests
         descriptor.RootElement.GetProperty("types").EnumerateArray().Single(type => type.GetProperty("name").GetString() == name)
             .GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
 
+    // 타입의 `hiddenNames`다(없으면 빈 배열).
+    private static string[] BindingHiddenNames(JsonElement type) =>
+        type.TryGetProperty("hiddenNames", out JsonElement names) ? [.. names.EnumerateArray().Select(name => name.GetString() ?? "")] : [];
+
     private static void RegisterSparksBinding(MetaContext context)
     {
         var (suite, options, actualEnvironment, generator, compiler) = context;
@@ -130,6 +134,16 @@ internal static partial class MetaTests
                 Verify.That(DescriptorFlags(descriptor, "probe::Mood").SequenceEqual(["ScriptType"]), "enum flag");
                 Verify.That(DescriptorFlags(descriptor, "probe::Secret").Length == 0, "hidden enum");
             }
+
+            // 숨은 이름(13절 B40): 노출하지 않은 `secret`과 ScriptName이 다른 이름을 준 필드의 도구 이름이다. 끝이 `_`인 이름(alive_·label_)은
+            // Sparks 이름과 겹칠 수 없어 없다. 기반 Internal이 노출되지 않은 Again은 사슬이 끊겨 기반의 이름을 모두 싣는다.
+            Verify.That(BindingHiddenNames(thing).SequenceEqual(["secret"]), "Thing hidden names: " + string.Join(",", BindingHiddenNames(thing)));
+            string[] cut = BindingHiddenNames(BindingType(schema, "Again"));
+            Verify.That(cut.Contains("secret") && cut.Contains("score") && cut.Contains("mood") && !cut.Any(name => name.Contains('_')),
+                "a cut chain carries every base name: " + string.Join(",", cut));
+            Verify.That(cut.SequenceEqual(cut.Order(StringComparer.Ordinal)), "sorted by byte");
+            Verify.That(!BindingType(schema, "Base").TryGetProperty("hiddenNames", out _), "structs have no hidden names");
+            Verify.That(!BindingType(schema, "Child").TryGetProperty("hiddenNames", out _), "no key when nothing is hidden");
 
             JsonElement child = BindingType(schema, "Child");
             Verify.Equal("Thing", child.GetProperty("base").GetString(), "exposed base");

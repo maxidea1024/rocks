@@ -135,6 +135,9 @@ Result<void> WritePlumeCompileMessages(Span<const PlumeCompileMessage> messages,
             writer.WriteU64LE(opener.high);
             writer.WriteU64LE(opener.low);
         }
+
+        MessageBytesWriteText(writer, message.detail.View());
+        MessageBytesWriteText(writer, message.suggestion.View());
     }
 
     return writer.Status();
@@ -225,7 +228,14 @@ Result<void> ReadPlumeCompileMessages(Span<const uint8> bytes, NamePool& names,
             }
         }
 
-        if (!message.subject.TryAppend(subject) || !pins.TryPushBack(pin) ||
+        StringView detail;
+        StringView suggestion;
+        if (!cursor.Text(detail) || !cursor.Text(suggestion)) {
+            return MessageBytesCorrupt(cursor.cause);
+        }
+
+        if (!message.subject.TryAppend(subject) || !message.detail.TryAppend(detail) ||
+            !message.suggestion.TryAppend(suggestion) || !pins.TryPushBack(pin) ||
             !read.TryPushBack(Move(message))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }

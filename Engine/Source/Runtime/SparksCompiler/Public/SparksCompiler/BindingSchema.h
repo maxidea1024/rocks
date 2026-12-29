@@ -87,6 +87,10 @@ struct SchemaType {
     // 구현한 노출 interface 이름(`interfaces` — `object`·`asset`만, Implemented()의 구간)이다.
     uint32 firstInterface = 0;
     uint32 interfaceCount = 0;
+    // 이 타입을 상속한 class의 필드·이벤트가 쓸 수 없는 이름(`hiddenNames` — `object`·`asset`만,
+    // HiddenNames()의 구간)이다. Sparks에 보이지 않는 엔진 필드의 이름이다(SparksBinding 13절).
+    uint32 firstHiddenName = 0;
+    uint32 hiddenNameCount = 0;
     SourceSpan span;     // `name` 값
     SourceSpan idSpan;   // `id` 값
     SourceSpan baseSpan; // `base` 값(없으면 빈 범위)
@@ -268,6 +272,12 @@ public:
         return implemented_.View();
     }
 
+    // object·asset 타입의 숨은 이름이다(타입마다 firstHiddenName·hiddenNameCount 구간). C++ 쪽
+    // 이름이라 소문자로 시작할 수 있고, 견줄 때는 대소문자를 무시한다.
+    Span<const SchemaText> HiddenNames() const noexcept {
+        return hiddenNames_.View();
+    }
+
     StringView Text(SchemaText text) const noexcept {
         return StringView(text_.Data() + text.offset, text.length);
     }
@@ -284,6 +294,7 @@ private:
     Array<SchemaEvent> events_;
     Array<SchemaCase> cases_;
     Array<SchemaImplemented> implemented_;
+    Array<SchemaText> hiddenNames_;
     Array<SchemaTypeExtension> extensions_;
     SchemaText package_;
     SchemaText module_;

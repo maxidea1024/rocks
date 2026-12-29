@@ -469,4 +469,125 @@ TEST(SkeletalMeshValidation_ReviewCases) {
           failure.attribute == 0);
 }
 
+// 표본 표(Docs/Design/Plume 9.21.7절): LOD 전체 표는 비었거나 data 있는 LOD에서 원소 수 = 삼각형
+// 수(RenderAreaSampling, index = LOD, count = 삼각형 수), 영역은 LOD 번호·삼각형 수·오름차순
+// 목록·표 크기(RenderRegionSampling, index = 영역), 메시의 영역 수와 쿠킹 영역 수.
+TEST(SkeletalMeshValidation_Sampling) {
+    Fixture fixture;
+    SkinnedRenderLod server(fixture.allocator);
+    REQUIRE(fixture.data.lods.TryPushBack(Move(server)));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
+    auto fillTable = [](MeshAliasTableData& table, usize count) noexcept {
+        table.probabilities.Clear();
+        table.aliases.Clear();
+        for (usize at = 0; at < count; ++at) {
+            (void)table.probabilities.TryPushBack(1.0f);
+            (void)table.aliases.TryPushBack(static_cast<int32>(at));
+        }
+
+        table.totalWeight = count == 0 ? 0.0f : 2.0f;
+    };
+
+    MeshAliasTableData& whole = fixture.Lod().areaWeightedSampling;
+    fillTable(whole, 2);
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
+    fillTable(whole, 1);
+    CHECK(Fails(fixture.data, MeshIssue::RenderAreaSampling, 0, 2));
+    fillTable(whole, 2);
+    whole.probabilities[1] = 1.5f;
+    CHECK(Fails(fixture.data, MeshIssue::RenderAreaSampling, 0, 2));
+    fillTable(whole, 0);
+    whole.totalWeight = 1.0f;
+    CHECK(Fails(fixture.data, MeshIssue::RenderAreaSampling, 0, 2));
+    fillTable(whole, 0);
+    // data 없는 LOD(서버 쿠킹)에는 표가 없다.
+    fillTable(fixture.data.lods[1].areaWeightedSampling, 0);
+    (void)fixture.data.lods[1].areaWeightedSampling.probabilities.TryPushBack(1.0f);
+    (void)fixture.data.lods[1].areaWeightedSampling.aliases.TryPushBack(0);
+    CHECK(Fails(fixture.data, MeshIssue::RenderAreaSampling, 1, 0));
+    fillTable(fixture.data.lods[1].areaWeightedSampling, 0);
+
+    // 영역: 빈 영역(LOD -1)과 LOD 0의 영역(삼각형 0·1, 정점 0·2·3).
+    REQUIRE(fixture.data.samplingRegions.TryEmplaceBack(fixture.allocator));
+    REQUIRE(fixture.data.samplingRegions.TryEmplaceBack(fixture.allocator));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
+    SkeletalMeshRegionSampling& empty = fixture.data.samplingRegions[0];
+    empty.lodTriangleCount = 1;
+    CHECK(Fails(fixture.data, MeshIssue::RenderRegionSampling, 0));
+    empty.lodTriangleCount = 0;
+    REQUIRE(empty.vertices.TryPushBack(0));
+    CHECK(Fails(fixture.data, MeshIssue::RenderRegionSampling, 0));
+    empty.vertices.Clear();
+    SkeletalMeshRegionSampling& region = fixture.data.samplingRegions[1];
+    region.lod = 0;
+    region.lodTriangleCount = 2;
+    REQUIRE(region.triangles.TryPushBack(0) && region.triangles.TryPushBack(1));
+    REQUIRE(region.vertices.TryPushBack(0) && region.vertices.TryPushBack(2) &&
+            region.vertices.TryPushBack(3));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
+    fillTable(region.areaWeighted, 2);
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
+    fillTable(region.areaWeighted, 1);
+    CHECK(Fails(fixture.data, MeshIssue::RenderRegionSampling, 1));
+    fillTable(region.areaWeighted, 0);
+    // 하나씩 어긴다.
+    auto failsWith = [&](auto&& change, auto&& restore) noexcept {
+        change();
+        const bool failed = Fails(fixture.data, MeshIssue::RenderRegionSampling, 1);
+        restore();
+        return failed;
+    };
+    CHECK(failsWith([&]() noexcept { region.lodTriangleCount = 3; },
+                    [&]() noexcept { region.lodTriangleCount = 2; }));
+    CHECK(failsWith([&]() noexcept { region.triangles[0] = 1; },
+                    [&]() noexcept { region.triangles[0] = 0; }));
+    CHECK(failsWith([&]() noexcept { region.triangles[1] = 2; },
+                    [&]() noexcept { region.triangles[1] = 1; }));
+    CHECK(failsWith([&]() noexcept { region.vertices[2] = 4; },
+                    [&]() noexcept { region.vertices[2] = 3; }));
+    CHECK(failsWith([&]() noexcept { region.vertices[1] = 0; },
+                    [&]() noexcept { region.vertices[1] = 2; }));
+    CHECK(failsWith([&]() noexcept { region.vertices[0] = -1; },
+                    [&]() noexcept { region.vertices[0] = 0; }));
+    // LOD 1은 data가 없고, 2와 -2는 없는 LOD다.
+    CHECK(failsWith([&]() noexcept { region.lod = 1; }, [&]() noexcept { region.lod = 0; }));
+    CHECK(failsWith([&]() noexcept { region.lod = 2; }, [&]() noexcept { region.lod = 0; }));
+    CHECK(failsWith([&]() noexcept { region.lod = -2; }, [&]() noexcept { region.lod = 0; }));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
+}
+
+// 쿠킹 영역은 비었거나 메시 영역과 수가 같다(index = 쿠킹 영역 수).
+TEST(SkeletalMeshValidation_SamplingRegionCount) {
+    SystemAllocator allocator;
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    SkeletalMesh mesh(allocator);
+    BoneInfo root(allocator);
+    root.name = names.TryIntern("root").Value();
+    REQUIRE(mesh.bones.bones.TryPushBack(Move(root)));
+    REQUIRE(mesh.bones.referencePose.TryPushBack(Transform::Identity()));
+    SkinnedRenderLod lod(allocator);
+    Layout(lod, Shape{});
+    lod.boneMap.Clear();
+    (void)lod.boneMap.TryPushBack(0);
+    REQUIRE(mesh.renderData.lods.TryPushBack(Move(lod)));
+    mesh.renderData.inverseBindMatrices.rawBytes = SkinnedInverseBindMatrixBytes;
+    mesh.renderData.inverseBindMatrices.bulkId = 2;
+    CHECK(ValidateSkeletalMesh(mesh, allocator));
+    // 메시 영역 둘에 쿠킹 영역 0(장치 없는 프로파일)은 맞다.
+    REQUIRE(mesh.samplingRegions.TryEmplaceBack(allocator));
+    REQUIRE(mesh.samplingRegions.TryEmplaceBack(allocator));
+    CHECK(ValidateSkeletalMesh(mesh, allocator));
+    REQUIRE(mesh.renderData.samplingRegions.TryEmplaceBack(allocator));
+    MeshDiagnostic failure;
+    CHECK(!ValidateSkeletalMesh(mesh, allocator, &failure));
+    CHECK(failure.issue == MeshIssue::RenderRegionSampling && failure.index == 1);
+    REQUIRE(mesh.renderData.samplingRegions.TryEmplaceBack(allocator));
+    CHECK(ValidateSkeletalMesh(mesh, allocator));
+    REQUIRE(mesh.renderData.samplingRegions.TryEmplaceBack(allocator));
+    CHECK(!ValidateSkeletalMesh(mesh, allocator, &failure));
+    CHECK(failure.issue == MeshIssue::RenderRegionSampling && failure.index == 3);
+    CHECK(names.Shutdown());
+}
+
 } // namespace skeletal_mesh_validation_tests_file
