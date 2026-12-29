@@ -20,8 +20,8 @@
 #include <Core/Move.h>
 #include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
-#include <EditorBackend/AssetEditing/DerivedAssetPath.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/AssetEditing/SiblingAssetPath.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetContextMenuContext.h>
@@ -217,10 +217,10 @@ void ImpulseResponseCreation::CreateFrom(Span<const AssetId> clips,
     String folder(allocator_);
     String name(allocator_);
     for (const AssetId clip : clips) {
-        Result<void> done =
-            session != nullptr && session->IsOpen()
-                ? SuggestDerivedAssetPath(*session, clip, ImpulseNameSuffix, folder, name)
-                : Result<void>::Failure(ErrorCode::NotReady);
+        Result<void> done = session != nullptr && session->IsOpen()
+                                ? SuggestSiblingAssetPath(
+                                      *session, clip, {.suffix = ImpulseNameSuffix}, folder, name)
+                                : Result<void>::Failure(ErrorCode::NotReady);
         if (done && clips.Size() == 1 && browsing != nullptr) {
             done = browsing->BeginCreate({.folder = folder.View(),
                                           .name = name.View(),
