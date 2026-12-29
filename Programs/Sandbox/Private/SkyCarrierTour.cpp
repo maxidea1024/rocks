@@ -65,6 +65,7 @@ struct TourShot {
     const TourFocus* focus = nullptr;
     rocks::uint32 focusCount = 0;
     double aperture = ParkAperture;
+    double exposureBias = 0.0;
 };
 
 // 전투기 기수에 맞췄다가 뒤의 강습기로 옮기고, 다시 앞의 조종석으로 돌아온다.
@@ -75,10 +76,13 @@ constexpr TourFocus ParkFocus[] = {{0.0, 0.0, {1330.0, 1130.0, 215.0}},
 // 발진 장교 클로즈업의 렌즈다: 사람만 또렷하고 뒤의 전투기는 흐리다. 사람이 앞뒤로 조금 움직여도
 // 초점을 벗어나지 않게 주기장보다 조리개를 조인다.
 constexpr double CrewAperture = 1.8;
+// 얼굴과 옷이 하늘보다 어두워 묻히지 않게 씬보다 밝게 찍는다(EV).
+constexpr double CrewExposureBias = 1.3;
 constexpr TourFocus CrewFocus[] = {{0.0, 0.0, {1465.0, 262.0, 140.0}}};
 
 // 인물 시점이다. 때는 투어의 시각이고 자리는 항모 기준 cm다. 모두 갑판 장면이 나오기 전후라 배가
-// 떠오른 뒤이고 출격 앞이다. 초점은 얼굴과 손의 가운데에 맞춘다.
+// 떠오른 뒤이고 출격 앞이다. 해가 우현 앞쪽에 있으므로 카메라는 사람의 우현 쪽에 서서 볕이 드는
+// 앞모습을 찍고, 치켜든 손까지 화면에 담는다.
 struct Portrait {
     rocks::StringView name;
     double seconds;
@@ -88,13 +92,15 @@ struct Portrait {
     TourKey target;
 };
 
+constexpr double PortraitExposureBias = 1.0;
+
 constexpr Portrait Portraits[] = {
     // 출력 올림 신호다.
-    {"shooter", 70.5, 40.0, 1.6, {1690.0, 165.0, 156.0}, {1450.0, 260.0, 142.0}},
+    {"shooter", 70.5, 46.0, 1.6, {1595.0, 510.0, 150.0}, {1450.0, 260.0, 164.0}},
     // 두 팔을 머리 위에서 엇갈려 전투기를 세운다.
-    {"director", 56.7, 46.0, 1.6, {1895.0, 290.0, 158.0}, {2150.0, 220.0, 150.0}},
+    {"director", 57.3, 46.0, 1.6, {2050.0, 490.0, 150.0}, {2150.0, 220.0, 164.0}},
     // 엄지를 든다.
-    {"checker", 68.7, 46.0, 1.6, {355.0, 585.0, 160.0}, {270.0, 330.0, 152.0}},
+    {"checker", 68.7, 46.0, 1.6, {365.0, 605.0, 150.0}, {270.0, 330.0, 164.0}},
 };
 
 constexpr TourShot Shots[] = {
@@ -169,7 +175,8 @@ constexpr TourShot Shots[] = {
       {1465.0, 268.0, 104.0}},
      CrewFocus,
      sizeof(CrewFocus) / sizeof(CrewFocus[0]),
-     CrewAperture},
+     CrewAperture,
+     CrewExposureBias},
     // 주기장 근접 장면이다. 망원으로 전투기 기수 너머 강습기를 보며 초점을 앞뒤로 옮긴다(DOF).
     {12.0,
      22.0,
@@ -336,7 +343,7 @@ ShowcaseTourPose SkyCarrierTourPoseAt(const rocks::Vec3d& origin, double seconds
     pose.fieldOfView = shot.fieldOfView;
     if (shot.focusCount > 0) {
         pose.lens = {FocusAt(shot, seconds, eye, look * (1.0 / look.Length())), shot.aperture,
-                     ParkSensorWidth};
+                     ParkSensorWidth, shot.exposureBias};
     }
 
     return pose;
@@ -355,7 +362,7 @@ bool SkyCarrierPortraitOf(rocks::StringView name, const rocks::Vec3d& origin,
         out.pose.location = origin + eye;
         out.pose.rotation = rocks::Rotator<double>::FromDirection(look);
         out.pose.fieldOfView = portrait.fieldOfView;
-        out.pose.lens = {look.Length(), portrait.aperture, ParkSensorWidth};
+        out.pose.lens = {look.Length(), portrait.aperture, ParkSensorWidth, PortraitExposureBias};
         return true;
     }
 

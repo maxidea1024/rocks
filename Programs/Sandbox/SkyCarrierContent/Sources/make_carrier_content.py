@@ -386,7 +386,7 @@ def m_crew(g):
               Roughness=orm["G"], Specular=g.scalar_param("Specular", 0.5),
               Normal=g.normalize(g.append(g.add_(g.mask(normal, "rg"), slope), g.mask(normal, "b"))))
     g.out(AmbientOcclusion=orm["R"])
-    return "clothes and gear of the deck crew", {}
+    return "clothes and gear of the deck crew", {"traits.twoSided": True}          # folds, cuffs and hems show the inside of the cloth
 
 
 def m_canopy(g):
