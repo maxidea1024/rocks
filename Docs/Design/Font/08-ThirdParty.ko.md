@@ -46,7 +46,7 @@ nanosvg는 글꼴이 아니라 UiToolkit SVG brush(4.1절)용이며 소비 모�
 
 ### 8.4 고지
 
-라이브러리 고지 의무(FTL credit 문구, libpng·ICU·HarfBuzz·msdfgen·nanosvg 저작권 문구)는 `ThirdParty.json` `binaryNoticeRequired`로 표시한다. 제품 빌드가 이 표시를 읽어 라이선스 원문을 모은 `ThirdPartyNotices.txt`를 만드는 일은 FT7d다([15.8절](15-Ft7Design.ko.md)). 그 전에는 원문이 설치 SDK에만 복사된다. 게임에 배포하는 글꼴(SIL OFL 1.1·Apache-2.0)도 같은 파일에 넣고, 시험에만 쓰는 글꼴은 넣지 않는다.
+라이브러리 고지 의무(FTL credit 문구, libpng·ICU·HarfBuzz·msdfgen·nanosvg 저작권 문구)는 `ThirdParty.json` `binaryNoticeRequired`로 표시한다. 제품 빌드가 이 표시를 읽어 라이선스 원문을 모은 `ThirdPartyNotices.txt`를 만든다(FT7d, [15.8절](15-Ft7Design.ko.md)). FTL처럼 제품 문서에 정해진 문장을 적으라고 하는 라이선스는 그 문장을 manifest의 `credit`에 적고, 고지 파일은 원문 앞에 그것을 적는다. 게임에 배포하는 글꼴(SIL OFL 1.1·Apache-2.0)도 같은 파일에 넣고, 시험에만 쓰는 글꼴은 넣지 않는다.
 
 ### 8.5 FT1 완료 조건
 

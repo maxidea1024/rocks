@@ -14,7 +14,8 @@
       "spdx": "FTL",
       "upstreamExpression": "LICENSE.TXT: FTL OR GPL-2.0-or-later (dual, mutually exclusive); Rocks chooses the FreeType License (docs/FTL.TXT), which requires crediting the FreeType project in the product documentation",
       "file": "freetype-2.15.0/docs/FTL.TXT",
-      "binaryNoticeRequired": true
+      "binaryNoticeRequired": true,
+      "credit": "Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. This software is based in part on the work of the FreeType Team."
     }
   ],
   "translationUnits": [
@@ -66,6 +67,7 @@
     "freetype-2.15.0/include/freetype/ftsystem.h",
     "freetype-2.15.0/include/freetype/fttypes.h",
     "freetype-2.15.0/include/freetype/tttables.h",
+    "freetype-2.15.0/include/freetype/tttags.h",
     "freetype-2.15.0/include/ft2build.h"
   ],
   "files": {

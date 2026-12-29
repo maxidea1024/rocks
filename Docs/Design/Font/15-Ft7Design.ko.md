@@ -107,13 +107,13 @@ UE에는 기본 글꼴이 둘(UMG의 Roboto 에셋과 Slate 조합)이지만 Roc
 
 ### 15.8 FT7d — 제품의 고지 파일
 
-`binaryNoticeRequired`는 읽기만 하고 쓰는 곳이 없다. 라이선스 원문은 설치 SDK에만 복사된다. 글꼴(OFL·Apache)과 ICU(Unicode)를 제품에 넣으면 원문을 함께 주어야 하고, 이미 링크하는 다른 라이브러리도 같다.
+FT7d 전에는 `binaryNoticeRequired`를 읽기만 하고 쓰는 곳이 없었고, 라이선스 원문은 설치 SDK에만 복사됐다. 글꼴(OFL·Apache)과 ICU(Unicode)를 제품에 넣으면 원문을 함께 주어야 하고, 이미 링크하는 다른 라이브러리도 같다.
 
-- 타깃 종류가 Game·Client·Server인 빌드가 성공하면 실행 파일 옆(`bin/`)에 `ThirdPartyNotices.txt`를 만든다. 링크한 서드파티 모듈 가운데 `binaryNoticeRequired`인 것의 이름, 버전, 라이선스 원문을 이름 순서로 담는다. 원문은 byte 그대로 넣고, 한 라이브러리 안에서 내용이 같은 원문은 한 번만 넣는다. 고지할 것이 없으면 앞 빌드가 남긴 파일을 지운다.
+- 타깃 종류가 Game·Client·Server인 빌드가 성공하면 실행 파일 옆(`bin/`)에 `ThirdPartyNotices.txt`를 만든다. 링크한 서드파티 모듈 가운데 `binaryNoticeRequired`인 것의 이름, 버전, 라이선스 원문을 고지 파일에 적는 이름의 순서로 담는다. 원문은 byte 그대로 넣고, 한 라이브러리 안에서 내용이 같은 원문은 한 번만 넣는다. 고지할 것이 없으면 앞 빌드가 남긴 파일을 지운다.
 - iOS 패키저는 앱 번들의 루트에(서명하기 전에), Android 패키저는 APK의 `assets/`에 같은 파일을 넣는다.
 - **감사 문구.** FreeType(FTL)과 libjpeg-turbo(IJG)는 원문 말고도 제품 문서에 정해진 문장을 적으라고 한다. manifest의 라이선스 항목에 선택 필드 `credit`을 더하고, 원문 앞에 그 문장을 적는다. `binaryNoticeRequired`가 거짓인 항목에 `credit`이 있으면 manifest 오류다.
 - **설치 SDK로 만든 게임.** SDK에는 라이선스 원문만 있어 무엇을 고지해야 하는지 알 수 없다. SDK 내보내기가 `Licenses/<Lib>/`에 그 라이브러리의 `ThirdParty.json`도 싣고, 게임 빌드가 그것을 읽어 같은 파일을 만든다. 이전 SDK에는 이 파일이 없으므로 SDK manifest 버전을 올린다.
-- 고지 파일은 링크한 코드와 배포하는 데이터만 다룬다. 빌드가 실행 파일 옆에 복사하는 미리 빌드한 재배포 파일(`nvngx_dlss.dll` 등)은 원문이 저장소에 없고 배포 조건도 저마다 달라 담지 않는다. 이런 파일이 있는 제품을 내보낼 때는 사람이 그 조건을 확인한다.
+- 고지 파일은 소스로 빌드해 링크한 코드와 배포하는 데이터만 다룬다. 미리 빌드한 바이너리(manifest의 `kind`가 `binary`)는 링크하는 라이브러리(NGX의 `nvsdk_ngx_*.lib`)든 실행 파일 옆에 복사하는 재배포 파일(`nvngx_dlss.dll` 등)이든 원문이 저장소에 없고 배포 조건도 저마다 달라 담지 않는다. 이런 파일이 있는 제품을 내보낼 때는 사람이 그 조건을 확인한다.
 - 데이터 라이브러리는 `embeddedIn`으로 고른다. 배포하는 글꼴 넷(Roboto, DroidSansMono, DroidSansFallback, NotoNaskhArabic)과 `IcuData`에 `["GameFonts"]`를 적는다.
 - Roboto와 NotoNaskhArabic의 `binaryNoticeRequired`를 참으로 바꾼다. 배포하는 글꼴 넷의 "Not shipped in any product" 문구와 `IcuData`의 옛 배치 계획 문구, 8.3–8.5절을 고친다. 폴더 이름 `TestFont*`는 바꾸지 않는다. 시험도 계속 쓴다.
 - FT7d가 끝나기 전에는 새 글꼴이 든 제품을 밖에 내보내지 않는다.
@@ -131,4 +131,4 @@ UE에는 기본 글꼴이 둘(UMG의 Roboto 에셋과 Slate 조합)이지만 Roc
 | 프로젝트 기본 글꼴 | 빈 `font`에만 쓰임, 언어 전환·재저장을 따라감, 읽기 실패는 엔진 글꼴이 되고, 읽지 못한 까닭과 엔진 글꼴로 그린다는 것을 글꼴마다 한 번씩 경고 |
 | 다시 하기 | 바탕 글꼴의 첫 읽기가 취소된 레이블이 다음 프레임에 글자를 가짐 |
 | Sandbox | `--hud` self-test를 Debug와 Release에서. 전용 서버가 `GameFonts`를 링크하지 않음 |
-| 고지 파일 | 필요한 라이브러리가 모두 있고 없는 것은 빠짐, 원문이 byte 그대로임, 감사 문구가 원문 앞에 있음, 다시 만들어도 같음, 고지할 것이 없으면 옛 파일이 없어짐, SDK에 실은 자료로 만든 것이 저장소에서 만든 것과 같음, APK에 들어 있음 |
+| 고지 파일 | 필요한 라이브러리가 모두 있고 없는 것은 빠짐, 원문이 byte 그대로임, 감사 문구가 원문 앞에 있음, 다시 만들어도 같음, 고지할 것이 없으면 옛 파일이 없어짐, SDK에 실은 자료로 만든 것이 저장소에서 만든 것과 같음, 제품이 아닌 타깃에는 만들지 않음, APK에 들어 있음. iOS 번들은 Windows에서 만들 수 없어 Mac 빌드 때 확인한다 |
