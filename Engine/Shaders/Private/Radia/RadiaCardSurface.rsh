@@ -2,7 +2,8 @@
 // 캡처(PolyteRadiaCardCapture.rsf)가 함께 쓴다. MeshPassCommon.rsh를 먼저 include하고, 그 앞에서
 // MATERIAL_PASS_LAYERED_SURFACE를 1로 정의한다. closure를 낸 머티리얼은 closure의 무게 합을 남긴다(LayeredSurface 14.5절).
 //
-// 위치에는 WPO를 더하지 않는다. 메시 거리장과 카드가 WPO 없는 메시에서 나온다. 마스크에 걸린 자리도 버리지 않는다.
+// VS는 MeshPassMaterialVertexWithoutOffset을 쓴다. 위치에는 WPO를 더하지 않는다. 메시 거리장과 카드가 WPO 없는 메시에서
+// 나온다. 카드는 화면 카메라와 상관없이 찍으므로 그리기 거리로 버리지 않는다(Renderer 55.5절). 마스크에 걸린 자리도 버리지 않는다.
 // 거리장은 그 자리도 표면으로 보기 때문이다.
 #pragma once
 
@@ -21,18 +22,6 @@ struct RadiaCardTexel {
     float4 normal;
     float4 emissive;
 };
-
-VertexInputVaryings RadiaCardVertex(VertexInputAttributes input, uint instanceId) {
-    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
-    // 보간하는 머티리얼 값(UV 등)만 쓴다.
-    const MaterialVertexInputs inputs = VertexInputGetMaterialVertexInputs(input, intermediates);
-    MaterialVertexResult result = (MaterialVertexResult)0;
-    EvaluateMaterialVertex(inputs, result);
-    const float3 translated = intermediates.translatedWorldPosition;
-    // 카드는 화면 카메라와 상관없이 찍으므로 그리기 거리로 버리지 않는다(Renderer 55.5절).
-    return VertexInputGetVaryings(input, intermediates, result, translated,
-                                  MeshPassClipPosition(VertexInputGetRasterPosition(intermediates, translated)));
-}
 
 // 카드에 남기는 확산 색이다. 반사는 방향과 상관없는 값으로 더하고, 뒤에서 온 빛이 비치는 모델은 그 색도 더한다.
 float3 RadiaCardDiffuse(SurfaceAttributes surface) {

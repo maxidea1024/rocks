@@ -128,6 +128,7 @@ TEST(LightmapTexelMarkLoader_ReadsEachLevelOnce) {
     CHECK(marks.CountAtlases(LightmapTexelMark::Valid) == 1u);
 
     // 같은 자료라도 다시 올리면 다시 읽는다.
+    REQUIRE(scene.world->SetLevelLightingData(level, AssetId{}));
     REQUIRE(scene.world->SetLevelLightingData(level, FixedId(LitAId)));
     REQUIRE((scene.rig.Settle() && scene.rig.Settle() && scene.registry->IsRegistered(level)));
     CHECK(marks.Load() == 1u);

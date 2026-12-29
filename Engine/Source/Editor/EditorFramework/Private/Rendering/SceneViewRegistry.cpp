@@ -332,6 +332,12 @@ void SceneViewRegistry::NotifySceneChanged(render::RenderSceneId scene) noexcept
     }
 }
 
+void SceneViewRegistry::NotifyViewUnsettled(render::ViewId view) noexcept {
+    if (Entry* const entry = entries_.Find(view.slot)) {
+        entry->provider->OnSceneChanged();
+    }
+}
+
 void SceneViewRegistry::NotifyContentChanged() noexcept {
     for (const SlotHandle slot : order_) {
         entries_[slot].provider->OnSceneChanged();

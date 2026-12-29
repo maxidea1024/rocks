@@ -89,10 +89,15 @@ enum class MeshPass : uint8 {
     // BasePass 항목을 그린다)다. 마스크나 WPO section은 section
     // 머티리얼(LightmapDensityMaterialVertex· LightmapDensityMaterialPixel), 나머지는 엔진
     // 셰이더(LightmapDensityVertex·LightmapDensityPixel)로 그린다.
-    LightmapDensity = 24
+    LightmapDensity = 24,
+    // 런타임 가상 텍스처의 페이지다(Docs/Design/VirtualTexture 6장, UE EMeshPass::VirtualTexture).
+    // 행에 항목이 없는 그리기 전용 pass다. 페이지마다 물체와 LOD를 따로 골라
+    // (AppendRuntimeVirtualTextureDraws) RuntimeVirtualTextureVertex·RuntimeVirtualTexturePixel로
+    // 그린다.
+    RuntimeVirtualTexture = 25
 };
 
-inline constexpr uint32 MeshPassCount = 25;
+inline constexpr uint32 MeshPassCount = 26;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

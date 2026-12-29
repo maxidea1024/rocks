@@ -73,6 +73,34 @@
     },
     {
       "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Board",
+      "id": "a6c912de3a9a43b0b986e784e83786c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Brush",
+      "id": "a47d4d378e6040bebc610399e13c9479",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Copy",
+      "id": "e4911b903e8a4809bb9f5bfe6d257a65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Drawn",
+      "id": "ba03f82ab5f04a71b03340d00e25a3f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "Game/Checks/EveryHostMember.EveryHostMember.Effect",
       "id": "1a1cfe9f337d4d85b2323080b136b38f",
       "aliases": [],
@@ -80,15 +108,22 @@
     },
     {
       "kind": "field",
-      "name": "Game/Checks/EveryHostMember.EveryHostMember.Menu",
-      "id": "c09c10b88e7e4d90acbdd244dc213aef",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Layer",
+      "id": "3c1f7a6e92d84b05a7e1c4d85f206b93",
       "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
-      "name": "Game/Checks/EveryHostMember.EveryHostMember.Layer",
-      "id": "3c1f7a6e92d84b05a7e1c4d85f206b93",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Mark",
+      "id": "5555d969c3324fd489a8184a79132eb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Menu",
+      "id": "c09c10b88e7e4d90acbdd244dc213aef",
       "aliases": [],
       "retired": false
     },
@@ -103,6 +138,13 @@
       "kind": "field",
       "name": "Game/Checks/EveryHostMember.EveryHostMember.Music",
       "id": "8db72a866ccd4293a2f5a6e261930f39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "Game/Checks/EveryHostMember.EveryHostMember.Paint",
+      "id": "d352749470654970a4321987f25c8948",
       "aliases": [],
       "retired": false
     },

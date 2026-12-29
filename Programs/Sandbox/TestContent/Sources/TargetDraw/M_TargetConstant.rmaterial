@@ -1,0 +1,79 @@
+// Render target draw test (make_target_draw.py): a constant color.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "9fd9b5ad-94b5-544c-b42e-de18b120c057",
+    "graphs": [
+      {
+        "id": "9fd9b5ad-94b5-544c-b42e-de18b120c057",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "01806008-6100-5f48-9462-77e2031387a0",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "ab121bad-a367-5b1a-ac0b-97c6e1dde9aa",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "2dcc4035-d338-5b39-b3fc-4cf82a776b2c",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.6,
+                  "g": 0.3,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "2dcc4035-d338-5b39-b3fc-4cf82a776b2c",
+              "Result"
+            ],
+            "to": [
+              "ab121bad-a367-5b1a-ac0b-97c6e1dde9aa",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "ab121bad-a367-5b1a-ac0b-97c6e1dde9aa",
+              "Result"
+            ],
+            "to": [
+              "01806008-6100-5f48-9462-77e2031387a0",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

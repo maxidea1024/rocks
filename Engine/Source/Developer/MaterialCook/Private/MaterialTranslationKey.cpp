@@ -46,6 +46,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "SubsurfaceProfile";
     case MaterialAssetReferenceRole::SparseVolumeTexture:
         return "SparseVolumeTexture";
+    case MaterialAssetReferenceRole::VirtualTexture:
+        return "VirtualTexture";
     case MaterialAssetReferenceRole::ToonProfile:
         return "ToonProfile";
     case MaterialAssetReferenceRole::PhysicalMaterial:
@@ -88,6 +90,8 @@ void WriteMaterialTranslationTarget(NuggetKeyWriter& writer,
     writer.WriteBool(target.dualSourceBlending);
     // Forward+ screen-space 반사(Renderer 34.2절 RS10d — 키 layout 9).
     writer.WriteBool(target.forwardScreenSpaceReflections);
+    // 형식의 런타임 가상 텍스처(VirtualTexture 7.6절 — 키 layout 13).
+    writer.WriteBool(target.runtimeVirtualTextures);
 }
 
 namespace {
@@ -98,6 +102,8 @@ void WriteFacts(NuggetKeyWriter& writer, const material::MaterialTextureFacts& f
     writer.WriteU32(static_cast<uint32>(facts.lodGroup));
     writer.WriteBool(facts.srgb);
     writer.WriteBool(facts.virtualTexture);
+    // 정수 형식의 render target(Docs/Design/RenderTargetTexture 4.4절 — 키 layout 12).
+    writer.WriteBool(facts.integerFormat);
     for (TextureAddress address : facts.address) {
         writer.WriteU32(static_cast<uint32>(address));
     }
@@ -115,6 +121,33 @@ void WriteSparseVolumeFacts(NuggetKeyWriter& writer, const MaterialCookSources& 
 
     for (TextureAddress address : facts->address) {
         writer.WriteU32(static_cast<uint32>(address));
+    }
+}
+
+// asset 가상 텍스처의 사실이다(없으면 없음 표시 — VirtualTexture 7.6절, 키 layout 13).
+void WriteVirtualTextureFacts(NuggetKeyWriter& writer, const MaterialCookSources& sources,
+                              Guid asset) noexcept {
+    const material::MaterialVirtualTextureFacts* facts = sources.FindVirtualTexture(asset);
+    if (facts == nullptr) {
+        writer.WriteNone();
+        return;
+    }
+
+    writer.WriteU32(static_cast<uint32>(facts->content));
+    writer.WriteBool(facts->isAdaptive);
+}
+
+// 텍스처 역할의 사실이다. 번호 공간처럼 사실의 종류도 역할마다 다르다.
+void WriteTextureFacts(NuggetKeyWriter& writer, const MaterialCookSources& sources,
+                       MaterialAssetReferenceRole role, Guid asset) noexcept {
+    if (role == MaterialAssetReferenceRole::SparseVolumeTexture) {
+        WriteSparseVolumeFacts(writer, sources, asset);
+    } else if (role == MaterialAssetReferenceRole::VirtualTexture) {
+        WriteVirtualTextureFacts(writer, sources, asset);
+    } else if (const material::MaterialTextureFacts* facts = sources.FindTexture(asset)) {
+        WriteFacts(writer, *facts);
+    } else {
+        writer.WriteNone();
     }
 }
 
@@ -281,16 +314,16 @@ void WriteFunctionOverrides(
         }
 
         case material::MaterialParameterType::Texture:
-            if (const material::MaterialTextureFacts* facts =
-                    desc.sources->FindTexture(entry.texture)) {
-                WriteFacts(writer, *facts);
-            } else {
-                writer.WriteNone();
-            }
-
+            WriteTextureFacts(writer, *desc.sources, MaterialAssetReferenceRole::Texture,
+                              entry.texture);
             break;
         case material::MaterialParameterType::SparseVolumeTexture:
-            WriteSparseVolumeFacts(writer, *desc.sources, entry.texture);
+            WriteTextureFacts(writer, *desc.sources,
+                              MaterialAssetReferenceRole::SparseVolumeTexture, entry.texture);
+            break;
+        case material::MaterialParameterType::RuntimeVirtualTexture:
+            WriteTextureFacts(writer, *desc.sources, MaterialAssetReferenceRole::VirtualTexture,
+                              entry.texture);
             break;
         default:
             break;
@@ -306,8 +339,8 @@ struct TextureSite {
     Guid texture;
     // 파라미터 기본값 필드인가(그러면 AssetId 없이 사실만 — 12.8절 MS3d1).
     bool parameterDefault = false;
-    // sparse volume texture 참조인가(사실의 종류가 다르다 — 6.14절 6항).
-    bool sparseVolume = false;
+    // 역할이다(사실의 종류가 다르다 — 6.14절 6항).
+    MaterialAssetReferenceRole role = MaterialAssetReferenceRole::Texture;
 };
 
 bool SiteLess(const TextureSite& left, const TextureSite& right) noexcept {
@@ -336,14 +369,14 @@ Result<void> CollectTextureSites(const MaterialTranslationKeyDesc& desc, Guid gr
     for (const MaterialGraphReference& reference : references) {
         if (reference.role != MaterialAssetReferenceRole::Texture &&
             reference.role != MaterialAssetReferenceRole::CurveAtlas &&
-            reference.role != MaterialAssetReferenceRole::SparseVolumeTexture) {
+            reference.role != MaterialAssetReferenceRole::SparseVolumeTexture &&
+            reference.role != MaterialAssetReferenceRole::VirtualTexture) {
             continue;
         }
 
-        if (auto pushed = out.TryPushBack(
-                TextureSite{graphAsset, reference.node, reference.field, reference.asset.value,
-                            reference.parameterDefault,
-                            reference.role == MaterialAssetReferenceRole::SparseVolumeTexture});
+        if (auto pushed = out.TryPushBack(TextureSite{graphAsset, reference.node, reference.field,
+                                                      reference.asset.value,
+                                                      reference.parameterDefault, reference.role});
             !pushed) {
             return pushed;
         }
@@ -395,14 +428,7 @@ Result<void> WriteTextureSites(NuggetKeyWriter& writer,
             writer.WriteGuid(site.texture);
         }
 
-        if (site.sparseVolume) {
-            WriteSparseVolumeFacts(writer, *desc.sources, site.texture);
-        } else if (const material::MaterialTextureFacts* facts =
-                       desc.sources->FindTexture(site.texture)) {
-            WriteFacts(writer, *facts);
-        } else {
-            writer.WriteNone();
-        }
+        WriteTextureFacts(writer, *desc.sources, site.role, site.texture);
     }
 
     return Result<void>::Success();
@@ -661,7 +687,8 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
     // 사실만 담으므로 여기서 AssetId를 쓰지 않는다).
     for (const MaterialCookReference& reference : desc.sources->References()) {
         if (reference.role == MaterialAssetReferenceRole::Texture ||
-            reference.role == MaterialAssetReferenceRole::SparseVolumeTexture) {
+            reference.role == MaterialAssetReferenceRole::SparseVolumeTexture ||
+            reference.role == MaterialAssetReferenceRole::VirtualTexture) {
             continue;
         }
 
@@ -773,6 +800,7 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         // 위에서 거른다(위치 목록이 대신한다).
         case MaterialAssetReferenceRole::Texture:
         case MaterialAssetReferenceRole::SparseVolumeTexture:
+        case MaterialAssetReferenceRole::VirtualTexture:
         // profile은 역할·AssetId만이다(번역은 asset id만 쓴다 — Renderer 32.6.5절).
         case MaterialAssetReferenceRole::SubsurfaceProfile:
         case MaterialAssetReferenceRole::ToonProfile:

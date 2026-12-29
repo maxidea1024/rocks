@@ -3,12 +3,14 @@
 #include <Base/NumericLimits.h>
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialDiagnosticCode.h>
+#include <MaterialCompiler/MaterialIrVirtualTexture.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/MaterialDoubleSplit.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Platform/Memory.h>
+#include <RenderData/RuntimeVirtualTextureValues.h>
 
 #include "EntryDefineNames.h"
 #include "HlslFloatLiteral.h"
@@ -412,6 +414,13 @@ private:
     Result<void> SparseVolumeDeclaration(usize slot) noexcept;
     // SVT 연산 넷의 식이다(SparseVolumeTextureCommon.rsh 함수 호출).
     Result<void> SparseVolume(const IrValue& value) noexcept;
+    // 런타임 가상 텍스처 slot 하나의 선언이다(Docs/Design/VirtualTexture 7.2절 — 페이지 테이블,
+    // layer, 상수 블록).
+    Result<void> VirtualTextureDeclaration(usize slot) noexcept;
+    // 런타임 가상 텍스처 연산 넷의 식이다(VirtualTextureMaterial.rsh 함수 호출).
+    Result<void> VirtualTexture(const IrValue& value) noexcept;
+    // 가상 텍스처 slot의 상수 vector 읽기다.
+    Result<void> VirtualTextureConstant(uint64 slot, uint32 vector) noexcept;
     // "MaterialTexture<slot><suffix>"를 쓴다.
     Result<void> TextureName(uint64 slot, StringView suffix) noexcept;
     Result<void> AddressDemote(const IrValue& value) noexcept;
@@ -1004,8 +1013,9 @@ Result<void> SourceWriter::CustomCall(usize id, const IrValue& value) noexcept {
 bool SourceWriter::InvolvesDouble(const IrValue& value) const noexcept {
     if (value.op == IrOp::Extern || value.op == IrOp::Branch || value.op == IrOp::Library ||
         value.op == IrOp::CustomArguments || value.op == IrOp::CustomCall ||
-        value.op == IrOp::CustomOutput) {
-        // 문맥 값은 테이블 타입 그대로(접근자), 분기는 대입문이라 Double도 같은 철자다.
+        value.op == IrOp::CustomOutput || value.op == IrOp::VirtualTextureUv) {
+        // 문맥 값은 테이블 타입 그대로(접근자), 분기는 대입문이라 Double도 같은 철자다. 가상
+        // 텍스처의 UV 함수는 Double 위치를 그대로 받는다.
         return false;
     }
 
@@ -1329,8 +1339,19 @@ Result<void> SourceWriter::TextureDeclarations() noexcept {
 
     // SVT가 있을 때만 샘플 함수를 include한다(6.14절 7항).
     bool sparseVolumes = false;
+    bool virtualTextures = false;
     for (const IrTexture& texture : table) {
         sparseVolumes = sparseVolumes || texture.kind == IrTextureKind::SparseVolumeTexture;
+        virtualTextures = virtualTextures || texture.kind == IrTextureKind::RuntimeVirtualTexture;
+    }
+
+    if (virtualTextures) {
+        if (auto included =
+                Raw("\n#define MATERIAL_USES_VIRTUAL_TEXTURE 1\n"
+                    "#include \"/Engine/Private/VirtualTexture/VirtualTextureMaterial.rsh\"\n");
+            !included) {
+            return included;
+        }
     }
 
     if (sparseVolumes) {
@@ -1345,6 +1366,14 @@ Result<void> SourceWriter::TextureDeclarations() noexcept {
     for (usize slot = 0; slot < table.Size(); ++slot) {
         if (table[slot].kind == IrTextureKind::SparseVolumeTexture) {
             if (auto declared = SparseVolumeDeclaration(slot); !declared) {
+                return declared;
+            }
+
+            continue;
+        }
+
+        if (table[slot].kind == IrTextureKind::RuntimeVirtualTexture) {
+            if (auto declared = VirtualTextureDeclaration(slot); !declared) {
                 return declared;
             }
 
@@ -1514,6 +1543,159 @@ Result<void> SourceWriter::SparseVolume(const IrValue& value) noexcept {
     step(Operand(value.operands[1]));
     step(Raw(", "));
     step(Uint(value.immediate[0]));
+    step(Raw(")"));
+    return written;
+}
+
+Result<void> SourceWriter::VirtualTextureDeclaration(usize slot) noexcept {
+    Result<void> written = Result<void>::Success();
+    const auto step = [&written](Result<void> next) noexcept {
+        if (written && !next) {
+            written = Move(next);
+        }
+    };
+    step(Raw("\nTexture2D<uint> "));
+    step(TextureName(slot, StringView()));
+    step(Raw(";\n"));
+    const uint32 layers =
+        RuntimeVirtualTextureLayerCount(module_.Textures()[slot].virtualTextureContent);
+    for (uint32 layer = 0; layer < layers; ++layer) {
+        step(Raw("Texture2D<float4> "));
+        step(TextureName(slot, VirtualTextureLayerSuffixes[layer]));
+        step(Raw(";\n"));
+    }
+
+    step(Raw("cbuffer "));
+    step(TextureName(slot, VirtualTextureUniformsSuffix));
+    step(Raw(" {\n    float4 "));
+    step(TextureName(slot, VirtualTextureConstantsSuffix));
+    step(Raw("["));
+    step(Uint(VirtualTextureConstantVectors));
+    step(Raw("];\n};\n"));
+    return written;
+}
+
+Result<void> SourceWriter::VirtualTextureConstant(uint64 slot, uint32 vector) noexcept {
+    if (auto name = TextureName(slot, VirtualTextureConstantsSuffix); !name) {
+        return name;
+    }
+
+    if (auto open = Raw("["); !open) {
+        return open;
+    }
+
+    if (auto index = Uint(vector); !index) {
+        return index;
+    }
+
+    return Raw("]");
+}
+
+Result<void> SourceWriter::VirtualTexture(const IrValue& value) noexcept {
+    // 상수 블록의 자리다(7.2절).
+    constexpr uint32 OriginTile = 3;
+    constexpr uint32 OriginOffset = 4;
+    constexpr uint32 AxisU = 5;
+    constexpr uint32 AxisV = 6;
+    constexpr uint32 LookupVectors = 3;
+    // IrVirtualTextureProperty 순서다.
+    static constexpr StringView Unpack[] = {
+        "MaterialVirtualTextureBaseColor(",    "MaterialVirtualTextureSpecular(",
+        "MaterialVirtualTextureRoughness(",    "MaterialVirtualTextureNormal(",
+        "MaterialVirtualTextureWorldHeight(",  "MaterialVirtualTextureMask(",
+        "MaterialVirtualTextureDisplacement(", "MaterialVirtualTextureMask4("};
+    static_assert(sizeof(Unpack) / sizeof(Unpack[0]) == IrVirtualTexturePropertyCount,
+                  "every virtual texture property needs an unpack function");
+    const IrValue& texture = module_.Values()[value.operands[0]];
+    if (texture.op != IrOp::Texture) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint64 slot = texture.immediate[3];
+    Result<void> written = Result<void>::Success();
+    const auto step = [&written](Result<void> next) noexcept {
+        if (written && !next) {
+            written = Move(next);
+        }
+    };
+    const auto constant = [&](uint32 vector) noexcept {
+        step(Raw(", "));
+        step(VirtualTextureConstant(slot, vector));
+    };
+    const auto operand = [&](uint32 index) noexcept {
+        step(Raw(", "));
+        step(Operand(value.operands[index]));
+    };
+    const auto flag = [&](bool enabled) noexcept {
+        step(Raw(enabled ? StringView(", true") : StringView(", false")));
+    };
+    switch (value.op) {
+    case IrOp::VirtualTextureUv: {
+        const bool isDirection = value.immediate[0] != 0;
+        step(Raw(isDirection ? StringView("MaterialVirtualTextureUvDirection(")
+                             : StringView("MaterialVirtualTextureUv(")));
+        step(Operand(value.operands[1]));
+        if (!isDirection) {
+            constant(OriginTile);
+            constant(OriginOffset);
+        }
+
+        constant(AxisU);
+        constant(AxisV);
+        break;
+    }
+
+    case IrOp::VirtualTextureLoad:
+        step(Raw("LoadMaterialVirtualTexture("));
+        step(TextureName(slot, StringView()));
+        for (uint32 vector = 0; vector < LookupVectors; ++vector) {
+            constant(vector);
+        }
+
+        operand(1);
+        operand(2);
+        operand(3);
+        step(Raw(", "));
+        step(Uint(value.immediate[0]));
+        step(Raw("u"));
+        flag(value.immediate[1] != 0);
+        // 이웃 자리의 값은 미분을 구하려고 계산할 뿐이다. 요청은 픽셀 자신의 자리에서 한 번이다.
+        flag(value.immediate[2] != 0 && corner_ == 0);
+        break;
+    case IrOp::VirtualTextureSample:
+        if (value.immediate[0] >= IrVirtualTextureMaxLayers) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        step(Raw("SampleMaterialVirtualTexture("));
+        step(
+            TextureName(slot, VirtualTextureLayerSuffixes[static_cast<usize>(value.immediate[0])]));
+        operand(1);
+        break;
+    case IrOp::VirtualTextureUnpack:
+        if (value.immediate[0] >= IrVirtualTexturePropertyCount) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        step(Raw(Unpack[static_cast<usize>(value.immediate[0])]));
+        step(Uint(value.immediate[1]));
+        step(Raw("u"));
+        operand(1);
+        operand(2);
+        operand(3);
+        if (value.immediate[0] == static_cast<uint64>(IrVirtualTextureProperty::WorldHeight)) {
+            step(Raw(", float2("));
+            step(VirtualTextureConstant(slot, OriginTile));
+            step(Raw(".w, "));
+            step(VirtualTextureConstant(slot, OriginOffset));
+            step(Raw(".w)"));
+        }
+
+        break;
+    default:
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     step(Raw(")"));
     return written;
 }
@@ -1817,6 +1999,11 @@ Result<void> SourceWriter::Expression(const IrValue& value) noexcept {
     case IrOp::SparseVolumeTileData:
     case IrOp::SparseVolumeCombine:
         return SparseVolume(value);
+    case IrOp::VirtualTextureUv:
+    case IrOp::VirtualTextureLoad:
+    case IrOp::VirtualTextureSample:
+    case IrOp::VirtualTextureUnpack:
+        return VirtualTexture(value);
     case IrOp::CustomOutput: {
         // 호출 앞에 둔 추가 출력 지역 변수다(m<호출>_<번호>).
         if (auto call = ValueName(value.operands[0]); !call) {
@@ -2136,8 +2323,10 @@ bool SourceWriter::MarkNeighbors() noexcept {
         for (uint8 operand = 0; operand < value.operandCount; ++operand) {
             // 이웃 자리의 샘플도 mip은 이 자리의 기울기로 정한다. 좌표만 다르다.
             const bool gradient =
-                value.op == IrOp::TextureSample && operand > 1 &&
-                value.immediate[1] != static_cast<uint64>(IrTextureMipMode::Level);
+                operand > 1 &&
+                ((value.op == IrOp::TextureSample &&
+                  value.immediate[1] != static_cast<uint64>(IrTextureMipMode::Level)) ||
+                 (value.op == IrOp::VirtualTextureLoad && value.immediate[1] == 0));
             if (!gradient) {
                 neighbor_[value.operands[operand]] = true;
             }

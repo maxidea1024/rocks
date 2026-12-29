@@ -3,10 +3,21 @@
 #include <Base/InitializerList.h>
 
 #include <Core/Math/Float16.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Platform/Clock.h>
+#include <Platform/Process.h>
+#include <PlumeVm/PlumeVmAllocatorOverride.h>
 #include <Task/WorkerScheduler.h>
+#include <TestSupport/NFailAllocator.h>
+#include <TestSupport/ProcessProbe.h>
 
 #include <stdio.h>
+#include <string.h>
+
+namespace rocks::test {
+bool RegisterProcessProbe(const char* mode,
+                          int (*function)(int, const char* const*) noexcept) noexcept;
+} // namespace rocks::test
 
 // PU1 실행 시험이다(Docs/Design/Plume/07-PlumeVm.ko.md 7.5·7.6·7.14·7.15절, 22-Testing VM 줄):
 // - chunk 크기·폭·병렬 여부와 무관하게 출력 값·행 순서·출력 수·영속 ID 표가 같고, 7.6절 배정 규칙과
@@ -15,7 +26,8 @@
 // PlumeVmCallRows),
 //   half·noadvance 입출력,
 //   uniform, NaN 보고(가장 작은 행·앞 명령), 통계, 바인딩 검사 음성,
-//   update_id 범위 밖·free 용량 부족.
+//   update_id 범위 밖·free 용량 부족, 행 난수 카운터(09.20.6절 — 값, 배열 할당·실패, 선언 없는 사용
+//   Fatal).
 namespace plume_vm_execution_tests_file {
 
 using namespace rocks;
@@ -527,6 +539,204 @@ ErrorCode CallTwoPieces(const PlumeVmExternalContext& context) noexcept {
 }
 
 } // namespace
+
+namespace {
+
+// 행마다 행 난수 카운터를 하나 받아 int 출력에 쓴다(UE Context.GetRandCounters()[row]++).
+ErrorCode TakeCounter(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        context.SetOutputInt(0, row, context.NextRandomCounter(row));
+    }
+
+    return ErrorCode::None;
+}
+
+// 행마다 PlumeVmCallRows로 TakeCounter를 부른다(나눈 호출도 같은 실행 행 카운터를 쓴다).
+ErrorCode TakeCounterEachRow(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        if (ErrorCode error = PlumeVmCallRows(context, row, 1, {&TakeCounter, nullptr});
+            error != ErrorCode::None) {
+            return error;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+// 행마다 0을 쓴다(카운터를 쓰지 않는 같은 꼴의 함수).
+ErrorCode WriteZero(const PlumeVmExternalContext& context) noexcept {
+    for (int32 row = 0; row < context.RowCount(); ++row) {
+        context.SetOutputInt(0, row, 0);
+    }
+
+    return ErrorCode::None;
+}
+
+// 카운터 함수 호출 셋(같은 함수 두 자리 + 행 나누기 함수 한 자리)의 결과를 int 출력 셋에 쓴다.
+// flags는 두 함수 선언의 flag다(기본은 카운터 사용).
+PlumeVmProgram BuildCounterProgram(uint8 flags = PlumeVmExternalUsesRandomCounter) noexcept {
+    PlumeVmProgramBuilder builder;
+    const uint16 dataSet = builder.AddDataSet({{0, 0, 0}, {0, 3, 0}});
+    const uint16 take = builder.AddExternal(0, "TakeCounter", 0, 1, flags);
+    const uint16 takeRows = builder.AddExternal(1, "TakeCounterEachRow", 0, 1, flags);
+    const uint16 first = builder.AddRegister();
+    const uint16 second = builder.AddRegister();
+    const uint16 third = builder.AddRegister();
+    builder.Emit(PlumeVmOp::ExternalFuncCall, {take, first});
+    builder.Emit(PlumeVmOp::ExternalFuncCall, {take, second});
+    builder.Emit(PlumeVmOp::ExternalFuncCall, {takeRows, third});
+    builder.Emit(PlumeVmOp::AcquireIndex, {dataSet, builder.LiteralInt(-1)});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {dataSet, 0, first});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {dataSet, 1, second});
+    builder.Emit(PlumeVmOp::OutputDataInt32, {dataSet, 2, third});
+    builder.Emit(PlumeVmOp::Done, {});
+    return LoadBuilt(builder);
+}
+
+constexpr int32 CounterRows = 300;
+
+// 카운터 프로그램을 호출 스레드 혼자(scheduler 없음) 실행한다.
+Result<PlumeVmExecutionReport> RunCounterProgram(const PlumeVmProgram& program,
+                                                 bool takeCounter) noexcept {
+    static int32 first[CounterRows];
+    static int32 second[CounterRows];
+    static int32 third[CounterRows];
+    int32* outputs[] = {first, second, third};
+    PlumeVmDataSetBinding binding;
+    binding.outputInt32 = outputs;
+    binding.outputCapacity = CounterRows;
+    const PlumeVmBoundExternal taking[] = {{&TakeCounter, nullptr}, {&TakeCounterEachRow, nullptr}};
+    const PlumeVmBoundExternal zero[] = {{&WriteZero, nullptr}, {&WriteZero, nullptr}};
+    PlumeVmExecuteArgs args;
+    args.rowCount = CounterRows;
+    args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
+    args.externals = takeCounter ? Span<const PlumeVmBoundExternal>(taking)
+                                 : Span<const PlumeVmBoundExternal>(zero);
+    args.options.chunkRows = 64;
+    return ExecutePlumeVm(program, args);
+}
+
+// 카운터를 선언하지 않은 프로그램에서 카운터를 쓰는 함수를 부른다(Fatal이어야 한다).
+int CounterUndeclaredProbe(int, const char* const*) noexcept {
+    const PlumeVmProgram program = BuildCounterProgram(0);
+    (void)RunCounterProgram(program, true);
+    return 0;
+}
+
+const bool CounterProbeRegistered =
+    rocks::test::RegisterProcessProbe("plume-vm-counter", &CounterUndeclaredProbe);
+
+// probe를 자식 프로세스로 돌려 정상 종료가 아니고 stderr에 message가 있는지 본다.
+bool CounterProbeFails(const char* message) noexcept {
+    char executable[4096];
+    usize executableBytes = 0;
+    if (!platform::GetExecutablePath(executable, sizeof(executable), executableBytes)) {
+        return false;
+    }
+
+    const platform::ProcessArgument arguments[] = {{"--process-probe", 15},
+                                                   {"plume-vm-counter", 16}};
+    platform::ProcessStartInfo info;
+    info.executable = executable;
+    info.executableBytes = executableBytes;
+    info.arguments = arguments;
+    info.argumentCount = 2;
+    info.output = platform::ProcessStreamMode::Null;
+    info.error = platform::ProcessStreamMode::Pipe;
+    static char error[4096];
+    platform::ProcessRunOptions options;
+    options.error = error;
+    options.errorCapacity = sizeof(error) - 1;
+    const platform::ProcessRunResult run = platform::RunProcess(info, options);
+    if (!run.status || run.timedOut) {
+        return false;
+    }
+
+    error[run.errorBytes < sizeof(error) ? run.errorBytes : sizeof(error) - 1] = '\0';
+    const bool abnormal = run.exit.kind != platform::ProcessExitKind::Exited || run.exit.code != 0;
+    return abnormal && strstr(error, message) != nullptr;
+}
+
+} // namespace
+
+// 행 난수 카운터 배열(9.20.6절): 카운터를 선언한 프로그램만 행 수만큼 배열을 하나 더 할당하고(선언
+// 없는 같은 꼴 프로그램보다 할당이 정확히 하나 많다), 실행 계획의 어느 할당이 실패해도
+// OutOfMemory다.
+TEST(PlumeVm_RowRandomCounterAllocation) {
+    const PlumeVmProgram counted = BuildCounterProgram();
+    const PlumeVmProgram plain = BuildCounterProgram(0);
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    ScopedPlumeVmAllocatorOverride scope(allocator);
+    REQUIRE(static_cast<bool>(RunCounterProgram(plain, false)));
+    const uint64 plainAttempts = allocator.Attempts();
+    allocator.DisableFailure();
+    REQUIRE(static_cast<bool>(RunCounterProgram(counted, true)));
+    const uint64 countedAttempts = allocator.Attempts();
+    CHECK(countedAttempts == plainAttempts + 1);
+    for (uint64 attempt = 1; attempt <= countedAttempts; ++attempt) {
+        allocator.FailOnAttempt(attempt);
+        auto ran = RunCounterProgram(counted, true);
+        CHECK(!ran && ran.Error() == ErrorCode::OutOfMemory);
+    }
+
+    allocator.DisableFailure();
+    CHECK(static_cast<bool>(RunCounterProgram(counted, true)));
+}
+
+// 카운터를 선언하지 않은 함수가 카운터를 쓰면 배열이 없으므로 Fatal이다(조용히 0을 주지 않는다).
+TEST(PlumeVm_RowRandomCounterUndeclaredIsFatal) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
+    REQUIRE(CounterProbeRegistered);
+    CHECK(CounterProbeFails("used the row random counter without declaring"));
+}
+
+// 행 난수 카운터(Docs/Design/Plume/09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.6절): 실행마다
+// 행마다 0에서 시작하고, 같은 행에서 부를 때마다(같은 함수 다른 자리·다른 함수·PlumeVmCallRows로
+// 나눈 호출) 하나씩 는다. chunk 크기·병렬과 무관하다(실행 행 번호로 센다 — PUD344). flag가 없는
+// 프로그램은 카운터를 쓰지 않는다.
+TEST(PlumeVm_RowRandomCounter) {
+    constexpr int32 Rows = CounterRows;
+    const PlumeVmProgram program = BuildCounterProgram();
+    CHECK(program.UsesRandomCounter());
+    CHECK(!program.RequiresSerial());
+    CHECK(!BuildExternalProgram(0, false).program.UsesRandomCounter());
+    TestScheduler workers;
+    for (const uint32 chunkRows : {64u, 1024u}) {
+        for (const bool parallel : {false, true}) {
+            // 두 번 돌려 카운터가 실행마다 다시 0에서 시작하는지 본다.
+            for (int32 run = 0; run < 2; ++run) {
+                int32 first[Rows];
+                int32 second[Rows];
+                int32 third[Rows];
+                int32* outputs[] = {first, second, third};
+                PlumeVmDataSetBinding binding;
+                binding.outputInt32 = outputs;
+                binding.outputCapacity = Rows;
+                const PlumeVmBoundExternal bound[] = {{&TakeCounter, nullptr},
+                                                      {&TakeCounterEachRow, nullptr}};
+                PlumeVmExecuteArgs args;
+                args.rowCount = Rows;
+                args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
+                args.externals = bound;
+                args.options.chunkRows = chunkRows;
+                args.options.parallelThreshold = 0;
+                args.scheduler = parallel ? &workers.scheduler : nullptr;
+                auto ran = ExecutePlumeVm(program, args);
+                REQUIRE(static_cast<bool>(ran));
+                REQUIRE(ran.Value().outputCount[0] == Rows);
+                for (int32 row = 0; row < Rows; ++row) {
+                    CHECK(first[row] == 0);
+                    CHECK(second[row] == 1);
+                    CHECK(third[row] == 2);
+                }
+            }
+        }
+    }
+}
 
 // PlumeVmCallRows(09.10.5절): 행마다·두 조각으로 나눠 불러도 나누지 않은 호출과 같은 출력(register
 // 입력·상수 입력·버림 출력·Random01)이고, userData는 결합 값, 시작 행은 실행 행 번호다. 범위 밖·빈

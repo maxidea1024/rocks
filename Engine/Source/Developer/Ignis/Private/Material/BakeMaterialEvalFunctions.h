@@ -134,7 +134,7 @@ ROCKS_IGNIS_API Result<void> OpLibrary(const BakeMaterialEvalContext& context,
 ROCKS_IGNIS_API bool LibrarySignatureMatches(Span<const material::IrValue> values,
                                              const material::IrValue& value) noexcept;
 
-// 계약 위반 연산(SurfaceRef·AttributesRef·AggregateRef·WorldPositionTile)이다. 늘
+// 계약 위반 연산(SurfaceRef·AttributesRef·AggregateRef·WorldPositionTile, 가상 텍스처 넷)이다. 늘
 // InvalidArgument다.
 ROCKS_IGNIS_API Result<void> OpContract(const BakeMaterialEvalContext& context,
                                         const material::IrValue& value,

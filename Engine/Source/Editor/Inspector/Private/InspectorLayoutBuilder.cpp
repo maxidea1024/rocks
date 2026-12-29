@@ -157,6 +157,14 @@ Result<void> InspectorLayoutBuilder::RestrictFieldClass(StringView toolName, Typ
     return Record(EditKind::FieldClass, toolName, InspectorCategoryPriority::Default, Text(), base);
 }
 
+Result<void> InspectorLayoutBuilder::RestrictFieldAsset(StringView toolName, TypeId base) noexcept {
+    if (base == TypeId{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Record(EditKind::FieldAsset, toolName, InspectorCategoryPriority::Default, Text(), base);
+}
+
 Result<void> InspectorLayoutBuilder::SetFieldToggle(StringView toolName,
                                                     InspectorFieldToggle&& toggle) noexcept {
     if (!toggle.state.IsBound() || !toggle.change.IsBound()) {
@@ -314,6 +322,11 @@ bool InspectorLayoutBuilder::IsFieldHidden(StringView toolName) const noexcept {
 
 TypeId InspectorLayoutBuilder::FieldClassOf(StringView toolName) const noexcept {
     const Edit* const edit = LastEdit(EditKind::FieldClass, toolName);
+    return edit != nullptr ? edit->type : TypeId{};
+}
+
+TypeId InspectorLayoutBuilder::FieldAssetOf(StringView toolName) const noexcept {
+    const Edit* const edit = LastEdit(EditKind::FieldAsset, toolName);
     return edit != nullptr ? edit->type : TypeId{};
 }
 

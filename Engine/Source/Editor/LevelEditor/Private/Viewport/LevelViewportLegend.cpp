@@ -5,6 +5,7 @@
 #include <Renderer/LightmapDensitySettings.h>
 #include <Renderer/LightmapTexelMarkColors.h>
 #include <Renderer/StationaryLightOverlap.h>
+#include <Renderer/VirtualTextureViewColors.h>
 
 namespace rocks::editor {
 
@@ -47,10 +48,36 @@ constexpr TexelRow TexelRows[] = {
 
 constexpr TextLiteral NoLightmapLabel = Loc("LevelEditor.Viewport.TexelNoLightmap", "No lightmap");
 
+// 요청한 level과 읽은 level의 차이마다 한 줄이다.
+constexpr TextLiteral ResidencyRows[] = {
+    Loc("LevelEditor.Viewport.ResidencyReady", "All detail loaded"),
+    Loc("LevelEditor.Viewport.ResidencyOne", "1 mip level missing"),
+    Loc("LevelEditor.Viewport.ResidencyTwo", "2 mip levels missing"),
+    Loc("LevelEditor.Viewport.ResidencyThree", "3 or more mip levels missing"),
+};
+
+// 색은 여섯마다 되풀이하고 level은 12까지다.
+constexpr TextLiteral PageRows[] = {
+    Loc("LevelEditor.Viewport.PageLevelZero", "Mip level 0, 6 or 12"),
+    Loc("LevelEditor.Viewport.PageLevelOne", "Mip level 1 or 7"),
+    Loc("LevelEditor.Viewport.PageLevelTwo", "Mip level 2 or 8"),
+    Loc("LevelEditor.Viewport.PageLevelThree", "Mip level 3 or 9"),
+    Loc("LevelEditor.Viewport.PageLevelFour", "Mip level 4 or 10"),
+    Loc("LevelEditor.Viewport.PageLevelFive", "Mip level 5 or 11"),
+};
+
+constexpr TextLiteral NoVirtualTextureLabel =
+    Loc("LevelEditor.Viewport.NoVirtualTexture", "No virtual texture");
+
 constexpr usize OverlapRowCount = sizeof(OverlapRows) / sizeof(OverlapRows[0]);
 constexpr usize TexelRowCount = sizeof(TexelRows) / sizeof(TexelRows[0]);
+constexpr usize ResidencyRowCount = sizeof(ResidencyRows) / sizeof(ResidencyRows[0]);
+constexpr usize PageRowCount = sizeof(PageRows) / sizeof(PageRows[0]);
 static_assert(OverlapRowCount <= LevelViewportLegendMaxRows);
 static_assert(TexelRowCount + 1 <= LevelViewportLegendMaxRows);
+static_assert(ResidencyRowCount + 1 <= LevelViewportLegendMaxRows);
+static_assert(PageRowCount + 1 <= LevelViewportLegendMaxRows);
+static_assert(PageRowCount == render::VirtualTextureLevelColorCount);
 // 상태마다 줄이 하나다.
 static_assert(TexelRowCount == render::RenderLightmapTexelMarkCount);
 
@@ -79,6 +106,28 @@ usize MakeLevelViewportLegend(render::RenderViewMode mode,
         }
 
         return OverlapRowCount;
+    }
+
+    if (mode == render::RenderViewMode::VirtualTextureResidency) {
+        for (usize index = 0; index < ResidencyRowCount; ++index) {
+            out[index] = {Opaque(render::VirtualTextureResidencyColor(static_cast<uint32>(index))),
+                          Text(ResidencyRows[index])};
+        }
+
+        out[ResidencyRowCount] = {Opaque(render::VirtualTextureUnreadColor()),
+                                  Text(NoVirtualTextureLabel)};
+        return ResidencyRowCount + 1;
+    }
+
+    if (mode == render::RenderViewMode::VirtualTexturePages) {
+        for (usize index = 0; index < PageRowCount; ++index) {
+            out[index] = {Opaque(render::VirtualTextureLevelColor(static_cast<uint32>(index))),
+                          Text(PageRows[index])};
+        }
+
+        out[PageRowCount] = {Opaque(render::VirtualTextureUnreadColor()),
+                             Text(NoVirtualTextureLabel)};
+        return PageRowCount + 1;
     }
 
     if (mode != render::RenderViewMode::LightmapTexels) {

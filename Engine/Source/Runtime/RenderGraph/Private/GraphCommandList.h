@@ -69,6 +69,9 @@ public:
                             uint64 size) noexcept override;
     Result<void> CopyTexture(graphics::TextureHandle destination,
                              graphics::TextureHandle source) noexcept override;
+    Result<void> CopyTextureRegion(graphics::TextureHandle destination,
+                                   graphics::TextureHandle source,
+                                   const graphics::TextureCopyRegion& region) noexcept override;
     Result<void> ClearWritableBufferView(graphics::BufferViewHandle view,
                                          uint32 value) noexcept override;
     Result<void> CopyPassTarget(graphics::TextureHandle destination) noexcept override;
@@ -108,6 +111,8 @@ private:
         SetStencilReference,
         CopyBuffer,
         CopyTexture,
+        // data는 TextureCopyRegion이다.
+        CopyTextureRegion,
         ClearWritableBufferView,
         CopyPassTarget,
         BuildBottomLevels,

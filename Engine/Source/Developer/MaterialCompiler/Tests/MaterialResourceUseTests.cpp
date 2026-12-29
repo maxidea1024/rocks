@@ -185,4 +185,33 @@ TEST(MaterialResourceUse_CountsDoubleOperations) {
     CHECK(use.vertex == MaterialStageUse{});
 }
 
+// 가상 텍스처 읽기는 페이지 테이블 하나와 layer마다 하나를 읽고, UV는 세계 위치에서 원점을 뺀다.
+TEST(MaterialResourceUse_CountsVirtualTextureReads) {
+    UseCase test;
+    IrTexture ground;
+    ground.id = Guid{0x55, 2};
+    ground.kind = IrTextureKind::RuntimeVirtualTexture;
+    ground.defaultAsset = ground.id;
+    auto texture = test.builder.Texture(ground, 0);
+    const IrValueId position = test.Context("WorldPosition", Double3Type, IrFrequency::Pixel);
+    REQUIRE(texture && position != NoIrValue);
+    auto uv = test.builder.VirtualTextureUv(texture.Value(), position, false);
+    const float zeros[] = {0.0f, 0.0f, 0.0f, 0.0f};
+    auto gradients = test.builder.FloatConstant(zeros);
+    auto mip = test.builder.FloatConstant(Span<const float>(zeros, 1));
+    REQUIRE(uv && gradients && mip);
+    auto load = test.builder.VirtualTextureLoad(texture.Value(), uv.Value(), gradients.Value(),
+                                                mip.Value(), 0, true, false);
+    REQUIRE(load);
+    auto first = test.builder.VirtualTextureSample(texture.Value(), load.Value(), 0);
+    auto second = test.builder.VirtualTextureSample(texture.Value(), load.Value(), 1);
+    REQUIRE(first && second);
+    MaterialResourceUse use;
+    const IrResult results[] = {{IrEntry::Surface, "BaseColor", first.Value()},
+                                {IrEntry::Surface, "Emissive", second.Value()}};
+    REQUIRE(test.Count(results, use));
+    CHECK(use.pixel.textureLookups == 3);
+    CHECK(Operations(use.pixel, DoubleOperationKind::Subtract) == 1);
+}
+
 } // namespace material_resource_use_tests_file

@@ -38,6 +38,15 @@ TEST(EditorFramework_SceneChangeMarkerEmpty) {
     CHECK(!SceneChangeMarkerMarks(&SceneChangeList::sparseVolumeTextureRequests));
 }
 
+// 가상 텍스처의 미리 부르기는 화면을 바꾸지 않지만 한 번만 실으므로 빈 packet으로 버리지 않는다.
+TEST(EditorFramework_SceneChangeMarkerRequests) {
+    SceneChangeList changes;
+    CHECK(!render::HasSceneRequests(changes));
+    const render::RenderVirtualTexturePreload preload{};
+    changes.virtualTexturePreloads = Span<const render::RenderVirtualTexturePreload>(&preload, 1);
+    CHECK(render::HasSceneRequests(changes) && !HasSceneChanges(changes));
+}
+
 TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::subsurfaceProfileAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::subsurfaceProfileUpdates));
@@ -82,6 +91,10 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeRemoves));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::heterogeneousVolumeUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::virtualTextureVolumeRemoves));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::virtualTextureVolumeAdds));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::virtualTextureVolumeUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::virtualTextureInvalidates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::sparseVolumeTextureAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::sparseVolumeTextureRemoves));
 }

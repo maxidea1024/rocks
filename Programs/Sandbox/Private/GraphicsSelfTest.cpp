@@ -1,6 +1,7 @@
 #include "GraphicsSelfTest.h"
 #include "AccelerationStructureSelfTest.h"
 #include "AnisotropySelfTest.h"
+#include "BlockCompressionSelfTest.h"
 #include "BufferSelfTest.h"
 #include "CommandSelfTest.h"
 #include "ComputeSelfTest.h"
@@ -53,9 +54,12 @@
 #include "TextureSceneSelfTest.h"
 #include "ShaderReloadSelfTest.h"
 #include "TimingSelfTest.h"
+#include "RenderTextureClearSelfTest.h"
+#include "RenderTextureTransferSelfTest.h"
 #include "UploadSelfTest.h"
 #include "UtilityPassSelfTest.h"
 #include "FormatSelfTest.h"
+#include "TextureCopyRegionSelfTest.h"
 #include "TextureSelfTest.h"
 #include "MsaaSelfTest.h"
 #include "SliceAttachmentSelfTest.h"
@@ -77,6 +81,7 @@
 #include "ToonProfileAtlasSelfTest.h"
 #include "TransientHeapSelfTest.h"
 #include "VertexSelfTest.h"
+#include "VirtualTextureSelfTest.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
@@ -958,6 +963,10 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunVertexChecks(name, device, result.triangle.GetAllocator());
     // 업로드·readback(GX8): 내용 갱신·ring wrap·staging 회수·비동기 readback·다른 스레드 생성.
     failures += RunUploadChecks(name, device, renderer, result.triangle.GetAllocator());
+    // render target 전체 지우기(RenderTargetTexture RT2): 형식마다 모든 mip과 층.
+    failures += RunRenderTextureClearChecks(name, device, result.triangle.GetAllocator());
+    // render target에 올리기와 (mip, 층) 하나의 비동기 읽기(RenderTargetTexture RT3).
+    failures += RunRenderTextureTransferChecks(name, device, result.triangle.GetAllocator());
     // 픽셀 형식(PF2·PF3·PF6): 능력 ⇔ 생성, 업로드·readback 왕복, sRGB·깊이·스텐실·비디오 view.
     failures += RunFormatChecks(name, device, result.triangle.GetAllocator());
     // 텍스처 차원·view swizzle·샘플러 확장(AssetSystem A0-G).
@@ -972,8 +981,14 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunSliceAttachmentChecks(name, device, result.triangle.GetAllocator());
     // 용도 비트 묶음·cube Storage(텍스처 GX2 나머지 A부): 렌더 타깃 + UAV, cube 면 쓰기 view.
     failures += RunStorageTargetChecks(name, device, result.triangle.GetAllocator());
+    // 텍스처 사이 사각형 복사(VirtualTexture VT0a): 배열·cube·sRGB 짝·압축 블록, 정수 texel → 블록.
+    failures += RunTextureCopyRegionChecks(name, device, result.triangle.GetAllocator());
+    // GPU 블록 압축(VirtualTexture VT0c): BC·ETC2·EAC 열 가지, CPU 디코더와 장치의 결과.
+    failures += RunBlockCompressionChecks(name, device, result.triangle.GetAllocator());
     // PS storage image 쓰기(Renderer 52.11절 TLV5b1, RenderBase 개정 93).
     failures += RunPixelStorageChecks(name, device, result.triangle.GetAllocator());
+    // 가상 텍스처의 풀·페이지 테이블·피드백(VirtualTexture VT2).
+    failures += RunVirtualTextureChecks(name, device, result.triangle.GetAllocator());
     // 64 bit storage image의 원자 최댓값(Polyte PYR1, ShaderSystem 개정 93).
     failures += RunImageAtomic64Checks(name, device, result.triangle.GetAllocator());
     // view 차원 바꾸기·OpenGL ES 범위 view(텍스처 GX2 나머지 B부).

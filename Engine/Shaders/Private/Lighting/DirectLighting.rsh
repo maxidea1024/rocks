@@ -612,12 +612,6 @@ float ForwardVisibilitySmithJointApprox(float a2, float NoV, float NoL) {
     return 0.5 * rcp(visibilityV + visibilityL);
 }
 
-// UE F_Schlick(F90 = saturate(50·F0.g) — BRDF.ush)다.
-float3 ForwardFresnelSchlick(float3 specularColor, float VoH) {
-    const float fc = Pow5(1.0 - VoH);
-    return saturate(50.0 * specularColor.g) * fc + (1.0 - fc) * specularColor;
-}
-
 // UE D_InvGGX(BRDF.ush:685–690 — 옷감 asperity 산란)다.
 float ForwardDistributionInverseGgx(float a2, float NoH) {
     const float d = (NoH - a2 * NoH) * NoH + a2;

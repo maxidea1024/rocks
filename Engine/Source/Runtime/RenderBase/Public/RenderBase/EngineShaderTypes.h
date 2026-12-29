@@ -93,9 +93,11 @@ ROCKS_SHADER_TYPE_NAME(TextureInspectorCubeArrayPixelType, "TextureInspectorCube
 ROCKS_SHADER_TYPE_NAME(TextureInspectorVolumePixelType, "TextureInspectorVolumePixel");
 ROCKS_SHADER_TYPE_NAME(TextureInspector2DUintPixelType, "TextureInspector2DUintPixel");
 ROCKS_SHADER_TYPE_NAME(TextureInspector2DArrayUintPixelType, "TextureInspector2DArrayUintPixel");
+ROCKS_SHADER_TYPE_NAME(TextureInspectorCubeUintPixelType, "TextureInspectorCubeUintPixel");
 ROCKS_SHADER_TYPE_NAME(TextureInspectorVolumeUintPixelType, "TextureInspectorVolumeUintPixel");
 ROCKS_SHADER_TYPE_NAME(TextureInspector2DIntPixelType, "TextureInspector2DIntPixel");
 ROCKS_SHADER_TYPE_NAME(TextureInspector2DArrayIntPixelType, "TextureInspector2DArrayIntPixel");
+ROCKS_SHADER_TYPE_NAME(TextureInspectorCubeIntPixelType, "TextureInspectorCubeIntPixel");
 ROCKS_SHADER_TYPE_NAME(TextureInspectorVolumeIntPixelType, "TextureInspectorVolumeIntPixel");
 
 inline constexpr char TextureInspector2DSourceName[] = "Source2D";
@@ -105,9 +107,12 @@ inline constexpr char TextureInspectorCubeArraySourceName[] = "SourceCubeArray";
 inline constexpr char TextureInspectorVolumeSourceName[] = "SourceVolume";
 inline constexpr char TextureInspector2DUintSourceName[] = "Source2DUint";
 inline constexpr char TextureInspector2DArrayUintSourceName[] = "Source2DArrayUint";
+// 정수 cube는 면을 층으로 읽는 2D 배열이다(cube의 Texture2DArray view를 묶는다).
+inline constexpr char TextureInspectorCubeUintSourceName[] = "SourceCubeUint";
 inline constexpr char TextureInspectorVolumeUintSourceName[] = "SourceVolumeUint";
 inline constexpr char TextureInspector2DIntSourceName[] = "Source2DInt";
 inline constexpr char TextureInspector2DArrayIntSourceName[] = "Source2DArrayInt";
+inline constexpr char TextureInspectorCubeIntSourceName[] = "SourceCubeInt";
 inline constexpr char TextureInspectorVolumeIntSourceName[] = "SourceVolumeInt";
 
 // 텍스처 표시 방식이다(TextureInspectorConstants::selection[3]).

@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <AssetRuntime/PackageReader.h>
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/RandomStream.h>
@@ -624,6 +625,111 @@ TEST(PlumeSystemCook_PortObjects) {
     REQUIRE(PortCookCook(scene, again));
     CHECK(PortCookSameBytes(again.sink.Bytes(), out.sink.Bytes()));
     CHECK(PortCookRestored(scene));
+}
+
+namespace {
+
+// 로드 의존 시험의 없는 에셋 id다(의존 열기가 NotFound).
+constexpr uint64 PortLoadMissingLow = 0x5050;
+constexpr StringView PortLoadMissingPath = "Missing";
+
+// port의 loadAsset을 (asset, path)로 둔다.
+void PortLoadSet(PortCookScene& scene, ObjectHandle port, AssetId asset, StringView path) noexcept {
+    Need(scene.At<PlumeFixturePort>(port).loadAsset.TryAssign(asset, path).IsOk(),
+         "load asset was not set");
+}
+
+// 쿠킹 패키지 bytes의 asset Hard 의존 수다.
+usize PortLoadHardCount(PortCookScene& scene, Span<const uint8> bytes, AssetId asset) noexcept {
+    PackageReadOptions read;
+    read.expectedKind = PackageKind::Cooked;
+    auto contents = ReadPackage(scene.env.allocator, bytes, read);
+    Need(static_cast<bool>(contents), "cooked package was not read");
+    usize count = 0;
+    for (const PackageDependencyEntry& entry : contents.Value().dependencies) {
+        count += entry.asset == asset && entry.kind == PackageDependencyKind::Hard ? 1 : 0;
+    }
+
+    return count;
+}
+
+// 이미터 판의 쓰지 않는 노드(EmitterUnused) 기본값 객체다.
+ObjectHandle PortLoadUnusedDefault(PortCookScene& scene) noexcept {
+    const PlumeEmitterVersion& version = scene.At<PlumeEmitterVersion>(scene.emitterVersion);
+    for (usize index = 0; index < version.portDefaults.Size(); ++index) {
+        if (version.portDefaults[index].node == scene.emitterUnusedNode) {
+            return version.portDefaults[index].port.Handle();
+        }
+    }
+
+    Need(false, "unused emitter default is missing");
+    return ObjectHandle{};
+}
+
+} // namespace
+
+// 포트 로드 의존(09-DataPorts/09.20-Pu8g3StaticMeshPort.ko.md 9.20.4절): 근원 포트 사본과 User
+// 포트의 CollectLoadDependencies가 쿠킹 시스템의 Hard 의존 portLoadDependencies가 된다(같은 객체는
+// 한 번). 근원이 아닌 원소(쓰지 않는 이미터 원소)는 모으지 않는다. 에디터 시스템은 되돌아온다.
+TEST(PlumeSystemCook_PortLoadDependencies) {
+    PortCookScene scene;
+    REQUIRE(scene.ready);
+    scene.Build(PortCookAllShape());
+    PortCookFillDefaults(scene);
+    const AssetId script = SystemCookId(SystemCookScriptLow);
+    {
+        // 로드 의존이 없으면 스크립트는 쿠킹 시스템의 Hard 의존이 아니다.
+        SystemCookOut out(scene.env.allocator);
+        REQUIRE(PortCookCook(scene, out));
+        CHECK(PortLoadHardCount(scene, out.sink.Bytes(), script) == 0);
+    }
+
+    const ObjectHandle systemDefault =
+        scene.At<PlumeSystem>(scene.system).portDefaults[0].port.Handle();
+    auto user = scene.Objects().FindChild(scene.Access(), scene.system, "UserPort");
+    REQUIRE(user);
+    PortLoadSet(scene, systemDefault, script, StringView());
+    PortLoadSet(scene, user.Value(), script, StringView());
+    PortLoadSet(scene, PortLoadUnusedDefault(scene), SystemCookId(PortLoadMissingLow),
+                StringView());
+    SystemCookOut out(scene.env.allocator);
+    REQUIRE(PortCookCook(scene, out));
+    CHECK(out.warnings.IsEmpty());
+    CHECK(PortCookRestored(scene));
+    CHECK(scene.At<PlumeSystem>(scene.system).portLoadDependencies.Size() == 0);
+    CHECK(PortLoadHardCount(scene, out.sink.Bytes(), script) == 1);
+
+    SystemCookOut again(scene.env.allocator);
+    REQUIRE(PortCookCook(scene, again));
+    CHECK(PortCookSameBytes(again.sink.Bytes(), out.sink.Bytes()));
+}
+
+// 로드 의존을 찾지 못하면 쿠킹 실패다: 열 수 없는 에셋은 그 열기 오류와 opener 진단 code(시험
+// opener는 MissingFile — related = 그 에셋), 에셋 안 경로가 없으면 MissingDependency(related = 그
+// 에셋). 사본은 Discard되고 시스템은 되돌아온다.
+TEST(PlumeSystemCook_PortLoadDependencyFailures) {
+    const AssetId script = SystemCookId(SystemCookScriptLow);
+    const AssetId missing = SystemCookId(PortLoadMissingLow);
+    for (const bool missingAsset : {true, false}) {
+        PortCookScene scene;
+        REQUIRE(scene.ready);
+        scene.Build(PortCookAllShape());
+        PortCookFillDefaults(scene);
+        const ObjectHandle systemDefault =
+            scene.At<PlumeSystem>(scene.system).portDefaults[0].port.Handle();
+        PortLoadSet(scene, systemDefault, missingAsset ? missing : script,
+                    missingAsset ? StringView() : PortLoadMissingPath);
+        SystemCookOut out(scene.env.allocator);
+        const Result<void> cooked = PortCookCook(scene, out);
+        REQUIRE(!cooked);
+        CHECK(cooked.Error() == ErrorCode::NotFound);
+        CHECK(out.failure.related == (missingAsset ? missing : script));
+        CHECK(out.failure.code == (missingAsset ? AssetDiagnosticCode::MissingFile
+                                                : AssetDiagnosticCode::MissingDependency));
+
+        CHECK(PortCookRestored(scene));
+        CHECK(scene.At<PlumeSystem>(scene.system).portLoadDependencies.Size() == 0);
+    }
 }
 
 // 쓰는 노드 원소의 진단은 쿠킹 Error PlumePortDefaultInvalid(detail = 종류, related = 주인

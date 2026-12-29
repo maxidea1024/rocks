@@ -67,10 +67,10 @@ inline constexpr uint32 StaticMeshStreamingBulkAlignment = 4096;
 // 크기(Docs/Design/MeshAnimationAssets 5.7절). 10: Polyte(Docs/Design/Polyte 3.6절). 11: LOD마다
 // 읽을 라이트맵의 LOD 번호(Renderer 30.6.11절). 12: 삼각형 묶음(Docs/Design/Renderer 36.7.2절).
 // 13: Polyte의 본 수(Docs/Design/Polyte 8.4절). 14: 충돌 삼각형의 UV(Docs/Design/PhysicsModule
-// 14.6절).
+// 14.6절). 15: 면적 가중 표본 표(Docs/Design/Plume 9.20.8절).
 inline constexpr NuggetProcessorId StaticMeshCookProcessorId{
     Guid{0x524f434b4d455343ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d455356ull, 0x000000000000000eull}};
+    Guid{0x524f434b4d455356ull, 0x000000000000000full}};
 
 // 너겟 키 머리의 정체성이다(너겟 값 — 머리·LOD byte — 의 뜻이 바뀌면 버전을 올린다). 5: 머리
 // 버전 5(섹션 disabled — Docs/Design/MeshEditor 5.6절). 6: 머리 버전 6(섹션 접선 다시 구하기 —

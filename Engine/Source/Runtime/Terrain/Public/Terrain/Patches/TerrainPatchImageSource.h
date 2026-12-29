@@ -33,8 +33,10 @@ public:
     TerrainPatchImageSource& operator=(const TerrainPatchImageSource&) = delete;
     virtual ~TerrainPatchImageSource() = default;
 
-    // texture의 크기와 해시다. 오류: 에셋을 열지 못한 오류, Texture2D가 아니면 InvalidArgument,
-    // 원본이 없으면 NotFound.
+    // texture(Texture2D나 RenderTargetTexture2D)의 크기와 해시다. render target이면 마지막으로 읽어
+    // 온 내용의 것이다(17.10절). 오류: 에셋을 열지 못한 오류, 다른 종류면 InvalidArgument, 원본이
+    // 없거나 아무도 그리지 않은 render target이면 NotFound, render target의 내용을 읽는 중이면
+    // NotReady(오면 Serial이 오른다), 읽을 수 없는 자리(화면 없는 명령줄)면 Unsupported.
     virtual Result<Description> Describe(const AssetId& texture) noexcept = 0;
 
     // texture의 channel 하나를 푼 값이다. 크기는 Describe와 같다. 오류: Describe의 오류, channel을
@@ -47,6 +49,14 @@ public:
     virtual bool ShouldReport(const AssetId& texture) noexcept {
         (void)texture;
         return true;
+    }
+
+    // 모든 지형의 패치를 다시 모으기 앞뒤에 부른다. 그 사이에 Describe로 묻지 않은 render target을
+    // 놓는다. 하나라도 모으지 못했으면 EndReview를 부르지 않는다.
+    virtual void BeginReview() noexcept {
+    }
+
+    virtual void EndReview() noexcept {
     }
 
     // 에셋이 바뀌었을 수 있을 때마다 오르는 번호다. 같으면 Describe를 다시 물을 필요가 없다.

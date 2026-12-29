@@ -432,7 +432,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     streaming.navigation.SetSource(navigation.Bytes());
     level_detail::LevelLightingCook lighting(context);
     if (!editorLighting.IsNull()) {
-        if (auto read = lighting.Read(editorLighting); !read) {
+        if (auto read = lighting.Read(editorLighting, streaming); !read) {
             return read;
         }
     }
@@ -494,7 +494,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
             allocator, registry, context.entry->id, editorBytes.Value(),
             WorldBodyTables{values.types.View(), values.subobjects.View()},
             LevelCookRegistryContext, "cooking", cooked, report, &placements, nullptr,
-            cookComponents ? &componentData : nullptr, &cells);
+            cookComponents ? &componentData : nullptr, &cells,
+            context.profile != nullptr ? context.profile->id.View() : StringView());
         if (!recoded) {
             // 배치 쿠커가 둔 진단은 그대로 둔다(본문 진단이 없을 때).
             if (report.code == AssetDiagnosticCode::None && context.failure != nullptr &&

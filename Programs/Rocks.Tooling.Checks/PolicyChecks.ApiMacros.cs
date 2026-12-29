@@ -144,8 +144,6 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/UiWorld/Private/PlayerTouchControlsCVars.h",
         // 시험이 쿠킹된 컴포넌트 데이터를 레벨 로드 없이 적용한다(LevelPackage 7.6절 — EngineModular 링크).
         "Engine/Source/Runtime/LevelAssets/Private/LevelLoaderComponentData.h",
-        // 시험이 에셋 bounds 읽기를 레벨 저장 없이 직접 돌린다(WorldStreaming 2.5.1절 — EngineModular 링크).
-        "Engine/Source/Developer/LevelAssetsEditor/Private/LevelStreamingAssetBounds.h",
         // 시험이 접속할 때 견주는 콘텐츠 해시를 칸마다 바꿔 본다(GameNetworking 6.69절 — EngineModular 링크).
         "Engine/Source/Developer/LevelAssetsEditor/Private/LevelContentHash.h",
         "Engine/Source/Developer/PrefabEditor/Private/PrefabContentHash.h",
@@ -356,6 +354,10 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/EnginePlume/Private/DebugDrawPortRuntime.h",
         "Engine/Source/Runtime/EnginePlume/Private/EnginePlumeVariables.h",
         "Engine/Source/Runtime/EnginePlume/Private/PlumeDebugLineSource.h",
+        // 시험이 StaticMesh 실행 객체·채우기 함수·포트 난수를 직접 부른다(Plume PU8g3b — 9.20.10절, 위와 같은 까닭).
+        "Engine/Source/Runtime/EnginePlume/Private/PlumePortRandom.h",
+        "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortMeshFill.h",
+        "Engine/Source/Runtime/EnginePlume/Private/StaticMeshPortRuntime.h",
         "Engine/Source/Developer/TextureTools/Private/TextureBuildSteps.h",
         "Engine/Source/Developer/TextureTools/Private/TextureImportInternal.h",
         "Engine/Source/Developer/ToolElements/Private/Charts/ChartLegendItem.h",

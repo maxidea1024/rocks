@@ -115,7 +115,11 @@ void D3D11Device::BeginRecording(const Target& target, const PassDesc& pass) noe
 
     for (uint32 index = 0; index < target_.colorCount; ++index) {
         if (pass.colors[index].load == LoadAction::Clear) {
-            const ClearColor& clear = pass.colors[index].clear;
+            // swap chain 패스는 텍스처 기록이 없다(정수 형식이 아니다).
+            const TextureRecord* attached = textures_.Find(pass.colors[index].texture.slot);
+            const ClearColor clear =
+                ResolveClearColor(attached != nullptr ? attached->format : PixelFormat::Unknown,
+                                  pass.colors[index].clear);
             const float color[4] = {clear.r, clear.g, clear.b, clear.a};
             context->ClearRenderTargetView(target_.rtvs[index], color);
         }

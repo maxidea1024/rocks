@@ -1,10 +1,16 @@
 #include "InspectorSource.h"
 
+#include "InspectorAssetLookup.h"
 #include "InspectorLog.h"
+#include "InspectorTypeFilters.h"
 
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <Object/PropertyPath.h>
+#include <Object/TypeRegistry.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
@@ -340,11 +346,33 @@ Optional<InspectorSliderRange> InspectorSource::RowSliderRange(uint64 key) const
     return Customs()[node->pathCustom].row.slider;
 }
 
+bool InspectorSource::IsAssetOfType(AssetId asset, TypeId base) const noexcept {
+    if (!AssetLookupOpen(assets_)) {
+        return false;
+    }
+
+    auto entry = assets_.assets->Service().Index().FindById(asset);
+    if (!entry) {
+        return false;
+    }
+
+    // 이 편집기가 모르는 형의 에셋은 고를 수 없다(후보 목록과 같다).
+    auto lease = Registry().Types().Acquire(entry.Value()->type);
+    return lease && MatchesTypeFilter(lease.Value(), base);
+}
+
 bool InspectorSource::RowAcceptsAsset(uint64 key, AssetId asset) const noexcept {
     const CustomCall call(*this);
     const InspectorNode* node = table_.Find(key);
-    if (node == nullptr || node->pathCustom == InspectorNoCustom ||
-        node->pathCustom >= Customs().Size()) {
+    if (node == nullptr) {
+        return true;
+    }
+
+    if (node->fieldAsset != TypeId{} && !IsAssetOfType(asset, node->fieldAsset)) {
+        return false;
+    }
+
+    if (node->pathCustom == InspectorNoCustom || node->pathCustom >= Customs().Size()) {
         return true;
     }
 

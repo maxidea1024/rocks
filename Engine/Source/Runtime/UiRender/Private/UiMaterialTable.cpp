@@ -156,6 +156,7 @@ Result<UiMaterialSource> UiMaterialSource::TryCopy(const UiMaterialDesc& desc,
     source.referencedTextureCount = desc.referencedTextureCount;
     source.parameterCollectionCount = desc.parameterCollectionCount;
     source.referencedSparseVolumeTextureCount = desc.referencedSparseVolumeTextureCount;
+    source.virtualTextureCount = desc.virtualTextureCount;
     source.freezeTime = desc.freezeTime;
     return Result<UiMaterialSource>::Success(Move(source));
 }
@@ -432,7 +433,7 @@ void UiMaterialTable::Evaluate(uint32 index, bool texturesChanged) noexcept {
     if (!material::ValidateCookedMaterial(
             source.parameters.View(), source.artifacts.View(), source.formatArtifacts.View(),
             source.referencedTextureCount, source.parameterCollectionCount, 0,
-            source.referencedSparseVolumeTextureCount)) {
+            source.referencedSparseVolumeTextureCount, 0, 0, source.virtualTextureCount)) {
         set(UiMaterialVerdict::Skip, UiMaterialReason::Failed, "cooked material data is corrupt");
         return;
     }
