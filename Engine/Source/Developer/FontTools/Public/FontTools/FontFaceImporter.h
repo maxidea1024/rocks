@@ -41,8 +41,8 @@ public:
     // 오류: 검사 함수 없음 Unsupported, 글꼴이 아니거나 WOFF Unsupported(UnsupportedSourceFormat),
     // 손상·열리지 않는 face CorruptData(InvalidSource, detail = 하위 face 번호), Output·AddBulk·
     // CreateCompanion의 오류, 할당 실패. 경고: 확장자가 내용과 다름 FontExtensionMismatch(detail =
-    // text::FontFileKind), 윤곽이 없는 face FontFaceNotScalable(detail = 하위 face 번호),
-    // 재임포트에서 face가 줄어듦 FontFaceCountReduced(detail = 새 수).
+    // text::FontFileKind), 거리장을 만들 수 없는 비트맵 face FontFaceNotScalable(detail = 하위 face
+    // 번호), 재임포트에서 face가 줄어듦 FontFaceCountReduced(detail = 새 수).
     Result<void> Import(AssetImportContext& context) noexcept override;
 
 private:

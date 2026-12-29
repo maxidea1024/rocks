@@ -52,7 +52,10 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/PlatformBase/Private/Win64/CrashHelper.h",
         "Core/Source/Runtime/ReflectionText/Private/TextAssignInternal.h",
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeFieldReader.h",
+        "Engine/Source/Developer/AssetDatabase/Private/AssetImportCompanionPath.h",
         "Engine/Source/Developer/AssetDatabase/Private/AssetImportInspect.h",
+        // 시험이 하위 face의 entry 이름 규칙을 직접 본다(Font 14.4절).
+        "Engine/Source/Developer/FontTools/Private/FontEntryNames.h",
         "Engine/Source/Developer/SparksTools/Private/DapFollowedProcesses.h",
         "Engine/Source/Developer/TerrainTools/Private/Spline/TerrainSplineRaster.h",
         "Engine/Source/Developer/TerrainTools/Private/Spline/TerrainSplineSockets.h",

@@ -16,6 +16,7 @@ constexpr uint64 TableOffsetOffset = 8;
 constexpr uint64 TableLengthOffset = 12;
 // collection 머리(태그, 버전, 하위 face 수)다. 뒤에 하위 face의 자리가 4 byte씩 이어진다.
 constexpr uint64 CollectionHeaderBytes = 12;
+constexpr uint64 CollectionVersionOffset = 4;
 constexpr uint64 CollectionCountOffset = 8;
 constexpr uint64 CollectionEntryBytes = 4;
 
@@ -48,14 +49,23 @@ bool IsInside(Span<const uint8> bytes, uint64 offset, uint64 size) noexcept {
     return offset + size <= bytes.Size();
 }
 
-// 글자의 윤곽이나 그림을 찾는 데 쓰는 테이블인지다.
+// 하위 face의 자리를 다른 목록에 적는 collection(1.1과 2.1)인지다. FreeType은 그 목록을 읽으므로
+// 앞의 목록만 보면 하위 face의 수와 자리가 달라진다.
+bool HasExtendedFaceList(uint32 version) noexcept {
+    const uint32 major = version >> 16;
+    return (major == 1 || major == 2) && (version & 0xFFFFu) != 0;
+}
+
+// 글자의 윤곽이나 그림을 찾는 데 쓰는 테이블인지다. 대문자는 65535개를 넘는 글리프의 확장이다.
 bool IsTextTable(uint32 tag) noexcept {
     for (const uint32 needed :
          {MakeTag('c', 'm', 'a', 'p'), MakeTag('g', 'l', 'y', 'f'), MakeTag('l', 'o', 'c', 'a'),
           MakeTag('h', 'e', 'a', 'd'), MakeTag('h', 'h', 'e', 'a'), MakeTag('m', 'a', 'x', 'p'),
           MakeTag('C', 'F', 'F', ' '), MakeTag('C', 'F', 'F', '2'), MakeTag('C', 'B', 'D', 'T'),
           MakeTag('C', 'B', 'L', 'C'), MakeTag('E', 'B', 'D', 'T'), MakeTag('E', 'B', 'L', 'C'),
-          MakeTag('s', 'b', 'i', 'x')}) {
+          MakeTag('s', 'b', 'i', 'x'), MakeTag('G', 'L', 'Y', 'F'), MakeTag('L', 'O', 'C', 'A'),
+          MakeTag('H', 'H', 'E', 'A'), MakeTag('M', 'A', 'X', 'P'), MakeTag('V', 'A', 'R', 'C'),
+          MakeTag('h', 'v', 'g', 'l')}) {
         if (tag == needed) {
             return true;
         }
@@ -118,6 +128,10 @@ Result<FontFileInfo> ReadFontFileInfo(Span<const uint8> bytes) noexcept {
 
     if (!IsInside(bytes, 0, CollectionHeaderBytes)) {
         return Info::Failure(ErrorCode::CorruptData);
+    }
+
+    if (HasExtendedFaceList(ReadBig32(bytes, CollectionVersionOffset))) {
+        return Info::Failure(ErrorCode::Unsupported);
     }
 
     const uint32 faceCount = ReadBig32(bytes, CollectionCountOffset);

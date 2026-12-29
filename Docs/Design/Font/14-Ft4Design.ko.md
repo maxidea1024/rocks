@@ -62,21 +62,22 @@ struct FontFileInfo { FontFileKind kind; uint32 faceCount; };
 Result<FontFileInfo> ReadFontFileInfo(Span<const uint8> bytes) noexcept;
 ```
 
-- 단일 글꼴의 태그는 `0x00010000`과 `true`(TrueType), `OTTO`(OpenType)다. collection은 `ttcf`이고 첫 face의 태그로 종류를 나눈다. WOFF와 WOFF2는 `Unsupported`다(FT8).
+- 단일 글꼴의 태그는 `0x00010000`과 `true`(TrueType), `OTTO`(OpenType)다. collection은 `ttcf`이고 첫 face의 태그로 종류를 나눈다. WOFF와 WOFF2는 `Unsupported`다(FT8). 하위 face를 다른 목록에 적는 collection 1.1과 2.1도 `Unsupported`다. FreeType은 그 목록을 읽으므로 앞의 목록만 보면 수가 달라진다.
 - face 수와 face마다의 offset이 파일 안인지 본다. face 수가 0이거나 `MaxFontSubFaces`(256)를 넘으면 `CorruptData`다.
-- 글자에 쓰는 테이블(`cmap`·`head`·`hhea`·`maxp`, 윤곽 `glyf`·`loca`·`CFF `·`CFF2`, 비트맵 `CBDT`·`CBLC`·`EBDT`·`EBLC`·`sbix`)이 파일 끝을 넘으면 `CorruptData`다. FreeType은 끝을 넘는 테이블을 조용히 버린다. 그래서 뒤가 잘린 파일도 열리고, 글자만 비어 나온다. 그 밖의 테이블은 FreeType처럼 봐준다.
+- 글자에 쓰는 테이블(`cmap`·`head`·`hhea`·`maxp`, 윤곽 `glyf`·`loca`·`CFF `·`CFF2`, 비트맵 `CBDT`·`CBLC`·`EBDT`·`EBLC`·`sbix`, 글리프가 65535개를 넘는 글꼴의 대문자 테이블, `VARC`·`hvgl`)이 파일 끝을 넘으면 `CorruptData`다. FreeType은 끝을 넘는 테이블을 조용히 버린다. 그래서 뒤가 잘린 파일도 열리고, 글자만 비어 나온다. 그 밖의 테이블은 FreeType처럼 봐준다.
 
 **파일을 여는 검사.** 실행과 같은 라이브러리로 하위 face를 모두 열어 본다. 계약은 TextLayout에, 구현은 TextLayoutBackend에 두고 호스트가 잇는다.
 
 ```cpp
-// bytes의 하위 face를 모두 연다. 어느 스레드에서나 부른다. 열지 못하거나 유니코드 문자 맵이 없는
-// face가 있으면 CorruptData이고 out에는 그 앞의 face까지 있다. FontFaceInfo는 이미 있는
+// bytes의 하위 face를 모두 연다. 어느 스레드에서나 부른다. 열지 못하거나 유니코드 문자 맵, 글리프,
+// 필수 테이블이 없는 face가 있으면 CorruptData이고 out에는 그 앞의 face까지 있다. FontFaceInfo는 이미 있는
 // 형식(family, style, scalable, unitsPerEm …)이다.
 using FontFileInspector = Result<void> (*)(Allocator& allocator, Span<const uint8> bytes,
                                            Array<FontFaceInfo>& out) noexcept;
 ```
 
 - `TextBackend`를 쓰지 않는다. 그것은 ICU 데이터를 먼저 읽어야 만들 수 있고(없으면 `NotReady`), 그 byte가 프로세스 끝까지 살아야 하며, 한 스레드 것이다. 검사는 FreeType만 있으면 된다. `InspectFontFile`은 부를 때마다 라이브러리를 만들고 부순다. 그래서 상태가 없고, 명령줄이 ICU 데이터를 읽을 일도 없다.
+- 필수 테이블은 `head`(비트맵 글꼴은 `bhed`)·`hhea`·`maxp`다. FreeType은 CFF 글꼴의 `head`나 TrueType 글꼴의 `maxp`가 없어도 열고, 그런 글꼴은 글자나 줄 높이가 비어 나온다. 그래서 연 뒤에 테이블과 글리프 수를 따로 본다.
 - `ProductImporterSet`에 `FontFaceImporter font`를 더하고, 호스트가 등록 전에 `font.SetInspector(&text::InspectFontFile)`을 부른다. 에디터 셸과 Commandlet이 한다. Commandlet에 `TextLayoutBackend` 의존을 더한다.
 - 넘기지 않은 호스트에서는 임포트와 옵션 미리 보기가 `Unsupported`와 이유 로그로 실패한다. 검사를 빼고 만들지 않는다.
 
@@ -101,7 +102,7 @@ UE의 자동 임포트(명령줄)는 묻지 않고, 스크립트가 `BatchCreate
 
 **진단 코드.** `AssetDiagnosticCode`에 새로 더한다: 오류 `InvalidFontAsset`(14.5절), 경고 `FontExtensionMismatch`·`FontFaceCountReduced`·`FontFaceNotScalable`(경고는 `AssetDiagnosticIsWarning`에도 넣는다). `MaxFontSubFaces`는 TextLayout의 새 상수다.
 
-**윤곽이 없는 face.** 비트맵만 든 face도 받는다. 크기가 정해져 있어 거리장을 만들 수 없으므로 임포트가 경고 `FontFaceNotScalable`(detail = face 번호)을 남긴다.
+**거리장을 만들 수 없는 face.** 비트맵으로 그리는 face도 받는다. FreeType은 컬러 비트맵이 있으면 윤곽이 함께 있어도 비트맵을 쓴다. 크기가 정해져 있어 거리장을 만들 수 없으므로 임포트가 경고 `FontFaceNotScalable`(detail = face 번호)을 남긴다.
 
 **필수 테이블.** 5.1절의 `maxp`·`head`·`hhea`·`cmap` 검사는 따로 하지 않는다. FreeType이 face를 열 때 앞의 셋을 읽고, 없으면 열기가 실패한다. `cmap`이 없는 face는 글자를 하나도 그리지 못하므로 검사 함수가 유니코드 문자 맵이 있는지 보고, 없으면 `InvalidSource`다. 기호 문자 맵만 있는 옛 기호 글꼴도 거부한다. 실행의 backend는 유니코드 문자 맵만 고르므로(UE도 다른 것을 고르지 않는다) 임포트해도 글자가 하나도 나오지 않는다. 글리프 이름이 있는 글꼴은 FreeType이 유니코드 문자 맵을 만들어 준다.
 

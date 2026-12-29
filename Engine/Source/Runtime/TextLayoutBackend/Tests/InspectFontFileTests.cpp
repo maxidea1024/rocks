@@ -33,23 +33,56 @@ struct FontFile {
         ready = textlayouttest::ReadTestFile(path, bytes);
     }
 
-    // 첫 테이블 목록에서 tag를 다른 이름으로 바꾼다. 그 테이블이 없는 글꼴이 된다.
-    bool HideTable(const char (&tag)[5]) noexcept {
+    // 첫 테이블 목록에서 tag의 줄이 있는 자리다. 없으면 0이다.
+    usize FindRecord(StringView tag) const noexcept {
         constexpr usize HeaderBytes = 12;
         constexpr usize RecordBytes = 16;
         for (usize at = HeaderBytes; at + RecordBytes <= bytes.Size(); at += RecordBytes) {
             bool same = true;
             for (usize index = 0; index < 4; ++index) {
-                same = same && bytes[at + index] == static_cast<uint8>(tag[index]);
+                same = same && bytes[at + index] == static_cast<uint8>(tag.Data()[index]);
             }
 
             if (same) {
-                bytes[at] = 'x';
-                return true;
+                return at;
             }
         }
 
-        return false;
+        return 0;
+    }
+
+    // tag를 다른 이름으로 바꾼다. 그 테이블이 없는 글꼴이 된다.
+    bool HideTable(StringView tag) noexcept {
+        const usize record = FindRecord(tag);
+        if (record != 0) {
+            bytes[record] = 'x';
+        }
+
+        return record != 0;
+    }
+
+    // maxp의 글리프 수를 0으로 바꾼다.
+    bool ClearGlyphCount() noexcept {
+        constexpr usize OffsetInRecord = 8;
+        constexpr usize CountInTable = 4;
+        const usize record = FindRecord("maxp");
+        if (record == 0) {
+            return false;
+        }
+
+        usize count = 0;
+        for (usize index = 0; index < 4; ++index) {
+            count = count << 8 | bytes[record + OffsetInRecord + index];
+        }
+
+        count += CountInTable;
+        if (count + 2 > bytes.Size()) {
+            return false;
+        }
+
+        bytes[count] = 0;
+        bytes[count + 1] = 0;
+        return true;
     }
 
     SystemAllocator allocator;
@@ -128,10 +161,18 @@ TEST(InspectFontFile_FileInfoMatchesRealFiles) {
 }
 
 TEST(InspectFontFile_RejectsBrokenFaces) {
-    {
-        FontFile file(OpenTypePath);
+    // FreeType은 CFF 글꼴의 head와 TrueType 글꼴의 maxp가 없어도 연다.
+    for (const char* path : {RobotoPath, OpenTypePath}) {
+        for (const StringView tag : {StringView("head"), StringView("hhea"), StringView("maxp")}) {
+            FontFile file(path);
+            Array<text::FontFaceInfo> faces(file.allocator);
+            REQUIRE(file.ready && file.HideTable(tag));
+            CHECK(Inspect(file, faces) == ErrorCode::CorruptData && faces.IsEmpty());
+        }
+
+        FontFile file(path);
         Array<text::FontFaceInfo> faces(file.allocator);
-        REQUIRE(file.ready && file.HideTable("head"));
+        REQUIRE(file.ready && file.ClearGlyphCount());
         CHECK(Inspect(file, faces) == ErrorCode::CorruptData && faces.IsEmpty());
     }
     {

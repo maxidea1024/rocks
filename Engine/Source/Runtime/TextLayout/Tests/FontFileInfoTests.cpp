@@ -123,6 +123,9 @@ TEST(FontFileInfo_TextTablesStayInsideTheFile) {
     CHECK(!accepts("CFF2", 0, FileBytes + 1) && !accepts("CBDT", 0, FileBytes + 1));
     CHECK(!accepts("CBLC", 0, FileBytes + 1) && !accepts("EBDT", 0, FileBytes + 1));
     CHECK(!accepts("EBLC", 0, FileBytes + 1) && !accepts("sbix", 0, FileBytes + 1));
+    CHECK(!accepts("GLYF", 0, FileBytes + 1) && !accepts("LOCA", 0, FileBytes + 1));
+    CHECK(!accepts("HHEA", 0, FileBytes + 1) && !accepts("MAXP", 0, FileBytes + 1));
+    CHECK(!accepts("VARC", 0, FileBytes + 1) && !accepts("hvgl", 0, FileBytes + 1));
     // FreeType도 봐주는 것이다.
     CHECK(accepts("hmtx", 0, FileBytes + 1) && accepts("DSIG", 0xFFFFFFFF, 0xFFFFFFFF));
 }
@@ -172,6 +175,22 @@ TEST(FontFileInfo_Collections) {
         FileWriter file;
         collection(0, 0, "OTTO", file);
         CHECK(Fails(file.View(), ErrorCode::CorruptData));
+    }
+
+    // 2.0은 서명 칸이 더 있을 뿐이고, 1.1과 2.1은 하위 face를 다른 목록에 적는다.
+    struct VersionRow {
+        uint32 version;
+        ErrorCode error;
+    };
+    for (const VersionRow& row :
+         {VersionRow{0x00020000, ErrorCode::None}, VersionRow{0x00010001, ErrorCode::Unsupported},
+          VersionRow{0x00020001, ErrorCode::Unsupported}}) {
+        FileWriter file;
+        collection(1, FaceAt + 4, "OTTO", file);
+        file.bytes[5] = static_cast<uint8>(row.version >> 16);
+        file.bytes[7] = static_cast<uint8>(row.version);
+        CHECK(row.error == ErrorCode::None ? Is(file, text::FontFileKind::OpenTypeCollection, 1)
+                                           : Fails(file.View(), row.error));
     }
 
     // 하위 face가 파일 밖에 있거나 글꼴이 아니면 다른 형식이 아니라 손상이다.

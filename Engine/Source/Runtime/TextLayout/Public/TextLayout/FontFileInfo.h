@@ -40,10 +40,11 @@ struct FontFileInfo {
 // bytes(파일 전체)의 종류와 하위 face 수를 읽는다. face마다 테이블 목록이 파일 안에 있는지, 글자를
 // 그리는 데 쓰는 테이블(cmap·head·hhea·maxp, 윤곽과 비트맵)이 파일 끝을 넘지 않는지도 본다. 글꼴
 // 라이브러리는 파일 끝을 넘는 테이블을 조용히 버려, 잘린 파일도 빈 글자로 열기 때문이다. 필요한
-// 테이블이 있는지는 보지 않는다(라이브러리가 열어 봐야 안다).
+// 테이블이 있는지는 보지 않는다(파일을 여는 검사 FontFileInspector가 본다).
 //
-// 오류: 이 형식들이 아님(WOFF·WOFF2·Type 1 포함) Unsupported, 잘렸거나 모순되거나 하위 face가
-// 0개이거나 MaxFontSubFaces를 넘음 CorruptData. 어느 스레드에서나 부른다.
+// 오류: 이 형식들이 아님(WOFF·WOFF2·Type 1, 확장 목록을 쓰는 collection 1.1·2.1) Unsupported,
+// 잘렸거나 모순되거나 하위 face가 0개이거나 MaxFontSubFaces를 넘음 CorruptData. 어느 스레드에서나
+// 부른다.
 ROCKS_TEXTLAYOUT_API Result<FontFileInfo> ReadFontFileInfo(Span<const uint8> bytes) noexcept;
 
 } // namespace rocks::text
