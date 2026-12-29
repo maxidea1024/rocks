@@ -89,9 +89,7 @@ D3D12Device::CreateTransientHeap(const TransientHeapDesc& desc) noexcept {
     record.kind = desc.kind;
     const HRESULT created = device_->CreateHeap(&heapDesc, IID_PPV_ARGS(record.heap.Out()));
     if (FAILED(created)) {
-        auto failed = Fail("CreateHeap (transient heap)", created);
-        return Result<TransientHeapHandle>::Failure(
-            created == E_OUTOFMEMORY ? ErrorCode::OutOfMemory : failed.Error());
+        return FailWith<TransientHeapHandle>("CreateHeap (transient heap)", created);
     }
 
     record.counted = CountedDeviceMemory(memoryCounter_, desc.bytes, false);

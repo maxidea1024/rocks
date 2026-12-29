@@ -66,7 +66,8 @@ TEST(TextureStreamer_LiveMemoryStaysUnderTheCeiling) {
         CHECK(live + promised <= rig.streamer.Stats().memoryCeiling);
         peak = live + promised > peak ? live + promised : peak;
         rig.transfer.Drain();
-        CHECK(rig.transfer.lane.PostResource(FrameEnd{}, &StreamerRig::EndFrameOnLane));
+        CHECK(rig.transfer.lane.PostResource(texture_streamer_test::FrameEnd{},
+                                             &StreamerRig::EndFrameOnLane));
         rig.transfer.Drain();
         for (const StreamedTextureId texture : textures) {
             grown += rig.streamer.ResidentMips(texture) == AllMips ? 1u : 0u;
@@ -263,7 +264,8 @@ TEST(TextureStreamer_FixedGrowthTakesRoomFromThePlan) {
             CHECK(UsageOf(rig).streamedTextureBytes + transfers.promisedBytes <=
                   rig.streamer.Stats().memoryCeiling + rig.settings.temporaryBytes);
             rig.transfer.Drain();
-            CHECK(rig.transfer.lane.PostResource(FrameEnd{}, &StreamerRig::EndFrameOnLane));
+            CHECK(rig.transfer.lane.PostResource(texture_streamer_test::FrameEnd{},
+                                                 &StreamerRig::EndFrameOnLane));
             rig.transfer.Drain();
         }
 

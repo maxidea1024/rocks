@@ -27,6 +27,7 @@ struct PlannedTexture {
     uint32 requestedMips = 0;
     uint32 failedMips = 0;
     uint32 failedOutMips = 0;
+    TextureMemoryLimit memoryLimit;
     uint32 generation = 0;
     bool alive = false;
 
@@ -194,6 +195,12 @@ public:
     // mips가 상주 mip 수와 같거나, 상주 꼬리보다 작거나, 전체보다 크면 InvalidArgument다.
     Result<void> ReportFailure(StreamingTextureHandle texture, uint32 mips) noexcept;
 
+    // 장치 메모리가 모자라 지금 할 수 없는 것을 적는다. 앞의 값을 대신한다. 실패 기록과 달리 부른
+    // 쪽이 언제 풀지 정하고, ClearFailures가 지우지 않는다. maxMips가 0이 아니면 상주 꼬리 이상,
+    // 전체 이하여야 한다. 틀리면 InvalidArgument다.
+    Result<void> SetMemoryLimit(StreamingTextureHandle texture,
+                                const TextureMemoryLimit& limit) noexcept;
+
     // 전송 실패 기록을 지워 다시 시도하게 한다. 장치를 다시 만든 뒤나 사용자가 다시 시도할 때
     // 부른다.
     Result<void> ClearFailures(StreamingTextureHandle texture) noexcept;
@@ -266,6 +273,7 @@ private:
         uint32 failedMips = 0;
         // 실패한 내림의 가장 작은 mip 수다. 0이면 없다.
         uint32 failedOutMips = 0;
+        TextureMemoryLimit memoryLimit;
         uint32 useCount = 0;
         // 이 텍스처를 쓰는 기록 목록의 첫 자리다.
         uint32 firstUse = NoUse;
@@ -338,6 +346,7 @@ private:
     uint64 nonStreamingBytes_ = 0;
     uint64 fixedBytes_ = 0;
     uint64 deviceBytes_ = UnknownDeviceBytes;
+    uint64 shareLimitBytes_ = NumericLimits<uint64>::Max();
     uint32 elapsedFrames_ = 0;
     usize expiringUses_ = 0;
     uint32 nextStep_ = 0;

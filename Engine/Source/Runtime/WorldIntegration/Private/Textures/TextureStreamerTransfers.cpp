@@ -1,3 +1,5 @@
+#include "TextureStreamerLog.h"
+
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -9,8 +11,6 @@
 namespace rocks {
 
 namespace {
-
-constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 
 // 전송이 메모리 부족으로 끝난 뒤 새로 올리지 않고 쉬는 Tick 수다. 바로 다시 하면 메모리가 돌아올
 // 때까지 매 프레임 같은 mip을 파일에서 읽는다. 메모리가 모자라다고 보는 동안도 이만큼이다.
@@ -38,6 +38,7 @@ void TextureStreamer::CollectTransfers() noexcept {
 
         ActiveTransfer& active = activeTransfers_[slot];
         const uint32 index = active.texture;
+        const uint32 pressureGeneration = active.pressureGeneration;
         fixedTransferBytes_ -= active.fixedBytes;
         active = {};
 
@@ -55,13 +56,17 @@ void TextureStreamer::CollectTransfers() noexcept {
             row->failedMips = 0;
             transferFailureLogged_ = false;
             shortTicks_ = 0;
+            SettleShortage(*row);
             ReportChange(index, ErrorCode::None);
+        } else if (result.isDeviceFull) {
+            NoteDeviceFull(index, result, pressureGeneration);
         } else if (result.canRetry) {
             // 메모리가 모자란 것은 그 mip의 실패가 아니다. 아래의 UpdateTarget과 다음 계산이 다시
             // 올린다.
             retryTicks_ = RetryTicks;
             NoteTransferShortage(result.error);
-        } else if (result.error != ErrorCode::Cancelled) {
+        } else if (result.error != ErrorCode::Cancelled && !device_.IsLost()) {
+            // 장치를 잃어서 끝난 것은 그 mip의 실패가 아니다. 장치를 다시 만들면 다시 올린다.
             (void)FailTransfer(index, result.targetMips, result.error);
         }
 
@@ -100,11 +105,6 @@ TextureStreamer::TransferStart TextureStreamer::FailTransfer(uint32 index, uint3
 }
 
 // ---- 시작 ----
-
-uint64 TextureStreamer::MemoryCeiling() const noexcept {
-    return AddSaturated(streaming::StreamingShare(settings_, nonStreamingBytes_, deviceBytes_),
-                        settings_.temporaryBytes);
-}
 
 bool TextureStreamer::Admits(const TextureRow& row, uint32 targetMips, bool fixed) noexcept {
     if (targetMips < row.residentMips) {
@@ -220,6 +220,7 @@ TextureStreamer::TransferStart TextureStreamer::StartTransfer(uint32 index, uint
     ActiveTransfer& active = activeTransfers_[slot];
     active.texture = index;
     active.fixedBytes = fixed ? row.desc.plan.BytesFor(row.residentMips) : 0;
+    active.pressureGeneration = pressure_.Generation();
     fixedTransferBytes_ += active.fixedBytes;
     row.transfer = transfer;
     row.requestedMips = desc.targetMips;
@@ -240,7 +241,8 @@ void TextureStreamer::NoteTransferShortage(ErrorCode error) noexcept {
 
 bool TextureStreamer::StartFixedTransfers() noexcept {
     // 메모리가 모자라 쉬는 동안에도 끝난 것은 줄에서 뺀다.
-    bool blocked = retryTicks_ != 0;
+    bool blocked = retryTicks_ != 0 || isShrinkStuck_;
+    const uint64 temporaryBytes = Room().temporaryBytes;
     bool roomLeft = !blocked;
     usize kept = 0;
     for (usize position = 0; position < waitingFixed_.Size(); ++position) {
@@ -252,13 +254,12 @@ bool TextureStreamer::StartFixedTransfers() noexcept {
 
         const uint32 target = FixedTarget(*row);
         bool waits = target != 0 && !row->fixedFailed && row->residentMips < target;
-        if (waits && !row->transferring && roomLeft) {
+        if (waits && !row->transferring && roomLeft && row->shortage.growthRest == 0) {
             // 새 텍스처는 어차피 남는다. 잠깐 더 쓰는 것은 그동안 함께 있는 옛 텍스처다. 하나도
             // 없을 때는 상한보다 큰 것도 하나 시작한다.
             const uint64 bytes = row->desc.plan.BytesFor(row->residentMips);
-            roomLeft = fixedTransferBytes_ == 0 ||
-                       (fixedTransferBytes_ < settings_.temporaryBytes &&
-                        bytes <= settings_.temporaryBytes - fixedTransferBytes_);
+            roomLeft = fixedTransferBytes_ == 0 || (fixedTransferBytes_ < temporaryBytes &&
+                                                    bytes <= temporaryBytes - fixedTransferBytes_);
             if (roomLeft) {
                 // 필수 mip과 선택 mip은 파일이 다르다. 선택 파일의 실패가 필수 mip을 막지 않게
                 // 나눠 올린다.
@@ -308,6 +309,11 @@ bool TextureStreamer::StartRequests(Span<const streaming::MipTransferRequest> re
         const uint32 index = FindPlanned(request.texture);
         if (index == NoIndex || textures_.ElementAt(index).transferring ||
             textures_.ElementAt(index).residentMips != request.residentMips) {
+            continue;
+        }
+
+        if (request.targetMips < request.residentMips &&
+            textures_.ElementAt(index).shortage.shrinkRest != 0) {
             continue;
         }
 

@@ -57,7 +57,8 @@ bool TextureStreamer::IsUseSettled(UseRow& use, const UserRow& user) const noexc
     }
 
     // 계산이나 전송이 메모리가 모자라 멈췄으면 언제 올라올지 모른다.
-    const bool isShort = shortTicks_ != 0 || (planFailureLogged_ && FixedTarget(*row) == 0);
+    const bool isShort =
+        shortTicks_ != 0 || deviceLost_ || (planFailureLogged_ && FixedTarget(*row) == 0);
     return isShort || HasReached(*row, user.usesSerial, use.wantedMips);
 }
 

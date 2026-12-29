@@ -705,6 +705,10 @@ uint64 RecordingDevice::Submitted() const noexcept {
 }
 
 void RecordingDevice::Record(Op op, uint64 value) noexcept {
+    if (!recordsCalls_) {
+        return;
+    }
+
     if (callCount_ == MaxCalls) {
         platform::Fatal("RecordingDevice call log overflow");
     }
@@ -905,6 +909,11 @@ Result<TextureHandle> RecordingDevice::CreateTexture(const TextureDesc& desc,
     uint64 bytes = graphics::TextureDataBytes(desc) * desc.sampleCount;
     if (allocationUnit_ != 0) {
         bytes = (bytes + allocationUnit_ - 1) / allocationUnit_ * allocationUnit_;
+    }
+
+    const uint64 streamedBytes = memoryCounter_.Usage().streamedTextureBytes;
+    if (desc.isStreamed && streamedCapacity_ != 0 && streamedBytes + bytes > streamedCapacity_) {
+        return Result<TextureHandle>::Failure(ErrorCode::OutOfMemory);
     }
 
     state.counted = CountedDeviceMemory(memoryCounter_, bytes, desc.isStreamed);

@@ -81,9 +81,13 @@ struct MipTransferResult {
     // mip이 없음, StaleHandle은 텍스처가 그 사이 회수됨이다. 그 밖은 IO나 장치의 오류다.
     ErrorCode error = ErrorCode::None;
     // 읽거나 넘기거나 새 텍스처를 채우다 메모리가 모자랐다(error는 OutOfMemory). 그 mip의 실패가
-    // 아니므로 조금 뒤에 같은 요청을 다시 해도 된다. 장치가 새 텍스처를 만들지 못한 OutOfMemory는
-    // 거짓이다: 비디오 메모리가 모자란 것이라 바로 다시 해도 같다.
+    // 아니므로 조금 뒤에 같은 요청을 다시 해도 된다.
     bool canRetry = false;
+    // 장치가 새 텍스처를 만들지 못했다(error는 OutOfMemory, canRetry는 거짓). 비디오 메모리가
+    // 모자란 것이라 다른 텍스처를 내린 뒤에 다시 해야 한다. liveBytes는 그때 스트리밍 텍스처가 쓰던
+    // 바이트다(DeviceMemoryPressure::NoteFailure에 준다).
+    bool isDeviceFull = false;
+    uint64 liveBytes = 0;
 };
 
 // 진단 값이다.

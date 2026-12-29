@@ -573,8 +573,13 @@ Result<void> D3D12Device::Fail(const char* stage, HRESULT result) noexcept {
     (void)assigned;
     failureTruncated_ = CopyStage(stage) || text.Truncated();
     failureResult_ = result;
-    return Result<void>::Failure(timeline_.IsLost() ? ErrorCode::Destroyed
-                                                    : ErrorCode::DependencyFailed);
+    if (timeline_.IsLost()) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    // 메모리가 모자란 것은 덜 쓰면 풀린다. 다른 실패와 구별되어야 부른 쪽이 줄이고 다시 한다.
+    return Result<void>::Failure(result == E_OUTOFMEMORY ? ErrorCode::OutOfMemory
+                                                         : ErrorCode::DependencyFailed);
 }
 
 // 실패한 stage 이름을 report용 칸에 복사한다. 잘렸으면 참이다.

@@ -153,6 +153,17 @@ struct ResidencyInput {
     // 스트리밍 텍스처 전체가 쓸 수 있는 장치 메모리다(DeviceMemoryBudget). 다른 것이 쓰는 몫은 이미
     // 뺀 값이다. 풀에 끝이 없으면(poolBytes가 최댓값) 보지 않는다.
     uint64 deviceBytes = UnknownDeviceBytes;
+    // 풀과 deviceBytes로 구한 몫의 상한이다(DeviceMemoryPressure). 풀에 끝이 없어도 듣는다.
+    // 고정분도 이 안에 든다.
+    uint64 shareLimitBytes = NumericLimits<uint64>::Max();
+};
+
+// 장치 메모리가 모자라 텍스처 하나가 지금 할 수 없는 것이다(Docs/Design/TextureStreaming 5.10.5절).
+struct TextureMemoryLimit {
+    // 이보다 많이 올리지 않는다. 0이면 없다.
+    uint32 maxMips = 0;
+    // 내릴 때는 상주 꼬리까지 내린다. 꼬리보다 큰 텍스처를 만들 자리가 없었다.
+    bool shrinksToTail = false;
 };
 
 // mip 전송 요청 하나다.
@@ -181,6 +192,8 @@ enum class MipLimitReason : uint8 {
     OptionalMips = 1 << 1,
     // 전송이 실패한 mip이다. 텍스처의 판이 바뀌거나 ClearFailures를 부르면 풀린다.
     Failure = 1 << 2,
+    // 장치에 더 큰 텍스처를 만들 메모리가 없었다(ResidencyPlanner::SetMemoryLimit).
+    Memory = 1 << 3,
 };
 
 constexpr MipLimitReason operator|(MipLimitReason left, MipLimitReason right) noexcept {

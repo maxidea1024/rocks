@@ -6,10 +6,7 @@ namespace rocks::streaming {
 namespace {
 
 using detail::PlannedTexture;
-
-uint64 SaturatingSubtract(uint64 value, uint64 amount) noexcept {
-    return value > amount ? value - amount : 0;
-}
+using detail::SaturatingSubtract;
 
 // 예산이 아무리 모자라도 남는 mip 수다. 지형과 HLOD는 예산을 나눌 때 깎지 않으므로 이상적 mip이다.
 uint32 KeptMipsOf(const PlannedTexture& texture) noexcept {
@@ -69,7 +66,9 @@ void ResidencyPlanner::ApprovePins() noexcept {
         ResidencyPinResult& result = pinResults_[index];
         result.mips = math::Min(pins_[index].mips, texture->reachableMips);
         result.failed = texture->failedMips != 0 && result.mips >= texture->failedMips;
-        if (result.failed) {
+        // 장치에 자리가 없는 것은 실패가 아니라 거절이다. 자리가 나면 다시 승인된다.
+        const uint32 memoryMips = texture->memoryLimit.maxMips;
+        if (result.failed || (memoryMips != 0 && result.mips > memoryMips)) {
             continue;
         }
 

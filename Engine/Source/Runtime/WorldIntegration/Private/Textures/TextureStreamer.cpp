@@ -1,3 +1,5 @@
+#include "TextureStreamerLog.h"
+
 #include <WorldIntegration/Textures/TextureStreamer.h>
 
 #include <Base/NumericLimits.h>
@@ -9,12 +11,11 @@
 
 // 등록과 사용 기록의 표, 공개 함수다. 계산은 TextureStreamerPlan.cpp, 전송은
 // TextureStreamerTransfers.cpp, 다 올라왔는지의 판단은 TextureStreamerSettle.cpp, pin은
-// TextureStreamerPins.cpp에 있다(Docs/Design/TextureStreaming 5.7.2절).
+// TextureStreamerPins.cpp, 장치 메모리가 모자랄 때의 일은
+// TextureStreamerMemory.cpp에 있다(Docs/Design/TextureStreaming 5.7.2절).
 namespace rocks {
 
 namespace {
-
-constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 
 bool IsBoostValid(float boost) noexcept {
     constexpr float MaxBoost = 100.0f;
@@ -31,9 +32,9 @@ TextureStreamer::TextureStreamer(Allocator& allocator, WorkerScheduler* schedule
       textures_(allocator), assets_(allocator), assetWorlds_(allocator), users_(allocator),
       uses_(allocator), assetIndices_(allocator), pins_(allocator), dirtyTextures_(allocator),
       dirtyUses_(allocator), removedTextures_(allocator), removedUses_(allocator),
-      waitingFixed_(allocator), watchedUsers_(allocator), watchedWorlds_(allocator),
-      texturesByPlan_(allocator), activeTransfers_(allocator), results_(allocator),
-      changes_(allocator), viewpoints_(allocator), cycleViewpoints_(allocator),
+      waitingFixed_(allocator), shortTextures_(allocator), watchedUsers_(allocator),
+      watchedWorlds_(allocator), texturesByPlan_(allocator), activeTransfers_(allocator),
+      results_(allocator), changes_(allocator), viewpoints_(allocator), cycleViewpoints_(allocator),
       cyclePins_(allocator), cyclePinOwners_(allocator) {
 }
 
@@ -208,6 +209,8 @@ Result<StreamedTextureId> TextureStreamer::Add(const StreamedTextureDesc& desc) 
                         : Move(reserved);
     reserved =
         reserved ? waitingFixed_.TryEnsureCapacity(waitingFixed_.Size() + count) : Move(reserved);
+    reserved =
+        reserved ? shortTextures_.TryEnsureCapacity(shortTextures_.Size() + count) : Move(reserved);
     // Tick 하나에서 등록 하나가 전송을 끝내고 다음 전송을 시작하지 못하면 결과가 둘이다.
     reserved = reserved ? changes_.TryEnsureCapacity(count * 2) : Move(reserved);
     if (!reserved) {
@@ -367,6 +370,8 @@ void TextureStreamer::ClearFailures() noexcept {
     // 계획의 실패 기록은 계산이 멈춘 때에 지운다.
     WaitForCycle();
     planner_.ClearAllFailures();
+    pressure_ = {};
+    deviceLost_ = false;
     ++changeSerial_;
     for (usize index = 0; index < textures_.SlotCount(); ++index) {
         if (TextureRow* row = textures_.FindAt(index)) {
@@ -405,6 +410,7 @@ void TextureStreamer::ForgetFailures(TextureRow& row) noexcept {
     // 고정 목표일 때의 실패를 계획에 넘기지 않는다. 넘기면 계획도 그 mip을 다시 올리지 않는다.
     row.failedMips = 0;
     row.forgetsPlanFailures = true;
+    ForgetShortage(row);
 }
 
 uint32 TextureStreamer::KeptMipsOf(const TextureRow& row) noexcept {
@@ -890,6 +896,10 @@ TextureStreamerStats TextureStreamer::Stats() const noexcept {
 
     stats.fixedBytes = fixedBytes_;
     stats.memoryCeiling = MemoryCeiling();
+    stats.deviceLimitBytes =
+        pressure_.CeilingBytes() != NumericLimits<uint64>::Max() ? pressure_.CeilingBytes() : 0;
+    stats.deviceMemoryFailures = deviceMemoryFailures_;
+    stats.memoryRests = memoryRests_;
     stats.pendingChanges =
         dirtyTextures_.Size() + dirtyUses_.Size() + removedTextures_.Size() + removedUses_.Size();
     // 계산 작업이 쓰는 중일 수 있으므로 거둘 때 적어 둔 값을 준다.

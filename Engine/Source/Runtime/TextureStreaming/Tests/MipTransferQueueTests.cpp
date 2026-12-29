@@ -737,8 +737,10 @@ TEST(MipTransfer_DeviceFailureKeepsTheOldTexture) {
     rig.device.SetCreateTextureError(ErrorCode::None);
     REQUIRE(rig.results.Size() == 1);
     CHECK(rig.results[0].error == ErrorCode::OutOfMemory && rig.results[0].residentMips == 5);
-    // 비디오 메모리가 모자란 것은 다시 해도 같다.
-    CHECK(!rig.results[0].canRetry);
+    // 비디오 메모리가 모자란 것은 바로 다시 해도 같다. 그때 쓰던 바이트를 함께 알린다.
+    CHECK(!rig.results[0].canRetry && rig.results[0].isDeviceFull);
+    CHECK(rig.results[0].liveBytes == rig.device.QueryMemoryUsage().streamedTextureBytes);
+    CHECK(rig.results[0].liveBytes != 0);
     CHECK(rig.Current(handle) == before);
     CHECK(rig.device.StagingStatistics().acquired == 0);
 
@@ -746,7 +748,7 @@ TEST(MipTransfer_DeviceFailureKeepsTheOldTexture) {
     REQUIRE(rig.queue.Begin(TransferOf(handle, full, 4, 7, &source)));
     rig.Settle();
     REQUIRE(rig.results.Size() == 2);
-    CHECK(rig.results[1].error == ErrorCode::InvalidArgument);
+    CHECK(rig.results[1].error == ErrorCode::InvalidArgument && !rig.results[1].isDeviceFull);
     CHECK(rig.Current(handle) == before && rig.device.LiveTextures() == 1);
     CHECK(rig.queue.Stats().failed == 2 && source.releases == 2);
 }
@@ -764,7 +766,8 @@ TEST(MipTransfer_FillFailureDropsTheNewTexture) {
         const bool begun = rig.queue.Begin(TransferOf(handle, full, 5, 7, &source)).IsOk();
         rig.Settle();
         return begun && rig.results.Size() == 1 && rig.results[0].error == error &&
-               rig.results[0].canRetry == canRetry && rig.results[0].residentMips == 5 &&
+               rig.results[0].canRetry == canRetry && !rig.results[0].isDeviceFull &&
+               rig.results[0].liveBytes == 0 && rig.results[0].residentMips == 5 &&
                rig.results[0].targetMips == 7 && rig.Current(handle) == before &&
                rig.device.LiveTextures() == 1 && rig.device.StagingStatistics().acquired == 0;
     };

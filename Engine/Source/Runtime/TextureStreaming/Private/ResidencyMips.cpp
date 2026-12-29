@@ -46,6 +46,11 @@ uint32 PlanMipRange(const PlannedTexture& texture, TextureResidency& result) noe
         result.limits = result.limits | MipLimitReason::Failure;
     }
 
+    if (texture.memoryLimit.maxMips != 0 && maximum > texture.memoryLimit.maxMips) {
+        maximum = math::Max(texture.memoryLimit.maxMips, tail);
+        result.limits = result.limits | MipLimitReason::Memory;
+    }
+
     result.maxMips = maximum;
     result.minMips = tail;
     if (desc.streamedMips > 0) {

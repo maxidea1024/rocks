@@ -57,6 +57,9 @@ struct MipTransferState {
     uint32 pendingReads = 0;
     ErrorCode error = ErrorCode::None;
     bool canRetry = false;
+    // MipTransferResult의 두 값이다. 렌더 lane이 끝내기 전에 적는다.
+    bool isDeviceFull = false;
+    uint64 liveBytes = 0;
     bool cancelled = false;
     // 진단용 staging 크기다. 놓으면 0이다.
     uint64 stagingBytes = 0;
@@ -174,10 +177,10 @@ uint64 UploadBytes(const MipTransferState& transfer) noexcept {
 }
 
 // 새 장치 텍스처를 만들어 채우고 handle이 가리키게 한다. 실패하면 만든 것을 놓고 handle은 옛
-// 텍스처를 그대로 가리킨다. Busy는 기록이 옛 텍스처를 쓰고 있다는 뜻이다. 장치가 새 텍스처를
-// 만들었으면 allocated가 참이 된다.
-Result<void> ReplaceTexture(render::RenderLaneContext& context, const MipTransferState& transfer,
-                            bool& allocated) noexcept {
+// 텍스처를 그대로 가리킨다. Busy는 기록이 옛 텍스처를 쓰고 있다는 뜻이다. 장치가 새 텍스처를 만들
+// 메모리가 없었으면 transfer에 적는다.
+Result<void> ReplaceTexture(render::RenderLaneContext& context,
+                            MipTransferState& transfer) noexcept {
     const MipTransferDesc& desc = transfer.desc;
     render::RenderHandleTable& handles = context.Handles();
     auto current = handles.Texture(desc.texture);
@@ -193,10 +196,14 @@ Result<void> ReplaceTexture(render::RenderLaneContext& context, const MipTransfe
     graphics::Device& device = context.Device();
     auto created = device.CreateTexture(ResidentDesc(desc.fullDesc, desc.targetMips), {});
     if (!created) {
+        if (created.Error() == ErrorCode::OutOfMemory) {
+            transfer.isDeviceFull = true;
+            transfer.liveBytes = device.QueryMemoryUsage().streamedTextureBytes;
+        }
+
         return Result<void>::Failure(created.Error());
     }
 
-    allocated = true;
     auto filled = FillTexture(device, transfer, created.Value(), current.Value());
     if (!filled) {
         device.Retire(created.Value());
@@ -481,8 +488,7 @@ void MipTransferQueue::RunOnLane(render::RenderLaneContext& context, MipTransfer
         return;
     }
 
-    bool allocated = false;
-    auto replaced = ReplaceTexture(context, transfer, allocated);
+    auto replaced = ReplaceTexture(context, transfer);
     if (!replaced && replaced.Error() == ErrorCode::Busy) {
         // 다음 Update가 다시 낸다. 여기서 바로 다시 내면 lease가 풀릴 때까지 lane이 헛돈다. 상한이
         // 작을 때 뒤의 것을 계속 막지 않도록 맨 뒤로 보낸다.
@@ -494,7 +500,7 @@ void MipTransferQueue::RunOnLane(render::RenderLaneContext& context, MipTransfer
     }
 
     const ErrorCode error = replaced ? ErrorCode::None : replaced.Error();
-    queue.Finish(transfer, error, allocated && error == ErrorCode::OutOfMemory);
+    queue.Finish(transfer, error, error == ErrorCode::OutOfMemory && !transfer.isDeviceFull);
 }
 
 void MipTransferQueue::Finish(MipTransferState& transfer, ErrorCode error, bool canRetry) noexcept {
@@ -613,6 +619,8 @@ Result<void> MipTransferQueue::Update(Array<MipTransferResult>& results) noexcep
         result.targetMips = transfer.desc.targetMips;
         result.error = error;
         result.canRetry = canRetry;
+        result.isDeviceFull = transfer.isDeviceFull;
+        result.liveBytes = transfer.liveBytes;
         // 자리를 잡은 뒤에 지운다. 할당이 실패하면 결과는 다음 호출까지 남는다.
         auto pushed = results.TryPushBack(result);
         if (!pushed) {

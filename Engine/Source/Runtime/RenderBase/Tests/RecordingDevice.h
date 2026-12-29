@@ -724,6 +724,17 @@ public:
         createTextureError_ = error;
     }
 
+    // 스트리밍 텍스처를 모두 합쳐 bytes까지만 만든다. 넘으면 OutOfMemory다. 놓았지만 아직 해제하지
+    // 않은 것도 센다. 0이면 끝이 없다.
+    void SetStreamedCapacity(uint64 bytes) noexcept {
+        streamedCapacity_ = bytes;
+    }
+
+    // 호출을 Calls에 적을지다. 적을 수 있는 수(MaxCalls)보다 많이 도는 시험이 끈다.
+    void SetRecordsCalls(bool records) noexcept {
+        recordsCalls_ = records;
+    }
+
     // 다음 CreateTexture 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 렌더 lane의 작업이
     // 도는 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 장치를 쓰는 작업이 없을 때
     // 부른다. 두 이벤트는 그 호출이 끝날 때까지 산다.
@@ -1072,6 +1083,7 @@ private:
     graphics::PixelFormat overrideFormat_ = graphics::PixelFormat::Unknown;
     graphics::PixelFormatCaps overrideCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
+    uint64 streamedCapacity_ = 0;
     platform::ManualResetEvent* createTextureEntered_ = nullptr;
     platform::ManualResetEvent* createTextureOpen_ = nullptr;
     ErrorCode createBufferError_ = ErrorCode::None;
@@ -1207,6 +1219,7 @@ private:
     bool timestampsSupported_ = true;
     Call calls_[MaxCalls];
     usize callCount_ = 0;
+    bool recordsCalls_ = true;
     graphics::ClockCalibration fixedCalibration_;
     uint64 calibrations_ = 0;
     platform::Mutex gate_;

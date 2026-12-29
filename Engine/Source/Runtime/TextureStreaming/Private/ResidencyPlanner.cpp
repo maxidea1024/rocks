@@ -206,6 +206,7 @@ Result<void> ResidencyPlanner::ReplaceTexture(StreamingTextureHandle texture,
     row->requestedMips = residentMips;
     row->failedMips = 0;
     row->failedOutMips = 0;
+    row->memoryLimit = {};
     changedTextures_[texture.slot.index] = true;
     return Result<void>::Success();
 }
@@ -283,6 +284,23 @@ Result<void> ResidencyPlanner::ReportFailure(StreamingTextureHandle texture, uin
         changedTextures_[texture.slot.index] = true;
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> ResidencyPlanner::SetMemoryLimit(StreamingTextureHandle texture,
+                                              const TextureMemoryLimit& limit) noexcept {
+    TextureRow* row = FindTexture(texture);
+    if (row == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (limit.maxMips != 0 &&
+        (limit.maxMips < row->desc.residentTailMips || limit.maxMips > row->desc.mipCount)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    row->memoryLimit = limit;
+    changedTextures_[texture.slot.index] = true;
     return Result<void>::Success();
 }
 
@@ -425,6 +443,7 @@ void ResidencyPlanner::CopyChangedRows() noexcept {
         planned.requestedMips = row->requestedMips;
         planned.failedMips = row->failedMips;
         planned.failedOutMips = row->failedOutMips;
+        planned.memoryLimit = row->memoryLimit;
         planned.generation = textures_.HandleAt(index).generation;
         planned.alive = true;
     }
@@ -539,6 +558,7 @@ Result<void> ResidencyPlanner::Begin(const ResidencyInput& input) noexcept {
     nonStreamingBytes_ = input.nonStreamingBytes;
     fixedBytes_ = input.fixedBytes;
     deviceBytes_ = input.deviceBytes;
+    shareLimitBytes_ = input.shareLimitBytes;
     elapsedFrames_ = input.elapsedFrames;
     expiringUses_ = 0;
     nextStep_ = 0;

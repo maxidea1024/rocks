@@ -583,8 +583,13 @@ Result<void> D3D11Device::Fail(const char* stage, HRESULT result) noexcept {
     failureResult_ = result;
     // 실패는 호출자가 결과·LastError로 받아 결정하는 쪽이 기록한다(LoggingSystem 13절). 장치는 손실
     // 전이(DetectLost)만 직접 남긴다.
-    return Result<void>::Failure(timeline_.IsLost() ? ErrorCode::Destroyed
-                                                    : ErrorCode::DependencyFailed);
+    if (timeline_.IsLost()) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    // 메모리가 모자란 것은 덜 쓰면 풀린다. 다른 실패와 구별되어야 부른 쪽이 줄이고 다시 한다.
+    return Result<void>::Failure(result == E_OUTOFMEMORY ? ErrorCode::OutOfMemory
+                                                         : ErrorCode::DependencyFailed);
 }
 
 Result<void> D3D11Device::Fail(const char* message) noexcept {

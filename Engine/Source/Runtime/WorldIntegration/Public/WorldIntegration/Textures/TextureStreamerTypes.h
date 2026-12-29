@@ -205,6 +205,13 @@ struct TextureStreamerStats {
     // 만들 것(transfers.promisedBytes)의 합이 이것을 넘지 않을 때 시작한다. 넘게 되는 때는 다른
     // 길이 없을 때뿐이다(Docs/Design/TextureStreaming 5.10.3절).
     uint64 memoryCeiling = 0;
+    // 장치가 텍스처를 만들지 못한 뒤로 배운 상한이다(memoryCeiling에 이미 들어 있다). 0이면 없다.
+    // 한동안 실패가 없으면 조금씩 올리다가 없앤다(5.10.5절).
+    uint64 deviceLimitBytes = 0;
+    // 장치 메모리가 모자라 실패한 전송의 수다.
+    uint64 deviceMemoryFailures = 0;
+    // 장치 메모리가 모자라 잠시 뒤에 다시 올릴 등록의 수다.
+    usize memoryRests = 0;
     // 계획에 넣지 못하고 남은 변경의 수다.
     usize pendingChanges = 0;
     // 시작한 상주 계산의 수다. 더 바뀔 것이 없는 동안에는 늘지 않는다.

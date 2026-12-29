@@ -1,3 +1,5 @@
+#include "TextureStreamerLog.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
@@ -10,8 +12,6 @@
 namespace rocks {
 
 namespace {
-
-constexpr LogCategory LogTextureStreamer{"WorldIntegration.TextureStreamer"};
 
 // 기록이 이만큼 늘 때마다 계산을 한 프레임 더 늦게 거둔다. 기록 10만 개의 계산이 worker 하나에서 약
 // 7–11 ms라(Docs/Design/TextureStreaming 4.10절) 초당 60프레임이면 거둘 때까지 끝난다. 걸린 시간이
@@ -86,12 +86,23 @@ void TextureStreamer::Tick(const TextureStreamerInput& input) noexcept {
     const bool stored = StoreInput(input);
     const bool collected = CollectCycle();
     CollectTransfers();
+    if (CheckDeviceLost()) {
+        // 만들 수 있는 것이 없다. 진행 중이던 전송의 결과만 받는다.
+        // 받고 기다리는 쪽에 끝났다고 답한다.
+        StepPins();
+        SettleWatchedUsers();
+        SettleWatchedWorlds();
+        return;
+    }
+
+    StepShortages();
 
     // 내림이 메모리를 먼저 돌려준다. 고정 목표가 자리가 없어 멈췄으면 계획의 올림은 이번에 하지
     // 않는다: 작은 올림이 staging을 계속 나눠 가져 큰 고정 전송이 끝내 시작하지 못하는 일을 막는다.
     // 메모리가 모자라 쉬는 동안에도 올리지 않는다.
     if (collected) {
         CancelRequested();
+        FindStuckShrinks();
         const bool started = StartRequests(planner_.StreamOuts());
         shrinksLeft_ = !started || planStats_.deferredStreamOuts != 0;
     }
@@ -254,6 +265,7 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
         // 스트리밍이 꺼져 있으면 여기다. 정할 것이 없으므로 계산하지 않고, 등록을 훑지도 않는다.
         planStats_ = {};
         shrinksLeft_ = false;
+        isShrinkStuck_ = false;
         planFailureLogged_ = false;
         settledSerial_ = cycleSerial_;
         elapsedFrames_ = 0;
@@ -280,10 +292,14 @@ void TextureStreamer::StartCycle(const TextureStreamerInput& input) noexcept {
     plan.nonStreamingBytes = input.nonStreamingBytes;
     plan.fixedBytes = fixedBytes_;
     plan.deviceBytes = deviceBytes_;
+    // 배운 상한 안으로 줄인 몫이다. 낮추지 않았으면 계획이 스스로 구하는 값과 같다.
+    const streaming::StreamingRoom room = Room();
+    plan.shareLimitBytes = room.shareBytes;
 
     // 작업 하나가 끝까지 계산하므로 계획 안에서는 나누지 않는다.
     streaming::ResidencySettings settings = settings_;
     settings.framesPerUpdate = 1;
+    settings.temporaryBytes = room.temporaryBytes;
     if (auto set = planner_.SetSettings(settings); !set) {
         LogPlanFailure(set.Error());
         return;
@@ -412,6 +428,8 @@ bool TextureStreamer::SyncTexture(uint32 index) noexcept {
         row->failedMips = 0;
     }
 
+    // 고정 목표였다가 돌아온 등록에도 지난 값이 남지 않게 늘 넣는다.
+    (void)planner_.SetMemoryLimit(row->planHandle, MemoryLimitOf(*row));
     row->descChanged = false;
     row->dirty = false;
     return true;
@@ -463,8 +481,9 @@ bool TextureStreamer::ChangesWithTime() const noexcept {
 }
 
 bool TextureStreamer::IsSettled() const noexcept {
-    return shutDown_ || (settledSerial_ == changeSerial_ && !ChangesWithTime() &&
-                         waitingFixed_.IsEmpty() && transfers_.ActiveCount() == 0);
+    return shutDown_ ||
+           (settledSerial_ == changeSerial_ && !ChangesWithTime() && waitingFixed_.IsEmpty() &&
+            memoryRests_ == 0 && transfers_.ActiveCount() == 0);
 }
 
 void TextureStreamer::LogPlanFailure(ErrorCode error) noexcept {
@@ -512,7 +531,10 @@ void TextureStreamer::Shutdown() noexcept {
     fixedBytes_ = 0;
     tailBytes_ = 0;
     shrinksLeft_ = false;
+    isShrinkStuck_ = false;
+    memoryRests_ = 0;
     waitingFixed_.Clear();
+    shortTextures_.Clear();
     watchedUsers_.Clear();
     watchedWorlds_.Clear();
     dirtyTextures_.Clear();

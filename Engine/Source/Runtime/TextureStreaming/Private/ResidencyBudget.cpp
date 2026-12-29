@@ -59,7 +59,8 @@ uint32 CheaperMipsOf(const PlannedTexture& texture) noexcept {
 void ResidencyPlanner::UpdateEffectiveBudget() noexcept {
     const uint64 pool = cycleSettings_.poolBytes;
     const uint64 margin = cycleSettings_.marginBytes;
-    const uint64 available = StreamingShare(cycleSettings_, nonStreamingBytes_, deviceBytes_);
+    const uint64 available = math::Min(
+        StreamingShare(cycleSettings_, nonStreamingBytes_, deviceBytes_), shareLimitBytes_);
 
     // 줄 때는 바로 줄인다. 늘 때는 잠깐 흔들린 것이 아닌지 보고 늘린다: 많이 늘었으면 바로, 조금
     // 늘었으면 그대로 이어진 뒤에 늘린다.

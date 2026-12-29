@@ -162,7 +162,7 @@ public:
     bool HasReachedFixedMips(StreamedTextureId texture) const noexcept;
     bool HasFixedFailed(StreamedTextureId texture) const noexcept;
 
-    // 실패한 전송을 모두 잊고 다시 시도하게 한다(장치를 다시 만든 뒤).
+    // 실패한 전송과 배운 장치 메모리의 상한을 모두 잊고 다시 시도하게 한다(장치를 다시 만든 뒤).
     void ClearFailures() noexcept;
 
     // ---- pin(Docs/Design/TextureStreaming 5.10.4절) ----
@@ -285,6 +285,24 @@ private:
         Failed
     };
 
+    // 장치 메모리가 모자라 실패한 올림과 내림이다. 읽지 못한 mip의 실패와 따로 둔다: 이것은
+    // 메모리가 돌아오면 풀린다.
+    struct MemoryShortage {
+        // 실패한 올림의 가장 작은 목표다. 0이면 없다.
+        uint32 growthMips = 0;
+        // 이어서 실패한 수와, 다시 해 볼 때까지 남은 Tick 수다. 수가 MaxGrowthFailures가 되면
+        // 상한을 올릴 때까지 다시 하지 않는다.
+        uint32 growthFailures = 0;
+        uint32 growthRest = 0;
+        uint32 shrinkFailures = 0;
+        uint32 shrinkRest = 0;
+        // 고정 목표의 실패(fixedFailed, optionalFailed)가 이것 때문이다.
+        bool stopsFixed = false;
+        bool stopsOptional = false;
+        // shortTextures_에 들어 있다.
+        bool listed = false;
+    };
+
     // 등록 하나다.
     struct TextureRow {
         StreamedTextureDesc desc;
@@ -304,6 +322,8 @@ private:
         uint32 failedMips = 0;
         // 계획이 적어 둔 실패도 지워야 한다.
         bool forgetsPlanFailures = false;
+        // 장치 메모리가 모자라 못 한 일이다.
+        MemoryShortage shortage;
         // 계획에 등록한 핸들이다. planned가 참일 때만 뜻이 있다.
         streaming::StreamingTextureHandle planHandle;
         bool planned = false;
@@ -416,6 +436,8 @@ private:
         // 고정 목표의 전송이 끝날 때까지 새 텍스처와 함께 있는 옛 텍스처의 바이트다. 계획의
         // 전송이면 0이다.
         uint64 fixedBytes = 0;
+        // 시작할 때의 DeviceMemoryPressure::Generation이다.
+        uint32 pressureGeneration = 0;
     };
 
     // ---- 표 ----
@@ -465,7 +487,7 @@ private:
     void SettleWatchedWorlds() noexcept;
     // 메모리가 모자라 언제 올라올지 모르는가다.
     bool IsShort() const noexcept {
-        return shortTicks_ != 0 || planFailureLogged_;
+        return shortTicks_ != 0 || planFailureLogged_ || deviceLost_;
     }
 
     // ---- 목표 ----
@@ -492,17 +514,43 @@ private:
     bool ListCyclePins() noexcept;
     void CollectPins() noexcept;
 
+    // ---- 장치 메모리(TextureStreamerMemory.cpp) ----
+    // 이어서 이만큼 실패하면 내릴 것이 더 없다고 보고 그만 올린다.
+    static constexpr uint32 MaxGrowthFailures = 3;
+    // 스트리밍 텍스처가 쓸 수 있는 장치 메모리다. 앞의 것은 배운 상한을 넣지 않은 값이다.
+    streaming::StreamingRoom PlannedRoom() const noexcept;
+    streaming::StreamingRoom Room() const noexcept;
+    // 전송하는 동안의 상한이다.
+    uint64 MemoryCeiling() const noexcept;
+    // 장치가 새 텍스처를 만들지 못했다. 상한을 낮추고, 쉬었다가 다시 하게 한다.
+    void NoteDeviceFull(uint32 index, const streaming::MipTransferResult& result,
+                        uint32 generation) noexcept;
+    void NoteGrowthFailure(uint32 index, uint32 targetMips) noexcept;
+    void NoteShrinkFailure(TextureRow& row, uint32 targetMips) noexcept;
+    // 등록의 장치 메모리 실패를 잊는다.
+    static void ForgetShortage(TextureRow& row) noexcept;
+    static void ForgetShrinkFailure(TextureRow& row) noexcept;
+    // 전송이 성공했다. 그만큼은 된다는 뜻이다.
+    void SettleShortage(TextureRow& row) noexcept;
+    // 계획에 줄 값이다.
+    static streaming::TextureMemoryLimit MemoryLimitOf(const TextureRow& row) noexcept;
+    // Tick마다 부른다. 쉬는 때를 세고, 한동안 실패가 없으면 상한을 올린다.
+    void StepShortages() noexcept;
+    // 실패한 내림이 아직 필요한지 새 계획으로 다시 본다. 쓸 데가 없어진 실패는 잊는다.
+    void FindStuckShrinks() noexcept;
+    // 장치를 잃었는지 본다. 처음 알았을 때 한 번 적는다.
+    bool CheckDeviceLost() noexcept;
+
     // ---- 전송 ----
     void CollectTransfers() noexcept;
-    // 스트리밍 텍스처가 전송하는 동안까지 쓸 수 있는 장치 메모리다.
-    uint64 MemoryCeiling() const noexcept;
     // 메모리에 자리가 있어 전송을 시작해도 되는지다(Docs/Design/TextureStreaming 5.10.3절).
     bool Admits(const TextureRow& row, uint32 targetMips, bool fixed) noexcept;
     // fixed는 고정 목표의 전송이다. urgent면 다른 텍스처의 읽기보다 먼저 읽는다.
     TransferStart StartTransfer(uint32 index, uint32 targetMips, bool fixed, bool urgent) noexcept;
     void ReportChange(uint32 index, ErrorCode error) noexcept;
     TransferStart FailTransfer(uint32 index, uint32 targetMips, ErrorCode error) noexcept;
-    // 거짓이면 staging이나 메모리가 모자라 멈췄거나 쉬는 중이다.
+    // 거짓이면 staging이나 메모리가 모자라 멈췄거나 쉬는 중이다. 내리지 못한 텍스처가 있으면
+    // 새로 올리지 않는다.
     bool StartFixedTransfers() noexcept;
     void CancelRequested() noexcept;
     // 모두 시작했으면 참이다. 그 사이 뜻이 없어진 요청은 시작한 것으로 친다.
@@ -561,6 +609,8 @@ private:
     Array<streaming::TextureUseHandle> removedUses_;
     // 고정 목표에 닿지 못한 등록이다(들어온 순서).
     Array<StreamedTextureId> waitingFixed_;
+    // 장치 메모리가 모자라 못 한 일이 있는 등록이다.
+    Array<StreamedTextureId> shortTextures_;
     // IsUserSettled가 거짓이었던 사용자다.
     Array<TextureUserId> watchedUsers_;
     // 지켜보는 AssetWorldRow다.
@@ -624,6 +674,13 @@ private:
     uint64 fixedSerial_ = 0;
     // 계획이 정하는 등록의 꼬리를 합친 바이트다. 계획이 아무리 줄여도 남는다.
     uint64 tailBytes_ = 0;
+    // 장치가 실제로 받아 준 양에서 배운 상한이다.
+    streaming::DeviceMemoryPressure pressure_;
+    uint64 deviceMemoryFailures_ = 0;
+    // 쉬었다가 다시 올릴 등록의 수다.
+    usize memoryRests_ = 0;
+    // 장치 메모리가 모자라 실패했고 아직 필요한 내림이 있다. 성공할 때까지 새로 올리지 않는다.
+    bool isShrinkStuck_ = false;
     // 마지막 계산의 내림이 남았다: 시작하지 못했거나, 계산이 상한 때문에 다음으로 미뤘다.
     bool shrinksLeft_ = false;
     // 마지막으로 본 TextureStreamingSettings::retryRequests다.
@@ -642,6 +699,8 @@ private:
     bool transferFailureLogged_ = false;
     bool settingsFailureLogged_ = false;
     bool deviceBudgetFailureLogged_ = false;
+    bool tailFailureLogged_ = false;
+    bool deviceLost_ = false;
 };
 
 } // namespace rocks
