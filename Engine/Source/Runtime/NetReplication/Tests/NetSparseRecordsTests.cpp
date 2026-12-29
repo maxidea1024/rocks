@@ -236,6 +236,21 @@ TEST(NetSparseRecords_TablesShareOneCapacity) {
     CHECK(server.replication.Memory().connectionBytes == before / 2 * 3);
 }
 
+// 레벨이 한 번에 받는 자리도 같은 용량으로 덮는다.
+TEST(NetSparseRecords_LevelsCoverTheirSlots) {
+    ReplicationTypes types;
+    ServerSide server(types, {.maxObjects = 1'000});
+    REQUIRE(server.replication.AddConnection(0));
+    const usize before = server.replication.Memory().connectionBytes;
+    auto level = server.replication.Levels().TryAdd({.key = Guid{1, 2}, .memberCount = 700});
+    REQUIRE(level);
+    const usize covered = server.replication.Memory().connectionBytes;
+    CHECK(covered > before);
+    REQUIRE(server.replication.AddConnection(0));
+    CHECK(server.replication.Memory().connectionBytes == covered * 2);
+    server.Pass();
+}
+
 // 자리를 늘리다 어디에서 실패해도 그 등록만 없던 것이 되고, 다음 등록이 남은 것부터 잇는다.
 TEST(NetSparseRecords_FailedGrowthIsRetried) {
     ReplicationTypes types;

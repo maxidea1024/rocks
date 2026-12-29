@@ -1283,10 +1283,9 @@ private:
                             const NetValueContext& context) noexcept;
     Result<void> TryAddBasePart(uint32 index, const NetBasePart& part,
                                 const NetValueContext& context) noexcept;
-    void DropPart(const NetObjectPart& part) noexcept;
+    // slot의 부분 하나를 놓는다. parts에서 빼는 것은 부른 쪽이 한다.
+    void DropPart(Slot& slot, const NetObjectPart& part) noexcept;
     static TypeId OwnTypeOf(const Slot& slot, ObjectHandle part) noexcept;
-    // 부분을 뺄 때 함께 부른다. 남기면 같은 객체를 다시 더할 때 옛 타입이 실린다.
-    static void DropPartType(Slot& slot, ObjectHandle part) noexcept;
     Result<SlotOptions*> OptionsOf(Slot& slot) noexcept;
 
     // 구한 적이 없으면 null이다.

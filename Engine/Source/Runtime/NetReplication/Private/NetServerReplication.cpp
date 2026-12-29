@@ -464,7 +464,7 @@ Result<void> NetServerReplication::TryAddBasePart(uint32 index, const NetBasePar
 
     // 순서가 어긋난 채 보내면 받는 쪽이 다른 타입의 객체에 값을 쓴다.
     if (part.type != TypeId{} && table_->Find(part.type) != parts.Last().schema) {
-        DropPart(parts.Last());
+        DropPart(slots_[index], parts.Last());
         (void)parts.TryPopBack();
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -473,7 +473,7 @@ Result<void> NetServerReplication::TryAddBasePart(uint32 index, const NetBasePar
 }
 
 // 부분 하나의 등록을 푼다. parts에서 빼는 것은 부른 쪽이 한다.
-void NetServerReplication::DropPart(const NetObjectPart& part) noexcept {
+void NetServerReplication::DropPart(Slot& slot, const NetObjectPart& part) noexcept {
     if (part.object.IsNull()) {
         return;
     }
@@ -486,6 +486,16 @@ void NetServerReplication::DropPart(const NetObjectPart& part) noexcept {
     }
 
     capture_.MarkUsers(part.object); // 다음 패스에 null이 된다
+    if (slot.options) {
+        // 남기면 같은 객체를 다시 더할 때 옛 타입이 실린다.
+        Array<PartType>& types = slot.options->partTypes;
+        for (usize entry = 0; entry < types.Size(); ++entry) {
+            if (types[entry].object == part.object) {
+                (void)types.TryRemoveAtSwap(entry);
+                break;
+            }
+        }
+    }
 }
 
 bool NetServerReplication::IsValidDesc(const NetObjectDesc& desc) const noexcept {
@@ -568,7 +578,7 @@ Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& d
 
     if (!done) {
         for (const NetObjectPart& part : slot.parts) {
-            DropPart(part);
+            DropPart(slot, part);
         }
 
         slot.parts.Empty();
@@ -652,7 +662,7 @@ void NetServerReplication::FinishUnregister(NetObjectId id) noexcept {
 void NetServerReplication::EndSlot(uint32 index) noexcept {
     Slot& slot = slots_[index];
     for (const NetObjectPart& part : slot.parts) {
-        DropPart(part);
+        DropPart(slot, part);
     }
 
     ClearSlot(index);
@@ -880,8 +890,7 @@ Result<void> NetServerReplication::AddSubobject(NetObjectId id, ObjectHandle obj
     }
 
     if (auto copied = CopyFieldGroups(*slot, slot->parts.Last().schema); !copied) {
-        DropPart(slot->parts.Last());
-        DropPartType(*slot, object);
+        DropPart(*slot, slot->parts.Last());
         (void)slot->parts.TryRemoveAt(slot->parts.Size() - 1);
         return copied;
     }
@@ -949,7 +958,7 @@ void NetServerReplication::DropSubobject(uint32 index, usize number, uint32 revi
     Slot& slot = slots_[index];
     const ObjectHandle object = slot.parts[number].object;
     const uint32 schema = slot.parts[number].schema;
-    DropPart(slot.parts[number]);
+    DropPart(slot, slot.parts[number]);
     if (number < slot.baseParts) {
         slot.parts[number].object = ObjectHandle{};
     } else {
@@ -966,7 +975,6 @@ void NetServerReplication::DropSubobject(uint32 index, usize number, uint32 revi
         }
     }
 
-    DropPartType(slot, object);
     DropInitialOnly(slot, object);
     DropFieldGroups(index, schema);
     slot.structure = revision;
@@ -988,20 +996,6 @@ TypeId NetServerReplication::OwnTypeOf(const Slot& slot, ObjectHandle part) noex
 
 TypeId NetServerReplication::OwnTypeOf(NetObjectId id, ObjectHandle part) const noexcept {
     return IsRegistered(id) ? OwnTypeOf(slots_[id.Index()], part) : TypeId{};
-}
-
-void NetServerReplication::DropPartType(Slot& slot, ObjectHandle part) noexcept {
-    if (!slot.options) {
-        return;
-    }
-
-    Array<PartType>& types = slot.options->partTypes;
-    for (usize entry = 0; entry < types.Size(); ++entry) {
-        if (types[entry].object == part) {
-            (void)types.TryRemoveAtSwap(entry);
-            return;
-        }
-    }
 }
 
 // 이 타입의 부분이 더는 없으면 그 필드 그룹 설정도 지운다. 남기면 같은 타입을 다시 더할 때 옛

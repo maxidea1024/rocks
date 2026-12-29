@@ -1269,6 +1269,11 @@ TEST(NetInterest_FullTablesFailTheConnection) {
     rig.Pass(2);
     CHECK((!rig.interest.HasFailed(1) && !rig.interest.IsTableFull(1)));
     CHECK((rig.Receives(1, 1) && rig.Receives(1, Objects - 1)));
+    // 뒤에 들어온 연결의 한계도 같다.
+    rig.interest.LimitPages(1);
+    rig.Reconnect(1);
+    rig.Pass(2);
+    CHECK(rig.interest.IsTableFull(1));
 }
 
 // 받던 묶음에 새로 붙은 것의 자리를 잡지 못한다. 묶음이 이미 멀어 들이지 않고 맞추기만 하는

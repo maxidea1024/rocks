@@ -3,6 +3,7 @@
 #include "NetGameLog.h"
 #include "NetPlacementWriter.h"
 
+#include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Platform/Fatal.h>
@@ -66,8 +67,8 @@ Result<uint32> NetOwnerTree::TryFindOrAdd(ObjectHandle actor) noexcept {
     // 소유자를 다시 읽다가 이 함수로 돌아온다. 새것이 칸을 갖게만 하고 치우는 것은 Recheck에
     // 맡긴다. 이제 handle로는 찾지 못하므로 들고 있던 것은 비운다.
     if (const uint32 lost = nodeOf_[actor.slot]; lost != 0) {
-        nodes_[lost].object = NetObjectId{};
-        SetUnsettled(lost, true);
+        // 알림을 받을 Actor면 slot이 돌아오기 앞에 OnEnding이 비웠다.
+        ROCKS_ASSERT(nodes_[lost].unsettled != 0);
         if (nodes_[lost].connection != 0) {
             nodes_[lost].connection = 0;
             Refresh(lost);
