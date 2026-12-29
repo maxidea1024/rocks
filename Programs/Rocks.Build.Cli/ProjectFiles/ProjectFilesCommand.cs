@@ -169,8 +169,10 @@ internal static class ProjectFilesCommand
         string rulesPath, EngineVersion engineVersion)
     {
         const string platformName = "windows";
+        // 모든 계획이 같은 소스 트리를 본다. 계획마다 다시 읽지 않는다(8.1절).
+        var tree = new SourceTreeSnapshot();
         var listing = new BuildContext(root, EnginePlanning.DefaultOutput(root, platformName, Name, BaseConfiguration),
-            toolchain.Platform, toolchain.Architecture, BaseConfiguration);
+            toolchain.Platform, toolchain.Architecture, BaseConfiguration) { Snapshot = tree };
         TargetRules[] targets = [.. RuleLoader.LoadAll(rulesPath, listing).Targets.OrderBy(target => target.Name, StringComparer.Ordinal)];
         IReadOnlyDictionary<string, (string Directory, string Name)> definitions = TargetDefinitions.Find(root, targets);
         (TargetRules Target, NativeConfiguration Configuration)[] work =
@@ -182,12 +184,12 @@ internal static class ProjectFilesCommand
         {
             (TargetRules target, NativeConfiguration configuration) = work[index];
             string output = EnginePlanning.DefaultOutput(root, platformName, target.Name, configuration);
-            var context = new BuildContext(root, output, toolchain.Platform, toolchain.Architecture, configuration);
+            var context = new BuildContext(root, output, toolchain.Platform, toolchain.Architecture, configuration) { Snapshot = tree };
             LoadedRules rules = RuleLoader.Load(rulesPath, target.Name, context);
             EngineLayout layout = EnginePlanning.Layout(rules, context, root, toolchain, configuration, createDirectories: false);
             NativeBuildRequest request = EnginePlanning.Request(toolchain, configuration, rules.Target, root, output, layout.Metadata.Modules,
                 layout.BuildRoots, engineVersion, 1);
-            IdePlan plan = IdePlanner.Plan(request);
+            IdePlan plan = IdePlanner.Plan(request with { Snapshot = tree });
             (string directory, string definitionName) = definitions[target.Name];
             plans[index] = new(target.Name, directory, target.Type.ToString(), configuration.ToString(), plan, definitionName);
             string? primary = plan.ModuleOutputs.GetValueOrDefault(rules.Target.Modules[0]);
