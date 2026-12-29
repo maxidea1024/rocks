@@ -7,6 +7,7 @@ import json
 import math
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 import uuid
@@ -45,6 +46,18 @@ def guid(name):
     return f"{{0x{value >> 64:016x}ull, 0x{value & (1 << 64) - 1:016x}ull}}"
 
 
+def cloth_slot(places):
+    """The material slot of the cloth of the curtains. The import makes one slot for each primitive, in their order."""
+    slots = set()
+    for name in {row[0] for row in places if row[3]}:
+        data = (stage_export.OUT / f"{name}.glb").read_bytes(); size, = struct.unpack_from("<I", data, 12); tree = json.loads(data[20:20 + size])
+        mesh, = tree["meshes"]; names = [tree["materials"][p["material"]]["name"] for p in mesh["primitives"]]
+        slots.add(tuple(i for i, n in enumerate(names) if n.startswith("Fabric")))
+    if len(slots) != 1 or len(next(iter(slots))) != 1:
+        sys.exit(f"export_sponza.py: the curtains need one cloth in one common slot, not {slots}")
+    return next(iter(slots))[0]
+
+
 def header(places):
     names = sorted({row[0] for row in places}); s, lamp = plan.SUN, plan.LAMP
     lamps = [at for name, at, *_ in places if name == "SM_Sponza_Lantern"]
@@ -70,6 +83,9 @@ inline constexpr SponzaAssetId SponzaMeshes[] = {{
 inline constexpr SponzaAssetId SponzaCloths[] = {{
 {chr(10).join(f'    {guid("MI_SponzaFabric" + c)}, // {c}' for c in plan.CLOTHS)}
 }};
+
+// The material slot of the cloth in the meshes of the curtains.
+inline constexpr int32 SponzaClothSlot = {cloth_slot(places)};
 
 // One piece: its row in SponzaMeshes, its place and heading in degrees, its row in SponzaCloths (-1: as
 // in the mesh) and whether it moves.

@@ -55,6 +55,9 @@ inline constexpr SponzaAssetId SponzaCloths[] = {
     {0x0ef6b4b11a405a34ull, 0x843a24205e3ca532ull}, // Blue
 };
 
+// The material slot of the cloth in the meshes of the curtains.
+inline constexpr int32 SponzaClothSlot = 1;
+
 // One piece: its row in SponzaMeshes, its place and heading in degrees, its row in SponzaCloths
 // (-1: as in the mesh) and whether it moves.
 struct SponzaPlace {

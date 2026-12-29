@@ -95,7 +95,7 @@ Cornell box에는 물체가 일곱뿐이라 굽기의 많은 부분이 화면에
 
 | 파일(`Sources/Sponza/`) | 하는 일 |
 | --- | --- |
-| `sponza_lib.py`·`sponza_parts.py` | Blender에서 조각을 만든다 |
+| `sponza_parts.py` | Blender에서 조각을 만든다. 모델링 함수는 공중 항모의 `carrier_lib.py`·`stage_export.py`를 쓴다 |
 | `sponza_layout.py` | 놓는 자리, 광원, 시점의 정본(Blender 없이 읽힌다) |
 | `make_sponza_textures.py` | 텍스처를 계산한다(Blender의 Python — numpy) |
 | `preview_sponza.py` | Cycles 경로 추적 그림. 엔진 화면과 견주는 기준 |

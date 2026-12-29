@@ -362,7 +362,7 @@ void CheckSponzaPiece(World& world, usize index, bool isStandIn) noexcept {
                 CHECK(value.GetStaticMesh().asset == SponzaAsset(SponzaMeshes[place.mesh]));
             }
 
-            const SoftObjectRef<MaterialBase>* cloth = value.OverrideMaterial(0);
+            const SoftObjectRef<MaterialBase>* cloth = value.OverrideMaterial(SponzaClothSlot);
             CHECK((cloth != nullptr) == (place.cloth >= 0));
             if (cloth != nullptr && place.cloth >= 0) {
                 CHECK(cloth->asset == SponzaAsset(SponzaCloths[place.cloth]));
@@ -391,33 +391,81 @@ void CheckSponzaView(World& world, usize index) noexcept {
     CHECK((at.Value().rotation.GetForwardVector() * toTarget.Length() - toTarget).Length() < 1e-3);
 }
 
-// 해가 아래로 비추고 Stationary이며, 하늘과 등이 Static인지 본다.
-void CheckSponzaLights(World& world) noexcept {
-    struct Expected {
-        uint64 role;
-        ComponentMobility mobility;
-    };
+// 광원 role의 컴포넌트를 Mobility와 함께 본다.
+ObjectHandle CheckSponzaLight(World& world, uint64 role, ComponentMobility mobility) noexcept {
+    const ObjectHandle actor = world.FindActorByEntityId(SponzaEntity(role));
+    CHECK(!actor.IsNull());
+    auto light = ignis_test::detail::LightComponentOf(world, actor);
+    CHECK(light);
+    if (!light) {
+        return ObjectHandle{};
+    }
 
-    constexpr Expected Lights[] = {
-        {SponzaSunRole, ComponentMobility::Stationary},
-        {SponzaSkyRole, ComponentMobility::Static},
-        {SponzaLampRole, ComponentMobility::Static},
-        {SponzaLampRole + SponzaLampCount - 1, ComponentMobility::Static}};
-    const Vec3d sun =
-        Rotator<double>(SponzaSunPitch, SponzaSunYaw, 0.0).ToQuaternion().GetForwardVector();
-    CHECK(sun.z < -0.8);
-    for (const Expected& expected : Lights) {
-        const ObjectHandle actor = world.FindActorByEntityId(SponzaEntity(expected.role));
-        REQUIRE(!actor.IsNull());
-        auto light = ignis_test::detail::LightComponentOf(world, actor);
-        REQUIRE(light);
-        CHECK(world.With<SceneComponent>(light.Value(), [&](SceneComponent& value) noexcept {
-            CHECK(value.Mobility() == expected.mobility);
-            if (expected.role == SponzaSunRole) {
-                const Vec3d forward = value.RelativeTransform().rotation.GetForwardVector();
-                CHECK((forward - sun).Length() < 1e-6);
-            }
+    CHECK(world.With<SceneComponent>(light.Value(), [&](SceneComponent& value) noexcept {
+        CHECK(value.Mobility() == mobility);
+    }));
+    return light.Value();
+}
+
+// 색은 8 bit sRGB로 저장되므로 그만큼의 차이는 받는다.
+bool IsNearColor(const LinearColor& color, const float (&expected)[3]) noexcept {
+    constexpr float Tolerance = 0.01f;
+    return math::Abs(color.r - expected[0]) < Tolerance &&
+           math::Abs(color.g - expected[1]) < Tolerance &&
+           math::Abs(color.b - expected[2]) < Tolerance;
+}
+
+// 해, 하늘, 등의 값이 Docs/Design/Ignis 13.3.2절의 표와 같은지 본다.
+void CheckSponzaLights(World& world) noexcept {
+    const ObjectHandle sun = CheckSponzaLight(world, SponzaSunRole, ComponentMobility::Stationary);
+    CHECK(world.With<DirectionalLightComponent>(sun, [](DirectionalLightComponent& value) noexcept {
+        // 고도 60°, 긴 축에서 35°다. Y를 뒤집은 엔진 축으로 따로 적는다.
+        const Vec3d expected(0.409576, -0.286788, -0.866025);
+        const Vec3d forward = value.RelativeTransform().rotation.GetForwardVector();
+        CHECK((forward - expected).Length() < 1e-5);
+        CHECK(value.Intensity() == 75000.0f);
+        CHECK(value.IsAtmosphereSunLight());
+        CHECK(IsNearColor(value.LinearLightColor(), SponzaSunColor));
+    }));
+    (void)CheckSponzaLight(world, SponzaSkyRole, ComponentMobility::Static);
+    CHECK(!world.FindActorByEntityId(SponzaEntity(SponzaAtmosphereRole)).IsNull());
+    for (usize index = 0; index < SponzaLampCount; ++index) {
+        const ObjectHandle lamp =
+            CheckSponzaLight(world, SponzaLampRole + index, ComponentMobility::Static);
+        CHECK(world.With<PointLightComponent>(lamp, [&](PointLightComponent& value) noexcept {
+            const double* at = SponzaLamps[index];
+            CHECK((value.RelativeTransform().translation - Vec3d(at[0], at[1], at[2])).Length() <
+                  1e-6);
+            CHECK(value.IntensityUnits() == LightUnits::Candelas);
+            CHECK(value.Intensity() == 60.0f);
+            CHECK(value.SourceRadius() == SponzaLampRadius);
+            CHECK(value.AttenuationRadius() == SponzaLampReach);
+            CHECK(IsNearColor(value.LinearLightColor(), SponzaLampColor));
         }));
+    }
+}
+
+// 중요도 볼륨과 표본 간격, 기본 시점(Spawn 순번이 가장 작은 PlayerStart)을 본다.
+void CheckSponzaSettings(World& world) noexcept {
+    const ObjectHandle volume = world.FindActorByEntityId(SponzaEntity(SponzaVolumeRole));
+    auto bounds = world.With<LightBakeImportanceVolume>(
+        volume, [](LightBakeImportanceVolume& value) noexcept { return value.BoundsHandle(); });
+    REQUIRE(bounds);
+    CHECK(world.With<BoxComponent>(bounds.Value(), [](BoxComponent& value) noexcept {
+        const Vec3d extent(SponzaVolumeExtent[0], SponzaVolumeExtent[1], SponzaVolumeExtent[2]);
+        CHECK((value.UnscaledBoxExtent() - extent).Length() < 1e-6);
+    }));
+    CHECK(world.WithWorldSettings<WorldSettings>([](WorldSettings& settings) noexcept {
+        CHECK(settings.lightBakeSettings.volumeLightmapDetailCellSize == SponzaVolumeSpacing);
+    }));
+
+    CHECK(StringView(SponzaViews[0].tag) == StringView("Courtyard"));
+    auto first = world.GetSpawnOrder(world.FindActorByEntityId(SponzaEntity(SponzaViewRole)));
+    REQUIRE(first);
+    for (usize index = 1; index < SponzaViewCount; ++index) {
+        auto order =
+            world.GetSpawnOrder(world.FindActorByEntityId(SponzaEntity(SponzaViewRole + index)));
+        CHECK((order && order.Value() > first.Value()));
     }
 }
 
@@ -723,6 +771,7 @@ TEST(SponzaContent_SavesLevel) {
                              }
 
                              CheckSponzaLights(world);
+                             CheckSponzaSettings(world);
                          }));
 }
 

@@ -46,7 +46,8 @@ inline AssetId SponzaAsset(const SponzaAssetId& id) noexcept {
 }
 
 // 중정 레벨을 열린 프로젝트에 저장한다(Docs/Design/Ignis 13.3.2절). 메시와 머티리얼은
-// Sources/Sponza의 스크립트가 먼저 가져온다. 레벨이 이미 있으면 실패한다.
+// Sources/Sponza의 스크립트가 먼저 가져온다. 레벨이 이미 있으면 실패한다. 가져오지
+// 않은 에셋이 있으면 레벨을 저장한 뒤 NotFound다.
 //
 // standIn이 null이 아니면 모든 조각이 그 메시를 쓴다(가져온 에셋이 없는 시험).
 //
@@ -94,7 +95,14 @@ public:
 
         auto saved = rocks::SaveLevel(allocator_, packages, session_.lock, world.Get(),
                                       level.Value().level, SponzaLevelId, &diagnostic);
-        return saved ? Result<void>::Success() : Result<void>::Failure(saved.Error());
+        if (!saved) {
+            return Result<void>::Failure(saved.Error());
+        }
+
+        // 가져오지 않은 메시나 천을 가리키는 레벨도 저장은 된다. 대역을 쓰면 천은 늘 없다.
+        return standIn_.IsNull() && saved.Value().missingReferences != 0
+                   ? Result<void>::Failure(ErrorCode::NotFound)
+                   : Result<void>::Success();
     }
 
 private:
@@ -181,7 +189,8 @@ private:
                     return set;
                 }
 
-                return place.cloth >= 0 ? value.SetMaterial(0, cloth) : Result<void>::Success();
+                return place.cloth >= 0 ? value.SetMaterial(SponzaClothSlot, cloth)
+                                        : Result<void>::Success();
             });
     }
 
