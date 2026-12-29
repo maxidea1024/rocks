@@ -213,15 +213,21 @@ bool AssetBrowserView::CheckKinds(const PanelSelfCheckContext& context) noexcept
         return true;
     }
 
-    // 등록된 종류마다 형식 칸이 있다(색인에 없어도 — STD149).
+    // 등록된 종류마다 형식 칸이 있다(색인에 없어도 — STD149). 추상 종류는 그대로인 에셋이 없는
+    // 묶음이라 칸이 없다.
     for (usize at = 0; at < kinds_->Count(); ++at) {
+        const AssetKindDesc& kind = kinds_->At(at);
         bool found = false;
         for (usize index = 0; index < model_.TypeCount(); ++index) {
             const AssetBrowserType& type = model_.Type(static_cast<uint32>(index));
-            found = found || (type.id == kinds_->At(at).type && type.hasKind);
+            found = found || (type.id == kind.type && type.hasKind);
         }
 
-        expect(found, "every registered asset kind has a type cell");
+        if (kind.isAbstract) {
+            expect(!found, "an abstract asset kind has no type cell");
+        } else {
+            expect(found, "every registered asset kind has a type cell");
+        }
     }
 
     // 종류가 있는 첫 에셋의 폴더를 목록으로 본다(형식 칸이 표시 이름이다).
