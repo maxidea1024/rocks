@@ -267,7 +267,7 @@ TEST(AssetDuplicateOverwrite_LooksAtTheFileFirst) {
     const AssetId hero = FixedId(HeroId);
     REQUIRE(set.CheckReplaceable(hero).Error() == ErrorCode::NotFound);
     REQUIRE(set.Open(hero));
-    REQUIRE(!set.Find(hero)->unresolved.IsEmpty());
+    REQUIRE(!set.Find(hero)->openUnresolved.IsEmpty());
     AssetDiagnostic failure;
     CHECK(set.CheckWritable(hero, &failure).Error() == ErrorCode::InvalidArgument);
     CHECK(failure.code == AssetDiagnosticCode::MissingDependency);

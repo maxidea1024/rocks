@@ -110,14 +110,20 @@ Result<usize> EditorPackageSet::FindCopySource(AssetId id, StringView absolutePa
         return fail(AssetDiagnosticCode::NewerVersion, ErrorCode::Unsupported);
     }
 
-    if (!info.unresolved.IsEmpty()) {
-        AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(
-            AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument, id);
-        diagnostic.related = info.unresolved[0].target;
-        return editor_package_detail::EditorFail<usize>(failure, diagnostic);
+    return Result<usize>::Success(at);
+}
+
+Result<void> EditorPackageSet::CheckCopyReferences(const EditorPackageInfo& info,
+                                                   AssetDiagnostic* failure) const noexcept {
+    const PackageUnresolvedImport* lost = FirstUnresolved(info);
+    if (lost == nullptr) {
+        return Result<void>::Success();
     }
 
-    return Result<usize>::Success(at);
+    AssetDiagnostic diagnostic = editor_package_detail::EditorDiagnostic(
+        AssetDiagnosticCode::MissingDependency, ErrorCode::InvalidArgument, info.id);
+    diagnostic.related = lost->target;
+    return editor_package_detail::EditorFail<void>(failure, diagnostic);
 }
 
 Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView absolutePath,
@@ -157,6 +163,12 @@ Result<void> EditorPackageSet::WriteCopyAs(AssetId id, AssetId alias, StringView
         }
     }
 
+    // 저장 필드가 의존 목록을 새로 쓰므로(레벨) 그 뒤에 본다. 막히면 위의 되돌리기가 필드를
+    // 되돌린다.
+    if (auto checked = CheckCopyReferences(info, failure); !checked) {
+        return checked;
+    }
+
     return WriteCopyFile(info, alias, absolutePath, warnings, failure);
 }
 
@@ -175,8 +187,13 @@ Result<void> EditorPackageSet::WriteDerivedCopy(
         return fail(ErrorCode::InvalidArgument);
     }
 
-    if (auto found = FindCopySource(id, absolutePath, failure); !found) {
+    auto found = FindCopySource(id, absolutePath, failure);
+    if (!found) {
         return Result<void>::Failure(found.Error());
+    }
+
+    if (auto checked = CheckCopyReferences(open_[found.Value()], failure); !checked) {
+        return checked;
     }
 
     const ObjectAccessContext access = Access();

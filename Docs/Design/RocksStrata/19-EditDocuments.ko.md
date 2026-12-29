@@ -134,6 +134,7 @@ protected:
 - 에셋은 `EditorPackageSet::Save`, World는 `SaveLevel`(안전 지점 밖이면 `Busy`)이다.
 - 성공하면 집합이 `saves`를 올리고 dirty를 지운다(시작한 세대 그대로일 때). 기록부는 그대로다(저장 뒤에도 undo한다).
 - 외부 변경(`ExternalModification`)은 그대로 돌려준다. 덮어쓰기는 `EditorSaveOptions::overwriteExternal`(사용자가 고른 경우)이다.
+- 열 때 끊긴 참조가 고쳐지지 않고 남았으면 거부한다. 셸이 [60장](60-MissingReferenceSave.ko.md)의 물음으로 승인을 받아 `EditorSaveOptions::approvedDrops`로 다시 저장한다. 레벨은 막히지 않는다.
 - 저장 뒤 그 패키지의 자동 저장 사본과 복구 표 항목을 지운다(19.7절).
 
 **문서 닫기**(`AssetEditing::CloseDocument(document)` — 패키지는 열린 채)
@@ -319,6 +320,7 @@ protected:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 18 | 2026-12-29 | 19.5절: 끊긴 참조 때문에 거부된 저장은 60장의 물음을 거쳐 승인한 대상만 버리고 저장한다 |
 | 17 | 2026-12-25 | `TransactionHistory::FindPackageState`(19.3절): 객체가 든 패키지의 dirty·`unsaved`·`saves` 조회. 지형 grass map의 저장 여부가 쓴다(Terrain TND34) |
 | 16 | 2026-12-14 | 38장 STD205: 설정 struct 이름 `LoadingSavingSettings`·파일 `LoadingSavingSettings.h`(19.7절) |
 | 15 | 2026-12-08 | ST4e5b 리뷰 반영(19.7절): 자동 저장 쓰기 후보를 먼저 떠 두고 다시 찾음, 사본 쓰기의 의존 패키지 열기 허용·닫기만 Fatal. ST4e5c: 18장이 미룬 시험 셋 — 구조 진입 hook(편집 World는 Actor 게임 hook을 부르지 않아 Component `OnRegister`) 안 선택 거부, [Spawn, Select] undo의 쓴 뒤 실패(Borrow는 적용 전 검사가 막아 실패 allocator로 만든다 — 명령 `Undo`·`Redo`가 쓴 뒤 실패를 Success로 돌려주던 빈틈을 Failed로 고침), 묶음 안 Actor 삭제 뒤 Component 삭제 실패 |

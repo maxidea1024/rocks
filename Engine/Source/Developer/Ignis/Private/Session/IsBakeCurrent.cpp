@@ -90,7 +90,7 @@ Result<bool> TestData(EditorPackageSet& packages, AssetId id, bool whenIncomplet
     bool answer = false;
     auto visited = bake_publish::VisitLightingData(
         packages, id, [&](const LevelLightingData& data, const EditorPackageInfo& info) noexcept {
-            answer = info.unresolved.IsEmpty() ? fn(data) : whenIncomplete;
+            answer = packages.FirstUnresolved(info) == nullptr ? fn(data) : whenIncomplete;
         });
     return visited ? Result<bool>::Success(answer) : Result<bool>::Failure(visited.Error());
 }

@@ -13,6 +13,7 @@
 #include <Inspector/InspectorEditGate.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorPreferences.h>
+#include <Inspector/InspectorRowCompanion.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorViewState.h>
 #include <Object/ObjectRegistry.h>
@@ -209,6 +210,8 @@ public:
     Result<AssetId> AssetOfObject(uint64 key, ObjectHandle object,
                                   bool& representative) const noexcept;
     Result<ObjectHandle> OpenAssetObject(uint64 key, AssetId asset) const noexcept;
+    Result<void> SuggestAssetPath(uint64 key, StringView suffix, String& folder,
+                                  String& name) const noexcept;
     Result<bool> AcceptsAsset(uint64 key, AssetId asset) const noexcept;
     Result<void> AssetDisplayName(uint64 key, AssetId asset, String& out) const noexcept;
     Result<void> AssetReference(uint64 key, String& out) const noexcept;
@@ -242,10 +245,26 @@ public:
     Result<CommandResult> CancelDrag(uint64 key) noexcept;
     // struct 행 key의 자식 중 필드 도구 이름이 member인 행의 키다(없으면 0 — ST6b3a 세부 2).
     uint64 MemberKey(uint64 key, StringView member) const noexcept;
+    // 멤버 행 key를 담은 struct 행의 키다(없으면 0).
+    uint64 ParentKey(uint64 key) const noexcept;
+    uint32 TargetCount(uint64 key) const noexcept;
+    // 필드 공장을 뺀 이 행의 공장이다(없으면 null).
+    InspectorValueFactory TypeFactory(uint64 key) const noexcept;
+    // 행의 짝이다(29장 STD418 — 규칙은 FieldHandle::SetCompanion 주석).
+    Result<void> SetCompanion(uint64 key, UniquePtr<InspectorRowCompanion> companion) noexcept;
+    InspectorRowCompanion* Companion(uint64 key) const noexcept;
     // title이 비면 행 제목("Edit {Name}" — 구획 행 "Set {이름}")이다(붙여넣기는 "Paste ..." —
     // ST6d2c1).
     Result<CommandResult> WriteMembers(uint64 key, Span<const InspectorMemberValue> values,
                                        StringView title = {}) noexcept;
+    // struct 멤버를 C++ 값으로 읽고 고친다(29장 ST6d23 — 규칙은 FieldHandle::VisitMember 주석).
+    Result<void> VisitMember(uint64 key, StringView member, TypeId type,
+                             const InspectorMemberVisitor& visitor) const noexcept;
+    Result<CommandResult> EditMember(uint64 key, StringView member, TypeId type,
+                                     const InspectorMemberEditor& editor,
+                                     StringView title) noexcept;
+    Result<CommandResult> BeginMemberEdit(uint64 key, StringView title) noexcept;
+    Result<CommandResult> EndMemberEdit(uint64 key, bool keep) noexcept;
     // quaternion 행 회전 편집이다(29장 ST6d2b — 규칙은 FieldHandle::SetRotationAxis 주석).
     // quaternion 행의 축별 Euler 각이다(규칙은 FieldHandle::ReadRotationAxes 주석).
     Result<void> ReadRotationAxes(uint64 key,
@@ -717,7 +736,26 @@ private:
                                          StringView title, bool skipSame, uint32& written) noexcept;
     // 끌기를 끝낸다(종류·시작 값 상태를 지운다).
     void ClearDrag() noexcept;
-    // 끌기가 BeginTransaction 범위인지다(회전·비율 끌기 — 취소는 CancelTransaction).
+    // 행의 멤버까지의 경로다(29장 ST6d23). 키는 표의 것이라 다시 지을 때까지 유효하다.
+    struct MemberLocation {
+        PropertyPath View() const noexcept {
+            return PropertyPath{Span<const PathStep>(steps, count), keys};
+        }
+
+        PathStep steps[MaxPropertyPathSteps];
+        usize count = 0;
+        Span<const PathKey> keys{};
+    };
+
+    // key 행(struct)의 멤버까지의 경로를 out에 둔다. 오류: 없는 행이나 멤버 NotFound, 멤버 행이
+    // 없는 행 Unsupported, 멤버가 type struct가 아님 TypeMismatch, 경로가 너무 깊음
+    // InvalidArgument, 스키마 조회 오류.
+    Result<void> MemberPath(uint64 key, StringView member, TypeId type,
+                            MemberLocation& out) const noexcept;
+    // 대상 하나의 멤버 사본을 editor로 고쳐 넣는다(EditFields 안 — 참이면 바뀌었다).
+    Result<bool> EditMemberOf(ObjectHandle target, uint32 index, PropertyPath path,
+                              const InspectorMemberEditor& editor) const noexcept;
+    // 끌기가 BeginTransaction 범위인지다(회전·비율·멤버 끌기 — 취소는 CancelTransaction).
     bool TransactionDrag() const noexcept;
 
     // 비율 행과 그 멤버 마디(x·y·z 순), 쓰는 멤버 번호다(29장 ST6d2c2).
@@ -748,19 +786,41 @@ private:
     Result<CommandResult> BeginRatioDrag(uint64 key, InspectorNode& member) noexcept;
     Result<CommandResult> StepRatioDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
 
-    // 끌기 종류다(값 — 명령 끌기 BeginInteractive, 회전·비율 — 멤버를 대상마다 쓰는
+    // 끌기 종류다(값 — 명령 끌기 BeginInteractive, 회전·비율·멤버 — 멤버를 대상마다 쓰는
     // BeginTransaction 범위).
     enum class DragKind : uint8 {
         Value,
         Rotation,
         Ratio,
+        Member,
     };
+
+    // 행의 짝 하나다. 다시 지은 표에 키, 값 형식, 배열 안의 자리가 같은 행이 있으면 남는다.
+    struct RowCompanion {
+        uint64 key = 0;
+        ValueType type{};
+        uint64 place = 0;
+        UniquePtr<InspectorRowCompanion> companion;
+    };
+
+    // 짝을 남긴 채 대상과 표를 비운다(ClearTargets의 몫과 다시 짓기).
+    void ClearTable() noexcept;
+    // targets가 지금 대상과 같은 문서의 같은 객체들인지다.
+    bool ShowsSameTargets(const InspectorTargets& targets) const noexcept;
+    // row를 담은 배열들의 원소 수와 맵·집합의 키를 섞은 값이다. 행의 키는 번호로 짓는다. 이 값이
+    // 다르면 같은 키가 다른 원소일 수 있다.
+    uint64 ElementPlace(const InspectorNode& row) const noexcept;
+    void DropCompanions() noexcept;
+    // 새 표에 자기 행이 없는 짝을 부순다.
+    void DropLostCompanions() noexcept;
+    void RefreshCompanions() noexcept;
 
     // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
     struct LiveCell {
         uint64 key = 0;
         WeakPtr<ui::Element> element;
         InspectorValueSync sync;
+        bool syncsWhileFocused = false;
     };
 
     Allocator& allocator_;
@@ -789,6 +849,9 @@ private:
     DragKind dragKind_ = DragKind::Value;
     Array<Rotator<double>> rotationStarts_;
     Array<double> ratioStarts_;
+    // 멤버 편집 묶음이 쓴 것이 있는지, 실패한 쓰기가 있는지다(29장 ST6d23 — EndMemberEdit).
+    bool memberWritten_ = false;
+    bool memberFailed_ = false;
     InspectorPreferences* preferences_ = nullptr;
     // 보기의 기준과 지금 대상이 준 기준이다(대상의 것이 먼저다 — Defaults).
     InspectorDefaultsProvider* defaults_ = nullptr;
@@ -833,6 +896,7 @@ private:
     // 읽기 실패 Warning을 한 번만 내려고 기억한 (첫 실패 행 키, 오류) 짝의 해시다.
     HashSet<uint64> warnedReads_;
     Array<LiveCell> cells_;
+    Array<RowCompanion> companions_;
     // 마지막 짓기의 ShowIf 판정이다(세부 3).
     Array<ShowCheck> showChecks_;
     Array<PathStep> showSteps_;
