@@ -3,6 +3,34 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::PlumeFixtureIssuePort::failCollect",
+      "id": "16eb33893fc94489992bdef39aed530f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureIssuePort::fixCount",
+      "id": "31099e03c75a47fb9a7ed76069bd91c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureIssuePort::reportKind",
+      "id": "2aa2a3edf8be4214b99abe77751d41e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureIssuePort::reportUnknown",
+      "id": "caa3b43568264901a0362a94794314db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeFixtureLossyPort::scale",
       "id": "42718d5d5ee74ee58d71a5d6b0185803",
       "aliases": [],
@@ -75,6 +103,13 @@
       "kind": "type",
       "name": "rocks::PlumeFixtureExportHandler",
       "id": "d30312a861cf492e8199f0bf251dd55f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureIssuePort",
+      "id": "7c378b53bf764337be4447b839dbe87f",
       "aliases": [],
       "retired": false
     },

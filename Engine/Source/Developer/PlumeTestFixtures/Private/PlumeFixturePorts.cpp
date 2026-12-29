@@ -447,7 +447,9 @@ const PlumePortClassDesc& PlumeFixturePortDesc() noexcept {
                                          .upgrade = plume_fixture_ports::FixtureUpgrade,
                                          .instanceDataSize = 0,
                                          .runtime = PlumePortRuntimeFlags::None,
-                                         .classFlags = PlumePortClassFlags::None};
+                                         .classFlags = PlumePortClassFlags::None,
+                                         .issueKinds = {},
+                                         .collectIssues = nullptr};
     return desc;
 }
 
@@ -459,7 +461,9 @@ const PlumePortClassDesc& PlumeFixtureOtherPortDesc() noexcept {
                                          .upgrade = nullptr,
                                          .instanceDataSize = 0,
                                          .runtime = PlumePortRuntimeFlags::None,
-                                         .classFlags = PlumePortClassFlags::None};
+                                         .classFlags = PlumePortClassFlags::None,
+                                         .issueKinds = {},
+                                         .collectIssues = nullptr};
     return desc;
 }
 
@@ -473,7 +477,9 @@ const PlumePortClassDesc& PlumeFixtureTickPortDesc() noexcept {
         .instanceDataSize = PlumeFixtureTickDataSize,
         .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
                    PlumePortRuntimeFlags::TickGroups | PlumePortRuntimeFlags::FrameEnd,
-        .classFlags = PlumePortClassFlags::None};
+        .classFlags = PlumePortClassFlags::None,
+        .issueKinds = {},
+        .collectIssues = nullptr};
     return desc;
 }
 
@@ -487,7 +493,9 @@ const PlumePortClassDesc& PlumeFixtureRefreshPortDesc() noexcept {
         .instanceDataSize = PlumeFixtureTickDataSize,
         .runtime = PlumePortRuntimeFlags::PreTick | PlumePortRuntimeFlags::PostTick |
                    PlumePortRuntimeFlags::TickGroups | PlumePortRuntimeFlags::RefreshInPlace,
-        .classFlags = PlumePortClassFlags::None};
+        .classFlags = PlumePortClassFlags::None,
+        .issueKinds = {},
+        .collectIssues = nullptr};
     return desc;
 }
 
