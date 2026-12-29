@@ -90,3 +90,4 @@
 - 개정 90(2026-12-27): grass 종류의 `GrassVarieties` 행이 Rocks 필드 이름 `varieties`를 밝힌다(24.2절). 이름이 없어 variety의 설정이 옮겨지지 않았다.
 - 개정 91(2026-12-28): UE IK Rig(`UIKRigDefinition`)를 `IkRig`로 옮긴다(25장). 설정 덤프를 Rocks 값에 바로 읽는 도구를 두었다(25.4절). rig가 가리키는 메시는 없어도 된다(25.2절).
 - 개정 92(2026-12-28): UE IK Retargeter(`UIKRetargeter`)를 `PoseRetarget`으로 옮긴다(26장). 프로필과 오버라이드 묶음은 바뀐 칸만 `RetargetProfile`이 된다. 프로필의 설정에 없는 사슬은 멈춘 줄로 적는다(26.5절). rig를 가리키는 의존은 리타기터에서만 순서에 쓴다(26.2절). 설정 읽기 도구에 회전과 묶음을 더했다(25.4절). golden 묶음 `GoldenRetarget`을 만들고 UE가 옮긴 자세와 비교한다(12.3절, 26.7절).
+- 개정 93(2026-12-29): UE animated bone attribute를 Rocks 애니메이션 속성으로 옮긴다(7.1절 10번, 7.2절 9번). 전에는 수만 알렸다.

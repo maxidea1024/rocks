@@ -1000,6 +1000,7 @@ void RocksExportSelfTest::RunAnimationExtraction(TArray<FString>& Errors)
 
 	const TSharedPtr<FJsonObject> Data = Asset->GetObjectField(TEXT("data"));
 	Expect(Errors, !Asset->GetObjectField(TEXT("settings"))->HasField(TEXT("DataModelInterface")), TEXT("settings dump holds the data model"));
+	Expect(Errors, !Asset->GetObjectField(TEXT("settings"))->HasField(TEXT("AttributeCurves")), TEXT("settings dump holds the attributes"));
 	Expect(Errors, int32(Data->GetNumberField(TEXT("frameCount"))) == Model->GetNumberOfFrames() && int32(Data->GetNumberField(TEXT("keyCount"))) == Model->GetNumberOfKeys()
 		&& Data->GetObjectField(TEXT("frameRate"))->GetNumberField(TEXT("numerator")) == double(Model->GetFrameRate().Numerator), TEXT("animation frame counts or rate"));
 
@@ -1039,7 +1040,8 @@ void RocksExportSelfTest::RunAttributeExtraction(TArray<FString>& Errors)
 	{
 		FAnimatedBoneAttribute& Attribute = Attributes.AddDefaulted_GetRef();
 		Attribute.Identifier = FAnimationAttributeIdentifier(Name, 0, Bone, Type);
-		Attribute.Curve.SetScriptStruct(Type);
+		// SetScriptStruct는 엔진에 등록하지 않은 타입이면 멈춘다. 생성자는 등록을 보지 않는다.
+		Attribute.Curve = FAttributeCurve(Type);
 		return Attribute.Curve;
 	};
 	FAttributeCurve& Grip = Add(TEXT("hand"), TEXT("Grip"), FTransformAnimationAttribute::StaticStruct());
@@ -1088,8 +1090,8 @@ void RocksExportSelfTest::RunAttributeExtraction(TArray<FString>& Errors)
 	{
 		const TSharedPtr<FJsonObject> Item = (*Items)[Index]->AsObject();
 		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
-		const int32 Count = Item->TryGetArrayField(TEXT("values"), Values) ? Values->Num() : 0;
-		Expect(Errors, Item->GetStringField(TEXT("name")) == Names[Index] && Item->GetStringField(TEXT("type")) == Types[Index] && Count == ValueCounts[Index],
+		const int32 ValueCount = Item->TryGetArrayField(TEXT("values"), Values) ? Values->Num() : 0;
+		Expect(Errors, Item->GetStringField(TEXT("name")) == Names[Index] && Item->GetStringField(TEXT("type")) == Types[Index] && ValueCount == ValueCounts[Index],
 			FString::Printf(TEXT("attribute %d is not %s"), Index, Names[Index]));
 	}
 

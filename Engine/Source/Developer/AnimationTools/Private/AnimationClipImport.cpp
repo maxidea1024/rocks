@@ -5,6 +5,7 @@
 #include <Animation/Skeleton.generated.h>
 #include <AssetDatabase/AssetImportBulk.h>
 #include <Base/Compiler.h>
+#include <Core/Algorithms.h>
 #include <Core/Text/NamePool.h>
 #include <Object/ObjectRegistry.h>
 
@@ -103,6 +104,72 @@ Result<void> BuildCurves(AssetImportContext& context, NamePool& names, Allocator
         if (!transformCurves.TryPushBack(Move(curve))) {
             return OutOfMemory(context);
         }
+    }
+
+    return Result<void>::Success();
+}
+
+// 본, 이름, 타입 순이다. 이름은 글자의 byte로 견준다. 실행 중의 이름 번호는 쓰지 않는다.
+bool ComesBefore(const ClipImportAttribute& left, const ClipImportAttribute& right) noexcept {
+    if (const int bone = StringView::CompareBytes(left.bone, right.bone); bone != 0) {
+        return bone < 0;
+    }
+
+    const int name = StringView::CompareBytes(left.name, right.name);
+    return name != 0 ? name < 0 : left.type < right.type;
+}
+
+// 명세의 애니메이션 속성을 정한 순서로 만든다(이름 intern — InvalidSetting, detail = 명세의 위치).
+// 값의 규칙은 ValidateAnimationClip이 본다.
+Result<void> BuildAttributes(AssetImportContext& context, NamePool& names,
+                             Span<const ClipImportAttribute> attributes,
+                             Array<ClipAttributeTrack>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    Array<uint32> order(allocator);
+    if (!order.TryReserve(attributes.Size()) || !out.TryReserve(attributes.Size())) {
+        return OutOfMemory(context);
+    }
+
+    for (uint32 index = 0; index < attributes.Size(); ++index) {
+        (void)order.TryPushBack(index);
+    }
+
+    algo::Sort(order.View(), [&](uint32 left, uint32 right) noexcept {
+        return ComesBefore(attributes[left], attributes[right]);
+    });
+
+    for (const uint32 index : order) {
+        const ClipImportAttribute& source = attributes[index];
+        auto bone = InternChecked(context, names, source.bone, index);
+        if (!bone) {
+            return Result<void>::Failure(bone.Error());
+        }
+
+        auto name = InternChecked(context, names, source.name, index);
+        if (!name) {
+            return Result<void>::Failure(name.Error());
+        }
+
+        ClipAttributeTrack track(allocator);
+        track.bone = bone.Value();
+        track.name = name.Value();
+        track.type = source.type;
+        if (!CopySpan(source.times, track.times) || !CopySpan(source.numbers, track.numbers) ||
+            !CopySpan(source.integers, track.integers) ||
+            !track.texts.TryReserve(source.texts.Size())) {
+            return OutOfMemory(context);
+        }
+
+        for (const StringView text : source.texts) {
+            String copied(allocator);
+            if (!copied.TryAssign(text)) {
+                return OutOfMemory(context);
+            }
+
+            (void)track.texts.TryPushBack(Move(copied));
+        }
+
+        (void)out.TryPushBack(Move(track));
     }
 
     return Result<void>::Success();
@@ -259,6 +326,11 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
         return built;
     }
 
+    Array<ClipAttributeTrack> attributes(allocator);
+    if (auto built = BuildAttributes(context, *names, spec.attributes, attributes); !built) {
+        return built;
+    }
+
     // 보존하는 재임포트는 명세의 재생 설정·기준 클립을 버리므로 만들지도 열지도 않는다(7.6.2절 5).
     // 기존 메시의 재임포트에서도 새로 발견한 클립은 첫 임포트 설정을 받는다.
     auto keep = KeepsSettings<AnimationClip>(context, output, spec.replaceSettingsOnReimport);
@@ -314,7 +386,7 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
         clip.source.curves = Move(curves);
         clip.source.transformCurves = Move(transformCurves);
         // 속성은 커브와 달리 편집기에서 만든 것이 없다. 새 원본의 것만 남긴다.
-        clip.source.attributes.Clear();
+        clip.source.attributes = Move(attributes);
         if (step) {
             step = registry.SetReference(access, output, clip.skeleton, skeleton.Value());
         }
@@ -351,7 +423,7 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
         }
     }
 
-    // 5. 경고(스켈레톤에 없는 트랙 → 버린 이벤트 속성 → animated attribute).
+    // 5. 경고(스켈레톤에 없는 트랙 → 버린 이벤트 속성 → 옮기지 못한 애니메이션 속성).
     {
         auto borrowed = registry.Resolve<Skeleton>(access, skeleton.Value());
         if (!borrowed) {
@@ -384,9 +456,9 @@ Result<void> ImportAnimationClip(AssetImportContext& context, ObjectHandle outpu
         }
     }
 
-    if (spec.attributeCount != 0) {
+    if (spec.skippedAttributeCount != 0) {
         if (auto warned =
-                context.Warn(AssetDiagnosticCode::UnsupportedSetting, spec.attributeCount);
+                context.Warn(AssetDiagnosticCode::UnsupportedSetting, spec.skippedAttributeCount);
             !warned) {
             return warned;
         }

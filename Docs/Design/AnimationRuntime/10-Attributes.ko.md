@@ -146,7 +146,7 @@ struct ClipAttributeTrack {
 `SkeletalMeshComponent`의 함수 하나로 읽는다. 후처리까지 끝난, 화면에 보이는 pose의 속성이다.
 
 ```cpp
-// 없으면 nullptr이다. 자세를 다시 계산하거나 메시가 바뀌면 무효다.
+// 없으면 nullptr이다. Tick, 재생의 시작과 정지, 등록 해제, 메시의 변경 뒤에는 무효다.
 const AnimationAttributeValue*
 FindAnimationAttribute(Name bone, Name attribute, AnimationAttributeType type,
                        AnimationAttributeLookup lookup = AnimationAttributeLookup::BoneOnly) const noexcept;
@@ -156,7 +156,7 @@ if (const auto* step = mesh.FindAnimationAttribute(hand, comboStep, AnimationAtt
 }
 ```
 
-- Sparks에는 타입마다 하나씩 둔다: `AnimationAttributeFloat`, `Int`, `Vector`, `Quaternion`, `Transform`, `Text`. 본과 속성의 이름을 글자로 받고 없으면 값이 없다. 그래프 파라미터를 읽는 함수와 같은 모양이다. 모르는 이름을 만들지 않는다.
+- Sparks에는 타입마다 하나씩 둔다: `AnimationAttributeFloat`, `Int`, `Vector`, `Quaternion`, `Transform`, `Text`. 본과 속성의 이름을 글자로 받고 없으면 값이 없다. 그래프 파라미터를 읽는 함수와 같은 모양이다. 모르는 이름을 만들지 않는다. 리플렉션 함수에는 기본 인자가 없으므로 스크립트는 `lookup`을 늘 적는다.
 - `AnimationAttributeLookup`은 그 본만(`BoneOnly`), 바로 위 본까지(`ImmediateParent`), 뿌리까지(`ParentHierarchy`) 셋이다. 가장 가까운 본의 것을 쓴다. 타입이 다른 것은 지나친다.
 - 거슬러 찾는 규칙은 `AnimationRuntime`의 `FindAnimationAttribute(attributes, bones, key, lookup)`에 있다. 그래프의 노드도 쓸 수 있다.
 - leader의 pose를 따라가는 메시는 자기 속성이 없다. 게임이 leader에 묻는다. UE와 같다.
@@ -164,7 +164,9 @@ if (const auto* step = mesh.FindAnimationAttribute(hand, comboStep, AnimationAtt
 
 ## 10.6 가져오기
 
-UE 교환 묶음에 타입, 본, 이름, 키의 시각과 값을 싣는다. 지금은 수만 세어 알린다. 프로젝트의 섞는 방식은 옮기지 않고 대응표로 안내한다. glTF와 USD의 속성은 가져오지 않는다.
+UE 교환 묶음에 타입, 본, 이름, 키의 시각과 값을 싣는다([Unreal 교환](../UnrealExchange/07-AnimationClip.ko.md) 7.1절 10번, 7.2절 9번). 여섯 타입이 아닌 UE struct는 옮기지 않고 이름을 알린다. 프로젝트의 섞는 방식은 옮기지 않는다. 프로젝트 설정 `AnimationAttributes`(10.3절)에 직접 적는다. glTF와 USD의 속성은 가져오지 않는다.
+
+가져온 속성은 본, 이름, 타입 순으로 둔다. 이름은 글자의 byte로 견준다.
 
 ## 10.7 rig 노드(CTR9b)
 
@@ -188,7 +190,7 @@ UE 교환 묶음에 타입, 본, 이름, 키의 시각과 값을 싣는다. 지�
 | AR7b | (구현) 클립의 원본, 검증, 쿠킹, 연결, 평가, 가산 클립, 재쿠킹 |
 | AR7c | (구현) `PoseChannels`로 바꾸고 10.4절의 모든 곳을 지나게 하기, 프로젝트 설정 |
 | AR7d | (구현) 컴포넌트의 읽는 함수와 Sparks |
-| AR7e | UE 교환 |
+| AR7e | (구현) UE 교환. UE 쪽 플러그인의 빌드와 자기 시험은 남았다 |
 | CTR9b | rig의 두 노드, 기억한 답의 비교와 출력 |
 
 속성으로 정하는 root motion과 속성의 편집기는 이 뒤에 따로 정한다.
