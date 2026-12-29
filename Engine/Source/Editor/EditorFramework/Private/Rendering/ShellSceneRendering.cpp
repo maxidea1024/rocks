@@ -290,20 +290,22 @@ void ShellSceneRendering::StopConnection() noexcept {
     auto marker = lane_.PostMarker();
     if (!marker) {
         // lane이 이미 멈췄으면(ShuttingDown) 그 뒤로 렌더 작업이 없으므로 기다릴 것도 없다.
-        if (marker.Error() != ErrorCode::ShuttingDown) {
-            Log::Error(LogEditorFramework,
-                       "The render lane could not be asked to finish the scene removal ({Error}); "
-                       "the scene resources are released anyway",
-                       ErrorCodeName(marker.Error()));
+        if (marker.Error() == ErrorCode::ShuttingDown) {
+            return;
         }
 
+        // 표지를 게시하지 못했다. 장면을 읽는 것은 프레임이므로 낸 프레임이 끝나기를 기다린다.
+        Log::Error(LogEditorFramework,
+                   "The render lane could not be asked to finish the scene removal ({Error}); "
+                   "waiting for its frames instead",
+                   ErrorCodeName(marker.Error()));
+        (void)lane_.WaitFramesIdle();
         return;
     }
 
+    // lane이 오래 멈춰 있어도 끝까지 기다린다. 돌아온 뒤 부르는 쪽이 장면 자원을 놓는다.
     if (auto waited = lane_.WaitMarker(marker.Value()); !waited) {
-        Log::Error(LogEditorFramework,
-                   "The render lane did not finish the scene removal ({Error}); the scene "
-                   "resources are released anyway",
+        Log::Error(LogEditorFramework, "The scene removal could not be waited for ({Error})",
                    ErrorCodeName(waited.Error()));
         return;
     }

@@ -518,7 +518,8 @@ void TextureStreamer::Shutdown() noexcept {
     // 넘긴 전송이 없으면 lane을 기다리지 않는다. 호스트가 lane을 먼저 멈췄을 수도 있다.
     if (transfers_.ActiveCount() != 0) {
         if (auto drained = lane_.Drain(render::RenderDrainReason::Shutdown); !drained) {
-            // lane에 남은 전송은 끝낼 수 없다. 이어지는 큐의 파괴가 Fatal로 멈춘다.
+            // 비우기 표지를 게시하지 못했다(느린 lane은 끝까지 기다린다). lane에 남은 전송은 끝낼
+            // 수 없으므로 이어지는 큐의 파괴가 Fatal로 멈춘다.
             Log::Error(LogTextureStreamer,
                        "The render lane could not finish the running mip transfers: {Error}",
                        ErrorCodeName(drained.Error()));

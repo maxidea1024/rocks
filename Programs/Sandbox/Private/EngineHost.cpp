@@ -812,11 +812,12 @@ public:
     // 엔진 종료 hook을 렌더 lane 종료 단계에 잇는다(Docs/Design/RenderBase 5.5절).
     void BeginShutdown(Engine&) noexcept override {
         // 낸 프레임이 끝난 뒤에 캐시를 놓는다. packet의 메시 추가는 캐시가 쥔 section 목록을
-        // 가리킨다.
+        // 가리킨다. 이 대기는 lane이 오래 멈춰 있어도 끝까지 기다린다. 실패는 lane 실패(장치 손실
+        // 등)이고 그때도 낸 프레임은 끝나 있다.
         if (screen_ != nullptr) {
             if (auto finished = screen_->FinishFrames(); !finished) {
                 Log::Error(LogSandboxHost,
-                           "The render lane did not finish its frames at shutdown ({Error})",
+                           "The render lane had failed before its last frames ended ({Error})",
                            ErrorCodeName(finished.Error()));
             }
         }
