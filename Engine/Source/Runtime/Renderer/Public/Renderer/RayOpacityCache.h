@@ -17,8 +17,8 @@ inline constexpr uint32 NoRayOpacity = NumericLimits<uint32>::Max();
 // 메시의 열쇠에는 행이 없다.
 inline constexpr uint32 NoRayOpacityRow = NumericLimits<uint32>::Max();
 
-// 요청이 없는 테이블을 이만큼의 렌더러 프레임 동안 더 둔다.
-inline constexpr uint64 RayOpacityKeepFrames = 120;
+// 요청이 없는 테이블을 이만큼의 렌더러 프레임 동안 더 둔다. BLAS와 같다.
+inline constexpr uint64 RayOpacityKeepFrames = RayGeometryKeepFrames;
 
 // 테이블 하나를 함께 쓰는 구획이다.
 struct RayOpacityKey {

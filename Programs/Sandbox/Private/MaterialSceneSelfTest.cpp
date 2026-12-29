@@ -27,6 +27,7 @@
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneMeshParticles.h"
+#include "MaterialSceneMeshUpdate.h"
 #include "MaterialSceneParticles.h"
 #include "MaterialScenePolyte.h"
 #include "MaterialScenePostMaterials.h"
@@ -17642,6 +17643,205 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
     gpu.Close(device, closed);
     for (const render::RenderHandle handle : closed) {
         RetireHandle(device, handles, handle, removals);
+    }
+}
+
+// 장면 MU(인스턴스를 유지한 메시 교체 — 53.14절 FU14, MaterialSceneMeshUpdate.h)를 한 방법으로 그려
+// 프레임마다 읽는다. 끝까지 그렸으면 참이다.
+bool DrawMeshUpdateScene(graphics::Device& device, Allocator& allocator,
+                         render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                         render::ShaderSet& projectShaders,
+                         const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                         Span<const render::RenderMeshAdd> meshAdds, MeshUpdateSceneMode mode,
+                         Array<render::RenderHandle>& removals, MeshUpdateSceneRun& run,
+                         bool& tracesRays, bool& hasCards) noexcept {
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    bool ok = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+              gpu.InstallMaterialContext(handles).IsOk();
+    Check(ok, "the scene MU renderer opens with its material context");
+    const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
+    const render::DistanceFieldCaps fieldCaps = gpu.DistanceFieldCapsFor(device);
+    renderer.SetRaySceneCaps(rayCaps);
+    renderer.SetDistanceFieldCaps(fieldCaps);
+    tracesRays = rayCaps.supported;
+    hasCards = fieldCaps.global;
+    // 그림자의 이력이 프레임을 넘지 않게 잡음 제거를 끄고, 카드는 바뀐 프레임에 모두 찍는다.
+    render::RendererSystemSettings settings;
+    settings.rayShadows.denoiser.enabled = false;
+    settings.radia.keepScene = true;
+    settings.radia.captureFactor = 1.0f;
+    settings.radia.refreshFraction = 0.0f;
+    renderer.SetSystemSettings(settings);
+    gpu.SetSystemSettings(settings);
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       MeshUpdateSceneLight()};
+    MeshUpdateScene scene(allocator, mode, MaterialIdOf(TestMaterial::LitConstant),
+                          MaterialIdOf(TestMaterial::Masked));
+    const usize pixels = static_cast<usize>(MeshUpdateSceneSize.x) * MeshUpdateSceneSize.y;
+    const auto append = [](Array<uint8>& target, const Array<uint8>& bytes) noexcept {
+        return target.TryAppend(bytes.View()).IsOk();
+    };
+    for (uint32 step = 0; ok && step < MeshUpdateSceneFrames; ++step) {
+        const uint64 frame = FirstFrame + 1 + step;
+        const render::ViewDesc view = MakeMeshUpdateSceneView(step);
+        render::RendererFramePacket packet;
+        packet.scene = MeshUpdateSceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        ok = scene.Fill(step, packet.changes);
+        Check(ok, "scene MU the prepare requests do not fail");
+        if (step == 0) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle color;
+        render::RenderHandle velocity;
+        if (ok) {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, MeshUpdateSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, MeshUpdateSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == 1 && !outputs[0].velocity.IsNull();
+            if (ok) {
+                auto colorHandle = graph.ExportTexture(outputs[0].sceneColor);
+                auto velocityHandle = graph.ExportTexture(outputs[0].velocity);
+                color = colorHandle ? colorHandle.Value() : render::RenderHandle{};
+                velocity = velocityHandle ? velocityHandle.Value() : render::RenderHandle{};
+                ok = colorHandle.IsOk() && velocityHandle.IsOk();
+            }
+
+            ok = ok && graph.Execute().IsOk();
+            if (!ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+        }
+
+        ok = device.WaitIdle().IsOk() && ok;
+        Array<uint8> colorBytes(allocator);
+        Array<uint8> velocityBytes(allocator);
+        ok = ok && ReadExported(device, handles, color, pixels * 4 * sizeof(uint16), colorBytes) &&
+             ReadSceneVelocity(device, handles, velocity, pixels, velocityBytes) &&
+             append(run.color, colorBytes) && append(run.velocity, velocityBytes);
+        Check(ok, "scene MU draws and reads back its frame");
+        RetireHandle(device, handles, color, removals);
+        RetireHandle(device, handles, velocity, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        const render::RadiaScene* const radia = renderer.Radia().FindScene(MeshUpdateSceneId);
+        run.captures[step] = radia != nullptr ? radia->SurfaceCache().Captures().Size() : 0;
+    }
+
+    run.swapCount = scene.SwapCount();
+    Array<render::RenderHandle> closed(allocator);
+    gpu.Close(device, closed);
+    for (const render::RenderHandle handle : closed) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    return ok;
+}
+
+// 장면 MU를 세 방법으로 그리고 대조한다.
+void RunMeshUpdateScene(graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                        render::ShaderSet& projectShaders,
+                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                        const MaterialMesh& cube, Array<render::RenderHandle>& removals) noexcept {
+    MeshUpdateSceneColumn columns[2] = {MeshUpdateSceneColumn(allocator),
+                                        MeshUpdateSceneColumn(allocator)};
+    render::RenderHandle buffers[4];
+    render::RenderMeshDesc columnDescs[2];
+    bool ready = true;
+    for (uint32 index = 0; index < 2; ++index) {
+        MeshUpdateSceneColumn& column = columns[index];
+        ready = column.Build(index != 0, FrontSign()) && ready;
+        auto vertices =
+            MakeBuffer(device, handles, graphics::BufferUsage::Vertex | render::MeshBufferReadUsage,
+                       column.vertices.View());
+        auto indices =
+            MakeBuffer(device, handles, graphics::BufferUsage::Index | render::MeshBufferReadUsage,
+                       Span<const uint8>(reinterpret_cast<const uint8*>(column.indices.Data()),
+                                         column.indices.Size() * sizeof(uint16)));
+        ready = ready && vertices && indices;
+        buffers[index * 2] = vertices ? vertices.Value() : render::RenderHandle{};
+        buffers[index * 2 + 1] = indices ? indices.Value() : render::RenderHandle{};
+        columnDescs[index] = column.Describe(render::RenderBufferRef{buffers[index * 2].slot},
+                                             render::RenderBufferRef{buffers[index * 2 + 1].slot});
+    }
+
+    const RadiaCardSceneCards cards;
+    FieldMesh field(allocator);
+    ready = field.Build(FieldShape::Cube) && ready;
+    Check(ready, "scene MU its meshes are built");
+    const uint32 halfIndices = cube.section.indexCount / 2;
+    const render::RenderMeshSection splitSections[] = {
+        {cube.section.firstIndex, halfIndices},
+        {cube.section.firstIndex + halfIndices, halfIndices}};
+    // cube 셋은 한 에셋의 LOD처럼 거리장과 카드를 나눠 쓴다.
+    render::RenderMeshDesc cubeDesc = MeshDescOf(cube, false);
+    cubeDesc.cards = &cards.desc;
+    cubeDesc.distanceField = &field.storage.desc;
+    cubeDesc.shapeKey = render::RenderMeshShapeKey{{1, 1}, {1, 1}};
+    render::RenderMeshDesc splitDesc = cubeDesc;
+    splitDesc.sections = splitSections;
+    const render::RenderMeshAdd meshAdds[MeshUpdateSceneMeshCount] = {
+        {MeshUpdateSceneMeshId(MeshUpdateSceneMesh::Cube), cubeDesc},
+        {MeshUpdateSceneMeshId(MeshUpdateSceneMesh::SplitCube), splitDesc},
+        {MeshUpdateSceneMeshId(MeshUpdateSceneMesh::CopiedCube), cubeDesc},
+        {MeshUpdateSceneMeshId(MeshUpdateSceneMesh::Column), columnDescs[0]},
+        {MeshUpdateSceneMeshId(MeshUpdateSceneMesh::ReversedColumn), columnDescs[1]}};
+    MeshUpdateSceneRun runs[] = {MeshUpdateSceneRun(allocator), MeshUpdateSceneRun(allocator),
+                                 MeshUpdateSceneRun(allocator)};
+    static_assert(sizeof(runs) / sizeof(runs[0]) == static_cast<usize>(MeshUpdateSceneMode::Count));
+    bool tracesRays = false;
+    bool hasCards = false;
+    for (uint32 mode = 0; ready && mode < static_cast<uint32>(MeshUpdateSceneMode::Count); ++mode) {
+        ready = DrawMeshUpdateScene(
+            device, allocator, handles, engineShaders, projectShaders, slots, content, meshAdds,
+            static_cast<MeshUpdateSceneMode>(mode), removals, runs[mode], tracesRays, hasCards);
+    }
+
+    if (ready) {
+        const MeshUpdateSceneRun* const pointers[] = {&runs[0], &runs[1], &runs[2]};
+        CheckMeshUpdateScene(pointers, tracesRays, hasCards, &Check);
+    }
+
+    for (const render::RenderHandle buffer : buffers) {
+        RetireHandle(device, handles, buffer, removals);
     }
 }
 
@@ -35654,6 +35854,14 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     RunRayShadowScene(device, allocator, handles, *resources.Shaders(),
                                       *resources.ProjectShaders(),
                                       cooked.Host().SharedConstantSlots(), content, cube, removals);
+                }
+
+                // 장면 MU(인스턴스를 유지한 메시 교체 — 53.14절 FU14).
+                if (MaterialSceneSelected("MU")) {
+                    RunMeshUpdateScene(device, allocator, handles, *resources.Shaders(),
+                                       *resources.ProjectShaders(),
+                                       cooked.Host().SharedConstantSlots(), content, cube,
+                                       removals);
                 }
 
                 // 장면 RM(광선 추적 장면의 마스크 — RayScene 8.2절).

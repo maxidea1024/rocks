@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderMeshPrepare.h>
 #include <Renderer/ElementRangeAllocator.h>
 
 namespace rocks::render {
@@ -16,8 +17,9 @@ struct RenderMesh;
 inline constexpr uint32 NoRayGeometry = NumericLimits<uint32>::Max();
 inline constexpr uint64 NoRayUpdateFrame = NumericLimits<uint64>::Max();
 
-// 요청이 없는 메시의 BLAS를 이만큼의 렌더러 프레임 동안 더 둔다(Docs/Design/RayScene 4.1절).
-inline constexpr uint64 RayGeometryKeepFrames = 120;
+// 요청이 없는 메시의 BLAS를 이만큼의 렌더러 프레임 동안 더 둔다(Docs/Design/RayScene 4.1절). 준비
+// 요청이 게임 lane에 약속한 수이기도 하다.
+inline constexpr uint64 RayGeometryKeepFrames = RenderMeshPrepareKeepFrames;
 
 // 삼각형 테이블이 담는 삼각형 수의 상한이다(4 byte씩 512 MB).
 inline constexpr uint32 MaxRayTriangles = 1u << 27;
