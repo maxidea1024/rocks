@@ -1,6 +1,7 @@
 #include "TryoutPlayers.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/ShellTryoutSession.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -268,10 +269,17 @@ void TryoutPlayers::FollowWorlds() noexcept {
     }
 }
 
-Result<void> TryoutPlayers::RunInEverySession(const Delegate<void(Engine&)>& run) noexcept {
+Result<void> TryoutPlayers::RunInEverySession(
+    const Delegate<void(Engine&, const ShellTryoutSession&)>& run) noexcept {
     bool reached = false;
     for (int32 index = 0; index < count_; ++index) {
-        Result<void> ran = At(index).RunInSession(run);
+        const TryoutPlayer& player = At(index);
+        const ShellTryoutSession session{.id = player.SessionId(),
+                                         .player = index,
+                                         .playerCount = count_,
+                                         .isPaused = player.IsPaused()};
+        Result<void> ran = At(index).RunInSession(Delegate<void(Engine&)>::CreateLambda(
+            [&run, &session](Engine& engine) noexcept { run.Execute(engine, session); }));
         if (!ran && ran.Error() != ErrorCode::NotReady) {
             return ran;
         }

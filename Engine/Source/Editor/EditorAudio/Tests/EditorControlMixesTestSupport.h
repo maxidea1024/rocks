@@ -17,6 +17,7 @@
 #include <Core/Optional.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorFramework/Shell/ShellTryoutHost.h>
+#include <EditorFramework/Shell/ShellTryoutSession.h>
 #include <Object/PropertyPath.h>
 
 // 컨트롤 믹스 미리듣기의 시험 장면이다(Docs/Design/AudioSystem 3.60c.4절). 셸 편집 기반과
@@ -96,10 +97,15 @@ public:
         return Result<void>::Success();
     }
 
-    Result<void> RunInEverySession(const Delegate<void(Engine&)>& run) noexcept override {
-        Result<void> first = RunInSession(run);
+    Result<void> RunInEverySession(
+        const Delegate<void(Engine&, const editor::ShellTryoutSession&)>& run) noexcept override {
+        const int32 count = second_ ? 2 : 1;
+        Result<void> first = RunInSession(
+            Delegate<void(Engine&)>::CreateLambda([&run, count](Engine& engine) noexcept {
+                run.Execute(engine, {.id = 1, .player = 0, .playerCount = count});
+            }));
         if (first && second_) {
-            run.Execute(*second_);
+            run.Execute(*second_, {.id = 2, .player = 1, .playerCount = count});
         }
 
         return first;
