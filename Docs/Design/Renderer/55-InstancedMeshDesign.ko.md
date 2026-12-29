@@ -233,7 +233,77 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 
 ### 55.6 LOD
 
-정적 메시는 렌더 장면이 화면 크기로 LOD를 고른다([EngineRuntime 30.9절](../EngineRuntime/30-MeshComponents.ko.md)). 인스턴스 묶음은 그 선택에 들지 않고 컴포넌트가 정한 LOD 하나를 모든 인스턴스에 쓴다. 다음 단계에서 chunk 판정이 chunk마다 LOD를 고르고, `instanceLodDistanceScale`은 그 화면 크기에 1 ÷ 배율로 곱한다. 그 전에는 두 필드를 읽지 않는다. grass의 `minLod`는 컴포넌트가 고르는 LOD의 하한으로 동작한다.
+정적 메시는 게임 쪽 렌더 장면이 화면 크기로 LOD를 골라 인스턴스 하나에 메시 하나만 보낸다([EngineRuntime 30.9절](../EngineRuntime/30-MeshComponents.ko.md)). 묶음은 한 행에 가까운 인스턴스와 먼 인스턴스가 함께 있으므로 그렇게 할 수 없다. 묶음의 LOD는 렌더러가 view마다 인스턴스마다 고른다.
+
+**UE 5.8 근거.**
+
+- `bUseGpuLodSelection`이 켜진 ISM은 CPU가 묶음 경계 안에서 나올 수 있는 LOD의 범위를 구해(`ComputeLODForMeshes`의 인스턴스 반지름 판 — `SceneManagement.cpp:1168–1193`) 범위의 LOD마다 그리기를 내고, GPU가 인스턴스마다 자기 화면 크기에 맞는 LOD만 남긴다(`BuildInstanceDrawCommands.usf`의 `Cull.ScreenSize`, `NaniteCullingCommon.ush:558–`). 끄면 묶음 전체의 경계로 LOD 하나를 고른다.
+- 문턱의 배율은 `r.StaticMeshLODDistanceScale × (1 ÷ InstanceLODDistanceScale)`이다(`StaticMeshSceneProxy.cpp:2883`, `InstancedStaticMesh.cpp:1791–1794`). `InstanceLODDistanceScale`이 0 이하면 1로 본다.
+- 그림자는 그 그림자를 쓰는 화면 view의 화면 크기로 고른다(`SetCullingViewOverrides` — `NaniteShared.cpp:205–`, `CalcAndUpdateLODToRender` — `ShadowSetup.cpp:1822–`).
+
+**LOD 목록.** 게임은 묶음 메시의 LOD를 최소 LOD부터 마지막까지 모두 올리고, 인스턴스마다 목록으로 보낸다. 가상 텍스처에 그리는 물체가 이미 쓰는 길이다([VirtualTexture 6.2.1절](../VirtualTexture/06-PageRendering.ko.md)). 두 쓰임이 목록 하나를 나눠 쓰도록 이름을 바꾼다.
+
+| 전 | 뒤 |
+|---|---|
+| `RenderVirtualTextureLod(s)`, `RenderMaxVirtualTextureLods` | `RenderInstanceLod(s)`, `RenderMaxInstanceLods` |
+| `SceneChangeList::virtualTextureLods` | `SceneChangeList::instanceLods` |
+| `VirtualTextureLodLists`, `VirtualTextureLodSource` | `InstanceLodLists`, `InstanceLodSource` |
+
+- `RenderInstanceLod`에 `screenSize`를 더한다. 이 LOD를 쓰기 시작하는 화면 크기(경계 구의 지름 ÷ 화면의 짧은 변)이고 배율을 곱하지 않은 값이다. 유한하지 않거나 음수면 계약 위반이다.
+- 목록을 받는 행은 가상 텍스처에 그리는 행과 인스턴스 묶음 행이다. 둘 다인 행은 목록 하나를 두 곳이 쓴다.
+- 묶음은 LOD를 고르는 컴포넌트만 목록을 보낸다: LOD가 둘 이상이고, 고정 LOD가 아니고, Polyte가 없고, 실행 중 만든 메시가 아니다.
+- 행의 메시는 지금처럼 컴포넌트가 정한 LOD(최소 LOD)다. **목록의 첫 LOD가 행의 메시와 같을 때만 LOD를 고른다.** 다르면(메시가 바뀌는 중이거나 최소 LOD를 올리지 못했다) 모든 인스턴스를 행의 메시로 그린다.
+- 목록이 오기 전에는 행의 메시로 그린다. 목록이 와서 바뀌는 것은 먼 인스턴스의 LOD뿐이다.
+- 올리지 못한 LOD는 목록에 없다. 그 거리의 인스턴스는 한 단계 자세한 LOD로 그린다. Warning은 게임 쪽이 이미 낸다. 화면 크기는 목록에 있는 LOD의 것만 본다.
+
+**묶음 값.** `RenderInstanceGroupValues`에 둘을 더한다. 값만 바뀌면 값만 다시 보낸다.
+
+| 칸 | 뜻 |
+|---|---|
+| `lodSelection` | `Fixed`: 행의 메시로 그린다. `Group`: 묶음 전체의 경계로 view마다 LOD 하나를 고른다(`useGpuLodSelection`이 거짓). `Instance`: 인스턴스마다 고른다(기본) |
+| `lodScreenScale` | 문턱에 곱하는 배율이다. `render.static_mesh.lod_distance_scale` × (`instanceLodDistanceScale` > 0이면 1 ÷ 그 값, 아니면 1). 0 이상의 유한한 값이다 |
+
+`render.force_lod`가 0 이상이거나 LOD를 고정한 컴포넌트는 `Fixed`다.
+
+**선택식**(`InstanceLodSelection.h`). 화면 반지름의 제곱은 정적 메시와 같은 식이다: (배율 × 구 반지름)² ÷ max(1, 거리²). 배율은 `max(|M00|, |M11|) ÷ 2`이고 직교 투영은 거리를 보지 않는다. 문턱은 `(screenSize × lodScreenScale × view의 lodDistanceFactor ÷ 2)²`다. 문턱이 화면 반지름의 제곱보다 큰 LOD 가운데 가장 거친 것이다. 없으면 첫 LOD다. view가 여럿이면(local 그림자) 가장 자세한 것이다. view가 없으면 첫 LOD다.
+
+- **구.** 그리는 행렬(`InstanceWorldMatrix`)로 옮긴 메시 경계 구다. 같은 자리에 놓은 낱개 정적 메시와 같은 거리에서 LOD가 바뀐다. UE의 GPU 판정은 상자 대각선을 반지름으로 쓰는데, GPU Scene에 구 반지름이 없어서이고 UE 주석도 구 반지름이 더 맞는다고 적었다(`InstancedStaticMesh.cpp:1796–1801`).
+- **chunk 먼저.** 거리를 뺀 나머지가 고정되면 LOD는 `반지름² ÷ max(1, 거리²)`에 대해 단조다. chunk마다 (가장 큰 반지름, 상자까지 가장 가까운 거리)와 (가장 작은 반지름, 가장 먼 거리)로 두 번 고른다. 같으면 chunk 전체가 그 LOD다. 다르면 자리마다 고른다. 자리 순서가 공간 순서인 묶음(grass)은 LOD 경계에 걸친 chunk만 자리마다 본다. 순서가 흩어진 묶음은 대부분의 chunk를 자리마다 보지만 답은 같다.
+- `InstanceChunk`에 `smallestRadius`를 더한다. 상자는 바깥으로 올림하고 이 값은 안으로 내린다. 묶음은 자리마다의 구(world 축, primitive 원점 상대, float 넷)를 갖는다. LOD를 고르는 묶음만 갖고, chunk 상자를 구할 때 함께 구한다. 자리마다 16 byte다(65536개면 1 MB).
+
+**보이는 목록.** chunk마다 항목 하나라는 규칙은 그대로다. 그래서 LOD를 모르는 소비자는 인스턴스마다 한 번 그리고, 후보 번호도 바뀌지 않는다.
+
+| 값 | 내용 |
+|---|---|
+| `VisibleInstanceChunk::lod` | chunk의 LOD(목록 순번). 섞였으면 `MixedChunkLod` |
+| `VisibleInstanceChunk::mixed` | 섞인 chunk의 `VisibleInstances::mixedLods` 번호 |
+| `VisibleInstances::mixedLods` | 섞인 chunk마다 LOD별 자리 bit(uint64 여덟) |
+| `VisibleInstanceGroup::lods` | 이 묶음이 쓰는 LOD의 bit. 판정하지 않은 묶음은 첫 LOD뿐이다 |
+
+`SelectViewInstances`와 `SelectShadowInstances`가 chunk를 고른 뒤 같은 함수에서 채운다. 섞인 chunk의 bit는 자리를 잡은 다음 병렬로 구한다.
+
+**그리기 항목.** 행은 LOD마다 `RowSections`를 갖는다. 첫 LOD는 행 자신의 것이고 나머지는 목록에서 만든다. `RenderScene::DrawItems(행)`은 지금처럼 첫 LOD만 준다. 다른 LOD는 `LodDrawItems(행, LOD)`로만 얻으므로 LOD를 모르는 소비자가 두 LOD를 겹쳐 그리는 일이 없다. `AppendInstanceBatches`와 `AppendTranslucentBatches`는 묶음이 쓰는 LOD마다 그 LOD의 항목을 그 LOD의 자리로 묶는다. 반투명 정렬은 물체 하나로 하고 같은 물체 안에서는 LOD 번호 순이다.
+
+- 행 하나로 정하는 값은 모든 LOD를 합쳐 정한다: 켜진 WPO가 있는가, 최대 변위, 변위(displacement) 길이, 화소 애니메이션. 합치지 않으면 먼 LOD의 머티리얼이 미는 정점이 chunk 상자 밖으로 나가 사라진다. 거리장, Polyte, 광선 장면, voxel의 구성은 첫 LOD만 본다.
+- 머티리얼이 바뀌면 그 머티리얼을 쓰는 LOD의 항목도 다시 만든다. 대기와 기본 머티리얼 부족도 함께 센다.
+- 편집 화면이 섹션을 숨기거나 외곽선에서 뺀 행(49.10절)은 LOD를 고르지 않는다. 섹션 번호가 LOD마다 다르다. 메시가 끈 섹션은 LOD마다 자기 메시의 값을 따른다.
+
+**누가 어떤 LOD를 쓰는가.**
+
+| 소비자 | LOD |
+|---|---|
+| 화면의 모든 pass(depth, base, velocity, 반투명, 물, custom depth, HitProxy, 외곽선, wireframe, 볼륨 안개, 앞층 반사) | 그 view의 판정 하나. pass마다 다시 고르지 않는다. depth와 base의 모양이 달라지면 화소가 사라진다 |
+| 하늘과 반사 capture view | 자기 카메라 |
+| cascade 그림자 | 그 cascade의 화면 view |
+| local, 물체별 그림자 | 그 그림자를 쓰는 view 모두에서 가장 자세한 것 |
+| `VoxelSun`, VCT, 거리장, Radia, 광선 장면, 경로 추적 | 첫 LOD. 화면 카메라와 무관하거나 물체마다 자료 하나를 갖는다 |
+| 가상 텍스처의 페이지 | 목록에서 자기 규칙으로(VirtualTexture 6.2절) |
+
+**그림자 캐시.** 캐시에 담는 정적 묶음의 서명(`ShadowStaticCaster`)에 고른 LOD의 해시를 더한다. 카메라가 움직여 어떤 chunk의 LOD가 바뀐 프레임에만 다시 그린다. 낱개 메시도 LOD가 바뀌면 행이 바뀌어 다시 그리므로 같은 규칙이다. LOD 하나만 쓰는 묶음의 해시는 그 LOD다. 거리 제한이 있는 묶음(grass)은 지금처럼 움직이는 caster라 서명이 없다.
+
+**velocity.** LOD가 바뀐 프레임에는 새 LOD의 정점을 이전 변환으로 옮긴다. 정점마다 같은 물체의 움직임이므로 값이 맞는다. 행을 바꾸지 않아서 낱개 메시의 LOD 교체가 잃는 것(30.9.5절 — 거리장, 카드, 이전 변환)이 묶음에는 없다.
+
+**하지 않는 것.** dither 전환(정적 메시와 같이 한 프레임에 바뀐다 — ERD243). GPU에서 고르기: compute와 indirect가 없는 장치도 같은 그림이어야 하고(MRD32), CPU가 고르면 LOD마다 자리 수를 미리 알아 빈 그리기를 내지 않는다. RSI4의 측정이 넘으면 chunk 목록을 펼치는 일과 함께 GPU로 옮긴다.
 
 ### 55.7 grass map 그리기(TNR10)
 
@@ -259,6 +329,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | RSI2 | a: chunk 판정, chunk 목록 입력 묶음, candidate, 주 view·그림자·velocity. b: 묶음 테이블 바인딩, 머티리얼 공급, 거리로 버리기, HZB. c: 장치 self-test | 시험 4–6, 화면, 작은 `gpuSceneGrowthRows`로 버퍼를 늘리는 장치 self-test(늘기 전후 그림이 같음) |
 | RSI3 | 나머지 소비자(55.5절 테이블). a: picking, 물체별 반투명 그림자, VCT, `MeshPass` 시험. b: 거리장, Radia. c: Polyte | 소비자마다 시험, 화면 |
 | RSI4 | 측정(버퍼를 늘리는 두 프레임의 시간 — 새 버퍼를 0으로 채우고 다음 프레임에 모든 행을 올린다. 캐시를 그대로 쓰는 그림자 view가 정적 몫을 펼치는 시간 — 캐시 방식이 정해지기 전에 묶음을 만든다. 많은 인스턴스가 한 VCT page에 닿을 때의 불투명도 dispatch 시간 — page마다의 인스턴스 수에 상한이 없다. 카드 거리 안의 묶음에서 Radia가 프레임마다 인스턴스를 훑는 시간. 65,536개 묶음의 구간이 옮겨질 때 전역 거리장을 다시 합치는 시간), 기준을 넘으면 GPU 펼치기 | 측정값을 이 절에 적음 |
+| RSI5 | 55.6절. a: LOD 목록의 이름과 화면 크기, 자리마다의 구, 선택, LOD별 항목과 묶음, 그림자 서명. b: 게임 쪽 목록과 묶음 값. c: 장치 self-test, 측정 | 시험 9, 장면 IG의 LOD run, 같은 grass 장면에서 삼각형 수와 렌더 스레드 시간 |
 | TNR10 | 55.7절 | 시험 7 |
 
 1. 구간 할당기를 단순 참조 모형과 무작위 대조(겹침 없음, 격리 지킴, 합치기).
@@ -269,6 +340,7 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 6. fade(끝 ≤ 시작, 시작 0, 끝 0), 최소·끝 거리, random, custom data를 색으로 내보내는 머티리얼로 픽셀 값 대조.
 7. 장치(장면 TG — `Programs/Sandbox/Private/MaterialSceneTerrainGrass.{h,cpp}`): weight를 1, 2, 3, 6, 7, 32개 읽은 결과가 상수, world 위치, 경사의 CPU 식과 같음(연결하지 않은 입력과 머티리얼에 없는 출력은 0), 높이가 heightmap + WPO와 같음, heightmap 준비 전 `NotReady`, 물리 머티리얼 번호가 weight 1, 2, 16개와 같은 값, 모두 0일 때 CPU 답과 같음, 높이만 읽은 결과(weight 0개)가 weight와 함께 읽은 높이와 같음, 읽을 것이 없는 머티리얼 `Unsupported`, 없는 component `NotFound`, view가 없는 장면과 있는 장면의 결과가 같음, 요청마다 결과가 하나. 장치 없는 시험(`RenderTerrainGrassMapTests`, `RenderSceneTerrainGrassTests`): tag와 배치 풀기, 기다리는 사이에 지형이나 머티리얼이 바뀌면 `NotReady`, 취소, 연결 끝, 잃은 통지.
 8. 다시 준 자리에 늦게 온 picking 답이 아무것도 고르지 않음. `MeshPass`의 모든 값이 소비자 테이블에 있음.
+9. LOD: 선택식이 게임 쪽 `SelectStaticMeshLod`와 같은 답(원근, 직교, 1 cm 미만, 배율, view 여럿). chunk를 먼저 보는 답이 자리마다 고른 참조와 같음(무작위 위치와 크기, 크기가 다른 이웃, 카메라가 상자 안). 목록이 없음, 첫 LOD가 행의 메시와 다름, 빠진 LOD, 문턱이 단조가 아님, `Fixed`와 `Group`. 묶음: 인스턴스마다 정확히 한 LOD에 한 번, 후보 번호가 LOD와 무관, 음수 scale과 섞임, 움직인 자리만, 상한에서 자름, 반투명 순서. 항목: LOD마다 다른 머티리얼의 WPO와 최대 변위가 행에 합쳐짐, 머티리얼 변경과 제거, 행 제거 뒤 사용 수가 0. 그림자: LOD가 바뀐 프레임에만 서명이 바뀜, cascade가 자기 view를 따름. 게임 쪽: 목록이 끝난 뒤 한 번 보냄, 배율과 고정 LOD와 CVar가 값만 다시 보냄, 가상 텍스처와 묶음이 목록을 나눠 씀.
 
 **장면 IG**(RSI2c — `Programs/Sandbox/Private/MaterialSceneInstanceGroups.{h,cpp}`). 시험 5와 6을 장치에서 본다. 같은 cube 216개를 두 렌더 경로에서 방법마다 그린다. 묶음은 셋이고 머티리얼이 다르다(조명, 마스크, 정점 변위). 묶음마다 자리 사이에 빈 자리가 있고 다섯에 하나는 음수 scale이다. 다섯 프레임 동안 더하기, 그대로, 몇 개 이동, 몇 개 지우기와 컴포넌트 이동, 다시 더하기와 카메라 이동을 한다. view는 둘이다: 원근 view와 옆의 직교 view. 태양과 spot 하나가 비추고, spot 그림자는 두 view가 나눠 쓴다.
 
@@ -310,5 +382,10 @@ custom data는 `InstanceCustomData`(RGBA32Float typed buffer)에 있다. 자리�
 | MRD44 | 거리장과 Radia의 물체는 인스턴스마다 하나다 | UE도 인스턴스마다 거리장 object와 `FLumenPrimitiveGroup`을 하나씩 둔다. 여러 인스턴스를 카드 하나로 합치는 UE의 `r.LumenScene.SurfaceCache.MeshCardsMergeInstances`는 기본이 꺼짐(0)이고, 합친 카드는 서로 가린 면을 담지 못한다. 만들지 않는다 |
 | MRD45 | Radia는 놓은 카드와 놓을 후보를 따로 돈다. 후보는 행, chunk, 인스턴스 상자 순으로 거른다 | 후보를 한 목록으로 돌면 카드 거리 밖의 인스턴스 수십만 개를 프레임마다 본다. 놓은 카드는 수가 예산으로 묶여 있으므로 그 수만큼만 돌면 된다 |
 | MRD46 | VCT는 페이지마다 닿는 상자를 센다 | chunk 상자로 점유하면 자리 순서가 흩어진 묶음 하나가 창 안의 빈 페이지를 모두 차지해 다른 물체의 brick까지 빼앗는다. 세는 방식은 바뀐 상자만 고치면 되어 움직이지 않는 묶음에 프레임 비용이 없다. 대가는 자리마다 24 byte다 |
+| MRD56 | 묶음의 LOD는 렌더러가 view마다 인스턴스마다 고른다 | UE와 같다. chunk 단위로 고르면 자리 순서가 흩어진 묶음은 거의 모든 chunk가 카메라 곁의 인스턴스를 담아 모두 자세한 LOD가 된다. 게임 쪽이 고르면 view가 여럿일 때 가장 자세한 것 하나로 모인다 |
+| MRD57 | LOD 목록은 가상 텍스처와 묶음이 하나를 나눠 쓴다 | 올리는 LOD, 머티리얼 잡기, 실패 규칙, 사용 수가 모두 같다. 둘을 따로 두면 같은 메시를 두 번 관리한다 |
+| MRD58 | 섞인 chunk도 목록의 항목은 하나다 | 항목을 LOD마다 나누면 후보 목록을 차례로 채우는 쪽이 같은 인스턴스를 두 번 센다. LOD를 모르는 소비자도 고칠 것이 없다 |
+| MRD59 | 정적 그림자 캐시의 서명에 고른 LOD를 넣는다 | 첫 LOD로 고정하면 캐시는 안정되지만 먼 물체의 그림자와 표면의 모양이 달라 자기 그림자 얼룩이 생긴다. 움직이는 caster로 두면 LOD가 있는 모든 묶음이 캐시를 잃는다 |
+| MRD60 | 올리지 못한 LOD의 거리는 더 자세한 LOD로 그린다 | 정적 메시(ERD246)는 그리지 않는다. 묶음에서 그러면 고리 모양으로 수천 개가 사라진다. Warning이 있어 조용한 대체가 아니다 |
 
 **알려진 한계.** 움직이는 묶음은 움직인 프레임과 멈춘 다음 프레임에 모든 행을 다시 올린다(65536개면 12.6 MB). 인스턴스가 많은 묶음을 매 프레임 움직이는 용도는 측정 뒤 이전 변환을 나누는 안(MRD30)과 함께 본다.
