@@ -13,12 +13,12 @@
 | AG9c | 캐릭터 미리 보기, 파라미터 값 넣기, 재생 조작([23장](23-EditorPreviewDetail.ko.md)) | AG9b |
 | AG9d | `GraphView`의 상태 기계 화면(21.8절)과 상태, 전이, 분기점, 별칭의 편집 | AG9b |
 | AG9e | 실행 표시, 대상 고르기, 상태 강제, 재생 위치 바꾸기([26장](26-LiveDisplayDetail.ko.md)) | AG9c, AG9d |
-| AG9f | 에셋 끌어 놓기, 노드 바꾸기, 서명 맞추기, 레이어 갈아 보기, 다른 그래프의 레이어로 미리 보기 | AG9d |
+| AG9f | 에셋 끌어 놓기, Asset Browser 탭, 레이어 갈아 보기, 다른 그래프의 레이어로 미리 보기, Curves 탭([27장](27-AssetsAndLayersDetail.ko.md)) | AG9d |
 | AG9g | pose 지켜보기: 고른 노드의 자세를 뼈대로 겹쳐 그린다 | AG9e |
 
 AG9a는 지금 트렁크에서 만들고 시험할 수 있다. 나머지는 Strata의 묶음이 트렁크에 들어온 뒤에 한다.
 
-AG9b의 클래스와 순서는 [24장](24-EditorWindowDetail.ko.md)에, AG9d의 단계와 규칙은 [25장](25-StateMachineEditorDetail.ko.md)에 있다.
+AG9b의 클래스와 순서는 [24장](24-EditorWindowDetail.ko.md)에, AG9d의 단계와 규칙은 [25장](25-StateMachineEditorDetail.ko.md)에 있다. 노드 바꾸기와 서명 맞추기는 AG9b에서 했다(24.8절). Skeleton Tree 탭은 AG9c4에서 더한다(23.8절).
 
 이 장에서 하지 않는 것은 컴포지션 편집기(ACM10)와 블렌드 편집기(AB8)다. 셋은 같은 모듈에 두고 미리 보기를 함께 쓴다(21.2절).
 
@@ -54,7 +54,7 @@ UE의 기본 배치(`AnimationBlueprintEditorMode.cpp`, v1.6)와 같은 자리, 
 
 - UE의 Asset Overrides(그래프를 물려받아 클립만 바꾸기)와 Slot Names는 두지 않는다. 앞의 것은 그 기능이 없고, 슬롯은 스켈레톤 편집기의 것이다. Slot 노드의 Details가 스켈레톤의 슬롯을 목록으로 보여 준다.
 - UE의 Find Replace는 이름을 여러 에셋에서 바꾸는 도구다. AG9에서는 두지 않는다.
-- Asset Browser 탭은 이 그래프와 스켈레톤이 같은 클립, 블렌드, 컴포지션, 그래프만 보여 준다. 거르는 것은 UE와 같고 끌 수 있다.
+- Asset Browser 탭은 이 그래프와 스켈레톤이 같은 클립, 블렌드, 컴포지션, 그래프만 보여 준다. 거르는 것은 UE와 같다. 에셋을 그래프로 끌어 놓을 수 있다(27.3절).
 - 컴파일 오류가 새로 생기면 Messages 탭을 앞에 띄운다. 자동 검사(21.4절)에서는 띄우지 않고 Compile을 눌렀을 때만 띄운다. 고치는 도중에 화면이 바뀌지 않는다.
 
 **툴바.** 왼쪽부터 Save, Browse, Compile(상태 아이콘), Find, Home, Auto Arrange, Wires, Preview Mesh, Debug Target. UE의 툴바에서 클래스 설정과 기본값은 뺀다. Rocks의 그래프에는 클래스가 없다. Find는 UE처럼 `Ctrl+F`다. Home, Auto Arrange, Wires는 UE의 이 창에는 없고, 머티리얼과 SoundGraph 편집기의 툴바와 맞춘 것이다. Home은 보이는 그래프의 결과로 간다. 상태 기계에서는 입구, 조건 그래프에서는 조건의 결과다. UE의 Hide Unrelated는 AG9b에서 두지 않는다. 구현이 머티리얼 창에 있어 `GraphView`로 옮긴 뒤 더한다.
@@ -115,7 +115,7 @@ struct AnimationGraphAppliedSignature {
 
 메시는 다음 순서로 고른다.
 
-1. 이 그래프에 적어 둔 미리 보기 메시. 에셋에 편집기 전용 필드 `previewMesh`를 더한다(23.3절). 쿠킹에 들지 않고 참조로 세지 않는다.
+1. 이 그래프에 적어 둔 미리 보기 메시. 에셋에 편집기 전용 필드 `previewMesh`를 더한다(23.3절). 쿠킹에 들지 않는다. 편집기 전용 참조로는 센다(27.5절).
 2. 같은 스켈레톤을 쓰는 메시 가운데 경로 순서로 첫째.
 3. 없으면 메시 없이 "No skeletal mesh uses this skeleton"이라고 알린다. 그래프는 그대로 고칠 수 있다.
 
@@ -123,7 +123,7 @@ struct AnimationGraphAppliedSignature {
 
 메시의 후처리 그래프(19.9절)는 함께 돈다. 게임에서 보이는 자세와 같아야 하기 때문이다. viewport의 Show 메뉴에서 끌 수 있다. 이 그래프가 그 메시의 후처리 그래프면 메시의 것 대신 미리 보기 에셋을 후처리로 재생하고, 주 재생은 기준 자세다. 그동안 Preview Parameters와 디버그 함수는 `PostProcess/`를 앞에 붙인 경로를 쓴다(19.9절). 후처리로 쓸 수 없는 그래프(입력 pose가 하나가 아님)면 그 까닭을 화면 위쪽에 알린다.
 
-**다른 그래프의 레이어로 보기(AG9f).** 입력 pose가 있는 그래프를 혼자 재생하면 입력이 기준 자세다. Preview Scene Settings의 "Preview In"에서 바깥 그래프와 그 안의 `Layer`를 고르면, 바깥 그래프를 재생하고 그 자리에 이 그래프의 미리 보기 에셋을 `SetLayer`로 넣는다. `CallGraph`로 부르는 자리는 고를 수 없다. 거기에는 적용한 그래프가 돌기 때문이다. UE의 Preview Animation Blueprint와 같은 자리다.
+**다른 그래프의 레이어로 보기(AG9f).** 입력 pose가 있는 그래프를 혼자 재생하면 입력이 기준 자세다. Preview Scene Settings의 "Preview In"에서 바깥 그래프와 그 안의 `Layer`를 고르면, 바깥 그래프를 재생하고 그 자리에 이 그래프의 미리 보기 에셋을 `SetLayer`로 넣는다. `CallGraph`로 부르는 자리는 고를 수 없다. 거기에는 적용한 그래프가 돌기 때문이다. UE의 Preview Animation Blueprint와 같은 자리다. 자세한 것은 27.5절이다.
 
 ### 21.5.2 진행
 
@@ -168,7 +168,7 @@ Result<void> AdvanceInEditor(double deltaSeconds) noexcept;
 - 수는 끌어서 바꿀 수 있는 칸이다. 파라미터의 `tooltip`이 줄의 툴팁이다.
 - 부르는 그래프의 파라미터는 "Upper"처럼 부르는 노드의 이름으로 묶어 접어 둔다. 핀이 정하는 것은 읽기 전용이고 지금 값을 보인다.
 - 아래에 "Request Transition"이 있다. 이름과 유지 시간을 넣고 누르면 `RequestAnimationTransition`을 부른다. 이름 칸은 그래프가 쓰는 요청 이름을 목록으로 보인다.
-- 레이어마다 그래프를 고르는 줄이 있다(AG9f). 미리 보기에만 쓴다.
+- 레이어마다 그래프를 고르는 줄이 있다(AG9f, 27.4절). 미리 보기에만 쓴다.
 - 실행 표시의 대상이 Tryout의 캐릭터면 이 탭은 그 캐릭터의 값을 읽기 전용으로 보인다. 게임 코드가 프레임마다 쓰는 값을 편집기가 덮으면 어느 쪽의 값인지 알 수 없다.
 
 ## 21.6 노드 대응표와 프로그램 해시
@@ -383,7 +383,7 @@ pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세�
 
 빈 곳을 오른쪽으로 누르거나 핀에서 끌어 놓으면 노드 목록이 뜬다. 놓을 수 없는 노드는 목록에 없다(`AnimationNodePlacement`). 상태 기계의 그래프에는 Add State, Add State Alias, Add Junction, Add Comment만 있다. 테두리에서 끌어 빈 곳에 놓으면 새 상태나 분기점을 만들어 잇는다.
 
-"Aim Offset"은 `ApplyAdditive`와 블렌드 재생을 이어 놓는 항목이다(14.2절). 메시 공간 가산 블렌드를 고르게 한 뒤 둘을 놓는다.
+"Aim Offset"은 `ApplyAdditive`와 블렌드 재생을 이어 놓는 항목이다(14.2절). 블렌드는 놓은 뒤 Details에서 고른다(27.2.4절).
 
 ### 21.9.2 명령
 
@@ -409,13 +409,13 @@ pose 노드의 메뉴에서 "Toggle Pose Watch"를 켜면 그 노드의 자세�
 
 | 놓는 곳 | 결과 |
 |---|---|
-| 그래프의 빈 곳 | 클립이면 클립 재생, 블렌드면 블렌드 재생, 가산 블렌드면 21.9.1절의 두 노드, 그래프면 `CallGraph`. 여럿이면 세로로 늘어놓는다 |
+| 그래프의 빈 곳 | 클립이면 클립 재생, 블렌드면 블렌드 재생, 메시 공간 가산 블렌드면 21.9.1절의 두 노드, 그래프면 `CallGraph`. 여럿이면 세로로 늘어놓는다 |
 | 같은 종류의 에셋을 쓰는 노드 | 노드의 에셋을 바꾼다 |
 | pose 입력 핀 | 노드를 만들어 잇는다. 앞에 있던 선은 끊긴다 |
 | 상태 기계의 빈 곳 | 에셋의 이름으로 상태를 만들고 그 안에 재생 노드를 놓아 결과에 잇는다 |
-| 상태 | 그 상태의 결과에 이어진 재생 노드의 에셋을 바꾼다. 안이 비어 있으면 만들어 잇는다. 그 밖이면 놓을 수 없다 |
+| 상태 | 그 상태의 결과에 이어진 노드가 에셋의 종류를 받으면 그것을 바꾼다. 안이 비어 있으면 만들어 잇는다. 그 밖이면 놓을 수 없다 |
 
-놓기 전에 결과를 말로 보인다: "Create Sequence Player for Run", "Change Run to Sprint". 스켈레톤이 다르거나 자기를 부르게 되면 까닭을 보이고 놓지 못하게 한다. 컴포지션은 놓을 수 없다. 컴포지션은 게임 코드가 슬롯에 재생하는 것이라고 알린다.
+놓기 전에 결과를 말로 보인다: "Create Play Clip for Run", "Change Run to Sprint". 스켈레톤이 다르거나 자기를 부르게 되면 까닭을 보이고 놓지 못하게 한다. 컴포지션은 놓을 수 없다. 컴포지션은 게임 코드가 슬롯에 재생하는 것이라고 알린다. 자리마다의 규칙은 27.2절에 있다.
 
 ## 21.10 Details
 

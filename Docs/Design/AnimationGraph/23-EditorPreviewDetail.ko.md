@@ -214,7 +214,7 @@ Asset Browser에서 메시를 viewport에 끌어 놓아도 바뀐다. 스켈레�
 
 메시 편집기의 `SkeletonDraw`, `SkeletonPose`, `SkeletonPoseSource`, `SkeletonWire`, `SkeletonModel`, `SkeletonSelection`, `SkeletonItemRef`, `SkeletonTreeFilter`, `SkeletonBlendProfiles`와, 정적 메시도 쓰는 `MeshWire`, `MeshDrawGeometry`, `ViewportNameLabels`, `ViewportDigits`를 새 편집기 모듈 `SkeletonView`로 옮긴다. 사용자 설정 `SkeletonViewSettings`도 `BoneDrawMode`, `LocalAxesMode`와 함께 옮겨 두 편집기가 같은 값을 쓴다. 안정 id의 목록과 문구 테이블도 따라간다. 미리 보기의 자세를 읽는 것(`PreviewSkeletonReader`)은 메시 창에 묶여 있으므로 컴포넌트를 읽는 것을 새로 만든다. gizmo와 천 칠하기는 메시 편집기에 남는다.
 
-그래프 창의 도구는 그리기와 이름만 한다. 본을 고르는 것은 Skeleton Tree 탭이 생기는 AG9f에서 정한다. 그때까지 Bones의 "Selected Only"는 이 창의 메뉴에 두지 않고, 설정이 그 값이면 그리지 않는다.
+그래프 창의 도구는 그리기와 이름만 한다. Skeleton Tree 탭도 이 단계에서 더하고, 본을 고르는 것은 그 탭과 함께 만든다. 탭을 만들기 전까지 Bones의 "Selected Only"는 이 창의 메뉴에 두지 않고, 설정이 그 값이면 그리지 않는다.
 
 옮기지 않고 그래프 창에서 `EditorMesh`를 의존하는 길은 쓰지 않는다. 메시 편집기를 빼면 애니메이션 편집기가 서지 않게 된다.
 
