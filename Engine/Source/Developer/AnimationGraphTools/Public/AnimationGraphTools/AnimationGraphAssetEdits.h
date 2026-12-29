@@ -117,6 +117,9 @@ struct AnimationAssetDropPlan {
     AnimationGraphMemberNode target{};
     // Change나 SameAsset이면 지금 에셋이다. 고르지 않았으면 null이다.
     AssetId current{};
+    // Connect에서 핀이 Apply Additive의 가산 입력이다. 메시 공간 가산 블렌드도 재생 노드 하나만
+    // 잇는다.
+    bool isAdditiveInput = false;
 };
 
 struct AnimationAssetDropResult {

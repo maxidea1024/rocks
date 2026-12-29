@@ -203,7 +203,15 @@ private:
             return Refuse(Block::NotPoseInput);
         }
 
-        return assets_.Size() == 1 ? Accept(Action::Connect) : Refuse(Block::OneOnly);
+        if (assets_.Size() != 1) {
+            return Refuse(Block::OneOnly);
+        }
+
+        const AnimationNodeType* const type = catalog_.Find(node->type);
+        const auto additive = context_.nodes.Names().TryIntern(AdditivePin);
+        plan_.isAdditiveInput = type != nullptr && type->key == AnimationApplyAdditiveNodeKey &&
+                                additive && pin.pin.pin == additive.Value();
+        return Accept(Action::Connect);
     }
 
     Planned PlanNode(const nodegraph::Graph& graph, Guid id) noexcept {
@@ -368,7 +376,7 @@ private:
             }
 
             const bool isAimOffset =
-                asset.kind == Kind::MeshAdditiveBlend && !IsAdditiveInput(plan_.spot);
+                asset.kind == Kind::MeshAdditiveBlend && !plan_.isAdditiveInput;
             auto properties = MakeProperties(asset);
             if (!properties) {
                 return Result<void>::Failure(properties.Error());
@@ -400,18 +408,6 @@ private:
         }
 
         return Result<void>::Success();
-    }
-
-    // Apply Additive의 가산 입력이면 블렌드만 잇는다.
-    bool IsAdditiveInput(const AnimationAssetDropSpot& spot) const noexcept {
-        const nodegraph::Graph* const graph = context_.view.FindGraph(spot.graph);
-        const nodegraph::GraphNode* const node =
-            spot.pin && graph != nullptr ? context_.view.FindNode(*graph, spot.pin->pin.node)
-                                         : nullptr;
-        const AnimationNodeType* const type = node != nullptr ? catalog_.Find(node->type) : nullptr;
-        auto additive = names_.TryIntern(AdditivePin);
-        return type != nullptr && type->key == AnimationApplyAdditiveNodeKey && additive &&
-               spot.pin->pin.pin == additive.Value();
     }
 
     // ---- 노드의 에셋 ----

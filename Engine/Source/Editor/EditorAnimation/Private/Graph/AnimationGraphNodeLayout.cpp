@@ -604,17 +604,10 @@ Result<void> AnimationGraphNodeLayout::EditAssets(InspectorLayoutBuilder& layout
 }
 
 bool AnimationGraphNodeLayout::Accepts(AssetId asset, bool isGraph) const noexcept {
-    if (args_.packages == nullptr ||
-        !UsesAnimationSkeleton(*args_.packages, asset, ReadSkeleton())) {
-        return false;
-    }
-
-    if (!isGraph) {
-        return true;
-    }
-
-    const auto calls = CallsAnimationGraph(*args_.packages, asset, args_.asset, allocator_);
-    return calls && !calls.Value();
+    return args_.packages != nullptr &&
+           FitAnimationGraphAsset(*args_.packages, asset, isGraph,
+                                  {.graph = args_.asset, .skeleton = ReadSkeleton()},
+                                  allocator_) == AnimationGraphAssetFit::Fits;
 }
 
 Result<void> AnimationGraphNodeLayout::AddInputPoseName(InspectorLayoutBuilder& layout) noexcept {

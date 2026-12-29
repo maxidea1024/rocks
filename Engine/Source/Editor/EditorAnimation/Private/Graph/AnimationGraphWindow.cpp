@@ -126,7 +126,7 @@ Result<void> AddTab(Allocator& allocator, ui::DockManager& docks,
 
 AnimationGraphWindow::AnimationGraphWindow(Allocator& allocator) noexcept
     : allocator_(allocator), nodeDetails_(allocator), live_(allocator), liveCanvases_(allocator),
-      tabs_(allocator), checker_(allocator), saveQuestion_(allocator) {
+      tabs_(allocator), assetDrop_(allocator), checker_(allocator), saveQuestion_(allocator) {
 }
 
 AnimationGraphWindow::~AnimationGraphWindow() noexcept {
@@ -322,13 +322,17 @@ Result<void> AnimationGraphWindow::EquipTab(GraphTab& tab) noexcept {
         {.over =
              Delegate<ui::DragOverReply(const GraphDropSpot&, const ui::DragEvent&)>::CreateLambda(
                  [this](const GraphDropSpot& spot, const ui::DragEvent& event) noexcept {
-                     return members_ ? members_->JudgeDrop(spot, event)
-                                     : ui::DragOverReply::Unhandled;
+                     // 끄는 것의 종류가 달라 하나만 답한다.
+                     const ui::DragOverReply reply =
+                         members_ ? members_->JudgeDrop(spot, event) : ui::DragOverReply::Unhandled;
+                     return reply != ui::DragOverReply::Unhandled ? reply
+                                                                  : assetDrop_.Judge(spot, event);
                  }),
          .drop = Delegate<bool(const GraphDropSpot&, const ui::DragEvent&)>::CreateLambda(
              [this, shown](const GraphDropSpot& spot, const ui::DragEvent& event) noexcept {
-                 const bool isDropped =
-                     members_ && members_->DropMember(*shown->Canvas(), spot, event);
+                 GraphCanvas& target = *shown->Canvas();
+                 const bool isDropped = (members_ && members_->DropMember(target, spot, event)) ||
+                                        assetDrop_.Drop(target, spot, event);
                  if (isDropped) {
                      // Details가 놓은 노드를 보이게 한다.
                      tabs_.Activate(*shown);
@@ -341,7 +345,10 @@ Result<void> AnimationGraphWindow::EquipTab(GraphTab& tab) noexcept {
                  if (members_) {
                      members_->LeaveDrop(event);
                  }
-             })});
+
+                 assetDrop_.Leave(event);
+             }),
+         .takesNodes = true});
     canvas.SetOnExtendContextMenu(GraphCanvas::ExtendContextMenuHandler::CreateLambda(
         [this](const GraphContextMenuContext& context, ui::MenuBuilder& menu) noexcept {
             if (commands_) {
@@ -483,7 +490,16 @@ Result<void> AnimationGraphWindow::BuildMembers(const AnimationGraphWindowArgs& 
         return started;
     }
 
-    return Result<void>::Success();
+    return assetDrop_.Start({.target = {.packages = &assets_->Packages(),
+                                        .nodes = documents_,
+                                        .edits = editor.details.commands,
+                                        .graphs = editor.graphCommands,
+                                        .model = model_,
+                                        .object = object_},
+                             .signatures = args.signatures,
+                             .asset = asset_,
+                             .notify = Delegate<void(Text&&, Text&&)>::CreateRaw(
+                                 this, &AnimationGraphWindow::NotifyProblem)});
 }
 
 Result<void> AnimationGraphWindow::BuildMessages(const AnimationGraphWindowArgs& args) noexcept {
@@ -1009,6 +1025,7 @@ void AnimationGraphWindow::Release() noexcept {
         members_->Stop();
     }
 
+    assetDrop_.Stop();
     saveQuestion_.Cancel();
     if (slotManager_) {
         slotManager_->Stop();

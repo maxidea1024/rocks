@@ -53,8 +53,6 @@ constexpr StringView NameField = "name";
 constexpr StringView GraphField = "graph";
 constexpr StringView ModeField = "mode";
 
-constexpr TextLiteral RecursiveCallText =
-    Loc("AnimationGraphEditor.Details.RecursiveCall", "An animation graph cannot call itself");
 constexpr TextLiteral UnreadableGraphText =
     Loc("AnimationGraphEditor.Details.UnreadableGraph",
         "The animation graph could not be read; see the log");
@@ -462,7 +460,7 @@ Result<void> AnimationGraphDetails::FitCall(AssetId called, GraphNodePropertyCha
     }
 
     if (calls.Value()) {
-        rejectReason_ = Text(RecursiveCallText);
+        rejectReason_ = Text(AnimationGraphRecursiveCallText);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -481,7 +479,7 @@ Result<void> AnimationGraphDetails::FitCall(AssetId called, GraphNodePropertyCha
 
     // 색인은 저장된 관계만 안다. 서명은 저장하지 않은 편집도 본다.
     if (signature.recursive) {
-        rejectReason_ = Text(RecursiveCallText);
+        rejectReason_ = Text(AnimationGraphRecursiveCallText);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

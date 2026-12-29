@@ -3,6 +3,7 @@
 #include "../Slots/AnimationSlotSaveQuestion.h"
 #include "AnimationGraphChecker.h"
 #include "AnimationGraphDetails.h"
+#include "Assets/AnimationGraphAssetDropTarget.h"
 #include "Live/AnimationGraphLive.h"
 
 #include <Base/Guid.h>
@@ -262,7 +263,7 @@ private:
     Result<void> BuildChecker(const AnimationGraphWindowArgs& args) noexcept;
     // 찾기를 활성 캔버스에 잇는다.
     Result<void> BuildFind(const AnimationGraphWindowArgs& args) noexcept;
-    // Members 탭을 짓는다. 그 끌어 놓기는 EquipTab이 단 처리기가 받는다.
+    // Members 탭과 에셋을 놓는 것을 짓는다. 둘의 끌어 놓기는 EquipTab이 단 처리기가 받는다.
     Result<void> BuildMembers(const AnimationGraphWindowArgs& args) noexcept;
     Result<void> BuildMessages(const AnimationGraphWindowArgs& args) noexcept;
     Result<void> BuildPreview(const AnimationGraphWindowArgs& args) noexcept;
@@ -343,6 +344,7 @@ private:
     GraphTabs tabs_;
     SharedPtr<GraphFindResults> find_;
     SharedPtr<AnimationGraphMembersView> members_;
+    AnimationGraphAssetDropTarget assetDrop_;
     AnimationGraphChecker checker_;
     // 목록은 탭 생성기가 쥐어 더 오래 산다. 떼고 나서 놓는다.
     UniquePtr<AnimationGraphMessages> messages_;

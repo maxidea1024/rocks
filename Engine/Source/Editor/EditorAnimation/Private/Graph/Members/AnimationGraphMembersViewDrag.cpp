@@ -179,6 +179,12 @@ ui::DragOverReply AnimationGraphMembersView::JudgeDrop(const GraphDropSpot& spot
         return ui::DragOverReply::Unhandled;
     }
 
+    // 파라미터는 노드의 위에 놓을 수 없다. 처리기는 에셋을 위해 노드의 자리도 받는다.
+    if (spot.node) {
+        drag->SetVerdict(ui::DragOverReply::Unhandled);
+        return ui::DragOverReply::Unhandled;
+    }
+
     SyncRows();
     const AnimationGraphMember* const parameter = DraggedParameter(*drag);
     if (parameter == nullptr || !CanPlace(*parameter, spot.graph)) {
@@ -198,7 +204,7 @@ bool AnimationGraphMembersView::DropMember(GraphCanvas& canvas, const GraphDropS
                                            const ui::DragEvent& event) noexcept {
     const auto* drag =
         ui::DragOperationCast<AnimationGraphMemberDragOperation>(event.operation.Get());
-    if (!started_ || drag == nullptr) {
+    if (!started_ || drag == nullptr || spot.node) {
         return false;
     }
 
