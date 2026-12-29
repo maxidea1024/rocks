@@ -32,9 +32,10 @@ constexpr StringView GrassMaterialHashDomain = "RocksTerrainGrassMaterial";
 // 다른 필드에서 계산한 테이블과 쿠킹 데이터다. 저장이나 쿠킹이 다시 채워, 넣으면 뜻이 같은
 // instance의 해시가 달라진다.
 constexpr StringView GrassMaterialComputedFields[] = {
-    "subsurfaceProfiles",   "textureSamplingScales",   "layerTextures",
-    "layerCollections",     "layerSubsurfaceProfiles", "layerSparseVolumeTextures",
-    "layerVirtualTextures", "layerToonProfiles",       "layerSpecularProfiles",
+    "subsurfaceProfiles",        "layerTextures",
+    "layerCollections",          "layerSubsurfaceProfiles",
+    "layerSparseVolumeTextures", "layerVirtualTextures",
+    "layerToonProfiles",         "layerSpecularProfiles",
     "staticPermutation",
 };
 

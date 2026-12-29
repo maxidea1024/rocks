@@ -4044,6 +4044,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::RootMotionModifierFixture",
+      "id": "0bbb82dde56545dd9fec9a66e57cc71c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::SaveActor",
       "id": "97e5577857f34e8fbb7f65c81891e444",
       "aliases": [],

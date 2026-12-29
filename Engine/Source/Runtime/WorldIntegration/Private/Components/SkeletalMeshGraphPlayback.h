@@ -30,7 +30,7 @@
 
 namespace rocks {
 
-class CurveSet;
+class PoseChannels;
 class RequiredBones;
 struct AnimationLayerResult;
 struct SkinnedMeshShared;
@@ -45,7 +45,7 @@ struct SkinnedMeshShared;
 //   if (auto started = playback.Start(mesh, initialValues); !started) { ... }
 //   if (auto updated = playback.Update(step); !updated) { ... }            // 프레임마다
 //   if (auto kept = playback.KeepEvents(); !kept) { ... }
-//   if (auto evaluated = playback.Evaluate(required, options, local, curves); !evaluated) { ... }
+//   if (auto evaluated = playback.Evaluate(required, options, local, channels); !evaluated) { ... }
 //
 // 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: World의 게임 스레드에서만 쓴다.
 class SkeletalMeshGraphPlayback {
@@ -257,9 +257,9 @@ public:
     // --- 평가 ---
 
     // 마지막 갱신의 자세를 local의 required 평가 목록 칸에 쓴다. 오류:
-    // AnimationGraphInstance::Evaluate와 같다. 실패하면 local과 curves는 그대로다.
+    // AnimationGraphInstance::Evaluate와 같다. 실패하면 local과 channels는 그대로다.
     Result<void> Evaluate(const RequiredBones& required, const AnimationGraphEvaluation& options,
-                          Span<Transform3f> local, CurveSet& curves) noexcept;
+                          Span<Transform3f> local, PoseChannels& channels) noexcept;
 
 private:
     // 경로의 앞이다. 주 재생이면 비어 있다.

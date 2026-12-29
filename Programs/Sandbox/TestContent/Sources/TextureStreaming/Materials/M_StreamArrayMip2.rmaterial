@@ -1,0 +1,141 @@
+// Texture streaming test: panel ArrayMip2 (Docs/Design/TextureStreaming 5.9.2).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "26453d0d-5f43-52bd-8f70-0d21024ff760",
+    "graphs": [
+      {
+        "id": "26453d0d-5f43-52bd-8f70-0d21024ff760",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "42588637-1ae3-51de-8e81-f08f9311164a",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "bfb7436d-4d21-5033-8d83-9c49f76f47f8",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 1.0,
+                "vTiling": 1.0
+              }
+            }
+          },
+          {
+            "id": "2480037c-d8dc-52b9-8ee9-fd672f163c68",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "743cfd12-de38-5c1c-a9a3-6e66bf830b4b",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 2.0
+              }
+            }
+          },
+          {
+            "id": "c88450ad-bd29-5909-a256-1457fb8029d9",
+            "type": "Material.TextureSampleParameter2DArray",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleParameter2DArrayProperties",
+              "value": {
+                "texture": {
+                  "assetId": "3b35c3e1-ffb5-5940-848a-c9abadb9ff40",
+                  "expectedClass": "Texture2DArray"
+                },
+                "samplerType": "Color",
+                "parameterName": "Map",
+                "parameterId": "1183a8b1-01e8-56ff-b103-724893d9e860",
+                "samplerSource": "FromTextureAsset",
+                "mipValueMode": "MipLevel",
+                "constMipValue": 2
+              }
+            }
+          },
+          {
+            "id": "97172c53-7f91-5bc3-8a05-d6ad42ecef11",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "bfb7436d-4d21-5033-8d83-9c49f76f47f8",
+              "Result"
+            ],
+            "to": [
+              "2480037c-d8dc-52b9-8ee9-fd672f163c68",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "743cfd12-de38-5c1c-a9a3-6e66bf830b4b",
+              "Result"
+            ],
+            "to": [
+              "2480037c-d8dc-52b9-8ee9-fd672f163c68",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "2480037c-d8dc-52b9-8ee9-fd672f163c68",
+              "Result"
+            ],
+            "to": [
+              "c88450ad-bd29-5909-a256-1457fb8029d9",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "c88450ad-bd29-5909-a256-1457fb8029d9",
+              "RGB"
+            ],
+            "to": [
+              "97172c53-7f91-5bc3-8a05-d6ad42ecef11",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "97172c53-7f91-5bc3-8a05-d6ad42ecef11",
+              "Result"
+            ],
+            "to": [
+              "42588637-1ae3-51de-8e81-f08f9311164a",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

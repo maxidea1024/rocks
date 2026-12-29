@@ -47,7 +47,7 @@ Result<void> AppendFloats(AnimationValueSlot value, uint32 count, String& out) n
 }
 
 Result<void> AppendName(AnimationValueSlot value, NamePool& names, String& out) noexcept {
-    const auto name = names.TryFindDisplay(value.NameId(), value.NameNumber());
+    const auto name = value.FindName(names);
     if (!name || name.Value().IsNone()) {
         return out.TryAppend("None");
     }

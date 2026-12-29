@@ -28,7 +28,7 @@ Result<void> SkeletalMeshDebugCurves::Show(const CurveSet& animated) noexcept {
 }
 
 const CurveSet& SkeletalMeshComponent::ShownCurves() const noexcept {
-    return debugCurves_ ? debugCurves_->shown : clipCurves_;
+    return debugCurves_ ? debugCurves_->shown : ShownChannels().curves;
 }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -77,7 +77,7 @@ Result<void> SkeletalMeshComponent::DebugOverrideCurves(Span<const CurveValue> v
 }
 
 Span<const CurveValue> SkeletalMeshComponent::DebugAnimatedCurves() const noexcept {
-    return clipCurves_.Values();
+    return ShownChannels().curves.Values();
 }
 
 void SkeletalMeshComponent::ShowDebugCurves() noexcept {
@@ -85,7 +85,7 @@ void SkeletalMeshComponent::ShowDebugCurves() noexcept {
         return;
     }
 
-    if (auto shown = debugCurves_->Show(clipCurves_); !shown) {
+    if (auto shown = debugCurves_->Show(ShownChannels().curves); !shown) {
         Log::Warning(skeletal_mesh_debug_curves::LogSkeletalMeshDebugCurves,
                      "The curve overrides of skinned mesh {Mesh} could not be shown: {Error}",
                      GetSkinnedAsset().asset, ErrorCodeName(shown.Error()));

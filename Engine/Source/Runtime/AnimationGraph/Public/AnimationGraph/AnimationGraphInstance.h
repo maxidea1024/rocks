@@ -22,7 +22,9 @@
 #include <AnimationRuntime/ClipEventFilterContext.h>
 #include <AnimationRuntime/ClipEventHit.h>
 #include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlender.h>
 #include <AnimationRuntime/Pose.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
@@ -56,7 +58,8 @@ inline constexpr uint32 AnimationPoseCaptureEvaluations = 60;
 #endif
 
 // 캐릭터 하나가 재생하는 그래프다(Docs/Design/AnimationGraph 14.4절). 갱신에서 시간을 옮기고
-// 이벤트와 root motion을 모으고, 평가에서 자세와 커브를 만든다. 갱신만 하고 평가를 건너뛰어도 된다.
+// 이벤트와 root motion을 모으고, 평가에서 자세와 커브와 속성을 만든다. 갱신만 하고 평가를
+// 건너뛰어도 된다.
 //
 // 메시 하나에 묶인다. 메시나 그래프가 바뀌면 연결과 인스턴스를 새로 만든다. LOD가 바뀌는 것은
 // 평가할 때 주는 본이 바뀔 뿐이라 그대로 쓴다.
@@ -69,7 +72,7 @@ inline constexpr uint32 AnimationPoseCaptureEvaluations = 60;
 //   step.deltaSeconds = deltaSeconds;
 //   if (auto set = instance.SetParameters(parameters); !set) { return set; }
 //   if (auto updated = instance.Update(step); !updated) { return updated; }
-//   if (auto evaluated = instance.Evaluate(required, pose, curves); !evaluated) { ... }
+//   if (auto evaluated = instance.Evaluate(required, pose, channels); !evaluated) { ... }
 //
 // 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: 한 번에 한 스레드만 쓴다. 만들고 지우는 것은
 // 게임 스레드에서 한다.
@@ -150,14 +153,14 @@ public:
     // 갱신이 성공할 때까지 평가가 실패한다.
     Result<void> Update(const AnimationGraphStep& step) noexcept;
 
-    // 마지막 갱신의 자세와 커브를 쓴다. 갱신한 적이 없으면 참조 pose와 빈 커브다. pose는 required의
-    // 평가 목록 칸만 쓴다.
+    // 마지막 갱신의 자세와 커브와 속성을 쓴다. 갱신한 적이 없으면 참조 pose이고 channels는 비어
+    // 있다. pose는 required의 평가 목록 칸만 쓴다.
     //
     // options.isQuery면 관성을 뺀 자세를 주고, 다음 갱신과 평가의 결과를 바꾸지 않는다.
     //
-    // 오류: 마지막 갱신이 실패했음 NotReady, 할당 실패. 실패하면 pose와 curves는 그대로다.
+    // 오류: 마지막 갱신이 실패했음 NotReady, 할당 실패. 실패하면 pose와 channels는 그대로다.
     // 계약(ROCKS_ASSERT): pose는 연결의 본으로 맞춰 두었다(Pose::Reset).
-    Result<void> Evaluate(const RequiredBones& required, Pose& pose, CurveSet& curves,
+    Result<void> Evaluate(const RequiredBones& required, Pose& pose, PoseChannels& channels,
                           const AnimationGraphEvaluation& options = {}) noexcept;
 
     // 처음 상태로 되돌린다. 파라미터와 바꾼 레이어는 그대로다. 기다리던 레이어는 끼운다. 할당하지
@@ -468,7 +471,8 @@ private:
     Array<Transform3f> component_;
     Array<Transform3f> baseLocal_;
     Array<Transform3f> workPose_;
-    CurveSet baseCurves_;
+    PoseChannels baseChannels_;
+    AnimationAttributeBlender attributeBlender_;
 
     // 물러난 단위의 연결이다. 같은 것은 한 번만 있다.
     Array<SharedPtr<const AnimationGraphBinding>> retiredLayers_;

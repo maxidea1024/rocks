@@ -62,11 +62,6 @@ TemporalUpscalerMethod WantedTemporalUpscaler(const PostSettings& post) noexcept
                : post.temporalUpscaler;
 }
 
-bool UsesTemporalUpsampling(const PostSettings& post) noexcept {
-    return post.temporalUpsampling || post.temporalUpscaler != TemporalUpscalerMethod::Builtin ||
-           post.antiAliasing == AntiAliasingMethod::TemporalSuperResolution;
-}
-
 bool DefersSeparateTranslucency(const TemporalUpscalerAvailability& availability,
                                 TemporalUpscalerMethod method, uint32 sampleCount) noexcept {
     const uint32 index = static_cast<uint32>(method);

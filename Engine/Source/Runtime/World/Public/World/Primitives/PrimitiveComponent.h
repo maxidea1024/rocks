@@ -2060,10 +2060,6 @@ protected:
         return applyingPhysicsResult_;
     }
 
-    // 지금 MoveComponent가 옮기는 중이면 그 teleport 방식, 밖이면 None이다(7.1.10절 — 자손의
-    // transform hook에서도 같다).
-    static TeleportMode CurrentMoveTeleport() noexcept;
-
     // MoveComponent가 참을 돌려줄 때(움직임 없는 이동의 참 포함 — UE MoveComponentImpl 반환 값)
     // 끝에서 부른다. teleport는 그 이동의 방식이다. 기본은 무동작이다(SkeletalMeshComponent
     // 순간이동 통지 — PhysicsModule 9.5절 10).

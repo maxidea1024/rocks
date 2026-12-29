@@ -95,9 +95,7 @@ render::RenderReflectionCaptureDesc SpecifiedCaptureDesc(uint32 side,
     desc.influenceRadius = CaptureRadius;
     desc.source = render::RenderReflectionCaptureSource::SpecifiedCubemap;
     desc.cubemapMips = SpecifiedCaptureCubeMips;
-    if (side == 0 && frame == SpecifiedCaptureFrame::LeftRejected) {
-        desc.cubemapMips = SpecifiedCaptureCubeMips + 1;
-    } else if (side == 0 && frame == SpecifiedCaptureFrame::SceneFaces) {
+    if (side == 0 && frame == SpecifiedCaptureFrame::SceneFaces) {
         // 벽 앞에서 찍어 +X face 가운데에 벽만 보인다.
         desc.source = render::RenderReflectionCaptureSource::CapturedScene;
         desc.position = Vec3d(WallDistance - 100.0, -(WallInner + WallOuter) * 0.5, 0.0);
@@ -176,7 +174,7 @@ void CheckSpecifiedCaptureScene(const SpecifiedCaptureImages& images, DecalCheck
     check(kept <= KeptRelative, "scene SC keeps the old captures when the capture array grows");
     check(color <= ColorRelative, "scene SC captures the cubemap again once its texture is ready");
     check(rejected <= PlainTolerance,
-          "scene SC rejects a cubemap whose declared mips differ from its texture");
+          "scene SC rejects a specified cubemap whose texture does not have six faces");
     check(stayed <= KeptRelative, "scene SC rejection leaves the other capture alone");
 
     // +X face 가운데 네 texel이다(벽의 법선은 -X라 방향 광원의 NoL이 어디서나 같다).

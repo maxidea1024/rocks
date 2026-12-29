@@ -338,6 +338,24 @@ public:
         return GraphSchema::AdjustPastedNodes(view, context, source, allocator, nodes);
     }
 
+    // 다른 에셋에서 온 노드를 고치는 hook이다(GD-V185): foreignPasteType 종류의 속성을 비우고 온
+    // 곳과 붙이는 곳을 적어 둔다.
+    Result<void> AdjustForeignNodes(Guid sourceAsset, Guid targetAsset, Allocator& allocator,
+                                    Span<GraphNode> nodes) const noexcept override {
+        ++foreignPastes;
+        foreignSource = sourceAsset;
+        foreignTarget = targetAsset;
+        for (GraphNode& node : nodes) {
+            if (foreignPasteType.IsValid() && node.type == foreignPasteType) {
+                node.properties.bytes.Clear();
+            }
+        }
+
+        return foreignPasteError != ErrorCode::None
+                   ? Result<void>::Failure(foreignPasteError)
+                   : GraphSchema::AdjustForeignNodes(sourceAsset, targetAsset, allocator, nodes);
+    }
+
     bool AllowExternalEdgeReconnect() const noexcept override {
         return reconnectExternal;
     }
@@ -447,6 +465,12 @@ public:
     void (*onPasteContext)(void* user, const GraphPasteContext& context) noexcept = nullptr;
     void* pasteContextUser = nullptr;
     ErrorCode pasteAdjustError = ErrorCode::None;
+    // AdjustForeignNodes hook의 시험용이다.
+    Name foreignPasteType;
+    ErrorCode foreignPasteError = ErrorCode::None;
+    mutable uint32 foreignPastes = 0;
+    mutable Guid foreignSource;
+    mutable Guid foreignTarget;
     bool reconnectExternal = false;
     PinTypeTable table{Span<const PinTypeInfo>(TestPinTypeInfos, TestPinTypeCount)};
     TestNormalize mode = TestNormalize::Default;

@@ -36,7 +36,7 @@ struct ShownScene : LayerScene {
         const OffsetInput input{x};
         AnimationGraphEvaluation options;
         return Update(0.125) && options.inputs.Add(input) &&
-               graph->Evaluate(clips.required, pose, poseCurves, options).IsOk();
+               graph->Evaluate(clips.required, pose, poseChannels, options).IsOk();
     }
 
     template <typename View = OffsetView>

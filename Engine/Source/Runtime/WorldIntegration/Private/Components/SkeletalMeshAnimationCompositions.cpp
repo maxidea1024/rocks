@@ -8,6 +8,7 @@
 #include <Animation/Composition/AnimationComposition.h>
 #include <Animation/Composition/CompositionBlendMode.h>
 #include <AnimationRuntime/AdditiveEvaluation.h>
+#include <AnimationRuntime/Composition/AnimationSlotOptions.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -167,7 +168,8 @@ bool IsBeingDestroyed(const SkeletalMeshComponent& owner) noexcept {
 // 시간을 진행하는 컴포넌트인지다(6.9절).
 bool CanPlay(const SkeletalMeshComponent& owner) noexcept {
     return owner.IsRegistered() && owner.EnablesAnimation() &&
-           owner.LeaderPoseComponent().IsNull() && !IsBeingDestroyed(owner);
+           owner.LeaderPoseComponent().IsNull() && owner.PoseSource().IsNull() &&
+           !IsBeingDestroyed(owner);
 }
 
 // 기다리던 재생을 시작하지 못한 오류의 이유다.
@@ -725,14 +727,15 @@ SkeletalMeshAnimationCompositions::PrepareLayers(const SkeletalMeshComponent& ow
     return slotLayers_.SkipCovered(player_);
 }
 
-Result<void> SkeletalMeshAnimationCompositions::EvaluateLayers(const SkeletalMeshComponent& owner,
-                                                               const SkinnedMeshShared& mesh,
-                                                               const RequiredBones& required,
-                                                               Span<Transform3f> local,
-                                                               CurveSet& curves) noexcept {
+Result<void> SkeletalMeshAnimationCompositions::EvaluateLayers(
+    const SkeletalMeshComponent& owner, const SkinnedMeshShared& mesh,
+    const RequiredBones& required, const AnimationAttributeBlendModeTable* attributeModes,
+    Span<Transform3f> local, PoseChannels& channels) noexcept {
+    AnimationSlotOptions options;
     // root의 움직임을 Actor에 쓰거나 버리면 pose의 root를 고정한다(8.3절).
-    const bool locksRoot = owner.RootMotionMode() != RootMotionMode::None;
-    return slotLayers_.Evaluate(mesh, required, player_, locksRoot, local, curves);
+    options.extractRootMotion = owner.RootMotionMode() != RootMotionMode::None;
+    options.attributeModes = attributeModes;
+    return slotLayers_.Evaluate(mesh, required, player_, options, local, channels);
 }
 
 Result<float>

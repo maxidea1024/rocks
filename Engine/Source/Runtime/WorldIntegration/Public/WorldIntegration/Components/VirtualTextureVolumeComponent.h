@@ -89,8 +89,10 @@ public:
     }
 
     // 세계 상자 world에 닿는 곳을 다시 그린다. 렌더러가 스스로 알지 못하는 변화(동적 머티리얼의
-    // 파라미터 등) 뒤에 부른다. 다시 그릴 때까지 옛 그림이 보인다. 비었거나 유한하지 않은 상자,
-    // 아직 장면에 없는 볼륨이면 무동작이다(장면에 들어갈 때 처음부터 그린다).
+    // 파라미터 등) 뒤에 부른다. 다시 그릴 때까지 옛 그림이 보인다. 동적 머티리얼에 준 텍스처가 아직
+    // 올라오지 않았으면 우선 앞 텍스처로 그리고, 올라왔을 때 렌더러가 스스로 다시 그린다(또 부르지
+    // 않아도 된다). 비었거나 유한하지 않은 상자, 아직 장면에 없는 볼륨이면 무동작이다(장면에 들어갈
+    // 때 처음부터 그린다).
     void Invalidate(const Box<double>& world,
                     render::VirtualTextureInvalidatePriority priority =
                         render::VirtualTextureInvalidatePriority::Normal) noexcept;

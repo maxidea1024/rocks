@@ -616,8 +616,8 @@ TEST(MaterialCustom_CodeInHash) {
     CHECK(first == again);
 }
 
-// V13 우회 사례: 줄 잇기·닫히지 않은 주석·문자열·코드 안 # 지시·## 연산자·_Pragma·열린 중괄호,
-// 정의 값의 주석·예약 이름.
+// V13 우회 사례: 줄 잇기·닫히지 않은 주석·문자열·문자 리터럴·코드 안 # 지시·## 연산자·_Pragma·열린
+// 중괄호, 정의 값의 주석·예약 이름.
 TEST(MaterialCustom_CodeRuleBypasses) {
     TranslatorEnv env;
     REQUIRE(env.ready);
@@ -637,6 +637,18 @@ TEST(MaterialCustom_CodeRuleBypasses) {
         {"stat\\\nic float g; return g;", "Custom HLSL code must not contain line continuations"},
         {"/* *\\\r\n/ return 0; } cbuffer E { float4 x; }; float3 F() { return 0;",
          "Custom HLSL code must not contain line continuations"},
+        // 컴파일러는 \ 와 줄 끝 사이의 공백을 세지 않고, \r 하나도 줄 끝으로 본다.
+        {"stat\\ \nic float g; return g;", "Custom HLSL code must not contain line continuations"},
+        {"stat\\\t\v\f\ric float g; return g;",
+         "Custom HLSL code must not contain line continuations"},
+        // 문자 리터럴의 따옴표는 문자열을 열지 않는다.
+        {"uint a = '\"'; static float g; uint b = '\"'; return g;",
+         "Custom HLSL code must not contain 'static'"},
+        {"uint a = '\\''; static float g; uint b = '\\''; return g;",
+         "Custom HLSL code must not contain 'static'"},
+        {"return 1; // done\rstatic float g;", "Custom HLSL code must not contain 'static'"},
+        {"uint a = 'x; return a;", "Custom HLSL code must not contain an unterminated string"},
+        {"uint a = 'x\r'; return a;", "Custom HLSL code must not contain an unterminated string"},
         {"return 1; /* open", "Custom HLSL code must not contain an unterminated comment"},
         {"return StringLength(\"open);",
          "Custom HLSL code must not contain an unterminated string"},
@@ -749,7 +761,7 @@ TEST(MaterialCustom_ClipTokens) {
     };
 
     CHECK(translated("// no discard here\nconst float discardMask = 1; return 1;"));
-    CHECK(translated("const float clipped = 1; return clipped;"));
+    CHECK(translated("const float clipped = abs(1); return clipped;"));
     CHECK(!translated("clip (-1); return 1;"));
     CHECK(!translated("clip/**/(-1); return 1;"));
     CHECK(!translated("if (true) discard; return 1;"));

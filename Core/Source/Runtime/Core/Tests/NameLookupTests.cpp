@@ -268,6 +268,47 @@ TEST(NameFind_CaseVariantReturnsFirstPublishedDisplay) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+TEST(NameFind_IdentityGivesTheFirstDisplay) {
+    SystemAllocator allocator;
+    const uint64 masks[] = {0, NumericLimits<uint64>::Max()};
+    for (const uint64 mask : masks) {
+        NamePool pool(allocator);
+        CHECK(pool.TryFindIdentity(1, 0).Error() == ErrorCode::ShuttingDown);
+        NamePoolConfig config;
+        config.hashMask = mask;
+        REQUIRE(pool.Initialize(config));
+        const StringView texts[] = {"Actor",   "ACTOR_7", "actor_7", "Other", "actor",
+                                    "Other_7", "nOnE",    "none_3",  "NONE_3"};
+        // 같은 이름 가운데 처음 게시한 것의 번호다. 번호 없는 None은 정적 "None"이다.
+        const usize firsts[] = {0, 1, 1, 3, 0, 5, NumericLimits<usize>::Max(), 7, 7};
+        constexpr usize Count = sizeof(firsts) / sizeof(firsts[0]);
+        Name names[Count];
+        for (usize index = 0; index < Count; ++index) {
+            auto name = pool.TryIntern(texts[index]);
+            REQUIRE(name);
+            names[index] = name.Value();
+        }
+
+        for (usize index = 0; index < Count; ++index) {
+            auto found = pool.TryFindIdentity(names[index].id, names[index].number);
+            REQUIRE(found);
+            CHECK(found.Value() == names[index]);
+            const usize first = firsts[index];
+            CHECK(SameFields(found.Value(), first < Count ? names[first] : Name{}));
+        }
+
+        // 번호가 다르면 그런 이름을 만든 적이 없다.
+        CHECK(pool.TryFindIdentity(names[0].id, 9).Error() == ErrorCode::NotFound);
+        CHECK(pool.TryFindIdentity(0, 9).Error() == ErrorCode::NotFound);
+        CHECK(pool.TryFindIdentity(NumericLimits<uint64>::Max(), 0).Error() == ErrorCode::NotFound);
+        CHECK(pool.Stats().entryCount == Count);
+        REQUIRE(pool.Shutdown());
+        CHECK(pool.TryFindIdentity(0, 0).Error() == ErrorCode::ShuttingDown);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(NameFind_NoneRulesNeedNoEntry) {
     SystemAllocator allocator;
     {
@@ -786,43 +827,6 @@ TEST(NameTextSplit_FollowsUe58NumberBounds) {
         REQUIRE(pool.Shutdown());
     }
     CHECK(allocator.Stats().liveAllocations == 0);
-}
-
-// 비교 id와 번호만으로 처음 게시한 표시를 찾는다.
-TEST(NamePool_FindsTheDisplayOfAnId) {
-    SystemAllocator allocator;
-    for (const uint64 mask : HashMasks) {
-        NamePool pool(allocator);
-        NamePoolConfig config;
-        config.hashMask = mask;
-        REQUIRE(pool.Initialize(config));
-        const auto first = pool.TryIntern("Walk");
-        const auto other = pool.TryIntern("WALK");
-        const auto numbered = pool.TryIntern("walk_3");
-        const auto unrelated = pool.TryIntern("Run");
-        const auto none = pool.TryIntern("none_2");
-        REQUIRE(first && other && numbered && unrelated && none);
-        const auto shows = [&pool](Name name, StringView expected) noexcept {
-            const auto found = pool.TryFindDisplay(name.id, name.number);
-            return found && found.Value() == name && DisplayIs(pool, found.Value(), expected);
-        };
-        CHECK(shows(first.Value(), "Walk") && shows(other.Value(), "Walk"));
-        CHECK(shows(numbered.Value(), "walk_3") && shows(unrelated.Value(), "Run") &&
-              shows(none.Value(), "none_2"));
-        const auto empty = pool.TryFindDisplay(0, 0);
-        CHECK(empty && SameFields(empty.Value(), Name{}));
-
-        // 번호가 다르거나 없는 이름이다. 찾기는 pool을 바꾸지 않는다.
-        const NamePoolStats before = pool.Stats();
-        const auto missing = pool.TryFindDisplay(first.Value().id, 9);
-        const auto unknown = pool.TryFindDisplay(NumericLimits<uint64>::Max(), 0);
-        CHECK(!missing && missing.Error() == ErrorCode::NotFound);
-        CHECK(!unknown && unknown.Error() == ErrorCode::NotFound);
-        CHECK(SameStats(before, pool.Stats()));
-        REQUIRE(pool.Shutdown());
-        const auto closed = pool.TryFindDisplay(first.Value().id, 0);
-        CHECK(!closed && closed.Error() == ErrorCode::ShuttingDown);
-    }
 }
 
 } // namespace name_lookup_tests_file

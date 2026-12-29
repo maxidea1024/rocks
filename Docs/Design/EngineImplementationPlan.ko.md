@@ -28,7 +28,7 @@ STL 비사용 Core · Object와 점진 GC · 단일 UI 툴킷 에디터 · GPU-d
 
 **1.13 공간 질의 전략:** 사용자 결정(2026-11-18)으로 공간 질의를 UE 5.8.4와 같은 방식으로 나눈다. 형상 기반 게임플레이 질의(trace·sweep·overlap)는 Jolt scene query를 쓰고, 비충돌 2D 해시 SpatialQueryService는 폐기한다. 이동 primitive–local light 상호작용과 CPU 판정 경로의 그림자 caster 수집은 [공간 인덱스 설계](SpatialIndex.ko.md)의 Loose Octree(primitive 인스턴스와 local light 인스턴스)로 한다. 매 프레임 가시성은 평면 SoA, 정적·대량 instance는 계층 공간 해시를 유지하며, 네트워크 관심·대량 군중용 2D 격자는 필요해질 때 도입한다. 3.1·10.4·31(R21)·33.10·33.18절을 개정한다.
 
-**1.14 텍스처 스트리밍 표본 해상도:** [텍스처 스트리밍](TextureStreaming.ko.md) 결정 T1(2026-11-19 확정)에 따라 9.5절의 desired mip 입력 "render resolution"을 표본 해상도(렌더 폭 × 2^(−텍스처 mip bias))로 바꾼다. temporal upscale에서는 출력 해상도, Native·Spatial에서는 렌더 해상도와 같아진다. 개정 범위는 9.5절이다.
+**1.14 텍스처 스트리밍 표본 해상도:** [텍스처 스트리밍](TextureStreaming/README.ko.md) 결정 T1(2026-11-19 확정)에 따라 9.5절의 desired mip 입력 "render resolution"을 표본 해상도(렌더 폭 × 2^(−텍스처 mip bias))로 바꾼다. temporal upscale에서는 출력 해상도, Native·Spatial에서는 렌더 해상도와 같아진다. 개정 범위는 9.5절이다.
 
 **1.15 에디터 내 실행 이름 Tryout:** 사용자 결정(2026-11-19)으로 UE PIE에 대응하는 Rocks 기능 이름을 Tryout으로 정한다. 이름의 뜻·표기 규칙·변형 이름·버린 후보는 22.6절에 둔다. 이 문서와 Docs/Design의 다른 설계 문서, Docs/Implementation의 개념 표기를 함께 바꾸었다. 이어서 코드 식별자도 바꾸었다: 필드 지정자·`FieldFlags` 값 `NonPIEDuplicateTransient` → `NonTryoutDuplicateTransient`(비트 32는 그대로), 텍스트 용도 `TextUse::PieCopy` → `TextUse::TryoutCopy`, 그것을 설명하는 Docs/Implementation 표기와 게임 템플릿 README. 하위호환 별칭은 두지 않는다. 옛 지정자 이름은 MetaCompiler가 알 수 없는 지정자로 거부한다.
 
@@ -257,6 +257,7 @@ Apple은 Windows용 Metal 제작 도구와 macOS/Windows용 Metal Shader Convert
 | World | AssetRuntime, ObjectRuntime, Task, SpatialIndex | Entity/Component, Scene Graph, Cell, 게임플레이 공간 질의 진입점(물리 scene query 전달, 10.4절), 시스템 실행 순서 |
 | RHI | Core, Task, graphics SDK adapter | device·offscreen은 Window 불필요, interactive swapchain만 Window 사용. World·Object 없음 |
 | RenderGraph / Renderer | RHI, Task, Core, RenderData, SpatialIndex | pass·GPU Scene·조명·메시·visibility 판정 인덱스·광원 상호작용 옥트리 인스턴스. World 순회 없음 |
+| TextureStreaming | Core, Task, Texture, RenderData, RenderBase | 상주 계획(텍스처마다 몇 mip을 올릴지, 장치 없음)과 mip 전송(렌더 lane과 장치를 쓴다)([텍스처 스트리밍](TextureStreaming/README.ko.md)). World를 모르며, 연결은 WorldIntegration이 한다 |
 | MaterialSchema / Compiler / Runtime | Core·Schema / Host ShaderWorker / RenderData·RHI | graph 계약·host 컴파일·cooked 실행 분리; 14.6절 세부 의존 |
 | Physics / Audio / Navigation | Core, Task, 각 vendor adapter | 독립 네이티브 runtime. Entity/Renderer 내부 주소 없음. Jolt 타입과 좌표·단위 변환은 Physics adapter 내부에 한정([물리 어댑터 경계](PhysicsJoltAdapter.ko.md)) |
 | Animation / VFX | Core, Task, Asset 데이터 및 해당 backend | 데이터 처리·실행. World 연결은 통합 계층에서 수행 |
@@ -279,7 +280,7 @@ Core/Source/Runtime/      Base  PlatformBase  Core  Task  IO  Trace  MetaSchema 
                           ObjectRuntime/{Registry,Reflection,GC}  ObjectSerialization
 Core/Source/Developer/    TestSupport
 Engine/Source/Runtime/    AssetRuntime  World  WorldIntegration  Gameplay  SpatialIndex
-                          RHI/{Null,D3D11,D3D12,Vulkan,Metal,OpenGL}  RenderGraph  Renderer
+                          RHI/{Null,D3D11,D3D12,Vulkan,Metal,OpenGL}  RenderGraph  Renderer  TextureStreaming
                           MaterialSchema  MaterialRuntime  MaterialAssetBridge
                           Physics  Animation  Audio  Navigation  Network  AI  VFX  UiCore  UiFramework  TextLayout  UiRender  UiWidget  UiScreens  ScriptRuntime
 Engine/Source/Editor/     Backend  Framework  Material
@@ -872,7 +873,7 @@ ReadyMask는 target capability의 부분집합이어야 한다. DedicatedServer 
 
 Rocks는 **일반 mip streaming을 M3/M4 필수 기능**으로 구현한다. M3에 mip cook·비동기 IO·상주 교체, M4에 다중 view·예산·취소·회귀를 완료한다. VirtualTexture의 tile/page streaming은 후속이다. Core/Object는 `rocks::AssetId`·lease·취소·세대 계약과 CPU fake만 구현하며 실제 GPU는 RHI 착수 이후 연결한다.
 
-cooker는 dimension·format·색공간·mip 수·크기/offset/hash·압축 단위·resident tail과 색/normal/mask 필터·alpha coverage를 기록한다. UV density·material UV scale·bounds·view 거리/투영·표본 해상도(렌더 폭 × 2^(−텍스처 mip bias), [텍스처 스트리밍](TextureStreaming.ko.md) 결정 T1)로 desired mip을 산정한다. 동적 UV는 명시 scale/bias와 보수적 상한을 사용한다. editor/game/capture/split-screen 수요는 priority·hysteresis로 조정한다. 공개 개요를 참고한 자체 설계다. [S65](https://dev.epicgames.com/documentation/en-us/unreal-engine/texture-streaming-overview-for-unreal-engine)
+cooker는 dimension·format·색공간·mip 수·크기/offset/hash·압축 단위·resident tail과 색/normal/mask 필터·alpha coverage를 기록한다. UV density·material UV scale·bounds·view 거리/투영·표본 해상도(렌더 폭 × 2^(−텍스처 mip bias), [텍스처 스트리밍](TextureStreaming/README.ko.md) 결정 T1)로 desired mip을 산정한다. 동적 UV는 명시 scale/bias와 보수적 상한을 사용한다. editor/game/capture/split-screen 수요는 priority·hysteresis로 조정한다. 공개 개요를 참고한 자체 설계다. [S65](https://dev.epicgames.com/documentation/en-us/unreal-engine/texture-streaming-overview-for-unreal-engine)
 
 GPU 상주·pin 예약분, IO/decode staging, upload bandwidth·동시 요청, 구/신 allocation의 **temporary peak**를 각각 제한한다. sampler LOD clamp를 메모리 회수로 집계하지 않는다. reduced-mip allocation 교체 또는 backend residency를 사용하고 minLOD/SRV·descriptor snapshot을 frame 경계에서 갱신한다. IO 완료만으로 GPU resident를 선언하지 않는다.
 

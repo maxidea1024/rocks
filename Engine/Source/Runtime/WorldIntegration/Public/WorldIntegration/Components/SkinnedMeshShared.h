@@ -61,10 +61,11 @@ struct SkinnedMeshLodInfo {
 // 수명: 할당기는 이 객체보다 오래 살아야 한다. 스레드: 만든 뒤에는 여러 스레드가 읽어도 된다.
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
-        : bones(allocator), skeletonBones(allocator), linkedCurves(allocator), boneMasks(allocator),
-          slotGroups(allocator), renderSlotMaterials(allocator), morphCurves(allocator),
-          materialCurves(allocator), lods(allocator), lodThresholds(allocator),
-          inverseBindMatrices(allocator), slotBodyMaterials(allocator), cloth(allocator) {
+        : bones(allocator), skeletonBones(allocator), curveNames(allocator),
+          linkedCurves(allocator), boneMasks(allocator), slotGroups(allocator),
+          renderSlotMaterials(allocator), morphCurves(allocator), materialCurves(allocator),
+          lods(allocator), lodThresholds(allocator), inverseBindMatrices(allocator),
+          slotBodyMaterials(allocator), cloth(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -76,6 +77,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     PoseSkeleton bones;
     // 메시 스켈레톤의 본 표다(가지 마스크를 만든다 — Docs/Design/AnimationRuntime 7.9.2절).
     SkeletonBoneTable skeletonBones;
+    // 스켈레톤의 커브 이름이다. 스켈레톤에 적힌 차례다.
+    Array<Name> curveNames;
     // 본에 연결한 스켈레톤 커브다. 메시에 없는 본은 뺀다.
     Array<AnimationBoneCurve> linkedCurves;
     // 메시 스켈레톤의 블렌드 마스크다(BlendMask 방식의 프로필). 다른 방식은 bones에 있다.

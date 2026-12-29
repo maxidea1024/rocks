@@ -3,7 +3,6 @@
 
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
-#include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseBlend.h>
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Base/Compiler.h>
@@ -14,7 +13,7 @@
 namespace rocks {
 
 Result<void> AnimationGraphInstance::Evaluate(const RequiredBones& required, Pose& pose,
-                                              CurveSet& curves,
+                                              PoseChannels& channels,
                                               const AnimationGraphEvaluation& options) noexcept {
 #if ROCKS_WITH_EDITOR_DATA
     // 노드가 받는 isQuery로 정하지 않는다. 같은 전이 그래프를 되풀이하는 평가가 그 값을 켠다.
@@ -45,7 +44,7 @@ AnimationGraphInstance::EvaluateGraph(const RequiredBones& required, Pose& pose,
 
     if (status_ == Status::NeverUpdated) {
         ResetToReferencePose(bones, required.Evaluate(), pose.Local());
-        curves.Clear();
+        channels.Clear();
         return Result<void>::Success();
     }
 
@@ -57,7 +56,7 @@ AnimationGraphInstance::EvaluateGraph(const RequiredBones& required, Pose& pose,
     // 부르는 쪽에 쓰다가 실패하지 않도록 할당하는 일을 먼저 한다.
     const uint32 output = unit_->Record(0).output;
     AnimationPoseBuffer& result = buffers_.Buffer(output);
-    auto written = OverrideCurves(curves, result.Curves());
+    auto written = channels.TryAssign(result.Channels());
     if (written) {
         const Span<Transform3f> out = pose.Local();
         for (const uint16 bone : required.Evaluate()) {
@@ -68,8 +67,8 @@ AnimationGraphInstance::EvaluateGraph(const RequiredBones& required, Pose& pose,
         if (!options.isQuery) {
             // 버퍼는 앞 평가의 커브 자리를 이어받는다.
             CurveSet previous = Move(poseCurves_);
-            poseCurves_ = Move(result.Curves());
-            result.Curves() = Move(previous);
+            poseCurves_ = Move(result.Channels().curves);
+            result.Channels().curves = Move(previous);
         }
     }
 

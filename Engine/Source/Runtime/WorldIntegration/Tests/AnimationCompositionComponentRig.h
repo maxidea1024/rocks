@@ -4,6 +4,8 @@
 #include "SkinnedMeshTestSupport.h"
 
 #include <Core/Move.h>
+#include <WorldIntegration/Components/AnimationAttributeSettings.generated.h>
+#include <WorldIntegration/Components/AnimationAttributeSettings.h>
 
 // 컴포지션 컴포넌트 시험이 함께 쓰는 컴포넌트 하나와 재생 자료다(Docs/Design/AnimationComposition
 // 11.2절). 재생 자료를 ApplyLoadedAnimationComposition으로 넣으므로 loader가 없다.
@@ -30,8 +32,16 @@ constexpr uint64 Wave = 2;
 
 // HeroAsset 메시가 있는 컴포넌트 하나와 기록기다. World에 loader가 없다.
 struct Rig {
-    explicit Rig(WorldKind kind = WorldKind::Game) noexcept
+    // readsSettings면 World가 settings의 프로젝트 설정을 읽는다. 그때는 rig보다 먼저 World를
+    // 놓는다.
+    explicit Rig(WorldKind kind = WorldKind::Game, bool readsSettings = false) noexcept
         : fixture(kind), settings(fixture), assets(fixture), recorder(fixture.allocator) {
+        if (readsSettings && settings.ready) {
+            settings.ready = settings.context->RegisterSettings<AnimationAttributeSettings>() &&
+                             settings.context->Sync();
+            fixture.MakeWorld(kind, settings.context.Get());
+        }
+
         ready = fixture.registered && settings.ready && assets.ready && fixture.world &&
                 fixture.world->Initialize().IsOk();
         if (!ready) {

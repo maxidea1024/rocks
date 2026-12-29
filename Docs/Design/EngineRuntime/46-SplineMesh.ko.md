@@ -62,6 +62,7 @@ UE 경로 약어: `E/` = `Engine/Source/Runtime/Engine/`(UE 5.8), `SMC.cpp` = `E
 6. **점.** `DeformPoint(p)`는 p의 forward 축 값으로 단면을 찾고, 그 축을 0으로 둔 p를 단면으로 옮긴다.
 7. **방향.** `DeformDirection(d, v)`는 자리 d의 단면으로 법선과 tangent를 돌린다. 크기는 넣지 않고 부호만 넣는다: 배율이 음수인 축과, 경계가 뒤집힌 메시의 진행 축은 반대로 향한다. 배율이 다른 두 축에서도 역전치를 쓰지 않는 것은 UE(`SplineMeshCalcSliceRot`)와 같다. 진행 축의 부호는 UE에 없어 뒤집힌 메시의 앞뒤 면이 거꾸로 밝아진다. 거울상인 자리에서는 쌍법선의 부호도 바꾼다(ERD262).
 8. **거울상.** `IsMirroredAt(d)`는 그 자리의 단면 배율 두 값의 곱이 음수인지와, 경계 값이 뒤집혔는지(max < min) 가운데 하나만 참인지다. 배율이 도중에 0을 지나는 메시는 자리마다 다르다.
+9. **늘어난 배율.** `LargestStretch()`는 휜 메시가 원래보다 얼마나 늘어났는지다. 곡선을 33곳에서 잰 접선의 최대 길이 ÷ 메시 길이, 양 끝 단면 배율의 절댓값, 1 가운데 가장 큰 값이다. 텍스처 스트리밍이 쓴다([텍스처 스트리밍 5.7.4절](../TextureStreaming/05-MipTransfer.ko.md)).
 
 `SplineMeshSlice`는 축 벡터 셋, 배율, 원점이다. UE는 `FTransform`(quaternion)을 거친다. 방향과 up이 나란하면 X축과 Y축이 0 벡터가 되는데, quaternion으로 바꾸면 값이 정해지지 않는다. 축 벡터 그대로면 단면이 한 점으로 준다. 나란한지는 UE `GetSafeNormal`과 같이 외적의 길이 제곱이 1e-8보다 작은지로 정한다. 셰이더의 `normalize`는 0 벡터에서 값이 정해지지 않으므로, 46.8절의 셰이더도 같은 문턱값의 안전한 normalize를 쓴다(ERD237). `ToTransform()`은 회전이 필요한 곳(캡슐)이 쓰고, 나란할 때는 방향만 맞춘 회전을 준다.
 
@@ -153,7 +154,6 @@ Ignis는 정적 메시를 월드 행렬 하나로 넣는다. 이 컴포넌트는
 | `HLODLayer` override·`IsRelevantForSplinePartitioning` | CR36·CM19 |
 | `CachedMeshBodySetupGuid`·`FSplineMeshInstanceData` | 충돌은 반영 때 다시 만든다. 구성 스크립트 재실행은 필드 값이 대신한다 |
 | 소켓 | Rocks `StaticMeshComponent`에 아직 소켓 조회가 없다. 생기면 단면으로 옮긴다(`SliceAt`) |
-| 텍스처 스트리밍 배율 | 텍스처 스트리밍 단계(43.7절과 같다). 값은 휜 상자와 원래 상자 extent의 가장 큰 비다 |
 
 ### 46.10 단계, 결정, 시험
 

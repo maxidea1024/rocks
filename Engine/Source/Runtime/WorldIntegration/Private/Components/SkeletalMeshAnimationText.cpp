@@ -627,19 +627,30 @@ void SkeletalMeshComponent::DescribeSingleAnimation(SkeletalMeshAnimationText& t
 Result<void> SkeletalMeshComponent::DescribeLeader(SkeletalMeshAnimationText& text,
                                                    ObjectHandle leader,
                                                    StringBuilderBase& out) const noexcept {
-    // 처리기 안에서 부르면 leader가 이미 사라졌을 수 있다.
+    return DescribeOther(text, "Follows: ", leader, out);
+}
+
+Result<void> SkeletalMeshComponent::DescribePoseSource(SkeletalMeshAnimationText& text,
+                                                       StringBuilderBase& out) const noexcept {
+    return DescribeOther(text, "Pose given by: ", PoseSource(), out);
+}
+
+Result<void> SkeletalMeshComponent::DescribeOther(SkeletalMeshAnimationText& text, StringView title,
+                                                  ObjectHandle component,
+                                                  StringBuilderBase& out) const noexcept {
+    // 처리기 안에서 부르면 그 컴포넌트가 이미 사라졌을 수 있다.
     World* const world = HasWorld() ? &GetWorld() : nullptr;
     String path(clipLocal_.GetAllocator());
     if (world != nullptr) {
-        const auto found = world->Objects().GetObjectPath(world->Access(), leader, path);
+        const auto found = world->Objects().GetObjectPath(world->Access(), component, path);
         if (!found && found.Error() == ErrorCode::OutOfMemory) {
             return Result<void>::Failure(found.Error());
         }
     }
 
-    out.Append("Follows: ");
+    out.Append(title);
     if (path.IsEmpty()) {
-        out.AppendFormat("component #{}", leader.slot);
+        out.AppendFormat("component #{}", component.slot);
     } else {
         out.Append(path.View());
     }
@@ -678,7 +689,12 @@ SkeletalMeshComponent::DescribeAnimation(StringBuilderBase& out,
         return DescribeLeader(text, leader, out);
     }
 
-    if (animationMode_ == rocks::AnimationMode::AnimationSingleNode) {
+    if (!PoseSource().IsNull()) {
+        // 재생하던 것은 없다. 아래의 후처리는 받은 pose를 고친다.
+        if (auto described = DescribePoseSource(text, out); !described) {
+            return described;
+        }
+    } else if (animationMode_ == rocks::AnimationMode::AnimationSingleNode) {
         DescribeSingleAnimation(text, out);
     } else if (animationMode_ == rocks::AnimationMode::AnimationCustomMode) {
         out.Append("Custom");

@@ -1,5 +1,7 @@
 #include <Renderer/LightProfileAtlasGpu.h>
 
+#include "RecordedTextureImport.h"
+
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
@@ -155,10 +157,8 @@ Result<void> AddLightProfileAtlasPasses(RenderGraph& graph, PipelineCache& cache
         if (slice >= LightProfileAtlasFirstProfileSlice) {
             const LightProfileAtlasSource& profile =
                 layout.sources[slice - LightProfileAtlasFirstProfileSlice];
-            GraphImportOptions options;
-            options.mipLevels = profile.mips;
-            auto imported = graph.ImportTexture(RenderHandle{profile.texture.slot},
-                                                "LightProfileSourceTexture", options);
+            auto imported = ImportRecordedTexture(graph, profile.texture, profile.mips, 1,
+                                                  "LightProfileSourceTexture");
             if (!imported) {
                 return Result<void>::Failure(imported.Error());
             }

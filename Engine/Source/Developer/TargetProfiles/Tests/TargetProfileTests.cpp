@@ -597,6 +597,30 @@ TEST(TargetProfile_Polyte) {
     CHECK(!disabled.polyte);
 }
 
+// Control Rig의 디버그 노드는 기본으로 남고, 엔진이나 프로젝트의 프로파일이 뺀다(Docs/Design/
+// ControlRig 9.11절).
+TEST(TargetProfile_ControlRigDebugNodes) {
+    ProfileScene scene;
+    REQUIRE(scene.Ready());
+    REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", "{}"));
+    TargetProfile engine(scene.allocator);
+    TargetProfileFailure failure;
+    REQUIRE(scene.Read("Windows", engine, failure, false));
+    CHECK(engine.controlRigDebugNodes);
+    REQUIRE(
+        scene.Write("Project/TargetProfiles/Windows.json5", "{\"controlRigDebugNodes\": false}"));
+    TargetProfile project(scene.allocator);
+    REQUIRE(scene.Read("Windows", project, failure));
+    CHECK(!project.controlRigDebugNodes);
+    REQUIRE(
+        scene.Write("Engine/TargetProfiles/Windows.json5", "{\"controlRigDebugNodes\": false}"));
+    REQUIRE(
+        scene.Write("Project/TargetProfiles/Windows.json5", "{\"controlRigDebugNodes\": true}"));
+    TargetProfile restored(scene.allocator);
+    REQUIRE(scene.Read("Windows", restored, failure));
+    CHECK(restored.controlRigDebugNodes);
+}
+
 // 설정 JSON 층 도우미: 없는 파일(existed false·성공), 크기 상한(File·CapacityExceeded), JSON
 // 문법(Json·위치), 대입 진단(Text), 성공(existed true).
 TEST(TargetProfile_ConfigJsonLayer) {

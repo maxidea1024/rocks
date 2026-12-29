@@ -10,25 +10,26 @@ StagingPool::~StagingPool() noexcept {
     Clear();
 }
 
+bool StagingPool::FitsBudgetLocked(uint64 bytes) const noexcept {
+    // 더하면 넘칠 수 있으므로 남은 예산과 견준다. 예산보다 큰 staging이 혼자 있으면 이미 넘은
+    // 상태다.
+    return createdBytes_ <= budgetBytes_ && bytes <= budgetBytes_ - createdBytes_;
+}
+
 void StagingPool::TrimFreeLocked(uint64 needed) noexcept {
     // 빈 staging을 지워 예산 안에 needed byte를 둘 자리를 만든다.
-    for (usize index = 0; index < entries_.SlotCount() && createdBytes_ + needed > budgetBytes_;
-         ++index) {
-        for (auto iterator = entries_.begin(); iterator != entries_.end(); ++iterator) {
-            Entry& entry = *iterator;
-            if (entry.state == State::Free) {
-                source_.DestroyStaging(entry.memory);
-                createdBytes_ -= entry.memory.size;
-                auto removed = entries_.TryRemove(iterator.Handle());
-                (void)removed;
-                break;
-            }
+    for (usize index = 0; index < entries_.SlotCount() && !FitsBudgetLocked(needed); ++index) {
+        const Entry* entry = entries_.FindAt(index);
+        if (entry != nullptr && entry->state == State::Free) {
+            source_.DestroyStaging(entry->memory);
+            createdBytes_ -= entry->memory.size;
+            (void)entries_.TryRemove(entries_.HandleAt(index));
         }
     }
 }
 
 Result<StagingBuffer> StagingPool::Acquire(uint64 bytes) noexcept {
-    if (bytes == 0 || bytes > budgetBytes_) {
+    if (bytes == 0) {
         return Result<StagingBuffer>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -59,9 +60,10 @@ Result<StagingBuffer> StagingPool::Acquire(uint64 bytes) noexcept {
             StagingBuffer{StagingHandle{added.Value()}, reused.memory.data, reused.memory.size});
     }
 
-    if (createdBytes_ + bytes > budgetBytes_) {
+    if (!FitsBudgetLocked(bytes)) {
         TrimFreeLocked(bytes);
-        if (createdBytes_ + bytes > budgetBytes_) {
+        // 예산보다 큰 것은 혼자일 때만 만든다.
+        if (createdBytes_ != 0 && !FitsBudgetLocked(bytes)) {
             return Result<StagingBuffer>::Failure(ErrorCode::CapacityExceeded);
         }
     }
@@ -116,21 +118,41 @@ void StagingPool::AssignPending(uint64 fence) noexcept {
     }
 }
 
+void StagingPool::ClearPending() noexcept {
+    platform::LockGuard lock(gate_);
+    for (Entry& entry : entries_) {
+        entry.pending = false;
+    }
+}
+
 void StagingPool::Release(StagingHandle handle) noexcept {
     platform::LockGuard lock(gate_);
     Entry* entry = entries_.Find(handle.slot);
-    if (entry != nullptr && entry->state == State::Acquired) {
-        entry->state = State::Released;
+    if (entry == nullptr || entry->state != State::Acquired) {
+        return;
     }
+
+    if (entry->pending || entry->fence > reclaimed_) {
+        entry->state = State::Released;
+        return;
+    }
+
+    // 끝나기를 기다릴 업로드가 없다. 예산보다 큰 것은 남겨 두지 않는다.
+    entry->state = State::Free;
+    TrimFreeLocked(0);
 }
 
 void StagingPool::Reclaim(uint64 completed) noexcept {
     platform::LockGuard lock(gate_);
+    reclaimed_ = completed > reclaimed_ ? completed : reclaimed_;
     for (Entry& entry : entries_) {
         if (entry.state == State::Released && !entry.pending && entry.fence <= completed) {
             entry.state = State::Free;
         }
     }
+
+    // 예산보다 큰 staging은 남겨 두지 않는다.
+    TrimFreeLocked(0);
 }
 
 void StagingPool::Clear() noexcept {
@@ -163,6 +185,7 @@ StagingStats StagingPool::Stats() const noexcept {
     stats.createdBytes = createdBytes_;
     stats.created = created_;
     stats.reused = reused_;
+    stats.budgetBytes = budgetBytes_;
     return stats;
 }
 

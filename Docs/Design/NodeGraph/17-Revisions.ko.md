@@ -148,3 +148,7 @@
 - 개정 86(2026-12-29): 상태 그래프 화면의 설계(11.4.23절 GD-V167–GD-V177). 테두리 노드, 두 노드 사이에 놓는 노드, 화살표, 끝을 끌어 다시 잇기, 노드의 툴팁과 작은 그림, 사이에 노드를 넣는 자동 잇기, 새 탭. AnimationGraph 21.8절의 GR3–GR6, GR11, GR13에서 나옴.
 - 개정 87(2026-12-29): 도는 그래프의 화면(11.4.24절 GD-V178–GD-V183). 노드와 선의 활동, 노드 위의 글, 노드마다 크기가 다른 실행 칸, 캔버스의 알림. AnimationGraph 21.8절의 GR8–GR10에서 나옴.
 - 개정 88(2026-12-29): 노드의 표시(11.4.25절 GD-V184). 노드의 왼쪽 위 모서리에 걸친 단추 하나. AnimationGraph 21.8절의 GR14에서 나옴.
+- 개정 89(2026-12-28): `double` 배열 속성의 읽기와 쓰기(11.4.13절). 핀 타입 표는 노드 종류를 등록하는 스레드에서, 그 종류를 등록하기 전에 끝에 더할 수 있다(7장). 이미 준 번호의 뜻은 바뀌지 않고, 더하면 앞서 받은 `Span`은 무효가 된다. [Control Rig](../ControlRig/08-AssetCompiler.ko.md) 8.4절에서 나옴.
+- 개정 90(2026-12-28): 저장된 문서를 두고 옮긴 사본을 읽는 `MigratedGraphDocument`(10.1절). 애니메이션 그래프의 것을 옮겨 Control Rig와 함께 쓴다.
+- 개정 91(2026-12-28): 속성 읽기에 `NodePropertyReader::ReadOptionalFloat`. `Optional<float>` 필드가 비어 있는지와 적은 값을 함께 준다. Control Rig의 `Evaluate Curve`가 곡선의 `defaultValue`를 읽을 때 쓴다.
+- 개정 92(2026-12-29): 다른 에셋에서 온 노드를 고치는 `AdjustForeignNodes`(9.4절 GD-V185). 주인이 없는 도메인 그래프도 `RemoveGraph`가 지울 수 없는 노드까지 함께 지운다(10.2절). [Control Rig](../ControlRig/16-Functions.ko.md) 16.8절에서 나옴.

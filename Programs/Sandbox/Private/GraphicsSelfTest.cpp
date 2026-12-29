@@ -61,6 +61,7 @@
 #include "FormatSelfTest.h"
 #include "TextureCopyRegionSelfTest.h"
 #include "TextureSelfTest.h"
+#include "TextureStreamingSelfTest.h"
 #include "MsaaSelfTest.h"
 #include "SliceAttachmentSelfTest.h"
 #include "StorageTargetSelfTest.h"
@@ -1077,6 +1078,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
 
     // 렌더 lane(RB1): 장치를 lane으로 넘겨 엔진 루프 프레임을 그리고 되돌려 받는다.
     failures += RunRenderLaneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
+    // 텍스처 스트리밍의 mip 전송(TextureStreaming 5.9.1절)이다. 같은 방식으로 장치를 lane에 넘긴다.
+    failures += RunTextureStreamingChecks(name, device, result.triangle.GetAllocator());
     // 엔진 창 렌더 경로(RenderBase 18.5절 SM1–SM5): 엔진 장면 → tone map → 스왑체인, CPU 기준 대조.
     failures += RunScreenChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
     // 쿠킹 텍스처 업로드 경로의 장면 대조(RenderBase 18.5절 7항 SM7 — 메모리 플랫폼 데이터).

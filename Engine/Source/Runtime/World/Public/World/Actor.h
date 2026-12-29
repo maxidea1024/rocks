@@ -746,6 +746,13 @@ public:
         return true;
     }
 
+    // 이 World에 있는 PlayerController가 조종하는 Actor인지다. 기본은 거짓이고 Pawn이 답한다. 원격
+    // 플레이어의 Pawn은 그 Controller가 없는 클라이언트에서 거짓이다(UE
+    // GetInstigatorController<APlayerController>).
+    virtual bool HasPlayerController() const noexcept {
+        return false;
+    }
+
     // 애니메이션의 root motion을 이 Actor가 직접 가져다 쓰는지다(기본 거짓 —
     // Docs/Design/AnimationComposition 8.3.3절). 거짓이면 root motion을 재생하는 컴포넌트가 Actor의
     // root를 옮긴다. 이동 컴포넌트가 있는 Character는 참이다. 참을 돌려주는 Actor는 매 이동마다

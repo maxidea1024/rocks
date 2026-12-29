@@ -101,6 +101,9 @@
 - 새 식별자는 붙여넣기의 발급기에서 받는다. 그래서 같은 seed면 결과도 같다.
 - 시험: `GraphPaste_AdjustsPastedNodes`, `GraphSubgraphPaste_AdjustsInnerNodes`, `GraphSubgraphPaste_TellsWhereNodesGo`
 
+**GD-V185 다른 에셋에서 온 노드(개정 92).** 조각의 `sourceAsset`과 붙이는 `targetAsset`을 모두 알고 서로 다르면 `AdjustPastedNodes`의 바로 앞에 `GraphSchema::AdjustForeignNodes(sourceAsset, targetAsset, allocator, nodes)`를 한 번 부른다. 비워 두면 자기 에셋을 뜻하는 필드(Control Rig의 부르는 노드의 `rig`)에 원래 에셋을 적는 자리다. 어느 한쪽을 모르면 부르지 않는다. 고칠 수 있는 것과 실패의 규칙은 GD-V147과 같다.
+- 시험: `GraphPaste_AdjustsForeignNodes`
+
 **구현(NG2c)에서 정한 점.**
 - `InsertNode`는 노드 안 입력 기본값·고아 핀 목록을 `CompareNames` 삽입 정렬로 정규 순서에 맞추고, 같은 키가 있으면 새 사유 `NodeDataInvalid`다. 크기 상한은 속성·입력 기본값·고아 핀 값 모두에 건다. 고아 핀 방향이 정의되지 않은 값이어도 `NodeDataInvalid`다.
 - `InsertEdge`는 NG1 `ConnectResolved`(schema 판정 끔)를 쓴다. 고아 핀·알 수 없는 종류 끝은 상한·순번 없는 서술로 두고(방향은 본다 — 알 수 없는 종류는 방향도 모른다), 출력 끝이 그런 끝이면 주어진 순번을 둔다.

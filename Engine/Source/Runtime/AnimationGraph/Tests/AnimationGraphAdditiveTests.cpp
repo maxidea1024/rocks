@@ -65,7 +65,7 @@ TEST(AnimationGraphAdditive_MakeAndApplyLikeTheFunctions) {
         AdditiveScene scene(meshSpace);
         REQUIRE(scene.started && scene.Update(0.5) && scene.Evaluate());
         CHECK(scene.MatchesFunctions(meshSpace, 1.0f));
-        CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 3.0f, PlayTolerance));
+        CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 3.0f, PlayTolerance));
         // 차이를 모두 더하면 클립 1의 자세가 된다.
         Array<Transform3f> target(scene.Memory());
         scene.EvaluateClip(1, 0.5, target);
@@ -80,7 +80,7 @@ TEST(AnimationGraphAdditive_MakeAndApplyLikeTheFunctions) {
         scene.Set(scene.weight, 0.25f);
         REQUIRE(scene.Update(0.5) && scene.Evaluate());
         CHECK(scene.MatchesFunctions(meshSpace, 0.25f));
-        CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 1.5f, PlayTolerance));
+        CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 1.5f, PlayTolerance));
         CHECK(scene.BuffersAreFree());
     }
 }

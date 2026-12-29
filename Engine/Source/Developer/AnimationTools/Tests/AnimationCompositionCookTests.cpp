@@ -170,6 +170,33 @@ TEST(AnimationCompositionCook_Failures) {
     CHECK(missing.failure.code == AssetDiagnosticCode::MissingDependency);
 }
 
+// 이벤트의 설정이 규칙을 어기면 쿠킹하지 않는다. 스켈레톤의 본까지 본다(8.8절).
+TEST(AnimationCompositionCook_EventSettingsRule) {
+    CookFixture fixture;
+    REQUIRE(fixture.ready);
+    CompositionScene& scene = fixture.scene;
+    Allocator& allocator = fixture.env.allocator;
+    REQUIRE(event_settings_test::RegisterSettings(fixture.env.modules) &&
+            event_settings_test::AddAim(fixture.env.types, fixture.env.source->ObjectAllocator(),
+                                        scene.Value()->events[1], scene.N("nowhere")));
+    const event_settings_test::RuleScope rule(TypeIdOf<event_settings_test::AimEventSettings>(),
+                                              &event_settings_test::CheckAim);
+    REQUIRE(rule.added);
+    CookedFile rejected(allocator);
+    CHECK(fixture.Cook(fixture.processor, scene.composition, CompositionPackageId, rejected)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(rejected.failure.code == AssetDiagnosticCode::InvalidAnimationComposition &&
+          rejected.failure.detail == 1 &&
+          rejected.failure.asset == asset_test::FixedId(CompositionPackageId));
+    CHECK(rejected.sink.Bytes().IsEmpty());
+
+    scene.Value()->events[1].settings.Get<event_settings_test::AimEventSettings>()->target =
+        scene.N("spine");
+    CookedFile accepted(allocator);
+    CHECK(fixture.Cook(fixture.processor, scene.composition, CompositionPackageId, accepted));
+    CHECK(!accepted.sink.Bytes().IsEmpty());
+}
+
 // 커브와 이벤트의 이름이 태그가 된다. 가리키는 커브가 없는 timeStretchCurve도 커브로 센다.
 TEST(AnimationCompositionCook_TagsNames) {
     CookFixture fixture;

@@ -8718,6 +8718,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::IRootMotionModifier",
+      "id": "c02a10f551414f3abec18cf2635f2430",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::IRootMotionProvider",
       "id": "feb8a784e1814c3b96af97f34982fa67",
       "aliases": [],

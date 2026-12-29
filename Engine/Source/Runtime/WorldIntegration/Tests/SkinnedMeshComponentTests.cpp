@@ -1067,7 +1067,7 @@ TEST(SkinnedMesh_LeaderPose) {
     }));
     CHECK(NearPoint(boundsOf(follower, stretched).boxExtent, 10.0, 40.0, 50.0));
     // LOD: 같은 공유 값은 항등 표, leader가 고른 값을 follower가 따르고 따로 고르지 않는다,
-    // ignoreLeaderPoseComponentLod면 자기 값, follower Tick은 매번 skinning을 쓴다.
+    // ignoreLeaderPoseComponentLod면 자기 값, 바뀐 뒤 follower Tick은 두 번 skinning을 쓴다.
     REQUIRE(world.With<SkeletalMeshComponent>(lodFollower, [&](SkeletalMeshComponent& c) noexcept {
         return c.SetLeaderPoseComponent(lodLeader);
     }));
@@ -1083,7 +1083,14 @@ TEST(SkinnedMesh_LeaderPose) {
         rocks::TickContext tick;
         tick.frameIndex = 5;
         c.OnTick(tick);
-        CHECK(!c.IsSkinningRefreshPending() && c.SkinningHistory().Current().Size() == 2);
+        CHECK(c.IsSkinningRefreshPending() && c.SkinningHistory().Current().Size() == 2);
+        tick.frameIndex = 6;
+        c.OnTick(tick);
+        CHECK(!c.IsSkinningRefreshPending() && c.SkinningFrame() == 6);
+        // leader의 pose가 그대로면 더 쓰지 않는다.
+        tick.frameIndex = 7;
+        c.OnTick(tick);
+        CHECK(c.SkinningFrame() == 6);
     }));
     CHECK(world.With<SkeletalMeshComponent>(
         lodLeader, [&](SkeletalMeshComponent& c) noexcept { (void)c.UpdateLodStatus(); }));

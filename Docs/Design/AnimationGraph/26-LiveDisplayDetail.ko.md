@@ -26,7 +26,7 @@ AG9e3까지 하면 창 하나로 그래프를 만들고 도는 모습을 볼 수
 | `AnimationGraphSourceMap`의 pose | `InputNames`(자세 입력이 컴파일한 때 화면에 보이던 이름, 자세 입력의 핀이 둘 이상인 노드만) | 입력의 번호는 도는 프로그램의 것이다. 지금 문서의 이름을 쓰면 고치는 동안 다른 입력의 이름을 말할 수 있다 |
 | `AnimationSourceValue` | `type`(값의 타입) | 실행 중의 값에는 타입이 없다. 툴팁의 글을 만들 때 쓴다 |
 | `AnimationGraphProgram` | `FindStateName(machine, state)` | 도는 프로그램의 상태를 이름으로 가리킨다. 문서의 이름은 고친 뒤일 수 있다 |
-| `NamePool` | `TryFindDisplay(id, number)` | 실행 중의 이름 값에는 비교에 쓰는 id만 있다. 처음 만든 표시로 글을 찾는다 |
+| `AnimationValueSlot` | `FindName(names)` | 실행 중의 이름 값에는 비교에 쓰는 id만 있다. 처음 만든 표시로 글을 찾는다 |
 | `AnimationBlendGridView` | 읽기 전용이면 소스가 바뀌었는지 프레임마다 확인하지 않는다 | 노드 안의 그림마다 도는 확인이 쉬는 창을 계속 깨운다. 쓰는 쪽이 `SetSource`나 `Refresh`를 부른다 |
 | `AnimationPreview` | `AfterDrive`를 진행에 실패한 프레임에도 부른다 | 실패한 뒤 앞의 표시가 남지 않는다. 지금 쓰는 곳은 없다 |
 

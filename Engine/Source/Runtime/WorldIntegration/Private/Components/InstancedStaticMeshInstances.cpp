@@ -39,10 +39,14 @@ InstancedStaticMeshInstances::Assign(Array<InstancedStaticMeshInstanceData>&& in
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    float largestScale = 0.0f;
     for (const InstancedStaticMeshInstanceData& instance : instances) {
         if (!instance.transform.IsValid()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+
+        largestScale =
+            math::Max(largestScale, static_cast<float>(instance.transform.scale.MaxAbsComponent()));
     }
 
     for (const float value : customData) {
@@ -65,6 +69,7 @@ InstancedStaticMeshInstances::Assign(Array<InstancedStaticMeshInstanceData>&& in
     instances_ = OwnArray(*allocator_, instances, copiedInstances);
     customData_ = OwnArray(*allocator_, customData, copiedCustomData);
     numCustomDataFloats_ = numCustomDataFloats;
+    largestScale_ = largestScale;
     payload_ = SharedPtr<const render::RenderInstancePayload>();
     hasBounds_ = false;
     return Result<void>::Success();

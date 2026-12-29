@@ -139,6 +139,32 @@ TEST(Plume_PortRegistryRegister) {
     CHECK(!layout->IsDataSetType());
 }
 
+TEST(Plume_PortRegistryEnumerate) {
+    // 게시 차례 훑기(9.23.5절 PU8h3): 차례마다 유효한 포트 타입이고 겹치지 않으며, 시험 포트 둘이
+    // 그 안에 있다. 수 이상의 차례는 무효 타입이다.
+    const PlumeFixturePortTypes ports = PlumeEnsureFixturePorts();
+    const uint32 count = PlumePortRegistry::PublishedCount();
+    REQUIRE(count >= 2);
+    bool port = false;
+    bool other = false;
+    for (uint32 index = 0; index < count; ++index) {
+        const PlumeTypeId type = PlumePortRegistry::PublishedTypeAt(index);
+        REQUIRE(type.IsValid());
+        CHECK(PlumePortRegistry::Find(type) != nullptr);
+        for (uint32 earlier = 0; earlier < index; ++earlier) {
+            CHECK(PlumePortRegistry::PublishedTypeAt(earlier) != type);
+        }
+
+        port = port || type == ports.port;
+        other = other || type == ports.other;
+    }
+
+    CHECK(port && other);
+    CHECK(!PlumePortRegistry::PublishedTypeAt(count).IsValid());
+    CHECK(!PlumePortRegistry::PublishedTypeAt(PlumeMaxPortClasses).IsValid());
+    CHECK(PlumePortRegistry::PublishedCount() >= count);
+}
+
 TEST(Plume_PortRegistryRejects) {
     (void)PlumeEnsureFixturePorts();
     REQUIRE(RegisterPlumeEngineTypes());
@@ -432,7 +458,9 @@ TEST(Plume_PortRegistryRejects) {
                                       .upgrade = nullptr,
                                       .instanceDataSize = 0,
                                       .runtime = PlumePortRuntimeFlags::None,
-                                      .classFlags = PlumePortClassFlags::None};
+                                      .classFlags = PlumePortClassFlags::None,
+                                      .issueKinds = {},
+                                      .collectIssues = nullptr};
         auto registered = PlumePortRegistry::Register(scene.types, desc);
         CHECK((!registered && registered.Error() == ErrorCode::AlreadyExists));
         CHECK(logs.CountWith(LogLevel::Error, NameUsedTemplate, "Port=PlumeFixtureClashPort;") >=
@@ -509,7 +537,9 @@ TEST(Plume_PortRegistryConcurrentFind) {
                                          .upgrade = nullptr,
                                          .instanceDataSize = 0,
                                          .runtime = PlumePortRuntimeFlags::None,
-                                         .classFlags = PlumePortClassFlags::None};
+                                         .classFlags = PlumePortClassFlags::None,
+                                         .issueKinds = {},
+                                         .collectIssues = nullptr};
     auto registered = PlumePortRegistry::Register(scene.types, desc);
     shared.registered.Signal();
     CHECK(worker.Join() == platform::ThreadStatus::Success);

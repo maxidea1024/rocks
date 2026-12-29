@@ -861,6 +861,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ClipAttributeTrack::bone",
+      "id": "09487028b7ec439ebfed6d43ff2daf01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipAttributeTrack::integers",
+      "id": "bc53c2c466f0442c9162cf271b53f820",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipAttributeTrack::name",
+      "id": "4eeeb65842474b12b7aa36bd14bb0c12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipAttributeTrack::numbers",
+      "id": "bebc8814d9a94664935c5529478918a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipAttributeTrack::texts",
+      "id": "116b983b6edf401091b80a99a72a1479",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipAttributeTrack::times",
+      "id": "02994e5d238a45f89546880b192161d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipAttributeTrack::type",
+      "id": "98b5d3b2296a42a1899d912dcb990383",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ClipBoneTrack::bone",
       "id": "386ea4e9cdce49b0a0fdaad9804edcb2",
       "aliases": [],
@@ -1029,6 +1078,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ClipPlaybackData::attributes",
+      "id": "b8a479a937e544b6a8e0fec83cdb05ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ClipPlaybackData::curves",
       "id": "2eb69ffff71e49cd8626e54d880dc568",
       "aliases": [],
@@ -1059,6 +1115,13 @@
       "kind": "field",
       "name": "rocks::ClipPlaybackData::tracks",
       "id": "9981f59b89b14342906cf6ef87f2cf36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClipSourceData::attributes",
+      "id": "ce704c0f57aa4974b0c0bdf9d772b642",
       "aliases": [],
       "retired": false
     },
@@ -1365,6 +1428,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AnimationAttributeBlendMode",
+      "id": "29a629255aa44bd2b519580cb9f6c776",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationAttributeLookup",
+      "id": "f6c97fa785ea43a78e1af82ce6e05a49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationAttributeType",
+      "id": "b5b75e998a0b452a9683ad5e3adf5f0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AnimationBlend",
       "id": "6d15b202fa98485a8c69bedb8fd1289d",
       "aliases": [],
@@ -1593,6 +1677,13 @@
       "kind": "type",
       "name": "rocks::BranchFilter",
       "id": "890e0d82e62e4c2782d09cffb66bd4aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClipAttributeTrack",
+      "id": "c3366970a0f0487597aa9d2c0cb507b5",
       "aliases": [],
       "retired": false
     },

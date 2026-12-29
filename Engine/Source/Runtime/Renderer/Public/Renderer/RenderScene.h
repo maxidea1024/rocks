@@ -64,6 +64,8 @@ inline constexpr uint32 NoSkinSlot = NumericLimits<uint32>::Max();
 // 프레임에 찍는다).
 struct SkySceneCaptureState {
     bool captured = false;
+    // 찍은 그림을 쓴 적이 있다. 그림이 모자라 다시 찍는 동안에도 참이다(captured는 거짓이다).
+    bool shown = false;
     RenderSkyLightDesc desc;
     uint32 resolution = 0;
     // 실시간 capture가 하늘 메시를 찍은 뒤 지난 프레임 수다(53.2절 FU2 — 시간 분할 주기).
@@ -528,6 +530,16 @@ public:
         pendingLoads_ = count;
     }
 
+    // 게임 lane이 마지막 packet에서 알린 SceneChangeList::texturesSettling이다. 참이면 처음 찍는
+    // capture를 미룬다.
+    bool TexturesSettling() const noexcept {
+        return texturesSettling_;
+    }
+
+    void SetTexturesSettling(bool settling) noexcept {
+        texturesSettling_ = settling;
+    }
+
     // 지금 머티리얼을 기다리는 section 수다(Wait — 반사 capture는 0일 때만 찍는다, 30.3절 RS7b4).
     uint64 WaitingSections() const noexcept {
         return waiting_;
@@ -974,6 +986,7 @@ private:
     uint64 waiting_ = 0;
     uint64 skySections_ = 0;
     uint32 pendingLoads_ = 0;
+    bool texturesSettling_ = false;
     double viewDistanceScale_ = 1.0;
     bool viewDistanceScaleChanged_ = false;
     bool anyDirtyPending_ = false;

@@ -207,9 +207,34 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/ProceduralMesh/Private/RuntimeCollisionCookSubsystem.h",
         "Engine/Source/Runtime/ProceduralMesh/Private/RuntimeCollisionCookTestHooks.h",
         "Engine/Source/Runtime/ProceduralMesh/Private/SolidShapeChecks.h",
-        // 시험이 애니메이션 예산의 배분을 World 없이 돌린다(AnimationBudget 5.1절 — EngineModular 링크).
+        // 시험이 Motion Warping의 CVar를 직접 등록한다(MotionWarping 4.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/MotionWarpingWorld/Private/MotionWarpingSettings.h",
+        // 시험이 화면 크기로 정하는 pose 간격을 World 없이 돌린다(AnimationBudget 6.5절 — EngineModular 링크).
+        "Engine/Source/Runtime/WorldIntegration/Private/Components/PoseUpdateRate.h",
+        // 시험이 애니메이션 예산의 배분과 묶음을 World 없이 돌리고, CVar를 등록하고, 시계를 바꾸고, 디버그 글을 만든다(AnimationBudget 5.1절 — EngineModular 링크).
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetClock.h",
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetDebugText.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetEntry.h",
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetGroups.h",
         "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetPlanner.h",
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetSettings.h",
+        "Engine/Source/Runtime/AnimationBudget/Private/AnimationBudgetTrace.h",
+        // 시험이 옮긴 그래프의 해시를 임포트 명령 없이 견준다(UnrealExchange 28.5절 — EngineModular 링크).
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeRigGraphHash.h",
+        // 시험이 Control Rig 노드의 CVar를 등록하고 디버그 기록과 표시를 직접 돌린다(ControlRig 11.7절 — EngineModular 링크).
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigAnimationSettings.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugRecorder.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugSubsystem.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDebugView.h",
+        // 시험이 기억한 답을 그래프 없이 묻는다(ControlRig 11.8절 — EngineModular 링크).
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigAnswer.h",
+        // 시험이 컴포넌트와 요소의 자리, 가중, 입력 쓰기를 World 없이 돌리고 rig의 표를 World에 넣는다(ControlRig 12.8절 — EngineModular 링크).
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigDriverSubsystem.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigElementValue.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigInputWriter.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigLinkMath.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigMeshPose.h",
+        "Engine/Source/Runtime/ControlRigAnimation/Private/ControlRigMoveCheck.h",
         // 시험이 클립 리타깃 명령의 인수와 게임 값 읽기를 직접 돌린다(PoseRetarget 6.5절 — EngineModular 링크).
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/ClipRetargetArguments.h",
         "Engine/Source/Developer/PoseRetargetCommandlets/Private/RetargetGameValueText.h",

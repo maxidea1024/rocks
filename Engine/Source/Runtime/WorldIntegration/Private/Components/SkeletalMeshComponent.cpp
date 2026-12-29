@@ -17,16 +17,20 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "PoseUpdateRate.h"
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshAttributeModes.h"
 #include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshBoneQuery.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSources.h"
+#include "SkeletalMeshDebugCurves.h"
+#include "SkeletalMeshDebugPose.h"
+#include "SkeletalMeshGivenPose.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshInertialPose.h"
 #include "SkeletalMeshPostProcess.h"
 #include "SkeletalMeshPreviewBase.h"
-#include "SkeletalMeshDebugCurves.h"
 #include "SkeletalMeshPreviewPose.h"
 #include "SkeletalMeshShownPose.h"
 
@@ -43,7 +47,7 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       clipLocal_(allocator), clipRequired_(allocator), clipExcludedBones_(allocator),
       clipExtraBones_(allocator), clipComponentBones_(allocator), clipEventHits_(allocator),
       blendEventHits_(allocator), clipEvents_(allocator), clipAllBones_(allocator),
-      clipCurveValues_(allocator), clipCurves_(allocator), rootMotionSources_(allocator),
+      clipCurveValues_(allocator), clipChannels_(allocator), rootMotionSources_(allocator),
       previewSlotLayers_(allocator), morphOverrideNames_(allocator),
       morphOverrideValues_(allocator), previousMorphWeights_(allocator), bodies_(allocator),
       bodyBones_(allocator), bodyWeights_(allocator), bodySimulating_(allocator),
@@ -235,8 +239,8 @@ void SkeletalMeshComponent::WriteMorphWeights(Span<float> weights) noexcept {
     }
 
 #if ROCKS_WITH_EDITOR_DATA
-    if (shownPose_) {
-        WriteShownMorphs(*shared, targets, weights);
+    if (debugPose_) {
+        WriteDebugMorphs(*shared, targets, weights);
         return;
     }
 #endif
@@ -295,7 +299,9 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
     }
 
     poseFinalizeDeferred_ = endPhysicsRegistered_ && ShouldBlendPhysicsBones();
+    BeginPoseStep(context.deltaSeconds);
     TickSkeletalPose(context);
+    poseStep_ = PoseUpdateStep{};
     // 예측 LOD가 정해진 뒤 천 항목 등록을 판정한다(UE SMC:2045–2050 — 13.3.3절).
     UpdateClothTickRegistration();
     if (HasWorld() && !GetWorld().IsTickFunctionRegistered(Handle(), ClothStartTickFunction)) {
@@ -303,6 +309,7 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
     }
 
     ApplyMorphTargets(context.frameIndex);
+    DrawPoseUpdateRate();
 }
 
 void SkeletalMeshComponent::TickSkeletalPose(const TickContext& context) noexcept {
@@ -311,10 +318,11 @@ void SkeletalMeshComponent::TickSkeletalPose(const TickContext& context) noexcep
         tickedSeconds_ += context.deltaSeconds;
     }
 
+    holdsPose_ = false;
     SkinnedMeshComponent::OnTick(context);
     // 미루지 않은 Tick은 여기서 pose가 확정된다(UE PostAnimEvaluation → FinalizeAnimationUpdate —
     // follower·메시 없음은 내지 않는다, ClothSimulation 13.4.2절 1).
-    if (LeaderPoseComponent().IsNull() && !poseFinalizeDeferred_ &&
+    if (LeaderPoseComponent().IsNull() && !poseFinalizeDeferred_ && !holdsPose_ &&
         LoadedSkinnedMesh() != nullptr) {
         BroadcastBoneTransformsFinalized();
     }

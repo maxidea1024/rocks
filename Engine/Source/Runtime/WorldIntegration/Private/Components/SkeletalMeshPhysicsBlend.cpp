@@ -614,15 +614,24 @@ void SkeletalMeshComponent::OnPoseTick(const TickContext& context) noexcept {
     // 지난 섞기 결과가 다음 입력이 되지 않게 애니메이션 pose로 되돌린 뒤 평가한다.
     const bool wasBlended = poseBlended_;
     RestoreAnimationPose();
+    // 섞기를 끝낸 Tick에는 되돌린 pose에 머물지 않고 바로 계산한다.
+    needsFreshPose_ |= wasBlended;
     if (!TickAnimation(context)) {
         // 되돌린 pose로 kinematic body를 옮긴다. 옮기지 않으면 래그돌을 끈 자리에 남는다.
         if (wasBlended) {
+            holdsPose_ = false;
             UpdateKinematicBonesToAnim(TeleportMode::None, true);
         }
 
         return;
     }
 
+    if (!keepsBodyPose_) {
+        MoveBodiesToPose();
+    }
+}
+
+void SkeletalMeshComponent::MoveBodiesToPose() noexcept {
     UpdateKinematicBonesToAnim(TeleportMode::None, true);
     // UE: body가 있으면 애니메이션 자세를 motor 목표로 넘긴다(9.9.4절 PH9e5).
     if (!bodies_.IsEmpty()) {
@@ -977,6 +986,7 @@ SkeletalMeshPoseView SkeletalMeshComponent::PoseView() const noexcept {
     const ObjectHandle leader = LeaderPoseComponent();
     if (leader.IsNull()) {
         view.curves = &ShownCurves();
+        view.attributes = &ShownChannels().attributes;
         if (clipLocalShown_) {
             view.evaluated = clipRequired_.Component();
         }

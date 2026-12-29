@@ -6,6 +6,7 @@
 class GraphSchema {   // 도메인이 구현. 상태 없음, 여러 스레드에서 읽기 가능
 public:
     virtual DomainId Domain() const = 0;
+    // 이미 준 번호의 뜻은 바뀌지 않는다. 노드 종류를 등록하는 스레드에서 끝에 더할 수 있다(개정 89).
     virtual const PinTypeTable& PinTypes() const = 0;
 
     // 연결 판정. 동기·빠름(화면 hover마다 호출). 문서는 읽기 전용 view로 받는다.
@@ -51,6 +52,9 @@ public:
     // 붙인 노드의 속성을 문서에 넣기 전에 고친다(이름·식별자·서로 가리키는 필드 — 9.4절 GD-V147)
     virtual Result<void> AdjustPastedNodes(const GraphReadView&, const GraphPasteContext&,
                                            GraphIdSource&, Allocator&, Span<GraphNode>) const;
+    // 다른 에셋에서 복사한 노드를 그보다 먼저 고친다(에셋을 비워 둔 필드 — 9.4절 GD-V185)
+    virtual Result<void> AdjustForeignNodes(Guid sourceAsset, Guid targetAsset, Allocator&,
+                                            Span<GraphNode>) const;
 
     // 문서 검증(빠른 구조 검사). 컴파일 진단과 별개
     virtual void Validate(const GraphReadView&, DiagnosticSink&) const {}
@@ -71,7 +75,7 @@ public:
 // (CanConnect·Validate — NG1, CanPasteNode·AllowExternalEdgeReconnect — NG2, CreateDefaultNodes — NG1,
 // CollectMenuEntries·BuildDropCommands — NG5, FindPassThroughPins — NG5f2, WriteNewNodeProperties — 개정 40,
 // NodeIdentityFields — 개정 43, AdjustPastedNodes — 개정 74,
-// FitNewNodeToPin — 개정 76, ReadNodeName·BuildNodeRename — 개정 83).
+// FitNewNodeToPin — 개정 76, ReadNodeName·BuildNodeRename — 개정 83, AdjustForeignNodes — 개정 92).
 
 enum class ConnectAction : uint8 {
     Deny, Make, MakeReplacingInput, MakeReplacingOutput, MakeReplacingBoth,

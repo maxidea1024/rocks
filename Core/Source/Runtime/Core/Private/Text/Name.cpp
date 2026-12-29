@@ -409,10 +409,7 @@ Result<Name> NamePool::TryFind(StringView source) const noexcept {
     return Result<Name>::Failure(ErrorCode::NotFound);
 }
 
-Result<Name> NamePool::TryFindDisplay(uint64 id, uint32 number) const noexcept {
-    // None의 비교 id는 0이라 bucket을 알려 주지 않는다. 그 표시들은 "None"의 bucket에 있다.
-    constexpr StringView NoneText = "None";
-    const uint64 hash = id != 0 ? id : HashBytes(NoneText, NoneText.ByteCount()) & config_.hashMask;
+Result<Name> NamePool::TryFindIdentity(uint64 id, uint32 number) const noexcept {
     platform::LockGuard lock(gate_);
     if (state_ != State::Running) {
         return Result<Name>::Failure(ErrorCode::ShuttingDown);
@@ -422,9 +419,13 @@ Result<Name> NamePool::TryFindDisplay(uint64 id, uint32 number) const noexcept {
         return Result<Name>::Success(Name{});
     }
 
+    // 비교 identity는 같은 base의 첫 entry의 id이고, 같은 base는 같은 bucket에 있다. None은 entry의
+    // id가 아니므로 bucket을 base의 hash로 찾는다.
+    const StringView none("None");
+    const uint64 key = id != 0 ? id : HashBytes(none, none.ByteCount()) & config_.hashMask;
     const Entry* first = nullptr;
-    const usize bucket = static_cast<usize>(hash & (BucketCount - 1));
-    for (const Entry* entry = buckets_[bucket]; entry != nullptr; entry = entry->next) {
+    for (const Entry* entry = buckets_[static_cast<usize>(key & (BucketCount - 1))];
+         entry != nullptr; entry = entry->next) {
         if (entry->comparisonId == id && entry->number == number &&
             (first == nullptr || entry->id < first->id)) {
             first = entry;
