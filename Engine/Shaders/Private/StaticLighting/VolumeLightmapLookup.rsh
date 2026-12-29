@@ -88,7 +88,3 @@ float3 SampleVolumeLightmapAmbient(VolumeLightmapLocation location) {
 float3 DecodeVolumeSkyBentNormal(float4 texel) {
     return texel.xyz * 2.0 - 1.0;
 }
-
-float3 SampleVolumeLightmapSkyBentNormal(VolumeLightmapLocation location) {
-    return DecodeVolumeSkyBentNormal(SampleVolumeLightmapLayer(location, VolumeLightmapSkyLayer));
-}

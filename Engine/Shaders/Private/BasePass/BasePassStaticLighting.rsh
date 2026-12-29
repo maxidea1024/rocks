@@ -22,6 +22,6 @@ StaticLightingSource BasePassStaticLightingSource(MeshPassPixelInput varyings, M
 #endif
     return source;
 #else
-    return VolumeLightmapSource(inputs.translatedWorldPosition, MaterialPassInstance.flags);
+    return VolumeLightmapSource(inputs.translatedWorldPosition);
 #endif
 }
