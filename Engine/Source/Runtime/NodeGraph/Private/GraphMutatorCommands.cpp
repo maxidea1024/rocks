@@ -585,6 +585,30 @@ Result<void> GraphMutatorCore::Connect(const GraphCommand& command) noexcept {
     return ConnectResolved(*graph, edge, from, to, true, nullptr, command.requireMake);
 }
 
+Result<void> GraphMutatorCore::EraseReplacedEdges(Graph& graph, Span<const GraphEdge> replaced,
+                                                  const GraphEdge& edge) noexcept {
+    for (const GraphEdge& old : replaced) {
+        if (auto erased = EraseEdge(graph.id, old); !erased) {
+            return erased;
+        }
+    }
+
+    for (const GraphEdge& old : replaced) {
+        if (!(old.fromNode == edge.fromNode && old.fromPin == edge.fromPin)) {
+            if (auto normalized = NormalizeOutputOrder(graph, old.fromNode, old.fromPin);
+                !normalized) {
+                return normalized;
+            }
+        }
+
+        if (auto pruned = PruneRetainedEnds(graph, old, Guid{}); !pruned) {
+            return pruned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> GraphMutatorCore::ConnectResolved(Graph& graph, const GraphEdge& edge,
                                                const PinDescriptor& fromPin,
                                                const PinDescriptor& toPin, bool checkSchema,
@@ -656,23 +680,8 @@ Result<void> GraphMutatorCore::ConnectResolved(Graph& graph, const GraphEdge& ed
         }
     }
 
-    for (const GraphEdge& old : replaced) {
-        if (auto erased = EraseEdge(graph.id, old); !erased) {
-            return erased;
-        }
-    }
-
-    for (const GraphEdge& old : replaced) {
-        if (!(old.fromNode == edge.fromNode && old.fromPin == edge.fromPin)) {
-            if (auto normalized = NormalizeOutputOrder(graph, old.fromNode, old.fromPin);
-                !normalized) {
-                return normalized;
-            }
-        }
-
-        if (auto pruned = PruneRetainedEnds(graph, old, Guid{}); !pruned) {
-            return pruned;
-        }
+    if (auto erased = EraseReplacedEdges(graph, replaced.View(), edge); !erased) {
+        return erased;
     }
 
     if (graph.edges.Size() >= MaxGraphEdges) {
@@ -1209,6 +1218,19 @@ Result<void> GraphMutatorCore::InsertConversion(Graph& graph, const GraphEdge& e
     ROCKS_ASSERT(fromPin != nullptr && toPin != nullptr);
     const PinDescriptor from = *fromPin;
     const PinDescriptor to = *toPin;
+
+    // 찬 입력은 바꿔 잇는다(UE CreateAutomaticConversionNodeAndConnections — 변환 노드를 이을 때
+    // 보통 연결처럼 기존 연결을 끊는다).
+    Array<GraphEdge> replaced(allocator_);
+    if (auto collected = CollectIncoming(*changed, edge.toNode, edge.toPin, replaced); !collected) {
+        return collected;
+    }
+
+    if (ConversionReplacesInput(to, static_cast<uint32>(replaced.Size()))) {
+        if (auto erased = EraseReplacedEdges(*changed, replaced.View(), edge); !erased) {
+            return erased;
+        }
+    }
 
     GraphEdge first;
     first.fromNode = edge.fromNode;

@@ -106,7 +106,8 @@ struct WaitingScene {
             Span<const render::RenderTextureRef>(parent.textures, ParentTextureCount);
         editedDesc.textureExtents =
             Span<const render::RenderTextureExtent>(parent.extents, ParentTextureCount);
-        return editedArtifacts[0].textures.TryPushBack(texture).IsOk();
+        return editedArtifacts[0].textures.TryPushBack(texture).IsOk() &&
+               editedArtifacts[0].textureSamples.TryPushBack(PlainSample(0)).IsOk();
     }
 
     bool SetSpecularProfile() noexcept {
@@ -252,6 +253,96 @@ TEST(WorldIntegration_RenderSceneRuntimeMaterialSendsValuesWhileReplaceWaits) {
     REQUIRE(scene.Commit(true));
     CHECK(!scene.rig.connection->RuntimeMaterials().UsesLaneTexture(scene.second));
     CHECK(scene.rig.resources.Find(ParentAsset)->users == 0);
+}
+
+// 새 판이 SVT를 기다리는 동안 텍스처가 다 올라온 것은 급하지 않다. 교체가 그 번호를 싣는다. 그동안
+// 값을 바꾸면 그 갱신이 싣는다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialSettlesWhileReplaceWaits) {
+    WaitingScene scene;
+    FakeResources::Entry& parent = scene.rig.resources.Ensure(ParentAsset);
+    parent.textures = Span<const AssetId>(&FirstTexture, 1);
+    parent.hasTexturedShape = true;
+    // Weights에는 렌더 타깃이 들어가므로 Detail이 쓰는 칸이 부모의 텍스처를 본다.
+    scene.rig.resources.Ensure(FirstTexture);
+    REQUIRE(scene.Begin());
+    scene.RefreshParent(&scene.editedDesc, SecondVolume);
+    REQUIRE(scene.Build() != nullptr);
+    REQUIRE(scene.Commit(true));
+
+    scene.rig.resources.SettleTexture(FirstTexture);
+    const render::SceneChangeList* changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty() && changes->materialUpdates.IsEmpty());
+    REQUIRE(scene.Commit(true));
+    REQUIRE(scene.SetWetness(1.0f));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialUpdates.Size() == 1);
+    CHECK(changes->materialUpdates[0].textureContentRevision == 1);
+    REQUIRE(scene.Commit(true));
+
+    scene.rig.resources.Ensure(SecondVolume).svtState = SparseVolumeTextureRenderState::Ready;
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    REQUIRE(changes->materialReplaces.Size() == 1);
+    CHECK(changes->materialUpdates.IsEmpty());
+    CHECK(changes->materialReplaces[0].desc.textureContentRevision == 1);
+    REQUIRE(scene.Commit(true));
+    changes = scene.Build();
+    REQUIRE(changes != nullptr);
+    CHECK(changes->materialReplaces.IsEmpty() && changes->materialUpdates.IsEmpty());
+    REQUIRE(scene.Commit(true));
+}
+
+// 바꾼 텍스처가 나중에 올라오면 그 갱신이 오른 번호를 싣는다. 부모의 새 판을 기다리는 동안에도
+// 같다.
+TEST(WorldIntegration_RenderSceneRuntimeMaterialSendsLateTextures) {
+    for (const bool isReplaceWaiting : {false, true}) {
+        WaitingScene scene;
+        REQUIRE(scene.Begin());
+        if (isReplaceWaiting) {
+            scene.RefreshParent(&scene.editedDesc, SecondVolume);
+            REQUIRE(scene.Build() != nullptr);
+            REQUIRE(scene.Commit(true));
+        }
+
+        FakeResources::Entry& texture = scene.rig.resources.Ensure(FirstTexture);
+        texture.textureState = TextureRenderState::Uploading;
+        texture.dimension = graphics::TextureDimension::Texture2D;
+        texture.textureWidth = 64;
+        texture.textureHeight = 64;
+        REQUIRE(scene.Store().SetTexture(scene.id, scene.parent.Named("Weights"),
+                                         RuntimeMaterialTexture(FirstTexture)));
+        const render::SceneChangeList* changes = scene.Build();
+        REQUIRE(changes != nullptr);
+        REQUIRE(changes->materialUpdates.Size() == 1);
+        CHECK(changes->materialUpdates[0].lateTextureRevision == 0);
+        REQUIRE(scene.Commit(true));
+
+        texture.textureState = TextureRenderState::Ready;
+        uint64 late = 0;
+        // 거절되면 같은 번호를 다시 싣는다.
+        for (const bool accepted : {false, true}) {
+            changes = scene.Build();
+            REQUIRE(changes != nullptr);
+            CHECK(changes->materialReplaces.IsEmpty());
+            REQUIRE(changes->materialUpdates.Size() == 1);
+            const render::RenderMaterialUpdate& update = changes->materialUpdates[0];
+            CHECK(update.textures[update.parameters[WeightsParameter].texture].slot ==
+                  scene.rig.resources.TextureSlot(FirstTexture));
+            CHECK(update.lateTextureRevision != 0);
+            CHECK(late == 0 || update.lateTextureRevision == late);
+            late = update.lateTextureRevision;
+            REQUIRE(scene.Commit(accepted));
+        }
+
+        REQUIRE(scene.SetWetness(2.0f));
+        changes = scene.Build();
+        REQUIRE(changes != nullptr);
+        REQUIRE(changes->materialUpdates.Size() == 1);
+        CHECK(changes->materialUpdates[0].lateTextureRevision == late);
+        REQUIRE(scene.Commit(true));
+    }
 }
 
 // 새 판을 실은 packet이 거절된 뒤 부모가 또 새 판을 기다려도, 렌더러가 받은 첫 판의 배치로 보낸다.

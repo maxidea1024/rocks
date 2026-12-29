@@ -7,6 +7,7 @@
 #include <Base/InitializerList.h>
 #include <AssetTestFixtures/ValueAssets.generated.h>
 #include <AssetTestFixtures/ValueAssets.h>
+#include <EditorFramework/DragDrop/AssetDragOperation.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -78,6 +79,12 @@ private:
     Result<void> ShapePlain(ui::TextLabel& label, StringView plain, float size) noexcept {
         Array<text::TextCluster> clusters(allocator_);
         for (usize i = 0; i < plain.ByteCount(); ++i) {
+            // 이어지는 byte는 앞 글자에 든다(줄임표 "…" 등).
+            if ((static_cast<uint8>(plain.Data()[i]) & 0xc0u) == 0x80u && !clusters.IsEmpty()) {
+                clusters[clusters.Size() - 1].byteEnd = i + 1;
+                continue;
+            }
+
             if (auto added = clusters.TryPushBack({.byteEnd = i + 1, .advance = 7.0f}); !added) {
                 return added;
             }
@@ -277,6 +284,66 @@ TEST(AssetPreviewOverlay_ShowsAndToggles) {
     kind.Value().Reset();
     overlay.Bind(rock);
     CHECK(overlay.GetVisibility() == ui::Visibility::Collapsed);
+}
+
+// 더 거르기의 답이 바뀌면 쓰는 쪽이 다시 거르게 한다(UE RefreshAssetViewDelegates).
+TEST(AssetPicker_RefreshFiltersAgain) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PickerScene fixture(env);
+    REQUIRE(fixture.ready);
+    bool hidesStone = false;
+    editor::AssetPickerRefresh refresh;
+    auto picker = fixture.Make(
+        env, {.filter = AssetPickerFilter::CreateLambda([&hidesStone](AssetId id) noexcept {
+                  return !hidesStone || id != FixedId(StoneId);
+              }),
+              .refresh = &refresh});
+    REQUIRE(picker && refresh.IsBound());
+    REQUIRE(picker->SelectAsset(FixedId(RockId)));
+    hidesStone = true;
+    CHECK(picker->ShownAssets().Size() == 4);
+    refresh.ExecuteIfBound();
+    CHECK(Shows(*picker, {PebbleId, EngineRockId, RockId}));
+    Array<AssetId> ids(env.allocator);
+    REQUIRE(picker->SelectedAssets(ids));
+    CHECK(ids.Size() == 1 && ids[0] == FixedId(RockId));
+    // 새 에셋도 이때 보인다.
+    REQUIRE(CreateTyped(fixture.scene, "/Game/A/Zinc", GeneratedType<SimpleAsset>::Id(), 3404));
+    refresh.ExecuteIfBound();
+    CHECK(Shows(*picker, {PebbleId, EngineRockId, RockId, 3404}));
+    // 선택기가 사라진 뒤에는 아무 일도 하지 않는다.
+    picker.Reset();
+    refresh.ExecuteIfBound();
+}
+
+// 고른 행을 끌면 고른 것을 모두, 고르지 않은 행이면 그것만 싣는다.
+TEST(AssetPicker_DragsAssets) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PickerScene fixture(env);
+    REQUIRE(fixture.ready);
+    auto picker = fixture.Make(env, {.allowDragging = true});
+    REQUIRE(picker && picker->Shown().Size() == 4);
+    const auto dragged = [&picker](usize row, usize count) noexcept {
+        const ui::PointerReply reply = picker->BeginAssetDrag(picker->Shown()[row], {});
+        const auto* drag = ui::DragOperationCast<editor::AssetDragOperation>(reply.beginDrag.Get());
+        return reply.handled && drag != nullptr && drag->Items().Size() == count
+                   ? drag->Items()[count - 1]
+                   : editor::AssetDragItem{};
+    };
+    CHECK(dragged(3, 1).asset == FixedId(StoneId));
+    REQUIRE(picker->AssetView()->SetItemSelection(picker->Shown()[0], true) &&
+            picker->AssetView()->SetItemSelection(picker->Shown()[2], true));
+    const auto reply = picker->BeginAssetDrag(picker->Shown()[0], {});
+    const auto* both = ui::DragOperationCast<editor::AssetDragOperation>(reply.beginDrag.Get());
+    REQUIRE(both != nullptr && both->Items().Size() == 2);
+    CHECK(both->Items()[0].path == "/Game/B/Deep/Pebble" &&
+          both->Items()[0].type == GeneratedType<EditableAsset>::Id());
+    CHECK(both->Items()[1].asset == FixedId(RockId));
+    CHECK(dragged(3, 1).asset == FixedId(StoneId));
+    // 없는 행이다.
+    CHECK(!picker->BeginAssetDrag(0, {}).handled);
 }
 
 TEST(AssetPicker_SearchAndInitialSelection) {

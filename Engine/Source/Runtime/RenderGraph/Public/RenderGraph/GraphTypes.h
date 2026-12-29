@@ -212,6 +212,10 @@ struct GraphImportOptions {
     // InvalidArgument다(지원하지 않는 장치는 이 선언을 그대로 믿는다).
     uint32 mipLevels = 1;
     uint32 slices = 1;
+    // 참이면 mip 수는 대조하지 않고 장치의 값을 쓴다. mipLevels는 장치가 구성을 알려 주지 않을 때만
+    // 듣는다. 텍스처 스트리밍이 mip을 올리고 내리는 텍스처를, 전에 적어 둔 값으로 들일 때 쓴다.
+    // 들인 수는 RenderGraph::MipLevels가 돌려준다.
+    bool mipLevelsFromDevice = false;
     // 3D 텍스처의 깊이다. 깊이 한 장에 그리거나 쓰기 view를 만들 때 필요하다(1이면 3D가 아니다).
     uint32 depth = 1;
 };

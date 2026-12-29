@@ -432,3 +432,14 @@ UE `UCineCameraComponent`(`CCC`)다. World 모듈 `World/Camera/CinematicCameraC
 - control rotation: `usePawnControlRotation` 카메라에 입력이 있으면 view 회전이 그 값이고, 시네마틱 추적 초점의 앞 방향도 그 값이다(Component 회전과 다르게 둔다).
 - 프리셋: 설정 문맥이 있으면 이름으로 걸기·이름 읽기, 걸기 뒤 되쓰기(렌즈 프리셋 12 mm Prime → 초점 거리 12), 없는 이름 NotFound, 문맥 없으면 WrongContext, `ApplyDefaultPresets`(바꾼 기본 이름이 걸림, 없는 이름은 Warning·그 칸 그대로).
 - Director: view target의 시네마틱 카메라 값이 `CameraView`로 옮겨진다(fov·종횡비·오프셋·near clip·후처리 설정). Pawn view target의 `usePawnControlRotation` 시네마틱 카메라가 control rotation 기준으로 추적 초점을 잰다.
+
+### 37.14 전역 near clip(PUO34)
+
+near clip을 정하지 않은 원근 카메라(`perspectiveNearClipPlane` ≤ 0)가 쓰는 거리다. UE는 `GNearClippingPlane`에 두고 `BaseEngine.ini`의 `NearClipPlane`과 콘솔 명령 `r.SetNearClipPlane`으로 바꾼다.
+
+- **설정.** CVar `world.camera.near_clip_plane`(cm, 기본 10, 1–100000으로 보정). UE의 콘솔 명령도 1보다 작은 값을 1로 올린다. 프로젝트 기본값은 Config에 쓴다.
+- **API.** `World/Camera/NearClipPlane.h`의 `GlobalPerspectiveNearClipPlane()`이 전역 값을, `ResolvePerspectiveNearClipPlane(값)`이 카메라의 값과 전역 값 가운데 쓸 것을 돌려준다(UE `GetFinalPerspectiveNearClipPlane`). 설정 문맥이 없는 도구와 시험에서는 기본값이다.
+- **World에 두는 까닭.** 카메라, Gameplay, Plume, 에디터가 모두 World 위에 있다. RenderData는 World를 모르므로 `ViewDesc::nearPlane`의 기본값은 10으로 남고, 카메라로 view를 채우는 쪽이 이 함수로 값을 넣는다.
+- **쓰는 곳.** Tryout의 게임 화면과 월드 위젯 투영, 에디터 원근 viewport, Sandbox 화면, Plume CameraPort. 게임 카메라의 화면과 위젯의 투영은 같은 값을 써야 어긋나지 않는다.
+- **쓰지 않는 곳.** 반사 capture와 sky light capture는 자기 near를 쓴다. 직교 view는 `orthoNearPlane`을 쓴다. 시네마틱 카메라의 `customNearClippingPlane` 기본값은 10 그대로다(덮기를 켰을 때만 쓴다).
+- **시험.** `World/Tests/NearClipPlaneTests.cpp`(기본값, 콘솔로 바꾸기, 보정, 카메라 값 우선), `EditorViewport_FillNearClipPlane`.

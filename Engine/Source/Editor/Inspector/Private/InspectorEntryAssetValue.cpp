@@ -16,13 +16,12 @@ constexpr StringView EntryLogName = "an asset entry box";
 
 } // namespace
 
-InspectorEntryAssetValue::InspectorEntryAssetValue(Allocator& allocator,
-                                                   const InspectorAssetContext& context,
-                                                   TypeId allowedType, bool allowClear,
-                                                   Delegate<bool()>&& enabled,
-                                                   Delegate<bool(AssetId)>&& accepts) noexcept
+InspectorEntryAssetValue::InspectorEntryAssetValue(
+    Allocator& allocator, const InspectorAssetContext& context, TypeId allowedType, bool allowClear,
+    Delegate<bool()>&& enabled, Delegate<bool(AssetId)>&& accepts,
+    Delegate<InspectorEntryStatus()>&& status) noexcept
     : allocator_(allocator), context_(context), allowedType_(allowedType), allowClear_(allowClear),
-      enabled_(Move(enabled)), accepts_(Move(accepts)) {
+      enabled_(Move(enabled)), accepts_(Move(accepts)), status_(Move(status)) {
 }
 
 bool InspectorEntryAssetValue::IsReadOnly() const noexcept {
@@ -111,6 +110,16 @@ InspectorAssetContext InspectorEntryAssetValue::Context() const noexcept {
 void InspectorEntryAssetValue::Warn(StringView action, ErrorCode error) const noexcept {
     Log::Warning(LogInspector, "The Inspector could not {Action} {Field} ({Error})", action,
                  EntryLogName, ErrorCodeName(error));
+}
+
+InspectorEntryStatus InspectorEntryAssetValue::Status() const noexcept {
+    return status_.IsBound() ? status_.Execute() : InspectorEntryStatus::Value;
+}
+
+InspectorAssetValue::Current
+InspectorEntryAssetValue::ReadStatus(InspectorEntryStatus status) noexcept {
+    const bool isMissing = status == InspectorEntryStatus::Missing;
+    return {.same = isMissing, .missing = isMissing};
 }
 
 TypeRegistry& InspectorEntryAssetValue::Types() const noexcept {

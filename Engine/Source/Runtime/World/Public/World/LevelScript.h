@@ -15,7 +15,8 @@ namespace rocks {
 // 파생 클래스로 쓴다. Level의 actors에 일반 Actor처럼 저장되고 Level::LevelScriptActor가 가리킨다.
 //
 // World가 지킨다(11.3–11.7절):
-// - 편집 World의 World::SetLevelScript로만 만들고 바꾼다. SpawnActor·prefab spawn은 LevelScript
+// - 편집 World의 World::SetLevelScript로만 만들고 바꾼다(되돌리기는 DestroyLevelScript·
+//   RestoreLevelScript). SpawnActor·prefab spawn은 LevelScript
 //   파생 클래스를 거부한다(LevelScriptSpawnRejected).
 // - DestroyActor·수명 만료로 지울 수 없다(LevelScriptDestroyRejected). Level 파괴·World 종료가
 //   다른 Actor보다 먼저 정리한다.

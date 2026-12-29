@@ -117,6 +117,11 @@ TEST(MaterialContextValue_MatchesUnrealDeclarations) {
     const MaterialContextValue* aoMask = FindMaterialContextValue("PrecomputedAoMask");
     REQUIRE(aoMask != nullptr);
     CHECK(aoMask->minimumTier == MaterialCapabilityTier::Sm5);
+    // 픽셀마다 다른 값이다. UE 선언의 Derivative=Zero를 옮기지 않는다.
+    CHECK(aoMask->derivative == MaterialDerivative::NotAware);
+    const MaterialContextValue* tangentToWorld = FindMaterialContextValue("TangentToWorld");
+    REQUIRE(tangentToWorld != nullptr);
+    CHECK(tangentToWorld->derivative == MaterialDerivative::NotAware);
 
     // 이전 프레임 변형(<PREV>)과 함수형 인자 수, 이름 규칙(Get·WS·DF·상표).
     const MaterialContextValue* particlePosition =

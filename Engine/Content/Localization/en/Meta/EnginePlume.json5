@@ -4,6 +4,10 @@
   "culture": "en",
   "domain": "EnginePlume",
   "texts": {
+    "024543e7-532d-790d-9491-22e290a0595c": {
+      "source": "Allowed Material Slots",
+      "context": "rocks::PlumeStaticMeshSectionFilter::allowedMaterialSlots DisplayName"
+    },
     "0771572c-c7e1-c323-8790-9f19a2ff2b6a": {
       "source": "Simulate the effect on its own instead of in a batch.",
       "context": "rocks::EffectComponent::forceSolo_ Help"
@@ -12,17 +16,41 @@
       "source": "Two Player Vertical",
       "context": "rocks::PlumeSplitScreenType::TwoPlayerVertical DisplayName"
     },
+    "0af1c4fb-22b6-e720-635b-b8a9272515c5": {
+      "source": "Only allow sections these material slots.",
+      "context": "rocks::PlumeStaticMeshSectionFilter::allowedMaterialSlots Help"
+    },
+    "0c9fcf89-5bf4-3d52-c1dc-dd7d4c6f9e58": {
+      "source": "Plume Static Mesh Source Mode",
+      "context": "rocks::PlumeStaticMeshSourceMode DisplayName"
+    },
     "0d1e9100-69fe-945f-3177-5fbbf7ef3c18": {
       "source": "Occlusion query mode of the effect.",
       "context": "rocks::EffectComponent::occlusionQueryMode Help"
+    },
+    "0d9c177e-dc4a-c973-24b3-baae7a1a6700": {
+      "source": "Children Only",
+      "context": "rocks::PlumeSkeletalMeshSourceMode::ChildrenOnly DisplayName"
     },
     "12cbfaa3-f117-3d21-ade8-e766a358b82c": {
       "source": "How the effect age advances.",
       "context": "rocks::EffectComponent::ageUpdateMode Help"
     },
+    "139633b6-a5b8-fb4d-bde1-5e80384446d4": {
+      "source": "Filtered Bones",
+      "context": "rocks::SkeletalMeshPort::filteredBones DisplayName"
+    },
     "141b5f6a-bca6-e782-f9f5-46a57c07199d": {
       "source": "Names of the data port user parameters this component overrides.",
       "context": "rocks::EffectComponent::userPortOverrideNames_ Help"
+    },
+    "1525fe78-d498-babe-e88d-534aa70f240d": {
+      "source": "Reference to a user parameter if we're reading one.",
+      "context": "rocks::StaticMeshPort::lodIndexUserParameter Help"
+    },
+    "165cb43f-6e13-7f8d-6a55-6a54b1efa461": {
+      "source": "Mesh used to sample from when not overridden by a source actor from the scene. Only available in editor for previewing. This is removed in cooked builds.",
+      "context": "rocks::SkeletalMeshPort::previewMesh Help"
     },
     "16985592-e2e4-95f6-1e66-b05823b9ddea": {
       "source": "Warmup Override",
@@ -36,13 +64,25 @@
       "source": "Step used while seeking to the desired age.",
       "context": "rocks::EffectComponent::seekDelta Help"
     },
+    "199ab00c-c8b9-3e28-7b5b-1e9d86fbb606": {
+      "source": "If defined, the supplied tags will be used to identify a valid component.",
+      "context": "rocks::SkeletalMeshPort::componentTags Help"
+    },
     "1a36ebc7-fac6-7be3-b93c-b7ee71884e39": {
       "source": "Let effect scalability cull this effect.",
       "context": "rocks::EffectComponent::allowScalability Help"
     },
+    "1c09a4a7-ca05-6f80-aabe-784483828be1": {
+      "source": "Default Mesh",
+      "context": "rocks::StaticMeshPort::defaultMesh DisplayName"
+    },
     "1ca5037b-1ec1-1e17-99bd-42fbcfb4622c": {
       "source": "Custom Time Dilation",
       "context": "rocks::EffectComponent::customTimeDilation_ DisplayName"
+    },
+    "1d4c2597-f264-5982-8561-e43a06409b7b": {
+      "source": "List of filtered sockets to use.",
+      "context": "rocks::StaticMeshPort::filteredSockets Help"
     },
     "1e187e4e-fd6f-f892-0c30-48bb7c762d27": {
       "source": "Four Player Grid",
@@ -52,6 +92,10 @@
       "source": "System",
       "context": "rocks::EffectComponent::system_ DisplayName"
     },
+    "206e51b7-b4d8-bbc1-dce6-aff55ff0418c": {
+      "source": "Mesh User Parameter",
+      "context": "rocks::SkeletalMeshPort::meshUserParameter DisplayName"
+    },
     "21d5725e-0995-9a16-b9ff-b9cb40fe30c3": {
       "source": "Plume system the component simulates.",
       "context": "rocks::EffectComponent::system_ Help"
@@ -59,6 +103,14 @@
     "2418b74b-62c2-d178-0e55-cbbec25df54f": {
       "source": "Debug Draw Port",
       "context": "rocks::DebugDrawPort DisplayName"
+    },
+    "26f42255-be0a-18f1-6f4a-a2b8c18267ee": {
+      "source": "When true, we allow this port to sample from streaming LODs. Selectively overriding the CVar plume.static_mesh.use_inline_lods_only.",
+      "context": "rocks::StaticMeshPort::allowSamplingFromStreamingLods Help"
+    },
+    "2755fd76-d9b6-bc83-ed25-3192efc82a19": {
+      "source": "Default Mesh Only",
+      "context": "rocks::PlumeSkeletalMeshSourceMode::DefaultMeshOnly DisplayName"
     },
     "28d719c7-6ec1-558a-9a13-07fbe7755e3c": {
       "source": "Require Current Frame Data",
@@ -72,9 +124,17 @@
       "source": "Auto Destroy",
       "context": "rocks::EffectComponent::autoDestroy DisplayName"
     },
+    "2ba4fc75-3fec-dc4d-33a1-bc9bbbc73ef8": {
+      "source": "Source Actor",
+      "context": "rocks::SkeletalMeshPort::sourceActor DisplayName"
+    },
     "2cb711d3-3c12-c8dd-0266-2a78ddf9158b": {
       "source": "Bounds",
       "context": "Category Bounds"
+    },
+    "2ea60f4d-e8f3-6282-72f6-2a5954cdad37": {
+      "source": "Use Physics Body Velocity",
+      "context": "rocks::StaticMeshPort::usePhysicsBodyVelocity DisplayName"
     },
     "2f0f0409-3d2e-0185-b2d9-1089472761c9": {
       "source": "Number of warmup ticks used instead of the system warmup.",
@@ -92,6 +152,10 @@
       "source": "Always Disabled",
       "context": "rocks::EffectOcclusionQueryMode::AlwaysDisabled DisplayName"
     },
+    "3800d8e2-c60d-01c6-6297-77a0d09a7693": {
+      "source": "The source actor from which to sample. Takes precedence over the direct mesh. Note that this can only be set when used as a user variable on a component in the world.",
+      "context": "rocks::StaticMeshPort::sourceActor Help"
+    },
     "3b7baf69-65ed-de8b-726a-bf20492a43dc": {
       "source": "User Port Override Objects",
       "context": "rocks::EffectComponent::userPortOverrideObjects_ DisplayName"
@@ -100,13 +164,17 @@
       "source": "System Finished",
       "context": "rocks::EffectComponent::systemFinished DisplayName"
     },
+    "3e2fca62-54f1-02a1-81bc-1532f38c159c": {
+      "source": "Filtered Sockets",
+      "context": "rocks::SkeletalMeshPort::filteredSockets DisplayName"
+    },
     "3e5cbacd-4f44-59ec-aa74-ec22f5147bfa": {
       "source": "Randomness",
       "context": "Category Randomness"
     },
-    "40f76f80-c946-7ac0-746b-bfb4f61afebb": {
-      "source": "Time",
-      "context": "Category Time"
+    "419c537b-7bc4-484e-5f62-873f3d52bd53": {
+      "source": "Mesh Parameter Binding",
+      "context": "rocks::StaticMeshPort::meshParameterBinding DisplayName"
     },
     "4230fc8e-cd0c-0ff7-bbbb-aace008a2666": {
       "source": "Activate the effect when the component starts.",
@@ -116,13 +184,25 @@
       "source": "Treat the effect as a local player effect.",
       "context": "rocks::EffectComponent::forceLocalPlayerEffect Help"
     },
+    "4423f383-3f25-978b-adac-d85b902f4b34": {
+      "source": "Mesh",
+      "context": "Category Mesh"
+    },
     "45189ec7-9984-2784-73c0-449fa3ab3d9a": {
       "source": "Two Player Horizontal",
       "context": "rocks::PlumeSplitScreenType::TwoPlayerHorizontal DisplayName"
     },
+    "458d961b-c311-1fd7-2533-a78bc3183309": {
+      "source": "Default",
+      "context": "rocks::PlumeStaticMeshSourceMode::Default DisplayName"
+    },
     "4605d900-6550-b42b-9b77-e817c0572d77": {
       "source": "LOD distance used to preview the effect in the editor.",
       "context": "rocks::EffectComponent::previewLodDistance Help"
+    },
+    "469a213a-c5c1-3708-a84f-a25d86822b34": {
+      "source": "When attached to an Instanced Static Mesh, which instance should be read from.",
+      "context": "rocks::StaticMeshPort::instanceIndex Help"
     },
     "4940c361-a22f-ecb4-82d0-05c2f0475c35": {
       "source": "Data port objects used instead of the system defaults, in name order.",
@@ -135,6 +215,14 @@
     "4c1fbd4f-5487-8fdf-9a94-bd91cb0036a5": {
       "source": "Desired Age",
       "context": "rocks::EffectComponent::desiredAge DisplayName"
+    },
+    "4d17e991-540c-ee7c-3e6a-cd2d28dd4877": {
+      "source": "Source Mode",
+      "context": "rocks::SkeletalMeshPort::sourceMode DisplayName"
+    },
+    "509bd83f-126f-27f2-ca50-993cc7ede49e": {
+      "source": "None",
+      "context": "rocks::PlumeSkeletalMeshSkinningMode::None DisplayName"
     },
     "5195a578-93c9-c59c-2c0a-426055138cad": {
       "source": "Time of one warmup tick.",
@@ -164,6 +252,10 @@
       "source": "Max Time Before Force Update Transform",
       "context": "rocks::EffectComponent::maxTimeBeforeForceUpdateTransform DisplayName"
     },
+    "645e83e4-edd9-5ee1-8822-80447d66e9d7": {
+      "source": "Preview Mesh",
+      "context": "rocks::SkeletalMeshPort::previewMesh DisplayName"
+    },
     "67a45f61-4889-106a-8b36-b1d05017de09": {
       "source": "Manual Release",
       "context": "rocks::EffectPoolMethod::ManualRelease DisplayName"
@@ -172,13 +264,37 @@
       "source": "Fixed Bounds",
       "context": "rocks::EffectComponent::fixedBounds_ DisplayName"
     },
+    "6a24df6f-e5fe-68ab-fd65-225b86b94c94": {
+      "source": "If no regions are specified, we'll sample the whole mesh at this LOD index. -1 will use the lowest quality LOD available, i.e. Number of LODs - 1.",
+      "context": "rocks::SkeletalMeshPort::wholeMeshLod Help"
+    },
+    "6ad14465-beec-2c03-1c30-0100b57c7755": {
+      "source": "If true we capture the transforms from the mesh component each frame.",
+      "context": "rocks::StaticMeshPort::captureTransformsPerFrame Help"
+    },
+    "6b967ca7-ee67-9afc-cf44-dded639c2cc6": {
+      "source": "Set of filtered bones that can be used for sampling. Select from these with GetFilteredBone and RandomFilteredBone.",
+      "context": "rocks::SkeletalMeshPort::filteredBones Help"
+    },
     "6bef7e57-0280-65cb-82e1-b83587e2d299": {
       "source": "Snap to Target",
       "context": "rocks::EffectAttachLocation::SnapToTarget DisplayName"
     },
+    "6c2feb34-74c8-0448-1816-5af160670da6": {
+      "source": "Source",
+      "context": "rocks::PlumeSkeletalMeshSourceMode::Source DisplayName"
+    },
     "6ee0b334-85c3-8352-e97d-f3cd1c538f00": {
       "source": "Always Enabled",
       "context": "rocks::EffectOcclusionQueryMode::AlwaysEnabled DisplayName"
+    },
+    "6ff4271d-e6be-df9a-cf33-14533d7ffd7e": {
+      "source": "Source",
+      "context": "rocks::PlumeStaticMeshSourceMode::Source DisplayName"
+    },
+    "7023154c-21f6-2d5f-f121-4021af3500ae": {
+      "source": "Whole Mesh LOD",
+      "context": "rocks::SkeletalMeshPort::wholeMeshLod DisplayName"
     },
     "714e0199-a2ac-c1b3-aa8d-530ab0b61e42": {
       "source": "Three Player Horizontal",
@@ -192,13 +308,33 @@
       "source": "Effect Actor",
       "context": "rocks::EffectActor DisplayName"
     },
+    "738072b5-6311-6cf7-5c34-ab3a15f5fc26": {
+      "source": "Section Filter",
+      "context": "rocks::StaticMeshPort::sectionFilter DisplayName"
+    },
     "763cc529-6f98-494d-6b5f-43230086383e": {
       "source": "Age the effect advances to.",
       "context": "rocks::EffectComponent::desiredAge Help"
     },
+    "7c056cd8-8d4a-e10c-a01c-c8ab2c8743b2": {
+      "source": "Optionally remove a single bone from Random / Random Unfiltered access. You can still include this bone in filtered list and access using the direct index functionality.",
+      "context": "rocks::SkeletalMeshPort::excludeBoneName Help"
+    },
+    "7d16d788-a56f-44be-de86-6ce307c49476": {
+      "source": "Static Mesh LOD to sample. When the desired LOD is not available, the next available LOD is used. When LOD Index is negative, Desired LOD = Num LODs - LOD Index.",
+      "context": "rocks::StaticMeshPort::lodIndex Help"
+    },
+    "7dcb776c-f672-cf36-0245-d43af56615d0": {
+      "source": "Set of filtered sockets that can be used for sampling. Select from these with GetFilteredSocket and RandomFilteredSocket.",
+      "context": "rocks::SkeletalMeshPort::filteredSockets Help"
+    },
     "7faaedbf-7b1b-a1d9-b2c5-0147b2a003a9": {
       "source": "Random Seed Offset",
       "context": "rocks::EffectComponent::randomSeedOffset DisplayName"
+    },
+    "7ffa68cf-4c1a-8d42-aeba-0f2b8cb3de21": {
+      "source": "Skin on the Fly",
+      "context": "rocks::PlumeSkeletalMeshSkinningMode::SkinOnTheFly DisplayName"
     },
     "8086cabf-fa25-2b4d-9edd-8eeea9a0db16": {
       "source": "Effect Occlusion Query Mode",
@@ -208,9 +344,29 @@
       "source": "Override Max Line Instances",
       "context": "rocks::DebugDrawPort::overrideMaxLineInstances DisplayName"
     },
+    "81ccc9e1-3cac-b0fa-5a47-b4988dbf3746": {
+      "source": "Capture Transforms Per Frame",
+      "context": "rocks::StaticMeshPort::captureTransformsPerFrame DisplayName"
+    },
+    "81f8b3bf-f49f-79a8-3531-7aaa9b650bf3": {
+      "source": "Source Mode",
+      "context": "rocks::StaticMeshPort::sourceMode DisplayName"
+    },
+    "848f3e84-f684-35cb-7875-3ec307aa89e1": {
+      "source": "Section Filter",
+      "context": "Category Section Filter"
+    },
+    "84e6e690-7804-7473-c7c8-00d186a5840e": {
+      "source": "Mesh used to sample from when not overridden by a source actor from the scene. This mesh is NOT removed from cooked builds.",
+      "context": "rocks::StaticMeshPort::defaultMesh Help"
+    },
     "87468b2d-4b5e-fa4b-36f7-9e57a5ad6eb0": {
       "source": "Destroy the component when the effect completes.",
       "context": "rocks::EffectComponent::autoDestroy Help"
+    },
+    "88a56992-55ec-1027-9c5c-1886218fc6de": {
+      "source": "Exclude Bone Name",
+      "context": "rocks::SkeletalMeshPort::excludeBoneName DisplayName"
     },
     "895af02a-d592-0cc9-f6ac-bfeb901a663c": {
       "source": "Max Sim Time",
@@ -228,6 +384,10 @@
       "source": "User parameter values used instead of the system defaults.",
       "context": "rocks::EffectComponent::parameterOverrides_ Help"
     },
+    "8e3a1745-aaae-0277-a43c-0ac59887b7e9": {
+      "source": "LOD Index",
+      "context": "rocks::StaticMeshPort::lodIndex DisplayName"
+    },
     "8fc0ef9d-896b-8e8f-550e-d8b57e12c8b4": {
       "source": "Most time before the transform of a still component is refreshed.",
       "context": "rocks::EffectComponent::maxTimeBeforeForceUpdateTransform Help"
@@ -240,13 +400,25 @@
       "source": "Tick Behavior",
       "context": "rocks::EffectComponent::tickBehavior_ DisplayName"
     },
+    "951c34f5-2bdd-9dfc-33c4-fff522c27b39": {
+      "source": "Sampling Regions",
+      "context": "rocks::SkeletalMeshPort::samplingRegions DisplayName"
+    },
     "989058ee-9041-10ff-7047-17d0b1e0d96d": {
       "source": "Four Player Vertical",
       "context": "rocks::PlumeSplitScreenType::FourPlayerVertical DisplayName"
     },
+    "98ef97dd-ce54-1359-8731-3dad0909abe9": {
+      "source": "When this option is disabled, we use the previous frame's data for the skeletal mesh and can often issue the simulation early. This greatly reduces overhead and allows the game thread to run faster, but comes at a tradeoff if the dependencies might leave gaps or other visual artifacts.",
+      "context": "rocks::SkeletalMeshPort::requireCurrentFrameData Help"
+    },
     "99a01c66-481a-430f-9ba3-16a0caeab0fb": {
       "source": "Allow Scalability",
       "context": "rocks::EffectComponent::allowScalability DisplayName"
+    },
+    "9ad88e77-e927-c47b-3909-f4284e07f961": {
+      "source": "Default",
+      "context": "rocks::PlumeSkeletalMeshSourceMode::Default DisplayName"
     },
     "9d753818-c826-74e0-77cb-f9011ed41320": {
       "source": "Effect Warmup Override",
@@ -256,6 +428,14 @@
       "source": "Three Player Grid",
       "context": "rocks::PlumeSplitScreenType::ThreePlayerGrid DisplayName"
     },
+    "a109c90a-fa5b-9e74-293d-f966fc2123e1": {
+      "source": "Attach Parent",
+      "context": "rocks::PlumeStaticMeshSourceMode::AttachParent DisplayName"
+    },
+    "a206216e-343f-acd3-a134-c42a2e2885b4": {
+      "source": "Array of filters the can be used to limit sampling to certain sections of the mesh.",
+      "context": "rocks::StaticMeshPort::sectionFilter Help"
+    },
     "a240e27e-267b-8478-bd56-4487b7f4937f": {
       "source": "Draw the effect while it seeks.",
       "context": "rocks::EffectComponent::canRenderWhileSeeking Help"
@@ -263,6 +443,18 @@
     "a3be00d0-2ccd-233f-6cba-2617e1de889e": {
       "source": "Four Player Horizontal",
       "context": "rocks::PlumeSplitScreenType::FourPlayerHorizontal DisplayName"
+    },
+    "a4c12734-e908-185c-c98e-4d807137000a": {
+      "source": "Mesh parameter binding can be either an Actor (in which case we find the component), static mesh component or a static mesh.",
+      "context": "rocks::StaticMeshPort::meshParameterBinding Help"
+    },
+    "a5cc32b5-c07d-1584-e917-398e0c69f705": {
+      "source": "Require Current Frame Data",
+      "context": "rocks::SkeletalMeshPort::requireCurrentFrameData DisplayName"
+    },
+    "a6582420-9e80-31a0-aa40-c1f405edb78e": {
+      "source": "Plume Skeletal Mesh Source Mode",
+      "context": "rocks::PlumeSkeletalMeshSourceMode DisplayName"
     },
     "a75460f1-c3fe-e1f7-ce03-fb3e0550308f": {
       "source": "Effect",
@@ -272,9 +464,49 @@
       "source": "Three Player Favor Bottom",
       "context": "rocks::PlumeSplitScreenType::ThreePlayerFavorBottom DisplayName"
     },
+    "a8cf6280-da5e-e5b0-da2a-d2e74f94fce0": {
+      "source": "Mesh used to sample from when not overridden by a source actor from the scene. Only available in editor for previewing. This is removed in cooked builds.",
+      "context": "rocks::StaticMeshPort::previewMesh Help"
+    },
+    "a9f7fb75-51d3-0574-86a0-e50e04d6915b": {
+      "source": "Selects which skinning mode to use, for most cases Skin On The Fly will cover your requirements, see individual tooltips for more information.",
+      "context": "rocks::SkeletalMeshPort::skinningMode Help"
+    },
+    "ab73b10e-a48d-22d4-b39a-5d1b984acd19": {
+      "source": "Static Mesh Reader",
+      "context": "rocks::StaticMeshPort DisplayName"
+    },
     "ac42d809-2ec9-a815-b005-bff7b11355be": {
       "source": "Most simulation time spent seeking in one frame. Zero or less seeks to the end.",
       "context": "rocks::EffectComponent::maxSimTime Help"
+    },
+    "ac7f60ef-5151-b4ab-4b4a-1c08ce84dd91": {
+      "source": "Skinning Mode",
+      "context": "rocks::SkeletalMeshPort::skinningMode DisplayName"
+    },
+    "ad3239b5-2f35-dba9-a49c-02719f8ebc51": {
+      "source": "Exclude Bone",
+      "context": "rocks::SkeletalMeshPort::excludeBone DisplayName"
+    },
+    "adfea9b0-b123-5439-3e63-76eee5c66641": {
+      "source": "Source Actor",
+      "context": "rocks::StaticMeshPort::sourceActor DisplayName"
+    },
+    "afae9918-d9af-9474-77c8-8036c9e5f26e": {
+      "source": "Controls how to retrieve the Skeletal Mesh Component to attach to.",
+      "context": "rocks::SkeletalMeshPort::sourceMode Help"
+    },
+    "b03192c1-1c87-93a7-7dff-6d190941fdae": {
+      "source": "Default Mesh Only",
+      "context": "rocks::PlumeStaticMeshSourceMode::DefaultMeshOnly DisplayName"
+    },
+    "b23c2072-7b21-93e9-1423-45127ace9eda": {
+      "source": "Allow Sampling From Streaming LODs",
+      "context": "rocks::StaticMeshPort::allowSamplingFromStreamingLods DisplayName"
+    },
+    "b41f053e-1595-aca2-5b27-1b06e9a13d1e": {
+      "source": "Instance Index",
+      "context": "rocks::StaticMeshPort::instanceIndex DisplayName"
     },
     "b500bf4f-de92-2bf8-4fc6-8286c8792764": {
       "source": "Always advance the desired age in seek delta steps.",
@@ -284,9 +516,25 @@
       "source": "Three Player Vertical",
       "context": "rocks::PlumeSplitScreenType::ThreePlayerVertical DisplayName"
     },
+    "b55adaf2-2369-2b2e-3d42-0abb5c4a0ba1": {
+      "source": "Default Mesh",
+      "context": "rocks::SkeletalMeshPort::defaultMesh DisplayName"
+    },
+    "b8b0e7eb-864d-e168-8ec6-71f1ad4abbf2": {
+      "source": "Component Tags",
+      "context": "rocks::SkeletalMeshPort::componentTags DisplayName"
+    },
     "b8ccb9bb-9496-1bcb-ea0a-a5844396305a": {
       "source": "Lock Desired Age to Seek Delta",
       "context": "rocks::EffectComponent::lockDesiredAgeToSeekDelta DisplayName"
+    },
+    "b8eb4238-f7cf-5ac5-262c-6e531736b29d": {
+      "source": "Sampling regions on the mesh from which to sample. Leave this empty to sample from the whole mesh.",
+      "context": "rocks::SkeletalMeshPort::samplingRegions Help"
+    },
+    "b90460ef-371e-7486-012a-8103f1107766": {
+      "source": "Skeletal Mesh Reader",
+      "context": "rocks::SkeletalMeshPort DisplayName"
     },
     "b9959246-770c-c005-93f2-8743e65c01ef": {
       "source": "Effect Attach Location",
@@ -300,13 +548,25 @@
       "source": "Snap to Target Including Scale",
       "context": "rocks::EffectAttachLocation::SnapToTargetIncludingScale DisplayName"
     },
+    "bcda0bb8-7da8-1292-46d6-3194aef2786c": {
+      "source": "LOD",
+      "context": "Category LOD"
+    },
     "c08b9db1-9356-5a3f-8bdc-f8a791df3afc": {
       "source": "How the simulation phase of the effect is chosen.",
       "context": "rocks::EffectComponent::tickBehavior_ Help"
     },
+    "c0e69543-0adc-3287-4126-d3dbeb3b4aef": {
+      "source": "Preview Mesh",
+      "context": "rocks::StaticMeshPort::previewMesh DisplayName"
+    },
     "c16026da-1bc6-e05e-8970-e78a4d6536cf": {
       "source": "Keep World Position",
       "context": "rocks::EffectAttachLocation::KeepWorldPosition DisplayName"
+    },
+    "c4d4092a-be61-c5ab-8015-3984709bfbb9": {
+      "source": "LOD Index User Parameter",
+      "context": "rocks::StaticMeshPort::lodIndexUserParameter DisplayName"
     },
     "c5164b9d-5ace-f949-6089-2d4162aff685": {
       "source": "User Port Override Names",
@@ -315,6 +575,10 @@
     "c68940fe-d767-1c43-3818-61e73d30dc4b": {
       "source": "Effect Pool Method",
       "context": "rocks::EffectPoolMethod DisplayName"
+    },
+    "c75c38ba-405e-b65e-d2fc-d0e6996aa697": {
+      "source": "Overrides the project setting and allows you to opt out of reading from deformed geometry. There is no performance gain from doing this, the branches will still exist in the generated code.",
+      "context": "rocks::SkeletalMeshPort::readDeformedGeometry Help"
     },
     "ca401e9b-6c69-766f-ee38-ba6676cb4ba1": {
       "source": "Assets of object user parameter overrides, in override order.",
@@ -328,13 +592,41 @@
       "source": "Force Last",
       "context": "rocks::EffectTickBehavior::ForceLast DisplayName"
     },
+    "cc428a04-8b79-018a-b521-28bd44b87e52": {
+      "source": "Uv Set Index",
+      "context": "rocks::SkeletalMeshPort::uvSetIndex DisplayName"
+    },
     "cd30fd69-0436-7180-d5d1-2009ca4060da": {
       "source": "Parameter Override Objects",
       "context": "rocks::EffectComponent::parameterOverrideObjects_ DisplayName"
     },
+    "cd766121-0205-9053-7bcb-d1991fede626": {
+      "source": "Experimental - UV Mapping",
+      "context": "Category Experimental - UV Mapping"
+    },
+    "cf16e0f9-bafe-f7bc-1251-6d4d4b35734b": {
+      "source": "Mesh Parameter Binding",
+      "context": "rocks::PlumeStaticMeshSourceMode::MeshParameterBinding DisplayName"
+    },
     "d0d35df9-eec8-b2cf-a1d3-88725a834102": {
       "source": "Seek Delta",
       "context": "rocks::EffectComponent::seekDelta DisplayName"
+    },
+    "d17ce2ab-9d32-bd64-b2ff-39b54a59eaaa": {
+      "source": "Controls how to retrieve the Static Mesh Component to attach to.",
+      "context": "rocks::StaticMeshPort::sourceMode Help"
+    },
+    "d888e070-5d84-2a03-dbec-e96d5774e579": {
+      "source": "Reference to a user parameter if we're reading one.",
+      "context": "rocks::SkeletalMeshPort::meshUserParameter Help"
+    },
+    "d8cc253f-2b25-ee8f-4d6d-1a402487b904": {
+      "source": "UV set the UV lookup functions read.",
+      "context": "rocks::SkeletalMeshPort::uvSetIndex Help"
+    },
+    "d9428e9d-02e0-af2f-e1fc-545c777d1ceb": {
+      "source": "Mesh used to sample from when not overridden by a source actor from the scene. This mesh is NOT removed from cooked builds.",
+      "context": "rocks::SkeletalMeshPort::defaultMesh Help"
     },
     "dbe6e44e-4711-5905-d4d5-b67a42464575": {
       "source": "Plume Split Screen Type",
@@ -344,6 +636,10 @@
       "source": "Can Render While Seeking",
       "context": "rocks::EffectComponent::canRenderWhileSeeking DisplayName"
     },
+    "e5b0845c-5603-2b76-e3f4-8720712aac94": {
+      "source": "If true then the mesh velocity is taken from the mesh component's physics data. Otherwise it will be calculated by diffing the component transforms between ticks, which is more reliable but won't work on the first frame.",
+      "context": "rocks::StaticMeshPort::usePhysicsBodyVelocity Help"
+    },
     "e6e20e40-e19b-1758-cd2b-035b2bf16fb6": {
       "source": "Player Controller Index",
       "context": "rocks::CameraPort::playerControllerIndex DisplayName"
@@ -352,9 +648,25 @@
       "source": "Effect Tick Behavior",
       "context": "rocks::EffectTickBehavior DisplayName"
     },
+    "e835e42e-1235-d38d-8379-11d021a1dbde": {
+      "source": "Read Deformed Geometry",
+      "context": "rocks::SkeletalMeshPort::readDeformedGeometry DisplayName"
+    },
     "e85f830d-b109-456b-f183-4f6b1b91b745": {
       "source": "Force Local Player Effect",
       "context": "rocks::EffectComponent::forceLocalPlayerEffect DisplayName"
+    },
+    "e9a33a97-bbb7-cb6c-0a7c-fd77af9f6a07": {
+      "source": "Plume Skeletal Mesh Skinning Mode",
+      "context": "rocks::PlumeSkeletalMeshSkinningMode DisplayName"
+    },
+    "e9de17ee-bc0e-00e5-84d3-36b91fe97fc6": {
+      "source": "Attach Parent",
+      "context": "rocks::PlumeSkeletalMeshSourceMode::AttachParent DisplayName"
+    },
+    "eaaaf3f9-ec69-8654-f6ab-6980c2030729": {
+      "source": "Class type we should look for when attaching defaults to Skeletal Mesh Component if unset.",
+      "context": "rocks::SkeletalMeshPort::optionalComponentClass Help"
     },
     "eaf0f603-4722-aa6b-4940-21671a26d75b": {
       "source": "Keep Relative Offset",
@@ -376,6 +688,10 @@
       "source": "Force First",
       "context": "rocks::EffectTickBehavior::ForceFirst DisplayName"
     },
+    "f45a1673-436a-0585-05d6-a45b24286aef": {
+      "source": "Filtered Sockets",
+      "context": "rocks::StaticMeshPort::filteredSockets DisplayName"
+    },
     "f64d304c-ff62-6c11-cada-bd4ee8ec874e": {
       "source": "None",
       "context": "rocks::EffectPoolMethod::None DisplayName"
@@ -392,13 +708,33 @@
       "source": "Auto Release",
       "context": "rocks::EffectPoolMethod::AutoRelease DisplayName"
     },
+    "faff4adf-880c-326c-b510-548b3a66b24e": {
+      "source": "Pre Skin",
+      "context": "rocks::PlumeSkeletalMeshSkinningMode::PreSkin DisplayName"
+    },
     "fba4a8d1-ffa5-e157-67f0-8779defce60f": {
       "source": "Effects",
       "context": "Category Effects"
     },
+    "fc121015-c75c-8638-5352-42e3d324703b": {
+      "source": "Plume Static Mesh Section Filter",
+      "context": "rocks::PlumeStaticMeshSectionFilter DisplayName"
+    },
+    "fd891225-64af-ba53-a49a-2a11a60575c7": {
+      "source": "Optional Component Class",
+      "context": "rocks::SkeletalMeshPort::optionalComponentClass DisplayName"
+    },
     "fe09dae7-bcb7-d0f1-a359-68780903d839": {
       "source": "Tick Delta",
       "context": "rocks::EffectWarmupOverride::tickDelta DisplayName"
+    },
+    "fe45749d-30a2-ffd8-1af1-2220d76a5f12": {
+      "source": "Collision Query Port",
+      "context": "rocks::CollisionQueryPort DisplayName"
+    },
+    "ff9b8cc5-e782-7af7-ecf6-bdcfb67ba00e": {
+      "source": "The source actor from which to sample. Takes precedence over the direct mesh. Note that this can only be set when used as a user variable on a component in the world.",
+      "context": "rocks::SkeletalMeshPort::sourceActor Help"
     }
   }
 }

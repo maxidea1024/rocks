@@ -141,6 +141,8 @@ public:
 
     // node의 그림이다(펼치지 않았으면 null — 시험·self-test).
     SharedPtr<MaterialNodePicture> FindPicture(Guid node) const noexcept;
+    // node가 그림 대신 보이는 까닭의 원문이다. 까닭이 없으면 비어 있다(시험).
+    StringView ProblemPattern(Guid node) const noexcept;
     // 새로 필요한 셰이더를 지금 컴파일하게 한다. 셸 프레임에서는 등록 쪽이 모든 창의 것을 모아
     // 한다(self-test).
     void PublishShaders() noexcept;
@@ -156,6 +158,15 @@ private:
     // 그림 하나를 그리는 머티리얼이다. 셰이더 묶음 하나와 texturesOf의 텍스처를 쓴다.
     struct Drawing;
 
+    // 준비 중인 그림이 까닭을 보이고 있는가와 그 까닭이다. 까닭이 달라지면 다시 보인다.
+    enum class Refusal : uint8 {
+        None,
+        // 셰이더를 컴파일하지 못했거나 렌더러가 받지 않았다.
+        Shader,
+        // 텍스처를 읽지 못했다.
+        Texture,
+    };
+
     struct NodeState {
         Guid node{};
         WeakPtr<MaterialNodePicture> picture;
@@ -168,8 +179,8 @@ private:
         bool hasProblem = false;
         Text problem{};
         UniquePtr<Drawing> shown;
-        // 셰이더나 텍스처를 기다린다. 준비되면 shown을 바꾼다. 셰이더가 실패해도 쥐고 있어서,
-        // 셰이더 파일을 고쳐 다시 컴파일되면 그림이 나온다.
+        // 셰이더나 텍스처를 기다린다. 준비되면 shown을 바꾼다. 실패해도 쥐고 있어서, 셰이더 파일을
+        // 고쳐 다시 컴파일되거나 읽지 못하던 텍스처가 올라오면 그림이 나온다.
         UniquePtr<Drawing> pending;
     };
 
@@ -227,8 +238,8 @@ private:
     void NoteShaderResults() noexcept;
     // 그림을 거두고 까닭을 보인다.
     void Refuse(NodeState& state, Text&& problem) noexcept;
-    // Refuse와 같지만 pending은 남긴다.
-    void RefuseShaders(NodeState& state, Text&& problem) noexcept;
+    // Refuse와 같지만 pending은 남긴다. 셰이더나 텍스처가 회복하면 이어서 그린다.
+    void RefuseForNow(NodeState& state, Refusal refusal, Text&& problem) noexcept;
     Text ReadShaderProblem(const Drawing& drawing) const noexcept;
     MaterialNodeTextureState TextureStateOf(const Drawing& drawing) const noexcept;
     void DropDrawing(UniquePtr<Drawing>& drawing) noexcept;

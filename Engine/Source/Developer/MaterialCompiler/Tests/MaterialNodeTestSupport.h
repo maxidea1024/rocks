@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
+#include <Core/Optional.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialLoweringContext.h>

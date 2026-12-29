@@ -29,7 +29,8 @@ float SectionLodOf(const TerrainRenderDesc& desc, float cell, uint32 bias) noexc
 
 uint32 FlagsOf(const TerrainRenderDesc& desc) noexcept {
     return (desc.visibleInMainPass ? RenderInstanceVisible : 0u) |
-           (desc.castShadow ? RenderInstanceCastShadow : 0u);
+           (desc.castShadow ? RenderInstanceCastShadow : 0u) |
+           (desc.affectDynamicIndirectLighting ? 0u : RenderInstanceNoDynamicIndirect);
 }
 
 } // namespace
@@ -166,7 +167,7 @@ Result<void> RaySceneTerrain::AddView(const Input& input, const RaySceneViewDesc
 
         const TerrainRenderDesc& desc = table.Desc(row);
         const uint32 rowFlags = FlagsOf(desc);
-        if (rowFlags == 0 || !desc.visibleInRayTracing) {
+        if ((!desc.visibleInMainPass && !desc.castShadow) || !desc.visibleInRayTracing) {
             continue;
         }
 

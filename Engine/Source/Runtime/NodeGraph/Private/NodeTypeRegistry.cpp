@@ -162,6 +162,28 @@ Result<void> GraphSchema::DescribeNodeTitle(const GraphReadView& view, const Gra
     return Result<void>::Success();
 }
 
+Result<bool> GraphSchema::ReadNodeName(const GraphReadView& view, const GraphNode& node,
+                                       Allocator& allocator, String& out) const noexcept {
+    static_cast<void>(view);
+    static_cast<void>(node);
+    static_cast<void>(allocator);
+    static_cast<void>(out);
+    return Result<bool>::Success(false);
+}
+
+Result<NodeNameCheck> GraphSchema::BuildNodeRename(const GraphReadView& view, const Graph& graph,
+                                                   const GraphNode& node, StringView name,
+                                                   Allocator& allocator,
+                                                   GraphCommandList& out) const noexcept {
+    static_cast<void>(view);
+    static_cast<void>(graph);
+    static_cast<void>(node);
+    static_cast<void>(name);
+    static_cast<void>(allocator);
+    static_cast<void>(out);
+    return Result<NodeNameCheck>::Failure(ErrorCode::Unsupported);
+}
+
 StringView GraphSchema::ConnectReasonMessage(uint32 reasonCode) const noexcept {
     static_cast<void>(reasonCode);
     return StringView();

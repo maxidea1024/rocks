@@ -12,11 +12,12 @@ namespace {
 using material::MaterialAssetReference;
 using material::MaterialPrerequisite;
 
-// 검사 한 줄이다(쓰였는가·선행·필드 경로).
+// 검사 한 줄이다(쓰였는가·선행·필드 경로·파라미터 override 목록인가).
 struct Use {
     bool used;
     MaterialPrerequisite prerequisite;
     StringView field;
+    bool parameterOverride = false;
 };
 
 Result<void> AddUses(Array<MaterialPrerequisiteUse>& out, Span<const Use> uses) noexcept {
@@ -25,7 +26,8 @@ Result<void> AddUses(Array<MaterialPrerequisiteUse>& out, Span<const Use> uses) 
             continue;
         }
 
-        if (auto added = out.TryPushBack(MaterialPrerequisiteUse{use.prerequisite, use.field});
+        if (auto added = out.TryPushBack(
+                MaterialPrerequisiteUse{use.prerequisite, use.field, use.parameterOverride});
             !added) {
             return added;
         }
@@ -76,8 +78,8 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
 
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
-         "textureCollectionOverrides"},
-        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
+         "textureCollectionOverrides", true},
+        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides", true},
         {HasOverride(instance.virtualizedGeometryOverride),
          MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
     };
@@ -89,8 +91,8 @@ Result<void> CollectUsedPrerequisites(const MaterialFunctionInstance& instance,
 #if ROCKS_WITH_EDITOR_DATA
     const Use uses[] = {
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
-         "textureCollectionOverrides"},
-        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides"},
+         "textureCollectionOverrides", true},
+        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides", true},
     };
     return AddUses(out, uses);
 #else

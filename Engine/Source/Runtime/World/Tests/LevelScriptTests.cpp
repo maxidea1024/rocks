@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ClassRef.h>
 #include <Object/ConstructionContext.h>
+#include <Object/FieldCodecHooks.h>
 #include <Object/ObjectSlotHold.h>
 #include <Object/RefusedRequestCapture.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -25,6 +26,8 @@
 #include <World/Private/LevelGraphTestAccess.h>
 #include <WorldTestFixtures/LevelScriptFixture.generated.h>
 #include <WorldTestFixtures/LevelScriptFixture.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>
@@ -43,6 +46,7 @@ using world_fixture::AbstractLevelScript;
 using world_fixture::ColliderLevelScript;
 using world_fixture::LevelScriptTrace;
 using world_fixture::LinkedLevelScript;
+using world_fixture::PlacedMount;
 using world_fixture::PlainLevelScript;
 using world_fixture::TraceActor;
 using world_fixture::TraceLevelScript;
@@ -324,6 +328,58 @@ struct RegenerationPair {
     ObjectHandle to;
 };
 
+// 스냅샷의 강한 외부 참조는 모두 import로 쓴다(RocksStrata 17.5절).
+struct ImportEveryExternal final : FieldCodecHooks {
+    Result<ExternalAdmission>
+    AdmitExternalReference(const ExternalReferenceInfo&) noexcept override {
+        return Result<ExternalAdmission>::Success(ExternalAdmission::Import);
+    }
+};
+
+// 구조 기록이 쥐는 것과 같은 스냅샷이다.
+struct ScriptSnapshot {
+    explicit ScriptSnapshot(Allocator& owner) noexcept
+        : allocator(owner), bytes(owner), imports(owner) {
+    }
+
+    bool Take(World& world, ObjectHandle root) noexcept {
+        Array<ObjectHandle> nodes(allocator);
+        if (!world.CollectSubtree(root, nodes)) {
+            return false;
+        }
+
+        ImportEveryExternal hooks;
+        ObjectGraphSaveOptions options;
+        options.externals = GraphExternalPolicy::Admit;
+        options.weakExternals = GraphWeakExternalPolicy::Import;
+        options.writeNodeTable = true;
+        options.unsaveable = UnsaveablePolicy::Keep;
+        options.hooks = &hooks;
+        auto saved =
+            SaveObjectGraphSet(allocator, world.Objects(), world.Access(), nodes.View(), options);
+        if (!saved || !bytes.TryAppend(saved.Value().Bytes())) {
+            return false;
+        }
+
+        for (const GraphExternal& external : saved.Value().Externals()) {
+            if (!imports.TryPushBack(external.target)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    Result<ObjectHandle> Restore(World& world, ObjectHandle level, uint32 position) noexcept {
+        return world.RestoreLevelScript(level, bytes.View(), imports.View(), hold, position);
+    }
+
+    Allocator& allocator;
+    Array<uint8> bytes;
+    Array<ObjectHandle> imports;
+    ObjectSlotHold hold;
+};
+
 template <class T>
 ClassRef<LevelScript> ScriptClass() noexcept {
     return ClassRef<LevelScript>::Of<T>();
@@ -449,6 +505,214 @@ TEST(LevelScript_SetLevelScript) {
     REQUIRE(world.Settle());
     CHECK(!world.HasActor(again.Value()));
     CHECK(fixture.ActorCount(level) == before);
+    REQUIRE(world.Shutdown());
+}
+
+// 되살릴 수 있는 지우기(LevelScript 11.10절): 간선이 비고 슬롯이 붙잡힌다. 되살리면 같은 handle·
+// 자리·값이고 Level이 다시 가리킨다. 되풀이해도 같다.
+TEST(LevelScript_DestroyAndRestoreKeepsTheHandle) {
+    ScriptFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto script = world.SetLevelScript(level, ScriptClass<LinkedLevelScript>());
+    REQUIRE(script);
+    auto component = world.AddComponent<SceneComponent>(script.Value());
+    REQUIRE(component);
+    constexpr Guid Marker{0x4C53, 0x55};
+    REQUIRE(world.With<LinkedLevelScript>(
+        script.Value(), [&](LinkedLevelScript& value) noexcept { value.target.entity = Marker; }));
+    auto after = world.SpawnActor<Actor>();
+    REQUIRE(after);
+    const usize count = fixture.ActorCount(level);
+    const auto position = static_cast<uint32>(count - 2);
+    REQUIRE(fixture.ActorAt(level, position) == script.Value());
+
+    for (uint32 round = 0; round < 2; ++round) {
+        ScriptSnapshot saved(fixture.allocator);
+        REQUIRE(saved.Take(world, script.Value()));
+        REQUIRE(world.DestroyLevelScript(script.Value(), saved.hold));
+        CHECK(saved.hold.Size() == 2);
+        CHECK(world.GetLevelScript(level).IsNull() && fixture.Field(level).IsNull());
+        // 이미 지운 것은 다시 지우지 않는다.
+        ObjectSlotHold again;
+        CHECK(world.DestroyLevelScript(script.Value(), again).Error() ==
+              ErrorCode::InvalidArgument);
+        REQUIRE(world.Settle());
+        REQUIRE(world.Objects().Collect(world.Access()));
+        CHECK(fixture.ActorCount(level) == count - 1);
+        CHECK(world.Objects().Stats().heldSlots == 2);
+
+        auto restored = saved.Restore(world, level, position);
+        REQUIRE(restored);
+        CHECK(restored.Value() == script.Value());
+        CHECK(world.GetLevelScript(level) == script.Value());
+        CHECK(fixture.Field(level) == script.Value());
+        CHECK(fixture.ActorAt(level, position) == script.Value());
+        CHECK(fixture.ActorAt(level, position + 1) == after.Value());
+        // 등록까지 끝난 채다. 뒤에 더한 Component도 등록되고 재생성이 받는다.
+        CHECK(world.GetActorState(script.Value()).Value() == ActorState::Initialized);
+        const auto registered = [&world](ObjectHandle part) noexcept {
+            auto read = world.With<Component>(
+                part, [](Component& value) noexcept { return value.IsRegistered(); });
+            return read && read.Value();
+        };
+        CHECK(registered(component.Value()));
+        auto late = world.AddComponent<SceneComponent>(script.Value());
+        REQUIRE(late);
+        CHECK(registered(late.Value()));
+        REQUIRE(world.DestroyComponent(late.Value()));
+        REQUIRE(world.Settle());
+        REQUIRE(world.Objects().Collect(world.Access()));
+        auto kept =
+            world.With<LinkedLevelScript>(script.Value(), [&](LinkedLevelScript& value) noexcept {
+                return value.target.entity == Marker;
+            });
+        CHECK(kept && kept.Value());
+        // 되살린 것도 보호된다.
+        CHECK(world.DestroyActor(script.Value()).Error() == ErrorCode::InvalidArgument);
+        saved.hold.Release();
+    }
+
+    REQUIRE(world.Shutdown());
+}
+
+TEST(LevelScript_DestroyAndRestoreRefusals) {
+    CodeLogCapture logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    {
+        ScriptFixture game(WorldKind::Game);
+        REQUIRE(game.ready);
+        ObjectSlotHold hold;
+        CHECK(game.world->DestroyLevelScript(ObjectHandle{}, hold).Error() ==
+              ErrorCode::InvalidArgument);
+        REQUIRE(game.world->Initialize());
+        CHECK(game.world->DestroyLevelScript(ObjectHandle{}, hold).Error() ==
+              ErrorCode::Unsupported);
+        REQUIRE(game.world->Shutdown());
+    }
+
+    ScriptFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto script = world.SetLevelScript(level, ScriptClass<PlainLevelScript>());
+    auto plain = world.SpawnActor<Actor>();
+    REQUIRE(script && plain);
+    ObjectSlotHold hold;
+    CHECK(world.DestroyLevelScript(ObjectHandle{}, hold).Error() == ErrorCode::StaleHandle);
+    CHECK(world.DestroyLevelScript(plain.Value(), hold).Error() == ErrorCode::InvalidArgument);
+    // 액터 경로는 여전히 레벨 스크립트를 지우지 않는다.
+    CHECK(world.DestroyActor(script.Value(), hold).Error() == ErrorCode::InvalidArgument);
+    CHECK(hold.IsEmpty() && world.GetLevelScript(level) == script.Value());
+
+    // 액터의 스냅샷은 레벨 스크립트로 되살리지 않는다.
+    const usize position = fixture.ActorCount(level) - 1;
+    ScriptSnapshot actor(fixture.allocator);
+    REQUIRE(actor.Take(world, plain.Value()));
+    REQUIRE(world.DestroyActor(plain.Value(), actor.hold));
+    ScriptSnapshot saved(fixture.allocator);
+    REQUIRE(saved.Take(world, script.Value()));
+    REQUIRE(world.DestroyLevelScript(script.Value(), saved.hold));
+    // 비어 있지 않은 hold는 받지 않는다.
+    auto other = world.SetLevelScript(level, ScriptClass<PlainLevelScript>());
+    REQUIRE(other);
+    CHECK(world.DestroyLevelScript(other.Value(), saved.hold).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(world.GetLevelScript(level) == other.Value());
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+
+    // 이미 하나가 있다.
+    CHECK(saved.Restore(world, level, 0).Error() == ErrorCode::AlreadyExists);
+    CHECK(world.GetLevelScript(level) == other.Value());
+    REQUIRE(world.SetLevelScript(level, ClassRef<LevelScript>()));
+    REQUIRE(world.Settle());
+    const usize count = fixture.ActorCount(level);
+    CHECK(actor.Restore(world, level, static_cast<uint32>(position)).Error() ==
+          ErrorCode::TypeMismatch);
+    // 레벨 스크립트의 스냅샷은 액터로 되살리지 않는다.
+    CHECK(world.RestoreActor(level, saved.bytes.View(), saved.imports.View(), saved.hold, 0)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Errors(DiagLevelScriptSpawnRejected) == 1);
+    CHECK(world.GetLevelScript(level).IsNull() && fixture.ActorCount(level) == count);
+
+    // 실패한 되살리기를 회수한 뒤 다시 하면 된다.
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    auto restored = saved.Restore(world, level, static_cast<uint32>(count));
+    REQUIRE(restored);
+    CHECK(restored.Value() == script.Value() && world.GetLevelScript(level) == script.Value());
+    saved.hold.Release();
+    actor.hold.Release();
+    REQUIRE(world.Shutdown());
+}
+
+// 되살리는 동안 등록 hook이 레벨 스크립트의 파괴를 요청하면 되살리기는 실패하고 Level에는 레벨
+// 스크립트가 없다. 회수한 뒤 다시 되살리면 된다.
+TEST(LevelScript_RestoreFailsWhenRegistrationDestroysIt) {
+    struct Destroyer {
+        World* world = nullptr;
+        ObjectHandle actor{};
+        bool requested = false;
+    };
+    ScriptFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    auto script = world.SetLevelScript(level, ScriptClass<PlainLevelScript>());
+    REQUIRE(script);
+    REQUIRE(world.AddComponent<PlacedMount>(script.Value()));
+    const auto position = static_cast<uint32>(fixture.ActorCount(level) - 1);
+    ScriptSnapshot saved(fixture.allocator);
+    REQUIRE(saved.Take(world, script.Value()));
+    REQUIRE(world.DestroyLevelScript(script.Value(), saved.hold));
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    const usize count = fixture.ActorCount(level);
+
+    Destroyer destroyer{&world, script.Value(), false};
+    PlacedMount::SetRegisterHook(
+        [](PlacedMount&, void* user) noexcept {
+            auto& state = *static_cast<Destroyer*>(user);
+            state.requested = state.world->DestroyActor(state.actor).IsOk();
+        },
+        &destroyer);
+    auto failed = saved.Restore(world, level, position);
+    PlacedMount::SetRegisterHook(nullptr, nullptr);
+    CHECK(destroyer.requested);
+    CHECK(!failed);
+    CHECK(world.GetLevelScript(level).IsNull() && fixture.Field(level).IsNull());
+    REQUIRE(world.Settle());
+    REQUIRE(world.Objects().Collect(world.Access()));
+    CHECK(fixture.ActorCount(level) == count);
+
+    auto restored = saved.Restore(world, level, position);
+    REQUIRE(restored);
+    CHECK(restored.Value() == script.Value() && world.GetLevelScript(level) == script.Value());
+    CHECK(world.GetActorState(script.Value()).Value() == ActorState::Initialized);
+    saved.hold.Release();
+    REQUIRE(world.Shutdown());
+}
+
+TEST(LevelScript_CheckSetLevelScriptChangesNothing) {
+    ScriptFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle level = world.PersistentLevel();
+    const usize count = fixture.ActorCount(level);
+    CHECK(world.CheckSetLevelScript(level, ScriptClass<PlainLevelScript>()));
+    CHECK(world.CheckSetLevelScript(level, ClassRef<LevelScript>()));
+    CHECK(world.CheckSetLevelScript(level, ScriptClass<AbstractLevelScript>()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(world.CheckSetLevelScript(ObjectHandle{}, ScriptClass<PlainLevelScript>()).Error() ==
+          ErrorCode::StaleHandle);
+    CHECK(world.GetLevelScript(level).IsNull() && fixture.ActorCount(level) == count);
     REQUIRE(world.Shutdown());
 }
 

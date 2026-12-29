@@ -456,6 +456,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::CollisionQueryPort",
+      "id": "552498d852464626b5b291c32dbb2ad7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::DebugDrawPort",
       "id": "d51c1a0563494be48ac94664a774bb68",
       "aliases": [],

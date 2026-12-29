@@ -83,12 +83,6 @@
     "AssetKind.FloatCurveAsset": {
       "source": "Float Curve"
     },
-    "AssetKind.InputAction": {
-      "source": "Input Action"
-    },
-    "AssetKind.InputContext": {
-      "source": "Input Context"
-    },
     "AssetKind.LevelAsset": {
       "source": "Level"
     },
@@ -319,6 +313,12 @@
     },
     "Levels.Prompt.Title": {
       "source": "Save Changes"
+    },
+    "Levels.Saved.MissingMany": {
+      "source": "Level saved. {Count} referenced assets could not be found; save the level again after they return."
+    },
+    "Levels.Saved.MissingOne": {
+      "source": "Level saved. A referenced asset could not be found; save the level again after it returns."
     },
     "Levels.Startup.Failed": {
       "source": "The startup level ''{Path}'' could not be opened."
@@ -871,6 +871,24 @@
     },
     "Shell.MessageLog.Warnings": {
       "source": "Warnings"
+    },
+    "Shell.MissingReferences.CancelToolTip": {
+      "source": "Do not save these assets, so the references stay in their files"
+    },
+    "Shell.MissingReferences.Message": {
+      "source": "These assets refer to other assets that could not be found. Saving now removes those references."
+    },
+    "Shell.MissingReferences.Remove": {
+      "source": "Remove and Save"
+    },
+    "Shell.MissingReferences.RemoveToolTip": {
+      "source": "Clear the listed references and save the assets"
+    },
+    "Shell.MissingReferences.Required": {
+      "source": "Must be assigned before saving"
+    },
+    "Shell.MissingReferences.Title": {
+      "source": "Missing References"
     },
     "Shell.NewProject.BadLocation": {
       "source": "The folder path is invalid"

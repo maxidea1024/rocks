@@ -1,12 +1,12 @@
 #pragma once
 
 #include <AnimationGraph/Nodes/AnimationWeightInput.h>
-#include <Base/Guid.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <IkRigAnimation/AnimationIkGoalPins.h>
 #include <Meta/Annotations.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 
@@ -19,7 +19,8 @@ struct AnimationIkRigProperties {
     }
 
     // IkRig 에셋의 id다. 고르지 않으면 컴파일 오류다.
-    ROCKS_PROPERTY() Guid rig;
+    ROCKS_PROPERTY(Edit, Category = "IK Rig", DisplayName = "IK Rig", AllowedTypes = "rocks::IkRig")
+    AssetId rig{};
     // 핀으로 줄 목표다. 게임이 IkRigComponent로 준 목표가 이긴다. 상한은 MaxIkGoalPins다.
     ROCKS_PROPERTY(Edit, Category = "IK Rig", DisplayName = "Goal Pins", MaxElements = 60)
     Array<AnimationIkGoalPins> goals;

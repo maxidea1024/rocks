@@ -165,6 +165,22 @@ Result<void> OpTexture(const BakeMaterialEvalContext& context, const material::I
     return Result<void>::Success();
 }
 
+Result<void> OpResidentTextureMip(const BakeMaterialEvalContext& context,
+                                  const material::IrValue& value, BakeMaterialSlot out) noexcept {
+    // 피연산자 [텍스처, 논리 크기, mip]이다. 굽는 텍스처는 원본의 모든 mip을 가지므로 셰이더의 식
+    // (MaterialResidentTextureMip)에서 빼는 수가 0이다.
+    constexpr uint32 ResidentMipOperand = 2;
+    const BakeMaterialSlot& source = context.Operand(value, ResidentMipOperand);
+    const bool level = value.immediate[0] == static_cast<uint64>(material::IrResidentMip::Level);
+    const uint32 lanes = context.Lanes(out);
+    for (uint32 lane = 0; lane < lanes; ++lane) {
+        const float mip = EvalFloat(source.Lane(lane)[0]);
+        out.Lane(lane)[0] = EvalBits(level && !(mip > 0.0f) ? 0.0f : mip);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> OpTextureSample(const BakeMaterialEvalContext& context, const material::IrValue& value,
                              BakeMaterialSlot out) noexcept {
     using namespace bake_eval_texture_file;

@@ -681,7 +681,7 @@ TEST(MeshDetailsSections_OldGenerateUpToBox) {
     CHECK(details.layout->FindSection(0, 0)->info.generateUpToLodIndex == 4);
 }
 
-// 행 상한(1024)을 넘는 LOD만 알림 행 하나가 되고 Material Slots와 다른 LOD는 그대로 보인다.
+// 행 상한을 넘는 LOD만 알림 행 하나가 되고 Material Slots와 다른 LOD는 그대로 보인다.
 TEST(MeshDetailsSections_TooManySections) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -693,15 +693,15 @@ TEST(MeshDetailsSections_TooManySections) {
     REQUIRE(scene.EditBody(lods, [](SkeletalMesh& mesh) noexcept {
         for (usize lod = 0; lod < 2; ++lod) {
             mesh.sourceLods[lod].source.topology.bulkId = 7700 + lod;
-            mesh.sourceLods[lod].source.polygonGroupCount = 600;
+            mesh.sourceLods[lod].source.polygonGroupCount = LimitedSections;
         }
     }));
     CHECK(logs.Take() > 0u);
-    CHECK(details.layout->SectionCount(0) == 600u);
-    CHECK(details.layout->SectionCount(1) == 600u);
+    CHECK(details.layout->SectionCount(0) == LimitedSections);
+    CHECK(details.layout->SectionCount(1) == LimitedSections);
     CHECK(details.RootName(0) == CategoryName);
     CHECK(details.CategoryRows() == slotRows);
-    CHECK(details.Source().ChildCount(details.GroupKey(0)) == 600u);
+    CHECK(details.Source().ChildCount(details.GroupKey(0)) == LimitedSections);
     CHECK(details.Source().ChildCount(details.GroupKey(1)) == 1u);
     // LOD 2는 LOD 0의 섹션을 보이므로 함께 넘친다.
     CHECK(details.KeyOf(2, "Sections/TooManySections") != 0u);
@@ -711,7 +711,7 @@ TEST(MeshDetailsSections_TooManySections) {
     REQUIRE(details.Source().Describe(note, item));
     auto whole = details.Source().MakeWholeRowElement(item, scene.allocator);
     REQUIRE(whole);
-    CHECK(FindText(whole.Value().Get(), "Too many sections to show (600)") != nullptr);
+    CHECK(FindText(whole.Value().Get(), "Too many sections to show (1,536)") != nullptr);
 
     REQUIRE(scene.commands.Undo(scene.Header(scene.bodyDoc)).IsSuccess());
     CHECK(details.SectionKey(1, 1) != 0u);

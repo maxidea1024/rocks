@@ -128,6 +128,10 @@
       "source": "Branches",
       "context": "rocks::AnimationSlotLayer::branches DisplayName"
     },
+    "102bfab8-74fe-47ad-d738-cf79819c6553": {
+      "source": "Leave out of the main passes the primitives that are only needed in this virtual texture.",
+      "context": "rocks::VirtualTextureVolumeComponent::hidePrimitives_ Help"
+    },
     "1043ca67-637f-08ba-92c7-67c8ada001ce": {
       "source": "Animation State Changed",
       "context": "rocks::SkeletalMeshComponent::animationStateChanged DisplayName"
@@ -143,6 +147,10 @@
     "128d647a-8908-07fc-60eb-dee7071e8483": {
       "source": "Instancing Random Seed",
       "context": "rocks::InstancedStaticMeshComponent::instancingRandomSeed_ DisplayName"
+    },
+    "13111dbd-774f-2a27-b20f-ba0ca4b2afff": {
+      "source": "Farther than this, the mesh is only seen through the virtual textures it draws into. 0 means no limit.",
+      "context": "rocks::SplineMeshComponent::virtualTextureMainPassMaxDrawDistance_ Help"
     },
     "131c2ea4-8bb6-9673-a3cf-b30ea8f7c8c9": {
       "source": "Keeps the cloth at its skinned pose without simulating.",
@@ -256,6 +264,10 @@
       "source": "Disable Anim Dynamics Anim Node",
       "context": "rocks::SkeletalMeshComponent::disableAnimDynamicsAnimNode_ DisplayName"
     },
+    "22df2e9b-9050-b1cb-bf20-b7e34b1e23e6": {
+      "source": "Set Bounds takes the rotation of this actor and covers all of its primitives.",
+      "context": "rocks::VirtualTextureVolumeComponent::boundsAlignActor_ Help"
+    },
     "26147ceb-6722-2ee8-f6a3-314c3fda908f": {
       "source": "Instance Id",
       "context": "rocks::SkeletalMeshClipEvent::instanceId DisplayName"
@@ -308,6 +320,10 @@
       "source": "Frustum Aspect Ratio",
       "context": "rocks::DrawFrustumComponent::frustumAspectRatio_ DisplayName"
     },
+    "2c2a1e03-54cb-e351-e92c-b84ba672d6ea": {
+      "source": "Which render.virtual_texture.tile_count_bias console variable lowers the tile count of this volume.",
+      "context": "rocks::VirtualTextureVolumeComponent::scalabilityGroup_ Help"
+    },
     "2c465424-5a14-533b-0b78-f3ca9631cc2a": {
       "source": "Length",
       "context": "rocks::TimelineComponent::length_ DisplayName"
@@ -331,6 +347,14 @@
     "33184e11-5590-5ab7-3e7d-c150977b9254": {
       "source": "Is Screen Size Scaled",
       "context": "rocks::ArrowComponent::screenSizeScaled_ DisplayName"
+    },
+    "3330cfea-f5a0-6a28-da0a-6853428ec866": {
+      "source": "Create the virtual texture in the game. The editor viewport always creates it.",
+      "context": "rocks::VirtualTextureVolumeComponent::enableInGame_ Help"
+    },
+    "346b1965-9fe0-ff10-2735-ca70a09fa573": {
+      "source": "Enable Scalability",
+      "context": "rocks::VirtualTextureVolumeComponent::enableScalability_ DisplayName"
     },
     "34d760f5-2317-7301-63cf-0d0df5515ef4": {
       "source": "Use Bounds from Leader Pose Component",
@@ -540,6 +564,10 @@
       "source": "Immediate",
       "context": "rocks::SkeletalMeshClipEvent::immediate DisplayName"
     },
+    "50ef1613-cdd8-0d16-8947-b6aa74615b9f": {
+      "source": "Max Draw Distance In Main Pass",
+      "context": "rocks::SplineMeshComponent::virtualTextureMainPassMaxDrawDistance_ DisplayName"
+    },
     "52412a04-6107-fca8-9169-7512f5cdfeb8": {
       "source": "Script Animation State Changed",
       "context": "rocks::SkeletalMeshComponent::scriptAnimationStateChanged DisplayName"
@@ -580,6 +608,10 @@
       "source": "Skip All Bones",
       "context": "rocks::KinematicBonesUpdateToPhysics::SkipAllBones DisplayName"
     },
+    "5744297b-cdd6-87cd-5e9b-e496b1eb7580": {
+      "source": "Snap Bounds to Terrain",
+      "context": "rocks::VirtualTextureVolumeComponent::snapBoundsToTerrain_ DisplayName"
+    },
     "587a4ae9-c0ec-6463-0372-f16fd0f00fd7": {
       "source": "Skip Simulating Bones",
       "context": "rocks::KinematicBonesUpdateToPhysics::SkipSimulatingBones DisplayName"
@@ -591,6 +623,10 @@
     "59264b14-ab40-edee-61ff-5e3c6c6aff99": {
       "source": "Post Process Graph",
       "context": "rocks::SkeletalMeshComponent::postProcessGraph_ DisplayName"
+    },
+    "599b2cfb-85f2-11c6-38d6-7dd0fdb95c75": {
+      "source": "Id",
+      "context": "rocks::VirtualTexturePreloadHandle::id DisplayName"
     },
     "599c728e-70df-eeaa-60a8-47c8a5f54789": {
       "source": "Culling",
@@ -684,6 +720,10 @@
       "source": "LOD to draw plus one. Zero picks the LOD by screen size.",
       "context": "rocks::StaticMeshComponent::forcedLodModel_ Help"
     },
+    "65bac31b-1d20-425e-e624-ddfb9c71b4d4": {
+      "source": "Scalability Group",
+      "context": "rocks::VirtualTextureVolumeComponent::scalabilityGroup_ DisplayName"
+    },
     "65d02da3-2bd8-903d-d0ee-f88d265fcf27": {
       "source": "Override Wireframe Color",
       "context": "rocks::StaticMeshComponent::overrideWireframeColor_ DisplayName"
@@ -716,6 +756,10 @@
       "source": "Play Rate",
       "context": "rocks::AnimationCompositionScriptStatus::playRate DisplayName"
     },
+    "6b0d8bf2-438f-8812-8c00-5ed0b6c34d08": {
+      "source": "Virtual Texture",
+      "context": "rocks::VirtualTextureVolumeComponent::virtualTexture_ DisplayName"
+    },
     "6ba8cc9f-ac23-2c5f-d2ad-2452bfd4ab80": {
       "source": "Triggered",
       "context": "rocks::ClipEventPhase::Triggered DisplayName"
@@ -739,6 +783,10 @@
     "6ca2eada-45b7-52dd-2e77-e178a849c74c": {
       "source": "Update Joints from Animation",
       "context": "rocks::SkeletalMeshComponent::updateJointsFromAnimation_ DisplayName"
+    },
+    "6cca3237-5000-031c-9bfd-73dbb222d37d": {
+      "source": "Distance that Set Bounds adds on every side.",
+      "context": "rocks::VirtualTextureVolumeComponent::expandBounds_ Help"
     },
     "6ead00c4-be2f-49f7-1eb7-661d5c018606": {
       "source": "Include Component Location Into Bounds",
@@ -832,6 +880,10 @@
       "source": "Texture",
       "context": "rocks::DrawFrustumComponent::texture_ DisplayName"
     },
+    "795358b0-671f-2acd-22f5-3c6ffcb0eba9": {
+      "source": "Virtual Texture Volume Component",
+      "context": "rocks::VirtualTextureVolume::virtualTextureVolumeComponent DisplayName"
+    },
     "79b0940c-2cae-1c25-0b13-2cb61624576c": {
       "source": "Float Track Updated",
       "context": "rocks::TimelineComponent::floatTrackUpdated DisplayName"
@@ -839,6 +891,10 @@
     "79bcaa86-0531-729f-b1ce-4fe774bf15f3": {
       "source": "Position along the forward axis of the mesh that is placed at the start of the spline. When both boundaries are equal, the mesh bounds are used.",
       "context": "rocks::SplineMeshComponent::splineBoundaryMin_ Help"
+    },
+    "79d127d3-ae29-f09f-67f2-8295fb060034": {
+      "source": "The runtime virtual texture that covers this volume.",
+      "context": "rocks::VirtualTextureVolumeComponent::virtualTexture_ Help"
     },
     "79fcf091-58b5-e3a1-41b1-76058ee45333": {
       "source": "Instance Min Draw Distance",
@@ -931,6 +987,10 @@
     "8611e2cf-b532-c696-eb02-1def9b3cc133": {
       "source": "Animation Custom Mode",
       "context": "rocks::AnimationMode::AnimationCustomMode DisplayName"
+    },
+    "8798bcd5-5b44-fab1-e379-92bdc978770d": {
+      "source": "Virtual Texture Preload Handle",
+      "context": "rocks::VirtualTexturePreloadHandle DisplayName"
     },
     "88340790-3a82-36e3-b48f-eb30eb740aa5": {
       "source": "Waits for the cloth task in PostPhysics so game code sees current cloth data.",
@@ -1088,6 +1148,14 @@
       "source": "Ended",
       "context": "rocks::AnimationCompositionChangeKind::Ended DisplayName"
     },
+    "a4d7afe6-5546-3ae7-d7f2-5ab7110a21de": {
+      "source": "Enable for Polyte Only",
+      "context": "rocks::VirtualTextureVolumeComponent::enableForPolyteOnly_ DisplayName"
+    },
+    "a5bf16c6-b348-e376-55af-a2734706c869": {
+      "source": "Hide Primitives",
+      "context": "rocks::VirtualTextureVolumeComponent::hidePrimitives_ DisplayName"
+    },
     "a5f5e4b8-03c5-ad19-dadc-248d0a84358f": {
       "source": "Capsule Indirect Shadow",
       "context": "rocks::SkinnedMeshComponent::castCapsuleIndirectShadow_ DisplayName"
@@ -1183,6 +1251,10 @@
     "b7898e22-d055-f036-7a8c-8aa302f61300": {
       "source": "Disabled",
       "context": "rocks::LodSyncOption::Disabled DisplayName"
+    },
+    "b86220db-a405-f543-0059-b3c6e655fdb3": {
+      "source": "Set Bounds places the texels on the vertices of the terrain when the bounds align actor is a terrain. Use it for virtual textures that store height.",
+      "context": "rocks::VirtualTextureVolumeComponent::snapBoundsToTerrain_ Help"
     },
     "b92be5d1-8361-e636-db6d-2a58a211be07": {
       "source": "Force Polyte for Masked",
@@ -1428,6 +1500,10 @@
       "source": "Sprite",
       "context": "Category Sprite"
     },
+    "da5bea14-0914-4643-4045-bc2e24a4d705": {
+      "source": "Create the virtual texture only while Polyte is in use.",
+      "context": "rocks::VirtualTextureVolumeComponent::enableForPolyteOnly_ Help"
+    },
     "da6428e7-9d61-99e8-6a9a-f6ec4ccebb4b": {
       "source": "Texture drawn as a camera facing sprite.",
       "context": "rocks::BillboardComponent::sprite_ Help"
@@ -1435,6 +1511,10 @@
     "da91b387-f9f5-00ae-4818-535360b41575": {
       "source": "Animation graph that adjusts the final pose. When it is empty, the graph set on the mesh is used.",
       "context": "rocks::SkeletalMeshComponent::postProcessGraph_ Help"
+    },
+    "db2297c4-df85-f422-50de-3ac68466f944": {
+      "source": "Enable in Game",
+      "context": "rocks::VirtualTextureVolumeComponent::enableInGame_ DisplayName"
     },
     "db2f2ba1-c638-1a14-2398-85a0cd0269d5": {
       "source": "Instance Start Cull Distance",
@@ -1467,6 +1547,10 @@
     "e0a6636d-5a88-7367-7af2-25d7b38177ed": {
       "source": "Animation Mode",
       "context": "rocks::SkeletalMeshComponent::animationMode_ DisplayName"
+    },
+    "e185eefc-5be2-ad03-1907-90a8e31baa35": {
+      "source": "Expand Bounds",
+      "context": "rocks::VirtualTextureVolumeComponent::expandBounds_ DisplayName"
     },
     "e4eb0f03-2e42-ac81-02fd-2edf1b6a4941": {
       "source": "Screen Size",
@@ -1524,6 +1608,10 @@
       "source": "Last Key Frame",
       "context": "rocks::TimelineLengthMode::LastKeyFrame DisplayName"
     },
+    "edf5111d-ef92-e146-387d-8fe9d281ca7d": {
+      "source": "Virtual Texture Volume",
+      "context": "rocks::VirtualTextureVolume DisplayName"
+    },
     "ee0c7a47-691a-531b-cf09-00244126b11d": {
       "source": "Play Rate",
       "context": "rocks::TimelineComponent::playRate_ DisplayName"
@@ -1567,6 +1655,10 @@
     "f469dc7f-ada7-ddab-47cc-df2b14042df0": {
       "source": "Suppress Notify Event Dispatch",
       "context": "rocks::SkeletalMeshComponent::suppressNotifyEventDispatch_ DisplayName"
+    },
+    "f4f8c863-9b38-9f34-f7f2-23bf79c01648": {
+      "source": "Virtual Texture Volume",
+      "context": "rocks::VirtualTextureVolumeComponent DisplayName"
     },
     "f50084ac-a064-8b58-f544-6daab0362449": {
       "source": "Min LOD Model",
@@ -1651,6 +1743,10 @@
     "fddf34af-0e25-f4bc-02dd-f375bc26e1f5": {
       "source": "Time",
       "context": "rocks::SkeletalMeshClipEvent::time DisplayName"
+    },
+    "fefcfe1e-9573-7d8e-536b-29e303eecfae": {
+      "source": "Bounds Align Actor",
+      "context": "rocks::VirtualTextureVolumeComponent::boundsAlignActor_ DisplayName"
     }
   }
 }

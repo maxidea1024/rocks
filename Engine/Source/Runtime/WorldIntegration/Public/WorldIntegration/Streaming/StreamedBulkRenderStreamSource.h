@@ -16,7 +16,8 @@ namespace rocks {
 // 에셋 bulk(sidecar)를 렌더러 스트리밍에 읽어 주는 소스다(Docs/Design/Renderer 48.9절 10, 37.5b절
 // RDD12). 조각(SVT 프레임이나 거리장 mip)마다 AssetManager::OpenStreamedBulk로 연
 // StreamedBulk를 쥐고, Read를 StreamedBulk::Read로 옮긴다(읽은 byte는 덮는 sidecar 블록 해시로
-// 검증된다 — 손상은 CorruptData). blocking 요청은 IO 우선순위 Critical, 나머지는 Low다.
+// 검증된다 — 손상은 CorruptData). 요청의 우선순위(Low·Normal·Critical)는 IO 우선순위로 그대로
+// 옮긴다.
 //
 // 공유 수명(계수): 만든 쪽(렌더 캐시)이 참조 하나를 쥐고, 렌더러에 간 추가
 // packet마다 하나가 더해진다(Retain — 렌더러는 받은 추가마다 OnRendererReleased를 한 번 부르고 그게
@@ -35,8 +36,9 @@ namespace rocks {
 //   // 추가 packet을 실을 때 source->Retain(), 그 packet이 거부되면 source->Drop()
 //   // 다 쓰면: source->Detach(); source->Drop();
 //
-// 스레드: Read·Cancel·OnRendererReleased는 렌더 lane, Create·Detach는 게임 lane(AssetManager 소유
-// 스레드), Retain·Drop은 아무 스레드다. StreamedBulk callback(worker 스레드 — 제출 실패면 Read·
+// 스레드: Read·Cancel·OnRendererReleased는 소스를 쓰는 쪽의 스레드 하나(렌더 lane이나 게임 lane —
+// RenderStreamSource.h), Create·Detach는 게임 lane(AssetManager 소유 스레드), Retain·Drop은 아무
+// 스레드다. StreamedBulk callback(worker 스레드 — 제출 실패면 Read·
 // Cancel 안)은 자기 읽기 기록만 정리하고 read.complete를 부른다.
 class ROCKS_WORLDINTEGRATION_API StreamedBulkRenderStreamSource final
     : public render::RenderStreamSource {
@@ -62,7 +64,8 @@ public:
     // 렌더러 경계(48.9절 1). Read 오류(즉시 — complete 없음): Detach 뒤 ShuttingDown, 없는
     // 조각·byte가 0인 조각 InvalidArgument, StreamedBulk::Read 오류, 할당 실패. Cancel은
     // 제출 전이면 complete를 이 호출 안에서 부를 수 있다(worker 제출 실패 경로).
-    Result<void> Read(render::RenderStreamRead& read, bool critical) noexcept override;
+    Result<void> Read(render::RenderStreamRead& read,
+                      render::RenderStreamPriority priority) noexcept override;
     void Cancel(render::RenderStreamRead& read) noexcept override;
     // Drop이다(렌더러가 받은 추가 하나를 놓았다).
     void OnRendererReleased() noexcept override;

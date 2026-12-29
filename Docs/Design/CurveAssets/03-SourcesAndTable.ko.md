@@ -6,7 +6,7 @@
 
 ### 3.1 커브 원천 셋(UE `FRuntimeFloatCurve`·`FRuntimeVectorCurve`·`FRuntimeCurveLinearColor`)
 
-인라인 커브와 커브 에셋 참조를 함께 가진다. 참조가 있으면 에셋 커브를 쓰고, 인라인 커브는 지우지 않고 남긴다(UE와 같다).
+인라인 커브와 커브 에셋 참조를 함께 가진다. 참조가 있으면 에셋 커브를 쓰고, 인라인 커브는 지우지 않고 남긴다(UE와 같다). 인라인 커브는 화면에 내놓지 않은 필드이고, 에디터는 Inspector의 곡선 칸으로 고친다([RocksStrata 29.8절 ST6d23](../RocksStrata/29-Inspector/29.08e-CurveValues.ko.md)).
 
 | struct | 인라인 | 참조 | UE |
 |---|---|---|---|

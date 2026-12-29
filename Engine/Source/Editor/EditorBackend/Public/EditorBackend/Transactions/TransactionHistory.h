@@ -42,6 +42,9 @@ struct TransactionOutcome {
     EditOutcome objects;
     // 앞 방향에서 되쓰이지 않아 이번 방향에서 건너뛴 대상 수다(교환 상태).
     usize skipped = 0;
+    // 되살린 객체의 지금 형에 맞지 않아 버린 필드 기록 수다(객체가 없는 동안 Sparks reload가 필드를
+    // 지우거나 형을 바꿨다 — 15.13절 3).
+    usize droppedFields = 0;
     // 기록하지 못한 변경이 있어 그 부분은 되쓰지 않았다.
     bool incomplete = false;
     // 구조 단계 결과다(17.11절 ST4c3b — 적용한 수, 첫 단계를 쓴 뒤 실패한 수와 첫 오류).
@@ -249,7 +252,8 @@ public:
     // 3 — UE UTransBuffer::OnObjectsReinstanced). 교체 구간 안에서만 부른다. 값 기록은 대상마다:
     // ended 대상은 빼고, pairs 대상은 새 handle로 바꾸고, 살아 있는 대상이 바뀌었거나 그 형이
     // revisedTypes에 들면 필드마다 지금 형에 다시 묶으며(코어 RebindUndoValue·RebindUndoReferences
-    // — 필드가 없거나 값 형이 다르면 그 필드 기록을 버린다), 참조 기록과 값 상자 안 weak의 handle을
+    // — 필드가 없거나 값 형이 다르면 그 필드 기록을 버린다), 지금 없는 대상은 되살린 뒤 적용할 때
+    // 묶게 표시만 하며, 참조 기록과 값 상자 안 weak의 handle을
     // pairs면 새 handle로, ended면 null로 바꾼다. 구조 단계는 StructuralStep::RemapObjects로
     // 바꾼다. 비어 효과가 없어진 Transaction은 뺀다(장벽 보정). 끝에 고정을 새 handle로 다시
     // 잡는다(옛 객체 고정이 풀려 회수된다).
@@ -692,6 +696,16 @@ public:
     Result<void> AddClosingListener(TransactionClosingListener& listener) noexcept;
     void RemoveClosingListener(TransactionClosingListener& listener) noexcept;
 
+    // 열린 Transaction이 object의 필드를 실제로 바꿨는지다. 쓰지 않은 편집, 아직 확정하지 않은
+    // 끌기, 구조 단계는 세지 않는다. 열린 Transaction이 없으면 거짓이다. 닫기 직전 구독자가 자기
+    // 객체의 편집만 골라 덧붙일 때 쓴다(기록부는 여러 문서가 나눠 쓴다).
+    //
+    // 사용 예:
+    //   void OnTransactionClosing(TransactionHistory& history, uint64) noexcept override {
+    //       if (history.HasOpenEdit(object_)) { NormalizeObject(); }
+    //   }
+    bool HasOpenEdit(ObjectHandle object) const noexcept;
+
     // 만들 때 받은 기록부 예산이다(40.16절 2 — 바뀌지 않는다). 큰 편집 앞에서 기록 예산을 보는
     // 쪽(지형 sink)이 쓴다.
     const TransactionLimits& Limits() const noexcept {
@@ -717,6 +731,10 @@ private:
     // 쓰인 것의 방향을 뒤집는다. 구조 단계는 늘 적용한다(항목별 교환 상태 — 17.11절 ST4c3b 실패
     // 계약·c2 리뷰).
     Result<TransactionOutcome> Apply(Transaction& transaction, bool wantRedoSide) noexcept;
+    // reload 때 없던 대상(needsRebind)의 필드 기록을 지금 형에 묶고, 맞지 않는 기록은 버린다. 버린
+    // 수를 돌려준다. 일시 오류(할당 등)로 묶지 못한 필드가 있으면 표시를 남긴다 — 이번 적용은 그
+    // 대상의 실패로 알려지고 다음 적용이 다시 해 본다.
+    usize RebindRevived(TransactionTarget& target) noexcept;
     // 참조 기록의 handle을 다시 고정하고(null·기록부 구조 단계가 덮는 것·중복 제외) 예산 계수를
     // 서로 다른 handle 수로 다시 센다. 실패는 Warning이다.
     // 고정하지 못한 대상이 있으면 Warning을 남기고 처음 오류를 돌려준다.

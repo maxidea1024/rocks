@@ -125,7 +125,6 @@ TEST(Texture_RegistrationShape) {
 
     // 도구 이름은 C++ 이름(camelCase)이다 — UE 이름(PascalCase·b 접두)은 노출하지 않는다.
     CHECK(FindField(schema, "LODGroup") == nullptr && FindField(schema, "bNoTiling") == nullptr);
-    CHECK(FindField(schema, "streamingHandle") == nullptr);
     auto volume = fixture.types.Acquire(TypeIdOf<VolumeTexture>());
     auto array = fixture.types.Acquire(TypeIdOf<Texture2DArray>());
     REQUIRE(volume && array);
@@ -166,7 +165,6 @@ TEST(Texture_DefaultsMatchUe) {
             CHECK(texture.addressX == TextureAddress::Wrap &&
                   texture.borderColor == TextureBorderColor::TransparentBlack);
             CHECK(texture.source.numMips == 1 && texture.source.numLayers == 1);
-            CHECK(texture.streamingHandle == StreamableRenderAsset::NoStreamingHandle);
         });
         Array<PropertyPathBuffer> changed(allocator);
         REQUIRE(FindChangedFields(objects, objects.OwnerAccess(), handle, allocator, changed));

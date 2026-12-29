@@ -49,12 +49,6 @@ internal static class MetaCompilerServer
                 return 2;
             }
 
-            if (arguments.Length != 0 && arguments[0] is "serve" or "shader-parameters")
-            {
-                Respond(protocol, protocolGate, id, 2, "", $"error RMC1000: '{arguments[0]}' is not served (run it as its own process)\n");
-                continue;
-            }
-
             running.Add(Task.Run(async () =>
             {
                 var output = new StringWriter();
@@ -64,7 +58,7 @@ internal static class MetaCompilerServer
                 int exit;
                 try
                 {
-                    exit = await Program.RunAsync(arguments);
+                    exit = await Program.RunAsync(arguments, served: true);
                 }
                 catch (Exception failure)
                 {

@@ -129,10 +129,10 @@ private:
                            double pageExtent) noexcept;
     // 이 clipmap의 중심으로 지형의 값을 묶는다.
     bool PackTerrains(rocks::uint32 clipmap) noexcept;
-    // pageTerrains_의 지형 가운데 묶음마다 점을 덮는 첫 지형이다. reach는 상자의 밖으로 더 보는
-    // 거리다.
+    // pageTerrains_의 지형 가운데 묶음마다 점을 덮는 첫 지형이다. forCards면 카드를 둔 지형만,
+    // 아니면 거리장에 드는 지형만 본다. reach는 상자의 밖으로 더 보는 거리다.
     rocks::uint32 HitTerrains(rocks::uint32 clipmap, const rocks::Vec3d& position, double reach,
-                              TerrainHit (&hits)[MaxTerrainBatches]) const noexcept;
+                              bool forCards, TerrainHit (&hits)[MaxTerrainBatches]) const noexcept;
     Expected Evaluate(rocks::uint32 clipmap, const rocks::Vec3d& position) const noexcept;
     void ComparePage(rocks::uint32 clipmap, rocks::uint32 layer, const rocks::uint32 (&page)[3],
                      rocks::uint32 entry, bool hasResting, Counts& counts) noexcept;

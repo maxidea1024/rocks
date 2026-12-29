@@ -259,12 +259,15 @@ Result<ConnectCheck> CheckConnection(const GraphReadView& view, Guid graphId,
             return Result<ConnectCheck>::Success(check);
         }
 
-        full = graph->nodes.Size() >= MaxGraphNodes || edgeCount + 2 > MaxGraphEdges;
+        check.replacesInput = detail::ConversionReplacesInput(*toPin, toEdgeCount);
+        const usize removed = check.replacesInput ? toEdgeCount : 0;
+        full = graph->nodes.Size() >= MaxGraphNodes || edgeCount - removed + 2 > MaxGraphEdges;
     } else {
         usize removed = 0;
         if (action == ConnectAction::MakeReplacingInput ||
             action == ConnectAction::MakeReplacingBoth) {
             removed += toEdgeCount;
+            check.replacesInput = toEdgeCount > 0;
         }
 
         if (action == ConnectAction::MakeReplacingOutput ||
@@ -278,14 +281,13 @@ Result<ConnectCheck> CheckConnection(const GraphReadView& view, Guid graphId,
     if (full) {
         check.block = ConnectBlock::GraphFull;
         check.verdict = ConnectVerdict{};
+        check.replacesInput = false;
         return Result<ConnectCheck>::Success(check);
     }
 
-    // 입력 쪽 간선을 빼지 않는 판정이면 mutator가 간선 한도로 거부한다(변환 판정도 변환 노드 출력
-    // → 입력 간선을 Make로 잇는다).
-    const bool keepsInputs = action == ConnectAction::Make ||
-                             action == ConnectAction::MakeReplacingOutput ||
-                             action == ConnectAction::MakeWithConversion;
+    // 입력 쪽 간선을 빼지 않는 판정이면 mutator가 간선 한도로 거부한다.
+    const bool keepsInputs =
+        action == ConnectAction::Make || action == ConnectAction::MakeReplacingOutput;
     if (keepsInputs && toPin->maxEdges != UnlimitedEdges && toEdgeCount >= toPin->maxEdges) {
         check.block = ConnectBlock::EdgeLimit;
     }

@@ -11,6 +11,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR3·PUR4·PUR5·PUR11·PUR12·PUR16 | PU6·PU7e·PU9 직전에 렌더링 세션에 보냄 |
 | PUR17 | PU8g3d push 때 렌더링 세션에 알림(TS5 착수 전) |
 | PUR18·PUR19 | PU8g5a 구현과 같은 커밋에서 Plume이 문서 줄을 더하고 물리 세션·엔진 런타임 계획 세션에 알림 |
+| PUR20 | 개정 198에 Game Play 세션에 보냄. 들어오면 PU8h2 시작 |
 | PUR6 | **닫힘** — UiToolkit 15장 4절 G16·1.8절 `SColorGradientEditor`(UT6과 함께), RocksStrata 9.3절 `EditorCurve` 줄(3791a9f9a) |
 | PUR7 | **닫힘** — SparksTools 개정 21, 13절(ef782beea). 엔진이 User 매개변수 테이블을 사전으로 내보낸다(EI5h 틀). 스크립트 쪽 효과 API는 PU15 전에 Sparks 세션에 알린다 |
 | PUR8·PUR9·PUR10·PUR15 | 담당 세션 미상 — 엔진 런타임 계획 세션·로컬라이징 세션에 공지 |
@@ -38,6 +39,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUR17 | TextureStreaming 4.9절(TS5) | 상주 LOD의 정점·index byte를 상주하는 동안 패키지에 남기는 계약(4.9절 "상주 LOD의 CPU 사본" 줄 — Plume이 더함)을 TS5 구현이 지키고 시험해 달라는 요청. StaticMesh 포트의 편집기 문제 판정이 없는 근거다(PUD359) | TS5 |
 | PUR18 | PhysicsModule 4.1절·7.1.32절(PH7b3) | `HitResult` native 칸 `friction`·`restitution`(질의·접촉 hit, 기본 재질 값, `TurnAround`가 지움, 리플렉션 복사·복제에 실리지 않음)과 실패를 알리는 `TryLineTraceFirst`. Plume이 구현하고 문서 줄을 더한다(9.22.4절 — PUD399) | PU8g5a |
 | PUR19 | EngineRuntime 15.4절(프레임 차례) | `WorldSubsystem::OnFrameEnd` — PreRender 뒤·파괴 정리 뒤·`ScriptFrameEnd` 앞, pause 중에도, 초기화 차례(UE `OnWorldPostActorTick`). Plume이 구현하고 문서 줄을 더한다(9.22.4절 — PUD403) | PU8g5a |
+| PUR20 | EngineRuntime 20.5절(PlayerController, Game Play 세션) | UE 대응 `bool GetMousePosition(float& x, float& y) const`(viewport 전체 기준 커서 픽셀을 입력 원천 `inputSource_`에서 바로 읽음 — 스냅숏 `playerInput_` 아님, 원천이 없거나 `HasMousePosition` 거짓이면 거짓·값 그대로, UE `PlayerController.cpp` 6166)와 `void GetViewportSize(int32& x, int32& y) const`(먼저 0, viewport가 있으면 viewport 전체 크기 — 화면 나눔의 플레이어 rect가 아님, UE 1262). 입력 스냅숏은 Plume 포트 앞 tick과 차례가 없어 프레임이 정해지지 않는다(9.23.4절 — PUD415) | PU8h2 |
 
 ## 23.2 열린 항목
 
@@ -75,7 +77,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO30 | UE 판 0 배열 함수 서명의 핀 이름(UE 5.8 소스에 판 0 서명이 없음 — 판 1과 다르면 Plume 판 올림에 `renames`를 더함) | 판 0 배열 자산이나 옛 판 UE 소스를 얻을 때 | 그 전엔 판 1 이름으로 잇고, 다른 핀은 retainedPins → 컴파일 오류(9.13.4절) |
 | PUO32 | Rocks 게임 viewport 분할 화면 배치(UE `GetCurrentSplitscreenConfiguration`)와 CameraPort의 분할 화면 값·viewport 전체 크기 | 분할 화면이 들어올 때(그 기능 세션) | `None`, viewport 크기는 플레이어 장면 자리(지금은 viewport 전체와 같음 — 9.18.8절) |
 | PUO33 | Strata가 World마다 `PlumeWorldSubsystem::SetEditorView`를 프레임마다 넣음(레벨 viewport·Plume 미리보기·Tryout — 9.18.7절) | 구현함(2026-12-28 — RocksStrata 37.21절 STD414). 조종 중인 Tryout은 player 카메라가 있어 넣지 않음 | 편집기 World의 CameraPort는 player 카메라가 없으면 0과 경고 한 줄 |
-| PUO34 | 전역 원근 near clip 설정(UE `r.SetNearClipPlane`)과 `render::ViewDesc::nearPlane` 기본값을 `CameraViewInfo::GlobalPerspectiveNearClipPlane`에 잇기 | PU8g1 push 뒤 렌더 세션에 요청 | CameraPort는 상수 10cm(UE 기본 — 9.18.8절) |
+| PUO34 | 전역 원근 near clip 설정(UE `r.SetNearClipPlane`)과 `render::ViewDesc::nearPlane` 기본값을 `CameraViewInfo::GlobalPerspectiveNearClipPlane`에 잇기 | 끝남: `GlobalPerspectiveNearClipPlane()`(EngineRuntime 37.14절) | CameraPort가 설정 값을 읽는다 |
 | PUO35 | 새 매개변수·모듈 입력 등 포트 호출 밖 편집기 길의 기본값이 타입 편집기 기본값(`PlumeTypeEditorDefaultBytes` — 9.19.9절 PUD340)을 쓰는지 확인 | PU13 편집기 단계 | 포트 호출 입력만 고침(PU8g2) |
 | PUO36 | 컴포넌트 정점 색 override(UE `LODData.OverrideVertexColors` — 메시 페인트)가 Rocks에 없어 메시 색만 읽는다(9.20.7절) | 메시 페인트 기능이 생길 때 | `GetVertexColor`·`GetTriangleColor`는 메시 색 |
 | PUO37 | (닫음 — 24.152절 7) CVar 2의 조건은 `allowSamplingFromStreamingLods`만 본다(9.20.4절) | — | — |
@@ -94,6 +96,8 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO50 | World 호스트 worker 실행(UE `Tick_Concurrent` — 시스템·이미터·입자 VM을 worker에서, 게임 스레드 일과 나눔). 지금은 scheduler 없이 게임 스레드에서 돈다(호스트·VM은 행 병렬 지원). 붙일 때 동기 CollisionQuery 질의(worker에서 World 질의 — 물리 동시 읽기 계약)와 나눔 경계를 정한다 | PU12(규모) 성능 측정과 함께 | 9.22절 PUD398(지금은 다른 스레드면 VM `WrongContext`), 사용자 질문(2026-12-29)으로 단계표에 빠진 일임을 확인 |
 | PUO51 | `PlumeCollisionChannel` 핀에 프로젝트 충돌 채널 이름 보이기·숨김 풀기(UE `UCollisionProfile`) | PU16 편집기 enum 핀 표시 | 지금은 enum 이름, 8–63 숨김(9.22.3절) |
 | PUO52 | 에셋 태그 `CPUCollision`(UE `GetAssetTagsForContext`) | Plume 에셋 태그 길(18장 자산 고르기) | 9.22.7절 |
+| PUO53 | `MousePositionPort` viewport 두 경우: 화면 나눔의 viewport 전체 크기(UE `GetViewportSize` — PlayerController에 viewport 전체 크기가 필요), 플레이어 없는 편집기 미리보기의 마우스(UE `GCurrentLevelEditingViewportClient`) | 화면 나눔 호스트, PU16 Strata 미리보기 viewport | 9.23.4절 |
+| PUO54 | 포트 글(`PlumePortText` — 함수 설명 9.7.2절·문제 종류 글 9.23.2절)의 영어 Loc 테이블 수집. 글이 `Loc("키", "원문")` 호출이 아니라 정적 테이블 값이라 text-sync가 모으지 못한다(9.16절 "text-sync로 영어 테이블을 맞춘다"도 지금 테이블에 없다). text-sync가 `PlumePortText` 초기화를 모으게 하거나(Localization 세션 요청) 편집기가 등록표에서 글을 내보내는 길 가운데 고른다 | PU17 |
 | PUO31 | UE 자산의 `PositionData`(`FNiagaraPosition`) 직렬화 꼴 확인(tagged X·Y·Z로 읽음) | Position 배열을 쓰는 UE 자산을 가져올 때 | 꼴이 다르면 읽기기 `ReadError`로 멈춤(9.13.8절) |
 
 ## 23.3 미확인 목록

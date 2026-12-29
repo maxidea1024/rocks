@@ -1,5 +1,6 @@
 #include "LayeredRadiaSurfaceSelfTest.h"
 
+#include "GBufferDTestDesc.h"
 #include "LayeredVisualizeCases.h"
 #include "RenderGraphTestRig.h"
 #include "SandboxShaders.h"
@@ -175,10 +176,8 @@ public:
 private:
     static constexpr uint32 SlotCount = 3;
 
-    // 화소마다 한 값인 텍스처를 올린다. 자리는 (slice, 사례)다. view 밖은 OutsideWord다.
-    template <class ValueOf>
-    GraphTexture Upload(RenderGraph& graph, graphics::PixelFormat format, uint32 slices,
-                        const char* name, ValueOf valueOf) noexcept {
+    // 장면 텍스처의 설명이다. 장이 하나면 배열이 아니다.
+    static graphics::TextureDesc SceneDesc(graphics::PixelFormat format, uint32 slices) noexcept {
         graphics::TextureDesc desc;
         desc.width = static_cast<uint32>(SceneSize.x);
         desc.height = static_cast<uint32>(SceneSize.y);
@@ -189,8 +188,15 @@ private:
             desc.arraySize = slices;
         }
 
+        return desc;
+    }
+
+    // 화소마다 한 값인 텍스처를 올린다. 자리는 (slice, 사례)다. view 밖은 OutsideWord다.
+    template <class ValueOf>
+    GraphTexture Upload(RenderGraph& graph, const graphics::TextureDesc& desc, const char* name,
+                        ValueOf valueOf) noexcept {
         Array<uint32> texels(rig_.allocator);
-        if (!texels.TryResize(SceneTexels * slices)) {
+        if (!texels.TryResize(SceneTexels * desc.arraySize)) {
             rig_.Check(false, name);
             return GraphTexture{};
         }
@@ -226,7 +232,7 @@ private:
     bool FillInputs(RenderGraph& graph, bool customData,
                     LayeredRadiaSurfaceInputs& inputs) noexcept {
         inputs.layeredSurface =
-            Upload(graph, LayeredSurfaceFormat, SliceCount, "LayeredRadiaTestWords",
+            Upload(graph, SceneDesc(LayeredSurfaceFormat, SliceCount), "LayeredRadiaTestWords",
                    [](uint32 slice, const LayeredVisualizeCase& drawn) noexcept {
                        // 산란 데이터의 장은 읽지 않는다.
                        if (slice >= LayeredScatterSlice && slice < LayeredExtraWordSlice) {
@@ -238,21 +244,21 @@ private:
                        return word < drawn.wordCount ? drawn.words[word] : 0u;
                    });
         inputs.gbuffer.gbufferA =
-            Upload(graph, RendererGBufferAFormat, 1, "LayeredRadiaTestGBufferA",
+            Upload(graph, SceneDesc(RendererGBufferAFormat, 1), "LayeredRadiaTestGBufferA",
                    [](uint32, const LayeredVisualizeCase& drawn) noexcept {
                        return StoredTexels(drawn).a;
                    });
         inputs.gbuffer.gbufferB =
-            Upload(graph, RendererGBufferBFormat, 1, "LayeredRadiaTestGBufferB",
+            Upload(graph, SceneDesc(RendererGBufferBFormat, 1), "LayeredRadiaTestGBufferB",
                    [](uint32, const LayeredVisualizeCase& drawn) noexcept {
                        return StoredTexels(drawn).b;
                    });
         if (customData) {
-            inputs.gbuffer.gbufferD =
-                Upload(graph, RendererGBufferDFormat, 1, "LayeredRadiaTestGBufferD",
-                       [](uint32, const LayeredVisualizeCase& drawn) noexcept {
-                           return StoredTexels(drawn).d;
-                       });
+            inputs.gbuffer.gbufferD = Upload(
+                graph, GBufferDTestDesc(SceneDesc(RendererGBufferDFormat, 1)),
+                "LayeredRadiaTestGBufferD", [](uint32, const LayeredVisualizeCase& drawn) noexcept {
+                    return StoredTexels(drawn).d;
+                });
         }
 
         inputs.bufferSize = SceneSize;

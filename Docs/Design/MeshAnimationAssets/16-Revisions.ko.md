@@ -59,8 +59,11 @@
 - 개정 53(2026-12-26): 애니메이션 블렌드 — 11장: 진단 `InvalidAnimationBlend`, `AnimationBlendNotPlayable`.
 - 개정 54(2026-12-26): 후처리 그래프(AnimationGraph AG7c) — 6.3절: `SkeletalMesh::postProcessGraph`, `postProcessMaxLod`.
 - 개정 55(2026-12-27): 스킨 메시 LOD 축소와 본 제거(물리 세션) — 6.8절·MA9. 생성 LOD를 축소 없이 빌드하거나 빼던 규칙(6.7.2절 7)을 기준 LOD를 줄이는 것으로 바꾼다. 섹션의 `generateUpToLodIndex`(4.4절)와 LOD의 `bonesToRemove`가 쿠킹 결과에 나타난다. 파일에서 넣은 스킨 메시 LOD는 줄이지 않게 기록한다(6.8.3절 8). 런타임은 LOD에서 뺀 본이라도 물리 body와 따라가는 천이 쓰면 계산한다(6.8.6절).
+- 개정 56(2026-12-27): 이벤트의 설정(AnimationComposition ACM12c) — 7.3절: `ClipEvent::settings`(`InstancedStruct<ClipEventSettings>`). 이 필드 때문에 `ClipEvent`는 이동 전용이 되고, 복사는 `CloneClipEvent`로 한다.
 - 개정 57(2026-12-26): Terrain TN15f2a — `useFullPrecisionUVs`인 LOD의 빌드는 `UvOutOfRange` 경고를 내지 않는다(3.3절, 11장). 경고는 half UV의 정밀도를 알리는 것이고, 지형 메시의 layer 좌표는 늘 1024를 넘는다.
 - 개정 58(2026-12-28): 스킨 메시 LOD의 우선 섹션과 pose 굽기(물리 세션) — 6.8.7절·MA9e. `SkeletalMeshSourceLod`에 `sectionsToPrioritize`·`bakePose`·`bakePoseOverride`를 더한다. pose를 굽는 LOD가 있는 스킨 메시는 그 클립과 스켈레톤에 Build 의존을 건다(6.7.2절 3의 예외).
 - 개정 59(2026-12-28): 빌드할 때 굽는 변위(Polyte PY12f2) — 5.1절: `StaticMesh::displacementMaps`, 5.5.3절: 임포트 명세의 `displacementMaps`.
 - 개정 60(2026-12-28): LOD 설정 공유. 정적 메시 LOD 그룹(5.8절 — UE `FStaticMeshLODGroup`, 요구 MR9)과 스킨 메시 LOD 설정 에셋(6.9절 — UE `USkeletalMeshLODSettings`), 단계 MA10. 쿠킹 패키지의 `numStreamedLods`는 푼 수다(5.5.2절 9).
 - 개정 61(2026-12-28): 스킨 메시 임포트 명세에 LOD 설정 에셋 참조 `SkeletalMeshImportSpec::lodSettings`(6.7.3절 5). Unreal 교환 UX14b가 쓴다.
+- 개정 62(2026-12-29): 스킨 메시 표본 영역 `samplingRegions`와 LOD 표본 flag, 쿠킹 표본 표(Plume PU8g4a) — 6.7.1절 3·4·6, 6.7.3절 5.
+- 개정 63(2026-12-28): 슬롯 UV 밀도를 쿠킹이 채운다(TextureStreaming TS2c1) — 4.3절·5.5.1절 4. 처리기 버전은 정적 메시 16, 스킨 메시 10이다(트렁크와 합치며 정한 번호). 개정 58·60·61은 물리 세션 몫이다.

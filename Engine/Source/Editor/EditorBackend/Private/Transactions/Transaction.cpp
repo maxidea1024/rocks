@@ -63,6 +63,24 @@ usize Transaction::ConfirmedCount() const noexcept {
     return count;
 }
 
+bool Transaction::HasEdit(ObjectHandle object) const noexcept {
+    for (const UniquePtr<TransactionStep>& step : steps_) {
+        for (const UniquePtr<TransactionTarget>& target : step->targets) {
+            if (target->object != object) {
+                continue;
+            }
+
+            for (const TransactionField& field : target->fields) {
+                if (field.confirmed) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
 bool Transaction::HasStructural() const noexcept {
     for (const UniquePtr<TransactionStep>& step : steps_) {
         if (step->IsStructural() && step->structural->TouchesObjects()) {

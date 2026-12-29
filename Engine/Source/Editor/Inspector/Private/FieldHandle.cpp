@@ -302,6 +302,25 @@ Result<InspectorValueState> FieldHandle::ReadTarget(StringView path,
     return source_->ReadTarget(key_, path, out);
 }
 
+PropertyPath FieldHandle::Path() const noexcept {
+    return source_ != nullptr ? source_->PathOf(key_) : PropertyPath{};
+}
+
+Span<const ObjectHandle> FieldHandle::Targets() const noexcept {
+    return source_ != nullptr ? source_->TargetsOfRow(key_) : Span<const ObjectHandle>{};
+}
+
+bool FieldHandle::CanEditTargets() const noexcept {
+    return !Targets().IsEmpty() && source_->CanEdit();
+}
+
+Result<CommandResult>
+FieldHandle::EditTargets(Span<const Guid> fields,
+                         const Delegate<Result<bool>(ObjectHandle, uint32)>& apply,
+                         StringView title) const noexcept {
+    return source_ != nullptr ? source_->EditTargets(key_, fields, apply, title) : NoSource();
+}
+
 Result<CommandResult> FieldHandle::SetText(Span<const TextEditRequest> requests) const noexcept {
     return source_ != nullptr ? source_->WriteText(key_, requests) : NoSource();
 }
@@ -364,6 +383,30 @@ FieldHandle FieldHandle::Child(StringView member) const noexcept {
     return key != 0 ? FieldHandle(*source_, key) : FieldHandle{};
 }
 
+FieldHandle FieldHandle::Parent() const noexcept {
+    const uint64 key = source_ != nullptr ? source_->ParentKey(key_) : 0;
+    return key != 0 ? FieldHandle(*source_, key) : FieldHandle{};
+}
+
+Result<void> FieldHandle::SetCompanion(UniquePtr<InspectorRowCompanion> companion) const noexcept {
+    return source_ != nullptr ? source_->SetCompanion(key_, Move(companion))
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+InspectorRowCompanion* FieldHandle::Companion() const noexcept {
+    return source_ != nullptr ? source_->Companion(key_) : nullptr;
+}
+
+uint32 FieldHandle::TargetCount() const noexcept {
+    return source_ != nullptr ? source_->TargetCount(key_) : 0;
+}
+
+Result<void> FieldHandle::SuggestAssetPath(StringView suffix, String& folder,
+                                           String& name) const noexcept {
+    return source_ != nullptr ? source_->SuggestAssetPath(key_, suffix, folder, name)
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
 Result<SharedPtr<ui::Element>> FieldHandle::MakeCell(Allocator& allocator) const noexcept {
     ui::PropertyGridItem item;
     if (source_ == nullptr || !source_->Describe(key_, item)) {
@@ -376,6 +419,26 @@ Result<SharedPtr<ui::Element>> FieldHandle::MakeCell(Allocator& allocator) const
 Result<CommandResult>
 FieldHandle::SetMembers(Span<const InspectorMemberValue> values) const noexcept {
     return source_ != nullptr ? source_->WriteMembers(key_, values) : NoSource();
+}
+
+Result<void> FieldHandle::VisitMember(StringView member, TypeId type,
+                                      const InspectorMemberVisitor& visitor) const noexcept {
+    return source_ != nullptr ? source_->VisitMember(key_, member, type, visitor)
+                              : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<CommandResult> FieldHandle::EditMember(StringView member, TypeId type,
+                                              const InspectorMemberEditor& editor,
+                                              StringView title) const noexcept {
+    return source_ != nullptr ? source_->EditMember(key_, member, type, editor, title) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::BeginEdit(StringView title) const noexcept {
+    return source_ != nullptr ? source_->BeginMemberEdit(key_, title) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::EndEdit(bool keep) const noexcept {
+    return source_ != nullptr ? source_->EndMemberEdit(key_, keep) : NoSource();
 }
 
 Result<TypeLease> FieldHandle::AcquireEnum() const noexcept {

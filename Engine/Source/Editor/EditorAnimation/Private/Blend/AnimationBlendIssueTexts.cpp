@@ -188,18 +188,18 @@ Text AnimationBlendIssueText(const AnimationBlendDiagnostic& issue) noexcept {
     return Text(FailedText);
 }
 
-Text AnimationBlendClipProblemText(AnimationBlendClipProblem problem) noexcept {
+Text AnimationBlendClipProblemText(AnimationClipProblem problem) noexcept {
     using namespace animation_blend_issue_texts;
     switch (problem) {
-    case AnimationBlendClipProblem::None:
+    case AnimationClipProblem::None:
         return Text();
-    case AnimationBlendClipProblem::NotClip:
+    case AnimationClipProblem::NotClip:
         return Text(NotClipText);
-    case AnimationBlendClipProblem::OtherSkeleton:
+    case AnimationClipProblem::OtherSkeleton:
         return Text(ClipSkeletonText);
-    case AnimationBlendClipProblem::BaseClip:
+    case AnimationClipProblem::BaseClip:
         return Text(BaseClipText);
-    case AnimationBlendClipProblem::Rate:
+    case AnimationClipProblem::Rate:
         return Text(ClipRateText);
     }
 

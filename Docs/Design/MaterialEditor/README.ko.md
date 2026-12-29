@@ -1,6 +1,6 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-26, 개정 108. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-28, 개정 110. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
@@ -160,3 +160,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | 107 | 2026-12-26 | 15장 개정 33: Layer Stack의 입력을 쓸 수 있는 레이어와 혼합에 맞춤 |
 | 108 | 2026-12-26 | 15장 개정 34: 숫자 기본값을 Apply 전에도 레벨에 보임(MED116) |
 | 109 | 2026-12-26 | 15장 개정 35: ME9g 리뷰 반영 |
+| 110 | 2026-12-28 | 15장 개정 36: 인스턴스 창의 Specular Profile 칸과 SplineMesh 사용 대상 |

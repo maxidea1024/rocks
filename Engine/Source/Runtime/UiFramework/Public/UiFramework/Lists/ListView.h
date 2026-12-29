@@ -172,6 +172,10 @@ public:
     bool IsSelected(uint64 key) const noexcept;
     bool IsItemVisible(uint64 key) const noexcept;
     Result<uint32> FindIndex(uint64 key) noexcept;
+    // 지금 목록의 항목(접힌 가지 밖)이 모두 골라져 있는지다. 빈 목록이면 거짓이다.
+    bool IsEveryItemSelected() const noexcept {
+        return ItemCount() != 0 && SelectedKeys().Size() == ItemCount();
+    }
     void SetOnItemClicked(Delegate<void(uint64)>&& callback) noexcept;
     // 행에서 두 번 누르면(올라온 왼쪽 누름의 clickCount 2 이상) 고른 뒤 부른다(UE STableViewBase
     // OnMouseButtonDoubleClick — Docs/Design/UiToolkit 26.11절, Outliner 폴더 펼치기·접기).

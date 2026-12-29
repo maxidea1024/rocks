@@ -10,6 +10,8 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/SceneChangeList.h>
+#include <RenderData/TextureStreamingSettings.h>
+#include <Renderer/RendererSettings.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
@@ -66,7 +68,7 @@ Result<Span<const T>> CopyToArena(FrameArena& arena, Span<const T> source) noexc
 } // namespace
 
 ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLane& lane,
-                                         const graphics::Device& device,
+                                         graphics::Device& device,
                                          render::SceneLaneRenderer& laneRenderer,
                                          ui::LaneUiRenderer& ui) noexcept
     : lane_(lane), device_(device), scenes_(lane, laneRenderer), ui_(ui), notices_(allocator),
@@ -451,9 +453,26 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     (void)textures_->HandleNotices(notices_.View());
     (void)caches_->HandleNotices(notices_.View());
     connection_->DeliverResults(notices_.View());
-    (void)textures_->Update();
+    render::TextureStreamingSettings settings = render::TextureStreamingSettingsFromCVars();
+    // 편집하는 텍스처가 저절로 흐려지면 안 된다(Docs/Design/TextureStreaming 5.7.5절).
+    settings.mipBias = 0;
+    (void)textures_->Streamer().ApplySettings(settings);
+    TextureStreamerInput streaming;
+    streaming.viewpoints = connection_->TextureViewpoints();
+    (void)textures_->Update(streaming);
     caches_->Update();
     connection_->Update();
+
+    // mip이 바뀌어도 텍스처 handle은 그대로라 packet에는 바뀐 것이 없다. Realtime이 꺼진 viewport도
+    // 선명해지게 다시 그린다.
+    bool haveMipsChanged = false;
+    for (const StreamedTextureChange& change : textures_->Streamer().Changes()) {
+        haveMipsChanged = haveMipsChanged || change.error == ErrorCode::None;
+    }
+
+    if (haveMipsChanged) {
+        views_.NotifyContentChanged();
+    }
 
     // 셰이더 컴파일은 packet의 바뀜이 아니다. 기다리는 동안 그려서 렌더 lane이 새 묶음을 채택할
     // 프레임을 주고, 끝난 프레임에 한 번 더 그려 Realtime이 꺼진 viewport도 제 머티리얼을 보인다
@@ -477,6 +496,17 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
         RenderSceneSubsystem& scene = connection_->WorldAt(index);
         if (scene.TakeVisualizersChanged()) {
+            views_.NotifySceneChanged(scene.SceneId());
+        }
+    }
+}
+
+void ShellSceneRendering::RedrawAfterTextureWait() noexcept {
+    // 다 올라온 프레임에는 끝난 전송도 packet의 바뀜도 없을 수 있다. 이번 프레임에 그린 view는 이미
+    // 찍은 capture로 그리므로 등록부가 건너뛴다.
+    for (uint32 index = 0; index < connection_->WorldCount(); ++index) {
+        RenderSceneSubsystem& scene = connection_->WorldAt(index);
+        if (scene.TakeTextureWaitEnded()) {
             views_.NotifySceneChanged(scene.SceneId());
         }
     }
@@ -536,6 +566,7 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
         } else {
             built = true;
             reportedConnectionError_ = ErrorCode::None;
+            RedrawAfterTextureWait();
         }
     }
 
@@ -940,6 +971,14 @@ void ShellSceneRendering::ReleaseDraftDefaults(AssetId owner) noexcept {
 bool ShellSceneRendering::IsContentLoading() const noexcept {
     return connection_ != nullptr && (SceneLoadsInFlight(*connection_, *caches_, *textures_) ||
                                       connection_->IsWaitingForMaterialShaders());
+}
+
+uint32 ShellSceneRendering::SettlingTextures() const noexcept {
+    return connection_ != nullptr ? textures_->Streamer().SettlingTextures() : 0;
+}
+
+bool ShellSceneRendering::AreTexturesSettled() const noexcept {
+    return connection_ == nullptr || textures_->Streamer().IsSettled();
 }
 
 uint64 ShellSceneRendering::PendingContentCount() const noexcept {

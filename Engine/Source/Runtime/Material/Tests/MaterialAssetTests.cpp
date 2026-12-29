@@ -372,17 +372,12 @@ TEST(Material_DefaultTraitsMatchUnreal) {
     CHECK(post.stencilCompare == material::StencilCompare::Less && post.stencilRef == 0);
 }
 
-// 나머지 값 타입 기본값이 UE와 같다(조명 굽기 FLightmassMaterialInterfaceSettings, 텍스처 정보
-// FMaterialTextureInfo, 레이어 줄).
+// 나머지 값 타입 기본값이 UE와 같다(조명 굽기 FLightmassMaterialInterfaceSettings, 레이어 줄).
 TEST(Material_DefaultValueTypesMatchUnreal) {
     const MaterialLightBakeSettings bake;
     CHECK(!bake.castShadowAsMasked);
     CHECK(bake.emissiveBoost == 1.0f && bake.diffuseBoost == 1.0f &&
           bake.exportResolutionScale == 1.0f);
-
-    const material::MaterialTextureSamplingScale scale;
-    CHECK(scale.uvChannel == material::NoUvChannel);
-    CHECK(scale.samplingScale == 0.0f);
 
     SystemAllocator allocator;
     const MaterialLayerEntry entry(allocator);

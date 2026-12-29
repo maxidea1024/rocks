@@ -462,6 +462,33 @@ Result<IrValueId> CoordinatesOrTexCoord(LoweringContext& context,
     return context.ContextValue("TexCoord", arguments);
 }
 
+// 노드가 정한 mip을 상주한 장치 텍스처의 mip으로 바꾼다(TextureStreaming 5.8.1절). 바꿀 까닭이
+// 없으면 mip 그대로다.
+Result<IrValueId> ResidentMip(LoweringContext& context, IrValueId texture,
+                              IrSamplerSource samplerSource, IrTextureMipMode mode,
+                              IrValueId mip) noexcept {
+    const IrTextureKind kind = context.TypeOf(texture).texture;
+    const bool level = mode == IrTextureMipMode::Level;
+    // bias를 mip으로 쓰는 셰이더는 볼륨 머티리얼의 2D 표본뿐이다(MaterialTexture.rsh).
+    const bool biased = mode == IrTextureMipMode::Bias && kind == IrTextureKind::Texture2D &&
+                        context.Traits().domain == MaterialDomain::Volume;
+    // 0 이하인 상수는 어떤 텍스처에서도 mip 0이다.
+    float constant = 0.0f;
+    if (!StreamsTextureMips(kind) || !(level || biased) ||
+        (context.ConstantFloat(mip, constant) && constant <= 0.0f)) {
+        return Result<IrValueId>::Success(mip);
+    }
+
+    // 표본과 같은 slot의 크기를 보도록 샘플러 출처를 붙인다.
+    auto sampled = context.Builder().SampledTexture(texture, samplerSource);
+    if (!sampled) {
+        return sampled;
+    }
+
+    return context.Builder().ResidentTextureMip(sampled.Value(), mip,
+                                                level ? IrResidentMip::Level : IrResidentMip::Bias);
+}
+
 // texture를 uv에서 샘플한다(HT TextureSample — mip 값·방식 결정, gather·정점 문맥·view mip bias,
 // uv 폭 맞춤, 샘플러 예산). samplerType은 실효 샘플 종류다. 결과 Float4 또는 NoIrValue(진단함).
 Result<IrValueId> SampleAt(LoweringContext& context, IrValueId texture, IrValueId uv,
@@ -613,6 +640,23 @@ Result<IrValueId> SampleAt(LoweringContext& context, IrValueId texture, IrValueI
     }
 
     const MaterialTraitsDesc& traits = context.Traits();
+    const IrSamplerSource samplerSource =
+        settings.samplerSource == SamplerSourceMode::WrapWorldGroupSettings
+            ? IrSamplerSource::SharedWrap
+        : settings.samplerSource == SamplerSourceMode::ClampWorldGroupSettings
+            ? IrSamplerSource::SharedClamp
+            : IrSamplerSource::Own;
+    // 노드가 정한 mip은 원본 텍스처의 mip이다. view의 자동 bias를 더하기 전에 바꿔야 mip이 상수인지
+    // 알 수 있다. 자동 bias는 0 이하라 순서가 결과를 바꾸지 않는다(TextureStreaming 5.8.1절).
+    if (mode == IrTextureMipMode::Level || mode == IrTextureMipMode::Bias) {
+        auto resident = ResidentMip(context, texture, samplerSource, mode, first);
+        if (!resident) {
+            return resident;
+        }
+
+        first = resident.Value();
+    }
+
     const bool surfaceOrDecal =
         traits.domain == MaterialDomain::Surface || traits.domain == MaterialDomain::DeferredDecal;
     // 모바일 항목은 마지막에 읽는다(이미 꺼졌으면 번역 키에 기록하지 않는다).
@@ -678,11 +722,7 @@ Result<IrValueId> SampleAt(LoweringContext& context, IrValueId texture, IrValueI
     IrTextureSampleDesc desc;
     desc.samplerType = samplerType;
     desc.mipMode = mode;
-    desc.samplerSource = settings.samplerSource == SamplerSourceMode::WrapWorldGroupSettings
-                             ? IrSamplerSource::SharedWrap
-                         : settings.samplerSource == SamplerSourceMode::ClampWorldGroupSettings
-                             ? IrSamplerSource::SharedClamp
-                             : IrSamplerSource::Own;
+    desc.samplerSource = samplerSource;
     desc.gather = gather;
     desc.decal = pixel && traits.domain == MaterialDomain::DeferredDecal &&
                  mode == IrTextureMipMode::Implicit;

@@ -5,6 +5,7 @@
 #include <Core/Text/String.h>
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorValueEditors.h>
+#include <Inspector/InspectorValueIconButton.h>
 #include <Localization/Loc.h>
 #include <UiCore/StackLayout.h>
 #include <UiCore/VectorImageKey.h>
@@ -21,23 +22,11 @@ class VectorInputBox;
 
 namespace rocks::editor {
 
-// 값 칸 작은 아이콘 단추의 아이콘 크기다(격자 행 단추와 같다 — PropertyGrid 행 아이콘).
-inline constexpr Vec2 InspectorValueIconSize{12, 12};
-
 // 값 칸 안쪽 칸과 아이콘 단추 사이 여백이다.
 inline constexpr float InspectorValueButtonGap = 2.0f;
 
-// 값 칸 뒤에 붙는 작은 아이콘 단추다(UE PropertyCustomizationHelpers MakeClearButton·
-// MakeUseSelectedButton·MakeBrowseButton): SimpleButton 모양, 아이콘 icon(전경색), 툴팁 toolTip,
-// 누르면 onClicked. 켜고 끄기는 부르는 쪽 몫이다. 오류: 할당·스타일·툴팁 실패.
+// 값 칸 인자로 만드는 공개 MakeValueIconButton(<Inspector/InspectorValueIconButton.h>)이다.
 Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args,
-                                                  ui::VectorImageKey icon, const Text& toolTip,
-                                                  Delegate<void()>&& onClicked) noexcept;
-
-// 값 칸 인자 없이 만드는 같은 단추다(공개 에셋 칸 InspectorObjectEntryBox — 29장 ST6d5). shaper는
-// 툴팁 글자용이다.
-Result<SharedPtr<ui::Button>> MakeValueIconButton(Allocator& allocator,
-                                                  const SharedPtr<ui::TextShaper>& shaper,
                                                   ui::VectorImageKey icon, const Text& toolTip,
                                                   Delegate<void()>&& onClicked) noexcept;
 
@@ -140,6 +129,14 @@ struct InspectorEnumOptions {
 // schema의 선택지를 out에 채운다(Hidden 열거자는 뺀다). 오류: 할당 실패, 열거자 표시 이름·도움말
 // Text 오류(EnumeratorDisplayName·EnumeratorHelp).
 Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& out) noexcept;
+
+// value가 Hidden 열거자의 값이면 그 표시 이름이다. 선택지에 없는 값이 이미 적혀 있을 때 콤보가 빈칸
+// 대신 보인다(고를 수는 없다). Hidden 열거자가 아니면 빈 Text다. 오류: 표시 이름 Text 오류.
+//
+// 사용 예:
+//   auto hidden = HiddenEnumeratorText(schema, value.signedInteger);
+//   if (hidden && !hidden.Value().IsEmpty()) { (void)combo.SetEmptyText(hidden.Value()); }
+Result<Text> HiddenEnumeratorText(const EnumSchema& schema, int64 value) noexcept;
 
 // 형 콤보 선택지 index의 표시 문구다(TextComboBox labelFor — 29장 ST6 리뷰): hasNone이고 0번이면
 // "None"(번역한다 — UE LOCTEXT "None"), 나머지는 후보의 타입 표시 이름 Text 복제다(Docs/Design/

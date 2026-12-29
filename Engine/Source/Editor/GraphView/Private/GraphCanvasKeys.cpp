@@ -120,7 +120,13 @@ bool GraphCanvas::PlaceNodeByClick(Vec2 local, uint32 user) noexcept {
 
     // UE처럼 만들고 나면 잊는다(누른 채면 반복 입력이 다시 적는다).
     heldChord_.Reset();
-    return PlaceAction(*entry, view_.PanelToGraph(local), {}, user);
+    if (!PlaceAction(*entry, view_.PanelToGraph(local), {}, user)) {
+        return false;
+    }
+
+    // 만들며 이름 칸이 열렸으면 누르고 있는 키의 글자는 이름이 아니다.
+    SetRenameSwallowText(CommentRenameBox() != nullptr || NodeRenameBox() != nullptr);
+    return true;
 }
 
 bool GraphCanvas::PlaceNodeOnWire(const ui::KeyEvent& key) noexcept {

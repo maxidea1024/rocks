@@ -7,10 +7,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Localization/Loc.h>
+#include <ToolElements/Controls/CenteredHint.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/ThemeColors.h>
-#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
@@ -70,8 +70,8 @@ Result<void> CurveDetailsPanel::Initialize(Args&& args) noexcept {
             .onValuesShown = Delegate<void()>::CreateRaw(this, &CurveDetailsPanel::UpdateStates)});
     auto grid =
         SharedPtr<ui::PropertyGrid>::TryMake(allocator_, allocator_, args.shaper, args.platform);
-    auto message =
-        ui::MakePlainLabel(allocator_, args.shaper, Text(NoSelectionText), ui::NormalFontSize);
+    auto message = ui::MakeCenteredHint(allocator_, args.shaper, Text(NoSelectionText),
+                                        ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     if (!rows || !grid || !message) {
         return Result<void>::Failure(!rows ? rows.Error() : !grid ? grid.Error() : message.Error());
     }
@@ -89,7 +89,6 @@ Result<void> CurveDetailsPanel::Initialize(Args&& args) noexcept {
 
     grid_ = Move(grid.Value());
     message_ = Move(message.Value());
-    message_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     if (auto added = TryAddChild(message_); !added) {
         return added;
     }
@@ -164,11 +163,8 @@ Result<void> CurveDetailsPanel::Arrange(const ui::Geometry& geometry) noexcept {
             geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
     }
 
-    // 안내 글은 가운데에 둔다(소켓 세부와 같다).
-    const Vec2 size = message_->GetDesiredSize();
-    return message_->ArrangeIfNeeded(geometry.MakeChild(
-        size, {1, 0, 0, 1, (geometry.size.x - size.x) * 0.5f, (geometry.size.y - size.y) * 0.5f},
-        {}, {}));
+    // 안내 글은 가운데에 둔다(인스펙터와 같다).
+    return ui::ArrangeCenteredHint(*message_, geometry);
 }
 
 } // namespace rocks::editor

@@ -10,6 +10,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Localization/Loc.h>
 #include <Platform/Clock.h>
+#include <ToolElements/Controls/CenteredHint.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -86,8 +87,8 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     auto source = UniquePtr<InspectorSource>::TryMake(allocator_, allocator_);
     auto grid = SharedPtr<ui::PropertyGrid>::TryMake(allocator_, allocator_, shaper_, platform_);
     emptyText_ = args.emptyText ? args.emptyText.Value() : NoSelectionText;
-    auto message =
-        ui::MakePlainLabel(allocator_, shaper_, Text(emptyText_.Value()), ui::NormalFontSize);
+    auto message = ui::MakeCenteredHint(allocator_, shaper_, Text(emptyText_.Value()),
+                                        ui::ColorRef{ui::ColorSource::SubduedForeground});
     if (!source || !grid || !message) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -99,7 +100,6 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
                                                               .fontSize = InspectorValueFontSize});
     grid_ = grid.Value();
     message_ = message.Value();
-    message_->SetColor(ui::ColorRef{ui::ColorSource::SubduedForeground});
     // 보기 설정·펼침은 보기 기억이 있으면 그것을 잇는다(29장 ST6c1 세부 8).
     InspectorViewState* state = args.state;
     source_->SetViewState(state);
@@ -606,11 +606,8 @@ Result<void> InspectorView::Arrange(const ui::Geometry& geometry) noexcept {
                                                          {1, 0, 0, 1, 0, top}, {}, {}));
     }
 
-    // 안내 글은 가운데에 둔다(UE SDetailsView 빈 글 — Outliner 빈 글과 같다).
-    const Vec2 size = message_->GetDesiredSize();
-    return message_->ArrangeIfNeeded(geometry.MakeChild(
-        size, {1, 0, 0, 1, (geometry.size.x - size.x) * 0.5f, (geometry.size.y - size.y) * 0.5f},
-        {}, {}));
+    // 안내 글은 가운데에 둔다(UE SDetailsView 빈 글). 좁은 패널에서는 줄을 바꾼다.
+    return ui::ArrangeCenteredHint(*message_, geometry);
 }
 
 } // namespace rocks::editor

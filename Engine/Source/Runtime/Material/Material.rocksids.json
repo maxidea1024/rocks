@@ -251,7 +251,7 @@
       "name": "rocks::MaterialBase::textureSamplingScales",
       "id": "cdc313b42fa443b89fda7912842d2e0f",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",

@@ -8,8 +8,8 @@ namespace rocks {
 
 // 인스턴스 데이터가 있는 시험 포트다(Docs/Design/Plume/09-DataPorts/09.10-Pu8dPortRuntime.ko.md
 // 9.10.9절). 서술은 PlumeFixtureTickPortDesc(멤버 핀 "Tick", 데이터 PlumeFixtureTickDataSize byte,
-// 실행 bit PreTick·PostTick·TickGroups, 함수 Scale·InitCount·PreTicks). 실행 객체(MakeRuntime)의
-// 동작은 속성이 정한다:
+// 실행 bit PreTick·PostTick·TickGroups·FrameEnd, 함수 Scale·InitCount·PreTicks). 실행
+// 객체(MakeRuntime)의 동작은 속성이 정한다:
 // - scale: Scale 함수 배율(초기화 때 인스턴스 데이터에 복사한다).
 // - failInit: 참이면 InitInstance가 InvalidArgument다.
 // - reinitEvery: 0보다 크면 앞 tick이 그 수마다(데이터의 앞 tick 수가 배수일 때) 재초기화를
