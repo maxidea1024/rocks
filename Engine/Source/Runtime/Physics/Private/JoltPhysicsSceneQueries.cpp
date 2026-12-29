@@ -427,9 +427,9 @@ public:
                 return;
             }
 
-            // 시작한 자리의 hit와 모서리 접촉은 이웃 삼각형이 대신해 버려질 수 있다
-            // (DropSeamContacts). 그 뒤의 막음을 잃지 않도록 자르지 않는다.
-            if (record.stops && record.fraction > 0.0f && !IsEdgeContact(record)) {
+            // 이웃 삼각형이 대신해 버려질 수 있는 hit(MarkSeamContacts)로는 자르지 않는다. 자르면
+            // 그 뒤의 막음을 잃는다.
+            if (record.stops && !MayBeDropped(record)) {
                 Narrow(record.fraction);
             }
 
@@ -442,12 +442,17 @@ public:
     QueryHitRecord best;
 
 private:
-    // 삼각형의 변이나 꼭짓점으로 닿았는지다.
-    bool IsEdgeContact(const QueryHitRecord& record) const noexcept {
+    // 삼각형의 변이나 꼭짓점으로 닿았는지다. 시작한 자리의 삼각형은 축을 바로잡기 전이라 아직
+    // 모른다 (RefineStartHits).
+    bool MayBeDropped(const QueryHitRecord& record) const noexcept {
         const JPH::TransformedShape* target = this->GetContext();
+        if (target == nullptr || !IsTriangle(*target, record.subShape)) {
+            return false;
+        }
+
         const float length = record.axis.Length();
-        return target != nullptr && IsTriangle(*target, record.subShape) &&
-               !(length > 0.0f && IsFaceContact(*target, record.subShape, record.axis / length));
+        return record.fraction <= 0.0f || !(length > 0.0f) ||
+               !IsFaceContact(*target, record.subShape, record.axis / length);
     }
 
     // 같은 key의 다른 body도 비교하도록 다음 float까지 줄인다.
@@ -676,22 +681,8 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
         hit.time = 0.0;
         hit.location = start;
         hit.penetrationDepth = hasAxis ? FromJoltLength(record.depth) : 0.0;
-        JPH::Vec3 push = hasAxis ? -record.axis / axisLength : JPH::Vec3::sZero();
-        bool pushes = hasAxis;
-        {
-            // 지형은 표면 밖으로 민다(4.5.2절 — 깊이는 MTD 그대로다). 양쪽 깊이가 같으면 앞면
-            // 쪽이다(4.5.3절).
-            JPH::BodyLockRead lock(system_.GetBodyLockInterface(), record.body);
-            if (lock.Succeeded()) {
-                const JPH::TransformedShape target = lock.GetBody().GetTransformedShape();
-                pushes = FindHeightfieldNormal(target, record.subShape, push) ||
-                         FindCenteredNormal(target, record.subShape, swept, record.contact, push) ||
-                         pushes;
-            }
-        }
-
-        if (pushes) {
-            hit.impactNormal = FromJoltNormal(push);
+        if (hasAxis) {
+            hit.impactNormal = FromJoltNormal(-record.axis / axisLength);
         } else {
             // MTD가 없을 때(UE :622-628·646-660): 겹침은 −trace 방향(길이 0이면 +Z), 막음은 +Z다
             // (UE ComputeZeroDistanceImpactNormalAndPenetration의 삼각형 검사는 complex 형상 몫).
@@ -747,12 +738,10 @@ Result<bool> JoltPhysicsScene::FlushAllHits(const Vec3d& start, const Vec3d& end
                                             Array<HitResult>& all) const noexcept {
     const bool line = swept.kind == CollisionShapeKind::Line;
     if (!line) {
-        const Vec3d delta = end - start;
-        for (QueryHitRecord& record : queryHits_) {
-            RefineTouch(swept, delta, record);
+        if (auto refined = RefineShapeHits(swept, end - start); !refined) {
+            queryHits_.Clear();
+            return Result<bool>::Failure(refined.Error());
         }
-
-        DropSeamContacts();
     }
 
     // 가장 가까운 자르기 기준(시작 겹침이 아닌 막음) 하나만 두고, 그보다 먼 hit와 다른 막음은 버린
@@ -885,7 +874,7 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
 
         if (mode == TraceMode::First) {
             if (collector.found) {
-                RefineTouch(swept, end - start, collector.best);
+                RefineStartHit(swept, end - start, collector.best);
                 *first = MakeShapeHit(start, end, swept, params, collector.best);
                 FillHitDetails(collector.best, params, *first);
             }

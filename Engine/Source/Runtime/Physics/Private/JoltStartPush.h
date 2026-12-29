@@ -29,16 +29,6 @@ struct SweptShape {
     JPH::RMat44 start = JPH::RMat44::sIdentity();
 };
 
-// 닿은 정도가 이보다 얕으면(m) sweep이 준 축을 믿지 않는다. Jolt cast의 허용 오차(1e-4 m)에 float
-// 좌표의 오차를 더한 값이다.
-inline constexpr float MaxTouchDepth = 2.0e-4f;
-
-// 시작한 자리에서 subShape와의 접촉을 다시 구한다. 닿기만 한 형상은 Jolt cast가 접촉 법선 대신
-// sweep 방향을 돌려주기 때문이다. 찾으면 축(대상을 밀어낼 방향 — Jolt 규칙)과 부호 있는 깊이(m,
-// 떨어져 있으면 음수)를 쓰고 참이다.
-bool FindTouchAxis(const JPH::TransformedShape& target, const JPH::SubShapeID& subShape,
-                   const SweptShape& swept, JPH::Vec3& axis, float& depth) noexcept;
-
 // subShape가 heightfield 삼각형이면 그 앞면(표면 밖)의 월드 단위 법선을 준다. 아니면 거짓이고
 // normal은 그대로다.
 bool FindHeightfieldNormal(const JPH::TransformedShape& target, const JPH::SubShapeID& subShape,

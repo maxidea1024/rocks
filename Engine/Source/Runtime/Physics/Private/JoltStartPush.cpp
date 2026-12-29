@@ -1,14 +1,10 @@
 #include "JoltStartPush.h"
 
 #include "JoltBodyBuild.h"
-#include "JoltQuerySettings.h"
-#include "JoltStartContact.h"
 
 #include <Core/Math/MathUtility.h>
 
 // clang-format off
-#include <Jolt/Physics/Collision/CollideShape.h>
-#include <Jolt/Physics/Collision/CollisionCollector.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Collision/TransformedShape.h>
 // clang-format on
@@ -25,29 +21,6 @@ constexpr float ParallelCosine = 0.999f;
 constexpr float GentleBendCosine = 0.996195f;
 constexpr float GentleBendSine = 0.087156f;
 constexpr JPH::uint TriangleCorners = 3;
-
-// 하위 형상 하나의 결과만 받는다.
-class SubShapeContactCollector final : public JPH::CollideShapeCollector {
-public:
-    explicit SubShapeContactCollector(const JPH::SubShapeID& subShape) noexcept
-        : subShape_(subShape) {
-    }
-
-    void AddHit(const JPH::CollideShapeResult& result) override {
-        if (result.mSubShapeID2 == subShape_ && !found) {
-            found = true;
-            axis = result.mPenetrationAxis;
-            depth = result.mPenetrationDepth;
-        }
-    }
-
-    bool found = false;
-    JPH::Vec3 axis = JPH::Vec3::sZero();
-    float depth = 0.0f;
-
-private:
-    JPH::SubShapeID subShape_;
-};
 
 JPH::EShapeSubType LeafTypeOf(const JPH::TransformedShape& target,
                               const JPH::SubShapeID& subShape) noexcept {
@@ -74,24 +47,6 @@ bool IsPointSymmetric(JPH::EShapeSubType type) noexcept {
 }
 
 } // namespace
-
-bool FindTouchAxis(const JPH::TransformedShape& target, const JPH::SubShapeID& subShape,
-                   const SweptShape& swept, JPH::Vec3& axis, float& depth) noexcept {
-    JPH::CollideShapeSettings settings = MakeCollideQuerySettings();
-    // 거리 0에서는 방향이 정해지지 않는다. 여유를 두면 떨어진 쪽에서도 방향이 나온다.
-    settings.mMaxSeparationDistance = MaxStartSeparation;
-    SubShapeContactCollector collector(subShape);
-    target.CollideShape(swept.shape, JPH::Vec3::sOne(), swept.start, settings,
-                        swept.start.GetTranslation(), collector);
-    const float length = collector.axis.Length();
-    if (!collector.found || !(length > 0.0f) || !math::IsFinite(length)) {
-        return false;
-    }
-
-    axis = collector.axis;
-    depth = collector.depth;
-    return true;
-}
 
 bool FindHeightfieldNormal(const JPH::TransformedShape& target, const JPH::SubShapeID& subShape,
                            JPH::Vec3& normal) noexcept {

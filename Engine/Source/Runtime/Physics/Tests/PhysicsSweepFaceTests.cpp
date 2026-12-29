@@ -9,6 +9,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Transform.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -159,8 +160,62 @@ SharedPtr<TriangleMeshData> MakeGentleRidge(double bend, bool farFirst) noexcept
     return filled ? Move(made.Value()) : SharedPtr<TriangleMeshData>{};
 }
 
-// 원점에서 시작하는 평평한 heightfield다.
-SharedPtr<HeightfieldData> MakeFlatField() noexcept {
+// y축과 나란한 줄로 이은 띠다(줄마다 x·z). 줄 사이마다 삼각형 둘이다.
+SharedPtr<TriangleMeshData> MakeStrip(Span<const Vec2d> lines) noexcept {
+    auto made = SharedPtr<TriangleMeshData>::TryMake(LedgeAllocator(), LedgeAllocator());
+    if (!made) {
+        return {};
+    }
+
+    TriangleMeshData& data = *made.Value();
+    bool filled = true;
+    for (usize line = 0; line < lines.Size(); ++line) {
+        const Vec3d corners[] = {{lines[line].x, -LedgeHalfWidth, lines[line].y},
+                                 {lines[line].x, LedgeHalfWidth, lines[line].y}};
+        filled = filled && data.vertices.TryAppend(Span<const Vec3d>(corners)).IsOk();
+        if (line == 0) {
+            continue;
+        }
+
+        const uint32 left = static_cast<uint32>(line - 1) * 2;
+        const uint32 faces[] = {left, left + 2, left + 3, left, left + 3, left + 1};
+        filled = filled && data.indices.TryAppend(Span<const uint32>(faces)).IsOk();
+    }
+
+    return filled ? Move(made.Value()) : SharedPtr<TriangleMeshData>{};
+}
+
+// 원점에서 시작하는 cells × cells칸의 평평한 메시다.
+SharedPtr<TriangleMeshData> MakeFlatGrid(uint32 cells, double cellSize) noexcept {
+    auto made = SharedPtr<TriangleMeshData>::TryMake(LedgeAllocator(), LedgeAllocator());
+    if (!made) {
+        return {};
+    }
+
+    TriangleMeshData& data = *made.Value();
+    const uint32 stride = cells + 1;
+    bool filled = true;
+    for (uint32 index = 0; index < stride * stride; ++index) {
+        filled =
+            filled && data.vertices
+                          .TryPushBack(Vec3d(static_cast<double>(index % stride) * cellSize,
+                                             static_cast<double>(index / stride) * cellSize, 0.0))
+                          .IsOk();
+    }
+
+    for (uint32 cell = 0; cell < cells * cells; ++cell) {
+        const uint32 corner = cell / cells * stride + cell % cells;
+        const uint32 faces[] = {corner, corner + 1,          corner + stride + 1,
+                                corner, corner + stride + 1, corner + stride};
+        filled = filled && data.indices.TryAppend(Span<const uint32>(faces)).IsOk();
+    }
+
+    return filled ? Move(made.Value()) : SharedPtr<TriangleMeshData>{};
+}
+
+// 원점에서 시작하는 heightfield다. x ∈ [0, LedgeDrop]은 평평하고, 그 뒤 LedgeDrop 동안 rise만큼
+// 오른다.
+SharedPtr<HeightfieldData> MakeFlatField(int32 rise = 0) noexcept {
     constexpr uint32 Samples = 3;
     auto made = SharedPtr<HeightfieldData>::TryMake(LedgeAllocator(), LedgeAllocator());
     if (!made) {
@@ -171,7 +226,8 @@ SharedPtr<HeightfieldData> MakeFlatField() noexcept {
     data.sampleCount = Samples;
     data.sampleScale = Vec3d(LedgeDrop, LedgeDrop, 1.0);
     for (uint32 index = 0; index < Samples * Samples; ++index) {
-        if (!data.heights.TryPushBack(static_cast<uint16>(HeightfieldZeroHeight))) {
+        const int32 height = HeightfieldZeroHeight + (index % Samples == Samples - 1 ? rise : 0);
+        if (!data.heights.TryPushBack(static_cast<uint16>(height))) {
             return {};
         }
     }
@@ -900,6 +956,119 @@ TEST(PhysicsSweepFace_AllKeepsRamp) {
     CHECK(!last.startPenetrating);
     CHECK(last.normal.x < 0.0);
     CHECK(math::Abs(last.location.x + ProbeRadius) <= PointTolerance);
+}
+
+// 중심이 바닥에 놓였거나 지형 아래로 내려간 구도 오르막의 시작 변에 멈춘다. Jolt가 준 바닥의 축은
+// 땅속을 보므로, 바로잡기 전의 축으로 견주면 오르막이 내리막으로 보인다.
+TEST(PhysicsSweepFace_AllKeepsRampBelowSurface) {
+    constexpr double Climb = -20.0;
+    constexpr int32 Rise = 36;
+    constexpr double SunkCenter = -5.0;
+    constexpr double StopTolerance = 1.0;
+    struct RampCase {
+        BodyShapeElement ground;
+        Vec3d start;
+        // 오르막이 시작하는 x다.
+        double line;
+    };
+
+    RampCase cases[] = {
+        {BodyShapeElement::DeformableTriangleMesh(MakeGentleRidge(Climb, false)),
+         Vec3d(-0.5 * LedgeLength, -0.13 * LedgeHalfWidth, 0.0), 0.0},
+        {LedgeRuntimeShapes
+             ? BodyShapeElement::Heightfield(MakeFlatField(Rise))
+             : BodyShapeElement::DeformableTriangleMesh(MakeGentleRidge(Climb, false)),
+         LedgeRuntimeShapes ? Vec3d(0.5 * LedgeDrop, 0.3 * LedgeDrop, SunkCenter)
+                            : Vec3d(-0.5 * LedgeLength, -0.13 * LedgeHalfWidth, 0.0),
+         LedgeRuntimeShapes ? LedgeDrop : 0.0}};
+    for (RampCase& ramp : cases) {
+        ramp.ground.doubleSided = true;
+        LedgeScene scene;
+        REQUIRE(scene.scene);
+        REQUIRE(scene.Add(Span<const BodyShapeElement>(&ramp.ground, 1)));
+        const Array<HitResult> hits = scene.TraceAll(ramp.start, Vec3d(SweepReach, 0.0, 1.0),
+                                                     CollisionShape::Sphere(ProbeRadius));
+        REQUIRE(hits.Size() >= 2);
+        CHECK(hits[0].startPenetrating);
+        CHECK(scene.Faces(hits[0].normal, Vec3d(0.0, 0.0, 1.0)));
+        const HitResult& last = hits[hits.Size() - 1];
+        CHECK(!last.startPenetrating);
+        CHECK(last.normal.x < 0.0);
+        CHECK(math::Abs(last.location.x - (ramp.line - ProbeRadius)) <= StopTolerance);
+    }
+}
+
+// 5도보다 완만한 오르막은 파묻힌 바닥과 한 면으로 본다. 완만하게 꺾이기를 되풀이하는 비탈은,
+// 바닥에서 잰 각이 5도를 넘는 첫 변에 멈춘다(버린 이웃끼리 이어서 통째로 버리지 않는다).
+TEST(PhysicsSweepFace_AllGentleClimb) {
+    constexpr double FloorDepth = 3.0;
+    constexpr double Bend = 4.0;
+    constexpr double Segment = 10.0;
+    constexpr usize Segments = 10;
+    const Vec3d start(-0.5 * LedgeLength, 0.13 * LedgeHalfWidth, ProbeRadius - FloorDepth);
+    const Vec3d delta(SweepReach, 0.0, 1.0);
+    const CollisionShape box = CollisionShape::Box(Vec3d(ProbeRadius, ProbeRadius, ProbeRadius));
+    {
+        LedgeScene scene;
+        REQUIRE(scene.scene);
+        BodyShapeElement ramp[] = {
+            BodyShapeElement::DeformableTriangleMesh(MakeGentleRidge(-Bend, false))};
+        ramp[0].doubleSided = true;
+        REQUIRE(scene.Add(ramp));
+        const Array<HitResult> hits = scene.TraceAll(start, delta, box);
+        REQUIRE(!hits.IsEmpty());
+        for (const HitResult& hit : hits) {
+            CHECK(hit.startPenetrating);
+            CHECK(scene.Faces(hit.normal, Vec3d(0.0, 0.0, 1.0)));
+        }
+    }
+
+    Vec2d lines[Segments + 2] = {Vec2d(-LedgeLength, 0.0), Vec2d(0.0, 0.0)};
+    for (usize index = 0; index < Segments; ++index) {
+        const double angle = math::DegreesToRadians(Bend * static_cast<double>(index + 1));
+        lines[index + 2] = lines[index + 1] + Vec2d(math::Cos(angle), math::Sin(angle)) * Segment;
+    }
+
+    LedgeScene scene;
+    REQUIRE(scene.scene);
+    BodyShapeElement slope[] = {
+        BodyShapeElement::DeformableTriangleMesh(MakeStrip(Span<const Vec2d>(lines)))};
+    slope[0].doubleSided = true;
+    REQUIRE(scene.Add(slope));
+    const Array<HitResult> hits = scene.TraceAll(start, delta, box);
+    REQUIRE(!hits.IsEmpty());
+    const HitResult& last = hits[hits.Size() - 1];
+    CHECK(!last.startPenetrating);
+    CHECK(last.normal.x < 0.0);
+    CHECK(math::Abs(last.location.x + ProbeRadius - lines[2].x) <= PointTolerance);
+}
+
+// 촘촘한 바닥에 놓인 상자는 닿은 삼각형이 많다. 모든 hit의 법선이 바닥의 것이다.
+TEST(PhysicsSweepFace_AllTouchingDenseFloor) {
+    constexpr uint32 Cells = 24;
+    constexpr double CellSize = 5.0;
+    constexpr double Gaps[] = {0.0, 0.005};
+    constexpr double TouchNormalTolerance = 5.0e-3;
+    const Vec3d up(0.0, 0.0, 1.0);
+    LedgeScene scene;
+    REQUIRE(scene.scene);
+    BodyShapeElement ground[] = {
+        BodyShapeElement::DeformableTriangleMesh(MakeFlatGrid(Cells, CellSize))};
+    ground[0].doubleSided = true;
+    REQUIRE(scene.Add(ground));
+    for (const double gap : Gaps) {
+        // 상자의 옆면이 칸의 줄과 겹치지 않는다.
+        const Vec3d start(52.0, 53.0, ProbeRadius + gap);
+        for (const Vec3d& direction : {Forward, up, Down}) {
+            const Array<HitResult> hits =
+                scene.TraceAll(start, direction * ProbeRadius,
+                               CollisionShape::Box(Vec3d(ProbeRadius, ProbeRadius, ProbeRadius)));
+            REQUIRE(!hits.IsEmpty());
+            for (const HitResult& hit : hits) {
+                CHECK((hit.normal - up).Length() <= TouchNormalTolerance);
+            }
+        }
+    }
 }
 
 // 닿기만 한 채 시작한 상자의 법선은 닿은 면의 것이다. Jolt cast는 이때 sweep을 마주 보는 방향을

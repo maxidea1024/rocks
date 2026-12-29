@@ -248,9 +248,8 @@ TEST(PhysicsMove_LeavesTouchingWall) {
     HitResult hit;
     auto moved = scene.Move(mover, Vec3d(0.0, AwayDistance, 0.0), true, &hit);
     REQUIRE(moved);
-    if (hit.blockingHit) {
-        CHECK((hit.normal - awayFromWall).Length() <= NormalTolerance);
-    }
+    CHECK(moved.Value() == !hit.blockingHit);
+    CHECK(!hit.blockingHit || (hit.normal - awayFromWall).Length() <= NormalTolerance);
 
     const double start = scene.X(mover);
     hit = HitResult{};

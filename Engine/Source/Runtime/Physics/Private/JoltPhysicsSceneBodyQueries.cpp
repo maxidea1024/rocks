@@ -536,7 +536,7 @@ Result<bool> JoltPhysicsScene::TraceAgainstBody(PhysicsBodyHandle body, ObjectHa
             QueryParams details = params;
             details.returnPhysicalMaterial = false;
             QueryHitRecord converted = record(collector.best);
-            RefineTouch(swept, delta, converted);
+            RefineStartHit(swept, delta, converted);
             out = MakeShapeHit(start, end, swept, details, converted);
             FillHitDetails(converted, details, out);
             return Result<bool>::Success(true);
