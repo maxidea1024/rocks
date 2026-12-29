@@ -177,8 +177,8 @@
 
 | UE 5.8 | Rocks 노드 | 상태 | 단계 | 공급·선행 | 비고 |
 |---|---|---|---|---|---|
-| `UMaterialExpressionRuntimeVirtualTextureSample` | `Material.RuntimeVirtualTextureSample` | TODO | MS2c | `MPQ-VirtualTexture` |  |
-| `UMaterialExpressionRuntimeVirtualTextureSampleParameter` | `Material.RuntimeVirtualTextureSampleParameter` | TODO | MS2c | `MPQ-VirtualTexture` |  |
+| `UMaterialExpressionRuntimeVirtualTextureSample` | `Material.RuntimeVirtualTextureSample` | 구현 | MS2c | — | [VirtualTexture](../../VirtualTexture/07-MaterialSampling.ko.md) 7.5·7.6절 |
+| `UMaterialExpressionRuntimeVirtualTextureSampleParameter` | `Material.RuntimeVirtualTextureSampleParameter` | 구현 | MS2c | — | 같은 절 |
 | `UMaterialExpressionRuntimeVirtualTextureCustomData` | `Material.RuntimeVirtualTextureCustomData` | 구현 | MS2b | `rvt` |  |
 
 ### 19.6.25 메시 페인트(2)

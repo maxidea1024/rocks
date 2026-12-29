@@ -85,6 +85,17 @@ public:
         ++revision;
     }
 
+    // lighting 자료의 표를 없앤다(파일을 읽지 못한다).
+    void Remove(uint64 lighting) noexcept {
+        for (Slot& slot : slots) {
+            if (slot.asset == FixedId(lighting)) {
+                slot = Slot{};
+            }
+        }
+
+        ++revision;
+    }
+
     struct Slot {
         AssetId asset{};
         const LightingValidityTable* table = nullptr;
@@ -125,6 +136,8 @@ struct TableSpec {
     Span<const Guid> bakedLevelInstances;
     // LitInstanceGuid 몫 볼륨에도 usedLights를 둔다.
     bool instanceVolume = false;
+    // 표가 온 게시다. 올린 자료의 것과 다르면 그 자료는 지난 자료다.
+    Guid publishId = LitPublishId(LitAId);
 };
 
 // spec의 LevelLightingData를 만들어 table에 옮긴다.
@@ -154,6 +167,7 @@ bool FillTable(AssetEnv& env, uint64 package, const TableSpec& spec,
     return asset_test::WithBorrow<LevelLightingData>(
         registry, handle, [&](LevelLightingData& value) noexcept {
             value.fingerprintVersion = CurrentVersion;
+            value.publishId = spec.publishId;
             auto instance = value.instances.TryEmplaceBack(env.allocator);
             if (!instance) {
                 return false;
@@ -314,6 +328,7 @@ TEST(StaticLightingWorld_ValidityTableAssign) {
     LightingValidityTable table(env.allocator);
     REQUIRE(FillTable(env, TablePackageId, spec, table));
     CHECK(table.FingerprintVersion() == CurrentVersion);
+    CHECK(table.PublishId() == LitPublishId(LitAId));
     REQUIRE(table.BakedLevels().Size() == 1u);
     CHECK(table.BakedLevels()[0] == baked[0]);
     REQUIRE(table.BakedLevelInstances().Size() == 1u);
@@ -335,7 +350,7 @@ TEST(StaticLightingWorld_ValidityTableAssign) {
     CHECK(!FillTable(env, TablePackageId + 1, spec, table));
     CHECK(table.Instances().IsEmpty() && table.BakedLevels().IsEmpty());
     CHECK(table.BakedLevelInstances().IsEmpty());
-    CHECK(table.FingerprintVersion() == 0u);
+    CHECK((table.FingerprintVersion() == 0u && table.PublishId() == Guid{}));
 }
 
 // hook을 자료보다 늦게 걸면 알림이 온다. 테이블이 없거나 지문 버전이 다르면 유효하다. 옮긴
@@ -502,6 +517,7 @@ TEST(StaticLightingWorld_ValidityOfOtherLevelLights) {
     TableSpec subSpec;
     subSpec.instance = sub.instanceKey;
     subSpec.light = sub.lightKey;
+    subSpec.publishId = LitPublishId(LitBId);
     LightingValidityTable subTable(env.allocator);
     REQUIRE(FillTable(env, TablePackageId + 2, subSpec, subTable));
     validity.Use(LitBId, subTable);
@@ -802,6 +818,258 @@ TEST(StaticLightingWorld_ValidityReachesInstanceLevels) {
     CHECK(registry.FindVolume(instance).IsFound());
     CHECK(registry.Stats().lightScans == 2u);
     REQUIRE(registry.RemoveChangeListener(&ValidityCounter::Record, &counter));
+}
+
+// 자료를 다시 구워 파일이 바뀌면, 새 판이 오를 때까지 올린 옛 자료는 지난 자료다: 인스턴스·광원·
+// 볼륨이 비고, 그 광원을 쓰는 다른 Level의 인스턴스도 무효다. 지문은 같은 장면이라 그대로 맞는다.
+// UpdateValidity 전에는 답이 바뀌지 않는다.
+TEST(StaticLightingWorld_ValidityOfOutdatedData) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryLogs logs;
+    REQUIRE(logs.started);
+    RegistryScene scene(env);
+    scene.isRefreshable = true;
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    LitLevel sub;
+    REQUIRE((AuthorLit(scene, true, main) && AuthorLit(scene, false, sub)));
+    const LitSpec specs[] = {SpecFor(LitAId, main), SpecFor(LitBId, sub)};
+    REQUIRE((scene.Cook(Span<const LitSpec>(specs)) && scene.MakeWorld(true)));
+    LevelLightingRegistry& registry = *scene.registry;
+    const ObjectHandle mainLevel = scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId));
+    const ObjectHandle subLevel = scene.Adopt(sub.level, LitBId, {}, false, FixedId(SubLevelId));
+    REQUIRE(scene.rig.Settle());
+    REQUIRE((registry.IsRegistered(mainLevel) && registry.IsRegistered(subLevel)));
+    const ObjectHandle mainMesh = scene.FindComponent(main.instanceKey);
+    const ObjectHandle subMesh = scene.FindComponent(sub.instanceKey);
+    const ObjectHandle subLight = scene.FindComponent(sub.lightKey);
+    REQUIRE((!mainMesh.IsNull() && !subMesh.IsNull() && !subLight.IsNull()));
+
+    // main의 인스턴스가 sub의 광원을 쓴다.
+    const LightBakeKey used[] = {sub.lightKey};
+    const Guid both[] = {FixedId(MainLevelId).value, FixedId(SubLevelId).value};
+    TableSpec mainSpec;
+    mainSpec.instance = main.instanceKey;
+    mainSpec.usedLights = used;
+    mainSpec.light = main.lightKey;
+    mainSpec.bakedLevels = both;
+    TableSpec subSpec;
+    subSpec.instance = sub.instanceKey;
+    subSpec.light = sub.lightKey;
+    subSpec.publishId = LitPublishId(LitBId);
+    LightingValidityTable mainTable(env.allocator);
+    LightingValidityTable subTable(env.allocator);
+    LightingValidityTable rebakedTable(env.allocator);
+    REQUIRE((FillTable(env, TablePackageId, mainSpec, mainTable) &&
+             FillTable(env, TablePackageId + 1, subSpec, subTable)));
+    subSpec.publishId = LitPublishId(LitBId, 1);
+    REQUIRE(FillTable(env, TablePackageId + 2, subSpec, rebakedTable));
+    FakeValidity validity;
+    HookScope installed(&validity);
+    validity.Use(LitAId, mainTable);
+    validity.Use(LitBId, subTable);
+    REQUIRE(registry.UpdateValidity());
+    const auto isSubValid = [&]() noexcept {
+        const bool isInstance = registry.FindValidInstance(subMesh, 0).IsFound();
+        CHECK(registry.FindValidLight(subLight).IsFound() == isInstance);
+        CHECK(registry.FindValidVolume(subLevel).IsFound() == isInstance);
+        CHECK(registry.FindValidInstance(mainMesh, 0).IsFound() == isInstance);
+        return isInstance;
+    };
+    REQUIRE((isSubValid() && registry.Stats().outdated == 0u));
+    const uint64 subSerial = registry.FindInstance(sub.instanceKey, 0).serial;
+    const uint64 mainSerial = registry.FindInstance(main.instanceKey, 0).serial;
+    ValidityCounter counter;
+    counter.level = subLevel;
+    REQUIRE(registry.AddChangeListener(&ValidityCounter::Record, &counter));
+
+    // 게시가 파일을 바꿨다. 판정은 다음 UpdateValidity부터 바뀐다.
+    LitSpec rebaked = SpecFor(LitBId, sub);
+    rebaked.round = 1;
+    LitVersion next;
+    REQUIRE((next.Write(rebaked) && scene.Save(next.scene, {LitBId})));
+    validity.Use(LitBId, rebakedTable);
+    CHECK((isSubValid() && !registry.IsOutdated(subSerial)));
+    REQUIRE(registry.UpdateValidity());
+    CHECK((counter.watched == 1u && counter.Take() == 2u));
+    CHECK((!isSubValid() && registry.IsOutdated(subSerial) && !registry.IsOutdated(mainSerial)));
+    CHECK((registry.Stats().outdated == 1u && registry.Stats().pending == 0u));
+    // main 자신의 광원과 볼륨 자료는 지난 것이 아니다.
+    CHECK(registry.FindValidLight(scene.FindComponent(main.lightKey)).IsFound());
+    // 지문 정의가 달라 지문을 견줄 수 없어도 지난 자료다.
+    validity.version = CurrentVersion + 1;
+    REQUIRE(registry.UpdateValidity());
+    CHECK(!registry.FindValidInstance(subMesh, 0).IsFound());
+    validity.version = CurrentVersion;
+    REQUIRE(registry.UpdateValidity());
+
+    // 새 판을 읽는 동안에도 같다.
+    registry.RequestChangedData();
+    REQUIRE(registry.UpdateValidity());
+    CHECK((!isSubValid() && registry.Stats().outdated == 1u));
+    REQUIRE(scene.SettleChanges());
+    REQUIRE(registry.UpdateValidity());
+    CHECK((isSubValid() && registry.Stats().outdated == 0u));
+    const uint64 nextSerial = registry.FindInstance(sub.instanceKey, 0).serial;
+    CHECK((nextSerial > subSerial && !registry.IsOutdated(nextSerial)));
+    CHECK((logs.Undelivered() == 0u && logs.Unloadable() == 0u));
+    REQUIRE(registry.RemoveChangeListener(&ValidityCounter::Record, &counter));
+}
+
+// 새 판이 끝내 오지 않으면 Warning을 한 번 남기고 기다리는 수에서 뺀다. 조명은 비어 있는 채다.
+// 파일이 되돌아오면(판 번호가 같은 표) 다시 유효하다.
+TEST(StaticLightingWorld_ValidityOfUndeliveredData) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryLogs logs;
+    REQUIRE(logs.started);
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    REQUIRE(AuthorLit(scene, true, main));
+    const LitSpec specs[] = {SpecFor(LitAId, main)};
+    REQUIRE((scene.Cook(Span<const LitSpec>(specs)) && scene.MakeWorld(true)));
+    LevelLightingRegistry& registry = *scene.registry;
+    REQUIRE(!scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId)).IsNull());
+    REQUIRE(scene.rig.Settle());
+    const ObjectHandle component = scene.FindComponent(main.instanceKey);
+    TableSpec spec;
+    spec.instance = main.instanceKey;
+    spec.light = main.lightKey;
+    LightingValidityTable current(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId, spec, current));
+    spec.publishId = LitPublishId(LitAId, 1);
+    LightingValidityTable rebaked(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId + 1, spec, rebaked));
+    FakeValidity validity;
+    HookScope installed(&validity);
+    validity.Use(LitAId, rebaked);
+    for (uint32 update = 0; update < LevelLightingRegistry::MaxOutdatedUpdates; ++update) {
+        REQUIRE(registry.UpdateValidity());
+    }
+
+    CHECK((registry.Stats().outdated == 1u && logs.Undelivered() == 0u));
+    constexpr uint32 Later = 3;
+    for (uint32 update = 0; update < Later; ++update) {
+        REQUIRE(registry.UpdateValidity());
+        CHECK((registry.Stats().outdated == 0u && logs.Undelivered() == 1u));
+        CHECK(!registry.FindValidInstance(component, 0).IsFound());
+    }
+
+    validity.Use(LitAId, current);
+    REQUIRE(registry.UpdateValidity());
+    CHECK(registry.FindValidInstance(component, 0).IsFound());
+    // 다시 지난 자료가 되면 처음부터 센다.
+    validity.Use(LitAId, rebaked);
+    REQUIRE(registry.UpdateValidity());
+    CHECK((registry.Stats().outdated == 1u && logs.Undelivered() == 1u));
+
+    // 기다리기를 그만둔 뒤 또 구워도 처음부터 센다.
+    for (uint32 update = 0; update < LevelLightingRegistry::MaxOutdatedUpdates; ++update) {
+        REQUIRE(registry.UpdateValidity());
+    }
+
+    REQUIRE((registry.Stats().outdated == 0u && logs.Undelivered() == 2u));
+    spec.publishId = LitPublishId(LitAId, 2);
+    LightingValidityTable again(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId + 2, spec, again));
+    validity.Use(LitAId, again);
+    REQUIRE(registry.UpdateValidity());
+    CHECK((registry.Stats().outdated == 1u && logs.Undelivered() == 2u));
+    CHECK(!registry.FindValidInstance(component, 0).IsFound());
+}
+
+// 새 판을 쿠킹하고 읽는 동안은 아무리 걸려도 기다리기를 그만두지 않는다. 표가 사라져도 지난
+// 자료라는 답은 새 판이 오를 때까지 그대로다.
+TEST(StaticLightingWorld_ValidityWaitsForSlowData) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryLogs logs;
+    REQUIRE(logs.started);
+    RegistryScene scene(env);
+    scene.isRefreshable = true;
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    REQUIRE(AuthorLit(scene, true, main));
+    LitSpec cooked = SpecFor(LitAId, main);
+    REQUIRE((scene.Cook(Span<const LitSpec>(&cooked, 1)) && scene.MakeWorld(true)));
+    LevelLightingRegistry& registry = *scene.registry;
+    REQUIRE(!scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId)).IsNull());
+    REQUIRE(scene.rig.Settle());
+    const ObjectHandle component = scene.FindComponent(main.instanceKey);
+    TableSpec spec;
+    spec.instance = main.instanceKey;
+    spec.light = main.lightKey;
+    spec.publishId = LitPublishId(LitAId, 1);
+    LightingValidityTable rebaked(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId, spec, rebaked));
+    cooked.round = 1;
+    LitVersion next;
+    REQUIRE((next.Write(cooked) && scene.Save(next.scene, {LitAId})));
+    scene.preparer.held = FixedId(LitAId);
+    registry.RequestChangedData();
+    FakeValidity validity;
+    HookScope installed(&validity);
+    validity.Use(LitAId, rebaked);
+    for (uint32 update = 0; update < LevelLightingRegistry::MaxOutdatedUpdates * 2; ++update) {
+        REQUIRE(registry.UpdateValidity());
+    }
+
+    CHECK((registry.Stats().outdated == 1u && logs.Undelivered() == 0u));
+    validity.Remove(LitAId);
+    REQUIRE(registry.UpdateValidity());
+    CHECK((!registry.FindValidInstance(component, 0).IsFound() && registry.Stats().outdated == 1u));
+    validity.Use(LitAId, rebaked);
+    scene.preparer.held = AssetId{};
+    REQUIRE(scene.SettleChanges());
+    REQUIRE(registry.UpdateValidity());
+    CHECK((registry.FindValidInstance(component, 0).IsFound() && registry.Stats().outdated == 0u &&
+           logs.Undelivered() == 0u));
+}
+
+// publishId가 없는 자료끼리는 견주지 못하므로 지난 자료가 아니다. 한쪽만 있으면 지난 자료다. 표가
+// 없거나 hook이 없으면 견주지 않는다.
+TEST(StaticLightingWorld_ValidityOfDataWithoutPublishId) {
+    AssetEnv env;
+    REQUIRE(RegisterRegistryTypes(env));
+    RegistryScene scene(env);
+    REQUIRE(scene.MakeAuthor());
+    LitLevel main;
+    REQUIRE(AuthorLit(scene, true, main));
+    LitSpec cooked = SpecFor(LitAId, main);
+    cooked.hasPublishId = false;
+    REQUIRE((scene.Cook(Span<const LitSpec>(&cooked, 1)) && scene.MakeWorld(true)));
+    LevelLightingRegistry& registry = *scene.registry;
+    REQUIRE(!scene.Adopt(main.level, LitAId, {}, true, FixedId(MainLevelId)).IsNull());
+    REQUIRE(scene.rig.Settle());
+    const ObjectHandle component = scene.FindComponent(main.instanceKey);
+    const auto isValid = [&]() noexcept {
+        return registry.FindValidInstance(component, 0).IsFound();
+    };
+    TableSpec spec;
+    spec.instance = main.instanceKey;
+    spec.light = main.lightKey;
+    LightingValidityTable rebaked(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId, spec, rebaked));
+    spec.publishId = Guid{};
+    LightingValidityTable current(env.allocator);
+    REQUIRE(FillTable(env, TablePackageId + 1, spec, current));
+    FakeValidity validity;
+    {
+        HookScope installed(&validity);
+        REQUIRE(registry.UpdateValidity());
+        CHECK((isValid() && registry.Stats().outdated == 0u));
+        validity.Use(LitAId, current);
+        REQUIRE(registry.UpdateValidity());
+        CHECK((isValid() && registry.Stats().outdated == 0u));
+        validity.Use(LitAId, rebaked);
+        REQUIRE(registry.UpdateValidity());
+        CHECK((!isValid() && registry.Stats().outdated == 1u));
+    }
+
+    REQUIRE(registry.UpdateValidity());
+    CHECK((isValid() && registry.Stats().outdated == 0u));
 }
 
 #else

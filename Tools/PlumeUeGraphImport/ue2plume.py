@@ -249,8 +249,10 @@ DEBUG_DRAW_PORT_FIELDS = {"OverrideMaxLineInstances": ("overrideMaxLineInstances
 # 번역이 더하는 specifier다(UE FNiagaraHlslTranslator — 저장하지 않는다, 09.19.10 PU8g2). 저장된 값은 옮기지 않는다.
 TRANSLATOR_SPECIFIERS = ("CompilerTagKey",)
 # UE 구조체 → Rocks 엔진 구조체(06.12.23 PU4f5a — RegisterPlumeEngineTypes)와 값 byte 수.
-UE_STRUCTS = {"NiagaraSpawnInfo": "PlumeSpawnInfo", "NiagaraRandInfo": "PlumeRandInfo"}
-STRUCT_BYTES = {"PlumeSpawnInfo": 16, "PlumeRandInfo": 12}
+# MeshTriCoordinate는 메시 포트 삼각형 좌표다(09.20.8 PU8g3a — UE C++ 생성자 값 Tri −1은 옮기지 않는다).
+UE_STRUCTS = {"NiagaraSpawnInfo": "PlumeSpawnInfo", "NiagaraRandInfo": "PlumeRandInfo",
+              "MeshTriCoordinate": "PlumeMeshTriCoordinate"}
+STRUCT_BYTES = {"PlumeSpawnInfo": 16, "PlumeRandInfo": 12, "PlumeMeshTriCoordinate": 16}
 FLOAT_WIDTH = {"float": 1, "vec2": 2, "vec3": 3, "vec4": 4, "color": 4, "quat": 4, "position": 3, "matrix": 16}
 # static 타입 핀 category다(UEdGraphSchema_Niagara PinCategoryStaticType·PinCategoryStaticEnum — 06.12.20 PUD117).
 STATIC_PIN_CATEGORIES = ("StaticType", "StaticEnum")

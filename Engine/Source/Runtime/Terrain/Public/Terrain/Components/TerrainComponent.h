@@ -66,7 +66,10 @@ class RenderTerrainScene;
 //   붙인다
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(DisplayName = "Terrain", HiddenInPicker)
+// 가상 텍스처 값은 주인 Actor의 것을 쓰므로 자기 필드를 숨긴다(Docs/Design/VirtualTexture 8.1절).
+ROCKS_CLASS(DisplayName = "Terrain", HiddenInPicker,
+            HideFields = "virtualTextures;virtualTextureLodBias;virtualTextureCullMips;"
+                         "virtualTextureMinCoverage;virtualTextureMainPass")
 class ROCKS_TERRAIN_API TerrainComponent : public PrimitiveComponent {
     ROCKS_GENERATED_BODY()
 
@@ -283,6 +286,19 @@ public:
     // 지우기, 값을 넣지 못한 뒤의 복구). 남아야 할 값은
     // TerrainProxy::SetTerrainMaterialScalarParameterValue 등으로 준다.
     RuntimeMaterialId RuntimeMaterial(int32 index) const noexcept;
+
+    // 그리는 머티리얼의 수와 그 하나다. RuntimeMaterial과 달리 useDynamicMaterialInstance를 보지
+    // 않는다. 값을 바꾸지 않고 무엇으로 그리는지 물을 때 쓴다(에디터의 상태 행 —
+    // Docs/Design/VirtualTexture 9.1.3절). 그리지 않으면 0개다. 엔진 기본 머티리얼로 그리거나
+    // 번호가 밖이면 null이다.
+    usize RenderMaterialCount() const noexcept {
+        return renderState_.materials.Size();
+    }
+
+    RuntimeMaterialId RenderMaterial(usize index) const noexcept {
+        return index < renderState_.materials.Size() ? renderState_.materials[index].material
+                                                     : RuntimeMaterialId{};
+    }
 
     // 이 component가 든 묶음을 Polyte로 그릴 메시 component를 정한다(Docs/Design/Terrain 16.7절 —
     // RenderTerrainScene::SetPolyteMesh). null이면 heightmap으로만 그린다. TerrainPolyteSystem만

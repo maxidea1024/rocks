@@ -87,6 +87,9 @@ struct StreamingCellRecord {
     // lightingPart의 atlas가 쓰는 텍스처다(id 순·중복 없음). assets처럼 셀을 읽을 때 상주시킨다.
     // 여러 셀이 같은 텍스처를 쓸 수 있다.
     ROCKS_PROPERTY() Array<SoftObjectRef<>> lightingTextures;
+    // 이 셀에 놓인 볼륨 라이트맵 벽돌의 byte다(LightingPart::packedVolume — Docs/Design/Ignis
+    // 14.17.7절). 비면 벽돌이 없다. 압축하지 않은 sidecar bulk이고, 셀을 읽은 뒤에 따로 읽는다.
+    ROCKS_PROPERTY() BulkDataRef lightingVolume;
 };
 
 } // namespace rocks

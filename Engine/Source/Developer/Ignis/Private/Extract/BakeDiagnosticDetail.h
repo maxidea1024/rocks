@@ -46,6 +46,8 @@ inline constexpr uint64 MaterialTextureEmptySlot = 1;
 inline constexpr uint64 MaterialTextureWrongClass = 2;
 inline constexpr uint64 MaterialTextureCannotBuild = 3;
 inline constexpr uint64 MaterialTextureNoData = 4;
+// 실행 중에 그리는 텍스처라 구울 내용이 없다.
+inline constexpr uint64 MaterialTextureRenderTarget = 5;
 
 // IGN036: 굽기가 다루지 않는 종류의 컴포넌트, 하늘 전용 메시를 열거나 빌드할 수 없음.
 inline constexpr uint64 SkyPrimitiveUnsupported = 1;

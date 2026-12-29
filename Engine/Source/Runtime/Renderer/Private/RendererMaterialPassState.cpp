@@ -3,12 +3,14 @@
 #include "RendererMaterialDraw.h"
 #include "RendererMeshDraw.h"
 
+#include <Core/Assert.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <Renderer/LayeredSurfaceTargets.h>
 #include <Renderer/MotionVectorOffsetGpu.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RoughRefractionGpu.h>
+#include <Renderer/RuntimeVirtualTexturePageTargets.h>
 #include <Renderer/TranslucencyLightingVolumeGpu.h>
 #include <Renderer/TranslucentShadows.h>
 #include <Renderer/VoxelConeTracingGpu.h>
@@ -195,6 +197,19 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
         // custom depth(51.9.5절 PP6b): 색 없음, 따로 지운 1표본 깊이·스텐실이다.
         state.colorTargetCount = 0;
         state.depthStencil = CustomDepthStencilState(desc.customDepthStencil);
+    } else if (desc.pass == MeshPass::RuntimeVirtualTexture) {
+        // 가상 텍스처 페이지(Docs/Design/VirtualTexture 6.3절): 그리는 순서로 덮으므로 깊이가
+        // 없고, 머티리얼이 내지 않는 채널은 닫는다.
+        ROCKS_ASSERT(desc.pageTargets != nullptr && material != nullptr);
+        const RuntimeVirtualTexturePageTargets& targets = *desc.pageTargets;
+        const uint8 outputs = RuntimeVirtualTextureMaterialOutputs(material->traits);
+        state.colorTargetCount = targets.count;
+        for (uint32 target = 0; target < targets.count; ++target) {
+            state.colorFormats[target] = targets.formats[target];
+            state.blend[target] = RuntimeVirtualTexturePageBlend(targets.output, target, outputs);
+        }
+
+        state.depthStencil = graphics::DepthStencilState{};
     } else {
         state.colorTargetCount = 0;
         state.depthStencil = DepthReadWrite();
@@ -205,6 +220,7 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
                                 desc.pass == MeshPass::VoxelMaterial ||
                                 desc.pass == MeshPass::TranslucencyVolumeMark ||
                                 desc.pass == MeshPass::TranslucentShadowDepth ||
+                                desc.pass == MeshPass::RuntimeVirtualTexture ||
                                 (desc.pass == MeshPass::Translucent && desc.withoutDepth)
                             ? graphics::PixelFormat::Unknown
                             : desc.sceneDepthFormat;
@@ -214,7 +230,7 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
                 desc.pass == MeshPass::TranslucentShadowDepth ||
                 desc.pass == MeshPass::CustomDepth || desc.pass == MeshPass::TranslucentVelocity ||
                 desc.pass == MeshPass::RadiaCardCapture || desc.pass == MeshPass::RadiaFrontLayer ||
-                IsEditorMeshPass(desc.pass)
+                desc.pass == MeshPass::RuntimeVirtualTexture || IsEditorMeshPass(desc.pass)
             ? 1u
             : desc.viewSamples;
     // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).

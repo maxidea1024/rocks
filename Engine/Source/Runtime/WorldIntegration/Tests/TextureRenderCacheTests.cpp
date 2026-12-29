@@ -292,13 +292,13 @@ TEST(WorldIntegration_TextureRenderCacheRefreshKeepsOldUntilPublished) {
     CHECK(cache.Update() == 1);
     // 올렸지만 장치 텍스처가 준비됐다는 통지 전이다.
     Array<AssetId> changed(rig.allocator);
-    CHECK(!cache.HasReadyNext() && cache.PublishNext(changed) == 0 && changed.IsEmpty());
+    CHECK(!cache.HasReadyNext() && rig.PublishNext(changed) == 0 && changed.IsEmpty());
     CHECK(rig.DeliverNotices() == 1);
     CHECK(cache.HasReadyNext());
     CHECK(rig.InfoOf(TextureA).handle == old.handle &&
           rig.InfoOf(TextureA).state == TextureRenderState::Ready);
 
-    CHECK(cache.PublishNext(changed) == 1);
+    CHECK(rig.PublishNext(changed) == 1);
     REQUIRE(changed.Size() == 1);
     CHECK(changed[0] == FixedId(TextureA));
     const TextureRenderInfo fresh = rig.InfoOf(TextureA);
@@ -375,7 +375,7 @@ TEST(WorldIntegration_TextureRenderCacheRefreshFailureKeepsOld) {
         CHECK(cache.Update() == 0 && cache.NextCount() == 1);
         REQUIRE(rig.RunFrame());
         Array<AssetId> changed(rig.allocator);
-        CHECK(cache.PublishNext(changed) == 1);
+        CHECK(rig.PublishNext(changed) == 1);
         CHECK(rig.InfoOf(TextureA).swizzle.alpha == graphics::SwizzleSource::Red);
         CHECK(!rig.InfoOf(TextureA).refreshFailed);
         cache.ReleaseRetired(cache.RetiredCount());
@@ -402,7 +402,7 @@ TEST(WorldIntegration_TextureRenderCacheRefreshRecoversFailed) {
     CHECK(cache.Update() == 0 && cache.NextCount() == 1);
     REQUIRE(rig.RunFrame());
     Array<AssetId> changed(rig.allocator);
-    CHECK(cache.PublishNext(changed) == 1);
+    CHECK(rig.PublishNext(changed) == 1);
     CHECK(rig.InfoOf(TextureA).state == TextureRenderState::Ready &&
           rig.InfoOf(TextureA).error == ErrorCode::None);
     cache.ReleaseRetired(cache.RetiredCount());
@@ -437,7 +437,7 @@ TEST(WorldIntegration_TextureRenderCacheRefreshAgainWhilePreparing) {
     CHECK(rig.lane.Handles().Count() == 1);
     REQUIRE(rig.RunFrame());
     Array<AssetId> changed(rig.allocator);
-    CHECK(cache.PublishNext(changed) == 1);
+    CHECK(rig.PublishNext(changed) == 1);
     CHECK(rig.InfoOf(TextureA).swizzle.alpha == graphics::SwizzleSource::Red);
     CHECK(cache.RetiredCount() == 1);
     cache.ReleaseRetired(1);
@@ -457,7 +457,7 @@ TEST(WorldIntegration_TextureRenderCacheRefreshAgainWhilePreparing) {
     for (uint32 frame = 0; frame < 4; ++frame) {
         REQUIRE(loading.RunFrame());
         changed.Clear();
-        published += loading.cache->PublishNext(changed);
+        published += loading.PublishNext(changed);
     }
 
     CHECK(published == 1);

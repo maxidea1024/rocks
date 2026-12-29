@@ -21,6 +21,7 @@
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
 #include <WorldIntegration/Rendering/RenderSceneCaches.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Rendering/RenderSceneResources.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
 namespace rocks {
@@ -409,6 +410,12 @@ public:
         viewMode_ = mode;
     }
 
+    // 다음 프레임부터 볼륨 라이트맵의 표본을 구로 보인다(ViewDesc::showVolumeLightmapSamples —
+    // Docs/Design/Ignis 14.19.5절). 처음은 끈 상태다.
+    void SetVolumeLightmapSamplesVisible(bool isVisible) noexcept {
+        volumeLightmapSamples_ = isVisible;
+    }
+
     // 마지막으로 넘긴 장면 프레임의 플레이어 카메라다(넘기기 전에는 기본값).
     const CameraView& SceneCamera() const noexcept {
         return sceneCamera_;
@@ -581,8 +588,11 @@ private:
     // 장면 view의 종류다(SetSceneView).
     bool editorView_ = false;
     render::RenderViewMode viewMode_ = render::RenderViewMode::Lit;
+    bool volumeLightmapSamples_ = false;
     // HUD만 그리는가다(SetHudOnly).
     bool hudOnly_ = false;
+    // HUD만 그릴 때 바꾼 새 판이다(다음 프레임에 옛 판을 놓는다).
+    RenderResourceSwap hudSwap_;
     // 이번 장면 view가 앞 프레임과 이어지지 않는가다(SceneViewOf가 ViewDesc::cut에 준다). 카메라
     // 경로의 cut과 게임 카메라의 cut(CameraView::cameraCut)이다.
     bool sceneCut_ = false;

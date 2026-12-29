@@ -34,6 +34,8 @@ struct MaterialTranslationTarget {
     MaterialBindlessMode bindless = MaterialBindlessMode::Disabled;
     // 프로필 기능이다.
     bool distanceFields = false;
+    // 텍스처 에셋의 스트리밍 가상 텍스처다. 런타임 가상 텍스처(아래 runtimeVirtualTextures)와 다른
+    // 기능이다.
     bool virtualTexturing = false;
     bool rayTracing = false;
     bool virtualizedGeometry = false;
@@ -60,6 +62,10 @@ struct MaterialTranslationTarget {
     // r.Mobile.ScreenSpaceReflections). MaterialTargetField::ForwardScreenSpaceReflections 규칙의
     // 번역만 읽는다.
     bool forwardScreenSpaceReflections = false;
+    // 형식이 런타임 가상 텍스처를 읽을 수 있는가다(셰이더 형식의 pixelStorage — 페이지를 요청하려면
+    // 픽셀 셰이더가 저장 이미지에 써야 한다). 거짓이면 읽는 노드가 비어 있을 때의 상수를 낸다
+    // (Docs/Design/VirtualTexture 7.6절).
+    bool runtimeVirtualTextures = false;
 };
 
 } // namespace rocks::material

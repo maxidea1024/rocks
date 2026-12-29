@@ -111,26 +111,6 @@ Result<IrValueId> SparseVolumeParameter(LoweringContext& context, Guid asset) no
     return context.Builder().Texture(texture, 0);
 }
 
-// 노드의 parameterName이 비었는가다(UE HasAParameterName — 이름이 없는 표본은 보통 표본이다).
-Result<bool> SparseVolumeHasParameterName(LoweringContext& context) noexcept {
-    auto properties = context.Properties();
-    if (!properties) {
-        return Result<bool>::Failure(properties.Error());
-    }
-
-    if (properties.Value() == nullptr) {
-        return Result<bool>::Success(false);
-    }
-
-    auto text = properties.Value()->ReadText("parameterName");
-    if (!text) {
-        return text.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(text.Error())
-                                                      : Result<bool>::Success(false);
-    }
-
-    return Result<bool>::Success(!text.Value().IsEmpty());
-}
-
 Result<void> LowerSparseVolumeObject(LoweringContext& context, bool parameter) noexcept {
     Guid asset;
     auto read = context.ReadAssetReference("sparseVolumeTexture", asset);
@@ -232,7 +212,7 @@ Result<IrValueId> SparseVolumeToSample(LoweringContext& context, Guid asset,
     }
 
     if (parameterNode) {
-        auto named = SparseVolumeHasParameterName(context);
+        auto named = HasParameterName(context);
         if (!named) {
             return Result<IrValueId>::Failure(named.Error());
         }

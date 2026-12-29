@@ -29,7 +29,8 @@ constexpr SlotHandle ShellTestViewSlot{0, 1};
 constexpr float ShellTestFogDensity = 2.0e-3f;
 
 // 프레임에 실을 일이 있는가다: 장면 제거, view가 있는 packet, 바뀜이 있는 packet(37.13절 4), 지형
-// grass map 요청이 있는 packet(Renderer 55.7절 — view가 없어도 그린다).
+// grass map(Renderer 55.7절)이나 render target 그리기(RenderTargetTexture 7.4절) 요청이 있는
+// packet(view가 없어도 그린다), 가상 텍스처의 미리 부르기가 있는 packet(한 번만 싣는다).
 bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
                       Span<const render::RenderSceneId> removed) noexcept {
     if (!removed.IsEmpty()) {
@@ -38,7 +39,8 @@ bool CarriesSceneWork(Span<const render::RendererFramePacket> packets,
 
     for (const render::RendererFramePacket& packet : packets) {
         if (!packet.views.IsEmpty() || !packet.terrainGrassMaps.IsEmpty() ||
-            render::HasSceneChanges(packet.changes)) {
+            !packet.targetDraws.requests.IsEmpty() || render::HasSceneChanges(packet.changes) ||
+            render::HasSceneRequests(packet.changes)) {
             return true;
         }
     }
@@ -69,7 +71,7 @@ ShellSceneRendering::ShellSceneRendering(Allocator& allocator, render::RenderLan
                                          ui::LaneUiRenderer& ui) noexcept
     : lane_(lane), device_(device), scenes_(lane, laneRenderer), ui_(ui), notices_(allocator),
       heldPicks_(allocator), targets_(allocator), views_(allocator), viewElements_(allocator),
-      viewPicks_(allocator), pickResult_(allocator) {
+      unsettledViews_(allocator), viewPicks_(allocator), pickResult_(allocator) {
     // 레벨 내용이 처음 준비된 프레임에 view cut을 건다(37.16절 STD236).
     views_.SetContentLoadingQuery(&ShellSceneRendering::ContentLoading, this);
 }
@@ -448,7 +450,7 @@ void ShellSceneRendering::UpdateConnection() noexcept {
 
     (void)textures_->HandleNotices(notices_.View());
     (void)caches_->HandleNotices(notices_.View());
-    connection_->DeliverTerrainGrassMaps(notices_.View());
+    connection_->DeliverResults(notices_.View());
     (void)textures_->Update();
     caches_->Update();
     connection_->Update();
@@ -462,6 +464,13 @@ void ShellSceneRendering::UpdateConnection() noexcept {
     }
 
     shadersWaiting_ = waiting;
+
+    // 가상 텍스처의 페이지는 화면을 그려야 정해진다. 자리 잡을 때까지 그 view를 다시 그린다.
+    unsettledViews_.Clear();
+    (void)scenes_.TakeViewsToRedraw(unsettledViews_);
+    for (const render::ViewId view : unsettledViews_) {
+        views_.NotifyViewUnsettled(view);
+    }
 
     // 시각화 항목(아이콘과 편집 선)도 packet의 바뀜이 아니다. 에셋을 늦게 읽어 생긴 선이 Realtime이
     // 꺼진 viewport에도 바로 나오게, 그 장면을 이번 프레임에 다시 그린다.
@@ -565,8 +574,8 @@ Result<void> ShellSceneRendering::SubmitPending(bool connectionWork, bool withVi
 
     // 실을 것이 없으면(그릴 view도 바뀜도 제거도 없다 — Realtime이 꺼진 viewport만 있는 World)
     // 보내지 않는다(STD202). 셰이더를 채택할 프레임은 비어 있어도 보낸다(STD391). 빈 프레임은
-    // 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release 대기가 lane 마커를 받는다(실은 바뀜이
-    // 없어 잃는 변경도 없다).
+    // 받아들여진 것과 같다 — Commit(true)라야 텍스처 Release 대기가 lane 마커를 받는다(실은 바뀜도
+    // 요청도 없어 잃는 것이 없다).
     if (!adoption && !CarriesSceneWork(packets, removed)) {
         scenes_.Abandon(Move(frame));
         if (built) {

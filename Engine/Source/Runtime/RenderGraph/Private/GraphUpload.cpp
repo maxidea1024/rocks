@@ -117,8 +117,8 @@ Result<void> RenderGraph::UploadTexture(GraphTexture texture, uint32 mipLevel,
     if (desc.usage != graphics::TextureUsage::Sampled) {
         return Result<void>::Failure(RecordGraphError(
             state, ErrorCode::Unsupported, false,
-            "'{}' is a render target graph texture; uploads go to sampled graph textures (a "
-            "render target upload needs a buffer-to-texture copy command, GX4)",
+            "'{}' is filled by the GPU; uploads go to sampled graph textures (copy an uploaded "
+            "texture into it instead)",
             resource.name));
     }
 

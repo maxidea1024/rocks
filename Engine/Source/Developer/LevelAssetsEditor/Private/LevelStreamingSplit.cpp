@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <ContentHashing/DeriveGuid.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/StreamingActorDescriptor.generated.h>
 #include <LevelAssets/StreamingCellLimits.h>
@@ -529,9 +530,18 @@ private:
                 return chunked;
             }
 
+            if (auto placed = BuildVolumeRegions(); !placed) {
+                return placed;
+            }
+
+            Array<StreamingRegion> regions(allocator_);
+            if (!regions.TryAppend(state_.navigation.Regions()) ||
+                !regions.TryAppend(state_.volumes.Regions())) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
             const StreamingPartitionInput input{streaming, *names, layerTypes_.View(),
-                                                state_.descriptors.View(),
-                                                state_.navigation.Regions()};
+                                                state_.descriptors.View(), regions.View()};
             built = BuildStreamingPartition(input, state_.partition);
         }
 
@@ -564,6 +574,17 @@ private:
         (void)streaming;
 #endif
         return Result<void>::Success();
+    }
+
+    // 구운 볼륨의 고운 벽돌을 셀에 놓을 자료로 만든다(Docs/Design/Ignis 14.17.7절).
+    Result<void> BuildVolumeRegions() noexcept {
+        auto built = state_.volumes.BuildRegions(state_.level, state_.embeddedInstances.View());
+        if (built || built.Error() != ErrorCode::CorruptData) {
+            return built;
+        }
+
+        return Report(AssetDiagnosticCode::CorruptPackage, built.Error(),
+                      state_.volumes.Lighting());
     }
 
     // 경고는 알리고 넘어가고 오류는 쿠킹을 멈춘다.
@@ -740,6 +761,17 @@ private:
 };
 
 } // namespace level_streaming_split
+
+Span<const uint32> LevelStreamingSplitState::NavigationRegions(usize cell) const noexcept {
+    const Array<uint32>& regions = partition.cells[cell].regions;
+    return regions.View().Left(algo::LowerBound(regions.View(), FirstVolumeRegion()));
+}
+
+Span<const uint32> LevelStreamingSplitState::VolumeRegions(usize cell) const noexcept {
+    const Array<uint32>& regions = partition.cells[cell].regions;
+    const usize first = algo::LowerBound(regions.View(), FirstVolumeRegion());
+    return regions.View().Slice(first, regions.Size() - first);
+}
 
 Result<void> DescribeStreamingCell(const LevelStreamingSplitState& state, usize cell,
                                    StreamingCellRecord& record) noexcept {

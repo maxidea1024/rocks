@@ -287,11 +287,11 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         auto pipeline = cache.FindOrCreate(request);
         auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
         auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
-            material->textures.Size() * MaterialStageCount * MaterialTextureBindingsPerSlot + 1);
-        auto sparseBindings = graph.Arena().TryNewArray<MaterialSparseVolumeBinding>(
-            material->sparseVolumeSlots.Size() * MaterialStageCount + 1);
+            MaterialTextureBindingCapacity(material->textures.Size()));
+        auto pagedBindings = graph.Arena().TryNewArray<MaterialPagedTextureBinding>(
+            MaterialPagedTextureBindingCapacity(material->textures.Size()));
         GraphPassAccesses accesses(graph);
-        bool recorded = pipeline && drawMaterial && textureBindings && sparseBindings &&
+        bool recorded = pipeline && drawMaterial && textureBindings && pagedBindings &&
                         instanceCount <= NumericLimits<uint32>::Max();
         GraphBuffer indexBuffer;
         if (recorded && sprite) {
@@ -308,9 +308,9 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
 
         uint32 textureCount = 0;
         for (usize index = 0; recorded && index < material->textures.Size(); ++index) {
-            // SVT slot은 아래 AppendMaterialSparseVolumeBindings가 묶는다(48.10절 4).
-            if (material->textureKinds[index] ==
-                material::MaterialTextureKind::SparseVolumeTexture) {
+            // 페이지로 나뉜 텍스처의 slot은 아래 AppendMaterialPagedTextureBindings가
+            // 묶는다(48.10절 4).
+            if (material->IsPagedTexture(index)) {
                 continue;
             }
 
@@ -339,12 +339,12 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
         }
 
         // SVT는 프레임 0이다(48.10절 4).
-        uint32 sparseVolumeCount = 0;
+        uint32 pagedTextureCount = 0;
         recorded =
-            recorded && AppendMaterialSparseVolumeBindings(
+            recorded && AppendMaterialPagedTextureBindings(
                             graph, accesses, graphics::ResourceAccess::SrvGraphics, *material,
                             shaders, 0, textureBindings.Value().Data(), textureCount,
-                            sparseBindings.Value().Data(), sparseVolumeCount, nullptr)
+                            pagedBindings.Value().Data(), pagedTextureCount, nullptr)
                             .IsOk();
         if (!recorded) {
             if (!material->recordFailureReported) {
@@ -397,8 +397,8 @@ Result<VolumetricFogVoxelTargets> RendererGpu::AddVolumetricFogVoxelizePasses(
 
         bound.textures = textureBindings.Value().Data();
         bound.textureCount = textureCount;
-        bound.sparseVolumes = sparseBindings.Value().Data();
-        bound.sparseVolumeCount = sparseVolumeCount;
+        bound.pagedTextures = pagedBindings.Value().Data();
+        bound.pagedTextureCount = pagedTextureCount;
         const GraphTexture outputs[VolumetricFogVoxelTargetCount] = {scattering.Value(),
                                                                      emissive.Value()};
         for (const GraphTexture output : outputs) {

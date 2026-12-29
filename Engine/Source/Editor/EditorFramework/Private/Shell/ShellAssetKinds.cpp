@@ -42,6 +42,9 @@ constexpr ShellAssetKindRow ShellAssetKindTable[] = {
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
     {"ToonProfile", Loc("AssetKind.ToonProfile", "Toon Profile"),
      KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen, AssetCategory::Material},
+    // 값만 있는 에셋이라 텍스처 편집기 대신 일반 에셋 창으로 연다.
+    {"RuntimeVirtualTexture", Loc("AssetKind.RuntimeVirtualTexture", "Runtime Virtual Texture"),
+     KindIcon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentRed, AssetCategory::Texture},
     {"Skeleton", Loc("AssetKind.Skeleton", "Skeleton"), KindIcon("AssetBrowser/Skeleton"),
      ui::ThemeSlot::AccentPink, AssetCategory::Animation},
     {"AnimationClip", Loc("AssetKind.AnimationClip", "Animation Clip"),

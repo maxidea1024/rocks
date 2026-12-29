@@ -42,9 +42,8 @@ struct MaterialTranslation {
     uint32 shadingModels = 0;
     // 표면 저장 배치다(6.11절 LS-G3 — 예산 루프 결과, traits.surface로 간다).
     MaterialSurfaceLayout surfaceLayout{};
-    // RVT 출력 노드의 연결된 속성 비트다(UE RuntimeVirtualTextureOutputAttributeMask —
-    // ERuntimeVirtualTextureAttributeType 순서 BaseColor 0·Normal 1·Roughness 2·Specular 3·Mask 4·
-    // Mask4 5·WorldHeight 6·Displacement 7, 6.11절 MS2d3). 0이면 RVT 출력이 없다.
+    // RVT 출력 노드의 연결된 속성 비트다(MaterialVirtualTextureOutput, UE
+    // RuntimeVirtualTextureOutputAttributeMask — 6.11절 MS2d3). 0이면 RVT 출력이 없다.
     uint8 virtualTextureOutputMask = 0;
     // DeferredDecal 영역이 쓰는 속성(MaterialDecalWrite* 비트 — 연결 출력, Renderer 30.5절 개정
     // 133)이다. 다른 영역은 0이다.

@@ -101,8 +101,10 @@ UnbuiltLightingCounter::ReadSeen(World& world, const IgnisValidityProvider& prov
 
 bool UnbuiltLightingCounter::MustWait(const IgnisValidityProvider& provider,
                                       const LevelLightingRegistry& registry) noexcept {
+    // 지난 자료의 물체는 새 판이 올 때까지 굽지 않은 것으로 답하므로 세지 않고 기다린다.
+    const LevelLightingRegistryStats stats = registry.Stats();
     return provider.PendingCount() > 0 ||
-           (registry.Manager() != nullptr && registry.Stats().pending > 0);
+           (registry.Manager() != nullptr && stats.pending + stats.outdated > 0);
 }
 
 bool UnbuiltLightingCounter::Begin(World& world) noexcept {

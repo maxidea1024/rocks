@@ -44,8 +44,8 @@ constexpr NodeFilter DefaultsPasses[] = {CallNodes, ParameterNodes};
 // 함수 인스턴스 부모 사슬 상한이다(머티리얼 인스턴스 사슬과 같은 상한 — 순환 방지).
 constexpr usize MaxParentChain = MaxMaterialInstanceChain;
 
-// UE override 값 모양이다. ObjectReference는 Rocks ObjectRef 값(에셋 경로 — 텍스처·SVT, 쿠킹 Hard
-// 간선), AssetReference는 MaterialAssetReference 값(AssetId)이다.
+// UE override 값 모양이다. ObjectReference는 Rocks ObjectRef 값(에셋 경로 — 텍스처·SVT·가상 텍스처,
+// 쿠킹 Hard 간선), AssetReference는 MaterialAssetReference 값(AssetId)이다.
 enum class ValueShape : uint8 {
     Scalar,
     Color,
@@ -81,7 +81,7 @@ constexpr OverrideArray OverrideArrays[] = {
     {"ParameterCollectionParameterValues", "collectionOverrides",
      material::MaterialParameterType::ParameterCollection, ValueShape::AssetReference, false},
     {"RuntimeVirtualTextureParameterValues", "virtualTextureOverrides",
-     material::MaterialParameterType::RuntimeVirtualTexture, ValueShape::AssetReference, false},
+     material::MaterialParameterType::RuntimeVirtualTexture, ValueShape::ObjectReference, false},
     {"SparseVolumeTextureParameterValues", "sparseVolumeTextureOverrides",
      material::MaterialParameterType::SparseVolumeTexture, ValueShape::ObjectReference, false},
     {"FontParameterValues", "fontOverrides", material::MaterialParameterType::Font,

@@ -47,6 +47,8 @@
 #define MATERIAL_PASS_LAYERED_LIGHTING 1
 // 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
 #define MESH_PASS_SKY_VALUES 1
+// 가상 텍스처의 피드백을 덧그리는 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 깊이를 쓰지 않는 pass다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 2
 #include "/Engine/Shared/StaticLightingPolicy.h"
 #ifndef STATIC_LIGHTING_POLICY
 #define STATIC_LIGHTING_POLICY STATIC_LIGHTING_POLICY_NONE
@@ -588,7 +590,7 @@ float3 TranslucentVoxelDiffuse(MaterialInputs inputs, float3 diffuseColor) {
 // 0.45·F0다(얇은 투명은 후속 — 주의).
 float3 TranslucentSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface, ShadingParameters shading,
                                TranslucentBakedLighting baked, float3 voxelDiffuse, float cloudShadow,
-                               VertexInputVaryings varyings) {
+                               VertexInputVaryings varyings, float opacity) {
     float3 color = surface.emissive;
     if (ViewModeUnlit()) {
         color += ViewModeUnlitColor(shading);
@@ -603,6 +605,17 @@ float3 TranslucentSurfaceColor(MaterialInputs inputs, SurfaceAttributes surface,
                  baked.diffuse + voxelDiffuse;
 #endif
     }
+
+#if !MATERIAL_BLEND_MODULATE
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)다. 곱하는 블렌드는 자기 색이 없다.
+    if (IsVirtualTextureViewMode()) {
+        color = MaterialVirtualTextureViewColor();
+#if MATERIAL_BLEND_ALPHA_COMPOSITE
+        // 이 블렌드의 색에는 opacity를 이미 곱해 두었다.
+        color *= opacity;
+#endif
+    }
+#endif
 
     return color;
 }
@@ -666,6 +679,11 @@ TranslucentComposition ComposeTranslucentClosures(MaterialInputs inputs, Shading
     composition.coverage = opacity;
     composition.transmittance = float3(0.0, 0.0, 0.0);
 #endif
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 덮는 만큼의 색이다.
+    if (IsVirtualTextureViewMode()) {
+        composition.luminance = MaterialVirtualTextureViewColor() * composition.coverage;
+    }
+
     return composition;
 }
 #else
@@ -710,6 +728,7 @@ void WriteTranslucentComposition(TranslucentComposition composition, float4 fog,
 }
 #endif
 
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
 TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
     // 대표 directional 광원의 정점 구름 그림자(보간 값)다.
@@ -746,7 +765,10 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
         direct.diffuse + sky.diffuse + baked.diffuse + voxelDiffuse,
         direct.specular + sky.specular, surface.emissive, opacity, transmittanceColor, saturate(surfaceCoverage));
     // 안개를 coverage만큼 더하고 표면 휘도를 안개 투과로 줄인다(UE :2262–2264).
-    const float3 add = thin.coverage * fog.rgb + fog.a * thin.luminance * preExposure;
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 덮는 만큼의 색이다.
+    const float3 luminance =
+        IsVirtualTextureViewMode() ? MaterialVirtualTextureViewColor() * thin.coverage : thin.luminance;
+    const float3 add = thin.coverage * fog.rgb + fog.a * luminance * preExposure;
     const float3 mul = lerp(float3(1.0, 1.0, 1.0), fog.a * thin.transmittance, thin.coverage);
     holdoutCoverage = thin.coverage;
 #if TRANSLUCENT_DUAL_SOURCE
@@ -762,13 +784,15 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
         ComposeTranslucentClosures(inputs, shading, opacity, cloudShadow, varyings);
 #else
     const TranslucentComposition composition = ComposeTranslucentSurface(
-        inputs, TranslucentSurfaceColor(inputs, surface, shading, baked, voxelDiffuse, cloudShadow, varyings), opacity);
+        inputs,
+        TranslucentSurfaceColor(inputs, surface, shading, baked, voxelDiffuse, cloudShadow, varyings, opacity),
+        opacity);
 #endif
     WriteTranslucentComposition(composition, fog, output);
     holdoutCoverage = composition.coverage;
 #else
     const float3 surfaceColor =
-        TranslucentSurfaceColor(inputs, surface, shading, baked, voxelDiffuse, cloudShadow, varyings);
+        TranslucentSurfaceColor(inputs, surface, shading, baked, voxelDiffuse, cloudShadow, varyings, opacity);
     const float3 color = surfaceColor * preExposure;
 #if MATERIAL_BLEND_ADDITIVE
     output.target0 = float4(color * fog.a * opacity, 0.0);
@@ -800,5 +824,6 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
         output.target0 = float4(0.0, 0.0, 0.0, holdoutCoverage);
     }
 
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
     return output;
 }

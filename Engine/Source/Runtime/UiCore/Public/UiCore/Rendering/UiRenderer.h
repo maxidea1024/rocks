@@ -112,6 +112,10 @@ public:
     // 텍스처가 마지막으로 바뀐 때의 전체 값이다. 둘 다 늘기만 한다. 모르는 id·기본은 0이다.
     virtual uint64 TextureContentRevision() const noexcept;
     virtual uint64 TextureContentRevision(UiTextureId texture) const noexcept;
+    // 머티리얼이 읽는 텍스처의 내용 revision 가운데 가장 큰 값이다. 머티리얼로 그린 상자는 명령에
+    // 그 텍스처가 없으므로, 다시 그릴지 볼 때 함께 묻는다(DrawsChangedContent). 모르는 id와 기본은
+    // 0이다.
+    virtual uint64 MaterialContentRevision(UiMaterialId material) const noexcept;
     // 렌더러 생존 표지다(41.12절 6항). 머티리얼을 그리는 렌더러는 첫 CreateMaterial 때 만들어
     // 소멸할 때까지 쥔다. 표지가 없으면 빈 WeakPtr다(기본).
     virtual WeakPtr<UiRendererLifetime> LifetimeToken() const noexcept;

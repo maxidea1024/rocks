@@ -37,6 +37,7 @@ internal static partial class MetaTests
                 "GraphBufferUavParameter<ShaderRWBuffer<rocks::uint32, ShaderImageR32ui>> histogram;\n" +
                 "GraphTextureUavParameter<ShaderGloballyCoherentRWTexture2D<ShaderFloat2, ShaderImageRg16f>> mip;\n" +
                 "GraphTextureUavParameter<ShaderRWTexture2D<float, ShaderImageR8>> locks;\n" +
+                "GraphTextureUavParameter<ShaderRWTexture2D<ShaderUint4, ShaderImageRgba16ui>> blocks;\n" +
                 "GraphTextureUavParameter<ShaderRWTexture2D<rocks::uint64, ShaderImageR64ui>> visibility;\n" +
                 "GraphTextureParameter<ShaderTexture2D<rocks::uint64>> visible;\nGraphTextureAccessParameter history;\n" +
                 "GraphRenderTargetParameter targets;\nSceneTextures scene;\n};\n", ShaderResourcePreamble);
@@ -65,6 +66,7 @@ internal static partial class MetaTests
                 "Buffer<float4> lights;\nROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> target;\nStructuredBuffer<float4x4> bones;\n" +
                 "RWByteAddressBuffer words;\n#if ROCKS_FEATURE_RAY_QUERY\nRaytracingAccelerationStructure rayScene;\n#endif\nROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> histogram;\n" +
                 "ROCKS_IMAGE_FORMAT(rg16f) globallycoherent RWTexture2D<float2> mip;\nROCKS_IMAGE_FORMAT(r8) RWTexture2D<unorm float> locks;\n" +
+                "ROCKS_IMAGE_FORMAT(rgba16ui) RWTexture2D<uint4> blocks;\n" +
                 "ROCKS_IMAGE_FORMAT(r64ui) RWTexture2D<uint64_t> visibility;\nTexture2D<uint64_t> visible;\n" +
                 "Texture2D<float> scene_depth;\n" +
                 "SamplerState scene_depthSampler;\nTexture2D<float4> scene_color;\nSamplerState scene_colorSampler;\n", pass, "global resource declarations");

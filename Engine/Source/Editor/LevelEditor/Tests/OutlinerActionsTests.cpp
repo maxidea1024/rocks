@@ -19,6 +19,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Actors/VirtualTextureVolume.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 
@@ -721,6 +722,37 @@ TEST(OutlinerActions_PlaceActorUsesLocation) {
     CHECK(invalid.status == CommandStatus::Rejected);
     CHECK(invalid.issue == CommandIssue::InvalidValue);
     CHECK(fixture.document->History().UndoCount() == before + 1);
+}
+
+// 타입마다의 처음 배율이다(36.3절 26 — 놓기만 쓰고 클래스의 기본값은 그대로다).
+TEST(OutlinerActions_PlaceActorInitialScale) {
+    Fixture fixture(true);
+    REQUIRE(fixture.Start());
+    const auto scaleOf = [&fixture](ObjectHandle actor) noexcept {
+        auto root = fixture.world->With<Actor>(
+            actor, [](Actor& value) noexcept { return value.RootComponent(); });
+        auto scale = root ? fixture.world->With<SceneComponent>(
+                                root.Value(),
+                                [](SceneComponent& value) noexcept { return value.WorldScale3D(); })
+                          : Result<Vec3d>::Failure(root.Error());
+        return scale ? scale.Value() : Vec3d::Zero();
+    };
+
+    const Vec3d at(120.0, -40.0, 75.5);
+    auto volume = OutlinerActions::PlaceActor(fixture.Target(), fixture.Revision(),
+                                              ObjectTypeIdOf<VirtualTextureVolume>(),
+                                              "VirtualTextureVolume", at, false);
+    REQUIRE(volume.IsSuccess());
+    CHECK(scaleOf(volume.created) == Vec3d(100.0, 100.0, 1.0));
+
+    auto light = OutlinerActions::PlaceActor(fixture.Target(), fixture.Revision(),
+                                             ObjectTypeIdOf<PointLight>(), "PointLight", at, false);
+    REQUIRE(light.IsSuccess());
+    CHECK(scaleOf(light.created) == Vec3d::One());
+
+    auto spawned = fixture.world->SpawnActor<VirtualTextureVolume>();
+    REQUIRE(spawned);
+    CHECK(scaleOf(spawned.Value()) == Vec3d::One());
 }
 
 TEST(OutlinerActions_PlaceActorRejects) {

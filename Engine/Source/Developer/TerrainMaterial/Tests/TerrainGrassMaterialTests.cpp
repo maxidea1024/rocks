@@ -451,8 +451,14 @@ TEST(TerrainGrassMaterial_HashIsStable) {
     const ObjectHandle brick = editor_set_test::RepresentativeOf(scene.set, BrickIdValue);
     REQUIRE(scene.EditParent([&](MaterialInstance& value) noexcept {
         ObjectRegistry& registry = scene.set.Registry();
-        return registry.AddReference(scene.set.Access(), scene.parent, value.layerTextures, brick)
-            .IsOk();
+        const ObjectAccessContext access = scene.set.Access();
+        // 원소의 수만으로도 필드의 byte가 달라지므로 나머지 테이블은 null 하나로 충분하다.
+        const auto addEmpty = [&](auto& table) noexcept {
+            return registry.AddReference(access, scene.parent, table, ObjectHandle{}).IsOk();
+        };
+        return registry.AddReference(access, scene.parent, value.layerTextures, brick).IsOk() &&
+               addEmpty(value.layerSparseVolumeTextures) && addEmpty(value.layerVirtualTextures) &&
+               addEmpty(value.layerToonProfiles) && addEmpty(value.layerSpecularProfiles);
     }));
     CHECK(scene.HashOf(scene.parent) == first);
 }

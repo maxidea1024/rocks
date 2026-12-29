@@ -83,6 +83,7 @@ struct MaterialNodePreviews::Drawing {
     Array<AssetId> textures;
     uint32 collectionCount = 0;
     uint32 sparseVolumeTextureCount = 0;
+    uint32 virtualTextureCount = 0;
     SharedPtr<ui::MaterialBrush> brush;
     // 컴파일된 셰이더로 바뀌기를 기다리며 그린 프레임 수다.
     uint32 adoptionFrames = 0;
@@ -692,6 +693,7 @@ MaterialNodePreviews::MakeDrawing(MaterialNodePreview&& preview,
     Drawing& drawing = *made.Value();
     drawing.collectionCount = static_cast<uint32>(references.collections.Size());
     drawing.sparseVolumeTextureCount = static_cast<uint32>(references.sparseVolumeTextures.Size());
+    drawing.virtualTextureCount = static_cast<uint32>(references.virtualTextures.Size());
     if (auto sized = drawing.textures.TryResize(references.textures.Size()); !sized) {
         return DrawingResult::Failure(sized.Error());
     }
@@ -747,6 +749,7 @@ MaterialNodePreviews::MakeBrush(const Drawing& drawing) const noexcept {
     desc.referencedTextureCount = static_cast<uint32>(textures.Size());
     desc.parameterCollectionCount = drawing.collectionCount;
     desc.referencedSparseVolumeTextureCount = drawing.sparseVolumeTextureCount;
+    desc.virtualTextureCount = drawing.virtualTextureCount;
     desc.textures = textures.View();
     desc.freezeTime = !isRealtime_;
     return ui::MaterialBrush::TryCreate(args_.renderer, desc, allocator_);

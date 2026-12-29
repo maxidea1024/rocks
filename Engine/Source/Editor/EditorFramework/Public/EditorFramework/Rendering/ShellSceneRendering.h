@@ -282,6 +282,13 @@ public:
         return ui_;
     }
 
+    // Realtime이 꺼진 view를 그린 프레임의 답을 기다리는가다. 가상 텍스처가 자리 잡지 않았으면 그
+    // 답이 view를 한 번 더 그리게 한다(Docs/Design/VirtualTexture 4.6절). 참인 동안 셸은 오래 쉬지
+    // 않는다.
+    bool IsWaitingForViews() const noexcept {
+        return scenes_.IsWaitingForViews();
+    }
+
     // Advance를 되풀이하면 끝나는 일의 남은 수다: 연결의 준비, 로드와 업로드, 셰이더를 기다리는
     // 머티리얼, 저장한 새 내용 읽기. 0이면 장면은 지금 내용을 그대로 그린다. 수가 바뀌면 일이
     // 나아가는 것이다.
@@ -373,6 +380,8 @@ private:
     SceneViewRegistry views_;
     // view 하나의 편집 단순 요소를 받는 칸이다(view마다 비우고 다시 쓴다).
     SceneViewElements viewElements_;
+    // 가상 텍스처가 자리 잡지 않아 다시 그릴 view를 받는 칸이다(프레임마다 비우고 다시 쓴다).
+    Array<render::ViewId> unsettledViews_;
     // 이번에 만든 프레임의 편집 단순 요소 선 수(보내면 lastEditorElementLines_로 옮긴다)다.
     uint64 pendingEditorElementLines_ = 0;
     uint64 lastEditorElementLines_ = 0;

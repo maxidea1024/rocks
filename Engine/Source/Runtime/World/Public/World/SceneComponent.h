@@ -215,6 +215,17 @@ public:
     // 같다(Mobility 검사는 없다 — 쓰는 쪽 몫).
     Result<Transform> TryRelativeTransformForWorld(const Vec3d& location,
                                                    const Quatd& rotation) const noexcept;
+    // 월드 변환이 world와 같아지는 상대 Transform이다. 위와 달리 크기도 맞춘다. 상자를 늘려 쓰는
+    // 볼륨을 편집기가 범위에 맞출 때 쓴다. 바꾸지 않는다. 오류: 유효하지 않은 world와 되돌릴 수
+    // 없는 부모 frame(크기에 0이 있음)은 InvalidArgument, 부모 때문에 그 변환이 될 수 없으면(축마다
+    // 크기가 다른 부모 아래에서 기울어짐) Unsupported. 뒤집힌 부모(크기의 부호가 음수) 아래에서는
+    // 회전이 부모와 나란할 때만 된다: WorldQuaternion은 회전만 곱한 값이라 그 밖의 회전은 월드
+    // 행렬과 어긋난다.
+    //
+    // 사용 예:
+    //   auto relative = volume.TryRelativeTransformForWorld(Transform(rotation, corner, size));
+    //   if (relative) { (void)volume.SetRelativeTransform(relative.Value()); }
+    Result<Transform> TryRelativeTransformForWorld(const Transform& world) const noexcept;
 
     // 월드 scale이다(UE GetComponentTransform().GetScale3D()): 부모 사슬의 상대 scale과 부착 socket
     // scale을 성분별로 곱한다(UE FTransform 합성 — 회전과 무관하게 축별 곱이고 부호를 지킨다).
@@ -476,6 +487,18 @@ public:
     // 없는 자리(shear)에서도 회전과 크기를 잃지 않는다. 거짓이면 Bounds()를 쓴다.
     bool TryWorldBoundsFromAssets(ComponentAssetBoundsSource& source,
                                   ComponentBounds& bounds) const noexcept;
+
+    // 월드 행렬이 world일 때의 경계다. 다른 좌표계에서 딱 맞는 상자를 구할 때 쓴다(편집기가
+    // 볼륨을 물체의 범위에 맞출 때). 월드 상자를 돌려 쓰면 필요보다 커진다. 아직 읽지 않은 에셋의
+    // 크기는 source에 묻는다. 지역 bounds가 없는데 world를 위치, 회전, 크기로 나눌 수 없으면 지금의
+    // 월드 상자를 옮긴 더 넓은 상자다.
+    //
+    // 사용 예(frame에서 본 상자):
+    //   const Mat4d toFrame = frame.ToMatrix().TryInverse().Value();
+    //   const ComponentBounds local = component.BoundsUnder(component.WorldMatrix() * toFrame,
+    //                                                       source);
+    ComponentBounds BoundsUnder(const Mat4d& world,
+                                ComponentAssetBoundsSource& source) const noexcept;
 
     // --- 물리 볼륨(Docs/Design/EngineRuntime 35.14절 — UE USceneComponent PhysicsVolume) ---
 
@@ -870,6 +893,8 @@ private:
     // 부모 frame(앵커 frame × 앵커 × 부모 기준 socket Transform × 부모 월드) 행렬이다. 부모·앵커가
     // 없으면 단위다.
     Mat4d ParentFrameMatrix() const noexcept;
+    // 상대 Transform이 relative일 때의 월드 행렬이다. parentFrame은 ParentFrameMatrix()다.
+    Mat4d ComposeWorldMatrix(const Transform& relative, const Mat4d& parentFrame) const noexcept;
     // 앵커다(anchored_가 아니거나 World 밖이면 단위).
     Transform AnchorTransform() const noexcept;
     // 앵커 frame의 성분별 합성이다(WorldScale3D·FrameQuaternion용 — 없으면 단위).

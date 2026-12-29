@@ -340,6 +340,56 @@ public:
                           "terrain material does not move them.")
     bool enablePolyte = false;
 
+    // 지형을 그려 넣을 RuntimeVirtualTexture 에셋이다(UE RuntimeVirtualTextures — 덮어쓰기 가능,
+    // Docs/Design/VirtualTexture 8.1절). 머티리얼에 RuntimeVirtualTextureOutput이 있어야 하고, 같은
+    // 에셋을 쓰는 VirtualTextureVolumeComponent가 지형을 덮어야 한다. 8개까지다.
+    ROCKS_PROPERTY(Edit, Category = "Virtual Texture", MaxElements = 8,
+                   DisplayName = "Draw In Virtual Textures",
+                   Help = "Runtime virtual textures the terrain draws into. The terrain material "
+                          "needs a runtime virtual texture output, and a volume that uses the "
+                          "same asset has to cover the terrain.")
+    Array<SoftObjectRef<Object>> virtualTextures;
+
+    // 페이지마다 메시 대신 가장 거친 격자를 그리고 높이는 픽셀에서 읽는지와, 그때 화면의 LOD 0
+    // 메시와 같은 삼각형으로 보간하는지다(UE bVirtualTextureRenderWithQuad·
+    // bVirtualTextureRenderWithQuadHQ — 덮어쓰기 가능). 지형과 볼륨의 위쪽이 나란하지 않으면 메시로
+    // 그린다.
+    ROCKS_PROPERTY(Edit, Category = "Virtual Texture", Advanced, DisplayName = "Render With Quad",
+                   Help = "Draw the terrain into virtual texture pages with the coarsest grid and "
+                          "read the height per pixel. The volume has to be parallel to the "
+                          "terrain, otherwise the terrain mesh is drawn.")
+    bool virtualTextureRenderWithQuad = false;
+
+    ROCKS_PROPERTY(Edit, Category = "Virtual Texture", Advanced,
+                   DisplayName = "High Quality Per Pixel Height",
+                   EnableIf = "virtualTextureRenderWithQuad",
+                   Help = "Interpolate the height read per pixel over the same triangles as the "
+                          "most detailed terrain mesh.")
+    bool virtualTextureQuadHighQuality = true;
+
+    // 페이지에 쓸 LOD의 수에서 하나를 뺀 값과 고른 LOD에 더하는 값이다(UE VirtualTextureNumLods·
+    // VirtualTextureLodBias, 0–7 — 덮어쓰기 가능).
+    ROCKS_PROPERTY(Edit, Category = "Virtual Texture", Advanced,
+                   DisplayName = "Virtual Texture Num LODs", Min = 0, Max = 7,
+                   EnableIf = "!virtualTextureRenderWithQuad",
+                   Help = "Number of mesh LODs used when drawing into virtual textures. Lower "
+                          "values draw fewer vertices but follow the terrain less exactly.")
+    int32 virtualTextureNumLods = 6;
+
+    ROCKS_PROPERTY(Edit, Category = "Virtual Texture", Advanced,
+                   DisplayName = "Virtual Texture LOD Bias", Min = 0, Max = 7,
+                   EnableIf = "!virtualTextureRenderWithQuad",
+                   Help = "Added to the mesh LOD when drawing into virtual textures. Higher values "
+                          "use coarser LODs.")
+    int32 virtualTextureLodBias = 0;
+
+    // 가상 텍스처에 그리는 지형을 주 pass에도 그리는지다(UE VirtualTextureRenderPassType — 덮어쓰기
+    // 가능). 목록이 비면 뜻이 없다.
+    ROCKS_PROPERTY(Edit, Category = "Virtual Texture", DisplayName = "Draw In Main Pass",
+                   Help = "Whether a terrain that draws into virtual textures is also drawn in the "
+                          "main pass.")
+    VirtualTextureMainPass virtualTextureMainPass = VirtualTextureMainPass::Always;
+
     // Polyte 메시의 묶음이다(공유 속성 아님 — proxy마다). 저장 전 처리가 채우고, 게임은 이것으로
     // 메시를 찾는다. 직접 고치지 않는다.
     ROCKS_PROPERTY()

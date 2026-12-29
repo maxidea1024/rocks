@@ -979,6 +979,25 @@ constexpr LoweringEntry ParameterEntries[] = {
 
 } // namespace
 
+Result<bool> HasParameterName(LoweringContext& context) noexcept {
+    auto properties = context.Properties();
+    if (!properties) {
+        return Result<bool>::Failure(properties.Error());
+    }
+
+    if (properties.Value() == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    auto text = properties.Value()->ReadText("parameterName");
+    if (!text) {
+        return text.Error() == ErrorCode::OutOfMemory ? Result<bool>::Failure(text.Error())
+                                                      : Result<bool>::Success(false);
+    }
+
+    return Result<bool>::Success(!text.Value().IsEmpty());
+}
+
 Result<bool> StaticBoolValue(LoweringContext& context, bool& found) noexcept {
     found = false;
     // static 값 키는 노드의 원래 parameterId다(6.10절 — 함수 사본의 정체가 아니다).

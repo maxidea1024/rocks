@@ -34,6 +34,7 @@
 #include <World/Volume.generated.h>
 #include <World/World.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Actors/VirtualTextureVolume.generated.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 #include <WorldTestFixtures/PlacementFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -187,6 +188,19 @@ const PlacementItem* FindPlacementItem(const Array<PlacementItem>& items, TypeId
     return nullptr;
 }
 
+// 표시 이름 순인지다.
+bool IsOrdered(const Array<PlacementItem>& items) noexcept {
+    for (usize index = 1; index < items.Size(); ++index) {
+        if (TextCollator::Root().Compare(items[index - 1].displayName.SourcePattern(),
+                                         items[index].displayName.SourcePattern(),
+                                         TextCompareLevel::Identical) > 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // text를 pseudo 문맥으로 풀면 pseudo 꼴(`[`로 시작)인지다(Docs/Design/Localization 6.2절 LZ5a3d —
 // 원문 그대로 보이는 자리 찾기). 풀지 못하면 거짓이다.
 bool PlacementShowsPseudo(const Text& text, const TextContextSnapshot& pseudo) noexcept {
@@ -292,6 +306,15 @@ TEST(PlacementCatalog_VolumesAndAllFilterTypes) {
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlacementFixtureZoneVolume>()) != nullptr);
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<Volume>()) == nullptr);
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<PointLight>()) == nullptr);
+    // Volume의 파생이 아닌 가상 텍스처 볼륨도 함께 줄 서고 한 번만 나온다(36.3절 26).
+    CHECK(FindPlacementItem(items, ObjectTypeIdOf<VirtualTextureVolume>()) != nullptr);
+    CHECK(IsOrdered(items));
+    usize virtualTextureVolumes = 0;
+    for (const PlacementItem& item : items) {
+        virtualTextureVolumes += item.type == ObjectTypeIdOf<VirtualTextureVolume>() ? 1 : 0;
+    }
+
+    CHECK(virtualTextureVolumes == 1);
 
     // All은 고를 수 있는 Actor 파생 전부다(표시 이름 순).
     REQUIRE(catalog.Collect(PlacementCategory::All, {}, items));
@@ -314,15 +337,7 @@ TEST(PlacementCatalog_VolumesAndAllFilterTypes) {
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<PlayerState>()) == nullptr);
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<CameraDirector>()) == nullptr);
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<Pawn>()) != nullptr);
-    bool ordered = true;
-    for (usize index = 1; index < items.Size(); ++index) {
-        ordered =
-            ordered && TextCollator::Root().Compare(items[index - 1].displayName.SourcePattern(),
-                                                    items[index].displayName.SourcePattern(),
-                                                    TextCompareLevel::Identical) <= 0;
-    }
-
-    CHECK(ordered);
+    CHECK(IsOrdered(items));
     const PlacementItem* plain =
         FindPlacementItem(items, ObjectTypeIdOf<PlacementFixturePlainActor>());
     REQUIRE(plain != nullptr);

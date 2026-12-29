@@ -1,9 +1,11 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
+#include <UiWidget/Controls/ImageWidget.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <World/Actor.generated.h>
@@ -157,6 +159,98 @@ TEST(UiWorld_WidgetPresenterRedrawsADroppedTarget) {
     }
 
     REQUIRE(world.Shutdown());
+}
+
+// 위젯이 그대로여도 그리는 텍스처나 머티리얼이 읽는 텍스처의 내용이 바뀌면 한 번 다시 그린다.
+// 그리지 않는 텍스처와, UI가 스스로 올린 것으로 친 변경에는 그리지 않는다.
+TEST(UiWorld_WidgetPresenterFollowsTextureContent) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterUiWorldTypes(modules));
+    NullUiRenderer renderer(allocator);
+    auto drawn = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+    auto read = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+    auto other = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Image);
+    REQUIRE(drawn && read && other);
+    const UiTextureId slots[] = {read.Value()};
+    UiMaterialDesc materialDesc;
+    materialDesc.referencedTextureCount = 1;
+    materialDesc.textures = Span<const UiTextureId>(slots, 1);
+    auto material = renderer.CreateMaterial(materialDesc);
+    REQUIRE(material);
+    for (const bool usesMaterial : {false, true}) {
+        WorldDesc desc;
+        desc.name = "WorldWidgetContentTests";
+        desc.context = {0x574944, usesMaterial ? 4u : 3u};
+        World world(allocator, types, desc);
+        REQUIRE(world.Initialize());
+        {
+            auto& objects = world.Objects();
+            const auto access = world.Access();
+            ObjectAccessScope scope(access);
+            auto actor = world.SpawnActor<Actor>();
+            REQUIRE(actor);
+            auto added = world.AddComponent<WorldWidgetComponent>(actor.Value());
+            REQUIRE(added);
+            auto component = objects.ResolveForWrite<WorldWidgetComponent>(access, added.Value());
+            REQUIRE(component);
+            auto& widget = *component.Value().Get().Value();
+            REQUIRE(widget.SetDrawSize({40, 20}));
+            auto owner = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
+            REQUIRE(owner);
+            auto user = objects.ResolveForWrite<UserWidget>(access, owner.Value().Handle());
+            REQUIRE(user);
+            REQUIRE(user.Value().Get().Value()->Initialize(objects));
+            auto tree =
+                objects.ResolveForWrite<WidgetTree>(access, user.Value().Get().Value()->Tree());
+            REQUIRE(tree);
+            auto child = tree.Value().Get().Value()->ConstructWidget(
+                objects, GeneratedType<ImageWidget>::Id(), "Image");
+            REQUIRE(child);
+            REQUIRE(tree.Value().Get().Value()->SetRoot(objects, child.Value().Handle()));
+            auto image = objects.ResolveForWrite<ImageWidget>(access, child.Value().Handle());
+            REQUIRE(image);
+            Brush brush;
+            brush.imageSize = {16, 16};
+            if (usesMaterial) {
+                brush.material = material.Value();
+            } else {
+                brush.resource = drawn.Value();
+            }
+
+            REQUIRE(image.Value().Get().Value()->SetBrush(brush));
+            REQUIRE(widget.SetWidget(owner.Value().Handle()));
+
+            WorldWidgetPresenter presenter(allocator, renderer);
+            UiDrawBuffer buffer(allocator);
+            uint64 frame = 0;
+            const auto isDrawn = [&]() noexcept {
+                buffer.Clear();
+                auto prepared = presenter.Prepare(widget, frame++, {}, buffer);
+                CHECK(prepared);
+                return prepared && prepared.Value();
+            };
+            CHECK(isDrawn());
+            CHECK(!isDrawn());
+            const UiTextureId followed = usesMaterial ? read.Value() : drawn.Value();
+            const UiTextureId ignored = usesMaterial ? drawn.Value() : read.Value();
+            renderer.NoteTextureContentChanged(other.Value());
+            renderer.NoteTextureContentChanged(ignored);
+            CHECK(!isDrawn());
+            renderer.NoteTextureContentChanged(followed);
+            CHECK(isDrawn());
+            CHECK(!isDrawn());
+
+            const uint64 before = renderer.TextureContentRevision();
+            renderer.NoteTextureContentChanged(followed);
+            presenter.AdvanceTextureContentSeen(before);
+            CHECK(!isDrawn());
+            REQUIRE(widget.SetWidget({}));
+        }
+
+        REQUIRE(world.Shutdown());
+    }
 }
 
 #if ROCKS_WITH_EDITOR_DATA

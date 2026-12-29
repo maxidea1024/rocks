@@ -52,6 +52,10 @@ uint64 UiRenderer::TextureContentRevision(UiTextureId) const noexcept {
     return 0;
 }
 
+uint64 UiRenderer::MaterialContentRevision(UiMaterialId) const noexcept {
+    return 0;
+}
+
 WeakPtr<UiRendererLifetime> UiRenderer::LifetimeToken() const noexcept {
     return {};
 }

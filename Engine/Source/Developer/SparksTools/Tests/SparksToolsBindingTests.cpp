@@ -225,8 +225,10 @@ EventCheck CheckWithWidgets(Allocator& allocator, StringView source) noexcept {
 // Docs/Design/AnimationGraph 20.2절).
 EventCheck CheckWithAnimation(Allocator& allocator, StringView source) noexcept {
     // WorldIntegration의 함수가 Material의 타입(MaterialBase)을 쓴다.
+    // 볼륨은 VirtualTextureTypes의 에셋을 쓴다.
     constexpr StringView Modules[] = {"CoreTypeBindings", "World",    "Animation",
-                                      "AnimationGraph",   "Material", "WorldIntegration"};
+                                      "AnimationGraph",   "Material", "VirtualTextureTypes",
+                                      "WorldIntegration"};
     return CheckWithSchemas(allocator, Modules, source);
 }
 
@@ -627,6 +629,55 @@ TEST(SparksBinding_AnimationCompositionCompiles) {
                                           "}\n");
         CHECK(mismatched.exit == ExitFailure);
         CHECK(mismatched.output.View().Contains("S0810", StringComparison::CaseSensitive));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 가상 텍스처 볼륨이 내놓는 것이다(Docs/Design/VirtualTexture 9.1.3절). 가상 텍스처를 읽고 바꾸고,
+// 다시 그리고, 미리 부른다. 번호는 스크립트가 만들지 못한다.
+TEST(SparksBinding_VirtualTextureVolumeCompiles) {
+    SystemAllocator allocator;
+    {
+        const EventCheck accepted = CheckWithAnimation(
+            allocator,
+            "class Teleporter : Actor {\n"
+            "    @edit var Ground: VirtualTextureVolumeComponent?;\n"
+            "    @edit var Winter: Soft<RuntimeVirtualTexture>?;\n"
+            "    var Pending: VirtualTexturePreloadHandle?;\n"
+            "\n"
+            "    fn Prepare(volume: VirtualTextureVolumeComponent, low: vec3, high: vec3): "
+            "Result<void> {\n"
+            "        let before: Soft<RuntimeVirtualTexture>? = volume.VirtualTexture;\n"
+            "        if (before == null) { volume.VirtualTexture = Winter; }\n"
+            "        try volume.InvalidateBounds(low, high, true);\n"
+            "        volume.InvalidateAll(false);\n"
+            "        Pending = try volume.PreloadBounds(low, high, 0);\n"
+            "        return;\n"
+            "    }\n"
+            "\n"
+            "    fn IsReady(volume: VirtualTextureVolumeComponent): bool {\n"
+            "        if (let handle = Pending) { return volume.IsPreloadFinished(handle); }\n"
+            "        return true;\n"
+            "    }\n"
+            "\n"
+            "    on Start() {\n"
+            "        if (let volume = Ground) {\n"
+            "            _ = Prepare(volume, volume.WorldLocation(), volume.WorldLocation());\n"
+            "            if (!IsReady(volume)) {\n"
+            "                if (let handle = Pending) { volume.CancelPreload(handle); }\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "}\n");
+        CHECK(accepted.exit == ExitSuccess);
+        CHECK(accepted.output.View() == "0 errors in 1 modules\n");
+
+        const EventCheck made =
+            CheckWithAnimation(allocator, "class Teleporter : Actor {\n"
+                                          "    var Pending: VirtualTexturePreloadHandle = "
+                                          "VirtualTexturePreloadHandle();\n"
+                                          "}\n");
+        CHECK(made.exit == ExitFailure);
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

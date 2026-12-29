@@ -150,6 +150,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Material::referencedVirtualTextures",
+      "id": "c92f85433359482f83dc78f8700f2e16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Material::renderTracePhysicalMaterials",
       "id": "bd43a1c050ef4b0f973147ea6698fa55",
       "aliases": [],
@@ -495,6 +502,13 @@
       "kind": "field",
       "name": "rocks::MaterialInstance::layerToonProfiles",
       "id": "bdb3f0f1b8dd49e7874ae33f0053f19d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialInstance::layerVirtualTextures",
+      "id": "257d7d43bb124654be7e902870d4e75c",
       "aliases": [],
       "retired": false
     },
@@ -913,6 +927,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RuntimeVirtualTextureParameterOverride::key",
+      "id": "54109a3d603042a5a9eae684e387c77c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTextureParameterOverride::value",
+      "id": "bb0cf8540a3640bf8f1ab554b0db86ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SparseVolumeTextureParameterOverride::key",
       "id": "ec8f392ca1834839aa535df71310551b",
       "aliases": [],
@@ -1230,6 +1258,13 @@
       "kind": "type",
       "name": "rocks::ParameterCollection",
       "id": "f2044d950d68439386fb082d74660057",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RuntimeVirtualTextureParameterOverride",
+      "id": "abb608f596894aaf9d19464d9f60bee5",
       "aliases": [],
       "retired": false
     },

@@ -2838,7 +2838,8 @@ public:
 
     // level의 조명 자료를 바꾸고 레벨 listener에 LevelChange::LightingDataChanged를 알린다. 조명을
     // 구워 저장한 뒤 부른다(Docs/Design/Ignis 14.16.3절). id가 전과 같아도 알린다. 내용이
-    // 바뀌었다는 뜻이다. 조명 등록부가 옛 판을 놓고 새 판을 읽는다. 빈 id면 구운 조명이 없어진다.
+    // 바뀌었다는 뜻이다. 조명 등록부는 id가 다르면 새 자료를 읽고, 같으면 새 판이 준비될 때까지 옛
+    // 판을 둔다(새 판은 AssetManager::RefreshAssets가 알린다). 빈 id면 구운 조명이 없어진다.
     //
     // 예:
     //   (void)world.SetLevelLightingData(world.MainLevel(), published.data);
