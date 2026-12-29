@@ -213,6 +213,7 @@ ObjectRuntime에 둔다. Sparks 실행부와 게임 코드가 `NetReplication`�
 | 함수 | UE | 알림 |
 | --- | --- | --- |
 | `Actor::SetReplicated(bool)` | `SetReplicates` | `ReplicationChanged` |
+| `Actor::SetReplicationFilter(filter, name)`·`SetReplicationFilterData(data)`(NW8e, 7.25절) | `bAlwaysRelevant` 등을 직접 바꿈 | `ReplicationChanged`. 같은 값이면 `ReplicationFilterRepeated` |
 | `Actor::StopReplication(keepOnClients)` | `TearOff` | `ReplicationStopped` |
 | `Actor::AddReplicatedSubobject(object)` | `AddReplicatedSubObject` | `SubobjectAdded` |
 | `Actor::RemoveReplicatedSubobject(object)` | `RemoveReplicatedSubObject` | `SubobjectRemoved` |

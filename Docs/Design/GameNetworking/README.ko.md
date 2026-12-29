@@ -1,6 +1,6 @@
 # 게임 네트워킹
 
-기준일: 2026-12-29 · 개정 126 · 상태: **구현 중(NW1–NW6f push, NW7·NW8a–NW8d 구현 끝(push 전), NW8 구현 중)**
+기준일: 2026-12-29 · 개정 127 · 상태: **구현 중(NW1–NW6f push, NW7·NW8a–NW8d 구현 끝(push 전), NW8 구현 중)**
 
 서버 권한 멀티플레이를 위한 전송·복제·RPC·예측·매치메이킹과 그 진단 도구의 구현 스펙이다. 모델은 UE 5.8의 네트워킹(서버 권한, 역할, 복제 필드, RPC, 휴면, 관련성)을 따르고, 내부 구조는 UE Iris 방식 하나만 만든다. 전체 계획 17장의 구체안이며 17장과 다른 곳은 11장 결정 표에 적었다. HTTP 문서 묶음인 [Networking](../Networking/HttpRequest.ko.md)과는 다른 기능이다.
 
@@ -20,11 +20,12 @@
 | [6. 복제 — 플레이어와 게임 상태](06g-ReplicationFramework.ko.md) | 6.61–6.71절(NW6f: GameState·PlayerState·PlayerController·Pawn의 필드, 받은 연결 잇기와 알리기, 클라이언트의 시작, 초기 동기화, 접속 해시) |
 | [7. 관심·우선순위·압축](07-InterestPriority.ko.md) | 필터 단계, 관심 격자, 월드 스트리밍 연동, 우선순위와 예산, 송신 주기 단계, delta, 패킷 쓰기, 손실 처리 |
 | [7b. 관심·우선순위의 구현 규칙](07b-InterestDesign.ko.md) | 문과 가까움, 층이 있는 격자, 함께 다니는 묶음, 시점과 고정, 판정, 보내는 순서, 송신 주기, 사용자 필터·의존·셀, 단계 NW8a–NW8f |
+| [7c. 사용자 필터·우선순위·의존·셀](07c-InterestExtensions.ko.md) | NW8e의 API와 구현: `NetFilter`, `NetPrioritizer`, 연결 쪽 값, `AddDependency`, 자리에서 셀을 찾는 질의 |
 | [8. RPC](08-Rpc.ko.md) | 선언, 방향, 전달 종류, 순서, 검증·빈도 제한, Sparks 개정 |
 | [8. RPC — 구현 규칙](08b-RpcDesign.ko.md) | 8.9–8.21절(NW7: 생성되는 보내는 함수, 갈래, 문맥, 객체 흐름의 순번과 회차, 두 방향의 형식과 받는 순서, 큰 인자, 엔진이 쓰는 RPC, 진단, 시험) |
 | [9. 예측](09-Prediction.ko.md) | tick 시계, 입력 stream, 보정·재실행, 실행 문맥, 화면 보간, lag compensation, 캐릭터 이동, 결정성, 애니메이션 동기화 |
 | [10. 진단·통계](10-Diagnostics.ko.md) | 통계 체계와 카운터 표, Trace·로그, 콘솔, overlay, 조건 시뮬레이터, 패킷 캡처, 질의 도구, 예측 디버거, 운영 지표, 봇, Strata |
-| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD150, UE와 다른 점, 단계 NW1–NW21, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
+| [11. 결정·단계](11-DecisionsStages.ko.md) | 결정 NWD1–NWD156, UE와 다른 점, 단계 NW1–NW21, 시험·완료 기준, 다른 문서 개정 요청, 확인 필요 항목 |
 | [12. 매치메이킹](12-Matchmaking.ko.md) | 매치메이킹 서버 `NetMatch`: 신원, 대기열 정의, 파티와 매치 요청, 매치 구성, 수락 확인, 게임 서버 배정, 승인 토큰 발급, 플레이어가 여는 방, 보충과 재참가, 평점과 저장소, 세션 목록 |
 | [13. 매치메이킹 운영](13-MatchmakingOperations.ko.md) | 지역과 ping, 방어와 한도, 장애와 재시작, 실행 구조와 규모, 진단, 게임 쪽 API, UE 대조, 시험 |
 
@@ -45,6 +46,7 @@
 | 관심 격자(`NetInterest`) | `UNetObjectGridFilter`·GridSpatialization2D | 거리로 거르기(7.2·7.14절) |
 | 복제 그룹(`NetGroup`) | net object group·`COND_NetGroup` | 연결별로 허용·차단하는 객체 무리 |
 | 우선순위기(`NetPrioritizer`) | `UNetObjectPrioritizer` | 예산 안에서 보낼 순서를 정한다(7.6절) |
+| 의존(`NetHost::AddDependency`) | dependent object | 원본을 받는 연결이 대상도 받는다(7.20·7.28절) |
 | 역할(`NetRole`) | `ENetRole` | `Authority`·`Controlling`·`Observing`(6.14절) |
 | 휴면 | dormancy | 변경이 없을 객체를 갱신 대상에서 빼는 상태 |
 | 토큰 테이블 | NetToken store | 이름·태그·문자열을 번호로 바꾸는 표(6.9절) |
@@ -210,3 +212,4 @@ UE 이름은 위 표와 1장 대조에만 쓴다. 다른 장과 코드는 Rocks 
 | 124 | 2026-12-28 | NW8c 구현과 리뷰 반영(6.29·7.14–7.16·7.22절): `Custom`은 NW8e 전까지 소유 연결에만 감, 뿌리의 크기가 바뀌면 구성원의 거리를 다시 잼, 셀 수 없는 자리에 있는 동안 앞의 거리를 쓰고 돌아오면 다시 잼, 이끄는 것이 없는 딸린 것의 반경도 실행 중에 바뀜, 보통 이동에 이어진 순간이동도 붙은 것에 적힘, `AddView`의 오류, 루트 없는 Pawn의 Controller는 시점이 되지 않음(원점을 보던 결함), 시험 Actor의 기본 필터는 `Always` |
 | 125 | 2026-12-29 | 게임 서버는 전용 서버만(사용자 결정, NWD146–NWD149): 플레이어 호스팅·홀펀칭·rendezvous·relay를 뺌. 4장을 접속 경로로 새로 쓰고 나중에 더할 자리만 남김. NW14를 없애고 GameInstance 여럿은 NW17로. 플레이어가 여는 방은 `NetMatch`가 전용 서버에 배정(12.12절, NW19). 종료 사유 `PathLost`를 지우고 뒤의 번호를 당김. 서버 `NetHost`를 여는 타깃의 규칙(2장) |
 | 126 | 2026-12-29 | NW8d 구현과 리뷰 반영(7.7·7.18·7.19절, NWD150): 필수 객체가 문에 막히면 연결마다 한 번 경고, 간격의 설정은 정수 셋(`net.lod.near_interval`·`mid_interval`·`far_interval`), 시점 대상은 송신마다 넘김, 딸린 것의 간격, 파괴를 미루는 조건은 4분의 1을 받지 못한 때 |
+| 127 | 2026-12-29 | NW8e의 API와 구현 규칙과 교차 검증 셋의 반영(7c장, NWD151–NWD156): 연결 쪽 값, 실행 중에 필터를 바꾸는 함수, 실패하지 않는 필터 빼기, 함께 판정하는 것(딸린 것과 붙은 `Custom`), 감추는 쪽으로 실패하기, 자리에서 셀을 찾는 질의, 가진 셀이 바뀌면 전체 판정, 단계 NW8e1–NW8e3 |
