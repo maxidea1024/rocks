@@ -22,6 +22,14 @@ public:
     static constexpr double MaxCellSize = 1'000'000.0;
     static constexpr uint32 LayerCount = 32;
 
+    // 칸의 번호다. 한 변(SideOf)을 곱하면 작은 쪽 모서리다.
+    struct Cell {
+        int32 x = 0;
+        int32 y = 0;
+
+        friend bool operator==(const Cell&, const Cell&) noexcept = default;
+    };
+
     ROCKS_NETREPLICATION_API NetInterestGrid() noexcept;
     NetInterestGrid(const NetInterestGrid&) = delete;
     NetInterestGrid& operator=(const NetInterestGrid&) = delete;
@@ -60,6 +68,18 @@ public:
     double ReachOf(uint32 index) const noexcept {
         return entries_[index].reach;
     }
+
+    // Place로 넣은 것이 든 층과 칸이다.
+    uint32 LayerOf(uint32 index) const noexcept {
+        return entries_[index].layer;
+    }
+
+    const Cell& CellOf(uint32 index) const noexcept {
+        return entries_[index].cell;
+    }
+
+    // 층의 칸의 한 변이다(cm).
+    ROCKS_NETREPLICATION_API double SideOf(uint32 layer) const noexcept;
 
     uint32 CountIn(uint32 layer) const noexcept {
         return counts_[layer];
@@ -106,13 +126,6 @@ private:
     static constexpr uint8 Everywhere = LayerCount;
     static constexpr uint8 Absent = LayerCount + 1;
 
-    struct Cell {
-        int32 x = 0;
-        int32 y = 0;
-
-        friend bool operator==(const Cell&, const Cell&) noexcept = default;
-    };
-
     struct Entry {
         Vec3d center;
         double reach = 0.0;
@@ -123,7 +136,6 @@ private:
         uint8 layer = Absent;
     };
 
-    double SideOf(uint32 layer) const noexcept;
     ROCKS_NETREPLICATION_API Cell CellOf(const Vec3d& point, uint32 layer) const noexcept;
     ROCKS_NETREPLICATION_API uint32 BucketOf(const Cell& cell, uint32 layer) const noexcept;
     uint32& HeadOf(const Entry& entry) noexcept;

@@ -5,9 +5,12 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <NetGame/NetHostTypes.h>
+#include <NetReplication/NetInterest.h>
+#include <NetReplication/NetObjectId.h>
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
+class StringBuilderBase;
 class World;
 } // namespace rocks
 
@@ -43,6 +46,11 @@ public:
     // 이 연결의 시점과 고정, 먼저 보낼 시점 대상을 지금 것으로 바꾼다. shown은 로그에 적을 번호다.
     void Sync(uint32 connection, ObjectHandle controller, uint32 shown) noexcept;
 
+    // 마지막 Sync가 정한 시점이 어디서 왔는지와, id의 묶음을 고정했으면 그 까닭을 여러 줄로
+    // 쓴다(net.why). id가 거리나 필터로 거르는 것이 아니면 쓰지 않는다. 쓰지 못한 것은 out이
+    // 기억한다.
+    void Describe(uint32 connection, NetObjectId id, StringBuilderBase& out) const noexcept;
+
     // NetHost의 AddView, SetView, RemoveView다. 연결이 0이면 NotFound다.
     Result<NetViewId> Add(uint32 connection, ObjectHandle actor) noexcept;
     Result<NetViewId> Add(uint32 connection, const Vec3d& place) noexcept;
@@ -53,6 +61,17 @@ public:
 private:
     // 카메라가 보는 대상, 떠나는 대상, 조종하는 Pawn이다.
     static constexpr uint32 MaxOwnViews = 3;
+
+    // 시점이나 고정한 객체가 무엇인지다.
+    enum class From : uint8 {
+        Target,
+        Outgoing,
+        Pawn,
+        Base, // Pawn이 딛고 선 것. 고정만 한다
+        Origin,
+        Last,
+        Added,
+    };
 
     struct Added {
         NetViewId id{};
@@ -69,7 +88,14 @@ private:
         // 마지막으로 보던 자리와, 그때의 PlayerController::StreamingOriginCount다.
         InlineArray<Vec3d, MaxOwnViews> last;
         uint32 originCount = 0;
+        // NetInterest에 넣은 것의 차례대로 그 까닭이다.
+        InlineArray<From, NetMaxInterestViews> viewsFrom;
+        // 고정한 객체의 자리다. 0이면 없다. PinsFrom의 차례다.
+        uint32 pins[NetMaxInterestPins] = {};
     };
+
+    static constexpr From PinsFrom[] = {From::Pawn, From::Target, From::Outgoing, From::Base};
+    static_assert(sizeof(PinsFrom) / sizeof(PinsFrom[0]) <= NetMaxInterestPins);
 
     // PlayerController에서 읽은 것이다.
     struct Viewer {
@@ -83,6 +109,7 @@ private:
         uint32 originCount = 0;
     };
 
+    static StringView NameOf(From from) noexcept;
     Connection* Find(uint32 connection) noexcept;
     Added* Find(NetViewId view) noexcept;
     Viewer Read(ObjectHandle controller) const noexcept;

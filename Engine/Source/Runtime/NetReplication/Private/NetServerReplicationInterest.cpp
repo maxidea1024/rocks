@@ -265,6 +265,11 @@ void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
     }
 }
 
+NetInterestWhy NetServerReplication::ExplainInterest(uint32 connection,
+                                                     uint32 index) const noexcept {
+    return interest_.Explain(connection, index, Gates(*this));
+}
+
 bool NetServerReplication::IsReceiving(const Record& record) noexcept {
     return (record.state == NetRecordState::Creating || record.state == NetRecordState::Present) &&
            !record.paused;

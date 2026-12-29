@@ -133,7 +133,17 @@ StringView SplitLastNumber(StringView arguments, uint32& number) noexcept {
     return arguments.SliceBytes(0, start).TrimAscii();
 }
 
-// "<번호 | 이름 | "따옴표 이름"> [연결]"
+// "<번호 | 이름 | "따옴표 이름"> [연결]"에서 객체를 준다. 없으면 비어 있다. 따옴표는 그대로 둔다.
+// 묶은 수를 이름으로 보는 것은 NetHost다.
+StringView SplitTarget(StringView arguments, uint32& connection) noexcept {
+    StringView target = arguments.TrimAscii();
+    if (!target.EndsWith("\"")) {
+        target = SplitLastNumber(target, connection);
+    }
+
+    return target == "\"\"" ? StringView() : target;
+}
+
 Result<void> RunObject(cvar::CommandContext& context, StringView arguments) noexcept {
     NetHost* host = HostOf(context);
     if (host == nullptr) {
@@ -141,19 +151,67 @@ Result<void> RunObject(cvar::CommandContext& context, StringView arguments) noex
     }
 
     uint32 connection = 0;
-    StringView target = arguments.TrimAscii();
-    if (!target.EndsWith("\"")) {
-        target = SplitLastNumber(target, connection);
-    }
-
-    // 따옴표는 그대로 넘긴다. 묶은 수를 이름으로 보는 것은 DescribeObject다.
-    if (target.IsEmpty() || target == "\"\"") {
+    const StringView target = SplitTarget(arguments, connection);
+    if (target.IsEmpty()) {
         return context.Write("usage: net.object <number | name | \"name with a number 3\"> "
                              "[connection]\n");
     }
 
     StringBuilder<> text(context.GetAllocator());
     return Finish(context, host->DescribeObject(target, connection, text), text);
+}
+
+Result<void> RunWhy(cvar::CommandContext& context, StringView arguments) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    uint32 connection = 0;
+    const StringView target = SplitTarget(arguments, connection);
+    if (target.IsEmpty()) {
+        return context.Write("usage: net.why <number | name | \"name with a number 3\"> "
+                             "[connection]\n");
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeWhy(target, connection, text), text);
+}
+
+// "<연결>"
+Result<void> RunScope(cvar::CommandContext& context, StringView arguments) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const auto parsed = TryParseUInt64(arguments.TrimAscii());
+    if (!parsed || parsed.Value() == 0 || parsed.Value() > NumericLimits<uint32>::Max()) {
+        return context.Write("usage: net.scope <connection>; net.conns lists the connections\n");
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeScope(static_cast<uint32>(parsed.Value()), text), text);
+}
+
+Result<void> RunGrid(cvar::CommandContext& context) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeGrid(text), text);
+}
+
+Result<void> RunFilters(cvar::CommandContext& context) noexcept {
+    NetHost* host = HostOf(context);
+    if (host == nullptr) {
+        return Result<void>::Success();
+    }
+
+    StringBuilder<> text(context.GetAllocator());
+    return Finish(context, host->DescribeFilters(text), text);
 }
 
 Result<void> RunSchemas(cvar::CommandContext& context) noexcept {
@@ -302,6 +360,22 @@ constinit cvar::ConsoleCommand ObjectCommand =
     cvar::Command<&RunObject>("net.object")
         .Help("Print the replicated state of an object and who has it, or why an actor is not "
               "replicated: net.object 12, net.object Main Door, net.object 12 3 for connection 3");
+constinit cvar::ConsoleCommand WhyCommand = cvar::Command<&RunWhy>("net.why").Help(
+    "Explain why each connection receives an actor or not. With a connection, print "
+    "everything that keeps the actor away, its distance and how far sending it is: "
+    "net.why Main Door, net.why 12 3 for connection 3");
+constinit cvar::ConsoleCommand ScopeCommand =
+    cvar::Command<&RunScope>("net.scope")
+        .Help("Count what a connection receives and why, what is kept away from it and why, what "
+              "waits longest to be sent and what came in or left last: net.scope 3");
+constinit cvar::ConsoleCommand GridCommand =
+    cvar::Command<&RunGrid>("net.grid")
+        .Help("Print how the actors that replicate by distance are spread over the grid, the "
+              "fullest cells and the classes with the largest cull distance");
+constinit cvar::ConsoleCommand FiltersCommand =
+    cvar::Command<&RunFilters>("net.filters")
+        .Help("List the filters of the game with the actors that use them, how often they were "
+              "asked and how long an answer takes");
 constinit cvar::ConsoleCommand SchemasCommand =
     cvar::Command<&RunSchemas>("net.schemas")
         .Help("List the classes this world can replicate. A server and its clients print the "
@@ -339,16 +413,18 @@ constinit cvar::ConsoleCommand ServerExecCommand =
 
 Result<void> RegisterCommands(config::ConfigContext& context) noexcept {
     return context.Register(OpenCommand, DisconnectCommand, StatusCommand, KickCommand,
-                            SchemaCommand, ObjectCommand, SchemasCommand, TopCommand, RpcsCommand,
+                            SchemaCommand, ObjectCommand, WhyCommand, ScopeCommand, GridCommand,
+                            FiltersCommand, SchemasCommand, TopCommand, RpcsCommand,
                             DumpStateCommand, LevelsCommand, AssetsCommand, PlayerCommand,
                             ServerExecCommand);
 }
 
 Span<const cvar::ConsoleCommand* const> Commands() noexcept {
     static const cvar::ConsoleCommand* const List[] = {
-        &OpenCommand,   &DisconnectCommand, &StatusCommand, &KickCommand,      &SchemaCommand,
-        &ObjectCommand, &SchemasCommand,    &TopCommand,    &RpcsCommand,      &DumpStateCommand,
-        &LevelsCommand, &AssetsCommand,     &PlayerCommand, &ServerExecCommand};
+        &OpenCommand,    &DisconnectCommand, &StatusCommand,    &KickCommand,      &SchemaCommand,
+        &ObjectCommand,  &WhyCommand,        &ScopeCommand,     &GridCommand,      &FiltersCommand,
+        &SchemasCommand, &TopCommand,        &RpcsCommand,      &DumpStateCommand, &LevelsCommand,
+        &AssetsCommand,  &PlayerCommand,     &ServerExecCommand};
     return Span<const cvar::ConsoleCommand* const>(List);
 }
 

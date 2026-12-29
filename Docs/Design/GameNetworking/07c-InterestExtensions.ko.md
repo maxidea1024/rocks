@@ -259,8 +259,8 @@ struct NetInterestWhy {
 NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& gates) const noexcept;
 ```
 
-- `IsHeld`를 고정과 소유로 나눠 찾은 번호를 답하게 하고, `IsBrought`는 원본과 구성원을 답하게 한다. `IsInRange`에서 `candidates`를 세는 줄을 뺀다. `Explain`은 중간에 끊지 않고 칸을 모두 채운다. `isWanted`는 (고정 또는 소유) 또는 ((거리 또는 의존) 그리고 막지 않음)이다.
-- `isPending`은 뿌리가 `InStale`이나 `InChanged`이거나 격자에 없는 것이다. 격자의 빈 자리에는 앞에 그 번호를 쓰던 것의 값이 남아 있어 읽으면 안 된다.
+- 고정(`FindPinned`), 소유(`FindOwned`), 의존(`FindBringer`)을 찾는 함수는 참·거짓이 아니라 찾은 것의 번호를 답한다. 판정과 진단이 함께 쓴다. `candidates`는 부르는 쪽이 센다. `Explain`은 중간에 끊지 않고 칸을 모두 채운다. `isWanted`는 (고정 또는 소유) 또는 ((거리 또는 의존) 그리고 막지 않음)이다.
+- `isPending`은 뿌리가 `InStale`이나 `InChanged`이거나 격자에 없는 것이다(`IsReachKnown`이 거짓). 격자의 빈 자리에는 앞에 그 번호를 쓰던 것의 값이 남아 있어 읽으면 안 된다.
 - `isWanted`와 `isNear`가 다를 수 있다. 들어오는 것은 늦어도 다음 전체 판정에서, 나가는 것은 떠남 지연이 지난 뒤의 전체 판정에서 바뀐다. 의존은 원본의 마지막 판정을 보므로, 이번에 범위가 바뀔 `Spatial` 원본의 대상은 어느 쪽으로든 다를 수 있다.
 
 **범위와 레코드가 맞는가**는 `NetServerReplication::MatchesScope(connection, id)`가 참·거짓으로 답한다. `net.why`와 시험이 함께 쓴다. `Live`인 객체만 본다. 끝내는 중인 것은 받던 연결이 마지막 값을 받으므로 언제나 맞다.
@@ -280,27 +280,29 @@ NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& 
 
 ```text
 #4821.0 Door "Door_12" -> connection 3 (server pass 91822)
-  level        ok (persistent)
+  level        ok (not placed in one)
   group        ok (none)
   filter       Spatial
   owned        no (owner 1)
-  pinned       no
   group root   #4821.0, radius 15000 cm (set by #4821.0)
-  distance     too far: 18240 cm from view 0, limit 15000
+  pinned       no
+  distance     too far, limit 15000 cm: 18240 cm from view 0
   depends      nothing in scope brings it
   cells        not required
-  recent       left 12 passes ago: judged out of range
-  => out of scope: too far
-  view 0       (120, 40, 90) from the pawn
+  recent       left 12 passes ago: judged by distance, owner, pins and dependencies
+  => out of scope: too far: 18240 cm from view 0, limit 15000 cm
+  record       None
+  view 0       (120, 40, 90) from the pawn it plays
 ```
 
-- 마지막 줄 `=>`가 결론 하나다. 막은 것이 여럿이면 모두 적는다(`too far; cell "Town_3_4" is not loaded there`). 하나만 고치고 되는 줄 알지 않게 한다. 범위 안이면 까닭이다(`in scope: kept by the leave delay, 120 ms left`, `in scope: brought by #12.0`). `MatchesScope`가 거짓이면 `BUG: the record does not match`를 붙인다.
-- 지금의 `NoteWhyUnknown`(6.42절)이 문을 셈하는 부분을 이 함수로 합친다. `net.object`의 까닭도 여기서 나온다.
+- `=>` 줄이 결론이다. 막은 것이 여럿이면 모두 적는다(`too far: …; cell "Town_3_4" is not loaded there`). 하나만 고치고 되는 줄 알지 않게 한다. 범위 안이면 까닭이다(`in scope: kept by the leave delay, 120 ms left`, `in scope: brought by #12.0`). `MatchesScope`가 거짓이면 `BUG: the record does not match`를 붙인다.
+- 막는 것은 `BlocksOf`, 받는 까닭은 `ReasonOf` 하나가 답한다. `net.why`와 `net.scope`와 `net.object`의 괄호 안(6.42절)이 함께 쓴다.
+- 지금 판정하면 범위와 다를 것도 까닭으로 적는다: 막는 것이 없는데 아직 판정하지 않음(`it comes in at the next full judgement`), 받고 있는데 이제 멀다(`near when it was judged last, but not any more: …`).
 - `Spatial`이 아니면 묶음과 거리의 줄을 적지 않는다.
-- 끝내는 중이면 "받던 연결에만 마지막 값과 파괴를 보낸다"고 적는다.
+- 끝내는 중이면 받던 연결에만 마지막 값과 끝을 보낸다고 적고, 판정의 줄 없이 송신만 적는다.
 - `Custom`은 이름, 지금 받는지, 그것이 어디서 왔는지를 적는다: 필터의 답, 떠남 지연 중(남은 시간), 필터를 바꾸기 전에 받고 있던 것, 자리를 기다림, 아직 묻지 않음, 등록되지 않은 이름, 빌려 온 답(`judgeAs`). 다음에 물을 때까지의 패스는 `AskFilter`의 식을 함수로 떼어 함께 쓴다.
 - 셀은 목록의 레벨마다 이름과 상태를 적는다: 갖고 있음, 닫는 중, 보고하지 않음. 뒤의 둘에 기다리는 중이면 남은 시간을 붙이고 "이미 가까운 것만 남긴다"고 적는다. 서버가 내보내지 않은 레벨은 "세지 않음"이다. 목록이 아직 없으면 그것을 적는다.
-- 범위 안이면 송신을 이어 적는다. 레코드의 상태와 회차, 갈래(Destroy·Required·Rest·Large), 간격과 차례까지 남은 패스, 기다린 패스, 엔진의 점수(`NetPrioritizer`가 있으면 있다고만), 미룬 것이면 그 종류다. 보낼 것이 있는데 갈래에 없으면 까닭을 적는다. `CanSend`를 까닭을 답하는 함수로 바꾸고 `CanSend`는 그 답이 없음인지만 본다: 확정한 것뿐임, 메시지의 확인을 기다림, 생성이나 파괴의 결말을 기다림, 부모나 셀을 기다림(`held`), 막힘(`blocked`), RPC만 남아 구성의 확정을 기다림, 첫 상태를 담지 못함, 큰 레코드가 대기열의 자리를 기다림.
+- 범위 안이면 송신을 이어 적는다. 레코드의 상태와 회차, 갈래(Destroy·Required·Rest·Large), 간격과 차례까지 남은 패스, 기다린 패스, 엔진의 점수(`NetPrioritizer`가 있으면 있다고만), 미룬 것이면 그 종류다. 보낼 것이 있는데 갈래에 없으면 까닭을 적는다. `CanSend`를 까닭을 답하는 함수로 바꾸고 `CanSend`는 그 답이 없음인지만 본다: 확정한 것뿐임, 메시지의 확인을 기다림, 생성이나 파괴의 결말을 기다림, 회차를 다 써 옛 패킷의 결말을 기다림(`held`), 막힘(`blocked`), RPC만 남아 구성의 확정을 기다림, 손대지 않은 레벨 객체의 RPC가 다음 패스가 담을 상태를 기다림, 레벨의 번호가 확인되기를 기다림. 갈래에 있어도 첫 상태를 담지 못했거나 큰 레코드가 대기열의 자리를 기다리면 덧붙인다.
 - 연결의 줄 하나: 마지막으로 줄을 세운 것이 몇 패스 앞인지, 그때 차례가 온 것과 남은 것의 수. 0이 아닌 패스가 이어지면 회선이 막힌 것이므로 `net.conn`을 보라고 적는다. 대역을 쓰는 것은 `net.top objects <연결>`이 답한다.
 - 시점마다 그것이 어디서 왔는지(시점 대상, 떠나는 시점 대상, Pawn, 게임이 정한 자리, 마지막 자리, `AddView`)와 고정한 까닭은 `NetServerViews`만 안다. `NetHost`가 이어 적는다. 시점을 만들 때 까닭을 함께 적어 둔다.
 - 서버는 확정했는데 화면에 없으면 받는 쪽의 일이다. 확정한 것이면 끝에 `net.object`를 그 클라이언트에서 보라고 적는다.
@@ -313,7 +315,7 @@ NetInterestWhy Explain(uint32 connection, uint32 index, const NetInterestGates& 
 
 **`net.object`**에는 뿌리·층·반경의 한 줄과 연결마다 `near`·`leaving`만 더한다. 나머지는 `net.why`에 있다.
 
-새 명령 넷은 `net.server.exec`의 허용 목록(보기만 하는 것)에 넣는다.
+새 명령 넷은 `net.server.exec`의 허용 목록(보기만 하는 것)에 넣는다. 클라이언트에서 부르면 서버만 안다고 답하고 그 길을 알려 준다. 객체를 찾는 일과 표시 이름은 `NetGame`의 `NetObjectLookup`에 있다. 여러 객체를 적는 글은 `NetObjectLabels`로 이름을 하나씩 묻는다.
 
 ### 통계
 

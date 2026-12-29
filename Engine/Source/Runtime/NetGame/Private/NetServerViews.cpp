@@ -4,6 +4,7 @@
 #include "NetWorldScene.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Text/StringBuilder.h>
 #include <Gameplay/Camera/CameraDirector.generated.h>
 #include <Gameplay/Camera/CameraDirector.h>
 #include <Gameplay/Controller.generated.h>
@@ -14,6 +15,7 @@
 #include <Gameplay/PlayerController.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetServerReplication.h>
+#include <NetReplication/NetStateText.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
@@ -133,27 +135,35 @@ void NetServerViews::Sync(uint32 connection, ObjectHandle controller, uint32 sho
     };
     const ObjectHandle target = subjectOf(viewer.target);
     const ObjectHandle outgoing = subjectOf(viewer.outgoing);
-    const uint32 pins[] = {indexOf(viewer.pawn), indexOf(target), indexOf(outgoing),
-                           indexOf(viewer.base)};
-    static_assert(sizeof(pins) / sizeof(pins[0]) <= NetMaxInterestPins);
-    replication_.Interest().SetPins(connection, Span<const uint32>(pins));
+    const ObjectHandle pinned[] = {viewer.pawn, target, outgoing, viewer.base};
+    static_assert(sizeof(pinned) / sizeof(pinned[0]) == sizeof(PinsFrom) / sizeof(PinsFrom[0]));
+    for (usize pin = 0; pin < sizeof(pinned) / sizeof(pinned[0]); ++pin) {
+        found->pins[pin] = indexOf(pinned[pin]);
+    }
+
+    replication_.Interest().SetPins(connection, Span<const uint32>(found->pins));
     const NetObjectId targets[] = {replication_.Find(target), replication_.Find(outgoing)};
     static_assert(sizeof(targets) / sizeof(targets[0]) <= NetMaxViewTargets);
     replication_.SetViewTargets(connection, Span<const NetObjectId>(targets));
 
     InlineArray<Vec3d, NetMaxInterestViews> views;
     static_assert(MaxOwnViews + NetMaxAddedViews <= NetMaxInterestViews);
-    const auto look = [&](ObjectHandle actor) noexcept {
+    found->viewsFrom.Clear();
+    const auto add = [&](const Vec3d& place, From from) noexcept {
+        views.PushBack(place);
+        found->viewsFrom.PushBack(from);
+    };
+    const auto look = [&](ObjectHandle actor, From from) noexcept {
         Vec3d eyes;
         const bool isSeen = !actor.IsNull() && ReadEyes(actor, eyes);
         if (isSeen) {
-            views.PushBack(eyes);
+            add(eyes, from);
         }
 
         return isSeen;
     };
-    const bool seesTarget = look(viewer.target);
-    const bool seesOutgoing = look(viewer.outgoing);
+    const bool seesTarget = look(viewer.target, From::Target);
+    const bool seesOutgoing = look(viewer.outgoing, From::Outgoing);
     if (!(seesTarget && viewer.pawn == viewer.target) &&
         !(seesOutgoing && viewer.pawn == viewer.outgoing) && !viewer.pawn.IsNull()) {
         const auto place = world_.With<Actor>(viewer.pawn, [](Actor& pawn) noexcept {
@@ -161,7 +171,7 @@ void NetServerViews::Sync(uint32 connection, ObjectHandle controller, uint32 sho
                                                  : Result<Vec3d>::Success(pawn.ActorLocation());
         });
         if (place && place.Value().IsFinite()) {
-            views.PushBack(place.Value());
+            add(place.Value(), From::Pawn);
         }
     }
 
@@ -173,10 +183,10 @@ void NetServerViews::Sync(uint32 connection, ObjectHandle controller, uint32 sho
 
         found->originCount = viewer.originCount;
     } else if (viewer.hasOrigin && viewer.originCount != found->originCount) {
-        views.PushBack(viewer.origin); // 마지막으로 본 뒤에 게임이 자리를 정했다
+        add(viewer.origin, From::Origin); // 마지막으로 본 뒤에 게임이 자리를 정했다
     } else {
         for (const Vec3d& view : found->last) {
-            views.PushBack(view);
+            add(view, From::Last);
         }
     }
 
@@ -191,7 +201,7 @@ void NetServerViews::Sync(uint32 connection, ObjectHandle controller, uint32 sho
             (void)ReadEyes(added.actor, added.place); // 읽지 못하면 마지막 자리다
         }
 
-        views.PushBack(added.place);
+        add(added.place, From::Added);
     }
 
     replication_.Interest().SetViews(connection, views.View());
@@ -202,6 +212,54 @@ void NetServerViews::Sync(uint32 connection, ObjectHandle controller, uint32 sho
                      "that replicates by distance unless it owns it. Call "
                      "PlayerController::SetStreamingOrigin or NetHost::AddView",
                      shown);
+    }
+}
+
+StringView NetServerViews::NameOf(From from) noexcept {
+    switch (from) {
+    case From::Target:
+        return "the view target of its camera";
+    case From::Outgoing:
+        return "the view target its camera is leaving";
+    case From::Pawn:
+        return "the pawn it plays";
+    case From::Base:
+        return "the actor its pawn stands on";
+    case From::Origin:
+        return "PlayerController::StreamingOrigin";
+    case From::Last:
+        return "where it looked last; it has no pawn or view target";
+    case From::Added:
+        return "NetHost::AddView";
+    }
+
+    return "the game";
+}
+
+void NetServerViews::Describe(uint32 connection, NetObjectId id,
+                              StringBuilderBase& out) const noexcept {
+    const NetObjectFilter filter = replication_.FilterOf(id);
+    if (connection == 0 || connection > connections_.Size() ||
+        (filter != NetObjectFilter::Spatial && filter != NetObjectFilter::Custom)) {
+        return;
+    }
+
+    const Connection& viewer = connections_[connection - 1];
+    const NetInterest& interest = replication_.Interest();
+    const uint32 root = interest.RootOf(id.Index());
+    for (usize pin = 0; pin < sizeof(PinsFrom) / sizeof(PinsFrom[0]); ++pin) {
+        if (root != 0 && viewer.pins[pin] != 0 && interest.RootOf(viewer.pins[pin]) == root) {
+            AppendObjectId(out.Append("  pin          "), replication_.IdAt(viewer.pins[pin]));
+            out.Append(" is ").Append(NameOf(PinsFrom[pin])).Append("\n");
+        }
+    }
+
+    const Span<const Vec3d> views = interest.ViewsOf(connection);
+    for (usize view = 0; view < views.Size() && view < viewer.viewsFrom.Size(); ++view) {
+        out.AppendFormat("  view {}       ({:.0f}, {:.0f}, {:.0f}) from ", view, views[view].x,
+                         views[view].y, views[view].z)
+            .Append(NameOf(viewer.viewsFrom[view]))
+            .Append("\n");
     }
 }
 

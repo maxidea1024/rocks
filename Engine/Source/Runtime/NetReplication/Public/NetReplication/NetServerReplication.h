@@ -32,6 +32,7 @@ class NetServerReferences;
 class NetSumReferences;
 class NetTextNotes;
 class NetTrafficMeter;
+struct NetSendScore;
 
 // 객체를 어느 연결에 보내는지다. 그룹(NetObjectDesc::group)은 어느 것이든 따로 본다.
 enum class NetObjectFilter : uint8 {
@@ -764,6 +765,32 @@ public:
                                                          const NetValueContext& context,
                                                          StringBuilderBase& out) const noexcept;
 
+    // 연결이 이 객체를 왜 받거나 받지 않는지를 쓴다(net.why — 7.31절). options.connection을 주면
+    // 막는 것과 가깝게 하는 것을 모두, 송신이 어디까지 갔는지와 함께 쓴다. 0이면 연결마다 결론만 한
+    // 줄씩 쓴다. 판정의 자리와 시점은 마지막 JudgePass의 것이다. 필터는 저장한 답을 쓴다. 필터나
+    // NetPrioritizer, NetMessageSender 안에서 부르면 판정하는 중이라고만 쓴다. 아래의 셋도 같다.
+    // 오류: 없는 연결이거나 IdAt이 주지 않는 번호면 NotFound, out의 것.
+    //
+    // 사용 예:
+    //   replication.DescribeWhy(id, {.connection = 3}, text);
+    ROCKS_NETREPLICATION_API Result<void> DescribeWhy(NetObjectId id,
+                                                      const NetObjectTextOptions& options,
+                                                      StringBuilderBase& out) const noexcept;
+
+    // options.connection이 받는 것을 타입과 까닭마다 세고, 막힌 까닭마다의 수, 가장 오래 기다린 것,
+    // 최근에 들고 난 것을 쓴다(net.scope). 오류: 없는 연결이면 NotFound, OutOfMemory, out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeScope(const NetObjectTextOptions& options,
+                                                        StringBuilderBase& out) const noexcept;
+
+    // 거리로 거르는 묶음이 격자에 어떻게 퍼졌는지를 쓴다(net.grid). 객체 수에 비례하는 임시 자리를
+    // 잡는다. 오류: OutOfMemory, out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeGrid(const NetObjectTextOptions& options,
+                                                       StringBuilderBase& out) const noexcept;
+
+    // 사용자 필터마다 쓰는 객체와 물은 수, 한 번에 걸린 시간을 쓴다(net.filters). 오류:
+    // OutOfMemory, out의 것.
+    ROCKS_NETREPLICATION_API Result<void> DescribeFilters(StringBuilderBase& out) const noexcept;
+
     // 이 연결이 가졌어야 할 상태를 쓴다. NetClientReplication::DescribeState와 앞의 세 줄만 다르면
     // 두 쪽이 같다. 연결이 확인하지 않은 객체는 셋째 줄에 번호만 적는다. shownConnection은 글에
     // 적을 연결 번호다. 오류: 없는 연결이면 NotFound, out의 것.
@@ -1275,6 +1302,13 @@ private:
     void JudgeFilters(uint64 nowMs) noexcept;
     void AskFilter(uint32 index, uint64 nowMs) noexcept;
     void BorrowAnswers(uint32 index) noexcept;
+    // 값이 그대로일 때 이 짝을 다시 물을 때까지의 패스다. pass가 그 차례면 0이다.
+    static uint32 SlicePassesLeft(uint64 pass, uint32 connection, uint32 index,
+                                  uint32 slicePasses) noexcept {
+        const auto beyond = static_cast<uint32>((pass + connection + index) % slicePasses);
+        return beyond == 0 ? 0 : slicePasses - beyond;
+    }
+
     // 필터가 없다. 소유 연결만 남긴다.
     void CloseFilter(uint32 index) noexcept;
     void TakeAnswer(Connection& connection, uint32 index, bool allows, bool hasDelay,
@@ -1307,6 +1341,21 @@ private:
         return record.acked == 0;
     }
 
+    // 보낼 수 없는 까닭이다.
+    enum class NoSend : uint8 {
+        None,
+        OldPackets, // 회차를 다 써 옛 패킷의 결말을 기다린다
+        OutOfScope,
+        Message, // 보낸 메시지를 상대가 아직 처리하지 않았다
+        Answer,  // 생성이나 파괴의 결말을 기다린다
+        Nothing,
+        NoState,   // 처음 상태를 담지 못해 RPC만 남았다
+        TooLarge,  // 상태가 막힌 채 RPC만 남았다
+        Structure, // RPC가 구성의 확정을 기다린다
+        Number,    // 레벨의 번호를 보냈다
+    };
+
+    NoSend WhyNotSend(const Record& record, uint32 index) const noexcept;
     bool CanSend(const Record& record, uint32 index) const noexcept;
     // 문이 막는지는 보지 않는다.
     static bool IsRequired(const Slot& slot, const Connection& connection, uint32 index) noexcept;
@@ -1336,6 +1385,10 @@ private:
     // 패킷을 채우는 일이다(NetServerReplicationPack.cpp).
 
     static bool IsPending(const Connection& connection, Phase phase, uint32 index) noexcept;
+    // 보낼 것이 된 뒤의 패스 수다.
+    uint32 WaitedOf(const Connection& connection, uint32 index) const noexcept;
+    NetSendScore SendScoreOf(const Connection& connection, uint32 index, uint32 waited,
+                             uint32 interval) const noexcept;
     // 지금 순번의 간격이다. 기다리지 않을 것이면 1이다.
     uint32 IntervalOf(const Connection& connection, uint32 index) const noexcept;
     bool IsSendTurn(const Connection& connection, uint32 index) const noexcept;
@@ -1385,12 +1438,85 @@ private:
                       const NetValueContext& context, StringBuilderBase& out) const noexcept;
     void DescribeConnection(uint32 number, uint32 index, const NetObjectTextOptions& options,
                             StringBuilderBase& out) const noexcept;
-    // 연결이 이 객체를 모르는 까닭이다.
-    void NoteWhyUnknown(uint32 index, uint32 connection, NetTextNotes& notes) const noexcept;
+    // 번호와 타입, 있으면 표시 이름이다.
+    void AppendObjectName(StringBuilderBase& out, uint32 index,
+                          const NetObjectTextOptions& options) const noexcept;
+    // 거리를 재는 묶음의 뿌리와 층, 반경이다. Spatial의 것이다.
+    void DescribeRoot(uint32 index, StringBuilderBase& out) const noexcept;
     // 연결이 지금 상태를 모두 확인했는지다.
     bool HasConfirmed(const Connection& connection, uint32 index) const noexcept;
     // 이 부분의 필드 가운데 InitialOnly이거나 그렇게 정한 것이다.
     NetFieldMask InitialFieldsOf(const Slot& slot, const NetObjectPart& part) const noexcept;
+
+    // 까닭이다(NetServerReplicationWhy.cpp — 7.31절). 판정이 쓰는 함수로 구한다. sending_이면
+    // 필터를 묻는 중이라 반쯤 고친 상태일 수 있으므로 읽지 않는다.
+
+    // 범위에 들지 못하게 막는 것이다. bit로 모아 함께 막는 것을 모두 적는다.
+    enum class Block : uint8 {
+        OwnerOnly,
+        NotJudged, // 묶음이나 반경이 바뀌었거나 연결이나 객체가 첫 판정 앞이다
+        NoRoot,
+        TooFar,
+        NoCell,
+        Later, // 막는 것이 없다. 다음 전체 판정에서 든다
+        NoFilter,
+        FilterWaits,
+        FilterNotAsked,
+        Refused,
+        OutsideGroup,
+    };
+
+    static constexpr uint32 BlockCount = 11;
+
+    // 범위에 든 까닭이다. 여럿이면 앞의 것 하나다.
+    enum class Reason : uint8 {
+        Always,
+        Owned,
+        Filter,
+        Carried, // 앞의 판정이 남아 있고 다음 판정이 다시 정한다
+        Pinned,
+        InRange,
+        Brought,
+        Leaving, // 떠남 지연 때문에 남았다
+        Stale,   // 막는 것이 생겼다. 다음 전체 판정에서 떠나기 시작한다
+    };
+
+    static constexpr uint32 ReasonCount = 9;
+
+    NetInterestWhy ExplainInterest(uint32 connection, uint32 index) const noexcept;
+    // Block의 bit다. 범위 안이면 0이다. 객체가 살아 있는지와 레벨의 번호는 보지 않는다.
+    uint32 BlocksOf(uint32 connection, uint32 index, const NetInterestWhy& why) const noexcept;
+    // 거리로 거르는 것이 막는 까닭이다.
+    uint32 DistanceBlocksOf(uint32 connection, uint32 index,
+                            const NetInterestWhy& why) const noexcept;
+    // 범위 안일 때 부른다.
+    Reason ReasonOf(uint32 connection, uint32 index, const NetInterestWhy& why) const noexcept;
+    static StringView BlockName(Block block) noexcept;
+    static StringView ReasonName(Reason reason) noexcept;
+    static StringView NoSendText(NoSend why) noexcept;
+    void AppendBlock(StringBuilderBase& out, Block block, uint32 connection, uint32 index,
+                     const NetInterestWhy& why) const noexcept;
+    void AppendBlocks(StringBuilderBase& out, uint32 blocks, uint32 connection, uint32 index,
+                      const NetInterestWhy& why) const noexcept;
+    void AppendLeaveLeft(StringBuilderBase& out, const NetInterestWhy& why) const noexcept;
+    void AppendReason(StringBuilderBase& out, uint32 connection, uint32 index,
+                      const NetInterestWhy& why) const noexcept;
+    // 레벨에 놓인 객체의 번호가 아직 열리지 않았으면 그 까닭을 적는다.
+    void NoteLevelWait(uint32 connection, uint32 index, NetTextNotes& notes) const noexcept;
+    // 연결이 이 객체를 모르는 까닭이다.
+    void NoteWhyUnknown(uint32 index, uint32 connection, NetTextNotes& notes) const noexcept;
+    // 결론 하나다. 줄을 끝낸다.
+    void AppendVerdict(StringBuilderBase& out, uint32 connection, uint32 index,
+                       const NetInterestWhy& why) const noexcept;
+    void DescribeGates(uint32 connection, uint32 index, const NetInterestWhy& why,
+                       const NetObjectTextOptions& options, StringBuilderBase& out) const noexcept;
+    void DescribeFilterAnswer(uint32 connection, uint32 index, const NetInterestWhy& why,
+                              StringBuilderBase& out) const noexcept;
+    void DescribeDistance(uint32 connection, uint32 index, const NetInterestWhy& why,
+                          StringBuilderBase& out) const noexcept;
+    // 레코드와 갈래, 차례, 점수, 연결의 줄이다.
+    void DescribeSending(uint32 number, uint32 index, StringBuilderBase& out) const noexcept;
+
     // 이만큼 사이를 두고 훑는다. 두 번 이어서 보이면 알린다.
     static constexpr uint64 MissingTargetNs = 5'000'000'000;
     void NoteMissingTarget(NetStateRef user, uint32 field, uint64 target) noexcept;

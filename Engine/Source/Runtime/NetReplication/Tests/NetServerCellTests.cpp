@@ -1,4 +1,5 @@
 #include "NetServerInterestTestSupport.h"
+#include "NetServerWhyTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
@@ -737,6 +738,98 @@ TEST(NetServerCell_UnknownCellsHoldTheCalls) {
     bed.Interest().SetRequiresCell(id.Index(), true);
     bed.Pass();
     CHECK((bed.Has(id) && bed.Interest().IsSettled(id.Index())));
+}
+
+// 셀 때문에 받지 못하는 것이 어느 셀 때문인지, 기다려 주는 것이 얼마나 남았는지를 net.why가 말한다.
+TEST(NetServerCell_MissingCellsAreTold) {
+    ReplicationTypes types;
+    CellBed bed(types);
+    WhyReader why(types, bed.Server());
+    const uint32 here = bed.connections[0];
+    bed.Interest().SetSettings({.cellWaitMs = 1'000});
+    const NetObjectId id = bed.Spawn(75.0);
+    const NetObjectId plain = bed.Spawn(75.0, false);
+    bed.Pass(2);
+    CHECK(why.Says(plain, here, "  cells        not required\n"));
+    CHECK(why.Says(id, here, "  cells        none at its place\n"));
+    CHECK(why.Says(id, here, "  => in scope: in range\n"));
+
+    // 올렸지만 아직 내보내지 않은 셀은 치지 않는다.
+    ServerLevel& level = bed.Open(1, false);
+    bed.MoveTo(id, 74.0); // 자리가 바뀌어 다시 찾는다
+    bed.Pass();
+    CHECK(why.Says(id, here, "\"TestLevel\" is still being registered and is not counted"));
+    CHECK(why.Says(id, here, "  => in scope: in range\n"));
+    CHECK(bed.Server().Levels().Publish(level.id));
+    bed.Pass();
+    const NetObjectId fresh = bed.Spawn(75.0);
+    bed.Pass(4);
+    CHECK(why.Says(id, here,
+                   "  cells        \"TestLevel\" is not loaded there but is awaited for 600 ms "
+                   "more, so what is near already stays\n"));
+    CHECK(why.Says(id, here, "  => in scope: in range\n"));
+    CHECK(why.Says(fresh, here,
+                   "  => out of scope: cell \"TestLevel\" is not loaded there but is awaited for "
+                   "600 ms more, so what is near already stays\n"));
+    bed.Pass(6);
+    for (const NetObjectId each : {id, fresh}) {
+        CHECK(why.Says(each, here, "  => out of scope: cell \"TestLevel\" is not loaded there\n"));
+    }
+
+    CHECK(why.Says(id, here, "  recent       left 0 passes ago: its cell is not loaded there\n"));
+    CHECK(WhyReader::Has(why.Scope(here), "  2 cell not loaded there\n"));
+    (void)bed.Load(1);
+    bed.Pass(2);
+    CHECK(why.Says(id, here, "  cells        \"TestLevel\" is loaded there\n"));
+    CHECK(why.Says(id, here, "  => in scope: in range\n"));
+
+    // 겹친 셀은 없는 것만 까닭이다. 멀기까지 하면 둘 다 적는다.
+    bed.StopWaiting();
+    (void)bed.Open(2);
+    bed.Pass(2);
+    CHECK(why.Says(id, here, "\"TestLevel\" is loaded there; \"TestLevel\" is not loaded there\n"));
+    CHECK(why.Says(id, here, "  => out of scope: cell \"TestLevel\" is not loaded there\n"));
+    bed.View(0, Away);
+    CHECK(why.Says(id, here,
+                   " cm from view 0, limit 1000 cm; cell \"TestLevel\" is not loaded "
+                   "there\n"));
+    // 고정한 것은 셀이 없어도 온다.
+    const uint32 pins[] = {id.Index()};
+    bed.Interest().SetPins(here, pins);
+    CHECK(why.Says(id, here, "  => out of scope: it comes in at the next full judgement\n"));
+    bed.Interest().SetPins(here, {});
+    bed.View(0, 0.0);
+
+    // 서버가 내린 셀은 다시 찾을 때까지 목록에 남지만 치지 않는다.
+    bed.canFind = false;
+    bed.Shut(2);
+    CHECK(why.Says(id, here, "; a level that was removed is not counted\n"));
+    CHECK(why.Says(id, here, "  => out of scope: it comes in at the next full judgement\n"));
+    bed.canFind = true;
+    bed.Pass(2);
+    CHECK(why.Says(id, here, "  => in scope: in range\n"));
+}
+
+// 셀을 아직 찾지 못한 것과, 자리를 몰라 셀을 보지 않는 것이다.
+TEST(NetServerCell_UnknownCellsAreTold) {
+    ReplicationTypes types;
+    CellBed bed(types);
+    WhyReader why(types, bed.Server());
+    const uint32 here = bed.connections[0];
+    const NetObjectId late = bed.Spawn(10.0, false);
+    bed.Pass(2);
+    bed.canFind = false;
+    const NetObjectId fresh = bed.Spawn(10.0);
+    bed.Interest().SetRequiresCell(late.Index(), true);
+    bed.Pass();
+    CHECK(why.Says(fresh, here, "  cells        not known yet\n"));
+    CHECK(why.Says(fresh, here, "  => out of scope: its distance has not been judged yet\n"));
+    CHECK(why.Says(late, here, "  cells        not known yet\n"));
+    CHECK(!why.Why(late, here).Contains("BUG"));
+    bed.canFind = true;
+    bed.Pass(2);
+    CHECK(why.Says(fresh, here, "  => in scope: in range\n"));
+    CHECK(why.Says(late, here, "  cells        none at its place\n"));
 }
 
 // 껐다 켠 객체다. 앞에 이 번호를 쓰던 것의 목록이 남지 않는다.

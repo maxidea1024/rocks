@@ -24,6 +24,7 @@ constexpr usize EmptyPacketBits = NetGuaranteedContentBytes * NetBitsPerByte;
 constexpr usize DeferredShare = EmptyPacketBits / 4;
 // 한 갈래에서 이만큼 들어가지 않으면 이 패킷은 다 찬 것으로 친다.
 constexpr uint32 MaxMisses = 4;
+constexpr uint32 MaxWaited = 32'767;
 
 // first부터 끝까지, 이어서 처음부터 first 앞까지 켜진 bit를 준다. fn이 거짓을 답하면 멈춘다. fn은
 // bit를 끌 수 있다.
@@ -75,6 +76,25 @@ uint32 NetServerReplication::IntervalOf(const Connection& connection, uint32 ind
                            interest_.DistanceOf(connection.number, index), usesDistance);
 }
 
+uint32 NetServerReplication::WaitedOf(const Connection& connection, uint32 index) const noexcept {
+    const uint32 waited = static_cast<uint16>(revision_ - connection.waitingSince[index]);
+    return math::Min(waited, net_pack_detail::MaxWaited);
+}
+
+NetSendScore NetServerReplication::SendScoreOf(const Connection& connection, uint32 index,
+                                               uint32 waited, uint32 interval) const noexcept {
+    const Slot& slot = slots_[index];
+    const Record& record = *FindRecord(connection, index);
+    return NetSendScore{.priority = slot.schedule.priority,
+                        .distance = interest_.DistanceOf(connection.number, index),
+                        .isOwned = slot.owner == connection.number,
+                        .isNew = record.state == NetRecordState::Creating,
+                        .hasReliable = record.rpcs && !record.rpcsStalled &&
+                                       rpcs_->HasReliable(connection.number, index),
+                        .waited = waited,
+                        .interval = interval};
+}
+
 bool NetServerReplication::IsSendTurn(const Connection& connection, uint32 index) const noexcept {
     const uint32 interval = IntervalOf(connection, index);
     const uint32 root = interest_.RootOf(index);
@@ -93,7 +113,6 @@ bool NetServerReplication::HasRequiredTurn(const Connection& connection) const n
 }
 
 void NetServerReplication::BuildQueue(Connection& connection) noexcept {
-    constexpr uint32 MaxWaited = 32'767;
     queue_->Clear();
     // 같은 패스에 다시 정하는 것이면 앞의 패킷이 이미 가져간 뒤다. 수는 처음의 것을 둔다.
     NetLinkCounts& counts = connection.counts;
@@ -113,14 +132,13 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
                 return true;
             }
 
-            uint32 waited = static_cast<uint16>(revision_ - connection.waitingSince[index]);
-            if (waited > MaxWaited) {
-                waited = MaxWaited; // 16 bit가 한 바퀴 돌지 않게 당긴다
-                connection.waitingSince[index] = static_cast<uint16>(revision_ - MaxWaited);
+            const uint32 waited = WaitedOf(connection, index);
+            if (waited == net_pack_detail::MaxWaited) {
+                // 16 bit가 한 바퀴 돌지 않게 당긴다.
+                connection.waitingSince[index] = static_cast<uint16>(revision_ - waited);
             }
 
             const Slot& slot = slots_[index];
-            const Record& record = RecordOf(connection, index);
             const uint32 interval = IntervalOf(connection, index);
             if (isFirst && IsWritable(slot)) {
                 const uint32 passes = NetWaitedPasses(waited, interval);
@@ -129,14 +147,7 @@ void NetServerReplication::BuildQueue(Connection& connection) noexcept {
                 counts.longestWait = math::Max(counts.longestWait, passes);
             }
 
-            const NetSendScore of{.priority = slot.schedule.priority,
-                                  .distance = interest_.DistanceOf(connection.number, index),
-                                  .isOwned = slot.owner == connection.number,
-                                  .isNew = record.state == NetRecordState::Creating,
-                                  .hasReliable = record.rpcs && !record.rpcsStalled &&
-                                                 rpcs_->HasReliable(connection.number, index),
-                                  .waited = waited,
-                                  .interval = interval};
+            const NetSendScore of = SendScoreOf(connection, index, waited, interval);
             double weight = WeightOf(sendSettings_, of);
             if (prioritizer_ != nullptr) {
                 weight = Weigh(connection, index,

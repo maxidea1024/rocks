@@ -40,9 +40,9 @@ StringView NameOf(StringView line) noexcept {
 // 서버를 바꾸지 않고 보기만 하는 명령이다. 파일을 쓰거나 통신을 흔드는 것은 넣지 않는다.
 bool OnlyShows(StringView name) noexcept {
     constexpr StringView Names[] = {
-        "net.status", "net.conns",   "net.conn", "net.stats", "net.schema",
-        "net.object", "net.schemas", "net.top",  "net.rpcs",  "net.levels",
-        "net.assets", "net.player",  "obj.list", "obj.get",
+        "net.status",  "net.conns", "net.conn", "net.stats",  "net.schema", "net.object",
+        "net.schemas", "net.top",   "net.rpcs", "net.levels", "net.assets", "net.player",
+        "obj.list",    "obj.get",   "net.why",  "net.scope",  "net.grid",   "net.filters",
     };
     for (const StringView known : Names) {
         if (known == name) {

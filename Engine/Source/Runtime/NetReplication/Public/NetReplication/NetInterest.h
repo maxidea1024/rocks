@@ -62,6 +62,32 @@ struct NetInterestCounts {
     uint32 fullForced = 0;      // 그 가운데 바로 판정할 것이 많아서 한 것
 };
 
+// 연결 하나와 객체 하나를 지금 판정하면 어떻게 되는지다(NetInterest::Explain).
+struct NetInterestWhy {
+    // 마지막 판정의 결과다. 묶음이 없는 것도 앞의 것이 남아 뜻이 있다.
+    bool isNear = false;
+    bool isLeaving = false;
+    uint32 leavingMs = 0; // 떠나기 시작한 뒤의 시간이다
+    // 묶음이나 반경이 바뀌어 다음 판정이 정한다. 아래는 비어 있다.
+    bool isPending = false;
+    uint32 root = 0;           // 0이면 묶음이 없다. 아래는 비어 있다
+    bool isEverywhere = false; // 자리를 몰라 어디서나 가깝다
+    double reach = 0.0;        // 묶음의 반경이다(cm)
+    uint32 widest = 0;         // 그것을 정한 구성원이다
+    bool isKept = false;       // 이미 가까워 반경의 NetInterestKeepScale배까지 남는다
+    // 시점마다의 거리다(cm). 수는 ViewsOf의 것이다.
+    double distances[NetMaxInterestViews] = {};
+    bool isInRange = false;
+    uint32 owned = 0;  // 이 연결이 소유한 구성원이다
+    uint32 pinned = 0; // 이 연결에 고정한 구성원이다
+    // 받는 중인 source가 구성원 target을 끌어온다.
+    uint32 source = 0;
+    uint32 target = 0;
+    bool isBlocked = false; // 뿌리의 자리에 있는 셀을 이 연결이 갖고 있지 않다
+    // 고정했거나 소유했거나, 막지 않았고 거리 안이거나 끌어온다.
+    bool isWanted = false;
+};
+
 // 어느 연결에 어느 Spatial 객체가 가까운지를 정한다(Docs/Design/GameNetworking 7.12–7.17절).
 // 객체를 번호와 자리로만 알고, 복제의 상태와 World를 모른다. NetServerReplication이 갖고 있다.
 //
@@ -300,6 +326,14 @@ public:
     ROCKS_NETREPLICATION_API void Judge(const NetInterestPass& pass,
                                         const NetInterestGates& gates) noexcept;
 
+    // 이 연결에서 이 객체가 왜 가깝거나 먼지다. 판정이 쓰는 함수로 구하고 아무것도 바꾸지 않는다.
+    // 자리와 시점은 마지막에 받은 것이다. 연결이 있어야 한다.
+    //
+    // isWanted와 isNear는 다를 수 있다. 들어오는 것은 늦어도 다음 전체 판정에서, 나가는 것은 떠남
+    // 지연이 지난 뒤의 전체 판정에서 바뀐다.
+    ROCKS_NETREPLICATION_API NetInterestWhy Explain(uint32 connection, uint32 index,
+                                                    const NetInterestGates& gates) const noexcept;
+
     // 가까움이 바뀌었거나 물려받은 객체를 번호 순으로 하나씩 주고 표시를 지운다. fn은 표시를 새로
     // 켜지 않는다.
     template <typename Fn>
@@ -376,6 +410,22 @@ public:
 
     bool IsEverywhere(uint32 root) const noexcept {
         return grid_.IsEverywhere(root);
+    }
+
+    // 묶음과 반경이 정해졌고 격자에 있는가. 격자의 빈 자리에는 앞에 그 번호를 쓰던 것의 값이 남아
+    // 있으므로 아니면 격자를 읽지 않는다.
+    ROCKS_NETREPLICATION_API bool IsReachKnown(uint32 root) const noexcept;
+
+    // 가장 큰 칸에 맞게 반경을 줄인 묶음인가. 다음 판정이 정할 묶음이면 거짓이다.
+    ROCKS_NETREPLICATION_API bool IsReachCut(uint32 root) const noexcept;
+
+    const NetInterestGrid& Grid() const noexcept {
+        return grid_;
+    }
+
+    // 마지막 Judge가 받은 NetInterestPass::nowMs다.
+    uint64 NowMs() const noexcept {
+        return nowMs_;
     }
 
     const NetInterestCounts& Counts() const noexcept {
@@ -495,6 +545,8 @@ private:
 
     // 여기부터는 판정이다(NetInterestJudge.cpp).
     void RefreshReach() noexcept;
+    // 묶음의 반경과 그것을 정한 구성원이다. 가장 큰 칸에 맞게 줄이기 앞의 값이다.
+    double WantedReach(uint32 root, uint32& widest) const noexcept;
     void PlaceRoot(uint32 root, double reach) noexcept;
     bool GatherInstant() noexcept;
     void StartInherited() noexcept;
@@ -519,10 +571,14 @@ private:
     void BringTarget(uint32 number, const Connection& connection, uint32 target,
                      const NetInterestGates& gates) noexcept;
     bool IsKept(const Connection& connection, uint32 root) const noexcept;
-    bool IsInRange(const Connection& connection, Span<const Vec3d> views, uint32 root) noexcept;
-    bool IsHeld(const Connection& connection, uint32 root) const noexcept;
-    bool IsBrought(uint32 number, const Connection& connection, uint32 root,
-                   const NetInterestGates& gates) const noexcept;
+    bool IsInRange(const Connection& connection, Span<const Vec3d> views,
+                   uint32 root) const noexcept;
+    // 이 묶음에서 이 연결에 고정했거나 이 연결이 소유한 구성원이다. 없으면 0이다.
+    uint32 FindPinned(const Connection& connection, uint32 root) const noexcept;
+    uint32 FindOwned(const Connection& connection, uint32 root) const noexcept;
+    // 이 묶음을 끌어오는 의존이다. 없으면 0이다.
+    uint32 FindBringer(uint32 number, const Connection& connection, uint32 root,
+                       const NetInterestGates& gates) const noexcept;
     bool IsBlocked(uint32 number, const Connection& connection, uint32 root,
                    const NetInterestGates& gates) const noexcept;
     uint8 Measure(const Connection& connection, uint32 root) const noexcept;

@@ -612,13 +612,17 @@ uint32 NetServerLevels::PublishedNumber(const Guid& key) const noexcept {
     return number != nullptr && levels_[*number - 1]->published ? *number : 0;
 }
 
+bool NetServerLevels::IsMissing(Peer& peer, NetServerLevelId id, bool isKept) const noexcept {
+    const Level* level = LevelOf(id);
+    return level != nullptr && level->published && !(isKept && peer.awaited[id.number - 1]) &&
+           !Holds(peer, level->key);
+}
+
 bool NetServerLevels::HasCells(uint32 connection, Span<const NetServerLevelId> levels,
                                bool isKept) const noexcept {
     Peer& peer = *PeerOf(connection);
     for (const NetServerLevelId id : levels) {
-        const Level* level = LevelOf(id);
-        if (level != nullptr && level->published && !(isKept && peer.awaited[id.number - 1]) &&
-            !Holds(peer, level->key)) {
+        if (IsMissing(peer, id, isKept)) {
             return false;
         }
     }

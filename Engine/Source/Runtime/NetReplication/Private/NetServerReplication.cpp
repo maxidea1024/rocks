@@ -1907,30 +1907,6 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
     }
 }
 
-bool NetServerReplication::CanSend(const Record& record, uint32 index) const noexcept {
-    if (record.held || record.paused || record.messageInFlight) {
-        return false;
-    }
-
-    switch (record.state) {
-    case NetRecordState::Creating:
-    case NetRecordState::Destroying:
-        // 하나만 보내고 결말을 기다린다.
-        return record.inFlight == 0;
-    case NetRecordState::Present:
-        // 처음 상태를 담지 않은 객체는 받는 쪽이 회차를 모른다.
-        return slots_[index].revision > record.sent ||
-               (record.rpcs && !record.rpcsStalled && !record.blocked &&
-                slots_[index].revision != 0);
-    case NetRecordState::None:
-    case NetRecordState::Paused: // record.paused로만 나타낸다
-    case NetRecordState::Binding:
-        break;
-    }
-
-    return false;
-}
-
 void NetServerReplication::Refresh(Connection& connection, uint32 index) noexcept {
     const Record& record = RecordOf(connection, index);
     const Slot& slot = slots_[index];
