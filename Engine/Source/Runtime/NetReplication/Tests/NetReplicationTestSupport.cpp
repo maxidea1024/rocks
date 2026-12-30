@@ -596,17 +596,36 @@ ClientSide::ClientSide(ReplicationTypes& types, const NetClientReplicationDesc& 
     context.stats = &stats;
 }
 
-void WritePacket(ServerSide& server, uint32 connection, TestPacket& packet, usize capacity,
-                 usize ledgerItems) noexcept {
+namespace {
+
+// write(writer)가 State frame을 쓰고 남은 것이 있는지 답한다.
+template <class Write>
+void FillPacket(TestPacket& packet, usize capacity, usize ledgerItems, Write&& write) noexcept {
     NetPacketWriter writer(Span<uint8>(packet.body, capacity), ledgerItems);
     writer.BeginFrame(NetFrameKind::Ping).WriteBits(0, 64);
     CHECK(writer.EndFrame() && writer.Body().Size() == TestLeadingBytes);
-    packet.more = server.replication.WriteState(connection, writer, server.context);
+    packet.more = write(writer);
     packet.bytes = writer.FrameCount() == 1 ? 0 : writer.Body().Size();
     packet.itemCount = 0;
     for (const NetPacketItem& item : writer.Items()) {
         packet.items[packet.itemCount++] = item;
     }
+}
+
+} // namespace
+
+void WritePacket(ServerSide& server, uint32 connection, TestPacket& packet, usize capacity,
+                 usize ledgerItems) noexcept {
+    FillPacket(packet, capacity, ledgerItems, [&](NetPacketWriter& writer) noexcept {
+        return server.replication.WriteState(connection, writer, server.context);
+    });
+}
+
+void WritePacketAs(ServerSide& server, uint32 worker, uint32 connection, TestPacket& packet,
+                   usize capacity) noexcept {
+    FillPacket(packet, capacity, TestLedgerItems, [&](NetPacketWriter& writer) noexcept {
+        return server.replication.WriteStateAs(worker, connection, writer, server.context);
+    });
 }
 
 ErrorCode ReadPacket(ClientSide& client, Span<const uint8> body) noexcept {
