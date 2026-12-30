@@ -19,6 +19,7 @@ class WorkerScheduler;
 namespace rocks::render {
 
 class RenderScene;
+class TerrainPolyteChoice;
 struct RenderViewResult;
 struct VirtualShadowMap;
 
@@ -45,6 +46,13 @@ struct VirtualShadowMeshRow {
     uint32 mirrored = 0;
 };
 
+// 그림자를 드리우는 지형 component 하나다. 늘 인스턴스 하나다.
+struct VirtualShadowTerrainRow {
+    // RenderTerrainTable의 행이다.
+    uint32 row = 0;
+    VirtualShadowCaster caster;
+};
+
 // 광원 하나에서 그림자를 드리우는 물체를 고르는 규칙이다. 뜻은 atlas
 // 그림자(Renderer::BuildShadows)와 같다.
 struct VirtualShadowCasterRules {
@@ -54,6 +62,11 @@ struct VirtualShadowCasterRules {
     UnbuiltCasterRule unbuilt = UnbuiltCasterRule::Draw;
     // 물체의 그리기 거리를 재는 화면이다. 비었으면 거리로 빼지 않는다.
     Span<const RenderViewResult> distanceViews;
+    // 지형도 고르는가(TerrainRenderSettings::allowShadows)다. 지형은 굽지 않은 정적 물체라
+    // casters가 Baked이거나 unbuilt가 Draw가 아니면 빠진다.
+    bool terrain = false;
+    // Polyte의 메시가 지형을 대신하는 행을 뺀다. null이면 모두 지형으로 그린다.
+    const TerrainPolyteChoice* terrainPolyte = nullptr;
 };
 
 // 광원 하나가 그릴 물체를 고른다. 광원마다 Collect를 부르고 결과를 쓴 뒤 다음 광원에 다시 쓴다.
@@ -96,6 +109,11 @@ public:
         return meshCasters_.View();
     }
 
+    // 지형으로 그리는 component다(행의 오름차순). 머티리얼은 아직 보지 않았다.
+    Span<const VirtualShadowTerrainRow> TerrainRows() const noexcept {
+        return terrainRows_.View();
+    }
+
 private:
     struct Row {
         uint32 row = 0;
@@ -107,6 +125,8 @@ private:
                             const VirtualShadowCasterRules& rules,
                             Span<const uint32> rows) noexcept;
     Result<void> Append(const Row& entry) noexcept;
+    Result<void> SelectTerrain(Span<const VirtualShadowMap> maps,
+                               const VirtualShadowCasterRules& rules) noexcept;
 
     Allocator* allocator_;
     const RenderScene* scene_;
@@ -120,6 +140,7 @@ private:
     Array<VirtualShadowCaster> polyteCasters_;
     Array<VirtualShadowMeshRow> meshRows_;
     Array<VirtualShadowCaster> meshCasters_;
+    Array<VirtualShadowTerrainRow> terrainRows_;
 };
 
 } // namespace rocks::render

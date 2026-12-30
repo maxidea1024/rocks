@@ -103,9 +103,9 @@ void PackExternalGpuSceneEntry(const GpuSceneExternalEntry& entry,
         255u + 255u * GpuSceneWireframeGreenScale + 255u * GpuSceneWireframeBlueScale;
     out[GpuSceneActorFloat4] = {static_cast<float>(actor.x), static_cast<float>(actor.y),
                                 static_cast<float>(actor.z), static_cast<float>(white)};
-    // 바깥 행은 WPO를 늘 평가하고 자르지 않는다(53.5절).
-    out[GpuSceneWorldOffsetFloat4] = {};
-    out[GpuSceneBoundsPadFloat4] = {};
+    // 바깥 행은 거리로 WPO를 끄지 않는다(53.5절).
+    out[GpuSceneWorldOffsetFloat4] = {entry.worldOffsetExtent, 0.0f, 0.0f, 0.0f};
+    out[GpuSceneBoundsPadFloat4] = {entry.worldOffsetExtent, 0.0f, 0.0f, 0.0f};
 }
 
 } // namespace

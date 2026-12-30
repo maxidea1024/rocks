@@ -29,25 +29,26 @@
 struct ShadowDepthVaryings {
     VertexInputVaryings vertex;
 #if VIRTUAL_SHADOW_POOL_FORMAT
-    // PackVirtualShadowMeshTarget의 word 셋이다. atlas면 0이다. TEXCOORD15는 이 pass에서 비어 있다(StaticMeshVertexInput.rsh의
+    // PackVirtualShadowMeshTarget의 word 넷이다. atlas면 0이다. TEXCOORD15는 이 pass에서 비어 있다(StaticMeshVertexInput.rsh의
     // 배치).
-    nointerpolation uint3 target : TEXCOORD15;
+    nointerpolation uint4 target : TEXCOORD15;
 #endif
 };
 
 ShadowDepthVaryings ShadowDepthVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     ShadowDepthVaryings varyings;
+    uint vertexInstance = instanceId;
 #if VIRTUAL_SHADOW_POOL_FORMAT
     VirtualShadowTarget target = (VirtualShadowTarget)0;
-    varyings.target = uint3(0u, 0u, 0u);
+    varyings.target = uint4(0u, 0u, 0u, 0u);
     if (shadowPool.x != 0u) {
-        target = LoadVirtualShadowMeshTarget(instanceId);
+        target = LoadVirtualShadowMeshTarget(instanceId, vertexInstance);
         varyings.target = PackVirtualShadowMeshTarget(target);
         UseVirtualShadowMaterialView(target.window);
     }
 #endif
 
-    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
+    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, vertexInstance);
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
     float4 clip = float4(0.0, 0.0, 0.0, 1.0);

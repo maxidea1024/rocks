@@ -111,7 +111,7 @@ struct ReferenceBench : CasterBench {
         draws.Begin(Vec3d());
         for (const uint32 light : order) {
             if (!Collect(light, rows) ||
-                !draws.AddLight(lights.maps, light, none.View(), *casters)) {
+                !draws.AddLight(lights.maps, light, 0, none.View(), *casters)) {
                 return false;
             }
         }
@@ -172,10 +172,15 @@ WindowPages PagesOf(uint32 word) noexcept {
 }
 
 // 물체의 상자 안의 점이 떨어지는 페이지는, 그리는 페이지면 꼭 어느 창에 든다. 창은 그 층을 그리는
-// 페이지에 딱 맞고, 창의 크기가 자리의 번호와 맞는다.
+// 페이지에 딱 맞고, 창의 크기가 자리의 번호와 맞는다. 정점이 옮겨지는 물체는 상자가 최대 변위만큼
+// 넓다.
 TEST(VirtualShadowMeshReference_CoversEveryTouchedPage) {
     ReferenceBench bench;
     REQUIRE(bench.ready && bench.MarkAll(true) && bench.RunPages() && bench.BuildDraws());
+    for (uint32 row = 0; row < InstanceCount; ++row) {
+        bench.EntryOf(row)[GpuSceneBoundsPadFloat4].x = 40.0f * static_cast<float>(row);
+    }
+
     REQUIRE(bench.Build() && !bench.items.IsEmpty());
     const Span<const VirtualShadowMap> maps = bench.lights.maps.Maps();
     uint32 certain = 0;
@@ -226,6 +231,7 @@ TEST(VirtualShadowMeshReference_CoversEveryTouchedPage) {
             &bench.values[usize{gpuRow} * GpuSceneInstanceFloat4Count];
         const shader::ShaderFloat4& position = entry[GpuSceneCurrentPositionFloat4];
         const shader::ShaderFloat4& extent = entry[GpuSceneBoundsExtentFloat4];
+        const float pad = entry[GpuSceneBoundsPadFloat4].x;
         const shader::ShaderFloat4& center = entry[GpuSceneBoundsCenterFloat4];
         const uint32 layer = (candidate.row & polyte_layout::PolyteDrawsStatic) != 0
                                  ? VirtualShadowPoolStaticLayer
@@ -233,11 +239,11 @@ TEST(VirtualShadowMeshReference_CoversEveryTouchedPage) {
         for (uint32 sample = 0; sample < 64; ++sample) {
             // 회전도 배율도 없는 물체다. 위치의 나머지는 행렬 열의 w에 있다.
             const Vec3d point(position.x + entry[GpuSceneCurrentMatrixFloat4].w + center.x +
-                                  extent.x * random.NextFloatInRange(-1.0f, 1.0f),
+                                  (extent.x + pad) * random.NextFloatInRange(-1.0f, 1.0f),
                               position.y + entry[GpuSceneCurrentMatrixFloat4 + 1].w + center.y +
-                                  extent.y * random.NextFloatInRange(-1.0f, 1.0f),
+                                  (extent.y + pad) * random.NextFloatInRange(-1.0f, 1.0f),
                               position.z + entry[GpuSceneCurrentMatrixFloat4 + 2].w + center.z +
-                                  extent.z * random.NextFloatInRange(-1.0f, 1.0f));
+                                  (extent.z + pad) * random.NextFloatInRange(-1.0f, 1.0f));
             for (uint32 bit = 0; bit < 32; ++bit) {
                 const uint32 number = light.firstMap + bit;
                 if ((candidate.maps >> bit & 1u) == 0) {
@@ -353,7 +359,7 @@ TEST(VirtualShadowMeshReference_HonorsDrawDistance) {
     for (uint32 viewed = 0; viewed < 2; ++viewed) {
         bench.draws.Begin(Vec3d());
         REQUIRE(bench.Collect(bench.lights.sun, rows));
-        REQUIRE(bench.draws.AddLight(bench.lights.maps, bench.lights.sun,
+        REQUIRE(bench.draws.AddLight(bench.lights.maps, bench.lights.sun, 0,
                                      cameras.View().Left(viewed), *bench.casters));
         REQUIRE(bench.draws.Finish(bench.scene.scene));
         VirtualShadowMeshReferenceInputs inputs = bench.Inputs();
@@ -403,8 +409,8 @@ TEST(VirtualShadowMeshInputs_LayOutTheUpload) {
     cameras[0].view.cameraLocation = Vec3d(10.0, 20.0, 30.0);
     bench.draws.Begin(Vec3d(1.0, 2.0, 3.0));
     REQUIRE(bench.Collect(bench.lights.lamp, rows));
-    REQUIRE(
-        bench.draws.AddLight(bench.lights.maps, bench.lights.lamp, cameras.View(), *bench.casters));
+    REQUIRE(bench.draws.AddLight(bench.lights.maps, bench.lights.lamp, 0, cameras.View(),
+                                 *bench.casters));
     REQUIRE(bench.draws.Finish(bench.scene.scene));
     Array<VirtualShadowMeshTemplate> templates(bench.scene.allocator);
     for (uint32 draw = 0; draw < bench.draws.Draws().Size(); ++draw) {

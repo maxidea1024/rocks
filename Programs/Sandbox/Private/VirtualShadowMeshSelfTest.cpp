@@ -7,19 +7,16 @@
 #include "PolyteTestRenderer.h"
 #include "PolyteTestShape.h"
 #include "SandboxShaders.h"
+#include "VirtualShadowTestPass.h"
 #include "VirtualShadowTestStage.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Quaternion.h>
-#include <Core/Memory/UniquePtr.h>
-#include <Core/Move.h>
 #include <RenderBase/PipelineCache.h>
 #include <RenderBase/PipelineStatePresets.h>
-#include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/ShaderSet.h>
-#include <RenderBase/SharedConstantBindings.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
@@ -32,11 +29,7 @@
 #include <Renderer/VirtualShadowMeshReference.h>
 #include <Renderer/VirtualShadowPagesGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
-#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
-#include <RendererShaders/VirtualShadowShaderParameters.h>
-#include <RendererShaders/VirtualShadowShaderParameters.shaderparams.h>
-#include <RendererShaders/VirtualShadowShaderTypes.h>
 #include <Shared/GpuSceneLayout.h>
 #include <Shared/InstanceGroupLayout.h>
 #include <Shared/PolyteCullLayout.h>
@@ -74,8 +67,6 @@ constexpr uint32 MissingDraw = 4;
 constexpr uint32 DrawCount = 5;
 constexpr uint32 SlotCount = DrawCount * VirtualShadowMeshWindowSizes;
 constexpr uint32 DrawLists[] = {0, 1, 2, 3, 4};
-constexpr uint32 WindowPages[VirtualShadowMeshWindowSizes] = {
-    VirtualShadowSmallWindowPages, VirtualShadowMiddleWindowPages, VirtualShadowLargeWindowPages};
 
 // 가운데는 PolytePlace(0, 0)에서 잰 자리(cm)다.
 struct MeshInstance {
@@ -109,70 +100,31 @@ const MeshInstance MeshInstances[] = {
 constexpr uint32 InstanceCount = sizeof(MeshInstances) / sizeof(MeshInstances[0]);
 static_assert(InstanceCount <= PolyteShadowExpectation::MaxSpheres);
 
-bool IsPoolResource(const shader::ShaderBindingResource& resource) noexcept {
-    return resource.structId ==
-           shader::ShaderParameterLayoutOf<render::VirtualShadowDrawParameters>().structId;
-}
-
-bool IsMeshResource(const shader::ShaderBindingResource& resource) noexcept {
-    return !IsPoolResource(resource);
-}
-
-graphics::PipelineBindingNames BindingNames() noexcept {
-    graphics::PipelineBindingNames names;
-    names.bufferViews[0] = "sceneResources_instanceData";
-    names.bufferViews[1] = "sceneResources_instanceIndices";
-    names.bufferViews[2] = render::VirtualShadowMapsName;
-    names.bufferViews[3] = render::VirtualShadowTableName;
-    names.writableTextures[0] = render::VirtualShadowDepthsName;
-    return names;
-}
-
 // 그리는 pass 하나의 값이다.
 struct DrawRecord {
     graphics::PipelineHandle upright;
     graphics::PipelineHandle mirrored;
-    const render::SharedConstantSlotMap* slotMap = nullptr;
-    const render::ShaderResourceMap* meshMap = nullptr;
-    const render::ShaderResourceMap* poolMap = nullptr;
-    const render::SharedConstantBindings* bindings = nullptr;
-    const render::MeshPassParameters* mesh = nullptr;
-    const render::VirtualShadowDrawParameters* pool = nullptr;
+    VirtualShadowTestPassValues values;
     render::GraphBuffer vertices;
     render::GraphBuffer indices;
-    render::GraphBuffer arguments;
-    uint32* failures = nullptr;
 };
 
 void ExecuteDraws(render::GraphPassContext& pass, const DrawRecord& record) noexcept {
     graphics::CommandContext& commands = pass.Commands();
     for (uint32 size = 0; size < VirtualShadowMeshWindowSizes; ++size) {
-        const uint32 texels = WindowPages[size] * VirtualShadowPageTexels;
-        graphics::Viewport viewport;
-        viewport.width = static_cast<float>(texels);
-        viewport.height = static_cast<float>(texels);
-        graphics::ScissorRect scissor;
-        scissor.width = texels;
-        scissor.height = texels;
-        commands.SetViewport(viewport);
-        commands.SetScissor(scissor);
+        VirtualShadowTestPass::SetWindow(commands, size);
         for (uint32 draw = 0; draw < DrawCount; ++draw) {
             const uint32 slot = draw * VirtualShadowMeshWindowSizes + size;
             const bool mirrored = draw >= MirroredDraw && draw < MissingDraw;
             commands.SetPipeline(mirrored ? record.mirrored : record.upright);
-            const render::MeshDrawConstants constants{0, 0, slot << VirtualShadowMeshDrawShift, 0};
-            if (!record.bindings->Apply(commands, *record.slotMap) ||
-                !pass.SetParameters(*record.meshMap, record.mesh) ||
-                !pass.SetParameters(*record.poolMap, record.pool) ||
-                !commands.SetDrawConstants(graphics::DrawConstantBytes(constants))) {
-                ++*record.failures;
+            if (!VirtualShadowTestPass::Bind(pass, record.values, slot, {})) {
                 continue;
             }
 
             const graphics::VertexBufferBinding stream{pass.Buffer(record.vertices), 0};
             commands.SetVertexBuffers(0, Span<const graphics::VertexBufferBinding>(&stream, 1));
             commands.SetIndexBuffer(pass.Buffer(record.indices), graphics::IndexFormat::UInt32, 0);
-            commands.DrawIndexedIndirect(pass.Buffer(record.arguments),
+            commands.DrawIndexedIndirect(pass.Buffer(record.values.list.arguments),
                                          render::VirtualShadowMeshArgumentOffset(slot));
         }
     }
@@ -182,11 +134,10 @@ class MeshRun {
 public:
     MeshRun(PolyteTestLog& test, graphics::Device& device, Allocator& allocator,
             render::ShaderSet& shaders) noexcept
-        : test_(test), allocator_(allocator), shaders_(shaders),
-          renderer_(test, device, allocator, shaders), stage_(test, renderer_, allocator),
-          meshes_(allocator), shape_(allocator), scene_(allocator), candidates_(allocator),
-          words_(allocator), table_(allocator), flags_(allocator), items_(allocator),
-          expected_(allocator) {
+        : test_(test), shaders_(shaders), renderer_(test, device, allocator, shaders),
+          stage_(test, renderer_, allocator), pass_(test, allocator), meshes_(allocator),
+          shape_(allocator), scene_(allocator), candidates_(allocator), words_(allocator),
+          table_(allocator), flags_(allocator), items_(allocator), expected_(allocator) {
     }
 
     bool Open() noexcept;
@@ -197,7 +148,6 @@ public:
     void Close() noexcept;
 
 private:
-    bool OpenShaders() noexcept;
     bool AddScene() noexcept;
     bool BuildCandidates() noexcept;
     bool AddPasses(const render::SceneGpuFrame& frame) noexcept;
@@ -209,16 +159,11 @@ private:
     void CompareList() noexcept;
 
     PolyteTestLog& test_;
-    Allocator& allocator_;
     render::ShaderSet& shaders_;
     PolyteTestRenderer renderer_;
     VirtualShadowTestStage stage_;
+    VirtualShadowTestPass pass_;
     render::VirtualShadowMeshGpu meshes_;
-    uint32 vertexEntry_ = 0;
-    uint32 pixelEntry_ = 0;
-    render::SharedConstantSlotMap slotMap_;
-    UniquePtr<render::ShaderResourceMap> meshMap_;
-    UniquePtr<render::ShaderResourceMap> poolMap_;
     PolyteTestShape shape_;
     Array<ShaderFloat4> scene_;
     ShaderFloat4 groups_[render::InstanceGroupFloat4Count] = {};
@@ -248,46 +193,8 @@ private:
     uint32 sizes_[VirtualShadowMeshWindowSizes] = {};
 };
 
-bool MeshRun::OpenShaders() noexcept {
-    const uint64 vertexInput = render::StaticMeshVertexInputName.hash;
-    auto vertex = shaders_.FindEntry(render::VirtualShadowDepthVertexType.hash, vertexInput);
-    auto pixel = shaders_.FindEntry(render::VirtualShadowDepthPixelType.hash, vertexInput);
-    if (!test_.Check(vertex && pixel, "the mesh depth shaders are in the engine set")) {
-        return false;
-    }
-
-    vertexEntry_ = vertex.Value();
-    pixelEntry_ = pixel.Value();
-    const shader::ShaderBindingLayout* const stages[] = {shaders_.BindingLayout(vertexEntry_),
-                                                         shaders_.BindingLayout(pixelEntry_)};
-    const char* reason = nullptr;
-    auto slotMap = render::SharedConstantSlotMap::Build(shaders::Host().SharedConstantSlots(),
-                                                        stages, &reason);
-    auto mesh = render::ShaderResourceMap::Build(
-        allocator_, shader::ShaderParameterLayoutOf<render::MeshPassParameters>(), stages,
-        BindingNames(), &reason, &IsPoolResource);
-    auto pool = render::ShaderResourceMap::Build(
-        allocator_, shader::ShaderParameterLayoutOf<render::VirtualShadowDrawParameters>(), stages,
-        BindingNames(), &reason, &IsMeshResource);
-    if (!test_.Check(slotMap && mesh && pool, "the mesh depth shaders have their resources")) {
-        printf("    %s\n", reason != nullptr ? reason : "no reason");
-        return false;
-    }
-
-    slotMap_ = slotMap.Value();
-    auto meshMap = UniquePtr<render::ShaderResourceMap>::TryMake(allocator_, Move(mesh.Value()));
-    auto poolMap = UniquePtr<render::ShaderResourceMap>::TryMake(allocator_, Move(pool.Value()));
-    if (!test_.Check(meshMap && poolMap, "the resource maps allocate")) {
-        return false;
-    }
-
-    meshMap_ = Move(meshMap.Value());
-    poolMap_ = Move(poolMap.Value());
-    return true;
-}
-
 bool MeshRun::Open() noexcept {
-    return stage_.Open(shaders_) && OpenShaders() &&
+    return stage_.Open(shaders_) && pass_.Open(shaders_, render::StaticMeshVertexInputName.hash) &&
            test_.Check(meshes_.Open(shaders_).IsOk(), "the mesh list shaders open") &&
            test_.Check(shape_.MakeSphere(64, 128) && AddScene(), "the instances are written");
 }
@@ -407,64 +314,22 @@ bool MeshRun::AddDraws(const render::SceneGpuFrame& frame,
     attribute.format = graphics::VertexFormat::Float3;
     graphics::VertexStream stream;
     stream.stride = sizeof(Vec3);
-    render::GraphicsPipelineRequest request;
-    request.set = &shaders_;
-    request.vertexEntry = vertexEntry_;
-    request.pixelEntry = pixelEntry_;
-    request.state.layout.attributes = Span<const graphics::VertexAttribute>(&attribute, 1);
-    request.state.layout.streams = Span<const graphics::VertexStream>(&stream, 1);
-    request.state.topology = graphics::PrimitiveTopology::TriangleList;
-    request.state.raster = render::BackFaceCull();
-    request.state.drawConstantBytes = sizeof(render::MeshDrawConstants);
-    request.state.bindings = BindingNames();
-    auto upright = frame.cache.FindOrCreate(request);
-    request.state.raster = render::FrontFaceCull();
-    auto mirrored = frame.cache.FindOrCreate(request);
-    if (!test_.Check(upright && mirrored, "the mesh depth pipelines are created")) {
+    const Span<const graphics::VertexAttribute> attributes(&attribute, 1);
+    const Span<const graphics::VertexStream> streams(&stream, 1);
+    auto upright = pass_.FindPipeline(frame.cache, attributes, streams, render::BackFaceCull());
+    auto mirrored = pass_.FindPipeline(frame.cache, attributes, streams, render::FrontFaceCull());
+    if (!test_.Check(upright && mirrored, "the mesh depth pipelines are created") ||
+        !pass_.MakeValues(graph, pages, list, scene, stage_.Bindings(), record.values)) {
         return false;
     }
 
-    graphics::TextureViewDesc depthsDesc;
-    depthsDesc.dimension = graphics::TextureViewDimension::Texture2DArray;
-    depthsDesc.mipCount = 1;
-    depthsDesc.access = graphics::ViewAccess::ReadWrite;
-    graphics::BufferViewDesc tableDesc;
-    tableDesc.kind = graphics::BufferViewKind::Raw;
-    auto depths = graph.CreateTextureView(pages.depths, depthsDesc);
-    auto table = graph.CreateBufferView(pages.table, tableDesc);
-    auto* const mesh = graph.AllocateParameters<render::MeshPassParameters>();
-    auto* const pool = graph.AllocateParameters<render::VirtualShadowDrawParameters>();
-    if (!test_.Check(depths && table && mesh != nullptr && pool != nullptr,
-                     "the draw resources are made")) {
-        return false;
-    }
-
-    mesh->sceneResources.instanceData.view = scene;
-    mesh->sceneResources.instanceIndices.view = list.instances;
-    pool->virtualShadowMaps.view = pages.maps;
-    pool->virtualShadowTable.view = table.Value();
-    pool->virtualShadowDepths.view = depths.Value();
     record.upright = upright.Value();
     record.mirrored = mirrored.Value();
-    record.slotMap = &slotMap_;
-    record.meshMap = meshMap_.Get();
-    record.poolMap = poolMap_.Get();
-    record.bindings = &stage_.Bindings();
-    record.mesh = mesh;
-    record.pool = pool;
-    record.arguments = list.arguments;
-    record.failures = &drawFailures_;
-    constexpr uint32 LargestWindow = VirtualShadowLargeWindowPages * VirtualShadowPageTexels;
+    record.values.failures = &drawFailures_;
     render::GraphPassAccesses accesses(graph);
-    accesses.EmptyTarget({LargestWindow, LargestWindow})
-        .Buffer(record.vertices, graphics::ResourceAccess::VertexOrIndex)
-        .Buffer(record.indices, graphics::ResourceAccess::VertexOrIndex)
-        .Buffer(record.arguments, graphics::ResourceAccess::IndirectArgs)
-        .BufferView(scene, graphics::ResourceAccess::SrvGraphics)
-        .BufferView(list.instances, graphics::ResourceAccess::SrvGraphics)
-        .BufferView(pages.maps, graphics::ResourceAccess::SrvGraphics)
-        .BufferView(table.Value(), graphics::ResourceAccess::SrvGraphics)
-        .TextureView(depths.Value(), graphics::ResourceAccess::UavGraphics);
+    VirtualShadowTestPass::Declare(accesses, record.values);
+    accesses.Buffer(record.vertices, graphics::ResourceAccess::VertexOrIndex)
+        .Buffer(record.indices, graphics::ResourceAccess::VertexOrIndex);
     auto added = graph.AddPass(
         DrawPassName, render::GraphPassKind::Raster, render::GraphPassFlags::None, accesses,
         [record](render::GraphPassContext& pass) noexcept { ExecuteDraws(pass, record); });

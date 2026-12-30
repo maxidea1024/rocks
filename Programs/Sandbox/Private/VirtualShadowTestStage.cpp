@@ -32,6 +32,22 @@ constexpr uint32 MaxMarkSide = 4;
 // 4에 여유를 둔다.
 constexpr double SmallCasterTexels = 8.0;
 
+class SphereCheck final : public VirtualShadowPageCheck {
+public:
+    SphereCheck(Span<const PolyteShadowSphere> spheres, PolyteShadowTally& tally) noexcept
+        : spheres_(spheres), tally_(tally) {
+    }
+
+    void Check(const VirtualShadowTestPage& page) noexcept override {
+        const PolyteShadowExpectation expected(page.map, page.mip, spheres_);
+        expected.Compare(page.page, page.layer, page.texels, page.rowTexels, tally_);
+    }
+
+private:
+    Span<const PolyteShadowSphere> spheres_;
+    PolyteShadowTally& tally_;
+};
+
 } // namespace virtual_shadow_test_stage
 
 VirtualShadowTestStage::VirtualShadowTestStage(PolyteTestLog& log, PolyteTestRenderer& renderer,
@@ -202,8 +218,7 @@ bool VirtualShadowTestStage::EndPages(const render::SceneGpuFrame& frame) noexce
                        "the page frame ends");
 }
 
-void VirtualShadowTestStage::Compare(Span<const PolyteShadowSphere> spheres,
-                                     PolyteShadowTally& tally) noexcept {
+uint32 VirtualShadowTestStage::VisitPages(VirtualShadowPageCheck& check) noexcept {
     using namespace virtual_shadow_test_stage;
     const uint32 row = render::VirtualShadowPoolRowPages(PoolPages);
     const usize width = usize{row} * VirtualShadowPageTexels;
@@ -215,7 +230,7 @@ void VirtualShadowTestStage::Compare(Span<const PolyteShadowSphere> spheres,
         renderer_.ReadTexture(pages_.Depths(), Span<uint8>(reinterpret_cast<uint8*>(depths_.Data()),
                                                            depths_.Size() * sizeof(uint32)));
     if (!test_.Check(read, "the pool reads back")) {
-        return;
+        return 0;
     }
 
     const Span<const render::VirtualShadowMap> maps = maps_.Maps();
@@ -251,21 +266,28 @@ void VirtualShadowTestStage::Compare(Span<const PolyteShadowSphere> spheres,
                           : 0u;
         }
 
-        const PolyteShadowExpectation expected(maps[number], mip, spheres);
         for (uint32 layer = 0; layer < VirtualShadowPoolLayers; ++layer) {
             const uint32* const texels =
                 &depths_[layerTexels * layer + usize{page / row} * VirtualShadowPageTexels * width +
                          usize{page % row} * VirtualShadowPageTexels];
-            expected.Compare(IntVec2(static_cast<int32>(x), static_cast<int32>(y)), layer, texels,
-                             width, tally);
+            check.Check({maps[number], mip, IntVec2(static_cast<int32>(x), static_cast<int32>(y)),
+                         layer, texels, width});
         }
     }
+
+    (void)test_.Check(broken == 0 && wanted == 0, "each requested page is in the pool");
+    return used;
+}
+
+void VirtualShadowTestStage::Compare(Span<const PolyteShadowSphere> spheres,
+                                     PolyteShadowTally& tally) noexcept {
+    virtual_shadow_test_stage::SphereCheck check(spheres, tally);
+    const uint32 used = VisitPages(check);
 
     printf("    %s %s: %u pages, %u texels, %u covered (%u static), %u voxels with %u holes, "
            "%u in front of the near plane, wrong %u\n",
            test_.backend, test_.area, used, tally.texels, tally.covered, tally.coveredStatic,
            tally.voxels, tally.holes, tally.clamped, tally.wrong);
-    (void)test_.Check(broken == 0 && wanted == 0, "each requested page is in the pool");
     (void)test_.Check(tally.wrong == 0, "the depth of each page matches the spheres");
 }
 

@@ -6,7 +6,9 @@
 #include <Renderer/InstanceVisibility.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RenderScene.h>
+#include <Renderer/RenderTerrainTable.h>
 #include <Renderer/ShadowCasterLists.h>
+#include <Renderer/TerrainDraws.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Shared/PolyteCullLayout.h>
 
@@ -57,7 +59,7 @@ VirtualShadowCasters::VirtualShadowCasters(Allocator& allocator, const RenderSce
                                            const PolyteRowSource& polyte) noexcept
     : allocator_(&allocator), scene_(&scene), source_(&polyte), rows_(allocator),
       groupRows_(allocator), chunks_(allocator), chunkMaps_(allocator), polyteCasters_(allocator),
-      meshRows_(allocator), meshCasters_(allocator) {
+      meshRows_(allocator), meshCasters_(allocator), terrainRows_(allocator) {
 }
 
 Result<void> VirtualShadowCasters::SelectRows(Span<const VirtualShadowMap> maps,
@@ -145,6 +147,41 @@ Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
                                              : meshRows_.TryPushBack(mesh);
 }
 
+Result<void> VirtualShadowCasters::SelectTerrain(Span<const VirtualShadowMap> maps,
+                                                 const VirtualShadowCasterRules& rules) noexcept {
+    if (!rules.terrain || rules.casters == ShadowCasterSet::Baked ||
+        rules.unbuilt != UnbuiltCasterRule::Draw) {
+        return Result<void>::Success();
+    }
+
+    const RenderTerrainTable& table = scene_->Terrains();
+    for (uint32 row = 0; row < table.RowCount(); ++row) {
+        if (!TerrainRowCastsShadow(table, row, rules.terrainPolyte)) {
+            continue;
+        }
+
+        const BoxSphereBounds<double>& bounds = table.Desc(row).bounds;
+        // 정점이 상자의 구석에서 축마다 이만큼까지 옮겨진다.
+        const double reach = double{table.WorldOffsetExtent(row)} * math::Sqrt(3.0);
+        const uint32 touched =
+            VirtualShadowMapsTouching(maps, bounds.origin, bounds.sphereRadius + reach);
+        if (touched == 0) {
+            continue;
+        }
+
+        const uint32 flags =
+            (table.HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u) |
+            (table.WorldOffsetActive(row) ? 0u : polyte_layout::PolyteDrawsStatic);
+        if (auto pushed = terrainRows_.TryPushBack(
+                VirtualShadowTerrainRow{row, {table.GpuRow(row) | flags, touched}});
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
                                            const VirtualShadowCasterRules& rules,
                                            Span<const uint32> rows,
@@ -154,6 +191,7 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
     polyteCasters_.Clear();
     meshRows_.Clear();
     meshCasters_.Clear();
+    terrainRows_.Clear();
     Result<void> status = SelectRows(maps, rules, rows);
     if (status) {
         status = SelectVirtualShadowInstances(*scene_, maps, rules.distanceViews, groupRows_.View(),
@@ -164,10 +202,15 @@ Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
         status = Append(rows_[index]);
     }
 
+    if (status) {
+        status = SelectTerrain(maps, rules);
+    }
+
     if (!status) {
         polyteCasters_.Clear();
         meshRows_.Clear();
         meshCasters_.Clear();
+        terrainRows_.Clear();
     }
 
     return status;

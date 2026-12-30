@@ -43,6 +43,9 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowLayerShift = 24u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowMipShift = 25u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshWindowMipMask = 7u;
 
+// ---- 지형의 깊이를 광원에서 멀어지는 쪽으로 미는 거리(cm)다(UE LandscapeProxy.h의 NonNaniteVirtualShadowMapConstantDepthBias) ----
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowTerrainPush = 150u;
+
 // ---- 고른 항목(정렬하기 전): 자리, GPU Scene 행, 창의 word 둘 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMeshItemWords = 4u;
 

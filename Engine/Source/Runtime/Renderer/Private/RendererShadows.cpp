@@ -563,15 +563,11 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
         range.staticCasterCount =
             static_cast<uint32>(shadows_.staticCasters.Size()) - range.staticCasterOffset;
-        // 입자는 정렬하지 않고, 거리 컬링은 이 그림자를 보는 view의 카메라로 한다(53.13절 — UE
-        // 그림자 view도 카메라 view의 원점을 지킨다). local 그림자를 view 여럿이 같이 쓰면 첫
-        // view다.
+        // local 그림자를 view 여럿이 같이 쓰면 첫 view의 입자 목록이다.
         const uint32 particleView = setup.kind == ShadowViewKind::Cascade
                                         ? setup.viewIndex
                                         : static_cast<uint32>(distanceGroup.firstView);
-        const RenderView& camera = Views()[particleView].view;
-        particles_.BeginView(ParticleSortView{camera.cameraLocation, ViewForwardOf(camera), false,
-                                              camera.lodDistanceFactor, camera.viewToClip});
+        particles_.BeginView(ShadowParticleSortView(Views()[particleView].view));
         // 정적 몫 → 움직임 몫 순으로 pass마다 묶음을 붙인다.
         const auto append = [&](MeshPass pass, uint32& offset, uint32& count,
                                 uint32& staticCount) noexcept -> Result<void> {

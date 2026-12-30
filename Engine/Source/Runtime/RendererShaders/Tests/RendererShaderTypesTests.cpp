@@ -753,7 +753,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 타입은 열이다(10.6절).
         usize polyteCombinations;
         // 가상 그림자의 CS 열하나, Polyte를 풀에 그리는 VS·PS 넷, Polyte culling CS 셋의 가상
-        // 그림자 판, 보통 메시의 CS 셋, 메시 정점 입력 다섯마다의 VS·PS다(VirtualShadows 3·5장).
+        // 그림자 판, 보통 메시의 CS 셋, 메시 정점 입력 다섯과 지형의 VS·PS다(VirtualShadows 3·5장).
         // Polyte와 같은 형식에만 있다.
         usize virtualShadowCombinations;
         usize heterogeneousVolumeCombinations;
@@ -770,7 +770,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 32, 23, 47, 18, 31, 13, 2, 23, 6, 11},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 32, 23, 47, 18, 33, 13, 2, 23, 6, 11},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
@@ -1918,18 +1918,17 @@ TEST(RendererShaders_ShadowMaterialStorage) {
     }
 }
 
-// 가상 그림자의 엔진 그림자 셰이더는 메시 정점 입력마다, 풀이 있는 형식에만 있다
-// (Docs/Design/VirtualShadows 5.5절). 지형과 입자는 저마다의 셰이더를 쓴다.
+// 가상 그림자의 엔진 그림자 셰이더는 메시와 지형의 정점 입력마다, 풀이 있는 형식에만 있다
+// (Docs/Design/VirtualShadows 5.5절). 입자는 머티리얼의 셰이더로 그린다.
 TEST(RendererShaders_VirtualShadowDepthFilter) {
     const shader::ShaderTypeDesc* const types[] = {
         FindType(render::VirtualShadowDepthVertexType.name),
         FindType(render::VirtualShadowDepthPixelType.name)};
     const uint64 meshes[] = {
-        render::StaticMeshVertexInputName.hash, render::SkinnedMeshVertexInputName.hash,
+        render::StaticMeshVertexInputName.hash,       render::SkinnedMeshVertexInputName.hash,
         render::SkinnedMeshMorphVertexInputName.hash, render::SkinnedMeshClothVertexInputName.hash,
-        render::SplineMeshVertexInputName.hash};
-    const uint64 others[] = {render::TerrainVertexInputName.hash,
-                             render::PolyteVertexInputName.hash};
+        render::SplineMeshVertexInputName.hash,       render::TerrainVertexInputName.hash};
+    const uint64 others[] = {render::PolyteVertexInputName.hash};
     for (const shader::ShaderTypeDesc* const type : types) {
         REQUIRE(type != nullptr && type->shouldCompile != nullptr);
         for (const uint64 mesh : meshes) {

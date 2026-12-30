@@ -756,6 +756,13 @@ public:
     void ApplyTerrains(const SceneChangeList& changes, RenderMaterialTable& materials,
                        GpuScene& gpuScene) noexcept;
 
+    // 지형의 최대 WPO 변위를 GPU 행에 적는다(RenderTerrainTable::UpdateWorldOffsets). 머티리얼의
+    // 변화까지 적용한 뒤, GpuScene::Update 앞에 부른다.
+    void UpdateTerrainWorldOffsets(const RenderMaterialTable& materials,
+                                   GpuScene& gpuScene) noexcept {
+        terrains_.UpdateWorldOffsets(materials, gpuScene);
+    }
+
     // 가상 텍스처에 그리는 지형이다(Docs/Design/VirtualTexture 8.2절). 행 번호는 Terrains의 것이다.
     RenderTerrainVirtualTextures& TerrainVirtualTextures() noexcept {
         return terrainVirtualTextures_;

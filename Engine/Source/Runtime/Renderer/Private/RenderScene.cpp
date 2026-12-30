@@ -1033,6 +1033,7 @@ void RenderScene::ApplyMaterialChanges(const RenderMaterialTable& materials,
         return;
     }
 
+    terrains_.MarkMaterialsChanged();
     terrainVirtualTextures_.MarkMaterialsChanged();
     // Skip·머티리얼 없음 section은 엔진 기본 머티리얼을 쓴다(24.6절).
     const RenderMaterialChange defaultChange = materials.ChangeOf(materials.EngineDefault());

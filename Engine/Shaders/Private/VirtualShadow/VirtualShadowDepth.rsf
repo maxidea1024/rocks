@@ -11,13 +11,14 @@
 
 struct VirtualShadowDepthVaryings {
     precise float4 position : SV_Position;
-    nointerpolation uint3 target : TEXCOORD0;
+    nointerpolation uint4 target : TEXCOORD0;
 };
 
 VirtualShadowDepthVaryings VirtualShadowDepthVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(instanceId));
+    uint vertexInstance;
+    const VirtualShadowTarget target = LoadVirtualShadowMeshTarget(instanceId, vertexInstance);
+    const GpuSceneInstance instance = LoadGpuSceneInstance(GetVertexInputInstanceIndex(vertexInstance));
     const float3 translated = GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input, instance));
-    const VirtualShadowTarget target = LoadVirtualShadowMeshTarget(instanceId);
     VirtualShadowDepthVaryings varyings;
     varyings.position = VirtualShadowTargetClip(target, translated);
     varyings.target = PackVirtualShadowMeshTarget(target);

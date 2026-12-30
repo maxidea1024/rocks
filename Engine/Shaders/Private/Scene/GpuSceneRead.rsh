@@ -63,6 +63,12 @@ uint GpuSceneVirtualShadowItem(uint instanceId) {
     return sceneResources_instanceIndices[slot * VirtualShadowMeshHeadWords] +
            instanceId * VirtualShadowMeshInstanceWords;
 }
+
+// 이 그리기의 항목 하나가 그리는 인스턴스 수다. 입자만 1이 아니다. 정점 셰이더는 간접 인자를 읽지 못한다.
+uint GpuSceneVirtualShadowItemInstances() {
+    const uint slot = MeshDraw.drawFlags >> VirtualShadowMeshDrawShift;
+    return sceneResources_instanceIndices[slot * VirtualShadowMeshHeadWords + 1u];
+}
 #endif
 
 // 그리기 안 인스턴스 번호(SV_InstanceID) → GPU Scene 인스턴스 번호다. 가상 그림자의 풀에도 그리는 원문은 include하기 전에

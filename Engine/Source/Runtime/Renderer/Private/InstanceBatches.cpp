@@ -672,4 +672,39 @@ Result<void> BuildShadowRowDraws(const RenderScene& scene, Span<ShadowRowDraws> 
     return Result<void>::Success();
 }
 
+Result<ElementRange> AppendParticleShadowDraws(const RenderScene& scene,
+                                               ParticleDrawTable& particles, uint32 row,
+                                               Array<InstanceBatch>& draws,
+                                               Array<uint32>& lists) noexcept {
+    ElementRange range;
+    range.first = static_cast<uint32>(lists.Size());
+    for (const DrawItemKey& key : scene.DrawItems(row)) {
+        if (key.pass != MeshPass::ShadowDepth && key.pass != MeshPass::ShadowMaterial) {
+            continue;
+        }
+
+        auto batch = MakeParticleBatch(particles, scene, key);
+        if (!batch) {
+            return Result<ElementRange>::Failure(batch.Error());
+        }
+
+        if (batch.Value().count == 0) {
+            continue;
+        }
+
+        auto pushed = lists.TryPushBack(static_cast<uint32>(draws.Size()));
+        if (pushed) {
+            pushed = draws.TryPushBack(batch.Value());
+        }
+
+        if (!pushed) {
+            return Result<ElementRange>::Failure(pushed.Error());
+        }
+
+        ++range.count;
+    }
+
+    return Result<ElementRange>::Success(range);
+}
+
 } // namespace rocks::render

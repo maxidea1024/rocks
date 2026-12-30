@@ -106,6 +106,11 @@ const char* SpriteSettingsViolation(const RenderSpriteSettings& sprite) noexcept
 
 } // namespace
 
+ParticleSortView ShadowParticleSortView(const RenderView& view) noexcept {
+    return ParticleSortView{view.cameraLocation, ViewForwardOf(view), false, view.lodDistanceFactor,
+                            view.viewToClip};
+}
+
 ParticleDrawTable::ParticleDrawTable(Allocator& allocator) noexcept
     : draws_(allocator), words_(allocator), lists_(allocator), entries_(allocator),
       scratch_(allocator), materialOverrides_(allocator), substitutedReported_(allocator) {

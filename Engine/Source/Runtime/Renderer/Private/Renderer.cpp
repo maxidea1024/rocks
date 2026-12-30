@@ -500,6 +500,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         gpuScene.RequestResync();
     }
 
+    scene.UpdateTerrainWorldOffsets(materials_, gpuScene);
     // GPU Scene 행·업로드 목록(22.7절)과 Scene 상수다. 메시 제거 뒤라도 살아 있는 행의 메시는
     // 남는다.
     if (auto updated = gpuScene.Update(scene, meshes_, frame, polyte_.FindSections(scene.Id()));

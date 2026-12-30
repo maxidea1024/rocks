@@ -1209,7 +1209,8 @@ constexpr shader::ShaderParameterLayout VirtualShadowDepthLayouts[] = {
 
 bool VirtualShadowDepthShouldCompile(shader::VertexInputTypeId vertexInputType, uint32,
                                      const shader::ShaderFormatFacts& format) noexcept {
-    return IsMeshVertexInput(vertexInputType) && polyte::FormatHasVirtualShadows(format);
+    return (IsMeshVertexInput(vertexInputType) || vertexInputType == TerrainVertexInputName.hash) &&
+           polyte::FormatHasVirtualShadows(format);
 }
 
 constexpr shader::ShaderTypeDesc VirtualShadowDepthPass(shader::ShaderTypeName name, uint32 stage,

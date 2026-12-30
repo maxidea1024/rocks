@@ -96,7 +96,7 @@ struct MeshDrawsBench : CasterBench {
         const uint32 order[] = {lights.lamp, lights.sun};
         for (const uint32 light : order) {
             if (!Collect(light, rows) ||
-                !draws.AddLight(lights.maps, light, screens.View(), *casters)) {
+                !draws.AddLight(lights.maps, light, 0, screens.View(), *casters)) {
                 return false;
             }
         }
@@ -268,10 +268,10 @@ TEST(VirtualShadowMeshDraws_CamerasAreRelative) {
     VirtualShadowMeshDraws& draws = bench.draws;
     draws.Begin(camera);
     REQUIRE(bench.Collect(bench.lights.lamp, rows));
-    REQUIRE(
-        draws.AddLight(bench.lights.maps, bench.lights.lamp, bench.screens.View(), *bench.casters));
+    REQUIRE(draws.AddLight(bench.lights.maps, bench.lights.lamp, 0, bench.screens.View(),
+                           *bench.casters));
     REQUIRE(bench.Collect(bench.lights.sun, rows));
-    REQUIRE(draws.AddLight(bench.lights.maps, bench.lights.sun, bench.screens.View().Slice(1, 1),
+    REQUIRE(draws.AddLight(bench.lights.maps, bench.lights.sun, 1, bench.screens.View().Slice(1, 1),
                            *bench.casters));
     REQUIRE(draws.Finish(bench.scene.scene));
     REQUIRE(draws.Lights().Size() == 2 && draws.Cameras().Size() == 3);
@@ -305,7 +305,7 @@ TEST(VirtualShadowMeshDraws_SurviveFailedAllocations) {
         VirtualShadowMeshDraws draws(allocator);
         const auto run = [&]() noexcept -> Result<void> {
             draws.Begin(Vec3d());
-            if (auto added = draws.AddLight(bench.lights.maps, bench.lights.lamp,
+            if (auto added = draws.AddLight(bench.lights.maps, bench.lights.lamp, 0,
                                             bench.screens.View(), *bench.casters);
                 !added) {
                 return added;

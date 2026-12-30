@@ -207,4 +207,16 @@ ROCKS_RENDERER_API Result<void> BuildShadowRowDraws(const RenderScene& scene,
                                                     Array<InstanceBatch>& draws,
                                                     Array<uint32>& lists) noexcept;
 
+// 입자 물체(Particles 행) 하나의 그림자 그리기를 draws 끝에, 그 번호를 lists 끝에 붙이고 lists의
+// 범위를 돌려준다. BuildShadowRowDraws가 빈 목록으로 둔 행에 쓴다. 앞에
+// particles.BeginView(그림자를 보는 화면)를 부른다. 그리기의 count는 그릴 입자(ribbon은 구간의
+// 나눔) 수이고 offset은 색인 목록의 시작이다. 그릴 입자가 없으면 빠진다. 오류: 할당 실패.
+//
+// 사용 예:
+//   particles.BeginView(ShadowParticleSortView(view));
+//   auto range = AppendParticleShadowDraws(scene, particles, row, draws, lists);
+ROCKS_RENDERER_API Result<ElementRange>
+AppendParticleShadowDraws(const RenderScene& scene, ParticleDrawTable& particles, uint32 row,
+                          Array<InstanceBatch>& draws, Array<uint32>& lists) noexcept;
+
 } // namespace rocks::render
