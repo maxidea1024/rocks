@@ -894,7 +894,8 @@ TEST(MaterialVirtualTexture_AdaptiveReads) {
 
             const IrValue& gradients = ValueOf(out, load->operands[2]);
             CHECK(gradients.type == IrFloat(4));
-            const bool isScreen = mode == MipMode::None && !hasCoordinates;
+            // 좌표를 이어도 자동 mip은 그 좌표의 화면 미분을 쓴다. 상수의 미분도 접지 않는다.
+            const bool isScreen = mode == MipMode::None;
             CHECK(CountOps(out, IrOp::Ddx) == (isScreen ? 1u : 0u));
             CHECK(CountOps(out, IrOp::Ddy) == (isScreen ? 1u : 0u));
             if (isScreen) {
