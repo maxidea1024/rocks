@@ -100,6 +100,8 @@ struct SceneDesc {
     bool keepsPages = false;
     // 있으면 모든 연결의 패킷을 이것의 작업으로 함께 쓴다. 어느 방식이든 같은 패킷이 나가야 한다.
     NetJobRunner* jobs = nullptr;
+    // 있으면 판정만 이것의 작업으로 나눈다. 없으면 jobs를 쓴다.
+    NetJobRunner* judges = nullptr;
     // 레코드 이만큼마다 하나에 상태의 합을 싣고 받는 쪽이 견준다. 0이면 싣지 않는다.
     uint32 checksumInterval = 0;
     // 객체와 필드마다 보낸 bit를 잰다. 켜면 작업이 그 기록의 자리를 잡는다.
@@ -119,6 +121,7 @@ public:
         constexpr uint32 Delays[] = {200, 200, 0, 500};
         tickMs_ = Ticks[desc.seed % 3];
         host_.server.tickMs = tickMs_;
+        host_.server.judges = desc.judges != nullptr ? desc.judges : desc.jobs;
         Server().SetKeepsPages(desc.keepsPages);
         Server().SetTrafficDetail(measuresFields_);
         const uint32 refineMs = Refines[Below(4)];
@@ -2100,10 +2103,20 @@ constexpr uint32 Steps = 250;
 TEST(NetServerWhole_RandomChangesKeepThePromises) {
     ReplicationTypes types;
     LogCounter logs(types.allocator);
+    NetJobWorkers workers(4);
+    NetJobRunner judges;
+    judges.SetWorkers(&workers.scheduler);
     Seen all;
     for (uint32 seed = 1; seed <= Seeds; ++seed) {
-        auto scene =
-            UniquePtr<WholeScene>::TryMake(types.allocator, types, SceneDesc{.seed = seed * 7'919});
+        if (seed % 2 == 0) {
+            judges.SetParallel();
+        } else {
+            judges.SetShuffled(seed, 3);
+        }
+
+        auto scene = UniquePtr<WholeScene>::TryMake(
+            types.allocator, types,
+            SceneDesc{.seed = seed * 7'919, .judges = seed % 3 == 0 ? nullptr : &judges});
         REQUIRE(scene);
         if (!scene.Value()->Run(Steps)) {
             printf("  seed %u\n", seed);
@@ -2144,8 +2157,8 @@ TEST(NetServerWhole_SameSeedsSendTheSameBytes) {
     }
 }
 
-// 연결을 쓰는 작업을 번호 순으로, 섞은 순서와 worker 번호 여럿으로, 다른 스레드에서 돈다. 패킷과
-// 센 것과 로그가 모두 같다.
+// 연결을 판정하고 쓰는 작업을 번호 순으로, 섞은 순서와 worker 번호 여럿으로, 다른 스레드에서 돈다.
+// 패킷과 센 것과 로그가 모두 같다.
 TEST(NetServerWhole_EveryJobModeSendsTheSameBytes) {
     // 0은 번호 순, 1–3은 섞은 순서, 4는 다른 스레드, 5–7은 worker 1·4·8이다.
     constexpr uint32 Turns = 8;

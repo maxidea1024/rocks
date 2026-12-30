@@ -7,6 +7,8 @@
 #include <NetBase/Tests/NetJobWorkers.h>
 #include <NetReplication/NetDeepConst.h>
 #include <NetReplication/NetFilter.h>
+#include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -338,6 +340,85 @@ TEST(NetServerJobs_WritersAreReservedBeforeTheJobs) {
     }
 
     CHECK(failures > 10);
+}
+
+// worker마다의 자리를 잡지 못한 패스는 부른 스레드가 모두 판정한다. 잡은 뒤에는 할당하지 않는다.
+TEST(NetServerJobs_JudgingWithoutMemoryStaysOnTheCaller) {
+    // 접속자와 객체의 값에 따라 답하고, 부른 스레드를 센다.
+    class Watcher final : public NetFilter {
+    public:
+        bool Allows(const NetFilterConnection& connection,
+                    const NetFilterObject& object) const noexcept override {
+            platform::AtomicFetchAdd(&calls, 1u);
+            platform::AtomicFetchAdd(&away, platform::CurrentThreadId() == home_ ? 0u : 1u);
+            return (connection.filterData + object.filterData) % 3 != 0;
+        }
+
+        mutable uint32 calls = 0;
+        mutable uint32 away = 0;
+
+    private:
+        uint64 home_ = platform::CurrentThreadId();
+    };
+
+    constexpr uint32 Count = 12;
+    for (uint32 mode = 0; mode < Modes; ++mode) {
+        SystemAllocator system;
+        NFailAllocator failing(system);
+        ScopedNetAllocatorOverride memory(failing);
+        const Watcher watcher;
+        JobRig rig(mode, {}, Count);
+        NetServerReplication& server = rig.server.replication;
+        auto name = rig.types.names.TryIntern("Watcher");
+        REQUIRE((name && server.AddFilter(name.Value(), watcher)));
+        for (uint32 at = 0; at < Count; ++at) {
+            REQUIRE(server.SetFilter(rig.ids[at], NetObjectFilter::Custom, false, name.Value()));
+            CHECK(server.SetObjectFilterData(rig.ids[at], at));
+            const Vec3d place{};
+            server.NotePlace(rig.ids[at], &place, false); // 자리를 알기 앞에는 묻지 않는다
+        }
+
+        for (uint32 at = 0; at < Clients; ++at) {
+            server.SetFilterData(rig.connections[at], at);
+        }
+
+        rig.server.Pass();
+        rig.server.Pass();
+        CHECK(watcher.away == 0);
+        const auto judge = [&]() noexcept {
+            watcher.calls = 0;
+            watcher.away = 0;
+            rig.server.Judge();
+            bool isRight = watcher.calls == Clients * Count;
+            for (uint32 client = 0; client < Clients; ++client) {
+                isRight = isRight && !server.HasFailed(rig.connections[client]);
+                for (uint32 at = 0; at < Count; ++at) {
+                    const bool isIn = server.RecordState(rig.connections[client], rig.ids[at]) !=
+                                      NetRecordState::None;
+                    isRight = isRight && isIn == ((client + at) % 3 != 0);
+                }
+            }
+
+            return isRight;
+        };
+        rig.server.judges = &rig.jobs;
+        const bool needsMemory = rig.jobs.WorkerCount() > 1;
+        failing.FailFromAttempt(1);
+        CHECK(judge());
+        CHECK((failing.Attempts() != 0) == needsMemory);
+        failing.DisableFailure();
+        CHECK(watcher.away == (mode == 3 ? watcher.calls : 0));
+
+        CHECK(judge());
+        failing.FailFromAttempt(1);
+        for (uint32 pass = 0; pass < 20; ++pass) {
+            CHECK(judge());
+        }
+
+        CHECK(failing.Attempts() == 0);
+        failing.DisableFailure();
+        server.RemoveFilter(name.Value());
+    }
 }
 
 } // namespace net_server_job_tests_file

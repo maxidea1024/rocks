@@ -3,6 +3,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
+#include <NetBase/Tests/NetJobWorkers.h>
 #include <TestSupport/NFailAllocator.h>
 
 // 연결이 객체를 왜 받거나 받지 않는지를 적는 글이다(Docs/Design/GameNetworking 7.31·7.32절). 까닭
@@ -777,6 +778,9 @@ TEST(NetServerWhy_TheWidestMemberIsNamed) {
 // 필터마다 물은 수가 부른 수와 같다.
 TEST(NetServerWhy_FilterQuestionsAreCounted) {
     ReplicationTypes types;
+    NetJobWorkers workers(3);
+    NetJobRunner judges;
+    judges.SetWorkers(&workers.scheduler);
     FilterBed scene(types, 1); // 아무것도 묻지 않는 패스가 있다
     WhyReader why(types, scene.Server());
     CHECK(why.Filters() == "no filter is registered and no actor asks for one\n");
@@ -789,6 +793,13 @@ TEST(NetServerWhy_FilterQuestionsAreCounted) {
                                         "owners receive them\n"));
     scene.Add("Team", team);
     for (uint32 pass = 0; pass < 200; ++pass) {
+        // worker마다 센 것을 더한다. 어느 worker가 세었든 같다.
+        judges.SetShuffled(pass, 1 + pass % 4);
+        scene.bed.server.judges = pass % 3 == 0 ? nullptr : &judges;
+        if (pass % 3 == 2) {
+            judges.SetParallel();
+        }
+
         const uint32 before = team.asked;
         scene.Sync();
         StringBuilder<> expected(types.allocator);

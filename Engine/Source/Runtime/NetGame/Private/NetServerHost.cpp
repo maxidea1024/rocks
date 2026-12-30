@@ -619,6 +619,8 @@ void NetServerHost::RecordStages(const AllocationStats& memory) noexcept {
         host.Record(StatTickStageMs[index], static_cast<double>(elapsed) * MsPerNs);
     }
 
+    const uint64 judged = times.WorkNs(NetStage::SendJudge);
+    host.Record(StatTickJudgeWorkMs, static_cast<double>(judged) * MsPerNs);
     const uint64 written = times.WorkNs(NetStage::SendWrite);
     host.Record(StatTickWriteWorkMs, static_cast<double>(written) * MsPerNs);
     host.Record(StatTickWorkers, static_cast<double>(times.workers));
@@ -725,7 +727,8 @@ void NetServerHost::Replicate() noexcept {
     NetRpcOutbox& sent = replication_->Replication().Rpcs();
     sent.Configure(settings.rpc, &session_.Endpoint().Stats().Host());
     replication_->Capture(tick_.ToWire(),
-                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1), .tickMs = tickMs_});
+                          {.nowMs = session_.Endpoint().NowNs() / NetMsToNs(1), .tickMs = tickMs_},
+                          &session_.Endpoint().Jobs());
     for (const Entry& entry : players_) {
         if (entry.link != 0) {
             NetSessionPlayer* player =

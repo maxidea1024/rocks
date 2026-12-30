@@ -48,6 +48,12 @@ constinit NetStat StatTickStageMs[NetStageCount] = {
     {"net.tick.stage.send.finish.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
      NetStatUnit::Milliseconds, "Removing closed connections and publishing statistics"},
 };
+constinit NetStat StatTickJudgeWorkMs{"net.tick.stage.send.judge.work_ms",
+                                      NetStatKind::Histogram,
+                                      NetStatScope::Host,
+                                      NetStatDetailed,
+                                      NetStatUnit::Milliseconds,
+                                      "Time all threads together took to judge the connections"};
 constinit NetStat StatTickWriteWorkMs{"net.tick.stage.send.write.work_ms",
                                       NetStatKind::Histogram,
                                       NetStatScope::Host,
@@ -224,7 +230,7 @@ Result<void> TryRegisterNetGameStats() noexcept {
         &StatPriorityMaxWait,     &StatPriorityDeferred,     &StatLodSkipped,
         &StatTickNetworkMs,       &StatTickWriteLongestMs,   &StatMemTickAllocs,
         &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes,
-        &StatTickWriteWorkMs,     &StatTickWorkers};
+        &StatTickJudgeWorkMs,     &StatTickWriteWorkMs,      &StatTickWorkers};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }

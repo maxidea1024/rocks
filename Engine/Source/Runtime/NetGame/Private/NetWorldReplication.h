@@ -92,7 +92,8 @@ public:
     // 움직인 Actor의 배치를 쓰고, 바뀐 상태를 읽고, 거리로 받을 연결을 정한다. 소유와 조종, 연결의
     // 시점과 고정(NetInterest::SetViews·SetPins)을 적은 뒤에 부른다. 실패해도 담긴 것은 보낼 수
     // 있다.
-    void Capture(uint32 serverTick, const NetInterestPass& pass) noexcept;
+    void Capture(uint32 serverTick, const NetInterestPass& pass,
+                 NetJobRunner* jobs = nullptr) noexcept;
     // 등록한 객체의 1/portion에서 표시 없이 바뀐 필드를 찾아 알린다(net.debug.verify_dirty). 0이면
     // 하지 않는다. Capture 뒤에 부른다.
     void VerifyDirty(uint32 portion) noexcept;

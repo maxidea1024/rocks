@@ -1,4 +1,5 @@
 #include "NetGameRpcTestSupport.h"
+#include "NetWorldFilterTestSupport.h"
 
 #include <Base/Compiler.h>
 #include <Core/Math/RandomStream.h>
@@ -44,6 +45,35 @@ public:
                (1.0 + (connection.connectionId + object.object.filterData) % 3);
     }
 };
+
+// 두 값으로 답하는 필터다. 이것도 작업이 여러 스레드에서 부른다.
+class Mixed final : public NetFilter {
+public:
+    bool Allows(const NetFilterConnection& connection,
+                const NetFilterObject& object) const noexcept override {
+        return (connection.filterData + object.filterData) % 3 != 0;
+    }
+
+    uint32 SlicePasses() const noexcept override {
+        return 2;
+    }
+
+    bool UsesLeaveDelay() const noexcept override {
+        return true;
+    }
+};
+
+// 필터를 쓰는 Actor다.
+void SpawnFiltered(Table& table, StringView filter, uint32 data) noexcept {
+    World& world = *table.Current();
+    auto name = table.engine->Names().TryIntern(filter);
+    auto made = world.SpawnActor(PlacedType());
+    REQUIRE((name && made));
+    CHECK(SetActorFilter(world, made.Value(), NetFilterKind::Custom, name.Value()));
+    CHECK(SetActorFilterData(world, made.Value(), data));
+    CHECK(world.With<Actor>(made.Value(),
+                            [](Actor& value) noexcept { return value.SetReplicated(true); }));
+}
 
 // 한 실행에서 견줄 것이다.
 struct Outcome {
@@ -91,6 +121,12 @@ struct Hall {
             callers[at] = SpawnReplicated<RpcActor>(table, ControllerAt(table, at % Peers));
             scores[at] = SpawnReplicated(table);
         }
+
+        auto name = table.engine->Names().TryIntern("Mixed");
+        REQUIRE((name && table.Host().AddFilter(name.Value(), mixed)));
+        for (uint32 at = 0; at < Actors; ++at) {
+            SpawnFiltered(table, "Mixed", at);
+        }
     }
 
     NetEndpoint& Endpoint() noexcept {
@@ -116,9 +152,25 @@ struct Hall {
                 SetScore(*table.Current(), scores[random.NextUInt32Below(Actors)], ++turn);
             }
 
+            if (random.NextUInt32Below(4) == 0) {
+                Refilter();
+            }
+
             Call();
             Step();
         }
+    }
+
+    // 접속자 하나가 볼 것을 바꾼다. 끝난 접속자면 아무 일도 없다.
+    void Refilter() noexcept {
+        const uint32 chosen = random.NextUInt32Below(Peers);
+        const uint32 data = random.NextUInt32Below(3);
+        uint32 at = 0;
+        uint32 id = 0;
+        Endpoint().ForEachConnection([&](NetConnection& connection) noexcept {
+            id = at++ == chosen ? connection.Id() : id;
+        });
+        (void)table.Host().SetFilterData(id, data);
     }
 
     void Call() noexcept {
@@ -173,6 +225,7 @@ struct Hall {
 
     SettingsTable settings;
     Weights weights;
+    Mixed mixed;
     Table table;
     GameLogCounter logs;
     Outcome& out;
@@ -254,13 +307,29 @@ TEST(NetHostJobs_EveryModeSendsTheSamePackets) {
 namespace {
 
 // 부른 스레드를 적는다. meeting이 있으면 모두 모일 때까지 저마다 한 번 기다린다.
-class Witness final : public NetPrioritizer {
+class Witness final : public NetPrioritizer, public NetFilter {
 public:
     explicit Witness(uint32 together) noexcept : meeting_(together) {
     }
 
     double Weigh(const NetFilterConnection&,
                  const NetPriorityObject& object) const noexcept override {
+        See();
+        return object.engineWeight;
+    }
+
+    bool Allows(const NetFilterConnection&, const NetFilterObject&) const noexcept override {
+        See();
+        return true;
+    }
+
+    mutable uint32 calls = 0;
+    mutable uint32 away = 0;
+    mutable uint32 missed = 0;
+    bool isMeeting = false;
+
+private:
+    void See() const noexcept {
         thread_local const Witness* waited = nullptr;
         platform::AtomicFetchAdd(&calls, 1u);
         if (platform::CurrentThreadId() != home_) {
@@ -271,27 +340,21 @@ public:
             waited = this;
             platform::AtomicFetchAdd(&missed, meeting_.Join() ? 0u : 1u);
         }
-
-        return object.engineWeight;
     }
 
-    mutable uint32 calls = 0;
-    mutable uint32 away = 0;
-    mutable uint32 missed = 0;
-    bool isMeeting = false;
-
-private:
     mutable NetJobMeeting meeting_;
     uint64 home_ = platform::CurrentThreadId();
 };
 
 } // namespace
 
-// 엔진의 worker가 접속자마다의 일을 정말 함께 한다. 설정을 끄거나 worker가 모두 잡혀 있으면 게임
-// 스레드가 모두 하고, 그동안에도 접속자는 받는다. 한 송신이 끝나면 worker를 쥐고 있지 않는다.
+// 엔진의 worker가 접속자마다의 판정과 쓰기를 정말 함께 한다. 설정을 끄거나 worker가 모두 잡혀
+// 있으면 게임 스레드가 모두 하고, 그동안에도 접속자는 받는다. 한 송신이 끝나면 worker를 쥐고 있지
+// 않는다.
 TEST(NetHostJobs_TheEngineWorkersShareTheConnections) {
     constexpr uint32 Together = 3;
-    Witness witness(Together);
+    Witness writing(Together);
+    Witness judging(Together);
     SettingsTable settings;
     Table table(NetMode::DedicatedServer);
     table.config.settings = &settings.fixture.Context();
@@ -306,41 +369,50 @@ TEST(NetHostJobs_TheEngineWorkersShareTheConnections) {
     }));
     const ObjectHandle score = SpawnReplicated(table);
     table.Run(5);
-    table.Host().SetPrioritizer(&witness);
+    auto name = table.engine->Names().TryIntern("Judging");
+    REQUIRE((name && table.Host().AddFilter(name.Value(), judging)));
+    // 접속자 하나를 맡은 스레드는 다른 둘이 들어올 때까지 나가지 않는다.
+    judging.isMeeting = true;
+    writing.isMeeting = true;
+    SpawnFiltered(table, "Judging", 1);
+    table.Host().SetPrioritizer(&writing);
     NetEndpoint& endpoint = table.Host().ServerSession()->Endpoint();
     int32 turn = 0;
     const auto play = [&]() noexcept {
-        const uint32 before = witness.calls;
+        const uint32 written = writing.calls;
+        const uint32 judged = judging.calls;
         uint32 frames[Together] = {};
         for (uint32 at = 0; at < Together; ++at) {
             frames[at] = table.peers[at].frames;
         }
 
+        writing.away = 0;
+        judging.away = 0;
         SetScore(*table.Current(), score, ++turn);
         table.Run(5);
-        bool isHeard = witness.calls >= before + Together;
+        bool isHeard = writing.calls >= written + Together && judging.calls >= judged + Together;
         for (uint32 at = 0; at < Together; ++at) {
             isHeard = isHeard && table.peers[at].frames > frames[at];
         }
 
         return isHeard && endpoint.Jobs().WorkerCount() == 1;
     };
-    // 접속자 하나를 맡은 스레드는 다른 둘이 들어올 때까지 나가지 않는다.
-    witness.isMeeting = true;
     CHECK(play());
-    witness.isMeeting = false;
-    CHECK((witness.missed == 0 && witness.away >= Together - 1));
+    writing.isMeeting = false;
+    judging.isMeeting = false;
+    CHECK((writing.missed == 0 && writing.away >= Together - 1));
+    CHECK((judging.missed == 0 && judging.away >= Together - 1));
     const NetStatBlock& stats = endpoint.Stats().Host();
     CHECK(stats.Distribution(StatTickWorkers).maximum == Together);
     CHECK(stats.Distribution(StatTickWriteWorkMs).sum > 0.0);
+    CHECK(stats.Distribution(StatTickJudgeWorkMs).sum > 0.0);
 
     settings.Set("net.send.parallel", "false");
-    witness.away = 0;
-    CHECK((play() && witness.away == 0));
+    CHECK((play() && writing.away == 0 && judging.away == 0));
     settings.Set("net.send.parallel", "true");
     {
         const NetBusyWorkers busy(*table.Current()->GcScheduler());
-        CHECK((play() && witness.away == 0));
+        CHECK((play() && writing.away == 0 && judging.away == 0));
     }
 
     // World가 바뀌는 동안의 송신에는 worker가 없다.
@@ -349,6 +421,7 @@ TEST(NetHostJobs_TheEngineWorkersShareTheConnections) {
     table.Run(5);
     CHECK(endpoint.Jobs().WorkerCount() == 1);
     table.Host().SetPrioritizer(nullptr);
+    table.Host().RemoveFilter(name.Value());
 }
 
 } // namespace rocks::net::test::net_host_job_tests_file

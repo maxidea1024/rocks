@@ -220,23 +220,47 @@ Result<void> NetServerReplication::SetCells(uint32 root,
     return Result<void>::Success();
 }
 
-void NetServerReplication::JudgePass(const NetInterestPass& pass) noexcept {
+void NetServerReplication::JudgePass(const NetInterestPass& pass, NetJobRunner* jobs) noexcept {
     RequireNotSending();
     EnterStage(NetStage::SendJudge);
+    const bool hasCustoms = StartFilters();
+    interest_.VisitCellRoots([this](uint32 root) noexcept {
+        interest_.SetAwaitsCells(root,
+                                 interest_.HasPlace(root) && CellsOf(slots_[root]) == nullptr);
+    });
+    levels_->AdvanceWaits(pass.nowMs);
+    interest_.StartJudge(pass);
+
+    // 나눠 돌 메모리가 없으면 혼자 한다. 하나의 것은 언제나 있다.
+    NetJobRunner alone;
+    NetJobRunner& runner = jobs != nullptr && TryReserveJudges(jobs->WorkerCount()) ? *jobs : alone;
+    const Gates gates(*this);
+    runner.Run(connections_.Size(), [&](usize at, uint32 worker) noexcept {
+        Connection* connection = connections_[at].Get();
+        if (connection == nullptr) {
+            return;
+        }
+
+        connection->claim.Take("Two jobs of one send judged the same connection");
+        if (hasCustoms) {
+            FollowFilters(*connection, worker, pass.nowMs);
+        }
+
+        interest_.JudgeOne(connection->number, worker, gates);
+    });
+    if (stages_ != nullptr) {
+        stages_->NoteWork(NetStage::SendJudge, runner.LastTimes());
+    }
+
+    interest_.FinishJudge();
+    FinishFilters();
     // 막힌 것을 알리기 앞에 한다. 이번 패스에 열릴 것을 막혔다고 알리지 않게 한다.
-    JudgeFilters(pass.nowMs);
     for (const UniquePtr<Connection>& connection : connections_) {
         if (connection && connection->checksRequired && !HasFailed(connection->number)) {
             CheckRequired(*connection);
         }
     }
 
-    interest_.VisitCellRoots([this](uint32 root) noexcept {
-        interest_.SetAwaitsCells(root,
-                                 interest_.HasPlace(root) && CellsOf(slots_[root]) == nullptr);
-    });
-    levels_->AdvanceWaits(pass.nowMs);
-    interest_.Judge(pass, Gates(*this));
     EnterStage(NetStage::SendApply);
     for (uint32 number = 1; number <= connections_.Size(); ++number) {
         if (!connections_[number - 1] || HasFailed(number)) {

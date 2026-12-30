@@ -133,11 +133,11 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
         notes.AddIf(record->messageInFlight, "message in flight");
         notes.AddIf(record->blocked, "blocked: too large to send");
         notes.AddIf(HasConfirmed(*ConnectionOf(number), index), "up to date");
-        if (slots_[index].filter == NetObjectFilter::Spatial && !sending_) {
+        if (slots_[index].filter == NetObjectFilter::Spatial && !IsSending()) {
             notes.AddIf(interest_.IsNear(number, index), "near");
         }
 
-        notes.AddIf(!sending_ && IsLeaving(number, index), "leaving");
+        notes.AddIf(!IsSending() && IsLeaving(number, index), "leaving");
     }
 
     out.Append("\n");
@@ -322,7 +322,7 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
         }
     }
 
-    if (slot.filter == NetObjectFilter::Spatial && slot.state == SlotState::Live && !sending_) {
+    if (slot.filter == NetObjectFilter::Spatial && slot.state == SlotState::Live && !IsSending()) {
         DescribeRoot(index, out);
     }
 

@@ -28,7 +28,10 @@ NetInterest::NetInterest() noexcept
       connections_(NetAllocator()), stale_(NetAllocator()), changed_(NetAllocator()),
       must_(NetAllocator()), hurry_(NetAllocator()), ungrouped_(NetAllocator()),
       inherited_(NetAllocator()), newRoots_(NetAllocator()), instant_(NetAllocator()),
-      wanted_(NetAllocator()), wantedRoots_(NetAllocator()) {
+      judging_(NetAllocator()) {
+}
+
+NetInterest::Judging::Judging() noexcept : wanted(NetAllocator()), roots(NetAllocator()) {
 }
 
 NetInterest::~NetInterest() = default;
@@ -86,16 +89,24 @@ Result<void> NetInterest::TryCover(uint32 count) noexcept {
     }
 
     // 목록에는 객체마다 한 번만 든다. 여기서 자리를 잡아 두면 넣는 것이 실패하지 않는다.
-    for (Array<uint32>* list : {&stale_, &changed_, &must_, &hurry_, &ungrouped_, &inherited_,
-                                &newRoots_, &instant_, &wantedRoots_}) {
+    for (Array<uint32>* list :
+         {&stale_, &changed_, &must_, &hurry_, &ungrouped_, &inherited_, &newRoots_, &instant_}) {
         if (auto reserved = list->TryReserve(count); !reserved) {
             return reserved;
         }
     }
 
-    for (Array<uint64>* bits : {&wanted_, &cellObjects_}) {
-        if (auto grown = NetTryGrowTo(*bits, (usize{count} + WordBits - 1) / WordBits); !grown) {
-            return grown;
+    if (auto grown = NetTryGrowTo(cellObjects_, (usize{count} + WordBits - 1) / WordBits); !grown) {
+        return grown;
+    }
+
+    if (auto reserved = TryReserveJudges(1); !reserved) {
+        return reserved;
+    }
+
+    for (UniquePtr<Judging>& judging : judging_) {
+        if (auto covered = TryCoverJudging(*judging, count); !covered) {
+            return covered;
         }
     }
 
@@ -113,6 +124,10 @@ Result<void> NetInterest::TryCover(uint32 count) noexcept {
 
 Result<void> NetInterest::TryAddConnection(uint32 number) noexcept {
     ROCKS_ASSERT(number != 0 && ConnectionOf(number) == nullptr);
+    if (auto reserved = TryReserveJudges(1); !reserved) {
+        return reserved;
+    }
+
     if (auto grown = NetTryGrowTo(connections_, number); !grown) {
         return grown;
     }
@@ -228,10 +243,16 @@ usize NetInterest::ConnectionBytes(uint32 number) const noexcept {
 usize NetInterest::ObjectBytes() const noexcept {
     const usize listed = stale_.Capacity() + changed_.Capacity() + must_.Capacity() +
                          hurry_.Capacity() + ungrouped_.Capacity() + inherited_.Capacity() +
-                         newRoots_.Capacity() + instant_.Capacity() + wantedRoots_.Capacity();
-    return objects_.Capacity() * sizeof(Object) + dependencies_.Capacity() * sizeof(Dependency) +
-           (cellObjects_.Capacity() + wanted_.Capacity()) * sizeof(uint64) +
-           listed * sizeof(uint32) + grid_.MemoryBytes();
+                         newRoots_.Capacity() + instant_.Capacity();
+    usize bytes =
+        objects_.Capacity() * sizeof(Object) + dependencies_.Capacity() * sizeof(Dependency) +
+        cellObjects_.Capacity() * sizeof(uint64) + listed * sizeof(uint32) + grid_.MemoryBytes();
+    for (const UniquePtr<Judging>& judging : judging_) {
+        bytes += sizeof(Judging) + judging->wanted.Capacity() * sizeof(uint64) +
+                 judging->roots.Capacity() * sizeof(uint32);
+    }
+
+    return bytes;
 }
 
 void NetInterest::RemoveConnection(uint32 number) noexcept {
@@ -728,11 +749,10 @@ void NetInterest::RemoveDependencyAt(uint32 dependency) noexcept {
     freeDependency_ = dependency;
 }
 
-void NetInterest::NoteOpened(uint32 connection, uint32 index) noexcept {
-    Connection* receiver = ConnectionOf(connection);
-    if (receiver != nullptr && IsLive(index) &&
+void NetInterest::NoteOpened(uint32 connection, uint32 index) const noexcept {
+    if (ConnectionOf(connection) != nullptr && IsLive(index) &&
         (objects_[index].firstOut != 0 || objects_[index].firstIn != 0)) {
-        AddInstant(*receiver, index);
+        AddInstant(*connections_[connection - 1], index);
     }
 }
 
@@ -754,12 +774,12 @@ void NetInterest::SetHeld(uint32 index, bool isHeld) noexcept {
     flags = static_cast<uint16>(isHeld ? flags | Held : flags & ~uint32{Held});
 }
 
-void NetInterest::Mark(uint32 connection, uint32 index) noexcept {
+void NetInterest::Mark(uint32 connection, uint32 index) const noexcept {
     Put(connections_[connection - 1]->marked, index, true);
 }
 
 void NetInterest::SetLeaving(uint32 connection, uint32 index, bool isLeaving,
-                             uint64 sinceMs) noexcept {
+                             uint64 sinceMs) const noexcept {
     ROCKS_ASSERT((objects_[index].flags & Spatial) == 0);
     Connection& receiver = *connections_[connection - 1];
     if (!isLeaving) {
@@ -777,7 +797,7 @@ bool NetInterest::HasLeft(uint32 connection, uint32 index, uint64 nowMs) const n
                settings_.leaveDelayMs;
 }
 
-void NetInterest::CopyLeaving(uint32 connection, uint32 from, uint32 to) noexcept {
+void NetInterest::CopyLeaving(uint32 connection, uint32 from, uint32 to) const noexcept {
     Connection& receiver = *connections_[connection - 1];
     if (!Has(receiver.leaving, from)) {
         PutFar(receiver, to);

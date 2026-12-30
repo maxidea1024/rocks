@@ -598,7 +598,11 @@ public:
     // Custom 객체를 받을 연결을 필터에 묻고, Spatial 객체를 받을 연결을 거리로 다시 정한다.
     // BeginPass 뒤, Rpcs().BeginPass 앞에 송신 단계마다 부른다. 그런 객체가 없어도 부른다. 새
     // 객체에 부른 RPC가 이것을 기다린다.
-    ROCKS_NETREPLICATION_API void JudgePass(const NetInterestPass& pass) noexcept;
+    //
+    // jobs를 주면 연결마다 나눠 돌고, 필터를 여러 스레드가 함께 부른다. 결과는 같다. 주지 않거나
+    // worker마다의 메모리가 없으면 이 스레드가 모두 한다.
+    ROCKS_NETREPLICATION_API void JudgePass(const NetInterestPass& pass,
+                                            NetJobRunner* jobs = nullptr) noexcept;
 
     // 표시 없이 바뀐 필드를 찾는다(net.debug.verify_dirty). NetStateCapture::VerifyDirty와 같고 이
     // 복제의 참조 변환을 쓴다. BeginPass가 성공한 뒤에 부른다. 아무것도 바꾸지 않는다.
@@ -1425,7 +1429,7 @@ private:
     // Custom이고 Live인 객체의 bitmap이다.
     void PutCustom(uint32 index, bool isCustom) noexcept;
     template <typename Fn>
-    void VisitCustoms(Fn&& fn) noexcept;
+    void VisitCustoms(Fn&& fn) const noexcept;
     // 새로 등록한 자리다. slot.filter와 slot.custom을 정한 뒤에 부른다.
     void FillFilter(uint32 index, NetObjectId id) noexcept;
     // 다음 JudgePass가 모든 연결에 묻는다. 그때까지 RPC를 쥔다.
@@ -1435,10 +1439,14 @@ private:
     void FollowCustom(uint32 index, bool isNew, NetObjectId judge) noexcept;
     // 필터가 더해지거나 빠졌다.
     void AskUsersOf(uint32 custom) noexcept;
-    // 필터에 물어 Custom 객체를 받을 연결을 정한다.
-    void JudgeFilters(uint64 nowMs) noexcept;
-    void AskFilter(uint32 index, uint64 nowMs) noexcept;
-    void BorrowAnswers(uint32 index) noexcept;
+    // 필터에 물어 Custom 객체를 받을 연결을 정한다. 가운데는 연결마다 worker가 부르고, 그 연결만
+    // 고친다. StartFilters는 그런 객체가 있는지를 준다.
+    bool StartFilters() noexcept;
+    void FollowFilters(Connection& connection, uint32 worker, uint64 nowMs) const noexcept;
+    void FinishFilters() noexcept;
+    void AskFilters(Connection& connection, uint32 worker, uint64 nowMs) const noexcept;
+    void BorrowAnswers(Connection& connection) const noexcept;
+    Result<void> TryReserveJudges(uint32 workers) noexcept;
     // 값이 그대로일 때 이 짝을 다시 물을 때까지의 패스다. pass가 그 차례면 0이다.
     static uint32 SlicePassesLeft(uint64 pass, uint32 connection, uint32 index,
                                   uint32 slicePasses) noexcept {
@@ -1449,8 +1457,8 @@ private:
     // 필터가 없다. 소유 연결만 남긴다.
     void CloseFilter(uint32 index) noexcept;
     void TakeAnswer(Connection& connection, uint32 index, bool allows, bool hasDelay,
-                    uint64 nowMs) noexcept;
-    void SetAllowed(Connection& connection, uint32 index, bool isAllowed) noexcept;
+                    uint64 nowMs) const noexcept;
+    void SetAllowed(Connection& connection, uint32 index, bool isAllowed) const noexcept;
     bool CanBorrow(const Slot& slot) const noexcept;
     // 지금의 필터로 받을 연결이 정해졌는지다(NetInterest::IsJudged). RPC가 본다.
     bool IsJudged(uint32 index) const noexcept;
@@ -1614,7 +1622,7 @@ private:
     // 이 부분의 필드 가운데 InitialOnly이거나 그렇게 정한 것이다.
     NetFieldMask InitialFieldsOf(const Slot& slot, const NetObjectPart& part) const noexcept;
 
-    // 까닭이다(NetServerReplicationWhy.cpp — 7.31절). 판정이 쓰는 함수로 구한다. sending_이면
+    // 까닭이다(NetServerReplicationWhy.cpp — 7.31절). 판정이 쓰는 함수로 구한다. IsSending()이면
     // 필터를 묻는 중이라 반쯤 고친 상태일 수 있으므로 읽지 않는다.
 
     // 범위에 들지 못하게 막는 것이다. bit로 모아 함께 막는 것을 모두 적는다.
