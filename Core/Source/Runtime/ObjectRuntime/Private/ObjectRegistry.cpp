@@ -5,6 +5,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include "RegistryIdentity.h"
 
 // ObjectRegistry 기반부다. 생성·소멸·종료(Shutdown), 슬롯 조회(chunk 표 색인 SlotAt·FindSlot)와
@@ -93,6 +94,8 @@ ObjectRegistry::~ObjectRegistry() {
         netDirtySink_->registry_ = nullptr;
         netDirtySink_ = nullptr;
     }
+
+    DetachNetRpcSink();
 
     // 관찰자를 떼어 낸다(남은 변화는 관찰자가 계속 갖는다).
     if (ReferenceObserver* observer = options_.referenceObserver) {
@@ -267,24 +270,52 @@ Result<void> ObjectRegistry::AddBorrow(const ObjectAccessContext& access, Object
     }
 
     platform::LockGuard lock(gate_);
+    auto slot = AddBorrowLocked(handle, nativeType, rejectEncodePinned);
+    return slot ? Result<void>::Success() : Result<void>::Failure(slot.Error());
+}
+
+Result<Object*> ObjectRegistry::AddBorrowOf(const ObjectAccessContext& access, ObjectHandle handle,
+                                            const void* nativeType) noexcept {
+    auto valid = CheckAccess(access);
+    if (valid) {
+        valid = CheckBorrowCaller();
+    }
+
+    if (!valid) {
+        return Result<Object*>::Failure(valid.Error());
+    }
+
+    if (editorWriteObserver_ != nullptr) {
+        NoteEditorBorrow(handle, nativeType);
+    }
+
+    platform::LockGuard lock(gate_);
+    auto slot = AddBorrowLocked(handle, nativeType, false);
+    return slot ? Result<Object*>::Success(slot.Value()->object)
+                : Result<Object*>::Failure(slot.Error());
+}
+
+Result<ObjectRegistry::Slot*> ObjectRegistry::AddBorrowLocked(ObjectHandle handle,
+                                                              const void* nativeType,
+                                                              bool rejectEncodePinned) noexcept {
     if (closed_ || processing_) {
-        return Result<void>::Failure(closed_ ? ErrorCode::ShuttingDown : ErrorCode::Busy);
+        return Result<Slot*>::Failure(closed_ ? ErrorCode::ShuttingDown : ErrorCode::Busy);
     }
 
     Slot* slot = FindSlot(handle);
     auto live = CheckLive(slot, nativeType);
     if (!live) {
-        return live;
+        return Result<Slot*>::Failure(live.Error());
     }
 
     // 쓰기용 Borrow는 encode 중인 owner의 값을 바꾸지 못하게 한다(ResolveForWrite).
     if (rejectEncodePinned && slot->encodePins != 0) {
-        return Result<void>::Failure(ErrorCode::Busy);
+        return Result<Slot*>::Failure(ErrorCode::Busy);
     }
 
     if (totalBorrows_ == NumericLimits<uint32>::Max() ||
         slot->borrows == NumericLimits<uint32>::Max()) {
-        return Result<void>::Failure(ErrorCode::Overflow);
+        return Result<Slot*>::Failure(ErrorCode::Overflow);
     }
 
     ++slot->borrows;
@@ -292,6 +323,55 @@ Result<void> ObjectRegistry::AddBorrow(const ObjectAccessContext& access, Object
     // 쓰기용 Borrow는 owner를 바꿀 수 있으므로 변경 표지를 올린다(MutationStamp).
     if (rejectEncodePinned) {
         ++slot->mutations;
+    }
+
+    return Result<Slot*>::Success(slot);
+}
+
+Result<void> ObjectRegistry::AddBorrows(const ObjectAccessContext& access,
+                                        Span<const ObjectHandle> handles, const void* nativeType,
+                                        Object** objects) noexcept {
+    auto valid = CheckAccess(access);
+    if (valid) {
+        valid = CheckBorrowCaller();
+    }
+
+    if (!valid) {
+        return valid;
+    }
+
+    if (editorWriteObserver_ != nullptr) {
+        for (const ObjectHandle handle : handles) {
+            NoteEditorBorrow(handle, nativeType);
+        }
+    }
+
+    platform::LockGuard lock(gate_);
+    if (closed_ || processing_) {
+        return Result<void>::Failure(closed_ ? ErrorCode::ShuttingDown : ErrorCode::Busy);
+    }
+
+    // 슬롯마다의 수는 전체의 수를 넘지 않으므로 전체만 본다.
+    if (handles.Size() > NumericLimits<uint32>::Max() - totalBorrows_) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    // 슬롯은 흩어져 있다. 먼저 모두 부르면 기다림이 겹친다.
+    for (const ObjectHandle handle : handles) {
+        if (handle.registry == domain_ && handle.slot < options_.maxSlots) {
+            platform::PrefetchRead(SlotAt(handle.slot));
+        }
+    }
+
+    for (usize index = 0; index < handles.Size(); ++index) {
+        Slot* slot = FindSlot(handles[index]);
+        objects[index] = nullptr;
+        if (CheckLive(slot, nativeType)) {
+            ++slot->borrows;
+            ++totalBorrows_;
+            objects[index] = slot->object;
+            platform::PrefetchRead(slot->object);
+        }
     }
 
     return Result<void>::Success();
@@ -453,6 +533,25 @@ void ReleaseBorrow(ObjectRegistry* registry, ObjectHandle handle) noexcept {
     --slot->borrows;
     --registry->totalBorrows_;
     registry->WakeDeferredLocked(*slot);
+}
+
+void ReleaseBorrows(ObjectRegistry* registry, const ObjectHandle* handles, Object* const* objects,
+                    uint32 count) noexcept {
+    platform::LockGuard lock(registry->gate_);
+    for (uint32 index = 0; index < count; ++index) {
+        if (objects[index] == nullptr) {
+            continue;
+        }
+
+        auto* slot = registry->FindSlot(handles[index]);
+        if (!slot || slot->borrows == 0 || registry->totalBorrows_ == 0) {
+            platform::Fatal("Borrow release after lifetime closure");
+        }
+
+        --slot->borrows;
+        --registry->totalBorrows_;
+        registry->WakeDeferredLocked(*slot);
+    }
 }
 
 void ReleaseBackend(ObjectRegistry* registry, ObjectHandle handle) noexcept {

@@ -65,6 +65,7 @@ struct SavedActorArrival;
 struct SpawnedPrefabInstance;
 class BodyMaterialResolver;
 class ScriptObjectHost;
+class IStreamingCellLocator;
 class IStreamingSourceProvider;
 struct ScriptObjectPrepare;
 struct StreamingSource;
@@ -891,12 +892,12 @@ public:
 
     // 서버가 받은 Actor의 복제를 끝내고 이쪽에 남겼다고 적는다. 이제 이쪽이 없앨 수 있으므로
     // 수명(Actor::SetLifeSpan)을 지금부터 센다. 받은 Actor의 수명은 그 전에는 세지 않는다. 권한은
-    // 생기지 않는다. NewNetObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다. 위치도
-    // 이제 이쪽이 정한다(SetActorMovedByServer와, 모든 component의 SetComponentMovedByServer를 끈
-    // 것과 같다).
+    // 생기지 않는다. NewNetObject로 만든 객체를 놓는다. 이제 Actor의 강한 참조가 살려 둔다.
+    // keepNetObjects면 놓지 않는다. 하나씩 DropNetObject로 놓는다. 위치도 이제 이쪽이
+    // 정한다(SetActorMovedByServer와, 모든 component의 SetComponentMovedByServer를 끈 것과 같다).
     // 오류: 이 World에 없는 handle이면 StaleHandle, 수명을 걸 메모리가 없으면 OutOfMemory(적은 것은
     // 남는다. 다시 부르면 된다).
-    Result<void> ReleaseReceivedActor(ObjectHandle actor) noexcept;
+    Result<void> ReleaseReceivedActor(ObjectHandle actor, bool keepNetObjects = false) noexcept;
 
     // 서버가 놓은 받은 Actor를 다시 받는 상태로 돌린다(ReleaseReceivedActor의 반대). 레벨에 놓인
     // Actor를 서버가 다시 복제할 때 클라이언트의 복제 계층이 부른다. 수명을 멈춘다. 놓을 때 풀린
@@ -1024,6 +1025,10 @@ public:
     // 그렇게 잡은 객체를 놓는다. 잡지 않은 객체면 거짓이다.
     bool DropNetObject(ObjectHandle actor, ObjectHandle object) noexcept;
     bool HoldsNetObject(ObjectHandle actor, ObjectHandle object) const noexcept;
+    // actor에 그렇게 잡은 객체의 수와 그 하나다. index가 넘으면 null이다. 하나를 놓으면 마지막 것이
+    // 그 자리로 오므로, 놓으며 훑을 때는 뒤에서부터 본다.
+    usize CountNetObjects(ObjectHandle actor) const noexcept;
+    ObjectHandle GetNetObject(ObjectHandle actor, usize index) const noexcept;
 
     // --- 위치의 복제(Docs/Design/EngineRuntime 44.15절, 게임 네트워킹 6d장) ---
 
@@ -1038,16 +1043,18 @@ public:
     //   }
     Result<void> TrackActorTransform(ObjectHandle actor, ActorTransformTracking tracking) noexcept;
 
-    // 추적하는 actor를 움직인 것으로 적는다. 꺼냈지만 다루지 못했거나 다음에도 봐야 할 때 부른다.
-    // 추적하지 않는 것이면 무시한다. 메모리가 없어도 잃지 않는다.
+    // 추적하는 actor를 스스로 움직인 것으로 적는다. 다음에도 봐야 할 때 부른다. 추적하지 않는
+    // 것이면 무시한다. 메모리가 없어도 잃지 않는다.
     void MarkActorMoved(ObjectHandle actor, bool teleported = false) noexcept;
+    // 꺼냈지만 다루지 못한 것을 그대로 되돌려 적는다. 그 밖의 규칙은 위와 같다.
+    void MarkActorMoved(const MovedActor& moved) noexcept;
 
     // 지난번 뒤로 움직인 Actor를 꺼내고 비운다. 파괴 대기인 것도 준다. 오류: OutOfMemory(적은 것은
     // 그대로 남는다).
     Result<void> TakeMovedActors(Array<MovedActor>& out) noexcept;
-    // 아직 꺼내지 않은 순간이동이 있었는지 돌려주고 그것만 지운다. actor 하나를 먼저 읽을 때
-    // 쓴다(복제를 끝낼 때).
-    bool TakeActorTeleport(ObjectHandle actor) noexcept;
+    // 아직 꺼내지 않은 순간이동(teleported, ownTeleported)을 돌려주고 그것만 지운다. actor 하나를
+    // 먼저 읽을 때 쓴다(복제를 끝낼 때). 이 World에 없으면 모두 거짓이다.
+    MovedActor TakeActorTeleport(ObjectHandle actor) noexcept;
 
     // component 하나의 배치와 상태를 같은 규칙으로 적게 한다(6.35절). Actor의 추적과는 따로다. 한
     // component가 둘 다일 수 있다. 소유 Actor의 루트가 바뀌면 추적하는 component를 모두 적는다(누가
@@ -2092,6 +2099,16 @@ public:
     // handle도 거짓이다.
     bool IsActorStartAnnounced(ObjectHandle actor) const noexcept;
 
+    // 아직 시작하지 않은 Actor나 Component가 곧 시작할 것인지다. 꺼진 채 첫 시작 처리를 지난 것은
+    // 켜질 때까지 시작하지 않으므로 거짓이다. Component는 자기나 Actor가 꺼졌으면 꺼진 것이다. 외부
+    // 언어의 시작 함수가 멈춰 있는 것(CompleteExternalStart 전)은 켜져 있는 동안 참이다. 이미
+    // 시작했거나 끝나는 중이거나 이 World에 없는 handle은 거짓이다.
+    //
+    // 사용 예:
+    //   // 시작한 뒤에 할 일을 미룬다
+    //   if (world.WaitsToStart(actor)) { return; }
+    bool WaitsToStart(ObjectHandle object) noexcept;
+
     // actor의 변화를 관찰자에게 알리는 중인지다. Starting을 보낸 Actor와, 아직 시작하지 않았지만
     // Placed를 보냈거나 명단이 있는 Level에서 복제를 켠 Actor다. 정리가 시작되면(Ending) 거짓이다.
     bool IsActorAnnounced(ObjectHandle actor) const noexcept;
@@ -2321,6 +2338,21 @@ public:
     // 뗄 때까지 산다. 오류: 이미 있으면 AlreadyExists.
     Result<void> SetStreamingBlocker(StreamingBlocker blocker, void* owner) noexcept;
 
+    // 자리에서 셀을 찾는 함수의 자리다(하나). WorldStreamingSubsystem이 단다. null이면 뗀다.
+    // locator는 뗄 때까지 산다. 오류: 이미 있으면 AlreadyExists.
+    Result<void> SetStreamingCellLocator(IStreamingCellLocator* locator) noexcept;
+
+    // place에 선 것의 바닥이 있을 수 있는 셀 가운데, 지금 올라 있는 것의 Level을 out 끝에 더한다.
+    // 주 격자의 셀만 보고, 격자 칸이 아니라 셀의 내용이 차지하는 상자로 고른다. 여럿일 수 있고
+    // 순서는 정하지 않는다. 셀이 없는 자리이거나 스트리밍을 쓰지 않는 World면 아무것도 더하지
+    // 않는다. place는 유한해야 한다. 오류는 할당 실패뿐이고, 그때는 out이 그대로다.
+    //
+    // 사용 예:
+    //   Array<ObjectHandle> floors(allocator);
+    //   if (world.AppendStreamingCellLevels(actor.GetActorLocation(), floors)) { ... }
+    Result<void> AppendStreamingCellLevels(const Vec3d& place,
+                                           Array<ObjectHandle>& out) const noexcept;
+
     // 이번 프레임의 World Tick이 끝나면 바라는 셀이 들어올 때까지 기다리게 한다(UE
     // UWorld::bRequestedBlockOnAsyncLoading). 여러 번 부르면 가장 넓은 범위다. Tick이나 hook
     // 안에서도 된다. 게임이 그동안 멈추므로 로딩 화면 뒤나 순간 이동 직후처럼 멈춰도 되는 때에
@@ -2386,16 +2418,12 @@ public:
         return isDedicatedServer_;
     }
 
-    void SetDedicatedServer(bool value) noexcept {
-        isDedicatedServer_ = value;
-    }
+    void SetDedicatedServer(bool value) noexcept;
 
     // 이 World가 게임 결과를 정하는 쪽(서버, 단독 실행)인지다(Docs/Design/EngineRuntime 44.9절).
     // 만들 때 정하고(WorldDesc::hasAuthority — 기본은 참), GameInstance는 NetMode가 Client면
     // 거짓으로 만든다. 객체를 두고 물을 때는 Actor::HasAuthority를 쓴다.
-    void SetHasAuthority(bool authority) noexcept {
-        hasAuthority_ = authority;
-    }
+    void SetHasAuthority(bool authority) noexcept;
 
     bool HasAuthority() const noexcept {
         return hasAuthority_;
@@ -3306,23 +3334,19 @@ public:
             "object; copy the values out instead");
         using Output = typename detail::WithResult<Returned>::Type;
         ObjectAccessScope scope(Access());
-        auto borrowed = objects_.Resolve<T>(Access(), handle);
+        T* object = nullptr;
+        const auto borrowed = objects_.Resolve(Access(), handle, object);
         if (!borrowed) {
             return Output::Failure(borrowed.Error());
         }
 
-        auto pointer = borrowed.Value().Get();
-        if (!pointer) {
-            return Output::Failure(pointer.Error());
-        }
-
         if constexpr (IsSameV<Returned, void>) {
-            function(*pointer.Value());
+            function(*object);
             return Output::Success();
         } else if constexpr (detail::IsResultV<Returned>) {
-            return function(*pointer.Value());
+            return function(*object);
         } else {
-            return Output::Success(function(*pointer.Value()));
+            return Output::Success(function(*object));
         }
     }
 
@@ -3585,6 +3609,11 @@ private:
         ActorTransformTracking transformTracking = ActorTransformTracking::None;
         bool moved = false;
         bool teleported = false;
+        // 그 가운데 부모가 아니라 Actor 자신의 것이 있었는지다.
+        bool ownMoved = false;
+        bool ownTeleported = false;
+        // moved일 때만 뜻이 있다(MovedActor::isLoose).
+        bool isLoose = false;
         // 서버가 위치를 정한다(SetActorMovedByServer).
         bool movedByServer = false;
         // 루트가 바뀌어 꺼내기를 기다린다(TakeRerootedActors).
@@ -4325,9 +4354,12 @@ private:
     // AddComponent·SpawnActor 공용, Docs/Design/Prefab 10.7절). Actor 레코드가 있어야 하고 그 목록
     // 용량은 호출자가 확보했다. 색인 할당 실패(OutOfMemory)면 아무것도 바꾸지 않는다.
     Result<void> RecordComponent(ObjectHandle actor, ObjectHandle component) noexcept;
-    // object의 클래스에 Actor(actor가 참)나 Component 자신의 것 말고 복제 필드가 있는지 타입에서
-    // 본다.
-    bool HasOwnNetFields(ObjectHandle object, bool actor) noexcept;
+    // object의 클래스에 Actor(actor가 참)나 Component 자신의 것 말고 복제 필드나 RPC가 있는지
+    // 타입에서 본다.
+    bool HasOwnNetMembers(ObjectHandle object, bool actor) noexcept;
+    // 네트워크가 열리지 않은 동안 RPC가 어디로 갈지 Registry에 알린다(Docs/Design/GameNetworking
+    // 8.11절). 역할이 바뀔 때마다 부른다.
+    void ApplyRpcWorld() noexcept;
     // 장부에 넣은 Actor의 복제 표시를 정한다(장부에 이미 있는 Component까지).
     void NoteActorNetClass(ObjectHandle actor) noexcept;
     // Component 하나를 목록에서 뺀 Actor의 netBundle을 다시 정한다.
@@ -4601,12 +4633,13 @@ private:
     WorldStreamingMode streamingMode_ = WorldStreamingMode::BySources;
     bool isDedicatedServer_ = false;
     bool hasAuthority_ = true;
-    // Actor와 Component 자신의 복제 필드 수다(HasOwnNetFields가 처음 쓸 때 정한다).
-    static constexpr uint32 UnknownNetFields = NumericLimits<uint32>::Max();
-    uint32 actorNetFields_ = UnknownNetFields;
-    uint32 componentNetFields_ = UnknownNetFields;
+    // Actor와 Component 자신의 복제 필드와 RPC를 더한 수다(HasOwnNetMembers가 처음 쓸 때 정한다).
+    static constexpr uint32 UnknownNetMembers = NumericLimits<uint32>::Max();
+    uint32 actorNetMembers_ = UnknownNetMembers;
+    uint32 componentNetMembers_ = UnknownNetMembers;
     StreamingBlocker streamingBlocker_ = nullptr;
     void* streamingBlockerOwner_ = nullptr;
+    IStreamingCellLocator* streamingCellLocator_ = nullptr;
     Optional<StreamingBlockScope> requestedStreamingBlock_;
     // 제공자의 주인 객체가 살아 있는지다(주인이 없으면 참).
     bool IsStreamingSourceProviderAlive(const StreamingProviderEntry& entry) noexcept;

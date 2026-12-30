@@ -6,7 +6,7 @@
 
 ## 13.1 지역과 ping
 
-- 지역은 `NetMatch` 설정(`--regions`)의 목록이다: 이름, ping 대상 주소(그 지역의 게임 서버나 `NetRelay` — 둘 다 5.9절의 상태 질의에 답한다, 4.5절), 그 지역의 rendezvous·relay 주소 목록. `NetMatch`는 세션의 rendezvous를 이 목록에서 세션 ID 해시로 고른다(4.3절).
+- 지역은 `NetMatch` 설정(`--regions`)의 목록이다: 이름, ping 대상 주소. ping 대상은 그 지역에 띄운 **응답기**(`NetMatch --ping-responder`)다. 상태 질의(5.9절)에 빈 정보로 답하는 일만 하고, 질의 한도는 그 인구에 맞게 올린다(`--ping-rate`). 게임 서버는 매치가 끝나면 내려갈 수 있고 서버 전체 질의 한도(초당 200)도 작아 쓰지 않는다.
 - 클라이언트는 `MatchWelcome`을 받으면 지역마다 상태 질의를 5번 보내 중앙값을 잰다. 대기 중에는 60 s마다 다시 잰다. 결과를 `QueueJoin`·`RegionPing`에 싣는다.
 - ping은 클라이언트가 주장하는 값이다. 높게 속이면 자기가 먼 지역에 배정될 뿐이지만, 낮게 속이면 후보가 넓어져 대기가 줄고 지연이 큰 접속은 되감기 판정(9.10절)에서 남에게 비용이 된다. 그래서 실측으로 누른다: 게임 서버가 잰 RTT를 `HostPlayerJoined`로 받아 저장소에 지역별로 두고, 주장한 값이 실측보다 `net.match.ping_trust_margin`(기본 30 ms) 넘게 낮으면 실측을 쓴다. 차이는 센다(`ping.mismatch` — 지역 설정이 틀렸을 때도 드러난다).
 
@@ -18,13 +18,13 @@
 | 메시지 크기 | 클라이언트 → 4 KiB(`MatchHello`는 8 KiB), → 클라이언트 16 KiB, host 방향 256 KiB(명단) |
 | 요청 속성 | 16개, 키 32 byte, 값 64 byte, 목록 값 16개 |
 | 파티 크기 | 대기열의 `party_max`, 전체 상한 16 |
-| 계정당 | 연결 1, 진행 중 요청 1, 세션 찾기 초당 2 |
+| 계정당 | 연결 1, 진행 중 요청 1, 세션 찾기 초당 2, 열어 둔 방 1, 방 만들기 분당 2, 참가 코드 분당 5 |
 | 신원 확인 전 연결 | `net.match.max_pending`(12.2절) |
 | fleet당 host 수 | fleet 설정의 상한(12.7절) |
 
 - 3.12절의 handshake 방어(쿠키, token bucket)는 그대로다.
-- **벌점**: 수락 거절·시한 초과, 배정 뒤 미접속(12.7절의 조건), 중도 이탈, 호스트 준비 실패에 대기 금지 시간을 준다. 횟수에 따라 늘고(`net.match.penalty.steps`, 기본 1·5·15·60분) 24 h 동안 없으면 한 단계씩 내려간다. 저장소에 둔다. 금지 중인 계정이 든 파티의 `QueueJoin`은 남은 시간과 함께 거절한다.
-- 다른 플레이어의 계정 ID는 클라이언트에 보내지 않는다. `PartyState`에는 파티 안 번호와 표시 이름만 들고, 플레이어 호스트가 받는 명단과 토큰에는 매치 안 가명이 든다(12.7절).
+- **벌점**: 수락 거절·시한 초과, 배정 뒤 미접속(12.7절의 조건), 중도 이탈에 대기 금지 시간을 준다. 횟수에 따라 늘고(`net.match.penalty.steps`, 기본 1·5·15·60분) 24 h 동안 없으면 한 단계씩 내려간다. 저장소에 둔다. 금지 중인 계정이 든 파티의 `QueueJoin`은 남은 시간과 함께 거절한다.
+- 다른 플레이어의 계정 ID는 클라이언트에 보내지 않는다. `PartyState`에는 파티 안 번호와 표시 이름만 든다.
 - 운영 명령(13.5절)은 `Admin` flag가 있는 신원의 연결과 로컬 콘솔만 실행한다. 모두 `LogMatchAudit`에 남는다.
 - 로그의 계정 ID와 주소는 배포 구성에서 뒷부분을 가린다(10.5절과 같은 규칙). `Sensitive` 필드는 로그와 캡처에 남지 않는다(12.8절).
 
@@ -35,15 +35,15 @@
 - **진행 중인 매치는 영향받지 않는다.** 플레이어는 이미 게임 서버에 붙어 있다. `NetMatch`가 없는 동안 끝난 매치의 결과는 host가 붙잡았다가 다시 붙은 뒤 보낸다(12.10절 — 답을 받을 때까지).
 - 클라이언트와 host는 끊기면 1 s부터 30 s까지 늘려 가며(±20% 흩뜨림) 다시 붙는다. 클라이언트는 재개 토큰을 낸다(12.2절).
 - **host 복구.** host는 `HostRegister`에 지금 상태와 진행 중인 매치(배정 증서, 접속한 계정, 열린 보충)를 실어 보낸다. `NetMatch`는 증서가 맞는 것만으로 host 목록과 진행 중 매치 표를 다시 만든다(12.7절).
-- **유령 매치와 중복 대기 막기.** 복구한 매치의 명단에 있으면서 아직 접속하지 않은 계정이 다시 붙으면, 대기열에 다시 넣지 않고 그 매치의 `MatchAssigned`를 새 토큰으로 다시 보낸다(`join_timeout`은 그때부터 센다). 그 계정의 `QueueJoin`은 거절한다(12.4절). 복구한 뒤에도 `join_timeout` 안에 아무도 접속하지 않은 매치는 `HostAssignCancel`로 접는다.
-- **복구 유예.** 시작한 뒤 `net.match.recover_hold`(기본 20 s) 동안 matcher를 돌리지 않는다(요청은 받는다). 인구의 일부만 돌아온 상태에서 넓은 폭으로 성사시키지 않는다.
+- **유령 매치와 중복 대기 막기.** 복구한 매치의 명단에 있으면서 아직 접속하지 않은 계정이 다시 붙으면, 대기열에 다시 넣지 않고 그 매치의 `MatchAssigned`를 새 토큰으로 다시 보낸다(`join_timeout`은 그때부터 센다). 그 계정의 `QueueJoin`은 거절한다(12.4절). 복구한 뒤에도 `join_timeout` 안에 아무도 접속하지 않은 매치는 `HostAssignCancel`로 접는다. 방에는 이 규칙을 쓰지 않는다. 방의 시한은 host가 센다(12.12절).
+- **복구 유예.** 시작한 뒤 `net.match.recover_hold`(기본 20 s) 동안 matcher를 돌리지 않고 새 방을 배정하지 않는다(요청은 받아 둔다). 인구의 일부만 돌아온 상태에서 넓은 폭으로 성사시키지 않는다.
 - **대기 증명(NWD56).** `QueueStatus`마다 `HMAC(저장 비밀, 부팅 번호 ‖ 요청 ID ‖ 구성원 집합 해시 ‖ 대기열 집합 해시 ‖ 들어온 시각 ‖ 발급 시각)`과 그 내용을 준다. 클라이언트는 파티와 대기 의사를 기억했다가 재시작 뒤에 다시 낸다. `NetMatch`는 다음을 모두 만족하는 증명만 받아 들어온 시각을 잇는다: 직전 부팅 번호의 것이다, 지금이 시작 뒤 `net.match.recover_window`(기본 120 s) 안이다, 발급 시각이 직전 부팅의 마지막 살아 있음 시각에서 15 s 안이다, 다시 낸 파티의 구성원과 대기열이 증명과 같다, 그 요청 ID를 이번 부팅에서 처음 본다. 재시작이 없었거나 조건이 하나라도 어긋나면 증명을 무시하고 지금 시각으로 넣는다(`proof.rejected.<사유>`). 대기열에서 나갔다가 옛 증명으로 대기 시간을 가져오거나, 혼자 기다린 시간을 새 파티에 옮길 수 없다. 서명이 아니라 HMAC이라 발급 비용이 작다(검증자가 자신뿐이다).
 - **파티 복원.** `PartyState`는 **파티 증서** `HMAC(저장 비밀, 부팅 번호 ‖ 파티 ID ‖ 구성 순번 ‖ 파티장 ‖ 구성원 집합)`과 그 내용을 싣는다. 구성이 바뀔 때마다 순번이 오르고 증서가 새로 나간다. 재시작 뒤 `recover_window` 안에 구성원이 `PartyResume(증서)`를 내면: 직전 부팅 번호의 증서이고 낸 계정이 그 구성원 집합에 있으면 받는다. 같은 파티 ID에서는 가장 높은 구성 순번의 증서가 기준이다. 그 집합에 없는 계정(내보내진 뒤 옛 증서를 낸 경우)은 뺀다. 파티장과 정원도 증서대로다.
-- **계획된 종료.** `net.match.shutdown [초]`: 새 성사를 멈춘다 → 진행 중인 수락·배정을 마친다(시한까지) → 저장소를 내린다 → 클라이언트와 host에 `MatchGoodbye`(다시 붙을 시각)를 보낸다 → 끝낸다. 받은 쪽은 그 시각까지 재시도를 미룬다.
+- **계획된 종료.** `net.match.shutdown [초]`: 새 성사를 멈추고 방 만들기를 거절한다 → 진행 중인 수락·배정을 마친다(시한까지) → 저장소를 내린다 → 클라이언트와 host에 `MatchGoodbye`(다시 붙을 시각)를 보낸다 → 끝낸다. 받은 쪽은 그 시각까지 재시도를 미룬다.
 
 ## 13.4 실행 구조와 규모
 
-- 수신 lane은 게임 서버와 같은 `NetTransport` 코드다(2.4절). 열어 본 패킷은 **서비스 스레드** 하나의 queue로 간다. 게임 서버에서 게임 스레드가 하던 연결 처리(ACK, 재전송, 신뢰 흐름, timeout)도 이 스레드가 한다.
+- 수신 lane은 게임 서버와 같은 `NetTransport` 코드다(2.4절). 받은 datagram은 **서비스 스레드** 하나의 줄로 간다. 게임 서버에서 게임 스레드가 하던 복호와 연결 처리(ACK, 재전송, 신뢰 흐름, timeout)도 이 스레드가 한다.
 - **서비스 loop**: `net.match.service_ms`(기본 5 ms)마다 한 번 돈다 — 수신 queue 비우기 → 메시지 처리 → 시한 timer → matcher 조각 하나 → 송신. 파티·대기열·host 목록·진행 중 매치는 이 스레드만 쓴다(잠금 없음). 저장소와 신원 확인은 worker로 보내고 결과가 queue로 돌아온다.
 - **matcher는 조각으로 돈다.** 한 loop에서 후보 검사 `net.match.slice_work`(기본 20,000)회까지만 하고 돌아온다. 주기 하나가 loop 여러 번에 걸친다. 주기의 입력은 시작 때의 요청 집합으로 고정이고 그사이의 변화는 주기 끝에 반영한다(12.5절). matcher가 도는 동안에도 메시지 처리와 ACK가 밀리지 않는다.
 - 분할별 matcher를 worker로 나누는 것은 측정 뒤의 일이다. 나눌 수 있는 것은 **요청을 함께 가진 분할이 없는 묶음끼리**다(한 요청이 여러 대기열에 들면 그 대기열들의 분할은 한 묶음이고 12.5절 1의 순서로 돈다).
@@ -92,15 +92,15 @@
 | matcher | `cycle.ms`·`work`·`overrun`, `cycle.anchors`·`candidates`·`backtracks`·`deficit_fills`, `formed`·`formed.partial`·`undone`(주기 중 취소로 푼 것), `filtered.<조건>`(평점·끌림·지역·규칙별·역할·자리·팀 차), `quality`·`rating_spread`·`team_gap`·`ping_max`(히스토그램) |
 | 수락 | `accept.proposed`·`accepted`·`declined`·`timeout` |
 | 배정(`Fleet`) | `alloc.requested`·`ms`·`retries`·`failed.<사유>`, `host.<상태>`(gauge), `host.heartbeat_missed`·`assign_timeout`·`claim_rejected`·`cert_rejected.<사유>`, `join.no_show`·`no_show_excused` |
-| 플레이어 호스팅 | `p2p.nat.<종류>`, `p2p.host_picked`·`host_failed`·`retried`, `p2p.probe_timeout` |
+| 플레이어가 연 방 | `session.created`·`create_failed.<사유>`, `session.active`, `session.closed.<사유>`(12.12절의 까닭마다) |
 | 보충·재참가 | `backfill.open`·`filled`·`expired`·`wait_s`, `rejoin.offered`·`accepted`·`expired` |
 | 평점 | `rating.updates`·`already_applied`·`rejected.<사유>`, `rating.queue`(처리 대기, gauge), `rating.mu`(분포 snapshot, 60 s마다) |
 | 세션 목록 | `session.listed`(gauge), `session.find`·`find_ms`·`join`, `code.tries`·`rejected` |
-| 토큰 | `token.issued`·`ticket.issued`, `proof.accepted`·`rejected.<사유>`, 게임 서버 쪽 `net.session.auth.match.<사유>`(만료·시각 어긋남·audience·명단·재사용) |
+| 토큰 | `token.issued`, `proof.accepted`·`rejected.<사유>`, 게임 서버 쪽 `net.session.auth.match.<사유>`(만료·시각 어긋남·audience·명단·재사용) |
 | 지역 | `ping.mismatch`, `ping.overridden` |
 | 저장소 | `store.ms`·`errors`·`pending`, 기록 파일 크기 |
 | 방어 | `limit.dropped`·`closed`, `penalty.applied`·`blocked` |
-| 복구 | `recover.hosts`·`matches`·`reissued`·`cancelled`, `boot`(부팅 번호) |
+| 복구 | `recover.hosts`·`matches`·`sessions`·`reissued`·`cancelled`, `boot`(부팅 번호) |
 
 명령(`NetMatch` 콘솔, `Admin` 연결의 원격 실행, 프로세스 안 서버의 게임 콘솔):
 
@@ -140,7 +140,7 @@ class MatchClient {      // 클라이언트 GameInstance가 소유한다. 전역
 public:
     Result<void> Connect(const MatchConnectInfo& info) noexcept;      // 주소, 서버 공개키, 증명을 주는 MatchCredentialSource
     void Disconnect() noexcept;
-    MatchClientState State() const noexcept;                          // Offline, Connecting, Idle, InParty, Queued, Proposed, Assigned, InMatch
+    MatchClientState State() const noexcept;                          // Offline, Connecting, Idle, InParty, Queued, Proposed, Assigned, InMatch, CreatingSession, InSession
 
     Result<void> CreateParty() noexcept;
     Result<void> RequestInviteCode() noexcept;
@@ -154,14 +154,20 @@ public:
     void Accept(bool accept) noexcept;
     void AcceptRejoin(bool accept) noexcept;
 
-    MatchClientEvents& Events() noexcept;   // StateChanged, PartyChanged, QueueStatus, Proposed, Assigned, RejoinOffered, Failed
+    Result<void> CreateSession(const MatchSessionDesc& desc) noexcept;       // 12.12절
+    void CloseSession() noexcept;                                            // 만드는 중이거나 자기가 연 방
+    Result<void> FindSessions(const NetSessionQuery& query) noexcept;
+    Result<void> JoinSession(NetSessionId session) noexcept;
+    Result<void> JoinSessionByCode(StringView code) noexcept;
+
+    MatchClientEvents& Events() noexcept;   // StateChanged, PartyChanged, QueueStatus, Proposed, Assigned, RejoinOffered, Failed, SessionCreated, SessionCreateFailed, SessionsFound, SessionJoined, SessionJoinFailed
 };
 }
 ```
 
 - 호출은 요청을 보내는 것이고 결과는 이벤트로 온다. `Result`의 실패는 지금 상태에서 할 수 없는 호출(연결 없음, 파티장 아님 등)이다. 요청 ID·제안 ID는 `MatchClient`가 채운다.
 - `MatchClient`와 `MatchHostAgent`는 `NetMatchClient` 모듈의 것이고 엔진 타입을 모른다. 엔진에 잇는 일은 `NetGame`이 한다:
-  - `Assigned` 이벤트는 `NetSessionInfo`와 승인 토큰을 준다. `net.match.auto_join 1`(기본)이면 `NetGame`이 클라이언트 `NetHost`의 접속을 바로 시작한다.
+  - `Assigned`·`SessionCreated`·`SessionJoined` 이벤트는 `NetSessionInfo`와 승인 토큰을 준다. `net.match.auto_join 1`(기본)이면 `NetGame`이 클라이언트 `NetHost`의 접속을 바로 시작한다.
   - 게임 서버 쪽 `MatchHostAgent`는 서버 GameInstance가 소유한다(`--match=<주소> --host-cert=<파일> --host-key=<파일>`). 배정을 받으면 `NetGame`이 **`GameInstance::OnMatchAssigned(const MatchAssignment&)`**를 부른다(기본 구현: 배정의 월드를 연다). World가 열리기 전에 오는 일이라 GameDirector가 아니라 GameInstance의 hook이다. 열린 World의 GameDirector는 `GameInstance`에서 배정 내용을 읽는다. 매치가 끝나면 게임이 `ReportResult(const MatchResult&)`를 부른다. 보충은 `OpenBackfill`·`CloseBackfill`이다. 이 hook들은 엔진 런타임 개정 요청이다(11.5절).
 - Sparks binding(파티·대기 UI를 스크립트로 짜기)은 NW19에서 `ScriptNet`에 더한다. 표기는 Sparks 문서가 정한다.
 
@@ -187,12 +193,12 @@ Rocks는 서버를 직접 갖고, 플랫폼 서비스는 5.9절의 `NetSessionPr
 | matcher 불변식 | 임의의 요청 집합에서: 한 요청이 두 매치에 들지 않는다(여러 대기열에 든 요청 포함), 파티가 나뉘지 않는다, 팀 크기와 역할 자리가 정의와 맞는다, 모든 구성원이 anchor 평점에서 `W` 안이고 끌림 한계 안이다, 공통 지역과 규칙이 구성원 전체에 성립한다, 같은 입력이면 같은 출력이다. seed를 바꿔 대량으로 |
 | matcher 진행 | 폭 안에 빈 자리 수만큼의 맞는 1인 요청이 있으면 그 주기에 성사된다. 필요한 역할·파티 크기가 가까운 256개 밖에 있어도 결핍 채우기가 찾는다. 4·4·2 같은 파티 조합이 되돌림으로 풀린다. 작업 상한을 넘겨도 같은 요청이 계속 밀리지 않는다. 대기 상한에서 `Timeout`으로 끝난다 |
 | 결정성 | 조각 크기와 loop 간격을 바꿔도 주기의 출력이 같다. 주기 중 들어온 요청·취소가 주기 끝에 반영된다 |
-| 시나리오 | 대기 → 성사 → 배정 → 접속, 수락 거절과 재대기, host 응답 없음과 재배정(`Suspect`), host `Lost`와 재등록, host 없음과 시간 초과, 상태별 파티 조작(12.4절의 표 전부), 여러 대기열 동시 대기, 보충(가상 anchor), 재참가와 자리 예약, 보충과 재참가가 같은 자리를 다투는 경우, 플레이어 호스팅 선정·실패·재시도 |
-| 재접속 | 각 상태(`Queued`·`Proposed`·`Assigning`·`Assigned`)에서 끊겼다 붙으면 그 상태의 메시지를 다시 받는다. 옛 제안 ID의 `MatchAccept`가 버려진다. 재개 토큰으로 붙고, 만료되면 새 증명을 요청한다 |
+| 시나리오 | 대기 → 성사 → 배정 → 접속, 수락 거절과 재대기, host 응답 없음과 재배정(`Suspect`), host `Lost`와 재등록, host 없음과 시간 초과, 상태별 파티 조작(12.4절의 표 전부), 여러 대기열 동시 대기, 보충(가상 anchor), 재참가와 자리 예약, 보충과 재참가가 같은 자리를 다투는 경우, 플레이어가 여는 방(12.12절의 닫는 까닭 전부, host 없음, 준비 실패와 다시 하기, 준비 중 취소와 `QueueJoin`, 만든 사람보다 먼저 온 코드, 시한 직전에 붙은 만든 사람, 방보다 작은 정원의 적용, 만든 사람이 나간 뒤 남은 방과 그 사람의 새 방·`SessionClose`, 혼자 있던 사람의 재접속, 매치와 host를 다툼) |
+| 재접속 | 각 상태(`Queued`·`Proposed`·`Assigning`·`Assigned`, 방의 `Creating`·`WaitingCreator`)에서 끊겼다 붙으면 그 상태의 메시지를 다시 받는다. 옛 제안 ID의 `MatchAccept`가 버려진다. 재개 토큰으로 붙고, 만료되면 새 증명을 요청한다 |
 | 토큰 | 서명·만료·audience·명단·난수 재사용·종류(`Match`·`Session`) 검사가 각각 거절한다. 받는 쪽 벽시계가 ±10분 틀려도 판정이 같다. 키 교체 중 두 키가 모두 통한다. 용도가 다른 서명이 통하지 않는다 |
-| 신뢰 경계 | 증서 없는 host의 매치 신고와 결과, 남의 증서를 든 host, 폐기한 host, `Listing` 권한 host의 결과 보고, fleet 상한을 넘는 등록, 클라이언트가 꾸민 대기 증명·파티 증서, 허용되지 않은 속성, `source: "server"` 속성을 클라이언트가 넣은 경우가 각각 거절된다 |
+| 신뢰 경계 | 증서 없는 host의 매치 신고와 결과, 남의 증서를 든 host, 폐기한 host, `Listing` 권한 host의 결과 보고, fleet 상한을 넘는 등록, 방 증서로 낸 결과와 보충, 남의 세션 ID를 실은 광고, 클라이언트가 꾸민 대기 증명·파티 증서, 허용되지 않은 속성, `source: "server"` 속성을 클라이언트가 넣은 경우가 각각 거절된다 |
 | 대기 증명 | 재시작 없이 낸 증명, 나갔다 다시 들며 낸 옛 증명, 구성원이 바뀐 파티가 낸 증명, 같은 요청 ID를 두 번, 창이 지난 뒤가 모두 지금 시각으로 들어간다. 정상 재시작만 들어온 시각을 잇는다 |
-| 재시작 | `NetMatch`를 내렸다 올린 뒤 증서로 host 목록·진행 중 매치가 복구된다. 배정 도중에 죽은 경우 못 받은 구성원이 다시 붙으면 그 매치의 `MatchAssigned`를 받고 대기열에 중복으로 들지 않는다. 복구 유예 동안 성사가 없다. 파티가 가장 높은 구성 순번으로 복원된다 |
+| 재시작 | `NetMatch`를 내렸다 올린 뒤 증서로 host 목록·진행 중 매치·방이 복구된다. 같은 참가 코드가 그대로 통한다. 배정 도중에 죽은 경우 못 받은 구성원이 다시 붙으면 그 매치의 `MatchAssigned`를 받고 대기열에 중복으로 들지 않는다. 복구 유예 동안 성사가 없다. 파티가 가장 높은 구성 순번으로 복원된다 |
 | 결과 한 번만 | 답을 보내기 전에 죽은 경우(디스크 반영 전·후)와 host의 재전송, 재시작 뒤 여러 host가 한꺼번에 보내는 결과에 같은 계정이 겹친 경우 모두 결과가 한 번씩 반영된다 |
 | 평점 | 갱신식의 기준 값(손으로 계산한 2팀·3팀 경우), 대칭성(`mu`·`sigma`가 같은 두 팀이면 이긴 쪽이 얻는 만큼 진 쪽이 잃는다), 평점이 같은 두 팀이 비기면 `mu`가 그대로다, 중도 이탈 규칙, Windows와 Linux의 결과가 bit까지 같다 |
 | 모의 실행 golden | 고정 인구 모형의 `match-sim` 보고가 golden과 같다(정의나 matcher를 바꿀 때 차이를 본다). 두 플랫폼에서 같다 |

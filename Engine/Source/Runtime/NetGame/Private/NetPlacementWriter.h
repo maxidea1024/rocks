@@ -5,19 +5,25 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <NetGame/NetTransform.h>
+#include <NetReplication/NetListTrim.h>
 #include <NetReplication/NetObjectId.h>
 #include <NetReplication/NetObjectReference.h>
 #include <World/ActorPlacement.h>
 
 namespace rocks {
+class Actor;
+class SceneComponent;
 class World;
 } // namespace rocks
 
 namespace rocks::net {
 
+class NetInterestSource;
 class NetServerReplication;
+class NetTransform;
 
 // 서버 World에서 복제하는 Actor의 자리를 NetTransform에 쓴다(Docs/Design/GameNetworking
 // 6.28–6.30절). World가 움직였다고 적은 Actor만 읽는다. NetWorldReplication의 한 부분이다. 게임
@@ -25,6 +31,9 @@ class NetServerReplication;
 //
 // 딸린 Actor(NetObjectOrigin::companion)의 자리는 처음에만 가고, 붙은 곳이 바뀔 때마다 한 번 더
 // 간다(6.59절). 그래서 마지막으로 쓴 붙은 곳을 기억한다.
+//
+// 읽은 Actor마다 NetInterestSource에도 알린다. 거리로 거르려고만 적은 이동(부모만 움직였고 붙은 채
+// 보내는 것)이면 배치를 다시 쓰지 않는다(7.14절).
 //
 // 사용 예:
 //   auto transform = placements.TryCreate(actor); // 등록하기 앞
@@ -35,9 +44,9 @@ class NetServerReplication;
 //   placements.Drop(actor, transform.Value()); // 등록을 푼 뒤
 class NetPlacementWriter {
 public:
-    // source는 이것보다 오래 산다.
+    // source와 interest는 이것보다 오래 산다.
     NetPlacementWriter(World& world, NetServerReplication& replication,
-                       const NetPlacementSource& source) noexcept;
+                       const NetPlacementSource& source, NetInterestSource& interest) noexcept;
     NetPlacementWriter(const NetPlacementWriter&) = delete;
     NetPlacementWriter& operator=(const NetPlacementWriter&) = delete;
 
@@ -61,8 +70,8 @@ public:
     // actor에 붙은 다른 Actor를 다시 정하게 한다. 메모리가 들지 않는다.
     void MarkAttachedTo(ObjectHandle actor) noexcept;
 
-    // 표시된 Actor를 꺼낸다. Update가 쓸 것에 더하고, 이번에 꺼낸 것만 돌려준다. 다음에 부를
-    // 때까지 유효하다. 오류: OutOfMemory. 표시는 남는다.
+    // 표시된 Actor를 꺼낸다. Update가 쓸 것에 더하고, 이번에 꺼낸 것만 돌려준다. 다음
+    // Take나 Update까지 유효하다. 오류: OutOfMemory. 표시는 남는다.
     Result<Span<const MovedActor>> Take() noexcept;
 
     // Take가 꺼낸 Actor의 배치를 쓴다. 꺼내지 않은 것은 쓰지 않는다. 받는 연결을 아직 맞추지 않은
@@ -75,6 +84,21 @@ public:
 
     // 등록한 actor의 NetTransform이다. 없으면 null이다.
     ObjectHandle TransformOf(NetObjectId object) const noexcept;
+
+    // 거짓이면 빠른 길을 쓰지 않는다: Update가 모두 한 단계씩 읽고, 움직이기만 한 것도 묶음을 다시
+    // 찾는다. 두 길이 같은 값을 쓰는지 시험이 견줄 때 끈다.
+    void SetReadsAtOnce(bool atOnce) noexcept {
+        readsAtOnce_ = atOnce;
+    }
+
+    bool ReadsAtOnce() const noexcept {
+        return readsAtOnce_;
+    }
+
+    // WriteAtOnce로 쓴 횟수다.
+    uint64 WrittenAtOnce() const noexcept {
+        return writtenAtOnce_;
+    }
 
     // 등록한 딸린 Actor의 수다.
     usize CompanionCount() const noexcept {
@@ -101,18 +125,50 @@ private:
         bool operator==(const Link&) const noexcept = default;
     };
 
+    // Actor에서 배치에 쓰는 값이다.
+    struct ActorState {
+        ObjectHandle root{};
+        bool follows = false; // ActorReplication::replicateTransform
+        Vec3d velocity{};
+    };
+
+    // WriteAtOnce가 쓰는 객체의 주소다. Update가 여럿을 한 번에 빌려 얻는다. 값은 제 차례에
+    // 읽는다. 앞의 것을 쓰는 동안 바뀔 수 있다.
+    struct Located {
+        Actor* actor = nullptr;
+        // root는 빌릴 때의 루트다.
+        ObjectHandle rootHandle{};
+        SceneComponent* root = nullptr;
+        ObjectHandle transformHandle{};
+        NetTransform* transform = nullptr;
+    };
+
     struct WriteRequest {
         ObjectHandle actor{};
         // null이면 아직 등록하지 않았다.
         NetObjectId object{};
         ObjectHandle transform{};
         bool companion = false;
+        // MovedActor의 것이다.
         bool teleported = false;
+        bool ownMoved = true;
+        bool ownTeleported = false;
         // 끝내기 직전이다.
         bool last = false;
     };
 
+    // moved 하나하나를 쓴다. 한 번에 빌릴 수 있는 수를 넘지 않는다.
+    void UpdateBatch(Span<const MovedActor> moved) noexcept;
+    Result<ActorState> ReadActor(ObjectHandle actor) const noexcept;
     Result<void> Write(const WriteRequest& request) noexcept;
+    // 대부분의 이동인, 붙지 않은 Actor의 자리만 바뀐 것을 한 번에 읽고
+    // 쓴다(Docs/Design/GameNetworking 7.34절). 참이면 다 썼고 location이 루트의 월드 위치다.
+    // 거짓이면 아무것도 바꾸지 않았으므로 Write를 부른다. Write가 쓸 값과 언제나 같다. at에 빌리지
+    // 못한 것이 있어도 거짓이다.
+    bool WriteAtOnce(const WriteRequest& request, const Located& at, Vec3d& location) noexcept;
+    // 배치를 쓰거나 거리를 재는 데 필요한 이동을 적게 한다. 둘 가운데 넓은 쪽이다. 이 뒤에 월드
+    // 자리를 읽어야 부모의 다음 이동을 적는다.
+    Result<void> Track(ObjectHandle actor, NetObjectId object, bool followsParent) noexcept;
     // next의 모드와 자리를 채운다. 끝낼 때 붙어 있으면 world에 월드 자리를 넣고 hasWorld를 세운다.
     // 부모의 이동을 볼지도 여기서 정한다.
     Result<void> ReadRoot(ObjectHandle actor, NetObjectId object, ObjectHandle root, bool follows,
@@ -146,10 +202,14 @@ private:
     World& world_;
     NetServerReplication& replication_;
     const NetPlacementSource& source_;
+    NetInterestSource& interest_;
+    bool readsAtOnce_ = true;
+    uint64 writtenAtOnce_ = 0;
     // 꺼냈고 아직 쓰지 않은 것이다.
     Array<MovedActor> moved_;
-    // Take가 마지막으로 꺼낸 것이다.
+    // World가 채우는 자리다. moved_가 비어 있었으면 둘을 바꾼다.
     Array<MovedActor> taken_;
+    NetListTrim movedTrim_;
     // SendAllOnlyFirst가 쓰는 자리다.
     Array<Guid> fields_;
     // 등록한 딸린 Actor마다 마지막으로 쓴 붙은 곳이다.

@@ -1,5 +1,6 @@
 #include "ConfigTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Config/CVar.h>
 #include <Core/ScopeExit.h>
 #include <Platform/Thread.h>
@@ -63,6 +64,8 @@ constinit ConsoleCommand DynamicFlush =
 
 constinit ConsoleCommand DynamicClash =
     cvar::Command<&Flush>("obj.dyntest.clash").Help("Clashes with a dynamic command");
+
+constinit CVar<bool> CheatVar = cvar::Var("log.dyntest.easy", false).Help("Makes it easy").Cheat();
 
 constexpr StringView RecordName = "obj.dyntest.record";
 constexpr StringView RecordHelp = "Records the call";
@@ -767,6 +770,81 @@ TEST(Config_DynamicCommandReentrancy) {
     REQUIRE(context.Sync());
     CHECK(spawner.spawned.calls == 1 && spawner.spawned.arguments.View() == "now");
     CHECK(spawner.spawned.command.View() == SpawnedName);
+}
+
+// 이름으로 치트인지 묻는다(Docs/Design/GameNetworking 8.18절).
+TEST(Config_HasCheatFlagSeesEveryKindOfName) {
+    ConfigFixture fixture(DevelopmentRules());
+    ConfigContext unready(fixture.system, fixture.objects, DevelopmentRules());
+    CHECK(!unready.HasCheatFlag(CheatName));
+    ConfigContext& context = fixture.Context();
+    Handler handler(fixture.system);
+    REQUIRE(context.Register(DynamicFlush));
+    REQUIRE(context.Register(CheatVar));
+    REQUIRE(context.AddCommandHandler(RecordDefinition(RecordName, 0), handler));
+    auto cleanup = MakeScopeExit([&]() noexcept {
+        static_cast<void>(context.RemoveCommandHandler(RecordName, handler));
+        static_cast<void>(context.RemoveCommandHandler(CheatName, handler));
+    });
+    // 이름의 앞부분이 아니라 등록한 표시로 본다.
+    for (const StringView name :
+         {StringView("log.dyntest.flush"), RecordName, CheatName, StringView("cheat.enabled"),
+          StringView(""), StringView("log.dyntest.no_such_name")}) {
+        CHECK(!context.HasCheatFlag(name));
+    }
+
+    if constexpr (!IsReleaseBuild) {
+        CHECK(context.HasCheatFlag("log.dyntest.easy"));
+        CHECK(!context.HasCheatFlag("log.dyntest.easy "));
+        REQUIRE(context.AddCommandHandler(
+            RecordDefinition(CheatName, static_cast<uint32>(cvar::VarFlags::Cheat)), handler));
+        CHECK(context.HasCheatFlag(CheatName));
+    }
+}
+
+// 줄을 낸 사람이 있는 sink다.
+struct CallerSink final : ConsoleSink {
+    Result<void> Write(StringView) noexcept override {
+        return Result<void>::Success();
+    }
+
+    ObjectHandle Caller() const noexcept override {
+        return caller;
+    }
+
+    ObjectHandle caller;
+};
+
+Result<void> KeepCaller(cvar::CommandContext& context, StringView) noexcept {
+    *context.Target<ObjectHandle>() = context.Caller();
+    return Result<void>::Success();
+}
+
+TEST(Config_CommandsKnowTheCallerOfTheirLine) {
+    ConfigFixture fixture(DevelopmentRules());
+    ConfigContext& context = fixture.Context();
+    DynamicCommandDefinition definition = RecordDefinition(RecordName, 0);
+    definition.invoke = &KeepCaller;
+    ObjectHandle seen;
+    REQUIRE(context.AddCommandHandler(definition, seen));
+    auto cleanup = MakeScopeExit(
+        [&]() noexcept { static_cast<void>(context.RemoveCommandHandler(RecordName, seen)); });
+    auto sink = SharedPtr<CallerSink>::TryMake(fixture.system);
+    REQUIRE(sink);
+    sink.Value()->caller = ObjectHandle{.registry = 1, .slot = 7, .generation = 3};
+    const ObjectHandle caller = sink.Value()->caller;
+    REQUIRE((!caller.IsNull() && context.ExecuteConsoleLine(RecordName, sink.Value())));
+    REQUIRE(context.Sync());
+    CHECK(seen == caller);
+
+    // 답할 곳이 없거나 말하지 않는 sink면 이 프로세스의 것이다.
+    REQUIRE((context.ExecuteConsoleLine(RecordName, {}) && context.Sync()));
+    CHECK(seen.IsNull());
+    seen = caller;
+    Transcript transcript(fixture.system);
+    REQUIRE(Run(context, transcript, RecordName));
+    REQUIRE(context.Sync());
+    CHECK(seen.IsNull());
 }
 
 } // namespace dynamic_command_tests_file

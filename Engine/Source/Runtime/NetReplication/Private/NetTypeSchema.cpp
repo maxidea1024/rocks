@@ -1,7 +1,9 @@
 #include "NetReplicationLog.h"
+#include "NetSchemaHash.h"
 #include "NetShapeTree.h"
 
 #include <Core/Assert.h>
+#include <Core/Text/StringBuilder.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetTypeNames.h>
 #include <NetReplication/NetTypeSchema.h>
@@ -39,6 +41,50 @@ bool HoldsPath(Span<const NetValueNode> nodes, const NetValueNode* node,
     }
 }
 
+// RPC 하나의 인자 schema를 만들어 더한다.
+Result<void> AddRpc(const TypeLease& type, uint32 number, NetSchemaFailure& failure,
+                    Array<NetRpcSchema>& rpcs, Array<TypeLease>& types) noexcept {
+    const FunctionSchema& function = type.NetRpcAt(number);
+    const StringView name = NetToolName(function.toolName, function.name);
+    NetShapeTree tree(NetAllocator());
+    auto built = tree.BuildArguments(type, number, failure);
+    if (built) {
+        auto arguments = NetSchema::TryMake(
+            NetSchemaSource{
+                .type = function.id, .name = name, .fields = tree.Fields(), .arguments = true},
+            &failure);
+        if (arguments) {
+            Array<TypeLease> opened = tree.TakeTypes();
+            for (TypeLease& each : opened) {
+                if (auto added = types.TryPushBack(Move(each)); !added) {
+                    return added;
+                }
+            }
+
+            StringBuilder<128> text(NetAllocator());
+            AppendNetRpcName(text, type, number);
+            String fullName(NetAllocator());
+            auto named = text.Status();
+            if (named) {
+                named = fullName.TryAssign(text.View());
+            }
+
+            if (!named) {
+                return named;
+            }
+
+            return rpcs.TryPushBack(
+                NetRpcSchema{&function, Move(arguments.Value()), Move(fullName)});
+        }
+
+        built = Result<void>::Failure(arguments.Error());
+    }
+
+    failure.member = failure.field;
+    failure.field = name;
+    return built;
+}
+
 } // namespace
 
 Result<SharedPtr<const NetTypeSchema>> NetTypeSchema::TryMake(const TypeLease& type,
@@ -68,13 +114,21 @@ Result<SharedPtr<const NetTypeSchema>> NetTypeSchema::TryMake(const TypeLease& t
         return Made::Failure(schema.Error());
     }
 
+    Array<NetRpcSchema> rpcs(allocator);
+    Array<TypeLease> argumentTypes(allocator);
+    for (uint32 number = 0; number < type.NetRpcCount(); ++number) {
+        if (auto added = AddRpc(type, number, reported, rpcs, argumentTypes); !added) {
+            return Made::Failure(added.Error());
+        }
+    }
+
     auto lease = type.Clone();
     if (!lease) {
         return Made::Failure(lease.Error());
     }
 
-    auto made =
-        SharedPtr<NetTypeSchema>::TryMake(allocator, Move(lease.Value()), Move(schema.Value()));
+    auto made = SharedPtr<NetTypeSchema>::TryMake(
+        allocator, Move(lease.Value()), Move(schema.Value()), Move(rpcs), Move(argumentTypes));
     if (!made) {
         return Made::Failure(made.Error());
     }
@@ -82,8 +136,24 @@ Result<SharedPtr<const NetTypeSchema>> NetTypeSchema::TryMake(const TypeLease& t
     return Made::Success(SharedPtr<const NetTypeSchema>(Move(made.Value())));
 }
 
-NetTypeSchema::NetTypeSchema(TypeLease type, UniquePtr<NetSchema> schema) noexcept
-    : type_(Move(type)), schema_(Move(schema)) {
+NetTypeSchema::NetTypeSchema(TypeLease type, UniquePtr<NetSchema> schema, Array<NetRpcSchema> rpcs,
+                             Array<TypeLease> argumentTypes) noexcept
+    : type_(Move(type)), schema_(Move(schema)), rpcs_(Move(rpcs)),
+      argumentTypes_(Move(argumentTypes)), hash_(HashNetType(*schema_, rpcs_.View())) {
+}
+
+Result<FunctionHandle> NetTypeSchema::AcquireRpc(uint32 number) const noexcept {
+    auto lease = type_.Clone();
+    if (!lease) {
+        return Result<FunctionHandle>::Failure(lease.Error());
+    }
+
+    return Result<FunctionHandle>::Success(
+        FunctionHandle(Move(lease.Value()), type_.NetRpcAt(number), type_.NetRpcOps(number)));
+}
+
+uint32 NetTypeSchema::RpcHash(uint32 number) const noexcept {
+    return ShortSchemaHash(HashNetRpc(rpcs_[number]));
 }
 
 const void* NetTypeSchema::Value(const Object& object, usize field) const noexcept {

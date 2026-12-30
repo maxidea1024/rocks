@@ -53,8 +53,16 @@ Result<void> AddFields(const NetSchemaTable* table, NetSchemaDiffType& type,
     type.hasFields = true;
     type.firstField = static_cast<uint32>(target.fields.Size());
     type.fieldCount = static_cast<uint32>(schema.Fields().Size());
+    type.rpcCount = static_cast<uint32>(known->Rpcs().Size());
     for (usize field = 0; field < schema.Fields().Size(); ++field) {
         const NetSchemaDiffField added{schema.Fields()[field].name, schema.FieldHash(field)};
+        if (auto pushed = target.fields.TryPushBack(added); !pushed) {
+            return pushed;
+        }
+    }
+
+    for (uint32 number = 0; number < type.rpcCount; ++number) {
+        const NetSchemaDiffField added{known->Rpcs()[number].Name(), known->RpcHash(number)};
         if (auto pushed = target.fields.TryPushBack(added); !pushed) {
             return pushed;
         }
@@ -115,84 +123,132 @@ StringView ClientTypeName(const NetSchemaDigest& client, TypeRegistry& types, ui
     return {};
 }
 
-// 두 필드 목록을 견준 줄이다. 이름이 잘렸을 수 있으므로 이쪽의 것도 같은 길이로 견준다. 한 struct를
-// 나눠 복제하는 필드가 둘이면 이름과 해시가 같은 것이 여럿이므로, 하나를 하나와만 짝짓는다.
-void DescribeFields(Span<const NetSchemaDiffField> theirs, const NetSchema& ours,
-                    StringBuilderBase& out) noexcept {
-    const usize ownCount = ours.Fields().Size();
-    uint32 ownHashes[NetMaxSchemaFields] = {};
-    // 짝인 상대 필드의 자리 + 1이다. 0이면 짝이 없다.
-    uint32 pairs[NetMaxSchemaFields] = {};
-    for (usize field = 0; field < ownCount; ++field) {
-        ownHashes[field] = ours.FieldHash(field);
+// 이쪽 타입의 필드나 RPC다.
+struct OwnFields {
+    static constexpr usize Most = NetMaxSchemaFields;
+    static_assert(MaxTypeRpcs <= Most);
+
+    void Add(StringView name, uint32 hash) noexcept {
+        names[count] = NetShortSchemaName(name);
+        hashes[count] = hash;
+        ++count;
     }
 
-    const auto isPaired = [&](usize index) noexcept {
-        for (usize own = 0; own < ownCount; ++own) {
-            if (pairs[own] == index + 1) {
+    StringView names[Most];
+    uint32 hashes[Most] = {};
+    // 짝인 상대 것의 자리 + 1이다. 0이면 짝이 없다.
+    uint32 pairs[Most] = {};
+    usize count = 0;
+};
+
+// 두 쪽의 필드와 RPC를 견준 줄이다. 이름이 잘렸을 수 있으므로 이쪽의 것도 같은 길이로 견준다.
+class FieldComparison {
+public:
+    explicit FieldComparison(StringBuilderBase& out) noexcept : out_(out) {
+    }
+
+    // label은 이름 앞에 적는다. 한 struct를 나눠 복제하는 필드가 둘이면 이름과 해시가 같은 것이
+    // 여럿이므로, 하나를 하나와만 짝짓는다.
+    void Compare(Span<const NetSchemaDiffField> theirs, OwnFields& ours,
+                 StringView label) noexcept {
+        // 같은 것을 모두 짝지은 뒤에 이름만 같은 것을 찾는다.
+        sameOrder_ = sameOrder_ && theirs.Size() == ours.count;
+        for (usize index = 0; index < theirs.Size(); ++index) {
+            sameOrder_ = sameOrder_ && ours.hashes[index] == theirs[index].hash;
+            (void)Pair(ours, index,
+                       [&](usize own) noexcept { return ours.hashes[own] == theirs[index].hash; });
+        }
+
+        for (usize index = 0; index < theirs.Size(); ++index) {
+            const StringView name = theirs[index].name;
+            if (IsPaired(ours, index)) {
+                continue;
+            }
+
+            if (Pair(ours, index, [&](usize own) noexcept { return ours.names[own] == name; })) {
+                Note("", label, name, " differs");
+            } else {
+                Note("only the server has ", label, name, "");
+            }
+        }
+
+        for (usize own = 0; own < ours.count; ++own) {
+            if (ours.pairs[own] == 0) {
+                Note("only the client has ", label, ours.names[own], "");
+            }
+        }
+    }
+
+    void Finish() noexcept {
+        if (notes_ > MostFieldNotes) {
+            out_.AppendFormat(" and {} more", notes_ - MostFieldNotes);
+        }
+
+        if (notes_ == 0) {
+            out_.Append(sameOrder_
+                            ? StringView("the fields and RPCs are the same, so its default values "
+                                         "or declared subobjects differ")
+                            : StringView("the fields and RPCs are the same but in another order"));
+        }
+
+        out_.Append("\n");
+    }
+
+private:
+    static bool IsPaired(const OwnFields& ours, usize index) noexcept {
+        for (usize own = 0; own < ours.count; ++own) {
+            if (ours.pairs[own] == index + 1) {
                 return true;
             }
         }
 
         return false;
-    };
-    const auto pair = [&](usize index, auto&& matches) noexcept {
-        for (usize own = 0; own < ownCount; ++own) {
-            if (pairs[own] == 0 && matches(own)) {
-                pairs[own] = static_cast<uint32>(index + 1);
+    }
+
+    template <class Matches>
+    static bool Pair(OwnFields& ours, usize index, Matches&& matches) noexcept {
+        for (usize own = 0; own < ours.count; ++own) {
+            if (ours.pairs[own] == 0 && matches(own)) {
+                ours.pairs[own] = static_cast<uint32>(index + 1);
                 return true;
             }
         }
 
         return false;
-    };
-
-    uint32 notes = 0;
-    const auto note = [&](StringView before, StringView field, StringView after) noexcept {
-        if (++notes <= MostFieldNotes) {
-            out.AppendFormat("{}{}'{}'{}", notes == 1 ? StringView() : StringView("; "), before,
-                             field, after);
-        }
-    };
-    // 같은 것을 모두 짝지은 뒤에 이름만 같은 것을 찾는다.
-    bool sameOrder = theirs.Size() == ownCount;
-    for (usize index = 0; index < theirs.Size(); ++index) {
-        sameOrder = sameOrder && ownHashes[index] == theirs[index].hash;
-        (void)pair(index, [&](usize own) noexcept { return ownHashes[own] == theirs[index].hash; });
     }
 
-    for (usize index = 0; index < theirs.Size(); ++index) {
-        const StringView name = theirs[index].name;
-        if (isPaired(index)) {
-            continue;
-        }
-
-        if (pair(index, [&](usize own) noexcept {
-                return NetShortSchemaName(ours.Fields()[own].name) == name;
-            })) {
-            note("", name, " differs");
-        } else {
-            note("only the server has ", name, "");
+    void Note(StringView before, StringView label, StringView name, StringView after) noexcept {
+        if (++notes_ <= MostFieldNotes) {
+            out_.AppendFormat("{}{}{}'{}'{}", notes_ == 1 ? StringView() : StringView("; "), before,
+                              label, name, after);
         }
     }
 
-    for (usize own = 0; own < ownCount; ++own) {
-        if (pairs[own] == 0) {
-            note("only the client has ", NetShortSchemaName(ours.Fields()[own].name), "");
+    StringBuilderBase& out_;
+    uint32 notes_ = 0;
+    bool sameOrder_ = true;
+};
+
+void DescribeFields(const NetSchemaDiff& diff, const NetSchemaDiffType& type,
+                    const NetTypeSchema& ours, StringBuilderBase& out) noexcept {
+    FieldComparison comparison(out);
+    {
+        const NetSchema& schema = ours.Schema();
+        OwnFields fields;
+        for (usize field = 0; field < schema.Fields().Size(); ++field) {
+            fields.Add(schema.Fields()[field].name, schema.FieldHash(field));
         }
+
+        comparison.Compare(diff.FieldsOf(type), fields, "");
     }
 
-    if (notes > MostFieldNotes) {
-        out.AppendFormat(" and {} more", notes - MostFieldNotes);
+    OwnFields rpcs;
+    for (uint32 number = 0; number < ours.Rpcs().Size(); ++number) {
+        rpcs.Add(ours.Rpcs()[number].Name(), ours.RpcHash(number));
     }
 
-    if (notes == 0) {
-        out.Append(sameOrder ? StringView("the fields are the same, so its default values or "
-                                          "declared subobjects differ")
-                             : StringView("the fields are the same but in another order"));
-    }
-
-    out.Append("\n");
+    comparison.Compare(diff.RpcsOf(type), rpcs, "rpc ");
+    comparison.Finish();
 }
 
 } // namespace
@@ -313,7 +369,7 @@ Result<void> DescribeSchemaDiff(const NetSchemaDiff& diff, TypeRegistry& types,
             ++detailed;
             AppendTypeName(out, nameOf(type), type.id);
             out.Append(": ");
-            DescribeFields(diff.FieldsOf(type), own->Schema(), out);
+            DescribeFields(diff, type, *own, out);
         }
     }
 

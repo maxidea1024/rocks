@@ -693,7 +693,7 @@ void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
     if (gameplay != nullptr && hasStreamingOrigin_ && world.IsEndedForRegeneration(Handle())) {
         auto saved = gameplay->regeneratedControllers_.TryPushBack(
-            detail::PlayerControllerRecord{Handle(), streamingOrigin_});
+            detail::PlayerControllerRecord{Handle(), streamingOrigin_, streamingOriginCount_});
         if (!saved) {
             Log::Warning(LogGameplay,
                          "A player controller lost its streaming origin in regeneration ({Error})",

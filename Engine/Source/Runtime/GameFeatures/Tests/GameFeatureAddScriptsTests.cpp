@@ -238,20 +238,17 @@ TEST(GameFeatureAddScripts_Sides) {
     CHECK(script.Said("bait.off rules.again bait.on"));
 }
 
-// 전용 서버에는 서버 쪽만, 손님을 받는 게임에는 둘 다다.
+// 전용 서버에는 서버 쪽만이다.
 TEST(GameFeatureAddScripts_ServerSides) {
-    for (const NetMode mode : {NetMode::DedicatedServer, NetMode::ListenServer}) {
-        const bool dedicated = mode == NetMode::DedicatedServer;
-        RulesGame script(dedicated ? "addscriptserver" : "addscriptlisten");
-        FeatureGame& game = script.game;
-        game.game.netMode = mode;
-        REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
-        REQUIRE(script.Begin());
-        const GameFeatureScriptEntry entries[] = {Entry("Rules", false, true),
-                                                  Entry("Bait", true, false)};
-        REQUIRE(script.SetScripts(entries) && game.Reach("Fish", State::Active));
-        CHECK(script.Said(dedicated ? "rules.on" : "rules.on bait.on"));
-    }
+    RulesGame script("addscriptserver");
+    FeatureGame& game = script.game;
+    game.game.netMode = NetMode::DedicatedServer;
+    REQUIRE(game.Add("Fish", "", "") != nullptr && game.AddScripts("Fish", {}));
+    REQUIRE(script.Begin());
+    const GameFeatureScriptEntry entries[] = {Entry("Rules", false, true),
+                                              Entry("Bait", true, false)};
+    REQUIRE(script.SetScripts(entries) && game.Reach("Fish", State::Active));
+    CHECK(script.Said("rules.on"));
 }
 
 // 만들지 못하면 앞에서 만든 것을 끝내고 켜기가 실패한다. 로그가 항목을 말한다.

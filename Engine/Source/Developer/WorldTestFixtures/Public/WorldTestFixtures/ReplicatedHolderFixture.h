@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Memory/Allocator.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefs.h>
@@ -17,7 +18,9 @@ class ReplicatedHolderActor final : public Actor {
     ROCKS_GENERATED_BODY()
 
 public:
-    using Actor::Actor;
+    explicit ReplicatedHolderActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
+    }
 
     ROCKS_PROPERTY(Replicated) ObjectRef<Object> held;
 };

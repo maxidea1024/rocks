@@ -79,13 +79,7 @@ Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,
 }
 
 uint32 NetSchema::FieldHash(usize field) const noexcept {
-    const ContentHash hash = HashNetSchemaField(*this, field);
-    uint32 value = 0;
-    for (usize index = 0; index < sizeof(value); ++index) {
-        value |= uint32{hash.bytes[index]} << (index * NetBitsPerByte);
-    }
-
-    return value;
+    return ShortSchemaHash(HashNetSchemaField(*this, field));
 }
 
 void NetSchema::InitializeState(Span<uint8> state) const noexcept {

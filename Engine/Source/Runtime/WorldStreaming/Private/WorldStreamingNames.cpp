@@ -21,8 +21,6 @@ StringView StreamingModeName(WorldStreamingMode mode) noexcept {
     switch (mode) {
     case WorldStreamingMode::BySources:
         return "BySources";
-    case WorldStreamingMode::AllCells:
-        return "AllCells";
     case WorldStreamingMode::AllCellsWithoutClientOnly:
         break;
     }
