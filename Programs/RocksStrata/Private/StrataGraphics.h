@@ -18,8 +18,8 @@ namespace rocks::editor {
 // 16.12절).
 inline constexpr StringView StrataGraphicsArgument = "--graphics=";
 
-// arguments의 `--graphics=<이름>` 값이다. 없으면 플랫폼 기본(Windows D3D12, 그 밖 Vulkan)이다.
-// 모르는 이름은 Error 로그와 InvalidArgument다.
+// arguments의 `--graphics=<이름>` 값이다. 없으면 플랫폼 기본(Windows D3D12, macOS Metal, 그 밖
+// Vulkan)이다. 모르는 이름은 Error 로그와 InvalidArgument다.
 Result<graphics::Backend> SelectStrataGraphicsBackend(Span<const StringView> arguments) noexcept;
 
 // 그래픽 backend 등록부를 호스트 서비스로 건다(16.12절). backend 모듈은 이 객체가 사는 동안
