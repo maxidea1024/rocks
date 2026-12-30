@@ -806,8 +806,14 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
         case MaterialAssetReferenceRole::SubsurfaceProfile:
         case MaterialAssetReferenceRole::ToonProfile:
         case MaterialAssetReferenceRole::SpecularProfile:
-        // 물리 재질과 모르는 에셋의 내용은 번역에 들지 않는다.
+            break;
+
+        // 물리 재질은 있는지만 번역에 든다(없으면 그 입력의 오류다).
         case MaterialAssetReferenceRole::PhysicalMaterial:
+            writer.WriteBool(desc.sources->HasPhysicalMaterial(asset));
+            break;
+
+        // 모르는 에셋의 내용은 번역에 들지 않는다.
         case MaterialAssetReferenceRole::Opaque:
             break;
         }

@@ -838,6 +838,16 @@ private:
             return Result<uint32>::Failure(made.Error());
         }
 
+        // 출력 번호의 물리 재질은 머티리얼에 하나다. 읽는 쪽은 첫 artifact의 목록을 쓴다(21.5절).
+        // 지금 번역은 대상마다 같은 목록을 내므로 정상인 그래프로는 이 실패에 닿지 않는다.
+        if (!artifacts.IsEmpty() && !SameOutputs(artifacts[0].physicalMaterialOutputs.View(),
+                                                 artifact.physicalMaterialOutputs.View())) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: physical material outputs differ between cook targets",
+                       graphAsset_);
+            return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+        }
+
         // 같음은 리플렉션 정규 byte다(8단계 — 필드가 늘어도 따라간다).
         auto record = ArtifactRecord(artifact);
         if (!record) {
@@ -859,6 +869,15 @@ private:
         }
 
         return Result<uint32>::Success(static_cast<uint32>(artifacts.Size() - 1));
+    }
+
+    static bool SameOutputs(Span<const uint32> left, Span<const uint32> right) noexcept {
+        bool same = left.Size() == right.Size();
+        for (usize index = 0; same && index < left.Size(); ++index) {
+            same = left[index] == right[index];
+        }
+
+        return same;
     }
 
     // artifact의 정규 Record byte다(SaveStructRecord — 타입 lease는 처음에 한 번 얻는다).

@@ -123,6 +123,22 @@ constexpr Guid PhysicalFunctionId{0x5048ull, 0x10};
 constexpr Guid SecondPhysicalFunctionId{0x5048ull, 0x11};
 constexpr Guid PhysicalFunctionOutputId{0x5048ull, 0x20};
 
+// 물리 재질이 흙 하나뿐인 원본 공급이다.
+class SoilOnlySources final : public MaterialSourceProvider {
+public:
+    const MaterialGraphSnapshot* FindFunction(Guid) const noexcept override {
+        return nullptr;
+    }
+
+    const MaterialGraphSnapshot* FindMaterial(Guid) const noexcept override {
+        return nullptr;
+    }
+
+    bool HasPhysicalMaterial(Guid asset) const noexcept override {
+        return asset == SoilMaterialId;
+    }
+};
+
 // 원소마다 물리 재질이 assets인 출력 노드다. 핀은 잇지 않는다.
 Guid AddPhysical(GraphFixture& fixture, Span<const Guid> assets) noexcept {
     LayerStackDefaults properties(fixture.env.allocator);
@@ -562,6 +578,35 @@ TEST(MaterialRegisteredOutputs_PhysicalMaterialNotSet) {
     REQUIRE(error != nullptr);
     CHECK(error->pin == scene.env.Intern("Weight1"));
     CHECK(error->message.View() == StringView("Physical material not set."));
+}
+
+// 원본 공급이 모르는 물리 재질은 그 핀의 오류다. 에셋을 확인하지 않는 공급이면 그대로 번역한다.
+TEST(MaterialRegisteredOutputs_PhysicalMaterialMissing) {
+    RegisteredEnv scene(PhysicalOutputModule());
+    REQUIRE(scene.ready);
+    GraphFixture fixture(scene.env);
+    const Guid materials[] = {SoilMaterialId, RockMaterialId};
+    const Guid node = AddPhysical(fixture, materials);
+    REQUIRE(fixture.ready);
+    const MaterialTraitsDesc traits = Traits();
+    MaterialTranslationInput input = scene.InputOf(fixture, traits);
+    const SoilOnlySources known;
+    input.sources = &known;
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(TranslateMaterial(scene.env.allocator, input, out));
+    CHECK(!out.succeeded);
+    CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::InvalidProperty, node));
+    const nodegraph::GraphDiagnostic* error = FirstOutputError(out);
+    REQUIRE(error != nullptr);
+    CHECK(error->pin == scene.env.Intern("Weight1"));
+    CHECK(error->message.View() ==
+          StringView("Physical material is missing or is not a PhysicalMaterial asset"));
+
+    const MemorySources unchecked(scene.env.allocator);
+    input.sources = &unchecked;
+    REQUIRE(TranslateMaterial(scene.env.allocator, input, out));
+    CHECK(out.succeeded);
+    CHECK(SameMaterials(out, materials));
 }
 
 // 물리 재질 출력은 입력이 16개까지다.

@@ -457,10 +457,15 @@ Result<void> Translator::GatherPhysicalMaterials(LoweringContext& context,
             return unreadable(asset.Error());
         }
 
-        if (asset.Value() == Guid{}) {
-            if (auto reported = context.ReportAt(nodegraph::GraphDiagnosticSeverity::Error,
-                                                 MaterialDiagnosticCode::InvalidProperty, pin.key,
-                                                 "Physical material not set.");
+        const bool isSet = !(asset.Value() == Guid{});
+        const MaterialSourceProvider* sources = context.Sources();
+        if (!isSet || (sources != nullptr && !sources->HasPhysicalMaterial(asset.Value()))) {
+            const StringView message =
+                isSet ? "Physical material is missing or is not a PhysicalMaterial asset"
+                      : "Physical material not set.";
+            if (auto reported =
+                    context.ReportAt(nodegraph::GraphDiagnosticSeverity::Error,
+                                     MaterialDiagnosticCode::InvalidProperty, pin.key, message);
                 !reported) {
                 return reported;
             }

@@ -420,7 +420,8 @@ Result<void> MaterialCookSources::Visit(const MaterialCookGatherContext& context
         reference.object = object.Value();
         return AddVirtualTexture(context, asset, object.Value());
     case MaterialAssetReferenceRole::PhysicalMaterial:
-        // 번역은 내용을 읽지 않는다. 잘못 고른 에셋만 알린다.
+        // 번역은 내용을 읽지 않는다. object가 없는 것은 출력마다의 물리 재질을 주는 노드에서 번역이
+        // 진단한다(HasPhysicalMaterial). 지형의 출력은 목록을 주지 않으므로 여기서 알린다.
         if (!type.Value().IsA(TypeIdOf<PhysicalMaterial>())) {
             Log::Warning(LogMaterialCook,
                          "Physical material reference {Asset} is not a PhysicalMaterial asset",
@@ -1189,6 +1190,17 @@ MaterialCookSources::FindVirtualTexture(Guid asset) const noexcept {
     }
 
     return nullptr;
+}
+
+bool MaterialCookSources::HasPhysicalMaterial(Guid asset) const noexcept {
+    for (const MaterialCookReference& reference : references_) {
+        if (reference.role == MaterialAssetReferenceRole::PhysicalMaterial &&
+            reference.asset.value == asset) {
+            return !reference.object.IsNull();
+        }
+    }
+
+    return false;
 }
 
 const material::MaterialCollectionLayout*

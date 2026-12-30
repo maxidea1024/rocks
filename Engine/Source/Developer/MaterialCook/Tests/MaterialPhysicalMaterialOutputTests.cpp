@@ -3,6 +3,7 @@
 
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <MaterialCook/MaterialTranslationKey.h>
 #include <PhysicsAssets/PhysicalMaterial.generated.h>
 #include <PhysicsAssets/PhysicalMaterial.h>
 
@@ -226,8 +227,8 @@ TEST(MaterialCook_PhysicalMaterialsKeepShaders) {
     CHECK(soilSet == rockSet);
 }
 
-// 물리 재질이 아니거나 없는 에셋을 고른 출력이 있으면 쿠킹이 실패한다. 재질을 정하지 않은 것도
-// 실패다.
+// 물리 재질이 아니거나 없는 에셋을 고른 출력이 있으면 쿠킹이 번역 오류로 실패한다. 재질을 정하지
+// 않은 것도 같다.
 TEST(MaterialCook_PhysicalMaterialsMissing) {
     PhysicalScene physical;
     REQUIRE(physical.ready);
@@ -237,12 +238,71 @@ TEST(MaterialCook_PhysicalMaterialsMissing) {
         REQUIRE(physical.SetOutput({SoilIdValue, id}));
         CookOut out(physical.scene.env.allocator);
         CHECK(!physical.scene.Cook(out));
+        CHECK(out.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
     }
 
     REQUIRE(physical.SetOutput({SoilIdValue, 0}));
     CookOut out(physical.scene.env.allocator);
     CHECK(!physical.scene.Cook(out));
     CHECK(out.failure.code == AssetDiagnosticCode::MaterialTranslationFailed);
+
+    // 노드에서 고친 뒤에는 쿠킹된다.
+    REQUIRE(physical.SetOutput({SoilIdValue, RockIdValue}));
+    CookOut fixed(physical.scene.env.allocator);
+    CHECK(physical.scene.Cook(fixed));
+}
+
+// 같은 AssetId의 물리 재질이 없어지면 번역 키가 바뀐다. 키가 같으면 앞서 성공한 번역을 캐시에서
+// 다시 써서 그 노드의 오류가 나지 않는다.
+TEST(MaterialCook_PhysicalMaterialPresenceChangesKey) {
+    PhysicalScene physical;
+    REQUIRE(physical.ready);
+    auto registered = material::RegisterMaterialNodes(nodes_test::PhysicalOutputModule());
+    REQUIRE(registered);
+    auto nodes = material::MaterialNodeLibrary::Get().Current();
+    REQUIRE(nodes);
+    ObjectRegistry& registry = physical.Registry();
+    const ObjectAccessContext access = registry.OwnerAccess();
+    MaterialCookCatalog catalog(physical.scene.env.allocator, *registry.Names());
+    REQUIRE(catalog.Initialize());
+    // 재질이 흙인 출력 노드 하나뿐인 그래프의 키다. opener가 흙을 열지 못하면 없는 에셋이다.
+    const auto keyWith = [&](TestOpener& opener) noexcept {
+        auto result = Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+        (void)asset_test::WithBorrow<Material>(
+            registry, physical.scene.material, [&](Material& value) noexcept {
+                const MaterialCookGatherContext gather{&registry, access, &opener,
+                                                       nodes.Value().Get()};
+                MaterialCookSources sources(physical.scene.env.allocator);
+                value.graph.graphs[0].nodes.Clear();
+                value.graph.graphs[0].edges.Clear();
+                const uint64 materials[] = {SoilIdValue};
+                if (!physical.AddOutput(value.graph, materials) ||
+                    !sources.Gather(gather, value.graph)) {
+                    return false;
+                }
+
+                const material::MaterialTraitsDesc traits;
+                MaterialTranslationKeyDesc desc;
+                desc.catalog = &catalog;
+                desc.registry = &registry;
+                desc.access = access;
+                desc.root = &value.graph;
+                desc.traits = &traits;
+                desc.sources = &sources;
+                result = ComputeMaterialTranslationKey(desc);
+                return true;
+            });
+        return result;
+    };
+    TestOpener none(physical.scene.env.allocator);
+    const auto present = keyWith(physical.scene.opener);
+    const auto again = keyWith(physical.scene.opener);
+    const auto missing = keyWith(none);
+    REQUIRE(present);
+    REQUIRE(again);
+    REQUIRE(missing);
+    CHECK(present.Value() == again.Value());
+    CHECK(!(present.Value() == missing.Value()));
 }
 
 // 레이어 안의 출력이다. 레이어를 다른 함수로 바꾼 인스턴스는 자기 목록을 갖고, 루트에 없는 재질의
