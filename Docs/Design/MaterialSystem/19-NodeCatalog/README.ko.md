@@ -163,7 +163,7 @@ UE는 형식·플랫폼에 따라 갈리는 스위치를 플랫폼별 번역 때
 
 | ID | 없는 것 | 막는 것 | 생기는 곳 |
 |---|---|---|---|
-| `MPQ-TextureCollection` | 텍스처 컬렉션 에셋과 자원 바인딩 종류 | `TextureCollection`·`TextureCollectionParameter`·`TextureObjectFromCollection` | AssetSystem 12절 텍스처 후속 |
+| `MPQ-TextureCollection` | 텍스처 컬렉션 에셋과 자원 바인딩 종류 | `TextureCollection`·`TextureCollectionParameter`·`TextureObjectFromCollection` | bindless 프로필([셰이더 시스템 7.2절 10항](../../ShaderSystem/07-BindingConventions.ko.md)) 뒤. UE는 컬렉션을 bindless 자원 묶음이나 가상 텍스처 간접 조회로 읽는다(`TextureCollection.cpp:35–48`, `HLSLMaterialTranslator.cpp:7802–7866`). 에셋만 먼저 만들면 읽을 셰이더가 없다 |
 | `MPQ-VirtualTexture` | 가상 텍스처 page table 바인딩(RVT·메시 페인트·머티리얼 캐시 공용) | `RuntimeVirtualTextureSample`·`…SampleParameter`, `MeshPaintTextureObject`, `MaterialCacheOutput`, 속성 `relaxVirtualTextureRestrictions` | RVT는 [가상 텍스처](../../VirtualTexture/07-MaterialSampling.ko.md) 7장(VT5), 나머지는 그 뒤 |
 | `MPQ-ExternalTexture` | 외부(영상) 텍스처 자원 종류 | 핀 타입 `TextureExternal`(UE `MCT_TextureExternal`) | 미디어 단계 |
 | `MPQ-Font` | 미리 구운 Font 에셋·페이지 텍스처 | `FontSample`·`FontSampleParameter` | [글꼴](../../Font/07-Consumers.ko.md) FT7 |

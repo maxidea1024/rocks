@@ -36,6 +36,7 @@
 #include "MaterialPaletteFeed.h"
 #include "MaterialPinPresenter.h"
 #include "MaterialStatsListing.h"
+#include "MaterialUsageLayout.h"
 #include "NodePreviews/MaterialNodePreviews.h"
 #include "NodePreviews/MaterialNodeViewing.h"
 #include "NodeTitles/MaterialAssetTitles.h"
@@ -78,6 +79,7 @@
 #include <Material/Material.h>
 #include <Material/MaterialFunction.generated.h>
 #include <Material/MaterialFunction.h>
+#include <Object/NativeClass.h>
 #include <MaterialSchema/MaterialGraphTypes.h>
 #include <NodeGraph/GraphDocument.h>
 #include <NodeGraph/NodeTypeRegistry.h>
@@ -196,7 +198,19 @@ Result<void> MaterialEditorWindow::Build(const MaterialEditorWindowArgs& args) n
     }
 
     // Details는 셸 세부 공장(Inspector)이 만든다 — 대상은 머티리얼 객체다(MED6).
-    auto details = args.extensions->MakeAssetDetails(editor.details);
+    auto usages = SharedPtr<MaterialUsageLayout>::TryMake(
+        allocator_, *editor.details.document, *editor.details.commands, editor.details.object);
+    if (!usages) {
+        return Result<void>::Failure(usages.Error());
+    }
+
+    usages_ = Move(usages.Value());
+    detailsLayouts_[0] = {.type = ObjectTypeIdOf<Material>(),
+                          .customize = Delegate<Result<void>(InspectorLayoutBuilder&)>::CreateRaw(
+                              usages_.Get(), &MaterialUsageLayout::Build)};
+    AssetDetailsArgs detailsArgs = editor.details;
+    detailsArgs.instanceLayouts = detailsLayouts_;
+    auto details = args.extensions->MakeAssetDetails(detailsArgs);
     if (!details) {
         return Result<void>::Failure(details.Error());
     }
@@ -1296,6 +1310,11 @@ bool MaterialEditorWindow::SelfCheck(const PanelSelfCheckContext& context) noexc
         passed = false;
     }
 
+    // Usage(7.6절): 사용 대상마다 체크 상자 한 줄이다.
+    if (!SelfCheckUsages(context)) {
+        passed = false;
+    }
+
     // 노드 그림(12.5b절): 결과와 경고가 노드 안에 보인다.
     if (!SelfCheckNodePreviews(context)) {
         passed = false;
@@ -1438,6 +1457,11 @@ void MaterialEditorWindow::Release() noexcept {
     if (details_.release.IsBound()) {
         Delegate<void()> release = Move(details_.release);
         release.Execute();
+    }
+
+    // 창이 쥔 줄이 남아도 놓은 문서를 읽지 않는다.
+    if (usages_) {
+        usages_->Release();
     }
 
     model_.Reset();
