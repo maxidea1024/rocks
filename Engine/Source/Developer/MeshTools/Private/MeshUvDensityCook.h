@@ -48,13 +48,13 @@ struct UvDensityLod {
 //   SwapSlotUvDensities(mesh.materialSlots, densities.View());
 //   ...패키지를 쓴다...
 //   SwapSlotUvDensities(mesh.materialSlots, densities.View());   // 되돌린다
-Result<void> MeasureSlotUvDensities(Span<const UvDensityLod> lods,
-                                    const StructRefArray<MeshMaterialSlot>& slots,
-                                    Array<MeshUvDensity>& out) noexcept;
+ROCKS_MESHTOOLS_API Result<void>
+MeasureSlotUvDensities(Span<const UvDensityLod> lods, const StructRefArray<MeshMaterialSlot>& slots,
+                       Array<MeshUvDensity>& out) noexcept;
 
 // 슬롯의 값과 densities의 값을 맞바꾼다. 두 번 부르면 처음 값이다. densities가 비었으면 무동작이고,
 // 아니면 슬롯 수와 같아야 한다.
-void SwapSlotUvDensities(StructRefArray<MeshMaterialSlot>& slots,
-                         Span<MeshUvDensity> densities) noexcept;
+ROCKS_MESHTOOLS_API void SwapSlotUvDensities(StructRefArray<MeshMaterialSlot>& slots,
+                                             Span<MeshUvDensity> densities) noexcept;
 
 } // namespace rocks::mesh_cook
