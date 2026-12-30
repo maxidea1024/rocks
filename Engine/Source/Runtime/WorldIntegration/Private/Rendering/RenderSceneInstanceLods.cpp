@@ -175,6 +175,11 @@ bool RenderSceneSubsystem::SendsInstanceLods(const Primitive& primitive) const n
     // 이번에 더하는 인스턴스에는 아직 목록이 없다.
     const uint32 sent = primitive.addSent ? primitive.instanceLodsSent : InstanceLodLists::None;
     const uint32 list = primitive.instanceLods;
+    // 새 목록을 만들지 못했다. 앞에 보낸 목록을 지우지 않고, 다음 프레임에 다시 만들어 보낸다.
+    if (list == InstanceLodLists::None && primitive.instanceLodsStale) {
+        return false;
+    }
+
     if (list != InstanceLodLists::None && !instanceLods_.IsComplete(list)) {
         // 묶음은 첫 LOD부터 준비되는 대로 보낸다. 다른 목록을 보냈으면 새 목록이 끝날 때까지 그
         // 목록으로 그린다: 이미 그리던 거친 LOD가 잠깐 사라지지 않게 한다.

@@ -28,6 +28,13 @@ struct PaintRig : LodRig {
         });
     }
 
+    bool SetMinimum(int32 lod) noexcept {
+        return Static([&](StaticMeshComponent& mesh) noexcept {
+            mesh.SetOverrideMinLod(true);
+            return mesh.SetMinLod(lod).IsOk();
+        });
+    }
+
     // 메시를 놓고 LOD 0과 목록을 보낸다.
     bool ShowPainted() noexcept {
         Look(StaticDistances[0]);
@@ -205,10 +212,7 @@ TEST(WorldIntegration_VirtualTextureLodsFollowTheMinimum) {
     REQUIRE(rig.ShowPainted());
     REQUIRE(rig.MoveCamera(StaticDistances[2]));
     REQUIRE(rig.SwitchesTo(2));
-    REQUIRE(rig.Static([](StaticMeshComponent& mesh) noexcept {
-        mesh.SetOverrideMinLod(true);
-        return mesh.SetMinLod(1).IsOk();
-    }));
+    REQUIRE(rig.SetMinimum(1));
     CHECK(rig.SendsList(1, MeshLodCount - 1));
     REQUIRE(rig.Run(2));
     CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount) - 1);
@@ -363,6 +367,45 @@ TEST(WorldIntegration_VirtualTextureLodsRecoverFromAllocationFailure) {
         REQUIRE(rig.Run(6));
         CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount));
         CHECK(rig.Settles() && rig.scene->LivePrimitives() == 1);
+        REQUIRE(rig.world->DestroyComponent(rig.component));
+        REQUIRE(rig.Run(3));
+        CHECK(rig.Users(MeshAsset) == 0 && rig.Users(MaterialAsset) == 0);
+    }
+
+    CHECK(attempt > 2 && attempt < MaxTextureLodAttempts);
+}
+
+// 새 목록을 만들다 할당에 실패해도 앞에 보낸 목록을 지우지 않는다. 빈 목록이 나가면 다시 만들
+// 때까지 가상 텍스처의 그림이 사라진다.
+TEST(WorldIntegration_VirtualTextureLodReplacementSurvivesAllocationFailure) {
+    uint64 attempt = 1;
+    for (bool failed = true; failed && attempt < MaxTextureLodAttempts; ++attempt) {
+        PaintRig rig;
+        REQUIRE(rig.ShowPainted());
+        // 그리는 LOD는 그대로 두고 목록만 바꾼다.
+        REQUIRE(rig.MoveCamera(StaticDistances[2]));
+        REQUIRE(rig.SwitchesTo(2));
+        REQUIRE(rig.SetMinimum(1));
+        usize sent = 0;
+        const auto count = [&](const RenderSceneFrame& frame) noexcept {
+            for (const render::RenderInstanceLods& update : Changes(frame).instanceLods) {
+                CHECK(update.lods.Size() == MeshLodCount - 1);
+                ++sent;
+            }
+        };
+        RenderSceneFrame frame;
+        failed = rig.FailingFrame(attempt, frame);
+        if (!frame.packets.IsEmpty()) {
+            count(frame);
+        }
+
+        for (int32 round = 0; round < 6; ++round) {
+            REQUIRE(rig.ViewFrame(frame));
+            count(frame);
+            rig.connection->Commit(true);
+        }
+
+        CHECK(sent != 0 && rig.Settles());
         REQUIRE(rig.world->DestroyComponent(rig.component));
         REQUIRE(rig.Run(3));
         CHECK(rig.Users(MeshAsset) == 0 && rig.Users(MaterialAsset) == 0);
