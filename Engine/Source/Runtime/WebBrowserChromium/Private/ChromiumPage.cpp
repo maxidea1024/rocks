@@ -1,5 +1,6 @@
 #include "ChromiumPage.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 
@@ -20,10 +21,10 @@ constexpr int MaxFramesPerSecond = 60;
 // 휠 한 칸의 이동량이다(WHEEL_DELTA와 같다).
 constexpr float WheelStep = 120.0f;
 
-constexpr cef_color_t OpaqueWhite = 0xFFFFFFFFu;
+constexpr cef_color_t OpaqueWhite = NumericLimits<cef_color_t>::Max();
 
 // 바꿀 자리가 없다는 뜻이다(CefRange::InvalidRange).
-constexpr cef_range_t NoRange{0xFFFFFFFFu, 0xFFFFFFFFu};
+constexpr cef_range_t NoRange{NumericLimits<uint32>::Max(), NumericLimits<uint32>::Max()};
 
 cef_mouse_event_t MouseEvent(Vec2 position, uint32 modifiers) noexcept {
     cef_mouse_event_t event{};
