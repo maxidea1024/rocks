@@ -29,7 +29,10 @@ struct MotionWarpPace {
                             "source == MotionWarpPaceSource::Easing")
     BlendEasing easing = BlendEasing::Hermite;
     // easing이 Custom일 때의 커브다. 키가 있고 마지막 값이 1이어야 한다.
-    ROCKS_PROPERTY(Edit, Category = "Pace", ShowIf = "easing == BlendEasing::Custom")
+    ROCKS_PROPERTY(Edit, Category = "Pace",
+                   ShowIf = "easing == BlendEasing::Custom && "
+                            "(source == MotionWarpPaceSource::Automatic || "
+                            "source == MotionWarpPaceSource::Easing)")
     TangentCurve curve;
     // 이 비율까지는 고치지 않는다. endRatio보다 클 수 없다.
     ROCKS_PROPERTY(Edit, Category = "Pace", Min = 0, Max = 1,

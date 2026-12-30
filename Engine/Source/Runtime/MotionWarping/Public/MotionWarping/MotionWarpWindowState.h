@@ -19,6 +19,8 @@ struct MotionWarpWindowState {
     bool followsMotion = false;
     bool followsSideways = false;
     bool followsTurn = false;
+    // 이번 조각에서 맞추기 시작하는지다. 계산하는 동안에만 쓴다.
+    bool isStarting = false;
     // facing을 구한 적이 있는지다.
     bool hasFacing = false;
     // 맞추기 시작한 자리다(타임라인 초).
@@ -32,8 +34,13 @@ struct MotionWarpWindowState {
     Transform3f pointInRoot = Transform3f::Identity();
     // 맞추기 시작할 때 정한 가는 방향이다(World, 수평인 단위 벡터). 이동의 빠르기를 나눌 때 쓴다.
     Vec3d heading;
-    // 앞 조각을 마쳤을 때 메시의 자리다(World). 막혔는지를 안다.
+    // 앞 조각에서 이 구간이 보내려 한 메시의 자리다(World). 실제 자리와의 차이가 밀려난 만큼이다.
     Vec3d expectedLocation;
+    // 밀려나서 생겼고 아직 고치지 않은 이동의 오차다(World — 3.8절의 L). 구간의 끝보다 먼저 마치는
+    // 빠르기에서만 쓴다.
+    Vec3d displaced;
+    // 앞 조각이 끝난 자리다(타임라인 초). 재생이 건너뛰었는지를 안다.
+    float evaluatedTo = 0.0f;
     // 가는 쪽으로 몸을 돌리는 각이다(3.8절의 h, σ, 라디안). turnedToward만큼 지금 돌아 있다.
     double turnToward = 0.0;
     double turnedToward = 0.0;

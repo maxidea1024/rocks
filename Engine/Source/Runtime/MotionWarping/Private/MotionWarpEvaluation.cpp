@@ -4,6 +4,7 @@
 
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <MotionWarping/MotionWarpEvaluation.h>
 #include <Platform/PlatformMath.h>
 
@@ -15,10 +16,11 @@ namespace motion_warp_evaluation {
 constexpr double TargetJump = 1.0;
 // 목표가 한 번에 이보다 크게 돌아도 그렇다(도).
 constexpr double TargetTurn = 1.0;
-// 예상한 자리에서 이보다 멀리 있으면(cm) 막혔거나 옮겨진 것이다.
-constexpr double Drift = 1.0;
-// 이보다 짧은 이동에서는 가는 쪽을 새로 재지 않는다(cm).
-constexpr double MinSteeringDistance = 2.0e-4;
+// 구간에서 이보다 짧게 가는 애니메이션은 제자리에 있는 것으로 본다(cm).
+constexpr double MinHeadingDistance = 1.0;
+// 이보다 느리게 갈 때는 가는 쪽을 새로 재지 않는다(cm/s). 제자리에서 흔들리는 몸을 따라 돌지
+// 않는다.
+constexpr double MinSteeringSpeed = 5.0;
 constexpr double MillisecondsPerSecond = 1000.0;
 
 bool IsInside(const MotionWarpWindow& window, float time) noexcept {
@@ -138,11 +140,8 @@ private:
         MotionWarpWindowState& state = step.state;
         state.startedAt = time;
         state.expectedLocation = frame_.Location();
-        if (state.turnedToward != 0.0) {
-            frame_.KeepTurnedToward();
-        }
-
-        ForgetTurn(state);
+        state.displaced = Vec3d();
+        state.evaluatedTo = time;
         if (settings.warpTranslation) {
             state.followsMotion =
                 isAutomatic(settings.translationPace) &&
@@ -163,52 +162,30 @@ private:
         const Transform3f motion = input_.animation.ExtractMotion(time, step.window.end);
         const Vec3d moved = frame_.WithoutHeight(frame_.ToWorld(Vec3d(motion.translation)));
         const double length = moved.Length();
-        return length < MinSteeringDistance ? frame_.HorizontalForward(frame_.ActorRotation())
-                                            : moved * (1.0 / length);
-    }
-
-    // 이동을 구간의 끝보다 먼저 마치는 빠르기에서 막혔거나 옮겨졌는지다. 그대로 두면 벗어난 만큼을
-    // 마치는 자리에서 한 번에 옮긴다.
-    bool HasDrifted(const MotionWarpStep& step) const noexcept {
-        const MotionWarpEventSettings& settings = *step.window.warp;
-        const auto endsEarly = [&](const MotionWarpPace& pace) noexcept {
-            return pace.source != MotionWarpPaceSource::None &&
-                   FindPaceSpan(pace, step).end < step.window.end;
-        };
-        if (!settings.warpTranslation ||
-            !(endsEarly(settings.translationPace) ||
-              (settings.separatesSideways && endsEarly(settings.sidewaysPace)))) {
-            return false;
-        }
-
-        const Vec3d drift = frame_.Location() - step.state.expectedLocation;
-        return frame_.Measured(drift, settings.ignoreHeight).Length() > Drift;
+        return length < MinHeadingDistance ? frame_.HorizontalForward(frame_.ActorRotation())
+                                           : moved * (1.0 / length);
     }
 
     void PlayBackward(float begin, float end) noexcept {
         LeaveWindows(steps_, begin, observer_);
         Transform3f motion = input_.animation.ExtractMotion(begin, end);
         motion.translation = motion.translation * static_cast<float>(input_.translationScale);
-        frame_.Advance(motion);
+        frame_.AdvanceWithBody(motion);
         LeaveWindows(steps_, end, observer_);
     }
 
     void PlayForward(float begin, float end) noexcept {
         for (float time = begin; time < end;) {
-            const float next = PreparePiece(time, end);
+            EnterWindows(time);
+            // 돌려 둔 각을 바탕 방향에 넣은 다음에 시작해야 가는 방향이 몸을 따른다.
             MotionWarpStep* const steering = FindSteering(time);
+            const float next = StartPiece(time, end);
             const Transform3f motion = Warp(time, next);
             if (steering != nullptr) {
                 Steer(*steering, time, next, motion);
             }
 
             frame_.Advance(motion);
-            for (MotionWarpStep& step : steps_) {
-                if (ControlsTranslation(step, time)) {
-                    step.state.expectedLocation = frame_.Location();
-                }
-            }
-
             ReachEnds(steps_, next, observer_);
             time = next;
         }
@@ -229,7 +206,7 @@ private:
                                 turning->state.phase == MotionWarpWindowPhase::Active;
         MotionWarpStep* const steering = isSteering ? turning : nullptr;
         for (MotionWarpStep& step : steps_) {
-            if (&step != steering) {
+            if (&step != steering || step.state.isStarting) {
                 ForgetTurn(step.state);
             }
         }
@@ -252,7 +229,8 @@ private:
         const MotionWarpPiece piece = PieceOf(step, begin, end);
         const Vec3d animated = horizontal(piece.motion);
         const Vec3d going = horizontal(warped);
-        if (animated.Length() >= MinSteeringDistance && going.Length() >= MinSteeringDistance) {
+        const double shortest = MinSteeringSpeed * double{end - begin};
+        if (animated.Length() >= shortest && going.Length() >= shortest) {
             const double angle =
                 math::Atan2(Dot(Cross(animated, going), frame_.Up()), Dot(animated, going));
             if (math::RadiansToDegrees(math::Abs(angle)) <= double{settings.maxTurnAngle}) {
@@ -260,7 +238,11 @@ private:
                 const double kept =
                     smoothing > 0.0 ? platform::PlatformMath::Exp(-double{end - begin} / smoothing)
                                     : 0.0;
-                state.turnToward = angle + (state.turnToward - angle) * kept;
+                // 짧은 쪽으로 돈다. 한 바퀴를 넘어도 되감지 않는다: 되감으면 rotationLeft를 곱한
+                // 각이 튄다.
+                const double toward = math::DegreesToRadians(Rotator<double>::NormalizeAxis(
+                    math::RadiansToDegrees(angle - state.turnToward)));
+                state.turnToward += toward * (1.0 - kept);
             }
         }
 
@@ -279,25 +261,34 @@ private:
                                input_.animation.ExtractMotion(begin, step.window.end)};
     }
 
-    // time에서 지나는 구간의 상태를 맞추고, 조각을 끝낼 자리를 고른다.
-    float PreparePiece(float time, float end) noexcept {
+    // time에서 지나는 구간의 상태를 맞춘다.
+    void EnterWindows(float time) noexcept {
+        for (uint32 index = 0; index < steps_.Size(); ++index) {
+            if (IsInside(steps_[index].window, time)) {
+                Enter(index, time);
+            }
+        }
+    }
+
+    // 맞추기 시작할 구간을 시작하고, time에서 시작한 조각을 끝낼 자리를 고른다.
+    float StartPiece(float time, float end) noexcept {
         float next = end;
         const auto cut = [&](float at) noexcept {
             if (at > time && at < next) {
                 next = at;
             }
         };
-        for (uint32 index = 0; index < steps_.Size(); ++index) {
-            MotionWarpStep& step = steps_[index];
+        for (MotionWarpStep& step : steps_) {
             cut(step.window.start);
             cut(step.window.end);
-            if (!IsInside(step.window, time)) {
+            if (!IsInside(step.window, time) || step.window.warp == nullptr ||
+                step.state.phase != MotionWarpWindowPhase::Active) {
                 continue;
             }
 
-            Enter(index, time);
-            if (step.window.warp == nullptr || step.state.phase != MotionWarpWindowPhase::Active) {
-                continue;
+            if (step.state.isStarting) {
+                Restart(step, time);
+                step.state.isStarting = false;
             }
 
             const MotionWarpEventSettings& settings = *step.window.warp;
@@ -351,8 +342,8 @@ private:
 
         // 시작한 자리보다 앞으로 돌아왔으면 거기서 다시 시작한다.
         if (before != MotionWarpWindowPhase::Active || time < step.state.startedAt ||
-            HasTargetJumped(step) || HasDrifted(step)) {
-            Restart(step, time);
+            HasTargetJumped(step)) {
+            step.state.isStarting = true;
         }
 
         step.state.targetLocation = step.target.location;

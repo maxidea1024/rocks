@@ -29,8 +29,9 @@ Quatd FindWantedRotation(MotionWarpStep& step, const MotionWarpInput& input,
 MotionWarpGoal FindMotionWarpGoal(const MotionWarpStep& step, const MotionWarpInput& input,
                                   const MotionWarpFrame& frame, const Quat& turn) noexcept;
 
-// 이 조각의 고친 이동(컴포넌트 공간)이다. goal은 메시가 있어야 할 World 자리다.
-Vec3 WarpTranslation(const MotionWarpStep& step, const Vec3d& goal,
+// 이 조각의 고친 이동(컴포넌트 공간)이다. goal은 메시가 있어야 할 World 자리다. 밀려난 만큼을
+// state에 적는다.
+Vec3 WarpTranslation(MotionWarpStep& step, const Vec3d& goal,
                      const MotionWarpPiece& piece) noexcept;
 
 // 이 조각의 고친 회전이다. wanted는 FindWantedRotation의 값이다.

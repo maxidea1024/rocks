@@ -22,6 +22,11 @@ bool UsesRotationPace(const MotionWarpEventSettings& settings) noexcept;
 double TranslationShare(const MotionWarpStep& step, const MotionWarpPace& pace, bool follows,
                         const MotionWarpPiece& piece) noexcept;
 
+// pace가 구간의 끝보다 먼저 마치고, 이 조각이 고치기 시작한 뒤인지다. 이때 밀려난 만큼은 남은
+// 구간에 따로 나눠 고친다(3.8절).
+bool SpreadsDisplacement(const MotionWarpStep& step, const MotionWarpPace& pace,
+                         const MotionWarpPiece& piece) noexcept;
+
 // 회전의 오차 가운데 이 조각에서 고칠 비율(0–1)이다. 속도의 상한은 보지 않는다.
 double RotationShare(const MotionWarpStep& step, const MotionWarpPiece& piece) noexcept;
 

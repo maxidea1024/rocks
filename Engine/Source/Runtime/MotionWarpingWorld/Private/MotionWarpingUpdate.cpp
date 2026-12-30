@@ -59,6 +59,14 @@ bool FitsMesh(const AnimationCompositionRootMotionSource& source,
     return mesh != nullptr && !clips.IsEmpty() && clips[0].BoneCount() == mesh->bones.BoneCount();
 }
 
+// 구간이 높이를 목표에 맞추려 하는지다. 방향을 나눴으면 높이는 옆 방향의 빠르기를 따른다.
+bool CorrectsHeight(const MotionWarpEventSettings& settings) noexcept {
+    const MotionWarpPace& pace =
+        settings.separatesSideways ? settings.sidewaysPace : settings.translationPace;
+    return settings.warpTranslation && !settings.ignoreHeight &&
+           pace.source != MotionWarpPaceSource::None;
+}
+
 } // namespace motion_warping_update
 
 bool MotionWarpingComponent::CopyAdvance(ObjectHandle mesh) noexcept {
@@ -233,7 +241,7 @@ void MotionWarpingComponent::WarnMissedHeights(detail::MotionWarpPlayback& playb
         const bool isReached = record.isReached;
         record.isReached = false;
         if (!isReached || context.appliesHeight || record.warnedHeight || !step.goal ||
-            !step.window.warp->warpTranslation || step.window.warp->ignoreHeight) {
+            !motion_warping_update::CorrectsHeight(*step.window.warp)) {
             continue;
         }
 

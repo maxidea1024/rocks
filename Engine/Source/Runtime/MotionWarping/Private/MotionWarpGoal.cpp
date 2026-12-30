@@ -33,6 +33,11 @@ Quatd LookAlong(const Vec3d& forward, const Vec3d& up) noexcept {
     return rotation ? rotation.Value() : Quatd::Identity();
 }
 
+// rotation인 Actor를 up이 위가 되게 세운다. 앞으로 보는 수평 방향은 그대로다.
+Quatd Upright(const Quatd& rotation, const MotionWarpFrame& frame) noexcept {
+    return LookAlong(frame.HorizontalForward(rotation), frame.Up());
+}
+
 // 다 마쳤을 때 메시가 있을 자리를 지금 자리에서 바라보는 Actor의 방향이다. 기준점이 옆으로 떨어져
 // 있으면 그 자리가 방향을 따라 돌므로, 둘이 맞는 방향을 푼다. 구할 수 없으면 false다.
 bool TryFindFacing(const MotionWarpStep& step, const MotionWarpFrame& frame, const Quatd& offset,
@@ -46,8 +51,10 @@ bool TryFindFacing(const MotionWarpStep& step, const MotionWarpFrame& frame, con
     const Vec3d forward = toTarget * (1.0 / distance);
     const Quatd looking = LookAlong(forward, frame.Up());
     // 목표를 바로 바라볼 때, 메시의 자리에서 본 기준점이다.
+    const Quatd actor =
+        step.window.warp->ignoresTilt ? Upright(offset * looking, frame) : offset * looking;
     const Vec3d point =
-        (offset * looking * frame.MeshFromActor())
+        (actor * frame.MeshFromActor())
             .RotateVector(frame.Scale() * Vec3d(step.state.pointInRoot.translation));
     const double aside = Dot(point, Cross(frame.Up(), forward));
     if (math::Abs(aside) >= distance) {
@@ -87,8 +94,8 @@ Quatd FindWantedRotation(MotionWarpStep& step, const MotionWarpInput& input,
     }
 
     if (settings.ignoresTilt) {
-        const Vec3d forward = frame.HorizontalForward(arrived * frame.MeshFromActor().Conjugate());
-        arrived = motion_warp_goal::LookAlong(forward, frame.Up()) * frame.MeshFromActor();
+        arrived = motion_warp_goal::Upright(arrived * frame.MeshFromActor().Conjugate(), frame) *
+                  frame.MeshFromActor();
     }
 
     const Transform3f after = motion_warp_goal::MotionAfterWindow(step, input);

@@ -3,6 +3,7 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Rotator.h>
 #include <Platform/PlatformMath.h>
 
 using namespace rocks;
@@ -167,6 +168,104 @@ TEST(MotionWarpSteering_PausedAndDisabled) {
             Distance(scene.MeshLocation(), Target) < Near && math::Abs(YawOf(scene)) < NearDegrees;
         CHECK(isThere != isDisabled);
     }
+}
+
+// 다른 구간이 이어받아도 가는 방향은 돌아 있는 몸을 따른다. 겹쳐서 시작하든 건너뛰어 들어서든 같다.
+TEST(MotionWarpSteering_HeadingFollowsTheBody) {
+    SystemAllocator allocator;
+    const MotionWarpEventSettings steering = Steering(allocator, 0.0f);
+    MotionWarpEventSettings other(allocator);
+    other.warpRotation = false;
+    other.separatesSideways = true;
+    for (const bool jumps : {false, true}) {
+        Scene scene;
+        AddWalk(scene.animation);
+        scene.AddWindow(0.0f, 0.6f, steering, Vec3d(120.0, 100.0, 0.0));
+        const MotionWarpStep& step =
+            scene.AddWindow(jumps ? 0.7f : 0.3f, 1.0f, other, Vec3d(200.0, 200.0, 0.0));
+        scene.PlayInFrames(0.0f, 0.3f, 6);
+        const double yaw = YawOf(scene);
+        CHECK(yaw > 10.0);
+        const float begin = jumps ? 0.7f : 0.3f;
+        (void)scene.Play(begin, begin + 0.05f);
+        CHECK(math::Abs(
+                  math::RadiansToDegrees(math::Atan2(step.state.heading.y, step.state.heading.x)) -
+                  yaw) < NearDegrees);
+    }
+}
+
+// 제자리에서 조금 흔들리는 애니메이션은 가는 쪽을 정하지 않는다.
+TEST(MotionWarpSteering_IgnoresSway) {
+    SystemAllocator allocator;
+    for (const float smoothing : {0.0f, 100.0f}) {
+        const MotionWarpEventSettings settings = Steering(allocator, smoothing);
+        Scene scene;
+        for (uint32 key = 0; key <= 10; ++key) {
+            const double side = key % 2 == 0 ? 0.05 : -0.05;
+            scene.animation.Add(static_cast<float>(key) / 10.0f, Vec3d(side, -side, 0.0));
+        }
+
+        scene.AddWindow(0.0f, 1.0f, settings, Vec3d(150.0, 50.0, 0.0));
+        for (uint32 frame = 0; frame < 60; ++frame) {
+            (void)scene.Play(static_cast<float>(frame) / 60.0f,
+                             static_cast<float>(frame + 1) / 60.0f);
+            CHECK(math::Abs(YawOf(scene)) < NearDegrees);
+        }
+    }
+}
+
+// 돌아 있는 몸으로 뒤로 재생하면 애니메이션 그대로 돌아가고 몸은 돌지 않는다.
+TEST(MotionWarpSteering_Backward) {
+    SystemAllocator allocator;
+    const MotionWarpEventSettings settings = Steering(allocator, 0.0f);
+    for (const bool isDisabled : {false, true}) {
+        Scene scene;
+        AddWalk(scene.animation);
+        scene.AddWindow(0.0f, 1.0f, settings, Target);
+        scene.PlayInFrames(0.0f, 0.4f, 8);
+        if (isDisabled) {
+            DisableMotionWarpWindow(scene.Steps(), 0, scene.events);
+        }
+
+        const double yaw = YawOf(scene);
+        CHECK(yaw > 10.0);
+        const Transform3f motion = scene.Play(0.4f, 0.3f);
+        CHECK(Distance(Vec3d(motion.translation), Vec3d(-20.0, 0.0, 0.0)) < Near);
+        CHECK(math::Abs(YawOf(scene) - yaw) < NearDegrees);
+    }
+}
+
+// 가는 쪽이 뒤를 지나 돌면 몸도 짧은 쪽으로 돈다.
+TEST(MotionWarpSteering_TurnsTheShortWay) {
+    SystemAllocator allocator;
+    MotionWarpEventSettings settings = Steering(allocator, 100.0f);
+    settings.maxTurnAngle = 180.0f;
+    settings.translationPace.source = MotionWarpPaceSource::Easing;
+    settings.translationPace.easing = BlendEasing::Linear;
+    Scene scene;
+    AddWalk(scene.animation);
+    MotionWarpStep& step = scene.AddWindow(0.0f, 1.0f, settings, Vec3d(-400.0, 150.0, 0.0));
+    step.target.follows = true;
+    double previous = YawOf(scene);
+    bool isBehind = false;
+    for (uint32 frame = 0; frame < 50; ++frame) {
+        // 목표가 등 뒤를 왼쪽에서 오른쪽으로 지나간다.
+        step.target.location.y = 150.0 - 8.0 * frame;
+        (void)scene.Play(static_cast<float>(frame) / 60.0f, static_cast<float>(frame + 1) / 60.0f);
+        const double yaw = YawOf(scene);
+        const double turn = Rotator<double>::NormalizeAxis(yaw - previous);
+        isBehind = isBehind || math::Abs(step.state.turnToward) > 2.6;
+        if (isBehind) {
+            // 앞을 지나 되돌아오지 않는다.
+            CHECK(math::Abs(step.state.turnToward) > 1.5);
+        }
+
+        CHECK(math::Abs(turn) < 45.0);
+        previous = yaw;
+    }
+
+    // 180도를 넘어 같은 쪽으로 이어 돌았다.
+    CHECK(isBehind && step.state.turnToward > math::DegreesToRadians(180.0));
 }
 
 // 상태를 복사해 되감고 다시 계산하면 비트까지 같다.

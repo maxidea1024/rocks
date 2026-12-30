@@ -67,6 +67,11 @@ Vec3d MotionWarpFrame::HorizontalForward(const Quatd& rotation) const noexcept {
     return forward * (1.0 / forward.Length());
 }
 
+void MotionWarpFrame::AdvanceWithBody(const Transform3f& piece) noexcept {
+    moved_ = moved_ + WithTurn(turnedToward_).RotateVector(Vec3d(piece.translation));
+    turned_ = NormalizedRotation(turned_ * Quatd(piece.rotation));
+}
+
 void MotionWarpFrame::Advance(const Transform3f& piece) noexcept {
     moved_ = moved_ + turned_.RotateVector(Vec3d(piece.translation));
     turned_ = NormalizedRotation(turned_ * Quatd(piece.rotation));

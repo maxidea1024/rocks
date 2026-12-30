@@ -240,6 +240,13 @@ const BrokenSetting Cases[] = {
          s.settings->rotationMethod = MotionWarpRotationMethod::ClampedSlerp;
      },
      "the rotation method needs a maximum rotation rate above 0"},
+    // 구간의 끝에서 돌기 시작하면 속도의 상한이 0도다.
+    {[](RulesScene& s) noexcept {
+         s.settings->rotationMethod = MotionWarpRotationMethod::ClampedSlerp;
+         s.settings->maxRotationRate = 90.0f;
+         s.settings->rotationPace.startRatio = 1.0f;
+     },
+     "the clamped rotation starts at the end of the window and has no time to turn"},
     {[](RulesScene& s) noexcept {
          s.settings->rotationMethod = MotionWarpRotationMethod::ConstantRate;
          s.settings->maxRotationRate = 90.0f;

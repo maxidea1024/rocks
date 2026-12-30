@@ -213,7 +213,6 @@ TEST(MotionWarpPace_Blocked) {
         AddWalk(scene.animation);
         const MotionWarpStep& step = scene.AddWindow(0.0f, 1.0f, settings, target);
         double farthest = 0.0;
-        bool isRestarted = false;
         for (uint32 frame = 1; frame <= FrameCount; ++frame) {
             const Transform actor = scene.actor;
             const Transform component = scene.component;
@@ -226,25 +225,201 @@ TEST(MotionWarpPace_Blocked) {
             }
 
             farthest = math::Max(farthest, Distance(scene.MeshLocation(), before));
-            isRestarted = isRestarted || step.state.startedAt > 0.0f;
+            if (frame == FrameCount - 1) {
+                CHECK(step.state.phase == MotionWarpWindowPhase::Active);
+            }
         }
 
-        CHECK(isRestarted == (released != 0) && farthest < 30.0);
+        CHECK(step.state.startedAt == 0.0f && farthest < 30.0);
         CHECK(Distance(scene.MeshLocation(), target) < Near);
         CHECK(scene.events.Began(0) && scene.events.Ended(0, MotionWarpWindowEnd::Reached) &&
               scene.events.IsDone());
     }
+}
 
-    // 구간의 끝에서 마치면 막혀도 다시 시작하지 않는다. 남은 구간에 이미 나눠 고친다.
-    settings.translationPace.endRatio = 1.0f;
-    Scene whole;
-    AddWalk(whole.animation);
-    const MotionWarpStep& step = whole.AddWindow(0.0f, 1.0f, settings, target);
-    (void)whole.Play(0.0f, 0.5f);
-    whole.actor = Transform(Quatd::Identity(), Vec3d(), Vec3d::One());
-    whole.component = whole.actor;
-    (void)whole.Play(0.5f, 0.75f);
-    CHECK(step.state.startedAt == 0.0f);
+// 밀어내는 바닥 위에서도 옆 방향은 제 빠르기대로 마치고, 프레임 속도가 달라도 같은 길을 간다.
+TEST(MotionWarpPace_CarriedEveryFrame) {
+    SystemAllocator allocator;
+    MotionWarpEventSettings settings = TranslationOnly(allocator, Source::Automatic);
+    settings.separatesSideways = true;
+    settings.sidewaysPace.source = Source::Easing;
+    settings.sidewaysPace.startRatio = 0.25f;
+    settings.sidewaysPace.endRatio = 0.5f;
+    const Vec3d target(200.0, 100.0, 0.0);
+    // 가는 방향으로 미는 바닥과 옆으로 미는 바닥이다(cm/s).
+    for (const Vec3d& carried :
+         {Vec3d(-100.0, 0.0, 0.0), Vec3d(-45.0, 0.0, 0.0), Vec3d(0.0, -300.0, 0.0)}) {
+        Vec3d halfway[4];
+        Vec3d late[4];
+        const uint32 rates[4] = {30, 60, 120, 240};
+        for (uint32 rate = 0; rate < 4; ++rate) {
+            const uint32 count = rates[rate];
+            const float seconds = 1.0f / static_cast<float>(count);
+            Scene scene;
+            AddWalk(scene.animation);
+            const MotionWarpStep& step = scene.AddWindow(0.0f, 1.0f, settings, target);
+            double farthest = 0.0;
+            for (uint32 frame = 1; frame <= count; ++frame) {
+                const Vec3d before = scene.MeshLocation();
+                (void)scene.Play(static_cast<float>(frame - 1) * seconds,
+                                 frame == count ? 1.0f : static_cast<float>(frame) * seconds);
+                farthest = math::Max(farthest, Distance(scene.MeshLocation(), before));
+                CHECK(step.state.startedAt == 0.0f);
+                if (frame == count) {
+                    CHECK(Distance(scene.MeshLocation(), target) < Near);
+                    break;
+                }
+
+                const Vec3d pushed = scene.ActorLocation() + carried * double{seconds};
+                scene.actor = Transform(Quatd::Identity(), pushed, Vec3d::One());
+                scene.component = scene.actor;
+                halfway[rate] = frame * 2 == count ? scene.MeshLocation() : halfway[rate];
+                late[rate] = frame * 10 == count * 9 ? scene.MeshLocation() : late[rate];
+            }
+
+            // 한 번에 튀지 않는다. 가장 빠를 때도 2,200cm/s 아래다.
+            CHECK(farthest < 2200.0 * double{seconds});
+        }
+
+        for (uint32 rate = 1; rate < 4; ++rate) {
+            CHECK(Distance(halfway[rate], halfway[0]) < 8.0);
+            CHECK(Distance(late[rate], late[0]) < 12.0);
+        }
+
+        if (carried.y == 0.0) {
+            CHECK(math::Abs(halfway[3].y - 100.0) < Near);
+        }
+    }
+}
+
+// 먼저 마친 빠르기에서 생긴 오차는 밀려난 것이 아니어도 한 번에 옮기지 않는다: 겹친 구간이 옮겨
+// 두었거나, 재생이 건너뛰었거나, 한동안 계산하지 않았다.
+TEST(MotionWarpPace_SpreadsLateErrors) {
+    SystemAllocator allocator;
+    constexpr uint32 Rate = 60;
+    constexpr double Largest = 12.0;
+    const auto timeOf = [](uint32 frame) noexcept { return static_cast<float>(frame) / Rate; };
+    const auto playFrom = [&](Scene& scene, uint32 begin, uint32 end) noexcept {
+        double farthest = 0.0;
+        for (uint32 frame = begin; frame < end; ++frame) {
+            const Vec3d before = scene.MeshLocation();
+            (void)scene.Play(timeOf(frame), timeOf(frame + 1));
+            farthest = math::Max(farthest, Distance(scene.MeshLocation(), before));
+        }
+
+        return farthest;
+    };
+    const Vec3d target(200.0, 0.0, 0.0);
+    MotionWarpEventSettings settings = TranslationOnly(allocator, Source::Easing);
+    settings.translationPace.endRatio = 0.3f;
+    MotionWarpEventSettings other = TranslationOnly(allocator, Source::Automatic);
+    Scene overlapped;
+    AddWalk(overlapped.animation);
+    overlapped.AddWindow(0.0f, 1.0f, settings, target);
+    overlapped.AddWindow(0.4f, 0.6f, other, Vec3d(120.0, 100.0, 0.0));
+    CHECK(playFrom(overlapped, 0, 36) < Largest);
+    CHECK(Distance(overlapped.MeshLocation(), Vec3d(120.0, 100.0, 0.0)) < Near);
+    CHECK(playFrom(overlapped, 36, 60) < Largest);
+    CHECK(Distance(overlapped.MeshLocation(), target) < Near);
+
+    // 재생이 구간 안의 다른 자리로 옮겨 간다.
+    settings.translationPace.endRatio = 0.5f;
+    struct Jump {
+        uint32 from;
+        uint32 to;
+    };
+    for (const Jump& jump : {Jump{36, 48}, Jump{54, 36}, Jump{24, 29}}) {
+        Scene scene;
+        AddWalk(scene.animation);
+        scene.AddWindow(0.0f, 1.0f, settings, target);
+        CHECK(playFrom(scene, 0, jump.from) < Largest);
+        CHECK(playFrom(scene, jump.to, Rate) < Largest);
+        CHECK(Distance(scene.MeshLocation(), target) < Near);
+    }
+
+    // 제자리 애니메이션에서 한동안 움직임을 쓰지 않았다.
+    Scene settled;
+    settled.animation.Add(0.0f, Vec3d());
+    settled.AddWindow(0.0f, 1.0f, settings, target);
+    CHECK(playFrom(settled, 0, 12) < Largest);
+    AnimationCompositionRange skipped;
+    skipped.begin = timeOf(12);
+    skipped.end = timeOf(36);
+    SettleMotionWarpWindows(settled.Steps(), Span<const AnimationCompositionRange>(&skipped, 1),
+                            settled.events);
+    CHECK(playFrom(settled, 36, Rate) < Largest);
+    CHECK(Distance(settled.MeshLocation(), target) < Near);
+}
+
+// 먼저 마친 빠르기 위에 배율 구간이 겹쳐도 멀리 날아가지 않는다.
+TEST(MotionWarpPace_ScaledAfterTheEnd) {
+    SystemAllocator allocator;
+    const Vec3d target(200.0, 100.0, 0.0);
+    MotionWarpEventSettings settings = TranslationOnly(allocator, Source::Easing);
+    settings.translationPace.endRatio = 0.5f;
+    for (const float amount : {0.5f, 2.0f, 3.0f}) {
+        RootMotionScaleEventSettings scale;
+        scale.scale = Vec3::Splat(amount);
+        Scene scene;
+        AddWalk(scene.animation);
+        scene.AddWindow(0.0f, 1.0f, settings, target);
+        scene.AddScale(0.6f, 1.0f, scale);
+        for (uint32 frame = 0; frame < 60; ++frame) {
+            (void)scene.Play(static_cast<float>(frame) / 60.0f,
+                             static_cast<float>(frame + 1) / 60.0f);
+            CHECK(scene.MeshLocation().Length() < 320.0);
+        }
+
+        CHECK(Distance(scene.MeshLocation(), target) < 20.0);
+    }
+}
+
+// 따라가는 목표는 마친 뒤에도 늦지 않게 따라가고, 막혔다가 풀리면 벗어난 만큼만 나눠 고친다.
+TEST(MotionWarpPace_FollowsTargetAfterTheEnd) {
+    SystemAllocator allocator;
+    MotionWarpEventSettings settings = TranslationOnly(allocator, Source::Easing);
+    settings.translationPace.endRatio = 0.5f;
+    for (const bool isBlocked : {false, true}) {
+        Scene scene;
+        AddWalk(scene.animation);
+        MotionWarpStep& step = scene.AddWindow(0.0f, 1.0f, settings, Vec3d());
+        step.target.follows = true;
+        const auto targetAt = [](uint32 frame) noexcept {
+            return Vec3d(200.0, 60.0 * frame / Frames, 0.0);
+        };
+        for (uint32 frame = 0; frame < Frames; ++frame) {
+            const Transform actor = scene.actor;
+            const Vec3d before = scene.MeshLocation();
+            step.target.location = targetAt(frame);
+            (void)scene.Play(static_cast<float>(frame) / Frames,
+                             static_cast<float>(frame + 1) / Frames);
+            CHECK(Distance(scene.MeshLocation(), before) < 30.0);
+            if (isBlocked && frame >= 9 && frame < 12) {
+                scene.actor = actor;
+                scene.component = actor;
+            } else if (!isBlocked && frame >= Frames / 2) {
+                const double time = static_cast<double>(frame + 1) / Frames;
+                CHECK(Distance(scene.MeshLocation(), Vec3d(200.0 * time, targetAt(frame).y, 0.0)) <
+                      Near);
+            }
+        }
+
+        CHECK(Distance(scene.MeshLocation(), targetAt(Frames - 1)) < Near);
+    }
+}
+
+// 구간의 끝에서 마치면 막혀도 따로 나누지 않는다. 남은 구간에 이미 나눠 고친다.
+TEST(MotionWarpPace_WholeWindowKeepsNoDisplacement) {
+    SystemAllocator allocator;
+    const MotionWarpEventSettings settings = TranslationOnly(allocator, Source::Automatic);
+    Scene scene;
+    AddWalk(scene.animation);
+    const MotionWarpStep& step = scene.AddWindow(0.0f, 1.0f, settings, Vec3d(200.0, 100.0, 0.0));
+    (void)scene.Play(0.0f, 0.5f);
+    scene.actor = Transform(Quatd::Identity(), Vec3d(), Vec3d::One());
+    scene.component = scene.actor;
+    (void)scene.Play(0.5f, 0.75f);
+    CHECK(step.state.startedAt == 0.0f && step.state.displaced == Vec3d());
 }
 
 // 어떤 빠르기에서도 구간의 끝에서 자리와 방향이 맞는다.
@@ -343,6 +518,19 @@ TEST(MotionWarpPace_IgnoresTilt) {
             CHECK(!ignoresTilt || pointRoll != 0.0 || math::Abs(YawOf(scene) - 50.0) < 0.05);
         }
     }
+
+    // 바라보는 방향도 세운 몸에서 구한다. 기준점이 머리 위에 있으므로 목표를 똑바로 본다.
+    MotionWarpEventSettings looking(allocator);
+    looking.ignoresTilt = true;
+    looking.rotationType = MotionWarpRotationType::Facing;
+    looking.rotationOffset = Rotator<double>(0.0, 0.0, 40.0);
+    looking.pointSource = MotionWarpPointSource::Fixed;
+    looking.pointTransform.translation = Vec3(200.0f, 0.0f, 100.0f);
+    Scene facing;
+    AddWalk(facing.animation);
+    facing.AddWindow(0.0f, 1.0f, looking, Vec3d(400.0, 0.0, 0.0));
+    facing.PlayInFrames(0.0f, 1.0f, 5);
+    CHECK(math::Abs(YawOf(facing)) < 0.05);
 
     settings.ignoresTilt = true;
     settings.pointSource = MotionWarpPointSource::None;

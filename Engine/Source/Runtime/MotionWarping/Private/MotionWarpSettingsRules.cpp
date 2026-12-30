@@ -191,6 +191,12 @@ const char* CheckRotation(const MotionWarpEventSettings& settings) noexcept {
         return "the rotation type is unknown";
     }
 
+    if (settings.warpRotation &&
+        settings.rotationMethod == MotionWarpRotationMethod::ClampedSlerp &&
+        settings.rotationPace.startRatio >= 1.0f) {
+        return "the clamped rotation starts at the end of the window and has no time to turn";
+    }
+
     switch (settings.rotationMethod) {
     case MotionWarpRotationMethod::Slerp:
     case MotionWarpRotationMethod::Scale:

@@ -17,6 +17,9 @@ public:
     // 조각 하나만큼 옮긴다.
     void Advance(const Transform3f& piece) noexcept;
 
+    // 고치지 않은 조각 하나만큼 옮긴다. 가는 쪽으로 돌아 있는 몸을 따라 간다.
+    void AdvanceWithBody(const Transform3f& piece) noexcept;
+
     // 지금까지 이어 붙인 움직임이다(컴포넌트 공간).
     Transform3f Motion() const noexcept {
         return Transform3f(Quat(WithTurn(turnedToward_)), Vec3(moved_), Vec3::One());

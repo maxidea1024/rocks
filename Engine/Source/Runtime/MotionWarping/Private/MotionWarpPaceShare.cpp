@@ -159,6 +159,14 @@ double TranslationShare(const MotionWarpStep& step, const MotionWarpPace& pace, 
     return EasedShare(pace, span, piece);
 }
 
+bool SpreadsDisplacement(const MotionWarpStep& step, const MotionWarpPace& pace,
+                         const MotionWarpPiece& piece) noexcept {
+    const MotionWarpPaceSpan span = FindPaceSpan(pace, step);
+    // 시작한 자리의 조각에는 밀려난 것이 없다.
+    return pace.source != MotionWarpPaceSource::None && span.end < step.window.end &&
+           piece.begin >= span.begin && piece.begin > step.state.startedAt;
+}
+
 double RotationShare(const MotionWarpStep& step, const MotionWarpPiece& piece) noexcept {
     using namespace motion_warp_pace_share;
     const MotionWarpEventSettings& settings = *step.window.warp;
