@@ -420,6 +420,7 @@ bool RenderSceneSubsystem::WriteTerrainTextureUse(TextureUseRecorder& recorder,
 
     TerrainTextureUser user;
     ReadTerrainTextureUser(entry, user);
+    user.values.scale *= static_cast<double>(entry.desc.streamingDistanceMultiplier);
     auto written = WriteTextureUse(recorder, user.values,
                                    Span<const TextureUserSections>(&user.sections, 1), record);
     if (!written && written.Error() != ErrorCode::ShuttingDown) {

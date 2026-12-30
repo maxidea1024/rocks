@@ -1,8 +1,9 @@
-// 지형 component가 보내는 런타임 가상 텍스처 값과 weightmap과 구멍 자리의
-// 시험이다(Docs/Design/VirtualTexture 8.1절과 8.3절, Docs/Design/Renderer 37.5s절).
+// 지형 component가 보내는 런타임 가상 텍스처 값, weightmap과 구멍 자리, 텍스처 스트리밍 거리 배율의
+// 시험이다(Docs/Design/VirtualTexture 8.1절과 8.3절, Docs/Design/Renderer 37.5s절, Terrain 2.5절).
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Object/SoftObjectRef.h>
+#include <Platform/PlatformMath.h>
 #include <Terrain/Render/TerrainWeightmaps.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 
@@ -147,6 +148,23 @@ TEST(Terrain_RenderSendVirtualTextureValues) {
     });
     CHECK(scene.Sent().desc.virtualTextureNumLods == render::TerrainMaxVirtualTextureLods);
     CHECK(scene.Sent().desc.virtualTexture.lodBias == 0);
+    CHECK(scene.rig.logs.Errors() == 0);
+    REQUIRE(scene.rig.GetWorld().Shutdown());
+}
+
+// 주인 proxy의 스트리밍 거리 배율을 보낸다. 손으로 고친 파일의 음수는 0, 유한하지 않은 값은 1이다.
+TEST(Terrain_RenderSendStreamingMultiplier) {
+    VirtualScene scene;
+    scene.Draw({});
+    CHECK(scene.Sent().desc.streamingDistanceMultiplier == 1.0f);
+    scene.Change([](TerrainProxy& proxy) noexcept { proxy.streamingDistanceMultiplier = 2.5f; });
+    CHECK(scene.Sent().desc.streamingDistanceMultiplier == 2.5f);
+    scene.Change([](TerrainProxy& proxy) noexcept { proxy.streamingDistanceMultiplier = -3.0f; });
+    CHECK(scene.Sent().desc.streamingDistanceMultiplier == 0.0f);
+    scene.Change([](TerrainProxy& proxy) noexcept {
+        proxy.streamingDistanceMultiplier = platform::PlatformMath::Infinity<float>();
+    });
+    CHECK(scene.Sent().desc.streamingDistanceMultiplier == 1.0f);
     CHECK(scene.rig.logs.Errors() == 0);
     REQUIRE(scene.rig.GetWorld().Shutdown());
 }
