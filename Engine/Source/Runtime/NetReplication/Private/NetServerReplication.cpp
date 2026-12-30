@@ -614,6 +614,10 @@ Result<void> NetServerReplication::FillSlot(uint32 index, const NetObjectDesc& d
     slot.controller = desc.controller;
     slot.group = desc.group;
     slot.origin = Move(origin);
+    if (slot.origin) {
+        references_->NoteOrigin(slot.origin->Get());
+    }
+
     slot.revision = 0;
     slot.structure = 0;
     slot.baseParts = static_cast<uint16>(slot.parts.Size());
@@ -1652,7 +1656,9 @@ Result<uint32> NetServerReplication::VerifyDirty(uint32 portion,
         context.stats->Add(StatReplMissedDirty, placed);
     }
 
+    references_->SetChecking(true);
     auto missed = capture_.VerifyDirty(portion, WithReferences(context));
+    references_->SetChecking(false);
     return missed ? Result<uint32>::Success(missed.Value() + placed)
                   : Result<uint32>::Failure(missed.Error());
 }

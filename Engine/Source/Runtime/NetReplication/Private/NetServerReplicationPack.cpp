@@ -565,7 +565,7 @@ bool NetServerReplication::WriteState(uint32 connection, NetPacketWriter& packet
 
     NetStateWriter& writer = *writer_;
     const NetValueContext context = WithReferences(given, writer);
-    writer.tokens.BeginFrame(target->knownTokens, context.stats);
+    writer.tokens.BeginFrame(target->knownTokens);
     // 같은 패스의 다음 패킷은 정해 둔 순서를 이어 쓴다.
     if (writer.queueConnection != connection || writer.queueRevision != revision_ ||
         target->isQueueStale) {

@@ -6,7 +6,6 @@
 
 #include <Core/Text/NamePool.h>
 #include <NetBase/NetMemory.h>
-#include <NetReplication/NetReplicationStats.h>
 #include <NetTransport/NetPacketWriter.h>
 
 namespace rocks::net {
@@ -34,7 +33,7 @@ Result<void> SetKnown(Array<uint64>& known, uint32 number) noexcept {
 
 } // namespace
 
-NetTokenWriter::NetTokenWriter(NetServerReferences& shared, NamePool* names) noexcept
+NetTokenWriter::NetTokenWriter(const NetServerReferences& shared, NamePool* names) noexcept
     : NetPartialReferences(names), shared_(&shared), defined_(NetAllocator()),
       inFrame_(NetAllocator()) {
 }
@@ -52,11 +51,10 @@ void NetTokenWriter::MarkKnown(Array<uint64>& known, uint32 number) noexcept {
     (void)SetKnown(known, number);
 }
 
-void NetTokenWriter::BeginFrame(const Array<uint64>& known, NetStatBlock* stats) noexcept {
+void NetTokenWriter::BeginFrame(const Array<uint64>& known) noexcept {
     recordStart_ = 0;
     RollBackRecord();
     known_ = &known;
-    stats_ = stats;
     definitionBits_ = 0;
     BeginRecord(0);
 }
@@ -100,10 +98,6 @@ void NetTokenWriter::WriteToken(NetBitWriter& writer, const NetToken& token) noe
         writeForm(NetTokenForm::Known);
         writer.WriteVarUInt(number);
         return;
-    }
-
-    if (number == 0 && stats_ != nullptr) {
-        stats_->Add(StatReplTokensFull);
     }
 
     const usize start = writer.BitPosition();

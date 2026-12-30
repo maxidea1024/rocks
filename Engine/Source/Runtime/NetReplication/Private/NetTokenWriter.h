@@ -4,7 +4,6 @@
 #include "NetTokenTable.h"
 
 #include <Core/Containers/Array.h>
-#include <NetBase/NetStatBlock.h>
 #include <NetReplication/NetObjectOrigin.h>
 
 namespace rocks::net {
@@ -24,13 +23,13 @@ class NetServerReferences;
 class NetTokenWriter final : public NetPartialReferences {
 public:
     // shared는 이것보다 오래 살아야 한다.
-    NetTokenWriter(NetServerReferences& shared, NamePool* names) noexcept;
+    NetTokenWriter(const NetServerReferences& shared, NamePool* names) noexcept;
 
     // 패킷 하나의 정의를 할당 없이 적게 한다. 오류: OutOfMemory.
     Result<void> TryReserve(uint32 maxTokens) noexcept;
 
     // known을 쥔 상대에게 가는 frame이나 메시지 하나를 시작한다.
-    void BeginFrame(const Array<uint64>& known, NetStatBlock* stats) noexcept;
+    void BeginFrame(const Array<uint64>& known) noexcept;
     // 이 레코드는 새 번호를 maxDefinitions개까지 정의한다. 넘으면 내용만 싣는다.
     void BeginRecord(usize maxDefinitions) noexcept;
     // 레코드를 되돌렸다. 그 안의 정의도 없던 것이 된다.
@@ -61,9 +60,8 @@ private:
     // 이 레코드에서 번호를 정의한다. 자리나 메모리가 없으면 거짓이다.
     bool TryDefine(uint32 number) noexcept;
 
-    NetServerReferences* shared_;
+    const NetServerReferences* shared_;
     const Array<uint64>* known_ = nullptr;
-    NetStatBlock* stats_ = nullptr;
     // 이 frame이 정의한 번호와 그 bitmap이다.
     Array<uint32> defined_;
     Array<uint64> inFrame_;
