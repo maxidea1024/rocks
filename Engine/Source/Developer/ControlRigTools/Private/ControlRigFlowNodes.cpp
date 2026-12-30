@@ -340,20 +340,16 @@ Result<void> DescribeFunctionOutputPins(nodegraph::NodePropertyReader& propertie
                  : Result<void>::Failure(added.Error());
 }
 
-constexpr RigPropertiesSchemaFn EventProperties = &GeneratedType<ControlRigEventProperties>::Schema;
-constexpr RigPropertiesSchemaFn CountProperties = &GeneratedType<RigPinCountProperties>::Schema;
-constexpr RigPropertiesSchemaFn SwitchProperties =
-    &GeneratedType<ControlRigSwitchProperties>::Schema;
-constexpr RigPropertiesSchemaFn ConstantProperties =
-    &GeneratedType<ControlRigConstantProperties>::Schema;
-constexpr RigPropertiesSchemaFn VariableProperties =
-    &GeneratedType<ControlRigVariableProperties>::Schema;
-constexpr RigPropertiesSchemaFn CallFunctionProperties =
-    &GeneratedType<ControlRigCallFunctionProperties>::Schema;
+constexpr RigPropertiesSchemaFn EventProperties = &TypeOf<ControlRigEventProperties>;
+constexpr RigPropertiesSchemaFn CountProperties = &TypeOf<RigPinCountProperties>;
+constexpr RigPropertiesSchemaFn SwitchProperties = &TypeOf<ControlRigSwitchProperties>;
+constexpr RigPropertiesSchemaFn ConstantProperties = &TypeOf<ControlRigConstantProperties>;
+constexpr RigPropertiesSchemaFn VariableProperties = &TypeOf<ControlRigVariableProperties>;
+constexpr RigPropertiesSchemaFn CallFunctionProperties = &TypeOf<ControlRigCallFunctionProperties>;
 constexpr RigPropertiesSchemaFn FunctionInputProperties =
-    &GeneratedType<ControlRigFunctionInputProperties>::Schema;
+    &TypeOf<ControlRigFunctionInputProperties>;
 constexpr RigPropertiesSchemaFn FunctionOutputProperties =
-    &GeneratedType<ControlRigFunctionOutputProperties>::Schema;
+    &TypeOf<ControlRigFunctionOutputProperties>;
 
 constexpr ControlRigFlowNodeType FlowNodes[] = {
     {.kind = Kind::Construction,

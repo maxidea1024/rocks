@@ -28,7 +28,7 @@ class UnrealRigOpener;
 //   if (auto read = functions.Gather(opener, asset, options->references); !read) { return read; }
 //   input.functions = &functions;
 //   input.documentNodes = functions.Nodes();
-class UnrealRigFunctions final : public ControlRigFunctionSource {
+class ROCKS_UNREALEXCHANGE_API UnrealRigFunctions final : public ControlRigFunctionSource {
 public:
     // shared는 문서를 옮길 때 쓸 등록표다. Update를 마친 것이다. null이면 부르는 rig가 있을 때
     // 새로 만든다.

@@ -112,6 +112,7 @@ public static partial class PolicyChecks
         "Engine/Source/Runtime/Renderer/Private/RendererSimpleElements.h",
         "Engine/Source/Runtime/ScriptGame/Private/ScriptDirectorAssets.h",
         "Engine/Source/Runtime/ScriptGame/Private/ScriptHeldAssets.h",
+        "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/UnrealRigFunctions.h",
         "Engine/Source/Developer/MaterialCompiler/Private/Translation/UsesTextureMips.h",
         "Engine/Source/Developer/MeshTools/Private/MeshUvDensityCook.h",
         "Engine/Source/Developer/SparksTools/Private/LspText.h",

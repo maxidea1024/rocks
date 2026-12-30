@@ -15,7 +15,7 @@ namespace rocks {
 Quatd NormalizedRigRotation(const Quatd& rotation) noexcept;
 
 bool IsZeroRigScale(double scale) noexcept;
-bool HasZeroRigScale(const Vec3d& scale) noexcept;
+ROCKS_CONTROLRIG_API bool HasZeroRigScale(const Vec3d& scale) noexcept;
 
 // divisor가 0에 가까우면 0이다.
 double SafeRigDivide(double value, double divisor) noexcept;

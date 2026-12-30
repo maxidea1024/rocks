@@ -36,7 +36,7 @@ enum class RigNodeKind : uint8 {
     Execution
 };
 
-// 속성 struct의 schema를 주는 함수다. 예: &GeneratedType<MyProperties>::Schema
+// 속성 struct의 schema를 주는 함수다. 예: &TypeOf<MyProperties>
 using RigPropertiesSchemaFn = const TypeSchema& (*)() noexcept;
 
 // 속성에 따라 달라지는 핀을 pins 뒤에 더한다. 같은 속성에는 늘 같은 핀을 낸다.
