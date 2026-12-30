@@ -447,6 +447,42 @@ Result<void> OpenMaterialSettingAssets(EditorPackageSet& packages,
     return Result<void>::Success();
 }
 
+Result<void> CheckPolyteMaterialSetting(EditorPackageSet& packages, ObjectHandle instance,
+                                        const MaterialInstanceObject& settings) noexcept {
+    const AssetId wanted = settings.polyteMaterial.assetId;
+    if (!settings.overridePolyteMaterial || wanted.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    ObjectRegistry& registry = packages.Registry();
+    const ObjectAccessContext access = packages.Access();
+    {
+        // 에셋을 열기 전에 놓는다.
+        auto lease = registry.Resolve<MaterialInstance>(access, instance);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        auto stored = lease.Value().Get();
+        if (!stored) {
+            return Result<void>::Failure(stored.Error());
+        }
+
+        if (stored.Value()->virtualizedGeometryOverride.asset == wanted) {
+            return Result<void>::Success();
+        }
+    }
+
+    auto opened = OpenMaterialAsset(packages, wanted);
+    if (!opened) {
+        return opened.Error() == ErrorCode::NotFound ? Result<void>::Success()
+                                                     : Result<void>::Failure(opened.Error());
+    }
+
+    auto material = registry.Resolve<MaterialBase>(access, opened.Value());
+    return material ? Result<void>::Success() : Result<void>::Failure(material.Error());
+}
+
 Result<bool> WriteMaterialSettings(EditorPackageSet& packages, ObjectHandle instance,
                                    const MaterialInstanceObject& settings,
                                    const MaterialSettingAssets& assets) noexcept {
