@@ -3365,10 +3365,12 @@ private:
                                        Span<const GraphBufferView> bufferReads) noexcept;
     Result<void> AddTargetClearPasses(TargetDrawFrame& frame,
                                       const RenderTargetDrawRequest& request) noexcept;
+    Result<void> AddTargetCopyPass(TargetDrawFrame& frame,
+                                   const RenderTargetDrawRequest& request) noexcept;
     Result<void> AddTargetDrawMips(TargetDrawFrame& frame,
                                    const RenderTargetDrawRequest& request) noexcept;
     Result<GraphTexture> ImportTargetDrawTarget(TargetDrawFrame& frame,
-                                                const RenderTargetDrawRequest& request) noexcept;
+                                                const RenderTargetDrawTarget& target) noexcept;
     // 요청을 그릴 머티리얼이다. 오류: NotReady(기다림), 그 밖은 그릴 수 없는 까닭(7.4절).
     Result<MaterialGpu*> TargetDrawMaterialOf(TargetDrawFrame& frame,
                                               const RenderTargetDrawRequest& request) noexcept;

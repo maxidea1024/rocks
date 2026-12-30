@@ -1,5 +1,5 @@
 // Edit Layers의 줄 메뉴(Docs/Design/Terrain 8.11.3절): 이름 고치기, 지우기, 합치기, 보이기, 비우기,
-// spline layer의 Splines 도구(8.12.6절).
+// spline layer의 Splines 도구(8.12.6절), 스크립트 brush 붙이기(18.10.2절).
 #include "TerrainEditLayerMenu.h"
 
 #include <Base/Compiler.h>
@@ -9,18 +9,24 @@
 #include "../../EditLayers/TerrainEditLayerEditing.h"
 #include "../../EditLayers/TerrainEditLayerEntry.h"
 #include "../../Mode/TerrainEditMode.h"
+#include "../../ScriptBrush/TerrainScriptBrushChoice.h"
+#include "../../ScriptBrush/TerrainScriptBrushList.h"
+#include "../../ScriptBrush/TerrainScriptBrushText.h"
 #include "TerrainEditLayerCommands.h"
 #include "TerrainEditLayerListView.h"
 
+#include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Error.h>
 #include <Core/Move.h>
+#include <Core/Result.h>
 #include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Object/NativeClass.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.h>
 #include <Terrain/EditLayers/TerrainToolTargetType.h>
+#include <Terrain/TerrainAllocator.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
@@ -62,6 +68,18 @@ constexpr TextLiteral EditMenuToggleSplinesTip =
         "Toggles between the Splines tool and the last editing tool");
 constexpr TextLiteral EditMenuDoubleClickText =
     Loc("TerrainEditor.EditLayers.Menu.DoubleClick", "Dbl-Click");
+
+constexpr TextLiteral EditMenuBrushesText = Loc("TerrainEditor.EditLayers.Menu.Brushes", "Brushes");
+constexpr TextLiteral EditMenuAssignText =
+    Loc("TerrainEditor.EditLayers.Menu.AssignBrush", "Assign Existing Brush");
+constexpr TextLiteral EditMenuAssignTip =
+    Loc("TerrainEditor.EditLayers.Menu.AssignBrush.ToolTip",
+        "Adds a script brush of this level that is not assigned to an edit layer");
+constexpr TextLiteral EditMenuNoBrushText =
+    Loc("TerrainEditor.EditLayers.Menu.AssignBrush.None", "None");
+constexpr TextLiteral EditMenuNoBrushTip =
+    Loc("TerrainEditor.EditLayers.Menu.AssignBrush.None.ToolTip",
+        "Every script brush of this level is assigned to an edit layer");
 
 Text EditMenuClearText(TerrainToolTargetType type) noexcept {
     switch (type) {
@@ -157,6 +175,62 @@ void AddVisibilityEntries(ui::MenuBuilder& menu, EditLayerMenuMaker& maker,
               [](Commands& commands, const Guid&, List&) noexcept { commands.ShowAll(); });
 }
 
+// 할 것이 없는 하위 메뉴의 꺼진 항목 하나다. reason이 툴팁이다.
+void AddNoBrushEntry(ui::MenuBuilder& menu, Text&& reason) noexcept {
+    menu.AddEntry(Text(EditMenuNoBrushText),
+                  {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
+                   .canExecute = Delegate<bool()>::CreateLambda([]() noexcept { return false; }),
+                   .toolTip = Move(reason)});
+}
+
+// layer에 붙일 수 있는 brush의 하위 메뉴를 채운다.
+Result<void> FillAssignMenu(ui::MenuBuilder& menu,
+                            const SharedPtr<TerrainEditLayerCommands>& commands,
+                            const Guid& layer) noexcept {
+    TerrainEditMode* const mode = commands->Mode();
+    const TerrainEditLayerEntry* const entry = commands->Find(layer);
+    if (mode == nullptr || entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!entry->acceptsBrushes || entry->isLocked) {
+        AddNoBrushEntry(menu, !entry->acceptsBrushes
+                                  ? TerrainScriptBrushLayerRefusedText(entry->kindName)
+                                  : TerrainScriptBrushLayerLockedText());
+        return Result<void>::Success();
+    }
+
+    Array<TerrainScriptBrushChoice> brushes(TerrainAllocator());
+    if (auto read = mode->ScriptBrushList().ReadUnassigned(brushes); !read) {
+        return read;
+    }
+
+    if (brushes.IsEmpty()) {
+        AddNoBrushEntry(menu, Text(EditMenuNoBrushTip));
+    }
+
+    for (const TerrainScriptBrushChoice& choice : brushes) {
+        menu.AddEntry(Text::FromValue(choice.label.View()),
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [commands, layer, brush = choice.brush]() noexcept {
+                               commands->AssignBrush(brush, layer);
+                           })});
+    }
+
+    return Result<void>::Success();
+}
+
+void AddBrushEntries(ui::MenuBuilder& menu, const TerrainEditLayerListView& list) noexcept {
+    menu.BeginSection(Text(EditMenuBrushesText));
+    menu.AddSubMenu(
+        Text(EditMenuAssignText),
+        ui::MenuFill::CreateLambda([commands = list.Commands(),
+                                    layer = list.MenuLayer()](ui::MenuBuilder& builder) noexcept {
+            return FillAssignMenu(builder, commands, layer);
+        }),
+        {.toolTip = Text(EditMenuAssignTip)});
+}
+
 } // namespace
 
 Result<SharedPtr<ui::Element>> MakeTerrainEditLayerMenu(Allocator& allocator,
@@ -186,6 +260,7 @@ Result<SharedPtr<ui::Element>> MakeTerrainEditLayerMenu(Allocator& allocator,
                      TerrainEditLayerListView& view) noexcept { commands.AskClear(layer, view); });
     }
 
+    AddBrushEntries(menu, list);
     if (entry->kind == ObjectTypeIdOf<TerrainSplineLayer>()) {
         menu.BeginSection(Text(EditMenuSplinesText));
         maker.Add(

@@ -18992,8 +18992,10 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
         printf("    scene VL %s at (%.0f, %.0f, %.0f)\n",
                path == render::RenderPath::Deferred ? "Deferred" : "Forward+", origin.x, origin.y,
                origin.z);
-        CheckVolumeLightmapScene(images, base, part, sky, preshadows, origin, layeredStorage,
-                                 readsMasks, &Check);
+        CheckVolumeLightmapScene(
+            images, base, part, sky, preshadows, origin,
+            SurfaceStorageOf(path == render::RenderPath::Deferred, layeredStorage), readsMasks,
+            &Check);
         CheckVolumeLightmapSceneSamples(images, base, part, origin, path, &Check);
         CheckVolumeLightmapSceneFog(images, base, fogVolume, origin, readsMasks, &Check);
     }

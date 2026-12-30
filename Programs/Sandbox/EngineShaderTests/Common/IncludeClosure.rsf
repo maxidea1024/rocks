@@ -36,6 +36,7 @@
 #include "/Engine/Private/Shading/SurfaceAttributes.rsh"
 #include "/Engine/Private/Shading/SurfaceShading.rsh"
 #include "/Engine/Private/Utility/TextureSamplingHelpers.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureAdaptive.rsh"
 #include "/Engine/Private/VirtualTexture/VirtualTextureCommon.rsh"
 #include "/Engine/Private/VirtualTexture/VirtualTextureFeedback.rsh"
 #include "/Engine/Shared/ReservedBindingSpaces.h"

@@ -761,8 +761,8 @@ TEST(LevelViewportPanel_LightingViews) {
         CHECK(!legend->IsNoteShown());
         CHECK(commands->Execute(EditorViewportVirtualTexturePagesModeCommand));
         REQUIRE(legend->RowCount() == 7);
-        CHECK(legend->RowText(0) == "Mip level 0, 6 or 12");
-        CHECK(legend->RowText(5) == "Mip level 5 or 11");
+        CHECK(legend->RowText(0) == "Mip level 0, 6, 12 or 18");
+        CHECK(legend->RowText(5) == "Mip level 5, 11 or 17");
         CHECK(legend->RowText(6) == "No virtual texture");
         CHECK(commands->Execute(EditorViewportLightmapTexelsModeCommand));
 

@@ -1,6 +1,4 @@
-#include "../../RenderBase/Tests/LogErrorCapture.h"
-#include "RuntimeMaterialTestSupport.h"
-#include "TextureRenderCacheRig.h"
+#include "RenderTargetDrawTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <RenderData/RenderTargetDraw.h>
@@ -17,134 +15,10 @@ using namespace rocks;
 using namespace rocks::asset_test;
 using namespace rocks::texture_cache_test;
 using namespace rocks::test::runtime_material_test_support;
-using rocks::test::render_scene_test_support::FakeResources;
+using namespace rocks::test::render_target_draw_test_support;
 using rocks::test::render_scene_test_support::FlatAsset;
-using rocks::test::render_scene_test_support::MaterialAsset;
-using rocks::test::render_scene_test_support::SceneRig;
 
 namespace render_target_drawing_tests_file {
-
-constexpr uint64 TargetA = 41;
-constexpr uint32 TargetWidth = 8;
-constexpr uint32 TargetHeight = 4;
-// 보내지 못했다는 답이다.
-constexpr usize NotSent = 1000;
-
-// 부른 done의 수와 마지막 결과다.
-struct DoneLog {
-    RenderTargetDrawDone Watch(Allocator& allocator) noexcept {
-        auto made =
-            RenderTargetDrawDone::TryCreate(allocator, [this](Result<void> result) noexcept {
-                ++calls;
-                error = result ? ErrorCode::None : result.Error();
-            });
-        CHECK(made);
-        return made ? Move(made.Value()) : RenderTargetDrawDone{};
-    }
-
-    uint32 calls = 0;
-    ErrorCode error = ErrorCode::None;
-};
-
-// 텍스처 캐시 하나와 장면 하나다. 장면이 먼저 닫힌다.
-struct DrawRig {
-    bool Begin(const RenderTargetTextureDesc& desc) noexcept {
-        if (!parent.ready || !textures.ready || !textures.AddRenderTarget({TargetA}) ||
-            !textures.Start()) {
-            return false;
-        }
-
-        parent.Install(rig.resources);
-        rig.resources.Ensure(ParentAsset).state = MaterialRenderState::Ready;
-        rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
-        rig.resources.targetCache = textures.cache.Get();
-        if (!rig.Begin()) {
-            return false;
-        }
-
-        auto made = Targets().Create(desc);
-        target = made ? made.Value() : RuntimeRenderTargetId{};
-        return made.IsOk() && Send() == 0;
-    }
-
-    bool Begin() noexcept {
-        return Begin(Desc());
-    }
-
-    static RenderTargetTextureDesc Desc() noexcept {
-        RenderTargetTextureDesc desc;
-        desc.sizeX = TargetWidth;
-        desc.sizeY = TargetHeight;
-        desc.format = RenderTargetTextureFormat::RGBA16Float;
-        return desc;
-    }
-
-    RenderTargetScene& Targets() noexcept {
-        return rig.scene->RenderTargets();
-    }
-
-    // 한 프레임을 보내고 실린 요청 수를 돌려준다. 요청은 sent에 남는다.
-    usize Send(bool accepted = true) noexcept {
-        RenderSceneFrame frame;
-        sent.Clear();
-        if (!rig.Frame(frame) || frame.packets.Size() != 1 ||
-            !sent.TryAppend(frame.packets[0].targetDraws.requests)) {
-            return NotSent;
-        }
-
-        oldestLive = frame.packets[0].targetDraws.oldestLive;
-        materialAdds += frame.packets[0].changes.materialAdds.Size();
-        materialRemoves += frame.packets[0].changes.materialRemoves.Size();
-        rig.connection->Commit(accepted);
-        return sent.Size();
-    }
-
-    // 렌더 lane처럼 결과를 게시하고 호스트처럼 통지를 넘긴다.
-    bool Answer(uint64 number, ErrorCode error = ErrorCode::None, bool isWritten = false) noexcept {
-        return rig.lane
-                   .PostReadbackResult(render::RenderBlob{}, render::EncodeRenderTargetDrawTag(
-                                                                 {number, error, isWritten}))
-                   .IsOk() &&
-               PassNotices();
-    }
-
-    bool PassNotices() noexcept {
-        Array<render::RenderNotice> notices(rig.allocator);
-        if (!rig.lane.Notices().TakeAll(notices)) {
-            return false;
-        }
-
-        rig.connection->DeliverResults(notices.View());
-        return true;
-    }
-
-    // 요청 하나를 그리고 번호를 돌려준다(실패면 0).
-    uint64 Draw(const SceneMaterialRef& material, DoneLog* done = nullptr) noexcept {
-        auto drawn = Targets().DrawMaterial(target, material,
-                                            done != nullptr ? done->Watch(rig.allocator)
-                                                            : RenderTargetDrawDone{});
-        return drawn ? drawn.Value() : 0;
-    }
-
-    uint64 ContentRevision() noexcept {
-        TextureRenderInfo info;
-        return textures.cache->Find(target, info) ? info.contentRevision : 0;
-    }
-
-    uint32 Users() noexcept {
-        const RuntimeRenderTargetStore::Record* record = Targets().Store().Find(target);
-        return record != nullptr ? record->users : 0;
-    }
-
-    TextureRenderCacheRig textures;
-    SceneRig rig;
-    ParentMaterial parent{rig.allocator};
-    RuntimeRenderTargetId target;
-    Array<render::RenderTargetDrawRequest> sent{rig.allocator};
-    uint64 oldestLive = 0;
-    usize materialAdds = 0;
-    usize materialRemoves = 0;
-};
 
 // 머티리얼의 추가와 같은 packet에 부른 순서로 실리고, 결과가 오면 내용 번호가 오르고 done을 한 번
 // 부른다. view가 없는 packet도 부른 때의 시간을 싣는다.
@@ -646,6 +520,56 @@ TEST(WorldIntegration_RenderTargetDrawNeedsAllMips) {
     REQUIRE((rig.Answer(second) && rig.Answer(rig.sent[1].number)));
     CHECK(done.calls == 2 && done.error == ErrorCode::None);
     CHECK(!rig.Targets().Drawing().IsBusy());
+}
+
+// 기다리는 요청의 텍스처는 다음 packet에 실을 수 있는 만큼만 미리 올린다. 앞의 요청이 나가면 그
+// 뒤의 것도 올린다.
+TEST(WorldIntegration_RenderTargetDrawLimitsEarlyMips) {
+    constexpr uint32 Capacity = RenderTargetDrawQueue::PacketCapacity;
+    for (const uint32 between : {Capacity - 1, Capacity}) {
+        DrawRig rig;
+        REQUIRE(rig.Begin());
+        FakeResources& resources = rig.rig.resources;
+        const AssetId assets[] = {FlatAsset, FirstTexture};
+        const AssetId materials[] = {MaterialAsset, ParentAsset};
+        render::RenderTextureRef slots[2];
+        render::RenderMaterialDesc descs[2] = {resources.materialDesc, resources.materialDesc};
+        for (usize index = 0; index < 2; ++index) {
+            REQUIRE(resources.AcquireTexture(assets[index], TextureUserKind::Streamed));
+            FakeResources::Entry& texture = resources.Ensure(assets[index]);
+            texture.textureState = TextureRenderState::Ready;
+            texture.dimension = graphics::TextureDimension::Texture2D;
+            texture.textureTailOnly = true;
+            slots[index] = {resources.TextureSlot(assets[index])};
+            descs[index].textures = Span<const render::RenderTextureRef>(&slots[index], 1);
+            FakeResources::Entry& material = resources.Ensure(materials[index]);
+            material.desc = &descs[index];
+            material.textures = Span<const AssetId>(&assets[index], 1);
+        }
+
+        const auto lastFullUsers = [&resources]() noexcept {
+            const FakeResources::Entry& texture = resources.Ensure(FirstTexture);
+            return texture.users - texture.streamedUsers;
+        };
+        REQUIRE(rig.Draw(MaterialAsset) != 0);
+        for (uint32 index = 0; index < between; ++index) {
+            REQUIRE(rig.Targets().Clear(rig.target, LinearColor()));
+        }
+
+        REQUIRE(rig.Draw(ParentAsset) != 0);
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            CHECK(rig.Send() == 0);
+            CHECK(lastFullUsers() == (between < Capacity ? 1 : 0));
+        }
+
+        resources.Ensure(FlatAsset).textureTailOnly = false;
+        REQUIRE(rig.Send() == Capacity);
+        for (usize index = 0; index < Capacity; ++index) {
+            REQUIRE(rig.Answer(rig.sent[index].number));
+        }
+
+        CHECK(lastFullUsers() == 1);
+    }
 }
 
 // 머티리얼에 없는 값의 Warning은 그릴 때마다 되풀이하지 않는다.

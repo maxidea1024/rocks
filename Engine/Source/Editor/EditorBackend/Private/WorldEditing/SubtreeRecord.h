@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include "AttachRecord.h"
+#include "RootLinks.h"
 
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/ObjectRefs.h>
@@ -130,6 +131,11 @@ public:
     // 기록). 오류: CollectSubtree·GetActorLevel의 오류, 할당 실패.
     Result<void> DescribePresent() noexcept;
 
+    // 있는 루트들 사이의 강한 참조를 undo가 끊을 수 있는지 본다(DescribePresent 뒤 — Docs/Design/
+    // RocksStrata/59-ActorDuplicate.ko.md STD429). 루트가 하나면 볼 것이 없다. 오류는
+    // RootLinks::Check와 같다.
+    Result<void> CheckRootLinks() noexcept;
+
     // 3·4단계와 정리다: 부착을 뒤 상태로 옮기고 → 있는 항목을 모두 스냅샷(강한 import 고정·자식
     // 순서) → 모두 DestroyActor·DestroyComponent(root, hold)·DiscardSubobject → Settle. 노드
     // 목록·스냅샷 실패는
@@ -143,7 +149,7 @@ public:
     // 먼저 Collect한다. 실패한 항목은 없음으로 두고 같은 owner의 뒤 항목도 건너뛴 뒤(위치 색인이
     // 어긋난다 — 일반 하위 객체는 건너뛰지 않는다) 다른 owner를 계속하고 첫 오류다. native 편집
     // 데이터는 로드 뒤·등록 전에 읽고(WorldRestoreLoaded — 40.6절 3), 그 실패는 항목 실패가 아니라
-    // LastNativeData로 센다.
+    // LastNativeData로 센다. 모두 되살린 뒤 끊어 둔 루트 사이 강한 참조와 이벤트 연결을 잇는다.
     Result<void> RestoreAll() noexcept;
 
     // 있는·없는 항목이 하나라도 있는지다(진입점이 부분 실패 뒤에도 기록할지 본다).
@@ -201,6 +207,11 @@ private:
     Result<void> Describe(SubtreeEntry& entry, DescribeMode mode) noexcept;
     // entry를 17.5절 설정으로 찍는다(리플렉션 graph 뒤 부가 byte 블록 — 40.6절 3).
     Result<void> Snapshot(SubtreeEntry& entry) noexcept;
+    // 있는 항목의 노드를 루트 번호와 함께 handle 순으로 모은다(루트 번호는 entries_ 색인).
+    Result<void> CollectRootNodes(Array<RootNode>& out) const noexcept;
+    // 스냅샷이 다른 항목의 노드를 강하게 가리키면(만든 루트들) 그 참조를 끊고 다시 찍는다. 끊을 수
+    // 없으면 Warning을 남기고 그대로 둔다(redo가 그 항목을 되살리지 못할 수 있다).
+    void CutRootLinks() noexcept;
     // entry 노드의 자식 순서를 남긴다(스냅샷과 같은 때). 오류: 할당 실패.
     Result<void> CaptureOrders(SubtreeEntry& entry) noexcept;
     // 되살린 entry 노드의 자식 순서를 남긴 대로 맞춘다(실패는 Warning — 순서만 다르다).
@@ -240,6 +251,8 @@ private:
     Kind kind_;
     Roots roots_;
     AttachRecord attach_;
+    // 없음 동안 끊어 둔 루트 사이 강한 참조다(생성 기록만 — 삭제는 값 단계가 기록한다).
+    RootLinks links_;
     Array<UniquePtr<SubtreeEntry>> entries_;
     // 모든 항목의 노드(항목 순)와 그 정렬 사본(Covers)이다.
     Array<ObjectHandle> objects_;

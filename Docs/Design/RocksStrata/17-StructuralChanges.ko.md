@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 23(2026-12-16 — 17.9절 일반 하위 객체 진입점, 세부는 40장 40.13절 SO1). 개정 22(2026-12-16 — 17.5절 부가 byte는 등록 전에 읽음, 40장 개정 7). 개정 21(2026-12-16 — 17.5절 부가 byte 블록, 40장 NP1). 개정 20(2026-12-09 — 루트 없는 Actor의 AddComponent 루트 지정 `RootRecord`). 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
+상태: 개정 24(2026-12-29 — 17.8절 스냅샷 예산 256 MiB, 혼자서 넘은 Transaction을 버릴 때 Warning, Terrain 19.4절). 개정 23(2026-12-16 — 17.9절 일반 하위 객체 진입점, 세부는 40장 40.13절 SO1). 개정 22(2026-12-16 — 17.5절 부가 byte는 등록 전에 읽음, 40장 개정 7). 개정 21(2026-12-16 — 17.5절 부가 byte 블록, 40장 NP1). 개정 20(2026-12-09 — 루트 없는 Actor의 AddComponent 루트 지정 `RootRecord`). 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -164,7 +164,7 @@ StructuralRecord {
 
 ### 17.8 예산·수명
 
-- **예산:** 15.5절 예산에 구조 기록을 더한다. 스냅샷 byte는 `DefaultMaxTransactionSnapshotBytes`(64 MiB)로 따로 센다. 넘으면 가장 오래된 Transaction부터 버린다.
+- **예산:** 15.5절 예산에 구조 기록을 더한다. 스냅샷 byte는 `DefaultMaxTransactionSnapshotBytes`(256 MiB, UE `UndoBufferSize`와 같다)로 따로 센다. 넘으면 가장 오래된 Transaction부터 버린다.
 - **hold 놓기:** 구조 기록은 "있음" 쪽으로 넘어가면(되살리기 성공) 곧바로 hold를 놓는다 — 되살린 뒤 남은 등록이 같은 객체의 다른 삭제(redo 목록을 버릴 새 Transaction의 삭제 포함 — 버리기는 그 Transaction이 닫힐 때다)를 막기 때문이다. "없음" 쪽으로 넘어갈 때(삭제·redo) 빈 hold에 새로 등록한다. Transaction을 버릴 때(예산·redo 목록 해제·`Reset`)는 "없음" 쪽 기록의 hold를 놓는다. 그 대상의 handle은 그때부터 `StaleHandle`이다.
 - **해제 순서:** 15.2절 그대로다. hold를 Registry보다 먼저 놓는다(17.4절 — 어기면 Fatal).
 
@@ -351,7 +351,7 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
   - 2단계 부착 떼기는 Attach 구조 단계다.
 - **hold:** 17.8절 규칙이다. 되살리기 성공 뒤 놓고, 삭제·redo 때 빈 hold에 등록한다.
 - **통지:** `TransactionEvent`에 그 적용에서 되살린 handle 목록과 없앤 handle 목록을 싣는다. 목록은 통지 동안만 유효하다.
-- **예산:** `TransactionLimits::maxSnapshotBytes`(기본 `DefaultMaxTransactionSnapshotBytes` 64 MiB)를 둔다. Begin의 예산 초과 버리기는 상자 수와 스냅샷 byte를 함께 본다.
+- **예산:** `TransactionLimits::maxSnapshotBytes`(기본 `DefaultMaxTransactionSnapshotBytes` 256 MiB)를 둔다. Begin의 예산 초과 버리기는 상자 수와 스냅샷 byte를 함께 본다.
 
 **ST4c3c 나눔과 API(개정 10)**
 
@@ -375,7 +375,7 @@ ST4c3는 네 묶음이다. 앞 묶음이 뒤 묶음의 기반이다.
   - `ObjectsPresent()`: 지금 그 객체가 있는 쪽인지.
   - `SnapshotBytes()`: 지금 쥔 스냅샷 byte(예산).
 - **통지 목록:** `TransactionEvent::revived`·`removed`. undo·redo·Cancel 적용에서 구조 단계가 성공할 때마다 그 단계의 `Objects()`를 `ObjectsPresent()`에 따라 한쪽에 붙인다. 자리는 첫 쓰기 전에 이번 방향 구조 단계 `Objects()` 크기 합만큼 확보한다. 적용 중 부분 트리가 커져 붙이기가 실패하면 Warning이다. 목록은 `UndoApplied`·`RedoApplied`·`Canceled`와 Cancel이 Transaction을 남길 때의 `Finalized`에 실리고, 발행 동안만 유효하다(구독자의 재진입이 지우지 않게 기록부가 적용마다 새 목록을 넘긴다).
-- **스냅샷 예산:** `TransactionLimits::maxSnapshotBytes`(기본 `DefaultMaxTransactionSnapshotBytes` 64 MiB). `TransactionHistory::SnapshotBytes()`는 모든 Transaction 구조 단계의 합이다. Begin의 오래된 것 버리기는 Transaction 수·상자 수·스냅샷 byte 중 하나라도 넘으면 계속한다.
+- **스냅샷 예산:** `TransactionLimits::maxSnapshotBytes`(기본 `DefaultMaxTransactionSnapshotBytes` 256 MiB). `TransactionHistory::SnapshotBytes()`는 모든 Transaction 구조 단계의 합이다. Begin의 오래된 것 버리기는 Transaction 수·상자 수·스냅샷 byte 중 하나라도 넘으면 계속한다. 혼자서 스냅샷 예산을 넘은 Transaction을 버릴 때는 이름과 크기를 Warning으로 남긴다.
 - **기록부 Registry:** `TransactionHistory::Registry()`. 진입점은 그것이 `world.Objects()`인지 본다(아니면 `InvalidArgument` — 다른 Registry의 기록부).
 - **레벨 스크립트 루트(LS4b1):** Level의 레벨 스크립트는 액터와 같은 기록을 쓰고 World의 전용 짝(`DestroyLevelScript`·`RestoreLevelScript`)으로 없애고 되살린다. `Level.levelScript`는 장부 간선이라 끊기에 넣지 않는다([LevelScript 11.10절](../LevelScript/06-Implementation.ko.md)).
 - **World 구조 기록(`SubtreeRecord`, EditorBackend 내부):** 항목 여럿을 담는다(삭제 한 번의 루트마다 하나, Spawn은 하나). 항목은 루트·Level·위치(Level `actors` 색인)·노드 목록(`CollectSubtree`)·스냅샷 byte·외부 handle·hold·있음 표시다. 기록 종류가 redo 쪽의 있음을 정한다(Spawn은 있음, 삭제는 없음). `Apply(toRedoSide)`는 그에 맞춰 없애기 또는 되살리기다.

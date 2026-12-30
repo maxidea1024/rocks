@@ -46,3 +46,4 @@
 - 개정 28(2026-12-27): 머티리얼을 render target에 그리는 사각형의 정점 입력과 pass(`RenderTargetQuad*.rsh`, `RenderTargetQuadPass.rsf`)를 A05에 적었다. `ForwardFresnelSchlick`을 `Lighting/DirectLighting.rsh`에서 `Shading/MicrofacetTerms.rsh`로 옮겨, 얇은 투명의 표면 계산이 조명 헤더를 끌어오지 않는다.
 - 개정 29(2026-12-27): 블록 압축(4.21절)의 BC1·BC3·BC4·BC5와 ETC2·EAC를 구현하고 `Color/ScaledYCoCg.rsh`(4.3절)를 더했다. BC6H·BC7과 ASTC는 후속으로 남긴다. include 폐포 시험(7.6절)에 세 파일을 넣었다.
 - 개정 30(2026-12-28): 런타임 가상 텍스처의 페이지를 그리고 압축하는 셰이더를 A33에 적었다. World Position Offset 없이 그리는 정점 함수 `MeshPassMaterialVertexWithoutOffset`을 `BasePass/MeshPassCommon.rsh`에 두고, Radia 카드의 두 VS가 `RadiaCardVertex` 대신 이것을 쓴다.
+- 개정 31(2026-12-29): decal의 깊이 기울기 함수를 `Common/DeviceDepthSlope.rsh`로 옮기고 contact shadow와 함께 쓴다(Renderer 34.2절, 개정 912).

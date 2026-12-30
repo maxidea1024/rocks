@@ -78,7 +78,26 @@ MetallicColor MetallicFromSlab(const Vec3d& diffuse, const Vec3d& f0) noexcept {
 
 using namespace material_scene_stored_color_cpp;
 
-LayeredStoredDiffuse::LayeredStoredDiffuse(const Vec3d& baseColor, double metallic) noexcept {
+SurfaceStorage SurfaceStorageOf(bool deferred, bool layered) noexcept {
+    if (!deferred) {
+        return SurfaceStorage::None;
+    }
+
+    return layered ? SurfaceStorage::Layered : SurfaceStorage::GBuffer;
+}
+
+StoredDiffuse::StoredDiffuse(const Vec3d& baseColor, double metallic,
+                             SurfaceStorage storage) noexcept {
+    if (storage == SurfaceStorage::None) {
+        for (auto& state : ratios_) {
+            for (Vec3d& ratio : state) {
+                ratio = Vec3d::Splat(1.0);
+            }
+        }
+
+        return;
+    }
+
     const Vec3d diffuse = baseColor * (1.0 - metallic);
     const Vec3d f0 = Vec3d::Splat(DielectricF0 * (1.0 - metallic)) + baseColor * metallic;
     const Vec3d diffuseCodes = CodesOf(diffuse);
@@ -95,8 +114,11 @@ LayeredStoredDiffuse::LayeredStoredDiffuse(const Vec3d& baseColor, double metall
         // 부호가 정수면 경계가 1이 되고, 그때의 조합은 0일 때와 같다.
         const double noise =
             thresholds[state] < 1.0 - NoiseStep ? thresholds[state] + NoiseStep : 0.0;
+        // GBuffer는 줄이지 않은 색을 적으므로 조합이 모두 같다.
         const MetallicColor color =
-            MetallicFromSlab(ReduceColor(diffuse, noise), ReduceColor(f0, noise));
+            storage == SurfaceStorage::Layered
+                ? MetallicFromSlab(ReduceColor(diffuse, noise), ReduceColor(f0, noise))
+                : MetallicColor{baseColor, metallic};
         const double storedMetallic = math::Floor(color.metallic * ByteMax + 0.5) / ByteMax;
         for (uint32 rounding = 0; rounding < RoundingCount; ++rounding) {
             const double bias = 0.5 + (rounding == 0 ? -SrgbSlack : SrgbSlack);
@@ -111,7 +133,7 @@ LayeredStoredDiffuse::LayeredStoredDiffuse(const Vec3d& baseColor, double metall
     }
 }
 
-Vec3d LayeredStoredDiffuse::Restore(const Vec3d& lit, const Vec3d& expected) const noexcept {
+Vec3d StoredDiffuse::Restore(const Vec3d& lit, const Vec3d& expected) const noexcept {
     const auto nearest = [](double seen, double left, double right) noexcept {
         return math::Abs(seen / left - 1.0) <= math::Abs(seen / right - 1.0) ? left : right;
     };
@@ -134,7 +156,7 @@ Vec3d LayeredStoredDiffuse::Restore(const Vec3d& lit, const Vec3d& expected) con
     return best;
 }
 
-Vec3d LayeredStoredDiffuse::Lowest() const noexcept {
+Vec3d StoredDiffuse::Lowest() const noexcept {
     Vec3d lowest = ratios_[0][0];
     for (const auto& state : ratios_) {
         for (const Vec3d& ratio : state) {

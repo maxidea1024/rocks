@@ -552,7 +552,32 @@ void RunExtendedProbes(ProbeContext& context) noexcept {
                     worst <= ExtendedRelativeLimit, detail);
     }
 
+    // 내적은 큰 항끼리 지워질 수 있으므로 오차를 항들의 크기와 견준다.
     world.selector = 5;
+    if (RunFloatProbe(context, "ExtendedPrecision.Dot", world, high)) {
+        double worst = 0.0;
+        for (uint32 c = 0; c < CaseCount(world); ++c) {
+            const WorldInputs in = inputs(c);
+            double exact = 0.0;
+            double size = 1.0;
+            for (uint32 k = 0; k < 3; ++k) {
+                const double term = in.world[k] * ProbeSigned(c, 13 + k, 0, 0);
+                exact += term;
+                size += fabs(term);
+            }
+
+            const double value = static_cast<double>(high[c * 4u]) + high[c * 4u + 1u];
+            worst = fmax(worst, fabs(value - exact) / size);
+        }
+
+        char detail[128];
+        snprintf(detail, sizeof(detail), "max relative error of high + low %.3g (limit %.0e)",
+                 worst, ExtendedRelativeLimit);
+        ReportProbe(context, "ExtendedPrecision.ExtendedDot", worst <= ExtendedRelativeLimit,
+                    detail);
+    }
+
+    world.selector = 6;
     CheckFloatProbe(context, "ExtendedPrecision.NormalizeExtended", world,
                     UniformTolerance(0.0, 0.0),
                     [&inputs](uint32 c, const float*, ProbeExpectation& e) {

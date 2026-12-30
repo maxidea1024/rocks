@@ -5,6 +5,7 @@
 
 #include "../Edit/TerrainEditDataInternal.h"
 #include "../Patch/TerrainUnloadedPatches.h"
+#include "../ScriptBrush/TerrainPendingBrushes.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainEditLayerMerge.h"
 #include "TerrainEditLayerOpsShared.h"
@@ -31,6 +32,7 @@
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
+#include <TerrainTools/ScriptBrush/TerrainScriptBrushOrder.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainPaintLayerSource.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
@@ -58,10 +60,20 @@ struct TerrainLayerOpsCollapsePair {
     TerrainLayerOpsFacts bottom;
 };
 
-// Collapse 거부 값이다(UE CanCollapseLayer 순서 — 질의와 조작이 같이 쓴다). pair는 두 layer를
-// 읽었을 때 채운다(읽기 오류는 그대로 — 로그 없음).
+// terrain의 layer에 스크립트 brush가 붙었는지다.
+Result<bool> TerrainLayerOpsHasBrushes(World& world, ObjectHandle terrain,
+                                       const Guid& layer) noexcept {
+    Array<ObjectHandle> brushes(TerrainAllocator());
+    auto listed = TerrainScriptBrushOrder::List(world, terrain, layer, brushes);
+    return listed ? Result<bool>::Success(!brushes.IsEmpty())
+                  : Result<bool>::Failure(listed.Error());
+}
+
+// Collapse 거부 값이다(UE CanCollapseLayer 순서 — 질의와 조작이 같이 쓴다). terrain은 지형의
+// 주인이다. pair는 두 layer를 읽었을 때 채운다(읽기 오류는 그대로 — 로그 없음).
 Result<TerrainEditLayerRefusal>
-TerrainLayerOpsCollapseRefusal(World& world, const TerrainLayerOpsStack& stack,
+TerrainLayerOpsCollapseRefusal(World& world, ObjectHandle terrain,
+                               const TerrainLayerOpsStack& stack,
                                TerrainLayerOpsCollapsePair& pair) noexcept {
     using RefusalResult = Result<TerrainEditLayerRefusal>;
     if (stack.layers.Size() <= 1) {
@@ -100,7 +112,22 @@ TerrainLayerOpsCollapseRefusal(World& world, const TerrainLayerOpsStack& stack,
         return RefusalResult::Success(TerrainEditLayerRefusal::BottomLocked);
     }
 
-    return RefusalResult::Success(TerrainEditLayerRefusal::None);
+    auto hasBrushes = TerrainLayerOpsHasBrushes(world, terrain, stack.guids[stack.target]);
+    if (!hasBrushes) {
+        return RefusalResult::Failure(hasBrushes.Error());
+    }
+
+    if (hasBrushes.Value()) {
+        return RefusalResult::Success(TerrainEditLayerRefusal::TopHasBrushes);
+    }
+
+    hasBrushes = TerrainLayerOpsHasBrushes(world, terrain, stack.guids[stack.target - 1]);
+    if (!hasBrushes) {
+        return RefusalResult::Failure(hasBrushes.Error());
+    }
+
+    return RefusalResult::Success(hasBrushes.Value() ? TerrainEditLayerRefusal::BottomHasBrushes
+                                                     : TerrainEditLayerRefusal::None);
 }
 
 // Collapse All 거부 값이다(UE CanCollapseAllLayers 순서). base는 0번 layer 값, locked가 null이
@@ -145,8 +172,22 @@ Result<TerrainEditLayerRefusal> TerrainLayerOpsCollapseAllRefusal(World& world,
         }
     }
 
-    return RefusalResult::Success(anyLocked ? TerrainEditLayerRefusal::Locked
-                                            : TerrainEditLayerRefusal::None);
+    if (anyLocked) {
+        return RefusalResult::Success(TerrainEditLayerRefusal::Locked);
+    }
+
+    // 지형이 색인에 없으면 brush도 없다. 조작은 그 오류를 따로 낸다.
+    const auto* const subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    const TerrainInfo* const info =
+        subsystem != nullptr ? subsystem->FindInfo(stack.terrainGuid) : nullptr;
+    auto isPending =
+        info != nullptr ? HasPendingTerrainBrushes(world, *info) : Result<bool>::Success(false);
+    if (!isPending) {
+        return RefusalResult::Failure(isPending.Error());
+    }
+
+    return RefusalResult::Success(isPending.Value() ? TerrainEditLayerRefusal::BrushesUpdating
+                                                    : TerrainEditLayerRefusal::None);
 }
 
 // layer 객체의 형 조각이다(이유 글 — 읽지 못하면 빈 글과 Error). holder가 형을 쥔다.
@@ -211,6 +252,18 @@ Result<void> TerrainLayerOpsRefuseCollapse(World& world, const TerrainLayerOpsSt
                      "currently locked (terrain {2}, edit layer {3})",
                      top, bottom, stack.terrainGuid, layer);
         break;
+    case TerrainEditLayerRefusal::TopHasBrushes:
+        Log::Warning(LogTerrainTools,
+                     "Cannot collapse layer '{0}' onto layer '{1}'. Layer '{0}' contains brush(es) "
+                     "(terrain {2}, edit layer {3})",
+                     top, bottom, stack.terrainGuid, layer);
+        break;
+    case TerrainEditLayerRefusal::BottomHasBrushes:
+        Log::Warning(LogTerrainTools,
+                     "Cannot collapse layer '{0}' onto layer '{1}'. Layer '{1}' contains brush(es) "
+                     "(terrain {2}, edit layer {3})",
+                     top, bottom, stack.terrainGuid, layer);
+        break;
     default:
         // Collapse 질의가 내지 않는 값이다(계약 위반 — 그래도 거부로 끝낸다).
         Log::Error(LogTerrainTools,
@@ -242,6 +295,15 @@ Result<void> TerrainLayerOpsRefuseCollapseAll(World& world, const TerrainLayerOp
                      "doesn't support being collapsed away (terrain {Terrain})",
                      TerrainLayerOpsNameText(world, base.name, holder),
                      TerrainLayerOpsLayerTypeName(world, stack, stack.layers[0], type),
+                     stack.terrainGuid);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (refusal == TerrainEditLayerRefusal::BrushesUpdating) {
+        Log::Warning(LogTerrainTools,
+                     "Cannot collapse all layers. The terrain's script brushes have not finished "
+                     "updating; wait for them, or hide or detach the ones that fail (terrain "
+                     "{Terrain})",
                      stack.terrainGuid);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -527,7 +589,7 @@ Result<TerrainEditLayerRefusal> CanCollapseTerrainEditLayer(World& world, Object
     }
 
     TerrainLayerOpsCollapsePair pair;
-    return TerrainLayerOpsCollapseRefusal(world, stack, pair);
+    return TerrainLayerOpsCollapseRefusal(world, terrain, stack, pair);
 }
 
 Result<TerrainEditLayerRefusal> CanCollapseAllTerrainEditLayers(World& world,
@@ -551,7 +613,7 @@ Result<void> CollapseTerrainEditLayer(World& world, ObjectHandle terrain, const 
     }
 
     TerrainLayerOpsCollapsePair pair;
-    auto refusal = TerrainLayerOpsCollapseRefusal(world, stack, pair);
+    auto refusal = TerrainLayerOpsCollapseRefusal(world, terrain, stack, pair);
     if (!refusal) {
         return Result<void>::Failure(TerrainLayerOpsFailed(
             stack.terrainGuid, operation, "read its edit layers", refusal.Error()));
@@ -601,8 +663,9 @@ Result<void> CollapseTerrainEditLayer(World& world, ObjectHandle terrain, const 
                 stack.terrainGuid, operation, "reserve its entry positions", reserved.Error()));
         }
 
-        // 패치 layer는 이 조작의 두 layer가 되지 못한다(거절이 먼저 막는다).
-        TerrainEditLayerMerge merge(*info, edit, nullptr);
+        // 패치 layer와 스크립트 brush가 붙은 layer는 이 조작의 두 layer가 되지 못한다(거절이 먼저
+        // 막는다).
+        TerrainEditLayerMerge merge(*info, edit, nullptr, nullptr);
         usize bytes = 0;
         for (usize index = 0; index < edit.ComponentCount(); ++index) {
             auto bottomPosition = TerrainLayerOpsEntryPosition(edit, stack, index, bottomGuid);
@@ -803,7 +866,13 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
                 stack.terrainGuid, operation, "read the terrain patches", listed.Error()));
         }
 
-        TerrainEditLayerMerge merge(*info, edit, patches.Value());
+        auto stages = edit.BrushStages();
+        if (!stages) {
+            return Result<void>::Failure(TerrainLayerOpsFailed(
+                stack.terrainGuid, operation, "read the terrain brushes", stages.Error()));
+        }
+
+        TerrainEditLayerMerge merge(*info, edit, patches.Value(), stages.Value());
         usize bytes = 0;
         for (usize index = 0; index < componentCount; ++index) {
             const TerrainComponentEditData& data = edit.EditData(index);
@@ -828,6 +897,12 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
             if (!collapsed) {
                 return Result<void>::Failure(TerrainLayerOpsFailed(
                     stack.terrainGuid, operation, "merge the edit layers", collapsed.Error()));
+            }
+
+            // 고친 뒤 아직 병합하지 않아 행에 낡음이 적히지 않은 때다. 임시 값을 굳히지 않는다.
+            if (merge.UsedStaleBrushes()) {
+                return TerrainLayerOpsRefuseCollapseAll(
+                    world, stack, TerrainEditLayerRefusal::BrushesUpdating, base, {});
             }
 
             bytes += TerrainLayerOpsEntryBytes(collapsed.Value());
@@ -914,6 +989,12 @@ Result<void> CollapseAllTerrainEditLayers(World& world, ObjectHandle terrain,
     if (auto destroyed = TerrainLayerOpsDestroy(world, sink, stack, operation, objects.View());
         !destroyed) {
         return destroyed;
+    }
+
+    // 결과는 남는 layer에 구웠다. 붙어 있으면 다음 병합이 한 번 더 넣는다.
+    if (auto detached = DetachTerrainBrushes(world, terrain); !detached) {
+        return Result<void>::Failure(TerrainLayerOpsFailed(
+            stack.terrainGuid, operation, "detach the terrain brushes", detached.Error()));
     }
 
     WarnUnloadedPatchLevels(stack.terrainGuid, "collapsed", unloadedLevels.View());

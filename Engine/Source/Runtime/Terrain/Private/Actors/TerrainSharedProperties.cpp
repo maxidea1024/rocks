@@ -15,6 +15,7 @@
 #include <Terrain/Render/TerrainQualityValue.generated.h>
 
 #include "../TerrainLog.h"
+#include "TerrainRegionPlace.h"
 
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
@@ -870,14 +871,10 @@ TerrainSharedReadAlignment(World& world, ObjectHandle terrain, const TerrainShar
         return Result<TerrainSharedAlignment>::Failure(error);
     }
 
-    const Transform& actorToWorld = ownerTransform.Value();
-    const IntVec2 offset{proxy.sectionBase.x - owner.sectionBase.x,
-                         proxy.sectionBase.y - owner.sectionBase.y};
-    const Vec3d local(static_cast<double>(offset.x), static_cast<double>(offset.y), 0.0);
     TerrainSharedAlignment alignment;
     alignment.current = regionTransform.Value();
     alignment.expected =
-        Transform(actorToWorld.rotation, actorToWorld.TransformPoint(local), actorToWorld.scale);
+        TerrainRegionPlace(ownerTransform.Value(), owner.sectionBase, proxy.sectionBase);
     return Result<TerrainSharedAlignment>::Success(alignment);
 }
 

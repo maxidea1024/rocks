@@ -1,4 +1,4 @@
-// Runtime virtual texture test (make_virtual_texture.py): adds the page level to channel 2.
+// Runtime virtual texture test (make_virtual_texture.py): adds the page level of an adaptive virtual texture to channel 2.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -31,12 +31,13 @@
               "type": "RuntimeVirtualTextureSampleParameterProperties",
               "value": {
                 "virtualTexture": {
-                  "assetId": "cf7b3e80-535a-5fc0-9470-d3f35be01542",
+                  "assetId": "12f3cad8-217d-5275-b83f-39ca2aeb6535",
                   "expectedClass": "RuntimeVirtualTexture"
                 },
                 "materialType": "Mask4",
                 "mipValueMode": "None",
                 "textureAddressMode": "Clamp",
+                "adaptive": true,
                 "parameterName": "Texture",
                 "parameterId": "e813f92f-57d4-5d86-966a-359035321ce0"
               }

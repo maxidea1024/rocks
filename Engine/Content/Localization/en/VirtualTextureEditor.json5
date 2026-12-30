@@ -128,11 +128,14 @@
     "VirtualTextureEditor.Info.MiTexels": {
       "source": "{Count} MiTexels"
     },
+    "VirtualTextureEditor.Info.PageTableEntries": {
+      "source": "{Side} ({Memory})"
+    },
     "VirtualTextureEditor.Info.PageTableSize": {
       "source": "Page Table Size"
     },
     "VirtualTextureEditor.Info.PageTableSizeTip": {
-      "source": "Entries along the longest side of the page table. Each entry points to one tile."
+      "source": "Entries along the longest side of the page table, and its memory. Each entry points to one tile. The page table is not part of the pool."
     },
     "VirtualTextureEditor.Info.Size": {
       "source": "Virtual Texture Size"

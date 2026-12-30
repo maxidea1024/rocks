@@ -183,7 +183,13 @@ Result<TerrainPatchBase> ReadTerrainPatchBase(World& world, const Guid& terrainG
         return BaseResult::Failure(reserved.Error());
     }
 
-    TerrainEditLayerMerge merge(*info, ground, &patches.Value());
+    // 아래 layer의 brush는 저장된 결과나 임시 값이다(18.5절).
+    auto stages = ground.BrushStages();
+    if (!stages) {
+        return BaseResult::Failure(stages.Error());
+    }
+
+    TerrainEditLayerMerge merge(*info, ground, &patches.Value(), stages.Value());
     Array<uint16> heights(TerrainAllocator());
     for (usize component = 0; component < keys.Size(); ++component) {
         if (!texels.Value().IsUsed(component)) {

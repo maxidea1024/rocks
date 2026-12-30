@@ -154,7 +154,8 @@ public:
 
     // 런타임 가상 텍스처 읽기의 네 조각이다(Docs/Design/VirtualTexture 7.6절 — 뜻은
     // MaterialIrOp.h). texture는 종류 RuntimeVirtualTexture인 텍스처 형 값이다. world는 위치면
-    // Double3, 방향이면 Float3이다. 오류: 피연산자 형이나 즉시값이 규칙 밖이면 InvalidArgument.
+    // Double3, 방향이면 Float3이다. uv는 가상 텍스처가 adaptive면 Float4이고 아니면 Float2다. 오류:
+    // 피연산자 형이나 즉시값이 규칙 밖이면 InvalidArgument.
     Result<IrValueId> VirtualTextureUv(IrValueId texture, IrValueId world,
                                        bool isDirection) noexcept;
     Result<IrValueId> VirtualTextureLoad(IrValueId texture, IrValueId uv, IrValueId gradients,
@@ -228,6 +229,8 @@ private:
     bool IsNumeric(IrValueId id) const noexcept;
     // 런타임 가상 텍스처 값인가.
     bool IsVirtualTexture(IrValueId id) const noexcept;
+    // texture는 IsVirtualTexture가 참인 것이다.
+    IrType VirtualTextureUvType(IrValueId texture) const noexcept;
     bool IsVirtualTextureLoad(IrValueId id) const noexcept;
 
     Array<IrValue> values_;

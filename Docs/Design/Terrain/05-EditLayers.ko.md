@@ -126,7 +126,7 @@ UE `FLandscapeEditDataInterface`(`L/Public/LandscapeEdit.h`) 대응. `TerrainToo
   - `ReadWeights(layerGuid, layerInfo, rect, out)`: 평면이 없는 component는 0이다. null `layerInfo`는 `InvalidArgument`다(쓰기와 같다).
   - `ReadMergedHeights(rect, out)`.
   - `ReadMergedWeights(layerInfo, rect, out)`: 평면이 없는 component는 0이다. null `layerInfo`는 `InvalidArgument`다.
-  - `ReadCombinedHeights(layerGuid, rect, out)`: 0번 layer부터 그 layer까지를 component마다 `TerrainMerge::MergeHeights`로 병합한 값이다. 보임·alpha·섞기 방식은 layer 상태 그대로다(5.3절 2).
+  - `ReadCombinedHeights(layerGuid, rect, out)`: 0번 layer부터 그 layer까지를 component마다 `TerrainMerge::MergeHeights`로 병합한 값이다. 보임·alpha·섞기 방식은 layer 상태 그대로다(5.3절 2). 스크립트 brush의 결과는 `TerrainWorldEdit`의 것이 넣는다. 그 layer 자신의 brush까지 넣는지는 `TerrainCombinedEnd`가 정한다(18.5절).
   - 겹친 정점은 그 정점을 가진 component 가운데 `sectionBase`가 행 우선으로 가장 작은 것에서 읽는다. 겹침 맞춤과 같은 기준이다.
   - 모르는 `layerGuid`는 `InvalidArgument`다.
 - **쓰기.** `WriteHeights`·`WriteHeightAlpha`·`WriteWeights(layerGuid, layerInfo, rect, values)`.
@@ -199,10 +199,12 @@ Splines 패널의 단추가 spline layer를 만든다(8.12.6절. UE도 도구가
 | Collapse | `CannotBeCollapsedAway`(i−1의 `SupportsBeingCollapsedAway` 거짓) | "Cannot collapse layer '{0}' onto layer '{1}'. The type of layer '{1}' ({2}) doesn't support being collapsed away" |
 | Collapse | `TopLocked`(i 잠김) | "Cannot collapse layer '{0}' onto layer '{1}'. Layer '{0}' will be deleted in the operation but it is currently locked" |
 | Collapse | `BottomLocked`(i−1 잠김) | "Cannot collapse layer '{0}' onto layer '{1}'. Destination layer '{1}' is currently locked" |
-| Collapse | brush 검사(UE `Brushes.Num() > 0` — 두 글)는 TN15 brush가 생길 때 더한다 | "Cannot collapse layer '{0}' onto layer '{1}'. Layer '{0}' contains brush(es)" |
+| Collapse | `TopHasBrushes`(i에 스크립트 brush가 붙음 — 숨긴 것도, UE `Brushes.Num() > 0`) | "Cannot collapse layer '{0}' onto layer '{1}'. Layer '{0}' contains brush(es)" |
+| Collapse | `BottomHasBrushes`(i−1에 붙음) | "Cannot collapse layer '{0}' onto layer '{1}'. Layer '{1}' contains brush(es)" |
 | Collapse All | `NotEnoughLayers` | "Not enough layers to do collapse" |
 | Collapse All | `CannotBeCollapsedAway`(0번) | "Cannot collapse all layers onto layer '{0}'. The type of layer '{1}' doesn't support being collapsed away"(이름, 종류) |
 | Collapse All | `Locked`(잠긴 layer가 있음) | "Cannot collapse all layers. '{NameList}' is included in the collapse but is locked." 여럿이면 "is"가 둘 다 "are"다(이름 목록은 ", "로 잇는다) |
+| Collapse All | `BrushesUpdating`(스크립트 brush의 결과가 없거나 낡음 — 18.9절, Rocks 결정) | "Cannot collapse all layers. The terrain's script brushes have not finished updating; wait for them, or hide or detach the ones that fail" |
 
   - 잠그기·빼기 마커·Show Only Selected·Show All은 거부가 없다(UE와 같다 — 빼기 마커 체크 칸 `OnLayersSubstractiveBlendChanged`(`LE/Private/LandscapeEditorDetailCustomization_TargetLayers.cpp:2463`)도 잠금을 보지 않는다). Reorder의 도구 조건(UE `DoesCurrentToolAffectEditLayers`)은 메뉴(TN6) 몫이다.
   - 거부 값이 없는 입력 오류는 `InvalidArgument`와 Error 로그다(계약 위반): 종류가 구체 `TerrainEditLayer` 하위가 아님, alpha가 범위 밖·유한하지 않음(`Validate`와 같다 — UE API는 자르지만 Rocks는 자르지 않는다, Rocks 결정), Reorder의 같은 자리·범위 밖 자리(UE `ReorderLayer`는 거짓). Rename의 None 이름은 UE처럼 받는다(UE `SetName`이 막지 않는다).
@@ -317,7 +319,7 @@ UE `FLandscapeEditDataInterface::SetAlphaData`(`LandscapeEditInterface.cpp:2106�
   - `Apply(toRedoSide)`: 사각형 값을 맞바꾸고(평면 있음·없음 포함) layer 항목 기록을 멱등 규칙으로 적용한 뒤(5.5절 TN2d2 세부 — undo는 뒤 기록부터, redo는 앞 기록부터) 그 영역 병합을 예약한다. 이미 그 쪽인 기록은 건드리지 않는다. 없는 component의 기록은 Warning을 남기고 건너뛰며 첫 오류(`NotFound`)를 돌려준다(`SubtreeRecord`가 잃은 루트를 건너뛰는 것과 같다).
   - 객체를 만들거나 없애지 않고 hold·고정도 없으므로 `TouchesObjects` 거짓·`Covers` 거짓·`Objects` 비움이다. `ChangesContent` 참.
   - `VisitPackageAnchors`: 기록한 component의 소유 Actor(`Terrain`·`TerrainRegion`)를 준다(패키지 dirty — Strata 19.3절).
-  - 예산: `BoxCount` 1, `SnapshotBytes` = 쥔 값 byte(맞바꾸기라 한 벌 — 스냅샷 예산 `TransactionLimits::maxSnapshotBytes`, 기본 64 MiB, Strata 17.8절). 255 quad × 2 subsection component 하나의 높이 평면 전체는 약 510 KiB다. 예산을 넘는 Transaction(큰 Clear·가져오기)은 다음 `Begin` 때 그 자신까지 기록부에서 버려진다(`TransactionHistory.cpp:1500–1510` — undo할 수 없게 된다). 그런 조작은 시작 전에 크기를 셈해 넘으면 Warning을 남긴다(UE도 버퍼 한도를 넘는 Transaction을 버린다).
+  - 예산: `BoxCount` 1, `SnapshotBytes` = 쥔 값 byte(맞바꾸기라 한 벌 — 스냅샷 예산 `TransactionLimits::maxSnapshotBytes`, 기본 256 MiB, Strata 17.8절). 255 quad × 2 subsection component 하나의 높이 평면 전체는 약 510 KiB다. 예산을 넘는 Transaction(큰 Clear·가져오기)은 다음 `Begin` 때 그 자신까지 기록부에서 버려진다(undo할 수 없게 되고 Warning이 남는다). 그런 조작은 시작 전에 크기를 셈해 넘으면 Warning을 남긴다(UE도 버퍼 한도를 넘는 Transaction을 버린다).
   - **리플렉션 밖 편집 소스와 구조 스냅샷.** 구조 삭제는 리플렉션 스냅샷을 찍고 객체를 돌려준 뒤 undo 때 다시 만든다(Strata 17.2절 STD17·17.11절). 복제·복사·붙이기와 Tryout World 복제도 리플렉션만 옮긴다. 그대로면 `TerrainComponentEditData`가 사라진다. 그래서 스냅샷·복제에 component가 직접 쓰고 읽는 부가 byte hook(2.3절 byte 형식 그대로)을 요청했고(TNR15) Strata NP1·NP2로 생겼다. `TerrainComponent`가 hook 짝을 갖는다(TN2f — 2.3절 "구조 스냅샷·복제"). 복제·복사·붙이기는 Strata 복제 명령(NP3)이 같은 hook을 부른다. 그래서 삭제·복제를 막지 않는다(개정 32 — 막기는 hook이 생기기 전의 계획이었다).
 - edit layer 목록·속성 변경, component 추가·삭제, 칠 layer 배치 변경은 보통 Transaction(필드·구조 단계)이다.
 

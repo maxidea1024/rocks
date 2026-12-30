@@ -53,5 +53,6 @@ public sealed class TerrainTools : EngineModuleRules
     // values of a spline mesh and the identity of its actor. EngineAssets: the asset manager of the World, which loads the
     // spline meshes to measure them (TerrainSplineWorldMeshBoxes — section 8.13.6). MeshTools: keeps the source mesh of a Polyte
     // mesh in its package (StageMeshSource — section 16.4). TargetProfiles: the targets that cook the Polyte meshes (section 16.8).
-    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "ContentHashing", "EngineAssets", "Material", "MaterialCook", "MaterialSchema", "MeshTools", "RasterCodec", "ReflectionText", "RenderData", "TargetProfiles", "TerrainMaterial"];
+    // ObjectSerialization: the saved values of a script brush, whose hash tells whether its result is stale (section 18.7).
+    protected override string[] PrivateDependencies => ["AssetDatabase", "AssetNugget", "Compression", "ContentHashing", "EngineAssets", "Material", "MaterialCook", "MaterialSchema", "MeshTools", "ObjectSerialization", "RasterCodec", "ReflectionText", "RenderData", "TargetProfiles", "TerrainMaterial"];
 }

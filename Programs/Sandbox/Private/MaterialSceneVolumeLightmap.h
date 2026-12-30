@@ -19,6 +19,7 @@
 
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneParticleCommon.h"
+#include "MaterialSceneStoredColor.h"
 
 // 장면 VL(볼륨 라이트맵 정책 — Docs/Design/Renderer 30.6.10절 RS7e4c)이다. 카메라가 볼륨 안의 판
 // 셋(M_LitConstant)을 본다. 왼쪽 위는 표지 없는 물체, 오른쪽 위는 볼륨에서 한 점 그림자를 읽는
@@ -209,14 +210,14 @@ rocks::Vec3d VolumeLightmapSceneSkyIrradiance() noexcept;
 double VolumeLightmapSceneSkyBrightness() noexcept;
 
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
-// 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). layered는 다층 저장으로 그렸는가다.
-// base color를 두 번 양자화해 GBuffer에서 되돌린 색이 덜 정확하다. sky는 하늘 프레임의 조도다.
+// 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). storage는 표면을 저장한 방식이다.
+// 저장한 확산색으로 비춘 빛은 StoredDiffuse로 되돌린다. sky는 하늘 프레임의 조도다.
 void CheckVolumeLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames,
                               const VolumeLightmapSceneVolume& base,
                               const VolumeLightmapSceneVolume& part,
                               const VolumeLightmapSceneSkySh& sky,
                               const VolumeLightmapScenePreshadows& preshadows,
-                              const rocks::Vec3d& origin, bool layered, bool readsMasks,
+                              const rocks::Vec3d& origin, SurfaceStorage storage, bool readsMasks,
                               DecalCheck check) noexcept;
 
 // 표본 구 프레임의 모든 화소를 CPU로 그린 구와 대조한다. 구가 없는 화소는 구를 그리지 않은
