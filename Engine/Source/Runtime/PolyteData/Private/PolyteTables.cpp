@@ -104,8 +104,47 @@ bool PolyteTablesView::CheckPages() const noexcept {
     return nextPart == counts_.parts && nextDependency == counts_.dependencies;
 }
 
-// 묶음의 조각이 이어진 page에 하나씩 있고, 부모가 있는 cluster이며 늘 자식보다 먼저 올라오는지
-// 본다.
+bool PolyteTablesView::CheckParentGroups(const PolyteGroupRecord& group) const noexcept {
+    uint32 before = counts_.groups;
+    for (const uint32 place : Parents(group)) {
+        const PolytePageRecord page = Page(place >> PolytePlacePageShift);
+        const uint32 cluster = place & PolytePlaceClusterMask;
+        uint32 holder = page.firstPart;
+        while (Part(holder).firstCluster + Part(holder).clusterCount <= cluster) {
+            ++holder;
+        }
+
+        if (Part(holder).group == before) {
+            continue;
+        }
+
+        before = Part(holder).group;
+        const PolyteGroupRecord above = Group(before);
+        if (above.partCount > counts_.parts || above.firstPart > counts_.parts - above.partCount) {
+            return false;
+        }
+
+        for (uint32 index = 0; index < group.partCount; ++index) {
+            const uint32 number = Part(group.firstPart + index).page;
+            for (uint32 step = 0; step < above.partCount; ++step) {
+                const uint32 needed = Part(above.firstPart + step).page;
+                bool found = needed == number || needed < counts_.rootPages;
+                for (const uint32 other : Dependencies(Page(number))) {
+                    found = found || other == needed;
+                }
+
+                if (!found) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+// 묶음의 조각이 이어진 page에 하나씩 있고, 부모가 있는 cluster이며 그 묶음이 늘 자식보다 먼저
+// 올라오는지 본다.
 bool PolyteTablesView::CheckGroups() const noexcept {
     uint32 nextParent = 0;
     uint32 partTotal = 0;
@@ -130,19 +169,10 @@ bool PolyteTablesView::CheckGroups() const noexcept {
             if (page > firstPage || (place & PolytePlaceClusterMask) >= Page(page).clusterCount) {
                 return false;
             }
+        }
 
-            if (page < counts_.rootPages || page == firstPage) {
-                continue;
-            }
-
-            bool found = false;
-            for (const uint32 other : Dependencies(Page(firstPage))) {
-                found = found || other == page;
-            }
-
-            if (!found) {
-                return false;
-            }
+        if (!CheckParentGroups(group)) {
+            return false;
         }
 
         nextParent += group.parentCount;

@@ -470,6 +470,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::EditableTextWidget::font_",
+      "id": "d62c13c9c696479db23c58abb4fb5cd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::EditableTextWidget::hintText_",
       "id": "23ca424f8d874955b1a5f585cd4d4ae7",
       "aliases": [],
@@ -913,6 +920,13 @@
       "kind": "field",
       "name": "rocks::ui::MarkdownWidget::fontSize_",
       "id": "515e8932f508400785384e8650107379",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::MarkdownWidget::font_",
+      "id": "0860c590345f456aa495cd6e89fcf48c",
       "aliases": [],
       "retired": false
     },
@@ -1460,6 +1474,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::RichTextBlockWidget::font_",
+      "id": "47b659015eab498e9b41882a5e0dea7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::RichTextBlockWidget::overrideDefaultStyle_",
       "id": "acc82eb523c94c0983962bc945cc77d2",
       "aliases": [],
@@ -1502,6 +1523,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::RichTextStyle::font",
+      "id": "a4ec359caf1e4299826090057beae347",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::RichTextStyle::fontSize",
       "id": "24aa6c8a50c44de9b6720528c07ef5db",
       "aliases": [],
@@ -1518,6 +1546,13 @@
       "kind": "field",
       "name": "rocks::ui::RichTextStyle::name",
       "id": "ac43928116ad4324b1798fbfc6b9901b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::RichTextStyle::overrideFont",
+      "id": "6da1a69191d84220817e299d2ebcd520",
       "aliases": [],
       "retired": false
     },
@@ -2349,6 +2384,13 @@
       "kind": "field",
       "name": "rocks::ui::TextLabelWidget::fontSize_",
       "id": "f562a9d8d57a48c288f63b2e23c9ea58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TextLabelWidget::font_",
+      "id": "f13e60e95af84c1e9555f889ce64d868",
       "aliases": [],
       "retired": false
     },
@@ -3558,6 +3600,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetFont::asset",
+      "id": "d354bf639b1549f38091dae34b163ae5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetFont::letterSpacing",
+      "id": "a22966bbc6024291b3d6c6d41de960dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetFont::skew",
+      "id": "212bc43da9ba4cc99ace6fb5a9ccdfe1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetFont::typeface",
+      "id": "fd80ca2591864afdb9d5fbe649d488ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetNamedSlotBinding::content",
       "id": "c58f0d35f8a5408090991f85002c2112",
       "aliases": [],
@@ -4749,6 +4819,13 @@
       "kind": "type",
       "name": "rocks::ui::WidgetFitMode",
       "id": "f3e44905e12b4672870711a7df8d9cf8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetFont",
+      "id": "984afe7d70d44837baa038ec95121290",
       "aliases": [],
       "retired": false
     },

@@ -30,7 +30,7 @@ TEST(PolyteVisualize_Labels) {
         uint32 expected = 1;
         switch (mode) {
         case PolyteVisualization::RasterMode:
-            expected = 3;
+            expected = 5;
             break;
         case PolyteVisualization::RasterBins:
         case PolyteVisualization::Overdraw:
@@ -49,7 +49,7 @@ TEST(PolyteVisualize_Labels) {
     }
 }
 
-// 있는 이유만 쓰고, 통계는 일곱 줄이다.
+// 있는 이유만 쓰고, 통계는 여덟 줄이다.
 TEST(PolyteVisualize_LabelsWriteTheNumbers) {
     SystemAllocator allocator;
     render::PolyteFallbackRows fallbacks(allocator);
@@ -58,6 +58,9 @@ TEST(PolyteVisualize_LabelsWriteTheNumbers) {
     render::PolyteStatistics statistics;
     statistics.culling.softwareTriangles = 4000000000u;
     statistics.culling.hardwareTriangles = 4000000000u;
+    statistics.culling.voxelClusters = 41;
+    statistics.culling.hardwareVoxels = 3;
+    statistics.culling.bricks = 5123;
     statistics.culling.patches = 321;
     statistics.culling.microTriangles = 4567;
     statistics.streaming.evictedPages = 77;
@@ -67,7 +70,7 @@ TEST(PolyteVisualize_LabelsWriteTheNumbers) {
     labels.fallbacks = &fallbacks;
     CHECK(LabelCount(labels) == 4);
     labels.statistics = &statistics;
-    CHECK(LabelCount(labels) == 11);
+    CHECK(LabelCount(labels) == 12);
 
     render::PostCanvasText canvas;
     (void)render::AddPolyteVisualizationLabels(canvas, labels);
@@ -83,6 +86,7 @@ TEST(PolyteVisualize_LabelsWriteTheNumbers) {
     };
     CHECK(has("The mesh has no Polyte data: 12"));
     CHECK(has("Triangles 8000000000: software 4000000000, hardware 4000000000"));
+    CHECK(has("Voxels: clusters 41 (hardware 3), bricks 5123"));
     CHECK(has("Displacement: patches 321, small triangles 4567 (largest pass)"));
     CHECK(has("Pages evicted 77, failed 0, quality 1.00"));
 }

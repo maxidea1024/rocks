@@ -6,7 +6,7 @@
 
 namespace rocks::ui {
 
-// 글자마다 고정 폭인 시험 글꼴 서비스다.
+// 코드 포인트마다 고정 폭인 시험 글꼴 서비스다.
 class FixedTextShaper final : public TextShaper {
 public:
     explicit FixedTextShaper(Allocator& allocator) noexcept : allocator_(allocator) {
@@ -20,9 +20,21 @@ public:
             return got;
         }
 
+        auto count = view.source.TryCountCodePoints();
+        if (!count) {
+            return Result<void>::Failure(count.Error());
+        }
+
+        // 클러스터의 끝은 코드 포인트의 경계여야 한다(SetShapedText가 글자 중간을 거절한다).
         Array<text::TextCluster> clusters(allocator_);
-        for (usize index = 0; index < view.source.ByteCount(); ++index) {
-            if (auto added = clusters.TryPushBack({.byteEnd = index + 1, .advance = 7}); !added) {
+        for (usize index = 1; index <= count.Value(); ++index) {
+            auto offset = view.source.TryByteOffsetOfCodePoint(index);
+            if (!offset) {
+                return Result<void>::Failure(offset.Error());
+            }
+
+            if (auto added = clusters.TryPushBack({.byteEnd = offset.Value(), .advance = 7});
+                !added) {
                 return added;
             }
         }

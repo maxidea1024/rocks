@@ -142,11 +142,14 @@ Result<void> AppendCluster(const PolyteClusterSet& from, const PolyteCluster& cl
     PolyteCluster moved = cluster;
     moved.firstVertex = static_cast<uint32>(to.positions.Size());
     moved.firstTriangle = static_cast<uint32>(to.triangleSections.Size());
+    moved.firstBrick = static_cast<uint32>(to.bricks.Size());
+    moved.firstVoxel = static_cast<uint32>(to.voxelShapes.Size());
     if (!to.positions.TryAppend(from.Positions(cluster)) ||
         !to.attributes.TryAppend(from.Attributes(cluster)) ||
         !to.triangles.TryAppend(from.Triangles(cluster)) ||
         !to.triangleSections.TryAppend(from.TriangleSections(cluster)) ||
-        !to.clusters.TryPushBack(moved)) {
+        !to.bricks.TryAppend(from.Bricks(cluster)) ||
+        !to.voxelShapes.TryAppend(from.VoxelShapes(cluster)) || !to.clusters.TryPushBack(moved)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 

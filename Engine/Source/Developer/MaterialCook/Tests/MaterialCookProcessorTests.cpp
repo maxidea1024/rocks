@@ -362,6 +362,36 @@ TEST(MaterialCook_ProcessorClassifiesBuildDependencies) {
     CHECK(functions.Cook(context).Error() == ErrorCode::Unsupported);
 }
 
+// Soft 참조(Polyte 대체 머티리얼)는 대상 프로필이 Polyte를 켰을 때만 따라간다(Docs/Design/Polyte
+// 12.1절). Hard는 늘 기본 규칙이다. 함수는 대체가 없으므로 답하지 않는다.
+TEST(MaterialCook_ProcessorFollowsPolyteOverride) {
+    ProcessorScene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.env.allocator;
+    const MaterialCookProcessor materials(
+        allocator, Span<const shader::ShaderFormatFacts>(scene.formats), nullptr);
+    const MaterialInstanceCookProcessor instances(materials);
+    const MaterialFunctionCookProcessor functions(materials);
+    const AssetIndexEntry entry(allocator);
+    PackageDependencyEntry soft;
+    soft.kind = PackageDependencyKind::Soft;
+    PackageDependencyEntry hard;
+    hard.kind = PackageDependencyKind::Hard;
+    for (const bool polyte : {false, true}) {
+        scene.profile.polyte = polyte;
+        const CookDependencyRule expected =
+            polyte ? CookDependencyRule::Follow : CookDependencyRule::Default;
+        CHECK(materials.ClassifyCookDependency(entry, scene.profile, soft) == expected);
+        CHECK(instances.ClassifyCookDependency(entry, scene.profile, soft) == expected);
+        CHECK(functions.ClassifyCookDependency(entry, scene.profile, soft) ==
+              CookDependencyRule::Default);
+        CHECK(materials.ClassifyCookDependency(entry, scene.profile, hard) ==
+              CookDependencyRule::Default);
+        CHECK(instances.ClassifyCookDependency(entry, scene.profile, hard) ==
+              CookDependencyRule::Default);
+    }
+}
+
 // 실패: 적중 때 같은 parameterId의 다른 기본값(연결되지 않은 노드 — 번역은 읽지 않는다), 대표
 // 에셋이 Material이 아님.
 TEST(MaterialCook_ProcessorFailures) {

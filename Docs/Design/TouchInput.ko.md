@@ -325,6 +325,8 @@ UE와 다르게 하는 점:
 - 시점이 없거나 자리 밖이면 거짓이다. 자리 밖 판정은 UE에 없다. 분할 화면에서 남의 화면을 눌러 내 World를 맞히는 일을 막는다.
 - 파괴를 요청한 컴포넌트와 Actor는 지나치고 그 뒤의 것을 준다. Rocks의 물리 body는 프레임 끝에 없어지지만, UE는 파괴하는 순간 등록을 풀기 때문이다.
 
+커서 자리만 필요하면 `GetMousePosition`, 화면 전체 크기는 `GetViewportSize`다. 둘은 시점이 없어도 된다([EngineRuntime 20.5절](EngineRuntime/20-ControllerPawn.ko.md)).
+
 **설정**(`PlayerController` 속성).
 
 | 필드 | UE | 기본 |

@@ -45,6 +45,83 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EngineFontEntry::font",
+      "id": "0ea33787a1f745159b3142c5bb571e0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontEntry::size",
+      "id": "e96b94fd1ef74ca7bb14ec1a39a81fe2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontEntry::typeface",
+      "id": "4d7b8b5b8c0a4ac2b9be006235764a18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::additional",
+      "id": "f3a71909ea5a45d9acd6054e34fcb9bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::defaultFont",
+      "id": "229ad49d966c48f99f28f3bc02772037",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::large",
+      "id": "0eb02b43359a4d9d8c04700d4760cef8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::medium",
+      "id": "5cad84b4b5e14cf4bf58200c2b032cec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::monospace",
+      "id": "ba9c19876ba0476ba6309dfe582eeec6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::small",
+      "id": "84c74a3c472e418b81f04f11fd228347",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::subtitle",
+      "id": "413677f11ebf4d1bafb390b335500384",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::tiny",
+      "id": "90a776b6f05944ca8338dd59a09fedfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::InputIconSettings::canChangeGamepadType",
       "id": "b31461100ec9415c98eb012311d47285",
       "aliases": [],
@@ -355,6 +432,20 @@
       "kind": "type",
       "name": "rocks::BoundActionButtonWidget",
       "id": "c97eba4bc4ac4a94b8ae52b393dd7b60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EngineFontEntry",
+      "id": "47b6ffb9f9454d11b3751baf29284459",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EngineFontSettings",
+      "id": "747dcd6303984138a4e300fa4bf6de04",
       "aliases": [],
       "retired": false
     },

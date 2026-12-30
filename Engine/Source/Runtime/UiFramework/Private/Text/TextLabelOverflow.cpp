@@ -164,8 +164,15 @@ Result<void> TextLabel::PlanElision() noexcept {
     visibleRuns_.Clear();
     markers_.Clear();
     elided_ = false;
+    elisionWaitsForMarker_ = false;
     // 표지를 쓰는 넘침 정책이고 영역을 넘쳤을 때만 자른다(Clip은 그대로 — UE Clip).
     if (!ellipsisMarker_ || overflow_ == TextOverflow::Clip || !IsTruncated()) {
+        return Result<void>::Success();
+    }
+
+    // 표지의 폭을 아직 모르면 자르기만 한다(Docs/Design/UiToolkit 53.21.4절).
+    if (ellipsisMarker_->textPending_) {
+        elisionWaitsForMarker_ = true;
         return Result<void>::Success();
     }
 

@@ -20,6 +20,22 @@ void PlayerController::SetSceneView(const PlayerSceneView* view) noexcept {
     }
 }
 
+bool PlayerController::GetMousePosition(float& x, float& y) const noexcept {
+    if (!gameScreen_.mousePosition) {
+        return false;
+    }
+
+    const Vec2 at = gameScreen_.mousePosition.Value();
+    x = at.x;
+    y = at.y;
+    return true;
+}
+
+void PlayerController::GetViewportSize(int32& x, int32& y) const noexcept {
+    x = gameScreen_.size.x;
+    y = gameScreen_.size.y;
+}
+
 bool PlayerController::DeprojectScreenPosition(Vec2 pixel, Vec3d& start,
                                                Vec3d& direction) const noexcept {
     return hasSceneView_ && sceneView_.RayThrough(pixel, start, direction);

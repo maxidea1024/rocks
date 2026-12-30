@@ -76,10 +76,6 @@
       "source": "...",
       "note": "Shown in a key selector while it waits for a key press."
     },
-    "UiFramework.EditableText.Cut": {
-      "source": "Cut",
-      "note": "Verb. Command name."
-    },
     "UiFramework.EditableText.ModifyText": {
       "source": "Modify Text",
       "note": "Heading of the context menu of a text box."

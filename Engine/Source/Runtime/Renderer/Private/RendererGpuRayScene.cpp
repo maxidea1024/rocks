@@ -189,7 +189,11 @@ Result<GraphTexture> RendererGpu::AddRayShadows(const SceneGpuFrame& frame, Scen
                                                 : nullptr;
     if (history != nullptr) {
         auto surface = frame.graph.ImportTexture(history->surface, "RayShadowPreviousSurface");
-        auto signal = frame.graph.ImportTexture(history->signal, "RayShadowPreviousSignal");
+        // 신호는 지난 프레임에 잡음을 없앤 광원마다 층 하나다.
+        GraphImportOptions signalOptions;
+        signalOptions.slices = history->lightCount;
+        auto signal =
+            frame.graph.ImportTexture(history->signal, "RayShadowPreviousSignal", signalOptions);
         if (!surface || !signal) {
             return Out::Failure(!surface ? surface.Error() : signal.Error());
         }

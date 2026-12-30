@@ -172,6 +172,7 @@ struct SwapChainRecord {
     ComRef<ID3D11RenderTargetView> rawRtv;
     uint32 width = 0;
     uint32 height = 0;
+    uint32 bufferCount = MinSwapChainBuffers;
     bool vsync = true;
     SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
     // SetColorSpace1을 부른 적이 있다. 없으면 DXGI 기본값(sRGB)이다.

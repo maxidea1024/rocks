@@ -40,8 +40,8 @@ void WriteStaticMeshShapeKey(NuggetKeyWriter& writer, const VirtualGeometrySetti
                              Span<const MeshDisplacementSource> displacement) noexcept;
 
 // LOD 0의 빌드 결과를 밀고 계층과 대체 메시를 만든다. 정점 순서는 바꾸지 않은 것이라 다른 LOD가
-// 줄일 바탕으로 쓸 수 있다. 오류(진단은 context.failure): 메시에 없는 displacementUvChannel
-// InvalidSetting, 높이 그림의 오류(LoadMeshDisplacement), 할당 실패.
+// 줄일 바탕으로 쓸 수 있다. 오류(진단은 context.failure): CheckPolyteSettings의 오류, 메시에 없는
+// displacementUvChannel InvalidSetting, 높이 그림의 오류(LoadMeshDisplacement), 할당 실패.
 Result<void> BuildStaticMeshShape(CookContext& context, const StaticMeshBuildResult& mesh,
                                   const VirtualGeometrySettings& settings,
                                   Span<const MeshDisplacementSource> displacement,

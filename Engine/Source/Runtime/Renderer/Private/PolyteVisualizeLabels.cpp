@@ -95,12 +95,14 @@ void AddMeaning(LabelWriter& writer, const PolyteVisualizationLabels& labels) no
     case PolyteVisualization::RasterMode:
         writer.Text("Blue: software");
         writer.Text("Orange: hardware");
+        writer.Text("Cyan: software voxels");
+        writer.Text("Yellow: hardware voxels");
         break;
     case PolyteVisualization::RasterBins:
         writer.Text("Dark purple: fixed function");
         break;
     case PolyteVisualization::Overdraw:
-        writer.Text("Brighter: more triangles over the pixel");
+        writer.Text("Brighter: more triangles or voxel bricks over the pixel");
         break;
     case PolyteVisualization::Fallback:
         writer.Text("Green: drawn with Polyte");
@@ -129,6 +131,8 @@ void AddStatistics(LabelWriter& writer, const PolyteStatistics& statistics) noex
     writer.Format(TextColor, "Triangles {}: software {}, hardware {}",
                   uint64{culling.softwareTriangles} + culling.hardwareTriangles,
                   culling.softwareTriangles, culling.hardwareTriangles);
+    writer.Format(TextColor, "Voxels: clusters {} (hardware {}), bricks {}", culling.voxelClusters,
+                  culling.hardwareVoxels, culling.bricks);
     writer.Format(TextColor, "Displacement: patches {}, small triangles {} (largest pass)",
                   culling.patches, culling.microTriangles);
     writer.Format(TextColor, "Meshes {} of {} ready, list overflows {}", streaming.readyMeshes,

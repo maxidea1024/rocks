@@ -470,7 +470,9 @@ public:
     // 글꼴 언어는 이 묶음의 공급자(없으면 기본 공급자) 문맥 언어를 따른다(Docs/Design/Localization
     // 9.3절 LZ3f1 — 걸 때와 창마다 그리기 앞에서 FontText::SetCulture). 거리장 글리프 생성은
     // Step 맨 앞에서 FontText::PumpDistanceFields로 진행하고, 반영한 글리프가 있으면 그 Step에서
-    // 모든 창을 다시 그린다(Docs/Design/UiToolkit 49.2절 UO1b4).
+    // 모든 창을 다시 그린다(Docs/Design/UiToolkit 49.2절 UO1b4). 글리프가 atlas를 넘쳐 요청된
+    // 비움도 Step이 창을 배치하기 전에 한다(FontText::BeginFrame — Docs/Design/Font 13.3절). 모달
+    // 루프와 크기 조절 루프 안의 그리기는 비우지 않는다(바깥 Step이 쌓은 그리기 목록이 남아 있다).
     void SetFontText(FontText* font) noexcept;
     // 거리장으로 바뀐 글리프를 반영할 때마다 는다. 같은 글꼴로 다른 화면을 텍스처에 그리는 호스트가
     // 이 값이 달라지면 그 화면의 보관 표면을 다시 그린다(GameViewportUi::InvalidateSurfaces).
@@ -489,6 +491,15 @@ public:
     //   windows.SetFontRasterPolicySource(
     //       Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
     void SetFontRasterPolicySource(Delegate<text::FontRasterPolicy()>&& source) noexcept;
+
+    // 글리프 cache를 비울 때 쓰지 않는 face를 닫을지(ui.font.unload_face_data_on_flush)를 읽는
+    // 공급자다. 비우기 앞에서 부른다. 비면(기본) FontText 값을 바꾸지 않는다. 부르는 스레드·수명
+    // 조건은 위와 같다.
+    //
+    // 사용 예:
+    //   windows.SetFontUnloadFacesSource(
+    //       Delegate<bool()>::CreateStatic(&ReadUiFontUnloadFacesOnFlush));
+    void SetFontUnloadFacesSource(Delegate<bool()>&& source) noexcept;
 
     // 한글 줄바꿈 방식(ui.text.hangul_wrapping — 20장)을 읽는 공급자다. 창마다 그리기 앞에서 불러
     // FontText::SetHangulWrapping에 넘기고, 바뀌었으면 모든 창의 글자가 다시 줄을 나눈다. 비면
@@ -555,6 +566,9 @@ private:
     // 거리장 글리프 생성을 진행하고 반영한 글리프가 있으면 이번 Step의 모든 창을 다시 그리게 한다
     // (49.2절 UO1b4). 실패는 오류 종류가 바뀔 때 Error로 남긴다(글리프는 자리표시로 남는다).
     void PumpFontDistanceFields() noexcept;
+    // 요청된 글리프 cache 비움을 하고, 비웠으면 모든 창이 다시 셰이핑하고 그리게 한다. 쌓은 그리기
+    // 목록이 없는 자리(Step의 창 배치 전)에서만 부른다.
+    void BeginFontFrame() noexcept;
     // 모든 창의 텍스트 셰이핑을 무효로 한다(다음 측정에서 다시 셰이핑 — UE InvalidateAllWidgets).
     void InvalidateAllTextShaping() noexcept;
     // buffer에 쌓인 대상을 한 번에 제출하고 비운다(atlas 업로드는 그 앞, 프레임 진행은 그 뒤).
@@ -708,6 +722,8 @@ private:
     Delegate<text::FontRasterPolicy()> fontRasterPolicy_;
     // 한글 줄바꿈 방식 공급자다(SetHangulWrappingSource — 비면 FontText 값을 바꾸지 않는다).
     Delegate<text::HangulWrapping()> hangulWrapping_;
+    // 비울 때 쓰지 않는 face를 닫을지의 공급자다(SetFontUnloadFacesSource).
+    Delegate<bool()> fontUnloadFaces_;
     // 접근성을 켤지의 공급자다(SetAccessibilityEnabledSource — 비면 늘 켠다).
     Delegate<bool()> accessibilityEnabled_;
     // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).

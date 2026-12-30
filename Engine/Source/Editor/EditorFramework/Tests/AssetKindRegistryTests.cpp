@@ -657,11 +657,11 @@ TEST(ShellAssetKinds_CreatableRows) {
     usize creatable = 0;
     for (const editor::ShellAssetKindRow& row : editor::ShellAssetKindRows()) {
         creatable += row.create ? 1 : 0;
-        CHECK(row.create ==
-              (row.toolName == "PhysicalMaterial" || row.toolName == "PhysicalMaterialMask"));
+        CHECK(row.create == (row.toolName == "PhysicalMaterial" ||
+                             row.toolName == "PhysicalMaterialMask" || row.toolName == "Font"));
     }
 
-    CHECK(creatable == 2);
+    CHECK(creatable == 3);
 }
 
 TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {

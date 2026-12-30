@@ -41,6 +41,7 @@ constexpr StringView RenderPrefix = "render.";
 constexpr StringView QualityPrefix = "quality.";
 constexpr StringView PostPrefix = "post.";
 constexpr StringView UpscalerName = "render.temporal_upscaler";
+constexpr StringView UpscalerQualityName = "render.upscaler_quality";
 constexpr StringView WindowModeName = "window.mode";
 constexpr StringView WindowSizeName = "window.size";
 constexpr StringView MonitorName = "window.monitor";
@@ -51,6 +52,12 @@ constexpr StringView AntiAliasingName = "render.anti_aliasing.method";
 constexpr StringView GiName = "post.gi";
 constexpr StringView ReflectionsName = "post.reflections";
 constexpr StringView ReflectionQualityName = "quality.reflections";
+constexpr StringView TripleBufferName = "window.triple_buffer";
+constexpr StringView FramesInFlightName = "window.frames_in_flight";
+constexpr StringView FrameGenerationName = "render.frame_generation";
+constexpr StringView RayShadowsName = "render.ray_shadows.enabled";
+constexpr StringView RadiaRaysName = "render.radia.hardware_ray_tracing";
+constexpr StringView RadiaHitLightingName = "render.radia.hardware_ray_tracing.lighting_mode";
 constexpr StringView ScreenReflectionQualityName = "render.ssr.quality";
 constexpr StringView PolyteName = "render.polyte.enabled";
 constexpr StringView SaveFolder = "RocksSandbox";
@@ -73,8 +80,8 @@ constexpr StringView PostNames[] = {GiName,       ReflectionsName, "post.ao",   
 constexpr StringView OsdNames[] = {"osd.frame_rate", "osd.frame_time", "osd.resolution",
                                    "osd.corner"};
 static_assert(sizeof(OsdNames) / sizeof(OsdNames[0]) == SkyCarrierOsd::ItemCount);
-constexpr StringView DebugNames[] = {"debug.view", "debug.polyte", "debug.radia",
-                                     "debug.distance_field", "debug.post"};
+constexpr StringView DebugNames[] = {"debug.view",           "debug.polyte", "debug.radia",
+                                     "debug.distance_field", "debug.post",   "debug.path_tracing"};
 static_assert(sizeof(DebugNames) / sizeof(DebugNames[0]) == SkyCarrierDebug::ItemCount);
 // debug.view의 값이다. 이보다 작으면 렌더러의 보기 모드다. 옵션 표에 수로 적혀 있으므로 보기 모드가
 // 늘어도 밀리지 않게 떨어뜨려 둔다.
@@ -94,11 +101,16 @@ constexpr float PostPriority = 100.0f;
 // post.gi와 post.reflections의 값이다.
 constexpr DynamicGlobalIlluminationMethod GiMethods[] = {
     DynamicGlobalIlluminationMethod::None, DynamicGlobalIlluminationMethod::VoxelConeTracing,
-    DynamicGlobalIlluminationMethod::Radia};
+    DynamicGlobalIlluminationMethod::Radia, DynamicGlobalIlluminationMethod::RayTraced};
 constexpr ReflectionMethod ReflectionMethods[] = {
-    ReflectionMethod::None, ReflectionMethod::ScreenSpace, ReflectionMethod::Radia};
+    ReflectionMethod::None, ReflectionMethod::ScreenSpace, ReflectionMethod::Radia,
+    ReflectionMethod::RayTraced};
 // Radia를 고른 값이다(두 표의 자리).
 constexpr StringView RadiaValue = "2";
+// 광선 추적을 고른 값이다(두 표의 자리).
+constexpr StringView RayTracedValue = "3";
+// render.temporal_upscaler의 DLSS다.
+constexpr StringView DlssValue = "2";
 // 화면 공간 반사를 고른 값이다.
 constexpr StringView ScreenReflectionValue = "1";
 // render.ssr.quality의 값 전부다.
@@ -111,7 +123,12 @@ bool Same(StringView left, StringView right) noexcept {
     return left == right;
 }
 
+// 참·거짓 설정의 true는 1, false는 0이다.
 double NumberOf(StringView text) noexcept {
+    if (Same(text, "true")) {
+        return 1.0;
+    }
+
     const auto number = TryParseDouble(text);
     return number ? number.Value() : 0.0;
 }
@@ -606,9 +623,10 @@ Result<void> SkyCarrierGraphics::ApplyPost() noexcept {
     }
 
     const DynamicGlobalIlluminationMethod gi = GiMethods[static_cast<usize>(post_[PostGi])];
-    // Radia만 벽이 하늘빛을 막는 것을 스스로 계산한다.
-    SetSkyCarrierTunnelOpen(*world,
-                            postChosen_[PostGi] && gi == DynamicGlobalIlluminationMethod::Radia);
+    // Radia와 광선 추적만 벽이 하늘빛을 막는 것을 스스로 계산한다.
+    SetSkyCarrierTunnelOpen(*world, postChosen_[PostGi] &&
+                                        (gi == DynamicGlobalIlluminationMethod::Radia ||
+                                         gi == DynamicGlobalIlluminationMethod::RayTraced));
     PostProcessSettings settings;
     settings.overrideDynamicGlobalIlluminationMethod = postChosen_[PostGi];
     settings.dynamicGlobalIlluminationMethod = gi;
@@ -654,6 +672,10 @@ void SkyCarrierGraphics::ApplyWindow(const SkyCarrierGraphicsChoice& choice) noe
 void SkyCarrierGraphics::ApplyWindow(StringView name, StringView value) noexcept {
     if (Same(name, "window.vsync")) {
         screen_.SetVerticalSync(CountOf(value) != 0);
+    } else if (Same(name, TripleBufferName)) {
+        screen_.SetTripleBuffer(CountOf(value) != 0);
+    } else if (Same(name, FramesInFlightName)) {
+        screen_.SetFramesInFlight(CountOf(value));
     } else if (Same(name, "window.frame_limit")) {
         frameLimit_ = CountOf(value);
     } else if (Same(name, UpscalingName)) {
@@ -692,6 +714,7 @@ void SkyCarrierGraphics::ApplyDebug() noexcept {
             static_cast<screen::PostProcessView>(debug_.values[SkyCarrierDebug::PostProcess]);
     }
 
+    view.pathTracing = debug_.values[SkyCarrierDebug::PathTracing] != 0;
     screen_.SetDebugView(view);
 }
 
@@ -778,6 +801,14 @@ bool SkyCarrierGraphics::RestoreWindow() noexcept {
     };
     if (dropped("window.vsync")) {
         screen_.SetVerticalSync(true);
+    }
+
+    if (dropped(TripleBufferName)) {
+        screen_.SetTripleBuffer(true);
+    }
+
+    if (dropped(FramesInFlightName)) {
+        screen_.SetFramesInFlight(render::DefaultFrameSlots);
     }
 
     if (dropped("window.frame_limit")) {
@@ -1036,6 +1067,14 @@ bool SkyCarrierGraphics::Holds(StringView name, StringView value) const noexcept
         return screen_.VerticalSync() == (CountOf(value) != 0);
     }
 
+    if (Same(name, TripleBufferName)) {
+        return screen_.TripleBuffer() == (CountOf(value) != 0);
+    }
+
+    if (Same(name, FramesInFlightName)) {
+        return screen_.FramesInFlight() == CountOf(value);
+    }
+
     if (Same(name, "window.frame_limit")) {
         return frameLimit_ == CountOf(value);
     }
@@ -1088,6 +1127,28 @@ void SkyCarrierGraphics::StageNeeds(usize option, usize choice) noexcept {
     }
 }
 
+void SkyCarrierGraphics::WriteLabel(usize option, usize choice,
+                                    FixedStringBuilder& text) const noexcept {
+    const SkyCarrierGraphicsChoice& picked = SkyCarrierGraphicsOptions()[option].choices[choice];
+    // DLSS의 100 % 모드는 이름이 DLAA다. FSR과 XeSS는 표의 이름(Native AA)을 쓴다.
+    StringView value;
+    StringView upscaler;
+    const bool named = FindAssignment(picked, UpscalerName, upscaler);
+    if (!named && FindAssignment(picked, UpscalerQualityName, value) &&
+        CountOf(value) == static_cast<uint32>(render::UpscalerQualityMode::NativeAA) &&
+        WillHold(UpscalerName, DlssValue)) {
+        (void)text.TryAppend("DLAA");
+        return;
+    }
+
+    (void)text.TryAppend(StringView(picked.label));
+    const render::UpscalerVersion version =
+        named ? screen_.Renderer().UpscalerVersionOf(CountOf(upscaler)) : render::UpscalerVersion{};
+    if (version.IsKnown()) {
+        (void)text.TryAppendFormat(" {}.{}.{}", version.major, version.minor, version.patch);
+    }
+}
+
 const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexcept {
     const SkyCarrierGraphicsChoice& picked = SkyCarrierGraphicsOptions()[option].choices[choice];
     StringView value;
@@ -1127,6 +1188,11 @@ const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexce
         }
     }
 
+    if (FindAssignment(picked, FrameGenerationName, value) && CountOf(value) != 0 &&
+        !renderer.Supports(screen::ScreenFeature::FrameGeneration)) {
+        return Unsupported;
+    }
+
     const uint32 debug =
         FindAssignment(picked, DebugNames[SkyCarrierDebug::View], value) ? CountOf(value) : 0;
     const bool radia = debug == ViewRadia || ((FindAssignment(picked, GiName, value) ||
@@ -1139,6 +1205,29 @@ const char* SkyCarrierGraphics::Blocked(usize option, usize choice) const noexce
     if ((radia || debug == ViewDistanceField) &&
         !renderer.Supports(screen::ScreenFeature::MeshDistanceFields)) {
         return "The content was cooked without mesh distance fields.";
+    }
+
+    const bool pathTraced =
+        FindAssignment(picked, DebugNames[SkyCarrierDebug::PathTracing], value) &&
+        CountOf(value) != 0;
+    const bool rayTraced = pathTraced || ((FindAssignment(picked, GiName, value) ||
+                                           FindAssignment(picked, ReflectionsName, value)) &&
+                                          Same(value, RayTracedValue));
+    // 맞은 자리의 머티리얼 없이도 쏘는 광선이다.
+    const bool rays = ((FindAssignment(picked, RayShadowsName, value) ||
+                        FindAssignment(picked, RadiaRaysName, value)) &&
+                       CountOf(value) != 0);
+    const bool hits = FindAssignment(picked, RadiaHitLightingName, value) && CountOf(value) != 0;
+    if ((rayTraced || rays || hits) && !renderer.Supports(screen::ScreenFeature::RayTracing)) {
+        return Unsupported;
+    }
+
+    if ((rayTraced || hits) && !renderer.Supports(screen::ScreenFeature::RayHitMaterials)) {
+        return "The content was cooked without ray tracing materials.";
+    }
+
+    if (pathTraced && !renderer.Supports(screen::ScreenFeature::PathTracing)) {
+        return "The content was cooked without the path tracer.";
     }
 
     const bool polyte =
@@ -1194,8 +1283,10 @@ void SkyCarrierGraphics::Load() noexcept {
         const auto choices = options[option].choices;
         for (usize index = 0; index < choices.Size(); ++index) {
             // 뽑은 모니터는 고르지 않은 것으로 본다.
-            if (saved.GetString() == StringView(choices[index].label) &&
-                IsConnected(option, index)) {
+            const bool named = saved.GetString() == StringView(choices[index].label) ||
+                               (choices[index].formerLabel[0] != '\0' &&
+                                saved.GetString() == StringView(choices[index].formerLabel));
+            if (named && IsConnected(option, index)) {
                 draft_[option] = static_cast<int32>(index);
             }
         }
@@ -1224,6 +1315,13 @@ void SkyCarrierGraphics::Save() const noexcept {
     const auto options = SkyCarrierGraphicsOptions();
     for (usize option = 0; written && option < options.Size(); ++option) {
         if (chosen_[option] == Custom || options[option].tab == SkyCarrierGraphicsTab::Debug) {
+            continue;
+        }
+
+        // 경로 추적은 검증용 그림이라 다음 실행에 되살리지 않는다.
+        StringView value;
+        if (FindAssignment(options[option].choices[static_cast<usize>(chosen_[option])],
+                           DebugNames[SkyCarrierDebug::PathTracing], value)) {
             continue;
         }
 

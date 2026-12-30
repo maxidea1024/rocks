@@ -10,6 +10,7 @@
 
 #include "PolyteBitWriter.h"
 #include "PolyteInfluenceCode.h"
+#include "PolyteVoxelCode.h"
 
 namespace rocks::polyte_build {
 
@@ -46,15 +47,26 @@ uint32 HeaderBits(float value) noexcept {
     return platform::BitCast<uint32>(value);
 }
 
-// 섹션이 같은 구간마다 body(구간 번호, 섹션, 첫 삼각형, 삼각형 수)를 부르고 구간 수를 돌려준다.
+// 섹션을 세는 단위(삼각형, voxel cluster는 brick)의 수다.
+uint32 ItemCount(const PolyteCluster& cluster, const ClusterPiece& piece) noexcept {
+    return piece.voxels ? cluster.brickCount : piece.triangleCount;
+}
+
+// 섹션이 같은 구간마다 body(구간 번호, 섹션, 첫 번호, 수)를 부르고 구간 수를 돌려준다.
 template <class Body>
-uint32 ForSectionRanges(Span<const uint16> sections, const ClusterPiece& piece,
-                        const Body& body) noexcept {
+uint32 ForSectionRanges(const PolyteClusterSet& set, const PolyteCluster& cluster,
+                        const ClusterPiece& piece, const Body& body) noexcept {
+    const Span<const uint16> sections = set.TriangleSections(cluster);
+    const Span<const PolyteBrick> bricks = set.Bricks(cluster);
+    const auto sectionOf = [&](uint32 item) noexcept -> uint32 {
+        return piece.voxels ? bricks[item].section : sections[piece.sources[item]];
+    };
+    const uint32 count = ItemCount(cluster, piece);
     uint32 ranges = 0;
-    for (uint32 begin = 0; begin < piece.triangleCount;) {
-        const uint32 section = sections[piece.sources[begin]];
+    for (uint32 begin = 0; begin < count;) {
+        const uint32 section = sectionOf(begin);
         uint32 end = begin + 1;
-        while (end < piece.triangleCount && sections[piece.sources[end]] == section) {
+        while (end < count && sectionOf(end) == section) {
             ++end;
         }
 
@@ -92,6 +104,12 @@ void WriteSkin(const PolyteClusterSet& set, const ClusterPiece& piece, uint32 we
                const ClusterCode& code, Span<uint32> words) noexcept {
     WriteBones(code.bones, words);
     const uint32 bones = BoneWords(code.bones);
+    if (piece.voxels) {
+        WriteBrickBones(set, set.clusters[piece.source], code,
+                        words.Slice(bones, words.Size() - bones));
+        return;
+    }
+
     const Span<const float> attributes = set.Attributes(set.clusters[piece.source]);
     BitWriter bits(words.Slice(bones, words.Size() - bones));
     for (uint32 index = 0; index < piece.vertexCount; ++index) {
@@ -104,6 +122,37 @@ void WriteSkin(const PolyteClusterSet& set, const ClusterPiece& piece, uint32 we
             bits.Put(code.boneWeightBits != 0 ? item.weight : 0u, code.boneWeightBits);
         }
     }
+}
+
+// 격자에 놓은 위치의 범위와 상자를 잰다.
+void MeasurePositions(const PolyteClusterSet& set, const ClusterPiece& piece,
+                      const PositionGrid& grid, ClusterCode& out) noexcept {
+    const Span<const Vec3> positions = set.Positions(set.clusters[piece.source]);
+    GridCell last = grid.CellOf(positions[piece.vertices[0]]);
+    out.positionMin = last;
+    for (uint32 index = 0; index < piece.vertexCount; ++index) {
+        const GridCell cell = grid.CellOf(positions[piece.vertices[index]]);
+        for (uint32 axis = 0; axis < 3; ++axis) {
+            out.positionMin.axis[axis] = math::Min(out.positionMin.axis[axis], cell.axis[axis]);
+            last.axis[axis] = math::Max(last.axis[axis], cell.axis[axis]);
+        }
+    }
+
+    uint32 stride = 0;
+    float lows[3] = {};
+    float highs[3] = {};
+    for (uint32 axis = 0; axis < 3; ++axis) {
+        const uint32 range =
+            static_cast<uint32>(last.axis[axis]) - static_cast<uint32>(out.positionMin.axis[axis]);
+        out.positionBits[axis] = BitsForRange(range);
+        stride += out.positionBits[axis];
+        lows[axis] = grid.Coordinate(out.positionMin.axis[axis]);
+        highs[axis] = grid.Coordinate(last.axis[axis]);
+    }
+
+    out.boxMin = Vec3(lows[0], lows[1], lows[2]);
+    out.boxMax = Vec3(highs[0], highs[1], highs[2]);
+    out.positionWords = WordsForBits(uint64{piece.vertexCount} * stride);
 }
 
 float ExtentTo(double distance) noexcept {
@@ -142,12 +191,14 @@ void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
     out = ClusterCode{};
     out.source = piece.source;
     const PolyteCluster& cluster = set.clusters[piece.source];
-    const Span<const Vec3> positions = set.Positions(cluster);
     const Span<const float> attributes = set.Attributes(cluster);
     const uint32 stride = set.format.Stride();
+    if (piece.voxels) {
+        MeasureBricks(set, cluster, out);
+    } else {
+        MeasurePositions(set, piece, format.grid, out);
+    }
 
-    GridCell last = format.grid.CellOf(positions[piece.vertices[0]]);
-    out.positionMin = last;
     uint32 colorMax[4] = {};
     uint32 uvMax[PolyteMaxTexCoords][2] = {};
     for (uint32 channel = 0; channel < 4; ++channel) {
@@ -161,13 +212,7 @@ void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
     }
 
     for (uint32 index = 0; index < piece.vertexCount; ++index) {
-        const uint32 vertex = piece.vertices[index];
-        const GridCell cell = format.grid.CellOf(positions[vertex]);
-        for (uint32 axis = 0; axis < 3; ++axis) {
-            out.positionMin.axis[axis] = math::Min(out.positionMin.axis[axis], cell.axis[axis]);
-            last.axis[axis] = math::Max(last.axis[axis], cell.axis[axis]);
-        }
-
+        const uint32 vertex = piece.VertexAt(index);
         const float* values = attributes.Data() + static_cast<usize>(vertex) * stride;
         for (uint32 channel = 0; set.format.colors && channel < 4; ++channel) {
             const uint32 value = ColorByte(values[set.format.ColorAt() + channel]);
@@ -184,23 +229,11 @@ void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
         }
     }
 
-    uint32 positionStride = 0;
-    float lows[3] = {};
-    float highs[3] = {};
-    for (uint32 axis = 0; axis < 3; ++axis) {
-        const uint32 range =
-            static_cast<uint32>(last.axis[axis]) - static_cast<uint32>(out.positionMin.axis[axis]);
-        out.positionBits[axis] = BitsForRange(range);
-        positionStride += out.positionBits[axis];
-        lows[axis] = format.grid.Coordinate(out.positionMin.axis[axis]);
-        highs[axis] = format.grid.Coordinate(last.axis[axis]);
-    }
-
-    out.boxMin = Vec3(lows[0], lows[1], lows[2]);
-    out.boxMax = Vec3(highs[0], highs[1], highs[2]);
-
+    // voxel의 법선은 표면의 것이 아니라 흩어진 법선의 축이라 tangent가 없다.
     out.attributeBits = format.normalBits * 2;
-    out.attributeBits += set.format.tangents ? format.tangentBits + 1 : 0;
+    out.attributeBits += set.format.tangents && !piece.voxels ? format.tangentBits + 1 : 0;
+    out.attributeBits += piece.voxels && set.voxelRoughness ? PolyteVoxelShapeBits : 0;
+    out.attributeBits += piece.voxels && set.voxelCoverage ? PolyteVoxelShapeBits : 0;
     for (uint32 channel = 0; channel < 4; ++channel) {
         out.colorBits[channel] = BitsForRange(colorMax[channel] - out.colorMin[channel]);
         out.attributeBits += out.colorBits[channel];
@@ -215,17 +248,16 @@ void MeasureCluster(const PolyteClusterSet& set, const ClusterPiece& piece,
     }
 
     bool wide = false;
-    out.sectionRanges = ForSectionRanges(set.TriangleSections(cluster), piece,
-                                         [&](uint32, uint32 section, uint32, uint32) noexcept {
-                                             wide = wide || section > PolyteInlineSectionMask;
-                                         });
+    out.sectionRanges =
+        ForSectionRanges(set, cluster, piece, [&](uint32, uint32 section, uint32, uint32) noexcept {
+            wide = wide || section > PolyteInlineSectionMask;
+        });
     out.sectionTable = wide || out.sectionRanges > PolyteInlineSections;
     out.infoWords = set.format.texCoordChannels * PolyteUvInfoWords +
                     (out.sectionTable ? out.sectionRanges : 0);
     out.triangleWords = WordsForBits(uint64{piece.triangleCount} * PolyteTriangleBits);
-    out.positionWords = WordsForBits(uint64{piece.vertexCount} * positionStride);
     out.attributeWords = WordsForBits(uint64{piece.vertexCount} * out.attributeBits);
-    if (set.format.influences != 0) {
+    if (set.format.influences != 0 && !piece.voxels) {
         MeasureSkin(set, piece, format.boneWeightBits, out);
     }
 }
@@ -237,13 +269,18 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
 
     const PolyteCluster& cluster = set.clusters[piece.source];
     const uint32 channels = set.format.texCoordChannels;
+    const bool tangents = set.format.tangents && !piece.voxels;
+    const uint32 shapeFlags = PolyteVoxels | (set.voxelRoughness ? PolyteVoxelRoughness : 0u) |
+                              (set.voxelCoverage ? PolyteVoxelCoverage : 0u);
     const Span<uint32> header = page.Slice(
         PolytePageHeaderWords + static_cast<usize>(index) * PolyteClusterWords, PolyteClusterWords);
     header[PolyteClusterVertexWord] =
-        places.positions | ((piece.vertexCount - 1) << PolyteVertexCountShift) |
-        (channels << PolyteUvChannelsShift) | (set.format.tangents ? PolyteHasTangents : 0u);
+        places.positions | (channels << PolyteUvChannelsShift) |
+        (tangents ? PolyteHasTangents : 0u) |
+        (piece.voxels ? shapeFlags : (piece.vertexCount - 1) << PolyteVertexCountShift);
     header[PolyteClusterTriangleWord] =
-        places.triangles | ((piece.triangleCount - 1) << PolyteTriangleCountShift) |
+        (piece.voxels ? piece.vertexCount : places.triangles) |
+        ((ItemCount(cluster, piece) - 1) << PolyteTriangleCountShift) |
         (math::Min(cluster.level, PolyteLevelMask) << PolyteLevelShift) |
         (code.bones.Count() << PolyteBoneCountShift);
     header[PolyteClusterAttributeWord] =
@@ -259,11 +296,11 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
         WriteSkin(set, piece, format.boneWeightBits, code, page.Slice(places.skin, code.skinWords));
     }
 
-    uint32 precision =
-        static_cast<uint32>(format.grid.Precision() + static_cast<int32>(PolytePrecisionBias))
-            << PolytePrecisionShift |
-        format.normalBits << PolyteNormalBitsShift |
-        (set.format.tangents ? format.tangentBits << PolyteTangentBitsShift : 0u);
+    const auto gridPrecision =
+        static_cast<uint32>(format.grid.Precision() + static_cast<int32>(PolytePrecisionBias));
+    uint32 precision = (piece.voxels ? 0u : gridPrecision << PolytePrecisionShift) |
+                       format.normalBits << PolyteNormalBitsShift |
+                       (tangents ? format.tangentBits << PolyteTangentBitsShift : 0u);
     for (uint32 axis = 0; axis < 3; ++axis) {
         header[PolyteClusterPositionMin + axis] = static_cast<uint32>(code.positionMin.axis[axis]);
         precision |= code.positionBits[axis] << (axis * PolytePositionBitsShift);
@@ -284,7 +321,7 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
     }
 
     (void)ForSectionRanges(
-        set.TriangleSections(cluster), piece,
+        set, cluster, piece,
         [&](uint32 range, uint32 section, uint32 first, uint32 count) noexcept {
             if (code.sectionTable) {
                 page[table + range] = section | (first << PolyteSectionFirstShift) |
@@ -318,7 +355,7 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
         RoundedError(cluster.lodError) | (math::Min(edge, LargestHalf) << 16);
     header[PolyteClusterGroupWord] = cluster.group;
 
-    uint32 place = format.normalBits * 2 + (set.format.tangents ? format.tangentBits + 1 : 0) +
+    uint32 place = format.normalBits * 2 + (tangents ? format.tangentBits + 1 : 0) +
                    code.colorBits[0] + code.colorBits[1] + code.colorBits[2] + code.colorBits[3];
     for (uint32 channel = 0; channel < channels; ++channel) {
         const uint32 word = places.info + channel * PolyteUvInfoWords;
@@ -342,12 +379,18 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
 
     const Span<const Vec3> positions = set.Positions(cluster);
     const Span<const float> attributes = set.Attributes(cluster);
-    BitWriter positionBits(page.Slice(places.positions, code.positionWords));
+    const Span<const PolyteVoxelShape> shapes = set.VoxelShapes(cluster);
+    const Span<uint32> positionWords = page.Slice(places.positions, code.positionWords);
+    if (piece.voxels) {
+        WriteBricks(set, cluster, code, positionWords);
+    }
+
+    BitWriter positionBits(positionWords);
     BitWriter attributeBits(page.Slice(places.attributes, code.attributeWords));
     for (uint32 number = 0; number < piece.vertexCount; ++number) {
-        const uint32 vertex = piece.vertices[number];
-        const GridCell cell = format.grid.CellOf(positions[vertex]);
-        for (uint32 axis = 0; axis < 3; ++axis) {
+        const uint32 vertex = piece.VertexAt(number);
+        const GridCell cell = piece.voxels ? GridCell{} : format.grid.CellOf(positions[vertex]);
+        for (uint32 axis = 0; axis < 3 && !piece.voxels; ++axis) {
             positionBits.Put(static_cast<uint32>(cell.axis[axis]) -
                                  static_cast<uint32>(code.positionMin.axis[axis]),
                              code.positionBits[axis]);
@@ -359,7 +402,7 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
                           values[PolyteVertexFormat::NormalAt + 2]);
         const uint32 normalCode = EncodePolyteNormal(normal, format.normalBits);
         attributeBits.Put(normalCode, format.normalBits * 2);
-        if (set.format.tangents) {
+        if (tangents) {
             const float* tangent = values + PolyteVertexFormat::TangentAt;
             attributeBits.Put(TangentAngle(Vec3(tangent[0], tangent[1], tangent[2]),
                                            PolyteTangentFrameOf(normalCode, format.normalBits),
@@ -380,6 +423,14 @@ void WriteCluster(const PolyteClusterSet& set, const ClusterPiece& piece, const 
                                       code.uvMin[channel][part],
                                   code.uvBits[channel][part]);
             }
+        }
+
+        if (piece.voxels && set.voxelRoughness) {
+            attributeBits.Put(shapes[vertex].roughness, PolyteVoxelShapeBits);
+        }
+
+        if (piece.voxels && set.voxelCoverage) {
+            attributeBits.Put(shapes[vertex].coverage, PolyteVoxelShapeBits);
         }
     }
 }

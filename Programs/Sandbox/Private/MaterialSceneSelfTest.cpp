@@ -12712,6 +12712,7 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles).IsOk();
     Check(opened, "the scene TN renderer opens with its material context");
+    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
     const auto close = [&]() noexcept {
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
@@ -12772,6 +12773,12 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
     const render::RenderLightAdd shadowLight{
         render::RenderLightId{SlotHandle{ToonSceneShadowLight, 1}},
         ToonSceneLight(ToonSceneShadowLight)};
+    // 상자 대신 볼륨 라이트맵이 같은 태양을 가린다.
+    const render::RenderLightUpdate bakedLight{shadowLight.id, ToonSceneBakedLight()};
+    ToonSceneVolume volume;
+    const render::RenderVolumeLightmapAdd volumeAdd{
+        render::RenderVolumeLightmapId{SlotHandle{0, 1}}, volume.Desc()};
+    const render::RenderVolumeLightmapUse volumeUse{volumeAdd.id, true};
     const render::RenderSkyLightDesc sky = SceneESkyLight();
     const render::ViewDesc view =
         MakeToonSceneView(run == ToonSceneRun::ForwardPlus ? render::RenderPath::ForwardPlus
@@ -12804,6 +12811,8 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
             packet.changes.adds = Span<const render::RenderInstanceAdd>(&instances[WallIndex], 1);
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = sky;
+            packet.changes.volumeLightmapAdds =
+                Span<const render::RenderVolumeLightmapAdd>(&volumeAdd, 1);
         } else {
             packet.changes.materialAssignments =
                 Span<const render::RenderMaterialAssignment>(&assignment, 1);
@@ -12818,6 +12827,12 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&shadowLight, 1);
             packet.changes.adds =
                 Span<const render::RenderInstanceAdd>(&instances[OccluderIndex], 1);
+        } else if (kind == ToonSceneFrame::ShadowVolume) {
+            packet.changes.removes =
+                Span<const render::RenderInstanceId>(&instances[OccluderIndex].id, 1);
+            packet.changes.lightUpdates = Span<const render::RenderLightUpdate>(&bakedLight, 1);
+            packet.changes.volumeLightmapUses =
+                Span<const render::RenderVolumeLightmapUse>(&volumeUse, 1);
         }
 
         render::RenderGraphDesc graphDesc;
@@ -12846,6 +12861,10 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
                       "scene TN lights toon pixels in their own deferred passes");
             }
 
+            if (ok && kind == ToonSceneFrame::ShadowVolume) {
+                images.readsMasks = renderer.Views()[0].readsStaticShadows;
+            }
+
             if (ok && read) {
                 auto handle = graph.ExportTexture(outputs[0].sceneColor);
                 ok = handle.IsOk();
@@ -12861,10 +12880,15 @@ bool RunToonScene(graphics::Device& device, Allocator& allocator,
                        graph.LastError().Data());
             }
 
+            gpu.FinishVolumeLightmaps(executed.IsOk(), frameRetired);
             ok = executed.IsOk();
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene TN frame");
+        if (ok && step == 0) {
+            Check(volume.IsReady(), "scene TN uploads its volume lightmap in one frame");
+        }
+
         if (ok && read) {
             const usize bytes =
                 static_cast<usize>(ToonSceneSize.x) * static_cast<usize>(ToonSceneSize.y) * 8;
@@ -13468,6 +13492,34 @@ void RunRadiaCardScene(graphics::Device& device, Allocator& allocator,
     close();
 }
 
+// 깊이 스텐실 텍스처의 두 plane을 읽는다. 깊이는 장치 깊이의 float로 푼다.
+bool ReadExportedDepthStencil(graphics::Device& device, render::RenderHandleTable& handles,
+                              render::RenderHandle handle, graphics::PixelFormat format,
+                              usize pixels, Array<float>& depth, Array<uint8>& stencil) noexcept {
+    auto texture = handles.Texture(handle);
+    if (!texture || !depth.TryResize(pixels) || !stencil.TryResize(pixels)) {
+        return false;
+    }
+
+    const Span<uint8> bytes(reinterpret_cast<uint8*>(depth.Data()), pixels * sizeof(float));
+    if (!device.ReadTexture(texture.Value(), 0, 0, bytes) ||
+        !device.ReadTexture(texture.Value(), 0, 1, stencil.View())) {
+        return false;
+    }
+
+    if (format != graphics::PixelFormat::D24UnormS8Uint) {
+        return format == graphics::PixelFormat::D32FloatS8Uint;
+    }
+
+    constexpr uint32 Unorm24Max = 0xFFFFFFu;
+    for (float& value : depth) {
+        value = static_cast<float>(platform::BitCast<uint32>(value) & Unorm24Max) /
+                static_cast<float>(Unorm24Max);
+    }
+
+    return true;
+}
+
 #if SANDBOX_POLYTE_BUILD
 // 구운 변위 그림에서 보통 메시로 그릴 모양이다.
 enum class PolyteScenePushed : uint8 {
@@ -13505,7 +13557,8 @@ struct PolyteSceneMesh {
 bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
                          Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
                          PolyteScenePushed ordinary, PolyteSceneMesh& out) noexcept {
-    const bool skinned = kind == PolyteSceneMeshKind::Skinned;
+    const bool skinned = PolyteSceneIsSkinned(kind);
+    const bool leaves = PolyteSceneHasLeaves(kind);
     const bool baked = kind == PolyteSceneMeshKind::Baked;
     const bool displaced = baked || kind == PolyteSceneMeshKind::Displaced;
     // 변위를 볼 구는 삼각형의 변이 화면에서 16픽셀쯤이라, 나누지 않으면 눈에 띄게 다르다. 가까운
@@ -13520,11 +13573,23 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
     }
 
     Array<PolyteSceneVertex> vertices(allocator);
-    if ((!displaced && !shape.MakeSphere(64, 128)) || (skinned && !shape.AddBones()) ||
-        !out.polyte.Build(baked       ? pushed
-                          : displaced ? coarse
-                                      : shape,
-                          explicitTangents)) {
+    if ((leaves && !shape.MakeLeaves(3000, 12.0f)) ||
+        (!leaves && !displaced && !shape.MakeSphere(64, 128)) || (skinned && !shape.AddBones())) {
+        return false;
+    }
+
+    if (leaves) {
+        PolyteVoxelSettings voxels;
+        voxels.enabled = true;
+        voxels.level = 1;
+        // 보통 메시에는 잎의 뒷면을 더한다. voxel은 어느 쪽에서 보아도 잎을 덮는다.
+        PolyteTestShape faces(allocator);
+        if (!out.polyte.BuildVoxels(shape, voxels) || !faces.MakeTwoSided(shape)) {
+            return false;
+        }
+
+        shape = Move(faces);
+    } else if (!out.polyte.Build(baked ? pushed : displaced ? coarse : shape, explicitTangents)) {
         return false;
     }
 
@@ -13616,7 +13681,7 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
 render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
                                              const render::RenderMeshPolyteDesc& polyte,
                                              bool drawsPolyte) noexcept {
-    const bool skinned = mesh.kind == PolyteSceneMeshKind::Skinned;
+    const bool skinned = PolyteSceneIsSkinned(mesh.kind);
     render::RenderMeshDesc desc;
     // 영향 둘은 스킨 메시만 가진다.
     desc.streams = Span<const render::RenderVertexStreamDesc>(mesh.streams, skinned ? 7u : 5u);
@@ -13647,6 +13712,12 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, PolyteSceneM
                                              uint32 object, uint32 section) noexcept {
     if (object >= PolyteSceneObjects) {
         return EngineDefaultMaterialId;
+    }
+
+    if (PolyteSceneHasLeaves(meshes)) {
+        return section == 0 && scene == PolyteSceneCase::Still
+                   ? MaterialIdOf(TestMaterial::PolyteAttributes)
+                   : EngineDefaultMaterialId;
     }
 
     if (meshes == PolyteSceneMeshKind::Displaced && section == 0) {
@@ -13724,34 +13795,6 @@ bool PolyteSceneCardsFollow(const render::Renderer& renderer, Allocator& allocat
     }
 
     return follows;
-}
-
-// 깊이 스텐실 텍스처의 두 plane을 읽는다. 깊이는 장치 깊이의 float로 푼다.
-bool ReadExportedDepthStencil(graphics::Device& device, render::RenderHandleTable& handles,
-                              render::RenderHandle handle, graphics::PixelFormat format,
-                              usize pixels, Array<float>& depth, Array<uint8>& stencil) noexcept {
-    auto texture = handles.Texture(handle);
-    if (!texture || !depth.TryResize(pixels) || !stencil.TryResize(pixels)) {
-        return false;
-    }
-
-    const Span<uint8> bytes(reinterpret_cast<uint8*>(depth.Data()), pixels * sizeof(float));
-    if (!device.ReadTexture(texture.Value(), 0, 0, bytes) ||
-        !device.ReadTexture(texture.Value(), 0, 1, stencil.View())) {
-        return false;
-    }
-
-    if (format != graphics::PixelFormat::D24UnormS8Uint) {
-        return format == graphics::PixelFormat::D32FloatS8Uint;
-    }
-
-    constexpr uint32 Unorm24Max = 0xFFFFFFu;
-    for (float& value : depth) {
-        value = static_cast<float>(platform::BitCast<uint32>(value) & Unorm24Max) /
-                static_cast<float>(Unorm24Max);
-    }
-
-    return true;
 }
 
 // 장면 PY의 라이트맵 텍스처 하나를 mip까지 만들어 등록한다. 실패하면 null이다.
@@ -13874,6 +13917,10 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
     render::RenderMaterialId sectionMaterials[PolyteSceneMaxInstances]
                                              [PolyteTestShape::SectionCount];
     const uint32 instanceCount = PolyteSceneInstanceCount(run.scene);
+    // 제 메시를 쓰는 벽은 스킨 메시가 아니다.
+    const uint32 skinnedCount = !PolyteSceneIsSkinned(run.meshes)    ? 0u
+                                : PolyteSceneWallHasMesh(run.meshes) ? PolyteSceneObjects
+                                                                     : instanceCount;
     const PolyteSceneGroups groups(run.scene);
     // 묶음의 자리는 저마다 인스턴스다. 거리 밖의 자리도 후보와 Radia 카드에는 든다.
     const uint32 drawnCount = instanceCount * (run.groups ? PolyteSceneGroupSlots : 1u);
@@ -13966,7 +14013,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         render::RenderInstanceAdd& instance = instances[index];
         instance.id = render::RenderInstanceId{SlotHandle{index, 1}};
         instance.desc.mesh = meshAdds[index % meshCount].id;
-        if (run.meshes == PolyteSceneMeshKind::Skinned) {
+        if (index < skinnedCount) {
             instance.desc.kind = render::RenderInstanceKind::SkinnedMesh;
         }
 
@@ -14013,7 +14060,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
         render::RendererFramePacket packet;
         packet.scene = PolyteSceneId;
         const uint32 phase = step % PolyteScenePeriod;
-        const render::ViewDesc view = MakePolyteSceneView(run.scene, phase);
+        const render::ViewDesc view = MakePolyteSceneView(run, phase);
         packet.views = Span<const render::ViewDesc>(&view, 1);
         // hit proxy는 집기 요청이 있는 프레임에만 그린다.
         render::EditorPickRequest pick;
@@ -14024,9 +14071,8 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             packet.editorPicks = Span<const render::EditorPickRequest>(&pick, 1);
         }
 
-        if (run.meshes == PolyteSceneMeshKind::Skinned &&
-            (step == 0 || run.scene == PolyteSceneCase::Moving)) {
-            for (uint32 index = 0; index < instanceCount; ++index) {
+        if (skinnedCount != 0 && (step == 0 || run.scene == PolyteSceneCase::Moving)) {
+            for (uint32 index = 0; index < skinnedCount; ++index) {
                 poses[index] = PolyteScenePoseOf(run.scene, index, phase);
                 skinPoses[index].id = instances[index].id;
                 skinPoses[index].bones = Span<const render::RenderSkinBone>(
@@ -14034,7 +14080,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
                 skinPoses[index].teleport = step == 0;
             }
 
-            packet.changes.skinPoses = Span<const render::RenderSkinPose>(skinPoses, instanceCount);
+            packet.changes.skinPoses = Span<const render::RenderSkinPose>(skinPoses, skinnedCount);
         }
 
         if (step == 0) {
@@ -14096,6 +14142,7 @@ bool DrawPolyteScene(graphics::Device& device, Allocator& allocator,
             finished = ok && phase == PolyteScenePeriod - 1 && (!polyte || loaded);
             if (finished) {
                 skipped = layered && outputs[0].layeredSurface.IsNull();
+                images.voxelClusters = gpu.PolyteStatisticsNow().culling.voxelClusters;
                 const render::RenderViewResult& drawn = renderer.Views()[0];
                 const uint32 binCount = PolyteSceneBinCount(run);
                 Check(drawn.polyte.candidates.Size() == (polyte ? drawnCount : 0u) &&
@@ -14256,6 +14303,8 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
 
         if (skipped) {
             printf("    scene PY: skipped %s, the device cannot draw it\n", run.name);
+        } else if (drawn && PolyteSceneHasLeaves(kind)) {
+            CheckPolyteSceneLeaves(polyte, ordinary, run, &Check);
         } else if (drawn) {
             CheckPolyteScene(polyte, ordinary, run, &Check);
             if (run.scene == PolyteSceneCase::Editor) {
@@ -17529,6 +17578,7 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
     Check(opened, "the scene RS renderer opens with its material context");
     const render::RaySceneCaps rayCaps = gpu.RaySceneCapsFor(device);
     renderer.SetRaySceneCaps(rayCaps);
+    renderer.SetStaticShadowCaps(gpu.StaticShadowCapsFor(device));
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
@@ -17550,6 +17600,10 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
     Array<RayShadowSceneStep> steps(allocator);
     // 장면에 있는 광원이다. 첫 프레임에는 없다.
     render::RenderLightId id;
+    // 함께 켜는 광원의 id는 홀로 켠 것과 겹치지 않는다.
+    const auto severalId = [](uint32 light) noexcept {
+        return render::RenderLightId{SlotHandle{light, 3u}};
+    };
     bool ok = opened && BuildRayShadowSceneSteps(rayCaps.supported, steps);
     for (uint32 index = 0; ok && index < steps.Size(); ++index) {
         const uint64 frame = FirstFrame + 1 + index;
@@ -17570,6 +17624,15 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
         renderer.SetSystemSettings(settings);
         const render::RenderLightAdd lightAdd{id, RayShadowSceneLight(light, phase)};
         const render::RenderLightUpdate lightUpdate{id, lightAdd.desc};
+        const bool several = phase == RayShadowScenePhase::Several;
+        const bool severalStarts =
+            several && steps[index - 1].phase != RayShadowScenePhase::Several;
+        render::RenderLightAdd severalAdds[RayShadowSceneSoftEnd];
+        for (uint32 each = RayShadowSceneFirstSoft; each < RayShadowSceneSoftEnd; ++each) {
+            severalAdds[each] = {severalId(each), RayShadowSceneLight(each, phase)};
+        }
+
+        const render::RenderLightId severalRemove = severalStarts ? previous : severalId(light - 1);
         render::RendererFramePacket packet;
         packet.scene = RayShadowSceneId;
         packet.views = Span<const render::ViewDesc>(&view, 1);
@@ -17580,6 +17643,15 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
             packet.changes.adds = objects;
+        } else if (several) {
+            if (severalStarts) {
+                packet.changes.lightAdds = Span<const render::RenderLightAdd>(
+                    severalAdds + light, RayShadowSceneSoftEnd - light);
+            }
+
+            if (severalStarts || light != steps[index - 1].light) {
+                packet.changes.lightRemoves = Span<const render::RenderLightId>(&severalRemove, 1);
+            }
         } else if (replaces) {
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&lightAdd, 1);
             if (!previous.slot.IsNull()) {
@@ -17636,6 +17708,11 @@ void RunRayShadowScene(graphics::Device& device, Allocator& allocator,
 
         if (ok && step.comparesDenoised) {
             CheckRayShadowDenoise(light, images, &Check);
+            images.alone[light] = Move(images.Of(RayShadowSceneImage::DenoisedLast));
+        }
+
+        if (ok && step.comparesSeveral) {
+            CheckRayShadowSeveral(light, images, &Check);
         }
     }
 
@@ -17724,6 +17801,8 @@ bool DrawMeshUpdateScene(graphics::Device& device, Allocator& allocator,
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle color;
         render::RenderHandle velocity;
+        // 이전 프레임이 없는 첫 프레임에는 velocity 출력이 없다(22.9절 RA8).
+        const bool hasVelocity = step != 0;
         if (ok) {
             render::RenderGraph graph(graphDesc);
             Array<render::RendererSceneOutput> outputs(allocator);
@@ -17732,13 +17811,17 @@ bool DrawMeshUpdateScene(graphics::Device& device, Allocator& allocator,
                  gpu.AddScenePasses(device, handles, graph, cache, MeshUpdateSceneId, outputs,
                                     frameRetired)
                      .IsOk() &&
-                 outputs.Size() == 1 && !outputs[0].velocity.IsNull();
+                 outputs.Size() == 1 && outputs[0].velocity.IsNull() != hasVelocity;
             if (ok) {
                 auto colorHandle = graph.ExportTexture(outputs[0].sceneColor);
-                auto velocityHandle = graph.ExportTexture(outputs[0].velocity);
                 color = colorHandle ? colorHandle.Value() : render::RenderHandle{};
+                ok = colorHandle.IsOk();
+            }
+
+            if (ok && hasVelocity) {
+                auto velocityHandle = graph.ExportTexture(outputs[0].velocity);
                 velocity = velocityHandle ? velocityHandle.Value() : render::RenderHandle{};
-                ok = colorHandle.IsOk() && velocityHandle.IsOk();
+                ok = velocityHandle.IsOk();
             }
 
             ok = ok && graph.Execute().IsOk();
@@ -17752,7 +17835,8 @@ bool DrawMeshUpdateScene(graphics::Device& device, Allocator& allocator,
         Array<uint8> colorBytes(allocator);
         Array<uint8> velocityBytes(allocator);
         ok = ok && ReadExported(device, handles, color, pixels * 4 * sizeof(uint16), colorBytes) &&
-             ReadSceneVelocity(device, handles, velocity, pixels, velocityBytes) &&
+             (hasVelocity ? ReadSceneVelocity(device, handles, velocity, pixels, velocityBytes)
+                          : velocityBytes.TryResize(pixels * 2 * sizeof(uint16)).IsOk()) &&
              append(run.color, colorBytes) && append(run.velocity, velocityBytes);
         Check(ok, "scene MU draws and reads back its frame");
         RetireHandle(device, handles, color, removals);
@@ -18636,7 +18720,7 @@ void RunLightmapScene(graphics::Device& device, Allocator& allocator,
         const bool readsSkyOcclusion =
             path == render::RenderPath::Deferred || backend != graphics::Backend::OpenGL;
         CheckLightmapScene(images, path == render::RenderPath::Deferred, layeredStorage, readsMasks,
-                           readsSkyOcclusion,
+                           readsSkyOcclusion, backend != graphics::Backend::OpenGL,
                            replaced ? LightmapSceneVoxelGi::ReplacesLightmap
                                     : LightmapSceneVoxelGi::KeepsLightmap,
                            &Check);
@@ -18925,6 +19009,25 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
     complete = complete && BuildVolumeLightmapSceneParticle(particleObject.id, material,
                                                             meshAdds[0].id, origin, particles);
 
+    // preshadow 프레임의 판과 태양을 가리는 구운 상자, 볼륨 밖의 판이다.
+    render::RenderInstanceAdd receiver;
+    receiver.id = render::RenderInstanceId{SlotHandle{InstanceCount + 1, 1}};
+    receiver.desc = instances[static_cast<uint32>(VolumeLightmapScenePlate::Unmarked)].desc;
+    receiver.desc.flags |= render::RenderInstanceCastShadow;
+    render::RenderInstanceAdd sunBlocker = instances[VolumeLightmapScenePlateCount];
+    sunBlocker.id = render::RenderInstanceId{SlotHandle{InstanceCount + 2, 1}};
+    sunBlocker.desc.localToWorld = VolumeLightmapSceneSunBlocker(origin);
+    sunBlocker.desc.actorWorldPosition = sunBlocker.desc.localToWorld.GetTranslation();
+    render::RenderInstanceAdd outsidePlate =
+        instances[static_cast<uint32>(VolumeLightmapScenePlate::Unmarked)];
+    outsidePlate.id = render::RenderInstanceId{SlotHandle{InstanceCount + 3, 1}};
+    outsidePlate.desc.localToWorld = VolumeLightmapSceneOutsidePlate(origin);
+    outsidePlate.desc.actorWorldPosition = outsidePlate.desc.localToWorld.GetTranslation();
+    const render::RenderInstanceId particleObjectRemoves[] = {particleObject.id};
+    const render::RenderInstanceAdd preshadowAdds[] = {receiver, sunBlocker};
+    const render::RenderInstanceId preshadowRemoves[] = {receiver.id, sunBlocker.id};
+    VolumeLightmapScenePreshadows preshadows;
+
     VolumeLightmapSceneVolume base(allocator);
     VolumeLightmapSceneVolume part(allocator);
     complete = complete && base.Build(origin, false) && part.Build(origin, true);
@@ -18946,6 +19049,16 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
                                                     VolumeLightmapSceneLight(sceneFrame, origin)};
         const render::ViewDesc view = MakeVolumeLightmapSceneView(path, sceneFrame, origin);
         const uint64 frame = BakedSceneFrame(step);
+        // 뒤의 프레임에는 안개가 없어 나머지 설정이 기본값이어도 된다.
+        const bool drawsPreshadow = sceneFrame == VolumeLightmapSceneFrame::PreshadowFull ||
+                                    sceneFrame == VolumeLightmapSceneFrame::PreshadowFaded ||
+                                    sceneFrame == VolumeLightmapSceneFrame::PreshadowGone;
+        if (drawsPreshadow) {
+            render::RendererSystemSettings settings;
+            settings.shadows = VolumeLightmapSceneShadowSettings(sceneFrame, desc.shadows);
+            renderer.SetSystemSettings(settings);
+        }
+
         render::RenderVolumeLightmapUse use;
         render::RendererFramePacket packet;
         packet.scene = VolumeLightmapSceneId;
@@ -19003,6 +19116,14 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
             packet.changes.adds = Span<const render::RenderInstanceAdd>(&particleObject, 1);
             packet.particles = particles.Packet();
             break;
+        case VolumeLightmapSceneFrame::PreshadowFull:
+            packet.changes.removes = particleObjectRemoves;
+            packet.changes.adds = preshadowAdds;
+            break;
+        case VolumeLightmapSceneFrame::OutsideVolume:
+            packet.changes.removes = preshadowRemoves;
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&outsidePlate, 1);
+            break;
         default:
             break;
         }
@@ -19031,6 +19152,19 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
             Check(!ok || !layeredStorage ||
                       outputs[0].deferredStorage == render::DeferredStorage::LayeredSurface,
                   "scene VL draws with the requested surface storage");
+            if (ok && drawsPreshadow) {
+                double& fade =
+                    sceneFrame == VolumeLightmapSceneFrame::PreshadowFull    ? preshadows.full
+                    : sceneFrame == VolumeLightmapSceneFrame::PreshadowFaded ? preshadows.faded
+                                                                             : preshadows.gone;
+                for (const render::ShadowViewSetup& setup : renderer.Shadows().views) {
+                    if (setup.kind == render::ShadowViewKind::Object &&
+                        setup.casters == render::ShadowCasterSet::Baked) {
+                        fade = static_cast<double>(setup.fadeAlpha);
+                    }
+                }
+            }
+
             if (sceneFrame == VolumeLightmapSceneFrame::SunMasked) {
                 readsMasks = ok && renderer.Views()[0].readsStaticShadows;
             } else if (ok && sceneFrame == VolumeLightmapSceneFrame::Fog) {
@@ -19090,8 +19224,8 @@ void RunVolumeLightmapScene(graphics::Device& device, Allocator& allocator,
         printf("    scene VL %s at (%.0f, %.0f, %.0f)\n",
                path == render::RenderPath::Deferred ? "Deferred" : "Forward+", origin.x, origin.y,
                origin.z);
-        CheckVolumeLightmapScene(images, base, part, sky, origin, layeredStorage, readsMasks,
-                                 &Check);
+        CheckVolumeLightmapScene(images, base, part, sky, preshadows, origin, layeredStorage,
+                                 readsMasks, &Check);
         CheckVolumeLightmapSceneSamples(images, base, part, origin, path, &Check);
         CheckVolumeLightmapSceneFog(images, base, fogVolume, origin, readsMasks, &Check);
     }
@@ -35796,8 +35930,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 // 그림(9.9절).
                 if (MaterialSceneSelected("PY")) {
                     constexpr PolyteSceneMeshKind PolyteMeshKinds[] = {
-                        PolyteSceneMeshKind::Static, PolyteSceneMeshKind::Skinned,
-                        PolyteSceneMeshKind::Displaced, PolyteSceneMeshKind::Baked};
+                        PolyteSceneMeshKind::Static,    PolyteSceneMeshKind::Skinned,
+                        PolyteSceneMeshKind::Displaced, PolyteSceneMeshKind::Baked,
+                        PolyteSceneMeshKind::Leaves,    PolyteSceneMeshKind::SkinnedLeaves};
                     for (const PolyteSceneMeshKind kind : PolyteMeshKinds) {
                         RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),

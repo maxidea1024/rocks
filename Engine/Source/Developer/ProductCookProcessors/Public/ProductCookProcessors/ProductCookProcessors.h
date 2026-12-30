@@ -18,6 +18,9 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <CurveAssetTools/CurveTableCook.h>
+#include <FontTools/FontCook.h>
+#include <FontTools/FontFaceCook.h>
+#include <FontTools/TextLibraryDataCook.h>
 #include <GameFeaturesCook/GameFeatureDataCook.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
@@ -111,6 +114,12 @@ struct ProductCookProcessors {
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 테이블로 굽는다).
     WaveTableBankCookProcessor waveTableBank;
     CurveTableCookProcessor curveTable;
+    // 글꼴(Docs/Design/Font 14.5절 — 실행이 거부할 글꼴이면 쿠킹 오류, 글꼴 파일은 로딩 방식대로
+    // 둔다).
+    FontFaceCookProcessor fontFace;
+    FontCookProcessor font;
+    // 텍스트 라이브러리의 자료(Docs/Design/Font 15.3절 — 화면이 없는 프로파일에서는 비운다).
+    TextLibraryDataCookProcessor textLibraryData;
     // PlumeSystem(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md PU5h3b2 —
     // 시스템 컴파일 결과를 쿠킹 패키지에 싣는다).
     PlumeSystemCookProcessor plumeSystem;

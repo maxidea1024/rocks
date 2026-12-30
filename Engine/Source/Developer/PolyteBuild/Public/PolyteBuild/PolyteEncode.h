@@ -10,11 +10,11 @@
 // Nanite::Encode). 비트 배치는 Engine/Shaders/Shared/PolyteLayout.h에 있다.
 namespace rocks {
 
-// positionPrecision이 이 값이면 메시의 촘촘함에서 고른다.
 // page와 표의 배치 판이다(Engine/Shaders/Shared/PolyteLayout.h의 PolyteLayoutVersion과 같다). 쿠킹
 // 캐시의 키에 넣는다.
-inline constexpr uint32 PolytePageLayoutVersion = 2;
+inline constexpr uint32 PolytePageLayoutVersion = 3;
 
+// positionPrecision이 이 값이면 메시의 촘촘함에서 고른다.
 inline constexpr int32 PolyteAutoPositionPrecision = NumericLimits<int32>::Min();
 
 struct PolyteEncodeSettings {
@@ -81,6 +81,10 @@ struct PolyteEncodedMesh {
     // 뿌리에서 가장 깊은 잎 칸까지의 노드 수다.
     uint32 hierarchyDepth = 0;
     uint32 clusterCount = 0;
+    // clusterCount 가운데 voxel cluster의 수와, 그 brick과 voxel의 수다.
+    uint32 voxelClusterCount = 0;
+    uint32 brickCount = 0;
+    uint32 voxelCount = 0;
     // 정점 번호를 창 안에 두려고 더한 정점 수다.
     uint32 repeatedVertices = 0;
 };

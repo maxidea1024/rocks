@@ -46,6 +46,14 @@ struct LensFlareOutputs {
 // 내장 보케(MakeBuiltinLensFlareBokeh, 밉 전체)를 그래프에 올린다.
 ROCKS_RENDERER_API Result<PostLensTexture> AddBuiltinLensFlareBokeh(RenderGraph& graph) noexcept;
 
+// 사각형 하나로 묶는 칸의 변(texel)이다. bokehWidth는 입력 픽셀 단위의 보케 폭이다. 24 픽셀보다
+// 작으면 1(texel마다 하나)이고, 크면 보케 폭의 1/12이다. 그래서 사각형 수 × 넓이가 입력 넓이의
+// 정해진 배수를 넘지 않는다. 예: LensFlareCellSize(137.6f)는 11이다.
+ROCKS_RENDERER_API int32 LensFlareCellSize(float bokehWidth) noexcept;
+
+// 입력 크기를 cellSize(1 이상) 칸으로 나눈 열·행 수다. 끝에 남는 texel도 한 칸으로 센다.
+ROCKS_RENDERER_API IntVec2 LensFlareCellCount(IntVec2 size, int32 cellSize) noexcept;
+
 // 흐리기 상수다. size는 입력 크기, bokeh는 보케 텍스처다.
 ROCKS_RENDERER_API LensFlareBlurConstants MakeLensFlareBlurConstants(
     const PostLensSettings& lens, IntVec2 size, const PostLensTexture& bokeh) noexcept;

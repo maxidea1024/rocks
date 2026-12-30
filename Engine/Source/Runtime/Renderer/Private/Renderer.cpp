@@ -601,6 +601,16 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 그림자가 voxel 단계의 LOD 블록을 읽으므로 먼저 만든다(45.2.12절 TNR1d3b).
     auto shadows = BuildTerrainVoxelLods(scene);
     if (shadows) {
+        // 앞 프레임에 센 것을 게임 lane에 넘긴 뒤 이번 프레임을 시작한다.
+        if (packet.idleMovableReport != nullptr && scene.IdleMovables().HasNewReport()) {
+            packet.idleMovableReport->Write(packet.scene.index, scene.IdleMovables().Report());
+        }
+
+        if (viewCount_ != 0) {
+            scene.IdleMovables().BeginFrame(static_cast<double>(views_[0].view.time), frame,
+                                            shadowSettings_.idleMovables);
+        }
+
         shadows = BuildShadows(scene, gpuScene);
     }
 

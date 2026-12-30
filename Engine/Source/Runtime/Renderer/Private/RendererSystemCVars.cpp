@@ -12,6 +12,7 @@
 #include "IndirectQualityCVars.h"
 #include "RadiaCVars.h"
 #include "RaySceneCVars.h"
+#include "IdleMovableShadowCVars.h"
 #include "RayShadowCVars.h"
 #include "PathTracingCVars.h"
 #include "RayTracedGiCVars.h"
@@ -169,7 +170,8 @@ constinit CVar<int32> PolyteLoadAllPagesVar =
 constinit CVar<float> PolyteMaxPixelsPerEdgeVar =
     cvar::Var("render.polyte.max_pixels_per_edge", PolyteSettings{}.maxPixelsPerEdge)
         .Help("Triangle edge length in pixels that Polyte aims for. Smaller values keep more "
-              "detail and draw more triangles (UE r.Nanite.MaxPixelsPerEdge).")
+              "detail and draw more triangles (UE r.Nanite.MaxPixelsPerEdge). Radia cards "
+              "always use 1.")
         .Range(0.05f, 64.0f);
 
 constinit CVar<float> PolyteMinPixelsPerEdgeHardwareVar =
@@ -683,6 +685,7 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.atlasMaxSize = static_cast<uint32>(cvars::AtlasMaxSizeVar.Get());
     settings.polyteLodBias = cvars::ShadowPolyteLodBiasVar.Get();
     settings.cache = ShadowCacheSettingsFromCVars();
+    settings.idleMovables = IdleMovableShadowSettingsFromCVars();
     settings.unbuilt.distance = cvars::UnbuiltDistanceVar.Get();
     settings.unbuilt.cascades = static_cast<uint32>(cvars::UnbuiltCascadesVar.Get());
     settings.unbuilt.previewInGame = cvars::UnbuiltPreviewInGameVar.Get() != 0;
@@ -715,6 +718,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
     }
 
     if (auto registered = RegisterRaySceneCVars(context); !registered) {
+        return registered;
+    }
+
+    if (auto registered = RegisterIdleMovableShadowCVars(context); !registered) {
         return registered;
     }
 

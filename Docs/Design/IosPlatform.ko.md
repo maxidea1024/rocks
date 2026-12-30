@@ -225,7 +225,7 @@ iOS는 백그라운드 앱이 GPU 명령을 제출하면 그 command buffer를 �
 
 - **빌드 규칙:** 실행 파일 모듈 규칙에 `IosPackage = new("com.rocks.sandbox", 자료 디렉터리)`를 둔다. iOS 대상에서만 받고, 다른 대상·정적 라이브러리·Modular이면 입력 검증 오류다(Android `AndroidPackage`와 같은 규칙).
 - **`package-ios`:** 빌드 뒤 `<Program>.app/`을 만든다.
-  1. 실행 파일, `Info.plist`, 자료 디렉터리, 쿠킹 데이터(`Cooked/`)를 넣는다.
+  1. 실행 파일, `Info.plist`, 서드파티 고지 파일 `ThirdPartyNotices.txt`([Font 15.8절](Font/15-Ft7Design.ko.md)), 자료 디렉터리, 쿠킹 데이터(`Cooked/`)를 넣는다.
   2. `Info.plist` 값: `CFBundleIdentifier`·`CFBundleExecutable`·`CFBundleName`·`CFBundlePackageType`(`APPL`)·`CFBundleShortVersionString`·`CFBundleVersion`(`Build/Build.version`), `MinimumOSVersion`(17.0), `CFBundleSupportedPlatforms`(`iPhoneOS` 또는 `iPhoneSimulator`), `UIDeviceFamily`(1, 2), `UIRequiredDeviceCapabilities`(`arm64`, `metal`), `UILaunchScreen`(빈 dict), `UIApplicationSceneManifest`(scene 하나, `RocksSceneDelegate` — ND11), `UISupportedInterfaceOrientations`(모두), `UIStatusBarHidden`, `UIRequiresFullScreen`.
      `CFBundleDisplayName`은 `IosPackage.DisplayName`이고(없으면 모듈 이름), 번역은 `<언어>.lproj/InfoPlist.strings`다(Localization 6.6절).
   3. 서명:

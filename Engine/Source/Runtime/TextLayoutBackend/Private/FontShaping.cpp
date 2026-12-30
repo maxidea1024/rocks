@@ -3,6 +3,8 @@
 // advance + kerning이다.
 #include "FontShaping.h"
 
+#include "FreeTypeErrors.h"
+
 #include <freetype/ftadvanc.h>
 
 #include <TextLayout/Utf8.h>
@@ -34,8 +36,8 @@ float StrikeScale(FT_Face face) noexcept {
     return static_cast<float>(face->size->metrics.x_scale) / Fixed16Dot16Scale;
 }
 
-Result<void> ShapeKerningOnly(FT_Face face, BackendFace* owner, FT_Int32 flags,
-                              const ShapeRunRequest& request, Array<ShapedGlyph>& out) noexcept {
+Result<void> ShapeKerningOnly(FT_Face face, FT_Int32 flags, const ShapeRunRequest& request,
+                              Array<ShapedGlyph>& out) noexcept {
     const usize first = out.Size();
     const float strikeScale = StrikeScale(face);
     usize offset = 0;
@@ -49,7 +51,12 @@ Result<void> ShapeKerningOnly(FT_Face face, BackendFace* owner, FT_Int32 flags,
 
         const FT_UInt glyph = FT_Get_Char_Index(face, codePoint);
         FT_Fixed advance = 0;
-        FT_Get_Advance(face, glyph, flags, &advance);
+        // 읽지 못한 글리프는 폭 0이다(UE). 메모리 부족만 실패다.
+        if (FreeTypeErrorCode(FT_Get_Advance(face, glyph, flags, &advance), ErrorCode::None) ==
+            ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         if (previous != 0 && glyph != 0 && FT_HAS_KERNING(face)) {
             FT_Vector kerning{};
             if (FT_Get_Kerning(face, previous, glyph, FT_KERNING_DEFAULT, &kerning) == FT_Err_Ok) {
@@ -59,7 +66,6 @@ Result<void> ShapeKerningOnly(FT_Face face, BackendFace* owner, FT_Int32 flags,
         }
 
         ShapedGlyph shaped;
-        shaped.face = owner;
         shaped.glyphIndex = glyph;
         shaped.cluster = request.clusterBase + static_cast<uint32>(offset);
         shaped.advance = static_cast<float>(advance) / Fixed16Dot16Scale * strikeScale;
@@ -115,11 +121,11 @@ FT_Int32 LoadFlags(FontHinting hinting, bool antialiasing, bool scalable) noexce
     }
 }
 
-Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, FontHinting hinting,
+Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, FontHinting hinting,
                       const ShapeRunRequest& request, Array<ShapedGlyph>& out) noexcept {
     const FT_Int32 flags = LoadFlags(hinting, true, FT_IS_SCALABLE(face) != 0);
     if (!request.fullShaping) {
-        return ShapeKerningOnly(face, owner, flags, request, out);
+        return ShapeKerningOnly(face, flags, request, out);
     }
 
     // 문맥은 text를 그 위치에 품어야 한다.
@@ -132,7 +138,9 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, Font
 
     if (hbFont == nullptr) {
         hbFont = hb_ft_font_create_referenced(face);
-        if (hbFont == nullptr) {
+        // HarfBuzz는 할당에 실패하면 null이 아니라 빈 글꼴을 준다. 두면 모든 글리프가 틀린다.
+        if (hbFont == nullptr || hbFont == hb_font_get_empty()) {
+            hbFont = nullptr;
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -171,6 +179,11 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, Font
                                       FeatureGlobalEnd};
     hb_shape(hbFont, buffer, request.disableLigatures ? &noLigatures : nullptr,
              request.disableLigatures ? 1u : 0u);
+    if (!hb_buffer_allocation_successful(buffer)) {
+        hb_buffer_destroy(buffer);
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     unsigned int count = 0;
     const hb_glyph_info_t* infos = hb_buffer_get_glyph_infos(buffer, &count);
     const hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer, &count);
@@ -178,7 +191,6 @@ Result<void> ShapeRun(FT_Face face, hb_font_t*& hbFont, BackendFace* owner, Font
     const float strikeScale = StrikeScale(face);
     for (unsigned int index = 0; result && index < count; ++index) {
         ShapedGlyph shaped;
-        shaped.face = owner;
         shaped.glyphIndex = infos[index].codepoint;
         shaped.cluster = request.clusterBase + (infos[index].cluster - itemOffset);
         shaped.advance =

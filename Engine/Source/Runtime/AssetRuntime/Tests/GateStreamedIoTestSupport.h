@@ -67,6 +67,7 @@ public:
     }
 
     Result<void> Read(StreamedBulkFile& opened, StreamedBulkIoRead& read) noexcept override {
+        ++reads;
         const Held entry{&read, reinterpret_cast<File*>(&opened), false};
         if (hold) {
             (void)held.TryPushBack(entry);
@@ -174,6 +175,8 @@ public:
 
     Array<File> files;
     Array<Held> held;
+    // 시작한 읽기 수다.
+    uint32 reads = 0;
     bool hold = false;
     // 참이면 Cancel이 그 읽기를 별도 스레드에서 Cancelled로 끝낸다(아니면 Complete가 내보낸다).
     bool completeOnCancel = false;

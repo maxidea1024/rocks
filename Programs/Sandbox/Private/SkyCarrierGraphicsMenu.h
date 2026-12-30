@@ -146,6 +146,9 @@ private:
     rocks::uint64 rateStart_ = 0;
     rocks::uint32 rateFrames_ = 0;
     float framesPerSecond_ = 0.0f;
+    // 생성 프레임까지 센 프레임률과, 잴 때까지 화면에 나간 생성 프레임 수다.
+    float shownPerSecond_ = 0.0f;
+    rocks::uint64 rateGenerated_ = 0;
 };
 
 } // namespace sandbox

@@ -44,10 +44,17 @@ Result<void> Render(Allocator& allocator, UiRenderer& renderer, UiTextureId targ
     }
 
     // 배치가 얻은 에셋 lease를 끝까지 읽고 다시 배치한다(Ready가 되면 크기가 바뀐다 — 41.16절
-    // 10항).
+    // 10항). 준비된 글꼴 에셋은 창 묶음의 프레임처럼 BeginFrame이 반영하고, 그 글꼴을 쓰는 글자는
+    // 다시 셰이핑한다(Docs/Design/Font 14.7절).
     if (materials != nullptr) {
         if (auto settled = materials->SettleAssets(); !settled) {
             return settled;
+        }
+
+        const uint64 generation = font.ShapingGeneration(materials->FontSource());
+        const bool reshape = font.BeginFrame();
+        if (reshape || font.ShapingGeneration(materials->FontSource()) != generation) {
+            app.InvalidateTextShaping();
         }
     }
 

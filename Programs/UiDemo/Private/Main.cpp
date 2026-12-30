@@ -704,8 +704,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
-    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 글꼴 구성은
-    // 도구 글꼴 묶음이, backend 생성(ClientOnly)은 여기서 한다(Docs/Design/RocksStrata 16.4절).
+    // 글꼴 구성은 도구 글꼴 묶음이, backend 생성(ClientOnly)은 여기서 한다(Docs/Design/RocksStrata
+    // 16.4절).
     ToolFontSet fonts(allocator);
     FontText font(allocator, renderer);
     // 글꼴 파일 실패 원인은 ToolFontSet이 Error로 남긴다.
@@ -722,6 +722,11 @@ int Run(launch::ApplicationContext& context) noexcept {
     auto backend = text::CreateTextBackend({.allocator = &allocator});
     Result<void> initialized = backend ? font.Initialize(Move(backend.Value()), fonts.Spec())
                                        : Result<void>::Failure(backend.Error());
+    if (initialized) {
+        // 도구 글꼴 파일의 오류를 시작할 때 안다.
+        initialized = font.OpenAllFaces();
+    }
+
     if (!initialized) {
         Log::Error(LogUiDemo, "The gallery font could not be initialized ({Error})",
                    ErrorCodeName(initialized.Error()));
@@ -846,6 +851,18 @@ int Run(launch::ApplicationContext& context) noexcept {
         }
     }
 
+    // Text 탭의 글꼴 에셋 견본이 쓰는 소스다(Docs/Design/Font 14.7절). 갤러리 창이 부서진 뒤 뗀다.
+    if (galleryMaterials.IsLoaded()) {
+        if (auto attached = galleryMaterials.AttachFonts(font); !attached) {
+            Log::Error(LogUiDemo, "The gallery font assets could not be attached ({Error})",
+                       ErrorCodeName(attached.Error()));
+            return 6;
+        }
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        galleryMaterials.DetachFonts();
+    };
     gallery::GalleryWindow gallery(allocator, font, sampleTextures, &icons, &colorThemes.Store(),
                                    logSink.Value(), config, &remoteImages,
                                    galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr);
@@ -1144,6 +1161,8 @@ int Run(launch::ApplicationContext& context) noexcept {
         // 글꼴 래스터 정책(ui.font.distance_field_*)을 창마다 그리기 앞에서 읽는다(49.2절 UO1b1).
         windows.SetFontRasterPolicySource(
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
+        windows.SetFontUnloadFacesSource(
+            Delegate<bool()>::CreateStatic(&ReadUiFontUnloadFacesOnFlush));
         windows.SetHangulWrappingSource(
             Delegate<text::HangulWrapping()>::CreateStatic(&ReadUiHangulWrapping));
         // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.

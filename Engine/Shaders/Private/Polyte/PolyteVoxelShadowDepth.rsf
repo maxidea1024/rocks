@@ -1,0 +1,62 @@
+// Polyte 그림자의 voxel 칸이다(엔진 셰이더 타입 PolyteVoxelShadowVertex·PolyteVoxelShadowPixel — Docs/Design/Polyte
+// 10.6.5절). 머티리얼과 상관없이 모든 voxel을 그린다. 깊이의 단위는 보통 메시의 그림자(ShadowDepthCommon.rsh)와 같다.
+//
+// 면의 방향을 믿을 수 없으므로 기울기 bias 대신 voxel 하나가 광선 쪽으로 차지하는 깊이를 더한다. 그러면 한 칸 안에서 스스로를
+// 가리지 않는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Polyte/PolyteListBrick.rsh"
+#include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
+
+struct PolyteVoxelShadowVaryings {
+    float4 position : SV_Position;
+    PolyteListBrickVaryings list;
+};
+
+// 그림자 행렬은 가까운 쪽이 0이다. 방향광은 가까운 평면으로 자르지 않는다.
+PolyteBrickProjection PolyteShadowBrickProjection() {
+    const float4x4 toClip = shadowTranslatedWorldToClip;
+    PolyteBrickProjection projection;
+    projection.isOrthographic = ShadowDepthIsDirectional();
+    projection.nearClip = !projection.isOrthographic;
+    projection.nearPlane = shadowLinearDepth.x;
+    // 원근의 깊이는 행렬 대신 view 깊이로 구한다(PolyteShadowBrickDepth).
+    projection.depthTerms = float2(length(float3(toClip[0].z, toClip[1].z, toClip[2].z)), toClip[3].z);
+    return projection;
+}
+
+// 가운데에서 view 깊이로 depth만큼 떨어진 자리의 저장 깊이다(ShadowDepthLinear와 같은 단위).
+float PolyteShadowBrickDepth(PolyteBrickFrame frame, PolyteBrickProjection projection, float depth) {
+    return projection.isOrthographic ? max(frame.center.z + projection.depthTerms.x * depth, 0.0)
+                                     : (frame.center.z + depth - shadowLinearDepth.x) * shadowLinearDepth.y;
+}
+
+PolyteVoxelShadowVaryings PolyteVoxelShadowVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const PolyteBrickProjection projection = PolyteShadowBrickProjection();
+    const PolyteListBrick brick =
+        LoadPolyteListBrick(vertexId, instanceId, shadowTranslatedWorldToClip, projection);
+    const float depth = PolyteShadowBrickDepth(brick.frame, projection, brick.nearest);
+    PolyteVoxelShadowVaryings varyings;
+    varyings.position = asfloat(0x7FC00000u).xxxx;
+    varyings.list = brick.varyings;
+    if (brick.visible && depth <= 1.0) {
+        varyings.position = float4(brick.varyings.ndc, depth, 1.0);
+    }
+
+    return varyings;
+}
+
+float PolyteVoxelShadowPixel(PolyteVoxelShadowVaryings varyings) : SV_Depth {
+    const PolyteBrickProjection projection = PolyteShadowBrickProjection();
+    const PolyteBrickHit hit = TracePolyteListBrick(varyings.list, projection, varyings.position.xy);
+    const float depth =
+        PolyteShadowBrickDepth(UnpackPolyteBrickFrame(varyings.list.brick), projection, hit.depth);
+    if (!hit.found || depth > 1.0) {
+        discard;
+    }
+
+    const float scale = projection.isOrthographic ? projection.depthTerms.x : shadowLinearDepth.y;
+    return saturate(depth + shadowDepthBias.x + varyings.list.brick.reach.z * scale);
+}

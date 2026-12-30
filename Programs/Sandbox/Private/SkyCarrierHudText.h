@@ -29,8 +29,8 @@ struct SkyCarrierHudLook {
     float spacing = 0.0f;
 };
 
-// 화면에 쓰는 글자 한 줄이다. 엔진 글꼴 에셋이 아직 없으므로 글자는 그림 한 장(T_CourseHud —
-// make_hud_letters.py)의 조각이다: Release에서도 보인다.
+// 화면에 쓰는 글자 한 줄이다. 글자는 그림 한 장(T_CourseHud — make_hud_letters.py)의
+// 조각이다. 글꼴을 읽지 않은 실행에서도 보인다.
 //
 // 사용 예:
 //   SkyCarrierHudLine line;

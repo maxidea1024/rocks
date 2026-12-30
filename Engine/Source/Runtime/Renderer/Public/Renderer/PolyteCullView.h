@@ -42,6 +42,9 @@ enum class PolyteRasterMode : uint8 {
     Hardware
 };
 
+// PolyteCullView::noiseFrame이 처음으로 돌아가는 프레임 수다(PolyteNoiseFrameCount).
+inline constexpr uint32 PolyteNoiseFrames = 1024;
+
 // 인스턴스의 그리기 거리를 재는 카메라 수의 상한이다(MaxShadowCullCameras와 같다).
 inline constexpr usize PolyteCullCameraCount = 4;
 
@@ -59,6 +62,10 @@ struct PolyteCullView {
     // 장면을 보는 view다. 그 page 요청은 그림자나 카드의 요청보다 먼저 올린다.
     bool primary = false;
     PolyteRasterMode raster = PolyteRasterMode::Auto;
+    // voxel이 일부만 가리는 칸을 고르는 잡음의 프레임(PolyteNoiseFrames로 나눈 나머지를 쓴다)이다.
+    // temporal AA가 프레임을 섞는 view만 프레임마다 바꾼다. 그림자처럼 여러 프레임을 두고 쓰는
+    // view는 0이다.
+    uint32 noiseFrame = 0;
     // 인스턴스 묶음의 그리기 거리를 재는 카메라다. current 카메라에 상대적인 world 위치(xyz)이고,
     // 어느 하나에서 거리 안이면 그린다. 0개면 거리로 빼지 않는다(Renderer 55.5절).
     shader::ShaderFloat4 cullCameras[PolyteCullCameraCount] = {};
@@ -66,7 +73,8 @@ struct PolyteCullView {
 };
 
 // 장면 view의 상수가 정한 카메라로 view를 만든다. forward는 보는 방향(단위 길이), size는 그리는
-// 대상의 크기다. HZB는 없고 가림을 보지 않는다. 그리기 거리는 이 카메라에서 잰다.
+// 대상의 크기다. HZB는 없고 가림을 보지 않는다. 그리기 거리는 이 카메라에서 잰다. 잡음은 상수의
+// temporal AA 표본 수가 1보다 클 때만 프레임마다 바뀐다.
 //
 // 사용 예: views.TryPushBack(MakePolyteCullView(constants, forward, renderSize));
 ROCKS_RENDERER_API PolyteCullView MakePolyteCullView(const ViewConstants& constants,

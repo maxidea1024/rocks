@@ -161,7 +161,7 @@ UX1c는 A2f 임포트 프레임워크를 고치지 않고 할 수 있는 Rocks �
    - `Struct`: 멤버 행 표로 재귀한다(값 struct — `SourceColorSettings`의 enum 멤버 접두 떼기).
    - `EnumMap`(UX7b — 6.4절 3번): 값 이름이 Rocks와 다른 enum이다. 멤버 표(`members`)의 행마다 `ueKey`(UE 값 이름) → `rocksKey`(Rocks 열거자 이름)이고 표에 없는 값·문자열이 아닌 값은 `CorruptData`다(스킨 메시 축소 `SMTC_*`·`SMOT_*`).
    - `EnumMap` 멤버 행의 `rocksKey`가 비면 Rocks에 없는 값이다(UX4b1a — 8.7절 7번): `UnsupportedSetting` 경고(detail = 행 번호)를 내고 키를 버린다(Rocks 기본값이 남는다).
-   - `Flatten`(UX4b1a): 값 struct의 멤버를 멤버 표의 `rocksKey`로 형제 키에 쓴다(머티리얼 `UserTextureDivisor{X, Y}` → `userTextureDivisorX`·`userTextureDivisorY`). 멤버 행은 값 하나를 쓰는 종류(`Same`·`Enum`·`EnumMap`)만이고(그 밖은 행 표의 결함), 멤버 표에 없는 멤버와 `EnumMap` 멤버의 Rocks에 없는 값은 `UnsupportedSetting`(detail = 행 번호)이다.
+   - `Flatten`(UX4b1a): 값 struct의 멤버를 멤버 표의 `rocksKey`로 형제 키에 쓴다(머티리얼 `UserTextureDivisor{X, Y}` → `userTextureDivisorX`·`userTextureDivisorY`). 멤버 행은 값 하나를 쓰는 종류(`Same`·`Enum`·`EnumMap`·`Reference`)와 `Ignore`만이고(그 밖은 행 표의 결함. `Reference`와 `Ignore`는 개정 112), 멤버 표에 없는 멤버와 `EnumMap` 멤버의 Rocks에 없는 값은 `UnsupportedSetting`(detail = 행 번호)이다.
    - `Ignore`: 설정이 아닌 UE 멤버(`LightingGuid`·`AssetImportData` 등 — 버림).
    - `Unsupported`: Rocks 필드가 없는 UE 설정이다. 값이 UE 기본값과 다르면 `UnsupportedSetting` 경고를 내고 버린다.
    행 묶음(UX4b1a): Rocks 필드가 하위 struct에 있으면(머티리얼 `traits.translucency`) 행의 `group`(0 = 최상위)과 입력의 묶음 이름 목록으로 나눈다. 묶음 행은 최상위 키를 다 쓴 뒤 묶음 이름 키의 객체 안에 settings 순서로 쓰고, 묶음 객체는 비어 있어도 쓴다. 모르는 키 경고는 최상위(묶음 0) 순회에서 한 번만 내고, 묶음 행의 경고(Unsupported·Rocks에 없는 값·`Flatten` 멤버 등)는 최상위 경고 뒤에 묶음 순서로 온다. 멤버 표 행에 묶음이 있으면 행 표의 결함이다.

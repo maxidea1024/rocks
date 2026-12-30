@@ -7,6 +7,7 @@
 #include "Physics/RagdollSettings.h"
 #include "PoseUpdateRateSettings.h"
 #include "RenderLodSettings.h"
+#include "Rendering/IdleMovableCommands.h"
 #include "Rendering/PostProcessDefaultSettings.h"
 #include "Rendering/ShadowSettings.h"
 #include "Rendering/SparseVolumeStreamingSettings.h"
@@ -352,6 +353,10 @@ constinit CVar<float> LocalExposureShadowContrastVar =
 } // namespace post_process_default_settings
 
 Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) noexcept {
+    if (auto registered = detail::RegisterIdleMovableCommands(context); !registered) {
+        return registered;
+    }
+
     if (auto region = context.RegisterConsoleRegion("animation_update_rate");
         !region && region.Error() != ErrorCode::AlreadyExists) {
         return region;

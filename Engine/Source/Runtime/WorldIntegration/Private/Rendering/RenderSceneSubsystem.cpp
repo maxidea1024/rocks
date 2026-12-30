@@ -42,6 +42,7 @@
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 #include <WorldIntegration/Rendering/VirtualTextureReferences.h>
 
+#include "IdleMovableCommands.h"
 #include "RenderLightReader.h"
 #include "ShadowSettings.h"
 
@@ -222,10 +223,12 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
         }
     }
 
+    detail::BindIdleMovableCommands(world, commandTarget_);
     return Result<void>::Success();
 }
 
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
+    detail::UnbindIdleMovableCommands(commandTarget_);
     // World를 닫는 중이라 남은 그리기의 done을 부르지 않는다.
     renderTargets_.Drawing().Detach(false);
     (void)AttachConnection(nullptr);

@@ -30,6 +30,7 @@
 #include <UiFramework/Layout/WrapStack.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Scrolling/ScrollView.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -64,7 +65,7 @@ struct CommandLook {
 
 // TranslationDetailsCommand의 차례다.
 constexpr CommandLook CommandLooks[] = {
-    {Loc("TranslationEditor.Command.Save", "Save"),
+    {ui::CommonText::Save,
      Loc("TranslationEditor.Command.SaveToolTip", "Writes this translation to its file."),
      ui::ActionButtonKind::Primary},
     {Loc("TranslationEditor.Command.SaveAndNext", "Save & Next"),

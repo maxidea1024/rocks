@@ -3,8 +3,9 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <TextLayout/FontFaceCache.h>
 #include <TextLayout/GlyphCache.h>
-#include <TextLayout/GlyphGeometry.h>
+#include <TextLayout/GlyphGeometryResolve.h>
 #include <TextLayoutBackend/TextLayoutBackend.h>
 
 using namespace rocks;
@@ -31,8 +32,17 @@ constexpr usize TrueDistanceChannel = 3;
 
 struct Fixture {
     SystemAllocator allocator;
-    UniquePtr<text::TextBackend> backend;
-    UniquePtr<text::BackendFace> face;
+    UniquePtr<text::FontFaceCache> faces;
+    // faces가 소유한다.
+    text::TextBackend* backend = nullptr;
+    text::BackendFace* face = nullptr;
+    text::FontFaceId id{};
+
+    ~Fixture() noexcept {
+        if (!id.IsNull()) {
+            faces->Release(id);
+        }
+    }
 
     bool Open(const char* path) noexcept {
         if (!textlayouttest::EnsureTextLibraries()) {
@@ -44,7 +54,13 @@ struct Fixture {
             return false;
         }
 
-        backend = Move(created.Value());
+        auto made = text::FontFaceCache::TryCreate(allocator, Move(created.Value()));
+        if (!made) {
+            return false;
+        }
+
+        faces = Move(made.Value());
+        backend = &faces->Backend();
         Array<uint8> bytes(allocator);
         if (!textlayouttest::ReadTestFile(path, bytes)) {
             return false;
@@ -56,12 +72,18 @@ struct Fixture {
             return false;
         }
 
-        auto opened = backend->OpenFace({.data = Move(data.Value())});
+        auto acquired = faces->Acquire({.data = Move(data.Value())});
+        if (!acquired) {
+            return false;
+        }
+
+        id = acquired.Value();
+        auto opened = faces->Open(id);
         if (!opened) {
             return false;
         }
 
-        face = Move(opened.Value());
+        face = opened.Value();
         return true;
     }
 
@@ -87,13 +109,13 @@ uint8 DistanceAt(const text::GlyphBitmap& bitmap, int32 x, int32 y) noexcept {
 TEST(TextLayoutBackend_ExtractsGlyphGeometry) {
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
     text::GlyphGeometry geometry(fixture.allocator);
-    CHECK(
-        static_cast<bool>(fixture.face->ExtractGeometry(fixture.face->GlyphIndex('O'), geometry)));
+    CHECK(static_cast<bool>(
+        fixture.face->ExtractGeometry(fixture.face->GlyphIndex('O').Value(), geometry)));
     // 'O'는 바깥·안쪽 윤곽 둘이고 TrueType이라 2차 곡선이 있다.
     CHECK(geometry.unitsPerEm == RobotoUnitsPerEm && geometry.contourEdgeEnds.Size() == 2);
     bool quadratic = false;
@@ -105,17 +127,13 @@ TEST(TextLayoutBackend_ExtractsGlyphGeometry) {
 
     CHECK(quadratic && points == geometry.points.Size());
 
-    // 직렬화 왕복 뒤 같은 거리장이 나온다(geometry만으로 결정적이다).
-    Array<uint8> bytes(fixture.allocator);
-    CHECK(static_cast<bool>(text::WriteGlyphGeometry(geometry, bytes)));
-    text::GlyphGeometry read(fixture.allocator);
-    CHECK(static_cast<bool>(text::ReadGlyphGeometry(bytes.View(), read)));
+    // 같은 geometry는 늘 같은 거리장이다.
     text::GlyphBitmap first(fixture.allocator);
     text::GlyphBitmap second(fixture.allocator);
     CHECK(static_cast<bool>(
         fixture.backend->GenerateDistanceField(geometry, fixture.Request(true), first)));
     CHECK(static_cast<bool>(
-        fixture.backend->GenerateDistanceField(read, fixture.Request(true), second)));
+        fixture.backend->GenerateDistanceField(geometry, fixture.Request(true), second)));
     bool same = first.pixels.Size() == second.pixels.Size() && first.pixels.Size() > 0;
     for (usize index = 0; same && index < first.pixels.Size(); ++index) {
         same = first.pixels[index] == second.pixels[index];
@@ -124,27 +142,27 @@ TEST(TextLayoutBackend_ExtractsGlyphGeometry) {
     CHECK(same);
 
     // 공백(윤곽 없음)·비트맵 글꼴은 Unsupported, 범위 밖 글리프는 InvalidArgument다.
-    CHECK(fixture.face->ExtractGeometry(fixture.face->GlyphIndex(' '), geometry).Error() ==
+    CHECK(fixture.face->ExtractGeometry(fixture.face->GlyphIndex(' ').Value(), geometry).Error() ==
           ErrorCode::Unsupported);
     CHECK(fixture.face->ExtractGeometry(1u << 20, geometry).Error() == ErrorCode::InvalidArgument);
     Fixture emoji;
     CHECK(emoji.Open(EmojiPath));
-    if (emoji.face.Get() != nullptr) {
-        CHECK(emoji.face->ExtractGeometry(emoji.face->GlyphIndex(0x1F600), geometry).Error() ==
-              ErrorCode::Unsupported);
+    if (emoji.face != nullptr) {
+        CHECK(emoji.face->ExtractGeometry(emoji.face->GlyphIndex(0x1F600).Value(), geometry)
+                  .Error() == ErrorCode::Unsupported);
     }
 }
 
 TEST(TextLayoutBackend_GeneratesDistanceFields) {
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
     text::GlyphGeometry geometry(fixture.allocator);
-    CHECK(
-        static_cast<bool>(fixture.face->ExtractGeometry(fixture.face->GlyphIndex('I'), geometry)));
+    CHECK(static_cast<bool>(
+        fixture.face->ExtractGeometry(fixture.face->GlyphIndex('I').Value(), geometry)));
 
     text::GlyphBitmap mtsdf(fixture.allocator);
     text::GlyphBitmap sdf(fixture.allocator);
@@ -195,14 +213,139 @@ TEST(TextLayoutBackend_GeneratesDistanceFields) {
           ErrorCode::Unsupported);
 }
 
+// 'e'는 윤곽 하나가 가로획에서 제 몸을 뚫어 풀지 않으면 교차 자리에 홈이 생긴다(Docs/Design/Font
+// 14.8절). 푼 뒤에는 교차 자리 안쪽이 채움이다. Italic은 획이 거의 수평이라 따로 본다.
+TEST(TextLayoutBackend_ResolvesSelfCrossingGlyphs) {
+    // 홈이 보이는 해상도다. 화소 하나가 글꼴 단위 32다.
+    constexpr uint32 Ppem = 64;
+    constexpr const char* Paths[] = {
+        RobotoPath, "Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static/"
+                    "Roboto-Italic.ttf"};
+    for (const char* path : Paths) {
+        Fixture fixture;
+        CHECK(fixture.Open(path));
+        if (fixture.face == nullptr) {
+            return;
+        }
+
+        const uint32 glyph = fixture.face->GlyphIndex('e').Value();
+        text::GlyphGeometry geometry(fixture.allocator);
+        REQUIRE(static_cast<bool>(fixture.face->ExtractGeometry(glyph, geometry)));
+        CHECK(geometry.contourEdgeEnds.Size() == 1);
+        text::DistanceFieldRequest request = fixture.Request(true);
+        request.ppem = Ppem;
+        text::GlyphBitmap crossed(fixture.allocator);
+        REQUIRE(
+            static_cast<bool>(fixture.backend->GenerateDistanceField(geometry, request, crossed)));
+        auto resolved = text::ResolveGlyphGeometry(geometry);
+        REQUIRE(resolved);
+        CHECK(resolved.Value() == text::GeometryResolution::Resolved &&
+              geometry.contourEdgeEnds.Size() == 2);
+        text::GlyphBitmap clean(fixture.allocator);
+        REQUIRE(
+            static_cast<bool>(fixture.backend->GenerateDistanceField(geometry, request, clean)));
+        REQUIRE(crossed.width == clean.width && crossed.height == clean.height);
+
+        // 비트맵 글자와 안팎을 견준다. 가운데가 완전히 덮였거나 빈 화소만 본다.
+        text::GlyphBitmap coverage(fixture.allocator);
+        constexpr float PointsPerPixel = 72.0f / 96.0f;
+        REQUIRE(static_cast<bool>(fixture.face->Rasterize(
+            {.glyphIndex = glyph, .size = Ppem * PointsPerPixel, .scale = 1.0f}, coverage)));
+        const auto countWrong = [&coverage](const text::GlyphBitmap& field) noexcept {
+            constexpr uint8 Covered = 255;
+            int32 wrong = 0;
+            for (int32 y = 0; y < static_cast<int32>(coverage.height); ++y) {
+                for (int32 x = 0; x < static_cast<int32>(coverage.width); ++x) {
+                    const uint8 value =
+                        coverage
+                            .pixels[static_cast<usize>(y) * coverage.width + static_cast<usize>(x)];
+                    const int32 fieldX = x + coverage.bearingX - field.bearingX;
+                    const int32 fieldY = y + field.bearingY - coverage.bearingY;
+                    if ((value != 0 && value != Covered) || fieldX < 0 || fieldY < 0 ||
+                        fieldX >= static_cast<int32>(field.width) ||
+                        fieldY >= static_cast<int32>(field.height)) {
+                        continue;
+                    }
+
+                    const uint8 distance = DistanceAt(field, fieldX, fieldY);
+                    wrong += (value == Covered) != (distance >= DistanceMidpoint) ? 1 : 0;
+                }
+            }
+
+            return wrong;
+        };
+        CHECK(countWrong(clean) == 0);
+
+        // 푼 거리장은 교차 자리에서 더 깊다(홈은 채운 곳의 거리가 경계처럼 얕아지는 것이다).
+        int32 deeper = 0;
+        int32 shallower = 0;
+        for (int32 y = 0; y < static_cast<int32>(clean.height); ++y) {
+            for (int32 x = 0; x < static_cast<int32>(clean.width); ++x) {
+                constexpr int32 Noticeable = 16;
+                const int32 change = static_cast<int32>(DistanceAt(clean, x, y)) -
+                                     static_cast<int32>(DistanceAt(crossed, x, y));
+                deeper += change > Noticeable ? 1 : 0;
+                shallower += change < -Noticeable ? 1 : 0;
+            }
+        }
+
+        CHECK(deeper > 0 && shallower == 0);
+    }
+}
+
+// 시험 글꼴의 글리프를 모두 풀 수 있다(CFF의 3차 곡선, 합성 글리프 포함). 한글은 많고 서로 비슷해
+// 띄엄띄엄 본다.
+TEST(TextLayoutBackend_ResolvesEveryTestGlyph) {
+    struct Font {
+        const char* path;
+        uint32 stride = 1;
+    };
+    constexpr Font Fonts[] = {
+        {RobotoPath},
+        {"Engine/Source/ThirdParty/TestFontRoboto/roboto-3-classic-v3.016/hinted/static/"
+         "RobotoCondensed-BoldItalic.ttf"},
+        {"Engine/Source/ThirdParty/TestFontGenerated/generated-2026-11-24/Roboto-Ascii.otf"},
+        {"Engine/Source/ThirdParty/TestFontNanumGothic/google-fonts-06bfe0d62a98/ofl/nanumgothic/"
+         "NanumGothic-Regular.ttf",
+         16}};
+    for (const Font& font : Fonts) {
+        Fixture fixture;
+        CHECK(fixture.Open(font.path));
+        if (fixture.face == nullptr) {
+            return;
+        }
+
+        uint32 resolvedCount = 0;
+        uint32 unresolvedCount = 0;
+        text::GlyphGeometry geometry(fixture.allocator);
+        for (uint32 glyph = 0;; glyph += font.stride) {
+            const Result<void> extracted = fixture.face->ExtractGeometry(glyph, geometry);
+            if (!extracted && extracted.Error() == ErrorCode::InvalidArgument) {
+                break;
+            }
+
+            if (!extracted) {
+                continue;
+            }
+
+            auto resolved = text::ResolveGlyphGeometry(geometry);
+            REQUIRE(resolved);
+            resolvedCount += resolved.Value() == text::GeometryResolution::Resolved ? 1 : 0;
+            unresolvedCount += resolved.Value() == text::GeometryResolution::Unresolved ? 1 : 0;
+        }
+
+        CHECK(resolvedCount > 0 && unresolvedCount == 0);
+    }
+}
+
 TEST(TextLayoutBackend_GlyphCacheDistanceFieldPlaceholders) {
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
-    auto created = text::GlyphCache::TryCreate(fixture.allocator, {}, fixture.backend.Get());
+    auto created = text::GlyphCache::TryCreate(fixture.allocator, *fixture.faces, {});
     if (!created) {
         CHECK(false);
         return;
@@ -211,8 +354,8 @@ TEST(TextLayoutBackend_GlyphCacheDistanceFieldPlaceholders) {
     text::GlyphCache& cache = *created.Value();
     const auto key = [&](uint32 codePoint, text::FontRasterMode mode,
                          float size = TestSize) noexcept {
-        return text::GlyphKey{.face = fixture.face.Get(),
-                              .glyphIndex = fixture.face->GlyphIndex(codePoint),
+        return text::GlyphKey{.face = fixture.id,
+                              .glyphIndex = fixture.face->GlyphIndex(codePoint).Value(),
                               .size = size,
                               .scale = 1.0f,
                               .mode = mode,
@@ -282,11 +425,11 @@ TEST(TextLayoutBackend_GlyphCacheDistanceFieldSpreadCategories) {
 
     Fixture fixture;
     CHECK(fixture.Open(RobotoPath));
-    if (fixture.face.Get() == nullptr) {
+    if (fixture.face == nullptr) {
         return;
     }
 
-    auto created = text::GlyphCache::TryCreate(fixture.allocator, {}, fixture.backend.Get());
+    auto created = text::GlyphCache::TryCreate(fixture.allocator, *fixture.faces, {});
     if (!created) {
         CHECK(false);
         return;
@@ -294,8 +437,8 @@ TEST(TextLayoutBackend_GlyphCacheDistanceFieldSpreadCategories) {
 
     text::GlyphCache& cache = *created.Value();
     const auto key = [&](float outline) noexcept {
-        return text::GlyphKey{.face = fixture.face.Get(),
-                              .glyphIndex = fixture.face->GlyphIndex('I'),
+        return text::GlyphKey{.face = fixture.id,
+                              .glyphIndex = fixture.face->GlyphIndex('I').Value(),
                               .size = TestSize,
                               .scale = 1.0f,
                               .outline = {.size = outline},

@@ -28,7 +28,8 @@ void ClearDebugTextsFrom(GameViewportUi& viewport, uint32 first) noexcept {
 // 플레이어 하나에 보인다.
 Result<void> ShowPlayerDebugTexts(const DebugTextSubsystem& texts, const DebugTextView& view,
                                   GameViewportUi& viewport, uint32 player,
-                                  const SharedPtr<TextShaper>& shaper) noexcept {
+                                  const SharedPtr<TextShaper>& shaper,
+                                  const FontStyle& font) noexcept {
     if (!shaper) {
         ClearDebugTexts(viewport, player);
         return Result<void>::Failure(ErrorCode::NotReady);
@@ -40,13 +41,14 @@ Result<void> ShowPlayerDebugTexts(const DebugTextSubsystem& texts, const DebugTe
     }
 
     layer.Value()->SetTextShaper(shaper);
+    layer.Value()->SetFont(font);
     return layer.Value()->Show(view, texts.Texts(), texts.SourceBatch());
 }
 
 } // namespace
 
-Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport,
-                            SharedPtr<TextShaper> shaper) noexcept {
+Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport, SharedPtr<TextShaper> shaper,
+                            const FontStyle& font) noexcept {
     auto* const texts = world != nullptr ? world->GetSubsystem<DebugTextSubsystem>() : nullptr;
     const auto* const widgets =
         world != nullptr ? world->GetSubsystem<WorldWidgetSubsystem>() : nullptr;
@@ -60,6 +62,7 @@ Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport,
     Result<void> outcome = Result<void>::Success();
     bool shown = false;
     bool outOfMemory = false;
+    bool pending = false;
     for (uint32 player = 0; player < viewport.PlayerLayerCount(); ++player) {
         const WorldWidgetPlayerView* const camera = widgets->PlayerView(player);
         if (camera == nullptr) {
@@ -87,9 +90,11 @@ Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport,
             continue;
         }
 
-        auto drawn = ShowPlayerDebugTexts(*texts, view, viewport, player, shaper);
+        auto drawn = ShowPlayerDebugTexts(*texts, view, viewport, player, shaper, font);
         const ErrorCode error = drawn ? ErrorCode::None : drawn.Error();
         outOfMemory = outOfMemory || error == ErrorCode::OutOfMemory;
+        const auto layer = viewport.DebugTextLayerAt(player);
+        pending = pending || (layer && layer->HasPendingText());
         // 셰이핑하지 못한 글자는 다시 해도 같으므로 보인 것으로 친다.
         shown = shown || (error != ErrorCode::OutOfMemory && error != ErrorCode::NotReady);
         if (!drawn && outcome) {
@@ -97,9 +102,9 @@ Result<void> ShowDebugTexts(World* world, GameViewportUi& viewport,
         }
     }
 
-    // 시간은 모든 화면에 보인 뒤에 한 번 잰다. 메모리가 모자라 비운 화면이 있으면 다음 프레임에
-    // 다시 보인다.
-    if (shown && !outOfMemory) {
+    // 시간은 모든 화면에 보인 뒤에 한 번 잰다. 메모리가 모자라 비운 화면이나 글꼴을 기다리는 글자가
+    // 있으면 다음 프레임에 다시 보인다.
+    if (shown && !outOfMemory && !pending) {
         texts->NoteShown();
     }
 

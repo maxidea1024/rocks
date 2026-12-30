@@ -634,6 +634,11 @@ namespace Rocks.Build.Cli
                         InstalledSdk.Reachable(plan.Modules, targets), plan.Generated, result);
                 }
 
+                string? notices = args[0] is "build" or "test" && profile is null
+                    ? InstalledSdk.PublishNotices(rules.Target.Type, output, plan.Modules, targets,
+                        linked => ThirdPartyNotices.FromRepository(root, linked))
+                    : null;
+
                 // Android APK 프로그램(AndroidPackage)은 링크한 lib<이름>.so를 APK로 묶는다(Docs/Design/AndroidPlatform.ko.md 7절).
                 if (android)
                 {
@@ -643,7 +648,7 @@ namespace Rocks.Build.Cli
                         string[] javaDirectories = [.. InstalledSdk.Reachable(plan.Modules, [apkModule.Name])
                             .Select(module => module.AndroidJavaDirectory).OfType<string>()];
                         string apk = await AndroidPackager.PackageAsync(apkModule, result.ModuleOutputs[apkModule.Name], javaDirectories, output,
-                            Path.Combine(root, "Engine", "Content", "Localization"), androidAbi, androidApi, configuration, cancellationToken);
+                            Path.Combine(root, "Engine", "Content", "Localization"), androidAbi, androidApi, configuration, notices, cancellationToken);
                         Console.WriteLine($"Android package: {apk}");
                     }
                 }
@@ -656,7 +661,7 @@ namespace Rocks.Build.Cli
                                  result.ModuleOutputs.ContainsKey(module.Name)))
                     {
                         string bundle = await IosPackager.PackageAsync(root, appModule, result.ModuleOutputs[appModule.Name], toolchain, configuration,
-                            engineVersion, cancellationToken);
+                            engineVersion, notices, cancellationToken);
                         Console.WriteLine($"iOS app bundle: {bundle}");
                         if (iosRun)
                         {

@@ -12,6 +12,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LensDistortion.h>
+#include <Renderer/UpscalerVersion.h>
 
 // 업스케일러 계약이다(Docs/Design/Renderer 29.8절 RS6c, 계획 12.1절 — UE ISpatialUpscaler·
 // ITemporalUpscaler). render 크기의 색을 출력 사각형 크기로 옮기는 pass를 그래프에 넣는다. 사슬 안
@@ -69,6 +70,8 @@ struct UpscalerCaps {
     // 받는 화면 비율(render ÷ 출력, 축마다) 범위다.
     float minFraction = 0.0f;
     float maxFraction = 0.0f;
+    // supported가 거짓이어도 읽은 버전이면 준다. 내장은 0이다.
+    UpscalerVersion version;
 };
 
 // TAA history 형식이다(29.9절 — UE High PF_FloatRGBA, compute UAV).
@@ -126,6 +129,8 @@ struct UpscaleInputs {
     float nearPlane = 0.0f;
     Vec2 tanHalfFov;
     float sharpness = 0.0f;
+    // DLSS의 모델이다(50.8a절). 다른 업스케일러는 읽지 않는다.
+    DlssModel dlssModel = DlssModel::Auto;
     // 반투명 앞 장면 색(50.6절 UP2d — color와 같은 extent·view 사각형, 안개·하늘까지 그린
     // 1표본)이다. caps needsPreTranslucencyColor이고 반투명을 그린 view만 있고 나머지는 null이다.
     GraphTexture preTranslucencyColor{};

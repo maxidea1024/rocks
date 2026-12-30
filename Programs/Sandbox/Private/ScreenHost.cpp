@@ -1,7 +1,6 @@
 #include "ScreenHost.h"
 
 #include "MemoryPlatformTexture.h"
-#include "SandboxFonts.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -11,6 +10,7 @@
 #include <Core/Move.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <D3D12Graphics/D3D12Device.h>
+#include <GameFonts/GameFontService.h>
 #include <Gameplay/Camera/PlayerCamera.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
@@ -18,6 +18,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayer.h>
 #include <MetalGraphics/MetalDevice.h>
+#include <Platform/Clock.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/TemporalUpscalerSelection.h>
 #include <Renderer/ViewResolution.h>
@@ -42,6 +43,10 @@ namespace sandbox::screen {
 namespace {
 
 inline constexpr LogCategory LogSandboxScreen{"Sandbox.Screen"};
+
+// 표시를 기다리는 동안 창 메시지를 처리하는 간격과, 그냥 진행하는 상한이다(BeginInput).
+constexpr uint32 DisplayWaitStepMs = 4;
+constexpr uint64 DisplayWaitLimitMs = 1000;
 
 // Sandbox 장면이다(18.5절 1항). 카메라(PlayerStart 원점, +X를 본다) 앞 500 cm에 cube 셋, 그 위에
 // Pending 텍스처 cube 하나, 아래 100 cm에 바닥 plane(20 m × 20 m, 중간 회색 0.18)을 둔다.
@@ -233,10 +238,13 @@ bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept {
         ScreenBackend backend;
     };
 
-    static constexpr Name Names[] = {
-        {"auto", ScreenBackend::Auto},     {"d3d12", ScreenBackend::D3D12},
-        {"d3d11", ScreenBackend::D3D11},   {"vulkan", ScreenBackend::Vulkan},
-        {"opengl", ScreenBackend::OpenGL}, {"metal", ScreenBackend::Metal}};
+    static constexpr Name Names[] = {{"auto", ScreenBackend::Auto},
+                                     {"d3d12", ScreenBackend::D3D12},
+                                     {"d3d12-warp", ScreenBackend::D3D12Warp},
+                                     {"d3d11", ScreenBackend::D3D11},
+                                     {"vulkan", ScreenBackend::Vulkan},
+                                     {"opengl", ScreenBackend::OpenGL},
+                                     {"metal", ScreenBackend::Metal}};
     for (const Name& name : Names) {
         if (text == StringView(name.text)) {
             backend = name.backend;
@@ -273,6 +281,8 @@ const char* ScreenBackendName(ScreenBackend backend) noexcept {
         return "Auto";
     case ScreenBackend::D3D12:
         return "D3D12";
+    case ScreenBackend::D3D12Warp:
+        return "D3D12 WARP";
     case ScreenBackend::D3D11:
         return "D3D11";
     case ScreenBackend::Vulkan:
@@ -291,17 +301,20 @@ const char* ScreenBackendName(ScreenBackend backend) noexcept {
 namespace {
 
 Result<UniquePtr<graphics::Device>>
-CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidation validation,
                       bool quietUnsupported,
                       const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     graphics::DeviceDesc desc;
-    desc.enableValidation = validation;
+    desc.enableValidation = validation != ScreenValidation::Off;
+    desc.enableGpuValidation = validation == ScreenValidation::Gpu;
+    desc.preferSoftware = backend == ScreenBackend::D3D12Warp;
     desc.vulkanExtensions = vulkanExtensions;
     graphics::DeviceCreateReport report;
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
     switch (backend) {
     case ScreenBackend::D3D12:
+    case ScreenBackend::D3D12Warp:
         created = graphics::CreateD3D12Device(allocator, desc, &report);
         break;
     case ScreenBackend::D3D11:
@@ -335,7 +348,7 @@ CreateOneScreenDevice(Allocator& allocator, ScreenBackend backend, bool validati
 } // namespace
 
 Result<UniquePtr<graphics::Device>>
-CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+CreateScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidation validation,
                    const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     if (backend != ScreenBackend::Auto) {
         return CreateOneScreenDevice(allocator, backend, validation, false, vulkanExtensions);
@@ -358,7 +371,7 @@ CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
 
 Result<UniquePtr<graphics::Device>>
 CreateScreenDeviceInOrder(Allocator& allocator, Span<const graphics::Backend> order,
-                          bool validation,
+                          ScreenValidation validation,
                           const graphics::VulkanExtensionRequests* vulkanExtensions) noexcept {
     Result<UniquePtr<graphics::Device>> created =
         Result<UniquePtr<graphics::Device>>::Failure(ErrorCode::Unsupported);
@@ -512,7 +525,13 @@ Result<void> ScreenHost::Start(platform::Window& window, render::RenderLaneMode 
     config.mode = mode;
     config.processor = &renderer_;
     config.pump = pump;
-    if (auto started = lane_.Start(config); !started) {
+    config.frameSlots = ScreenFrameSlots;
+    auto started = lane_.Start(config);
+    if (started) {
+        started = lane_.SetFramesInFlight(framesInFlight_);
+    }
+
+    if (!started) {
         Log::Error(LogSandboxScreen, "The render lane could not start: {Error}",
                    ErrorCodeName(started.Error()));
         return started;
@@ -557,6 +576,23 @@ Result<void> ScreenHost::Start(platform::Window& window, render::RenderLaneMode 
               graphics::BackendName(device_.Info().backend), width_, height_,
               mode == render::RenderLaneMode::Thread ? "thread" : "inline");
     return Result<void>::Success();
+}
+
+void ScreenHost::BeginInput(const render::RenderLanePump& pump) noexcept {
+    if (IsRunning() && !surfaceLost_ && renderer_.IsPaced()) {
+        const uint64 start = platform::MonotonicMilliseconds();
+        while (!displayGate_.Wait(DisplayWaitStepMs)) {
+            if (pump.pump != nullptr) {
+                pump.pump(pump.context);
+            }
+
+            if (platform::MonotonicMilliseconds() - start >= DisplayWaitLimitMs) {
+                break;
+            }
+        }
+    }
+
+    inputTime_ = platform::MonotonicNanoseconds();
 }
 
 void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
@@ -671,6 +707,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
                                 : graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
     packet.tonemap = tonemap_;
     packet.capture = capture_;
+    packet.generatedCapture = generatedCapture_;
+    packet.inputTime = inputTime_;
     packet.captureSlot = captureSlot_;
     packet.number = submitted_ + 1;
     packet.inspecting = selected_ < inspectors_.Size();
@@ -718,6 +756,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         packet.volumetricCloud = render::VolumetricCloudSettingsFromCVars();
         // 그 밖의 실행 중 렌더러 설정(그림자·안개·SSR 등 — Renderer 53.1절 FU1)도 같이 싣는다.
         packet.system = render::RendererSystemSettingsFromCVars();
+        // 프레임 생성 설정(render.frame_generation — Renderer 57.7절)도 같이 싣는다.
+        render::FillFrameGenerationSettings(packet.frameGeneration);
         scenes_->SetVirtualTextureTileSettings(packet.system.virtualTexture.TileSettings());
         UpdateHdrOutput();
         contentReadyThisFrame_ = false;
@@ -734,6 +774,10 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
                              ErrorCodeName(built.Error()));
             }
         }
+    }
+
+    if (renderer_.IsPaced()) {
+        packet.ticket = displayGate_.Begin();
     }
 
     const bool submitted =
@@ -905,6 +949,7 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     out.post.temporalUpscaler = upscaler;
     out.post.upscalerQuality = quality;
     out.post.upscalerSharpness = upscalerSharpness;
+    out.post.dlssModel = render::DlssModelSetting();
     // 출력 알파 전파는 설정 render.post_processing.propagate_alpha다(46.4절 HO1).
     out.post.propagateAlpha = render::PropagateAlphaSetting();
     out.post.quantizationDitherBits = render::QuantizationDitherBitsSetting();
@@ -957,6 +1002,10 @@ uint32 ScreenHost::SceneViewOf(void* user, World& world, Span<render::ViewDesc> 
     }
 
     return 1;
+}
+
+bool ScreenHost::IsLoadingFonts() const noexcept {
+    return fonts_ != nullptr && fonts_->IsLoading();
 }
 
 bool ScreenHost::IsSceneLoading(World& world) const noexcept {
@@ -1420,6 +1469,30 @@ void ScreenHost::SetVerticalSync(bool enabled) noexcept {
     }
 }
 
+void ScreenHost::SetTripleBuffer(bool enabled) noexcept {
+    if (tripleBuffer_ == enabled) {
+        return;
+    }
+
+    tripleBuffer_ = enabled;
+    if (started_ && !surfaceLost_ && window_ != nullptr) {
+        ReleaseSurface();
+        RecreateSurface(*window_);
+    }
+}
+
+void ScreenHost::SetFramesInFlight(uint32 count) noexcept {
+    framesInFlight_ = math::Clamp(count, render::MinFrameSlots, render::MaxFrameSlots);
+    if (!started_) {
+        return;
+    }
+
+    if (auto set = lane_.SetFramesInFlight(framesInFlight_); !set) {
+        Log::Error(LogSandboxScreen, "The number of frames in flight could not change: {Error}",
+                   ErrorCodeName(set.Error()));
+    }
+}
+
 Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept {
     const platform::NativeWindowHandle native = window.NativeHandle();
     ui::UiWindowSurfaceDesc desc;
@@ -1429,6 +1502,7 @@ Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept 
     desc.height = window.Height();
     // 게임 창은 장치 스왑체인 기본(수직 동기화)이다(UI 창 표면 기본은 에디터 창 값이라 끔).
     desc.vsync = verticalSync_;
+    desc.tripleBuffer = tripleBuffer_;
     auto created = ui_.CreateWindowSurface(desc);
     if (!created) {
         Log::Error(LogSandboxScreen,
@@ -1486,7 +1560,8 @@ void ScreenHost::ShowGameDebugTexts(GameInstanceClient* client, const ScreenView
         }
 
         // 시점을 정하지 못했으면 앞 프레임의 글자를 지운다.
-        auto drawn = ui::ShowDebugTexts(shown ? world : nullptr, *gameViewport_, shaper);
+        auto drawn =
+            ui::ShowDebugTexts(shown ? world : nullptr, *gameViewport_, shaper, debugFont_);
         if (shown) {
             shown = Move(drawn);
         }
@@ -1587,20 +1662,29 @@ Result<void> ScreenHost::PrepareGameViewport(GameInstanceClient* client,
     // 그린다.
     if (fonts_ != nullptr) {
         ui::WorldWidgetSubsystem* const widgets = FindWorldWidgets(client);
-        auto begun = fonts_->BeginFrame();
-        fontError_ = begun ? ErrorCode::None : begun.Error();
-        if (begun && begun.Value().shaping) {
+        const ui::GameFontService::Changes changes = fonts_->BeginFrame();
+        fontError_ = changes.error;
+        worldTextStale_ |= changes.shaping;
+        worldGlyphsStale_ |= changes.glyphs;
+        if (changes.shaping) {
             gameViewport_->App().InvalidateTextShaping();
-            if (widgets != nullptr) {
-                widgets->InvalidateTextShaping();
-            }
         }
 
-        if (begun && begun.Value().glyphs) {
+        if (changes.glyphs) {
             gameViewport_->InvalidateSurfaces();
-            if (widgets != nullptr) {
+        }
+
+        if (widgets != nullptr) {
+            if (worldTextStale_) {
+                widgets->InvalidateTextShaping();
+            }
+
+            if (worldGlyphsStale_) {
                 widgets->InvalidateSurfaces();
             }
+
+            worldTextStale_ = false;
+            worldGlyphsStale_ = false;
         }
     }
 
@@ -1732,6 +1816,20 @@ Result<void> ScreenHost::RequestCapture() noexcept {
     return lane_.PostResource(CaptureCreate{capture_, width_, height_}, &CreateCapture);
 }
 
+Result<void> ScreenHost::RequestGeneratedCapture() noexcept {
+    if (!started_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto handle = lane_.ReserveHandle(render::RenderResourceKind::Texture);
+    if (!handle) {
+        return Result<void>::Failure(handle.Error());
+    }
+
+    generatedCapture_ = handle.Value();
+    return lane_.PostResource(CaptureCreate{generatedCapture_, width_, height_}, &CreateCapture);
+}
+
 void ScreenHost::BlockFrames() noexcept {
     if (started_) {
         lane_.BlockFrames();
@@ -1779,6 +1877,10 @@ Result<uint64> ScreenHost::DrainRetires() noexcept {
 
         if (!capture_.IsNull()) {
             (void)lane_.Retire(capture_);
+        }
+
+        if (!generatedCapture_.IsNull()) {
+            (void)lane_.Retire(generatedCapture_);
         }
     }
 

@@ -117,6 +117,7 @@ MakeFake(Allocator& allocator, TemporalUpscalerMethod method, bool supported) no
     caps.needsPreTranslucencyColor = method == TemporalUpscalerMethod::Fsr;
     caps.composesSeparateTranslucency = method == TemporalUpscalerMethod::Fsr;
     caps.distortsLens = method == TemporalUpscalerMethod::Fsr;
+    caps.version = render::UpscalerVersion{310, 9, 16};
     auto made = UniquePtr<FakeAdapter>::TryMake(allocator, method, caps);
     if (!made) {
         return Result<UniquePtr<render::TemporalUpscalerAdapter>>::Failure(made.Error());
@@ -128,12 +129,13 @@ MakeFake(Allocator& allocator, TemporalUpscalerMethod method, bool supported) no
 
 } // namespace
 
-// 기본은 내장·Custom·RCAS 끔이고 CVar 셋이 0–3·0–5·0–1을 받는다.
+// 기본은 내장·Custom·RCAS 끔·모델 Auto이고 CVar 넷이 0–3·0–5·0–1·0–3을 받는다.
 TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
     const render::PostSettings post;
     CHECK(post.temporalUpscaler == TemporalUpscalerMethod::Builtin);
     CHECK(post.upscalerQuality == UpscalerQualityMode::Custom);
     CHECK(post.upscalerSharpness == 0.0f);
+    CHECK(post.dlssModel == render::DlssModel::Auto);
     {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
         config::ConfigContext& context = settings.Context();
@@ -143,6 +145,7 @@ TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
         CHECK(render::TemporalUpscalerSetting() == TemporalUpscalerMethod::Builtin);
         CHECK(render::UpscalerQualitySetting() == UpscalerQualityMode::Custom);
         CHECK(render::FsrSharpnessSetting() == 0.0f);
+        CHECK(render::DlssModelSetting() == render::DlssModel::Auto);
     }
 
     {
@@ -155,8 +158,11 @@ TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
                                       "render.upscaler_quality", "5"));
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "render.fsr.sharpness",
                                       "0.5"));
+        REQUIRE(
+            context.AddAssignment(config::ConfigLayer::Session, "test", "render.dlss.model", "3"));
         REQUIRE(context.Sync());
         REQUIRE(context.CompleteStartup());
+        CHECK(render::DlssModelSetting() == render::DlssModel::M);
         CHECK(render::TemporalUpscalerSetting() == TemporalUpscalerMethod::XeSS);
         CHECK(render::UpscalerQualitySetting() == UpscalerQualityMode::UltraPerformance);
         CHECK(render::FsrSharpnessSetting() == 0.5f);
@@ -175,6 +181,8 @@ TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
                                  "1.5"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.fsr.sharpness",
                                  "-0.5"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.dlss.model", "4"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.dlss.model", "-1"));
 }
 
 // upsampling 판: temporalUpsampling이거나 외부 방식이다(내장으로 돌아가도 jitter와 판이 맞는다).
@@ -594,6 +602,7 @@ TEST(TemporalUpscaler_RendererGpuRegistration) {
     const auto& before = gpu.TemporalUpscalerAvailabilityInfo()
                              .methods[static_cast<uint32>(TemporalUpscalerMethod::Fsr)];
     CHECK(!before.registered);
+    CHECK(!before.version.IsKnown());
 
     auto fsr = MakeFake(allocator, TemporalUpscalerMethod::Fsr, true);
     REQUIRE(fsr);
@@ -604,6 +613,8 @@ TEST(TemporalUpscaler_RendererGpuRegistration) {
     CHECK(entry.minFraction == 0.5f && entry.maxFraction == 1.0f);
     CHECK(entry.needsPreTranslucencyColor && entry.composesSeparateTranslucency);
     CHECK(entry.distortsLens);
+    const render::UpscalerVersion version{310, 9, 16};
+    CHECK(entry.version == version);
     CHECK(!entry.propagatesAlpha && !entry.orthographic);
 
     auto again = MakeFake(allocator, TemporalUpscalerMethod::Fsr, true);

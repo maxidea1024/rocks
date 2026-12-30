@@ -231,6 +231,8 @@ struct TransientHeapPlan {
     uint64 capacity = 0;
     uint64 highWater = 0;
     uint32 pool = GraphIndexNone;
+    // async compute pass가 이 heap의 자원을 쓴다.
+    bool asyncUse = false;
 };
 
 // transient heap의 빈 구간 하나다(offset 순, 앞 자원이 놓은 구간이면 resource가 그 자원이다).

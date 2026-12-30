@@ -8,6 +8,7 @@
 | `TextLayoutBackend` | **ClientOnly** | `Engine/Source/Runtime/TextLayoutBackend` | TextLayout, Private: FreeType·HarfBuzz·Icu·Msdfgen·LibPng | `TextBackend` 구현. 모듈 `Startup`에서 `HostServices`에 backend 서비스를 등록하고, TextLayout 인스턴스를 만드는 쪽(UI 앱·Canvas·도구)이 찾아 넣는다(AD24 등록 경로와 같다). Modular 빌드에서 vtable이 이 모듈에 있으므로 `SupportsUnload` = false | 공개 헤더에 라이브러리 타입 |
 | `Font` | Runtime | `Engine/Source/Runtime/Font` | AssetRuntime·Texture·TextLayout | `FontFace`·`Font` 에셋, 저장 기술 struct, 에셋 → TextLayout 연결(face 공급자) | Graphics·UiCore 의존 |
 | `FontTools` | Developer | `Engine/Source/Developer/FontTools` | Font·TextLayout·AssetDatabase·AssetCooker·AssetNugget·TextureTools | 임포터·재임포트·쿠킹 처리기·미리 구운 글꼴 생성. 래스터·검사는 호스트가 등록한 backend를 쓴다(Developer는 ClientOnly에 의존할 수 없다 — BD25 표). 도구 프로그램(Program 타깃은 ClientOnly를 포함한다)이 `TextLayoutBackend`를 링크하고 등록한다 | Shipping 링크, backend 직접 참조 |
+| `GameFonts` | **ClientOnly** | `Engine/Source/Runtime/GameFonts` | AssetRuntime·UiFramework, Private: Font·Localization·TextLayout·TextLayoutBackend·UiWindowHost·UiWorld | 게임 UI의 글꼴 서비스(`GameFontService` — 15.6절). 엔진 에셋에서 ICU 자료와 엔진 글꼴을 읽어 셰이퍼를 만든다 | Developer 모듈 의존 |
 | `UiRender` | (UiToolkit) | UiToolkit 2절 | — | 글리프 atlas GPU 업로드·SDF 셰이더(7.1절), SVG 래스터(nanosvg) | — |
 | 서드파티 | — | `Engine/Source/ThirdParty/{FreeType,HarfBuzz,Icu,Msdfgen,NanoSvg,LibPng}`(8장) | Core ThirdParty Zlib·Brotli | — | 엔진 공개 헤더에서 include |
 
@@ -18,6 +19,7 @@ FontTools(Developer) → { Font, TextLayout, TextureTools, AssetCooker, AssetDat
 Font(Runtime) → { AssetRuntime, Texture, TextLayout }
 TextLayout(Runtime) → { Core, Task }
 TextLayoutBackend(ClientOnly) → TextLayout + Private { FreeType, HarfBuzz, Icu, Msdfgen, LibPng }
+GameFonts(ClientOnly) → { AssetRuntime, UiFramework } + Private { Font, Localization, TextLayout, TextLayoutBackend, UiWindowHost, UiWorld }
 FreeType → { Zlib, Brotli, LibPng }     HarfBuzz → { FreeType, Icu }     LibPng → { Zlib }
 UiCore → TextLayout(글꼴 계약)           UiRender → { UiCore, Graphics, NanoSvg }
 Engine(Canvas·TextRenderComponent, 후속) → { Font, TextLayout }

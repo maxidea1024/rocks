@@ -1,6 +1,6 @@
 # Sparks 디버거(DAP)
 
-기준일: 2026-12-29 · 개정 2 · 상위 문서: [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL) §6·§8·§9.4·§11·§12.4·§13, [bytecode](SparksBytecode.ko.md)(BC), [VM](SparksVm.ko.md), [실행 문맥](SparksRuntime.ko.md)(SR), [도구](SparksTools/README.ko.md)(ST), 요구 항목 SE-B10
+기준일: 2026-12-30 · 개정 3 · 상위 문서: [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL) §6·§8·§9.4·§11·§12.4·§13, [bytecode](SparksBytecode.ko.md)(BC), [VM](SparksVm.ko.md), [실행 문맥](SparksRuntime.ko.md)(SR), [도구](SparksTools/README.ko.md)(ST), 요구 항목 SE-B10
 
 VS Code에서 실행 중인 게임이나 Tryout의 Sparks 코드를 멈추고, 한 문장씩 진행하고, 값을 본다. 이 문서는 VM의 정지 지점부터 편집기 확장까지의 설계와 단계(DB1–DB6)를 정한다.
 
@@ -171,7 +171,7 @@ FileStatus EnumerateLocalChannels(const char* prefix, usize prefixBytes, uint32*
 - pause 요청은 읽는 스레드가 센 번호로 다룬다. 이미 이루어진 요청을 게임 스레드가 다시 세우지 않고, 멈춘 동안 온 요청으로 재개 뒤에 다시 멈추지 않는다. pause의 대답과 `stopped`의 순서는 정하지 않는다.
 - 연결은 한 번에 하나다. 두 번째 연결은 까닭과 함께 거부한다. 연결이 끊기면 breakpoint를 모두 지우고 멈춰 있던 실행을 이어 간다(`Continue`로 돌아온 뒤 실행이 끝나면 뗀다). 디버거가 죽어도 게임이 멈춘 채 남지 않는다.
 - **DB-D12. 여는 자리는 `ScriptDebugService` 하나다**(process마다). Strata는 셸이 시작할 때 열고(`ShellSparksDebug`, 사람 없는 실행은 열지 않는다), 게임은 `ScriptDebugSubsystem`이 설정 `script.debug`가 켜진 때만 연다. `ScriptGameSubsystem`을 넣는 호스트가 `ScriptDebugSubsystem`을 함께 넣으면, 열린 서비스가 있으면 그것에 묶이고 없으면 설정을 본다. 둘 다 아니면 VM에 디버거를 붙이지 않는다. 지금 이 짝을 넣는 호스트는 Tryout이다.
-- `script.debug`와 `script.debug_wait`는 부팅 설정이다(기본 꺼짐). 프로그램의 첫 World를 열 때 한 번만(레벨을 바꿀 때는 기다리지 않는다), 스크립트의 첫 `Awake`보다 앞에서 붙어 있는 디버거가 `start`를 보내기를 기다린다. `script.debug_wait`가 켜져 있으면 디버거가 붙을 때까지도 기다린다.
+- `script.debug`와 `script.debug_wait`는 부팅 설정이다(기본 꺼짐). 프로그램의 첫 World를 열 때 한 번만(레벨을 바꿀 때는 기다리지 않는다), 스크립트의 첫 `Awake`보다 앞에서 붙어 있는 디버거가 `start`를 보내기를 기다린다. `script.debug_wait`가 켜져 있으면 디버거가 붙을 때까지도 기다린다. `start`를 한 번 받으면 그 기다림은 끝난다: 디버거가 바로 떠나 요청과 끊김을 한꺼번에 받아도 다시 기다리지 않는다. `start`를 보내지 않고 떠난 디버거는 붙지 않은 것과 같다.
 - 한 process에서 디버깅하는 session은 하나다. 둘째 session은 Warning을 남기고 디버거 없이 돈다.
 
 ### 5.3 정지 loop

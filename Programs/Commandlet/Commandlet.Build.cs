@@ -57,6 +57,7 @@ public sealed class CommandletHost : ModuleRules
         // host has an EngineShaderHost service, which the cooker does not.
         // Navigation (with Recast) comes from the Sandbox world navigation system (Docs/Design/Navigation section 4.6 NV2e); it registers no
         // shader types and builds navmeshes only in a game world.
+        // TextLayoutBackend opens the faces of font files for the font importer of FontTools (Docs/Design/Font section 14.4).
         // LocalizationTools (Developer): the text-sync command (Docs/Design/Localization section 7.3 "LZ3h implementation rules").
         // ScriptLevelHooks (Developer): asset-cook --sparks-program registers the Sparks classes of the program once and offers the level
         // registry binder and the class key source to the level cook processor (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129
@@ -75,11 +76,13 @@ public sealed class CommandletHost : ModuleRules
         // DialogueTools (Developer): the dialogue-script-export and dialogue-script-import commands (Docs/Design/AudioSystem section 3.59.5).
         // UiWidget, UiScreens and UiWorld come from the Sandbox game HUD (Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md section 51.5);
         // UiWidget is also an asset type module (WidgetAsset). UiSampleContent (Developer): the ui-sample-content command that writes the
-        // Sandbox HUD widget asset. UiInventorySampleTools (plugin UiInventorySample enabled by the Commandlet target): the ui-inventory-content
+        // Sandbox HUD widget asset and the ui-gallery-content command that writes the font sample of the UiDemo gallery (Docs/Design/Font
+        // section 14.7) and the engine-font-content command that writes the default font assets of the engine (section 15.3). UiInventorySampleTools (plugin UiInventorySample enabled by the Commandlet target): the ui-inventory-content
         // command that writes the inventory sample screen (Docs/Design/UiToolkit/53-Ut6Completion/53.07-Uh3Design.ko.md section 53.7.5 item 6 c).
         // UiConversationSampleTools (plugin UiConversationSample): the ui-conversation-content command that writes the dialogue and chat samples
         // (53.09-Uh4Design.ko.md section 53.9.5 item 17).
         // UiWindowHost comes from the Sandbox --engine window accessibility (WindowAccessibility, 53.14-Uh9Design.ko.md); it registers no shader types.
+        // GameFonts comes from the Sandbox game UI (the font service of the game, Docs/Design/Font section 15.6); it registers no shader types.
         // WorldStreaming and WorldSave come from the Sandbox game (Docs/Design/WorldStreaming section 4.1, Docs/Design/SaveGame.ko.md
         // section 7); they register no shader types.
         // ProceduralMesh, DynamicMeshFramework: levels that hold a ProceduralMeshComponent or a DynamicMeshComponent cook with its type
@@ -94,7 +97,7 @@ public sealed class CommandletHost : ModuleRules
         PublicDependencies = ["Core", "Launch", "Projects", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation", "AnimationDebug",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
-            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "GameplayAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "ScriptModules", "Prefab", "PrefabEditor", "ProceduralMesh", "DynamicMeshFramework", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "Abilities", "AbilitiesCook", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameFeaturesCook", "GameplayInteractions", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "Material", "MaterialCook",
-            "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "UiWindowHost", "SubtitleUi", "UiSampleContent", "UiInventorySampleTools", "UiConversationSampleTools", "UiAssetTools", "NetCommandlets", "IgnisCommandlets", "LevelMeshBatchingCommandlets", "PoseRetargetCommandlets"]
+            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "GameplayAudio", "AudioAssets", "AudioTools", "DialogueTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "FontTools", "TextLayoutBackend", "LevelAssets", "LevelAssetsEditor", "ScriptLevelHooks", "ScriptModules", "Prefab", "PrefabEditor", "ProceduralMesh", "DynamicMeshFramework", "Terrain", "StaticLighting", "StaticLightingWorld", "StaticLightingCook", "Abilities", "AbilitiesCook", "AbilityCues", "AbilityFeatures", "GameFeatures", "GameFeaturesCook", "GameplayInteractions", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "WorldSave", "WorldStreaming", "Material", "MaterialCook",
+            "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools", "UiWidget", "UiScreens", "UiWorld", "UiWindowHost", "GameFonts", "SubtitleUi", "UiSampleContent", "UiInventorySampleTools", "UiConversationSampleTools", "UiAssetTools", "NetCommandlets", "IgnisCommandlets", "LevelMeshBatchingCommandlets", "PoseRetargetCommandlets"]
     };
 }

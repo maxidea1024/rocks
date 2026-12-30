@@ -1,0 +1,50 @@
+// 보간 초기화 CS다(엔진 셰이더 타입 FrameInterpolationSetupCompute — Docs/Design/Renderer 57.5절 FG2, FidelityFX
+// v1.1.4 ffx_frameinterpolation_setup_pass.hlsl). 이력을 비운 뒤의 프레임 수를 하나 올리고, optical flow가 최근 네
+// 프레임 안에 장면 바뀜을 보았으면 0으로 되돌린다. 나머지 지우기는 그래프가 한다. 묶음 하나만 돌린다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationSetupParameters.rsh"
+
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+// 최근 판정 bit의 칸과 범위다(C++ OpticalFlowSceneChangeHistorySlot·HistoryMask).
+static const int InterpolationSceneChangeHistorySlot = 1;
+static const uint InterpolationSceneChangeHistoryMask = 0xfu;
+
+FfxBoolean HasSceneChanged() {
+    const uint history = interpolationSceneChange.Load(int3(InterpolationSceneChangeHistorySlot, 0, 0));
+    return (history & InterpolationSceneChangeHistoryMask) != 0u;
+}
+
+FfxUInt32 RWLoadCounter(FfxInt32 index) {
+    return interpolationFrameCountTarget[int2(0, 0)];
+}
+
+void StoreCounter(FfxInt32 index, FfxUInt32 value) {
+    if (index == COUNTER_FRAME_INDEX_SINCE_LAST_RESET) {
+        interpolationFrameCountTarget[int2(0, 0)] = value;
+    }
+}
+
+// field는 그래프가 통째로 지웠고 가림 마스크는 뒤의 pass가 모두 쓴다.
+void StoreGameMotionVectorFieldX(FfxInt32x2 position, FfxUInt32 value) {
+}
+
+void StoreGameMotionVectorFieldY(FfxInt32x2 position, FfxUInt32 value) {
+}
+
+void StoreOpticalflowMotionVectorFieldX(FfxInt32x2 position, FfxUInt32 value) {
+}
+
+void StoreOpticalflowMotionVectorFieldY(FfxInt32x2 position, FfxUInt32 value) {
+}
+
+void StoreDisocclusionMask(FfxInt32x2 position, FfxFloat32x2 value) {
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/frameinterpolation/ffx_frameinterpolation_setup.h"
+
+[numthreads(1, 1, 1)]
+void FrameInterpolationSetupCompute(uint3 id : SV_DispatchThreadID) {
+    setupFrameinterpolationResources(int2(id.xy));
+}

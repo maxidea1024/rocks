@@ -56,6 +56,7 @@
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::editor {
 
@@ -96,7 +97,6 @@ constexpr TextLiteral BlendInstanceCreateMenuText =
 constexpr TextLiteral FunctionInstanceCreateMenuToolTip =
     Loc("MaterialEditor.FunctionInstance.CreateMenuToolTip",
         "Creates a parameterized function using this function as a base.");
-constexpr TextLiteral InstanceApplyText = Loc("MaterialEditor.Commands.Apply", "Apply");
 constexpr TextLiteral InstanceApplyToolTip =
     Loc("MaterialEditor.FunctionInstance.ApplyToolTip",
         "Apply the changes to the materials that use this function instance");
@@ -270,7 +270,7 @@ Result<void> MaterialInstanceRegistration::RegisterCommands(const ModuleLease& l
         }
 
         if (auto added =
-                made.Value()->Add(MaterialInstanceEditorApplyCommand, InstanceApplyText,
+                made.Value()->Add(MaterialInstanceEditorApplyCommand, ui::CommonText::Apply,
                                   InstanceApplyToolTip, ui::CommandChords{}, InstanceEditorText);
             !added) {
             return added;

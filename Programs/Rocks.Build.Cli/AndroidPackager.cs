@@ -32,10 +32,11 @@ internal static class AndroidPackager
     /// 링크된 <paramref name="library"/>를 APK로 묶어 <c>bin/&lt;module&gt;.apk</c>를 쓰고 그 경로를 돌려준다. <paramref name="abi"/>는 Rocks ABI
     /// 이름(arm64·x86_64), <paramref name="minimumApi"/>는 Toolchain의 Android API다. <paramref name="javaDirectories"/>는 이 프로그램이
     /// 링크하는 모듈의 <see cref="NativeModuleInput.AndroidJavaDirectory"/>, <paramref name="localizationDirectory"/>는 앱 이름의 번역을
-    /// 읽을 번역 폴더다. SDK·JDK가 없으면 <see cref="FileNotFoundException"/>이다.
+    /// 읽을 번역 폴더다. <paramref name="notices"/>는 <c>assets/</c>에 넣을 서드파티 고지 파일이다(없으면 null). SDK·JDK가 없으면 <see cref="FileNotFoundException"/>이다.
     /// </summary>
     public static async Task<string> PackageAsync(NativeModuleInput module, string library, IReadOnlyList<string> javaDirectories, string output,
-        string localizationDirectory, string abi, int minimumApi, NativeConfiguration configuration, CancellationToken cancellationToken)
+        string localizationDirectory, string abi, int minimumApi, NativeConfiguration configuration, string? notices,
+        CancellationToken cancellationToken)
     {
         AndroidPackage package = module.AndroidPackage ?? throw new ArgumentException($"Module {module.Name} has no AndroidPackage.");
         AndroidTools tools = FindTools();
@@ -50,7 +51,6 @@ internal static class AndroidPackager
         File.Delete(aligned);
 
         // NativeActivity가 APK 안의 .so를 바로 mmap하도록(extractNativeLibs=false) 비압축으로 넣는다.
-        // assets/는 비압축으로 넣는다(AAsset을 fd·오프셋으로도 읽을 수 있게 — AndroidPlatform 7절).
         using (ZipArchive archive = ZipFile.Open(unaligned, ZipArchiveMode.Update))
         {
             archive.CreateEntryFromFile(library, "lib/" + AndroidAbiDirectory(abi) + "/" + AndroidPackage.LibraryFileName(module.Name),
@@ -60,14 +60,7 @@ internal static class AndroidPackager
                 archive.CreateEntryFromFile(dex, Path.GetFileName(dex), CompressionLevel.NoCompression);
             }
 
-            if (package.AssetsDirectory is string assets && Directory.Exists(assets))
-            {
-                foreach (string file in Directory.GetFiles(assets, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
-                {
-                    string relative = Path.GetRelativePath(assets, file).Replace('\\', '/');
-                    archive.CreateEntryFromFile(file, "assets/" + relative, CompressionLevel.NoCompression);
-                }
-            }
+            AddAssets(archive, package.AssetsDirectory, notices);
         }
 
         await RunAsync(Path.Combine(buildTools, Tool("zipalign")), ["-P", PageAlignmentKilobytes, "-f", ZipAlignment, unaligned, aligned],
@@ -80,6 +73,30 @@ internal static class AndroidPackager
         await RunAsync(java, ["-jar", apksigner, "sign", "--ks", keystore, "--ks-pass", "pass:" + DebugKeystorePassword,
             "--key-pass", "pass:" + DebugKeystorePassword, "--ks-key-alias", DebugKeyAlias, "--out", apk, aligned], work, null, cancellationToken);
         return apk;
+    }
+
+    // assets/는 비압축으로 넣는다(AAsset을 fd·오프셋으로도 읽을 수 있게 — AndroidPlatform 7절).
+    internal static void AddAssets(ZipArchive archive, string? assets, string? notices)
+    {
+        if (assets is not null && Directory.Exists(assets))
+        {
+            foreach (string file in Directory.GetFiles(assets, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            {
+                string relative = Path.GetRelativePath(assets, file).Replace('\\', '/');
+                archive.CreateEntryFromFile(file, "assets/" + relative, CompressionLevel.NoCompression);
+            }
+        }
+
+        if (notices is not null)
+        {
+            // APK는 같은 이름의 항목 둘을 받지만 앱은 하나만 읽는다. iOS 번들처럼 겹치는 자료를 거부한다.
+            if (assets is not null && File.Exists(Path.Combine(assets, ThirdPartyNotices.FileName)))
+            {
+                throw new IOException($"The app assets already contain {ThirdPartyNotices.FileName}, which the build writes: {assets}");
+            }
+
+            archive.CreateEntryFromFile(notices, "assets/" + ThirdPartyNotices.FileName, CompressionLevel.NoCompression);
+        }
     }
 
     /// <summary>

@@ -60,8 +60,40 @@ Result<void> AccessibleTextWriter::MeasureCharacters(const TextLabel& label,
     return Result<void>::Success();
 }
 
+Result<void> AccessibleTextWriter::AddPendingText(StringView text) noexcept {
+    auto points = text.TryCodePoints();
+    if (!points) {
+        return Result<void>::Failure(points.Error());
+    }
+
+    if (auto started = BeginLine({}); !started) {
+        return started;
+    }
+
+    for (auto it = points.Value().begin(); it != points.Value().end();) {
+        const usize begin = static_cast<usize>(it.Position() - text.Data());
+        const bool newline = *it == U'\n';
+        ++it;
+        const usize end = static_cast<usize>(it.Position() - text.Data());
+        auto added = AddCharacter(text.SliceBytes(begin, end - begin), {});
+        if (added && newline) {
+            added = BeginLine({});
+        }
+
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> AccessibleTextWriter::AddLabel(const TextLabel& label) noexcept {
     const StringView text = label.GetText();
+    if (label.IsTextPending()) {
+        return AddPendingText(text);
+    }
+
     const Span<const text::TextCluster> clusters = label.ShapedClusters();
     const Span<const text::TextLine> lines = label.Layout().Lines();
     Array<Interval<float>> spans(allocator_);

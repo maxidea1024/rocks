@@ -83,6 +83,12 @@
     "AssetKind.FloatCurveAsset": {
       "source": "Float Curve"
     },
+    "AssetKind.Font": {
+      "source": "Font"
+    },
+    "AssetKind.FontFace": {
+      "source": "Font Face"
+    },
     "AssetKind.LevelAsset": {
       "source": "Level"
     },
@@ -340,9 +346,6 @@
     },
     "Shell.AssetSource.StartFailed": {
       "source": "The editor asset source could not start. Tryout runs without assets."
-    },
-    "Shell.Autosave.Cancel": {
-      "source": "Cancel"
     },
     "Shell.Autosave.CancelTip": {
       "source": "Postpone Autosave"
@@ -827,9 +830,6 @@
     "Shell.MessageLog.Category": {
       "source": "Category",
       "note": "Heading of the message log list."
-    },
-    "Shell.MessageLog.Copy": {
-      "source": "Copy"
     },
     "Shell.MessageLog.Empty": {
       "source": "No message logs are registered."

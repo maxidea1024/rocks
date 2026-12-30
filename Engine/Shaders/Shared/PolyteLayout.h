@@ -13,13 +13,17 @@ namespace rocks::polyte_layout {
 #define ROCKS_POLYTE_CONSTANT inline constexpr rocks::uint32
 #endif
 
-ROCKS_POLYTE_CONSTANT PolyteLayoutVersion = 2u;
+ROCKS_POLYTE_CONSTANT PolyteLayoutVersion = 3u;
 
 // ---- 한도 ----
 // 정점 번호와 삼각형 번호는 cluster 안에서 센다.
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxTriangles = 128u;
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxVertices = 256u;
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxUvChannels = 8u;
+// voxel cluster 하나의 brick과 voxel 수, 축마다의 brick 자리의 폭이다(10.4절).
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxBricks = 128u;
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxVoxels = 1024u;
+ROCKS_POLYTE_CONSTANT PolyteLayoutMaxBrickPlace = 65535u;
 // 위치는 축마다 이 bit 수 이하다(셋을 더해 uint 둘에 든다).
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxPositionBits = 21u;
 ROCKS_POLYTE_CONSTANT PolyteLayoutMaxNormalBits = 15u;
@@ -44,13 +48,20 @@ ROCKS_POLYTE_CONSTANT PolytePageHeaderWords = 4u;
 ROCKS_POLYTE_CONSTANT PolyteClusterWords = 24u;
 // page 처음부터 센 word 자리는 모두 15 bit다.
 ROCKS_POLYTE_CONSTANT PolyteOffsetMask = 32767u;
-// 0: 위치 자리(0) | 정점 수 − 1(15) | UV 채널 수(23) | tangent 있음(27)
+// 0: 위치 자리(0) | 정점 수 − 1(15) | UV 채널 수(23) | tangent 있음(27) | voxel cluster(28) | 법선의 흩어짐
+// 있음(29) | 가림 있음(30)
+// voxel cluster(28)는 정점 대신 voxel, 삼각형 대신 brick을 담는다: 위치 자리는 brick 자료의 자리이고 정점 수는
+// 0, 1의 삼각형 수는 brick 수, 1의 색인 자리는 voxel 수, 4–6은 brick 자리의 최솟값(voxel 칸), 7의 위치 bit
+// 수와 정밀도는 0, 10–11의 구간은 brick을 센다.
 ROCKS_POLYTE_CONSTANT PolyteClusterVertexWord = 0u;
 ROCKS_POLYTE_CONSTANT PolyteVertexCountShift = 15u;
 ROCKS_POLYTE_CONSTANT PolyteVertexCountMask = 255u;
 ROCKS_POLYTE_CONSTANT PolyteUvChannelsShift = 23u;
 ROCKS_POLYTE_CONSTANT PolyteUvChannelsMask = 15u;
 ROCKS_POLYTE_CONSTANT PolyteHasTangents = 1u << 27u;
+ROCKS_POLYTE_CONSTANT PolyteVoxels = 1u << 28u;
+ROCKS_POLYTE_CONSTANT PolyteVoxelRoughness = 1u << 29u;
+ROCKS_POLYTE_CONSTANT PolyteVoxelCoverage = 1u << 30u;
 // 1: 색인 자리(0) | 삼각형 수 − 1(15) | 단계(22) | 본의 수(27, 스킨 자료가 있는데 0이면 본이 너무 많다)
 ROCKS_POLYTE_CONSTANT PolyteClusterTriangleWord = 1u;
 ROCKS_POLYTE_CONSTANT PolyteTriangleCountShift = 15u;
@@ -131,7 +142,20 @@ ROCKS_POLYTE_CONSTANT PolyteTriangleBaseBits = 8u;
 ROCKS_POLYTE_CONSTANT PolyteTriangleDeltaBits = 5u;
 // 정점은 처음 쓰는 차례로 번호를 매기고, 삼각형은 그때까지 쓴 가장 큰 번호에서 이 창 안에 있는 정점만 쓴다.
 ROCKS_POLYTE_CONSTANT PolyteVertexWindow = 32u;
-// 정점 속성의 차례: 법선 x·y, tangent 각, 쌍법선 부호(1이면 −), 색 RGBA, 채널마다 U·V다.
+// brick 자료: voxel 한 변(cm, float) 하나 뒤에 brick마다 uint 넷이다 — 채운 칸(칸 번호는 x + 4·y + 16·z) 둘,
+// x(0) | y(16), z(0) | 축마다의 칸 수 − 1(16, 2 bit씩) | 첫 voxel 번호(22). 자리는 머리의 최솟값에서 센 voxel
+// 칸이다. 칸의 voxel 번호는 첫 번호 + 그보다 앞에 채운 칸의 수다.
+ROCKS_POLYTE_CONSTANT PolyteBrickHeaderWords = 1u;
+ROCKS_POLYTE_CONSTANT PolyteBrickWords = 4u;
+ROCKS_POLYTE_CONSTANT PolyteBrickPlaceMask = 65535u;
+ROCKS_POLYTE_CONSTANT PolyteBrickPlaceShift = 16u;
+ROCKS_POLYTE_CONSTANT PolyteBrickSizeShift = 16u;
+ROCKS_POLYTE_CONSTANT PolyteBrickSizeBits = 2u;
+ROCKS_POLYTE_CONSTANT PolyteBrickSizeMask = 3u;
+ROCKS_POLYTE_CONSTANT PolyteBrickFirstVoxelShift = 22u;
+// 정점 속성의 차례: 법선 x·y, tangent 각, 쌍법선 부호(1이면 −), 색 RGBA, 채널마다 U·V, voxel이면 법선의 흩어짐과
+// 가림(있을 때만 8 bit씩)이다.
+ROCKS_POLYTE_CONSTANT PolyteVoxelShapeBits = 8u;
 // UV 범위: 채널마다 uint 둘(U, V)이고 최솟값(0) | 차이의 bit 수(20) | 속성 안 bit 자리의 조각(25)다.
 // U에 자리의 아래 7 bit, V에 위 2 bit를 적는다.
 ROCKS_POLYTE_CONSTANT PolyteUvValueBits = 20u;
@@ -146,6 +170,7 @@ ROCKS_POLYTE_CONSTANT PolyteUvMantissaBits = 14u;
 ROCKS_POLYTE_CONSTANT PolyteUvSignShift = 19u;
 // 스킨 자료: cluster가 쓰는 본의 번호(word마다 둘, 작은 것이 하위, 오름차순), 그다음 정점마다의 영향이다. 영향은
 // 본 번호와 가중치이고 가중치가 큰 것부터다. 한 정점의 가중치 합은 2^bit 수 − 1이다. 쓰지 않는 칸은 0이다.
+// voxel cluster에서는 정점이 아니라 brick마다 영향 하나다.
 ROCKS_POLYTE_CONSTANT PolyteBonesPerWord = 2u;
 ROCKS_POLYTE_CONSTANT PolyteBoneListShift = 16u;
 ROCKS_POLYTE_CONSTANT PolyteBoneListMask = 65535u;
@@ -222,6 +247,9 @@ ROCKS_SHADER_STATIC_ASSERT(PolyteStreamingPageWords <= PolyteOffsetMask + 1u,
 ROCKS_SHADER_STATIC_ASSERT(PolyteTriangleBits ==
                                PolyteTriangleBaseBits + PolyteTriangleDeltaBits * 2u,
                            "a triangle is one base and two deltas");
+
+ROCKS_SHADER_STATIC_ASSERT(PolyteLayoutMaxVoxels == 1u << (32u - PolyteBrickFirstVoxelShift),
+                           "a brick must be able to name every voxel of its cluster");
 
 #undef ROCKS_POLYTE_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)

@@ -52,7 +52,10 @@ public static partial class PolicyChecks
         "Core/Source/Runtime/PlatformBase/Private/Win64/CrashHelper.h",
         "Core/Source/Runtime/ReflectionText/Private/TextAssignInternal.h",
         "Engine/Plugins/Importers/UnrealExchange/Source/UnrealExchange/Private/ExchangeFieldReader.h",
+        "Engine/Source/Developer/AssetDatabase/Private/AssetImportCompanionPath.h",
         "Engine/Source/Developer/AssetDatabase/Private/AssetImportInspect.h",
+        // 시험이 하위 face의 entry 이름 규칙을 직접 본다(Font 14.4절).
+        "Engine/Source/Developer/FontTools/Private/FontEntryNames.h",
         "Engine/Source/Developer/SparksTools/Private/DapFollowedProcesses.h",
         "Engine/Source/Developer/TerrainTools/Private/Spline/TerrainSplineRaster.h",
         "Engine/Source/Developer/TerrainTools/Private/Spline/TerrainSplineSockets.h",
@@ -428,6 +431,8 @@ public static partial class PolicyChecks
         "Engine/Source/Editor/EditorBackend/Private/Tryout/TryoutCellSource.h",
         // 시험이 라이트맵 항목의 깊은 복사를 직접 돌린다.
         "Engine/Source/Runtime/StaticLightingWorld/Private/LevelLightingCopy.h",
+        // 시험이 typeface 이름 테이블을 따로 만들어 가득 찬 때를 본다(UiToolkit 53.21.3절).
+        "Engine/Source/Runtime/UiCore/Private/Styles/TypefaceNameTable.h",
         "Engine/Source/Runtime/UiFramework/Private/Text/Markdown/Md4cFaults.h",
         // 시험이 에셋을 만들지 않고 파일 해석과 메시 변환만 직접 본다(GltfDocumentTests·GltfGeometryTests·UsdGeometryTests).
         "Engine/Plugins/Importers/GltfImporter/Source/GltfImporter/Private/GltfDocument.h",

@@ -1,14 +1,20 @@
-// 픽셀을 덮는 Polyte 삼각형을 센다(엔진 셰이더 타입 PolyteOverdrawVertex·PolyteOverdrawPixel — Docs/Design/Polyte
-// 6.5.1절). 인스턴스 하나가 고른 cluster 하나이고, 더하기 blend로 1씩 쌓는다. 깊이는 보지 않는다.
+// 픽셀을 덮는 Polyte 삼각형과 brick을 센다(엔진 셰이더 타입 PolyteOverdrawVertex·PolyteOverdrawPixel·
+// PolyteOverdrawVoxelVertex·PolyteOverdrawVoxelPixel — Docs/Design/Polyte 6.5.1절). 인스턴스 하나가 고른 cluster 하나이고,
+// 더하기 blend로 1씩 쌓는다. 깊이는 보지 않는다. voxel 쪽은 맞은 brick마다 1이다.
+#include "/Engine/Private/Polyte/PolyteRasterBrickQuad.rsh"
 #include "/Engine/Private/Polyte/PolyteRasterCorner.rsh"
+
+// 인스턴스의 보이는 목록 자리다. 목록의 앞은 소프트웨어, 뒤는 하드웨어로 그린 cluster다.
+uint PolyteOverdrawPlace(uint instanceId) {
+    const uint front = polyteStateRead.Load(PolyteStateSoftware * 4u);
+    const uint capacity = PolyteRaster.polyteRasterSize.z;
+    return instanceId < front ? instanceId : capacity - 1u - (instanceId - front);
+}
 
 void PolyteOverdrawVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
                           out float4 position : SV_Position, out nointerpolation uint side : TEXCOORD0) {
-    // 목록의 앞은 소프트웨어, 뒤는 하드웨어로 그린 cluster다.
-    const uint front = polyteStateRead.Load(PolyteStateSoftware * 4u);
-    const uint capacity = PolyteRaster.polyteRasterSize.z;
-    const uint visible = instanceId < front ? instanceId : capacity - 1u - (instanceId - front);
-    const PolyteRasterCorner corner = LoadPolyteRasterCorner(visible, vertexId, PolyteSectionHidden);
+    const PolyteRasterCorner corner =
+        LoadPolyteRasterCorner(PolyteOverdrawPlace(instanceId), vertexId, PolyteSectionHidden);
     position = corner.position;
     side = corner.side;
 }
@@ -16,6 +22,21 @@ void PolyteOverdrawVertex(uint vertexId : SV_VertexID, uint instanceId : SV_Inst
 float PolyteOverdrawPixel(float4 position : SV_Position, nointerpolation uint side : TEXCOORD0,
                           bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
     if (PolyteIsCulledSide(side, isFrontFace)) {
+        discard;
+    }
+
+    return 1.0;
+}
+
+void PolyteOverdrawVoxelVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
+                               out float4 position : SV_Position, out PolyteVoxelVaryings varyings) {
+    const PolyteVoxelCorner corner = LoadPolyteVoxelCorner(PolyteOverdrawPlace(instanceId), vertexId);
+    position = corner.position;
+    varyings = corner.varyings;
+}
+
+float PolyteOverdrawVoxelPixel(float4 position : SV_Position, PolyteVoxelVaryings varyings) : SV_Target0 {
+    if (TracePolyteVoxelCorner(varyings, uint2(position.xy)) < 0.0) {
         discard;
     }
 
