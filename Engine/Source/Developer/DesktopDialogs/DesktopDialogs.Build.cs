@@ -22,13 +22,17 @@ public sealed class DesktopDialogs : EngineModuleRules
     {
         string backend = $"{ModuleDirectory}/Private";
         bool windows = context.Platform == NativePlatform.Windows;
+        bool mac = context.Platform == NativePlatform.MacOS;
+        string platformDirectory = windows ? "Win64" : mac ? "Mac" : "Unsupported";
         NativeModuleInput input = base.Configure(context);
         return input with
         {
-            Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/Common", windows ? $"{backend}/Win64" : $"{backend}/Unsupported")],
+            Sources = [ModuleEntrySource(context), .. context.Sources($"{backend}/Common", $"{backend}/{platformDirectory}")],
             // ole32 and uuid create the dialog through COM (CoCreateInstance, CLSID_FileOpenDialog); shell32 turns the start folder into a
             // shell item (SHCreateItemFromParsingName).
-            SystemLibraries = windows ? ["ole32", "uuid", "shell32"] : []
+            SystemLibraries = windows ? ["ole32", "uuid", "shell32"] : [],
+            // Cocoa holds NSOpenPanel and NSSavePanel; UniformTypeIdentifiers turns filter extensions into content types.
+            Frameworks = mac ? ["Cocoa", "UniformTypeIdentifiers"] : []
         };
     }
 }

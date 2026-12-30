@@ -133,34 +133,26 @@ TEST(SourceCodeLauncher_RejectsBadLaunches) {
     }
 }
 
-// 실행 중 Visual Studio 열기는 원천을 COM 전에 본다(Visual Studio가 돌지 않아도 같다). Windows 밖은
-// Unsupported다.
+// 실행 중 Visual Studio 열기는 원천을 먼저 본다(Visual Studio가 돌지 않거나 없는 플랫폼도 같다).
 TEST(SourceCodeLauncher_RunningVisualStudioChecksTheSourceFirst) {
     SystemAllocator allocator;
     PlatformSourceCodeLauncher launcher(allocator);
     const auto missing = launcher.OpenInRunningVisualStudio(MissingLauncherSource, 1, 1);
     const auto folder = launcher.OpenInRunningVisualStudio(LauncherFolderPath, 1, 1);
     const auto empty = launcher.OpenInRunningVisualStudio("", 1, 1);
-    if (!ROCKS_PLATFORM_WINDOWS) {
-        CHECK(LauncherErrorOf(missing) == ErrorCode::Unsupported);
-        CHECK(LauncherErrorOf(folder) == ErrorCode::Unsupported);
-        CHECK(LauncherErrorOf(empty) == ErrorCode::Unsupported);
-        return;
-    }
-
     CHECK(LauncherErrorOf(missing) == ErrorCode::NotFound);
     CHECK(LauncherErrorOf(folder) == ErrorCode::InvalidArgument);
     CHECK(LauncherErrorOf(empty) == ErrorCode::InvalidArgument);
 }
 
-// 찾기는 설치 여부에 따른다: 찾으면 그 파일이 있고, 못 찾으면 NotFound다. Windows 밖은
-// Unsupported다.
+// 찾기는 설치 여부에 따른다: 찾으면 그 파일이 있고, 못 찾으면 NotFound다. Windows·macOS
+// 밖은 Unsupported다.
 TEST(SourceCodeLauncher_FindsAnExistingCodeOrNothing) {
     SystemAllocator allocator;
     PlatformSourceCodeLauncher launcher(allocator);
     String executable(allocator);
     const auto found = launcher.FindVisualStudioCode(executable);
-    if (!ROCKS_PLATFORM_WINDOWS) {
+    if (!ROCKS_PLATFORM_WINDOWS && !ROCKS_PLATFORM_MAC) {
         CHECK(LauncherErrorOf(found) == ErrorCode::Unsupported);
         return;
     }

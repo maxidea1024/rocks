@@ -84,10 +84,10 @@ public:
 
 // 이 플랫폼의 진짜 실행기다. Windows는 레지스트리 HKCU, 없으면 HKLM의
 // SOFTWARE\Classes\Applications\Code.exe\shell\open\command 기본 값에서 VS Code를, vswhere로
-// Visual Studio를 찾고, 실행 중인 Visual Studio는 COM(ROT의 DTE)으로 부른다. 다른 플랫폼의 찾기와
-// Visual Studio는 Unsupported다(Mac은 확인 단계, Linux는 플랫폼 층이 생길 때). 상태가 없어 아무
-// 스레드에서나 만들 수 있다. allocator는 레지스트리 값·vswhere 출력을 읽는 임시 버퍼에 쓰고 이
-// 객체보다 오래 살아야 한다.
+// Visual Studio를 찾고, 실행 중인 Visual Studio는 COM(ROT의 DTE)으로 부른다. macOS는 bundle
+// identifier com.microsoft.VSCode로 VS Code를 찾는다. 다른 플랫폼의 찾기와 Windows 밖의 Visual
+// Studio는 Unsupported다(Linux는 플랫폼 층이 생길 때). 상태가 없어 아무 스레드에서나 만들 수 있다.
+// allocator는 레지스트리 값·vswhere 출력을 읽는 임시 버퍼에 쓰고 이 객체보다 오래 살아야 한다.
 class ROCKS_SOURCECODEACCESS_API PlatformSourceCodeLauncher final : public SourceCodeLauncher {
 public:
     // Launch가 넘길 수 있는 인자 수의 상한이다(VS Code 줄 열기는 셋을 쓴다).
