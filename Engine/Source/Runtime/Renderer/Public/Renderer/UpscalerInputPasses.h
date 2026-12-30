@@ -55,6 +55,9 @@ public:
         IntVec2 renderSize;
         // 장면 텍스처 크기다(mask 크기 — 쓰기는 rectMin을 더한 자리).
         IntVec2 extent;
+        // 반투명이 바꾼 화소에 쓰는 값(0–1)이다. 기본은 FSR이 쓰는 값이다. mask의 뜻은
+        // 업스케일러마다 다르다.
+        float reactiveValue = 0.9f;
     };
 
     // allocator는 자원 지도가 쓴다(이 객체보다 오래 산다).

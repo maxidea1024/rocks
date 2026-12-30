@@ -195,8 +195,8 @@ macOS의 Metal 장치에서 Apple MetalFX temporal scaler를 외부 업스케일
 3. **UP6c 어댑터.** 플러그인 `Engine/Plugins/Runtime/AppleMetalFX`(macOS만, 기본 꺼짐)다. 시스템 framework라 SDK를 받지 않는다.
    - 지원: `supportsDevice:`가 거짓이면 쓸 수 없다. 최대 배율은 macOS 14부터 `supportedInputContentMaxScaleForDevice:`이고 macOS 13은 2로 본다.
    - 입력: 문서가 입력 텍스처 크기 = `inputWidth`·`inputHeight`를 요구한다. 장면 텍스처가 더 크거나 view 원점이 (0, 0)이 아니면 어댑터 텍스처로 옮긴다. 장면 깊이는 `Depth32Float_Stencil8`이라 깊이만 버퍼를 거쳐 `Depth32Float`로 옮긴다. 노출은 1×1 `R16Float`만 받으므로 compute로 옮긴다.
-   - 값: 역 Z, 자동 노출 끔, `preExposure`는 장면 색에 이미 곱한 값이다. motion은 현재 → 이전 render 화소다. jitter는 화소 중심 − 표본 자리라 Rocks jitter와 같은 값이다(WWDC22의 예에서 유도했다 — 정지 장면 수렴으로 확인한다).
-   - 반응 mask는 macOS 14.4부터 쓴다. 알파 전파와 직교 투영은 문서가 약속하지 않아 받지 않는다.
+   - 값: 역 Z, 자동 노출 끔, `preExposure`는 장면 색에 이미 곱한 값이다. motion은 현재 → 이전 render 화소다. jitter는 화소 중심 − 표본 자리라 Rocks jitter와 같은 값이다(WWDC22의 예에서 유도했고 Apple M5 Pro에서 확인했다 — x나 y의 부호를 뒤집으면 정지 화면이 그 축으로 1화소 밀린다).
+   - 반응 mask는 macOS 14.4부터 쓴다. 엔진이 만드는 mask의 값은 0.25다(`ReactiveInputs::reactiveValue`, 다른 업스케일러는 FSR의 0.9). MetalFX는 1을 "이력을 무시한다"로 읽어 0.9이면 정지 화면에서도 반투명 윤곽이 깨지고 깜박인다. 알파 전파와 직교 투영은 문서가 약속하지 않아 받지 않는다.
    - scaler는 render 크기·출력 크기·형식·mask 여부가 바뀌면 다시 만든다. command buffer가 기록한 객체를 붙들므로 fence를 기다리지 않고 놓는다.
 4. **시험.** 단위: 방식 이름·비율 표·CVar 범위·등록부. Sandbox native interop 자체 시험이 Metal에서도 돈다. MetalFX 그림(정지 장면 수렴, 움직임 잔상, 반투명)은 Apple silicon Mac에서 사람이 확인한다.
 

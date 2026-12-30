@@ -19,6 +19,10 @@ TraceScopeName MetalFXEvaluatePassName("Renderer.MetalFXEvaluate");
 
 // 출력은 렌더러 장면 색 형식이다(RendererSceneColorFormat — FSR·DLSS·XeSS와 같다).
 constexpr graphics::PixelFormat MetalFXOutputFormat = graphics::PixelFormat::RGBA16Float;
+// 반투명 화소의 반응 mask 값이다. MetalFX는 1을 "이력을 버린다"로 읽으므로 FSR 값(0.9)이면 정지
+// 화면에서도 반투명 윤곽이 render 해상도로 깨지고 깜박인다. 움직이는 반투명의 잔상을 줄일 만큼만
+// 준다.
+constexpr float MetalFXReactiveValue = 0.25f;
 // 장치에 물을 수 없는 macOS 13의 최대 배율이다.
 constexpr float MetalFXFallbackMaxScale = 2.0f;
 constexpr NSUInteger DepthTexelBytes = 4;
@@ -317,6 +321,7 @@ MetalFXUpscaler::AddPasses(render::RenderGraph& graph, render::PipelineCache& ca
             reactiveInputs.rectMin = inputs.colorRectMin;
             reactiveInputs.renderSize = inputs.renderSize;
             reactiveInputs.extent = inputs.colorExtent;
+            reactiveInputs.reactiveValue = MetalFXReactiveValue;
             auto made = inputPasses_.AddReactiveMask(graph, cache, set, reactiveInputs);
             if (!made) {
                 return ResultType::Failure(made.Error());
