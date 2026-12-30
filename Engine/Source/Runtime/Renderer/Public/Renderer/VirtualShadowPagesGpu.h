@@ -9,8 +9,8 @@
 #include <RenderBase/RenderHandle.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/PostShaderPass.h>
-#include <Renderer/ReadbackRing.h>
 #include <Renderer/SceneGpuFrame.h>
+#include <Renderer/StatsBoard.h>
 #include <Renderer/VirtualShadowPageRun.h>
 
 namespace rocks::graphics {
@@ -190,11 +190,6 @@ private:
         const VirtualShadowPageConstants* constants = nullptr;
     };
 
-    struct PendingStats {
-        uint32 poolPages = 0;
-        uint32 runs = 0;
-    };
-
     // 한 프레임이 어디까지 왔는가다.
     enum class Step : uint8 {
         Idle,
@@ -204,11 +199,9 @@ private:
 
     void ReleasePool(Array<RenderHandle>& retired) noexcept;
     Result<void> PreparePool(const SceneGpuFrame& frame) noexcept;
-    Result<void> CreateBoard(const SceneGpuFrame& frame) noexcept;
     Result<void> RecordRun(const SceneGpuFrame& frame,
                            Span<const VirtualShadowPageMark> marks) noexcept;
-    void ReadStats(const PendingStats& pending) noexcept;
-    void ReportFailure(const char* what, ErrorCode error) noexcept;
+    void ReadStats(uint32 poolPages, Span<const uint32> words) noexcept;
 
     Allocator* allocator_;
     Shaders shaders_;
@@ -236,16 +229,11 @@ private:
     GraphTexture depths_;
     GraphBufferView blocks_;
     GraphBufferView remaps_;
-    GraphTexture board_;
     GraphTextureView boardView_;
     Run run_;
 
-    // 통계의 readback이다.
-    RenderHandle boardHandle_;
-    PendingStats boardStats_;
-    SizedReadbackRing readback_;
-    PendingStats pendingStats_[ReadbackRingSize];
-    Array<uint32> words_;
+    // 통계의 판이다. capacity는 풀의 페이지 수, 줄은 실행이다.
+    StatsBoard board_;
     VirtualShadowPageStats stats_;
     bool overflowReported_ = false;
 };

@@ -19,6 +19,10 @@ struct PolyteShadowSphere {
     bool voxel = false;
     // 자리가 멀어서 float로 잃는 정밀도(cm)다.
     double slack = 0.0;
+    // 그려지지 않는 물체다. 어느 깊이에도 없어야 한다.
+    bool missing = false;
+    // 방향광의 맵에는 그리지 않는다.
+    bool localOnly = false;
 };
 
 // 견준 texel의 수다.
@@ -46,7 +50,7 @@ class PolyteShadowExpectation {
 public:
     static constexpr rocks::usize MaxSpheres = 16;
 
-    // spheres는 MaxSpheres개까지다. 이 맵에 닿지 않는 구는 뺀다.
+    // spheres는 MaxSpheres개까지다. 이 맵에 그리지 않거나 닿지 않는 구는 뺀다.
     PolyteShadowExpectation(const rocks::render::VirtualShadowMap& map, rocks::uint32 mip,
                             rocks::Span<const PolyteShadowSphere> spheres) noexcept;
 

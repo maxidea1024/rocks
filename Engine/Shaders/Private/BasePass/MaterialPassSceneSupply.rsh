@@ -32,6 +32,7 @@
 #include "/Engine/Shared/SceneSupplyLayout.h"
 // GBuffer 해독은 shading model 칸만 쓴다. GBuffer 인코딩 전체(Deferred/GBufferEncoding.rsh)는 ClearCoat 아래
 // 법선 설정을 기본값으로 정의해 버려 이 파일(생성 Material.rsh 앞)이 include하면 안 된다.
+#include "/Engine/Private/BasePass/MaterialPassView.rsh"
 #include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
 #include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
 #include "/Engine/Private/Translucency/SceneColorEncoding.rsh"
@@ -43,14 +44,14 @@
 
 // UE View.ScreenPositionScaleBias다: NDC → buffer UV = ndc × xy + wz.
 float4 MaterialPassScreenPositionScaleBias() {
-    return float4(renderSize.x * invBufferSize.x * 0.5, -renderSize.y * invBufferSize.y * 0.5,
-                  (renderSize.y * 0.5 + viewRectMin.y) * invBufferSize.y,
-                  (renderSize.x * 0.5 + viewRectMin.x) * invBufferSize.x);
+    return float4(MaterialPassRenderSize.x * invBufferSize.x * 0.5, -MaterialPassRenderSize.y * invBufferSize.y * 0.5,
+                  (MaterialPassRenderSize.y * 0.5 + MaterialPassViewRectMin.y) * invBufferSize.y,
+                  (MaterialPassRenderSize.x * 0.5 + MaterialPassViewRectMin.x) * invBufferSize.x);
 }
 
 // UE View.BufferBilinearUVMinMax다(view 사각형 안 texel 중심 범위).
 float4 MaterialPassBufferBilinearUvMinMax() {
-    return float4((viewRectMin + 0.5) * invBufferSize, (viewRectMin + renderSize - 0.5) * invBufferSize);
+    return float4((MaterialPassViewRectMin + 0.5) * invBufferSize, (MaterialPassViewRectMin + MaterialPassRenderSize - 0.5) * invBufferSize);
 }
 
 // UE ScreenAlignedPosition이다.
@@ -70,7 +71,7 @@ float2 MaterialPassScreenUvFromOffsetFractionOf(float4 screenPosition, float2 of
 
 // UE ViewportUVToBufferUV다(clamp 없음).
 float2 MaterialPassViewportUvToBufferUv(float2 viewportUv) {
-    return (viewportUv * renderSize + viewRectMin) * invBufferSize;
+    return (viewportUv * MaterialPassRenderSize + MaterialPassViewRectMin) * invBufferSize;
 }
 
 // UE ClampSceneTextureUV(비-PP 갈래)다.
@@ -359,7 +360,7 @@ float4 MaterialPassDBufferTextureLookupAt(float2 bufferUv, uint dbufferIndex) {
 #define MaterialPassSceneTextureClampUv(c, a0, a1) MaterialPassClampToBufferBilinear((a0))
 #define MaterialPassSceneTextureLookup(c, a0, a1, a2) MaterialPassSceneTextureLookupAt((a0), (uint)(a1), (a2))
 // UE GetSceneTextureViewSize(비-PP 갈래)다: (view 크기, 역수).
-#define MaterialPassSceneTextureViewSize(c, a0) float4(renderSize, invRenderSize)
+#define MaterialPassSceneTextureViewSize(c, a0) float4(MaterialPassRenderSize, MaterialPassInvRenderSize)
 // UE ClampSceneTextureUV(ViewportUVToBufferUV(uv), 0)다(28.7.2절 — DBuffer 노드의 좌표 입력).
 #define MaterialPassDBufferUvFromViewportUv(c, a0) \
     MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))

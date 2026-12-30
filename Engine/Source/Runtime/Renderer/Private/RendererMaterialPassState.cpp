@@ -241,7 +241,8 @@ void SetMaterialPassState(graphics::PipelineDesc& state,
     }
 
     state.drawConstantBytes = sizeof(MeshDrawConstants);
-    state.bindings = MeshPassBindingNames();
+    state.bindings = desc.pass == MeshPass::ShadowMaterial ? ShadowMaterialBindingNames()
+                                                           : MeshPassBindingNames();
     if (desc.pass == MeshPass::TranslucencyVolumeMark) {
         state.bindings.writableTextures[0] = TranslucencyVolumeMarkInnerName;
         state.bindings.writableTextures[1] = TranslucencyVolumeMarkOuterName;

@@ -1,0 +1,122 @@
+#pragma once
+
+#include "PolyteShadowExpectation.h"
+#include "PolyteTestRenderer.h"
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/RandomStream.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <RenderBase/ShaderParameters.h>
+#include <RenderBase/ShaderSet.h>
+#include <RenderBase/SharedConstantBindings.h>
+#include <Renderer/LightGridGpu.h>
+#include <Renderer/RenderView.h>
+#include <Renderer/SceneGpuFrame.h>
+#include <Renderer/VirtualShadowMapList.h>
+#include <Renderer/VirtualShadowPageRun.h>
+#include <Renderer/VirtualShadowPagesGpu.h>
+
+#if SANDBOX_POLYTE_BUILD
+namespace sandbox {
+
+enum VirtualShadowTestLight : rocks::uint32 {
+    VirtualShadowTestLamp,
+    VirtualShadowTestSpot,
+    VirtualShadowTestSun,
+    VirtualShadowTestLightCount
+};
+
+inline constexpr rocks::Vec3d VirtualShadowTestSunDirection{0.0, 0.6, -0.8};
+// 방향광의 가까운 면(512000 cm)보다 앞인 물체의 거리(cm)다.
+inline constexpr double VirtualShadowTestHighDistance = 600000.0;
+
+// 가상 그림자의 풀에 구를 그리는 GPU 시험의 무대다. 카메라, 광원 셋(점광원, spot, 방향광)의 맵,
+// 페이지 관리를 갖고, 구 둘레의 페이지를 임의로 요청한다. 그린 풀은 구의 식과 견준다. Polyte와 보통
+// 메시의 시험이 함께 쓴다. 구의 자리는 PolytePlace(0, 0)의 둘레다.
+//
+// 사용 예(프레임마다):
+//   ok = stage.BeginFrame(spheres);
+//   ok = ok && renderer.RunFrame([&](const render::SceneGpuFrame& frame) {
+//       const render::VirtualShadowPageBuffers* pages = stage.AddPages(frame);
+//       return pages != nullptr && AddDraws(frame, *pages) && stage.EndPages(frame);
+//   });
+//   if (ok) { stage.Compare(spheres, tally); }
+class VirtualShadowTestStage {
+public:
+    static constexpr rocks::uint32 PoolPages = rocks::render::VirtualShadowMinPages;
+
+    // log와 renderer는 무대보다 오래 산다.
+    VirtualShadowTestStage(PolyteTestLog& log, PolyteTestRenderer& renderer,
+                           rocks::Allocator& allocator) noexcept;
+
+    bool Open(rocks::render::ShaderSet& shaders) noexcept;
+
+    // 이 프레임의 맵, 요청, 화면 상수를 만든다. 요청은 프레임마다 다르고 풀에 모두 들어간다.
+    bool BeginFrame(rocks::Span<const PolyteShadowSphere> spheres) noexcept;
+
+    // 요청한 페이지를 준비한다. 결과는 이 그래프에서만 쓴다. 실패하면 null이다.
+    const rocks::render::VirtualShadowPageBuffers*
+    AddPages(const rocks::render::SceneGpuFrame& frame) noexcept;
+    bool EndPages(const rocks::render::SceneGpuFrame& frame) noexcept;
+
+    // 풀을 읽어 페이지마다 구의 깊이와 견준다. 그래프를 실행한 뒤, 프레임을 끝내기 전에 부른다.
+    void Compare(rocks::Span<const PolyteShadowSphere> spheres, PolyteShadowTally& tally) noexcept;
+
+    // 장치가 쓰던 자원을 회수 목록에 넣는다. 렌더러를 닫기 전에 부른다.
+    void Close() noexcept;
+
+    const rocks::render::RenderView& View() const noexcept {
+        return view_;
+    }
+
+    const rocks::render::SharedConstantBindings& Bindings() const noexcept {
+        return bindings_;
+    }
+
+    const rocks::render::LightGridPipelines& Scans() const noexcept {
+        return scans_;
+    }
+
+    const rocks::render::VirtualShadowMapList& Maps() const noexcept {
+        return maps_;
+    }
+
+    // 맵 목록이 준 광원의 번호와 그 광원의 맵이다.
+    rocks::uint32 LightNumber(rocks::uint32 light) const noexcept {
+        return lights_[light];
+    }
+
+    rocks::Span<const rocks::render::VirtualShadowMap> MapsOf(rocks::uint32 light) const noexcept {
+        return maps_.Maps().Slice(maps_.FirstMap(lights_[light]), maps_.MapCount(lights_[light]));
+    }
+
+private:
+    bool BuildLights() noexcept;
+    bool BuildMarks(rocks::Span<const PolyteShadowSphere> spheres) noexcept;
+    bool CommitView() noexcept;
+
+    float Next(float low, float high) noexcept {
+        return random_.NextFloatInRange(low, high);
+    }
+
+    PolyteTestLog& test_;
+    PolyteTestRenderer& renderer_;
+    rocks::render::VirtualShadowPagesGpu pages_;
+    rocks::render::VirtualShadowPageBuffers buffers_;
+    rocks::render::LightGridPipelines scans_;
+    rocks::render::VirtualShadowMapList maps_;
+    rocks::render::ConstantBlock viewBlock_;
+    rocks::render::SharedConstantBindings bindings_;
+    rocks::render::RenderView view_;
+    rocks::RandomStream random_{9173};
+    rocks::uint32 lights_[VirtualShadowTestLightCount] = {};
+    rocks::Array<rocks::render::VirtualShadowPageMark> marks_;
+    rocks::Array<rocks::uint32> records_;
+    rocks::Array<rocks::uint32> depths_;
+};
+
+} // namespace sandbox
+#endif

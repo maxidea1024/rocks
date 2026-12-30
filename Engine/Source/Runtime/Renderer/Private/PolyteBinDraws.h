@@ -31,7 +31,6 @@ namespace rocks::render::polyte_bins {
 struct Draw {
     graphics::PipelineHandle pipeline;
     const MaterialDraw* material = nullptr;
-    const ShaderResourceMap* polyteMap = nullptr;
     MeshDrawConstants constants;
     uint64 argumentOffset = 0;
     // cluster 목록 대신 나눈 작은 삼각형의 목록을 그린다(9.4절). 줄의 자리는 같다.
@@ -74,7 +73,8 @@ void Execute(GraphPassContext& pass, const PassRecord<Parameters>& record) noexc
         const MaterialDraw& material = *draw.material;
         if (!record.bindings.Apply(commands, material.slotMap) ||
             !pass.SetParameters(*material.resourceMap, record.parameters) ||
-            !pass.SetParameters(*draw.polyteMap, record.polyte) || !BindMaterial(pass, material)) {
+            !pass.SetParameters(*material.passMap, record.polyte) ||
+            !BindMaterial(pass, material)) {
             if (!reported) {
                 Log::Error(LogRenderer,
                            "Polyte {Pass} could not bind its constants or scene resources; the "

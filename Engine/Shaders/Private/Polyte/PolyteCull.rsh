@@ -186,27 +186,6 @@ PolyteShadowView LoadPolyteShadowView(uint view) {
     result.data = LoadVirtualShadowMap(result.map);
     return result;
 }
-
-// 물체를 정적 층에 그리는가다. 정적 층이 없는 맵은 모두 동적 층에 그린다(4.2절).
-bool PolyteDrawsStaticLayer(uint row, VirtualShadowPageMap map) {
-    return (row & PolyteDrawsStatic) != 0u && (map.flags & VirtualShadowMapStaticLayer) != 0u;
-}
-
-// 투영한 상자가 그릴 페이지와 겹치는가다. box는 HzbProjectBox의 결과다. 늘 보이는 물체는 맵 전체를 덮는 것으로 본다.
-VirtualShadowOverlap FindPolyteOverlap(uint row, PolyteShadowView shadow, HzbBox box) {
-    const int size = int(VirtualShadowMapTexels >> shadow.mip);
-    const bool always = (row & PolyteAlwaysVisible) != 0u;
-    const HzbRect rect = HzbRectOf(box, int2(size, size));
-    VirtualShadowOverlap overlap = (VirtualShadowOverlap)0;
-    if (always || (box.between && !box.outside && rect.coversPixel)) {
-        const uint4 texels = always ? uint4(0u, 0u, uint(size - 1), uint(size - 1)) : uint4(rect.pixels);
-        const uint uncached = PolyteDrawsStaticLayer(row, shadow.data) ? VirtualShadowPageStaticUncached
-                                                                      : VirtualShadowPageDynamicUncached;
-        overlap = FindVirtualShadowOverlap(shadow.map, shadow.data, shadow.mip, texels, uncached);
-    }
-
-    return overlap;
-}
 #endif
 
 // 메시 local 상자를 bend로 휘어 현재 화면과 HZB로 본다(UE FBoxCull FrustumHZB). 이미 휜 상자는 NoPolyteCullBend를 준다.
@@ -223,7 +202,9 @@ PolyteBoxTest TestPolyteBox(PolyteItem item, PolyteView view, HzbObject object, 
     result.occluded = false;
     result.crossesNear = always || box.crossesNear;
 #if POLYTE_VIRTUAL_SHADOWS
-    const VirtualShadowOverlap overlap = FindPolyteOverlap(item.row, LoadPolyteShadowView(item.view), box);
+    const PolyteShadowView shadow = LoadPolyteShadowView(item.view);
+    const VirtualShadowOverlap overlap =
+        FindVirtualShadowBoxOverlap(item.row, shadow.map, shadow.data, shadow.mip, box);
     result.visible = overlap.visible;
     result.pages = overlap.pages;
 #else

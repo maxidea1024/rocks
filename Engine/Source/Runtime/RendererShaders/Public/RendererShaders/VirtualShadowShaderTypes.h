@@ -18,6 +18,13 @@ ROCKS_SHADER_TYPE_NAME(VirtualShadowMergePagesComputeType, "VirtualShadowMergePa
 ROCKS_SHADER_TYPE_NAME(VirtualShadowStatsComputeType, "VirtualShadowStatsCompute");
 // 화면 화소의 요청(3.4절)이다.
 ROCKS_SHADER_TYPE_NAME(VirtualShadowRequestComputeType, "VirtualShadowRequestCompute");
+// 보통 메시를 페이지에 나눠 놓고(고르기, 간접 인자, 정렬) 그린다(5.5절). 뒤의 둘은 정점 입력마다
+// 있다.
+ROCKS_SHADER_TYPE_NAME(VirtualShadowMeshCullComputeType, "VirtualShadowMeshCullCompute");
+ROCKS_SHADER_TYPE_NAME(VirtualShadowMeshArgsComputeType, "VirtualShadowMeshArgsCompute");
+ROCKS_SHADER_TYPE_NAME(VirtualShadowMeshSortComputeType, "VirtualShadowMeshSortCompute");
+ROCKS_SHADER_TYPE_NAME(VirtualShadowDepthVertexType, "VirtualShadowDepthVertex");
+ROCKS_SHADER_TYPE_NAME(VirtualShadowDepthPixelType, "VirtualShadowDepthPixel");
 
 inline constexpr char VirtualShadowMapsName[] = "virtualShadowMaps";
 inline constexpr char VirtualShadowBlocksName[] = "virtualShadowBlocks";
@@ -37,5 +44,14 @@ inline constexpr char VirtualShadowDepthsName[] = "virtualShadowDepths";
 inline constexpr char VirtualShadowStatsName[] = "virtualShadowStats";
 inline constexpr char VirtualShadowLightDataName[] = "virtualShadowLightData";
 inline constexpr char VirtualShadowLightGridName[] = "virtualShadowLightGrid";
+inline constexpr char VirtualShadowSceneName[] = "virtualShadowScene";
+inline constexpr char VirtualShadowInstanceGroupsName[] = "virtualShadowInstanceGroups";
+inline constexpr char VirtualShadowMeshInputsName[] = "virtualShadowMeshInputs";
+inline constexpr char VirtualShadowMeshStateName[] = "virtualShadowMeshState";
+inline constexpr char VirtualShadowMeshItemsName[] = "virtualShadowMeshItems";
+inline constexpr char VirtualShadowMeshCountsName[] = "virtualShadowMeshCounts";
+inline constexpr char VirtualShadowMeshArgumentsName[] = "virtualShadowMeshArguments";
+inline constexpr char VirtualShadowMeshInstancesName[] = "virtualShadowMeshInstances";
+inline constexpr char VirtualShadowMeshStatsName[] = "virtualShadowMeshStats";
 
 } // namespace rocks::render

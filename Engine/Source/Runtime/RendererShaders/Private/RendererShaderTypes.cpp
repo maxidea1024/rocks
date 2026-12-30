@@ -706,10 +706,10 @@ bool PolyteShadowMaterialShouldCompile(Span<const uint8> traitsBytes,
            PolyteMaterialShadowNeeded(MaterialTraitsForVertexInput(traits, vertexInputType));
 }
 
-// 가상 그림자의 풀에 쓰는 형식만 픽셀 단계의 저장 이미지가
+// 그림자 머티리얼의 픽셀 셰이더는 가상 그림자의 풀에 쓰는 형식에서만 저장 이미지가
 // 필요하다(Docs/Design/VirtualShadows 5.6절). 나머지 형식에서는 atlas에만 그린다.
-uint32 PolyteShadowMaterialFeatures(Span<const uint8>, shader::VertexInputTypeId, uint32,
-                                    const shader::ShaderFormatFacts& format) noexcept {
+uint32 ShadowMaterialFeatures(Span<const uint8>, shader::VertexInputTypeId, uint32,
+                              const shader::ShaderFormatFacts& format) noexcept {
     return polyte::FormatHasVirtualShadows(format) ? shader::ShaderFeaturePixelStorage : 0u;
 }
 
@@ -723,7 +723,7 @@ constexpr shader::ShaderTypeDesc MakePolyteShadowMaterial(shader::ShaderTypeName
     desc.flags |= shader::ShaderTypeDomainSpecific;
     desc.parameterLayouts = PolyteShadowMaterialLayouts;
     if (stage == shader::ShaderStagePixel) {
-        desc.materialFeatures = &PolyteShadowMaterialFeatures;
+        desc.materialFeatures = &ShadowMaterialFeatures;
     }
 
     return desc;
@@ -987,13 +987,25 @@ constexpr shader::ShaderParameterLayout ShadowPassLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<ShadowDepthConstants>()};
+// 머티리얼 타입은 가상 그림자의 풀에도 그린다(Docs/Design/VirtualShadows 5.6절).
+constexpr shader::ShaderParameterLayout ShadowMaterialLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowDrawParameters>()};
 
 constexpr shader::ShaderTypeDesc ShadowMaterialPass(shader::ShaderTypeName name, StringView entry,
                                                     uint32 stage) noexcept {
     shader::ShaderTypeDesc desc =
         MakeMaterialPass(name, ShadowDepthMaterialSource, entry, stage,
                          &MaterialPassShouldCompile<&ShadowDepthMaterialNeeded>, 0);
-    desc.parameterLayouts = ShadowPassLayouts;
+    desc.parameterLayouts = ShadowMaterialLayouts;
+    if (stage == shader::ShaderStagePixel) {
+        desc.materialFeatures = &ShadowMaterialFeatures;
+    }
+
     return desc;
 }
 
@@ -1186,6 +1198,34 @@ constexpr shader::ShaderTypeDesc ShadowDepthPositionOnlyVertexDesc = ShadowEngin
     ShadowDepthPositionOnlyVertexType, "ShadowDepthPositionOnlyVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc ShadowDepthLinearPixelDesc = ShadowEnginePass(
     ShadowDepthLinearPixelType, "ShadowDepthLinearPixel", shader::ShaderStagePixel);
+
+// 머티리얼이 필요 없는 메시를 가상 그림자의 풀에 그린다(Docs/Design/VirtualShadows 5.5절).
+constexpr shader::ShaderParameterLayout VirtualShadowDepthLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowDrawParameters>()};
+
+bool VirtualShadowDepthShouldCompile(shader::VertexInputTypeId vertexInputType, uint32,
+                                     const shader::ShaderFormatFacts& format) noexcept {
+    return IsMeshVertexInput(vertexInputType) && polyte::FormatHasVirtualShadows(format);
+}
+
+constexpr shader::ShaderTypeDesc VirtualShadowDepthPass(shader::ShaderTypeName name, uint32 stage,
+                                                        uint32 features) noexcept {
+    shader::ShaderTypeDesc desc = MakeEngineMeshPass(
+        name, "/Engine/Private/VirtualShadow/VirtualShadowDepth.rsf", name.name, stage);
+    desc.shouldCompile = &VirtualShadowDepthShouldCompile;
+    desc.requiredFeatures = features;
+    desc.parameterLayouts = VirtualShadowDepthLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VirtualShadowDepthVertexDesc =
+    VirtualShadowDepthPass(VirtualShadowDepthVertexType, shader::ShaderStageVertex, 0);
+constexpr shader::ShaderTypeDesc VirtualShadowDepthPixelDesc = VirtualShadowDepthPass(
+    VirtualShadowDepthPixelType, shader::ShaderStagePixel, shader::ShaderFeaturePixelStorage);
 
 // 그림자 캐시 복사 PS(43.5c절 BW3a)다.
 constexpr shader::ShaderParameterLayout ShadowCacheCopyLayouts[] = {
@@ -4316,6 +4356,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &virtual_shadow::MergePagesDesc,
     &virtual_shadow::StatsDesc,
     &virtual_shadow::RequestDesc,
+    &virtual_shadow::MeshCullDesc,
+    &virtual_shadow::MeshArgsDesc,
+    &virtual_shadow::MeshSortDesc,
+    &VirtualShadowDepthVertexDesc,
+    &VirtualShadowDepthPixelDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

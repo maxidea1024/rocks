@@ -10,6 +10,8 @@
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <RendererShaders/VirtualShadowShaderParameters.h>
+#include <RendererShaders/VirtualShadowShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualShadowShaderTypes.h>
 
 // 머티리얼 메시 pass의 그리기 묶기 도구다(RendererMaterialDraw.h).
@@ -37,8 +39,16 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
     return names;
 }
 
-graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
+graphics::PipelineBindingNames ShadowMaterialBindingNames() noexcept {
     graphics::PipelineBindingNames names = MeshPassBindingNames();
+    names.bufferViews[VirtualShadowMapsSlot] = VirtualShadowMapsName;
+    names.bufferViews[VirtualShadowTableSlot] = VirtualShadowTableName;
+    names.writableTextures[VirtualShadowDepthsSlot] = VirtualShadowDepthsName;
+    return names;
+}
+
+graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
+    graphics::PipelineBindingNames names = ShadowMaterialBindingNames();
     names.bufferViews[PolytePagesSlot] = "polytePages";
     names.bufferViews[PolyteVisibleSlot] = "polyteVisibleRead";
     names.bufferViews[PolyteBinStateSlot] = "polyteBinStateRead";
@@ -47,9 +57,6 @@ graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
     names.bufferViews[PolyteTessellationReadSlot] = PolyteTessellationReadName;
     names.bufferViews[PolyteDisplacementSlot] = PolyteDisplacementName;
     names.bufferViews[PolyteAttachmentsSlot] = PolyteAttachmentsName;
-    names.bufferViews[VirtualShadowMapsSlot] = VirtualShadowMapsName;
-    names.bufferViews[VirtualShadowTableSlot] = VirtualShadowTableName;
-    names.writableTextures[VirtualShadowDepthsSlot] = VirtualShadowDepthsName;
     // 다층 저장의 base pass는 이 자리를 자기 이미지로 바꾼다.
     names.writableTextures[0] = PolyteVisibilityName;
     return names;
@@ -85,6 +92,12 @@ bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noe
     }
 
     return false;
+}
+
+bool IsShadowMaterialExternalResource(const shader::ShaderBindingResource& resource) noexcept {
+    return IsMeshPassExternalResource(resource) ||
+           resource.structId ==
+               shader::ShaderParameterLayoutOf<VirtualShadowDrawParameters>().structId;
 }
 
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept {

@@ -65,7 +65,7 @@ rocks::Result<rocks::render::GraphTextureView>
 MakePolyteTestHzb(rocks::render::RenderGraph& graph, const rocks::render::PolyteCullCamera& camera,
                   float depth) noexcept;
 
-// 렌더러의 Polyte 자원을 그래프 하나씩으로 돌린다.
+// 렌더러의 Polyte 자원을 그래프 하나씩으로 돌린다. 메시를 더하지 않으면 그래프만 돌린다.
 //
 // 사용 예:
 //   PolyteTestRenderer renderer(log, device, allocator, shaders);

@@ -13,8 +13,8 @@
 #define MESH_PASS_POLYTE_RASTER 1
 // View 상수는 화면의 것이지만 이 pass의 결과에는 시간 누적이 없다. 가상 텍스처의 두 level을 섞는다.
 #define MATERIAL_PASS_BLENDS_VIRTUAL_TEXTURE_LEVELS 1
-// 픽셀 셰이더가 텍스처에 쓰지 못하는 형식에는 풀이 없다(RendererShaderTypes의 PolyteShadowMaterialFeatures와 같은 조건).
-#define POLYTE_SHADOW_POOL ROCKS_FEATURE_PIXEL_STORAGE
+#include "/Engine/Private/VirtualShadow/VirtualShadowFormat.rsh"
+#define POLYTE_SHADOW_POOL VIRTUAL_SHADOW_POOL_FORMAT
 #define MATERIAL_PASS_VIEW_VARIES POLYTE_SHADOW_POOL
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Generated/RendererShaders/PolyteClusterListParameters.rsh"
@@ -25,10 +25,10 @@
 #include "/Engine/Private/VirtualShadow/VirtualShadowMaterialView.rsh"
 
 // 이 정점의 instance가 그리는 창이다. 풀에 그릴 때만 쓴다.
-static PolyteShadowTarget PolyteShadowPoolTarget;
+static VirtualShadowTarget PolyteShadowPoolTarget;
 
 void BeginPolyteShadowVertex(uint visible) {
-    PolyteShadowPoolTarget = (PolyteShadowTarget)0;
+    PolyteShadowPoolTarget = (VirtualShadowTarget)0;
     if (shadowPool.x != 0u) {
         PolyteShadowPoolTarget = LoadPolyteShadowTarget(visible, shadowPool.y);
         UseVirtualShadowMaterialView(PolyteShadowPoolTarget.window);
@@ -36,7 +36,7 @@ void BeginPolyteShadowVertex(uint visible) {
 }
 
 float4 PolyteShadowClip(float3 translated) {
-    return shadowPool.x != 0u ? PolyteShadowTargetClip(PolyteShadowPoolTarget, translated)
+    return shadowPool.x != 0u ? VirtualShadowTargetClip(PolyteShadowPoolTarget, translated)
                               : ShadowDepthClipPosition(translated);
 }
 
@@ -46,7 +46,7 @@ PolyteDisplacementUse PolyteShadowDisplacement(PolyteDisplacementUse use) {
     }
 
     // 원근의 clip.z는 늘 가까운 면의 거리다.
-    const PolyteWindow window = PolyteShadowPoolTarget.window;
+    const VirtualShadowWindow window = PolyteShadowPoolTarget.window;
     const float nearDepth = PolyteShadowPoolTarget.isOrthographic
                                 ? 1.0
                                 : LoadVirtualShadowMapFloat(window.map, VirtualShadowMapClipRows + 14u);

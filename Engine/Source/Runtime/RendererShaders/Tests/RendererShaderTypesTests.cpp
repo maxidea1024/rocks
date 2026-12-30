@@ -21,6 +21,7 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <RendererShaders/RoughRefractionShaderTypes.h>
+#include <RendererShaders/VirtualShadowShaderTypes.h>
 #include <RendererShaders/VirtualTextureShaderTypes.h>
 #include <RendererShaders/VolumeLightmapShaderTypes.h>
 #include <ShaderCompiler/ShaderCompileManager.h>
@@ -191,7 +192,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 그림자의 페이지 관리 CS 아홉(VirtualShadows 3장 VS2)이 더해졌다.
     // 화면 화소의 페이지 요청 CS(3.4절)가 더해졌다.
     // 가상 그림자에 Polyte를 그리는 VS·PS 넷(5.4절)과 두 층을 합치는 CS(3.6절)가 더해졌다.
-    REQUIRE(types.Size() == 561);
+    // 가상 그림자에 보통 메시를 그리는 CS 셋과 VS·PS(5.5절)가 더해졌다.
+    REQUIRE(types.Size() == 566);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -655,7 +657,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const StringView engineTypes[] = {"DepthPositionOnlyVertex", "VelocityPositionOnlyVertex",
                                       "VelocityPositionOnlyPixel"};
     // 그림자 depth(26.6절 RS3b): 머티리얼 둘·엔진 메시 pass 둘, 파라미터는 메시 pass 넷 +
-    // ShadowDepth.
+    // ShadowDepth다. 머티리얼 둘은 가상 그림자의 풀(VirtualShadows 5.6절)도 묶는다.
     const StringView shadowMaterialTypes[] = {"ShadowDepthVertex", "ShadowDepthPixel"};
     const StringView shadowEngineTypes[] = {"ShadowDepthPositionOnlyVertex",
                                             "ShadowDepthLinearPixel"};
@@ -664,7 +666,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         REQUIRE(type != nullptr);
         CHECK(type->flags ==
               (shader::ShaderTypeMaterialShader | shader::ShaderTypeVertexInputAxis));
-        CHECK(type->materialShouldCompile != nullptr && type->parameterLayouts.Size() == 5 &&
+        CHECK(type->materialShouldCompile != nullptr && type->parameterLayouts.Size() == 6 &&
               type->renderPaths == 0);
     }
 
@@ -751,7 +753,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 타입은 열이다(10.6절).
         usize polyteCombinations;
         // 가상 그림자의 CS 열하나, Polyte를 풀에 그리는 VS·PS 넷, Polyte culling CS 셋의 가상
-        // 그림자 판이다(VirtualShadows 3·5장). Polyte와 같은 형식에만 있다.
+        // 그림자 판, 보통 메시의 CS 셋, 메시 정점 입력 다섯마다의 VS·PS다(VirtualShadows 3·5장).
+        // Polyte와 같은 형식에만 있다.
         usize virtualShadowCombinations;
         usize heterogeneousVolumeCombinations;
         usize sparseVolumeTextureCombinations;
@@ -767,7 +770,7 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 가상 텍스처의 페이지를 압축하는 CS(BC 일곱, D3D가 아니면 ETC 일곱도)와 정리하는 CS
         // 넷(VirtualTexture 6.5절)이다. 픽셀 저장 이미지가 있는 형식에만 있다.
         usize virtualTexturePageCombinations;
-    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 32, 23, 47, 18, 18, 13, 2, 23, 6, 11},
+    } enumerations[] = {{"D3D12_SM6", 2, 11, 37, 80, 32, 23, 47, 18, 31, 13, 2, 23, 6, 11},
                         {"GLES31_PC", 1, 0, 0, 0, 0, 0, 0, 0, 8, 6, 1, 0, 4, 18}};
     for (const auto& expected : enumerations) {
         const shader::ShaderFormatFacts facts = FormatFacts(expected.format);
@@ -1884,25 +1887,65 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
 
 // 가상 그림자의 풀에 쓰는 형식에서만 그림자 픽셀 셰이더가 저장 이미지 기능을 바란다. 다른 형식에
 // 바라면 그 기능이 없는 장치에서 atlas 그림자까지 잃는다(Docs/Design/VirtualShadows 5.6절).
-TEST(RendererShaders_PolyteShadowMaterialStorage) {
-    const shader::ShaderTypeDesc* const vertex =
-        FindType(render::PolyteShadowMaterialVertexType.name);
-    const shader::ShaderTypeDesc* const pixel =
-        FindType(render::PolyteShadowMaterialPixelType.name);
-    REQUIRE(vertex != nullptr && pixel != nullptr);
-    CHECK(vertex->materialFeatures == nullptr);
-    REQUIRE(pixel->materialFeatures != nullptr);
+TEST(RendererShaders_ShadowMaterialStorage) {
+    struct Shader {
+        const shader::ShaderTypeName& vertex;
+        const shader::ShaderTypeName& pixel;
+        uint64 vertexInput = 0;
+    };
     struct Case {
         StringView format;
         bool pool = false;
     };
+    const Shader shaders[] = {{render::PolyteShadowMaterialVertexType,
+                               render::PolyteShadowMaterialPixelType,
+                               render::PolyteVertexInputName.hash},
+                              {render::ShadowDepthVertexType, render::ShadowDepthPixelType,
+                               render::StaticMeshVertexInputName.hash}};
     const Case cases[] = {{"D3D12_SM6", true},  {"VULKAN_SM5", true}, {"D3D11_SM5", false},
                           {"METAL_SM5", false}, {"GLES31_PC", false}, {"GLES31_ANDROID", false}};
-    for (const Case& expected : cases) {
-        const uint32 features = pixel->materialFeatures({}, render::PolyteVertexInputName.hash, 0,
-                                                        FormatFacts(expected.format));
-        CHECK(features == (expected.pool ? shader::ShaderFeaturePixelStorage : 0u));
+    for (const Shader& each : shaders) {
+        const shader::ShaderTypeDesc* const vertex = FindType(each.vertex.name);
+        const shader::ShaderTypeDesc* const pixel = FindType(each.pixel.name);
+        REQUIRE(vertex != nullptr && pixel != nullptr);
+        CHECK(vertex->materialFeatures == nullptr);
+        REQUIRE(pixel->materialFeatures != nullptr);
+        for (const Case& expected : cases) {
+            const uint32 features =
+                pixel->materialFeatures({}, each.vertexInput, 0, FormatFacts(expected.format));
+            CHECK(features == (expected.pool ? shader::ShaderFeaturePixelStorage : 0u));
+        }
     }
+}
+
+// 가상 그림자의 엔진 그림자 셰이더는 메시 정점 입력마다, 풀이 있는 형식에만 있다
+// (Docs/Design/VirtualShadows 5.5절). 지형과 입자는 저마다의 셰이더를 쓴다.
+TEST(RendererShaders_VirtualShadowDepthFilter) {
+    const shader::ShaderTypeDesc* const types[] = {
+        FindType(render::VirtualShadowDepthVertexType.name),
+        FindType(render::VirtualShadowDepthPixelType.name)};
+    const uint64 meshes[] = {
+        render::StaticMeshVertexInputName.hash, render::SkinnedMeshVertexInputName.hash,
+        render::SkinnedMeshMorphVertexInputName.hash, render::SkinnedMeshClothVertexInputName.hash,
+        render::SplineMeshVertexInputName.hash};
+    const uint64 others[] = {render::TerrainVertexInputName.hash,
+                             render::PolyteVertexInputName.hash};
+    for (const shader::ShaderTypeDesc* const type : types) {
+        REQUIRE(type != nullptr && type->shouldCompile != nullptr);
+        for (const uint64 mesh : meshes) {
+            CHECK(type->shouldCompile(mesh, 0, FormatFacts("D3D12_SM6")));
+            CHECK(type->shouldCompile(mesh, 0, FormatFacts("VULKAN_SM5")));
+            CHECK(!type->shouldCompile(mesh, 0, FormatFacts("D3D11_SM5")));
+            CHECK(!type->shouldCompile(mesh, 0, FormatFacts("GLES31_PC")));
+        }
+
+        for (const uint64 other : others) {
+            CHECK(!type->shouldCompile(other, 0, FormatFacts("D3D12_SM6")));
+        }
+    }
+
+    CHECK(types[0]->requiredFeatures == 0);
+    CHECK(types[1]->requiredFeatures == shader::ShaderFeaturePixelStorage);
 }
 
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.

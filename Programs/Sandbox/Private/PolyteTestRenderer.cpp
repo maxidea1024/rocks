@@ -226,7 +226,8 @@ render::SceneGpuFrame PolyteTestRenderer::MakeFrame(render::RenderGraph& graph) 
 }
 
 bool PolyteTestRenderer::Prepare(const render::SceneGpuFrame& frame) noexcept {
-    return log_.Check(gpu_.Prepare(frame, polyte_).IsOk() && gpu_.Binding() != nullptr,
+    return log_.Check(gpu_.Prepare(frame, polyte_).IsOk() &&
+                          (meshCount_ == 0 || gpu_.Binding() != nullptr),
                       "the Polyte buffers are ready");
 }
 

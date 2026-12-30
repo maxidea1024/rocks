@@ -69,18 +69,40 @@ culling은 지금의 셋(Polyte 5.4.3절)을 그대로 쓴다. 달라지는 것�
 
 ## 5.5 보통 메시, 지형, 입자
 
-묶음(같은 메시·섹션·머티리얼·LOD)마다 CPU가 만들던 인스턴스 목록을 GPU가 만든다. LOD는 지금의 그림자 규칙대로 CPU가 고른다.
+CPU가 그리기마다 만들던 인스턴스 목록을 GPU가 만든다. LOD는 지금의 그림자 규칙대로 CPU가 고른다.
+
+**CPU가 만드는 것(`VirtualShadowMeshDraws`).** 화면 하나의 광원을 모두 모아 한 번 만든다.
+
+- **그리기**: 메시, 섹션, 머티리얼, 컬 방향, 정점 입력(스킨 메시는 장면 행까지)이 같은 것을 하나로 묶는다. 광원과 상관없다. 묶는 열쇠는 `AppendInstanceBatches`와 같은 코드다.
+- **그리기 목록**: 장면 행 하나와 컬 방향 하나(인스턴스 묶음은 뒤집힌 인스턴스를 나눈다)가 쓰는 그리기 번호를 이어 둔다. 섹션이 여럿이고 고정 기능과 머티리얼이 섞여도 목록 하나다.
+- **후보**: 광원마다, 그 광원에 닿는 인스턴스마다 word 다섯이다(GPU 행과 플래그, 광원 번호, 맵 mask, 그리기 목록의 시작과 수). 행의 플래그는 Polyte의 후보와 같다.
+- **빼고 받는 행**: Polyte만 그리는 행(`RenderInstancePolyteOnly`)이 지형을 대신하지 못하는 프레임에는 그리지 않는다. 지형과 대체 메시가 함께 그림자를 드리우기 때문이다. 부르는 쪽이 `TerrainPolyteChoice::FilterInstances`로 거른 행을 넘긴다.
+- **광원**: 첫 맵 번호와, 그리기 거리를 재는 카메라들(atlas와 같은 규칙)이다.
 
 | 차례 | CS | 일 |
 |---|---|---|
-| 1 | `VirtualShadowInstanceCullCompute` | (인스턴스, 묶음, 맵 mask)마다 짝을 펴서 5.2절을 시험하고, 통과한 것의 사각형을 창으로 나눠 (묶음, 창 크기, view, 창 자리, 인스턴스)를 낸다. (묶음, 창 크기)마다 센다 |
-| 2 | `VirtualShadowInstanceArgsCompute` | 세어 둔 수의 앞 합으로 자리를 정하고 간접 그리기 인자를 쓴다 |
-| 3 | `VirtualShadowInstanceSortCompute` | 항목을 자리로 옮긴다: `InstanceIndices`와, 나란한 view·창 버퍼 |
+| 1 | `VirtualShadowMeshCullCompute` | 후보마다 거리를 보고, 상자를 맵마다 투영해 5.2절을 시험한다. 통과한 사각형을 창으로 나누고, 창마다 목록의 그리기 수만큼 항목(그리기 번호 × 3 + 창 크기, GPU 행, 창, 맵)을 낸다. (그리기, 창 크기)마다 센다(용량 안에 든 항목만). 창을 낼 때 그 페이지의 `StaticClean`이나 `DynamicClean`을 끈다(5.4절과 같다) |
+| 2 | 앞 합(`AddExclusiveScanPasses`) | 센 수로 자리를 정한다 |
+| 3 | `VirtualShadowMeshArgsCompute` | 간접 그리기 인자를 쓰고, 자리를 인스턴스 버퍼의 앞에 옮긴다 |
+| 4 | `VirtualShadowMeshSortCompute` | 항목을 자기 자리로 옮긴다. 같은 그리기 안의 차례는 정하지 않는다. 풀의 쓰기는 가장 큰 값만 남기므로 차례와 상관없다 |
 
-**창의 크기(VSD12).** 512, 2048, 4096 화소의 셋이다. 물체의 사각형과 그릴 페이지 사각형의 겹친 부분이 드는 가장 작은 것을 고른다. 4096에도 들지 않으면 4096 창 여러 개(맵 하나에 16개까지)로 나누고, 그릴 페이지가 없는 창은 내지 않는다. 그리기는 창 크기마다 대상 없는 pass 하나이고, 그 안에서 묶음마다 간접 그리기 하나다. 큰 바닥 메시도 그릴 페이지의 둘레만 칠한다.
+- **시험은 인스턴스마다 한 번이다.** 섹션마다 되풀이하지 않는다. 상자는 행의 여유(`GpuSceneBoundsPadFloat4`)만큼 넓힌다.
+- 투영에 쓰는 카메라는 맵 자료에서 만든다(5.4절의 voxel과 같다). view 행을 만들지 않으므로 view 번호의 한도(4096)가 없다.
+- **인스턴스 버퍼**는 R32Uint 하나다: 앞에 (그리기, 창 크기)마다 word 둘(시작 자리, 항목 하나의 인스턴스 수), 뒤에 항목마다 word 셋(GPU 행, 창, 맵 번호)이다. 항목 하나의 인스턴스 수는 입자만 1이 아니다. 형식이 있는 버퍼라 항목의 용량은 장치의 원소 수 한도에서 앞부분을 뺀 것의 3분의 1을 넘지 못한다. `SceneResources::instanceIndices` 자리에 이것을 묶으므로 묶는 버퍼가 늘지 않는다. 그리기 번호 × 3 + 창 크기를 `MeshDraw.drawFlags`의 9번 bit부터 싣는다. 그림자 pass는 이 칸에서 입자 번호의 표지(5번 bit)만 쓴다. `instanceListOffset`과 `vertexInputRecord`는 지형과 입자가 이미 쓴다.
+- **항목의 용량**은 16384개에서 시작하고, GPU가 센 값을 몇 프레임 뒤 읽어 두 배씩 늘린다. 상한은 4194304개와 장치의 버퍼 한도 가운데 작은 쪽이다. 항목 하나는 버퍼 둘에 28 byte를 쓴다. 세는 값은 둘이다. 전체 수는 용량을 넘은 항목도 세고 용량을 늘리는 데만 쓴다. (그리기, 창 크기)마다의 수는 **적은 항목만** 센다. 넘친 것까지 세면 앞 합과 간접 인자가 적힌 항목보다 커져, 쓰지 않은 자리를 읽어 엉뚱한 페이지에 그린다. 넘친 프레임을 알려 주어 VS6이 다시 그리게 한다(5.8절).
+- **그리지 못한 그리기.** 머티리얼이나 파이프라인이 준비되지 않은 것은 기록할 때 안다. `VirtualShadowMeshDraws::Rows`가 장면 행마다 드는 그리기를 남기므로, 렌더러가 그 그리기를 쓰는 행의 상자를 무효화한다(5.8절).
+- 후보가 없으면 CS 넷을 건너뛴다. 앞 합은 0개를 받지 않는다.
 
-- **지형**: section 하나가 인스턴스 하나다. 지금처럼 화면의 LOD 블록으로 그린다. 화면의 표면과 그림자의 표면이 같아야 자기 그림자 얼룩이 없다. 카메라가 움직여 section의 LOD가 마지막으로 그린 때에서 높이로 250 cm 넘게 달라지면 그 상자를 두 층 모두 무효화한다. 화면에서 차지하는 크기가 0.2보다 작은 section은 무효화하지 않는다. 그 사이의 어긋남은 그릴 때 깊이를 150 cm 뒤로 밀어 감춘다. 지형만의 예외다(2.1절). 세 값은 UE의 기본이다(`LandscapeProxy.h` 799–815). 화면 여럿이 보는 지역 광원은 첫 화면의 LOD를 쓴다. Polyte가 대신 그리는 section(`ReplacesTerrain`)은 후보에서 뺀다. 높이나 구멍을 고치면 그 section의 상자를 무효화한다.
-- **입자**: GPU Scene의 행이 아니라 `ParticleDrawTable`의 번호로 그린다. 그리기 하나를 후보 하나로 보고 그 상자를 시험한다. 통과한 창이 `W`개이고 입자가 `N`개면 인스턴스 `N × W`개를 그리고 VS가 나머지와 몫으로 가른다.
+**창의 크기(VSD12).** 512, 2048, 4096 화소의 셋이다. 겹친 사각형을 맵의 32 × 32페이지 칸으로 나누고, 칸마다 그릴 페이지만 감싸게 줄인 뒤 그것이 드는 가장 작은 창을 고른다. 그릴 페이지가 없는 칸은 내지 않는다. 칸의 표 1024개를 곧바로 읽지 않는다. 플래그 피라미드로 칸 전체를 먼저 보고, 다음에 4 × 4페이지 묶음마다 보고, 그릴 것이 있는 묶음의 표만 읽는다. 큰 바닥 메시도 그릴 페이지의 둘레만 칠한다. 창의 word는 첫 페이지 x·y(7·7), 폭과 높이 − 1(5·5), 층(1), mip(3)이다. Polyte의 창(5.4절)과 배치가 다르므로 푸는 함수를 따로 두고, 풀고 난 뒤의 구조체와 쓰는 함수는 함께 쓴다.
+
+**그리기.** pass의 기록은 VS5에서 렌더러가 한다. 그때 읽는 쪽이 함께 들어와야 화면으로 볼 수 있기 때문이다. VS4a까지는 자기 시험이 같은 방법으로 그린다. 4096 화소의 대상 없는 pass 하나다. 창 크기마다 viewport와 scissor를 바꾸고, 그 안에서 그리기마다 간접 그리기 하나다. pass를 셋으로 나누면 그 사이마다 풀의 쓰기를 기다리게 된다.
+
+**셰이더.** 머티리얼이 없는 섹션은 새 엔진 타입 `VirtualShadowDepthVertex`·`Pixel`(정점 입력마다)이 그린다. 머티리얼 섹션은 `ShadowDepthVertex`·`Pixel` 안에서 가른다(5.6절). 두 쪽 모두 인스턴스 번호를 `GpuSceneInstanceIndex`에서 바꿔 읽으므로 정점 입력의 코드는 그대로다. 그리기 거리는 CS가 이미 보았으므로 정점 셰이더에서 보지 않는다. 뒷면은 atlas처럼 파이프라인의 컬 방향으로 버린다. 맵의 투영은 atlas의 것과 같은 손방향이다. 인스턴스 번호를 바꿔 읽는 코드는 그림자 원문이 매크로로 켤 때만 들어간다. `GpuSceneInstanceIndex`는 모든 메시 pass가 쓰기 때문이다.
+
+- **지형**: section 하나가 인스턴스 하나다. 지금처럼 화면의 LOD 블록으로 그린다. 화면의 표면과 그림자의 표면이 같아야 자기 그림자 얼룩이 없다. 카메라가 움직여 section의 LOD가 마지막으로 그린 때에서 높이로 250 cm 넘게 달라지면 그 상자를 두 층 모두 무효화한다. 화면에서 차지하는 크기가 0.2보다 작은 section은 무효화하지 않는다. 그 사이의 어긋남은 그릴 때 깊이를 150 cm 뒤로 밀어 감춘다. 지형만의 예외다(2.1절). 세 값은 UE의 기본이다(`LandscapeProxy.h` 799–815). 화면 여럿이 보는 지역 광원은 첫 화면의 LOD를 쓴다. 화면이 여럿이면 실행마다 그 화면이 고른 블록으로 그리므로, 지역 광원의 그리기는 묶는 열쇠에 LOD를 고른 화면을 넣는다. Polyte가 대신 그리는 section(`ReplacesTerrain`)은 후보에서 뺀다. 나머지 규칙(`allowShadows`, `castShadow`, `castShadowTwoSided`, 빌드하지 않은 물체)은 atlas와 같다. 높이나 구멍을 고치면 그 section의 상자를 무효화한다.
+  - WPO: 지형의 GPU 행에는 상자를 넓히는 값이 없다. 정점을 옮기는 머티리얼이면 최대 변위(`maxWorldPositionOffset`)만큼 상자를 넓혀 행에 적고, 최대 변위가 없으면 늘 보이는 것으로 친다. 그러지 않으면 그림자가 페이지 경계에서 잘린다. 시간에 따라 움직이면 동적 층에 그린다(4.1절).
+  - 150 cm 밀기: 직교 맵은 `max(z − 150 × 깊이 배율, 0)`이다. 0 아래로 내려가면 먼 면에서 잘린다. 원근 맵은 clip.z가 가까운 면의 거리로 늘 같고 깊이가 `near / w`이므로 `z = near · w / (w + 150)`으로 한다. xy와 w는 그대로라 화면의 자리가 바뀌지 않는다.
+- **입자**: GPU Scene의 행이 아니라 `ParticleDrawTable`의 번호로 그린다. 그리기 하나를 후보 하나로 보고 그 상자를 시험한다. 통과한 창이 `W`개이고 입자가 `N`개면 인스턴스 `N × W`개를 그리고 VS가 나머지와 몫으로 가른다. 정점 셰이더는 간접 인자를 읽지 못하므로 `N`을 인스턴스 버퍼의 앞부분에서 읽는다. 띠(ribbon)의 `N`은 구간 수 × 나눈 수다. 나눈 번호를 정점 입력에 넘기므로 입자의 정점 코드는 그대로다. 상자는 그 물체의 GPU Scene 행에서 읽는다. 행을 기다리는 입자는 상자가 없으므로 후보에서 뺀다.
 - **반투명 물체의 그림자**: 지금의 물체별 반투명 그림자가 맡는다(1.3절). 풀에 그리지 않는다.
 - **변위**: 지금 그림자가 그리는 방식(Polyte 9장)을 따른다. 새 갈래를 만들지 않는다.
 
@@ -90,19 +112,19 @@ culling은 지금의 셋(Polyte 5.4.3절)을 그대로 쓴다. 달라지는 것�
 
 | 자리 | atlas | 풀 |
 |---|---|---|
-| VS의 투영 | `ShadowDepth` 상수의 행렬 | view 버퍼의 행렬과 창의 옮김. 보통 메시는 `InstanceIndices` 옆 버퍼, Polyte는 항목에서 view와 창을 안다 |
+| VS의 투영 | `ShadowDepth` 상수의 행렬 | view 버퍼의 행렬과 창의 옮김. 보통 메시는 인스턴스 버퍼의 항목, Polyte는 항목에서 view와 창을 안다 |
 | PS의 값 | 치우침을 더한 보통 Z를 `SV_Depth`로 | 치우침 없는 reversed Z를 풀에 쓴 뒤 `discard` |
 | 머티리얼이 읽는 view의 값 | 그림자 view의 `View` 상수 | 아래 |
 | 거리로 버리기 | VS | 같다 |
 
 - **view의 값.** 지금은 그림자 view마다 `View` 상수를 따로 만든다(`MakeShadowViewConstants`: 광원 축의 `translatedWorldToView`, `renderSize`, `viewRectMin`). 머티리얼의 뷰 공간 변환, 화면 위치 노드, 카메라를 향하는 입자가 읽는다. 풀에서는 맵 여럿이 그리기 하나에 섞인다. 그래서 그림자 pass에서 이 세 값은 상수가 아니라 셰이더의 첫머리에서 채우는 `static` 변수에서 읽는다. atlas면 상수로, 풀이면 view 버퍼로 채운다. 나머지(카메라 위치, 시간)는 화면의 것이라 그대로다.
 - PS의 깊이를 지금도 셰이더가 내므로 early Z는 원래 꺼져 있다. storage 쓰기를 더해도 atlas 그리기가 잃는 것이 없다.
-- atlas 그리기에서도 storage 텍스처를 묶어야 한다. 1 × 1 × 2 텍스처 하나를 묶는다.
+- atlas 그리기에서도 storage 텍스처를 묶어야 한다. 1 × 1 × 2 텍스처 하나와 0 하나인 버퍼를 묶는다(`CreateEmptyShadowPool`). 풀의 파라미터는 머티리얼 타입에만 둔다. 위치만 쓰는 엔진 타입과 함께 쓰는 파라미터 묶음에 넣으면 풀이 없는 형식까지 자원이 는다.
 - **대상을 가르는 상수.** `ShadowDepth` 상수의 `shadowPool`이다. x가 0이면 atlas, 1이면 풀이고 y는 창 목록이 시작하는 word다. 풀에 그리는 pass의 `ShadowDepth`는 이 값만 채운다. 머티리얼 셰이더의 단계마다 상수 자리가 모자라지 않게 새 상수 블록을 두지 않는다.
-- **풀의 view 값.** 맵 자료의 광원 축과 투영에서 채운다(`VirtualShadowMaterialView.rsh`). 축은 `MakeShadowViewConstants`와 같은 규칙이라 같은 광원의 atlas와 방향이 같다. 화면은 맵의 mip 하나이고 창은 그 안의 자리다. 맵마다 다르지 않은 나머지는 `MakeVirtualShadowViewConstants`가 화면의 것에서 만든다. 셰이더는 `MATERIAL_PASS_VIEW_VARIES`를 켠 pass에서만 `static` 변수를 쓰고, 다른 pass는 상수를 그대로 읽어 코드가 달라지지 않는다(`MaterialPassView.rsh`).
-- view 번호와 창은 VS에서 PS로 `TEXCOORD15`의 `uint3` 하나로 넘긴다. 풀이면 x가 창과 `side`, y가 맵의 표가 시작하는 word, z가 맵의 번호다. atlas면 x만 쓴다. 정적 메시의 정점 입력에서 비어 있다. Polyte의 셰이더는 거기에 이미 `side`를 넘기므로 같은 word에 함께 담는다. Plume 입자의 정점 입력은 이 자리를 쓰므로 자기의 빈 자리를 VS4에서 정한다.
+- **풀의 view 값.** 맵 자료의 광원 축과 투영에서 채운다(`VirtualShadowMaterialView.rsh`). 축은 `MakeShadowViewConstants`와 같은 규칙이라 같은 광원의 atlas와 방향이 같다. 화면은 맵의 mip 하나이고 창은 그 안의 자리다. 맵마다 다르지 않은 나머지는 `MakeVirtualShadowViewConstants`가 화면의 것에서 만든다. 셰이더는 `MATERIAL_PASS_VIEW_VARIES`를 켠 pass에서만 `static` 변수를 쓰고, 다른 pass는 상수를 그대로 읽어 코드가 달라지지 않는다(`MaterialPassView.rsh`). 장면 텍스처의 UV를 만드는 `MaterialPassSceneSupply.rsh`도 이 이름을 읽는다.
+- view 번호와 창은 VS에서 PS로 `TEXCOORD15`의 `uint3` 하나로 넘긴다. 풀이면 x가 창과 `side`, y가 맵의 표가 시작하는 word, z가 맵의 번호다. atlas면 x만 쓴다. 그림자 pass에서는 어느 정점 입력에서나 비어 있다. 머티리얼의 보간은 13번까지이고, 14·15번을 쓰는 이전 위치, 라이트맵, 정점 조명은 그림자 pass에 없다. Polyte의 셰이더는 거기에 이미 `side`를 넘기므로 같은 word에 함께 담는다. 보통 메시는 x가 창이다.
 
-**어느 형식에 넣는가.** 조건은 `FormatHasPolyte(형식)`이고 `pixelStorage`를 가진 형식, 곧 `D3D12_SM6`와 `VULKAN_SM5`다. `pixelStorage`만 보면 D3D11과 GLES의 셰이더도 커진다. 타입의 `requiredFeatures`에 적으면 다른 형식에서 타입이 통째로 빠지므로, 형식마다 답하는 `materialFeatures` 함수로 준다.
+**어느 형식에 넣는가.** 조건은 `FormatHasPolyte(형식)`이고 `pixelStorage`를 가진 형식, 곧 `D3D12_SM6`와 `VULKAN_SM5`다. `pixelStorage`만 보면 D3D11과 GLES의 셰이더도 커진다. 타입의 `requiredFeatures`에 적으면 다른 형식에서 타입이 통째로 빠지므로, 형식마다 답하는 `materialFeatures` 함수로 준다. 셰이더에서는 `VIRTUAL_SHADOW_POOL_FORMAT`(`VirtualShadowFormat.rsh`)이 같은 조건이다.
 
 **Vulkan의 장치 요구(VSD13).** PS가 storage에 쓰는 셰이더는 `fragmentStoresAndAtomics`가 없는 장치에서 통째로 거절된다. 그러면 Masked의 atlas 그림자까지 사라진다. 그래서 `VULKAN_SM5`(PC 형식)의 `deviceRequirements`에 이 기능을 넣는다. 없는 장치는 이 형식을 고르지 않는다. `VULKAN_ANDROID`는 달라지지 않는다.
 
@@ -110,7 +132,7 @@ culling은 지금의 셋(Polyte 5.4.3절)을 그대로 쓴다. 달라지는 것�
 
 **변위.** 풀의 목록은 창 여럿이 줄 하나를 쓴다. 토막의 길이는 view마다 다르므로, 줄마다 두는 변위 표에는 거리 1 cm의 1 cm가 픽셀 하나인 view의 값을 두고 셰이더가 창의 view 값으로 바꾼다. 나눌 때 보는 화면은 창이다. 창 밖의 조각은 버린다(Polyte 9.4절).
 
-머티리얼이 없는 섹션은 엔진 셰이더다. 머티리얼 수만큼 늘지 않으므로 타입을 따로 둔다: `VirtualShadowDepthVertex`·`Pixel`(정점 입력마다), `PolyteVirtualShadowVertex`·`Pixel`과 voxel의 것.
+머티리얼이 없는 섹션은 엔진 셰이더다. 머티리얼 수만큼 늘지 않으므로 타입을 따로 둔다: `VirtualShadowDepthVertex`·`Pixel`(정점 입력마다. `ShadowDepthPositionOnlyVertex`와 같은 입력이다), `PolyteVirtualShadowVertex`·`Pixel`과 voxel의 것.
 
 ## 5.7 막는 물체 가림(VS7)
 

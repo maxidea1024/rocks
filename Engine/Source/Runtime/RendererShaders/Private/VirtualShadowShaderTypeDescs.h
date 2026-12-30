@@ -22,6 +22,10 @@ inline constexpr shader::ShaderParameterLayout RequestLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<VirtualShadowRequestParameters>()};
 
+inline constexpr shader::ShaderParameterLayout MeshLayouts[] = {
+    shader::ShaderParameterLayoutOf<VirtualShadowMeshParameters>(),
+    shader::ShaderParameterLayoutOf<VirtualShadowMeshConstants>()};
+
 constexpr shader::ShaderTypeDesc
 MakePageType(const shader::ShaderTypeName& type, const char* path,
              Span<const shader::ShaderParameterLayout> layouts = PageLayouts) noexcept {
@@ -62,5 +66,14 @@ inline constexpr shader::ShaderTypeDesc StatsDesc = MakePageType(
 inline constexpr shader::ShaderTypeDesc RequestDesc =
     MakePageType(VirtualShadowRequestComputeType,
                  "/Engine/Private/VirtualShadow/VirtualShadowRequest.rsf", RequestLayouts);
+inline constexpr shader::ShaderTypeDesc MeshCullDesc =
+    MakePageType(VirtualShadowMeshCullComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowMeshCull.rsf", MeshLayouts);
+inline constexpr shader::ShaderTypeDesc MeshArgsDesc =
+    MakePageType(VirtualShadowMeshArgsComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowMeshArgs.rsf", MeshLayouts);
+inline constexpr shader::ShaderTypeDesc MeshSortDesc =
+    MakePageType(VirtualShadowMeshSortComputeType,
+                 "/Engine/Private/VirtualShadow/VirtualShadowMeshSort.rsf", MeshLayouts);
 
 } // namespace rocks::render::virtual_shadow

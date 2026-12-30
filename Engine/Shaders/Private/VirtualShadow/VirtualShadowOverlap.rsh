@@ -1,14 +1,17 @@
 // 물체가 그림자 맵의 그릴 페이지와 겹치는지 본다(Docs/Design/VirtualShadows 5.2절). Polyte의 인스턴스, 노드, cluster와 보통
-// 메시의 인스턴스가 같은 함수를 쓴다.
+// 메시의 인스턴스가 같은 함수를 쓴다. 물체의 행에 든 플래그(PolyteDrawsStatic, PolyteAlwaysVisible)의 뜻도 같다.
 //
 // include하기 전에 파라미터 묶음이 virtualShadowMaps와 virtualShadowFlags(raw)를 선언해야 한다.
 //
 // 사용 예:
-//   const VirtualShadowOverlap overlap = FindVirtualShadowOverlap(map, data, mip, rect.pixels, uncached);
+//   const HzbBox box = HzbProjectBox(object, camera, center, extent);
+//   const VirtualShadowOverlap overlap = FindVirtualShadowBoxOverlap(row, map, data, mip, box);
 //   if (overlap.visible) { ... overlap.pages의 페이지에 그린다 ... }
 #pragma once
 
+#include "/Engine/Private/Scene/HzbOcclusion.rsh"
 #include "/Engine/Private/VirtualShadow/VirtualShadowCommon.rsh"
+#include "/Engine/Shared/PolyteCullLayout.h"
 
 // 거친 페이지뿐인 자리에서 빼는 물체의 반지름(texel)이다: 정적 물체, 움직이는 보통 메시, 움직이는 Polyte.
 static const float VirtualShadowCoarseStaticRadius = 1.0;
@@ -76,4 +79,37 @@ bool VirtualShadowDrawsSize(VirtualShadowPageMap map, bool detail, float radius,
     // 캐시하는 맵에서는 빼지 않는다. 작은 물체가 모여 만든 그림자가 캐시에서 영영 빠진다.
     const bool cached = (map.flags & VirtualShadowMapStaticLayer) != 0u;
     return (detail || radius >= coarseRadius) && (cached || radius * 2.0 >= 1.0);
+}
+
+// 물체를 정적 층에 그리는가다. 정적 층이 없는 맵은 모두 동적 층에 그린다(4.2절).
+bool VirtualShadowDrawsStaticLayer(uint row, VirtualShadowPageMap map) {
+    return (row & PolyteDrawsStatic) != 0u && (map.flags & VirtualShadowMapStaticLayer) != 0u;
+}
+
+// 그 층을 이번에 그려야 하는 페이지의 플래그다.
+uint VirtualShadowUncachedOf(bool toStatic) {
+    return toStatic ? VirtualShadowPageStaticUncached : VirtualShadowPageDynamicUncached;
+}
+
+// 투영한 상자가 그릴 페이지와 겹치는가다. 늘 보이는 물체는 맵 전체를 덮는 것으로 본다.
+VirtualShadowOverlap FindVirtualShadowBoxOverlap(uint row, uint mapNumber, VirtualShadowPageMap map, uint mip,
+                                                 HzbBox box) {
+    const int size = int(VirtualShadowMapTexels >> mip);
+    const bool always = (row & PolyteAlwaysVisible) != 0u;
+    const HzbRect rect = HzbRectOf(box, int2(size, size));
+    VirtualShadowOverlap overlap = (VirtualShadowOverlap)0;
+    if (always || (box.between && !box.outside && rect.coversPixel)) {
+        const uint4 texels = always ? uint4(0u, 0u, uint(size - 1), uint(size - 1)) : uint4(rect.pixels);
+        overlap = FindVirtualShadowOverlap(mapNumber, map, mip, texels,
+                                           VirtualShadowUncachedOf(VirtualShadowDrawsStaticLayer(row, map)));
+    }
+
+    return overlap;
+}
+
+// 투영한 반지름(mip 0의 texel)이다. camera는 맵의 원점에 있다. 원근의 texel 폭은 깊이 1 cm마다의 값이다.
+float VirtualShadowProjectedRadius(uint mapNumber, HzbObject object, HzbCamera camera, float3 center, float3 extent) {
+    const float distance = camera.ortho ? 1.0 : length(HzbTranslatedPosition(object, camera, center));
+    const float texel = LoadVirtualShadowMapFloat(mapNumber, VirtualShadowMapTexelSize) * max(distance, 1.0);
+    return length(extent * HzbAxisScale(object)) / texel;
 }

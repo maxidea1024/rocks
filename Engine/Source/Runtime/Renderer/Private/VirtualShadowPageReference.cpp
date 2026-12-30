@@ -4,8 +4,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Renderer/VirtualShadowMapList.h>
-#include <Renderer/VirtualShadowTables.h>
 #include <Shared/VirtualShadowPageLayout.h>
+
+#include "VirtualShadowPageCells.h"
 
 namespace rocks::render {
 
@@ -13,38 +14,8 @@ namespace virtual_shadow_page_reference {
 
 namespace layout = virtual_shadow_layout;
 
+using namespace virtual_shadow_cells;
 using Page = VirtualShadowPageReference::Page;
-
-uint32 SideOf(uint32 mip) noexcept {
-    return layout::VirtualShadowMapPages >> mip;
-}
-
-uint32 CellOf(const VirtualShadowMap& map, uint32 mip, uint32 x, uint32 y) noexcept {
-    return map.table + VirtualShadowMipOffset(map.firstMip, mip) + y * SideOf(mip) + x;
-}
-
-// 맵의 가장 성긴 mip이다. 방향광의 단계는 mip이 하나뿐이다.
-uint32 LastMipOf(const VirtualShadowMap& map) noexcept {
-    return map.clipmap ? 0 : layout::VirtualShadowMipCount - 1;
-}
-
-// mip의 플래그 피라미드에서 page를 덮는 level(mip 이상) 칸의 자리다.
-uint32 FlagCellOf(const VirtualShadowMap& map, uint32 mip, uint32 level, uint32 x,
-                  uint32 y) noexcept {
-    uint32 base = map.pageFlags;
-    for (uint32 before = map.firstMip; before < mip; ++before) {
-        for (uint32 side = SideOf(before); side != 0; side /= 2) {
-            base += side * side;
-        }
-    }
-
-    for (uint32 before = mip; before < level; ++before) {
-        base += SideOf(before) * SideOf(before);
-    }
-
-    const uint32 shift = level - mip;
-    return base + (y >> shift) * SideOf(level) + (x >> shift);
-}
 
 // 다음으로 성긴 자리로 옮긴다. 더 없으면 거짓이다.
 bool StepCoarser(Span<const VirtualShadowMap> maps, uint32& map, uint32& mip, uint32& x,

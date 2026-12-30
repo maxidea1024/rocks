@@ -55,9 +55,9 @@ uint32 VirtualShadowMapsTouching(Span<const VirtualShadowMap> maps, const Vec3d&
 
 VirtualShadowCasters::VirtualShadowCasters(Allocator& allocator, const RenderScene& scene,
                                            const PolyteRowSource& polyte) noexcept
-    : allocator_(&allocator), scene_(&scene), source_(&polyte), polyteRows_(allocator),
-      groupRows_(allocator), meshRows_(allocator), chunks_(allocator), chunkMaps_(allocator),
-      polyteCasters_(allocator) {
+    : allocator_(&allocator), scene_(&scene), source_(&polyte), rows_(allocator),
+      groupRows_(allocator), chunks_(allocator), chunkMaps_(allocator), polyteCasters_(allocator),
+      meshRows_(allocator), meshCasters_(allocator) {
 }
 
 Result<void> VirtualShadowCasters::SelectRows(Span<const VirtualShadowMap> maps,
@@ -77,15 +77,8 @@ Result<void> VirtualShadowCasters::SelectRows(Span<const VirtualShadowMap> maps,
             continue;
         }
 
-        if (!source_->IsActive() || !source_->Draws(row)) {
-            if (auto pushed = meshRows_.TryPushBack(row); !pushed) {
-                return pushed;
-            }
-
-            continue;
-        }
-
-        if (auto pushed = polyteRows_.TryPushBack(Row{row, touched}); !pushed) {
+        const bool polyte = source_->IsActive() && source_->Draws(row);
+        if (auto pushed = rows_.TryPushBack(Row{row, touched, polyte}); !pushed) {
             return pushed;
         }
 
@@ -99,65 +92,82 @@ Result<void> VirtualShadowCasters::SelectRows(Span<const VirtualShadowMap> maps,
     return Result<void>::Success();
 }
 
-Result<void> VirtualShadowCasters::AppendPolyte(const Row& entry) noexcept {
+Result<void> VirtualShadowCasters::Append(const Row& entry) noexcept {
     const uint32 row = entry.row;
     const RowInstances drawn(*scene_, source_->GetGpuScene(), &chunks_, row, 0, false);
-    if (auto reserved = polyteCasters_.TryEnsureCapacity(polyteCasters_.Size() +
-                                                         drawn.Count(InstanceFacing::Any));
+    Array<VirtualShadowCaster>& out = entry.polyte ? polyteCasters_ : meshCasters_;
+    if (auto reserved = out.TryEnsureCapacity(out.Size() + drawn.Count(InstanceFacing::Any));
         !reserved) {
         return reserved;
     }
 
     // GPU 행을 기다리는 물체는 다음 프레임에 나타난다. 정적 층에 담으면 빠진 채로 남는다.
     const bool still = !ShadowCasterOftenMoving(*scene_, row) && source_->HasAllGpuRows(row);
-    // 그림자만 양면으로 드리우는 물체는 섹션의 단면을 무시한다(ShadowCasterLists와 같다).
-    const bool twoSided = (scene_->Flags(row) & RenderInstanceCastShadowTwoSided) != 0;
+    // 그림자만 양면으로 드리우는 물체는 섹션의 단면을 무시한다(ShadowCasterLists와 같다). 보통
+    // 메시는 컬 방향이 그리기에 있다.
+    const bool twoSided =
+        entry.polyte && (scene_->Flags(row) & RenderInstanceCastShadowTwoSided) != 0;
     const uint32 flags =
         (twoSided ? polyte_layout::PolyteDrawsTwoSided : 0u) |
         (scene_->HasUnboundedWorldOffset(row) ? polyte_layout::PolyteAlwaysVisible : 0u) |
         (still ? polyte_layout::PolyteDrawsStatic : 0u);
     const VisibleInstanceGroup* const group = chunks_.Find(row);
-    if (group == nullptr) {
-        drawn.ForEach([&](uint32 gpuRow, bool) noexcept {
-            (void)polyteCasters_.TryPushBack(VirtualShadowCaster{gpuRow | flags, entry.maps});
+    const auto append = [&](InstanceFacing facing) noexcept {
+        const usize first = out.Size();
+        // 인스턴스는 chunk 번호의 차례로 온다.
+        usize at = group != nullptr ? group->firstChunk : 0;
+        drawn.ForEach(facing, [&](uint32 gpuRow, bool) noexcept {
+            uint32 maps = entry.maps;
+            if (group != nullptr) {
+                const uint32 chunk = (gpuRow - drawn.FirstRow()) / InstanceChunkSlots;
+                while (chunks_.chunks[at].chunk != chunk) {
+                    ++at;
+                }
+
+                maps = chunkMaps_[at];
+            }
+
+            (void)out.TryPushBack(VirtualShadowCaster{gpuRow | flags, maps});
         });
+        return static_cast<uint32>(out.Size() - first);
+    };
+    if (entry.polyte) {
+        append(InstanceFacing::Any);
         return Result<void>::Success();
     }
 
-    // 인스턴스는 chunk 번호의 차례로 온다.
-    usize at = group->firstChunk;
-    drawn.ForEach([&](uint32 gpuRow, bool) noexcept {
-        const uint32 chunk = (gpuRow - drawn.FirstRow()) / InstanceChunkSlots;
-        while (chunks_.chunks[at].chunk != chunk) {
-            ++at;
-        }
-
-        (void)polyteCasters_.TryPushBack(VirtualShadowCaster{gpuRow | flags, chunkMaps_[at]});
-    });
-    return Result<void>::Success();
+    VirtualShadowMeshRow mesh;
+    mesh.row = row;
+    mesh.first = static_cast<uint32>(out.Size());
+    mesh.upright = append(InstanceFacing::Upright);
+    mesh.mirrored = append(InstanceFacing::Mirrored);
+    return mesh.upright + mesh.mirrored == 0 ? Result<void>::Success()
+                                             : meshRows_.TryPushBack(mesh);
 }
 
 Result<void> VirtualShadowCasters::Collect(Span<const VirtualShadowMap> maps,
                                            const VirtualShadowCasterRules& rules,
                                            Span<const uint32> rows,
                                            WorkerScheduler& scheduler) noexcept {
-    polyteRows_.Clear();
+    rows_.Clear();
     groupRows_.Clear();
-    meshRows_.Clear();
     polyteCasters_.Clear();
+    meshRows_.Clear();
+    meshCasters_.Clear();
     Result<void> status = SelectRows(maps, rules, rows);
     if (status) {
         status = SelectVirtualShadowInstances(*scene_, maps, rules.distanceViews, groupRows_.View(),
                                               scheduler, *allocator_, chunks_, chunkMaps_);
     }
 
-    for (usize index = 0; index < polyteRows_.Size() && status; ++index) {
-        status = AppendPolyte(polyteRows_[index]);
+    for (usize index = 0; index < rows_.Size() && status; ++index) {
+        status = Append(rows_[index]);
     }
 
     if (!status) {
-        meshRows_.Clear();
         polyteCasters_.Clear();
+        meshRows_.Clear();
+        meshCasters_.Clear();
     }
 
     return status;

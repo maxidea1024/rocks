@@ -101,7 +101,7 @@ PolyteBaseTriangle LoadPolyteBaseTriangle(PolyteDrawCluster draw, PolyteCluster 
         // 창 밖의 patch는 그려도 버려지므로 화면을 창으로 좁힌다. 위치를 옮기는 식에는 toClip을 쓰지 않는다.
         const uint visible = (surface >> PolyteVisibilityTriangleBits) - 1u;
         const uint windows = PolyteWindowStart(PolyteTessellate.polyteTessellationSizes.z);
-        const PolyteWindow window =
+        const VirtualShadowWindow window =
             DecodePolyteWindow(polyteVisibleRead.Load2((windows + visible * PolyteWindowWords) * 4u));
         [unroll]
         for (uint axis = 0u; axis < 4u; ++axis) {

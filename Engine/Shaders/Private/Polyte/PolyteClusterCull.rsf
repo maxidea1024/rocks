@@ -3,6 +3,9 @@
 // 크기로 래스터 방식을 골라 보이는 목록에 넣는다. Main에서 가려진 것은 Post의 후보가 된다. 가상 그림자에서는 겹치는 페이지를
 // 창으로 나눠 창마다 항목 하나를 낸다(Docs/Design/VirtualShadows 5.4절).
 #include "/Engine/Private/Polyte/PolyteCull.rsh"
+#if POLYTE_VIRTUAL_SHADOWS
+#include "/Engine/Private/VirtualShadow/VirtualShadowDrawnPages.rsh"
+#endif
 
 // counts는 cluster 머리의 처음 두 word다. 넣은 자리를 주고, 용량을 넘었으면 용량을 준다.
 uint EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
@@ -38,27 +41,11 @@ uint EmitPolyteCluster(PolyteItem item, bool hardware, uint2 counts) {
 }
 
 #if POLYTE_VIRTUAL_SHADOWS
-// 표의 칸이 가리키는 페이지에 무엇인가 그린다고 적는다(3.6절). clean은 VirtualShadow*Clean이다.
-void ClearVirtualShadowClean(uint entry, uint clean) {
-    const uint2 place = uint2(entry >> VirtualShadowTablePageXShift, entry >> VirtualShadowTablePageYShift) &
-                        VirtualShadowTablePageMask;
-    const uint page = place.y * PolyteCull.polyteShadowPool.x + place.x;
-    const uint at = (page * VirtualShadowRecordWords + VirtualShadowRecordState) * 4u;
-    // 대부분 이미 꺼져 있다.
-    if ((virtualShadowRecords.Load(at) & clean) != 0u) {
-        virtualShadowRecords.InterlockedAnd(at, ~clean);
-    }
-}
-
 // cluster가 겹치는 페이지 pages(양 끝을 포함한다)를 창으로 나눠, 그릴 페이지가 있는 창마다 항목 하나를 낸다.
 void EmitPolyteWindows(PolyteItem item, uint4 pages, uint2 counts) {
     const PolyteShadowView shadow = LoadPolyteShadowView(item.view);
-    const bool toStatic = PolyteDrawsStaticLayer(item.row, shadow.data);
-    const uint draws = toStatic ? VirtualShadowTableDrawStatic : VirtualShadowTableDrawDynamic;
-    const uint uncached = toStatic ? VirtualShadowPageStaticUncached : VirtualShadowPageDynamicUncached;
-    const uint clean = toStatic ? VirtualShadowStaticClean : VirtualShadowDynamicClean;
-    const uint side = VirtualShadowMapPages >> shadow.mip;
-    const uint table = shadow.data.table + VirtualShadowCellOf(shadow.data.firstMip, shadow.mip, uint2(0u, 0u));
+    const bool toStatic = VirtualShadowDrawsStaticLayer(item.row, shadow.data);
+    const uint uncached = VirtualShadowUncachedOf(toStatic);
     const uint2 last = pages.zw;
     const uint span = VirtualShadowSmallWindowPages;
     // 창이 하나뿐이면 부르는 쪽이 이미 같은 플래그를 보았다.
@@ -71,23 +58,14 @@ void EmitPolyteWindows(PolyteItem item, uint4 pages, uint2 counts) {
             }
 
             // 그릴 페이지만 감싸게 줄인다.
-            uint2 low = uint2(side, side);
-            uint2 high = uint2(0u, 0u);
-            [loop] for (uint pageY = covered.y; pageY <= covered.w; ++pageY) {
-                [loop] for (uint pageX = covered.x; pageX <= covered.z; ++pageX) {
-                    const uint entry = virtualShadowTable.Load((table + pageY * side + pageX) * 4u);
-                    if ((entry & draws) != 0u) {
-                        low = min(low, uint2(pageX, pageY));
-                        high = max(high, uint2(pageX, pageY));
-                        ClearVirtualShadowClean(entry, clean);
-                    }
-                }
-            }
-
-            if (low.x <= high.x) {
-                PolyteWindow window;
-                window.page = low;
-                window.pages = high - low + 1u;
+            VirtualShadowDrawnPages drawn = NoVirtualShadowDrawnPages();
+            AddVirtualShadowDrawnPages(drawn, shadow.data, shadow.mip, covered, toStatic,
+                                       PolyteCull.polyteShadowPool.x);
+            if (drawn.low.x <= drawn.high.x) {
+                VirtualShadowWindow window;
+                window.page = drawn.low;
+                window.pages = drawn.high - drawn.low + 1u;
+                window.span = span;
                 window.layer = toStatic ? VirtualShadowPoolStaticLayer : VirtualShadowPoolDynamicLayer;
                 window.mip = shadow.mip;
                 window.map = shadow.map;

@@ -2,11 +2,11 @@
 // atlas에서 같은 값을 만드는 C++는 Renderer/ShadowViewConstants의 MakeShadowViewConstants다: 뷰 공간은 카메라가 원점이고 축이
 // 광원의 축이며, 화면은 맵의 mip 하나다.
 //
-// MATERIAL_PASS_VIEW_VARIES를 1로 둔 메시 pass와 VirtualShadowCommon.rsh, Polyte/PolyteWindow.rsh를 먼저 include한다.
+// MATERIAL_PASS_VIEW_VARIES를 1로 둔 메시 pass와 VirtualShadowCommon.rsh, VirtualShadowWindow.rsh를 먼저 include한다.
 #pragma once
 
 // 진입 함수가 머티리얼을 계산하기 전에 한 번 부른다. window.map이 맵 번호다.
-void UseVirtualShadowMaterialView(PolyteWindow window) {
+void UseVirtualShadowMaterialView(VirtualShadowWindow window) {
     const uint rows = (window.map * VirtualShadowMapWords + VirtualShadowMapClipRows) * 4u;
     const float4 row0 = asfloat(VIRTUAL_SHADOW_MAPS.Load4(rows));
     const float4 row1 = asfloat(VIRTUAL_SHADOW_MAPS.Load4(rows + 16u));
@@ -27,6 +27,6 @@ void UseVirtualShadowMaterialView(PolyteWindow window) {
 }
 
 // 이 mip에서 거리 1 cm(직교는 어디서나)에 있는 1 cm의 texel 수다.
-float VirtualShadowPixelsPerCentimeter(PolyteWindow window) {
+float VirtualShadowPixelsPerCentimeter(VirtualShadowWindow window) {
     return 1.0 / (LoadVirtualShadowMapFloat(window.map, VirtualShadowMapTexelSize) * float(1u << window.mip));
 }

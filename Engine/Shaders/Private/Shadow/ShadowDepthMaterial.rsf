@@ -1,27 +1,89 @@
 // 머티리얼 그림자 depth다(머티리얼 셰이더 타입 ShadowDepthVertex·ShadowDepthPixel — Docs/Design/Renderer
 // 26.5–26.6절 RS3b). WPO(VS)·마스크(PS) section과 엔진 기본 머티리얼만 컴파일된다. PDO는 쓰지 않는다(UE
 // ShadowDepthRendering.cpp:625–633). 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+//
+// 같은 셰이더가 그림자 atlas와 가상 그림자의 풀에 그린다(Docs/Design/VirtualShadows 5.6절). ShadowDepth 상수 shadowPool.x가
+// 0이 아니면 풀이다: 인스턴스와 창은 GPU가 만든 목록에서, view의 값은 맵 자료에서 읽고, 픽셀 셰이더는 깊이를 풀에 쓴 뒤
+// 화소를 버린다. 셰이더 타입을 나누지 않아 머티리얼마다의 셰이더 수가 늘지 않는다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 0
 #define MATERIAL_PASS_SHADOW_DEPTH 1
 // View 상수는 화면의 것이지만 이 pass의 결과에는 시간 누적이 없다. 가상 텍스처의 두 level을 섞는다.
 #define MATERIAL_PASS_BLENDS_VIRTUAL_TEXTURE_LEVELS 1
+#include "/Engine/Private/VirtualShadow/VirtualShadowFormat.rsh"
+#define MATERIAL_PASS_VIEW_VARIES VIRTUAL_SHADOW_POOL_FORMAT
+#if VIRTUAL_SHADOW_POOL_FORMAT
+#include "/Engine/Generated/RendererShaders/ShadowDepthConstants.rsh"
+#define GPU_SCENE_DRAWS_VIRTUAL_SHADOW (shadowPool.x != 0u)
+#endif
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 #include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
 #include "/Engine/Private/Shadow/ShadowInstanceClip.rsh"
+#if VIRTUAL_SHADOW_POOL_FORMAT
+#include "/Engine/Generated/RendererShaders/VirtualShadowDrawParameters.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowMeshTarget.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowMaterialView.rsh"
+#endif
 
-VertexInputVaryings ShadowDepthVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+struct ShadowDepthVaryings {
+    VertexInputVaryings vertex;
+#if VIRTUAL_SHADOW_POOL_FORMAT
+    // PackVirtualShadowMeshTarget의 word 셋이다. atlas면 0이다. TEXCOORD15는 이 pass에서 비어 있다(StaticMeshVertexInput.rsh의
+    // 배치).
+    nointerpolation uint3 target : TEXCOORD15;
+#endif
+};
+
+ShadowDepthVaryings ShadowDepthVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    ShadowDepthVaryings varyings;
+#if VIRTUAL_SHADOW_POOL_FORMAT
+    VirtualShadowTarget target = (VirtualShadowTarget)0;
+    varyings.target = uint3(0u, 0u, 0u);
+    if (shadowPool.x != 0u) {
+        target = LoadVirtualShadowMeshTarget(instanceId);
+        varyings.target = PackVirtualShadowMeshTarget(target);
+        UseVirtualShadowMaterialView(target.window);
+    }
+#endif
+
     const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
     MaterialVertexResult result;
     const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
-    const float4 clip = ShadowDepthInstanceClip(
-        intermediates.instance, VertexInputDrawLimits(intermediates.instance), ShadowDepthClipPosition(translated));
-    return VertexInputGetVaryings(input, intermediates, result, translated, clip);
+    float4 clip = float4(0.0, 0.0, 0.0, 1.0);
+#if VIRTUAL_SHADOW_POOL_FORMAT
+    if (shadowPool.x != 0u) {
+        // 그리기 거리는 목록을 만들 때 보았다.
+        clip = VirtualShadowTargetClip(target, translated);
+    } else
+#endif
+    {
+        clip = ShadowDepthInstanceClip(intermediates.instance, VertexInputDrawLimits(intermediates.instance),
+                                       ShadowDepthClipPosition(translated));
+    }
+
+    varyings.vertex = VertexInputGetVaryings(input, intermediates, result, translated, clip);
+    return varyings;
 }
 
-void ShadowDepthPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace, out float depth : SV_Depth) {
-    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+void ShadowDepthPixel(ShadowDepthVaryings varyings, bool isFrontFace : SV_IsFrontFace, out float depth : SV_Depth) {
+#if VIRTUAL_SHADOW_POOL_FORMAT
+    if (shadowPool.x != 0u) {
+        UseVirtualShadowMaterialView(VirtualShadowMeshTargetWindow(varyings.target));
+    }
+#endif
+
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings.vertex, isFrontFace);
     MeshPassClipMask(inputs);
-    depth = ShadowDepthValue(varyings.translatedWorldPosition.xyz);
+    depth = 0.0;
+#if VIRTUAL_SHADOW_POOL_FORMAT
+    if (shadowPool.x != 0u) {
+        // 대상이 없는 pass다. 버린 뒤의 쓰기는 사라지므로 먼저 쓴다.
+        WriteVirtualShadowMeshDepth(varyings.target, varyings.vertex.position.xy, varyings.vertex.position.z);
+        discard;
+    } else
+#endif
+    {
+        depth = ShadowDepthValue(varyings.vertex.translatedWorldPosition.xyz);
+    }
 }

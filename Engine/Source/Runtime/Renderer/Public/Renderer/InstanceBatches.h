@@ -12,6 +12,7 @@
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderTerrainVirtualTexture.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/TerrainBatchSource.h>
 #include <Renderer/TerrainDrawItem.h>
 #include <Renderer/VisibleInstances.h>
@@ -179,5 +180,31 @@ ROCKS_RENDERER_API bool EveryInstanceHasVelocity(const RenderScene& scene, uint3
 
 // IsInstanceMoving의 허용 오차다.
 inline constexpr double VelocityMoveTolerance = 1e-4;
+
+// 장면 행 하나의 그림자 그리기다. row, upright, mirrored는 부르는 쪽이 준다: 행의 컬 방향 그대로
+// 그릴 인스턴스 수와 뒤집어 그릴 인스턴스 수(RowInstances)다. 나머지는 lists의 범위다.
+struct ShadowRowDraws {
+    uint32 row = 0;
+    uint32 upright = 0;
+    uint32 mirrored = 0;
+    ElementRange uprightDraws;
+    ElementRange mirroredDraws;
+};
+
+// rows(서로 다른 장면 행)의 그림자 그리기를 AppendInstanceBatches와 같은 키로 묶는다. 인스턴스
+// 목록은 만들지 않는다: 인스턴스마다 어느 그리기에 드는지만 행의 목록으로 답하고, 자리는 GPU가
+// 정한다(Docs/Design/VirtualShadows 5.5절). draws의 offset과 count는 0이다. ShadowDepth 그리기가
+// ShadowMaterial보다 앞이다. 입자 행은 빈 목록이다. draws와 lists는 비우고 채운다.
+//
+// 사용 예:
+//   ShadowRowDraws row{sceneRow, uprightCount, mirroredCount};
+//   (void)BuildShadowRowDraws(scene, Span<ShadowRowDraws>(&row, 1), scratch, draws, lists);
+//   // 뒤집히지 않은 인스턴스는 lists[row.uprightDraws.first ...]의 그리기에 모두 든다.
+//
+// 오류: 할당 실패(결과를 쓰지 않는다).
+ROCKS_RENDERER_API Result<void> BuildShadowRowDraws(const RenderScene& scene,
+                                                    Span<ShadowRowDraws> rows, Allocator& scratch,
+                                                    Array<InstanceBatch>& draws,
+                                                    Array<uint32>& lists) noexcept;
 
 } // namespace rocks::render

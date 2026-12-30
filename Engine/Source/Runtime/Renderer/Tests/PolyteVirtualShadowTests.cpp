@@ -1,4 +1,5 @@
 #include "PolyteSceneBench.h"
+#include "VirtualShadowCasterBench.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
@@ -36,38 +37,11 @@ using polyte_scene_test::PolyteSceneBench;
 using renderer_test::DrawMaterialId;
 using renderer_test::PlainInstanceFlags;
 using test::NFailAllocator;
-
-RenderLightDesc LocalLight(RenderLightKind kind, const Vec3d& position, double radius) noexcept {
-    RenderLightDesc light;
-    light.kind = kind;
-    light.position = position;
-    light.direction = Vec3d(0.36, 0.48, 0.8);
-    light.tangent = Vec3d(0.8, -0.6, 0.0);
-    light.attenuationRadius = radius;
-    light.castShadows = true;
-    if (kind == RenderLightKind::Spot) {
-        light.cosOuterCone = 0.8f;
-        light.invCosConeDifference = 10.0f;
-    }
-
-    return light;
-}
-
-RenderLightDesc SunLight() noexcept {
-    RenderLightDesc light;
-    light.kind = RenderLightKind::Directional;
-    light.direction = Vec3d(0.0, 0.6, -0.8);
-    light.tangent = Vec3d(1.0, 0.0, 0.0);
-    light.castShadows = true;
-    return light;
-}
-
-VirtualShadowSettings ThreeLevels() noexcept {
-    VirtualShadowSettings settings;
-    settings.firstClipmapLevel = 8;
-    settings.lastClipmapLevel = 10;
-    return settings;
-}
+using virtual_shadow_test::CasterBench;
+using virtual_shadow_test::LocalLight;
+using virtual_shadow_test::MapBench;
+using virtual_shadow_test::SunLight;
+using virtual_shadow_test::ThreeLevels;
 
 Vec3d PointInCube(RandomStream& random, float half) noexcept {
     return Vec3d(random.NextFloatInRange(-half, half), random.NextFloatInRange(-half, half),
@@ -104,68 +78,6 @@ bool SameClip(const Vec4d& value, const Vec4d& expected) noexcept {
            math::Abs(value.z - expected.z) <= tolerance &&
            math::Abs(value.w - expected.w) <= tolerance;
 }
-
-// 점광원 하나와 단계가 셋인 방향광의 맵이다.
-struct MapBench {
-    explicit MapBench(Allocator& allocator, double lampRadius = 800.0,
-                      double finestMip = 0.0) noexcept
-        : maps(allocator) {
-        maps.Begin(ThreeLevels());
-        const auto addedLamp = maps.AddLocalLight(
-            1, LocalLight(RenderLightKind::Point, Vec3d(), lampRadius), finestMip, 10.0);
-        const auto addedSun = maps.AddClipmap(2, 0, 1, SunLight(), Vec3d());
-        ready = addedLamp && addedSun && maps.Finish();
-        lamp = ready ? addedLamp.Value() : 0;
-        sun = ready ? addedSun.Value() : 0;
-    }
-
-    Span<const VirtualShadowMap> MapsOf(uint32 light) const noexcept {
-        return maps.Maps().Slice(maps.FirstMap(light), maps.MapCount(light));
-    }
-
-    VirtualShadowMapList maps;
-    uint32 lamp = 0;
-    uint32 sun = 0;
-    bool ready = false;
-};
-
-struct CasterBench {
-    explicit CasterBench(uint32 growthRows = GpuSceneGrowthRows)
-        : scene(growthRows), lights(scene.allocator), scheduler(scene.allocator) {
-    }
-
-    // 렌더러처럼 프레임의 갱신이 끝난 뒤에 만든다. 섹션 표는 그때 정해진다.
-    bool Collect(uint32 light, Span<const uint32> rows,
-                 const VirtualShadowCasterRules& rules = {}) noexcept {
-        casters.Reset();
-        auto madeSource = UniquePtr<PolyteRowSource>::TryMake(
-            scene.allocator, scene.scene, scene.gpu, scene.meshes, scene.polyte);
-        if (!madeSource) {
-            return false;
-        }
-
-        source = Move(madeSource.Value());
-        auto madeCasters = UniquePtr<VirtualShadowCasters>::TryMake(
-            scene.allocator, scene.allocator, scene.scene, *source);
-        if (!madeCasters) {
-            return false;
-        }
-
-        casters = Move(madeCasters.Value());
-        return casters->Collect(lights.MapsOf(light), rules, rows, scheduler).IsOk();
-    }
-
-    uint32 BoundsMaps(uint32 light, uint32 row) const noexcept {
-        const BoxSphereBounds<double>& bounds = scene.scene.WorldBounds(row);
-        return VirtualShadowMapsTouching(lights.MapsOf(light), bounds.origin, bounds.sphereRadius);
-    }
-
-    PolyteSceneBench scene;
-    MapBench lights;
-    WorkerScheduler scheduler;
-    UniquePtr<PolyteRowSource> source;
-    UniquePtr<VirtualShadowCasters> casters;
-};
 
 // 구 안의 점 하나라도 맵에 그림자를 드리우면 그 맵의 bit가 있다.
 TEST(VirtualShadowMapsTouching_NeverMissesACaster) {
@@ -394,7 +306,7 @@ TEST(VirtualShadowCasters_SplitsAndFlags) {
     REQUIRE(scene.Add(10, DrawMaterialId) && scene.Apply());
     const uint32 rows[] = {0, 1, 2, 3, 4, 10};
     REQUIRE(bench.Collect(bench.lights.lamp, rows));
-    REQUIRE(bench.casters->MeshRows().Size() == 1 && bench.casters->MeshRows()[0] == 2);
+    REQUIRE(bench.casters->MeshRows().Size() == 1 && bench.casters->MeshRows()[0].row == 2);
     const Span<const VirtualShadowCaster> polyte = bench.casters->Polyte();
     REQUIRE(polyte.Size() == 4);
     const uint32 expected[] = {0, 1, 3, 4};
@@ -445,8 +357,8 @@ TEST(VirtualShadowCasters_AppliesTheRules) {
         }
 
         uint32 bits = 0;
-        for (const uint32 row : bench.casters->MeshRows()) {
-            bits |= 1u << row;
+        for (const VirtualShadowMeshRow& row : bench.casters->MeshRows()) {
+            bits |= 1u << row.row;
         }
 
         for (const VirtualShadowCaster& caster : bench.casters->Polyte()) {

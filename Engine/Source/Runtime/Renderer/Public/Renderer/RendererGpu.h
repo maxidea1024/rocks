@@ -2480,8 +2480,9 @@ private:
         uint32 pixelRenderTargetMask = 0;
         SharedConstantSlotMap slotMap;
         UniquePtr<ShaderResourceMap> resourceMap;
-        // Polyte 정점 입력 pass의 자원(OpenMaterialPass의 polyteLayout) 지도다(다른 pass는 null).
-        UniquePtr<ShaderResourceMap> polyteMap;
+        // pass만의 자원(OpenMaterialPass의 passLayout)의 지도다. 셰이더가 하나도 쓰지 않으면
+        // null이다.
+        UniquePtr<ShaderResourceMap> passMap;
         uint32 constantSlots[2] = {};
         uint32 sharedWrapSlots[2] = {};
         uint32 sharedClampSlots[2] = {};
@@ -3125,10 +3126,12 @@ private:
                                                  graphics::CullMode cull, uint32 stride,
                                                  uint32 sampleCount,
                                                  const CustomDepthStencil& customStencil) noexcept;
+    // passLayout은 장면 자원 말고 pass가 따로 묶는 자원의 구조체다: Polyte 정점 입력의 것이거나
+    // 가상 그림자의 풀(VirtualShadowDrawParameters)이다.
     Result<void>
     OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
                      uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
-                     const shader::ShaderParameterLayout* polyteLayout = nullptr) noexcept;
+                     const shader::ShaderParameterLayout* passLayout = nullptr) noexcept;
     // 머티리얼 compute pass를 연다(44.5g절 VC8a — UE SetupComputeBindings): layout 하나로 공유
     // 상수 지도·자원 지도·머티리얼 자리를 만든다. names는 파이프라인 이름 테이블이다(쓰기 텍스처는
     // 구조체 멤버가 아니라 이 테이블로 자리를 정한다).

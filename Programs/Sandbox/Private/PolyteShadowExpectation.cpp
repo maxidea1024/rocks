@@ -38,7 +38,7 @@ PolyteShadowExpectation::PolyteShadowExpectation(const render::VirtualShadowMap&
     using namespace polyte_shadow_expectation;
     const render::VirtualShadowProjection& projection = map.projection;
     for (const PolyteShadowSphere& sphere : spheres) {
-        if (count_ == MaxSpheres ||
+        if (count_ == MaxSpheres || sphere.missing || (sphere.localOnly && map.clipmap) ||
             render::VirtualShadowMapsTouching(Span<const render::VirtualShadowMap>(&map, 1),
                                               sphere.center, sphere.radius) == 0) {
             continue;

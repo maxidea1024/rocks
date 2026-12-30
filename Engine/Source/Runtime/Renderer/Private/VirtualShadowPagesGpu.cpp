@@ -4,7 +4,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Graphics/Device.h>
-#include <RenderGraph/GraphPassAccesses.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/LightGridGpu.h>
 #include <Renderer/RendererLog.h>
@@ -188,7 +187,7 @@ Result<GraphBufferView> UploadMarks(RenderGraph& graph,
 } // namespace virtual_shadow_pages_gpu
 
 VirtualShadowPagesGpu::VirtualShadowPagesGpu(Allocator& allocator) noexcept
-    : allocator_(&allocator), words_(allocator) {
+    : allocator_(&allocator), board_(allocator, virtual_shadow_pages_gpu::BoardLabel) {
 }
 
 Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
@@ -224,55 +223,25 @@ Result<void> VirtualShadowPagesGpu::Open(ShaderSet& shaders) noexcept {
     return Result<void>::Success();
 }
 
-void VirtualShadowPagesGpu::ReportFailure(const char* what, ErrorCode error) noexcept {
-    if (readback_.failureReported) {
-        return;
-    }
-
-    readback_.failureReported = true;
-    Log::Error(LogRenderer,
-               "Virtual shadow page counts could not be {What}: {Error} (reported once)", what,
-               ErrorCodeName(error));
-}
-
 void VirtualShadowPagesGpu::Collect(graphics::Device& device) noexcept {
-    while (readback_.ring.pending > 0) {
-        const graphics::ReadbackHandle handle = readback_.ring.Oldest();
-        const usize bytes = readback_.OldestBytes();
-        const PendingStats pending =
-            pendingStats_[(readback_.ring.writeIndex + ReadbackRingSize - readback_.ring.pending) %
-                          ReadbackRingSize];
-        const Result<void> sized = words_.TryResize(bytes / sizeof(uint32));
-        const Result<bool> read =
-            sized ? device.TryReadback(handle,
-                                       Span<uint8>(reinterpret_cast<uint8*>(words_.Data()), bytes))
-                  : Result<bool>::Failure(sized.Error());
-        if (read && !read.Value()) {
-            return;
-        }
-
-        device.ReleaseReadback(handle);
-        readback_.ring.PopOldest();
-        if (!read) {
-            ReportFailure("read", read.Error());
-        } else {
-            ReadStats(pending);
-        }
+    StatsBoardInfo info;
+    while (board_.TryRead(device, info)) {
+        ReadStats(info.capacity, board_.Words());
     }
 }
 
-void VirtualShadowPagesGpu::ReadStats(const PendingStats& pending) noexcept {
-    constexpr uint32 Width = virtual_shadow_pages_gpu::BoardWidth;
+void VirtualShadowPagesGpu::ReadStats(uint32 poolPages, Span<const uint32> words) noexcept {
+    constexpr usize Width = virtual_shadow_pages_gpu::BoardWidth;
     VirtualShadowPageStats stats;
-    stats.poolPages = pending.poolPages;
-    for (uint32 run = 0; run < pending.runs; ++run) {
-        const uint32* const row = words_.Data() + usize{run} * Width;
+    stats.poolPages = poolPages;
+    for (usize start = 0; start < words.Size(); start += Width) {
+        const Span<const uint32> row = words.Slice(start, Width);
         const uint32 given = row[1] - row[2];
         stats.newPages += given;
         stats.failedRequests += row[2];
         stats.initializedPages += row[3];
         // 마지막 실행이 끝났을 때 줄 수 없는 페이지가 이 프레임에 쓴 것이다.
-        stats.usedPages = pending.poolPages - row[0] + given;
+        stats.usedPages = poolPages - row[0] + given;
     }
 
     stats_ = stats;
@@ -288,27 +257,7 @@ void VirtualShadowPagesGpu::ReadStats(const PendingStats& pending) noexcept {
 }
 
 void VirtualShadowPagesGpu::RequestReadback(const SceneGpuFrame& frame) noexcept {
-    if (boardHandle_.IsNull()) {
-        return;
-    }
-
-    // 고리가 차면 이번 수는 건너뛴다.
-    if (!readback_.ring.Full()) {
-        auto texture = frame.handles.Texture(boardHandle_);
-        auto requested = texture ? frame.device.RequestReadback(texture.Value())
-                                 : Result<graphics::ReadbackRequest>::Failure(texture.Error());
-        if (requested) {
-            pendingStats_[readback_.ring.writeIndex] = boardStats_;
-            readback_.Push(requested.Value().handle, usize{boardStats_.runs} *
-                                                         virtual_shadow_pages_gpu::BoardWidth *
-                                                         sizeof(uint32));
-        } else {
-            ReportFailure("requested", requested.Error());
-        }
-    }
-
-    // 요청 뒤 이번 프레임에 회수한다(복사가 먼저다).
-    HandBackResource(boardHandle_, frame.retired, virtual_shadow_pages_gpu::BoardLabel);
+    board_.RequestReadback(frame);
 }
 
 void VirtualShadowPagesGpu::ReleasePool(Array<RenderHandle>& retired) noexcept {
@@ -322,12 +271,7 @@ void VirtualShadowPagesGpu::ReleasePool(Array<RenderHandle>& retired) noexcept {
 
 void VirtualShadowPagesGpu::Release(graphics::Device& device,
                                     Array<RenderHandle>& retired) noexcept {
-    while (readback_.ring.pending > 0) {
-        device.ReleaseReadback(readback_.ring.Oldest());
-        readback_.ring.PopOldest();
-    }
-
-    HandBackResource(boardHandle_, retired, virtual_shadow_pages_gpu::BoardLabel);
+    board_.Release(device, retired);
     ReleasePool(retired);
     step_ = Step::Idle;
     stats_ = VirtualShadowPageStats{};
@@ -389,38 +333,6 @@ Result<void> VirtualShadowPagesGpu::PreparePool(const SceneGpuFrame& frame) noex
     return Result<void>::Success();
 }
 
-Result<void> VirtualShadowPagesGpu::CreateBoard(const SceneGpuFrame& frame) noexcept {
-    using namespace virtual_shadow_pages_gpu;
-    RenderGraph& graph = frame.graph;
-    graphics::TextureDesc desc;
-    desc.width = BoardWidth;
-    desc.height = inputs_.viewCount;
-    desc.format = graphics::PixelFormat::R32Uint;
-    // 장치 readback은 렌더 타깃만 받는다.
-    desc.usage = graphics::TextureUsage::RenderTarget | graphics::TextureUsage::Storage;
-    auto board = graph.CreateTexture(desc, BoardLabel);
-    if (!board) {
-        return Result<void>::Failure(board.Error());
-    }
-
-    GraphPassAccesses accesses(graph);
-    accesses.RenderTarget(board.Value(), GraphLoadAction::Clear, graphics::ClearColor{});
-    auto cleared = graph.AddPass(ClearBoardPassName, GraphPassKind::Raster, GraphPassFlags::None,
-                                 accesses, [](GraphPassContext&) noexcept {});
-    if (!cleared) {
-        return Result<void>::Failure(cleared.Error());
-    }
-
-    auto view = radia_lighting::StorageView(graph, board.Value());
-    if (!view) {
-        return Result<void>::Failure(view.Error());
-    }
-
-    board_ = board.Value();
-    boardView_ = view.Value();
-    return Result<void>::Success();
-}
-
 Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
                                                const VirtualShadowPagesInputs& inputs) noexcept {
     using namespace virtual_shadow_pages_gpu;
@@ -449,11 +361,13 @@ Result<void> VirtualShadowPagesGpu::BeginFrame(const SceneGpuFrame& frame,
         return prepared;
     }
 
-    if (auto made = CreateBoard(frame); !made) {
-        return made;
+    RenderGraph& graph = frame.graph;
+    auto board = board_.Create(graph, BoardWidth, inputs.viewCount, ClearBoardPassName);
+    if (!board) {
+        return Result<void>::Failure(board.Error());
     }
 
-    RenderGraph& graph = frame.graph;
+    boardView_ = board.Value();
     const VirtualShadowMapList& maps = *inputs.maps;
     auto blocks = engine_compute::UploadRawBuffer(graph, engine_compute::BytesOf(maps.Blocks()),
                                                   "VirtualShadowBlocks");
@@ -712,14 +626,11 @@ Result<void> VirtualShadowPagesGpu::EndFrame(const SceneGpuFrame& frame) noexcep
 
     HandBackResource(orderHandle_, frame.retired, OrderLabel);
     orderHandle_ = order.Value();
-    auto board = graph.ExportTexture(board_, graphics::ResourceAccess::CopySource);
-    if (!board) {
-        return Result<void>::Failure(board.Error());
+    const StatsBoardInfo info{inputs_.viewCount, inputs_.poolPages};
+    if (auto exported = board_.Export(frame, info); !exported) {
+        return exported;
     }
 
-    HandBackResource(boardHandle_, frame.retired, BoardLabel);
-    boardHandle_ = board.Value();
-    boardStats_ = PendingStats{inputs_.poolPages, inputs_.viewCount};
     lastSerial_ = inputs_.maps->Serial();
     complete_ = true;
     return Result<void>::Success();

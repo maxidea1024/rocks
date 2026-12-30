@@ -67,4 +67,50 @@ struct alignas(16) VirtualShadowRequestParameters {
     GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowFlags;
 };
 
+// 보통 메시를 페이지에 나눠 놓는 CS들의 자원이다(5.5절). 버퍼의 배치는
+// Shared/VirtualShadowMeshLayout.h다. CS마다 저마다 일부만 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowMeshResources")
+struct alignas(16) VirtualShadowMeshParameters {
+    // GPU Scene과 인스턴스 묶음의 값이다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> virtualShadowScene;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> virtualShadowInstanceGroups;
+    // CPU가 올린 후보, 그리기 목록, 광원, 카메라, 그리기의 틀이다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMeshInputs;
+    // 맵 자료, 페이지 플래그, 페이지 표다.
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowFlags;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
+    // (그리기, 창 크기) 자리마다 센 수의 앞쪽 합이다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> virtualShadowOffsets;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowRecords;
+    // 상태, 고른 항목, 자리마다의 수, 간접 인자, 정점 셰이더가 읽는 인스턴스 목록이다.
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowMeshState;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowMeshItems;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowMeshCounts;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowMeshArguments;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowMeshInstances;
+    // 넣으려 한 항목의 수를 CPU로 보내는 판이다.
+    GraphTextureUavParameter<shader::ShaderRWTexture2D<uint32, shader::ShaderImageR32ui>>
+        virtualShadowMeshStats;
+};
+
+// 그 상수다(64 byte — 뜻은 VirtualShadow/VirtualShadowMeshes.rsh).
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowMeshes", RootConstants)
+struct alignas(16) VirtualShadowMeshConstants {
+    shader::ShaderUint4 virtualShadowMeshSizes;
+    shader::ShaderUint4 virtualShadowMeshPlaces;
+    shader::ShaderFloat4 virtualShadowMeshCameraHigh;
+    shader::ShaderFloat4 virtualShadowMeshCameraLow;
+};
+
+// 메시 pass가 풀에 그릴 때 더 묶는 자원이다(5.5·5.6절). 머티리얼 셰이더는 atlas에 그릴 때도 자리를
+// 가지므로 그때는 빈 자원을 묶는다.
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowDrawResources")
+struct alignas(16) VirtualShadowDrawParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowTable;
+    GraphTextureUavParameter<shader::ShaderRWTexture2DArray<uint32, shader::ShaderImageR32ui>>
+        virtualShadowDepths;
+};
+
 } // namespace rocks::render

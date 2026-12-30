@@ -1,5 +1,6 @@
 #include <Renderer/RendererGpu.h>
 
+#include "EmptyShadowPool.h"
 #include "OwnedBuffer.h"
 #include "PolyteBinDraws.h"
 #include "PostPassHelpers.h"
@@ -77,6 +78,8 @@
 #include <Renderer/TranslucencyComposition.h>
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
+#include <RendererShaders/VirtualShadowShaderParameters.h>
+#include <RendererShaders/VirtualShadowShaderParameters.shaderparams.h>
 #include <RendererShaders/RadiaShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
@@ -405,6 +408,8 @@ struct MeshPassRecord {
     static constexpr uint32 MaxWritableTextures = 2;
     GraphTextureView writableTextures[MaxWritableTextures] = {};
     uint32 writableTextureCount = 0;
+    // 그림자의 머티리얼 셰이더가 읽고 쓰는 풀이다. 그런 그리기가 없으면 null이다.
+    const VirtualShadowDrawParameters* shadowPool = nullptr;
 };
 
 void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexcept {
@@ -440,6 +445,8 @@ void ExecuteMeshPass(GraphPassContext& pass, const MeshPassRecord& record) noexc
             draw.bindings != nullptr ? *draw.bindings : record.bindings;
         if (!bindings.Apply(commands, slotMap) ||
             !pass.SetParameters(resources, record.parameters) ||
+            (material != nullptr && material->passMap != nullptr &&
+             !pass.SetParameters(*material->passMap, record.shadowPool)) ||
             (material != nullptr && !BindMaterial(pass, *material))) {
             if (platform::AtomicFetchAdd(&record.failures->bindFailures, 1u) == 0) {
                 Log::Error(LogRenderer,
@@ -4982,14 +4989,23 @@ RendererGpu::MeshState* RendererGpu::MeshStateOf(RenderMeshId mesh) noexcept {
 Result<void>
 RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSet& pixelSet,
                               uint32 pixelEntry, uint32 textureCount, MaterialPassShaders& out,
-                              const shader::ShaderParameterLayout* polyteLayout) noexcept {
+                              const shader::ShaderParameterLayout* passLayout) noexcept {
     const shader::ShaderBindingLayout* stages[] = {vertexSet.BindingLayout(vertexEntry),
                                                    pixelSet.BindingLayout(pixelEntry)};
     if (stages[0] == nullptr || stages[1] == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const bool polyte = polyteLayout != nullptr;
+    const bool shadowPool =
+        passLayout != nullptr &&
+        passLayout->structId ==
+            shader::ShaderParameterLayoutOf<VirtualShadowDrawParameters>().structId;
+    const graphics::PipelineBindingNames names = passLayout == nullptr ? MeshPassBindingNames()
+                                                 : shadowPool ? ShadowMaterialBindingNames()
+                                                              : PolyteMeshPassBindingNames();
+    const auto external = passLayout == nullptr ? &IsMeshPassExternalResource
+                          : shadowPool          ? &IsShadowMaterialExternalResource
+                                                : &IsPolyteMeshPassExternalResource;
     const char* reason = nullptr;
     auto slotMap = SharedConstantSlotMap::Build(*slots_, stages, &reason);
     if (!slotMap) {
@@ -5000,33 +5016,41 @@ RendererGpu::OpenMaterialPass(ShaderSet& vertexSet, uint32 vertexEntry, ShaderSe
 
     // 장면 자원은 RS0a pass와 같은 MeshPassParameters다. 머티리얼 텍스처·샘플러는 지도 밖이고
     // 이름으로 자리를 찾는다(23.5절).
-    auto resourceMap = ShaderResourceMap::Build(
-        *allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(), stages,
-        polyte ? PolyteMeshPassBindingNames() : MeshPassBindingNames(), &reason,
-        polyte ? &IsPolyteMeshPassExternalResource : &IsMeshPassExternalResource);
+    auto resourceMap =
+        ShaderResourceMap::Build(*allocator_, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+                                 stages, names, &reason, external);
     if (!resourceMap) {
         Log::Error(LogRenderer, "Renderer material resource map failed: {Reason}",
                    reason != nullptr ? reason : "no reason");
         return Result<void>::Failure(resourceMap.Error());
     }
 
-    if (polyte) {
+    out.passMap.Reset();
+    if (passLayout != nullptr) {
         // 위 지도의 자원은 모두 이 지도의 바깥이다.
-        auto polyteMap = ShaderResourceMap::Build(
-            *allocator_, *polyteLayout, stages, PolyteMeshPassBindingNames(), &reason,
+        auto passMap = ShaderResourceMap::Build(
+            *allocator_, *passLayout, stages, names, &reason,
             [](const shader::ShaderBindingResource&) noexcept { return true; });
-        if (!polyteMap) {
-            Log::Error(LogRenderer, "Renderer material Polyte resource map failed: {Reason}",
+        if (!passMap) {
+            Log::Error(LogRenderer, "Renderer material pass resource map failed: {Reason}",
                        reason != nullptr ? reason : "no reason");
-            return Result<void>::Failure(polyteMap.Error());
+            return Result<void>::Failure(passMap.Error());
         }
 
-        auto kept = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(polyteMap.Value()));
-        if (!kept) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        // 풀이 없는 형식의 그림자 셰이더는 그 자원을 선언하지 않는다.
+        bool used = false;
+        for (usize index = 0; index < passMap.Value().Table().Size(); ++index) {
+            used = used || !passMap.Value().PlacementsOf(index).IsEmpty();
         }
 
-        out.polyteMap = Move(kept.Value());
+        if (used) {
+            auto kept = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(passMap.Value()));
+            if (!kept) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            out.passMap = Move(kept.Value());
+        }
     }
 
     auto map = UniquePtr<ShaderResourceMap>::TryMake(*allocator_, Move(resourceMap.Value()));
@@ -5154,6 +5178,7 @@ void RendererGpu::ReleaseMaterial(graphics::Device& device, MaterialGpu& materia
                                      &material.depth};
     for (MaterialPassShaders* pass : passes) {
         pass->resourceMap = UniquePtr<ShaderResourceMap>{};
+        pass->passMap = UniquePtr<ShaderResourceMap>{};
         pass->ClearTextureSlots();
         pass->ready = false;
     }
@@ -5698,8 +5723,10 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                 return "material shadow depth shaders are missing";
             }
 
-            if (!OpenMaterialPass(*project_, shadowVertex.Value(), *project_, shadowPixel.Value(),
-                                  textureCount, target->shadow)) {
+            if (!OpenMaterialPass(
+                    *project_, shadowVertex.Value(), *project_, shadowPixel.Value(), textureCount,
+                    target->shadow,
+                    &shader::ShaderParameterLayoutOf<VirtualShadowDrawParameters>())) {
                 return "material shadow depth binding maps could not be built";
             }
 
@@ -8305,6 +8332,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const RenderMaterial* table = renderer_->Materials().Find(ref);
         return table != nullptr && table->traits.velocityFromDepth;
     };
+    // 가상 그림자의 풀에도 그리는 셰이더로 atlas에 그릴 때 묶는 빈 풀이다. 처음 쓸 때 만든다.
+    const VirtualShadowDrawParameters* emptyShadowPool = nullptr;
+    const auto shadowPoolOf =
+        [&](Span<const DrawBatch> draws,
+            GraphPassAccesses& accesses) noexcept -> Result<const VirtualShadowDrawParameters*> {
+        bool needed = false;
+        for (const DrawBatch& draw : draws) {
+            needed = needed || (draw.material != nullptr && draw.material->passMap != nullptr);
+        }
+
+        if (!needed) {
+            return Result<const VirtualShadowDrawParameters*>::Success(nullptr);
+        }
+
+        if (emptyShadowPool == nullptr) {
+            auto made = CreateEmptyShadowPool(graph);
+            if (!made) {
+                return made;
+            }
+
+            emptyShadowPool = made.Value();
+        }
+
+        DeclareShadowPool(*emptyShadowPool, accesses);
+        return Result<const VirtualShadowDrawParameters*>::Success(emptyShadowPool);
+    };
     const auto recordMaterialDraws =
         [&](MeshPass pass, Span<const InstanceBatch> batches, GraphPassAccesses& accesses,
             bool gbuffer = false, GBufferOptionalTargets gbufferTargets = {},
@@ -9485,8 +9538,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                         .BufferView(instanceIndicesView.Value(),
                                     graphics::ResourceAccess::SrvGraphics);
+                    const auto staticPool =
+                        shadowPoolOf(Span<const DrawBatch>(staticDraws.Value().Data(), staticCount),
+                                     staticAccesses);
+                    if (!staticPool) {
+                        return Result<void>::Failure(staticPool.Error());
+                    }
+
                     SharedConstantBindings staticPassBindings(*slots_);
-                    const MeshPassRecord staticRecord{
+                    MeshPassRecord staticRecord{
                         Span<const DrawBatch>(staticDraws.Value().Data(), staticCount),
                         staticPassBindings,
                         shadowShaders_.slotMap,
@@ -9496,6 +9556,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         *cacheScissor.Value(),
                         staticFailures.Value(),
                         "shadow cache static pass"};
+                    staticRecord.shadowPool = staticPool.Value();
                     if (auto added = graph.AddPass(ShadowCacheStaticPassName, GraphPassKind::Raster,
                                                    GraphPassFlags::None, staticAccesses,
                                                    [staticRecord](GraphPassContext& pass) noexcept {
@@ -9633,8 +9694,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(clothVerticesView, graphics::ResourceAccess::SrvGraphics)
                 .BufferView(instanceIndicesView.Value(), graphics::ResourceAccess::SrvGraphics);
+            const auto shadowPool = shadowPoolOf(shadowDraws.View(), shadowAccesses);
+            if (!shadowPool) {
+                return Result<void>::Failure(shadowPool.Error());
+            }
+
             SharedConstantBindings passBindings(*slots_);
-            const MeshPassRecord shadowRecord{
+            MeshPassRecord shadowRecord{
                 Span<const DrawBatch>(combined.Value().Data(), shadowDraws.Size()),
                 passBindings,
                 shadowShaders_.slotMap,
@@ -9645,6 +9711,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 graphics::ScissorRect{0, 0, group.atlas.size, group.atlas.size},
                 shadowFailures.Value(),
                 "shadow depth pass"};
+            shadowRecord.shadowPool = shadowPool.Value();
             if (auto added = graph.AddPass(ShadowDepthPassName, GraphPassKind::Raster,
                                            GraphPassFlags::None, shadowAccesses,
                                            [shadowRecord](GraphPassContext& pass) noexcept {

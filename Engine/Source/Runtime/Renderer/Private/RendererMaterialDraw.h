@@ -203,6 +203,8 @@ struct MaterialDraw {
     bool compute = false;
     SharedConstantSlotMap slotMap;
     const ShaderResourceMap* resourceMap = nullptr;
+    // pass만의 자원(MaterialPassShaders::passMap)의 지도다. null이면 없다.
+    const ShaderResourceMap* passMap = nullptr;
     graphics::ConstantBufferHandle constants;
     uint32 constantSlots[MaterialStageCount] = {};
     uint32 sharedWrapSlots[MaterialStageCount] = {};
@@ -226,6 +228,9 @@ struct MaterialDraw {
 
 ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 
+// 가상 그림자의 풀에도 그리는 그림자 머티리얼 pass의 이름 표다.
+graphics::PipelineBindingNames ShadowMaterialBindingNames() noexcept;
+
 // Polyte 정점 입력으로 그리는 메시 pass의 이름 표다.
 graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept;
 
@@ -245,7 +250,10 @@ bool IsStaticLightingResource(const shader::ShaderBindingResource& resource) noe
 ROCKS_RENDERER_API bool
 IsMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
 
-// 같은 판정에 Polyte 자원(표면, 머티리얼 래스터, cluster 목록)을 더한 것이다(자기
+// 같은 판정에 가상 그림자의 풀(VirtualShadowDrawParameters)을 더한 것이다.
+bool IsShadowMaterialExternalResource(const shader::ShaderBindingResource& resource) noexcept;
+
+// IsMeshPassExternalResource에 Polyte 자원(표면, 머티리얼 래스터, cluster 목록)을 더한 것이다(자기
 // 지도로 따로 묶는다).
 bool IsPolyteMeshPassExternalResource(const shader::ShaderBindingResource& resource) noexcept;
 

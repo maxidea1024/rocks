@@ -59,14 +59,12 @@ void CullPolyteMapInstance(PolyteItem item, uint firstView, uint mips) {
     // 행의 상자는 이미 휜 메시를 감싼다.
     PadPolyteBox(row, object, NoPolyteCullBend(), center, extent);
     const HzbBox box = HzbProjectBox(object, camera, center, extent);
-    // 투영한 반지름이다(mip 0의 texel). 원근의 texel 폭은 깊이 1 cm마다의 값이다.
-    const float distance = camera.ortho ? 1.0 : length(HzbTranslatedPosition(object, camera, center));
-    const float texel = LoadVirtualShadowMapFloat(shadow.map, VirtualShadowMapTexelSize) * max(distance, 1.0);
-    const float radius = length(extent * HzbAxisScale(object)) / texel;
+    const float radius = VirtualShadowProjectedRadius(shadow.map, object, camera, center, extent);
     [loop] for (uint mip = 0u; mip < mips; ++mip) {
-        const VirtualShadowOverlap overlap = FindPolyteOverlap(item.row, shadow, box);
-        const float coarse = PolyteDrawsStaticLayer(item.row, shadow.data) ? VirtualShadowCoarseStaticRadius
-                                                                          : VirtualShadowCoarsePolyteRadius;
+        const VirtualShadowOverlap overlap =
+            FindVirtualShadowBoxOverlap(item.row, shadow.map, shadow.data, shadow.mip, box);
+        const float coarse = VirtualShadowDrawsStaticLayer(item.row, shadow.data) ? VirtualShadowCoarseStaticRadius
+                                                                                 : VirtualShadowCoarsePolyteRadius;
         const bool always = (item.row & PolyteAlwaysVisible) != 0u;
         if (overlap.visible &&
             (always || VirtualShadowDrawsSize(shadow.data, overlap.detail, radius / float(1u << shadow.mip), coarse))) {

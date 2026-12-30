@@ -66,8 +66,15 @@ public:
     // 수는 Count(InstanceFacing::Any)다. 컬 방향을 나누지 않는 Polyte가 쓴다.
     template <typename Body>
     void ForEach(Body&& body) const noexcept {
+        ForEach(InstanceFacing::Any, body);
+    }
+
+    // facing인 인스턴스만 부른다. 부르는 수는 Count(facing)이지만, 낱개 행은 Mirrored로 부르지
+    // 않는다(그 행의 컬 방향이 이미 부호를 담는다).
+    template <typename Body>
+    void ForEach(InstanceFacing facing, Body&& body) const noexcept {
         if (group_ == nullptr) {
-            if (rows_.count != 0) {
+            if (rows_.count != 0 && facing != InstanceFacing::Mirrored) {
                 body(rows_.first, everyMoving_);
             }
 
@@ -78,7 +85,7 @@ public:
             *group_, visible_, row_, [&](uint32 chunk, uint32, uint64 wanted) noexcept {
                 const uint64 moving = everyMoving_ ? AllChunkSlots : group_->MovingMask(chunk);
                 const uint32 firstRow = rows_.first + chunk * InstanceChunkSlots;
-                for (uint64 slots = SlotsOf(chunk, wanted, InstanceFacing::Any); slots != 0;
+                for (uint64 slots = SlotsOf(chunk, wanted, facing); slots != 0;
                      slots &= slots - 1) {
                     const uint32 bit =
                         static_cast<uint32>(platform::PlatformMath::CountTrailingZeros64(slots));
