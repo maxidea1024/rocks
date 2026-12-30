@@ -19,8 +19,26 @@ public:
 
     // 지금까지 이어 붙인 움직임이다(컴포넌트 공간).
     Transform3f Motion() const noexcept {
-        return Transform3f(Quat(turned_), Vec3(moved_), Vec3::One());
+        return Transform3f(Quat(WithTurn(turnedToward_)), Vec3(moved_), Vec3::One());
     }
+
+    // --- 가는 쪽으로 돌린 각(3.8절) ---
+
+    // 몸이 바탕 방향에서 up을 축으로 돌아 있는 각이다(라디안). 아래의 자리와 방향은 모두 바탕
+    // 방향의 것이고, Motion만 이 각을 더한다.
+    double TurnedToward() const noexcept {
+        return turnedToward_;
+    }
+
+    void SetTurnedToward(double radians) noexcept {
+        turnedToward_ = radians;
+    }
+
+    // 진행을 시작한 방향에 radians가 이미 들어 있다. 처음에 한 번만 부른다.
+    void StartTurnedToward(double radians) noexcept;
+
+    // 돌아 있던 각을 바탕 방향에 넣는다. 몸은 그대로다.
+    void KeepTurnedToward() noexcept;
 
     // 지금 메시의 World 자리와 방향이다.
     Vec3d Location() const noexcept {
@@ -73,12 +91,19 @@ public:
         return translation - up_ * Dot(translation, up_);
     }
 
+    // rotation인 Actor가 앞으로 보는 수평 방향이다(단위 벡터). 앞이 바로 위면 오른쪽 축에서
+    // 구한다.
+    Vec3d HorizontalForward(const Quatd& rotation) const noexcept;
+
     // 맞출 때 재는 이동이다. 구간이 높이를 맞추지 않거나 이동 컴포넌트가 높이를 쓰지 않으면 뺀다.
     Vec3d Measured(const Vec3d& translation, bool ignoresHeight) const noexcept {
         return ignoresHeight || !appliesHeight_ ? WithoutHeight(translation) : translation;
     }
 
 private:
+    // 바탕 방향에서 up을 축으로 radians만큼 더 돈 방향이다(컴포넌트 공간).
+    Quatd WithTurn(double radians) const noexcept;
+
     Vec3d location_;
     Quatd rotation_;
     Vec3d scale_;
@@ -90,6 +115,7 @@ private:
     // 지금까지의 움직임이다(컴포넌트 공간).
     Vec3d moved_;
     Quatd turned_ = Quatd::Identity();
+    double turnedToward_ = 0.0;
 };
 
 // 길이가 0이면 항등이다.

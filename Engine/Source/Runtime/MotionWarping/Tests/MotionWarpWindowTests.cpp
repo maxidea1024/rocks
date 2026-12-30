@@ -404,7 +404,7 @@ TEST(MotionWarp_IsExactAndRepeatable) {
     SystemAllocator allocator;
     MotionWarpEventSettings settings(allocator);
     settings.rotationType = MotionWarpRotationType::Facing;
-    settings.rotationTimeRatio = 0.7f;
+    settings.rotationPace.endRatio = 0.7f;
     Scene scene;
     scene.animation.Add(0.0f, Vec3d());
     scene.animation.Add(0.6f, Vec3d(70.0, 12.0, 3.0), Rotator<double>(5.0, 33.0, 0.0));

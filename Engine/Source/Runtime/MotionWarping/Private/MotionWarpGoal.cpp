@@ -86,6 +86,11 @@ Quatd FindWantedRotation(MotionWarpStep& step, const MotionWarpInput& input,
                   Quatd(step.state.pointInRoot.rotation).Conjugate();
     }
 
+    if (settings.ignoresTilt) {
+        const Vec3d forward = frame.HorizontalForward(arrived * frame.MeshFromActor().Conjugate());
+        arrived = motion_warp_goal::LookAlong(forward, frame.Up()) * frame.MeshFromActor();
+    }
+
     const Transform3f after = motion_warp_goal::MotionAfterWindow(step, input);
     return NormalizedRotation(arrived * Quatd(after.rotation).Conjugate());
 }

@@ -205,7 +205,7 @@ TEST(MotionWarpingRules_StopFollowingNothing) {
         REQUIRE(scene.ready);
         MutableComposition made = scene.Travel(Forward, {{"Ledge"}});
         REQUIRE(made);
-        made->events[0].settings.Get<MotionWarpEventSettings>()->rotationTimeRatio = 0.5f;
+        made->events[0].settings.Get<MotionWarpEventSettings>()->rotationPace.endRatio = 0.5f;
         REQUIRE(scene.Apply(Attack, Move(made)));
         MotionWarpTarget target;
         target.name = scene.N("Ledge");

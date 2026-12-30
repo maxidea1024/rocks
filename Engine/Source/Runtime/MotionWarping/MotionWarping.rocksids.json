@@ -6,14 +6,14 @@
       "name": "rocks::MotionWarpEventSettings::addedTranslationCurve",
       "id": "11bc8c1ce7aa4d8db48acc391e7cd089",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::MotionWarpEventSettings::addedTranslationEasing",
       "id": "9d16d639e61345eeaae3f5d81a073ff1",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -38,6 +38,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::ignoresTilt",
+      "id": "2158f093e3324b79be7da63c6ef92332",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MotionWarpEventSettings::maxRotationRate",
       "id": "df6f2a2b72a34226ae57c30fcd6de59e",
       "aliases": [],
@@ -47,6 +54,13 @@
       "kind": "field",
       "name": "rocks::MotionWarpEventSettings::maxSpeedRatio",
       "id": "3ad781ff2ad54118932a2260d7b4f0b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::maxTurnAngle",
+      "id": "aad13e936f154065805290107d100142",
       "aliases": [],
       "retired": false
     },
@@ -87,10 +101,17 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::rotationPace",
+      "id": "419b18dc3dd241f7ae2d847687cc8fb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MotionWarpEventSettings::rotationTimeRatio",
       "id": "988cd7e3b74b488bae8add9350853451",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -101,8 +122,43 @@
     },
     {
       "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::separatesSideways",
+      "id": "3f8912b36ade43eb9787a7c469d9a648",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::sidewaysPace",
+      "id": "5fa45d55b7fa4afcb912712b3827c0c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MotionWarpEventSettings::target",
       "id": "41eeb304f4ec44c4a9d13243dd152b62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::translationPace",
+      "id": "2c0448059c00400b86bd6990e7578b36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::turnSmoothingMs",
+      "id": "ea828e4f98884f4eaa092889ed6c017e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::turnsTowardMovement",
+      "id": "2dce203d0a3643509835ec95bfdc8f4b",
       "aliases": [],
       "retired": false
     },
@@ -117,6 +173,41 @@
       "kind": "field",
       "name": "rocks::MotionWarpEventSettings::warpTranslation",
       "id": "c5a4d5a994004ffca20ee4f446357e41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpPace::curve",
+      "id": "cc35b57f71534d5cae76023a7866dfcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpPace::easing",
+      "id": "d306cbd72c6c42fb972240110ad00278",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpPace::endRatio",
+      "id": "1340cd487741418c86bd560f7fa61684",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpPace::source",
+      "id": "a985ead2fec6417090f0e3a278af00cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpPace::startRatio",
+      "id": "2022edb3f46c43aea30e5b7ae88fcde6",
       "aliases": [],
       "retired": false
     },
@@ -145,6 +236,20 @@
       "kind": "type",
       "name": "rocks::MotionWarpMeasure",
       "id": "818d9a5ddef74aa99a1cfbdc0c97f330",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpPace",
+      "id": "8e429b96f40d4590a0b0dbe171df9856",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpPaceSource",
+      "id": "ba7f88ec90ba45e6ad920eea376c15a4",
       "aliases": [],
       "retired": false
     },

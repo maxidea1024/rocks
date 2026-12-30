@@ -100,46 +100,124 @@ const BrokenSetting Cases[] = {
     {[](RulesScene& s) noexcept { s.settings->maxSpeedRatio = clip_test::ClipNaN(); },
      "the maximum speed ratio is negative or not finite"},
     {[](RulesScene& s) noexcept {
-         s.settings->addedTranslationEasing = static_cast<BlendEasing>(BlendEasingCount);
+         s.settings->translationPace.easing = static_cast<BlendEasing>(BlendEasingCount);
      },
-     "the added translation easing is unknown"},
-    {[](RulesScene& s) noexcept { s.settings->addedTranslationEasing = BlendEasing::Custom; },
-     "the added translation curve has no keys"},
+     "the easing of the translation pace is unknown"},
+    {[](RulesScene& s) noexcept { s.settings->translationPace.easing = BlendEasing::Custom; },
+     "the curve of the translation pace has no keys"},
     {[](RulesScene& s) noexcept {
-         s.settings->addedTranslationEasing = BlendEasing::Custom;
-         (void)s.settings->addedTranslationCurve.TryAddKey(0.0f, 0.0f);
-         (void)s.settings->addedTranslationCurve.TryAddKey(1.0f, 0.5f);
+         s.settings->translationPace.easing = BlendEasing::Custom;
+         (void)s.settings->translationPace.curve.TryAddKey(0.0f, 0.0f);
+         (void)s.settings->translationPace.curve.TryAddKey(1.0f, 0.5f);
      },
-     "the added translation curve does not end at 1"},
+     "the curve of the translation pace does not end at 1"},
     {[](RulesScene& s) noexcept {
-         s.settings->addedTranslationEasing = BlendEasing::Custom;
-         (void)s.settings->addedTranslationCurve.TryAddKey(0.0f, 1.0f);
+         s.settings->translationPace.easing = BlendEasing::Custom;
+         (void)s.settings->translationPace.curve.TryAddKey(0.0f, 1.0f);
      },
-     "the added translation curve starts at 1 or above"},
+     "the curve of the translation pace starts at 1 or above"},
     {[](RulesScene& s) noexcept {
-         s.settings->addedTranslationEasing = BlendEasing::Custom;
-         (void)s.settings->addedTranslationCurve.TryAddKey(0.0f, 1.5f);
-         (void)s.settings->addedTranslationCurve.TryAddKey(1.0f, 1.0f);
+         s.settings->translationPace.easing = BlendEasing::Custom;
+         (void)s.settings->translationPace.curve.TryAddKey(0.0f, 1.5f);
+         (void)s.settings->translationPace.curve.TryAddKey(1.0f, 1.0f);
      },
-     "the added translation curve starts at 1 or above"},
+     "the curve of the translation pace starts at 1 or above"},
     {[](RulesScene& s) noexcept {
-         s.settings->addedTranslationEasing = BlendEasing::Custom;
-         (void)s.settings->addedTranslationCurve.TryAddKey(0.0f, 0.0f);
-         (void)s.settings->addedTranslationCurve.TryAddKey(2.0f, 1.0f);
+         s.settings->translationPace.easing = BlendEasing::Custom;
+         (void)s.settings->translationPace.curve.TryAddKey(0.0f, 0.0f);
+         (void)s.settings->translationPace.curve.TryAddKey(2.0f, 1.0f);
      },
      NoIssue},
     // 이동을 맞추지 않으면 곡선을 쓰지 않는다.
     {[](RulesScene& s) noexcept {
          s.settings->warpTranslation = false;
-         s.settings->addedTranslationEasing = BlendEasing::Custom;
+         s.settings->translationPace.easing = BlendEasing::Custom;
      },
      NoIssue},
-    {[](RulesScene& s) noexcept { s.settings->rotationTimeRatio = 0.0f; },
-     "the rotation time ratio is not above 0 and at most 1"},
-    {[](RulesScene& s) noexcept { s.settings->rotationTimeRatio = 1.5f; },
-     "the rotation time ratio is not above 0 and at most 1"},
-    {[](RulesScene& s) noexcept { s.settings->rotationTimeRatio = clip_test::ClipNaN(); },
-     "the rotation time ratio is not above 0 and at most 1"},
+    {[](RulesScene& s) noexcept {
+         s.settings->translationPace.source = static_cast<MotionWarpPaceSource>(5);
+     },
+     "the source of the translation pace is unknown"},
+    {[](RulesScene& s) noexcept {
+         s.settings->sidewaysPace.source = static_cast<MotionWarpPaceSource>(5);
+     },
+     "the source of the sideways pace is unknown"},
+    {[](RulesScene& s) noexcept {
+         s.settings->rotationPace.easing = static_cast<BlendEasing>(BlendEasingCount);
+     },
+     "the easing of the rotation pace is unknown"},
+    {[](RulesScene& s) noexcept {
+         s.settings->translationPace.startRatio = 0.6f;
+         s.settings->translationPace.endRatio = 0.5f;
+     },
+     "the ratios of the translation pace are not in order between 0 and 1"},
+    {[](RulesScene& s) noexcept { s.settings->sidewaysPace.startRatio = -0.1f; },
+     "the ratios of the sideways pace are not in order between 0 and 1"},
+    {[](RulesScene& s) noexcept { s.settings->rotationPace.startRatio = clip_test::ClipNaN(); },
+     "the ratios of the rotation pace are not in order between 0 and 1"},
+    // 같은 비율은 한 번에 옮긴다는 뜻이다.
+    {[](RulesScene& s) noexcept {
+         s.settings->translationPace.startRatio = 1.0f;
+         s.settings->rotationPace.endRatio = 0.0f;
+     },
+     NoIssue},
+    {[](RulesScene& s) noexcept { s.settings->rotationPace.easing = BlendEasing::Custom; },
+     "the curve of the rotation pace has no keys"},
+    // 쓰지 않는 빠르기의 커브는 보지 않는다.
+    {[](RulesScene& s) noexcept {
+         s.settings->translationPace.source = MotionWarpPaceSource::PathLength;
+         s.settings->translationPace.easing = BlendEasing::Custom;
+         s.settings->sidewaysPace.easing = BlendEasing::Custom;
+     },
+     NoIssue},
+    {[](RulesScene& s) noexcept {
+         s.settings->separatesSideways = true;
+         s.settings->sidewaysPace.easing = BlendEasing::Custom;
+     },
+     "the curve of the sideways pace has no keys"},
+    {[](RulesScene& s) noexcept {
+         s.settings->translationPace.source = MotionWarpPaceSource::None;
+     },
+     "the translation is warped but its pace is None"},
+    {[](RulesScene& s) noexcept {
+         s.settings->translationPace.source = MotionWarpPaceSource::None;
+         s.settings->separatesSideways = true;
+     },
+     NoIssue},
+    {[](RulesScene& s) noexcept {
+         s.settings->translationPace.source = MotionWarpPaceSource::None;
+         s.settings->sidewaysPace.source = MotionWarpPaceSource::None;
+         s.settings->separatesSideways = true;
+     },
+     "the translation is warped but its pace is None"},
+    {[](RulesScene& s) noexcept { s.settings->rotationPace.source = MotionWarpPaceSource::None; },
+     "the rotation is warped but its pace is None"},
+    {[](RulesScene& s) noexcept {
+         s.settings->rotationPace.source = MotionWarpPaceSource::None;
+         s.settings->rotationMethod = MotionWarpRotationMethod::Scale;
+     },
+     NoIssue},
+    {[](RulesScene& s) noexcept { s.settings->turnSmoothingMs = -1.0f; },
+     "the turn smoothing time is negative or not finite"},
+    {[](RulesScene& s) noexcept { s.settings->maxTurnAngle = 0.0f; },
+     "the maximum turn angle is not above 0 and at most 180"},
+    {[](RulesScene& s) noexcept { s.settings->maxTurnAngle = 181.0f; },
+     "the maximum turn angle is not above 0 and at most 180"},
+    {[](RulesScene& s) noexcept { s.settings->turnsTowardMovement = true; }, NoIssue},
+    {[](RulesScene& s) noexcept {
+         s.settings->turnsTowardMovement = true;
+         s.settings->warpTranslation = false;
+     },
+     "turning toward the movement needs both the translation and the rotation warped"},
+    {[](RulesScene& s) noexcept {
+         s.settings->turnsTowardMovement = true;
+         s.settings->rotationMethod = MotionWarpRotationMethod::Scale;
+     },
+     "turning toward the movement needs the Slerp or the clamped Slerp method"},
+    {[](RulesScene& s) noexcept { s.settings->rotationPace.endRatio = 1.5f; },
+     "the ratios of the rotation pace are not in order between 0 and 1"},
+    {[](RulesScene& s) noexcept { s.settings->rotationPace.endRatio = clip_test::ClipNaN(); },
+     "the ratios of the rotation pace are not in order between 0 and 1"},
     {[](RulesScene& s) noexcept { s.settings->maxRotationRate = -90.0f; },
      "the maximum rotation rate is negative or not finite"},
     {[](RulesScene& s) noexcept {
