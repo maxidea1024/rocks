@@ -19,10 +19,10 @@ struct GameFeatureComponentEntry {
     ROCKS_PROPERTY(Edit, Category = "Component") ClassRef<Actor> actorClass;
     // 붙일 컴포넌트 클래스다.
     ROCKS_PROPERTY(Edit, Category = "Component") ClassRef<Component> componentClass;
-    // 화면을 그리는 쪽에 붙인다(Standalone·ListenServer·Client).
+    // 화면을 그리는 쪽에 붙인다(Standalone·Client).
     ROCKS_PROPERTY(Edit, Category = "Component", DisplayName = "Add on Client")
     bool onClient = true;
-    // 권한이 있는 쪽에 붙인다(Standalone·ListenServer·DedicatedServer).
+    // 권한이 있는 쪽에 붙인다(Standalone·DedicatedServer).
     ROCKS_PROPERTY(Edit, Category = "Component", DisplayName = "Add on Server")
     bool onServer = true;
     // 이미 있는 컴포넌트를 어떻게 보는지다.

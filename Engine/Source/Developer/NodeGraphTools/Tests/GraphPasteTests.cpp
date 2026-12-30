@@ -520,6 +520,56 @@ TEST(GraphPaste_AdjustsPastedNodes) {
     CHECK(!built && built.Error() == ErrorCode::OutOfMemory);
 }
 
+// 다른 에셋에서 온 노드는 도메인이 AdjustPastedNodes보다 먼저 한 번 본다(GD-V185). 같은 에셋이거나
+// 어느 쪽인지 모르면 부르지 않는다.
+TEST(GraphPaste_AdjustsForeignNodes) {
+    ToolsEnv tools;
+    REQUIRE(tools.ready);
+    TestEnv& env = tools.env;
+    MutatorEnv m(env);
+    REQUIRE(m.ready);
+    GraphFragment fragment(env.allocator);
+    REQUIRE(CopyGraphFragment(m.sample.document, &m.sample.layout, env.registry, SampleMain,
+                              Span<const Guid>(&SampleParamA, 1), Span<const Guid>(), SourceAsset,
+                              fragment));
+    const Guid otherAsset{SourceAsset.high, SourceAsset.low + 1};
+    SeededGraphIdSource ids(PasteSeed, SourceAsset);
+    GraphPasteOptions options;
+    options.graph = SampleMain;
+    GraphPasteResult result(env.allocator);
+    for (const Guid target : {SourceAsset, Guid{}}) {
+        options.targetAsset = target;
+        REQUIRE(
+            BuildPasteCommands(fragment, m.sample.document, env.registry, options, ids, result));
+    }
+
+    options.targetAsset = otherAsset;
+    fragment.sourceAsset = Guid{};
+    REQUIRE(BuildPasteCommands(fragment, m.sample.document, env.registry, options, ids, result));
+    CHECK(env.schema.foreignPastes == 0);
+
+    // 뒤에 부르는 AdjustPastedNodes가 고친 것이 남는다.
+    fragment.sourceAsset = SourceAsset;
+    REQUIRE(fragment.nodes.Size() == 1);
+    env.schema.foreignPasteType = fragment.nodes[0].node.type;
+    REQUIRE(BuildPasteCommands(fragment, m.sample.document, env.registry, options, ids, result));
+    CHECK(env.schema.foreignPastes == 1 && env.schema.foreignSource == SourceAsset &&
+          env.schema.foreignTarget == otherAsset);
+    REQUIRE(result.commands.Size() == 1);
+    CHECK(result.commands.View()[0].nodeData.properties.bytes.IsEmpty());
+    env.schema.adjustPasteType = env.schema.foreignPasteType;
+    env.schema.adjustedProperties = fragment.nodes[0].node.properties.bytes.View();
+    REQUIRE(BuildPasteCommands(fragment, m.sample.document, env.registry, options, ids, result));
+    REQUIRE(result.commands.Size() == 1);
+    CHECK(SameBytes(result.commands.View()[0].nodeData.properties.bytes,
+                    fragment.nodes[0].node.properties.bytes));
+
+    env.schema.foreignPasteError = ErrorCode::OutOfMemory;
+    auto built =
+        BuildPasteCommands(fragment, m.sample.document, env.registry, options, ids, result);
+    CHECK(!built && built.Error() == ErrorCode::OutOfMemory);
+}
+
 // InsertNode·InsertEdge 규칙에 걸릴 노드·간선은 붙여넣기가 미리 빼고 진단한다(목록 전체가 거부되지
 // 않는다). 같은 조각을 이어 쓰는 발급기로 두 번 붙일 수 있다.
 TEST(GraphPaste_PrechecksAndRepeats) {

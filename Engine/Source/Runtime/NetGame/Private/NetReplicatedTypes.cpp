@@ -33,10 +33,12 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
         return Result<void>::Failure(component.Error());
     }
 
-    // 모든 component가 물려받는 필드다. 이것뿐인 클래스를 하나씩 넣으면 한쪽에만 있는 것 때문에 두
-    // 쪽의 표가 달라진다. Component 하나로 대신한다.
-    const uint32 shared = component.Value().NetFieldCount();
+    // 모든 component가 물려받는 필드와 RPC다. 이것뿐인 클래스를 하나씩 넣으면 한쪽에만 있는 것
+    // 때문에 두 쪽의 표가 달라진다. Component 하나로 대신한다.
+    const uint32 sharedFields = component.Value().NetFieldCount();
+    const uint32 sharedRpcs = component.Value().NetRpcCount();
     Array<SharedPtr<const NetTypeSchema>> found(NetAllocator());
+    ErrorCode rejected = ErrorCode::None;
     for (const TypeVersionEntry& entry : listed) {
         if (entry.kind != TypeKind::Class) {
             continue;
@@ -52,26 +54,33 @@ Result<void> NetReplicatedTypes::TryBuild(TypeRegistry& types) noexcept {
             continue;
         }
 
-        const uint32 inherited = type.Value().IsA(component.Value().Id()) ? shared : 0;
-        const bool listed =
-            type.Value().Ops().construct != nullptr && type.Value().NetFieldCount() > inherited;
-        if (!listed && type.Value().Id() != component.Value().Id()) {
+        const bool isComponent = type.Value().IsA(component.Value().Id());
+        const bool hasOwn = type.Value().NetFieldCount() > (isComponent ? sharedFields : 0) ||
+                            type.Value().NetRpcCount() > (isComponent ? sharedRpcs : 0);
+        const bool isReplicated = hasOwn && type.Value().Ops().construct != nullptr;
+        if (!isReplicated && type.Value().Id() != component.Value().Id()) {
             continue;
         }
 
         auto schema = schemas_.Find(type.Value());
         if (!schema) {
-            // 잠시 못 만든 타입을 빼면 뒤의 번호가 상대와 어긋난다.
             if (!schemas_.IsRejected(type.Value().Id())) {
                 return Result<void>::Failure(schema.Error());
             }
 
+            // 까닭은 이미 로그에 있다. 고칠 것을 한 번에 보게 나머지도 살핀 뒤에 실패한다.
+            rejected = schema.Error();
             continue;
         }
 
         if (auto added = found.TryPushBack(schema.Value()); !added) {
             return added;
         }
+    }
+
+    // 빼고 열면 두 쪽이 똑같이 빼므로 접속은 되고, 그 클래스의 복제만 조용히 사라진다.
+    if (rejected != ErrorCode::None) {
+        return Result<void>::Failure(rejected);
     }
 
     auto table = NetSchemaTable::TryMake(found.View());

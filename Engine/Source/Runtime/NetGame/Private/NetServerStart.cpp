@@ -25,6 +25,10 @@ void NetServerStart::Advance(NetWorldReplication& replication, uint32 link, uint
         return;
     }
 
+    if (!replication.Replication().Interest().HasJudged(link)) {
+        return; // 둘레에 무엇이 있는지 아직 모른다
+    }
+
     // 번호를 보내지 않은 레벨의 객체에는 아직 셀 레코드가 없다. 보낸 번호의 도착은 기다리지 않는다.
     // 서버가 놓인 물건을 계속 없애면 보낼 것이 끊이지 않는다.
     const NetServerLevels& levels = replication.Replication().Levels();

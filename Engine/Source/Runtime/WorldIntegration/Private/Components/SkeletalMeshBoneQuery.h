@@ -1,6 +1,6 @@
 #pragma once
 
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -31,7 +31,7 @@ struct SkeletalMeshBoneQuery {
     // 길이는 메시 본 수다.
     Array<Transform3f> local;
     Array<Transform3f> component;
-    CurveSet curves;
+    PoseChannels channels;
 };
 
 } // namespace rocks

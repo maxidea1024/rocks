@@ -1,6 +1,6 @@
 # Rocks 충돌 데이터: 채널·응답·profile·body 값
 
-기준일: 2026-12-04, 개정 4(CD1 구현). 개정 4: 설정 섹션 Collision에 물리 표면 이름 표 `physicalSurfaces`(`PhysicalSurfaceName{type 1–62, name}` — UE `UPhysicsSettings::PhysicalSurfaces`, `PhysicalSurfaceNameOf`·`ValidatePhysicalSurfaces` — PhysicsModule 7.1.32절 PH7b3). 개정 3: body 값에 `physMaterialOverride`(6.3절 — PhysicsModule PH7a2). 개정 2: CD1 구현과 리뷰어 1명의 UE 대조(치명 0, 중요 4, 경미 9) 반영 — 새 모듈 `Collision`(CDD1), redirect 우선순위·중복 규칙을 UE와 맞춤, 없는 profile 해석의 UE 차이와 CD2 의무, UE와 다른 점 표(4.1절), CD3 항목 보강.
+기준일: 2026-12-29, 개정 5(CD1 구현). 개정 5: World를 모르는 코드가 충돌을 묻는 타입(2.5절). 개정 4: 설정 섹션 Collision에 물리 표면 이름 표 `physicalSurfaces`(`PhysicalSurfaceName{type 1–62, name}` — UE `UPhysicsSettings::PhysicalSurfaces`, `PhysicalSurfaceNameOf`·`ValidatePhysicalSurfaces` — PhysicsModule 7.1.32절 PH7b3). 개정 3: body 값에 `physMaterialOverride`(6.3절 — PhysicsModule PH7a2). 개정 2: CD1 구현과 리뷰어 1명의 UE 대조(치명 0, 중요 4, 경미 9) 반영 — 새 모듈 `Collision`(CDD1), redirect 우선순위·중복 규칙을 UE와 맞춤, 없는 profile 해석의 UE 차이와 CD2 의무, UE와 다른 점 표(4.1절), CD3 항목 보강.
 
 이 문서는 물리 시스템 없이 정할 수 있는 충돌 데이터를 정한다. 다루는 것은 충돌 채널·응답·충돌 켬 상태, profile 표(UE `UCollisionProfile`), 컴포넌트의 body 값(UE `FBodyInstance`의 영속 필드)이다. 물리 모듈(CR16)과 Jolt 어댑터는 이 데이터를 읽기만 한다. 상태 표기는 **설계**(코드 없음)와 **구현**(단계 표 9절)이다. UE 경로 약어는 `E/` = `Engine/Source/Runtime/Engine/`, `PC/` = `Engine/Source/Runtime/PhysicsCore/`, `Config/` = UE `Engine/Config/`(UE 5.8.4)다.
 
@@ -73,6 +73,20 @@
 ### 2.4 채널 응답 한 칸(영속)
 
 `ChannelResponse`(리플렉션 struct, UE `FResponseChannel` — `EngineTypes.h:1415-1440`): `String channel`(채널 표시 이름), `CollisionResponse response = Block`. profile 설정(3절)과 컴포넌트의 사용자 지정 응답(6절)이 같이 쓴다. 채널을 번호가 아니라 이름으로 적는 것은 UE와 같다(사용자 채널 번호를 바꿔도 이름으로 따라간다).
+
+### 2.5 World를 모르는 코드의 물음
+
+rig와 애니메이션 그래프의 노드는 World를 모른다. 이 모듈에 물음과 답의 타입만 두고, 답하는 것은 `World` 모듈이 만든다. 이 모듈은 물리를 모르는 채로 남는다.
+
+| 타입 | 뜻 |
+|---|---|
+| `CollisionTrace` | 선이나 구를 움직여 처음 막는 것을 찾는 물음. World 좌표, cm |
+| `CollisionTraceFilter` | 고르는 법: 채널, 물체 종류, profile |
+| `CollisionTraceHit` | 닿은 점, 면의 방향, 멈춘 구의 중심 |
+| `CollisionTraceResult` | `Clear`, `Hit`, `InvalidFilter`(고르는 값이 잘못돼 묻지 않음) |
+| `CollisionQuery` | 묻는 인터페이스. `World` 모듈의 `ActorCollisionQuery`가 답한다 |
+
+규칙과 까닭은 [Control Rig 17장](ControlRig/17-WorldNodes.ko.md)(CTRD54)에 있다.
 
 ## 3. profile 설정
 

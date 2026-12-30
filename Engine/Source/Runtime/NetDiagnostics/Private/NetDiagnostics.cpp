@@ -398,7 +398,6 @@ Result<NetOverlay> NetDiagnostics::TryMakeOverlay(StringView target) const noexc
     overlay.sentKilobitsPerSecond = Kilobits(connection->SentBytesPerSecond(nowNs));
     overlay.receivedKilobitsPerSecond = Kilobits(connection->ReceivedBytesPerSecond(nowNs));
     overlay.sendLimitKilobitsPerSecond = Kilobits(connection->SendRate());
-    overlay.path = connection->PathKind();
     overlay.isUnstable = connection->IsUnstable();
     overlay.isSendLimited = connection->IsSendLimited();
     return Result<NetOverlay>::Success(overlay);
@@ -494,11 +493,10 @@ Result<void> NetDiagnostics::DescribeConnections(StringBuilderBase& out) const n
 
             const NetStatBlock& stats = connection.Stats();
             outcome = out.TryAppendFormat(
-                "  #{} {} {} {} rtt {:.1f} ms loss {:.1f}% out {:.0f}/{:.0f} kbps in {:.0f} kbps "
+                "  #{} {} {} rtt {:.1f} ms loss {:.1f}% out {:.0f}/{:.0f} kbps in {:.0f} kbps "
                 "sent {} "
                 "({} B) recv {} ({} B){}{}\n",
                 connection.Id(), connection.RemoteAddress(), StateName(connection.State()),
-                NetPathKindName(connection.PathKind()),
                 connection.Rtt().HasSample() ? Milliseconds(connection.Rtt().SmoothedNs()) : 0.0,
                 connection.LossPercent(nowNs), Kilobits(connection.SentBytesPerSecond(nowNs)),
                 Kilobits(connection.SendRate()), Kilobits(connection.ReceivedBytesPerSecond(nowNs)),
@@ -545,10 +543,9 @@ Result<void> NetDiagnostics::DescribeConnection(StringBuilderBase& out,
     const NetStatBlock& stats = connection.Stats();
     const NetRttEstimator& rtt = connection.Rtt();
     if (auto written = out.TryAppendFormat(
-            "{}:{} {} {} {} for {:.1f} s\n  rtt {:.1f} ms +- {:.1f} min {:.1f}, loss {:.1f}% (10 s "
+            "{}:{} {} {} for {:.1f} s\n  rtt {:.1f} ms +- {:.1f} min {:.1f}, loss {:.1f}% (10 s "
             "{:.1f}%), last receive {:.0f} ms ago\n",
             name, connection.Id(), connection.RemoteAddress(), StateName(connection.State()),
-            NetPathKindName(connection.PathKind()),
             static_cast<double>(nowNs - connection.StartNs()) / DiagnosticsNanosecondsPerSecond,
             Milliseconds(rtt.SmoothedNs()), Milliseconds(rtt.VariationNs()),
             Milliseconds(rtt.MinimumNs()), stats.Value(StatConnLossPct),

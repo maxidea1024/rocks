@@ -2,6 +2,7 @@
 #include <UnrealExchange/ExchangeAnimationClip.h>
 #include <string.h>
 
+#include "ExchangeAnimationAttributes.h"
 #include "ExchangeAnimationData.h"
 #include "ExchangeCurve.h"
 #include "ExchangeMeshCommon.h"
@@ -184,6 +185,24 @@ struct ExchangeAnimationClipBuilder : exchange_detail::ExchangeMeshContext {
         return Result<void>::Success();
     }
 
+    // 속성이 없는 옛 묶음은 설정에 남은 수만 안다(7.2절 9번).
+    Result<void> ReadAttributes() noexcept {
+        using namespace exchange_animation_clip;
+        AnimationClipImportSpec& spec = clip.spec_;
+        const JsonValue data = input.asset->data;
+        if (!Member(data, "attributes").IsValid()) {
+            const JsonValue old = Member(clip.translated_.Root(), "AttributeCurves");
+            spec.skippedAttributeCount = static_cast<uint32>(old.IsArray() ? old.Size() : 0);
+            return Result<void>::Success();
+        }
+
+        const double length = spec.frameRate.AsSeconds(
+            FrameTime(FrameNumber(static_cast<int32>(math::Min(spec.frameCount, ClipMaxFrames)))));
+        return ReadExchangeAttributes(*this, data, input.asset->objectPath,
+                                      static_cast<float>(length), clip.attributeValues_,
+                                      clip.attributes_, spec.skippedAttributeCount);
+    }
+
     Result<void> ReadEvents() noexcept {
         using namespace exchange_animation_clip;
         if (auto read = ReadExchangeEvents(*this, input.asset->data, input.asset->objectPath,
@@ -273,7 +292,6 @@ struct ExchangeAnimationClipBuilder : exchange_detail::ExchangeMeshContext {
         }
 
         spec.retargetSource = WithoutNone(spec.retargetSource);
-        spec.attributeCount = static_cast<uint32>(Member(root, "AttributeCurves").Size());
         if (auto read = ReadTargetRate(Member(root, "PlatformTargetFrameRate")); !read) {
             return read;
         }
@@ -343,6 +361,7 @@ struct ExchangeAnimationClipBuilder : exchange_detail::ExchangeMeshContext {
         spec.tracks = clip.tracks_.View();
         spec.curves = clip.curves_.View();
         spec.transformCurves = clip.transformCurves_.View();
+        spec.attributes = clip.attributes_.View();
         spec.events = clip.events_.View();
         spec.syncMarkers = clip.syncMarkers_.View();
         spec.eventTracks = clip.eventTracks_.View();
@@ -353,8 +372,9 @@ struct ExchangeAnimationClipBuilder : exchange_detail::ExchangeMeshContext {
 ExchangeAnimationClip::ExchangeAnimationClip(Allocator& allocator) noexcept
     : allocator_(&allocator), translated_(allocator), trackParts_(allocator), vectors_(allocator),
       rotations_(allocator), tracks_(allocator), curveValues_(allocator), curves_(allocator),
-      transformChannels_(allocator), transformCurves_(allocator), events_(allocator),
-      syncMarkers_(allocator), eventTracks_(allocator), warnings_(allocator) {
+      transformChannels_(allocator), transformCurves_(allocator), attributeValues_(allocator),
+      attributes_(allocator), events_(allocator), syncMarkers_(allocator), eventTracks_(allocator),
+      warnings_(allocator) {
 }
 
 Result<void> ExchangeAnimationClip::Build(const ExchangeAnimationClipInput& input,
@@ -388,6 +408,10 @@ Result<void> ExchangeAnimationClip::Build(const ExchangeAnimationClipInput& inpu
     }
 
     if (auto done = builder.ReadCurves(); !done) {
+        return done;
+    }
+
+    if (auto done = builder.ReadAttributes(); !done) {
         return done;
     }
 

@@ -15,6 +15,7 @@
 #include <World/WorldSettings.h>
 #include <World/WorldSettingsValues.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
+#include <WorldTestFixtures/RpcActorFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 객체 단위 권한 시험이다(Docs/Design/EngineRuntime 44.9절). 클라이언트 World에서는 복제로 받지
@@ -26,6 +27,8 @@ using world_fixture::ReplicatedActor;
 using world_fixture::ReplicatedComponent;
 using world_fixture::ReplicatedItem;
 using world_fixture::ReplicatedPartActor;
+using world_fixture::RpcActor;
+using world_fixture::RpcComponent;
 
 namespace {
 
@@ -180,6 +183,73 @@ TEST(WorldAuthority_ReplicatedClassesDoNotCountTheEngineFields) {
     CHECK(world.IsReplicatedClass(derived.Value()));
     CHECK(world.IsReplicatedClass(replicatedPart.Value()));
     CHECK(!world.IsReplicatedClass(ObjectHandle{}));
+}
+
+// RPC도 두 쪽이 함께 가진 객체라야 닿는다(Docs/Design/GameNetworking 8.13절).
+TEST(WorldAuthority_RpcsAloneMakeAReplicatedClass) {
+    AuthorityWorld fixture(false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto actor = world.SpawnActor<RpcActor>();
+    auto plain = world.SpawnActor<Actor>();
+    REQUIRE(actor && plain);
+    CHECK(world.IsReplicatedClass(actor.Value()) && !fixture.ActorAuthority(actor.Value()));
+    CHECK(fixture.ActorAuthority(plain.Value()));
+    auto part = world.AddComponent<RpcComponent>(plain.Value());
+    REQUIRE(part);
+    CHECK(world.IsReplicatedClass(part.Value()) && !world.IsReplicatedClass(plain.Value()));
+    CHECK(!fixture.ActorAuthority(plain.Value()) && !fixture.ComponentAuthority(part.Value()));
+}
+
+// 복제하는 쪽이 붙지 않은 World에서는 역할이 RPC의 갈래를 정한다(8.11절).
+TEST(WorldAuthority_TheRoleDecidesWhereRpcsRun) {
+    AuthorityWorld fixture(true);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto actor = world.SpawnActor<RpcActor>();
+    REQUIRE(actor);
+    // 방향마다 하나씩 부르고 본문이 돈 것을 bit로 준다: Server, OwnerClient, AllClients.
+    const auto ran = [&]() noexcept {
+        auto bits = world.With<RpcActor>(actor.Value(), [](RpcActor& value) noexcept {
+            value.uses = value.tells = value.flashes = 0;
+            value.SendUse(1);
+            value.SendTell(2);
+            value.SendFlash();
+            CHECK((value.uses <= 1 && value.tells <= 1 && value.flashes <= 1));
+            return value.uses | value.tells << 1 | value.flashes << 2;
+        });
+        CHECK(bits);
+        return bits ? bits.Value() : 0U;
+    };
+    const uint64 before = world.Objects().DroppedRpcs();
+    // 혼자 하는 게임은 서버이면서 하나뿐인 클라이언트다.
+    CHECK(ran() == 7U);
+    world.SetDedicatedServer(true);
+    CHECK(ran() == 1U);
+    CHECK(world.Objects().DroppedRpcs() == before + 2);
+    // 접속하지 않은 클라이언트는 어느 것도 돌리지 않는다. 전용 서버 표시는 뜻이 없다.
+    world.SetHasAuthority(false);
+    CHECK(ran() == 0U);
+    world.SetDedicatedServer(false);
+    CHECK(ran() == 0U);
+    CHECK(world.Objects().DroppedRpcs() == before + 8);
+    world.SetHasAuthority(true);
+    CHECK(ran() == 7U);
+}
+
+// 만들 때 정한 역할도 같다.
+TEST(WorldAuthority_WorldsStartWithTheirRpcRole) {
+    AuthorityWorld fixture(false);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto actor = world.SpawnActor<RpcActor>();
+    REQUIRE(actor);
+    CHECK(world.With<RpcActor>(actor.Value(), [](RpcActor& value) noexcept {
+        value.SendUse(1);
+        value.SendFlash();
+        CHECK((value.uses == 0 && value.flashes == 0));
+    }));
+    CHECK(world.Objects().DroppedRpcs() == 2);
 }
 
 TEST(WorldAuthority_ClientsOwnOnlyLocalBundles) {

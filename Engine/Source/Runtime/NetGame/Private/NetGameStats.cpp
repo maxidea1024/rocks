@@ -18,6 +18,57 @@ constinit NetStat StatTickOverrun{
     "net.tick.overrun", NetStatKind::Counter,
     NetStatScope::Host, NetStatAlways,
     NetStatUnit::Count, "Server ticks that worked longer than the tick interval"};
+constinit NetStat StatTickNetworkMs{
+    "net.tick.network_ms",     NetStatKind::Histogram,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Milliseconds, "Network work of one server tick, receiving and sending"};
+// NetStage의 차례다.
+constinit NetStat StatTickStageMs[NetStageCount] = {
+    {"net.tick.stage.receive.socket.ms", NetStatKind::Histogram, NetStatScope::Host,
+     NetStatDetailed, NetStatUnit::Milliseconds,
+     "Taking datagrams from the socket, handshakes and decryption"},
+    {"net.tick.stage.receive.process.ms", NetStatKind::Histogram, NetStatScope::Host,
+     NetStatDetailed, NetStatUnit::Milliseconds,
+     "Handling received packets and messages, and starting players"},
+    {"net.tick.stage.send.prepare.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
+     NetStatUnit::Milliseconds, "Following registrations, owners, views and places before sending"},
+    {"net.tick.stage.send.capture.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
+     NetStatUnit::Milliseconds, "Quantizing the fields that changed"},
+    {"net.tick.stage.send.judge.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
+     NetStatUnit::Milliseconds, "Asking filters and judging distances"},
+    {"net.tick.stage.send.apply.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
+     NetStatUnit::Milliseconds,
+     "Applying what entered or left, and queueing objects, RPCs and messages"},
+    {"net.tick.stage.send.share.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
+     NetStatUnit::Milliseconds, "Making what several connections send"},
+    {"net.tick.stage.send.write.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
+     NetStatUnit::Milliseconds, "Writing and sealing the packets of every connection"},
+    {"net.tick.stage.send.flush.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
+     NetStatUnit::Milliseconds, "Writing datagrams to the socket"},
+    {"net.tick.stage.send.finish.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
+     NetStatUnit::Milliseconds, "Removing closed connections and publishing statistics"},
+};
+constinit NetStat StatTickWriteLongestMs{"net.tick.stage.send.write.longest_ms",
+                                         NetStatKind::Histogram,
+                                         NetStatScope::Host,
+                                         NetStatDetailed,
+                                         NetStatUnit::Milliseconds,
+                                         "Time the slowest connection of a tick took to write"};
+constinit NetStat StatMemTickAllocs{
+    "net.mem.tick_allocs", NetStatKind::Histogram,
+    NetStatScope::Host,    NetStatDetailed,
+    NetStatUnit::Count,    "Network allocations made while a server tick received and sent"};
+constinit NetStat StatMemTotalBytes{
+    "net.mem.total_bytes", NetStatKind::Gauge, NetStatScope::Host,
+    NetStatDetailed,       NetStatUnit::Bytes, "Memory held by all networking of the process"};
+constinit NetStat StatMemStoreBytes{
+    "net.mem.store_bytes", NetStatKind::Gauge,
+    NetStatScope::Host,    NetStatDetailed,
+    NetStatUnit::Bytes,    "Memory of the quantized states of replicated objects"};
+constinit NetStat StatMemConnectionBytes{
+    "net.mem.connection_bytes", NetStatKind::Gauge,
+    NetStatScope::Host,         NetStatDetailed,
+    NetStatUnit::Bytes,         "Memory of the tables every connection keeps about the objects"};
 constinit NetStat StatInitialSyncLevelsMs{
     "net.session.initial_sync.levels_ms",
     NetStatKind::Histogram,
@@ -57,14 +108,122 @@ constinit NetStat StatInitialSyncTimeouts{"net.session.initial_sync.timeouts",
                                           NetStatAlways,
                                           NetStatUnit::Count,
                                           "Players removed because they did not start in time"};
+constinit NetStat StatPriorityStarved{
+    "net.priority.starved",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Objects that waited longer than net.priority.starve_ticks to be sent, as of the last packet"};
+constinit NetStat StatInterestCellMoves{
+    "net.interest.cell_moves", NetStatKind::Counter,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Groups of objects that moved to another grid cell"};
+constinit NetStat StatInterestCandidates{
+    "net.interest.candidates", NetStatKind::Counter,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Distances measured between a view and a group of objects"};
+constinit NetStat StatInterestInstant{
+    "net.interest.instant", NetStatKind::Counter, NetStatScope::Host,
+    NetStatAlways,          NetStatUnit::Count,   "Groups judged against every connection at once"};
+constinit NetStat StatInterestInstantDeferred{
+    "net.interest.instant_deferred",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Groups left to the next full judgement because too many changed at once"};
+constinit NetStat StatInterestFull{"net.interest.full", NetStatKind::Counter,
+                                   NetStatScope::Host,  NetStatAlways,
+                                   NetStatUnit::Count,  "Full judgements of a connection"};
+constinit NetStat StatInterestFullForced{
+    "net.interest.full_forced",
+    NetStatKind::Counter,
+    NetStatScope::Host,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Full judgements made early because too many groups changed at once"};
+constinit NetStat StatInterestEverywhere{
+    "net.interest.everywhere", NetStatKind::Gauge,
+    NetStatScope::Host,        NetStatAlways,
+    NetStatUnit::Count,        "Groups in reach of everyone because their location is unknown"};
+constinit NetStat StatInterestScopeSize{
+    "net.interest.scope_size", NetStatKind::Gauge,
+    NetStatScope::Connection,  NetStatAlways,
+    NetStatUnit::Count,        "Objects this connection receives"};
+constinit NetStat StatInterestLeavePending{
+    "net.interest.leave_pending",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Objects this connection keeps only until net.interest.leave_delay_ms passes"};
+constinit NetStat StatInterestEntered{
+    "net.interest.entered",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Objects that came into scope after the connection and the object had settled"};
+constinit NetStat StatInterestLeft{
+    "net.interest.left", NetStatKind::Counter, NetStatScope::Connection,
+    NetStatAlways,       NetStatUnit::Count,   "Objects that went out of scope without ending"};
+constinit NetStat StatPriorityUnsentPasses{
+    "net.priority.unsent_passes",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Ticks since objects were last ordered for sending; above 0 the next three are old"};
+constinit NetStat StatPriorityPending{
+    "net.priority.pending",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Objects whose turn it was when objects were last ordered for sending"};
+constinit NetStat StatPriorityMaxWait{
+    "net.priority.max_wait_ticks",
+    NetStatKind::Gauge,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Longest wait of an object, in ticks, when objects were last ordered for sending"};
+constinit NetStat StatPriorityDeferred{
+    "net.priority.deferred",
+    NetStatKind::Counter,
+    NetStatScope::Connection,
+    NetStatAlways,
+    NetStatUnit::Count,
+    "Packets that began with an object that did not fit the packet before"};
+constinit NetStat StatLodSkipped{
+    "net.lod.skipped",        NetStatKind::Counter,
+    NetStatScope::Connection, NetStatAlways,
+    NetStatUnit::Count,       "Objects passed over in a tick because of their send interval"};
 
 Result<void> TryRegisterNetGameStats() noexcept {
-    NetStat* const stats[] = {&StatTickMeasuredHz,      &StatTickDurationMs,
-                              &StatTickDropped,         &StatTickOverrun,
-                              &StatInitialSyncLevelsMs, &StatInitialSyncMs,
-                              &StatInitialSyncBytes,    &StatInitialSyncObjects,
-                              &StatInitialSyncBlocked,  &StatInitialSyncTimeouts};
-    return NetStatRegistry::TryRegister(Span<NetStat* const>(stats));
+    NetStat* const stats[] = {
+        &StatTickMeasuredHz,      &StatTickDurationMs,       &StatTickDropped,
+        &StatTickOverrun,         &StatInitialSyncLevelsMs,  &StatInitialSyncMs,
+        &StatInitialSyncBytes,    &StatInitialSyncObjects,   &StatInitialSyncBlocked,
+        &StatInitialSyncTimeouts, &StatPriorityStarved,      &StatInterestCellMoves,
+        &StatInterestCandidates,  &StatInterestInstant,      &StatInterestInstantDeferred,
+        &StatInterestFull,        &StatInterestFullForced,   &StatInterestEverywhere,
+        &StatInterestScopeSize,   &StatInterestLeavePending, &StatInterestEntered,
+        &StatInterestLeft,        &StatPriorityUnsentPasses, &StatPriorityPending,
+        &StatPriorityMaxWait,     &StatPriorityDeferred,     &StatLodSkipped,
+        &StatTickNetworkMs,       &StatTickWriteLongestMs,   &StatMemTickAllocs,
+        &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes};
+    if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
+        return registered;
+    }
+
+    NetStat* stages[NetStageCount];
+    for (usize index = 0; index < NetStageCount; ++index) {
+        stages[index] = &StatTickStageMs[index];
+    }
+
+    return NetStatRegistry::TryRegister(Span<NetStat* const>(stages));
 }
 
 } // namespace rocks::net

@@ -33,8 +33,8 @@ TEST(AnimationGraphPlayback_ClipIsTheSameAsTheClipItself) {
         Array<Transform3f> expected(scene.Memory());
         scene.EvaluateClip(0, seconds, expected);
         CHECK(scene.SameNormalized(expected));
-        CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), static_cast<float>(seconds) * 2.0f,
-                   PlayTolerance));
+        CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")),
+                   static_cast<float>(seconds) * 2.0f, PlayTolerance));
     }
 
     CHECK(scene.BuffersAreFree());
@@ -92,14 +92,14 @@ TEST(AnimationGraphPlayback_ReferenceBeforeTheFirstUpdate) {
     (void)scene.t.Pose(AnimationOutputNodeKey, {1});
     (void)scene.PlayClip(0);
     REQUIRE(scene.Start());
-    REQUIRE(scene.poseCurves.TrySet(scene.N("Old"), 1.0f));
+    REQUIRE(scene.poseChannels.curves.TrySet(scene.N("Old"), 1.0f));
     REQUIRE(scene.Evaluate());
-    CHECK(scene.X() == 0.0f && scene.poseCurves.Size() == 0);
-    CHECK(scene.Slide(0.0) == 5.0f && scene.poseCurves.Size() == 1);
+    CHECK(scene.X() == 0.0f && scene.poseChannels.curves.Size() == 0);
+    CHECK(scene.Slide(0.0) == 5.0f && scene.poseChannels.curves.Size() == 1);
     // 되돌리면 다시 갱신할 때까지 참조 pose다.
     scene.graph->Reset();
     REQUIRE(scene.Evaluate());
-    CHECK(scene.X() == 0.0f && scene.poseCurves.Size() == 0);
+    CHECK(scene.X() == 0.0f && scene.poseChannels.curves.Size() == 0);
 }
 
 uint32 PlayBlend(PlayScene& scene, AnimationValueRef x, AnimationValueRef rate,
@@ -331,7 +331,8 @@ TEST(AnimationGraphPlayback_EvaluatingTwiceGivesTheSamePose) {
     const float first = scene.X();
     const uint32 buffers = scene.graph->Buffers().Count();
     REQUIRE(scene.Evaluate());
-    CHECK(scene.X() == first && Near(scene.poseCurves.Get(scene.N("Smile")), 0.5f, PlayTolerance));
+    CHECK(scene.X() == first &&
+          Near(scene.poseChannels.curves.Get(scene.N("Smile")), 0.5f, PlayTolerance));
     CHECK(scene.graph->Buffers().Count() == buffers && scene.BuffersAreFree());
 }
 

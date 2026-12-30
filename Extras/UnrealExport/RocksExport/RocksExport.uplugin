@@ -20,7 +20,15 @@
 	],
 	"Plugins": [
 		{
+			"Name": "ControlRig",
+			"Enabled": true
+		},
+		{
 			"Name": "IKRig",
+			"Enabled": true
+		},
+		{
+			"Name": "RigVM",
 			"Enabled": true
 		}
 	]

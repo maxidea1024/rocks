@@ -48,7 +48,7 @@ struct PlumeSkinningUsage {
 //
 // 스레드: 모두 게임 스레드(World 소유 스레드)다. VM worker는 같은 phase 안에서 항목 값을 읽기만
 // 한다(9.21.5절 동시성 불변식).
-class PlumeSkinningDataCache {
+class ROCKS_ENGINEPLUME_API PlumeSkinningDataCache {
 public:
     explicit PlumeSkinningDataCache(Allocator& allocator) noexcept;
 

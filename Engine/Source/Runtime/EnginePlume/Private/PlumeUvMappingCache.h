@@ -24,7 +24,7 @@ namespace rocks {
 //   if (mapping) { state.uvMapping = Move(mapping.Value()); }
 //
 // 스레드: 게임 스레드만(포트 tick·subsystem tick). 쥔 매핑은 어느 스레드에서도 읽는다.
-class PlumeUvMappingCache final {
+class ROCKS_ENGINEPLUME_API PlumeUvMappingCache final {
 public:
     explicit PlumeUvMappingCache(Allocator& allocator) noexcept;
 

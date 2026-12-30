@@ -27,6 +27,9 @@ inline constexpr uint8 NetLevelBlockMessageKind = 19;
 inline constexpr uint8 NetLevelClosedMessageKind = 20;
 inline constexpr uint8 NetLevelReloadMessageKind = 21;
 
+// 한 패킷에 들어가지 않는 신뢰 RPC 하나다(8.17절). 두 쪽이 모두 보낸다.
+inline constexpr uint8 NetRpcMessageKind = 22;
+
 struct NetStateRequest {
     // 월드 번호의 하위 4 bit다.
     uint8 worldEpoch = 0;

@@ -147,4 +147,20 @@ ROCKS_NETREPLICATION_API Result<NetToken> ReadToken(NetBitReader& reader, NetTok
                                                     NamePool* names,
                                                     NetReceivedTokens& tokens) noexcept;
 
+// 번호를 쓰지 않는 방향(클라이언트 → 서버)의 자리 하나다. 언제나 Null이나 Literal이다.
+ROCKS_NETREPLICATION_API void WriteLiteralToken(NetBitWriter& writer, const NetToken& token,
+                                                StringView text) noexcept;
+
+struct NetLiteralToken {
+    NetToken token{}; // null이거나 unknown이면 kind가 None이다
+    // 이쪽 이름 표에 없는 이름이다.
+    bool unknown = false;
+};
+
+// WriteLiteralToken이 쓴 것을 읽는다. 상대가 보낸 이름을 이름 표에 넣지 않는다: 표는 넣은 것을 놓지
+// 않으므로 상대가 끝없이 키울 수 있다. 문법이 틀리거나 번호가 왔으면 reader가 실패한다. 오류:
+// OutOfMemory.
+ROCKS_NETREPLICATION_API Result<NetLiteralToken>
+ReadLiteralToken(NetBitReader& reader, NetTokenKind kind, const NamePool* names) noexcept;
+
 } // namespace rocks::net

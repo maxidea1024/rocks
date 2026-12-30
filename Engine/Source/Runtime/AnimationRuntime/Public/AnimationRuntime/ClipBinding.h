@@ -1,5 +1,6 @@
 #pragma once
 
+#include <AnimationRuntime/Attributes/ClipAttributeBinding.h>
 #include <AnimationRuntime/ClipBindingReport.h>
 #include <AnimationRuntime/ClipTrackBinding.h>
 #include <Core/Containers/Array.h>
@@ -19,8 +20,9 @@ struct NamedReferencePose;
 // 쿠킹 클립 playback을 연결 bones에 묶은 값을 out에 만든다(Docs/Design/AnimationRuntime 5.1절).
 //
 // 트랙마다 메시 본 번호·리타깃 방식·방식별 미리 계산 값(리타깃 원본 pose 대 메시 기준 pose)을 두고
-// root 트랙(스켈레톤 본 0의 트랙)을 찾는다. retargetSource는 클립의 AnimationClip::retargetSource다
-// (None이면 스켈레톤 기준 pose — UE USkeleton::GetRefLocalPoses).
+// root 트랙(스켈레톤 본 0의 트랙)을 찾는다. 애니메이션 속성은 본의 이름으로 메시 본을 찾는다.
+// retargetSource는 클립의 AnimationClip::retargetSource다 (None이면 스켈레톤 기준 pose — UE
+// USkeleton::GetRefLocalPoses).
 //
 // 전제: bones는 skeleton으로 만든 연결이고 playback은 skeleton의 쿠킹 클립(로드 검증 통과)이다.
 // Name은 같은 pool이 발급했다.
@@ -104,6 +106,11 @@ public:
         return scaledTranslationRatios_[bone];
     }
 
+    // 메시에 있는 본의 애니메이션 속성이다. (메시 본, 이름, 타입) 순이다.
+    Span<const ClipAttributeBinding> Attributes() const noexcept {
+        return attributes_.View();
+    }
+
 private:
     friend ROCKS_ANIMATIONRUNTIME_API Result<void>
     BuildClipBinding(const PoseSkeleton& bones, Span<const Transform> skeletonReference,
@@ -112,6 +119,7 @@ private:
 
     Array<ClipTrackBinding> tracks_;
     Array<float> scaledTranslationRatios_;
+    Array<ClipAttributeBinding> attributes_;
     Transform3f rootReference_;
     Transform3f rootToComponent_;
     int32 rootTrack_ = -1;

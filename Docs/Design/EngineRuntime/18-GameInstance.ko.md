@@ -35,9 +35,9 @@
 
 ### 18.3 서버·클라이언트 구분
 
-GameInstance는 실행 모드를 `NetMode`로 안다: `Standalone`, `DedicatedServer`, `ListenServer`, `Client`(UE `ENetMode`). 이 단계에서 네트워크는 없으므로 `Standalone`과 `DedicatedServer`(LocalPlayer 없음, 렌더·입력 hook 없음 — [전용 서버](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7절)만 실행 경로가 있다. `Client`는 GameDirector를 만들지 않는 경로(19.3절)로만 쓰이며 복제는 네트워크 단계(계획 17절)가 붙인다. World를 만들 때 `WorldCreateDesc::isDedicatedServer`로 전용 서버인지 넘기므로, 컴포넌트는 `World::IsDedicatedServer()`로 안다([AnimationComposition 8.4절](../AnimationComposition/08-EventsRootMotion.ko.md)).
+GameInstance는 실행 모드를 `NetMode`로 안다: `Standalone`, `DedicatedServer`, `Client`(UE `ENetMode`에서 listen server를 뺐다). 이 단계에서 네트워크는 없으므로 `Standalone`과 `DedicatedServer`(LocalPlayer 없음, 렌더·입력 hook 없음 — [전용 서버](../BuildTargets/03-Design/03.07-DedicatedServer.ko.md) 3.7절)만 실행 경로가 있다. `Client`는 GameDirector를 만들지 않는 경로(19.3절)로만 쓰이며 복제는 네트워크 단계(계획 17절)가 붙인다. World를 만들 때 `WorldCreateDesc::isDedicatedServer`로 전용 서버인지 넘기므로, 컴포넌트는 `World::IsDedicatedServer()`로 안다([AnimationComposition 8.4절](../AnimationComposition/08-EventsRootMotion.ko.md)).
 
-한 Engine에 GameInstance 여럿을 두는 규칙과 `ListenServer` 삭제(사용자 확인 대기)는 [44.4절](44-NetworkWorld.ko.md), 네트워크 `Client`의 시작 순서는 44.6절이다(설계만).
+한 Engine에 GameInstance 여럿을 두는 규칙과 `ListenServer`를 두지 않는 까닭은 [44.4절](44-NetworkWorld.ko.md), 네트워크 `Client`의 시작 순서는 44.6절이다(설계만).
 
 ### 18.4 LocalPlayer
 
@@ -86,7 +86,7 @@ S10은 GameDirector·Controller가 없는 범위(S11·S12가 붙인다)까지 �
 
 | 타입(Gameplay 모듈) | 내용 |
 |---|---|
-| `NetMode` | `Standalone`·`DedicatedServer`·`ListenServer`·`Client`(UE `ENetMode`), `NetModeName` |
+| `NetMode` | `Standalone`·`DedicatedServer`·`Client`(UE `ENetMode`), `NetModeName` |
 | `GameInstanceSubsystem`·`LocalPlayerSubsystem` | `Initialize(Owner&)`·`Deinitialize(Owner&)` 기반 클래스, `GameInstanceSubsystemType`·`LocalPlayerSubsystemType` |
 | `GameInstanceConfig` | `gameInstanceType`·`localPlayerType`(비면 기본 클래스), `netMode`, `subsystems`·`localPlayerSubsystems`·`worldSubsystems`(OpenWorld가 만드는 World 목록), `timeStep`, `defaultMap`(이름이 비면 `StartGameInstance`가 `InvalidArgument` — UE도 기본 맵이 없으면 실패한다). 포인터·Span은 client보다 오래 산다 |
 | `GameInstance : Object` | 리플렉션 클래스. hook `OnInit`·`OnPostInit`(실패하면 시작 실패)·`OnStart`·`OnShutdown`, `GetEngine`·`GetNetMode`·`IsDedicatedServer`, `GetSubsystem<T>`·`SkippedSubsystems`, `CreateLocalPlayer(controllerId)`(handle)·`RemoveLocalPlayer(handle)`·`LocalPlayerCount`·`LocalPlayerAt`·`WithLocalPlayer`, `OpenWorld`·`CurrentWorld`·`HasPendingOpen` |

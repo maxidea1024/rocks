@@ -1,6 +1,6 @@
 #pragma once
 
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Transform.h>
@@ -8,12 +8,12 @@
 
 namespace rocks {
 
-// 자세와 커브 한 벌을 담는 자리다(Docs/Design/AnimationGraph 14.7절). 자세는 메시의 본마다 하나이고
-// 계산할 본의 칸만 뜻이 있다. 가산 pose면 차이값이다.
+// 자세와 커브와 속성 한 벌을 담는 자리다(Docs/Design/AnimationGraph 14.7절). 자세는 메시의 본마다
+// 하나이고 계산할 본의 칸만 뜻이 있다. 속성은 계산할 본의 것만 있다. 가산 pose면 차이값이다.
 class AnimationPoseBuffer {
 public:
     explicit AnimationPoseBuffer(Allocator& allocator) noexcept
-        : local_(allocator), curves_(allocator) {
+        : local_(allocator), channels_(allocator) {
     }
 
     // 오류: 할당 실패.
@@ -29,17 +29,17 @@ public:
         return local_.View();
     }
 
-    CurveSet& Curves() noexcept {
-        return curves_;
+    PoseChannels& Channels() noexcept {
+        return channels_;
     }
 
-    const CurveSet& Curves() const noexcept {
-        return curves_;
+    const PoseChannels& Channels() const noexcept {
+        return channels_;
     }
 
 private:
     Array<Transform3f> local_;
-    CurveSet curves_;
+    PoseChannels channels_;
 };
 
 } // namespace rocks

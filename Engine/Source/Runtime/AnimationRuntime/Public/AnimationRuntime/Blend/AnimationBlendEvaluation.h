@@ -7,6 +7,8 @@
 
 namespace rocks {
 
+class AnimationAttributeBlendModeTable;
+class AnimationAttributeSet;
 class AnimationBlendPlayer;
 class ClipBinding;
 class CurveSet;
@@ -43,5 +45,16 @@ ROCKS_ANIMATIONRUNTIME_API Result<void>
 EvaluateAnimationBlendCurves(const AnimationBlendData& data, Span<const ClipBinding> bindings,
                              const AnimationBlendPlayer& player, CurveSet& out,
                              AnimationBlendScratch& scratch) noexcept;
+
+// player의 지금 애니메이션 속성을 out에 쓴다(Docs/Design/AnimationRuntime 10.3절). 본별 속도가
+// 있으면 그 본의 자세와 같은 가중으로 섞는다. required의 평가 목록에 있는 본의 속성만 나온다.
+// modes는 섞는 방식이고 nullptr이면 모두 Blend다. 가산 블렌드면 차이값이다.
+//
+// 오류: 할당 실패. 그때 out의 내용은 정하지 않는다. scratch와 out의 자리가 모자랄 때만 할당한다.
+// 계약(ROCKS_ASSERT): 위와 같다.
+ROCKS_ANIMATIONRUNTIME_API Result<void> EvaluateAnimationBlendAttributes(
+    const RequiredBones& required, const AnimationBlendData& data, Span<const ClipBinding> bindings,
+    const AnimationBlendPlayer& player, const AnimationAttributeBlendModeTable* modes,
+    AnimationAttributeSet& out, AnimationBlendScratch& scratch) noexcept;
 
 } // namespace rocks

@@ -4,6 +4,9 @@
 #include <Platform/File.h>
 #include <UnrealExchange/ExchangeIndexLookup.h>
 
+#include "ExchangeResultSummary.h"
+#include "ExchangeRigUsers.h"
+
 // asset-import-unreal 명령이다(Docs/Design/UnrealExchange 10.2절, 10.5절 9번): 인자 해석,
 // 세션·종류별 임포터, 묶음 읽기, --only 닫힘, 계획, 실행, 진단·결과 줄.
 
@@ -192,11 +195,28 @@ Result<int32> WriteDiagnostics(CommandletOutput& output, Allocator& allocator,
 
 // 서비스 경고를 표준 오류에 쓴다.
 Result<int32> WriteServiceWarnings(CommandletOutput& output, Allocator& allocator,
-                                   const Array<EditorWarning>& warnings) noexcept {
+                                   const Array<EditorWarning>& warnings,
+                                   const AssetIndex& index) noexcept {
+    StringBuilder<64> id(allocator);
     for (const EditorWarning& warning : warnings) {
+        // 임포터의 경고에는 글이 없고 에셋만 있다.
+        StringView place = warning.Text();
+        if (const auto entry = index.FindById(warning.diagnostic.asset); place.IsEmpty() && entry) {
+            place = entry.Value()->path.View();
+        }
+
+        if (place.IsEmpty()) {
+            id.Clear();
+            if (auto appended = id.TryAppendFormat("{}", warning.diagnostic.asset); !appended) {
+                return Result<int32>::Failure(appended.Error());
+            }
+
+            place = id.View();
+        }
+
         if (auto written = commandlet_host::Fail(
                 output, allocator, AssetImportUnrealName, 0, "{}: {}: warning",
-                AssetDiagnosticName(warning.diagnostic.code), warning.Text());
+                AssetDiagnosticName(warning.diagnostic.code), place);
             !written) {
             return written;
         }
@@ -249,7 +269,8 @@ Result<void> AppendOutcome(StringBuilderBase& line, const ExchangeImportPlan& pl
 // 결과 줄과 끝 줄을 표준 출력에 쓴다.
 Result<int32> WriteOutcomes(CommandletOutput& output, Allocator& allocator,
                             const ExchangeBundle& bundle, const ExchangeImportPlan& plan,
-                            const ExchangeImportResult& result, bool dryRun) noexcept {
+                            const ExchangeImportResult& result, const AssetIndex& index,
+                            bool dryRun) noexcept {
     for (const uint32 index : result.Order()) {
         StringBuilder<LineBytes> line(allocator);
         if (auto appended =
@@ -268,6 +289,12 @@ Result<int32> WriteOutcomes(CommandletOutput& output, Allocator& allocator,
                           result.Count(ExchangeOutcomeState::Unsupported);
     const usize failed = result.Count(ExchangeOutcomeState::Failed);
     StringBuilder<LineBytes> summary(allocator);
+    if (auto appended = exchange_detail::AppendResultSummary(summary, AssetImportUnrealName, result,
+                                                             index, allocator);
+        !appended) {
+        return Result<int32>::Failure(appended.Error());
+    }
+
     auto formatted =
         dryRun ? summary.TryAppendFormat(
                      "{}: {} to create, {} to reimport, {} failed, {} skipped\n",
@@ -399,15 +426,23 @@ Result<int32> RunAssetImportUnrealCommand(void* context, Span<const StringView> 
         return Result<int32>::Failure(ran.Error());
     }
 
+    // 임포트는 이미 끝났다. 검사가 실패해도 결과를 적은 뒤에 오류를 돌려준다.
+    auto checked = parsed.dryRun ? Result<void>::Success()
+                                 : exchange_detail::CheckRigUsers(bundle, result, *session.service,
+                                                                  allocator, diagnostics);
+
     if (auto written = WriteDiagnostics(output, allocator, bundle, diagnostics); !written) {
         return written;
     }
 
-    if (auto written = WriteServiceWarnings(output, allocator, session.warnings); !written) {
+    if (auto written =
+            WriteServiceWarnings(output, allocator, session.warnings, session.service->Index());
+        !written) {
         return written;
     }
 
-    auto code = WriteOutcomes(output, allocator, bundle, plan, result, parsed.dryRun);
+    auto code = WriteOutcomes(output, allocator, bundle, plan, result, session.service->Index(),
+                              parsed.dryRun);
     if (!code || parsed.dryRun) {
         return code;
     }
@@ -425,7 +460,7 @@ Result<int32> RunAssetImportUnrealCommand(void* context, Span<const StringView> 
         }
     }
 
-    return code;
+    return checked ? Move(code) : Result<int32>::Failure(checked.Error());
 }
 
 } // namespace rocks
