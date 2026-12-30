@@ -1442,18 +1442,21 @@ void ShellAssetEditors::AnswerSave(uint64 ticket, bool save) noexcept {
     }
 }
 
-bool ShellAssetEditors::AskMissing(const ui::Element* from, AssetId id,
+bool ShellAssetEditors::AskMissing(const SharedPtr<ui::Element>& from, AssetId id,
                                    const AssetDiagnostic& failure) noexcept {
-    if (from == nullptr || missing_ == nullptr || !missing_->IsRefusal(failure)) {
+    if (!from || missing_ == nullptr || !missing_->IsRefusal(failure)) {
         return false;
     }
 
     ShellAssetEditors* self = this;
     auto asked = missing_->Ask(*from, Span<const AssetId>(&id, 1),
                                ShellMissingReferences::SaveCallback::CreateLambda(
-                                   [self](const MissingReferencesAnswer& answer) noexcept {
+                                   [self, asker = WeakPtr<ui::Element>(from)](
+                                       const MissingReferencesAnswer& answer) noexcept {
+                                       // 묻는 동안 물은 창이 닫혔으면 그 에셋의 창을 쓴다.
+                                       const SharedPtr<ui::Element> window = asker.Lock();
                                        for (const AssetId asset : answer.assets) {
-                                           self->SaveNow(asset, answer.drops);
+                                           self->SaveNow(asset, answer.drops, window);
                                        }
                                    }),
                                {});
@@ -1462,19 +1465,28 @@ bool ShellAssetEditors::AskMissing(const ui::Element* from, AssetId id,
            (asked.Error() == ErrorCode::AlreadyExists && missing_->FindAsset(id) != nullptr);
 }
 
-void ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops) noexcept {
+void ShellAssetEditors::SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
+                                const SharedPtr<ui::Element>& from) noexcept {
     const Entry* entry = FindEntry(id);
-    const SharedPtr<ui::Element>& from =
-        entry != nullptr && entry->content.element ? entry->content.element : anchor_;
+    const SharedPtr<ui::Element>& asker = from ? from
+                                          : entry != nullptr && entry->content.element
+                                              ? entry->content.element
+                                              : anchor_;
     Text problem;
-    if (TrySave(id, approvedDrops, from.Get(), problem) == SaveResult::Failed) {
+    if (TrySave(id, approvedDrops, asker, problem) != SaveResult::Failed) {
+        return;
+    }
+
+    if (from) {
+        ShowErrorOn(*from, AssetEditorErrorTitleText, problem);
+    } else {
         ShowError(problem);
     }
 }
 
 ShellAssetEditors::SaveResult
 ShellAssetEditors::TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
-                           const ui::Element* from, Text& problem) noexcept {
+                           const SharedPtr<ui::Element>& from, Text& problem) noexcept {
     AssetDiagnostic failure;
     Array<AssetId> also(allocator_);
     auto saved = editing_.Save(id, &failure, &also, approvedDrops);
@@ -1570,7 +1582,7 @@ void ShellAssetEditors::Entry::SetStatusMessage(const Text& message) noexcept {
 
 bool ShellAssetEditors::Entry::SaveAsset(AssetId asset) noexcept {
     Text problem;
-    const SaveResult result = owner.TrySave(asset, {}, content.element.Get(), problem);
+    const SaveResult result = owner.TrySave(asset, {}, content.element, problem);
     if (result == SaveResult::Failed) {
         ShowError(Text(AssetEditorErrorTitleText), problem);
     }

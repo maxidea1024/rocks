@@ -472,14 +472,17 @@ private:
     void Save(AssetId id) noexcept;
     void AnswerSave(uint64 ticket, bool save) noexcept;
     // 묻지 않고 저장한다. 끊긴 참조 때문에 거부되면 그것을 묻고, 답이 버려도 된다고 한
-    // approvedDrops로 다시 저장한다.
-    void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {}) noexcept;
+    // approvedDrops로 다시 저장한다. 물음과 오류는 from이 붙은 창 위에 보인다. 빈 값이면 물음은 id
+    // 창(없으면 주 창), 오류는 주 창 위다.
+    void SaveNow(AssetId id, Span<const EditorApprovedDrop> approvedDrops = {},
+                 const SharedPtr<ui::Element>& from = {}) noexcept;
     // 저장하고 함께 저장된 것을 알린다. 끊긴 참조 때문에 거부되면 from이 붙은 창 위에서 묻고
     // Asked다. Failed면 로그를 남기고 보일 글을 problem에 쓴다.
     SaveResult TrySave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
-                       const ui::Element* from, Text& problem) noexcept;
+                       const SharedPtr<ui::Element>& from, Text& problem) noexcept;
     // from이 붙은 창 위에서 끊긴 참조를 묻는다. 묻지 못했으면 거짓이다.
-    bool AskMissing(const ui::Element* from, AssetId id, const AssetDiagnostic& failure) noexcept;
+    bool AskMissing(const SharedPtr<ui::Element>& from, AssetId id,
+                    const AssetDiagnostic& failure) noexcept;
     bool CanSave(AssetId id) const noexcept;
     void FindInAssetBrowser(AssetId id) noexcept;
     bool CanFindInAssetBrowser(AssetId id) const noexcept;
