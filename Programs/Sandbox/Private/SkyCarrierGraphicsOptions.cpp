@@ -22,6 +22,8 @@ constexpr Choice Presets[] = {
             "render.light_shaft.downsample_factor=4 render.lens_flare.quality=1 "
             "render.motion_blur.quality=1 render.motion_blur.separable=0 "
             "render.depth_of_field.quality=1 render.max_anisotropy=2 "
+            "render.texture_streaming.mip_bias=1 render.texture_streaming.pool_size_mb=400 "
+            "render.texture_streaming.limit_to_vram=true "
             "render.contact_shadows=0"},
     {"Medium", "quality.anti_aliasing=2 quality.global_illumination=2 "
                "render.polyte.max_pixels_per_edge=2 render.ssr.quality=2 render.shadow.quality=3 "
@@ -34,6 +36,8 @@ constexpr Choice Presets[] = {
                "render.light_shaft.downsample_factor=2 render.lens_flare.quality=2 "
                "render.motion_blur.quality=3 render.motion_blur.separable=0 "
                "render.depth_of_field.quality=2 "
+               "render.texture_streaming.mip_bias=0 render.texture_streaming.pool_size_mb=600 "
+               "render.texture_streaming.limit_to_vram=true "
                "render.max_anisotropy=4 render.contact_shadows=1"},
     {"High", "quality.anti_aliasing=3 quality.global_illumination=3 "
              "render.polyte.max_pixels_per_edge=1 render.ssr.quality=3 render.shadow.quality=5 "
@@ -46,6 +50,8 @@ constexpr Choice Presets[] = {
              "render.light_shaft.downsample_factor=2 render.lens_flare.quality=2 "
              "render.motion_blur.quality=4 render.motion_blur.separable=1 "
              "render.depth_of_field.quality=2 render.max_anisotropy=8 "
+             "render.texture_streaming.mip_bias=0 render.texture_streaming.pool_size_mb=1000 "
+             "render.texture_streaming.limit_to_vram=false "
              "render.contact_shadows=1"},
     {"Ultra", "quality.anti_aliasing=4 quality.global_illumination=4 "
               "render.polyte.max_pixels_per_edge=1 render.ssr.quality=4 render.shadow.quality=5 "
@@ -58,6 +64,8 @@ constexpr Choice Presets[] = {
               "render.light_shaft.downsample_factor=1 render.lens_flare.quality=3 "
               "render.motion_blur.quality=4 render.motion_blur.separable=1 "
               "render.depth_of_field.quality=4 "
+              "render.texture_streaming.mip_bias=0 render.texture_streaming.pool_size_mb=3000 "
+              "render.texture_streaming.limit_to_vram=false "
               "render.max_anisotropy=16 render.contact_shadows=1"}};
 
 // 화면이다. 크기는 Fullscreen에서 모니터의 해상도, Windowed에서 창의 크기다. Borderless는 늘
@@ -336,6 +344,23 @@ constexpr Choice AutoExposure[] = {{"Basic", "render.eye_adaptation_quality=1"},
                                    {"Histogram", "render.eye_adaptation_quality=2"}};
 
 // 세밀함이다.
+
+// 텍스처의 가장 큰 밉 몇 단을 올리지 않는가다. 데모의 텍스처는 모두 더해도 풀보다 작아서, 화면을
+// 바꾸는 것은 풀이 아니라 이 값이다.
+constexpr Choice TextureQualities[] = {{"Low", "render.texture_streaming.mip_bias=2"},
+                                       {"Medium", "render.texture_streaming.mip_bias=1"},
+                                       {"High", "render.texture_streaming.mip_bias=0"}};
+// 스트리밍이 쓰는 풀이다. 작은 둘은 남은 장치 메모리까지로도 줄인다(품질 묶음 quality.texture와
+// 같다).
+constexpr Choice TextureMemory[] = {
+    {"400 MB",
+     "render.texture_streaming.pool_size_mb=400 render.texture_streaming.limit_to_vram=true"},
+    {"600 MB",
+     "render.texture_streaming.pool_size_mb=600 render.texture_streaming.limit_to_vram=true"},
+    {"1000 MB",
+     "render.texture_streaming.pool_size_mb=1000 render.texture_streaming.limit_to_vram=false"},
+    {"3000 MB",
+     "render.texture_streaming.pool_size_mb=3000 render.texture_streaming.limit_to_vram=false"}};
 constexpr Choice Anisotropy[] = {{"Off", "render.max_anisotropy=1"},
                                  {"2x", "render.max_anisotropy=2"},
                                  {"4x", "render.max_anisotropy=4"},
@@ -520,6 +545,10 @@ constexpr Option Options[] = {
     {Tab::Effects, "Vignette", "Darker corners.", Vignette},
     {Tab::Effects, "Auto Exposure", "How brightness adapts to the scene.", AutoExposure},
 
+    {Tab::Detail, "Texture Quality",
+     "Low and Medium show textures at a quarter and at half of their size.", TextureQualities},
+    {Tab::Detail, "Texture Memory",
+     "Graphics memory for textures. Too little makes some of them blurry.", TextureMemory},
     {Tab::Detail, "Anisotropic Filter", "Sharper textures at a slant.", Anisotropy},
     {Tab::Detail, "View Distance", "How far small things are drawn.", ViewDistances},
     {Tab::Detail, "Polyte", "Draws the carrier and the tunnel as fine clusters of triangles.",
