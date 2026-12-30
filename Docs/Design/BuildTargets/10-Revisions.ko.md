@@ -57,4 +57,4 @@
 | 53 | 2026-12-26 | 3.10절 4항: 셰이더 타입 모듈이 등록부보다 먼저 시작했으면 `asset-cook`이 모듈 이름을 알리고 멈춘다. 교환 임포터(UnrealExchange)는 등록부 뒤에 시작한다(메시 도구 → RenderBase 의존 때문에 RenderBase 타입이 라이브러리에서 빠졌다) |
 | 54 | 2026-12-30 | 3.5절 BS1c: include 소유 검사를 앞당김 — 첫 컴파일 직전의 사전 검사(전처리 조건 밖의 `#include`를 계획의 include 폴더로 따라가 확실한 위반만, 위반이면 컴파일하지 않고 실패, `--plan-only`는 알림), 기록 검사는 액션마다 바로 알리고 실패한 빌드에서도 보고 |
 | 55 | 2026-12-30 | 3.5절 BS1d: 공개 헤더 검사를 끄는 옵션 `--header-checks on\|off`(기본 on). 끈 빌드는 출력과 `build-evidence.json`에 남고, 켜고 꺼도 다른 모듈은 다시 컴파일되지 않는다. 켠 빌드는 검사를 맨 뒤에 돌려 실행 파일이 먼저 나온다 |
-| 56 | 2026-12-31 | 3.5절: binary 라이브러리 `build` 출처의 `redist` 파일과 `RedistributableRoot`(하위 폴더를 지키는 복사), `build.scripts`의 `.cpp`. 첫 사용처는 CEF([UI 툴킷](../UiToolkit/54-WebBrowser.ko.md) 54장). |
+| 56 | 2026-12-31 | 3.5절: binary 라이브러리 `build` 출처의 `redist` 파일과 `RedistributableRoot`(하위 폴더를 지키는 복사), `build.scripts`의 `.cpp`. 3.10절 4항: 쿠커 모듈 집합의 예외 `WebBrowserChromium`·`Cef`. 첫 사용처는 CEF([UI 툴킷](../UiToolkit/54-WebBrowser.ko.md) 54장). |
