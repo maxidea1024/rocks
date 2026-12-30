@@ -2,6 +2,8 @@
 #include "SkeletalMeshAssemblyScene.h"
 #include "SkeletalMeshBakeScene.h"
 
+#include "../Private/MeshAssemblyCollect.h"
+
 #include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 
@@ -319,6 +321,26 @@ TEST(SkeletalMeshCookAssembly_MaterialMapsReachOnlyTheBase) {
     REQUIRE(mesh != nullptr && mesh->renderData.lods[0].sections.Size() == 2);
     CHECK(mesh->renderData.lods[0].sections[0].materialIndex == 1);
     CHECK(mesh->renderData.lods[0].sections[1].materialIndex == 2);
+}
+
+// 붙임이 같은 본을 여러 번 적으면 하나로 더한다. 가중치 0인 본은 빠지고, 합은 늘 65,535이며 큰
+// 것부터 놓인다.
+TEST(SkeletalMeshCookAssembly_MergesRepeatedBones) {
+    AssemblyScene scene;
+    REQUIRE(scene.ready && scene.MakeRoot(222));
+    const ObjectHandle part = scene.AddStatic(223);
+    const BoneUse uses[] = {{1, 1.0f}, {3, 1.0f}, {2, 0.0f}, {3, 2.0f}};
+    REQUIRE(!part.IsNull() && scene.Attach(scene.mesh, part, At(200.0), uses));
+    CookOut out(scene.allocator);
+    CookContext context = scene.MakeContext(out);
+    mesh_cook::MeshAssemblyInput assembly(scene.allocator);
+    REQUIRE(mesh_cook::CollectMeshAssembly(context, scene.names, Name(), scene.mesh, assembly));
+    REQUIRE(assembly.attachments.Size() == 1 && !assembly.trimmedInfluences);
+    const PolyteAttachment& attachment = assembly.attachments[0];
+    REQUIRE(attachment.influenceCount == 2);
+    CHECK(attachment.bones[0] == 3 && attachment.bones[1] == 1);
+    CHECK(Near(attachment.weights[0], 49151.0, 1.0) && Near(attachment.weights[1], 16384.0, 1.0));
+    CHECK(uint32{attachment.weights[0]} + attachment.weights[1] == BoneWeightTotal);
 }
 
 // 붙임 하나가 본을 여덟보다 많이 따라가면 큰 것만 남기고 알린다. 너겟이 적중해도 알린다.
