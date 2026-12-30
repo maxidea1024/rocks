@@ -1,5 +1,6 @@
 #include "ClipFields.h"
 
+#include <Animation/ClipAttributes.h>
 #include <Animation/ClipSource.h>
 #include <Core/Move.h>
 #include <PoseRetarget/RetargetCurveOutput.h>
@@ -80,6 +81,10 @@ ClipFields::ClipFields(Allocator& allocator) noexcept
 Result<void> ClipFields::Copy(const AnimationClip& clip,
                               const RetargetCurveOutput& output) noexcept {
     auto step = CopyRetargetedCurves(clip.source.curves.View(), output, source.curves);
+    if (step) {
+        step = CopyClipAttributes(clip.source.attributes.View(), source.attributes);
+    }
+
     if (step) {
         step = eventTracks.TryAppend(clip.eventTracks.View());
     }

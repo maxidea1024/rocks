@@ -496,6 +496,12 @@ TEST(AssetPackage_DiagnosticNames) {
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeCutoutDegenerateHull));
     CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::PlumeMeshLodBindingUnresolved));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidGameFeatureData));
+    CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::ControlRigCompileFailed));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::UntranslatedRigNode));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RigDisabled));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RigResultChanged));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RigGraphReplaced));
+    CHECK(AssetDiagnosticIsWarning(AssetDiagnosticCode::RigUserBroken));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityEffect));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidTagEffectTable));
     CHECK(!AssetDiagnosticIsWarning(AssetDiagnosticCode::InvalidAbilityDefinition));

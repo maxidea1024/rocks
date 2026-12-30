@@ -49,7 +49,10 @@ struct Session final : public NetConnectionClient {
         --sendRemaining;
         NetBitWriter& bits = packet.BeginFrame(NetFrameKind::Datagram);
         bits.WriteBits(++sentValue, 32);
-        packet.Track({.kind = ItemNumber, .id = 1, .first = sentValue});
+        for (uint32 item = 0; item < itemsPerPacket; ++item) {
+            packet.Track({.kind = ItemNumber, .id = 1, .first = sentValue});
+        }
+
         written += packet.EndFrame() ? 1 : 0;
         return burst && sendRemaining != 0;
     }
@@ -82,6 +85,7 @@ struct Session final : public NetConnectionClient {
     uint32 sentValue = 0;
     uint32 written = 0;
     uint32 sendRemaining = 0;
+    uint32 itemsPerPacket = 1;
     uint32 delivered = 0;
     uint32 lost = 0;
     uint32 opened = 0;
@@ -648,6 +652,23 @@ TEST(NetConnection_FullLedgerStopsRecordsButNotTheConnection) {
     REQUIRE(client != nullptr);
     CHECK(client->Stats().Total(StatPacketRecordPoolFull) > 0);
     CHECK(pair.client.delivered > 50 && pair.client.fatesValid);
+}
+
+// 가는 중인 것이 처음 가진 자리를 훌쩍 넘는다. 장부가 따라 늘어나 한 번도 차지 않는다.
+TEST(NetConnection_TheLedgerGrowsWithWhatIsInFlight) {
+    Pair pair;
+    NetConnectionBedDesc desc;
+    desc.connection.ledger.firstItems = 1; // 연결이 한 tick 몫으로 올린다
+    desc.conditions.delayMs = 200.0F;
+    REQUIRE(pair.Open(desc));
+    pair.client.itemsPerPacket = 200;
+    pair.client.sendRemaining = 100'000;
+    pair.bed.Run(3 * TicksPerSecond);
+    NetConnection* client = pair.bed.ClientConnection(0);
+    REQUIRE(client != nullptr);
+    CHECK(client->Stats().Total(StatPacketRecordPoolFull) == 0);
+    CHECK((pair.client.written == 3 * TicksPerSecond && pair.client.fatesValid));
+    CHECK((pair.client.lost == 0 && pair.client.delivered > 100 * pair.client.itemsPerPacket));
 }
 
 TEST(NetConnection_ForeignDatagramsAreDroppedAndCounted) {

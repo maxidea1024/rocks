@@ -42,11 +42,11 @@ struct GameplayStats {
 };
 
 // 실행 모드다(UE ENetMode, Docs/Design/EngineRuntime 18.3절). DedicatedServer에는
-// LocalPlayer가 없고 Client World는 서버의 시작을 기다린다(44.6절). ListenServer는 쓰지 않는다.
+// LocalPlayer가 없고 Client World는 서버의 시작을 기다린다(44.6절). 한 World가 서버와
+// 클라이언트를 겸하는 모드(UE listen server)는 없다.
 enum class NetMode : uint8 {
     Standalone,
     DedicatedServer,
-    ListenServer,
     Client
 };
 

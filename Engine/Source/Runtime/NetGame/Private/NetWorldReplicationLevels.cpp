@@ -7,6 +7,7 @@
 
 #include <Core/Assert.h>
 #include <NetBase/NetMemory.h>
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerLevels.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
@@ -364,6 +365,8 @@ Result<void> NetWorldReplication::StartPlaced(const PlacedLevel& entry, ObjectHa
         return done;
     }
 
+    interestSource_.ApplySettings(actor, object, settings.Value(), true);
+
     // 여기서부터 되돌리면 받는 쪽의 것이 끝난다. 못 한 것은 다음 Prepare의 Sweep이 잇는다. 명단은
     // 그 뒤에야 보낸다. 추가 block은 바로 가지만, 레코드는 받는 쪽의 확인이 온 뒤에 간다.
     RestartPlacement(actor);
@@ -373,6 +376,7 @@ Result<void> NetWorldReplication::StartPlaced(const PlacedLevel& entry, ObjectHa
         sweep_ = true;
     }
 
+    dependencies_.NoteRegistered(actor);
     return Result<void>::Success();
 }
 
@@ -568,6 +572,15 @@ uint32 NetWorldReplication::MemberOf(ObjectHandle level, const Guid& entity) con
 }
 
 void NetWorldReplication::RemoveLevel(ObjectHandle level) noexcept {
+    // 아직 등록하지 않은 Actor에 쥔 호출이다. 이 Actor들은 시작을 알리지 않은 채 없어지기도 한다.
+    if (replication_.Rpcs().HeldCalls() != 0) {
+        ForEachActorIn(world_, level, [this](ObjectHandle actor) noexcept {
+            if (replication_.Find(actor).IsNull()) {
+                replication_.Rpcs().DropHeld(actor, NetRpcDrop::WithLevel);
+            }
+        });
+    }
+
     PlacedLevel* entry = FindLevel(level);
     if (entry == nullptr) {
         return;
@@ -577,7 +590,8 @@ void NetWorldReplication::RemoveLevel(ObjectHandle level) noexcept {
         // 받는 쪽은 레벨과 함께 버린다. 구성원의 끝은 가지 않는다.
         ForEachActorIn(world_, level, [this](ObjectHandle actor) noexcept {
             if (world_.IsActorPlacedInNetLevel(actor)) {
-                Unregister(actor);
+                EndObject(actor, true);
+                owners_.Untrack(actor);
             }
         });
         replication_.Levels().Remove(entry->id);

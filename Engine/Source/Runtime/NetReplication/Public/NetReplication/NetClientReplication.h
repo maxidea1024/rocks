@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
 #include <NetBase/NetBitReader.h>
 #include <NetReplication/NetClientLevels.h>
 #include <NetReplication/NetComparedValue.h>
@@ -10,6 +11,9 @@
 #include <NetReplication/NetPlacedDirectory.h>
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetRole.h>
+#include <NetReplication/NetRpc.h>
+#include <NetReplication/NetRpcLog.h>
+#include <NetReplication/NetRpcMeter.h>
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetStateText.h>
 #include <NetReplication/NetStateStore.h>
@@ -24,6 +28,8 @@ namespace rocks::net {
 class NetClientReferences;
 class NetClientWriteGuard;
 class NetCompareReferences;
+class NetRecordGuardReader;
+class NetRpcInbox;
 class NetSumReferences;
 struct NetFieldChange;
 struct NetFieldChanges;
@@ -65,9 +71,9 @@ struct NetClientReplicationDesc {
 //
 // frame이나 메시지 하나마다 순서가 같다: 다 읽는다, 없앨 것을 없애고 새 객체를 만든다, 값과 역할을
 // 쓴다, 부모부터 새 객체를 끝내고 자리로 옮긴다, 새 객체의 첫 값을 알린다(OnReplicated), 있던
-// 객체의 바뀐 값을 알린다(Apply, 변경 통지, OnReplicated), 바뀐 역할을 알린다, 복제가 끝난 객체를
-// 놓는다. 읽는 동안에는 host도 게임 코드도 부르지 않는다. 다만 아직 놓지 못한 객체의 번호로 새
-// 객체가 오면 거기까지를 먼저 끝낸다.
+// 객체의 바뀐 값을 알린다(Apply, 변경 통지, OnReplicated), 바뀐 역할을 알린다, 시작한 객체의 RPC를
+// 돌린다, 복제가 끝난 객체를 놓는다. 읽는 동안에는 host도 게임 코드도 부르지 않는다. 다만 아직 놓지
+// 못한 객체의 번호로 새 객체가 오면 거기까지를 먼저 끝낸다.
 //
 // 틀린 내용을 받으면(OutOfMemory가 아닌 오류) 그 frame의 것을 객체에 옮기지 않고 실패 상태가 된다.
 // 그 뒤 읽는 함수는 같은 오류를 돌려주고 ApplyPending은 아무 일도 하지 않는다. Clear로 푼다.
@@ -90,6 +96,9 @@ struct NetClientReplicationDesc {
 //   ...
 //   // 패킷이 없던 수신 단계에도
 //   replication.ApplyPending(context, nowNs);
+//   ...
+//   // 새 객체를 시작시킨 뒤, 첫 Tick 앞에
+//   replication.RunRpcs(context);
 class NetClientReplication {
 public:
     ROCKS_NETREPLICATION_API NetClientReplication(ObjectRegistry& registry,
@@ -112,9 +121,9 @@ public:
                                                     const NetValueContext& context) noexcept;
 
     // NetLargeRecordMessageKind와 레벨의 메시지(NetLevelBlockMessageKind,
-    // NetLevelClosedMessageKind, NetLevelReloadMessageKind) 하나를 읽고 객체에 쓴다. message는
-    // 종류까지다. 오류와 다른 월드의 처리는 ReadState와 같다. OutOfMemory면 같은 메시지를 다음에
-    // 다시 넣는다.
+    // NetLevelClosedMessageKind, NetLevelReloadMessageKind, NetRpcMessageKind) 하나를 읽고 객체에
+    // 쓴다. message는 종류까지다. 오류와 다른 월드의 처리는 ReadState와 같다. OutOfMemory면 같은
+    // 메시지를 다음에 다시 넣는다.
     ROCKS_NETREPLICATION_API Result<void> ReadMessage(Span<const uint8> message,
                                                       const NetValueContext& context) noexcept;
 
@@ -124,6 +133,23 @@ public:
     // 권한 쪽이 끝낸 객체가 오지 않을 부모를 그만큼 기다렸으면, 끝낼 때의 월드 자리에 두고 놓는다.
     ROCKS_NETREPLICATION_API usize ApplyPending(const NetValueContext& context,
                                                 uint64 nowNs) noexcept;
+
+    // 대상이 시작하기를 기다리던 RPC를 받은 순서로 돌린다(Docs/Design/GameNetworking 8.15절). 이번
+    // 프레임의 시작 처리 바로 뒤에 한 번 부른다. 아직 시작하지 않은 객체의 신뢰 RPC는 남고 비신뢰
+    // RPC는 버린다. 실패 상태면 아무 일도 하지 않는다.
+    ROCKS_NETREPLICATION_API void RunRpcs(const NetValueContext& context) noexcept;
+
+    // 돌리지 않은 RPC를 버리고 앞으로 오는 것도 돌리지 않는다. 접속이 닫히기 시작했거나
+    // (Disconnected) World가 끝날 때(WorldEnded) 부른다. RPC의 본문이나 필드 통지 안에서 불러도
+    // 된다. Clear로 푼다.
+    ROCKS_NETREPLICATION_API void EndRpcs(const NetValueContext& context, NetRpcDrop why) noexcept;
+
+    // 시작하지 않는 객체에 신뢰 RPC가 너무 많이 쌓였는지다. 도착을 알린 것을 잃었으므로
+    // ReliableOverflow로 닫아야 한다. 까닭은 로그에 남겼다. Clear로 푼다.
+    ROCKS_NETREPLICATION_API bool HasRpcOverflow() const noexcept;
+
+    // 받았지만 아직 돌지 않은 RPC의 수다.
+    ROCKS_NETREPLICATION_API usize WaitingRpcCount() const noexcept;
 
     // 이 객체를 받은 자리로 다시 옮기게 한다. 이쪽 코드가 루트를 바꾼 때처럼 받은 배치를 잃었을 때
     // 부른다. 다음 적용(ApplyPending)에서 한다. 배치를 받은 적이 없거나 끝나지 않은 객체면 아무
@@ -174,7 +200,9 @@ public:
         return levels_;
     }
 
-    // 이 번호의 루트다. 없거나 만들지 못했거나 이미 놓았으면(NetObjectHost::Detach) null이다.
+    // 이 번호의 루트다. 없거나 만들지 못했거나 이미 놓았으면(NetObjectHost::Detach) null이다. 권한
+    // 쪽이 없앤 객체는 앞서 받은 RPC가 돌기를 기다리는 동안에도 없는 것으로 답한다. 아래의 것도
+    // 같다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(NetObjectId id) const noexcept;
 
     // 레벨에 놓인 객체이고 아직 받은 값이 없는지다. 권한 쪽에서 저장된 그대로이거나, 처음 상태가
@@ -185,6 +213,23 @@ public:
     // 번호를 다시 쓸 때까지 돌려준다. 그사이 게임이 없앤 객체일 수 있다.
     ROCKS_NETREPLICATION_API ObjectHandle Find(const NetObjectReference& reference) const noexcept;
 
+    // 지금 권한 쪽이 복제하는 루트나 부분의 번호다. 없으면 null이다. 권한 쪽이 놓았거나 놓으려는
+    // 객체도 null이다. 객체 수와 무관하게 바로 찾는다.
+    //
+    // 사용 예:
+    //   const NetObjectReference target = replication.FindLive(turret);
+    //   if (target.IsNull()) { /* 서버에 이 객체가 없다 */ }
+    ROCKS_NETREPLICATION_API NetObjectReference FindLive(ObjectHandle object) const noexcept;
+
+    // FindLive가 준 부분의 schema다. 그 부분이 이제 없으면 null이다.
+    ROCKS_NETREPLICATION_API SharedPtr<const NetTypeSchema>
+    TypeOf(const NetObjectReference& reference) const noexcept;
+
+    // 권한 쪽이 객체 번호를 싣는 bit 수다. 첫 State frame을 받기 전이면 0이다.
+    uint32 IndexBits() const noexcept {
+        return indexBits_;
+    }
+
     // 이 프로세스에서 맡은 역할이다. 없는 객체면 None이다.
     ROCKS_NETREPLICATION_API NetRole RoleOf(NetObjectId id) const noexcept;
 
@@ -193,6 +238,11 @@ public:
 
     // 이 연결이 소유하는지다. 없는 객체면 거짓이다.
     ROCKS_NETREPLICATION_API bool IsOwned(NetObjectId id) const noexcept;
+
+    // 이 객체의 RPC 흐름의 회차다(Docs/Design/GameNetworking 8.14절). 권한 쪽이 객체를 새로
+    // 만들거나 새로 이으면 달라지고, 그때 두 방향의 순번이 처음으로 돌아간다. 없는 객체, 권한 쪽이
+    // 놓으려는 객체, 첫 레코드가 아직인 레벨의 객체면 비어 있다.
+    ROCKS_NETREPLICATION_API Optional<uint8> StreamOf(NetObjectId id) const noexcept;
 
     // 루트를 포함한 부분의 수다. 빠진 기본 subobject의 자리도 센다. 없는 객체면 0이다.
     ROCKS_NETREPLICATION_API usize PartCount(NetObjectId id) const noexcept;
@@ -295,11 +345,32 @@ public:
     // 대기 객체를 훑으므로 진단에만 쓴다.
     ROCKS_NETREPLICATION_API usize CountWaitingFor(const Guid& prefab) const noexcept;
 
+    // RPC마다 세기 시작한다. 첫 상태를 읽을 때도 부르므로, 그 전에 부르는 RPC까지 세려면 먼저
+    // 부른다. 여러 번 불러도 된다. 오류: OutOfMemory.
+    Result<void> TryPrepareRpcMeter() const noexcept {
+        return rpcMeter_.TryInitialize(*table_);
+    }
+
+    // RPC마다 센 것이다. 부르기, 보내기와 받기가 함께 적는다. 세는 것은 복제를 바꾸지 않는다.
+    NetRpcMeter& RpcMeter() const noexcept {
+        return rpcMeter_;
+    }
+
+    // 부르기, 보내기와 받기가 한 줄씩 적는 로그다. 켜고 끄는 것은 host가 한다.
+    NetRpcLog& RpcLog() const noexcept {
+        return rpcLog_;
+    }
+
+    // 서버가 부른 이 RPC(함수의 안정 ID)가 아직 돌지 않고 남은 흐름을 한 줄씩 쓴다. 오류: out의 것.
+    ROCKS_NETREPLICATION_API Result<void>
+    DescribeWaitingRpcs(const Guid& rpc, StringBuilderBase& out) const noexcept;
+
     // 받은 상태를 모두 쓴다. NetServerReplication::DescribeState와 짝이다. 오류: out의 것.
     ROCKS_NETREPLICATION_API Result<void> DescribeState(StringBuilderBase& out) const noexcept;
 
 private:
     friend class NetClientLevels;
+    friend class NetRpcInbox;
 
     struct Part {
         NetStateRef ref{}; // 빠진 기본 subobject면 비어 있다
@@ -417,6 +488,9 @@ private:
         uint8 generation = 0;
         bool owned = false;
         bool controlling = false;
+        // RPC 흐름의 회차다(StreamOf). hasStream이 거짓이면 아직 받지 못했다.
+        uint8 stream = 0;
+        bool hasStream = false;
         // host에 넘긴 값(SetRole)과 게임에 알린 값(OnRoleChanged)이다.
         bool storedOwned = false;
         bool storedControlling = false;
@@ -444,6 +518,11 @@ private:
         bool beyondRepair = false;
         // 복제가 끝났다. 남은 값을 다 쓰면 객체를 놓는다.
         bool detaching = false;
+        // 파괴를 받았지만 그 앞의 RPC가 아직 돌지 않았다. 돌거나 NetStarted가 끝나면 없앤다
+        // (EndDoomed). 언제나 대기열에 있고, 그때까지 보통의 객체처럼 적용하고 가리킨다. 보내는
+        // 일에는 이미 없는 객체다(FindLive, StreamOf).
+        bool doomed = false;
+        NetDestroyReason doomReason = NetDestroyReason::Destroyed;
         // host에 놓았고 상태가 없다. 이 번호를 가리키는 참조를 풀 때에만 본다. 나머지는 없는
         // 객체로 다룬다(FindSlot).
         bool kept = false;
@@ -579,6 +658,10 @@ private:
     };
 
     static uint32 PartNumber(const Slot& slot, usize part) noexcept;
+    // PartNumber가 number인 부분이다. 빠진 기본 부분도 준다. 없으면 null이다.
+    static const Part* FindPart(const Slot& slot, uint32 number) noexcept;
+    // 만든 객체를 상태에 적고 FindLive가 찾게 한다. 실패하지 않는다.
+    void SetMade(uint32 index, NetStateRef ref, ObjectHandle object) noexcept;
     static constexpr NetRole RoleFor(bool controlling) noexcept {
         return controlling ? NetRole::Controlling : NetRole::Observing;
     }
@@ -608,6 +691,7 @@ private:
     Result<bool> OpenState(NetBitReader& reader, uint32 oldest,
                            const NetValueContext& context) noexcept;
     Result<void> ReadRecords(NetBitReader& reader, const NetValueContext& context) noexcept;
+    Result<void> ReadRpc(NetBitReader& reader, const NetValueContext& context) noexcept;
     Result<void> ReadLargeRecord(NetBitReader& reader, const NetValueContext& context) noexcept;
     Result<void> ReadObject(NetBitReader& reader, uint32 index, bool create,
                             const NetValueContext& context) noexcept;
@@ -626,6 +710,12 @@ private:
                             const NetValueContext& context) noexcept;
     Result<void> ReadSums(NetBitReader& reader, uint32 index, Slot& slot, uint32 from,
                           const NetValueContext& context) noexcept;
+    // 레코드의 끝이다: 붙은 RPC와 경계 표식. 둘 다 온전하면 RPC를 받은 것으로 적는다. 표식이 틀리면
+    // CorruptData다.
+    Result<void> CloseRecord(NetBitReader& reader, uint32 index, const Slot& slot,
+                             NetRecordGuardReader& guard) noexcept;
+    // 레코드가 알린 RPC 흐름의 회차다.
+    void SetStream(uint32 index, Slot& slot, uint8 stream) noexcept;
     Result<void> ReadDestroy(NetBitReader& reader, uint32 index,
                              const NetValueContext& context) noexcept;
     // 새 객체가 이 자리를 쓰기 전에 거기까지 읽은 것을 끝내야 하는지다.
@@ -633,6 +723,13 @@ private:
     // 읽은 것을 적용하거나, 틀린 것이면 실패 상태로 간다.
     Result<void> CloseRead(Result<void> read, const NetValueContext& context) noexcept;
     void Remove(uint32 index, Slot& slot, NetDestroyReason reason) noexcept;
+    // 없앨 객체를 지금 없앤다. 돌지 못한 RPC는 버린다. host에는 TellRemovals가 넘긴다.
+    void EndDoomed(uint32 index, Slot& slot) noexcept;
+    // RPC가 남지 않은 것을 없앤다. last면 메모리가 없어 돌지 못한 것 말고는 모두 없앤다. host에도
+    // 넘긴다. 없앤 것이 있으면 참이다.
+    bool EndAllDoomed(bool last) noexcept;
+    // 없앤 것을 가리키던 필드까지 쓰고 알린다.
+    void FinishDoomed(bool last, const NetValueContext& context) noexcept;
     void Drop(uint32 index, Slot& slot) noexcept;
     // 레벨에 놓인 객체를 그대로 두고 번호에서 푼다. keepTypes면 오는 레코드를 읽어서 버릴 수 있게
     // 부분의 타입을 남긴다.
@@ -644,6 +741,8 @@ private:
     void Enqueue(uint32 index, Slot& slot) noexcept;
     // 이 대상을 가리키는 필드를 객체에 다시 쓰게 한다.
     void RewriteUsers(const NetObjectReference& target) noexcept;
+    // id의 만든 부분을 가리키는 필드를 모두 다시 쓴다.
+    void RewritePartUsers(NetObjectId id, const Slot& slot) noexcept;
     void NoteMismatch(uint32 index, Slot& slot) noexcept;
     void NoteBeyondRepair(uint32 index, Slot& slot) noexcept;
 
@@ -726,6 +825,8 @@ private:
     bool StartRoot(Reach reach, uint32 index, Slot& slot, const NetValueContext& context) noexcept;
     // 서로를 기다리는 새 객체들의 고리마다 하나를 자리를 모르는 채 끝낸다.
     bool StartCycles(Reach reach, const NetValueContext& context) noexcept;
+    // 없애기로 한 새 객체 하나를, 부모가 없어도 끝낸다. orphans_가 허락하는 것만 한다.
+    bool StartOrphan(Reach reach, const NetValueContext& context) noexcept;
     bool StartUnplaced(Reach reach, uint32 index, const NetValueContext& context) noexcept;
     // 고리 가운데 받은 배치와 다른 데 붙은 것을 다시 옮기게 한다.
     void MarkCycleBlockers(Reach reach) noexcept;
@@ -875,7 +976,15 @@ private:
     UniquePtr<NetClientReferences> references_;
     UniquePtr<NetSumReferences> sumReferences_;
     UniquePtr<NetCompareReferences> compareReferences_;
+    // references_ 뒤에 만들고 먼저 없앤다.
+    mutable NetRpcMeter rpcMeter_; // rpcs_가 끝날 때까지 센다
+    mutable NetRpcLog rpcLog_;     // 이것도 그렇다
+    UniquePtr<NetRpcInbox> rpcs_;
     Array<UniquePtr<Page>> pages_;
+    // Registry의 자리마다 그 객체를 마지막으로 가졌던 복제 자리다. 지우지 않으므로 찾은 뒤 견준다.
+    Array<uint32> indexOf_;
+    // 메모리가 없어 indexOf_에 적지 못한 객체가 있다. 못 찾으면 모두 훑는다.
+    bool indexPartial_ = false;
     // 객체에 옮길 것이 있는 자리다. 실린 순서이고 겹치지 않는다(Slot::queued). 용량은 언제나 살아
     // 있는 객체 수 이상이라, 필드를 다시 쓰게 하는 일은 실패하지 않는다.
     Array<uint32> queue_;
@@ -892,10 +1001,20 @@ private:
     Array<NetObjectId> mismatches_;
     Array<uint8> sumScratch_;
     uint32 liveCount_ = 0;
+    usize doomedCount_ = 0; // doomed인 자리의 수다
+    // 이 적용까지 오지 않은 부모를 없는 것으로 칠 객체다(StartOrphan).
+    enum class Orphans : uint8 {
+        None,
+        One, // orphan_과 그것이 기다리는 것
+        All,
+    };
+    Orphans orphans_ = Orphans::None;
+    uint32 orphan_ = 0;
     uint32 lastRevision_ = 0;
     // 지금 읽는 레코드의 순번이다. 메시지는 lastRevision_보다 앞설 수 있다.
     uint32 readRevision_ = 0;
     uint32 lastServerTick_ = 0;
+    uint32 readServerTick_ = 0; // readRevision_의 것이다
     // 지금 적용하는 묶음의 순번이다(적용 기록). 받은 것이 없는 적용이면 0이다.
     uint32 stepRevision_ = 0;
     // 읽은 frame과 메시지의 수다.

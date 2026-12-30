@@ -78,6 +78,13 @@ public:
         DetachFromControllerPendingDestroy();
     }
 
+    ObjectHandle MovementBaseComponent() const noexcept override {
+        return base;
+    }
+
+    // 딛고 선 component다. 시험이 정한다.
+    ObjectHandle base;
+
     void OnStart() noexcept override {
         PlayLog::Note(GetWorld(), "pawn.start", Handle());
     }

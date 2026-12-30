@@ -8,6 +8,7 @@
 #include <NetReplication/NetSchemaTable.h>
 #include <NetReplication/NetTypeSchema.h>
 #include <WorldTestFixtures/ReplicaDefaultsFixture.generated.h>
+#include <WorldTestFixtures/RpcActorFixture.generated.h>
 
 // 타입이 달라 거절된 접속에서 어느 타입의 무엇이 다른지 찾는 시험이다(Docs/Design/GameNetworking
 // 6.69·6.70절). 메시지와 흐름은 NetSchemaExchangeTests가 본다.
@@ -15,6 +16,7 @@ namespace rocks::net::test::net_schema_compare_tests_file {
 
 using namespace net_game;
 using world_fixture::ReplicaDefaultsActor;
+using world_fixture::RpcActor;
 
 namespace {
 
@@ -136,6 +138,39 @@ struct ActorDiff {
     usize level = 0;
 };
 
+// RpcActor 하나만 다르다고 한 서버의 답이다. 자기 필드는 없고 RPC가 아홉이다.
+struct RpcDiff {
+    RpcDiff() noexcept {
+        Array<NetSchemaListType> theirs = ListOf(side.digest);
+        theirs[PlaceOf(theirs, ObjectTypeIdOf<RpcActor>())].hash ^= 1;
+        side.Compare(theirs.View(), diff);
+        REQUIRE((diff.types.Size() == 1 && diff.types[0].hasFields));
+        REQUIRE((diff.types[0].rpcCount == 9 && diff.RpcsOf(diff.types[0]).Size() == 9));
+        REQUIRE(diff.fields.Size() == usize{diff.types[0].fieldCount} + 9);
+    }
+
+    // 서버의 RPC 하나다.
+    NetSchemaDiffField& Rpc(StringView name) noexcept {
+        for (NetSchemaDiffField& field : diff.fields) {
+            if (field.name == name) {
+                return field;
+            }
+        }
+
+        CHECK(false);
+        return diff.fields[0];
+    }
+
+    bool Says(StringView wanted) noexcept {
+        StringBuilder<512> whole(NetAllocator());
+        whole.AppendFormat("different: RpcActor\nRpcActor: {}\n", wanted);
+        return Text(diff, side, side.digest, &side.Types()).Is(whole.View());
+    }
+
+    Side side;
+    NetSchemaDiff diff;
+};
+
 // 거절한 뒤 어느 것이 다른지 답하는 서버다.
 struct ExplainingServer final : public NetSessionServerHandler {
     Result<void> DescribeSchemaDiff(NetSessionPlayer&, const NetSchemaList& theirs,
@@ -216,8 +251,9 @@ TEST(NetSchemaCompare_TheClientNamesItsOwnTypes) {
 TEST(NetSchemaCompare_SameFieldsPointAtDefaults) {
     ActorDiff actor;
     CHECK((actor.diff.changed == 1 && actor.diff.serverOnly == 0 && actor.diff.clientOnly == 0));
-    CHECK(actor.Says("the fields are the same, so its default values or declared subobjects "
-                     "differ"));
+    CHECK(
+        actor.Says("the fields and RPCs are the same, so its default values or declared subobjects "
+                   "differ"));
     // 필드를 읽을 표가 어느 쪽에든 없으면 이름만 적는다.
     const StringView named = "different: ReplicaDefaultsActor\n";
     CHECK(Text(actor.diff, actor.side).Is(named));
@@ -244,8 +280,9 @@ TEST(NetSchemaCompare_NamesFieldsThatDiffer) {
         // 이름만 바뀐 필드는 같은 것이다.
         ActorDiff actor;
         actor.diff.fields[actor.level].name = "rank";
-        CHECK(actor.Says("the fields are the same, so its default values or declared subobjects "
-                         "differ"));
+        CHECK(actor.Says(
+            "the fields and RPCs are the same, so its default values or declared subobjects "
+            "differ"));
     }
 
     {
@@ -253,7 +290,7 @@ TEST(NetSchemaCompare_NamesFieldsThatDiffer) {
         const NetSchemaDiffField moved = actor.diff.fields[0];
         actor.diff.fields[0] = actor.diff.fields[1];
         actor.diff.fields[1] = moved;
-        CHECK(actor.Says("the fields are the same but in another order"));
+        CHECK(actor.Says("the fields and RPCs are the same but in another order"));
     }
 
     {
@@ -264,6 +301,35 @@ TEST(NetSchemaCompare_NamesFieldsThatDiffer) {
         CHECK(actor.diff.fields.TryRemoveAt(0));
         --actor.diff.types[0].fieldCount;
         CHECK(actor.Says(wanted.View()));
+    }
+}
+
+TEST(NetSchemaCompare_NamesRpcsThatDiffer) {
+    {
+        RpcDiff actor;
+        CHECK(actor.Says("the fields and RPCs are the same, so its default values or declared "
+                         "subobjects differ"));
+        actor.Rpc("Use").hash ^= 1;
+        CHECK(actor.Says("rpc 'Use' differs"));
+        actor.Rpc("Use").name = "Take";
+        CHECK(actor.Says("only the server has rpc 'Take'; only the client has rpc 'Use'"));
+        // 필드의 차이는 앞에 적는다.
+        REQUIRE(actor.diff.types[0].fieldCount != 0);
+        StringBuilder<256> both(NetAllocator());
+        both.AppendFormat("'{}' differs; only the server has rpc 'Take'; only the client has rpc "
+                          "'Use'",
+                          actor.diff.fields[0].name);
+        actor.diff.fields[0].hash ^= 1;
+        CHECK(actor.Says(both.View()));
+    }
+
+    {
+        RpcDiff actor;
+        const usize first = actor.diff.types[0].fieldCount;
+        const NetSchemaDiffField moved = actor.diff.fields[first];
+        actor.diff.fields[first] = actor.diff.fields[first + 1];
+        actor.diff.fields[first + 1] = moved;
+        CHECK(actor.Says("the fields and RPCs are the same but in another order"));
     }
 }
 
@@ -293,8 +359,9 @@ TEST(NetSchemaCompare_CountsFieldsThatLookTheSame) {
 TEST(NetSchemaCompare_NamesTypesTheServerCannotName) {
     ActorDiff actor;
     actor.diff.types[0].name = {};
-    CHECK(actor.Says("the fields are the same, so its default values or declared subobjects "
-                     "differ"));
+    CHECK(
+        actor.Says("the fields and RPCs are the same, so its default values or declared subobjects "
+                   "differ"));
 }
 
 TEST(NetSchemaCompare_LongAnswersEndWithACount) {

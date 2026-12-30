@@ -172,7 +172,7 @@ TEST(WorldStreamingReload_FinishesInsideABlock) {
 
 // 소스를 보지 않는 서버의 World에서도 같다.
 TEST(WorldStreamingReload_WorksWithoutSources) {
-    StreamingScene scene({.cells = 3, .mode = WorldStreamingMode::AllCells});
+    StreamingScene scene({.cells = 3, .mode = WorldStreamingMode::AllCellsWithoutClientOnly});
     REQUIRE(scene.ready && scene.Frames(2));
     REQUIRE(scene.CellLevels() == 3);
     const ObjectHandle first = scene.streaming->CellLevel(1);

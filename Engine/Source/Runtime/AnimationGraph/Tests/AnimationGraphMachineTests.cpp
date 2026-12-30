@@ -288,7 +288,8 @@ TEST(AnimationGraphMachine_StacksTransitions) {
         return Near(scene.X(), x, PlayTolerance) &&
                Near(scene.Weight("B"), weight, PlayTolerance) &&
                Near(scene.Weight("A"), 1.0f - weight, PlayTolerance) &&
-               Near(scene.poseCurves.Get(scene.N("Smile")), 1.0f + 2.0f * weight, PlayTolerance);
+               Near(scene.poseChannels.curves.Get(scene.N("Smile")), 1.0f + 2.0f * weight,
+                    PlayTolerance);
     };
     (void)scene.Step(0.25);
     scene.On(toB);

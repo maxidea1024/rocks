@@ -3,7 +3,7 @@ using Rocks.Build.Rules;
 
 // UDP sockets of game networking (Docs/Design/GameNetworking section 3.1, stage NW1): the Win64 and POSIX backends, the in-process memory network,
 // the network condition simulator (section 10.9), host name resolution, the list of network interfaces and the net.socket.* statistics. Depends on Core layer modules and NetBase
-// only, so tool programs such as the relay server use it without the engine. It knows no CVars; NetTransport registers net.socket.* and net.sim.*.
+// only, so tool programs such as the matchmaking server use it without the engine. It knows no CVars; NetTransport registers net.socket.* and net.sim.*.
 public sealed class NetSocket : EngineModuleRules
 {
     protected override string ModuleName => "NetSocket";

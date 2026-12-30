@@ -1,3 +1,5 @@
+#include "IkStorableValue.h"
+
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <IkRig/IkPose.h>
@@ -6,13 +8,7 @@ namespace rocks {
 
 namespace {
 
-// 이보다 먼 자리나 큰 크기는 받지 않는다(cm). 부모와의 차이나 부모의 크기로 나눈 local도 float에
-// 담겨야 한다.
-constexpr double MaximumIkCoordinate = 1.0e18;
-
-bool IsStorableIkVector(const Vec3d& vector) noexcept {
-    return vector.IsFinite() && vector.GetAbs().MaxComponent() <= MaximumIkCoordinate;
-}
+using ik_detail::IsStorableIkVector;
 
 bool IsStorableIkTransform(const Transform3d& component) noexcept {
     return IsStorableIkVector(component.translation) && component.rotation.IsFinite() &&

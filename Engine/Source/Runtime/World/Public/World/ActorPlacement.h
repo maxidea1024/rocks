@@ -17,11 +17,20 @@ enum class ActorTransformTracking : uint8 {
     WithParent,
 };
 
-// World::TakeMovedActors가 주는 것이다.
+// World::TakeMovedActors가 주는 것이다. 지난번 뒤로 있었던 일을 모은다.
 struct MovedActor {
     ObjectHandle actor{};
-    // 지난번 뒤로 이어지지 않은 이동(TeleportMode가 None이 아닌 것)이 있었다.
+    // 이어지지 않은 이동(TeleportMode가 None이 아닌 것)이 있었다. 부모의 것도 든다.
     bool teleported = false;
+    // Actor 자신의 배치가 바뀌었다. 거짓이면 부모만 움직였고 상대 값은 그대로다. WithParent로
+    // 추적할 때만 거짓일 수 있다.
+    bool ownMoved = false;
+    // 이어지지 않은 이동 가운데 Actor 자신의 것이 있었다.
+    bool ownTeleported = false;
+    // 모두 부모 없는 루트가 스스로 적은 것이다. 참이면 그동안 붙거나 떼이거나 루트가 바뀌지
+    // 않았으므로, 붙은 곳에서 구한 것을 다시 구하지 않아도 된다. 다만 막 뗀 것도 참일 수 있다. 앞에
+    // 붙어 있었는지는 쓰는 쪽이 안다. World::MarkActorMoved(handle)로 적은 것은 언제나 거짓이다.
+    bool isLoose = false;
 };
 
 // Component 하나가 바뀐 것을 World가 어디까지 적을지다(World::TrackComponentTransform —

@@ -360,6 +360,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TargetProfile::controlRigDebugNodes",
+      "id": "386415406a714a18852af622800e9338",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TargetProfile::graphicsBackend",
       "id": "c994c24a0f574498b2ac8ec1f0bc73a0",
       "aliases": [],

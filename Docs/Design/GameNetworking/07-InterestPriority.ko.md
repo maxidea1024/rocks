@@ -2,53 +2,39 @@
 
 [표지](README.ko.md)
 
+관심과 우선순위의 구현 규칙은 [7b장](07b-InterestDesign.ko.md)에 있다. 이 장은 전체의 틀을 적는다.
+
 서버가 연결마다 무엇을(범위), 어떤 순서로(우선순위), 얼마나 작게(delta) 보내는지와 그 실행 순서를 정한다. 자료 구조는 "연결 수 × 객체 수"의 작업과 메모리를 피하도록 고른다: 범위는 bitmap 연산, 보낼 것은 변경 순번 비교, 직렬화는 객체당 한 번을 기본으로 한다.
 
 ## 7.1 필터 단계
 
-연결의 범위는 객체 index의 bitmap이다(`net.repl.max_objects` bit — 기본 16 KiB). 연결 작업이 아래 순서로 만든다.
+연결이 객체를 받는지는 **문**과 **필터**로 정한다(7.13절). 문을 모두 지나야 하고, 무엇도 문을 이기지 못한다.
 
 | 순서 | 단계 | 방법 |
 | --- | --- | --- |
-| 1 | 연결 상태 | "게임 중"이 아니면 범위는 비어 있다(승인 대기, 월드 로드 중) |
-| 2 | 필터 종류 | `Always`: 전역 bitmap을 그대로 OR. `OwnerOnly`: 그 연결이 소유한 객체 목록. `Spatial`: 관심 격자(7.2절). `Custom`: 사용자 필터(7.3절) |
-| 3 | 객체 그룹 | 그룹에 든 객체는 그 그룹에 든 연결에만 남긴다(그룹 bitmap AND-NOT) |
-| 4 | 스트리밍 셀 | 클라이언트가 로드하지 않은 셀의 레벨 배치 객체를 뺀다(7.4절) |
-| 5 | 필수·의존 | 그 연결의 PlayerController·PlayerState·조종 객체·시점 대상, GameState, 모든 PlayerState를 넣는다. 범위에 든 객체가 선언한 의존(`AddNetDependency(객체, 딸린 객체)` — 든 무기, 탄 탈것)을 넣는다. 복제하는 Actor에 붙은 딸린 Actor(6.59절)는 그 Actor와 함께 들고 함께 나간다. 거리는 따로 재지 않는다 |
-| 6 | 떠남 지연 | 7.5절 |
+| 1 | 연결 상태 | 콘텐츠를 받을 수 없는 연결(승인 대기, 월드 로드 중)에는 아무것도 가지 않는다 |
+| 2 | 문 | 객체가 살아 있다. 레벨에 놓인 객체면 그 레벨의 번호를 받았다(7.4절). 그룹이 있으면 그 그룹에 들었다. `OwnerOnly`면 소유한다. `Custom`이면 소유하거나 필터가 통과시켰다(7.20절) |
+| 3 | 거리 | `Spatial`만이다. 소유하거나 가까워야 한다. 가까움은 관심 격자(7.14절)의 거리, 고정(조종하는 Pawn, 시점 대상, 딛고 선 발판), 의존(`NetHost::AddDependency`)이 정한다. 붙어 이어진 `Spatial` 객체는 한 묶음으로 함께 들고 난다(7.15절) |
+| 4 | 떠남 지연 | 7.17절 |
 
 - `NetFilterKind`는 객체 설정(`ActorReplication::filter`)이다. 실행 중 바꿀 수 있다.
-- 사용자 필터는 `NetFilter`를 구현해 이름으로 등록한다. 내장 필터도 같은 인터페이스다.
-
-```cpp
-class NetFilter {   // NetReplication/NetFilter.h
-public:
-    // 이 연결에 대해 candidates 중 통과시킬 객체의 bit를 out에 세운다. 연결 작업(worker)에서 불린다: 게임 객체를 읽지 않는다
-    virtual void Evaluate(const NetFilterContext& context, NetBitSpan candidates, NetBitSpan out) noexcept = 0;
-    virtual uint32 SliceTicks() const noexcept { return 1; }   // 7.3절
-};
-```
-
-- 필터가 볼 수 있는 것은 `NetFilterContext`가 주는 읽기 전용 자료다: 연결의 시점 목록, 공간 배열(위치·반경), 객체별 필터 데이터(등록 때 넣은 32 bit 값 — 팀 번호 등), 그룹 구성.
+- 사용자 필터는 `NetFilter`를 구현해 이름으로 등록한다. 객체는 필터의 이름과 필터가 볼 32 bit 값(팀 번호 등)을 정한다. 연결에도 같은 크기의 값을 정한다. 필터는 게임 객체를 읽지 않는다. 규칙은 7.20절, API는 7.25절이다.
 
 ## 7.2 관심 격자
 
-`Spatial` 객체의 범위를 정하는 2D 격자다(XY 평면, Z는 보지 않는다).
+`Spatial` 객체의 후보를 줄이는 격자다. 규칙은 7.14절이다.
 
-- 칸 크기 `net.interest.cell_size` 기본 10,000 cm. 객체는 자기 위치를 중심으로 `cullDistance × 1.1` 반경(아래 정밀 검사의 유지 반경과 같다)의 원이 닿는 모든 칸에 등록된다(기본값이면 20칸 안팎). 칸은 객체 index 목록과 version을 갖는다.
-- 객체가 움직여 닿는 칸이 달라지면 빠진 칸과 새 칸의 목록을 고치고 version을 올린다. `NetSend` 1단계(게임 스레드)에서 공간 dirty 객체만 처리한다.
-- 연결의 시점(`NetViewer`): 위치와 방향. 기본은 PlayerController의 시점 대상(카메라) 위치와 Pawn 위치 둘이다. 게임이 더할 수 있다(관전 카메라, 원격 조종 드론).
-- **후보**: 시점이 있는 칸의 목록을 합친 것. 시점의 칸이 바뀌었거나 그 칸의 version이 바뀐 tick에만 다시 만든다.
-- **정밀 검사**: 후보마다 `거리²(시점, 객체) ≤ cullDistance²`. 이미 범위에 든 객체는 `(cullDistance × 1.1)²`까지 남긴다(경계에서 들락거리지 않게). 정밀 검사는 `net.interest.refine_interval`(기본 4 tick)마다 하고 연결마다 엇갈리게 돈다.
-- 닿는 칸이 `net.interest.max_cells`(기본 64)를 넘는 객체는 칸에 넣지 않고 **넓은 객체 목록**에 둔다. 모든 연결이 이 목록을 후보에 더해 정밀 검사만 한다(칸 수백 개에 등록하고 옮기는 비용을 피한다). `cullDistance`가 `net.interest.max_cull_distance`(기본 100,000 cm)를 넘는 객체는 `Always`로 취급하고 개발 빌드에서 한 번 알린다.
-- 붙은 Actor(6.7절)는 부모의 등록을 따라간다(자기 위치로 등록하지 않는다).
-- 격자는 무한하다(칸은 hash map). 월드 경계를 미리 알 필요가 없다.
+- 묶음마다 크기에 맞는 층의 한 칸에만 든다. 시점은 층마다 자기 칸과 둘레의 여덟 칸을 본다. 칸은 XY만 쓰고 거리는 3차원으로 잰다.
+- 기본 칸은 `net.interest.cell_size` 20,000 cm다. 칸은 무한하다. 월드의 경계를 미리 알 필요가 없다.
+- 이미 가까운 것은 `cullDistance`의 1.1배까지 남긴다. 경계에서 들락거리지 않는다.
+- 시점은 시점 대상의 눈, 조종하는 Pawn, 게임이 더한 것이다(7.16절).
+- 판정은 `net.interest.refine_ms`(기본 66)마다 하고 연결마다 엇갈린다. 새로 생긴 것과 순간이동처럼 기다릴 수 없는 것은 그 패스에 한다(7.17절).
 - 전체 계획 1.13절의 "관심 격자는 공용 공간 색인과 따로 둔다"를 따른다. 일반 공간 질의용 구조(`SpatialIndex`)와 목적이 다르다.
 
 ## 7.3 주기 검사와 시간 분할
 
-- 비싼 사용자 필터(시야 차단, 안개)는 `SliceTicks() = N`을 돌려준다. 연결은 그 필터의 후보를 N등분해 tick마다 한 조각씩 검사하고 결과를 유지한다. 한 객체의 판정이 바뀌는 데 최대 N tick이 걸린다.
-- 판정에 게임 객체가 필요하면 필터는 `NetSend` 1단계에서 게임 스레드가 채워 주는 필터 데이터(객체별 32 bit)나 자기 snapshot을 써야 한다.
+- `Allows`의 계산이 비싼 사용자 필터는 `SlicePasses() = N`을 돌려준다. 연결은 그 필터의 객체를 N등분해 송신 패스마다 한 조각씩 검사하고 결과를 유지한다. 한 객체의 판정이 바뀌는 데 최대 N 패스가 걸린다. 새 객체와 새 연결은 조각과 무관하게 그 패스에 판정한다.
+- 판정에 게임 객체가 필요하면 게임 스레드가 미리 채운 것을 읽어야 한다: `filterData`나 필터의 표다. 시야 차단과 안개가 그렇다. 표를 언제 고쳐도 되는지는 7.25절이다.
 - 검사 수와 걸린 시간은 필터 이름별로 센다(`net.filter.<이름>.*`).
 
 ## 7.4 월드 스트리밍 연동
@@ -56,37 +42,36 @@ public:
 - 클라이언트는 셀을 포함한 레벨을 로드·언로드할 때 제어 흐름으로 `LevelReport`를 보낸다(6.51절). PlayerController를 받아 스트리밍 소스가 생기고 그 둘레의 셀을 다 올리면 `ready`를 세운다(5.6절).
 - 서버는 연결마다 로드한 레벨의 상태를 둔다(6.52절). 로드했다고 들으면 그 레벨의 `LevelBlock`을 보내고, 그 메시지가 확정되면 그 블록의 객체를 범위 후보로 푼다. 언로드했다고 들으면 그 블록의 객체를 범위에서 빼고(파괴 레코드 없이 — 클라이언트가 이미 버렸다) 연결의 객체 레코드를 지운 뒤 `LevelBlockClosed`(제어 흐름)를 보낸다.
 - 클라이언트는 `LevelBlockClosed`를 받을 때까지 내린 block의 index → schema 표를 남겨 둔다. 그 사이에 도착한 그 block의 레코드(서버가 언로드 소식을 듣기 전에 보낸 것)는 schema로 읽어서 버린다(`net.repl.stale_block_records`). 표를 바로 지우면 이 레코드가 "모르는 index"가 돼 정상 클라이언트가 위반으로 집계된다.
-- 동적 객체는 기본적으로 클라이언트의 셀 로드와 무관하게 복제한다(관찰 객체는 서버 위치를 보간할 뿐이라 바닥이 없어도 된다). 클라이언트에서 물리로 움직이는 객체는 `ActorReplication`의 `requireLoadedCell`을 켜서 그 위치의 셀이 로드된 연결에만 보낸다.
+- 동적 객체는 기본적으로 클라이언트의 셀 로드와 무관하게 복제한다(관찰 객체는 서버 위치를 보간할 뿐이라 바닥이 없어도 된다). 클라이언트에서 물리로 움직이는 객체는 `ActorReplication`의 `requireLoadedCell`을 켜서 그 위치의 셀이 로드된 연결에만 보낸다. 묶음에는 뿌리의 것을 쓴다(7.20절).
 - 서버의 셀 로드는 월드 스트리밍 4.9절의 `AllCellsWithoutClientOnly`다. 연결의 시점을 스트리밍 source로 쓰는 서버 쪽 거리 스트리밍과 층 상태 복제는 월드 스트리밍 문서의 후속이고(5.2절), 층 상태는 표준 복제 객체 하나로 싣는다(이 문서의 새 기능이 필요 없다).
 
 ## 7.5 범위 변화
 
-- **들어옴**: 즉시. 연결의 객체 레코드를 만들고 `sentRev = 0`으로 둔다. 동적 객체는 생성 레코드 대상이 된다.
-- **떠남**: 필터가 뺀 뒤 `net.interest.leave_delay`(기본 0.2 s) 동안은 범위에 남겨 갱신을 계속 보낸다. 그 안에 다시 들면 아무 일도 없다. 지나면 동적 객체는 파괴 레코드(`OutOfScope`) 대상이 되고 `keepWhenOutOfScope` 객체는 멈춤 상태가 된다(6.6절).
+- **들어옴**: 판정한 패스에. 연결의 객체 레코드를 만들고 `sentRev = 0`으로 둔다. 동적 객체는 생성 레코드 대상이 된다.
+- **떠남**: 원하지 않게 된 뒤 `net.interest.leave_delay_ms`(기본 200) 동안은 범위에 남겨 갱신을 계속 보낸다. 그 안에 다시 들면 아무 일도 없다. 지나면 동적 객체는 파괴 레코드(`OutOfScope`) 대상이 되고 `keepWhenOutOfScope` 객체는 멈춤 상태가 된다(6.6절). 문이 닫힌 것에는 지연이 없다.
 - 객체가 권한 측에서 파괴되면 지연 없이 파괴 레코드 대상이다.
-- 연결별 객체 레코드는 범위에 든 객체와 멈춤 상태 객체에 있다(두 단계 page table로 index → 레코드). 내용: `sentRev`, `ackedRev`, 마지막 송신 순번, 상태(6.6절), 날아가는 중인 레코드 수(7.10절), 객체 흐름 순번. 24 byte 안팎이다.
+- 연결별 객체 레코드는 범위에 든 객체와 멈춤 상태 객체에 있다(두 단계 page table로 index → 레코드). 내용: `sentRev`, `ackedRev`, 마지막 송신 순번, 상태(6.6절), 날아가는 중인 레코드 수(7.10절), 객체 흐름 순번. 레코드 16 byte와 나란한 배열 5 byte다(7.13절).
 
 ## 7.6 보낼 것 목록과 우선순위
 
 - 연결은 **보낼 것 bitmap**을 갖는다. 패스마다 `보낼 것 |= (이번 패스에 바뀐 객체 bitmap & 범위)`를 word 단위로 하고, 새로 든 객체·손실로 되돌린 객체·RPC(신뢰·비신뢰)가 걸린 객체를 더한다. 객체의 모든 변경이 실려 나가면(`sentRev ≥ 상태 변경 순번`) 뺀다.
-- 송신 주기 단계(7.7절)로 아직 차례가 아닌 객체는 건너뛴다. 비신뢰 RPC가 걸린 객체는 그 패스에 단계를 적용하지 않는다(8.3절).
-- 나머지의 우선순위:
+- 송신 주기 단계(7.7절)로 아직 차례가 아닌 객체는 건너뛴다. RPC가 걸린 객체에는 그 패스에 단계를 적용하지 않는다(8.3절).
+- 나머지의 우선순위(7.18절):
 
 ```text
-priority = base × distanceFactor × viewFactor × ownerFactor × staleness
+priority = 0.01–100으로 자른 (base × distanceFactor × ownerFactor × boost) × wait
 
 base           ActorReplication::priority
-distanceFactor 1.0(가까움) → 0.25(cullDistance 경계)로 선형. Always 객체는 1.0
-viewFactor     시점 방향 ±45° 안이면 1.0, 밖이면 net.priority.off_view(기본 0.7)
+distanceFactor 1.0(가까움) → 0.25(cullDistance 경계)로 선형. Spatial이 아니면 1.0
 ownerFactor    그 연결이 소유하면 2.0
-staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는 × net.priority.create_boost(기본 2)
+boost          생성 대기는 net.priority.create_boost(기본 2), 신뢰 RPC가 걸렸으면 net.priority.rpc_boost(기본 2)
+wait           보낼 것이 된 뒤 기다린 패스 수. net.priority.starve_ticks(기본 30)를 넘으면 제곱으로 오른다
 ```
 
-- 누적값을 따로 두지 않는다. `staleness`가 기다린 만큼 커지므로 굶지 않는다.
-- 선별: 예산으로 실을 수 있는 수의 2배(추정)까지 부분 정렬로 고른다.
-- **평가 상한**: 한 패스에 우선순위를 계산하는 후보는 `net.priority.max_candidates`(기본 512)까지다. 보낼 것이 그보다 많으면 bitmap을 지난번에 멈춘 자리부터 훑어 상한만큼만 평가하고 다음 패스에 이어서 훑는다(`net.priority.eval_capped`). 예산이 크게 모자란 상태에서도 연결 작업의 비용이 대기 수가 아니라 상한에 묶인다.
-- **굶음**: 보낼 것이 있는데 `net.priority.starve_ticks`(기본 30 tick) 넘게 못 보낸 객체 수를 연결마다 센다(`net.priority.starved`). 이 값이 0이 아니면 예산이 모자라거나 우선순위 설정이 잘못된 것이다. `net.why`(10.11절)가 객체별로 보여 준다.
-- 우선순위 식은 `NetPrioritizer` 인터페이스 뒤에 있다. 게임이 바꿔 끼울 수 있다(필터와 같은 제약: worker에서 불리고 게임 객체를 읽지 않는다).
+- 시점의 방향(`viewFactor`, `net.priority.off_view`)은 서버가 원격 플레이어의 방향을 알게 되는 NW11·NW12 뒤에 더한다.
+- 보낼 것을 모두 매겨 큰 것부터 싣는다. 매기는 수에 상한을 두지 않는다.
+- **굶음**: 기다린 패스가 `net.priority.starve_ticks`를 넘은 객체 수를 연결마다 센다(`net.priority.starved`). 이 값이 0이 아니면 예산이 모자라거나 우선순위 설정이 잘못된 것이다. `net.why`(10.11절)가 객체별로 보여 준다.
+- `wait` 앞의 것은 `NetPrioritizer`로 바꿔 끼울 수 있다(필터와 같은 제약: worker에서 불리고 게임 객체를 읽지 않는다).
 
 ## 7.7 예산 배분과 송신 주기 단계
 
@@ -96,13 +81,16 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 | --- | --- | --- |
 | 1 | `Ack`, `Open`(확정 전), `Clock` | 작다. 항상 실린다 |
 | 2 | 제어 흐름 신뢰 메시지(큰 RPC의 본문 포함) | tick 예산의 `net.reliable.tick_share`까지 |
-| 3 | 파괴 레코드 | |
-| 5 | 필수 객체: 그 연결의 PlayerController·PlayerState·조종 객체, GameState | 우선순위 정렬 밖 |
+| 3 | 앞의 패킷에 들어가지 않아 미룬 것 | 있을 때만, 패킷 하나 걸러 |
+| 4 | 필수 객체: 그 연결의 PlayerController·PlayerState·조종 객체·시점 대상, GameState | 우선순위 정렬 밖. 붙는 RPC는 패킷의 절반까지 |
+| 5 | 파괴 레코드 | 나머지 객체가 있으면 패킷의 절반까지. 남는 자리는 6 뒤에 다시 쓴다 |
 | 6 | 나머지 객체 레코드(생성·갱신)와 그에 붙은 RPC | 우선순위 순 |
 | 7 | `Datagram` frame | |
 
-- 객체 레코드 하나는 패킷을 넘지 않는다. 남은 공간에 안 들어가면 그 패킷을 닫고 새 패킷에 쓴다(tick당 패킷 수 상한 안에서). 남은 공간에 맞는 더 작은 레코드를 찾아 채우는 일은 하지 않는다(우선순위 역전과 탐색 비용을 피한다. 버려진 공간은 `net.packet.wasted_bits`로 본다).
-- **송신 주기 단계**: 객체가 한 연결에 실리는 간격이다. `간격 = max(ActorReplication::minInterval, 거리 단계)`. **위상은 객체가 정한다**: 간격이 k인 객체는 `(복제 순번 + 객체 index) mod k = 0`인 패스에만 그 단계의 연결에 실린다. 같은 단계에 있는 연결들이 같은 패스에 같은 구간의 변경을 받으므로 공통 레코드(7.9절)를 함께 쓸 수 있다.
+미룬 것이 신뢰 메시지에 막히면 그다음 패킷은 `State`를 2보다 먼저 쓴다. 규칙은 7.18절이다.
+
+- 객체 레코드 하나는 패킷을 넘지 않는다. 남은 공간에 안 들어가면 뒤의 작은 것을 몇 개 더 넣어 보고(7.18절) 패킷을 닫는다. 버려진 공간은 `net.packet.wasted_bits`로 본다.
+- **송신 주기 단계**: 객체가 한 연결에 실리는 간격이다. `간격 = max(ActorReplication::minInterval, 거리 단계)`. **위상은 객체가 정한다**: 간격이 k인 객체는 `(복제 순번 + 묶음 뿌리의 index) ÷ k`의 몫이 마지막으로 실은 때와 달라지면 차례이고, 실을 때까지 계속 차례다(7.19절). 같은 단계에 있는 연결들이 같은 패스에 같은 구간의 변경을 받으므로 공통 레코드(7.9절)를 함께 쓸 수 있다.
 
 | 거리 / cullDistance | 기본 간격 | 60 Hz에서 |
 | --- | --- | --- |
@@ -110,7 +98,7 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 | 40–70% | 2 tick | 30 Hz |
 | 70% 이상 | 4 tick | 15 Hz |
 
-- 단계 경계와 간격은 `net.lod.near`·`net.lod.mid`·`net.lod.intervals`로 바꾸고, 타입 지정자 `NetLod`로 타입마다 따로 줄 수 있다(예: 발사체는 단계 없음). 간격의 상한은 255 tick이다. 조종 객체와 필수 객체는 단계를 적용하지 않는다.
+- 단계 경계와 간격은 `net.lod.near`·`net.lod.mid`(반경에 대한 비율)와 `net.lod.near_interval`·`mid_interval`·`far_interval`(tick)로 바꾸고, 객체마다 `ActorReplication::distanceInterval`로 끌 수 있다(예: 발사체는 단계 없음). 간격의 상한은 255 tick이다. 소유자에게 가는 것과 필수 객체에는 거리 단계를 적용하지 않고 `minInterval`은 지킨다.
 - 단계가 낮아 건너뛴 객체는 그동안의 변경이 변경 순번에 쌓여 있다가 차례가 오면 한 번에 실린다(중간 값은 보내지 않는다).
 
 ## 7.8 delta 압축
@@ -133,7 +121,7 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 
 ## 7.9 송신 파이프라인
 
-서버의 `NetSend` 단계, 송신 주기가 된 tick에 돈다.
+서버의 `NetSend` 단계, 송신 주기가 된 tick에 돈다. 구현의 단계 이름과 나누는 법, 아래와 달라진 것(소켓 쓰기는 게임 스레드, 공통 레코드는 재고 나서 필드의 집합으로 묶음)은 [7d장](07d-ParallelDesign.ko.md)이 정한다.
 
 | 순서 | 실행 | 내용 | Trace 구간 |
 | --- | --- | --- | --- |
@@ -141,10 +129,10 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 | 2 | 병렬(chunk) | 양자화 패스(6.5절) → "이번 패스에 바뀐 객체" bitmap | `net.send.quantize` |
 | 3 | 병렬(객체) | 바뀐 객체마다 **공통 레코드**를 직렬화하고(간격 단계마다 하나 — 아래), `NetDelta` 객체는 이력에 사본을 넣는다 | `net.send.preserialize` |
 | 4 | 병렬(연결) | 연결 작업: 범위 갱신(7.1–7.5절) → 보낼 것 갱신 → 우선순위 선별 → 패킷 쓰기 → 봉인 → 송신 목록 | `net.send.connection`(하위: `scope`·`prioritize`·`write`·`seal`) |
-| 5 | 송신 lane | 일괄 송신 | `net.send.flush` |
+| 5 | 게임 스레드 | 일괄 송신 | `net.send.flush` |
 | 6 | 게임 스레드 | 통계 병합, scratch 반환 | `net.send.finish` |
 
-- **공통 레코드**: "그 구간에 바뀐 필드만, 비소유자 mask와 정밀도로, 그룹 필드 없이, 기준 없이" 쓴 bit열이다. 간격 단계(1·2·4 패스)마다 하나씩, 그 객체의 그 단계 위상이 맞는 패스에 만든다(1단계는 이번 패스에 바뀐 필드, k단계는 최근 k패스에 바뀐 필드). 그 단계에 있고 직전 차례까지 다 받았으며(`sentRev`가 구간의 시작 이상) 소유자가 아니고 그 타입에 그룹 필드가 없는 연결은 이 bit열을 패킷에 그대로 복사한다(bit 단위 복사). 나머지(소유자, 뒤처진 연결, delta 기준을 쓰는 연결)는 연결 작업이 직접 직렬화한다.
+- **공통 레코드**: "그 구간에 바뀐 필드만, 비소유자 mask와 정밀도로, 그룹 필드 없이, 기준 없이" 쓴 bit열이다. 간격 단계(1·2·4 패스)마다 하나씩, 그 객체의 그 단계 위상이 맞는 패스에 만든다(1단계는 이번 패스에 바뀐 필드, k단계는 최근 k패스에 바뀐 필드). 그 단계에 있고, 이번 패스가 자기 위상이고(밀려서 위상 밖에 가는 것은 아니다), 직전 차례까지 다 받았으며(`sentRev`가 구간의 시작 이상) 소유자가 아니고 그 타입에 그룹 필드가 없는 연결은 이 bit열을 패킷에 그대로 복사한다(bit 단위 복사). 나머지(소유자, 뒤처진 연결, delta 기준을 쓰는 연결)는 연결 작업이 직접 직렬화한다.
 - 공통 레코드가 얼마나 쓰이는지는 미리 가정하지 않는다. `net.repl.shared_hits`·`shared_misses`로 재고, NW9 규모 시험의 목표(11.4절)에 못 미치면 구조를 고친다.
 - 연결 작업 사이에 공유 쓰기가 없다. 4단계의 읽기 대상(상태 저장소, 공통 레코드, 격자, 그룹)은 3단계까지 확정된다.
 - `net.send.parallel 0`이면 2–4단계를 게임 스레드에서 차례로 돈다. 출력 byte가 병렬 실행과 같아야 한다(시험이 비교한다).
@@ -154,23 +142,23 @@ staleness      마지막 송신 뒤 지난 패스 수(1–255). 생성 대기는
 ```text
 State    := worldEpoch(4) rev(32) serverTick(32) indexBits(5) inputAck? record* (End 또는 frame 끝)
 record   := kind(2: End 0·Destroy 1·Create 2·Update 3) index body
-Destroy  := reason(2: Destroyed 0·OutOfScope 1·Detached 2)
-Create   := generation(8) role partCount schema* spawnInfo hasStructure(1) structure? inputLayout? fields(전체, 부분마다) rpc* tail
-role     := owned(1) controlling(1)
+Destroy  := reason(2: Destroyed 0·OutOfScope 1·Detached 2) hasRpcs(1) [stream(8) rpcs]
+Create   := generation(8) role partCount schema* spawnInfo hasStructure(1) structure? inputLayout? fields(전체, 부분마다) tail rpcs
+role     := stream(8) owned(1) controlling(1)          (stream은 신뢰 RPC의 회차 — 8.14절)
 structure:= hasRemoved(1) removedMask? count (serial(16) schema hasType(1) typeId(128)?)*   (실행 중에 더하고 뺀 부분 — 6.7절. typeId는 필드가 없어 물려받은 타입의 schema로 보내는 것만 — 6.35절)
 inputLayout := count (slot(8) memberIndex)*            (조종 객체만: 예측 묶음의 입력 구성 — 9.2절)
 Update   := extra(1) [hasRole(1) role? inputLayout? hasStructure(1) structure?] [NetDelta: sinceRevs baselineRef]
-            [부분이 둘 이상이면 partMask] (fieldMask fields)* rpc* tail
+            [부분이 둘 이상이면 partMask] (fieldMask fields)* tail rpcs
 tail     := net.debug.checksum을 켰을 때만: from(32, Update만) hasSums(1) [(fieldMask sum(32))*]   (10.11절)
-rpc      := rpcIndex flags(reliable, seq) args            (8.3절)
+rpcs     := (1 rpc)* 0                                     (rpc의 형식은 8.15절)
 fieldMask:= 필드 8개 이하면 bit 그대로, 아니면 2 bit로 번호 목록·bitmap·전부 중 가장 짧은 것
 inputAck := 그 연결의 조종 객체가 마지막으로 쓴 입력 tick(9.4절)
 ```
 
-- 파괴를 따로 모으지 않고 레코드의 한 종류로 싣는다. 개수를 앞에 적을 필요가 없어 패킷이 차는 자리에서 그냥 멈추면 된다. End가 0이라 byte 끝을 채우는 0이 곧 끝이다. 보내는 쪽은 파괴를 가장 먼저 쓴다.
+- 파괴를 따로 모으지 않고 레코드의 한 종류로 싣는다. 개수를 앞에 적을 필요가 없어 패킷이 차는 자리에서 그냥 멈추면 된다. End가 0이라 byte 끝을 채우는 0이 곧 끝이다. 받는 쪽은 레코드의 차례를 따지지 않는다. 쓰는 차례는 7.18절이다.
 - 부분은 루트와 기본 subobject다(루트가 0번). 생성이 부분의 수와 부분마다의 schema 번호를 싣는다. 받는 쪽이 그 객체를 만들지 못해도 레코드를 끝까지 읽을 수 있다. 갱신은 생성이나 마지막으로 받은 구성의 수를 쓴다. 구성이 바뀐 갱신은 그 구성을 앞에 싣는다.
 - 역할과 구성은 레코드의 종류로 두지 않는다. 따로 보내면 둘 중 하나만 도착한 때의 순서를 다뤄야 한다. 바뀌지 않은 평소의 갱신은 `extra` 1 bit만 쓴다.
-- 레코드에 길이를 싣지 않는다. 받는 쪽은 그 객체의 schema로 끝을 안다. schema를 모르는 레코드가 오지 않도록 보내는 순서를 보장한다: 동적 객체의 갱신은 생성이 확정된 뒤에만 가고, 레벨 배치 객체의 레코드는 `LevelBlock`이 확정된 뒤에만 가며(6.1절), 클라이언트는 내린 block의 표를 서버 확인까지 남긴다(7.4절). 파괴 레코드는 길이가 고정이라 모르는 index여도 건너뛴다. 이 규칙 아래에서 모르는 index의 생성·갱신 레코드는 구현 오류이거나 변조다.
+- 레코드에 길이를 싣지 않는다. 받는 쪽은 그 객체의 schema로 끝을 안다. schema를 모르는 레코드가 오지 않도록 보내는 순서를 보장한다: 동적 객체의 갱신은 생성이 확정된 뒤에만 가고, 레벨 배치 객체의 레코드는 `LevelBlock`이 확정된 뒤에만 가며(6.1절), 클라이언트는 내린 block의 표를 서버 확인까지 남긴다(7.4절). 파괴 레코드는 길이가 고정이거나(RPC가 붙으면) 길이를 싣고 있어 모르는 index여도 건너뛴다. 이 규칙 아래에서 모르는 index의 생성·갱신 레코드는 구현 오류이거나 변조다.
 - **레코드 경계 표식**(개발): `net.debug.record_guards 1`(접속 때 합의)이면 레코드마다 bit 길이 24 bit와 표식 8 bit를 더한다. 읽은 길이가 다르면 타입 이름과 함께 오류를 낸다. 직렬화기의 쓰기·읽기 비대칭을 잡는 도구다(10.11절).
 
 ## 7.10 확정과 손실

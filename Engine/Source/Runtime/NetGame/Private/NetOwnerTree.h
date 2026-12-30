@@ -1,7 +1,6 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
-#include <Core/Containers/HashMap.h>
 #include <Core/Result.h>
 #include <NetReplication/NetObjectId.h>
 #include <Object/ObjectHandle.h>
@@ -63,7 +62,7 @@ public:
 
     // 시험이 센다.
     usize Count() const noexcept {
-        return index_.Count();
+        return count_;
     }
 
     usize UnsettledCount() const noexcept {
@@ -110,11 +109,14 @@ private:
     NetServerReplication& replication_;
     NetPlacementWriter* placements_;
     Array<Node> nodes_;
-    HashMap<ObjectHandle, uint32> index_;
+    // ObjectHandle의 slot마다 마디의 번호다. 없으면 0이다. 시작하지 않고 없어진 Actor의 마디가 남아
+    // 있는 동안 같은 slot에 새 Actor가 오면 새것을 가리킨다.
+    Array<uint32> nodeOf_;
     // 둘 다 nodes_만큼 자리를 잡아 두므로 넣는 데 실패하지 않는다.
     Array<uint32> unsettled_;
     Array<uint32> pass_;
     uint32 firstFree_ = 0;
+    uint32 count_ = 0;
     bool warnedDeep_ = false;
 };
 

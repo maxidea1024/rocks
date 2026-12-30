@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
+#include <EditorFramework/Shell/AssetDetailsLayout.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 
 #include "Functions/MaterialSubject.h"
@@ -105,6 +106,7 @@ class MaterialLayersTab;
 class MaterialPreview;
 class MaterialPrimitiveDataTab;
 class MaterialStatsListing;
+class MaterialUsageLayout;
 struct MaterialApplyErrors;
 struct MaterialDiagnosisChange;
 struct MaterialPlatforms;
@@ -578,6 +580,10 @@ private:
     // 취소하면 돌아온다. 결과 노드가 든 선택과 빈 선택은 머티리얼이고 섞인 선택은 설명만 함께
     // 갖는다. 그래프는 처음과 같아진다. 실패는 Error 로그와 거짓이다.
     bool SelfCheckNodeDetails(const PanelSelfCheckContext& context) noexcept;
+    // Usage self-check다(MaterialEditor 7.6절): 사용 대상 하나를 켜면 undo 하나로 되돌아가고,
+    // UserInterface 머티리얼은 Static Mesh만 보인다. 머티리얼은 처음과 같아진다. 프레임을 그릴 수
+    // 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
+    bool SelfCheckUsages(const PanelSelfCheckContext& context) noexcept;
     // 결과 노드 핀 self-check다(MaterialEditor 8.4절): 결과 노드가 규칙이 정한 핀만 보이고,
     // Surface를 잇거나 Use Material Attributes를 켜면 핀이 바뀌며 undo 하나로 되돌아간다. 프레임을
     // 그릴 수 없으면 하지 않는다. 실패는 Error 로그와 거짓이다.
@@ -670,6 +676,9 @@ private:
     const material::MaterialNodeCatalog* nodeCatalog_ = nullptr;
     // 번역 재료다(없을 수 있다 — self-check가 함수를 만든다).
     const MaterialCookCatalog* cookCatalog_ = nullptr;
+    // Details의 Usage 줄이다(7.6절 MED121 — details_가 빌리므로 그보다 나중에 놓는다).
+    SharedPtr<MaterialUsageLayout> usages_;
+    InspectorInstanceLayout detailsLayouts_[1]{};
     AssetDetailsContent details_{};
     SharedPtr<GraphSessionModel> model_;
     SharedPtr<GraphCanvas> canvas_;

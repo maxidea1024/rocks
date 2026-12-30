@@ -34,6 +34,11 @@ public:
     // 비어 있지 않으면 이 글이 든 NetGame의 경고는 expected로만 센다.
     StringView expectedText;
     uint32 expected = 0;
+    // 그 가운데 마지막 것의 글이다.
+    char lastExpected[320] = {};
+    // 루트가 없는 Pawn과, 볼 자리가 없는 플레이어의 경고다(7.14·7.16절). 시험의 게임은 기본 Pawn을
+    // 쓰므로 언제나 남는다. warnings에는 넣지 않는다.
+    uint32 placeless = 0;
     // NetReplication이 남긴 오류다. 시작에 실패한 객체의 오류가 여기에 든다.
     uint32 replicationErrors = 0;
     // NetReplication의 경고와 Info다. 이쪽 코드의 쓰기, 오지 않는 참조, 적용 기록이 든다.
@@ -42,6 +47,10 @@ public:
     // 비어 있지 않으면 이 글이 든 NetGame의 Info를 notes로 센다.
     StringView noteText;
     uint32 notes = 0;
+    // 정하면 게임의 로그(LogGameplay)와 감사 기록(LogNetAudit)을 한 줄씩 더한다.
+    String* transcript = nullptr;
+    // 정하면 NetGame과 NetReplication의 Info를 한 줄씩 더한다.
+    String* infos = nullptr;
     // 마지막 경고나 오류의 글이다. 길면 자른다.
     char last[320] = {};
 
@@ -99,7 +108,8 @@ struct ServerWorld {
     void Deliver(uint32 connection) noexcept;
 
     ObjectHandle Spawn(TypeId type, bool replicated, ObjectHandle owner = {}) noexcept;
-    // 끝내지 않은 Actor다.
+    // 끝내지 않은 Actor다. 복제하면 모든 연결에 간다(NetFilterKind::Always). 거리는 Configure로
+    // Spatial을 정한 시험만 본다.
     ObjectHandle SpawnDeferred(TypeId type, bool replicated, ObjectHandle owner = {}) noexcept;
     Result<void> SetReplicated(ObjectHandle actor, bool replicated) noexcept;
     Result<void> Stop(ObjectHandle actor, bool keepOnClients) noexcept;
@@ -108,6 +118,7 @@ struct ServerWorld {
     Result<void> WriteOwner(ObjectHandle actor, ObjectHandle owner) noexcept;
     ObjectHandle OwnerOf(ObjectHandle actor) noexcept;
     Result<void> Configure(ObjectHandle actor, NetFilterKind filter, bool keep) noexcept;
+    Result<void> SetFilter(ObjectHandle actor, NetFilterKind filter) noexcept;
     // Actor 안의 소유 객체다.
     RootRef<Object> Item(ObjectHandle actor) noexcept;
     Result<void> AddItem(ObjectHandle actor, ObjectHandle item) noexcept;

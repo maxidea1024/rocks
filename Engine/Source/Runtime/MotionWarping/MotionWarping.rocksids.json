@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::addedTranslationCurve",
+      "id": "11bc8c1ce7aa4d8db48acc391e7cd089",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::addedTranslationEasing",
+      "id": "9d16d639e61345eeaae3f5d81a073ff1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::alignFeet",
+      "id": "eb6e9c2a8cd94a16a617d6645c2f43ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::arriveAtAnimationEnd",
+      "id": "fde3700e99114180b7baae57cde0abe9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::ignoreHeight",
+      "id": "8700b827d0404b4eb1dac5a4265d3f88",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::maxRotationRate",
+      "id": "df6f2a2b72a34226ae57c30fcd6de59e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::maxSpeedRatio",
+      "id": "3ad781ff2ad54118932a2260d7b4f0b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::pointBone",
+      "id": "ec17081964b9476b8a42e6a623ee1510",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::pointSource",
+      "id": "2e67df42b1b844bead7f5d7487a9317a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::pointTransform",
+      "id": "dbd08e3e856941d5a5c1106a67c96891",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::rotationMethod",
+      "id": "2c5cbbf8bf354f60a95142c5969e5cbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::rotationOffset",
+      "id": "9907b72cc8e349fe85fc0b33b64e0f0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::rotationTimeRatio",
+      "id": "988cd7e3b74b488bae8add9350853451",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::rotationType",
+      "id": "d2b0fe2418d8465e8a8235edbd4423f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::target",
+      "id": "41eeb304f4ec44c4a9d13243dd152b62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::warpRotation",
+      "id": "d04c5bf414734ccba3b22d2664d88dff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MotionWarpEventSettings::warpTranslation",
+      "id": "c5a4d5a994004ffca20ee4f446357e41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RootMotionScaleEventSettings::scale",
+      "id": "5b654012d2b64a6681794ff4c0eb293c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpEventSettings",
+      "id": "31ca9d4765214a5db8bee3afb750fbfe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpPointSource",
+      "id": "21567c925c01418ea7260e5173742215",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpRotationMethod",
+      "id": "3dbd985410214798ab849cbc4a314714",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpRotationType",
+      "id": "9075959a57134411b9c14d7849be6feb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpTargetMode",
+      "id": "0a2665e8495e40c9bdfa7b2cec569585",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpWindowEnd",
+      "id": "b7e6109cb3ed457fb05cc27bebd388e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MotionWarpWindowPhase",
+      "id": "e8efc19e2738415c90575165fbf2fbe2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RootMotionScaleEventSettings",
+      "id": "3e1c4f6ba29d49cda13e3523a5d2df05",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

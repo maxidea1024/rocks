@@ -134,6 +134,11 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return registered;
     }
 
+    if (auto registered = RegisterControlRigCookProcessor(&processors.controlRig, table);
+        !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterSoundClipCookProcessor(&processors.soundClip, table);
         !registered) {
         return registered;

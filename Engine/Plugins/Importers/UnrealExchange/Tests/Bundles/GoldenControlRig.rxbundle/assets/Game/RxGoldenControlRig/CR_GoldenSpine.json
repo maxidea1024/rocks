@@ -1,0 +1,2869 @@
+{
+  "objectPath": "/Game/RxGoldenControlRig/CR_GoldenSpine.CR_GoldenSpine",
+  "class": "ControlRig",
+  "ueClass": "/Script/ControlRig.ControlRigRuntimeAsset",
+  "dependencies": [
+    {
+      "objectPath": "/ControlRig/Controls/DefaultGizmoLibraryNormalized.DefaultGizmoLibraryNormalized",
+      "class": "ControlRigShapeLibrary",
+      "kind": "soft"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "PreviewSkeletalMesh": null,
+    "SourceHierarchyImport": null,
+    "SourceCurveImport": null,
+    "ShapeLibraries": [
+      {
+        "objectPath": "/ControlRig/Controls/DefaultGizmoLibraryNormalized.DefaultGizmoLibraryNormalized"
+      }
+    ],
+    "RigModuleSettings": {
+      "Identifier": {
+        "Name": "",
+        "Type": "Module"
+      },
+      "Icon": null,
+      "Category": "",
+      "Keywords": "",
+      "Description": "",
+      "ExposedConnectors": []
+    }
+  },
+  "data": {
+    "rigType": "IndependentRig",
+    "elements": [
+      {
+        "type": "Bone",
+        "name": "root",
+        "parents": [],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "spine1",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "root",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 40
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "spine2",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "spine1",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 10,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "spine3",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "spine2",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 10,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "spine4",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "spine3",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 10,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "spine5",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "spine4",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 10,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "spine6",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "spine5",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 10,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "tail1",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "root",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": -0,
+            "Z": 0.10452846437692642,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 0,
+            "Y": -20,
+            "Z": 40
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "tail2",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "tail1",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": -0,
+            "Z": 0.10452846437692642,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 8,
+            "Y": 0.5,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "tail3",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "tail2",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": -0,
+            "Z": 0.10452846437692642,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 8,
+            "Y": 0.5,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "tail4",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "tail3",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": -0,
+            "Z": 0.10452846437692642,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 8,
+            "Y": 0.5,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "tail5",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "tail4",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": -0,
+            "Z": 0.10452846437692642,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 8,
+            "Y": 0.5,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "whip1",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "root",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": -0,
+            "Y": 0.10452846437692642,
+            "Z": 0,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 20,
+            "Z": 40
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "whip2",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "whip1",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": -0,
+            "Y": 0.10452846437692642,
+            "Z": 0,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 8,
+            "Y": 0,
+            "Z": 0.5
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "whip3",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "whip2",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": -0,
+            "Y": 0.10452846437692642,
+            "Z": 0,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 8,
+            "Y": 0,
+            "Z": 0.5
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "whip4",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "whip3",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": -0,
+            "Y": 0.10452846437692642,
+            "Z": 0,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 8,
+            "Y": 0,
+            "Z": 0.5
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "whip5",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "whip4",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": -0,
+            "Y": 0.10452846437692642,
+            "Z": 0,
+            "W": 0.99452191591262817
+          },
+          "Translation": {
+            "X": 8,
+            "Y": 0,
+            "Z": 0.5
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Control",
+        "name": "spline1",
+        "parents": [],
+        "offset": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 40
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "shape": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "transform": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "value": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "minimum": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "maximum": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "settings": {
+          "AnimationType": "AnimationControl",
+          "ControlType": "Position",
+          "DisplayName": "None",
+          "PrimaryAxis": "X",
+          "LimitEnabled": [
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            }
+          ],
+          "bDrawLimits": true,
+          "bShapeVisible": true,
+          "ShapeVisibility": "UserDefined",
+          "ShapeName": "Default",
+          "ShapeColor": {
+            "R": 1,
+            "G": 0,
+            "B": 0,
+            "A": 1
+          },
+          "bIsTransientControl": false,
+          "ControlEnum": null,
+          "Customization": {
+            "AvailableSpaces": [],
+            "RemovedSpaces": []
+          },
+          "DrivenControls": [],
+          "bGroupWithParentControl": false,
+          "bRestrictSpaceSwitching": false,
+          "FilteredChannels": [],
+          "PreferredRotationOrder": "YZX",
+          "bUsePreferredRotationOrder": false
+        },
+        "metadata": []
+      },
+      {
+        "type": "Control",
+        "name": "spline2",
+        "parents": [],
+        "offset": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 17,
+            "Y": 0,
+            "Z": 44
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "shape": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "transform": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "value": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "minimum": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "maximum": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "settings": {
+          "AnimationType": "AnimationControl",
+          "ControlType": "Position",
+          "DisplayName": "None",
+          "PrimaryAxis": "X",
+          "LimitEnabled": [
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            }
+          ],
+          "bDrawLimits": true,
+          "bShapeVisible": true,
+          "ShapeVisibility": "UserDefined",
+          "ShapeName": "Default",
+          "ShapeColor": {
+            "R": 1,
+            "G": 0,
+            "B": 0,
+            "A": 1
+          },
+          "bIsTransientControl": false,
+          "ControlEnum": null,
+          "Customization": {
+            "AvailableSpaces": [],
+            "RemovedSpaces": []
+          },
+          "DrivenControls": [],
+          "bGroupWithParentControl": false,
+          "bRestrictSpaceSwitching": false,
+          "FilteredChannels": [],
+          "PreferredRotationOrder": "YZX",
+          "bUsePreferredRotationOrder": false
+        },
+        "metadata": []
+      },
+      {
+        "type": "Control",
+        "name": "spline3",
+        "parents": [],
+        "offset": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 34,
+            "Y": 0,
+            "Z": 40
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "shape": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "transform": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "value": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "minimum": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "maximum": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "settings": {
+          "AnimationType": "AnimationControl",
+          "ControlType": "Position",
+          "DisplayName": "None",
+          "PrimaryAxis": "X",
+          "LimitEnabled": [
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            }
+          ],
+          "bDrawLimits": true,
+          "bShapeVisible": true,
+          "ShapeVisibility": "UserDefined",
+          "ShapeName": "Default",
+          "ShapeColor": {
+            "R": 1,
+            "G": 0,
+            "B": 0,
+            "A": 1
+          },
+          "bIsTransientControl": false,
+          "ControlEnum": null,
+          "Customization": {
+            "AvailableSpaces": [],
+            "RemovedSpaces": []
+          },
+          "DrivenControls": [],
+          "bGroupWithParentControl": false,
+          "bRestrictSpaceSwitching": false,
+          "FilteredChannels": [],
+          "PreferredRotationOrder": "YZX",
+          "bUsePreferredRotationOrder": false
+        },
+        "metadata": []
+      },
+      {
+        "type": "Control",
+        "name": "spline4",
+        "parents": [],
+        "offset": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 51,
+            "Y": 0,
+            "Z": 44
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "shape": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "transform": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "value": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "minimum": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "maximum": {
+          "X": 0,
+          "Y": 0,
+          "Z": 0
+        },
+        "settings": {
+          "AnimationType": "AnimationControl",
+          "ControlType": "Position",
+          "DisplayName": "None",
+          "PrimaryAxis": "X",
+          "LimitEnabled": [
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            }
+          ],
+          "bDrawLimits": true,
+          "bShapeVisible": true,
+          "ShapeVisibility": "UserDefined",
+          "ShapeName": "Default",
+          "ShapeColor": {
+            "R": 1,
+            "G": 0,
+            "B": 0,
+            "A": 1
+          },
+          "bIsTransientControl": false,
+          "ControlEnum": null,
+          "Customization": {
+            "AvailableSpaces": [],
+            "RemovedSpaces": []
+          },
+          "DrivenControls": [],
+          "bGroupWithParentControl": false,
+          "bRestrictSpaceSwitching": false,
+          "FilteredChannels": [],
+          "PreferredRotationOrder": "YZX",
+          "bUsePreferredRotationOrder": false
+        },
+        "metadata": []
+      },
+      {
+        "type": "Control",
+        "name": "tail_ctrl",
+        "parents": [],
+        "offset": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 28,
+            "Y": -25,
+            "Z": 45
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "shape": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "transform": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "value": {
+          "Location": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Rotation": {
+            "Pitch": 0,
+            "Yaw": 0,
+            "Roll": -0
+          },
+          "Scale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "minimum": {
+          "Location": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Rotation": {
+            "Pitch": 0,
+            "Yaw": 0,
+            "Roll": 0
+          },
+          "Scale": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          }
+        },
+        "maximum": {
+          "Location": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Rotation": {
+            "Pitch": 0,
+            "Yaw": 0,
+            "Roll": 0
+          },
+          "Scale": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          }
+        },
+        "settings": {
+          "AnimationType": "AnimationControl",
+          "ControlType": "EulerTransform",
+          "DisplayName": "None",
+          "PrimaryAxis": "X",
+          "LimitEnabled": [
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            }
+          ],
+          "bDrawLimits": true,
+          "bShapeVisible": true,
+          "ShapeVisibility": "UserDefined",
+          "ShapeName": "Default",
+          "ShapeColor": {
+            "R": 1,
+            "G": 0,
+            "B": 0,
+            "A": 1
+          },
+          "bIsTransientControl": false,
+          "ControlEnum": null,
+          "Customization": {
+            "AvailableSpaces": [],
+            "RemovedSpaces": []
+          },
+          "DrivenControls": [],
+          "bGroupWithParentControl": false,
+          "bRestrictSpaceSwitching": false,
+          "FilteredChannels": [],
+          "PreferredRotationOrder": "YZX",
+          "bUsePreferredRotationOrder": false
+        },
+        "metadata": []
+      },
+      {
+        "type": "Control",
+        "name": "whip_ctrl",
+        "parents": [],
+        "offset": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 26,
+            "Y": 28,
+            "Z": 36
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "shape": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "transform": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "value": {
+          "Location": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Rotation": {
+            "Pitch": 0,
+            "Yaw": 0,
+            "Roll": -0
+          },
+          "Scale": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "minimum": {
+          "Location": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Rotation": {
+            "Pitch": 0,
+            "Yaw": 0,
+            "Roll": 0
+          },
+          "Scale": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          }
+        },
+        "maximum": {
+          "Location": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          },
+          "Rotation": {
+            "Pitch": 0,
+            "Yaw": 0,
+            "Roll": 0
+          },
+          "Scale": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0
+          }
+        },
+        "settings": {
+          "AnimationType": "AnimationControl",
+          "ControlType": "EulerTransform",
+          "DisplayName": "None",
+          "PrimaryAxis": "X",
+          "LimitEnabled": [
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            },
+            {
+              "bMinimum": false,
+              "bMaximum": false
+            }
+          ],
+          "bDrawLimits": true,
+          "bShapeVisible": true,
+          "ShapeVisibility": "UserDefined",
+          "ShapeName": "Default",
+          "ShapeColor": {
+            "R": 1,
+            "G": 0,
+            "B": 0,
+            "A": 1
+          },
+          "bIsTransientControl": false,
+          "ControlEnum": null,
+          "Customization": {
+            "AvailableSpaces": [],
+            "RemovedSpaces": []
+          },
+          "DrivenControls": [],
+          "bGroupWithParentControl": false,
+          "bRestrictSpaceSwitching": false,
+          "FilteredChannels": [],
+          "PreferredRotationOrder": "YZX",
+          "bUsePreferredRotationOrder": false
+        },
+        "metadata": []
+      }
+    ],
+    "variables": [],
+    "graphs": [
+      {
+        "path": "RigVMModel",
+        "role": "Event",
+        "nodes": [
+          {
+            "name": "Begin",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_BeginExecution",
+            "position": [
+              0,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecutePin",
+                "direction": "Output",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              }
+            ]
+          },
+          {
+            "name": "Cyclic",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_CCDIKItemArray",
+            "position": [
+              2340,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecutePin",
+                "direction": "IO",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              },
+              {
+                "name": "Items",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": true,
+                "value": [
+                  {
+                    "Type": "Bone",
+                    "Name": "tail1"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "tail2"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "tail3"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "tail4"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "tail5"
+                  }
+                ]
+              },
+              {
+                "name": "EffectorTransform",
+                "direction": "Input",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false
+              },
+              {
+                "name": "Precision",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 0.00999999978
+              },
+              {
+                "name": "Weight",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 1
+              },
+              {
+                "name": "MaxIterations",
+                "direction": "Input",
+                "type": "int32",
+                "typeObject": "",
+                "isArray": false,
+                "value": 16
+              },
+              {
+                "name": "bStartFromTail",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": true
+              },
+              {
+                "name": "BaseRotationLimit",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 30
+              },
+              {
+                "name": "RotationLimits",
+                "direction": "Input",
+                "type": "FRigUnit_CCDIK_RotationLimitPerItem",
+                "typeObject": "/Script/ControlRig.RigUnit_CCDIK_RotationLimitPerItem",
+                "isArray": true,
+                "value": []
+              },
+              {
+                "name": "bPropagateToChildren",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": true
+              }
+            ]
+          },
+          {
+            "name": "Fit",
+            "kind": "Unit",
+            "type": "/Script/ControlRigSpline.RigUnit_FitChainToSplineCurveItemArray",
+            "position": [
+              1560,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecutePin",
+                "direction": "IO",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              },
+              {
+                "name": "Items",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": true,
+                "value": [
+                  {
+                    "Type": "Bone",
+                    "Name": "spine1"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine2"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine3"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine4"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine5"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine6"
+                  }
+                ]
+              },
+              {
+                "name": "Spline",
+                "direction": "Input",
+                "type": "FControlRigSpline",
+                "typeObject": "/Script/ControlRigSpline.ControlRigSpline",
+                "isArray": false
+              },
+              {
+                "name": "Alignment",
+                "direction": "Input",
+                "type": "EControlRigCurveAlignment",
+                "typeObject": "/Script/ControlRig.EControlRigCurveAlignment",
+                "isArray": false,
+                "value": "Front"
+              },
+              {
+                "name": "Minimum",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 0
+              },
+              {
+                "name": "Maximum",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 1
+              },
+              {
+                "name": "SamplingPrecision",
+                "direction": "Input",
+                "type": "int32",
+                "typeObject": "",
+                "isArray": false,
+                "value": 64
+              },
+              {
+                "name": "PrimaryAxis",
+                "direction": "Input",
+                "type": "FVector",
+                "typeObject": "/Script/CoreUObject.Vector",
+                "isArray": false,
+                "value": {
+                  "X": 1,
+                  "Y": 0,
+                  "Z": 0
+                }
+              },
+              {
+                "name": "SecondaryAxis",
+                "direction": "Input",
+                "type": "FVector",
+                "typeObject": "/Script/CoreUObject.Vector",
+                "isArray": false,
+                "value": {
+                  "X": 0,
+                  "Y": 0,
+                  "Z": 1
+                }
+              },
+              {
+                "name": "PoleVectorPosition",
+                "direction": "Input",
+                "type": "FVector",
+                "typeObject": "/Script/CoreUObject.Vector",
+                "isArray": false,
+                "value": {
+                  "X": 20,
+                  "Y": 0,
+                  "Z": 300
+                }
+              },
+              {
+                "name": "Rotations",
+                "direction": "Input",
+                "type": "FRigUnit_FitChainToCurve_Rotation",
+                "typeObject": "/Script/ControlRig.RigUnit_FitChainToCurve_Rotation",
+                "isArray": true,
+                "value": []
+              },
+              {
+                "name": "RotationEaseType",
+                "direction": "Input",
+                "type": "ERigVMAnimEasingType",
+                "typeObject": "/Script/RigVM.ERigVMAnimEasingType",
+                "isArray": false,
+                "value": "Linear"
+              },
+              {
+                "name": "Weight",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 1
+              },
+              {
+                "name": "bPropagateToChildren",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": true
+              },
+              {
+                "name": "DebugSettings",
+                "direction": "Input",
+                "type": "FRigUnit_FitChainToCurve_DebugSettings",
+                "typeObject": "/Script/ControlRig.RigUnit_FitChainToCurve_DebugSettings",
+                "isArray": false,
+                "value": {
+                  "bEnabled": false,
+                  "Scale": 1,
+                  "CurveColor": {
+                    "R": 1,
+                    "G": 1,
+                    "B": 0,
+                    "A": 1
+                  },
+                  "SegmentsColor": {
+                    "R": 1,
+                    "G": 0,
+                    "B": 0,
+                    "A": 1
+                  },
+                  "WorldOffset": {
+                    "Rotation": {
+                      "X": 0,
+                      "Y": 0,
+                      "Z": 0,
+                      "W": 1
+                    },
+                    "Translation": {
+                      "X": 0,
+                      "Y": 0,
+                      "Z": 0
+                    },
+                    "Scale3D": {
+                      "X": 1,
+                      "Y": 1,
+                      "Z": 1
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Point1",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_GetTransform",
+            "position": [
+              520,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false,
+                "value": {
+                  "Type": "Control",
+                  "Name": "spline1"
+                }
+              },
+              {
+                "name": "Space",
+                "direction": "Input",
+                "type": "ERigVMTransformSpace",
+                "typeObject": "/Script/RigVM.ERigVMTransformSpace",
+                "isArray": false,
+                "value": "GlobalSpace"
+              },
+              {
+                "name": "bInitial",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": false
+              },
+              {
+                "name": "Transform",
+                "direction": "Output",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Point2",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_GetTransform",
+            "position": [
+              780,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false,
+                "value": {
+                  "Type": "Control",
+                  "Name": "spline2"
+                }
+              },
+              {
+                "name": "Space",
+                "direction": "Input",
+                "type": "ERigVMTransformSpace",
+                "typeObject": "/Script/RigVM.ERigVMTransformSpace",
+                "isArray": false,
+                "value": "GlobalSpace"
+              },
+              {
+                "name": "bInitial",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": false
+              },
+              {
+                "name": "Transform",
+                "direction": "Output",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Point3",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_GetTransform",
+            "position": [
+              1040,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false,
+                "value": {
+                  "Type": "Control",
+                  "Name": "spline3"
+                }
+              },
+              {
+                "name": "Space",
+                "direction": "Input",
+                "type": "ERigVMTransformSpace",
+                "typeObject": "/Script/RigVM.ERigVMTransformSpace",
+                "isArray": false,
+                "value": "GlobalSpace"
+              },
+              {
+                "name": "bInitial",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": false
+              },
+              {
+                "name": "Transform",
+                "direction": "Output",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Point4",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_GetTransform",
+            "position": [
+              1300,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false,
+                "value": {
+                  "Type": "Control",
+                  "Name": "spline4"
+                }
+              },
+              {
+                "name": "Space",
+                "direction": "Input",
+                "type": "ERigVMTransformSpace",
+                "typeObject": "/Script/RigVM.ERigVMTransformSpace",
+                "isArray": false,
+                "value": "GlobalSpace"
+              },
+              {
+                "name": "bInitial",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": false
+              },
+              {
+                "name": "Transform",
+                "direction": "Output",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Reaching",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_FABRIKItemArray",
+            "position": [
+              2860,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecutePin",
+                "direction": "IO",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              },
+              {
+                "name": "Items",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": true,
+                "value": [
+                  {
+                    "Type": "Bone",
+                    "Name": "whip1"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "whip2"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "whip3"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "whip4"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "whip5"
+                  }
+                ]
+              },
+              {
+                "name": "EffectorTransform",
+                "direction": "Input",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false
+              },
+              {
+                "name": "Precision",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 0.00999999978
+              },
+              {
+                "name": "Weight",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 1
+              },
+              {
+                "name": "bPropagateToChildren",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": true
+              },
+              {
+                "name": "MaxIterations",
+                "direction": "Input",
+                "type": "int32",
+                "typeObject": "",
+                "isArray": false,
+                "value": 16
+              },
+              {
+                "name": "bSetEffectorTransform",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": true
+              }
+            ]
+          },
+          {
+            "name": "Share",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_DistributeRotationForItemArray",
+            "position": [
+              1820,
+              0
+            ],
+            "pins": [
+              {
+                "name": "ExecutePin",
+                "direction": "IO",
+                "type": "FRigVMExecuteContext",
+                "typeObject": "/Script/RigVM.RigVMExecuteContext",
+                "isArray": false,
+                "isExecute": true
+              },
+              {
+                "name": "Items",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": true,
+                "value": [
+                  {
+                    "Type": "Bone",
+                    "Name": "spine1"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine2"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine3"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine4"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine5"
+                  },
+                  {
+                    "Type": "Bone",
+                    "Name": "spine6"
+                  }
+                ]
+              },
+              {
+                "name": "Rotations",
+                "direction": "Input",
+                "type": "FRigUnit_DistributeRotation_Rotation",
+                "typeObject": "/Script/ControlRig.RigUnit_DistributeRotation_Rotation",
+                "isArray": true,
+                "value": [
+                  {
+                    "Rotation": {
+                      "X": 0,
+                      "Y": 0,
+                      "Z": 0,
+                      "W": 1
+                    },
+                    "Ratio": 0
+                  },
+                  {
+                    "Rotation": {
+                      "X": 0.342020143,
+                      "Y": 0,
+                      "Z": 0,
+                      "W": 0.93969262099999995
+                    },
+                    "Ratio": 1
+                  }
+                ]
+              },
+              {
+                "name": "RotationEaseType",
+                "direction": "Input",
+                "type": "ERigVMAnimEasingType",
+                "typeObject": "/Script/RigVM.ERigVMAnimEasingType",
+                "isArray": false,
+                "value": "QuadraticEaseInOut"
+              },
+              {
+                "name": "Weight",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 0.5
+              }
+            ]
+          },
+          {
+            "name": "Spline",
+            "kind": "Unit",
+            "type": "/Script/ControlRigSpline.RigUnit_ControlRigSplineFromPoints",
+            "position": [
+              260,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Points",
+                "direction": "Input",
+                "type": "FVector",
+                "typeObject": "/Script/CoreUObject.Vector",
+                "isArray": true,
+                "value": [
+                  {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  },
+                  {
+                    "X": 0,
+                    "Y": 0,
+                    "Z": 0
+                  }
+                ]
+              },
+              {
+                "name": "SplineMode",
+                "direction": "Input",
+                "type": "ESplineType",
+                "typeObject": "/Script/ControlRigSpline.ESplineType",
+                "isArray": false,
+                "value": "Hermite"
+              },
+              {
+                "name": "bClosed",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": false
+              },
+              {
+                "name": "SamplesPerSegment",
+                "direction": "Input",
+                "type": "int32",
+                "typeObject": "",
+                "isArray": false,
+                "value": 16
+              },
+              {
+                "name": "Compression",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 0
+              },
+              {
+                "name": "Stretch",
+                "direction": "Input",
+                "type": "float",
+                "typeObject": "",
+                "isArray": false,
+                "value": 0
+              },
+              {
+                "name": "Spline",
+                "direction": "Output",
+                "type": "FControlRigSpline",
+                "typeObject": "/Script/ControlRigSpline.ControlRigSpline",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Tail",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_GetTransform",
+            "position": [
+              2080,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false,
+                "value": {
+                  "Type": "Control",
+                  "Name": "tail_ctrl"
+                }
+              },
+              {
+                "name": "Space",
+                "direction": "Input",
+                "type": "ERigVMTransformSpace",
+                "typeObject": "/Script/RigVM.ERigVMTransformSpace",
+                "isArray": false,
+                "value": "GlobalSpace"
+              },
+              {
+                "name": "bInitial",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": false
+              },
+              {
+                "name": "Transform",
+                "direction": "Output",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false
+              }
+            ]
+          },
+          {
+            "name": "Whip",
+            "kind": "Unit",
+            "type": "/Script/ControlRig.RigUnit_GetTransform",
+            "position": [
+              2600,
+              0
+            ],
+            "pins": [
+              {
+                "name": "Item",
+                "direction": "Input",
+                "type": "FRigElementKey",
+                "typeObject": "/Script/ControlRig.RigElementKey",
+                "isArray": false,
+                "value": {
+                  "Type": "Control",
+                  "Name": "whip_ctrl"
+                }
+              },
+              {
+                "name": "Space",
+                "direction": "Input",
+                "type": "ERigVMTransformSpace",
+                "typeObject": "/Script/RigVM.ERigVMTransformSpace",
+                "isArray": false,
+                "value": "GlobalSpace"
+              },
+              {
+                "name": "bInitial",
+                "direction": "Input",
+                "type": "bool",
+                "typeObject": "",
+                "isArray": false,
+                "value": false
+              },
+              {
+                "name": "Transform",
+                "direction": "Output",
+                "type": "FTransform",
+                "typeObject": "/Script/CoreUObject.Transform",
+                "isArray": false
+              }
+            ]
+          }
+        ],
+        "links": [
+          [
+            "Begin.ExecutePin",
+            "Fit.ExecutePin"
+          ],
+          [
+            "Cyclic.ExecutePin",
+            "Reaching.ExecutePin"
+          ],
+          [
+            "Fit.ExecutePin",
+            "Share.ExecutePin"
+          ],
+          [
+            "Point1.Transform.Translation",
+            "Spline.Points.0"
+          ],
+          [
+            "Point2.Transform.Translation",
+            "Spline.Points.1"
+          ],
+          [
+            "Point3.Transform.Translation",
+            "Spline.Points.2"
+          ],
+          [
+            "Point4.Transform.Translation",
+            "Spline.Points.3"
+          ],
+          [
+            "Share.ExecutePin",
+            "Cyclic.ExecutePin"
+          ],
+          [
+            "Spline.Spline",
+            "Fit.Spline"
+          ],
+          [
+            "Tail.Transform",
+            "Cyclic.EffectorTransform"
+          ],
+          [
+            "Whip.Transform",
+            "Reaching.EffectorTransform"
+          ]
+        ]
+      }
+    ],
+    "modules": [],
+    "connections": [],
+    "types": [
+      {
+        "path": "/Script/ControlRig.EControlRigCurveAlignment",
+        "kind": "Enum",
+        "values": [
+          {
+            "name": "Front",
+            "value": 0
+          },
+          {
+            "name": "Stretched",
+            "value": 1
+          },
+          {
+            "name": "EControlRigCurveAlignment_MAX",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "path": "/Script/ControlRig.ERigElementType",
+        "kind": "Enum",
+        "values": [
+          {
+            "name": "None",
+            "value": 0
+          },
+          {
+            "name": "Bone",
+            "value": 1
+          },
+          {
+            "name": "Null",
+            "value": 2
+          },
+          {
+            "name": "Space",
+            "value": 2
+          },
+          {
+            "name": "Control",
+            "value": 4
+          },
+          {
+            "name": "Curve",
+            "value": 8
+          },
+          {
+            "name": "Physics",
+            "value": 16
+          },
+          {
+            "name": "Reference",
+            "value": 32
+          },
+          {
+            "name": "Connector",
+            "value": 64
+          },
+          {
+            "name": "Socket",
+            "value": 128
+          },
+          {
+            "name": "All",
+            "value": 239
+          },
+          {
+            "name": "First",
+            "value": 1
+          },
+          {
+            "name": "Last",
+            "value": 128
+          },
+          {
+            "name": "ToResetAfterConstructionEvent",
+            "value": 141
+          },
+          {
+            "name": "TransformTypes",
+            "value": 167
+          },
+          {
+            "name": "ERigElementType_MAX",
+            "value": 240
+          }
+        ]
+      },
+      {
+        "path": "/Script/ControlRig.RigElementKey",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "Type",
+            "type": "ERigElementType",
+            "typeObject": "/Script/ControlRig.ERigElementType",
+            "isArray": false
+          },
+          {
+            "name": "Name",
+            "type": "FName",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/ControlRig.RigUnit_CCDIK_RotationLimitPerItem",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "Item",
+            "type": "FRigElementKey",
+            "typeObject": "/Script/ControlRig.RigElementKey",
+            "isArray": false
+          },
+          {
+            "name": "Limit",
+            "type": "float",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/ControlRig.RigUnit_DistributeRotation_Rotation",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "Rotation",
+            "type": "FQuat",
+            "typeObject": "/Script/CoreUObject.Quat",
+            "isArray": false
+          },
+          {
+            "name": "Ratio",
+            "type": "float",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/ControlRig.RigUnit_FitChainToCurve_DebugSettings",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "bEnabled",
+            "type": "bool",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Scale",
+            "type": "float",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "CurveColor",
+            "type": "FLinearColor",
+            "typeObject": "/Script/CoreUObject.LinearColor",
+            "isArray": false
+          },
+          {
+            "name": "SegmentsColor",
+            "type": "FLinearColor",
+            "typeObject": "/Script/CoreUObject.LinearColor",
+            "isArray": false
+          },
+          {
+            "name": "WorldOffset",
+            "type": "FTransform",
+            "typeObject": "/Script/CoreUObject.Transform",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/ControlRig.RigUnit_FitChainToCurve_Rotation",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "Rotation",
+            "type": "FQuat",
+            "typeObject": "/Script/CoreUObject.Quat",
+            "isArray": false
+          },
+          {
+            "name": "Ratio",
+            "type": "float",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/ControlRigSpline.ControlRigSpline",
+        "kind": "Struct",
+        "fields": []
+      },
+      {
+        "path": "/Script/ControlRigSpline.ESplineType",
+        "kind": "Enum",
+        "values": [
+          {
+            "name": "BSpline",
+            "value": 0
+          },
+          {
+            "name": "Hermite",
+            "value": 1
+          },
+          {
+            "name": "Max",
+            "value": 2
+          },
+          {
+            "name": "ESplineType_MAX",
+            "value": 3
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.LinearColor",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "R",
+            "type": "float",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "G",
+            "type": "float",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "B",
+            "type": "float",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "A",
+            "type": "float",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.Quat",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "X",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Y",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Z",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "W",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.Transform",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "Rotation",
+            "type": "FQuat",
+            "typeObject": "/Script/CoreUObject.Quat",
+            "isArray": false
+          },
+          {
+            "name": "Translation",
+            "type": "FVector",
+            "typeObject": "/Script/CoreUObject.Vector",
+            "isArray": false
+          },
+          {
+            "name": "Scale3D",
+            "type": "FVector",
+            "typeObject": "/Script/CoreUObject.Vector",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/CoreUObject.Vector",
+        "kind": "Struct",
+        "fields": [
+          {
+            "name": "X",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Y",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          },
+          {
+            "name": "Z",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false
+          }
+        ]
+      },
+      {
+        "path": "/Script/RigVM.ERigVMAnimEasingType",
+        "kind": "Enum",
+        "values": [
+          {
+            "name": "Linear",
+            "value": 0
+          },
+          {
+            "name": "QuadraticEaseIn",
+            "value": 1
+          },
+          {
+            "name": "QuadraticEaseOut",
+            "value": 2
+          },
+          {
+            "name": "QuadraticEaseInOut",
+            "value": 3
+          },
+          {
+            "name": "CubicEaseIn",
+            "value": 4
+          },
+          {
+            "name": "CubicEaseOut",
+            "value": 5
+          },
+          {
+            "name": "CubicEaseInOut",
+            "value": 6
+          },
+          {
+            "name": "QuarticEaseIn",
+            "value": 7
+          },
+          {
+            "name": "QuarticEaseOut",
+            "value": 8
+          },
+          {
+            "name": "QuarticEaseInOut",
+            "value": 9
+          },
+          {
+            "name": "QuinticEaseIn",
+            "value": 10
+          },
+          {
+            "name": "QuinticEaseOut",
+            "value": 11
+          },
+          {
+            "name": "QuinticEaseInOut",
+            "value": 12
+          },
+          {
+            "name": "SineEaseIn",
+            "value": 13
+          },
+          {
+            "name": "SineEaseOut",
+            "value": 14
+          },
+          {
+            "name": "SineEaseInOut",
+            "value": 15
+          },
+          {
+            "name": "CircularEaseIn",
+            "value": 16
+          },
+          {
+            "name": "CircularEaseOut",
+            "value": 17
+          },
+          {
+            "name": "CircularEaseInOut",
+            "value": 18
+          },
+          {
+            "name": "ExponentialEaseIn",
+            "value": 19
+          },
+          {
+            "name": "ExponentialEaseOut",
+            "value": 20
+          },
+          {
+            "name": "ExponentialEaseInOut",
+            "value": 21
+          },
+          {
+            "name": "ElasticEaseIn",
+            "value": 22
+          },
+          {
+            "name": "ElasticEaseOut",
+            "value": 23
+          },
+          {
+            "name": "ElasticEaseInOut",
+            "value": 24
+          },
+          {
+            "name": "BackEaseIn",
+            "value": 25
+          },
+          {
+            "name": "BackEaseOut",
+            "value": 26
+          },
+          {
+            "name": "BackEaseInOut",
+            "value": 27
+          },
+          {
+            "name": "BounceEaseIn",
+            "value": 28
+          },
+          {
+            "name": "BounceEaseOut",
+            "value": 29
+          },
+          {
+            "name": "BounceEaseInOut",
+            "value": 30
+          },
+          {
+            "name": "ERigVMAnimEasingType_MAX",
+            "value": 31
+          }
+        ]
+      },
+      {
+        "path": "/Script/RigVM.ERigVMTransformSpace",
+        "kind": "Enum",
+        "values": [
+          {
+            "name": "LocalSpace",
+            "value": 0
+          },
+          {
+            "name": "GlobalSpace",
+            "value": 1
+          },
+          {
+            "name": "Max",
+            "value": 2
+          },
+          {
+            "name": "ERigVMTransformSpace_MAX",
+            "value": 3
+          }
+        ]
+      }
+    ]
+  }
+}

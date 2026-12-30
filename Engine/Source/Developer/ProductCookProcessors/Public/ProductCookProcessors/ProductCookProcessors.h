@@ -14,6 +14,7 @@
 #include <AssetNugget/ScriptClassCookSource.h>
 #include <AudioTools/SoundClipCook.h>
 #include <AudioTools/WaveTableBankCook.h>
+#include <ControlRigTools/ControlRigCook.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <CurveAssetTools/CurveTableCook.h>
@@ -77,10 +78,11 @@ class ProjectLayout;
 struct ProductCookProcessors {
     // project는 layout이다. 아직 모르면 null을 주고 등록하기 전에 넣는다.
     ProductCookProcessors(Allocator& allocator, const ProjectLayout* project) noexcept
-        : layout(project), animationGraph(allocator), soundGraph(allocator), plumeSystem(allocator),
-          level(allocator), prefab(allocator), tags(allocator), abilityEffect(allocator),
-          abilityKit(allocator), abilityCue(allocator), material(allocator, {}, nullptr),
-          splineMeshCollision(allocator), formats(allocator), bundles(allocator) {
+        : layout(project), animationGraph(allocator), controlRig(allocator), soundGraph(allocator),
+          plumeSystem(allocator), level(allocator), prefab(allocator), tags(allocator),
+          abilityEffect(allocator), abilityKit(allocator), abilityCue(allocator),
+          material(allocator, {}, nullptr), splineMeshCollision(allocator), formats(allocator),
+          bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -105,6 +107,8 @@ struct ProductCookProcessors {
     AnimationBlendCookProcessor animationBlend;
     // 애니메이션 그래프(Docs/Design/AnimationGraph 13.10절 — 문서를 컴파일해 싣는다).
     AnimationGraphCookProcessor animationGraph;
+    // 컨트롤 rig(Docs/Design/ControlRig 8.9절 — 문서를 컴파일해 싣는다).
+    ControlRigCookProcessor controlRig;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 테이블로 굽는다).

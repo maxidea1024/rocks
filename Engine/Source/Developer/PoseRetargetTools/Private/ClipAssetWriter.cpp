@@ -57,6 +57,7 @@ Result<void> ClipAssetWriter::Store(ClipRetargetItem& item, LoadedClip& clip) no
         return step;
     }
 
+    WarnEventSettings(item);
     item.target = id_;
     return step;
 }
@@ -207,6 +208,20 @@ Result<void> ClipAssetWriter::StoreFields(ClipRetargetItem& item, LoadedClip& cl
 
             return valid;
         });
+}
+
+void ClipAssetWriter::WarnEventSettings(const ClipRetargetItem& item) noexcept {
+    EditorPackageSet& set = service_->Packages();
+    ClipDiagnostic found;
+    (void)ReadAsset<Skeleton>(set, skeleton_, [&](const Skeleton& skeleton) noexcept {
+        return ReadAsset<AnimationClip>(set, asset_, [&](const AnimationClip& clip) noexcept {
+            return ValidateClipEventSettings(clip.events.View(), skeleton, &found);
+        });
+    });
+    if (found.settingsIssue != nullptr) {
+        Log::Warning(LogClipRetarget, "{}: the new clip cannot be cooked: event {}: {}",
+                     item.targetPath.View(), found.index, found.settingsIssue);
+    }
 }
 
 Result<void> ClipAssetWriter::SetReferences(AnimationClip& clip, ObjectHandle skeleton,

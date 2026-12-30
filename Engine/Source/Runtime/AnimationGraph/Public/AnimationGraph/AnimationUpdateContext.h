@@ -27,6 +27,9 @@ class ROCKS_ANIMATIONGRAPH_API AnimationUpdateContext {
 public:
     double DeltaSeconds() const noexcept;
 
+    // 지금의 월드 시간(초)이다(AnimationGraphStep::worldSeconds). World가 멈추면 함께 멈춘다.
+    double WorldSeconds() const noexcept;
+
     // 앞 갱신에 쓰이지 않다가 다시 쓰이는지다. 처음 갱신도 참이다.
     bool IsRestarted() const noexcept;
 

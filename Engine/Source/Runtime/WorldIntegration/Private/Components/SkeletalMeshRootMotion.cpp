@@ -13,8 +13,9 @@
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
-#include <World/SceneComponent.h>
+#include <World/Movement/RootMotionModifierContext.h>
 #include <World/Movement/RootMotionMove.h>
+#include <World/SceneComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -31,6 +32,7 @@
 
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshGivenPose.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPoseTickPlan.h"
 #include "SkeletalMeshPostProcess.h"
@@ -70,7 +72,8 @@ bool SkeletalMeshComponent::CanAnimate() const noexcept {
 }
 
 bool SkeletalMeshComponent::IsPlayingRootMotion() const noexcept {
-    if (!CanAnimate() || pauseAnims_) {
+    // 받은 pose에는 움직임이 없다.
+    if (!CanAnimate() || pauseAnims_ || givenPose_) {
         return false;
     }
 
@@ -94,6 +97,11 @@ SkeletalMeshComponent::RootMotionSources() const noexcept {
                                     : Span<const AnimationCompositionRootMotionSource>();
 }
 
+void SkeletalMeshComponent::ShowRootMotionSources() noexcept {
+    offersRootMotionSources_ = true;
+    ++rootMotionSourcesSerial_;
+}
+
 void SkeletalMeshComponent::HideRootMotionSources() noexcept {
     offersRootMotionSources_ = false;
     if (!keptRootMotion_) {
@@ -113,7 +121,7 @@ SkeletalMeshComponent::OfferRootMotion(const Optional<Transform3f>& motion) noex
         return {};
     }
 
-    offersRootMotionSources_ = true;
+    ShowRootMotionSources();
     return motion;
 }
 
@@ -198,7 +206,7 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
         AdvanceAnimation(context.deltaSeconds);
         // 옮기는 동안 겹침 처리기가 시간을 다시 진행하지 못하게 한다.
         isAnimationBusy_ = true;
-        ApplyOwnRootMotion();
+        ApplyOwnRootMotion(context.deltaSeconds);
         isAnimationBusy_ = false;
     }
 
@@ -209,20 +217,12 @@ bool SkeletalMeshComponent::TickAnimation(const TickContext& context) noexcept {
         WaitForAnimationInputs({});
     }
 
-    // UE ShouldUpdateTransform(:1880): 뼈대 갱신 건너뜀이면 평가하지 않는다. 끈 애니메이션도 내장
-    // 애니메이션을 돌리지 않는다(외부 체계가 pose를 쓴다 — 38.9절). 단일 클립이 없어도 그래프나
-    // 컴포지션을 재생했으면 평가한다. 마지막 재생이 끝나면 참조 pose로 돌아간다. 즉시 이벤트
-    // 처리기가 leader pose를 걸었으면 그 pose를 덮어쓰지 않는다. 일시정지면 지금 시간으로
-    // 평가한다.
-    if (evaluatesPose && CanAnimate() &&
-        (singleNodeActive_ || animationCompositions_ || graphPlayback_ || postProcess_ ||
-         HasPreviewPose())) {
-        EvaluateAnimationPose();
-    }
-
+    const bool updatesPose = UpdatePose(evaluatesPose);
+    // step이 계산을 건너뛰어 그대로인 Tick은 pose가 확정됐다고 알리지 않는다.
+    holdsPose_ = !updatesPose && !poseStep_.evaluatesPose;
     // 이벤트는 진행·평가 뒤다(UE TriggerAnimNotifies — 처리기가 이번 pose를 본다).
     SendAnimationEvents();
-    return evaluatesPose;
+    return updatesPose;
 }
 
 void SkeletalMeshComponent::OnLeaderPoseChanged() noexcept {
@@ -393,6 +393,10 @@ void SkeletalMeshComponent::SendAnimationEvents() noexcept {
 }
 
 Optional<Transform3f> SkeletalMeshComponent::CollectRootMotion(bool compositionsAdvanced) noexcept {
+    if (givenPose_) {
+        return {};
+    }
+
     // 처리기가 방식을 바꿨으면 모은 범위와 다를 수 있지만 다음 진행부터 맞는다.
     switch (rootMotionMode_) {
     case rocks::RootMotionMode::None:
@@ -463,10 +467,10 @@ Optional<Transform3f> SkeletalMeshComponent::ClipRootMotion() const noexcept {
     return ExtractRootMotion(clipBinding_, clip.playback, context, animationAdvance_.clipTravel);
 }
 
-void SkeletalMeshComponent::ApplyOwnRootMotion() noexcept {
+void SkeletalMeshComponent::ApplyOwnRootMotion(double deltaSeconds) noexcept {
     const Optional<Transform3f> motion = animationAdvance_.motion;
     animationAdvance_.motion.Reset();
-    if (!motion || !HasWorld() || !IsRegistered()) {
+    if (!motion || !CanApplyRootMotion()) {
         ForgetRootMotionSources();
         return;
     }
@@ -488,28 +492,52 @@ void SkeletalMeshComponent::ApplyOwnRootMotion() noexcept {
         return;
     }
 
-    offersRootMotionSources_ = true;
-    MoveOwner(*motion);
+    ShowRootMotionSources();
+    bool canMove = false;
+    WithOwnerRoot([&](SceneComponent& root) noexcept { canMove = CanMoveOwnerRoot(root); });
+    if (!canMove) {
+        return; // 뽑은 양은 버린다
+    }
+
+    RootMotionModifierContext context;
+    context.provider = Handle();
+    context.deltaSeconds = deltaSeconds;
+    const Transform3f modified = ModifyRootMotion(world, GetOwner(), context, *motion);
+    // 게임의 처리기가 이 컴포넌트나 Actor를 파괴하거나 Actor의 root를 바꿨을 수 있다.
+    if (!CanApplyRootMotion()) {
+        return;
+    }
+
+    WithOwnerRoot([&](SceneComponent& root) noexcept {
+        if (CanMoveOwnerRoot(root)) {
+            MoveOwnerRoot(root, modified);
+        }
+    });
 }
 
-void SkeletalMeshComponent::MoveOwner(const Transform3f& motion) noexcept {
+bool SkeletalMeshComponent::CanApplyRootMotion() const noexcept {
+    // 파괴를 요청해도 정리할 때까지는 등록되어 있다. 그 사이에 옮기면 붙어 있던 Actor가 함께
+    // 밀린다.
+    return HasWorld() && IsRegistered() && GetState() != ComponentState::PendingDestroy;
+}
+
+template <class Function>
+void SkeletalMeshComponent::WithOwnerRoot(Function&& function) noexcept {
     World& world = GetWorld();
     ObjectHandle root;
     (void)world.With<Actor>(GetOwner(),
                             [&](const Actor& owner) noexcept { root = owner.RootComponent(); });
     if (root == Handle()) {
-        MoveOwnerRoot(*this, motion);
+        function(*this);
         return;
     }
 
-    (void)world.With<SceneComponent>(
-        root, [&](SceneComponent& scene) noexcept { MoveOwnerRoot(scene, motion); });
+    (void)world.With<SceneComponent>(root, function);
 }
 
-void SkeletalMeshComponent::MoveOwnerRoot(SceneComponent& root,
-                                          const Transform3f& motion) noexcept {
+bool SkeletalMeshComponent::CanMoveOwnerRoot(const SceneComponent& root) noexcept {
     if (root.IsMovedByServer()) {
-        return; // 뽑은 양은 버린다. 서버의 애니메이션이 옮긴 자리가 온다
+        return false; // 서버의 애니메이션이 옮긴 자리가 온다
     }
 
     if (root.Mobility() != ComponentMobility::Movable) {
@@ -522,21 +550,28 @@ void SkeletalMeshComponent::MoveOwnerRoot(SceneComponent& root,
                 GetSkinnedAsset().asset);
         }
 
-        return;
+        return false;
     }
 
+    // 시뮬레이션 중이면 물리가 움직인다.
+    bool isSimulating = false;
+    (void)GetWorld().With<PrimitiveComponent>(root.Handle(),
+                                              [&](const PrimitiveComponent& primitive) noexcept {
+                                                  isSimulating = primitive.IsSimulatingPhysics();
+                                              });
+    return !isSimulating;
+}
+
+void SkeletalMeshComponent::MoveOwnerRoot(SceneComponent& root,
+                                          const Transform3f& motion) noexcept {
     const RootMotionMove move =
         ConvertRootMotionToWorld(skeletal_mesh_root_motion::WorldTransformOf(*this),
                                  skeletal_mesh_root_motion::WorldTransformOf(root), motion);
     const Quatd rotation = move.rotation * root.WorldQuaternion();
     World& world = GetWorld();
-    // Primitive는 겹침과 body까지 맞추는 MoveComponent로 옮긴다. 시뮬레이션 중이면 물리가 움직인다.
+    // Primitive는 겹침과 body까지 맞추는 MoveComponent로 옮긴다.
     auto moved = world.With<PrimitiveComponent>(
         root.Handle(), [&](PrimitiveComponent& primitive) noexcept -> Result<void> {
-            if (primitive.IsSimulatingPhysics()) {
-                return Result<void>::Success();
-            }
-
             auto placed = primitive.MoveComponent(move.translation, rotation, false, nullptr, {});
             return placed ? Result<void>::Success() : Result<void>::Failure(placed.Error());
         });

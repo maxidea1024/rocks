@@ -94,6 +94,57 @@ TEST(NetOwnerTree_UnstartedOwnersAreReadAgain) {
     CHECK(server.Connection(actor) == 0);
 }
 
+// 시작하지 않고 없어진 소유자는 알림이 없어 다음 Prepare까지 남는다. 그사이 새 Actor가 같은 slot을
+// 받아도 둘을 섞지 않는다.
+TEST(NetOwnerTree_NewActorsTakeThePlaceOfLostOnes) {
+    ServerWorld server;
+    const NetOwnerTree& owners = server.replication->Owners();
+    const uint32 one = server.Connect();
+    const uint32 two = server.Connect();
+    const ObjectHandle lost = server.SpawnDeferred(PlainType(), false);
+    const ObjectHandle first = server.Spawn(PlainType(), true, lost);
+    const ObjectHandle second = server.Spawn(PlainType(), true, lost);
+    server.Frame();
+    server.replication->SyncPlayer(one, lost, {});
+    server.Send();
+    CHECK(server.Connection(first) == one && server.Connection(second) == one);
+    CHECK(owners.Count() == 3 && owners.UnsettledCount() == 1);
+    REQUIRE(server.world->DestroyActor(lost));
+    // slot은 수집이 끝나야 돌아오고, 함께 없어진 component의 slot이 먼저 나올 수 있다.
+    server.world->RequestFullCollection();
+    for (uint32 frame = 0; frame < 100 && !server.world->IsFullCollectionSettled(); ++frame) {
+        server.Frame();
+    }
+
+    REQUIRE(server.world->IsFullCollectionSettled());
+    ObjectHandle fresh{};
+    for (uint32 made = 0; made < 100 && fresh.slot != lost.slot; ++made) {
+        fresh = server.SpawnDeferred(PlainType(), false);
+    }
+
+    REQUIRE((fresh.slot == lost.slot && fresh != lost));
+    CHECK(owners.Count() == 3 && owners.UnsettledCount() == 1);
+    // 새것을 찾는 동안 앞의 것이 자리를 내준다. 거기 딸려 있던 것은 바로 연결을 잃는다.
+    REQUIRE(server.SetOwner(first, fresh));
+    CHECK(server.Connection(first) == 0 && server.Connection(second) == 0);
+    CHECK(owners.Count() == 4 && owners.UnsettledCount() == 2);
+    server.replication->SyncPlayer(two, fresh, {});
+    CHECK(server.Connection(first) == two && server.Connection(second) == 0);
+    // 앞의 것을 치워도 새것의 자리는 그대로다.
+    server.Send();
+    CHECK(owners.Count() == 3 && owners.UnsettledCount() == 1);
+    CHECK(server.Connection(first) == two && server.Connection(second) == 0);
+    server.replication->RemoveConnection(one);
+    REQUIRE(server.SetOwner(second, fresh));
+    CHECK(server.Connection(second) == two);
+    REQUIRE(server.world->FinishSpawning(fresh));
+    server.Frame();
+    server.Send();
+    CHECK(owners.Count() == 3 && owners.UnsettledCount() == 0);
+    server.replication->SyncPlayer(two, {}, {});
+    CHECK(server.Connection(first) == 0 && server.Connection(second) == 0);
+}
+
 TEST(NetOwnerTree_CyclesHaveNoConnection) {
     ServerWorld server;
     const uint32 one = server.Connect();
@@ -279,6 +330,10 @@ TEST(NetOwnerTree_RandomChangesMatchTheWorld) {
             }
 
             for (uint32 change = 1 + random.NextUInt32Below(4); change > 0; --change) {
+                if (random.NextUInt32Below(4) == 0) {
+                    server.Frame(); // 없앤 것의 slot을 다음 것이 받는다
+                }
+
                 const usize at = pick();
                 const bool alive =
                     world.HasActor(actors[at]) && !world.IsPendingDestroy(actors[at]);

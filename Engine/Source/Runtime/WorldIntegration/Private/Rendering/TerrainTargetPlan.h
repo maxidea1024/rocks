@@ -24,9 +24,9 @@ namespace rocks {
 //   render::TerrainTargetDrawing drawing(allocator);
 //   if (auto planned = PlanTerrainTarget(wanted, target, textures.View(), drawing);
 //       !planned) { return planned; }
-Result<void> PlanTerrainTarget(const SceneTerrainTarget& wanted,
-                               const RenderTargetWriteTarget& target,
-                               Span<const render::RenderHandle> textures,
-                               render::TerrainTargetDrawing& out) noexcept;
+ROCKS_WORLDINTEGRATION_API Result<void>
+PlanTerrainTarget(const SceneTerrainTarget& wanted, const RenderTargetWriteTarget& target,
+                  Span<const render::RenderHandle> textures,
+                  render::TerrainTargetDrawing& out) noexcept;
 
 } // namespace rocks

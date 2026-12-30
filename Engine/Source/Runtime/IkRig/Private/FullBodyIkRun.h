@@ -9,7 +9,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
-#include <IkRig/FullBodyIkSettings.h>
+#include <IkRig/FullBodyIkTuning.h>
 
 namespace rocks {
 
@@ -19,7 +19,7 @@ class FullBodyIkRun {
 public:
     // joints와 bodies, targets와 pins는 서로 같은 차례다. order는 맨 위 본을 뺀 막대를 끝에서
     // 뿌리로 늘어놓은 것이다.
-    FullBodyIkRun(const FullBodyIkSettings& settings, Span<const FullBodyIkJoint> joints,
+    FullBodyIkRun(const FullBodyIkTuning& tuning, Span<const FullBodyIkJoint> joints,
                   Span<const uint32> order, Span<const FullBodyIkTarget> targets,
                   Span<FullBodyIkBody> bodies, Span<FullBodyIkPin> pins) noexcept;
 
@@ -57,7 +57,7 @@ private:
     // turn은 축에 각을 곱한 것이다. 한 번에 maxAngle보다 많이 돌지 않는다.
     void Turn(usize body, const Vec3d& turn) noexcept;
 
-    const FullBodyIkSettings& settings_;
+    const FullBodyIkTuning& tuning_;
     Span<const FullBodyIkJoint> joints_;
     Span<const uint32> order_;
     Span<const FullBodyIkTarget> targets_;

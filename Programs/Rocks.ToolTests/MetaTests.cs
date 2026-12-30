@@ -135,6 +135,7 @@ internal static partial class MetaTests
         RegisterInterfaces(context);
         RegisterNotify(context);
         RegisterNetSpecifiers(context);
+        RegisterRpcs(context);
         RegisterBindUsage(context);
         RegisterCheats(context);
         RegisterEditorButtons(context);

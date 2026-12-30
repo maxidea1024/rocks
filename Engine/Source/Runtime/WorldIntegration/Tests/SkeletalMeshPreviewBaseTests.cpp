@@ -3,6 +3,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "AnimationBlendComponentRig.h"
+#include "AttributeFollow.h"
 
 #include <Animation/RootMotionMode.generated.h>
 #include <Core/Math/MathUtility.h>
@@ -145,6 +146,20 @@ TEST(SkeletalMeshPreviewBase_AddsToTheBase) {
 
     // 바탕의 이벤트(step, swing)는 내지 않는다.
     CHECK(rig.recorder.seen.IsEmpty());
+}
+
+// 애니메이션 속성도 바탕의 것에 블렌드의 차이값을 더한다.
+TEST(SkeletalMeshPreviewBase_AddsAttributes) {
+    attribute_follow::FollowRig<BaseRig> rig;
+    const MutableBlend blend = rig.NewAdditive();
+    const MutableClip base = rig.NewBase();
+    REQUIRE(rig.ready && blend && base && attribute_follow::AddFollow(rig, *base) &&
+            attribute_follow::AddFollow(rig, rig.ClipOf(blend, 0), -ReferenceArm) &&
+            attribute_follow::AddFollow(rig, rig.ClipOf(blend, 1), -ReferenceArm) &&
+            rig.PlayBlend(blend, 0.25f) && rig.UseBase(base));
+    CHECK(rig.FollowsPose());
+    REQUIRE(rig.Tick(0.5));
+    CHECK(rig.IsPose(0.0f, ArmOver(0.5f, 0.25f)) && rig.FollowsPose());
 }
 
 // 멈추면 바탕도 멈추고, 거꾸로 재생하면 뒤로 간다. 위치를 옮겨도 바탕은 그대로다.
