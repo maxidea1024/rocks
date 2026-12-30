@@ -1,5 +1,6 @@
 #include <NetBase/NetJobRunner.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <NetBase/NetMemory.h>
@@ -126,7 +127,7 @@ void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
 
     // count와 서로소인 걸음은 모든 번호를 한 번씩 지난다. 할당 없이 순서를 섞는다.
     RandomStream random(seed_, ++runs_);
-    const uint32 bound = static_cast<uint32>(math::Min(count, usize{0xFFFFFFFF}));
+    const uint32 bound = static_cast<uint32>(math::Min(count, usize{NumericLimits<uint32>::Max()}));
     usize step = usize{random.NextUInt32Below(bound)} + 1;
     while (GreatestCommonDivisor(step, count) != 1) {
         ++step;
