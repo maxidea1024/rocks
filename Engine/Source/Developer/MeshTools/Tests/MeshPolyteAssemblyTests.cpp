@@ -109,6 +109,62 @@ TEST(MeshPolyteAssembly_LimitsTheTriangles) {
     CHECK(built.limitedFallbackTriangles == 0);
 }
 
+// 오차를 목표로 줄인 결과가 이미 상한 아래면 상한이 정한 것이 아니다.
+TEST(MeshPolyteAssembly_ErrorTargetsAreNotLimited) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    constexpr uint32 Whole = part::PartTriangles * (Places + 1);
+    VirtualGeometrySettings settings;
+    settings.enabled = true;
+    settings.fallbackTarget = VirtualGeometryFallbackTarget::RelativeError;
+    settings.fallbackRelativeError = 1.0f;
+    MeshPolyteBuild built(scene.allocator);
+    StaticMeshBuildResult expanded(scene.allocator);
+    MeshAssemblyShapeInput input = scene.Input();
+    REQUIRE(BuildAssemblyMeshPolyte(input, settings, nullptr, nullptr, built, expanded));
+    REQUIRE(built.issue == PolyteCookIssue::None && built.hasFallback);
+    const uint32 wanted = Triangles(built.fallback);
+    REQUIRE(wanted != 0 && wanted + 2 < Whole);
+    CHECK(built.limitedFallbackTriangles == 0);
+
+    // 상한은 원본보다 작지만 오차가 정한 수보다 크다.
+    input.maxTriangles = (wanted + Whole) / 2;
+    REQUIRE(BuildAssemblyMeshPolyte(input, settings, nullptr, nullptr, built, expanded));
+    CHECK(Triangles(built.fallback) == wanted);
+    CHECK(built.limitedFallbackTriangles == 0);
+
+    // 오차가 정한 수보다 작은 상한은 알린다.
+    input.maxTriangles = wanted / 2;
+    REQUIRE(BuildAssemblyMeshPolyte(input, settings, nullptr, nullptr, built, expanded));
+    CHECK(Triangles(built.fallback) <= wanted / 2);
+    CHECK(built.limitedFallbackTriangles == Triangles(built.fallback));
+}
+
+// voxel은 계층에만 쓴다. 대체 메시와 펼친 메시는 넓이를 지키는 삼각형 계층의 것과 같다.
+TEST(MeshPolyteAssembly_VoxelsStayInTheHierarchy) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    MeshAssemblyShapeInput input = scene.Input();
+    input.maxTriangles = 200;
+    VirtualGeometrySettings settings = part::PercentSettings(0.01f);
+    settings.shapePreservation = VirtualGeometryShapePreservation::PreserveArea;
+    MeshPolyteBuild triangles(scene.allocator);
+    StaticMeshBuildResult trianglesExpanded(scene.allocator);
+    REQUIRE(
+        BuildAssemblyMeshPolyte(input, settings, nullptr, nullptr, triangles, trianglesExpanded));
+    REQUIRE(triangles.issue == PolyteCookIssue::None && triangles.hasFallback);
+
+    settings.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
+    settings.numRays = 1;
+    MeshPolyteBuild voxels(scene.allocator);
+    StaticMeshBuildResult voxelsExpanded(scene.allocator);
+    REQUIRE(BuildAssemblyMeshPolyte(input, settings, nullptr, nullptr, voxels, voxelsExpanded));
+    REQUIRE(voxels.issue == PolyteCookIssue::None && voxels.hasFallback);
+    CHECK(SameShape(voxels.fallback, triangles.fallback));
+    CHECK(voxels.fallbackError == triangles.fallbackError);
+    CHECK(SameShape(voxelsExpanded, trianglesExpanded));
+}
+
 TEST(MeshPolyteAssembly_RejectsWrongInput) {
     Scene scene;
     REQUIRE(scene.ready);

@@ -297,13 +297,13 @@ TEST(StaticMeshCookAssembly_BakesDisplacedParts) {
     const float heights[] = {1.0f, 1.0f, 1.0f, 1.0f};
     REQUIRE(!part.IsNull() && scene.MakeHeightTexture(95, 2, 2, heights) &&
             scene.Attach(scene.mesh, part, At(100.0)));
-    const auto displace = [&](int32 channel) noexcept {
-        return scene.EditMesh(part, [&](StaticMesh& value) noexcept {
+    const auto displace = [&](ObjectHandle target, int32 channel) noexcept {
+        return scene.EditMesh(target, [&](StaticMesh& value) noexcept {
             value.virtualGeometry.enabled = true;
             value.virtualGeometry.trimRelativeError = 0.02f;
             value.virtualGeometry.displacementUvChannel = channel;
             if (value.displacementMaps.IsEmpty() &&
-                !scene.editor->AddElement(scene.EditorAccess(), part, value.displacementMaps)) {
+                !scene.editor->AddElement(scene.EditorAccess(), target, value.displacementMaps)) {
                 return false;
             }
 
@@ -311,12 +311,12 @@ TEST(StaticMeshCookAssembly_BakesDisplacedParts) {
             map.magnitude = 5.0f;
             map.center = 0.0f;
             return scene.editor
-                ->SetElementReference(scene.EditorAccess(), part, value.displacementMaps, 0,
+                ->SetElementReference(scene.EditorAccess(), target, value.displacementMaps, 0,
                                       map.texture, scene.otherTexture)
                 .IsOk();
         });
     };
-    REQUIRE(displace(0));
+    REQUIRE(displace(part, 0));
     StaticMeshCookProcessor processor;
     CookOut out(scene.allocator);
     Loaded loaded;
@@ -324,7 +324,16 @@ TEST(StaticMeshCookAssembly_BakesDisplacedParts) {
     REQUIRE(mesh != nullptr);
     CHECK(SpansX(mesh->renderData.box, -50.0, 100.0 + PartRadius + 5.0));
 
-    REQUIRE(displace(3));
+    // 바탕 메시도 자기 높이 맵으로 민다.
+    REQUIRE(displace(scene.mesh, 0));
+    CookOut both(scene.allocator);
+    mesh = scene.CookRoot(processor, both, loaded);
+    REQUIRE(mesh != nullptr);
+    const Box<double>& box = mesh->renderData.box;
+    CHECK(Near(box.min.x, -55.0) && Near(box.max.x, 100.0 + PartRadius + 5.0));
+    CHECK(Near(box.min.y, -55.0) && Near(box.max.z, 55.0));
+
+    REQUIRE(displace(part, 3));
     CookOut wrong(scene.allocator);
     CHECK(!scene.Cook(processor, wrong, nullptr, false, &scene.opener));
     CHECK(wrong.failure.code == AssetDiagnosticCode::InvalidSetting &&
@@ -606,16 +615,21 @@ TEST(StaticMeshCookAssembly_RejectsWrongNesting) {
 
     CHECK(fails(103));
 
-    // 한 번씩 놓아도 16겹보다 깊으면 거절한다.
+    // 한 번씩 놓으면 쿠킹하는 메시와 맨 안 부품까지 16겹이 되고, 하나 더 깊으면 거절한다.
     REQUIRE(scene.Edit(clear));
     below = inner;
-    for (uint64 level = 0; level < 17; ++level) {
+    for (uint64 level = 0; level < 14; ++level) {
         const ObjectHandle next = scene.AddMesh(120 + level, 0.0f);
         REQUIRE(!next.IsNull() && scene.Attach(next, below, At(1.0)));
         below = next;
     }
 
     REQUIRE(scene.Attach(scene.mesh, below, At(100.0)));
+    CookOut deepest(scene.allocator);
+    CHECK(scene.Cook(processor, deepest, nullptr, false, &scene.opener));
+    const ObjectHandle over = scene.AddMesh(140, 0.0f);
+    REQUIRE(!over.IsNull() && scene.Attach(over, below, At(1.0)) && scene.Edit(clear) &&
+            scene.Attach(scene.mesh, over, At(100.0)));
     CookOut deep(scene.allocator);
     CHECK(!scene.Cook(processor, deep, nullptr, false, &scene.opener) &&
           deep.failure.code == AssetDiagnosticCode::InvalidSetting);
