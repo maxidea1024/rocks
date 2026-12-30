@@ -179,8 +179,9 @@ VirtualGeometrySettings WithoutVoxels(const VirtualGeometrySettings& settings) n
 Result<void> TakeMeshAssemblyWarnings(Span<const MeshAssemblyPartShape> parts,
                                       Span<const PolyteAttachment> attachments,
                                       const PolyteDag& dag, MeshPolyteBuild& out) noexcept {
+    // 뿌리가 cluster 하나면 더 합칠 것이 없다. 붙임 하나뿐인 메시가 그렇다.
     for (const PolyteAssemblyPart& part : dag.parts) {
-        if (part.unmergedAttachments == 0) {
+        if (part.unmergedAttachments == 0 || dag.rootClusters == 1) {
             continue;
         }
 

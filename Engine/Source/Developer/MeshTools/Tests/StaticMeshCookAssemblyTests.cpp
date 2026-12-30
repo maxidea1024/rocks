@@ -654,8 +654,10 @@ TEST(StaticMeshCookAssembly_CountsUnmergedPartsOfTheMesh) {
     StaticMeshBuildResult expanded(scene.allocator);
     REQUIRE(mesh_cook::BuildStaticMeshAssembly(context, scene.names, base, settings, {}, assembly,
                                                built, expanded));
-    REQUIRE(built.unmergedParts.Size() == 1);
-    CHECK(built.unmergedParts[0].part == 1 && built.unmergedParts[0].attachments == Count * 2);
+    // 큰 부품들이 줄지 않으므로 작은 공도 함께 묶일 이웃이 없어 남는다.
+    REQUIRE(built.unmergedParts.Size() == 2);
+    CHECK(built.unmergedParts[0].part == 0 && built.unmergedParts[0].attachments == 1);
+    CHECK(built.unmergedParts[1].part == 1 && built.unmergedParts[1].attachments == Count * 2);
 }
 
 namespace {
@@ -710,6 +712,8 @@ TEST(StaticMeshCookAssembly_WarningsSurviveTheNugget) {
         StaticMeshBuildResult expanded(scene.allocator);
         REQUIRE(mesh_cook::BuildStaticMeshAssembly(context, scene.names, base, settings, {},
                                                    assembly, built, expanded));
+        // 붙임 하나의 뿌리가 메시의 뿌리다. 더 합칠 것이 없으므로 경고하지 않는다.
+        CHECK(built.unmergedParts.IsEmpty() && built.rootClusters == 1);
         ContentHash key{};
         key.bytes[0] = 1;
         mesh_cook::PolyteCookQuery query;

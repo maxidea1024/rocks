@@ -270,7 +270,9 @@ TEST(SkeletalMeshCookAssembly_NeedsNoBaseMesh) {
         CookOut found(scene.allocator);
         REQUIRE(scene.Cook(processor, stored, nuggets.cache.Get()) &&
                 scene.Cook(processor, found, nuggets.cache.Get()));
-        CHECK(processor.PolyteBuilds() == 2 && SamePackage(out, stored) && SamePackage(out, found));
+        // 원본이 없는 LOD는 계층의 키를 바꾸지 않으므로, 두 번째에는 앞에서 저장한 계층을 찾는다.
+        CHECK(processor.PolyteBuilds() == lods && SamePackage(out, stored) &&
+              SamePackage(out, found));
         REQUIRE(scene.Edit([](SkeletalMesh& value) noexcept {
             value.sourceLods.Clear();
             return true;

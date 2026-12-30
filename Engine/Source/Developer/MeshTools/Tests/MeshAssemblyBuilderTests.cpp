@@ -144,10 +144,10 @@ TEST(MeshAssemblyBuilder_AddsAttachments) {
 
 namespace {
 
-// 장면의 메시 옆에 본 count개(사슬)와 슬롯 하나인 스킨 메시를 만든다.
+// 장면의 메시 아래에 본 count개(사슬)와 슬롯 하나인 스킨 메시를 만든다.
 ObjectHandle AddSkinned(AssemblyScene& scene, StringView name, uint32 count) noexcept {
-    auto made = scene.editor->NewObject<SkeletalMesh>(
-        scene.EditorAccess(), TypeIdOf<SkeletalMesh>(), scene.package.Handle(), name);
+    auto made = scene.editor->NewObject<SkeletalMesh>(scene.EditorAccess(),
+                                                      TypeIdOf<SkeletalMesh>(), scene.mesh, name);
     if (!made) {
         return ObjectHandle{};
     }
