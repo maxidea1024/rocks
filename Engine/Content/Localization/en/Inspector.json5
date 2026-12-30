@@ -176,6 +176,9 @@
     "Inspector.ComponentTree.True": {
       "source": "True"
     },
+    "Inspector.Duplicate.Failed": {
+      "source": "The selection could not be duplicated."
+    },
     "Inspector.Gallery.GlowName": {
       "source": "Glow"
     },
