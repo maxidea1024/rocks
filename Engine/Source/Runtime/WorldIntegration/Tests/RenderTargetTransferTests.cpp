@@ -577,6 +577,16 @@ TEST(WorldIntegration_RenderTargetReadsEndWithoutNotices) {
     CHECK(lost && finished);
 }
 
+// 읽기가 끝났다는 통지의 수다. 텍스처를 만든 통지 같은 다른 것은 세지 않는다.
+usize CountReadNotices(Span<const render::RenderNotice> notices) noexcept {
+    usize count = 0;
+    for (const render::RenderNotice& notice : notices) {
+        count += notice.kind == render::RenderNoticeKind::ReadbackReady ? 1u : 0u;
+    }
+
+    return count;
+}
+
 // 붙잡아 둔 읽기는 PostHeld를 부를 때까지 올리지 않는다. 그 전에 텍스처를 놓으면 StaleHandle이다.
 TEST(WorldIntegration_RenderTargetReadsHeld) {
     SystemAllocator system;
@@ -591,7 +601,7 @@ TEST(WorldIntegration_RenderTargetReadsHeld) {
     REQUIRE(rig.Drain());
     Array<render::RenderNotice> notices(system);
     REQUIRE(rig.lane.Notices().TakeAll(notices));
-    CHECK(notices.IsEmpty());
+    CHECK(CountReadNotices(notices.View()) == 0);
     CHECK(rig.reads.Check(held.Value()).Error() == ErrorCode::NotReady);
     CHECK(rig.reads.Take(held.Value()).Error() == ErrorCode::NotReady);
 
@@ -604,7 +614,7 @@ TEST(WorldIntegration_RenderTargetReadsHeld) {
     CHECK(rig.reads.Take(stale.Value()).Error() == ErrorCode::StaleHandle);
     REQUIRE(rig.Drain());
     REQUIRE(rig.lane.Notices().TakeAll(notices));
-    CHECK(notices.Size() == 1);
+    CHECK(CountReadNotices(notices.View()) == 1);
     rig.reads.HandleNotices(notices.View());
     // 보기만 하면 결과가 남는다.
     CHECK((rig.reads.Check(held.Value()) && rig.reads.Check(held.Value())));
