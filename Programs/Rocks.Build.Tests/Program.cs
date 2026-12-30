@@ -158,6 +158,9 @@ try
             case "action-order":
                 await ActionOrderTests.RunAsync(request, root, Pass);
                 break;
+            case "record-checkpoints":
+                await RecordCheckpointTests.RunAsync(request, root, Pass);
+                break;
             case "publish":
                 await ExecutorCleanupTests.RunAsync(request, root);
                 Pass("action output publishing, cleanup and cancellation");
@@ -196,7 +199,7 @@ try
                 break;
             default:
                 throw new ArgumentException(
-                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
+                    $"Unknown test group '{group}'. Groups: core, dependency, step-records, unity, pch, dynamic, module-table, modular, buildinfo, ispc, plugins, ownership, action-order, record-checkpoints, publish, c-language, target-kinds, descriptors, unity-profile, windows-headers, ide-plan, android-package, ios-package.");
         }
 
         if (!coreOnly)
@@ -433,6 +436,7 @@ try
         await ModularManifestTests.RunAsync(request, root, Pass);
         await IncludeOwnershipTests.RunAsync(request, root, Pass);
         await ActionOrderTests.RunAsync(request, root, Pass);
+        await RecordCheckpointTests.RunAsync(request, root, Pass);
         await TargetKindTests.RunAsync(request, root, repository, Pass);
         ModuleTypeTests.Run(request, Pass);
 

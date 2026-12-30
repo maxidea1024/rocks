@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -152,8 +153,17 @@ internal sealed class IncrementalStore
 
     public void Forget(string id) => actions.TryRemove(id, out _);
 
-    public void Save() => AtomicFiles.Write(path, JsonSerializer.Serialize(new CachedIndex(Format, actions.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-        .ToDictionary(pair => pair.Key, pair => pair.Value)), new JsonSerializerOptions { WriteIndented = true }));
+    /// <summary>지금까지의 기록을 떠 둔 것이다. 액션이 도는 중에 불러도 된다.</summary>
+    public FrozenDictionary<string, CachedAction> Snapshot() => actions.ToFrozenDictionary(StringComparer.Ordinal);
+
+    /// <summary>이 액션의 지금 기록이 떠 둔 그 기록인가다(그 뒤에 다시 돌았으면 거짓이다).</summary>
+    public bool Holds(string id, CachedAction record) => actions.TryGetValue(id, out CachedAction? current) && ReferenceEquals(current, record);
+
+    public void Save() => Save(Snapshot());
+
+    /// <summary>떠 둔 기록만 파일에 쓴다(<see cref="RecordCheckpoints"/> — 그 뒤에 끝난 액션은 아직 확인되지 않았다).</summary>
+    public void Save(IReadOnlyDictionary<string, CachedAction> records) => AtomicFiles.Write(path, JsonSerializer.Serialize(new CachedIndex(Format,
+        records.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => pair.Value)), new JsonSerializerOptions { WriteIndented = true }));
 }
 
 internal static class AtomicFiles
@@ -320,12 +330,13 @@ internal static class Fingerprints
     // memo가 있으면 디렉터리 열거와 원본 byte digest를 그 메모에서 가져온다(BuildInfo Prepare가 읽은 값 — 첫 InputSnapshot).
     // skip이 참인 파일은 열거 결과에서 뺀다(<out>/BuildInfo — Prepare만 잠금 아래에서 쓰는 생성 파일).
     public static string Paths(IEnumerable<string> paths, bool headersOnly = false, string? exclude = null, string? buildRoot = null,
-        FileDigests? memo = null, Func<string, bool>? skip = null)
+        FileDigests? memo = null, Func<string, bool>? skip = null, CancellationToken cancellationToken = default)
     {
         var files = new SortedSet<string>(NativeToolchains.PathComparer);
         var tokens = new List<string>();
         foreach (string path in paths.Distinct(NativeToolchains.PathComparer))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             tokens.Add(path);
             if (File.Exists(path))
             {
@@ -349,6 +360,7 @@ internal static class Fingerprints
 
         foreach (string file in files)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             tokens.Add(file);
             tokens.Add(memo?.Raw(file) ?? FileHash(file));
         }
