@@ -178,7 +178,8 @@ struct ComponentScene : rig_test::RigScene {
         }
 
         world = Move(made.Value());
-        if (!world->Initialize() || (kind == WorldKind::Game && !world->BeginPlay())) {
+        const bool isPlaying = kind == WorldKind::Game && !waitsToPlay;
+        if (!world->Initialize() || (isPlaying && !world->BeginPlay())) {
             return false;
         }
 
@@ -340,6 +341,8 @@ struct ComponentScene : rig_test::RigScene {
     bool isRegistered = false;
     // Start 전에 켜면 World에 디버그 표시도 둔다.
     bool showsDebug = false;
+    // Start 전에 켜면 World가 플레이를 시작하지 않는다. 준비한 뒤 World::BeginPlay를 부른다.
+    bool waitsToPlay = false;
 };
 
 } // namespace rocks::test::control_rig_component_fixture
