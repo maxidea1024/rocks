@@ -125,6 +125,7 @@ UiLaneRenderer::UpdateWindowOutput(UiWindowSurfaceId id, graphics::Device& devic
         return ColorSpaceResult::Failure(ErrorCode::NotReady);
     }
 
+    ReleaseUnfinishedPair(*window, device);
     graphics::SwapChainColorSpace wanted = graphics::SwapChainColorSpace::Srgb;
     if (hdrOutput_.enabled) {
         QueryWindowDisplay(*window, device);
@@ -144,6 +145,7 @@ UiLaneRenderer::UpdateWindowOutput(UiWindowSurfaceId id, graphics::Device& devic
 
     if (wanted != window->colorSpace) {
         auto changed = device.SetSwapChainColorSpace(window->swapChain, wanted);
+        window->needsRebuild = window->needsRebuild || !changed;
         if (!changed && wanted != graphics::SwapChainColorSpace::Srgb) {
             window->hdrRefused = true;
             Log::Warning(LogUiHdrWindow,
@@ -158,6 +160,7 @@ UiLaneRenderer::UpdateWindowOutput(UiWindowSurfaceId id, graphics::Device& devic
         }
 
         if (!changed) {
+            window->needsRebuild = true;
             return ColorSpaceResult::Failure(changed.Error());
         }
 
@@ -233,7 +236,7 @@ UiLaneRenderer::AddBackdropComposite(render::RenderGraph& graph, graphics::Devic
 Result<void> UiLaneRenderer::AddWindowComposite(render::RenderGraph& graph,
                                                 graphics::Device& device, UiWindowSurfaceId id,
                                                 const UiWindowLayers& layers) noexcept {
-    const WindowSurface* window = FindWindow(id);
+    WindowSurface* window = FindWindow(id);
     if (window == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
@@ -249,15 +252,37 @@ Result<void> UiLaneRenderer::AddWindowComposite(render::RenderGraph& graph,
     inputs.height = window->height;
     inputs.settings = hdrOutput_;
     inputs.colorVision = colorVision_;
-    if (!layers.capture.IsNull()) {
+    const auto addCapture = [&](render::GraphTexture target, render::GraphTexture scene) noexcept {
         UiHdrCompositeInputs capture = inputs;
-        capture.target = layers.capture;
+        capture.scene = scene;
+        capture.target = target;
         capture.format = LayerFormat;
-        if (auto added = hdrComposite_.AddPass(graph, device, *shaders_, capture); !added) {
-            return added;
+        auto added = hdrComposite_.AddPass(graph, device, *shaders_, capture);
+        if (added) {
+            ++stats_.passesRecorded;
         }
 
-        ++stats_.passesRecorded;
+        return added;
+    };
+    if (!layers.capture.IsNull()) {
+        if (auto added = addCapture(layers.capture, layers.scene); !added) {
+            return added;
+        }
+    }
+
+    if (!layers.generatedCapture.IsNull() && !layers.generated.IsNull()) {
+        if (auto added = addCapture(layers.generatedCapture, layers.generated); !added) {
+            return added;
+        }
+    }
+
+    if (window->presentMode == graphics::SwapChainPresentMode::Paced) {
+        auto added = AddPacedComposite(graph, device, *window, inputs, layers);
+        if (added) {
+            ++stats_.windowComposites;
+        }
+
+        return added;
     }
 
     inputs.swapChain = window->swapChain;
@@ -279,6 +304,7 @@ void UiLaneRenderer::RetireHdrComposite(graphics::Device& device) noexcept {
     for (WindowSurface& window : windows_) {
         window.displayStale = true;
         window.hdrRefused = false;
+        window.pacedRefused = false;
     }
 }
 

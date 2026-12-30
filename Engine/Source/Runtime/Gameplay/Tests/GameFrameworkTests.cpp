@@ -600,6 +600,53 @@ TEST(GameFramework_FindPlayerStartRule) {
     CHECK(find("").IsNull());
 }
 
+// 19.2절 ERD267: PlayerStart는 다 깨어나야 목록에 들고 정리되면 빠진다. 목록에 있어도 파괴를 요청한
+// 것은 고르지 않는다. 다른 Actor는 들지 않는다.
+TEST(GameFramework_PlayerStartListFollowsLifetime) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.Current();
+    GameplayWorldSubsystem* gameplay = fixture.Gameplay();
+    REQUIRE(gameplay != nullptr);
+    auto find = [&]() noexcept {
+        return world
+            .With<GameDirector>(gameplay->Director(),
+                                [](GameDirector& value) noexcept {
+                                    return value.FindPlayerStart(ObjectHandle{}, StringView());
+                                })
+            .Value();
+    };
+    CHECK(gameplay->PlayerStarts().IsEmpty());
+    REQUIRE(world.SpawnActor<RecordingActor>());
+    CHECK(gameplay->PlayerStarts().IsEmpty());
+
+    // 지연 Spawn은 끝나야 든다. 순번은 먼저 Spawn한 쪽이 작다.
+    auto deferred = world.SpawnActorDeferred<PlayerStart>();
+    REQUIRE(deferred);
+    const ObjectHandle later = SpawnPlayerStart(world, "later", Transform::Identity());
+    REQUIRE(!later.IsNull());
+    CHECK(gameplay->PlayerStarts().Size() == 1 && gameplay->PlayerStarts()[0] == later);
+    CHECK(find() == later);
+    REQUIRE(world.FinishSpawning(deferred.Value()));
+    CHECK(gameplay->PlayerStarts().Size() == 2);
+    CHECK(find() == deferred.Value());
+
+    REQUIRE(world.DestroyActor(deferred.Value()));
+    CHECK(find() == later);
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(gameplay->PlayerStarts().Size() == 1 && gameplay->PlayerStarts()[0] == later);
+    REQUIRE(world.DestroyActor(later));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(gameplay->PlayerStarts().IsEmpty() && find().IsNull());
+
+    // 끝나지 않은 채 파괴된 것은 든 적이 없다.
+    auto dropped = world.SpawnActorDeferred<PlayerStart>();
+    REQUIRE(dropped);
+    REQUIRE(world.DestroyActor(dropped.Value()));
+    REQUIRE(fixture.engine->RunFrame());
+    CHECK(gameplay->PlayerStarts().IsEmpty());
+}
+
 TEST(GameFramework_FindMapOptionParsesKeysCaseInsensitively) {
     StringView value;
     CHECK(FindMapOption("Arena?start=North?Rounds=3?listen", "rounds", value) &&

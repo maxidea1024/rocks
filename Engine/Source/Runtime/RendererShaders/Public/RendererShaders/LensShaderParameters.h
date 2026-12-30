@@ -66,7 +66,7 @@ struct alignas(16) LensFlareBlurParameters {
 
 ROCKS_SHADER_PARAMETERS(Name = "LensFlareBlurRoot", RootConstants)
 struct alignas(16) LensFlareBlurConstants {
-    // 입력(= 출력) 폭·높이, 0, 0이다.
+    // 입력(= 출력) 폭·높이, 사각형 하나로 묶는 칸의 변(texel, 1 이상), 한 줄의 칸 수다.
     shader::ShaderInt4 flareBlurSize;
     // 보케 폭(픽셀), 문턱(r + g + b), 색 배율, 보케 텍스처의 밉이다.
     shader::ShaderFloat4 flareBlurShape;

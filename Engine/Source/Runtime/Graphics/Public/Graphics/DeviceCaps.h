@@ -243,6 +243,10 @@ struct DeviceFeatures {
     // WindowsD3D12Device.cpp와 같은 판정, 장치를 만들 때 한 번 본다). Vulkan·OpenGL ES는 surface
     // 질의 전에는 알 수 없어 거짓이다(스왑체인 HDR 단계에서 surface별로 판정한다).
     bool hdrOutput = false;
+    // 표시 queue를 따로 두고 한 그리기에서 두 프레임을 간격을 맞춰 내보낼 수
+    // 있다(Device::SetSwapChainPresentMode, Renderer 57.6절 — 프레임 생성). D3D12는 참이다. 다른
+    // backend는 거짓이고 그 함수들은 Unsupported다.
+    bool pacedPresent = false;
     // 분리 전이(CommandContext::BeginTransitions·EndTransitions)를 GPU에서 따로 실행한다(Vulkan
     // VK_KHR_synchronization2 event, UE r.Vulkan.AllowSplitBarriers). 거짓이면 backend가 end
     // 지점에서 한 번에 낮춘다(D3D12는 UE처럼 native split barrier를 쓰지 않는다, D3D11·OpenGL ES는

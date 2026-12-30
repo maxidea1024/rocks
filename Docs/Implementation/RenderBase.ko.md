@@ -9,7 +9,7 @@
 - 스레드 안전 fence API: `LastSubmittedFence`·`IsFenceComplete`·`WaitFence`·`NotifyFence`·`IsLost`. 공용 구현은 `Graphics/FenceTimeline.h`이며 backend마다 관찰 스레드 하나가 제출을 순서대로 기다려 완료를 게시한다(D3D12: fence 이벤트, OpenGL: 공유 context의 `glClientWaitSync`).
 - 장치 손실: D3D12는 present·signal 실패의 device removed와 fence 완료 값 `UINT64_MAX`, OpenGL은 sync 대기 실패로 감지한다. 기다리던 대기·통지는 `Destroyed`로 깨어나고 `BeginFrame`·`EndFrame`도 `Destroyed`다(Core에 장치 손실 전용 오류 코드가 없어 `Destroyed`를 쓴다).
 - Core 작업 이벤트 연결: `Graphics/GpuFenceEvent.h`의 `TrySubmitFenceEvent`(Task/AsyncIoEvent.h와 같은 방식).
-- D3D12는 고정 프레임 2개 대신 기록 저장소(command allocator) pool을 쓴다(끝난 제출의 저장소 재사용, 상한 `MaxCommandAllocators` = 8). 프레임 수 제한은 렌더 lane 프레임 slot이 한다.
+- D3D12는 고정 프레임 2개 대신 기록 저장소(command allocator) pool을 쓴다(끝난 제출의 저장소 재사용, 상한 `MaxCommandAllocators` = 512, 정상 실행은 닿지 않음, 닿으면 Warning). 프레임 수 제한은 렌더 lane 프레임 slot이 한다.
 - `RenderResourceLease`는 RG1에서 `RenderHandleTable`에 두었다(10절). 장치 수준에는 lease가 없고, 소유 스레드의 기록 중 프레임이 그 프레임에서 쓰는 자원을 암묵적으로 붙잡는다. 호출자가 주는 last-use 하한(계획 11.2절 `Retire(handle, lastUse)`)은 단일 queue에서 내부 집계보다 늦을 수 없어 받지 않는다.
 
 ## 2. 장치 스레드 모델·소유권 이관(GX11·GX10)

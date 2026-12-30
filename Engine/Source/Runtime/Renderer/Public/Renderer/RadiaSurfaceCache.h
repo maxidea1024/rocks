@@ -68,9 +68,10 @@ struct RadiaCaptureBudget {
     // 바뀌지 않은 페이지를 오래된 순서로 다시 찍는 한도다.
     uint32 refreshPages = 37;
     uint64 refreshTexels = 0;
-    // 고해상도 페이지를 이만큼의 프레임 동안 쓰지 않으면 버린다(1 이상).
+    // 고해상도 페이지를 이만큼의 프레임 동안 원하지도 읽지도 않으면 버린다(1 이상).
     uint32 keepUnusedFrames = 256;
-    // 새 고해상도 페이지의 자리를 비우려고, 이만큼 쓰지 않은 고해상도 페이지를 버린다.
+    // 새 고해상도 페이지의 자리를 비우려고, 이만큼 원하지 않은 고해상도 페이지를 버린다. 읽고 있는
+    // 페이지도 버린다.
     uint32 reuseUnusedFrames = RadiaDetailEvictionAge;
 };
 
@@ -99,9 +100,10 @@ struct RadiaSurfacePage {
     uint32 sampleY = 0;
     uint32 sampleLevelX = 0;
     uint32 sampleLevelY = 0;
-    // 마지막으로 찍은 프레임과, 고해상도 페이지를 마지막으로 쓴 프레임이다.
+    // 마지막으로 찍은 프레임과, 고해상도 페이지를 마지막으로 원한 프레임, 읽은 프레임이다.
     uint64 capturedFrame = 0;
     uint64 usedFrame = 0;
+    uint64 readFrame = 0;
 };
 
 // Radia surface cache의 자리 배정이다(Docs/Design/Renderer 37.5f절 3.3 — UE
@@ -157,8 +159,13 @@ public:
     void Invalidate(uint32 card) noexcept;
     // 마지막 Process가 찍지 않은 페이지를 모두 다시 찍는다(atlas의 내용을 잃었을 때).
     void InvalidateKept() noexcept;
-    // 고해상도 페이지를 썼다고 적는다. 자리가 없거나 늘 있는 페이지면 아무것도 하지 않는다.
+    // 화면이 고해상도 페이지를 원했다고 적는다. 자리가 없거나 늘 있는 페이지면 아무것도 하지
+    // 않는다.
     void Touch(uint32 page, uint64 frame) noexcept;
+    // 화면이 고해상도 페이지를 읽었다고 적는다. 원한 단계가 더 거칠어도 읽는 것은 가장 고운
+    // 페이지다. 묵어서 버려지지는 않지만, 자리가 모자라면 원한 지 오래된 순서로 버려진다. 자리가
+    // 없거나 늘 있는 페이지면 아무것도 하지 않는다.
+    void MarkRead(uint32 page, uint64 frame) noexcept;
 
     // 한 프레임을 진행한다: 요청(앞의 것이 먼저, 카드마다 단계 요청은 하나까지), 쓰지 않은 페이지
     // 버리기, 다시 찍기, 오래된 페이지의 갱신. frame은 부를 때마다 커진다.
@@ -285,9 +292,13 @@ private:
     Result<uint32> KeepBaseLevel(const Card& card) noexcept;
     // 페이지를 다시 찍을 목록에 넣는다. 자리가 없거나 이미 있으면 아무것도 하지 않는다.
     void InvalidatePage(uint32 page) noexcept;
-    // 가장 오래 쓰지 않은 고해상도 페이지가 age 프레임 넘게 묵었으면 버린다. 버릴 것이 없으면
+    // 고해상도 페이지를 버린다.
+    Result<void> DropPage(uint32 page) noexcept;
+    // 가장 오래 원하지 않은 고해상도 페이지가 age 프레임 넘게 묵었으면 버린다. 버릴 것이 없으면
     // 거짓이다.
     Result<bool> EvictOldest(uint32 age, uint64 frame) noexcept;
+    // age 프레임 동안 원하지도 읽지도 않은 고해상도 페이지를 모두 버린다.
+    Result<void> DropUnused(uint32 age, uint64 frame) noexcept;
     Result<void> TouchCard(uint32 card) noexcept;
     // 빈 단계를 없애고, 자리가 없는 페이지가 거친 단계를 가리키게 한다.
     Result<void> UpdateHierarchy(uint32 card) noexcept;
@@ -298,7 +309,7 @@ private:
     ElementRangeAllocator pageRanges_;
     Array<Card> cards_;
     Array<RadiaSurfacePage> pages_;
-    // 자리를 가진 페이지(찍은 지 오래된 순서), 고해상도 페이지(쓴 지 오래된 순서), 다시 찍을
+    // 자리를 가진 페이지(찍은 지 오래된 순서), 고해상도 페이지(원한 지 오래된 순서), 다시 찍을
     // 페이지다.
     LinkedIndexList captured_;
     LinkedIndexList detail_;

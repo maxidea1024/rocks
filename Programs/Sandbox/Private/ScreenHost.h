@@ -47,7 +47,8 @@ class WorldWidgetSubsystem;
 // hook 다섯을 lane 종료 단계에 잇는다(5.5절).
 //
 // 사용 예(창 모드 엔진 호스트):
-//   auto device = screen::CreateScreenDevice(allocator, screen::ScreenBackend::D3D12, false);
+//   auto device = screen::CreateScreenDevice(allocator, screen::ScreenBackend::D3D12,
+//                                            screen::ScreenValidation::Off);
 //   screen::ScreenHost host(allocator, *device.Value(), shaders::Host(),
 //                           render::RendererStartupSettingsFromCVars());
 //   host.EnableOverlay();
@@ -63,13 +64,15 @@ using namespace rocks;
 enum class ScreenBackend : uint8 {
     Auto,
     D3D12,
+    // D3D12의 소프트웨어 장치(WARP)다. 아주 느리지만 GPU가 못 하는 기능(광선 추적)도 그린다.
+    D3D12Warp,
     D3D11,
     Vulkan,
     OpenGL,
     Metal
 };
 
-// --graphics= 값(auto·d3d12·d3d11·vulkan·opengl·metal)을 푼다. 모르는 이름이면 false다.
+// --graphics= 값(auto·d3d12·d3d12-warp·d3d11·vulkan·opengl·metal)을 푼다. 모르는 이름이면 false다.
 bool ParseScreenBackend(StringView text, ScreenBackend& backend) noexcept;
 
 const char* ScreenBackendName(ScreenBackend backend) noexcept;
@@ -103,11 +106,21 @@ inline constexpr char ScreenPathCutLog[] = "Camera path cut applied";
 // --camera-path 값(rotate·fast·cut·cut-reference)을 푼다. 모르는 이름이면 false다.
 bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept;
 
+// 화면 장치의 API 검증이다.
+enum class ScreenValidation : uint8 {
+    Off,
+    // API 검증 계층(`--graphics-validation`)이다.
+    Api,
+    // 검증 계층에 D3D12의 GPU 기반 검증을 더한다(`--gpu-validation`, 아주 느리다). 다른
+    // backend는 Api와 같다.
+    Gpu
+};
+
 // 장치를 만든다(Auto는 위 순서로 시도). 실패는 Warning(생성 보고의 단계·원인)과 그 오류다.
 // vulkanExtensions는 플러그인이 요청한 Vulkan 확장(호스트 서비스 — Renderer 50.7절 UP3a2, null이면
 // 없음)이다.
 Result<UniquePtr<graphics::Device>>
-CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
+CreateScreenDevice(Allocator& allocator, ScreenBackend backend, ScreenValidation validation,
                    const graphics::VulkanExtensionRequests* vulkanExtensions = nullptr) noexcept;
 
 // order(쿠킹 매니페스트의 graphicsBackends 순서 — ShaderSystem 16.1절 SSD48, 미리보기 backend는
@@ -115,7 +128,7 @@ CreateScreenDevice(Allocator& allocator, ScreenBackend backend, bool validation,
 // 장치를 만든다. Metal 등 이 실행 파일이 만들지 않는 backend는 건너뛴다. 모두 실패하면 마지막 오류
 // (없으면 Unsupported)다.
 Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(
-    Allocator& allocator, Span<const graphics::Backend> order, bool validation,
+    Allocator& allocator, Span<const graphics::Backend> order, ScreenValidation validation,
     const graphics::VulkanExtensionRequests* vulkanExtensions = nullptr) noexcept;
 
 // 엔진 셰이더를 열 원천(쿠킹 라이브러리 원천이나 공급자)이 있는가. 없으면(Release·Android) 렌더
@@ -273,6 +286,23 @@ public:
     // 수직 동기화를 바꾼다. 창 표면을 다시 만든다(지금까지 낸 프레임이 끝나기를 기다린다). Start
     // 전이거나 표면이 없으면 다음에 만드는 표면부터 적용된다.
     void SetVerticalSync(bool enabled) noexcept;
+
+    // 창의 버퍼가 셋인가다(기본 참, 거짓이면 둘이다). Vulkan은 이 값과 상관없이 셋을 요청한다.
+    bool TripleBuffer() const noexcept {
+        return tripleBuffer_;
+    }
+
+    // 버퍼 수를 바꾼다. 창 표면을 다시 만드는 규칙은 SetVerticalSync와 같다.
+    void SetTripleBuffer(bool enabled) noexcept;
+
+    // GPU가 아직 끝내지 않은 프레임을 몇 개까지 두는가다(기본 2).
+    uint32 FramesInFlight() const noexcept {
+        return framesInFlight_;
+    }
+
+    // 그 수를 2나 3으로 바꾼다. 다음 프레임부터 적용되고 창 표면은 그대로다. 범위 밖이면 가까운
+    // 값으로 맞춘다.
+    void SetFramesInFlight(uint32 count) noexcept;
 
     // 마지막으로 낸 프레임에서 장면을 그린 크기다. 장면이 없었으면 0이다.
     IntVec2 SceneRenderSize() const noexcept {
@@ -631,6 +661,8 @@ private:
     uint32 captureSlot_ = 0;
     IntVec2 sceneRenderSize_{};
     bool verticalSync_ = graphics::SwapChainDesc{}.vsync;
+    bool tripleBuffer_ = true;
+    uint32 framesInFlight_ = render::DefaultFrameSlots;
     uint32 width_ = 0;
     uint32 height_ = 0;
     uint64 submitted_ = 0;

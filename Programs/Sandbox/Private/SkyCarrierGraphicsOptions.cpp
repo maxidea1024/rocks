@@ -77,6 +77,12 @@ constexpr Choice WindowSizes[] = {
     {"2560 x 1440", "window.size=2560x1440"}, {"3440 x 1440", "window.size=3440x1440"},
     {"3840 x 2160", "window.size=3840x2160"}};
 constexpr Choice VerticalSync[] = {{"Off", "window.vsync=0"}, {"On", "window.vsync=1"}};
+// 셋이면 화면에 나갈 차례를 기다리는 그림이 있어도 다음 그림을 그린다.
+constexpr Choice TripleBuffering[] = {{"Off", "window.triple_buffer=0"},
+                                      {"On", "window.triple_buffer=1"}};
+// GPU가 아직 끝내지 않은 프레임의 수다(RenderBase 5.3절).
+constexpr Choice PreRenderedFrames[] = {{"2", "window.frames_in_flight=2"},
+                                        {"3", "window.frames_in_flight=3"}};
 constexpr Choice FrameLimits[] = {
     {"30", "window.frame_limit=30"},   {"60", "window.frame_limit=60"},
     {"120", "window.frame_limit=120"}, {"144", "window.frame_limit=144"},
@@ -133,10 +139,17 @@ constexpr Choice AntiAliasing[] = {
     {"TSR", "render.anti_aliasing.method=4 render.temporal_upscaler=0"},
     {"NVIDIA DLAA",
      "render.anti_aliasing.method=4 render.temporal_upscaler=2 render.upscaler_quality=1"},
-    {"AMD FSR Native",
-     "render.anti_aliasing.method=4 render.temporal_upscaler=1 render.upscaler_quality=1"},
-    {"Intel XeSS Native",
-     "render.anti_aliasing.method=4 render.temporal_upscaler=3 render.upscaler_quality=1"}};
+    {"AMD FSR Native AA",
+     "render.anti_aliasing.method=4 render.temporal_upscaler=1 render.upscaler_quality=1", "", "",
+     "AMD FSR Native"},
+    {"Intel XeSS Native AA",
+     "render.anti_aliasing.method=4 render.temporal_upscaler=3 render.upscaler_quality=1", "", "",
+     "Intel XeSS Native"}};
+// 글자는 NVIDIA가 붙인 모델의 이름이다. L과 M은 RTX 20·30에서 부담이 크다.
+constexpr Choice DlssModels[] = {{"Auto (Recommended)", "render.dlss.model=0"},
+                                 {"DLSS 4 (K)", "render.dlss.model=1"},
+                                 {"DLSS 4.5 (M)", "render.dlss.model=3"},
+                                 {"DLSS 4.5 (L)", "render.dlss.model=2"}};
 constexpr Choice SmaaQualities[] = {{"Low", "render.smaa.quality=0"},
                                     {"Medium", "render.smaa.quality=1"},
                                     {"High", "render.smaa.quality=2"},
@@ -165,7 +178,8 @@ constexpr Choice GlobalIllumination[] = {
      "post.gi=1 render.voxel_gi.integration_mode=2 render.voxel_gi.relight_budget=64 "
      "render.voxel_gi.directional=1",
      DiffuseCompanions},
-    {"Radia", "post.gi=2"}};
+    {"Radia", "post.gi=2"},
+    {"Ray Traced (Experimental)", "post.gi=3"}};
 constexpr Choice RadiaQualities[] = {{"Low", "quality.global_illumination=1"},
                                      {"Medium", "quality.global_illumination=2"},
                                      {"High", "quality.global_illumination=3"},
@@ -193,7 +207,8 @@ constexpr Choice Reflections[] = {
     {"Screen Ultra", "post.reflections=1 render.ssr.quality=4"},
     {"Radia Medium", "post.reflections=2 quality.reflections=2", "", "post.gi=2"},
     {"Radia High", "post.reflections=2 quality.reflections=3", "", "post.gi=2"},
-    {"Radia Cinematic", "post.reflections=2 quality.reflections=4", "", "post.gi=2"}};
+    {"Radia Cinematic", "post.reflections=2 quality.reflections=4", "", "post.gi=2"},
+    {"Ray Traced (Experimental)", "post.reflections=3"}};
 constexpr Choice AmbientOcclusion[] = {{"Off", "post.ao=0"},
                                        {"50 %", "post.ao=0.35"},
                                        {"100 %", "post.ao=0.7"},
@@ -219,6 +234,40 @@ constexpr Choice ShadowDistances[] = {{"50 %", "render.shadow.distance_scale=0.5
                                       {"200 %", "render.shadow.distance_scale=2"}};
 constexpr Choice ContactShadows[] = {{"Off", "render.contact_shadows=0"},
                                      {"On", "render.contact_shadows=1"}};
+
+// 광선이다. Default는 장면(후처리 볼륨이나 광원)이 정한 값을 쓴다.
+constexpr Choice RayTracedShadows[] = {{"Off", "render.ray_shadows.enabled=false"},
+                                       {"On (Experimental)", "render.ray_shadows.enabled=true"}};
+constexpr Choice ShadowRays[] = {
+    {"Default", "render.ray_shadows.samples=-1"}, {"1", "render.ray_shadows.samples=1"},
+    {"2", "render.ray_shadows.samples=2"},        {"4", "render.ray_shadows.samples=4"},
+    {"8", "render.ray_shadows.samples=8"},        {"16", "render.ray_shadows.samples=16"}};
+constexpr Choice ShadowNoiseFilter[] = {{"Off", "render.ray_shadows.denoiser.enabled=false"},
+                                        {"On", "render.ray_shadows.denoiser.enabled=true"}};
+constexpr Choice ReflectionDetails[] = {
+    {"Half Resolution", "render.radia.reflection.downsample=2"},
+    {"Full Resolution", "render.radia.reflection.downsample=1"}};
+constexpr Choice ReflectionBounces[] = {{"Default", "render.radia.reflection.max_bounces=0"},
+                                        {"1", "render.radia.reflection.max_bounces=1"},
+                                        {"2", "render.radia.reflection.max_bounces=2"},
+                                        {"4", "render.radia.reflection.max_bounces=4"},
+                                        {"8", "render.radia.reflection.max_bounces=8"}};
+constexpr Choice RayTracedDetails[] = {{"Half Resolution", "render.ray_traced_gi.downsample=2"},
+                                       {"Full Resolution", "render.ray_traced_gi.downsample=1"}};
+constexpr Choice RayTracedBounces[] = {{"Default", "render.ray_traced_gi.max_bounces=-1"},
+                                       {"1", "render.ray_traced_gi.max_bounces=1"},
+                                       {"2", "render.ray_traced_gi.max_bounces=2"},
+                                       {"3", "render.ray_traced_gi.max_bounces=3"},
+                                       {"4", "render.ray_traced_gi.max_bounces=4"},
+                                       {"8", "render.ray_traced_gi.max_bounces=8"}};
+constexpr Choice RayTracedNoiseFilter[] = {{"Off", "render.ray_traced_gi.filter=false"},
+                                           {"On", "render.ray_traced_gi.filter=true"}};
+constexpr Choice RadiaRays[] = {{"Distance Fields", "render.radia.hardware_ray_tracing=false"},
+                                {"Hardware", "render.radia.hardware_ray_tracing=true"}};
+constexpr Choice RadiaHitLighting[] = {
+    {"Surface Cache", "render.radia.hardware_ray_tracing.lighting_mode=0"},
+    {"Reflections", "render.radia.hardware_ray_tracing.lighting_mode=2"},
+    {"Light and Reflections", "render.radia.hardware_ray_tracing.lighting_mode=1"}};
 
 // 하늘이다.
 constexpr Choice Clouds[] = {{"Off", "render.volumetric_cloud=0"},
@@ -378,6 +427,12 @@ constexpr Option Options[] = {
 
     {Tab::FrameRate, "Vertical Sync", "Waits for the monitor. Turn it off to measure speed.",
      VerticalSync},
+    {Tab::FrameRate, "Triple Buffering",
+     "Keeps the graphics card busy with a third picture. Off can lower the delay.",
+     TripleBuffering},
+    {Tab::FrameRate, "Pre-Rendered Frames",
+     "Frames sent ahead to the graphics card. 3 can keep it busier but adds delay.",
+     PreRenderedFrames},
     {Tab::FrameRate, "Frame Rate Limit", "Highest number of frames per second.", FrameLimits},
 
     {Tab::Scaling, "Upscaler",
@@ -390,13 +445,16 @@ constexpr Option Options[] = {
      "render.temporal_upscaler=1"},
     {Tab::Scaling, "Anti-Aliasing", "Smooths edges at full resolution. An upscaler brings its own.",
      AntiAliasing, "window.upscaling=0"},
+    {Tab::Scaling, "DLSS Model", "DLSS 4.5 models are slower on GeForce RTX 20 and 30 cards.",
+     DlssModels, "render.temporal_upscaler=2"},
     {Tab::Scaling, "SMAA Quality", "Smoothness of SMAA.", SmaaQualities,
      "window.upscaling=0 render.anti_aliasing.method=5"},
     {Tab::Scaling, "TSR Quality", "Ultra and above keep the history at twice the resolution.",
      TsrQualities, "render.anti_aliasing.method=4 render.temporal_upscaler=0"},
 
     {Tab::Lighting, "Global Illumination",
-     "Light that bounces between surfaces. Clearest inside the tunnel.", GlobalIllumination},
+     "Light that bounces between surfaces. Clearest inside the tunnel.", GlobalIllumination, "",
+     Tab::RayTracing},
     {Tab::Lighting, "SVOTI Voxels", "Smaller voxels are sharper and reach less far.", VoxelSizes,
      "post.gi=1"},
     {Tab::Lighting, "SVOTI Reach", "How far bounced light is searched for.", VoxelReach,
@@ -406,13 +464,36 @@ constexpr Option Options[] = {
     {Tab::Lighting, "Radia Quality", "Detail and update speed of Radia global illumination.",
      RadiaQualities, "post.gi=2"},
     {Tab::Lighting, "Reflections",
-     "Radia reflections also show what is off the screen. They need Radia light.", Reflections},
+     "Radia reflections also show what is off the screen. They need Radia light.", Reflections, "",
+     Tab::RayTracing},
     {Tab::Lighting, "Ambient Occlusion", "Darkens corners and gaps.", AmbientOcclusion},
     {Tab::Lighting, "Shadow Filter", "Softness of shadow edges.", ShadowFilters},
     {Tab::Lighting, "Shadow Resolution", "Detail of shadows.", ShadowResolutions},
     {Tab::Lighting, "Shadow Cascades", "Steps of detail in the shadow of the sun.", ShadowCascades},
     {Tab::Lighting, "Shadow Distance", "How far the sun casts shadows.", ShadowDistances},
     {Tab::Lighting, "Contact Shadows", "Fine shadows where things touch.", ContactShadows},
+
+    {Tab::RayTracing, "Ray Traced Shadows", "Rays instead of shadow maps for the lights.",
+     RayTracedShadows, "debug.path_tracing=0"},
+    {Tab::RayTracing, "Shadow Rays", "Rays per pixel for each light. More are smoother and slower.",
+     ShadowRays, "debug.path_tracing=0 render.ray_shadows.enabled=true"},
+    {Tab::RayTracing, "Shadow Noise Filter", "Removes the grain of soft traced shadows.",
+     ShadowNoiseFilter, "debug.path_tracing=0 render.ray_shadows.enabled=true"},
+    {Tab::RayTracing, "Reflection Detail", "Rays for every pixel, or for every second one.",
+     ReflectionDetails, "debug.path_tracing=0 post.reflections!=0 post.reflections!=1"},
+    {Tab::RayTracing, "Reflection Bounces", "2 and more show reflections inside reflections.",
+     ReflectionBounces, "debug.path_tracing=0 post.reflections=3"},
+    {Tab::RayTracing, "Ray Traced Detail", "Rays for every pixel, or for every second one.",
+     RayTracedDetails, "debug.path_tracing=0 post.gi=3"},
+    {Tab::RayTracing, "Ray Traced Bounces", "Number of times light bounces.", RayTracedBounces,
+     "debug.path_tracing=0 post.gi=3"},
+    {Tab::RayTracing, "Ray Traced Noise Filter", "Blends each pixel with its neighbors.",
+     RayTracedNoiseFilter, "debug.path_tracing=0 post.gi=3"},
+    {Tab::RayTracing, "Radia Rays", "Hardware rays hit the real triangles of the scene.", RadiaRays,
+     "debug.path_tracing=0 post.gi=2"},
+    {Tab::RayTracing, "Radia Hit Lighting",
+     "Where the real materials are lit instead of a stored copy of them.", RadiaHitLighting,
+     "debug.path_tracing=0 post.gi=2 render.radia.hardware_ray_tracing=true"},
 
     {Tab::Sky, "Volumetric Clouds", "Turns the clouds on or off.", Clouds},
     {Tab::Sky, "Cloud Samples", "Fewer samples are faster and grainier.", CloudSamples,
@@ -461,8 +542,8 @@ constexpr Option Options[] = {
 
 static_assert(sizeof(Options) / sizeof(Options[0]) == SkyCarrierGraphicsOptionCount);
 
-constexpr const char* TabNames[] = {"DISPLAY", "FPS",    "SCALING", "LIGHTING", "SKY",
-                                    "EFFECTS", "DETAIL", "OSD",     "DEBUG"};
+constexpr const char* TabNames[] = {"DISPLAY", "FPS",     "SCALING", "LIGHTING", "RAY TRACING",
+                                    "SKY",     "EFFECTS", "DETAIL",  "OSD",      "DEBUG"};
 static_assert(sizeof(TabNames) / sizeof(TabNames[0]) == SkyCarrierGraphicsTabCount);
 
 } // namespace

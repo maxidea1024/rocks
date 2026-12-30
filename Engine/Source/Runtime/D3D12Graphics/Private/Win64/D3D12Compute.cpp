@@ -181,7 +181,10 @@ Result<uint32> D3D12Device::PickComputeAllocator() noexcept {
         return Result<uint32>::Failure(ErrorCode::Busy);
     }
 
+    const uint64 start = platform::MonotonicNanoseconds();
     auto waited = WaitComputeOwner(computeAllocators_[oldest].fenceValue);
+    ReportAllocatorWait("compute", computeAllocatorWaits_,
+                        platform::MonotonicNanoseconds() - start);
     if (!waited) {
         return Result<uint32>::Failure(waited.Error());
     }
