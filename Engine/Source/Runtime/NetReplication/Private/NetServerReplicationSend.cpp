@@ -77,7 +77,7 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick, const NetValueCo
     // 처음 상태를 담지 못하고 파괴된 부분이다. 두면 루트가 회수될 때까지 나가지 못한다.
     DropLostObjects(revision_);
     ConfirmUntouched();
-    RefreshChanged();
+    RefreshChanged(jobs);
     ApplyTouched();
     SwitchInitialOnly();
     if (context.stats != nullptr) {
@@ -94,7 +94,14 @@ Result<void> NetServerReplication::BeginPass(uint32 serverTick, const NetValueCo
 
 // 객체의 대부분은 어느 연결에도 가지 않는다. 레코드가 없으면 Refresh가 바꾸는 것도 없으므로 두
 // bitmap이 겹치는 것만 본다.
-void NetServerReplication::RefreshChanged() noexcept {
+//
+// 한 연결의 것은 그 연결의 레코드, 보낼 것, RPC의 흐름만 고치므로 연결로 나눈다. 객체의 자리는
+// 읽기만 한다.
+void NetServerReplication::RefreshChanged(NetJobRunner* jobs) noexcept {
+    if (capture_.Changed().IsEmpty()) {
+        return;
+    }
+
     for (const NetStateRef ref : capture_.Changed()) {
         const uint32 index = indexOf_[store_.Object(ref).slot];
         changedObjects_[index / WordBits] |= uint64{1} << (index % WordBits);
@@ -102,18 +109,26 @@ void NetServerReplication::RefreshChanged() noexcept {
 
     // 자리를 늘리다 실패했으면 두 bitmap의 크기가 다르다. 둘 다 담는 것은 slots_의 자리까지다.
     const usize words = (slots_.Size() + WordBits - 1) / WordBits;
-    for (const UniquePtr<Connection>& connection : connections_) {
-        if (!connection) {
-            continue;
+    NetJobRunner alone;
+    NetJobRunner& runner = jobs != nullptr ? *jobs : alone;
+    const NetServerReplication& self = *this;
+    runner.Run(connections_.Size(), [&self, words](usize at, uint32) noexcept {
+        Connection* connection = self.connections_[at].Get();
+        if (connection == nullptr) {
+            return;
         }
 
+        connection->claim.Take("Two jobs of one send refreshed the same connection");
         for (usize word = 0; word < words; ++word) {
-            for (uint64 bits = connection->known[word] & changedObjects_[word]; bits != 0;
+            for (uint64 bits = connection->known[word] & self.changedObjects_[word]; bits != 0;
                  bits &= bits - 1) {
-                Refresh(*connection, static_cast<uint32>(word * WordBits) +
-                                         platform::PlatformMath::CountTrailingZeros64(bits));
+                self.Refresh(*connection, static_cast<uint32>(word * WordBits) +
+                                              platform::PlatformMath::CountTrailingZeros64(bits));
             }
         }
+    });
+    if (stages_ != nullptr) {
+        stages_->NoteWork(NetStage::SendApply, runner.LastTimes());
     }
 
     for (uint64& word : changedObjects_) {

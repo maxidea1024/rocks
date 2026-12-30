@@ -407,6 +407,7 @@ TEST(NetHostJobs_TheEngineWorkersShareTheConnections) {
     CHECK(stats.Distribution(StatTickWorkers).maximum == Together);
     CHECK(stats.Distribution(StatTickWriteWorkMs).sum > 0.0);
     CHECK(stats.Distribution(StatTickJudgeWorkMs).sum > 0.0);
+    CHECK(stats.Distribution(StatTickApplyWorkMs).sum > 0.0);
     CHECK(stats.Distribution(StatTickCaptureWorkMs).sum > 0.0);
     const auto offered = [&]() noexcept {
         return table.Host().ServerReplication()->LastCapture().offered;

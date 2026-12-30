@@ -434,5 +434,65 @@ TEST(NetServerJobs_JudgingWithoutMemoryStaysOnTheCaller) {
     CHECK(failures > 10);
 }
 
+// 바뀐 것을 연결에 알리는 일은 연결마다 한 작업이다. 할당하지 않고, 어느 방식이든 모두에게 간다.
+TEST(NetServerJobs_ChangesReachEveryConnection) {
+    constexpr uint32 Count = 150; // bitmap의 낱말 셋에 걸친다
+    for (uint32 mode = 0; mode < Modes; ++mode) {
+        SystemAllocator system;
+        NFailAllocator failing(system);
+        ScopedNetAllocatorOverride memory(failing);
+        JobRig rig(mode, {}, Count);
+        rig.server.judges = &rig.jobs;
+        NetServerReplication& server = rig.server.replication;
+        const auto settle = [&]() noexcept {
+            for (uint32 turn = 0; turn < 40; ++turn) {
+                REQUIRE(rig.Write());
+                for (uint32 client = 0; client < Clients; ++client) {
+                    rig.Settle(client, true);
+                }
+            }
+        };
+        // 이름과 목록의 자리를 미리 잡는다.
+        const auto entitle = [&](uint32 pass) noexcept {
+            for (uint32 at = pass % 3; at < Count; at += 3) {
+                rig.Entitle(at, pass % 2 == 0 ? StringView("Even") : StringView("Odd"));
+            }
+        };
+        for (uint32 pass = 0; pass < 6; ++pass) {
+            entitle(pass);
+            rig.server.Pass();
+            settle();
+        }
+
+        for (uint32 pass = 6; pass < 18; ++pass) {
+            entitle(pass);
+            failing.FailFromAttempt(1);
+            rig.server.Pass();
+            CHECK(failing.Attempts() == 0);
+            failing.DisableFailure();
+            settle();
+            bool isHeard = true;
+            for (uint32 client = 0; client < Clients; ++client) {
+                for (uint32 at = 0; at < Count; ++at) {
+                    isHeard = isHeard && rig.HasTitle(client, at);
+                }
+            }
+
+            CHECK(isHeard);
+        }
+
+        // 바뀐 채로 끝내기 시작한 것은 바뀐 목록에 없다. 마지막 값까지 받고 모두에게서 떠난다.
+        entitle(18);
+        server.StopReplication(rig.ids[0], rig.server.context);
+        CHECK(server.RecordState(rig.connections[0], rig.ids[0]) == NetRecordState::Present);
+        rig.server.Pass();
+        settle();
+        for (uint32 client = 0; client < Clients; ++client) {
+            CHECK(server.RecordState(rig.connections[client], rig.ids[0]) == NetRecordState::None);
+            CHECK((rig.HasTitle(client, 3) && rig.HasTitle(client, 147)));
+        }
+    }
+}
+
 } // namespace net_server_job_tests_file
 } // namespace rocks::net::test
