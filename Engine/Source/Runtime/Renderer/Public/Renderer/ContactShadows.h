@@ -28,9 +28,16 @@ inline constexpr double ContactShadowCompareToleranceScale = 2.0;
 // 없다.
 inline constexpr double ContactShadowSelfPlaneScale = 0.05;
 // 맞은 면이 시작 면과 이어진 한 표면이라고 볼 각이다(34.2절 "이어진 면" — UE에는 없다). 두 면의
-// 각도는 20도까지, 시작점이 맞은 면보다 내려간 각은 3도까지다.
+// 각도는 20도까지, 시작점이 맞은 면보다 내려간 각은 3도까지다. 빛이 시작 면을 스치면(면에서 솟은
+// 각의 사인이 ContactShadowGrazingSine보다 작으면) 두 각 모두 30도까지다.
 inline constexpr double ContactShadowJoinedCosine = 0.93969262;
 inline constexpr double ContactShadowJoinedBelowSine = 0.05233596;
+inline constexpr double ContactShadowGrazingSine = 0.18;
+inline constexpr double ContactShadowGrazingCosine = 0.86602540;
+inline constexpr double ContactShadowGrazingBelowSine = 0.5;
+// 시작 texel에서 이 texel 수 안에 있는 것은 가림으로 치지 않는다(34.2절 "이웃 texel" — UE에는
+// 없다).
+inline constexpr int32 ContactShadowNearTexels = 1;
 // 동적 그림자가 없는 광원의 Hair 묵시 길이(화면 배율 곱)와 Eye 길이(world cm)다(UE).
 inline constexpr double ContactShadowHairScreenLength = 0.2;
 inline constexpr double ContactShadowEyeWorldLength = 0.5;

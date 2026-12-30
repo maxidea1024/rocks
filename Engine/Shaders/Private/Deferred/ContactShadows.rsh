@@ -31,9 +31,15 @@ static const float ContactShadowCompareToleranceScale = 2.0;
 // 읽은 깊이가 시작 면보다 앞이라고 볼 최소 차이다(비교 허용에 곱한다 — UE에는 없다, 아래 추적 함수).
 static const float ContactShadowSelfPlaneScale = 0.05;
 // 맞은 면이 시작 면과 이어진 한 표면이라고 볼 각이다(34.2절 "이어진 면" — UE에는 없다). 두 면의 각도는
-// 20도까지, 시작점이 맞은 면보다 내려간 각은 3도까지다.
+// 20도까지, 시작점이 맞은 면보다 내려간 각은 3도까지다. 빛이 시작 면을 스치면(면에서 솟은 각의 사인이
+// ContactShadowGrazingSine보다 작으면) 두 각 모두 30도까지다.
 static const float ContactShadowJoinedCosine = 0.93969262;
 static const float ContactShadowJoinedBelowSine = 0.05233596;
+static const float ContactShadowGrazingSine = 0.18;
+static const float ContactShadowGrazingCosine = 0.86602540;
+static const float ContactShadowGrazingBelowSine = 0.5;
+// 시작 texel에서 이 texel 수 안에 있는 것은 가림으로 치지 않는다(34.2절 "이웃 texel" — UE에는 없다).
+static const int ContactShadowNearTexels = 1;
 // 동적 그림자가 없는 광원의 Hair 묵시 길이(화면 배율 곱)와 Eye 길이(world cm — 눈꺼풀·속눈썹)다.
 static const float ContactShadowHairScreenLength = 0.2;
 static const float ContactShadowEyeWorldLength = 0.5;
@@ -90,19 +96,21 @@ float3 ContactShadowViewPosition(float2 ndc, float deviceZ) {
     return homogeneous.xyz / homogeneous.w;
 }
 
-// 화면 기울기(texel마다의 device Z 차이)로 정한 면의 view 공간 법선이다(카메라 쪽). ndc의 평면
-// z = a·x + b·y + c는 clip 공간에서 (−a, −b, 1, −c)·clip = 0이므로 투영을 곱하면 view 공간의 평면이 된다.
-float3 ContactShadowViewNormal(float2 slope, float2 ndc, float deviceZ) {
+// 화면 기울기(texel마다의 device Z 차이)로 정한 면이다. ndc의 평면 z = a·x + b·y + c는 clip 공간에서
+// (−a, −b, 1, −c)·clip = 0이고, 투영을 곱한 xyz가 view 공간의 법선 방향이다(카메라 쪽).
+float4 ContactShadowClipPlane(float2 slope, float2 ndc, float deviceZ) {
     const float2 change = slope * float2(0.5, -0.5) * renderSize;
-    return normalize(mul(viewToClip, float4(-change, 1.0, dot(change, ndc) - deviceZ)).xyz);
+    return float4(-change, 1.0, dot(change, ndc) - deviceZ);
 }
 
 // 맞은 면이 시작 면과 이어진 한 표면인가다(34.2절 "이어진 면"). 완만하게 꺾인 지형의 이웃 삼각형은 이어진 면이고,
-// 바닥에 놓인 낮은 판의 윗면은 시작점이 그 면보다 아래에 있어 아니다.
-bool ContactShadowJoined(float3 startNormal, float3 startPosition, float3 hitNormal, float3 hitPosition) {
+// 바닥에 놓인 낮은 판의 윗면은 시작점이 그 면보다 아래에 있어 아니다. limits는 두 면의 각도(코사인)와 내려간
+// 각(사인)의 한도다.
+bool ContactShadowJoined(float3 startNormal, float3 startPosition, float3 hitNormal, float3 hitPosition,
+                         float2 limits) {
     const float3 toHit = hitPosition - startPosition;
-    return dot(startNormal, hitNormal) > ContactShadowJoinedCosine &&
-           dot(hitNormal, toHit) <= ContactShadowJoinedBelowSine * length(toHit);
+    return dot(startNormal, hitNormal) > limits.x &&
+           dot(hitNormal, toHit) <= limits.y * length(toHit);
 }
 
 // 맞은 texel의 중심에서 offset(texel, ±0.5) 떨어진 자리까지 한 축의 깊이 변화다. 두 이웃과의 차이가 limit 안에서
@@ -132,7 +140,7 @@ bool ContactShadowTransmits(uint shadingModel) {
 // texel의 아무 데나 지나므로, 비스듬히 본 평면에서는 최대 반 texel만큼의 깊이 차이가 광선이 면에서 뜬 높이보다 크다.
 // UE의 식은 그때 평평한 면 전체를 자기 그림자로 검게 칠한다. 오목하게 만나는 옆 면은 시작 면보다 앞에 있으므로, 맞은
 // 면의 깊이도 광선이 지나는 자리로 옮겨 견주고 시작 면 뒤로 들어가는 광선은 45도보다 가파르게 솟은 것만 본다. 끝으로
-// 시작 면과 완만하게 이어진 면은 가림으로 치지 않는다.
+// 시작 면과 완만하게 이어진 면과, texel 하나보다 작은 모양을 알 수 없는 바로 옆 texel은 가림으로 치지 않는다.
 // 검사하지 않는 곳은 둘이다. 빛이 뚫고 지나는 모델(transmits)은 광선이 면 뒤로 들어갈 때 자기 몸에 맞은 거리로 투과를
 // 줄이므로 UE의 식을 그대로 쓴다. 반투명 머티리얼의 표면은 깊이 버퍼에 없어 자기에게 맞을 일이 없다.
 float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bool hairNoShadowLight, bool transmits,
@@ -156,13 +164,21 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
         float2(ContactShadowSlope(DeviceDepthDeltas(CONTACT_SHADOW_DEPTH, startTexel, int2(1, 0), startDepth)),
                ContactShadowSlope(DeviceDepthDeltas(CONTACT_SHADOW_DEPTH, startTexel, int2(0, 1), startDepth)));
     const float2 startNdc = ContactShadowTexelNdc(startTexel);
-    const float3 startNormal = ContactShadowViewNormal(startSlope, startNdc, startDepth);
+    const float4 startClipPlane = ContactShadowClipPlane(startSlope, startNdc, startDepth);
+    const float3 startDirection = mul(viewToClip, startClipPlane).xyz;
+    const float startScale = 1.0 / length(startDirection);
+    const float3 startNormal = startDirection * startScale;
     const float3 startPosition = ContactShadowViewPosition(startNdc, startDepth);
     // 광선이 시작 면 뒤로 들어가는가다(나란하면 아니다. ndc y는 위가 +, texel y는 아래가 +).
     const float2 rayTexels = rayStep.xy * float2(0.5, -0.5) * renderSize;
     const bool entersStartPlane = rayStep.z < dot(rayTexels, startSlope);
     const bool testsSurfaces = !transmits || !entersStartPlane;
     const float2 enteringRise = entersStartPlane ? ContactShadowDiagonalDepth(startDepth) : float2(0.0, 0.0);
+    // 빛이 시작 면에서 솟은 각의 사인이다(면의 법선·빛의 방향).
+    const float lightRise = dot(startClipPlane, rayDirClip) * startScale / rayLength;
+    const float2 joinedLimits = lightRise < ContactShadowGrazingSine
+                                    ? float2(ContactShadowGrazingCosine, ContactShadowGrazingBelowSine)
+                                    : float2(ContactShadowJoinedCosine, ContactShadowJoinedBelowSine);
 #endif
     float sampleTime = stepOffset * stepSize + stepSize;
     float hitDistance = -1.0;
@@ -179,11 +195,13 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
             bool blocked = abs(depthDiff + compareTolerance) < compareTolerance;
 #if !DIRECT_LIGHTING_MATERIAL_CONTACT_SHADOWS
             if (testsSurfaces) {
-                const float2 texelOffset = float2(texel - startTexel);
+                const int2 texelStep = texel - startTexel;
+                const bool nearStart = max(abs(texelStep.x), abs(texelStep.y)) <= ContactShadowNearTexels;
+                const float2 texelOffset = float2(texelStep);
                 const float startPlane = startDepth + dot(texelOffset, startSlope);
                 const float minimumRise =
                     max(compareTolerance * ContactShadowSelfPlaneScale, length(texelOffset * enteringRise));
-                blocked = blocked && sampleDepth - startPlane > minimumRise;
+                blocked = blocked && !nearStart && sampleDepth - startPlane > minimumRise;
                 [branch] if (blocked) {
                     const float2 offset = clamp(samplePixel - float2(texel) - 0.5, -0.5, 0.5);
                     const float2 limit = max(compareTolerance, ContactShadowDiagonalDepth(sampleDepth));
@@ -193,11 +211,12 @@ float ContactShadowRayCast(float3 P, float3 L, float rayLength, float dither, bo
                                                ContactShadowSurfaceDelta(deltasX, offset.x, limit.x) +
                                                ContactShadowSurfaceDelta(deltasY, offset.y, limit.y);
                     const float2 hitNdc = ContactShadowTexelNdc(texel);
-                    const float3 hitNormal = ContactShadowViewNormal(
+                    const float4 hitClipPlane = ContactShadowClipPlane(
                         float2(ContactShadowSlope(deltasX), ContactShadowSlope(deltasY)), hitNdc, sampleDepth);
+                    const float3 hitNormal = normalize(mul(viewToClip, hitClipPlane).xyz);
                     blocked = samplePos.z < surfaceDepth &&
                               !ContactShadowJoined(startNormal, startPosition, hitNormal,
-                                                   ContactShadowViewPosition(hitNdc, sampleDepth));
+                                                   ContactShadowViewPosition(hitNdc, sampleDepth), joinedLimits);
                 }
             }
 #endif

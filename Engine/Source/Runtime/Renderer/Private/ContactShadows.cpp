@@ -123,11 +123,12 @@ ContactDepthDeltas ContactDeltas(const ContactShadowReferenceInputs& inputs, Int
     return ContactDepthDeltas{beforeDelta, afterDelta};
 }
 
-// texel 하나로 세운 면이다: view 공간의 위치와 카메라 쪽 법선(셰이더 ContactShadowViewPosition·
-// ContactShadowViewNormal)이다.
+// texel 하나로 세운 면이다: view 공간의 위치와 카메라 쪽 법선, 법선 길이로 나눈 clip 공간의
+// 평면(셰이더 ContactShadowViewPosition·ContactShadowClipPlane)이다.
 struct ContactFacet {
     Vec3d position;
     Vec3d normal;
+    ContactVec4 clipPlane;
 };
 
 ContactFacet ContactFacetAt(const ContactShadowReferenceInputs& inputs, IntVec2 texel,
@@ -146,19 +147,32 @@ ContactFacet ContactFacetAt(const ContactShadowReferenceInputs& inputs, IntVec2 
     }
 
     const Vec3d direction(normal[0], normal[1], normal[2]);
-    return ContactFacet{Vec3d(view.x / view.w, view.y / view.w, view.z / view.w),
-                        direction * (1.0 / direction.Length())};
+    const double scale = 1.0 / direction.Length();
+    return ContactFacet{
+        Vec3d(view.x / view.w, view.y / view.w, view.z / view.w), direction * scale,
+        ContactVec4{plane[0] * scale, plane[1] * scale, plane[2] * scale, plane[3] * scale}};
 }
 
 // 맞은 면이 시작 면과 이어진 한 표면인가(셰이더 ContactShadowJoined)의 여유다: 음수면 이어진
-// 면이고, 두 조건 가운데 더 크게 벗어난 값이다. GPU와 갈릴 수 있는 폭을 error에 쓴다.
-double ContactJoinedExcess(const ContactFacet& start, const ContactFacet& hit,
+// 면이고, 두 조건 가운데 더 크게 벗어난 값이다. lightRise는 빛이 시작 면에서 솟은 각의 사인이다.
+// GPU와 갈릴 수 있는 폭을 error에 쓴다.
+double ContactJoinedExcess(const ContactFacet& start, const ContactFacet& hit, double lightRise,
                            double& error) noexcept {
     const Vec3d toHit = hit.position - start.position;
     const double distance = toHit.Length();
     error = ContactHitMargin + ContactDepthFloatError * hit.position.Length() / distance;
-    return math::Max(ContactShadowJoinedCosine - Dot(start.normal, hit.normal),
-                     Dot(hit.normal, toHit) / distance - ContactShadowJoinedBelowSine);
+    const double facing = Dot(start.normal, hit.normal);
+    const double below = Dot(hit.normal, toHit) / distance;
+    const double usual =
+        math::Max(ContactShadowJoinedCosine - facing, below - ContactShadowJoinedBelowSine);
+    const double grazing =
+        math::Max(ContactShadowGrazingCosine - facing, below - ContactShadowGrazingBelowSine);
+    if (math::Abs(lightRise - ContactShadowGrazingSine) < ContactHitMargin) {
+        // 어느 한도를 쓰는지가 갈릴 수 있다.
+        error += usual - grazing;
+    }
+
+    return lightRise < ContactShadowGrazingSine ? grazing : usual;
 }
 
 // 45도 깊이(셰이더 ContactShadowDiagonalDepth)다.
@@ -226,6 +240,11 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
         ContactDeltas(inputs, startTexel, IntVec2(0, 1), static_cast<double>(startDepth)).Slope();
     const ContactFacet startFacet =
         ContactFacetAt(inputs, startTexel, static_cast<double>(startDepth), slopeX, slopeY);
+    // 빛이 시작 면에서 솟은 각의 사인이다.
+    const double lightRise =
+        (startFacet.clipPlane.x * dirClip.x + startFacet.clipPlane.y * dirClip.y +
+         startFacet.clipPlane.z * dirClip.z + startFacet.clipPlane.w * dirClip.w) /
+        rayLength;
     // 광선이 시작 면 위로 뜨는 깊이다(ndc y는 위가 +, texel y는 아래가 +). 빛이 뚫고 지나는
     // 모델은 면 뒤로 들어가는 광선에 시작 면을 보지 않는다. 반투명 표면은 깊이 버퍼에 없어 늘 보지
     // 않는다.
@@ -249,11 +268,14 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
         const float texelDepth = ContactDepth(inputs, texel);
         if (texelDepth != startDepth || hairNoShadowLight) {
             const double sampleDepth = static_cast<double>(texelDepth);
-            // 네 판정은 모두 양수면 통과다: 비교 허용 안, 시작 면보다 앞, 맞은 면보다 뒤, 이어진
-            // 면이 아님.
+            // 바로 옆 texel이 아니고 네 판정이 모두 양수면 통과다: 비교 허용 안, 시작 면보다 앞,
+            // 맞은 면보다 뒤, 이어진 면이 아님.
             const double window = tolerance - math::Abs(sample.z - sampleDepth + tolerance);
             const double offsetX = texel.x - startTexel.x;
             const double offsetY = texel.y - startTexel.y;
+            const bool nearStart =
+                math::Max(math::Abs(texel.x - startTexel.x), math::Abs(texel.y - startTexel.y)) <=
+                ContactShadowNearTexels;
             const double aboveStart =
                 sampleDepth - static_cast<double>(startDepth) - offsetX * slopeX - offsetY * slopeY;
             const double selfRise = tolerance * ContactShadowSelfPlaneScale;
@@ -281,17 +303,19 @@ double ContactRayCast(const ContactShadowReferenceInputs& inputs, const Vec3d& p
                     : ContactJoinedExcess(startFacet,
                                           ContactFacetAt(inputs, texel, sampleDepth,
                                                          deltasX.Slope(), deltasY.Slope()),
-                                          apartEdge);
+                                          lightRise, apartEdge);
             // 하나가 확실히 아니면 다른 것이 경계에 걸려도 결과가 같다.
-            const bool surfacesPass = rise > 0.0 && behind > 0.0 && apart > 0.0;
-            const bool surfacesMiss = rise <= -edge || behind <= -behindEdge || apart <= -apartEdge;
+            const bool surfacesPass = !nearStart && rise > 0.0 && behind > 0.0 && apart > 0.0;
+            const bool surfacesMiss =
+                nearStart || rise <= -edge || behind <= -behindEdge || apart <= -apartEdge;
             const bool surfacesClear = rise >= edge && behind >= behindEdge && apart >= apartEdge;
             bool uncertain = testsSurfaces && !surfacesMiss && !surfacesClear;
             if (entersUncertain) {
                 // 광선이 시작 면과 나란하면 어느 쪽 규칙을 쓰는지가 갈린다.
-                const bool eitherPass = transmits || (aboveStart > selfRise - edge &&
+                const bool eitherPass = transmits || (!nearStart && aboveStart > selfRise - edge &&
                                                       behind > -behindEdge && apart > -apartEdge);
-                const bool bothPass = aboveStart >= (transmits ? selfRise : steepRise) + edge &&
+                const bool bothPass = !nearStart &&
+                                      aboveStart >= (transmits ? selfRise : steepRise) + edge &&
                                       behind >= behindEdge && apart >= apartEdge;
                 uncertain = eitherPass && !bothPass;
             }

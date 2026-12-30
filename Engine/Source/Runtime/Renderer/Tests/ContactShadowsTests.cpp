@@ -19,9 +19,9 @@ namespace contact_shadows_tests_file {
 namespace {
 
 constexpr int32 ContactTestWidth = 16;
-// 바닥 깊이와 가림 픽셀(9·10 — 바닥보다 0.1 앞)이다.
+// 바닥 깊이와 가림 픽셀(9·10 — 바닥보다 0.2 앞)이다.
 constexpr float ContactTestFloorZ = 0.5f;
-constexpr float ContactTestOccluderZ = 0.6f;
+constexpr float ContactTestOccluderZ = 0.7f;
 constexpr int32 ContactTestOccluderFirst = 9;
 constexpr int32 ContactTestOccluderLast = 10;
 
@@ -80,7 +80,7 @@ struct ContactTestInputs {
 };
 
 // +x를 향한 그림자 directional(world 길이 0.75 — 픽셀 5에서 가림 픽셀까지 닿고 픽셀 0에서는 못
-// 닿는다)이다.
+// 닿는다)이다. 바닥에서 11도 떠서 바닥을 스치는 빛(34.2절 "이어진 면")이 아니다.
 render::ContactShadowLight ShadowedLight() noexcept {
     render::ContactShadowLight light;
     light.length = -0.75f;
@@ -90,7 +90,7 @@ render::ContactShadowLight ShadowedLight() noexcept {
     light.castsShadows = true;
     light.castsDynamicShadows = true;
     light.directional = true;
-    light.direction = Vec3d(1.0, 0.0, 0.0);
+    light.direction = Vec3d(1.0, 0.0, 0.2).TryNormalize().Value();
     return light;
 }
 
@@ -355,16 +355,18 @@ TEST(ContactShadows_ReferenceKeepsAConcaveCreaseLit) {
     }
 }
 
-// 광선이 시작 면 뒤로 들어가면(기하가 빛을 등짐) 완만하게 꺾인 옆 면은 가리지 않고, 45도(이
-// view에서 픽셀마다 0.125)보다 가파르게 솟은 물체는 가린다.
+// 광선이 시작 면 뒤로 들어가면(기하가 빛을 등짐) 34도 꺾인 옆 면은 이어진 면(30도까지)이 아니어도
+// 가리지 않고, 45도(이 view에서 픽셀마다 0.125)보다 가파르게 솟은 물체는 가린다.
 TEST(ContactShadows_ReferenceEnteringRayIgnoresAGentleCrease) {
-    constexpr double FirstSlope = 0.04;
-    constexpr double SecondSlope = 0.12;
+    constexpr double FirstSlope = 0.0;
+    constexpr double SecondSlope = 0.085;
+    constexpr double LightRise = -0.005;
     constexpr int32 Raised = 10;
     SystemAllocator allocator;
     ContactTestInputs data(allocator);
     render::ContactShadowLight light = ShadowedLight();
-    light.direction = SlantedLight(EnteringRise, ContactTestPixel);
+    light.direction = SlantedLight(LightRise, ContactTestPixel);
+    light.length = -1.2f;
     bool blocked[ContactTestWidth] = {};
     for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
         for (int32 x = 0; x < ContactTestWidth; ++x) {
@@ -380,7 +382,7 @@ TEST(ContactShadows_ReferenceEnteringRayIgnoresAGentleCrease) {
         }
 
         for (int32 x = Raised; x < ContactTestWidth; ++x) {
-            data.deviceZ[x] += 0.2f;
+            data.deviceZ[x] += 0.4f;
         }
 
         CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
@@ -395,14 +397,25 @@ TEST(ContactShadows_ReferenceEnteringRayIgnoresAGentleCrease) {
 }
 
 // 이어진 면(34.2절): 완만하게(17도) 꺾인 옆 면은 광선이 그 면을 뚫어도 가리지 않고, 23도 꺾인 면은
-// 가린다. 각도는 원근 화면의 기울기가 아니라 view 공간의 각도라 시작 면이 카메라에 어떻게 기울어
-// 있어도 같다.
+// 가린다. 빛이 시작 면을 10도보다 낮게 스치면 27도 꺾인 면도 가리지 않고 33도는 가린다. 각도는 원근
+// 화면의 기울기가 아니라 view 공간의 각도라 시작 면이 카메라에 어떻게 기울어 있어도 같다.
 TEST(ContactShadows_ReferenceJoinedSurfaceStaysLit) {
     constexpr double NearPlane = 10.0;
     constexpr double SurfaceDepth = 100.0;
     constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
     constexpr int32 Receiver = 5;
     constexpr double Crease = 7.0;
+    // 두 면이 꺾인 각, 빛이 시작 면에서 솟은 각, 가리는지다.
+    struct FoldCase {
+        double foldDegrees;
+        double sunDegrees;
+        bool blocked;
+    };
+
+    constexpr FoldCase Cases[] = {
+        {17.0, 8.5, false}, {17.0, 12.0, false}, {23.0, 11.5, true},
+        {27.0, 13.0, true}, {27.0, 8.0, false},  {33.0, 8.0, true},
+    };
     SystemAllocator allocator;
     ContactTestInputs data(allocator);
     Mat4d projection = Mat4d::Identity();
@@ -424,9 +437,9 @@ TEST(ContactShadows_ReferenceJoinedSurfaceStaysLit) {
         return SurfaceDepth * (1.0 + screenAt(Crease) * slope) / (1.0 + screenAt(pixel) * slope);
     };
     for (const double startDegrees : {-25.0, 0.0, 25.0}) {
-        for (const double foldDegrees : {17.0, 23.0}) {
+        for (const FoldCase& item : Cases) {
             const double start = startDegrees * DegreesToRadians;
-            const double fold = foldDegrees * DegreesToRadians;
+            const double fold = item.foldDegrees * DegreesToRadians;
             for (int32 x = 0; x < ContactTestWidth; ++x) {
                 const double pixel = x + 0.5;
                 const double depth = depthAt(pixel, pixel < Crease ? start : start + fold);
@@ -434,7 +447,7 @@ TEST(ContactShadows_ReferenceJoinedSurfaceStaysLit) {
             }
 
             render::ContactShadowLight light = ShadowedLight();
-            const double sun = start + fold * 0.5;
+            const double sun = start + item.sunDegrees * DegreesToRadians;
             light.direction = Vec3d(math::Cos(sun), 0.0, -math::Sin(sun));
             light.length = -70.0f;
             render::ContactShadowReferenceInputs inputs = data.Inputs();
@@ -450,40 +463,113 @@ TEST(ContactShadows_ReferenceJoinedSurfaceStaysLit) {
                 blocked = blocked || data.occlusion[Receiver] > 0.0f;
             }
 
-            CHECK(blocked == (foldDegrees > 20.0));
+            CHECK(blocked == item.blocked);
         }
     }
 }
 
+// 바닥에 놓인 판이 바닥 픽셀(Receiver)을 가리는가다. 판은 slabFirst부터 끝까지 slabZ만큼 솟고, 빛은
+// 바닥에서 lightSine(사인)만큼 뜬다. ambiguous에는 한 프레임이라도 경계 표지가 서면 true를 쓴다.
+bool SlabBlocks(ContactTestInputs& data, int32 receiver, int32 slabFirst, int32 slabLast,
+                double slabZ, double lightSine, bool& ambiguous) noexcept {
+    for (int32 x = 0; x < ContactTestWidth; ++x) {
+        const bool slab = x >= slabFirst && x <= slabLast;
+        data.deviceZ[x] = ContactTestFloorZ + (slab ? static_cast<float>(slabZ) : 0.0f);
+    }
+
+    render::ContactShadowLight light = ShadowedLight();
+    light.direction = Vec3d(math::Sqrt(1.0 - lightSine * lightSine), 0.0, lightSine);
+    render::ContactShadowReferenceInputs inputs = data.Inputs();
+    bool blocked = false;
+    ambiguous = false;
+    for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
+        inputs.frameIndexMod8 = frame;
+        CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
+                                                    data.ambiguous.View()));
+        blocked = blocked || data.occlusion[receiver] > 0.0f;
+        ambiguous = ambiguous || data.ambiguous[receiver] != 0;
+    }
+
+    return blocked;
+}
+
 // 바닥에 놓인 낮은 판은 윗면이 바닥과 나란하지만 시작점이 그 윗면보다 아래라 이어진 면이
-// 아니다. 판의 그림자가 남는다. 판에서 멀어 3도 안이면 가리지 않는다.
+// 아니다. 판의 그림자가 남고, 광선이 판 위로 넘어가는 먼 곳은 밝다.
 TEST(ContactShadows_ReferenceKeepsTheShadowOfALowSlab) {
     constexpr int32 Receiver = 5;
-    constexpr double LightRise = 0.004;
-    constexpr float SlabZ = 0.03f;
+    constexpr double SlabZ = 0.12;
+    constexpr double LightSine = 0.2;
     SystemAllocator allocator;
     ContactTestInputs data(allocator);
-    render::ContactShadowLight light = ShadowedLight();
-    light.direction = SlantedLight(LightRise, ContactTestPixel);
+    bool ambiguous = false;
     const auto blocks = [&](int32 slabFirst) noexcept {
-        for (int32 x = 0; x < ContactTestWidth; ++x) {
-            data.deviceZ[x] = x >= slabFirst ? ContactTestFloorZ + SlabZ : ContactTestFloorZ;
+        return SlabBlocks(data, Receiver, slabFirst, ContactTestWidth, SlabZ, LightSine, ambiguous);
+    };
+    CHECK(blocks(Receiver + 2));
+    CHECK(blocks(Receiver + 4));
+    CHECK(!blocks(Receiver + 6));
+}
+
+// 빛이 시작 면을 스치면(사인 0.18보다 낮으면) 시작점이 30도까지 내려가 있어도 이어진 면이다. 세
+// 픽셀(0.375) 앞의 0.1 솟은 판은 약 15도라 가리지 않고, 0.25 솟은 판은 약 34도라 가린다. 빛이 더
+// 높으면 0.1 솟은 판도 가린다. 어느 한도를 쓰는지가 갈리는 빛은 경계로 표시한다.
+TEST(ContactShadows_ReferenceGrazingLightJoinsALowStep) {
+    constexpr int32 Receiver = 5;
+    constexpr int32 SlabFirst = Receiver + 3;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    bool ambiguous = false;
+    const auto blocks = [&](double slabZ, double lightSine) noexcept {
+        return SlabBlocks(data, Receiver, SlabFirst, SlabFirst, slabZ, lightSine, ambiguous);
+    };
+    CHECK(!blocks(0.1, 0.05));
+    CHECK(!ambiguous);
+    CHECK(blocks(0.25, 0.05));
+    CHECK(!blocks(0.1, 0.16));
+    CHECK(!ambiguous);
+    CHECK(blocks(0.1, 0.2));
+    CHECK(!ambiguous);
+    (void)blocks(0.1, render::ContactShadowGrazingSine);
+    CHECK(ambiguous);
+}
+
+// 시작 픽셀 바로 옆의 한 픽셀은 솟아 있어도 가리지 않고, 두 픽셀 떨어지면 가린다. 대각선 이웃도
+// 바로 옆이다.
+TEST(ContactShadows_ReferenceIgnoresTheNeighborTexel) {
+    constexpr int32 Receiver = 5;
+    constexpr double SlabZ = 0.2;
+    constexpr double LightSine = 0.2;
+    SystemAllocator allocator;
+    ContactTestInputs data(allocator);
+    bool ambiguous = false;
+    CHECK(!SlabBlocks(data, Receiver, Receiver + 1, Receiver + 1, SlabZ, LightSine, ambiguous));
+    CHECK(SlabBlocks(data, Receiver, Receiver + 2, Receiver + 2, SlabZ, LightSine, ambiguous));
+
+    ContactTestInputs square(allocator, ContactTestWidth);
+    render::ContactShadowLight light = ShadowedLight();
+    light.direction = Vec3d(1.0, -1.0, 0.3).TryNormalize().Value();
+    const auto blocks = [&](int32 distance) noexcept {
+        for (int32 y = 0; y < ContactTestWidth; ++y) {
+            for (int32 x = 0; x < ContactTestWidth; ++x) {
+                const bool raised = x == Receiver + distance && y == Receiver + distance;
+                square.deviceZ[y * ContactTestWidth + x] =
+                    ContactTestFloorZ + (raised ? static_cast<float>(SlabZ) : 0.0f);
+            }
         }
 
-        render::ContactShadowReferenceInputs inputs = data.Inputs();
+        render::ContactShadowReferenceInputs inputs = square.Inputs();
         bool blocked = false;
         for (uint32 frame = 0; frame < render::ContactShadowSteps; ++frame) {
             inputs.frameIndexMod8 = frame;
-            CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
-                                                        data.ambiguous.View()));
-            blocked = blocked || data.occlusion[Receiver] > 0.0f;
+            CHECK(render::ComputeContactShadowReference(light, inputs, square.occlusion.View(),
+                                                        square.ambiguous.View()));
+            blocked = blocked || square.occlusion[Receiver * ContactTestWidth + Receiver] > 0.0f;
         }
 
         return blocked;
     };
-    CHECK(blocks(Receiver + 2));
-    CHECK(blocks(Receiver + 4));
-    CHECK(!blocks(Receiver + 5));
+    CHECK(!blocks(1));
+    CHECK(blocks(2));
 }
 
 // 꺾인 각도가 20도의 바로 위와 아래면 결과가 분명하고, 20도면 GPU와 갈릴 수 있다고 표시한다.
@@ -492,27 +578,37 @@ TEST(ContactShadows_ReferenceMarksTheJoinedLimit) {
     constexpr double DegreesToRadians = 3.14159265358979323846 / 180.0;
     SystemAllocator allocator;
     ContactTestInputs data(allocator);
-    const auto run = [&](double foldDegrees) noexcept {
+    const auto run = [&](double foldDegrees, double lightShare) noexcept {
         const double slope = math::Tan(foldDegrees * DegreesToRadians) * ContactTestPixel;
         for (int32 x = 0; x < ContactTestWidth; ++x) {
             data.deviceZ[x] = CreasedPlaneZ(x, Receiver + 1.0, 0.0, slope);
         }
 
         render::ContactShadowLight light = ShadowedLight();
-        light.direction = SlantedLight(slope * 0.5, ContactTestPixel);
+        light.direction = SlantedLight(slope * lightShare, ContactTestPixel);
         CHECK(data.Run(light));
         return data.occlusion[Receiver] > 0.0f;
     };
-    CHECK(!run(19.0));
+    // 빛이 시작 면에서 12도쯤 뜨면 한도가 20도이고, 6도쯤 떠서 스치면 30도다.
+    constexpr double UsualShare = 0.6;
+    constexpr double GrazingShare = 0.2;
+    CHECK(!run(19.0, UsualShare));
     CHECK(data.ambiguous[Receiver] == 0);
-    (void)run(20.0);
+    (void)run(20.0, UsualShare);
     CHECK(data.ambiguous[Receiver] != 0);
-    CHECK(run(21.0));
+    CHECK(run(21.0, UsualShare));
+    CHECK(data.ambiguous[Receiver] == 0);
+    CHECK(!run(29.0, GrazingShare));
+    CHECK(data.ambiguous[Receiver] == 0);
+    (void)run(30.0, GrazingShare);
+    CHECK(data.ambiguous[Receiver] != 0);
+    CHECK(run(31.0, GrazingShare));
     CHECK(data.ambiguous[Receiver] == 0);
 }
 
 // 45도 깊이는 투영에서 구한다. 먼 면이 가까운 원근(near 10, far 100)에서 device Z 0.05인 바닥의
-// 45도 깊이는 픽셀마다 약 0.020이다. 먼 면을 빼고 구하면 0.006이라 0.012 솟은 곳도 가림이 된다.
+// 45도 깊이는 픽셀마다 약 0.020이라 두 픽셀 앞은 0.040이다. 먼 면을 빼고 구하면 0.012라 0.035 솟은
+// 곳도 가림이 된다.
 TEST(ContactShadows_ReferenceDiagonalDepthFollowsTheProjection) {
     constexpr double NearPlane = 10.0;
     constexpr double FarPlane = 100.0;
@@ -538,7 +634,7 @@ TEST(ContactShadows_ReferenceDiagonalDepthFollowsTheProjection) {
     render::ContactShadowLight light = ShadowedLight();
     // 광선은 화면에서 여덟 픽셀쯤 가고 바닥보다 조금 뒤로 들어간다.
     light.direction = (worldAt(Receiver + 8.5, 0.045) - start).TryNormalize().Value();
-    light.length = -70.0f;
+    light.length = -140.0f;
     const auto blocks = [&](float rise) noexcept {
         for (int32 x = 0; x < ContactTestWidth; ++x) {
             data.deviceZ[x] = x > Receiver ? FloorZ + rise : FloorZ;
@@ -559,12 +655,12 @@ TEST(ContactShadows_ReferenceDiagonalDepthFollowsTheProjection) {
 
         return blocked;
     };
-    CHECK(!blocks(0.012f));
-    CHECK(blocks(0.03f));
+    CHECK(!blocks(0.035f));
+    CHECK(blocks(0.05f));
 
     // 바닥과 나란한 광선은 들어가지 않으므로 낮게 솟은 곳에도 가려진다.
     light.direction = Vec3d(1.0, 0.0, 0.0);
-    CHECK(blocks(0.012f));
+    CHECK(blocks(0.035f));
 }
 
 // 맞은 면의 깊이는 두 축의 변화를 함께 더한다. 가로로 기울고 세로로 골짜기가 있는 면은 대각선으로
@@ -630,17 +726,18 @@ TEST(ContactShadows_ReferenceMovesTheHitDepthAlongBothAxes) {
 }
 
 // 시작 면 뒤로 들어가는 광선이 대각선으로 가면 필요한 높이는 두 축의 길이로 커진다. 45도가 픽셀마다
-// 0.125이므로 대각선 한 픽셀은 약 0.177이다. 0.15 솟은 곳은 가리지 않고 0.2 솟은 곳은 가린다.
+// 0.125이므로 대각선 두 픽셀은 약 0.354다. 0.3 솟은 곳은 가리지 않고 0.4 솟은 곳은 가린다.
 TEST(ContactShadows_ReferenceEnteringRiseUsesTheDiagonalDistance) {
     constexpr int32 Receiver = 5;
     SystemAllocator allocator;
     ContactTestInputs data(allocator, ContactTestWidth);
     render::ContactShadowLight light = ShadowedLight();
     light.direction = Vec3d(ContactTestPixel, -ContactTestPixel, -0.01).TryNormalize().Value();
+    light.length = -0.9f;
     const auto blocks = [&](float rise) noexcept {
         for (int32 y = 0; y < ContactTestWidth; ++y) {
             for (int32 x = 0; x < ContactTestWidth; ++x) {
-                const bool raised = x > Receiver && y > Receiver;
+                const bool raised = x > Receiver + 1 && y > Receiver + 1;
                 data.deviceZ[y * ContactTestWidth + x] =
                     raised ? ContactTestFloorZ + rise : ContactTestFloorZ;
             }
@@ -657,8 +754,8 @@ TEST(ContactShadows_ReferenceEnteringRiseUsesTheDiagonalDistance) {
 
         return blocked;
     };
-    CHECK(!blocks(0.15f));
-    CHECK(blocks(0.2f));
+    CHECK(!blocks(0.3f));
+    CHECK(blocks(0.4f));
 }
 
 // 양옆보다 모두 앞에 있는 한 픽셀 폭의 물체는 광선이 픽셀의 어디를 지나든 중심의 깊이로 가린다.
@@ -701,7 +798,12 @@ TEST(ContactShadows_ReferenceMarksAmbiguousDecisions) {
         CHECK((data.occlusion[Receiver] > 0.0f) == blocked);
         CHECK((data.ambiguous[Receiver] != 0) == ambiguous);
     };
-    // 바닥에서 0.1 솟은 픽셀: 뜨는 광선은 가리고 들어가는 광선은 45도 규칙으로 가리지 않는다.
+    // 바닥에서 0.32(시작점에서 약 33도) 솟은 픽셀: 뜨는 광선은 가리고 들어가는 광선은 45도 규칙으로
+    // 가리지 않는다.
+    for (int32 x = ContactTestOccluderFirst; x <= ContactTestOccluderLast; ++x) {
+        data.deviceZ[x] = ContactTestFloorZ + 0.32f;
+    }
+
     render::ContactShadowReferenceInputs inputs = data.Inputs();
     expect(inputs, 0.0, true, true);
     expect(inputs, 0.002, true, false);
@@ -718,7 +820,7 @@ TEST(ContactShadows_ReferenceMarksAmbiguousDecisions) {
     CHECK(data.Run(light));
     CHECK(data.ambiguous[Receiver] != 0);
     expect(inputs, 0.061, false, false);
-    expect(inputs, 0.059, true, false);
+    expect(inputs, 0.058, true, false);
 
     // device Z가 world 깊이의 1/10000인 직교 view다. 광선은 면보다 float 몇 칸만 뒤에 있다.
     constexpr double DepthScale = 1.0e-4;
@@ -744,7 +846,7 @@ TEST(ContactShadows_ReferenceShadowsAOnePixelReceiver) {
         }
 
         data.deviceZ[Receiver] = 0.5f;
-        data.deviceZ[Occluder] = 0.55f;
+        data.deviceZ[Occluder] = 0.7f;
         CHECK(data.Run(light));
         CHECK(Near(data.occlusion[Receiver], 0.8));
     }
@@ -846,7 +948,7 @@ TEST(ContactShadows_ReferenceLengthRules) {
 }
 
 // 반투명 머티리얼 규칙(34.2절 RS10f): 평가 대상·동적 그림자·광원 길이와 무관하게 0.2 × 화면
-// 배율(직교 1)로 추적하고, 위치는 호출자가 준 표면이다(가림 픽셀 앞 0.58 — 바닥 깊이 0.5와 달라
+// 배율(직교 1)로 추적하고, 위치는 호출자가 준 표면이다(가림 픽셀 앞 0.68 — 바닥 깊이 0.5와 달라
 // 시작 깊이 표본은 바닥, 위치가 깊이 0인 픽셀 위에 있어도 평가한다). 규칙이 없으면 그림자 없는
 // 광원은 0이다.
 TEST(ContactShadows_ReferenceMaterialRule) {
@@ -855,7 +957,7 @@ TEST(ContactShadows_ReferenceMaterialRule) {
     Array<Vec3d> positions(allocator);
     REQUIRE(positions.TryResize(ContactTestWidth));
     for (int32 x = 0; x < ContactTestWidth; ++x) {
-        positions[x] = Vec3d((x + 0.5) / ContactTestWidth * 2.0 - 1.0, 0.0, 0.58);
+        positions[x] = Vec3d((x + 0.5) / ContactTestWidth * 2.0 - 1.0, 0.0, 0.68);
     }
 
     data.deviceZ[7] = 0.0f;
@@ -864,6 +966,7 @@ TEST(ContactShadows_ReferenceMaterialRule) {
     light.castsShadows = false;
     light.castsDynamicShadows = false;
     light.length = 0.0f;
+    light.direction = Vec3d(1.0, 0.0, 0.0);
     render::ContactShadowReferenceInputs inputs = data.Inputs();
     inputs.positions = positions.View();
     CHECK(render::ComputeContactShadowReference(light, inputs, data.occlusion.View(),
