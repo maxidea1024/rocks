@@ -7,6 +7,7 @@
 #include "../EditorMaterialLog.h"
 #include "../Functions/MaterialFunctionInstanceStandIn.h"
 #include "../MaterialEditorCVars.h"
+#include "../MaterialUsages.h"
 #include "../Parameters/MaterialParameterList.h"
 #include "MaterialInstanceDetailsRows.h"
 #include "MaterialInstanceEditing.h"
@@ -144,31 +145,6 @@ constexpr DefaultGroupName DefaultGroupNames[] = {
      Loc("MaterialEditor.Instance.VectorValues", "Vector Parameter Values")},
 };
 
-// 사용 대상의 이름이다. 표에 없는 정점 입력은 제 이름으로 보인다.
-struct UsageName {
-    StringView vertexInput;
-    TextLiteral name;
-};
-
-constexpr UsageName UsageNames[] = {
-    {material::StaticMeshVertexInputName, Loc("MaterialEditor.Usage.StaticMesh", "Static Mesh")},
-    {material::SkinnedMeshVertexInputName,
-     Loc("MaterialEditor.Usage.SkeletalMesh", "Skeletal Mesh")},
-    {material::SkinnedMeshMorphVertexInputName,
-     Loc("MaterialEditor.Usage.MorphTargets", "Morph Targets")},
-    {material::SkinnedMeshClothVertexInputName, Loc("MaterialEditor.Usage.Clothing", "Clothing")},
-    {material::SplineMeshVertexInputName, Loc("MaterialEditor.Usage.SplineMesh", "Spline Mesh")},
-    {material::TerrainVertexInputName, Loc("MaterialEditor.Usage.Terrain", "Terrain")},
-    {material::PlumeSpriteVertexInputName,
-     Loc("MaterialEditor.Usage.PlumeSprites", "Plume Sprites")},
-    {material::PlumeRibbonVertexInputName,
-     Loc("MaterialEditor.Usage.PlumeRibbons", "Plume Ribbons")},
-    {material::PlumeMeshVertexInputName,
-     Loc("MaterialEditor.Usage.PlumeMeshes", "Plume Mesh Particles")},
-    {material::RenderTargetQuadVertexInputName,
-     Loc("MaterialEditor.Usage.RenderTarget", "Render Target")},
-};
-
 constexpr StringView InstanceChannelNames[MaterialInstanceChannelCount] = {"R", "G", "B", "A"};
 
 constexpr usize InstanceTagBytes = 192;
@@ -199,14 +175,10 @@ Text GroupText(const MaterialInstanceGroup& group) noexcept {
     return Text(ParameterCategoryText);
 }
 
+// 표에 없는 정점 입력은 제 이름으로 보인다.
 Text UsageText(StringView vertexInput) noexcept {
-    for (const UsageName& entry : UsageNames) {
-        if (entry.vertexInput == vertexInput) {
-            return Text(entry.name);
-        }
-    }
-
-    return Text::FromValue(vertexInput);
+    const MaterialUsage* usage = FindMaterialUsage(vertexInput);
+    return usage != nullptr ? Text(usage->name) : Text::FromValue(vertexInput);
 }
 
 // 파라미터 하나를 가리키는 줄 이름이다. 이름을 바꿔도 펼침이 남게 키로 만든다.
