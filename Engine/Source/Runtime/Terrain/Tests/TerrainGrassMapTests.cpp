@@ -420,11 +420,12 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     CHECK(TerrainEditDataFormat::TryWrite(data, refused).Error() == ErrorCode::InvalidArgument);
     CHECK(refused.IsEmpty());
 
-    // 판 3은 끝에 grass map과 패치 수의 자리가 없다.
-    constexpr usize PatchCountSize = 4;
+    // 판 3은 끝에 grass map, 패치 수, brush 결과 수의 자리가 없다.
+    constexpr usize CountSize = 4;
+    constexpr usize TailSize = 2 * CountSize;
     Array<uint8> older(allocator);
     REQUIRE(MakeOlderTerrainEditData(
-        Span<const uint8>(without.Data(), without.Size() - PatchCountSize - 1), 3, older));
+        Span<const uint8>(without.Data(), without.Size() - TailSize - 1), 3, older));
     auto olderRead = TerrainEditDataFormat::TryRead(older.View());
     REQUIRE(olderRead);
     CHECK(!olderRead.Value().grass.map);
@@ -437,7 +438,7 @@ TEST(Terrain_GrassMapStoredWithEditData) {
 
     // 안의 map만 어긋났거나 다른 크기의 것이면 편집 소스는 읽고 grass map만 없음이 된다. 있음 1 +
     // 키 32 + 자리 32 + 수 4 뒤가 map의 마커다.
-    const usize mapStart = without.Size() - PatchCountSize + 2 * ContentHash::Bytes + 4;
+    const usize mapStart = without.Size() - TailSize + 2 * ContentHash::Bytes + 4;
     TerrainTestLogs logs;
     bytes[mapStart] = 'X';
     auto damaged = TerrainEditDataFormat::TryRead(bytes.View());
@@ -454,8 +455,8 @@ TEST(Terrain_GrassMapStoredWithEditData) {
     REQUIRE(resized.TryAppend(otherMap.View()));
     resized[mapStart - 4] = static_cast<uint8>(otherMap.Size());
     resized[mapStart - 3] = static_cast<uint8>(otherMap.Size() >> 8);
-    // 충돌 map의 byte 수(0)와 패치 수(0)다.
-    REQUIRE(resized.TryResize(resized.Size() + 2 * PatchCountSize));
+    // 충돌 map의 byte 수(0), 패치 수(0), brush 결과 수(0)다.
+    REQUIRE(resized.TryResize(resized.Size() + CountSize + TailSize));
     auto mismatched = TerrainEditDataFormat::TryRead(resized.View());
     REQUIRE(mismatched);
     CHECK(!mismatched.Value().grass.map && logs.Warnings() == 2);

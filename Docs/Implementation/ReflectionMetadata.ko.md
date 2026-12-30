@@ -124,7 +124,7 @@ public:
 
 | 지정자 | 대상 | 뜻 |
 |---|---|---|
-| `ScriptType` | CLASS·STRUCT·ENUM | Sparks 타입으로 보인다. 클래스·struct는 **상속된다**(UE `BlueprintType`), enum은 자기 것만. `EditorOnly` 타입은 상속으로 노출되지 않고 직접 쓰면 RMC2607이다 |
+| `ScriptType` | CLASS·STRUCT·ENUM | Sparks 타입으로 보인다. 클래스·struct는 **상속된다**(UE `BlueprintType`), enum은 자기 것만. `EditorOnly` 타입은 상속으로 노출되지 않는다. `ScriptExtensible`을 스스로 적은 `EditorOnly` 클래스만 노출되고, 그 밖에는 RMC2607이다 |
 | `NotScriptType` | CLASS·STRUCT | 그 타입과 파생에서 노출 상속을 끊는다(파생이 다시 `ScriptType`을 쓰면 노출 — 그 `base`는 쓰지 않는다). 확장 가능 상속은 끊지 않는다(UE `NotBlueprintType`) |
 | `ScriptExtensible`·`NotScriptExtensible` | CLASS | Sparks class가 상속할 수 있다(`ScriptType`을 함께 뜻한다, 상속된다) / 그 상속을 끊는다 |
 | `ScriptWorldAccess` | CLASS | 객체가 World 안에만 있다. 파생 Sparks class가 문맥 이름 `World`·`Session`·`Time`을 쓴다(노출된 object 클래스만, schema `worldAccess`) |
@@ -152,7 +152,7 @@ public:
 | RMC2604 | Sparks 이름 형식(필드의 `_`, `ScriptName`, 점이 든 타입 도구 이름, 대문자로 시작하지 않는 enum case) |
 | RMC2605 | 보이는 사슬(import 기반 포함) 안의 Sparks 필드 이름 겹침, 이 모듈과 import 모듈 사이 타입 이름 겹침(대소문자 무시) |
 | RMC2606 | 언어 이름 충돌 — 타입 이름이 언어 소유 이름(`Text`·`Asset` 등), object 종류(asset 아님) 필드 이름이 hook·`On`+hook·Unity hook 이름. 표는 `Programs/Rocks.MetaCompiler/SparksNames.json`(시험 `SparksBinding_NamesMatchCompiler`가 컴파일러와 대조) |
-| RMC2607 | 노출할 수 없는 타입·필드(`EditorOnly` 타입·필드와 EditorOnly 타입의 노출 필드, Binds 미러, Flags enum, 보이는 case가 없는 enum) |
+| RMC2607 | 노출할 수 없는 타입·필드(`ScriptExtensible`을 적지 않은 `EditorOnly` 타입과 그 타입의 노출 필드, `EditorOnly` 필드, Binds 미러, Flags enum, 보이는 case가 없는 enum) |
 | RMC2608 | 노출하지 않은 타입의 노출 필드·함수·이벤트·계산 속성 접근자 |
 | RMC2609 | 계산 속성 접근자의 모양·짝(getter가 `Pure` `const` 매개변수 없는 값 함수가 아님, setter가 `const`·`Pure`·static이거나 매개변수가 하나가 아니거나 값을 돌려줌, setter 형식이 getter 반환과 다름, setter만 있음, 같은 이름 getter·setter 둘, 기반 클래스 속성에 파생이 setter를 더함) |
 | RMC2610 | Sparks class가 구현할 수 있는(`NativeOnly`가 아닌) 노출 interface의 사슬에 비노출 interface나 `ScriptCallable`이 아닌 리플렉션 함수가 있음([Interface 리플렉션](../Design/InterfaceReflection.ko.md) 10절 — `NativeOnly`로 하거나 노출) |

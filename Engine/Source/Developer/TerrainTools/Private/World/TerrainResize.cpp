@@ -5,6 +5,7 @@
 
 #include "../Edit/TerrainObjectFields.h"
 #include "../Patch/TerrainUnloadedPatches.h"
+#include "../ScriptBrush/TerrainPendingBrushes.h"
 #include "../Spline/TerrainSplineCopy.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainComponentPlacer.h"
@@ -37,6 +38,7 @@
 #include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 #include <TerrainTools/Patch/TerrainPatchBinding.h>
+#include <TerrainTools/ScriptBrush/TerrainScriptBrushBinding.h>
 #include <TerrainTools/World/TerrainRegionGrid.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeOps.h>
@@ -170,6 +172,9 @@ StringView ResizeReason(TerrainResizeRefusal refusal) noexcept {
         return "it would have too many components per side";
     case TerrainResizeRefusal::NothingLeft:
         return "no component would be left";
+    case TerrainResizeRefusal::BrushesUpdating:
+        return "its script brushes have not finished updating; wait for them, or hide or detach "
+               "the ones that fail";
     }
 
     return "";
@@ -298,6 +303,15 @@ Result<TerrainResizeRefusal> CheckTerrainResize(World& world, const Guid& terrai
     const int32 limit = TerrainSizing::MaxComponentCount(next.ComponentSizeQuads());
     if (next.componentCountX > limit || next.componentCountY > limit) {
         return CheckResult::Success(TerrainResizeRefusal::TooLarge);
+    }
+
+    auto isPending = HasPendingTerrainBrushes(world, *info);
+    if (!isPending) {
+        return CheckResult::Failure(isPending.Error());
+    }
+
+    if (isPending.Value()) {
+        return CheckResult::Success(TerrainResizeRefusal::BrushesUpdating);
     }
 
     // 넓히거나 다시 샘플하면 옛 component가 모두 새 칸에 든다.
@@ -457,6 +471,12 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
             (void)ResizeFailed(terrainGuid, "move its patches back", rebound.Error());
         }
 
+        if (auto rebound = TerrainScriptBrushBinding::Rebind(
+                world, spawned.Value(), resized.layerGuids.View(), oldOwner, stack.guids.View());
+            !rebound) {
+            (void)ResizeFailed(terrainGuid, "move its script brushes back", rebound.Error());
+        }
+
         const TerrainInfo* made = subsystem->FindInfo(resized.terrainGuid);
         auto undone =
             made != nullptr ? TerrainDestroyActors(world, *made, sink) : Result<void>::Success();
@@ -478,11 +498,17 @@ Result<ObjectHandle> ResizeTerrain(World& world, const Guid& terrainGuid,
         return undo("copy its splines", copied.Error());
     }
 
-    // 패치의 지형 참조도 옛 지형이 있는 동안에만 풀린다.
+    // 패치와 스크립트 brush의 지형 참조도 옛 지형이 있는 동안에만 풀린다.
     if (auto rebound = TerrainPatchBinding::Rebind(world, oldOwner, stack.guids.View(),
                                                    spawned.Value(), resized.layerGuids.View());
         !rebound) {
         return undo("move its patches", rebound.Error());
+    }
+
+    if (auto rebound = TerrainScriptBrushBinding::Rebind(
+            world, oldOwner, stack.guids.View(), spawned.Value(), resized.layerGuids.View());
+        !rebound) {
+        return undo("move its script brushes", rebound.Error());
     }
 
     if (auto destroyed = TerrainDestroyActors(world, info, sink); !destroyed) {

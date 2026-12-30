@@ -1,6 +1,7 @@
 #include "../../RenderBase/Tests/RecordingDevice.h"
 
 #include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Renderer/RuntimeVirtualTextureLayout.h>
 #include <TestSupport/Test.h>
@@ -153,6 +154,20 @@ TEST(RuntimeVirtualTextureLayout_TakesTheTileShapeAndCountsBytes) {
     // 140 × 140 texel은 BC1이 9800, BC3가 19600 byte다. 4 × 2, 2 × 1, 1 × 1 타일이다.
     CHECK(RuntimeVirtualTextureByteCount(pool, IntVec2(4, 2), 2) == uint64{29400} * 11);
     CHECK(RuntimeVirtualTextureByteCount(pool, IntVec2(4, 2), 0) == uint64{29400} * 8);
+
+    // 가장 큰 adaptive에 가장 큰 타일이면 2^64를 넘는다.
+    VirtualTexturePoolLayout largest;
+    largest.tileSize = 1024;
+    largest.border = 4;
+    largest.layerCount = 3;
+    for (uint32 layer = 0; layer < largest.layerCount; ++layer) {
+        largest.layers[layer] = PixelFormat::RGBA8Unorm;
+    }
+
+    constexpr int32 Side = 1 << VirtualTextureMaxAdaptiveTileCountLog2;
+    CHECK(RuntimeVirtualTextureByteCount(largest, IntVec2(Side, Side),
+                                         VirtualTextureMaxAdaptiveTileCountLog2) ==
+          NumericLimits<uint64>::Max());
 }
 
 } // namespace runtime_virtual_texture_layout_tests_file

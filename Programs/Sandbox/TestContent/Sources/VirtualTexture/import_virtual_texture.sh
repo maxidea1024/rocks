@@ -19,6 +19,7 @@ run asset-new RuntimeVirtualTexture /Game/VirtualTexture/VT_BaseColorNormalSpecu
 run asset-new RuntimeVirtualTexture /Game/VirtualTexture/VT_BaseColorNormalSpecularMaskYCoCg --asset-id=0f0e052c-6c91-553b-a861-f5a9cd70ec92 content=BaseColorNormalSpecularMaskYCoCg tileCountLog2=4 tileSize=Texels64
 run asset-new RuntimeVirtualTexture /Game/VirtualTexture/VT_WorldHeight --asset-id=65270b8c-3216-58c9-8956-5f0786ad69c5 content=WorldHeight tileCountLog2=4 tileSize=Texels64
 run asset-new RuntimeVirtualTexture /Game/VirtualTexture/VT_Displacement --asset-id=ccf11a80-7643-51da-b562-d36e7fd0c2f9 content=Displacement tileCountLog2=4 tileSize=Texels64
+run asset-new RuntimeVirtualTexture /Game/VirtualTexture/VT_Mask4Adaptive --asset-id=12f3cad8-217d-5275-b83f-39ca2aeb6535 content=Mask4 tileCountLog2=11 tileSize=Texels64 isAdaptive=true
 run asset-import /Game/VirtualTexture/M_VtWrite "$src/M_VtWrite.rmaterial" --asset-id=88752938-d3c9-5a01-97aa-b7474d9449b4
 run asset-import /Game/VirtualTexture/M_VtWriteLevel "$src/M_VtWriteLevel.rmaterial" --asset-id=4a3fb229-7d7d-5a40-ba70-0c96ebbda8f3
 run asset-import /Game/VirtualTexture/M_VtStamp "$src/M_VtStamp.rmaterial" --asset-id=930a178e-a5f7-5297-b283-a45cabddcf6a

@@ -1,7 +1,10 @@
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 
 #include "AttachRecord.h"
+#include "ReservedRecord.h"
+#include "RootNodes.h"
 #include "RootRecord.h"
+#include "StructuralEntry.h"
 #include "SubtreeRecord.h"
 
 #include <EditorBackend/EditorBackendLog.h>
@@ -23,44 +26,25 @@
 
 namespace rocks::editor {
 
-namespace {
+using detail::DeleteUnrecordedActor;
+using detail::EnterStructural;
+using detail::OutsideRoots;
+using detail::RecordSpawnedActors;
+using detail::ReservedRecord;
+using detail::RootNode;
+using detail::RootOf;
 
-// 삭제 루트 번호가 없음(삭제 집합 밖)이다.
-constexpr uint32 OutsideDelete = NumericLimits<uint32>::Max();
+namespace {
 
 // World 장부 간선 필드 수다(Level actors·levelScript, Actor components·rootComponent).
 constexpr usize LedgerFieldCount = 4;
 
-// 삭제 집합의 노드 하나와 그 루트 번호다(handle 순 정렬).
-struct DoomedNode {
-    ObjectHandle handle{};
-    uint32 root = 0;
-};
-
 // 삭제 거르기 문맥이다(CutStrongReferences의 user).
 struct DeleteContext {
-    Span<const DoomedNode> nodes{};
+    Span<const RootNode> nodes{};
     usize roots = 0;
     Guid ledger[LedgerFieldCount] = {};
 };
-
-// handle의 삭제 루트 번호다(밖이면 OutsideDelete).
-uint32 RootOf(const DeleteContext& context, ObjectHandle handle) noexcept {
-    usize low = 0;
-    usize high = context.nodes.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (ObjectHandleLess(context.nodes[middle].handle, handle)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return low < context.nodes.Size() && context.nodes[low].handle == handle
-               ? context.nodes[low].root
-               : OutsideDelete;
-}
 
 // T의 필드 ID다(실효 이름 — ROCKS_PROPERTY(Name="…") 또는 멤버 이름으로 찾는다). 장부 필드가
 // 없어지면 거르기가 조용히 빠지므로 계약 위반이다.
@@ -88,73 +72,13 @@ bool CutsField(void* user, const StrongReferenceField& entry) noexcept {
         }
     }
 
-    return !(context.roots == 1 && RootOf(context, entry.owner) != OutsideDelete);
+    return !(context.roots == 1 && RootOf(context.nodes, entry.owner) != OutsideRoots);
 }
 
 // 간선 거르기다: owner와 대상이 같은 삭제 루트 안이면 남긴다(바깥 owner·다른 루트 사이는 끊는다).
 bool CutsEdge(void* user, ObjectHandle owner, ObjectHandle target) noexcept {
     const auto& context = *static_cast<const DeleteContext*>(user);
-    return RootOf(context, owner) != RootOf(context, target);
-}
-
-// 진입점이 확보한 기록 칸 하나다. 기록하지 못하고 끝나면 칸을 돌려놓는다(남은 칸이 다음 기록의
-// 진입 검사를 건너뛰게 하지 않는다 — 17.11절 c2 재검토 하 2).
-class ReservedRecord {
-public:
-    explicit ReservedRecord(TransactionHistory& history) noexcept : history_(history) {
-    }
-
-    ReservedRecord(const ReservedRecord&) = delete;
-    ReservedRecord& operator=(const ReservedRecord&) = delete;
-
-    ~ReservedRecord() {
-        if (held_) {
-            history_.CancelReservation(1);
-        }
-    }
-
-    Result<void> Reserve() noexcept {
-        auto reserved = history_.ReserveStructural();
-        held_ = reserved.IsOk();
-        return reserved;
-    }
-
-    Result<void> Record(UniquePtr<StructuralStep>& step) noexcept {
-        auto recorded = history_.RecordStructural(step);
-        held_ = held_ && !recorded;
-        return recorded;
-    }
-
-private:
-    TransactionHistory& history_;
-    bool held_ = false;
-};
-
-// 구조 진입 공통 검사다. 기록할지(열린 Transaction 있음)를 돌려준다.
-Result<bool> EnterStructural(TransactionHistory& history, World& world) noexcept {
-    if (&history.Registry() != &world.Objects()) {
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (world.Kind() != WorldKind::Editor) {
-        return Result<bool>::Failure(ErrorCode::Unsupported);
-    }
-
-    // Tick·hook 안이면 정리(Settle)를 할 수 없다 — 쓰기 전에 거부한다(17.11절 c2 리뷰).
-    if (auto settled = world.CheckSettle(); !settled) {
-        return Result<bool>::Failure(settled.Error());
-    }
-
-    auto entered = history.CheckStructuralEntry();
-    if (entered) {
-        return Result<bool>::Success(true);
-    }
-
-    if (entered.Error() == ErrorCode::NotFound) {
-        return Result<bool>::Success(false);
-    }
-
-    return Result<bool>::Failure(entered.Error());
+    return RootOf(context.nodes, owner) != RootOf(context.nodes, target);
 }
 
 // 열린 Transaction 없이 World를 바꾸는 경로의 알림이다: 범위를 벗어날 때 바꾼 것이 있었으면
@@ -318,7 +242,7 @@ Result<void> DetachForActorDelete(World& world, const DeleteContext& context,
                                   detail::AttachRecord& attachments,
                                   Allocator& allocator) noexcept {
     Array<ObjectHandle> children(allocator);
-    for (const DoomedNode& node : context.nodes) {
+    for (const RootNode& node : context.nodes) {
         auto parent = ReadHierarchy(world, node.handle, children);
         if (!parent) {
             if (parent.Error() == ErrorCode::TypeMismatch) {
@@ -328,7 +252,7 @@ Result<void> DetachForActorDelete(World& world, const DeleteContext& context,
             return Result<void>::Failure(parent.Error());
         }
 
-        if (!parent.Value().IsNull() && RootOf(context, parent.Value()) != node.root) {
+        if (!parent.Value().IsNull() && RootOf(context.nodes, parent.Value()) != node.root) {
             if (auto detached = attachments.Detach(node.handle, AttachmentRule::KeepWorld);
                 !detached) {
                 return Result<void>::Failure(detached.Error());
@@ -336,7 +260,7 @@ Result<void> DetachForActorDelete(World& world, const DeleteContext& context,
         }
 
         for (const ObjectHandle child : children) {
-            if (RootOf(context, child) != OutsideDelete) {
+            if (RootOf(context.nodes, child) != OutsideRoots) {
                 continue;
             }
 
@@ -490,7 +414,7 @@ Result<void> DeleteRecorded(TransactionHistory& history, World& world,
     // 삭제 집합(노드 → 루트 번호)이다.
     Allocator& allocator = history.GetAllocator();
     Array<ObjectHandle> nodes(allocator);
-    Array<DoomedNode> doomed(allocator);
+    Array<RootNode> doomed(allocator);
     for (usize root = 0; root < roots.Size(); ++root) {
         const usize start = nodes.Size();
         if (auto collected = world.CollectSubtree(roots[root], nodes); !collected) {
@@ -502,11 +426,11 @@ Result<void> DeleteRecorded(TransactionHistory& history, World& world,
         }
 
         for (usize index = start; index < nodes.Size(); ++index) {
-            (void)doomed.TryPushBack(DoomedNode{nodes[index], static_cast<uint32>(root)});
+            (void)doomed.TryPushBack(RootNode{nodes[index], static_cast<uint32>(root)});
         }
     }
 
-    algo::Sort(doomed.View(), [](const DoomedNode& left, const DoomedNode& right) noexcept {
+    algo::Sort(doomed.View(), [](const RootNode& left, const RootNode& right) noexcept {
         return ObjectHandleLess(left.handle, right.handle);
     });
     DeleteContext context;
@@ -705,32 +629,6 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
     return Result<void>::Success();
 }
 
-// 기록하지 않을 만든 Actor를 파괴 요청한다(World::DestroyActor — Component와 Actor 아래 일반 하위
-// 객체가 함께 끝난다, 이미 요청됐으면 성공). 지우기 전에 패키지를 찾고(hook·prepare가 바꿨을 수
-// 있다 — dirty로 둔다), 지우기가 실패했거나 hook·prepare가 World를 바꿨을 수 있으므로 기록 없이
-// 바뀐 것으로 알린다(18.7절). 레벨 스크립트는 Level에서 비운다.
-void DeleteUnrecordedActor(TransactionHistory& history, World& world, ObjectHandle actor) noexcept {
-    const ObjectHandle spawnedActor[] = {actor};
-    history.MarkPackages(spawnedActor);
-    Result<void> destroyed = Result<void>::Success();
-    const auto level = world.GetActorLevel(actor);
-    if (level && world.GetLevelScript(level.Value()) == actor) {
-        auto cleared = world.SetLevelScript(level.Value(), {});
-        destroyed = cleared ? Move(destroyed) : Result<void>::Failure(cleared.Error());
-    } else {
-        destroyed = world.DestroyActor(actor);
-    }
-
-    if (!destroyed) {
-        Log::Error(LogEditorBackend,
-                   "Unrecorded actor #{Slot} could not be deleted ({Error}); it stays in the "
-                   "world and cannot be undone",
-                   actor.slot, ErrorCodeName(destroyed.Error()));
-    }
-
-    history.NoteUnrecorded();
-}
-
 // SpawnActorDeferred로 만든 actor를 준비 구간에서 prepare로 채우고 FinishSpawning까지 한다. 실패는
 // Warning을 남기고 그 오류다. 그때 actor를 지우는 일은 부르는 쪽이 한다.
 Result<void> PrepareSpawnedActor(TransactionHistory& history, World& world, ObjectHandle actor,
@@ -763,60 +661,6 @@ Result<void> PrepareSpawnedActor(TransactionHistory& history, World& world, Obje
     }
 
     return prepared;
-}
-
-// 만든(FinishSpawning까지 끝난) Actor들의 생성을 기록 하나로 남긴다(SpawnActorRecorded 두
-// 오버로드와 SpawnActorsRecorded — 17.11절, 40.15절 2 — 와 SetLevelScriptRecorded). roots는 Actor나
-// LevelScript다. record가 거짓이면(열린 Transaction 없음) 기록 없이 알린다. 기록하지 못하면 Actor를
-// 모두 파괴 요청하고 그 오류다.
-Result<void> RecordSpawnedActors(TransactionHistory& history, World& world,
-                                 ReservedRecord& reservation, bool record,
-                                 Span<const ObjectHandle> actors,
-                                 detail::SubtreeRecord::Roots roots) noexcept {
-    if (!record) {
-        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
-        if (!history.IsUnrecordedOpen()) {
-            Log::Warning(LogEditorBackend,
-                         "{Count} actor(s) starting at #{Slot} were spawned outside a transaction; "
-                         "they cannot be undone",
-                         actors.Size(), actors[0].slot);
-        }
-
-        history.MarkPackages(actors);
-        history.NoteUnrecorded();
-        return Result<void>::Success();
-    }
-
-    Allocator& allocator = history.GetAllocator();
-    auto made = UniquePtr<detail::SubtreeRecord>::TryMake(
-        allocator, allocator, world, detail::SubtreeRecord::Kind::Spawn, roots);
-    Result<void> recorded = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
-    for (usize index = 0; index < actors.Size() && recorded; ++index) {
-        recorded = made.Value()->AddRoot(actors[index]);
-    }
-
-    if (recorded) {
-        recorded = made.Value()->DescribePresent();
-    }
-
-    // 확보한 기록도 그 사이 hook이 Transaction을 닫았으면 실패한다(17.11절 c2 재검토) — 만든
-    // Actor를 지운다.
-    if (recorded) {
-        UniquePtr<StructuralStep> step = Move(made.Value());
-        recorded = reservation.Record(step);
-    }
-
-    if (!recorded) {
-        Log::Warning(LogEditorBackend,
-                     "Spawning {Count} actor(s) starting at #{Slot} could not be recorded "
-                     "({Error}); they are deleted",
-                     actors.Size(), actors[0].slot, ErrorCodeName(recorded.Error()));
-        for (const ObjectHandle actor : actors) {
-            DeleteUnrecordedActor(history, world, actor);
-        }
-    }
-
-    return recorded;
 }
 
 // 기록하지 않을 더한 Component를 파괴 요청한다(이미 요청됐으면 성공). 패키지와 알림은

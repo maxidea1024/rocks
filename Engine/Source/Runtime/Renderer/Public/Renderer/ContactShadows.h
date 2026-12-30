@@ -23,6 +23,21 @@ namespace rocks::render {
 // 추적 step 수(UE 8)와 비교 허용 배율(UE ShadowRayCast CompareToleranceScale 2)이다.
 inline constexpr uint32 ContactShadowSteps = 8;
 inline constexpr double ContactShadowCompareToleranceScale = 2.0;
+// 읽은 깊이가 시작 면보다 앞이라고 볼 최소 차이(비교 허용에 곱한다)다. 시작 면보다 앞이 아닌
+// 깊이는 가리지 않는다(UE에는 없다 — 34.2절). 맞은 면의 두 문턱은 투영 행렬에서 구하므로 상수가
+// 없다.
+inline constexpr double ContactShadowSelfPlaneScale = 0.05;
+// 맞은 면이 시작 면과 이어진 한 표면이라고 볼 각이다(34.2절 "이어진 면" — UE에는 없다). 두 면의
+// 각도는 20도까지, 시작점이 맞은 면보다 내려간 각은 3도까지다. 빛이 시작 면을 스치면(면에서 솟은
+// 각의 사인이 ContactShadowGrazingSine보다 작으면) 두 각 모두 30도까지다.
+inline constexpr double ContactShadowJoinedCosine = 0.93969262;
+inline constexpr double ContactShadowJoinedBelowSine = 0.05233596;
+inline constexpr double ContactShadowGrazingSine = 0.18;
+inline constexpr double ContactShadowGrazingCosine = 0.86602540;
+inline constexpr double ContactShadowGrazingBelowSine = 0.5;
+// 시작 texel에서 이 texel 수 안에 있는 것은 가림으로 치지 않는다(34.2절 "이웃 texel" — UE에는
+// 없다).
+inline constexpr int32 ContactShadowNearTexels = 1;
 // 동적 그림자가 없는 광원의 Hair 묵시 길이(화면 배율 곱)와 Eye 길이(world cm)다(UE).
 inline constexpr double ContactShadowHairScreenLength = 0.2;
 inline constexpr double ContactShadowEyeWorldLength = 0.5;

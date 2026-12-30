@@ -79,10 +79,9 @@ bool ReadTargetSize(Span<const uint64> scalars, RenderTargetShape& shape,
     return true;
 }
 
-// 유지 자원을 칸에 넣고 host 값을 돌려준다. 칸이 없으면 원인을 남기고 0이다.
+// 유지 자원을 칸에 넣는다. 상한을 넘으면 CapacityExceeded다.
 template <class Hold>
-uint64 KeepHold(SlotArray<Hold>& holds, const Hold& hold, ScriptHostValueKind kind,
-                StringBuilderBase& why) noexcept {
+Result<SlotHandle> KeepHoldSlot(SlotArray<Hold>& holds, const Hold& hold) noexcept {
     auto kept = holds.Size() < ScriptRenderingMaxHolds
                     ? holds.TryAdd(hold)
                     : Result<SlotHandle>::Failure(ErrorCode::CapacityExceeded);
@@ -92,6 +91,14 @@ uint64 KeepHold(SlotArray<Hold>& holds, const Hold& hold, ScriptHostValueKind ki
         kept = Result<SlotHandle>::Failure(ErrorCode::CapacityExceeded);
     }
 
+    return kept;
+}
+
+// 유지 자원을 칸에 넣고 host 값을 돌려준다. 칸이 없으면 원인을 남기고 0이다.
+template <class Hold>
+uint64 KeepHold(SlotArray<Hold>& holds, const Hold& hold, ScriptHostValueKind kind,
+                StringBuilderBase& why) noexcept {
+    auto kept = KeepHoldSlot(holds, hold);
     if (!kept) {
         why.Append(kept.Error() == ErrorCode::CapacityExceeded
                        ? StringView("scripts already hold too many of them")
@@ -382,6 +389,35 @@ uint64 ScriptRenderingBridge::CreateTarget(Span<const uint64> scalars,
     }
 
     return value;
+}
+
+Result<uint64> ScriptRenderingBridge::HoldTarget(const RenderTargetRef& target) noexcept {
+    using ValueResult = Result<uint64>;
+    RenderSceneSubsystem* const scene = Scene();
+    if (scene == nullptr) {
+        return ValueResult::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto added = scene->RenderTargets().AddUser(target); !added) {
+        return ValueResult::Failure(added.Error());
+    }
+
+    TargetHold hold;
+    hold.target = target;
+    // 렌더 연결이 없을 때 답할 크기다. 아직 읽지 않은 에셋이면 모른다.
+    if (auto shape = scene->RenderTargets().FindShape(target)) {
+        hold.authoredWidth = shape.Value().sizeX;
+        hold.authoredHeight = shape.Value().sizeY;
+    }
+
+    auto kept = KeepHoldSlot(targets_, hold);
+    if (!kept) {
+        (void)scene->RenderTargets().Release(target);
+        return ValueResult::Failure(kept.Error());
+    }
+
+    return ValueResult::Success(
+        MakeScriptHostValue(ScriptHostValueKind::RenderTarget, IndexOfHold(kept.Value())));
 }
 
 uint64 ScriptRenderingBridge::OpenTarget(AssetId asset, StringBuilderBase& why) noexcept {

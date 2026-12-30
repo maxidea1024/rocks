@@ -72,6 +72,7 @@
 #include <TerrainTools/Brush/TerrainBrushDirection.h>
 #include <TerrainTools/Brush/TerrainBrushImage.h>
 #include <TerrainTools/Brush/TerrainBrushKind.h>
+#include <TerrainTools/ScriptBrush/TerrainScriptBrushPlace.h>
 #include <TerrainTools/World/TerrainResize.h>
 #include <TerrainTools/World/TerrainResizeRefusal.h>
 #include <TerrainTools/World/TerrainSculptValues.h>
@@ -88,6 +89,8 @@ class TerrainLayerList;
 class TerrainNewLayerEditing;
 class TerrainPaintLayerEditing;
 class TerrainPasteEffect;
+class TerrainScriptBrushEditing;
+class TerrainScriptBrushList;
 class TerrainSplineDrag;
 class TerrainSplineEditing;
 class TerrainSplineSocketChoices;
@@ -275,6 +278,37 @@ public:
     Text UnassignedPatchesText() const noexcept;
     // 그 패치들을 모두 붙인다(undo 하나). 편집할 수 없는 때면 아무 일도 없다.
     void FixPatchBindings() noexcept;
+
+    // 이 모드에서 놓은 스크립트 brush를 붙일 곳이다(18.9절): 고른 지형의 고른 edit layer다. 주인이
+    // 있는 지형을 고르지 않았으면 비었다.
+    TerrainScriptBrushPlace ScriptBrushPlace() const noexcept;
+
+    // --- 스크립트 brush(18.10절)
+
+    // 스크립트 brush를 바꾸는 명령이다.
+    TerrainScriptBrushEditing& ScriptBrushes() noexcept {
+        return *scriptBrushes_;
+    }
+    // 고른 edit layer의 brush 목록이다. 패널이 보이기 전에 Refresh한다.
+    TerrainScriptBrushList& ScriptBrushList() noexcept {
+        return *scriptBrushList_;
+    }
+    // 도구와 상관없이 지금 레벨을 고칠 수 있는지다.
+    bool CanEditLevel() const noexcept {
+        return ModeBlock() == TerrainEditBlock::None;
+    }
+    // 고른 edit layer에 brush를 놓을 수 없는 까닭이다. 도구가 무엇인지는 보지 않는다.
+    TerrainEditBlock ScriptBrushBlock() const noexcept;
+    // Script Brush 도구가 되고 brush만 선택한다.
+    void SelectScriptBrush(ObjectHandle brush) noexcept;
+    bool IsScriptBrushSelected(ObjectHandle brush) const noexcept;
+    // 패널 위에 보일 알림이다(18.10.4절): 실패한 brush, 오래 걸리는 갱신, 붙지 않은 brush. 없으면
+    // 비어 있다.
+    Optional<TerrainEditNotice> ScriptBrushNotice() const noexcept;
+
+    // 시각(ns)을 주는 함수다. 시험이 바꾼다. null이면 platform::MonotonicNanoseconds다.
+    using Clock = uint64 (*)() noexcept;
+    void SetClock(Clock clock) noexcept;
 
     // edit layer의 속성을 Inspector에 보인다. 없는 layer면 아무 일도 없다.
     void InspectEditLayer(const Guid& layer) noexcept;
@@ -675,6 +709,7 @@ private:
     // 칠 layer 목록의 명령을 만든다.
     Result<void> MakePaintLayers(const editor::PanelServices& services) noexcept;
     Result<void> MakeEditLayers(const editor::PanelServices& services) noexcept;
+    Result<void> MakeScriptBrushes() noexcept;
     // 패널의 명령을 시작하고 끝낼 때 하는 일이다.
     TerrainEditRunner::Calls MakeRunnerCalls() noexcept;
     void Stop() noexcept;
@@ -914,6 +949,28 @@ private:
                                const editor::EditorViewportProjection& projection,
                                editor::SceneViewElements& elements) const noexcept;
 
+    // --- Script Brush(18.10.1절). 본문은 TerrainEditModeScriptBrush.cpp다.
+
+    // 도구 설정의 brush 클래스다. 고르지 않았거나 읽지 못하면 null이다.
+    TypeId ScriptBrushClass() const noexcept;
+    // 고른 클래스의 brush를 pixel의 지형에 놓는다. 고르지 않았거나 지형이 없는 자리면 거짓이다.
+    bool PressScriptBrush(const editor::EditorViewportProjection& projection,
+                          const Vec2d& pixel) noexcept;
+    bool IsScriptBrush(ObjectHandle actor) const noexcept;
+    // 레벨에서 brush만 선택했는지다. 하나도 없으면 거짓이다.
+    bool SelectsOnlyScriptBrushes() const noexcept;
+    // 레벨 선택에서 brush를 뺀다(UE ExitTool).
+    void ReleaseScriptBrushes() noexcept;
+    // 단 하나가 오래 돌고 있는지다(TerrainEditorBrushes::IsRunSlow).
+    bool IsScriptBrushSlow() const noexcept;
+    // 패널에 알린 뒤에 brush의 상태가 바뀌었는지다.
+    bool HasChangedScriptBrushes() const noexcept;
+    // 지금 상태를 알린 것으로 적고 패널을 다시 읽게 한다.
+    void NoteScriptBrushes() noexcept;
+    // edit layer, 칠 layer, 스크립트 brush의 명령을 하지 못한 까닭을 지운다. 대상이나 도구가
+    // 바뀌면 부른다.
+    void ForgetEditNotices() noexcept;
+
     // Mirror를 적용할 수 없는 까닭이다.
     TerrainEditBlock MirrorBlock() const noexcept;
     // 도구 설정의 선 자리다. 읽지 못하면 Error 로그와 빈 값이다.
@@ -1127,6 +1184,12 @@ private:
     bool stopsSplineDrag_ = false;
     UniquePtr<TerrainEditLayerEditing> editLayers_;
     UniquePtr<TerrainEditLayerList> editLayerList_;
+    UniquePtr<TerrainScriptBrushEditing> scriptBrushes_;
+    UniquePtr<TerrainScriptBrushList> scriptBrushList_;
+    Clock clock_ = nullptr;
+    // 패널에 알린 brush의 상태다.
+    uint64 shownBrushSerial_ = 0;
+    bool showsSlowBrush_ = false;
     UniquePtr<TerrainPaintLayerEditing> layers_;
     // layers_의 폴더를 빌린다.
     UniquePtr<TerrainNewLayerEditing> newLayers_;
