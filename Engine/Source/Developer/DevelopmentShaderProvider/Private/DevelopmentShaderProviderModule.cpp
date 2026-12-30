@@ -1,5 +1,6 @@
 #include <DevelopmentShaderProvider/DevelopmentShaderProvider.h>
 
+#include <AssetNugget/SharedShaderNuggets.h>
 #include <Config/CVar.h>
 #include <Config/ConfigContext.h>
 #include <Config/ConfigSnapshot.h>
@@ -66,6 +67,8 @@ public:
             return Result<void>::Success();
         }
 
+        ReadSharedShaderFolder();
+
         // CVar는 설정 문맥이 묶인 스레드에서만 읽는다. 설정 문맥 없이 엔진 묶음을 시작하는
         // 호스트(Sandbox self-test)는 기본값이다.
         DevelopmentShaderProviderOptions options;
@@ -122,6 +125,19 @@ public:
     }
 
 private:
+    // 여러 worktree가 함께 쓰는 셰이더 폴더를 환경 변수에서
+    // 받는다(Docs/Design/AssetSystem 9.2.2절). 잘못된 값이면 공유하지 않고 계속한다.
+    void ReadSharedShaderFolder() noexcept {
+        String value(allocator_);
+        if (auto applied = ApplySharedShaderNuggetVariable(value); !applied) {
+            Log::Error(LogDevelopmentShaderProviderModule,
+                       "The environment variable {Variable} was rejected: '{Value}' must be an "
+                       "absolute folder path ({Error}); compiled shaders are not shared",
+                       StringView(SharedShaderNuggetVariable), value.View(),
+                       ErrorCodeName(applied.Error()));
+        }
+    }
+
     // 큰 할당의 상위 할당자다.
     SystemAllocator backing_;
     // 공급자·워커·너겟 캐시 저장소다. 여러 스레드가 동시에 작은 할당을 많이 하므로(병렬 전처리 —
