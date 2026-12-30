@@ -152,3 +152,50 @@ G = 목표의 자리 − A(scale · P의 자리) − E(scale · M의 이동)
 계산은 마지막으로 구한 `G`와 `E`를 `MotionWarpStep::goal`에 적는다. 높이를 맞추지 않는 구간에서도 높이가 들어 있다. 컴포넌트가 경고(4.1절)와 디버그 표시(4.5절)에 쓴다.
 
 목표가 없으면 그 구간은 `NoTarget`이 되고 애니메이션 그대로 움직인다. 구간 도중에 목표를 주면 그때부터 맞춘다. UE는 한 번 꺼진 구간을 다시 켜지 않는다.
+
+## 2.4 목표의 규칙
+
+게임이 정한 조건이 맞으면 목표를 놓거나 잠시 멈춘다(MW9a, UE의 `MotionWarpingSwitchOffCondition`). 예: 잡기 동작의 상대가 3m 넘게 달아나면 따라가지 않는다. C++ 게임은 `beforeUpdate`에서 스스로 재고 목표를 고쳐도 된다. Sparks에는 그 알림이 없으므로(4.3절) 규칙이 필요하다.
+
+```cpp
+// MotionWarpingWorld/MotionWarpTargetRule.h
+struct MotionWarpCondition {
+    MotionWarpMeasure measure = MotionWarpMeasure::Distance;
+    MotionWarpComparison comparison = MotionWarpComparison::Greater;
+    double value = 0.0;                      // cm 또는 도
+    WeakObjectRef<SceneComponent> component; // 비어 있으면 목표의 자리를 잰다
+};
+
+struct MotionWarpTargetRule {
+    Name target;
+    MotionWarpRuleEffect effect = MotionWarpRuleEffect::RemoveTarget;
+    Array<MotionWarpCondition> conditions;   // 모두 맞아야 한다
+};
+```
+
+| `measure` | 재는 것 |
+|---|---|
+| `Distance`, `HorizontalDistance`, `Height` | Actor의 자리에서 목표까지의 거리. 위의 방향은 `RootMotionModifierContext::up`이다. `Height`는 절댓값이다 |
+| `Angle`, `HorizontalAngle` | Actor의 앞 방향과 목표를 향하는 방향 사이의 각(0–180도). 수평이면 두 방향에서 위의 성분을 뺀다. 방향을 정할 수 없으면(같은 자리이거나 바로 위) 맞지 않은 것으로 본다 |
+
+| `effect` | 맞으면 | UE |
+|---|---|---|
+| `StopFollowing` | 목표를 이번에 읽은 자리에 고정한다. 다시 풀리지 않는다 | `CancelFollow` |
+| `RemoveTarget` | 목표와 그 규칙을 없앤다. 구간은 `NoTarget`이 된다 | `CancelWarping` |
+| `KeepAnimation`, `Hold` | 맞는 동안 목표의 `mode`가 그 값인 것처럼 계산한다(2.2절) | `PauseWarping`, `PauseRootMotion` |
+
+- 한 규칙의 조건은 모두 맞아야 하고, 한 목표의 규칙이 여럿이면 저마다 적용한다. 그래서 AND와 OR를 모두 쓸 수 있다. UE는 조건 둘을 묶는 객체(`CompositeCondition`)를 겹쳐 쓴다.
+- 지나는 구간이 쓰는 목표만 본다. `beforeUpdate` 뒤, 목표를 읽은 다음이고, 재는 자리는 이번 움직임을 쓰기 전의 Actor다. 목표가 없으면 보지 않는다. UE는 root motion이 있는 동안 구간 밖의 목표에도 적용해서, 아직 시작하지 않은 구간의 목표가 없어진다.
+- 한 진행에서 목표마다 한 번만 본다. 여러 구간이나 재생이 같은 목표를 써도 같은 답을 쓴다.
+- 조건의 `component`에는 Tick 순서를 걸지 않는다. 한 프레임 늦은 자리일 수 있다. 액터를 다시 만들면 목표의 컴포넌트처럼 새 것을 가리키게 바꾼다.
+- 순서는 `StopFollowing`, `RemoveTarget`, 멈춤이다. `KeepAnimation`과 `Hold`가 함께 맞으면 `Hold`다. 목표의 `mode`는 바꾸지 않는다. 둘 가운데 더 멈추는 쪽을 쓴다. UE는 조건이 있는 목표의 멈춤 값을 매번 덮어써서 게임이 준 값이 사라진다.
+- 조건의 `component`가 사라졌으면 그 규칙은 맞지 않은 것으로 본다. UE와 같다.
+- `StopFollowing`은 조건이 다른 컴포넌트를 재더라도 목표의 자리에 고정한다. UE는 목표를 그 Actor의 자리로 옮긴다.
+- UE는 각을 구할 때 내적을 자르지 않아 정면에서 NaN이 될 수 있다. 여기서는 `atan2`로 구한다.
+
+| 함수(컴포넌트) | 하는 일 |
+|---|---|
+| `AddTargetRule(rule)` | 규칙을 더한다. 이름이나 조건이 비었거나, 값이 유한하지 않거나 음수이거나, 각이 180을 넘으면 `InvalidArgument`다. 목표보다 먼저 더해도 된다 |
+| `RemoveTargetRules(name)` | 그 목표의 규칙을 모두 없앤다. 없으면 `NotFound`다 |
+
+같은 이름의 목표를 다시 줘도 규칙은 남고, `RemoveTarget`과 `RemoveAllTargets`는 규칙도 없앤다(UE와 같다). Sparks도 두 함수를 쓴다. 디버그 표시(4.5절)는 목표의 글자에 맞은 규칙의 효과를 덧붙인다. UE의 `BlueprintableCondition`은 두지 않는다. 직접 재는 게임은 목표를 고치면 된다.

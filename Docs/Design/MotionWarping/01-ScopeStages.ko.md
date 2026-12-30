@@ -41,7 +41,7 @@
 | `EMotionWarpRotationType::OppositeDefault`, `OppositeFacing` | UE에서 폐기됐다. `rotationOffset`에 180도를 넣는다 |
 | 알림 클래스를 상속해 수정자를 바꿔 만드는 `AddRootMotionModifier` | 설정이 값이라 바꿔 만들 객체가 없다. `beforeUpdate`에서 목표를 고치거나 `AddWindow`로 구간을 더한다 |
 
-나중으로 미루는 것(UE의 실험 기능, 1.3절의 MW9): `RootMotionModifier_Blueprintable`, `RootMotionModifier_PrecomputedWarp`, `RootMotionModifier_AdjustmentBlendWarp`(UE 편집기에서도 숨겨져 있다), `MotionWarpingSwitchOffCondition` 네 종류, 이동 경로 예측(`BeginTrajectoryPredictions`).
+UE의 실험 기능은 MW9에서 다룬다(1.3절). `MotionWarpingSwitchOffCondition` 네 종류는 목표의 규칙(MW9a), `RootMotionModifier_PrecomputedWarp`는 MW9b, 이동 경로 예측(`BeginTrajectoryPredictions`)은 MW9c다. `RootMotionModifier_Blueprintable`은 넣지 않는다. 움직임을 직접 고치는 게임은 `IRootMotionModifier`(4.1절)를 구현한다. `RootMotionModifier_AdjustmentBlendWarp`는 UE 편집기에서도 숨겨져 있어 넣지 않는다.
 
 ## 1.3 단계
 
@@ -55,7 +55,9 @@
 | MW6 | 네트워크(4.4절): 예측 스텝에서 계산하고 되감기 | MW4, 네트워킹 NW7·NW20 |
 | MW7 | 편집기: 구간의 설정 편집, 미리 보기에 구간의 경로와 목표 그리기 | 컴포지션 편집기(ACM10) |
 | MW8(구현) | 자세의 속성으로 움직이기(4.6절) | MW3, AnimationRuntime AR7 |
-| MW9 | 미룬 실험 기능(1.2절) | MW4. 착수할 때 UE 소스를 다시 본다 |
+| MW9a | 목표의 규칙(2.4절) | MW4 |
+| MW9b | 미리 계산하는 구간(`PrecomputedWarp`): 방향마다 다른 곡선, 가는 쪽으로 몸 돌리기 | MW9a. UE 소스를 다시 본다 |
+| MW9c | 이동 경로 예측 | 경로를 쓰는 기능(모션 매칭)이 생긴 뒤 |
 
 ## 1.4 결정
 
@@ -77,3 +79,4 @@
 | MWD14 | 컴포넌트는 `MotionWarping`이 아니라 `MotionWarpingWorld` 모듈에 둔다 | `MotionWarping`이 `World`를 모르게 지켜야 예측 이동(4.4절)과 에셋 도구가 계산과 설정만 가져다 쓴다 |
 | MWD15 | 고른 Actor만 그리는 단계를 CVar에 두지 않고 컴포넌트의 `Draw Warps`로 한다 | 게임의 World는 편집기에서 고른 Actor를 모른다. IK Rig의 `Draw Goals`와 같은 방식이다 |
 | MWD16 | 속성으로 움직이는 기능은 컴포넌트가 아니라 `SkeletalMeshComponent`의 설정이다 | 메시가 이미 root motion을 준다. 컴포넌트로 두면 기준 공간, 새 자세인지, 어느 메시인지, 누가 이기는지를 따로 물어야 하고, 캐릭터가 아닌 Actor는 움직이지 못한다. UE의 컴포넌트와 이름이 다르다(4.6절) |
+| MWD17 | 목표를 놓는 조건은 객체가 아니라 값의 목록이다. 규칙 안은 AND, 규칙끼리는 OR다 | Sparks가 같은 값을 쓰고, 예측 이동이 같은 입력에서 같은 답을 낸다. 조건 객체를 겹치지 않아도 AND와 OR를 모두 쓴다 |
