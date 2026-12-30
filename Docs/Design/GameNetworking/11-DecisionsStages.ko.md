@@ -183,7 +183,8 @@
 | NWD173 | `NamePool`의 id는 게시 순번 그대로이고, bucket은 게시할 때마다 하나씩 늘며, 표시 bucket은 번호까지 섞은 hash로 고른다(7.34절의 "이름 표") | bucket 64개와 앞부분만의 hash로는 이름 5만 개에서 글자 하나를 얻는 데 31 µs가 들고, `Actor_1`, `Actor_2`, …는 모두 한 줄에 선다. 배열을 두 배로 바꾸며 모두 옮기면 한 게시가 잠금을 오래 쥔다. 네트워킹에서 돌아가면 이름을 쓰는 다른 곳은 그대로 느리다 |
 | NWD174 | 연결의 작업을 엔진의 worker(`World::GcScheduler`)와 나눠 돈다(`net.send.parallel`, 기본 켬). 한 연결을 한 번의 실행에서 두 작업이 맡으면 모든 빌드에서 Fatal이다(7.33절) | 서버의 worker 수를 정하는 곳이 하나로 남는다. 두 스레드가 한 연결을 봉인하면 nonce가 겹치는데, 드물어서 배포 뒤에는 찾을 수 없다 |
 | NWD175 | `WorkerSchedulerConfig::keptRecords`: 끝난 작업의 기록을 상한까지 다시 쓴다. 엔진의 scheduler는 worker마다 넷이다(7.33절) | tick마다 작업을 나누는 쪽이 정상 상태에서 할당하지 않는다. 기본은 0이라 다른 쪽의 메모리는 그대로다 |
-| NWD176 | 양자화는 표를 고치지도 할당하지도 않는 필드(허용 목록)만 worker가 객체 64개씩 나눠 하고, 순번과 통계와 나머지 필드는 게임 스레드가 자리 순서로 한다. 객체는 4,096개까지의 묶음이 끝날 때까지 빌려 둔다. 담는 동안의 표시·추가·제거는 Fatal이다(7.37절) | 담는 시간의 78%가 값 읽기다. 실패할 수 있는 것을 worker에 두지 않으면 순서와 실패가 스레드 수와 무관하고, 담았는데 순번이 없는 필드가 생기지 않는다 |
+| NWD176 | (필드의 범위는 NWD177이 넓혔다) 양자화는 표를 고치지도 할당하지도 않는 필드(허용 목록)만 worker가 객체 64개씩 나눠 하고, 순번과 통계와 나머지 필드는 게임 스레드가 자리 순서로 한다. 객체는 4,096개까지의 묶음이 끝날 때까지 빌려 둔다. 담는 동안의 표시·추가·제거는 Fatal이다(7.37절) | 담는 시간의 78%가 값 읽기다. 실패할 수 있는 것을 worker에 두지 않으면 순서와 실패가 스레드 수와 무관하고, 담았는데 순번이 없는 필드가 생기지 않는다 |
+| NWD177 | 이름·객체 참조·에셋·클래스가 든 필드도, 표가 이미 아는 값이고 가리키는 대상의 기록이 그대로면 worker가 담는다. 표나 기록을 고쳐야 하면 게임 스레드에 남긴다. 양자화는 어디서 불러도 정한 부동소수점 환경에서 돈다(7.33·7.37절) | 움직이는 객체의 비용은 거의 모두 `placement`이고 여기에 부모 참조와 socket 이름이 있다. 타입으로 가르면 worker가 할 일이 없고(0.25 ms), 빈 값으로 가르면 부모가 언제나 있는 component의 자리가 남는다. 읽기만 하므로 순서와 실패가 여전히 스레드 수와 무관하다. 환경이 다르면 `verify_dirty`가 거짓 오류를 내고 schema 해시가 갈린다 |
 
 ## 11.2 UE와 다른 점
 
@@ -235,7 +236,7 @@
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 로컬 측정 다시 하기(11.7절) | 입력 timeline |
 | NW13 | 되감기 판정 | `rewind.*`, `draw_rewind`, 서버 디버그 도형 전달, `draw_grid`, `draw_scope` |
 | NW14 | (뺐다 — NWD146) NAT 통과·relay·플레이어 호스팅. 여기에 들어 있던 한 엔진의 GameInstance 여럿은 NW17로 옮긴다 | |
-| NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거. 자기를 담는 struct의 거절(C++에서는 메타 컴파일러가 막아 `NetShapeTree`의 `Unsupported`에 닿는 것은 Sparks 타입뿐이다)의 시험. 핫 리로드로 복제 필드와 필드 그룹의 번호가 바뀔 때(필드 문·`SetFieldGroup`이 번호로 적혀 있다)와, 빈 pool을 놓는 때(`NetStateStore::ReleaseEmptyPools`). 재생성한 `LevelInstanceActor`가 받은 `source`를 잃어 클라이언트에서 레벨이 내려가는 것 | Sparks 쪽 진단 문구 |
+| NW15 | Sparks 실행부(`ScriptNet`), 빌드별 본문 제거. 객체 밖에 저장하는 필드를 `NetSchema::PlainFields`에서 뺌(7.37절). 자기를 담는 struct의 거절(C++에서는 메타 컴파일러가 막아 `NetShapeTree`의 `Unsupported`에 닿는 것은 Sparks 타입뿐이다)의 시험. 핫 리로드로 복제 필드와 필드 그룹의 번호가 바뀔 때(필드 문·`SetFieldGroup`이 번호로 적혀 있다)와, 빈 pool을 놓는 때(`NetStateStore::ReleaseEmptyPools`). 재생성한 `LevelInstanceActor`가 받은 `source`를 잃어 클라이언트에서 레벨이 내려가는 것 | Sparks 쪽 진단 문구 |
 | NW16 | 재접속, 월드 전환, 기록 연결과 재생 | `session.reconnect.*`, 캡처를 재생 source로 |
 | NW17 | 한 엔진의 GameInstance 여럿(엔진 런타임 44.4절)과 개발용 프로세스 안 서버(2.7절), Strata 패널과 Tryout 다중 클라이언트, `NetBot`(full), 장시간 시험(24시간, 한 기계), 전체 봇으로 용량 로컬 측정 다시 하기(11.7절) | 패널 전체 |
 | NW18 | 매치메이킹 핵심(12·13장): `NetMatchClient`·`NetMatchService`·`NetMatch`, 신원(`Dev`·`SignedToken`), 파티, 대기열 정의, matcher(평점 폭·팀 균형·ping·규칙·역할), host 인증서·등록·배정(`Registered`·`LocalProcess`)과 배정 증서, 승인 토큰(`NetAuthMatch`) 발급, 재개 토큰, `MatchClient`·`MatchHostAgent`, 서비스 loop와 matcher 조각 실행, 가벼운 연결 설정. 평점 값은 저장소에서 읽기만 한다. 용량 로컬 측정(11.7절) | `net.match.*` 통계(연결·대기열·matcher·배정·토큰·방어), `net.match.status`·`queues`·`why`·`player`·`hosts`·`matches`, 이벤트 이력, `match-sim`·`match-cert`, `NetBot` 매치 방식, 프로세스 안 서버 |
