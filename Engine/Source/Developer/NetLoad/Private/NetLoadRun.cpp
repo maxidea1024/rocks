@@ -450,6 +450,8 @@ StringView NetLoadSceneName(NetLoadScene scene) noexcept {
         return "busy";
     case NetLoadScene::Crowd:
         return "crowd";
+    case NetLoadScene::Mixed:
+        return "mixed";
     }
 
     return "unknown";

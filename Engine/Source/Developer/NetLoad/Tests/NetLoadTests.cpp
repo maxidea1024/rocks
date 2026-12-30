@@ -105,6 +105,25 @@ TEST(NetLoad_CrowdGathersEveryone) {
     CHECK(sent > report.totals.sentBytes);
 }
 
+// 속도, 붙은 것, 도는 component가 있다. 그 자리와 속도가 모두 간다.
+TEST(NetLoad_MixedMovesPartsAndRiders) {
+    SystemAllocator allocator;
+    NetLoadReport report(allocator);
+    const NetLoadDesc desc = SmallLoad(NetLoadScene::Mixed);
+    RunTwice(desc, report);
+    const NetLoadTotals mixed = report.totals;
+    CHECK(mixed.objectsAtEnd == mixed.objectsAtStart);
+    REQUIRE(Run(SmallLoad(NetLoadScene::Steady), report));
+    // 포탑은 탈것의 부분이라 객체의 수는 같다.
+    CHECK(mixed.objectsAtStart == report.totals.objectsAtStart);
+    CHECK(mixed.sentBytes > report.totals.sentBytes);
+    // tick마다 탈것은 자리와 포탑, 걷는 것은 자리와 속도, 도는 것은 자리와 속도가 바뀐다. 가만히
+    // 있는 것은 바뀌지 않는다. 모두 worker가 담을 수 있다.
+    const uint64 groups = desc.movers / 4;
+    CHECK(mixed.fieldsQuantized >= groups * 6 * desc.ticks);
+    CHECK(mixed.fieldsShared == mixed.fieldsQuantized);
+}
+
 #if ROCKS_WITH_NET_SIMULATION
 // 접속자마다 초당 RPC가 스무 번이고 절반은 신뢰다. tick이 느려도 그렇다.
 TEST(NetLoad_BusyCallsRpcsAndLosesPackets) {
