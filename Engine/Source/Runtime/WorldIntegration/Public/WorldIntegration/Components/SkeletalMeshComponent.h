@@ -3,6 +3,7 @@
 #include <Animation/AnimationAttributeLookup.h>
 #include <Animation/AnimationAttributeType.h>
 #include <Animation/AnimationClip.h>
+#include <Animation/AttributeRootMotion.h>
 #include <Animation/Composition/AnimationCompositionHandle.h>
 #include <Animation/RootMotionMode.h>
 #include <AnimationGraph/AnimationDebugVisitor.h>
@@ -92,6 +93,7 @@ class PoseUpdateRate;
 class SkeletalMeshAnimationCompositions;
 class SkeletalMeshAnimationText;
 class SkeletalMeshAttributeModes;
+class SkeletalMeshAttributeMotion;
 class SkeletalMeshBlendPlayback;
 class SkeletalMeshClothInstance;
 class SkeletalMeshGivenPose;
@@ -1489,8 +1491,30 @@ public:
         ChangeField(&SkeletalMeshComponent::AssignRootMotionMode, mode);
     }
 
+    // 자세에 든 root의 움직임(뿌리 본의 변환 속성 RootMotionDelta)으로 Actor를 옮길지다. 기본은
+    // Off다. 자세를 계산하는 쪽이 움직임을 정하는 게임에 쓴다(UE AttributeBasedRootMotionComponent
+    // — Docs/Design/MotionWarping 4.6절).
+    //
+    // 사용 예(Control Rig가 Set Animation Attribute로 몸의 움직임을 적는 캐릭터):
+    //   mesh.SetAttributeRootMotion(AttributeRootMotion::Velocity);
+    //
+    // 속성의 값은 앞 평가 뒤로 root가 움직인 양이고 component 공간이다. 평가할 때마다 새로 적어야
+    // 한다. 클립에 구운 값은 그 시각의 키라서 프레임 속도에 따라 움직인 양이 달라진다. 움직임은 한
+    // 프레임 늦게 나오고, rootMotionMode가 None이나 Discard면 나오지 않는다. root motion이 있는
+    // 컴포지션을 재생하는 동안은 컴포지션이 움직인다. 0.5초 넘게 자세를 계산하지 않으면 멈추므로
+    // 화면 밖에서도 움직여야 하면 visibilityBasedPoseTick을 AlwaysTickPoseAndRefreshBones로 둔다.
+    rocks::AttributeRootMotion AttributeRootMotion() const noexcept {
+        return attributeRootMotion_;
+    }
+
+    // 다음 시간 진행과 pose 평가부터 쓴다. 끄면 모아 둔 움직임을 버린다.
+    void SetAttributeRootMotion(rocks::AttributeRootMotion mode) noexcept {
+        ChangeField(&SkeletalMeshComponent::AssignAttributeRootMotion, mode);
+    }
+
     // 지금 Actor를 움직이는 root motion을 재생하는지다(UE IsPlayingRootMotion).
-    // AnimationCompositionsOnly면 root motion이 있는 활성 재생이 있을 때, Everything이면 늘 참이다.
+    // AnimationCompositionsOnly면 root motion이 있는 활성 재생이 있거나 자세의 속성이 움직임을 낼
+    // 때(attributeRootMotion), Everything이면 늘 참이다.
     // 다른 pose를 따르거나 애니메이션 시간을 진행하지 않는 컴포넌트(enableAnimation이 꺼짐,
     // pauseAnims, noSkeletonUpdate)는 거짓이다.
     bool IsPlayingRootMotion() const noexcept override;
@@ -1507,7 +1531,9 @@ public:
     //
     // 진행한 차례이고, 한 진행 안에서는 재생을 시작한 차례다. AdvanceRootMotion이 앞서 갖고 있던
     // 움직임을 함께 주면 같은 재생이 두 번 나올 수 있다. AnimationCompositionsOnly에서는 motion을
-    // 순서대로 이어 붙인 값이 내놓은 움직임이다. 단일 클립과 그래프의 움직임은 항목이 없다.
+    // 순서대로 이어 붙인 값이 내놓은 움직임이다. 단일 클립과 그래프의 움직임, 자세의
+    // 속성(attributeRootMotion)이 낸 움직임은 항목이 없다. 앞서 갖고 있던 움직임과 이번 움직임
+    // 가운데 하나만 속성의 것이면 항목은 나머지 하나의 것만 있다.
     //
     // 사용 예:
     //   if (const auto motion = mesh.AdvanceRootMotion(delta); motion) {
@@ -2509,6 +2535,18 @@ private:
     Optional<Transform3f> CollectRootMotion(bool compositionsAdvanced) noexcept;
     // 단일 클립이 방금 진행한 시간에 낸 움직임이다. 없으면 비어 있다.
     Optional<Transform3f> ClipRootMotion() const noexcept;
+    // 자세의 속성이 낸 움직임으로 Actor를 옮기는지다. 재생 중인 컴포지션은 보지 않는다
+    // (SkeletalMeshAttributeRootMotion.cpp).
+    bool IsMovedByAttribute() const noexcept;
+    // 주 재생이나 후처리를 deltaSeconds만큼 갱신했다.
+    void AddAttributeMotionTime(double deltaSeconds) noexcept;
+    // 방금 계산한 자세의 이동량을 모은다.
+    void TakeAttributeMotion() noexcept;
+    // deltaSeconds 동안의 움직임이다. 재생의 움직임을 쓸 차례면 비어 있다.
+    // compositionMoves는 컴포지션이 이번 진행의 움직임을 정하는지다.
+    Optional<Transform3f> AdvanceAttributeMotion(double deltaSeconds,
+                                                 bool compositionMoves) noexcept;
+    void StopAttributeMotion() noexcept;
     // 스스로 진행한 Tick의 움직임을 Actor에 쓰거나, 직접 움직이는 Actor를 위해 갖고 있는다.
     void ApplyOwnRootMotion(double deltaSeconds) noexcept;
     // 움직임을 Actor에 써도 되는지다. 떼였거나 파괴를 기다리면 거짓이다.
@@ -2764,7 +2802,8 @@ private:
     void EndStoppedPostProcessEvents() noexcept;
     // 쓸 후처리 그래프가 없는데 시작 값에 후처리의 것이 있으면 Warning을 낸다.
     void ReportUnusedPostProcessParameters() const noexcept;
-    void AdvancePostProcess(double deltaSeconds) noexcept;
+    // 갱신했으면 참이다.
+    bool AdvancePostProcess(double deltaSeconds) noexcept;
     Result<void> UpdatePostProcess(double deltaSeconds, bool isStarting) noexcept;
     // 새로 계산한 clipLocal_과 clipChannels_를 고친다. 실패하면 Warning을 내고 그대로 둔다.
     void ApplyPostProcess(const SkinnedMeshShared& mesh) noexcept;
@@ -2832,6 +2871,7 @@ private:
     void OnGraphStartValueAssigned() noexcept;
     void OnPostProcessFieldAssigned() noexcept;
     void OnSlotLayersAssigned() noexcept;
+    void OnAttributeRootMotionAssigned() noexcept;
     void OnClothFieldAssigned() noexcept;
     // 편집한 시작 값으로 돌고 있는 재생을 다시 시작한다.
     void ApplyEditedStartValues() noexcept;
@@ -3158,6 +3198,13 @@ private:
                           "compositions move the actor.")
     rocks::RootMotionMode rootMotionMode_ = rocks::RootMotionMode::AnimationCompositionsOnly;
     ROCKS_SETTER(AssignRootMotionMode, rootMotionMode_)
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnAttributeRootMotionAssigned",
+                   Name = "attributeRootMotion", Edit, Category = "Animation",
+                   EnableIf = "enableAnimation",
+                   Help = "Moves the actor by the RootMotionDelta attribute that a control rig "
+                          "writes on the root bone. Velocity stays smooth when poses are skipped.")
+    rocks::AttributeRootMotion attributeRootMotion_ = rocks::AttributeRootMotion::Off;
+    ROCKS_SETTER(AssignAttributeRootMotion, attributeRootMotion_)
     ROCKS_PROPERTY(ReadOnly, Notify, Apply = "MarkRenderStateDirtyIfPresent", Name = "pauseAnims",
                    Edit, Advanced, Category = "Animation", EnableIf = "enableAnimation")
     bool pauseAnims_ = false;
@@ -3409,6 +3456,8 @@ private:
     // AdvanceRootMotion이 가져가거나 다음에 스스로 진행할 때 버린다.
     ROCKS_NATIVE() SkeletalMeshAnimationAdvance animationAdvance_;
     ROCKS_NATIVE() Optional<Transform3f> keptRootMotion_;
+    // 자세의 속성이 낸 움직임이다. attributeRootMotion을 켜고 처음 시간을 진행할 때 만든다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshAttributeMotion> attributeMotion_;
     // 위 움직임이 나온 재생이다(8.6절). 아직 내놓지 않은 것도 들어 있고, 내놓은 뒤에만 보인다.
     ROCKS_NATIVE() AnimationCompositionRootMotionSourceList rootMotionSources_;
     ROCKS_NATIVE() bool offersRootMotionSources_ = false;

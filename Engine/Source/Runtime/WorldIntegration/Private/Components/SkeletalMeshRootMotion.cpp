@@ -85,7 +85,8 @@ bool SkeletalMeshComponent::IsPlayingRootMotion() const noexcept {
     case rocks::RootMotionMode::Everything:
         return true;
     case rocks::RootMotionMode::AnimationCompositionsOnly:
-        return animationCompositions_ && animationCompositions_->HasActiveRootMotion();
+        return IsMovedByAttribute() ||
+               (animationCompositions_ && animationCompositions_->HasActiveRootMotion());
     }
 
     ROCKS_ASSERT(false);
@@ -260,6 +261,7 @@ void SkeletalMeshComponent::OnFollowerTick() noexcept {
     animationAdvance_.motion.Reset();
     keptRootMotion_.Reset();
     ForgetRootMotionSources();
+    StopAttributeMotion();
     if (animationAdvance_.hasEvents) {
         SendAnimationEvents();
     }
@@ -292,6 +294,10 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
 
     // UE ShouldTickPose(:1915): 일시정지면 시간만 진행하지 않는다. 진행은 UE
     // TickAnimation(DeltaTime × GlobalAnimRateScale)이다.
+    const auto isCompositionMoving = [&]() noexcept {
+        return animationCompositions_ && animationCompositions_->HasActiveRootMotion();
+    };
+    const bool wasCompositionMoving = isCompositionMoving();
     bool compositionsAdvanced = false;
     if (animationCompositions_ && CanAnimate() && !pauseAnims_ && plan.advancesCompositions) {
         compositionsAdvanced = animationCompositions_->Advance(
@@ -326,12 +332,21 @@ void SkeletalMeshComponent::AdvanceAnimation(double deltaSeconds) noexcept {
             advance.endsMainEvents = plan.endsMainEvents;
         }
 
-        if (plan.advancesMainPlayback) {
-            AdvancePostProcess(deltaSeconds);
+        const bool movesPostProcess = plan.advancesMainPlayback && AdvancePostProcess(deltaSeconds);
+        if (advance.movesGraph || advance.movesClip || movesPostProcess) {
+            AddAttributeMotionTime(deltaSeconds);
         }
     }
 
     animationAdvance_ = advance;
+    // 이번 진행에서 블렌드 아웃을 시작한 컴포지션은 그때까지의 움직임을 낸다.
+    const bool compositionMoves =
+        isCompositionMoving() || (compositionsAdvanced && wasCompositionMoving);
+    animationAdvance_.motion = AdvanceAttributeMotion(deltaSeconds, compositionMoves);
+    if (animationAdvance_.motion) {
+        return; // 재생의 움직임을 대신한다
+    }
+
     const usize earlierSources = rootMotionSources_.Size();
     // 처리기가 등록을 해제했으면 재생 자료를 더 쥐지 않는다.
     if (compositionsAdvanced && IsRegistered()) {

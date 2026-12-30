@@ -1,11 +1,10 @@
 #pragma once
 
 #include <Animation/ClipEventSettings.h>
-#include <Animation/Composition/BlendEasing.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Core/Text/Name.h>
-#include <Curves/TangentCurve.h>
+#include <MotionWarping/MotionWarpPace.h>
 #include <MotionWarping/MotionWarpPointSource.h>
 #include <MotionWarping/MotionWarpRotationMethod.h>
 #include <MotionWarping/MotionWarpRotationType.h>
@@ -26,7 +25,9 @@ struct MotionWarpEventSettings : ClipEventSettings {
     ROCKS_GENERATED_BODY()
 
     explicit MotionWarpEventSettings(Allocator& allocator) noexcept
-        : addedTranslationCurve(allocator) {
+        : translationPace(allocator), sidewaysPace(allocator), rotationPace(allocator) {
+        rotationPace.source = MotionWarpPaceSource::Easing;
+        rotationPace.easing = BlendEasing::Linear;
     }
 
     // 목표의 이름이다. 비어 있으면 쿠킹이 거부한다.
@@ -57,15 +58,20 @@ struct MotionWarpEventSettings : ClipEventSettings {
     ROCKS_PROPERTY(Edit, Category = "Translation", ShowIf = "warpTranslation",
                    Help = "Aligns the feet with the target instead of the actor location.")
     bool alignFeet = true;
-    // 애니메이션에 이동이 없거나 갔다가 돌아올 때 목표까지의 거리를 나누는 곡선이다.
+    // 이동의 오차를 고치는 빠르기다(3.8절). separatesSideways면 가는 방향의 것이다.
     ROCKS_PROPERTY(Edit, Category = "Translation", ShowIf = "warpTranslation",
-                   Help = "Spreads the distance to the target when the animation does not move.")
-    BlendEasing addedTranslationEasing = BlendEasing::Hermite;
-    // addedTranslationEasing이 Custom일 때의 커브다. 키가 있고 마지막 값이 1이어야 한다.
-    ROCKS_PROPERTY(Edit, Category = "Translation",
-                   ShowIf = "warpTranslation && addedTranslationEasing == BlendEasing::Custom")
-    TangentCurve addedTranslationCurve;
-    // 원래 이동 속도의 몇 배까지 허용하는지다. 0이면 제한이 없다.
+                   Help = "When the distance to the target is corrected.")
+    MotionWarpPace translationPace;
+    // 가는 방향과 옆 방향의 빠르기를 나눈다.
+    ROCKS_PROPERTY(Edit, Category = "Translation", ShowIf = "warpTranslation",
+                   Help = "Corrects the distance along and across the motion separately.")
+    bool separatesSideways = false;
+    // 가는 방향과 직각인 쪽의 빠르기다. 높이도 여기에 든다.
+    ROCKS_PROPERTY(Edit, Category = "Translation", ShowIf = "warpTranslation && separatesSideways",
+                   Help = "When the distance across the motion and the height are corrected.")
+    MotionWarpPace sidewaysPace;
+    // 원래 이동 속도의 몇 배까지 허용하는지다. 0이면 제한이 없다. 애니메이션을 따라 고치는
+    // 빠르기에만 쓴다.
     ROCKS_PROPERTY(Edit, Category = "Translation", Min = 0, ShowIf = "warpTranslation",
                    Help = "Limit as a multiple of the speed of the animation. 0 is no limit.")
     float maxSpeedRatio = 0.0f;
@@ -76,10 +82,12 @@ struct MotionWarpEventSettings : ClipEventSettings {
     MotionWarpRotationType rotationType = MotionWarpRotationType::Target;
     ROCKS_PROPERTY(Edit, Category = "Rotation", ShowIf = "warpRotation")
     MotionWarpRotationMethod rotationMethod = MotionWarpRotationMethod::Slerp;
-    // 맞추기 시작한 자리부터 구간의 끝까지에서 이 비율 안에 회전을 마친다. (0, 1]
-    ROCKS_PROPERTY(Edit, Category = "Rotation", Min = 0, Max = 1, ShowIf = "warpRotation",
-                   Help = "Share of the window in which the rotation finishes.")
-    float rotationTimeRatio = 1.0f;
+    // 회전의 오차를 고치는 빠르기다(3.8절). Slerp와 ClampedSlerp만 쓴다.
+    ROCKS_PROPERTY(Edit, Category = "Rotation",
+                   ShowIf = "warpRotation && (rotationMethod == MotionWarpRotationMethod::Slerp || "
+                            "rotationMethod == MotionWarpRotationMethod::ClampedSlerp)",
+                   Help = "When the angle to the target is corrected.")
+    MotionWarpPace rotationPace;
     // 회전 속도의 상한이다(도/초, 애니메이션 시간). Slerp는 쓰지 않고, Scale에서 0은 제한 없음이다.
     ROCKS_PROPERTY(Edit, Category = "Rotation", Min = 0, Units = "DegreesPerSecond",
                    ShowIf = "warpRotation && rotationMethod != MotionWarpRotationMethod::Slerp")
@@ -87,6 +95,24 @@ struct MotionWarpEventSettings : ClipEventSettings {
     // 목표의 방향에 더하는 회전이다(World의 축).
     ROCKS_PROPERTY(Edit, Category = "Rotation", ShowIf = "warpRotation")
     Rotator<double> rotationOffset;
+    // 끝에서 볼 방향에서 기울기를 뺀다. 높이의 방향으로 도는 것만 남는다.
+    ROCKS_PROPERTY(Edit, Category = "Rotation", ShowIf = "warpRotation",
+                   Help = "Keeps the actor upright when the target or the warp point is tilted.")
+    bool ignoresTilt = false;
+
+    // 고친 이동이 가는 쪽으로 몸을 돌린다. 회전을 마칠 때는 목표의 방향을 본다(3.8절).
+    ROCKS_PROPERTY(Edit, Category = "Steering", ShowIf = "warpTranslation && warpRotation",
+                   Help = "Turns the body toward the corrected motion so that it does not slide "
+                          "sideways.")
+    bool turnsTowardMovement = false;
+    // 몸이 가는 쪽을 따라오는 시간이다(애니메이션 시간). 0이면 바로 돈다.
+    ROCKS_PROPERTY(Edit, Category = "Steering", Min = 0, Units = "Milliseconds",
+                   ShowIf = "warpTranslation && warpRotation && turnsTowardMovement")
+    float turnSmoothingMs = 100.0f;
+    // 이보다 크게 꺾이면 새로 돌지 않는다(도). (0, 180]
+    ROCKS_PROPERTY(Edit, Category = "Steering", Min = 0, Max = 180, Units = "Degrees",
+                   ShowIf = "warpTranslation && warpRotation && turnsTowardMovement")
+    float maxTurnAngle = 135.0f;
 
     // 구간의 끝이 아니라 애니메이션의 움직임이 끝나는 자리에서 목표에 닿게 한다.
     ROCKS_PROPERTY(Edit, Category = "Target",

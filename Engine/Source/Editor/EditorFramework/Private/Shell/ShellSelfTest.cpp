@@ -818,8 +818,9 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
             shell = shell || items[index].menu == name;
         }
 
-        // Build 메뉴는 다른 모듈의 빌드 항목이 모이는 자리라 함께 찍는다.
-        if (shell && items[index].menu != ShellBuildMenuName) {
+        // Edit와 Build 메뉴는 다른 모듈의 항목이 모이는 자리라 함께 찍는다.
+        if (shell && items[index].menu != ShellEditMenuName &&
+            items[index].menu != ShellBuildMenuName) {
             continue;
         }
 

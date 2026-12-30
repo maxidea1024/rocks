@@ -120,6 +120,7 @@ Result<void> SkeletalMeshComponent::TakePose(ObjectHandle source) noexcept {
     ForgetInertialPose();
     keptRootMotion_.Reset();
     ForgetRootMotionSources();
+    StopAttributeMotion();
     return Result<void>::Success();
 }
 

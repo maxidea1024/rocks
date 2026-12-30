@@ -1072,13 +1072,37 @@ Result<UniquePtr<StageData>> ValidateGraph(Allocator& allocator, TypeRegistry& t
         (nodeTable && ((flags & BaseOuterFlag) != 0) != input.hasBase) ||
         (!nodeTable && input.nodes.Size() != count) || input.importTypes.Size() != externalCount ||
         (input.hasBase && input.base.pathBytes > MaxObjectPathBytes) ||
-        (options.skipNodes.Size() != 0 && options.skipNodes.Size() != count)) {
+        (options.skipNodes.Size() != 0 && options.skipNodes.Size() != count) ||
+        (!input.baseNames.IsEmpty() && (!nodeTable || !input.hasBase))) {
         return Output::Failure(ErrorCode::InvalidArgument);
     }
 
     // 선언 타입 표 검사 몫이다(빈 TypeId 판정은 ValidateReferenceTypes가 한다).
     if (auto spent = budget.Value().Spend(externalCount); !spent) {
         return Output::Failure(spent.Error());
+    }
+
+    if (!input.baseNames.IsEmpty()) {
+        if (auto spent = budget.Value().Spend(count); !spent) {
+            return Output::Failure(spent.Error());
+        }
+
+        usize renamed = 0;
+        for (LoadNode& node : envelope.Value().nodes) {
+            if (node.outer != 0) {
+                continue;
+            }
+
+            if (renamed < input.baseNames.Size()) {
+                node.name = input.baseNames[renamed];
+            }
+
+            ++renamed;
+        }
+
+        if (renamed != input.baseNames.Size()) {
+            return Output::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     if (!nodeTable) {

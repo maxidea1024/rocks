@@ -19,8 +19,8 @@
 #include <World/World.h>
 
 // Outliner 폴더 동작 시험이다(Docs/Design/RocksStrata 46.7절): 만들기는 문서 선택까지 한 기록이고,
-// 지우기는 고른 Actor와 폴더를 한 기록으로 하며, 맨 위로 떼기만 하면 Detach이고, 끌어 놓기 판정과
-// Move To 후보(경로 순·옮기는 것과 하위 제외·거르기)를 본다.
+// 지우기와 복제는 고른 Actor와 폴더를 한 기록으로 하며, 맨 위로 떼기만 하면 Detach이고, 끌어 놓기
+// 판정과 Move To 후보(경로 순·옮기는 것과 하위 제외·거르기)를 본다.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -35,6 +35,7 @@ using editor::CommandIssue;
 using editor::CommandStatus;
 using editor::EditCommands;
 using editor::EditDocuments;
+using editor::LevelDuplicationOutcome;
 using editor::OutlinerActions;
 using editor::OutlinerEditTarget;
 using editor::OutlinerFolderActions;
@@ -191,6 +192,13 @@ struct Fixture {
         return editor::AttachParentActor(*world, actor);
     }
 
+    usize ActorCount() noexcept {
+        usize count = 0;
+        world->ForEachActor(
+            [&](ObjectHandle actor) noexcept { count += world->IsPendingDestroy(actor) ? 0 : 1; });
+        return count;
+    }
+
     bool IsAlive(ObjectHandle actor) noexcept {
         auto state = world->Objects().InspectLifecycle(world->Access(), actor);
         return state && state.Value() == ObjectLifecycle::Alive && !world->IsPendingDestroy(actor);
@@ -320,6 +328,112 @@ TEST(OutlinerFolderActions_DeleteRefusesALevelScript) {
     ActorFolderTree tree(fixture.allocator);
     REQUIRE(fixture.Read(tree));
     CHECK(tree.Find(folder) != nullptr && fixture.IsAlive(loose) && fixture.Undos() == before);
+}
+
+// Actor와 폴더를 기록 하나로 복제한다. 고른 폴더에 든 사본은 새 폴더로 가고 사본을 고른다.
+TEST(OutlinerFolderActions_DuplicateIsOneStep) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle inside = fixture.Spawn("Inside");
+    const ObjectHandle loose = fixture.Spawn("Loose");
+    const ObjectHandle inFolder[] = {inside};
+    const Guid folder = fixture.Create(inFolder);
+    REQUIRE(folder != Guid{});
+    const Guid folders[] = {folder};
+    const ObjectHandle actors[] = {inside, loose};
+    REQUIRE(fixture.Select(actors));
+
+    const usize before = fixture.Undos();
+    LevelDuplicationOutcome outcome(fixture.allocator);
+    Array<Guid> created(fixture.allocator);
+    REQUIRE(OutlinerFolderActions::Duplicate(fixture.Target(), fixture.Revision(), folders, actors,
+                                             Vec3d(10.0, 10.0, 0.0), "Duplicate Actors", outcome,
+                                             created)
+                .IsSuccess());
+    REQUIRE(outcome.copies.Size() == 2 && created.Size() == 1);
+    CHECK(outcome.refused.IsEmpty() && outcome.sources.Size() == 2);
+    CHECK(created[0] != folder);
+    CHECK(fixture.FolderOf(outcome.copies[0]) == created[0]);
+    CHECK(fixture.FolderOf(outcome.copies[1]) == Guid{});
+    CHECK(fixture.FolderOf(inside) == folder);
+    CHECK(fixture.Undos() == before + 1 && fixture.NextUndo() == "Duplicate Actors");
+    CHECK(fixture.document->Selection().Count() == 2);
+    CHECK(fixture.document->Selection().Contains(outcome.copies[0]) &&
+          fixture.document->Selection().Contains(outcome.copies[1]));
+
+    REQUIRE(fixture.Undo());
+    ActorFolderTree tree(fixture.allocator);
+    REQUIRE(fixture.Read(tree));
+    CHECK(tree.Folders().Size() == 1);
+    CHECK(!fixture.IsAlive(outcome.copies[0]) && !fixture.IsAlive(outcome.copies[1]));
+    CHECK(fixture.document->Selection().Contains(inside) &&
+          fixture.document->Selection().Contains(loose));
+}
+
+// Actor가 없거나 모두 복제할 수 없으면 폴더만 복제하고 문서 선택을 비운다.
+TEST(OutlinerFolderActions_DuplicateFoldersOnly) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const Guid folder = fixture.CreateInside({});
+    REQUIRE(folder != Guid{});
+    const Guid folders[] = {folder};
+    LevelDuplicationOutcome outcome(fixture.allocator);
+    Array<Guid> created(fixture.allocator);
+    const auto duplicate = [&](Span<const Guid> sources, Span<const ObjectHandle> actors) noexcept {
+        return OutlinerFolderActions::Duplicate(fixture.Target(), fixture.Revision(), sources,
+                                                actors, Vec3d(), ActorFolders::DuplicateTitle,
+                                                outcome, created);
+    };
+    const usize before = fixture.Undos();
+    REQUIRE(duplicate(folders, {}).IsSuccess());
+    REQUIRE(created.Size() == 1);
+    CHECK(outcome.copies.IsEmpty() && outcome.refused.IsEmpty());
+    CHECK(fixture.Undos() == before + 1 && fixture.NextUndo() == ActorFolders::DuplicateTitle);
+
+    // 레벨 설정 Actor는 복제할 수 없다.
+    const ObjectHandle settings[] = {fixture.world->WorldSettingsActor()};
+    REQUIRE(!settings[0].IsNull() && fixture.Select(settings));
+    const usize refusedBefore = fixture.Undos();
+    REQUIRE(duplicate(folders, settings).IsSuccess());
+    CHECK(outcome.copies.IsEmpty() && outcome.refused.Size() == 1 && created.Size() == 1);
+    CHECK(fixture.document->Selection().Count() == 0);
+    CHECK(fixture.Undos() == refusedBefore + 1);
+    ActorFolderTree tree(fixture.allocator);
+    REQUIRE(fixture.Read(tree));
+    CHECK(tree.Folders().Size() == 3);
+}
+
+// 폴더를 복제하지 못하면 Actor의 사본도 남지 않는다.
+TEST(OutlinerFolderActions_DuplicateFailureKeepsNothing) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle actor = fixture.Spawn("Box");
+    const ObjectHandle actors[] = {actor};
+    REQUIRE(fixture.Select(actors));
+    const usize before = fixture.Undos();
+    const uint64 revision = fixture.Revision();
+    const usize count = fixture.ActorCount();
+    LevelDuplicationOutcome outcome(fixture.allocator);
+    Array<Guid> created(fixture.allocator);
+    const Guid missing[] = {Guid{8, 8}};
+    const auto duplicate = [&](const OutlinerEditTarget& target, uint64 at,
+                               Span<const Guid> folders) noexcept {
+        return OutlinerFolderActions::Duplicate(target, at, folders, actors, Vec3d(),
+                                                "Duplicate Actors", outcome, created);
+    };
+    CHECK(duplicate(fixture.Target(), revision, missing).issue == CommandIssue::InvalidTarget);
+    CHECK(outcome.copies.IsEmpty() && outcome.sources.IsEmpty() && created.IsEmpty());
+    CHECK(fixture.Undos() == before);
+    CHECK(fixture.document->Selection().Count() == 1 &&
+          fixture.document->Selection().Contains(actor));
+    CHECK(fixture.ActorCount() == count);
+
+    CHECK(duplicate(fixture.Target(), fixture.Revision(), {}).issue == CommandIssue::NoTargets);
+    const Guid folder = fixture.CreateInside({});
+    const Guid folders[] = {folder};
+    CHECK(duplicate(fixture.Target(), fixture.Revision() + 5, folders).status ==
+          CommandStatus::Conflict);
+    CHECK(duplicate({}, 0, folders).issue == CommandIssue::UnknownDocument);
 }
 
 TEST(OutlinerFolderActions_MoveToRootDetaches) {

@@ -106,10 +106,15 @@ public:
     // component 행의 이름 편집을 다음 프레임에 연다(더한 뒤·메뉴가 닫혀 초점이 돌아온 뒤 — 행은
     // 배치에서 생긴다). 이름을 바꿀 수 없으면 아무것도 하지 않는다.
     void BeginRename(ObjectHandle component, uint32 user) noexcept;
+    // component 행이 보이게 다음 프레임에 스크롤한다(복제한 뒤 — 행은 배치에서 생긴다).
+    void RevealComponent(ObjectHandle component) noexcept;
     // 고른 것이 이름을 바꿀 수 있는 컴포넌트 하나인지, 지울 것이 있는지다.
     bool CanRename() const noexcept;
     bool CanDelete() const noexcept;
     void DeletePicked() noexcept;
+    // 고른 것을 모두 복제할 수 있는지, 고른 것을 복제한다(ComponentTreeHost::DuplicateComponents).
+    bool CanDuplicate() const noexcept;
+    void DuplicatePicked() noexcept;
 
     // 행이 부른다(ComponentTreeRow): 고른 항목이 key 하나이고 바꿀 수 있는지, 이름 검사와 확정,
     // 끌기 판정과 놓기.
@@ -154,8 +159,13 @@ private:
     bool CanStep(bool undo) const noexcept;
     void Step(bool undo) noexcept;
     uint32 CommandUser() const noexcept;
+    // 고른 컴포넌트가 있을 때 chord가 트리의 복제·삭제·이름 바꾸기 키인지다. 지금 꺼져 있어도 레벨
+    // viewport로 넘기지 않는다(잠긴 탭에서는 편집기 선택이 다른 것이다).
+    bool KeepsKey(const ui::KeyChord& chord) const noexcept;
     // 행을 찾는다(없으면 0).
     uint64 RowKeyAt(Vec2 window) const noexcept;
+    // component 행이 생기기를 기다리기 시작한다. rename이면 이름 편집을 연다.
+    void StartPendingRow(ObjectHandle component, bool rename, uint32 user) noexcept;
     void RunPendingRename() noexcept;
     void StopPendingRename() noexcept;
     ui::PointerReply BeginDrag(uint64 key) noexcept;
@@ -170,11 +180,13 @@ private:
     SharedPtr<ui::TreeView> tree_;
     PickedHandler pickedHandler_;
     ComponentTreeHost* host_ = nullptr;
-    // Generic 명령 목록이다(Rename·Delete — 셸 명령이 없으면 비었다).
+    // Generic 명령 목록이다(Duplicate·Delete·Rename — 셸 명령이 없으면 비었다).
     SharedPtr<ui::CommandList> commands_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
     // 이름 편집을 열 컴포넌트와 기다린 프레임 수다.
     Optional<ObjectHandle> pendingRename_;
+    // 참이면 이름 편집을 열고, 거짓이면 스크롤만 한다.
+    bool pendingRenameOpens_ = false;
     uint32 pendingRenameUser_ = 0;
     uint32 pendingRenameFrames_ = 0;
     SharedPtr<ui::UiTimer> frameTimer_;

@@ -227,7 +227,7 @@ void MotionWarpDrawSource::WriteTarget(const MotionWarpDrawnTarget& target,
     AppendNameText(world_, target.name, text);
     const bool isWarping = target.phase == MotionWarpWindowPhase::Active;
     if (!isWarping) {
-        (void)text.Append(": not warping");
+        (void)text.Append(target.isPausedByRule ? ": paused by a rule" : ": not warping");
     } else if (target.goal) {
         const Vec3d left = *target.goal - LocationOf(target.mesh);
         const Vec3d counted = left - target.ignoredHeight * Dot(left, target.ignoredHeight);

@@ -564,6 +564,7 @@ bool SkeletalMeshComponent::ComputeAnimationPose() noexcept {
     }
 
     ApplyPostProcess(*mesh);
+    TakeAttributeMotion();
     return true;
 }
 
@@ -767,6 +768,7 @@ void SkeletalMeshComponent::EvaluateBaseAttributes(const RequiredBones& required
 
 void SkeletalMeshComponent::RestoreReferencePose() noexcept {
     clipLocalShown_ = false;
+    StopAttributeMotion();
     CatchUpShownPose();
     ForgetInertialPose();
 

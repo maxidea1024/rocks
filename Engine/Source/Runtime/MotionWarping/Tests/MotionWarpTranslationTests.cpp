@@ -199,11 +199,11 @@ TEST(MotionWarp_StandingAnimationMovesAlongTheCurve) {
     const Vec3d target(0.0, 200.0, 70.0);
     for (const BlendEasing easing :
          {BlendEasing::Linear, BlendEasing::Hermite, BlendEasing::Custom}) {
-        settings.addedTranslationEasing = easing;
+        settings.translationPace.easing = easing;
         if (easing == BlendEasing::Custom) {
-            REQUIRE(settings.addedTranslationCurve.TryAddKey(0.0f, 0.0f));
-            REQUIRE(settings.addedTranslationCurve.TryAddKey(0.5f, 0.8f));
-            REQUIRE(settings.addedTranslationCurve.TryAddKey(1.0f, 1.0f));
+            REQUIRE(settings.translationPace.curve.TryAddKey(0.0f, 0.0f));
+            REQUIRE(settings.translationPace.curve.TryAddKey(0.5f, 0.8f));
+            REQUIRE(settings.translationPace.curve.TryAddKey(1.0f, 1.0f));
         }
 
         Scene scene;
@@ -214,7 +214,7 @@ TEST(MotionWarp_StandingAnimationMovesAlongTheCurve) {
             (void)scene.Play(static_cast<float>(frame) / 16.0f, end);
             const float passed = math::Clamp((end - 0.25f) / 0.5f, 0.0f, 1.0f);
             const double share =
-                double{EvaluateBlendEasing(easing, passed, &settings.addedTranslationCurve)};
+                double{EvaluateBlendEasing(easing, passed, &settings.translationPace.curve)};
             // 높이는 애니메이션 그대로라 움직이지 않는다.
             CHECK(Distance(scene.ActorLocation(), Vec3d(0.0, 200.0 * share, 0.0)) < 1.0e-3);
         }

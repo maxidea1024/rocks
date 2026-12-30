@@ -1036,6 +1036,10 @@
       "source": "Scale of the distance used to pick the LOD of instances.",
       "context": "rocks::InstancedStaticMeshComponent::instanceLodDistanceScale_ Help"
     },
+    "92ae33fe-9d5d-b830-c88b-5dd2f47c836a": {
+      "source": "Attribute Root Motion",
+      "context": "rocks::SkeletalMeshComponent::attributeRootMotion_ DisplayName"
+    },
     "92f14439-a950-9591-6b77-8f80cc0b7a4b": {
       "source": "Evaluate World Position Offset",
       "context": "rocks::SkinnedMeshComponent::evaluateWorldPositionOffset_ DisplayName"
@@ -1151,6 +1155,10 @@
     "a4d7afe6-5546-3ae7-d7f2-5ab7110a21de": {
       "source": "Enable for Polyte Only",
       "context": "rocks::VirtualTextureVolumeComponent::enableForPolyteOnly_ DisplayName"
+    },
+    "a58c6832-8ca7-bd35-187e-f23c7b0f78b5": {
+      "source": "Moves the actor by the RootMotionDelta attribute that a control rig writes on the root bone. Velocity stays smooth when poses are skipped.",
+      "context": "rocks::SkeletalMeshComponent::attributeRootMotion_ Help"
     },
     "a5bf16c6-b348-e376-55af-a2734706c869": {
       "source": "Hide Primitives",
