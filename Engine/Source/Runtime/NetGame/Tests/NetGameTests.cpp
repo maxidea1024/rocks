@@ -791,7 +791,7 @@ TEST(NetGame_ConnectsByNameWithAPassword) {
             REQUIRE(table.engine->RunFrame().IsOk());
             ++tick;
             REQUIRE(server.session.Receive(tick));
-            REQUIRE(server.session.Send(tick));
+            server.Send(tick);
             platform::YieldThread();
         }
 

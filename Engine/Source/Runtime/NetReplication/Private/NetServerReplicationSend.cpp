@@ -232,13 +232,13 @@ void NetServerReplication::OpenFields(Slot& slot, uint32 revision) noexcept {
 }
 
 // 이 연결에 보이는 변화가 없다. 결말을 기다리는 것도 없으면 지금 순번까지 확인한 것과 같다.
-void NetServerReplication::SettleNothing(Connection& connection, uint32 index) noexcept {
+void NetServerReplication::SettleNothing(Connection& connection, uint32 index) const noexcept {
     Record& record = RecordOf(connection, index);
     record.large = false;
     if (record.inFlight == 0 && !record.messageInFlight) {
         record.sent = revision_;
         record.acked = revision_;
-        SetBlocked(connection, index, false);
+        ClearBlocked(connection, index);
         EndInitial(connection, record);
     }
 
@@ -304,7 +304,7 @@ bool NetServerReplication::AreAllWritable() const noexcept {
 NetServerReplication::WriteOutcome
 NetServerReplication::WriteRecord(NetStateWriter& writer, Connection& connection,
                                   const Record& record, uint32 index, NetBitWriter& bits,
-                                  RpcSpace& rpcs, const NetValueContext& context) noexcept {
+                                  RpcSpace& rpcs, const NetValueContext& context) const noexcept {
     const Slot& slot = slots_[index];
     if (record.state == NetRecordState::Destroying) {
         bits.WriteBits(static_cast<uint8>(NetRecordKind::Destroy), NetRecordKindBits);
@@ -346,10 +346,9 @@ NetServerReplication::WriteRecord(NetStateWriter& writer, Connection& connection
     return outcome == WriteOutcome::Written && bits.HasOverflowed() ? WriteOutcome::Full : outcome;
 }
 
-NetServerReplication::WriteOutcome
-NetServerReplication::WriteObject(NetStateWriter& writer, Connection& connection,
-                                  const Record& record, uint32 index, bool create,
-                                  NetBitWriter& bits, const NetValueContext& context) noexcept {
+NetServerReplication::WriteOutcome NetServerReplication::WriteObject(
+    NetStateWriter& writer, Connection& connection, const Record& record, uint32 index, bool create,
+    NetBitWriter& bits, const NetValueContext& context) const noexcept {
     const uint32 number = connection.number;
     const Slot& slot = slots_[index];
     const bool controlling = slot.controller == number;
@@ -531,9 +530,10 @@ void NetServerReplication::WriteStructure(const Slot& slot, NetBitWriter& writer
 
 // 갱신에 실릴 수 있는 필드의 합이다. 받는 쪽은 보이는 필드를 모르므로 mask도 싣는다.
 void NetServerReplication::WriteSums(NetStateWriter& writer, Connection& connection,
-                                     const Slot& slot, bool allowed, NetBitWriter& bits) noexcept {
+                                     const Slot& slot, bool allowed,
+                                     NetBitWriter& bits) const noexcept {
     const uint32 number = connection.number;
-    const NetValueContext context{.references = sumReferences_.Get()};
+    const NetValueContext context{.references = &writer.sumReferences};
     const NetAudience audience =
         slot.controller == number ? NetAudience::Controller : NetAudience::Observer;
     const NetBitMark mark = bits.Mark();
@@ -566,7 +566,7 @@ void NetServerReplication::WriteSums(NetStateWriter& writer, Connection& connect
 }
 
 void NetServerReplication::CommitWritten(NetStateWriter& writer, Connection& connection,
-                                         const NetValueContext& context) noexcept {
+                                         const NetValueContext& context) const noexcept {
     rpcs_->CommitWritten(connection.number, writer.calls,
                          {.rpcs = &writer.sentCalls, .stats = context.stats});
     for (const Written& written : writer.records) {
@@ -578,7 +578,7 @@ void NetServerReplication::CommitWritten(NetStateWriter& writer, Connection& con
 
 void NetServerReplication::CommitRecord(NetStateWriter& writer, Connection& connection,
                                         uint32 index, usize bits, usize fieldsEnd,
-                                        const NetValueContext& context) noexcept {
+                                        const NetValueContext& context) const noexcept {
     Record& record = RecordOf(connection, index);
     record.sent = revision_;
     record.everSent = true;
@@ -592,7 +592,7 @@ void NetServerReplication::CommitRecord(NetStateWriter& writer, Connection& conn
     ++record.inFlight;
     ++record.outstanding;
     ++connection.outstanding;
-    SetBlocked(connection, index, false);
+    ClearBlocked(connection, index);
     const bool isLeft = CanSend(record, index); // RPC가 남았을 수 있다
     SetPending(connection, index, isLeft);
     if (isLeft) {
@@ -604,6 +604,7 @@ void NetServerReplication::CommitRecord(NetStateWriter& writer, Connection& conn
     if (const Slot& slot = slots_[index];
         slot.state != SlotState::Dying && record.state != NetRecordState::Destroying) {
         NetSchemaTraffic& traffic = writer.traffic[slot.parts[0].schema];
+        writer.hasTraffic = true;
         ++traffic.records;
         traffic.creates += record.state == NetRecordState::Creating ? 1 : 0;
         traffic.bits += bits;
@@ -620,8 +621,16 @@ void NetServerReplication::CommitRecord(NetStateWriter& writer, Connection& conn
     }
 }
 
-void NetServerReplication::Collect(NetStateWriter& writer) noexcept {
-    for (usize schema = 0; schema < writer.traffic.Size(); ++schema) {
+void NetServerReplication::TakeStats(NetStateWriter& writer, NetStatBlock* stats) noexcept {
+    if (stats != nullptr) {
+        stats->Take(writer.stats);
+    } else {
+        writer.stats.Clear();
+    }
+}
+
+void NetServerReplication::TakeCounts(NetStateWriter& writer) noexcept {
+    for (usize schema = 0; writer.hasTraffic && schema < writer.traffic.Size(); ++schema) {
         NetSchemaTraffic& total = traffic_[schema];
         NetSchemaTraffic& own = writer.traffic[schema];
         total.records += own.records;
@@ -630,7 +639,21 @@ void NetServerReplication::Collect(NetStateWriter& writer) noexcept {
         own = {};
     }
 
+    writer.hasTraffic = false;
     rpcMeter_.Take(writer.sentCalls);
+}
+
+void NetServerReplication::TakeNotes(Connection& connection) noexcept {
+    meter_->Take(connection.traffic);
+    if (connection.oddWeight != 0 && !isWeightTold_) {
+        isWeightTold_ = true;
+        Log::Error(LogNetRepl,
+                   "The NetPrioritizer gave object {Index} of {Type} a weight that is not finite; "
+                   "the engine's own weight is used",
+                   connection.oddWeight, table_->At(connection.oddWeightSchema)->Schema().Name());
+    }
+
+    connection.oddWeight = 0;
 }
 
 void NetServerReplication::SendLarge(uint32 connection, NetMessageSender& sender,
@@ -653,7 +676,7 @@ void NetServerReplication::SendLarge(uint32 connection, NetMessageSender& sender
     }
 
     const NetRpcMessagesSent calls = rpcs_->SendMessages(connection, sender);
-    Collect(*largeWriter_);
+    TakeCounts(*largeWriter_);
     // RPC가 자리를 기다리는 동안에는 레코드를 넣지 않는다. 까닭은 위와 같다.
     if (!calls.waiting && !stateWaits) {
         (void)SendLargeRecords(connection, sender, context);
@@ -730,8 +753,8 @@ usize NetServerReplication::SendLargeRecords(uint32 connection, NetMessageSender
         pending.cursor = index + 1;
     }
 
-    Collect(*largeWriter_);
-    meter_->Take(target->traffic);
+    TakeCounts(*largeWriter_);
+    TakeNotes(*target);
     return sent;
 }
 
@@ -819,7 +842,7 @@ NetServerReplication::WriteMessage(Connection& connection, uint32 index, NetMess
                        index, schema.Name(), LogNumberOf(number));
         }
 
-        SetBlocked(connection, index, true);
+        SetBlocked(connection, index);
         SetPending(connection, index, false);
         if (context.stats != nullptr) {
             context.stats->Add(StatReplOversize);

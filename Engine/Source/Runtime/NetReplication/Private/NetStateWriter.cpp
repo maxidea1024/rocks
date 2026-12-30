@@ -1,5 +1,7 @@
 #include "NetStateWriter.h"
 
+#include "NetServerReferences.h"
+
 #include <NetBase/NetMemory.h>
 #include <NetTransport/NetPacketWriter.h>
 
@@ -7,7 +9,7 @@ namespace rocks::net {
 
 NetStateWriter::NetStateWriter(const NetServerReferences& shared, NamePool* names) noexcept
     : tokens(shared, names), records(NetAllocator()), calls(NetAllocator()), sums(NetAllocator()),
-      traffic(NetAllocator()) {
+      sumReferences(names, shared.PlacedNames()), traffic(NetAllocator()) {
 }
 
 Result<void> NetStateWriter::TryInitialize(uint32 schemas, uint32 maxTokens,
@@ -26,6 +28,10 @@ Result<void> NetStateWriter::TryInitialize(uint32 schemas, uint32 maxTokens,
 
     if (auto sized = traffic.TryResize(schemas); !sized) {
         return sized;
+    }
+
+    if (auto ready = stats.TryInitialize(NetStatScope::Host); !ready) {
+        return ready;
     }
 
     return rpcs.TryPrepare(sentCalls);

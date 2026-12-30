@@ -147,7 +147,7 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
 void NetServerReplication::DescribePart(const Slot& slot, usize number,
                                         const NetObjectTextOptions& options,
                                         const NetValueContext& context,
-                                        StringBuilderBase& out) const noexcept {
+                                        StringBuilderBase& out) noexcept {
     const NetObjectPart& part = slot.parts[number];
     const NetSchema& schema = table_->At(part.schema)->Schema();
     out.AppendFormat("  part {} ", number);
@@ -187,6 +187,7 @@ void NetServerReplication::DescribePart(const Slot& slot, usize number,
     const NetAudience audience = connection != nullptr && slot.controller == options.connection
                                      ? NetAudience::Controller
                                      : NetAudience::Observer;
+    NetSumReferences names(registry_->Names(), references_->PlacedNames());
     // 끝낸 객체의 마지막 상태에는 견줄 객체도 표시도 없다.
     const bool live = !part.last.IsValid();
     NetValueContext own = WithReferences(context);
@@ -207,8 +208,8 @@ void NetServerReplication::DescribePart(const Slot& slot, usize number,
         const bool missing = seen && (since == 0 || revision > since);
         out.AppendFormat("  {}{}{} {} = ", seen ? "*" : " ", missing ? "+" : " ", field,
                          fields[field].name);
-        if (auto written = schema.DescribeValue(field, store_.State(ref), audience,
-                                                sumReferences_.Get(), {}, out);
+        if (auto written =
+                schema.DescribeValue(field, store_.State(ref), audience, &names, {}, out);
             !written) {
             return; // out이 실패를 기억한다
         }
@@ -283,7 +284,7 @@ void NetServerReplication::DescribeRoot(uint32 index, StringBuilderBase& out) co
 Result<void> NetServerReplication::DescribeObject(NetObjectId id,
                                                   const NetObjectTextOptions& options,
                                                   const NetValueContext& context,
-                                                  StringBuilderBase& out) const noexcept {
+                                                  StringBuilderBase& out) noexcept {
     const uint32 index = id.Index();
     if (id.IsNull() || !(IdAt(index) == id)) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -358,6 +359,7 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    NetSumReferences names(registry_->Names(), references_->PlacedNames());
     out.AppendFormat("server, connection {}\nrevision {}, server tick {}, {} objects\n",
                      shownConnection, revision_, serverTick_, liveCount_);
     out.Append("not confirmed:");
@@ -405,7 +407,7 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
                                   .initial = InitialFieldsOf(slot, part),
                                   .audience =
                                       controlling ? NetAudience::Controller : NetAudience::Observer,
-                                  .references = sumReferences_.Get()});
+                                  .references = &names});
         }
     }
 

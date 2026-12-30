@@ -454,20 +454,17 @@ void NetServerReplication::SetPrioritizer(const NetPrioritizer* prioritizer) noe
     prioritizer_ = prioritizer;
 }
 
-double NetServerReplication::Weigh(const Connection& connection, uint32 index,
-                                   const NetPriorityObject& of) noexcept {
-    const Sending sending(*this);
+double NetServerReplication::Weigh(Connection& connection, uint32 index,
+                                   const NetPriorityObject& of) const noexcept {
     const double weight = prioritizer_->Weigh(FilterConnectionOf(connection), of);
     if (math::IsFinite(weight)) {
         return weight;
     }
 
-    if (!isWeightTold_) {
-        isWeightTold_ = true;
-        Log::Error(LogNetRepl,
-                   "The NetPrioritizer gave object {Index} of {Type} a weight that is not finite; "
-                   "the engine's own weight is used",
-                   index, table_->At(slots_[index].parts[0].schema)->Schema().Name());
+    // 함께 도는 다른 연결도 같은 것을 볼 수 있다. 알리는 것은 TakeNotes가 연결 순으로 한다.
+    if (connection.oddWeight == 0) {
+        connection.oddWeight = index;
+        connection.oddWeightSchema = slots_[index].parts[0].schema;
     }
 
     return of.engineWeight;

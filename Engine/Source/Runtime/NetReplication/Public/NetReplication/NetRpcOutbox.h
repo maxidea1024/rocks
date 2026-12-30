@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
+#include <NetReplication/NetDeepConst.h>
 #include <NetReplication/NetObjectReference.h>
 #include <NetReplication/NetRpc.h>
 #include <NetReplication/NetRpcMeter.h>
@@ -237,6 +238,9 @@ private:
     void RemovePeer(uint32 connection) noexcept;
     // 상대가 이 흐름을 더 받지 않는다. 다음에 부르면 순번 0부터다.
     void Drop(uint32 connection, uint32 index, NetRpcDrop why) noexcept;
+    // RPC가 남지 않은 객체의 흐름을 끝낸다. Drop과 같지만 버릴 것이 없어 이 연결의 것만 고친다.
+    // 연결을 쓰는 작업이 부른다. 남은 것이 있으면 Fatal이다.
+    void EndIdle(uint32 connection, uint32 index) const noexcept;
     // 흐름은 이어지지만 기다리는 것은 보내지 않는다. 신뢰 RPC는 빈 순번이 된다.
     void Suspend(uint32 connection, uint32 index, NetRpcDrop why) noexcept;
     // object의 등록이나 복제가 곧 끝난다. 쥔 것을 흐름에 넣는다. 등록되지 않은 인자는 null이다.
@@ -305,7 +309,7 @@ private:
     Verdict Judge(const NetHeldRpc& call, const Target& target, uint64 nowNs,
                   Release release) const noexcept;
     void EndHeld(NetRpcDrop why) noexcept;
-    void ReportHeld() const noexcept;
+    void ReportHeld() noexcept;
 
     void FailReceivers(const Target& target, const NetRpcSchema& schema) noexcept;
     void SealStream(Peer& peer, Stream& stream) noexcept;
@@ -347,24 +351,24 @@ private:
     // 통계와 RPC마다의 수와 로그에 함께 적는다. index는 흐름의 객체의 자리다. 순번을 주지 않았거나
     // 비신뢰면 sequence가 null이다.
     void CountDrop(NetRpcDrop why, const Peer& peer, uint32 index, const Call& call,
-                   const uint16* sequence) const noexcept;
+                   const uint16* sequence) noexcept;
     void CountDrop(NetRpcDrop why, const Peer& peer, const Stream& stream,
-                   const Entry& entry) const noexcept;
+                   const Entry& entry) noexcept;
     // 방금 받을 연결마다 넣은 호출을 로그에 적는다.
     void LogCall(const Target& target, const NetRpcSchema& schema, const Call& call,
-                 const NetRpcArguments& values, NetRpcLiterals& literals) const noexcept;
+                 const NetRpcArguments& values, NetRpcLiterals& literals) noexcept;
     // 통계와 RPC마다의 수를 함께 센다. 둘이 어긋나지 않는다.
-    void Count(const NetStat& stat, NetRpcTally what, const NetRpcSchema& rpc) const noexcept;
+    void Count(const NetStat& stat, NetRpcTally what, const NetRpcSchema& rpc) noexcept;
     // 인자를 실었다.
     void CountSent(const Entry& entry, const SentCounts& counts) const noexcept;
     // 이번 단계에 부분과 함께 잃은 것을 1초에 한 번까지 알린다.
     void WarnPartCalls(const NetRpcNameCounts& names, uint64 count) noexcept;
 
-    NetServerReplication* replication_;
+    NetDeepConst<NetServerReplication, NetServerReplication*> replication_;
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
     NetPlacedDirectory* placed_;
-    NetStatBlock* stats_ = nullptr;
+    NetDeepConst<NetStatBlock, NetStatBlock*> stats_;
     NetRpcSettings settings_{};
     NetRpcOutboxHost* host_ = nullptr;
     UniquePtr<NetRpcSharedReferences> references_;

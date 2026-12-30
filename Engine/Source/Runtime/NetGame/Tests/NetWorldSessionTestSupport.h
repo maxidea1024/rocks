@@ -33,7 +33,7 @@ private:
 };
 
 // 서버 World 하나를 상대 서버의 세션에 잇는다. 접속자는 한 번에 하나다.
-struct SessionWorld final : public NetSessionServerHandler {
+struct SessionWorld final : public PeerServerState {
     // Serve한 뒤, 접속하기 전에 부른다.
     void Open(PeerServer& target) noexcept {
         peer = &target;
@@ -56,8 +56,14 @@ struct SessionWorld final : public NetSessionServerHandler {
         }
     }
 
-    bool WriteFrames(NetSessionPlayer&, NetPacketWriter& packet, uint32) noexcept override {
-        return link != 0 && server.replication->WriteState(link, packet);
+    bool WriteFrames(NetSessionPlayer&, NetPacketWriter& packet, uint32 worker) noexcept override {
+        return link != 0 && server.replication->WriteStateAs(worker, link, packet);
+    }
+
+    void OnSent() noexcept override {
+        if (server.replication) {
+            server.replication->FinishWrites();
+        }
     }
 
     NetFrameOutcome OnMessage(NetSessionPlayer&, Span<const uint8> message) noexcept override {
