@@ -38,7 +38,7 @@
 | PY12g | 화면 크기로 고르는 LOD가 Polyte로 그리는 스킨 메시를 LOD 0에 둔다(8.1.1절, PYD57·PYD68) | PY11c, EngineRuntime 30.9절 ML3 |
 | PY13 | 스플라인 메시: 지형 세션이 CM6b5로 끝냈다(Renderer 56.10절) | PY10 |
 | PY14 | voxel([10장](10-Voxel.ko.md)). PY14a–f는 10.10절 | PY12 |
-| PY15 | assembly | 따로 설계 |
+| PY15 | 조립 메시([11장](11-Assembly.ko.md)). PY15a–g는 11.10절, 결정 PYD79–는 11.11절 | PY14 |
 | PY16 | 반투명 | 따로 설계 |
 
 PY4–PY9는 모든 page를 상주시킨다. 그래서 스트리밍 없이도 화면을 검증할 수 있다. PY10a부터는 화면이 요청한 page만 올리고, 앞 단계의 화면 시험은 `load_all_pages`로 돈다. 빌드와 화면 시험은 PY1–PY3, PY4–PY7, PY8–PY10 세 묶음으로 한다.

@@ -1,6 +1,6 @@
 # Polyte 설계
 
-기준일: 2026-12-30, 개정 73. 상태: **PY1–PY12, PY14a–PY14e 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a–PY14e는 voxel의 빌드, 인코딩, 래스터, 셰이딩, 깊이만 그리는 view와 카드다. PY14f는 시각화, 쿠킹 연결, 편집기까지 했고 장면 PY와 측정이 남았다, [10장](10-Voxel.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
+기준일: 2026-12-30, 개정 75. 상태: **PY1–PY12, PY14a–PY14e 구현**(PY12는 변위 tessellation, [9장](09-Displacement.ko.md). PY14a–PY14e는 voxel의 빌드, 인코딩, 래스터, 셰이딩, 깊이만 그리는 view와 카드다. PY14f는 시각화, 쿠킹 연결, 편집기까지 했고 장면 PY와 측정이 남았다, [10장](10-Voxel.ko.md)). 단계는 [7장](07-StagesTests.ko.md)이다.
 
 Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메시를 작은 삼각형 묶음(cluster)의 계층으로 쿠킹하고, 실행할 때 화면에서 약 1픽셀 오차가 되는 cluster만 GPU가 골라 visibility buffer에 그린 뒤 머티리얼을 픽셀 단위로 평가한다. 삼각형 수가 화면 해상도에 묶이고, LOD를 사람이 만들지 않으며, 메모리는 보이는 만큼만 쓴다.
 
@@ -20,6 +20,7 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | [8](08-Skinned.ko.md) | 스킨 메시: 본 영향 인코딩, 본 목록, skin 레코드, culling |
 | [9](09-Displacement.ko.md) | 변위 tessellation: 변위 식, patch 나누기, 작은 삼각형 래스터, 셰이딩 |
 | [10](10-Voxel.ko.md) | voxel: 빌드, brick 인코딩, 래스터, 셰이딩 |
+| [11](11-Assembly.ko.md) | 조립 메시: 부품과 붙임, 빌드, 노드 칸, 렌더링, 스킨 |
 
 ## 개정
 
@@ -85,3 +86,5 @@ Polyte는 UE Nanite에 대응하는 Rocks의 가상화 지오메트리다. 메�
 | 71 | 2026-12-30 | PY14e: 그림자, custom depth, 집기, 선택의 voxel 칸과 카드 셰이더의 voxel 갈래(10.6.5절). 카드는 셰이더를 더하지 않는다. 그림자 bias는 voxel의 광선 쪽 깊이다 |
 | 72 | 2026-12-30 | PY14f: voxel의 시각화 색, 겹쳐 그리기, 통계(10.8절) |
 | 73 | 2026-12-30 | PY14f: `Voxelize`를 쿠킹에 이음(키, 광선 수 맞추기, 틀린 값은 실패), 쿠킹 데이터의 voxel 수와 대체 메시의 오차(3.5절), 메시 편집기의 voxel 설정과 통계(10.5절, 10.8절) |
+| 74 | 2026-12-30 | page의 종속을 부모 cluster의 page에서 부모 묶음의 모든 page로 넓힘(3.3절). 묶음이 두 page에 걸친 큰 메시에서 읽는 동안 두 단계가 겹쳐 그려지던 결함 |
+| 75 | 2026-12-30 | PY15 설계: 조립 메시([11장](11-Assembly.ko.md), PYD79–PYD86). 독립 설계, 반례, 사실 확인을 거쳤다 |
