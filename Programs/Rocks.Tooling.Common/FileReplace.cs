@@ -3,16 +3,16 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
-namespace Rocks.Build;
+namespace Rocks.Tooling.Common;
 
 /// <summary>
-/// action 출력 게시(<see cref="Executor"/>)의 파일 교체다. 원본을 대상 경로로 옮기고 대상이 있으면 바꾼다. Windows에서는 POSIX 의미의 이름
+/// 임시 파일을 최종 경로에 게시하는 파일 교체다(빌드 액션의 출력, <see cref="AtomicFile"/>의 보고 파일). 원본을 대상 경로로 옮기고 대상이 있으면 바꾼다. Windows에서는 POSIX 의미의 이름
 /// 바꾸기(<c>SetFileInformationByHandle</c>, <c>FileRenameInfoEx</c>, <c>REPLACE_IF_EXISTS | POSIX_SEMANTICS</c>)로 바꿔, 다른 프로세스(백신·
 /// 인덱서)가 대상을 삭제 공유(<c>FILE_SHARE_DELETE</c>)로 열고 있어도 성공한다 — <see cref="File.Move(string, string, bool)"/>는 그때 경로 없는
 /// "Access to the path is denied"로 실패한다. 대기·재시도는 하지 않는다. 그 이름 바꾸기를 지원하지 않는 파일 시스템이면 File.Move로 돌아간다.
 /// 실패하면 원본·대상 경로를 담은 IOException이다(Docs/Design/ClangVersionSupport.ko.md 개정 6 (자)).
 /// </summary>
-internal static class FileReplace
+public static class FileReplace
 {
     // FILE_RENAME_INFO_EX 플래그와 정보 클래스다(winbase.h).
     private const int FileRenameInfoEx = 22;
