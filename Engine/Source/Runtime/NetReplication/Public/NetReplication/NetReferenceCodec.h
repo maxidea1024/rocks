@@ -56,6 +56,26 @@ public:
         return reference;
     }
 
+    // 표를 읽기만 해서 아는 답이다. 여러 작업이 게임 스레드가 기다리는 동안 함께 부른다(7.37절).
+    // 모르면 null이나 거짓이고, 그러면 값을 담는 쪽이 나중에 한 스레드에서 위와 아래의 함수로 다시
+    // 묻는다. FindNoted가 답하면 FindObject의 답과 같아야 하고, 나머지가 참이면 CheckName,
+    // NoteAsset, NoteClass가 성공하며 아무것도 바꾸지 않아야 한다.
+    virtual NetObjectReference FindNoted(ObjectHandle) const noexcept {
+        return NetObjectReference{};
+    }
+
+    virtual bool IsNotedName(Name) const noexcept {
+        return false;
+    }
+
+    virtual bool IsNotedAsset(AssetId) const noexcept {
+        return false;
+    }
+
+    virtual bool IsNotedClass(TypeId) const noexcept {
+        return false;
+    }
+
     // 값을 상태로 담는 쪽이 이름, 에셋, 클래스마다 알린다. 번호의 표를 가진 쪽은 이때 번호를 준다.
     // 상태를 쓸 때에는 표를 읽기만 한다.
     virtual void NoteAsset(AssetId) noexcept {

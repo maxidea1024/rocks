@@ -29,12 +29,21 @@ struct NetStateCapture::PlainResult {
     uint64 clamped = 0;
 };
 
+namespace {
+
+// 작업이 담을 수 있는 필드 하나가 가리키는 대상의 수다. 더 많으면 게임 스레드가 한다.
+constexpr usize PlainTargets = 16;
+
+} // namespace
+
 // 함께 빌려 worker 하나가 맡는 객체들이다.
 struct NetStateCapture::Job {
     BorrowBatch<Object> objects;
     uint32 count = 0;
     NetStateRef refs[BorrowBatch<Object>::MaxCount];
     PlainResult results[BorrowBatch<Object>::MaxCount];
+    // 지금 양자화하는 필드다. 대상의 자리는 만들 때 잡는다.
+    NetPlainCell cell;
 };
 
 NetStateCapture::NetStateCapture(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -305,6 +314,7 @@ void NetStateCapture::MarkAllDirty(ObjectHandle object) noexcept {
 Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision, const NetValueContext& context,
                                                   NetJobRunner* jobs) noexcept {
     RequireNotCapturing();
+    last_ = NetCaptureResult{};
     if (revision <= lastRevision_ || revision == NetRevisionPending) {
         return Result<NetCaptureResult>::Failure(ErrorCode::InvalidArgument);
     }
@@ -327,7 +337,10 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision, const NetValu
     stamped.revision = revision;
     NetJobRunner alone;
     NetJobRunner& runner = jobs != nullptr ? *jobs : alone;
-    NetCaptureResult result{.offered = runner.WorkerCount()};
+    NetCaptureResult& result = last_;
+    result.offered = runner.WorkerCount();
+    // 자리를 다 늘리지 못했으면 있는 만큼으로 묶음을 만든다.
+    const usize batchJobs = math::Min(jobs_.Size(), usize{batchJobs_});
     ErrorCode failed = ErrorCode::None;
     // 자리 순서로 모아 함께 빌린다. 빌려 둔 작업이 count개이고 그 다음 것을 채우는 중이다.
     usize count = 0;
@@ -348,7 +361,7 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision, const NetValu
         }
 
         const bool isBorrowed = borrow();
-        if (isBorrowed && count == batchJobs_) {
+        if (isBorrowed && count == batchJobs) {
             CaptureBatch(count, stamped, runner, result);
             count = 0;
         }
@@ -369,6 +382,7 @@ Result<NetCaptureResult> NetStateCapture::Capture(uint32 revision, const NetValu
         context.stats->Set(StatReplObjects, static_cast<double>(store_->Count()));
         context.stats->Add(StatReplDirtyObjects, result.objects);
         context.stats->Add(StatReplQuantized, result.fields);
+        context.stats->Add(StatReplQuantizedShared, result.shared);
         context.stats->Add(StatReplUnchanged, result.unchanged);
         context.stats->Add(StatReplDeferred, result.deferred);
     }
@@ -385,23 +399,26 @@ void NetStateCapture::LimitBatches(uint32 objects, uint32 jobs) noexcept {
 
 usize NetStateCapture::MemoryBytes() const noexcept {
     return refs_.Capacity() * sizeof(NetStateRef) + changed_.Capacity() * sizeof(NetStateRef) +
-           jobs_.Size() * sizeof(Job);
+           jobs_.Size() * (sizeof(Job) + PlainTargets * sizeof(NetReferenceTarget));
 }
 
 Result<void> NetStateCapture::TryReserveJobs(usize count) noexcept {
     const usize wanted = math::Min((count + jobObjects_ - 1) / jobObjects_, usize{batchJobs_});
-    while (jobs_.Size() < wanted) {
+    ErrorCode failed = ErrorCode::None;
+    while (failed == ErrorCode::None && jobs_.Size() < wanted) {
         auto job = UniquePtr<Job>::TryMake(NetAllocator());
-        if (!job) {
-            return Result<void>::Failure(job.Error());
+        auto added = job ? job.Value()->cell.targets.TryReserve(PlainTargets)
+                         : Result<void>::Failure(job.Error());
+        if (added) {
+            added = jobs_.TryPushBack(Move(job.Value()));
         }
 
-        if (auto added = jobs_.TryPushBack(Move(job.Value())); !added) {
-            return Result<void>::Failure(added.Error());
-        }
+        failed = added ? ErrorCode::None : added.Error();
     }
 
-    return Result<void>::Success();
+    // 하나라도 있으면 묶음이 작아질 뿐이다.
+    return failed == ErrorCode::None || !jobs_.IsEmpty() ? Result<void>::Success()
+                                                         : Result<void>::Failure(failed);
 }
 
 Result<void> NetStateCapture::Borrow(Job& job) noexcept {
@@ -414,7 +431,7 @@ Result<void> NetStateCapture::Borrow(Job& job) noexcept {
                                   job.objects);
 }
 
-void NetStateCapture::QuantizePlain(Job& job) const noexcept {
+void NetStateCapture::QuantizePlain(Job& job, const NetReferenceCodec* known) const noexcept {
     for (uint32 index = 0; index < job.count; ++index) {
         PlainResult& done = job.results[index];
         done = PlainResult{};
@@ -426,27 +443,35 @@ void NetStateCapture::QuantizePlain(Job& job) const noexcept {
         const NetStateRef ref = job.refs[index];
         const NetTypeSchema& type = *store_->Type(ref);
         const NetSchema& schema = type.Schema();
-        done.captured = store_->DirtyFields(ref).words[0] & schema.PlainFields();
-        for (uint64 rest = done.captured; rest != 0; rest &= rest - 1) {
+        const uint64 wanted = store_->DirtyFields(ref).words[0] & schema.PlainFields();
+        for (uint64 rest = wanted; rest != 0; rest &= rest - 1) {
             const usize field = platform::PlatformMath::CountTrailingZeros64(rest);
             const uint64 bit = uint64{1} << field;
-            bool clamped = false;
-            if (schema.QuantizePlain(field, type.Value(*object, field), store_->State(ref),
-                                     clamped)) {
-                done.changed |= bit;
+            // 가리키는 것이 달라졌으면 기록을 고쳐야 하므로 남긴다. 가리킬 수 없던 대상은 상태에
+            // null로 있어서, 상태를 견주어서는 알 수 없다.
+            if (!schema.QuantizePlain(field, type.Value(*object, field), known, job.cell) ||
+                (schema.FieldNode(field).hasObjects &&
+                 !uses_.IsSame({.state = ref, .field = static_cast<uint32>(field)},
+                               job.cell.targets.View()))) {
+                continue;
             }
 
-            done.clamped |= clamped ? bit : 0;
+            done.captured |= bit;
+            done.changed |= schema.AdoptPlain(field, job.cell, store_->State(ref)) ? bit : 0;
+            done.clamped |= job.cell.clamped ? bit : 0;
         }
     }
 }
 
 void NetStateCapture::CaptureBatch(usize count, const NetValueContext& context,
                                    NetJobRunner& runner, NetCaptureResult& result) noexcept {
-    runner.Run(count, [this](usize at, uint32) noexcept { QuantizePlain(*jobs_[at]); });
+    const NetReferenceCodec* const known = context.references;
+    runner.Run(count,
+               [this, known](usize at, uint32) noexcept { QuantizePlain(*jobs_[at], known); });
     const NetJobTimes& times = runner.LastTimes();
     result.work.workNs += times.workNs;
     result.work.workers = math::Max(result.work.workers, times.workers);
+    result.work.repaired += times.repaired;
     result.jobs += static_cast<uint32>(count);
     ++result.batches;
 
@@ -501,6 +526,8 @@ bool NetStateCapture::CaptureObject(NetStateRef ref, const Object& object, const
             if ((plain.clamped & bit) != 0) {
                 store_->Type(ref)->Schema().NoteClamped(field, context);
             }
+
+            result.shared += isDone ? 1 : 0;
 
             bool recorded = isDone;
             const auto done = isDone ? Result<bool>::Success((plain.changed & bit) != 0)

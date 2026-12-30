@@ -5,6 +5,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <NetBase/NetMemory.h>
 #include <NetBase/NetStatBlock.h>
 #include <NetReplication/NetComparedValue.h>
 #include <NetReplication/NetReferenceCodec.h>
@@ -131,6 +132,18 @@ struct NetReferenceTarget {
                                      const NetReferenceTarget&) noexcept = default;
 };
 
+// 평범한 필드 하나의 새 상태다(NetSchema::QuantizePlain). 작업마다 하나씩 두고 다시 쓴다.
+struct NetPlainCell {
+    NetPlainCell() noexcept : targets(NetAllocator()) {
+    }
+
+    alignas(NetStateAlignment) uint8 bytes[NetPlainStateBytes] = {};
+    // 가리킨 대상이다. 미리 잡아 둔 자리까지만 쓴다.
+    Array<NetReferenceTarget> targets;
+    // 범위 밖 값을 잘랐는지다.
+    bool clamped = false;
+};
+
 struct NetValueContext {
     // 참조·이름·에셋·클래스 값이 있는 schema면 필요하다(없으면 Fatal). NetServerReplication과
     // NetClientReplication은 받은 값과 무관하게 자기 것을 쓴다.
@@ -245,7 +258,7 @@ public:
         return predictedFields_;
     }
 
-    // 앞의 필드 64개 가운데 QuantizePlain으로 양자화할 수 있는 것이다. bit가 필드 번호다.
+    // 앞의 필드 64개 가운데 QuantizePlain에 줄 수 있는 것이다. bit가 필드 번호다.
     uint64 PlainFields() const noexcept {
         return plainFields_;
     }
@@ -271,12 +284,20 @@ public:
                                                    Span<uint8> state,
                                                    const NetValueContext& context) const noexcept;
 
-    // PlainFields에 든 필드를 Quantize와 같은 결과로 양자화한다. 할당하지 않고 실패하지 않으며,
-    // 잘렸는지를 clamped로 돌려줄 뿐 세지도 알리지도 않는다. 그래서 서로 다른 상태면 여러 스레드가
-    // 함께 부를 수 있다. 부른 쪽이 나중에 한 스레드에서 정한 순서로 NoteClamped를 부른다. 결과는
-    // 상태가 바뀌었는지다.
-    ROCKS_NETREPLICATION_API bool QuantizePlain(usize field, const void* value, Span<uint8> state,
-                                                bool& clamped) const noexcept;
+    // PlainFields에 든 필드를 상태를 건드리지 않고 made에 양자화한다. 할당하지 않고, 세지도
+    // 알리지도 않고, 함께 쓰는 표를 읽기만 한다. 그래서 made가 다르면 여러 스레드가 함께 부를 수
+    // 있다. 안에 든 참조·이름·에셋·클래스 가운데 known이 모르는 것이 있거나(null이면 비어 있지 않은
+    // 것) 가리킨 대상이 made의 자리보다 많으면 거짓이고, 그 필드는 Quantize로 해야 한다.
+    //
+    // 참이면 결과가 Quantize의 것과 같다. 부른 쪽이 가리킨 대상의 기록이 그대로인지 보고
+    // AdoptPlain으로 상태에 넣은 뒤, 나중에 한 스레드에서 정한 순서로 NoteClamped를 부른다.
+    ROCKS_NETREPLICATION_API bool QuantizePlain(usize field, const void* value,
+                                                const NetReferenceCodec* known,
+                                                NetPlainCell& made) const noexcept;
+
+    // QuantizePlain이 만든 것을 상태에 넣는다. 결과는 상태가 바뀌었는지다.
+    ROCKS_NETREPLICATION_API bool AdoptPlain(usize field, const NetPlainCell& made,
+                                             Span<uint8> state) const noexcept;
 
     // 필드의 값이 범위로 잘렸다고 세고, 처음이면 알린다. Quantize는 스스로 부른다.
     ROCKS_NETREPLICATION_API void NoteClamped(usize field,

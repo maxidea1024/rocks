@@ -6,6 +6,7 @@
 #include <NetBase/NetMemory.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
+#include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Process.h>
 #include <Platform/Thread.h>
 #include <Task/TaskLane.h>
@@ -272,6 +273,45 @@ TEST(NetJobRunner_WorkersOnlyMatterToParallel) {
     CHECK(runner.WorkerCount() == 1);
     runner.SetParallel();
     CHECK(runner.WorkerCount() == 5);
+}
+
+// 누가 스레드의 부동소수점 환경을 바꿔 놓았어도 본문은 정한 환경에서 돌고, 끝나면 바꿔 놓은 대로
+// 돌려준다. 고친 것은 센다.
+TEST(NetJobRunner_BodiesRunInTheExpectedFloatingPointEnvironment) {
+    NetJobWorkers workers(3);
+    const uint64 usual = platform::detail::ReadFloatingPointControl();
+    const uint64 bits[] = {platform::detail::FlushToZeroBit(),
+                           platform::detail::RoundTowardZeroBits()};
+    for (uint32 mode = 0; mode <= OrderedModes; ++mode) {
+        NetJobRunner runner;
+        SetMode(runner, mode);
+        if (mode == OrderedModes) {
+            runner.SetWorkers(&workers.scheduler);
+        }
+
+        for (const uint64 changed : bits) {
+            for (const bool isChanged : {false, true}) {
+                if (isChanged) {
+                    platform::detail::WriteFloatingPointControl(usual | changed);
+                }
+
+                uint32 wrong = 0;
+                runner.Run(MostJobs, [&](usize, uint32) noexcept {
+                    platform::AtomicFetchAdd(
+                        &wrong, platform::IsDeterministicFloatingPointEnvironment() ? 0u : 1u);
+                });
+                const bool isKept =
+                    platform::IsDeterministicFloatingPointEnvironment() != isChanged;
+                platform::detail::WriteFloatingPointControl(usual);
+                CHECK((wrong == 0 && isKept));
+                // 다른 스레드 하나가 도는 방식에서는 부른 스레드의 환경이 쓰이지 않는다. 함께 도는
+                // 방식에서는 부른 스레드가 하나도 맡지 못할 수 있다.
+                const uint32 repaired = runner.LastTimes().repaired;
+                CHECK((isChanged || repaired == 0));
+                CHECK((!isChanged || mode == 2 || mode == OrderedModes || repaired == 1));
+            }
+        }
+    }
 }
 
 // 한 본문은 몇 번이든, 다음 Run의 다른 본문도 쓸 수 있다. 한 Run의 두 본문이 쓰면 함께 돌지

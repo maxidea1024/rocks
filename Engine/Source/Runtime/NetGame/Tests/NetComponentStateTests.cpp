@@ -180,6 +180,28 @@ TEST(NetComponentState_EveryKindFollows) {
     }
 }
 
+// 붙은 부모가 그대로면 움직이는 component와 붙은 Actor의 자리도 작업이 담는다. 포탑과 문이 매 tick
+// 게임 스레드에 남으면 안 된다.
+TEST(NetComponentState_MovingPartsAreSharedWork) {
+    PlacementLink link;
+    link.client.Open({});
+    World& server = link.Server();
+    const ObjectHandle mother = link.Add();
+    const ObjectHandle rider = link.Add();
+    const ObjectHandle part = MakePart(server, mother, PartKind::DeclaredArm);
+    AttachComponent(server, RootOf(server, rider), ArmOf(server, mother), "Grip");
+    link.Settle();
+    for (uint32 pass = 1; pass <= 3; ++pass) {
+        MoveComponent(server, part, Vec3d(10.0 * pass, 20.0, 30.0));
+        MoveComponent(server, RootOf(server, rider), Vec3d(0.0, 5.0 * pass, 0.0));
+        link.server.Frame();
+        link.server.Send();
+        const NetCaptureResult& made = link.server.Server().LastCapture();
+        CHECK((made.fields >= 2 && made.shared == made.fields));
+        CHECK((link.Step() && link.MatchesPart(part) && link.Matches(rider)));
+    }
+}
+
 // SceneComponent가 아니고 복제 필드도 없는 것은 있음과 켜짐이 간다.
 TEST(NetComponentState_PlainComponentsAppear) {
     GameLogCounter logs(NetAllocator());

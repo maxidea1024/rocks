@@ -1,5 +1,6 @@
 #include <NetReplication/NetSchema.h>
 
+#include "NetExactReals.h"
 #include "NetReplicationLog.h"
 #include "NetSchemaBuilder.h"
 #include "NetSchemaHash.h"
@@ -57,12 +58,13 @@ Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,
         return schema;
     }
 
-    NetSchemaBuilder builder(*schema.Value(), reported);
-    if (auto built = builder.Build(source); !built) {
+    NetSchema& made = *schema.Value();
+    auto built = Result<void>::Success();
+    WithExactReals([&]() noexcept { built = NetSchemaBuilder(made, reported).Build(source); });
+    if (!built) {
         return Made::Failure(built.Error());
     }
 
-    NetSchema& made = *schema.Value();
     if (auto sized = made.initialState_.TryResize(made.stateSize_ / sizeof(uint64)); !sized) {
         return Made::Failure(sized.Error());
     }
@@ -70,17 +72,21 @@ Result<UniquePtr<NetSchema>> NetSchema::TryMake(const NetSchemaSource& source,
     const NetValueContext context;
     NetValueOps ops(made.nodes_.View(), allocator, context);
     auto* initial = reinterpret_cast<uint8*>(made.initialState_.Data());
-    for (const NetSchemaField& field : made.fields_) {
-        const NetValueNode& node = made.nodes_[field.node];
-        ops.Initialize(node, initial + node.stateOffset);
-    }
+    WithExactReals([&]() noexcept {
+        for (const NetSchemaField& field : made.fields_) {
+            const NetValueNode& node = made.nodes_[field.node];
+            ops.Initialize(node, initial + node.stateOffset);
+        }
+    });
 
-    made.hash_ = HashNetSchema(made);
+    WithExactReals([&]() noexcept { made.hash_ = HashNetSchema(made); });
     return schema;
 }
 
 uint32 NetSchema::FieldHash(usize field) const noexcept {
-    return ShortSchemaHash(HashNetSchemaField(*this, field));
+    uint32 hash = 0;
+    WithExactReals([&]() noexcept { hash = ShortSchemaHash(HashNetSchemaField(*this, field)); });
+    return hash;
 }
 
 void NetSchema::InitializeState(Span<uint8> state) const noexcept {
@@ -143,26 +149,38 @@ Result<bool> NetSchema::Quantize(usize field, const void* value, Span<uint8> sta
                                   : Result<bool>::Success(Adopt(node, target, cell.Value()));
 }
 
-bool NetSchema::QuantizePlain(usize field, const void* value, Span<uint8> state,
-                              bool& clamped) const noexcept {
-    ROCKS_ASSERT(state.Size() >= stateSize_);
+bool NetSchema::QuantizePlain(usize field, const void* value, const NetReferenceCodec* known,
+                              NetPlainCell& made) const noexcept {
     ROCKS_ASSERT(field < 64 && (plainFields_ >> field & 1) != 0);
     const NetValueNode& node = FieldNode(field);
-    alignas(NetStateAlignment) uint8 cell[NetPlainStateBytes];
-    platform::MemoryZero(cell, node.stateSize);
-    const NetValueContext context;
+    platform::MemoryZero(made.bytes, node.stateSize);
+    made.targets.Clear();
+    made.clamped = false;
+    const NetValueContext context{.targets = &made.targets};
     NetValueOps ops(nodes_.View(), *allocator_, context);
-    if (!ops.Quantize(node, MemberOf(fields_[field], value), cell)) {
-        platform::Fatal("A network field marked as plain could not be quantized");
-    }
+    ops.ReadTablesOnly(known);
+    if (!ops.Quantize(node, MemberOf(fields_[field], value), made.bytes)) {
+        if (!ops.NeedsTables()) {
+            platform::Fatal("A network field marked as plain could not be quantized");
+        }
 
-    clamped = ops.Clamped();
-    uint8* target = state.Data() + node.stateOffset;
-    if (platform::MemoryCompare(target, cell, node.stateSize) == 0) {
         return false;
     }
 
-    platform::MemoryCopy(target, cell, node.stateSize);
+    made.clamped = ops.Clamped();
+    return true;
+}
+
+bool NetSchema::AdoptPlain(usize field, const NetPlainCell& made,
+                           Span<uint8> state) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    const NetValueNode& node = FieldNode(field);
+    uint8* target = state.Data() + node.stateOffset;
+    if (platform::MemoryCompare(target, made.bytes, node.stateSize) == 0) {
+        return false;
+    }
+
+    platform::MemoryCopy(target, made.bytes, node.stateSize);
     return true;
 }
 
@@ -180,8 +198,11 @@ Result<void> NetSchema::Dequantize(usize field, Span<const uint8> state, void* v
     const NetValueNode& node = FieldNode(field);
     const NetSchemaField& target = fields_[field];
     NetValueOps ops(nodes_.View(), *allocator_, context);
-    return ops.Dequantize(node, state.Data() + node.stateOffset,
-                          target.memberAddress != nullptr ? target.memberAddress(value) : value);
+    void* const member = target.memberAddress != nullptr ? target.memberAddress(value) : value;
+    auto done = Result<void>::Success();
+    WithExactReals(
+        [&]() noexcept { done = ops.Dequantize(node, state.Data() + node.stateOffset, member); });
+    return done;
 }
 
 void NetSchema::Write(usize field, Span<const uint8> state, NetBitWriter& writer,
@@ -189,7 +210,8 @@ void NetSchema::Write(usize field, Span<const uint8> state, NetBitWriter& writer
     ROCKS_ASSERT(state.Size() >= stateSize_);
     const NetValueNode& node = FieldNode(field);
     NetValueOps ops(nodes_.View(), *allocator_, context);
-    ops.Write(node, state.Data() + node.stateOffset, writer, audience);
+    WithExactReals(
+        [&]() noexcept { ops.Write(node, state.Data() + node.stateOffset, writer, audience); });
 }
 
 void NetSchema::WriteSince(usize field, Span<const uint8> state, uint32 since, NetBitWriter& writer,
@@ -198,11 +220,13 @@ void NetSchema::WriteSince(usize field, Span<const uint8> state, uint32 since, N
     const NetValueNode& node = FieldNode(field);
     const uint8* cell = state.Data() + node.stateOffset;
     NetValueOps ops(nodes_.View(), *allocator_, context);
-    if (IsKeyedForm(node.form)) {
-        ops.WriteKeyed(node, cell, since, writer, audience);
-    } else {
-        ops.Write(node, cell, writer, audience);
-    }
+    WithExactReals([&]() noexcept {
+        if (IsKeyedForm(node.form)) {
+            ops.WriteKeyed(node, cell, since, writer, audience);
+        } else {
+            ops.Write(node, cell, writer, audience);
+        }
+    });
 }
 
 void NetSchema::ResendWhole(usize field, Span<uint8> state, uint32 revision) const noexcept {
@@ -219,7 +243,10 @@ Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> stat
     const NetValueNode& node = FieldNode(field);
     NetValueOps ops(nodes_.View(), *allocator_, context);
     if (IsKeyedForm(node.form)) {
-        auto changed = ops.ReadKeyed(node, reader, state.Data() + node.stateOffset, audience);
+        auto changed = Result<bool>::Success(false);
+        WithExactReals([&]() noexcept {
+            changed = ops.ReadKeyed(node, reader, state.Data() + node.stateOffset, audience);
+        });
         if (changed && reader.HasFailed()) {
             return Result<bool>::Failure(ErrorCode::CorruptData);
         }
@@ -238,7 +265,8 @@ Result<bool> NetSchema::Read(usize field, NetBitReader& reader, Span<uint8> stat
         return Result<bool>::Failure(cell.Error());
     }
 
-    const auto done = ops.Read(node, reader, cell.Value(), audience);
+    auto done = Result<void>::Success();
+    WithExactReals([&]() noexcept { done = ops.Read(node, reader, cell.Value(), audience); });
     if (!done || reader.HasFailed()) {
         ops.Release(node, cell.Value());
         reader.MarkFailed(); // 할당 실패도 값 중간에 멈춘 것이라 이어 읽을 수 없다

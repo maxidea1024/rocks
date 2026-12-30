@@ -7,6 +7,7 @@
 #include <NetBase/Tests/NetJobWorkers.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetTransport/Tests/NetJobTestSupport.h>
+#include <Platform/FloatingPointEnvironment.h>
 #include <TestSupport/Test.h>
 #include <string.h>
 
@@ -414,6 +415,14 @@ TEST(NetHostJobs_TheEngineWorkersShareTheConnections) {
 
     settings.Set("net.send.parallel", "false");
     CHECK((play() && writing.away == 0 && judging.away == 0 && offered() == 1));
+
+    // 무엇인가가 게임 스레드의 부동소수점 환경을 바꿔 놓았다. 게임은 계속되고 통계로 드러난다.
+    CHECK(stats.Total(StatTickRepaired) == 0);
+    const uint64 usual = platform::detail::ReadFloatingPointControl();
+    platform::detail::WriteFloatingPointControl(usual | platform::detail::FlushToZeroBit());
+    const bool isPlayed = play();
+    platform::detail::WriteFloatingPointControl(usual);
+    CHECK((isPlayed && stats.Total(StatTickRepaired) >= 3)); // 담고 판정하고 쓴다
     settings.Set("net.send.parallel", "true");
     {
         const NetBusyWorkers busy(*table.Current()->GcScheduler());

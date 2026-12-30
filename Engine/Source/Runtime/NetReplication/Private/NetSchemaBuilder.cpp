@@ -469,12 +469,15 @@ Result<void> NetSchemaBuilder::BuildNode(uint32 index, const NetValueShape& shap
         return Result<void>::Success();
     case NetValueForm::Asset:
     case NetValueForm::Class:
+        node.isPlain = true;
         SetCell<rocks::Guid>(node, NetMaxIdReferenceBits);
         return Result<void>::Success();
     case NetValueForm::Name:
+        node.isPlain = true;
         SetCell<rocks::Name>(node, NetMaxReferenceBits);
         return Result<void>::Success();
     case NetValueForm::Object:
+        node.isPlain = true;
         node.hasObjects = true;
         node.numberedObjects = numberedObjects_;
         SetCell<NetObjectReference>(node, NetMaxReferenceBits);

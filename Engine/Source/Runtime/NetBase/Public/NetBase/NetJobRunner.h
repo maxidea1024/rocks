@@ -29,6 +29,9 @@ struct NetJobTimes {
     uint64 workNs = 0;
     // 가장 많을 때 함께 돌던 스레드의 수다. 돈 것이 없으면 0이다.
     uint32 workers = 0;
+    // 부동소수점 환경이 정한 것과 달라 고쳐 돈 횟수다. 0이 아니면 무엇인가가 그 스레드의 환경을
+    // 바꿔 놓았다.
+    uint32 repaired = 0;
 };
 
 // 서로 얽히지 않은 일 여럿을 돌린다. 어느 방식이든 결과가 같아야 한다.
@@ -37,7 +40,8 @@ struct NetJobTimes {
 //       connections[index]->BuildPackets(writers[worker]);
 //   });
 //
-// 본문은 TaskLane::Worker로 돌고, 네트워크 할당기는 부른 스레드의 것이다(그래서 여러 스레드를 받는
+// 본문은 정한 부동소수점 환경(platform::RunWithDeterministicFloatingPoint)에서 TaskLane::Worker로
+// 돌고, 네트워크 할당기는 부른 스레드의 것이다(그래서 여러 스레드를 받는
 // 할당기여야 한다). 본문 안에서 Run을 다시 부르면 Fatal이다. Run은 할당하지 않는다. 한 스레드가
 // 쓴다.
 class ROCKS_NETBASE_API NetJobRunner {

@@ -42,6 +42,22 @@ Result<NetObjectReference> NetServerReferences::FindObject(ObjectHandle object,
     return placed;
 }
 
+NetObjectReference NetServerReferences::FindNoted(ObjectHandle object) const noexcept {
+    return replication_->FindReference(object);
+}
+
+bool NetServerReferences::IsNotedName(Name name) const noexcept {
+    return tokens_.Find(NetToken::Of(name)) != 0;
+}
+
+bool NetServerReferences::IsNotedAsset(AssetId asset) const noexcept {
+    return tokens_.Find(NetToken::Of(NetTokenKind::Asset, asset.value)) != 0;
+}
+
+bool NetServerReferences::IsNotedClass(TypeId type) const noexcept {
+    return tokens_.Find(NetToken::Of(NetTokenKind::Class, type)) != 0;
+}
+
 Result<NetObjectReference> NetServerReferences::FindPlaced(ObjectHandle object) noexcept {
     using Found = Result<NetObjectReference>;
     if (directory_ == nullptr) {

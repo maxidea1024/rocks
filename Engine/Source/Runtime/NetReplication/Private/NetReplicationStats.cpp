@@ -22,6 +22,10 @@ constinit NetStat StatReplDirtyObjects{
 constinit NetStat StatReplQuantized{"net.repl.quantized", NetStatKind::Counter,
                                     NetStatScope::Host,   NetStatAlways,
                                     NetStatUnit::Count,   "Written fields quantized"};
+constinit NetStat StatReplQuantizedShared{
+    "net.repl.quantized_shared", NetStatKind::Counter,
+    NetStatScope::Host,          NetStatAlways,
+    NetStatUnit::Count,          "Written fields quantized by shared jobs"};
 constinit NetStat StatReplUnchanged{"net.repl.unchanged_after_quantize",
                                     NetStatKind::Counter,
                                     NetStatScope::Host,
@@ -260,6 +264,7 @@ Result<void> TryRegisterNetReplicationStats() noexcept {
                               &StatReplObjects,
                               &StatReplDirtyObjects,
                               &StatReplQuantized,
+                              &StatReplQuantizedShared,
                               &StatReplUnchanged,
                               &StatReplMissedDirty,
                               &StatReplRecordsSent,

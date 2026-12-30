@@ -25,6 +25,8 @@ extern ROCKS_NETGAME_API constinit NetStat StatTickJudgeWorkMs;
 extern ROCKS_NETGAME_API constinit NetStat StatTickWriteWorkMs;
 // 그 tick에 가장 많을 때 함께 일한 스레드의 수다. 게임 스레드도 센다.
 extern ROCKS_NETGAME_API constinit NetStat StatTickWorkers;
+// 스레드의 부동소수점 환경이 달라 고쳐 돈 횟수다. 0이 아니면 드라이버나 미들웨어가 바꿔 놓았다.
+extern ROCKS_NETGAME_API constinit NetStat StatTickRepaired;
 // 패킷을 만드는 데 가장 오래 걸린 연결 하나다.
 extern ROCKS_NETGAME_API constinit NetStat StatTickWriteLongestMs;
 // 그 tick에 네트워크 할당기에 청한 수다. 들고 나는 것이 없으면 0이어야 한다. 다른 스레드가 그사이

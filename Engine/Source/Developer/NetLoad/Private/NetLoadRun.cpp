@@ -9,6 +9,7 @@
 #include <Core/Move.h>
 #include <NetGame/NetGameStats.h>
 #include <NetLoad/NetLoadBot.h>
+#include <NetReplication/NetReplicationStats.h>
 #include <NetReplication/NetRpcStats.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
@@ -373,6 +374,8 @@ void LoadRun::AddCounts(bool isEnd) noexcept {
         {&totals.rpcsEnqueued, host.Total(StatRpcEnqueued)},
         {&totals.rpcsConfirmed, host.Total(StatRpcConfirmed)},
         {&totals.rpcsUnreliableSent, host.Total(StatRpcUnreliableSent)},
+        {&totals.fieldsQuantized, host.Total(StatReplQuantized)},
+        {&totals.fieldsShared, host.Total(StatReplQuantizedShared)},
     };
     for (const auto& count : counts) {
         *count.total = isEnd ? count.now - *count.total : count.now;
@@ -382,8 +385,11 @@ void LoadRun::AddCounts(bool isEnd) noexcept {
 void LoadRun::Record() noexcept {
     NetEndpoint& endpoint = server_.Host().ServerSession()->Endpoint();
     // 자리는 미리 잡았다.
-    (void)report_.ticks.TryPushBack({endpoint.Stages().Last(), frameNs_});
+    const NetStageTimes& stages = endpoint.Stages().Last();
+    (void)report_.ticks.TryPushBack({stages, frameNs_});
     NetLoadTotals& totals = report_.totals;
+    totals.repairedRuns += stages.repaired;
+    totals.mostWorkers = math::Max(totals.mostWorkers, stages.workers);
     uint32 starved = 0;
     endpoint.ForEachConnection([&](NetConnection& connection) noexcept {
         ++totals.connectionTicks;
