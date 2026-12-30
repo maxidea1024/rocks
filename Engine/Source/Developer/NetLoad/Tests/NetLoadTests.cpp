@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <NetLoad/NetLoadSummary.h>
@@ -18,6 +19,7 @@ NetLoadDesc SmallLoad(NetLoadScene scene) noexcept {
     desc.movers = 40;
     desc.neighbors = 20;
     desc.burstActors = 50;
+    desc.burstLevelActors = 30;
     desc.crowdActors = 60;
     desc.crowdMovers = 20;
     desc.warmTicks = 30;
@@ -73,14 +75,15 @@ TEST(NetLoad_SteadyFillsTheSurroundings) {
     CHECK(report.totals.plaintextHash != hash);
 }
 
-// 많이 만들고 없애는 동안 나머지 절반이 들어온다.
+// 많이 만들고 없애는 동안 나머지 절반이 들어오고, 레벨 하나가 올랐다 내려간다.
 TEST(NetLoad_BurstSpawnsJoinsAndDestroys) {
     SystemAllocator allocator;
     NetLoadReport report(allocator);
     const NetLoadDesc desc = SmallLoad(NetLoadScene::Burst);
     RunTwice(desc, report);
     const NetLoadTotals& totals = report.totals;
-    CHECK(totals.mostObjects >= totals.objectsAtStart + desc.burstActors);
+    CHECK(totals.mostObjects >= totals.objectsAtStart + desc.burstActors + desc.burstLevelActors);
+    CHECK(totals.levelsOpened == desc.connections && totals.levelsClosed == desc.connections);
     // 들어온 둘의 Pawn 따위만 남는다.
     CHECK(totals.objectsAtEnd > totals.objectsAtStart);
     CHECK(totals.objectsAtEnd < totals.objectsAtStart + desc.burstActors);

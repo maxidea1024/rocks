@@ -8,14 +8,28 @@
 // 부르므로, 한쪽만 세는 자리가 생기면 그 길을 지나는 시험이 실패한다.
 namespace rocks::net::test {
 
+// 까닭 하나와, 단계의 모든 까닭으로 버린 수다.
+inline uint64 DropsAt(const NetStatBlock& stats, NetRpcStage stage, NetRpcDrop why) noexcept {
+    const NetStat* stat = FindRpcDropStat(stage, why);
+    return stat != nullptr ? stats.Total(*stat) : 0;
+}
+
+inline uint64 AllDropsAt(const NetStatBlock& stats, NetRpcStage stage) noexcept {
+    uint64 total = 0;
+    for (uint32 why = 0; why <= static_cast<uint32>(NetRpcDrop::WorldEnded); ++why) {
+        total += DropsAt(stats, stage, static_cast<NetRpcDrop>(why));
+    }
+
+    return total;
+}
+
 inline bool DropsAgree(const NetRpcMeter& meter, const NetStatBlock& stats, NetRpcStage stage,
                        uint64& unknown) noexcept {
     bool agree = true;
     unknown = 0;
     for (uint32 why = 0; why <= static_cast<uint32>(NetRpcDrop::WorldEnded); ++why) {
         const auto reason = static_cast<NetRpcDrop>(why);
-        const NetStat* stat = FindRpcDropStat(stage, reason);
-        const uint64 total = stat != nullptr ? stats.Total(*stat) : 0;
+        const uint64 total = DropsAt(stats, stage, reason);
         const uint64 known = meter.SumDrops(stage, reason);
         agree = agree && known <= total;
         unknown += total - known;

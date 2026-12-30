@@ -41,7 +41,7 @@ bool CanAim(const Vec3& direction, WeakObjectRef<Actor> target) const noexcept;
 | --- | --- |
 | RMC3510 | 지정자의 값: 모르는 `Rpc`, 양수가 아닌 `NetRateLimit`, 1보다 작은 `NetBurst`, 식별자가 아닌 `Validate` |
 | RMC3511 | 지정자의 짝: `Rpc` 없이 쓴 나머지, `Reliable`과 `Unreliable` 가운데 정확히 하나가 아님, `AllClients`가 아닌데 `SkipOwner`, `Server`가 아닌데 `NetRateLimit`·`NetBurst`·`Validate`, `NetRateLimit` 없는 `NetBurst` |
-| RMC3512 | 함수의 모양: `static`·`const`, `void`가 아닌 반환, interface나 struct의 함수, `Cheat`·`Pure`·`Notify`·`EditorOnly`·Sparks 노출 지정자와 함께 씀 |
+| RMC3512 | 함수의 모양: `static`·`const`, `void`가 아닌 반환, interface나 struct의 함수, `Cheat`·`Pure`·`Notify`·`EditorOnly`·`EditorButton`·Sparks 노출 지정자와 함께 씀 |
 | RMC3513 | 매개변수: 복제할 수 없는 종류, 원소 단위 컨테이너(`NetArray` 등), 형식에 맞지 않는 지정자, RPC가 아닌 함수의 `ROCKS_PARAMETER` |
 | RMC3514 | 보내는 함수: 없음, 둘 이상, RPC보다 앞에 있음, RPC가 아닌 함수나 다른 클래스의 함수를 가리킴 |
 | RMC3515 | 검증 함수: 없음, 오버로드, 모양이 다름 |
@@ -339,6 +339,15 @@ serverTick은 서버가 보낼 때만 있다. 끝은 byte로 맞추고, 남는 b
 - 메시지가 가는 동안 뒤의 작은 RPC는 창 안에서 레코드나 frame으로 먼저 갈 수 있다. 받는 쪽이 순번으로 붙잡는다. 가는 중인 큰 인자는 레코드에 실을 것으로 치지 않는다. 자리를 기다리느라 아직 보내지 않은 큰 인자의 뒤도 그렇다. 그래서 보내지 않은 순번보다 뒤가 먼저 확정될 수 있다. 흐름의 끝을 줄일 때(빈 순번을 되돌릴 때) 그런 순번은 되돌리지 않는다. 다시 쓰면 받는 쪽이 새것을 중복으로 버린다.
 - 제어 흐름이 처리됐다고 알리면(`OnMessageDelivered`) 순번이 확정된다. 메시지는 잃지 않으므로 다시 보내는 일이 없다.
 - **필드와의 순서는 없다.** 작은 RPC는 부른 때까지의 필드와 같은 레코드에 실리지만 큰 인자는 그 레코드보다 먼저 닿을 수도, 늦게 닿을 수도 있다. UE의 reliable bunch와 property 사이와 같다.
+- **빠르기.** 12,000 byte짜리로 잰 실제 처리량이다(NW9b. 왕복 80 ms, 60 Hz, seed 셋의 평균, `net.rpc.max_bytes_per_second`는 풀어 둠). 서버 → 클라이언트의 한도는 64,000, 클라이언트 → 서버는 16,000 byte/s다.
+
+  | 잃는 비율 | 서버 → 클라이언트, 객체 하나에 여덟 | 객체 여덟에 하나씩 | 클라이언트 → 서버, 객체 하나에 여덟 |
+  | --- | --- | --- | --- |
+  | 0% | 32,200 byte/s | 55,900 | 13,500 |
+  | 2% | 25,000 | 51,600 | 10,200 |
+  | 10% | 11,200 | 28,400 | 6,900 |
+
+  객체 하나에서는 앞의 것이 확정된 뒤에 가므로 하나마다 왕복 한 번이 더 든다. 10%에서는 속도 조절(3.8절)이 서버의 `rate`를 17,000–24,000까지 낮춘 몫이 크다. 큰 것을 이어 보내는 용도가 아니므로(위의 상한) 고치지 않는다.
 - **상한에 세는 법.** 흐름의 64 KiB에는 들지 않고 연결의 `max_pending_bytes`에는 든다. 등록 전에 쥐는 것은 루트마다 작은 것 16 KiB와 따로 큰 것 64 KiB까지다(8.11절).
 - **서버가 받을 때**의 검사는 8.16절의 표와 같고 다음만 다르다. 빈도의 byte 한도에도 든다. 16 KiB 하나를 보내면 다음 것은 bucket이 찰 때까지 약 2 s 막히므로 이어서 보내는 용도로는 쓸 수 없다.
   - 순번은 16 bit 전체를 견준다. 기다리는 순번과 다르면 위반이다. 순번은 적지 않는다.

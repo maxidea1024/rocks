@@ -1,11 +1,15 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Result.h>
 #include <NetSession/NetSessionClient.h>
 #include <NetSocket/NetMemoryNetwork.h>
 #include <NetSocket/NetSimulation.h>
 
 namespace rocks::net {
+
+class NetBitWriter;
+class NetServerLevels;
 
 struct NetLoadBotDesc {
     // 셋 다 봇보다 오래 산다. 서버의 주소와 공개키, 해시는 세션에서 읽는다.
@@ -39,6 +43,12 @@ public:
     // 받고 보낸다. 오류: 소켓의 것, 접속이 끝났으면 Destroyed.
     Result<void> Step(NetTick tick) noexcept;
 
+    // key의 레벨을 서버의 levels와 같은 내용으로 올렸다고 보고한다. 접속한 뒤에 부른다. 서버가 아직
+    // 내보내지 않은 레벨이거나 보낼 자리가 없으면 거짓이다. 다음 tick에 다시 부른다.
+    bool TryReportLevel(const NetServerLevels& levels, const Guid& key) noexcept;
+    // 가장 뒤에 올렸다고 한 레벨을 내렸다고 보고한다. 보낼 자리가 없으면 거짓이다.
+    bool TryReportUnload(const NetServerLevels& levels) noexcept;
+
     bool IsPlaying() const noexcept {
         return session_.State() == NetSessionClientState::Playing;
     }
@@ -70,11 +80,14 @@ private:
 
     // 올린 레벨도 더 올릴 레벨도 없다고 알린다. 서버는 이것을 받아야 시작시킨다.
     void ReportLevels(uint32 worldNumber) noexcept;
+    bool TrySendReport(const NetBitWriter& writer) noexcept;
     void Mix(uint64 value) noexcept;
 
     NetSessionClient session_;
     uint64 hash_ = 0xcbf2'9ce4'8422'2325;
     uint64 receivedBytes_ = 0;
+    // 마지막으로 올린 레벨의 차례다. 1부터 센다.
+    uint32 levelSerial_ = 0;
     NetCloseReason endReason_ = NetCloseReason::None;
     bool isClosed_ = false;
 };

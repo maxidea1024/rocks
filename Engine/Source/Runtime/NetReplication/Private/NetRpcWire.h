@@ -34,6 +34,15 @@ namespace rocks::net {
 // 신뢰 RPC 하나의 NetPacketItem::kind다. NetRecordKind·NetTokenItemKind와 겹치지 않는다.
 inline constexpr uint32 NetRpcItemKind = 5;
 
+// 패킷이 나른 신뢰 RPC 하나를 가리킨다. 순번 위에 흐름의 회차를 둔다.
+inline NetPacketItem NetRpcItemOf(NetObjectId object, uint16 sequence, uint8 epoch) noexcept {
+    static_assert(NetObjectId::IndexBits <= NetPacketItem::IdBits);
+    return NetPacketItem{.kind = NetRpcItemKind,
+                         .id = object.Index(),
+                         .first = uint32{sequence} | uint32{epoch} << 16,
+                         .second = object.Generation()};
+}
+
 inline constexpr uint32 NetRpcSequenceBits = 6;
 // 앞의 것이 확정되지 않은 채 보내는 수다. 순번의 폭이 앞뒤 32개를 꼭 채운다.
 inline constexpr uint32 NetRpcWindow = 32;
@@ -107,7 +116,8 @@ ROCKS_NETREPLICATION_API NetRpcItem ReadRpcItem(NetBitReader& reader, uint32 ind
                                                 uint32 maxObjects) noexcept;
 
 // 미리 직렬화한 인자의 앞 length bit를 쓴다.
-void WriteRpcBits(NetBitWriter& writer, Span<const uint8> bits, uint32 length) noexcept;
+ROCKS_NETREPLICATION_API void WriteRpcBits(NetBitWriter& writer, Span<const uint8> bits,
+                                           uint32 length) noexcept;
 
 // 레코드에 붙는 것을 앞의 1 bit부터 인자 바로 앞까지 쓴다. object와 stream은 보지 않는다.
 ROCKS_NETREPLICATION_API void WriteRecordRpc(NetBitWriter& writer, const NetRpcItem& item) noexcept;

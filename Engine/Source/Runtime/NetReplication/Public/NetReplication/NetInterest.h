@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
@@ -658,7 +659,7 @@ private:
     NetInterestSettings settings_;
     NetInterestGrid grid_;
     uint32 count_ = 0;
-    uint32 pageChunks_ = ~uint32{0};
+    uint32 pageChunks_ = NumericLimits<uint32>::Max();
     Array<Object> objects_;
     // 0번은 쓰지 않는다. source가 0이면 빈 자리다.
     Array<Dependency> dependencies_;

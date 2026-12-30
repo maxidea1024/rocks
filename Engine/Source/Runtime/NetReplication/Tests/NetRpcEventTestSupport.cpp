@@ -3,24 +3,6 @@
 #include "NetRpcMeterChecks.h"
 
 namespace rocks::net::test {
-namespace {
-
-uint64 DropsAt(const NetStatBlock& stats, NetRpcStage stage, NetRpcDrop why) noexcept {
-    const NetStat* stat = FindRpcDropStat(stage, why);
-    return stat != nullptr ? stats.Total(*stat) : 0;
-}
-
-uint64 AllDropsAt(const NetStatBlock& stats, NetRpcStage stage) noexcept {
-    uint64 total = 0;
-    for (uint32 why = 0; why <= static_cast<uint32>(NetRpcDrop::WorldEnded); ++why) {
-        total += DropsAt(stats, stage, static_cast<NetRpcDrop>(why));
-    }
-
-    return total;
-}
-
-} // namespace
-
 RpcEventBed::RpcEventBed(ReplicationTypes& types, const RpcEventBedDesc& desc) noexcept
     : server(types, desc.server), count_(desc.clients), sink_(*this), expected_(types.allocator) {
     REQUIRE(count_ <= MaxClients);

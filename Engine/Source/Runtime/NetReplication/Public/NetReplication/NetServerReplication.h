@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetBase/NetStageClock.h>
@@ -1026,7 +1027,7 @@ private:
     // 객체마다 bit 하나인 bitmap의 word다.
     static constexpr uint32 WordBits = 64;
     static constexpr uint8 NotEnded = 3; // NetRecordEnd에 없는 값이다
-    static constexpr usize NoLimit = ~usize{0};
+    static constexpr usize NoLimit = MaxSize;
 
     // sender, 필터, 우선순위를 부르는 동안 쥔다.
     class Sending {
@@ -1713,7 +1714,7 @@ private:
     bool recordGuards_ = false;
     bool skipUntouched_ = true;
     bool keepsPages_ = false;
-    uint32 pageChunks_ = ~uint32{0}; // LimitPages가 줄인다
+    uint32 pageChunks_ = NumericLimits<uint32>::Max(); // LimitPages가 줄인다
     bool sending_ = false;
 };
 

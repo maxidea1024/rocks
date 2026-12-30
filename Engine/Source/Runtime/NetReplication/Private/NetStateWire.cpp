@@ -10,7 +10,6 @@ namespace rocks::net {
 
 namespace {
 
-constexpr uint32 WorldEpochBits = 4;
 constexpr uint32 RevisionBits = 32;
 constexpr uint32 TickBits = 32;
 constexpr uint32 IndexWidthBits = 5;
@@ -41,7 +40,7 @@ uint32 CountFields(const NetFieldMask& mask) noexcept {
 } // namespace
 
 void WriteStateHeader(NetBitWriter& writer, const NetStateHeader& header) noexcept {
-    writer.WriteBits(header.worldEpoch, WorldEpochBits);
+    writer.WriteBits(header.worldEpoch, NetWorldEpochBits);
     writer.WriteBits(header.revision, RevisionBits);
     writer.WriteBits(header.serverTick, TickBits);
     writer.WriteBits(header.indexBits, IndexWidthBits);
@@ -49,7 +48,7 @@ void WriteStateHeader(NetBitWriter& writer, const NetStateHeader& header) noexce
 
 NetStateHeader ReadStateHeader(NetBitReader& reader) noexcept {
     NetStateHeader header;
-    header.worldEpoch = static_cast<uint8>(reader.ReadBits(WorldEpochBits));
+    header.worldEpoch = static_cast<uint8>(reader.ReadBits(NetWorldEpochBits));
     header.revision = static_cast<uint32>(reader.ReadBits(RevisionBits));
     header.serverTick = static_cast<uint32>(reader.ReadBits(TickBits));
     header.indexBits = static_cast<uint32>(reader.ReadBits(IndexWidthBits));

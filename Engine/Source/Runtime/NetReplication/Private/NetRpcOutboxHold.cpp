@@ -5,6 +5,7 @@
 #include <Core/Move.h>
 #include <NetBase/NetBitWriter.h>
 #include <NetBase/NetMemory.h>
+#include <NetBase/NetTime.h>
 #include <NetReplication/NetRpcStats.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetTransport/NetPacketWriter.h>
@@ -12,8 +13,6 @@
 // 서버가 아직 보낼 수 없는 호출을 쥐는 부분이다(Docs/Design/GameNetworking 8.11절의 "쥐기").
 namespace rocks::net {
 namespace {
-
-constexpr uint64 NsPerMs = 1'000'000;
 
 // host가 없으면 버리기만 한다. 판정을 기다리는 것은 host가 없어도 쥔다.
 void EndLine(NetRpcHold& hold, NetRpcHold::Line& line, NetRpcOutboxHost* host,
@@ -149,9 +148,9 @@ NetRpcOutbox::Verdict NetRpcOutbox::Judge(const NetHeldRpc& call, const Target& 
     }
 
     const bool reliable = call.Schema().Net().reliable;
-    const uint64 lifeNs = settings_.unreliableLifeMs * NsPerMs;
+    const uint64 lifeNs = NetMsToNs(settings_.unreliableLifeMs);
     const uint64 ageNs = nowNs - call.calledNs;
-    const bool isLast = release == Release::All || ageNs >= MaxArgumentWaitMs * NsPerMs;
+    const bool isLast = release == Release::All || ageNs >= NetMsToNs(MaxArgumentWaitMs);
     // 판정을 더 기다리지 않으면 지금 받는 연결에 보낸다.
     if (!target.ready && !(target.captured && isLast)) {
         if (reliable && target.rooted && isLast) {
@@ -161,7 +160,7 @@ NetRpcOutbox::Verdict NetRpcOutbox::Judge(const NetHeldRpc& call, const Target& 
         return !reliable && call.waited && ageNs >= lifeNs ? Verdict::Expired : Verdict::Wait;
     }
 
-    const uint64 patienceNs = reliable ? MaxArgumentWaitMs * NsPerMs : lifeNs;
+    const uint64 patienceNs = reliable ? NetMsToNs(MaxArgumentWaitMs) : lifeNs;
     return release == Release::None && ageNs < patienceNs && references_->MustWait(call.literals)
                ? Verdict::Wait
                : Verdict::Send;

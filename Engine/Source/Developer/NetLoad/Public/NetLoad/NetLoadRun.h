@@ -18,7 +18,8 @@ enum class NetLoadScene : uint8 {
     // 맵에 고르게 퍼진 Actor 가운데 일부가 걷고, 접속자도 걷는다.
     Steady,
     // Steady에 더해, 1초에 한 tick에 많이 만들고 5초에 한 tick에 모두 없앤다. 접속자는 절반으로
-    // 시작하고 나머지가 2초부터 1초에 걸쳐 들어온다.
+    // 시작하고 나머지가 2초부터 1초에 걸쳐 들어온다. 모두 들어온 뒤 3.5초에 레벨 하나를 올리고
+    // 4.5초에 내린다.
     Burst,
     // Steady에 더해, 접속자마다 초당 RPC 20번(신뢰 절반)과 손실 2%, 왕복 80 ms다.
     Busy,
@@ -50,6 +51,8 @@ struct NetLoadDesc {
     double mapSide = 0.0;
     // Burst가 한 tick에 만드는 수와 Crowd가 모으는 수다.
     uint32 burstActors = 2'000;
+    // Burst가 올렸다 내리는 레벨에 놓인 수다. 0이면 레벨을 바꾸지 않는다.
+    uint32 burstLevelActors = 2'000;
     uint32 crowdActors = 5'000;
     // Crowd에서 걷는 것이다. 나머지는 값만 바뀐다.
     uint32 crowdMovers = 1'000;
@@ -93,6 +96,10 @@ struct NetLoadTotals {
     uint32 objectsAtStart = 0;
     uint32 mostObjects = 0;
     uint32 objectsAtEnd = 0;
+    // Burst의 레벨을 내리기 직전에, 그 번호를 모두 받은 연결의 수다. 그 뒤에 내리는 것까지 마친
+    // 연결의 수다. 둘 다 connections와 같아야 한다.
+    uint32 levelsOpened = 0;
+    uint32 levelsClosed = 0;
     // 여기부터 끝난 때의 값이다.
     uint32 connections = 0;
     // 서버 쪽 네트워크 할당기가 내준 모두다. 봇과 가상 망의 것은 들지 않는다. 아래 셋은 그

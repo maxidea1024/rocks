@@ -1,14 +1,22 @@
+#include <Base/Compiler.h>
 #include <Core/Move.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetBitWriter.h>
 #include <NetBase/NetMemory.h>
 #include <NetLoad/NetLoadBot.h>
 #include <NetReplication/NetReplicationMessages.h>
+#include <NetReplication/NetServerLevels.h>
 #include <NetSession/NetSessionServer.h>
 #include <NetSocket/NetConditionSimulator.h>
 #include <NetSocket/NetSocketStats.h>
 
 namespace rocks::net {
+namespace {
+
+// 레벨 하나의 보고다. 자리까지 실으면 120 byte쯤이다.
+constexpr usize MaxReportBytes = 160;
+
+} // namespace
 
 Result<void> NetLoadBot::TryJoin(const NetLoadBotDesc& desc) noexcept {
     StringBuilder<32> name(NetAllocator());
@@ -75,6 +83,28 @@ void NetLoadBot::ReportLevels(uint32 worldNumber) noexcept {
     writer.WriteBits(0, 16); // 레벨의 수
     writer.AlignToByte();
     (void)session_.Connection()->TrySendMessage(writer.View());
+}
+
+bool NetLoadBot::TrySendReport(const NetBitWriter& writer) noexcept {
+    NetConnection* const connection = session_.Connection();
+    return connection != nullptr && connection->TrySendMessage(writer.View()).IsOk();
+}
+
+bool NetLoadBot::TryReportLevel(const NetServerLevels& levels, const Guid& key) noexcept {
+    uint8 bytes[MaxReportBytes]{};
+    NetBitWriter writer{Span<uint8>(bytes)};
+    if (!levels.WriteMatchingReport(key, levelSerial_ + 1, writer) || !TrySendReport(writer)) {
+        return false;
+    }
+
+    ++levelSerial_;
+    return true;
+}
+
+bool NetLoadBot::TryReportUnload(const NetServerLevels& levels) noexcept {
+    uint8 bytes[MaxReportBytes]{};
+    NetBitWriter writer{Span<uint8>(bytes)};
+    return levels.WriteUnloadReport(levelSerial_, writer) && TrySendReport(writer);
 }
 
 void NetLoadBot::OnSessionClosed(const NetSessionEnd& end) noexcept {

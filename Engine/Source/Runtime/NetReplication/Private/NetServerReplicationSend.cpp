@@ -749,7 +749,7 @@ NetServerReplication::WriteMessage(uint32 number, Connection& connection, uint32
     Record based = record;
     based.sent = record.acked;
     based.rpcs = false; // RPC만 남았으면 패킷으로 간다
-    RpcSpace rpcs{.items = ~usize{0}, .wanted = record.rpcs};
+    RpcSpace rpcs{.items = NoLimit, .wanted = record.rpcs};
     const WriteOutcome outcome = WriteRecord(number, based, index, writer, rpcs, context);
     writer.AlignToByte();
     if (outcome == WriteOutcome::Nothing) {

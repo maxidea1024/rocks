@@ -3,6 +3,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Memory/UniquePtr.h>
 #include <NetReplication/NetFilterSet.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/NFailAllocator.h>
 #include <string.h>
 
@@ -106,7 +107,7 @@ TEST(NetServerFilter_PlacesReachTheFilter) {
     CHECK((!scene.Has(object.id, 0) && scene.Has(object.id, 1)));
 
     // 유한하지 않은 자리는 버린다.
-    const Vec3d broken{1.0, __builtin_inf(), 0.0};
+    const Vec3d broken{1.0, platform::PlatformMath::Infinity<double>(), 0.0};
     scene.Server().NotePlace(object.id, &broken, false);
     scene.Sync();
     CHECK((near.lastObject.place.x == Away && scene.Has(object.id, 1)));

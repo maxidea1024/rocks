@@ -20,18 +20,9 @@
 namespace rocks::net {
 namespace {
 
-constexpr uint32 EpochShift = 16;
-static_assert(NetObjectId::IndexBits <= NetPacketItem::IdBits);
 static_assert(NetRpcMaxArgumentBits / NetBitsPerByte < NetGuaranteedContentBytes);
 // 흐름 안의 두 RPC가 같은 순번을 갖지 않는다.
 static_assert(NetClientRpcs::MaxStreamCalls < (uint32{1} << 16));
-
-NetPacketItem ItemOf(NetObjectId object, uint16 sequence, uint8 epoch) noexcept {
-    return NetPacketItem{.kind = NetRpcItemKind,
-                         .id = object.Index(),
-                         .first = uint32{sequence} | uint32{epoch} << EpochShift,
-                         .second = object.Generation()};
-}
 
 } // namespace
 
@@ -609,8 +600,9 @@ bool NetClientRpcs::SendHead(Stream& stream, NetMessageSender& sender,
         return false; // 메모리가 없거나 닫는 중이다
     }
 
-    (void)messages_.TryPushBack(Message{
-        .sequence = sequence.Value(), .item = ItemOf(stream.object, head.sequence, stream.epoch)});
+    (void)messages_.TryPushBack(
+        Message{.sequence = sequence.Value(),
+                .item = NetRpcItemOf(stream.object, head.sequence, stream.epoch)});
     CountSent(head, stats);
     head.inFlight = true;
     head.sent = true;
@@ -644,7 +636,7 @@ bool NetClientRpcs::TryWrite(NetPacketWriter& packet, const Stream& stream, cons
     }
 
     if (reliable) {
-        packet.Track(ItemOf(stream.object, call.sequence, stream.epoch));
+        packet.Track(NetRpcItemOf(stream.object, call.sequence, stream.epoch));
     }
 
     return true;
@@ -790,7 +782,7 @@ void NetClientRpcs::Settle(const NetPacketItem& item, bool delivered,
     Stream& stream = *streams_[*position];
     for (usize at = 0; at < stream.reliable.Size(); ++at) {
         Call& call = stream.reliable[at];
-        const NetPacketItem mine = ItemOf(stream.object, call.sequence, stream.epoch);
+        const NetPacketItem mine = NetRpcItemOf(stream.object, call.sequence, stream.epoch);
         if (mine.first != item.first || mine.second != item.second) {
             continue;
         }
