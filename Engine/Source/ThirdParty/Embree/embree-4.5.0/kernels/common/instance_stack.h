@@ -22,7 +22,7 @@ static_assert(RTC_MAX_INSTANCE_LEVEL_COUNT > 0,
 template<typename Context>
 RTC_FORCEINLINE bool push(Context context,
                           unsigned instanceId,
-                          unsigned instancePrimId)
+                          unsigned instancePrimId [[maybe_unused]])
 {
 #if RTC_MAX_INSTANCE_LEVEL_COUNT > 1
   const bool spaceAvailable = context->instStackSize < RTC_MAX_INSTANCE_LEVEL_COUNT;
@@ -78,7 +78,7 @@ RTC_FORCEINLINE void pop(Context context)
 /* Push an instance to the stack. Used for point queries*/
 RTC_FORCEINLINE bool push(RTCPointQueryContext* context,
                           unsigned int instanceId,
-                          unsigned int instancePrimId,
+                          unsigned int instancePrimId [[maybe_unused]],
                           AffineSpace3fa const& w2i,
                           AffineSpace3fa const& i2w)
 {
@@ -152,7 +152,7 @@ RTC_FORCEINLINE void copy_UU(const unsigned* src, unsigned* tgt)
 #endif
 }
 
-RTC_FORCEINLINE void copy_UU(const RTCRayQueryContext* context, const unsigned* src, unsigned* tgt)
+RTC_FORCEINLINE void copy_UU(const RTCRayQueryContext* context [[maybe_unused]], const unsigned* src, unsigned* tgt)
 {
 #if (RTC_MAX_INSTANCE_LEVEL_COUNT == 1)
   tgt[0] = src[0];

@@ -34,7 +34,7 @@ namespace embree
       {
         __forceinline SubGridQuadMIntersector1Pluecker() {}
 
-        __forceinline SubGridQuadMIntersector1Pluecker(const Ray& ray, const void* ptr) {}
+        __forceinline SubGridQuadMIntersector1Pluecker(const Ray& ray [[maybe_unused]], const void* ptr [[maybe_unused]]) {}
 
         __forceinline void intersect(RayHit& ray, RayQueryContext* context,
                                      const Vec3vf<M>& v0, const Vec3vf<M>& v1, const Vec3vf<M>& v2, const Vec3vf<M>& v3,
@@ -171,7 +171,7 @@ namespace embree
     template<int M, int K, bool filter>
       struct SubGridQuadMIntersectorKPlueckerBase
       {
-        __forceinline SubGridQuadMIntersectorKPlueckerBase(const vbool<K>& valid, const RayK<K>& ray) {}
+        __forceinline SubGridQuadMIntersectorKPlueckerBase(const vbool<K>& valid [[maybe_unused]], const RayK<K>& ray [[maybe_unused]]) {}
 
         template<typename Epilog>
         __forceinline bool intersectK(const vbool<K>& valid, 

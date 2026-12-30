@@ -71,7 +71,11 @@ struct RandomCrews {
         const ObjectHandle actor = actors[index];
         const uint32 kind = Pick(23);
         if (kind < 3) {
-            MoveActor(world, actor, Vec3d(Pick(4'000), Pick(4'000), Pick(4'000)));
+            // 인자의 계산 순서는 컴파일러마다 다르므로 하나씩 뽑는다.
+            const double x = Pick(4'000);
+            const double y = Pick(4'000);
+            const double z = Pick(4'000);
+            MoveActor(world, actor, Vec3d(x, y, z));
         } else if (kind < 9) {
             const ObjectHandle other = actors[Pick(actors.Size())];
             const ObjectHandle target = Pick(2) == 0 ? ArmOf(world, other) : MountOf(world, other);
@@ -85,9 +89,9 @@ struct RandomCrews {
         } else if (kind < 12) {
             REQUIRE(link.server.SetReplicated(actor, Pick(2) == 0));
         } else if (kind < 14) {
-            REQUIRE(link.server.Configure(
-                actor, Pick(2) == 0 ? NetFilterKind::OwnerOnly : NetFilterKind::Always,
-                Pick(4) == 0));
+            const NetFilterKind filter =
+                Pick(2) == 0 ? NetFilterKind::OwnerOnly : NetFilterKind::Always;
+            REQUIRE(link.server.Configure(actor, filter, Pick(4) == 0));
         } else if (kind == 14) {
             // 등록되지 않은 것과 딸린 것에도 정한다.
             REQUIRE(

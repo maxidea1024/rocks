@@ -153,11 +153,11 @@ namespace embree
     };
     */
     
-    __forceinline       unsigned int& geomID(size_t N)       { return *(unsigned int*)((char*)this+2); }
-    __forceinline const unsigned int& geomID(size_t N) const { return *(unsigned int*)((char*)this+2); }
+    __forceinline       unsigned int& geomID(size_t N [[maybe_unused]])       { return *(unsigned int*)((char*)this+2); }
+    __forceinline const unsigned int& geomID(size_t N [[maybe_unused]]) const { return *(unsigned int*)((char*)this+2); }
     
-    __forceinline       unsigned int* primID(size_t N)       { return (unsigned int*)((char*)this+6); }
-    __forceinline const unsigned int* primID(size_t N) const { return (unsigned int*)((char*)this+6); }
+    __forceinline       unsigned int* primID(size_t N [[maybe_unused]])       { return (unsigned int*)((char*)this+6); }
+    __forceinline const unsigned int* primID(size_t N [[maybe_unused]]) const { return (unsigned int*)((char*)this+6); }
     
     __forceinline       char* bounds_vx_x(size_t N)       { return (char*)((char*)this+6+4*N); }
     __forceinline const char* bounds_vx_x(size_t N) const { return (char*)((char*)this+6+4*N); }

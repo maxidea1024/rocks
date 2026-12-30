@@ -24,15 +24,17 @@ enum class NativeApi : uint8 {
     None,
     D3D11,
     D3D12,
-    Vulkan
+    Vulkan,
+    Metal
 };
 
 // 장치의 native 객체다(Device::GetNativeDevice). 장치 수명 동안 유효하다.
 struct NativeDevice {
     NativeApi api = NativeApi::None;
-    // ID3D11Device*·ID3D12Device*·VkDevice다.
+    // ID3D11Device*·ID3D12Device*·VkDevice·id<MTLDevice>다.
     void* device = nullptr;
-    // ID3D11DeviceContext*(immediate)·ID3D12CommandQueue*(graphics)·VkQueue(graphics)다.
+    // ID3D11DeviceContext*(immediate)·ID3D12CommandQueue*(graphics)·VkQueue(graphics)·
+    // id<MTLCommandQueue>다.
     void* queue = nullptr;
     // Vulkan만: VkInstance·VkPhysicalDevice와 PFN_vkGetInstanceProcAddr·PFN_vkGetDeviceProcAddr다.
     void* instance = nullptr;
@@ -48,11 +50,13 @@ struct NativeDevice {
 // 텍스처 하나의 native 객체와 지금 상태다(CommandContext::GetNativeTexture). 값은 그 호출 시점의
 // 기록 안 상태이고 handle이 살아 있는 동안 객체가 유효하다.
 struct NativeTexture {
-    // ID3D11Resource*·ID3D12Resource*·VkImage다(view handle이면 원 텍스처의 자원).
+    // ID3D11Resource*·ID3D12Resource*·VkImage·id<MTLTexture>다(view handle이면 원 텍스처의 자원).
     void* resource = nullptr;
-    // Vulkan만: 이 handle의 기본 image view(view handle이면 그 view)다.
+    // Vulkan·Metal만: 이 handle의 기본 image view(view handle이면 그 view, Metal은
+    // id<MTLTexture>)다.
     void* view = nullptr;
-    // 보기 형식이다(DXGI_FORMAT·VkFormat — view handle이면 view 형식, typeless 자원도 읽는 형식).
+    // 보기 형식이다(DXGI_FORMAT·VkFormat·MTLPixelFormat — view handle이면 view 형식, typeless
+    // 자원도 읽는 형식).
     uint32 format = 0;
     uint32 width = 0;
     uint32 height = 0;
@@ -61,7 +65,7 @@ struct NativeTexture {
     uint32 mipCount = 0;
     uint32 firstSlice = 0;
     uint32 sliceCount = 0;
-    // 첫 subresource의 지금 상태다(D3D12_RESOURCE_STATES·VkImageLayout — D3D11은 0).
+    // 첫 subresource의 지금 상태다(D3D12_RESOURCE_STATES·VkImageLayout — D3D11·Metal은 0).
     uint32 state = 0;
 };
 
@@ -70,7 +74,8 @@ struct NativeTexture {
 struct NativeCommands {
     NativeApi api = NativeApi::None;
     // ID3D11DeviceContext*(immediate — D3D11 deferred context는 SDK가 받지 않는다)·
-    // ID3D12GraphicsCommandList*·VkCommandBuffer다.
+    // ID3D12GraphicsCommandList*·VkCommandBuffer·id<MTLCommandBuffer>(열린 encoder
+    // 없음 — 외부 코드는 자기가 연 encoder를 닫는다)다.
     void* commands = nullptr;
 };
 

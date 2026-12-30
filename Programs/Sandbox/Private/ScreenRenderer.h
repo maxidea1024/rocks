@@ -312,7 +312,7 @@ public:
         return stats_;
     }
 
-    // 업스케일러 method(render::TemporalUpscalerMethod의 값 1–4)를 쓸 수 있는가다. lane 시작이
+    // 업스케일러 method(render::TemporalUpscalerMethod의 값 1–5)를 쓸 수 있는가다. lane 시작이
     // 정한다: 그 전에는 Missing이다. 아무 스레드에서나 부른다.
     ScreenUpscalerSupport UpscalerSupport(uint32 method) const noexcept;
     // 그 업스케일러의 버전이다. 모르거나 없으면 모두 0이다. 정하는 때와 스레드 규칙은

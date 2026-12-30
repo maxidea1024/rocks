@@ -57,6 +57,7 @@ const char* NativeApiName(graphics::NativeApi api) noexcept {
         return "D3D12";
     case graphics::NativeApi::Vulkan:
         return "Vulkan";
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         break;
     }
@@ -191,6 +192,7 @@ xess_result_t IntelXeSSUpscaler::CreateHandle(xess_context_handle_t& handle) noe
                                           static_cast<VkPhysicalDevice>(native_.physicalDevice),
                                           static_cast<VkDevice>(native_.device), &handle);
     case graphics::NativeApi::D3D11:
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         break;
     }
@@ -403,6 +405,7 @@ void IntelXeSSUpscaler::OpenContext(Context& context, IntVec2 renderSize) noexce
         break;
     }
     case graphics::NativeApi::D3D11:
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         result = XESS_RESULT_ERROR_UNSUPPORTED;
         break;
@@ -750,6 +753,7 @@ void IntelXeSSUpscaler::Evaluate(render::GraphPassContext& pass,
         break;
     }
     case graphics::NativeApi::D3D11:
+    case graphics::NativeApi::Metal:
     case graphics::NativeApi::None:
         break;
     }

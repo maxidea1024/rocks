@@ -42,7 +42,7 @@ namespace embree
     };
     
     template<typename NativeCurve3ff, typename Ray, typename Epilog>
-    __forceinline bool intersect_bezier_iterative_debug(const Ray& ray, const float dt, const NativeCurve3ff& curve, size_t i,
+    __forceinline bool intersect_bezier_iterative_debug(const Ray& ray, const float dt, const NativeCurve3ff& curve [[maybe_unused]], size_t i,
                                                         const vfloatx& u, const BBox<vfloatx>& tp, const BBox<vfloatx>& h0, const BBox<vfloatx>& h1, 
                                                         const Vec3vfx& Ng, const Vec4vfx& dP0du, const Vec4vfx& dP3du,
                                                         const Epilog& epilog)
@@ -456,9 +456,9 @@ namespace embree
       typedef NativeCurve<Vec3ff> NativeCurve3ff;
       
       template<typename Ray, typename Epilog>
-      __forceinline bool intersect(const CurvePrecalculations1& pre, Ray& ray,
+      __forceinline bool intersect(const CurvePrecalculations1& pre [[maybe_unused]], Ray& ray,
                                 RayQueryContext* context,
-                                const CurveGeometry* geom, const unsigned int primID,
+                                const CurveGeometry* geom, const unsigned int primID [[maybe_unused]],
                                 const Vec3ff& v0, const Vec3ff& v1, const Vec3ff& v2, const Vec3ff& v3,
                                 const Epilog& epilog)
       {
@@ -497,9 +497,9 @@ namespace embree
       };
 
       template<typename Epilog>
-      __forceinline bool intersect(const CurvePrecalculationsK<K>& pre, RayK<K>& vray, size_t k,
+      __forceinline bool intersect(const CurvePrecalculationsK<K>& pre [[maybe_unused]], RayK<K>& vray, size_t k,
                                    RayQueryContext* context,
-                                   const CurveGeometry* geom, const unsigned int primID,
+                                   const CurveGeometry* geom, const unsigned int primID [[maybe_unused]],
                                    const Vec3ff& v0, const Vec3ff& v1, const Vec3ff& v2, const Vec3ff& v3,
                                    const Epilog& epilog)
       {

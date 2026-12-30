@@ -17,7 +17,7 @@ namespace embree
       
       /* first try */
       progressMonitor(0);
-      PrimInfo pinfo = parallel_prefix_sum( pstate, size_t(0), geometry->size(), size_t(1024), PrimInfo(empty), [&](const range<size_t>& r, const PrimInfo& base) -> PrimInfo {
+      PrimInfo pinfo = parallel_prefix_sum( pstate, size_t(0), geometry->size(), size_t(1024), PrimInfo(empty), [&](const range<size_t>& r, const PrimInfo& base [[maybe_unused]]) -> PrimInfo {
           return geometry->createPrimRefArray(prims,r,r.begin(),geomID);
         }, [](const PrimInfo& a, const PrimInfo& b) -> PrimInfo { return PrimInfo::merge(a,b); });
 
@@ -48,7 +48,7 @@ namespace embree
       if (pinfo.size() != numPrimRefs)
       {
         progressMonitor(0);
-        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfo(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k, size_t geomID, const PrimInfo& base) -> PrimInfo {
+        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfo(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k [[maybe_unused]], size_t geomID, const PrimInfo& base) -> PrimInfo {
             return mesh->createPrimRefArray(prims,r,base.size(),(unsigned)geomID);
           }, [](const PrimInfo& a, const PrimInfo& b) -> PrimInfo { return PrimInfo::merge(a,b); });
       }
@@ -71,7 +71,7 @@ namespace embree
       if (pinfo.size() != numPrimRefs)
       {
         progressMonitor(0);
-        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfo(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k, size_t geomID, const PrimInfo& base) -> PrimInfo {
+        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfo(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k [[maybe_unused]], size_t geomID, const PrimInfo& base) -> PrimInfo {
           return mesh->createPrimRefArray(prims,sgrids,r,base.size(),(unsigned)geomID);
         }, [](const PrimInfo& a, const PrimInfo& b) -> PrimInfo { return PrimInfo::merge(a,b); });
       }
@@ -94,7 +94,7 @@ namespace embree
       if (pinfo.size() != numPrimRefs)
       {
         progressMonitor(0);
-        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfo(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k, size_t geomID, const PrimInfo& base) -> PrimInfo {
+        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfo(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k [[maybe_unused]], size_t geomID, const PrimInfo& base) -> PrimInfo {
             return mesh->createPrimRefArrayMB(prims,itime,r,base.size(),(unsigned)geomID);
           }, [](const PrimInfo& a, const PrimInfo& b) -> PrimInfo { return PrimInfo::merge(a,b); });
       }
@@ -117,7 +117,7 @@ namespace embree
       if (pinfo.size() != numPrimRefs)
       {
         progressMonitor(0);
-        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfoMB(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k, size_t geomID, const PrimInfoMB& base) -> PrimInfoMB {
+        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfoMB(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k [[maybe_unused]], size_t geomID, const PrimInfoMB& base) -> PrimInfoMB {
             return mesh->createPrimRefMBArray(prims,t0t1,r,base.size(),(unsigned)geomID);
         }, [](const PrimInfoMB& a, const PrimInfoMB& b) -> PrimInfoMB { return PrimInfoMB::merge2(a,b); });
       }
@@ -143,7 +143,7 @@ namespace embree
       if (pinfo.size() != numPrimRefs)
       {
         progressMonitor(0);
-        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfoMB(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k, size_t geomID, const PrimInfoMB& base) -> PrimInfoMB {
+        pinfo = parallel_for_for_prefix_sum1( pstate, iter, PrimInfoMB(empty), [&](Geometry* mesh, const range<size_t>& r, size_t k [[maybe_unused]], size_t geomID, const PrimInfoMB& base) -> PrimInfoMB {
           return mesh->createPrimRefMBArray(prims,sgrids,t0t1,r,base.size(),(unsigned)geomID);
         }, [](const PrimInfoMB& a, const PrimInfoMB& b) -> PrimInfoMB { return PrimInfoMB::merge2(a,b); });
       }
@@ -154,7 +154,7 @@ namespace embree
     }
 
     template<typename Mesh>
-    size_t createMortonCodeArray(Mesh* mesh, mvector<BVHBuilderMorton::BuildPrim>& morton, BuildProgressMonitor& progressMonitor)
+    size_t createMortonCodeArray(Mesh* mesh, mvector<BVHBuilderMorton::BuildPrim>& morton, BuildProgressMonitor& progressMonitor [[maybe_unused]])
     {
       size_t numPrimitives = morton.size();
 
@@ -198,7 +198,7 @@ namespace embree
         /* slow path, fallback in case some primitives were invalid */
         ParallelPrefixSumState<size_t> pstate;
         BVHBuilderMorton::MortonCodeMapping mapping(centBounds);
-        parallel_prefix_sum( pstate, size_t(0), numPrimitives, size_t(1024), size_t(0), [&](const range<size_t>& r, const size_t base) -> size_t {
+        parallel_prefix_sum( pstate, size_t(0), numPrimitives, size_t(1024), size_t(0), [&](const range<size_t>& r, const size_t base [[maybe_unused]]) -> size_t {
             size_t num = 0;
             BVHBuilderMorton::MortonCodeGenerator generator(mapping,&morton.data()[r.begin()]);
             for (size_t j=r.begin(); j<r.end(); j++)

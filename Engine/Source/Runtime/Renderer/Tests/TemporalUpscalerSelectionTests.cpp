@@ -129,7 +129,7 @@ MakeFake(Allocator& allocator, TemporalUpscalerMethod method, bool supported) no
 
 } // namespace
 
-// 기본은 내장·Custom·RCAS 끔·모델 Auto이고 CVar 넷이 0–3·0–5·0–1·0–3을 받는다.
+// 기본은 내장·Custom·RCAS 끔·모델 Auto이고 CVar 넷이 0–4·0–5·0–1·0–3을 받는다.
 TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
     const render::PostSettings post;
     CHECK(post.temporalUpscaler == TemporalUpscalerMethod::Builtin);
@@ -153,7 +153,7 @@ TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
         config::ConfigContext& context = settings.Context();
         REQUIRE(render::RegisterRendererSettings(context));
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
-                                      "render.temporal_upscaler", "3"));
+                                      "render.temporal_upscaler", "4"));
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
                                       "render.upscaler_quality", "5"));
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test", "render.fsr.sharpness",
@@ -163,7 +163,7 @@ TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
         REQUIRE(context.Sync());
         REQUIRE(context.CompleteStartup());
         CHECK(render::DlssModelSetting() == render::DlssModel::M);
-        CHECK(render::TemporalUpscalerSetting() == TemporalUpscalerMethod::XeSS);
+        CHECK(render::TemporalUpscalerSetting() == TemporalUpscalerMethod::MetalFx);
         CHECK(render::UpscalerQualitySetting() == UpscalerQualityMode::UltraPerformance);
         CHECK(render::FsrSharpnessSetting() == 0.5f);
     }
@@ -172,7 +172,7 @@ TEST(TemporalUpscaler_SettingsDefaultsAndRanges) {
     config::ConfigContext& context = settings.Context();
     REQUIRE(render::RegisterRendererSettings(context));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.temporal_upscaler",
-                                 "4"));
+                                 "5"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.temporal_upscaler",
                                  "-1"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.upscaler_quality",
@@ -197,19 +197,20 @@ TEST(TemporalUpscaler_UsesTemporalUpsampling) {
     CHECK(render::UsesTemporalUpsampling(post));
     post.temporalUpsampling = false;
     CHECK(!render::UsesTemporalUpsampling(post));
-    for (TemporalUpscalerMethod method : {TemporalUpscalerMethod::Fsr, TemporalUpscalerMethod::Dlss,
-                                          TemporalUpscalerMethod::XeSS}) {
+    for (TemporalUpscalerMethod method :
+         {TemporalUpscalerMethod::Fsr, TemporalUpscalerMethod::Dlss, TemporalUpscalerMethod::XeSS,
+          TemporalUpscalerMethod::MetalFx}) {
         post.temporalUpscaler = method;
         CHECK(render::UsesTemporalUpsampling(post));
     }
 }
 
-// 고르기 표: AA 셋 × 방식 넷 × 등록 안 됨·지원 안 함·비율 범위 밖·경계 값.
+// 고르기 표: AA 셋 × 방식 다섯 × 등록 안 됨·지원 안 함·비율 범위 밖·경계 값.
 TEST(TemporalUpscaler_ResolveTable) {
     const render::TemporalUpscalerAvailability fsr = FsrOnly(true);
     const TemporalUpscalerMethod methods[] = {
         TemporalUpscalerMethod::Builtin, TemporalUpscalerMethod::Fsr, TemporalUpscalerMethod::Dlss,
-        TemporalUpscalerMethod::XeSS};
+        TemporalUpscalerMethod::XeSS, TemporalUpscalerMethod::MetalFx};
     // temporal AA가 아니면 무엇을 골라도 내장·이유 없음이다.
     for (render::AntiAliasingMethod aa :
          {render::AntiAliasingMethod::None, render::AntiAliasingMethod::Fxaa}) {
@@ -222,13 +223,14 @@ TEST(TemporalUpscaler_ResolveTable) {
         }
     }
 
-    // TemporalAA: 내장은 이유 없음, FSR은 등록·지원이라 FSR, DLSS·XeSS는 등록 안 됨.
+    // TemporalAA: 내장은 이유 없음, FSR은 등록·지원이라 FSR, DLSS·XeSS·MetalFX는 등록 안 됨.
     CHECK(render::ResolveTemporalUpscaler(TemporalPost(TemporalUpscalerMethod::Builtin), fsr, 0.5f)
               .reason == TemporalUpscalerUnavailableReason::None);
     CHECK(render::ResolveTemporalUpscaler(TemporalPost(TemporalUpscalerMethod::Fsr), fsr, 0.5f)
               .method == TemporalUpscalerMethod::Fsr);
     for (TemporalUpscalerMethod method :
-         {TemporalUpscalerMethod::Dlss, TemporalUpscalerMethod::XeSS}) {
+         {TemporalUpscalerMethod::Dlss, TemporalUpscalerMethod::XeSS,
+          TemporalUpscalerMethod::MetalFx}) {
         const auto resolved = render::ResolveTemporalUpscaler(TemporalPost(method), fsr, 0.5f);
         CHECK(resolved.method == TemporalUpscalerMethod::Builtin);
         CHECK(resolved.reason == TemporalUpscalerUnavailableReason::NotRegistered);
@@ -408,6 +410,18 @@ TEST(TemporalUpscaler_QualityFraction) {
         CHECK(fraction.Value() == row.fraction);
     }
 
+    // MetalFX는 FSR과 같은 표다.
+    for (const auto& row : fsr) {
+        auto fraction =
+            render::TemporalUpscalerQualityFraction(TemporalUpscalerMethod::MetalFx, row.mode);
+        REQUIRE(fraction);
+        CHECK(fraction.Value() == row.fraction);
+    }
+
+    CHECK(render::MetalFxUpscaleRatio(UpscalerQualityMode::Custom) == 0.0f);
+    CHECK(render::MetalFxUpscaleRatio(static_cast<UpscalerQualityMode>(6)) == 0.0f);
+    CHECK(StringView(render::TemporalUpscalerMethodName(TemporalUpscalerMethod::MetalFx)) ==
+          StringView("MetalFx"));
     CHECK(render::XeSSUpscaleRatio(UpscalerQualityMode::Performance) == 2.3f);
     CHECK(render::XeSSUpscaleRatio(UpscalerQualityMode::Custom) == 0.0f);
     CHECK(render::XeSSUpscaleRatio(static_cast<UpscalerQualityMode>(6)) == 0.0f);
@@ -453,6 +467,7 @@ TEST(TemporalUpscaler_NearestQualityMode) {
         {TemporalUpscalerMethod::XeSS, 0.45f, UpscalerQualityMode::Performance},
         {TemporalUpscalerMethod::XeSS, 0.38f, UpscalerQualityMode::UltraPerformance},
         {TemporalUpscalerMethod::XeSS, 1.0f, UpscalerQualityMode::NativeAA},
+        {TemporalUpscalerMethod::MetalFx, 0.6f, UpscalerQualityMode::Balanced},
     };
     for (const auto& row : rows) {
         auto mode = render::NearestUpscalerQualityMode(row.method, row.fraction);

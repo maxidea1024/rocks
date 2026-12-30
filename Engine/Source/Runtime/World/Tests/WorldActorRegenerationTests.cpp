@@ -1597,21 +1597,21 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
     REQUIRE(fixture.Attach(body, hostRoot, {}, Vec3d(0.0, 0.0, 10.0)));
     auto projectile = world.AddComponent<ProjectileMovementComponent>(mover.Value());
     REQUIRE(projectile);
-    REQUIRE(world.With<ProjectileMovementComponent>(
-        projectile.Value(), [body](ProjectileMovementComponent& movement) noexcept {
-            movement.SetHomingTargetComponent(body);
+    const auto setUpMovement = [body](ProjectileMovementComponent& movement) noexcept {
+        movement.SetHomingTargetComponent(body);
 #if !ROCKS_WITH_EDITOR_DATA
-            // 편집 데이터 없는 빌드: 이동 설정이 켜짐이다 — 새 대상 기본값(꺼짐)과 달라 다시 두기가
-            // 보인다(c5e5).
-            movement.SetComponentShouldUpdatePhysicsVolume(true);
+        // 편집 데이터 없는 빌드: 이동 설정이 켜짐이다 — 새 대상 기본값(꺼짐)과 달라 다시 두기가
+        // 보인다(c5e5).
+        movement.SetComponentShouldUpdatePhysicsVolume(true);
 #endif
-            if (auto set = movement.SetUpdatedComponent(body); !set) {
-                return set;
-            }
+        if (auto set = movement.SetUpdatedComponent(body); !set) {
+            return set;
+        }
 
-            // 게임이 멈춰 둔 이동이다 — 재생성이 다시 켜지 않는다(c5d3-D2).
-            return movement.SetTickEnabled(false);
-        }));
+        // 게임이 멈춰 둔 이동이다 — 재생성이 다시 켜지 않는다(c5d3-D2).
+        return movement.SetTickEnabled(false);
+    };
+    REQUIRE(world.With<ProjectileMovementComponent>(projectile.Value(), setUpMovement));
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 데이터 빌드: 게임이 대상의 볼륨 추적을 켰다(이동 설정은 꺼짐 — 기본값과 달라 옮긴다,
     // c5e3-D2·c5e4).

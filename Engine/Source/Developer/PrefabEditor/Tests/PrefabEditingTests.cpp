@@ -463,14 +463,15 @@ TEST(PrefabAsset_SaveDependencies) {
     const ObjectHandle soft = scene.Spawn<PrefabSoftActor>();
     const ObjectHandle missing = scene.Spawn<SaveActor>();
     const ObjectHandle self = scene.Spawn<SaveActor>();
-    REQUIRE(scene.world->With<PrefabSoftActor>(soft, [&](PrefabSoftActor& value) noexcept {
+    const auto assignSoft = [&](PrefabSoftActor& value) noexcept {
         return value.plain.TryAssign(FixedId(BaseId), "").IsOk() &&
                value.lazy.TryAssign(FixedId(DerivedId), "").IsOk() &&
 #if ROCKS_WITH_EDITOR_DATA
                value.editorOnly.TryAssign(FixedId(LeafId), "").IsOk() &&
 #endif
                value.required.TryAssign(FixedId(BaseId), "").IsOk();
-    }));
+    };
+    REQUIRE(scene.world->With<PrefabSoftActor>(soft, assignSoft));
     REQUIRE(scene.world->With<SaveActor>(missing, [&](SaveActor& value) noexcept {
         return value.asset.TryAssign(FixedId(NowhereId), "").IsOk();
     }));
