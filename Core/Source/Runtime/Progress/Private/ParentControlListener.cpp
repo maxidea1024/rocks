@@ -11,8 +11,8 @@ namespace rocks {
 namespace {
 
 constexpr const char* ControlThreadName = "ParentControl";
-// 제어 줄 한 줄의 상한이다(넘는 줄은 모르는 줄로 버린다 — 제어 줄은 짧은 낱말이다).
-constexpr usize ControlLineBytes = 256;
+// 한 번에 읽는 제어 입력 크기다.
+constexpr usize ControlReadBytes = 1024;
 constexpr StringView ControlCancelLine = "cancel";
 
 platform::FileTransfer ControlReadStandardInput(void* context, void* buffer, usize capacity,
@@ -27,7 +27,8 @@ platform::FileTransfer ControlReadStandardInput(void* context, void* buffer, usi
 struct ParentControlListener::State {
     platform::Thread thread;
     platform::Atomic<uint32> stopping{0};
-    char line[ControlLineBytes];
+    // 끝 줄바꿈을 뺀 줄이다. 넘는 줄은 모르는 줄로 버린다.
+    char line[MaxChildControlLineBytes - 1];
     usize lineBytes = 0;
     bool overflow = false;
 };
@@ -100,16 +101,44 @@ void ParentControlListener::HandleLine(StringView line) noexcept {
         return;
     }
 
-    if (unknownLines_++ == 0) {
-        Log::Warning(detail::LogProgress,
-                     "Unknown parent control line ignored (only 'cancel' is understood)");
+    if (HandleExtension(line)) {
+        return;
     }
+
+    if (unknownLines_++ == 0) {
+        Log::Warning(detail::LogProgress, "Unknown parent control line ignored");
+    }
+}
+
+bool ParentControlListener::HandleExtension(StringView line) noexcept {
+    const usize prefixBytes = detail::ChildExtensionPrefix.ByteCount();
+    if (desc_.extension == nullptr || !line.StartsWith(detail::ChildExtensionPrefix)) {
+        return false;
+    }
+
+    usize nameEnd = prefixBytes;
+    while (nameEnd < line.ByteCount() && line.Data()[nameEnd] != ' ') {
+        ++nameEnd;
+    }
+
+    const StringView name = line.SliceBytes(prefixBytes, nameEnd - prefixBytes);
+    if (nameEnd == line.ByteCount() || !detail::IsProgressExtensionName(name)) {
+        return false;
+    }
+
+    const StringView data = line.SliceBytes(nameEnd + 1, line.ByteCount() - nameEnd - 1);
+    if (!data.ValidateUtf8()) {
+        return false;
+    }
+
+    desc_.extension(desc_.extensionContext, name, data);
+    return true;
 }
 
 void ParentControlListener::Run(void* context) noexcept {
     auto& self = *static_cast<ParentControlListener*>(context);
     State& state = *self.state_;
-    char chunk[ControlLineBytes];
+    char chunk[ControlReadBytes];
     while (state.stopping.Load<platform::MemoryOrder::Acquire>() == 0) {
         const platform::FileTransfer read =
             self.desc_.read(self.desc_.context, chunk, sizeof(chunk), ChildControlPollMilliseconds);

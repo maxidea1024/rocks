@@ -20,12 +20,13 @@
 
 - 자식은 `--parent-control`일 때만 stdin을 제어 채널로 쓴다. `ParentControlListener`(전용 스레드)가 줄을 읽고:
   - `cancel` → `RequestCancelAllTopLevel()`. 자식은 정상 경로로 `Cancelled`를 내고 종료 코드 130(EngineImplementationPlan 28.4절 "사용자 중단")으로 끝난다.
+  - `ext <이름> <글자>` → 등록한 처리기(10.4절). 없으면 모르는 줄이다.
   - EOF(부모가 사라짐) → 같은 취소. 셰이더 워커의 "입력 EOF면 자식을 정리하고 끝남"과 같은 규칙이다.
   - 모르는 줄 → Warning 후 무시.
 - `--parent-control` 없이 실행한 명령(CI가 stdin을 닫고 띄우는 경우 등)은 stdin을 보지 않는다. EOF로 취소되지 않는다.
 - 부모는 취소 뒤 제한 시간(`ChildProgressReaderDesc::cancelGraceMilliseconds`, 기본 `DefaultChildCancelGraceMilliseconds` = 10 s) 안에 자식이 안 끝나면 강제 종료한다. 시험은 취소를 무시하는 자식 시나리오로 강제 종료 경로를 검사한다(자식이 스스로 끝나지 않으므로 결과가 시간에 기대지 않는다).
 - **수신 스레드 멈춤(PG3).** 부모가 stdin을 열어 둔 채 자식 명령이 먼저 끝날 수 있다. 막는 표준 입력 읽기는 깨울 수 없으므로 PlatformBase에 시간 제한 읽기 `ReadStandardInput(buffer, capacity, timeoutMilliseconds)`를 더했다(Windows: pipe는 `PeekNamedPipe`로 남은 byte를 보며 5 ms씩 쉼, 콘솔은 입력 사건 대기, 파일은 바로 읽음 / POSIX: `poll`). `ParentControlListener`는 `ChildControlPollMilliseconds`(0.1 s)마다 멈춤 요청을 본다. 버린 대안: OS 취소(`CancelSynchronousIo`)로 깨우기 — POSIX 대응이 없고 스레드 handle이 필요하다. 수신 스레드를 분리(detach) — Rocks `Thread`는 분리가 없다(소멸 때 joinable이면 Fatal).
-- 줄 끝 CR은 뗀다(CRLF 부모). 제어 줄 하나는 256 byte까지(넘으면 모르는 줄).
+- 줄 끝 CR은 뗀다(CRLF 부모). 제어 줄 하나는 줄바꿈까지 `MaxChildControlLineBytes`(4 KiB)까지다(넘으면 모르는 줄).
 - 표준 입력이 Windows 콘솔이면 시간 제한 읽기는 `Unsupported`다(줄 입력이 Enter까지 막고 입력 handle이 포커스·마우스 사건에도 깨어 시간 제한을 지킬 수 없다). 수신기는 Warning 한 번 뒤 수신을 끈다(사람이 손으로 띄운 것이라 부모가 없다 — 취소하지 않는다).
 - **취소 대기.** `RequestCancelAllTopLevel`을 받은 뒤에는 이 hub 켜짐 동안 새로 시작하는 취소 가능한 최상위 작업도 취소된 채 시작한다(7.4절). cancel 줄·EOF·Ctrl-C가 명령의 첫 Begin보다 먼저 와도 사라지지 않는다(PG3 리뷰).
 
@@ -34,3 +35,19 @@
 - 셰이더 워커는 JSONL을 쓰지 않는다. 기존 제어 pipe 줄 프로토콜에 job 하나가 끝날 때마다 `job <seq> <index>` 줄을 더한다. 워커 채널은 지금 모르는 줄을 받으면 워커를 끝내므로(ShaderSystem 11.1절 SC4·SC6 채널 규칙), **ShaderSystem 스펙을 먼저 개정**해 메시지 버전을 올리고 채널 파서가 이 줄을 받게 한다.
 - 관리자의 계수: `job` 줄이 오면 그 묶음의 잠정 완료 수를 올린다. 묶음이 끝나면 잠정 값을 실제 결과(성공·실패·재시도로 돌림)로 바꾼다. 묶음이 실패해 이미 받은 `job` 줄의 결과가 사라지면 그 job은 재시도나 실패로 다시 세고, 잠정 값이 줄어도 보이는 비율은 hub의 고정 규칙(5.5절 4)으로 뒤로 가지 않는다.
 - 이 방식으로 진행은 묶음이 아니라 job 단위로 오른다 — UE(묶음 단위)보다 촘촘하다. 결과 자체는 지금처럼 묶음 출력 파일로 받는다.
+
+### 10.4 명령마다의 확장 줄(개정 12)
+
+진행과 취소로 나타낼 수 없는 것을 같은 두 pipe로 주고받는다. 처음 쓰는 곳은 라이트맵 굽기의 진행 중 미리보기다(Ignis 14.20.2절). 큰 자료는 파일로 두고 확장 줄은 그 이름만 알린다.
+
+- 이름은 1–`MaxProgressExtensionNameBytes`(64) byte의 영문자·숫자·`.`·`_`·`-`다. `ignis.`처럼 쓰는 쪽의 접두사를 붙인다.
+- **사건**(자식 → 부모): 9.3절의 `ext` 줄이다.
+  - 보내기: `CommandProgress::SendExtension(name, data)`. 어느 스레드에서 불러도 되고, 진행 줄과 같은 잠금 아래에서 쓴다. `data`는 `MaxProgressExtensionDataBytes`(8 KiB)까지다(이스케이프 6배여도 줄 상한 안). 오류: 이름이 규칙에 맞지 않거나 `data`가 UTF-8이 아니면 `InvalidArgument`, 상한을 넘으면 `CapacityExceeded`, JSONL 모드가 아니거나 켜지 않았으면 `Unsupported`, 할당 실패.
+  - 받기: `ChildProgressReaderDesc::extension`이다. `Run`을 부른 스레드에서 받은 순서로 부른다. 없으면 버린다(Warning 없음). 이름이나 `data`가 없거나 규칙에 맞지 않으면 깨진 줄이다.
+  - 받은 확장 줄은 소식이라 멈춤 시계(10.1절)를 0으로 돌린다. 그래서 계산을 끝낸 스레드만 보낸다. 듣는 스레드가 명령의 답으로 보내면 계산이 멈춘 것을 부모가 알 수 없다.
+- **명령**(부모 → 자식): control 줄 `ext <이름> <글자>`다. 글자는 비어도 되고, UTF-8이어야 하며 줄바꿈·CR·NUL을 넣지 못한다.
+  - 보내기: `ChildControlSender::Send(name, data)`. 어느 스레드에서 불러도 되고 자식을 기다리지 않는다. 이름마다 아직 쓰지 않은 것은 마지막 하나만 남긴다. `ChildProgressReaderDesc::control`에 넘기면 `Run`이 읽기 반복마다 한 줄씩 쓴다.
+  - 받기: `ParentControlListenerDesc::extension`(명령은 `CommandProgressDesc::controlExtension`)이다. 수신 스레드에서 부른다. `Stop`이 돌아온 뒤에는 부르지 않는다.
+- **쓰다 만 줄.** `WriteInput`은 시간이 다하면 쓴 만큼만 알린다. `Run`은 나머지를 쥐고 다음 반복에서 이어 쓰고, 줄을 다 쓰기 전에는 다른 줄을 쓰지 않는다. 다음에 쓸 줄은 `cancel`이 확장 줄보다 먼저다. `cancel`도 다 쓰지 못하면 이어 쓴다(개정 12 전에는 다시 쓰지 않았다). 취소한 뒤에는 새 확장 줄을 쓰지 않는다. 자식이 입력을 닫았거나 입력이 pipe가 아니면 그 뒤로 쓰지 않는다.
+  - 유예 시간은 취소를 본 때부터 센다. 자식이 입력을 읽지 않아 `cancel`이 들어가지 않아도 유예가 지나면 강제 종료한다.
+- 버린 대안: 자식이 읽었다고 답한 뒤 다음 줄을 보내기(답을 보내는 것은 수신 스레드라 계산이 멈춰도 소식이 오고, 위의 이어 쓰기만으로 줄이 섞이지 않는다). 공유 메모리나 새 pipe(자식의 수명과 권한을 다루는 길이 하나 더 생긴다).
