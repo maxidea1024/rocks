@@ -257,7 +257,7 @@ TEST(WorldStreamingBlock_StopsWhenMapLeaves) {
 }
 
 TEST(WorldStreamingBlock_LoadsEveryCellOnServer) {
-    StreamingScene scene({.cells = 3, .mode = WorldStreamingMode::AllCells});
+    StreamingScene scene({.cells = 3, .mode = WorldStreamingMode::AllCellsWithoutClientOnly});
     scene.provider.count = 0;
     scene.control.instant = false;
     REQUIRE(scene.ready);

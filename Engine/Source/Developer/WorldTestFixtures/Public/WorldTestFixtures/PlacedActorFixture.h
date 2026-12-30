@@ -74,6 +74,7 @@ class PlacedActor : public Actor {
 
 public:
     explicit PlacedActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     // 아래의 때마다 부른다. Awake에서만 오류를 돌려줄 수 있다. 끝나면 null로 돌려놓는다.
@@ -85,6 +86,12 @@ public:
     using Hook = Result<void> (*)(PlacedActor& actor, Moment moment, void* user) noexcept;
     ROCKS_WORLDTESTFIXTURES_API static void SetHook(Hook hook, void* user) noexcept;
     ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+
+    // 속도를 물을 때마다 부르고 그 뒤에 읽는다. 게임이 재정의한 Velocity가 다른 것을 바꾸는 일을
+    // 만든다. 끝나면 null로 돌려놓는다.
+    using VelocityHook = void (*)(const PlacedActor& actor, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void SetVelocityHook(VelocityHook hook, void* user) noexcept;
+    ROCKS_WORLDTESTFIXTURES_API Vec3d Velocity() const noexcept override;
 
     // arm을 앞으로 100 cm, mount를 옆으로 100 cm에 둔다.
     ROCKS_WORLDTESTFIXTURES_API static Result<void>
@@ -124,6 +131,7 @@ class LateRootActor final : public Actor {
 
 public:
     explicit LateRootActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     // 거짓이면 OnAwake에서, 참이면 component를 등록할 때 만든다. 시험이 정한다.
@@ -141,6 +149,7 @@ class PlacedCrate final : public Actor {
 
 public:
     explicit PlacedCrate(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     // 다른 Actor와 겹치기 시작하면 부른다. 끝나면 null로 돌려놓는다.

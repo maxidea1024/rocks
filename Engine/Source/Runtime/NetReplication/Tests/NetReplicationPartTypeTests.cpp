@@ -2,6 +2,8 @@
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
+#include <NetBase/NetMemory.h>
+#include <TestSupport/NFailAllocator.h>
 
 // schema 표에 없는 타입의 subobject를 물려받은 타입으로 보내는 시험이다(Docs/Design/GameNetworking
 // 6.35·7.9절, NetServerReplication::AddSubobject의 as).
@@ -68,7 +70,11 @@ TEST(NetPartType_PartsKeepTheirOwnType) {
         CHECK(pair.Add(plain.Handle(), TypeIdOf<ReplicatedLinks>()) == ErrorCode::None);
         const Span<const NetObjectPart> parts = pair.server.replication.Parts(pair.id);
         REQUIRE(parts.Size() == 3);
-        CHECK((parts[1].type == TypeIdOf<ReplicatedLinksChild>() && parts[2].type == TypeId{}));
+        const auto typeOf = [&](ObjectHandle part) noexcept {
+            return pair.server.replication.OwnTypeOf(pair.id, part);
+        };
+        CHECK(typeOf(child.Handle()) == TypeIdOf<ReplicatedLinksChild>());
+        CHECK((typeOf(plain.Handle()) == TypeId{} && typeOf(pair.root.Handle()) == TypeId{}));
         CHECK(parts[1].schema == parts[2].schema);
         pair.Send();
         CHECK(pair.TypeOfPart(1) == TypeIdOf<ReplicatedLinksChild>());
@@ -102,6 +108,73 @@ TEST(NetPartType_PartsKeepTheirOwnType) {
         CHECK((pair.client.host.subobjectsDestroyed == 2 &&
                pair.client.replication.Store().Count() == 1));
     }
+}
+
+// 앞의 부분을 빼 번호가 당겨져도 저마다의 타입이다. 뺀 것의 타입은 남지 않는다.
+TEST(NetPartType_TypesFollowTheirParts) {
+    ReplicationTypes types;
+    TypedPair pair(types);
+    const TypeId as = TypeIdOf<ReplicatedLinks>();
+    const TypeId own = TypeIdOf<ReplicatedLinksChild>();
+    auto first = pair.MakeChild(1);
+    auto plain = pair.server.Make<ReplicatedLinks>();
+    auto second = pair.MakeChild(2);
+    const auto typeOf = [&](const auto& part) noexcept {
+        return pair.server.replication.OwnTypeOf(pair.id, part.Handle());
+    };
+    CHECK((pair.Add(first.Handle(), as) == ErrorCode::None &&
+           pair.Add(plain.Handle(), as) == ErrorCode::None &&
+           pair.Add(second.Handle(), as) == ErrorCode::None));
+    pair.Send();
+    REQUIRE(pair.server.replication.RemoveSubobject(first.Handle()));
+    CHECK((typeOf(first) == TypeId{} && typeOf(plain) == TypeId{} && typeOf(second) == own));
+    ClientSide late(types);
+    auto connection = pair.server.replication.AddConnection(0);
+    REQUIRE(connection);
+    pair.server.Pass();
+    (void)Deliver(pair.server, late, connection.Value());
+    const auto made = [&](usize part) noexcept {
+        const auto type = late.registry.AcquireType(
+            late.host.access,
+            late.replication.Store().Object(late.replication.StateOf(pair.id, part)));
+        return type ? type.Value().Id() : TypeId{};
+    };
+    CHECK((made(1) == as && made(2) == own));
+    CHECK((pair.Add(first.Handle(), as) == ErrorCode::None && typeOf(first) == own));
+    // 끝내는 객체를 처음 받는 연결은 없지만, 받던 연결의 구성에는 끝까지 실린다.
+    pair.server.replication.StopReplication(pair.id, pair.server.context);
+    pair.Send();
+    CHECK(pair.client.host.subobjectsMade == 4);
+}
+
+// 더하다 어디에서 실패해도 부분도 타입도 남지 않고, 다시 하면 된다.
+TEST(NetPartType_FailedAddsLeaveNoType) {
+    ReplicationTypes types;
+    uint32 failures = 0;
+    bool wasReached = true;
+    for (uint64 attempt = 1; wasReached; ++attempt) {
+        rocks::test::NFailAllocator failing(types.allocator);
+        ScopedNetAllocatorOverride memory(failing);
+        TypedPair pair(types);
+        auto child = pair.MakeChild(1);
+        failing.FailOnAttempt(attempt);
+        const ErrorCode error = pair.Add(child.Handle(), TypeIdOf<ReplicatedLinks>());
+        wasReached = failing.Attempts() >= attempt;
+        failing.DisableFailure();
+        if (error != ErrorCode::None) {
+            ++failures;
+            CHECK(error == ErrorCode::OutOfMemory);
+            CHECK(pair.server.replication.Parts(pair.id).Size() == 1);
+            CHECK(pair.server.replication.OwnTypeOf(pair.id, child.Handle()) == TypeId{});
+            CHECK(pair.server.replication.Find(child.Handle()).IsNull());
+            CHECK(pair.Add(child.Handle(), TypeIdOf<ReplicatedLinks>()) == ErrorCode::None);
+        }
+
+        pair.Send();
+        CHECK(pair.TypeOfPart(1) == TypeIdOf<ReplicatedLinksChild>());
+    }
+
+    CHECK(failures > 2);
 }
 
 // 빠지는 필드가 있거나 남의 타입이면 거절하고 아무것도 바꾸지 않는다.

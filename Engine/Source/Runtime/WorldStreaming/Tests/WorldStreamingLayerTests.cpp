@@ -353,25 +353,29 @@ TEST(WorldStreaming_CompletionIgnoresOffLayers) {
 }
 
 // 서버는 소스와 무관하게 층이 허락하는 셀을 모두, 한꺼번에 읽는다.
-TEST(WorldStreaming_ServerModesSelectEveryCell) {
-    for (const WorldStreamingMode mode :
-         {WorldStreamingMode::AllCells, WorldStreamingMode::AllCellsWithoutClientOnly}) {
-        StreamingScene scene({.cells = 6, .clientOnly = true, .mode = mode});
-        scene.provider.count = 0;
-        REQUIRE(scene.ready && scene.Frame());
-        const bool all = mode == WorldStreamingMode::AllCells;
-        for (uint32 cell = 0; cell < 5; ++cell) {
-            CHECK(scene.StateOf(cell) == StreamingCellState::Activated);
-        }
-
-        CHECK(scene.StateOf(5) ==
-              (all ? StreamingCellState::Activated : StreamingCellState::Unloaded));
-        CHECK(scene.control.startCount == (all ? 6u : 5u));
-        // 읽지 않는 셀은 기다리지 않는다.
-        CHECK(Completed(scene.streaming->IsAllStreamingCompleted()));
+TEST(WorldStreaming_ServerModeSelectsEveryCell) {
+    StreamingScene scene(
+        {.cells = 6, .clientOnly = true, .mode = WorldStreamingMode::AllCellsWithoutClientOnly});
+    scene.provider.count = 0;
+    REQUIRE(scene.ready && scene.Frame());
+    for (uint32 cell = 0; cell < 5; ++cell) {
+        CHECK(scene.StateOf(cell) == StreamingCellState::Activated);
     }
 
-    StreamingScene layered({.cells = 2, .layered = true, .mode = WorldStreamingMode::AllCells});
+    CHECK(scene.StateOf(5) == StreamingCellState::Unloaded);
+    CHECK(scene.control.startCount == 5);
+    // 읽지 않는 셀은 기다리지 않는다.
+    CHECK(Completed(scene.streaming->IsAllStreamingCompleted()));
+
+    // 클라이언트 전용 셀도 소스를 보는 방식에서는 읽는다.
+    StreamingScene near5({.cells = 6, .clientOnly = true});
+    REQUIRE(near5.ready);
+    near5.MoveTo(5);
+    REQUIRE(near5.Frame());
+    CHECK(near5.StateOf(5) == StreamingCellState::Activated);
+
+    StreamingScene layered(
+        {.cells = 2, .layered = true, .mode = WorldStreamingMode::AllCellsWithoutClientOnly});
     REQUIRE(layered.ready && layered.Frame());
     CHECK(layered.StateOf(1) == StreamingCellState::Unloaded);
     REQUIRE(layered.streaming->SetLayerState(LayerAsset, WorldLayerState::Loaded, false));
@@ -381,7 +385,7 @@ TEST(WorldStreaming_ServerModesSelectEveryCell) {
 
 // 서버 방식은 소스를 묻지 않는다. 제공자가 실패하거나 움직여도 처음 고른 것이 그대로다.
 TEST(WorldStreaming_ServerModeIgnoresSources) {
-    StreamingScene scene({.cells = 3, .mode = WorldStreamingMode::AllCells});
+    StreamingScene scene({.cells = 3, .mode = WorldStreamingMode::AllCellsWithoutClientOnly});
     scene.provider.error = ErrorCode::OutOfMemory;
     REQUIRE(scene.ready && scene.Frame());
     for (uint32 cell = 0; cell < 3; ++cell) {
@@ -407,7 +411,7 @@ TEST(WorldStreaming_ChangesModeWhileRunning) {
     REQUIRE(scene.ready && scene.Frame());
     CHECK(scene.StateOf(1) == StreamingCellState::Unloaded);
     CHECK(Completed(scene.streaming->IsAllStreamingCompleted()));
-    scene.world->SetStreamingMode(WorldStreamingMode::AllCells);
+    scene.world->SetStreamingMode(WorldStreamingMode::AllCellsWithoutClientOnly);
     // 새 방식의 셀은 다음 판정이 고른다.
     CHECK(Incomplete(scene.streaming->IsAllStreamingCompleted()));
     REQUIRE(scene.Frame());

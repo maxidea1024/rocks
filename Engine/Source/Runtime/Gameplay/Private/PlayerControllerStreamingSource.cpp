@@ -47,6 +47,7 @@ Result<void> PlayerController::SetStreamingOrigin(const Vec3d& location) noexcep
     ROCKS_NET_DIRTY(hasStreamingOrigin_);
     streamingOrigin_ = location;
     ROCKS_NET_DIRTY(streamingOrigin_);
+    ++streamingOriginCount_;
     return Result<void>::Success();
 }
 

@@ -79,6 +79,7 @@ public:
         }
 
         bool good = Holds(rig_.HasConverged(), "different values") &&
+                    Holds(rig_.server.replication.ArePagesRight(rig_.connection), "pages") &&
                     Holds(rig_.server.replication.AwaitingReuse() == 0, "a slot was not freed") &&
                     Holds(rig_.server.stats.Total(StatReplOversize) == 0, "too large") &&
                     Holds(rig_.client.stats.Total(StatReplChecksumMismatch) == 0, "sums differ") &&

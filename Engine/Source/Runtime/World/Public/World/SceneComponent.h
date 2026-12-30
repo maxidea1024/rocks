@@ -272,6 +272,9 @@ public:
     // 자신·순환·World 장부 밖 객체(이 객체나 parent)는 InvalidArgument, SceneComponent가 아니면
     // TypeMismatch, 다른 World·파괴된 대상은 StaleHandle, 자식 목록 할당 실패는 OutOfMemory이며
     // 실패하면 기존 계층을 유지한다.
+    //
+    // 복제하는 Actor의 루트를 다른 복제하는 Actor에 붙이면 거리로 거를 때 둘을 함께 본다. 어느
+    // 한쪽만 받는 연결이 없다(ActorReplication, Actor::SetOwner).
     Result<void> AttachTo(ObjectHandle parent) noexcept;
 
     // 부모에서 뗀다. 부모가 없으면 성공이다. World 장부 밖 객체는 InvalidArgument다.
@@ -402,6 +405,12 @@ public:
         return velocity_;
     }
 
+    // 지금 실제로 움직이는 속도(cm/s)다. 기본은 ComponentVelocity다. 물리로 움직이는 component는
+    // body의 것, 다른 것에 용접된 것은 용접 루트의 것으로 재정의한다(Actor::Velocity가 쓴다).
+    virtual Vec3d CurrentVelocity() const noexcept {
+        return velocity_;
+    }
+
     void SetComponentVelocity(const Vec3d& velocity) noexcept {
         const bool changed =
             placementTracking_ != ActorTransformTracking::None && velocity_ != velocity;
@@ -438,6 +447,11 @@ public:
     //   }
     bool IsMovedByServer() const noexcept {
         return rootMovedByServer_ || partMovedByServer_;
+    }
+
+    // World::TrackActorTransform이 추적하는 Actor의 루트이면 그 범위다. 아니면 None이다.
+    ActorTransformTracking PlacementTracking() const noexcept {
+        return placementTracking_;
     }
 
     // 그 가운데 Actor의 루트라서인지다. 뼈마다의 body(ragdoll)처럼 component의 자리를 정하지 않는

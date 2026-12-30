@@ -1,5 +1,6 @@
 #pragma once
 
+#include <NetReplication/NetListTrim.h>
 #include <NetReplication/NetReferenceIndex.h>
 #include <NetReplication/NetStateStore.h>
 #include <Object/NetDirtySink.h>
@@ -169,6 +170,10 @@ private:
 
     Result<SharedPtr<const NetTypeSchema>> SchemaOf(ObjectHandle object, TypeId as) noexcept;
     Result<void> CaptureBaseline(NetStateRef ref, const NetValueContext& context) noexcept;
+    // refs를 한 번에 빌려 차례로 담는다. BorrowBatch::MaxCount개까지다. 오류: 객체를 읽을 수 없으면
+    // Registry의 오류이고 하나도 담지 않았다. 없어진 것은 오류가 아니다.
+    Result<void> CaptureBatch(Span<const NetStateRef> refs, const NetValueContext& context,
+                              NetCaptureResult& result) noexcept;
     // 생겼거나 값이 바뀌었는지를 돌려준다.
     bool CaptureObject(NetStateRef ref, const Object& object, const NetValueContext& context,
                        NetCaptureResult& result) noexcept;
@@ -196,6 +201,7 @@ private:
     // Registry 슬롯 번호로 찾는 자리다. 세대는 store의 Object와 비교한다.
     Array<NetStateRef> refs_;
     Array<NetStateRef> changed_;
+    NetListTrim changedTrim_;
     NetReferenceIndex uses_;
     // 지금 양자화하는 필드의 대상이다.
     Array<NetReferenceTarget> targets_;

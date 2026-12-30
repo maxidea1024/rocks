@@ -97,7 +97,8 @@ constinit CVar<int32> ReliableMaxQueuedVar =
         .Clamp();
 constinit CVar<int32> ReliableShareVar =
     cvar::Var("net.reliable.tick_share", 50)
-        .Help("Percentage of the send budget reliable messages may use while other content waits.")
+        .Help("Percentage of the send budget reliable messages may use while other content waits. "
+              "Above 50 it has no more effect while objects too large to share a packet wait too.")
         .Range(1, 100)
         .Clamp();
 constinit CVar<int32> RateMaxVar =

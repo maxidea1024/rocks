@@ -8,7 +8,8 @@
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
 
 // 복제를 들여다보는 콘솔 명령의 시험이다(Docs/Design/GameNetworking 6.42–6.44절): net.object,
-// net.schemas, net.top, net.dump_state.
+// net.schemas, net.top, net.dump_state, net.rpcs. 7.31절의 net.why, net.scope, net.grid,
+// net.filters도 여기서 본다. 글의 내용은 NetReplication의 NetServerWhy*Tests.cpp가 본다.
 namespace rocks::net::test::net_host_diagnostics_tests_file {
 
 using namespace net_game;
@@ -74,6 +75,30 @@ struct Answer {
         return text.View();
     }
 
+    StringView Why(NetHost& host, StringView target, uint32 connection = 0) noexcept {
+        text.Clear();
+        CHECK(host.DescribeWhy(target, connection, text));
+        return text.View();
+    }
+
+    StringView Scope(NetHost& host, uint32 connection) noexcept {
+        text.Clear();
+        CHECK(host.DescribeScope(connection, text));
+        return text.View();
+    }
+
+    StringView Grid(NetHost& host) noexcept {
+        text.Clear();
+        CHECK(host.DescribeGrid(text));
+        return text.View();
+    }
+
+    StringView Filters(NetHost& host) noexcept {
+        text.Clear();
+        CHECK(host.DescribeFilters(text));
+        return text.View();
+    }
+
     StringView Dump(NetHost& host, uint32 connection = 0) noexcept {
         text.Clear();
         CHECK(host.DumpState(connection, text));
@@ -108,8 +133,15 @@ TEST(NetHostDiagnostics_WithoutAWorldTheySaySo) {
     CHECK(Has(answer.Object(host, "Actor"), "no replicated world is open"));
     CHECK(Has(answer.Dump(host), "no replicated world is open"));
     CHECK(Has(answer.Traffic(host, "schemas"), "only a server"));
+    CHECK(Has(answer.Why(host, "Actor"), "no replicated world is open"));
+    CHECK(Has(answer.Scope(host, 1), "no replicated world is open"));
+    CHECK(Has(answer.Grid(host), "no replicated world is open"));
+    CHECK(Has(answer.Filters(host), "no replicated world is open"));
     answer.text.Clear();
     CHECK(host.DescribeSchemas(answer.text));
+    CHECK(Has(answer.text.View(), "no replicated world is open"));
+    answer.text.Clear();
+    CHECK(host.DescribeRpcs({}, answer.text));
     CHECK(Has(answer.text.View(), "no replicated world is open"));
 }
 
@@ -185,6 +217,54 @@ TEST(NetHostDiagnostics_ServerFindsObjects) {
     answer.text.Clear();
     CHECK(host.DescribeSchemas(answer.text));
     CHECK((Has(answer.text.View(), " ReplicatedActor: ") && Has(answer.text.View(), " classes, ")));
+}
+
+// 받는 까닭도 같은 방법으로 찾고, 접속자의 번호와 표시 이름으로 말한다.
+TEST(NetHostDiagnostics_ServerTellsWhy) {
+    Table table(NetMode::DedicatedServer);
+    REQUIRE(table.Start());
+    NetHost& host = table.Host();
+    const ObjectHandle actor = SpawnReplicated(table);
+    CHECK(!SpawnPlain(table, false).IsNull());
+    for (uint32 at = 0; at < 2; ++at) {
+        PeerClient& peer = table.Join(at);
+        REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    }
+
+    REQUIRE((RunUntilSettled(table, LinkAt(table, 0)) && RunUntilSettled(table, LinkAt(table, 1))));
+    const uint32 first = ConnectionIdAt(table, 0);
+    const uint32 second = ConnectionIdAt(table, 1);
+    Answer answer;
+    StringBuilder<> each(NetAllocator());
+    CHECK(each.TryAppendFormat("  conn {}: in scope: every connection receives it\n"
+                               "  conn {}: in scope: every connection receives it\n",
+                               first < second ? first : second, first < second ? second : first));
+    CHECK(Has(answer.Why(host, "ReplicatedActor"), each.View()));
+    StringBuilder<> title(NetAllocator());
+    CHECK(title.TryAppendFormat(" -> connection {} (server pass ", second));
+    const StringView one = answer.Why(host, "ReplicatedActor", second);
+    CHECK((Has(one, title.View()) && Has(one, "  queue        nothing to send\n")));
+    CHECK(!Has(one, " from ")); // 거리로 거르지 않으면 시점을 적지 않는다
+    CHECK(Has(answer.Why(host, "ReplicatedActor", 9999),
+              "connection 9999 does not receive this world"));
+    CHECK(Has(answer.Why(host, "ReplicatedPairActor"), " is not replicated: Replicates is off"));
+    CHECK(Has(answer.Why(host, "Nobody"), "no actor has the name or the class \"Nobody\""));
+    StringBuilder<> scope(NetAllocator());
+    CHECK(scope.TryAppendFormat("connection {} (server pass ", first));
+    CHECK(answer.Scope(host, first).StartsWith(scope.View()));
+    CHECK(Has(answer.text.View(), " ReplicatedActor: 1 always\n"));
+    CHECK(Has(answer.Scope(host, 9999), "connection 9999 does not receive this world"));
+    CHECK(Has(answer.Scope(host, 0), "connection 0 does not receive this world"));
+    StringBuilder<> looks(NetAllocator());
+    CHECK(looks.TryAppendFormat("  conn {}: ", second));
+    CHECK((Has(answer.Grid(host), looks.View()) && Has(answer.text.View(), " have a place ")));
+    CHECK(answer.Filters(host) == "no filter is registered and no actor asks for one\n");
+#if ROCKS_WITH_EDITOR_DATA
+    REQUIRE(table.Current()->With<Actor>(
+        actor, [](Actor& value) noexcept { return value.SetLabel("Main Door"); }));
+    CHECK(Has(answer.Why(host, "main door"), " ReplicatedActor \"Main Door\" (server pass "));
+#endif
+    CHECK(!actor.IsNull());
 }
 
 // 설정을 켜야 객체와 필드를 잰다.
@@ -297,6 +377,10 @@ TEST(NetHostDiagnostics_ClientWritesTheSameState) {
     CHECK(Has(answer.Dump(host, 1), "only the server knows about connections"));
     CHECK(Has(answer.Object(host, "ReplicatedActor", 1), "only the server knows"));
     CHECK(Has(answer.Traffic(host, "schemas"), "only a server"));
+    CHECK(Has(answer.Why(host, "ReplicatedActor"), "only the server decides who receives"));
+    CHECK(Has(answer.Scope(host, 1), "only the server decides who receives"));
+    CHECK(Has(answer.Grid(host), "only the server decides who receives"));
+    CHECK(Has(answer.Filters(host), "net.server.exec"));
 
     const StringView text = answer.Object(host, "ReplicatedActor");
     CHECK((Has(text, " client, pass ") && Has(text, " score = 31 @")));
@@ -412,7 +496,10 @@ TEST(NetHostDiagnostics_SurviveFailedAllocations) {
     table.Step();
     rocks::test::NFailAllocator failing(table.allocator);
     ScopedNetAllocatorOverride scope(failing);
-    for (uint32 kind = 0; kind < 3; ++kind) {
+    PeerClient& peer = table.Join(0);
+    REQUIRE(table.RunUntil([&]() noexcept { return peer.started == 1; }));
+    const uint32 connection = ConnectionIdAt(table, 0);
+    for (uint32 kind = 0; kind < 8; ++kind) {
         uint64 attempt = 1;
         for (;; ++attempt) {
             REQUIRE(attempt < 10'000);
@@ -420,6 +507,12 @@ TEST(NetHostDiagnostics_SurviveFailedAllocations) {
             failing.FailOnAttempt(attempt);
             const auto described = kind == 0   ? host.DescribeObject("ReplicatedActor", 0, text)
                                    : kind == 1 ? host.DescribeSchemas(text)
+                                   : kind == 2 ? host.DescribeRpcs({}, text)
+                                   : kind == 3
+                                       ? host.DescribeWhy("ReplicatedActor", connection, text)
+                                   : kind == 4 ? host.DescribeScope(connection, text)
+                                   : kind == 5 ? host.DescribeGrid(text)
+                                   : kind == 6 ? host.DescribeFilters(text)
                                                : host.DescribeTraffic("schemas", 0, text);
             const bool reached = failing.Attempts() >= attempt;
             failing.DisableFailure();
@@ -447,7 +540,8 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
         return console->text.View();
     };
     for (const StringView line :
-         {"net.object 1", "net.schemas", "net.top", "net.dump_state", "net.player"}) {
+         {"net.object 1", "net.schemas", "net.top", "net.dump_state", "net.player", "net.rpcs",
+          "net.why 1", "net.scope 1", "net.grid", "net.filters"}) {
         CHECK(Has(run(line), "no game is running"));
     }
 
@@ -468,7 +562,25 @@ TEST(NetHostDiagnostics_CommandsReadTheirArguments) {
     CHECK(Has(run("net.object 1"), " server, pass "));
     CHECK(Has(run("net.object \"1\""), "the class \"1\""));
     CHECK(Has(run("net.object \"1\" 77"), "connection 77 does not receive"));
+    CHECK(run("net.why").StartsWith("usage: net.why"));
+    CHECK(run("net.why \"\"").StartsWith("usage: net.why"));
+    // 0번 연결은 없다. 모든 연결로 읽지 않는다.
+    CHECK(run("net.why ReplicatedActor 0").StartsWith("usage: net.why"));
+    CHECK(run("net.object 1 0").StartsWith("usage: net.object"));
+    CHECK(Has(run("net.why ReplicatedActor"), " (server pass "));
+    CHECK(Has(run("net.why ReplicatedActor 77"), "connection 77 does not receive"));
+    CHECK(Has(run("net.why \"Big Door 77\""), "the class \"Big Door 77\""));
+    CHECK(run("net.scope").StartsWith("usage: net.scope"));
+    CHECK(run("net.scope 0").StartsWith("usage: net.scope"));
+    CHECK(run("net.scope x").StartsWith("usage: net.scope"));
+    CHECK(run("net.scope 99999999999").StartsWith("usage: net.scope"));
+    CHECK(Has(run("net.scope 77"), "connection 77 does not receive"));
+    CHECK(Has(run("net.grid"), " groups have a place "));
+    CHECK(Has(run("net.filters"), "no filter is registered"));
     CHECK(Has(run("net.schemas"), " classes, "));
+    CHECK(Has(run("net.rpcs"), "RPCs of this world were never used"));
+    CHECK(Has(run("net.rpcs  RpcActor::Use "), "RpcActor::Use\n  called 0"));
+    CHECK(run("net.rpcs Big Door") == "no RPC of this world starts with \"Big Door\"\n");
     CHECK(Has(run("net.top"), "nothing has been measured yet"));
     CHECK(Has(run("net.top fields 77"), "connection 77 does not receive"));
     CHECK(Has(run("net.top 77"), "connection 77 does not receive"));

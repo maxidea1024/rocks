@@ -86,6 +86,13 @@ void MoveActor(World& world, ObjectHandle actor, const Vec3d& location) noexcept
     }));
 }
 
+void TeleportActor(World& world, ObjectHandle actor, const Vec3d& location) noexcept {
+    auto moved = world.With<Actor>(actor, [&](Actor& value) noexcept {
+        return value.TeleportTo(location, Quatd::Identity());
+    });
+    CHECK((moved && moved.Value()));
+}
+
 void AttachActor(World& world, ObjectHandle actor, ObjectHandle component,
                  StringView socket) noexcept {
     CHECK(world.With<SceneComponent>(RootOf(world, actor), [&](SceneComponent& scene) noexcept {
