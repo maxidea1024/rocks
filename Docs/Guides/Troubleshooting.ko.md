@@ -152,6 +152,8 @@
 | 머티리얼 하나 때문에 쿠킹이 `InvalidArgument`로 끝난다 | 7.60 |
 | 빌드가 컴파일을 다 끝낸 뒤 자식 프로세스 없이 십몇 분 멈춘 듯하다 | 7.61 |
 | WARP에서 프레임 생성을 켜면 프로그램이 죽는다 | 7.62 |
+| `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다 | 7.63 |
+| `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다 | 7.64 |
 | 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다 | 8.1 |
 | 월드 위젯이 머티리얼이나 크기를 바꾼 뒤 한동안 사라진다 | 8.2 |
 | 에디터 미리보기가 "Compiling shaders"에서 끝나지 않는다 | 8.3 |
@@ -172,6 +174,7 @@
 | 격자나 타임라인을 누른 뒤에는 `Left`·`Right` 단축키가 듣지 않고 초점만 옮겨진다 | 8.18 |
 | 블렌드 격자에서 표본을 끄는 사이 실행 취소하면 다른 표본이 움직이거나, 읽지 못한 블렌드를 고친 뒤 내용이 사라진다 | 8.19 |
 | 글자를 그리다가 `ft_hash_num_lookup`에서 접근 위반으로 죽는다 | 8.20 |
+| UI Automation 클라이언트 여럿이 동시에 처음 붙으면 몇 개만 실패하거나 오래 기다린다 | 8.21 |
 
 ### 2.1 구름이 눈꽃이나 거친 유리 같다
 
@@ -1098,6 +1101,20 @@
 - **확인한 방법:** 디버거로 pass의 묶음 수를 0으로 바꿔 하나씩 껐다. 두 pyramid를 함께 끄면 끝까지 돌고, 하나만 켜도 죽는다. 덤프의 함수 이름은 Microsoft 공개 심볼(`srv*<폴더>*https://msdl.microsoft.com/download/symbols`)로 보았다.
 - **피하는 법:** 쿠킹한 셰이더로 창에서 프레임 생성을 보는 일은 실제 그래픽 카드로 한다.
 
+### 7.63 `Engine_EditDefaultsAreWithinEditRanges`가 값이 멀쩡한 새 struct를 위반으로 낸다
+
+- **증상:** 기본값이 편집 범위 안에 있는데도 그 필드가 `Unsupported`로 나온다.
+- **조건:** 필드가 든 struct가 `ObjectRefArray`, `StructRefArray`, `ObjectRefMap` 가운데 하나를 직접 또는 안쪽 struct에 담고 있다.
+- **원인:** 이런 struct는 경로 읽기(`PathRead`)의 시작 자리가 될 수 없다. 검사기가 모든 멤버를 경로로 읽어서 읽지 못한 것까지 위반으로 셌다.
+- **확인한 방법:** 고치기 전 실행 파일에서 `CompositeFontDesc`·`FallbackFontDesc`로 재현했다. `EditDefaults_ReportsOnlyOutOfRangeDefaults`가 같은 모양의 struct를 본다.
+- **고침:** 검사기가 이런 struct의 수는 `Object/ValueLocation.h`로 주소를 찾아 읽는다. 그 안의 `Optional<struct>`는 아직 읽지 못해 `Unsupported`로 나온다. 값을 훑는 코드를 새로 만들 때도 같은 규칙을 따른다.
+
+### 7.64 `asset-cook`에 경로를 하나만 주었는데 프로젝트의 셰이더를 모두 만든다
+
+- **증상:** 폴더 하나만 쿠킹해도 셰이더 컴파일이 수천 개 돌고 전체 쿠킹만큼 오래 걸린다.
+- **원인:** 경로는 쓸 패키지만 좁힌다. 셰이더 라이브러리는 파일 하나라 프로젝트의 머티리얼 전체 몫을 다시 만든다.
+- **고침:** 빨리 확인하려면 필요한 폴더와 그 의존만 담은 작은 프로젝트를 저장소 밖에 만들어 쿠킹한다. 결과를 기준으로 남길 때는 원래 프로젝트를 쿠킹한다.
+
 ### 8.1 열린 화면에서 위젯 내용을 바꾸면 여백과 정렬이 사라진다
 
 - **원인:** 여백과 정렬은 자식 Element가 든다. 내용을 바꿀 때 새 자식에 슬롯의 배치를 넣지 않았다.
@@ -1232,6 +1249,13 @@
 - **원인:** FreeType 2.15.0의 결함이다. 자동 힌팅은 글리프에서 문자를 찾는 해시를 만들다 실패해도 그 오류를 버리고, 만들지 못한 해시를 그대로 읽는다. 같은 파일에서 초기화에 실패한 해시의 해제와 크기를 늘리지 못한 해시도 깨진다.
 - **확인한 방법:** 할당을 하나씩 실패시키는 시험 `TextLayoutBackend_FontsSurviveEveryAllocationFailure`가 고치기 전에는 접근 위반으로 끝난다. 화면에서 본 증상은 아니다.
 - **고침:** `src/base/fthash.c`가 없는 해시와 테이블을 빈 것으로 다루고, 늘리지 못하면 옛 테이블을 남긴다. `Engine/Source/ThirdParty/FreeType/ThirdParty.json`의 `modifications`에 적었다. FreeType 판을 올릴 때 이 고침이 아직 필요한지 본다.
+
+### 8.21 UI Automation 클라이언트 여럿이 동시에 처음 붙으면 몇 개만 실패하거나 오래 기다린다
+
+- **증상:** 한 프로세스의 스레드 여럿이면 하나만 되고 나머지는 `CreateCacheRequest`가 `E_FAIL`이다. 프로세스 여럿이면 몇 개가 `TransactionTimeout`만큼 기다린 뒤 UI가 없는 빈 창을 받는다.
+- **조건:** UI Automation을 처음 쓰는 순간이 겹칠 때만이다. `PlatformWindow_AccessibilitySurvivesPublishingWhileRead`는 혼자 돌리면 늘 실패했고, 다른 시험 뒤에 돌리면 통과했다.
+- **원인:** Windows의 동작이다. 스레드 쪽은 엔진 없는 프로그램에서 20번 중 20번 같았다. 프로세스 쪽은 최소 provider만 있는 창에서도 60번 중 4번 기다렸다.
+- **고침:** 스레드 쪽은 클라이언트를 만드는 구간을 잠금으로 하나씩 지나게 한다(`Win64AccessibilityClient::Start`). 프로세스 쪽은 다시 읽으면 된다. 재 본 경우 모두 두 번째에 되었다. 도구를 만들 때 재시도 한도를 `TransactionTimeout`보다 길게 둔다.
 
 ## 3. 항목을 더하는 방법
 

@@ -6,6 +6,7 @@
 #include <AssetCommandlets/AssetIndexCommandlet.h>
 #include <AssetCommandlets/ClassDefaultsCommandlet.h>
 #include <AssetCommandlets/LevelDataCommandlet.h>
+#include <AssetNugget/SharedShaderNuggets.h>
 #include "ContentSignCommandlet.h"
 #include "ScriptModuleCommandlet.h"
 #include "LogCommandlet.h"
@@ -339,6 +340,19 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
 
             return 2;
         }
+    }
+
+    // 여러 worktree가 함께 쓰는 셰이더 폴더다(Docs/Design/AssetSystem 9.2.2절). 캐시를 여는
+    // 명령보다 먼저 정한다.
+    String sharedShaderProblem(allocator);
+    if (!ApplySharedShaderNuggetVariable(sharedShaderProblem)) {
+        StringBuilder<512> line(allocator);
+        (void)line.TryAppendFormat("InvalidSetting: {}\n", sharedShaderProblem.View());
+        if (output.write) {
+            (void)output.write(output.context, CommandletStream::Error, line.View());
+        }
+
+        return 2;
     }
 
     const Span<const StringView> args = filtered.View();

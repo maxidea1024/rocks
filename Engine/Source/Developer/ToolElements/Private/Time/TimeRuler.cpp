@@ -111,6 +111,10 @@ void TimeRuler::SetPlayRangeLocked(bool locked) noexcept {
     playRangeLocked_ = locked;
 }
 
+void TimeRuler::SetHandlesPlayheadKeys(bool handles) noexcept {
+    handlesPlayheadKeys_ = handles;
+}
+
 Span<const TimeTick> TimeRuler::Ticks() const noexcept {
     return ticks_.View();
 }

@@ -2,6 +2,8 @@
 #include "RenderSceneLitTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/SharedPtr.h>
+#include <RenderData/RenderMeshPrepare.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
 #include <World/Lights/SkyLightComponent.generated.h>
@@ -702,11 +704,13 @@ TEST(WorldIntegration_WaitingLodKeepsInstanceLit) {
                    frame.packets[0].changes.removes.IsEmpty()));
             rig.resources.waitingLod = NumericLimits<uint32>::Max();
             REQUIRE(rig.Frame(frame));
-            REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
-                     frame.packets[0].changes.removes.Size() == 1u));
-            CHECK(frame.packets[0].changes.removes[0] == lit);
-            CHECK(!(frame.packets[0].changes.adds[0].desc.mesh == oldMesh));
-            CHECK(!frame.packets[0].changes.adds[0].desc.staticLighting.atlas.IsNull());
+            // 새 조명을 받은 행이 렌더러에 있으므로 메시만 바꾼다.
+            REQUIRE(frame.packets[0].changes.meshUpdates.Size() == 1u);
+            CHECK((frame.packets[0].changes.adds.IsEmpty() &&
+                   frame.packets[0].changes.removes.IsEmpty()));
+            const render::RenderInstanceMeshUpdate& swap = frame.packets[0].changes.meshUpdates[0];
+            CHECK((swap.id == lit && !(swap.mesh == oldMesh)));
+            CHECK(!swap.staticLighting.atlas.IsNull());
         } else if (ending == Ending::LightingRemoved) {
             REQUIRE(rig.scene.world->SetLevelLightingData(level, AssetId{}));
             REQUIRE(rig.Frame(frame));
@@ -736,6 +740,193 @@ TEST(WorldIntegration_WaitingLodKeepsInstanceLit) {
 
         REQUIRE(rig.subsystem->AttachConnection(nullptr));
     }
+}
+
+// 메시 교체가 거부된 사이에 구운 조명이 준비되면 새 LOD의 라이트맵을 싣는다. 그리던 LOD의 조명도
+// 바뀌었으면 물려받을 행이 없으므로 빼고 넣는다.
+TEST(WorldIntegration_RejectedMeshSwapFollowsLighting) {
+    for (const bool sharesLods : {false, true}) {
+        AssetEnv env;
+        REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+        LitRenderRig rig(env);
+        REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+        const AuthoredLevel source = rig.scene.Author(true);
+        const ObjectHandle authored = rig.AuthorStaticMesh(source);
+        REQUIRE(!authored.IsNull());
+        LitSpec spec = SpecOf(LitAId, 1);
+        spec.instanceKey = rig.scene.AuthoredKey(authored);
+        rig.resources.meshDesc.texCoordCount = 1;
+        // 나눠 쓰지 않으면 LOD 0만 구웠다.
+        rig.resources.shareLightmapLods = sharesLods;
+        rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+        const auto forceLod = [&](int32 lod) noexcept {
+            return IsTrue(rig.scene.world->With<StaticMeshComponent>(
+                rig.scene.FindComponent(spec.instanceKey),
+                [lod](StaticMeshComponent& component) noexcept {
+                    // 1이 LOD 0이다.
+                    return component.SetForcedLodModel(lod + 1).IsOk();
+                }));
+        };
+        const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+            const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+            return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset) && forceLod(1);
+        });
+        REQUIRE(!level.IsNull());
+        RenderSceneFrame frame;
+        REQUIRE(rig.Frame(frame));
+        REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+        const render::RenderInstanceId unlit = frame.packets[0].changes.adds[0].id;
+        const render::RenderMeshId oldMesh = frame.packets[0].changes.adds[0].desc.mesh;
+
+        REQUIRE(forceLod(0));
+        REQUIRE(rig.Frame(frame, false));
+        REQUIRE(frame.packets[0].changes.meshUpdates.Size() == 1u);
+        CHECK(frame.packets[0].changes.meshUpdates[0].staticLighting.atlas.IsNull());
+
+        MakeTexturesReady(rig.resources);
+        REQUIRE(rig.Frame(frame));
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        render::RenderInstanceId drawn = unlit;
+        if (sharesLods) {
+            REQUIRE((changes.adds.Size() == 1u && changes.removes.Size() == 1u));
+            CHECK((changes.meshUpdates.IsEmpty() && changes.removes[0] == unlit));
+            CHECK(!(changes.adds[0].desc.mesh == oldMesh));
+            CHECK(!changes.adds[0].desc.staticLighting.atlas.IsNull());
+            drawn = changes.adds[0].id;
+        } else {
+            REQUIRE(changes.meshUpdates.Size() == 1u);
+            CHECK((changes.adds.IsEmpty() && changes.removes.IsEmpty()));
+            CHECK(changes.meshUpdates[0].id == unlit);
+            CHECK(!(changes.meshUpdates[0].mesh == oldMesh));
+            CHECK(!changes.meshUpdates[0].staticLighting.atlas.IsNull());
+        }
+
+        CHECK(rig.subsystem->FindInstanceLod(drawn) == 0u);
+        CHECK(rig.subsystem->LivePrimitives() == 1u);
+        REQUIRE(rig.Frame(frame));
+        CHECK((frame.packets[0].changes.adds.IsEmpty() &&
+               frame.packets[0].changes.removes.IsEmpty() &&
+               frame.packets[0].changes.meshUpdates.IsEmpty()));
+        REQUIRE(rig.subsystem->AttachConnection(nullptr));
+    }
+}
+
+// 렌더러의 준비를 기다리는 사이에 그리던 LOD의 구운 조명이 바뀌면 요청을 거두고 빼고 넣는다.
+TEST(WorldIntegration_RelitInstanceCancelsMeshPrepare) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    const ObjectHandle authored = rig.AuthorStaticMesh(source);
+    REQUIRE(!authored.IsNull());
+    LitSpec spec = SpecOf(LitAId, 1);
+    spec.instanceKey = rig.scene.AuthoredKey(authored);
+    rig.resources.meshDesc.texCoordCount = 1;
+    rig.resources.shareLightmapLods = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const auto forceLod = [&](int32 lod) noexcept {
+        return IsTrue(rig.scene.world->With<StaticMeshComponent>(
+            rig.scene.FindComponent(spec.instanceKey),
+            [lod](StaticMeshComponent& component) noexcept {
+                // 1이 LOD 0이다.
+                return component.SetForcedLodModel(lod + 1).IsOk();
+            }));
+    };
+    const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+        const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+        return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset) && forceLod(1);
+    });
+    REQUIRE(!level.IsNull());
+    // 준비 요청은 LOD를 고를 view가 있는 장면만 한다.
+    const RenderSceneViewSource views = [](void*, World&, Span<render::ViewDesc> out) noexcept {
+        out[0].id = render::ViewId{SlotHandle{0, 1}};
+        out[0].renderSize = IntVec2(100, 100);
+        out[0].bufferSize = IntVec2(100, 100);
+        out[0].outputSize = IntVec2(100, 100);
+        return 1u;
+    };
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame, true, views));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+    const render::RenderInstanceId unlit = frame.packets[0].changes.adds[0].id;
+
+    REQUIRE(forceLod(0));
+    REQUIRE(rig.Frame(frame, true, views));
+    REQUIRE(frame.packets[0].changes.meshPrepares.Size() == 1u);
+    CHECK(frame.packets[0].changes.meshUpdates.IsEmpty());
+    const SharedPtr<render::RenderMeshPrepareSource> prepare =
+        frame.packets[0].changes.meshPrepares[0].source;
+    REQUIRE((prepare && prepare->IsWaiting()));
+
+    MakeTexturesReady(rig.resources);
+    REQUIRE(rig.Frame(frame, true, views));
+    const render::SceneChangeList& changes = frame.packets[0].changes;
+    CHECK(!prepare->IsWaiting());
+    REQUIRE((changes.adds.Size() == 1u && changes.removes.Size() == 1u));
+    CHECK((changes.meshUpdates.IsEmpty() && changes.meshPrepares.IsEmpty()));
+    CHECK(changes.removes[0] == unlit);
+    CHECK(!changes.adds[0].desc.staticLighting.atlas.IsNull());
+    CHECK(rig.subsystem->FindInstanceLod(changes.adds[0].id) == 0u);
+    CHECK(rig.subsystem->LivePrimitives() == 1u);
+    REQUIRE(rig.subsystem->AttachConnection(nullptr));
+}
+
+// 구운 조명이 바뀌어 빼고 넣은 인스턴스는 간접 메시를 추가와 같은 packet에 다시 싣는다. packet이
+// 거부되면 다시 넣을 때도 함께 싣는다.
+TEST(WorldIntegration_RelitInstanceResendsIndirectMesh) {
+    AssetEnv env;
+    REQUIRE((RegisterRegistryTypes(env) && RegisterWorldIntegrationTypes(env.modules).IsOk()));
+    LitRenderRig rig(env);
+    REQUIRE((rig.Connect() && rig.scene.MakeAuthor()));
+    const AuthoredLevel source = rig.scene.Author(true);
+    const ObjectHandle authored = rig.AuthorStaticMesh(source);
+    REQUIRE(!authored.IsNull());
+    LitSpec spec = SpecOf(LitAId, 1);
+    spec.instanceKey = rig.scene.AuthoredKey(authored);
+    rig.resources.meshDesc.texCoordCount = 1;
+    rig.resources.shareLightmapLods = true;
+    rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+    const ObjectHandle level = rig.Play(source, spec, [&](ObjectHandle) noexcept {
+        const ObjectHandle mesh = rig.scene.FindComponent(spec.instanceKey);
+        return SetTestMesh(*rig.scene.world, rig.allocator, mesh, MaterialAsset);
+    });
+    REQUIRE(!level.IsNull());
+    const RenderSceneViewSource views = [](void*, World&, Span<render::ViewDesc> out) noexcept {
+        out[0].id = render::ViewId{SlotHandle{0, 1}};
+        out[0].renderSize = IntVec2(100, 100);
+        out[0].bufferSize = IntVec2(100, 100);
+        out[0].outputSize = IntVec2(100, 100);
+        out[0].post.dynamicGlobalIlluminationMethod = render::DynamicGiMethod::Radia;
+        return 1u;
+    };
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame, true, views));
+    REQUIRE(frame.packets[0].changes.adds.Size() == 1u);
+    const render::RenderInstanceId unlit = frame.packets[0].changes.adds[0].id;
+    // 장면은 앞 프레임의 view를 본다.
+    REQUIRE(rig.Frame(frame, true, views));
+    REQUIRE(frame.packets[0].changes.indirectMeshes.Size() == 1u);
+    CHECK(frame.packets[0].changes.indirectMeshes[0].id == unlit);
+    const render::RenderMeshId sent = frame.packets[0].changes.indirectMeshes[0].mesh;
+    REQUIRE(!sent.IsNull());
+
+    MakeTexturesReady(rig.resources);
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Frame(frame, accepted, views));
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        REQUIRE((changes.adds.Size() == 1u && changes.removes.Size() == 1u));
+        CHECK(changes.removes[0] == unlit);
+        CHECK(!changes.adds[0].desc.staticLighting.atlas.IsNull());
+        REQUIRE(changes.indirectMeshes.Size() == 1u);
+        CHECK(changes.indirectMeshes[0].id == changes.adds[0].id);
+        CHECK(changes.indirectMeshes[0].mesh == sent);
+    }
+
+    REQUIRE(rig.Frame(frame, true, views));
+    CHECK((frame.packets[0].changes.adds.IsEmpty() &&
+           frame.packets[0].changes.indirectMeshes.IsEmpty()));
+    REQUIRE(rig.subsystem->AttachConnection(nullptr));
 }
 
 // 라이트맵을 받은 인스턴스의 packet이 거부되고 그사이 LOD가 바뀌거나 컴포넌트가 렌더 상태를 다시
@@ -798,10 +989,18 @@ TEST(WorldIntegration_RelitInstanceStaysWhileNextLoads) {
         rig.resources.waitingLod = NumericLimits<uint32>::Max();
         rig.resources.Ensure(NextMaterial).state = MaterialRenderState::Ready;
         REQUIRE(rig.Frame(frame));
-        REQUIRE((frame.packets[0].changes.adds.Size() == 1u &&
-                 frame.packets[0].changes.removes.Size() == 1u));
-        CHECK(frame.packets[0].changes.removes[0] == lit);
-        CHECK((frame.packets[0].changes.adds[0].desc.mesh == oldMesh) == reload);
+        const render::SceneChangeList& changes = frame.packets[0].changes;
+        if (reload) {
+            REQUIRE((changes.adds.Size() == 1u && changes.removes.Size() == 1u));
+            CHECK((changes.removes[0] == lit && changes.adds[0].desc.mesh == oldMesh));
+        } else {
+            // LOD만 바뀌었으면 라이트맵을 받은 행에 새 메시를 싣는다.
+            REQUIRE(changes.meshUpdates.Size() == 1u);
+            CHECK((changes.adds.IsEmpty() && changes.removes.IsEmpty()));
+            CHECK((changes.meshUpdates[0].id == lit && !(changes.meshUpdates[0].mesh == oldMesh)));
+            CHECK(!changes.meshUpdates[0].staticLighting.atlas.IsNull());
+        }
+
         CHECK(rig.subsystem->LivePrimitives() == 1u);
         REQUIRE(rig.subsystem->AttachConnection(nullptr));
     }

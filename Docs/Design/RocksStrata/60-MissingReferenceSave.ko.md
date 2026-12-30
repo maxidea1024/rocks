@@ -1,6 +1,6 @@
 # Rocks Strata — 60. 끊긴 참조가 있는 에셋의 저장(상세 설계)
 
-개정 1(2026-12-29 — 교차 검증 반영). 대상을 찾지 못한 참조가 남은 에셋을 저장할 때 무엇을 잃는지 보이고 한 번 묻는다. 판정은 [에셋 시스템 7.1절 33](../AssetSystem/07.33-UnresolvedSave.ko.md)이 한다.
+개정 3(2026-12-30 — 60.3절의 자리를 디테일 패널의 표시 이름으로 보이게 구현을 맞춤). 개정 2(2026-12-30 — 창이 다른 에셋을 저장하는 길). 개정 1(2026-12-29 — 교차 검증 반영). 대상을 찾지 못한 참조가 남은 에셋을 저장할 때 무엇을 잃는지 보이고 한 번 묻는다. 판정은 [에셋 시스템 7.1절 33](../AssetSystem/07.33-UnresolvedSave.ko.md)이 한다.
 
 ## 60. 끊긴 참조가 있는 에셋의 저장
 
@@ -23,7 +23,7 @@ UE 5.8은 hard 참조의 import를 찾지 못하면 Load Errors 로그에 알린
 제목은 `Missing References`다.
 
 - 본문: `These assets refer to other assets that could not be found. Saving now removes those references.`
-- 목록: 에셋 경로를 머리 행으로 두고, 그 아래에 자리(`Slots[2].Material`), 대상 타입, 대상 id를 적는다. 자리가 없는 기록이나 객체가 사라진 자리는 자리를 비운다. 길면 스크롤한다.
+- 목록: 에셋 경로를 머리 행으로 두고, 그 아래에 자리(`Slots[2].Default Bus`), 대상 타입, 대상 id를 적는다. 자리의 이름은 디테일 패널의 표시 이름이고, 순번과 map의 키는 그대로다. 표시 이름으로 풀 수 없으면 코드 경로를 그대로 적는다. 자리가 없는 기록이나 객체가 사라진 자리는 자리를 비운다. 길면 스크롤한다.
 - `Remove and Save`: 보인 대상을 `approvedDrops`로 넘겨 다시 저장한다.
 - `Cancel`: 기본 단추다. Esc와 창 닫기도 같다.
 
@@ -38,6 +38,7 @@ UE 5.8은 hard 참조의 import를 찾지 못하면 Load Errors 로그에 알린
 | 길 | 동작 |
 |---|---|
 | 에셋 창의 Save | 거부되면 묻는다. 답 뒤에는 `SaveNow`로 이어 간다(`confirmSave`를 다시 거치지 않는다) |
+| 창이 다른 에셋을 저장(`AssetEditorWindow::SaveAsset`) | 거부되면 그 창 위에서 묻고 거짓을 돌려준다. 부른 쪽이 이어 할 일은 멈춘다. 답 뒤의 저장이 다시 거부되거나 실패해도 그 창 위에 보인다. 그 사이 창이 닫혔으면 에셋 창의 Save와 같다 |
 | Save Content(끝내기, 프로젝트 바꾸기) | 고른 것을 저장한 뒤 묻는다. 답 뒤에 이어질 일을 한다 |
 | Asset Browser의 폴더 저장 | 에셋과 레벨을 모두 저장한 뒤 묻는다. 레벨 저장이 실패하면 그 오류만 보이고, 막힌 에셋은 로그에 남긴다. 이어질 일이 없어 `SaveUnder`의 동기 반환은 그대로다 |
 
@@ -48,6 +49,7 @@ UE 5.8은 hard 참조의 import를 찾지 못하면 Load Errors 로그에 알린
 ### 60.5 구현
 
 - `ShellMissingReferences`(새 클래스): `Ask(from, refused, save, cancel)`이 목록을 모아 `from`이 붙은 창 위에 묻는다. `save`는 `MissingReferencesAnswer`를 받는다: 다시 저장할 에셋(`assets`), 버릴 대상(`drops`), Required 때문에 빠진 에셋이 없는지(`isComplete`). `isComplete`가 거짓이면 이어질 일을 하지 않는다. 창은 하나다.
+- `ReferenceLocationText`(`ShellReferenceLocation.h`): 코드 경로를 표시 이름의 `Text`로 바꾼다. 상속한 필드는 선언한 타입의 이름을 쓴다.
 - `ShellAssetEditing::Save`가 저장 옵션을 받는다. `AssetEditing::Save`는 `approvedDrops`를 먼저 저장하는 패키지에도 넘긴다. 승인은 패키지마다라 다른 패키지에 영향이 없다.
 - `ShellSaveContent::SaveSelected`는 거부된 에셋을 따로 돌려준다.
 - 다시 저장하면 저장 직전 hook이 한 번 더 돈다. SoundGraphPatch의 낡은 그래프 알림이 두 번 뜨지 않게, hook은 `AssetPreSaveArgs::approvedDrops`로 이 저장이 거부될지를 미리 보고 거부될 때는 알리지 않는다.

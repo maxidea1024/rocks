@@ -29,6 +29,9 @@ ActorLabelParts SplitActorLabel(StringView label) noexcept;
 // prefix 뒤에 index의 10진 숫자를 붙여 out에 쓴다. 오류: 할당 실패.
 Result<void> FormatActorLabel(StringView prefix, uint64 index, String& out) noexcept;
 
+// text를 limit byte 이하의 UTF-8 글자 경계에서 자른다. 결과는 text를 가리킨다.
+StringView CutActorLabel(StringView text, usize limit) noexcept;
+
 // actor의 보이는 이름(label, 비었으면 타입 도구 이름, 없으면 타입 이름 — Outliner 행과 같다)으로
 // visit(StringView) → Result<void>를 부른다. 이름은 부르는 동안만 산다. 오류: Actor·타입을 읽지
 // 못함, visit의 오류.

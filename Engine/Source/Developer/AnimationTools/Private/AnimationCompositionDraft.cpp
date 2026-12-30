@@ -69,7 +69,8 @@ Result<void> InvalidArgument() noexcept {
 
 AnimationCompositionDraft::State::State(Allocator& allocator) noexcept
     : clips(allocator), slots(allocator), trackIds(allocator), segments(allocator),
-      sections(allocator), sectionIds(allocator), events(allocator), slotTracks(allocator) {
+      sections(allocator), sectionIds(allocator), events(allocator), curves(allocator),
+      slotTracks(allocator) {
 }
 
 Result<void> AnimationCompositionDraft::State::AddTrack(Name slot) noexcept {
@@ -124,10 +125,16 @@ Result<void> AnimationCompositionDraft::State::CopyFrom(const State& other) noex
 
     // slotTracks는 Finish가 새로 만든다.
     syncSlot = other.syncSlot;
+    timeStretchCurve = other.timeStretchCurve;
+    timeStretchCurveId = other.timeStretchCurveId;
     nextTrackId = other.nextTrackId;
     nextSegmentId = other.nextSegmentId;
     nextSectionId = other.nextSectionId;
-    return events.Read(other.events.Events(), other.events.Tracks());
+    if (auto copied = curves.CopyFrom(other.curves); !copied) {
+        return copied;
+    }
+
+    return events.CopyFrom(other.events);
 }
 
 AnimationCompositionDraft::AnimationCompositionDraft(Allocator& allocator) noexcept
@@ -176,7 +183,17 @@ Result<void> AnimationCompositionDraft::Read(const AnimationCompositionDraftInpu
         return read;
     }
 
+    if (auto read = next.curves.Read(input.curves); !read) {
+        return read;
+    }
+
     next.syncSlot = input.syncSlot;
+    next.timeStretchCurve = input.timeStretchCurve;
+    if (!input.timeStretchCurve.IsNone()) {
+        const Optional<uint32> curve = next.curves.FindCurve(input.timeStretchCurve);
+        next.timeStretchCurveId = curve ? next.curves.CurveId(*curve) : AnimationCurveDraft::NoId;
+    }
+
     Layout(next);
     state_ = Move(next);
     frame_ = input.frame;

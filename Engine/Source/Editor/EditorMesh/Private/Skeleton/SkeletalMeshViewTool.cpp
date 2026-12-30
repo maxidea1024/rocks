@@ -6,9 +6,6 @@
 
 #include "../EditorMeshLog.h"
 #include "../Preview/MeshPreviewState.h"
-#include "../Viewport/PickedElement.h"
-#include "SkeletonDraw.h"
-#include "SkeletonSelection.h"
 #include "SkeletonState.h"
 #include "SkeletonViewOptions.h"
 
@@ -23,6 +20,12 @@
 #include <EditorViewport/EditorViewportProjection.h>
 #include <EditorViewport/EditorViewportView.h>
 #include <Object/ObjectRegistry.h>
+#include <SkeletonView/SkeletonDraw.h>
+#include <SkeletonView/SkeletonSelection.h>
+#include <SkeletonView/SkeletonViewHit.h>
+#include <SkeletonView/SkeletonViewLayer.h>
+#include <SkeletonView/SkeletonViewPick.h>
+#include <SkeletonView/SkeletonViewSettings.h>
 #include <UiCore/KeyEvent.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -33,16 +36,9 @@ namespace skeletal_mesh_view_tool_file {
 
 namespace {
 
-// 고른 본과 소켓을 맞출 때의 여유다(cm — UE FocusViewportOnSelection의 반지름).
-constexpr double FocusMargin = 30.0;
-
 Optional<EditorViewportProjection> ProjectionOf(const EditorPreviewViewport& viewport) noexcept {
     const EditorViewportView& view = viewport.View();
     return EditorViewportProjection::Make(view.Navigation().Camera(), view.PixelSize());
-}
-
-constexpr uint32 LayerBit(SkeletalMeshLayer layer) noexcept {
-    return 1u << static_cast<uint32>(layer);
 }
 
 } // namespace
@@ -52,8 +48,7 @@ constexpr uint32 LayerBit(SkeletalMeshLayer layer) noexcept {
 using namespace skeletal_mesh_view_tool_file;
 
 SkeletalMeshViewTool::SkeletalMeshViewTool(Allocator& allocator) noexcept
-    : allocator_(allocator), pose_(allocator), selected_(allocator), drawn_(allocator),
-      labels_(allocator) {
+    : allocator_(allocator), pose_(allocator), painter_(allocator) {
 }
 
 SkeletalMeshViewTool::~SkeletalMeshViewTool() noexcept {
@@ -194,10 +189,8 @@ void SkeletalMeshViewTool::Release() noexcept {
     overlay_->ClearAll();
     overlay_->HideClothValue();
     pose_.Clear();
-    selected_.Clear();
-    drawn_.Clear();
-    labels_.Clear();
-    click_ = {};
+    painter_.Clear();
+    picker_.Forget();
     readFailed_ = false;
     names_ = nullptr;
     args_ = {};
@@ -224,7 +217,7 @@ void SkeletalMeshViewTool::Redraw() noexcept {
 
 void SkeletalMeshViewTool::OnModelChanged() noexcept {
     // 그린 소켓의 번호가 다른 것을 가리킬 수 있다.
-    click_ = {};
+    picker_.Forget();
     gizmo_.OnTargetChanged();
     Redraw();
 }
@@ -314,8 +307,14 @@ Result<void> SkeletalMeshViewTool::DrawElements(const render::ViewDesc& view,
         return Result<void>::Success();
     }
 
-    uint32 skipped = 0;
-    Result<void> drawn = DrawSkeleton(Options(), skipped, out);
+    const SkeletonViewSettings options = Options();
+    const SkeletonViewFrame frame = FrameOf(options);
+    const auto skipped = painter_.Draw(frame, out);
+    Result<void> drawn = skipped ? Result<void>::Success() : Result<void>::Failure(skipped.Error());
+    if (drawn && (skipped.Value() & SkeletonViewLayerBit(SkeletonViewLayer::Sockets)) == 0) {
+        drawn = DrawDuplicated(out);
+    }
+
     if (drawn) {
         drawn = gizmo_.Append(projection.Value(), out);
     }
@@ -325,218 +324,76 @@ Result<void> SkeletalMeshViewTool::DrawElements(const render::ViewDesc& view,
         return drawn;
     }
 
-    UpdateNames(projection.Value(), skipped);
-    overlay_->SetSkipped(skipped);
+    overlay_->SetSkipped(skipped.Value() | UpdateNames(frame, projection.Value()));
     return Result<void>::Success();
 }
 
-Result<void> SkeletalMeshViewTool::DrawSkeleton(const SkeletonViewSettings& options,
-                                                uint32& skipped, SceneViewElements& out) noexcept {
-    const SkeletonSelection& selection = args_.state->Selection();
-    Result<void> drawn = MarkSelectedJoints(pose_, selection, selected_);
-    if (drawn) {
-        drawn = FindDrawnJoints(pose_, selected_.View(), options.boneDrawMode, drawn_);
-    }
+SkeletonViewFrame
+SkeletalMeshViewTool::FrameOf(const SkeletonViewSettings& options) const noexcept {
+    return {.pose = pose_,
+            .model = args_.state->Model(),
+            .selection = args_.state->Selection(),
+            .options = options,
+            .filter = args_.state->SocketFilter(),
+            .boneSize = boneSize_.Value(),
+            .areSocketsShown = socketsShown_,
+            .areNamesShown = boneNamesShown_};
+}
 
-    if (!drawn) {
-        return drawn;
-    }
-
-    usize lines = SkeletalMeshMaxLines;
-    if (socketsShown_) {
-        const usize needed = CountSkeletonSocketLines(args_.state->Model());
-        if (needed <= lines) {
-            lines -= needed;
-            drawn = DrawSockets(options, out);
-        } else {
-            skipped |= LayerBit(SkeletalMeshLayer::Sockets);
-        }
-    }
-
-    if (!drawn) {
-        return drawn;
-    }
-
-    if (CountSkeletonJointLines(drawn_.View()) > lines) {
-        skipped |= LayerBit(SkeletalMeshLayer::Bones);
+Result<void> SkeletalMeshViewTool::DrawDuplicated(SceneViewElements& out) noexcept {
+    const SkeletonState& state = *args_.state;
+    const Optional<SkeletonSocketPreview>& preview = state.Preview();
+    if (!socketsShown_ || !preview.HasValue() || !preview.Value().duplicate) {
         return Result<void>::Success();
     }
 
-    return DrawSkeletonJoints(pose_, selected_.View(), drawn_.View(),
-                              {.mode = options.boneDrawMode,
-                               .multiColor = options.multiColorBones,
-                               .size = boneSize_.Value()},
-                              out);
-}
-
-Result<void> SkeletalMeshViewTool::DrawSockets(const SkeletonViewSettings& options,
-                                               SceneViewElements& out) noexcept {
-    const SkeletonState& state = *args_.state;
-    Result<void> drawn = DrawSkeletonSockets(state.Model(), pose_, state.Selection(),
-                                             state.SocketFilter(), options.localAxesMode, out);
-    const Optional<SkeletonSocketPreview>& preview = state.Preview();
-    if (!drawn || !preview.HasValue() || !preview.Value().duplicate) {
-        return drawn;
-    }
-
-    // 복제본을 옮기는 동안 원래 소켓은 제자리에 있다.
+    // 선의 수는 CountSkeletonSocketLines가 함께 셌다.
     return DrawSkeletonSocketAt(state.Model(), pose_, state.Model().Find(preview.Value().socket),
                                 state.PreviewStart(), state.SocketFilter(), out);
 }
 
-void SkeletalMeshViewTool::UpdateNames(const EditorViewportProjection& projection,
-                                       uint32& skipped) noexcept {
+uint32 SkeletalMeshViewTool::UpdateNames(const SkeletonViewFrame& frame,
+                                         const EditorViewportProjection& projection) noexcept {
     if (names_ == nullptr) {
-        return;
+        return 0;
     }
 
-    if (auto collected = CollectNames(projection, skipped); !collected) {
+    const auto skipped = painter_.CollectNames(frame, projection);
+    if (!skipped) {
         Log::Warning(LogEditorMesh, "The names in the viewport could not be shown ({Error})",
-                     ErrorCodeName(collected.Error()));
-        labels_.Clear();
+                     ErrorCodeName(skipped.Error()));
     }
 
-    overlay_->SetNames(labels_.View(), *names_, args_.viewport->View().DpiScale());
-}
-
-Result<void> SkeletalMeshViewTool::CollectNames(const EditorViewportProjection& projection,
-                                                uint32& skipped) noexcept {
-    labels_.Clear();
-    const auto add = [this, &projection](Name name, const Optional<uint32>& number,
-                                         const Vec3d& place) noexcept {
-        const Optional<Vec2d> pixel = projection.WorldToPixel(place);
-        return pixel.HasValue()
-                   ? labels_.TryPushBack({.name = name, .number = number, .pixel = pixel.Value()})
-                   : Result<void>::Success();
-    };
-    const Span<const SkeletonJoint> joints = pose_.Joints();
-    bool numbered = boneNamesShown_;
-    if (numbered) {
-        usize count = 0;
-        for (const bool drawn : drawn_) {
-            count += drawn ? 1 : 0;
-        }
-
-        if (count > SkeletalMeshMaxBoneNames) {
-            skipped |= LayerBit(SkeletalMeshLayer::BoneNames);
-            numbered = false;
-        }
-    }
-
-    for (uint32 joint = 0; numbered && joint < joints.Size(); ++joint) {
-        if (drawn_[joint] && !joints[joint].ref.name.IsNone()) {
-            if (auto added =
-                    add(joints[joint].ref.name, joint, pose_.Transforms()[joint].translation);
-                !added) {
-                return added;
-            }
-        }
-    }
-
-    const usize numberedCount = labels_.Size();
-    for (const SkeletonItemRef& ref : args_.state->Selection().Items()) {
-        const Optional<Vec3d> place = PlaceOf(ref);
-        const uint32 joint = pose_.Find(ref);
-        // 위에서 번호와 함께 쓴 본이다.
-        const bool written = numbered && joint != NoSkeletonJoint && drawn_[joint];
-        if (!place.HasValue() || written) {
-            continue;
-        }
-
-        if (labels_.Size() >= SkeletalMeshMaxBoneNames) {
-            // 일부만 쓰면 무엇이 빠졌는지 알 수 없으므로 고른 이름을 모두 뺀다.
-            skipped |= LayerBit(SkeletalMeshLayer::BoneNames);
-            return labels_.TryRemoveAt(numberedCount, labels_.Size() - numberedCount);
-        }
-
-        if (auto added = add(ref.name, {}, place.Value()); !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Optional<Vec3d> SkeletalMeshViewTool::PlaceOf(const SkeletonItemRef& ref) const noexcept {
-    if (!ref.IsSocket()) {
-        const uint32 joint = pose_.Find(ref);
-        return joint != NoSkeletonJoint && pose_.Joints()[joint].evaluated
-                   ? Optional<Vec3d>(pose_.Transforms()[joint].translation)
-                   : Optional<Vec3d>();
-    }
-
-    const SkeletonModel& model = args_.state->Model();
-    const uint32 item = model.Find(ref);
-    if (item == NoSkeletonItem) {
-        return {};
-    }
-
-    const Optional<Transform> place =
-        SkeletonSocketPose(model, pose_, item, args_.state->SocketFilter());
-    return place.HasValue() ? Optional<Vec3d>(place.Value().translation) : Optional<Vec3d>();
+    overlay_->SetNames(painter_.Names(), *names_, args_.viewport->View().DpiScale());
+    return skipped ? skipped.Value() : 0;
 }
 
 // ---- 고르기 ----
 
 void SkeletalMeshViewTool::OnClick(const EditorViewportClick& click) noexcept {
     (void)click;
-    click_ = {};
+    picker_.Forget();
     if (!IsPainting()) {
-        click_ = PendingClick{.mesh = pose_.Key()};
+        picker_.Remember(pose_);
     }
-}
-
-Optional<SkeletonItemRef> SkeletalMeshViewTool::ItemOf(uint32 element) const noexcept {
-    if (element >= FirstSkeletonSocketElement) {
-        const Span<const SkeletonItem> items = args_.state->Model().Items();
-        const uint32 item = element - FirstSkeletonSocketElement;
-        return item < items.Size() ? Optional<SkeletonItemRef>(items[item].ref)
-                                   : Optional<SkeletonItemRef>();
-    }
-
-    const Span<const SkeletonJoint> joints = pose_.Joints();
-    const uint32 joint = element - SkeletonJointElement(0);
-    return joint < joints.Size() && !joints[joint].ref.name.IsNone()
-               ? Optional<SkeletonItemRef>(joints[joint].ref)
-               : Optional<SkeletonItemRef>();
 }
 
 bool SkeletalMeshViewTool::OnPick(const EditorPreviewPick& pick) noexcept {
-    const Optional<PendingClick> click = click_;
-    click_ = {};
-    // 답이 오는 사이 그리는 메시나 스켈레톤이 바뀌었으면 번호가 다른 것을 가리킨다.
-    if (args_.viewport == nullptr || !click.HasValue() || click.Value().mesh != pose_.Key()) {
+    if (args_.viewport == nullptr) {
         return true;
     }
 
-    SkeletonSelection& selection = args_.state->Selection();
-    const bool toggles =
-        pick.click.button == EditorViewportButton::Left && pick.click.pointer.modifiers.control;
-    const uint32 element = NearestPickedElement(pick.result, pick.point);
-    if (element == 0) {
-        // Ctrl은 더하고 빼기만 하므로 빗나가도 고른 것을 지우지 않는다.
-        if (!toggles) {
-            selection.Clear();
-        }
-
-        return toggles;
-    }
-
-    const Optional<SkeletonItemRef> item = ItemOf(element);
-    if (!item.HasValue()) {
-        return true;
-    }
-
-    if (!toggles) {
+    const SkeletonViewPick answer = picker_.Answer(pick, pose_, args_.state->Model());
+    if (answer.hit == SkeletonViewHit::Item && !answer.toggles) {
         args_.preview->ClearHighlight();
     }
 
-    if (auto picked = toggles ? selection.Toggle(item.Value()) : selection.SelectOne(item.Value());
-        !picked) {
+    if (auto picked = SkeletonViewPicker::Apply(answer, args_.state->Selection()); !picked) {
         WarnPick(picked.Error());
     }
 
-    return true;
+    // 빈 곳은 섹션이 받는다. Ctrl로 빗나간 것은 고른 것을 그대로 둔다.
+    return answer.hit != SkeletonViewHit::Nothing || answer.toggles;
 }
 
 void SkeletalMeshViewTool::OnMarquee(const EditorViewportMarquee& marquee) noexcept {
@@ -546,42 +403,22 @@ void SkeletalMeshViewTool::OnMarquee(const EditorViewportMarquee& marquee) noexc
     }
 
     const Optional<EditorViewportProjection> projection = ProjectionOf(*args_.viewport);
-    if (!projection.HasValue() || !pose_.Key().HasValue() ||
-        Options().boneDrawMode == BoneDrawMode::None) {
+    if (!projection.HasValue()) {
         return;
     }
 
-    const Span<const SkeletonJoint> joints = pose_.Joints();
-    Array<Optional<Vec2d>> pixels(allocator_);
-    Array<bool> found(allocator_);
-    SkeletonSelection& selection = args_.state->Selection();
-    Array<SkeletonItemRef> next(allocator_);
-    Result<void> picked = pixels.TryReserve(joints.Size());
-    for (const Transform& joint : pose_.Transforms()) {
-        if (picked) {
-            picked = pixels.TryPushBack(projection.Value().WorldToPixel(joint.translation));
-        }
-    }
-
-    if (picked) {
-        picked = FindJointsInBox(pose_, pixels.View(), marquee.start, marquee.end, found);
-    }
-
-    for (usize joint = 0; joint < joints.Size(); ++joint) {
-        if (picked && found[joint] && !joints[joint].ref.name.IsNone()) {
-            picked = next.TryPushBack(joints[joint].ref);
-        }
-    }
-
+    const SkeletonViewSettings options = Options();
+    auto picked =
+        SkeletonViewPicker::JointsIn(allocator_, marquee, FrameOf(options), projection.Value());
     if (!picked) {
         WarnPick(picked.Error());
         return;
     }
 
     // 닿은 본이 없으면 그대로 둔다(UE FrustumSelect).
-    if (!next.IsEmpty()) {
+    if (!picked.Value().IsEmpty()) {
         args_.preview->ClearHighlight();
-        selection.Select(Move(next));
+        args_.state->Selection().Select(Move(picked.Value()));
     }
 }
 
@@ -596,16 +433,8 @@ bool SkeletalMeshViewTool::Focus() noexcept {
 
     // 숨은 탭에서는 마지막에 그린 자세가 오래되었을 수 있다.
     ReadPose();
-    Optional<Box<double>> box;
-    for (const SkeletonItemRef& ref : args_.state->Selection().Items()) {
-        const Optional<Vec3d> place = PlaceOf(ref);
-        if (place.HasValue()) {
-            const Vec3d margin(FocusMargin, FocusMargin, FocusMargin);
-            const Box<double> part{place.Value() - margin, place.Value() + margin};
-            box = box.HasValue() ? box.Value().Union(part) : part;
-        }
-    }
-
+    const SkeletonViewSettings options = Options();
+    const Optional<Box<double>> box = SelectedSkeletonBounds(FrameOf(options));
     if (!box.HasValue()) {
         return false;
     }

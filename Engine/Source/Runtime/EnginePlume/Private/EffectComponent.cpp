@@ -40,8 +40,6 @@ namespace {
 
 // 미룬 필드 경고 bit다(PUD170 — 필드마다 한 번).
 enum DeferredField : uint32 {
-    DeferredRendering = 1u << 0,
-    DeferredForceUpdateTransform = 1u << 1,
     DeferredOcclusion = 1u << 2,
     DeferredScalability = 1u << 3,
     DeferredLocalPlayer = 1u << 4,
@@ -132,7 +130,7 @@ PlumeBounds ToBounds(const Optional<Box<double>>& stored) noexcept {
 } // namespace
 
 EffectComponent::EffectComponent(Allocator& allocator) noexcept
-    : SceneComponent(allocator), parameterOverrides_(allocator),
+    : PrimitiveComponent(allocator), parameterOverrides_(allocator),
       parameterOverrideObjects_(allocator), userPortOverrideNames_(allocator),
       userPortOverrideObjects_(allocator), systemFinished(allocator), system_(allocator),
       emitterBounds_(allocator), objectSlots_(allocator), worldObjects_(allocator),
@@ -140,6 +138,9 @@ EffectComponent::EffectComponent(Allocator& allocator) noexcept
       retiredUserPorts_(allocator) {
     // solo 보조 tick이다(8.23절 — 걸기는 solo 활성 때).
     DeclareTickFunction(EffectSoloTickFunction);
+    // UE UNiagaraComponent 생성자 값이다(NC:639–696 — 충돌 profile은 DefaultCollisionProfileName).
+    generateOverlapEvents_ = false;
+    receivesDecals_ = false;
 }
 
 Result<void> EffectComponent::SetSystem(const SoftObjectRef<PlumeSystem>& system,
@@ -209,6 +210,10 @@ EffectComponent::ApplyLoadedSystem(AssetId requested,
 
     data_ = Move(data);
     loadFailed_ = false;
+    // 자산이 정해졌으니 자산의 렌더 덮어쓰기를 컴포넌트 필드에 쓴다(UE SetAsset, NC:4676–4686).
+    ApplyRenderOverrides();
+    // 자산 고정 경계가 바뀌었을 수 있다(SceneBounds의 대체 값 — 컴포넌트 bounds 캐시를 버린다).
+    InvalidateBounds();
     // 선언을 알게 됐으니 객체 slot의 기대 타입·거절을 다시 맞추고 User 포트 override 실행 객체를
     // 새 실행 설정으로 다시 만든다(10.17.4절·9.10.7절 — 활성 전).
     SyncObjectLoads(IsRegistered());
@@ -224,6 +229,12 @@ EffectComponent::ApplyLoadedSystem(AssetId requested,
 }
 
 void EffectComponent::Activate(bool reset) noexcept {
+    // reset 활성은 렌더 경계를 지운다(UE ActivateInternal, NC:1295–1299 — 비활성은 지우지 않는다).
+    if (reset && sceneBounds_.valid) {
+        sceneBounds_ = PlumeBounds{};
+        InvalidateBounds();
+    }
+
     // 1) 자산이 없으면 인스턴스를 지우고 끝낸다(UE NC 1311–1319).
     if (system_.asset.IsNull()) {
         DestroyInstance();
@@ -465,8 +476,12 @@ PlumeSystemInstance* EffectComponent::Instance() const noexcept {
 }
 
 Result<void> EffectComponent::SetRenderingEnabled(bool enabled) noexcept {
-    static_cast<void>(enabled);
-    return Result<void>::Failure(ErrorCode::Unsupported);
+    renderingEnabled = enabled;
+    return Result<void>::Success();
+}
+
+bool EffectComponent::IsRenderingEffective() const noexcept {
+    return renderingEnabled && (canRenderWhileSeeking || !IsSeeking());
 }
 
 Result<void> EffectComponent::SetAllowScalability(bool allow) noexcept {
@@ -546,17 +561,17 @@ uint32 EffectComponent::ComputePhase(bool warn) const noexcept {
 
 bool EffectComponent::IsReadyToStart() const noexcept {
     if (!HasWorld() || !IsRegistered()) {
-        return SceneComponent::IsReadyToStart();
+        return PrimitiveComponent::IsReadyToStart();
     }
 
     const auto* loader = GetWorld().GetSubsystem<ComponentAssetLoader>();
     const bool pending =
         loader != nullptr && loader->IsPending(Handle(), ComponentPlumeSystemAssetSlot);
-    return !pending && SceneComponent::IsReadyToStart();
+    return !pending && PrimitiveComponent::IsReadyToStart();
 }
 
 void EffectComponent::OnStart() noexcept {
-    SceneComponent::OnStart();
+    PrimitiveComponent::OnStart();
     if (autoActivate) {
         Activate(false);
     }
@@ -572,11 +587,11 @@ void EffectComponent::OnDisable() noexcept {
         Deactivate();
     }
 
-    SceneComponent::OnDisable();
+    PrimitiveComponent::OnDisable();
 }
 
 Result<void> EffectComponent::OnRegister() noexcept {
-    if (auto registered = SceneComponent::OnRegister(); !registered) {
+    if (auto registered = PrimitiveComponent::OnRegister(); !registered) {
         return registered;
     }
 
@@ -600,7 +615,7 @@ void EffectComponent::OnUnregister() noexcept {
     awaitingReady_ = false;
     awaitingReset_ = false;
     DestroyEffectActor();
-    SceneComponent::OnUnregister();
+    PrimitiveComponent::OnUnregister();
 }
 
 void EffectComponent::DestroyEffectActor() noexcept {
@@ -1329,9 +1344,6 @@ void EffectComponent::WarnDeferredFields() noexcept {
     };
 
     const Check checks[] = {
-        {!renderingEnabled, DeferredRendering, "renderingEnabled", "PU6"},
-        {maxTimeBeforeForceUpdateTransform != EffectDefaultMaxTimeBeforeForceUpdateTransform,
-         DeferredForceUpdateTransform, "maxTimeBeforeForceUpdateTransform", "PU6"},
         {occlusionQueryMode != EffectOcclusionQueryMode::Default, DeferredOcclusion,
          "occlusionQueryMode", "PU6"},
         {!allowScalability, DeferredScalability, "allowScalability", "PU12"},

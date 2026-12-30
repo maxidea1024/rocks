@@ -2,6 +2,7 @@
 #include "AnimationValueRecord.h"
 
 #include <AnimationGraph/AnimationGraphRole.h>
+#include <AnimationGraph/AnimationNodeKeys.h>
 #include <AnimationGraph/AnimationNodeRegistry.h>
 #include <AnimationGraph/Nodes/AnimationStateTransitionProperties.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
@@ -380,6 +381,7 @@ Result<void> CollectAnimationCallNodes(const nodegraph::GraphDocument& document,
             AnimationGraphCallNode call(allocator);
             call.place = AnimationGraphMemberNode{graph.id, node.id};
             call.isUsed = finder.IsUsed(node.id);
+            call.isLayer = type->key == AnimationLayerNodeKey;
             Result<void> added = ReadCallNode(node, *type, nodes.Names(), allocator, call);
             if (!added && added.Error() != ErrorCode::OutOfMemory) {
                 continue;

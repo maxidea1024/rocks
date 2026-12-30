@@ -106,6 +106,7 @@ bool RenderSceneSubsystem::HasChangedRuntimeTextures(
 
 void RenderSceneSubsystem::RecordTextureUse(TextureUseRecorder& recorder, Primitive& primitive,
                                             ErrorCode& failure) noexcept {
+    NoteIndirectTextures(primitive);
     // 인스턴스와 자세는 알리지 않고 bounds를 바꾼다. 적은 것이 있으면 늘 다시 본다.
     const bool changesQuietly =
         !primitive.textures.user.IsNull() &&
@@ -135,19 +136,29 @@ void RenderSceneSubsystem::ReportTextureUseFailure(ErrorCode failure) noexcept {
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
                                                    Primitive& primitive) noexcept {
-    TextureUserSections sections;
+    NoteIndirectTextures(primitive);
+    // 그리는 메시, 간접 메시, 렌더러가 갖고 있는 앞 간접 메시다. 카드에 찍히는 텍스처도 화면의
+    // 크기만큼 올린다.
+    TextureUserSections sections[3];
+    usize count = 1;
     // 실행 중 만든 메시는 밀도를 재지 않는다.
-    sections.mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
-    sections.materials = primitive.materials.View();
-    sections.drawn = primitive.materialIds.View();
-    return WriteTextureUse(recorder, primitive.component, primitive.kind, sections,
-                           primitive.textures);
+    sections[0].mesh = primitive.sceneMesh ? nullptr : &primitive.mesh;
+    sections[0].materials = primitive.materials.View();
+    sections[0].drawn = primitive.materialIds.View();
+    ForEachIndirectMesh(
+        primitive, [&](const RenderMeshKey& mesh, Span<const SceneMaterialRef> materials) noexcept {
+            sections[count].mesh = &mesh;
+            sections[count].materials = materials;
+            ++count;
+        });
+    return WriteTextureUse(recorder, primitive.component, primitive.kind,
+                           Span<const TextureUserSections>(sections, count), primitive.textures);
 }
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
                                                    ObjectHandle component,
                                                    render::RenderInstanceKind kind,
-                                                   const TextureUserSections& sections,
+                                                   Span<const TextureUserSections> sections,
                                                    TextureUserRecord& record) noexcept {
     TextureUserValues values;
     if (!ReadTextureUser(component, kind, values)) {
@@ -157,7 +168,7 @@ Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
         return Result<void>::Success();
     }
 
-    return WriteTextureUse(recorder, values, Span<const TextureUserSections>(&sections, 1), record);
+    return WriteTextureUse(recorder, values, sections, record);
 }
 
 Result<void> RenderSceneSubsystem::WriteTextureUse(TextureUseRecorder& recorder,
@@ -462,8 +473,8 @@ bool RenderSceneSubsystem::AwaitsPreloadTextures(ObjectHandle component,
     TextureUserSections sections;
     sections.mesh = &preload.mesh;
     sections.materials = preload.materials.View();
-    if (!WriteTextureUse(*recorder, component, render::RenderInstanceKind::SkinnedMesh, sections,
-                         preload.textures)) {
+    if (!WriteTextureUse(*recorder, component, render::RenderInstanceKind::SkinnedMesh,
+                         Span<const TextureUserSections>(&sections, 1), preload.textures)) {
         return false;
     }
 

@@ -2,8 +2,10 @@
 #include "AnimationGraphLogTestSupport.h"
 
 #include <WorldIntegration/Components/AnimationLayerChoice.h>
+#include <WorldIntegration/Components/AnimationLayerState.h>
 #include <WorldIntegration/Components/AnimationMode.h>
 
+#include <Base/Compiler.h>
 #include <Base/InitializerList.h>
 
 // 고른 레이어의 그래프를 로드하는 시험이다(Docs/Design/AnimationGraph 19.8절).
@@ -150,6 +152,36 @@ TEST(SkeletalMeshLayerLoad_Failures) {
     REQUIRE(rig.Choose("Lower", Unknown));
     CHECK(rig.Has("Lower", PoseGraph, false) && rig.IsPlaying() && rig.IsReady());
 }
+
+#if ROCKS_WITH_EDITOR_DATA
+// 편집기에는 로드하지 못한 것도 답한다. 다시 고르면 잊는다.
+TEST(SkeletalMeshLayerLoad_FailuresAreShown) {
+    LayerLoadRig rig;
+    REQUIRE(rig.ready && rig.SpawnHero() && rig.UseGraph() && rig.Settle());
+    const Name upper = rig.N("Upper");
+    const auto stateOf = [&]() noexcept {
+        AnimationLayerState state;
+        CHECK(rig.With(rig.hero, [&](SkeletalMeshComponent& c) noexcept {
+            state = c.DebugAnimationLayer(upper);
+            return true;
+        }));
+        return state;
+    };
+    REQUIRE(rig.Choose("Upper", HeroClip));
+    CHECK(stateOf().placement == AnimationLayerPlacement::Pending);
+    REQUIRE(rig.Settle());
+    CHECK(stateOf().placement == AnimationLayerPlacement::LoadFailed &&
+          stateOf().error != ErrorCode::None);
+    // 매니페스트에 없으면 부탁한 자리에서 안다.
+    REQUIRE(rig.Choose("Upper", Unknown));
+    CHECK(stateOf().placement == AnimationLayerPlacement::LoadFailed);
+    REQUIRE(rig.Choose("Upper", PoseGraph) && rig.Settle() && rig.world->Tick(FrameSeconds));
+    CHECK(stateOf().placement == AnimationLayerPlacement::Playing &&
+          stateOf().playing == FixedId(PoseGraph) && stateOf().error == ErrorCode::None);
+    REQUIRE(rig.Choose("Upper", Unknown) && rig.Choose("Upper", 0));
+    CHECK(stateOf().placement != AnimationLayerPlacement::LoadFailed);
+}
+#endif
 
 // 바꾸거나 되돌린 레이어의 로드 자리는 놓는다.
 TEST(SkeletalMeshLayerLoad_ReleasesSlots) {

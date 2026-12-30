@@ -5,7 +5,9 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "ActorFolderWrite.h"
+#include "ActorLabelText.h"
 
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
@@ -115,8 +117,8 @@ Result<void> FormatFolderName(StringView prefix, uint64 number, usize digits,
 }
 
 // parent에서 겹치지 않는 이름이다. label이 비어 있지 않고 겹치지 않으면 그대로, 겹치면 끝 번호를
-// 올린다. 비면 `NewFolder1`부터다. taken은 이번 조작이 이미 정한 이름이고, leaving은 이번에 지울
-// 폴더다(그 이름은 비는 것으로 본다).
+// 올린다. 길이 상한을 넘으면 앞부분을 줄인다. 비면 `NewFolder1`부터다. taken은 이번 조작이 이미
+// 정한 이름이고, leaving은 이번에 지울 폴더다(그 이름은 비는 것으로 본다).
 Result<void> UniqueFolderName(const ActorFolderTree& tree, const Guid& parent, StringView label,
                               const Guid& ignore, Span<const String> taken,
                               const HashSet<Guid>& leaving, FolderText& out) noexcept {
@@ -155,10 +157,19 @@ Result<void> UniqueFolderName(const ActorFolderTree& tree, const Guid& parent, S
             return made;
         }
 
+        if (out.View().ByteCount() > Actor::MaxLabelBytes) {
+            // 숫자 자리만큼 앞부분을 줄인다(Actor 이름과 같다 — ActorLabelSet::MakeUnique).
+            const usize digits = out.View().ByteCount() - parts.prefix.ByteCount();
+            parts.prefix = detail::CutActorLabel(parts.prefix, Actor::MaxLabelBytes - digits);
+            if (auto made =
+                    FormatFolderName(parts.prefix, parts.number + 1 + attempt, parts.digits, out);
+                !made) {
+                return made;
+            }
+        }
+
         if (isFree(out.View())) {
-            return out.View().ByteCount() <= Actor::MaxLabelBytes
-                       ? Result<void>::Success()
-                       : Result<void>::Failure(ErrorCode::InvalidArgument);
+            return Result<void>::Success();
         }
     }
 
@@ -353,6 +364,159 @@ Result<void> PlanFolderMove(Allocator& allocator, const ActorFolderTree& tree,
     }
 
     return plan.changed.TryPushBack(Move(change));
+}
+
+// folder의 조상 수다.
+uint32 FolderDepth(const ActorFolderTree& tree, const LevelFolder& folder) noexcept {
+    uint32 depth = 0;
+    for (const LevelFolder* at = tree.Find(folder.parent); at != nullptr;
+         at = tree.Find(at->parent)) {
+        ++depth;
+    }
+
+    return depth;
+}
+
+// folders를 중복 없이 부모가 자식보다 먼저 오게 out에 쓴다.
+Result<void> SortFoldersByDepth(Allocator& allocator, const ActorFolderTree& tree,
+                                Span<const Guid> folders, Array<const LevelFolder*>& out) noexcept {
+    HashSet<Guid> seen(allocator);
+    Array<const LevelFolder*> unique(allocator);
+    Array<uint32> depths(allocator);
+    uint32 deepest = 0;
+    for (const Guid& id : folders) {
+        auto added = seen.Add(id);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (added.Value() != InsertOutcome::Inserted) {
+            continue;
+        }
+
+        const LevelFolder* folder = tree.Find(id);
+        const uint32 depth = FolderDepth(tree, *folder);
+        deepest = depth > deepest ? depth : deepest;
+        auto pushed = unique.TryPushBack(folder);
+        if (pushed) {
+            pushed = depths.TryPushBack(depth);
+        }
+
+        if (!pushed) {
+            return pushed;
+        }
+    }
+
+    for (uint32 depth = 0; depth <= deepest; ++depth) {
+        for (usize index = 0; index < unique.Size(); ++index) {
+            if (depths[index] != depth) {
+                continue;
+            }
+
+            if (auto pushed = out.TryPushBack(unique[index]); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// folders의 사본을 plan.added에 더한다. ids는 원래 폴더의 새 id다.
+Result<void> PlanFolderCopies(Allocator& allocator, const ActorFolderTree& tree,
+                              Span<const Guid> folders, HashMap<Guid, Guid>& ids,
+                              FolderPlan& plan) noexcept {
+    Array<const LevelFolder*> ordered(allocator);
+    if (auto sorted = SortFoldersByDepth(allocator, tree, folders, ordered); !sorted) {
+        return sorted;
+    }
+
+    const HashSet<Guid> leaving(allocator);
+    // 부모마다 이번에 쓴 이름이다.
+    HashMap<Guid, Array<String>> taken(allocator);
+    for (const LevelFolder* folder : ordered) {
+        auto id = TryNewGuid();
+        if (!id) {
+            return Result<void>::Failure(id.Error());
+        }
+
+        FolderChange added(allocator);
+        added.id = id.Value();
+        const Guid* parent = ids.Find(folder->parent);
+        added.parent = parent != nullptr ? *parent : folder->parent;
+        Result<void> named = Result<void>::Success();
+        if (parent != nullptr) {
+            // 새 부모 안에는 원래 부모 안의 것만 들어가므로 이름이 겹치지 않는다.
+            named = added.label.TryAssign(folder->label.View());
+        } else {
+            auto used = taken.FindOrAddWith(folder->parent, [&allocator]() noexcept {
+                return Result<Array<String>>::Success(Array<String>(allocator));
+            });
+            if (!used) {
+                return Result<void>::Failure(used.Error());
+            }
+
+            Array<String>& names = *used.Value().value;
+            FolderText name(allocator);
+            named = UniqueFolderName(tree, folder->parent, folder->label.View(), {}, names.View(),
+                                     leaving, name);
+            if (named) {
+                named = added.label.TryAssign(name.View());
+            }
+
+            String kept(allocator);
+            if (named) {
+                named = kept.TryAssign(name.View());
+            }
+
+            if (named) {
+                named = names.TryPushBack(Move(kept));
+            }
+        }
+
+        if (!named) {
+            return named;
+        }
+
+        if (auto mapped = ids.Insert(folder->id, id.Value()); !mapped) {
+            return Result<void>::Failure(mapped.Error());
+        }
+
+        if (auto pushed = plan.added.TryPushBack(Move(added)); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// copies 가운데 복제한 폴더에 든 것을 새 폴더로 옮기는 바뀜을 plan에 더한다.
+Result<void> PlanCopiedActors(const ActorFolderTarget& target, Span<const ObjectHandle> copies,
+                              const HashMap<Guid, Guid>& ids, FolderPlan& plan) noexcept {
+    World& world = *target.world;
+    const ObjectHandle level = FolderLevel(target);
+    for (const ObjectHandle copy : copies) {
+        Guid folder;
+        auto owner = world.With<Actor>(copy, [&folder](Actor& value) noexcept {
+            folder = value.FolderId();
+            return value.GetLevel();
+        });
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        // 폴더 id는 레벨 안에서만 뜻이 있다. 붙어 있으면 부모의 폴더를 따른다(STD291).
+        const Guid* moved = owner.Value() == level ? ids.Find(folder) : nullptr;
+        if (moved == nullptr || !AttachParentActor(world, copy).IsNull()) {
+            continue;
+        }
+
+        if (auto planned = PlanActorTree(world, copy, *moved, plan); !planned) {
+            return planned;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 범위를 열어 계획을 쓰고 닫는다.
@@ -671,6 +835,66 @@ CommandResult ActorFolders::MoveTo(const ActorFolderTarget& target, uint64 revis
 
     return FinishCommandScope(*target.commands, target.document->Id(), begun.transactionId, last,
                               "move to the folder");
+}
+
+CommandResult ActorFolders::Duplicate(const ActorFolderTarget& target, uint64 revision,
+                                      Span<const Guid> folders, Span<const ObjectHandle> copies,
+                                      Array<Guid>& created) noexcept {
+    created.Clear();
+    if (!target.IsValid()) {
+        return FolderRejected(target, CommandIssue::UnknownDocument);
+    }
+
+    if (folders.IsEmpty()) {
+        return FolderRejected(target, CommandIssue::NoTargets);
+    }
+
+    Allocator& allocator = *target.allocator;
+    ActorFolderTree tree(allocator);
+    if (auto read = tree.Read(*target.world, target.level); !read) {
+        return FolderFailed(target, read.Error());
+    }
+
+    for (const Guid& folder : folders) {
+        if (tree.Find(folder) == nullptr) {
+            return FolderRejected(target, CommandIssue::InvalidTarget);
+        }
+    }
+
+    FolderPlan plan(allocator);
+    HashMap<Guid, Guid> ids(allocator);
+    Result<void> planned = PlanFolderCopies(allocator, tree, folders, ids, plan);
+    if (planned) {
+        planned = PlanCopiedActors(target, copies, ids, plan);
+    }
+
+    Array<Guid> made(allocator);
+    for (usize index = 0; planned && index < folders.Size(); ++index) {
+        planned = made.TryPushBack(*ids.Find(folders[index]));
+    }
+
+    if (!planned) {
+        return FolderFailed(target, planned.Error());
+    }
+
+    // 폴더 수 상한은 쓰기 전에 본다(기록 없이 거부).
+    auto stored = target.world->With<Level>(
+        FolderLevel(target), [](Level& value) noexcept { return value.Folders().Size(); });
+    if (!stored) {
+        return FolderFailed(target, stored.Error());
+    }
+
+    if (stored.Value() + plan.added.Size() > MaxLevelFolders) {
+        return FolderRejected(target, CommandIssue::InvalidValue, ErrorCode::CapacityExceeded);
+    }
+
+    const CommandResult result =
+        RunPlan(target, revision, DuplicateTitle, plan, "duplicate the folders");
+    if (result.IsSuccess()) {
+        created = Move(made);
+    }
+
+    return result;
 }
 
 CommandResult ActorFolders::SetCurrent(const ActorFolderTarget& target, uint64 revision,

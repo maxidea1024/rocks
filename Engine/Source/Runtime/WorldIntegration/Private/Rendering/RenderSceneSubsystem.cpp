@@ -126,6 +126,117 @@ BuildVirtualTextureDesc(FrameArena& arena, const PrimitiveComponent& component) 
     return Built::Success(desc);
 }
 
+// 메시와 입자 행이 함께 쓰는 PrimitiveComponent 행 값이다(Plume 10.18.3절). distances에는 그리기
+// 거리·투명 정렬을 채운다. 정적 조명 플래그와 메시 몫(WPO·뒷면·거리장 bias)은 부르는 쪽이 더한다.
+// 인스턴스 플래그(Renderer 26.3·26.7절)의 setter는 render state를 다시 만든다.
+void ReadPrimitiveRowValues(const PrimitiveComponent& component, Mat4d& matrix, Vec3d& location,
+                            Color& wireframeColor, render::RenderCustomDepthDesc& customDepth,
+                            render::RenderInstanceDesc& distances, uint32& flags) noexcept {
+    matrix = component.WorldMatrix();
+    location = component.ActorLocationForSceneProxy();
+    // 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor)이다.
+    wireframeColor = component.WireframeColorForSceneProxy();
+    distances.maxDrawDistance = component.EffectiveMaxDrawDistance();
+    distances.minDrawDistance = component.MinDrawDistance();
+    // 투명 정렬(UE TranslucencySortPriority·TranslucencySortDistanceOffset)이다. setter가 render
+    // state를 다시 만들어 늘 추가로 실린다.
+    distances.translucencySortPriority = component.TranslucencySortPriority();
+    distances.translucencySortDistanceOffset = component.TranslucencySortDistanceOffset();
+    // custom depth(Renderer 51.9.5절 PP6b)다.
+    customDepth.enabled = component.RendersCustomDepth();
+    customDepth.stencilValue = static_cast<uint8>(component.CustomDepthStencilValue());
+    customDepth.stencilMask =
+        static_cast<render::RenderStencilMask>(component.CustomDepthStencilWriteMask());
+    // 동적 그림자 caster는 UE 프록시처럼 castShadow && castDynamicShadow이고 숨었으면
+    // castHiddenShadow일 때만이다(숨은 caster는 Visible 없이 그림자만 그린다).
+    const bool visible = component.IsVisible();
+    if (visible) {
+        flags |= render::RenderInstanceVisible;
+    }
+
+    if (component.CastsShadow() && component.CastsDynamicShadow() &&
+        (visible || component.CastsHiddenShadow())) {
+        flags |= render::RenderInstanceCastShadow;
+    }
+
+    if (component.Mobility() == ComponentMobility::Movable) {
+        flags |= render::RenderInstanceMovable;
+    }
+
+    // decal 수신(Renderer 30.5절 RS7d0 — UE bReceivesDecals, 기본 받음)이다.
+    if (!component.ReceivesDecals()) {
+        flags |= render::RenderInstanceNoDecals;
+    }
+
+    // contact shadow 시전(Renderer 34.2절 RS10e1 — UE bCastContactShadow, 기본 참)이다.
+    if (!component.CastsContactShadow()) {
+        flags |= render::RenderInstanceNoContactShadow;
+    }
+
+    // holdout(Renderer 46.5절 HO2 — UE bHoldout, 기본 끔)이다.
+    if (component.IsHoldout()) {
+        flags |= render::RenderInstanceAlphaHoldout;
+    }
+
+    // 볼륨 반투명 그림자 시전(Renderer 52.12절 TLV6c — UE PrimitiveSceneProxy.cpp:363
+    // bCastDynamicShadow ∧ CastShadow ∧ bCastVolumetricTranslucentShadow)이다.
+    if (component.CastsShadow() && component.CastsDynamicShadow() &&
+        component.CastsVolumetricTranslucentShadow()) {
+        flags |= render::RenderInstanceCastVolumetricTranslucentShadow;
+    }
+
+    if (!component.IsSelectable()) {
+        flags |= render::RenderInstanceEditorUnpickable;
+    }
+
+    // 주 pass·반사 capture·실시간 하늘 capture 표시(Renderer 53.2절 FU2 — 기본 참)다.
+    if (!component.RendersInMainPass()) {
+        flags |= render::RenderInstanceNoMainPass;
+    }
+
+    if (!component.IsVisibleInReflectionCaptures()) {
+        flags |= render::RenderInstanceNoReflectionCapture;
+    }
+
+    if (!component.IsVisibleInRealTimeSkyCaptures()) {
+        flags |= render::RenderInstanceNoRealTimeSkyCapture;
+    }
+
+    if (!component.IsVisibleInRayTracing()) {
+        flags |= render::RenderInstanceNoRayTracing;
+    }
+
+    // 양면 시전·물체별 그림자·자기 전용 그림자(Renderer 53.3절 FU3 — 기본 끔)다.
+    if (component.CastsShadowAsTwoSided()) {
+        flags |= render::RenderInstanceCastShadowTwoSided;
+    }
+
+    if (component.CastsInsetShadow()) {
+        flags |= render::RenderInstanceCastInsetShadow;
+    }
+
+    if (component.IsSelfShadowOnly()) {
+        flags |= render::RenderInstanceSelfShadowOnly;
+    }
+
+    // 거리장 장면·동적 간접 조명(Renderer 37.5b절 RD2a — 앞 둘은 기본 참)이다.
+    if (!component.AffectsDistanceFieldLighting()) {
+        flags |= render::RenderInstanceNoDistanceField;
+    }
+
+    if (!component.AffectsDynamicIndirectLighting()) {
+        flags |= render::RenderInstanceNoDynamicIndirect;
+    }
+
+    if (component.AffectsIndirectLightingWhileHidden()) {
+        flags |= render::RenderInstanceIndirectWhileHidden;
+    }
+
+    if (component.IsEmissiveLightSource()) {
+        flags |= render::RenderInstanceEmissiveLightSource;
+    }
+}
+
 bool SameSections(Span<const uint32> left, Span<const uint32> right) noexcept {
     if (left.Size() != right.Size()) {
         return false;
@@ -147,18 +258,19 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       runtimeMaterials_(allocator, &renderTargets_.Store()), postProcessAssets_(allocator),
       staticLighting_(allocator), primitives_(allocator), clothScratch_(allocator),
       freePrimitives_(allocator), heldInstances_(allocator), releasedMeshes_(allocator),
-      releasedMaterials_(allocator), instanceGenerations_(allocator),
-      instancePrimitives_(allocator), freeInstances_(allocator), removes_(allocator),
-      sparseVolumeTextureRequests_(allocator), streamingViews_(allocator), lodViews_(allocator),
-      lodViewIds_(allocator), lodViewsKept_(allocator), textureViewpoints_(allocator),
-      measuredMeshes_(allocator), textureUses_(allocator), meshLods_(allocator),
-      lodPreloads_(allocator), polyteBlockers_(allocator), lodMembers_(allocator),
-      lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
-      freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
-      localFogVolumeRemoves_(allocator), heterogeneousVolumeRemoves_(allocator),
-      visualizers_(allocator), freeVisualizers_(allocator), visualizerLines_(allocator),
-      visualizerForegroundLines_(allocator), visualizerPoints_(allocator),
-      visualizerTriangles_(allocator), visualizerSprites_(allocator),
+      releasedMaterials_(allocator), releasedTextures_(allocator),
+      releasedParticleMaterials_(allocator), particleRows_(allocator),
+      instanceGenerations_(allocator), instancePrimitives_(allocator), freeInstances_(allocator),
+      removes_(allocator), sparseVolumeTextureRequests_(allocator), streamingViews_(allocator),
+      lodViews_(allocator), lodViewIds_(allocator), lodViewsKept_(allocator),
+      textureViewpoints_(allocator), measuredMeshes_(allocator), textureUses_(allocator),
+      meshLods_(allocator), lodPreloads_(allocator), polyteBlockers_(allocator),
+      lodMembers_(allocator), lights_(allocator), freeLights_(allocator),
+      lightIdGenerations_(allocator), freeLightIds_(allocator), lightRemoves_(allocator),
+      captureRemoves_(allocator), localFogVolumeRemoves_(allocator),
+      heterogeneousVolumeRemoves_(allocator), visualizers_(allocator), freeVisualizers_(allocator),
+      visualizerLines_(allocator), visualizerForegroundLines_(allocator),
+      visualizerPoints_(allocator), visualizerTriangles_(allocator), visualizerSprites_(allocator),
       visualizerShapeLines_(allocator), visualizerPickFrames_(allocator),
       visualizerBuiltComponents_(allocator), editorSelections_(allocator),
       editorOutlines_(allocator), editorSections_(allocator), stationaryLightOverlap_(allocator),
@@ -167,7 +279,7 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       terrainEditorDisplays_(allocator), terrainPolyteLinks_(allocator),
       terrainGrassMaps_(allocator), virtualTextureVolumes_(allocator),
       virtualTextureVolumeComponents_(allocator), virtualTextureLods_(allocator),
-      decalRemoves_(allocator) {
+      indirectMeshes_(allocator), decalRemoves_(allocator) {
 }
 
 RenderSceneSubsystem::~RenderSceneSubsystem() noexcept = default;
@@ -268,13 +380,18 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
     if (connection_ != nullptr) {
         // 남은 프리미티브의 사용을 놓고 연결에서 뗀다(장면 제거는 연결이 다음 프레임에 알린다).
-        for (Primitive& primitive : primitives_) {
+        for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {
+            Primitive& primitive = primitives_[index];
             if (primitive.state != PrimitiveState::Free) {
                 ReleaseUses(primitive);
                 ReleaseVirtualTextureLods(primitive);
+                ReleaseParticleRow(index);
+                ReleaseIndirectMesh(primitive);
                 primitive.state = PrimitiveState::Free;
             }
         }
+
+        particleRows_.Clear();
 
         ClearMeshLods();
         // 다음 연결은 자기 view로 고른다.
@@ -472,12 +589,19 @@ Result<uint32> RenderSceneSubsystem::AllocatePrimitive(ObjectHandle component,
 void RenderSceneSubsystem::FreePrimitive(uint32 index) noexcept {
     ReleaseUses(primitives_[index]);
     ReleaseVirtualTextureLods(primitives_[index]);
+    ReleaseParticleRow(index);
+    ReleaseIndirectMesh(primitives_[index]);
     primitives_[index].state = PrimitiveState::Free;
     primitives_[index].superseded = false;
     (void)freePrimitives_.TryPushBack(index);
 }
 
 void RenderSceneSubsystem::FreeInstance(Primitive& primitive) noexcept {
+    // 아직 받지 않았거나 다른 프리미티브에 물려주었다.
+    if (primitive.instance.slot.IsNull()) {
+        return;
+    }
+
     // 인스턴스 index는 바로 다시 쓴다(렌더러는 제거를 추가보다 먼저 적용한다 — 23.4절).
     (void)freeInstances_.TryPushBack(primitive.instance.slot.index);
     primitive.instance = render::RenderInstanceId{};
@@ -542,9 +666,7 @@ RenderSceneSubsystem::Primitive* RenderSceneSubsystem::Find(RenderPrimitiveId pr
     }
 
     Primitive& entry = primitives_[primitive.slot.index];
-    const bool owned = entry.state == PrimitiveState::Pending ||
-                       (entry.state == PrimitiveState::Live && !entry.superseded);
-    return owned && entry.generation == primitive.slot.generation ? &entry : nullptr;
+    return entry.IsOwned() && entry.generation == primitive.slot.generation ? &entry : nullptr;
 }
 
 void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
@@ -553,8 +675,22 @@ void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
         return;
     }
 
-    if (connection_ != nullptr && connection_->IsBuildOpen()) {
+    // 공급자 안(BuildFrame이 아직 끝나지 않음)의 제거도 막는다 — 이번 packet에 실린 추가가
+    // 렌더러에 남는다(Plume 10.18.3절).
+    if (buildingParticles_ || (connection_ != nullptr && connection_->IsBuildOpen())) {
         Log::Fatal(LogRenderScene, "A render primitive was removed between BuildFrame and Commit");
+    }
+
+    // 입자 행은 대신할 것을 기다리지 않는다(다시 만든 행은 새 행이고, 묶음이 지운 행을 가리키지
+    // 않게 바로 뺀다 — Plume 10.18.3절).
+    if (primitive->kind == render::RenderInstanceKind::Particles) {
+        if (primitive->state == PrimitiveState::Live) {
+            DropInstance(id.slot.index);
+        } else {
+            FreePrimitive(id.slot.index);
+        }
+
+        return;
     }
 
     if (primitive->state == PrimitiveState::Live && primitive->IsDrawn()) {
@@ -612,6 +748,15 @@ void RenderSceneSubsystem::SetEditorSelection(ObjectHandle component,
             next.group = actor;
         }
     }
+
+#if ROCKS_WITH_EDITOR_DATA
+    if (world_ != nullptr &&
+        !world_->With<SceneComponent>(component, [](SceneComponent&) noexcept {})) {
+        (void)world_->With<Component>(component, [&next](const Component& value) noexcept {
+            next.drawsLines = value.HasEditorSelectionLines();
+        });
+    }
+#endif
 
     // 번호는 여기서 정하지 않는다. 선택이 한꺼번에 바뀌는 도중에는 곧 빌 번호를
     // 모른다(BuildChanges).
@@ -723,6 +868,19 @@ uint32 RenderSceneSubsystem::EditorSections::StateOf(uint32 meshLod, usize secti
     return state;
 }
 
+uint64 RenderSceneSubsystem::EditorSections::HiddenRevisionFor(uint32 meshLod) const noexcept {
+    const bool numbered = lod < 0 || static_cast<uint32>(lod) == meshLod;
+    const bool hides =
+        isolatedMaterial >= 0 || (numbered && (isolatedSection >= 0 || !hiddenSections.IsEmpty()));
+    return hides ? hiddenRevision : 0;
+}
+
+bool RenderSceneSubsystem::EditorSections::HidesSameAs(const EditorSections& other) const noexcept {
+    return lod == other.lod && isolatedSection == other.isolatedSection &&
+           isolatedMaterial == other.isolatedMaterial &&
+           SameSections(hiddenSections.View(), other.hiddenSections.View());
+}
+
 const RenderSceneSubsystem::EditorSections*
 RenderSceneSubsystem::EditorSectionsOf(ObjectHandle component) const noexcept {
     return editorSections_.IsEmpty() ? nullptr : editorSections_.Find(component);
@@ -774,6 +932,8 @@ void RenderSceneSubsystem::SetEditorSections(ObjectHandle component,
     const bool highlights = next.HasHighlight();
     next.revision = selectionSerial_ + 1;
     auto stored = next.hiddenSections.TryAppend(view.hiddenSections);
+    next.hiddenRevision =
+        found != nullptr && next.HidesSameAs(*found) ? found->hiddenRevision : next.revision;
     if (stored && highlights && !hadHighlight) {
         stored = editorOutlines_.AddUser(component);
     }
@@ -807,19 +967,19 @@ void RenderSceneSubsystem::SetEditorSections(ObjectHandle component,
     ++selectionSerial_;
 }
 
-Result<Span<const uint8>>
-RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const Primitive& primitive,
-                                         const EditorSections* sections) const noexcept {
+Result<Span<const uint8>> RenderSceneSubsystem::BuildSectionStates(FrameArena& arena,
+                                                                   const SceneMesh* runtimeMesh,
+                                                                   const RenderMeshKey& mesh,
+                                                                   const EditorSections* sections,
+                                                                   uint8 mask) const noexcept {
     using States = Result<Span<const uint8>>;
-    const SceneMesh* const runtimeMesh = primitive.sceneMesh.Get();
     MeshRenderInfo info;
     usize count = 0;
     if (runtimeMesh != nullptr) {
         const bool allVisible = runtimeMesh->VisibilityRevision() == 0;
         count = sections == nullptr && allVisible ? 0 : runtimeMesh->SectionCount();
-    } else if (sections != nullptr && connection_ != nullptr &&
-               connection_->FindMesh(primitive.mesh, info)) {
-        // Live 프리미티브는 메시를 잡고 있어 늘 찾는다(못 찾으면 상태 없이 보낸다).
+    } else if (sections != nullptr && connection_ != nullptr && connection_->FindMesh(mesh, info)) {
+        // 보내는 메시는 사용자를 잡고 있어 늘 찾는다(못 찾으면 상태 없이 보낸다).
         count = info.sectionMaterialIndices.Size();
     }
 
@@ -837,14 +997,13 @@ RenderSceneSubsystem::BuildSectionStates(FrameArena& arena, const Primitive& pri
         // 실행 중 메시는 섹션 번호가 곧 슬롯이다.
         const usize slot =
             runtimeMesh != nullptr ? section : usize{info.sectionMaterialIndices[section]};
-        uint32 state =
-            sections != nullptr ? sections->StateOf(primitive.mesh.lod, section, slot) : 0u;
+        uint32 state = sections != nullptr ? sections->StateOf(mesh.lod, section, slot) : 0u;
         if (runtimeMesh != nullptr &&
             !runtimeMesh->IsSectionVisible(static_cast<uint32>(section))) {
             state |= render::RenderSectionHidden;
         }
 
-        states.Value()[section] = static_cast<uint8>(state);
+        states.Value()[section] = static_cast<uint8>(state & mask);
         used |= states.Value()[section];
     }
 
@@ -888,6 +1047,15 @@ Optional<uint32>
 RenderSceneSubsystem::FindInstanceLod(render::RenderInstanceId instance) const noexcept {
     const Primitive* found = FindInstance(instance);
     return found != nullptr ? Optional<uint32>(found->mesh.lod) : NullOpt;
+}
+
+Optional<uint32>
+RenderSceneSubsystem::FindPickedInstanceLod(uint64 frame,
+                                            render::RenderInstanceId instance) const noexcept {
+    const VisualizerPickFrame* noted = FindPickFrame(frame);
+    const Primitive* found = noted != nullptr ? FindInstance(instance) : nullptr;
+    return found != nullptr && found->meshBuild <= noted->build ? Optional<uint32>(found->mesh.lod)
+                                                                : NullOpt;
 }
 
 Optional<ObjectHandle>
@@ -950,6 +1118,8 @@ void RenderSceneSubsystem::MarkLodDirty(RenderPrimitiveId id) noexcept {
 }
 
 void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
+    // 렌더러는 기다리는 요청의 메시와 머티리얼을 쥐고 있다. 놓기 전에 거둔다.
+    primitive.meshPrepare.Cancel();
     if (connection_ == nullptr) {
         return;
     }
@@ -987,13 +1157,24 @@ void RenderSceneSubsystem::FlushReleasedUses() noexcept {
         connection_->UnuseMaterial(material, MaterialUserKind::Measured);
     }
 
+    for (const SceneMaterialRef& material : releasedParticleMaterials_) {
+        connection_->UnuseMaterial(material, MaterialUserKind::Unmeasured);
+    }
+
     for (const RenderMeshKey& mesh : releasedMeshes_) {
         connection_->UnuseMesh(mesh);
     }
 
+    for (const AssetId texture : releasedTextures_) {
+        connection_->UnuseTexture(texture);
+    }
+
     releasedMaterials_.Clear();
+    releasedParticleMaterials_.Clear();
     releasedMeshes_.Clear();
+    releasedTextures_.Clear();
     virtualTextureLods_.Flush(*connection_);
+    indirectMeshes_.Flush(*connection_);
 }
 
 bool RenderSceneSubsystem::AwaitsMeshLoad(ObjectHandle component) const noexcept {
@@ -1007,11 +1188,14 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     const bool lodOnly = reason == RestartReason::LodChanged &&
                          (primitives_[index].IsDrawn() || primitives_[index].canRestorePredecessor);
     const bool clothReported = primitives_[index].clothInvalidReported;
-    // LOD만 바뀐 물체는 가상 텍스처의 그림이 같다. 새 인스턴스도 같은 목록을 쓴다.
+    // LOD만 바뀐 물체는 가상 텍스처의 그림과 간접 메시가 같다. 새 인스턴스도 같은 것을 쓴다.
     const uint32 virtualTextureLods =
         reason == RestartReason::LodChanged
             ? virtualTextureLods_.AddUser(primitives_[index].virtualTextureLods)
             : VirtualTextureLodLists::None;
+    const uint32 indirectMesh = reason == RestartReason::LodChanged
+                                    ? indirectMeshes_.AddUser(primitives_[index].indirectMesh)
+                                    : VirtualTextureLodLists::None;
     const uint32 generation = primitives_[index].generation;
     const ObjectHandle component = primitives_[index].component;
     const render::RenderInstanceKind kind = primitives_[index].kind;
@@ -1035,11 +1219,13 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
             FreeInstance(primitives_[index]);
             ReleaseUses(primitives_[index]);
             ReleaseVirtualTextureLods(primitives_[index]);
+            ReleaseIndirectMesh(primitives_[index]);
         }
     } else {
         FreeInstance(primitives_[index]);
         ReleaseUses(primitives_[index]);
         ReleaseVirtualTextureLods(primitives_[index]);
+        ReleaseIndirectMesh(primitives_[index]);
     }
 
     Primitive& primitive = primitives_[index];
@@ -1052,6 +1238,7 @@ void RenderSceneSubsystem::RestartPrimitive(uint32 index, RestartReason reason) 
     primitive.canRestorePredecessor = lodOnly;
     primitive.clothInvalidReported = clothReported;
     primitive.virtualTextureLods = virtualTextureLods;
+    primitive.indirectMesh = indirectMesh;
 }
 
 void RenderSceneSubsystem::RestartIfLodChanged(uint32 index) noexcept {
@@ -1106,6 +1293,7 @@ void RenderSceneSubsystem::RestorePredecessor(Primitive& primitive) noexcept {
     const uint32 drawnGeneration = drawn.generation;
     ReleaseUses(primitive);
     ReleaseVirtualTextureLods(primitive);
+    ReleaseIndirectMesh(primitive);
     primitive = Move(drawn);
     primitive.generation = generation;
     primitive.superseded = false;
@@ -1121,7 +1309,8 @@ void RenderSceneSubsystem::RestorePredecessor(Primitive& primitive) noexcept {
 }
 
 bool RenderSceneSubsystem::IsSendable(const Primitive& primitive) const noexcept {
-    if (connection_ == nullptr) {
+    // 입자 행은 메시·머티리얼을 기다리지 않는다(묶음 머티리얼은 프레임마다 공급자가 본다).
+    if (connection_ == nullptr || primitive.kind == render::RenderInstanceKind::Particles) {
         return true;
     }
 
@@ -1248,16 +1437,35 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
                                            HasChangedRuntimeTextures(primitive.materials.View());
         }
 
+        if (Primitive& primitive = primitives_[index]; changedRuntimeMaterials_ != nullptr) {
+            ForEachIndirectMesh(primitive, [&](const RenderMeshKey&,
+                                               Span<const SceneMaterialRef> materials) noexcept {
+                primitive.textures.usesDirty =
+                    primitive.textures.usesDirty || HasChangedRuntimeTextures(materials);
+            });
+        }
+
         // LOD가 바뀌면 새 LOD 메시로 다시 기다린다(38.5d절 RS12d2 — 새 인스턴스의 첫 pose는
         // teleport). 그동안 옛 LOD를 그린다.
-        if (primitives_[index].state == PrimitiveState::Live && !primitives_[index].superseded) {
+        if (primitives_[index].IsOwned() && primitives_[index].state != PrimitiveState::Pending) {
             RestartIfLodChanged(index);
         }
 
         if (primitives_[index].state == PrimitiveState::Pending) {
+            // 입자 행은 id만 기다린다(AddParticlePrimitive가 받지 못했다).
+            if (primitives_[index].kind == render::RenderInstanceKind::Particles) {
+                (void)AssignInstance(primitives_[index]);
+                continue;
+            }
+
             PreparePrimitive(primitives_[index]);
         }
     }
+
+    // 입자 행의 묶음 머티리얼 상태다(실패는 칸마다 Warning 한 번).
+    particleRows_.ForEach([this](const uint32& index, ParticleRow& row) noexcept {
+        PrepareParticleMaterials(row, primitives_[index].component);
+    });
 
     // 구운 조명의 답이 달라졌거나 컴포넌트가 움직였으면(에디터에서 옮긴 물체는 라이트맵을 잃는다)
     // 다시 묻는다. LOD를 먼저 봐야 옛 LOD로 남은 인스턴스도 이번에 함께 바뀐다. 텍스처를 쓰는
@@ -1277,6 +1485,11 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
             UpdateLighting(index);
         }
 
+        // 행을 물려받을 것도 텍스처를 다 기다렸다. 바꿀 때까지 내려가지 않게 적는다.
+        if (recorder != nullptr && primitive.state == PrimitiveState::Swapping) {
+            RecordTextureUse(*recorder, primitives_[index], textureFailure);
+        }
+
         if (recorder != nullptr && primitive.state == PrimitiveState::Live) {
             Primitive& used = primitives_[index];
             RecordTextureUse(*recorder, used, textureFailure);
@@ -1287,6 +1500,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         }
     }
 
+    SettleMeshSwaps();
     FlushReleasedUses();
 
     // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
@@ -1351,9 +1565,14 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
         if (primitive.state == PrimitiveState::Live && !primitive.superseded &&
             HasRecoveredSection(primitive, swap)) {
             RestartPrimitive(index, RestartReason::MaterialRecovered);
+        } else if (primitive.state == PrimitiveState::Swapping &&
+                   HasRecoveredSection(primitive, swap)) {
+            // 아직 보내지 않았다. 머티리얼을 다시 잡고 이어서 행을 물려받는다.
+            RestartPrimitive(index, RestartReason::LodChanged);
         }
 
         NoteVirtualTextureLodsRefreshed(primitives_[index], swap);
+        NoteIndirectMeshRefreshed(primitives_[index], swap);
     }
 
     // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 다시 시작한 것도 옛 모습이 남아 있는 동안 센다.
@@ -1374,11 +1593,29 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
                 break;
             }
         }
+
+        ForEachIndirectMesh(
+            primitive, [&](const RenderMeshKey&, Span<const SceneMaterialRef> materials) noexcept {
+                for (const SceneMaterialRef& material : materials) {
+                    const AssetId drawn =
+                        material.IsNull() ? EngineDefaultSurfaceMaterialId : material.asset;
+                    primitive.textures.usesDirty = primitive.textures.usesDirty ||
+                                                   listed(swap.materials, drawn) ||
+                                                   listed(swap.refilledMaterials, drawn);
+                }
+            });
     }
 
     // 미리 올려 둔 LOD는 적으므로 가리지 않고 다시 적는다.
-    lodPreloads_.ForEach([](const ObjectHandle&, SkinnedLodPreload& preload) noexcept {
+    lodPreloads_.ForEach([&](const ObjectHandle&, SkinnedLodPreload& preload) noexcept {
         preload.textures.usesDirty = true;
+        for (const SceneMaterialRef& material : preload.materials) {
+            // 살아났거나 고친 머티리얼로 새로 준비한다.
+            if (!material.IsNull() && listed(swap.materials, LoggedMaterialAsset(material))) {
+                preload.meshPrepare.Cancel();
+                break;
+            }
+        }
     });
     RefreshFailedTerrain(swap);
     for (Light& light : lights_) {
@@ -1682,6 +1919,11 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         return;
     }
 
+    if (CanSwapMesh(primitive)) {
+        StartMeshSwap(primitive);
+        return;
+    }
+
     (void)AssignInstance(primitive);
 }
 
@@ -1823,6 +2065,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return Result<void>::Success();
     }
 
+    ++changesBuilt_;
     // 새 인스턴스를 이번에 보내는 것마다 대신하던 옛 인스턴스의 제거를 함께 싣는다.
     for (Primitive& primitive : primitives_) {
         primitive.removeInFlight = false;
@@ -1837,6 +2080,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         }
     }
 
+    const usize swapCount = MarkMeshSwaps();
     usize addCount = 0;
     usize moveCount = 0;
     for (const Primitive& primitive : primitives_) {
@@ -1850,8 +2094,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     auto adds = arena.TryNewArray<render::RenderInstanceAdd>(addCount);
     auto moves = arena.TryNewArray<render::RenderInstanceTransform>(moveCount);
-    if (!adds || !moves) {
-        return Result<void>::Failure(!adds ? adds.Error() : moves.Error());
+    auto swaps = arena.TryNewArray<render::RenderInstanceMeshUpdate>(swapCount);
+    if (!adds || !moves || !swaps) {
+        return Result<void>::Failure(!adds ? adds.Error() : !moves ? moves.Error() : swaps.Error());
     }
 
     // 선택 표시나 섹션 값이 바뀌었으면(49.5절 SP-RN2b·49.10절 SP-RN2d) 보낸 인스턴스마다 다시 보고
@@ -1886,9 +2131,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     usize add = 0;
     usize move = 0;
+    usize meshSwap = 0;
     usize skinnedCount = 0;
     for (const Primitive& primitive : primitives_) {
-        skinnedCount += primitive.state == PrimitiveState::Live &&
+        skinnedCount += (primitive.state == PrimitiveState::Live || primitive.swapInFlight) &&
                                 primitive.kind == render::RenderInstanceKind::SkinnedMesh
                             ? 1u
                             : 0u;
@@ -1908,29 +2154,36 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     usize pose = 0;
     usize cloth = 0;
     for (Primitive& primitive : primitives_) {
-        if (primitive.state != PrimitiveState::Live || primitive.removeInFlight) {
+        const bool needsSwap = primitive.swapInFlight;
+        if ((primitive.state != PrimitiveState::Live && !needsSwap) || primitive.removeInFlight) {
             continue;
         }
 
         // 메시·머티리얼 추가가 렌더러에 갔거나 이번 packet에 실린 인스턴스만 추가한다(방어 — 리뷰).
-        const bool needsAdd = !primitive.addSent && IsSendable(primitive);
+        const bool needsAdd = !needsSwap && !primitive.addSent && IsSendable(primitive);
+        // 행을 물려주는 것은 이동과 곡선만 싣는다. 플래그와 섹션 상태는 교체가 새 값으로 싣는다.
+        const bool sendsValues = primitive.addSent && !primitive.swapOutInFlight;
         Span<const uint8> sectionStates;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
-        const bool meshSectionsChanged = primitive.addSent && primitive.HasNewVisibility();
+        const bool meshSectionsChanged = sendsValues && primitive.HasNewVisibility();
         const bool readsEditor =
-            needsAdd || meshSectionsChanged || (selectionScan && primitive.addSent);
+            needsAdd || needsSwap || meshSectionsChanged || (selectionScan && sendsValues);
+        // 입자 행은 섹션이 없다.
         const EditorSections* sections =
-            readsEditor ? EditorSectionsOf(primitive.component) : nullptr;
+            readsEditor && primitive.kind != render::RenderInstanceKind::Particles
+                ? EditorSectionsOf(primitive.component)
+                : nullptr;
         const uint32 selection = readsEditor ? EditorSelectionFlagsOf(primitive.component, sections)
                                              : primitive.selectionSent;
         const bool needsFlags =
-            primitive.addSent && (singleSampleScan || selection != primitive.selectionSent);
+            sendsValues && (singleSampleScan || selection != primitive.selectionSent);
         const uint64 sectionRevision = sections != nullptr ? sections->revision : 0;
         const bool needsSections =
             meshSectionsChanged ||
-            (primitive.addSent && readsEditor && sectionRevision != primitive.sectionRevisionSent);
-        if (needsAdd || needsSections) {
-            auto states = BuildSectionStates(arena, primitive, sections);
+            (sendsValues && readsEditor && sectionRevision != primitive.sectionRevisionSent);
+        if (needsAdd || needsSwap || needsSections) {
+            auto states = BuildSectionStates(arena, primitive.sceneMesh.Get(), primitive.mesh,
+                                             sections, render::RenderSectionStateMask);
             if (!states) {
                 return Result<void>::Failure(states.Error());
             }
@@ -1949,8 +2202,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
         // skinned pose(38.5d절 RS12d2): 추가가 갔거나 이번에 실리는 인스턴스에 새 skinning frame만
         // 싣는다(pose 목록은 PathTracing 누적을 지운다 — 38.5b절).
+        // 메시를 바꾸는 행에는 새 메시의 것만 싣는다.
         if (primitive.kind == render::RenderInstanceKind::SkinnedMesh &&
-            (primitive.addSent || needsAdd)) {
+            (sendsValues || needsAdd || needsSwap)) {
             if (auto built = BuildSkinPose(arena, primitive, poses.Value()[pose]); !built) {
                 return Result<void>::Failure(built.Error());
             } else if (built.Value()) {
@@ -1970,7 +2224,19 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             AppendSceneMeshChanges(primitive, meshChanges);
         }
 
-        if (!needsAdd && !needsMove && !needsFlags) {
+        // 입자 행의 bounds(Plume 10.18.3절)는 추가가 간 행에 갱신으로 싣는다. 추가는 지금 값을
+        // 싣는다.
+        if (primitive.kind == render::RenderInstanceKind::Particles && primitive.addSent) {
+            ParticleRow* row =
+                particleRows_.Find(static_cast<uint32>(&primitive - primitives_.Data()));
+            if (row != nullptr && row->boundsDirty) {
+                meshChanges.bounds[meshChanges.boundsCount++] = {primitive.instance, row->bounds};
+                row->boundsDirty = false;
+                row->boundsInFlight = true;
+            }
+        }
+
+        if (!needsAdd && !needsSwap && !needsMove && !needsFlags) {
             continue;
         }
 
@@ -1980,176 +2246,89 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Color wireframeColor;
         render::RenderCustomDepthDesc customDepth;
         render::RenderInstanceDesc distances;
+        const bool isParticles = primitive.kind == render::RenderInstanceKind::Particles;
+        // 모든 행이 같은 PrimitiveComponent 값을 읽는다(Plume 10.18.3절 — 메시와 입자 공용).
+        (void)world_->With<PrimitiveComponent>(
+            primitive.component, [&](PrimitiveComponent& component) noexcept {
+                ReadPrimitiveRowValues(component, matrix, location, wireframeColor, customDepth,
+                                       distances, flags);
+            });
         // setter가 render state를 다시 만들어 늘 추가로 실린다.
         auto virtualTexture = Result<render::RenderPrimitiveVirtualTextureDesc>::Success({});
-        (void)world_->With<MeshComponent>(
-            primitive.component, [&](MeshComponent& component) noexcept {
-                if (needsAdd) {
-                    virtualTexture = BuildVirtualTextureDesc(arena, component);
-                }
-
-                matrix = component.WorldMatrix();
-                location = component.ActorLocationForSceneProxy();
-                // 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor)이다.
-                wireframeColor = component.WireframeColorForSceneProxy();
-                // 그리기 거리와 WPO 평가(Renderer 53.5절 FU5)다. setter가 render state를 다시
-                // 만들어 늘 추가로 실린다.
-                distances.maxDrawDistance = component.EffectiveMaxDrawDistance();
-                distances.minDrawDistance = component.MinDrawDistance();
-                distances.evaluateWorldPositionOffset = component.EvaluatesWorldPositionOffset();
-                distances.worldPositionOffsetDisableDistance =
-                    component.WorldPositionOffsetDisableDistance();
-                distances.worldPositionOffsetWritesVelocity =
-                    component.WorldPositionOffsetWritesVelocity();
-                // 뒷면 그리기(Renderer 53.3절)다. 바꾸는 쪽이 render state를 다시 만들어 늘 추가로
-                // 실린다.
-                distances.drawBackFaces = component.DrawsBackFaces();
-                // 거리장 자기 그림자 거리(Renderer 37.5i절 RD4b)다. setter와 메시 로드가 render
-                // state를 다시 만들어 늘 추가로 실린다.
-                distances.distanceFieldSelfShadowBias =
-                    component.EffectiveDistanceFieldSelfShadowBias();
-                // custom depth(Renderer 51.9.5절 PP6b)다. setter가 render state를 다시 만들어
-                // 늘 추가로 실린다.
-                customDepth.enabled = component.RendersCustomDepth();
-                customDepth.stencilValue = static_cast<uint8>(component.CustomDepthStencilValue());
-                customDepth.stencilMask =
-                    static_cast<render::RenderStencilMask>(component.CustomDepthStencilWriteMask());
-                // 인스턴스 플래그(Renderer 26.3·26.7절): 동적 그림자 caster는 UE 프록시처럼
-                // castShadow && castDynamicShadow이고 숨었으면 castHiddenShadow일 때만이다(숨은
-                // caster는 Visible 없이 그림자만 그린다). 플래그 setter는 render state를 다시
-                // 만든다.
-                const bool visible = component.IsVisible();
-                if (visible) {
-                    flags |= render::RenderInstanceVisible;
-                }
-
-                if (component.CastsShadow() && component.CastsDynamicShadow() &&
-                    (visible || component.CastsHiddenShadow())) {
-                    flags |= render::RenderInstanceCastShadow;
-                }
-
-                const bool movable = component.Mobility() == ComponentMobility::Movable;
-                if (movable) {
-                    flags |= render::RenderInstanceMovable;
-                }
-
-                // 정적 그림자(Renderer 30.6.6절 RS7e2c)다. 구운 결과가 바뀌면 인스턴스를 다시
-                // 만든다.
-                if (primitive.kind != render::RenderInstanceKind::SkinnedMesh && !movable &&
-                    component.CastsShadow() && component.CastsStaticShadow()) {
-                    flags |= render::RenderInstanceCastsStaticShadow;
-                    if (primitive.lighting.isBaked) {
-                        flags |= render::RenderInstanceBakedOccluder;
+        // 메시 몫: WPO·뒷면·거리장 bias·가상 텍스처와 정적 조명 플래그다. 입자 행은
+        // RenderInstanceDesc 기본값(WPO 평가 참·뒷면 거짓·bias 0)이고 정적 조명이 없다. 입자 행은
+        // 컴포넌트가 메시 파생이라도 메시 몫을 읽지 않는다.
+        if (!isParticles) {
+            (void)world_->With<MeshComponent>(
+                primitive.component, [&](MeshComponent& component) noexcept {
+                    if (needsAdd) {
+                        virtualTexture = BuildVirtualTextureDesc(arena, component);
                     }
-                }
 
-                // 볼륨 라이트맵의 한 점 그림자(Renderer 30.6.10절 RS7e4c)다. 라이트맵이 없는 정적
-                // 물체에는 CSM 밖의 정적 그림자를 받을 다른 길이 없어 늘 켠다(UE는 켜지 않는다).
-                if (forcesSingleSample || component.UsesSingleSampleShadowFromStationaryLights() ||
-                    component.LightmapType() == LightmapType::ForceVolumetric ||
-                    (!movable && primitive.lighting.desc.atlas.IsNull())) {
-                    flags |= render::RenderInstanceSingleSampleStationaryShadow;
-                }
+                    // 그리기 거리와 WPO 평가(Renderer 53.5절 FU5)다. setter가 render state를 다시
+                    // 만들어 늘 추가로 실린다.
+                    distances.evaluateWorldPositionOffset =
+                        component.EvaluatesWorldPositionOffset();
+                    distances.worldPositionOffsetDisableDistance =
+                        component.WorldPositionOffsetDisableDistance();
+                    distances.worldPositionOffsetWritesVelocity =
+                        component.WorldPositionOffsetWritesVelocity();
+                    // 뒷면 그리기(Renderer 53.3절)다. 바꾸는 쪽이 render state를 다시 만들어 늘
+                    // 추가로 실린다.
+                    distances.drawBackFaces = component.DrawsBackFaces();
+                    // 거리장 자기 그림자 거리(Renderer 37.5i절 RD4b)다. setter와 메시 로드가 render
+                    // state를 다시 만들어 늘 추가로 실린다.
+                    distances.distanceFieldSelfShadowBias =
+                        component.EffectiveDistanceFieldSelfShadowBias();
+                    const bool movable = component.Mobility() == ComponentMobility::Movable;
+                    // 정적 그림자(Renderer 30.6.6절 RS7e2c)다. 구운 결과가 바뀌면 인스턴스를 다시
+                    // 만든다.
+                    if (primitive.kind != render::RenderInstanceKind::SkinnedMesh && !movable &&
+                        component.CastsShadow() && component.CastsStaticShadow()) {
+                        flags |= render::RenderInstanceCastsStaticShadow;
+                        if (primitive.lighting.isBaked) {
+                            flags |= render::RenderInstanceBakedOccluder;
+                        }
+                    }
 
-                // decal 수신(Renderer 30.5절 RS7d0 — UE bReceivesDecals, 기본 받음)이다.
-                if (!component.ReceivesDecals()) {
-                    flags |= render::RenderInstanceNoDecals;
-                }
+                    // 볼륨 라이트맵의 한 점 그림자(Renderer 30.6.10절 RS7e4c)다. 라이트맵이 없는
+                    // 정적 물체에는 CSM 밖의 정적 그림자를 받을 다른 길이 없어 늘 켠다(UE는 켜지
+                    // 않는다).
+                    if (forcesSingleSample ||
+                        component.UsesSingleSampleShadowFromStationaryLights() ||
+                        component.LightmapType() == LightmapType::ForceVolumetric ||
+                        (!movable && primitive.lighting.desc.atlas.IsNull())) {
+                        flags |= render::RenderInstanceSingleSampleStationaryShadow;
+                    }
+                });
+            if (!virtualTexture) {
+                return Result<void>::Failure(virtualTexture.Error());
+            }
 
-                // contact shadow 시전(Renderer 34.2절 RS10e1 — UE bCastContactShadow, 기본 참)이다.
-                if (!component.CastsContactShadow()) {
-                    flags |= render::RenderInstanceNoContactShadow;
-                }
+            // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절). Masked를
+            // 강제하는 설정은 정적 메시에만 있다(UE와 같다).
+            (void)world_->With<SkinnedMeshComponent>(
+                primitive.component, [&](SkinnedMeshComponent& component) noexcept {
+                    if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
+                        flags |= render::RenderInstanceNoPolyte;
+                    }
+                });
+            (void)world_->With<StaticMeshComponent>(
+                primitive.component, [&](StaticMeshComponent& component) noexcept {
+                    if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
+                        flags |= render::RenderInstanceNoPolyte;
+                    }
 
-                // holdout(Renderer 46.5절 HO2 — UE bHoldout, 기본 끔)이다.
-                if (component.IsHoldout()) {
-                    flags |= render::RenderInstanceAlphaHoldout;
-                }
+                    if (component.ForcesNaniteForMasked()) {
+                        flags |= render::RenderInstancePolyteForceMasked;
+                    }
 
-                // 볼륨 반투명 그림자 시전(Renderer 52.12절 TLV6c — UE PrimitiveSceneProxy.cpp:363
-                // bCastDynamicShadow ∧ CastShadow ∧ bCastVolumetricTranslucentShadow)이다.
-                if (component.CastsShadow() && component.CastsDynamicShadow() &&
-                    component.CastsVolumetricTranslucentShadow()) {
-                    flags |= render::RenderInstanceCastVolumetricTranslucentShadow;
-                }
-
-                if (!component.IsSelectable()) {
-                    flags |= render::RenderInstanceEditorUnpickable;
-                }
-
-                // 주 pass·반사 capture·실시간 하늘 capture 표시(Renderer 53.2절 FU2 — 기본 참)다.
-                if (!component.RendersInMainPass()) {
-                    flags |= render::RenderInstanceNoMainPass;
-                }
-
-                if (!component.IsVisibleInReflectionCaptures()) {
-                    flags |= render::RenderInstanceNoReflectionCapture;
-                }
-
-                if (!component.IsVisibleInRealTimeSkyCaptures()) {
-                    flags |= render::RenderInstanceNoRealTimeSkyCapture;
-                }
-
-                if (!component.IsVisibleInRayTracing()) {
-                    flags |= render::RenderInstanceNoRayTracing;
-                }
-
-                // 양면 시전·물체별 그림자·자기 전용 그림자(Renderer 53.3절 FU3 — 기본 끔)다.
-                if (component.CastsShadowAsTwoSided()) {
-                    flags |= render::RenderInstanceCastShadowTwoSided;
-                }
-
-                if (component.CastsInsetShadow()) {
-                    flags |= render::RenderInstanceCastInsetShadow;
-                }
-
-                if (component.IsSelfShadowOnly()) {
-                    flags |= render::RenderInstanceSelfShadowOnly;
-                }
-
-                // 거리장 장면·동적 간접 조명(Renderer 37.5b절 RD2a — 앞 둘은 기본 참)이다.
-                if (!component.AffectsDistanceFieldLighting()) {
-                    flags |= render::RenderInstanceNoDistanceField;
-                }
-
-                if (!component.AffectsDynamicIndirectLighting()) {
-                    flags |= render::RenderInstanceNoDynamicIndirect;
-                }
-
-                if (component.AffectsIndirectLightingWhileHidden()) {
-                    flags |= render::RenderInstanceIndirectWhileHidden;
-                }
-
-                if (component.IsEmissiveLightSource()) {
-                    flags |= render::RenderInstanceEmissiveLightSource;
-                }
-            });
-        if (!virtualTexture) {
-            return Result<void>::Failure(virtualTexture.Error());
+                    if (component.DrawsOnlyAsPolyte()) {
+                        flags |= render::RenderInstancePolyteOnly;
+                    }
+                });
         }
 
-        // Polyte를 쓰지 않거나 Masked 머티리얼에도 쓴다(Docs/Design/Polyte 1.3절). Masked를
-        // 강제하는 설정은 정적 메시에만 있다(UE와 같다).
-        (void)world_->With<SkinnedMeshComponent>(
-            primitive.component, [&](SkinnedMeshComponent& component) noexcept {
-                if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
-                    flags |= render::RenderInstanceNoPolyte;
-                }
-            });
-        (void)world_->With<StaticMeshComponent>(
-            primitive.component, [&](StaticMeshComponent& component) noexcept {
-                if (component.DisallowsNanite() || component.ForcesDisableNanite()) {
-                    flags |= render::RenderInstanceNoPolyte;
-                }
-
-                if (component.ForcesNaniteForMasked()) {
-                    flags |= render::RenderInstancePolyteForceMasked;
-                }
-
-                if (component.DrawsOnlyAsPolyte()) {
-                    flags |= render::RenderInstancePolyteOnly;
-                }
-            });
         flags |= selection;
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -2161,13 +2340,27 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 #endif
 
         primitive.selectionInFlight = selection;
-        if (needsAdd) {
+        Span<const render::RenderMaterialId> sectionMaterials;
+        if (needsAdd || needsSwap) {
             auto materials =
                 CopyToArena<render::RenderMaterialId>(arena, primitive.materialIds.View());
             if (!materials) {
                 return Result<void>::Failure(materials.Error());
             }
 
+            sectionMaterials = materials.Value();
+        }
+
+        if (needsSwap) {
+            render::RenderInstanceMeshUpdate& entry = swaps.Value()[meshSwap++];
+            entry.id = RowOf(primitive);
+            entry.mesh = primitive.meshId;
+            entry.sectionMaterials = sectionMaterials;
+            entry.sectionStates = sectionStates;
+            entry.flags = flags;
+            entry.staticLighting = primitive.lighting.desc;
+            entry.unbuiltLightmap = primitive.lighting.unbuilt;
+        } else if (needsAdd) {
             render::RenderInstanceAdd& entry = adds.Value()[add++];
             entry.id = primitive.instance;
             entry.desc.kind = primitive.kind;
@@ -2187,7 +2380,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.drawBackFaces = distances.drawBackFaces;
-            entry.desc.sectionMaterials = materials.Value();
+            entry.desc.sectionMaterials = sectionMaterials;
             entry.desc.sectionStates = sectionStates;
             if (primitive.kind == render::RenderInstanceKind::SplineMesh) {
                 (void)world_->With<SplineMeshComponent>(
@@ -2200,6 +2393,18 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                             component_checks::NonNegative(limit) ? limit : 0.0f;
                     });
                 primitive.splineDirty = false;
+            }
+
+            entry.desc.translucencySortPriority = distances.translucencySortPriority;
+            entry.desc.translucencySortDistanceOffset = distances.translucencySortDistanceOffset;
+            if (isParticles) {
+                // 메시·section 머티리얼·section 상태가 없다(Renderer 53.13절). bounds는 지금
+                // 값이다.
+                if (ParticleRow* row =
+                        particleRows_.Find(static_cast<uint32>(&primitive - primitives_.Data()))) {
+                    entry.desc.localBounds = row->bounds;
+                    row->boundsDirty = false;
+                }
             }
 
             entry.desc.staticLighting = primitive.lighting.desc;
@@ -2249,6 +2454,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     removesInFlight_ = removes_.Size();
     out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), add);
+    out.meshUpdates = Span<const render::RenderInstanceMeshUpdate>(swaps.Value().Data(), meshSwap);
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), move);
     out.flagUpdates =
         Span<const render::RenderInstanceFlagsUpdate>(flagUpdates.Value().Data(), flagCount);
@@ -2258,6 +2464,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.boundsUpdates = meshChanges.bounds.Left(meshChanges.boundsCount);
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
+    if (auto built = BuildMeshPrepares(arena, out); !built) {
+        return built;
+    }
+
     if (auto built = BuildGroupUpdates(arena, out); !built) {
         return built;
     }
@@ -2267,6 +2477,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     }
 
     if (auto built = BuildVirtualTextureLods(arena, out); !built) {
+        return built;
+    }
+
+    if (auto built = BuildIndirectMeshes(arena, out); !built) {
         return built;
     }
 
@@ -2345,9 +2559,7 @@ bool RenderSceneSubsystem::WaitsForTextures(uint32 pendingLoads) noexcept {
 
 render::RenderInstanceId
 RenderSceneSubsystem::GroupTarget(const Primitive& primitive) const noexcept {
-    const bool owned = primitive.state == PrimitiveState::Pending ||
-                       (primitive.state == PrimitiveState::Live && !primitive.superseded);
-    if (!owned || primitive.kind != render::RenderInstanceKind::InstancedStaticMesh) {
+    if (!primitive.IsOwned() || primitive.kind != render::RenderInstanceKind::InstancedStaticMesh) {
         return render::RenderInstanceId{};
     }
 
@@ -2509,6 +2721,9 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
         return Result<bool>::Success(false);
     }
 
+    // 메시를 바꾸면 렌더러가 자세를 비운다. 그 행에 마지막으로 보낸 것은 옛 프리미티브가 안다.
+    const bool isSwap = primitive.swapInFlight;
+    const Primitive& drawn = isSwap ? primitives_[primitive.predecessor] : primitive;
     Result<bool> built = Result<bool>::Success(false);
     (void)world_->With<SkinnedMeshComponent>(
         primitive.component, [&](SkinnedMeshComponent& component) noexcept {
@@ -2517,7 +2732,8 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
             const Span<const SkinningMatrix> bones = component.SkinningHistory().Current();
             const Span<const float> weights = component.MorphWeights();
             if (!component.HasSkinningFrame() ||
-                (primitive.poseSent && component.SkinningFrame() == primitive.poseFrameSent) ||
+                (!isSwap && primitive.poseSent &&
+                 component.SkinningFrame() == primitive.poseFrameSent) ||
                 static_cast<uint32>(component.SkinningLod()) != primitive.mesh.lod ||
                 bones.Size() != info.desc->boneCount ||
                 weights.Size() != info.desc->morphTargetCount) {
@@ -2534,19 +2750,77 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
                 return;
             }
 
+            primitive.poseWeightsInFlight.Clear();
+            if (auto kept = primitive.poseWeightsInFlight.TryAppend(weights); !kept) {
+                built = Result<bool>::Failure(kept.Error());
+                return;
+            }
+
             platform::MemoryCopy(copiedBones.Value().Data(), bones.Data(),
                                  bones.Size() * sizeof(render::RenderSkinBone));
-            out.id = primitive.instance;
+            out.id = RowOf(primitive);
             out.bones =
                 Span<const render::RenderSkinBone>(copiedBones.Value().Data(), bones.Size());
-            out.teleport =
-                primitive.poseSent && component.DiscardsMotionAfter(primitive.poseFrameSent);
+            out.teleport = drawn.poseSent && component.DiscardsMotionAfter(drawn.poseFrameSent);
             out.morphWeights = copiedWeights.Value();
+            if (isSwap) {
+                if (auto former = BuildFormerPose(arena, drawn, primitive.mesh.lod, component, out);
+                    !former) {
+                    built = Result<bool>::Failure(former.Error());
+                    return;
+                }
+            }
+
             primitive.poseInFlight = true;
             primitive.poseFrameInFlight = component.SkinningFrame();
             built = Result<bool>::Success(true);
         });
     return built;
+}
+
+Result<void> RenderSceneSubsystem::BuildFormerPose(FrameArena& arena, const Primitive& drawn,
+                                                   uint32 lod,
+                                                   const SkinnedMeshComponent& component,
+                                                   render::RenderSkinPose& out) noexcept {
+    // 마지막으로 보낸 자세의 바로 다음 frame이고, 물체의 이전 변환도 지우지 않을 때만 이어진다.
+    const Span<const SkinningMatrix> bones = component.SkinningHistory().Previous();
+    if (!drawn.poseSent || component.SkinningFrame() != drawn.poseFrameSent + 1 || out.teleport ||
+        drawn.velocityReset || drawn.velocityResetInFlight || bones.Size() != out.bones.Size()) {
+        return Result<void>::Success();
+    }
+
+    auto copiedBones = arena.TryNewArray<render::RenderSkinBone>(bones.Size());
+    auto weights = arena.TryNewArray<float>(out.morphWeights.Size());
+    if (!copiedBones || !weights) {
+        return Result<void>::Failure(!copiedBones ? copiedBones.Error() : weights.Error());
+    }
+
+    for (usize index = 0; index < out.morphWeights.Size(); ++index) {
+        weights.Value()[index] = out.morphWeights[index];
+    }
+
+    platform::MemoryCopy(copiedBones.Value().Data(), bones.Data(),
+                         bones.Size() * sizeof(render::RenderSkinBone));
+    // 같은 이름의 가중치를 옮긴다. 앞 LOD에 없던 target은 이전 = 지금이다.
+    const SkinnedMeshShared* mesh = component.LoadedSkinnedMesh();
+    if (mesh != nullptr && drawn.mesh.lod < mesh->lods.Size() && lod < mesh->lods.Size()) {
+        const auto& from = mesh->lods[drawn.mesh.lod].morphTargets;
+        const auto& to = mesh->lods[lod].morphTargets;
+        const bool isKnown = from.Size() == drawn.poseWeightsSent.Size();
+        for (usize index = 0; isKnown && index < math::Min(to.Size(), weights.Value().Size());
+             ++index) {
+            for (usize source = 0; source < from.Size() && !to[index].name.IsNone(); ++source) {
+                if (from[source].name == to[index].name) {
+                    weights.Value()[index] = drawn.poseWeightsSent[source];
+                    break;
+                }
+            }
+        }
+    }
+
+    out.previousBones = copiedBones.Value();
+    out.previousMorphWeights = weights.Value();
+    return Result<void>::Success();
 }
 
 Result<bool> RenderSceneSubsystem::BuildClothUpdate(FrameArena& arena, Primitive& primitive,
@@ -2596,7 +2870,7 @@ Result<bool> RenderSceneSubsystem::BuildClothUpdate(FrameArena& arena, Primitive
                 primitive.clothSourceSeen = clothScratch_.source;
             }
 
-            out.id = primitive.instance;
+            out.id = RowOf(primitive);
             out.teleport = primitive.clothTeleportPending;
             primitive.clothInFlight = true;
             primitive.clothTeleportInFlight = out.teleport;
@@ -2639,6 +2913,10 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         if (accepted && primitive.poseInFlight) {
             primitive.poseSent = true;
             primitive.poseFrameSent = primitive.poseFrameInFlight;
+            // 두 배열의 용량을 번갈아 쓴다.
+            Array<float> spare = Move(primitive.poseWeightsSent);
+            primitive.poseWeightsSent = Move(primitive.poseWeightsInFlight);
+            primitive.poseWeightsInFlight = Move(spare);
         }
 
         if (accepted && primitive.clothInFlight && primitive.clothTeleportInFlight) {
@@ -2668,6 +2946,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         }
 
         CommitVirtualTextureLods(primitive, accepted);
+        CommitIndirectMesh(primitive, accepted);
         primitive.groupInFlight = false;
         primitive.selectionUpdateInFlight = false;
         primitive.sectionUpdateInFlight = false;
@@ -2679,6 +2958,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         primitive.clothInFlight = false;
     }
 
+    CommitMeshSwaps(accepted);
     if (accepted) {
         // 실은 앞부분만 지운다(BuildChanges 뒤에 쌓인 제거는 남는다).
         Array<render::RenderInstanceId> kept(allocator_);
@@ -2694,6 +2974,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
 
     removesInFlight_ = 0;
     defaultInFlight_ = false;
+    CommitParticleRows(accepted);
     // 요청은 프레임마다 새로 받는다(거부된 packet의 요청도 다시 싣지 않는다 — 48.9절 2).
     sparseVolumeTextureRequests_.Clear();
     CommitTerrain(accepted);
@@ -2727,7 +3008,7 @@ Result<void> RenderSceneSubsystem::RequestSparseVolumeTexture(AssetId svt, uint3
 uint32 RenderSceneSubsystem::LivePrimitives() const noexcept {
     uint32 count = 0;
     for (const Primitive& primitive : primitives_) {
-        count += primitive.state == PrimitiveState::Live && !primitive.superseded ? 1u : 0u;
+        count += primitive.IsOwned() && primitive.state != PrimitiveState::Pending ? 1u : 0u;
     }
 
     return count;

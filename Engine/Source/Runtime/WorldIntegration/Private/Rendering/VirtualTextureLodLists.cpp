@@ -143,8 +143,8 @@ Result<void> VirtualTextureLodLists::PrepareLod(List& list, Lod& lod,
         const ErrorCode error =
             info.state == MeshRenderState::Failed ? info.error : ErrorCode::NotFound;
         Log::Warning(LogVirtualTextureLods,
-                     "LOD {Lod} of mesh {Asset} is left out of runtime virtual textures: it could "
-                     "not be prepared ({Error})",
+                     "LOD {Lod} of mesh {Asset} could not be prepared ({Error}); the other LODs "
+                     "are drawn instead",
                      lod.mesh.lod, lod.mesh.asset, ErrorCodeName(error));
         lod.state = LodState::Dropped;
         return Result<void>::Success();
@@ -188,8 +188,7 @@ Result<void> VirtualTextureLodLists::UseMaterials(List& list, Lod& lod,
             // 없는 머티리얼은 다시 물어도 같다. 화면과 같이 엔진 기본 머티리얼로 그린다.
             Log::Warning(LogVirtualTextureLods,
                          "LOD {Lod} of mesh {Asset} has a section whose material could not be "
-                         "requested ({Error}); runtime virtual textures draw it with the engine "
-                         "default material",
+                         "requested ({Error}); it is drawn with the engine default material",
                          lod.mesh.lod, lod.mesh.asset, ErrorCodeName(used.Error()));
             material = SceneMaterialRef{};
             used = Result<render::RenderMaterialId>::Success(render::RenderMaterialId{});

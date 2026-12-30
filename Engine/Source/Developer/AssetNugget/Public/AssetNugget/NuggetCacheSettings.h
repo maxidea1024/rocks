@@ -36,7 +36,8 @@ enum class NuggetBackendKind : uint8 {
 };
 
 struct NuggetCacheSettings {
-    explicit NuggetCacheSettings(Allocator& allocator) noexcept : localPath(allocator) {
+    explicit NuggetCacheSettings(Allocator& allocator) noexcept
+        : localPath(allocator), sharedShaderPath(allocator) {
     }
 
     NuggetBackendKind backend = NuggetBackendKind::FileSystem;
@@ -44,6 +45,10 @@ struct NuggetCacheSettings {
     bool required = false;
     // 상대면 프로젝트 루트 기준, 절대면 그대로다.
     String localPath;
+    // 셰이더 컴파일 결과만 두는 공유 폴더의 절대 경로다(Docs/Design/AssetSystem 9.2절). 비면
+    // 셰이더도 localPath에 둔다. 설정 파일의 칸이 아니다: ReadNuggetCacheSettings가 프로세스의 값
+    // (SharedShaderNuggetPath)을 넣는다.
+    String sharedShaderPath;
     // 프로젝트 세대(없으면 null)다.
     Guid generation{};
 };
@@ -73,9 +78,10 @@ struct NuggetSettingsFailure {
 };
 
 // projectRoot/Config/AssetNuggets.json5을 읽는다. 없으면 기본값(filesystem·false·
-// NuggetDefaultLocalPath·null 세대)이다. 오류: 거부(InvalidArgument — failure에 칸, 상한 초과
-// 파일은 CapacityExceeded·File), 파일 읽기 오류는 그 오류(FileErrorCode), 할당 실패 OutOfMemory.
-// failure는 null이어도 된다.
+// NuggetDefaultLocalPath·null 세대)이다. sharedShaderPath는 늘 프로세스의 값
+// (SharedShaderNuggets.h)이고 환경 변수는 읽지 않는다. 오류: 거부(InvalidArgument — failure에 칸,
+// 상한 초과 파일은 CapacityExceeded·File), 파일 읽기 오류는 그 오류(FileErrorCode), 할당 실패
+// OutOfMemory. failure는 null이어도 된다.
 ROCKS_ASSETNUGGET_API Result<NuggetCacheSettings>
 ReadNuggetCacheSettings(Allocator& allocator, platform::FileSystem& files, StringView projectRoot,
                         NuggetSettingsFailure* failure) noexcept;

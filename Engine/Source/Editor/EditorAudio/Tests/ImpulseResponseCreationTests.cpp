@@ -281,7 +281,7 @@ TEST(EditorAudio_ImpulseResponseIsNamedInTheBrowser) {
     scene.creation.Release();
     CHECK(scene.browser.create
               .Execute({.path = "/Game/Sounds/Late", .type = ObjectTypeIdOf<ImpulseResponse>()})
-              .Error() == ErrorCode::NotReady);
+              .Error() == ErrorCode::Cancelled);
     CHECK(scene.preview.sounds.scene.Entry("/Game/Sounds/Late") == nullptr);
     CHECK(scene.list->Count() == 1);
 }

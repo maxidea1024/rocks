@@ -7,6 +7,7 @@
 #include "../AssetObject.h"
 #include "../Details/AnimationCells.h"
 #include "../EditorAnimationLog.h"
+#include "../Slots/AnimationSlotManagerPanel.h"
 #include "AnimationGraphAssetMatch.h"
 #include "AnimationGraphSignatures.h"
 #include "Members/AnimationGraphMemberNameCell.h"
@@ -19,6 +20,9 @@
 #include <AnimationGraph/Nodes/AnimationClipSampleProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationLayerProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationPlayRandomProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationSlotNodeProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationStateAliasProperties.generated.h>
+#include <AnimationGraph/Nodes/AnimationStateTransitionProperties.generated.h>
 #include <AnimationGraph/Nodes/AnimationStateValueProperties.generated.h>
 #include <AnimationGraphTools/AnimationDocumentNodeRegistry.h>
 #include <AnimationGraphTools/AnimationGraphCatalog.h>
@@ -43,6 +47,7 @@
 #include <NodeGraph/GraphReadView.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <UiCore/Styles/CoreIcons.h>
 
 namespace rocks::editor {
 
@@ -51,6 +56,7 @@ namespace animation_graph_node_layout {
 using ElementResult = Result<SharedPtr<ui::Element>>;
 
 constexpr StringView NamePath = "properties.name";
+constexpr StringView SlotPath = "properties.slot";
 constexpr StringView InputsPath = "properties.inputs";
 constexpr StringView ParametersPath = "properties.parameters";
 
@@ -261,6 +267,7 @@ Result<void> AnimationGraphNodeLayout::ReadPlan(Plan& out) const noexcept {
     }
 
     auto read = targets.IsEmpty() ? Result<void>::Success() : ReadPlace(out);
+    read = read ? ReadMachine(out) : Move(read);
     return read ? WriteKey(out) : Move(read);
 }
 
@@ -274,7 +281,21 @@ Result<void> AnimationGraphNodeLayout::ReadNode(const GraphNodeObject& object,
         reader.machine = value->machine;
     }
 
-    // 하나를 골랐을 때만 쓴다.
+    if (const auto* const slot = object.properties.Get<AnimationSlotNodeProperties>()) {
+        out.slot = !out.hasSlots || out.slot == slot->slot ? slot->slot : Name{};
+        out.hasSlots = true;
+    }
+
+    // 아래의 셋은 하나를 골랐을 때만 쓴다.
+    if (const auto* const transition =
+            object.properties.Get<AnimationStateTransitionProperties>()) {
+        out.isCustomBlend = transition->mode == AnimationTransitionMode::Custom;
+    }
+
+    if (const auto* const alias = object.properties.Get<AnimationStateAliasProperties>()) {
+        out.hasAllStates = alias->allStates;
+    }
+
     out.called = CalledGraph(object.properties);
     auto added = out.readers.TryPushBack(reader);
     added = added ? CollectAssetPaths(object.properties, out.assets, allocator_) : Move(added);
@@ -337,13 +358,47 @@ Result<void> AnimationGraphNodeLayout::ReadCall(const AnimationGraphNodeContext&
     return CollectAnimationCallParameters(context, out.place, signature, out.parameters);
 }
 
+Result<void> AnimationGraphNodeLayout::ReadMachine(Plan& out) const noexcept {
+    const bool isPart =
+        out.kind == AnimationNodeKind::StateTransition || out.kind == AnimationNodeKind::StateAlias;
+    if (!isPart || out.readers.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<AnimationGraphMemberNode> places(allocator_);
+    for (const AnimationNameReader& reader : out.readers) {
+        if (auto added = places.TryPushBack(reader.place); !added) {
+            return added;
+        }
+    }
+
+    auto read = args_.model->Read();
+    return read ? ReadAnimationGraphMachinePlan(read.Value().View(), args_.nodes->Catalog(),
+                                                out.kind, places.View(), allocator_, out.machine)
+                : Result<void>::Failure(read.Error());
+}
+
 Result<void> AnimationGraphNodeLayout::WriteKey(Plan& out) const noexcept {
     StringBuilder<> key(allocator_);
-    auto written =
-        key.TryAppendFormat("{} {} {} {}\n", static_cast<uint32>(out.kind), out.assets.Size(),
-                            out.locksName ? 1 : 0, static_cast<uint32>(out.call));
+    auto written = key.TryAppendFormat("{} {} {} {} {}\n", static_cast<uint32>(out.kind),
+                                       out.assets.Size(), out.locksName ? 1 : 0,
+                                       out.hasSlots ? 1 : 0, static_cast<uint32>(out.call));
     for (const AnimationNameIssue& issue : out.issues) {
         written = written ? key.TryAppendFormat("{} {}\n", issue.path.View(), issue.name.View())
+                          : Move(written);
+    }
+
+    const AnimationGraphMachinePlan& machine = out.machine;
+    const bool isOne = out.readers.Size() == 1;
+    const bool ignoresCondition = machine.condition.isAutomatic && machine.condition.isConnected;
+    written =
+        written
+            ? key.TryAppendFormat("{} {} {} {}\n", isOne ? 1 : 0, machine.entersJunction ? 1 : 0,
+                                  isOne && out.isCustomBlend ? 1 : 0, ignoresCondition ? 1 : 0)
+            : Move(written);
+    for (const AnimationAliasChoice& choice : machine.states) {
+        written = written ? key.TryAppendFormat("{} {} {}\n", choice.state.high, choice.state.low,
+                                                choice.name.View())
                           : Move(written);
     }
 
@@ -455,6 +510,7 @@ Result<void> AnimationGraphNodeLayout::Customize(InspectorLayoutBuilder& layout)
     done = done ? EditAssets(layout) : Move(done);
     done = done ? AddInputPoseName(layout) : Move(done);
     done = done ? AddCallParameters(layout) : Move(done);
+    done = done ? AddMachineRows(layout) : Move(done);
     done = done ? AddPins(layout) : Move(done);
     // 설명은 끝에 둔다.
     return done ? layout.EditCategory(NodeCategory, InspectorCategoryPriority::Uncommon)
@@ -472,8 +528,15 @@ Result<void> AnimationGraphNodeLayout::EditNames(InspectorLayoutBuilder& layout)
         }
     }
 
+    bool hasSlotRow = false;
     for (const AnimationNameIssue& issue : plan_.issues) {
         InspectorFieldEdit edit;
+        if (issue.path.View() == SlotPath) {
+            // 필드 하나는 한 번만 꾸밀 수 있다.
+            AddSlotButton(edit);
+            hasSlotRow = true;
+        }
+
         edit.nameWarning = issue.text.Clone();
         // 표시는 한 줄이라 넘치면 줄어든다.
         edit.toolTip = issue.text.Clone();
@@ -482,7 +545,44 @@ Result<void> AnimationGraphNodeLayout::EditNames(InspectorLayoutBuilder& layout)
         }
     }
 
-    return Result<void>::Success();
+    if (!plan_.hasSlots || hasSlotRow) {
+        return Result<void>::Success();
+    }
+
+    InspectorFieldEdit edit;
+    AddSlotButton(edit);
+    return layout.EditField(SlotPath, Move(edit));
+}
+
+void AnimationGraphNodeLayout::AddSlotButton(InspectorFieldEdit& edit) noexcept {
+    if (!args_.openSlotManager.IsBound()) {
+        return;
+    }
+
+    const WeakPtr<AnimationGraphNodeLayout> weak = WeakFromThis();
+    edit.makeAfterValue = InspectorRowFactory::CreateLambda([weak](Allocator& allocator) noexcept {
+        const SharedPtr<AnimationGraphNodeLayout> self = weak.Lock();
+        return self ? self->MakeSlotButton(allocator) : animation_graph_node_layout::NotReady();
+    });
+}
+
+Result<SharedPtr<ui::Element>>
+AnimationGraphNodeLayout::MakeSlotButton(Allocator& allocator) noexcept {
+    if (args_.cells == nullptr) {
+        return animation_graph_node_layout::NotReady();
+    }
+
+    const WeakPtr<AnimationGraphNodeLayout> weak = WeakFromThis();
+    return args_.cells->MakeButton(
+        allocator, rowUi_,
+        {.icon = ui::icons::BrowseContent,
+         .toolTip = Delegate<Text()>::CreateLambda(
+             []() noexcept { return Text(AnimationSlotManagerOpenToolTip); }),
+         .run = Delegate<void()>::CreateLambda([weak]() noexcept {
+             if (const SharedPtr<AnimationGraphNodeLayout> self = weak.Lock()) {
+                 self->args_.openSlotManager.ExecuteIfBound(self->plan_.slot);
+             }
+         })});
 }
 
 Result<void> AnimationGraphNodeLayout::EditAssets(InspectorLayoutBuilder& layout) noexcept {
@@ -504,17 +604,10 @@ Result<void> AnimationGraphNodeLayout::EditAssets(InspectorLayoutBuilder& layout
 }
 
 bool AnimationGraphNodeLayout::Accepts(AssetId asset, bool isGraph) const noexcept {
-    if (args_.packages == nullptr ||
-        !UsesAnimationSkeleton(*args_.packages, asset, ReadSkeleton())) {
-        return false;
-    }
-
-    if (!isGraph) {
-        return true;
-    }
-
-    const auto calls = CallsAnimationGraph(*args_.packages, asset, args_.asset, allocator_);
-    return calls && !calls.Value();
+    return args_.packages != nullptr &&
+           FitAnimationGraphAsset(*args_.packages, asset, isGraph,
+                                  {.graph = args_.asset, .skeleton = ReadSkeleton()},
+                                  allocator_) == AnimationGraphAssetFit::Fits;
 }
 
 Result<void> AnimationGraphNodeLayout::AddInputPoseName(InspectorLayoutBuilder& layout) noexcept {
@@ -690,11 +783,24 @@ void AnimationGraphNodeLayout::SetParameterPin(Name parameter, bool isPin) noexc
     }
 
     nodegraph::GraphCommandList commands(allocator_);
-    const Result<void> built = BuildParameterPin(parameter, isPin, commands);
+    if (!RunCommands(BuildParameterPin(parameter, isPin, commands), commands,
+                     isPin ? ShowPinTitle : HidePinTitle, PinFailedText)) {
+        return;
+    }
+
+    // 다음 Sync가 문서에서 다시 읽는다. 그때까지 확인란이 옛 값으로 돌아가지 않게 한다.
+    if (AnimationCallParameterChoice* const choice = FindParameter(parameter)) {
+        choice->isPin = isPin;
+    }
+}
+
+bool AnimationGraphNodeLayout::RunCommands(const Result<void>& built,
+                                           const nodegraph::GraphCommandList& commands,
+                                           const TextLiteral& title,
+                                           const TextLiteral& failedText) noexcept {
     ErrorCode error = built ? ErrorCode::None : built.Error();
     if (built && commands.Size() != 0) {
-        const GraphEditResult done =
-            args_.model->Execute(commands, Text(isPin ? ShowPinTitle : HidePinTitle));
+        const GraphEditResult done = args_.model->Execute(commands, Text(title));
         if (!done.IsSuccess()) {
             // 까닭 코드가 없는 거절(읽기 전용 등)도 실패다.
             error = done.error == ErrorCode::None ? ErrorCode::PermissionDenied : done.error;
@@ -702,18 +808,14 @@ void AnimationGraphNodeLayout::SetParameterPin(Name parameter, bool isPin) noexc
     }
 
     if (error == ErrorCode::None) {
-        // 다음 Sync가 문서에서 다시 읽는다. 그때까지 확인란이 옛 값으로 돌아가지 않게 한다.
-        if (AnimationCallParameterChoice* const choice = FindParameter(parameter)) {
-            choice->isPin = isPin;
-        }
-
-        return;
+        return true;
     }
 
     Log::Error(LogEditorAnimation,
-               "A parameter pin of the animation graph {Asset} could not be changed ({Error})",
+               "The selected nodes of the animation graph {Asset} could not be edited ({Error})",
                args_.asset, ErrorCodeName(error));
-    args_.notify.ExecuteIfBound(Text(PinFailedText), Text::FromValue(ErrorCodeName(error)));
+    args_.notify.ExecuteIfBound(Text(failedText), Text::FromValue(ErrorCodeName(error)));
+    return false;
 }
 
 // ---- 입력 핀 ----

@@ -24,6 +24,7 @@
 #include <EditorBackend/AssetEditing/SiblingAssetPath.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetContextMenuContext.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
@@ -178,6 +179,7 @@ Result<void> ImpulseResponseCreation::Register(const Shell& shell, ModuleLease l
 }
 
 void ImpulseResponseCreation::Release() noexcept {
+    naming_.Reset();
     menu_.Reset();
     extensions_ = nullptr;
     notifications_ = nullptr;
@@ -222,13 +224,19 @@ void ImpulseResponseCreation::CreateFrom(Span<const AssetId> clips,
                                       *session, clip, {.suffix = ImpulseNameSuffix}, folder, name)
                                 : Result<void>::Failure(ErrorCode::NotReady);
         if (done && clips.Size() == 1 && browsing != nullptr) {
-            done = browsing->BeginCreate({.folder = folder.View(),
-                                          .name = name.View(),
-                                          .type = ObjectTypeIdOf<ImpulseResponse>(),
-                                          .create = AssetCreator::CreateLambda(
-                                              [this, clip](const AssetCreateArgs& args) noexcept {
-                                                  return Create(args, clip);
-                                              })});
+            auto begun =
+                browsing->BeginCreate({.folder = folder.View(),
+                                       .name = name.View(),
+                                       .type = ObjectTypeIdOf<ImpulseResponse>(),
+                                       .create = AssetCreator::CreateLambda(
+                                           [this, clip](const AssetCreateArgs& args) noexcept {
+                                               return Create(args, clip);
+                                           })});
+            if (begun) {
+                naming_ = Move(begun.Value());
+            } else {
+                done = Result<void>::Failure(begun.Error());
+            }
         } else if (done) {
             done = folder.TryAppend("/");
             if (done) {

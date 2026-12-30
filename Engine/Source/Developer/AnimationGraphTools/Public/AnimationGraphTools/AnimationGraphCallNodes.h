@@ -31,6 +31,8 @@ struct AnimationGraphCallNode {
     // 그래프의 결과가 이 노드를 쓰는지다. 거짓이면 프로그램에 들지 않는다. 컴파일러와 같은 규칙으로
     // 선, 저장한 자세, 하위 그래프를 따라간다.
     bool isUsed = false;
+    // 게임이 실행 중에 그래프를 바꿀 수 있는 Layer 노드인지다. 거짓이면 Call Graph다.
+    bool isLayer = false;
 };
 
 // document의 부르는 노드를 out에 모은다. 하위 그래프의 것도 넣고, 결과에 이어지지 않은 것도

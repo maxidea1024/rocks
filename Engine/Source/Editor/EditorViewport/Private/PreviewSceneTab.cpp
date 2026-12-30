@@ -58,25 +58,42 @@ Result<SharedPtr<ui::Element>> PreviewSceneTab::Content() noexcept {
         return ElementResult::Failure(ErrorCode::NotReady);
     }
 
-    if (!settings_) {
-        // 만들기에 실패하면 다음에 열 때 다시 하므로 장면 함수를 넘겨주지 않는다. 내용의 Release가
-        // 이 객체의 Release보다 먼저다.
-        const PreviewSceneTab* self = this;
-        auto made = args_.viewports->MakePreviewSceneSettings(
-            {.settings = args_.settings,
-             .commands = args_.commands,
-             .shaper = args_.shaper,
-             .scene = Delegate<EditorPreviewScene*()>::CreateLambda([self]() noexcept {
-                 return self->args_.scene.IsBound() ? self->args_.scene.Execute() : nullptr;
-             })});
-        if (!made) {
-            return ElementResult::Failure(made.Error());
-        }
-
-        settings_ = Move(made.Value());
+    if (content_) {
+        return ElementResult::Success(content_);
     }
 
-    return ElementResult::Success(settings_);
+    auto made = MakeSettings();
+    if (!made) {
+        return ElementResult::Failure(made.Error());
+    }
+
+    SharedPtr<ui::Element> content = made.Value();
+    if (args_.wrap.IsBound()) {
+        auto wrapped = args_.wrap.Execute(content);
+        if (!wrapped) {
+            made.Value()->Release();
+            return wrapped;
+        }
+
+        content = Move(wrapped.Value());
+    }
+
+    settings_ = Move(made.Value());
+    content_ = Move(content);
+    return ElementResult::Success(content_);
+}
+
+Result<SharedPtr<PreviewSceneSettings>> PreviewSceneTab::MakeSettings() noexcept {
+    // 만들기에 실패하면 다음에 열 때 다시 하므로 장면 함수를 넘겨주지 않는다. 내용의 Release가 이
+    // 객체의 Release보다 먼저다.
+    const PreviewSceneTab* self = this;
+    return args_.viewports->MakePreviewSceneSettings(
+        {.settings = args_.settings,
+         .commands = args_.commands,
+         .shaper = args_.shaper,
+         .scene = Delegate<EditorPreviewScene*()>::CreateLambda([self]() noexcept {
+             return self->args_.scene.IsBound() ? self->args_.scene.Execute() : nullptr;
+         })});
 }
 
 PreviewSceneSettings* PreviewSceneTab::Settings() const noexcept {

@@ -382,6 +382,7 @@ Result<void> MaterialInstanceRegistration::RegisterMenus(const ModuleLease& leas
 }
 
 void MaterialInstanceRegistration::Release() noexcept {
+    naming_.Reset();
     // 편집기 등록을 먼저 놓는다(host가 창 내용을 놓는다).
     editor_.Reset();
     preSave_.Reset();
@@ -663,7 +664,7 @@ void MaterialInstanceRegistration::CreateFrom(Span<const AssetId> parents, TypeI
         Result<void> done = SuggestMaterialInstancePath(*session, parent, folder, name);
         if (done && parents.Size() == 1 && browsing != nullptr) {
             MaterialInstanceRegistration* self = this;
-            done = browsing->BeginCreate(
+            auto begun = browsing->BeginCreate(
                 {.folder = folder.View(),
                  .name = name.View(),
                  .type = type,
@@ -671,6 +672,11 @@ void MaterialInstanceRegistration::CreateFrom(Span<const AssetId> parents, TypeI
                      [self, parent, type](const AssetCreateArgs& args) noexcept {
                          return self->Create(args, parent, type);
                      })});
+            if (begun) {
+                naming_ = Move(begun.Value());
+            } else {
+                done = Result<void>::Failure(begun.Error());
+            }
         } else if (done) {
             done = folder.TryAppend("/");
             if (done) {

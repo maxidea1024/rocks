@@ -858,14 +858,15 @@ ShellSceneRendering::AppendViewPicks(FrameArena& arena,
 
         rewritten[packetIndex].editorPicks = Picks(copied.Value().Data(), viewPicks_.Size());
         pendingEditorPicks_ += viewPicks_.Size();
-        // 결과의 편집 요소 id(모양 선·billboard — Renderer 49.8절)를 컴포넌트로 되찾을 표다.
+        // 결과의 편집 요소 id(모양 선·billboard — Renderer 49.8절)를 컴포넌트로 되찾고, 섹션 번호가
+        // 어느 LOD의 것인지 가릴 기록이다.
         if (auto noted = views_.NotePickFrame(packet.scene, frameNumber); noted) {
             reportedPickFrameError_ = ErrorCode::None;
         } else if (noted.Error() != reportedPickFrameError_) {
             reportedPickFrameError_ = noted.Error();
             Log::Warning(LogEditorFramework,
-                         "The picked frame could not be noted ({Error}); shape wires and "
-                         "billboards are not picked by this click",
+                         "The picked frame could not be noted ({Error}); shape wires, "
+                         "billboards and mesh sections are not picked by this click",
                          ErrorCodeName(noted.Error()));
         }
     }

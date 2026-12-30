@@ -84,6 +84,21 @@ TEST(SkeletalMeshGraphMotion_Modes) {
     }
 }
 
+// 자세의 속성으로 움직이는 메시는 그래프의 root를 고정한다. 그래프의 움직임을 Actor에 쓰지는
+// 않는다(Docs/Design/MotionWarping 4.6절).
+TEST(SkeletalMeshGraphMotion_AttributeLocksRoot) {
+    for (const Mode mode : {Mode::None, Mode::AnimationCompositionsOnly}) {
+        MotionRig rig;
+        REQUIRE(rig.UseMoving(mode) && rig.With([](SkeletalMeshComponent& c) noexcept {
+            c.SetAttributeRootMotion(AttributeRootMotion::Velocity);
+            return true;
+        }));
+        REQUIRE(rig.Tick(Half));
+        CHECK(rig.IsActorAt(0.0f));
+        CHECK(rig.IsPose(mode == Mode::None ? GraphRootSpeed * 0.5f : 0.0f, CalmArm));
+    }
+}
+
 // Everything은 슬롯이 덮은 만큼 컴포지션, 남은 만큼 그래프의 움직임이다.
 TEST(SkeletalMeshGraphMotion_SlotAndGraph) {
     MotionRig rig;

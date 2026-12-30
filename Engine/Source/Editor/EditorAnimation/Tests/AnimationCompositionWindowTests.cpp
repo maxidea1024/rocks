@@ -5,6 +5,10 @@
 #include "../Private/Composition/AnimationCompositionCommands.h"
 #include "../Private/Composition/AnimationCompositionIssueTexts.h"
 #include "../Private/Composition/AnimationCompositionWindow.h"
+#include "../Private/Slots/AnimationSlotManagerPanel.h"
+#include "../Private/Slots/AnimationSlotTree.h"
+#include "../Private/Slots/AnimationSlotTreeItem.h"
+#include "../Private/Timeline/AnimationTimelineReveal.h"
 #include "../Private/Timeline/AnimationTimelineRowList.h"
 #include "../Private/Timeline/AnimationTimelineTrackArea.h"
 #include "../Private/Timeline/AnimationTimelineView.h"
@@ -19,6 +23,8 @@
 #include <ToolElements/ToolBars/ToolBarBuilder.h>
 #include <ToolElements/ToolBars/ToolBarComboButton.h>
 #include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Menus/MenuBuilder.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/SearchBox.h>
@@ -29,7 +35,7 @@ namespace animation_composition_window_tests_file {
 using namespace rocks;
 using namespace rocks::editor;
 using namespace rocks::editor::animation_composition_editor_test_support;
-using Kind = AnimationCompositionItemKind;
+using Kind = AnimationTimelineItemKind;
 using State = AnimationCompositionState;
 
 namespace {
@@ -48,11 +54,14 @@ struct WindowBench : CompositionEditorBench {
     bool Open() noexcept {
         auto made =
             SharedPtr<AnimationCompositionWindow>::TryMake(screen.allocator, screen.allocator);
+        auto set = SharedPtr<ui::CommandSet>::TryMake(screen.allocator, screen.allocator);
         const AssetEditorArgs args = EditorArgs();
-        if (!made || !made.Value()->Build({.editor = &args,
-                                           .extensions = &extensions,
-                                           .platform = BlendWindowBench::Clipboard(),
-                                           .preferences = &preferences})) {
+        if (!made || !set || !DefineAnimationCompositionCommands(*set.Value(), screen.allocator) ||
+            !made.Value()->Build({.editor = &args,
+                                  .extensions = &extensions,
+                                  .platform = BlendWindowBench::Clipboard(),
+                                  .preferences = &preferences,
+                                  .commandSet = set.Value()})) {
             return false;
         }
 
@@ -148,6 +157,10 @@ TEST(EditorAnimation_CompositionWindowOpensTheTimelineAndDetails) {
           !docks.IsTabWellHidden(AnimationCompositionAssetDetailsTab));
     CHECK(docks.IsOpen(AnimationCompositionDetailsTab) &&
           docks.IsOpen(AnimationCompositionAssetBrowserTab));
+    // Asset Details의 묶음에서 그 뒤에 있다.
+    CHECK(docks.IsOpen(AnimationCompositionSkeletonTreeTab) &&
+          !docks.IsActive(AnimationCompositionSkeletonTreeTab) &&
+          docks.IsActive(AnimationCompositionAssetDetailsTab));
     CHECK(bench.Lanes().GetGeometry().size.x > 0.0f);
     CHECK(Near(bench.editor->Timeline().Length(), 2.5));
     CHECK(bench.detailsMade == 2 && bench.detailsReleased == 0 && bench.pickers == 1);
@@ -297,6 +310,38 @@ TEST(EditorAnimation_CompositionWindowIssuesLeadToTheirPlace) {
     CHECK(leads());
 }
 
+// Timing 줄은 창에 이어져 있고, 메뉴로 고른 것이 다른 줄에도 보인다.
+TEST(EditorAnimation_CompositionWindowNumbersTheTracks) {
+    WindowBench bench;
+    REQUIRE(bench.ready && bench.screen.Paint());
+    AnimationTimelineRowStack& rows = bench.editor->Rows();
+    REQUIRE(bench.editor->TimingTracks().LaneCount() == 1);
+    CHECK(ShowsAs(bench.editor->TimingTracks().RowAt(0).menuLabel, "Timing"));
+    const ui::TrackItemId loop =
+        ToTrackItemId(Kind::Section, bench.editor->Edits().SectionNumber(1));
+    ui::TrackItem item;
+    REQUIRE(rows.FindItem(loop, item));
+    CHECK(ShowsAs(item.name, "Loop"));
+
+    AnimationTimelineTrackArea& area = bench.editor->Timeline().TrackArea();
+    auto context = ui::MenuContext::ForElement(bench.screen.allocator, area,
+                                               bench.screen.MakeShaper(), *area.Menu());
+    REQUIRE(context);
+    ui::MenuBuilder menu(context.Value(), nullptr);
+    REQUIRE(bench.editor->TimingTracks().FillRowMenu(0, menu));
+    auto panel = menu.MakePanel();
+    REQUIRE(panel);
+    ui::MenuRow* const row =
+        BlendWindowBench::FindRow(panel.Value().Get(), "Show Numbers in Tracks");
+    REQUIRE(row != nullptr);
+    row->Invoke();
+    REQUIRE(bench.screen.Paint() && rows.FindItem(loop, item));
+    CHECK(ShowsAs(item.name, "2. Loop"));
+    row->Invoke();
+    REQUIRE(bench.screen.Paint() && rows.FindItem(loop, item));
+    CHECK(ShowsAs(item.name, "Loop"));
+}
+
 // 클립의 문제는 그 클립을 쓰는 세그먼트 모두, 줄의 문제는 그 줄, 나머지는 Asset Details다.
 TEST(EditorAnimation_CompositionWindowShowsEveryKindOfProblem) {
     WindowBench bench;
@@ -331,6 +376,13 @@ TEST(EditorAnimation_CompositionWindowShowsEveryKindOfProblem) {
     CHECK(bench.SelectedCount() == 1 &&
           bench.IsSelected(ToTrackItemId(Kind::Section, section.number)));
 
+    AnimationCompositionProblem event;
+    event.diagnostic.issue = AnimationCompositionIssue::Event;
+    event.kind = Kind::Event;
+    event.number = bench.editor->Edits().EventNumber(0);
+    bench.editor->ShowProblem(event);
+    CHECK(bench.SelectedCount() == 1 && bench.IsSelected(ToTrackItemId(Kind::Event, event.number)));
+
     // 다음 편집이 고치는 것은 갈 자리가 없다.
     AnimationCompositionProblem unused;
     unused.diagnostic.issue = AnimationCompositionIssue::UnusedClip;
@@ -350,6 +402,26 @@ TEST(EditorAnimation_CompositionWindowShowsEveryKindOfProblem) {
     track.number = bench.editor->Edits().TrackNumber(1);
     bench.editor->ShowProblem(track);
     CHECK(docks.IsOpen(AnimationCompositionTimelineTab));
+
+    // 커브에는 고를 항목이 없어 줄을 보인다. 거르기로 가렸으면 푼다.
+    REQUIRE(bench.Modify([&](AnimationComposition& composition) noexcept {
+        ClipCurve curve(composition.curves.GetAllocator());
+        curve.name = bench.assets.N("Speed");
+        return curve.curve.TryAddKey(0.0f, 1.0f).IsOk() &&
+               composition.curves.TryPushBack(Move(curve)).IsOk();
+    }));
+    AnimationTimelineRowStack& rows = bench.editor->Rows();
+    REQUIRE(rows.SetFilter("Upper"));
+    AnimationCompositionProblem curve;
+    curve.kind = Kind::Curve;
+    curve.number = bench.editor->Edits().CurveNumber(0);
+    const ui::TrackItemId row = ToTrackItemId(Kind::Curve, curve.number);
+    bench.Lanes().Refresh();
+    REQUIRE(!FindAnimationTimelineRow(rows, row));
+    REQUIRE(docks.CloseTab(AnimationCompositionAssetDetailsTab));
+    bench.editor->ShowProblem(curve);
+    CHECK(FindAnimationTimelineRow(rows, row).HasValue());
+    CHECK(!docks.IsOpen(AnimationCompositionAssetDetailsTab));
 }
 
 // 클립 목록은 놓을 수 있는 것만 보이고, 색인이나 스켈레톤이 바뀌면 다시 거른다.
@@ -433,6 +505,36 @@ TEST(EditorAnimation_CompositionWindowRunsTimelineCommands) {
     CHECK(area.OnDragOver(event) == ui::DragOverReply::Unhandled && bench.screen.Paint());
 }
 
+// 슬롯 줄의 메뉴는 Slot Manager를 열고 그 슬롯을 고른다.
+TEST(EditorAnimation_CompositionWindowOpensTheSlotManager) {
+    WindowBench bench;
+    REQUIRE(bench.ready);
+    bench.screen.size = {1200, 800};
+    // 툴바가 창 위에 겹쳐 있어 누름을 가로챈다.
+    REQUIRE(bench.root->RemoveChild(*bench.bar));
+    bench.bar.Reset();
+    REQUIRE(bench.screen.Paint());
+    CHECK(!bench.editor->Docks()->IsOpen(AnimationCompositionSlotManagerTab));
+    AnimationTimelineTrackArea& area = bench.editor->Timeline().TrackArea();
+    const auto box = bench.Lanes().NameBox(bench.Segment(1, 0));
+    REQUIRE(box);
+    // 막대 위의 메뉴에도 줄의 메뉴가 이어진다. 오른쪽 끝의 빈 곳을 누른다.
+    const ui::Geometry& lanes = bench.Lanes().GetGeometry();
+    REQUIRE(bench.screen.Click(
+                lanes.render.Apply({lanes.size.x - 4.0f, (box->min.y + box->max.y) * 0.5f}),
+                input::MouseButton::Right) &&
+            area.Menu()->IsOpen() && bench.screen.Paint());
+    ui::MenuRow* const row =
+        BlendWindowBench::FindRow(area.Menu()->MenuContent(), "Slot Manager...");
+    REQUIRE(row != nullptr && row->IsEnabled());
+    row->Invoke();
+    REQUIRE(bench.screen.Paint());
+    CHECK(bench.editor->Docks()->IsOpen(AnimationCompositionSlotManagerTab));
+    const AnimationSlotTreeItem* const item = bench.editor->SlotManager()->Tree()->Selected();
+    REQUIRE(item != nullptr);
+    CHECK(!item->isGroup && item->name == bench.assets.N("UpperBody"));
+}
+
 TEST(EditorAnimation_CompositionStatusSummary) {
     const AnimationCompositionProblem length{
         .diagnostic = {.issue = AnimationCompositionIssue::Length}};
@@ -450,9 +552,9 @@ TEST(EditorAnimation_CompositionStatusSummary) {
           summary(one, 0, true).state == State::Empty);
     // 세그먼트가 있는데 길이가 틀리면 문제다.
     CHECK((summary(one, 1, false) ==
-           AnimationCompositionStatus{.state = State::HasIssues, .issues = 1}));
+           editor::AnimationCompositionStatus{.state = State::HasIssues, .issues = 1}));
     CHECK((summary(both, 0, false) ==
-           AnimationCompositionStatus{.state = State::HasIssues, .issues = 2}));
+           editor::AnimationCompositionStatus{.state = State::HasIssues, .issues = 2}));
 }
 
 } // namespace animation_composition_window_tests_file

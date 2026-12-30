@@ -217,6 +217,13 @@
       - 발견·수정: 바닥을 z = −100(100 cm 격자 경계)에 두면 격자 parity가 부동소수 오차로 뒤집혀 가는 줄이 생겼다 — 바닥을 −60 cm로 옮겼다. Renderer 장면 도우미를 OnLaneStop에서 닫으면 그 handle Retire가 장치 WaitIdle 뒤에 처리되어 lane closure 검사가 Busy(D3D11에서 드러남) — 종료 3단계(`WaitFramesIdle`) 뒤 lane 작업으로 닫는다.
     - 호스트는 프레임 packet을 만들 때 `RenderSceneConnection::BuildPackets(arena, view 공급, out)`로 월드 packet들을 받아 자기 lane 프레임(UI와 같은 그래프 — RS0b4c)에 싣고, 제출 결과를 `Commit(accepted)`로 알린다. 받아들여지면 그 뒤 `PostMarker`를 Release 대기 항목에 단다.
   - 시험(WorldIntegration, 기록 장치·Inline lane): 컴포넌트 등록 → 메시·머티리얼 준비 전 대기 → 준비 뒤 추가 packet, 한 프레임 여러 이동 → 변환 항목 하나(다시 만들기 없음), 숨은 컴포넌트 미추가, 머티리얼 override 바꿈 → 다시 만들기(제거+추가), 해제 → 제거 packet 뒤 표지 도달 후 Release, 제출 실패 프레임의 변경이 다음 packet에 실림, 기본 머티리얼 Ready 전 packet 없음·Failed Fatal은 판정 함수 단위, 같은 텍스처를 두 parameter가 쓰는 루트에서 한 parameter override.
+- **입자 행(Plume 10.18.3절 PU6c1 — Plume이 구현, PUR21).** 효과 컴포넌트(PrimitiveComponent)가 Particles 행(53.13절 FU13)을 갖는 길이다.
+  - `RenderSceneSubsystem::AddParticlePrimitive(component, bounds)`: PrimitiveComponent·유효한 bounds만(아니면 InvalidArgument), 연결이 없으면 null id. 메시·머티리얼을 기다리지 않고 바로 인스턴스 id를 받는다. 행 값은 메시와 같은 공용 읽기이고 정적 조명 플래그·런타임 가상 텍스처는 싣지 않는다(virtualTextures가 있으면 Warning 한 번). 제거는 대신할 것을 기다리지 않고 바로 뺀다.
+  - `SetParticleBounds`(추가 전이면 추가 값, 뒤면 `boundsUpdates` — 거부되면 다시 싣는다, null id는 무동작 성공), `ParticleInstanceOf`(추가가 갔거나 이번 packet에 실린 뒤의 id).
+  - 행 자원 `SetParticleResources(primitive, materials, textures)`: 새 목록을 먼저 잡고 옛 목록은 그 뒤 packet이 받아들여진 다음 Prepare에서 놓는다(새 칸이 Pending인 동안은 옛 Ready 머티리얼을 계속 쓴다). 행 제거·연결 바꿈이 함께 놓는다. `ParticleMaterialOf`(Pending·Ready·Failed — 메시 section과 같은 판정, Ready는 머티리얼 추가가 이번 packet까지 실렸을 때만)·`FindParticleMaterial`·`FindParticleTexture`(Ready만). BuildFrame과 Commit 사이와 공급자 안에서 바꾸면 Fatal.
+  - 프레임 공급자 `RenderParticleSource::BuildParticles(arena, views, out)`와 `SetParticleSource`: 연결의 `BuildFrame`이 World마다 view를 정하고 `SetStreamingViews` 뒤, 단순 요소 앞에서 부른다(view가 없어도). 실패는 프레임 실패다. 공급자 안의 행 추가·제거·자원 바꾸기·공급자 바꾸기는 Fatal이다.
+  - 공용 행 값 읽기: `BuildChanges`의 행 값을 PrimitiveComponent 몫(변환·Actor 자리·Wireframe 색·플래그·그리기 거리·custom depth·투명 정렬)과 메시 몫(WPO·뒷면·거리장 bias·가상 텍스처·정적 조명 플래그)으로 나눴다. `ActorLocationForSceneProxy`·`WireframeColorForSceneProxy`는 PrimitiveComponent 가상 함수가 됐다(기본 흰색 — UE 프록시 기본). 투명 정렬 우선순위·거리 offset은 원래 어느 행에도 실리지 않았는데 이제 모든 행에 싣는다. Render 상태 규칙은 공용 `WantsRenderScenePrimitive(PrimitiveComponent)`다.
+  - 시험 `WorldIntegration_RenderSceneParticle_*`.
 
 ### 23.8 시험 요약
 

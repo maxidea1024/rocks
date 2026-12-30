@@ -169,6 +169,8 @@ void EffectComponent::ClearSystemFixedBounds() noexcept {
 }
 
 void EffectComponent::ApplySystemFixedBounds() noexcept {
+    // 지금 렌더 경계가 없으면 SceneBounds가 이 값을 쓴다(컴포넌트 bounds 캐시를 버린다).
+    InvalidateBounds();
     if (PlumeSystemInstance* instance = CurrentInstance()) {
         SetInstanceSystemBounds(*instance);
     }
@@ -314,7 +316,7 @@ void EffectComponent::RecalculatePhase() noexcept {
 }
 
 void EffectComponent::OnAttachedToParent(const AttachmentRules& rules) noexcept {
-    SceneComponent::OnAttachedToParent(rules);
+    PrimitiveComponent::OnAttachedToParent(rules);
     RecalculatePhase();
 }
 
@@ -349,7 +351,7 @@ void EffectComponent::UpdateSoloMode() noexcept {
 }
 
 void EffectComponent::OnRegisterTickFunctions() noexcept {
-    SceneComponent::OnRegisterTickFunctions();
+    PrimitiveComponent::OnRegisterTickFunctions();
     // Playing 전에 활성한 효과(autoActivate·준비 통지)의 보조 tick을 여기서 건다.
     UpdateSoloMode();
 }
@@ -402,7 +404,7 @@ void EffectComponent::UnregisterSoloTick() noexcept {
 
 void EffectComponent::OnTickFunction(uint8 function, const TickContext& context) noexcept {
     if (function != EffectSoloTickFunction) {
-        SceneComponent::OnTickFunction(function, context);
+        PrimitiveComponent::OnTickFunction(function, context);
         return;
     }
 

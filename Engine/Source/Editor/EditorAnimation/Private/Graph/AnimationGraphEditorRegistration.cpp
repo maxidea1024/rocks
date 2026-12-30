@@ -7,11 +7,15 @@
 #include "../EditorAnimationLog.h"
 #include "../Preview/AnimationPreviewMeshBar.h"
 #include "../Preview/AnimationPreviewPanel.h"
+#include "../Preview/AnimationSkeletonPreferences.h"
 #include "AnimationGraphApplying.h"
 #include "AnimationGraphCommands.h"
 #include "AnimationGraphCreate.h"
+#include "AnimationGraphPreferences.h"
 #include "AnimationGraphSaving.h"
+#include "AnimationGraphSelfCheck.h"
 #include "AnimationGraphWindow.h"
+#include "Live/AnimationGraphDebugTargetBar.h"
 #include "Preview/AnimationGraphPreview.h"
 
 #include <AnimationGraph/AnimationGraph.generated.h>
@@ -33,6 +37,7 @@
 #include <Localization/Loc.h>
 #include <Object/NativeClass.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/File.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/ThemeColors.h>
 #include <UiCore/VectorImageKey.h>
@@ -47,7 +52,7 @@ constexpr TextLiteral KindText = Loc("AssetKind.AnimationGraph", "Animation Grap
 constexpr StringView OwnerName = "EditorAnimation.AnimationGraphEditor";
 constexpr ui::VectorImageKey KindIcon = ui::VectorImageKey::FromPath("AssetBrowser/AnimationGraph");
 // 기본 배치를 바꾸면 올린다.
-constexpr uint32 LayoutVersion = 4;
+constexpr uint32 LayoutVersion = 7;
 // viewport 툴바에 더하는 LOD 묶음의 이름이다. 다른 편집기의 것과 달라야 한다.
 constexpr StringView LodSection = "AnimationGraphLod";
 constexpr AnimationPreviewMeshBarDesc MeshBar{.toolBar = AnimationGraphEditorToolBarName,
@@ -74,7 +79,9 @@ Result<void> AnimationGraphEditorRegistration::Register(const Shell& shell,
     extensions_ = &shell.extensions;
     kinds_ = &shell.kinds;
     commands_ = &shell.commands;
+    preferences_ = &shell.preferences;
     viewports_ = shell.viewports;
+    skeletons_ = &shell.skeletons;
     Result<void> ready = RegisterKind(shell, lease);
     if (ready) {
         ready = RegisterCommands(shell, lease);
@@ -85,7 +92,7 @@ Result<void> AnimationGraphEditorRegistration::Register(const Shell& shell,
     }
 
     if (ready) {
-        ready = RegisterEditor(lease);
+        ready = RegisterEditor(shell, lease);
     }
 
     if (ready) {
@@ -107,6 +114,8 @@ Result<void> AnimationGraphEditorRegistration::Register(const Shell& shell,
 }
 
 void AnimationGraphEditorRegistration::Release() noexcept {
+    // 답을 기다리는 만들기를 먼저 끝낸다.
+    pending_.Reset();
     frame_.Reset();
     // 편집기를 놓으면 host가 열린 창의 내용을 놓는다. 내용이 노드 등록부를 쓰므로 먼저다.
     editor_.Reset();
@@ -126,6 +135,8 @@ void AnimationGraphEditorRegistration::Release() noexcept {
     extensions_ = nullptr;
     kinds_ = nullptr;
     commands_ = nullptr;
+    preferences_ = nullptr;
+    skeletons_ = nullptr;
     viewports_ = nullptr;
 }
 
@@ -144,9 +155,19 @@ Result<void> AnimationGraphEditorRegistration::RegisterKind(const Shell& shell,
     }
 
     kind_ = Move(kind.Value());
+    if (!pending_) {
+        auto pending = SharedPtr<AssetBrowsingToken>::TryMake(allocator_);
+        if (!pending) {
+            return Result<void>::Failure(pending.Error());
+        }
+
+        pending_ = Move(pending.Value());
+    }
+
     const SkeletonAssetCreateServices services{.allocator = allocator_,
                                                .extensions = shell.extensions,
-                                               .notifications = shell.notifications};
+                                               .notifications = shell.notifications,
+                                               .pending = pending_};
     auto creation = shell.kinds.RegisterCreation(
         {.type = type,
          .displayName = Text(KindText),
@@ -218,13 +239,21 @@ Result<void> AnimationGraphEditorRegistration::RegisterToolBar(MenuRegistry& men
             menus, menuOwner_, animation_graph_editor_registration::MeshBar, *this, GetAllocator());
     }
 
+    if (added) {
+        added = AddAnimationGraphDebugTargetBar(menus, menuOwner_, *this);
+    }
+
     return added ? RegisterAnimationPreviewLod(
                        menus, menuOwner_, animation_graph_editor_registration::LodSection, *this)
                  : Move(added);
 }
 
-Result<void> AnimationGraphEditorRegistration::RegisterEditor(const ModuleLease& lease) noexcept {
+Result<void> AnimationGraphEditorRegistration::RegisterEditor(const Shell& shell,
+                                                              const ModuleLease& lease) noexcept {
     using namespace animation_graph_editor_registration;
+    const SkeletonAssetCreateServices services{.allocator = allocator_,
+                                               .extensions = shell.extensions,
+                                               .notifications = shell.notifications};
     auto editor = extensions_->RegisterAssetEditor(
         ObjectTypeIdOf<AnimationGraph>(),
         {.name = AnimationGraphEditorName,
@@ -232,6 +261,14 @@ Result<void> AnimationGraphEditorRegistration::RegisterEditor(const ModuleLease&
          .make = AssetEditorFactory::CreateLambda(
              [this](const AssetEditorArgs& args) noexcept { return Make(args); }),
          .layoutVersion = LayoutVersion,
+         .selfCheck = AssetEditorSelfCheck::CreateLambda(
+             [this](ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+                 return SelfCheck(content, context);
+             }),
+         .makeSample = AssetEditorSampleMaker::CreateLambda(
+             [this, services](const AssetEditorSampleArgs& args) noexcept {
+                 return MakeAnimationGraphSample(services, nodes_, args);
+             }),
          .lease = lease});
     if (!editor) {
         return Result<void>::Failure(editor.Error());
@@ -282,6 +319,12 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
         return Made::Failure(ready.Error());
     }
 
+    if (args.preview.settings != nullptr) {
+        // 붙이지 못하면 까닭이 로그에 남고, 고른 것은 이번 실행에만 남는다.
+        (void)preferences_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
+        (void)skeletons_->Attach(*args.preview.settings, platform::PhysicalFileSystem());
+    }
+
     auto made = SharedPtr<AnimationGraphWindow>::TryMake(allocator_, allocator_);
     if (!made) {
         return Made::Failure(made.Error());
@@ -294,11 +337,14 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
                        .extensions = extensions_,
                        .nodes = &nodes_,
                        .signatures = &signatures_,
+                       .windows = this,
                        .kinds = kinds_,
+                       .preferences = preferences_,
                        .commandSet = commandSet_,
                        .generic = commands_->FindSet(GenericCommandSetName),
                        .graphEditor = commands_->FindSet(GraphEditorCommandSetName),
-                       .viewports = viewports_});
+                       .viewports = viewports_,
+                       .skeletons = skeletons_});
     if (built) {
         built = KeepWindow(window);
     }
@@ -312,9 +358,24 @@ AnimationGraphEditorRegistration::Make(const AssetEditorArgs& args) noexcept {
         .commands = window->Commands(),
         .elementCommands = window->ElementCommands(),
         .docks = window->Docks(),
-        .release = Delegate<void()>::CreateLambda([window]() noexcept { window->Release(); })};
+        .release = Delegate<void()>::CreateLambda([window]() noexcept { window->Release(); }),
+        .confirmSave = Delegate<Result<void>(AssetEditorCloseReply&&)>::CreateLambda(
+            [window](AssetEditorCloseReply&& reply) noexcept {
+                return window->AskBeforeSave(Move(reply));
+            })};
     ConnectAnimationGraphApplying(window->Applying(), content);
     return Made::Success(Move(content));
+}
+
+bool AnimationGraphEditorRegistration::SelfCheck(ui::Element& content,
+                                                 const PanelSelfCheckContext& context) noexcept {
+    if (const SharedPtr<AnimationGraphWindow> window = FindWindow(&content)) {
+        return window->SelfCheck(context);
+    }
+
+    Log::Error(LogEditorAnimation,
+               "The animation graph editor self check got content it did not make");
+    return false;
 }
 
 Result<void> AnimationGraphEditorRegistration::KeepWindow(
@@ -358,6 +419,16 @@ AnimationGraphEditorRegistration::FindWindow(const ui::Element* docks) const noe
     }
 
     return {};
+}
+
+void AnimationGraphEditorRegistration::VisitWindows(
+    const Delegate<void(const SharedPtr<AnimationGraphWindow>&)>& visitor) const noexcept {
+    for (const WeakPtr<AnimationGraphWindow>& weak : windows_) {
+        const SharedPtr<AnimationGraphWindow> window = weak.Lock();
+        if (window && !window->IsReleased()) {
+            visitor.Execute(window);
+        }
+    }
 }
 
 AnimationPreviewWindow

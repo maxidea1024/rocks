@@ -17,10 +17,10 @@ Quatd YawOnly(const Quatd& rotation) noexcept {
     return Rotator<double>(0.0, angles ? angles.Value().yaw : 0.0, 0.0).ToQuaternion();
 }
 
-double RadiusOf(const StreamingSourceShape& shape, const StreamingGrid& grid) noexcept {
-    return shape.useGridLoadingRange ? static_cast<double>(grid.loadingRange) *
-                                           static_cast<double>(shape.loadingRangeScale)
-                                     : static_cast<double>(shape.radius);
+double RadiusOf(const StreamingSourceShape& shape, int32 loadingRange) noexcept {
+    return shape.useGridLoadingRange
+               ? static_cast<double>(loadingRange) * static_cast<double>(shape.loadingRangeScale)
+               : static_cast<double>(shape.radius);
 }
 
 // 중심에서 모서리로 가는 단위 방향의, 축 기준 sin과 cos이다(XY 평면).
@@ -97,11 +97,17 @@ uint32 StreamingVolumeCount(const StreamingSource& source) noexcept {
 Optional<StreamingVolume> MakeStreamingVolume(const StreamingSource& source,
                                               const StreamingGrid& grid, uint32 index) noexcept {
     // 모양이 없으면 기본 모양(격자 로드 범위 구)이다.
-    const StreamingSourceShape shape =
-        source.shapes.IsEmpty() ? StreamingSourceShape() : source.shapes[index];
+    return MakeStreamingVolume(
+        source.location, source.rotation, grid.is2D || source.force2D,
+        source.shapes.IsEmpty() ? StreamingSourceShape() : source.shapes[index], grid.loadingRange);
+}
+
+Optional<StreamingVolume> MakeStreamingVolume(const Vec3d& location, const Quatd& sourceRotation,
+                                              bool ignoresHeight, const StreamingSourceShape& shape,
+                                              int32 loadingRange) noexcept {
     StreamingVolume volume;
-    volume.ignoresHeight = grid.is2D || source.force2D;
-    volume.radius = RadiusOf(shape, grid);
+    volume.ignoresHeight = ignoresHeight;
+    volume.radius = RadiusOf(shape, loadingRange);
     volume.angle =
         shape.isSector ? math::Min(static_cast<double>(shape.sectorAngle), FullAngle) : FullAngle;
     if (!math::IsFinite(volume.radius) || volume.radius <= 0.0 || !math::IsFinite(volume.angle) ||
@@ -109,12 +115,12 @@ Optional<StreamingVolume> MakeStreamingVolume(const StreamingSource& source,
         return {};
     }
 
-    const Quatd rotation = volume.ignoresHeight ? YawOnly(source.rotation) : source.rotation;
+    const Quatd rotation = volume.ignoresHeight ? YawOnly(sourceRotation) : sourceRotation;
     const Rotator<double> turn =
         volume.ignoresHeight ? Rotator<double>(0.0, shape.rotation.yaw, 0.0) : shape.rotation;
     const Vec3d offset =
         volume.ignoresHeight ? Vec3d(shape.location.x, shape.location.y, 0.0) : shape.location;
-    volume.center = source.location + rotation.RotateVector(offset);
+    volume.center = location + rotation.RotateVector(offset);
     volume.axis = rotation.RotateVector(turn.Vector());
     return volume;
 }

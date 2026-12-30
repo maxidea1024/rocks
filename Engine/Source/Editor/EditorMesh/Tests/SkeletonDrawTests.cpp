@@ -2,9 +2,6 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/Skeleton/SkeletonDraw.h"
-#include "../Private/Skeleton/SkeletonSelection.h"
-#include "../Private/Skeleton/SkeletonWire.h"
 #include "SkeletonModelTestSupport.h"
 #include "SkeletonPoseTestSupport.h"
 
@@ -13,6 +10,9 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorFramework/Rendering/SceneViewElements.h>
 #include <RenderData/RenderSimpleElements.h>
+#include <SkeletonView/SkeletonDraw.h>
+#include <SkeletonView/SkeletonSelection.h>
+#include <SkeletonView/SkeletonWire.h>
 #include <TestSupport/Test.h>
 
 // 스켈레톤 viewport의 순수한 그리기 규칙 시험이다(Docs/Design/MeshEditor 17.5절 3–8): 그리는 본,

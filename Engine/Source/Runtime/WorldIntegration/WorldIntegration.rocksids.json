@@ -619,6 +619,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::attributeRootMotion_",
+      "id": "973ddcbba23c4f27b39bb26faa5b2a75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::clipEvent",
       "id": "6e602686e68b41648df16b62e3cd6c6e",
       "aliases": [],

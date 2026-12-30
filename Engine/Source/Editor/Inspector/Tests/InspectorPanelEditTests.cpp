@@ -154,6 +154,12 @@ struct PanelEditScene {
         Frame();
     }
 
+    void PressDuplicate() noexcept {
+        CHECK(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl)).IsOk());
+        Press(input::Key::D);
+        CHECK(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl)).IsOk());
+    }
+
     // 편집 칸의 글을 모두 바꾸고 Enter를 누른다(편집은 모두 고른 채 열린다).
     void TypeAndCommit(StringView text) noexcept {
         for (const char letter : text) {
@@ -331,6 +337,96 @@ TEST(InspectorPanelEdit_KeysRenameDeleteAndRelay) {
     CHECK(scene.Tree().Model().FindByObject(second) == editor::ComponentTreeNoItem);
     CHECK(scene.Tree().Model().FindByObject(added) != editor::ComponentTreeNoItem);
     CHECK(scene.setup.Document().History().NextUndoTitle() == ComponentActions::DeleteTitle);
+}
+
+// Ctrl+D가 고른 컴포넌트를 복제하고 이름 편집을 연다. 여럿이면 이름 편집을 열지 않고 사본을
+// 고른다. Actor 행만 골랐으면 키가 레벨 viewport로 간다.
+TEST(InspectorPanelEdit_KeyDuplicates) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PanelEditScene scene(env);
+    REQUIRE(scene.Start(env));
+    editor::TransactionHistory& history = scene.setup.Document().History();
+    const ObjectHandle added = scene.AddSceneQuiet();
+    REQUIRE(!added.IsNull());
+    CHECK(scene.LabelIs(added, "Scene1"));
+
+    scene.Click(scene.setup.first);
+    CHECK(!scene.Tree().CanDuplicate());
+    scene.lastKey = input::Key::None;
+    scene.PressDuplicate();
+    CHECK(scene.lastKey == input::Key::D);
+
+    scene.Click(added);
+    REQUIRE(scene.Tree().CanDuplicate());
+    const usize records = history.UndoCount();
+    const uint32 items = scene.Tree().Model().ItemCount();
+    scene.lastKey = input::Key::None;
+    scene.PressDuplicate();
+    CHECK(scene.lastKey != input::Key::D);
+    REQUIRE(scene.Tree().Picked().Size() == 1u);
+    const ObjectHandle copy = scene.Tree().Picked()[0];
+    CHECK(copy != added);
+    CHECK(scene.Tree().Model().ItemCount() == items + 1);
+    CHECK(scene.ParentOf(copy) == scene.ParentOf(added));
+    const ObjectHandle selection[] = {scene.setup.first, copy};
+    CHECK(scene.setup.SelectionIs(selection));
+    CHECK(history.UndoCount() == records + 1);
+    CHECK(history.NextUndoTitle() == StringView("Duplicate Component"));
+    ui::InlineEditableText* editor = scene.WaitEditor(copy);
+    REQUIRE(editor != nullptr);
+    CHECK(editor->GetText() == StringView("Scene2"));
+    scene.TypeAndCommit("Twin");
+    CHECK(scene.LabelIs(copy, "Twin") && scene.LabelIs(added, "Scene1"));
+
+    // 여럿이면 사본을 모두 고르고 이름 편집은 열지 않는다.
+    const ObjectHandle both[] = {scene.setup.first, added, copy};
+    REQUIRE(scene.setup.Select(both));
+    scene.Frame();
+    REQUIRE(scene.Tree().Picked().Size() == 2u && scene.Tree().CanDuplicate());
+    scene.Tree().DuplicatePicked();
+    REQUIRE(scene.Tree().Picked().Size() == 2u);
+    const ObjectHandle firstCopy = scene.Tree().Picked()[0];
+    CHECK(firstCopy != added && scene.LabelIs(firstCopy, "Scene2"));
+    CHECK(scene.LabelIs(scene.Tree().Picked()[1], "Twin1"));
+    CHECK(scene.WaitEditor(firstCopy) == nullptr);
+    CHECK(scene.Tree().Model().ItemCount() == items + 3);
+    REQUIRE(history.Undo());
+    CHECK(scene.Tree().Model().ItemCount() == items + 1);
+}
+
+// 잠긴 탭은 자기 Actor 안에 복제하고 자기 고름만 바꾼다. Tryout 중에는 하지 않는다.
+TEST(InspectorPanelEdit_LockedDuplicateKeepsEditorSelection) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    PanelEditScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.setup.panel->View()->SetLocked(true));
+    const ObjectHandle other[] = {scene.setup.second};
+    REQUIRE(scene.setup.Select(other));
+    scene.Frame();
+    scene.Click(scene.setup.child);
+    scene.tryout.inProgress = true;
+    CHECK(!scene.Tree().CanDuplicate());
+    // 꺼져 있어도 키가 viewport로 가지 않는다. 가면 편집기 선택(second)을 복제하거나 지운다.
+    scene.lastKey = input::Key::None;
+    scene.PressDuplicate();
+    CHECK(scene.lastKey != input::Key::D);
+    scene.Press(input::Key::Delete);
+    CHECK(scene.lastKey != input::Key::Delete);
+    scene.Press(input::Key::W);
+    CHECK(scene.lastKey == input::Key::W);
+    scene.tryout.inProgress = false;
+    REQUIRE(scene.Tree().CanDuplicate());
+    scene.PressDuplicate();
+    REQUIRE(scene.Tree().Picked().Size() == 1u);
+    const ObjectHandle copy = scene.Tree().Picked()[0];
+    CHECK(copy != scene.setup.child && scene.ParentOf(copy) == scene.setup.root);
+    CHECK(scene.setup.SelectionIs(other));
+    CHECK(scene.Tree().Actor() == scene.setup.first);
+    CHECK(scene.setup.panel->View()->IsLocked());
+    CHECK(scene.setup.panel->View()->TargetCount() == 1u);
+    CHECK(scene.WaitEditor(copy) != nullptr);
 }
 
 TEST(InspectorPanelEdit_DoubleClickFramesRow) {

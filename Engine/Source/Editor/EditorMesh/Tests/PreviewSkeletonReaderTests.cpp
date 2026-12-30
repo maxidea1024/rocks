@@ -12,7 +12,6 @@
 #include "../Private/Skeleton/SkeletonBoneRow.h"
 #include "../Private/Skeleton/SkeletonBoneRows.h"
 #include "../Private/Skeleton/SkeletonDetailsTab.h"
-#include "../Private/Skeleton/SkeletonPose.h"
 #include "../Private/Skeleton/SkeletonState.h"
 #include "MeshPreviewSectionTestSupport.h"
 #include "MeshSkeletonTestSupport.h"
@@ -22,6 +21,7 @@
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshRenderData.h>
+#include <SkeletonView/SkeletonPose.h>
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>

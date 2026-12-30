@@ -32,6 +32,8 @@ constexpr TextLiteral CreateFolderText = Loc("Outliner.CreateFolder", "Create Fo
 constexpr TextLiteral CreateFolderToolTipText =
     Loc("Outliner.CreateFolder.ToolTip", "Create a new folder containing the current selection");
 constexpr TextLiteral CreateSubfolderText = Loc("Outliner.CreateSubfolder", "Create Subfolder");
+constexpr TextLiteral DuplicateHierarchyText =
+    Loc("Outliner.DuplicateHierarchy", "Duplicate Hierarchy");
 constexpr TextLiteral FolderSelectText = Loc("Outliner.Folder.Select", "Select");
 constexpr TextLiteral FolderSelectToolTipText =
     Loc("Outliner.Folder.Select.ToolTip", "Select the contents of the current selection");
@@ -184,7 +186,7 @@ void OutlinerView::ShowCreatedFolder(const CommandResult& result, const Guid& cr
     }
 
     // 빈 폴더를 감추고 있어도 방금 만든 것은 보인다.
-    model_.KeepFolder(created);
+    WarnOutlinerFailure(model_.KeepFolders(Span<const Guid>(&created, 1)), "keep the new folder");
     pendingFolder_ = created;
     ScheduleRebuild(false);
     // 화면 트리에 붙지 않아 바로 다시 만들었으면 지금 고른다.
@@ -280,6 +282,10 @@ void OutlinerView::FillHierarchySection(ui::MenuBuilder& menu) noexcept {
                            [self]() noexcept { self->CreateSubfolder(); }),
                        .canExecute = Delegate<bool()>::CreateLambda(canEdit),
                        .icon = OutlinerCreateFolderIcon});
+        menu.AddEntry(Text(DuplicateHierarchyText),
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self]() noexcept { self->DuplicateFolderHierarchy(); }),
+                       .canExecute = Delegate<bool()>::CreateLambda(canEdit)});
     }
 
     Array<ObjectHandle> actors(allocator_);

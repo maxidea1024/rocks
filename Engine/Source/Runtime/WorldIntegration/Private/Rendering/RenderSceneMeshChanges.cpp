@@ -13,7 +13,8 @@ uint64 RenderSceneSubsystem::Primitive::VisibilityRevision() const noexcept {
 
 Result<void> RenderSceneSubsystem::AllocateSceneMeshChanges(FrameArena& arena,
                                                             SceneMeshChanges& out) const noexcept {
-    usize count = 0;
+    // 입자 행(Plume 10.18.3절)의 bounds 갱신도 같은 목록에 싣는다.
+    usize count = ParticleBoundsCapacity();
     for (const Primitive& primitive : primitives_) {
         count += primitive.sceneMesh ? 1u : 0u;
     }

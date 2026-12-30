@@ -90,7 +90,7 @@ struct ValuesBench {
     uint32 Use(StringView path, uint64 graph = 1, uint64 node = 1) noexcept {
         values.BeginScopes();
         const auto scope = values.UseScope(
-            {.node = {0, node}, .graph = AssetId{Guid{0, graph}}, .path = Intern(path)});
+            {.node = {0, node}, .graph = AssetId{Guid{0, graph}}, .name = Intern(path)});
         values.EndScopes();
         CHECK(scope);
         return scope ? scope.Value() : NumericLimits<uint32>::Max();
@@ -248,8 +248,9 @@ TEST(EditorAnimation_PreviewValuesWriteForTheComponent) {
     CHECK(isName(list[1].name, "Stance") && list[1].type == Type::Name &&
           isName(list[1].value.name, "Crouch"));
 
-    REQUIRE(
-        bench.values.Write({.from = bench.names, .to = bench.other, .isPostProcess = true}, list));
+    const auto outer = bench.other.TryIntern("PostProcess");
+    REQUIRE(outer && bench.values.Write(
+                         {.from = bench.names, .to = bench.other, .outer = outer.Value()}, list));
     REQUIRE(list.Size() == 2);
     CHECK(isName(list[0].name, "PostProcess/Speed") && isName(list[1].name, "PostProcess/Stance"));
     CHECK(isName(list[1].value.name, "Crouch"));

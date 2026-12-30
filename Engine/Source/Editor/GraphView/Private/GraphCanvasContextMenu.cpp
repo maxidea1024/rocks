@@ -450,7 +450,7 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
         }
     }
 
-    const bool editable = model_.Get() != nullptr && !model_->IsReadOnly();
+    const bool editable = !IsReadOnly();
     menu.BeginSection(Text(ContextNodeActionsHeading));
     ExtendContextMenu(menu, GraphContextMenuSections::NodeActionsStart);
     if (editable) {
@@ -510,7 +510,7 @@ Result<void> GraphCanvas::BuildNodeContextMenu(ui::MenuBuilder& menu) noexcept {
 
 Result<void> GraphCanvas::BuildCommentContextMenu(ui::MenuBuilder& menu) noexcept {
     menu.BeginSection(Text(ContextGeneralHeading));
-    if (!model_->IsReadOnly()) {
+    if (!IsReadOnly()) {
         AddRenameEntry(menu, Delegate<void()>::CreateLambda([this]() noexcept {
                            (void)RenameComment(contextComment_, contextUser_);
                        }));
@@ -533,7 +533,7 @@ void GraphCanvas::AddRenameEntry(ui::MenuBuilder& menu, Delegate<void()>&& renam
 }
 
 void GraphCanvas::AddSelectionEntries(ui::MenuBuilder& menu, bool deletable) noexcept {
-    const bool editable = model_.Get() != nullptr && !model_->IsReadOnly();
+    const bool editable = !IsReadOnly();
     // General은 UE MaterialGraphNode 순서다: Delete·Cut·Copy·Duplicate(Paste는 노드 메뉴에 없다 —
     // 11.4.8절 GD-V69). 단축키는 범위 명령 목록의 바인딩이다(없으면 비었다). 클립보드 문맥이 없으면
     // 복사 항목을 숨기고, 읽기 전용이면 Copy만 남는다.
@@ -668,7 +668,7 @@ Result<void> GraphCanvas::BuildPinContextMenu(ui::MenuBuilder& menu) noexcept {
         return labeled;
     }
 
-    const bool editable = model_.Get() != nullptr && !model_->IsReadOnly();
+    const bool editable = !IsReadOnly();
     const usize links = contextLinks_.Size();
     menu.BeginSection(Text(ContextPinActionsHeading));
     if (!orphan && links > 0) {
@@ -738,7 +738,7 @@ Result<void> GraphCanvas::BuildPinContextMenu(ui::MenuBuilder& menu) noexcept {
 }
 
 bool GraphCanvas::ContextEditable() const noexcept {
-    if (model_.Get() == nullptr || model_->IsReadOnly()) {
+    if (IsReadOnly()) {
         Log::Info(LogGraphView,
                   "A graph canvas edit was not run; the graph is closed or read-only");
         return false;

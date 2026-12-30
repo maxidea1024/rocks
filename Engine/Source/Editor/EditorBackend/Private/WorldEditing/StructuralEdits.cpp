@@ -26,9 +26,12 @@
 
 namespace rocks::editor {
 
+using detail::AppendAttached;
 using detail::DeleteUnrecordedActor;
+using detail::DeleteUnrecordedComponent;
 using detail::EnterStructural;
 using detail::OutsideRoots;
+using detail::RecordAddedComponents;
 using detail::RecordSpawnedActors;
 using detail::ReservedRecord;
 using detail::RootNode;
@@ -663,22 +666,6 @@ Result<void> PrepareSpawnedActor(TransactionHistory& history, World& world, Obje
     return prepared;
 }
 
-// 기록하지 않을 더한 Component를 파괴 요청한다(이미 요청됐으면 성공). 패키지와 알림은
-// DeleteUnrecordedActor와 같다.
-void DeleteUnrecordedComponent(TransactionHistory& history, World& world,
-                               ObjectHandle component) noexcept {
-    const ObjectHandle addedComponent[] = {component};
-    history.MarkPackages(addedComponent);
-    if (auto destroyed = world.DestroyComponent(component); !destroyed) {
-        Log::Error(LogEditorBackend,
-                   "Unrecorded component #{Slot} could not be deleted ({Error}); it stays on its "
-                   "actor and cannot be undone",
-                   component.slot, ErrorCodeName(destroyed.Error()));
-    }
-
-    history.NoteUnrecorded();
-}
-
 // Component 추가의 기록 자리를 확보한다. 루트 없는 Actor면 새 SceneComponent가 루트가
 // 되므로(17.11절 c3 개정 20, UE AddNewSubobject) 그 기록 칸까지 둘이다(SceneComponent가 아니면 둘째
 // 칸은 소멸자가 돌려놓는다).
@@ -721,57 +708,6 @@ Result<void> PrepareAddedComponent(TransactionHistory& history, World& world,
     }
 
     return prepared;
-}
-
-// 더한 Component 여럿의 추가를 기록 하나로 남긴다(AddComponentsRecorded). 부모 Actor는 모두 루트가
-// 있다. record가 거짓이면 기록 없이 알린다. 기록하지 못하면 Component를 모두 파괴 요청하고 그
-// 오류다.
-Result<void> RecordAddedComponents(TransactionHistory& history, World& world,
-                                   ReservedRecord& reservation, bool record,
-                                   Span<const ObjectHandle> components) noexcept {
-    if (!record) {
-        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
-        if (!history.IsUnrecordedOpen()) {
-            Log::Warning(LogEditorBackend,
-                         "{Count} component(s) starting at #{Slot} were added outside a "
-                         "transaction; they cannot be undone",
-                         components.Size(), components[0].slot);
-        }
-
-        history.MarkPackages(components);
-        history.NoteUnrecorded();
-        return Result<void>::Success();
-    }
-
-    Allocator& allocator = history.GetAllocator();
-    auto made = UniquePtr<detail::SubtreeRecord>::TryMake(allocator, allocator, world,
-                                                          detail::SubtreeRecord::Kind::Spawn,
-                                                          detail::SubtreeRecord::Roots::Component);
-    Result<void> recorded = made ? Result<void>::Success() : Result<void>::Failure(made.Error());
-    for (usize index = 0; index < components.Size() && recorded; ++index) {
-        recorded = made.Value()->AddRoot(components[index]);
-    }
-
-    if (recorded) {
-        recorded = made.Value()->DescribePresent();
-    }
-
-    if (recorded) {
-        UniquePtr<StructuralStep> step = Move(made.Value());
-        recorded = reservation.Record(step);
-    }
-
-    if (!recorded) {
-        Log::Warning(LogEditorBackend,
-                     "Adding {Count} component(s) starting at #{Slot} could not be recorded "
-                     "({Error}); they are deleted",
-                     components.Size(), components[0].slot, ErrorCodeName(recorded.Error()));
-        for (const ObjectHandle component : components) {
-            DeleteUnrecordedComponent(history, world, component);
-        }
-    }
-
-    return recorded;
 }
 
 // 더한 Component의 추가를 기록한다(AddComponentRecorded 두 오버로드 — 17.11절 c3). record가
@@ -1284,8 +1220,15 @@ Result<void> AddComponentsRecorded(TransactionHistory& history, World& world,
         done = PrepareAddedComponent(history, world, component.Value(), add.prepare);
     }
 
+    // prepare가 서로 붙였으면 redo가 모두 되살린 뒤 다시 붙인다(62장 62.4절).
+    Array<ObjectHandle> attached(history.GetAllocator());
     if (done) {
-        done = RecordAddedComponents(history, world, reservation, entered.Value(), added);
+        done = AppendAttached(world, added, attached);
+    }
+
+    if (done) {
+        done = RecordAddedComponents(history, world, reservation, entered.Value(), added,
+                                     attached.View());
     } else {
         for (usize index = 0; index < count; ++index) {
             DeleteUnrecordedComponent(history, world, added[index]);

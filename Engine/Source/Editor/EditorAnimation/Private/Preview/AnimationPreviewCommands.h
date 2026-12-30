@@ -35,7 +35,7 @@ enum class AnimationPreviewCommand : uint8 {
     RootMotionIgnore,
     RootMotionLoop,
     PostProcess,
-    // 여기부터 끝까지 Timeline에만 있다. 그 방향으로 가는 중이면 멈춘다.
+    // 여기부터 RootMotionLoopAndReset까지 Timeline에만 있다. 그 방향으로 가는 중이면 멈춘다.
     PlayForward,
     PlayReverse,
     // 기본 왼쪽 화살표다.
@@ -46,6 +46,8 @@ enum class AnimationPreviewCommand : uint8 {
     ToEnd,
     Loop,
     RootMotionLoopAndReset,
+    // 재생하는 동안 난 이벤트의 이름을 보인다.
+    Events,
     Count
 };
 

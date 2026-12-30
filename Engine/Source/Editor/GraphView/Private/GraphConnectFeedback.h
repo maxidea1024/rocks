@@ -50,7 +50,14 @@ enum class GraphConnectMessage : uint8 {
     // 대상 핀 없음·새 노드를 놓을 수 있음(drop 처리기 또는 노드 생성 메뉴) — "Place a new node.".
     PlaceNode,
     // Deny이고 schema가 사유 문구를 준다(GD-V50 — 문구는 GraphConnectLine::text).
-    DomainReason
+    DomainReason,
+    // 화살표의 끝을 옮길 수 있다(11.4.23절 GD-V173) — "Move connection". 여럿이면 줄의 글이 수를
+    // 적는다.
+    Relink,
+    // 이을 수는 있지만 옮기는 연결의 종류로는 안 된다 — "This connection cannot go there".
+    RelinkMismatch,
+    // 옮기는 것이 아닌 연결이 끊긴다 — "Would break another connection".
+    RelinkBreaksOthers
 };
 
 // 피드백 줄 하나다. text는 표시 문구다(DomainReason이면 schema 문구 원문, 아니면

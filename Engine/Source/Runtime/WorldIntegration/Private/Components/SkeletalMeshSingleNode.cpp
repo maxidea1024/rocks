@@ -164,6 +164,7 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
     animationAdvance_ = SkeletalMeshAnimationAdvance{};
     keptRootMotion_.Reset();
     ForgetRootMotionSources();
+    StopAttributeMotion();
     tickAdvancedFrame_ = NoTickFrame;
 
     ReleaseBodyOverrides();
@@ -190,6 +191,7 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
 
     // 앞 메시의 pose와 커브는 새 메시에 맞지 않는다.
     ForgetInertialPose();
+    StopAttributeMotion();
     clipLocalShown_ = false;
     clipChannels_.Clear();
 #if ROCKS_WITH_EDITOR_DATA

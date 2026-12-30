@@ -65,13 +65,42 @@ EditorModeEditState LevelEditCommands::State(EditorModeEdit edit) const noexcept
     return mode != nullptr ? mode->EditCommandState(edit) : EditorModeEditState::Skip;
 }
 
+bool LevelEditCommands::CanRunDefault(EditorModeEdit edit) const noexcept {
+    switch (edit) {
+    case EditorModeEdit::Delete:
+        return args_.canDelete.IsBound() && args_.canDelete.Execute();
+    case EditorModeEdit::Duplicate:
+        return args_.canDuplicate.IsBound() && args_.canDuplicate.Execute();
+    case EditorModeEdit::Cut:
+    case EditorModeEdit::Copy:
+    case EditorModeEdit::Paste:
+        break;
+    }
+
+    return false;
+}
+
+void LevelEditCommands::RunDefault(EditorModeEdit edit) const noexcept {
+    switch (edit) {
+    case EditorModeEdit::Delete:
+        args_.deleteSelection.ExecuteIfBound();
+        break;
+    case EditorModeEdit::Duplicate:
+        args_.duplicateSelection.ExecuteIfBound();
+        break;
+    case EditorModeEdit::Cut:
+    case EditorModeEdit::Copy:
+    case EditorModeEdit::Paste:
+        break;
+    }
+}
+
 bool LevelEditCommands::CanRun(EditorModeEdit edit) const noexcept {
     switch (State(edit)) {
     case EditorModeEditState::Process:
         return true;
     case EditorModeEditState::Skip:
-        return edit == EditorModeEdit::Delete && args_.canDelete.IsBound() &&
-               args_.canDelete.Execute();
+        return CanRunDefault(edit);
     case EditorModeEditState::Halt:
         break;
     }
@@ -85,7 +114,7 @@ void LevelEditCommands::Run(EditorModeEdit edit) const noexcept {
     }
 
     if (State(edit) == EditorModeEditState::Skip) {
-        args_.deleteSelection.ExecuteIfBound();
+        RunDefault(edit);
         return;
     }
 

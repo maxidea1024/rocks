@@ -66,6 +66,21 @@ TEST(EditorAnimation_GraphCreatePicksASkeletonThenNames) {
     CHECK(bench.list->Count() == 0);
 }
 
+// 이름을 짓는 사이에 등록을 놓으면 그 뒤에 지은 이름으로 만들지 않는다.
+TEST(EditorAnimation_GraphReleaseEndsTheNaming) {
+    GraphEditorBench bench;
+    REQUIRE(bench.ready && bench.Register() && bench.kinds.Creations().Size() == 1);
+    bench.kinds.Creations()[0].desc.begin.Execute(
+        {.owner = *bench.root, .browsing = bench.browsing, .folder = "/Game"});
+    const AssetId picked[] = {FixedId(OtherSkeletonId)};
+    bench.picked.onConfirmed.Execute(picked);
+    REQUIRE(bench.browser.begun == 1 && bench.browser.create.IsBound());
+    bench.registration.Release();
+    const auto late =
+        bench.browser.create.Execute({.path = GraphPath, .type = ObjectTypeIdOf<AnimationGraph>()});
+    CHECK(late.Error() == ErrorCode::Cancelled && bench.assets.assets.Entry(GraphPath) == nullptr);
+}
+
 TEST(EditorAnimation_GraphCreateReportsWhatWasNotCreated) {
     GraphEditorBench bench;
     REQUIRE(bench.ready && bench.Register());

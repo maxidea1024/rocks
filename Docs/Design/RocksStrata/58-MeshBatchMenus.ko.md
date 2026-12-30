@@ -71,7 +71,7 @@ Play 중에는 문맥 메뉴에 항목이 없고 Build 메뉴의 항목은 꺼�
 
 - `MeshBatchJobs`: 화면 없는 일이다. 만들기, prefab 목록 갱신, 놓인 Actor 갱신, 대상 모으기를 하고 `MeshBatchSummary`(고침·같음·실패·빠진 수, 만든 이름, 첫 실패의 이름과 까닭)를 채운다. `OpenedPackages`가 그동안 열린 패키지를 닫고, 진행은 `MeshBatchProgress`로 알린다.
 - `MeshBatchNotice`: 요약을 알림으로 바꾼다.
-- `MeshBatchCommands`: 셸 재료(`ShellExtensions::Services`)로 할 수 있는지 보고, 저장 물음과 경로 대화상자(`MeshBatchPrompts`)를 거쳐 일을 부른다. 물음 뒤에는 상태를 다시 본다.
+- `MeshBatchCommands`: 셸 재료(`ShellExtensions::Services`)로 할 수 있는지 보고, 저장 물음과 경로 대화상자(`MeshBatchPrompts`)를 거쳐 일을 부른다. 물음 뒤에는 상태를 다시 본다. 물음과 대화상자에는 자신을 약하게 넘기므로, 명령 객체가 사라진 뒤의 답은 아무것도 하지 않는다(33.12절 10 STD451). 물음은 모듈의 allocator와 코드를 붙들므로 모듈보다 먼저 닫혀야 한다. 셸은 모듈을 내리기 전에 창과 대화상자를 닫는다.
 - `MeshBatchMenus`: 네 메뉴에 묶음을 단다. 꺼진 까닭은 `MenuAction::describe`로 말하며, 메뉴 등록부가 이를 전달한다.
 - 바꾼 기존 코드: `EditorAssetSession::Types`·`Names`(묶기 World가 쓸 표), `AssetNameChoice`(고른 이름 그대로 만들기 — New Level도 쓴다), `AssetContextMenuContext::owner`(메뉴를 연 보기 — 경로 대화상자를 그 창 위에 연다), `MeshBatchReport::hasNothingToBatch`.
 
