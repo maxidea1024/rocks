@@ -1,0 +1,151 @@
+# 노드 그래프(NodeGraph) 설계
+
+## 17. 개정 기록
+
+- 개정 1(2026-11-22): 초판. 사용자 요청("언리얼의 노드그래프 시스템을 분석하고 rocks에 도입하기 위한 계획")에 따라 작성했다. UE 5.8.4 조사는 세 갈래로 했다.
+  - EdGraph 데이터·GraphEditor 화면
+  - 도메인 사용례: 머티리얼·Sound Cue·애니메이션 그래프·Behavior Tree·Niagara·PCG·Dataflow
+  - 모델 우선 구조: RigVM·MetaSound Frontend·실험 플러그인
+
+  결정 GD1–GD22는 모두 권장안이다.
+- 개정 2(2026-11-22): 교차 검증 1회 반영. UE 인용 약 50개를 대조한 결과, 줄 범위·수치는 맞았다. 반영 내용은 다음과 같다.
+  - **필수 9.**
+    - 모델 모듈의 ObjectRuntime 의존 제거: 속성을 Record 바이트로 보관(GD23), NodeGraphTools 분리(GD21)
+    - 모르는 노드 보존을 리플렉션 기능 없이 성립시키고, 해제 때 lease 문제 해소(GD14·10절)
+    - `OrderedMap` 삽입 순서 대신 정렬 배열 정규 순서(6.3절)
+    - 재경유 규정 통일(6.1·8.4절, GR2)
+    - revision 하나 + semantic hash 판정(GD8)
+    - 의미 바이트의 도메인 정규화 hook과 migration 뒤 hash(8.4절)
+    - 간선 순번은 출력 핀 전용, `ReorderEdges` 추가, 조각에 order(GD4·8.1·9.2절)
+    - JSON 쓰기는 Canonical 엄격 JSON(GD12·9.2절)
+    - 최소 메뉴·편집 명령 결합을 NG5로 이동(14절)
+  - **권장 14.**
+    - bracket 중 다른 출처 `Busy`, interactive 미리보기(8.2절)
+    - 고아 핀 재결합·제거 기록·타입 변경 처리(6.4절, GI8)
+    - 해제 통지(10절), 검증 단계 용량 예약(8.2절)
+    - 파생 색인과 지역 검사(6.1·6.3·11.3절)
+    - UiCore hit grid 재사용과 공용 2D 격자(GD16·GR5)
+    - `PinKey` = Name(GD2), 활성 상태 의미와 `DevelopmentOnly` 제외(6.5절)
+    - 하위 그래프 경계 노드(GD25), 스레드 소유(GD24)
+    - 계획 22.2절 인용 정정과 undo budget(GD6·1절·GR3)
+    - 배치 struct 분리로 EditorOnly(9.1절)
+    - seed 발급기 충돌 방지(8.5절·GI9)
+    - UE 공통 명령 추가: 북마크·상하류 선택·연결 없는 핀 숨기기·삭제 후 다시 잇기·핀 연결 끊기·기본값 복원·복제·맞춤 zoom(11.2절)
+  - **참고 11.**
+    - `ImportNodesFromText` 파일 수, MetaSound Tick 호출 경로, `INodeUpdateTransform` 실험 버전
+    - LOD 표현, 머티리얼 PostUndo 인용, Core 경로
+    - 8.1절 명령 나열, 진단의 AssetId, `rocks::nodegraph` 이름공간
+    - B9 구현 완료 표기(1절), Runtime 배치 근거(GD21)
+
+  리플렉션 개정 요청(개정 1의 GR3)은 GD23으로 필요 없어져 지우고, 요청 번호를 GR1–GR5로 다시 매겼다.
+- 개정 4(2026-11-22): NG0 착수 전 정리. 리플렉션 생성 codec이 ObjectRuntime 헤더를 써서 "리플렉션 struct로 저장"과 "ObjectRuntime 비의존"이 함께 성립하지 않는 것을 확인했고, 사용자 결정으로 문서 타입을 리플렉션 struct로 두고 NodeGraph가 ObjectRuntime에 의존하게 했다(원칙 1·GD21·GD23·11.1절·GT14). 객체·`TypeLease`·`InstancedStruct`는 계속 쓰지 않는다. 함께 정한 것: 이름 키의 NamePool 토큰과 원문 정렬 규칙, 배치 필드(`Vec2`·`LinearColor`, 그래프 이름은 배치), `domainRole`, 공통 노드 `Graph.Reroute`, 불변식 GI11–GI14와 알 수 없는 종류의 검사 범위, 의미 바이트 v1 형식과 재경유 접기의 순번 규칙, NG0의 `GraphSchema` 부분과 구현 범위(14절).
+- 개정 5(2026-11-23): NG0 구현을 반영했다. 모듈 `Engine/Source/Runtime/NodeGraph`(14절 NG0 구현 범위의 헤더), 시험 53개(규칙마다 양성·음성, 경계 사례, 의미 바이트 golden hash), policy `nodegraph-boundary`(GT14). 리뷰어 1명 교차 검증(필수 2·권장 7·참고 9)을 반영했다.
+  - 잘못된 Name 토큰은 검사를 오류로 끝내지 않고 GI11로 보고한다(6.3절).
+  - 동적 핀도 정적 핀과 같은 핀 규칙으로 검사하고, 동적 핀 계산 오류는 GI13으로 보고한다. 속성이 틀린 노드는 동적 핀을 계산하지 않는다(6.2·6.3절).
+  - 재경유 핀은 값 정책 Hidden이고, 재경유의 입력 기본값(GI14)·고아 핀(GI13)을 거부한다(6.2·6.3절).
+  - 의미 바이트는 입력 배열 순서와 무관하게 정규 순서로 쓰고, schema가 무시한 쓰기 오류도 실패로 돌려준다. 헤더의 그래프 수와 간선 필드 순서를 적었다(8.4절).
+  - 동적 핀 표시 이름의 수명 규정을 하나로 맞추고, schema 등록 함수 이름을 코드(`RegisterSchema`)에 맞췄다(6.2·7절).
+  - 함께 고친 것: 시험 실행기의 시험 수 상한(4,096 → 이름 있는 상수 16,384, EngineTests가 4,142개로 넘었다), policy의 여러 줄 의존 목록·`DynamicModules` 검사.
+  - 남긴 것(NG1 이후): 핀·종류 조회의 선형 탐색(파생 색인과 함께), `MaxElements` 리터럴과 상수의 컴파일 시점 연결, `WriteSemanticBytes`의 바이트 복사 1회.
+- 개정 6(2026-11-23): NG1 착수 전 정리. 8.2절 적용 절차를 "차례로 적용·검증, 실패하면 무할당 되돌리기"로 바꾸고, 8.6절(명령 목록, 맞바꾸기 op와 patch·합치기, 파생 색인, 명령별 검증 규칙, bracket·통지·Guid 발급기, schema 추가)을 더했다. revision 충돌 오류는 `StaleHandle`, 통지 원인에 `Cancel`을 더했다.
+- 개정 8(2026-11-23): NG2 구현(NG2a–NG2d, 단계마다 리뷰어 1명 반영 — 9.4절 각 "구현에서 정한 점"). 착수 전 정리로 9.4절(레코드 값 텍스트·조각·문서 형식, 복사·붙여넣기 절차, 공통 명령 `InsertNode`·`InsertEdge`, schema `CanPasteNode`·`AllowExternalEdgeReconnect`, diff, commandlet)을 더했다. 속성 텍스트화에 필요한 독립 struct Record codec이 없어서 리플렉션 보강 26절로 기반에 더한다(사용자 결정, NG2a). 9.2절 예시를 레코드 값 형식으로 고쳤다.
+- 개정 7(2026-11-23): NG1 구현을 반영했다(14절 NG1 구현 범위). 리뷰어 1명 교차 검증(필수 6·권장 9·참고 다수)을 반영해 8.6절을 보강했다.
+  - undo·redo LIFO를 상태 토큰으로 검사(`StaleHandle`), bracket 취소의 할당 실패 의미(bracket 유지), 확정 무할당.
+  - 명령 규칙: 고아 핀 자동 정리(GI7), 고아 핀 가림 거부(GI8), 재경유 순환 거부(GI10), 중복 id, 값·그래프 크기 상한(`MaxGraphNodes` 추가), 변환 노드의 동적 핀·`SinglePerDocument`·찬 입력, 순번 다시 매기기의 결정적 순서, `EdgeOrderChanged`는 핀마다 하나, 같은 바이트 속성은 무동작.
+  - 발급한 id는 실패해도 돌려놓지 않음, 빈 목록도 revision을 올림, `InvariantBroken`(시험용 전체 검사).
+  - 등록 테이블 hash 조회의 완전성 마커, `WouldCreateCycle` 서명·비용 문구, GT3 출력 문구.
+  - NG3·NG4로 미룬 것: 통지의 AssetId, 원인 Migration·Reload·Registry, `DocumentReloaded`·`NodeTypesChanged`, `RemoveGraph`의 부모 참조 정리, 경계 노드 이동.
+- 개정 3(2026-11-22): 다른 문서 개정 요청 GR1·GR2·GR3·GR5를 해당 문서에 반영하고 15절에 상태 열을 더했다. GR4(오디오)는 미반영이다. GD16의 2D 격자 참조를 공간 색인 5.3절로 고쳤다.
+- 개정 9(2026-11-24): 문서를 장별 폴더로 나눈 뒤(이동 커밋, 내용 변경 없음) NG3 설계(10.1절)를 더하고 NG3a·NG3b를 구현했다.
+  - 설계 교차 검증 1회(필수 7·권장 7·참고 5) 반영: 핀 재정리 규칙 2·3을 GI8에 맞춰 방향 충돌·Hidden을 실패로, GI13에 migration 전 노드(핀 목록 모름) 명시, 붙여넣기 migration은 하지 않음(9절 6단계·9.4절 개정), 키 재지정 항등 사상·단계 안 중복 금지, 노드마다 계획 후 바로 적용, 없는 오류 코드 대신 `TypeMismatch`·`DependencyFailed`, 재등록 때 이력 낡음, 종류·버전이 바뀐 노드의 `NodePinsChanged`, 10절 해제 순서·8.1절 테이블·GT8 정리, NG3c 경계 핀 저장(타입 이름·`maxEdges`, 표시 이름은 키)·전용 decoder·GI15·GI16 범위·연쇄 삭제·펼치기 기본값·`requireMake`.
+  - NG3a: `MigrateFn`·`NodeMigrationResult`·`MaxMigrationSteps`(서술), `GraphMutator::Migrate`·`MigrateGraphDocument`(`GraphMigration.h`), 핀 재정리 공통 루틴(`GraphMutatorReconcile.cpp`), `SetNodeProperties`의 고아 처리·재결합(사유 `PinsDropped` 삭제, `MigrationInvalid` 추가), migration 전 노드의 `TypeVersion` 거부, 버전 1보다 큰 서술의 `migrate` 필수, 통지 원인 Migration.
+  - NG3b: `NodeTypeRegistryListener`·`NodeTypeKey`(해제 순서: 조회에서 빼기 → 통지 → lease 놓기, 콜백 안 등록·해제는 `Busy`), `GraphMutator::RefreshNodeTypes`·`Reload`(`GraphMutatorReload.cpp`), 통지 `NodeTypesChanged`·`DocumentReloaded`, 원인 Reload·Registry.
+  - `ResetInputDefault`는 핀 목록 없이 되므로 migration 전 노드에도 허용한다(알 수 없는 종류와 같다).
+  - 코드 리뷰 1회 반영(필수 1·권장 3·참고 5): 연쇄·교환 키 재지정에서 간선이 사라지던 결함을 고쳤다(바뀌는 간선을 모두 지운 뒤 넣는다). `RefreshNodeTypes`는 검사 할당 실패도 `DependencyFailed` 상태로 두고, 재등록 이력 낡음을 통지 기록보다 먼저 한다. bracket 중·통지 콜백 안의 등록 테이블 변경은 버리지 않고 미뤘다가 bracket이 끝날 때·통지가 끝날 때 반영한다. `Migrate`·`Reload`는 통지 콜백 안이면 `Busy`다. 시험을 더했다: 교환·연쇄·None 재지정, 자기 간선, 양 끝이 옮겨지는 간선, 교체 뒤 이어받기, 해제 뒤 undo·redo, 버전을 낮춘 재등록, bracket 중 미루기.
+  - 남긴 것: migration 할당 실패 주입 시험(NG3c 무작위 시험과 함께), 해제 콜백 안 lease 생존 시험.
+- 개정 10(2026-11-24): NG3c를 구현했다.
+  - 설계 변경(10.1절): 경계 핀 목록을 노드 속성 Record가 아니라 하위 그래프의 필드(`Graph::ownerNode`·`inputs`·`outputs`, `GraphBoundaryPin`)로 옮겼다. 핀을 셀 때 Record 디코드(ObjectRegistry·소유 스레드·디코드 문자열 수명)가 필요 없고, 부모 참조가 `ownerNode` 한쪽에만 있다. 버린 대안은 10.1절에 적었다. GD25·6.1절을 고쳤다.
+  - 코드: 공통 종류 `Graph.Input`·`Graph.Output`·`Graph.Collapsed`(속성 없음, 등록 테이블 `CollectPins`가 인터페이스에서 핀 계산), `PinKind` 리플렉션 enum, GI15·GI16 검사, 공통 명령 `SetGraphBoundary`(그래프 헤더 op `GraphBoundary` — 적용 때 `GraphBoundaryChanged`·`NodePinsChanged`), `AddGraph`의 `ownerNode`, `RemoveNodes`·`RemoveGraph`의 하위 그래프 연쇄 삭제·`GraphReferenced`, 경계 종류 자리·순환 검사(`BoundaryNode`·`CollapsedCycle`)와 목록 끝 검사, `GraphFold.h` 접기·펼치기 도우미, 의미 바이트·Name 순위표·텍스트 codec·diff(`graph-boundary`)의 새 필드.
+  - 시험 표본의 Collapsed 그래프에 부모 `Graph.Collapsed`와 경계 노드를 더하고, 기존 시험(역할 바꾸기·그래프 지우기·실패 주입 목록·golden)을 맞췄다. 새 시험: GI15·GI16 양성·음성, `SetGraphBoundary` 고아 핀·undo·통지, 명령 규칙·연쇄 삭제, 접기·펼치기 왕복(의미 hash 동일·undo 바이트 동일), 텍스트 왕복, migration 할당 실패 주입.
+  - 남긴 것: 해제 콜백 안 lease 생존은 시험용 등록이 빈 lease라 관찰할 수 없어 순서 검사(통지 때 조회에서 빠짐)로 대신한다.
+  - 코드 리뷰 1회 반영(필수 2·권장 4·참고 4): 펼치기에서 그대로 지나는 경계 간선(Input → Output)을 바깥끼리 잇고, `Graph.Collapsed`·경계 노드의 고아 핀이 있으면 `Unsupported`로 거부한다(간선·값을 조용히 버리던 결함). 접기는 Structural 핀을 `Unsupported`로 거부한다(Data로 바꾸던 결함). 옮길 곳 없는 기본값을 모두 센다. 스펙의 순환 사유를 `CollapsedCycle`로, 표시 이름 문구를 실제 동작(빈 표시 이름, 화면이 키 원문)으로 고쳤다. 검증이 경계 타입 Name 유효성을 명령과 같게 본다. 이름 있는 상수. 시험을 더했다: 그대로 지나는 간선 펼치기, 고아 핀 거부, 기본값 옮기기·버리기 수, redo 바이트.
+  - 남긴 것: 무작위 명령열에 접기·펼치기 섞기와 경계 세 종류 붙여넣기 조각 시험(NG4 Transaction 시험과 함께), 경계 핀 타입 이름 → 색인 조회의 캐시(측정 뒤).
+- 개정 11(2026-12-04): 컴파일 공용 도우미(10.1절)를 더했다. 머티리얼 모듈의 `FlattenCollapsedGraphs`(MaterialCompiler 비공개)와 `NodePropertyReader`·`NodePropertyList`(MaterialSchema)를 NodeGraph(`GraphFlatten.h`·`NodePropertyReader.h`·`NodePropertyList.h`, namespace `nodegraph`)로 옮겼다. 동작은 그대로이고 SoundGraph 컴파일러(AudioSystem 3.57 AU10f3)가 함께 쓴다.
+- 개정 12(2026-12-04): 동적 핀 함수가 `PinList::SetDisplayName`으로 정적 핀 표시 이름을 바꿀 수 있게 했다(6.2절 — MaterialSystem UXR13).
+- 개정 13(2026-12-12): NG4 설계(8.7절). 선행이던 EditorBackend Transaction이 Strata ST4b–ST4e로 구현돼 풀렸다. 세션 `GraphEditSession`·테이블 `GraphEditing`(문서 닫힘과 수명), 도메인 결합 `GraphBinding`, 명령 `GraphCommands`(Execute·bracket 넷 — undo·redo는 기록부 공용), 구조 단계 `GraphPatchStep`(객체 없는 내용 단계, patch 크기를 스냅샷 예산에), 검증 실패 `Rejected`·`DocumentRule`, bracket 동안 revision 그대로, Open 때 migration은 기록 없는 변경(dirty·revision), NG1이 미룬 통지 AssetId는 세션 통지로 대신, NG3이 미룬 무작위 접기·펼치기·경계 조각 시험을 NG4 시험에 넣었다. 설계 리뷰 1회 반영(필수 6·권장 5 — 세션 수명은 패키지, 배타 bracket 마커, `AppendChanged`, 등록 테이블 변경 때 기록부 비우기·`CheckUndo`·`CheckRedo`, Cancel은 End, override 기록, migration은 dirty 없음).
+- 개정 14(2026-12-12): NG4 구현(8.7절, EditorBackend `GraphEditing/`). 설계와 달라진 점: 낡은 단계 거부는 mutator `CheckUndo`·`CheckRedo` 대신 세션 이력 세대다(한 Transaction의 그래프 단계 둘이 토큰 검사로는 늘 실패한다), 읽기 `GraphSessionRead`·쓰기 `Hold` 규칙, `GraphEditing` 소멸은 기록부를 비우고 못 비우면 Fatal, 결합은 `MakeGraphBinding`(필드 id를 리플렉션 이름으로), 붙여넣기 조각 경계 시험은 NodeGraphTools로 옮김. 코드 리뷰 1회 반영(필수 2·권장 5 — 통지 콜백 재진입 `Busy`, 등록 테이블 변경은 도메인 먼저·읽기 잡기, 고장 때 기록부 비우기 예약, 기록부 `RequestReset`과 세션 이력 세대, `GraphMutator::IsBroken`, Commit `Hold`, 반영 중 `Open` `Busy`).
+- 개정 15(2026-12-12): NG5 설계(11.4절). 하위 단계 NG5a–NG5f, 결정 GD-V1–GD-V9(모델 경계 `GraphViewModel`과 세션·독립 mutator 두 구현, 그래프 좌표·UE 20단계 확대와 Ctrl 1:1 경계, 오른쪽·가운데 pan, UE 격자 값, render transform과 LOD, 화면 px 고정 연결선 두께, UE 접선 식, UE 선택 규칙, 서술 문구 Text), NG5a 세부(모델·변환·격자·캔버스·시험). 설계 리뷰 1회 반영(필수 4·권장 11·참고 9 — UE Ctrl 확대 규칙을 식 그대로, 세션 모델 수명 `GraphEditingListener::OnSessionClosing`, mutator 모델 콜백 재진입 `Busy`·팩토리·등록 테이블 구독, 격자·연결선·hover는 패널 좌표·노드만 render transform, UE LOD 동작 테이블, `FitGraphBox` UE 규칙, 그래프별 보기 상태·`SetZoomAmount`, 몸짓 중 다른 변경이면 취소, 밖의 bracket 취소, 제목 Text(LP1), 등록 자리, 단계 배정, 그리기 층, 읽기 전용 근거, 오른쪽만 pan·커서 잠금·휠 올림). NG5a 구현 반영: 격자·배경 값은 `GraphCanvasStyle`(UE 사용자 설정 값 — 배경 그림은 로컬 클론에 없어 테마 Panel), 확대 컨테이너는 NG5b로, 통지 인자 `own`, `FitGraphBox`는 Optional, 의존은 단계마다 더함, 문맥 메뉴 요청·놓을 때 커서 자리.
+- 개정 16(2026-12-13): NG5a 구현 리뷰 반영(첫 전체 보기 양보, 모델 자기 참조·own 규칙·빈 bracket 밖 취소·호출 중 등록 테이블 변경)과 NG5b 세부 설계(11.4절 — 묶음 NG5b1–NG5b3, 결정 GD-V13 절차적 모양·GD-V14 노드 Element와 순수 배치 함수·GD-V15 hover 강조 즉시·GD-V16 시각 등록 테이블 소유, `GraphVisualRegistry`·`GraphNodeStyle`·`ComputeGraphNodeLayout`·보일 핀 규칙·`GraphNodeElement`·확대 층·적중·`WirePainter`·갤러리 쪽·시험). 설계 리뷰 1회 반영(필수 13·권장 12·참고 6 — 핀 위젯 안쪽 4와 끝점 14, 데이터 핀 15×11, UE 핀 표시 방식·고급 화살표 규칙, 연결선 hover 결과·강조 집합·도메인별 약화 비율, 비활성 연결선 ×0.5·두께 0.5·통과 핀 제외, 화면 밖 노드도 측정, 그림자는 노드 층이 먼저(GD-V17 층 구조), 캔버스 인접 테이블·통지별 증분 갱신, 핀 목록 실패 노드, 갤러리 소멸 순서·의존, hover 시간 곡선 그대로(GD-V15), UE 글자색, 접힘은 도메인 본문만(GD-V18), 와일드카드 색, 연결선 색 방식, 핀 적중 상자, 확대 단계별 선분, 미리보기 선 API, 진단 마커(GD-V19)).
+- 개정 17(2026-12-13): NG5b1 구현(11.4절). 시각 등록 테이블·노드 배치 계산·노드 내용·노드 Element·노드 층·캔버스 증분 갱신·적중. 설계와 달라진 점: 적중 함수 이름을 `HitTestGraph`로(기반 `Element::HitTest`를 가리지 않게), `PinEndpoint`는 방향을 함께 받는 `GraphPinRef`, 위치만 바뀐 노드는 다시 채우지 않는다(시험 항목 정정), 모은 변경은 배치에서 반영하고 그 자리에서 노드 층을 다시 잰다. 시각 등록 테이블의 도메인 조회는 `Domain(domain)` 하나 대신 `DefaultPinColor`·`WireColor`·`HoverDeemphasisDarkFraction`으로 나눴다(등록되지 않은 도메인의 기본값을 항목마다 돌려준다). 오류 줄 label은 문구 툴팁을 보이려고 적중 대상이다(노드의 다른 label은 적중하지 않는다). 새 노드의 층 자리 계산(`LayerIndexFor`)은 그래프 노드 수에 비례한다(한 명령의 노드 추가는 적어 증분 갱신 상한 256 안에서 충분하다). 가장 낮은 상세의 그림자 생략은 노드 층 그리기를 공개로 관찰할 수 없어 시험하지 않는다. 리뷰 반영: 지우기와 더하기가 섞인 명령도 그리기 순서가 그래프 노드 순서를 따르고, 간선 증감은 양 끝 노드 테이블만 고치며, 내용 채우기 실패는 그대로 오류로 올린다.
+- 개정 18(2026-12-13): NG5b2 구현(11.4절). `WirePainter`(선마다 `GraphWireSegments` — 시작–끝 차와 방향으로 캐시), 비공개 연결선 층 `GraphWireLayer`(노드 층 아래, 포인터 안 받음), 캔버스 연결선 테이블(동기화에서 만들고 간선 통지로 줄만 더하고 뺀다), 배치에서 끝점·화면 안 여부, `HitTestGraph`의 연결선 적중(노드 밖, 가장 가까운 선), hover 강조(핀은 연결이 있을 때만)와 프레임 타이머 fade, 노드 내용 핀 줄의 `passThrough`, 공용 `SameGraphEdgeEnds`. 설계와 달라진 점: 선분 캐시는 확대 단계별 테이블 대신 선마다 시작–끝 차로 쥔다(확대가 차에 담기므로 같은 효과에 테이블이 없다), 연결선 적중 두께는 강조 전 두께(UE는 강조 뒤), 모양 다시 정하기는 노드를 다시 채운 배치에서 연결선 테이블 전체(O(E)), 자리 노드·핀 목록 실패 노드에서 나오는 선은 도메인 기본 핀 색. 리뷰 반영: 연결선 hover는 UE처럼 지연 없이 fade, 전체 재구성은 중복 찾기 없이 더함(O(E)), `PaintedWireLook`은 그리기 전 빈 값, 캔버스는 간선 `order`를 쓰지 않음, 끝점 없는 선 경고는 방어 경로로 명시, 시험 보강(화면 밖 선·타이머 해제·입력 핀 hover·노드 지우기·그래프 바꾸기·모델 떼기·켜고 끄기).
+- 개정 19(2026-12-13): NG5b3 구현(11.4절). 비공개 `GraphGallerySample`(표본 도메인 "Gallery" — 노드 9·간선 10, 비활성 Clamp 통과 핀, 고급 핀, 말풍선, 오류·경고 진단, 자리 노드 `Gallery.Legacy`, 고아 핀 Bias)과 `GraphGalleryPage`, `GraphViewModule`의 갤러리 쪽 등록(의존 EditorFramework·EditorShellApi). 캡처에서 발견해 고친 점: 전체 보기가 1:1도 맞는지 검사(UE는 0.875까지만 검사해 노드가 잘린다 — `FitGraphBox`), 자가 검사는 캡처가 있으면 창 그리기가 배치(쪽을 보인 직후 다른 크기로 먼저 놓으면 첫 전체 보기가 그 크기로 정해진다), 진단은 모델 뒤에 넣음.
+- 개정 20(2026-12-13): NG5c 세부 설계(11.4절 — 결정 GD-V20 선택 집합·GD-V21 dead zone 경로 길이·GD-V22 노드 drag bracket과 Esc 취소·GD-V23 덧층·GD-V24 캔버스 키, 누름 대상·이동·놓기·자동 pan·marquee·선택 그리기 순서와 테두리·Delete·Ctrl+A·Home·방향키, 캔버스 API, 시험)와 구현(규칙 GraphGestureRules, 캔버스 몸짓 GraphCanvasGestures.cpp, 덧층 GraphOverlayLayer, 노드 선택 그림, 갤러리 선택 표본). 리뷰 반영: 실패한 commit은 bracket을 되돌림, drag 중 소멸·모델·그래프 전환은 취소, 누른 포인터만 몸짓, 클릭은 놓을 때·drag 시작은 그 이동의 수식키(UE), 자동 pan은 dead zone 검사 앞(UE), 선택 그림자는 LowestDetail에서도, 몸짓 중 Ctrl+A 무시, 이동 실패 Warning은 몸짓마다 한 번, NG5f bracket 소유 마커 메모.
+- 개정 21(2026-12-13): NG5d 세부 설계(11.4절 — 결정 GD-V25 연결 판정 공개 함수 `CheckConnection`·GD-V26 놓을 때 Execute 하나·GD-V27 미리보기 선·GD-V28 피드백 상자·GD-V29 흐림·GD-V30 핀 밖 drop 처리기, NG5d1·NG5d2로 나눔)와 NG5d1 구현: NodeGraph `GraphConnectCheck.h`(mutator 기본 판정도 `DefaultPinsCompatible`을 씀, 행렬 일치 시험), GraphView 연결 drag(`GraphCanvasConnect.cpp`)·피드백 규칙(`GraphConnectFeedback`)·연결선 층 미리보기 선·노드 핀 흐림·덧층 피드백 상자, 새 아이콘 SVG 둘(Editor/Icons/GraphView). 사용자 요구로 단계 NG5b4(노드 디자인 다시 다듬기 — 그라데이션 없음, 연결선 Curve/Line 선택)를 더하고, NG6에 자동 배치(필수), 14절에 첫 적용 머티리얼 에디터를 적었다.
+- 개정 22(2026-12-13): NG5b4 세부 설계(11.4절 — 사용자 요구 "노드 디자인 안 이쁨"·"그라데이션 없이 깔끔하게"·"연결선 Curve/Line 선택, 기본 Curve": 결정 GD-V31 평면 노드(제목 color spill 삭제·테두리·제목색 배율)·GD-V32 흐린 그림자 없음·GD-V33 데이터 핀 원만·GD-V34 맨 아래 줄 둥근 모서리와 경고 줄 어두운 글자·GD-V35 어두운 말풍선·GD-V36 `GraphWireShape` Line 꺾은선과 둥근 꺾임·GD-V37 갤러리 모양 고르기).
+- 개정 23(2026-12-13): NG5d2 세부 설계(11.4절 — 결정 GD-V38 핀 누름 수식키(Alt 끊기·Ctrl 옮기기·Shift 복사)·GD-V39 연결선 누름(Alt 끊기·Ctrl 가까운 끝 옮기기)·GD-V40 Wire 적중의 가까운 끝 방향·GD-V41 옮기기 놓기·GD-V42 옮기기 되돌림(UE와 달리 취소하면 원래대로 — 개선)·GD-V43 실패 처리, 순수 규칙 `GraphPinPressRules`, 시험 목록).
+- 개정 24(2026-12-13): 11장을 절별 파일(11-ModulesAndView 폴더)로 나눔(내용 변경 없음). NG5e 세부 설계(11.4절 — NG5e1·NG5e2로 나눔, 결정 GD-V44 메뉴 데이터 headless·GD-V45 항목 모으기(경계 종류·문서당 하나 거르기, 끈 첫 핀 판정 거르기, schema 항목)·GD-V46 정렬과 펼침·GD-V47 UE 검색 점수(현지화 한 벌·분류 가중 1·sanitized 검색어 없음 — UE와 다른 점)·GD-V48 고른 항목 실행(입력 핀 밀기 60·격자 맞춤·자동 잇기와 사이 끼우기·Execute 하나·새 노드 선택)·GD-V49 화면(400×400 메뉴·키보드·캔버스 문맥 anchor·처리기 대체)·GD-V50 schema 거부 사유 문구). 7절 메뉴 항목의 생성 명령은 고를 때 만든다로 바꿈, NG5e2 핀 값 hook은 schema가 맡고 PinTypeInfo에 값 struct를 더하지 않음, GraphView의 NodeGraphTools 의존을 NG5e1로 앞당김.
+- 개정 25(2026-12-13): NG5e1 구현(11.4.7절 "NG5e1 구현에서 정한 것" — `GraphViewModel::Ids()`, `GraphMenuQuery.layout`, `NodeGraph/GraphMenu.h`·`GraphMenuSink.h`, NodeGraphTools 검색 헤더 셋과 로그 카테고리, 메뉴 키·바탕·강조, 거부 사유 줄). 리뷰 반영: 분류 나무 형제 정렬은 grouping이 먼저(UE `AlphabeticalNodeCompare`), 메뉴 거르기와 자동 잇기가 같은 판정 기준(끈 출력 핀 끼우기 더함, 변환 판정 제외), 시험 노드 판정 실패 Warning, 메뉴는 자기 변경·그래프 전환에도 닫음, GD-V47 UE와 다른 점 (다) 근거 바로잡음과 (라) 분류 `|` 나누기, 같은 점수 고름의 화면 순서 주의.
+- 개정 26(2026-12-13): NG5e2 세부 설계(11.4.7절 — NG5e2a·NG5e2b로 나눔). 결정 GD-V51 핀 값 hook과 중립 값 `GraphPinValue`(같음은 Encode byte 비교, Decode 실패는 CorruptData·미정 표시·Reset 켬 — 개선, 거부 사유 code + 문구 hook, 비유한 거부, Enum 안정 값, min·max), GD-V52 값 편집기 보임(고아 핀 읽기 전용, 비활성 노드 편집, Low 이하 숨김·노드 크기 유지 — UE와 다름), GD-V53 배치(UE `SWrapBox` 150 줄바꿈, 폭 상수 18·64·150·400), GD-V54 편집기 종류와 (핀 key, kind) 재사용 수명(Text 한 줄 — UE 여러 줄과 다름), GD-V55 반영(UE 제목, 정수도 "Change Number Pin Value"로 바로잡음, 색은 UE modal·확인 한 번 대신 실시간 bracket 하나 — 확인 없이 닫아도 남김), GD-V56 입력·초점(캔버스 키는 `GetFocus`가 캔버스일 때만, NG5f binding도 같음), GD-V57 갤러리·머티리얼 schema(Double → Float·UInt → Integer, 정수 범위 2^24), GD-V58 핀 문맥 메뉴(핀 오른쪽 클릭도 노드 선택, 숨김 규칙, 전이적 Select All, k−1 번호, Jump 확대 유지, Delete Orphaned Pin, UE 제목), GD-V59 노드 문맥 메뉴(활성 전환 체크 항목·"Set Node Enabled State", 고급 핀 항목 뺌), GD-V60 호스트 hook(`SetOnContextMenu`는 kind 넷 문맥으로 바꿔 대체 — 하위호환 없음, 확장은 묶음마다 + 마지막, 통지에 닫힘, 읽기 전용 메뉴).
+- 개정 27(2026-12-13): NG5e2b 구현(11.4.7절 — 노드·핀 문맥 메뉴, 호스트 확장 hook, NodeGraph `CollectConnectedNodes`, 갤러리 핀 메뉴 스냅샷)과 리뷰 반영. 메뉴 바깥 누름은 UiToolkit 메뉴 층이 닫기만 한다(UE와 다름 — UiToolkit 후속), Break Node Link(s)는 간선이 없으면 끈다(UE와 다름 — 개선), 배치 전 Jump는 다음 배치에서 옮긴다(UE DeferredMovementTargetObject).
+- 개정 28(2026-12-13): NG5f 세부 설계(11.4.8절 — NG5f1·NG5f2로 나눔). 결정 GD-V61 명령 결합(캔버스 범위 목록 — 셸 Generic에 Cut·Copy·Paste·Select All과 Delete 보조 BackSpace, Delete·Ctrl+A는 목록으로), GD-V62 클립보드 문맥(text 문맥·sourceAsset·platform — 시험은 메모리 대역), GD-V63 Copy, GD-V64 Paste(붙이는 자리 P — 처음은 가운데로 개선, 평균 자리·옮김 양 격자 — UE와 다름, 켜짐은 마커 검사), GD-V65 Cut(제목 "Cut"), GD-V66 Duplicate(제목 "Duplicate"), GD-V67 Undo·Redo, GD-V68 Delete·Select All, GD-V69 노드 메뉴 General, GD-V70 bracket 소유 마커(`InteractionOpen` 지움). 셸 문서 닫기의 `CancelDocumentInteractions`는 첫 그래프 에셋 편집기로 옮김.
+- 개정 29(2026-12-13): NG5f1 구현(11.4.8절). platform 함수 null은 OS 클립보드, Copy는 읽기 전용·몸짓 중에도 켜짐, pan 중 이동마다 P는 패널 가운데(UE), position은 왼쪽 위 + Snap(P − A), 바깥 간선 미연결(`ExternalEdgeDropped`)은 Info, Cut은 클립보드 쓰기 실패면 지우지 않음, 클립보드 문맥이 없으면 노드 메뉴 Cut·Copy·Duplicate를 숨김, 갤러리 `Initialize(commands)`와 자가 검사 제목 확인은 GraphView 시험으로. 리뷰 반영: 붙여넣기 왼쪽 위·평균은 붙이지 못한 노드까지 조각 전체로 센다(9.4절 `BuildPasteCommands`도 — UE와 다름, 기록), 몸짓·bracket 중 Ctrl+Z·Ctrl+Y는 받아서 버린다(창 목록의 다른 문서 Undo로 넘기지 않음 — UE `UTransBuffer::CanUndo`), 다른 쪽 bracket이 열려 있으면 문서를 바꾸는 명령이 꺼진다, Undo·Redo는 읽기 전용이면 Info, Paste 켜짐 질의의 클립보드 읽기 실패는 같은 오류마다 Warning 한 번, 조각 format 이름은 공개 상수 `GraphFragmentFormatName`, 갤러리 소멸자가 클립보드 문맥을 놓고 자가 검사 뒤 redo 하나가 남는다고 적음.
+- 개정 30(2026-12-13): NG5f2 스펙(11.4.8절 GD-V71–GD-V75, 7장 hook 목록). `Strata.GraphEditor` 셋(id 영역 STRAGRED, 부모 Generic — UE는 부모 없음), 캔버스 `SetCommands(generic, graphEditor, bindings)` 목록 둘·`GraphEditorCommands()`, schema hook `FindPassThroughPins`와 `DefaultPassThroughPins`(재경유·Flow 한 쌍 — UE는 이름 then이라 Branch는 True로 잇는다), NodeGraphTools `BuildDeleteAndReconnectCommands`(쌍 정의·결정적 순서, 사본 시험 실행으로 Make 판정, Connect 실패 사유별 진단 NotMake·WouldCycle·MissingPin·GraphFull, EdgeExists는 건너뜀 — UE는 판정 없이 잇는다), 다시 잇기는 명령으로 정함(UE는 실행 시점 Shift 상태), 제목 "Delete and Reconnect". 스펙 리뷰 반영(UE 서술 정정 셋·id 영역·이름 충돌·사슬 정의·실패 사유).
+- 개정 31(2026-12-13): NG6 세부 설계(11.4.9절 — NG6a–NG6f로 나눔)와 NG6a 설계. 결정 GD-V81 명령(`Strata.GraphEditor` id 2–15, UE 단축키 Shift+W·Shift+Alt+W·Shift+S·Shift+A·Shift+Alt+S·Shift+D·Q, Auto Arrange Shift+Q 새 명령, 상하류 선택은 공용 셋 — 개선), GD-V82 정렬·분배·쌓기(UE `FAlignmentHelper`·`DistributeNodes`·`StackNodes`와 같음, 같은 키는 id 순, 바뀜 없으면 undo 없음 — 개선), GD-V83 곧게 펴기(UE `FConnectionAligner`, 결정적 순서, 마우스 아래 핀 대체는 재경유 제외, 핀 메뉴 하위 메뉴), GD-V84 상하류 선택(`CollectConnectedNodes`, 선택에 더함), GD-V85 자동 배치 계산(NodeGraphTools `ComputeAutoLayout` — 연결 요소·DFS 순환 끊기·출력 쪽 층·핀 맞춤 바라는 y·cluster 겹침 풀기·경계 상자 유지·16 snap, UE에 없음), GD-V86 캔버스 적용(선택 둘 이상 또는 전체, 측정 전 Warning·실패, undo 하나), GD-V87 캔버스 함수와 노드 메뉴(General 상하류 선택, Organization Alignment 하위 메뉴와 Auto Arrange — Stack을 메뉴에 둠은 개선).
+- 개정 32(2026-12-15): 경계 핀 타입 저장 이름 hook(10장 — `GraphSchema::PinTypeStoredName`·`FindPinTypeByStoredName`, 기본은 테이블 이름). Plume PU3b 리뷰에서 나옴: 사용자 타입 번호가 등록 순서인 도메인은 테이블 이름을 저장하면 세션 사이에 다른 타입이 된다. `CollectBoundaryPins`의 테이블 선형 탐색도 hook 한 번으로 바뀐다.
+- 개정 33(2026-12-16): ME0 그래프 모양 정돈(11.4.10절 — MaterialEditor 3장 MEG1–MEG8). 바뀐 값·새 `GraphNodeStyle` 필드·열 바탕 둘·제목 단색 + 위 띠·노드 hover 상태·데이터 선 두께 2·테마 칸 `GraphCanvas`. 대체된 결정(NG5b UE 값 목록·GD-V5·GD-V13·NG5c 선택 테두리·GD-V31–GD-V35·GD-V53·GD-V54·데이터 선 두께)에 표시. NG6b–NG6f·NG7 순서를 머티리얼 에디터 단계와 맞춤(11.4.9절)
+- 개정 34(2026-12-16): ME0b 핀 그림 아이콘(11.4.10절). 사용자 확인 — 핀이 찌그러짐. 핀을 도형 대신 GraphView SVG 아이콘 넷(`PinData`·`PinDataConnected`·`PinFlow`·`PinFlowConnected`)에 핀 색을 칠해 그린다. 데이터 핀 상자 15×11 → 11×11, `dataPinDiameter`·`connectedDotDiameter`·`disconnectedRingThickness`·`GraphFlowPinShape` 지움. 고급 핀 화살표는 공용 `ChevronDown`·`ChevronUp` 아이콘(`advancedArrowGlyphSize` → `advancedArrowIconSize` 16). GD-V54 벡터 칸은 바깥 이름표 대신 칸 안 축 색 막대(인스펙터와 같은 `VectorInputBox` `colorAxisLabels`, 글자 여백 `pinValueAxisTextPadding` 10·1·3·1 — 막대 뒤 간격 5). 꼭짓점 화소 맞춤(UE `ESlateVertexRounding`)은 UI 세션이 맡는다.
+- 개정 35(2026-12-16): ME0c 고급 핀 화살표 펼치기·접기(11.4.11절). NG5b는 화살표 줄을 그리기만 했다(기본 조작 누락). 적중 `GraphHitKind::AdvancedArrow`, 왼쪽 클릭은 놓을 때 줄 위면 `SetLayout` 하나로 `showAdvanced`를 뒤집는다(실행 취소 한 단계 — UE `OnAdvancedViewChanged`는 트랜잭션 없음, 개선). 선택은 그대로다. 공개 `GraphCanvas::SetAdvancedPinsShown`, hover·누름 바탕은 UE `Graph.Node.AdvancedView` 색(`advancedArrowHoverColor`·`advancedArrowPressedColor`·`advancedArrowHoverRadius`), 읽기 전용은 바탕도 바꾸기도 없다.
+- 개정 36(2026-12-17): ME0b 벡터 핀 값 칸 글자 시작을 테마 계산으로(11.4.10절). UI 세션 PS2(UiToolkit 52.4·52.6절)가 `VectorInputBox`에 테마 `AxisBarTextGap`과 `NumericEntryBox::SetFieldLeadingInset`을 더해 인스펙터와 같은 식으로 글자 시작(여백 3 + 막대 2 + 간격 5 = 10)을 준다. GraphView 직접 값 `pinValueAxisTextPadding`은 지우고 벡터 칸도 `pinValueTextPadding`을 쓴다(화면 값은 그대로 10).
+- 개정 37(2026-12-18): 핀별 색과 연결선 타입 색(11.4.2절 `GraphVisualRegistry`). MaterialEditor ME1c2b(개정 14)에서 나옴: UE 머티리얼 마스크 출력(R·G·B·A)은 같은 Float1 타입이라도 핀마다 색이 다르고, Substrate 연결선은 고정 흰색과 다른 색이다. `SetPinColor(domain, nodeType, pinKey, color)`·5인자 `PinColor`, `GraphDomainVisuals::wireTypeColors`.
+- 개정 38(2026-12-18): 연결 상태별 핀 색과 입력 타입 연결선(11.4.2절). MaterialEditor ME1c2b1b(개정 15)에서 나옴: UE Substrate 핀은 연결되지 않았을 때만 보라이고 연결된 연산 입력은 accent 색, 함수 노드의 Substrate 핀은 동적 핀이라 노드별 핀 타입 색이 필요하고, 연결선은 입력 쪽이 Substrate 타입이어도 Substrate 색이다. `GraphPinColorState`, 상태 인자 `SetPinColor`, `SetNodePinTypeColor`, `unconnectedPinTypeColors`, 6인자 `PinColor`(5인자 대체), 4인자 `WireColor`(3인자 대체).
+- 개정 39(2026-12-18): ME1c2b1b 리뷰 반영(11.4.2절). `wireTypeColors`·`unconnectedPinTypeColors`에 `UnresolvedPinType`이 있으면 `RegisterDomain` InvalidArgument(끌기 미리보기의 "입력 없음" 표시 값과 겹치지 않게).
+- 개정 40(2026-12-20): 새 노드 속성 hook(7장, 11.4.7절 GD-V45a·GD-V48). MaterialEditor ME1e(개정 23)에서 나옴 — 사용자 지적: 머티리얼 에디터에서 Constant를 메뉴로 만들면 아무 일도 없었다(GD-V48이 빈 속성으로 `AddNode`를 만들어 속성 struct가 있는 종류는 mutator가 `PropertiesSchema`로 거부). `GraphSchema::WriteNewNodeProperties(view, type, ids, allocator, out)`, 기본은 속성 없음 → 빈 바이트·있음 → Unsupported. 메뉴 실행과 끈 핀 거르기 시험 노드가 함께 쓴다. 캔버스 실패 Warning에 mutator 사유 이름을 더한다(이번 원인을 로그로 알 수 없었다).
+- 개정 41(2026-12-23): 노드 두 번 누르기 처리기 `GraphCanvas::SetOnNodeDoubleClicked`(11.4.3절). AudioSystem AU10h3c에서 나옴 — Patch 노드를 두 번 누르면 그 Patch의 편집기를 연다. AU10h3d에서 노드 제목 hook `DescribeNodeTitle`, 공용 `MakeUniqueNodeName`·`BuildPlaceNodeCommands`(7장)와 캔버스 API `SetDropHandler`·`ShowNodes`·`SetMenuTypeFilter`·`CopyNode`·`SetOnPreparePaste`(11.4.3절)를 더했다. AU10h3e2에서 에셋 핀 값 `GraphPinValueKind::Asset`과 호스트 칸 공장 `SetAssetFieldFactory`(11.4.7절 GD-V54)를, AU10h3e3에서 호스트 노드 메뉴 `OpenNodeTypeMenu`(11.4.3절)와 `FindNodeLayout`(7장)을 더했다. 읽기 전용이 통지 없이 바뀌면 핀 값 칸을 다시 만드는 `GraphCanvas::SyncReadOnly`(11.4.7절)도 더했다.
+- 개정 42(2026-12-23): 핀 툴팁 글과 연결선 세기를 편집기가 주는 길(11.4.7절). AudioSystem AU10h4d에서 나옴 — 재생 중인 SoundGraph의 값을 핀과 연결선에서 본다.
+- 개정 43(2026-12-23): 노드마다 따로 정하는 필드 `NodeIdentityFields`(7장). MaterialEditor ME2c(개정 31)에서 나옴: 새 파라미터 노드의 이름·id는 노드마다 달라, 되돌리기 화살표가 늘 보였고 누르면 이름이 지워졌다. 기본은 빈 목록이라 다른 도메인은 그대로다.
+- 개정 44(2026-12-24): 핀 모양 처리기 `GraphPinPresenter`(11.4.2절). MaterialEditor 8장에서 나옴 — 사용자 지적: 머티리얼 결과 노드가 핀 30개를 늘 모두 보였다. UE처럼 설정에 따라 핀을 숨기고 흐리게 하고 이름과 툴팁을 바꾼다.
+- 개정 45(2026-12-24): NG6b 주석 상자 설계(11.4.12절 — NG6b1–NG6b3). 결정 GD-V88–GD-V101.
+- 개정 46(2026-12-24): NG6b1 구현 — 주석 상자 보이기·만들기(C)·끌기·선택(11.4.12절). `CommentBox`에 `moveContents`·`showBubble`·`colorBubble`을 더했다. 리뷰 반영: 모델을 읽지 못하면 쌓인 변경을 남겨 다음 때 다시 맞추고, 바깥으로 맞추는 격자 규칙과 제목 띠 글자색을 본문에 적었다. 크기·이름 바꾸기·말풍선은 NG6b2, 정렬·Details는 NG6b3이다.
+- 개정 47(2026-12-24): NG6b2 구현 — 주석 상자 크기 조절·이름 고치기·말풍선·주석 메뉴·커서(11.4.12절). 이름 칸의 최소 글자 크기와 도중에 끊길 때의 규칙을 본문에 적었다. 만들기가 이름 칸을 연다. 공개 API `CreateCommentAt`·`RenameComment`·`RenameSelectedComment`·`OpenCommentContextMenu`, 메뉴 문맥 `GraphContextMenuKind::Comment`.
+- 개정 48(2026-12-24): NG6b3 구현 — 정리 명령이 주석을 안의 것과 함께 다루고 자동 배치가 상자를 다시 맞춤(GD-V99), 머티리얼 Details의 주석 속성(GD-V100 — `GraphNodeEditing::ShowComments`). 고른 것이 모두 한 주석 안일 때와 주석만 골랐을 때의 규칙을 본문에 적었다. 새 주석의 글과 색(`NewCommentText`·`NewCommentColor`)은 NodeGraph로 옮겼다. NG6b가 끝났다.
+- 개정 49(2026-12-24): NG6b3 리뷰 반영(GD-V99·GD-V100)과 핀 모양 둘. 핀 모양 처리기에 `unnamed`를 더했고(11.4.2절), 머티리얼의 색 핀은 값 상자가 색 칸이다(GD-V57). MaterialEditor 개정 36에서 나옴 — 사용자 지적: 세부를 UE와 대조해 맞춘다.
+- 개정 50(2026-12-24): NG6e 팔레트와 키로 만들기 설계(11.4.13절). 결정 GD-V102–GD-V109.
+- 개정 51(2026-12-24): 사실 정정(11.4.7절). 색 칸이 되는 것은 UE의 RGBA 하위 범주 핀뿐이고, `NodePropertyWriter`는 enum과 배열 필드도 받는다(MaterialEditor ME3a1).
+- 개정 52(2026-12-24): 새 노드의 속성을 넣기 전에 고치는 호스트 처리기와 Details 편집 처리기(11.4.13절 GD-V109·GD-V110), `NodePropertyWriter`의 struct 필드와 나머지 필드 옮기기. MaterialEditor ME3a2가 쓴다.
+- 개정 53(2026-12-24): `GraphPalette`와 노드 메뉴가 함께 쓰는 분류 나무, 팔레트에서 끌어 놓기, 호스트가 더하는 메뉴 항목(11.4.13절 GD-V102–GD-V105·GD-V109a). MaterialEditor ME3b가 쓴다.
+- 개정 54(2026-12-25): 키를 누른 채 클릭하기와 선을 끌다가 노드 만들기, 팔레트의 키 글자, 여기에 붙이기(11.4.13절 GD-V106·GD-V111). MaterialEditor ME3c가 쓴다.
+- 개정 55(2026-12-25): NG6d 찾기와 보기 북마크 설계(11.4.14절). 결정 GD-V112–GD-V120.
+- 개정 56(2026-12-25): 찾기의 세부를 구현에 맞춤(11.4.14절 GD-V114·GD-V115·GD-V117·GD-V118·GD-V120 — 호스트가 주는 이름과 글, 줄에 보이는 글, 초점, 배율 맞추기).
+- 개정 57(2026-12-25): NG6c 재경유 모양과 연결선 편집 설계(11.4.15절). 결정 GD-V121–GD-V132.
+- 개정 58(2026-12-25): NG6c 구현과 리뷰 반영(11.4.15절 GD-V127·GD-V130·GD-V131, 11.4.4절 GD-V25 — 찬 입력 핀의 판정을 남김, 변환이 필요한 출력은 끼우지 않음, 다른 연결은 남김, 확대로 넘어간 뒤 버튼을 떼는 순서).
+- 개정 59(2026-12-25): NG6f 큰 그래프의 화면 비용 설계(11.4.16절). 결정 GD-V133–GD-V140.
+- 개정 60(2026-12-25): 노드 하나의 진단이 여럿이면 표지 tooltip에 모두 적음(GD-V19), `ReadGraphNodeTitle`과 `SameGraphDiagnostics`를 공용으로 둠.
+- 개정 61(2026-12-25): 진단 목록을 바꿀 때 표지가 달라지는 노드만 다시 만들고 실패하면 앞 표지를 둠(GD-V19).
+- 개정 62(2026-12-25): 핀 목록이 갖는 표시 이름과 struct 배열 쓰기(6.2절, 11.4.7절). 지형 TN5c1(Terrain 14.6.3절)에서 나옴. `PinList::AddWithName(pin, nameParts)`는 이어 붙인 글자를 목록이 갖는다: 지형 layer 핀 이름 "Layer <이름>"은 속성 바이트에도 모듈 data에도 없는 글자다. 새 노드가 배열 원소 하나로 시작하는 종류는 `NodePropertyWriter::WriteRecordArray`로 그 원소를 쓴다.
+- 개정 63(2026-12-25): NG6f를 잰 결과와 화면 비용의 목표 값(11.4.16절, 11.3절).
+- 개정 64(2026-12-25): 노드 본문(11.4.17절). `NodeLayout::collapsed`의 기본값을 접힘으로, 새 노드의 첫 값은 `NodeTypeDescriptor::bodyExpanded`. 결정 GD-V141–GD-V143.
+- 개정 65(2026-12-25): 노드별 실시간 표시 `NodeLayout::bodyLive`(11.4.17절 GD-V142).
+- 개정 66(2026-12-25): 노드 메뉴의 `NodeActionsStart` 자리, `GraphCanvas::IsNodeInView`(11.4.17절).
+- 개정 67(2026-12-25): 제목 줄의 눈 버튼과 보는 노드의 제목 색(11.4.17절 GD-V144). `GraphNodeFold`를 `GraphNodeButton`으로 바꿈.
+- 개정 68(2026-12-25): 창의 Details 연결을 GraphView의 `GraphDetails`로 옮김(11.4.13절 GD-V110a). 머티리얼 창과 SoundGraph 창이 함께 쓴다.
+- 개정 69(2026-12-25): NG3d 도메인 하위 그래프의 주인(10.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG0에서 나옴 — 상태 기계의 상태와 전이가 자기 그래프를 갖는다. 노드 서술의 `ownedGraphs`, 불변식 GI17, 주인과 함께 지우기, `CanPlaceNode`, `RequiresBothEnds`, 속성이 있는 변환 노드, `AppendOwnedGraphs`, 하위 그래프 복사·붙여넣기(접힌 노드 포함 — NG7에서 앞당김)를 더했다. `CollapsedCycle`은 `OwnerCycle`로 이름을 바꿨다.
+- 개정 70(2026-12-25): 동적 핀 함수가 받는 `dynamicPinsContext`(6.2절). [AnimationGraph](../AnimationGraph/README.ko.md) AG1에서 나옴 — 게임 모듈이 실행 등록표에 올린 노드를 문서의 노드 종류로 옮길 때 함수 하나를 함께 쓴다.
+- 개정 71(2026-12-26): `NodePropertyWriter::WriteGuidArray`(11.4.13절). [AnimationGraph](../AnimationGraph/README.ko.md)에서 나옴 — 별칭이 가리키는 상태를 노드 id의 배열로 적는다.
+- 개정 72(2026-12-25): 캔버스가 여는 호스트 팝업(11.4.7절 GD-V145).
+- 개정 73(2026-12-25): 핀 모양 처리기의 노드 제목색 `TitleColor`(11.4.2절). MaterialEditor MED74에서 나옴.
+- 개정 74(2026-12-25): 노드 제목의 설명 줄(11.4.2절 GD-V146). `DescribeNodeTitle`과 `ReadGraphNodeTitle`이 문서 view를 받고 `GraphNodeTitle`에 쓴다(07장). 핀 모양 처리기의 `AdjustTitle`. MaterialEditor MED76–MED78에서 나옴.
+- 개정 75(2026-12-25): 찾기의 줄을 "제목 - 종류의 이름"으로 바꾸고 종류의 이름도 찾음(11.4.14절 GD-V114·GD-V115). 호스트는 찾는 글만 준다.
+- 개정 76(2026-12-26): 붙인 노드를 도메인이 고치는 `AdjustPastedNodes`(9.4절 GD-V147), 팔레트의 색 견본·두 번 누르기·항목 메뉴·빈 목록의 글(11.4.13절 GD-V148). MaterialEditor MED79–MED81에서 나옴.
+- 개정 77(2026-12-26): 지우기 전에 호스트가 묻는 `SetOnConfirmDelete`(11.4.8절 GD-V149), 그래프 모서리의 글 `SetCornerText`(11.4.17절 GD-V150). MaterialEditor 15.6절에서 나옴.
+- 개정 78(2026-12-26): 끈 핀에 맞춘 새 노드 `FitNewNodeToPin`과 도는 항목의 까닭 `GraphActionBlock::CircularDependency`(11.4.7절 GD-V151), 도메인이 다른 조각의 붙여넣기(11.4.8절 GD-V64). MaterialEditor 15.6절에서 나옴.
+- 개정 79(2026-12-26): 노드 몸통에 놓기 `GraphDropHandler::takesNodes`와 `GraphDropSpot::node`(11.4.3절). MaterialEditor 15.9절에서 나옴.
+- 개정 80(2026-12-26): 도메인이 노드에 두는 단추 `SetNodeControls`(11.4.18절 GD-V152). MaterialEditor 15.9절에서 나옴.
+- 개정 81(2026-12-26): 노드 안에서 성분을 잇는 안쪽 핀 `SetNodeInnerPins`(11.4.19절 GD-V153). MaterialEditor 15.9절에서 나옴.
+- 개정 82(2026-12-28): 하위 그래프 이동의 설계(11.4.20절 GD-V154–GD-V159). 지나온 길, 이동 줄, 키, 안에 진단이 있다는 표시. AnimationGraph 21.8절의 GR1과 GR12에서 나옴. 코드와 시험을 썼고 빌드와 시험 실행은 묶음 끝에 한다. 구현하며 고친 것: 자식 목록은 하나여도 연다(UE와 같음), 알림 까닭의 이름, 그래프 이름의 규칙, 호스트 메뉴 `OpenMenu`. 변환 노드를 끼우는 연결이 찬 입력을 바꿔 잇는다(8.6절, GR2 — `ConnectCheck::replacesInput`). 모든 도메인에 적용된다.
+- 개정 83(2026-12-28): 노드 이름을 화면에서 고치기(11.4.21절 GD-V160–GD-V164, 07장 `ReadNodeName`과 `BuildNodeRename`). AnimationGraph 21.8절의 GR7에서 나옴.
+- 개정 84(2026-12-28): Details에 두는 핀 값 칸 `GraphPinValueField`와 핀 목록, 되돌리기(11.4.22절 GD-V165·GD-V166). 값을 쓰는 부분을 캔버스에서 `GraphPinValueWriter`로 떼어 함께 쓴다. AnimationGraph 24.8.3절에서 나옴.
+- 개정 85(2026-12-29): 이름 칸을 다시 쓸 때도 글 전체를 고르고, 조합하는 동안의 `Esc`는 IME의 것이다(11.4.21절). Details의 핀 값 칸에서 `Esc`가 친 글을 되돌린다(11.4.22절). 시험을 처음 돌려 찾았다.
+- 개정 89(2026-12-28): `double` 배열 속성의 읽기와 쓰기(11.4.13절). 핀 타입 표는 노드 종류를 등록하는 스레드에서, 그 종류를 등록하기 전에 끝에 더할 수 있다(7장). 이미 준 번호의 뜻은 바뀌지 않고, 더하면 앞서 받은 `Span`은 무효가 된다. [Control Rig](../ControlRig/08-AssetCompiler.ko.md) 8.4절에서 나옴.
+- 개정 90(2026-12-28): 저장된 문서를 두고 옮긴 사본을 읽는 `MigratedGraphDocument`(10.1절). 애니메이션 그래프의 것을 옮겨 Control Rig와 함께 쓴다.
+- 개정 91(2026-12-28): 속성 읽기에 `NodePropertyReader::ReadOptionalFloat`. `Optional<float>` 필드가 비어 있는지와 적은 값을 함께 준다. Control Rig의 `Evaluate Curve`가 곡선의 `defaultValue`를 읽을 때 쓴다.
+- 개정 92(2026-12-29): 다른 에셋에서 온 노드를 고치는 `AdjustForeignNodes`(9.4절 GD-V185). 주인이 없는 도메인 그래프도 `RemoveGraph`가 지울 수 없는 노드까지 함께 지운다(10.2절). [Control Rig](../ControlRig/16-Functions.ko.md) 16.8절에서 나옴.

@@ -1,0 +1,41 @@
+enum Mode {
+    Busy,
+    Calm,
+    Extra
+}
+
+struct Inner {
+    var Y: int = 20;
+    var X: int = 10;
+    var Z: int = 30;
+}
+
+struct Stats {
+    var Bonus: int = 4;
+    var Level: int = 1;
+    var Label: string = "s";
+    var Core = Inner();
+    var Mood: Mode = Mode.Calm;
+    var Spare: Mode? = null;
+    var Items: Array<int> = [];
+}
+
+struct Note {
+    var Words: int = 0;
+}
+
+class Probe : ScriptableComponent {
+    var Info = Stats();
+    var Maybe: Stats? = Stats();
+    var Kept: Stats? = null;
+    var State = Mode.Busy;
+    var Gone = Mode.Calm;
+    var Opt: Mode? = null;
+    var Memo = Note();
+    var Unwritten = Stats();
+
+    async fn Hold() {
+        await Delay(1.0, Clock.Game);
+        Info.Level += 1;
+    }
+}

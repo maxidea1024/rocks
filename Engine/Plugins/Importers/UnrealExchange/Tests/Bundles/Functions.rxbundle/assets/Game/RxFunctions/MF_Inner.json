@@ -1,0 +1,136 @@
+{
+  "objectPath": "/Game/RxFunctions/MF_Inner.MF_Inner",
+  "class": "MaterialFunction",
+  "ueClass": "/Script/Engine.MaterialFunction",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {
+    "Description": "",
+    "UserExposedCaption": "",
+    "bExposeToLibrary": false,
+    "bEnableNewHLSLGenerator": false,
+    "LibraryCategoriesText": [],
+    "DependentFunctionExpressionCandidates": [],
+    "PreviewBlendMode": "BLEND_Opaque",
+    "PreviewMaterialDomain": "MD_Surface",
+    "EditorOnlyData": {
+      "subobject": "BreakOutFloat2ComponentsEditorOnlyData",
+      "class": "/Script/Engine.MaterialFunctionEditorOnlyData",
+      "properties": {}
+    },
+    "StateId": {
+      "A": 584768475,
+      "B": 1090026611,
+      "C": 1576879021,
+      "D": 1359642118
+    },
+    "MaterialFunctionUsage": "MaterialLayer",
+    "CombinedInputTypes": 15,
+    "CombinedOutputTypes": 0,
+    "ThumbnailInfo": {
+      "subobject": "SceneThumbnailInfoWithPrimitive_17",
+      "class": "/Script/UnrealEd.SceneThumbnailInfoWithPrimitive",
+      "properties": {
+        "PrimitiveType": "TPT_Sphere",
+        "PreviewMesh": null,
+        "bUserModifiedShape": false,
+        "OrbitPitch": -35,
+        "OrbitYaw": -180,
+        "OrbitZoom": 0
+      }
+    }
+  },
+  "data": {
+    "nodes": [
+      {
+        "guid": "00000000-0000-0000-0000-000000000015",
+        "name": "S0",
+        "class": "MaterialExpressionScalarParameter",
+        "position": [
+          0,
+          0
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "DefaultValue": 0.5,
+          "ParameterName": "Tint",
+          "ExpressionGUID": {
+            "A": 21,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "Group": "None",
+          "SortPriority": 32,
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
+      },
+      {
+        "guid": "00000000-0000-0000-0000-00000000011f",
+        "name": "O0",
+        "class": "MaterialExpressionFunctionOutput",
+        "position": [
+          300,
+          0
+        ],
+        "inputs": [
+          {
+            "name": "None",
+            "from": {
+              "node": "S0",
+              "output": 0
+            },
+            "mask": null
+          }
+        ],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "OutputName": "Result",
+          "Description": "",
+          "SortPriority": 0,
+          "bLastPreviewed": false,
+          "Id": {
+            "A": 31,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
+      }
+    ]
+  }
+}

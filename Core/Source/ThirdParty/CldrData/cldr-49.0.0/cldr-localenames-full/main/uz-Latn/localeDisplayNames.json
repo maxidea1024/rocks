@@ -1,0 +1,315 @@
+{
+  "main": {
+    "uz-Latn": {
+      "identity": {
+        "language": "uz",
+        "script": "Latn"
+      },
+      "localeDisplayNames": {
+        "localeDisplayPattern": {
+          "localePattern": "{0} ({1})",
+          "localeSeparator": "{0}, {1}",
+          "localeKeyTypePattern": "{0}: {1}"
+        },
+        "subdivisions": {
+          "gbeng": "Angliya",
+          "gbsct": "Shotlandiya",
+          "gbwls": "Uels"
+        },
+        "keys": {
+          "calendar": "taqvim",
+          "cf": "valyuta formati",
+          "colAlternate": "belgilarni hisobga olmasdan saralash",
+          "colBackwards": "urgʻu boʻyicha teskari saralash",
+          "colCaseFirst": "yuqori yoki quyi registr boʻyicha saralash",
+          "colCaseLevel": "registrni hisobga olgan holda saralash",
+          "collation": "saralash tartibi",
+          "colNormalization": "normallashtirilgan saralash",
+          "colNumeric": "raqamli saralash",
+          "colReorder": "qayta saralash (yozuv/blok)",
+          "colStrength": "saralash samaradorligi",
+          "currency": "valyuta",
+          "d0": "oʻzgartirish manzili",
+          "dx": "koʻchirishning lugʻat qoidalaridan istisnolar",
+          "em": "emoji namoyishi",
+          "fw": "haftaning birinchi kuni",
+          "h0": "aralash",
+          "hc": "soat tizimi (12 yoki 24)",
+          "i0": "kiritish uslubi",
+          "k0": "klaviatura",
+          "kv": "eng yuqori rad etilgan",
+          "lb": "qatorni uzish uslubi",
+          "lw": "so‘z ko‘chirish uslubi",
+          "m0": "oʻgirish qoidalari",
+          "ms": "o‘lchov tizimi",
+          "mu": "oʻlchov birligi",
+          "numbers": "raqamlar",
+          "rg": "qoʻshimcha maʼlumotlar uchun mintaqa",
+          "s0": "oʻzgartirish manbasi",
+          "sd": "mintaqa boʻlinmasi",
+          "ss": "qisqartirilgandan keyin gapning uzilishi",
+          "t": "oʻzgartirish",
+          "t0": "mashinaviy tarjima",
+          "timezone": "Vaqt mintaqasi",
+          "va": "mahalliy sozlamalar varianti",
+          "x": "shaxsiy",
+          "x0": "shaxsiy oʻzgartirish"
+        },
+        "types": {
+          "calendar": {
+            "buddhist": "buddizm taqvimi",
+            "_core": {
+              "buddhist": "buddist",
+              "chinese": "xitoy",
+              "coptic": "qibtiy",
+              "dangi": "dangi",
+              "ethiopic": "habash",
+              "ethiopic-amete-alem": "Amete Alem habash",
+              "gregorian": "grigorian",
+              "hebrew": "yahudiy",
+              "indian": "hind milliy",
+              "islamic": "hijriy",
+              "islamic-civil": "jadvalli hijriy",
+              "islamic-rgsa": "hijriy, Saudiya Arabistoni kuzatuvi",
+              "islamic-tbla": "jadvalli hijriy (atronomik davr)",
+              "islamic-umalqura": "hijriy (Ummul Quro)",
+              "iso8601": "gregorian",
+              "japanese": "yapon",
+              "persian": "fors",
+              "roc": "mingo"
+            },
+            "chinese": "xitoy taqvimi",
+            "coptic": "qibtiy taqvim",
+            "dangi": "dangi taqvimi",
+            "ethiopic": "habash taqvimi",
+            "ethiopic-amete-alem": "Amete Alem habash taqvimi",
+            "gregorian": "grigorian taqvimi",
+            "hebrew": "yahudiy taqvimi",
+            "islamic": "hijriy taqvim",
+            "islamic-civil": "jadvalli hijriy taqvim",
+            "islamic-tbla": "jadvalli hijriy taqvim (astronomik davr)",
+            "islamic-umalqura": "hijriy taqvim (Ummul Quro)",
+            "iso8601": "ISO-8601 taqvimi",
+            "japanese": "yapon taqvimi",
+            "persian": "fors taqvimi",
+            "roc": "mingo taqvimi"
+          },
+          "cf": {
+            "account": "moliyaviy valyuta formati",
+            "_core": {
+              "account": "moliyaviy",
+              "standard": "standart"
+            },
+            "standard": "standart valyuta formati"
+          },
+          "colCaseFirst": {
+            "_core": {
+              "lower": "quyi registr",
+              "no": "quyi registr",
+              "upper": "yuqori registr"
+            }
+          },
+          "collation": {
+            "_core": {
+              "compat": "moslik",
+              "dictionary": "lugʻat",
+              "ducet": "standart Unicode",
+              "emoji": "emoji",
+              "eor": "yevropa qoidalari",
+              "phonebook": "telefon kitobi",
+              "phonetic": "fonetik",
+              "pinyin": "pinyin",
+              "search": "qidiruv",
+              "searchjl": "koreyscha boshlangʻich undoshlar",
+              "standard": "standart",
+              "stroke": "chiziqli",
+              "traditional": "anʼanaviy",
+              "unihan": "radikal-chiziqli",
+              "zhuyin": "zhuyin"
+            },
+            "ducet": "standart Unicode saralash tartibi",
+            "search": "qidiruv",
+            "standard": "standart saralash tartibi"
+          },
+          "colReorder": {
+            "_core": {
+              "currency": "valyuta",
+              "digit": "raqamlar",
+              "punct": "punktuatsiya",
+              "space": "boʻsh joy",
+              "symbol": "belgi"
+            }
+          },
+          "colStrength": {
+            "_core": {
+              "identical": "hammasi",
+              "primary": "faqat asosiy harflar",
+              "quaternary": "asosiy, urgʻu, registr, variantlar, kana",
+              "secondary": "asosiy, urgʻu",
+              "tertiary": "asosiy, urgʻu, registr, variantlar"
+            }
+          },
+          "d0": {
+            "fwidth": "toʻliq kenglikdagi belgilar",
+            "hwidth": "yarim kenglikdagi belgilar"
+          },
+          "em": {
+            "_core": {
+              "default": "birlamchi",
+              "emoji": "emoji",
+              "text": "matn"
+            }
+          },
+          "hc": {
+            "c12": "12 soatlik tizim",
+            "_core": {
+              "c12": "12",
+              "c24": "24",
+              "h11": "12 (0–11)",
+              "h12": "12 (1–12)",
+              "h23": "24 (0–23)",
+              "h24": "24 (1–24)"
+            },
+            "c24": "24 soatlik tizim",
+            "h11": "12 soatlik tizim (0–11)",
+            "h12": "12 soatlik tizim (1–12)",
+            "h23": "24 soatlik tizim (0–23)",
+            "h24": "24 soatlik tizim (1–24)"
+          },
+          "kv": {
+            "_core": {
+              "currency": "boʻsh joy, punktuatsiya, barcha belgilar",
+              "punct": "boʻsh joy, punktuatsiya",
+              "space": "boʻsh joy, punktuatsiya",
+              "symbol": "boʻsh joy, punktuatsiya, valyuta boʻlmagan belgilar"
+            }
+          },
+          "lb": {
+            "loose": "qatorni yumshoq uzish",
+            "_core": {
+              "loose": "yumshoq",
+              "normal": "odatiy",
+              "strict": "qatʼiy"
+            },
+            "normal": "qatorni odatiy uzish",
+            "strict": "qatorni qat’iy uzish"
+          },
+          "lw": {
+            "_core": {
+              "breakall": "hammasini koʻchirish",
+              "keepall": "hammasini saqlash",
+              "normal": "oddiy uslub",
+              "phrase": "iboralarda saqlash"
+            }
+          },
+          "m0": {
+            "bgn": "US BGN transliteratsiyasi",
+            "ungegn": "UN GEGN transliteratsiyasi"
+          },
+          "ms": {
+            "metric": "metrik tizim",
+            "_core": {
+              "metric": "metrik",
+              "uksystem": "Birlashgan Qirollik",
+              "ussystem": "AQSH"
+            },
+            "uksystem": "Britaniya o‘lchov tizimi",
+            "ussystem": "AQSH o‘lchov tizimi"
+          },
+          "numbers": {
+            "arab": "arab-hind raqamlari",
+            "arabext": "kengaytirilgan arab-hind raqamlari",
+            "_core": {
+              "arabext": "kengaytirilgan arab-hind",
+              "armnlow": "arman kichik",
+              "finance": "moliyaviy",
+              "fullwide": "toʻliq enli",
+              "greklow": "grek kichik",
+              "hanidays": "anʼanaviy taqvimlar uchun oy kunlarini Han iyerogliflari bilan raqamlash",
+              "hanidec": "raqamlar sifatida xitoy iyerogliflaridan foydalaniladigan pozitsion oʻnlik sanoq tizimi",
+              "hansfin": "soddalashgan xitoy (moliyaviy)",
+              "hantfin": "anʼanaviy xitoy (moliyaviy)",
+              "jpanfin": "yapon (moliyaviy)",
+              "jpanyear": "yapon Gannen birinchi yil nomlanishi",
+              "lanatham": "tai tham tham (diniy)",
+              "mathbold": "matematik (qalin)",
+              "mathdbl": "matematik (ikki chiziqli)",
+              "mathmono": "matematik (bir kenglikdagi)",
+              "mathsanb": "matematik (qalin chiziqlarsiz)",
+              "mathsans": "matematik (chiziqlarsiz)",
+              "mymrepka": "myanma sharqiy pwo karen",
+              "mymrpao": "myanma pao",
+              "mymrshan": "myanma shan",
+              "mymrtlng": "myanma tai laing",
+              "native": "tub xalqlar raqamlari",
+              "outlined": "chizilgan",
+              "roman": "rim katta",
+              "romanlow": "rim kichik",
+              "segment": "segmentli",
+              "tamldec": "zamonaviy tamil",
+              "traditional": "anʼanaviy raqamlar"
+            },
+            "armn": "arman raqamlari",
+            "armnlow": "arman kichik raqamlari",
+            "beng": "bengal raqamlari",
+            "cakm": "chakma raqamlari",
+            "deva": "devanagari raqamlari",
+            "ethi": "habash raqamlari",
+            "fullwide": "to‘liq enli raqamlar",
+            "geor": "gruzin raqamlari",
+            "grek": "grek raqamlari",
+            "greklow": "kichik grek raqamlari",
+            "gujr": "gujarot raqamlari",
+            "guru": "gurmukxi raqamlari",
+            "hanidec": "xitoy o‘nli raqamlari",
+            "hans": "soddalashgan xitoy raqamlari",
+            "hansfin": "soddalashgan xitoy raqamlari (moliyaviy)",
+            "hant": "an’anaviy xitoy raqamlari",
+            "hantfin": "an’anaviy xitoy raqamlari (moliyaviy)",
+            "hebr": "ivrit raqamlari",
+            "java": "yava raqamlari",
+            "jpan": "yapon raqamlari",
+            "jpanfin": "yapon raqamlari (moliyaviy)",
+            "khmr": "kxmer raqamlari",
+            "knda": "kannada raqamlari",
+            "laoo": "laos raqamlari",
+            "latn": "zamonaviy arab raqamlari",
+            "mlym": "malayalam raqamlari",
+            "mtei": "manipuri raqamlari",
+            "mymr": "myanma raqamlari",
+            "native": "tabiiy raqamlar",
+            "olck": "ol chiki taqamlari",
+            "orya": "oriya raqamlari",
+            "roman": "rim raqamlari",
+            "romanlow": "kichik rim raqamlari",
+            "taml": "an’anaviy tamil raqamlari",
+            "tamldec": "tamil raqamlari",
+            "telu": "telugu raqamlari",
+            "thai": "tay raqamlari",
+            "tibt": "tibet raqamlari",
+            "vaii": "vay raqamlari"
+          },
+          "ss": {
+            "_core": {
+              "none": "oʻchiq",
+              "standard": "yoniq"
+            }
+          },
+          "t0": {
+            "und": "tahrirsiz mashinaviy tarjima"
+          },
+          "va": {
+            "_core": {
+              "posix": "POSIX varianti"
+            }
+          }
+        },
+        "codePatterns": {
+          "language": "Til: {0}",
+          "script": "Yozuv: {0}",
+          "territory": "Mintaqa: {0}"
+        }
+      }
+    }
+  }
+}

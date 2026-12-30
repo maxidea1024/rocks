@@ -1,0 +1,14 @@
+// 엔진 재정의·interface 구현 표(형식 21 — ScriptRuntime 41장 33.8.2): Pawn.CanMove 재정의, 직접 쓴
+// Pressable(조상 Interactable 포함) 구현, ScriptableComponent.DescribeState 재정의.
+class Mover : Pawn, Pressable {
+    override fn CanMove(): bool { return true; }
+    fn Interact(by: Actor) { _ = by; }
+    fn Press() {}
+}
+
+class Panel : ScriptableComponent {
+    override fn DescribeState(detailed: bool): string {
+        _ = detailed;
+        return "panel";
+    }
+}

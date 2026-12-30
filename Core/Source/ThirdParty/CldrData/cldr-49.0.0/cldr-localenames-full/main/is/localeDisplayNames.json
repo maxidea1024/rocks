@@ -1,0 +1,357 @@
+{
+  "main": {
+    "is": {
+      "identity": {
+        "language": "is"
+      },
+      "localeDisplayNames": {
+        "localeDisplayPattern": {
+          "localePattern": "{0} ({1})",
+          "localeSeparator": "{0}, {1}",
+          "localeKeyTypePattern": "{0}: {1}"
+        },
+        "subdivisions": {
+          "gbeng": "England",
+          "gbsct": "Skotland",
+          "gbwls": "Wales"
+        },
+        "keys": {
+          "calendar": "Tímatal",
+          "cf": "Gjaldmiðilssnið",
+          "colAlternate": "Röðun óháð táknum",
+          "colBackwards": "Röðun með viðsnúnum áherslum",
+          "colCaseFirst": "Röðun eftir hástöfum/lágstöfum",
+          "colCaseLevel": "Stafrétt röðun",
+          "collation": "Röðun",
+          "colNormalization": "Stöðluð röðun",
+          "colNumeric": "Talnaröðun",
+          "colReorder": "Endurröðun skrifleturs/sérstafahópa",
+          "colStrength": "Röðunarstyrkur",
+          "currency": "Gjaldmiðill",
+          "d0": "Markmið umbreytingar",
+          "dx": "Undanþágur frá línuskiptingu úr orðabók",
+          "em": "Framsetning emoji",
+          "fw": "Fyrsti dagur viku",
+          "h0": "Blandað",
+          "hc": "Tímakerfi (12 eða 24)",
+          "i0": "Innsláttaraðferð",
+          "k0": "Lyklaborð",
+          "kv": "Efri mörk fyrir undanskilið",
+          "lb": "Línuskipting",
+          "lw": "Línuskil innan orða",
+          "m0": "Umbreytingarreglur",
+          "ms": "Mælingakerfi",
+          "mu": "Mælieining",
+          "numbers": "Tölur",
+          "rg": "Svæði fyrir viðbótargögn",
+          "s0": "Uppruni umbreytingar",
+          "sd": "Undirsvæði",
+          "ss": "Hindranir á línuskiptingu",
+          "t": "Umbreyting",
+          "t0": "Vélþýtt",
+          "timezone": "Tímabelti",
+          "va": "Landsstaðalsafbrigði",
+          "x": "Einkanotkun",
+          "x0": "Umbreyting til einkanota"
+        },
+        "types": {
+          "calendar": {
+            "buddhist": "Búddískt tímatal",
+            "_core": {
+              "buddhist": "Búddískt",
+              "chinese": "Kínverskt",
+              "coptic": "Koptískt",
+              "dangi": "Dangi",
+              "ethiopic": "Eþíópískt",
+              "ethiopic-amete-alem": "Eþíópískt ‘amete alem’",
+              "gregorian": "Gregorískt",
+              "hebrew": "Hebreskt",
+              "indian": "Indverskt þjóðartímatal",
+              "islamic": "Íslamskt tímatal",
+              "islamic-civil": "Íslamskt borgaradagatal",
+              "islamic-rgsa": "Hijri, tungl séð í Sádi-Arabíu",
+              "islamic-tbla": "Hijri (töfluform, stjarnfræðilegt tímabil)",
+              "islamic-umalqura": "Íslamskt dagatal (Umm al-Qura)",
+              "iso8601": "Gregorískt",
+              "japanese": "Japanskt",
+              "persian": "Persneskt",
+              "roc": "Minguo"
+            },
+            "chinese": "Kínverskt tímatal",
+            "coptic": "Koptískt tímatal",
+            "dangi": "Dangi-tímatal",
+            "ethiopic": "Eþíópískt tímatal",
+            "ethiopic-amete-alem": "Eþíópískt ‘amete alem’ tímatal",
+            "gregorian": "Gregorískt tímatal",
+            "hebrew": "Hebreskt tímatal",
+            "indian": "indverskt dagatal",
+            "islamic": "Íslamskt tímatal",
+            "islamic-civil": "Íslamskt borgaradagatal",
+            "islamic-umalqura": "Íslamskt dagatal (Umm al-Qura)",
+            "iso8601": "ISO-8601 tímatal",
+            "japanese": "Japanskt tímatal",
+            "persian": "Persneskt tímatal",
+            "roc": "Minguo-tímatal"
+          },
+          "cf": {
+            "account": "Bókhaldsgjaldmiðill",
+            "_core": {
+              "account": "Bókhald",
+              "standard": "Staðlað"
+            },
+            "standard": "Staðlað gjaldmiðilssnið"
+          },
+          "colAlternate": {
+            "non-ignorable": "Raða táknum",
+            "shifted": "Raða óháð táknum"
+          },
+          "colBackwards": {
+            "no": "Raða áherslum eðlilega",
+            "yes": "Raða öfugt eftir áherslum"
+          },
+          "colCaseFirst": {
+            "lower": "Raða lágstöfum fyrst",
+            "_core": {
+              "lower": "Lágstafir",
+              "no": "Lágstafir",
+              "upper": "Hástafir"
+            },
+            "no": "Raða eðlilega eftir hástöfum og lágstöfum",
+            "upper": "Raða hástöfum fyrst"
+          },
+          "colCaseLevel": {
+            "no": "Raða óháð hástöfum og lágstöfum",
+            "yes": "Raða stafrétt"
+          },
+          "collation": {
+            "compat": "Fyrri röðun, til samræmis",
+            "_core": {
+              "compat": "Samhæfi",
+              "dictionary": "Orðabók",
+              "ducet": "Sjálfgefin Unicode",
+              "emoji": "Emoji",
+              "eor": "Evrópskar reglur",
+              "phonebook": "Símaskrá",
+              "phonetic": "Hljóðritun",
+              "pinyin": "Pinyin",
+              "search": "Leit",
+              "searchjl": "Kóresk röðun eftir fyrsta samhljóða",
+              "standard": "Stöðluð",
+              "stroke": "Stroka",
+              "traditional": "Hefðbundin",
+              "unihan": "Táknrót-stroka",
+              "zhuyin": "Zhuyin"
+            },
+            "dictionary": "Orðabókarröð",
+            "ducet": "Sjálfgefin Unicode-röðun",
+            "eor": "Evrópskar reglur um röðun",
+            "phonebook": "Símaskráarröðun",
+            "phonetic": "Hljóðfræðileg röð",
+            "pinyin": "Pinyin-röðun",
+            "search": "Almenn leit",
+            "searchjl": "Leita eftir upphafssamhljóða í Hangul",
+            "standard": "Stöðluð röðun",
+            "stroke": "Strikaröðun",
+            "traditional": "Hefðbundin",
+            "unihan": "Röðun eftir grunnstrikum"
+          },
+          "colNormalization": {
+            "no": "Raða án stöðlunar",
+            "yes": "Raða Unicode með stöðluðum hætti"
+          },
+          "colNumeric": {
+            "no": "Raða tölustöfum sér",
+            "yes": "Raða tölustöfum tölulega"
+          },
+          "colReorder": {
+            "_core": {
+              "currency": "Gjaldmiðill",
+              "digit": "Tölustafir",
+              "punct": "Greinarmerki",
+              "space": "Bil",
+              "symbol": "Tákn"
+            }
+          },
+          "colStrength": {
+            "identical": "Raða öllu",
+            "_core": {
+              "identical": "Allt",
+              "primary": "Aðeins grunnstafir",
+              "quaternary": "Grunnstafir, áherslutákn, há- og lágstafir, afbrigði, kana",
+              "secondary": "Grunnstafir, áherslutákn",
+              "tertiary": "Grunnstafir, áherslutákn, há- og lágstafir, afbrigði"
+            },
+            "primary": "Raða aðeins grunnstöfum",
+            "quaternary": "Raða áherslum/hástaf eða lágstaf/breidd/Kana",
+            "secondary": "Raða áherslum",
+            "tertiary": "Raða áherslum/hástaf eða lágstaf/breidd"
+          },
+          "d0": {
+            "fwidth": "Full breidd",
+            "hwidth": "Hálfbreidd",
+            "npinyin": "Tölulegur"
+          },
+          "em": {
+            "_core": {
+              "default": "Staðlað",
+              "emoji": "Emoji",
+              "text": "Texti"
+            }
+          },
+          "hc": {
+            "c12": "12 tíma kerfi",
+            "_core": {
+              "c12": "12",
+              "c24": "24",
+              "h11": "12 (0–11)",
+              "h12": "12 (1–12)",
+              "h23": "24 (0–23)",
+              "h24": "24 (1–24)"
+            },
+            "c24": "24 tíma kerfi",
+            "h11": "12 tíma kerfi (0–11)",
+            "h12": "12 tíma kerfi (1–12)",
+            "h23": "24 tíma kerfi (0–23)",
+            "h24": "24 tíma kerfi (1–24)"
+          },
+          "kv": {
+            "_core": {
+              "currency": "Sleppa eyðum, greinarmerkjum, öllum táknum",
+              "punct": "Sleppa eyðum, greinarmerkjum",
+              "space": "Sleppa eyðum, greinarmerkjum",
+              "symbol": "Sleppa eyðum, greinarmerkjum, öllum táknum nema gjaldmiðilstáknum"
+            }
+          },
+          "lb": {
+            "loose": "Laus línuskipting",
+            "_core": {
+              "loose": "Laus",
+              "normal": "Venjuleg",
+              "strict": "Ströng"
+            },
+            "normal": "Venjuleg línuskipting",
+            "strict": "Ströng línuskipting"
+          },
+          "lw": {
+            "_core": {
+              "breakall": "Skipta öllu",
+              "keepall": "Halda öllu",
+              "normal": "Venjuleg",
+              "phrase": "Halda í setningum"
+            }
+          },
+          "m0": {
+            "bgn": "US BGN umritun",
+            "ungegn": "UN GEGN umritun"
+          },
+          "ms": {
+            "metric": "Metrakerfi",
+            "_core": {
+              "metric": "Metrakerfi",
+              "uksystem": "Breskt",
+              "ussystem": "Bandarískt"
+            },
+            "uksystem": "Breskt mælingakerfi",
+            "ussystem": "Bandarískt mælingakerfi"
+          },
+          "numbers": {
+            "ahom": "ahom-tölur",
+            "arab": "Arabískar-indverskar tölur",
+            "arabext": "Auknar arabískar-indverskar tölur",
+            "_core": {
+              "arabext": "Auknar arabískar-indverskar",
+              "armnlow": "Armenskir lágstafir",
+              "finance": "Fjármálatölur",
+              "fullwide": "Full breidd",
+              "greklow": "Grískir lágstafir",
+              "hanidays": "Tölusetning mánaðardaga með Han-táknum fyrir hefðbundin dagatöl",
+              "hanidec": "Stöðutugakerfi með kínverskum tölumyndtáknum sem tölustöfum",
+              "hansfin": "Einfaldaðar kínverskar fjármálatölur",
+              "hantfin": "Hefðbundnar kínverskar fjármálatölur",
+              "jpanfin": "Japanskar fjármálatölur",
+              "jpanyear": "Japönsk Gannen-talning út frá fyrsta ári",
+              "lanatham": "Tai Tham Tham (kirkjulegt)",
+              "mathbold": "Feitletraðar tölur fyrir stærðfræði",
+              "mathdbl": "Tvöfaldar tölur fyrir stærðfræði",
+              "mathmono": "Jafnstafasnið fyrir stærðfræði",
+              "mathsanb": "Blokkstafa feitletur fyrir stærðfræði",
+              "mathsans": "Blokkstafir fyrir stærðfræði",
+              "mymrepka": "Mjanmarskar austur Pwo Karen-tölur",
+              "mymrpao": "Mjanmarskar Pao-tölur",
+              "mymrshan": "Mjanmarskar Shan-tölur",
+              "mymrtlng": "Mjanmarskar Tai Laing-tölur",
+              "native": "Upprunalegir tölustafir",
+              "outlined": "Holar tölur",
+              "roman": "Rómverskir hástafir",
+              "romanlow": "Rómverskir lágstafir",
+              "segment": "Reiknivélatölustafir",
+              "tamldec": "Tamílskar nútímatölur",
+              "traditional": "Hefðbundnir tölustafir"
+            },
+            "armn": "Armenskir tölustafir",
+            "armnlow": "Armenskar lágstafatölur",
+            "beng": "Bengalskar tölur",
+            "cakm": "Chakma-tölur",
+            "deva": "Devanagari tölur",
+            "ethi": "Eþíópískir tölustafir",
+            "finance": "Viðskiptafræðileg töluorð",
+            "fullwide": "Tölur í fullri breidd",
+            "geor": "Georgískir tölustafir",
+            "grek": "Grískir tölustafir",
+            "greklow": "Grískar lágstafatölur",
+            "gujr": "Gujarati-tölur",
+            "guru": "Gurmukhi-tölur",
+            "hanidec": "Kínverskir tugatölustafir",
+            "hans": "Einfaldaðir kínverskir tölustafir",
+            "hansfin": "Einfaldaðar kínverskar fjármálatölur",
+            "hant": "Hefðbundnir kínverskir tölustafir",
+            "hantfin": "Hefðbundnar kínverskar fjármálatölur",
+            "hebr": "Hebreskir tölustafir",
+            "java": "Javanskar tölur",
+            "jpan": "Japanskir tölustafir",
+            "jpanfin": "Japanskar fjármálatölur",
+            "khmr": "Kmerískar tölur",
+            "knda": "Kannada-tölur",
+            "laoo": "Lao-tölur",
+            "latn": "Vestrænar tölur",
+            "mlym": "Malayalam-tölur",
+            "mong": "Mongólskar tölur",
+            "mtei": "Meetei mayek-tölur",
+            "mymr": "Mjanmarskar tölur",
+            "native": "Upprunalegir tölustafir",
+            "olck": "Ol chiki-tölur",
+            "orya": "Odia-tölur",
+            "roman": "Rómverskir tölustafir",
+            "romanlow": "Rómverskar lágstafatölur",
+            "taml": "Hefðbundnir tamílskir tölustafir",
+            "tamldec": "Tamílskar tölur",
+            "telu": "Telúgú-tölur",
+            "thai": "Tælenskar tölur",
+            "tibt": "Tíbeskir tölustafir",
+            "traditional": "Hefðbundin tölutákn",
+            "vaii": "Vai-tölustafir"
+          },
+          "ss": {
+            "_core": {
+              "none": "Slökkt",
+              "standard": "Kveikt"
+            }
+          },
+          "t0": {
+            "und": "Ótilgreind vélþýðing"
+          },
+          "va": {
+            "_core": {
+              "posix": "POSIX-afbrigði"
+            }
+          }
+        },
+        "codePatterns": {
+          "language": "tungumál: {0}",
+          "script": "leturgerð: {0}",
+          "territory": "svæði: {0}"
+        }
+      }
+    }
+  }
+}

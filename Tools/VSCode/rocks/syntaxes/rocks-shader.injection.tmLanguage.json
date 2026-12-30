@@ -1,0 +1,88 @@
+{
+  "information_for_contributors": [
+    "Injected into the built-in HLSL grammar (source.hlsl). Adds the names Engine/Shaders/Public/Platform.rsh defines and the HLSL names the built-in grammar does not know."
+  ],
+  "scopeName": "source.hlsl.rocks",
+  "injectionSelector": "L:source.hlsl -comment -string",
+  "patterns": [
+    {
+      "include": "#rocks-macro-call"
+    },
+    {
+      "include": "#rocks-macro"
+    },
+    {
+      "include": "#rocks-types"
+    },
+    {
+      "include": "#rocks-variables"
+    },
+    {
+      "include": "#vk-attribute"
+    },
+    {
+      "include": "#attributes"
+    },
+    {
+      "include": "#missing-types"
+    },
+    {
+      "include": "#missing-keywords"
+    }
+  ],
+  "repository": {
+    "rocks-macro-call": {
+      "comment": "ROCKS_IMAGE_FORMAT(Format), ROCKS_ROOT_CONSTANTS(Type, Name) and other function-like Rocks macros.",
+      "match": "\\b(ROCKS_[A-Z0-9_]+)(?=\\s*\\()",
+      "captures": {
+        "1": {
+          "name": "entity.name.function.preprocessor.rocks.hlsl"
+        }
+      }
+    },
+    "rocks-macro": {
+      "comment": "Defines the shader compiler sets (ROCKS_BACKEND_*, ROCKS_SHADER_MODEL_MAJOR) and ones Platform.rsh makes (ROCKS_SPIRV).",
+      "match": "\\bROCKS_[A-Z0-9_]+\\b",
+      "name": "constant.other.macro.rocks.hlsl"
+    },
+    "rocks-types": {
+      "comment": "Storage cube images from Platform.rsh (RWTextureCube<T>, RWTextureCubeArray<T>) and their expansions.",
+      "match": "\\b(RWTextureCube|RWTextureCubeArray|RocksTextureCube|RocksTextureCubeArray)\\b",
+      "name": "support.type.object.rw.rocks.hlsl"
+    },
+    "rocks-variables": {
+      "match": "\\bRocksDebugBuffer\\b",
+      "name": "support.variable.rocks.hlsl"
+    },
+    "vk-attribute": {
+      "comment": "[[vk::image_format(\"rgba8\")]] and other DXC Vulkan attributes.",
+      "match": "\\[\\[\\s*(vk)\\s*::\\s*([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "entity.name.namespace.hlsl"
+        },
+        "2": {
+          "name": "storage.modifier.attribute.hlsl"
+        }
+      }
+    },
+    "attributes": {
+      "comment": "Function and statement attributes: [numthreads(8, 8, 1)], [unroll], [branch] and the like.",
+      "match": "(?<=\\[)\\s*(numthreads|unroll|loop|branch|flatten|forcecase|call|fastopt|allow_uav_condition|earlydepthstencil|domain|partitioning|outputtopology|outputcontrolpoints|patchconstantfunc|maxtessfactor|maxvertexcount|instance|shader|WaveSize|RootSignature)\\b(?=\\s*[\\](])",
+      "captures": {
+        "1": {
+          "name": "storage.modifier.attribute.hlsl"
+        }
+      }
+    },
+    "missing-types": {
+      "match": "\\b(StructuredBuffer|RaytracingAccelerationStructure|FeedbackTexture2D|FeedbackTexture2DArray|(?:u?int|float)(?:16|64)_t(?:[1-4](?:x[1-4])?)?)\\b",
+      "name": "support.type.object.hlsl"
+    },
+    "missing-keywords": {
+      "comment": "HLSL 2021 templates and enums.",
+      "match": "\\b(template|typename|enum|using|sizeof)\\b",
+      "name": "storage.type.hlsl"
+    }
+  }
+}

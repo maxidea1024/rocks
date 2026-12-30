@@ -1,0 +1,5 @@
+# Rebuilt by the scripts: make_sponza_textures.py, export_sponza.py, make_sponza_content.py.
+/Sponza/Textures/
+/Sponza/Export/
+/Sponza/Materials/
+__pycache__/

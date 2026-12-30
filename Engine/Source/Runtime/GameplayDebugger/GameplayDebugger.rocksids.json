@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::activationKey",
+      "id": "c23cd1a3e87c4aa9b0a66cca7993691d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::cameraKey",
+      "id": "5fe0300bb8c84f24bfff2b848c6fab97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::categoryKeys",
+      "id": "4e01e200719847d791f052037642c18b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::disabledCategories",
+      "id": "8deea33d88694926b35977c955b3588f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::enabledCategories",
+      "id": "7f85f260343649b28608ecbd6138530d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::gameUiKey",
+      "id": "1b760026c1e4447db954989df871e379",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::holdMilliseconds",
+      "id": "67378bf0f6464b609834386b87a96327",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::maxSelectAngle",
+      "id": "bb428313b275477bbcc233c6adbb5067",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::maxSelectDistance",
+      "id": "aa7ec123e3b747a19307cbb6c20f8cbc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::nextRowKey",
+      "id": "cb3d22eddd0c4566a12273f3c537c43e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayDebuggerSettings::previousRowKey",
+      "id": "7677dd5a4ac14d27ab16827e13b96f56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameplayDebuggerSettings",
+      "id": "83d19635202f4475bd194ba2a28c845c",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

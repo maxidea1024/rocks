@@ -1,11 +1,16 @@
-#include "ReflectionFixture.generated.h"
+#include <Object/GeneratedFieldCodec.h>
+#include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include "GraphTestSupport.h"
 
 using namespace rocks;
+namespace object_graph_review_tests_file {
+
 using reflection_fixture::Base;
 using reflection_fixture::Node;
+using test::graph::SameBytes;
 
 namespace {
 constexpr Guid HolderType{0xc0dec0de, 1};
@@ -31,12 +36,11 @@ Result<TypeRegistrationToken> RegisterHolder(TypeRegistry& types) noexcept {
                                    0,
                                    {"edge", 4},
                                    {},
-                                   ValueKind::ObjectReference,
-                                   GeneratedType<Base>::Id()}};
+                                   {ValueKind::ObjectReference, GeneratedType<Base>::Id()}}};
     const RuntimeFieldOps accessors[] = {
         {HolderEdge,
-         [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle owner,
-            FieldValue& output) noexcept {
+         [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle owner, FieldValue& output) noexcept {
              return detail::ReadGeneratedField<BaseHolder>(registry, access, owner,
                                                            &BaseHolder::edge, output);
          },
@@ -45,11 +49,12 @@ Result<TypeRegistrationToken> RegisterHolder(TypeRegistry& types) noexcept {
              return detail::WriteGeneratedField<BaseHolder>(registry, access, owner,
                                                             &BaseHolder::edge, input);
          },
-         [](ConstructionContext& transaction, ObjectHandle owner,
+         [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle owner,
             const FieldValue& input) noexcept {
              return detail::WriteGeneratedStagedField<BaseHolder>(transaction, owner,
                                                                   &BaseHolder::edge, input);
-         }}};
+         },
+         &detail::EncodeThroughFieldValue, &detail::DecodeThroughFieldValue}};
     auto ops = MakeRuntimeTypeOps<BaseHolder>();
     ops.fields = accessors;
     ops.completeFieldLayout = true;
@@ -70,55 +75,35 @@ bool RegisterGenerated(TypeRegistry& types, bool countConstruction = false) noex
     return types.Register(GeneratedType<Node>::Schema(), Move(ops)).IsOk();
 }
 
-bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
-    if (left.Size() != right.Size()) {
-        return false;
-    }
-    for (usize index = 0; index < left.Size(); ++index) {
-        if (left[index] != right[index]) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool AppendObject(ArchiveWriter& writer, uint64 localId, Guid type, uint32 version,
-                  Span<const uint8> record) noexcept {
-    return writer.WriteU64(localId).IsOk() && writer.WriteGuid(type).IsOk() &&
-           writer.WriteU32(version).IsOk() && writer.WriteBytes(record).IsOk();
-}
-
 Result<Array<uint8>> HolderGraph(Allocator& allocator, Guid targetType,
                                  uint32 targetVersion) noexcept {
     ArchiveWriter reference(allocator);
-    auto written = reference.WriteU64(2);
+    auto written = reference.WriteU32(2);
     if (!written) {
         return Result<Array<uint8>>::Failure(written.Error());
     }
+
     RecordBuilder holder(allocator, HolderType, 1);
-    auto added = holder.AddField(HolderEdge, WireType::U64, reference.View());
+    auto added = holder.AddField(HolderEdge, WireType::U32, reference.View());
     if (!added) {
         return Result<Array<uint8>>::Failure(added.Error());
     }
+
     auto holderBytes = holder.Build();
     if (!holderBytes) {
         return Result<Array<uint8>>::Failure(holderBytes.Error());
     }
+
     RecordBuilder target(allocator, targetType, targetVersion);
     auto targetBytes = target.Build();
     if (!targetBytes) {
         return Result<Array<uint8>>::Failure(targetBytes.Error());
     }
-    // 공개 envelope 명세만 조립한다. 참조가 실제로 대입 가능한지는 loader가 판단한다.
-    ArchiveWriter output(allocator);
-    const uint8 magic[] = {'R', 'O', 'C', 'K', 'S', 'G', 'R', 'F'};
-    if (!output.WriteRaw(magic) || !output.WriteU32(1) || !output.WriteU32(2) ||
-        !output.WriteU32(1) ||
-        !AppendObject(output, 1, HolderType, 1, holderBytes.Value().View()) ||
-        !AppendObject(output, 2, targetType, targetVersion, targetBytes.Value().View())) {
-        return Result<Array<uint8>>::Failure(ErrorCode::DependencyFailed);
-    }
-    return Result<Array<uint8>>::Success(output.TakeBytes());
+
+    // 공개 형식 명세(graph v2)만 조립한다. 참조가 실제로 대입 가능한지는 loader가 판단한다.
+    const test::graph::Node nodes[] = {{HolderType, 0, {}, holderBytes.Value().View()},
+                                       {targetType, 0, {}, targetBytes.Value().View()}};
+    return test::graph::Build(allocator, nodes);
 }
 } // namespace
 
@@ -150,12 +135,12 @@ TEST(ObjectGraphGeneratedInheritanceRoundTripOutlivesSourceAndScratchAllocator) 
                     auto bv = b.Value().Get();
                     REQUIRE(av && bv);
                     av.Value()->key = {0xfedcba9876543210ull, 0x0123456789abcdefull};
-                    av.Value()->count = -2147483647 - 1;
+                    av.Value()->count = NumericLimits<int32>::Min();
                     av.Value()->enabled = true;
                     av.Value()->small = 255;
                     av.Value()->medium = 65535;
                     av.Value()->flags = 0xffffffffu;
-                    av.Value()->wide = 0xffffffffffffffffull;
+                    av.Value()->wide = NumericLimits<uint64>::Max();
                     av.Value()->signedWide = -9223372036854775807ll - 1;
                     av.Value()->weight = -1.25f;
                     av.Value()->precision = 0.125;
@@ -191,11 +176,11 @@ TEST(ObjectGraphGeneratedInheritanceRoundTripOutlivesSourceAndScratchAllocator) 
             auto value = borrowed.Value().Get();
             REQUIRE(value);
             CHECK((value.Value()->key == Guid{0xfedcba9876543210ull, 0x0123456789abcdefull}));
-            CHECK(value.Value()->count == -2147483647 - 1);
+            CHECK(value.Value()->count == NumericLimits<int32>::Min());
             CHECK(value.Value()->enabled && value.Value()->small == 255 &&
                   value.Value()->medium == 65535);
             CHECK(value.Value()->flags == 0xffffffffu &&
-                  value.Value()->wide == 0xffffffffffffffffull);
+                  value.Value()->wide == NumericLimits<uint64>::Max());
             CHECK(value.Value()->signedWide == -9223372036854775807ll - 1);
             CHECK(value.Value()->weight == -1.25f && value.Value()->precision == 0.125);
             CHECK(value.Value()->label.View() == StringView(label, sizeof(label) - 1));
@@ -216,7 +201,9 @@ TEST(ObjectGraphGeneratedInheritanceRoundTripOutlivesSourceAndScratchAllocator) 
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-TEST(ObjectGraphNativeReferenceMismatchIsRejectedBeforeAnyConstructor) {
+TEST(ObjectGraphDerivedReferenceIntoBaseFieldIsAccepted) {
+    // ObjectRef<Base> 필드에 파생 Node 객체를 저장한 그래프는 SetReference와 같은 상속 규칙으로
+    // 복원한다.
     SystemAllocator allocator;
     {
         TypeRegistry types(allocator);
@@ -227,7 +214,39 @@ TEST(ObjectGraphNativeReferenceMismatchIsRejectedBeforeAnyConstructor) {
         REQUIRE(source);
         ObjectRegistry target(allocator, types, {921, 1});
         ObjectGraphLoadOptions options;
-        options.allowMissingFields = true;
+        ConstructedForReview = 0;
+        auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
+                                      source.Value().View(), options);
+        REQUIRE(loaded);
+        // BaseHolder와 Node가 각각 한 번씩 생성된다(두 생성자 모두 계수한다).
+        CHECK(ConstructedForReview == 2);
+        CHECK(target.Stats().liveObjects == 2);
+        {
+            auto holder = target.Resolve<BaseHolder>(target.OwnerAccess(), loaded.Value().Handle());
+            REQUIRE(holder);
+            auto value = holder.Value().Get();
+            REQUIRE(value);
+            auto node = target.Resolve<Node>(target.OwnerAccess(), value.Value()->edge.Handle());
+            CHECK(node.IsOk());
+        }
+        loaded.Value().Reset();
+        REQUIRE(target.Collect(target.OwnerAccess()));
+        CHECK(target.Stats().liveObjects == 0);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+TEST(ObjectGraphUnrelatedReferenceTypeIsRejectedBeforeAnyConstructor) {
+    // 선언 타입과 상속 관계가 없는 객체(BaseHolder 자신)를 가리키면 생성 전에 거부한다.
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterGenerated(types, true));
+        REQUIRE(RegisterHolder(types));
+        auto source = HolderGraph(allocator, HolderType, 1);
+        REQUIRE(source);
+        ObjectRegistry target(allocator, types, {923, 1});
+        ObjectGraphLoadOptions options;
         ConstructedForReview = 0;
         const auto before = allocator.Stats();
         const auto leases = types.Stats().leases;
@@ -252,12 +271,14 @@ TEST(ObjectGraphReferenceToNativeAliasTypePreservesAliasSchemaOnResave) {
         REQUIRE(RegisterHolder(types));
         auto aliasSchema = GeneratedType<Base>::Schema();
         aliasSchema.id = AliasBaseType;
+        // 별칭 스키마는 타입 도구 이름을 두지 않는다(원본과 같은 이름은 AlreadyExists — 리플렉션
+        // B9d2).
+        aliasSchema.toolName = {};
         REQUIRE(types.Register(aliasSchema, GeneratedType<Base>::Ops()));
         auto source = HolderGraph(allocator, AliasBaseType, aliasSchema.version);
         REQUIRE(source);
         ObjectRegistry target(allocator, types, {922, 1});
         ObjectGraphLoadOptions options;
-        options.allowMissingFields = true;
         auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
                                       source.Value().View(), options);
         REQUIRE(loaded);
@@ -307,3 +328,4 @@ TEST(ObjectGraphReferenceToNativeAliasTypePreservesAliasSchemaOnResave) {
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+} // namespace object_graph_review_tests_file

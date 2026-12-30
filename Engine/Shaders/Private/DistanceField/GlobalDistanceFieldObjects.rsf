@@ -1,0 +1,39 @@
+// clipmap에 넣을 객체의 목록을 만드는 CS다(엔진 셰이더 타입 GlobalDistanceFieldObjectsCompute — Docs/Design/Renderer
+// 37.5c절 3.3, UE CullObjectsToClipmapCS). 스레드 하나가 객체 하나이고, 묶음 수는 감싸 낸다(WrapGroupCount).
+// 결과(raw)는 word 0이 수, 그 뒤가 객체 번호다. word 0은 앞에서 0으로 지운다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldObjectsParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldObjectBounds.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldUpdate.rsh"
+
+// 이 층에 들어가는 객체인가다.
+bool IsInGlobalFieldLayer(DistanceFieldObjectBounds bounds) {
+    const uint layer = GlobalDistanceFieldUpdateRoot.pageTables.w;
+    const bool moving = (bounds.flags & DistanceFieldObjectOftenMoving) != 0u;
+    const bool visible =
+        (bounds.flags & (DistanceFieldObjectVisible | DistanceFieldObjectIndirectWhileHidden)) != 0u;
+    // 발광 광원은 작아도 넣는다.
+    const bool large = bounds.radius > GlobalDistanceFieldUpdateRoot.clipmapCenterLow.w ||
+                       (bounds.flags & DistanceFieldObjectEmissiveLight) != 0u;
+    return visible && large &&
+           (layer == GlobalDistanceFieldLayerAll || moving == (layer == GlobalDistanceFieldLayerMoving));
+}
+
+[numthreads(64, 1, 1)]
+void GlobalDistanceFieldObjectsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, GlobalDistanceFieldObjectGroupSize);
+    if (index < GlobalDistanceFieldUpdateRoot.counts.x) {
+        const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(index);
+        const float influence = GlobalFieldInfluenceRadius();
+        const float3 center = GlobalFieldRelativePosition(bounds.centerHigh, bounds.centerLow);
+        const float gap = GlobalFieldBoxDistanceSquared(center, bounds.extent, float3(0.0, 0.0, 0.0),
+                                                        GlobalFieldExtent().xxx);
+        if (IsInGlobalFieldLayer(bounds) && gap < influence * influence) {
+            uint slot = 0u;
+            globalFieldObjectsOutput.InterlockedAdd(0u, 1u, slot);
+            globalFieldObjectsOutput.Store(4u + slot * 4u, index);
+        }
+    }
+}

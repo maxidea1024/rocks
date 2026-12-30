@@ -1,0 +1,24 @@
+# Reloading the owner of fields that another module uses (ScriptRuntime 34장 32.92절 EI6e4): Base
+# grows a field before Level, so Level moves; Main uses Level through a field import, so it is
+# relinked with the new Base; a kept execution of the old Main revision reads and writes the moved
+# Level through its old import (the old Base stays alive while that frame does). v3 removes Level,
+# so a kept execution that still uses it through the old import is cancelled.
+new #1 Door -> ok (6 steps)
+new #2 Door -> ok (6 steps)
+hook #1 Enable -> ok (0 steps)
+hook #2 Enable -> ok (0 steps)
+Fixture.Raise(#1) -> void (5 steps)
+Door.Later(#1) -> suspended (7 steps)
+reload v2 keep -> ok (modules 2, instances 2, moved 1, defaulted 5, lost 0, converted 0, removed 0, cancelled 0, restarted 0, previous 1)
+Door.Peek(#2, #1) -> 2 (2 steps)
+advance 1.0 -> ok (0 suspended)
+  resume #1 Door.Later -> ok (7 steps)
+fields #1 -> Door(Bonus: 5, Level: 12, Seen: 2)
+Door.Peek(#2, #1) -> 12 (2 steps)
+Door.Later(#1) -> suspended (7 steps)
+reload v3 keep -> ok (modules 2, instances 2, moved 1, defaulted 5, lost 0, converted 0, removed 2, cancelled 1, restarted 0, previous 0)
+advance 1.0 -> ok (0 suspended)
+fields #1 -> Door(Bonus: 5, Power: 1, Seen: 2)
+detach #1 -> ok
+detach #2 -> ok
+close -> ok (ledger 0 buffers)

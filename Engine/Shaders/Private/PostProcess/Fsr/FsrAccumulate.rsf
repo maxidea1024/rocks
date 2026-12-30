@@ -1,0 +1,34 @@
+// FSR accumulate CS다(엔진 셰이더 타입 FsrAccumulateCompute — Docs/Design/Renderer 50.6절 UP2b, FidelityFX
+// ffx_fsr3upscaler_accumulate_pass.hlsl). 출력 픽셀마다 이력을 재투영(Lanczos LUT)하고 이번 표본을 누적한다.
+// 퍼뮤테이션 FSR_APPLY_SHARPENING 0이면 출력에도 쓰고, 1이면 internal upscaled만 쓴다(RCAS가 출력에 쓴다). 8×8
+// 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FsrUpscalerConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrAccumulateParameters.rsh"
+
+#define FFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING FSR_APPLY_SHARPENING
+#define FSR3UPSCALER_BIND_SRV_INPUT_EXPOSURE
+#define FSR3UPSCALER_BIND_SRV_DILATED_REACTIVE_MASKS
+#define FSR3UPSCALER_BIND_SRV_DILATED_MOTION_VECTORS
+#define FSR3UPSCALER_BIND_SRV_INTERNAL_UPSCALED
+#define FSR3UPSCALER_BIND_SRV_LANCZOS_LUT
+#define FSR3UPSCALER_BIND_SRV_FARTHEST_DEPTH_MIP1
+#define FSR3UPSCALER_BIND_SRV_CURRENT_LUMA
+#define FSR3UPSCALER_BIND_SRV_LUMA_INSTABILITY
+#define FSR3UPSCALER_BIND_SRV_INPUT_COLOR
+#define FSR3UPSCALER_BIND_UAV_INTERNAL_UPSCALED
+#define FSR3UPSCALER_BIND_UAV_UPSCALED_OUTPUT
+#define FSR3UPSCALER_BIND_UAV_NEW_LOCKS
+#define FSR3UPSCALER_BIND_CB_FSR3UPSCALER
+
+#include "/Engine/Private/PostProcess/Fsr/FsrUpscalerCallbacks.rsh"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_common.h"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_sample.h"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_upsample.h"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_reproject.h"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_accumulate.h"
+
+[numthreads(8, 8, 1)]
+void FsrAccumulateCompute(int2 dispatchThreadId : SV_DispatchThreadID) {
+    Accumulate(dispatchThreadId);
+}

@@ -1,0 +1,12 @@
+## 5. 등록
+
+- `ConfigContext::Register(handles…)`는 CVar·BootCVar·CVarGroup·ConsoleCommand를 섞어 받는다. 모듈 등록 함수(`RegisterLogSettings`·`RegisterRenderVars` 같은 자리)에서 부른다. 게임 lane 전용이다.
+- 핸들 번호는 프로세스 전체에서 한 번 정해진다. 처음 등록될 때 원자적 카운터로 받고 핸들에 적는다. 그래서 시험이 문맥을 여러 개 만들어도 같은 핸들은 같은 번호이고, 문맥마다 그 번호의 값 칸을 가진다. 번호는 실행 중에만 쓰고 출력·wire에는 이름을 쓴다(덤프는 이름 순서다).
+- 같은 이름·같은 타입·같은 핸들을 다시 등록하면 성공한다(멱등). 같은 이름을 다른 핸들이 등록하면 같은 타입이어도 `AlreadyExists`, 다른 타입이면 `TypeMismatch`다. 호스트는 이 둘을 부트 실패로 다룬다.
+- 등록은 바로 보인다. `Register`는 새 칸만 더한 snapshot을 그 자리에서 게시하고 게임 lane을 다시 묶는다(기존 칸의 값은 바꾸지 않으므로 "값은 sync 지점에서만 바뀐다"를 깨지 않는다). 대기 값(12절)도 이때 적용한다. 그래서 늦게 로드된 플러그인이 등록 직후 같은 프레임에 `Get()`해도 된다. 등록 전에 만든 snapshot(렌더 lane이 처리 중인 이전 프레임 packet 등)에는 그 칸이 없고, 그때 `Get()`은 핸들의 기본값을 돌려준다.
+- 번호가 없는 핸들의 `Get()`:
+  - 게임 lane에서는 Fatal이다(`CVar 'render.shadow.distance' is not registered; pass it to ConfigContext::Register in its module`). `Register`가 게임 lane에서 일어나므로, 게임 lane에서 번호가 없으면 정말로 등록을 빠뜨린 것이다.
+  - 다른 스레드에서는 기본값이다. 등록이 그 스레드의 snapshot보다 나중이면 번호가 이미 보이든 안 보이든 그 snapshot에는 칸이 없으므로, 어느 쪽을 읽어도 같은 결과(기본값)가 나온다. 경쟁의 결과가 값에 드러나지 않는다.
+  - 등록 누락은 Policy가 빌드에서 먼저 잡는다.
+- **Policy `cvar-registration`**: 모듈 소스의 namespace 범위 `CVar<`·`BootCVar<`·`CVarGroup`·`ConsoleCommand` 정의 이름이 같은 모듈의 `Register(` 인자에 나오는지 lexical하게 검사한다. 빠뜨린 등록은 빌드(policy)에서 실패한다.
+- 이름이 런타임에 정해지는 변수(Sparks 스크립트·플러그인 데이터)는 `RegisterDynamic(definition)`으로 등록한다(CVR7). 정의는 `DynamicVarDefinition`(이름·도움말·분류·타입·enum 타입 ID·기본값 표기·`cvar::VarFlags` 성질 비트·부팅 여부·닫힌 범위)이고, 문맥이 정의를 복사해 핸들 정의와 같은 모양(`VarDefinition`)으로 쥔다. 번호는 핸들과 같은 프로세스 카운터에서 받고 값은 같은 조각 칸에 든다(층·대기 값·콘솔·dump·권한이 핸들과 같다). 정의는 문맥이 소유하므로 번호는 등록한 문맥 안에서만 뜻이 있다. 반환은 `cvar::Index`이고, 읽기는 `cvar::ReadDynamic<T>(snapshot, index, fallback)`이다(T는 핸들과 같은 타입, enum은 `int64` — 칸이 없으면 fallback(등록 전 snapshot), 봉인 뒤 snapshot의 부팅 변수는 부팅 블록). 칸은 값 종류(`ValueKind` 1 byte)를 함께 담고, `ReadDynamic`은 모든 빌드에서 T와 칸의 종류가 맞는지 보고 다르면 fallback을 돌려준다(텍스트 칸을 수로 읽거나 float 칸을 int로 읽어도 null 역참조·쓰기 값 해석이 없다). 실행 중 타입으로 등록하는 쪽(Sparks)은 `cvar::DynamicKind(snapshot, index)`로 칸의 종류를 먼저 묻는다(칸이 없으면 `ValueKind::Opaque`). 게임 lane의 도구용 이름 조회는 `FindConsoleSetting`·`ConsoleValue`다. 닫힌 값 집합은 Enum 타입(리플렉션 enum)이고, CF2의 문자열 허용 값 목록(`allowedValues`·`allowedValuesIgnoreCase`)은 없앴다. 규칙 위반(이름 문법·영역·빈 도움말·모르는 성질 비트·`Clamp`·수가 아닌 범위·유한하지 않은 범위·정수 타입의 정수가 아닌 범위 끝 또는 그 타입의 표현 범위를 넘는 범위 끝·enum 타입 불일치·기본값 거부)은 `InvalidArgument`, 이름 중복은 핸들과 같다(같은 타입 `AlreadyExists`·다른 타입 `TypeMismatch`). 출시 빌드의 `Cheat` 동적 변수는 등록하지 않고 `Unsupported`다.

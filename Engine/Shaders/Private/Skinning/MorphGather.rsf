@@ -1,0 +1,54 @@
+// morph 변화량 gather다(엔진 셰이더 타입 MorphGatherCompute — Docs/Design/Renderer 38.5c절 RS12c, EngineShaders 결정
+// SLD17 개정 11). 스레드 하나가 정점 하나를 맡아 그 정점의 morph 항목(정점 순 CSR — MorphOffsets 정점 수 + 1개 prefix,
+// MorphEntries uint4: x morph 번호, y half2(위치 x·y), z half2(위치 z·법선 x), w half2(법선 y·z))을 항목 순(morph
+// 번호 오름차순)으로 가중 합해 MorphDeltasOut에 위치 xyz·0·법선 xyz·0의 float 비트로 쓴다. UE GPUMorphUpdateCS는
+// 정수 원자 합으로 흩지만(MorphTargets.usf:113–157) GLES 3.1은 image atomic이 core가 아니라 고정 순서 gather로
+// 같은 합을 낸다(atomic 없음 — 결정적).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/MorphGatherConstants.rsh"
+
+Buffer<uint> MorphOffsets;
+Buffer<uint4> MorphEntries;
+Buffer<float> MorphWeights;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> MorphDeltasOut;
+
+// 정점 하나의 변화량 uint 수다(Renderer SkinRecords.h MorphDeltaUintsPerVertex).
+static const uint MorphGatherUintsPerVertex = 8u;
+
+// half 둘(아래 16 bit가 첫째)이다.
+float2 MorphHalf2(uint packed) {
+    return f16tof32(uint2(packed & 0xFFFFu, packed >> 16u));
+}
+
+[numthreads(64, 1, 1)]
+void MorphGatherCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint vertex = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (vertex >= MorphGather.counts.x) {
+        return;
+    }
+
+    const uint first = MorphOffsets[MorphGather.sources.x + vertex];
+    const uint last = MorphOffsets[MorphGather.sources.x + vertex + 1u];
+    float3 position = float3(0.0, 0.0, 0.0);
+    float3 normal = float3(0.0, 0.0, 0.0);
+    for (uint entry = first; entry < last; ++entry) {
+        const uint4 packed = MorphEntries[MorphGather.sources.y + entry];
+        const float weight = MorphWeights[MorphGather.counts.z + min(packed.x, MorphGather.counts.y - 1u)];
+        const float2 positionXy = MorphHalf2(packed.y);
+        const float2 positionZNormalX = MorphHalf2(packed.z);
+        const float2 normalYz = MorphHalf2(packed.w);
+        position += weight * float3(positionXy, positionZNormalX.x);
+        normal += weight * float3(positionZNormalX.y, normalYz);
+    }
+
+    const uint base = MorphGather.counts.w + vertex * MorphGatherUintsPerVertex;
+    MorphDeltasOut[base] = asuint(position.x);
+    MorphDeltasOut[base + 1u] = asuint(position.y);
+    MorphDeltasOut[base + 2u] = asuint(position.z);
+    MorphDeltasOut[base + 3u] = 0u;
+    MorphDeltasOut[base + 4u] = asuint(normal.x);
+    MorphDeltasOut[base + 5u] = asuint(normal.y);
+    MorphDeltasOut[base + 6u] = asuint(normal.z);
+    MorphDeltasOut[base + 7u] = 0u;
+}

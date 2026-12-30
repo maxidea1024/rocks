@@ -1,0 +1,353 @@
+// TAA다(Docs/Design/Renderer 29.9절, UE 5.8 TemporalAA.usf 품질 High). entry 둘이 TemporalAAOutputPixel을 부른다:
+// - PostTemporalAAUpsampleCompute(RS6d1, MainUpsampling — TAA_PASS_CONFIG 1): 출력 픽셀마다 render 사각형 장면 색 3×3을
+//   필터해(AA_CROSS 1·AA_SAMPLES 9·SAMPLE_DISTANCE 상자·AA_UPSAMPLE·적응 필터, render > 출력이면 AA_DOWNSAMPLE) 출력
+//   크기 history에 쓴다.
+// - PostTemporalAAMainCompute(RS6d2, Main — TAA_PASS_CONFIG 0): 출력 = render 크기, AA_CROSS 2·AA_SAMPLES 5(+ 모양
+//   Gaussian)·MIN_MAX + 상자다. 비율은 사슬이 tone map 뒤 spatial upscale로 맞춘다.
+// - PostTemporalAALightShaftCompute(Renderer 40.5h절 LS1c, LightShaft — TAA_PASS_CONFIG 4): TemporalAALightShaftPixel이
+//   따로 한다(아래).
+// 공통: AA_BICUBIC·AA_DYNAMIC·AA_DYNAMIC_ANTIGHOST·AA_MANUALLY_CLAMP_HISTORY_UV·AA_TONE·AA_YCOCG·AA_FILTERED·AA_CLAMP·
+// AA_NAN. 새 history(TemporalTarget — 원점 사각형 RGBA16Float)가 그 뒤 사슬의 장면 색이다. 알파는 가운데 표본의 동적
+// 여부(1·0)다 — 다음 프레임 antighost가 읽는다. 알파 전파 bit(TemporalFlagAlpha — Renderer 46.4절 HO1, UE
+// TAA_ALPHA_CHANNEL)가 켜지면 알파는 장면 색 a다: 이웃 상자·필터·섞기를 색과 같은 가중치로 하고(YCoCg 아님 — 선형)
+// antighost는 끈다(UE — antighost는 payload 성분 셋일 때만).
+// NaN은 D3D 의미(TemporalSaturate·TemporalPositive)로 모든 backend에서 같다. Sandbox CPU 참조(TemporalAASelfTest)가
+// 같은 식을 float로 옮긴다 — 식을 바꾸면 둘 다 바꾼다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PostTemporalAAConstants.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Private/PostProcess/TemporalAACommon.rsh"
+#include "/Engine/Shared/VelocityLayout.h"
+
+Texture2D<float4> SceneColor;
+Texture2D<float> SceneDepth;
+Texture2D<float4> SceneVelocity;
+Texture2D<float4> History;
+Texture2D<float4> Exposure;
+// 장면 스텐실이다(표지 bit가 없으면 읽지 않는다. 값은 G 채널).
+Texture2D<uint2> SceneStencil;
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> TemporalTarget;
+
+// 깊이 cross 거리(UE AA_CROSS — MainUpsampling 1, Main 2)다.
+static const int TemporalUpsampleCross = 1;
+static const int TemporalMainCross = 2;
+// SAMPLE_DISTANCE 상자의 거리 임계(UE lerp(1.51, 1.3, UpscaleFactor − 1))다.
+static const float TemporalDistanceThresholdLow = 1.51;
+static const float TemporalDistanceThresholdHigh = 1.3;
+// control 표지 bit(PostTemporalAAConstants::history.w)다.
+static const uint TemporalFlagCut = 1u;
+static const uint TemporalFlagExposure = 2u;
+static const uint TemporalFlagNoVelocity = 4u;
+static const uint TemporalFlagAlpha = 8u;
+static const uint TemporalFlagResponsive = 16u;
+// responsive AA 스텐실 bit(C++ RendererStencilResponsiveAA)와 그 화소의 이번 프레임 비율(UE
+// TemporalAA.usf bIsResponsiveAAPixel)이다.
+static const uint TemporalResponsiveStencil = 8u;
+static const float TemporalResponsiveBlend = 0.25;
+
+// 3×3 이웃 offset(UE kOffsets3x3 — 4가 가운데 K)이다.
+static const int2 TemporalOffsets[9] = {int2(-1, -1), int2(0, -1), int2(1, -1), int2(-1, 0), int2(0, 0),
+                                        int2(1, 0),   int2(-1, 1), int2(0, 1),  int2(1, 1)};
+// + 모양 이웃 번호(UE kPlusIndexes3x3)다.
+static const uint TemporalPlusIndexes[5] = {1u, 3u, 4u, 5u, 7u};
+
+// 깊이·velocity 표본은 텍스처 가장자리 clamp다(UE point sampler).
+int3 TemporalEdgeTexel(int2 texel, int2 extent) {
+    return int3(clamp(texel, int2(0, 0), extent - 1), 0);
+}
+
+// velocity가 없으면(표지 bit) 전부 정적이다.
+bool TemporalIsDynamic(int2 texel, int2 extent, bool hasVelocity) {
+    return hasVelocity && SceneVelocity.Load(TemporalEdgeTexel(texel, extent)).x < VelocityNotWrittenMarker;
+}
+
+// 출력 픽셀 하나다. upsampling은 상수 인자다(entry마다 접힌다).
+void TemporalAAOutputPixel(uint3 id, bool upsampling) {
+    const int2 outputSize = PostTemporalAA.extents.zw;
+    if (any(int2(id.xy) >= outputSize)) {
+        return;
+    }
+
+    const int2 viewMin = PostTemporalAA.inputRect.xy;
+    const int2 renderSize = PostTemporalAA.inputRect.zw;
+    const int2 sceneExtent = PostTemporalAA.extents.xy;
+    const float2 outputSizeF = float2(outputSize);
+    const float2 renderSizeF = float2(renderSize);
+    const float2 jitter = PostTemporalAA.jitterExposure.xy;
+    const uint flags = uint(PostTemporalAA.history.w);
+    const bool cut = (flags & TemporalFlagCut) != 0u;
+    const bool hasVelocity = (flags & TemporalFlagNoVelocity) == 0u;
+    const bool alphaChannel = (flags & TemporalFlagAlpha) != 0u;
+    const float upscaleFactor = outputSizeF.x / renderSizeF.x;
+    const float screenPercentage = renderSizeF.x / outputSizeF.x;
+    const bool downsample = upsampling && (renderSize.x > outputSize.x || renderSize.y > outputSize.y);
+    const float oneOverPreExposure = PostTemporalAA.jitterExposure.w;
+    const float exposureLookup = (flags & TemporalFlagExposure) != 0u ? Exposure.Load(int3(0, 0, 0)).x : 1.0;
+    const float exposure = exposureLookup * oneOverPreExposure;
+
+    // 출력 픽셀 O의 render 사각형 안 위치와 가장 가까운 입력 픽셀 K(UE PPCo·PPCk·dKO)다. Main은 출력 = render
+    // 크기라 K가 출력 픽셀 자신이다(UE NearestBufferUV — jitter 없음).
+    const float2 viewportUv = (float2(id.xy) + 0.5) * (1.0 / outputSizeF);
+    const float2 screenPos = float2(viewportUv.x * 2.0 - 1.0, 1.0 - viewportUv.y * 2.0);
+    const float2 ppco = viewportUv * renderSizeF + jitter;
+    const float2 ppck = floor(ppco) + 0.5;
+    const float2 dko = ppco - ppck;
+    const int2 nearest = upsampling ? viewMin + int2(floor(ppco)) : viewMin + int2(id.xy);
+
+    // 깊이 cross(UE AA_CROSS — 대각 넷 중 가장 가까운 쪽, 엄격 부등호)다.
+    const int crossDistance = upsampling ? TemporalUpsampleCross : TemporalMainCross;
+    float3 posN = float3(screenPos, SceneDepth.Load(TemporalEdgeTexel(nearest, sceneExtent)));
+    int2 velocityOffset = int2(0, 0);
+    {
+        const float4 depths = float4(SceneDepth.Load(TemporalEdgeTexel(nearest + int2(-crossDistance, -crossDistance), sceneExtent)),
+                                     SceneDepth.Load(TemporalEdgeTexel(nearest + int2(crossDistance, -crossDistance), sceneExtent)),
+                                     SceneDepth.Load(TemporalEdgeTexel(nearest + int2(-crossDistance, crossDistance), sceneExtent)),
+                                     SceneDepth.Load(TemporalEdgeTexel(nearest + int2(crossDistance, crossDistance), sceneExtent)));
+        int2 depthOffset = int2(crossDistance, crossDistance);
+        int depthOffsetXx = crossDistance;
+        if (depths.x > depths.y) {
+            depthOffsetXx = -crossDistance;
+        }
+
+        if (depths.z > depths.w) {
+            depthOffset.x = -crossDistance;
+        }
+
+        const float depthsXY = max(depths.x, depths.y);
+        const float depthsZW = max(depths.z, depths.w);
+        if (depthsXY > depthsZW) {
+            depthOffset.y = -crossDistance;
+            depthOffset.x = depthOffsetXx;
+        }
+
+        const float depthsXYZW = max(depthsXY, depthsZW);
+        if (depthsXYZW > posN.z) {
+            velocityOffset = depthOffset;
+            posN.z = depthsXYZW;
+        }
+    }
+
+    // 하늘(깊이 cross까지 모두 먼 평면)은 HDR 가중 없이 섞는다(UE와 다르다 — 29.9절 해 원반 안정). HDR 가중은
+    // 밝은 표본을 지워, 하늘보다 수만 배 밝고 지름이 몇 픽셀인 해 원반의 총 밝기를 jitter마다 바꾼다.
+    const float weightExposure = posN.z > 0.0 ? exposure : 0.0;
+
+    // 재투영: 카메라 이동분(clipToPrevClip) 또는 동적 velocity(Rocks (이전 − 현재) viewport UV → UE BackN)다.
+    const float4 prevClip = mul(float4(posN.xy, posN.z, 1.0), PostTemporalAA.clipToPrevClip);
+    float2 backN = posN.xy - prevClip.xy / prevClip.w;
+    const float4 encoded = SceneVelocity.Load(TemporalEdgeTexel(nearest + velocityOffset, sceneExtent));
+    if (hasVelocity && encoded.x < VelocityNotWrittenMarker) {
+        backN = float2(-2.0 * encoded.x, 2.0 * encoded.y);
+    }
+
+    const float2 backTemp = backN * outputSizeF;
+    const float velocity = sqrt(dot(backTemp, backTemp));
+    const float2 historyScreenPosition = screenPos - backN;
+    const bool offScreen = max(abs(historyScreenPosition.x), abs(historyScreenPosition.y)) >= 1.0;
+
+    // 장면 색 이웃(view 사각형 clamp, YCoCg)과 상자(MainUpsampling SAMPLE_DISTANCE, Main MIN_MAX + 모양)다.
+    float3 neighbors[9];
+    float neighborAlphas[9];
+    const int2 rectMax = viewMin + renderSize - 1;
+    for (uint index = 0; index < 9; ++index) {
+        const int2 coord = clamp(nearest + TemporalOffsets[index], viewMin, rectMax);
+        const float4 sceneSample = SceneColor.Load(int3(coord, 0));
+        neighbors[index] = TemporalRgbToYCoCg(sceneSample.rgb);
+        neighborAlphas[index] = sceneSample.a;
+    }
+
+    float3 neighborMin = neighbors[4];
+    float3 neighborMax = neighbors[4];
+    float alphaMin = neighborAlphas[4];
+    float alphaMax = neighborAlphas[4];
+    if (upsampling) {
+        const float threshold = lerp(TemporalDistanceThresholdLow, TemporalDistanceThresholdHigh, upscaleFactor - 1.0);
+        for (uint neighbor = 0; neighbor < 9; ++neighbor) {
+            if (neighbor != 4) {
+                const float2 delta = float2(TemporalOffsets[neighbor]) - dko;
+                if (dot(delta, delta) < threshold * threshold) {
+                    neighborMin = min(neighborMin, neighbors[neighbor]);
+                    neighborMax = max(neighborMax, neighbors[neighbor]);
+                    alphaMin = min(alphaMin, neighborAlphas[neighbor]);
+                    alphaMax = max(alphaMax, neighborAlphas[neighbor]);
+                }
+            }
+        }
+    } else {
+        neighborMin = min(min(neighbors[1], neighbors[3]), neighbors[4]);
+        neighborMin = min(min(neighborMin, neighbors[5]), neighbors[7]);
+        neighborMax = max(max(neighbors[1], neighbors[3]), neighbors[4]);
+        neighborMax = max(max(neighborMax, neighbors[5]), neighbors[7]);
+        alphaMin = min(min(min(neighborAlphas[1], neighborAlphas[3]), neighborAlphas[4]),
+                       min(neighborAlphas[5], neighborAlphas[7]));
+        alphaMax = max(max(max(neighborAlphas[1], neighborAlphas[3]), neighborAlphas[4]),
+                       max(neighborAlphas[5], neighborAlphas[7]));
+    }
+
+    // history: 원점 사각형이라 UV = screen pos × (0.5, −0.5) + 0.5, 범위는 history 안쪽 texel 중심이다.
+    const float2 historySize = PostTemporalAA.history.xy;
+    const float2 historyRcp = 1.0 / historySize;
+    const float2 historyUv = historyScreenPosition * float2(0.5, -0.5) + 0.5;
+    const float4 rawHistory =
+        TemporalSampleHistory(History, historySize, historyUv, 0.5 * historyRcp, (historySize - 0.5) * historyRcp);
+    float3 history = TemporalRgbToYCoCg(rawHistory.rgb * PostTemporalAA.history.z);
+
+    // antighost: + 모양 다섯이 모두 정적이고 history가 동적이었으면 history를 버린다(알파 전파면 history 알파가
+    // 장면 a라 하지 않는다).
+    const bool dynamic4 = TemporalIsDynamic(nearest, sceneExtent, hasVelocity);
+    const bool dynamicAny = TemporalIsDynamic(nearest + int2(0, -1), sceneExtent, hasVelocity) ||
+                            TemporalIsDynamic(nearest + int2(-1, 0), sceneExtent, hasVelocity) || dynamic4 ||
+                            TemporalIsDynamic(nearest + int2(1, 0), sceneExtent, hasVelocity) ||
+                            TemporalIsDynamic(nearest + int2(0, 1), sceneExtent, hasVelocity);
+    const bool ignoreHistory = offScreen || cut || (!alphaChannel && !dynamicAny && rawHistory.a > 0.0);
+
+    const float lumaHistory = history.x;
+    history = clamp(history, neighborMin, neighborMax);
+    float historyAlpha = clamp(rawHistory.a, alphaMin, alphaMax);
+
+    float3 filteredSum = float3(0.0, 0.0, 0.0);
+    float filteredAlphaSum = 0.0;
+    float weightSum = 0.0;
+    float filteredTemporalWeight = 1.0;
+    if (upsampling) {
+        // 적응 필터(clamp 뒤 — UE AA_UPSAMPLE_ADAPTIVE_FILTERING 1)다.
+        float invFilterScaleFactor = ignoreHistory ? 0.0 : 1.0;
+        invFilterScaleFactor -= (velocity * upscaleFactor) * TemporalVelocityFilterScale;
+        invFilterScaleFactor = max(invFilterScaleFactor, screenPercentage);
+        float u2 = upscaleFactor * upscaleFactor;
+        if (!downsample) {
+            u2 *= invFilterScaleFactor * invFilterScaleFactor;
+        }
+
+        for (uint tap = 0; tap < 9; ++tap) {
+            const float spatial = TemporalKernel(u2, float2(TemporalOffsets[tap]) - dko);
+            const float weight = spatial * TemporalHdrWeight(neighbors[tap].x, weightExposure);
+            filteredSum += weight * neighbors[tap];
+            filteredAlphaSum += weight * neighborAlphas[tap];
+            weightSum += weight;
+        }
+
+        const float pixelWeight = TemporalKernel(u2, dko);
+        filteredTemporalWeight = downsample ? pixelWeight : u2 * pixelWeight;
+    } else {
+        // + 모양 Gaussian(UE PlusWeights — 정규화는 아래 나눗셈에서 지워진다, 29.9절 RS6d2)이다.
+        for (uint plus = 0; plus < 5; ++plus) {
+            const uint tap = TemporalPlusIndexes[plus];
+            const float2 delta = float2(TemporalOffsets[tap]) - jitter;
+            const float spatial = exp(-TemporalMainGaussianScale * dot(delta, delta));
+            const float weight = spatial * TemporalHdrWeight(neighbors[tap].x, weightExposure);
+            filteredSum += weight * neighbors[tap];
+            filteredAlphaSum += weight * neighborAlphas[tap];
+            weightSum += weight;
+        }
+    }
+
+    const float3 filtered = filteredSum * (1.0 / weightSum);
+    const float filteredAlpha = filteredAlphaSum * (1.0 / weightSum);
+
+    float blendFinal = filteredTemporalWeight * TemporalCurrentFrameWeight;
+    blendFinal = lerp(blendFinal, TemporalVelocityBlend, TemporalSaturate(velocity / TemporalVelocityBlendRange));
+    blendFinal = max(blendFinal,
+                     TemporalSaturate(TemporalMinContribution * lumaHistory / abs(filtered.x - lumaHistory)));
+    if ((flags & TemporalFlagResponsive) != 0u &&
+        (SceneStencil.Load(TemporalEdgeTexel(nearest, sceneExtent)).y & TemporalResponsiveStencil) != 0u) {
+        blendFinal = TemporalResponsiveBlend;
+    }
+
+    if (cut) {
+        blendFinal = 1.0;
+    }
+
+    if (ignoreHistory) {
+        history = filtered;
+        historyAlpha = filteredAlpha;
+    }
+
+    // HDR 가중 blend(UE WeightedLerpFactors)다.
+    const float historyWeight = TemporalHdrWeight(history.x, weightExposure);
+    const float filterWeight = TemporalHdrWeight(filtered.x, weightExposure);
+    float blendA = (1.0 - blendFinal) * historyWeight;
+    float blendB = blendFinal * filterWeight;
+    const float rcpBlend = 1.0 / (blendA + blendB);
+    blendA *= rcpBlend;
+    blendB *= rcpBlend;
+    const float3 blended = history * blendA + filtered * blendB;
+
+    const float blendedAlpha = TemporalSaturate(historyAlpha * blendA + filteredAlpha * blendB);
+    const float resultAlpha = alphaChannel ? blendedAlpha : (dynamic4 ? 1.0 : 0.0);
+    float4 result = float4(TemporalPositive(TemporalYCoCgToRgb(blended)), resultAlpha);
+    result = min(float4(TemporalMaxHalf, TemporalMaxHalf, TemporalMaxHalf, TemporalMaxHalf), result);
+
+    // 확률 양자화(UE QuantizeFloatColor Hammersley — 프레임 번호 mod 8)다.
+    result.rgb = TemporalQuantize(result.rgb, int2(id.xy), int(PostTemporalAA.jitterExposure.z));
+    TemporalTarget[id.xy] = result;
+}
+
+// 광선 축 TAA다(Renderer 40.5h절 LS1c — UE TAA_PASS_CONFIG 4: AA_FILTERED·AA_LERP 64·AA_YCOCG·
+// AA_LOWER_RESOLUTION·AA_MANUALLY_CLAMP_HISTORY_UV, AA_DYNAMIC·AA_TONE·AA_BICUBIC·AA_CROSS 없음, AA_SAMPLES 5).
+// SceneColor는 광선 축 다운샘플 텍스처(원점 사각형 = 출력 크기), SceneDepth는 장면 깊이(inputRect — 장면 view
+// 사각형, 출력 UV로 읽는다)다. jitter는 다운샘플 texel 단위다. history는 bilinear이고 + 모양 이웃 최소·최대로
+// 자르며, 섞기는 1/64 고정(cut·화면 밖이면 현재 값)이다. 알파는 0이다. CPU 짝은 Renderer/LightShaft.h
+// LightShaftTemporalBlend다.
+static const float TemporalLightShaftBlend = 1.0 / 64.0;
+
+void TemporalAALightShaftPixel(uint3 id) {
+    const int2 outputSize = PostTemporalAA.extents.zw;
+    if (any(int2(id.xy) >= outputSize)) {
+        return;
+    }
+
+    const float2 outputSizeF = float2(outputSize);
+    const float2 jitter = PostTemporalAA.jitterExposure.xy;
+    const bool cut = (uint(PostTemporalAA.history.w) & TemporalFlagCut) != 0u;
+    const float2 viewportUv = (float2(id.xy) + 0.5) / outputSizeF;
+    const float2 screenPos = float2(viewportUv.x * 2.0 - 1.0, 1.0 - viewportUv.y * 2.0);
+    const int2 sceneMin = PostTemporalAA.inputRect.xy;
+    const int2 sceneSize = PostTemporalAA.inputRect.zw;
+    const int2 depthTexel = clamp(sceneMin + int2(viewportUv * float2(sceneSize)), sceneMin, sceneMin + sceneSize - 1);
+    const float deviceZ = SceneDepth.Load(int3(depthTexel, 0));
+    // 카메라 이동분 재투영이다(velocity 없음 — UE AA_DYNAMIC 0).
+    const float4 prevClip = mul(float4(screenPos, deviceZ, 1.0), PostTemporalAA.clipToPrevClip);
+    const float2 historyScreenPosition = prevClip.xy / prevClip.w;
+    const bool offScreen = max(abs(historyScreenPosition.x), abs(historyScreenPosition.y)) >= 1.0;
+
+    // + 모양 다섯(원점 사각형 clamp, YCoCg): Gaussian 필터 현재 값과 이웃 최소·최대다.
+    float3 neighborMin = float3(TemporalMaxHalf, TemporalMaxHalf, TemporalMaxHalf);
+    float3 neighborMax = -neighborMin;
+    float3 filteredSum = float3(0.0, 0.0, 0.0);
+    float weightSum = 0.0;
+    for (uint plus = 0; plus < 5; ++plus) {
+        const uint tap = TemporalPlusIndexes[plus];
+        const int2 coord = clamp(int2(id.xy) + TemporalOffsets[tap], int2(0, 0), outputSize - 1);
+        const float3 value = TemporalRgbToYCoCg(SceneColor.Load(int3(coord, 0)).rgb);
+        neighborMin = min(neighborMin, value);
+        neighborMax = max(neighborMax, value);
+        const float2 delta = float2(TemporalOffsets[tap]) - jitter;
+        const float weight = exp(-TemporalMainGaussianScale * dot(delta, delta));
+        filteredSum += weight * value;
+        weightSum += weight;
+    }
+
+    const float3 filtered = filteredSum * (1.0 / weightSum);
+    const float2 historySize = PostTemporalAA.history.xy;
+    const float2 historyUv = clamp(historyScreenPosition * float2(0.5, -0.5) + 0.5, 0.5 / historySize,
+                                   (historySize - 0.5) / historySize);
+    const float3 history =
+        clamp(TemporalRgbToYCoCg(PostLoadBilinear(History, historySize, historyUv).rgb), neighborMin, neighborMax);
+    const float blend = cut || offScreen ? 1.0 : TemporalLightShaftBlend;
+    TemporalTarget[id.xy] = float4(TemporalPositive(TemporalYCoCgToRgb(lerp(history, filtered, blend))), 0.0);
+}
+
+[numthreads(8, 8, 1)]
+void PostTemporalAAUpsampleCompute(uint3 id : SV_DispatchThreadID) {
+    TemporalAAOutputPixel(id, true);
+}
+
+[numthreads(8, 8, 1)]
+void PostTemporalAAMainCompute(uint3 id : SV_DispatchThreadID) {
+    TemporalAAOutputPixel(id, false);
+}
+
+[numthreads(8, 8, 1)]
+void PostTemporalAALightShaftCompute(uint3 id : SV_DispatchThreadID) {
+    TemporalAALightShaftPixel(id);
+}

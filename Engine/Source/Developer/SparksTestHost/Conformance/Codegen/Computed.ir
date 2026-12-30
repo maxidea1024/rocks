@@ -1,0 +1,16 @@
+function Hinged.Raise()
+  r0 this: Hinged
+  r1: SceneComponent
+  s2..s4: vec3 [F64 F64 F64]
+  s5: float [F64]
+  s6: float [F64]
+  s7: float [F64]
+L0:
+    r1 = GETF r0.Hinged.Hinge    ; 6:9
+    s2 = GETF r1.SceneComponent.RelativeLocation    ; 6:9
+    s5 = MOVE s4    ; 6:9
+    s6 = LOADFLOAT 1    ; 6:37
+    s7 = ADD.F64 s5, s6    ; 6:9
+    s4 = MOVE s7    ; 6:9
+    SETF r1.SceneComponent.RelativeLocation, s2    ; 6:9
+    RETURN    ; 7:5

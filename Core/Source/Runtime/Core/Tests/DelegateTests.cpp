@@ -1,9 +1,12 @@
+#include <Base/TypeTraits.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SystemAllocator.h>
 
 namespace rocks::test {
+namespace delegate_tests_file {
+
 namespace {
 
 int staticCalls = 0;
@@ -54,8 +57,8 @@ struct Large {
 };
 
 // 컴파일 시간 계약: 이동 전용, 큰 lambda는 inline으로 만들 수 없다.
-static_assert(!__is_constructible(Delegate<void()>, const Delegate<void()>&));
-static_assert(__is_constructible(Delegate<void()>, Delegate<void()>&&));
+static_assert(!IsConstructibleV<Delegate<void()>, const Delegate<void()>&>);
+static_assert(IsConstructibleV<Delegate<void()>, Delegate<void()>&&>);
 static_assert(sizeof(Delegate<void()>) <= DelegateInlineBytes + 24);
 
 } // namespace
@@ -258,6 +261,38 @@ TEST(MulticastDelegate_ModificationDuringBroadcast) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// Round는 만든 때의 항목만 부른다. 그사이 제거한 것은 빠지고, 정리는 끝난 뒤에 한다.
+TEST(MulticastDelegate_RoundCallsTheEntriesOfItsStart) {
+    SystemAllocator allocator;
+    {
+        MulticastDelegate<void(int)> first(allocator);
+        MulticastDelegate<void(int)> second(allocator);
+        int kept = 0;
+        int left = 0;
+        int added = 0;
+        REQUIRE(second.TryAddLambda([&](int value) noexcept { kept += value; }));
+        auto leaving = second.TryAddLambda([&](int value) noexcept { left += value; });
+        REQUIRE(leaving);
+        REQUIRE(first.TryAddLambda([&](int) noexcept {
+            CHECK(second.Remove(leaving.Value()));
+            for (int index = 0; index < 8; ++index) {
+                CHECK(second.TryAddLambda([&](int value) noexcept { added += value; }));
+            }
+        }));
+        {
+            const MulticastDelegate<void(int)>::Round round(second);
+            first.Broadcast(1);
+            round.Broadcast(3);
+            CHECK(kept == 3 && left == 0 && added == 0);
+            CHECK(second.Stats().entries == 10); // 제거한 항목도 아직 있다
+        }
+        CHECK(second.Stats().entries == 9);
+        second.Broadcast(1);
+        CHECK(kept == 4 && left == 0 && added == 8);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 TEST(MulticastDelegate_WeakTargetsAndAllocationFailure) {
     SystemAllocator system;
     {
@@ -373,5 +408,190 @@ TEST(MulticastDelegate_TargetDestructorMayReenter) {
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+
+namespace {
+
+// 재진입 시험의 문맥이다(guard는 이 포인터 하나만 쥐어 약한 lambda가 inline 저장에 들어간다).
+struct Reentry {
+    MulticastDelegate<void(int)>* event;
+    DelegateHandle victim;
+    int order[8];
+    int written;
+};
+
+// 소멸될 때 같은 MulticastDelegate에서 다른 항목을 제거하고 새 항목을 더한다(정리 중 재진입).
+struct ReenterOnDestroy {
+    Reentry* context;
+
+    explicit ReenterOnDestroy(Reentry* target) noexcept : context(target) {
+    }
+
+    ReenterOnDestroy(ReenterOnDestroy&& source) noexcept : context(source.context) {
+        source.context = nullptr;
+    }
+
+    ~ReenterOnDestroy() noexcept {
+        if (context != nullptr) {
+            Reentry* state = context;
+            CHECK(state->event->Remove(state->victim));
+            CHECK(state->event->TryAddLambda(
+                [state](int) noexcept { state->order[state->written++] = 9; }));
+        }
+    }
+};
+
+} // namespace
+
+// 정리(SL 5.5절 C3)는 살아 있는 항목의 등록 순서를 지키고, CompactDead는 해제한 수를 돌려준다.
+TEST(MulticastDelegate_CompactKeepsOrder) {
+    SystemAllocator allocator;
+    {
+        MulticastDelegate<void(int)> event(allocator);
+        constexpr int Count = 6;
+        int order[Count + 2] = {};
+        int written = 0;
+        SharedPtr<Counter> owners[Count];
+        for (int index = 0; index < Count; ++index) {
+            auto owner = SharedPtr<Counter>::TryMake(allocator);
+            REQUIRE(owner);
+            owners[index] = owner.Value();
+            REQUIRE(event.TryAddWeakLambda(owners[index], [&order, &written, index](int) noexcept {
+                order[written++] = index;
+            }));
+        }
+
+        // 1·3·4번 대상이 사라진다(정리 전이라 배열에는 남아 있다).
+        owners[1].Reset();
+        owners[3].Reset();
+        owners[4].Reset();
+        MulticastDelegateStats before = event.Stats();
+        CHECK(before.entries == Count && before.bound == 3);
+        CHECK(event.CompactDead() == 3);
+        MulticastDelegateStats after = event.Stats();
+        CHECK(after.entries == 3 && after.bound == 3 && after.liveAtLastCompact == 3);
+        CHECK(event.CompactDead() == 0);
+        event.Broadcast(0);
+        CHECK(written == 3 && order[0] == 0 && order[1] == 2 && order[2] == 5);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// Broadcast 없이 TryAdd만 계속해도 죽은 항목이 상한(직전 정리 뒤 남은 수의 두 배 + 여유분)을
+// 넘지 않는다(SL 5.5절 C2).
+TEST(MulticastDelegate_TryAddBoundsDeadEntries) {
+    SystemAllocator allocator;
+    {
+        MulticastDelegate<void()> event(allocator);
+        auto keeper = SharedPtr<Counter>::TryMake(allocator);
+        REQUIRE(keeper);
+        REQUIRE(event.TryAddWeakLambda(keeper.Value(), []() noexcept {}));
+        constexpr int Adds = 200;
+        for (int index = 0; index < Adds; ++index) {
+            auto owner = SharedPtr<Counter>::TryMake(allocator);
+            REQUIRE(owner);
+            REQUIRE(event.TryAddWeakLambda(owner.Value(), []() noexcept {}));
+            owner.Value().Reset(); // 대상이 곧바로 사라진다
+            const MulticastDelegateStats stats = event.Stats();
+            CHECK(stats.entries <= stats.liveAtLastCompact * 2 + MulticastCompactSlack);
+            CHECK(stats.bound == 1);
+        }
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 정리 중 해제되는 대상의 소멸자가 같은 delegate에서 다른 항목을 제거하고 새 항목을 더해도 순서와
+// 해제가 맞다(재진입한 TryAdd는 죽은 묶음 뒤에 붙고, 재진입한 제거는 한 번 더 도는 정리가 거둔다).
+TEST(MulticastDelegate_CompactAllowsReentrantTargets) {
+    SystemAllocator allocator;
+    {
+        MulticastDelegate<void(int)> event(allocator);
+        Reentry state{&event, {}, {}, 0};
+        auto owner = SharedPtr<Counter>::TryMake(allocator);
+        REQUIRE(owner);
+        REQUIRE(event.TryAddLambda([&state](int) noexcept { state.order[state.written++] = 1; }));
+        REQUIRE(event.TryAddWeakLambda(owner.Value(),
+                                       [guard = ReenterOnDestroy(&state)](int) noexcept {}));
+        auto removed =
+            event.TryAddLambda([&state](int) noexcept { state.order[state.written++] = 3; });
+        REQUIRE(removed);
+        state.victim = removed.Value();
+        REQUIRE(event.TryAddLambda([&state](int) noexcept { state.order[state.written++] = 4; }));
+
+        owner.Value().Reset();
+        CHECK(event.CompactDead() == 2); // 약한 대상 항목 + 재진입으로 제거된 항목
+        const MulticastDelegateStats stats = event.Stats();
+        CHECK(stats.entries == 3 && stats.bound == 3);
+        event.Broadcast(0);
+        CHECK(state.written == 3 && state.order[0] == 1 && state.order[1] == 4 &&
+              state.order[2] == 9);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 생존을 밖에서 판정하는 lambda 대상(SL 5.5절 C1): 호출 대상의 IsAlive가 false면 IsBound·
+// ExecuteIfBound가 그것을 따르고 MulticastDelegate는 부르지 않으며 CompactDead가 한 pass로
+// 해제한다. inline·heap 저장 모두.
+struct LivenessTarget {
+    const bool* alive;
+    int* calls;
+
+    void operator()(int value) noexcept {
+        *calls += value;
+    }
+
+    bool IsAlive() const noexcept {
+        return *alive;
+    }
+};
+
+struct LargeLivenessTarget {
+    const bool* alive;
+    int* calls;
+    unsigned char padding[DelegateInlineBytes];
+
+    void operator()(int value) noexcept {
+        *calls += value;
+    }
+
+    bool IsAlive() const noexcept {
+        return *alive;
+    }
+};
+
+static_assert(detail::DelegateCallableHasLiveness<LivenessTarget>);
+static_assert(!detail::DelegateCallableHasLiveness<decltype([](int) noexcept {})>);
+
+TEST(Delegate_ExternalLiveness) {
+    SystemAllocator allocator;
+    {
+        bool alive = true;
+        int calls = 0;
+        auto single = Delegate<void(int)>::CreateLambda(LivenessTarget{&alive, &calls});
+        auto heap = Delegate<void(int)>::TryCreateLambda(allocator,
+                                                         LargeLivenessTarget{&alive, &calls, {}});
+        REQUIRE(heap);
+        CHECK(single.IsBound() && heap.Value().IsBound());
+        CHECK(single.ExecuteIfBound(1) && heap.Value().ExecuteIfBound(2));
+        CHECK(calls == 3);
+
+        MulticastDelegate<void(int)> event(allocator);
+        REQUIRE(event.TryAddLambda(LivenessTarget{&alive, &calls}));
+        REQUIRE(event.TryAdd(Move(heap.Value())));
+        int others = 0;
+        REQUIRE(event.TryAddLambda([&](int value) noexcept { others += value; }));
+        event.Broadcast(10);
+        CHECK(calls == 23 && others == 10);
+
+        alive = false;
+        CHECK(!single.IsBound() && !single.ExecuteIfBound(1));
+        CHECK(event.Stats().bound == 1);
+        event.Broadcast(10);
+        CHECK(calls == 23 && others == 20);
+        CHECK(event.CompactDead() == 0); // Broadcast 끝의 정리가 이미 거뒀다
+        CHECK(event.Stats().entries == 1);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+} // namespace delegate_tests_file
 
 } // namespace rocks::test

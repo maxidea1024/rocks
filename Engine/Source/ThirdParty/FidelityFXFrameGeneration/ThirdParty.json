@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "kind": "data",
+  "name": "FidelityFXFrameGeneration",
+  "version": "v1.1.4 (c6efa6bf7f2027b3ec94f28578bb5965eabb9e55)",
+  "upstreamDirectory": "fidelityfx-sdk-v1.1.4",
+  "source": {
+    "url": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/c6efa6bf7f2027b3ec94f28578bb5965eabb9e55.tar.gz",
+    "sha256": "eff7e8e371b2d461b980f8c75583133f771e940ed7aa00779dbbaf6dd2f88746",
+    "verification": "GitHub HTTPS archive of commit c6efa6bf7f2027b3ec94f28578bb5965eabb9e55 (tag v1.1.4 of GPUOpen-LibrariesAndSDKs/FidelityFX-SDK), downloaded 2026-12-28 (198090209 bytes). Only the optical flow and frame interpolation GPU headers, the shared GPU core and SPD headers they include and the SDK license are imported; the files are byte copies from the archive except the entries in modifications."
+  },
+  "licenses": [
+    {
+      "spdx": "MIT",
+      "upstreamExpression": "LICENSE.txt: the MIT license text for the FidelityFX SDK; every imported header carries the same text",
+      "file": "fidelityfx-sdk-v1.1.4/LICENSE.txt",
+      "binaryNoticeRequired": true
+    }
+  ],
+  "embeddedIn": [
+    "RendererShaders"
+  ],
+  "translationUnits": [],
+  "includeDirectories": [],
+  "defines": [],
+  "platformDefines": {},
+  "consumerDefines": [],
+  "adapterHeaders": [],
+  "files": {
+    "LICENSE.txt": "82cf74fc23885107c7f69249ac3f1dac55898ff68320eb2c753984cae6b2d78a",
+    "sdk/include/FidelityFX/gpu/ffx_common_types.h": "a19560f837c09f0c990e98b5925b731135d908e372af41c5895cbfa70cc9e5c8",
+    "sdk/include/FidelityFX/gpu/ffx_core.h": "c75744ae558c4e4bf2a1d4305795202e7389c3ca327d56dca397e9f95141e803",
+    "sdk/include/FidelityFX/gpu/ffx_core_gpu_common.h": "0e3c50cb0b4592c051d87e028a1dfa54fbd097942ebb3146964db801dec095d0",
+    "sdk/include/FidelityFX/gpu/ffx_core_gpu_common_half.h": "d10466cbf027c8c23858a25f8e8cbbbf521d29f373db663c9354221651e9a498",
+    "sdk/include/FidelityFX/gpu/ffx_core_hlsl.h": "aeb2f1dd68f02c4f8cbc42c946a81e7889a18e76f105d20cf0d921efc241f4d9",
+    "sdk/include/FidelityFX/gpu/ffx_core_portability.h": "a7c3a1c213ec083bec401181036cffe7a222af2c430c0bab6bd8c14e83e8a567",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation.h": "9b9280a86a00850e2930fd6e19442d2984aa36964dd22a077a328a573f7b4830",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_common.h": "3e0e8a8109e4ba19441216e1400d52370a37ab7a1520029d5456368df24a22cb",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h": "6999f96cd2f0220009e0045f7490123dbe93d505dcabea172c165b60b99f6af6",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h": "d97baff14c45cc00112c8eca317d6968dbc88692ac6921695ba75dcd7cb479c5",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h": "5e7fe2cb7a60e838c6f0d2e009db2dfa5e09b2c2813e62726795cfb983bf0ea5",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h": "8f998e6c2a71e70bf54dc02db63cd64df6131ee6508b5dde702cce5320d467b4",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_inpainting.h": "42cc6f6b11f98d4c2a827834da9707c43f5bc817f190aeb3b1a071c5b8ca1149",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field.h": "950e5736eb49d0886f9c5703fa0bccea1210c8834170243f29b3d8a07cd1a8c3",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_dilated_velocity_and_previous_depth.h": "80a8cc026cc9352185ffb7366fbc275f3957b1fef2e1fdf9345509e1188c5ff4",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h": "64bdc3e1b6e5278955c1ef66ed65918e11e05b1452d7411c6601ea7bd77edbcc",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_resources.h": "aa9daea4d768cdc014de54bd42890673ffdef2d7d8cf796c986c2b873ad98ac9",
+    "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_setup.h": "b8c785a0b09a8f148f12a19ca928f5a8178e82429c1f32e176ef300ae5e87493",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_common.h": "9d4b9466bf831e7d4a9c1c3e5e61af4977582c4e24439751eca8b866feadb33a",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h": "a86fd7f4364ff869a49b0252a8007159200f51886b463e023a4cc658870f6c42",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h": "11b2ac72ed6344b7c3f83037ada46fd1f9012e72b6d9b50298a23a8f83812505",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h": "c674cb95f55342084ac3369c15658339470ed8d41480070c1cf9f09f783e56af",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_filter_optical_flow_v5.h": "b4818d2e0ad597d2dcfee9c3d4f2b513f483cebb94098012ececc01a7c126a61",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_generate_scd_histogram.h": "0c941d937d2dcb87e423016fb41fe24c39e6b4884c74445e41a276cb282f2351",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_prepare_luma.h": "6f3cec87a8ad0d68c2d8bd78e8b0862eea7143e708580946eea85cfbfe5a32a4",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_resources.h": "cbb2a75305c6bb45d8efd2dd5b4e471529afed9005a8003eed39a330f2cfa079",
+    "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_scale_optical_flow_advanced_v5.h": "8e1f3d2e2b98a25e836e1dadb97fcbba5b0b126a2113f1551be45cdc1e696d4d",
+    "sdk/include/FidelityFX/gpu/spd/ffx_spd.h": "d276f32ee18948cb053c991f3c8821f9664c93f12cb2483dd2978f333bca67b2"
+  },
+  "pragmaDirectives": [],
+  "notes": [
+    "Optical flow and frame interpolation shader sources of FSR 3 frame generation (Docs/Design/Renderer/57-FrameGenerationDesign.ko.md section 55.5, FG1a): the shader source tree mounts fidelityfx-sdk-v1.1.4/sdk/include/FidelityFX/gpu as the virtual root /ThirdParty/FidelityFXFrameGeneration (EngineThirdPartyShaderDirectories in ShaderSourceTree.h).",
+    "This is a separate library from FidelityFX (v2.4.0, the upscaler) because the MIT sources of these effects are in v1.1.4. Both have an ffx_core.h with the include guard FFX_CORE_H, so one shader entry file includes headers from only one of the two virtual roots.",
+    "The FFX callbacks headers (HLSL and GLSL), the CPU and GLSL core headers and the debug view are not imported: Rocks passes declare their resources and constants in Rocks callbacks headers, and the host side is Rocks code, not the FFX runtime.",
+    "Installed SDKs and cook layouts copy the mounted shader directory next to Engine/Shaders (EngineThirdPartyShaderSources in Rocks.Tooling.Common)."
+  ],
+  "modifications": [
+    {
+      "file": "sdk/include/FidelityFX/gpu/ffx_core.h",
+      "upstreamSha256": "e439aa5f516b2d2ebf070ff1d24561f04fa5f00262a2e4f760764a7d07de7997",
+      "reason": "Test ROCKS_COMPILER_DXC instead of the compiler built-in __hlsl_dx_compiler in the two #ifdef lines: Rocks shader preprocessing rejects double-underscore names in conditions and defines exactly one of ROCKS_COMPILER_DXC and ROCKS_COMPILER_FXC."
+    },
+    {
+      "file": "sdk/include/FidelityFX/gpu/ffx_core_hlsl.h",
+      "upstreamSha256": "98722d4b1331c437f5aee645e6f12ed722b721f2ffcb0ec523ee817857f394c7",
+      "reason": "Test ROCKS_HLSL2021 instead of __HLSL_VERSION >= 2021: Rocks shader preprocessing rejects double-underscore names in conditions (ROCKS_HLSL2021 is 1 when the compile uses HLSL 2021)."
+    },
+    {
+      "file": "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid.h",
+      "upstreamSha256": "78b97b96fda75b0aa7c84dde5594eb63883e43c39dc098b8d05c648674a4b16e",
+      "reason": "Include spd/ffx_spd.h as ../spd/ffx_spd.h: relative includes resolve against the including file, and the SDK relied on an include directory at the gpu folder. SpdLoadSourceImage reads the last level of the first dispatch when PyramidSourceIsLevel() is true: Rocks builds the levels in two dispatches of at most six, so no group reads a level that other groups are still writing."
+    },
+    {
+      "file": "sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h",
+      "upstreamSha256": "dd29e6171180b949342585bdfe70f8f8aec631058b19773432150f48da73d45b",
+      "reason": "Include spd/ffx_spd.h as ../spd/ffx_spd.h: relative includes resolve against the including file, and the SDK relied on an include directory at the gpu folder. SpdLoadSourceImage reads the last level of the first dispatch when PyramidSourceIsLevel() is true: Rocks builds the levels in two dispatches of at most six, so no group reads a level that other groups are still writing."
+    },
+    {
+      "file": "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h",
+      "upstreamSha256": "c5cda3dbbceffe27b9837952b04440a3095fb16fbe15092f8568b5b78f6c6d69",
+      "reason": "Include spd/ffx_spd.h as ../spd/ffx_spd.h: relative includes resolve against the including file, and the SDK relied on an include directory at the gpu folder."
+    },
+    {
+      "file": "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h",
+      "upstreamSha256": "8360c1840cb067b47485cbef4853392eae5f8826e9de17fa50af746502acb7a0",
+      "reason": "Reduce over the thread group with GroupSumUint and GroupMinUint (provided by the Rocks entry point) in BlockSad64 and SadMapMinReduction256, and remove sWaveSad, sWaveMin and MaxWaves: the wave code assumed 32 or 64 lanes and gave wrong results with 16 or fewer."
+    },
+    {
+      "file": "sdk/include/FidelityFX/gpu/opticalflow/ffx_opticalflow_compute_scd_divergence.h",
+      "upstreamSha256": "c254d8777507fccfaffdcaad304d5bd484473c0b19f38e35a3d05396537aa7b6",
+      "reason": "Add a group memory barrier after each halving step of the two histogram sums: threads read elements that other threads of the group write in the previous step, and without barriers that is only ordered when one wave holds all of them (32 or more lanes), so 16 or fewer lanes gave wrong sums."
+    }
+  ],
+  "patch": "Rocks.patch"
+}

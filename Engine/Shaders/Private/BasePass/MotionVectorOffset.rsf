@@ -1,0 +1,43 @@
+// 머티리얼 motion vector offset을 velocity에 합치는 PS다(엔진 셰이더 타입 MotionVectorOffsetPixel —
+// Docs/Design/Renderer 54.7절 TS5b, UE VelocityUpdate.usf). FullscreenTriangleVertex와 짝을 이루어 view
+// 사각형에 새 velocity를 쓴다. offset이 있는 화소는 offset이 가리키는 자리의 velocity를 이어 붙이고, 나머지는
+// 그대로 옮긴다.
+#include "/Engine/Generated/RendererShaders/MotionVectorOffsetConstants.rsh"
+#include "/Engine/Private/BasePass/VelocityEncoding.rsh"
+
+Texture2D<float> MotionOffsetDepthTexture;
+Texture2D<float4> MotionOffsetVelocityTexture;
+// 표면 위치 → offset을 더한 위치의 viewport UV 벡터다. 쓰지 않은 화소는 velocity와 같은 표지다.
+Texture2D<float2> MotionOffsetTexture;
+
+float4 MotionVectorOffsetPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 texel = int2(svPosition.xy);
+    const int4 rect = MotionVectorOffset.viewRect;
+    const float2 size = float2(rect.zw);
+    const float4 velocity = MotionOffsetVelocityTexture.Load(int3(texel, 0));
+    const float2 offset = MotionOffsetTexture.Load(int3(texel, 0));
+    float4 result = velocity;
+    if (offset.x < VelocityNotWrittenMarker && any(offset != 0.0)) {
+        // view 사각형 안 자리(화소 단위)다. 밖이면 이 화소의 값을 쓴다.
+        const float2 moved = float2(texel - rect.xy) + 0.5 + offset * size;
+        const bool inside = all(moved >= 0.0) && all(moved < size);
+        const int2 origin = inside ? rect.xy + int2(moved) : texel;
+        const float4 originVelocity = MotionOffsetVelocityTexture.Load(int3(origin, 0));
+        const float originDeviceZ = MotionOffsetDepthTexture.Load(int3(origin, 0));
+        const float deviceZ = MotionOffsetDepthTexture.Load(int3(texel, 0));
+
+        // 쓰지 않은 화소는 카메라 이동분이다(TSD14).
+        const float2 originUv = (float2(origin - rect.xy) + 0.5) / size;
+        const float4 clip = float4(originUv.x * 2.0 - 1.0, 1.0 - originUv.y * 2.0, originDeviceZ, 1.0);
+        const float4 previousClip = mul(clip, MotionVectorOffset.clipToPrevClip);
+        const bool written = originVelocity.x < VelocityNotWrittenMarker;
+        const float2 originMotion = written ? originVelocity.xy : EncodeVelocity(clip, previousClip);
+        const float previousDeviceZ = written ? originDeviceZ * (1.0 + originVelocity.z)
+                                              : previousClip.z / max(previousClip.w, VelocityMinClipW);
+        const float depthRatio = previousDeviceZ / max(deviceZ, VelocityMinDeviceZ) - 1.0;
+        result.xy = clamp(offset + originMotion, -VelocityMaxMagnitude, VelocityMaxMagnitude);
+        result.z = clamp(depthRatio, -VelocityMaxDepthRatio, VelocityMaxDepthRatio);
+    }
+
+    return result;
+}

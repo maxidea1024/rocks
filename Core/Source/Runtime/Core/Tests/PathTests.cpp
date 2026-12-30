@@ -4,6 +4,7 @@
 #include <TestSupport/Test.h>
 
 using namespace rocks;
+namespace path_tests_file {
 
 namespace {
 
@@ -59,8 +60,12 @@ Result<String> RunOwnedPathOperation(Allocator& allocator, StringView source, Pa
         return Path::SetExtension(allocator, source, "texture", style);
     case 6:
         return Path::NormalizeFilename(allocator, source, style);
-    default:
+    case 7:
         return Path::CollapseRelativeDirectories(allocator, source, style);
+    default:
+        // 축약할 수 없는 '..'를 남기는 경로도 할당 실패를 같은 방식으로 전달해야 한다.
+        return Path::CollapseRelativeDirectories(allocator, "../game/./assets/../level", style,
+                                                 PathCollapseMode::AllPossible);
     }
 }
 
@@ -191,7 +196,7 @@ TEST(PathAllocationFailuresKeepSourceAndReleaseEveryAllocation) {
         const char* original = source.Data();
         const StringView originalView = source.View();
         const auto baseline = system.Stats().liveAllocations;
-        for (uint32 operation = 0; operation < 8; ++operation) {
+        for (uint32 operation = 0; operation < 9; ++operation) {
             failing.DisableFailure();
             {
                 auto completed = RunOwnedPathOperation(failing, source.View(), style, operation);
@@ -492,7 +497,7 @@ TEST(PathSplitAndBaseFileNameReturnUnmodifiedBorrowedViews) {
     CHECK(!Path::BaseFileName(StringView("a\xFF", 2), PathStyle::Windows));
 }
 
-TEST(PathUe56DirectoryAndSplitSeparateFromParent) {
+TEST(PathUe58DirectoryAndSplitSeparateFromParent) {
     const PathStyle styles[] = {PathStyle::Posix, PathStyle::Windows};
     for (PathStyle style : styles) {
         auto directory = Path::Directory("/file", style);
@@ -528,7 +533,7 @@ TEST(PathUe56DirectoryAndSplitSeparateFromParent) {
     CHECK(driveRelativeName.Value() == StringView("C:foo"));
 }
 
-TEST(PathUe56DotExtensionAndDirectoryName) {
+TEST(PathUe58DotExtensionAndDirectoryName) {
     SystemAllocator allocator;
     const PathStyle styles[] = {PathStyle::Posix, PathStyle::Windows};
     for (PathStyle style : styles) {
@@ -547,7 +552,7 @@ TEST(PathUe56DotExtensionAndDirectoryName) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-TEST(PathUe56FilenameNormalizationIsIndependentFromFullNormalization) {
+TEST(PathUe58FilenameNormalizationIsIndependentFromFullNormalization) {
     SystemAllocator allocator;
     const PathStyle styles[] = {PathStyle::Posix, PathStyle::Windows};
     for (PathStyle style : styles) {
@@ -563,32 +568,164 @@ TEST(PathUe56FilenameNormalizationIsIndependentFromFullNormalization) {
     CHECK(posix.Value().View() == StringView("a\\b"));
 }
 
-TEST(PathUe56CollapseRelativeDirectoriesAndFailurePreserveInput) {
+// UE 5.8 FPaths::CollapseRelativeDirectories 규칙(PathViews.cpp 635–829)의 결과다. 겹친 구분자와
+// 루트 구분자를 지우는 UE 레거시 결과는 Rocks가 고친 값이다(Path.h). allCollapsed는 RequireAll의
+// 성공 여부(UE 반환값), expected는 AllPossible 결과(UE bCollapseAllPossible=true)이며 모두
+// 축약되면 RequireAll 결과도 같다.
+TEST(PathUe58CollapseRelativeDirectoriesAndFailurePreserveInput) {
     SystemAllocator allocator;
     struct Case {
         const char* input;
+        bool allCollapsed;
         const char* expected;
     };
-    const Case valid[] = {{"", ""},           {"a/./b", "a/b"},      {"a/b/../c", "a/c"},
-                          {"/a/..", ""},      {"a/..", ""},          {"C:/a/..", "C:"},
-                          {"a.../x", "a..x"}, {"a/..foo", "a/..foo"}};
-    const char* invalid[] = {"../file", "/../file", "..hidden/file", "C:/..", "a/../../file"};
+    const Case cases[] = {
+        // UE 5.8 Tests/Misc/PathTests.h(TestCollapseRelativeDirectories) 표 전체. "UE:" 주석이 붙은
+        // 6행은 UE 표가 "incorrect but legacy behavior"로 적은 행이며 Rocks는 루트를 남긴다.
+        {"..", false, ".."},
+        {"/..", false, "/.."},
+        {"./", true, ""},
+        {"./file.txt", true, "file.txt"},
+        {"/.", true, "/."},
+        {"Folder", true, "Folder"},
+        {"/Folder", true, "/Folder"},
+        {"C:/Folder", true, "C:/Folder"},
+        {"C:/Folder/..", true, "C:/"}, // UE: "C:"
+        {"C:/Folder/../", true, "C:/"},
+        {"C:/Folder/../file.txt", true, "C:/file.txt"},
+        {"Folder/..", true, ""},
+        {"Folder/../", true, ""},
+        {"Folder/../file.txt", true, "file.txt"},
+        {"/Folder/..", true, "/"}, // UE: ""
+        {"/Folder/../", true, "/"},
+        {"/Folder/../file.txt", true, "/file.txt"},
+        {"Folder/../..", false, ".."},
+        {"Folder/../../", false, "../"},
+        {"Folder/../../file.txt", false, "../file.txt"},
+        {"C:/..", false, "C:/.."},
+        {"C:/.", true, "C:/."},
+        {"C:/./", true, "C:/"},
+        {"C:/./file.txt", true, "C:/file.txt"},
+        {"C:/Folder1/../Folder2", true, "C:/Folder2"},
+        {"C:/Folder1/../Folder2/", true, "C:/Folder2/"},
+        {"C:/Folder1/../Folder2/file.txt", true, "C:/Folder2/file.txt"},
+        {"C:/Folder1/../Folder2/../..", false, "C:/.."},
+        {"C:/Folder1/../Folder2/../Folder3", true, "C:/Folder3"},
+        {"C:/Folder1/../Folder2/../Folder3/", true, "C:/Folder3/"},
+        {"C:/Folder1/../Folder2/../Folder3/file.txt", true, "C:/Folder3/file.txt"},
+        {"C:/Folder1/Folder2/../../Folder3", true, "C:/Folder3"},
+        {"C:/Folder1/Folder2/../../Folder3/", true, "C:/Folder3/"},
+        {"C:/Folder1/Folder2/../../Folder3/file.txt", true, "C:/Folder3/file.txt"},
+        {"C:/Folder1/Folder2/../../Folder3/../Folder4", true, "C:/Folder4"},
+        {"C:/Folder1/Folder2/../../Folder3/../Folder4/", true, "C:/Folder4/"},
+        {"C:/Folder1/Folder2/../../Folder3/../Folder4/file.txt", true, "C:/Folder4/file.txt"},
+        {"C:/Folder1/Folder2/../Folder3/../../Folder4", true, "C:/Folder4"},
+        {"C:/Folder1/Folder2/../Folder3/../../Folder4/", true, "C:/Folder4/"},
+        {"C:/Folder1/Folder2/../Folder3/../../Folder4/file.txt", true, "C:/Folder4/file.txt"},
+        {"C:/Folder1/Folder2/.././../Folder4", true, "C:/Folder4"},
+        {"C:/Folder1/Folder2/.././../Folder4/", true, "C:/Folder4/"},
+        {"C:/Folder1/Folder2/.././../Folder4/file.txt", true, "C:/Folder4/file.txt"},
+        {"C:/A/B/.././../C", true, "C:/C"},
+        {"C:/A/B/.././../C/", true, "C:/C/"},
+        {"C:/A/B/.././../C/file.txt", true, "C:/C/file.txt"},
+        {".svn", true, ".svn"},
+        {"/.svn", true, "/.svn"},
+        {"./Folder/.svn", true, "Folder/.svn"},
+        {"./.svn/../.svn", true, ".svn"},
+        {".svn/./.svn/.././../.svn", true, ".svn"},
+        {"C:/Folder1/./Folder2/..Folder3", true, "C:/Folder1/Folder2/..Folder3"},
+        {"C:/Folder1/./Folder2/..Folder3/Folder4", true, "C:/Folder1/Folder2/..Folder3/Folder4"},
+        {"C:/Folder1/./Folder2/..Folder3/..Folder4", true,
+         "C:/Folder1/Folder2/..Folder3/..Folder4"},
+        {"C:/Folder1/./Folder2/..Folder3/Folder4/../Folder5", true,
+         "C:/Folder1/Folder2/..Folder3/Folder5"},
+        {"C:/Folder1/..Folder2/Folder3/..Folder4/../Folder5", true,
+         "C:/Folder1/..Folder2/Folder3/Folder5"},
+        {"D:/Root/Engine//../..", true, "D:/"},       // UE: "D:"
+        {"D:/Root/Engine////////../..", true, "D:/"}, // UE: "D:"
+        {"D:/Root/Engine//../../", true, "D:/"},
+        {"D:/Root/Engine////////../../", true, "D:/"},
+        {"D:/Root//../..", false, "D:/.."},
+        {"D:/Root////////../..", false, "D:/.."},
+        {"//..", false, "//.."},         // UE: (성공, "")
+        {"//Root/../..", false, "//.."}, // UE: (성공, "")
+
+        // Rocks 추가: UE 5.6과 결과가 달라진 입력(5.6: 실패, "a..x", "a./", "a/bc", 실패,
+        // 실패, "a"). "a..//"는 UE 5.8에서 그대로이고 Rocks는 겹친 구분자만 줄인다.
+        {"..hidden/file", true, "..hidden/file"},
+        {"a.../x", true, "a.../x"},
+        {"a..//", true, "a../"},
+        {"a/b./c", true, "a/b./c"},
+        {"a/b:c/../d", true, "a/d"},
+        {"C:a/../b", true, "C:b"},
+        {"././a", true, "./a"},
+
+        // Rocks 추가: 볼륨과 선행 "./".
+        {"", true, ""},
+        {"Storage:/x/../y", true, "Storage:/y"},
+        {"C:D:a/../b", true, "C:b"},
+        {"C:./a", true, "C:a"},
+        {"C:../a", false, "C:../a"},
+        {"a/.././b", true, "./b"},
+
+        // Rocks 추가: 남긴 '..' 뒤의 축약.
+        {"../a/./b/../c", false, "../a/c"},
+        {"../../Game/./Content", false, "../../Game/Content"},
+        {"../game/./assets/../level", false, "../game/level"},
+        {"C:/../a/../b", false, "C:/../b"},
+
+        // Rocks 추가: 끝까지 지워도 루트 구분자는 남긴다(UE: "", "C:").
+        {"/a/../.", true, "/"},
+        {"C:/a/../.", true, "C:/"},
+
+        // Rocks 추가: 루트 뒤의 겹친 구분자는 하나로 줄인다. 괄호는 UE 5.8 결과다.
+        {"a//b", true, "a/b"},                // ("a//b")
+        {"a//..", true, ""},                  // ("")
+        {"a/..//x", true, "x"},               // ("/x")
+        {"/a/..//x", true, "/x"},             // ("//x")
+        {".//a", true, "a"},                  // ("/a")
+        {"C:.//a", true, "C:a"},              // ("C:/a")
+        {"C://../x", false, "C://../x"},      // (성공, "C:x")
+        {"C:/a/..//../x", false, "C:/../x"},  // (성공, "C:x")
+        {"C:/..//../x", false, "C:/../../x"}, // ("C:/..//../x")
+        {"..//../Game", false, "../../Game"}, // ("..Game")
+        {"http://host/a/../b", true, "http://host/b"},
+
+        // Rocks 추가: 루트 구분자 연속("//server")은 그대로 두고 그 바로 뒤의 '..'는 축약하지
+        // 않는다.
+        {"C://..", false, "C://.."}, // (성공, "C:")
+        {"//a/..", true, "//"},      // ("/")
+        {"//a/../b", true, "//b"},
+        {"//.", true, "//."}, // ("/")
+    };
     const PathStyle styles[] = {PathStyle::Posix, PathStyle::Windows};
     for (PathStyle style : styles) {
-        for (const Case& sample : valid) {
-            auto value = Path::CollapseRelativeDirectories(allocator, sample.input, style);
-            REQUIRE(value);
-            CHECK(value.Value().View() == StringView(sample.expected));
-        }
-        for (const char* sample : invalid) {
+        for (const Case& sample : cases) {
             String source(allocator);
-            REQUIRE(source.TryAssign(sample));
+            REQUIRE(source.TryAssign(sample.input));
             const char* before = source.Data();
             const StringView view = source.View();
-            auto failed = Path::CollapseRelativeDirectories(allocator, source.View(), style);
-            CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
+
+            auto possible = Path::CollapseRelativeDirectories(allocator, source.View(), style,
+                                                              PathCollapseMode::AllPossible);
+            REQUIRE(possible);
+            CHECK(possible.Value().View() == StringView(sample.expected));
+
+            auto required = Path::CollapseRelativeDirectories(allocator, source.View(), style);
+            if (sample.allCollapsed) {
+                REQUIRE(required);
+                CHECK(required.Value().View() == StringView(sample.expected));
+            } else {
+                CHECK(!required && required.Error() == ErrorCode::InvalidArgument);
+            }
+
             CHECK(source.Data() == before && source.View() == view);
         }
     }
+
+    auto unknown = Path::CollapseRelativeDirectories(allocator, "a/../b", PathStyle::Posix,
+                                                     static_cast<PathCollapseMode>(2));
+    CHECK(!unknown && unknown.Error() == ErrorCode::InvalidArgument);
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+} // namespace path_tests_file

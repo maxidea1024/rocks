@@ -110,17 +110,24 @@ internal static class IdentityCliReviewTests
         temporary.Write(path, JsonSerializer.Serialize(new { schema = 1, entries = entries.Select(e => new { kind = "type", name = e.Name, id = e.Id, aliases = Array.Empty<string>(), retired = false }) }));
         return temporary.FilePath(path);
     }
+
     private static async Task<ProcessResult> Run(Options options, IReadOnlyDictionary<string, string?> environment, params string[] arguments)
     {
         string generator = Path.GetFullPath(options.Required("metacompiler"));
         string executable = generator.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? options.Optional("dotnet") ?? "dotnet" : generator;
         List<string> command = [];
-        if (executable != generator) command.Add(generator);
+        if (executable != generator)
+        {
+            command.Add(generator);
+        }
+
         command.Add("ids");
         command.AddRange(arguments);
-        return await ProcessRunner.RunAsync(new(executable, command, options.Root, environment, Timeout: TimeSpan.FromSeconds(30)));
+        return await ProcessRunner.RunAsync(new(executable, command, options.Root, environment, Timeout: MetaTests.ProbeTimeout));
     }
+
     private static void Success(ProcessResult result) => Verify.Equal(0, result.ExitCode, "identity command: " + result.StdErr);
+
     private static void Error(ProcessResult result, string message)
     {
         Verify.Equal(1, result.ExitCode, "identity command error exit: " + result.StdErr);

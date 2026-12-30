@@ -1,0 +1,27 @@
+// 조명이 읽는 그림자 마스크의 층 하나를 쓰는 CS다(엔진 셰이더 타입 RayShadowResolveCompute — Docs/Design/RayScene
+// 7.5.7절). 잡음을 없앤 광원은 신호를, 나머지 광원은 추적한 마스크를 옮긴다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowResolveParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowDenoiseConstants.rsh"
+#include "/Engine/Shared/RaySceneLayout.h"
+
+[numthreads(8, 8, 1)]
+void RayShadowResolveCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (any(float2(threadId.xy) >= renderSize)) {
+        return;
+    }
+
+    const uint4 control = RayShadowDenoiseRoot.rayShadowDenoiseControl;
+    float2 mask = rayShadowMask.Load(int4(int2(threadId.xy), int(control.z), 0));
+    if ((control.w & RayShadowResolveSignal) != 0u) {
+        const float4 signal = rayShadowSignal.Load(int4(int2(threadId.xy), int(control.y), 0));
+        // 값이 없는 픽셀은 추적한 마스크다.
+        if (signal.y > 0.0) {
+            mask.x = signal.x;
+            mask.y = (control.w & RayShadowResolveTransmission) != 0u ? signal.w : mask.y;
+        }
+    }
+
+    rayShadowMaskOutput[uint3(threadId.xy, control.z)] = mask;
+}

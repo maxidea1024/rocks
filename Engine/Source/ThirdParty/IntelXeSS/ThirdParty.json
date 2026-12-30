@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "kind": "binary",
+  "name": "IntelXeSS",
+  "version": "3.0.2",
+  "download": {
+    "repository": "https://github.com/intel/xess",
+    "commit": "8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0",
+    "includeDirectories": [
+      "inc"
+    ]
+  },
+  "hosts": {
+    "windows-x64": {
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/intel/xess/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/LICENSE.txt",
+          "sha256": "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df",
+          "size": 4194,
+          "role": "notice"
+        },
+        {
+          "path": "inc/xess/xess.h",
+          "url": "https://raw.githubusercontent.com/intel/xess/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/inc/xess/xess.h",
+          "sha256": "98dc435f5aed252d83a161fc1f86223f20c67eb863214fe3b5cb215a3f6e3319",
+          "size": 15991,
+          "role": "header"
+        },
+        {
+          "path": "inc/xess/xess_d3d12.h",
+          "url": "https://raw.githubusercontent.com/intel/xess/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/inc/xess/xess_d3d12.h",
+          "sha256": "a582a60c3e39ee6fd6aa4871e23082cfb5ec510f98a19fc04acf7a7edb2f6b6c",
+          "size": 8107,
+          "role": "header"
+        },
+        {
+          "path": "inc/xess/xess_vk.h",
+          "url": "https://raw.githubusercontent.com/intel/xess/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/inc/xess/xess_vk.h",
+          "sha256": "859086df3c531ceccab628b287f69bd9a4528045bcbdd8c639589082dcbf8977",
+          "size": 12482,
+          "role": "header"
+        },
+        {
+          "path": "bin/libxess.dll",
+          "url": "https://raw.githubusercontent.com/intel/xess/8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0/bin/libxess.dll",
+          "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+          "size": 77795704,
+          "role": "redist"
+        }
+      ]
+    }
+  },
+  "notes": [
+    "Intel XeSS Super Resolution SDK v3.0.2 (github.com/intel/xess, tag commit 8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0). Consumed by the IntelXeSS runtime plugin (Docs/Design/Renderer section 50.8, UP4) for D3D12 and Vulkan.",
+    "Download origin (Docs/Design/BuildTargets section 3.5, revision 45): no SDK file is committed. The Intel Simplified Software License (LICENSE.txt) permits redistribution without modification, but the repository follows the same rule as NVIDIA DLSS and keeps SDK files out. bootstrap downloads each file from the commit-pinned URL, checks SHA-256 and size and keeps it in the user store.",
+    "No link library: the plugin opens libxess.dll from the executable folder on first use (platform::DynamicLibrary, absolute path) and resolves its entry points, because the Rocks build has no delay loading and an import link would load the 78 MB library with the plugin module and fail the module load when it is missing. The headers are used only for types and function signatures.",
+    "libxess.dll is copied next to linked executables (redist). It needs the Microsoft Visual C++ Redistributable 14.40 or later (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll). The D3D11 library (libxess_dx11.dll, Intel Arc only), the debug headers, frame generation (xess_fg) and XeLL files are not used and not listed."
+  ]
+}

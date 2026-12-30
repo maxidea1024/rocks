@@ -1,0 +1,31 @@
+import Base;
+
+class Door : Fixture {
+    var Peer: Fixture?;
+    var Seen = 0;
+
+    fn Watch(target: Fixture) {
+        Peer = target;
+    }
+
+    fn Bump() {
+        Level += 2;
+        Seen = Level;
+    }
+
+    fn LevelOf(target: Fixture): int {
+        return target.Level;
+    }
+
+    fn StartHum() {
+        Hum = World.Audio.StartLoop(Cue);
+    }
+
+    on Peer.Level.Changed() {
+        Log.Info("peer level ${Peer?.Level ?? 0}");
+    }
+
+    on Partner.Level.Changed() {
+        Log.Info("partner level");
+    }
+}

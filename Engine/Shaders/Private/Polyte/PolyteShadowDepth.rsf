@@ -1,0 +1,41 @@
+// Polyte 그림자의 고정 기능 칸이다(엔진 셰이더 타입 PolyteShadowDepthVertex·PolyteShadowDepthPixel —
+// Docs/Design/Polyte 5.8.2절). 그리기의 뜻은 PolyteListCorner.rsh에 있다. 깊이는 보통 메시의
+// 그림자(ShadowDepthPositionOnly.rsf)와 같은 식이다.
+//
+// 머티리얼이 깊이를 정하는 섹션은 PolyteShadowMaterialPass.rsf가 그린다. 다만 그림자에 필요 없는 까닭(pixel depth
+// offset)뿐이면 여기서 그린다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteListDrawParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Polyte/PolyteListCorner.rsh"
+#include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
+
+struct PolyteShadowVaryings {
+    precise float4 position : SV_Position;
+    float3 translatedWorldPosition : TEXCOORD0;
+    nointerpolation uint side : TEXCOORD1;
+};
+
+PolyteShadowVaryings PolyteShadowDepthVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const PolyteListCorner corner = LoadPolyteListCorner(vertexId, instanceId);
+    PolyteShadowVaryings varyings = (PolyteShadowVaryings)0;
+    varyings.position = PolyteListNoPosition();
+    if (corner.visible) {
+        varyings.position = ShadowDepthClipPosition(corner.translatedWorldPosition);
+        varyings.translatedWorldPosition = corner.translatedWorldPosition;
+        varyings.side = corner.side;
+    }
+
+    return varyings;
+}
+
+float PolyteShadowDepthPixel(PolyteShadowVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Depth {
+    // 버리기 전에 구한다: 면 법선은 이웃 화소의 위치를 쓴다.
+    const float depth = ShadowDepthValue(varyings.translatedWorldPosition);
+    if (PolyteIsCulledSide(varyings.side, isFrontFace)) {
+        discard;
+    }
+
+    return depth;
+}

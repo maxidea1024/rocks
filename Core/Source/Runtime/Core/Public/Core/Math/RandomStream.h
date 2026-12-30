@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
@@ -44,7 +45,7 @@ namespace rocks {
 // - 복사: 값 복사는 현재 위치까지 그대로 복제한다. 미리보기·rollback에는 유용하지만, 의도치 않게
 //   복사한 두 사본은 같은 값을 만들어 상관된 결과가 된다.
 //
-// UE 5.6 FRandomStream과의 의미 차이(코드를 공유하지 않으며 의미만 비교한다):
+// UE 5.8 FRandomStream과의 의미 차이(코드를 공유하지 않으며 의미만 비교한다):
 // - 생성기: UE는 32bit LCG(Seed = Seed * 196314165 + 907633515)로 주기가 2^32이고, 자체 주석에서
 //   하위 bit 품질이 낮다고 경고한다. Rocks는 64bit 상태 PCG32로 stream마다 주기 2^64이며
 //   2^63개의 stream을 고를 수 있다.
@@ -170,7 +171,7 @@ public:
         // 2의 보수 차이를 uint32에서 계산하면 최대 폭 2^32 - 1도 overflow 없이 표현된다.
         const uint32 span = static_cast<uint32>(maximum) - static_cast<uint32>(minimum);
         uint32 offset = 0;
-        if (span == 0xffffffffu) {
+        if (span == NumericLimits<uint32>::Max()) {
             // 값 개수 2^32는 uint32 bound로 표현할 수 없고, 모든 32bit 출력이 그대로 유효하다.
             offset = NextUInt32();
         } else {
@@ -255,20 +256,20 @@ private:
 
     // compiler 최적화 설정과 무관하게 bit 표현으로 NaN·무한대를 판정한다.
     static constexpr bool IsFinite(float value) noexcept {
-        return (__builtin_bit_cast(uint32, value) & 0x7f800000u) != 0x7f800000u;
+        return (platform::BitCast<uint32>(value) & 0x7f800000u) != 0x7f800000u;
     }
 
     // value보다 작은 float 중 가장 큰 값이다. value는 -FLT_MAX보다 큰 유한값이어야 한다.
     // ±0 바로 아래는 음의 최소 subnormal이고, 음수는 크기 bit를 늘려야 작아진다.
     static constexpr float PreviousFloat(float value) noexcept {
-        const uint32 bits = __builtin_bit_cast(uint32, value);
+        const uint32 bits = platform::BitCast<uint32>(value);
         if ((bits & 0x7fffffffu) == 0u) {
-            return __builtin_bit_cast(float, 0x80000001u);
+            return platform::BitCast<float>(0x80000001u);
         }
         if ((bits >> 31u) != 0u) {
-            return __builtin_bit_cast(float, bits + 1u);
+            return platform::BitCast<float>(bits + 1u);
         }
-        return __builtin_bit_cast(float, bits - 1u);
+        return platform::BitCast<float>(bits - 1u);
     }
 
     uint64 state_ = 0;

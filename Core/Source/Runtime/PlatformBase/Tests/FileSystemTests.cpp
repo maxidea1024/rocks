@@ -5,8 +5,11 @@
 #include <TestSupport/Test.h>
 #include <stdio.h>
 #include <string.h>
+#include <Platform/Atomics.h>
 
 using namespace rocks;
+namespace file_system_tests_file {
+
 using namespace rocks::platform;
 
 // 실제 OS 파일 시스템으로 디렉터리·Stat·열거·Copy/Move·재귀 helper·기본 경로를 검사한다.
@@ -24,7 +27,7 @@ struct Scratch {
         static int counter = 0;
         const int count = snprintf(path, sizeof(path), "rocks-fs-%s-%llu-%d", tag,
                                    static_cast<unsigned long long>(MonotonicNanoseconds()),
-                                   __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED));
+                                   AtomicFetchAdd<MemoryOrder::Relaxed>(&counter, 1) + 1);
         if (count <= 0 || static_cast<usize>(count) >= sizeof(path)) {
             return false;
         }
@@ -122,7 +125,7 @@ public:
     FileStatus Open(const char*, usize, FileOpenMode, FileHandle*&) noexcept override {
         return {FileCode::Unsupported, 0};
     }
-    FileStatus Exists(const char*, usize, bool& exists) noexcept override {
+    FileStatus FileExists(const char*, usize, bool& exists) noexcept override {
         exists = false;
         return {};
     }
@@ -194,6 +197,93 @@ TEST(FileSystem_DirectoriesStatAndEnumeration) {
     CHECK(system.Stat(root.path, root.length, info).code == FileCode::NotFound);
 }
 
+namespace {
+
+// Stat만 정해진 결과를 돌려주는 wrapper다(DirectoryExists 기본 구현의 판정).
+class StatOnlyFileSystem final : public FileSystem {
+public:
+    FileStatus Open(const char*, usize, FileOpenMode, FileHandle*&) noexcept override {
+        return {FileCode::Unsupported, 0};
+    }
+
+    FileStatus FileExists(const char*, usize, bool& exists) noexcept override {
+        exists = false;
+        return {};
+    }
+
+    FileStatus Delete(const char*, usize) noexcept override {
+        return {FileCode::Unsupported, 0};
+    }
+
+    FileStatus Stat(const char*, usize, FileInfo& info) noexcept override {
+        if (status) {
+            info.type = type;
+        }
+
+        return status;
+    }
+
+    FileStatus status{};
+    FileType type = FileType::Directory;
+};
+
+} // namespace
+
+// 존재 확인(UE IPlatformFile::FileExists·DirectoryExists): FileExists는 일반 파일만,
+// DirectoryExists는 디렉터리만 참, 없음·파일 너머 경로는 둘 다 거짓, 잘못된 경로는 오류.
+// DirectoryExists 기본 구현은 Stat으로 판정한다(NotFound 거짓·그 밖 오류 그대로·Stat 없는 wrapper
+// Unsupported· Other 종류 거짓).
+TEST(FileSystem_FileAndDirectoryExists) {
+    FileSystem& system = PhysicalFileSystem();
+    Scratch root;
+    REQUIRE(root.Make("exists"));
+    REQUIRE(system.MakeDirectory(root.path, root.length));
+    char file[256];
+    char missing[256];
+    char throughFile[256];
+    root.Child("a.bin", file, sizeof(file));
+    root.Child("missing", missing, sizeof(missing));
+    root.Child("a.bin/x", throughFile, sizeof(throughFile));
+    REQUIRE(WriteFile(file, "hello"));
+    struct Case {
+        const char* path;
+        bool file;
+        bool directory;
+    };
+    const Case cases[] = {{root.path, false, true},
+                          {file, true, false},
+                          {missing, false, false},
+                          {throughFile, false, false}};
+    for (const Case& item : cases) {
+        bool isFile = !item.file;
+        bool isDirectory = !item.directory;
+        CHECK(system.FileExists(item.path, Length(item.path), isFile) && isFile == item.file);
+        CHECK(system.DirectoryExists(item.path, Length(item.path), isDirectory) &&
+              isDirectory == item.directory);
+    }
+
+    bool exists = false;
+    const char embedded[] = {'a', '\0', 'b'};
+    CHECK(system.DirectoryExists(embedded, sizeof(embedded), exists).code ==
+          FileCode::InvalidArgument);
+    CHECK(system.DirectoryExists(nullptr, 0, exists).code == FileCode::InvalidArgument);
+
+    MinimalFileSystem minimal;
+    CHECK(minimal.DirectoryExists("x", 1, exists).code == FileCode::Unsupported);
+    StatOnlyFileSystem fake;
+    exists = false;
+    CHECK(fake.DirectoryExists("x", 1, exists) && exists);
+    fake.type = FileType::Other;
+    CHECK(fake.DirectoryExists("x", 1, exists) && !exists);
+    fake.status = FileStatus{FileCode::NotFound, 2};
+    exists = true;
+    CHECK(fake.DirectoryExists("x", 1, exists) && !exists);
+    fake.status = FileStatus{FileCode::AccessDenied, 5};
+    CHECK(fake.DirectoryExists("x", 1, exists).code == FileCode::AccessDenied);
+    REQUIRE(system.Delete(file, Length(file)));
+    REQUIRE(system.DeleteDirectory(root.path, root.length));
+}
+
 TEST(FileSystem_CopyAndMoveReplaceRules) {
     FileSystem& system = PhysicalFileSystem();
     Scratch root;
@@ -231,7 +321,12 @@ TEST(FileSystem_CopyAndMoveReplaceRules) {
 
     // Move: 이름 변경, 이미 있으면 AlreadyExists, replace면 덮어쓴다. 디렉터리도 옮긴다.
     CHECK(system.Move(c, Length(c), b, Length(b), false).code == FileCode::AlreadyExists);
+    // 다른 쪽(백신·색인기 등)이 대상을 열어 둔 상태에서도 덮어쓴다. 바깥 프로세스가 방금 쓴 파일을
+    // 잠깐 여는 경우를 열린 handle로 고정해 재현한다(Windows 일반 rename은 이때 접근 거부였다).
+    File reader;
+    REQUIRE(reader.Open(system, b, Length(b), FileOpenMode::ReadExisting));
     REQUIRE(system.Move(c, Length(c), b, Length(b), true));
+    REQUIRE(reader.Close());
     FileInfo info;
     CHECK(system.Stat(c, Length(c), info).code == FileCode::NotFound);
     REQUIRE(system.Move(dir, Length(dir), moved, Length(moved), false));
@@ -456,6 +551,7 @@ TEST(FileSystem_StandardDirectories) {
         CHECK(registerProbe.code == FileCode::Unsupported);
         CheckStandardDirectory(StandardDirectory::UserData);
         CheckStandardDirectory(StandardDirectory::UserCache);
+        CheckStandardDirectory(StandardDirectory::Documents);
         return;
     }
     CHECK(registerProbe.code == FileCode::InvalidArgument);
@@ -489,6 +585,44 @@ TEST(FileSystem_StandardDirectories) {
     CHECK(bytes == Length(cachePath) && memcmp(buffer, cachePath, bytes) == 0);
 }
 
+TEST(FileSystem_SetWorkingDirectory) {
+    CHECK(SetWorkingDirectory(nullptr).code == FileCode::InvalidArgument);
+    CHECK(SetWorkingDirectory("").code == FileCode::InvalidArgument);
+    char original[1024];
+    usize originalBytes = 0;
+    REQUIRE(GetStandardDirectory(StandardDirectory::Working, original, sizeof(original),
+                                 originalBytes));
+    Scratch missing;
+    REQUIRE(missing.Make("missing-cwd"));
+    CHECK(SetWorkingDirectory(missing.path).code == FileCode::NotFound);
+    // 실패한 호출은 작업 디렉터리를 바꾸지 않는다.
+    char current[1024];
+    usize currentBytes = 0;
+    REQUIRE(
+        GetStandardDirectory(StandardDirectory::Working, current, sizeof(current), currentBytes));
+    CHECK(currentBytes == originalBytes && memcmp(current, original, originalBytes) == 0);
+
+    Scratch target;
+    REQUIRE(target.Make("cwd"));
+    REQUIRE(PhysicalFileSystem().MakeDirectory(target.path, target.length));
+    // 상대 경로로 들어간 뒤 절대 경로로 돌아온다. 시험이 중간에 끝나도 원래 디렉터리로 돌아온다.
+    struct Restore {
+        const char* path;
+        ~Restore() noexcept {
+            (void)SetWorkingDirectory(path);
+        }
+    } restore{original};
+    REQUIRE(SetWorkingDirectory(target.path));
+    REQUIRE(
+        GetStandardDirectory(StandardDirectory::Working, current, sizeof(current), currentBytes));
+    CHECK(currentBytes > target.length &&
+          memcmp(current + currentBytes - target.length, target.path, target.length) == 0);
+    REQUIRE(SetWorkingDirectory(original));
+    REQUIRE(
+        GetStandardDirectory(StandardDirectory::Working, current, sizeof(current), currentBytes));
+    CHECK(currentBytes == originalBytes && memcmp(current, original, originalBytes) == 0);
+}
+
 TEST(FileSystem_WrapperDefaultsAreUnsupported) {
     MinimalFileSystem minimal;
     FileInfo info;
@@ -498,6 +632,8 @@ TEST(FileSystem_WrapperDefaultsAreUnsupported) {
     CHECK(minimal.EnumerateDirectory("x", 1, Collect, nullptr).code == FileCode::Unsupported);
     CHECK(minimal.Move("x", 1, "y", 1, false).code == FileCode::Unsupported);
     CHECK(minimal.Copy("x", 1, "y", 1, false).code == FileCode::Unsupported);
+    CHECK(minimal.SyncDirectory("x", 1).code == FileCode::Unsupported);
     CHECK(MakeDirectoryTree(minimal, "x/y", 3).code == FileCode::Unsupported);
     CHECK(DeleteDirectoryTree(minimal, "x", 1).code == FileCode::Unsupported);
 }
+} // namespace file_system_tests_file

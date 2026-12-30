@@ -5,6 +5,8 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 
+namespace registry_tests_file {
+
 namespace {
 
 using namespace rocks;
@@ -118,12 +120,12 @@ TEST(ObjectRegistryQuarantinesGenerationExhaustion) {
         auto registration = types.Register(TypeSchema{IdentityType, 1, {}, {}},
                                            MakeRuntimeTypeOps<IdentityProbe>());
         REQUIRE(registration.IsOk());
-        ObjectRegistry registry(allocator, types, Guid{83, 1}, RegistryOptions{1, 2});
+        ObjectRegistry registry(allocator, types, Guid{83, 1}, RegistryOptions{1, 2, false, {}});
         auto access = registry.OwnerAccess();
         auto first = registry.NewObject<IdentityProbe>(access, IdentityType);
         REQUIRE(first.IsOk());
         const ObjectHandle old = first.Value().Handle();
-        WeakRef<IdentityProbe> weak(old);
+        WeakObjectRef<IdentityProbe> weak(old);
         first.Value().Reset();
         REQUIRE(registry.Collect(access).IsOk());
 
@@ -244,3 +246,4 @@ TEST(ObjectReferenceRejectsWrongOwnerAndForeignTargetWithoutChangingEdge) {
 
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+} // namespace registry_tests_file

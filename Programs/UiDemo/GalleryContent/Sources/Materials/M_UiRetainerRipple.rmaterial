@@ -1,0 +1,316 @@
+// UiDemo gallery UI material (Docs/Design/UiToolkit 41.15 b7a): the retained surface (Surface texture parameter) displaced by a sine ripple scaled by Strength, AlphaComposite because the surface is premultiplied.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "UserInterface",
+    "traits.blendMode": "AlphaComposite"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0b70-0003-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0b70-0003-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0b70-0003-00000000000a",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0003-00000000000b",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "g": true
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0003-00000000000c",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 6.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0003-00000000000d",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0003-00000000000e",
+            "type": "Material.Time",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TimeProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0003-00000000000f",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 2.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0003-000000000010",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0003-000000000011",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0003-000000000012",
+            "type": "Material.Sine",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SineProperties",
+              "value": {
+                "period": 6.2831855
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0003-000000000013",
+            "type": "Material.ScalarParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ScalarParameterProperties",
+              "value": {
+                "parameterName": "Strength",
+                "parameterId": "0b70a003-0000-4000-8000-000000000001",
+                "defaultValue": 0.02
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0003-000000000014",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0003-000000000015",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0003-000000000016",
+            "type": "Material.TextureSampleParameter2D",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleParameter2DProperties",
+              "value": {
+                "texture": {
+                  "assetId": "0b70a001-5c3e-4d21-9f6a-0000000000a1",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Color",
+                "samplerSource": "ClampWorldGroupSettings",
+                "parameterName": "Surface",
+                "parameterId": "0b70a003-0000-4000-8000-000000000002"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0003-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0003-000000000002",
+            "type": "Material.SurfaceUserInterface",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0b70-0003-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-00000000000b",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-00000000000b",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-00000000000d",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-00000000000c",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-00000000000d",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-00000000000e",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000010",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-00000000000f",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000010",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-00000000000d",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000011",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-000000000010",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000011",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-000000000011",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000012",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-000000000012",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000014",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-000000000013",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000014",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000015",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-000000000014",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000015",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-000000000015",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000016",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-000000000016",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000002",
+              "Color"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0003-000000000016",
+              "A"
+            ],
+            "to": [
+              "00000000-0000-0b70-0003-000000000002",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

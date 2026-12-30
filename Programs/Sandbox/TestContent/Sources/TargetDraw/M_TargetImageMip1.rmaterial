@@ -1,0 +1,104 @@
+// Render target draw test (make_target_draw.py): mip 1 of the texture parameter Image.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "RenderTargetQuad"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "4ced5c95-4bf4-5772-b22d-c45686b24c30",
+    "graphs": [
+      {
+        "id": "4ced5c95-4bf4-5772-b22d-c45686b24c30",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "eec8e8f5-8218-5cef-b87d-7564ab6b1790",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "173a906c-3df0-54f7-b91e-56c1e3ff1b36",
+            "type": "Material.TextureSampleParameter2D",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleParameter2DProperties",
+              "value": {
+                "texture": {
+                  "assetId": "0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0001",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Color",
+                "samplerSource": "ClampWorldGroupSettings",
+                "mipValueMode": "MipLevel",
+                "constMipValue": 1,
+                "parameterName": "Image",
+                "parameterId": "c18ee6f7-add9-55dc-a2df-6cd1aee00e13"
+              }
+            }
+          },
+          {
+            "id": "17bef7e5-2f30-5ceb-8ec7-6d245e69d85b",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "coordinateIndex": 0
+              }
+            }
+          },
+          {
+            "id": "4ec6de73-1dcd-54ff-8e04-5a1ca69fc490",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "17bef7e5-2f30-5ceb-8ec7-6d245e69d85b",
+              "Result"
+            ],
+            "to": [
+              "173a906c-3df0-54f7-b91e-56c1e3ff1b36",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "173a906c-3df0-54f7-b91e-56c1e3ff1b36",
+              "RGB"
+            ],
+            "to": [
+              "4ec6de73-1dcd-54ff-8e04-5a1ca69fc490",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "4ec6de73-1dcd-54ff-8e04-5a1ca69fc490",
+              "Result"
+            ],
+            "to": [
+              "eec8e8f5-8218-5cef-b87d-7564ab6b1790",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

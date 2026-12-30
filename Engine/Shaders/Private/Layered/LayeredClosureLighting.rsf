@@ -1,0 +1,151 @@
+// 여러 겹 화소의 조명 PS다(엔진 셰이더 타입 LayeredClosureLightingPixel·LayeredClosureReflectionPixel —
+// Docs/Design/LayeredSurface 8.7절 LS2f). 해독 pass가 GBufferLayeredPixelBit를 켠 화소만 조명한다: 화소 데이터 단어에서
+// closure를 하나씩 읽어 직접광(첫 진입점)과 sky light·반사(둘째 진입점)를 평가하고 closure 무게로 더한다. 나머지
+// 화소는 Deferred/DeferredLighting.rsf가 조명한다. 타깃·blend·퍼뮤테이션은 DeferredLightingPixel과 같다.
+//
+// 거친 굴절(11.2절)을 켠 view는 이 PS를 두 번 그린다: 장면 색에 최상층을 뺀 빛을, LayeredTopLight에 거친 굴절 화소의
+// 최상층 빛을 더한다. 어느 쪽인지는 draw 상수(LayeredLight*)다.
+//
+// Radia의 간접광과 반사를 closure마다 구한 view는 둘째 PS를 closure마다 한 번 그린다(14.3절). draw 상수의 y·z가 그릴
+// closure의 구간이고, w가 묶은 텍스처의 뜻(LayeredIndirect*)이다.
+#define LAYERED_SLAB_SHADING 1
+
+#include "/Engine/Private/Deferred/DeferredLightingCommon.rsh"
+#include "/Engine/Generated/RendererShaders/LayeredClosureLightingConstants.rsh"
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return layeredSurface.Load(int4(int2(pixel), int(LayeredWordSlice(index)), 0));
+}
+
+#include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
+#include "/Engine/Private/Layered/LayeredSlabParameters.rsh"
+#include "/Engine/Private/Layered/LayeredSlabSky.rsh"
+#include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
+
+// closure 하나의 조명 입력과, 결과의 확산·반사 몫에 곱하는 무게다.
+struct LayeredClosureInput {
+    DirectLightingSurface lit;
+    float3 diffuseWeight;
+    float3 specularWeight;
+    // 확산 몫이 화면 공간 산란으로 가는가다.
+    bool scatters;
+};
+
+bool LayeredClosureSelected(uint closureIndex) {
+    return closureIndex >= LayeredClosureLight.controls.y && closureIndex < LayeredClosureLight.controls.z;
+}
+
+// closure의 (확산, 반사)를 이번 그리기가 더하면 1이다. 화면 공간 산란으로 가는 확산은 최상층이어도 장면 색에 남는다.
+float2 LayeredLightShare(LayeredPixel layered, LayeredSlab slab, bool scatters) {
+    const uint part = LayeredClosureLight.controls.x;
+    const bool top = layered.header.kind == LayeredKindComplex &&
+                     (layered.headerWord & LayeredHeaderRoughRefraction) != 0u &&
+                     HasLayeredState(slab.state, LayeredStateTopLayer);
+    const float2 topShare = float2(top && !scatters ? 1.0 : 0.0, top ? 1.0 : 0.0);
+    const float2 share = part == LayeredLightTopOnly ? topShare : 1.0 - topShare;
+    return part == LayeredLightAll ? float2(1.0, 1.0) : share;
+}
+
+LayeredClosureInput MakeLayeredClosureInput(DeferredPixel decoded, LayeredPixel layered, LayeredSlab slab,
+                                            uint2 pixel) {
+    LayeredClosureInput closure;
+    closure.lit = decoded.lit;
+    float3 normal = decoded.gbuffer.normal;
+    float3 tangent = float3(1.0, 0.0, 0.0);
+    // 한 겹 화소에는 기저가 없다(최상층 법선이 closure의 법선이다).
+    if (layered.header.kind == LayeredKindComplex) {
+        LoadLayeredBasis(pixel, layered, LayeredBasisIndex(slab.state), normal, tangent);
+    }
+
+    closure.lit.normal = normal;
+    closure.lit.shading = LayeredSlabShadingParameters(slab, normal, tangent);
+    closure.lit.shading.objectShadowReceiver = decoded.lit.shading.objectShadowReceiver;
+    closure.lit.shading.staticShadows = decoded.lit.shading.staticShadows;
+    ApplyStaticLightingMarks(closure.lit.shading, decoded.gbuffer.staticLightingMarks);
+    closure.lit.shading.indirectIrradiance = decoded.lit.shading.indirectIrradiance;
+    closure.diffuseWeight = slab.weight;
+    closure.specularWeight = slab.weight;
+    closure.scatters = decoded.scattering && LayeredScattersOnScreen(slab);
+    if (closure.scatters) {
+        closure.lit.shading.diffuseColor = LayeredScatterDiffuseColor(slab, decoded.gbuffer.baseColor);
+        closure.diffuseWeight = float3(1.0, 1.0, 1.0);
+    }
+
+    return closure;
+}
+
+float4 LayeredClosureLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    if (DeferredPixelSkipped(svPosition)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    const DeferredPixel decoded = DecodeDeferredPixel(svPosition);
+    const uint2 pixel = uint2(svPosition.xy);
+    LayeredReader reader = BeginLayeredReader(pixel);
+    const LayeredPixel layered = ReadLayeredHeader(reader);
+    float3 color = float3(0.0, 0.0, 0.0);
+    float scatter = 0.0;
+    [loop]
+    for (uint closureIndex = 0u; closureIndex < layered.header.closureCount; ++closureIndex) {
+        // 복합 closure의 거칠기는 자기 단어에 있고, 한 겹이면 최상층 거칠기가 GBuffer에 있다.
+        const LayeredSlab slab = ReadLayeredSlab(reader, layered, decoded.gbuffer.roughness);
+        const LayeredClosureInput closure = MakeLayeredClosureInput(decoded, layered, slab, pixel);
+        const float2 share = LayeredLightShare(layered, slab, closure.scatters);
+        [branch] if (any(share > 0.0) && LayeredClosureSelected(closureIndex)) {
+            const LightingSplit direct = EvaluateDirectLighting(closure.lit);
+            const float3 diffuse = closure.diffuseWeight * direct.diffuse * share.x;
+            color += diffuse + closure.specularWeight * direct.specular * share.y;
+            scatter += closure.scatters ? Luminance(diffuse) : 0.0;
+        }
+    }
+
+    return float4(color * preExposure, scatter * preExposure);
+}
+
+float4 LayeredClosureReflectionPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    if (DeferredPixelSkipped(svPosition)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    const DeferredPixel decoded = DecodeDeferredPixel(svPosition);
+    const uint2 pixel = uint2(svPosition.xy);
+    LayeredReader reader = BeginLayeredReader(pixel);
+    const LayeredPixel layered = ReadLayeredHeader(reader);
+    LayeredSkyInput sky;
+    sky.normal = decoded.gbuffer.normal;
+    sky.cameraVector = decoded.cameraVector;
+    sky.position = decoded.position;
+    sky.svPosition = svPosition;
+    sky.viewDepth = mul(float4(decoded.position, 1.0), translatedWorldToView).z;
+    sky.gbufferAo = decoded.gbuffer.ambientOcclusion;
+    sky.screenAo = decoded.screenAo;
+    sky.ssr = DeferredScreenReflections(svPosition);
+    sky.screenRoughness = decoded.gbuffer.roughness;
+    const uint owned = LayeredClosureLight.controls.w;
+    sky.reflectsEveryClosure = (owned & LayeredIndirectOwnReflection) != 0u;
+    float3 color = float3(0.0, 0.0, 0.0);
+    float scatter = 0.0;
+    [loop]
+    for (uint closureIndex = 0u; closureIndex < layered.header.closureCount; ++closureIndex) {
+        const LayeredSlab slab = ReadLayeredSlab(reader, layered, decoded.gbuffer.roughness);
+        const LayeredClosureInput closure = MakeLayeredClosureInput(decoded, layered, slab, pixel);
+        sky.normal = closure.lit.normal;
+        // 묶은 간접광을 구한 거칠기다. 자기 것이 아니면 첫 closure의 것이다.
+        if ((owned & LayeredIndirectOwnGather) != 0u ||
+            (closureIndex == 0u && LayeredClosureLight.controls.y > 0u)) {
+            sky.screenRoughness = slab.roughness;
+        }
+
+        const float2 share = LayeredLightShare(layered, slab, closure.scatters);
+        [branch] if (any(share > 0.0) && LayeredClosureSelected(closureIndex)) {
+            const LightingSplit indirect = LayeredSkyLighting(closure.lit.shading, sky);
+            const LightingSplit screen = LayeredScreenIndirect(closure.lit.shading, sky.normal, sky.cameraVector,
+                                                               sky.gbufferAo, svPosition);
+            const float3 diffuse = closure.diffuseWeight * (indirect.diffuse + screen.diffuse) * share.x;
+            color += diffuse + closure.specularWeight * (indirect.specular + screen.specular) * share.y;
+            scatter += closure.scatters ? Luminance(diffuse) : 0.0;
+        }
+    }
+
+    return float4(color * preExposure, scatter * preExposure);
+}

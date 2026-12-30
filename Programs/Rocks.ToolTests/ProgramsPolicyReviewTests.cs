@@ -26,11 +26,27 @@ internal static class ProgramsPolicyReviewTests
         {
             using TemporaryDirectory temporary = new();
             temporary.Write("Programs/Commandlet/Private/Win64/Main.cpp", "#include <Windows.h>\n");
-            Verify.Equal(0, PolicyChecks.PlatformBoundary(temporary.Root).Count, "native Win64 entry rejected");
+            temporary.Write("Engine/Source/Runtime/PlatformWindow/Private/Win64/Window.cpp", "#include <Windows.h>\n");
+            temporary.Write("Engine/Source/Developer/Tool/Private/Mac/Tool.cpp", "#if __APPLE__\n#endif\n");
+            // 에디터 모듈도 OS 전용 구현을 Private/<플랫폼>/에 둔다(Docs/Design/RocksStrata 1.3절).
+            temporary.Write("Engine/Source/Editor/EditorTool/Private/Win64/Tool.cpp", "#include <Windows.h>\n");
+            // 플러그인 모듈도 같은 자리에 둔다(업스케일러 플러그인 — Docs/Design/Renderer 50.7절).
+            temporary.Write("Engine/Plugins/Runtime/Vendor/Source/VendorUpscaler/Private/Win64/Api.h", "#include <Windows.h>\n");
+            Verify.Equal(0, PolicyChecks.PlatformBoundary(temporary.Root).Count, "native backend entry rejected");
             foreach (string path in new[] {
+                "Engine/Source/Runtime/PlatformWindow/Public/Window.h",
+                "Engine/Source/Runtime/PlatformWindow/Private/Window.cpp",
+                "Engine/Source/Runtime/PlatformWindow/Private/Win64Wrong/Window.cpp",
+                "Engine/Source/Editorial/PlatformWindow/Private/Win64/Window.cpp",
+                "Engine/Source/Runtime/PlatformWindow/Tests/Private/Win64/Window.cpp",
+                "Engine/Plugins/Runtime/Vendor/Source/VendorUpscaler/Private/Api.h",
+                "Engine/Plugins/Runtime/Vendor/Source/VendorUpscaler/Private/Win64Wrong/Api.h",
+                "Engine/Plugins/Runtime/Vendor/Source/VendorUpscaler/Public/Win64/Api.h",
                 "Programs/Commandlet/Private/Win64Wrong/Main.cpp",
                 "Programs/Commandlet/Private/Mac/Main.mm",
                 "Programs/Commandlet/Private/Common/Main.cpp",
+                // SH0 도구 스파이크는 지웠다(SH1e) — 예외도 없다.
+                "Programs/ShaderToolSpike/Private/Win64/Probe.cpp",
                 "Programs/CommandletWrong/Private/Win64/Main.cpp",
                 "Programs/Other/Private/Win64/Main.cpp",
                 // 테스트 소스는 STL 정책 밖이지만 플랫폼 경계는 그대로 적용된다.

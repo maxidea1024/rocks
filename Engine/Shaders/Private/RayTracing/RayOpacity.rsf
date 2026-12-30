@@ -1,0 +1,130 @@
+// 마스크 머티리얼의 구멍을 불투명도 테이블에, 반투명 머티리얼의 투과를 투과 테이블에 쓰는 CS다(머티리얼 셰이더 타입
+// RayOpacityCompute — Docs/Design/RayScene 8.2.3절과 10.13.4절). 스레드 하나가 작은 삼각형 하나를 평가한다. 마스크는 묶음 하나가
+// word 둘을, 반투명은 스레드 하나가 word 둘을 쓴다. 묶음 수는 감싸 낸다(WrapGroupCount).
+//
+// 마스크는 픽셀 셰이더와 같은 판정을 한다. 반투명은 면을 똑바로 본 값이다. 정점 입력은 StaticMesh와 Terrain이다. 텍스처의
+// 기울기는 작은 삼각형 하나만큼 옮긴 이웃 둘에서 구한다(RayMaterialCommon.rsh). 화면 자리는 작은 삼각형의 자리다. 픽셀 위치로
+// 흩뿌리는 마스크가 고르게 섞인다.
+//
+// rayDeformRecords는 Shared/RaySceneLayout.h의 평가 레코드이고, 번호는 MeshDraw.drawFlags다. MeshDraw.texCoordCount는
+// 그리기와 같다.
+#define MATERIAL_PASS_LAYERED_SURFACE 1
+#include "/Engine/Private/RayTracing/RayMaterialCommon.rsh"
+#include "/Engine/Private/RayTracing/RayOpacityTable.rsh"
+#include "/Engine/Private/RayTracing/RayTransmissionTable.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#include "/Engine/Private/Layered/LayeredClosurePlacement.rsh"
+#endif
+#include "/Engine/Private/RayTracing/RayMaterialTransparency.rsh"
+
+// 삼각형 테이블의 버퍼다.
+RWByteAddressBuffer rayOpacityOutput;
+
+uint4 LoadRayMeshRecord(uint number) {
+    return rayDeformRecords[MeshDraw.drawFlags * RayOpacityRecordUint4Count + number];
+}
+
+#define RAY_MESH_FIRST_STREAM RayOpacityStreamsUint4
+#include "/Engine/Private/RayTracing/RayMeshStreams.rsh"
+
+MaterialInputs RayOpacityInputs(VertexInputVaryings corners[3], float2 barycentrics, float2 place, uint corner) {
+    MaterialInputs inputs = RayMaterialInputs(RayMaterialVaryings(corners, barycentrics, place), corner, true);
+#if RAY_MATERIAL_TRANSLUCENT
+    inputs.cameraVector = inputs.vertexNormal;
+#endif
+    return inputs;
+}
+
+// 작은 삼각형 하나의 머티리얼 입력이다. source는 레코드의 첫 uint4다.
+MaterialInputs MicroTriangleInputs(uint4 source, uint number, uint cell, uint level) {
+    VertexInputVaryings corners[3];
+    [unroll]
+    for (uint corner = 0u; corner < 3u; ++corner) {
+        const uint vertex = LoadRayMeshIndex(source.y, source.z, number * 3u + corner);
+        corners[corner] = MeshPassMaterialVertex(LoadRayMeshAttributes(vertex), source.x);
+    }
+
+    const float step = 1.0 / float(1u << level);
+    const float2 center = RayOpacityCenterOf(cell, level);
+    const float2 place = float2(cell & ((1u << level) - 1u), cell >> level);
+    MaterialNeighborX = RayOpacityInputs(corners, center + float2(step, 0.0), place + float2(1.0, 0.0), 1u);
+    MaterialNeighborY = RayOpacityInputs(corners, center + float2(0.0, step), place + float2(0.0, 1.0), 2u);
+    MaterialInputs inputs = RayOpacityInputs(corners, center, place, 0u);
+    FinishRayMaterialInputs(inputs);
+    return inputs;
+}
+
+#if RAY_MATERIAL_TRANSLUCENT
+RayTransmissionCell EvaluateMicroTransmission(MaterialInputs inputs) {
+#if defined(MATERIAL_LAYERED_CLOSURES)
+    LayeredMaterialClosures closures = (LayeredMaterialClosures)0;
+    closures.ambientOcclusion = 1.0;
+    EvaluateMaterialLayeredClosures(inputs, closures);
+    LayeredClosureFrame frame;
+    frame.cameraVector = inputs.cameraVector;
+    frame.normalSign = 1.0;
+    frame.mirror = false;
+    // 아래로 지나는 빛은 맨 아래 closure를 지난다.
+    const PlacedLayeredClosures placed = PlaceLayeredClosures(closures, frame);
+    const LayeredSlab bottom = placed.slabs[firstbitlow(uint(MATERIAL_LAYERED_BOTTOM_MASK))];
+    return MakeRayTransmissionCell(LayeredRayMaterialTransparency(inputs, placed.root, bottom).behind,
+                                   bottom.roughness, bottom.f0);
+#else
+    const SurfaceAttributes attributes = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    return MakeRayTransmissionCell(EvaluateRayMaterialTransparency(inputs, attributes).behind,
+                                   saturate(attributes.roughness), MakeShadingParameters(attributes).f0);
+#endif
+}
+
+[numthreads(64, 1, 1)]
+void RayOpacityCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 source = LoadRayMeshRecord(0u);
+    const uint4 range = LoadRayMeshRecord(1u);
+    const uint level = range.y;
+    const uint thread = UnwrapDispatchThreadId(groupId, groupIndex, RayOpacityGroupSize);
+    const uint number = thread >> (2u * level);
+    if (number < range.x) {
+#if VERTEX_INPUT_TERRAIN
+        RayTerrainLodBias = LoadRayMeshTerrainLodBias();
+#endif
+        const uint cell = thread & ((1u << (2u * level)) - 1u);
+        const RayTransmissionCell transmission =
+            EvaluateMicroTransmission(MicroTriangleInputs(source, number, cell, level));
+        const uint word = RayTransmissionWordOf(number, cell, level);
+        rayOpacityOutput.Store2(source.w + word * 4u, PackRayTransmission(transmission));
+    }
+}
+#else
+groupshared uint RayOpacityWords[2];
+
+[numthreads(64, 1, 1)]
+void RayOpacityCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 source = LoadRayMeshRecord(0u);
+    const uint4 range = LoadRayMeshRecord(1u);
+    const uint level = range.y;
+    const uint thread = UnwrapDispatchThreadId(groupId, groupIndex, RayOpacityGroupSize);
+    const uint number = thread >> (2u * level);
+    if (groupIndex < 2u) {
+        RayOpacityWords[groupIndex] = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    if (number < range.x) {
+#if VERTEX_INPUT_TERRAIN
+        RayTerrainLodBias = LoadRayMeshTerrainLodBias();
+#endif
+        const uint bit = thread & ((1u << (2u * level)) - 1u);
+        if (EvaluateMaterialOpacityMask(MicroTriangleInputs(source, number, bit, level)) - MATERIAL_OPACITY_MASK_CLIP >=
+            0.0) {
+            InterlockedOr(RayOpacityWords[groupIndex >> 5u], 1u << (groupIndex & 31u));
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    if (groupIndex < 2u && number < range.x) {
+        const uint word = UnwrapLinearGroupId(groupId) * 2u + groupIndex;
+        rayOpacityOutput.Store(source.w + word * 4u, RayOpacityWords[groupIndex]);
+    }
+}
+#endif

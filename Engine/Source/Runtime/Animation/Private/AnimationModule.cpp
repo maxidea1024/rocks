@@ -1,0 +1,14 @@
+#include <Animation/Animation.module.generated.h>
+#include <Animation/Skeleton.h>
+#include <Core/Module/ModuleEntry.h>
+
+// Animation 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
+ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, Animation)
+
+namespace rocks {
+
+Result<void> RegisterAnimationTypes(ModuleRegistration& registration) noexcept {
+    return generated::Animation::RegisterModuleTypes(registration);
+}
+
+} // namespace rocks

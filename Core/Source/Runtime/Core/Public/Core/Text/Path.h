@@ -111,6 +111,19 @@ private:
     bool windows_ = false;
 };
 
+// Path::CollapseRelativeDirectories가 축약할 수 없는 '..'(앞에 지울 구성 요소가 없는
+// '..')를 만났을 때의 처리다(UE 5.8 bCollapseAllPossible 대응).
+// - RequireAll: InvalidArgument로 실패한다(UE 기본값 false). 모두 축약되는지 확인할 때
+//   쓴다.
+// - AllPossible: 그 '..'는 남기고 나머지 '.'·'..'를 모두 축약한 결과로 성공한다(UE
+//   true). 앞의 '..'가 정상인 상대 경로("../../Game/./Content")를 정리할 때 쓴다. 모두
+//   축약되었는지는 알려 주지 않는다. 필요하면 RequireAll로 확인한다.
+// 모두 축약되는 입력이면 두 방식의 결과가 같다.
+enum class PathCollapseMode : uint8 {
+    RequireAll,
+    AllPossible
+};
+
 // Split의 결과는 원본 저장소를 빌린다. 원본이 변경·파괴되면 사용하지 않는다.
 struct PathParts {
     StringView directory;
@@ -126,7 +139,7 @@ struct PathParts {
 // Normalize/Join/MakeAbsolute/MakeRelative/IsUnder는 문자 단위의 논리 연산이다.
 // 심볼릭 링크·정션·TOCTOU·실제 파일 동일성이나 접근 권한을 검사하지 않으므로
 // 보안 경계 또는 파일 존재 검사에 사용하지 않는다.
-class Path final {
+class ROCKS_CORE_API Path final {
 public:
     static PathStyle HostStyle() noexcept;
     static Result<PathRoot> Root(StringView path, PathStyle style = HostStyle()) noexcept;
@@ -143,11 +156,58 @@ public:
     // 입력은 유효 UTF-8이고 NUL이 없어야 하며 실패해도 입력은 바뀌지 않는다.
     static Result<String> NormalizeFilename(Allocator& allocator, StringView path,
                                             PathStyle style = HostStyle()) noexcept;
-    // 사전에 '/' 구분자로 바꾼 경로의 상대 디렉터리를 축약한다. UE5.6과 같이 선행 '..'·
-    // '/..' 및 드라이브 제거 시도는 InvalidArgument다. 입력을 변경하지 않으며 빈 결과를 허용한다.
-    // 이 함수는 역슬래시를 자동 변환하지 않는다. 필요하면 NormalizeFilename을 먼저 호출한다.
-    static Result<String> CollapseRelativeDirectories(Allocator& allocator, StringView path,
-                                                      PathStyle style = HostStyle()) noexcept;
+    // '/' 구분자 경로의 '.'·'..' 디렉터리를 문자열에서 축약한 사본을 만든다(UE 5.8
+    // FPaths::CollapseRelativeDirectories의 규칙, 뜻이 바뀌는 UE 레거시 결과는 고쳤다 — 아래
+    // "UE 5.8과 다른 점"). 파일 시스템에 접근하지 않는다. '.'·'..'를 지우는 것 외에 끝 구분자
+    // 제거, 빈 결과의 "." 처리 같은 정리가 필요하면 Normalize를 쓴다.
+    //
+    //   "Game/Maps/../Content/./Hero.mesh" → "Game/Content/Hero.mesh"
+    //   "C:/Game/../Saved"                 → "C:/Saved"
+    //   "a/../../b"                        → InvalidArgument(AllPossible이면 "../b")
+    //
+    //   auto collapsed = Path::CollapseRelativeDirectories(allocator, "a/../../b",
+    //                                                      PathStyle::Posix,
+    //                                                      PathCollapseMode::AllPossible);
+    //
+    // 규칙:
+    // - 역슬래시는 구분자로 보지 않는다. 필요하면 NormalizeFilename을 먼저 호출한다.
+    // - 첫 '/'보다 앞에 있는 첫 ':'까지("C:", "Storage:")는 볼륨으로 보고 지우지 않는다.
+    //   그 뒤의 ':'는 일반 문자다("a/b:c/../d" → "a/d", "C:D:a/../b" → "C:b").
+    //   드라이브 상대 "C:a/../b"는 "C:b"다.
+    // - 선행 "./" 하나와 중간·끝의 "/."를 지운다. 선행 "./"는 처음에 한 번만 지우므로
+    //   "././a"는 "./a", 축약 뒤 맨 앞에 생긴 "./"도 남는다("a/.././b" → "./b").
+    //   루트 구분자 뒤에 "."만 있는 입력("/.", "C:/.", "//.")은 그대로 둔다.
+    // - 루트 구분자는 볼륨 바로 뒤(볼륨이 없으면 맨 앞)의 '/' 연속이다. 개수까지 그대로
+    //   두며("//server"의 "//") 지우지 않는다. 그 뒤의 겹친 구분자는 '/' 하나로 줄인다
+    //   ("a//b" → "a/b").
+    // - "name/.."는 앞 구성 요소와 함께 지운다.
+    // - '.'·'..'로 시작하거나 '.'로 끝나는 이름(".git", "..name", "a..")은 일반 이름이다.
+    //   이름 안의 "./"도 지우지 않는다("a.../x"는 그대로).
+    // - 앞에 지울 구성 요소가 없는 '..'(선행 "..", 루트 구분자 바로 뒤의 "..", 남긴 '..'
+    //   뒤의 '..')는 축약할 수 없다. 처리는 mode가 정한다(PathCollapseMode).
+    // - 끝까지 지워도 루트 구분자는 남는다("C:/a/.." → "C:/", "/a/.." → "/").
+    // UE 5.8과 다른 점(겹친 구분자가 없고 루트를 지우지 않는 입력은 결과가 같다):
+    // - UE는 겹친 구분자를 "없앤 것처럼" 축약한다고 하지만(PathViews.cpp 755–761 주석) '..' 앞의
+    //   연속만 그렇게 다루어 뜻이 바뀐다. Rocks는 겹친 구분자를 먼저 하나로 줄여 그 의도를
+    //   따른다. 괄호는 UE 결과다: "a/..//x" → "x"("/x"), "/a/..//x" → "/x"("//x"),
+    //   ".//a" → "a"("/a"), "C://../x" → 축약 불가("C:x"로 성공), AllPossible의
+    //   "..//../Game" → "../../Game"("..Game").
+    // - UE는 끝까지 지울 때 루트 구분자도 지운다("C:/a/.." → "C:", "/a/.."·"/a/../." → 빈 값).
+    //   UE 시험 표도 이를 "incorrect but legacy behavior"로 적는다. 루트 구분자 바로 뒤의 '..'도
+    //   UE는 "//.."·"C://.."에서 축약해 루트를 지우지만 Rocks는 축약할 수 없는 '..'로 본다.
+    // mode: 기본 RequireAll은 축약할 수 없는 '..'가 있으면 InvalidArgument다. UE의 false
+    //   모드는 이때 일부만 축약한 문자열을 남기지만 Rocks는 결과를 내지 않는다.
+    //   AllPossible은 축약할 수 없는 '..'로는 실패하지 않고 그 '..'를 남긴 결과를 돌려준다.
+    //   정의되지 않은 mode 값은 InvalidArgument다.
+    // 오류: 무효 UTF-8·NUL은 InvalidArgument, Windows 문법의 device namespace("//?/",
+    //   "//./", "\\\\?\\", "\\\\.\\")는 Unsupported, 할당 실패는 allocator 오류다.
+    //   문법(style)은 이 검증에만 쓰며 축약 규칙은 두 문법이 같다. 빈 결과도 성공이다.
+    // 수명: 반환 String은 allocator를 쓰는 독립 사본이고 입력은 바꾸지 않는다. 입력 view는
+    //   호출이 끝날 때까지 살아 있으면 된다.
+    static Result<String>
+    CollapseRelativeDirectories(Allocator& allocator, StringView path,
+                                PathStyle style = HostStyle(),
+                                PathCollapseMode mode = PathCollapseMode::RequireAll) noexcept;
     // UE PathAppend처럼 구분자만 보충해 원본 경로 표기를 결합한다. Join과 달리
     // 루트 검증·'.'/'..' 정규화는 수행하지 않는다. NUL·무효 UTF-8은 InvalidArgument다.
     // 두 입력은 호출이 끝날 때까지 살아 있어야 하며 반환 String은 allocator를 빌린다.

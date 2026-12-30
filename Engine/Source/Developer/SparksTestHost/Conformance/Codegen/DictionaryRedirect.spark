@@ -1,0 +1,9 @@
+// 사전 redirect의 옛 태그 이름은 진단 없이 받고 대상 이름을 싣는다(ScriptRuntime 24장 28.2절
+// h-D3 — 시험 사전 Damage.Burn -> Damage.Fire).
+fn Old(): Tag {
+    return Tag("Damage.Burn");
+}
+
+fn Current(): Tag {
+    return Tag("Damage.Fire");
+}

@@ -1,0 +1,574 @@
+// AngleUnitConverter: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id 88c6db2b-4a94-40f1-b92f-7d74196ccddf.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "5be5a065-93fd-4b82-8e74-c3145142587a",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "category": "Numeric",
+      "description": "Converts an angle between degrees, normalized angle (1 = 360 degrees) and radians.",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "f9245931-6bd0-4445-a82e-65b902d64813",
+    "graphs": [
+      {
+        "id": "f9245931-6bd0-4445-a82e-65b902d64813",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "645d8cac-3ec2-43ff-91b4-bac27c1c0113",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Angle",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "3b115e65-2a2c-4556-a09d-fd1f21d65423",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Angle Input",
+                "type": "PlumeAngleInput",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "3d199121-5f9f-43e1-ac22-403be8de2b97",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Angle Output",
+                "type": "PlumeAngleInput",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "2d3ce099-32de-4701-a099-75fc4f3d9e75",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Div",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAC0Qw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "618494bd-c15b-48ab-857c-fa05541f7b1d",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::DegreesToRadians"
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "ad2e068d-0f79-41d0-8b91-81512258c986",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAC0Qw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "c2786aa3-26d7-440d-b1b1-7b76742bf1a7",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::DegreesToRadians"
+              }
+            },
+            "layout": {
+              "x": 500.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "cdf45243-e92c-42cb-a940-ea5f11e98edf",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::RadiansToDegrees"
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "d77e333d-7886-44c5-ba9a-a69b7b9da79a",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Div",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAC0Qw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 500.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "91df7486-1aa4-4bff-927b-be0bd22757b6",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeAngleInput",
+                "caseCount": 2,
+                "inputParameter": "Angle Output",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "6decca3b-bb53-448d-a883-cdb21efa236c",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeAngleInput",
+                "caseCount": 2,
+                "inputParameter": "Angle Output",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": 120.0
+            }
+          },
+          {
+            "id": "4aead1ad-ece3-4c2f-9f86-f7672d8938c8",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeAngleInput",
+                "caseCount": 2,
+                "inputParameter": "Angle Output",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "776688b8-10b8-45ac-9653-cc2575317bfb",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeAngleInput",
+                "caseCount": 2,
+                "inputParameter": "Angle Input",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1100.0,
+              "y": 120.0
+            }
+          },
+          {
+            "id": "d87eec1a-b0d1-4526-854a-3a5b61933e36",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "ConvertedAngle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 1400.0,
+              "y": 120.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "645d8cac-3ec2-43ff-91b4-bac27c1c0113",
+              "Output"
+            ],
+            "to": [
+              "2d3ce099-32de-4701-a099-75fc4f3d9e75",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "645d8cac-3ec2-43ff-91b4-bac27c1c0113",
+              "Output"
+            ],
+            "to": [
+              "618494bd-c15b-48ab-857c-fa05541f7b1d",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "645d8cac-3ec2-43ff-91b4-bac27c1c0113",
+              "Output"
+            ],
+            "to": [
+              "ad2e068d-0f79-41d0-8b91-81512258c986",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ad2e068d-0f79-41d0-8b91-81512258c986",
+              "Result"
+            ],
+            "to": [
+              "c2786aa3-26d7-440d-b1b1-7b76742bf1a7",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "645d8cac-3ec2-43ff-91b4-bac27c1c0113",
+              "Output"
+            ],
+            "to": [
+              "cdf45243-e92c-42cb-a940-ea5f11e98edf",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "cdf45243-e92c-42cb-a940-ea5f11e98edf",
+              "Result"
+            ],
+            "to": [
+              "d77e333d-7886-44c5-ba9a-a69b7b9da79a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "645d8cac-3ec2-43ff-91b4-bac27c1c0113",
+              "Output"
+            ],
+            "to": [
+              "91df7486-1aa4-4bff-927b-be0bd22757b6",
+              "Angle if Degrees"
+            ]
+          },
+          {
+            "from": [
+              "2d3ce099-32de-4701-a099-75fc4f3d9e75",
+              "Result"
+            ],
+            "to": [
+              "91df7486-1aa4-4bff-927b-be0bd22757b6",
+              "Angle if NormalizedAngle"
+            ]
+          },
+          {
+            "from": [
+              "618494bd-c15b-48ab-857c-fa05541f7b1d",
+              "Result"
+            ],
+            "to": [
+              "91df7486-1aa4-4bff-927b-be0bd22757b6",
+              "Angle if Radians"
+            ]
+          },
+          {
+            "from": [
+              "ad2e068d-0f79-41d0-8b91-81512258c986",
+              "Result"
+            ],
+            "to": [
+              "6decca3b-bb53-448d-a883-cdb21efa236c",
+              "Angle if Degrees"
+            ]
+          },
+          {
+            "from": [
+              "645d8cac-3ec2-43ff-91b4-bac27c1c0113",
+              "Output"
+            ],
+            "to": [
+              "6decca3b-bb53-448d-a883-cdb21efa236c",
+              "Angle if NormalizedAngle"
+            ]
+          },
+          {
+            "from": [
+              "c2786aa3-26d7-440d-b1b1-7b76742bf1a7",
+              "Result"
+            ],
+            "to": [
+              "6decca3b-bb53-448d-a883-cdb21efa236c",
+              "Angle if Radians"
+            ]
+          },
+          {
+            "from": [
+              "cdf45243-e92c-42cb-a940-ea5f11e98edf",
+              "Result"
+            ],
+            "to": [
+              "4aead1ad-ece3-4c2f-9f86-f7672d8938c8",
+              "Angle if Degrees"
+            ]
+          },
+          {
+            "from": [
+              "d77e333d-7886-44c5-ba9a-a69b7b9da79a",
+              "Result"
+            ],
+            "to": [
+              "4aead1ad-ece3-4c2f-9f86-f7672d8938c8",
+              "Angle if NormalizedAngle"
+            ]
+          },
+          {
+            "from": [
+              "645d8cac-3ec2-43ff-91b4-bac27c1c0113",
+              "Output"
+            ],
+            "to": [
+              "4aead1ad-ece3-4c2f-9f86-f7672d8938c8",
+              "Angle if Radians"
+            ]
+          },
+          {
+            "from": [
+              "91df7486-1aa4-4bff-927b-be0bd22757b6",
+              "Angle"
+            ],
+            "to": [
+              "776688b8-10b8-45ac-9653-cc2575317bfb",
+              "Angle if Degrees"
+            ]
+          },
+          {
+            "from": [
+              "6decca3b-bb53-448d-a883-cdb21efa236c",
+              "Angle"
+            ],
+            "to": [
+              "776688b8-10b8-45ac-9653-cc2575317bfb",
+              "Angle if NormalizedAngle"
+            ]
+          },
+          {
+            "from": [
+              "4aead1ad-ece3-4c2f-9f86-f7672d8938c8",
+              "Angle"
+            ],
+            "to": [
+              "776688b8-10b8-45ac-9653-cc2575317bfb",
+              "Angle if Radians"
+            ]
+          },
+          {
+            "from": [
+              "776688b8-10b8-45ac-9653-cc2575317bfb",
+              "Angle"
+            ],
+            "to": [
+              "d87eec1a-b0d1-4526-854a-3a5b61933e36",
+              "ConvertedAngle"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

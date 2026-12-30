@@ -1,0 +1,759 @@
+{
+  "format": 1,
+  "package": "Rocks",
+  "module": "Engine",
+  "types": [
+    {
+      "name": "Actor",
+      "id": "5a7e0000000000000000000000000001",
+      "kind": "object",
+      "scriptExtensible": true,
+      "hiddenNames": ["label", "layer"],
+      "fields": [
+        {
+          "name": "Location",
+          "type": "vec3",
+          "access": "readWrite",
+          "computed": true,
+          "getter": "5a7e00000000000000000000000c0001",
+          "setter": "5a7e00000000000000000000000c0002"
+        },
+        {
+          "name": "HasAuthority",
+          "id": "5a7e0000000000000000000000000102",
+          "type": "bool"
+        },
+        {
+          "name": "Tags",
+          "id": "5a7e0000000000000000000000000103",
+          "type": "TagSet"
+        }
+      ],
+      "functions": [
+        {
+          "name": "Find",
+          "id": "5a7e0000000000000000000000000201",
+          "typeParameters": [
+            {
+              "name": "T",
+              "constraint": "Component"
+            }
+          ],
+          "returns": "T?",
+          "pure": true
+        },
+        {
+          "name": "RequestDestroy",
+          "id": "5a7e0000000000000000000000000202"
+        },
+        {
+          "name": "GetForwardVector",
+          "id": "5a7e0000000000000000000000000203",
+          "returns": "vec3",
+          "pure": true
+        },
+        {
+          "name": "GetRightVector",
+          "id": "5a7e0000000000000000000000000204",
+          "returns": "vec3",
+          "pure": true
+        },
+        {
+          "name": "MoveTo",
+          "id": "5a7e0000000000000000000000000205",
+          "async": true,
+          "parameters": [
+            {
+              "name": "target",
+              "type": "vec3"
+            }
+          ],
+          "returns": "bool"
+        },
+        {
+          "name": "CountAll",
+          "id": "5a7e0000000000000000000000000206",
+          "static": true,
+          "returns": "int"
+        }
+      ],
+      "events": [
+        {
+          "name": "Destroyed",
+          "id": "5a7e0000000000000000000000000207"
+        },
+        {
+          "name": "Damaged",
+          "id": "5a7e0000000000000000000000000208",
+          "parameters": [
+            {
+              "name": "amount",
+              "type": "float"
+            }
+          ]
+        },
+        {
+          "name": "TriggerEntered",
+          "id": "5a7e0000000000000000000000000209",
+          "parameters": [
+            {
+              "name": "other",
+              "type": "Actor"
+            },
+            {
+              "name": "trigger",
+              "type": "PrimitiveComponent"
+            }
+          ]
+        },
+        {
+          "name": "Respawned",
+          "id": "5a7e000000000000000000000000020a",
+          "publisher": "server"
+        }
+      ]
+    },
+    {
+      "name": "Pawn",
+      "id": "5a7e0000000000000000000000000002",
+      "kind": "object",
+      "base": "Actor",
+      "scriptExtensible": true,
+      "functions": [
+        {
+          "name": "AddMovement",
+          "id": "5a7e0000000000000000000000000211",
+          "parameters": [
+            {
+              "name": "velocity",
+              "type": "vec3",
+              "perSecond": true
+            }
+          ]
+        },
+        {
+          "name": "LookAt",
+          "id": "5a7e0000000000000000000000000212",
+          "parameters": [
+            {
+              "name": "target",
+              "type": "vec3"
+            }
+          ]
+        },
+        {
+          "name": "CanMove",
+          "id": "5a7e0000000000000000000000000213",
+          "overridable": true,
+          "returns": "bool"
+        }
+      ]
+    },
+    {
+      "name": "Character",
+      "id": "5a7e0000000000000000000000000003",
+      "kind": "object",
+      "base": "Pawn",
+      "scriptExtensible": true,
+      "functions": [
+        {
+          "name": "AddImpulse",
+          "id": "5a7e0000000000000000000000000221",
+          "parameters": [
+            {
+              "name": "impulse",
+              "type": "vec3"
+            }
+          ]
+        },
+        {
+          "name": "Jump",
+          "id": "5a7e0000000000000000000000000222"
+        }
+      ]
+    },
+    {
+      "name": "LevelScript",
+      "id": "5a7e0000000000000000000000000004",
+      "kind": "object",
+      "base": "Actor",
+      "scriptExtensible": true
+    },
+    {
+      "name": "Component",
+      "id": "5a7e0000000000000000000000000005",
+      "kind": "object",
+      "fields": [
+        {
+          "name": "Owner",
+          "id": "5a7e0000000000000000000000000131",
+          "type": "Actor"
+        }
+      ]
+    },
+    {
+      "name": "SceneComponent",
+      "id": "5a7e0000000000000000000000000006",
+      "kind": "object",
+      "base": "Component",
+      "fields": [
+        {
+          "name": "RelativeLocation",
+          "type": "vec3",
+          "access": "readWrite",
+          "computed": true,
+          "getter": "5a7e00000000000000000000000c0003",
+          "setter": "5a7e00000000000000000000000c0004",
+          "changed": true
+        },
+        {
+          "name": "RelativeRotation",
+          "type": "Rotator",
+          "access": "readWrite",
+          "computed": true,
+          "getter": "5a7e00000000000000000000000c0005",
+          "setter": "5a7e00000000000000000000000c0006"
+        },
+        {
+          "name": "PivotOffset",
+          "type": "vec3",
+          "computed": true,
+          "getter": "5a7e00000000000000000000000c0007"
+        }
+      ]
+    },
+    {
+      "name": "ScriptableComponent",
+      "id": "5a7e0000000000000000000000000007",
+      "kind": "object",
+      "base": "Component",
+      "scriptExtensible": true,
+      "functions": [
+        {
+          "name": "DescribeState",
+          "id": "5a7e0000000000000000000000000271",
+          "overridable": true,
+          "parameters": [
+            {
+              "name": "detailed",
+              "type": "bool"
+            }
+          ],
+          "returns": "string"
+        }
+      ]
+    },
+    {
+      "name": "PrimitiveComponent",
+      "id": "5a7e0000000000000000000000000008",
+      "kind": "object",
+      "base": "SceneComponent"
+    },
+    {
+      "name": "SphereComponent",
+      "id": "5a7e0000000000000000000000000009",
+      "kind": "object",
+      "base": "PrimitiveComponent",
+      "fields": [
+        {
+          "name": "SphereRadius",
+          "id": "5a7e0000000000000000000000000191",
+          "type": "float32",
+          "access": "readWrite"
+        }
+      ]
+    },
+    {
+      "name": "WorldService",
+      "id": "5a7e000000000000000000000000000a",
+      "kind": "object",
+      "scriptExtensible": true
+    },
+    {
+      "name": "Widget",
+      "id": "5a7e000000000000000000000000000b",
+      "kind": "object"
+    },
+    {
+      "name": "WidgetController",
+      "id": "5a7e000000000000000000000000000c",
+      "kind": "object",
+      "scriptExtensible": true,
+      "fields": [
+        {
+          "name": "Widget",
+          "id": "5a7e00000000000000000000000001c1",
+          "type": "Widget"
+        }
+      ]
+    },
+    {
+      "name": "DataAsset",
+      "id": "5a7e000000000000000000000000000d",
+      "kind": "asset",
+      "scriptExtensible": true
+    },
+    {
+      "name": "SaveData",
+      "id": "5a7e00000000000000000000000005a0",
+      "kind": "object",
+      "scriptExtensible": true,
+      "functions": [
+        {
+          "name": "DataVersion",
+          "id": "5a7e00000000000000000000000005a1",
+          "overridable": true,
+          "const": true,
+          "returns": "uint32"
+        },
+        {
+          "name": "OnLoaded",
+          "id": "5a7e00000000000000000000000005a2",
+          "overridable": true,
+          "parameters": [ { "name": "storedVersion", "type": "uint32" } ]
+        }
+      ]
+    },
+    {
+      "name": "SoundAsset",
+      "id": "5a7e000000000000000000000000000e",
+      "kind": "asset"
+    },
+    {
+      "name": "HandleBase",
+      "id": "5a7e00000000000000000000000002d0",
+      "kind": "object"
+    },
+    {
+      "name": "LoopHandle",
+      "id": "5a7e00000000000000000000000002e0",
+      "kind": "object",
+      "held": true,
+      "functions": [
+        {
+          "name": "Pause",
+          "id": "5a7e00000000000000000000000002e1"
+        },
+        {
+          "name": "IsPlaying",
+          "id": "5a7e00000000000000000000000002e2",
+          "returns": "bool",
+          "pure": true
+        },
+        {
+          "name": "Stop",
+          "id": "5a7e00000000000000000000000002e3"
+        }
+      ],
+      "base": "HandleBase"
+    },
+    {
+      "name": "AudioSystem",
+      "id": "5a7e000000000000000000000000000f",
+      "kind": "object",
+      "functions": [
+        {
+          "name": "Play2D",
+          "id": "5a7e00000000000000000000000002f3",
+          "parameters": [
+            {
+              "name": "sound",
+              "type": "SoundAsset"
+            }
+          ],
+          "oneShot": true
+        },
+        {
+          "name": "PlayAt",
+          "id": "5a7e00000000000000000000000002f1",
+          "parameters": [
+            {
+              "name": "sound",
+              "type": "SoundAsset"
+            },
+            {
+              "name": "location",
+              "type": "vec3"
+            }
+          ],
+          "oneShot": true
+        },
+        {
+          "name": "StartLoop",
+          "id": "5a7e00000000000000000000000002f2",
+          "parameters": [
+            {
+              "name": "sound",
+              "type": "SoundAsset"
+            }
+          ],
+          "returns": "LoopHandle?",
+          "effects": [
+            "acquire"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "World",
+      "id": "5a7e0000000000000000000000000010",
+      "kind": "object",
+      "fields": [
+        {
+          "name": "Audio",
+          "id": "5a7e0000000000000000000000000161",
+          "type": "AudioSystem"
+        }
+      ],
+      "events": [
+        {
+          "name": "GameStarted",
+          "id": "5a7e0000000000000000000000000162"
+        }
+      ],
+      "functions": [
+        {
+          "name": "Service",
+          "id": "5a7e0000000000000000000000000261",
+          "typeParameters": [
+            {
+              "name": "T",
+              "constraint": "WorldService"
+            }
+          ],
+          "returns": "T",
+          "pure": true
+        },
+        {
+          "name": "Spawn",
+          "id": "5a7e0000000000000000000000000262",
+          "returns": "Actor?",
+          "effects": [
+            "spawn"
+          ]
+        },
+        {
+          "name": "Prepare",
+          "id": "5a7e0000000000000000000000000263",
+          "async": true,
+          "effects": [
+            "readiness"
+          ]
+        },
+        {
+          "name": "Now",
+          "id": "5a7e0000000000000000000000000264",
+          "returns": "float",
+          "effects": [
+            "wallClock"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PlaySession",
+      "id": "5a7e0000000000000000000000000011",
+      "kind": "object"
+    },
+    {
+      "name": "SessionPlayer",
+      "id": "5a7e0000000000000000000000000012",
+      "kind": "object"
+    },
+    {
+      "name": "HitResult",
+      "id": "5a7e0000000000000000000000000013",
+      "kind": "struct",
+      "constructible": false,
+      "fields": [
+        {
+          "name": "ImpactPoint",
+          "id": "5a7e0000000000000000000000000171",
+          "type": "vec3"
+        },
+        {
+          "name": "ImpactNormal",
+          "id": "5a7e0000000000000000000000000172",
+          "type": "vec3"
+        },
+        {
+          "name": "Normal",
+          "id": "5a7e0000000000000000000000000173",
+          "type": "vec3"
+        },
+        {
+          "name": "Distance",
+          "id": "5a7e0000000000000000000000000174",
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "name": "SpawnParams",
+      "id": "5a7e0000000000000000000000000015",
+      "kind": "struct",
+      "fields": [
+        {
+          "name": "Count",
+          "id": "5a7e0000000000000000000000000181",
+          "type": "int"
+        },
+        {
+          "name": "Label",
+          "id": "5a7e0000000000000000000000000182",
+          "type": "string"
+        },
+        {
+          "name": "Category",
+          "id": "5a7e0000000000000000000000000183",
+          "type": "Tag"
+        },
+        {
+          "name": "Sound",
+          "id": "5a7e0000000000000000000000000184",
+          "type": "SoundAsset?"
+        },
+        {
+          "name": "Id",
+          "id": "5a7e0000000000000000000000000185",
+          "type": "int",
+          "access": "read"
+        }
+      ]
+    },
+    {
+      "name": "CollisionChannel",
+      "id": "5a7e0000000000000000000000000016",
+      "kind": "enum",
+      "cases": [
+        "Visibility",
+        "Camera"
+      ]
+    },
+    {
+      "name": "InputSystem",
+      "id": "5a7e0000000000000000000000000017",
+      "kind": "object",
+      "fields": [
+        {
+          "name": "Jump",
+          "id": "5a7e00000000000000000000000001a1",
+          "type": "InputAction"
+        }
+      ]
+    },
+    {
+      "name": "Armory",
+      "id": "5a7e0000000000000000000000000018",
+      "kind": "object",
+      "base": "Component",
+      "fields": [
+        {
+          "name": "Kind",
+          "id": "5a7e00000000000000000000000001b1",
+          "type": "Class<Actor>?",
+          "access": "readWrite"
+        },
+        {
+          "name": "Kinds",
+          "id": "5a7e00000000000000000000000001b2",
+          "type": "Array<Class<Actor>>"
+        }
+      ],
+      "functions": [
+        {
+          "name": "Pick",
+          "id": "5a7e00000000000000000000000001b3",
+          "parameters": [
+            {
+              "name": "index",
+              "type": "int32"
+            }
+          ],
+          "returns": "Class<Actor>?"
+        },
+        {
+          "name": "Arm",
+          "id": "5a7e00000000000000000000000001b4",
+          "parameters": [
+            {
+              "name": "kind",
+              "type": "Class<Actor>?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Error",
+      "id": "5a7e0000000000000000000000000014",
+      "kind": "enum",
+      "cases": [
+        "NotFound",
+        "InvalidArgument",
+        "LoadFailed",
+        "SpawnFailed",
+        "NotAuthority",
+        "AlreadyTraveling",
+        "ModuleUnloading",
+        "Unsupported",
+        "Busy",
+        "Failed"
+      ]
+    },
+    {
+      "name": "Interactable",
+      "id": "5a7e0000000000000000000000000031",
+      "kind": "interface",
+      "functions": [
+        {
+          "name": "Interact",
+          "id": "5a7e0000000000000000000000000311",
+          "parameters": [
+            {
+              "name": "by",
+              "type": "Actor"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Pressable",
+      "id": "5a7e0000000000000000000000000032",
+      "kind": "interface",
+      "base": "Interactable",
+      "functions": [
+        {
+          "name": "Press",
+          "id": "5a7e0000000000000000000000000321"
+        }
+      ]
+    },
+    {
+      "name": "Gauge",
+      "id": "5a7e0000000000000000000000000040",
+      "kind": "object",
+      "base": "Component",
+      "scriptExtensible": true,
+      "interfaces": [
+        "Interactable"
+      ],
+      "functions": [
+        {
+          "name": "Reading",
+          "id": "5a7e0000000000000000000000000401",
+          "overridable": true,
+          "abstract": true,
+          "returns": "float32"
+        },
+        {
+          "name": "Tare",
+          "id": "5a7e0000000000000000000000000402",
+          "overridable": true,
+          "parameters": [
+            {
+              "name": "offset",
+              "type": "float32"
+            }
+          ]
+        },
+        {
+          "name": "Label",
+          "id": "5a7e0000000000000000000000000403",
+          "overridable": true,
+          "const": true,
+          "returns": "string"
+        },
+        {
+          "name": "Interact",
+          "id": "5a7e0000000000000000000000000311",
+          "overridable": true,
+          "interface": "Interactable",
+          "parameters": [
+            {
+              "name": "by",
+              "type": "Actor"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Dial",
+      "id": "5a7e0000000000000000000000000041",
+      "kind": "object",
+      "base": "Gauge",
+      "scriptExtensible": true,
+      "interfaces": [
+        "Pressable"
+      ],
+      "functions": [
+        {
+          "name": "Zero",
+          "id": "5a7e0000000000000000000000000411",
+          "overridable": true,
+          "abstract": true
+        },
+        {
+          "name": "Press",
+          "id": "5a7e0000000000000000000000000321",
+          "overridable": true,
+          "interface": "Pressable"
+        }
+      ]
+    },
+    {
+      "name": "Tarable",
+      "id": "5a7e0000000000000000000000000034",
+      "kind": "interface",
+      "functions": [
+        {
+          "name": "Tare",
+          "id": "5a7e0000000000000000000000000341",
+          "parameters": [
+            {
+              "name": "offset",
+              "type": "float32"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Squeezable",
+      "id": "5a7e0000000000000000000000000035",
+      "kind": "interface",
+      "base": "Interactable",
+      "functions": [
+        {
+          "name": "Squeeze",
+          "id": "5a7e0000000000000000000000000351"
+        }
+      ]
+    },
+    {
+      "name": "NetRpcTime",
+      "id": "5a7e0000000000000000000000000019",
+      "kind": "struct",
+      "constructible": false,
+      "fields": [
+        {
+          "name": "Tick",
+          "id": "5a7e0000000000000000000000000194",
+          "type": "int"
+        },
+        {
+          "name": "Fraction",
+          "id": "5a7e0000000000000000000000000195",
+          "type": "float"
+        },
+        {
+          "name": "ViewTime",
+          "id": "5a7e0000000000000000000000000196",
+          "type": "float"
+        }
+      ]
+    }
+  ]
+}

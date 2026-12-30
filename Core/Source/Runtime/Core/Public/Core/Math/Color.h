@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <Core/Text/StringView.h>
 #include <Platform/PlatformMath.h>
@@ -281,7 +282,7 @@ private:
 // 오차 비교는 Equals를 사용한다.
 // UE FLinearColor와 달리 Color에서의 암시적 변환 생성자(UE에서는 sRGB decode)가 없다. 호출자가
 // FromSRGB(sRGB decode)와 Color::ReinterpretAsLinear(단순 /255) 중 하나를 명시한다.
-struct LinearColor {
+struct ROCKS_CORE_API LinearColor {
     float r = 0.0f;
     float g = 0.0f;
     float b = 0.0f;
@@ -339,10 +340,10 @@ struct LinearColor {
 
     // ---- sRGB 변환 ----
     // RGB에 IEC 61966-2-1 decode를 적용한다. c = byte/255일 때 c <= 0.04045이면 c/12.92, 아니면
-    // ((c+0.055)/1.055)^2.4다. double로 계산해 float로 한 번 반올림하며 alpha는 변환 없이 /255다.
-    // 256개 byte 모두 ToSRGB로 같은 byte가 된다. 각 byte의 정확값은 float 반올림 경계에서 0.004ulp
-    // 이상 떨어져 있어 플랫폼 pow의 double 오차가 float 결과를 바꾸지 않는다.
-    // UE는 미리 계산한 float 표를 읽으며 그 표는 25개 byte에서 정확 반올림보다 1ulp 작다.
+    // ((c+0.055)/1.055)^2.4다. 결과는 정확한 값을 float로 반올림한 값이며(결정적 수학 모듈의 생성
+    // 표 — 정확한 유리수·정수 비교로 만들어 플랫폼·CRT와 무관하다) alpha는 변환 없이 /255다. 256개
+    // byte 모두 ToSRGB로 같은 byte가 된다. UE는 미리 계산한 float 표를 읽으며 그 표는 25개 byte에서
+    // 정확 반올림보다 1ulp 작다.
     static LinearColor FromSRGB(Color encoded) noexcept;
 
     // RGB를 [0,1]로 포화한 뒤 sRGB encode하고 255배 값을 반올림(0.5는 올림)한다.
@@ -351,8 +352,8 @@ struct LinearColor {
     // 특수값은 채널마다 독립적이다: NaN·음수·-Inf → 0, 1 초과·+Inf → 255.
     // UE ToFColorSRGB는 구간 표 보간 encoder(stb 방식)라서 [2^-13, 1)의 float 입력 중 547,648개에서
     // 정확 반올림과 ±1 다르다. 예: 0x1.3dap-13f는 UE 1, Rocks 0이다. byte round trip은 둘 다
-    // 성립한다. 플랫폼 pow 결과에 의존하므로 반올림 경계에 1e-13 이내로 붙은 입력은 플랫폼마다
-    // 다를 수 있다.
+    // 성립한다. Rocks는 결정적 수학 모듈의 경계 표(정확한 비교로 생성)를 이분 탐색하므로 모든
+    // 입력에서 정확한 반올림이고 플랫폼과 무관하다.
     Color ToSRGB() const noexcept;
 
     // sRGB 변환 없이 네 성분을 clamp(x,0,1)*255의 가장 가까운 정수로 바꾼다(0.5는 올림).
@@ -429,6 +430,17 @@ struct LinearColor {
         return static_cast<float>(luminance);
     }
 
+    // 휘도를 지킨 채 RGB를 회색 쪽으로 amount만큼 옮긴다: Lerp(RGB, Luminance(), amount). 0이면
+    // 그대로, 1이면 회색이다. alpha는 그대로다(UE Desaturate는 alpha도 0 쪽으로 옮긴다). 고칠 수
+    // 없는 곡선처럼 흐리게 보일 색에 쓴다.
+    //
+    // 사용 예:
+    //   const LinearColor faded = color.Desaturated(0.35f);
+    constexpr LinearColor Desaturated(float amount) const noexcept {
+        const float gray = Luminance();
+        return Lerp(*this, LinearColor(gray, gray, gray, a), amount);
+    }
+
     // alpha를 포함한 성분별 선형 보간이다. 유한한 입력에서 t=0이면 정확히 from, t=1이면 정확히
     // to이고 [0,1] 밖의 t는 외삽한다. double로 계산해 float로 한 번 반올림하며 float 범위를 넘는
     // 외삽은 ±Inf가 된다. NaN t는 NaN이다. straight alpha이므로 alpha가 다른 색을 보간하면 투명한
@@ -452,6 +464,15 @@ struct LinearColor {
     // NaN·Inf면 RGB가 모두 NaN이고 alpha는 유지한다. UE는 음수 Hue를 uint32로 변환해 정의되지 않은
     // 동작이 된다. 색 공간의 지각적 균일성은 없는 단순 기하 변환이며 선형 RGB 값에 직접 적용된다.
     LinearColor HSVToLinearRGB() const noexcept;
+
+    // 색 온도(K)의 선형 RGB다(UE 5.8 FColorSpace::MakeFromColorTemperature — 광원이 쓰는 작업
+    // 색공간 판: CIE 1960 UCS의 Planckian 궤적 근사 → XYZ(Y = 1) → 작업 색공간(sRGB 원색·D65) RGB,
+    // 음수는 0으로). 온도는 [1000, 15000]으로 자른다. alpha는 1이다. 광원 색
+    // 온도(Docs/Design/Renderer 24.2절)에 쓴다.
+    //
+    // 사용 예:
+    //   const LinearColor warm = LinearColor::FromColorTemperature(3200.0f);
+    static LinearColor FromColorTemperature(float kelvin) noexcept;
 
     // ---- 이름 있는 색: 선형 값이며 Color의 같은 이름과 sRGB 변환으로 대응한다. ----
     static constexpr LinearColor White() noexcept {
@@ -502,6 +523,6 @@ constexpr LinearColor Color::ReinterpretAsLinear() const noexcept {
 
 static_assert(sizeof(Color) == 4 && alignof(Color) == 1);
 static_assert(sizeof(LinearColor) == 16 && alignof(LinearColor) == 4);
-static_assert(__is_trivially_copyable(Color) && __is_trivially_copyable(LinearColor));
+static_assert(IsTriviallyCopyableV<Color> && IsTriviallyCopyableV<LinearColor>);
 
 } // namespace rocks

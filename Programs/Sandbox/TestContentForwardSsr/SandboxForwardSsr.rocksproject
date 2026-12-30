@@ -1,0 +1,6 @@
+{
+  "fileVersion": 1,
+  "engineVersion": "0.1",
+  "description": "Sandbox Forward+ screen-space reflection test content: a project cooked with shaderSettings.forwardScreenSpaceReflections on for the Renderer self-test (Docs/Design/Renderer section 34.2 RS10d)",
+  "modules": []
+}

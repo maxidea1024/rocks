@@ -1,0 +1,66 @@
+// 반투명 조명 볼륨 temporal 누적 CS다(엔진 셰이더 타입 TranslucencyLightingVolumeTemporalCompute — Docs/Design/Renderer
+// 52.10절 TLV5a, UE TranslucentLightingShaders.usf FilterTranslucentVolumeCS USE_TEMPORAL_FILTER 1·USE_SPATIAL_FILTER 0·
+// INJECT_MEGALIGHTS 0 — USE_MARK_TEXTURE는 퍼뮤테이션 TRANSLUCENCY_VOLUME_MARK_TEXTURE, 52.11절 TLV5b3). cascade 하나의 voxel마다 이번 값과 재투영한 history 값을 history 가중 × alpha로
+// 섞어 새 텍스처 둘에 쓴다:
+//   P = 이번 min + (coord + 0.5) × 이번 voxel 크기, historyCoord = int3((P − 직전 min) ÷ 직전 voxel 크기)(0 쪽 자르기),
+//   alpha = historyCoord가 [0, Dim)³ 밖이면 0(cascade 1은 가장자리 fade를 곱한다), 결과 = lerp(이번, history, 가중 × alpha).
+// 이름 있는 차이(결과 같음): history Load 좌표를 [0, Dim − 1]로 자른다(UE는 범위 밖을 그대로 읽는다 — GLES·Vulkan 범위 밖
+// texelFetch가 NaN이면 alpha 0에서도 NaN이 된다). C++ 쪽은 Renderer/TranslucencyLightingVolumeGpu.h
+// AddTranslucencyLightingVolumeTemporalPasses, CPU 참조는 Renderer/TranslucencyLightingVolume.h
+// TranslucencyVolumeTemporalReproject다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeTemporalParameters.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeTemporalConstants.rsh"
+#include "/Engine/Private/Lighting/TranslucencyVolumeBorder.rsh"
+
+[numthreads(4, 4, 4)]
+void TranslucencyLightingVolumeTemporalCompute(uint3 coord : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    uint depth;
+    ambientTarget.GetDimensions(width, height, depth);
+    const uint3 volumeSize = uint3(width, height, depth);
+    if (all(coord < volumeSize)) {
+#if TRANSLUCENCY_VOLUME_MARK_TEXTURE
+        // 표지 없는 voxel은 비운다(52.11절 TLV5b3 — UE USE_MARK_TEXTURE "Skip empty voxels").
+        if (temporalMarks.Load(int4(int3(coord), 0)) == 0u) {
+            ambientTarget[coord] = float4(0.0, 0.0, 0.0, 0.0);
+            directionalTarget[coord] = float4(0.0, 0.0, 0.0, 0.0);
+            return;
+        }
+#endif
+
+        const float4 currentMin = TranslucencyLightingVolumeTemporalRoot.currentMin;
+        const float4 previousMin = TranslucencyLightingVolumeTemporalRoot.previousMin;
+        const float4 control = TranslucencyLightingVolumeTemporalRoot.temporalControl;
+        const float3 position = currentMin.xyz + (float3(coord) + 0.5) * control.y;
+        // 직전 voxel 크기가 0 이하(직전 경계 크기 0 — inner 거리 0)면 history가 없다(좌표 −1 — 범위 밖).
+        const bool previousValid = control.x > 0.0;
+        const float3 offset = previousValid ? (position - previousMin.xyz) / max(control.x, 1.0e-30)
+                                            : float3(-1.0, -1.0, -1.0);
+        const int3 historyCoord = int3(offset);
+        float alpha = 1.0;
+        if (any(historyCoord < int3(0, 0, 0)) || any(historyCoord >= int3(volumeSize))) {
+            alpha = 0.0;
+        }
+
+        // cascade 1(outer)은 가장자리로 가며 history를 줄인다(UE — 셰이딩의 clamp 표본 때문).
+        if (control.w > 0.5) {
+            alpha *= TranslucencyVolumeBorderLerpFactor(coord, currentMin.w);
+        }
+
+        const int4 load = int4(clamp(historyCoord, int3(0, 0, 0), int3(volumeSize) - int3(1, 1, 1)), 0);
+#if TRANSLUCENCY_VOLUME_MARK_TEXTURE
+        // 직전 프레임에 표지 없던 voxel의 history는 계산되지 않았다(UE HasMarkHistory ∧ HistoryMark == 0).
+        if (TranslucencyLightingVolumeTemporalRoot.temporalMarkControl.x != 0u &&
+            temporalHistoryMarks.Load(load) == 0u) {
+            alpha = 0.0;
+        }
+#endif
+
+        const float blend = control.z * alpha;
+        ambientTarget[coord] = lerp(currentAmbient.Load(int4(int3(coord), 0)), historyAmbient.Load(load), blend);
+        directionalTarget[coord] =
+            lerp(currentDirectional.Load(int4(int3(coord), 0)), historyDirectional.Load(load), blend);
+    }
+}

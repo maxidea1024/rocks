@@ -1,0 +1,15 @@
+# Validated literals (3.10): Tag, Action, Asset (hard and soft by expected type), Row, CVar, Loc;
+# S0403 argument count, S0424 non-literal first argument, S0417 missing expected type. Loc rules are in
+# Localized.spark.
+error S0424 22:13
+error S0424 23:13
+error S0424 24:16
+error S0417 25:9
+error S0401 26:22
+error S0417 27:9
+error S0417 28:9
+error S0401 29:25
+error S0403 31:9
+error S0403 32:9
+# Type rules only: flow rules and unused names (LC2d) are checked elsewhere.
+stage types

@@ -1,6 +1,7 @@
 #include <Core/Text/Uri.h>
 
 #include <Base/Checked.h>
+#include <Core/Text/IpAddressText.h>
 
 namespace rocks {
 namespace {
@@ -10,12 +11,12 @@ bool IsAlpha(char c) noexcept {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 }
 
-bool IsDigit(char c) noexcept {
+bool UriIsDigit(char c) noexcept {
     return c >= '0' && c <= '9';
 }
 
-int32 HexValue(char c) noexcept {
-    if (IsDigit(c)) {
+int32 UriHexValue(char c) noexcept {
+    if (UriIsDigit(c)) {
         return c - '0';
     }
     if (c >= 'a' && c <= 'f') {
@@ -28,7 +29,7 @@ int32 HexValue(char c) noexcept {
 }
 
 bool IsUnreserved(char c) noexcept {
-    return IsAlpha(c) || IsDigit(c) || c == '-' || c == '.' || c == '_' || c == '~';
+    return IsAlpha(c) || UriIsDigit(c) || c == '-' || c == '.' || c == '_' || c == '~';
 }
 
 bool IsSubDelimiter(char c) noexcept {
@@ -85,7 +86,7 @@ bool ValidateComponent(const char* data, usize begin, usize end, Component compo
             if (end - index < 3) {
                 return false; // "%"·"%A"처럼 두 자리 16진수가 없다.
             }
-            if (HexValue(data[index + 1]) < 0 || HexValue(data[index + 2]) < 0) {
+            if (UriHexValue(data[index + 1]) < 0 || UriHexValue(data[index + 2]) < 0) {
                 return false;
             }
             index += 3;
@@ -98,36 +99,12 @@ bool ValidateComponent(const char* data, usize begin, usize end, Component compo
     return true;
 }
 
-// dec-octet: 0–255, 앞자리 0 금지(RFC 3986).
-bool ValidateIpv4(const char* data, usize begin, usize end) noexcept {
-    usize index = begin;
-    for (int part = 0; part < 4; ++part) {
-        if (part != 0) {
-            if (index >= end || data[index] != '.') {
-                return false;
-            }
-            ++index;
-        }
-        const usize start = index;
-        uint32 value = 0;
-        while (index < end && IsDigit(data[index]) && index - start < 3) {
-            value = value * 10 + static_cast<uint32>(data[index] - '0');
-            ++index;
-        }
-        const usize digits = index - start;
-        if (digits == 0 || value > 255 || (digits > 1 && data[start] == '0')) {
-            return false;
-        }
-    }
-    return index == end;
-}
-
 // IPv6address 또는 IPvFuture(대괄호 안 내용).
 bool ValidateIpLiteral(const char* data, usize begin, usize end) noexcept {
     if (begin < end && (data[begin] == 'v' || data[begin] == 'V')) {
         usize index = begin + 1;
         const usize hexStart = index;
-        while (index < end && HexValue(data[index]) >= 0) {
+        while (index < end && UriHexValue(data[index]) >= 0) {
             ++index;
         }
         if (index == hexStart || index >= end || data[index] != '.') {
@@ -145,59 +122,7 @@ bool ValidateIpLiteral(const char* data, usize begin, usize end) noexcept {
         }
         return true;
     }
-    usize index = begin;
-    bool compressed = false;
-    uint32 pieces = 0;
-    if (end - begin >= 2 && data[begin] == ':' && data[begin + 1] == ':') {
-        compressed = true;
-        index = begin + 2;
-    } else if (begin < end && data[begin] == ':') {
-        return false;
-    }
-    while (index < end) {
-        usize tokenEnd = index;
-        bool dotted = false;
-        while (tokenEnd < end && data[tokenEnd] != ':') {
-            dotted = dotted || data[tokenEnd] == '.';
-            ++tokenEnd;
-        }
-        if (dotted) {
-            // 끝의 IPv4 표기는 16-bit 조각 두 개에 해당한다.
-            if (tokenEnd != end || !ValidateIpv4(data, index, tokenEnd)) {
-                return false;
-            }
-            pieces += 2;
-            index = end;
-            break;
-        }
-        const usize digits = tokenEnd - index;
-        if (digits == 0 || digits > 4) {
-            return false;
-        }
-        for (usize position = index; position < tokenEnd; ++position) {
-            if (HexValue(data[position]) < 0) {
-                return false;
-            }
-        }
-        ++pieces;
-        if (tokenEnd == end) {
-            index = end;
-            break;
-        }
-        if (tokenEnd + 1 < end && data[tokenEnd + 1] == ':') {
-            if (compressed) {
-                return false; // "::"는 한 번만 허용한다.
-            }
-            compressed = true;
-            index = tokenEnd + 2;
-        } else {
-            index = tokenEnd + 1;
-            if (index == end) {
-                return false; // 끝의 단일 ':'
-            }
-        }
-    }
-    return compressed ? pieces <= 7 : pieces == 8;
+    return TryParseIpv6Text(StringView(data + begin, end - begin)).IsOk();
 }
 
 bool ParseAuthority(const char* data, usize begin, usize end, UriView& uri) noexcept {
@@ -244,11 +169,11 @@ bool ParseAuthority(const char* data, usize begin, usize end, UriView& uri) noex
         uri.hasPort = true;
         uint32 value = 0;
         for (usize index = portSeparator + 1; index < end; ++index) {
-            if (!IsDigit(data[index])) {
+            if (!UriIsDigit(data[index])) {
                 return false;
             }
             value = value * 10 + static_cast<uint32>(data[index] - '0');
-            if (value > 65535) {
+            if (value > NumericLimits<uint16>::Max()) {
                 return false;
             }
         }
@@ -263,7 +188,7 @@ bool IsSchemeValid(const char* data, usize length) noexcept {
     }
     for (usize index = 1; index < length; ++index) {
         const char c = data[index];
-        if (!IsAlpha(c) && !IsDigit(c) && c != '+' && c != '-' && c != '.') {
+        if (!IsAlpha(c) && !UriIsDigit(c) && c != '+' && c != '-' && c != '.') {
             return false;
         }
     }
@@ -360,8 +285,8 @@ Result<usize> TryPercentDecode(StringView text, Span<char> output,
     usize decodedSize = 0;
     for (usize index = 0; index < length; ++decodedSize) {
         if (data[index] == '%') {
-            if (length - index < 3 || HexValue(data[index + 1]) < 0 ||
-                HexValue(data[index + 2]) < 0) {
+            if (length - index < 3 || UriHexValue(data[index + 1]) < 0 ||
+                UriHexValue(data[index + 2]) < 0) {
                 return Result<usize>::Failure(ErrorCode::InvalidArgument);
             }
             index += 3;
@@ -377,8 +302,8 @@ Result<usize> TryPercentDecode(StringView text, Span<char> output,
     for (usize index = 0; index < length;) {
         const char c = data[index];
         if (c == '%') {
-            output[written++] =
-                static_cast<char>((HexValue(data[index + 1]) << 4) | HexValue(data[index + 2]));
+            output[written++] = static_cast<char>((UriHexValue(data[index + 1]) << 4) |
+                                                  UriHexValue(data[index + 2]));
             index += 3;
         } else {
             output[written++] = mode == PercentDecodeMode::FormUrlEncoded && c == '+' ? ' ' : c;
@@ -613,7 +538,7 @@ void AppendPercentNormalized(UriWriter& writer, StringView text, bool lowercase)
     for (usize index = 0; index < length;) {
         const char c = data[index];
         if (c == '%' && length - index >= 3) {
-            const int32 value = (HexValue(data[index + 1]) << 4) | HexValue(data[index + 2]);
+            const int32 value = (UriHexValue(data[index + 1]) << 4) | UriHexValue(data[index + 2]);
             const char decoded = static_cast<char>(value);
             if (value < 0x80 && IsUnreserved(decoded)) {
                 writer.Append(lowercase ? ToLowerAscii(decoded) : decoded);
@@ -651,7 +576,7 @@ uint32 DefaultPortOf(StringView scheme) noexcept {
     return 0;
 }
 
-void AppendDecimal(UriWriter& writer, uint32 value) noexcept {
+void UriAppendDecimal(UriWriter& writer, uint32 value) noexcept {
     char digits[10];
     usize count = 0;
     do {
@@ -714,7 +639,7 @@ Result<usize> TryNormalizeUri(StringView text, Span<char> output) noexcept {
                                uri.authority.Data()[uri.authority.ByteCount() - 1] == ':';
         if (uri.hasPort && !emptyPort && !(defaultPort != 0 && uri.port == defaultPort)) {
             writer.Append(':');
-            AppendDecimal(writer, uri.port);
+            UriAppendDecimal(writer, uri.port);
         }
     }
 

@@ -1,0 +1,24 @@
+function Texts(s0, s1, s2, b3, b4)
+  s0 count: int [I64]
+  s1 ratio: float [F64]
+  s2 small: uint8 [U8]
+  b3 name: string
+  b4 who: Text
+  b5: string
+  b6: string
+  b7: Text
+  b8 plain: Text
+  b9: string
+  b10: string
+  b11: Text
+  b12 hp: Text
+L0:
+    b5 = LOADSTR.PIECE "Hud.Title"    ; 2:21
+    b6 = LOADSTR.PIECE "Title"    ; 2:34
+    b7 = NEW.LITERAL Loc(b5, b6)    ; 2:17
+    b8 = MOVE b7    ; 2:5
+    b9 = LOADSTR.PIECE "Hud.Hp"    ; 3:18
+    b10 = LOADSTR.PIECE "HP {Current}/{Max} {Ratio} {Name} {Who}"    ; 3:28
+    b11 = NEW.LITERAL Loc(b9, b10, Current: s0, Max: s2, Ratio: s1, Name: b3, Who: b4)    ; 3:14
+    b12 = MOVE b11    ; 3:5
+    RETURN b12    ; 6:5

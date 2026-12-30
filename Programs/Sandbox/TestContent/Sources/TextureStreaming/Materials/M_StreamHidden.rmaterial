@@ -1,0 +1,139 @@
+// Texture streaming test: panel Hidden (Docs/Design/TextureStreaming 5.9.2).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "cb03f6d4-b962-580e-bd74-9427b5e75830",
+    "graphs": [
+      {
+        "id": "cb03f6d4-b962-580e-bd74-9427b5e75830",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "c1655f7c-e4cb-5cdb-aaba-128ac6beca36",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "f98f0b52-72e7-5c83-845d-2fdd1342c2f2",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 0.25,
+                "vTiling": 0.25
+              }
+            }
+          },
+          {
+            "id": "913730d8-37d0-50e1-ab95-0bebfadbb7ff",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "f286294f-c2bc-5c04-8ef4-e5c522762d6e",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.375
+              }
+            }
+          },
+          {
+            "id": "48fb87f0-a714-5b7e-a95b-0da1b806ac0a",
+            "type": "Material.TextureSampleParameter2D",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleParameter2DProperties",
+              "value": {
+                "texture": {
+                  "assetId": "810696e6-7dda-5d72-ac02-b5d9f9fd73d4",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Color",
+                "parameterName": "Map",
+                "parameterId": "980780a8-8a3f-5e82-aabb-23ad9aeb65f1",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          },
+          {
+            "id": "f7a8ca5f-fc0a-5965-b052-d642c9346064",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "f98f0b52-72e7-5c83-845d-2fdd1342c2f2",
+              "Result"
+            ],
+            "to": [
+              "913730d8-37d0-50e1-ab95-0bebfadbb7ff",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "f286294f-c2bc-5c04-8ef4-e5c522762d6e",
+              "Result"
+            ],
+            "to": [
+              "913730d8-37d0-50e1-ab95-0bebfadbb7ff",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "913730d8-37d0-50e1-ab95-0bebfadbb7ff",
+              "Result"
+            ],
+            "to": [
+              "48fb87f0-a714-5b7e-a95b-0da1b806ac0a",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "48fb87f0-a714-5b7e-a95b-0da1b806ac0a",
+              "RGB"
+            ],
+            "to": [
+              "f7a8ca5f-fc0a-5965-b052-d642c9346064",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "f7a8ca5f-fc0a-5965-b052-d642c9346064",
+              "Result"
+            ],
+            "to": [
+              "c1655f7c-e4cb-5cdb-aaba-128ac6beca36",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

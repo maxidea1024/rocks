@@ -1,0 +1,55 @@
+// 구름 위 안개 PS다(엔진 셰이더 타입 VolumetricCloudFogPixel — Docs/Design/Renderer 44.5f절 VC6h1, UE HeightFogPixelShader.usf
+// PERMUTATION_SAMPLE_FOG_ON_CLOUDS :106–118·:192–197, FogRendering.cpp RenderFogOnClouds :637–688). FullscreenTriangleVertex와
+// 짝이고 고품질 공중 원근 view의 AP pass 뒤에 그린다. 추적 픽셀마다 구름 (휘도, 투과율)과 앞 깊이(km)를 읽어 그 점의 height
+// fog(해석 — 볼륨 안개 구간 제외)와 볼륨 안개를 덮는다: rgb = 구름 rgb × fog.a + fog.rgb × 노출 × (1 − T), a = T다. 지역 안개
+// 볼륨·광선 축은 없다(UE :657–660). 투과율이 0.999보다 크면 (0, 0, 0, 1)이다. 원근 view의 위치는 view 깊이 1인 화면 광선 ×
+// 깊이(UE ScreenVector × SceneDepth 그대로), 직교 view는 픽셀 근평면 점 + forward × 깊이다(44.5f절 VC6h1 — UE와 다른 점).
+// 출력은 추적 크기 대상 또는 장면 색(직접 배치 — 블렌드 One·SrcAlpha, viewport는 직접 배치 추적과 같다)이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudFogParameters.rsh"
+#include "/Engine/Private/Fog/HeightFog.rsh"
+#define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+
+// 구름으로 보는 투과율 상한(UE 0.999), km → cm, reversed-Z 근평면 장치 깊이와 화면 광선을 되돌리는 장치 깊이다.
+static const float VolumetricCloudFogOpaque = 0.999;
+static const float VolumetricCloudFogKilometersToCentimeters = 100000.0;
+static const float VolumetricCloudFogNearDeviceDepth = 1.0;
+static const float VolumetricCloudFogDirectionDeviceZ = 0.5;
+
+float4 VolumetricCloudFogShade(int2 tracePixel) {
+    const float4 cloud = cloudColor.Load(int3(tracePixel, 0));
+    float4 result = float4(0.0, 0.0, 0.0, 1.0);
+    if (cloud.a <= VolumetricCloudFogOpaque) {
+        const float depthCm = cloudDepth.Load(int3(tracePixel, 0)).x * VolumetricCloudFogKilometersToCentimeters;
+        const float2 scenePixel = float2(tracePixel) * cloudTraceMap.xy + cloudTraceMap.zw;
+        const float2 viewUv = scenePixel * invRenderSize;
+        const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+        const float3 forward =
+            normalize(float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z));
+        float3 position;
+        if (cloudProjection.x > 0.0) {
+            const float4 nearPoint = mul(float4(ndc, VolumetricCloudFogNearDeviceDepth, 1.0), cloudClipToTranslatedWorld);
+            position = nearPoint.xyz / nearPoint.w + forward * depthCm;
+        } else {
+            const float4 rayPoint = mul(float4(ndc, VolumetricCloudFogDirectionDeviceZ, 1.0), cloudClipToTranslatedWorld);
+            const float3 ray = rayPoint.xyz / rayPoint.w;
+            position = ray / dot(ray, forward) * depthCm;
+        }
+
+        const float excludeDistance = VolumetricFogExcludeDistance(position, forward);
+        float4 fog = EvaluateHeightFogExcluding(position, excludeDistance);
+        const float4 clip = mul(float4(position, 1.0), translatedWorldToClip);
+        const float2 volumeUv = float2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+        fog = CombineVolumetricFog(fog, volumeUv / invRenderSize, dot(position, forward), length(position));
+        result = float4(cloud.rgb * fog.a + fog.rgb * preExposure * (1.0 - cloud.a), cloud.a);
+    }
+
+    return result;
+}
+
+float4 VolumetricCloudFogPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return VolumetricCloudFogShade(int2(svPosition.xy));
+}

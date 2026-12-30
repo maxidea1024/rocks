@@ -1,0 +1,57 @@
+// 타일과 광원의 짝마다 가려짐을 거리장으로 구한다(엔진 셰이더 타입 RadiaLightShadowCompute — Docs/Design/Renderer 37.5h절
+// 4.5, UE LumenSceneDirectLightingSoftwareRayTracing.usf LumenSceneDirectLightingTraceGlobalSDF). 짝 하나가 묶음 하나이고,
+// 추적하는 view마다 한 번 부른다. RADIA_MESH_SHADOWS면 directional 광원은 그림자 격자가 덮는 곳에서 메시마다의 거리장을
+// 추적한다(37.5i절).
+#include "/Engine/Private/Radia/RadiaLightShadowMask.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldTrace.rsh"
+#include "/Engine/Private/Radia/RadiaLightingViewOffset.rsh"
+#if RADIA_MESH_SHADOWS
+#include "/Engine/Private/Radia/RadiaMeshShadow.rsh"
+#endif
+
+// 전역 거리장을 추적한다.
+float RadiaTraceGlobalShadow(RadiaShadowQuery query) {
+    const uint4 control = RadiaLightingRoot.lightingControl;
+    const float4 scale = RadiaLightingRoot.lightingScale;
+    const bool directional = query.light.kind == ForwardLightKindDirectional;
+    const float reach = directional ? scale.z : length(query.toLight);
+    GlobalDistanceFieldRay ray =
+        MakeGlobalDistanceFieldRay(query.surface.position + RadiaLightingViewOffset(control.w),
+                                   normalize(query.toLight), 0.0, reach);
+    // 비스듬한 빛일수록 표면에서 멀리 시작한다.
+    ray.startBias = scale.y + 2.0 * scale.y * saturate(1.0 - query.NoL);
+    ray.endBias = directional ? 0.0 : ray.startBias;
+    ray.ditheredTransparency = true;
+    ray.noisePixel = float2(query.atlasTexel);
+    ray.noiseFrame = control.z & 7u;
+    const GlobalDistanceFieldHit hit = TraceGlobalDistanceField(ray);
+    return hit.found ? 0.0 : 1.0;
+}
+
+float RadiaTraceShadow(RadiaShadowQuery query) {
+    float visibility = 1.0;
+    bool traced = false;
+#if RADIA_MESH_SHADOWS
+    [branch]
+    if (query.light.kind == ForwardLightKindDirectional) {
+        uint2 list = uint2(0u, 0u);
+        traced = FindRadiaShadowList(query.lightIndex, query.surface.position, list);
+        if (traced) {
+            visibility =
+                TraceRadiaMeshShadow(list, query.surface.position, normalize(query.toLight), query.NoL);
+        }
+    }
+#endif
+    [branch]
+    if (!traced) {
+        visibility = RadiaTraceGlobalShadow(query);
+    }
+
+    return visibility;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaLightShadowCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID,
+                             uint threadIndex : SV_GroupIndex) {
+    StoreRadiaLightShadow(groupId, thread, threadIndex);
+}

@@ -1,0 +1,204 @@
+// Renderer FU7 self-test material (Docs/Design/Renderer 53.7, scene DS): decal, base color = WorldNormal * 0.5 + 0.5, emissive = (scene depth, custom depth, custom stencil) windows, no normal output.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "DeferredDecal",
+    "traits.blendMode": "Translucent"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06d7-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06d7-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06d7-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06d7-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d7-0001-000000000003",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "WorldNormal",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d7-0001-000000000004",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return Normal.rgb * 0.5 + 0.5;",
+                "outputType": "Float3",
+                "description": "World normal as color",
+                "inputs": [
+                  {
+                    "inputName": "Normal"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d7-0001-000000000005",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "SceneDepth",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d7-0001-000000000006",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "CustomDepth",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d7-0001-000000000007",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "CustomStencil",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06d7-0001-000000000008",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return float3(saturate((Depth.r - 300.0) / 1000.0), saturate((Custom.r - 1000.0) / 2000.0), Stencil.r / 255.0);",
+                "outputType": "Float3",
+                "description": "Scene depth, custom depth and stencil windows",
+                "inputs": [
+                  {
+                    "inputName": "Depth"
+                  },
+                  {
+                    "inputName": "Custom"
+                  },
+                  {
+                    "inputName": "Stencil"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06d7-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d7-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d7-0001-000000000003",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06d7-0001-000000000004",
+              "Normal"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d7-0001-000000000005",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06d7-0001-000000000008",
+              "Depth"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d7-0001-000000000006",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06d7-0001-000000000008",
+              "Custom"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d7-0001-000000000007",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-06d7-0001-000000000008",
+              "Stencil"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d7-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d7-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06d7-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06d7-0001-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

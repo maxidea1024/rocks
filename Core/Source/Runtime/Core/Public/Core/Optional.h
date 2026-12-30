@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
@@ -35,39 +37,45 @@ public:
     }
 
     Optional(const T& value) noexcept
-        requires(__is_nothrow_constructible(T, const T&))
+        requires(IsNothrowConstructibleV<T, const T&>)
     {
-        ConstructAt<T>(storage_, value);
+        InitializeAt<T>(storage_, value);
         hasValue_ = true;
     }
 
     Optional(T&& value) noexcept {
-        ConstructAt<T>(storage_, Move(value));
+        InitializeAt<T>(storage_, Move(value));
         hasValue_ = true;
     }
 
     Optional(const Optional& other) noexcept
-        requires(__is_nothrow_constructible(T, const T&))
+        requires(IsNothrowConstructibleV<T, const T&>)
     {
         if (other.hasValue_) {
-            ConstructAt<T>(storage_, other.Get());
+            InitializeAt<T>(storage_, other.Get());
             hasValue_ = true;
         }
     }
 
     Optional(Optional&& other) noexcept {
         if (other.hasValue_) {
-            ConstructAt<T>(storage_, Move(other.Get()));
+            InitializeAt<T>(storage_, Move(other.Get()));
             hasValue_ = true;
         }
     }
 
-    ~Optional() noexcept {
+    ~Optional() noexcept
+        requires(IsTriviallyDestructibleV<T>)
+    = default;
+
+    ~Optional() noexcept
+        requires(!IsTriviallyDestructibleV<T>)
+    {
         Reset();
     }
 
     Optional& operator=(const Optional& other) noexcept
-        requires(__is_nothrow_constructible(T, const T&))
+        requires(IsNothrowConstructibleV<T, const T&>)
     {
         if (this != &other) {
             if (other.hasValue_) {
@@ -142,7 +150,7 @@ public:
 
     // 값의 복사본 또는 fallback을 반환한다(UE Get(DefaultValue)). T는 noexcept 복사가 필요하다.
     T ValueOr(const T& fallback) const noexcept
-        requires(__is_nothrow_constructible(T, const T&))
+        requires(IsNothrowConstructibleV<T, const T&>)
     {
         return hasValue_ ? Get() : fallback;
     }
@@ -150,7 +158,9 @@ public:
     void Reset() noexcept {
         if (hasValue_) {
             hasValue_ = false;
-            DestroyAt(&Get());
+            if constexpr (!IsTriviallyDestructibleV<T>) {
+                DestroyAt(&Get());
+            }
         }
     }
 
@@ -158,11 +168,11 @@ public:
     // 새 값을 먼저 만든 뒤 기존 값을 파괴하고 이동한다.
     template <typename... Args>
     T& Emplace(Args&&... args) noexcept {
-        static_assert(__is_nothrow_constructible(T, Args && ...),
+        static_assert(IsNothrowConstructibleV<T, Args&&...>,
                       "Optional::Emplace requires a noexcept constructor");
         T replacement(Forward<Args>(args)...);
         Reset();
-        ConstructAt<T>(storage_, Move(replacement));
+        InitializeAt<T>(storage_, Move(replacement));
         hasValue_ = true;
         return Get();
     }
@@ -189,11 +199,11 @@ private:
     // 저장소에 placement로 생성한 객체에 접근한다. 같은 저장소에 객체를 다시 만들 수 있으므로
     // 포인터 최적화 가정을 끊기 위해 launder를 거친다.
     T& Get() noexcept {
-        return *__builtin_launder(reinterpret_cast<T*>(storage_));
+        return *platform::Launder(reinterpret_cast<T*>(storage_));
     }
 
     const T& Get() const noexcept {
-        return *__builtin_launder(reinterpret_cast<const T*>(storage_));
+        return *platform::Launder(reinterpret_cast<const T*>(storage_));
     }
 
     alignas(T) unsigned char storage_[sizeof(T)];

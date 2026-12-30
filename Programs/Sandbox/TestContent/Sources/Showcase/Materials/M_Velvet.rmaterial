@@ -1,0 +1,147 @@
+// Material showcase (MaterialSystem 20.4): Cloth velvet: fuzz color on the rim (SubSurfaceColor = fuzz, ClearCoat = cloth).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "541255eb-3233-5f04-a6b4-b1d924a3d829",
+    "graphs": [
+      {
+        "id": "541255eb-3233-5f04-a6b4-b1d924a3d829",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "47fa95ac-7cb8-50a1-a904-8b100d139131",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "2d1503b9-7076-5e05-bba1-c4c670d75aca",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Cloth"
+              }
+            }
+          },
+          {
+            "id": "d69fef6a-65b0-52e5-82e4-30d73ffda9e5",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.22,
+                  "g": 0.01,
+                  "b": 0.06,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "3cfe486d-3c96-5936-9122-722314f33cfb",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.85
+              }
+            }
+          },
+          {
+            "id": "56799a2c-63f7-5f98-bbd7-acae028914b6",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.55,
+                  "g": 0.2,
+                  "b": 0.32,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "8e67a9b6-1981-5cdc-aa90-a2b4146d7016",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.8
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "d69fef6a-65b0-52e5-82e4-30d73ffda9e5",
+              "Result"
+            ],
+            "to": [
+              "2d1503b9-7076-5e05-bba1-c4c670d75aca",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "3cfe486d-3c96-5936-9122-722314f33cfb",
+              "Result"
+            ],
+            "to": [
+              "2d1503b9-7076-5e05-bba1-c4c670d75aca",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "56799a2c-63f7-5f98-bbd7-acae028914b6",
+              "Result"
+            ],
+            "to": [
+              "2d1503b9-7076-5e05-bba1-c4c670d75aca",
+              "SubSurfaceColor"
+            ]
+          },
+          {
+            "from": [
+              "8e67a9b6-1981-5cdc-aa90-a2b4146d7016",
+              "Result"
+            ],
+            "to": [
+              "2d1503b9-7076-5e05-bba1-c4c670d75aca",
+              "ClearCoat"
+            ]
+          },
+          {
+            "from": [
+              "2d1503b9-7076-5e05-bba1-c4c670d75aca",
+              "Result"
+            ],
+            "to": [
+              "47fa95ac-7cb8-50a1-a904-8b100d139131",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+// 앞층 반사의 표면이다(머티리얼 셰이더 타입 RadiaFrontLayerVertex·RadiaFrontLayerPixel — Docs/Design/Renderer
+// 37.5r절 RD9c, UE FrontLayerTranslucency.usf). 표면 조명을 받는 반투명을 깊이를 쓰며 그려, 맨 앞 표면의 법선과
+// 거칠기를 GBuffer A·B와 같은 꼴로 남긴다. RD8의 반사 CS가 그것을 불투명한 표면처럼 읽는다.
+//
+// 대상: 0 = (법선 × 0.5 + 0.5, 1), 1 = (금속성, 스펙큘러, 거칠기, 셰이딩 모델). 셰이딩 모델은 조명을 받으면
+// DefaultLit, 아니면 0(표면 없음)이다. clear coat는 위 층의 거칠기를 남긴다.
+//
+// 위치는 반투명 pass와 같은 함수로 만든다. 반투명 pass가 깊이를 견주어 이 표면의 반사를 읽는다. 경로를 가리지
+// 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+// 불투명도가 장면 깊이를 읽을 수 있다(굴절 누적 pass와 같은 공급 — SceneColor는 0이다).
+#define MATERIAL_SUPPLY_SCENE 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
+
+VertexInputVaryings RadiaFrontLayerVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+// 보이지 않는 화소는 버린다. 단일 모델 ThinTranslucent의 불투명도는 덮개가 아니므로 버리지 않는다.
+void RadiaFrontLayerClip(MaterialInputs inputs) {
+#if defined(MATERIAL_SINGLE_SHADING_MODEL)
+#if MATERIAL_SINGLE_SHADING_MODEL != SHADINGMODEL_THIN_TRANSLUCENT
+    clip(EvaluateMaterialOpacity(inputs) > 0.0 ? 1.0 : -1.0);
+#endif
+#else
+    clip(EvaluateMaterialOpacity(inputs) > 0.0 ? 1.0 : -1.0);
+#endif
+}
+
+void RadiaFrontLayerPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                          out float4 layerNormal : SV_Target0, out float4 layerSurface : SV_Target1) {
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    ApplyViewModeSurface(surface);
+    RadiaFrontLayerClip(inputs);
+    const bool lit = surface.shadingModel != ShadingModelUnlit;
+    const float roughness =
+        surface.shadingModel == ShadingModelClearCoat ? surface.customData1 : surface.roughness;
+    layerNormal = float4(inputs.pixelNormal * 0.5 + 0.5, 1.0);
+    layerSurface = float4(surface.metallic, surface.specular, roughness,
+                          EncodeGBufferShadingModel(lit ? ShadingModelDefaultLit : ShadingModelUnlit));
+}

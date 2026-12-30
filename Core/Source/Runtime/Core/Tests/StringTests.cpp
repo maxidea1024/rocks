@@ -1,14 +1,50 @@
+#include <Base/TypeTraits.h>
 #include <TestSupport/Test.h>
 #include <TestSupport/NFailAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/String.h>
+#include <Platform/Process.h>
+#include <TestSupport/HostFailure.h>
+#include <TestSupport/ProcessProbe.h>
+#include <string.h>
 
 using namespace rocks;
+namespace rocks::test {
+bool RegisterProcessProbe(const char* mode,
+                          int (*function)(int, const char* const*) noexcept) noexcept;
+} // namespace rocks::test
+
+namespace string_tests_file {
 
 namespace {
 
 constexpr char Korean[] = "\xED\x95\x9C\xEA\xB8\x80";
 constexpr char Emoji[] = "\xF0\x9F\x8E\xAE";
+
+// 범위 밖 SliceBytes의 자식 쪽이다(Fatal이면 돌아오지 않는다 — 돌아오면 0으로 부모가 실패로 본다).
+int SliceBytesProbe(int argc, const char* const* argv) noexcept {
+    rocks::test::PrepareFatalTestProcess();
+    if (argc < 4) {
+        return 20;
+    }
+
+    const StringView value("abc");
+    const char* scenario = argv[3];
+    if (strcmp(scenario, "offset") == 0) {
+        (void)value.SliceBytes(4, 0);
+    } else if (strcmp(scenario, "count") == 0) {
+        (void)value.SliceBytes(1, 3);
+    } else if (strcmp(scenario, "overflow") == 0) {
+        (void)value.SliceBytes(2, ~usize{0});
+    } else {
+        return 21;
+    }
+
+    return 0;
+}
+
+const bool SliceBytesProbeRegistered =
+    rocks::test::RegisterProcessProbe("string-slice", &SliceBytesProbe);
 
 // 단계별 실패가 중첩 Result/String 소유권을 빠져나갈 때도 모두 해제되는지 검사한다.
 Result<void> RunStringLifecycle(Allocator& allocator) noexcept {
@@ -49,7 +85,7 @@ Result<void> RunStringLifecycle(Allocator& allocator) noexcept {
 } // namespace
 
 TEST(StringEmptyAndNullViewsNeedNoAllocation) {
-    static_assert(!__is_constructible(String, const String&));
+    static_assert(!IsConstructibleV<String, const String&>);
     static_assert(IsNothrowMoveConstructibleV<String>);
     constexpr StringView literal("rocks");
     static_assert(literal.ByteCount() == 5);
@@ -119,6 +155,54 @@ TEST(StringUtf8ScalarBoundariesAndByteCounts) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// FindInvalidUtf8는 처음 잘못된 sequence의 leading byte 위치를 돌려주고, 유효하면 IndexNone이다.
+// 컴파일러 진단이 이 위치로 줄·열을 계산하므로 sequence 중간이 아니라 시작을 가리켜야 한다.
+TEST(StringViewFindInvalidUtf8ReportsTheLeadingByte) {
+    CHECK(StringView("").FindInvalidUtf8() == IndexNone);
+    CHECK(StringView(Korean).FindInvalidUtf8() == IndexNone);
+    CHECK(StringView(Emoji).FindInvalidUtf8() == IndexNone);
+
+    struct Case {
+        StringView text;
+        usize offset;
+    };
+    const Case cases[] = {
+        {StringView("\x80"), 0},                     // 홀로 선 continuation
+        {StringView("ab\xFF"), 2},                   // 잘못된 leading
+        {StringView("ab\xC0\x80"), 2},               // overlong
+        {StringView("\xED\x95\x9C\xED\xA0\x80"), 3}, // 유효한 글자 뒤의 surrogate
+        {StringView("a\xE1\x80"), 1},                // 끝에서 잘림
+        {StringView("a\xE1\x80"
+                    "Z"),
+         1},                                                 // continuation 자리에 ASCII
+        {StringView("\xF0\x9F\x8E\xAE\xF4\x90\x80\x80"), 4}, // U+10FFFF 초과
+    };
+    for (const Case& item : cases) {
+        CHECK(item.text.FindInvalidUtf8() == item.offset);
+        CHECK(!item.text.IsValidUtf8());
+        CHECK(!item.text.ValidateUtf8());
+    }
+
+    // 컴파일 타임에도 같은 판정이다.
+    static_assert(StringView("\xC3\xA9x\xFF").FindInvalidUtf8() == 3, "invalid byte offset");
+    static_assert(StringView("\xC3\xA9x").FindInvalidUtf8() == IndexNone, "valid text");
+}
+
+// CompareBytes는 byte 순이며 앞부분이 같으면 짧은 쪽이 앞이다(locale·대소문자 접기 없음).
+TEST(StringViewCompareBytesOrdersByBytes) {
+    CHECK(StringView::CompareBytes("", "") == 0);
+    CHECK(StringView::CompareBytes("abc", "abc") == 0);
+    CHECK(StringView::CompareBytes("", "a") < 0);
+    CHECK(StringView::CompareBytes("a", "") > 0);
+    CHECK(StringView::CompareBytes("ab", "abc") < 0);
+    CHECK(StringView::CompareBytes("abd", "abc") > 0);
+    CHECK(StringView::CompareBytes("B", "a") < 0); // 대문자가 소문자보다 앞(byte 값)
+    CHECK(StringView::CompareBytes("Bom.expect", "Bom.lf.expect") < 0);
+    // ASCII 밖 byte는 부호 없는 값으로 비교한다(UTF-8 code point 순).
+    CHECK(StringView::CompareBytes("z", "\xED\x95\x9C") < 0);
+    CHECK(StringView::CompareBytes(StringView("a\0b", 3), StringView("a\0c", 3)) < 0);
+}
+
 TEST(StringRejectsMalformedUtf8WithoutMutation) {
     const StringView malformed[] = {
         "\xC0\x80",
@@ -172,6 +256,52 @@ TEST(StringRejectsMalformedUtf8WithoutMutation) {
         CHECK(allocator.Stats().totalAllocations == allocations);
     }
     CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 검증하지 않는 byte 부분 view: 앞·가운데·끝·빈 view·전체, 원본 storage를 빌린다, 빈 원본의
+// (0, 0). 범위를 넘으면 Fatal이다(자식 프로세스에서 확인 — SliceBytesProbe).
+TEST(StringViewSliceBytesBorrowsTheRange) {
+    const StringView value("Art/Rock.png");
+    CHECK(value.SliceBytes(0, 3) == StringView("Art"));
+    CHECK(value.SliceBytes(4, 4) == StringView("Rock"));
+    CHECK(value.SliceBytes(9, 3) == StringView("png"));
+    CHECK(value.SliceBytes(12, 0).IsEmpty() && value.SliceBytes(3, 0).IsEmpty());
+    CHECK(value.SliceBytes(0, value.ByteCount()) == value);
+    CHECK(value.SliceBytes(4, 4).Data() == value.Data() + 4);
+    CHECK(StringView().SliceBytes(0, 0).IsEmpty());
+    static_assert(StringView("abc").SliceBytes(1, 1) == StringView("b"));
+}
+
+TEST(StringViewSliceBytesOutOfRangeIsFatal) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
+    REQUIRE(SliceBytesProbeRegistered);
+    const char* const scenarios[] = {"offset", "count", "overflow"};
+    for (const char* scenario : scenarios) {
+        char executable[4096];
+        usize executableBytes = 0;
+        REQUIRE(platform::GetExecutablePath(executable, sizeof(executable), executableBytes));
+        const platform::ProcessArgument arguments[] = {
+            {"--process-probe", 15}, {"string-slice", 12}, {scenario, strlen(scenario)}};
+        platform::ProcessStartInfo info;
+        info.executable = executable;
+        info.executableBytes = executableBytes;
+        info.arguments = arguments;
+        info.argumentCount = 3;
+        info.output = platform::ProcessStreamMode::Null;
+        info.error = platform::ProcessStreamMode::Pipe;
+        char error[4096] = {};
+        platform::ProcessRunOptions options;
+        options.error = error;
+        options.errorCapacity = sizeof(error) - 1;
+        const platform::ProcessRunResult run = platform::RunProcess(info, options);
+        REQUIRE(run.status && !run.timedOut);
+        error[run.errorBytes < sizeof(error) ? run.errorBytes : sizeof(error) - 1] = '\0';
+        CHECK(run.exit.kind != platform::ProcessExitKind::Exited || run.exit.code != 0);
+        CHECK(strstr(error, "StringView::SliceBytes range is out of bounds") != nullptr);
+    }
 }
 
 TEST(StringViewSlicesRequireWholeInputAndScalarBoundaries) {
@@ -427,3 +557,4 @@ TEST(StringRepeatedLifecycleLeavesNoAllocations) {
         CHECK(allocator.Stats().liveBytes == 0);
     }
 }
+} // namespace string_tests_file

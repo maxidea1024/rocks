@@ -1,0 +1,8 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "AutoNet",
+  "enabledByDefault": true,
+  "plugins": [ { "name": "Steam", "enabled": true } ]
+}

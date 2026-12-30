@@ -1,0 +1,11 @@
+class Health : ScriptableComponent { }
+
+class Fighter : ScriptableComponent {
+    var Health: Health?;
+    var SoundAsset: int;
+    var HealthComp: Health?;
+}
+
+struct Pack {
+    var Fighter: int;
+}

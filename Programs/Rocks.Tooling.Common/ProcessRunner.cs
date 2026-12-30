@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Rocks.ToolTests")]
 
@@ -14,9 +16,29 @@ public sealed record ProcessSpec(
     TimeSpan? Timeout = null,
     Encoding? StandardOutputEncoding = null,
     Encoding? StandardErrorEncoding = null,
-    Encoding? StandardInputEncoding = null);
+    Encoding? StandardInputEncoding = null,
+    // 끝난 프로세스의 CPU 시간과 최대 메모리를 읽어 ProcessResult.Usage에 싣는가. 측정이 필요한 호출자만 켠다(빌드의 묶음 크기 실측).
+    bool MeasureUsage = false,
+    // 표준 출력·오류를 줄마다 받는 콜백이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.114절 b-D2 — StreamReader.ReadLineAsync 기준이라
+    // LF, CR LF, CR 하나가 모두 줄 끝이고 줄 끝은 빼고 넘긴다. 메시지 안의 CR 하나도 줄을 나눈다). 콜백이 있는 stream은 끝까지 모으지 않고
+    // 읽는 대로 넘기며 ProcessResult의 그 문자열은 빈 값이다. 두 stream의 콜백은 서로 다른 스레드에서 올 수 있다(받는 쪽이 직렬화한다).
+    // 콜백이 던지면 그 뒤 줄은 넘기지 않고 EOF까지 읽어 버린 뒤(자식이 가득 찬 pipe에 막히지 않는다 — 32.117절 S1) 첫 예외로 실행이
+    // 실패한다.
+    Action<string>? OnOutputLine = null,
+    Action<string>? OnErrorLine = null);
 
-public sealed record ProcessResult(int ExitCode, string StdOut, string StdErr);
+/// <summary>
+/// 프로세스 하나가 쓴 자원이다. <c>CpuTime</c>은 사용자·커널 CPU 시간의 합이다. <c>PeakWorkingSetBytes</c>는 실행 중 가장 컸던
+/// working set(실제로 쥔 물리 메모리 — 기기가 메모리 압박을 받으면 작게 나온다), <c>PeakCommitBytes</c>는 가장 컸던 commit(pagefile
+/// 사용량 — 압박과 무관하게 요구한 양)이다. 그 프로세스가 띄운 자식 프로세스는 들어가지 않는다.
+/// </summary>
+public sealed record ProcessUsage(TimeSpan CpuTime, long PeakWorkingSetBytes, long PeakCommitBytes);
+
+public sealed record ProcessResult(int ExitCode, string StdOut, string StdErr)
+{
+    // ProcessSpec.MeasureUsage로 청했고 호스트가 줄 수 있을 때만 있다(지금은 Windows 호스트). 그 밖에는 null이다.
+    public ProcessUsage? Usage { get; init; }
+}
 
 // 호출자가 정리 실패와 원래 프로세스 실패를 구분해 후속 리소스 삭제를 보류할 수 있다.
 public sealed class ProcessCleanupException(string message, Exception? innerException = null)
@@ -30,6 +52,7 @@ public static class ProcessRunner
     // 완료되지 않은 cleanup이 무한 누적되지 않게 신규 프로세스 실행 전에 용량을 확보한다.
     public const int MaximumConcurrentProcesses = 64;
     private static readonly ProcessCleanupBudget Budget = new(MaximumConcurrentProcesses);
+
     public static async Task<ProcessResult> RunAsync(ProcessSpec spec, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(spec);
@@ -39,11 +62,21 @@ public static class ProcessRunner
         TimeSpan limit = spec.Timeout ?? TimeSpan.FromMinutes(5);
         // 예외가 날 수 있는 설정 검사는 child를 시작하기 전에 끝낸다.
         if (limit <= TimeSpan.Zero || limit.TotalMilliseconds > uint.MaxValue - 1)
+        {
             throw new ArgumentOutOfRangeException(nameof(spec), "Timeout must be finite, positive and within the timer range.");
+        }
+
         if (spec.FileName.Contains('\0') || spec.WorkingDirectory.Contains('\0') ||
             spec.Arguments.Any(value => value is null || value.Contains('\0')))
+        {
             throw new ArgumentException("Process path/arguments cannot contain null characters.", nameof(spec));
-        if (!Directory.Exists(spec.WorkingDirectory)) throw new DirectoryNotFoundException(spec.WorkingDirectory);
+        }
+
+        if (!Directory.Exists(spec.WorkingDirectory))
+        {
+            throw new DirectoryNotFoundException(spec.WorkingDirectory);
+        }
+
         using var timeout = new CancellationTokenSource(limit);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         var start = new ProcessStartInfo(spec.FileName)
@@ -58,12 +91,20 @@ public static class ProcessRunner
             StandardOutputEncoding = spec.StandardOutputEncoding ?? new UTF8Encoding(false),
             StandardErrorEncoding = spec.StandardErrorEncoding ?? new UTF8Encoding(false)
         };
-        foreach (string argument in spec.Arguments) start.ArgumentList.Add(argument);
+        foreach (string argument in spec.Arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+
         if (spec.Environment is not null)
         {
             start.Environment.Clear();
-            foreach (var pair in spec.Environment) start.Environment[pair.Key] = pair.Value;
+            foreach (var pair in spec.Environment)
+            {
+                start.Environment[pair.Key] = pair.Value;
+            }
         }
+
         linked.Token.ThrowIfCancellationRequested();
         var process = new Process { StartInfo = start };
         var reservation = Budget.TryReserve();
@@ -72,6 +113,7 @@ public static class ProcessRunner
             process.Dispose();
             throw new InvalidOperationException("Process execution capacity exhausted: 64 running or not-yet-cleaned operations. Retry after cleanup completes.");
         }
+
         Task? cleanupTask = null;
         Task<string> stdout = Task.FromResult("");
         Task<string> stderr = Task.FromResult("");
@@ -82,8 +124,10 @@ public static class ProcessRunner
             process.Start();
             started = true;
             // 양쪽 pipe를 동시에 비운다. parent 종료뿐 아니라 EOF 수신에도 같은 deadline을 적용한다.
-            stdout = process.StandardOutput.ReadToEndAsync(linked.Token);
-            stderr = process.StandardError.ReadToEndAsync(linked.Token);
+            stdout = spec.OnOutputLine is null ? process.StandardOutput.ReadToEndAsync(linked.Token)
+                : PumpLinesAsync(process.StandardOutput, spec.OnOutputLine, linked.Token);
+            stderr = spec.OnErrorLine is null ? process.StandardError.ReadToEndAsync(linked.Token)
+                : PumpLinesAsync(process.StandardError, spec.OnErrorLine, linked.Token);
             if (spec.StandardInput is not null)
             {
                 await process.StandardInput.WriteAsync(spec.StandardInput.AsMemory(), linked.Token);
@@ -92,15 +136,23 @@ public static class ProcessRunner
                 inputClose = Task.Run(process.StandardInput.Close);
                 await inputClose.WaitAsync(linked.Token);
             }
+
             await process.WaitForExitAsync(linked.Token);
             await Task.WhenAll(stdout, stderr).WaitAsync(linked.Token);
-            var result = new ProcessResult(process.ExitCode, stdout.Result, stderr.Result);
-            // 정상적인 EOF 후에도 OS handle 정리가 예상 밖으로 지연될 수 있으므로 deadline을 둔다.
+            var result = new ProcessResult(process.ExitCode, stdout.Result, stderr.Result)
+            {
+                Usage = spec.MeasureUsage ? ProcessUsageReader.Read(process) : null
+            };
+            // child가 끝났고 두 pipe의 EOF까지 읽었으므로 결과는 확정이다. 남은 handle 정리가 늦어도(바쁜
+            // CI 러너에서 3초를 넘긴 적이 있다) 결과를 버리지 않는다 — 정리는 예약을 쥔 채 끝까지 진행하고
+            // (finally의 ReleaseAfter), 끝나지 않은 정리가 쌓이면 다음 실행이 용량 부족으로 거부된다.
             cleanupTask = StartBackgroundCleanup([process.StandardOutput, process.StandardError], process);
-            if (!await CompletesWithinAsync(cleanupTask, TimeSpan.FromSeconds(3)))
-                throw new ProcessCleanupException("Process cleanup incomplete: resource disposal exceeded deadline; cleanup remains pending");
+            _ = await CompletesWithinAsync(cleanupTask, TimeSpan.FromSeconds(3));
             if (cleanupTask.IsFaulted)
+            {
                 throw new ProcessCleanupException("Process cleanup incomplete: resource disposal failed", cleanupTask.Exception!.GetBaseException());
+            }
+
             return result;
         }
         catch (Exception error)
@@ -110,7 +162,10 @@ public static class ProcessRunner
             bool cancelled = cancellationToken.IsCancellationRequested;
             linked.Cancel();
             if (cleanupTask is not null)
+            {
                 throw; // 성공 경로의 cleanup이 실패·시간 초과한 경우 이미 정리 작업을 소유한다.
+            }
+
             if (started)
             {
                 var outcome = await CleanupAsync(process, stdout, stderr, start.RedirectStandardInput, inputClose);
@@ -126,11 +181,20 @@ public static class ProcessRunner
                 }
             }
             else
+            {
                 process.Dispose();
+            }
+
             if (timedOut && !cancelled)
+            {
                 throw new TimeoutException($"Process/pipe deadline expired: {Path.GetFileName(spec.FileName)}", error);
+            }
+
             if (cancelled)
+            {
                 throw new OperationCanceledException("Process execution cancelled.", error, cancellationToken);
+            }
+
             throw;
         }
         finally
@@ -140,31 +204,83 @@ public static class ProcessRunner
         }
     }
 
+    // stream을 줄마다 읽어 콜백에 넘긴다(EOF까지). 결과 문자열은 빈 값이다(ProcessSpec.OnOutputLine). 콜백이 던지면 남은 줄을 읽어 버리고
+    // EOF 뒤 그 예외를 다시 던진다.
+    private static async Task<string> PumpLinesAsync(StreamReader reader, Action<string> onLine, CancellationToken cancellationToken)
+    {
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (failure is not null)
+            {
+                continue;
+            }
+
+            try
+            {
+                onLine(line);
+            }
+            catch (Exception error)
+            {
+                failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+            }
+        }
+
+        failure?.Throw();
+        return "";
+    }
+
     // 완료되지 않는 Dispose가 caller를 묶지 못하도록 전용 worker로 이전한다.
     // process는 모든 stream Dispose 작업이 끝난 뒤 정리한다. 각 worker는 백그라운드이므로
     // 프로세스가 종료한 후에도 상속 파이프를 붙잡는 자식은 별도 OS 격리 계층의 책임이다.
     internal static Task StartBackgroundCleanup(IReadOnlyList<IDisposable> resources, IDisposable owner, Task? termination = null)
     {
-        var streams = resources.Select(resource => Task.Run(resource.Dispose)).ToArray();
+        // Dispose는 OS read 완료를 동기적으로 기다릴 수 있으므로 스레드 풀이 아닌 전용 스레드에서 한다
+        // (병렬 compile로 스레드 풀이 밀리면 정리 시작 자체가 늦어진다).
+        var streams = resources.Select(resource => Task.Factory.StartNew(resource.Dispose, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
         return FinishAsync();
 
         async Task FinishAsync()
         {
-            try { await Task.WhenAll(streams); }
+            try
+            {
+                await Task.WhenAll(streams);
+            }
             finally
             {
                 // 종료 작업이 아직 Process 객체를 사용하는 동안 owner를 파괴하지 않는다.
-                try { if (termination is not null) await termination; }
-                finally { await Task.Run(owner.Dispose); }
+                try
+                {
+                    if (termination is not null)
+                    {
+                        await termination;
+                    }
+                }
+                finally
+                {
+                    await Task.Factory.StartNew(owner.Dispose, CancellationToken.None, TaskCreationOptions.LongRunning,
+                        TaskScheduler.Default);
+                }
             }
         }
     }
 
     internal static async Task<bool> CompletesWithinAsync(Task task, TimeSpan timeout)
     {
-        try { await task.WaitAsync(timeout); return true; }
-        catch (TimeoutException) { return false; }
-        catch (Exception) when (task.IsFaulted) { return true; }
+        try
+        {
+            await task.WaitAsync(timeout);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        catch (Exception) when (task.IsFaulted)
+        {
+            return true;
+        }
     }
 
     private sealed record CleanupOutcome(string Details, Task Completion);
@@ -176,32 +292,96 @@ public static class ProcessRunner
         // 동기 호출하지 않는다. 제한 시간을 넘기면 정리 대기 중임을 명시하고 호출에서 복귀한다.
         Task termination = Task.Run(async () =>
         {
-            if (!process.HasExited) process.Kill(entireProcessTree: true);
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+
             await process.WaitForExitAsync();
         });
         if (!await CompletesWithinAsync(termination, TimeSpan.FromSeconds(3)))
+        {
             failures.Add("native termination exceeded deadline; background cleanup remains pending");
+        }
         else if (termination.IsFaulted)
+        {
             failures.Add("native termination: " + termination.Exception!.GetBaseException().Message);
+        }
         // 이미 종료한 parent의 분리된 descendants를 OS job/process-group 없이 모두 찾는다고 주장하지
         // 않는다. 남은 pipe는 닫고 bounded 복귀한다. 완전한 subtree 격리는 별도 Host 기능이다.
         // StreamReader.Dispose는 진행 중인 OS read를 동기적으로 기다릴 수 있다. 호출자 스레드에서
         // 직접 실행하지 않는다. 실제 Dispose 완료 전에는 Process도 파괴하지 않으며, 무기한 대기를
         // 호출자에게 성공으로 숨기지 않고 별도 실패로 보고한다.
         var resources = new List<IDisposable>();
-        if (hasInput && inputClose is null) resources.Add(process.StandardInput);
+        if (hasInput && inputClose is null)
+        {
+            resources.Add(process.StandardInput);
+        }
+
         resources.Add(process.StandardOutput);
         resources.Add(process.StandardError);
         Task prerequisites = inputClose is null ? termination : Task.WhenAll(termination, inputClose);
         Task cleanup = StartBackgroundCleanup(resources, process, prerequisites);
         if (!await CompletesWithinAsync(cleanup, TimeSpan.FromSeconds(3)))
+        {
             failures.Add("pipe closure exceeded deadline; background cleanup remains pending");
+        }
         else if (cleanup.IsFaulted)
+        {
             failures.Add("resource disposal: " + cleanup.Exception!.GetBaseException().Message);
+        }
         // timeout 이후에도 나중에 fault한 pipe task의 예외는 관찰한다.
         foreach (Task task in new Task[] { stdout, stderr, termination, prerequisites, cleanup })
+        {
             _ = task.ContinueWith(completed => { _ = completed.Exception; }, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+
         return new CleanupOutcome(string.Join("; ", failures), cleanup);
     }
+}
+
+// 끝난 프로세스의 자원 사용량을 읽는다. Windows는 종료한 프로세스도 handle이 살아 있는 동안 CPU 시간과 메모리 계수를 준다. 다른
+// 호스트는 종료 뒤에 읽을 수 있는 프로세스별 값이 없어 null을 돌려준다(시간에 맞춰 표본을 뜨는 방식은 쓰지 않는다).
+internal static class ProcessUsageReader
+{
+    public static ProcessUsage? Read(Process process)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+
+        try
+        {
+            TimeSpan cpu = process.TotalProcessorTime;
+            return GetProcessMemoryInfo(process.SafeHandle, out MemoryCounters counters, (uint)Marshal.SizeOf<MemoryCounters>())
+                ? new(cpu, checked((long)counters.PeakWorkingSetSize), checked((long)counters.PeakPagefileUsage))
+                : null;
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    // PROCESS_MEMORY_COUNTERS(psapi.h)다. 필드 순서와 크기가 OS 구조체와 같아야 한다.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryCounters
+    {
+        public uint Size;
+        public uint PageFaultCount;
+        public nuint PeakWorkingSetSize;
+        public nuint WorkingSetSize;
+        public nuint QuotaPeakPagedPoolUsage;
+        public nuint QuotaPagedPoolUsage;
+        public nuint QuotaPeakNonPagedPoolUsage;
+        public nuint QuotaNonPagedPoolUsage;
+        public nuint PagefileUsage;
+        public nuint PeakPagefileUsage;
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "K32GetProcessMemoryInfo", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessMemoryInfo(SafeProcessHandle process, out MemoryCounters counters, uint size);
 }

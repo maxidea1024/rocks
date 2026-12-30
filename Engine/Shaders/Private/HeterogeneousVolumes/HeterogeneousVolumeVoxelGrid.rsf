@@ -1,0 +1,213 @@
+// 이종 볼륨 voxel 격자 만들기 CS다(엔진 셰이더 타입 HeterogeneousVolumeVoxelGridVoxelSizeCompute·…AllocateCompute·
+// …RasterTilesCompute·…IndirectArgsCompute — Docs/Design/Renderer 47.5f절 HV7b1, UE
+// HeterogeneousVolumesVoxelGridPipeline.usf TopLevelGridCalculateVoxelSize·AllocateBottomLevelGrid·GenerateRasterTiles·
+// SetRasterizeBottomLevelGridIndirectArgs). 래스터는 머티리얼 CS(HeterogeneousVolumeSingleScattering.rsf
+// HeterogeneousVolumeVoxelGridRasterizeCompute), 격자 광원/카메라 맵은 HeterogeneousVolumeVoxelGridShadow.rsf, majorant는
+// HeterogeneousVolumeVoxelGridMajorant.rsf다(파라미터 묶음마다 원문 하나). CPU 참조는
+// Renderer/HeterogeneousVolumeVoxelGrid.h BuildHeterogeneousVolumeGridReference다.
+//
+// 만들기 상수 HeterogeneousVolumeVoxelGridRoot(C++ HeterogeneousVolumeVoxelGridConstants)는 격자 공간(world − 격자 원점)이다:
+//   - gridMin = (격자 min, 0), gridSize = (2E, 0), gridTop = (R_top, N),
+//   - gridCounts = (view 수, 볼륨 수, bottom 해상도, indirection 0/1),
+//   - gridRates = (frustum 안 rate, 밖 rate, 안 최소 voxel, 밖 최소 voxel),
+//   - gridLimits = (indirection 원소 수, raster tile 상한, 장치 dispatch 축 상한 x, y)다.
+// 테이블은 view마다 float4 일곱(평면 다섯 (n, d) — 밖이 양수, (카메라, 픽셀 폭 p), (앞 방향, 0))과 그 뒤 볼륨마다 둘
+// ((world box min, 볼륨 최소 voxel), (world box max, 0))이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeVoxelGridParameters.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeVoxelGridConstants.rsh"
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridSampling.rsh"
+
+// 만들기 CS 묶음 한 변(UE THREADGROUP_SIZE_3D 4 — C++ HeterogeneousVolumeVoxelGridGroupSize)이다.
+#define HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE 4
+// 테이블 view·볼륨 float4 수(C++ HeterogeneousVolumeVoxelGridViewFloat4Count·VolumeFloat4Count)다.
+#define HETEROGENEOUS_VOLUME_GRID_VIEW_FLOAT4S 7u
+#define HETEROGENEOUS_VOLUME_GRID_VOLUME_FLOAT4S 2u
+// 간접 인자를 감는 폭(UE GetGroupCountWrapped WrappedGroupStride)이다.
+#define HETEROGENEOUS_VOLUME_GRID_DISPATCH_WRAP 128u
+
+// 이 스레드의 top 칸 box다(격자 밖이면 거짓).
+bool HeterogeneousVolumeGridBuildCell(uint3 cell, out uint linearIndex, out float3 low, out float3 high) {
+    const uint3 resolution = HeterogeneousVolumeVoxelGridRoot.gridTop.xyz;
+    linearIndex = HeterogeneousVolumeGridLinearIndex(cell, resolution);
+    HeterogeneousVolumeGridCellBounds(cell, HeterogeneousVolumeVoxelGridRoot.gridMin.xyz,
+                                      HeterogeneousVolumeVoxelGridRoot.gridSize.xyz, resolution, low, high);
+    return all(cell < resolution);
+}
+
+// box(중심·반 크기)가 평면 다섯 안쪽과 겹치는가다(UE BoxIntersectsFrustum — 투영 반 크기보다 멀면 밖).
+bool HeterogeneousVolumeGridBoxInFrustum(uint viewBase, float3 center, float3 extent) {
+    [unroll] for (uint plane = 0u; plane < 5u; ++plane) {
+        const float4 p = heterogeneousVolumeGridTable[viewBase + plane];
+        if (dot(center, p.xyz) + p.w > dot(extent, abs(p.xyz))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// voxel 크기다(UE TopLevelGridCalculateVoxelSize): 칸마다 view·볼륨 차례로 칸 box가 볼륨 box와 겹치면(닫힌 비교) 크기 =
+// 밖 최소·rate = 밖 rate, 칸이 view frustum과 겹치면 크기 = max(볼륨 최소, 안 최소)·rate = 안 rate, 크기 = max(rate ×
+// max(앞 방향 깊이 − |칸 반 크기|, 0) × p, 크기), 칸에 값이 있으면 min이고 float 비트로 쓴다. UE는 view·볼륨마다
+// dispatch하고 Rocks는 한 dispatch가 테이블을 같은 차례로 돈다(47.5f절 결정 — 결과가 같다).
+[numthreads(HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE)]
+void HeterogeneousVolumeVoxelGridVoxelSizeCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    uint linearIndex;
+    float3 low;
+    float3 high;
+    if (!HeterogeneousVolumeGridBuildCell(dispatchThread, linearIndex, low, high)) {
+        return;
+    }
+
+    const float3 center = (low + high) * 0.5;
+    const float3 extent = (high - low) * 0.5;
+    const uint4 counts = HeterogeneousVolumeVoxelGridRoot.gridCounts;
+    const float4 rates = HeterogeneousVolumeVoxelGridRoot.gridRates;
+    const uint volumeBase = counts.x * HETEROGENEOUS_VOLUME_GRID_VIEW_FLOAT4S;
+    uint value = heterogeneousVolumeGridTop[linearIndex];
+    [loop] for (uint view = 0u; view < counts.x; ++view) {
+        const uint viewBase = view * HETEROGENEOUS_VOLUME_GRID_VIEW_FLOAT4S;
+        const float4 camera = heterogeneousVolumeGridTable[viewBase + 5u];
+        const float3 forward = heterogeneousVolumeGridTable[viewBase + 6u].xyz;
+        const bool inFrustum = HeterogeneousVolumeGridBoxInFrustum(viewBase, center, extent);
+        [loop] for (uint volume = 0u; volume < counts.y; ++volume) {
+            const uint at = volumeBase + volume * HETEROGENEOUS_VOLUME_GRID_VOLUME_FLOAT4S;
+            const float4 volumeMin = heterogeneousVolumeGridTable[at];
+            const float3 volumeMax = heterogeneousVolumeGridTable[at + 1u].xyz;
+            if (any(volumeMin.xyz > high) || any(low > volumeMax)) {
+                continue;
+            }
+
+            float size = rates.w;
+            float rate = rates.y;
+            if (inFrustum) {
+                size = max(volumeMin.w, rates.z);
+                rate = rates.x;
+            }
+
+            const float distance = max(dot(center - camera.xyz, forward) - length(extent), 0.0);
+            size = max(distance * camera.w * rate, size);
+            if (HeterogeneousVolumeGridCellAllocated(value)) {
+                size = min(size, asfloat(value));
+            }
+
+            value = asuint(size);
+        }
+    }
+
+    heterogeneousVolumeGridTop[linearIndex] = value;
+}
+
+// UE NextPowerOfTwo(int3) — 0 이하는 0이다.
+uint HeterogeneousVolumeGridNextPowerOfTwo(int value) {
+    if (value <= 0) {
+        return 0u;
+    }
+
+    uint bits = uint(value) - 1u;
+    bits |= bits >> 1u;
+    bits |= bits >> 2u;
+    bits |= bits >> 4u;
+    bits |= bits >> 8u;
+    bits |= bits >> 16u;
+    return bits + 1u;
+}
+
+// 할당이다(UE AllocateBottomLevelGrid): 값이 있는 칸에서 r = NextPowerOfTwo(ceil(칸 크기 ÷ voxel 크기)) 축마다,
+// indirection이면 r_i = max축(clamp(r ÷ bottom 해상도(정수 나눗셈 — UE int3 나눗셈), 1, 4))만큼 indirection 할당자에서 받아
+// (시작, r_i)를 쓰고 넘치면 할당자 = 상한·(빈 칸, 0)이다. indirection이 꺼졌으면 (빈 번호, max축(clamp(r, 1, bottom
+// 해상도)))다.
+[numthreads(HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE)]
+void HeterogeneousVolumeVoxelGridAllocateCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    uint linearIndex;
+    float3 low;
+    float3 high;
+    if (!HeterogeneousVolumeGridBuildCell(dispatchThread, linearIndex, low, high)) {
+        return;
+    }
+
+    const uint value = heterogeneousVolumeGridTop[linearIndex];
+    if (!HeterogeneousVolumeGridCellAllocated(value)) {
+        return;
+    }
+
+    const float size = asfloat(value);
+    const int3 cells = int3(ceil((high - low) / size));
+    const int3 resolution = int3(HeterogeneousVolumeGridNextPowerOfTwo(cells.x),
+                                 HeterogeneousVolumeGridNextPowerOfTwo(cells.y),
+                                 HeterogeneousVolumeGridNextPowerOfTwo(cells.z));
+    const uint4 counts = HeterogeneousVolumeVoxelGridRoot.gridCounts;
+    const int bottomResolution = int(counts.z);
+    if (counts.w != 0u) {
+        const int3 indirection3 = clamp(resolution / bottomResolution, 1, 4);
+        const uint indirection = uint(max(indirection3.x, max(indirection3.y, indirection3.z)));
+        const uint count = indirection * indirection * indirection;
+        const uint capacity = HeterogeneousVolumeVoxelGridRoot.gridLimits.x;
+        uint start;
+        InterlockedAdd(heterogeneousVolumeGridIndirectionAllocator[0], count, start);
+        if (start + count > capacity) {
+            uint previous;
+            InterlockedExchange(heterogeneousVolumeGridIndirectionAllocator[0], capacity, previous);
+            heterogeneousVolumeGridTop[linearIndex] = HeterogeneousVolumeGridPackCell(HETEROGENEOUS_VOLUME_GRID_EMPTY_INDEX, 0u);
+        } else {
+            heterogeneousVolumeGridTop[linearIndex] = HeterogeneousVolumeGridPackCell(start, indirection);
+        }
+    } else {
+        const int3 bottom3 = clamp(resolution, 1, bottomResolution);
+        const uint bottom = uint(max(bottom3.x, max(bottom3.y, bottom3.z)));
+        heterogeneousVolumeGridTop[linearIndex] = HeterogeneousVolumeGridPackCell(HETEROGENEOUS_VOLUME_GRID_EMPTY_INDEX, bottom);
+    }
+}
+
+// raster tile이다(UE GenerateRasterTiles): 해상도 ≠ 0인 칸마다 tile 수(indirection이면 r_i³, 아니면 1)를 tile 할당자에서
+// 받아 (칸 번호, 칸 안 번호)를 쓰고, 넘치면 할당자 = 상한이다.
+[numthreads(HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE)]
+void HeterogeneousVolumeVoxelGridRasterTilesCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    uint linearIndex;
+    float3 low;
+    float3 high;
+    if (!HeterogeneousVolumeGridBuildCell(dispatchThread, linearIndex, low, high)) {
+        return;
+    }
+
+    const uint resolution = HeterogeneousVolumeGridCellResolution(heterogeneousVolumeGridTop[linearIndex]);
+    if (resolution == 0u) {
+        return;
+    }
+
+    const uint count = HeterogeneousVolumeVoxelGridRoot.gridCounts.w != 0u ? resolution * resolution * resolution : 1u;
+    const uint capacity = HeterogeneousVolumeVoxelGridRoot.gridLimits.y;
+    uint offset;
+    InterlockedAdd(heterogeneousVolumeGridRasterTileAllocator[0], count, offset);
+    if (offset + count <= capacity) {
+        for (uint index = 0u; index < count; ++index) {
+            heterogeneousVolumeGridRasterTiles[2u * (offset + index)] = linearIndex;
+            heterogeneousVolumeGridRasterTiles[2u * (offset + index) + 1u] = index;
+        }
+    } else {
+        uint previous;
+        InterlockedExchange(heterogeneousVolumeGridRasterTileAllocator[0], capacity, previous);
+    }
+}
+
+// 래스터 간접 인자다(UE SetRasterizeBottomLevelGridIndirectArgs·GetGroupCountWrapped): (tile 수, 1, 1)에서 x가 장치 축
+// 상한을 넘으면 y = ⌈x ÷ 128⌉·x = 128, y도 같다.
+[numthreads(1, 1, 1)]
+void HeterogeneousVolumeVoxelGridIndirectArgsCompute() {
+    const uint4 limits = HeterogeneousVolumeVoxelGridRoot.gridLimits;
+    uint3 groups = uint3(heterogeneousVolumeGridRasterTileAllocator[0], 1u, 1u);
+    if (groups.x > limits.z) {
+        groups.y = (groups.x + HETEROGENEOUS_VOLUME_GRID_DISPATCH_WRAP - 1u) / HETEROGENEOUS_VOLUME_GRID_DISPATCH_WRAP;
+        groups.x = HETEROGENEOUS_VOLUME_GRID_DISPATCH_WRAP;
+    }
+
+    if (groups.y > limits.w) {
+        groups.z = (groups.y + HETEROGENEOUS_VOLUME_GRID_DISPATCH_WRAP - 1u) / HETEROGENEOUS_VOLUME_GRID_DISPATCH_WRAP;
+        groups.y = HETEROGENEOUS_VOLUME_GRID_DISPATCH_WRAP;
+    }
+
+    heterogeneousVolumeGridIndirectArgs[0] = groups.x;
+    heterogeneousVolumeGridIndirectArgs[1] = groups.y;
+    heterogeneousVolumeGridIndirectArgs[2] = groups.z;
+}

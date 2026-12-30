@@ -1,0 +1,216 @@
+// UiDemo gallery UI material (Docs/Design/UiToolkit 41.15 b7a): a progress bar filled up to the Progress parameter with FillColor, Translucent.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "UserInterface",
+    "traits.blendMode": "Translucent"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0b70-0002-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0b70-0002-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0b70-0002-00000000000a",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0002-00000000000b",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0002-00000000000c",
+            "type": "Material.ScalarParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ScalarParameterProperties",
+              "value": {
+                "parameterName": "Progress",
+                "parameterId": "0b70a002-0000-4000-8000-000000000001",
+                "defaultValue": 0.5
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0002-00000000000d",
+            "type": "Material.VectorParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "VectorParameterProperties",
+              "value": {
+                "parameterName": "FillColor",
+                "parameterId": "0b70a002-0000-4000-8000-000000000002",
+                "defaultValue": {
+                  "r": 0.2,
+                  "g": 0.75,
+                  "b": 0.35,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0002-00000000000e",
+            "type": "Material.Step",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0002-00000000000f",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.12,
+                  "g": 0.12,
+                  "b": 0.14,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0002-000000000010",
+            "type": "Material.LinearInterpolate",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0002-000000000011",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0002-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0002-000000000002",
+            "type": "Material.SurfaceUserInterface",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0b70-0002-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0002-00000000000b",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0002-00000000000b",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0002-00000000000e",
+              "Y"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0002-00000000000c",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0002-00000000000e",
+              "X"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0002-00000000000f",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0002-000000000010",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0002-00000000000d",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-0b70-0002-000000000010",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0002-00000000000e",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0002-000000000010",
+              "Alpha"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0002-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0002-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0002-000000000010",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0002-000000000002",
+              "Color"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0002-000000000011",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0002-000000000002",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

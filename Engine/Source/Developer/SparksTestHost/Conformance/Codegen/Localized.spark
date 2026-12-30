@@ -1,0 +1,7 @@
+fn Texts(count: int, ratio: float, small: uint8, name: string, who: Text): Text {
+    let plain = Loc("Hud.Title", "Title", Note: "Window title.", MaxChars: 16);
+    let hp = Loc("Hud.Hp", "HP {Current}/{Max} {Ratio} {Name} {Who}", Current: count, Max: small,
+                 Ratio: ratio, Name: name, Who: who);
+    _ = plain;
+    return hp;
+}

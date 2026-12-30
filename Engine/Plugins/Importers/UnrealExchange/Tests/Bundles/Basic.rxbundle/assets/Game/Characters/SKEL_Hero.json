@@ -1,0 +1,17 @@
+{
+  "objectPath": "/Game/Characters/SKEL_Hero.SKEL_Hero",
+  "class": "Skeleton",
+  "ueClass": "/Script/Engine.Skeleton",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {},
+  "data": {
+    "boneNames": {
+      "blob": "24230db53154dec9c3e93ae5132556629c7046a7f67d1102402390cb853b715e",
+      "bytes": 18,
+      "layout": "names",
+      "components": 1,
+      "count": 2
+    }
+  }
+}

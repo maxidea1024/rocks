@@ -1,9 +1,12 @@
-#include "ReflectionFixture.generated.h"
+#include <Base/TypeTraits.h>
+#include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ObjectSerialization/ObjectGraph.h>
 
 using namespace rocks;
+namespace read_only_review_tests_file {
+
 using reflection_fixture::AbstractBase;
 using reflection_fixture::PropertyNode;
 
@@ -48,7 +51,7 @@ TEST(RegisteredReadOnlyPolicyRejectsWritableCallbackWithoutChangingStagedWrites)
         ConstructionContext construction(objects, objects.OwnerAccess());
         auto staged = construction.Create<PropertyNode>(schema.id);
         REQUIRE(staged);
-        REQUIRE(cache->writeStaged(construction, staged.Value(), input));
+        REQUIRE(cache->WriteStaged(construction, staged.Value(), input));
         auto root = construction.Commit();
         REQUIRE(root);
         input.signedInteger = 999;
@@ -69,7 +72,7 @@ TEST(RegisteredReadOnlyPolicyRejectsWritableCallbackWithoutChangingStagedWrites)
                   .Error() == ErrorCode::WrongContext);
         input.kind = ValueKind::Int32;
         FieldValue output(allocator);
-        REQUIRE(cache->read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
+        REQUIRE(cache->Read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
         CHECK(output.signedInteger == 123);
         CHECK(cache->write(objects, objects.OwnerAccess(), {}, input).Error() ==
               ErrorCode::StaleHandle);
@@ -103,6 +106,9 @@ TEST(RegisteredFieldWriteUsesActualObjectSchemaAcrossRegistriesAndAliases) {
         // 같은 C++ native 타입을 같은 레지스트리에 별도 ID로도 등록한다.
         const TypeId aliasId{0xad10000000000000ull, 0x99};
         readonlySchema.id = aliasId;
+        // 별칭 스키마는 타입 도구 이름을 두지 않는다(원본과 같은 이름은 AlreadyExists — 리플렉션
+        // B9d2).
+        readonlySchema.toolName = {};
         REQUIRE(first.Register(readonlySchema, GeneratedType<PropertyNode>::Ops()));
         // 수동으로 구성된 다른 schema의 필드 누락·표현 불일치도 호출 전에 거부한다.
         const TypeId missingId{0xad10000000000000ull, 0x9a};
@@ -118,7 +124,7 @@ TEST(RegisteredFieldWriteUsesActualObjectSchemaAcrossRegistriesAndAliases) {
             missingOps[index] = alteredOps.fields[index];
             if (missingFields[index].id == cacheId) {
                 missingFields[index].id = renamedField;
-                kindFields[index].valueKind = ValueKind::UInt32;
+                kindFields[index].value.kind = ValueKind::UInt32;
             }
             if (missingOps[index].fieldId == cacheId) {
                 missingOps[index].fieldId = renamedField;
@@ -126,11 +132,13 @@ TEST(RegisteredFieldWriteUsesActualObjectSchemaAcrossRegistriesAndAliases) {
         }
         auto missingSchema = writableSchema;
         missingSchema.id = missingId;
+        missingSchema.toolName = {};
         missingSchema.fields = missingFields;
         alteredOps.fields = missingOps;
         REQUIRE(first.Register(missingSchema, Move(alteredOps)));
         auto kindSchema = writableSchema;
         kindSchema.id = kindId;
+        kindSchema.toolName = {};
         kindSchema.fields = kindFields;
         REQUIRE(first.Register(kindSchema, GeneratedType<PropertyNode>::Ops()));
         ObjectRegistry firstObjects(allocator, first, {715, 1});
@@ -178,17 +186,17 @@ TEST(RegisteredFieldWriteUsesActualObjectSchemaAcrossRegistriesAndAliases) {
         CHECK(source->write(firstObjects, firstObjects.OwnerAccess(), kind.Value().Handle(), value)
                   .Error() == ErrorCode::TypeMismatch);
         FieldValue output(allocator);
-        REQUIRE(source->read(secondObjects, secondObjects.OwnerAccess(), foreign.Value().Handle(),
+        REQUIRE(source->Read(secondObjects, secondObjects.OwnerAccess(), foreign.Value().Handle(),
                              output));
         CHECK(output.signedInteger == 73);
         REQUIRE(
-            source->read(firstObjects, firstObjects.OwnerAccess(), alias.Value().Handle(), output));
+            source->Read(firstObjects, firstObjects.OwnerAccess(), alias.Value().Handle(), output));
         CHECK(output.signedInteger == 73);
-        REQUIRE(source->read(firstObjects, firstObjects.OwnerAccess(), missing.Value().Handle(),
+        REQUIRE(source->Read(firstObjects, firstObjects.OwnerAccess(), missing.Value().Handle(),
                              output));
         CHECK(output.signedInteger == 73);
         REQUIRE(
-            source->read(firstObjects, firstObjects.OwnerAccess(), kind.Value().Handle(), output));
+            source->Read(firstObjects, firstObjects.OwnerAccess(), kind.Value().Handle(), output));
         CHECK(output.signedInteger == 73);
         value.kind = ValueKind::Bool;
         CHECK(
@@ -233,12 +241,12 @@ TEST(FieldWriteOperationAcceptsCapturelessNoexceptLambdaAggregate) {
             }
         };
 
-        static_assert(!__is_constructible(FieldWriteOperation, MayThrowConversion));
-        static_assert(__is_constructible(FieldWriteOperation, decltype(nullptr)));
-        static_assert(__is_constructible(FieldWriteOperation, FieldWriteOperation::Callback));
-        static_assert(__is_constructible(FieldWriteOperation, decltype(valid)));
-        static_assert(!__is_constructible(FieldWriteOperation, decltype(throwing)));
-        static_assert(!__is_constructible(FieldWriteOperation, decltype(closure)));
+        static_assert(!IsConstructibleV<FieldWriteOperation, MayThrowConversion>);
+        static_assert(IsConstructibleV<FieldWriteOperation, decltype(nullptr)>);
+        static_assert(IsConstructibleV<FieldWriteOperation, FieldWriteOperation::Callback>);
+        static_assert(IsConstructibleV<FieldWriteOperation, decltype(valid)>);
+        static_assert(!IsConstructibleV<FieldWriteOperation, decltype(throwing)>);
+        static_assert(!IsConstructibleV<FieldWriteOperation, decltype(closure)>);
         // 명시적인 unary + 없이 기존의 수동 함수표 aggregate 선언을 사용할 수 있어야 한다.
         FieldWriteOperation nullWrite(nullptr);
         CHECK(!nullWrite);
@@ -251,3 +259,4 @@ TEST(FieldWriteOperationAcceptsCapturelessNoexceptLambdaAggregate) {
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+} // namespace read_only_review_tests_file

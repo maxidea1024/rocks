@@ -1,0 +1,10 @@
+IESNA:LM-63-2002
+[TEST] Rocks renderer self-test profile (scene P)
+[LUMINAIRE] axial rings
+TILT=NONE
+1 -1 1 13 1 1 2 0 0 0
+1 1 100
+0 15 30 45 60 75 90 105 120 135 150 165 180
+0
+1000 950 250 900 150 700 600 100 500 60 300 40 20
+END

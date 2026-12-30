@@ -1,0 +1,149 @@
+open class Worker : ScriptableComponent {
+    var Peer: Worker? = null;
+    var Count = 0;
+
+    async fn Later() {
+        await NextTick();
+        Count += 1;
+    }
+
+    async fn Step(n: int) {
+        await NextTick();
+        Count += n;
+    }
+
+    async fn Value(): int {
+        await NextTick();
+        return Count;
+    }
+
+    open async fn Virtual() {
+        await NextTick();
+    }
+
+    fn Sync() {
+        Count += 1;
+    }
+
+    fn Good() {
+        Launch(Later());
+        Launch(Step(2));
+        Launch((Later()));
+    }
+
+    async fn GoodAsync() {
+        Launch(Later());
+        await NextTick();
+    }
+
+    on Start() {
+        Launch(Later());
+    }
+
+    on Tick() {
+        Launch(Step(1));
+    }
+
+    fn Bad() {
+        if (let other = Peer) {
+            Launch(other.Later());
+        }
+
+        Launch(Value());
+        Launch(Delay(1.0, Clock.Game));
+        Launch(All(Later()));
+        Launch(Sync());
+        Launch(Virtual());
+        Launch(Later(), Later());
+        Launch(Count);
+    }
+
+    on Awake() {
+        Launch(Later());
+    }
+
+    on Destroy() {
+        Launch(Later());
+    }
+}
+
+class Derived : Worker {
+    fn Inherited() {
+        Launch(Later());
+    }
+}
+
+fn Top() {
+    Launch(Top());
+}
+
+struct Box {
+    var N: int = 0;
+
+    fn Go() {
+        Launch(Go());
+    }
+}
+
+class Child : Worker {
+    override async fn Virtual() {
+        Launch(base.Virtual());
+        Launch(Virtual());
+    }
+
+    on Peer.Count.Changed() {
+        Launch(Later());
+    }
+
+    on Enable() {
+        Launch(Later());
+    }
+
+    on Disable() {
+        Launch(Later());
+    }
+
+    on Validate() {
+        Launch(Later());
+    }
+
+    @pure fn Pure() {
+        Launch(Later());
+    }
+
+    @worker fn Work() {
+        Launch(Later());
+    }
+
+    @deterministic fn Fixed() {
+        Launch(Later());
+    }
+
+    fn More() {
+        Launch();
+        let x = Launch(Later());
+        _ = x;
+    }
+}
+
+class Other : Worker {
+    override async fn Virtual() {
+        Launch(Later());
+        await NextTick();
+    }
+}
+
+class Meter : Gauge {
+    async fn Later() {
+        await NextTick();
+    }
+
+    override fn Reading(): float32 {
+        return 1.0;
+    }
+
+    override fn Label(): string {
+        Launch(Later());
+        return "";
+    }
+}

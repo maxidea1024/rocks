@@ -1,0 +1,258 @@
+// MakeQuaternionFrom3BasisVectors: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id bf2b1c4a-620f-41a5-be81-bf62fb32c916.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "1c3bd3e6-7a79-46b1-b387-12455403da91",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "description": "Makes the quaternion of the rotation whose X, Y and Z axes are the three given vectors.",
+      "moduleUsageMask": 249,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "6feced3b-af91-4dbc-be73-bba92b552eff",
+    "graphs": [
+      {
+        "id": "6feced3b-af91-4dbc-be73-bba92b552eff",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "77a63ce2-ded9-4ebc-9099-e95ce3bd673c",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "X Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "e3287eab-53b2-4bef-bfb8-768c1a15a407",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Y Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "efcb71c8-727a-45ab-9dba-a95aadbac9ec",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Z Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "34f42f0d-46aa-470a-a5c0-2fa4bc148532",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "Matrix = float4x4(XVector, 0.0f, YVector, 0.0f, ZVector, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f);",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "XVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "YVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "ZVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Matrix",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "15763f4f-ba34-4b2f-8180-f59050ff9167",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "MatrixToQuaternion",
+                "script": "defbc49f-aa20-4d61-9553-0089cf914c71",
+                "scriptVersion": "2abbcdd9-0205-457c-a2f3-d815b140699a",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "NewInput",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "f83a86dd-b6dd-4d8e-afae-36d3a6b87ae6",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "77a63ce2-ded9-4ebc-9099-e95ce3bd673c",
+              "Output"
+            ],
+            "to": [
+              "34f42f0d-46aa-470a-a5c0-2fa4bc148532",
+              "XVector"
+            ]
+          },
+          {
+            "from": [
+              "e3287eab-53b2-4bef-bfb8-768c1a15a407",
+              "Output"
+            ],
+            "to": [
+              "34f42f0d-46aa-470a-a5c0-2fa4bc148532",
+              "YVector"
+            ]
+          },
+          {
+            "from": [
+              "efcb71c8-727a-45ab-9dba-a95aadbac9ec",
+              "Output"
+            ],
+            "to": [
+              "34f42f0d-46aa-470a-a5c0-2fa4bc148532",
+              "ZVector"
+            ]
+          },
+          {
+            "from": [
+              "34f42f0d-46aa-470a-a5c0-2fa4bc148532",
+              "Matrix"
+            ],
+            "to": [
+              "15763f4f-ba34-4b2f-8180-f59050ff9167",
+              "NewInput"
+            ]
+          },
+          {
+            "from": [
+              "15763f4f-ba34-4b2f-8180-f59050ff9167",
+              "Quat"
+            ],
+            "to": [
+              "f83a86dd-b6dd-4d8e-afae-36d3a6b87ae6",
+              "Quat"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

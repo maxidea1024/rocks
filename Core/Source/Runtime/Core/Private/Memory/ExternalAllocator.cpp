@@ -9,7 +9,7 @@ namespace rocks {
 namespace {
 
 // 덧셈이나 서로 다른 포인터의 대소 비교 없이 요청된 저장 범위의 겹침을 확인한다.
-bool Overlaps(uptr left, usize leftSize, uptr right, usize rightSize) noexcept {
+bool ExternalAllocatorOverlaps(uptr left, usize leftSize, uptr right, usize rightSize) noexcept {
     return left <= right ? right - left < leftSize : left - right < rightSize;
 }
 
@@ -25,23 +25,23 @@ struct ExternalAllocator::Record {
 // backend가 A -> B -> A 순서로 돌아와도 같은 인스턴스의 재진입을 진단한다.
 struct ExternalAllocator::EntryScope {
     explicit EntryScope(const ExternalAllocator* owner) noexcept : owner(owner) {
-        for (EntryScope* item = activeEntry_; item != nullptr; item = item->previous) {
+        for (EntryScope* item = ActiveEntry(); item != nullptr; item = item->previous) {
             if (item->owner == owner) {
                 return;
             }
         }
 
-        previous = activeEntry_;
-        activeEntry_ = this;
+        previous = ActiveEntry();
+        ActiveEntry() = this;
         entered = true;
     }
 
     ~EntryScope() noexcept {
         if (entered) {
-            if (activeEntry_ != this) {
+            if (ActiveEntry() != this) {
                 platform::Fatal("ExternalAllocator entry stack corrupted");
             }
-            activeEntry_ = previous;
+            ActiveEntry() = previous;
         }
     }
 
@@ -67,7 +67,10 @@ struct ExternalAllocator::FlightScope {
     ExternalAllocator& owner;
 };
 
-thread_local ExternalAllocator::EntryScope* ExternalAllocator::activeEntry_ = nullptr;
+ExternalAllocator::EntryScope*& ExternalAllocator::ActiveEntry() noexcept {
+    static thread_local constinit EntryScope* active = nullptr;
+    return active;
+}
 
 ExternalAllocator::ExternalAllocator(ExternalAllocatorBackend backend,
                                      Allocator* metadataAllocator) noexcept
@@ -99,7 +102,7 @@ bool ExternalAllocator::IsAvailable() const noexcept {
 
 Result<void> ExternalAllocator::BeginFlight() noexcept {
     platform::LockGuard lock(gate_);
-    if (inFlight_ == static_cast<uint64>(-1)) {
+    if (inFlight_ == NumericLimits<uint64>::Max()) {
         return Result<void>::Failure(ErrorCode::Overflow);
     }
     ++inFlight_;
@@ -184,11 +187,12 @@ Result<void*> ExternalAllocator::Allocate(usize bytes, usize alignment, uint32 t
     if (bytes > MaxSize - addressValue) {
         platform::Fatal("ExternalAllocator backend returned overflowing address range");
     }
-    if (Overlaps(addressValue, bytes, reinterpret_cast<uptr>(storage), sizeof(Record))) {
+    if (ExternalAllocatorOverlaps(addressValue, bytes, reinterpret_cast<uptr>(storage),
+                                  sizeof(Record))) {
         platform::Fatal("ExternalAllocator backend overlaps allocation metadata");
     }
 
-    auto* record = ConstructAt<Record>(storage);
+    auto* record = InitializeAt<Record>(storage);
     record->address = address;
     record->bytes = bytes;
     bool overflow = false;
@@ -200,11 +204,12 @@ Result<void*> ExternalAllocator::Allocate(usize bytes, usize alignment, uint32 t
             Record* collision = nullptr;
             for (Record* item = records_; item != nullptr; item = item->next) {
                 // 내부 기록의 수명까지 덮어쓰면 소유권 추적이 깨지므로 발급을 중단한다.
-                if (Overlaps(addressValue, bytes, reinterpret_cast<uptr>(item), sizeof(Record))) {
+                if (ExternalAllocatorOverlaps(addressValue, bytes, reinterpret_cast<uptr>(item),
+                                              sizeof(Record))) {
                     platform::Fatal("ExternalAllocator backend overlaps allocation metadata");
                 }
-                if (Overlaps(addressValue, bytes, reinterpret_cast<uptr>(item->address),
-                             item->bytes)) {
+                if (ExternalAllocatorOverlaps(addressValue, bytes,
+                                              reinterpret_cast<uptr>(item->address), item->bytes)) {
                     collision = item;
                     break;
                 }
@@ -220,7 +225,7 @@ Result<void*> ExternalAllocator::Allocate(usize bytes, usize alignment, uint32 t
             }
         }
 
-        constexpr uint64 maximum = static_cast<uint64>(-1);
+        constexpr uint64 maximum = NumericLimits<uint64>::Max();
         overflow = stats_.liveAllocations == maximum || stats_.totalAllocations == maximum ||
                    static_cast<uint64>(bytes) > maximum - stats_.liveBytes;
         if (!overflow) {
@@ -236,7 +241,7 @@ Result<void*> ExternalAllocator::Allocate(usize bytes, usize alignment, uint32 t
         if (!backend_.deallocate(backend_.context, address)) {
             platform::Fatal("ExternalAllocator backend rejected rollback");
         }
-        DestroyAt(record);
+        static_assert(IsTriviallyDestructibleV<RemovePointerT<decltype(record)>>);
         FreeRecord(storage);
         return Result<void*>::Failure(ErrorCode::Overflow);
     }
@@ -299,7 +304,7 @@ Result<void> ExternalAllocator::Deallocate(void* address) noexcept {
         stats_.liveBytes -= static_cast<uint64>(record->bytes);
         changed_.NotifyAll();
     }
-    DestroyAt(record);
+    static_assert(IsTriviallyDestructibleV<RemovePointerT<decltype(record)>>);
     FreeRecord(record);
     return Result<void>::Success();
 }

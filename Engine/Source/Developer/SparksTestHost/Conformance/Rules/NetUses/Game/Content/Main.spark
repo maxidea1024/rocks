@@ -1,0 +1,14 @@
+import Content.Bounds;
+import Content.Rates;
+
+open class Weapon : ScriptableComponent {
+    @net(Everyone, Min: Low, Max: High) var Ammo = 1;
+
+    @rpc(Server) open fn Fire() {
+    }
+}
+
+class Rifle : Weapon {
+    @rpc(Server, RateLimit: Rate) override fn Fire() {
+    }
+}

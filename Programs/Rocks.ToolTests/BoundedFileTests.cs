@@ -30,11 +30,17 @@ internal static class BoundedFileTests
             using TemporaryDirectory temporary = new();
             string path = temporary.FilePath("boundary.rocksids.json");
             using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+            {
                 file.SetLength(BoundedFile.MaximumIdentityBytes);
+            }
+
             Verify.Equal(BoundedFile.MaximumIdentityBytes,
                 BoundedFile.Read(path, BoundedFile.MaximumIdentityBytes).Length, "exact real file limit rejected");
             using (var file = new FileStream(path, FileMode.Open, FileAccess.Write))
+            {
                 file.SetLength((long)BoundedFile.MaximumIdentityBytes + 1);
+            }
+
             Verify.Throws<InvalidDataException>(() => BoundedFile.Read(path, BoundedFile.MaximumIdentityBytes));
         });
     }
@@ -43,11 +49,17 @@ internal static class BoundedFileTests
     private sealed class GrowingStream(int available) : Stream
     {
         public int BytesRead { get; private set; }
+
         public override bool CanRead => true;
+
         public override bool CanSeek => true;
+
         public override bool CanWrite => false;
+
         public override long Length => 0;
+
         public override long Position { get => BytesRead; set => throw new NotSupportedException(); }
+
         public override int Read(byte[] buffer, int offset, int count)
         {
             int read = Math.Min(count, available - BytesRead);
@@ -55,9 +67,13 @@ internal static class BoundedFileTests
             BytesRead += read;
             return read;
         }
+
         public override void Flush() => throw new NotSupportedException();
+
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
         public override void SetLength(long value) => throw new NotSupportedException();
+
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

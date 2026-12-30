@@ -1,0 +1,368 @@
+// 원 패치의 병합 시험이다(Docs/Design/Terrain 15.5절, 15.6절 — 에디터 데이터 빌드): 식, 두 칸에
+// 걸친 결과, 순서와 layer alpha, 유효하지 않은 패치, 구멍, 합성 읽기, Collapse All, 키.
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
+#include <Terrain/Patches/TerrainCircleHeightPatch.generated.h>
+#include <TerrainTools/Patch/TerrainCirclePatchShape.h>
+#include <TestSupport/Test.h>
+
+#include "TerrainPatchTestSupport.h"
+
+namespace rocks::test::terrain_edit_layer_ops::patch_merge_tests_file {
+
+// 원 안은 1, falloff에서 고르게 줄고 그 밖은 0이다. falloff가 0이면 가장자리에서 끊긴다.
+TEST(TerrainTools_CirclePatchShape) {
+    const TerrainCirclePatchShape soft{Vec2d(10.0, 10.0), 4.0, 4.0};
+    CHECK(soft.AlphaAt(10, 10) == 1.0f);
+    CHECK(soft.AlphaAt(14, 10) == 1.0f);
+    CHECK(soft.AlphaAt(15, 10) == 0.75f);
+    CHECK(soft.AlphaAt(10, 4) == 0.5f);
+    CHECK(soft.AlphaAt(18, 10) == 0.0f);
+    CHECK(soft.AlphaAt(100, 10) == 0.0f);
+    CHECK(soft.Contains(14, 10));
+    CHECK(!soft.Contains(15, 10));
+
+    const TerrainCirclePatchShape hard{Vec2d(0.5, 0.0), 1.0, 0.0};
+    CHECK(hard.AlphaAt(1, 0) == 1.0f);
+    CHECK(hard.AlphaAt(2, 0) == 0.0f);
+    CHECK(hard.AlphaAt(-1, 0) == 0.0f);
+}
+
+// 두 칸의 경계에 놓은 패치가 식대로 섞이고, 두 component가 같은 경계 값을 갖는다.
+TEST(TerrainTools_CirclePatchMergesAcrossComponents) {
+    for (const bool exclusive : {true, false}) {
+        PatchScene patches;
+        REQUIRE(patches.ready);
+        Array<uint16> base(TerrainAllocator());
+        Array<uint16> merged(TerrainAllocator());
+        Array<uint8> holes(TerrainAllocator());
+        patches.Merge(base, holes);
+        PatchPlan plan;
+        plan.center = Vec2d(OpsQuads + 0.25, 20.5);
+        plan.exclusive = exclusive;
+        REQUIRE(!patches.Add(plan).IsNull());
+        patches.Merge(merged, holes);
+        CHECK(PatchMismatches(base, merged, Span<const PatchPlan>(&plan, 1), 1.0f) == 0);
+        const usize center = static_cast<usize>(20) * PatchWidth + OpsQuads;
+        CHECK(PatchNear(merged[center], PatchHigh));
+        CHECK(merged[0] == base[0]);
+
+        World& world = patches.GetWorld();
+        TerrainDiscardChangeSink sink;
+        auto edit = TerrainWorldEdit::Open(world, OpsTerrainGuid(), sink);
+        REQUIRE(edit && edit.Value().ComponentCount() == 2);
+        const Array<uint16>& left = edit.Value().EditData(0).merged.heights;
+        const Array<uint16>& right = edit.Value().EditData(1).merged.heights;
+        for (usize row = 0; row < static_cast<usize>(OpsSide); ++row) {
+            REQUIRE(left[row * OpsSide + OpsQuads] == right[row * OpsSide]);
+        }
+
+        CHECK(patches.scene.logs.ToolErrors() == 0);
+    }
+}
+
+// 우선순위가 높은 패치가 위에 놓인다. 놓은 차례는 상관없다.
+TEST(TerrainTools_CirclePatchPriority) {
+    PatchPlan low;
+    low.height = PatchLow;
+    low.priority = 1.0;
+    PatchPlan high;
+    high.center = Vec2d(24.0, 20.0);
+    high.priority = 2.0;
+    const PatchPlan ordered[] = {low, high};
+    for (const bool lowFirst : {true, false}) {
+        PatchScene patches;
+        REQUIRE(patches.ready);
+        Array<uint16> base(TerrainAllocator());
+        Array<uint16> merged(TerrainAllocator());
+        Array<uint8> holes(TerrainAllocator());
+        patches.Merge(base, holes);
+        REQUIRE(!patches.Add(lowFirst ? low : high).IsNull());
+        REQUIRE(!patches.Add(lowFirst ? high : low).IsNull());
+        patches.Merge(merged, holes);
+        CHECK(PatchMismatches(base, merged, Span<const PatchPlan>(ordered), 1.0f) == 0);
+    }
+}
+
+// layer의 높이 alpha는 앞 값과 섞는 비율이다. 음수면 반대로 밀고, 0이면 패치가 없는 것과 같다.
+TEST(TerrainTools_CirclePatchLayerAlpha) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    Array<uint16> base(TerrainAllocator());
+    Array<uint16> merged(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(base, holes);
+    PatchPlan plan;
+    plan.height = PatchLow;
+    REQUIRE(!patches.Add(plan).IsNull());
+    for (const float alpha : {0.5f, -0.5f, 0.0f}) {
+        patches.ChangePatchLayer(
+            [&](TerrainEditLayer& layer) noexcept { layer.heightAlpha = alpha; });
+        patches.Merge(merged, holes);
+        CHECK(PatchMismatches(base, merged, Span<const PatchPlan>(&plan, 1), alpha) == 0);
+        const int32 middle = merged[static_cast<usize>(20) * PatchWidth + 20];
+        const int32 before = base[static_cast<usize>(20) * PatchWidth + 20];
+        const int32 step = static_cast<int32>(alpha * static_cast<float>(PatchLow - before));
+        CHECK(math::Abs(middle - before - step) <= 1);
+    }
+}
+
+// 꺼진 패치, 다른 layer나 지형에 붙은 패치, 붙지 않은 패치, 저장하지 않는 Actor의 패치는 섞지
+// 않는다. 보이지 않는 layer의 패치도 그렇다. 나머지 병합은 그대로다.
+TEST(TerrainTools_CirclePatchIgnored) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    World& world = patches.GetWorld();
+    Array<uint16> base(TerrainAllocator());
+    Array<uint16> merged(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(base, holes);
+    const ObjectHandle patch = patches.Add(PatchPlan{});
+    REQUIRE(!patch.IsNull());
+    CHECK(patches.Collected() == 1);
+
+    const auto change = [&](auto&& write) noexcept {
+        CHECK(world.With<TerrainCircleHeightPatch>(patch, write));
+    };
+    const auto isIgnored = [&]() noexcept {
+        patches.Merge(merged, holes);
+        return OpsSameHeights(base, merged);
+    };
+    change([](TerrainCircleHeightPatch& value) noexcept { CHECK(value.SetPatchEnabled(false)); });
+    CHECK(patches.Collected() == 0);
+    CHECK(isIgnored());
+    change([](TerrainCircleHeightPatch& value) noexcept { CHECK(value.SetPatchEnabled(true)); });
+    CHECK(!isIgnored());
+
+    // 데이터를 저장하는 layer와 지형에 없는 layer다.
+    for (const Guid& other : {OpsLayerGuid(OpsBase), OpsMissingGuid(), Guid{}}) {
+        change([&](TerrainCircleHeightPatch& value) noexcept { CHECK(value.SetEditLayer(other)); });
+        CHECK(patches.Collected() == 0);
+        CHECK(isIgnored());
+    }
+
+    change([&](TerrainCircleHeightPatch& value) noexcept {
+        CHECK(value.SetEditLayer(patches.layer));
+        CHECK(value.SetTerrain(EntityRef(TerrainAllocator())));
+    });
+    CHECK(patches.Collected() == 0);
+    auto region = world.MakeEntityRef(TerrainAllocator(), patches.scene.region);
+    auto owner = world.MakeEntityRef(TerrainAllocator(), patches.scene.owner);
+    REQUIRE(region && owner);
+    change(
+        [&](TerrainCircleHeightPatch& value) noexcept { CHECK(value.SetTerrain(region.Value())); });
+    CHECK(patches.Collected() == 0);
+    change(
+        [&](TerrainCircleHeightPatch& value) noexcept { CHECK(value.SetTerrain(owner.Value())); });
+    CHECK(patches.Collected() == 1);
+
+    patches.ChangePatchLayer([](TerrainEditLayer& layer) noexcept { layer.visible = false; });
+    CHECK(isIgnored());
+    patches.ChangePatchLayer([](TerrainEditLayer& layer) noexcept { layer.visible = true; });
+    CHECK(!isIgnored());
+
+    PatchPlan preview;
+    preview.transient = true;
+    REQUIRE(!patches.Add(preview).IsNull());
+    CHECK(patches.Collected() == 1);
+    REQUIRE(world.DestroyActor(world.GetOwningActor(patch)));
+    CHECK(world.Settle());
+    CHECK(patches.Collected() == 0);
+    CHECK(isIgnored());
+}
+
+// 크기가 유한하지 않은 패치는 알리고 뺀다. 다른 패치는 그대로 병합된다.
+TEST(TerrainTools_CirclePatchNotFinite) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    REQUIRE(!patches.Add(PatchPlan{}).IsNull());
+    Array<uint16> wanted(TerrainAllocator());
+    Array<uint16> merged(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(wanted, holes);
+    const ObjectHandle broken = patches.Add(PatchPlan{.center = Vec2d(40.0, 40.0)});
+    REQUIRE(!broken.IsNull());
+    CHECK(patches.GetWorld().With<TerrainCircleHeightPatch>(
+        broken, [](TerrainCircleHeightPatch& patch) noexcept {
+            Transform placed = patch.RelativeTransform();
+            // 반지름과 곱하면 double의 범위를 넘는다.
+            placed.scale = Vec3d(1.0e300, 1.0, 1.0);
+            CHECK(patch.SetRadius(1.0e30f));
+            CHECK(patch.SetRelativeTransform(placed));
+        }));
+    const usize warnings = patches.scene.logs.ToolWarnings();
+    CHECK(patches.Collected() == 1);
+    CHECK(patches.scene.logs.ToolWarnings() == warnings + 1);
+    patches.Merge(merged, holes);
+    CHECK(OpsSameHeights(wanted, merged));
+    CHECK(patches.scene.logs.ToolErrors() == 0);
+}
+
+// editVisibility면 원 안에만 구멍을 내고 높이와 다른 칠 layer는 그대로다. 구멍의 세기는 layer의
+// weight alpha를 따른다.
+TEST(TerrainTools_CirclePatchVisibility) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    Array<uint16> base(TerrainAllocator());
+    Array<uint16> merged(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(base, holes);
+    PatchPlan plan;
+    plan.visibility = true;
+    REQUIRE(!patches.Add(plan).IsNull());
+    constexpr uint8 Full = 255;
+    // 14 bit alpha 0.49997의 8 bit 값이다.
+    constexpr uint8 Half = 127;
+    for (const float alpha : {1.0f, 0.5f, 0.0f}) {
+        patches.ChangePatchLayer(
+            [&](TerrainEditLayer& layer) noexcept { layer.weightAlpha = alpha; });
+        patches.Merge(merged, holes);
+        CHECK(OpsSameHeights(base, merged));
+        const uint8 inside = alpha == 1.0f ? Full : alpha == 0.5f ? Half : uint8{0};
+        usize wrong = 0;
+        for (usize index = 0; index < holes.Size(); ++index) {
+            const Vec2d vertex(static_cast<double>(index % PatchWidth),
+                               static_cast<double>(index / PatchWidth));
+            // 원의 가장자리에 놓인 정점은 자리의 반올림에 달렸으니 보지 않는다.
+            const double distance = (vertex - plan.center).Length();
+            if (math::Abs(distance - plan.radius) > 0.01) {
+                wrong += holes[index] == (distance < plan.radius ? inside : 0) ? 0 : 1;
+            }
+        }
+
+        CHECK(wrong == 0);
+    }
+}
+
+// 칠한 지형에서도 구멍 패치는 다른 칠 layer의 weight를 바꾸지 않는다.
+TEST(TerrainTools_CirclePatchKeepsPaint) {
+    PatchScene patches(true);
+    REQUIRE(patches.ready);
+    Array<uint16> heights(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(heights, holes);
+    const int32 grass = OpsMergedWeight(patches.GetWorld(), OpsGrass);
+    const int32 rock = OpsMergedWeight(patches.GetWorld(), OpsRock);
+    PatchPlan plan;
+    plan.visibility = true;
+    REQUIRE(!patches.Add(plan).IsNull());
+    patches.Merge(heights, holes);
+    CHECK(grass > 0 && OpsMergedWeight(patches.GetWorld(), OpsGrass) == grass);
+    CHECK(rock > 0 && OpsMergedWeight(patches.GetWorld(), OpsRock) == rock);
+}
+
+// 합성 읽기는 고른 layer까지의 패치를 넣는다. 아래 layer를 고르면 넣지 않는다.
+TEST(TerrainTools_CirclePatchCombinedRead) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    Array<uint16> base(TerrainAllocator());
+    Array<uint16> merged(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(base, holes);
+    REQUIRE(!patches.Add(PatchPlan{}).IsNull());
+    patches.Merge(merged, holes);
+    TerrainDiscardChangeSink sink;
+    auto edit = TerrainWorldEdit::Open(patches.GetWorld(), OpsTerrainGuid(), sink);
+    REQUIRE(edit);
+    Array<uint16> read(TerrainAllocator());
+    REQUIRE(read.TryResize(PatchBothCount));
+    REQUIRE(edit.Value().ReadCombinedHeights(patches.layer, PatchBoth, read.View()));
+    CHECK(OpsSameHeights(read, merged));
+    REQUIRE(edit.Value().ReadCombinedHeights(OpsLayerGuid(OpsUpper), PatchBoth, read.View()));
+    CHECK(OpsSameHeights(read, base));
+}
+
+// Collapse All은 패치의 결과를 남는 layer에 굽는다. 패치 layer가 없어졌으니 패치는 더 섞이지 않고
+// 모양은 그대로다.
+TEST(TerrainTools_CirclePatchCollapseAll) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    PatchPlan hole;
+    hole.center = Vec2d(OpsQuads - 2.0, 40.0);
+    hole.visibility = true;
+    REQUIRE(!patches.Add(PatchPlan{}).IsNull());
+    REQUIRE(!patches.Add(hole).IsNull());
+    Array<uint16> before(TerrainAllocator());
+    Array<uint16> after(TerrainAllocator());
+    Array<uint8> holesBefore(TerrainAllocator());
+    Array<uint8> holesAfter(TerrainAllocator());
+    patches.Merge(before, holesBefore);
+    OpsPaintTable paintLayers;
+    TerrainDiscardChangeSink sink;
+    REQUIRE(
+        CollapseAllTerrainEditLayers(patches.GetWorld(), patches.scene.owner, paintLayers, sink));
+    CHECK(patches.Collected() == 0);
+    patches.Merge(after, holesAfter);
+    CHECK(OpsSameHeights(before, after));
+    usize holeCount = 0;
+    for (usize index = 0; index < holesBefore.Size(); ++index) {
+        REQUIRE(holesBefore[index] == holesAfter[index]);
+        holeCount += holesAfter[index] != 0 ? 1 : 0;
+    }
+
+    CHECK(holeCount > 0);
+}
+
+// 아주 큰 반지름도 넘치지 않고 모든 정점을 덮는다.
+TEST(TerrainTools_CirclePatchHugeRadius) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    const ObjectHandle patch = patches.Add(PatchPlan{});
+    REQUIRE(!patch.IsNull());
+    CHECK(patches.GetWorld().With<TerrainCircleHeightPatch>(
+        patch, [](TerrainCircleHeightPatch& value) noexcept {
+            CHECK(value.SetRadius(NumericLimits<float>::Max()));
+            CHECK(!value.SetRadius(-1.0f));
+        }));
+    Array<uint16> merged(TerrainAllocator());
+    Array<uint8> holes(TerrainAllocator());
+    patches.Merge(merged, holes);
+    for (const uint16 height : merged) {
+        REQUIRE(PatchNear(height, PatchHigh));
+    }
+}
+
+// 키는 Actor와 컴포넌트마다 다르고 다시 물어도 같다. 우선순위가 같으면 키 순서로 섞는다.
+TEST(TerrainTools_CirclePatchKeys) {
+    PatchScene patches;
+    REQUIRE(patches.ready);
+    World& world = patches.GetWorld();
+    const ObjectHandle first = patches.Add(PatchPlan{});
+    REQUIRE(!patches.Add(PatchPlan{}).IsNull());
+    auto sibling = world.AddComponent<TerrainCircleHeightPatch>(world.GetOwningActor(first));
+    REQUIRE(sibling);
+    const auto keyOf = [&](ObjectHandle patch) noexcept {
+        Guid key;
+        CHECK(world.With<TerrainCircleHeightPatch>(patch,
+                                                   [&](TerrainCircleHeightPatch& value) noexcept {
+                                                       auto made = value.PatchKey();
+                                                       REQUIRE(made);
+                                                       key = made.Value();
+                                                   }));
+        return key;
+    };
+    CHECK(keyOf(first) != Guid{});
+    CHECK(keyOf(first) == keyOf(first));
+    CHECK(keyOf(first) != keyOf(sibling.Value()));
+
+    const TerrainInfo* const info = patches.scene.Subsystem().FindInfo(OpsTerrainGuid());
+    REQUIRE(info != nullptr);
+    auto set = TerrainPatchSet::Collect(world, *info);
+    REQUIRE(set && set.Value().PatchCount() == 2);
+    CHECK(GuidLess(set.Value().PatchAt(0).key, set.Value().PatchAt(1).key));
+    // 칸마다 닿는 패치만 준다. 두 원은 첫 칸에만 있다.
+    Array<uint32> touching(TerrainAllocator());
+    REQUIRE(set.Value().Touching(patches.layer, IntVec2(0, 0), touching));
+    REQUIRE(touching.Size() == 2);
+    CHECK(touching[0] == 0 && touching[1] == 1);
+    REQUIRE(set.Value().Touching(patches.layer, IntVec2(1, 0), touching));
+    CHECK(touching.IsEmpty());
+    REQUIRE(set.Value().Touching(OpsLayerGuid(OpsBase), IntVec2(0, 0), touching));
+    CHECK(touching.IsEmpty());
+}
+
+} // namespace rocks::test::terrain_edit_layer_ops::patch_merge_tests_file
+#endif // ROCKS_WITH_EDITOR_DATA

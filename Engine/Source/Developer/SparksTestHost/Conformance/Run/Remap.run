@@ -1,0 +1,52 @@
+# Session object remap (ScriptRuntime 28 32.34 EI6c2b): `remap #a=#b` replaces held object values in instance
+# fields, field buffers (array elements, map keys and values, struct members) and suspended registers, moves
+# field-path connections and event waits to the new publisher keeping their order, fires no Changed, and refuses
+# bad tables and map key clashes without changing anything.
+new #1 Holder -> ok (11 steps)
+new #2 Box -> ok (3 steps)
+new #6 Box -> ok (3 steps)
+new #8 Box -> ok (3 steps)
+hook #1 Enable -> ok (0 steps)
+hook #2 Enable -> ok (0 steps)
+hook #6 Enable -> ok (0 steps)
+hook #8 Enable -> ok (0 steps)
+Holder.Keep(#1, #2, #3, #4, #5) -> void (24 steps)
+  log info "level changed"
+  deliver #1 Holder.on One.Level.Changed -> ok (4 steps)
+Box.Ring(#2, 3) -> void (4 steps)
+  log info "heard 3"
+  deliver #1 Holder.on One.Rang -> ok (11 steps)
+refs -> #2 #3 #4 #5
+fields #1 -> Holder(One: #2, List: [#3], Keyed: {"k": #4}, ByBox: {#2: 1, #4: 2}, Pairs: [Pair(First: #5, Count: 1)], Heard: 3)
+remap #2=#6 -> ok (values 2, connections 2, waits 0, items 0)
+fields #1 -> Holder(One: #6, List: [#3], Keyed: {"k": #4}, ByBox: {#6: 1, #4: 2}, Pairs: [Pair(First: #5, Count: 1)], Heard: 3)
+Box.Ring(#6, 4) -> void (4 steps)
+  log info "heard 4"
+  deliver #1 Holder.on One.Rang -> ok (11 steps)
+Box.Ring(#2, 5) -> void (4 steps)
+Box.Raise(#6) -> void (5 steps)
+  log info "level changed"
+  deliver #1 Holder.on One.Level.Changed -> ok (4 steps)
+Holder.Hold(#1, #3) -> suspended (3 steps)
+remap #3=#7 -> ok (values 2, connections 0, waits 0, items 0)
+refs -> #1 #4 #5 #6 #7
+advance 0 -> ok (0 suspended)
+  resume #1 Holder.Hold -> ok (3 steps)
+  deliver #1 Holder.on One.Level.Changed -> ok (4 steps)
+  log info "level changed"
+Holder.WaitRing(#1, #4) -> suspended (2 steps)
+remap #4=#8 -> ok (values 3, connections 0, waits 1, items 0)
+Box.Ring(#8, 1) -> void (4 steps)
+  log info "rang"
+  resume #1 Holder.WaitRing -> ok (4 steps)
+fields #1 -> Holder(One: #7, List: [#7], Keyed: {"k": #8}, ByBox: {#6: 1, #8: 2}, Pairs: [Pair(First: #5, Count: 1)], Heard: 7)
+remap #1=#1 -> error InvalidArgument
+remap #9=#0 -> error InvalidArgument
+remap #5=#9 #9=#10 -> error InvalidArgument
+remap #5=#9 #6=#9 -> error InvalidArgument
+remap #6=#8 -> error InvalidArgument
+remap #5=#9 #5=#10 -> error InvalidArgument
+refs -> #5 #6 #7 #8
+remap #5=#11 -> ok (values 1, connections 0, waits 0, items 0)
+fields #1 -> Holder(One: #7, List: [#7], Keyed: {"k": #8}, ByBox: {#6: 1, #8: 2}, Pairs: [Pair(First: #11, Count: 1)], Heard: 7)
+refs -> #6 #7 #8 #11

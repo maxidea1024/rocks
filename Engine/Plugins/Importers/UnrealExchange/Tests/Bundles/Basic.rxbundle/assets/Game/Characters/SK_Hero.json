@@ -1,0 +1,57 @@
+{
+  "objectPath": "/Game/Characters/SK_Hero.SK_Hero",
+  "class": "SkeletalMesh",
+  "ueClass": "/Script/Engine.SkeletalMesh",
+  "dependencies": [
+    {
+      "objectPath": "/Game/Characters/SKEL_Hero.SKEL_Hero",
+      "class": "Skeleton",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/Materials/MI_Rock.MI_Rock",
+      "class": "MaterialInstanceConstant",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [
+    {
+      "code": "GeneratedLodBaked",
+      "severity": "info",
+      "message": "LOD 1 was generated"
+    }
+  ],
+  "settings": {
+    "skeleton": {
+      "objectPath": "/Game/Characters/SKEL_Hero.SKEL_Hero"
+    }
+  },
+  "data": {
+    "positions": {
+      "blob": "405dd74323b1f86fc4f7dd910534638a304221c21785b4b32f433d3fc5d52aee",
+      "bytes": 36,
+      "layout": "f32",
+      "components": 3,
+      "count": 3
+    },
+    "weights": {
+      "blob": "94915209b40db356bbe873bd6ed0a9058bd1c79ef0362f236ae1cef7a5ec806f",
+      "bytes": 24,
+      "layout": "boneInfluences",
+      "components": 1,
+      "count": 2
+    },
+    "morphs": [
+      {
+        "name": "Smile",
+        "deltas": {
+          "blob": "7bdfa6a64f780fcfa15d3ea453836b3048ede86258dd1680c00cfd3c6152ff83",
+          "bytes": 20,
+          "layout": "sparseVec3",
+          "components": 1,
+          "count": 2
+        }
+      }
+    ]
+  }
+}

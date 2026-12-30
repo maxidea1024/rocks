@@ -1,0 +1,6 @@
+# Const engine function overrides, allowed side (ScriptRuntime 41 33.8.6): an override of 'Gauge.Label' (schema
+# const) may call const engine functions, 'base', one-shot effects, logs and reads. A const engine call is still
+# forbidden in '@pure', top-level functions and 'on Destroy()'.
+error S0602 30:16
+error S0602 34:13
+error S0602 45:12

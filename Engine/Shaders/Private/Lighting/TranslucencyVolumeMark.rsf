@@ -1,0 +1,82 @@
+// 반투명 조명 볼륨 voxel 표지다(머티리얼 셰이더 타입 TranslucencyVolumeMarkVertex·TranslucencyVolumeMarkPixel —
+// Docs/Design/Renderer 52.11절 TLV5b2, UE LumenTranslucencyRadianceCacheMarkShaders.usf MainVS·MainPS의 볼륨 갈래).
+// 반투명 표면을 1/4 축소 viewport(View 블록은 축소 rect 사본)에 깊이 시험 없이 그리고, 픽셀마다 furthest HZB
+// 시험(가려지면 버림) 뒤 그 위치가 닿는 cascade의 trilinear 모서리 여덟 voxel에 255를 쓴다. 색 대상은 쓰기 마스크
+// 0으로 버린다. scene 공급은 없다(깊이 pass와 같다 — WPO의 scene 읽기는 0). Radiance cache 표지 갈래는 Radia
+// 단계다. CPU 참조는 Renderer/TranslucencyLightingVolume.h TranslucencyVolumeMarkPosition이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeConstants.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyVolumeMarkConstants.rsh"
+#define TRANSLUCENCY_VOLUME_SLOT 1
+#include "/Engine/Private/Lighting/TranslucencyVolumeCommon.rsh"
+
+// 표지 값(UE 255)이다.
+static const uint TranslucencyVolumeMarkValue = 255u;
+
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> TranslucencyVolumeMarkInner;
+ROCKS_IMAGE_FORMAT(r32ui) RWTexture3D<uint> TranslucencyVolumeMarkOuter;
+
+VertexInputVaryings TranslucencyVolumeMarkVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+// UE MarkTranslucencyLightingVoxelTrilinear다: coord = UV ÷ (1 ÷ Dim), 바닥 = ⌊coord − 0.5⌋, 여덟 모서리 중 [0, Dim)³
+// 안만 쓴다.
+void TranslucencyVolumeMarkInnerTrilinear(float3 uv, float invDim, int dim) {
+    const int3 bottom = int3(floor(uv / invDim - 0.5));
+    [unroll]
+    for (uint corner = 0u; corner < 8u; ++corner) {
+        const int3 coord = bottom + int3(int(corner & 1u), int((corner >> 1u) & 1u), int((corner >> 2u) & 1u));
+        if (all(coord >= 0) && all(coord < dim)) {
+            TranslucencyVolumeMarkInner[uint3(coord)] = TranslucencyVolumeMarkValue;
+        }
+    }
+}
+
+void TranslucencyVolumeMarkOuterTrilinear(float3 uv, float invDim, int dim) {
+    const int3 bottom = int3(floor(uv / invDim - 0.5));
+    [unroll]
+    for (uint corner = 0u; corner < 8u; ++corner) {
+        const int3 coord = bottom + int3(int(corner & 1u), int((corner >> 1u) & 1u), int((corner >> 2u) & 1u));
+        if (all(coord >= 0) && all(coord < dim)) {
+            TranslucencyVolumeMarkOuter[uint3(coord)] = TranslucencyVolumeMarkValue;
+        }
+    }
+}
+
+float4 TranslucencyVolumeMarkPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    // UE GetMaterialCoverageAndClipping(마스크 머티리얼만 버린다).
+    MeshPassClipMask(inputs);
+    // furthest HZB 시험(UE CULL_TO_HZB): 축소 viewport UV → HZB UV, 시험 mip에서 point clamp 표본.
+    const float2 viewportUv = (varyings.position.xy - viewRectMin) * invRenderSize;
+    const float2 hzbSize = translucencyVolumeMarkHzbUvFactorAndSize.zw;
+    const int2 texel = clamp(int2(floor(viewportUv * translucencyVolumeMarkHzbUvFactorAndSize.xy * hzbSize)),
+                             int2(0, 0), int2(hzbSize) - 1);
+    const float maxDepth = ConvertFromDeviceZ(
+        translucencyVolumeMarkHzb.Load(int3(texel, (int)translucencyVolumeMarkParameters.y)));
+    if (translucencyVolumeMarkParameters.x != 0u && inputs.screenPosition.w >= maxDepth) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    const TranslucencyVolumeSpace space = TranslucencyVolumeSpaceFromSlot();
+    float3 innerUv;
+    float3 outerUv;
+    float lerpFactor;
+    ComputeTranslucencyVolumeUvs(space, inputs.translatedWorldPosition, float3(0.0, 0.0, 0.0), innerUv, outerUv,
+                                 lerpFactor);
+    const int dim = (int)translucencyVolumeMarkParameters.z;
+    if (lerpFactor > 0.0) {
+        TranslucencyVolumeMarkInnerTrilinear(innerUv, space.minInner.w, dim);
+    }
+
+    if (lerpFactor < 1.0) {
+        TranslucencyVolumeMarkOuterTrilinear(outerUv, space.minInner.w, dim);
+    }
+
+    return float4(0.0, 0.0, 0.0, 0.0);
+}

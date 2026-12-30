@@ -1,9 +1,11 @@
-#include "ReflectionFixture.generated.h"
+#include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ObjectSerialization/ObjectGraph.h>
 
 using namespace rocks;
+namespace reference_schema_review_tests_file {
+
 using reflection_fixture::Base;
 using reflection_fixture::Node;
 
@@ -16,20 +18,25 @@ Result<TypeRegistrationToken> RegisterNodeAlias(TypeRegistry& types, TypeId id,
     if (schema.fields.Size() > 32) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::CapacityExceeded);
     }
+
     FieldSchema fields[32];
     bool found = false;
     for (usize index = 0; index < schema.fields.Size(); ++index) {
         fields[index] = schema.fields[index];
         if (fields[index].id == NextId) {
-            fields[index].referencedType = reference;
+            fields[index].value.type = reference;
             found = true;
         }
     }
+
     if (!found) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::NotFound);
     }
+
     schema.fields = {fields, schema.fields.Size()};
     schema.id = id;
+    // 별칭 스키마는 타입 도구 이름을 두지 않는다(원본과 같은 이름은 AlreadyExists — 리플렉션 B9d2).
+    schema.toolName = {};
     return types.Register(schema, GeneratedType<Node>::Ops());
 }
 
@@ -39,6 +46,7 @@ const RuntimeFieldOps* Next(const TypeLease& lease) noexcept {
             return &lease.Ops().fields[index];
         }
     }
+
     return nullptr;
 }
 
@@ -58,6 +66,7 @@ Result<void> ProbeReferenceTypeLifetimes(ObjectRegistry&, const ObjectAccessCont
     if (!activeProbe) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
     activeProbe->sourceResult = activeProbe->source->Unregister(activeProbe->sourceToken).Error();
     activeProbe->targetResult = activeProbe->target->Unregister(activeProbe->targetToken).Error();
     return Result<void>::Success();
@@ -104,12 +113,18 @@ TEST(ReferenceWriteChecksBothSchemasAcrossRegistriesAndNativeAliases) {
             genericWriter->write(target, target.OwnerAccess(), compatible.Value().Handle(), value));
         CHECK(writer->write(target, target.OwnerAccess(), incompatible.Value().Handle(), value)
                   .Error() == ErrorCode::TypeMismatch);
+        // 출처 선언이 없는(wildcard) writer는 대상 선언(Base)만 검사한다. Node는 Base의 파생이므로
+        // 허용되며 실제 native 필드(ObjectRef<Node>)도 Node를 받는다.
+        REQUIRE(genericWriter->write(target, target.OwnerAccess(), incompatible.Value().Handle(),
+                                     value));
+        FieldValue output(allocator);
+        REQUIRE(writer->Read(target, target.OwnerAccess(), incompatible.Value().Handle(), output));
+        CHECK(output.reference == child.Value().Handle());
+        // 대상 선언은 만족하지만 native 필드 타입(Node)이 아닌 Base 객체는 setter가 거부한다.
+        value.reference = base.Value().Handle();
         CHECK(
             genericWriter->write(target, target.OwnerAccess(), incompatible.Value().Handle(), value)
                 .Error() == ErrorCode::TypeMismatch);
-        FieldValue output(allocator);
-        REQUIRE(writer->read(target, target.OwnerAccess(), incompatible.Value().Handle(), output));
-        CHECK(output.reference == ObjectHandle{});
         value.reference = {};
         // 유효한 자기 참조 타입과 일반 Object 경계의 null은 대입할 수 있다.
         REQUIRE(writer->write(target, target.OwnerAccess(), compatible.Value().Handle(), value));
@@ -121,14 +136,21 @@ TEST(ReferenceWriteChecksBothSchemasAcrossRegistriesAndNativeAliases) {
         value.reference = base.Value().Handle();
         CHECK(writer->write(target, target.OwnerAccess(), compatible.Value().Handle(), value)
                   .Error() == ErrorCode::TypeMismatch);
-        REQUIRE(writer->read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
+        REQUIRE(writer->Read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
         CHECK(output.reference == ObjectHandle{});
+        // 비정규 null(registry 0인 non-zero handle)은 null로 정규화해 쓴다(B5
+        // 컨테이너·SetReference와 같은 규칙 — Docs/Design/ReflectionFoundations.ko.md 7.1절). 먼저
+        // non-null을 쓴 뒤 덮는다.
+        value.reference = child.Value().Handle();
+        REQUIRE(writer->write(target, target.OwnerAccess(), compatible.Value().Handle(), value));
+        REQUIRE(writer->Read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
+        CHECK(output.reference == child.Value().Handle());
         value.reference = {0, 7, 1};
-        CHECK(writer->write(target, target.OwnerAccess(), compatible.Value().Handle(), value)
-                  .Error() == ErrorCode::StaleHandle);
-        REQUIRE(writer->read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
+        REQUIRE(writer->write(target, target.OwnerAccess(), compatible.Value().Handle(), value));
+        REQUIRE(writer->Read(target, target.OwnerAccess(), compatible.Value().Handle(), output));
         CHECK(output.reference == ObjectHandle{});
     }
+
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
@@ -143,6 +165,9 @@ TEST(ReferenceWriteDoesNotTreatSameTypeIdAcrossRegistriesAsSameNativeType) {
         // 같은 ID를 서로 다른 registry에서 다른 native 타입으로 등록할 수 있다.
         auto misleading = GeneratedType<Base>::Schema();
         misleading.id = GeneratedType<Node>::Id();
+        // 별칭 스키마는 타입 도구 이름을 두지 않는다(원본과 같은 이름은 AlreadyExists — 리플렉션
+        // B9d2).
+        misleading.toolName = {};
         REQUIRE(targetTypes.Register(misleading, GeneratedType<Base>::Ops()));
         const TypeId ownerAlias{0xc0dec0de, 0x105};
         REQUIRE(RegisterNodeAlias(targetTypes, ownerAlias, GeneratedType<Node>::Id()));
@@ -159,9 +184,10 @@ TEST(ReferenceWriteDoesNotTreatSameTypeIdAcrossRegistriesAsSameNativeType) {
         CHECK(writer->write(target, target.OwnerAccess(), owner.Value().Handle(), input).Error() ==
               ErrorCode::TypeMismatch);
         FieldValue output(allocator);
-        REQUIRE(writer->read(target, target.OwnerAccess(), owner.Value().Handle(), output));
+        REQUIRE(writer->Read(target, target.OwnerAccess(), owner.Value().Handle(), output));
         CHECK(output.reference == ObjectHandle{});
     }
+
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
@@ -181,6 +207,9 @@ TEST(ReferenceWriteKeepsBothDeclaredTypeLeasesUntilCallbackCompletes) {
 
         // 각 참조 alias에는 실제 객체가 없으므로 Busy는 owner의 lease가 아닌 검사 lease가 보장한다.
         auto sourceSchema = GeneratedType<Node>::Schema();
+        // 별칭 스키마는 타입 도구 이름을 두지 않는다(원본과 같은 이름은 AlreadyExists — 리플렉션
+        // B9d2).
+        sourceSchema.toolName = {};
         FieldSchema fields[32];
         RuntimeFieldOps accessors[32];
         auto sourceOps = GeneratedType<Node>::Ops();
@@ -190,12 +219,14 @@ TEST(ReferenceWriteKeepsBothDeclaredTypeLeasesUntilCallbackCompletes) {
             fields[index] = sourceSchema.fields[index];
             accessors[index] = sourceOps.fields[index];
             if (fields[index].id == NextId) {
-                fields[index].referencedType = sourceReference;
+                fields[index].value.type = sourceReference;
             }
+
             if (accessors[index].fieldId == NextId) {
                 accessors[index].write = &ProbeReferenceTypeLifetimes;
             }
         }
+
         sourceSchema.fields = {fields, sourceSchema.fields.Size()};
         sourceOps.fields = {accessors, sourceOps.fields.Size()};
         REQUIRE(sourceTypes.Register(sourceSchema, Move(sourceOps)));
@@ -220,5 +251,7 @@ TEST(ReferenceWriteKeepsBothDeclaredTypeLeasesUntilCallbackCompletes) {
         REQUIRE(sourceTypes.Unregister(sourceToken.Value()));
         REQUIRE(targetTypes.Unregister(targetToken.Value()));
     }
+
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+} // namespace reference_schema_review_tests_file

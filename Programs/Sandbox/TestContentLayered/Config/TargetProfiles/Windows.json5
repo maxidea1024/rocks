@@ -1,0 +1,17 @@
+// Sandbox layered surface content (Docs/Design/LayeredSurface 8.1 LS2g4): the render paths cook both the GBuffer
+// and the layered base pass, so one cook draws the same scene with either storage. The shader formats repeat
+// the Sandbox TestContent profile (shipping backends of the engine Windows profile plus the OpenGL ES preview
+// backend) so the self-test runs on the same devices.
+{
+  "previewGraphicsBackends": ["OpenGL"],
+  "shaderFormats": {
+    "D3D12": {"formats": ["D3D12_SM6"]},
+    "D3D11": {"formats": ["D3D11_SM5"]},
+    "Vulkan": {"formats": ["VULKAN_SM5"]},
+    "OpenGL": {"formats": ["GLES31_PC"]}
+  },
+  // Every static mesh gets a distance field, which the Radia stages need (Docs/Design/Renderer 37.5a).
+  "meshDistanceFields": {"generate": true},
+  // Rays evaluate materials where they hit (Docs/Design/RayScene 8.3.4).
+  "shaderSettings": {"rayHitMaterials": true}
+}

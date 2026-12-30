@@ -1,0 +1,33 @@
+// 반투명 조명 볼륨 voxel 표지 dilate CS다(엔진 셰이더 타입 TranslucencyVolumeMarkDilateCompute — Docs/Design/Renderer
+// 52.11절 TLV5b3, UE DilateMarkedVoxelsCS). 공용 상수는 TranslucencyVolumeMarkCommon.rsh다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Lighting/TranslucencyVolumeMarkCommon.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyVolumeMarkDilateParameters.rsh"
+
+void TranslucencyVolumeMarkDilateVoxel(int3 coord, int3 volumeSize) {
+    if (all(coord >= int3(0, 0, 0)) && all(coord < volumeSize)) {
+        dilateTarget[uint3(coord)] = TranslucencyVolumeMarkValue;
+    }
+}
+
+// 표지된 voxel마다 자기와 대각 여덟((±1, ±1, ±1)) 중 볼륨 안에 255를 쓴다(UE 순서).
+[numthreads(4, 4, 4)]
+void TranslucencyVolumeMarkDilateCompute(uint3 coord : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    uint depth;
+    dilateTarget.GetDimensions(width, height, depth);
+    const int3 volumeSize = int3(int(width), int(height), int(depth));
+    if (all(coord < uint3(width, height, depth)) && dilateSource.Load(int4(int3(coord), 0)) != 0u) {
+        const int3 center = int3(coord);
+        TranslucencyVolumeMarkDilateVoxel(center, volumeSize);
+        TranslucencyVolumeMarkDilateVoxel(center + int3(1, 1, 1), volumeSize);
+        TranslucencyVolumeMarkDilateVoxel(center + int3(-1, 1, 1), volumeSize);
+        TranslucencyVolumeMarkDilateVoxel(center + int3(1, -1, 1), volumeSize);
+        TranslucencyVolumeMarkDilateVoxel(center + int3(-1, -1, 1), volumeSize);
+        TranslucencyVolumeMarkDilateVoxel(center + int3(1, 1, -1), volumeSize);
+        TranslucencyVolumeMarkDilateVoxel(center + int3(-1, 1, -1), volumeSize);
+        TranslucencyVolumeMarkDilateVoxel(center + int3(1, -1, -1), volumeSize);
+        TranslucencyVolumeMarkDilateVoxel(center + int3(-1, -1, -1), volumeSize);
+    }
+}

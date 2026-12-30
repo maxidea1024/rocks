@@ -1,0 +1,112 @@
+// 화면의 깊이로 가까운 가림을 찾는다(엔진 셰이더 타입 RadiaShortRangeOcclusionCompute — Docs/Design/Renderer 37.5n절 7.1, UE
+// LumenScreenSpaceBentNormal.usf ScreenSpaceShortRangeAOCS의 HorizonSearch). 결과의 rgb는 열린 쪽의 방향(world) × 열린
+// 비율이고 a는 표면이 있으면 1이다.
+//
+// root 상수: probeScreen = (방향 수, 방향마다의 걸음 수, 닿는 거리(픽셀), 앞에 있는 물체를 버리는 깊이 차 ÷ 깊이의 역수),
+// probePreviousColor는 RadiaOcclusionCommon.rsh에 있다.
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaOcclusionCommon.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+
+// 열린 비율의 하한과, 옆에서 본 법선의 길이의 하한이다.
+static const float RadiaOcclusionFloor = 0.03;
+static const float RadiaOcclusionMinLength = 1.0e-4;
+
+struct RadiaOcclusionCenter {
+    float3 position;
+    float3 toCamera;
+    float3 forward;
+    // 1 ÷ 버리는 깊이 차(cm)다.
+    float invReject;
+};
+
+// 픽셀 at에 보이는 것이 만드는 수평선의 cos이다. low는 가려지지 않은 수평선의 cos이다.
+float RadiaHorizonAt(float2 at, RadiaOcclusionCenter center, float low, float horizon) {
+    float result = horizon;
+    if (all(at > 0.0) && all(at < renderSize)) {
+        uint width = 0u;
+        uint height = 0u;
+        radiaFurthestHzb.GetDimensions(width, height);
+        const int2 texel = min(int2(at) >> 1, int2(int(width), int(height)) - 1);
+        const float deviceZ = max(radiaFurthestHzb.Load(int3(texel, 0)), 1.0e-12);
+        const float3 delta = ScreenToTranslatedWorld(viewRectMin + at, deviceZ) - center.position;
+        const float cosine = dot(delta, center.toCamera) / max(length(delta), 1.0e-4);
+        const float apart = abs(dot(delta, center.forward)) * center.invReject;
+        const float fade = saturate(pow(max(apart, 1.0e-6), RadiaProbeRoot.probePreviousColor.w));
+        result = max(horizon, lerp(cosine, low, fade));
+    }
+
+    return result;
+}
+
+float4 FindRadiaOcclusion(int2 pixel, uint2 texel, RadiaProbeSurface surface) {
+    const float3 right = float3(translatedWorldToView[0].x, translatedWorldToView[1].x, translatedWorldToView[2].x);
+    const float3 up = float3(translatedWorldToView[0].y, translatedWorldToView[1].y, translatedWorldToView[2].y);
+    RadiaOcclusionCenter center;
+    center.position = surface.position;
+    center.forward = float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+    center.toCamera = viewToClip[3][3] >= 1.0 ? -center.forward
+                                              : -surface.position / max(length(surface.position), 1.0e-3);
+    center.invReject = RadiaProbeRoot.probeScreen.w / max(surface.depth, 1.0e-3);
+
+    const uint slices = uint(RadiaProbeRoot.probeScreen.x);
+    const uint steps = uint(RadiaProbeRoot.probeScreen.y);
+    const float radius = RadiaProbeRoot.probeScreen.z;
+    const uint sequence = RadiaProbeRoot.probeTrace.w;
+    const float2 noise = float2(BlueNoiseScalar(radiaProbeNoise, texel, sequence),
+                                BlueNoiseScalar(radiaProbeNoise, texel + uint2(64u, 64u), sequence));
+    const float2 origin = float2(pixel) + 0.5;
+    float seen = 0.0;
+    float whole = 0.0;
+    float3 bent = float3(0.0, 0.0, 0.0);
+    for (uint slice = 0u; slice < slices; ++slice) {
+        const float angle = (float(slice) + noise.x) / float(slices) * Pi;
+        const float2 along = float2(cos(angle), sin(angle));
+        const float3 direction = right * along.x + up * along.y;
+        // 시선에 수직인 살피는 방향과, 두 방향이 만드는 평면에 내린 법선이다.
+        const float3 sideways = direction - center.toCamera * dot(direction, center.toCamera);
+        const float3 side = sideways / max(length(sideways), RadiaOcclusionMinLength);
+        const float2 projected = float2(dot(surface.normal, side), dot(surface.normal, center.toCamera));
+        const float projectedLength = max(length(projected), RadiaOcclusionMinLength);
+        const float cosNormal = saturate(projected.y / projectedLength);
+        const float normalAngle = projected.x < 0.0 ? -acos(cosNormal) : acos(cosNormal);
+        const float lowAhead = cos(normalAngle + HalfPi);
+        const float lowBehind = cos(normalAngle - HalfPi);
+        float ahead = lowAhead;
+        float behind = lowBehind;
+        for (uint stride = 0u; stride < steps; ++stride) {
+            const float fraction = (float(stride) + noise.y) / float(steps);
+            // 화면의 y는 아래로 간다.
+            const float2 offset = float2(along.x, -along.y) * (fraction * fraction * radius + 1.0);
+            ahead = RadiaHorizonAt(origin + offset, center, lowAhead, ahead);
+            behind = RadiaHorizonAt(origin - offset, center, lowBehind, behind);
+        }
+
+        const float low = -acos(clamp(behind, -1.0, 1.0));
+        const float high = acos(clamp(ahead, -1.0, 1.0));
+        const float2 open = RadiaHorizonDirection(low, high, normalAngle) * projectedLength;
+        seen += RadiaHorizonArcs(low, high, normalAngle) * projectedLength;
+        whole += RadiaOpenArcs(normalAngle) * projectedLength;
+        bent += side * open.x + center.toCamera * open.y;
+    }
+
+    const float visibility = clamp(seen / max(whole, RadiaOcclusionMinLength), RadiaOcclusionFloor, 1.0);
+    const float bentLength = length(bent);
+    const float3 openSide = bentLength > RadiaOcclusionMinLength ? bent / bentLength : surface.normal;
+    return float4(openSide * visibility, 1.0);
+}
+
+[numthreads(8, 8, 1)]
+void RadiaShortRangeOcclusionCompute(uint3 threadId : SV_DispatchThreadID) {
+    const int2 texel = int2(threadId.xy);
+    if (all(texel < RadiaOcclusionSize())) {
+        const int2 pixel = RadiaOcclusionPixel(texel);
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(uint2(pixel));
+        float4 occlusion = float4(0.0, 0.0, 0.0, 0.0);
+        if (surface.valid) {
+            occlusion = FindRadiaOcclusion(pixel, threadId.xy, surface);
+        }
+
+        radiaOcclusionTarget[texel] = occlusion;
+    }
+}

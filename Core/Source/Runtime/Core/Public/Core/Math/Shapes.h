@@ -2,14 +2,16 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Math/Quaternion.h>
+#include <Platform/PlatformMath.h>
 
 namespace rocks {
 
 // 기본 기하 shape 값 타입이다. 교차·포함·거리 질의는 Core/Math/Intersection.h에 있다.
 //
 // 공통 계약
-// - 좌표계는 오른손, +X 전방, +Y 왼쪽, +Z 위이며 길이는 미터다. T는 float 또는 double이다.
-// - Sphere, Box, Capsule, OrientedBox는 경계를 포함하는 닫힌 solid다. 경계에 닿기만 해도
+// - 좌표계는 UE와 같은 왼손 +X 전방, +Y 오른쪽, +Z 위이며 길이는 cm다(MathUtility.h).
+//   T는 float 또는 double이다.
+// - Sphere, Box, Capsule, Cylinder, OrientedBox는 경계를 포함하는 닫힌 solid다. 경계에 닿기만 해도
 //   포함·겹침이다. Plane, Triangle, Segment는 두께가 없는 점 집합이다.
 // - 필드는 공개되어 있고 값 생성자는 검사하지 않는다. 외부 입력은 TryMake 계열로 검증·정규화하거나
 //   IsValid로 확인한다. 질의 함수는 매 호출마다 IsValid를 확인하여 잘못된 입력을 접촉 결과와
@@ -42,9 +44,9 @@ using GeometryScalar = typename GeometryNonDeduced<T>::Type;
 template <typename T>
 constexpr T GeometryInfinity() noexcept {
     if constexpr (IsSameV<T, float>) {
-        return __builtin_huge_valf();
+        return platform::PlatformMath::Infinity<float>();
     } else {
-        return __builtin_huge_val();
+        return platform::PlatformMath::Infinity<double>();
     }
 }
 
@@ -130,8 +132,13 @@ struct Plane {
         return Result<Plane>::Success(Plane(unit.Value(), pointDistance));
     }
 
-    // 세 점을 지나는 평면이다. normal은 Cross(b - a, c - a) 방향이므로 normal 쪽에서 내려다볼 때
-    // a → b → c가 반시계 방향이다(오른손 법칙. 예: X, Y 축 위의 점 순서는 normal +Z).
+    // 세 점을 지나는 평면이다. normal은 Cross(b - a, c - a) 방향으로 UE FPlane(A, B, C)
+    // (UE Plane.h:441-446)·Chaos FTriangle::GetNormal(Chaos/Triangle.h:120-122)과 같은 식이다.
+    // 왼손 좌표계이므로 normal 쪽에서 내려다볼 때 a → b → c는 시계 방향이다(예: 원점 → X축 점 →
+    // Y축 점은 normal +Z이며 위에서 보면 전방 → 오른쪽으로 도는 시계 방향).
+    // 주의: UE 렌더 메시의 앞면 normal은 반대 식 Cross(c - a, b - a)이고 화면에서 반시계로 보이는
+    // 면이 앞면이다(UE MeshDescription.cpp:1311-1313, D3D12State.cpp:353 FrontCounterClockwise).
+    // 렌더 메시 삼각형 (a, b, c)의 앞면 쪽을 normal로 하는 평면은 TryFromPoints(a, c, b)로 만든다.
     // distance는 a로 계산하므로 b, c의 SignedDistance는 반올림 오차만큼 0이 아닐 수 있다.
     // 실패(InvalidArgument): 유한하지 않은 입력, 일직선·중복 점(외적이 정확히 0), 외적 overflow.
     static Result<Plane> TryFromPoints(const Vector3<T>& a, const Vector3<T>& b,
@@ -165,13 +172,14 @@ struct Plane {
 };
 
 // 반직선 {origin + direction * s | s >= 0}이다. direction은 단위 벡터여야 하므로 s는 실제
-// 거리(미터)다. 기본값은 원점에서 +X(전방)를 향한다. UE TRay의 기본 방향은 +Z다.
+// 거리(cm)다. 기본값은 UE TRay 기본 생성자·Init과 같이 원점에서 +Z(위)를 향한다(UE Ray.h:30-34,
+// :66-72).
 template <typename T>
 struct Ray {
     static_assert(math::IsFloatingPointV<T>, "Ray supports float and double");
 
     Vector3<T> origin;
-    Vector3<T> direction = Vector3<T>::Forward();
+    Vector3<T> direction = Vector3<T>::Up();
 
     constexpr Ray() noexcept = default;
 
@@ -398,12 +406,73 @@ struct Box {
             Vector3<T>(math::MaxPropagateNaN(max.x, point.x), math::MaxPropagateNaN(max.y, point.y),
                        math::MaxPropagateNaN(max.z, point.z)));
     }
+
+    // 경계 포함 판정이다(Box2::Contains, UE FBox::IsInsideOrOn과 같다). NaN 성분이 있는 점은
+    // false다. 입력 오류를 결과와 구분해야 하면 Intersection.h의 ContainsPoint를 쓴다.
+    constexpr bool Contains(const Vector3<T>& point) const noexcept {
+        return point.x >= min.x && point.x <= max.x && point.y >= min.y && point.y <= max.y &&
+               point.z >= min.z && point.z <= max.z;
+    }
+
+    // other 전체가 이 box 안(닫힌 경계 포함)이면 true다(Box2::Contains(Box2)와 같은 규칙). other가
+    // 유효하지 않으면(역전·NaN·무한대) false다. 이 box가 NaN을 가지면 비교가 거짓이라 false다.
+    // 크기 0 box(점·면)도 경계 위에 있으면 포함이다.
+    //
+    // 사용 예(느슨한 노드 경계에 프록시가 들어가는지):
+    //   if (looseBounds.Contains(proxyBounds)) { ... }
+    constexpr bool Contains(const Box& other) const noexcept {
+        return other.IsValid() && other.min.x >= min.x && other.max.x <= max.x &&
+               other.min.y >= min.y && other.max.y <= max.y && other.min.z >= min.z &&
+               other.max.z <= max.z;
+    }
+
+    // 두 box를 모두 포함하는 가장 작은 box다(Box2::Union과 같은 규칙). NaN 성분은 결과에 그대로
+    // 남아 IsValid가 false다. Empty()와의 합집합은 다른 쪽 그대로다.
+    constexpr Box Union(const Box& other) const noexcept {
+        return Box(Vector3<T>(math::MinPropagateNaN(min.x, other.min.x),
+                              math::MinPropagateNaN(min.y, other.min.y),
+                              math::MinPropagateNaN(min.z, other.min.z)),
+                   Vector3<T>(math::MaxPropagateNaN(max.x, other.max.x),
+                              math::MaxPropagateNaN(max.y, other.max.y),
+                              math::MaxPropagateNaN(max.z, other.max.z)));
+    }
+
+    // 각 면을 축별 amount만큼 바깥으로 옮긴 box다(Box2::ExpandedBy, UE FBox::ExpandBy와 같다).
+    // 음수는 줄이며 결과가 역전되면 IsValid가 false다. 계산은 T 반올림을 거치므로 결과가 수학적
+    // 값보다 1 ULP 안쪽일 수 있다. 반올림까지 바깥쪽이어야 하면
+    // ToFloatOutward·math::NextDown/NextUp으로 보정한다.
+    constexpr Box ExpandedBy(const Vector3<T>& amount) const noexcept {
+        return Box(min - amount, max + amount);
+    }
+
+    // double box를 덮는 float box다. min은 아래쪽(math::ToFloatRoundedDown), max는 위쪽
+    // (math::ToFloatRoundedUp)으로 방향 반올림하므로 결과는 원래 box를 항상 포함한다(수학적으로,
+    // 비트 단위 비교로도). float 범위를 넘는 성분은 무한대 또는 float 최대값이 되어 포함 관계는
+    // 유지하지만 IsValid는 false일 수 있다. NaN 성분은 NaN으로 남는다.
+    //
+    // 사용 예(노드 중심 기준 상대 좌표를 float로 저장, 한 ULP 더 바깥쪽):
+    //   const Box<float> relative = Box<double>(bounds.min - center, bounds.max - center)
+    //                                   .ToFloatOutward();
+    //   const float storedMin = math::NextDown(relative.min.x);
+    constexpr Box<float> ToFloatOutward() const noexcept
+        requires IsSameV<T, double>
+    {
+        return Box<float>(
+            Vector3<float>(math::ToFloatRoundedDown(min.x), math::ToFloatRoundedDown(min.y),
+                           math::ToFloatRoundedDown(min.z)),
+            Vector3<float>(math::ToFloatRoundedUp(max.x), math::ToFloatRoundedUp(max.y),
+                           math::ToFloatRoundedUp(max.z)));
+    }
 };
 
-// 꼭짓점 a, b, c로 이루어진 닫힌 삼각형(두께 없는 면)이다. 앞면 normal은 Cross(b - a, c - a)
-// 방향이며 앞면에서 볼 때 a → b → c가 반시계 방향이다. 넓이가 0인(외적이 정확히 0인) 퇴화 삼각형도
-// 유효한 값이다. 퇴화 삼각형은 최근접점·sphere 겹침에서는 선분·점으로 동작하지만 ray·segment
-// 교차에서는 항상 Miss다.
+// 꼭짓점 a, b, c로 이루어진 닫힌 삼각형(두께 없는 면)이다. 기하 앞면 normal은 Cross(b - a, c - a)
+// 방향으로 UE FPlane(A, B, C)·Chaos FTriangle::GetNormal과 같은 식이며(Plane::TryFromPoints 참고),
+// 왼손 좌표계에서 앞면 쪽에서 볼 때 a → b → c가 시계 방향이다. 이 "앞면"은 UE 렌더 메시의 앞면
+// (normal Cross(c - a, b - a), 화면 반시계 — UE MeshDescription.cpp:1311-1313)과 반대다. 렌더 메시
+// 삼각형 (a, b, c)를 FrontOnly로 판정하려면 Triangle(a, c, b)로 넘긴다. UE도 정적 메시 충돌을
+// 만들 때 bFlipNormals로 두 꼭짓점을 바꿔 Chaos 규약(왼손에서 시계)으로 옮긴다(StaticMesh.cpp:9343,
+// ChaosCooking.cpp:38-42). 넓이가 0인(외적이 정확히 0인) 퇴화 삼각형도 유효한 값이다. 퇴화
+// 삼각형은 최근접점·sphere 겹침에서는 선분·점으로 동작하지만 ray·segment 교차에서는 항상 Miss다.
 template <typename T>
 struct Triangle {
     static_assert(math::IsFloatingPointV<T>, "Triangle supports float and double");
@@ -494,6 +563,83 @@ struct Capsule {
     // 중심축 선분이다.
     constexpr Segment<T> Axis() const noexcept {
         return Segment<T>(start, end);
+    }
+};
+
+// 닫힌 원기둥(cylinder)이다. 축 선분 start–end에 수직인 반지름 radius 원판을 축을 따라 쓸어 만든
+// 점 집합 {p | 0 <= (p - start)·a <= H, |(p - start) - ((p - start)·a)a| <= radius}이며(a는 단위
+// 축, H = |end - start|) 선분 × 원판의 곱집합이다. 평평한 두 끝면과 옆면이 모두 경계이며 경계에
+// 닿기만 해도 포함·겹침이다. Capsule과 같은 {start, end, radius} 표현이고 UE Chaos
+// FCylinder(x1, x2, Radius)와 같다(Docs/Design/CylinderShape.ko.md). 판정은 Intersection.h에 있다.
+//
+// 유효 조건(TryMake와 IsValid가 같은 규칙):
+// - start, end가 유한하고 radius가 유한한 0 이상의 값이다.
+// - radius > 0이면 end - start를 정규화(Vector3::TryNormalize)할 수 있어야 한다. start == end인
+//   원판과 차이가 overflow하는 축은 축 방향이 없으므로 거부한다. TryNormalize는 가장 큰 성분으로
+//   먼저 나누므로 성분이 아주 작은(예: 1e-200) 축도 정규화되어 유효하다.
+// - radius == 0이면 선분(start == end면 점)으로 허용한다. 이때 판정은 축을 정규화하지 않고 Capsule
+//   radius 0과 같은 선분 경로로 계산한다.
+//
+// 기본값은 원점의 점(radius 0)이며 유효하다.
+//
+// 사용 예:
+//   // 높이 3 m, 반지름 50 cm인 기둥.
+//   Result<Cylinder<double>> pillar =
+//       Cylinder<double>::TryMake(Vec3d(0, 0, 0), Vec3d(0, 0, 300), 50.0);
+//   if (pillar && ContainsPoint(pillar.Value(), point) == QueryResult::Hit) { ... }
+template <typename T>
+struct Cylinder {
+    static_assert(math::IsFloatingPointV<T>, "Cylinder supports float and double");
+
+    // 한 끝면의 중심이다.
+    Vector3<T> start;
+    // 다른 끝면의 중심이다.
+    Vector3<T> end;
+    T radius = static_cast<T>(0);
+
+    constexpr Cylinder() noexcept = default;
+
+    // 검사하지 않는 값 생성자다. 규칙을 어긴 값(원판, 음수 반지름 등)은 IsValid가 false이며 모든
+    // 판정이 InvalidInput(값 반환 함수는 InvalidArgument 실패)으로 거부한다.
+    constexpr Cylinder(const Vector3<T>& startValue, const Vector3<T>& endValue,
+                       T radiusValue) noexcept
+        : start(startValue), end(endValue), radius(radiusValue) {
+    }
+
+    // 정밀도 간 명시 변환이다. 검사하지 않으므로 double → float에서 두 끝점이 같은 float로 모이면
+    // (radius > 0일 때) 원판이 되어 IsValid가 false일 수 있다. 외부 입력은 변환 뒤 IsValid로
+    // 확인한다.
+    template <typename U>
+        requires(math::IsFloatingPointV<U> && !IsSameV<U, T>)
+    explicit constexpr Cylinder(const Cylinder<U>& other) noexcept
+        : start(other.start), end(other.end), radius(static_cast<T>(other.radius)) {
+    }
+
+    // 유효 조건을 검사해 만든다. -0 radius는 +0으로 정리한다.
+    // 실패(InvalidArgument): 유한하지 않은 입력, 음수 radius, radius > 0인데 축을 정규화할 수 없음
+    // (start == end인 원판, end - start overflow).
+    static Result<Cylinder> TryMake(const Vector3<T>& startValue, const Vector3<T>& endValue,
+                                    T radiusValue) noexcept {
+        const Cylinder cylinder(startValue, endValue, radiusValue + static_cast<T>(0));
+        if (!cylinder.IsValid()) {
+            return Result<Cylinder>::Failure(ErrorCode::InvalidArgument);
+        }
+        return Result<Cylinder>::Success(cylinder);
+    }
+
+    // 유효 조건(타입 설명)을 모두 만족하면 true다. -0 radius는 0으로 보아 유효하다.
+    bool IsValid() const noexcept {
+        if (!start.IsFinite() || !end.IsFinite() || !detail::IsNonNegativeFinite(radius)) {
+            return false;
+        }
+        return radius == static_cast<T>(0) || static_cast<bool>((end - start).TryNormalize());
+    }
+
+    // 두 끝면 중심의 중점이다. 각 끝을 먼저 절반으로 만들어 큰 유한 좌표에서도 합이 overflow하지
+    // 않는다(Box::Center와 같다).
+    constexpr Vector3<T> Center() const noexcept {
+        const T half = static_cast<T>(0.5);
+        return start * half + end * half;
     }
 };
 
@@ -588,6 +734,82 @@ struct OrientedBox {
                                (index & 2u) != 0 ? halfExtents.y : -halfExtents.y,
                                (index & 4u) != 0 ? halfExtents.z : -halfExtents.z);
         return ToWorld(local);
+    }
+};
+
+// ConvexVolume이 담을 수 있는 평면 수의 상한이다. 뷰 프러스텀(6)과 그림자 caster volume(광원
+// 프러스텀에 돌출 면을 더해도 십여 개)을 넉넉히 덮는다. 고정 용량이라 heap을 쓰지 않는다.
+inline constexpr uint32 ConvexVolumeMaxPlanes = 32;
+
+// 평면들의 교집합인 닫힌 볼록 영역이다(UE FConvexVolume 대응). 각 평면의 normal은 영역 **안쪽**을
+// 향한다: 점 p는 모든 평면에서 SignedDistance(p) >= 0일 때 영역 안이다(경계 포함). 평면 수는
+// [1, ConvexVolumeMaxPlanes]이며 평면 사이의 관계(실제로 닫힌 영역인지, 비어 있는지)는 검사하지
+// 않는다. 열린 영역(평면 하나 등)도 유효하다. 판정은 Intersection.h의
+// ClassifyContainment·Overlap이다. 평면 normal은 길이 오차 ShapeUnitTolerance(1e-5)까지 단위로
+// 받아들이므로 SignedDistance는 정확한 거리가 아니라 normal 길이 비율만큼 다른 근사 거리다. 영역
+// 자체(SignedDistance >= 0인 반공간들의 교집합)는 그대로 정의되므로 안·밖 판정에는 영향이 없고,
+// sphere 판정처럼 거리를 반지름과 비교하는 곳에서는 반지름의 약 1e-5 비율만큼 경계가 달라질 수
+// 있다. 정확한 거리가 필요하면 Plane::TryMake로 정규화한 평면을 쓴다.
+//
+// 좌표계와 무관하다. 안쪽 normal 규약만 지키면 왼손(UE)·오른손 어느 좌표에서 만든 평면이든 같은
+// 뜻이다. 프러스텀을 만들 때 평면을 바깥쪽 normal로 얻었다면 Plane::Flipped()로 뒤집어 넣는다.
+//
+// 사용 예:
+//   const Plane<double> planes[] = {near, far, left, right, top, bottom};   // 안쪽 normal
+//   Result<ConvexVolume<double>> frustum = ConvexVolume<double>::TryMake(planes);
+//   if (frustum && Overlap(frustum.Value(), bounds) == QueryResult::Hit) { ... }
+template <typename T>
+struct ConvexVolume {
+    static_assert(math::IsFloatingPointV<T>, "ConvexVolume supports float and double");
+
+    Plane<T> planes[ConvexVolumeMaxPlanes];
+    // 유효한 평면 수다. 기본값 0은 평면이 없는 잘못된 값이다(IsValid false).
+    uint32 planeCount = 0;
+
+    constexpr ConvexVolume() noexcept = default;
+
+    template <typename U>
+        requires(math::IsFloatingPointV<U> && !IsSameV<U, T>)
+    explicit constexpr ConvexVolume(const ConvexVolume<U>& other) noexcept
+        : planeCount(other.planeCount) {
+        for (uint32 index = 0; index < ConvexVolumeMaxPlanes; ++index) {
+            planes[index] = Plane<T>(other.planes[index]);
+        }
+    }
+
+    // 평면들을 복사해 만든다. 실패(InvalidArgument): 평면이 없거나 ConvexVolumeMaxPlanes보다 많음,
+    // 어느 평면이든 IsValid가 아님(비유한 값, 단위가 아닌 normal).
+    static Result<ConvexVolume> TryMake(Span<const Plane<T>> source) noexcept {
+        if (source.Size() == 0 || source.Size() > ConvexVolumeMaxPlanes) {
+            return Result<ConvexVolume>::Failure(ErrorCode::InvalidArgument);
+        }
+        ConvexVolume volume;
+        for (usize index = 0; index < source.Size(); ++index) {
+            if (!source[index].IsValid()) {
+                return Result<ConvexVolume>::Failure(ErrorCode::InvalidArgument);
+            }
+            volume.planes[index] = source[index];
+        }
+        volume.planeCount = static_cast<uint32>(source.Size());
+        return Result<ConvexVolume>::Success(volume);
+    }
+
+    // 평면 수가 [1, ConvexVolumeMaxPlanes]이고 모든 평면이 유효하면 true다.
+    constexpr bool IsValid() const noexcept {
+        if (planeCount == 0 || planeCount > ConvexVolumeMaxPlanes) {
+            return false;
+        }
+        for (uint32 index = 0; index < planeCount; ++index) {
+            if (!planes[index].IsValid()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // 유효한 평면들이다. 이 값보다 오래 쓰지 않는다.
+    Span<const Plane<T>> Planes() const noexcept {
+        return Span<const Plane<T>>(planes, planeCount > ConvexVolumeMaxPlanes ? 0 : planeCount);
     }
 };
 

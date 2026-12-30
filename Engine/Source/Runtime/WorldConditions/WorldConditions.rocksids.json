@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::WorldCondition::conditionOperator",
+      "id": "e519c17dc53f49cb8bb50b5f43dbb61e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldCondition::expressionDepth",
+      "id": "68f660e066714deeae8a278c20960a6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldCondition::invert",
+      "id": "557229b18f254a8c9af1c66e055c70c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldConditionQuery::conditions",
+      "id": "5dc1b7072df34e9bac23a2e7abf47c03",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldCondition",
+      "id": "3ab1d456cbdf42839a7a03709918d6c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldConditionOperator",
+      "id": "54b5a9b782714dc3ba82cc1b0675fa53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldConditionQuery",
+      "id": "bf6df436a63b45a69022be435ce97346",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldConditionSchema",
+      "id": "b7ecf2400b9e4a0b9ba3b3cc62f4b69e",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

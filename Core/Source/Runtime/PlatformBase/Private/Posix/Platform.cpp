@@ -5,6 +5,7 @@
 #include <Base/Checked.h>
 #include "PosixPlatform.h"
 #include <pthread.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
@@ -29,81 +30,94 @@ void AlignedFree(void* address) noexcept {
     free(address);
 }
 
-Mutex::Mutex() noexcept {
-    // SDK 타입은 private에서만 해석하며 공개 opaque storage의 ABI 전제를 검사한다.
-    static_assert(sizeof(pthread_mutex_t) <= sizeof(storage_));
-    static_assert(alignof(pthread_mutex_t) <= alignof(Mutex));
-    if (pthread_mutex_init(reinterpret_cast<pthread_mutex_t*>(storage_), nullptr) != 0) {
-        Fatal("pthread_mutex_init failed");
-    }
+// 원천은 OS hook이 고른다(Apple mach_absolute_time, Android CLOCK_MONOTONIC). ns 변환
+// (MonotonicNanoseconds)은 플랫폼 공통 Private/Common/Clock.cpp가 이 두 값으로 한다.
+uint64 MonotonicTicks() noexcept {
+    return detail::PosixMonotonicTicks();
 }
 
-Mutex::~Mutex() noexcept {
-    if (pthread_mutex_destroy(reinterpret_cast<pthread_mutex_t*>(storage_)) != 0) {
-        Fatal("Destroying a busy mutex");
-    }
+uint64 MonotonicTickFrequency() noexcept {
+    return detail::PosixMonotonicTickFrequency();
 }
 
-void Mutex::Lock() noexcept {
-    if (pthread_mutex_lock(reinterpret_cast<pthread_mutex_t*>(storage_)) != 0) {
-        Fatal("pthread_mutex_lock failed");
-    }
+// 기계 전체 CPU 시간은 플랫폼마다 원천이 달라(Linux /proc/stat, Apple host_statistics) 아직 읽지
+// 않는다 — 시간을 재는 실행은 경고하고 진행한다(UT3 판정은 Win64).
+CpuTimesQuery QueryCpuTimes(CpuTimes&) noexcept {
+    return CpuTimesQuery::Unsupported;
 }
 
-void Mutex::Unlock() noexcept {
-    if (pthread_mutex_unlock(reinterpret_cast<pthread_mutex_t*>(storage_)) != 0) {
-        Fatal("pthread_mutex_unlock failed");
-    }
-}
-
-uint64 MonotonicNanoseconds() noexcept {
-    timespec time{};
-    if (clock_gettime(CLOCK_MONOTONIC, &time) != 0 || time.tv_sec < 0) {
-        Fatal("clock_gettime failed");
-    }
-
-    // 초를 ns로 바꾸기 전에 상한을 검사한다. 실패 시 wrap된 deadline을 반환하지 않는다.
-    const uint64 seconds = static_cast<uint64>(time.tv_sec);
-    if (seconds > (static_cast<uint64>(-1) - 999999999) / 1000000000) {
-        Fatal("Monotonic clock overflow");
-    }
-
-    return seconds * 1000000000 + static_cast<uint64>(time.tv_nsec);
-}
-
-int64 UtcTicks() noexcept {
+bool TryUtcTicks(int64& ticks) noexcept {
     timespec time{};
     if (clock_gettime(CLOCK_REALTIME, &time) != 0) {
-        Fatal("clock_gettime(CLOCK_REALTIME) failed");
+        return false;
     }
+
     // 0001-01-01부터 1970-01-01까지는 719162일이다.
     constexpr int64 Offset = 719162ll * 864000000000ll;
     constexpr int64 MaxTicks = 3155378975999999999ll;
     const int64 seconds = static_cast<int64>(time.tv_sec);
     if (seconds < -Offset / 10000000ll || seconds > (MaxTicks - Offset) / 10000000ll) {
-        Fatal("UTC clock is outside the DateTime range");
+        return false;
     }
-    return seconds * 10000000ll + static_cast<int64>(time.tv_nsec) / 100 + Offset;
+
+    ticks = seconds * 10000000ll + static_cast<int64>(time.tv_nsec) / 100 + Offset;
+    return true;
+}
+
+bool TryLocalOffsetTicks(int64 utcTicks, int64& offset) noexcept {
+    // 0001-01-01부터 1970-01-01까지는 719162일이다(TryUtcTicks와 같은 기준 차).
+    constexpr int64 UnixOffset = 719162ll * 864000000000ll;
+    constexpr int64 TicksPerSecond = 10000000ll;
+    const int64 sinceUnix = utcTicks - UnixOffset;
+    // 음수 시각은 아래로 내림한 초다(1970년 전).
+    const int64 seconds = sinceUnix >= 0 ? sinceUnix / TicksPerSecond
+                                         : -((-sinceUnix + TicksPerSecond - 1) / TicksPerSecond);
+    const time_t when = static_cast<time_t>(seconds);
+    if (static_cast<int64>(when) != seconds) {
+        return false;
+    }
+
+    tm local{};
+    if (localtime_r(&when, &local) == nullptr) {
+        return false;
+    }
+
+    offset = static_cast<int64>(local.tm_gmtoff) * TicksPerSecond;
+    return true;
+}
+
+int64 UtcTicks() noexcept {
+    int64 ticks = 0;
+    if (!TryUtcTicks(ticks)) {
+        Fatal("UTC clock query failed or is outside the DateTime range");
+    }
+
+    return ticks;
 }
 
 uint64 CurrentThreadId() noexcept {
     return detail::PosixThreadId();
 }
 
-[[noreturn]] void Fatal(const char* message) noexcept {
-    const char* text = message != nullptr ? message : "Rocks fatal error";
-    usize length = 0;
-    while (length < 4096 && text[length] != '\0') {
-        ++length;
+void WriteDiagnostic(const char* bytes, usize count) noexcept {
+    if (bytes == nullptr) {
+        return;
     }
 
-    // CRT FILE lock을 거치지 않는다. 출력 오류가 발생해도 무제한 재시도나 heap formatting은 하지
-    // 않는다.
-    const auto ignoredText = write(STDERR_FILENO, text, length);
-    const auto ignoredNewline = write(STDERR_FILENO, "\n", 1);
-    (void)ignoredText;
-    (void)ignoredNewline;
-    abort();
+    // 부분 쓰기는 이어 쓰고, 오류·진행 없음이면 멈춘다(EINTR만 다시 시도한다).
+    while (count != 0) {
+        const auto written = write(STDERR_FILENO, bytes, count);
+        if (written < 0 && errno == EINTR) {
+            continue;
+        }
+
+        if (written <= 0) {
+            return;
+        }
+
+        bytes += written;
+        count -= static_cast<usize>(written);
+    }
 }
 
 } // namespace rocks::platform

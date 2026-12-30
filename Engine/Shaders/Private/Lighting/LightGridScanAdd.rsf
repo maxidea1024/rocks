@@ -1,0 +1,17 @@
+// light grid 2단계의 되돌림: 그룹 안 prefix에 그 그룹의 (위 단계에서 scan한) 시작 값을 더한다(엔진 셰이더 타입
+// LightGridScanAddCompute — Docs/Design/Renderer 24.4절 RS1c2). 그룹 크기는 LightGridScanGroupCompute와 같다(128).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/LightGridScanConstants.rsh"
+
+Buffer<uint> LightGridScanGroupOffsets;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> LightGridScanOutput;
+
+[numthreads(128, 1, 1)]
+void LightGridScanAddCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint group = UnwrapLinearGroupId(groupId);
+    const uint index = group * 128u + groupIndex;
+    if (index < LightGridScan.counts.x) {
+        LightGridScanOutput[index] = LightGridScanOutput[index] + LightGridScanGroupOffsets[group];
+    }
+}

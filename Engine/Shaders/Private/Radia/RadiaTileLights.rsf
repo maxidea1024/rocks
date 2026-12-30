@@ -1,0 +1,141 @@
+// 비출 타일마다 광원을 고른다(엔진 셰이더 타입 RadiaTileLightsCompute — Docs/Design/Renderer 37.5h절 4.4, UE
+// LumenSceneDirectLightingCulling.usf). 타일 하나가 thread 하나다. 고른 광원마다 타일과 광원의 짝을 추적하는 view의
+// 목록에 더한다.
+#include "/Engine/Private/Radia/RadiaTileLighting.rsh"
+
+struct RadiaTileBounds {
+    // 표면이 하나도 없으면 거짓이다.
+    bool valid;
+    // 카드 평면 공간의 상자다.
+    float3 center;
+    float3 halfSize;
+};
+
+RadiaTileBounds RadiaTileBoundsOf(RadiaLitTile lit) {
+    float lowest = 1.0;
+    float highest = 0.0;
+    bool valid = false;
+    [loop]
+    for (uint texel = 0u; texel < RadiaLightingTileTexels; ++texel) {
+        const uint2 local = uint2(texel % RadiaLightingTileSize, texel / RadiaLightingTileSize);
+        const float depth = radiaSurfaceDepth.Load(int3(int2(lit.atlasTexel + local), 0)).x;
+        if (RadiaSurfaceValid(depth)) {
+            lowest = min(lowest, depth);
+            highest = max(highest, depth);
+            valid = true;
+        }
+    }
+
+    const float3 first = RadiaTileCardPosition(lit, uint2(0u, 0u), lowest);
+    const uint2 lastTexel = uint2(RadiaLightingTileSize - 1u, RadiaLightingTileSize - 1u);
+    const float3 last = RadiaTileCardPosition(lit, lastTexel, highest);
+    RadiaTileBounds bounds;
+    bounds.valid = valid;
+    bounds.center = 0.5 * (first + last);
+    bounds.halfSize = 0.5 * abs(last - first);
+    return bounds;
+}
+
+// 광원의 영향이 상자에 닿을 수 있는가다. position은 상자 가운데의 위치다.
+bool RadiaLightTouchesTile(ForwardLight light, RadiaLitTile lit, RadiaTileBounds bounds, float3 position) {
+    bool touches = (light.channels & lit.card.lightingChannels) != 0u;
+    if (touches && light.kind != ForwardLightKindDirectional) {
+        const float3 onCard = RadiaWorldToCard(lit.card, light.position - position);
+        const float3 outside = max(abs(onCard) - bounds.halfSize, 0.0);
+        touches = dot(outside, outside) * Pow2(light.invRadius) < 1.0;
+        const float radius = length(bounds.halfSize);
+        const float3 fromLight = position - light.position;
+        // 빛이 나가는 쪽은 −direction이다.
+        const float along = -dot(fromLight, light.direction);
+        if (light.kind == ForwardLightKindSpot) {
+            const float cosine = light.cosOuterCone;
+            const float sine = sqrt(saturate(1.0 - cosine * cosine));
+            const float across = sqrt(max(dot(fromLight, fromLight) - along * along, 0.0));
+            touches = touches && cosine * across - sine * along <= radius;
+        }
+
+        if (light.kind == ForwardLightKindRect) {
+            touches = touches && along > -radius;
+        }
+    }
+
+    return touches;
+}
+
+[numthreads(64, 1, 1)]
+void RadiaTileLightsCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const RadiaLitTile lit = LoadRadiaLitTile(index);
+    if (lit.valid) {
+        const uint4 control = RadiaLightingRoot.lightingControl;
+        const RadiaTileBounds bounds = RadiaTileBoundsOf(lit);
+        const float3 position = lit.cardPosition + RadiaCardToWorld(lit.card, bounds.center);
+        uint lights[RadiaTileMaxLights];
+        float weights[RadiaTileMaxLights];
+        [unroll]
+        for (uint slot = 0u; slot < RadiaTileMaxLights; ++slot) {
+            lights[slot] = 0u;
+            weights[slot] = -1.0;
+        }
+
+        uint count = 0u;
+        const uint lightCount = bounds.valid ? control.x : 0u;
+        [loop]
+        for (uint lightIndex = 0u; lightIndex < lightCount; ++lightIndex) {
+            const ForwardLight light = LoadForwardLight(lightIndex);
+            if (RadiaLightTouchesTile(light, lit, bounds, position)) {
+                const float3 toLight = RadiaToLight(light, position);
+                const bool inverseSquared =
+                    light.kind != ForwardLightKindDirectional && light.falloffExponent == 0.0;
+                const float falloff = inverseSquared ? 1.0 / (dot(toLight, toLight) + 1.0) : 1.0;
+                const float weight =
+                    Luminance(light.color) * light.diffuseScale * falloff * RadiaLightMask(light, toLight);
+                // 가장 약한 칸을 바꾼다. 빈 칸의 무게는 음수라 먼저 찬다.
+                uint weakest = 0u;
+                float least = weights[0];
+                [unroll]
+                for (uint other = 1u; other < RadiaTileMaxLights; ++other) {
+                    if (weights[other] < least) {
+                        least = weights[other];
+                        weakest = other;
+                    }
+                }
+
+                if (weight > least) {
+                    lights[weakest] = lightIndex;
+                    weights[weakest] = weight;
+                    count = min(count + 1u, RadiaTileMaxLights);
+                }
+            }
+        }
+
+        // 추적은 가장 가까운 view의 전역 거리장에서 한다.
+        uint traceView = 0u;
+        float closest = RadiaBoxDistance(lit.card, bounds.center, bounds.halfSize, 0u);
+        [loop]
+        for (uint view = 1u; view < control.y; ++view) {
+            const float viewDistance = RadiaBoxDistance(lit.card, bounds.center, bounds.halfSize, view);
+            if (viewDistance < closest) {
+                closest = viewDistance;
+                traceView = view;
+            }
+        }
+
+        const uint target = index * RadiaTileLightsUints;
+        radiaTileLights.Store(target * 4u, count | (traceView << RadiaTileLightsViewShift));
+        [unroll]
+        for (uint stored = 0u; stored < RadiaTileMaxLights; ++stored) {
+            radiaTileLights.Store((target + 1u + stored) * 4u, lights[stored]);
+        }
+
+        if (count > 0u) {
+            uint first = 0u;
+            radiaLightingState.InterlockedAdd((RadiaLightingStateLightTiles + traceView) * 4u, count, first);
+            first += traceView * RadiaLightingRoot.lightingLimits.x * RadiaTileMaxLights;
+            [loop]
+            for (uint pair = 0u; pair < count; ++pair) {
+                radiaLightTiles.Store((first + pair) * 4u, index * RadiaTileMaxLights + pair);
+            }
+        }
+    }
+}

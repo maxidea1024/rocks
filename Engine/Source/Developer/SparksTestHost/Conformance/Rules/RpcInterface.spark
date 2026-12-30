@@ -1,0 +1,50 @@
+interface Usable {
+    fn Use();
+}
+
+// 자기 class가 구현한다.
+class Door : ScriptableComponent, Usable {
+    @rpc(Server) fn Use() {
+    }
+}
+
+// 엔진 interface도 같다.
+class Lever : ScriptableComponent, Interactable {
+    @rpc(AllClients) fn Interact(by: Actor) {
+        _ = by;
+    }
+}
+
+// 상속한 RPC와 그 재정의로 구현하는 것도 같다(구현하는 함수 자리).
+open class Base : ScriptableComponent {
+    @rpc(OwnerClient) fn Use() {
+    }
+}
+
+class Inherits : Base, Usable {
+}
+
+open class Virtual : ScriptableComponent {
+    @rpc(Server) open fn Use() {
+    }
+}
+
+class Overrides : Virtual, Usable {
+    override fn Use() {
+    }
+}
+
+// 같은 이름이어도 interface를 구현하지 않으면 된다. 구현 함수가 RPC를 부르는 것도 된다.
+class Plain : ScriptableComponent {
+    @rpc(Server) fn Use() {
+    }
+}
+
+class Forwards : ScriptableComponent, Usable {
+    fn Use() {
+        Server.RequestUse();
+    }
+
+    @rpc(Server) fn RequestUse() {
+    }
+}

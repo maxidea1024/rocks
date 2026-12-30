@@ -1,0 +1,570 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::CameraPort::playerControllerIndex",
+      "id": "2a0267ee2ede46bd9e147d0bc9b755c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CameraPort::requireCurrentFrameData",
+      "id": "99ac474caeae44b4ad80113bfc7d4970",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DebugDrawPort::overrideMaxLineInstances",
+      "id": "67296a95724c47c39d88221fa420b55f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::ageUpdateMode",
+      "id": "e73b2f6639ab4ca8a6533a2640fc6ba3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::allowScalability",
+      "id": "633de59af5f1422882a4aa346965de5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::autoActivate",
+      "id": "b08c415b1f3b4cdeaf9ed7e7bc28fe48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::autoDestroy",
+      "id": "eedc9f6a1c5c478abf2163792a3c6cfc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::canRenderWhileSeeking",
+      "id": "06d4a6b070f443198965bdf318aeb049",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::customTimeDilation_",
+      "id": "bccf3d62f51f48778e61aa820356cf69",
+      "aliases": [
+        "rocks::EffectComponent::customTimeDilation"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::desiredAge",
+      "id": "0bd84f7763354ada9b9f3346157f75f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::fixedBounds_",
+      "id": "32fb61af2ca64648a828a300d5beeac0",
+      "aliases": [
+        "rocks::EffectComponent::fixedBounds"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::forceLocalPlayerEffect",
+      "id": "cdea534d71c346aba6d7bce02bde98c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::forceSolo_",
+      "id": "86ea4e5406c541b19cc5adc950dd7067",
+      "aliases": [
+        "rocks::EffectComponent::forceSolo"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::lockDesiredAgeToSeekDelta",
+      "id": "ded3494328dc414cbb4de6750f8a943c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::maxSimTime",
+      "id": "b6d0eae640e047229f8ddee0a0af717d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::maxTimeBeforeForceUpdateTransform",
+      "id": "a59e4dedca874596b2e91886d67f5977",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::occlusionQueryMode",
+      "id": "99ae6d97e2c24123b9fb04c608f5377e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::parameterOverrideObjects_",
+      "id": "75426f8bcd07457f9580af296a1478fb",
+      "aliases": [
+        "rocks::EffectComponent::parameterOverrideObjects"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::parameterOverrides_",
+      "id": "e21ff2e11bd84693a423771b6f7de771",
+      "aliases": [
+        "rocks::EffectComponent::parameterOverrides"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::previewLodDistance",
+      "id": "1d60623ebb5647099fcb505fa03a6810",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::randomSeedOffset",
+      "id": "4694550eac0c4fb894c6b7271633314b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::renderingEnabled",
+      "id": "060cccf3151042af8ce74d2fb09b20a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::seekDelta",
+      "id": "422717cb43134892aa1e8311c86b07b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::systemFinished",
+      "id": "4138c3aa46b142aa8ec0fa9e82fd2677",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::system_",
+      "id": "3763e46f5e5b486186ee56045347b002",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::tickBehavior_",
+      "id": "4d4a0112772d4565926a16028ffff8c9",
+      "aliases": [
+        "rocks::EffectComponent::tickBehavior"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::userPortOverrideNames_",
+      "id": "db7a0f5b228b431bb795c65a79d11e78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::userPortOverrideObjects_",
+      "id": "446930d2ed784469afef4b2b89685105",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectComponent::warmupOverride",
+      "id": "707dc0a9c54d45cbb413a7bb2b005033",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectWarmupOverride::tickCount",
+      "id": "c2565b8c92d848c8b1064a6b574e5066",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EffectWarmupOverride::tickDelta",
+      "id": "b79ad1fe0c7848a08ca60ed580cc58bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeStaticMeshSectionFilter::allowedMaterialSlots",
+      "id": "90d6317e83164530a63688b58b34a0af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::componentTags",
+      "id": "9ee720da4ceb45f49145d8189401c6dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::defaultMesh",
+      "id": "003c0c06f53a40dc93a13727c6bec5e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::excludeBone",
+      "id": "a99d061a204343ad8696ba2c154c3142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::excludeBoneName",
+      "id": "95be4fa63b8c420c90672ffc18028c00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::filteredBones",
+      "id": "626e1e188a8f4a92bd3cef93c2152bdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::filteredSockets",
+      "id": "38269d5859ef4fd180b8e0bed29da018",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::meshUserParameter",
+      "id": "9081b3e4a88e4c528d349dc2717e021b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::optionalComponentClass",
+      "id": "ad0888bfcc014b12b30833a6b08da624",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::previewMesh",
+      "id": "8bbb4b9ceb064320af75079fb1ce0b46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::readDeformedGeometry",
+      "id": "0dca7d45228a4a73a63ec7fe2eeecdd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::requireCurrentFrameData",
+      "id": "d809b73642d34bc8b1e444a0d9c256b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::samplingRegions",
+      "id": "943d197d21ff4622863e09c03a8c4fc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::skinningMode",
+      "id": "8a3445063421408c9384d75ab78d3581",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::sourceActor",
+      "id": "125956641d2944dfb8e7f218b69de311",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::sourceMode",
+      "id": "07ae81941fd44fe4a51d11a94d4d7d8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::uvSetIndex",
+      "id": "434cde7ea795463dab5627f79605081c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshPort::wholeMeshLod",
+      "id": "92bc0bdad6f443b39869ab2329f8e7c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::allowSamplingFromStreamingLods",
+      "id": "c1a2b2b9302a4c07ba9ae8031b83e69a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::captureTransformsPerFrame",
+      "id": "24bd5a9fff8341388cd46dc3601f1b80",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::defaultMesh",
+      "id": "0d0f7bb33df247dda91c5062ce334cd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::filteredSockets",
+      "id": "b812327ce59448fbbd42753bddeeec12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::instanceIndex",
+      "id": "90ffb4bf6f8f43bdb3bd235399409c36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::lodIndex",
+      "id": "73b231cb20564cd9b6eca444e0c47a15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::lodIndexUserParameter",
+      "id": "e73d645052a442e5a639205344c58340",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::meshParameterBinding",
+      "id": "7da10bf782b84bfe8c0a3fe5f706e13e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::previewMesh",
+      "id": "e4bb6d8e4ee94429b57f9f5aa9caae27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::sectionFilter",
+      "id": "da38293027374ebcaa9f55cc21a62148",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::sourceActor",
+      "id": "5e0b43701b434350bc042750c4c2b72b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::sourceMode",
+      "id": "709e8b15f1854f3f8299b1c32a256e39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshPort::usePhysicsBodyVelocity",
+      "id": "f03efb4a911e474f82213ecf9aa66cfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CameraPort",
+      "id": "5e66f1c2f2ce4051904f22410fb07f87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CollisionQueryPort",
+      "id": "552498d852464626b5b291c32dbb2ad7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::DebugDrawPort",
+      "id": "d51c1a0563494be48ac94664a774bb68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectActor",
+      "id": "0f9ea7b205f949e8a7ae9673133f43ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectAttachLocation",
+      "id": "baff7792c9574388957444cc75fb47cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectComponent",
+      "id": "b8238b966cc844a0a25fd28a668ab6d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectOcclusionQueryMode",
+      "id": "3bad5ea7b089488aa4d74801489008f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectPoolMethod",
+      "id": "8b71c088efa344bea2738d0212efdf0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectTickBehavior",
+      "id": "7b2be0631ac244cbb632c7f0270035cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EffectWarmupOverride",
+      "id": "c59c0176617a4783a8e900ce188c42dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSkeletalMeshSkinningMode",
+      "id": "ce1f6d74ceb741f6b9376056a71aff41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSkeletalMeshSourceMode",
+      "id": "acca496a902b438ca96354b6a99f413e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeSplitScreenType",
+      "id": "26d1c18844284f4f9bfb38393557b82f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeStaticMeshSectionFilter",
+      "id": "b3a1a8100a6b4335b95b3da836fbdca2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeStaticMeshSourceMode",
+      "id": "9dfa1fd7a7554f1389f23d9c1ed3f969",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshPort",
+      "id": "b2b63bffdbfa4edbab9e2c95e4903a01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshPort",
+      "id": "88e6e05f67e1489f9694572d6d203204",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

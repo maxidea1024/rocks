@@ -1,0 +1,651 @@
+// 이종 볼륨 voxel 격자 디버그 보기 CS다(엔진 셰이더 타입 HeterogeneousVolumeVoxelGridDebugCompute — Docs/Design/Renderer
+// 47.5f절 HV7b2, UE HeterogeneousVolumesVoxelGridRendering.usf RenderTransmittanceWithVoxelGridCS·
+// TraceOrthoVoxelGrid). CPU 참조는 Renderer/HeterogeneousVolumeVoxelGrid.h TraceHeterogeneousVolumeGridReference(방식 0)·
+// MarchHeterogeneousVolumeGridSamplesReference(방식 1)·HeterogeneousVolumeVoxelGridDebugStepSize다.
+//
+// 상수 HeterogeneousVolumeVoxelGridDebugRoot(C++ HeterogeneousVolumeVoxelGridDebugConstants)는 view translated 공간이다:
+//   - debugGridMin = (격자 min, 최대 추적 거리), debugGridSize = (2E, 0),
+//   - debugGridTop = (R_top xyz, bottom 해상도 | indirection << 8),
+//   - debugControl = (방식 0–8, 축소 배율 f, majorant 칸 수, stateFrameIndex)다.
+// 출력은 볼륨 radiance target에 (radiance, Luminance(T))를 쓴다(지운 target — UE +=와 같은 값).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeVoxelGridDebugParameters.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeVoxelGridDebugConstants.rsh"
+#include "/Engine/Private/Common/DeviceDepth.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Private/Math/IntegerHash.rsh"
+#include "/Engine/Private/Math/RandomNumbers.rsh"
+
+#define HETEROGENEOUS_VOLUME_GRID_TOP heterogeneousVolumeGridDebugTop
+#define HETEROGENEOUS_VOLUME_GRID_INDIRECTION heterogeneousVolumeGridDebugIndirection
+#define HETEROGENEOUS_VOLUME_GRID_EXTINCTION heterogeneousVolumeGridDebugExtinction
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridSampling.rsh"
+
+// 묶음 한 변(UE THREADGROUP_SIZE_2D 8 — C++ HeterogeneousVolumeGroupSize)이다.
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_GROUP_SIZE 8u
+
+// 방식(UE DEBUG_MODE_* — C++ HeterogeneousVolumeVoxelGridDebugMode)이다.
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_DDA 0u
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE 1u
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE_MAJORANT 2u
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE_MAX_MAJORANT 3u
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE_MAJORANT_DDA 4u
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_DELTA_TRACKING 5u
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_RATIO_TRACKING 6u
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_SPECTRAL_RATIO_TRACKING 7u
+#define HETEROGENEOUS_VOLUME_GRID_DEBUG_TRACKING_MAJORANT_DDA 8u
+
+static const float HeterogeneousVolumeGridDebugMinDeviceZ = 0.000000000001;
+// DDA 경계 보정·멈춤 문턱(UE TraceOrthoVoxelGrid·DDABasedMajorantMarch Epsilon — C++
+// HeterogeneousVolumeVoxelGridDdaEpsilon)이다.
+static const float HeterogeneousVolumeGridDebugDdaEpsilon = 1.0e-4;
+static const float HeterogeneousVolumeGridDebugInfinity = 3.402823466e+38;
+// 표본 step의 bottom 나눔(UE CalcStepSizeLocal 4 × 4 — C++ HeterogeneousVolumeVoxelGridDebugStepDivisions)이다.
+static const float HeterogeneousVolumeGridDebugStepDivisions = 16.0;
+
+// 격자 상수다.
+struct HeterogeneousVolumeGridDebugGrid {
+    float3 low;
+    float3 size;
+    uint3 resolution;
+    bool indirection;
+    uint majorantCount;
+};
+
+HeterogeneousVolumeGridDebugGrid HeterogeneousVolumeGridDebugLoadGrid() {
+    HeterogeneousVolumeGridDebugGrid grid;
+    grid.low = HeterogeneousVolumeVoxelGridDebugRoot.debugGridMin.xyz;
+    grid.size = HeterogeneousVolumeVoxelGridDebugRoot.debugGridSize.xyz;
+    grid.resolution = HeterogeneousVolumeVoxelGridDebugRoot.debugGridTop.xyz;
+    grid.indirection = (HeterogeneousVolumeVoxelGridDebugRoot.debugGridTop.w >> 8u) != 0u;
+    grid.majorantCount = HeterogeneousVolumeVoxelGridDebugRoot.debugControl.z;
+    return grid;
+}
+
+// 점 P의 소멸과 bottom voxel 번호다(UE EvalExtinctionOutOfFrustum — 밖·빈 칸은 소멸 0·hit 거짓).
+float3 HeterogeneousVolumeGridDebugExtinction(HeterogeneousVolumeGridDebugGrid grid, float3 P, out uint voxel,
+                                              out bool hit) {
+    hit = HeterogeneousVolumeGridVoxel(P, grid.low, grid.size, grid.resolution, grid.indirection, voxel);
+    if (!hit) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    return HeterogeneousVolumeGridUnpackHalf3(uint2(heterogeneousVolumeGridDebugExtinction[2u * voxel],
+                                                    heterogeneousVolumeGridDebugExtinction[2u * voxel + 1u]));
+}
+
+// voxel의 발광·산란이다(UE GetEmission·GetAlbedo — hit 거짓이면 0).
+float3 HeterogeneousVolumeGridDebugEmission(uint voxel, bool hit) {
+    if (!hit) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    return HeterogeneousVolumeGridUnpackHalf3(
+        uint2(heterogeneousVolumeGridDebugEmission[2u * voxel], heterogeneousVolumeGridDebugEmission[2u * voxel + 1u]));
+}
+
+float3 HeterogeneousVolumeGridDebugScattering(uint voxel, bool hit) {
+    if (!hit) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    return HeterogeneousVolumeGridUnpackHalf3(uint2(heterogeneousVolumeGridDebugScattering[2u * voxel],
+                                                    heterogeneousVolumeGridDebugScattering[2u * voxel + 1u]));
+}
+
+// top 칸 linearIndex의 majorant다(UE GetMajorantData — 칸 수 밖이면 0, 47.5f절).
+float HeterogeneousVolumeGridDebugMajorantAt(HeterogeneousVolumeGridDebugGrid grid, uint linearIndex) {
+    if (linearIndex >= grid.majorantCount) {
+        return 0.0;
+    }
+
+    return asfloat(heterogeneousVolumeGridDebugMajorant[2u * linearIndex + 1u]);
+}
+
+// 점 P가 든 top 칸의 majorant다(UE EvalMajorant — u = 1은 마지막 칸, 47.5f절 결정).
+float HeterogeneousVolumeGridDebugMajorant(HeterogeneousVolumeGridDebugGrid grid, float3 P) {
+    const float3 u = (P - grid.low) / grid.size;
+    if (any(u < 0.0) || any(u > 1.0)) {
+        return 0.0;
+    }
+
+    const uint3 cell = min(uint3(u * float3(grid.resolution)), grid.resolution - 1u);
+    return HeterogeneousVolumeGridDebugMajorantAt(grid, HeterogeneousVolumeGridLinearIndex(cell, grid.resolution));
+}
+
+// 표본 step이다(UE CalcStepSizeLocal — min축((2E ÷ (R_top·16)) ÷ |방향|), 성분 0인 축은 뺀다).
+float HeterogeneousVolumeGridDebugStepSize(HeterogeneousVolumeGridDebugGrid grid, float3 direction) {
+    const float3 voxelSize = grid.size / (float3(grid.resolution) * HeterogeneousVolumeGridDebugStepDivisions);
+    float step = HeterogeneousVolumeGridDebugInfinity;
+    [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
+        const float along = abs(direction[axis]);
+        if (along > 0.0) {
+            step = min(step, voxelSize[axis] / along);
+        }
+    }
+
+    return step;
+}
+
+// 광선을 격자 box로 자른 구간이다(UE IntersectAABB — 성분 0인 축은 안에 있을 때만 통과). 교차가 없으면 x ≥ y다.
+float2 HeterogeneousVolumeGridDebugClip(HeterogeneousVolumeGridDebugGrid grid, float3 origin, float3 direction,
+                                        float tMin, float tMax) {
+    float2 hit = float2(tMin, tMax);
+    const float3 high = grid.low + grid.size;
+    [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
+        const float along = direction[axis];
+        if (along == 0.0) {
+            if (origin[axis] < grid.low[axis] || origin[axis] > high[axis]) {
+                return float2(1.0, 0.0);
+            }
+
+            continue;
+        }
+
+        const float a = (grid.low[axis] - origin[axis]) / along;
+        const float b = (high[axis] - origin[axis]) / along;
+        hit.x = max(hit.x, min(a, b));
+        hit.y = min(hit.y, max(a, b));
+    }
+
+    return hit;
+}
+
+// 추적 결과다(UE FTrackingResult — Pdf는 보기에 쓰이지 않아 뺀다).
+struct HeterogeneousVolumeGridTracking {
+    float3 radiance;
+    float3 throughput;
+    float distance;
+    bool scattering;
+};
+
+HeterogeneousVolumeGridTracking HeterogeneousVolumeGridDebugTracking(float distance) {
+    HeterogeneousVolumeGridTracking result;
+    result.radiance = float3(0.0, 0.0, 0.0);
+    result.throughput = float3(1.0, 1.0, 1.0);
+    result.distance = distance;
+    result.scattering = false;
+    return result;
+}
+
+// rhs를 lhs 뒤에 잇는다(UE ConcatenateTrackingResult — radiance는 rhs × lhs throughput으로 덮는다, UE 그대로).
+HeterogeneousVolumeGridTracking HeterogeneousVolumeGridDebugConcatenate(HeterogeneousVolumeGridTracking lhs,
+                                                                        HeterogeneousVolumeGridTracking rhs) {
+    HeterogeneousVolumeGridTracking result;
+    result.radiance = rhs.radiance * lhs.throughput;
+    result.throughput = lhs.throughput * rhs.throughput;
+    result.distance = lhs.distance + rhs.distance;
+    result.scattering = rhs.scattering;
+    return result;
+}
+
+// 표본 행진이다(UE SampleBasedMarch ε 1e−4·SampleBasedMajorantMarch·SampleBasedMaxMajorantMarch ε 1e−3). σ는 방식 1이
+// bottom 소멸, 2가 칸 majorant, 3이 majorant[0]이다. step ≤ 0이면 걷지 않는다(CPU 참조와 같다).
+float3 HeterogeneousVolumeGridDebugSampleMarch(HeterogeneousVolumeGridDebugGrid grid, uint mode, float3 origin,
+                                               float3 direction, float tMin, float tMax, float step) {
+    float3 throughput = float3(1.0, 1.0, 1.0);
+    if (!(step > 0.0)) {
+        return throughput;
+    }
+
+    const float epsilon = mode == HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE ? 1.0e-4 : 1.0e-3;
+    float t = tMin;
+    [loop] while (t < tMax && any(throughput > epsilon)) {
+        const float3 P = origin + direction * t;
+        float3 sigma;
+        if (mode == HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE) {
+            uint voxel;
+            bool hit;
+            sigma = HeterogeneousVolumeGridDebugExtinction(grid, P, voxel, hit);
+        } else if (mode == HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE_MAJORANT) {
+            sigma = HeterogeneousVolumeGridDebugMajorant(grid, P).xxx;
+        } else {
+            sigma = HeterogeneousVolumeGridDebugMajorantAt(grid, 0u).xxx;
+        }
+
+        throughput *= exp(-sigma * step);
+        t += step;
+    }
+
+    return throughput;
+}
+
+// 거리 표본(−log(1 − u) ÷ σ̄)이다.
+float HeterogeneousVolumeGridDebugFreePath(inout RandomPcgState rng, float sigmaBar) {
+    return -log(1.0 - RandomPcgNextFloat(rng)) / sigmaBar;
+}
+
+// delta tracking이다(UE DeltaTracking — majorant DDA 방식 8의 칸 안). σ̄ ≤ 0이면 추적하지 않는다(47.5f절 결정).
+HeterogeneousVolumeGridTracking HeterogeneousVolumeGridDebugDeltaTracking(HeterogeneousVolumeGridDebugGrid grid,
+                                                                          float3 origin, float3 direction, float tMin,
+                                                                          float tMax, float sigmaBar,
+                                                                          inout RandomPcgState rng) {
+    HeterogeneousVolumeGridTracking result = HeterogeneousVolumeGridDebugTracking(tMin);
+    if (!(sigmaBar > 0.0)) {
+        result.distance = min(result.distance, tMax);
+        return result;
+    }
+
+    [loop] while (result.distance < tMax) {
+        result.distance += HeterogeneousVolumeGridDebugFreePath(rng, sigmaBar);
+        if (result.distance < tMax) {
+            uint voxel;
+            bool hit;
+            const float3 extinction =
+                HeterogeneousVolumeGridDebugExtinction(grid, origin + direction * result.distance, voxel, hit);
+            const float sigmaT = Luminance(extinction);
+            const float acceptance = min(sigmaT / sigmaBar, 1.0);
+            if (RandomPcgNextFloat(rng) < acceptance) {
+                result.throughput = float3(0.0, 0.0, 0.0);
+                result.radiance = HeterogeneousVolumeGridDebugEmission(voxel, hit) / sigmaT;
+                break;
+            }
+        }
+    }
+
+    result.distance = min(result.distance, tMax);
+    return result;
+}
+
+// spectral weighted delta tracking이다(UE SpectralWeightedDeltaTracking, COLLISION_MODE_AVG_COMPONENT — 방식 5). albedo
+// = 산란 ÷ 소멸은 소멸 성분이 0이면 0이다(47.5f절 결정).
+HeterogeneousVolumeGridTracking
+HeterogeneousVolumeGridDebugSpectralWeightedDeltaTracking(HeterogeneousVolumeGridDebugGrid grid, float3 origin,
+                                                          float3 direction, float tMin, float tMax, float sigmaBar,
+                                                          inout RandomPcgState rng) {
+    HeterogeneousVolumeGridTracking result = HeterogeneousVolumeGridDebugTracking(tMin);
+    if (!(sigmaBar > 0.0)) {
+        result.distance = min(result.distance, tMax);
+        return result;
+    }
+
+    const float epsilon = 1.0e-4;
+    [loop] while (result.distance < tMax && all(result.throughput > epsilon)) {
+        result.distance += HeterogeneousVolumeGridDebugFreePath(rng, sigmaBar);
+        if (result.distance < tMax) {
+            uint voxel;
+            bool hit;
+            const float3 extinction =
+                HeterogeneousVolumeGridDebugExtinction(grid, origin + direction * result.distance, voxel, hit);
+            const float3 scattering = HeterogeneousVolumeGridDebugScattering(voxel, hit);
+            const float3 albedo = float3(extinction.x > 0.0 ? scattering.x / extinction.x : 0.0,
+                                         extinction.y > 0.0 ? scattering.y / extinction.y : 0.0,
+                                         extinction.z > 0.0 ? scattering.z / extinction.z : 0.0);
+            const float3 absorptionWeight = extinction * (1.0 - albedo) / sigmaBar;
+            const float3 scatteringWeight = extinction * albedo / sigmaBar;
+            const float3 nullWeight = 1.0 - extinction / sigmaBar;
+            float absorptionProbability = dot(absorptionWeight, result.throughput);
+            float scatteringProbability = dot(scatteringWeight, result.throughput);
+            float nullProbability = dot(nullWeight, result.throughput);
+            const float3 cdf = float3(absorptionProbability, absorptionProbability + scatteringProbability,
+                                      absorptionProbability + scatteringProbability + nullProbability);
+            const float collision = RandomPcgNextFloat(rng) * cdf.z;
+            absorptionProbability *= rcp(cdf.z);
+            scatteringProbability *= rcp(cdf.z);
+            nullProbability *= rcp(cdf.z);
+            if (collision < cdf.x) {
+                result.throughput *= absorptionWeight / absorptionProbability;
+                result.radiance = HeterogeneousVolumeGridDebugEmission(voxel, hit) * result.throughput;
+                result.throughput = float3(0.0, 0.0, 0.0);
+                break;
+            } else if (collision < cdf.y) {
+                result.throughput *= scatteringWeight / scatteringProbability;
+                result.scattering = true;
+                break;
+            } else {
+                result.throughput *= nullWeight / nullProbability;
+            }
+        }
+    }
+
+    result.distance = min(result.distance, tMax);
+    return result;
+}
+
+// ratio tracking(UE RatioTracking — 방식 6)과 spectral ratio tracking(UE SpectralRatioTracking — 방식 7)이다. 받아들임
+// 난수는 UE처럼 소비만 한다(발광은 UE도 주석 처리).
+HeterogeneousVolumeGridTracking HeterogeneousVolumeGridDebugRatioTracking(HeterogeneousVolumeGridDebugGrid grid,
+                                                                          bool spectral, float3 origin,
+                                                                          float3 direction, float tMin, float tMax,
+                                                                          float sigmaBar, inout RandomPcgState rng) {
+    HeterogeneousVolumeGridTracking result = HeterogeneousVolumeGridDebugTracking(tMin);
+    if (!(sigmaBar > 0.0)) {
+        result.distance = min(result.distance, tMax);
+        return result;
+    }
+
+    const float epsilon = 1.0e-5;
+    [loop] while (result.distance < tMax && all(result.throughput > epsilon)) {
+        result.distance += HeterogeneousVolumeGridDebugFreePath(rng, sigmaBar);
+        if (result.distance < tMax) {
+            uint voxel;
+            bool hit;
+            const float3 extinction =
+                HeterogeneousVolumeGridDebugExtinction(grid, origin + direction * result.distance, voxel, hit);
+            if (!spectral) {
+                const float acceptance = min(Luminance(extinction) / sigmaBar, 1.0);
+                RandomPcgNextFloat(rng);
+                result.throughput *= 1.0 - acceptance;
+                continue;
+            }
+
+            const float3 spectralCdf =
+                float3(extinction.x, extinction.x + extinction.y, extinction.x + extinction.y + extinction.z);
+            const float pick = RandomPcgNextFloat(rng) * spectralCdf.z;
+            const float sigmaT =
+                pick < spectralCdf.x ? extinction.x : (pick < spectralCdf.y ? extinction.y : extinction.z);
+            if (sigmaT > 0.0) {
+                const float3 spectralWeight = extinction / sigmaT;
+                const float3 spectralAcceptance = min(spectralWeight * sigmaT / sigmaBar, 1.0);
+                RandomPcgNextFloat(rng);
+                result.throughput *= 1.0 - spectralAcceptance;
+            }
+        }
+    }
+
+    result.distance = min(result.distance, tMax);
+    return result;
+}
+
+// DDA 한 단계의 상태다(UE VoxelBoundsHitT — 방향 성분 0인 축은 경계 t = ∞, 47.5f절 결정). C++ GridDda와 같다.
+struct HeterogeneousVolumeGridDda {
+    float3 position;
+    float3 direction;
+    float3 step;
+    float3 boundsT;
+    float t;
+    float length;
+};
+
+// 한 축의 (칸 하나 t 폭, 첫 경계 t)다. 방향 성분이 0이면 (0, 무한)이다. FXC는 struct 멤버 벡터의 동적 index를
+// l-value로 쓰지 못해(X3500) 축마다 스칼라로 구한다.
+float2 HeterogeneousVolumeGridDebugDdaAxis(float along, float at) {
+    float2 axis = float2(0.0, HeterogeneousVolumeGridDebugInfinity);
+    if (along != 0.0) {
+        const float inverse = 1.0 / along;
+        const float bound = along > 0.0 ? floor(at) + 1.0 : ceil(at) - 1.0;
+        float hit = (bound - at) * inverse;
+        if (hit <= HeterogeneousVolumeGridDebugDdaEpsilon) {
+            hit += abs(inverse);
+        }
+
+        axis = float2(abs(inverse), hit);
+    }
+
+    return axis;
+}
+
+// begin → end(같은 칸 단위)의 DDA를 시작한다(길이 0이면 걷지 않는다).
+HeterogeneousVolumeGridDda HeterogeneousVolumeGridDebugStartDda(float3 begin, float3 end) {
+    HeterogeneousVolumeGridDda dda;
+    dda.position = begin;
+    const float3 delta = end - begin;
+    dda.length = length(delta);
+    dda.direction = dda.length > 0.0 ? delta / dda.length : float3(0.0, 0.0, 0.0);
+    dda.t = 0.0;
+    const float2 x = HeterogeneousVolumeGridDebugDdaAxis(dda.direction.x, begin.x);
+    const float2 y = HeterogeneousVolumeGridDebugDdaAxis(dda.direction.y, begin.y);
+    const float2 z = HeterogeneousVolumeGridDebugDdaAxis(dda.direction.z, begin.z);
+    dda.step = float3(x.x, y.x, z.x);
+    dda.boundsT = float3(x.y, y.y, z.y);
+    return dda;
+}
+
+// 다음 구간 길이(전체 길이로 자름)다(UE 축 고르기 순서 — x < y면 x·z 비교, 아니면 y·z 비교).
+float HeterogeneousVolumeGridDebugNextDelta(inout HeterogeneousVolumeGridDda dda) {
+    // 고른 축 마스크다(벡터 동적 index 쓰기는 FXC X3500이라 마스크로 더한다).
+    float3 pick = float3(0.0, 0.0, 1.0);
+    if (dda.boundsT.x < dda.boundsT.y) {
+        pick = dda.boundsT.x < dda.boundsT.z ? float3(1.0, 0.0, 0.0) : float3(0.0, 0.0, 1.0);
+    } else {
+        pick = dda.boundsT.y < dda.boundsT.z ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0);
+    }
+
+    // 축 경계는 무한일 수 있어(방향 성분 0) dot 대신 고른다(무한 × 0은 NaN).
+    float delta = (pick.x > 0.0 ? dda.boundsT.x : (pick.y > 0.0 ? dda.boundsT.y : dda.boundsT.z)) - dda.t;
+    dda.boundsT += dda.step * pick;
+    if (dda.t + delta > dda.length) {
+        delta = dda.length - dda.t;
+    }
+
+    return delta;
+}
+
+uint3 HeterogeneousVolumeGridDebugClampedCell(float3 position, uint resolution) {
+    const float high = float(resolution) - 1.0;
+    return min(uint3(clamp(position, 0.0, high)), uint3(resolution - 1u, resolution - 1u, resolution - 1u));
+}
+
+// 어느 성분이든 T ≤ 1e−4면 참이다(UE TraceOrthoVoxelGrid all(T > ε) 반복 조건).
+bool HeterogeneousVolumeGridDebugOpaque(float3 transmittance) {
+    return !all(transmittance > HeterogeneousVolumeGridDebugDdaEpsilon);
+}
+
+// T ×= saturate(exp(−σ·길이))다(UE MarchBottomLevelVoxelGrid).
+void HeterogeneousVolumeGridDebugAttenuate(uint voxel, float world, inout float3 transmittance) {
+    const float3 extinction = HeterogeneousVolumeGridUnpackHalf3(uint2(
+        heterogeneousVolumeGridDebugExtinction[2u * voxel], heterogeneousVolumeGridDebugExtinction[2u * voxel + 1u]));
+    transmittance *= saturate(exp(-extinction * max(world, 0.0)));
+}
+
+// bottom 칸 하나 안을 칸 해상도 단위로 걷는다(UE MarchBottomLevelVoxelGrid — C++ MarchGridCell의 bottom 판). begin·end는
+// 바깥 칸 단위, worldSpan ÷ outerLength가 바깥 단위 하나의 world 길이다.
+void HeterogeneousVolumeGridDebugMarchBottom(float3 begin, float3 end, float worldSpan, float outerLength, uint cell,
+                                             inout float3 transmittance) {
+    const uint base = HeterogeneousVolumeGridCellIndex(cell);
+    const uint resolution = HeterogeneousVolumeGridCellResolution(cell);
+    const float scale = float(resolution);
+    const float segment = length(end - begin);
+    const float3 minimum = floor((begin + end) * 0.5);
+    HeterogeneousVolumeGridDda dda = HeterogeneousVolumeGridDebugStartDda((begin - minimum) * scale,
+                                                                          (end - minimum) * scale);
+    if (!(dda.length > 0.0)) {
+        return;
+    }
+
+    [loop] while (dda.t < dda.length && !HeterogeneousVolumeGridDebugOpaque(transmittance)) {
+        const float delta = HeterogeneousVolumeGridDebugNextDelta(dda);
+        const float3 next = dda.position + dda.direction * delta;
+        const uint3 voxel = HeterogeneousVolumeGridDebugClampedCell((dda.position + next) * 0.5, resolution);
+        HeterogeneousVolumeGridDebugAttenuate(base + MortonEncode3D(voxel),
+                                              (delta / dda.length) * segment * worldSpan / outerLength, transmittance);
+        dda.t += delta;
+        dda.position = next;
+    }
+}
+
+// indirection 칸 하나 안을 걷고 할당된 칸마다 bottom을 다시 걷는다(UE MarchIndirectionOrthoVoxelGrid — C++ MarchGridCell의
+// indirection 판).
+void HeterogeneousVolumeGridDebugMarchIndirection(float3 begin, float3 end, float worldSpan, float outerLength,
+                                                  uint cell, inout float3 transmittance) {
+    const uint base = HeterogeneousVolumeGridCellIndex(cell);
+    const uint resolution = HeterogeneousVolumeGridCellResolution(cell);
+    const float scale = float(resolution);
+    const float segment = length(end - begin);
+    const float3 minimum = floor((begin + end) * 0.5);
+    HeterogeneousVolumeGridDda dda = HeterogeneousVolumeGridDebugStartDda((begin - minimum) * scale,
+                                                                          (end - minimum) * scale);
+    if (!(dda.length > 0.0)) {
+        return;
+    }
+
+    [loop] while (dda.t < dda.length && !HeterogeneousVolumeGridDebugOpaque(transmittance)) {
+        const float delta = HeterogeneousVolumeGridDebugNextDelta(dda);
+        const float3 next = dda.position + dda.direction * delta;
+        const uint3 inner = HeterogeneousVolumeGridDebugClampedCell((dda.position + next) * 0.5, resolution);
+        const uint bottom = heterogeneousVolumeGridDebugIndirection[base + MortonEncode3D(inner)];
+        if (HeterogeneousVolumeGridCellAllocated(bottom)) {
+            HeterogeneousVolumeGridDebugMarchBottom(dda.position, next, worldSpan * (segment / dda.length), outerLength,
+                                                    bottom, transmittance);
+        }
+
+        dda.t += delta;
+        dda.position = next;
+    }
+}
+
+// 격자 box로 자른 광선 [a, b]를 voxel 공간(top 칸 단위)으로 바꾼 DDA다.
+HeterogeneousVolumeGridDda HeterogeneousVolumeGridDebugTopDda(HeterogeneousVolumeGridDebugGrid grid, float3 origin,
+                                                              float3 direction, float2 hit) {
+    const float3 scale = float3(grid.resolution) / grid.size;
+    return HeterogeneousVolumeGridDebugStartDda((origin + direction * hit.x - grid.low) * scale,
+                                                (origin + direction * hit.y - grid.low) * scale);
+}
+
+// 격자 계층 DDA 투과율이다(UE TraceOrthoVoxelGrid — 방식 0, C++ TraceHeterogeneousVolumeGridReference).
+float3 HeterogeneousVolumeGridDebugTrace(HeterogeneousVolumeGridDebugGrid grid, float3 origin, float3 direction,
+                                         float2 hit) {
+    float3 transmittance = float3(1.0, 1.0, 1.0);
+    const float worldLength = hit.y - hit.x;
+    HeterogeneousVolumeGridDda dda = HeterogeneousVolumeGridDebugTopDda(grid, origin, direction, hit);
+    if (!(dda.length > 0.0)) {
+        return transmittance;
+    }
+
+    const float topLength = dda.length;
+    [loop] while (dda.t < dda.length && !HeterogeneousVolumeGridDebugOpaque(transmittance)) {
+        const float delta = HeterogeneousVolumeGridDebugNextDelta(dda);
+        const float3 next = dda.position + dda.direction * delta;
+        const uint3 cell = min(uint3(max((dda.position + next) * 0.5, 0.0)), grid.resolution - 1u);
+        const uint top = heterogeneousVolumeGridDebugTop[HeterogeneousVolumeGridLinearIndex(cell, grid.resolution)];
+        if (HeterogeneousVolumeGridCellAllocated(top)) {
+            if (grid.indirection) {
+                HeterogeneousVolumeGridDebugMarchIndirection(dda.position, next, worldLength, topLength, top,
+                                                             transmittance);
+            } else if (HeterogeneousVolumeGridCellResolution(top) > 1u) {
+                HeterogeneousVolumeGridDebugMarchBottom(dda.position, next, worldLength, topLength, top, transmittance);
+            } else {
+                HeterogeneousVolumeGridDebugAttenuate(HeterogeneousVolumeGridCellIndex(top),
+                                                      delta * worldLength / topLength, transmittance);
+            }
+        }
+
+        dda.t += delta;
+        dda.position = next;
+    }
+
+    return transmittance;
+}
+
+// majorant DDA다(UE DDABasedMajorantMarch — 방식 4는 칸 안 표본 행진, 8은 칸 안 delta tracking). 반복 조건은 UE 그대로
+// any(T > 1e−4)이고 산란이면 멈춘다.
+HeterogeneousVolumeGridTracking HeterogeneousVolumeGridDebugMajorantMarch(HeterogeneousVolumeGridDebugGrid grid,
+                                                                          uint mode, float3 origin, float3 direction,
+                                                                          float2 hit, inout RandomPcgState rng) {
+    HeterogeneousVolumeGridTracking tracking = HeterogeneousVolumeGridDebugTracking(hit.x);
+    const float3 worldBegin = origin + direction * hit.x;
+    const float worldLength = hit.y - hit.x;
+    HeterogeneousVolumeGridDda dda = HeterogeneousVolumeGridDebugTopDda(grid, origin, direction, hit);
+    if (!(dda.length > 0.0)) {
+        return tracking;
+    }
+
+    const float voxelToWorld = worldLength / dda.length;
+    const float step = HeterogeneousVolumeGridDebugStepSize(grid, direction);
+    [loop] while (dda.t < dda.length && any(tracking.throughput > HeterogeneousVolumeGridDebugDdaEpsilon) &&
+                  !tracking.scattering) {
+        const float delta = HeterogeneousVolumeGridDebugNextDelta(dda);
+        const float3 next = dda.position + dda.direction * delta;
+        const uint3 cell = min(uint3(max((dda.position + next) * 0.5, 0.0)), grid.resolution - 1u);
+        const float majorant =
+            HeterogeneousVolumeGridDebugMajorantAt(grid, HeterogeneousVolumeGridLinearIndex(cell, grid.resolution));
+        const float3 at = worldBegin + direction * (dda.t * voxelToWorld);
+        const float span = delta * voxelToWorld;
+        HeterogeneousVolumeGridTracking sample;
+        if (mode == HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE_MAJORANT_DDA) {
+            sample = HeterogeneousVolumeGridDebugTracking(0.0);
+            sample.throughput = HeterogeneousVolumeGridDebugSampleMarch(
+                grid, HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE, at, direction, 0.0, span, step);
+            sample.distance = span;
+        } else {
+            sample = HeterogeneousVolumeGridDebugDeltaTracking(grid, at, direction, 0.0, span, majorant, rng);
+        }
+
+        tracking = HeterogeneousVolumeGridDebugConcatenate(tracking, sample);
+        dda.t += delta;
+        dda.position = next;
+    }
+
+    return tracking;
+}
+
+// 디버그 보기다(UE RenderTransmittanceWithVoxelGridCS). 텍셀 (x, y) < ⌈render 크기 ÷ f⌉마다 view 픽셀 = 텍셀·f + view
+// min, 화면 점 = 텍셀·f + 0.5(TAA jitter 없음 — UE 그대로), 쓰는 자리는 텍셀 + view min ÷ f다. 난수열은 HV5 오프라인
+// 난수열(선형 번호 = y·⌈w ÷ 8⌉·8 + x)이고 j = 첫 1D 값이며, 추적 방식은 UE처럼 같은 시드로 다시 시작한다.
+[numthreads(HETEROGENEOUS_VOLUME_GRID_DEBUG_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_DEBUG_GROUP_SIZE, 1)]
+void HeterogeneousVolumeVoxelGridDebugCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    const uint4 control = HeterogeneousVolumeVoxelGridDebugRoot.debugControl;
+    const uint factor = max(control.y, 1u);
+    const uint2 scaledSize = (uint2(renderSize) + factor - 1u) / factor;
+    if (any(dispatchThread.xy >= scaledSize)) {
+        return;
+    }
+
+    const uint2 localPixel = dispatchThread.xy * factor;
+    const uint2 viewPixel = localPixel + uint2(viewRectMin);
+    const uint2 pixel = dispatchThread.xy + uint2(viewRectMin) / factor;
+
+    // 장면 깊이를 최대 추적 거리로 자른다(UE :577–582).
+    float deviceZ =
+        max(heterogeneousVolumeGridDebugDepth.Load(int3(int2(viewPixel), 0)), HeterogeneousVolumeGridDebugMinDeviceZ);
+    const float depth = min(ConvertFromDeviceZ(deviceZ), HeterogeneousVolumeVoxelGridDebugRoot.debugGridMin.w);
+    deviceZ = ConvertToDeviceZ(depth);
+
+    // 카메라 광선(translated world — 카메라가 원점)이다.
+    const float2 screen = float2(localPixel) + 0.5;
+    const float2 viewUv = screen * invRenderSize;
+    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+    const float4 endHomogeneous = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
+    const float3 rayEnd = endHomogeneous.xyz / endHomogeneous.w;
+    const float rayLength = length(rayEnd);
+    const float3 origin = float3(0.0, 0.0, 0.0);
+    const float3 direction = rayEnd / rayLength;
+
+    const uint rowStride = (scaledSize.x + HETEROGENEOUS_VOLUME_GRID_DEBUG_GROUP_SIZE - 1u) /
+                           HETEROGENEOUS_VOLUME_GRID_DEBUG_GROUP_SIZE * HETEROGENEOUS_VOLUME_GRID_DEBUG_GROUP_SIZE;
+    const uint seed = HashCombine(dispatchThread.y * rowStride + dispatchThread.x, control.w);
+    RandomPcgState rng = RandomPcgSeed(seed);
+    const float jitter = RandomPcgNextFloat(rng);
+
+    const HeterogeneousVolumeGridDebugGrid grid = HeterogeneousVolumeGridDebugLoadGrid();
+    const uint mode = control.x;
+    const float2 hit = HeterogeneousVolumeGridDebugClip(grid, origin, direction, 0.0, rayLength);
+    float3 radiance = float3(0.0, 0.0, 0.0);
+    float3 transmittance = float3(1.0, 1.0, 1.0);
+    if (hit.x < hit.y) {
+        if (mode == HETEROGENEOUS_VOLUME_GRID_DEBUG_DDA) {
+            transmittance = HeterogeneousVolumeGridDebugTrace(grid, origin, direction, hit);
+        } else if (mode <= HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE_MAJORANT_DDA) {
+            if (mode == HETEROGENEOUS_VOLUME_GRID_DEBUG_SAMPLE_MAJORANT_DDA) {
+                transmittance =
+                    HeterogeneousVolumeGridDebugMajorantMarch(grid, mode, origin, direction, hit, rng).throughput;
+            } else {
+                const float step = HeterogeneousVolumeGridDebugStepSize(grid, direction);
+                transmittance = HeterogeneousVolumeGridDebugSampleMarch(grid, mode, origin, direction,
+                                                                        hit.x + jitter * step, hit.y, step);
+            }
+
+            radiance = 1.0 - transmittance;
+        } else {
+            rng = RandomPcgSeed(seed);
+            const float sigmaBar = HeterogeneousVolumeGridDebugMajorantAt(grid, 0u);
+            HeterogeneousVolumeGridTracking tracking;
+            if (mode == HETEROGENEOUS_VOLUME_GRID_DEBUG_DELTA_TRACKING) {
+                tracking = HeterogeneousVolumeGridDebugSpectralWeightedDeltaTracking(grid, origin, direction, hit.x,
+                                                                                     hit.y, sigmaBar, rng);
+            } else if (mode == HETEROGENEOUS_VOLUME_GRID_DEBUG_TRACKING_MAJORANT_DDA) {
+                tracking = HeterogeneousVolumeGridDebugMajorantMarch(grid, mode, origin, direction, hit, rng);
+            } else {
+                tracking = HeterogeneousVolumeGridDebugRatioTracking(
+                    grid, mode == HETEROGENEOUS_VOLUME_GRID_DEBUG_SPECTRAL_RATIO_TRACKING, origin, direction, hit.x,
+                    hit.y, sigmaBar, rng);
+            }
+
+            radiance = tracking.radiance + (1.0 - tracking.throughput);
+            transmittance = tracking.throughput;
+        }
+    }
+
+    heterogeneousVolumeGridDebugOutput[pixel] = float4(radiance, Luminance(transmittance));
+}

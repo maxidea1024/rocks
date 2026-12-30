@@ -16,7 +16,7 @@ namespace rocks {
 // 0-byte/null no-op은 먼저 처리되며 Stats·LimitBytes·PeakBytes는 게시된 스냅샷을 읽을 수 있다.
 // 상위 콜백이 다른 스레드의 이 allocator 호출 완료를 기다리는 것은 교착 위험으로 금지한다.
 // 상위 allocator의 실패한 Deallocate는 allocation의 소유권과 내용을 유지해야 한다.
-class BudgetAllocator final : public Allocator {
+class ROCKS_CORE_API BudgetAllocator final : public Allocator {
 public:
     explicit BudgetAllocator(Allocator& backing, uint64 limitBytes) noexcept;
     ~BudgetAllocator() noexcept override;
@@ -37,6 +37,19 @@ public:
 
     // 현재 live byte보다 작게 줄일 수 없다. 실패 시 기존 상한은 유지된다.
     Result<void> SetLimit(uint64 limitBytes) noexcept;
+
+    // 상위 allocator에 그대로 넘긴다(Allocator.h). 이 래퍼의 잠금을 잡지 않는다(상한·통계와 무관).
+    void TrimMemory() noexcept override {
+        backing_.TrimMemory();
+    }
+
+    void MarkThreadIdle() noexcept override {
+        backing_.MarkThreadIdle();
+    }
+
+    void MarkThreadActive() noexcept override {
+        backing_.MarkThreadActive();
+    }
 
     // 한 시점에 완료되어 게시된 요청 byte 기준 통계다. 진행 중 상위 호출은 포함하지 않는다.
     // 0인 스냅샷을 다른 스레드의 호출 종료·객체 파괴 안전성의 증거로 사용하면 안 된다.

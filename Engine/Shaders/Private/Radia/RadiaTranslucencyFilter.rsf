@@ -1,0 +1,33 @@
+// 간접광 볼륨을 한 축으로 이웃 칸과 섞는다(엔진 셰이더 타입 RadiaTranslucencyFilterCompute — Docs/Design/Renderer 37.5p절 4,
+// UE LumenTranslucencyVolumeLighting.usf TranslucencyVolumeSpatialSeparableFilterCS). 축마다 한 번 부른다. 보이지
+// 않아 값이 없는 칸은 빼고, 이웃의 값으로 채운다.
+#include "/Engine/Private/Radia/RadiaTranslucencyCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaTranslucencyFilterCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    if (RadiaTranslucencyInGrid(dispatchThreadId.xy)) {
+        const uint3 cells = RadiaTranslucencyCells();
+        const uint3 cell = RadiaTranslucencyCellOf(dispatchThreadId.xy, cells);
+        const uint axis = uint(RadiaTranslucencyRoot.translucencyFilter.x);
+        const int reach = int(RadiaTranslucencyRoot.translucencyFilter.y);
+        const int3 along = int3(axis == 0u ? 1 : 0, axis == 1u ? 1 : 0, axis == 2u ? 1 : 0);
+        float3 average = float3(0.0, 0.0, 0.0);
+        float3 moment = float3(0.0, 0.0, 0.0);
+        float total = 0.0;
+        [loop]
+        for (int offset = -reach; offset <= reach; ++offset) {
+            const int3 at = int3(cell) + along * offset;
+            if (all(at >= 0) && all(at < int3(cells))) {
+                const RadiaTranslucencyLight light = LoadRadiaTranslucency(uint3(at));
+                const float weight =
+                    exp(-float(offset * offset) * RadiaTranslucencyRoot.translucencyFilter.z) * light.valid;
+                average += light.average * weight;
+                moment += light.moment * weight;
+                total += weight;
+            }
+        }
+
+        const float scale = total > 0.0 ? 1.0 / total : 0.0;
+        StoreRadiaTranslucency(cell, average * scale, moment * scale, total > 0.0 ? 1.0 : 0.0);
+    }
+}

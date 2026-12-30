@@ -1,0 +1,70 @@
+// 고른 cull 칸마다 가까운 객체의 목록을 만드는 CS다(엔진 셰이더 타입 GlobalDistanceFieldObjectGridCompute —
+// Docs/Design/Renderer 37.5c절 3.3, UE CullObjectsToGridCS). 그룹 하나가 칸 하나다(간접). 객체를 두 번 훑어 먼저 세고,
+// 자리를 잡고, 쓴다. 목록이 버퍼를 넘으면 들어간 수만 적는다(RDD22).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldObjectGridParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
+#include "/Engine/Private/DistanceField/DistanceFieldObjectBounds.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldUpdate.rsh"
+
+groupshared uint cellObjectCount;
+groupshared uint cellObjectStart;
+groupshared uint cellObjectLimit;
+groupshared uint cellObjectNext;
+
+bool TouchesGlobalFieldCell(uint object, float3 cellCenter, float cellExtent) {
+    const DistanceFieldObjectBounds bounds = LoadDistanceFieldObjectBounds(object);
+    const float influence = GlobalFieldInfluenceRadius();
+    const float3 center = GlobalFieldRelativePosition(bounds.centerHigh, bounds.centerLow);
+    return GlobalFieldBoxDistanceSquared(center, bounds.extent, cellCenter, cellExtent.xxx) <
+           influence * influence;
+}
+
+[numthreads(256, 1, 1)]
+void GlobalDistanceFieldObjectGridCompute(uint3 groupId : SV_GroupID, uint threadIndex : SV_GroupIndex) {
+    if (threadIndex == 0u) {
+        cellObjectCount = 0u;
+        cellObjectNext = 0u;
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    const uint3 cell = UnpackGlobalFieldCoord(globalFieldCells.Load(groupId.x * 4u));
+    const float cellExtent = 0.5 * float(GlobalDistanceFieldCellPages) * GlobalFieldPageLength();
+    const float3 cellCenter = GlobalFieldPageCorner(cell * GlobalDistanceFieldCellPages) + cellExtent;
+    const uint objectCount = globalFieldObjects.Load(0u);
+    uint found = 0u;
+    [loop]
+    for (uint first = threadIndex; first < objectCount; first += GlobalDistanceFieldGridGroupSize) {
+        if (TouchesGlobalFieldCell(globalFieldObjects.Load(4u + first * 4u), cellCenter, cellExtent)) {
+            ++found;
+        }
+    }
+
+    InterlockedAdd(cellObjectCount, found);
+    GroupMemoryBarrierWithGroupSync();
+
+    if (threadIndex == 0u) {
+        const uint capacity = GlobalDistanceFieldUpdateRoot.counts.z;
+        uint start = 0u;
+        globalFieldCellObjectsOutput.InterlockedAdd(0u, cellObjectCount, start);
+        cellObjectStart = min(start, capacity);
+        cellObjectLimit = min(cellObjectCount, capacity - cellObjectStart);
+        globalFieldCellObjectsOutput.Store2(GlobalFieldCellHeaderAddress(cell),
+                                            uint2(cellObjectLimit, cellObjectStart));
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+
+    [loop]
+    for (uint second = threadIndex; second < objectCount; second += GlobalDistanceFieldGridGroupSize) {
+        const uint object = globalFieldObjects.Load(4u + second * 4u);
+        if (TouchesGlobalFieldCell(object, cellCenter, cellExtent)) {
+            uint slot = 0u;
+            InterlockedAdd(cellObjectNext, 1u, slot);
+            if (slot < cellObjectLimit) {
+                globalFieldCellObjectsOutput.Store(GlobalFieldCellObjectAddress(cellObjectStart + slot), object);
+            }
+        }
+    }
+}

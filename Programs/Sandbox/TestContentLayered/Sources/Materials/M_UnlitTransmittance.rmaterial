@@ -1,0 +1,101 @@
+// LayeredSurface LS3 self-test material (Docs/Design/LayeredSurface 10.5): Unlit, emissive (0.25, 0.5, 0.75), transmittance color (0.8, 0.4, 0.2), Translucent - Colored Transmittance.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.translucency.pass": "BeforeDepthOfField",
+    "traits.blendMode": "TranslucentColoredTransmittance",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06ee-0003-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06ee-0003-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06ee-0003-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ee-0003-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ee-0003-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.25,
+                  "g": 0.5,
+                  "b": 0.75,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ee-0003-000000000004",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.8,
+                  "g": 0.4,
+                  "b": 0.2,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06ee-0003-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ee-0003-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ee-0003-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ee-0003-000000000002",
+              "TransmittanceColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ee-0003-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ee-0003-000000000001",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

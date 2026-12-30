@@ -1,0 +1,7 @@
+{
+  // HUD 동작 표시줄 견본의 아이콘 자료(Docs/Design/UiToolkit/51-Ut5Completion/51.07-Ug3Design.ko.md
+  // UG3c4c). Sandbox는 프로젝트 설정 층이 없어 --hud가 같은 값을 --set으로 넣는다.
+  "InputIcons": {
+    "iconSets": ["/Game/Ui/Icons/IIS_Keyboard", "/Game/Ui/Icons/IIS_Gamepad"]
+  }
+}

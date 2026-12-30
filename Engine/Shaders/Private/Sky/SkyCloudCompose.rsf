@@ -1,0 +1,28 @@
+// 실시간 sky light capture 구름 합성 PS다(엔진 셰이더 타입 SkyCloudComposePixel — Docs/Design/Renderer 44.5f절 VC6d1, UE 5.8
+// ReflectionEnvironmentShaders.usf ApplyLowerHemisphereColorPS :422–470). FullscreenTriangleVertex와 짝이고 capture cube
+// face mip 0에 One·SrcAlpha(rgb만)로 섞는다: out = face의 저해상도 구름(bilinear — 없으면 (0, 0, 0, 1)), 아래 반구(방향 z < 0,
+// 비율 ≥ 0)면 rgb = lerp(out.rgb, 단색 × 노출, 비율)·a = out.a × (1 − 비율)이다. 상수는 SkyLightPass(capture.x cube 크기,
+// capture.y 노출, lowerHemisphere, reflection.x face, reflection.y 구름 있음)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/SkyLightPassConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SkyCloudComposeParameters.rsh"
+#include "/Engine/Private/Sky/SkyCubeFace.rsh"
+
+float4 SkyCloudComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float2 uv = svPosition.xy / SkyLightPass.capture.x;
+    const uint face = uint(SkyLightPass.reflection.x);
+    const float3 direction = normalize(SkyCubemapVector(uv * 2.0 - 1.0, face));
+    float4 result = float4(0.0, 0.0, 0.0, 1.0);
+    if (SkyLightPass.reflection.y > 0.0) {
+        result = skyCloudColor.SampleLevel(skyCloudColorSampler, uv, 0.0);
+    }
+
+    const float coverage = SkyLightPass.lowerHemisphere.w;
+    if (coverage >= 0.0 && direction.z < 0.0) {
+        const float amount = saturate(coverage);
+        result = float4(lerp(result.rgb, SkyLightPass.lowerHemisphere.rgb * SkyLightPass.capture.y, amount),
+                        result.a * (1.0 - amount));
+    }
+
+    return result;
+}

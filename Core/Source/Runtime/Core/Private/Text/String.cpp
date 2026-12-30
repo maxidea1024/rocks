@@ -1,6 +1,6 @@
 #include <Core/Text/String.h>
 #include <Base/Checked.h>
-#include <string.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 namespace {
@@ -12,56 +12,8 @@ bool IsContinuation(uint8 value) noexcept {
 } // namespace
 
 Result<void> StringView::ValidateUtf8() const noexcept {
-    usize offset = 0;
-    while (offset < bytes_) {
-        const uint8 leading = static_cast<uint8>(data_[offset]);
-        if (leading < 0x80u) {
-            ++offset;
-            continue;
-        }
-
-        usize width = 0;
-        uint32 scalar = 0;
-        uint32 minimum = 0;
-        if ((leading & 0xE0u) == 0xC0u) {
-            width = 2;
-            scalar = leading & 0x1Fu;
-            minimum = 0x80u;
-        } else if ((leading & 0xF0u) == 0xE0u) {
-            width = 3;
-            scalar = leading & 0x0Fu;
-            minimum = 0x800u;
-        } else if ((leading & 0xF8u) == 0xF0u) {
-            width = 4;
-            scalar = leading & 0x07u;
-            minimum = 0x10000u;
-        } else {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        // 남은 길이부터 검사하여 잘린 입력에서 continuation byte를 범위 밖으로 읽지 않는다.
-        if (width > bytes_ - offset) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        for (usize index = 1; index < width; ++index) {
-            const uint8 next = static_cast<uint8>(data_[offset + index]);
-            if (!IsContinuation(next)) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            scalar = (scalar << 6u) | (next & 0x3Fu);
-        }
-
-        // 같은 문자를 긴 sequence로 표현한 overlong과 UTF-16 surrogate는 UTF-8로 수용하지 않는다.
-        if (scalar < minimum || scalar > 0x10FFFFu || (scalar >= 0xD800u && scalar <= 0xDFFFu)) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        offset += width;
-    }
-
-    return Result<void>::Success();
+    return IsValidUtf8() ? Result<void>::Success()
+                         : Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 Result<StringView> StringView::TrySliceBytes(usize offset, usize byteCount) const noexcept {
@@ -143,7 +95,7 @@ Result<void> String::TryAssign(StringView source) noexcept {
     const usize required = source.ByteCount();
     if (required <= capacity_) {
         // 자기 부분 문자열도 source와 destination이 겹칠 수 있으므로 memmove를 사용한다.
-        memmove(data_, source.Data(), required);
+        platform::MemoryMove(data_, source.Data(), required);
         data_[required] = '\0';
         bytes_ = required;
         return Result<void>::Success();
@@ -156,7 +108,7 @@ Result<void> String::TryAssign(StringView source) noexcept {
 
     char* replacement = allocation.Value();
     // source가 이전 buffer를 참조해도 복사가 끝나기 전에는 해제하지 않는다.
-    memcpy(replacement, source.Data(), required);
+    platform::MemoryCopy(replacement, source.Data(), required);
     replacement[required] = '\0';
     FreeBuffer(data_);
     data_ = replacement;
@@ -181,7 +133,7 @@ Result<void> String::TryAppend(StringView source) noexcept {
     }
 
     if (required <= capacity_) {
-        memmove(data_ + bytes_, source.Data(), source.ByteCount());
+        platform::MemoryMove(data_ + bytes_, source.Data(), source.ByteCount());
         data_[required] = '\0';
         bytes_ = required;
         return Result<void>::Success();
@@ -195,11 +147,11 @@ Result<void> String::TryAppend(StringView source) noexcept {
 
     char* replacement = allocation.Value();
     if (bytes_ != 0) {
-        memcpy(replacement, data_, bytes_);
+        platform::MemoryCopy(replacement, data_, bytes_);
     }
 
     // prefix와 추가 source를 모두 읽은 뒤에만 이전 buffer를 회수한다.
-    memcpy(replacement + bytes_, source.Data(), source.ByteCount());
+    platform::MemoryCopy(replacement + bytes_, source.Data(), source.ByteCount());
     replacement[required] = '\0';
     FreeBuffer(data_);
     data_ = replacement;
@@ -212,7 +164,7 @@ void String::AppendPathInPlace(StringView suffix, bool separator) noexcept {
     const usize offset = bytes_ + (separator ? 1 : 0);
     if (!suffix.IsEmpty()) {
         // separator를 먼저 쓰면 겹친 suffix가 손상될 수 있다. memmove로 원본부터 보존한다.
-        memmove(data_ + offset, suffix.Data(), suffix.ByteCount());
+        platform::MemoryMove(data_ + offset, suffix.Data(), suffix.ByteCount());
     }
     if (separator) {
         data_[bytes_] = '/';
@@ -232,7 +184,7 @@ Result<void> String::TryReserve(usize byteCapacity) noexcept {
     }
 
     char* replacement = allocation.Value();
-    memcpy(replacement, CStr(), bytes_ + 1);
+    platform::MemoryCopy(replacement, CStr(), bytes_ + 1);
     FreeBuffer(data_);
     data_ = replacement;
     capacity_ = byteCapacity;

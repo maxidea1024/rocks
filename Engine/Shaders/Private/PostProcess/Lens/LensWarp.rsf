@@ -1,0 +1,29 @@
+// 장면 크기의 선형 색을 렌즈 왜곡 LUT로 옮기는 CS다(엔진 셰이더 타입 LensWarpCompute — Docs/Design/Renderer 54.8절 TS5c).
+// 곧은 색을 왜곡한 화면으로 옮기거나(반투명 합성 앞), 왜곡한 색을 곧은 화면으로 되돌린다(다음 프레임의 SSR). 출력은
+// 원점부터 사각형 크기다. root 상수는 LensWarpRoot(C++ LensWarpConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LensWarpConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LensWarpParameters.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+#include "/Engine/Private/PostProcess/Lens/LensDistortionCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void LensWarpCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 pixel = int2(id.xy);
+    const int4 rect = LensWarpRoot.warpRect;
+    if (all(pixel < rect.zw)) {
+        const float2 rectMin = float2(rect.xy);
+        const float2 rectSize = float2(rect.zw);
+        const float2 extent = float2(LensWarpRoot.warpSizes.xy);
+        const float2 lutSize = float2(LensWarpRoot.warpSizes.zw);
+        const float2 uv = (float2(pixel) + 0.5) / rectSize;
+        const bool straighten = LensWarpRoot.warpOptions.x != 0;
+        const float2 source =
+            straighten ? LensDistortUv(lensWarpLut, lutSize, uv) : LensUndistortUv(lensWarpLut, lutSize, uv);
+        const float4 color =
+            PostSampleRect(lensWarpColor, extent, rectMin, rectMin + rectSize, (rectMin + source * rectSize) / extent);
+        // 되돌릴 때 화면 밖은 가장자리 색이다.
+        const float inside = straighten ? 1.0 : LensInsideScreen(source);
+        lensWarpTarget[pixel] = inside > 0.0 ? color : LensWarpRoot.warpOutside;
+    }
+}

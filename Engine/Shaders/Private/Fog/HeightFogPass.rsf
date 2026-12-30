@@ -1,0 +1,112 @@
+// height fog pass PS다(엔진 셰이더 타입 HeightFogPixel — Docs/Design/Renderer 28.2절 RS5a, UE
+// HeightFogPixelShader.usf ExponentialPixelMain). FullscreenTriangleVertex와 짝이고 렌더 타깃은
+// SceneColor 하나(블렌드 One·SrcAlpha, RGB만), 깊이 attachment는 없다(깊이는 SRV). 픽셀마다:
+//   1. 깊이가 있으면 픽셀 중심·view 사각형·깊이에서 clipToTranslatedWorld로 위치를 되돌린다(translated
+//      world 원점 = 카메라라 위치가 곧 카메라 → 수신점 벡터다).
+//   2. 하늘(깊이 0 — UE bFogOnlyOnRenderedOpaque 기본 거짓)은 근평면 점의 방향으로 하늘 거리만큼이다
+//      (직교면 근평면 점 + 전방 × 하늘 거리).
+//   3. 안개(Fog/HeightFog.rsh)를 노출 전 배율로 곱해 내보낸다.
+// 표본별 판 HeightFogMsaaPixel(Renderer 31.9절 RS8b1 — 퍼뮤테이션 MSAA_SAMPLE_COUNT, 요구 기능
+// sampleRateShading)은 MSAA 깊이를 표본 번호로 읽고 위치는 픽셀 중심이다(표본 위치 SV_Position은
+// backend마다 달라 쓰지 않는다 — 모든 표본 깊이가 같으면 1표본 판과 같은 값).
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#if defined(MSAA_SAMPLE_COUNT)
+#include "/Engine/Generated/RendererShaders/HeightFogMsaaParameters.rsh"
+#else
+#include "/Engine/Generated/RendererShaders/HeightFogParameters.rsh"
+#endif
+#include "/Engine/Private/Fog/HeightFog.rsh"
+// 볼륨 안개 적분 볼륨(Renderer 40.5b절 VF2 — 끄면 1×1×1, 적용 표지 0)이다.
+#define VOLUMETRIC_FOG_INTEGRATED volumetricFogIntegrated
+// 적분 결과 필터 품질(43.5g절 BW6a — volumetricFogTemporal.w)을 쓴다.
+#define VOLUMETRIC_FOG_FILTERED 1
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+// 지역 안개 볼륨(Renderer 40.5e절 LFV1 — 머리·볼륨 값 buffer, tile 목록, sky 조도 SH)이다.
+#define SKY_LIGHTING_IRRADIANCE localFogVolumeSkyIrradiance
+#include "/Engine/Private/Lighting/SkyLightingSh.rsh"
+#define LOCAL_FOG_VOLUME_DATA localFogVolumeData
+#define LOCAL_FOG_VOLUME_TILES localFogVolumeTiles
+#include "/Engine/Private/Fog/LocalFogVolumeCommon.rsh"
+
+// 근평면 device 깊이(reversed-Z)다.
+#define HEIGHT_FOG_NEAR_DEVICE_DEPTH 1.0
+// 하늘 픽셀의 지역 안개 볼륨 깊이(cm — UE splat의 DeviceZ 하한처럼 모든 볼륨 너머, CPU
+// LocalFogVolumeSkyDistance와 같다)다.
+static const float HeightFogLocalFogVolumeSkyDistance = 1.0e13;
+
+float3 HeightFogTranslatedPosition(float2 ndc, float depth) {
+    const float4 homogeneous = mul(float4(ndc, depth, 1.0), clipToTranslatedWorld);
+    return homogeneous.xyz / homogeneous.w;
+}
+
+// pixelCenter는 픽셀 중심(SV_Position 꼴), depth는 그 픽셀(표본)의 장면 깊이다.
+float4 HeightFogShade(float2 pixelCenter, float depth) {
+    const float2 viewUv = (pixelCenter - viewRectMin) * invRenderSize;
+    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+    const float3 viewForward =
+        float3(translatedWorldToView[0].z, translatedWorldToView[1].z, translatedWorldToView[2].z);
+    float3 cameraToReceiver;
+    // 지역 안개 볼륨 광선(카메라에서 나가는 방향과 깊이 버퍼까지 거리)이다.
+    float3 rayDirection;
+    float rayDistance;
+    if (depth > 0.0) {
+        cameraToReceiver = HeightFogTranslatedPosition(ndc, depth);
+        rayDistance = length(cameraToReceiver);
+        rayDirection = cameraToReceiver / max(rayDistance, 1.0e-6);
+    } else {
+        const float3 nearPoint = HeightFogTranslatedPosition(ndc, HEIGHT_FOG_NEAR_DEVICE_DEPTH);
+        if (viewToClip._44 >= 1.0) {
+            cameraToReceiver = nearPoint + viewForward * fogDistances.y;
+            rayDirection = viewForward;
+        } else {
+            rayDirection = normalize(nearPoint);
+            cameraToReceiver = rayDirection * fogDistances.y;
+        }
+
+        rayDistance = HeightFogLocalFogVolumeSkyDistance;
+    }
+
+    // 볼륨 안개(40.5b절 VF2 — UE HeightFogPixelShader.usf:141–216): 해석 안개는 볼륨 원평면 뒤만 계산하고 그 위에
+    // 볼륨 적분을 얹는다. 지역 안개 볼륨(40.5e절 LFV1)은 UE 순서다(40.5f절 — 개정 449): 볼륨 주입(LFV2)이면 UE
+    // fog pass처럼 볼륨 적분 전에 얹고(UE :179–181 — 해석 평가도 볼륨 안개 구간을 뺀다), 아니면 UE 독립 LFV
+    // pass(DeferredShadingRenderer.cpp:3826–3839 — 광선 축 가림 없음)처럼 맨 위에 얹는다. 그래서 안개 주 pass 숨김
+    // (44.5f절 VC6c1)은 fog pass가 합성하는 것만 버린다.
+    const float excludeDistance = VolumetricFogExcludeDistance(cameraToReceiver, viewForward);
+    float4 fog = EvaluateHeightFogExcluding(cameraToReceiver, excludeDistance);
+    const float4 localFog =
+        LocalFogVolumeContribution(uint2(pixelCenter - viewRectMin), rayDirection, rayDistance, excludeDistance);
+    const bool localFogIntoVolumetricFog = LOCAL_FOG_VOLUME_DATA[4u].x > 0.5;
+    if (localFogIntoVolumetricFog) {
+        fog = float4(localFog.rgb + fog.rgb * localFog.a, localFog.a * fog.a);
+    }
+
+    fog = CombineVolumetricFog(fog, pixelCenter - viewRectMin, dot(cameraToReceiver, viewForward),
+                               length(cameraToReceiver));
+    // 광선 축 가림(40.5g절 LS1b — UE HeightFogPixelShader.usf:186–189)을 내산란에만 곱한다. view UV를 반 texel
+    // 안쪽으로 자른다(1×1 흰색이면 1).
+    uint occlusionWidth;
+    uint occlusionHeight;
+    lightShaftOcclusion.GetDimensions(occlusionWidth, occlusionHeight);
+    const float2 occlusionHalfTexel = 0.5 / float2(occlusionWidth, occlusionHeight);
+    const float2 occlusionUv = clamp(viewUv, occlusionHalfTexel, 1.0 - occlusionHalfTexel);
+    fog.rgb *= lightShaftOcclusion.SampleLevel(lightShaftOcclusionSampler, occlusionUv, 0.0).x;
+    if (!localFogIntoVolumetricFog) {
+        fog = float4(localFog.rgb + fog.rgb * localFog.a, localFog.a * fog.a);
+    }
+
+    // 출력 알파 전파(46.6절 HO3 — UE HeightFogPixelShader.usf:207–216)면 alpha는 coverage(1 − 투과)다(blend가
+    // InvSrcAlpha — EnvironmentAlphaBlend).
+    return float4(fog.rgb * preExposure, ViewPropagatesAlpha() ? 1.0 - fog.a : fog.a);
+}
+
+#if defined(MSAA_SAMPLE_COUNT)
+float4 HeightFogMsaaPixel(float4 svPosition : SV_Position, uint sampleIndex : SV_SampleIndex) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    return HeightFogShade(float2(pixel) + 0.5, sceneDepth.Load(pixel, int(sampleIndex)));
+}
+#else
+float4 HeightFogPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return HeightFogShade(svPosition.xy, sceneDepth.Load(int3(int2(svPosition.xy), 0)));
+}
+#endif

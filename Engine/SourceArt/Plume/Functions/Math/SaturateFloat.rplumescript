@@ -1,0 +1,294 @@
+// SaturateFloat: Add Velocity library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.16-AddVelocity.ko.md PU4f2c2).
+// Asset id 4a7d90e2-7732-49ca-9b06-53b66f824624.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "2151c1f0-8652-4073-a36a-20b5f625e837",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Math",
+      "keywords": "Clamp",
+      "description": "Clamps a value to the range 0 to 1.",
+      "moduleUsageMask": 17,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "c5a2f9da-6833-4d46-9adb-cd99f1da012a",
+    "graphs": [
+      {
+        "id": "c5a2f9da-6833-4d46-9adb-cd99f1da012a",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "79ab30ba-befa-4328-8c7b-859d4c584af6",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Value",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "b256d4b7-00b9-4be5-bd2e-4c2156ff130f",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Clamp",
+                "pinTypes": [
+                  {
+                    "name": "Min",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Max",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Min": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Max": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "92dc19ca-4466-4874-9eda-d640c28f06dc",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "OutFloat = saturate (InFloat);",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "InFloat",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "OutFloat",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 120.0
+            }
+          },
+          {
+            "id": "3e797c31-0ed9-4fcd-b005-22c1d2bdd3d6",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeSimTarget",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Emitter.SimulationTarget",
+                "outputs": [
+                  {
+                    "name": "Value",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "8388cb61-3397-416f-a80b-3a38c6e3574f",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeScriptContext",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Script.Context",
+                "outputs": [
+                  {
+                    "name": "Value",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "db498099-8abd-40f0-97c5-dd760580cc70",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Clamped Value",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 1200.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "79ab30ba-befa-4328-8c7b-859d4c584af6",
+              "Output"
+            ],
+            "to": [
+              "b256d4b7-00b9-4be5-bd2e-4c2156ff130f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "79ab30ba-befa-4328-8c7b-859d4c584af6",
+              "Output"
+            ],
+            "to": [
+              "92dc19ca-4466-4874-9eda-d640c28f06dc",
+              "InFloat"
+            ]
+          },
+          {
+            "from": [
+              "b256d4b7-00b9-4be5-bd2e-4c2156ff130f",
+              "Result"
+            ],
+            "to": [
+              "3e797c31-0ed9-4fcd-b005-22c1d2bdd3d6",
+              "Value if CPUSim"
+            ]
+          },
+          {
+            "from": [
+              "92dc19ca-4466-4874-9eda-d640c28f06dc",
+              "OutFloat"
+            ],
+            "to": [
+              "3e797c31-0ed9-4fcd-b005-22c1d2bdd3d6",
+              "Value if GPUComputeSim"
+            ]
+          },
+          {
+            "from": [
+              "b256d4b7-00b9-4be5-bd2e-4c2156ff130f",
+              "Result"
+            ],
+            "to": [
+              "8388cb61-3397-416f-a80b-3a38c6e3574f",
+              "Value if System"
+            ]
+          },
+          {
+            "from": [
+              "3e797c31-0ed9-4fcd-b005-22c1d2bdd3d6",
+              "Value"
+            ],
+            "to": [
+              "8388cb61-3397-416f-a80b-3a38c6e3574f",
+              "Value if Emitter"
+            ]
+          },
+          {
+            "from": [
+              "3e797c31-0ed9-4fcd-b005-22c1d2bdd3d6",
+              "Value"
+            ],
+            "to": [
+              "8388cb61-3397-416f-a80b-3a38c6e3574f",
+              "Value if Particle"
+            ]
+          },
+          {
+            "from": [
+              "8388cb61-3397-416f-a80b-3a38c6e3574f",
+              "Value"
+            ],
+            "to": [
+              "db498099-8abd-40f0-97c5-dd760580cc70",
+              "Clamped Value"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

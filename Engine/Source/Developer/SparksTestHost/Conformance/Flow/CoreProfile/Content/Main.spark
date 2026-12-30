@@ -1,0 +1,54 @@
+import Shared.Api;
+
+interface Usable {
+    fn Use();
+}
+
+open class Base : ScriptableComponent {
+    open fn Step() {
+    }
+}
+
+class Derived : Base {
+}
+
+class Door : ScriptableComponent {
+    var Kind: Class<Door>?;
+
+    @rpc(Server) fn Ping() {
+    }
+
+    @test fn Check() {
+    }
+
+    @edit var Speed: float = 1.0;
+
+    on Validate() {
+    }
+
+    on Start() {
+    }
+}
+
+class Impl : Root, Pingable {
+    fn Ping() {
+    }
+}
+
+class Keeper : ScriptableComponent {
+    fn Use(found: Armory?) {
+        if (let armory = found) {
+            let kind = armory.Kind;
+            armory.Arm(kind);
+            armory.Arm(null);
+            _ = armory.Pick(1);
+            _ = armory.Kinds.Count;
+        }
+    }
+}
+
+class Racer : ScriptableComponent {
+    @net(OwnerOnly) var Lap = 0;
+    @net(Predicted) var Speed = 0.0;
+    @net(OwnerOnly, Predicted) var Charge = 0.0;
+}

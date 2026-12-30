@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Time/TimeSpan.h>
+#include <Base/Checked.h>
 
 // UTC 시각(DateTime)이다. 저장 파일의 시각, 로그 시각, 서버와 주고받는 시각처럼 "언제인가"를
 // 나타낸다.
@@ -22,7 +23,7 @@
 //   조정으로 뒤로 갈 수 있다.
 namespace rocks {
 
-// 요일이다(UE5.6 EDayOfWeek와 같이 월요일이 0).
+// 요일이다(UE5.8 EDayOfWeek와 같이 월요일이 0).
 enum class DayOfWeek : uint8 {
     Monday,
     Tuesday,
@@ -33,13 +34,13 @@ enum class DayOfWeek : uint8 {
     Sunday
 };
 
-// 0001-01-01 00:00:00 UTC부터의 100ns tick으로 나타낸 시각이다(UE5.6 FDateTime 대응).
+// 0001-01-01 00:00:00 UTC부터의 100ns tick으로 나타낸 시각이다(UE5.8 FDateTime 대응).
 // - 범위는 0001-01-01 00:00:00부터 9999-12-31 23:59:59.9999999까지, 달력은 역산
 // 그레고리력이다(1582년
 //   이전에도 그레고리력 규칙을 그대로 적용한다).
 // - 연산자(+, -)는 범위를 넘으면 Fatal이다. 외부 데이터는 같은 일을 하는 Try* 함수로 다룬다.
 // - tick 값은 PlatformBase의 파일 시각(FileInfo::modifiedTicks)과 같은 단위·기준이다.
-class DateTime {
+class ROCKS_CORE_API DateTime {
 public:
     // 9999-12-31 23:59:59.9999999의 tick이다.
     static constexpr int64 MaxTicks = 3155378975999999999;
@@ -83,6 +84,14 @@ public:
 
     // 현재 UTC 시각이다(platform::UtcTicks). OS 시계를 읽지 못하면 Fatal이다.
     static DateTime UtcNow() noexcept;
+
+    // 이 UTC 시각의 OS 지역 벽시계 값이다(platform::TryLocalOffsetTicks — 그 날짜의 일광 절약 시간
+    // 포함). 화면 표시용이다(저장·비교는 UTC). 오류: OS 변환 실패 Unsupported, 결과가 범위 밖
+    // Overflow.
+    //
+    // 사용 예:
+    //   if (auto local = savedAt.TryToLocal(); local) { ... local.Value().Hour() ... }
+    Result<DateTime> TryToLocal() const noexcept;
 
     // 윤년(4로 나누어지고 100으로 나누어지지 않거나, 400으로 나누어지는 해)인지다.
     static constexpr bool IsLeapYear(int32 year) noexcept {
@@ -159,7 +168,7 @@ public:
     // span만큼 옮긴 시각이다. 범위를 넘으면 Overflow다(이 값은 바뀌지 않는다).
     Result<DateTime> TryAdd(TimeSpan span) const noexcept {
         int64 sum = 0;
-        if (__builtin_add_overflow(ticks_, span.Ticks(), &sum)) {
+        if (!::rocks::TryAdd(ticks_, span.Ticks(), sum)) {
             return Result<DateTime>::Failure(ErrorCode::Overflow);
         }
 
@@ -169,7 +178,7 @@ public:
     // span만큼 앞으로 옮긴 시각이다. 범위를 넘으면 Overflow다(span이 TimeSpan::MinValue여도 된다).
     Result<DateTime> TrySubtract(TimeSpan span) const noexcept {
         int64 difference = 0;
-        if (__builtin_sub_overflow(ticks_, span.Ticks(), &difference)) {
+        if (!::rocks::TrySubtract(ticks_, span.Ticks(), difference)) {
             return Result<DateTime>::Failure(ErrorCode::Overflow);
         }
 
@@ -233,16 +242,25 @@ private:
 // - 연도는 4자리(0001–9999), 시 0–23, 분·초 0–59, 오프셋 시 0–23·분 0–59다. 24:00과 윤초(60초)는
 // 받지 않는다. 실패: 문법 오류와 존재하지 않는 날짜·시각은 InvalidArgument, 오프셋을 적용한 결과가
 // 범위 밖이면 Overflow다.
-Result<DateTime> TryParseIso8601(StringView text) noexcept;
+ROCKS_CORE_API Result<DateTime> TryParseIso8601(StringView text) noexcept;
 
 // "{}"로 ISO 8601 UTC 형식 "YYYY-MM-DDThh:mm:ss[.소수부]Z"를 쓴다.
 //   2026-11-12 09:30:00 → "2026-11-12T09:30:00Z",  0.25초 → "…:00.25Z"(소수부는 0이 아닐 때만, 끝의
 //   0은 뺀다)
-// TryParseIso8601로 다시 읽으면 같은 값이다. spec("{:...}")은 받지 않는다(InvalidArgument).
+// TryParseIso8601로 다시 읽으면 같은 값이다.
+// spec "ms"("{:ms}")는 밀리초 3자리 고정 폭이다: "2026-11-12T09:30:00.250Z"(밀리초 아래는 버린다).
+// 로그처럼 줄마다 폭이 같아야 하는 출력에 쓴다. 그 밖의 spec은 InvalidArgument다.
 template <>
 struct Formatter<DateTime> {
-    static Result<void> Format(StringBuilderBase& out, const DateTime& time,
-                               StringView spec) noexcept;
+    // 클래스 전체가 아니라 Format만 export한다 — dllimport 클래스의 constexpr 멤버(IsValidSpec)는
+    // 상수식에서 쓸 수 없다(로그 spec 검사가 consteval — Docs/Design/BuildTargets 3.8절
+    // BS8d5).
+    static ROCKS_CORE_API Result<void> Format(StringBuilderBase& out, const DateTime& time,
+                                              StringView spec) noexcept;
+
+    static constexpr bool IsValidSpec(StringView spec) noexcept {
+        return spec.IsEmpty() || spec == "ms";
+    }
 };
 
 } // namespace rocks

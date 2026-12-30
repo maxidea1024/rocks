@@ -1,0 +1,427 @@
+// AxisAngleToQuaternion: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id d544a9c9-72d1-43ab-9c47-df52c2b8527e.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "1b4649b9-0f8c-4d02-b940-1da4d5eae628",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "description": "Makes a quaternion that rotates by the angle W (radians) around the axis XYZ, optionally normalizing the axis first.",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "0927688d-7ec0-4e1e-974d-6520ed8be88d",
+    "graphs": [
+      {
+        "id": "0927688d-7ec0-4e1e-974d-6520ed8be88d",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "26807a81-59d5-4bb9-b7f3-e756ff9495bb",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Axis Angle",
+                "type": "vec4",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "099dee0e-61ba-49b5-84a6-b384d996bf6b",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Normalize Axis",
+                "type": "bool",
+                "defaultValue": "/////w==",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 120.0
+            }
+          },
+          {
+            "id": "fab2b5d1-f1f9-41f5-9423-07433bf7a483",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "Axis = AxisAngle.xyz;\nAngle = AxisAngle.w;",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "AxisAngle",
+                    "type": "vec4",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Axis",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Angle",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 250.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "f6528bcf-0f56-44bd-a22e-eb5e835eec25",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Normalize"
+              }
+            },
+            "layout": {
+              "x": 500.0,
+              "y": -60.0
+            }
+          },
+          {
+            "id": "0c0ac802-e93e-4101-a237-081c97ed6661",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Axis",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 750.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "5644ac07-ddd6-43de-a969-b652b851e1f9",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Div",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAQA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 500.0,
+              "y": 120.0
+            }
+          },
+          {
+            "id": "20ffac62-9ca3-49ce-9396-c6560a231934",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Sine(Radians)"
+              }
+            },
+            "layout": {
+              "x": 750.0,
+              "y": 120.0
+            }
+          },
+          {
+            "id": "55d055a3-26a8-4363-a424-ce4eaa67922b",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Cosine(Radians)"
+              }
+            },
+            "layout": {
+              "x": 750.0,
+              "y": 200.0
+            }
+          },
+          {
+            "id": "bc1fc09b-e031-49ea-88e9-f007a3223284",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 1000.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "5f00d907-3833-4f39-bc6a-3e8b3b1b83ea",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "Quaternion = float4(Axis, W);",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "Axis",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "W",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1250.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "c1a6d7c7-2670-4e6f-9cf2-bf5062474c50",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 1500.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "26807a81-59d5-4bb9-b7f3-e756ff9495bb",
+              "Output"
+            ],
+            "to": [
+              "fab2b5d1-f1f9-41f5-9423-07433bf7a483",
+              "AxisAngle"
+            ]
+          },
+          {
+            "from": [
+              "fab2b5d1-f1f9-41f5-9423-07433bf7a483",
+              "Axis"
+            ],
+            "to": [
+              "f6528bcf-0f56-44bd-a22e-eb5e835eec25",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "f6528bcf-0f56-44bd-a22e-eb5e835eec25",
+              "Result"
+            ],
+            "to": [
+              "0c0ac802-e93e-4101-a237-081c97ed6661",
+              "Axis if True"
+            ]
+          },
+          {
+            "from": [
+              "fab2b5d1-f1f9-41f5-9423-07433bf7a483",
+              "Axis"
+            ],
+            "to": [
+              "0c0ac802-e93e-4101-a237-081c97ed6661",
+              "Axis if False"
+            ]
+          },
+          {
+            "from": [
+              "099dee0e-61ba-49b5-84a6-b384d996bf6b",
+              "Output"
+            ],
+            "to": [
+              "0c0ac802-e93e-4101-a237-081c97ed6661",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "fab2b5d1-f1f9-41f5-9423-07433bf7a483",
+              "Angle"
+            ],
+            "to": [
+              "5644ac07-ddd6-43de-a969-b652b851e1f9",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "5644ac07-ddd6-43de-a969-b652b851e1f9",
+              "Result"
+            ],
+            "to": [
+              "20ffac62-9ca3-49ce-9396-c6560a231934",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "5644ac07-ddd6-43de-a969-b652b851e1f9",
+              "Result"
+            ],
+            "to": [
+              "55d055a3-26a8-4363-a424-ce4eaa67922b",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "0c0ac802-e93e-4101-a237-081c97ed6661",
+              "Axis"
+            ],
+            "to": [
+              "bc1fc09b-e031-49ea-88e9-f007a3223284",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "20ffac62-9ca3-49ce-9396-c6560a231934",
+              "Result"
+            ],
+            "to": [
+              "bc1fc09b-e031-49ea-88e9-f007a3223284",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "bc1fc09b-e031-49ea-88e9-f007a3223284",
+              "Result"
+            ],
+            "to": [
+              "5f00d907-3833-4f39-bc6a-3e8b3b1b83ea",
+              "Axis"
+            ]
+          },
+          {
+            "from": [
+              "55d055a3-26a8-4363-a424-ce4eaa67922b",
+              "Result"
+            ],
+            "to": [
+              "5f00d907-3833-4f39-bc6a-3e8b3b1b83ea",
+              "W"
+            ]
+          },
+          {
+            "from": [
+              "5f00d907-3833-4f39-bc6a-3e8b3b1b83ea",
+              "Quaternion"
+            ],
+            "to": [
+              "c1a6d7c7-2670-4e6f-9cf2-bf5062474c50",
+              "Quaternion"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+import Main;
+
+open class Fixture : ScriptableComponent {
+    @edit var Cue: SoundAsset;
+    var Level = 1;
+    var Hum: LoopHandle?;
+    var Partner: Door?;
+
+    fn Pair(door: Door) {
+        Partner = door;
+    }
+
+    fn PartnerSeen(): int {
+        return Partner?.Seen ?? -1;
+    }
+
+    fn Raise() {
+        Level += 1;
+    }
+
+    on Partner.Seen.Changed() {
+        Log.Info("partner seen ${Partner?.Seen ?? 0}");
+    }
+}

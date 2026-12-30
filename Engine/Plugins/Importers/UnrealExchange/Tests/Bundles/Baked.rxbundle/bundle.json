@@ -1,0 +1,62 @@
+{
+  "formatVersion": 2,
+  "exporter": {
+    "plugin": "RocksExport",
+    "pluginVersion": "1.0.0",
+    "engineVersion": "5.8.4",
+    "engineCommit": "58902052"
+  },
+  "projectSettings": {
+    "substrate": false,
+    "retainJpegFormat": true
+  },
+  "environment": {
+    "rhi": "D3D12",
+    "gpu": "NVIDIA GeForce GTX 1060 3GB",
+    "driver": "560.94"
+  },
+  "createdUtc": "2026-11-27T14:18:34Z",
+  "assets": [
+    {
+      "objectPath": "/Game/RxBaked/MI_Baked.MI_Baked",
+      "class": "MaterialInstanceConstant",
+      "file": "assets/Game/RxBaked/MI_Baked.json"
+    },
+    {
+      "objectPath": "/Game/RxBaked/MI_BakedNotBaked.MI_BakedNotBaked",
+      "class": "MaterialInstanceConstant",
+      "file": "assets/Game/RxBaked/MI_BakedNotBaked.json"
+    },
+    {
+      "objectPath": "/Game/RxBaked/M_Baked.M_Baked",
+      "class": "Material",
+      "file": "assets/Game/RxBaked/M_Baked.json"
+    },
+    {
+      "objectPath": "/Game/RxBaked/M_BakedCollide.M_BakedCollide",
+      "class": "Material",
+      "file": "assets/Game/RxBaked/M_BakedCollide.json"
+    },
+    {
+      "objectPath": "/Game/RxBaked/M_BakedCollide_Baked_Normal.M_BakedCollide_Baked_Normal",
+      "class": "Material",
+      "file": "assets/Game/RxBaked/M_BakedCollide_Baked_Normal.json"
+    },
+    {
+      "objectPath": "/Game/RxBaked/M_BakedNull.M_BakedNull",
+      "class": "Material",
+      "file": "assets/Game/RxBaked/M_BakedNull.json"
+    },
+    {
+      "objectPath": "/Game/RxBaked/M_BakedSubsurface.M_BakedSubsurface",
+      "class": "Material",
+      "file": "assets/Game/RxBaked/M_BakedSubsurface.json"
+    },
+    {
+      "objectPath": "/Game/RxBaked/M_BakedUnlit.M_BakedUnlit",
+      "class": "Material",
+      "file": "assets/Game/RxBaked/M_BakedUnlit.json"
+    }
+  ],
+  "redirects": []
+}

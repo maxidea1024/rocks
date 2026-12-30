@@ -1,0 +1,193 @@
+// TSR 둘째 pass다(엔진 셰이더 타입 SuperResolutionDecimateHistoryCompute — Docs/Design/Renderer 54.2절 4항, UE 5.8
+// TSRDecimateHistory.usf): 이전 프레임의 guide를 이번 프레임 render 화소로 옮기고, 이전에 가려져 있던 화소를 찾는다.
+// 그런 화소는 가렸던 물체의 벡터로 채워, 물체가 지나간 자리의 이력이 물체와 섞이지 않게 한다.
+// 순열: SUPER_RESOLUTION_ALPHA(guide 알파), SUPER_RESOLUTION_FLICKER(깜박임 이력), SUPER_RESOLUTION_RESURRECTION(오래된
+// 이력의 guide도 옮긴다 — 54.4절 4항).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionCommon.rsh"
+#include "/Engine/Generated/RendererShaders/SuperResolutionDecimateHistoryParameters.rsh"
+
+float2 DecimateMotion(int2 pixel) {
+    return SuperResolutionDecodeVector(tsrReprojection.Load(int3(SuperResolutionClamp(pixel), 0)));
+}
+
+// 마주 보는 두 이웃과의 이동 차로 본 이어짐이다(1이면 같은 표면).
+float DecimatePairEdge(int2 pixel, float2 motion, int2 offset) {
+    const float2 forward = abs((motion - DecimateMotion(pixel + offset)) * tsrRenderSize.xy * float2(offset));
+    const float2 backward = abs((motion - DecimateMotion(pixel - offset)) * tsrRenderSize.xy * float2(offset));
+    const float2 one = float2(1.0, 1.0);
+    return 1.0 - max(dot(saturate(forward), one), dot(saturate(backward), one));
+}
+
+// 이전 자리의 가림 표면과 비교한 결과다.
+struct DecimateOcclusion {
+    bool disoccluded;
+    bool canFill;
+    // 가림 표면의 화소 벡터다.
+    float2 holePixels;
+};
+
+DecimateOcclusion DecimateCompare(float2 motion, float2 previousUv, float previousZ, float deviceZError,
+                                  bool offscreen) {
+    const float depth = SuperResolutionViewDepth(previousZ);
+    const float depthError = abs(depth - SuperResolutionViewDepth(previousZ + deviceZError));
+    const SuperResolutionBilinear at = SuperResolutionBilinearAt(previousUv * tsrRenderSize.xy);
+    const bool orthographic = tsrViewPlane.w != 0.0;
+    float same = 0.0;
+    bool valid = false;
+    uint nearest = 0u;
+    uint hole = 0u;
+    [unroll] for (uint index = 0u; index < 4u; ++index) {
+        const int2 texel = SuperResolutionBilinearPixel(at, index);
+        if (SuperResolutionInside(texel, tsrInputRect.zw)) {
+            const uint packed = tsrOccluder.Load(int3(texel, 0));
+            uint sampleHole = packed & ((1u << SuperResolutionHoleBits) - 1u);
+            float sampleZ = SuperResolutionOccluderDepth(packed);
+            if (orthographic) {
+                sampleHole = SuperResolutionOrthoOccluderHole(
+                    packed, tsrOccluder.Load(int3(texel + int2(tsrInputRect.z, 0), 0)));
+                sampleZ = SuperResolutionOrthoOccluderDepth(packed);
+            }
+
+            const float sampleDepth = SuperResolutionViewDepth(sampleZ);
+            const float range = 6.0 * SuperResolutionPixelRadius(sampleDepth) + depthError;
+            same += SuperResolutionBilinearWeight(at, index) *
+                    saturate(2.0 - abs(sampleDepth - depth) / max(range, 1.0e-6));
+            hole = packed >= nearest ? sampleHole : hole;
+            nearest = max(nearest, packed);
+            valid = true;
+        }
+    }
+
+    // 깊이가 어긋나도 이동이 같으면 같은 표면이다.
+    const float2 holePolar = SuperResolutionDecodeHole(hole);
+    const bool encodable = holePolar.y < SuperResolutionHoleMaxLength;
+    DecimateOcclusion result;
+    result.holePixels = float2(cos(holePolar.x), sin(holePolar.x)) * holePolar.y;
+    if (encodable) {
+        const float anglePrecision = 2.0 * SuperResolutionPi / float(SuperResolutionHoleAngleCount);
+        const float2 pixels = motion * tsrRenderSize.xy;
+        const float pixelLength = length(pixels);
+        const float angleDelta = abs(SuperResolutionAngle(pixels) - holePolar.x);
+        const float angleDifference = min(angleDelta, 2.0 * SuperResolutionPi - angleDelta);
+        const float lengthDifference = abs(holePolar.y - pixelLength) - 2.0;
+        const float polar = min(saturate(2.0 - angleDifference / anglePrecision),
+                                saturate(1.0 + 1.0 / SuperResolutionHoleLengthScale - lengthDifference));
+        const float cartesian =
+            saturate(1.0 + anglePrecision * pixelLength - length(result.holePixels - pixels));
+        same = max(same, lerp(cartesian, polar, saturate(min(holePolar.y, pixelLength) - 2.0)));
+    }
+
+    result.disoccluded = !offscreen && same < 0.5;
+    result.canFill = valid && encodable;
+    return result;
+}
+
+// guide 이력 텍스처의 UV다. 이력 텍스처는 유효 사각형(size)보다 클 수 있다(동적 해상도).
+float2 DecimateGuideUv(float2 viewportUv, float2 size, float4 extent) {
+    return clamp(viewportUv * size, float2(0.5, 0.5), size - 0.5) * extent.zw;
+}
+
+#if SUPER_RESOLUTION_ALPHA
+float DecimateUncertainty(Texture2D<float> source, float2 guideUv, float2 size, float4 extent) {
+    const SuperResolutionBilinear at = SuperResolutionBilinearAt(guideUv * extent.xy);
+    float uncertainty = 0.0;
+    [unroll] for (uint index = 0u; index < 4u; ++index) {
+        const int2 texel = clamp(SuperResolutionBilinearPixel(at, index), int2(0, 0), int2(size) - 1);
+        uncertainty += source.Load(int3(texel, 0)) * SuperResolutionBilinearWeight(at, index);
+    }
+
+    return uncertainty;
+}
+#endif
+
+[numthreads(SUPER_RESOLUTION_GROUP_SIZE, SUPER_RESOLUTION_GROUP_SIZE, 1)]
+void SuperResolutionDecimateHistoryCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 pixel = int2(id.xy);
+    const float2 uv = (float2(pixel) + 0.5) * tsrRenderSize.zw;
+    const int2 inside = SuperResolutionClamp(pixel);
+    uint encodedMotion = tsrReprojection.Load(int3(inside, 0));
+    const float2 motion = SuperResolutionDecodeVector(encodedMotion);
+    const float4 dilateMask = tsrDilateMask.Load(int3(inside, 0));
+    const float2 closestDepth = tsrClosestDepth.Load(int3(inside, 0));
+    const float signedZ = closestDepth.x;
+    const float previousZ = abs(signedZ);
+    const float deviceZError = dilateMask.z * 64.0 * SuperResolutionDepthError(previousZ);
+
+    // 재투영 가장자리다. 가까운 표면의 벡터를 가져온 화소만 뜻이 있다.
+    float edge = dilateMask.x;
+    if (edge <= 0.9) {
+        edge = min(min(DecimatePairEdge(inside, motion, int2(1, 0)), DecimatePairEdge(inside, motion, int2(0, 1))),
+                   min(DecimatePairEdge(inside, motion, int2(1, 1)), DecimatePairEdge(inside, motion, int2(1, -1))));
+        edge = saturate(edge * 1.1);
+    }
+
+    edge = dilateMask.y > 0.5 ? edge : 1.0;
+
+    const float2 previousUv = uv + motion;
+    const bool offscreen = SuperResolutionHas(SUPER_RESOLUTION_FLAG_CAMERA_CUT) ||
+                           any(previousUv < float2(0.0, 0.0)) || any(previousUv > float2(1.0, 1.0));
+    const DecimateOcclusion occlusion = DecimateCompare(motion, previousUv, previousZ, deviceZError, offscreen);
+    const bool filled = occlusion.canFill && occlusion.disoccluded;
+    encodedMotion =
+        filled ? SuperResolutionEncodeVector(occlusion.holePixels * tsrRenderSize.zw) : encodedMotion;
+
+    const float2 guideUv = previousUv * tsrPreviousGuide.xy * tsrPreviousGuideExtent.zw;
+    const float2 guideMin = 0.5 * tsrPreviousGuideExtent.zw;
+    const float2 guideMax = (tsrPreviousGuide.xy - 0.5) * tsrPreviousGuideExtent.zw;
+    float4 guide =
+        TemporalSampleHistory(tsrPreviousGuideColor, tsrPreviousGuideExtent.xy, guideUv, guideMin, guideMax);
+    guide.rgb = SuperResolutionCorrectGuide(guide.rgb, tsrBlend.w);
+    guide.a = saturate(guide.a);
+    const float2 random = SuperResolutionRandom(pixel);
+    guide.rgb = SuperResolutionDither(guide.rgb, float3(TemporalQuantizationError, TemporalQuantizationError,
+                                                        TemporalQuantizationError), random.x);
+
+    bool resurrectionOffscreen = false;
+#if SUPER_RESOLUTION_RESURRECTION
+    // 오래된 이력이다. 멈춘 표면으로 보고 옮긴다(움직였으면 색이 달라 고르지 않는다).
+    const float2 resurrectedUv = SuperResolutionResurrectedUv(uv, closestDepth.y);
+    resurrectionOffscreen = any(resurrectedUv < float2(0.0, 0.0)) || any(resurrectedUv > float2(1.0, 1.0));
+    const float2 resurrectedGuideUv =
+        DecimateGuideUv(resurrectedUv, tsrResurrectedGuide.xy, tsrResurrectedGuideExtent);
+    float4 resurrected = PostSampleClamped(tsrResurrectedGuideColor, tsrResurrectedGuideExtent.xy, resurrectedGuideUv);
+    resurrected.rgb = SuperResolutionCorrectGuide(resurrected.rgb, tsrResurrectedGuide.z);
+    resurrected.a = saturate(resurrected.a);
+#endif
+
+    const uint maskBits = (offscreen ? SUPER_RESOLUTION_MASK_OFFSCREEN : 0) |
+                          (occlusion.disoccluded ? SUPER_RESOLUTION_MASK_DISOCCLUDED : 0) |
+                          (signedZ < 0.0 ? SUPER_RESOLUTION_MASK_PIXEL_ANIMATION : 0) |
+                          (filled ? SUPER_RESOLUTION_MASK_HOLE_FILLED : 0) |
+                          (resurrectionOffscreen ? SUPER_RESOLUTION_MASK_RESURRECTION_OFFSCREEN : 0);
+    if (SuperResolutionInside(pixel, tsrInputRect.zw)) {
+        tsrGuideTarget[id.xy] = guide;
+        tsrDecimateMaskTarget[id.xy] = float4(float(maskBits) / 255.0, edge, 0.0, 0.0);
+        tsrFilledReprojectionTarget[id.xy] = encodedMotion;
+#if SUPER_RESOLUTION_ALPHA
+        tsrGuideUncertaintyTarget[id.xy] =
+            DecimateUncertainty(tsrPreviousGuideUncertainty,
+                                DecimateGuideUv(previousUv, tsrPreviousGuide.xy, tsrPreviousGuideExtent),
+                                tsrPreviousGuide.xy, tsrPreviousGuideExtent);
+#endif
+#if SUPER_RESOLUTION_RESURRECTION
+        tsrMovedResurrectedGuideTarget[id.xy] = resurrected;
+#if SUPER_RESOLUTION_ALPHA
+        tsrMovedResurrectedUncertaintyTarget[id.xy] =
+            DecimateUncertainty(tsrResurrectedGuideUncertainty, resurrectedGuideUv, tsrResurrectedGuide.xy,
+                                tsrResurrectedGuideExtent);
+#endif
+#endif
+#if SUPER_RESOLUTION_FLICKER
+        // 깜박임 이력은 섞으면 뜻을 잃으므로 가장 가까운 texel을 확률로 고른다.
+        const float2 flickerTexel = guideUv * tsrPreviousGuideExtent.xy + (random - 0.5);
+        const int2 flickerPixel = clamp(int2(floor(flickerTexel)), int2(0, 0), int2(tsrPreviousGuide.xy) - 1);
+        // 깜박임 판정을 새로 켜면 이력이 없다(기울기 0에서 시작한다).
+        float4 flicker = SuperResolutionHas(SUPER_RESOLUTION_FLAG_FLICKER_RESET)
+                             ? float4(0.0, 127.0 / 255.0, 0.0, 0.0)
+                             : tsrPreviousFlicker.Load(int3(flickerPixel, 0));
+        flicker.x = SuperResolutionCorrectGuide(flicker.xxx, tsrBlend.w).x;
+        tsrFlickerTarget[id.xy] = flicker;
+#endif
+    }
+}

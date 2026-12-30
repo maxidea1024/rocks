@@ -1,0 +1,809 @@
+// ExportParticleDataToBlueprint: particle data export module, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.15-Pu8f4ExportPort.ko.md PU8f4).
+// Asset id fca6cf99-2342-4b59-9324-7c7d061f1b42.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "58c25460-9ee2-48d3-9abc-a6f320d51598",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Export",
+      "keywords": "Gameplay Code BP Blueprint",
+      "moduleUsageMask": 250,
+      "numericOutputTypeSelection": "Largest",
+      "usageNote": "The setup to export particle data is somewhat complex. There is an example asset under the Learn tab of the Epic Games Launcher in the Content Examples project which shows how this works and how the connection is made."
+    },
+    "variables": [
+      {
+        "name": "Particles.Position",
+        "type": "position",
+        "defaultMode": "FailIfPreviouslyNotSet"
+      },
+      {
+        "name": "Module.Vector to Send (As Struct Position)",
+        "type": "vec3",
+        "defaultMode": "Binding",
+        "defaultBinding": "Particles.Position"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "6d48c545-fa10-5f73-9953-cd0fd8fc6212",
+    "graphs": [
+      {
+        "id": "6d48c545-fa10-5f73-9953-cd0fd8fc6212",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "2e6d39ea-5cc1-527e-946c-81252e37e934",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 624.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "e92d7e73-3b03-5ba2-b073-f83d71231b8c",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -3088.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "0a416bb8-5012-54e8-948d-ae9f32a36299",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Export Particle Data Interface",
+                    "type": "ExportPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Vector to Send (As Struct Position)",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Float To Send (As Struct Size)",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Vector To Send (As Struct Velocity)",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Condition To Export Data",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Vector to Send (As Struct Position) Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Module.Float To Send (As Struct Size) Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Module.Vector To Send (As Struct Velocity) Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Module.Condition To Export Data Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -2272.0,
+              "y": -16.0
+            }
+          },
+          {
+            "id": "f91e984f-42f5-5e38-aa26-467b1ad72890",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Boolean::LogicNot"
+              }
+            },
+            "layout": {
+              "x": -1536.0,
+              "y": 336.0
+            }
+          },
+          {
+            "id": "272ebd9b-1dd9-5046-9d2f-a95d6421dc71",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Boolean::LogicAnd"
+              }
+            },
+            "layout": {
+              "x": -1008.0,
+              "y": 208.0
+            }
+          },
+          {
+            "id": "03fcacca-9799-576d-9ede-0fd8b2a71c00",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "UseDelayTimer",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraBool",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "NiagaraBool if false": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              }
+            },
+            "layout": {
+              "x": -1360.0,
+              "y": 304.0
+            }
+          },
+          {
+            "id": "a41e545e-0e23-58d6-88da-559127e5d64e",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Module.ExportDelayTimer",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.DataWasExportedThisFrame",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.GPUExportSucceeded",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -320.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "47d33d00-9a97-5b56-8727-ca2fd97c9323",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "SetBoolByTimer",
+                "script": "ef5b5df0-e406-437f-acfb-21b0737ba2e2",
+                "scriptVersion": "9b81d915-a5d4-433a-89f7-c96e8c04c9d3",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Timer Amount",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Timer Attribute",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Delta Time",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Timer Trigger",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Timer Active",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Timer Attribute",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -1744.0,
+              "y": 688.0
+            }
+          },
+          {
+            "id": "d5f6aa4f-da97-5f21-bbff-4e904ed700de",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Delay Between Data Exports",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Module.ExportDelayTimer",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Engine.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Delay Between Data Exports Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "zczMPQ=="
+                }
+              },
+              "Particles.Module.ExportDelayTimer Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Engine.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -2256.0,
+              "y": 640.0
+            }
+          },
+          {
+            "id": "c1d86e13-0518-563c-9f6e-97c82e0148cb",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "UseDelayTimer",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "NiagaraParameterMap",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 128.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "803fbe5b-4644-5fab-bb4a-2113558e39cd",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Local.Module.Delay Between Data Exports",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Output.Module.DataWasExportedThisFrame",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -320.0,
+              "y": 144.0
+            }
+          },
+          {
+            "id": "be53a918-adec-5075-a3f1-a8dad9c4c2bb",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Delay Between Data Exports",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Delay Between Data Exports Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "zczMPQ=="
+                }
+              }
+            },
+            "layout": {
+              "x": -2240.0,
+              "y": 928.0
+            }
+          },
+          {
+            "id": "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "ExportParticleData001",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "ExportParticleData",
+                "portType": "ExportPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Source",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Export interface",
+                    "type": "ExportPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Store Data",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Position",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Size",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Dest",
+                    "type": "parameterMap",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "WasExported",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": -864.0,
+              "y": -96.0
+            }
+          },
+          {
+            "id": "226f7d61-6a38-5880-a43b-7d0f316007c1",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "UseDelayTimer",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 0,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -400.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "c1d86e13-0518-563c-9f6e-97c82e0148cb",
+              "NiagaraParameterMap"
+            ],
+            "to": [
+              "2e6d39ea-5cc1-527e-946c-81252e37e934",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e92d7e73-3b03-5ba2-b073-f83d71231b8c",
+              "Output"
+            ],
+            "to": [
+              "0a416bb8-5012-54e8-948d-ae9f32a36299",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "47d33d00-9a97-5b56-8727-ca2fd97c9323",
+              "Timer Active"
+            ],
+            "to": [
+              "f91e984f-42f5-5e38-aa26-467b1ad72890",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "0a416bb8-5012-54e8-948d-ae9f32a36299",
+              "Module.Condition To Export Data"
+            ],
+            "to": [
+              "272ebd9b-1dd9-5046-9d2f-a95d6421dc71",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "03fcacca-9799-576d-9ede-0fd8b2a71c00",
+              "NiagaraBool"
+            ],
+            "to": [
+              "272ebd9b-1dd9-5046-9d2f-a95d6421dc71",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "f91e984f-42f5-5e38-aa26-467b1ad72890",
+              "Result"
+            ],
+            "to": [
+              "03fcacca-9799-576d-9ede-0fd8b2a71c00",
+              "NiagaraBool if true"
+            ]
+          },
+          {
+            "from": [
+              "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+              "Dest"
+            ],
+            "to": [
+              "a41e545e-0e23-58d6-88da-559127e5d64e",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "47d33d00-9a97-5b56-8727-ca2fd97c9323",
+              "Timer Attribute#Out"
+            ],
+            "to": [
+              "a41e545e-0e23-58d6-88da-559127e5d64e",
+              "Particles.Module.ExportDelayTimer"
+            ]
+          },
+          {
+            "from": [
+              "272ebd9b-1dd9-5046-9d2f-a95d6421dc71",
+              "Result"
+            ],
+            "to": [
+              "a41e545e-0e23-58d6-88da-559127e5d64e",
+              "Output.Module.DataWasExportedThisFrame"
+            ]
+          },
+          {
+            "from": [
+              "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+              "WasExported"
+            ],
+            "to": [
+              "a41e545e-0e23-58d6-88da-559127e5d64e",
+              "Output.Module.GPUExportSucceeded"
+            ]
+          },
+          {
+            "from": [
+              "d5f6aa4f-da97-5f21-bbff-4e904ed700de",
+              "Module.Delay Between Data Exports"
+            ],
+            "to": [
+              "47d33d00-9a97-5b56-8727-ca2fd97c9323",
+              "Timer Amount"
+            ]
+          },
+          {
+            "from": [
+              "d5f6aa4f-da97-5f21-bbff-4e904ed700de",
+              "Particles.Module.ExportDelayTimer"
+            ],
+            "to": [
+              "47d33d00-9a97-5b56-8727-ca2fd97c9323",
+              "Timer Attribute"
+            ]
+          },
+          {
+            "from": [
+              "d5f6aa4f-da97-5f21-bbff-4e904ed700de",
+              "Engine.DeltaTime"
+            ],
+            "to": [
+              "47d33d00-9a97-5b56-8727-ca2fd97c9323",
+              "Delta Time"
+            ]
+          },
+          {
+            "from": [
+              "0a416bb8-5012-54e8-948d-ae9f32a36299",
+              "Module.Condition To Export Data"
+            ],
+            "to": [
+              "47d33d00-9a97-5b56-8727-ca2fd97c9323",
+              "Timer Trigger"
+            ]
+          },
+          {
+            "from": [
+              "e92d7e73-3b03-5ba2-b073-f83d71231b8c",
+              "Output"
+            ],
+            "to": [
+              "d5f6aa4f-da97-5f21-bbff-4e904ed700de",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "a41e545e-0e23-58d6-88da-559127e5d64e",
+              "Dest"
+            ],
+            "to": [
+              "c1d86e13-0518-563c-9f6e-97c82e0148cb",
+              "NiagaraParameterMap if true"
+            ]
+          },
+          {
+            "from": [
+              "803fbe5b-4644-5fab-bb4a-2113558e39cd",
+              "Dest"
+            ],
+            "to": [
+              "c1d86e13-0518-563c-9f6e-97c82e0148cb",
+              "NiagaraParameterMap if false"
+            ]
+          },
+          {
+            "from": [
+              "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+              "Dest"
+            ],
+            "to": [
+              "803fbe5b-4644-5fab-bb4a-2113558e39cd",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "be53a918-adec-5075-a3f1-a8dad9c4c2bb",
+              "Module.Delay Between Data Exports"
+            ],
+            "to": [
+              "803fbe5b-4644-5fab-bb4a-2113558e39cd",
+              "Local.Module.Delay Between Data Exports"
+            ]
+          },
+          {
+            "from": [
+              "272ebd9b-1dd9-5046-9d2f-a95d6421dc71",
+              "Result"
+            ],
+            "to": [
+              "803fbe5b-4644-5fab-bb4a-2113558e39cd",
+              "Output.Module.DataWasExportedThisFrame"
+            ]
+          },
+          {
+            "from": [
+              "e92d7e73-3b03-5ba2-b073-f83d71231b8c",
+              "Output"
+            ],
+            "to": [
+              "be53a918-adec-5075-a3f1-a8dad9c4c2bb",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "e92d7e73-3b03-5ba2-b073-f83d71231b8c",
+              "Output"
+            ],
+            "to": [
+              "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "0a416bb8-5012-54e8-948d-ae9f32a36299",
+              "Module.Export Particle Data Interface"
+            ],
+            "to": [
+              "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+              "Export interface"
+            ]
+          },
+          {
+            "from": [
+              "272ebd9b-1dd9-5046-9d2f-a95d6421dc71",
+              "Result"
+            ],
+            "to": [
+              "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+              "Store Data"
+            ]
+          },
+          {
+            "from": [
+              "0a416bb8-5012-54e8-948d-ae9f32a36299",
+              "Module.Vector to Send (As Struct Position)"
+            ],
+            "to": [
+              "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+              "Position"
+            ]
+          },
+          {
+            "from": [
+              "0a416bb8-5012-54e8-948d-ae9f32a36299",
+              "Module.Float To Send (As Struct Size)"
+            ],
+            "to": [
+              "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+              "Size"
+            ]
+          },
+          {
+            "from": [
+              "0a416bb8-5012-54e8-948d-ae9f32a36299",
+              "Module.Vector To Send (As Struct Velocity)"
+            ],
+            "to": [
+              "a9209cea-3a4e-5c1f-8acf-10b695bc337b",
+              "Velocity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

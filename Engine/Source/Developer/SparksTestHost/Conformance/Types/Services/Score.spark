@@ -1,0 +1,13 @@
+class Keeper : WorldService { }
+
+class Spare : WorldService { }
+
+class User : ScriptableComponent {
+    fn Found(): Keeper {
+        return World.Service<Keeper>();
+    }
+
+    fn Missing(): Spare {
+        return World.Service<Spare>();
+    }
+}

@@ -1,0 +1,43 @@
+{
+  "objectPath": "/Game/Meshes/SM_Rock.SM_Rock",
+  "class": "StaticMesh",
+  "ueClass": "/Script/Engine.StaticMesh",
+  "dependencies": [
+    {
+      "objectPath": "/Game/Meshes/SM_Rock_Collision.SM_Rock_Collision",
+      "class": "StaticMesh",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/Old/MI_Old.MI_Old",
+      "class": "MaterialInstanceConstant",
+      "kind": "hard"
+    },
+    {
+      "objectPath": "/Game/Textures/T_Rock.T_Rock",
+      "class": "Texture2D",
+      "kind": "soft"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "LightMapResolution": 64,
+    "DistanceFieldResolutionScale": "inf"
+  },
+  "data": {
+    "positions": {
+      "blob": "405dd74323b1f86fc4f7dd910534638a304221c21785b4b32f433d3fc5d52aee",
+      "bytes": 36,
+      "layout": "f32",
+      "components": 3,
+      "count": 3
+    },
+    "slotNames": {
+      "blob": "67963a6ab09b18f2b4b5b88c20074d272f0a3001c2c40820db2cb22488a07b3a",
+      "bytes": 16,
+      "layout": "names",
+      "components": 1,
+      "count": 2
+    }
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::WorldReverbSettings::apply",
+      "id": "9ea1034266204abd91b0e23ea89d4ac7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldReverbSettings::fadeTime",
+      "id": "a6c8f40656804e91a21805d5dc3b59f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldReverbSettings::preset",
+      "id": "322f3e2ce3194b2895480ef3e832cbbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldReverbSettings::volume",
+      "id": "e343cb398ed3480694df3a9c23a89514",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::exteriorLowPassFrequency",
+      "id": "49b1ce5610f44f308655f6643fffb799",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::exteriorLowPassTime",
+      "id": "4bc6731e027242b58714434399e2d12f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::exteriorTime",
+      "id": "c4a3abf23d63400eb4836c9c0ef62559",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::exteriorVolume",
+      "id": "12a790d17a3c4369b2f9dbe4502a58c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::interiorLowPassFrequency",
+      "id": "be3126b28f824c818014f81f17c5ebb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::interiorLowPassTime",
+      "id": "7e52bf2b16a8410385b21a95d1c44db6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::interiorTime",
+      "id": "307ccbc886d44544aeb906e77e029506",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ZoneInteriorSettings::interiorVolume",
+      "id": "f356763d9d77402ab8fb1a00144c7105",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldReverbSettings",
+      "id": "2fc26757a760430cbec8f74d660b04ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ZoneInteriorSettings",
+      "id": "40a82047f124414ba0c72526b5c473f4",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+<!--
+  C# format check workspace. Rocks.ToolTests format runs `dotnet format` once with this single solution (given a single project,
+  dotnet format skips referenced projects, so every C# project of the repository is listed here). It also checks that every C# source of the repository (Build, Core, Engine,
+  Programs, Templates, excluding external library sources) is a Compile item of these projects, so adding a new C# project or
+  a .cs that belongs to no project makes the check report that file.
+-->
+<Solution>
+  <Project Path="../Rules/Rocks.Engine.Rules.csproj" />
+  <Project Path="../../Programs/Rocks.Build.Abstractions/Rocks.Build.Abstractions.csproj" />
+  <Project Path="../../Programs/Rocks.Build.Cli/Rocks.Build.Cli.csproj" />
+  <Project Path="../../Programs/Rocks.Build.IntegrationTests/Rocks.Build.IntegrationTests.csproj" />
+  <Project Path="../../Programs/Rocks.Build.Tests/Rocks.Build.Tests.csproj" />
+  <Project Path="../../Programs/Rocks.Build/Rocks.Build.csproj" />
+  <Project Path="../../Programs/Rocks.Commandlet.Tests/Rocks.Commandlet.Tests.csproj" />
+  <Project Path="../../Programs/Rocks.MetaCompiler/Rocks.MetaCompiler.csproj" />
+  <Project Path="../../Programs/Rocks.ToolTests/Rocks.ToolTests.csproj" />
+  <Project Path="../../Programs/Rocks.Tooling.Checks/Rocks.Tooling.Checks.csproj" />
+  <Project Path="../../Programs/Rocks.Tooling.Common/Rocks.Tooling.Common.csproj" />
+  <Project Path="Rocks.Template.Rules.csproj" />
+</Solution>

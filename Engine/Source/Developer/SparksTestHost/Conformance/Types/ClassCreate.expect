@@ -1,0 +1,5 @@
+# Class<T> has no members (ScriptRuntime 29.25 b5-D1): 'Create' was removed because no class can be made
+# without an owner, so calling it is an unknown member (S0326).
+error S0326 5:9
+# Type rules only: flow rules and unused names (LC2d) are checked elsewhere.
+stage types

@@ -1,0 +1,20 @@
+// histogram 행 축소다(엔진 셰이더 타입 PostHistogramReduceCompute — Docs/Design/Renderer 51.4.5절 PP1e3, UE
+// PostProcessHistogramReduce 출력 자리). 64 thread 묶음 하나: thread i가 bucket i를 histogram 모든 행에서 순서대로
+// 더해(EyeAdaptationCompute와 같은 순서 — 결정적) ReducedHistogram(R32Float 64 × 1)에 쓴다. HDR 가시화만 읽는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PostHistogramReduceConstants.rsh"
+
+#define POST_HISTOGRAM_REDUCE_BUCKETS 64
+
+Texture2D<float> Histogram;
+ROCKS_IMAGE_FORMAT(r32f) RWTexture2D<float> ReducedHistogram;
+
+[numthreads(POST_HISTOGRAM_REDUCE_BUCKETS, 1, 1)]
+void PostHistogramReduceCompute(uint groupIndex : SV_GroupIndex) {
+    float bucketSum = 0.0;
+    for (uint row = 0; row < PostHistogramReduce.rows.x; ++row) {
+        bucketSum += Histogram.Load(int3(groupIndex, row, 0));
+    }
+
+    ReducedHistogram[uint2(groupIndex, 0)] = bucketSum;
+}

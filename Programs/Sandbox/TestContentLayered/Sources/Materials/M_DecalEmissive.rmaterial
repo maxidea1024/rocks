@@ -1,0 +1,80 @@
+// Renderer RS7d decal self-test material (Docs/Design/Renderer 30.5, revision 136): DeferredDecal, translucent, emissive (2, 1, 0.5) only — decal writes Emissive (Forward+ Emissive stage).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "DeferredDecal",
+    "traits.blendMode": "Translucent"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-07d3-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-07d3-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-07d3-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07d3-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07d3-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 2.0,
+                  "g": 1.0,
+                  "b": 0.5,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-07d3-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07d3-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07d3-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07d3-0001-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

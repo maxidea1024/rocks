@@ -1,0 +1,50 @@
+// Device profiles (Docs/Design/ConfigSystem.ko.md section 6.2). Selection order: --device-profile=<name>, the project's "profile",
+// match rules (device traits such as gpu.memory_mib), then the platform default. Projects add profiles and values in their own
+// Config/DeviceProfiles.json5; values target console setting names or <Branch>.<Section>.<field path> (for example
+// "quality.shadow": "1" for the quality group variable, Docs/Design/CVarSystem/README.ko.md section 11).
+{
+  "DeviceProfiles": {
+    // Memory buckets, largest first: a device belongs to the first bucket whose minimum it reaches (memory.system_mib).
+    "memoryBuckets": [
+      { "name": "Large", "minimumMiB": 16384 },
+      { "name": "Medium", "minimumMiB": 8192 },
+      { "name": "Small", "minimumMiB": 6144 },
+      { "name": "Tiny", "minimumMiB": 0 }
+    ],
+    "profiles": {
+      "Windows": {
+        "platforms": ["Windows"],
+        // Boot values for low-memory devices: a smaller wide stream pool and chunk cache (Docs/Design/AudioSystem section
+        // 3.50.9) and the smaller size limits of the texture groups (Docs/Design/TextureStreaming section 5.10.2).
+        "memoryValues": {
+          "Small": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768",
+                                 "render.texture_group.memory_tier": "1" } },
+          "Tiny": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768",
+                                 "render.texture_group.memory_tier": "2" } }
+        }
+      },
+      "Mac": {
+        "platforms": ["Mac"],
+        // Boot values for low-memory devices: a smaller wide stream pool and chunk cache (Docs/Design/AudioSystem section
+        // 3.50.9) and the smaller size limits of the texture groups (Docs/Design/TextureStreaming section 5.10.2).
+        "memoryValues": {
+          "Small": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768",
+                                 "render.texture_group.memory_tier": "1" } },
+          "Tiny": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768",
+                                 "render.texture_group.memory_tier": "2" } }
+        }
+      },
+      "Android": {
+        "platforms": ["Android"],
+        // Boot values for low-memory devices: a smaller wide stream pool and chunk cache (Docs/Design/AudioSystem section
+        // 3.50.9) and the smaller size limits of the texture groups (Docs/Design/TextureStreaming section 5.10.2).
+        "memoryValues": {
+          "Small": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768",
+                                 "render.texture_group.memory_tier": "1" } },
+          "Tiny": { "values": { "audio.stream.widestreams": "4", "audio.stream.cachekb": "32768",
+                                 "render.texture_group.memory_tier": "2" } }
+        }
+      }
+    }
+  }
+}

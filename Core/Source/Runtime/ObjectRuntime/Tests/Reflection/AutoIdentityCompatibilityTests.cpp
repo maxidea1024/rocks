@@ -1,10 +1,12 @@
-#include "AutoIdentityFixture.generated.h"
+#include <Object/GeneratedFieldCodec.h>
+#include <ReflectionTestFixtures/AutoIdentityFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/GeneratedFieldAccess.h>
 #include <ObjectSerialization/ObjectGraph.h>
 
 using namespace rocks;
+namespace auto_identity_compatibility_tests_file {
 
 namespace {
 constexpr Guid SavedTypeId{0xc010000000000000ull, 1};
@@ -20,11 +22,11 @@ Result<TypeRegistrationToken> RegisterOriginal(TypeRegistry& types) noexcept {
     FieldSchema field;
     field.id = SavedFieldId;
     field.name = {"health", 6};
-    field.valueKind = ValueKind::Int32;
+    field.value.kind = ValueKind::Int32;
     const RuntimeFieldOps accessors[] = {
         {SavedFieldId,
-         [](ObjectRegistry& registry, const ObjectAccessContext& access, ObjectHandle object,
-            FieldValue& value) noexcept {
+         [](const RuntimeFieldOps&, ObjectRegistry& registry, const ObjectAccessContext& access,
+            ObjectHandle object, FieldValue& value) noexcept {
              return detail::ReadGeneratedField<OriginalActor>(registry, access, object,
                                                               &OriginalActor::health, value);
          },
@@ -33,11 +35,12 @@ Result<TypeRegistrationToken> RegisterOriginal(TypeRegistry& types) noexcept {
              return detail::WriteGeneratedField<OriginalActor>(registry, access, object,
                                                                &OriginalActor::health, value);
          },
-         [](ConstructionContext& transaction, ObjectHandle object,
+         [](const RuntimeFieldOps&, ConstructionContext& transaction, ObjectHandle object,
             const FieldValue& value) noexcept {
              return detail::WriteGeneratedStagedField<OriginalActor>(transaction, object,
                                                                      &OriginalActor::health, value);
-         }}};
+         },
+         &detail::EncodeThroughFieldValue, &detail::DecodeThroughFieldValue}};
     auto ops = MakeRuntimeTypeOps<OriginalActor>();
     ops.fields = accessors;
     ops.completeFieldLayout = true;
@@ -81,7 +84,9 @@ TEST(AutoIdentityRenamedClassAndFieldPreserveSavedObjectGraphWire) {
                                      original.Value().Handle());
         REQUIRE(saved);
 
-        // 파일에 실제 쓰인 타입 ID, 레코드 필드 ID와 payload를 별도 reader로 검사한다.
+        // 파일에 실제 쓰인 타입 ID, 레코드 필드 ID와 payload를 별도 reader로 검사한다(graph 형식 3
+        // — Docs/Design/ObjectFoundations.ko.md 5.1절: header 24 byte, NodeTable 항목 {종류, 타입,
+        // outer, 이름}, Bytes(Record) — 스키마 버전은 Record header에만 있다).
         auto archive = ArchiveReader::Create(saved.Value().View());
         REQUIRE(archive);
         auto magic = archive.Value().ReadRaw(8);
@@ -89,15 +94,20 @@ TEST(AutoIdentityRenamedClassAndFieldPreserveSavedObjectGraphWire) {
         const uint8 expectedMagic[] = {'R', 'O', 'C', 'K', 'S', 'G', 'R', 'F'};
         CHECK(SameBytes(magic.Value(), expectedMagic));
         auto format = archive.Value().ReadU32();
+        auto flags = archive.Value().ReadU32();
         auto count = archive.Value().ReadU32();
-        auto root = archive.Value().ReadU32();
-        auto local = archive.Value().ReadU64();
+        auto externals = archive.Value().ReadU32();
+        auto kind = archive.Value().ReadU8();
         auto type = archive.Value().ReadGuid();
-        auto schemaVersion = archive.Value().ReadU32();
+        auto outer = archive.Value().ReadU32();
+        auto name = archive.Value().ReadStringView();
         auto recordBytes = archive.Value().ReadBytes();
-        REQUIRE(format && count && root && local && type && schemaVersion && recordBytes);
-        CHECK(format.Value() == 1 && count.Value() == 1 && root.Value() == 1 &&
-              local.Value() == 1 && type.Value() == SavedTypeId && schemaVersion.Value() == 1);
+        REQUIRE(format && flags && count && externals && kind && type && outer && name &&
+                recordBytes);
+        // flags 1 = NodeTable(BaseOuter 없음), 외부 참조 0, Outer 없음·이름 없음.
+        CHECK(format.Value() == ObjectGraphFormatVersion && kind.Value() == 0 &&
+              flags.Value() == 1 && count.Value() == 1 && externals.Value() == 0 &&
+              type.Value() == SavedTypeId && outer.Value() == 0 && name.Value().ByteCount() == 0);
         CHECK(archive.Value().AtEnd());
         auto record = RecordReader::Open(allocator, recordBytes.Value(), SavedTypeId, 1, 1);
         REQUIRE(record);
@@ -130,3 +140,4 @@ TEST(AutoIdentityRenamedClassAndFieldPreserveSavedObjectGraphWire) {
     CHECK(allocator.Stats().liveAllocations == 0);
     CHECK(allocator.Stats().liveBytes == 0);
 }
+} // namespace auto_identity_compatibility_tests_file

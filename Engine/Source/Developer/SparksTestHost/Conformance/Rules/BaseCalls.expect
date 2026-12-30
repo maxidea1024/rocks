@@ -1,0 +1,3 @@
+# A base call is not a virtual dispatch (ScriptRuntime 41 33.8.3): 'base.Value()' in an '@pure' override brings
+# only the base implementation's effects, so the write in a further override is reported there alone.
+error S0602 19:9

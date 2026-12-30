@@ -5,12 +5,16 @@
 #include <Core/Math/Vector4.h>
 
 #include <float.h>
+#include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 
 namespace rocks::test {
+namespace math_vector_tests_file {
+
 namespace {
 
-constexpr float InfinityF = __builtin_huge_valf();
-const float NaNF = __builtin_nanf("");
+constexpr float InfinityF = platform::PlatformMath::Infinity<float>();
+const float NaNF = platform::PlatformMath::QuietNaN<float>();
 
 } // namespace
 
@@ -38,6 +42,26 @@ TEST(MathUtility_ClampLerpSignContracts) {
     CHECK(!math::IsNearlyEqual(1.0f, NaNF, 1.0f));
 }
 
+TEST(MathUtility_IntegerMinMaxClampAbsSign) {
+    // 정수도 받는다(UE TGenericPlatformMath 템플릿과 같다 — CoreDetailedSpec G01).
+    static_assert(math::Min(3, -2) == -2 && math::Max(3, -2) == 3);
+    static_assert(math::Max<uint32>(1, 0u) == 1u && math::Min<uint64>(7, 9) == 7u);
+    static_assert(math::Clamp(15, 0, 10) == 10 && math::Clamp(-4, 0, 10) == 0);
+    static_assert(math::Clamp<uint8>(200, 10, 100) == 100);
+    static_assert(math::Abs(-7) == 7 && math::Abs(int64{-9000000000}) == 9000000000);
+    static_assert(math::Sign(-5) == -1 && math::Sign(0) == 0 && math::Sign(int16{12}) == 1);
+    static_assert(math::Square(-12) == 144);
+    CHECK(math::Abs(NumericLimits<int32>::Min() + 1) == NumericLimits<int32>::Max());
+    CHECK(math::Max(NumericLimits<int64>::Min(), NumericLimits<int64>::Max()) ==
+          NumericLimits<int64>::Max());
+    // bool과 부호 없는 Abs·Sign은 받지 않는다.
+    static_assert(!math::IsScalarV<bool>);
+    static_assert(!math::IsSignedScalarV<uint32> && math::IsSignedScalarV<int8>);
+    // 부동소수는 그대로 PlatformMath 규칙이다(NaN이면 b).
+    CHECK(math::Max(NaNF, 1.0f) == 1.0f);
+    CHECK(math::IsNaN(math::Max(1.0f, NaNF)));
+}
+
 TEST(MathUtility_UnwindRadiansRange) {
     const double inputs[] = {0.0,
                              3.5,
@@ -59,6 +83,59 @@ TEST(MathUtility_UnwindRadiansRange) {
     CHECK(math::IsNaN(math::UnwindRadians(static_cast<double>(InfinityF))));
 }
 
+TEST(MathUtility_UnwindDegreesMatchesUnreal) {
+    // UE UnwindDegrees(UnrealMathUtility.h:949-964, ±360 반복 루프) 값과 정확히 같다(UE 식 probe).
+    // NormalizeAxis와 달리 -180은 그대로이고, -180보다 작은 쪽에서 감긴 -540도 -180이다.
+    CHECK(math::UnwindDegrees(0.0) == 0.0);
+    CHECK(math::UnwindDegrees(180.0) == 180.0);
+    CHECK(math::UnwindDegrees(-180.0) == -180.0);
+    CHECK(math::UnwindDegrees(190.0) == -170.0);
+    CHECK(math::UnwindDegrees(-190.0) == 170.0);
+    CHECK(math::UnwindDegrees(540.0) == 180.0);
+    CHECK(math::UnwindDegrees(-540.0) == -180.0);
+    CHECK(math::UnwindDegrees(-180.0f) == -180.0f);
+    CHECK(math::FindDeltaAngleDegrees(90.0, -90.0) == -180.0); // UE Wrap(-180, -180, 180) = -180
+    CHECK(math::FindDeltaAngleDegrees(-90.0, 90.0) == 180.0);
+    CHECK(math::UnwindDegrees(725.0) == 5.0);
+    CHECK(math::UnwindDegrees(359.5) == -0.5);
+    CHECK(math::UnwindDegrees(-1.0e-20) == -1.0e-20);
+    CHECK(math::UnwindDegrees(370.0f) == 10.0f);
+    CHECK(math::IsNaN(math::UnwindDegrees(static_cast<double>(InfinityF))));
+    CHECK(math::IsNaN(math::UnwindDegrees(NaNF)));
+    // 최소 각 차이(UE FindDeltaAngleDegrees 대응).
+    CHECK(math::FindDeltaAngleDegrees(170.0, -170.0) == 20.0);
+    CHECK(math::FindDeltaAngleDegrees(-170.0, 170.0) == -20.0);
+    CHECK(math::FindDeltaAngleDegrees(10.0, 190.0) == 180.0);
+}
+
+TEST(MathUtility_FastAsinMatchesUnrealBits) {
+    // UE FMath::FastAsin(float)(UnrealMathUtility.h:819-847)을 옮긴 probe의 bit 값과 정확히
+    // 같다. 사칙·sqrt만 쓰므로 IEEE 플랫폼에서 결정적이다.
+    struct Case {
+        float input;
+        uint32 bits;
+    };
+
+    const Case cases[] = {{0.5f, 0x3f060a92u},  {-0.5f, 0xbf060a92u}, {0.25f, 0x3e815f50u},
+                          {0.9f, 0x3f8f549bu},  {-0.9f, 0xbf8f549bu}, {1.0f, 0x3fc90fdau},
+                          {-1.0f, 0xbfc90fdau}, {1.5f, 0x3fc90fdau},  {0.999f, 0x3fc3564fu}};
+    for (const Case& item : cases) {
+        CHECK(platform::BitCast<uint32>(math::FastAsin(item.input)) == item.bits);
+    }
+
+    CHECK(math::FastAsin(0.0f) == 0.0f);
+    CHECK(math::IsNaN(math::FastAsin(NaNF)));
+    // 근사 오차: [-1, 1] 전 구간에서 2.3e-7 rad 이하(1e-6 간격 전수 최대 2.22e-7).
+    for (int step = -10000; step <= 10000; ++step) {
+        const float value = static_cast<float>(step) / 10000.0f;
+        CHECK(Near(static_cast<double>(math::FastAsin(value)),
+                   math::Asin(static_cast<double>(value)), 2.3e-7));
+    }
+
+    // double은 UE와 같이 근사 없는 Asin이다.
+    CHECK(math::FastAsin(0.3) == math::Asin(0.3));
+}
+
 TEST(MathUtility_ConversionsForwardToPlatform) {
     CHECK(math::FloorToInt32(-1.5f) == -2);
     CHECK(math::CeilToInt32(-1.5) == -1);
@@ -69,12 +146,24 @@ TEST(MathUtility_ConversionsForwardToPlatform) {
     CHECK(math::TryRoundToInt32(1.5, output) && output == 2);
 }
 
-TEST(Vector3_AxisConventionIsRightHandedZUpXForward) {
-    CHECK(Cross(Vec3::Forward(), Vec3::Left()) == Vec3::Up());
-    CHECK(Cross(Vec3::Left(), Vec3::Up()) == Vec3::Forward());
-    CHECK(Cross(Vec3::Up(), Vec3::Forward()) == Vec3::Left());
-    CHECK(Vec3::Right() == Vec3(0.0f, -1.0f, 0.0f));
+TEST(Vector3_AxisConventionMatchesUnreal) {
+    // UE 5.8 방향 상수(Vector.h:84-100, UnrealMath.cpp:35-51)와 정확히 같다.
+    CHECK(Vec3::Forward() == Vec3(1.0f, 0.0f, 0.0f));
+    CHECK(Vec3::Backward() == Vec3(-1.0f, 0.0f, 0.0f));
+    CHECK(Vec3::Right() == Vec3(0.0f, 1.0f, 0.0f));
+    CHECK(Vec3::Left() == Vec3(0.0f, -1.0f, 0.0f));
+    CHECK(Vec3::Up() == Vec3(0.0f, 0.0f, 1.0f));
     CHECK(Vec3d::Down() == Vec3d(0.0, 0.0, -1.0));
+    // UE operator^(Vector.h:1521-1530) golden(UE 식 probe): X^Y = Z, Y^Z = X, Z^X = Y,
+    // Forward^Right = Up, Right^Forward = Down. 축 단위 벡터라 반올림 없이 정확하다.
+    CHECK(Cross(Vec3::UnitX(), Vec3::UnitY()) == Vec3::UnitZ());
+    CHECK(Cross(Vec3::UnitY(), Vec3::UnitZ()) == Vec3::UnitX());
+    CHECK(Cross(Vec3::UnitZ(), Vec3::UnitX()) == Vec3::UnitY());
+    CHECK(Cross(Vec3::Forward(), Vec3::Right()) == Vec3::Up());
+    CHECK(Cross(Vec3::Right(), Vec3::Forward()) == Vec3::Down());
+    CHECK(Cross(Vec3d::Right(), Vec3d::Up()) == Vec3d::Forward());
+    CHECK(Cross(Vec3d::Up(), Vec3d::Forward()) == Vec3d::Right());
+    CHECK(Cross(Vec3d::Forward(), Vec3d::Left()) == Vec3d::Down());
     // 외적은 반대칭이다.
     const Vec3d a(1.25, -2.0, 3.5);
     const Vec3d b(-0.5, 4.0, 0.75);
@@ -124,7 +213,8 @@ TEST(Vector3_TryNormalizeContract) {
     auto tiny = Vec3(1.0e-40f, 0.0f, 0.0f).TryNormalize(); // subnormal
     REQUIRE(tiny);
     CHECK(tiny.Value() == Vec3::UnitX());
-    auto maximum = Vec3(FLT_MAX, FLT_MAX, FLT_MAX).TryNormalize();
+    constexpr float Highest = NumericLimits<float>::Max();
+    auto maximum = Vec3(Highest, Highest, Highest).TryNormalize();
     REQUIRE(maximum);
     CHECK(maximum.Value().IsNormalized(1.0e-6f));
     // minimumLength는 길이 단위다. 길이 2인 벡터는 2 이하 기준에서 실패한다.
@@ -152,8 +242,8 @@ TEST(Vector3_ProjectionReflectionAndAngle) {
     REQUIRE(projected);
     CHECK(projected.Value() == Vec3d(0.0, 4.0, 0.0));
     CHECK(!TryProjectOnto(v, Vec3d::Zero()));
-    CHECK(Reflect(Vec3d(1.0, -1.0, 0.0), Vec3d::Left()) == Vec3d(1.0, 1.0, 0.0));
-    auto right = TryAngleBetween(Vec3d::Forward(), Vec3d::Left());
+    CHECK(Reflect(Vec3d(1.0, -1.0, 0.0), Vec3d::Right()) == Vec3d(1.0, 1.0, 0.0));
+    auto right = TryAngleBetween(Vec3d::Forward(), Vec3d::Right());
     REQUIRE(right);
     CHECK(Near(right.Value(), math::HalfPi<double>, 1.0e-15));
     auto opposite = TryAngleBetween(Vec3d::Up(), Vec3d::Down());
@@ -223,25 +313,26 @@ TEST(IntVector_CheckedArithmetic) {
     CHECK(a - IntVec2(5, 5) == IntVec2(-2, -9));
     CHECK(a * -2 == IntVec2(-6, 8));
     CHECK(IntVec3(7, -7, 9) / 2 == IntVec3(3, -3, 4)); // 0 방향 절사
-    CHECK(IntVec3(2147483646, 0, 0) + IntVec3(1, 0, 0) == IntVec3(2147483647, 0, 0));
+    CHECK(IntVec3(NumericLimits<int32>::Max() - 1, 0, 0) + IntVec3(1, 0, 0) ==
+          IntVec3(NumericLimits<int32>::Max(), 0, 0));
     // overflow·0 나눗셈은 Fatal이다. 프로세스 음성 대조(math-int-overflow)에서 확인한다.
 }
 
 TEST(MathUtility_LerpOverflowAndNaNPropagation) {
-    const float lowest = -3.40282347e+38f;
-    const float highest = 3.40282347e+38f;
+    const float lowest = NumericLimits<float>::Lowest();
+    const float highest = NumericLimits<float>::Max();
     CHECK(math::Lerp(lowest, highest, 0.0f) == lowest);
     CHECK(math::Lerp(lowest, highest, 1.0f) == highest);
     CHECK(math::Lerp(lowest, highest, 0.5f) == 0.0f);
     CHECK(math::IsFinite(math::Lerp(lowest, highest, 0.75f)));
-    CHECK(math::IsNaN(math::MinPropagateNaN(1.0, __builtin_nan(""))));
-    CHECK(math::IsNaN(math::MaxPropagateNaN(__builtin_nan(""), 1.0)));
+    CHECK(math::IsNaN(math::MinPropagateNaN(1.0, platform::PlatformMath::QuietNaN<double>())));
+    CHECK(math::IsNaN(math::MaxPropagateNaN(platform::PlatformMath::QuietNaN<double>(), 1.0)));
     CHECK(math::MinPropagateNaN(2.0f, -1.0f) == -1.0f &&
           math::MaxPropagateNaN(2.0f, -1.0f) == 2.0f);
 }
 
 TEST(MathUtility_NamedTolerancesAndUlpComparison) {
-    // UE 5.6 UE_SMALL_NUMBER·UE_KINDA_SMALL_NUMBER와 같은 값이다.
+    // UE 5.8 UE_SMALL_NUMBER·UE_KINDA_SMALL_NUMBER와 같은 값이다.
     CHECK(math::SmallNumber<float> == 1.0e-8f && math::KindaSmallNumber<double> == 1.0e-4);
     CHECK(math::MachineEpsilon<float> == FLT_EPSILON &&
           math::MachineEpsilon<double> == DBL_EPSILON);
@@ -250,23 +341,24 @@ TEST(MathUtility_NamedTolerancesAndUlpComparison) {
     CHECK(math::IsNearlyEqualRelative(1.0e6, 1.0e6 + 0.5, 1.0e-6, 1.0e-9));
     CHECK(!math::IsNearlyEqualRelative(1.0, 1.1, 1.0e-6, 1.0e-9));
     CHECK(math::IsNearlyEqualRelative(0.0, 1.0e-10, 1.0e-6, 1.0e-9));
-    CHECK(!math::IsNearlyEqualRelative(__builtin_nan(""), 0.0, 1.0, 1.0));
+    CHECK(!math::IsNearlyEqualRelative(platform::PlatformMath::QuietNaN<double>(), 0.0, 1.0, 1.0));
     // ULP 비교: 0을 사이에 둔 값, 부호 있는 0, 무한대, NaN
     const float one = 1.0f;
-    const float next = __builtin_bit_cast(float, __builtin_bit_cast(uint32, one) + 4u);
+    const float next = platform::BitCast<float>(platform::BitCast<uint32>(one) + 4u);
     CHECK(math::IsNearlyEqualByUlps(one, next, 4) && !math::IsNearlyEqualByUlps(one, next, 3));
     CHECK(math::IsNearlyEqualByUlps(0.0f, -0.0f, 0));
-    const float tinyPositive = __builtin_bit_cast(float, 1u);
-    const float tinyNegative = __builtin_bit_cast(float, 0x80000001u);
+    const float tinyPositive = platform::BitCast<float>(1u);
+    const float tinyNegative = platform::BitCast<float>(0x80000001u);
     CHECK(math::IsNearlyEqualByUlps(tinyPositive, tinyNegative, 2));
     CHECK(!math::IsNearlyEqualByUlps(tinyPositive, tinyNegative, 1));
-    CHECK(!math::IsNearlyEqualByUlps(FLT_MAX, InfinityF, 1000000));
+    CHECK(!math::IsNearlyEqualByUlps(NumericLimits<float>::Max(), InfinityF, 1000000));
     CHECK(math::IsNearlyEqualByUlps(InfinityF, InfinityF, 0));
     CHECK(!math::IsNearlyEqualByUlps(NaNF, NaNF, 1000000));
     const double d = 1.0;
-    const double dNext = __builtin_bit_cast(double, __builtin_bit_cast(uint64, d) + 2ull);
+    const double dNext = platform::BitCast<double>(platform::BitCast<uint64>(d) + 2ull);
     CHECK(math::IsNearlyEqualByUlps(d, dNext, 2) && !math::IsNearlyEqualByUlps(d, dNext, 1));
     CHECK(math::IsNearlyEqualByUlps(-0.0, 0.0, 0));
 }
+} // namespace math_vector_tests_file
 
 } // namespace rocks::test

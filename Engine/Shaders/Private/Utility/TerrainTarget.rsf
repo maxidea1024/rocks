@@ -1,0 +1,138 @@
+// 지형의 높이나 weight를 render target에 그린다(Docs/Design/Terrain 17.9절, UE LandscapeMergeTexturesPS.usf 역할).
+// C++ 쪽은 RenderBase/TerrainTargetDrawing.h다. component 하나를 scissor로 자른 전체화면 삼각형 하나로 그린다
+// (FullscreenTriangleVertex와 짝).
+// - TerrainTargetHeightPixel: heightmap 하나를 읽는다. 텍스처의 R이 높이의 위 8 bit, G가 아래 8 bit다.
+// - TerrainTargetWeightPixel: 나가는 채널마다 weightmap 하나의 채널 하나를 읽는다.
+//
+// 픽셀의 자리를 component 안의 칸 좌표로 바꾸고, 그 칸이 든 subsection의 texel 넷을 직접 섞는다. 샘플러를 쓰지 않으므로
+// 옆 subsection이나 다른 component의 texel이 섞이지 않는다. component가 맡지 않는 자리는 버린다.
+//
+// 그리기별 상수 TerrainTarget(96 byte)은 C++ RenderBase/UtilityShaderTypes.h TerrainTargetConstants의 생성 원문이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RenderBase/TerrainTargetConstants.rsh"
+
+// 정점에서 이보다 가까우면 정점의 값이다(칸).
+#define TERRAIN_TARGET_SNAP (1.0 / 1024.0)
+
+// channels.x의 값이다(C++ TerrainTargetHeightEncoding).
+#define TERRAIN_TARGET_HEIGHT_RED 1u
+#define TERRAIN_TARGET_HEIGHT_RED_HALF 2u
+
+// 16 bit float에 담을 수 있는 가장 큰 값이다.
+#define TERRAIN_TARGET_HALF_MAX 65504.0
+
+// channels의 값이다(C++ TerrainTargetChannelZero·TerrainTargetChannelOne·TerrainTargetChannelFirst).
+#define TERRAIN_TARGET_CHANNEL_ONE 1u
+#define TERRAIN_TARGET_CHANNEL_FIRST 2u
+
+Texture2D<float4> TerrainTargetSource0;
+Texture2D<float4> TerrainTargetSource1;
+Texture2D<float4> TerrainTargetSource2;
+Texture2D<float4> TerrainTargetSource3;
+
+// 섞을 texel 넷의 첫째와 섞는 비율이다.
+struct TerrainTargetTaps {
+    int2 first;
+    float2 fraction;
+};
+
+float SnapToVertex(float coordinate) {
+    const float vertex = round(coordinate);
+    return abs(coordinate - vertex) <= TERRAIN_TARGET_SNAP ? vertex : coordinate;
+}
+
+// 픽셀이 component의 어디인지다(칸). 맡지 않는 자리면 false다.
+bool FindTerrainTargetCoordinate(float2 position, out float2 coordinate) {
+    const float2 pixel = position - TerrainTarget.origin.zw;
+    coordinate.x = SnapToVertex(TerrainTarget.origin.x + dot(TerrainTarget.axes.xy, pixel));
+    coordinate.y = SnapToVertex(TerrainTarget.origin.y + dot(TerrainTarget.axes.zw, pixel));
+    const bool inside = coordinate.x >= TerrainTarget.limits.x && coordinate.y >= TerrainTarget.limits.y &&
+                        coordinate.x <= TerrainTarget.limits.z && coordinate.y <= TerrainTarget.limits.w;
+
+    // 대각선에만 이웃이 있으면 정점 밖의 모서리는 그 이웃의 것이다. 그 이웃의 가장자리에 있는 자리도 그렇다.
+    const float size = (float)(TerrainTarget.sections.x * TerrainTarget.sections.y);
+    const bool outside = coordinate.x < 0.0 || coordinate.y < 0.0 || coordinate.x > size || coordinate.y > size;
+    const bool left = coordinate.x <= 0.0;
+    const bool right = coordinate.x >= size;
+    const bool above = coordinate.y <= 0.0;
+    const bool below = coordinate.y >= size;
+    const uint corner = above ? (left ? 1u : (right ? 2u : 0u)) : (below ? (left ? 4u : (right ? 8u : 0u)) : 0u);
+    return inside && !(outside && (TerrainTarget.options.x & corner) != 0u);
+}
+
+// 정점 밖 반 칸은 끝 정점의 값이다. subsection의 경계 정점은 두 subsection에 같은 값으로 있다.
+TerrainTargetTaps MakeTerrainTargetTaps(float2 coordinate) {
+    const float quads = (float)TerrainTarget.sections.x;
+    const float last = (float)(TerrainTarget.sections.y - 1u);
+    const float size = (float)(TerrainTarget.sections.x * TerrainTarget.sections.y);
+    const float2 clamped = clamp(coordinate, float2(0.0, 0.0), float2(size, size));
+    const float2 subsection = min(floor(clamped / quads), float2(last, last));
+    const float2 local = clamped - subsection * quads;
+    const float2 first = min(floor(local), float2(quads - 1.0, quads - 1.0));
+    TerrainTargetTaps taps;
+    taps.first = int2(TerrainTarget.sections.zw) + int2(subsection * (quads + 1.0) + first);
+    taps.fraction = local - first;
+    return taps;
+}
+
+// lerp와 달리 비율이 0이거나 1이면 한쪽 값 그대로다. 지형의 마지막 정점은 비율이 1이다.
+float4 BlendTerrainTexels(float4 first, float4 second, float fraction) {
+    return first * (1.0 - fraction) + second * fraction;
+}
+
+float LoadTerrainHeight(int2 texel) {
+    const float4 packed = TerrainTargetSource0.Load(int3(texel, 0));
+    return round(packed.r * 255.0) * 256.0 + round(packed.g * 255.0);
+}
+
+float4 TerrainTargetHeightPixel(float4 position : SV_Position) : SV_Target0 {
+    float2 coordinate = float2(0.0, 0.0);
+    if (!FindTerrainTargetCoordinate(position.xy, coordinate)) {
+        discard;
+    }
+
+    const TerrainTargetTaps taps = MakeTerrainTargetTaps(coordinate);
+    const float top = lerp(LoadTerrainHeight(taps.first), LoadTerrainHeight(taps.first + int2(1, 0)), taps.fraction.x);
+    const float bottom = lerp(LoadTerrainHeight(taps.first + int2(0, 1)), LoadTerrainHeight(taps.first + int2(1, 1)),
+                              taps.fraction.x);
+    const float height = lerp(top, bottom, taps.fraction.y);
+    if (TerrainTarget.channels.x == TERRAIN_TARGET_HEIGHT_RED) {
+        return float4(height, 0.0, 0.0, 1.0);
+    }
+
+    // 넘는 높이를 그대로 내보내면 무한대가 되는 장치가 있다.
+    if (TerrainTarget.channels.x == TERRAIN_TARGET_HEIGHT_RED_HALF) {
+        return float4(min(height, TERRAIN_TARGET_HALF_MAX), 0.0, 0.0, 1.0);
+    }
+
+    const float whole = floor(height + 0.5);
+    const float high = floor(whole / 256.0);
+    return float4(high / 255.0, (whole - high * 256.0) / 255.0, 0.0, 1.0);
+}
+
+float ReadTerrainTargetWeight(Texture2D<float4> source, uint channel, TerrainTargetTaps taps) {
+    if (channel < TERRAIN_TARGET_CHANNEL_FIRST) {
+        return channel == TERRAIN_TARGET_CHANNEL_ONE ? 1.0 : 0.0;
+    }
+
+    const float4 top = BlendTerrainTexels(source.Load(int3(taps.first, 0)),
+                                          source.Load(int3(taps.first + int2(1, 0), 0)), taps.fraction.x);
+    const float4 bottom = BlendTerrainTexels(source.Load(int3(taps.first + int2(0, 1), 0)),
+                                             source.Load(int3(taps.first + int2(1, 1), 0)), taps.fraction.x);
+    const float4 weights = BlendTerrainTexels(top, bottom, taps.fraction.y);
+    const uint component = channel - TERRAIN_TARGET_CHANNEL_FIRST;
+    return component < 2u ? (component == 0u ? weights.r : weights.g) : (component == 2u ? weights.b : weights.a);
+}
+
+float4 TerrainTargetWeightPixel(float4 position : SV_Position) : SV_Target0 {
+    float2 coordinate = float2(0.0, 0.0);
+    if (!FindTerrainTargetCoordinate(position.xy, coordinate)) {
+        discard;
+    }
+
+    const TerrainTargetTaps taps = MakeTerrainTargetTaps(coordinate);
+    return float4(ReadTerrainTargetWeight(TerrainTargetSource0, TerrainTarget.channels.x, taps),
+                  ReadTerrainTargetWeight(TerrainTargetSource1, TerrainTarget.channels.y, taps),
+                  ReadTerrainTargetWeight(TerrainTargetSource2, TerrainTarget.channels.z, taps),
+                  ReadTerrainTargetWeight(TerrainTargetSource3, TerrainTarget.channels.w, taps));
+}

@@ -1,14 +1,16 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Base/Checked.h>
 #include <Core/Containers/BitArray.h>
+#include <Core/Containers/ContainerDetail.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
 
 namespace rocks {
 
-// 원소를 지워도 다른 원소의 index가 바뀌지 않는 배열이다(UE5.6 TSparseArray 대응). 지운 자리는
+// 원소를 지워도 다른 원소의 index가 바뀌지 않는 배열이다(UE5.8 TSparseArray 대응). 지운 자리는
 // free list에 들어가 다음 추가에 재사용되며, 사용 여부는 BitArray로 표시한다.
 // - index는 Compact·CompactStable 전까지 안정적이다. 원소 주소는 용량 확장(Add·Emplace·Reserve·
 //   Shrink)에서 바뀔 수 있다.
@@ -28,7 +30,7 @@ class SparseArray {
     static_assert(IsNothrowMoveConstructibleV<T>);
     static_assert(IsNothrowDestructibleV<T>);
 
-    static constexpr uint32 NoIndex = 0xffffffffu;
+    static constexpr uint32 NoIndex = NumericLimits<uint32>::Max();
 
     struct FreeLink {
         uint32 previous;
@@ -48,7 +50,7 @@ class SparseArray {
 
 public:
     static constexpr usize MaxSlots = 0xfffffffeu;
-    static constexpr usize NotFound = MaxSize;
+    static constexpr usize NotFound = IndexNone;
 
     explicit SparseArray(Allocator& allocator) noexcept
         : allocator_(&allocator), allocated_(allocator) {
@@ -134,11 +136,11 @@ public:
 
     template <typename... Args>
     Result<usize> TryEmplace(Args&&... args) noexcept {
-        static_assert(__is_nothrow_constructible(T, Args && ...));
+        static_assert(IsNothrowConstructibleV<T, Args&&...>);
         if (firstFree_ != NoIndex) {
             const usize index = firstFree_;
             Unlink(index);
-            ConstructAt<T>(&nodes_[index].value, Forward<Args>(args)...);
+            InitializeAt<T>(&nodes_[index].value, Forward<Args>(args)...);
             allocated_[index] = true;
             return Result<usize>::Success(index);
         }
@@ -146,16 +148,17 @@ public:
     }
 
     // 가장 낮은 빈 index에 생성한다(UE EmplaceAtLowestFreeIndex). 빈 자리가 없으면 끝에 붙인다.
-    // 매번 사용 표시 bit를 처음부터 찾으므로 O(MaxIndex()/64)다(UE의 검색 시작 hint는 없다).
+    // 매번 사용 표시 bit를 처음부터 한 bit씩 찾으므로(BitArray::Find) O(MaxIndex())다(UE의 검색
+    // 시작 hint는 없다).
     template <typename... Args>
     Result<usize> TryEmplaceAtLowestFreeIndex(Args&&... args) noexcept {
-        static_assert(__is_nothrow_constructible(T, Args && ...));
+        static_assert(IsNothrowConstructibleV<T, Args&&...>);
         if (freeCount_ == 0) {
             return EmplaceBeyond(maxIndex_, Forward<Args>(args)...);
         }
         const usize index = allocated_.Find(false);
         Unlink(index);
-        ConstructAt<T>(&nodes_[index].value, Forward<Args>(args)...);
+        InitializeAt<T>(&nodes_[index].value, Forward<Args>(args)...);
         allocated_[index] = true;
         return Result<usize>::Success(index);
     }
@@ -165,7 +168,7 @@ public:
     // 있으므로 순서에 의존하지 않는다). 실패하면 상태를 보존한다.
     template <typename... Args>
     Result<usize> TryEmplaceAt(usize index, Args&&... args) noexcept {
-        static_assert(__is_nothrow_constructible(T, Args && ...));
+        static_assert(IsNothrowConstructibleV<T, Args&&...>);
         if (index >= maxIndex_) {
             return EmplaceBeyond(index, Forward<Args>(args)...);
         }
@@ -173,7 +176,7 @@ public:
             return Result<usize>::Failure(ErrorCode::AlreadyExists);
         }
         Unlink(index);
-        ConstructAt<T>(&nodes_[index].value, Forward<Args>(args)...);
+        InitializeAt<T>(&nodes_[index].value, Forward<Args>(args)...);
         allocated_[index] = true;
         return Result<usize>::Success(index);
     }
@@ -187,7 +190,10 @@ public:
         if (!allocated_[index]) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
-        DestroyAt(&nodes_[index].value);
+        if constexpr (!IsTriviallyDestructibleV<T>) {
+            DestroyAt(&nodes_[index].value);
+        }
+
         allocated_[index] = false;
         PushFree(index);
         return Result<void>::Success();
@@ -240,6 +246,21 @@ public:
         return Result<void>::Success();
     }
 
+    // 마지막 사용 index 뒤의 빈 slot이 UE 5.8 축소 임계값을 넘을 때만 TryShrink로 회수한다. 살아
+    // 있는 index는 바뀌지 않는다(가운데 빈 칸은 그대로 — 당기려면 Compact). 삭제는 용량을
+    // 유지하므로 caller가 안전한 시점에 부른다. 오류: 재할당 실패는 allocator 오류이며 원소·index·
+    // 주소·용량을 보존한다. 실제로 줄면 원소 주소가 바뀐다.
+    Result<void> TryShrinkSlack() noexcept {
+        usize end = maxIndex_;
+        while (end != 0 && !allocated_[end - 1]) {
+            --end;
+        }
+
+        return detail::ShrinkCapacity(capacity_, end, sizeof(Node)) < capacity_
+                   ? TryShrink()
+                   : Result<void>::Success();
+    }
+
     // 끝 쪽 원소를 앞의 빈 자리로 옮겨 빈 slot을 없앤다(UE Compact). 순서는 보존하지 않으며 옮긴
     // 원소의 index가 바뀐다. 할당하지 않는다. 원소를 하나라도 옮겼으면 true다.
     bool Compact() noexcept {
@@ -251,8 +272,11 @@ public:
             do {
                 --last;
             } while (!allocated_[last]);
-            ConstructAt<T>(&nodes_[hole].value, Move(nodes_[last].value));
-            DestroyAt(&nodes_[last].value);
+            InitializeAt<T>(&nodes_[hole].value, Move(nodes_[last].value));
+            if constexpr (!IsTriviallyDestructibleV<T>) {
+                DestroyAt(&nodes_[last].value);
+            }
+
             allocated_[hole] = true;
             allocated_[last] = false;
             moved = true;
@@ -272,8 +296,11 @@ public:
                 continue;
             }
             if (read != write) {
-                ConstructAt<T>(&nodes_[write].value, Move(nodes_[read].value));
-                DestroyAt(&nodes_[read].value);
+                InitializeAt<T>(&nodes_[write].value, Move(nodes_[read].value));
+                if constexpr (!IsTriviallyDestructibleV<T>) {
+                    DestroyAt(&nodes_[read].value);
+                }
+
                 allocated_[write] = true;
                 allocated_[read] = false;
                 moved = true;
@@ -286,10 +313,8 @@ public:
 
     // 원소를 index 역순으로 소멸하고 용량은 유지한다. 모든 index가 무효가 된다.
     void Clear() noexcept {
-        for (usize index = maxIndex_; index != 0; --index) {
-            if (allocated_[index - 1]) {
-                DestroyAt(&nodes_[index - 1].value);
-            }
+        if constexpr (!IsTriviallyDestructibleV<T>) {
+            DestroyValues();
         }
         allocated_.Clear();
         maxIndex_ = 0;
@@ -407,7 +432,7 @@ private:
         }
         // 기존 저장소가 아직 유효할 때 먼저 생성하므로 인자가 기존 원소를 가리켜도 된다. 이후
         // 단계는 실패하지 않는다.
-        ConstructAt<T>(&target[index].value, Forward<Args>(args)...);
+        InitializeAt<T>(&target[index].value, Forward<Args>(args)...);
         if (replacement != nullptr) {
             AdoptStorage(replacement, capacity);
         }
@@ -453,7 +478,7 @@ private:
         // 활성 멤버(value·link)는 사용할 때 정한다.
         auto* nodes = static_cast<Node*>(allocation.Value());
         for (usize index = 0; index < capacity; ++index) {
-            ConstructAt<Node>(nodes + index);
+            InitializeAt<Node>(nodes + index);
         }
         return Result<Node*>::Success(nodes);
     }
@@ -468,8 +493,10 @@ private:
     void RelocateTo(Node* replacement) noexcept {
         for (usize index = 0; index < maxIndex_; ++index) {
             if (allocated_[index]) {
-                ConstructAt<T>(&replacement[index].value, Move(nodes_[index].value));
-                DestroyAt(&nodes_[index].value);
+                InitializeAt<T>(&replacement[index].value, Move(nodes_[index].value));
+                if constexpr (!IsTriviallyDestructibleV<T>) {
+                    DestroyAt(&nodes_[index].value);
+                }
             } else {
                 replacement[index].link = nodes_[index].link;
             }
@@ -538,15 +565,10 @@ private:
         return MaxSize / sizeof(Node) < MaxSlots ? MaxSize / sizeof(Node) : MaxSlots;
     }
 
-    // 기하급수적으로 늘리되 Limit()을 넘지 않는다. required <= Limit()은 caller가 보장한다.
+    // Array와 같은 성장 규칙으로 늘리되 Limit()을 넘지 않는다. required <= Limit()은 caller가
+    // 보장한다.
     usize GrowthCapacity(usize required) const noexcept {
-        const usize maximum = Limit();
-        if (capacity_ == 0) {
-            return maximum < 4 || required > 4 ? required : 4;
-        }
-        const usize growth = capacity_ / 2 + 1;
-        const usize candidate = growth > maximum - capacity_ ? maximum : capacity_ + growth;
-        return candidate < required ? required : candidate;
+        return detail::GrowthCapacityWithin(capacity_, required, Limit());
     }
 
     void CheckIndex(usize index) const noexcept {
@@ -555,14 +577,24 @@ private:
         }
     }
 
-    void Release() noexcept {
-        Clear();
-        FreeNodes(nodes_);
-        nodes_ = nullptr;
-        capacity_ = 0;
-        if (!allocated_.Trim()) {
-            platform::Fatal("SparseArray failed to release its allocation flags");
+    void DestroyValues() noexcept {
+        if constexpr (!IsTriviallyDestructibleV<T>) {
+            for (usize index = maxIndex_; index != 0; --index) {
+                if (allocated_[index - 1]) {
+                    DestroyAt(&nodes_[index - 1].value);
+                }
+            }
         }
+    }
+
+    void Release() noexcept {
+        if constexpr (!IsTriviallyDestructibleV<T>) {
+            DestroyValues();
+        }
+        FreeNodes(nodes_);
+        ForgetStorage();
+        // 반환 직전 bitmap을 0으로 덮지 않는다. nodes 다음 bitmap의 LIFO 반환 순서는 유지한다.
+        allocated_ = BitArray(*allocator_);
     }
 
     void ForgetStorage() noexcept {

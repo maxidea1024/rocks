@@ -1,0 +1,13 @@
+class A : SoundAsset { }
+struct S { }
+class B : S { }
+class C : ScriptableComponent { }
+class D : C { }
+interface I { }
+class E : ScriptableComponent, C { }
+class F : ScriptableComponent, I, I { }
+class G : I { }
+open class H : ScriptableComponent { }
+class J : H, I { }
+class K : Nope { }
+class L : Component { }

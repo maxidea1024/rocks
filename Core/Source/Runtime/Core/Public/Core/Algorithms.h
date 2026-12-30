@@ -2,11 +2,12 @@
 
 #include <Core/Containers/Span.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 
 namespace rocks::algo {
 
 // BinarySearch가 찾지 못한 결과다. LowerBound/UpperBound는 대신 삽입 위치 Size()를 반환한다.
-inline constexpr usize NotFound = MaxSize;
+inline constexpr usize NotFound = IndexNone;
 
 struct Less {
     template <typename A, typename B>
@@ -20,17 +21,23 @@ namespace detail {
 
 template <typename T>
 void Swap(T& left, T& right) noexcept {
-    T* leftAddress = __builtin_addressof(left);
-    T* rightAddress = __builtin_addressof(right);
+    T* leftAddress = platform::AddressOf(left);
+    T* rightAddress = platform::AddressOf(right);
     if (leftAddress == rightAddress) {
         return;
     }
 
     T temporary(Move(left));
-    DestroyAt(leftAddress);
-    ConstructAt<T>(leftAddress, Move(right));
-    DestroyAt(rightAddress);
-    ConstructAt<T>(rightAddress, Move(temporary));
+    if constexpr (!IsTriviallyDestructibleV<T>) {
+        DestroyAt(leftAddress);
+    }
+
+    InitializeAt<T>(leftAddress, Move(right));
+    if constexpr (!IsTriviallyDestructibleV<T>) {
+        DestroyAt(rightAddress);
+    }
+
+    InitializeAt<T>(rightAddress, Move(temporary));
 }
 
 template <typename T, typename Compare>
@@ -52,6 +59,49 @@ void SiftDown(Span<T> values, usize root, usize count, Compare& compare) noexcep
 
 } // namespace detail
 
+// 가장 큰 것(compare로 가장 뒤인 것)을 values[0]에 두는 이진 heap이다. compare의 규칙은 Sort와
+// 같다. 할당하지 않는다. 동등한 것의 순서는 보장하지 않는다.
+//
+// 사용 예:
+//   algo::MakeHeap(items.View(), byScore);
+//   while (!items.IsEmpty()) {
+//       algo::PopHeap(items.View(), byScore); // 가장 큰 것이 맨 뒤로 간다
+//       Use(items.Last());
+//       (void)items.TryPopBack();
+//   }
+template <typename T, typename Compare>
+void MakeHeap(Span<T> values, Compare&& compare) noexcept {
+    static_assert(noexcept(static_cast<bool>(compare(values[0], values[0]))),
+                  "Heap comparator must be noexcept");
+    const usize count = values.Size();
+    for (usize parent = count / 2; parent != 0; --parent) {
+        detail::SiftDown(values, parent - 1, count, compare);
+    }
+}
+
+// 가장 큰 것을 맨 뒤로 옮기고 나머지를 heap으로 둔다. 비어 있으면 아무것도 하지 않는다.
+template <typename T, typename Compare>
+void PopHeap(Span<T> values, Compare&& compare) noexcept {
+    if (values.Size() > 1) {
+        detail::Swap(values[0], values[values.Size() - 1]);
+        detail::SiftDown(values, 0, values.Size() - 1, compare);
+    }
+}
+
+// 맨 뒤에 더한 것 하나를 자기 자리로 올린다. 그 앞은 이미 heap이어야 한다.
+template <typename T, typename Compare>
+void PushHeap(Span<T> values, Compare&& compare) noexcept {
+    for (usize child = values.Size(); child > 1;) {
+        const usize parent = child / 2;
+        if (!static_cast<bool>(compare(values[parent - 1], values[child - 1]))) {
+            return;
+        }
+
+        detail::Swap(values[parent - 1], values[child - 1]);
+        child = parent;
+    }
+}
+
 // compare(a, b)는 a가 b보다 앞서는지 판단하는 noexcept 엄격 약순서여야 한다.
 // 추가 할당 없이 최악 O(n log n)으로 정렬한다. 동등 원소의 순서는 보장하지 않는다.
 // 원소의 주소는 유지되지만 이동·파괴·재생성되므로 원소의 논리적 정체성과 참조에 주의한다.
@@ -68,11 +118,8 @@ void Sort(Span<T> values, Compare&& compare) noexcept {
     static_assert(noexcept(static_cast<bool>(compare(values[0], values[0]))),
                   "Sort comparator must be noexcept");
 
-    const usize count = values.Size();
-    for (usize parent = count / 2; parent != 0; --parent) {
-        detail::SiftDown(values, parent - 1, count, compare);
-    }
-    for (usize end = count; end > 1; --end) {
+    MakeHeap(values, compare);
+    for (usize end = values.Size(); end > 1; --end) {
         detail::Swap(values[0], values[end - 1]);
         detail::SiftDown(values, 0, end - 1, compare);
     }

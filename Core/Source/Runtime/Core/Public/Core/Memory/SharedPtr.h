@@ -1,8 +1,11 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Move.h>
 #include <Platform/Fatal.h>
+#include <Base/Compiler.h>
+#include <Platform/Atomics.h>
 
 namespace rocks {
 
@@ -22,9 +25,11 @@ namespace detail {
 
 // SharedPtr/WeakPtr가 공유하는 제어 블록이다. TryMake는 객체 저장소와 같은 할당에, TryAdopt는
 // deleter와 같은 할당에 둔다. destroyObject는 제어 블록을 받아 객체(와 deleter)를 정리한다.
+// TryMake의 T가 trivially destructible이면 할 일이 없으므로 nullptr이다(TryAdopt는 deleter를
+// 불러야 하므로 늘 설정한다).
 // - strong: 살아 있는 SharedPtr 수. 0이 되면 객체를 소멸한다.
 // - weak: 살아 있는 WeakPtr 수 + (strong > 0이면 1). 0이 되면 할당 전체를 allocator에 반환한다.
-// 계수는 compiler 원자 builtin으로 갱신한다. 일반 증가는 relaxed, WeakPtr::Lock의 조건부
+// 계수는 Platform/Atomics.h 원자 연산으로 갱신한다. 일반 증가는 relaxed, WeakPtr::Lock의 조건부
 // 증가(CAS)와 감소는 acq_rel이며 마지막 감소가 이전 사용자의 모든 쓰기를 관찰한 뒤 소멸·반환을
 // 수행한다. 계수는 64-bit라 실사용에서 넘치지 않는다.
 struct SharedControlBlock {
@@ -35,20 +40,21 @@ struct SharedControlBlock {
     void (*destroyObject)(SharedControlBlock* control) noexcept;
 
     void AddStrong() noexcept {
-        __atomic_fetch_add(&strong, 1, __ATOMIC_RELAXED);
+        platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&strong, 1);
     }
 
     void AddWeak() noexcept {
-        __atomic_fetch_add(&weak, 1, __ATOMIC_RELAXED);
+        platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&weak, 1);
     }
 
     // strong이 0이 아닐 때만 1 증가시킨다. WeakPtr::Lock이 이미 소멸 중인 객체를 되살리지 않게
     // 한다.
     bool TryAddStrong() noexcept {
-        uint64 expected = __atomic_load_n(&strong, __ATOMIC_RELAXED);
+        uint64 expected = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&strong);
         while (expected != 0) {
-            if (__atomic_compare_exchange_n(&strong, &expected, expected + 1, true,
-                                            __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+            if (platform::AtomicCompareExchangeWeak<platform::MemoryOrder::AcquireRelease,
+                                                    platform::MemoryOrder::Relaxed>(
+                    &strong, expected, expected + 1)) {
                 return true;
             }
         }
@@ -56,16 +62,19 @@ struct SharedControlBlock {
     }
 
     void ReleaseStrong() noexcept {
-        if (__atomic_fetch_sub(&strong, 1, __ATOMIC_ACQ_REL) == 1) {
+        if (platform::AtomicFetchSub<platform::MemoryOrder::AcquireRelease>(&strong, 1) == 1) {
             // 객체 소멸자가 같은 객체의 WeakPtr를 해제해도 strong 그룹의 weak 토큰이 남아 있어
             // 저장소는 아직 유효하다. 소멸이 끝난 뒤 그 토큰을 반환한다.
-            destroyObject(this);
+            if (destroyObject != nullptr) {
+                destroyObject(this);
+            }
+
             ReleaseWeak();
         }
     }
 
     void ReleaseWeak() noexcept {
-        if (__atomic_fetch_sub(&weak, 1, __ATOMIC_ACQ_REL) == 1) {
+        if (platform::AtomicFetchSub<platform::MemoryOrder::AcquireRelease>(&weak, 1) == 1) {
             Allocator* owner = allocator;
             if (!owner->Deallocate(this)) {
                 platform::Fatal("SharedPtr storage deallocation failed");
@@ -74,7 +83,7 @@ struct SharedControlBlock {
     }
 
     uint64 StrongCount() const noexcept {
-        return __atomic_load_n(&strong, __ATOMIC_ACQUIRE);
+        return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&strong);
     }
 };
 
@@ -84,7 +93,9 @@ struct SharedStorage {
     alignas(T) unsigned char object[sizeof(T)];
 
     static void Destroy(SharedControlBlock* control) noexcept {
-        DestroyAt(static_cast<T*>(control->object));
+        if constexpr (!IsTriviallyDestructibleV<T>) {
+            DestroyAt(static_cast<T*>(control->object));
+        }
     }
 };
 
@@ -153,11 +164,13 @@ template <typename T, typename Deleter>
 void SharedAdoptedStorage<T, Deleter>::Destroy(SharedControlBlock* control) noexcept {
     auto* storage = static_cast<SharedAdoptedStorage*>(control);
     T* object = static_cast<T*>(control->object);
-    if constexpr (__is_base_of(SharedFromThisAnchor, T)) {
+    if constexpr (IsBaseOfV<SharedFromThisAnchor, T>) {
         object->DetachSharedControl(control);
     }
     storage->deleter(object);
-    DestroyAt(&storage->deleter);
+    if constexpr (!IsTriviallyDestructibleV<Deleter>) {
+        DestroyAt(&storage->deleter);
+    }
 }
 
 } // namespace detail
@@ -175,7 +188,8 @@ void SharedAdoptedStorage<T, Deleter>::Destroy(SharedControlBlock* control) noex
 // - 서로 다른 SharedPtr/WeakPtr 인스턴스는 같은 객체를 가리켜도 여러 스레드에서 동시에 복사·
 //   소멸·Lock할 수 있다. 같은 인스턴스를 동시에 변경하는 것과 객체 자체의 동기화는 호출자 책임이다.
 // - 마지막 SharedPtr를 놓는 스레드에서 객체 소멸자가 실행된다. 강한 순환 참조는 회수되지 않으므로
-//   역참조에는 WeakPtr를 쓴다. GC 객체 참조(RootRef/WeakRef)가 아니며 Object 시스템에 쓰지 않는다.
+//   역참조에는 WeakPtr를 쓴다. GC 객체 참조(RootRef/WeakObjectRef)가 아니며 Object 시스템에 쓰지
+//   않는다.
 // - 파생 → 기반 변환은 원래 타입의 소멸 함수를 유지하므로 기반 타입에 가상 소멸자가 없어도 된다.
 // - 빈 포인터 역참조는 Fatal이다. UseCount는 진단용 순간 값이며 동기화 판단에 쓰지 않는다.
 template <typename T>
@@ -190,7 +204,7 @@ public:
     // 않는다.
     template <typename... Args>
     static Result<SharedPtr> TryMake(Allocator& allocator, Args&&... args) noexcept {
-        static_assert(__is_nothrow_constructible(T, Args && ...),
+        static_assert(IsNothrowConstructibleV<T, Args&&...>,
                       "SharedPtr::TryMake requires a noexcept constructor");
         using Storage = detail::SharedStorage<T>;
         auto memory = allocator.Allocate(sizeof(Storage), alignof(Storage));
@@ -199,11 +213,12 @@ public:
         }
         // 저장소 객체의 수명을 먼저 시작한 뒤 그 안에 T를 생성한다. 제어 블록은 첫 멤버라 할당
         // 주소와 같으며, 마지막 ReleaseWeak가 그 주소로 저장소를 반환한다.
-        static_assert(__builtin_offsetof(Storage, control) == 0);
-        Storage* storage = ConstructAt<Storage>(memory.Value());
-        T* object = ConstructAt<T>(storage->object, Forward<Args>(args)...);
-        storage->control = detail::SharedControlBlock{1, 1, &allocator, object, &Storage::Destroy};
-        if constexpr (__is_base_of(detail::SharedFromThisAnchor, T)) {
+        static_assert(ROCKS_OFFSET_OF(Storage, control) == 0);
+        Storage* storage = InitializeAt<Storage>(memory.Value());
+        T* object = InitializeAt<T>(storage->object, Forward<Args>(args)...);
+        storage->control = detail::SharedControlBlock{
+            1, 1, &allocator, object, IsTriviallyDestructibleV<T> ? nullptr : &Storage::Destroy};
+        if constexpr (IsBaseOfV<detail::SharedFromThisAnchor, T>) {
             object->AttachSharedControl(&storage->control);
         }
         return Result<SharedPtr>::Success(SharedPtr(object, &storage->control));
@@ -225,7 +240,7 @@ public:
         if (object == nullptr) {
             return Result<SharedPtr>::Success(SharedPtr());
         }
-        if constexpr (__is_pointer(Deleter)) {
+        if constexpr (IsPointerV<Deleter>) {
             if (deleter == nullptr) {
                 platform::Fatal("SharedPtr adopted an object with a null deleter");
             }
@@ -235,7 +250,7 @@ public:
         if (!memory) {
             return Result<SharedPtr>::Failure(memory.Error());
         }
-        Storage* storage = ConstructAt<Storage>(memory.Value(), Move(deleter));
+        Storage* storage = InitializeAt<Storage>(memory.Value(), Move(deleter));
         detail::SharedControlBlock* control = storage;
         if (static_cast<void*>(control) != memory.Value()) {
             platform::Fatal("SharedPtr adopted control block is not at the allocation start");
@@ -245,7 +260,7 @@ public:
         control->allocator = &allocator;
         control->object = object;
         control->destroyObject = &Storage::Destroy;
-        if constexpr (__is_base_of(detail::SharedFromThisAnchor, T)) {
+        if constexpr (IsBaseOfV<detail::SharedFromThisAnchor, T>) {
             object->AttachSharedControl(control);
         }
         return Result<SharedPtr>::Success(SharedPtr(object, control));
@@ -274,7 +289,7 @@ public:
     }
 
     template <typename U>
-        requires(!IsSameV<U, T> && __is_convertible_to(U*, T*))
+        requires(!IsSameV<U, T> && IsConvertibleV<U*, T*>)
     SharedPtr(const SharedPtr<U>& other) noexcept
         : object_(other.object_), control_(other.control_) {
         if (control_ != nullptr) {
@@ -283,7 +298,7 @@ public:
     }
 
     template <typename U>
-        requires(!IsSameV<U, T> && __is_convertible_to(U*, T*))
+        requires(!IsSameV<U, T> && IsConvertibleV<U*, T*>)
     SharedPtr(SharedPtr<U>&& other) noexcept : object_(other.object_), control_(other.control_) {
         other.Clear();
     }
@@ -399,7 +414,7 @@ public:
     constexpr WeakPtr() noexcept = default;
 
     template <typename U>
-        requires(IsSameV<U, T> || __is_convertible_to(U*, T*))
+        requires(IsSameV<U, T> || IsConvertibleV<U*, T*>)
     WeakPtr(const SharedPtr<U>& shared) noexcept
         : object_(shared.object_), control_(shared.control_) {
         if (control_ != nullptr) {
@@ -408,7 +423,7 @@ public:
     }
 
     template <typename U>
-        requires(IsSameV<U, T> || __is_convertible_to(U*, T*))
+        requires(IsSameV<U, T> || IsConvertibleV<U*, T*>)
     WeakPtr(const SharedRef<U>& shared) noexcept : WeakPtr(shared.AsSharedPtr()) {
     }
 
@@ -518,7 +533,7 @@ public:
 
     // 빈 SharedPtr는 InvalidArgument다.
     template <typename U>
-        requires(IsSameV<U, T> || __is_convertible_to(U*, T*))
+        requires(IsSameV<U, T> || IsConvertibleV<U*, T*>)
     static Result<SharedRef> TryFrom(const SharedPtr<U>& pointer) noexcept {
         if (!pointer) {
             return Result<SharedRef>::Failure(ErrorCode::InvalidArgument);
@@ -534,7 +549,7 @@ public:
     }
 
     template <typename U>
-        requires(!IsSameV<U, T> && __is_convertible_to(U*, T*))
+        requires(!IsSameV<U, T> && IsConvertibleV<U*, T*>)
     SharedRef(const SharedRef<U>& other) noexcept : pointer_(other.AsSharedPtr()) {
     }
 
@@ -574,7 +589,7 @@ public:
 
     // 기반 타입 SharedPtr로의 변환이다(SharedPtr<Base> p = SharedRef<Derived>).
     template <typename U>
-        requires(!IsSameV<U, T> && __is_convertible_to(T*, U*))
+        requires(!IsSameV<U, T> && IsConvertibleV<T*, U*>)
     operator SharedPtr<U>() const noexcept {
         return SharedPtr<U>(pointer_);
     }

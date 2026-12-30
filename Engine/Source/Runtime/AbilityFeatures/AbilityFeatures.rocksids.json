@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureAbilityEntry::actorClass",
+      "id": "346498b946914d4fb3dd870ea56f1094",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureAbilityEntry::kits",
+      "id": "7635137a3d6c457db3e51e4cb07b5343",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureActionAddAbilities::abilities",
+      "id": "c983bdc790464e7cab678a94d2b9eb02",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameFeatureActionAddAttributeDefaults::defaults",
+      "id": "ef40463d5f9e476bbf8a1e02e9d582d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureAbilityEntry",
+      "id": "45951d3f74ae4901b4192bf110cff2dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureActionAddAbilities",
+      "id": "780cb71d007a4d8291aa89ed2ab9205f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameFeatureActionAddAttributeDefaults",
+      "id": "e3f5a307a6c14644815d43a534aa5bd8",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

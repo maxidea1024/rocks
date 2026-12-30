@@ -1,0 +1,74 @@
+// Renderer RS5f2b self-test material (Docs/Design/Renderer 28.7.2): Unlit, opaque, one-sided, emissive = DBufferTexture(A).rgb (default coordinates).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-05f2-00b1-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-05f2-00b1-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-05f2-00b1-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f2-00b1-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f2-00b1-000000000003",
+            "type": "Material.DecalBufferTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "DecalBufferTextureProperties",
+              "value": {
+                "dBufferTextureId": "A"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-05f2-00b1-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b1-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b1-000000000003",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b1-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

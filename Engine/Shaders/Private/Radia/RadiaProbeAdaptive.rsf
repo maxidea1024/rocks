@@ -1,0 +1,83 @@
+// 이웃 probe로 나타낼 수 없는 표면에 probe를 더 놓는다(엔진 셰이더 타입 RadiaProbeAdaptiveCompute — Docs/Design/Renderer
+// 37.5m절 4, UE LumenScreenProbeGather.usf ScreenProbeAdaptivePlacementMarkCS·…SpawnCS). thread 하나가 타일 하나다. 자리와
+// 번호만 정하고, 위치와 법선은 RadiaProbePlace(RADIA_PROBE_EXTRA 1)가 적는다.
+#include "/Engine/Private/Radia/RadiaProbeInterpolation.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSurface.rsh"
+
+#define RADIA_PROBE_CANDIDATES 16u
+
+// 타일을 4 × 4로 나눈 자리를 성긴 것부터 고른다. 앞의 넷이 2 × 2다.
+uint2 RadiaProbeCandidate(uint order) {
+    return uint2(((order & 1u) << 1u) | ((order >> 2u) & 1u), (order & 2u) | ((order >> 3u) & 1u));
+}
+
+[numthreads(8, 8, 1)]
+void RadiaProbeAdaptiveCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint2 tile = threadId.xy;
+    if (all(tile < RadiaProbeRoot.probeGrid.xy)) {
+        const uint side = RadiaProbeRoot.probeGrid.w;
+        const uint spacing = max(side / RadiaProbeCandidatesPerAxis, 1u);
+        const uint2 jitter = RadiaProbeRoot.probeTrace.yz % spacing;
+        uint2 placedPixels[RadiaProbeMaxExtraPerTile];
+        float4 placedProbes[RadiaProbeMaxExtraPerTile];
+        uint clearIndex = 0u;
+        [unroll]
+        for (clearIndex = 0u; clearIndex < RadiaProbeMaxExtraPerTile; ++clearIndex) {
+            placedPixels[clearIndex] = uint2(0u, 0u);
+            placedProbes[clearIndex] = float4(0.0, 0.0, 0.0, -1.0);
+        }
+
+        uint count = 0u;
+        [loop]
+        for (uint order = 0u; order < RADIA_PROBE_CANDIDATES; ++order) {
+            const uint2 pixel = tile * side + RadiaProbeCandidate(order) * spacing + jitter;
+            if (count < RadiaProbeMaxExtraPerTile && all(pixel < uint2(renderSize))) {
+                const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
+                if (surface.valid) {
+                    const RadiaProbeCorners corners = LocateRadiaProbeCorners(float2(pixel));
+                    float weight = 0.0;
+                    [unroll]
+                    for (uint corner = 0u; corner < 4u; ++corner) {
+                        const float4 probe =
+                            radiaProbePosition.Load(int3(int2(RadiaProbeCornerTile(corners, corner)), 0));
+                        weight += corners.weights[corner] *
+                                  RadiaProbePlaneWeight(probe, surface.position, surface.normal, surface.depth,
+                                                        RadiaProbePlaneScale);
+                    }
+
+                    // 빈 자리는 깊이가 음수라 무게가 0이다.
+                    [unroll]
+                    for (uint earlier = 0u; earlier < RadiaProbeMaxExtraPerTile; ++earlier) {
+                        weight += RadiaProbeExtraWeight(float2(placedPixels[earlier]) - float2(pixel)) *
+                                  RadiaProbePlaneWeight(placedProbes[earlier], surface.position, surface.normal,
+                                                        surface.depth, RadiaProbePlaneScale);
+                    }
+
+                    if (weight < RadiaProbeMinWeight) {
+                        placedPixels[count] = pixel;
+                        placedProbes[count] = float4(surface.position, surface.depth);
+                        ++count;
+                    }
+                }
+            }
+        }
+
+        uint header = 0u;
+        if (count > 0u) {
+            uint first = 0u;
+            radiaProbeCountsTarget.InterlockedAdd(0u, count, first);
+            const uint limit = RadiaProbeRoot.probeControl.x;
+            const uint kept = min(count, limit - min(first, limit));
+            [loop]
+            for (uint index = 0u; index < kept; ++index) {
+                radiaProbePixelsTarget.Store((first + index) * 4u, PackRadiaProbePair(placedPixels[index]));
+            }
+
+            if (kept > 0u) {
+                header = (kept << RadiaProbeHeaderCountShift) | first;
+            }
+        }
+
+        radiaProbeHeadersTarget.Store(RadiaProbeIndex(tile) * 4u, header);
+    }
+}

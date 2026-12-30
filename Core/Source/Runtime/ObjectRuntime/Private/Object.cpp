@@ -18,6 +18,34 @@ Result<TypeLease> Object::TryGetType() const noexcept {
     return registry_->AcquireTypeSelf(handle_, this);
 }
 
+Result<void> Object::NotifySelf(Guid id) noexcept {
+    // 생성자 안(registry_는 생성자 반환 뒤에 놓인다)과 Registry 밖 인스턴스는 통지하지
+    // 않는다(CN-D9).
+    if (!registry_) {
+        return Result<void>::Success();
+    }
+
+    return registry_->NotifySelf(handle_, this, id);
+}
+
+Result<void> Object::CheckNotifyAccess() const noexcept {
+    if (!registry_) {
+        return Result<void>::Success();
+    }
+
+    return registry_->CheckSelfAccess();
+}
+
+void Object::MarkNetSelf(Guid id) noexcept {
+    if (registry_) {
+        registry_->MarkNetWritten(handle_, id);
+    }
+}
+
+Allocator* Object::ValueAllocator() const noexcept {
+    return registry_ ? &registry_->ObjectAllocator() : nullptr;
+}
+
 Result<ObjectLifecycle> Object::InspectLifecycle() const noexcept {
     if (!registry_) {
         return Result<ObjectLifecycle>::Failure(ErrorCode::StaleHandle);
@@ -62,6 +90,24 @@ namespace {
         platform::Fatal("Object::GetType failed: ShuttingDown");
     case ErrorCode::TypeMismatch:
         platform::Fatal("Object::GetType failed: TypeMismatch");
+    case ErrorCode::AuthenticationFailed:
+        platform::Fatal("Object::GetType failed: AuthenticationFailed");
+    case ErrorCode::CycleDetected:
+        platform::Fatal("Object::GetType failed: CycleDetected");
+    case ErrorCode::UnsupportedCapability:
+        platform::Fatal("Object::GetType failed: UnsupportedCapability");
+    case ErrorCode::AlreadyRegistered:
+        platform::Fatal("Object::GetType failed: AlreadyRegistered");
+    case ErrorCode::ScopeClosed:
+        platform::Fatal("Object::GetType failed: ScopeClosed");
+    case ErrorCode::NotReady:
+        platform::Fatal("Object::GetType failed: NotReady");
+    case ErrorCode::IoError:
+        platform::Fatal("Object::GetType failed: IoError");
+    case ErrorCode::CorruptData:
+        platform::Fatal("Object::GetType failed: CorruptData");
+    case ErrorCode::PermissionDenied:
+        platform::Fatal("Object::GetType failed: PermissionDenied");
     case ErrorCode::None:
         platform::Fatal("Object::GetType failed: unexpected success code");
     }
@@ -103,6 +149,24 @@ namespace {
         platform::Fatal("Object::IsDestroyRequested failed: ShuttingDown");
     case ErrorCode::TypeMismatch:
         platform::Fatal("Object::IsDestroyRequested failed: TypeMismatch");
+    case ErrorCode::AuthenticationFailed:
+        platform::Fatal("Object::IsDestroyRequested failed: AuthenticationFailed");
+    case ErrorCode::CycleDetected:
+        platform::Fatal("Object::IsDestroyRequested failed: CycleDetected");
+    case ErrorCode::UnsupportedCapability:
+        platform::Fatal("Object::IsDestroyRequested failed: UnsupportedCapability");
+    case ErrorCode::AlreadyRegistered:
+        platform::Fatal("Object::IsDestroyRequested failed: AlreadyRegistered");
+    case ErrorCode::ScopeClosed:
+        platform::Fatal("Object::IsDestroyRequested failed: ScopeClosed");
+    case ErrorCode::NotReady:
+        platform::Fatal("Object::IsDestroyRequested failed: NotReady");
+    case ErrorCode::IoError:
+        platform::Fatal("Object::IsDestroyRequested failed: IoError");
+    case ErrorCode::CorruptData:
+        platform::Fatal("Object::IsDestroyRequested failed: CorruptData");
+    case ErrorCode::PermissionDenied:
+        platform::Fatal("Object::IsDestroyRequested failed: PermissionDenied");
     case ErrorCode::None:
         platform::Fatal("Object::IsDestroyRequested failed: unexpected success code");
     }

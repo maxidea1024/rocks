@@ -1,0 +1,343 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::artifacts",
+      "id": "3043297f7fc74254bc8d574a67881f12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::bytesWritten",
+      "id": "8a7c11bb317d4b9db11f271095117f6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::cooked",
+      "id": "4cda656498574120b7340d05e5510e71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::diagnostics",
+      "id": "fd2ec2e0537b4b43ae0932e549d8dadd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::engineVersion",
+      "id": "da52f73fe9b94bec953a98ae05ad9917",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::partial",
+      "id": "8ea72abc4430480ea9b910b445e0940e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::profile",
+      "id": "b8bf416353084931a389ef3e841d0fc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::published",
+      "id": "9cc9078c8b9849bb90fea1f7a5a6e5ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::reused",
+      "id": "4c693ab493c743eb8231eb340d0b8f0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::stageStats",
+      "id": "bc6091b6bb8a4a7f89546216d3a49618",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::targets",
+      "id": "35afb71b07bc4302bc1687fee6cf91be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReport::toolBuildId",
+      "id": "87366d1789ee4f64a1e9470f04ca9f8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportArtifact::bytes",
+      "id": "366d51e49e0846c4a0761f8dc0a8e532",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportArtifact::format",
+      "id": "7e178ad3232a464e8ae269964167d7a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportArtifact::hash",
+      "id": "d4b6b95b0d5749b6a1a2aaff07cecc14",
+      "aliases": [
+        "rocks::CookReportArtifact::sha256"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportArtifact::kind",
+      "id": "286e784688b841f8937f2d45b24c6710",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportArtifact::name",
+      "id": "b56fa92fe2934122bb88eab9368336dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportArtifact::reused",
+      "id": "ac405ac5ef39445793c0efa78e6b8aaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportDiagnostic::asset",
+      "id": "b9eb711b09e3428589ee33d679bcffc1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportDiagnostic::code",
+      "id": "fd58bf78bf354dc480459f6e64922096",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportDiagnostic::error",
+      "id": "3290c12492884823aed5ead04d73d21e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportDiagnostic::level",
+      "id": "6deee4ab64834b20ad8b02dd6d705e40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportDiagnostic::related",
+      "id": "f3e188a50c8b4da1b436a2352c9c8ae0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportDiagnostic::setting",
+      "id": "c51384d63c5248c69f6e59b06a4f45f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportStat::name",
+      "id": "7ad594f42ee148aaac06edc9f1d29c72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportStat::stage",
+      "id": "fae1c564b05d42e9a963e78236072fc3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookReportStat::value",
+      "id": "91e60355449147279da4f72148744c8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookSettings::alwaysCook",
+      "id": "e1efd776e8a7454e9f2333f721a7ca73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookSettings::cookDevelopmentShaders",
+      "id": "cc71b9127b1f42ed9e5155ddbc067b7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookSettings::cookSoftReferences",
+      "id": "a38c28420e3945d9af736d4b0a678994",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookSettings::cultures",
+      "id": "53a53321afd149909a7abb65a417a90d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookSettings::neverCook",
+      "id": "069b81a97fee4faf938adc93043d40ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookSettings::primaryAssets",
+      "id": "80b7c6001e1048afa86d257ea8d68098",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CookSettings::renderPaths",
+      "id": "7e919daaf3294cc0927df6249b29e50a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineContentSettings::requiredAssets",
+      "id": "daa4a91258124d0284c64290adeb9aad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineRequiredAsset::id",
+      "id": "8d90d16bedd84ee48af40d23475d096c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineRequiredAsset::path",
+      "id": "90c3937ed9bc4f37b8fd242412a372bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineRequiredAsset::type",
+      "id": "e3d4d44d0d704e089a0e530463141281",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimaryAssetRule::directories",
+      "id": "b24b16575b644b7ba6420116e30eb00e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimaryAssetRule::type",
+      "id": "347c3857adab415f8a29895386882dba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CookReport",
+      "id": "abecd2f3bc844639b5139d9c2fe3a9ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CookReportArtifact",
+      "id": "680951dc4f4e419297e37a6a2197f2a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CookReportDiagnostic",
+      "id": "62beb24a79864c1d988e6ccd52903892",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CookReportStat",
+      "id": "7960f126a124478b92708b15c7be5007",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CookSettings",
+      "id": "557d44693c7a4d7aa89d5a8e68e738b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EngineContentSettings",
+      "id": "5382a225c35248769fec94c70bfe4d71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EngineRequiredAsset",
+      "id": "d7296ae9eb2346efaaf146032b99e9be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrimaryAssetRule",
+      "id": "44d6828121f54c21aff9592ec83fc4cf",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

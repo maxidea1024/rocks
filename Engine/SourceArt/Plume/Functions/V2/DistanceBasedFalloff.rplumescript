@@ -1,0 +1,483 @@
+// DistanceBasedFalloff: Add Velocity library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.16-AddVelocity.ko.md PU4f2c2).
+// Asset id a925e984-587a-490c-a81c-5666fa8a5d05.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "b5a12845-da0e-4499-b8d1-674937acce09",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "category": "Utility",
+      "description": "Returns a falloff from the distance between two positions over a range, optionally inverted and scaled, with the normalized distances, the direction between the positions and whether they are within the range.",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "c284498b-bdd2-4697-89d9-c6db1d31f5be",
+    "graphs": [
+      {
+        "id": "c284498b-bdd2-4697-89d9-c6db1d31f5be",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "1c8d4747-4c10-4090-a143-1d525e908f01",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Start Position",
+                "type": "position",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "dfa4b171-0003-45c6-8951-25e108ddf663",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "End Position",
+                "type": "position",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "314afb62-02e5-477d-9112-7652d076f7a8",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Distance",
+                "type": "float",
+                "defaultValue": "AADIQg==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "3c72fa2c-f9f3-4bac-8bdd-40c2c4172c42",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InvertFalloff",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "ea519f19-ff27-4528-8e30-785aeb56d88a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Falloff Scale",
+                "type": "float",
+                "defaultValue": "AACAPw==",
+                "callSortPriority": 6,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "4d180908-3dda-48e5-972a-8eae20bb3ba0",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Fallback Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 7,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "574b10e5-5cec-47e7-97df-42b334a421fc",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "NormalizeDistanceRange",
+                "script": "4c122f1b-2e70-4ca5-84a5-0686ec6f2476",
+                "scriptVersion": "f105a862-909a-4c24-9c05-77947959b214",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Start Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "End Position",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Distance",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Fallback Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Normalized Range",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Inverse Normalized Range",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalized Vector Between Positions",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Within Range",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "d05aa685-a925-4d12-ac1f-ded78f6b76d1",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Falloff",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "515318c0-b0c7-4b69-a573-b356b087d7cb",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 850.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "e927535e-f08f-4ba2-9a9a-d4bf4fdf67ca",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Falloff",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalized Falloff",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalized Vector Between Positions",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalized Distance",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalized Distance Inverted",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Position Is Within Range",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 1100.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "1c8d4747-4c10-4090-a143-1d525e908f01",
+              "Output"
+            ],
+            "to": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "Start Position"
+            ]
+          },
+          {
+            "from": [
+              "dfa4b171-0003-45c6-8951-25e108ddf663",
+              "Output"
+            ],
+            "to": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "End Position"
+            ]
+          },
+          {
+            "from": [
+              "314afb62-02e5-477d-9112-7652d076f7a8",
+              "Output"
+            ],
+            "to": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "Distance"
+            ]
+          },
+          {
+            "from": [
+              "4d180908-3dda-48e5-972a-8eae20bb3ba0",
+              "Output"
+            ],
+            "to": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "Fallback Vector"
+            ]
+          },
+          {
+            "from": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "Inverse Normalized Range"
+            ],
+            "to": [
+              "d05aa685-a925-4d12-ac1f-ded78f6b76d1",
+              "Falloff if True"
+            ]
+          },
+          {
+            "from": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "Normalized Range"
+            ],
+            "to": [
+              "d05aa685-a925-4d12-ac1f-ded78f6b76d1",
+              "Falloff if False"
+            ]
+          },
+          {
+            "from": [
+              "3c72fa2c-f9f3-4bac-8bdd-40c2c4172c42",
+              "Output"
+            ],
+            "to": [
+              "d05aa685-a925-4d12-ac1f-ded78f6b76d1",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "d05aa685-a925-4d12-ac1f-ded78f6b76d1",
+              "Falloff"
+            ],
+            "to": [
+              "515318c0-b0c7-4b69-a573-b356b087d7cb",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "ea519f19-ff27-4528-8e30-785aeb56d88a",
+              "Output"
+            ],
+            "to": [
+              "515318c0-b0c7-4b69-a573-b356b087d7cb",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "515318c0-b0c7-4b69-a573-b356b087d7cb",
+              "Result"
+            ],
+            "to": [
+              "e927535e-f08f-4ba2-9a9a-d4bf4fdf67ca",
+              "Falloff"
+            ]
+          },
+          {
+            "from": [
+              "d05aa685-a925-4d12-ac1f-ded78f6b76d1",
+              "Falloff"
+            ],
+            "to": [
+              "e927535e-f08f-4ba2-9a9a-d4bf4fdf67ca",
+              "Normalized Falloff"
+            ]
+          },
+          {
+            "from": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "Normalized Vector Between Positions"
+            ],
+            "to": [
+              "e927535e-f08f-4ba2-9a9a-d4bf4fdf67ca",
+              "Normalized Vector Between Positions"
+            ]
+          },
+          {
+            "from": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "Normalized Range"
+            ],
+            "to": [
+              "e927535e-f08f-4ba2-9a9a-d4bf4fdf67ca",
+              "Normalized Distance"
+            ]
+          },
+          {
+            "from": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "Inverse Normalized Range"
+            ],
+            "to": [
+              "e927535e-f08f-4ba2-9a9a-d4bf4fdf67ca",
+              "Normalized Distance Inverted"
+            ]
+          },
+          {
+            "from": [
+              "574b10e5-5cec-47e7-97df-42b334a421fc",
+              "Within Range"
+            ],
+            "to": [
+              "e927535e-f08f-4ba2-9a9a-d4bf4fdf67ca",
+              "Position Is Within Range"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

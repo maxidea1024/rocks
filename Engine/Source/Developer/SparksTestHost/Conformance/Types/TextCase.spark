@@ -1,0 +1,20 @@
+fn Valid(title: Text, maybe: Text?): Text {
+    let upper: Text = title.ToUpper();
+    let lower: Text = upper.ToLower();
+    let direct: Text = Loc("Case.Title", "Title").ToUpper();
+    let inner: Text = Loc("Case.Line", "<{Inner}>", Inner: title.ToUpper());
+    let safe: Text? = maybe?.ToUpper();
+    _ = lower; _ = direct; _ = inner; _ = safe;
+    if (let some = maybe) {
+        return some.ToLower();
+    }
+
+    return upper;
+}
+
+fn Errors(title: Text, maybe: Text?, name: string) {
+    _ = maybe.ToUpper();
+    _ = title.ToUpper(1);
+    _ = name.ToUpper();
+    _ = title.ToUpperAscii();
+}

@@ -1,10 +1,12 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <Platform/Fatal.h>
 
 #include <float.h>
 #include <math.h>
+#include <Platform/Memory.h>
 
 namespace rocks::platform {
 
@@ -20,61 +22,81 @@ namespace rocks::platform {
 // - 근사 함수(*Estimate)는 정확한 함수와 이름으로 구분한다. 근사 오차는 CPU마다 다를 수 있다.
 // - fast-math나 finite-math-only 설정을 전제하지 않는다. 분류 함수는 bit 표현을 직접 검사한다.
 struct GenericPlatformMath {
+    // ---- IEEE 특수 값(float·double) ----
+    template <class T>
+    static constexpr T QuietNaN() noexcept {
+        static_assert(IsSameV<T, float> || IsSameV<T, double>, "QuietNaN<float|double>");
+        if constexpr (IsSameV<T, float>) {
+            return __builtin_nanf("");
+        } else {
+            return __builtin_nan("");
+        }
+    }
+
+    template <class T>
+    static constexpr T Infinity() noexcept {
+        static_assert(IsSameV<T, float> || IsSameV<T, double>, "Infinity<float|double>");
+        if constexpr (IsSameV<T, float>) {
+            return __builtin_huge_valf();
+        } else {
+            return __builtin_huge_val();
+        }
+    }
+
     // ---- 분류: compiler 최적화 설정과 무관하게 bit 표현으로 판정한다. ----
     static constexpr bool IsNaN(float value) noexcept {
-        return (__builtin_bit_cast(uint32, value) & 0x7fffffffu) > 0x7f800000u;
+        return (platform::BitCast<uint32>(value) & 0x7fffffffu) > 0x7f800000u;
     }
 
     static constexpr bool IsNaN(double value) noexcept {
-        return (__builtin_bit_cast(uint64, value) & 0x7fffffffffffffffull) > 0x7ff0000000000000ull;
+        return (platform::BitCast<uint64>(value) & 0x7fffffffffffffffull) > 0x7ff0000000000000ull;
     }
 
     // NaN·±무한대가 아니면 true다. subnormal과 ±0은 유한값이다.
     static constexpr bool IsFinite(float value) noexcept {
-        return (__builtin_bit_cast(uint32, value) & 0x7f800000u) != 0x7f800000u;
+        return (platform::BitCast<uint32>(value) & 0x7f800000u) != 0x7f800000u;
     }
 
     static constexpr bool IsFinite(double value) noexcept {
-        return (__builtin_bit_cast(uint64, value) & 0x7ff0000000000000ull) != 0x7ff0000000000000ull;
+        return (platform::BitCast<uint64>(value) & 0x7ff0000000000000ull) != 0x7ff0000000000000ull;
     }
 
     static constexpr bool IsInfinite(float value) noexcept {
-        return (__builtin_bit_cast(uint32, value) & 0x7fffffffu) == 0x7f800000u;
+        return (platform::BitCast<uint32>(value) & 0x7fffffffu) == 0x7f800000u;
     }
 
     static constexpr bool IsInfinite(double value) noexcept {
-        return (__builtin_bit_cast(uint64, value) & 0x7fffffffffffffffull) == 0x7ff0000000000000ull;
+        return (platform::BitCast<uint64>(value) & 0x7fffffffffffffffull) == 0x7ff0000000000000ull;
     }
 
     // -0.0과 음수 NaN도 부호 bit가 1이면 true다.
     static constexpr bool SignBit(float value) noexcept {
-        return (__builtin_bit_cast(uint32, value) >> 31) != 0;
+        return (platform::BitCast<uint32>(value) >> 31) != 0;
     }
 
     static constexpr bool SignBit(double value) noexcept {
-        return (__builtin_bit_cast(uint64, value) >> 63) != 0;
+        return (platform::BitCast<uint64>(value) >> 63) != 0;
     }
 
     // 부호 bit만 지운다. NaN payload와 -0.0 → +0.0을 보존·정규화한다.
     static constexpr float Abs(float value) noexcept {
-        return __builtin_bit_cast(float, __builtin_bit_cast(uint32, value) & 0x7fffffffu);
+        return platform::BitCast<float>(platform::BitCast<uint32>(value) & 0x7fffffffu);
     }
 
     static constexpr double Abs(double value) noexcept {
-        return __builtin_bit_cast(double,
-                                  __builtin_bit_cast(uint64, value) & 0x7fffffffffffffffull);
+        return platform::BitCast<double>(platform::BitCast<uint64>(value) & 0x7fffffffffffffffull);
     }
 
     // magnitude의 크기와 sign의 부호 bit를 결합한다.
     static constexpr float CopySign(float magnitude, float sign) noexcept {
-        return __builtin_bit_cast(float, (__builtin_bit_cast(uint32, magnitude) & 0x7fffffffu) |
-                                             (__builtin_bit_cast(uint32, sign) & 0x80000000u));
+        return platform::BitCast<float>((platform::BitCast<uint32>(magnitude) & 0x7fffffffu) |
+                                        (platform::BitCast<uint32>(sign) & 0x80000000u));
     }
 
     static constexpr double CopySign(double magnitude, double sign) noexcept {
-        return __builtin_bit_cast(double,
-                                  (__builtin_bit_cast(uint64, magnitude) & 0x7fffffffffffffffull) |
-                                      (__builtin_bit_cast(uint64, sign) & 0x8000000000000000ull));
+        return platform::BitCast<double>(
+            (platform::BitCast<uint64>(magnitude) & 0x7fffffffffffffffull) |
+            (platform::BitCast<uint64>(sign) & 0x8000000000000000ull));
     }
 
     // (a < b) ? a : b 로 정의한다. 둘 중 하나가 NaN이면 b를, -0.0과 +0.0은 b를 반환한다.
@@ -221,17 +243,78 @@ struct GenericPlatformMath {
         return ::atan(value);
     }
 
-    // 결과 범위는 [-pi, pi]다. Atan2(±0, -0)처럼 부호 있는 0의 결과는 C atan2를 따른다.
+    // y/x의 편각(라디안)이다. UE FGenericPlatformMath::Atan2
+    // (GenericPlatformMath.cpp:33-110)와 같은 식이다.
+    // - float: C atan2f가 아니라 UE의 7차 minimax 다항식이다(C atan2f 대비 최대 상대 오차
+    //   7.15e-7). 계수·연산 순서·분기가 UE와 같고 순수 float 연산이라(-ffp-contract=off)
+    //   플랫폼과 무관하게 UE와 같은 bit를 낸다. C atan2f는 libm마다 마지막 bit가 달라
+    //   (Apple libm은 atan2f(0, -1)이 float pi보다 1 ulp 작다) Rotator float 경로의 결과가
+    //   플랫폼마다 갈렸다. 결과 범위는 [-pi, pi]에 float pi(0x40490FDB)를 포함한다.
+    //   부호 있는 0은 UE를 따른다: Atan2(-0, 음수) = +pi(C는 -pi), Atan2(±0, ±0) = +0
+    //   (C는 ±0·±pi). 두 무한대는 NaN이다(UE와 같다, C는 ±pi/4·±3pi/4). NaN 입력은 NaN이다.
+    //   UE는 Atan2(NaN, ±0)에 0을 내지만 Rocks 수학의 NaN 전파 계약을 지키려고 이 경우만
+    //   다르다.
+    // - double: UE와 같이 (0, 0)은 +0, 그 밖은 C atan2다(부호 있는 0의 결과도 C를 따른다).
+    //   const float yaw = PlatformMath::Atan2(1.0f, 0.0f); // 1.5707964f(= 0.5f * float pi)
     static float Atan2(float y, float x) noexcept {
-        return ::atan2f(y, x);
+        if (IsNaN(y) || IsNaN(x)) {
+            return y + x;
+        }
+
+        constexpr float Atan2Pi = 3.1415926535897932f;
+        constexpr float Atan2HalfPi = 0.5f * Atan2Pi;
+        // UE 계수 c[0..6](높은 차수부터)이다. 마지막 1.0f까지 Horner 순서로 곱해 t/(1 + ...)가
+        // 아니라 t * P(t^2)로 atan(t)를 근사한다.
+        constexpr float Atan2Coefficient0 = +7.2128853633444123e-03f;
+        constexpr float Atan2Coefficient1 = -3.5059680836411644e-02f;
+        constexpr float Atan2Coefficient2 = +8.1675882859940430e-02f;
+        constexpr float Atan2Coefficient3 = -1.3374657325451267e-01f;
+        constexpr float Atan2Coefficient4 = +1.9856563505717162e-01f;
+        constexpr float Atan2Coefficient5 = -3.3324998579202170e-01f;
+        constexpr float Atan2Coefficient6 = +1.0f;
+        const float absX = Abs(x);
+        const float absY = Abs(y);
+        const bool yAbsBigger = absY > absX;
+        float larger = yAbsBigger ? absY : absX;
+        const float smaller = yAbsBigger ? absX : absY;
+        if (larger == 0.0f) {
+            return 0.0f;
+        }
+
+        float ratio = smaller / larger;
+        const float ratioSquared = ratio * ratio;
+        larger = Atan2Coefficient0;
+        larger = larger * ratioSquared + Atan2Coefficient1;
+        larger = larger * ratioSquared + Atan2Coefficient2;
+        larger = larger * ratioSquared + Atan2Coefficient3;
+        larger = larger * ratioSquared + Atan2Coefficient4;
+        larger = larger * ratioSquared + Atan2Coefficient5;
+        larger = larger * ratioSquared + Atan2Coefficient6;
+        ratio = larger * ratio;
+        ratio = yAbsBigger ? Atan2HalfPi - ratio : ratio;
+        ratio = (x < 0.0f) ? Atan2Pi - ratio : ratio;
+        ratio = (y < 0.0f) ? -ratio : ratio;
+        return ratio;
     }
 
     static double Atan2(double y, double x) noexcept {
+        if (x == 0.0 && y == 0.0) {
+            return 0.0;
+        }
+
         return ::atan2(y, x);
     }
 
     static float Exp(float value) noexcept {
         return ::expf(value);
+    }
+
+    static float Sinh(float value) noexcept {
+        return ::sinhf(value);
+    }
+
+    static double Sinh(double value) noexcept {
+        return ::sinh(value);
     }
 
     static double Exp(double value) noexcept {
@@ -352,7 +435,7 @@ struct GenericPlatformMath {
     // NaN은 부호와 상위 payload를 보존하고 quiet bit를 켠다. 현재 부동소수점 반올림 모드와
     // 무관하다.
     static constexpr uint16 FloatToHalf(float value) noexcept {
-        const uint32 bits = __builtin_bit_cast(uint32, value);
+        const uint32 bits = platform::BitCast<uint32>(value);
         const auto sign = static_cast<uint16>((bits >> 16) & 0x8000u);
         const uint32 magnitude = bits & 0x7fffffffu;
         if (magnitude >= 0x7f800000u) {
@@ -398,13 +481,13 @@ struct GenericPlatformMath {
         if (exponent == 0) {
             // subnormal과 0: mantissa * 2^-24는 float에서 정확하다.
             const float magnitude = static_cast<float>(mantissa) * 5.9604644775390625e-8f;
-            return __builtin_bit_cast(float, __builtin_bit_cast(uint32, magnitude) | sign);
+            return platform::BitCast<float>(platform::BitCast<uint32>(magnitude) | sign);
         }
         if (exponent == 31u) {
             const uint32 payload = mantissa == 0 ? 0u : (0x400000u | (mantissa << 13));
-            return __builtin_bit_cast(float, sign | 0x7f800000u | payload);
+            return platform::BitCast<float>(sign | 0x7f800000u | payload);
         }
-        return __builtin_bit_cast(float, sign | ((exponent + 112u) << 23) | (mantissa << 13));
+        return platform::BitCast<float>(sign | ((exponent + 112u) << 23) | (mantissa << 13));
     }
 
     // ---- 정수 bit 연산: 0 입력의 결과를 bit 폭으로 정의한다. ----
@@ -455,7 +538,8 @@ struct GenericPlatformMath {
 protected:
     // 이미 정수로 반올림된 값이 int32에 정확히 들어가는지 검사한다. NaN은 비교가 false다.
     static bool TryToInt32(double rounded, int32& output) noexcept {
-        if (!(rounded >= -2147483648.0 && rounded <= 2147483647.0)) {
+        if (!(rounded >= static_cast<double>(NumericLimits<int32>::Min()) &&
+              rounded <= static_cast<double>(NumericLimits<int32>::Max()))) {
             return false;
         }
         output = static_cast<int32>(rounded);

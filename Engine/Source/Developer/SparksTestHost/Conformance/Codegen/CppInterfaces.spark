@@ -1,0 +1,28 @@
+// C++이 구현한 조상 interface(ScriptRuntime 41장 33.8.5): Gauge가 Interactable을 구현하므로 Pressable을
+// 쓴 class의 표에는 Press 항목만 있다. Interact를 재정의하면 그 재정의 항목(id는 interface 함수 ID)뿐이다.
+// 두 interface의 공통 조상(Faces — Interactable)은 항목 하나, Sparks 기반이 쓴 interface를 다시 쓴
+// class(Relister)는 기반 항목을 쓰므로 자기 항목이 없다.
+class Pane : Gauge, Pressable {
+    override fn Reading(): float32 { return 0.0; }
+    fn Press() { }
+}
+
+class Knob : Gauge, Pressable {
+    override fn Reading(): float32 { return 0.0; }
+    override fn Interact(by: Actor) { _ = by; }
+    fn Press() { }
+}
+
+class Faces : ScriptableComponent, Pressable, Squeezable {
+    fn Interact(by: Actor) { _ = by; }
+    fn Press() { }
+    fn Squeeze() { }
+}
+
+open class Lister : ScriptableComponent, Pressable {
+    fn Interact(by: Actor) { _ = by; }
+    fn Press() { }
+}
+
+class Relister : Lister, Pressable {
+}

@@ -1,0 +1,82 @@
+// Renderer TS5a self-test material (Docs/Design/Renderer 54.6, scene TV): Unlit, Translucent, writes depth only (velocity from depth), opacity = 1, emissive = constant (0.1, 0.4, 0.9).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Translucent",
+    "usage.vertexInputs": "StaticMesh",
+    "traits.outputTranslucentVelocity": true,
+    "traits.translucencyVelocityFromDepth": true
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06e6-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06e6-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06e6-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e6-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e6-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.1,
+                  "g": 0.4,
+                  "b": 0.9,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06e6-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e6-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e6-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e6-0001-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

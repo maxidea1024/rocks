@@ -1,0 +1,320 @@
+// SpriteRotationRate: particle update module, converted from the UE graph (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.21-UpdateAppearanceModules.ko.md PU4f4a).
+// Asset id cb4121ea-3db3-4319-bc0c-784a8bb5b17e.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "3a7ca769-c2f7-4284-99cd-413d4857e613",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Orientation",
+      "keywords": "Rotation Mesh Orient Orientation Turn Rotate",
+      "description": "Rotate a sprite over time. Input is in Degrees, use the NormalizedAngleToDegrees dynamic input to remap the input range to 0-1 if desired.",
+      "moduleUsageMask": 224,
+      "numericOutputTypeSelection": "Largest",
+      "moduleDependencies[0]": "{}",
+      "moduleDependencies[0].id": "UpdateAge",
+      "moduleDependencies[0].type": "PreDependency",
+      "moduleDependencies[0].scriptConstraint": "SameScript"
+    },
+    "variables": [
+      {
+        "name": "Module.Delta Time",
+        "type": "float",
+        "defaultMode": "Custom"
+      }
+    ]
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "6efa7c75-e446-5952-a4dc-104709e9815a",
+    "graphs": [
+      {
+        "id": "6efa7c75-e446-5952-a4dc-104709e9815a",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "d078ff4a-87c5-5093-b082-9cd5832f5aa9",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": -2912.0,
+              "y": -496.0
+            }
+          },
+          {
+            "id": "dd7a0284-79f6-549b-a6a3-be6bc8063460",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -4416.0,
+              "y": -512.0
+            }
+          },
+          {
+            "id": "1e545fa6-6849-5b41-9542-599f708eaa88",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.SpriteRotation",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -3200.0,
+              "y": -512.0
+            }
+          },
+          {
+            "id": "b3488b23-4065-5f8b-b5c6-3821e1e2288d",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Delta Time",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.Rotation Rate",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.SpriteRotation",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Rotation Rate Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              },
+              "Particles.SpriteRotation Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -3792.0,
+              "y": -432.0
+            }
+          },
+          {
+            "id": "f0a89708-9df2-537e-8d08-bc4be9c85206",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": true,
+                "hidden": true,
+                "name": "Begin Defaults",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": false
+              }
+            },
+            "layout": {
+              "x": -4256.0,
+              "y": -352.0
+            }
+          },
+          {
+            "id": "a1badf33-f6cf-5d73-9636-5c69660ae56b",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Engine.DeltaTime",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Engine.DeltaTime Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -4032.0,
+              "y": -368.0
+            }
+          },
+          {
+            "id": "c947efa7-ab71-545d-9c56-45e15dee74dc",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Madd"
+              }
+            },
+            "layout": {
+              "x": -3488.0,
+              "y": -384.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "1e545fa6-6849-5b41-9542-599f708eaa88",
+              "Dest"
+            ],
+            "to": [
+              "d078ff4a-87c5-5093-b082-9cd5832f5aa9",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "dd7a0284-79f6-549b-a6a3-be6bc8063460",
+              "Output"
+            ],
+            "to": [
+              "1e545fa6-6849-5b41-9542-599f708eaa88",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "c947efa7-ab71-545d-9c56-45e15dee74dc",
+              "Result"
+            ],
+            "to": [
+              "1e545fa6-6849-5b41-9542-599f708eaa88",
+              "Particles.SpriteRotation"
+            ]
+          },
+          {
+            "from": [
+              "a1badf33-f6cf-5d73-9636-5c69660ae56b",
+              "Engine.DeltaTime"
+            ],
+            "to": [
+              "b3488b23-4065-5f8b-b5c6-3821e1e2288d",
+              "Module.Delta Time Default"
+            ]
+          },
+          {
+            "from": [
+              "dd7a0284-79f6-549b-a6a3-be6bc8063460",
+              "Output"
+            ],
+            "to": [
+              "b3488b23-4065-5f8b-b5c6-3821e1e2288d",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "f0a89708-9df2-537e-8d08-bc4be9c85206",
+              "Output"
+            ],
+            "to": [
+              "a1badf33-f6cf-5d73-9636-5c69660ae56b",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "b3488b23-4065-5f8b-b5c6-3821e1e2288d",
+              "Module.Delta Time"
+            ],
+            "to": [
+              "c947efa7-ab71-545d-9c56-45e15dee74dc",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b3488b23-4065-5f8b-b5c6-3821e1e2288d",
+              "Module.Rotation Rate"
+            ],
+            "to": [
+              "c947efa7-ab71-545d-9c56-45e15dee74dc",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "b3488b23-4065-5f8b-b5c6-3821e1e2288d",
+              "Particles.SpriteRotation"
+            ],
+            "to": [
+              "c947efa7-ab71-545d-9c56-45e15dee74dc",
+              "C"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

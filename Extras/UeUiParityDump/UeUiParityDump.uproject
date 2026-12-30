@@ -1,0 +1,13 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "5.8",
+	"Category": "",
+	"Description": "Rocks UI parity baseline dump (Docs/Design/UiToolkit/47-UeParityDump.ko.md)",
+	"Modules": [
+		{
+			"Name": "UeUiParityDump",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	]
+}

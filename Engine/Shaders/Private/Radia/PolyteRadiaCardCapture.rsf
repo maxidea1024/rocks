@@ -1,0 +1,126 @@
+// Radia 카드 캡처의 Polyte 판이다(머티리얼 셰이더 타입 PolyteRadiaCardVertex·PolyteRadiaCardPixel —
+// Docs/Design/Polyte 5.8.4절). 대상과 값은 RadiaCardCapture.rsf와 같다. 그리기 하나가 목록 하나이고
+// (MeshPassPolyteCorner.rsh), 목록은 bin의 섹션을 모두 갖는다. 목록에는 voxel cluster도 섞여 있다(10.6.5절). 머티리얼마다
+// 셰이더를 늘리지 않으려고 한 셰이더 안에서 가른다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+// 생성 원문의 closure 함수를 컴파일한다(closure를 낸 머티리얼만).
+#define MATERIAL_PASS_LAYERED_SURFACE 1
+// 정점 입력 Polyte가 타일 대신 삼각형을 그린다.
+#define MESH_PASS_POLYTE_RASTER 1
+#define MESH_PASS_POLYTE_EVERY_SECTION 1
+// 이웃한 픽셀이 맞은 voxel은 저마다 달라 하드웨어 미분으로 mip을 고를 수 없다.
+#define MATERIAL_ANALYTIC_DERIVATIVES 1
+#define MESH_PASS_POLYTE_VOXEL_MEAN_NORMAL 1
+// 가상 텍스처의 피드백을 카드의 자리에 적는다(Docs/Design/VirtualTexture 7.8절). 버린 면이 깊이를 남기면 안 되므로 이른
+// 깊이 시험을 켤 수 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 1
+#define MATERIAL_PASS_FEEDBACK_WHOLE_TARGET 1
+#define MATERIAL_PASS_NEEDS_LATE_DEPTH 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Generated/RendererShaders/PolyteClusterListParameters.rsh"
+#include "/Engine/Private/BasePass/MeshPassPolyteCorner.rsh"
+#include "/Engine/Private/BasePass/MeshPassPolyteVoxel.rsh"
+#include "/Engine/Private/Polyte/PolyteBrickQuad.rsh"
+#include "/Engine/Private/Radia/RadiaCardSurface.rsh"
+
+// TEXCOORD14와 15는 이 pass에서 비어 있다(StaticMeshVertexInput.rsh의 배치).
+struct PolyteRadiaCardVaryings {
+    // voxel이면 위치만 있다. 나머지는 PS가 맞은 voxel에서 구한다.
+    VertexInputVaryings vertex;
+    // voxel인 픽셀의 clip x, y ÷ w다.
+    noperspective float2 ndc : TEXCOORD14;
+    // 삼각형이면 0과 버리는 쪽(PolyteCullSideOf)이고, voxel이면 보이는 목록의 자리 + 1과 brick 번호다.
+    nointerpolation uint2 surface : TEXCOORD15;
+};
+
+// brick을 화면 사각형으로 놓는다. 그릴 것이 없으면 varyings를 그대로 둔다.
+void PlacePolyteRadiaCardBrick(PolyteDrawCluster draw, PolyteCluster cluster, uint visible, uint vertexId,
+                               inout PolyteRadiaCardVaryings varyings) {
+    const uint index = vertexId / PolyteBrickDrawVertices;
+    if (index >= cluster.brickCount) {
+        return;
+    }
+
+    const uint state = MeshPassPolyteSectionState(draw.row, LoadPolyteSection(polytePages, cluster, index));
+    const MeshPassPolyteBrick brick = LoadMeshPassPolyteBrick(draw, cluster, index);
+    const PolyteBrickBounds bounds = BoundPolyteBrick(brick.brick, brick.frame, brick.projection);
+    const float depth = PolyteBrickDeviceDepth(brick.frame, brick.projection, bounds.nearest);
+    if (IsMeshPassPolyteSection(state, MeshDraw.vertexInputRecord) && brick.frame.isSolid && depth >= 0.0) {
+        varyings.ndc = PolyteBrickQuadCorner(bounds, 2.0 * invRenderSize, vertexId);
+        varyings.vertex.position = float4(varyings.ndc, depth, 1.0);
+        varyings.surface = uint2(visible + 1u, index);
+    }
+}
+
+PolyteRadiaCardVaryings PolyteRadiaCardVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    PolyteRadiaCardVaryings varyings = (PolyteRadiaCardVaryings)0;
+    varyings.vertex.position = MeshPassPolyteNoPosition();
+    const uint visible = LoadMeshPassPolyteListItem(instanceId);
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    [branch]
+    if (cluster.brickCount != 0u) {
+        PlacePolyteRadiaCardBrick(draw, cluster, visible, vertexId, varyings);
+    } else {
+        const MeshPassPolyteCorner corner = LoadMeshPassPolyteCorner(vertexId, instanceId);
+        if (corner.visible) {
+            varyings.vertex = MeshPassMaterialVertexWithoutOffset(corner.input, corner.row);
+            varyings.surface = uint2(0u, corner.surface.y);
+        }
+    }
+
+    return varyings;
+}
+
+// 광선이 맞은 voxel의 정점 값이다. 맞지 않으면 픽셀을 버린다.
+MeshPassPolyteCorners LoadPolyteRadiaCardVoxel(PolyteRadiaCardVaryings varyings) {
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(varyings.surface.x - 1u);
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    const MeshPassPolyteBrick brick = LoadMeshPassPolyteBrick(draw, cluster, varyings.surface.y);
+    const PolyteBrickRay ray = MakePolyteBrickRay(brick.frame, brick.projection, varyings.ndc);
+    const float2 pixel = varyings.vertex.position.xy;
+    const PolyteBrickHit traced = TracePolyteBrick(polytePages, brick.voxels, brick.brick, ray, brick.frame.nearest,
+                                                   varyings.surface.y, uint2(pixel), 0u, draw.place);
+    MeshPassPolyteVoxelHit hit;
+    hit.brickIndex = varyings.surface.y;
+    hit.voxel = PolyteCellVoxel(brick.brick, traced.cell);
+    hit.place = ray.origin + ray.direction * traced.depth;
+    hit.translated = PolyteTranslatedPosition(brick.transform, PolytePlacedPosition(brick.placement, hit.place));
+    hit.pixel = pixel;
+    hit.depth = PolyteBrickDeviceDepth(brick.frame, brick.projection, traced.depth);
+    if (!traced.found || hit.depth < 0.0) {
+        discard;
+    }
+
+    return MakeMeshPassPolyteVoxelCorners(draw, cluster, brick, hit);
+}
+
+void PolyteRadiaCardPixel(PolyteRadiaCardVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                          out float4 albedo : SV_Target0, out float4 normal : SV_Target1,
+                          out float4 emissive : SV_Target2, out float depth : SV_Depth) {
+    BeginMaterialVirtualTexture(varyings.vertex.position.xy);
+    // 화면 기울기는 갈래 안에서 구할 수 없다.
+    MeshPassPolyteCorners corners;
+    corners.center = varyings.vertex;
+    corners.right = VertexInputScreenNeighbor(varyings.vertex, true);
+    corners.right.position.x += 1.0;
+    corners.below = VertexInputScreenNeighbor(varyings.vertex, false);
+    corners.below.position.y += 1.0;
+    corners.isFrontFace = isFrontFace;
+    corners.isVoxel = false;
+    [branch]
+    if (varyings.surface.x != 0u) {
+        corners = LoadPolyteRadiaCardVoxel(varyings);
+    } else if (PolyteIsCulledSide(varyings.surface.y, isFrontFace)) {
+        discard;
+    }
+
+    depth = corners.center.position.z;
+    const RadiaCardTexel texel = MakeRadiaCardTexel(MeshPassPolyteCornerInputs(corners, depth));
+    albedo = texel.albedo;
+    normal = texel.normal;
+    emissive = texel.emissive;
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(corners.center));
+}

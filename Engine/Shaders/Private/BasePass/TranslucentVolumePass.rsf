@@ -1,0 +1,8 @@
+// 반투명 조명 볼륨으로 조명하는 투명 pass다(머티리얼 셰이더 타입 TranslucentVolumeVertex·TranslucentVolumePixel —
+// Docs/Design/Renderer 52.12절 TLV6a, UE BasePassPixelShader.usf GetTranslucencyVolumeLighting의 !FORWARD_SHADING 갈래).
+// 투명 pass 원문을 TRANSLUCENCY_VOLUME_LIGHTING 1로 include한다: 픽셀 직접광 대신 그 view의 반투명 조명 볼륨 확산을
+// 더한다. 엔트리는 투명 pass와 같은 이름이다(TranslucentVertex·TranslucentPixel). Deferred 경로만 컴파일하고 반투명
+// lit 머티리얼 중 조명 방식이 Volumetric NonDirectional·Directional·Surface TranslucencyVolume인 것만이다.
+
+#define TRANSLUCENCY_VOLUME_LIGHTING 1
+#include "/Engine/Private/BasePass/TranslucentPass.rsf"

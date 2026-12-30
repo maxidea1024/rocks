@@ -1,0 +1,586 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ui::HardwareVisibilityWidget::deviceMask_",
+      "id": "aa02cf5bb66f4bdcba328fd93eddeea3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::HardwareVisibilityWidget::hiddenMode_",
+      "id": "785391298bc644788114c3626552c25a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconBrush::image",
+      "id": "9e8861e81519434db2b0862cb38142ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconBrush::imageSize",
+      "id": "cbafc9b1c052434c8b390917003e3cd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconBrush::tint",
+      "id": "9b21b92ff1764b248e0c1810d1f77968",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconHardwareId::deviceName",
+      "id": "ce355e25cfc144e5a4351f98caafe9ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconHardwareId::hardwareId",
+      "id": "374c89f16ef5423dbdb9656c4f86150e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::controllerButtonMaskImage",
+      "id": "802226ed4a1f486486d854795fdbb9fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::controllerImage",
+      "id": "b5e780519fe24b1abae6e44a024e6eaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::device",
+      "id": "3c4a61ec0671484eae1cea3cb3b1eabb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadCategory",
+      "id": "6d7d48bc7fbe46aeaa3cc31cf4d4e039",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadDisplayName",
+      "id": "9be91d1eca15416db3c97a19927ec0cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadHardwareIds",
+      "id": "21cbc0ed55754eb6a1f4bd1958b67dc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadName",
+      "id": "d7216bf34e0340048417b536a197dfe0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadPlatformName",
+      "id": "2fadd3a54cee411e8243bcedcce7c0b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::keyIcons",
+      "id": "4351318a30e14b7b8070213d569356bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::keySetIcons",
+      "id": "4cbc0ef166cc486e8b6d364602669b6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputKeyIcon::icon",
+      "id": "8fbaa663982e4b7dbebdb614fcb33b27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputKeyIcon::key",
+      "id": "15d7600eab144db094f7a3917df79949",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputKeySetIcon::icon",
+      "id": "c4599be6c33f4ebb8feb2f50b47660b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputKeySetIcon::keys",
+      "id": "86693848842a4abcac78624c795cd5e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::config_",
+      "id": "f1330064e3434f888e0cf261d55b0069",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::displayBackInActionBar_",
+      "id": "3c496bff0d6d4ff0b84baccfd418f405",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::domain_",
+      "id": "1e11321fe8a54cdebb102b1fe3490d1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::focusTarget_",
+      "id": "dc3171f1298642bcb746382462bb6ac9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::inputMappingPriority_",
+      "id": "6ca5857b7fec45adac918678d31087ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::inputMapping_",
+      "id": "9a82ef2b89d84336a1b286cbe37627bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::modal_",
+      "id": "2d0983af32f04155b668178eb1b2f407",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::overrideBackDisplayName_",
+      "id": "9560d9c23cd844398d3460c8e9424e01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::restoreFocus_",
+      "id": "9bf8eb38b38042188e723ea7cbd5e699",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenActionMetadata::isGenericInputAction",
+      "id": "f8e3d68fa5624fe6a62079ded32592c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenActionMetadata::navBarPriority",
+      "id": "c3936ee67e254f4c86688b3b62293c65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::captureMode",
+      "id": "3114d599548b4e0dac1279599774f808",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::captureMouse",
+      "id": "01b683e756b64a3a8cd877684071382a",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::hideCursorDuringCapture",
+      "id": "67266eb170cc4f289436bce04e329a8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::ignoreLook",
+      "id": "b0d215d388134020982fe6bb7f6ae0f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::ignoreMove",
+      "id": "2cf9c36842db4a6ca8ec3e46628ba5da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::lockMode",
+      "id": "df030c9c23de421db613b4561d823104",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::mode",
+      "id": "f624fc86f9af4134b3c7e29b18948c18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::showCursor",
+      "id": "b742e5927db042d9828faf8fbcbada37",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenTabListWidget::contents_",
+      "id": "05a9c85448894c9ca25471e1333967cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenTabListWidget::selected_",
+      "id": "25494c40368d45dc8b096d99a0d4ed40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenTabListWidget::switcher_",
+      "id": "63ac20df736f4837948e71c895ab0eea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenTabListWidget::tabIds_",
+      "id": "783aeb47ec194682bcbf8e5760098f9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::altKey",
+      "id": "7e76f683bb01462d8aa845f8c3f6e6f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::backgroundImage",
+      "id": "4234710d92994515a9ee733014fa0ace",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::center",
+      "id": "b2f6d693d4ab4c589731653af41207ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::inputScale",
+      "id": "3c9d3a3c33bc4a3eb2f6f2003ef53438",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::interactionSize",
+      "id": "267d4cba77614509b6f90510a5bc4d30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::mainKey",
+      "id": "c1aaf0296a5e4f4fb32da17dbbcfdc47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::thumbImage",
+      "id": "07b6f51b5bd84cf7a1564dc1c3cd5571",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::thumbSize",
+      "id": "ba19de1da53f4f929c7feff4a1c570fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::treatAsButton",
+      "id": "dcc06d214b644d75a35d9ec0b1ffd4f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControl::visualSize",
+      "id": "5f6764dc68814e5b869d0b2020842063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::activationDelayMs",
+      "id": "9dcc325bc0e840d08afa44db9bb53380",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::activeOpacity",
+      "id": "8b09544bc49a45cd8a21c1e01ba0ed9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::controls",
+      "id": "5b97913940534d74b4d99633a262b56d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::inactiveOpacity",
+      "id": "979cd33aa9154546bea68bcbf3cdf232",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::preventRecenter",
+      "id": "cc958272815b46afa0885da209ed16cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::startupDelayMs",
+      "id": "48f8f28f911347b2b6fa2b023d99de92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::timeUntilDeactiveMs",
+      "id": "49b5d7aa4bff407883e41b9e195113a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TouchControlsAsset::timeUntilResetMs",
+      "id": "e27dd63b55c4459486e72b4e37abf0d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::HardwareVisibilityWidget",
+      "id": "209eacc2fb2d436ca15444a527a69df3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::InputIconBrush",
+      "id": "ba424411bf8040a5bcce724b7e9d04f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::InputIconHardwareId",
+      "id": "0eb40add2feb460a845a17b820722257",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::InputIconSet",
+      "id": "6dd324cebfc048d986b401731c9ee649",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::InputKeyIcon",
+      "id": "607a9552f3a744cc9b736758706bb0f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::InputKeySetIcon",
+      "id": "6f6a56c7bcd74512bc63dd58523fd800",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::MouseCaptureMode",
+      "id": "6159698106d340f9a601518dd37d69c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::MouseLockMode",
+      "id": "8ccdec76a51c407ea128ac38700f4684",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::Screen",
+      "id": "3e72af937fb54e64b7e786e247620aef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenActionMetadata",
+      "id": "02389c2c1fbd4c3d910a7a32a94dde45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenContainerWidget",
+      "id": "c38dfa1356fd476e823891b3a11daa5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenInputConfig",
+      "id": "761d69f21d414676bdab303d9c7f3cdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenInputDevice",
+      "id": "fc676082fcf74540925d3e6aef9d1f28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenInputMode",
+      "id": "90e82a394b9d408fb37d3dc8410329bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenQueueWidget",
+      "id": "79b84cf1695e46948d41fd890b00ba59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenStackWidget",
+      "id": "38818e94cb4041728e64038467cc681d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenSwitcherWidget",
+      "id": "4facbd908ab4472fb449383675f675f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenTabListWidget",
+      "id": "75d6fd3ef5d54bf1bb739277d5afd56d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::TouchControl",
+      "id": "ca8204998ec14b7cae01bdbc993221f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::TouchControlsAsset",
+      "id": "cd080c10440246729f5830dcbf11c987",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetInputDeviceMask",
+      "id": "a776ef93f2c344ffaf61a12cfcaa5781",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

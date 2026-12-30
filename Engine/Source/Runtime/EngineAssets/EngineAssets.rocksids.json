@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AssetCultureGroup::name",
+      "id": "59f90878a3b24cd0a761710a459b9e4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AssetCultureGroup::types",
+      "id": "fccd3485a1e44f44a034ed0698cfe1f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AssetCultureGroupSettings::cultures",
+      "id": "00d9e18f72f941efa3764320a1b55ea4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AssetCultureGroupSettings::groups",
+      "id": "3ff349c0c61842ffb61a9e3d62fe80fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AssetCultureGroup",
+      "id": "a611cbeccc12436d964fad92d4fd84c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AssetCultureGroupSettings",
+      "id": "e439a75a56d843fca60b438fed2798d6",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

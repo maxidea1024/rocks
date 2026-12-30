@@ -1,0 +1,229 @@
+// UiDemo gallery UI material (Docs/Design/UiToolkit 41.17): three colors mixed by LUT noise (Simplex - Texture Based and Fast Gradient - 3D Texture) at the target pixel position, Translucent.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "UserInterface",
+    "traits.blendMode": "Translucent"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0b70-0004-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0b70-0004-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-0b70-0004-00000000000a",
+            "type": "Material.Noise",
+            "typeVersion": 1,
+            "properties": {
+              "type": "NoiseProperties",
+              "value": {
+                "scale": 0.06,
+                "noiseFunction": "SimplexTex",
+                "turbulence": false,
+                "levels": 3,
+                "outputMin": 0.0,
+                "outputMax": 1.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0004-00000000000b",
+            "type": "Material.Noise",
+            "typeVersion": 1,
+            "properties": {
+              "type": "NoiseProperties",
+              "value": {
+                "scale": 0.1,
+                "noiseFunction": "GradientTex3D",
+                "turbulence": false,
+                "levels": 2,
+                "outputMin": 0.0,
+                "outputMax": 1.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0004-00000000000c",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.05,
+                  "g": 0.1,
+                  "b": 0.35,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0004-00000000000d",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.2,
+                  "g": 0.75,
+                  "b": 0.95,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0004-00000000000e",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 1.0,
+                  "g": 0.55,
+                  "b": 0.15,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0004-00000000000f",
+            "type": "Material.LinearInterpolate",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0004-000000000010",
+            "type": "Material.LinearInterpolate",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0004-000000000011",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-0b70-0004-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-0b70-0004-000000000002",
+            "type": "Material.SurfaceUserInterface",
+            "typeVersion": 1
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-0b70-0004-00000000000c",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0004-00000000000f",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0004-00000000000d",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0004-00000000000f",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0004-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0004-00000000000f",
+              "Alpha"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0004-00000000000f",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0004-000000000010",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0004-00000000000e",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0004-000000000010",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0004-00000000000b",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0004-000000000010",
+              "Alpha"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0004-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0004-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0004-000000000010",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0004-000000000002",
+              "Color"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-0b70-0004-000000000011",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-0b70-0004-000000000002",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

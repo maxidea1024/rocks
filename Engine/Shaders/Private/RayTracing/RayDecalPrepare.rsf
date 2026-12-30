@@ -1,0 +1,58 @@
+// 광선이 맞은 자리에 데칼을 쌓을 준비를 하는 CS다(엔진 셰이더 타입 RayDecalPrepareCompute — Docs/Design/RayScene 10.15.3절).
+// 광선마다 기록을 비우고 자리를 적는다. 자리가 하나라도 상자 안에 있는 데칼은 모든 광선을 보게 간접 인자를 적는다. 인자는 부르기
+// 전에 0으로 채운다. 묶음 수는 감싸 낸다(WrapGroupCount).
+//
+// root 상수 RayDecalPrepareRoot(C++ RayDecalPrepareConstants):
+//   decalControl = (광선 수, 데칼 수, 기록의 첫 byte, 0), decalGroups = (데칼 하나가 부르는 묶음 수 셋, 0),
+//   decalLimits = (데칼을 보는 경로의 거칠기 상한, 0, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/RayTracing/RayDecals.rsh"
+#include "/Engine/Private/RayTracing/RayHitPlace.rsh"
+#include "/Engine/Private/RayTracing/RayHitRecord.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+#include "/Engine/Generated/RendererShaders/RayDecalPrepareParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RayDecalPrepareConstants.rsh"
+
+static const uint RayDecalRejects =
+    RayGeometryTranslucent | RayGeometryHidden | RayGeometryWater | RayGeometryNoDecals;
+
+bool ReceivesRayDecals(uint slot, RayHitRecord hit) {
+    bool receives = false;
+    if (hit.found) {
+        receives = (rayGeometries[hit.geometry].y & RayDecalRejects) == 0u &&
+                   LoadRayPath(rayPaths, slot).roughness < RayDecalPrepareRoot.decalLimits.x;
+    }
+
+    return receives;
+}
+
+bool RayDecalContains(uint decal, float3 position) {
+    const uint first = decal * RayDecalBoxFloat4Count;
+    const float4 place = float4(position, 1.0);
+    const float3 local = float3(dot(place, rayDecalBoxes[first]), dot(place, rayDecalBoxes[first + 1u]),
+                                dot(place, rayDecalBoxes[first + 2u]));
+    return all(abs(local) <= 1.0);
+}
+
+[numthreads(64, 1, 1)]
+void RayDecalPrepareCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot >= RayDecalPrepareRoot.decalControl.x) {
+        return;
+    }
+
+    const RayHitRecord hit = LoadRayHitRecord(rayHits, slot);
+    const float3 position = LoadRayHitPlace(rayHitPlaces, slot).position;
+    const bool receives = ReceivesRayDecals(slot, hit);
+    StoreRayDecalRecord(raySurfacesOutput, RayDecalPrepareRoot.decalControl.z, slot,
+                        EmptyRayDecalRecord(position, receives ? max(hit.coneWidth, 0.0) : -1.0));
+    const uint decals = receives ? RayDecalPrepareRoot.decalControl.y : 0u;
+    [loop]
+    for (uint decal = 0u; decal < decals; ++decal) {
+        if (RayDecalContains(decal, position)) {
+            // 여러 스레드가 같은 값을 쓴다.
+            rayDecalArgumentsOutput.Store3(decal * RayHitArgumentBytes, RayDecalPrepareRoot.decalGroups.xyz);
+        }
+    }
+}

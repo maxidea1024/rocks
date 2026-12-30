@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::TextureEditorSettings::background",
+      "id": "26b57dce14e342769e31f0178e7f2eca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TextureEditorSettings::backgroundColor",
+      "id": "bca430f527234b88aa4b56359638243f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TextureEditorSettings::borderColor",
+      "id": "a24126d9b5424fe7b8ad98930a7bd039",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TextureEditorSettings::checkerColorOne",
+      "id": "547d8e7a4a594a5da4fff08467659e51",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TextureEditorSettings::checkerColorTwo",
+      "id": "87f01e405e54482bb33fa98e4b87bbcd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TextureEditorSettings::checkerSize",
+      "id": "6e49ef7a78784a96aa23eba47f48499d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TextureEditorSettings::drawBorder",
+      "id": "fdc0533eb7074fbd9842b763e12fea8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TextureEditorSettings::fit",
+      "id": "c4df4ef929de484ea783f52e6775a081",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TextureEditorSettings::sampling",
+      "id": "a8eba8182ef84b7389e063651e2e3343",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TextureEditorSettings",
+      "id": "e1f459063706412481b39ffe171fedbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TextureViewBackground",
+      "id": "2fc81a8351844a4e9d2ef808a7c09c82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TextureViewFit",
+      "id": "7b84db31dc124a789fa080dd8278d282",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TextureViewSampling",
+      "id": "4f4a4bdb8ad64822887c0fdbdedc03c1",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

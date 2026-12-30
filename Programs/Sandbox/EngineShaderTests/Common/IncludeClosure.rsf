@@ -1,0 +1,120 @@
+// 엔진 셰이더 SL0 include 폐포 시험이다(Docs/Design/EngineShaders 7.6·7.7절 1항). SL0 파일 전부를 한
+// 원문에 include하고 VS·PS·CS 엔트리가 각 영역 함수를 하나 이상 부른다. 컴파일 행렬(EngineTests
+// EngineShaderCompileMatrixTests)이 모든 형식에서 컴파일해 이름 충돌·#pragma once·HLSL 2018 문법·워커
+// 규칙(자원 선언 없음)을 확인한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ScalarArrays.rsh"
+#include "/Engine/Private/Common/StageOutputs.rsh"
+#include "/Engine/Private/Math/BitPacking.rsh"
+#include "/Engine/Private/Math/DitheredQuantization.rsh"
+#include "/Engine/Private/Math/ExtendedPrecision.rsh"
+#include "/Engine/Private/Math/FastApproximations.rsh"
+#include "/Engine/Private/Math/IntegerHash.rsh"
+#include "/Engine/Private/Math/LowDiscrepancy.rsh"
+#include "/Engine/Private/Math/MatrixMath.rsh"
+#include "/Engine/Private/Math/MortonOrder.rsh"
+#include "/Engine/Private/Math/Quaternion.rsh"
+#include "/Engine/Private/Math/RandomNumbers.rsh"
+#include "/Engine/Private/Math/RayIntersection.rsh"
+#include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Math/SphericalHarmonics.rsh"
+#include "/Engine/Private/Math/UnitVectorEncoding.rsh"
+#include "/Engine/Private/Math/VectorMath.rsh"
+#include "/Engine/Private/Color/ChromaticAdaptation.rsh"
+#include "/Engine/Private/Color/ColorMaps.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Private/Color/FilmicToneCurve.rsh"
+#include "/Engine/Private/Color/LutCoordinates.rsh"
+#include "/Engine/Private/Color/ScaledYCoCg.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/Compute/BlockCompressionBc.rsh"
+#include "/Engine/Private/Compute/BlockCompressionEtc.rsh"
+#include "/Engine/Private/Shading/DiffuseTerms.rsh"
+#include "/Engine/Private/Shading/EnvironmentBrdf.rsh"
+#include "/Engine/Private/Shading/MicrofacetTerms.rsh"
+#include "/Engine/Private/Shading/SurfaceAttributes.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/Utility/TextureSamplingHelpers.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureAdaptive.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureCommon.rsh"
+#include "/Engine/Private/VirtualTexture/VirtualTextureFeedback.rsh"
+#include "/Engine/Shared/ReservedBindingSpaces.h"
+#include "/Engine/Shared/ShaderStaticAssert.h"
+#include "/Engine/Shared/ShaderTypeAliases.h"
+#include "/Engine/Shared/VirtualTextureLayout.h"
+
+// SL1 파일(Docs/Design/EngineShaders 14장): 출력 장치 부호화는 장치 번호를, 그룹 연산은 그룹 스레드 수를
+// include 전에 정한다. CS 전용 API는 CS에서만 include한다.
+#define DISPLAY_OUTPUT_DEVICE 0
+#include "/Engine/Private/Color/DisplayEncoding.rsh"
+
+#if defined(ROCKS_COMPUTE_SHADER)
+#define GROUP_OPERATION_THREADS 64
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Common/WaveOperations.rsh"
+#endif
+
+ROCKS_SHADER_STATIC_ASSERT(ReservedRootConstantsSpace == 3u, "root constants live in space 3");
+
+ROCKS_SHADER_SHARED_BEGIN
+struct IncludeClosureRecord {
+    float4 value;
+    uint4 flags;
+};
+ROCKS_SHADER_SHARED_END
+
+ROCKS_PIXEL_OUTPUT_2(IncludeClosurePixelOutput, float4, uint)
+
+// 정점 번호로 함수를 부른다(상수 접기로 빠지지 않게 입력에 기댄다).
+float4 IncludeClosureValue(uint seed) {
+    const float u = UintToUnitFloat(HashPcg(seed));
+    const float3 direction = UniformSphere(float2(u, RadicalInverseBase2(seed)));
+    float3 tangent;
+    float3 bitangent;
+    BuildOrthonormalBasis(direction, tangent, bitangent);
+    const float3 decoded = DecodeOctahedral(EncodeOctahedral(direction));
+    const float4 q = EncodeTangentFrame(tangent, bitangent, direction);
+    const float3 color = LinearToSrgb(mul(XyzToRec709, mul(Rec709ToXyz, decoded * 0.5 + 0.5)));
+    const float d = DistributionGgx(RoughnessToAlpha(u), saturate(direction.z));
+    const float2 env = EnvironmentBrdfApprox(saturate(direction.z), u);
+    const SphericalHarmonics3 sh = ProjectDirectionSH3(direction, u);
+    float t;
+    const bool hit = RayPlaneIntersection(float3(0.0, 0.0, 0.0), direction, float4(0.0, 0.0, 1.0, 1.0), t);
+    const ShadingParameters shading = MakeShadingParameters(DefaultSurfaceAttributes());
+    return float4(color + shading.f0, d + env.x + EvaluateSH3(sh, direction) + q.w + (hit ? t : 0.0) +
+                                          FastAtan2(direction.y, direction.x));
+}
+
+float4 IncludeClosureVertex(uint vertexId : SV_VertexID) : SV_Position {
+    return float4(IncludeClosureValue(vertexId).xyz, 1.0);
+}
+
+IncludeClosurePixelOutput IncludeClosurePixel(float4 position : SV_Position) {
+    IncludeClosurePixelOutput output;
+    const uint seed = (uint)position.x + ((uint)position.y << 16);
+    output.target0 = IncludeClosureValue(seed);
+    output.target1 = MortonEncode2D(uint2(position.xy)) ^ PackRGB9E5Ufloat(output.target0.rgb) ^
+                     PackHalf2(output.target0.xy);
+    return output;
+}
+
+RWStructuredBuffer<float4> IncludeClosureOutput;
+
+[numthreads(64, 1, 1)]
+void IncludeClosureCompute(uint3 id : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex) {
+#if defined(ROCKS_COMPUTE_SHADER)
+    const uint total = GroupSumUint(DivideAndRoundUp(id.x, 3u), groupIndex);
+#else
+    const uint total = groupIndex;
+#endif
+    float values[16];
+    for (uint texel = 0u; texel < BlockTexels; ++texel) {
+        values[texel] = UintToUnitFloat(HashPcg(id.x + texel));
+    }
+
+    const uint2 blocks = CompressBc4Block(values) ^ CompressEacR11Block(values);
+    const float3 decoded = DecodeScaledYCoCg(UnpackRGB10A2Unorm(blocks.x ^ blocks.y));
+    IncludeClosureOutput[id.x] = float4(decoded, 0.0) + IncludeClosureValue(id.x) + float4(UnpackRGB10A2Unorm(id.x).xyz, 0.0) +
+                                 float4(TurboColorMap((float)total), EncodeDisplayColor(LutTexelCenterCoordinate(float3(0.5, 0.5, 0.5), 32.0)).x);
+}

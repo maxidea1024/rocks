@@ -1,0 +1,6 @@
+class Door : ScriptableComponent {
+    on TriggerEnter(other: Actor, oTHER: PrimitiveComponent) { }
+    fn Run(list: Array<int>) {
+        for (item, iTEM in list) { }
+    }
+}

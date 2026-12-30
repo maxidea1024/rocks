@@ -1,0 +1,15 @@
+// 반투명 조명 볼륨 표지 voxel 주입 indirect 인자 CS다(엔진 셰이더 타입 TranslucencyVolumeMarkIndirectArgsCompute —
+// Docs/Design/Renderer 52.11절 TLV5b3, UE InitIndirectArgsCS). 공용 상수는 TranslucencyVolumeMarkCommon.rsh다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Lighting/TranslucencyVolumeMarkCommon.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyVolumeMarkIndirectArgsParameters.rsh"
+
+// 목록 개수에서 주입 indirect 갈래의 감싼 그룹 수(x, y, 1)를 쓴다(Rocks 감기 규칙 — 결정 SLD26).
+[numthreads(1, 1, 1)]
+void TranslucencyVolumeMarkIndirectArgsCompute(uint3 coord : SV_DispatchThreadID) {
+    const uint3 groups = DispatchArgumentsForThreads(argsVoxels.Load(0u), TranslucencyVolumeMarkIndirectThreads);
+    argsTarget[0] = groups.x;
+    argsTarget[1] = groups.y;
+    argsTarget[2] = groups.z;
+}

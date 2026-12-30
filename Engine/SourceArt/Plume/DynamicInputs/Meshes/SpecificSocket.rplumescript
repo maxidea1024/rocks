@@ -1,0 +1,202 @@
+// SpecificSocket: mesh sampling dynamic input, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 3f1c5160-9280-411c-8100-6ff50ace16cf.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "DynamicInput"
+  },
+  "version": {
+    "id": "d51f0d85-85cf-48a3-8427-bad2f757490b",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Dynamic Inputs",
+      "keywords": "Sockets, Bones, Skeletal Mesh, Mesh",
+      "description": "Gets the actual Bone Index for the Specific Socket at the passed index.",
+      "moduleUsageMask": 252,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "f7eaeb6a-dd1d-51b1-a0d3-3610e4ab149b",
+    "graphs": [
+      {
+        "id": "f7eaeb6a-dd1d-51b1-a0d3-3610e4ab149b",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "536ac82b-016b-5a24-9cd7-18c2380f17be",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "BoneIndex",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "role": "DynamicInput",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": -16.0
+            }
+          },
+          {
+            "id": "fc0c83e1-9aa7-5f6f-9673-3b0baefa4b99",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -544.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "cd63f7b3-4dae-5102-be64-8206a27f6cac",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Mesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.SpecificSocketIndex",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.SpecificSocketIndex Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -304.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "4df66d99-3911-5f24-9e9d-5aa9ce37ba13",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "GetFilteredSocket",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "GetFilteredSocket",
+                "portType": "SkeletalMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "SkeletalMesh",
+                    "type": "SkeletalMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Socket Index",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Socket Bone",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 10
+              }
+            },
+            "layout": {
+              "x": 80.0,
+              "y": -16.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "4df66d99-3911-5f24-9e9d-5aa9ce37ba13",
+              "Socket Bone"
+            ],
+            "to": [
+              "536ac82b-016b-5a24-9cd7-18c2380f17be",
+              "BoneIndex"
+            ]
+          },
+          {
+            "from": [
+              "fc0c83e1-9aa7-5f6f-9673-3b0baefa4b99",
+              "Output"
+            ],
+            "to": [
+              "cd63f7b3-4dae-5102-be64-8206a27f6cac",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "cd63f7b3-4dae-5102-be64-8206a27f6cac",
+              "Module.Mesh"
+            ],
+            "to": [
+              "4df66d99-3911-5f24-9e9d-5aa9ce37ba13",
+              "SkeletalMesh"
+            ]
+          },
+          {
+            "from": [
+              "cd63f7b3-4dae-5102-be64-8206a27f6cac",
+              "Module.SpecificSocketIndex"
+            ],
+            "to": [
+              "4df66d99-3911-5f24-9e9d-5aa9ce37ba13",
+              "Socket Index"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

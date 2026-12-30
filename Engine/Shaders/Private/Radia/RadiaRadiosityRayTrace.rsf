@@ -1,0 +1,38 @@
+// probe마다 반구로 쏘는 광선을 하드웨어로 추적한다(엔진 셰이더 타입 RadiaRadiosityRayTraceCompute — Docs/Design/RayScene
+// 5.4절, UE LumenRadiosityHardwareRayTracing.usf). RadiaRadiosityTrace.rsf와 같은 광선을 받고 같은 것을 적는다.
+//
+// root 상수 RadiaRadiosityRoot는 아래만 다르다: radiosityTrace.x = 광선이 맞기 시작하는 거리(cm), radiosityHistory.yz =
+// (시작을 법선 쪽으로 띄우는 거리, 장면을 담은 구의 반지름 — 둘 다 float의 bit, cm).
+#include "/Engine/Private/Radia/RadiaRadiosityTraceResult.rsh"
+#include "/Engine/Private/Radia/RadiaLightingViewOffset.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceRay.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaRadiosityRayTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    RadiosityTrace trace;
+    if (LoadRadiosityTrace(groupId, groupIndex, trace)) {
+        float3 radiance = float3(0.0, 0.0, 0.0);
+        [branch]
+        if (trace.surface.valid) {
+            const float4 limits = RadiaRadiosityRoot.radiosityTrace;
+            const float2 extra = asfloat(RadiaRadiosityRoot.radiosityHistory.yz);
+            RadiaSurfaceRay ray;
+            ray.cardOffset = RadiaLightingViewOffset(RadiaRadiosityRoot.radiosityControl.y);
+            ray.start = trace.surface.position + ray.cardOffset + trace.surface.normal * extra.x;
+            ray.direction = trace.direction;
+            ray.begin = limits.x;
+            ray.ending = RadiaRayEnd(ray.start, ray.direction, limits.z, extra.y);
+            ray.minLitDistance = limits.y;
+            ray.mask = RayMaskOpaque;
+            // 카드의 표면은 앞면에 있으므로 뒷면은 지나간다.
+            ray.rayFlags = RAY_FLAG_CULL_BACK_FACING_TRIANGLES;
+            ray.leavesSurface = true;
+            ray.atlasSize = RadiaRadiosityRoot.radiosityScale.y;
+            ray.finest = false;
+            const RadiaSurfaceRayHit hit = TraceRadiaSurfaceRay(ray);
+            radiance = hit.found ? RadiaSurfaceValue(hit.sum) * hit.strength : RadiositySky(ray.direction);
+        }
+
+        StoreRadiosityTrace(trace, radiance);
+    }
+}

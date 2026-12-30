@@ -4,6 +4,7 @@
 #include <TestSupport/Test.h>
 
 using namespace rocks;
+namespace string_operations_tests_file {
 
 namespace {
 
@@ -234,7 +235,7 @@ TEST(StringReplaceIsAtomicHandlesAliasAndEmbeddedNull) {
     CHECK(system.Stats().liveAllocations == 0);
 }
 
-TEST(StringFindBoundaryMatchesUe56ByteEquivalent) {
+TEST(StringFindBoundaryMatchesUe58ByteEquivalent) {
     const StringView text("abc");
     CHECK(text.Find("c", StringComparison::CaseSensitive, StringSearchDirection::FromStart, 3) ==
           2);
@@ -283,3 +284,4 @@ TEST(StringReplaceSameSensitiveDoesNotAllocateOrInvalidate) {
     }
     CHECK(system.Stats().liveAllocations == 0);
 }
+} // namespace string_operations_tests_file

@@ -1,0 +1,30 @@
+// 색각 보정·흉내 PS다(Docs/Design/Renderer 51.8.8절 — UE SlatePostProcessColorDeficiencyPixelShader.usf
+// ·ColorDeficiency.ush). 창에 UI를 모두 그린 뒤 창 색의 사본 UiColorVisionSource를 읽어 행렬을 곱하고
+// 창 전체를 덮는다. RenderBase FullscreenTriangleVertex와 짝이다. 행렬은 CPU가 만든다
+// (UiCore/Rendering/ColorVision.h MakeColorVisionMatrix).
+//
+// 그리기 상수:
+//   row0–row2: 행렬의 행(xyz)이다. 색은 sRGB로 부호화한 값이다.
+//   options: x가 1이면 텍스처와 대상이 부호화한 값을 그대로 담는다(부호화·풀기를 하지 않는다).
+
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+
+struct UiColorVisionConstants {
+    float4 row0;
+    float4 row1;
+    float4 row2;
+    float4 options;
+};
+
+ROCKS_ROOT_CONSTANTS(UiColorVisionConstants, Draw);
+
+Texture2D UiColorVisionSource;
+
+float4 UiColorVisionPixel(float4 position : SV_Position) : SV_Target0 {
+    const float4 source = UiColorVisionSource.Load(int3(int2(position.xy), 0));
+    const float encodedTarget = Draw.options.x;
+    const float3 color = lerp(LinearToSrgb(source.rgb), source.rgb, encodedTarget);
+    const float3 changed = saturate(float3(dot(Draw.row0.xyz, color), dot(Draw.row1.xyz, color),
+                                           dot(Draw.row2.xyz, color)));
+    return float4(lerp(SrgbToLinear(changed), changed, encodedTarget), source.a);
+}

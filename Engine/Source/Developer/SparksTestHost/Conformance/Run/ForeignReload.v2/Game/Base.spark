@@ -1,0 +1,8 @@
+open class Fixture : ScriptableComponent {
+    var Bonus = 5;
+    var Level = 1;
+
+    fn Raise() {
+        Level += 1;
+    }
+}

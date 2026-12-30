@@ -1,0 +1,46 @@
+// 화면에서 끝나지 않은 반사 광선을 거리장으로 잇는다(엔진 셰이더 타입 RadiaReflectionFieldTraceCompute —
+// Docs/Design/Renderer 37.5o절 5.3, UE LumenReflectionTracing.usf ReflectionTraceMeshSDFsCS·ReflectionTraceVoxelsCS).
+// thread 하나가 광선 하나다. 광선 추적을 쓰는 view는 이것 대신 RadiaReflectionRayTrace.rsf를 쓴다.
+#include "/Engine/Private/Radia/RadiaFieldTrace.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionTraceResult.rsh"
+
+// 앞선 추적이 멈춘 자리에서 전역 거리장의 voxel 몇 개만큼 물러나는가다. 얇은 물체의 밖에서 다시 시작한다.
+static const float RadiaReflectionPullVoxels = 2.0;
+// 원뿔의 반각이 이보다 작으면(거울에 가까우면) 걸음을 흔들어 층을 지운다.
+static const float RadiaReflectionStepNoiseAngle = 0.0122718463;
+static const float RadiaReflectionStepNoise = 0.95;
+
+[numthreads(64, 1, 1)]
+void RadiaReflectionFieldTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    RadiaReflectionTrace trace;
+    if (LoadRadiaReflectionTrace(UnwrapDispatchThreadId(groupId, groupIndex, 64u), trace)) {
+        const RadiaReflectionRay ray = trace.ray;
+        const float bias = RadiaProbeRoot.probeField.x;
+        RadiaFieldRay path;
+        // 법선 쪽으로 띄우면 비친 그림이 밀린다. 광선을 따라 띄운다.
+        path.start = ray.position + ray.direction * bias;
+        path.direction = ray.direction;
+        path.reached = max(trace.reached - bias, 0.0);
+        path.maxDistance = RadiaProbeRoot.probeScreen.z;
+        path.meshRange = min(RadiaMeshRangeAt(ray.depth), path.maxDistance);
+        const uint clipmap = GlobalDistanceFieldClipmapOf(ray.position + ray.direction * path.reached);
+        path.globalPull = 0.0;
+        if (clipmap < GlobalDistanceFieldClipmapCount()) {
+            path.globalPull = LoadGlobalDistanceFieldClipmap(clipmap).voxelLength * RadiaReflectionPullVoxels;
+        }
+
+        path.noisePixel = float2(trace.texel) + 0.5;
+        path.noiseFrame = trace.frame;
+        path.stepScale = lerp(lerp(RadiaReflectionStepNoise, 1.0 / RadiaReflectionStepNoise, trace.noise), 1.0,
+                              saturate(ray.coneAngle / RadiaReflectionStepNoiseAngle));
+        path.expandsByRayDistance = false;
+        const RadiaTraceHit hit = TraceRadiaFields(path);
+        RadiaDistantTrace distant = MakeRadiaDistantTrace(trace);
+        if (RadiaReflectionContinues(hit)) {
+            StartRayOutsideGlobalDistanceField(distant.start, ray.direction, distant.reach,
+                                               max(RadiaProbeRoot.probeControl.z, 1u));
+        }
+
+        StoreRadiaReflectionTrace(trace, hit, bias, distant);
+    }
+}

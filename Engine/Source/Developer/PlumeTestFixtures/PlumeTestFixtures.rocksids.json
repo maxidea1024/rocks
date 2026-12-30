@@ -1,0 +1,159 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureIssuePort::failCollect",
+      "id": "16eb33893fc94489992bdef39aed530f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureIssuePort::fixCount",
+      "id": "31099e03c75a47fb9a7ed76069bd91c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureIssuePort::reportKind",
+      "id": "2aa2a3edf8be4214b99abe77751d41e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureIssuePort::reportUnknown",
+      "id": "caa3b43568264901a0362a94794314db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureLossyPort::scale",
+      "id": "42718d5d5ee74ee58d71a5d6b0185803",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixturePort::dependsOn",
+      "id": "dc560e2ccc534c0d904c4e382096c21a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixturePort::loadAsset",
+      "id": "2b83d491351f474ba57fff2becf7883b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixturePort::scale",
+      "id": "7516625f5c464677962742fc2281c627",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::failInit",
+      "id": "9fa3c4646f6a41e891670b4bd6899d9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::reinitEvery",
+      "id": "ff08364a333344d4add3f499f206d426",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::scale",
+      "id": "ae6ef5a42030444bab03b4104645eae0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::tickFirst",
+      "id": "42f28866f8f74abfa5cfe3c29a540f09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeFixtureTickPort::tickLast",
+      "id": "d7bf680bd2744b65a48193686a95e6b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureClashPort",
+      "id": "4b01311c5d7847f2b1095d8a82f775d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureExportHandler",
+      "id": "d30312a861cf492e8199f0bf251dd55f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureIssuePort",
+      "id": "7c378b53bf764337be4447b839dbe87f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureLatePort",
+      "id": "82399e21084044a39e92f2eead1b4203",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureLossyPort",
+      "id": "d080ddcd70ff42c49ab79338caf31ea6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureOtherPort",
+      "id": "8626d7285ebf4e95aad0963a2122c1e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixturePort",
+      "id": "a3f7b04f39044ced8fe76e3732ab7fb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureRefreshPort",
+      "id": "95a1c4568f0b4f4bb8539680b5c7d50d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeFixtureTickPort",
+      "id": "cdcfae364eb943c18a553cd0047eb341",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

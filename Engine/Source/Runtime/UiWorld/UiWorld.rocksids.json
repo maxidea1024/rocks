@@ -1,0 +1,509 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ActionIconWidget::action_",
+      "id": "c9ba3052451b4fa19ff4618e9ec6c30c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActionIconWidget::alwaysHidden_",
+      "id": "24253bc6936540b0b8638024416da5e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ActionIconWidget::designTimeKey_",
+      "id": "baf0753cc23849a09431bc2318fb69fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundActionBarWidget::actionButtonClass_",
+      "id": "6b106b4f7b644191a90872183845b71c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundActionBarWidget::displayOwningPlayerActionsOnly_",
+      "id": "2f4e7c3d3d7e403c868a0e9fa3f75476",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BoundActionBarWidget::ignoreDuplicateActions_",
+      "id": "f3e64e94f54143de93f49652bd219009",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontEntry::font",
+      "id": "0ea33787a1f745159b3142c5bb571e0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontEntry::size",
+      "id": "e96b94fd1ef74ca7bb14ec1a39a81fe2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontEntry::typeface",
+      "id": "4d7b8b5b8c0a4ac2b9be006235764a18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::additional",
+      "id": "f3a71909ea5a45d9acd6054e34fcb9bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::defaultFont",
+      "id": "229ad49d966c48f99f28f3bc02772037",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::large",
+      "id": "0eb02b43359a4d9d8c04700d4760cef8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::medium",
+      "id": "5cad84b4b5e14cf4bf58200c2b032cec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::monospace",
+      "id": "ba9c19876ba0476ba6309dfe582eeec6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::small",
+      "id": "84c74a3c472e418b81f04f11fd228347",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::subtitle",
+      "id": "413677f11ebf4d1bafb390b335500384",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EngineFontSettings::tiny",
+      "id": "90a776b6f05944ca8338dd59a09fedfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::canChangeGamepadType",
+      "id": "b31461100ec9415c98eb012311d47285",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::defaultDevice",
+      "id": "dfdef6e0a4084cd9b5ae5724d2629c8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::defaultGamepadName",
+      "id": "f7eeb14ed2c045dfbb4bbbd808a47f5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::iconSets",
+      "id": "a7ac273f094e4da7afb7cc7e3c82c280",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::supportsGamepad",
+      "id": "bb30b165664243bba88b16361451306c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::supportsKeyboardMouse",
+      "id": "c1e34900e3c24ae8b4a27951baae9d05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::InputIconSettings::supportsTouch",
+      "id": "06872d5a8bd644e68c090b9e0da47426",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::backgroundColor_",
+      "id": "e5f0d6235de94b34b0f83a8197952b00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::blendMode_",
+      "id": "10df84f745754f2da65b4b238e0d7341",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::cylinderArcAngle_",
+      "id": "f65cb18d70f44f8a95aaf0e17031456b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::drawAtDesiredSize_",
+      "id": "4dd17bd7ebe1439b8c9fcf174f0f1da3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::drawSize_",
+      "id": "79e3d3eb2d4d45e5831c48f8a1b1b6da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::geometryMode_",
+      "id": "dc29b9563a51430ea95d7432dcf540a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::manualRedraw_",
+      "id": "6177da0831e649f683a379cdb23f07bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::opacityFromTexture_",
+      "id": "d8df2a95499e467cab2828904aa16958",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::pivot_",
+      "id": "d8460c8b4792435396ef27d55a4693a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::playerId_",
+      "id": "74585f95d06444cc890252b02dd57c22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::receiveHardwareInput_",
+      "id": "f0cd63becfbe4777a90c27f35e384532",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::redrawInterval_",
+      "id": "27696ff856d54ac2a67303ea8148374d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::screenSpace_",
+      "id": "293ce938328e4cd282b8f7db7cc7ab2a",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::space_",
+      "id": "602bb7fe0c62485f80a4f21059ea034b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::tickWhenOffscreen_",
+      "id": "908c59487a064a9c98820bb5bc6c9fdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::timingPolicy_",
+      "id": "52b14c2fcb274112b036d8d89c01188f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::tintColorAndOpacity_",
+      "id": "f7a7177f6a2c40dc8b55291e1519e44a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::twoSided_",
+      "id": "86fa4d6f0d5242e588510dd0b7fd0ee3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::widgetAsset_",
+      "id": "e2d580c69e7441bf83d9e7efacdce504",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::widgetClass_",
+      "id": "812d5c9d3f0045b79ad74d79b1d27bb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::widget_",
+      "id": "e9c23321986c449fa18ebe4152b774ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::windowFocusable_",
+      "id": "722a6a35c13c46ffa57a393bed2fb6ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::hitTesting_",
+      "id": "adeda95529624d00b5871dac9fafad86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::hoveredWidgetChanged",
+      "id": "28567b5744ee412dac8490e160115ea5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::interactionDistance_",
+      "id": "c8b404ac8e594ea9bbedf583d1495838",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::pointerIndex_",
+      "id": "87b1989df35144a8ae458b9f22a1d394",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::showDebug_",
+      "id": "f15c82b8411f484caf9cc647e720127c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::source_",
+      "id": "54f48565c9bd4ad68714cbd89d88b391",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::traceChannel_",
+      "id": "ad9b36111c8d48debee319ef13d40170",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::virtualUserIndex_",
+      "id": "b0c578401edc4da2b0c156ef5227b10e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetComponent::RequestRedraw",
+      "id": "b6113a2acb4c422ca686eb4b501e7492",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::IsOverFocusable",
+      "id": "959991cc93804239ba8c10b99f0fbd6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::IsOverHitTestVisible",
+      "id": "69f14f81515c4b14beb89a478903b3cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::IsOverInteractable",
+      "id": "3c3d869982ba449fa93cfafa2b685fbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ui::WorldWidgetInteractionComponent::LocalHitLocation",
+      "id": "98c44aa230d049348a326cbc5dcf7deb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ActionIconWidget",
+      "id": "e780e217dcb94c058f0050e0abbeb615",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BoundActionBarWidget",
+      "id": "75958c64c6eb44aca5caa9f9e030487d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BoundActionButtonWidget",
+      "id": "c97eba4bc4ac4a94b8ae52b393dd7b60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EngineFontEntry",
+      "id": "47b6ffb9f9454d11b3751baf29284459",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EngineFontSettings",
+      "id": "747dcd6303984138a4e300fa4bf6de04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::InputIconSettings",
+      "id": "4a9786753bbd4acbb63ef219f7f6661c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetBlendMode",
+      "id": "fbf670f993444a9d84014157b2921f38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetGeometryMode",
+      "id": "d68af186782243aa999e37bbe9b8a302",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetInteractionSource",
+      "id": "2ebf669cea07421286505682ccdda013",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetSpace",
+      "id": "c08f18a3800449b5b7b8cbeba3c18ed2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetTimingPolicy",
+      "id": "18a3e59d644642429cabc60a6774a95c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WorldWidgetComponent",
+      "id": "6b0cc10eadd245fab59aa9280ed33dd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WorldWidgetInteractionComponent",
+      "id": "053ae495e84c43c8b99d21f86d7061b9",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

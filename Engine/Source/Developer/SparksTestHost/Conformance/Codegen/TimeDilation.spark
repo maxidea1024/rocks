@@ -1,0 +1,8 @@
+class Slower : Actor {
+    var Applied: float = 1.0;
+
+    on Tick() {
+        Applied = Time.SetDilation(Time.Dilation * 0.5);
+        _ = Time.SetDilation(1.0);
+    }
+}

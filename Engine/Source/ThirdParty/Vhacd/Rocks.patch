@@ -1,0 +1,413 @@
+diff --git a/include/RocksConvexDecomposition.h b/include/RocksConvexDecomposition.h
+new file mode 100644
+index 0000000..052dcb8
+--- /dev/null
++++ b/include/RocksConvexDecomposition.h
+@@ -0,0 +1,41 @@
++#pragma once
++
++// Rocks interface of V-HACD (added by Rocks.patch, not part of the upstream archive). It has plain types only, so the consumer does not
++// see the C++ standard library or exceptions.
++
++#include <stdint.h>
++
++namespace rocks_vhacd {
++
++struct Input {
++    // Three values per point.
++    const double* points = nullptr;
++    uint32_t pointCount = 0;
++    // Three point indices per triangle. Every index must be below pointCount.
++    const uint32_t* triangles = nullptr;
++    uint32_t triangleCount = 0;
++    uint32_t maxHulls = 0;
++    uint32_t maxPointsPerHull = 0;
++    // Approximate number of voxels.
++    uint32_t voxels = 0;
++};
++
++// Called on the thread that runs Decompose.
++class Listener {
++public:
++    // percent goes from 0 to 100 and never goes back. Returning false cancels the run.
++    virtual bool OnProgress(double percent) noexcept = 0;
++
++    // One hull of the result, three values per point. The pointer is valid during the call.
++    virtual void OnHull(const double* points, uint32_t pointCount) noexcept = 0;
++
++protected:
++    ~Listener() = default;
++};
++
++enum class Outcome { Complete, Canceled, OutOfMemory, Failed };
++
++// Runs on the calling thread until the end. OnHull is called only when the run completes.
++Outcome Decompose(const Input& input, Listener& listener) noexcept;
++
++} // namespace rocks_vhacd
+diff --git a/include/VHACD.h b/include/VHACD.h
+index 6c8b869..ad80834 100644
+--- a/include/VHACD.h
++++ b/include/VHACD.h
+@@ -993,8 +993,8 @@ public:
+     VHACD::IVHACD::IUserLogger* m_logger{ nullptr };
+ };
+ BoundsAABB::BoundsAABB(const std::vector<VHACD::Vertex>& points)
+-        : m_min(points[0])
+-        , m_max(points[0])
++        : m_min(points.empty() ? VHACD::Vect3(0, 0, 0) : VHACD::Vect3(points[0]))
++        , m_max(m_min)
+ {
+     for (uint32_t i = 1; i < points.size(); ++i)
+     {
+@@ -3143,7 +3143,6 @@ int ConvexHull::InitVertexArray(std::vector<ConvexHullVertex>& points,
+     if (!validTetrahedrum)
+     {
+         m_points.resize(0);
+-        assert(0);
+         return count;
+     }
+ 
+@@ -3171,7 +3170,6 @@ int ConvexHull::InitVertexArray(std::vector<ConvexHullVertex>& points,
+     if (!validTetrahedrum)
+     {
+         m_points.resize(0);
+-        assert(0);
+         return count;
+     }
+ 
+@@ -3370,7 +3368,7 @@ void ConvexHull::CalculateConvexHull3D(ConvexHullAABBTreeNode* vertexTree,
+                 if (!face1.m_mark && (face1.Evalue(m_points, p) < double(0.0)))
+                 {
+                     #ifdef _DEBUG
+-                    for (const auto node : deleteList)
++                    for (const auto& node : deleteList)
+                     {
+                         assert(node != node1);
+                     }
+@@ -4909,7 +4907,8 @@ public:
+                   const std::vector<VHACD::Triangle>& triangles,
+                   const size_t dim,
+                   FillMode fillMode,
+-                  const AABBTree& aabbTree);
++                  const AABBTree& aabbTree,
++                  const std::function<bool(double)>& onProgress);
+ 
+     void RaycastFill(const AABBTree& aabbTree);
+ 
+@@ -5095,7 +5094,8 @@ void Volume::Voxelize(const std::vector<VHACD::Vertex>& points,
+                       const std::vector<VHACD::Triangle>& indices,
+                       const size_t dimensions,
+                       FillMode fillMode,
+-                      const AABBTree& aabbTree)
++                      const AABBTree& aabbTree,
++                      const std::function<bool(double)>& onProgress)
+ {
+     double a = std::pow(dimensions, 0.33);
+     size_t dim = a * double(1.5);
+@@ -5196,6 +5196,10 @@ void Volume::Voxelize(const std::vector<VHACD::Vertex>& points,
+             ++k1;
+         for (size_t i_id = i0; i_id < i1; ++i_id)
+         {
++            if (!onProgress((double(t) * double(100.0)) / double(indices.size())))
++            {
++                return;
++            }
+             boxcenter[0] = uint32_t(i_id);
+             for (size_t j_id = j0; j_id < j1; ++j_id)
+             {
+@@ -5647,7 +5651,7 @@ void ShrinkWrap(SimpleMesh& sourceConvexHull,
+     // If it is, then replace the point with the shrinkwrapped / projected point
+     for (uint32_t j = 0; j < sourceConvexHull.m_vertices.size(); j++)
+     {
+-        VHACD::Vertex& p = sourceConvexHull.m_vertices[j];
++        VHACD::Vertex p = sourceConvexHull.m_vertices[j];
+         if (doShrinkWrap)
+         {
+             VHACD::Vect3 closest;
+@@ -5662,6 +5666,13 @@ void ShrinkWrap(SimpleMesh& sourceConvexHull,
+     VHACD::QuickHull qh;
+     uint32_t tcount = qh.ComputeConvexHull(verts,
+                                             maxHullVertexCount);
++    if (tcount == 0 && doShrinkWrap)
++    {
++        // The projected points are flat (the source is thinner than the hull tolerance), so keep the
++        // unprojected hull.
++        tcount = qh.ComputeConvexHull(sourceConvexHull.m_vertices,
++                                      maxHullVertexCount);
++    }
+     if (tcount)
+     {
+         sourceConvexHull.m_vertices = qh.GetVertices();
+@@ -5968,12 +5979,12 @@ public:
+     std::unordered_map<uint32_t, uint32_t>      m_voxelIndexMap; // Maps from a voxel coordinate space into a vertex index space
+     std::vector<VHACD::Vertex>                  m_vertices;
+     std::vector<VHACD::Triangle>                m_indices;
+-    static uint32_t                             m_voxelHullCount;
++    static std::atomic<uint32_t>                m_voxelHullCount;
+     IVHACD::Parameters                          m_params;
+     VHACDCallbacks*                             m_callbacks{ nullptr };
+ };
+ 
+-uint32_t VoxelHull::m_voxelHullCount = 0;
++std::atomic<uint32_t> VoxelHull::m_voxelHullCount{ 0 };
+ 
+ VoxelHull::VoxelHull(const VoxelHull& parent,
+                      SplitAxis axis,
+@@ -7197,28 +7208,28 @@ void VHACDImpl::CopyInputMesh(const std::vector<VHACD::Vertex>& points,
+     m_recipScale = m_scale > double(0.0) ? double(1.0) / m_scale : double(0.0);
+ 
+     {
+-        VHACD::VertexIndex vi = VHACD::VertexIndex(double(0.001), false);
++        m_vertices.reserve(points.size());
++        for (const VHACD::Vertex& p : points)
++        {
++            m_vertices.emplace_back((VHACD::Vect3(p) - m_center) * m_recipScale);
++        }
+ 
+         uint32_t dcount = 0;
+ 
+         for (uint32_t i = 0; i < triangles.size() && !m_canceled; ++i)
+         {
+             const VHACD::Triangle& t = triangles[i];
+-            const VHACD::Vertex& p1 = points[t.mI0];
+-            const VHACD::Vertex& p2 = points[t.mI1];
+-            const VHACD::Vertex& p3 = points[t.mI2];
+-
+-            uint32_t i1 = GetIndex(vi, p1);
+-            uint32_t i2 = GetIndex(vi, p2);
+-            uint32_t i3 = GetIndex(vi, p3);
++            // The vertices are not welded: welding at 0.1% of the size removes thin parts.
++            VHACD::Vect3 e1 = VHACD::Vect3(m_vertices[t.mI1]) - VHACD::Vect3(m_vertices[t.mI0]);
++            VHACD::Vect3 e2 = VHACD::Vect3(m_vertices[t.mI2]) - VHACD::Vect3(m_vertices[t.mI0]);
+ 
+-            if ( i1 == i2 || i1 == i3 || i2 == i3 )
++            if ( !(e1.Cross(e2).GetNormSquared() > double(0.0)) )
+             {
+                 dcount++;
+             }
+             else
+             {
+-                m_indices.emplace_back(i1, i2, i3);
++                m_indices.push_back(t);
+             }
+         }
+ 
+@@ -7233,8 +7244,6 @@ void VHACDImpl::CopyInputMesh(const std::vector<VHACD::Vertex>& points,
+                 m_params.m_logger->Log(scratch);
+             }
+         }
+-
+-        m_vertices = vi.TakeVertices();
+     }
+ 
+     // Create the raycast mesh
+@@ -7259,7 +7268,14 @@ void VHACDImpl::CopyInputMesh(const std::vector<VHACD::Vertex>& points,
+                             m_indices,
+                             m_params.m_resolution,
+                             m_params.m_fillMode,
+-                            m_AABBTree);
++                            m_AABBTree,
++                            [this](double stageProgress)
++                            {
++                                ProgressUpdate(Stages::VOXELIZING_INPUT_MESH,
++                                               stageProgress,
++                                               "Voxelizing Input Mesh");
++                                return !m_canceled;
++                            });
+         m_voxelScale = m_voxelize.GetScale();
+         m_voxelHalfScale = m_voxelScale * double(0.5);
+         m_voxelBmin = m_voxelize.GetBounds().GetMin();
+@@ -7341,20 +7357,9 @@ void VHACDImpl::PerformConvexDecomposition()
+         double maxHulls = pow(2, m_params.m_maxRecursionDepth);
+         // We recursively split convex hulls until we can
+         // no longer recurse further.
+-        Timer t;
+-
+         while ( !m_pendingHulls.empty() && !m_canceled )
+         {
+             size_t count = m_pendingHulls.size() + m_voxelHulls.size();
+-            double e = t.PeekElapsedSeconds();
+-            if ( e >= double(0.1) )
+-            {
+-                t.Reset();
+-                double stageProgress = (double(count) * double(100.0)) / maxHulls;
+-                ProgressUpdate(Stages::PERFORMING_DECOMPOSITION,
+-                               stageProgress,
+-                               "Performing recursive decomposition of convex hulls");
+-            }
+             // First we make a copy of the hulls we are processing
+             std::vector<std::unique_ptr<VoxelHull>> oldList = std::move(m_pendingHulls);
+             // For each hull we want to split, we either
+@@ -7381,7 +7386,16 @@ void VHACDImpl::PerformConvexDecomposition()
+                     else
+ #endif
+                     {
+-                        i->PerformPlaneSplit();
++                        if ( !m_canceled )
++                        {
++                            ProgressUpdate(Stages::PERFORMING_DECOMPOSITION,
++                                           (double(count) * double(100.0)) / maxHulls,
++                                           "Performing recursive decomposition of convex hulls");
++                        }
++                        if ( !m_canceled )
++                        {
++                            i->PerformPlaneSplit();
++                        }
+                     }
+                 }
+             }
+@@ -7498,8 +7512,8 @@ void VHACDImpl::PerformConvexDecomposition()
+                     else
+                     {
+                         tasks.push_back(std::move(t));
+-                        CostTask* task = &tasks.back();
+ #if !VHACD_DISABLE_THREADING
++                        CostTask* task = &tasks.back();
+                         if ( m_threadPool )
+                         {
+                             task->m_future = m_threadPool->enqueue([task]
+@@ -7530,10 +7544,19 @@ void VHACDImpl::PerformConvexDecomposition()
+                 else
+ #endif
+                 {
++                    size_t completed = 0;
+                     for (CostTask& task : tasks)
+                     {
++                        ProgressUpdate(Stages::COMPUTING_COST_MATRIX,
++                                       (double(completed) * double(100.0)) / double(tasks.size()),
++                                       "Computing Hull Merge Cost Matrix");
++                        if ( m_canceled )
++                        {
++                            break;
++                        }
+                         PerformMergeCostTask(task);
+                         AddCostToPriorityQueue(task);
++                        ++completed;
+                     }
+                 }
+                 ProgressUpdate(Stages::COMPUTING_COST_MATRIX,
+@@ -7545,7 +7568,6 @@ void VHACDImpl::PerformConvexDecomposition()
+             {
+                 ScopedTime stMerging("Merging Convex Hulls",
+                                      m_params.m_logger);
+-                Timer t;
+                 // Now that we know the cost to merge each hull, we can begin merging them.
+                 bool cancel = false;
+ 
+@@ -7557,15 +7579,14 @@ void VHACDImpl::PerformConvexDecomposition()
+                         && !m_hullPairQueue.empty()
+                         && !m_canceled)
+                 {
+-                    double e = t.PeekElapsedSeconds();
+-                    if ( e >= double(0.1) )
++                    uint32_t hullsProcessed = startCount - uint32_t(m_hulls.size() );
++                    double stageProgress = double(hullsProcessed * 100) / double(maxMergeCount);
++                    ProgressUpdate(Stages::MERGING_CONVEX_HULLS,
++                                   stageProgress,
++                                   "Merging Convex Hulls");
++                    if ( m_canceled )
+                     {
+-                        t.Reset();
+-                        uint32_t hullsProcessed = startCount - uint32_t(m_hulls.size() );
+-                        double stageProgress = double(hullsProcessed * 100) / double(maxMergeCount);
+-                        ProgressUpdate(Stages::MERGING_CONVEX_HULLS,
+-                                       stageProgress,
+-                                       "Merging Convex Hulls");
++                        break;
+                     }
+ 
+                     HullPair hp = m_hullPairQueue.top();
+@@ -7655,6 +7676,10 @@ void VHACDImpl::PerformConvexDecomposition()
+                         }
+                     }
+                 }
++                if ( m_canceled )
++                {
++                    return; // Clean releases the hulls
++                }
+                 // Ok...once we are done, we copy the results!
+                 m_meshId -= 0;
+                 ProgressUpdate(Stages::FINALIZING_RESULTS,
+@@ -7664,52 +7689,63 @@ void VHACDImpl::PerformConvexDecomposition()
+                 {
+                     if ( m_canceled )
+                     {
+-                        break;
++                        break; // Clean releases the rest
+                     }
+-                    ConvexHull* ch = i.second;
++                    std::unique_ptr<ConvexHull> ch(i.second);
++                    i.second = nullptr;
+                     // We now must reduce the convex hull
+                     if ( ch->m_points.size() > m_params.m_maxNumVerticesPerCH || m_params.m_shrinkWrap)
+                     {
+-                        ConvexHull* reduce = ComputeReducedConvexHull(*ch,
+-                                                                      m_params.m_maxNumVerticesPerCH,
+-                                                                      m_params.m_shrinkWrap);
+-                        ReleaseConvexHull(ch);
+-                        ch = reduce;
++                        ch.reset(ComputeReducedConvexHull(*ch,
++                                                          m_params.m_maxNumVerticesPerCH,
++                                                          m_params.m_shrinkWrap));
+                     }
+                     ScaleOutputConvexHull(*ch);
+                     ch->m_meshId = m_meshId;
+                     m_meshId++;
+-                    m_convexHulls.push_back(ch);
++                    m_convexHulls.push_back(ch.get());
++                    ch.release();
++                }
++                if ( !m_canceled )
++                {
++                    m_hulls.clear(); // since the hulls were moved into the output list, we don't need to delete them from this container
+                 }
+-                m_hulls.clear(); // since the hulls were moved into the output list, we don't need to delete them from this container
+                 ProgressUpdate(Stages::FINALIZING_RESULTS,
+                                100,
+                                "Finalized results complete");
+             }
+         }
+-        else
++        else if ( !m_canceled )
+         {
+             ProgressUpdate(Stages::FINALIZING_RESULTS,
+                            0,
+                            "Finalizing results");
+             m_meshId = 0;
+-            for (auto& ch : hulls)
++            for (auto& hull : hulls)
+             {
++                if ( m_canceled )
++                {
++                    break; // Clean releases the rest
++                }
++                std::unique_ptr<ConvexHull> ch(hull);
++                m_hulls[hull->m_meshId] = nullptr;
+                 // We now must reduce the convex hull
+                 if ( ch->m_points.size() > m_params.m_maxNumVerticesPerCH  || m_params.m_shrinkWrap )
+                 {
+-                    ConvexHull* reduce = ComputeReducedConvexHull(*ch,
+-                                                                  m_params.m_maxNumVerticesPerCH,
+-                                                                  m_params.m_shrinkWrap);
+-                    ReleaseConvexHull(ch);
+-                    ch = reduce;
++                    ch.reset(ComputeReducedConvexHull(*ch,
++                                                      m_params.m_maxNumVerticesPerCH,
++                                                      m_params.m_shrinkWrap));
+                 }
+                 ScaleOutputConvexHull(*ch);
+                 ch->m_meshId = m_meshId;
+                 m_meshId++;
+-                m_convexHulls.push_back(ch);
++                m_convexHulls.push_back(ch.get());
++                ch.release();
++            }
++            if ( !m_canceled )
++            {
++                m_hulls.clear();
+             }
+-            m_hulls.clear();
+             ProgressUpdate(Stages::FINALIZING_RESULTS,
+                            100,
+                            "Finalized results");

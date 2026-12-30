@@ -1,0 +1,15 @@
+// 놓은 probe의 수로 뒤 pass의 간접 dispatch 인자를 쓴다(엔진 셰이더 타입 RadiaProbeArgumentsCompute —
+// Docs/Design/Renderer 37.5m절 4).
+#include "/Engine/Private/Radia/RadiaProbeCommon.rsh"
+
+[numthreads(1, 1, 1)]
+void RadiaProbeArgumentsCompute() {
+    const uint count = min(radiaProbeCounts.Load(0u), RadiaProbeRoot.probeControl.x);
+    const uint side = RadiaProbeRoot.probeTrace.x;
+    // 더 놓은 것이 없으면 부르지 않는다. 있으면 처음부터 세고 타일의 것은 건너뛴다.
+    WriteDispatchArguments(radiaProbeArgumentsTarget, RadiaProbeExtraArguments,
+                           DispatchArgumentsForThreads(count > RadiaProbeTileCount() ? count : 0u, 64u));
+    WriteDispatchArguments(radiaProbeArgumentsTarget, RadiaProbeGroupArguments, DispatchArgumentsForThreads(count, 1u));
+    WriteDispatchArguments(radiaProbeArgumentsTarget, RadiaProbeRayArguments,
+                           DispatchArgumentsForThreads(count * side * side, 64u));
+}

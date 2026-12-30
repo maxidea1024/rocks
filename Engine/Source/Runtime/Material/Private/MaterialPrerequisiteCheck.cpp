@@ -1,0 +1,106 @@
+#include <Base/Compiler.h>
+#include <Material/Material.h>
+#include <Material/MaterialFunctionInstance.h>
+#include <Material/MaterialInstance.h>
+#include <Material/MaterialPrerequisiteCheck.h>
+
+// 에셋 TODO 필드 검사다(Docs/Design/MaterialSystem 4.6.1·19.4.1·19.9·19.11절).
+namespace rocks {
+
+namespace {
+
+using material::MaterialAssetReference;
+using material::MaterialPrerequisite;
+
+// 검사 한 줄이다(쓰였는가·선행·필드 경로·파라미터 override 목록인가).
+struct Use {
+    bool used;
+    MaterialPrerequisite prerequisite;
+    StringView field;
+    bool parameterOverride = false;
+};
+
+Result<void> AddUses(Array<MaterialPrerequisiteUse>& out, Span<const Use> uses) noexcept {
+    for (const Use& use : uses) {
+        if (!use.used) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(
+                MaterialPrerequisiteUse{use.prerequisite, use.field, use.parameterOverride});
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// Optional override는 값이 있으면(없음으로 덮기 포함) 쓰인 것이다.
+bool HasOverride(const Optional<MaterialAssetReference>& reference) noexcept {
+    return reference.HasValue();
+}
+
+} // namespace
+
+Result<void> CollectUsedPrerequisites(const MaterialBase& base,
+                                      Array<MaterialPrerequisiteUse>& out) noexcept {
+    const Use uses[] = {
+        {!base.neuralProfile.IsNull(), MaterialPrerequisite::NeuralProfile, "neuralProfile"},
+    };
+    return AddUses(out, uses);
+}
+
+Result<void> CollectUsedPrerequisites(const Material& material,
+                                      Array<MaterialPrerequisiteUse>& out) noexcept {
+    if (auto base = CollectUsedPrerequisites(static_cast<const MaterialBase&>(material), out);
+        !base) {
+        return base;
+    }
+
+    const Use uses[] = {
+        {!material.renderTracePhysicalMaterials.IsEmpty(), MaterialPrerequisite::PhysicalMaterial,
+         "renderTracePhysicalMaterials"},
+        {!material.virtualizedGeometryOverride.IsNull(), MaterialPrerequisite::VirtualizedGeometry,
+         "virtualizedGeometryOverride"},
+        {material.traits.relaxVirtualTextureRestrictions, MaterialPrerequisite::VirtualTexture,
+         "traits.relaxVirtualTextureRestrictions"},
+    };
+    return AddUses(out, uses);
+}
+
+Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
+                                      Array<MaterialPrerequisiteUse>& out) noexcept {
+    if (auto base = CollectUsedPrerequisites(static_cast<const MaterialBase&>(instance), out);
+        !base) {
+        return base;
+    }
+
+    const Use uses[] = {
+        {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
+         "textureCollectionOverrides", true},
+        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides", true},
+        {HasOverride(instance.virtualizedGeometryOverride),
+         MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
+    };
+    return AddUses(out, uses);
+}
+
+Result<void> CollectUsedPrerequisites(const MaterialFunctionInstance& instance,
+                                      Array<MaterialPrerequisiteUse>& out) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    const Use uses[] = {
+        {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
+         "textureCollectionOverrides", true},
+        {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides", true},
+    };
+    return AddUses(out, uses);
+#else
+    // 편집 데이터가 없으면 볼 필드가 없다(모든 필드가 EditorOnly).
+    (void)instance;
+    (void)out;
+    return Result<void>::Success();
+#endif
+}
+
+} // namespace rocks

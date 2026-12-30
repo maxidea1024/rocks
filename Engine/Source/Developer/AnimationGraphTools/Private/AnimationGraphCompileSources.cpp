@@ -1,0 +1,105 @@
+#include "AnimationGraphCompilation.h"
+
+#include <AnimationGraphTools/AnimationGraphSourceMap.h>
+#include <ContentHashing/ContentHasher.h>
+#include <Core/Algorithms.h>
+
+// 프로그램의 번호와 문서의 노드를 잇는 부분이다(Docs/Design/AnimationGraph 21.6절).
+namespace rocks {
+
+AnimationSourceNode AnimationGraphCompilation::SourceOf(uint32 index) const noexcept {
+    const Guid id = nodes_[index].graph->id;
+    // 접힌 그래프에서 온 노드는 원래 그래프로 적는다.
+    const usize at =
+        algo::LowerBound(owners_.View(), id,
+                         [](const nodegraph::FlattenedNodeOwner& owner, const Guid& key) noexcept {
+                             return GuidLess(owner.node, key);
+                         });
+    const bool isFlattened = at < owners_.Size() && owners_[at].node == id;
+    return {isFlattened ? owners_[at].graph : scopes_[nodes_[index].scope].source->id, id};
+}
+
+// Run이 성공한 뒤에 부른다.
+Result<void> AnimationGraphCompilation::FillSourceMap(Span<const uint8> program,
+                                                      AnimationGraphSourceMap& out) const noexcept {
+    out.Clear();
+    for (const uint32 index : poseOrder_) {
+        if (auto added = out.poses.TryPushBack(SourceOf(index)); !added) {
+            return added;
+        }
+    }
+
+    for (const Machine& machine : machines_) {
+        if (auto added = AddMachineSources(machine, out); !added) {
+            return added;
+        }
+    }
+
+    // 노드의 id 순서다.
+    for (const uint32 index : byId_) {
+        if (auto added = AddValueSources(index, out); !added) {
+            return added;
+        }
+    }
+
+    out.program = ContentHasher::Hash(program);
+    return Result<void>::Success();
+}
+
+Result<void>
+AnimationGraphCompilation::AddMachineSources(const Machine& machine,
+                                             AnimationGraphSourceMap& out) const noexcept {
+    AnimationSourceMachine entry;
+    entry.source = SourceOf(machine.node);
+    entry.firstState = static_cast<uint32>(out.states.Size());
+    entry.stateCount = machine.states.count;
+    entry.firstTransition = static_cast<uint32>(out.transitions.Size());
+    entry.transitionCount = machine.transitions.count;
+    for (const MachineState& state :
+         machineStates_.View().Slice(machine.states.first, machine.states.count)) {
+        if (auto added = out.states.TryPushBack(SourceOf(state.node)); !added) {
+            return added;
+        }
+    }
+
+    for (const MachineTransition& transition :
+         machineTransitions_.View().Slice(machine.transitions.first, machine.transitions.count)) {
+        if (auto added = out.transitions.TryPushBack(SourceOf(transition.node)); !added) {
+            return added;
+        }
+    }
+
+    return out.machines.TryPushBack(entry);
+}
+
+Result<void>
+AnimationGraphCompilation::AddValueSources(uint32 index,
+                                           AnimationGraphSourceMap& out) const noexcept {
+    const Node& node = nodes_[index];
+    const bool isParameter = node.reached && node.parameter != None;
+    if (!isParameter && node.command == None) {
+        return Result<void>::Success();
+    }
+
+    uint32 output = 0;
+    for (const Pin& pin : PinsOf(index)) {
+        if (pin.type.input) {
+            continue;
+        }
+
+        const AnimationValueRef value =
+            isParameter
+                ? AnimationValueRef::Make(AnimationValueTable::Parameter, node.parameter)
+                : AnimationValueRef::Make(AnimationValueTable::Result, node.firstResult + output);
+        ++output;
+        if (auto added =
+                out.values.TryPushBack(AnimationSourceValue{SourceOf(index), pin.name, value});
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks

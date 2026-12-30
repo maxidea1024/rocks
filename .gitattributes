@@ -2,10 +2,31 @@
 *.md text eol=lf
 *.csv text eol=lf
 *.json text eol=lf
+*.json5 text eol=lf
 *.cpp text eol=lf
 *.hpp text eol=lf
 *.h text eol=lf
 *.c text eol=lf
+# cmd.exe mislabels goto targets and labels in LF-only batch files.
+*.bat text eol=crlf
+# External library sources (<root>/<Lib>/<lib>-<version>/, where the roots are Core/Source/ThirdParty and Engine/Source/ThirdParty) are kept
+# byte for byte (no line ending conversion). Each library's ThirdParty.json verifies them with per-file SHA-256. Rocks glue lives directly under <Lib>/
+# and is outside this rule.
+Core/Source/ThirdParty/*/*/** -text
+Engine/Source/ThirdParty/*/*/** -text
+# Patches of traceable modifications keep LF as is (ThirdPartyPatch rejects CR, and context line bytes must match the source).
+Core/Source/ThirdParty/*/*.patch text eol=lf
+Engine/Source/ThirdParty/*/*.patch text eol=lf
+# Offline tool build scripts and patches of prebuilt binaries (<Lib>/Build/) are written by Rocks, so they are excluded from the source rule (later rules win).
+Engine/Source/ThirdParty/*/Build/** text eol=lf
 *.pdf binary
 *.png binary
+# Flat (uncompressed) Radiance RGBE images can lack NUL bytes, so text detection would treat them as text.
+*.hdr binary
 *.zip binary
+*.gz binary
+*.vdb binary
+# Unreal exchange bundle blobs are named by the SHA-256 of their bytes (Docs/Design/UnrealExchange section 3.1), so they are kept byte for byte.
+**/*.rxbundle/blobs/** binary
+# Golden Visual Studio files (Docs/Design/ProjectFiles.ko.md section 16 V5) are compared byte for byte, CRLF included.
+Programs/Rocks.Build.IntegrationTests/ProjectFiles/Golden/** -text

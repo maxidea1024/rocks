@@ -1,0 +1,14 @@
+struct Binds {
+    var Main: InputAction?;
+    var Every: Array<InputAction> = [];
+}
+
+class Pad : ScriptableComponent {
+    @edit var Jump: InputAction;
+    @save var Spare: InputAction?;
+    @net var Shared: InputAction?;
+    @save var Many: Array<InputAction> = [];
+    @save var Keyed: Map<InputAction, int> = [];
+    @net var Grouped = Binds();
+    @save var Stored: Interactable?;
+}

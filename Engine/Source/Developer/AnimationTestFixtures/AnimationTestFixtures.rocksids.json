@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::animation_fixture::AimEventSettings::note",
+      "id": "56a0c434c1e44c5882220e42c1baf7ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::animation_fixture::AimEventSettings::strength",
+      "id": "fbb796f26f2544c59c74557d90b8a984",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::animation_fixture::AimEventSettings::target",
+      "id": "6234d868fd6c41b086f542d8476323c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::animation_fixture::AimEventSettings",
+      "id": "944c55961c95422f8a193148b88611da",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

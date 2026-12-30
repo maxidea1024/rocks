@@ -1,0 +1,51 @@
+// 게임 시계 배율(ScriptRuntime 22장 26.6절): Time.Dilation은 읽기 속성, Time.SetDilation은 엔진 호출 효과를 가진
+// 수신자 없는 함수다. 받는 쪽 Time은 여전히 이름 하나만 된다. 결과를 버리려면 '_ ='를 쓴다(S0713).
+class Slower : Actor {
+    var Applied: float = 1.0;
+
+    on Tick() {
+        Applied = Time.SetDilation(0.5);
+        _ = Time.SetDilation(Time.Dilation * 2.0);
+        Time.SetDilation(1.0);
+        Applied = Time.Dilation;
+        Applied = Time.SetDilation(true);
+        Applied = (Time).SetDilation(1.0);
+        Applied = Time?.SetDilation(1.0) ?? 0.0;
+        Time.Dilation = 2.0;
+    }
+
+    on Destroy() {
+        _ = Time.SetDilation(1.0);
+    }
+
+    @pure fn Pure(): float {
+        return Time.Dilation;
+    }
+
+    @pure fn Change(): float {
+        return Time.SetDilation(1.0);
+    }
+
+    @deterministic fn Replayed() {
+        _ = Time.SetDilation(0.25);
+    }
+
+    @worker fn Background() {
+        _ = Time.SetDilation(0.25);
+    }
+}
+
+fn Top(): float {
+    return Time.SetDilation(1.0);
+}
+
+open class Reader : Gauge {
+    override fn Reading(): float32 {
+        return 1.0;
+    }
+
+    override fn Label(): string {
+        _ = Time.SetDilation(1.0);
+        return "x";
+    }
+}

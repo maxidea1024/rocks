@@ -1,0 +1,62 @@
+// Panini 투영의 왜곡 LUT를 만드는 CS다(엔진 셰이더 타입 LensDistortionLutCompute — Docs/Design/Renderer 51.7.5절
+// PP4c, UE PaniniProjection.usf). texel마다 xy는 곧은 자리 → 왜곡한 자리, zw는 왜곡한 자리 → 곧은 자리의 UV
+// 차이다. 식은 C++ PaniniProject·PaniniUnproject(Renderer/LensDistortion.h)와 같다.
+// root 상수는 LensDistortionLutRoot(C++ LensDistortionLutConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LensDistortionLutConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LensDistortionLutParameters.rsh"
+
+// 이보다 화면 가운데에 가까운 가로 자리는 float 오차가 커서 이 자리의 값으로 보간한다(UE).
+static const float PaniniPrecisionThreshold = 0.003;
+
+// 원근 투영 면의 자리 direction(tan 단위) → Panini 투영 면의 자리다. reach는 투영 중심의 거리, vertical은 세로선을
+// 펴는 세기다.
+float2 PaniniProject(float2 direction, float reach, float vertical) {
+    const float inverseLength = rsqrt(1.0 + direction.x * direction.x);
+    const float sinPhi = direction.x * inverseLength;
+    const float tanTheta = direction.y * inverseLength;
+    const float cosPhi = sqrt(max(1.0 - sinPhi * sinPhi, 0.0));
+    const float scale = (reach + 1.0) / (reach + cosPhi);
+    return scale * float2(sinPhi, lerp(tanTheta, tanTheta / cosPhi, vertical));
+}
+
+// PaniniProject의 역이다: 투영 중심과 position을 잇는 직선이 원통과 만나는 점을 찾는다.
+float2 PaniniUnproject(float2 position, float reach, float vertical) {
+    const float a = 1.0 + reach;
+    const float b = -position.x;
+    const float c = position.x * reach;
+    const float quadratic = 1.0 + (b * b) / (a * a);
+    const float linearTerm = 2.0 * (b * c) / (a * a);
+    const float constantTerm = (c * c) / (a * a) - 1.0;
+    const float root = sqrt(max(linearTerm * linearTerm - 4.0 * quadratic * constantTerm, 0.0));
+    const float cosPhi = (linearTerm + root) / (2.0 * quadratic);
+    const float sinPhi = sqrt(max(1.0 - cosPhi * cosPhi, 0.0)) * sign(position.x);
+    const float scale = (reach + 1.0) / (reach + cosPhi);
+    const float directionX = sinPhi / cosPhi;
+    const float tanTheta = position.y / (scale * lerp(1.0, 1.0 / cosPhi, vertical));
+    return float2(directionX, tanTheta * sqrt(1.0 + directionX * directionX));
+}
+
+[numthreads(8, 8, 1)]
+void LensDistortionLutCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 size = LensDistortionLutRoot.distortionLutSize.xy;
+    const int2 target = int2(id.xy);
+    if (target.x < size.x && target.y < size.y) {
+        const float4 tangents = LensDistortionLutRoot.distortionTangents;
+        const float reach = LensDistortionLutRoot.distortionPanini.x;
+        const float vertical = LensDistortionLutRoot.distortionPanini.y;
+        const float2 uv = (float2(target) + 0.5) / float2(size);
+        const float2 plane = (uv * 2.0 - 1.0) * tangents.xy;
+        const float2 distorted =
+            PaniniProject(plane, reach, vertical) * tangents.zw * LensDistortionLutRoot.distortionPanini.z;
+        const float2 position = plane * LensDistortionLutRoot.distortionPanini.w;
+        float2 straight = PaniniUnproject(position, reach, vertical);
+        if (abs(position.x) < PaniniPrecisionThreshold) {
+            const float2 safe = float2(PaniniPrecisionThreshold * sign(position.x), position.y);
+            straight.x = PaniniUnproject(safe, reach, vertical).x * (abs(position.x) / PaniniPrecisionThreshold);
+        }
+
+        lensDistortionLutTarget[uint2(target)] =
+            float4(distorted * 0.5 + 0.5 - uv, straight * tangents.zw * 0.5 + 0.5 - uv);
+    }
+}

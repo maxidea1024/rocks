@@ -1,0 +1,41 @@
+// DOF 입력을 반으로 줄이는 CS다(엔진 셰이더 타입 DepthOfFieldDownsampleCompute — Docs/Design/Renderer 51.5.5절 PP2a1, UE
+// DOFDownsample.usf). hybrid scatter의 이웃 비교(PP2c)가 읽는다. CoC는 gather 기준으로 바꿔 적는다.
+// 퍼뮤테이션 DEPTH_OF_FIELD_ALPHA: 1이면 색 rgba와 CoC가 다른 텍스처다.
+// root 상수는 DepthOfFieldDownsampleRoot(C++ DepthOfFieldDownsampleConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldDownsampleParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldDownsampleConstants.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldDownsampleCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 inputSize = DepthOfFieldDownsampleRoot.downsampleSizes.xy;
+    const int2 outputSize = DepthOfFieldDownsampleRoot.downsampleSizes.zw;
+    const int2 pixel = int2(id.xy);
+    if (all(pixel < outputSize)) {
+        float4 colors[4];
+        float4 coc = 0.0;
+        [unroll] for (uint index = 0; index < 4; ++index) {
+            const int3 at = int3(min(pixel * 2 + DepthOfFieldSquare(index), inputSize - 1), 0);
+            colors[index] = dofDownsampleColor.Load(at);
+#if DEPTH_OF_FIELD_ALPHA
+            coc[index] = dofDownsampleCoc.Load(at);
+#else
+            coc[index] = colors[index].a;
+#endif
+        }
+
+        const float reduced = DepthOfFieldReduceCoc(coc);
+        const float4 weights = DepthOfFieldBilateralWeights(reduced, coc, 1.0);
+        const float4 color = (colors[0] * weights.x + colors[1] * weights.y + colors[2] * weights.z +
+                              colors[3] * weights.w) /
+                             dot(weights, float4(1.0, 1.0, 1.0, 1.0));
+        const float outputCoc = reduced * DepthOfFieldDownsampleRoot.downsampleScale.x;
+#if DEPTH_OF_FIELD_ALPHA
+        dofDownsampleColorTarget[pixel] = color;
+        dofDownsampleCocTarget[pixel] = outputCoc;
+#else
+        dofDownsampleColorTarget[pixel] = float4(color.rgb, outputCoc);
+#endif
+    }
+}

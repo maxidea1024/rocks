@@ -144,12 +144,27 @@ public:
         return map_.Compact();
     }
 
+    // 삭제는 용량을 유지한다. 여유가 UE 5.8 축소 임계값을 넘을 때만 줄인다(HashMap::ShrinkSlack).
+    Result<void> ShrinkSlack() noexcept {
+        return map_.ShrinkSlack();
+    }
+
     usize Count() const noexcept {
         return map_.Count();
     }
 
     usize Capacity() const noexcept {
         return map_.Capacity();
+    }
+
+    // 탐사 부하를 들여다보는 진단용 값이다(HashMap::SlotCount·DeletedSlotCount와 같다). 원소가
+    // 0개인 Set에도 삭제 칸이 남아 있을 수 있다(HashMap::Erase의 문턱 규칙).
+    usize SlotCount() const noexcept {
+        return map_.SlotCount();
+    }
+
+    usize DeletedSlotCount() const noexcept {
+        return map_.DeletedSlotCount();
     }
 
     bool IsEmpty() const noexcept {

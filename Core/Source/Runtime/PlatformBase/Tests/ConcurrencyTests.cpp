@@ -5,6 +5,8 @@
 #include <Platform/Thread.h>
 
 using namespace rocks;
+namespace concurrency_tests_file {
+
 using namespace rocks::platform;
 
 namespace {
@@ -140,7 +142,42 @@ void Consume(void* raw) noexcept {
         CHECK(context.free.Release());
     }
 }
+
+struct TryLockContext {
+    Mutex* mutex = nullptr;
+    bool acquired = false;
+};
+
+void TryLockFromOtherThread(void* raw) noexcept {
+    auto& context = *static_cast<TryLockContext*>(raw);
+    context.acquired = false;
+    if (context.mutex->TryLock()) {
+        context.acquired = true;
+        context.mutex->Unlock();
+    }
+}
 } // namespace
+
+// TryLock은 다른 thread가 쥐고 있으면 기다리지 않고 false, 비어 있으면 잠근다.
+TEST(PlatformMutexTryLockFailsWhileHeldAndSucceedsWhenFree) {
+    Mutex mutex;
+    TryLockContext context;
+    context.mutex = &mutex;
+    {
+        LockGuard held(mutex);
+        Thread thread;
+        REQUIRE(thread.Start(TryLockFromOtherThread, &context) == ThreadStatus::Success);
+        CompleteAndJoin(thread);
+        CHECK(!context.acquired);
+    }
+
+    Thread thread;
+    REQUIRE(thread.Start(TryLockFromOtherThread, &context) == ThreadStatus::Success);
+    CompleteAndJoin(thread);
+    CHECK(context.acquired);
+    REQUIRE(mutex.TryLock());
+    mutex.Unlock();
+}
 
 TEST(PlatformThreadStartCompletionTimeoutJoinAndRestart) {
     Thread thread;
@@ -277,7 +314,7 @@ TEST(PlatformSemaphoreOverflowAndZeroReleaseLeaveAllPermitsUnchanged) {
     CHECK(semaphore.Wait(1) == WaitResult::TimedOut);
     CHECK(semaphore.Release(3));
     CHECK(!semaphore.Release());
-    CHECK(!semaphore.Release(static_cast<uint32>(-1)));
+    CHECK(!semaphore.Release(NumericLimits<uint32>::Max()));
     CHECK(semaphore.Wait(0) == WaitResult::Signaled);
     CHECK(semaphore.Wait(0) == WaitResult::Signaled);
     CHECK(semaphore.Wait(0) == WaitResult::Signaled);
@@ -307,3 +344,4 @@ TEST(PlatformThreadSleepAndYieldKeepMonotonicClockNondecreasing) {
     SleepFor(1);
     CHECK(MonotonicNanoseconds() >= before);
 }
+} // namespace concurrency_tests_file

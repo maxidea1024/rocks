@@ -1,0 +1,324 @@
+#include <LocalizationTools/TextSyncCommandlet.h>
+
+#include "TextToolCommand.h"
+
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <Localization/TextMemory.h>
+#include <LocalizationTools/TextSync.h>
+#include <LocalizationTools/TextSyncAssetSource.h>
+
+namespace rocks {
+
+static_assert(TextSyncCommandSuccess == TextToolExitSuccess &&
+                  TextSyncCommandFailed == TextToolExitFailed &&
+                  TextSyncCommandUsage == TextToolExitUsage,
+              "text-sync uses the shared text tool exit codes");
+
+namespace {
+
+constexpr StringView SyncCommandName = "text-sync";
+constexpr StringView SyncCommandUsageText =
+    "usage: text-sync [--root=<repository folder>] [--project=<project folder>] "
+    "[--date=YYYY-MM-DD] [--check]\n";
+constexpr StringView SyncCommandDateOption = "--date=";
+constexpr StringView SyncCommandCheckOption = "--check";
+// 메타데이터·에셋 범위 요약 줄에서 언어 뒤에 붙는 마커다.
+constexpr StringView SyncCommandMetadataTag = " Meta";
+constexpr StringView SyncCommandAssetsTag = " Assets";
+
+// 요약 줄의 범위 마커다(코드 문구는 없음).
+StringView SyncCommandScopeTag(TextSyncScope scope) noexcept {
+    if (scope == TextSyncScope::Metadata) {
+        return SyncCommandMetadataTag;
+    }
+
+    return scope == TextSyncScope::Assets ? SyncCommandAssetsTag : StringView();
+}
+
+// 명령 한 번의 실행이다.
+class TextSyncCommandRun {
+public:
+    // types는 메타데이터를 모을 등록부다(없으면 nullptr — 메타데이터 범위는 Keep). assets는 에셋
+    // 문구를 모을 호스트 공급이다(없으면 nullptr — 에셋 범위는 Keep, 있으면 types도 있다).
+    TextSyncCommandRun(CommandletOutput& output, TypeRegistry* types,
+                       TextSyncAssetSource* assets) noexcept
+        : tool_(SyncCommandName, SyncCommandUsageText, output), date_(tool_.TextMemory()),
+          types_(types), assets_(assets) {
+    }
+
+    Result<int32> Run(Span<const StringView> args) noexcept {
+        auto parsed = ParseArguments(args);
+        if (!parsed || parsed.Value() != TextSyncCommandSuccess) {
+            return parsed;
+        }
+
+        if (types_ != nullptr) {
+            tool_.IncludeMetadata();
+        }
+
+        auto collected = tool_.Collect(false);
+        if (!collected) {
+            return tool_.Failed(collected.Error());
+        }
+
+        if (tool_.ScanErrors() != 0) {
+            return tool_.Finish(
+                CommandletStream::Error,
+                "text-sync: {} errors in code texts or module descriptors; no file was changed\n",
+                tool_.ScanErrors());
+        }
+
+        TextSyncMetadata metadata = TextSyncMetadata::Keep;
+        if (types_ != nullptr) {
+            auto gathered = GatherMetadata();
+            if (!gathered || gathered.Value() != TextSyncCommandSuccess) {
+                return gathered;
+            }
+
+            metadata = TextSyncMetadata::Sync;
+        }
+
+        TextSyncAssets assets = TextSyncAssets::Keep;
+        if (assets_ != nullptr) {
+            auto gathered = GatherAssets();
+            if (!gathered || gathered.Value() != TextSyncCommandSuccess) {
+                return gathered;
+            }
+
+            assets = TextSyncAssets::Sync;
+        }
+
+        TextSyncResult result;
+        if (auto synced = SyncTextFiles(
+                tool_.Files(), Span<const TextSyncRoot>(tool_.Roots().Data(), tool_.Roots().Size()),
+                date_.View(), result, check_ ? TextSyncMode::Check : TextSyncMode::Write, metadata,
+                assets);
+            !synced) {
+            return tool_.Failed(synced.Error());
+        }
+
+        return Report(result);
+    }
+
+private:
+    // 루트마다 메타데이터 문구를 모은다(TextToolCommand::GatherMetadata — 7.3절 "LZ5a2d2a 구현
+    // 규칙" 모으기). 귀속 파일 오류와 모으지 못한 항목이 하나라도 있으면 모두 알린 뒤
+    // TextSyncCommandFailed다.
+    Result<int32> GatherMetadata() noexcept {
+        usize errors = 0;
+        auto gathered = tool_.GatherMetadata(*types_, metadataTexts_, errors);
+        if (!gathered || gathered.Value() != TextSyncCommandSuccess) {
+            return gathered;
+        }
+
+        if (errors != 0) {
+            return tool_.Finish(
+                CommandletStream::Error,
+                "text-sync: {} errors in the reflection metadata; no file was changed\n", errors);
+        }
+
+        return Result<int32>::Success(TextSyncCommandSuccess);
+    }
+
+    // 에셋 문구를 모아 루트의 assetDomains에 넣는다(TextToolCommand::GatherAssets — 7.3절
+    // "LZ5c3d1 구현 규칙"). 모으지 못한 에셋이 있으면 모두 알린 뒤 TextSyncCommandFailed다. 공급
+    // 계약 위반은 Result 실패 InvalidArgument다.
+    Result<int32> GatherAssets() noexcept {
+        TextAssetCounts counts;
+        auto gathered = tool_.GatherAssets(*assets_, nullptr, counts);
+        assetCount_ = counts.assets;
+        assetTexts_ = counts.texts;
+        if (!gathered || gathered.Value() != TextSyncCommandSuccess) {
+            return gathered;
+        }
+
+        if (counts.failures != 0) {
+            return tool_.Finish(CommandletStream::Error,
+                                "text-sync: {} assets could not be gathered; no file was changed\n",
+                                counts.failures);
+        }
+
+        return Result<int32>::Success(TextSyncCommandSuccess);
+    }
+
+    // 인자를 읽고 저장소 폴더·날짜를 정한다. 사용법 오류면 TextSyncCommandUsage다.
+    Result<int32> ParseArguments(Span<const StringView> args) noexcept {
+        bool dateGiven = false;
+        for (const StringView arg : args) {
+            bool taken = false;
+            auto root = tool_.TakeRootOption(arg, taken);
+            if (!root || root.Value() != TextSyncCommandSuccess) {
+                return root;
+            }
+
+            if (taken) {
+                continue;
+            }
+
+            if (arg == SyncCommandCheckOption) {
+                if (check_) {
+                    return tool_.Usage("--check is given twice");
+                }
+
+                check_ = true;
+                continue;
+            }
+
+            if (!arg.StartsWith(SyncCommandDateOption, StringComparison::CaseSensitive)) {
+                return tool_.Usage("unknown argument");
+            }
+
+            const StringView value =
+                arg.SliceBytes(SyncCommandDateOption.ByteCount(),
+                               arg.ByteCount() - SyncCommandDateOption.ByteCount());
+            if (dateGiven) {
+                return tool_.Usage("an option is given twice");
+            }
+
+            if (value.IsEmpty()) {
+                return tool_.Usage("an option has an empty value");
+            }
+
+            dateGiven = true;
+            if (auto assigned = date_.TryAssign(value); !assigned) {
+                return tool_.Failed(assigned.Error());
+            }
+        }
+
+        auto resolved = tool_.ResolveRoots();
+        if (!resolved || resolved.Value() != TextSyncCommandSuccess) {
+            return resolved;
+        }
+
+        return tool_.ResolveDate(date_);
+    }
+
+    Result<int32> Report(const TextSyncResult& result) noexcept {
+        for (const TextSyncDiagnostic& diagnostic : result.diagnostics) {
+            if (auto printed = tool_.PrintDiagnostic(diagnostic.severity == TextSyncSeverity::Error,
+                                                     diagnostic.file.View(), diagnostic.line,
+                                                     diagnostic.column, diagnostic.message.View());
+                !printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        }
+
+        if (result.errorCount != 0) {
+            return tool_.Finish(CommandletStream::Error,
+                                "text-sync: {} errors in the texts or translation files; no file "
+                                "was changed\n",
+                                result.errorCount);
+        }
+
+        usize written = 0;
+        usize removed = 0;
+        for (const TextSyncChange& change : result.changes) {
+            const bool write = change.kind == TextSyncChangeKind::Written;
+            written += write ? 1 : 0;
+            removed += write ? 0 : 1;
+            const StringView verb =
+                check_ ? (write ? StringView("would write") : StringView("would remove"))
+                       : (write ? StringView("wrote") : StringView("removed"));
+            if (auto printed = tool_.Print(CommandletStream::Output, "{} {}\n", verb,
+                                           tool_.Shown(change.path.View()));
+                !printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        }
+
+        for (const TextSyncCultureSummary& summary : result.cultures) {
+            if (summary.added + summary.needsReview + summary.renamed + summary.retired +
+                    summary.dropped + summary.revived ==
+                0) {
+                continue;
+            }
+
+            // 메타데이터 범위의 줄은 언어 뒤에 ` Meta`를 붙인다(7.3절 "LZ5a2a 구현 규칙").
+            if (auto printed = tool_.Print(
+                    CommandletStream::Output,
+                    "{} {}{}: added {}, needs-review {}, renamed {}, retired {}, dropped {}, "
+                    "revived {}\n",
+                    tool_.Shown(summary.localizationFolder.View()), summary.culture.View(),
+                    SyncCommandScopeTag(summary.scope), summary.added, summary.needsReview,
+                    summary.renamed, summary.retired, summary.dropped, summary.revived);
+                !printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        }
+
+        // 메타데이터를 모았으면 그 문구 수를, 에셋도 모았으면 에셋·에셋 문구 수를 붙인다(7.3절
+        // "LZ5a2d2a 구현 규칙"·"LZ5c3d1 구현 규칙" — 끝줄).
+        if (assets_ != nullptr) {
+            if (auto printed = tool_.Print(CommandletStream::Output,
+                                           "text-sync: {} modules, {} texts, {} metadata texts, {} "
+                                           "assets, {} asset texts, {} written, {} removed\n",
+                                           tool_.Modules(), tool_.Texts(), metadataTexts_,
+                                           assetCount_, assetTexts_, written, removed);
+                !printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        } else if (types_ != nullptr) {
+            if (auto printed = tool_.Print(
+                    CommandletStream::Output,
+                    "text-sync: {} modules, {} texts, {} metadata texts, {} written, {} removed\n",
+                    tool_.Modules(), tool_.Texts(), metadataTexts_, written, removed);
+                !printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        } else if (auto printed =
+                       tool_.Print(CommandletStream::Output,
+                                   "text-sync: {} modules, {} texts, {} written, {} removed\n",
+                                   tool_.Modules(), tool_.Texts(), written, removed);
+                   !printed) {
+            return Result<int32>::Failure(printed.Error());
+        }
+
+        if (check_ && !result.changes.IsEmpty()) {
+            return tool_.Finish(
+                CommandletStream::Error,
+                "text-sync: the translation files do not match the code; run text-sync\n");
+        }
+
+        return Result<int32>::Success(TextSyncCommandSuccess);
+    }
+
+    TextToolCommand tool_;
+    String date_;
+    TypeRegistry* types_ = nullptr;
+    TextSyncAssetSource* assets_ = nullptr;
+    // 모은 메타데이터 문구 수다(모든 루트 domain 문구의 합).
+    usize metadataTexts_ = 0;
+    // 열거한 에셋 수와 모은 에셋 문구 수다(모든 마운트의 합).
+    usize assetCount_ = 0;
+    usize assetTexts_ = 0;
+    bool check_ = false;
+};
+
+} // namespace
+
+TextSyncAssetEntry::TextSyncAssetEntry() noexcept : path(TextAllocator()), file(TextAllocator()) {
+}
+
+Result<int32> RunTextSyncCommand(void* context, Span<const StringView> args,
+                                 CommandletOutput& output) noexcept {
+    if (output.write == nullptr) {
+        return Result<int32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TypeRegistry* types = nullptr;
+    TextSyncAssetSource* assets = nullptr;
+    if (context != nullptr) {
+        const TextSyncCommandContext& given = *static_cast<TextSyncCommandContext*>(context);
+        types = given.types;
+        assets = given.assets;
+        if (types == nullptr) {
+            return Result<int32>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    TextSyncCommandRun run(output, types, assets);
+    return run.Run(args);
+}
+
+} // namespace rocks

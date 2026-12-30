@@ -1,0 +1,38 @@
+// FSR motion 준비 CS다(엔진 셰이더 타입 FsrPrepareMotionCompute — Docs/Design/Renderer 50.6절 4 UP2d). FSR은 모든
+// 픽셀의 motion을 받으므로 render 픽셀마다 (이전 − 현재) viewport UV를 RG16Float(render 크기, 원점)에 쓴다: velocity를
+// 쓴 표본은 그 값이고, 쓰지 않은 표본(x ≥ VelocityNotWrittenMarker)과 velocity가 없는 view는 깊이와
+// clipToPrevClip으로 카메라 이동분을 다시 만든다(내장 TAA와 같은 식 — PostTemporalAA.rsf). 이전 clip w는
+// VelocityMinClipW 아래로 내려가지 않고 성분은 ±VelocityMaxMagnitude로 자른다(velocity 쓰기와 같은 규칙). 8×8
+// 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FsrPrepareMotionConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrPrepareMotionParameters.rsh"
+#include "/Engine/Shared/VelocityLayout.h"
+
+[numthreads(8, 8, 1)]
+void FsrPrepareMotionCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 viewMin = FsrPrepareMotion.rect.xy;
+    const int2 renderSize = FsrPrepareMotion.rect.zw;
+    if (any(int2(id.xy) >= renderSize)) {
+        return;
+    }
+
+    const int2 texel = viewMin + int2(id.xy);
+    if (FsrPrepareMotion.flags.x != 0u) {
+        const float4 encoded = sceneVelocity.Load(int3(texel, 0));
+        if (encoded.x < VelocityNotWrittenMarker) {
+            fsrMotionTarget[id.xy] = encoded.xy;
+            return;
+        }
+    }
+
+    // 카메라 이동분 재투영이다(screen y 위, viewport UV y 아래 — UV 차이 = (−Δx ÷ 2, Δy ÷ 2)).
+    const float2 viewportUv = (float2(id.xy) + 0.5) / float2(renderSize);
+    const float2 screenPos = float2(viewportUv.x * 2.0 - 1.0, 1.0 - viewportUv.y * 2.0);
+    const float deviceZ = sceneDepth.Load(int3(texel, 0));
+    const float4 prevClip = mul(float4(screenPos, deviceZ, 1.0), FsrPrepareMotion.clipToPrevClip);
+    const float2 prevScreen = prevClip.xy / max(prevClip.w, VelocityMinClipW);
+    const float2 back = screenPos - prevScreen;
+    const float2 motion = float2(-0.5 * back.x, 0.5 * back.y);
+    fsrMotionTarget[id.xy] = clamp(motion, -VelocityMaxMagnitude, VelocityMaxMagnitude);
+}

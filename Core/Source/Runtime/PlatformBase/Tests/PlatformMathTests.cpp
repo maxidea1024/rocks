@@ -1,11 +1,13 @@
 #include <TestSupport/Test.h>
 #include <Platform/PlatformMath.h>
 
-#include <float.h>
+#include <Platform/Memory.h>
 
 // CPU별 PlatformMath·simd 구현이 Generic/scalar 기준 구현과 같은 계약을 지키는지 차등 검사한다.
 // 정확 함수는 bit 단위(NaN은 NaN끼리) 일치, 근사 함수는 문서화한 상대 오차 이내를 요구한다.
 namespace rocks::test {
+namespace platform_math_tests_file {
+
 namespace {
 
 using platform::GenericPlatformMath;
@@ -28,11 +30,11 @@ struct TestRandom {
 };
 
 float FloatBits(uint32 bits) {
-    return __builtin_bit_cast(float, bits);
+    return platform::BitCast<float>(bits);
 }
 
 double DoubleBits(uint64 bits) {
-    return __builtin_bit_cast(double, bits);
+    return platform::BitCast<double>(bits);
 }
 
 // 같은 bit이거나 둘 다 NaN이면 같은 결과로 본다. NaN payload는 CPU 계약에 포함하지 않는다.
@@ -40,25 +42,29 @@ bool SameFloat(float a, float b) {
     if (GenericPlatformMath::IsNaN(a) || GenericPlatformMath::IsNaN(b)) {
         return GenericPlatformMath::IsNaN(a) && GenericPlatformMath::IsNaN(b);
     }
-    return __builtin_bit_cast(uint32, a) == __builtin_bit_cast(uint32, b);
+    return platform::BitCast<uint32>(a) == platform::BitCast<uint32>(b);
 }
 
 bool SameDouble(double a, double b) {
     if (GenericPlatformMath::IsNaN(a) || GenericPlatformMath::IsNaN(b)) {
         return GenericPlatformMath::IsNaN(a) && GenericPlatformMath::IsNaN(b);
     }
-    return __builtin_bit_cast(uint64, a) == __builtin_bit_cast(uint64, b);
+    return platform::BitCast<uint64>(a) == platform::BitCast<uint64>(b);
 }
 
-constexpr float Infinity = __builtin_huge_valf();
+constexpr float Infinity = platform::PlatformMath::Infinity<float>();
 const float QuietNaN = FloatBits(0x7fc00000u);
+
+// 가장 작은 양의 정규 값과 가장 큰 유한값이다.
+constexpr float FloatMin = NumericLimits<float>::Min();
+constexpr float FloatMax = NumericLimits<float>::Max();
 
 const float SpecialFloats[] = {
     0.0f,           -0.0f,         0.5f,           -0.5f,        1.5f,        -1.5f,
     2.5f,           -2.5f,         0.49999997f,    -0.49999997f, 0.50000006f, 1.0f,
     -1.0f,          8388607.5f,    -8388607.5f,    8388608.0f,   16777217.0f, 2147483520.0f,
-    -2147483648.0f, 2147483648.0f, -2147483904.0f, 1.0e-45f,     -1.0e-45f,   FLT_MIN,
-    FLT_MAX,        -FLT_MAX,      Infinity,       -Infinity};
+    -2147483648.0f, 2147483648.0f, -2147483904.0f, 1.0e-45f,     -1.0e-45f,   FloatMin,
+    FloatMax,       -FloatMax,     Infinity,       -Infinity};
 
 const double SpecialDoubles[] = {0.0,
                                  -0.0,
@@ -82,8 +88,8 @@ const double SpecialDoubles[] = {0.0,
                                  9223372036854775808.0,
                                  -9223372036854775808.0,
                                  4.9e-324,
-                                 DBL_MAX,
-                                 -DBL_MAX};
+                                 NumericLimits<double>::Max(),
+                                 NumericLimits<double>::Lowest()};
 
 // 범위 밖·NaN은 Fatal 경로이므로 Try로 유효성을 먼저 판정하고, 유효할 때만 두 구현을 비교한다.
 void CompareInt32Conversions(double value) {
@@ -143,16 +149,16 @@ TEST(PlatformMath_ClassificationUsesBitPatterns) {
     CHECK(!PlatformMath::IsNaN(Infinity));
     CHECK(!PlatformMath::IsFinite(Infinity));
     CHECK(!PlatformMath::IsFinite(QuietNaN));
-    CHECK(PlatformMath::IsFinite(FLT_MAX));
+    CHECK(PlatformMath::IsFinite(NumericLimits<float>::Max()));
     CHECK(PlatformMath::IsFinite(1.0e-45f));
     CHECK(PlatformMath::IsInfinite(-Infinity));
     CHECK(PlatformMath::SignBit(-0.0f));
     CHECK(!PlatformMath::SignBit(0.0f));
     CHECK(PlatformMath::IsNaN(DoubleBits(0x7ff8000000000000ull)));
     CHECK(!PlatformMath::IsFinite(DoubleBits(0x7ff0000000000000ull)));
-    CHECK(PlatformMath::IsFinite(DBL_MIN));
-    static_assert(GenericPlatformMath::IsNaN(__builtin_nanf("")));
-    static_assert(!GenericPlatformMath::IsFinite(__builtin_huge_val()));
+    CHECK(PlatformMath::IsFinite(NumericLimits<double>::Min()));
+    static_assert(GenericPlatformMath::IsNaN(platform::PlatformMath::QuietNaN<float>()));
+    static_assert(!GenericPlatformMath::IsFinite(platform::PlatformMath::Infinity<double>()));
 }
 
 TEST(PlatformMath_MinMaxFollowComparisonSelectContract) {
@@ -162,7 +168,7 @@ TEST(PlatformMath_MinMaxFollowComparisonSelectContract) {
     CHECK(PlatformMath::SignBit(PlatformMath::Min(0.0f, -0.0f)));
     CHECK(!PlatformMath::SignBit(PlatformMath::Min(-0.0f, 0.0f)));
     CHECK(PlatformMath::Max(2.0, 3.0) == 3.0);
-    CHECK(PlatformMath::IsNaN(PlatformMath::Max(1.0, __builtin_nan(""))));
+    CHECK(PlatformMath::IsNaN(PlatformMath::Max(1.0, platform::PlatformMath::QuietNaN<double>())));
 }
 
 TEST(PlatformMath_AbsAndCopySignHandleSignedZeroAndNaN) {
@@ -172,6 +178,43 @@ TEST(PlatformMath_AbsAndCopySignHandleSignedZeroAndNaN) {
     CHECK(!PlatformMath::SignBit(PlatformMath::Abs(FloatBits(0xffc00000u))));
     CHECK(PlatformMath::CopySign(2.0f, -0.0f) == -2.0f);
     CHECK(PlatformMath::CopySign(-2.0, 1.0) == 2.0);
+}
+
+TEST(PlatformMath_Atan2FloatMatchesUnrealMinimaxBitwise) {
+    // UE FGenericPlatformMath::Atan2(float)(GenericPlatformMath.cpp:33-76) 식을 float 연산 단계마다
+    // 반올림해 따라간 독립 계산(numpy float32)의 bit다. C atan2f(1, 1) = 0x3f490fdb와 달리
+    // 0x3f490fda다.
+    struct Golden {
+        float y;
+        float x;
+        uint32 bits;
+    };
+
+    const Golden cases[] = {
+        {1.0f, 1.0f, 0x3f490fdau},   {1.0f, 2.0f, 0x3eed632eu},      {-3.0f, -4.0f, 0xc01fe0bcu},
+        {0.5f, -0.25f, 0x40023453u}, {-2.5f, 0.001f, 0xbfc902c0u},   {1.0f, 0.0f, 0x3fc90fdbu},
+        {0.0f, -1.0f, 0x40490fdbu},  {1.0e-30f, -1.0f, 0x40490fdbu},
+    };
+    for (const Golden& item : cases) {
+        CHECK(SameFloat(PlatformMath::Atan2(item.y, item.x), FloatBits(item.bits)));
+    }
+
+    // 부호 있는 0은 UE를 따른다(C atan2f와 다르다): Y < 0일 때만 부호를 뒤집으므로 -0은 +pi,
+    // 두 0은 +0이다.
+    CHECK(SameFloat(PlatformMath::Atan2(-0.0f, -1.0f), FloatBits(0x40490fdbu)));
+    CHECK(SameFloat(PlatformMath::Atan2(-0.0f, -0.0f), 0.0f));
+    CHECK(SameFloat(PlatformMath::Atan2(0.0f, -0.0f), 0.0f));
+    // 두 무한대는 UE와 같이 NaN이고, NaN 입력은 NaN이다(UE의 Atan2(NaN, 0) = 0만 Rocks가 다르다).
+    const float infinity = FloatBits(0x7f800000u);
+    const float nan = FloatBits(0x7fc00000u);
+    CHECK(PlatformMath::IsNaN(PlatformMath::Atan2(infinity, infinity)));
+    CHECK(PlatformMath::IsNaN(PlatformMath::Atan2(nan, 0.0f)));
+    CHECK(PlatformMath::IsNaN(PlatformMath::Atan2(1.0f, nan)));
+    // 한쪽만 무한대면 유한 결과다(UE와 같다).
+    CHECK(SameFloat(PlatformMath::Atan2(infinity, 1.0f), FloatBits(0x3fc90fdbu)));
+    // double은 UE와 같이 (0, 0)만 +0이고 그 밖은 C atan2다.
+    CHECK(SameDouble(PlatformMath::Atan2(-0.0, -0.0), 0.0));
+    CHECK(PlatformMath::Atan2(-0.0, -1.0) == -3.141592653589793);
 }
 
 TEST(PlatformMath_SqrtMatchesGenericBitwise) {
@@ -251,14 +294,14 @@ TEST(PlatformMath_RoundingDirectionContract) {
     CHECK(PlatformMath::FloorToInt32(-0.0f) == 0);
     CHECK(PlatformMath::FloorToInt32(-1.0e-45f) == -1);
     CHECK(PlatformMath::CeilToInt32(1.0e-45f) == 1);
-    CHECK(PlatformMath::FloorToInt32(-2147483648.0f) == -2147483647 - 1);
-    CHECK(PlatformMath::CeilToInt32(2147483647.0) == 2147483647);
-    CHECK(PlatformMath::TruncToInt32(-2147483648.9) == -2147483647 - 1);
+    CHECK(PlatformMath::FloorToInt32(-2147483648.0f) == NumericLimits<int32>::Min());
+    CHECK(PlatformMath::CeilToInt32(2147483647.0) == NumericLimits<int32>::Max());
+    CHECK(PlatformMath::TruncToInt32(-2147483648.9) == NumericLimits<int32>::Min());
 }
 
 TEST(PlatformMath_TryConversionsRejectWithoutChangingOutput) {
     int32 output = 77;
-    CHECK(!PlatformMath::TryFloorToInt32(__builtin_nan(""), output));
+    CHECK(!PlatformMath::TryFloorToInt32(platform::PlatformMath::QuietNaN<double>(), output));
     CHECK(!PlatformMath::TryRoundToInt32(2147483647.5, output));
     CHECK(!PlatformMath::TryCeilToInt32(2147483647.1, output));
     CHECK(!PlatformMath::TryTruncToInt32(-2147483649.0, output));
@@ -267,7 +310,7 @@ TEST(PlatformMath_TryConversionsRejectWithoutChangingOutput) {
     int64 wide = 5;
     CHECK(!PlatformMath::TryRoundToInt64(9223372036854775808.0, wide));
     CHECK(PlatformMath::TryFloorToInt64(-9223372036854775808.0, wide));
-    CHECK(wide == -9223372036854775807ll - 1);
+    CHECK(wide == NumericLimits<int64>::Min());
 }
 
 TEST(PlatformMath_BitOperationsMatchGeneric) {
@@ -429,15 +472,15 @@ TEST(VectorRegister_ReductionsMatchScalarOrder) {
         scalar::MatrixMultiply(matrix, other, scalarMatrix);
         bool matrixSame = true;
         bool matrixNear = true;
-        for (int column = 0; column < 4; ++column) {
-            float simdColumn[4];
-            float scalarColumn[4];
-            for (int row = 0; row < 4; ++row) {
-                simdColumn[row] = simdMatrix[column * 4 + row];
-                scalarColumn[row] = scalarMatrix[column * 4 + row];
+        for (int row = 0; row < 4; ++row) {
+            float simdRow[4];
+            float scalarRow[4];
+            for (int column = 0; column < 4; ++column) {
+                simdRow[column] = simdMatrix[row * 4 + column];
+                scalarRow[column] = scalarMatrix[row * 4 + column];
             }
-            matrixSame = matrixSame && SameLanes(simdColumn, scalarColumn);
-            matrixNear = matrixNear && NearLanes(simdColumn, scalarColumn);
+            matrixSame = matrixSame && SameLanes(simdRow, scalarRow);
+            matrixNear = matrixNear && NearLanes(simdRow, scalarRow);
         }
         if constexpr (platform::ScalarSimdBitExact) {
             CHECK(SameLanes(dot3, dot3Reference));
@@ -463,7 +506,7 @@ TEST(VectorRegister_ReductionsMatchScalarOrder) {
 TEST(VectorRegister_CrossProductOrientationAndZeroW) {
     namespace simd = platform::simd;
     float result[4];
-    // 오른손: X × Y = Z. w는 입력과 무관하게 +0이다.
+    // 표준 외적: X × Y = Z(UE 축 이름으로 Forward × Right = Up). w는 입력과 무관하게 +0이다.
     simd::Store(result, simd::Cross3(simd::Set(1.0f, 0.0f, 0.0f, QuietNaN),
                                      simd::Set(0.0f, 1.0f, 0.0f, Infinity)));
     CHECK(result[0] == 0.0f && result[1] == 0.0f && result[2] == 1.0f);
@@ -490,7 +533,7 @@ TEST(VectorRegister_MatrixMultiplyAllowsAliasedOutput) {
         same = same && aliased[index] == expected[index];
     }
     CHECK(same);
-    // 열 우선: (a*b)(0,0) = sum_k a(0,k) * b(k,0) = 1*16 + 5*15 + 9*14 + 13*13.
+    // 행 우선 output = b * a: output[0][0] = sum_k b[0][k] * a[k][0] = 16*1 + 15*5 + 14*9 + 13*13.
     CHECK(expected[0] == 386.0f);
 }
 
@@ -502,5 +545,129 @@ TEST(VectorRegister_GetAndSplatLanes) {
     CHECK(simd::Get<3>(simd::Splat(-7.0f)) == -7.0f);
     CHECK(simd::Get<1>(simd::Zero()) == 0.0f);
 }
+
+// ---- 비교·mask·선택(SIP3): simd와 scalar 기준 구현의 bit 단위 차등 검사 ----
+namespace {
+
+// lane의 bit 패턴을 모은다(mask는 NaN bit 패턴이므로 SameFloat가 아니라 bit로 비교한다).
+template <typename Register, typename StoreFunction>
+void LaneBits(Register value, StoreFunction store, uint32 (&bits)[4]) {
+    float lanes[4];
+    store(lanes, value);
+    for (int lane = 0; lane < 4; ++lane) {
+        bits[lane] = platform::BitCast<uint32>(lanes[lane]);
+    }
+}
+
+bool SameBits(platform::simd::Register4f simdValue, platform::scalar::Register4f scalarValue) {
+    uint32 left[4];
+    uint32 right[4];
+    LaneBits(
+        simdValue, [](float* out, platform::simd::Register4f v) { platform::simd::Store(out, v); },
+        left);
+    LaneBits(
+        scalarValue,
+        [](float* out, platform::scalar::Register4f v) { platform::scalar::Store(out, v); }, right);
+    for (int lane = 0; lane < 4; ++lane) {
+        if (left[lane] != right[lane]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 비교 mask가 C++ 비교 연산자의 lane별 결과와 같은지 본다.
+template <typename Compare>
+bool MaskMatches(platform::scalar::Register4f mask, const float (&a)[4], const float (&b)[4],
+                 Compare compare) {
+    for (int lane = 0; lane < 4; ++lane) {
+        const uint32 expected = compare(a[lane], b[lane]) ? 0xffffffffu : 0u;
+        if (platform::BitCast<uint32>(mask.lane[lane]) != expected) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+TEST(VectorRegister_CompareMaskSelectMatchScalar) {
+    namespace simd = platform::simd;
+    namespace scalar = platform::scalar;
+    TestRandom random{0x1618033988749895ull ^ CurrentSeed()};
+    for (int iteration = 0; iteration < 50000; ++iteration) {
+        float a[4];
+        float b[4];
+        float c[4];
+        for (int lane = 0; lane < 4; ++lane) {
+            a[lane] = RandomLane(random);
+            // 같은 값·부호만 다른 0 비교가 자주 나오도록 일부 lane은 a를 그대로 또는 부호를 뒤집어
+            // 쓴다.
+            const uint32 pick = random.Next32() % 8u;
+            b[lane] = pick == 0 ? a[lane] : (pick == 1 ? -a[lane] : RandomLane(random));
+            // bit 연산·Select는 mask가 아닌 임의 bit 패턴에도 정의된다.
+            c[lane] = FloatBits(random.Next32());
+        }
+        const auto sa = simd::Load(a);
+        const auto sb = simd::Load(b);
+        const auto sc = simd::Load(c);
+        const auto ra = scalar::Load(a);
+        const auto rb = scalar::Load(b);
+        const auto rc = scalar::Load(c);
+
+        const auto equal = scalar::CompareEqual(ra, rb);
+        const auto less = scalar::CompareLess(ra, rb);
+        const auto lessEqual = scalar::CompareLessEqual(ra, rb);
+        const auto greater = scalar::CompareGreater(ra, rb);
+        const auto greaterEqual = scalar::CompareGreaterEqual(ra, rb);
+        CHECK(MaskMatches(equal, a, b, [](float x, float y) { return x == y; }));
+        CHECK(MaskMatches(less, a, b, [](float x, float y) { return x < y; }));
+        CHECK(MaskMatches(lessEqual, a, b, [](float x, float y) { return x <= y; }));
+        CHECK(MaskMatches(greater, a, b, [](float x, float y) { return x > y; }));
+        CHECK(MaskMatches(greaterEqual, a, b, [](float x, float y) { return x >= y; }));
+
+        CHECK(SameBits(simd::CompareEqual(sa, sb), equal));
+        CHECK(SameBits(simd::CompareLess(sa, sb), less));
+        CHECK(SameBits(simd::CompareLessEqual(sa, sb), lessEqual));
+        CHECK(SameBits(simd::CompareGreater(sa, sb), greater));
+        CHECK(SameBits(simd::CompareGreaterEqual(sa, sb), greaterEqual));
+
+        CHECK(SameBits(simd::BitAnd(sa, sc), scalar::BitAnd(ra, rc)));
+        CHECK(SameBits(simd::BitOr(sa, sc), scalar::BitOr(ra, rc)));
+        CHECK(SameBits(simd::BitXor(sa, sc), scalar::BitXor(ra, rc)));
+        CHECK(SameBits(simd::BitAndNot(sa, sc), scalar::BitAndNot(ra, rc)));
+        CHECK(SameBits(simd::Select(simd::CompareLess(sa, sb), sa, sc),
+                       scalar::Select(less, ra, rc)));
+        // 임의 bit 패턴 mask의 Select는 bit 단위 섞기다.
+        CHECK(SameBits(simd::Select(sc, sa, sb), scalar::Select(rc, ra, rb)));
+
+        CHECK(simd::MoveMask(sa) == scalar::MoveMask(ra));
+        CHECK(simd::MoveMask(sc) == scalar::MoveMask(rc));
+        CHECK(simd::MoveMask(simd::CompareLessEqual(sa, sb)) == scalar::MoveMask(lessEqual));
+    }
+}
+
+TEST(VectorRegister_CompareMaskEdgeCases) {
+    namespace simd = platform::simd;
+    const auto nan = simd::Splat(QuietNaN);
+    const auto one = simd::Splat(1.0f);
+    // NaN이 끼면 모든 순서 비교가 거짓이다.
+    CHECK(simd::MoveMask(simd::CompareEqual(nan, nan)) == 0u);
+    CHECK(simd::MoveMask(simd::CompareLessEqual(nan, one)) == 0u);
+    CHECK(simd::MoveMask(simd::CompareGreaterEqual(one, nan)) == 0u);
+    // -0과 +0은 같다.
+    CHECK(simd::MoveMask(simd::CompareEqual(simd::Splat(-0.0f), simd::Zero())) == 0xfu);
+    CHECK(simd::MoveMask(simd::CompareLess(simd::Splat(-0.0f), simd::Zero())) == 0u);
+    // MoveMask는 lane 순서대로 bit를 모은다.
+    const auto values = simd::Set(-1.0f, 2.0f, -3.0f, 4.0f);
+    CHECK(simd::MoveMask(values) == 0x5u);
+    CHECK(simd::MoveMask(simd::CompareGreater(values, simd::Zero())) == 0xau);
+    // Select는 참인 lane에서 첫 값, 거짓인 lane에서 둘째 값을 고른다.
+    const auto selected =
+        simd::Select(simd::CompareGreater(values, simd::Zero()), values, simd::Splat(9.0f));
+    CHECK(simd::Get<0>(selected) == 9.0f && simd::Get<1>(selected) == 2.0f);
+    CHECK(simd::Get<2>(selected) == 9.0f && simd::Get<3>(selected) == 4.0f);
+}
+} // namespace platform_math_tests_file
 
 } // namespace rocks::test

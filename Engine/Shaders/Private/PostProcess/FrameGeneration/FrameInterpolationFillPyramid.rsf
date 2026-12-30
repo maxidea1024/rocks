@@ -1,0 +1,23 @@
+// 채움 색의 pyramid CS다(엔진 셰이더 타입 FrameInterpolationFillPyramidCompute — Docs/Design/Renderer 57.5절 FG2,
+// FidelityFX v1.1.4 ffx_frameinterpolation_compute_inpainting_pyramid_pass.hlsl). 채울 자리를 뺀 색을 줄여 간다.
+// dispatch 하나가 여섯 단계까지 만들고, 둘째 dispatch는 첫째가 쓴 마지막 단계를 읽는다. 묶음 하나(256 thread)가
+// 원본의 64×64를 맡는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationFillPyramidParameters.rsh"
+
+#define INTERPOLATION_BUILD_PYRAMID
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+// 화면 밖은 0이고 보간 사각형의 밖이라 무게가 없다.
+FfxFloat32x4 LoadFrameInterpolationOutput(FfxInt32x2 position) {
+    return IsInsideSize(position, DisplaySize()) ? interpolationBlended.Load(int3(position, 0))
+                                                 : float4(0.0, 0.0, 0.0, 0.0);
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid.h"
+
+[numthreads(256, 1, 1)]
+void FrameInterpolationFillPyramidCompute(int3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    computeFrameinterpolationInpaintingPyramid(groupId, int(groupIndex));
+}

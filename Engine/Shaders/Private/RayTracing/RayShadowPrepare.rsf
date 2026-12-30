@@ -1,0 +1,34 @@
+// 추적한 마스크와 맞은 거리를 잡음 제거의 신호로 바꾸는 CS다(엔진 셰이더 타입 RayShadowPrepareCompute —
+// Docs/Design/RayScene 7.5.2절, UE SSDInjest.usf). root 상수 RayShadowDenoiseRoot(C++ RayShadowDenoiseConstants).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowPrepareParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowDenoiseConstants.rsh"
+#include "/Engine/Private/RayTracing/RayShadowDenoiseCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void RayShadowPrepareCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (any(float2(threadId.xy) >= renderSize)) {
+        return;
+    }
+
+    const uint4 control = RayShadowDenoiseRoot.rayShadowDenoiseControl;
+    const RayShadowSurface surface =
+        UnpackRayShadowSurface(rayShadowSurface.Load(int3(int2(threadId.xy), 0)));
+    const float distanceAlong = rayShadowDistance.Load(int4(int2(threadId.xy), int(control.y), 0));
+    float4 signal = float4(0.0, 0.0, RayShadowNoBlurRadius, 0.0);
+    // 광선을 쏘지 않은 픽셀은 값이 없다. 이웃이 채운다.
+    if (surface.depth > 0.0 && distanceAlong >= 0.0) {
+        const RayShadowLight light =
+            LoadRayShadowLight(control.x, RayShadowDenoiseRoot.rayShadowDenoiseKernel.z);
+        const float2 uv = (float2(threadId.xy) + 0.5) * invRenderSize;
+        const float3 position = TranslatedWorldAt(uv, surface.depth, viewToClip, translatedWorldToView);
+        const float blurRadius = distanceAlong >= RayShadowMissDistance
+                                     ? RayShadowMissDistance
+                                     : min(RayShadowBlurRadius(light, position, distanceAlong), RayShadowMissDistance);
+        const float2 mask = rayShadowMask.Load(int4(int2(threadId.xy), int(control.y), 0));
+        signal = float4(mask.x, 1.0, blurRadius, mask.y);
+    }
+
+    rayShadowSignalOutput[uint3(threadId.xy, control.z)] = signal;
+}

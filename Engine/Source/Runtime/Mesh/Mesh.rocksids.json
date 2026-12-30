@@ -1,0 +1,3858 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::angularVelocityScale",
+      "id": "fcbf3377a239461c91800b7fa85720b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::animDriveDamping",
+      "id": "ceee331141244c31be84cb5b8db1e085",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::animDriveStiffness",
+      "id": "f5ebc6bd6c8e4bbdb2e8115eb2ec70e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::areaStiffnessWeighted",
+      "id": "c37bf21e3488491e9a23849c36c28946",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::bendingStiffnessWeighted",
+      "id": "452017556b1143309d998a07200c56ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::bucklingRatio",
+      "id": "a9230e7d77094bb3be6ac536b3509bdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::bucklingStiffnessWeighted",
+      "id": "5c121b374d6244a395adada7584fcd8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::collisionThickness",
+      "id": "98c65b244b7b47fcae286596fb32f356",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::dampingCoefficient",
+      "id": "fa3ea931634445e089d49e1f241399b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::density",
+      "id": "650031ec35b042d69e1a5350b91ccb28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::drag",
+      "id": "07162020801a42c1a2b71b2013f3d20d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::edgeStiffnessWeighted",
+      "id": "5757e2db2c3f426b9a9a4430c6ea085a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableAngularAccelerationClamping",
+      "id": "d8f9609dbcc348f8884c84045a4787ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableAngularVelocityClamping",
+      "id": "9fb917e532a943edb0f608acd8ccb56d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableLinearAccelerationClamping",
+      "id": "515d3c734ea448b4b1ebede10027cb0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableLinearVelocityClamping",
+      "id": "53efa37ea60948d190c58912691446aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableOuterDrag",
+      "id": "3f98cbd6be254a199a7bb36257353b83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::enableOuterLift",
+      "id": "fb36ae61841d4a00bea3f9ee4f8417bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::fictitiousAngularScale",
+      "id": "de08e986c4424d729ad18306e622b922",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::fictitiousForcesModel",
+      "id": "f11ab785886d46c49536702dbde94b39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::flatnessRatio",
+      "id": "69d9a8f93c274d03be7b177e9324dd53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::frictionCoefficient",
+      "id": "62ee60d4217b40129914896002dc712e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::gravity",
+      "id": "ac5d9b1ddc234ddc8b830bc7c0ff8959",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::gravityScale",
+      "id": "58ee5e4c63814e3ead33ecf9286a86c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::lift",
+      "id": "264c905525f44439ac93b5cffc7dfcb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::linearVelocityScale",
+      "id": "ad897ebd76084704a3251dae5c506abc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::localDampingCoefficient",
+      "id": "06ca13426d744bce95a5facfcc139d79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::massMode",
+      "id": "44365386936c470a823d4d1dd0b54be5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::maxAngularAcceleration",
+      "id": "450da65561ab46159d0863f28a3eb7c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::maxAngularVelocity",
+      "id": "81ad81bfc06849f5b005411aca3da10a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::maxLinearAcceleration",
+      "id": "0829be2658f6488ab796a176a5b2f10f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::maxLinearVelocity",
+      "id": "a556f1c0e1e0401d8ee4c76843b359e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::minPerParticleMass",
+      "id": "2bc1f9ab214d4f2cb9db680cb2adb27f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::outerDrag",
+      "id": "16c90054c23c45daa8303b29084dd769",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::outerLift",
+      "id": "a14284074ec24d189c6a66584f971e67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::pressure",
+      "id": "e5c12649780d40928d04836c5e1c8ab7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionFriction",
+      "id": "fe931b8c729246b6b7fd44fa3cfc5e96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionSphereRadius",
+      "id": "716f30ba40bd49298531f62425baf651",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionSphereRadiusCullMultiplier",
+      "id": "32a0bacac8cb40ad83c227f9d40022c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionSphereStiffness",
+      "id": "19ee18a0518f477db279162744c0a71c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::selfCollisionThickness",
+      "id": "ca19fba961c94808be9bda25a9f92287",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::shapeTargetStiffness",
+      "id": "89c599ddb1e44b8a9cdb9863b596838c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::tetherScale",
+      "id": "80623503eba544e5be4384541f7cc280",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::tetherStiffness",
+      "id": "1a94f5e8819940f9b57b822884f2f649",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::totalMass",
+      "id": "1568ceb132424502a725db8584ce6c7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::uniformMass",
+      "id": "160fc1fc0c9b4af1ad7da135fd5bd36e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useBendingElements",
+      "id": "83547cce156146ca8be574acd5179314",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useCcd",
+      "id": "158e72023c0744a4aaf5de3dda5075c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useGeodesicDistance",
+      "id": "035326bf23ae4861b44f0d7594eec333",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useGravityOverride",
+      "id": "2531e3b5e25b4c59aac305b69e3a3bc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useLegacyBackstop",
+      "id": "693390b0cbd549f3835577c1a63c6032",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::usePointBasedWindModel",
+      "id": "8160c0da9ac34e2b90195f38c3a658bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useSelfCollisionSpheres",
+      "id": "5ff1e88e8f274f73b7739e9d45c7bc56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useSelfCollisions",
+      "id": "445077388c8742ddb20e7e78c43fa839",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useSelfIntersections",
+      "id": "822804657931442f9c879c963a0e209e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useTetrahedralConstraints",
+      "id": "28d3278d1073428991f02e6090122ebe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::useThinShellVolumeConstraints",
+      "id": "1b3fa77d8a2249378c8a4884e61fb82e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::velocityScaleSpace",
+      "id": "813e37ec02c34537bb86af9899ae18f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothConfig::volumeStiffness",
+      "id": "605f155291c64483ad47dcea29fb2f4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::normalBaryCoordsAndDist",
+      "id": "538cea790317469aa049ac899f9be2d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::positionBaryCoordsAndDist",
+      "id": "5d1d557d239e4926bdc2c9a8128bd49d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::sourceIndices",
+      "id": "1ac8df8618554e72b0338c6db3b9218e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::tangentBaryCoordsAndDist",
+      "id": "1f6221a3497040c386cc7c69f531fcf7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothRenderMapping::weight",
+      "id": "4371655c2cc7487ab9dbdebbcea85e05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::iterationCount",
+      "id": "601fe6093e2e456987f0cf5047eaf13c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::maxIterationCount",
+      "id": "77044e1de35543db9a9d7ce179d3272e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::subdivisionCount",
+      "id": "c1869c027183489988c0dc522e78f6ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::useLocalSpaceSimulation",
+      "id": "b267a6a69a7644d7ade37f8c1d45cfc7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSharedConfig::useXpbdConstraints",
+      "id": "35522fb22a164d159078620c5bc0b07e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::boneData",
+      "id": "e205f980c94442e180620fd296ed93a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::colors",
+      "id": "5f2cab2d90df4cb2be74ac54717f6a7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::euclideanTethers",
+      "id": "92b2ca4fbe6b4996bb943af214708de2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::fixedVertexCount",
+      "id": "ce021e5bb4b442fca7ceb58364839fc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::geodesicTethers",
+      "id": "4fae4c1ad8d4486f8f5e34eff02c2a45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::indices",
+      "id": "3446c1a58ed444bea0fa05f02d7ae166",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::maxBoneWeights",
+      "id": "4a0e7a6a07fb4534b17c9749877a6a86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::normals",
+      "id": "0f29cdf539174484af6728ed4c394e22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::positions",
+      "id": "b1ea4bb5df984276bf2bfabe31c3768a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::selfCollisionVertices",
+      "id": "3616aece35cc43bfb6c86182eef3e2df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothSimMesh::weightMaps",
+      "id": "311f462912ec4ae0ad4b7bda1421d166",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTargetWeights::target",
+      "id": "4ee1c688fb284f4f8793e9be0255a79c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTargetWeights::values",
+      "id": "777194e984104b869d032ae30d26c01c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTether::dynamicIndex",
+      "id": "688dfff3dcf0407c90a2c4a2b9492d21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTether::kinematicIndex",
+      "id": "831588e3b06f4d789c289fb623658593",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTether::referenceLength",
+      "id": "f2c79b456715420687fbb3f2613e9acc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTethers::batchStarts",
+      "id": "0b9d24674e7e4c0da379aae45c1a281a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothTethers::tethers",
+      "id": "0b26f14fa15c4bf8889847c381aa6f20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothVertexBones::boneIndices",
+      "id": "0b30ac53a0c44d0194ae4213bc2c4631",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothVertexBones::boneWeights",
+      "id": "b8485ad758a0462292e4d9e82749598e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothVertexBones::influenceCount",
+      "id": "3484a0a77ff44f9e8be79f54a967b6a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightMap::enabled",
+      "id": "7f20d542115e4f2db2592b738fe8c67a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightMap::name",
+      "id": "c6ec1ecd46f740e69c006c21fa495e6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightMap::target",
+      "id": "d6a7988bd9b04f6690e24bc22d4255c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightMap::values",
+      "id": "a0f17f98d80743729e6020faf5634ca3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightedValue::high",
+      "id": "fac7a4b4fcd2405a9456c273c29ab1e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothWeightedValue::low",
+      "id": "ce083965e9ec44fe818c9e41f4f55046",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::config",
+      "id": "e584b5ab9b69411f821de7284534356a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::lodMap",
+      "id": "9dfc92a1f1574c9f93df4fef714c973a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::lods",
+      "id": "345a1317588c4f02b257bc03f88df0fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::name",
+      "id": "f52c523d5c9445709b9542d4a0c94dbd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::physicsAsset",
+      "id": "bf52ea8f2dc44cd293f1243369f14992",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::referenceBoneIndex",
+      "id": "6f2c2094659c40129ad9d237aab672ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::sharedConfig",
+      "id": "c4c02b1efb654bfe86926c46651d3cd3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::usedBoneIndices",
+      "id": "bdda6f58331b4929b55982cfe3e969fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingData::usedBoneNames",
+      "id": "9412af5911bc4d908897ffd2aa67ce60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::simMesh",
+      "id": "a56645be2d9f4b70a5b2f18169b6316a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::skinningKernelRadius",
+      "id": "7a3b477656e3453ab1ef86c823add6cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::smoothTransition",
+      "id": "02f716673110465881be233cd0564ee8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::transitionDownSkinData",
+      "id": "41341d4b87a046ecb946dc30c5022c91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::transitionUpSkinData",
+      "id": "d2e8c1ad6a3145aca9a3682c6d9aa09c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::useMultipleInfluences",
+      "id": "544b6471897147a9a70347d8f885f266",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ClothingLod::weightMaps",
+      "id": "d5cb6fe322f74e1985a63c69f51bd1fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAliasTableData::aliases",
+      "id": "e668eecce2c041a48a7d8b3c3698a172",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAliasTableData::probabilities",
+      "id": "66300f84e84f477cb3f4775ef11b0471",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshAliasTableData::totalWeight",
+      "id": "638c6d9bd6b241ffbf98ba8fff9401b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::buildReversedIndexBuffer",
+      "id": "4f8d9921782945279e7e2c3ee19afe41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::buildScale",
+      "id": "3532fb6e2c3148db82db4a41ca534ce1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::computeWeightedNormals",
+      "id": "74fcf4c026bf4f88a77c142f6f408b43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::distanceFieldResolutionScale",
+      "id": "40e21c08639e430bba6a8b81cdb60c6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::dstLightmapIndex",
+      "id": "5310fa52728b4e30a42a725cd874b2d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::generateDistanceFieldAsIfTwoSided",
+      "id": "4dbfd43d12d946a08d5d3efc99d7e688",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::generateLightmapUVs",
+      "id": "3e8ee63031d7497c8de1fd17025ebdf4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::maxRadiaMeshCards",
+      "id": "cfef085fa77b48728929c11ce91bf02d",
+      "aliases": [
+        "rocks::MeshBuildSettings::maxLumenMeshCards"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::minLightmapResolution",
+      "id": "775f175fa4ed4f4ca1b59738fc8a4964",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::recomputeNormals",
+      "id": "d0a289eda3694b9a842d95d077ca6776",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::recomputeTangents",
+      "id": "1ef1276e7188484ea1b5066ea4fe9650",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::removeDegenerates",
+      "id": "301cdf7d29b34b61aaad49eee6f6a469",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::srcLightmapIndex",
+      "id": "dde0004f0d7a4b5e981157104c9d0136",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::supportFaceRemap",
+      "id": "4b77ac35d35341098fde18c48bf0f06a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::useFullPrecisionUVs",
+      "id": "10b7ef598805446e9d1ebc81a9776e06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::useHighPrecisionTangentBasis",
+      "id": "984e672b25a64ff6bb333d9b7d0ecad7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshBuildSettings::useMikkTSpace",
+      "id": "a0cc65e4575e4cc6b393bfc8ca4add77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDisplacementMap::center",
+      "id": "90d2afe7a04349e8897827c95af35322",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDisplacementMap::magnitude",
+      "id": "b5de6e453f144e7da7da700473ddb685",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDisplacementMap::texture",
+      "id": "171cf0fc5a0348f19d9ce3a4e0e0bb63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodImportFile::path",
+      "id": "462f6a4860f4415089ea86da775ee0cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodImportFile::root",
+      "id": "85a983fb87c24579a3fbc942d212519b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshMaterialSlot::importedSlotName",
+      "id": "1a113ad1ab5b410aaebb710ee5ba657b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshMaterialSlot::material",
+      "id": "03298305183247788db76f0b41515487",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshMaterialSlot::overlayMaterial",
+      "id": "d468e0e826e041d3811430f49224b1a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshMaterialSlot::slotName",
+      "id": "6ff9f2be27ac4196a3444299dbbbcafe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshMaterialSlot::uvDensity",
+      "id": "200b1e4e297d49c09e896876e915f0de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::boneCount",
+      "id": "dc29fefdd2b44e699f4ea05409129d46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::brickCount",
+      "id": "6739a62be167498d96419a771a81597a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::clusterCount",
+      "id": "311dafc2451c4ddeb9e69eb1ba800a1f",
+      "aliases": [
+        "rocks::StaticMeshPolyte::clusterCount"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::colors",
+      "id": "2144782dbb8e429bbd23e6ce7fca551a",
+      "aliases": [
+        "rocks::StaticMeshPolyte::colors"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::dependencyCount",
+      "id": "74f31c2eb3374af48f2d0469850dffa4",
+      "aliases": [
+        "rocks::StaticMeshPolyte::dependencyCount"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::fallbackError",
+      "id": "675e20291ff44c5696b382a77f4e3526",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::groupCount",
+      "id": "1dfcea0ff9804579a82c42d959bfe873",
+      "aliases": [
+        "rocks::StaticMeshPolyte::groupCount"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::hierarchyDepth",
+      "id": "a59afa1c95e8486ab6a72f995bf0290f",
+      "aliases": [
+        "rocks::StaticMeshPolyte::hierarchyDepth"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::nodeBoneWordCount",
+      "id": "e6116274d6734355948edbb6b47ab939",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::nodeCount",
+      "id": "eea83e1bb0d64fc699820a41c77408cb",
+      "aliases": [
+        "rocks::StaticMeshPolyte::nodeCount"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::normalBits",
+      "id": "4b6f23997abd4e0693d062c92d6c4d20",
+      "aliases": [
+        "rocks::StaticMeshPolyte::normalBits"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::pages",
+      "id": "046d6e3118734582819ab59edfdc72b7",
+      "aliases": [
+        "rocks::StaticMeshPolyte::pages"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::parentCount",
+      "id": "03985ee08aa747bf93f7f0c24fd3e161",
+      "aliases": [
+        "rocks::StaticMeshPolyte::parentCount"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::partCount",
+      "id": "aab5796b18b0454fa8f9793c7260a76b",
+      "aliases": [
+        "rocks::StaticMeshPolyte::partCount"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::positionPrecision",
+      "id": "2b4519cb97474d399c2d86d243655f96",
+      "aliases": [
+        "rocks::StaticMeshPolyte::positionPrecision"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::rootPageCount",
+      "id": "401d6aebbf37422c803172a676b3023f",
+      "aliases": [
+        "rocks::StaticMeshPolyte::rootPageCount"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::sectionCount",
+      "id": "decaa8fba5bf40cebac554be0a870c9b",
+      "aliases": [
+        "rocks::StaticMeshPolyte::sectionCount"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::tables",
+      "id": "9c1a43b56fe94fedb597a7d5383e6d08",
+      "aliases": [
+        "rocks::StaticMeshPolyte::tables"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::tangentBits",
+      "id": "ac063374e9cc4086a2187fe0b5461659",
+      "aliases": [
+        "rocks::StaticMeshPolyte::tangentBits"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::texCoordChannels",
+      "id": "4265c6c50e8647718b3d8fac8faec903",
+      "aliases": [
+        "rocks::StaticMeshPolyte::texCoordChannels"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::triangleCount",
+      "id": "4a368d884ccd41c496642c26eb9d7a2b",
+      "aliases": [
+        "rocks::StaticMeshPolyte::triangleCount"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::uvDensities",
+      "id": "9ccaf1a853a74c60abee0ccba2516c19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::voxelClusterCount",
+      "id": "342008b4be1e49bd92cd9143af201cbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshPolyte::voxelCount",
+      "id": "a20afbdb263a4bf28940a37bee98a876",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::baseLod",
+      "id": "b13a6b9643354436960f02389495edb2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::cullOccluded",
+      "id": "b70c61f58e11466eae01bc29dcc51357",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::generateUniqueLightmapUVs",
+      "id": "f6e0041ac90444168a8c291bf43c5a8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::hardAngleThreshold",
+      "id": "fafcfce8aed34c779dcc42ae50ebc646",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::keepSymmetry",
+      "id": "6b183f9de74a47ca9860b41c9cd92063",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::maxDeviation",
+      "id": "67346e5627ce45c18781407eb19a1635",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::maxTriangles",
+      "id": "12ff45201f2a4cfb8f469c9c0d8ce4f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::maxVertices",
+      "id": "36f7895a859c4705b4c8995c18147d5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::percentTriangles",
+      "id": "061dcd270f1742e692d18fbfe7df6b61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::percentVertices",
+      "id": "420be14c92af477ba90c7da3f6d92441",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::pixelError",
+      "id": "d6d335121a0b462aa02d6bad0958c438",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::recalculateNormals",
+      "id": "ad22357e42c140928a657951adbebd9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::shadingImportance",
+      "id": "364a910f6c04424a838e8b372a689450",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::silhouetteImportance",
+      "id": "c349756eb869450ca0972c218a0fb212",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::terminationCriterion",
+      "id": "0bbc3506a3a44e11886b28097057cfce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::textureImportance",
+      "id": "eccb4e220f164c4c9fca7ee377b083ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::vertexColorImportance",
+      "id": "ee56eb3b535a455882b233c3eb48eeee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::visibilityAggressiveness",
+      "id": "ff0da1ccb847417e8989459c519fb940",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::visibilityAided",
+      "id": "3144c31aca9b434296da4a9cd8b02ac1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshReductionSettings::weldingThreshold",
+      "id": "d4140100daaa4e69be5be45bd1bc2950",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::affectDistanceFieldLighting",
+      "id": "b7a56ad37bce434a902f2a6cb67a469c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::castShadow",
+      "id": "6396e418ee7448ee9e3f857c115a68bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::disabled",
+      "id": "dbd57c9e3d3743649ea517b19801c838",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::enableCollision",
+      "id": "3c3a15e18f0f436188060f9ec3b54c82",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::firstIndex",
+      "id": "85d4e8c92efb4b3bb0c1345f452cf2e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::forceOpaque",
+      "id": "1d882d152c2c4f0882ff145c3860835b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::materialIndex",
+      "id": "af10664caf1741cca0724514b4a86748",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::maxVertex",
+      "id": "6fd0abb6356f4095a54d5ded40e334c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::minVertex",
+      "id": "2258df9d745e4cd0b1ed68d5b4afb1e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::recomputeTangent",
+      "id": "f31a12ec05d542a79699552f475e11fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::recomputeTangentsVertexMaskChannel",
+      "id": "11684b7b2c0e417eaac1689685e8cd38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::triangleCount",
+      "id": "0a1a08cb03274f91890afa386a18e782",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderSection::visibleInRayTracing",
+      "id": "ea98553ccfad4457a6e75e265532b7a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderStream::byteSize",
+      "id": "f751f0db0c1c441ca7c55d52bd1175d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderStream::offset",
+      "id": "9ae07a37bbbb49a5b56578dfde7da718",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshRenderStream::vertexFormat",
+      "id": "3cb6df1922704005bbb9b7a1669b08fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::affectDistanceFieldLighting",
+      "id": "3c8a5eedeb2648d1b154bde6503e67a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::castShadow",
+      "id": "a7febf2d09de4da2a6b2a2f1d01afc0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::disabled",
+      "id": "068fc2b7289441bdbade21f8c14b0ea9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::enableCollision",
+      "id": "1e4f5b67cb554bb3816160cd066231c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::forceOpaque",
+      "id": "791c44f124424f348f0cdbd33a7210a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::generateUpToLodIndex",
+      "id": "4125c33e700b4580b0af9e15ee1d344b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::materialIndex",
+      "id": "13a8b709c9be40b8b6592c054c16976d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::recomputeTangent",
+      "id": "0af9935efaca43a1867c71d263eb2498",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::recomputeTangentsVertexMaskChannel",
+      "id": "492b7646140c43fdbd46140571c4cdeb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfo::visibleInRayTracing",
+      "id": "d2cc747a819d4f2ea88e8e853dd64f92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfoEntry::info",
+      "id": "60666b17062d48ad9e0c515fa8972d24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfoEntry::lod",
+      "id": "9ef9df831e7d4b778a64951896f8cfb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSectionInfoEntry::section",
+      "id": "e357a926951142178b278d35e49a13e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSocket::createdAtImport",
+      "id": "fa9ad0e96f624cc1a4d8902d70e1c983",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSocket::name",
+      "id": "446a99101b04464e872d2890ee2a80b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSocket::relativeLocation",
+      "id": "56339d30216243f4b163c45e8604402c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSocket::relativeRotation",
+      "id": "0a2ee79cc75e432bac22f042becdeb6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSocket::relativeScale",
+      "id": "4a0017b901ad418ba4bfc48200ed9df4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshSocket::tag",
+      "id": "fc0be9b97c9547f4adcf51c7a7cbd502",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshUvDensity::initialized",
+      "id": "aa3a3da1a4b44b6da22adddd0d14b205",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshUvDensity::localUvDensities",
+      "id": "1d14cac9fa8a4bf4bd59fc5f1b3f0bd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshUvDensity::overrideDensities",
+      "id": "0956c655add04f639638158f2ae015b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::boneDrawSize",
+      "id": "c0c311725be34895afa29054667f01f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::bones",
+      "id": "75d96a8a573b4e4bbe5fa137d4b94b21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::clothing",
+      "id": "978e2067e5204b098328ee39e756c29a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::contentSources",
+      "id": "9e167b2d11e845d7861d5fa1bf6011d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::curves",
+      "id": "19a59aa6cac444018e9cfd912a11229c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::enablePerPolyCollision",
+      "id": "34f3c381d3484aeaa9f0407abfe71d5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::lodSettings",
+      "id": "df8c0804429649ea84feefa371373fb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::materialSlots",
+      "id": "35295cccd6c84aa2848a362e740ba23a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::minLod",
+      "id": "cb0018b3171d4ce69586afb189627285",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::negativeBoundsExtension",
+      "id": "8b1f3e9238394cf8aeac8089bb1bdb58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::physicsAsset",
+      "id": "bf22f282f5204418b4e0566467ef6dec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::polyte",
+      "id": "61ffc33fb5674d54b4d037ede2e4e34e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::positiveBoundsExtension",
+      "id": "92ef3cb97829409f9999b4d9dcb08964",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::postProcessGraph",
+      "id": "8471a408bca8471480086ab37c8b3a64",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::postProcessMaxLod",
+      "id": "dd5fd31831b344b085645a42762623f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::renderData",
+      "id": "c35a247af71e4bb8805fbacc6debced1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::samplingRegions",
+      "id": "c167bf8a8ee048df9c4d3d29d473b596",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::sectionInfo",
+      "id": "7654de5370de4c01a03b824d6ff161fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::skeleton",
+      "id": "08d9509b65ee43188286ff7103315a57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::skinWeightProfiles",
+      "id": "4328eb360f97420381cc237af05ef574",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::sockets",
+      "id": "260d09674ebc4742b874ef0642d33597",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::sourceLods",
+      "id": "1b624501d29643e6be85d6ee3f8351b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMesh::virtualGeometry",
+      "id": "0ea59c9d728145aaac3e5671f414b9e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshBoneFilterEntry::bone",
+      "id": "3f60553473f344509783e73c59742cb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshBoneFilterEntry::excludeSelf",
+      "id": "b197aebe8b7f4632be0df5b15f6a8541",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClothBinding::clothLod",
+      "id": "78b96c7c394345c7890a8fae7e865790",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClothBinding::dataIndex",
+      "id": "6da57e5595a6421a87f8da8a3b90c2a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClothBinding::section",
+      "id": "02aaeeee70134f2cbf5ceb895afe9cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshContentSources::geometry",
+      "id": "88df08dcac214dc2a228c721dbcdd6fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshContentSources::last",
+      "id": "506cf73ea6e54318b78158db5cece73b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshContentSources::skinWeights",
+      "id": "683149b531b84272a7d02f6ce6d9969f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::bakePose",
+      "id": "de16540ac66e46febc2b567d06fc83f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::boneFilter",
+      "id": "81df019f0e5a424b98d7f3cb99d3471c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::bones",
+      "id": "5fad0aed7cd24758b3c755e871b9d9c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::bonesToPrioritize",
+      "id": "1d73cb3a556b466b8628161150e335de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::lodHysteresis",
+      "id": "6fd176c6bf724b48aa974f668d51ae5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::reduction",
+      "id": "f1789f20be5943758c1c6a46a142bbf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::screenSize",
+      "id": "8ac091e4fd0f4083bfbebae34f49494a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::sectionsToPrioritize",
+      "id": "c180d37e806a4adfbe4f3572d991deb5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodPreset::weightOfPrioritization",
+      "id": "a91940cdeacf4a0f9799e8e6e632d1ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodSettings::lods",
+      "id": "d84f070408904760a22ff3b4619978f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshLodSettings::minLod",
+      "id": "e14439b018d3494ebaca3c275da46479",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshMorphFile::file",
+      "id": "26336587003647a9934d28aaa7244b5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshMorphFile::morph",
+      "id": "6796df7806f747cabe9d3397dd37ea2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::baseLod",
+      "id": "161b547fdd724227ab7a7a33a58e5824",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::enforceBoneBoundaries",
+      "id": "a480b68511ed45e9bd85e40972024e48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::improveTrianglesForCloth",
+      "id": "7c91a33b3fbd40e393d29d72b4a55b0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::lockColorBoundaries",
+      "id": "eea4a23490f349fb81e01c9a3fe1d513",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::lockEdges",
+      "id": "6f733f4ed448422ca97d0c2824aaa7c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::maxBonesPerVertex",
+      "id": "2029b97d77324270904d436ec2b2872e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::maxDeviationPercent",
+      "id": "4eeeea105392420da87f90072528948b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::maxTriangles",
+      "id": "2a800410d54c4f37adfc879173756b37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::maxTrianglesFromPercent",
+      "id": "14496826f6c84e3c8960281663b866d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::maxVertices",
+      "id": "953c73fe12254fce853ab6fb9567b1d1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::maxVerticesFromPercent",
+      "id": "4c5e6881f66740e699f8b30395895137",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::mergeCoincidentVertexBones",
+      "id": "7861dbd6fbde43c48a184be00fd2e926",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::normalsThreshold",
+      "id": "4cbe24ceb3c243c9a2e0c76695a1d302",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::percentTriangles",
+      "id": "8f33a82e90a749a2b6403bc4e55af18e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::percentVertices",
+      "id": "ef46423e202e48eca8e92b251bfbfdfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::recalculateNormals",
+      "id": "bdcaa980904c44dfb3cceba54cae1b90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::reductionMethod",
+      "id": "27745a0e024c493f84740d8ce8d3a58e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::remapMorphTargets",
+      "id": "75f174643ec54ef0b71ed2da255750f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::shadingImportance",
+      "id": "f1323e150a0c4da79f75199e21eff706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::silhouetteImportance",
+      "id": "807904550ffe4881818f672911ba4ae8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::skinningImportance",
+      "id": "d93e6ba53941461d945730dbc6fed4ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::terminationCriterion",
+      "id": "ee312bb7b7aa438786ac3ee0459ed923",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::textureImportance",
+      "id": "98e0bb2c71a64807b82a138e92881a45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::volumeImportance",
+      "id": "1e046207203249d2aad0593727c0ad9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshReductionSettings::weldingThreshold",
+      "id": "a653ebe7671549e987da96bac666d4bc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::areaWeighted",
+      "id": "6ad1cf010993437cbd218ed1b4979d13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::lod",
+      "id": "3921f5af89b84d558e63e70ca2a496aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::lodTriangleCount",
+      "id": "c9b4b38974f04f66a4fbaa83e0ad91cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::triangles",
+      "id": "020b891049154844ac0f977a37851fce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRegionSampling::vertices",
+      "id": "8902e77f975448a3b683e98e0c89bdf1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRenderData::box",
+      "id": "0fbe2d95a0904e0eae5cc81732d003ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRenderData::inverseBindMatrices",
+      "id": "5f8098204cc24dbabc0c6cf7335701c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRenderData::lods",
+      "id": "a1966b1f11e44cedb90278695a3c5fe6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRenderData::samplingRegions",
+      "id": "2e99aa4287bc4ad081cf75516a18ba0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshRenderData::sphereRadius",
+      "id": "ade0f1ce754a41b9b12f8f258423592f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingBoneFilter::applyToChildren",
+      "id": "cb24c7184bb740b698c48a9f0e4092b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingBoneFilter::boneName",
+      "id": "22d03a64063b4d01873decdabff562a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingBoneFilter::includeOrExclude",
+      "id": "7f3108ce4b8f416cb74939ea9221d560",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingMaterialFilter::materialName",
+      "id": "0f2601e07ee74d8daf8595bd5b53bf2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::boneFilters",
+      "id": "24481fa1d54d45a58b2d3ebb0b72dfc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::lodIndex",
+      "id": "3a62adae84e64b05a449b11ef0c512b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::materialFilters",
+      "id": "a0b4fe8c74a642eab782c75944e22e21",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::name",
+      "id": "bc4ba652ad9d4968b3f14e3a40ae8159",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSamplingRegion::supportUniformlyDistributedSampling",
+      "id": "4a1a275d7ef14b4ca2a3bb59057a4991",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::bakePose",
+      "id": "67cb366b078c4ce8ae4cddafee79351a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::bakePoseOverride",
+      "id": "3a29bd42198a4565b38e8fba49546c09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::bakedSource",
+      "id": "4bac8bd1082e4cf8a790ca575eea8d3a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::bonesToPrioritize",
+      "id": "60a92b002a4c4fc1bb87813d654079a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::bonesToRemove",
+      "id": "e82d512bac814e7abd713c6d8f6c0ec8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::build",
+      "id": "bfd85b5f466f4b10acd53d7d9f5f19d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::clothBindings",
+      "id": "66f2dd183c4d4fe1a3521ecfe9d153f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::hasBakedSource",
+      "id": "7788e3e08b24444383c5ad718da56a49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::hasSource",
+      "id": "0e2dc0ec905346eba5a75f970c47e27b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::importFile",
+      "id": "0952bc1b5a2b4b7eb6449e5a25cc9787",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::importedWithBase",
+      "id": "f9be03de4cb147bf9b10668e2899d2db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::lodHysteresis",
+      "id": "1de68273c5674384b46b27e19aed2e26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::lodMaterialMap",
+      "id": "d8bab286a194407ab52ff107d7c936b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::morphFiles",
+      "id": "6085420b864d4c6992db65772f1f0498",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::reduction",
+      "id": "e04f319459d746d99bf50634d9d13041",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::screenSize",
+      "id": "9bbe420daddd4b8fa05a96229798544e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::sectionsToPrioritize",
+      "id": "6253f708cd6b49cd978dcd962c72ea24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::source",
+      "id": "79a67620e91c457299ecc7cd910ee1af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::supportUniformlyDistributedSampling",
+      "id": "5f3ef362bb9d46d19ea722cef13f84b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshSourceLod::weightOfPrioritization",
+      "id": "5b635c20539949b48209c1d69c79872a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinWeightProfileInfo::defaultProfile",
+      "id": "8d685ca7999247dba21770fd57142236",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinWeightProfileInfo::defaultProfileFromLod",
+      "id": "df32d68a6d794abebd416da85376eb84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinWeightProfileInfo::name",
+      "id": "3be14d9fc23948cb8cee927f09dbe789",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinWeightProfileRenderLod::boneIndices",
+      "id": "b79ab1574d47488a84f574273ac872e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinWeightProfileRenderLod::boneWeights",
+      "id": "c6058a0585064f93a6ae2f7bb930accc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinWeightProfileRenderLod::name",
+      "id": "fecbdab99da04d70a3db202005cf9b4b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::clothLod",
+      "id": "84eea3adbe924609adf13d2ece13040b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::dataIndex",
+      "id": "9a8323172b6648eeafccab147f623a2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::influenceCount",
+      "id": "068e84a644ec4a30ba280b5276b4589c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::mappings",
+      "id": "73f7bce5c3ef4071a73dda577eb75548",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedClothSection::sectionIndex",
+      "id": "84be32b70d404f8b90e5c02e1039160b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMeshBuildSettings::boneInfluenceLimit",
+      "id": "bf5399a89531429fb51f4b8348807418",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMeshBuildSettings::morphThresholdPosition",
+      "id": "2f0da8e091ac4350a2fa240589a3901e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMeshBuildSettings::thresholdPosition",
+      "id": "514b9d84f5054432bbfaf2b0a1526733",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMeshBuildSettings::thresholdTangentNormal",
+      "id": "5148d126e8fb4e05a56db845c22e8685",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMeshBuildSettings::thresholdUV",
+      "id": "bd5cfc2be0024841a33e0a08acb71ed8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMeshBuildSettings::useHighPrecisionSkinWeights",
+      "id": "5267afbf6f7740fcaa0b77fdff82ca74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMorphTarget::deltaCount",
+      "id": "886f40119f1e4397bd19e2df9ce2f924",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMorphTarget::deltas",
+      "id": "c9768b452053478183e6dc40a4918a10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMorphTarget::name",
+      "id": "ef3ab77cb4744081b15fc5cab1b04d8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::areaWeightedSampling",
+      "id": "97a48ebe710940ee94998f8797c91382",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::boneIndices",
+      "id": "714f443dcfb044b48b25e947964eeb63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::boneMap",
+      "id": "e6e0e43e6c774b45b457a5fe748097ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::boneWeights",
+      "id": "703502ff596240699a79cd7d2ebe5d7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::clothSections",
+      "id": "6be41bbb9ccc4342b0441f47396d3624",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::colors",
+      "id": "0ba4c6d0e5a1452c8dbe52ece92cbd1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::data",
+      "id": "2bd9fb9a0093458d963ada46a7b66c1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::indexFormat",
+      "id": "c3a92545c440439b908121c197f1a979",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::indices",
+      "id": "a8a516c020454408906352c5b28b71d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::influencesPerVertex",
+      "id": "7ed0d81d09de4febb9635515405b4748",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::lodHysteresis",
+      "id": "768ca8e3a0d84fbe989803bd74b58203",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::morphTargets",
+      "id": "35dc4de04ce846d08a64e455cefdbb56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::positions",
+      "id": "55174aa1a267438cac5cc43a61f40470",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::requiredBones",
+      "id": "c5210e2ebcb1473cbd84fe60a00055ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::screenSize",
+      "id": "e4afce002dc641e8bee9b82646315ba5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::sections",
+      "id": "4304244bc1914aa0bf4a4a2dbd49b00b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::skinWeightProfiles",
+      "id": "f21b1d018d854e70bcccc188798ece5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::tangentBasis",
+      "id": "9f80428d809c4ce28905fd776c17ca1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::texCoords",
+      "id": "da755aba0f274f288998099a82a91c85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedRenderLod::vertexCount",
+      "id": "a7b9db561aec48eaacbbaa0d094982a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::autoComputeLodScreenSize",
+      "id": "32998f672b4949f1bde86835cfe52f57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::cards",
+      "id": "b759b3876a3c44788a2002b42f50eb1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::complexCollisionMesh",
+      "id": "d8db75f6ec424f8b949e25858b494340",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::complexity",
+      "id": "c488905eb07748c2833fd62c115709e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::cookedCollision",
+      "id": "7012a7de95d043ddb9758798e85bdf87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::defaultCollision",
+      "id": "3034d00ef31943d8b9dbcc0634a0b31e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::displacementMaps",
+      "id": "1bc7ee1efd354b4fb8c9302cc23e295e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::distanceField",
+      "id": "940addd8d404497d80e7fdbf03923a6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::distanceFieldReplacementMesh",
+      "id": "b065af9e184b455eb1471a30a7b45047",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::distanceFieldSelfShadowBias",
+      "id": "a6575d872ca345c3ba4c2823524ba66c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::doubleSidedGeometry",
+      "id": "c1eb7394b54f40fd80603d1023cf7134",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::generateMeshDistanceField",
+      "id": "2e47cacd87184d9b88803fa06ba6770b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::lightMapCoordinateIndex",
+      "id": "89ca4ace9f2542a48fcec05950870829",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::lightMapResolution",
+      "id": "385525307b7945b0aa73a32f99f8ea44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::lodForCollision",
+      "id": "6d0f73243ad54fdb925a5e1484cd9147",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::lodGroup",
+      "id": "4d512d71c7144e7f88be78f8b63da95a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::materialSlots",
+      "id": "9902d09ef68649939aea9f3b2e8fe464",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::minLod",
+      "id": "0c88cd0441164d7b98e5dbbdb58be7e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::negativeBoundsExtension",
+      "id": "6e85cb345c0749d883d678803282906c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::numStreamedLods",
+      "id": "e7c7d2bc2f4347cc96d525c7ccc42a07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::physicalMaterial",
+      "id": "1ed50e01804243fc84882ead33512968",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::polyte",
+      "id": "febcc2c2237a4aaea761f7f39a47f103",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::positiveBoundsExtension",
+      "id": "241c17f83de1480ebc4d70ab2acfa003",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::renderData",
+      "id": "257a56f30642438ab4593b0220eba23e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::sectionInfo",
+      "id": "a5478b6f08e3406c89e01b20e13b3164",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::simpleCollision",
+      "id": "0501d453ff9249febbb16868b3a97d6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::sockets",
+      "id": "1a76fc705b124ad1aa5e6457c689447c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::sourceLods",
+      "id": "eac3eeed9a764f02a8ef813ec6fc2eca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::supportPhysicalMaterialMasks",
+      "id": "8041026717f24dc5b5bf3bbed800500c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::supportUniformlyDistributedSampling",
+      "id": "ff2c0b6daa854a9b81f4e66927bb7e01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMesh::virtualGeometry",
+      "id": "799d832dd6f7488e86f1f2844b13dd15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshAreaSampling::sectionTriangles",
+      "id": "4a8275f6f8344476bd0aaf6552beebde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshAreaSampling::sections",
+      "id": "d189df0968b542f09cb006bb0b9d4353",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCard::center",
+      "id": "b39ae43439fc40668ce6c78c4ced5d71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCard::direction",
+      "id": "25bfa440e4da4dbebf4eb1e0e55fee90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCard::halfExtent",
+      "id": "4bc6a511f5eb4e18a2bbc9980a2043a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCards::bounds",
+      "id": "02bd5a1b5503412f95a2c13000f6d29b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCards::cards",
+      "id": "997fd84051264ea29887caaa2bc630e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCards::mostlyTwoSided",
+      "id": "d954f6fac43c49c89be099190c0655cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::convexes",
+      "id": "3ccc27ce55324ba6882e4e4968c8ae28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::format",
+      "id": "3435100f2e3946f6a25e4f8fd52af396",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangleSlots",
+      "id": "ac9b23e4959a49efb933738473fe7ab5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangleUvChannels",
+      "id": "02245b9dc7a34156b2776c148b8842bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangleUvs",
+      "id": "c443343c6f4949eb9aa6070613eba70d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::triangles",
+      "id": "08137a2318364ec98ab3dace56f43459",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshCookedCollision::trianglesFromOtherMesh",
+      "id": "72aa473bc52d4c1bb11e8710f4e6c2f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceField::bounds",
+      "id": "c7c901e9641a47f9a8fb939c92665610",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceField::mips",
+      "id": "bbe302418ca24b25b8e439248a897884",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceField::mostlyTwoSided",
+      "id": "019cdf61d7fa4e559752998c0248e58a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::brickCount",
+      "id": "3842663efa3b426a863dfff7524fd7de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::brickCountX",
+      "id": "abda97ea2d144b448c72c9db2b67dd1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::brickCountY",
+      "id": "4d5ea47820fd4c1298822f3ad2da61b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::brickCountZ",
+      "id": "f4aac8dbe76c4858907d6d65a482d71d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshDistanceFieldMip::data",
+      "id": "90c4feff8238441c9b601605b48b8fd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderData::box",
+      "id": "e0a8665d5bfb4d5eb291a29d74360ec5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderData::lods",
+      "id": "02d58405bad845f1bca67d658a496e5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderData::sphereRadius",
+      "id": "290a006af4fa46ec91f3ec11007ead6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::areaWeightedSampling",
+      "id": "933bd77c22b64007a2963a5117b09e4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::clusters",
+      "id": "6edf5ed603dd43a3a5852095de33c5d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::colors",
+      "id": "811f69fcaf1d44efa36a21afb10b6177",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::data",
+      "id": "1a3ac488cae9406c93cd8182d2e23a60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::indexFormat",
+      "id": "b7e32a147f1746f6ba3147bcfab53904",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::indices",
+      "id": "6b9bd46be6ed4f7583bd385cb735de34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::lightmapLod",
+      "id": "305312a0a4c74696b8dcd4950143fadc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::positions",
+      "id": "43db4d1704084b70b0e36f19827bb0a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::screenSize",
+      "id": "245a9787d350443b9cb23ff38cadc681",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::sections",
+      "id": "1e87f32154d7435184a6f43c26eb8fe1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::tangentBasis",
+      "id": "4fb927415f454f0db04a5b262a54cf47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::texCoords",
+      "id": "a360635ca0934bcda28136310b03e148",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshRenderLod::vertexCount",
+      "id": "c5ede5bb70a24652abd338f4240e5823",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::bakedSource",
+      "id": "aff6264ec6b04095b225379fbb835fdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::build",
+      "id": "5fd3f801da51463ca50cee7b41f38b1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::hasBakedSource",
+      "id": "d5fc530baff94217869764ba3db3a2be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::hasSource",
+      "id": "7c74eb72ca4a4164b38b0fb3890b2925",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::importFile",
+      "id": "0b0c2a343fcf4b6ba9552bc4940334b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::importedWithBase",
+      "id": "64adb8785c4c443a966556bbd17c9b39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::reduction",
+      "id": "0b24d028ea594cf6993e071ee9b0147e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::screenSize",
+      "id": "644eb520579444bd886e208441e48fdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::StaticMeshSourceLod::source",
+      "id": "b33b579e3ddd47a08d7d177f475d9d39",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::boneWeightPrecision",
+      "id": "dc3c49afce684d64be9b84d2cce16953",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::displacementUvChannel",
+      "id": "0fa10dcc35ab454aabf7c3947cbabf90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::enabled",
+      "id": "e25552905abf457ebc83cf013943bbd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::explicitTangents",
+      "id": "70bf6f0392f54cbbb9932172f5662dab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::fallbackPercentTriangles",
+      "id": "302fc53751f244f392afc582e3f136c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::fallbackRelativeError",
+      "id": "4c69bc0af5764729b309d3b0d7e2b7f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::fallbackTarget",
+      "id": "e0122e832a424256b8a044bef26b1257",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::generateFallback",
+      "id": "3368ac2fa02e4f63b60b782577c716cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::keepPercentTriangles",
+      "id": "062761085ddb46ed84d31d55437475ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::lerpUvs",
+      "id": "4605506b34734a228f7573d42f78d9cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::maxEdgeLengthFactor",
+      "id": "7d2b329ba9184db68f03af8b3b678f4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::normalPrecision",
+      "id": "1ae02942131f4c878afa61ff2d5b896c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::numRays",
+      "id": "e1b5abe66722457e86b4c7a086b946c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::positionPrecision",
+      "id": "c49b8ed0371540e793d74e3be2e0c39d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::rayBackUp",
+      "id": "704e7d6348a84ecca0cf4dd095e95dae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::separable",
+      "id": "d30702876fe04d2b93690eb9a3397558",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::shapePreservation",
+      "id": "364616a828aa42e0af44640e11ca7594",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::tangentPrecision",
+      "id": "42d38181ccaa41b7841c524871833e2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::targetMinimumResidencyInKb",
+      "id": "435f38682baa4e67823bb7a5243aafce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::trimRelativeError",
+      "id": "c7669b9e2178413182fdc0ae4dcc7e90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::voxelLevel",
+      "id": "a7738d9580864b5c849993c06324adc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::voxelNdf",
+      "id": "0e665cf8eee74854b3414e852af39b5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::VirtualGeometrySettings::voxelOpacity",
+      "id": "8f4740d09d2f4bb0ad8760e2f9b41a43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothConfig",
+      "id": "a05ae9ea2ad74ab08f53392fe1761064",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothFictitiousForces",
+      "id": "a6c68c9968e54ae596a0e6ee41c829f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothMassMode",
+      "id": "9272a0f447fd4f70acfb45c329895c71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothRenderMapping",
+      "id": "9063687493ba4d639b7263a4a7e6d47c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothSharedConfig",
+      "id": "a39257faf09142bc928c3ecbbc9ad3b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothSimMesh",
+      "id": "f294aadc3d4e47c89e4924b2c65b6a92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothSimulationSpace",
+      "id": "d856161b474f4aa18ce37366c5896fba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothTargetWeights",
+      "id": "c2ef5516918943ea8b6a21e190c7af93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothTether",
+      "id": "f6943a2abd8d487cae5fc55e19c71289",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothTethers",
+      "id": "e0320c38bd6540f79024956035f59d5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothVertexBones",
+      "id": "309adf38fdd941169c360a21afce6511",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothWeightMap",
+      "id": "986654f1c8514c609406f0d28c3eb2a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothWeightTarget",
+      "id": "7ef2e1cb79724e03bae36dfc413f82b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothWeightedValue",
+      "id": "73dd6cda615c46b09b29b12f771f1e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothingData",
+      "id": "e3e43560aeae4b0eabc0bc3f6fadfd07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ClothingLod",
+      "id": "db4ded8bbe5644eab47ca47339c2dcaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshAliasTableData",
+      "id": "3f3fb003fd3248d191794f60c84237f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshBuildSettings",
+      "id": "5a5e1138c19c41fa870a58eeb11173ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshDisplacementMap",
+      "id": "a39fce3ac3684d729d3a7b741494fbeb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshFeatureImportance",
+      "id": "754383d42d48490ba54450d82ca517cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshLodImportFile",
+      "id": "1f3c810b20cf485fb65fedf24d9a704d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshMaterialSlot",
+      "id": "96f6b5caa7cc4d58b09fbce433329a60",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshPolyte",
+      "id": "1790b1de821c42b2b6169361d8fc9015",
+      "aliases": [
+        "rocks::StaticMeshPolyte"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshReductionSettings",
+      "id": "8bcacb3b919f48329fbdf62812227dfa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshReductionTermination",
+      "id": "4c9fc58b4dce4bac8afed4e6407d483c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshRenderSection",
+      "id": "0fcb8bd3943b4424b7e8d54bb6e8ba78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshRenderStream",
+      "id": "e1e41a85efb9477bb498224cc42b322d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshSectionInfo",
+      "id": "a1b1814c810b4e3a9de020a6806f1d9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshSectionInfoEntry",
+      "id": "4ca6415d4e4f4f86bbccfe7b443776e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshSocket",
+      "id": "7aee39a634c049b1a9d2e63a67aae56d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshUvDensity",
+      "id": "d7e3f98e1be74d7b8e865d2940ff1fe1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMesh",
+      "id": "060fe7f68e3740bdb00585820246b9f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshBoneFilter",
+      "id": "679282c9928e43e1aea20ec12a5868a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshBoneFilterEntry",
+      "id": "457876f1818a475daaf052b14f9b4cdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshClothBinding",
+      "id": "dc1ee025999a46ad8ea6a90390ed6ad6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshContent",
+      "id": "26bcdbdeb2a441b294ea9662a478db2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshContentSources",
+      "id": "20f723790e2842eb8c5f08052ad7d4f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshLodPreset",
+      "id": "80867f013b4546e5a29c8a65884be5db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshLodSettings",
+      "id": "431440fd0c864829a640a982cd707559",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshMorphFile",
+      "id": "fc12ac16e3584bcd8a1dd41f7358452a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshReductionMethod",
+      "id": "9866b0c9cfa74810aacdfe8f1205125d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshReductionSettings",
+      "id": "91034e05a0d1481e8ed94b8acb3a65c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshReductionTermination",
+      "id": "dd831d36cf094bbdb47b8bc3f9b12e5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshRegionSampling",
+      "id": "7c93cf98e9864dd4aa86ef3bdae4145c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshRenderData",
+      "id": "cd86e814c4a74bd98704d2f805873274",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshSamplingBoneFilter",
+      "id": "268cd81b903342cab6e316c4c597e531",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshSamplingMaterialFilter",
+      "id": "cd39a9615d314fe0b6659f17a050ec3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshSamplingRegion",
+      "id": "3a383c2d93d04498a709c4f1a79a5e05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshSourceLod",
+      "id": "15aa3dcb953149b7883530cd7ae6b5ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinVertexColorChannel",
+      "id": "507bb329ac8b4a8aa93b3c09cf2cdf8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinWeightProfileInfo",
+      "id": "7f823dd28d6246449e84b586334f4a90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinWeightProfileRenderLod",
+      "id": "584b61395746403d91661a1686a2cd0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinnedAsset",
+      "id": "d73dac8651544216b0302c7309941198",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinnedClothSection",
+      "id": "4b5caee07d1f49dc91d0481429069b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinnedMeshBuildSettings",
+      "id": "aa7f91f544414a35a12c42342829cf8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinnedMorphTarget",
+      "id": "86d079da9b974652a414c2ae1a29b450",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkinnedRenderLod",
+      "id": "3f08f80222a64e5a9ce46fd5fd33d965",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMesh",
+      "id": "f592ecd4c98c480180a0df95bfe3fed4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshAreaSampling",
+      "id": "872966a2cdcd43289d3ab8e49cd61171",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshCard",
+      "id": "8b23e14352ac4e1db3949a33c17afc29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshCards",
+      "id": "72352c597eb04e00b549383cde54b8df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshCookedCollision",
+      "id": "1ce4048e0cd94680b1032b5bafd078f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshDistanceField",
+      "id": "976a5d732b0c4fb1b0740629a637d5dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshDistanceFieldMip",
+      "id": "13a864774e8b4225adb56956aef0beaa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshRenderData",
+      "id": "3bd8411d25234472877ad0d58cb85714",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshRenderLod",
+      "id": "1e9c1b62998a4cb094c66a32319d40a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::StaticMeshSourceLod",
+      "id": "52fd232dc28a4a33bba97ef9b1f6c182",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualGeometryFallbackMode",
+      "id": "8578537896d545be95c6be54f950da1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualGeometryFallbackTarget",
+      "id": "a149402959e34ed2851c02ae3d0508f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualGeometrySettings",
+      "id": "97562bf3a7234609a2f60f761529f35f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::VirtualGeometryShapePreservation",
+      "id": "8a282f1c5fc0433db26071817b7fc1b1",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

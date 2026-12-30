@@ -1,0 +1,309 @@
+// Material showcase (MaterialSystem 20.4): Showcase thin translucent parent (row 15): ThinTranslucent (Surface ForwardShading) with a Fresnel edge coat over a colored transmittance.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.blendMode": "Translucent",
+    "traits.translucency.lightingMode": "SurfacePerPixelLighting"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "8b164a24-75ea-5846-b980-7b8b241c5ffc",
+    "graphs": [
+      {
+        "id": "8b164a24-75ea-5846-b980-7b8b241c5ffc",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "aa9affc4-956c-52a3-a430-b27695dafebd",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "d59967aa-5e84-56b0-ba3d-802222189f96",
+            "type": "Material.Fresnel",
+            "typeVersion": 1
+          },
+          {
+            "id": "af25df17-e41f-5e51-ba1c-488c8364dc1c",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 5.0
+              }
+            }
+          },
+          {
+            "id": "92cec536-36b5-56e1-afa8-07ec2ee9c77f",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.04
+              }
+            }
+          },
+          {
+            "id": "cdc35bb5-f1cb-5443-8bf8-0f8f64f6d8c4",
+            "type": "Material.ScalarParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ScalarParameterProperties",
+              "value": {
+                "parameterName": "EdgeCoat",
+                "parameterId": "1c92f76c-7020-5ae1-be19-088760e10f90",
+                "defaultValue": 0.2
+              }
+            }
+          },
+          {
+            "id": "694ea307-6860-56fa-907e-2c6e3671746c",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "0d06b2b1-e8f5-54b2-9fbf-2294c3f457f0",
+            "type": "Material.VectorParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "VectorParameterProperties",
+              "value": {
+                "parameterName": "CoatColor",
+                "parameterId": "d9dbef20-299d-5f9c-bc26-21b04f6b1504",
+                "defaultValue": {
+                  "r": 0.9,
+                  "g": 0.9,
+                  "b": 0.9,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "7b71a64a-1da1-52e5-85e7-147a334ac030",
+            "type": "Material.ScalarParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ScalarParameterProperties",
+              "value": {
+                "parameterName": "CoatOpacity",
+                "parameterId": "1283a96a-ffe4-5bc8-8636-0201091c649c",
+                "defaultValue": 0.05
+              }
+            }
+          },
+          {
+            "id": "927b9156-8f55-5ea7-9d3d-83773c27d7f4",
+            "type": "Material.LinearInterpolate",
+            "typeVersion": 1
+          },
+          {
+            "id": "e2e4117d-4f78-542f-a291-08820111d775",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          },
+          {
+            "id": "b7b3998f-6579-59d3-9a49-83ccc01451b1",
+            "type": "Material.ScalarParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ScalarParameterProperties",
+              "value": {
+                "parameterName": "Roughness",
+                "parameterId": "05295777-2b71-541d-af3e-c9dd8574ec77",
+                "defaultValue": 0.05
+              }
+            }
+          },
+          {
+            "id": "d933a0b2-18b3-5213-9343-8a123c480326",
+            "type": "Material.VectorParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "VectorParameterProperties",
+              "value": {
+                "parameterName": "TransmittanceColor",
+                "parameterId": "6de60e75-42f7-559b-bbea-dcde6cbb54e1",
+                "defaultValue": {
+                  "r": 0.97,
+                  "g": 0.97,
+                  "b": 0.97,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "1571accd-9ee6-5ccb-9885-b96e9821c567",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "ThinTranslucent"
+              }
+            }
+          },
+          {
+            "id": "8812568c-5d70-5535-acc1-8a70fd71886f",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "af25df17-e41f-5e51-ba1c-488c8364dc1c",
+              "Result"
+            ],
+            "to": [
+              "d59967aa-5e84-56b0-ba3d-802222189f96",
+              "ExponentIn"
+            ]
+          },
+          {
+            "from": [
+              "92cec536-36b5-56e1-afa8-07ec2ee9c77f",
+              "Result"
+            ],
+            "to": [
+              "d59967aa-5e84-56b0-ba3d-802222189f96",
+              "BaseReflectFractionIn"
+            ]
+          },
+          {
+            "from": [
+              "d59967aa-5e84-56b0-ba3d-802222189f96",
+              "Result"
+            ],
+            "to": [
+              "694ea307-6860-56fa-907e-2c6e3671746c",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "cdc35bb5-f1cb-5443-8bf8-0f8f64f6d8c4",
+              "Result"
+            ],
+            "to": [
+              "694ea307-6860-56fa-907e-2c6e3671746c",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "7b71a64a-1da1-52e5-85e7-147a334ac030",
+              "Result"
+            ],
+            "to": [
+              "927b9156-8f55-5ea7-9d3d-83773c27d7f4",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "e2e4117d-4f78-542f-a291-08820111d775",
+              "Result"
+            ],
+            "to": [
+              "927b9156-8f55-5ea7-9d3d-83773c27d7f4",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "694ea307-6860-56fa-907e-2c6e3671746c",
+              "Result"
+            ],
+            "to": [
+              "927b9156-8f55-5ea7-9d3d-83773c27d7f4",
+              "Alpha"
+            ]
+          },
+          {
+            "from": [
+              "0d06b2b1-e8f5-54b2-9fbf-2294c3f457f0",
+              "RGB"
+            ],
+            "to": [
+              "1571accd-9ee6-5ccb-9885-b96e9821c567",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "927b9156-8f55-5ea7-9d3d-83773c27d7f4",
+              "Result"
+            ],
+            "to": [
+              "1571accd-9ee6-5ccb-9885-b96e9821c567",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "b7b3998f-6579-59d3-9a49-83ccc01451b1",
+              "Result"
+            ],
+            "to": [
+              "1571accd-9ee6-5ccb-9885-b96e9821c567",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "d933a0b2-18b3-5213-9343-8a123c480326",
+              "RGB"
+            ],
+            "to": [
+              "1571accd-9ee6-5ccb-9885-b96e9821c567",
+              "TransmittanceColor"
+            ]
+          },
+          {
+            "from": [
+              "8812568c-5d70-5535-acc1-8a70fd71886f",
+              "Result"
+            ],
+            "to": [
+              "1571accd-9ee6-5ccb-9885-b96e9821c567",
+              "ThinTranslucentSurfaceCoverage"
+            ]
+          },
+          {
+            "from": [
+              "1571accd-9ee6-5ccb-9885-b96e9821c567",
+              "Result"
+            ],
+            "to": [
+              "aa9affc4-956c-52a3-a430-b27695dafebd",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,3 @@
+# Literal dictionary redirect (ScriptRuntime 28.2 h-D3): the old tag name is accepted without a
+# diagnostic and the IR loads the target name.
+clean

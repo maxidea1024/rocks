@@ -1,0 +1,304 @@
+{
+  "objectPath": "/Game/RxFunctions/MF_BreakOut.MF_BreakOut",
+  "class": "MaterialFunction",
+  "ueClass": "/Script/Engine.MaterialFunction",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {
+    "Description": "Enter a float 2 vector into the function and retrieve individual channels back through the scalar outputs.",
+    "UserExposedCaption": "",
+    "bExposeToLibrary": false,
+    "bEnableNewHLSLGenerator": false,
+    "LibraryCategoriesText": [
+      "Misc"
+    ],
+    "DependentFunctionExpressionCandidates": [],
+    "PreviewBlendMode": "BLEND_Opaque",
+    "PreviewMaterialDomain": "MD_Surface",
+    "EditorOnlyData": {
+      "subobject": "BreakOutFloat2ComponentsEditorOnlyData",
+      "class": "/Script/Engine.MaterialFunctionEditorOnlyData",
+      "properties": {}
+    },
+    "StateId": {
+      "A": 584768475,
+      "B": 1090026611,
+      "C": 1576879021,
+      "D": 1359642118
+    },
+    "MaterialFunctionUsage": "Default",
+    "CombinedInputTypes": 15,
+    "CombinedOutputTypes": 0,
+    "ThumbnailInfo": {
+      "subobject": "SceneThumbnailInfoWithPrimitive_17",
+      "class": "/Script/UnrealEd.SceneThumbnailInfoWithPrimitive",
+      "properties": {
+        "PrimitiveType": "TPT_Sphere",
+        "PreviewMesh": null,
+        "bUserModifiedShape": false,
+        "OrbitPitch": -35,
+        "OrbitYaw": -180,
+        "OrbitZoom": 0
+      }
+    }
+  },
+  "data": {
+    "nodes": [
+      {
+        "guid": "5110ab18-4af9-10cd-76e5-c2b9a4c30b97",
+        "name": "MaterialExpressionFunctionOutput_0",
+        "class": "MaterialExpressionFunctionOutput",
+        "position": [
+          -226,
+          295
+        ],
+        "inputs": [
+          {
+            "name": "None",
+            "from": {
+              "node": "MaterialExpressionComponentMask_42",
+              "output": 0
+            },
+            "mask": null
+          }
+        ],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "OutputName": "R",
+          "Description": "",
+          "SortPriority": 0,
+          "bLastPreviewed": true,
+          "Id": {
+            "A": 1808307138,
+            "B": 1207762006,
+            "C": 1903742612,
+            "D": 1310798725
+          },
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": false,
+          "MenuCategories": [
+            "Functions"
+          ]
+        }
+      },
+      {
+        "guid": "baace1e8-433f-7630-7759-6bbd7bf91a1a",
+        "name": "MaterialExpressionFunctionInput_11",
+        "class": "MaterialExpressionFunctionInput",
+        "position": [
+          -651,
+          375
+        ],
+        "inputs": [
+          {
+            "name": "Preview",
+            "from": null,
+            "mask": null
+          }
+        ],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "InputName": "Float2",
+          "Description": "",
+          "Id": {
+            "A": 264619371,
+            "B": 1127577999,
+            "C": 550212236,
+            "D": -238521311
+          },
+          "InputType": "FunctionInput_Vector2",
+          "PreviewValue": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "bUsePreviewValueAsDefault": true,
+          "SortPriority": 0,
+          "BlendInputRelevance": "General",
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true,
+          "MenuCategories": [
+            "Functions"
+          ]
+        }
+      },
+      {
+        "guid": "eab237b3-49d9-59c3-bb69-c498085658cc",
+        "name": "MaterialExpressionComponentMask_42",
+        "class": "MaterialExpressionComponentMask",
+        "position": [
+          -452,
+          330
+        ],
+        "inputs": [
+          {
+            "name": "Input",
+            "from": {
+              "node": "MaterialExpressionFunctionInput_11",
+              "output": 0
+            },
+            "mask": null
+          }
+        ],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "R": true,
+          "G": false,
+          "B": false,
+          "A": false,
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": true,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true,
+          "MenuCategories": [
+            "Math",
+            "Vectors"
+          ]
+        }
+      },
+      {
+        "guid": "7947ccd1-4e73-765b-5edd-359c5b70982f",
+        "name": "MaterialExpressionComponentMask_43",
+        "class": "MaterialExpressionComponentMask",
+        "position": [
+          -450,
+          397
+        ],
+        "inputs": [
+          {
+            "name": "Input",
+            "from": {
+              "node": "MaterialExpressionFunctionInput_11",
+              "output": 0
+            },
+            "mask": null
+          }
+        ],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "R": false,
+          "G": true,
+          "B": false,
+          "A": false,
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": true,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true,
+          "MenuCategories": [
+            "Math",
+            "Vectors"
+          ]
+        }
+      },
+      {
+        "guid": "9ef4218c-434b-4536-891c-458e88e19fa7",
+        "name": "MaterialExpressionFunctionOutput_2",
+        "class": "MaterialExpressionFunctionOutput",
+        "position": [
+          -221,
+          453
+        ],
+        "inputs": [
+          {
+            "name": "None",
+            "from": {
+              "node": "MaterialExpressionComponentMask_43",
+              "output": 0
+            },
+            "mask": null
+          }
+        ],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "OutputName": "G",
+          "Description": "",
+          "SortPriority": 1,
+          "bLastPreviewed": true,
+          "Id": {
+            "A": -1759459298,
+            "B": 1151203557,
+            "C": 1364183946,
+            "D": -2130878557
+          },
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": false,
+          "MenuCategories": [
+            "Functions"
+          ]
+        }
+      }
+    ]
+  }
+}

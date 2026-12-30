@@ -1,9 +1,11 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Base/Types.h>
 #include <Core/Move.h>
 #include <Core/Traits.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
@@ -89,8 +91,8 @@ template <typename... Types>
 class Variant {
     static_assert(sizeof...(Types) > 0, "Variant needs at least one alternative");
     static_assert(sizeof...(Types) < 256, "Variant supports at most 255 alternatives");
-    static_assert((!__is_reference(Types) && ...), "Variant alternatives must not be references");
-    static_assert((!__is_void(Types) && ...), "Variant alternatives must not be void");
+    static_assert((!IsReferenceV<Types> && ...), "Variant alternatives must not be references");
+    static_assert((!IsVoidV<Types> && ...), "Variant alternatives must not be void");
     static_assert(((detail::VariantCountOf<Types, Types...> == 1) && ...),
                   "Variant alternatives must be unique types");
     static_assert((IsNothrowMoveConstructibleV<Types> && ...),
@@ -108,30 +110,30 @@ public:
     using AlternativeList = detail::VariantTypeList<Types...>;
 
     Variant() noexcept
-        requires(__is_nothrow_constructible(TypePackElement<0, Types...>))
+        requires(IsNothrowConstructibleV<TypePackElement<0, Types...>>)
     {
-        ConstructAt<TypePackElement<0, Types...>>(storage_);
+        InitializeAt<TypePackElement<0, Types...>>(storage_);
         index_ = 0;
     }
 
     template <typename T>
         requires(IndexOf<detail::VariantDecayT<T>> < Count &&
-                 __is_nothrow_constructible(detail::VariantDecayT<T>, T &&))
+                 IsNothrowConstructibleV<detail::VariantDecayT<T>, T &&>)
     Variant(T&& value) noexcept {
         using Alternative = detail::VariantDecayT<T>;
-        ConstructAt<Alternative>(storage_, Forward<T>(value));
+        InitializeAt<Alternative>(storage_, Forward<T>(value));
         index_ = static_cast<uint8>(IndexOf<Alternative>);
     }
 
     template <typename T, typename... Args>
-        requires(IndexOf<T> < Count && __is_nothrow_constructible(T, Args && ...))
+        requires(IndexOf<T> < Count && IsNothrowConstructibleV<T, Args && ...>)
     explicit Variant(InPlaceType<T>, Args&&... args) noexcept {
-        ConstructAt<T>(storage_, Forward<Args>(args)...);
+        InitializeAt<T>(storage_, Forward<Args>(args)...);
         index_ = static_cast<uint8>(IndexOf<T>);
     }
 
     Variant(const Variant& other) noexcept
-        requires((__is_nothrow_constructible(Types, const Types&) && ...))
+        requires((IsNothrowConstructibleV<Types, const Types&> && ...))
     {
         CopyConstructFrom(other, MakeIndexSequence<Count>{});
     }
@@ -140,12 +142,18 @@ public:
         MoveConstructFrom(other, MakeIndexSequence<Count>{});
     }
 
-    ~Variant() noexcept {
+    ~Variant() noexcept
+        requires((IsTriviallyDestructibleV<Types> && ...))
+    = default;
+
+    ~Variant() noexcept
+        requires(!(IsTriviallyDestructibleV<Types> && ...))
+    {
         DestroyCurrent(MakeIndexSequence<Count>{});
     }
 
     Variant& operator=(const Variant& other) noexcept
-        requires((__is_nothrow_constructible(Types, const Types&) && ...))
+        requires((IsNothrowConstructibleV<Types, const Types&> && ...))
     {
         if (this != &other) {
             Variant copy(other);
@@ -164,7 +172,7 @@ public:
 
     template <typename T>
         requires(IndexOf<detail::VariantDecayT<T>> < Count &&
-                 __is_nothrow_constructible(detail::VariantDecayT<T>, T &&))
+                 IsNothrowConstructibleV<detail::VariantDecayT<T>, T &&>)
     Variant& operator=(T&& value) noexcept {
         Set(Forward<T>(value));
         return *this;
@@ -215,11 +223,11 @@ public:
     template <typename T, typename... Args>
     T& Emplace(Args&&... args) noexcept {
         static_assert(IndexOf<T> < Count, "T is not an alternative of this Variant");
-        static_assert(__is_nothrow_constructible(T, Args && ...),
+        static_assert(IsNothrowConstructibleV<T, Args&&...>,
                       "Variant::Emplace requires a noexcept constructor");
         T replacement(Forward<Args>(args)...);
         DestroyCurrent(MakeIndexSequence<Count>{});
-        ConstructAt<T>(storage_, Move(replacement));
+        InitializeAt<T>(storage_, Move(replacement));
         index_ = static_cast<uint8>(IndexOf<T>);
         return Ref<T>();
     }
@@ -247,25 +255,35 @@ private:
     // 같은 저장소에 다른 타입 객체를 다시 만들므로 launder로 포인터 가정을 끊는다.
     template <typename T>
     T& Ref() noexcept {
-        return *__builtin_launder(reinterpret_cast<T*>(storage_));
+        return *platform::Launder(reinterpret_cast<T*>(storage_));
     }
 
     template <typename T>
     const T& Ref() const noexcept {
-        return *__builtin_launder(reinterpret_cast<const T*>(storage_));
+        return *platform::Launder(reinterpret_cast<const T*>(storage_));
     }
 
     template <usize... Indices>
     void DestroyCurrent(IndexSequence<Indices...>) noexcept {
-        (void)((index_ == Indices ? (DestroyAt(&Ref<TypePackElement<Indices, Types...>>()), true)
-                                  : false) ||
-               ...);
+        if constexpr (!(IsTriviallyDestructibleV<Types> && ...)) {
+            // trivial alternative는 주소 조회와 소멸 함수 호출도 인스턴스화하지 않는다.
+            (
+                [&] {
+                    using T = TypePackElement<Indices, Types...>;
+                    if constexpr (!IsTriviallyDestructibleV<T>) {
+                        if (index_ == Indices) {
+                            DestroyAt(&Ref<T>());
+                        }
+                    }
+                }(),
+                ...);
+        }
     }
 
     template <usize... Indices>
     void CopyConstructFrom(const Variant& other, IndexSequence<Indices...>) noexcept {
         (void)((other.index_ == Indices
-                    ? (ConstructAt<TypePackElement<Indices, Types...>>(
+                    ? (InitializeAt<TypePackElement<Indices, Types...>>(
                            storage_, other.template Ref<TypePackElement<Indices, Types...>>()),
                        true)
                     : false) ||
@@ -276,7 +294,7 @@ private:
     template <usize... Indices>
     void MoveConstructFrom(Variant& other, IndexSequence<Indices...>) noexcept {
         (void)((other.index_ == Indices
-                    ? (ConstructAt<TypePackElement<Indices, Types...>>(
+                    ? (InitializeAt<TypePackElement<Indices, Types...>>(
                            storage_,
                            Move(other.template Ref<TypePackElement<Indices, Types...>>())),
                        true)

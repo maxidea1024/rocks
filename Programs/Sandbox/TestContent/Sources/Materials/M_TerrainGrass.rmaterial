@@ -1,0 +1,618 @@
+// Renderer TNR10 self-test material (Docs/Design/Renderer 55.7, scene TG): Unlit, world position offset z = 0.1 * world position x, and seven grass weights: 0.25, 0.0005 x, vertex normal z, 0.0005 y + 0.5, not connected, 0.0005 z + 0.5, 0.5. Three physical material weights: x - 613.37, y + 21.7, and the first one again (a tie keeps the first).
+// The grass types are left empty on purpose: the scene only reads the weights. Cooking warns once: "Grass type not set."
+// The physical materials are /Game/Materials/PM_TerrainOutputX and PM_TerrainOutputY:
+//   RocksCommandlet asset-new PhysicalMaterial /Game/Materials/PM_TerrainOutputX --asset-id=7b3f0d52-41c8-4e0a-9d16-5a2c8e7f1001
+//   RocksCommandlet asset-new PhysicalMaterial /Game/Materials/PM_TerrainOutputY --asset-id=7b3f0d52-41c8-4e0a-9d16-5a2c8e7f1002
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "Terrain"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-07a3-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-07a3-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-07a3-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.1,
+                  "g": 0.5,
+                  "b": 0.2,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000004",
+            "type": "Material.WorldPosition",
+            "typeVersion": 1,
+            "properties": {
+              "type": "WorldPositionProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000005",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0005,
+                  "g": 0.0005,
+                  "b": 0.0005,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000006",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000007",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.5,
+                  "b": 0.5,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000008",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000009",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": false,
+                "b": false,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-00000000000a",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": false,
+                "g": true,
+                "b": false,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-00000000000b",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": false,
+                "g": false,
+                "b": true,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-00000000000c",
+            "type": "Material.VertexNormal",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a3-0001-00000000000d",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": false,
+                "g": false,
+                "b": true,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-00000000000e",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-00000000000f",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000010",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": false,
+                "b": false,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000011",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.1,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000012",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000013",
+            "type": "Terrain.GrassOutput",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TerrainGrassOutputProperties",
+              "value": {
+                "grassTypes": [
+                  {
+                    "id": "00000000-0000-07a3-0002-000000000001",
+                    "name": "Constant"
+                  },
+                  {
+                    "id": "00000000-0000-07a3-0002-000000000002",
+                    "name": "WorldX"
+                  },
+                  {
+                    "id": "00000000-0000-07a3-0002-000000000003",
+                    "name": "Normal"
+                  },
+                  {
+                    "id": "00000000-0000-07a3-0002-000000000004",
+                    "name": "WorldY"
+                  },
+                  {
+                    "id": "00000000-0000-07a3-0002-000000000005",
+                    "name": "Open"
+                  },
+                  {
+                    "id": "00000000-0000-07a3-0002-000000000006",
+                    "name": "WorldZ"
+                  },
+                  {
+                    "id": "00000000-0000-07a3-0002-000000000007",
+                    "name": "Last"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000014",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": -613.37,
+                  "g": 21.7,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000015",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000016",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": false,
+                "b": false,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000017",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": false,
+                "g": true,
+                "b": false,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-07a3-0001-000000000018",
+            "type": "Terrain.PhysicalMaterialOutput",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TerrainPhysicalMaterialOutputProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "id": "00000000-0000-07a3-0003-000000000001",
+                    "physicalMaterial": {
+                      "assetId": "7b3f0d52-41c8-4e0a-9d16-5a2c8e7f1001",
+                      "expectedClass": "PhysicalMaterial"
+                    }
+                  },
+                  {
+                    "id": "00000000-0000-07a3-0003-000000000002",
+                    "physicalMaterial": {
+                      "assetId": "7b3f0d52-41c8-4e0a-9d16-5a2c8e7f1002",
+                      "expectedClass": "PhysicalMaterial"
+                    }
+                  },
+                  {
+                    "id": "00000000-0000-07a3-0003-000000000003",
+                    "physicalMaterial": {
+                      "assetId": "7b3f0d52-41c8-4e0a-9d16-5a2c8e7f1001",
+                      "expectedClass": "PhysicalMaterial"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000004",
+              "XYZ"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000006",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000006",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000008",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000008",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000009",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-00000000000a",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-00000000000b",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-00000000000c",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-00000000000d",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000004",
+              "XYZ"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000010",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000010",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000012",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000011",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000012",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000012",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000001",
+              "WorldPositionOffset"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-00000000000e",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000013",
+              "G_00000000000007a30002000000000001"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000013",
+              "G_00000000000007a30002000000000002"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-00000000000d",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000013",
+              "G_00000000000007a30002000000000003"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-00000000000a",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000013",
+              "G_00000000000007a30002000000000004"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-00000000000b",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000013",
+              "G_00000000000007a30002000000000006"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-00000000000f",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000013",
+              "G_00000000000007a30002000000000007"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000004",
+              "XYZ"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000015",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000014",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000015",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000015",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000016",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000015",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000017",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000016",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000018",
+              "M_00000000000007a30003000000000001"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000017",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000018",
+              "M_00000000000007a30003000000000002"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-07a3-0001-000000000016",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-07a3-0001-000000000018",
+              "M_00000000000007a30003000000000003"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

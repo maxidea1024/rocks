@@ -270,13 +270,13 @@ Tools/InputDeviceProbe/DeviceReport.cpp,InputDeviceProbe,Tool/Test/Data,I12,실�
 Tests/Input/HardwareMatrix.json,InputDeviceProbe,Tool/Test/Data,I12,실물 장치·transport·SDK 결과,IT24,계획
 Tests/Input/WindowsHardwareMatrix.json,InputDeviceProbe,Tool/Test/Data,I12,실물 장치·transport·SDK 결과,IT24,계획
 Tests/Input/MacHardwareMatrix.json,InputDeviceProbe,Tool/Test/Data,I12,실물 장치·transport·SDK 결과,IT24,계획
-Engine/PlatformWindow/Public/Window/TextInput.h,PlatformWindow/InputIntegration,Public,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Studio subset 구분),계획
-Engine/PlatformWindow/Private/Win64/TextInputTsf.cpp,PlatformWindow/InputIntegration,Private,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Studio subset 구분),계획
-Engine/InputIntegration/Private/UiInputRouter.cpp,PlatformWindow/InputIntegration,Private,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Studio subset 구분),계획
-Tests/Input/TextFocusTests.cpp,PlatformWindow/InputIntegration,Tool/Test/Data,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Studio subset 구분),계획
-Engine/PlatformWindow/Private/Mac/TextInputClient.mm,PlatformWindow/InputIntegration,Private,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Studio subset 구분),계획
-Tests/Input/MacTextInputTests.mm,PlatformWindow/InputIntegration,Tool/Test/Data,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Studio subset 구분),계획
-Tests/Input/TextRouteInterleavingTests.cpp,PlatformWindow/InputIntegration,Tool/Test/Data,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Studio subset 구분),계획
+Engine/PlatformWindow/Public/Window/TextInput.h,PlatformWindow/InputIntegration,Public,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Strata subset 구분),계획
+Engine/PlatformWindow/Private/Win64/TextInputTsf.cpp,PlatformWindow/InputIntegration,Private,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Strata subset 구분),계획
+Engine/InputIntegration/Private/UiInputRouter.cpp,PlatformWindow/InputIntegration,Private,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Strata subset 구분),계획
+Tests/Input/TextFocusTests.cpp,PlatformWindow/InputIntegration,Tool/Test/Data,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Strata subset 구분),계획
+Engine/PlatformWindow/Private/Mac/TextInputClient.mm,PlatformWindow/InputIntegration,Private,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Strata subset 구분),계획
+Tests/Input/MacTextInputTests.mm,PlatformWindow/InputIntegration,Tool/Test/Data,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Strata subset 구분),계획
+Tests/Input/TextRouteInterleavingTests.cpp,PlatformWindow/InputIntegration,Tool/Test/Data,I13,Windows TSF·macOS NSTextInputClient·동일 text session/route 계약,IT08;IT19(standalone/Strata subset 구분),계획
 Engine/InputCore/Public/Input/Haptics.h,InputCore,Public,I14,output ticket·TTL·stop generation,IT17,계획
 Engine/InputCore/Private/HapticMixer.cpp,InputCore,Private,I14,output ticket·TTL·stop generation,IT17,계획
 Engine/InputCore/Private/OutputTickets.cpp,InputCore,Private,I14,output ticket·TTL·stop generation,IT17,계획

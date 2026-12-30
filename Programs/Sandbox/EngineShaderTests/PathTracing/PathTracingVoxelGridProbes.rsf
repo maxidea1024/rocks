@@ -1,0 +1,264 @@
+// 이질 볼륨의 격자를 걷는 계산의 probe다(Docs/Design/RayScene 13.8절). 잘게 나눈 적분과 견주므로 답(Sandbox
+// LayeredTableSelfTest.cpp)은 모두 0이다.
+//
+// 격자는 상자 800 × 600 × 400 cm를 큰 칸 2 × 2 × 2개로 나눈 것이다. 큰 칸 하나는 비었고, 칸 안에도 빈 자리와 나누는 정도가 다른
+// 자리가 섞여 있다. voxel마다 소멸과 산란, 발광이 다르다.
+//
+// 광선 넷마다 기록 여섯이다:
+//   0  산란하지 않고 지난 경로의 무게의 평균 − 투과율
+//   1  산란한 경로의 무게의 평균 − 한 번 산란의 적분
+//   2  발광의 평균 − 발광의 적분
+//   3  그림자 광선이 지난 비율의 평균 − 투과율(안개와 대기의 투과율은 식으로 구한다)
+//   4  격자가 holdout일 때 가린 비율의 평균 − 적분
+//   5  그때 걸으며 모은 산란(안개의 것만 남는다)의 평균 − 한 번 산란의 적분
+// 광선은 차례로 비스듬히 가로지르는 것, 축에 나란한 것, 격자 안에서 떠나 안에서 멈추는 것, 안개와 겹친 것이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+// 경로 추적의 root 상수 가운데 볼륨이 읽는 것이다.
+struct ProbeVolumeRoot {
+    uint4 pathTracingState;
+    uint4 pathTracingSky;
+};
+
+static ProbeVolumeRoot PathTracingRoot;
+// 이 probe는 광선을 직접 채우므로 읽지 않는다.
+ByteAddressBuffer pathTracingVolumes;
+
+#define GridTopCount 8
+#define GridSubCount 64
+#define GridVoxelCount 512
+groupshared uint ProbeGridTop[GridTopCount];
+groupshared uint ProbeGridIndirection[GridSubCount];
+groupshared uint ProbeGridDensest[2 * GridTopCount];
+groupshared uint ProbeGridExtinction[2 * GridVoxelCount];
+groupshared uint ProbeGridScattering[2 * GridVoxelCount];
+groupshared uint ProbeGridEmission[2 * GridVoxelCount];
+#define PATH_GRID_TOP ProbeGridTop
+#define PATH_GRID_INDIRECTION ProbeGridIndirection
+#define PATH_GRID_DENSEST ProbeGridDensest
+#define PATH_GRID_EXTINCTION ProbeGridExtinction
+#define PATH_GRID_SCATTERING ProbeGridScattering
+#define PATH_GRID_EMISSION ProbeGridEmission
+#define PATH_TRACING_GRID_MEDIUM 1
+
+#include "/Engine/Private/PathTracing/PathTracingVolumes.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+#define GridLaneCount 32
+#define GridCaseCount 4
+#define GridThreadCount 128
+#define GridRecordCount 6
+#define GridSumCount 768
+static const uint GridSamplesPerLane = 4096u;
+static const uint GridSumSteps = 16384u;
+static const uint GridEmptyTop = 5u;
+
+groupshared float3 ProbeGridSums[GridSumCount];
+
+float3 ProbeVoxelRandom(uint number, uint use) {
+    return float3(HashPcg4D(uint4(number, use, 7u, 91u)).xyz >> 8u) / 16777216.0;
+}
+
+// 큰 칸의 자리마다 voxel 여덟 개까지다. 비거나, 하나이거나, 여덟이다.
+uint ProbeSubResolution(uint sub) {
+    const uint kind = sub % 5u;
+    return kind == 3u ? 0u : (kind == 1u ? 1u : 2u);
+}
+
+float3 ProbeVoxelExtinction(float one, uint voxel) {
+    return (ProbeVoxelRandom(voxel, 0u) * 4.0e-3 + 1.0e-4) * one;
+}
+
+void FillProbeGrid(float one, uint thread) {
+    [loop]
+    for (uint voxel = thread; voxel < GridVoxelCount; voxel += GridThreadCount) {
+        const float3 extinction = ProbeVoxelExtinction(one, voxel);
+        const uint2 first = HeterogeneousVolumeGridPackHalf3(extinction);
+        const uint2 second = HeterogeneousVolumeGridPackHalf3(extinction * ProbeVoxelRandom(voxel, 1u));
+        const uint2 third = HeterogeneousVolumeGridPackHalf3(ProbeVoxelRandom(voxel, 2u) * 3.0e-3);
+        ProbeGridExtinction[2u * voxel] = first.x;
+        ProbeGridExtinction[2u * voxel + 1u] = first.y;
+        ProbeGridScattering[2u * voxel] = second.x;
+        ProbeGridScattering[2u * voxel + 1u] = second.y;
+        ProbeGridEmission[2u * voxel] = third.x;
+        ProbeGridEmission[2u * voxel + 1u] = third.y;
+    }
+
+    if (thread < GridSubCount) {
+        const uint resolution = ProbeSubResolution(thread);
+        const uint index = resolution == 0u ? HETEROGENEOUS_VOLUME_GRID_EMPTY_INDEX : thread * 8u;
+        ProbeGridIndirection[thread] = HeterogeneousVolumeGridPackCell(index, resolution);
+    }
+
+    if (thread < GridTopCount) {
+        const bool empty = thread == GridEmptyTop;
+        ProbeGridTop[thread] = HeterogeneousVolumeGridPackCell(
+            empty ? HETEROGENEOUS_VOLUME_GRID_EMPTY_INDEX : thread * 8u, empty ? 0u : 2u);
+        float3 densest = float3(0.0, 0.0, 0.0);
+        [loop]
+        for (uint sub = 0u; sub < 8u && !empty; ++sub) {
+            const uint resolution = ProbeSubResolution(thread * 8u + sub);
+            [loop]
+            for (uint inner = 0u; inner < resolution * resolution * resolution; ++inner) {
+                const uint2 packed =
+                    HeterogeneousVolumeGridPackHalf3(ProbeVoxelExtinction(one, (thread * 8u + sub) * 8u + inner));
+                densest = max(densest, HeterogeneousVolumeGridUnpackHalf3(packed));
+            }
+        }
+
+        ProbeGridDensest[2u * thread] = 0u;
+        ProbeGridDensest[2u * thread + 1u] = asuint(max(densest.x, max(densest.y, densest.z)));
+    }
+}
+
+struct ProbeGridCase {
+    PathVolumeRay ray;
+    float reach;
+    float3 weight;
+};
+
+ProbeGridCase ProbeGridCaseOf(float one, uint number) {
+    ProbeGridCase chosen;
+    float3 start = float3(-500.0, -250.0, 60.0);
+    float3 direction = normalize(float3(1.0, 0.45, 0.2));
+    chosen.reach = 5000.0;
+    chosen.weight = float3(1.0, 1.0, 1.0);
+    if (number == 1u) {
+        start = float3(150.0, -130.0, 900.0);
+        direction = float3(0.0, 0.0, -1.0);
+        chosen.weight = float3(1.0, 0.4, 0.1);
+    } else if (number == 2u) {
+        start = float3(390.0, 280.0, 350.0);
+        direction = normalize(float3(-0.8, -0.7, -0.4));
+        chosen.reach = 640.0;
+    } else if (number == 3u) {
+        start = float3(700.0, -100.0, 330.0);
+        direction = normalize(float3(-1.0, 0.12, -0.15));
+        chosen.reach = 1700.0;
+        chosen.weight = float3(0.3, 1.0, 0.6);
+    }
+
+    PathVolumeRay ray = (PathVolumeRay)0;
+    ray.start = start;
+    ray.direction = direction;
+    ray.grid.low = float3(-400.0, -300.0, 0.0) * one;
+    ray.grid.size = float3(800.0, 600.0, 400.0);
+    ray.grid.cells = int3(2, 2, 2);
+    ray.grid.indirection = true;
+    ray.gridSpan = PathVoxelGridSpan(ray.grid, start, direction);
+    ray.airSpan = float2(0.0, -1.0);
+    ray.fog.density = float2(4.0e-4, 0.0);
+    ray.fog.height = float2(100.0, 0.0);
+    ray.fog.falloff = float2(4.0e-3, 1.0e-3);
+    ray.fog.densest = 1.0;
+    ray.fog.phaseG = 0.4;
+    ray.fog.albedo = float3(0.9, 0.7, 0.4);
+    ray.fog.radiusSquared = 3000.0 * 3000.0;
+    ray.fog.bottom = -1000.0;
+    ray.fog.top = 2000.0;
+    ray.fogSpan = number == 3u ? PathFogSpan(ray.fog, start, direction) : float2(0.0, -1.0);
+    chosen.ray = ray;
+    return chosen;
+}
+
+struct ProbeGridAnswer {
+    float3 passed;
+    float3 scattered;
+    float3 emitted;
+    float3 held;
+};
+
+// 광선 전체를 고르게 나눈 적분이다.
+ProbeGridAnswer IntegrateProbe(ProbeGridCase chosen) {
+    ProbeGridAnswer answer;
+    answer.passed = float3(1.0, 1.0, 1.0);
+    answer.scattered = float3(0.0, 0.0, 0.0);
+    answer.emitted = float3(0.0, 0.0, 0.0);
+    answer.held = float3(0.0, 0.0, 0.0);
+    const float first = max(chosen.ray.gridSpan.x, 0.0);
+    const float last = min(chosen.ray.gridSpan.y, chosen.reach);
+    const bool foggy = chosen.ray.fogSpan.x < chosen.ray.fogSpan.y;
+    const float from = foggy ? 0.0 : first;
+    const float to = foggy ? chosen.reach : last;
+    const float width = (to - from) / float(GridSumSteps);
+    [loop]
+    for (uint step = 0u; step < GridSumSteps; ++step) {
+        const PathVolumePlace place = PathVolumePlaceAt(chosen.ray, from + (float(step) + 0.5) * width);
+        const float3 across = exp(-0.5 * width * place.extinction);
+        answer.passed *= across;
+        answer.scattered += answer.passed * place.scattering * width;
+        answer.emitted += answer.passed * place.emission * width;
+        answer.held += answer.passed * place.held * width;
+        answer.passed *= across;
+    }
+
+    return answer;
+}
+
+void WalkProbe(ProbeGridCase chosen, uint number, uint lane) {
+    float3 sums[GridRecordCount];
+    [unroll]
+    for (uint record = 0u; record < GridRecordCount; ++record) {
+        sums[record] = float3(0.0, 0.0, 0.0);
+    }
+
+    ProbeGridCase held = chosen;
+    held.ray.holds = PathTracingHoldsHeterogeneous;
+    [loop]
+    for (uint step = 0u; step < GridSamplesPerLane; ++step) {
+        const uint4 seed = uint4(lane, step, number, 0u);
+        const PathVolumeWalk walk = WalkPathVolumes(chosen.ray, chosen.reach, chosen.weight, true, seed);
+        const float random = UintToUnitFloat(HashPcg4D(uint4(step, lane, number, 77u)).x);
+        const PathVolumeTurn turn = ChoosePathVolumeTurn(walk, chosen.weight, walk.passed, random);
+        sums[0] += turn.scattered ? float3(0.0, 0.0, 0.0) : turn.weight;
+        sums[1] += turn.scattered ? turn.weight : float3(0.0, 0.0, 0.0);
+        sums[2] += walk.emitted;
+        sums[3] += PathVolumePassed(chosen.ray, chosen.reach, uint4(lane, step, number + 16u, 0u));
+        const PathVolumeWalk covering = WalkPathVolumes(held.ray, held.reach, held.weight, true, seed);
+        sums[4] += covering.held;
+        sums[5] += covering.gathered;
+    }
+
+    [unroll]
+    for (uint index = 0u; index < GridRecordCount; ++index) {
+        ProbeGridSums[(number * GridLaneCount + lane) * GridRecordCount + index] = sums[index];
+    }
+}
+
+[numthreads(GridLaneCount, GridCaseCount, 1)]
+void PathTracingVoxelGridProbe(uint3 thread : SV_GroupThreadID) {
+    const float one = Probe.parameters.x;
+    const uint number = thread.y;
+    PathTracingRoot.pathTracingState =
+        uint4(0u, 0u, PathTracingFog | PathTracingHeterogeneous | PathTracingAnalyticTransmittance, 0u);
+    PathTracingRoot.pathTracingSky = uint4(0u, 0u, 0u, 4096u);
+    FillProbeGrid(one, number * GridLaneCount + thread.x);
+    GroupMemoryBarrierWithGroupSync();
+    const ProbeGridCase chosen = ProbeGridCaseOf(one, number);
+    WalkProbe(chosen, number, thread.x);
+    GroupMemoryBarrierWithGroupSync();
+    if (thread.x != 0u) {
+        return;
+    }
+
+    const ProbeGridAnswer answer = IntegrateProbe(chosen);
+    ProbeGridCase held = chosen;
+    held.ray.holds = PathTracingHoldsHeterogeneous;
+    const ProbeGridAnswer covered = IntegrateProbe(held);
+    const float3 expected[GridRecordCount] = {answer.passed, answer.scattered, answer.emitted,
+                                              answer.passed, covered.held,     covered.scattered};
+    const float share = 1.0 / (float(GridLaneCount) * float(GridSamplesPerLane));
+    [loop]
+    for (uint record = 0u; record < GridRecordCount; ++record) {
+        float3 sum = float3(0.0, 0.0, 0.0);
+        [loop]
+        for (uint lane = 0u; lane < GridLaneCount; ++lane) {
+            sum += ProbeGridSums[(number * GridLaneCount + lane) * GridRecordCount + record];
+        }
+
+        ProbeRecords[number * GridRecordCount + record] =
+            asuint(float4(sum * share - expected[record], 0.0));
+    }
+}

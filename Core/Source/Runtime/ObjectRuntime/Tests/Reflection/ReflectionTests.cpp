@@ -1,10 +1,12 @@
-#include "ReflectionFixture.generated.h"
+#include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <TestSupport/NFailAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Thread.h>
 
 using namespace rocks;
+namespace reflection_tests_file {
+
 using reflection_fixture::Base;
 using reflection_fixture::Node;
 
@@ -70,7 +72,7 @@ struct ForeignRead {
 void ReadFromWorker(void* raw) noexcept {
     auto& context = *static_cast<ForeignRead*>(raw);
     context.error = context.field
-                        ->read(*context.registry, context.registry->OwnerAccess(), context.object,
+                        ->Read(*context.registry, context.registry->OwnerAccess(), context.object,
                                *context.output)
                         .Error();
 }
@@ -106,7 +108,7 @@ TEST(ReflectionGeneratedScalarGuidStringAccessUsesOwnedValues) {
             input.kind = kinds[index];
             const auto& field = Field(lease.Value(), lows[index]);
             REQUIRE(field.write(objects, objects.OwnerAccess(), root.Value().Handle(), input));
-            REQUIRE(field.read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
+            REQUIRE(field.Read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
             CHECK(output.kind == kinds[index]);
             switch (kinds[index]) {
             case ValueKind::Bool:
@@ -140,14 +142,14 @@ TEST(ReflectionGeneratedScalarGuidStringAccessUsesOwnedValues) {
                   .write(objects, objects.OwnerAccess(), root.Value().Handle(), input)
                   .Error() == ErrorCode::Overflow);
         REQUIRE(Field(lease.Value(), 0x24)
-                    .read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
+                    .Read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
         CHECK(output.unsignedInteger == 127);
         input.kind = ValueKind::Utf8String;
         REQUIRE(input.string.TryAssign("\xED\x95\x9C\xEA\xB8\x80"));
         REQUIRE(Field(lease.Value(), 0x21)
                     .write(objects, objects.OwnerAccess(), root.Value().Handle(), input));
         REQUIRE(Field(lease.Value(), 0x21)
-                    .read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
+                    .Read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
         input.string.Clear();
         REQUIRE(objects.RequestDestroy(objects.OwnerAccess(), root.Value().Handle()));
         CHECK(output.string.View() == StringView("\xED\x95\x9C\xEA\xB8\x80"));
@@ -172,13 +174,17 @@ TEST(ReflectionIsAAndMetadataLifetimeDoNotEnableUnsafeNativeBaseCast) {
             ObjectRegistry objects(allocator, types, {702, 1});
             auto object = objects.NewObject<Node>(objects.OwnerAccess(), GeneratedType<Node>::Id());
             REQUIRE(object);
-            CHECK(objects.Resolve<Base>(objects.OwnerAccess(), object.Value().Handle()).Error() ==
-                  ErrorCode::TypeMismatch);
+            // 파생 Node는 기반 Base로 Resolve할 수 있다. 관계없는 타입은 여전히 TypeMismatch다.
+            CHECK(objects.Resolve<Base>(objects.OwnerAccess(), object.Value().Handle()).IsOk());
+            CHECK(objects
+                      .Resolve<reflection_fixture::AliasPrivate>(objects.OwnerAccess(),
+                                                                 object.Value().Handle())
+                      .Error() == ErrorCode::TypeMismatch);
             FieldValue output(allocator);
             output.kind = ValueKind::UInt64;
             output.unsignedInteger = 91;
             CHECK(Field(lease.Value(), 0x21)
-                      .read(objects, ObjectAccessContext{{999, 1}}, object.Value().Handle(), output)
+                      .Read(objects, ObjectAccessContext{{999, 1}}, object.Value().Handle(), output)
                       .Error() == ErrorCode::WrongContext);
             CHECK(output.kind == ValueKind::UInt64 && output.unsignedInteger == 91);
             ForeignRead work{&objects, &Field(lease.Value(), 0x21), object.Value().Handle(),
@@ -216,10 +222,10 @@ TEST(ReflectionStagedWritesAndTypedReferenceUseRegistryBarriers) {
             FieldValue value(allocator);
             value.kind = ValueKind::ObjectReference;
             value.reference = child;
-            REQUIRE(Field(lease.Value(), 0x22).writeStaged(construction, parent.Value(), value));
+            REQUIRE(Field(lease.Value(), 0x22).WriteStaged(construction, parent.Value(), value));
             value.kind = ValueKind::Utf8String;
             REQUIRE(value.string.TryAssign("staged"));
-            REQUIRE(Field(lease.Value(), 0x21).writeStaged(construction, parent.Value(), value));
+            REQUIRE(Field(lease.Value(), 0x21).WriteStaged(construction, parent.Value(), value));
             auto committed = construction.Commit();
             REQUIRE(committed);
             root = Move(committed.Value());
@@ -235,7 +241,7 @@ TEST(ReflectionStagedWritesAndTypedReferenceUseRegistryBarriers) {
                   .write(objects, objects.OwnerAccess(), root.Handle(), value)
                   .Error() == ErrorCode::TypeMismatch);
         REQUIRE(
-            Field(lease.Value(), 0x22).read(objects, objects.OwnerAccess(), root.Handle(), value));
+            Field(lease.Value(), 0x22).Read(objects, objects.OwnerAccess(), root.Handle(), value));
         CHECK(value.reference == child);
         value.reference = {};
         REQUIRE(
@@ -279,7 +285,7 @@ TEST(ReflectionStringReadOomKeepsOutputAndSwapTransfersAllocatorOwnership) {
         REQUIRE(output.string.TryAssign("preserved"));
         failing.FailOnAttempt(1);
         CHECK(Field(lease.Value(), 0x21)
-                  .read(objects, objects.OwnerAccess(), root.Value().Handle(), output)
+                  .Read(objects, objects.OwnerAccess(), root.Value().Handle(), output)
                   .Error() == ErrorCode::OutOfMemory);
         CHECK(output.kind == ValueKind::UInt64 && output.unsignedInteger == 91);
         CHECK(output.string.View() == StringView("preserved"));
@@ -406,7 +412,7 @@ TEST(ReflectionStringSetterOomDoesNotChangeFieldOrDestroyOwner) {
         allocator.DisableFailure();
         FieldValue output(backing);
         REQUIRE(Field(lease.Value(), 0x21)
-                    .read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
+                    .Read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
         CHECK(output.string.View() == StringView("old"));
     }
     CHECK(backing.Stats().liveAllocations == 0);
@@ -435,7 +441,7 @@ TEST(ReflectionStringGetterLogicalDestroyDuringCopyKeepsOutput) {
         outputAllocator.target = root.Value().Handle();
         outputAllocator.onAllocate = true;
         CHECK(Field(lease.Value(), 0x21)
-                  .read(objects, objects.OwnerAccess(), root.Value().Handle(), output)
+                  .Read(objects, objects.OwnerAccess(), root.Value().Handle(), output)
                   .Error() == ErrorCode::Destroyed);
         CHECK(outputAllocator.destruction == ErrorCode::None);
         CHECK(output.kind == ValueKind::UInt64 && output.unsignedInteger == 93);
@@ -467,3 +473,4 @@ TEST(ReflectionRegistryAllocationFailureDoesNotPinBaseAndCanRetry) {
     }
     CHECK(backing.Stats().liveAllocations == 0);
 }
+} // namespace reflection_tests_file

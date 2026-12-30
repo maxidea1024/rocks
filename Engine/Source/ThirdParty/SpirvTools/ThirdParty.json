@@ -1,0 +1,133 @@
+{
+  "schema": 1,
+  "kind": "binary",
+  "name": "SpirvTools",
+  "version": "1.4.363.0",
+  "upstreamDirectory": "spirv-tools-1.4.363.0",
+  "licenses": [
+    {
+      "spdx": "Apache-2.0",
+      "upstreamExpression": "Apache-2.0",
+      "file": "spirv-tools-1.4.363.0/LICENSE",
+      "binaryNoticeRequired": true
+    }
+  ],
+  "includeDirectories": [
+    "spirv-tools-1.4.363.0/include"
+  ],
+  "consumerDefines": [],
+  "adapterHeaders": [
+    "spirv-tools-1.4.363.0/include/spirv-tools/libspirv.h"
+  ],
+  "files": {
+    "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "include/spirv-tools/libspirv.h": "1fb0b5b10bbdee783285d99f7de2440d5976d7d9993a35f4d751233a55156c5f"
+  },
+  "pragmaDirectives": [],
+  "build": {
+    "tag": "vulkan-sdk-1.4.363.0",
+    "revision": 1,
+    "source": {
+      "repository": "https://github.com/KhronosGroup/SPIRV-Tools",
+      "commit": "ef96ed763b43b59b33b31b362f09a02b729fa1c9",
+      "url": "https://github.com/KhronosGroup/SPIRV-Tools/archive/ef96ed763b43b59b33b31b362f09a02b729fa1c9.tar.gz",
+      "sha256": "82c62146083fd558735a3171cf97cfc47903ca7d368482e87f94bd44883c0f00"
+    },
+    "dependencies": [
+      {
+        "path": "external/spirv-headers",
+        "repository": "https://github.com/KhronosGroup/SPIRV-Headers",
+        "commit": "496543121ce6419f23d6fa5d7194ba66c36212d2",
+        "url": "https://github.com/KhronosGroup/SPIRV-Headers/archive/496543121ce6419f23d6fa5d7194ba66c36212d2.tar.gz",
+        "sha256": "a9bb9c48713245eacf97cc539b6f1d45405a92d8813f8b82e635f0a085ee9898"
+      }
+    ],
+    "scripts": [
+      "Build/Build.ps1",
+      "Build/Build.sh",
+      "Build/SpirvToolsC.cmake"
+    ],
+    "patches": []
+  },
+  "hosts": {
+    "macos-arm64": {
+      "archive": {
+        "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-SpirvTools-1.4.363.0-r1/SpirvTools-1.4.363.0-r1-macos-arm64.tar.gz",
+        "sha256": "895b21bc4ddcb049d567702a2f2eaec56d018bdbbc46c22e1e4036ccbdeb769a",
+        "size": 39384566
+      },
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "blake3": "83cb3a2fcf829b6138e095b083016c34ddcdfa07b68d38782722c14fcf85ace6",
+          "size": 11358,
+          "role": "notice"
+        },
+        {
+          "path": "lib/libSPIRV-Tools-c.dylib.dSYM/Contents/Info.plist",
+          "sha256": "a2cd15239368c65452a6de65958d3cca2f3c45e6a31ed490b60d3e708336a67d",
+          "blake3": "781b005cfb72b23a412a65f59ee8ea1611e49343d462928352209ab05e76f868",
+          "size": 651,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libSPIRV-Tools-c.dylib.dSYM/Contents/Resources/DWARF/libSPIRV-Tools-c.dylib",
+          "sha256": "ea48a83876ee9f415f09f1b9be6647aa8619bfd0f058ff15049de84d23ce3a0b",
+          "blake3": "73f0b3daa9af29c8904e39f8b21fb669e4b2cd48b34b3c06b22824a38b3498a3",
+          "size": 116489280,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libSPIRV-Tools-c.dylib.dSYM/Contents/Resources/Relocations/aarch64/libSPIRV-Tools-c.dylib.yml",
+          "sha256": "663f18f47e8d5034bc1d80206e90306577b615f375c048c5685db86424abf28a",
+          "blake3": "176f2060c8bc7f3290be6195b7364e60d9eb38cf7bf44c1ce5923f27ab572eb9",
+          "size": 3701239,
+          "role": "symbols"
+        },
+        {
+          "path": "lib/libSPIRV-Tools-c.dylib",
+          "sha256": "82481d661a41387e784ae79ebc52b2854b8620776134d7a01eecda4c6e420a6e",
+          "blake3": "340c982f0f9327a7c2ae2abcd2c9be9fddc6b4a613a7fffb0fbf3fc868f2c079",
+          "size": 3254880,
+          "role": "runtime"
+        }
+      ]
+    },
+    "windows-x64": {
+      "archive": {
+        "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-SpirvTools-1.4.363.0-r1/SpirvTools-1.4.363.0-r1-windows-x64.tar.gz",
+        "sha256": "5ab1b42f05e9247c7b5ad5f49a2d92b3c0eb069fd8a73f652e837f0c0820d2bc",
+        "size": 12257239
+      },
+      "files": [
+        {
+          "path": "bin/SPIRV-Tools-c.dll",
+          "sha256": "3b01a06cced8199a4bb057fe07156cbb039fd24e2da66600aec38c74575cb298",
+          "blake3": "f9467df524d159c6b47a7d8bebe29e22205bcaebdf9cd5964fdc0567976b79a7",
+          "size": 3644416,
+          "role": "runtime"
+        },
+        {
+          "path": "bin/SPIRV-Tools-c.pdb",
+          "sha256": "2abb62997ffc0e59ace1aa9603c0f7338c8a9957be5ec5cddc8af7aeabdbd0bf",
+          "blake3": "1bd3ef5f26e0bacee0dce49b63586e0266983edfa6114218f942c5c14f9e94c2",
+          "size": 44085248,
+          "role": "symbols"
+        },
+        {
+          "path": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "blake3": "83cb3a2fcf829b6138e095b083016c34ddcdfa07b68d38782722c14fcf85ace6",
+          "size": 11358,
+          "role": "notice"
+        }
+      ]
+    }
+  },
+  "notes": [
+    "Built from the external/SPIRV-Tools and external/SPIRV-Headers submodule commits of DXC v1.9.2609 (= Vulkan SDK 1.4.363.0 tag). So spirv-val is the same version as the SPIR-V DXC produces.",
+    "The libspirv.h C API (spvValidate and the like, plus the optimizer C API) is built as one shared library (SPIRV-Tools-c). The upstream shared build does not link on Windows because SPIRV-Tools-opt uses core's internal C++ symbols across the DLL boundary, so the two static libraries are compiled to export only the C API and bundled with whole-archive in a CMake wrapper (Build/SpirvToolsC.cmake). Upstream sources are not modified.",
+    "There is no macos-arm64 output yet (Build.sh unverified)."
+  ]
+}

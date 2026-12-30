@@ -1,3 +1,4 @@
+#include <Base/TypeTraits.h>
 #include <TestSupport/Test.h>
 #include <TestSupport/NFailAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -7,6 +8,7 @@
 #include <Platform/Thread.h>
 
 using namespace rocks;
+namespace name_tests_file {
 
 namespace {
 
@@ -217,8 +219,8 @@ Result<void> RunNameLifecycle(Allocator& allocator) noexcept {
 } // namespace
 
 TEST(NameEmptyIsNoneAndInternOwnsOtherBytes) {
-    static_assert(__is_trivially_copyable(Name));
-    static_assert(!__is_constructible(NameLease, const NameLease&));
+    static_assert(IsTriviallyCopyableV<Name>);
+    static_assert(!IsConstructibleV<NameLease, const NameLease&>);
     SystemAllocator allocator;
     {
         NamePool pool(allocator);
@@ -582,3 +584,4 @@ TEST(NameAllAllocationFailuresAndRepeatedSessionsLeaveNoLeaks) {
         CHECK(allocator.Stats().liveBytes == 0);
     }
 }
+} // namespace name_tests_file

@@ -24,8 +24,8 @@ function Invoke-Git([string[]]$GitArguments) {
     } finally { $process.Dispose() }
 }
 
-# PR checkout의 실제 merge commit과 양 부모 및 유일한 merge base를 사용한다.
-# 히스토리가 없거나 복수 merge-base이면 임의로 선택하지 않고 실패한다.
+# Uses the PR checkout's actual merge commit, both parents and the single merge base.
+# Fails instead of picking one arbitrarily when there is no history or there are multiple merge bases.
 $parents = (Invoke-Git -GitArguments @('rev-list', '--parents', '-n', '1', 'HEAD')).Trim().Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
 if ($parents.Length -ne 3) { throw 'Identity merge check requires a two-parent PR merge commit.' }
 $bases = (Invoke-Git -GitArguments @('merge-base', '--all', $parents[1], $parents[2])).Trim().Split("`n", [StringSplitOptions]::RemoveEmptyEntries)
@@ -48,24 +48,28 @@ foreach ($revision in $revisions) {
 $temporary = Join-Path ([IO.Path]::GetTempPath()) ('rocks-identity-merge-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($temporary)
 try {
-    $counter = 0
-    foreach ($name in $all) {
-        $files = @()
-        for ($index = 0; $index -lt 4; $index++) {
-            $file = Join-Path $temporary ("$counter-$index.json")
-            $content = if ($sets[$index].Contains($name)) {
-                Invoke-Git -GitArguments @('show', ($revisions[$index] + ':' + $name))
-            } else { '{"schema":1,"entries":[]}' }
+    # Passes every spec for each revision. MetaCompiler merges and compares per side by ID, so a PR that moved a spec to another module path
+    # (ids move) is not treated as having lost IDs.
+    $sides = @('--base', '--ours', '--theirs', '--merged')
+    $arguments = @('ids', 'merge-check')
+    for ($index = 0; $index -lt 4; $index++) {
+        $count = 0
+        foreach ($name in $sets[$index]) {
+            # Placed at <temp>/<side>/<repository-relative path> so diagnostics show the original spec path.
+            $file = Join-Path (Join-Path $temporary $sides[$index].TrimStart('-')) $name
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($file))
+            $content = Invoke-Git -GitArguments @('show', ($revisions[$index] + ':' + $name))
             [IO.File]::WriteAllText($file, $content, [Text.UTF8Encoding]::new($false, $true))
-            $files += $file
+            $arguments += @($sides[$index], $file)
+            $count++
         }
-        Write-Host "Checking stable identity history: $name"
-        & dotnet $MetaCompiler ids merge-check --base $files[0] --ours $files[1] --theirs $files[2] --merged $files[3]
-        if ($LASTEXITCODE -ne 0) { throw "Identity merge check failed: $name" }
-        $counter++
+        if ($count -eq 0) { $arguments += @($sides[$index], 'none') }
     }
-    Write-Host "Stable identity history checked: $counter manifest(s)."
+    Write-Host "Checking stable identity history across $($all.Count) manifest path(s)"
+    & dotnet $MetaCompiler @arguments
+    if ($LASTEXITCODE -ne 0) { throw 'Identity merge check failed.' }
+    Write-Host "Stable identity history checked: $($all.Count) manifest path(s)."
 } finally {
-    # 이 스크립트가 생성한 무작위 하위 디렉터리만 제거한다.
+    # Removes only the random subdirectory this script created.
     if ([IO.Directory]::Exists($temporary)) { [IO.Directory]::Delete($temporary, $true) }
 }

@@ -1,0 +1,78 @@
+// UI 배경 흐림 합성 셰이더다(Docs/Design/UiToolkit 18.9절 BQ1 — UE SlatePostProcessPixelShader.usf
+// UpsampleMain). Dual Kawase 사슬(UiBackdropBlurChain.rsf)이 흐린 결과(UiBlurResult)를 흐림 명령
+// 사각형에 그린다. 둥근 모서리는 UE GetRoundedBoxElementColorInternal과 같은 덮임률이고, 원본
+// 배경(UiBackdrop — 이 pass 대상의 복사본)과 lerp해 블렌드 없이 쓴다.
+//
+// 정점 속성: 위치(UI 픽셀), color = 위젯 안 위치·크기(xy·zw). Draw.cornerRadius x < 0이면 흐림 없이
+// 원본을 그대로 쓴다(BlurToBuffer 되돌림).
+
+struct UiBlurConstants {
+    float4 screen;
+    float4 cornerRadius;
+    // xy = 결과가 덮는 화면 사각형 최소(대상 픽셀), zw = 1 / 그 사각형 크기.
+    float4 resultRect;
+    // 결과 UV의 bilinear 경계(xy 최소, zw 최대)다.
+    float4 resultBounds;
+};
+
+ROCKS_ROOT_CONSTANTS(UiBlurConstants, Draw);
+
+struct UiBlurInput {
+    float2 position : ATTRIBUTE0;
+    float4 localBox : ATTRIBUTE1;
+};
+
+struct UiBlurOutput {
+    float4 position : SV_Position;
+    float4 localBox : TEXCOORD0;
+};
+
+Texture2D UiBackdrop;
+SamplerState UiBackdropSampler;
+Texture2D UiBlurResult;
+SamplerState UiBlurResultSampler;
+
+UiBlurOutput UiBlurVertex(UiBlurInput input) {
+    UiBlurOutput output;
+    output.position = float4(input.position * Draw.screen.xy + Draw.screen.zw, 0.0, 1.0);
+    output.localBox = input.localBox;
+    return output;
+}
+
+// 둥근 사각형 거리다(UiRoundedBox.rsf RoundedBoxDistance와 같은 식 — UE와 같다).
+float BlurBoxDistance(float2 position, float2 center, float radius) {
+    float2 p = abs(position - center) - (center - radius);
+    return (p.x <= 0.0 || p.y <= 0.0) ? max(p.x - radius, p.y - radius) : length(p) - radius;
+}
+
+float4 UiBlurPixel(UiBlurOutput input) : SV_Target0 {
+    // 배경은 pass 대상과 같은 크기다(CopyPassTarget 계약). 그래서 texel 반 크기는 화면 변환
+    // (2 / 폭, -2 / 높이)에서 얻는다. 같은 텍스처를 샘플러 표본과 샘플러 없는 접근(Load·GetDimensions)
+    // 으로 함께 읽으면 GLES 결합 샘플러 계획이 dummy 샘플러를 만들지 않아 교차 컴파일이 실패하므로
+    // 표본만 쓴다(Docs/Design/RenderBase 18.5절 9항). 픽셀 가운데 표본은 그 texel 값이다.
+    const float2 halfTexel = abs(Draw.screen.xy) * 0.25;
+    const float4 original =
+        UiBackdrop.SampleLevel(UiBackdropSampler, input.position.xy * 2.0 * halfTexel, 0.0);
+    if (Draw.cornerRadius.x < 0.0) {
+        return original;
+    }
+
+    const float2 uv = clamp((input.position.xy - Draw.resultRect.xy) * Draw.resultRect.zw,
+                            Draw.resultBounds.xy, Draw.resultBounds.zw);
+    const float4 blurred = UiBlurResult.SampleLevel(UiBlurResultSampler, uv, 0.0);
+
+    // 사분면으로 반경을 고른다(x = 왼쪽 위, y = 오른쪽 위, z = 오른쪽 아래, w = 왼쪽 아래).
+    const float2 size = input.localBox.zw;
+    const float2 center = size * 0.5;
+    const float2 quadrant = step(input.localBox.xy, center);
+    const float top = lerp(Draw.cornerRadius.y, Draw.cornerRadius.x, quadrant.x);
+    const float bottom = lerp(Draw.cornerRadius.z, Draw.cornerRadius.w, quadrant.x);
+    const float radius = min(lerp(bottom, top, quadrant.y), min(center.x, center.y));
+    const float distance = BlurBoxDistance(input.localBox.xy, center, radius);
+    // UE는 두께 0 상자를 외곽선(±1)과 채움(±0.5) 덮임으로 차례로 섞는다. 두 색이 같아 덮임은
+    // b + (1 - b) f다.
+    const float border = smoothstep(1.0, -1.0, distance);
+    const float fill = smoothstep(0.5, -0.5, distance);
+    const float coverage = border + (1.0 - border) * fill;
+    return lerp(original, blurred, coverage);
+}

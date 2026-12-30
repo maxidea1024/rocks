@@ -1,0 +1,455 @@
+// SampleStaticMesh_PositionOnly: mesh sampling module, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 0957341b-4ee2-4765-aac8-2e71b9abc04b.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "e9236344-ad73-44b3-893f-cd6a5c359b58",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Hidden",
+      "category": "Mesh",
+      "keywords": "Static Mesh Sample",
+      "description": "Sample a Static mesh and write the sampled mesh attributes to particle parameters for use later in the script.",
+      "moduleUsageMask": 248,
+      "numericOutputTypeSelection": "Largest",
+      "providedDependencies": "None",
+      "deprecated": true,
+      "deprecationRecommendation": "ff2a4b66-8e12-4237-b977-858927f9728a"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "33bdacc5-b240-58d1-8ea3-cd1015e90f79",
+    "graphs": [
+      {
+        "id": "33bdacc5-b240-58d1-8ea3-cd1015e90f79",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "114022c1-a6c0-5583-a518-680cf9fbf7b8",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": -5152.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "f92337d9-3e78-5405-a9d0-0b43cb73706f",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "InputMap",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -7104.0,
+              "y": 64.0
+            }
+          },
+          {
+            "id": "1b5b04cd-4b07-545d-97f4-8ab459c3f726",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DeprecatedRandomTriCoord",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "DeprecatedRandomTriCoord",
+                "portType": "StaticMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "StaticMesh",
+                    "type": "StaticMeshPort",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Coord",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 3
+              }
+            },
+            "layout": {
+              "x": -6672.0,
+              "y": 272.0
+            }
+          },
+          {
+            "id": "5ed49193-e74c-5cc6-9b6e-92482fce1ccc",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Emitter.LocalSpace",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Module.StaticMesh",
+                    "type": "StaticMeshPort",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Emitter.LocalSpace Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -6960.0,
+              "y": 224.0
+            }
+          },
+          {
+            "id": "ef05ec58-072c-5c95-96eb-caafbaba2d20",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Particles.Module.MeshPosition",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": -5584.0,
+              "y": -64.0
+            }
+          },
+          {
+            "id": "bc21ddab-633a-5a5e-8599-ac4b308e052d",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DeprecatedGetTriPositionAndVelocityWS",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "DeprecatedGetTriPositionAndVelocityWS",
+                "portType": "StaticMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "StaticMesh",
+                    "type": "StaticMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Coord",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Position",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 3
+              }
+            },
+            "layout": {
+              "x": -6400.0,
+              "y": 480.0
+            }
+          },
+          {
+            "id": "798957a9-e6fd-52ee-850f-120232660318",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Tangent",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normal",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Position",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Velocity",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Tangent if True": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Normal if True": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Velocity if True": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Tangent if False": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Normal if False": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Velocity if False": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": -6016.0,
+              "y": 128.0
+            }
+          },
+          {
+            "id": "eb3841a3-0f37-56ca-843b-ddb3d2a1e18d",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DeprecatedGetTriPosition",
+                "script": "00000000-0000-0000-0000-000000000000",
+                "scriptVersion": "00000000-0000-0000-0000-000000000000",
+                "function": "DeprecatedGetTriPosition",
+                "portType": "StaticMeshPort",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "StaticMesh",
+                    "type": "StaticMeshPort",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Coord",
+                    "type": "PlumeMeshTriCoordinate",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Position",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "functionVersion": 3
+              }
+            },
+            "layout": {
+              "x": -6384.0,
+              "y": 352.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "ef05ec58-072c-5c95-96eb-caafbaba2d20",
+              "Dest"
+            ],
+            "to": [
+              "114022c1-a6c0-5583-a518-680cf9fbf7b8",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "5ed49193-e74c-5cc6-9b6e-92482fce1ccc",
+              "Module.StaticMesh"
+            ],
+            "to": [
+              "1b5b04cd-4b07-545d-97f4-8ab459c3f726",
+              "StaticMesh"
+            ]
+          },
+          {
+            "from": [
+              "f92337d9-3e78-5405-a9d0-0b43cb73706f",
+              "Output"
+            ],
+            "to": [
+              "5ed49193-e74c-5cc6-9b6e-92482fce1ccc",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "f92337d9-3e78-5405-a9d0-0b43cb73706f",
+              "Output"
+            ],
+            "to": [
+              "ef05ec58-072c-5c95-96eb-caafbaba2d20",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "798957a9-e6fd-52ee-850f-120232660318",
+              "Position"
+            ],
+            "to": [
+              "ef05ec58-072c-5c95-96eb-caafbaba2d20",
+              "Particles.Module.MeshPosition"
+            ]
+          },
+          {
+            "from": [
+              "5ed49193-e74c-5cc6-9b6e-92482fce1ccc",
+              "Module.StaticMesh"
+            ],
+            "to": [
+              "bc21ddab-633a-5a5e-8599-ac4b308e052d",
+              "StaticMesh"
+            ]
+          },
+          {
+            "from": [
+              "1b5b04cd-4b07-545d-97f4-8ab459c3f726",
+              "Coord"
+            ],
+            "to": [
+              "bc21ddab-633a-5a5e-8599-ac4b308e052d",
+              "Coord"
+            ]
+          },
+          {
+            "from": [
+              "5ed49193-e74c-5cc6-9b6e-92482fce1ccc",
+              "Emitter.LocalSpace"
+            ],
+            "to": [
+              "798957a9-e6fd-52ee-850f-120232660318",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "eb3841a3-0f37-56ca-843b-ddb3d2a1e18d",
+              "Position"
+            ],
+            "to": [
+              "798957a9-e6fd-52ee-850f-120232660318",
+              "Position if True"
+            ]
+          },
+          {
+            "from": [
+              "bc21ddab-633a-5a5e-8599-ac4b308e052d",
+              "Position"
+            ],
+            "to": [
+              "798957a9-e6fd-52ee-850f-120232660318",
+              "Position if False"
+            ]
+          },
+          {
+            "from": [
+              "5ed49193-e74c-5cc6-9b6e-92482fce1ccc",
+              "Module.StaticMesh"
+            ],
+            "to": [
+              "eb3841a3-0f37-56ca-843b-ddb3d2a1e18d",
+              "StaticMesh"
+            ]
+          },
+          {
+            "from": [
+              "1b5b04cd-4b07-545d-97f4-8ab459c3f726",
+              "Coord"
+            ],
+            "to": [
+              "eb3841a3-0f37-56ca-843b-ddb3d2a1e18d",
+              "Coord"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

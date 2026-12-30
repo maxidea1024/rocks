@@ -1,0 +1,167 @@
+// 선택 외곽선 합성 PS다(엔진 셰이더 타입 SelectionOutlinePixel — Docs/Design/Renderer 49.5절 SP-RN2b, UE
+// PostProcessSelectionOutline.usf MainPS·PerSample). FullscreenTriangleVertex와 짝이고 viewport·scissor는 표시
+// 대상의 출력 사각형이다. 후처리 사슬 출력을 읽어 선택 깊이·코드의 경계에 외곽선을 섞어 표시 대상에 쓴다.
+// UE와 다른 점: MSAA 1표본, lens distortion·overlay·HDR 출력 없음, 테두리 지우기는 셰이더가 한다(출력 사각형
+// 가장자리 1 px과 밖의 선택 값을 0으로 읽는다 — UE :269–306), 복원 offset은 0.5다(편집 view 상수에 jitter가
+// 없다 — 49.7절 3). 표시 형식이 sRGB라 장치가 풀고 감는다(UE sRGBToLinear·LinearToSrgb 자리).
+
+#include "/Engine/Generated/RendererShaders/SelectionOutlineConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SelectionOutlineParameters.rsh"
+#include "/Engine/Shared/EditorPickLayout.h"
+
+struct SelectionOutlinePixelInfo {
+    float depth;
+    int objectId;
+    // 이 픽셀이 앞 물체에 가려지지 않은 정도(부드러운 값)와 그 판정이다.
+    float visible;
+    bool isVisible;
+};
+
+// 선택 대상(출력 크기, 원점 0)의 깊이·코드다. 가장자리 1 px과 밖은 0이다(UE 테두리 지우기).
+void SelectionOutlineLoad(int2 pixel, out float depth, out int code) {
+    const int2 size = SelectionOutline.outputRect.zw;
+    if (any(pixel <= int2(0, 0)) || any(pixel >= size - int2(1, 1))) {
+        depth = 0.0;
+        code = 0;
+        return;
+    }
+
+    depth = editorSelectionDepth.Load(int3(pixel, 0));
+    code = int(round(editorSelectionCode.Load(int3(pixel, 0)).r * 255.0));
+}
+
+// 장면 깊이(render 사각형 안으로 자른 texel)다.
+float SelectionOutlineSceneDepth(int2 texel) {
+    const int2 low = SelectionOutline.sceneRect.xy;
+    const int2 high = low + SelectionOutline.sceneRect.zw - int2(1, 1);
+    return selectionSceneDepth.Load(int3(clamp(texel, low, high), 0));
+}
+
+// UE GetPixelInfo다(deviceZPlane: x ddx, y ddy, z 깊이 — 장면 깊이 평면).
+SelectionOutlinePixelInfo SelectionOutlineGetPixelInfo(int2 pixel, int offsetX, int offsetY, float3 deviceZPlane,
+                                                       float2 deviceZMinMax) {
+    SelectionOutlinePixelInfo info;
+    float deviceZ = 0.0;
+    int code = 0;
+    SelectionOutlineLoad(pixel + int2(offsetX, offsetY), deviceZ, code);
+    // 실루엣에서 더 안정하다(UE 0.5 − TemporalAAParams.zw — 편집 view 상수는 jitter가 없다).
+    const float2 reconstructionOffset = float2(0.5, 0.5);
+    float sceneDeviceZ = dot(deviceZPlane, float3(reconstructionOffset, 1.0));
+    // 복원 오차가 실루엣에서 깜박이지 않게 이웃 범위로 자른다.
+    sceneDeviceZ = max(sceneDeviceZ, deviceZMinMax.x);
+    sceneDeviceZ = min(sceneDeviceZ, deviceZMinMax.y);
+    info.depth = deviceZ;
+    info.objectId = code;
+    // 평면 근사라 평소보다 큰 부드러운 bias다(2는 늘 현재 평면 위로 치우친다).
+    const float deviceDepthFade = 0.01;
+    info.visible = saturate(2.0 - (sceneDeviceZ - deviceZ) / deviceDepthFade);
+    info.isVisible = info.visible >= 0.5;
+    return info;
+}
+
+void SelectionOutlineMinMax(inout int2 range, int value) {
+    range.x = min(range.x, value);
+    range.y = max(range.y, value);
+}
+
+// 색 index의 외곽선 색이다(0 선택, 1 하위 선택, 나머지 선택 — UE r.Viewport.EnableSelectionOutlineColors 0).
+float3 SelectionOutlineColor(int colorIndex) {
+    return colorIndex == int(EditorSelectionColorSubdued) ? SelectionOutline.subduedColor.rgb
+                                                          : SelectionOutline.selectionColor.rgb;
+}
+
+// UE PerSample이다(MSAA 1표본).
+float4 SelectionOutlinePerSample(int2 pixel, SelectionOutlinePixelInfo center, float3 deviceZPlane,
+                                 float2 deviceZMinMax) {
+    float4 color = float4(0.0, 0.0, 0.0, 0.0);
+    // [0] 가운데, [1..4] 대각 이웃(대각 십자가 가로·세로 십자보다 두껍다)이다.
+    SelectionOutlinePixelInfo infos[5];
+    infos[0] = center;
+    infos[1] = SelectionOutlineGetPixelInfo(pixel, 1, 1, deviceZPlane, deviceZMinMax);
+    infos[2] = SelectionOutlineGetPixelInfo(pixel, -1, -1, deviceZPlane, deviceZMinMax);
+    infos[3] = SelectionOutlineGetPixelInfo(pixel, 1, -1, deviceZPlane, deviceZMinMax);
+    infos[4] = SelectionOutlineGetPixelInfo(pixel, -1, 1, deviceZPlane, deviceZMinMax);
+
+    // x ≠ y면 물체 둘레와 물체 사이 경계다.
+    int2 border = int2(255, 0);
+    int2 visibleBorder = int2(255, 0);
+    int closest = 0;
+    [unroll] for (int neighbor = 1; neighbor < 5; ++neighbor) {
+        SelectionOutlineMinMax(border, infos[neighbor].objectId);
+        if (infos[neighbor].isVisible) {
+            SelectionOutlineMinMax(visibleBorder, infos[neighbor].objectId);
+        }
+
+        if (infos[neighbor].depth > infos[closest].depth) {
+            closest = neighbor;
+        }
+    }
+
+    const bool isVisibleBorder = visibleBorder.y != 0;
+    const bool isBorder = border.x != border.y;
+    const bool isInnerBorder = border.y == 4;
+    // 움직이는 대각선 무늬(반해상도 격자 홀짝)다.
+    const uint2 halfResPixel = uint2(pixel) >> 1u;
+    const float patternMask = float((halfResPixel.x + halfResPixel.y) % 2u) * 0.6;
+    // 가려진 물체의 두 불투명도다.
+    const float lowContrastPatternMask = lerp(0.2, 1.0, patternMask);
+    const int colorIndex = infos[closest].objectId >> int(EditorSelectionColorShift);
+    const float3 selectionColor = SelectionOutlineColor(colorIndex);
+    const float highlight = SelectionOutline.selectionColor.w;
+    if (isBorder) {
+        // 보이는 경계는 불투명, 가려진 경계는 무늬다.
+        color = isVisibleBorder ? float4(selectionColor, 1.0)
+                                : lerp(float4(0.0, 0.0, 0.0, 0.0), float4(selectionColor, 1.0), lowContrastPatternMask);
+    }
+
+    if (isInnerBorder) {
+        // 가려진 물체도 채우되 가려진 곳은 어둡게 한다.
+        const float visibleMask = lerp(patternMask, 1.0, infos[0].visible);
+        color = lerp(color, float4(selectionColor * visibleMask, 1.0), highlight);
+    }
+
+    // 물체 안쪽 강조(먼 평면이 아닌 픽셀 — BSP 값은 Rocks에 없어 선택 강조 세기만 쓴다)다.
+    if (infos[0].depth != 0.0) {
+        const float visibleMask = lerp(patternMask, 1.0, infos[0].visible);
+        color = lerp(color, float4(selectionColor, 1.0), visibleMask * highlight);
+    }
+
+    return color;
+}
+
+float4 SelectionOutlinePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 targetPixel = int2(svPosition.xy);
+    const int2 pixel = targetPixel - SelectionOutline.outputRect.xy;
+    float4 outColor = selectionSceneColor.Load(int3(targetPixel, 0));
+
+    // 이웃 ±2를 정찰해 선택 픽셀이 없으면 무거운 처리를 건너뛴다.
+    const int scoutStep = 2;
+    float scoutDepth = 0.0;
+    int4 scout = int4(0, 0, 0, 0);
+    SelectionOutlineLoad(pixel + int2(scoutStep, 0), scoutDepth, scout.x);
+    SelectionOutlineLoad(pixel + int2(-scoutStep, 0), scoutDepth, scout.y);
+    SelectionOutlineLoad(pixel + int2(0, scoutStep), scoutDepth, scout.z);
+    SelectionOutlineLoad(pixel + int2(0, -scoutStep), scoutDepth, scout.w);
+    if (all(scout == int4(0, 0, 0, 0))) {
+        return outColor;
+    }
+
+    // 장면 깊이 평면(출력 → render 픽셀, 이웃은 render texel ±1 — UE Depth_ExtentInverse)이다.
+    const float2 scale = float2(SelectionOutline.sceneRect.zw) / float2(SelectionOutline.outputRect.zw);
+    const int2 depthTexel = SelectionOutline.sceneRect.xy + int2((float2(pixel) + 0.5) * scale);
+    const float centerZ = SelectionOutlineSceneDepth(depthTexel);
+    const float leftZ = SelectionOutlineSceneDepth(depthTexel + int2(-1, 0));
+    const float rightZ = SelectionOutlineSceneDepth(depthTexel + int2(1, 0));
+    const float topZ = SelectionOutlineSceneDepth(depthTexel + int2(0, -1));
+    const float bottomZ = SelectionOutlineSceneDepth(depthTexel + int2(0, 1));
+    const float3 deviceZPlane = float3((rightZ - leftZ) / 2.0, (bottomZ - topZ) / 2.0, centerZ);
+    const float2 deviceZMinMax = float2(min(centerZ, min(min(leftZ, rightZ), min(topZ, bottomZ))),
+                                        max(centerZ, max(max(leftZ, rightZ), max(topZ, bottomZ))));
+    const SelectionOutlinePixelInfo center = SelectionOutlineGetPixelInfo(pixel, 0, 0, deviceZPlane, deviceZMinMax);
+    const float4 effect = SelectionOutlinePerSample(pixel, center, deviceZPlane, deviceZMinMax);
+    if (effect.a > 0.0) {
+        outColor.rgb = lerp(outColor.rgb, effect.rgb, effect.a);
+    }
+
+    return outColor;
+}

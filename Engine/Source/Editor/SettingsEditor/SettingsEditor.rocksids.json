@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::SettingsSectionObject::value",
+      "id": "e47f03edca1145bdac3b2dba252a78b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SettingsSectionObject",
+      "id": "04748903f21840b3aff8d71a910a9a43",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

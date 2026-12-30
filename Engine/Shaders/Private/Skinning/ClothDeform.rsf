@@ -1,0 +1,171 @@
+// 천 변형이다(엔진 셰이더 타입 ClothDeformCompute — Docs/Design/Renderer 38.5e절 RS12e). 스레드 하나가 천 섹션 정점
+// 하나를 맡아 그 정점의 매핑(영향 1·5개, 64 byte — 천 7.7.3절)을 시뮬레이션 위치·법선에 얹은 천 점·기저·섞기
+// 무게를 ClothVerticesOut에 float 비트로 쓴다. 식은 UE GpuSkinVertexFactory.ush ClothingPosition·SkinTangents와
+// CPU 참조 ClothRenderDeform.cpp ClothRenderDeformVertex(천 14.2절)와 같다(합 순서도 영향 순서 그대로). 정점마다
+// 독립이고 원자 연산이 없다(결정적).
+//
+// ClothSimData(float4): 작업 머리 4원소(clothToLocal 열 셋 — 행 벡터 4×3 affine, (|worldScale|.xyz, blendWeight))
+// 뒤에 시뮬레이션 정점마다 2원소((위치, 0), (법선, 0))다. 출력은 정점마다 stride quad(3: (P′.xyz, w_t),
+// (X_c.xyz, 0), (Z_c.xyz, 0) — 1: (P′.xyz, w_t))이고 w_t가 0인 정점은 모두 0이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ClothDeformConstants.rsh"
+
+Buffer<uint> ClothMappings;
+Buffer<float4> ClothSimData;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> ClothVerticesOut;
+
+// 매핑 하나의 uint 수와 칸 위치다(Mesh ClothRenderMappingCodec.cpp — 위치·법선·tangent 무게중심 float4 셋,
+// uint16 번호 넷, float 가중치, 채움).
+static const uint ClothMappingUints = 16u;
+static const uint ClothMappingNormalAt = 4u;
+static const uint ClothMappingTangentAt = 8u;
+static const uint ClothMappingIndicesAt = 12u;
+static const uint ClothMappingWeightAt = 14u;
+// 천 영향이 아닌 번호 표지(0xFFFF)와 정적 비율 분모다(UE 1 − SourceMeshVertIndices.w / 65535).
+static const uint ClothMappingSkinOnly = 0xFFFFu;
+static const float ClothStaticRatioScale = 65535.0;
+// 가중치 합 하한이다(UE SumWeights > 1e-4f).
+static const float ClothMinWeightSum = 1.0e-4;
+// 작업 머리·시뮬레이션 정점 하나의 float4 수다(Renderer ClothRecords.h).
+static const uint ClothSimHeaderElements = 4u;
+static const uint ClothSimVertexElements = 2u;
+static const uint ClothCurrentQuads = 3u;
+
+// 매핑 하나다(번호 넷은 uint16을 푼 값).
+struct ClothMapping {
+    float4 position;
+    float4 normal;
+    float4 tangent;
+    uint4 indices;
+    float weight;
+};
+
+float4 ClothMappingLoad4(uint element) {
+    return asfloat(uint4(ClothMappings[element], ClothMappings[element + 1u], ClothMappings[element + 2u],
+                         ClothMappings[element + 3u]));
+}
+
+ClothMapping ClothMappingLoad(uint vertex, uint influence) {
+    const uint first = ClothDeform.sources.x + (vertex * ClothDeform.counts.y + influence) * ClothMappingUints;
+    const uint indices01 = ClothMappings[first + ClothMappingIndicesAt];
+    const uint indices23 = ClothMappings[first + ClothMappingIndicesAt + 1u];
+    ClothMapping mapping;
+    mapping.position = ClothMappingLoad4(first);
+    mapping.normal = ClothMappingLoad4(first + ClothMappingNormalAt);
+    mapping.tangent = ClothMappingLoad4(first + ClothMappingTangentAt);
+    mapping.indices = uint4(indices01 & 0xFFFFu, indices01 >> 16u, indices23 & 0xFFFFu, indices23 >> 16u);
+    mapping.weight = asfloat(ClothMappings[first + ClothMappingWeightAt]);
+    return mapping;
+}
+
+// 천 영향인지다(UE IsSimulatedVertex — 넷째 번호 < 0xFFFF).
+bool ClothMappingSimulated(ClothMapping mapping) {
+    return mapping.indices.w < ClothMappingSkinOnly;
+}
+
+// 시뮬레이션 정점 하나의 위치·법선이다(번호는 정점 수 − 1로 묶는다 — 범위 밖 읽기만 막는다).
+float3 ClothSimPosition(uint index) {
+    const uint clamped = min(index, ClothDeform.sources.y - 1u);
+    return ClothSimData[ClothDeform.counts.z + ClothSimHeaderElements + clamped * ClothSimVertexElements].xyz;
+}
+
+float3 ClothSimNormal(uint index) {
+    const uint clamped = min(index, ClothDeform.sources.y - 1u);
+    return ClothSimData[ClothDeform.counts.z + ClothSimHeaderElements + clamped * ClothSimVertexElements + 1u].xyz;
+}
+
+// 무게중심 (b0, b1, b2)와 법선 방향 거리로 천 삼각형 위 점을 만든다(UE A + NA × d × |s.x| …).
+float3 ClothOffsetPoint(uint3 corners, float3 bary, float distance, float3 scale) {
+    const float3 a = ClothSimPosition(corners.x) + ClothSimNormal(corners.x) * distance * scale.x;
+    const float3 b = ClothSimPosition(corners.y) + ClothSimNormal(corners.y) * distance * scale.y;
+    const float3 c = ClothSimPosition(corners.z) + ClothSimNormal(corners.z) * distance * scale.z;
+    return a * bary.x + b * bary.y + c * bary.z;
+}
+
+// 길이 0 벡터는 0이다(CPU 참조 NormalizedOr(0)).
+float3 ClothNormalizeOrZero(float3 value) {
+    const float lengthSquared = dot(value, value);
+    return lengthSquared > 0.0 ? value * rsqrt(lengthSquared) : float3(0.0, 0.0, 0.0);
+}
+
+// 행 벡터 affine(열 셋)으로 점·벡터를 옮긴다(Renderer RenderSkinBone).
+float3 ClothTransformPoint(float4 column0, float4 column1, float4 column2, float3 value) {
+    const float4 homogeneous = float4(value, 1.0);
+    return float3(dot(homogeneous, column0), dot(homogeneous, column1), dot(homogeneous, column2));
+}
+
+float3 ClothTransformVector(float4 column0, float4 column1, float4 column2, float3 value) {
+    return float3(dot(value, column0.xyz), dot(value, column1.xyz), dot(value, column2.xyz));
+}
+
+void ClothStoreQuad(uint first, float3 value, float w) {
+    ClothVerticesOut[first] = asuint(value.x);
+    ClothVerticesOut[first + 1u] = asuint(value.y);
+    ClothVerticesOut[first + 2u] = asuint(value.z);
+    ClothVerticesOut[first + 3u] = asuint(w);
+}
+
+[numthreads(64, 1, 1)]
+void ClothDeformCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint vertex = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (vertex >= ClothDeform.counts.x) {
+        return;
+    }
+
+    const uint influenceCount = ClothDeform.counts.y;
+    const bool multiple = influenceCount > 1u;
+    const float4 column0 = ClothSimData[ClothDeform.counts.z];
+    const float4 column1 = ClothSimData[ClothDeform.counts.z + 1u];
+    const float4 column2 = ClothSimData[ClothDeform.counts.z + 2u];
+    const float4 scaleBlend = ClothSimData[ClothDeform.counts.z + 3u];
+    const float3 scale = scaleBlend.xyz;
+    // 영향 0이 천 영향이 아니면 skin만이다(UE IsSimulatedVertex(SimulIndices[0])).
+    const bool simulated = ClothMappingSimulated(ClothMappingLoad(vertex, 0u));
+    float3 position = float3(0.0, 0.0, 0.0);
+    float3 normalEnd = float3(0.0, 0.0, 0.0);
+    float3 tangentEnd = float3(0.0, 0.0, 0.0);
+    float weightSum = 0.0;
+    float simul = 0.0;
+    for (uint influence = 0u; influence < influenceCount; ++influence) {
+        const ClothMapping mapping = ClothMappingLoad(vertex, influence);
+        // 천 영향이 아닌 영향은 건너뛴다(UE·CPU 참조와 같다 — 그 매핑의 값은 쓰지 않으므로 유한하지 않아도 된다).
+        if (ClothMappingSimulated(mapping)) {
+            const float weight = multiple ? mapping.weight : 1.0;
+            simul += 1.0 - float(mapping.indices.w) / ClothStaticRatioScale;
+            weightSum = multiple ? weightSum + weight : 1.0;
+            const uint3 corners = mapping.indices.xyz;
+            // 위치의 셋째 무게중심은 1 − x − y이고, 법선·tangent 끝점은 저장한 z다(UE 그대로).
+            const float3 positionBary =
+                float3(mapping.position.x, mapping.position.y, 1.0 - mapping.position.x - mapping.position.y);
+            position += ClothOffsetPoint(corners, positionBary, mapping.position.w, scale) * weight;
+            normalEnd += ClothOffsetPoint(corners, mapping.normal.xyz, mapping.normal.w, scale) * weight;
+            tangentEnd += ClothOffsetPoint(corners, mapping.tangent.xyz, mapping.tangent.w, scale) * weight;
+        }
+    }
+
+    // 고정 영향도 분모에 든다(UE SimulWeight /= ClothNumInfluencesPerVertex).
+    simul = multiple ? simul / float(influenceCount) : simul;
+    const bool blended = simulated && weightSum > ClothMinWeightSum;
+    const float inverseWeight = blended ? 1.0 / weightSum : 0.0;
+    position *= inverseWeight;
+    normalEnd *= inverseWeight;
+    tangentEnd *= inverseWeight;
+    const float blend = blended ? scaleBlend.w * simul : 0.0;
+    // w_t가 0이면 모두 0이다(VS가 0을 곱한다 — 곱하지 않고 골라 값이 섞이지 않게 한다).
+    const float3 zero = float3(0.0, 0.0, 0.0);
+    const float3 local = blended ? ClothTransformPoint(column0, column1, column2, position) : zero;
+    const uint first = ClothDeform.counts.w + vertex * ClothDeform.sources.z * 4u;
+    ClothStoreQuad(first, local, blend);
+    if (ClothDeform.sources.z >= ClothCurrentQuads) {
+        // 천 기저는 TransformVector(scale 포함) 뒤 다시 정규화하지 않는다(UE와 같음).
+        const float3 clothX =
+            blended ? ClothTransformVector(column0, column1, column2, ClothNormalizeOrZero(tangentEnd - position))
+                    : zero;
+        const float3 clothZ =
+            blended ? ClothTransformVector(column0, column1, column2, ClothNormalizeOrZero(normalEnd - position))
+                    : zero;
+        ClothStoreQuad(first + 4u, clothX, 0.0);
+        ClothStoreQuad(first + 8u, clothZ, 0.0);
+    }
+}

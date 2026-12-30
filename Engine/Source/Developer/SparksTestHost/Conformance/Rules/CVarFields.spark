@@ -1,0 +1,38 @@
+const Low: float = 0.5;
+
+class Keeper : WorldService {
+    @cvar("game.keeper.rate", Help: "Keeper speed", Min: Low, Max: 10) var Rate = 1.5;
+    @cvar("game.keeper.count", Help: "Keeper count", Min: -2) var Count: int = -1;
+    @cvar("game.keeper.on", Help: "Keeper switch") var On = true;
+    @cvar("game.keeper.title", Help: @"Keeper ""title""") var Title = "plain";
+    @cvar("game.keeper.zero", Help: "No initial value") var Zero: float;
+
+    fn Read(): float {
+        return Rate + Zero;
+    }
+
+    fn Write() {
+        Rate = 2.0;
+        Count += 1;
+    }
+}
+
+class Errors : WorldService {
+    @cvar var NoArguments = 0;
+    @cvar(Help: "x") var NoName = 0;
+    @cvar("a.b") var NoHelp = 0;
+    @cvar("a.b", Help: "") var EmptyHelp = 0;
+    @cvar("", Help: "x") var EmptyName = 0;
+    @cvar("a.${NoName}", Help: "x") var Interpolated = 0;
+    @cvar("a.b", Help: "x", Help: "y") var TwiceHelp = 0;
+    @cvar("a.b", Help: "x", Step: 1) var Unknown = 0;
+    @cvar("a.b", Help: "x", Min: 0) var Flag = false;
+    @cvar("a.b", Help: "x", Min: 0.5) var Whole = 0;
+    @cvar("a.b", Help: "x", Min: 5, Max: 1) var Backward = 0;
+    @cvar("a.b", Help: "x") var Target: Actor?;
+    @cvar("a.b", Help: "x") @edit var Edited = 0;
+    @cvar("a.b", Help: "x") @save var Saved = 0;
+    @cvar("a.b", Help: "x") @net var Netted = 0;
+    @cvar("a.b", Help: "x") let Fixed = 0;
+    @cvar("a.b", Help: "x") var Angle: float = Math.Radians(90.0);
+}

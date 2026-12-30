@@ -1,0 +1,264 @@
+// TSR 음영 비교 pass다(엔진 셰이더 타입 SuperResolutionRejectShadingCompute — Docs/Design/Renderer 54.2절 6항, UE 5.8
+// TSRRejectShading.usf·TSRShadingAnalysis.ush MeasureRejection): 현재 색과 옮겨 온 guide를 3 × 3 이웃과 함께 비교해,
+// 화소마다 이력을 얼마나 버릴지 정한다. 다음 프레임의 guide도 여기서 만든다.
+// 순열: SUPER_RESOLUTION_ALPHA(알파도 비교한다), SUPER_RESOLUTION_FLICKER(깜박임 오차만큼 덜 버린다),
+// SUPER_RESOLUTION_RESURRECTION(앞 이력보다 오래된 이력이 지금과 더 닮았으면 그 이력을 쓴다 — 54.4절 4항),
+// SUPER_RESOLUTION_THIN(가는 물체 자리는 이력을 덜 자른다 — 54.5절).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionThinGeometry.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionTile.rsh"
+#include "/Engine/Generated/RendererShaders/SuperResolutionRejectShadingParameters.rsh"
+
+// 자르기 범위의 몫이다(UE FilteringWeight).
+static const float RejectFilterWeight = 0.25;
+
+float RejectLeast(float4 value) {
+    const float color = min(value.x, min(value.y, value.z));
+#if SUPER_RESOLUTION_ALPHA
+    return min(color, value.w);
+#else
+    return color;
+#endif
+}
+
+// 별도 반투명이다. 없으면 아무것도 바꾸지 않는 값이다.
+float4 RejectTranslucency(int2 inside) {
+    float4 translucency = float4(0.0, 0.0, 0.0, 1.0);
+    if (SuperResolutionHas(SUPER_RESOLUTION_FLAG_TRANSLUCENCY)) {
+        translucency = tsrTranslucency.Load(int3(tsrInputRect.xy + inside, 0));
+    }
+
+    return float4(min(TemporalPositive(translucency.rgb), SuperResolutionMaxInput), saturate(translucency.a));
+}
+
+float4 RejectToMeasure(float4 color) {
+    return float4(SuperResolutionToMeasure(color.rgb * tsrJitterScale.w), color.a);
+}
+
+// 이력 하나를 현재 색과 비교한 결과다.
+struct RejectMeasurement {
+    // 이력을 믿는 정도(1 − 이번 프레임의 몫)와 이력을 자르지 않아도 되는 정도다.
+    float keep;
+    float clampKeep;
+    // 계단이 보일 만큼 이웃과 대비가 큰가다.
+    bool edgeVisible;
+};
+
+// 타일 자리 넷을 모두 쓴다. flickerError는 이만큼의 차이를 깜박임으로 보고 봐주는 양이다. relaxation([0, 1])은 자르는
+// 범위를 현재 색의 범위에서 이력의 범위로 넓히는 정도다.
+RejectMeasurement RejectMeasure(int2 thread, float4 current, float4 history, float flickerError, float relaxation) {
+    // 앞 단계가 다 읽은 뒤에 덮어쓴다.
+    GroupMemoryBarrierWithGroupSync();
+    SuperResolutionTileStore(1u, thread, current);
+    SuperResolutionTileStore(2u, thread, history);
+    GroupMemoryBarrierWithGroupSync();
+
+    // 서로의 범위로 자른다. 한쪽에만 있는 무늬가 사라진다.
+    const SuperResolutionRange currentRange = SuperResolutionTileRange(1u, thread);
+    const SuperResolutionRange historyRange = SuperResolutionTileRange(2u, thread);
+    SuperResolutionTileStore(3u, thread, clamp(history, currentRange.minimum, currentRange.maximum));
+    SuperResolutionTileStore(0u, thread, clamp(current, historyRange.minimum, historyRange.maximum));
+    GroupMemoryBarrierWithGroupSync();
+    const SuperResolutionRange historyInCurrent = SuperResolutionTileRange(3u, thread);
+    const SuperResolutionRange currentInHistory = SuperResolutionTileRange(0u, thread);
+    const float4 clampedCurrent = clamp(current, historyInCurrent.minimum, historyInCurrent.maximum);
+    const float4 clampedHistory = clamp(history, currentInHistory.minimum, currentInHistory.maximum);
+    SuperResolutionTileStore(1u, thread, clampedCurrent);
+    SuperResolutionTileStore(2u, thread, clampedHistory);
+    GroupMemoryBarrierWithGroupSync();
+    SuperResolutionTileStore(3u, thread, abs(current - clampedCurrent));
+    GroupMemoryBarrierWithGroupSync();
+
+    // 남은 차이를 흐려서 비교한다.
+    const float4 filteredHistory = SuperResolutionTileBlur(2u, thread);
+    const float4 filteredCurrent = SuperResolutionTileBlur(1u, thread);
+    const SuperResolutionRange clampedRange = SuperResolutionTileRange(1u, thread);
+    const float4 clampedSize = clampedRange.maximum - clampedRange.minimum;
+    const float4 variation = min(SuperResolutionTileVariation(3u, thread), SuperResolutionTileVariation(1u, thread));
+    SuperResolutionTileStore(0u, thread, filteredCurrent);
+    GroupMemoryBarrierWithGroupSync();
+    SuperResolutionTileStore(1u, thread, variation);
+#if SUPER_RESOLUTION_THIN
+    SuperResolutionTileStore(2u, thread, filteredHistory);
+#endif
+    GroupMemoryBarrierWithGroupSync();
+
+    float4 clampError = max(SuperResolutionDisplayError, SuperResolutionTileBlur(1u, thread));
+    clampError = max(clampError, clampedSize * (RejectFilterWeight * 0.25)) + SuperResolutionDisplayError;
+    const SuperResolutionRange filteredRange = SuperResolutionTileRange(0u, thread);
+    float4 boxMinimum = filteredRange.minimum;
+    float4 boxMaximum = filteredRange.maximum;
+#if SUPER_RESOLUTION_THIN
+    // 이력을 넓힌 범위로 자른 뒤, 그 결과의 3 × 3 범위를 새 범위로 삼는다. 이웃에 남은 이력까지 받아들인다.
+    const SuperResolutionRange kept = SuperResolutionTileRange(2u, thread);
+    boxMinimum = lerp(boxMinimum, kept.minimum, relaxation);
+    boxMaximum = lerp(boxMaximum, kept.maximum, relaxation);
+    SuperResolutionTileStore(3u, thread, clamp(filteredHistory, boxMinimum, boxMaximum));
+    GroupMemoryBarrierWithGroupSync();
+    const SuperResolutionRange relaxedRange = SuperResolutionTileRange(3u, thread);
+    if (relaxation > 0.0) {
+        boxMinimum = relaxedRange.minimum;
+        boxMaximum = relaxedRange.maximum;
+    }
+
+    // 자리 3을 다 읽은 뒤에 덮어쓴다.
+    GroupMemoryBarrierWithGroupSync();
+#endif
+    boxMinimum -= clampError;
+    boxMaximum += clampError;
+    float4 boxSize = clampedSize * RejectFilterWeight + 2.0 * RejectFilterWeight * SuperResolutionDisplayError;
+    const float4 stable = clamp(filteredHistory, min(boxMinimum, boxMaximum - flickerError),
+                                max(boxMaximum, boxMinimum + flickerError));
+    const float4 share = abs(stable - filteredHistory);
+    boxSize = max(boxSize, share * (SuperResolutionSafeRcp(share.x + share.y + share.z) * RejectFilterWeight *
+                                    flickerError));
+    const float4 difference = max(abs(filteredCurrent - filteredHistory), boxSize);
+    const float rawKeep = RejectLeast(saturate(1.0 - share / difference));
+    SuperResolutionTileStore(3u, thread, share);
+    GroupMemoryBarrierWithGroupSync();
+    SuperResolutionTileStore(0u, thread, float4(rawKeep, 0.0, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const float4 medianRemoved = SuperResolutionTileMedian(3u, thread);
+    const float medianKeep = SuperResolutionTileMedian(0u, thread).x;
+    SuperResolutionTileStore(1u, thread, medianRemoved);
+    SuperResolutionTileStore(2u, thread, float4(medianKeep, 0.0, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const float4 widestRemoved = SuperResolutionTileRange(1u, thread).maximum;
+    RejectMeasurement result;
+    result.keep = RejectLeast(saturate(1.0 - widestRemoved / difference));
+    result.clampKeep = SuperResolutionTileRange(2u, thread).minimum.x;
+    result.edgeVisible = dot(currentRange.maximum.rgb - currentRange.minimum.rgb, float3(0.299, 0.587, 0.114)) >
+                         SuperResolutionMinEdgeLuma;
+    return result;
+}
+
+#if SUPER_RESOLUTION_RESURRECTION
+// 채널마다 5% 넘게 더 닮은 3 × 3이 이웃에 다섯 개 이상이어야 오래된 이력이 더 가깝다고 본다(UE와 같은 문턱).
+static const float RejectCloserSum = 0.05 * 3.0 * 9.0;
+static const float RejectCloserCount = 4.0;
+// 믿는 정도가 이만큼 더 커야 되살린다.
+static const float RejectResurrectionGain = 0.1;
+
+bool RejectResurrectionCloser(int2 thread, float4 current, float4 history, float4 resurrected) {
+    const float4 closer = abs(current - history) - abs(current - resurrected);
+    float total = closer.x + closer.y + closer.z;
+#if SUPER_RESOLUTION_ALPHA
+    total += closer.w;
+#endif
+    GroupMemoryBarrierWithGroupSync();
+    SuperResolutionTileStore(0u, thread, float4(total, 0.0, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const float sum = SuperResolutionTileSum(0u, thread).x;
+    SuperResolutionTileStore(1u, thread, float4(sum > RejectCloserSum ? 1.0 : 0.0, 0.0, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    return SuperResolutionTileSum(1u, thread).x > RejectCloserCount;
+}
+#endif
+
+[numthreads(SUPER_RESOLUTION_TILE_SIZE, SUPER_RESOLUTION_TILE_SIZE, 1)]
+void SuperResolutionRejectShadingCompute(uint3 id : SV_GroupThreadID, uint3 group : SV_GroupID) {
+    const int2 thread = int2(id.xy);
+    const int2 pixel = SuperResolutionTilePixel(group, id);
+    const int2 inside = SuperResolutionClamp(pixel);
+    const float2 decimateMask = tsrDecimateMask.Load(int3(inside, 0)).xy;
+    const uint maskBits = uint(round(decimateMask.x * 255.0));
+    const float velocityEdge = decimateMask.y;
+    const bool disoccluded =
+        (maskBits & (SUPER_RESOLUTION_MASK_OFFSCREEN | SUPER_RESOLUTION_MASK_DISOCCLUDED)) != 0u;
+    const bool pixelAnimation = (maskBits & SUPER_RESOLUTION_MASK_PIXEL_ANIMATION) != 0u;
+    const float4 opaque = sceneColor.Load(int3(tsrInputRect.xy + inside, 0));
+    const float4 translucency = RejectTranslucency(inside);
+    float4 color = SuperResolutionCompose(opaque, translucency);
+    float4 guide = tsrReprojectedGuide.Load(int3(inside, 0));
+    color.rgb = min(TemporalPositive(color.rgb), SuperResolutionMaxInput);
+#if SUPER_RESOLUTION_ALPHA
+    color.a = saturate(color.a);
+    float uncertainty = tsrReprojectedGuideUncertainty.Load(int3(inside, 0));
+#else
+    color.a = 1.0;
+    float uncertainty = guide.a;
+    guide.a = 1.0;
+#endif
+
+    // 화소 애니메이션 화소의 색과 별도 반투명은 이웃과 섞어 비교한다. w는 불투명 색을 그대로 쓰는 몫이다.
+    SuperResolutionTileStore(0u, thread, pixelAnimation ? float4(color.rgb, 0.0) : translucency);
+    GroupMemoryBarrierWithGroupSync();
+    const float4 blurred = SuperResolutionTileBlur(0u, thread);
+    float4 compared = color;
+    compared.rgb =
+        pixelAnimation ? blurred.rgb / max(1.0 - blurred.w, 0.25)
+                       : min(TemporalPositive(opaque.rgb), SuperResolutionMaxInput) * blurred.w + blurred.rgb;
+    const float4 current = RejectToMeasure(compared);
+    const float4 history = float4(guide.rgb * guide.rgb, guide.a);
+#if SUPER_RESOLUTION_FLICKER
+    // 깜박임 오차는 채널 셋의 평균이라 한 채널에는 세 배까지 허용한다.
+    const float flickerError = 3.0 * tsrFlickerError.Load(int3(inside, 0));
+#else
+    const float flickerError = 0.0;
+#endif
+#if SUPER_RESOLUTION_THIN
+    const float relaxation = SuperResolutionDecodeThin(tsrThinGeometry.Load(int3(inside, 0)));
+#else
+    const float relaxation = 0.0;
+#endif
+    RejectMeasurement measured = RejectMeasure(thread, current, history, flickerError, relaxation);
+    bool resurrects = false;
+#if SUPER_RESOLUTION_RESURRECTION
+    float4 resurrectedGuide = tsrMovedResurrectedGuide.Load(int3(inside, 0));
+#if SUPER_RESOLUTION_ALPHA
+    const float resurrectedUncertainty = tsrMovedResurrectedUncertainty.Load(int3(inside, 0));
+#else
+    const float resurrectedUncertainty = resurrectedGuide.a;
+    resurrectedGuide.a = 1.0;
+#endif
+    const float4 resurrected = float4(resurrectedGuide.rgb * resurrectedGuide.rgb, resurrectedGuide.a);
+    const bool closer = RejectResurrectionCloser(thread, current, history, resurrected) &&
+                        (maskBits & SUPER_RESOLUTION_MASK_RESURRECTION_OFFSCREEN) == 0u;
+    const RejectMeasurement resurrectedMeasured = RejectMeasure(thread, current, resurrected, 0.0, 0.0);
+    resurrects = closer && resurrectedMeasured.keep - measured.keep > RejectResurrectionGain;
+    measured.keep = resurrects ? resurrectedMeasured.keep : measured.keep;
+    measured.clampKeep = resurrects ? resurrectedMeasured.clampKeep : measured.clampKeep;
+    guide = resurrects ? resurrectedGuide : guide;
+    uncertainty = resurrects ? resurrectedUncertainty : uncertainty;
+#endif
+
+    GroupMemoryBarrierWithGroupSync();
+    SuperResolutionTileStore(0u, thread, float4(uncertainty, 0.0, 0.0, 0.0));
+    GroupMemoryBarrierWithGroupSync();
+    const float leastUncertainty = SuperResolutionTileRange(0u, thread).minimum.x;
+
+    if (SuperResolutionTileWrites(id, pixel)) {
+        const float keep = measured.keep;
+        // 되살린 화소는 새로 드러났어도 쓸 이력이 있다.
+        const bool restarts = disoccluded && !resurrects;
+        const float rejectedShare = saturate(1.0 - 4.0 * keep);
+        const float blend = max(max(tsrBlend.x, 1.0 - keep), disoccluded ? 1.0 : rejectedShare);
+        const float4 currentBlend =
+            SuperResolutionToBlend(float4(compared.rgb * tsrJitterScale.w, compared.a));
+        const float4 historyBlend = SuperResolutionToBlend(float4(SuperResolutionFromGuide(guide.rgb), guide.a));
+        const float4 blended = SuperResolutionFromBlend(lerp(historyBlend, currentBlend, blend));
+        float3 nextGuide = SuperResolutionToGuide(blended.rgb);
+        const float random = SuperResolutionRandom(pixel).x;
+        const float quantum = TemporalQuantizationError;
+        nextGuide = SuperResolutionDither(nextGuide, float3(quantum, quantum, quantum), random);
+        const float keepUnclamped = restarts ? 0.0 : min(measured.clampKeep, min(velocityEdge, leastUncertainty));
+        const float grow = restarts ? 0.0 : measured.clampKeep;
+        const uint rejectionBits = (disoccluded ? 0 : SUPER_RESOLUTION_REJECTION_CONTINUES) |
+                                   (resurrects ? SUPER_RESOLUTION_REJECTION_RESURRECTED : 0) |
+                                   ((maskBits & SUPER_RESOLUTION_MASK_HOLE_FILLED) != 0u
+                                        ? SUPER_RESOLUTION_REJECTION_HOLE_FILLED
+                                        : 0);
+        // unorm 반올림이 이력을 더 믿는 쪽으로 가지 않게 반 눈금을 뺀다.
+        const float halfStep = 0.5 / 256.0;
+        tsrRejectionTarget[uint2(pixel)] = float4(keep - halfStep, keepUnclamped - halfStep, 255.5 / 256.0 - grow,
+                                                  float(rejectionBits) / 255.0);
+#if SUPER_RESOLUTION_ALPHA
+        tsrGuideHistoryTarget[uint2(pixel)] = float4(nextGuide, blended.a);
+        tsrGuideHistoryUncertaintyTarget[uint2(pixel)] = velocityEdge;
+#else
+        tsrGuideHistoryTarget[uint2(pixel)] = float4(nextGuide, velocityEdge);
+#endif
+        tsrEdgeLumaTarget[uint2(pixel)] = SuperResolutionEdgeLuma(color.rgb);
+        tsrEdgeMaskTarget[uint2(pixel)] = measured.edgeVisible && (keep < 0.25 || restarts) ? 1.0 : 0.0;
+    }
+}

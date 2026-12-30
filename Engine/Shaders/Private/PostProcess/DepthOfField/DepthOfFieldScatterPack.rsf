@@ -1,0 +1,34 @@
+// 흩뿌릴 목록을 간접 그리기 인자로 묶는 CS다(엔진 셰이더 타입 DepthOfFieldScatterPackCompute — Docs/Design/Renderer
+// 51.5.8절 PP2c, UE ScatterGroupPackMainCS). instance 하나가 묶음 16개를 그리므로 마지막 instance의 빈 자리를 0으로
+// 지운다. 인자는 DrawIndexedIndirectArguments 둘(전경, 배경)이다.
+//
+// root 상수 DepthOfFieldScatterPackRoot(C++ DepthOfFieldScatterPackConstants):
+//   - packGroups: 전경·배경 묶음 한도, 전경·배경의 첫 묶음 번호.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldScatterPackConstants.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldScatterPackParameters.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldScatterCommon.rsh"
+
+[numthreads(1, 1, 1)]
+void DepthOfFieldScatterPackCompute(uint3 id : SV_DispatchThreadID) {
+    const uint2 counts = dofPackList.Load2(0u);
+    [unroll] for (uint layer = 0; layer < 2; ++layer) {
+        // 고르기는 한도를 넘어서도 센다.
+        const uint count = min(counts[layer], DepthOfFieldScatterPackRoot.packGroups[layer]);
+        const uint instances =
+            (count + DepthOfFieldScatterGroupsPerInstance - 1u) / DepthOfFieldScatterGroupsPerInstance;
+        const uint argument = layer * 5u;
+        dofPackArguments[argument] = DepthOfFieldScatterGroupIndices * DepthOfFieldScatterGroupsPerInstance;
+        dofPackArguments[argument + 1u] = instances;
+        dofPackArguments[argument + 2u] = 0u;
+        dofPackArguments[argument + 3u] = 0u;
+        dofPackArguments[argument + 4u] = 0u;
+
+        const uint base = DepthOfFieldScatterPackRoot.packGroups[layer + 2u];
+        const uint first = DepthOfFieldScatterElement(base, count);
+        const uint last = DepthOfFieldScatterElement(base, instances * DepthOfFieldScatterGroupsPerInstance);
+        [loop] for (uint element = first; element < last; ++element) {
+            dofPackList.Store4(element * DepthOfFieldScatterElementBytes, uint4(0u, 0u, 0u, 0u));
+        }
+    }
+}

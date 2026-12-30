@@ -1,0 +1,7 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "EditorData",
+  "modules": [ { "name": "EditorDataImport", "type": "Runtime", "requiresEditorData": true } ]
+}

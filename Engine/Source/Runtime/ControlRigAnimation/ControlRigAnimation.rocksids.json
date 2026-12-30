@@ -1,0 +1,908 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::controls",
+      "id": "a24e66030c1345668cc5886988be4e1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::events",
+      "id": "1409336a26ee44349f17d5f5361a79b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::inputBones",
+      "id": "a67f2139339b40219c3956f3c38b0f97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::maxLod",
+      "id": "57df568e77c44c4c9924155b3122b39a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::outputBones",
+      "id": "738ce2f777f04ccc824cead5a8502c79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::resetsToInitial",
+      "id": "219000cf1b64467f818dbd4dd6e7bea8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::rig",
+      "id": "f0fa82672cb045738435f557edb24617",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::transfersCurves",
+      "id": "ace5b4e3c6994977a2fb48e23628b573",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::transfersPose",
+      "id": "2fd2d3172c8942b6ab63d47a9aeff0e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::usesMeshReferencePose",
+      "id": "191d1cdb2282436997e8ed6cdc032c5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::variables",
+      "id": "637fc885fea142e78ccded6141af9a6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationControlRigProperties::weight",
+      "id": "ddd78c9c2f4c4eb98e1a6ff189dd1840",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigControlPin::name",
+      "id": "1782b079dc5046c28b23d9b259c49d8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigControlPin::type",
+      "id": "89caa34b3e494bfa98fabb4abbf8726e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigEventRow::event",
+      "id": "7bf695d311ea4e8fa6be13bd8abcb883",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigEventRow::name",
+      "id": "a2803e7dbe35488ea7bc4809d2d898c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigVariablePin::name",
+      "id": "49749ccb4ac64da1a859091aafa2500c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigVariablePin::rebuildsRig",
+      "id": "ba2d687a8f444d84a5a319fefa7149d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AnimationRigVariablePin::type",
+      "id": "ff198f8f6deb48c7bd5ebfd63d079381",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::beforeConstruction",
+      "id": "c04cce8d229c4bb7966200b6fe44e08e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::beforeSolve",
+      "id": "6a3f1579bd4e44fa8edd61d824f0d753",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::constructionFinished",
+      "id": "c125fccafe0945699b78d5d70b4a0a33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::drawsDebug",
+      "id": "cd0f08e0365c43a1a5da5cc6177b1673",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::evaluatesOnlyWhenMoved",
+      "id": "6130b91c98ad43369d821096e7c052e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::links_",
+      "id": "72486de8d84143b69e99da9fc0265b3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::meshLinks_",
+      "id": "3cb2cfd9d7754643bdc71fefbe27939c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::positionThreshold",
+      "id": "c9ab4da2a59048dd8b3d77949f9029f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::referenceMesh",
+      "id": "ecdbd31fe57d4dd0a2c42bdc7c323372",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::resetsToInitial",
+      "id": "1bb3f269976b439c89653f606794d615",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::rig_",
+      "id": "cebd91e2d1974395b3c75b2d146338b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::rotationThreshold",
+      "id": "8471a74e11e140c98b96423ef72801e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::scaleThreshold",
+      "id": "29ff9ef08279455eac01571ebd5805bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::solveFinished",
+      "id": "67ae0f5b384841b4a9e12b581aaa728f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigComponent::updatesOnTick",
+      "id": "253e11c867d9422489b8562a01d7de5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::actor",
+      "id": "5f1ceb39384a48c99be7f484b7970494",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::bone",
+      "id": "3e8cdf1203c94ce5a63266fa5459d99d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::componentName",
+      "id": "14c326bc355548ff8e61e463d5c842a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::direction",
+      "id": "eda7abc9e2f9496eba09e62f058c9161",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::element",
+      "id": "8745a4de24254dbea020c34d5ea77da2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::elementKind",
+      "id": "08d8fbcfa58342788f0907c49f987373",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::instance",
+      "id": "22a0c685dcd34b4db72fb0570eaf57ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::offset",
+      "id": "27c90ea43c8f48bfbf6cb01a2e5dfdea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::space",
+      "id": "bbcfc3d10ee84952961ac246b729c4e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::usesOtherActor",
+      "id": "46a9468a84314ef3945e3f4070aa9235",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigLink::weight",
+      "id": "ca54998eaa1e4b95be46e7a3fb2161d6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMeshLink::actor",
+      "id": "7d970d8775fc42629b0591b67139c5a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMeshLink::componentName",
+      "id": "828aeb6beb6c415db3314463cecb1dbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMeshLink::direction",
+      "id": "437d057f97e642c38f137ff61adca136",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMeshLink::linksCurves",
+      "id": "41255ca98dce4e89b11ac37407596150",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMeshLink::space",
+      "id": "d862ba5499544e8a8da75b6bacd52d59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigMeshLink::usesOtherActor",
+      "id": "806f05ccb07c4b26ba11c2e9a2362f1f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::actor",
+      "id": "0b75b1f2a9cd42faafc41acff527052b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::bone",
+      "id": "d193a223815b43f691ac7c81a8d8f9da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::componentName",
+      "id": "447cfa922eb146dc947944a2476c7295",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::direction",
+      "id": "94bf941133d3458f82531368f044cdd8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::element",
+      "id": "0bf5d259a2c540b39c88ca203348483d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::elementKind",
+      "id": "4fe391270c4e44e9859f2146a26ff746",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::instance",
+      "id": "5cb5d684cf164746b46c0e228149997d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::offset",
+      "id": "3ec0473cd8034135af2827a4697afb78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::space",
+      "id": "dcc2a4f3eedb43ff96a4d279fc76f216",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptLink::weight",
+      "id": "661f5dc2392a4be68adbbd08d39b0281",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptMeshLink::actor",
+      "id": "d89ba27501754aa5a2c90f298f5460e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptMeshLink::componentName",
+      "id": "4dda0fa97edc4b30929df24021f9b715",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptMeshLink::direction",
+      "id": "c3eee326433a403a973a59fa9ba0f1e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptMeshLink::linksCurves",
+      "id": "5f81421e9c134f0cbb676e0c9971e4e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ControlRigScriptMeshLink::space",
+      "id": "41d17bb8c05949dca4ec53549f23f134",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::IsRigLoadPending",
+      "id": "4e9e28e9a9194ccfa23b52c3ddd54716",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::LinkState",
+      "id": "805353a0bd074cbfb100a364a314e08b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::MeshLinkState",
+      "id": "d589347eea6c4f629f7dc72e57093efb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::RemoveLink",
+      "id": "4e7e1805ebd14b658172527758d63b5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::RemoveMeshLink",
+      "id": "485c389cbf2943f0b66ede8fdc356c90",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::RequestConstruction",
+      "id": "aefacbedd3ca48a2bd5d089f81ae2010",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ResetSimulation",
+      "id": "397a54b0d9534287b04afdc4a2fa5bf9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptAddLink",
+      "id": "42803d36ace3455b81b0747e557e7dae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptAddMeshLink",
+      "id": "104b029b469441ee91e5fb20ab6d89d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptControlBool",
+      "id": "be48490333304fffad42f0890da85f5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptControlFloat",
+      "id": "6a1ef0c57430479d9851a292a6d4b284",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptControlInt",
+      "id": "d0d2c1609e81492f93570570c2854bef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptControlPosition",
+      "id": "ed55d05b8e844c6eb5916477f48004e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptControlRotator",
+      "id": "84609157a92e4279822097485502aca9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptControlScale",
+      "id": "62107517ddf241ff87f38c2fa81e37c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptControlTransform",
+      "id": "0f80823410164b93a917145ae045e562",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptControlVec2",
+      "id": "5c2e16b94504430db266d753bd9893a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptElementTransform",
+      "id": "3ae3f2a8e38a464eb2e3e64eb029a0f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptExecute",
+      "id": "9d2af167d1464c02a0a426f54b481e65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetControlBool",
+      "id": "3b097d24876949f79ea8fcd637c0c434",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetControlFloat",
+      "id": "88407fb2ecc14e4196df9df0367d0257",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetControlInt",
+      "id": "c0bc0411e530477c8a1c773aed9d5ac6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetControlPosition",
+      "id": "d8f85fdb948944b185c84e974becca61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetControlRotator",
+      "id": "54b68b4e9c2846c8b5650a12be1f6a2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetControlScale",
+      "id": "01bd90db35e745d1bc0a034087c9d6e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetControlTransform",
+      "id": "b5bd4129027840dba572872c623b8f56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetControlVec2",
+      "id": "82212d3f12b246c38fd72b7e5f8e6aa2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetElementTransform",
+      "id": "5143e23063f64539bcf0fdc68bb38c5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetVariableBool",
+      "id": "096bd345095f418680af9c6354ac1e8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetVariableColor",
+      "id": "2638489115bd4cd9826c84ef0a5f87ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetVariableFloat",
+      "id": "f1a09c6762874975ad258ac6d57a9235",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetVariableInt",
+      "id": "8ca409cf971a44bf8525dea7604b9cfc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetVariableName",
+      "id": "b30acbacdede491b87b15138c8c94def",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetVariableRotator",
+      "id": "072b63572bae41ea93122148daa5204c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetVariableTransform",
+      "id": "e49d04c0c0884a6586b743896bfd5628",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetVariableVec2",
+      "id": "17241cc6f7b24a0a999833c2f20fc045",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptSetVariableVec3",
+      "id": "d016605032a6441f976038807fa53594",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptVariableBool",
+      "id": "bc1a1517114d4127968fad7e0a786e76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptVariableColor",
+      "id": "543df3b3e914421297723b564e5eb86b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptVariableFloat",
+      "id": "1f26801b47534398aa8ce4a84eea23fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptVariableInt",
+      "id": "c1a18336d53648bc84e6b1d2fe2fef4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptVariableName",
+      "id": "8ac0e1908ddb41bd90ad43dadc635d78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptVariableRotator",
+      "id": "0db18f900fd34ec7be707810ecfcddcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptVariableTransform",
+      "id": "9db21c5f9a9e45f4b2f38dcd59aafb30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptVariableVec2",
+      "id": "63cb92c02d7d4b62901feeb2e34eb3dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::ScriptVariableVec3",
+      "id": "c0ae0b73aee14d3bb3015eef53be5ae5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::SetLinkWeight",
+      "id": "9ab33b96c4cf4813b8085d7fe2fd600e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ControlRigComponent::Update",
+      "id": "9ca9c0a9d4db420bbac3869cd4b87186",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationControlRigProperties",
+      "id": "831909631d4644d79d007b14a830c63b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigControlPin",
+      "id": "198cd5fcb00c4bbe8b4a07ff02fa4895",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigEventRow",
+      "id": "d2ee5c6033c84c279210d93bfb5ba9c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigEventType",
+      "id": "e3c46b460d434877916572d31a9a51b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigVariablePin",
+      "id": "476faed9d3814c96bc84a716e7d98e93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AnimationRigVariableType",
+      "id": "41b45f2dcd6a41f5bd819add0fb6fcec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigComponent",
+      "id": "d555c2e575b64647b2b0c58c244639aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigLink",
+      "id": "436f64bc27234615b71f2f69d179ba5d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigLinkDirection",
+      "id": "008a473ae399468692fb6f93e562eabc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigLinkSpace",
+      "id": "d4f9b22f6e884f81b77d5a31f56d800a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigLinkState",
+      "id": "f4e25e645aa0470392bd372dabf9b51d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigMeshLink",
+      "id": "d9d74603fe7e43c8b2f9c1c3f5d4b48c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigScriptLink",
+      "id": "4125f207fdc941d1b8fe7a460da80b33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigScriptMeshLink",
+      "id": "619c536b02344fa8a11837046737eb89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ControlRigSpace",
+      "id": "0ddce2680edc4dceb3ea15f7a1bed1f5",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

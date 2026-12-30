@@ -1,0 +1,160 @@
+// temporal super resolution의 순수 함수 probe다(Docs/Design/Renderer 54.2절 11항 TS2·54.4절 TS4a·54.5절 TS4b). 앞의 몇 사례는 0·경계 값이고
+// 나머지는 난수다. CPU(Sandbox SuperResolutionSelfTest.cpp)가 같은 입력으로 double 기준을 계산해 대조한다.
+//
+// 사례마다 기록 열일곱(uint4)이다. 실수는 bit 그대로다.
+// 0: 재투영 벡터 부호화, 되돌린 벡터 xy, 구멍 채움 벡터 부호화
+// 1: 되돌린 구멍 채움 벡터(각, 길이), 원근 가림 표면, 되돌린 원근 깊이
+// 2: 직교 가림 표면 두 낱말, 되돌린 직교 깊이, 되돌린 직교 구멍 채움 벡터
+// 3: 공간 AA 이동량 부호화 xy, 되돌린 이동량 xy
+// 4: guide 왕복 색 rgb, 휘도4
+// 5: 섞기 공간 왕복 rgb, HDR 가중
+// 6: 비교 공간 rgb, 가장자리 휘도
+// 7: 표본 가중, 이전 표본의 배율, Mitchell, 붙인 알파
+// 8: 가운데 값 rgb, 0
+// 9: 되돌린 jacobian
+// 10: jacobian을 곱한 이동량 xy, 확대 배율의 역수, jacobian 부호화
+// 11: 되돌린 경계의 이웃 xy(정수), 되돌린 경계 벡터 xy
+// 12: 이력 화소가 경계 안인가, 0, 0, 0
+// 13: 가장자리 탐색이 낸 경계 벡터 xy, 0, 0
+// 14: 푸는 정도 부호화(정수), 되돌린 값, 덮임 이력 부호화(정수), 되돌린 덮임
+// 15: 되돌린 선 bit·반투명 bit(실수), 덮임의 어긋난 정도, 푸는 정도 곡선
+// 16: 문턱을 넘은 쪽의 수, 선의 정도, 반투명의 몫, 반투명 때문에 곱하는 값
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionEncoding.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionField.rsh"
+#include "/Engine/Private/PostProcess/SuperResolution/SuperResolutionThinGeometry.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ProbeRecordsPerCase = 17u;
+// 처음 네 사례는 벡터·이동량이 0이고, 다음 네 사례는 구멍 채움 벡터가 부호화 한도보다 길다.
+static const uint ProbeZeroCases = 4u;
+static const uint ProbeLongCases = 8u;
+// 가장자리 탐색이 한쪽으로 보는 화소 수다.
+static const float ProbeLongestEdge = 7.0;
+
+// kind 0은 끝까지 갔다, 1은 가장자리 쪽, 2는 제 쪽에서 멈췄다.
+SuperResolutionEdgeSearch ProbeEdgeSearch(uint steps, uint kind) {
+    SuperResolutionEdgeSearch search;
+    search.steps = float(steps);
+    search.intoEdge = kind == 1u;
+    search.intoOwn = kind == 2u;
+    return search;
+}
+
+// 기록 14–16이다.
+void ProbeThinGeometry(uint c, out uint4 encoded, out uint4 coverage, out uint4 shape) {
+    const uint thinBits = uint(round(SuperResolutionEncodeThin(ProbeUnit(c, 34u), (c & 1u) != 0u) * 255.0));
+    SuperResolutionCoverage value;
+    value.coverage = ProbeUnit(c, 35u);
+    value.lineSeen = float((c >> 1u) & 1u);
+    value.translucent = float((c >> 2u) & 1u);
+    const uint coverageBits = uint(round(SuperResolutionEncodeCoverage(value, ProbeUnit(c, 36u)) * 255.0));
+    const SuperResolutionCoverage decoded = SuperResolutionDecodeCoverage(float(coverageBits) / 255.0);
+    encoded = uint4(thinBits, asuint(SuperResolutionDecodeThin(float(thinBits) / 255.0)), coverageBits,
+                    asuint(decoded.coverage));
+    const float mismatch = SuperResolutionCoverageDistance(9.0 * ProbeUnit(c, 37u), float(c % 10u),
+                                                           2.25 * ProbeUnit(c, 38u));
+    coverage = uint4(asuint(decoded.lineSeen), asuint(decoded.translucent), asuint(mismatch),
+                     asuint(SuperResolutionRelaxation(ProbeUnit(c, 39u))));
+    const float center = ProbeUnit(c, 43u);
+    const float first = ProbeUnit(c, 44u);
+    const float second = ProbeUnit(c, 45u);
+    const float threshold = 0.25 * ProbeUnit(c, 46u);
+    const float2 sides = SuperResolutionLineSides(float2(center, center), float2(first, first),
+                                                  float2(second, second), float2(threshold, threshold));
+    const float own = float(c % 3u);
+    const float before = float((c / 3u) % 3u);
+    const float after = float((c / 9u) % 3u);
+    const float2 amount =
+        SuperResolutionLineAmount(float2(own, own), float2(before, before), float2(after, after));
+    const float share = SuperResolutionTranslucencyShare(ProbeUnit(c, 40u), ProbeUnit(c, 41u), ProbeUnit(c, 42u));
+    shape = asuint(float4(sides.x, amount.y, share, SuperResolutionTranslucencyKeep(share, (c & 1u) != 0u)));
+}
+
+[numthreads(64, 1, 1)]
+void SuperResolutionProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    const uint c = dispatchThreadId.x;
+    const float scale = c < ProbeZeroCases ? 0.0 : 1.0;
+    const float2 motion = float2(ProbeSigned(c, 0u, 1), ProbeSigned(c, 1u, 1)) * scale;
+    const uint vectorBits = SuperResolutionEncodeVector(motion);
+    const float2 decodedMotion = SuperResolutionDecodeVector(vectorBits);
+
+    // 길이가 1/64–90 화소까지 고르게 오도록 지수를 바꾼다.
+    const int holeExponent = int(c % 12u) - 5;
+    float2 holePixels = float2(ProbeSigned(c, 2u, holeExponent), ProbeSigned(c, 3u, holeExponent)) * scale;
+    holePixels = c >= ProbeZeroCases && c < ProbeLongCases ? float2(4096.0, 0.0) : holePixels;
+    const uint holeBits = SuperResolutionEncodeHole(holePixels);
+    const float2 hole = SuperResolutionDecodeHole(holeBits);
+    const float deviceZ = ProbeUnit(c, 4u);
+    const uint occluder = SuperResolutionPackOccluder(deviceZ, holeBits);
+    const uint2 orthoOccluder = SuperResolutionPackOrthoOccluder(deviceZ, holeBits);
+
+    const float2 offset = float2(ProbeSigned(c, 5u, -1), ProbeSigned(c, 6u, -1)) * scale;
+    const float2 offsetBits = round(SuperResolutionEncodeOffset(offset) * 255.0);
+    const float2 decodedOffset = SuperResolutionDecodeOffset(offsetBits / 255.0);
+
+    const int colorExponent = int(c % 16u) - 6;
+    const float3 color =
+        float3(ProbeUnit(c, 7u), ProbeUnit(c, 8u), ProbeUnit(c, 9u)) * ProbePowerOfTwo(colorExponent);
+    const float3 guided = SuperResolutionFromGuide(SuperResolutionToGuide(color));
+    const float3 blended = SuperResolutionFromBlend(SuperResolutionToBlend(float4(color, 1.0))).rgb;
+
+    const float weight = SuperResolutionSampleWeight(ProbeUnit(c, 10u) * 4.0, ProbeVector(c, 11u).xy, 0.005);
+    const float previous = SuperResolutionPreviousScale(ProbeUnit(c, 13u));
+    const float mitchell = SuperResolutionMitchell(ProbeSigned(c, 14u, 1) * 1.25);
+    const float alpha = SuperResolutionSnapAlpha(ProbeUnit(c, 15u));
+    const float3 middle =
+        SuperResolutionMiddle(ProbeVector(c, 16u), ProbeVector(c, 19u), ProbeVector(c, 22u));
+
+    const float4 jacobian =
+        float4(ProbeSigned(c, 25u, 1), ProbeSigned(c, 26u, 1), ProbeSigned(c, 27u, 1), ProbeSigned(c, 28u, 1)) * scale;
+    const uint jacobianBits = SuperResolutionEncodeJacobian(jacobian);
+    const float4 decodedJacobian = SuperResolutionDecodeJacobian(jacobianBits);
+    const float2 delta = float2(ProbeSigned(c, 31u, -1), ProbeSigned(c, 32u, -1));
+    const float2 applied = SuperResolutionApplyJacobian(decodedJacobian, delta);
+    const float2 boundary = float2(ProbeSigned(c, 29u, 0), ProbeSigned(c, 30u, 0)) * scale;
+    const int2 neighbor = int2(int(c % 3u), int((c / 3u) % 3u)) - 1;
+    const uint boundaryBits = SuperResolutionEncodeBoundary(neighbor, boundary);
+    const bool insideBoundary = SuperResolutionInsideBoundary(delta, boundary, 0.25 + 0.75 * ProbeUnit(c, 33u));
+    const uint sideAxis = (c >> 10u) & 1u;
+    const int sideSign = (c >> 11u) != 0u ? 1 : -1;
+    const int2 side = sideAxis == 0u ? int2(sideSign, 0) : int2(0, sideSign);
+    const float2 edge =
+        SuperResolutionEdgeBoundary(ProbeEdgeSearch(c & 7u, (c >> 6u) % 3u),
+                                    ProbeEdgeSearch((c >> 3u) & 7u, (c >> 8u) % 3u), side, ProbeLongestEdge);
+
+    uint4 thinEncoded;
+    uint4 thinCoverage;
+    uint4 thinShape;
+    ProbeThinGeometry(c, thinEncoded, thinCoverage, thinShape);
+
+    const uint firstRecord = c * ProbeRecordsPerCase;
+    if (c < ProbeWidth()) {
+        ProbeRecords[firstRecord] = uint4(vectorBits, asuint(decodedMotion), holeBits);
+        ProbeRecords[firstRecord + 1u] =
+            uint4(asuint(hole), occluder, asuint(SuperResolutionOccluderDepth(occluder)));
+        ProbeRecords[firstRecord + 2u] =
+            uint4(orthoOccluder, asuint(SuperResolutionOrthoOccluderDepth(orthoOccluder.x)),
+                  SuperResolutionOrthoOccluderHole(orthoOccluder.x, orthoOccluder.y));
+        ProbeRecords[firstRecord + 3u] = uint4(uint2(offsetBits), asuint(decodedOffset));
+        ProbeRecords[firstRecord + 4u] = uint4(asuint(guided), asuint(SuperResolutionLuma4(color)));
+        ProbeRecords[firstRecord + 5u] = uint4(asuint(blended), asuint(SuperResolutionHdrWeight(color)));
+        ProbeRecords[firstRecord + 6u] =
+            uint4(asuint(SuperResolutionToMeasure(color)), asuint(SuperResolutionEdgeLuma(color)));
+        ProbeRecords[firstRecord + 7u] =
+            uint4(asuint(weight), asuint(previous), asuint(mitchell), asuint(alpha));
+        ProbeRecords[firstRecord + 8u] = uint4(asuint(middle), 0u);
+        ProbeRecords[firstRecord + 9u] = asuint(decodedJacobian);
+        ProbeRecords[firstRecord + 10u] =
+            uint4(asuint(applied), asuint(SuperResolutionMagnifyShare(decodedJacobian)), jacobianBits);
+        ProbeRecords[firstRecord + 11u] = uint4(asuint(SuperResolutionBoundaryOffset(boundaryBits)),
+                                                asuint(SuperResolutionBoundaryVector(boundaryBits)));
+        ProbeRecords[firstRecord + 12u] = uint4(insideBoundary ? 1u : 0u, 0u, 0u, 0u);
+        ProbeRecords[firstRecord + 13u] = uint4(asuint(edge), 0u, 0u);
+        ProbeRecords[firstRecord + 14u] = thinEncoded;
+        ProbeRecords[firstRecord + 15u] = thinCoverage;
+        ProbeRecords[firstRecord + 16u] = thinShape;
+    }
+}

@@ -1,0 +1,49 @@
+// 지난 갱신의 probe를 이번 칸으로 옮긴다(엔진 셰이더 타입 RadiaWorldProbeReuseCompute — Docs/Design/Renderer 37.5n절 5, UE
+// LumenRadianceCacheUpdate.usf UpdateCacheForUsedProbesCS). thread 하나가 지난 칸 하나다. 격자를 벗어났거나 오래 쓰지 않은
+// probe는 빈 자리 목록에 넣는다.
+#include "/Engine/Private/Radia/RadiaWorldProbeCommon.rsh"
+
+// 남은 자리가 전체를 이 수로 나눈 것보다 적으면, 쓰지 않는 probe를 이만큼만 둔다.
+#define RADIA_WORLD_PROBE_SHORT_PART 8u
+#define RADIA_WORLD_PROBE_SHORT_KEEP 2u
+
+[numthreads(64, 1, 1)]
+void RadiaWorldProbeReuseCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (number < RadiaWorldProbeCellCount()) {
+        const uint entry = radiaWorldProbePreviousCells.Load(number * 4u);
+        if (RadiaWorldProbePlaced(entry)) {
+            const uint grid = RadiaWorldProbeRoot.worldProbeGrid.x;
+            const uint update = RadiaWorldProbeRoot.worldProbeUpdate.x;
+            const uint probe = RadiaWorldProbeNumber(entry);
+            const bool scarce = radiaWorldProbeStateTarget.Load(RadiaWorldProbeStateSpare * 4u) <
+                                RadiaWorldProbeCapacity() / RADIA_WORLD_PROBE_SHORT_PART;
+            const uint keep = scarce ? min(RadiaWorldProbeRoot.worldProbeUpdate.y, RADIA_WORLD_PROBE_SHORT_KEEP)
+                                     : RadiaWorldProbeRoot.worldProbeUpdate.y;
+            RadiaWorldProbeCell place = RadiaWorldProbeCellOf(number, grid);
+            const int3 moved = int3(place.cell) - LoadRadiaWorldProbeClipmap(place.clipmap).moved;
+            bool kept = false;
+            if (all(moved >= 0) && all(moved < int(grid))) {
+                place.cell = uint3(moved);
+                const uint target = RadiaWorldProbeCellNumber(place, grid) * 4u;
+                const uint used = RadiaWorldProbeUsedAddress(probe);
+                if (radiaWorldProbeCellsTarget.Load(target) == RadiaWorldProbeMarked) {
+                    radiaWorldProbeStateTarget.Store(used, update);
+                    kept = true;
+                } else {
+                    kept = update - radiaWorldProbeStateTarget.Load(used) < keep;
+                }
+
+                if (kept) {
+                    radiaWorldProbeCellsTarget.Store(target, entry);
+                }
+            }
+
+            if (!kept) {
+                uint slot = 0u;
+                radiaWorldProbeStateTarget.InterlockedAdd(RadiaWorldProbeStateFree * 4u, 1u, slot);
+                radiaWorldProbeStateTarget.Store(RadiaWorldProbeFreeAddress(slot), probe);
+            }
+        }
+    }
+}

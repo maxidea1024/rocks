@@ -1,0 +1,77 @@
+// 픽셀마다 카메라 광선을 하나 고른다(엔진 셰이더 타입 PathTracingCameraRaysCompute — Docs/Design/RayScene 10.4절, UE
+// PathTracing.usf의 카메라 광선). 자리는 폭이 pathTracingScale.x인 Gaussian 필터의 분포를 따르고, 필터의 밖은 자른다.
+// 렌즈가 있으면 렌즈의 한 점에서 쏘고, 렌즈의 가운데를 지나는 광선과 초점면에서 만난다(11.3절). 적응 표본에서 다 모인 픽셀은
+// 쏘지 않는다(11.4절).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+
+#include "/Engine/Private/DistanceField/DistanceFieldViewRay.rsh"
+#include "/Engine/Private/Math/MathConstants.rsh"
+#include "/Engine/Private/Math/SampleWarping.rsh"
+#include "/Engine/Private/PathTracing/PathTracingAdaptive.rsh"
+#include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldPetzval.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+
+// 필터의 폭 ÷ 표준편차다. 그래서 반지름은 표준편차의 세 배이고, 그 밖의 비율은 exp(−4.5)다.
+static const float PathFilterDeviations = 6.0;
+static const float PathFilterInside = 1.0 - 0.011108996538;
+
+float2 PathFilterOffset(float2 random) {
+    const float deviation = PathTracingRoot.pathTracingScale.x / PathFilterDeviations;
+    const float radius = deviation * sqrt(max(-2.0 * log(1.0 - random.x * PathFilterInside), 0.0));
+    const float angle = TwoPi * random.y;
+    return radius * float2(cos(angle), sin(angle));
+}
+
+// 가운데 광선을 렌즈의 한 점에서 떠나는 광선으로 바꾼다. 카메라에 상대적인 자리라 렌즈의 가운데가 원점이고, 시작은 여전히
+// 가까운 면이다. 흐림의 자리와 Petzval의 자리는 y가 아래다.
+DistanceFieldViewRay PathLensRay(DistanceFieldViewRay view, float2 pixel, float2 random) {
+    const float4 lens = PathTracingRoot.pathTracingLens;
+    const float3 right = viewToTranslatedWorld[0].xyz;
+    const float3 up = viewToTranslatedWorld[1].xyz;
+    const float3 forward = viewToTranslatedWorld[2].xyz;
+    const float2 place = pixel * invRenderSize * 2.0 - 1.0;
+    const float3 petzval = DepthOfFieldPetzval(place, PathTracingRoot.pathTracingPetzval, lens.w, true);
+    const float2 aperture = DepthOfFieldTransform(petzval, ConcentricSquareToDisk(random)) * lens.xy;
+    const float3 origin = right * aperture.x - up * aperture.y;
+    const float3 focus = view.direction * (lens.z / dot(forward, view.direction));
+    DistanceFieldViewRay ray;
+    ray.direction = normalize(focus - origin);
+    ray.start = origin + ray.direction * (dot(forward, view.start) / dot(forward, ray.direction));
+    return ray;
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingCameraRaysCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        const float2 offset = PathFilterOffset(PathTracingRandomOf(slot, PathRandomCamera));
+        const float2 pixel = float2(PathTracingPixelOf(slot)) + 0.5 + offset;
+        DistanceFieldViewRay view = MakeDistanceFieldViewRay(pixel);
+        if (PathTracingRoot.pathTracingLens.z > 0.0) {
+            view = PathLensRay(view, pixel, PathTracingRandomOf(slot, PathRandomLens));
+        }
+
+        // 픽셀 하나의 폭이다: 원근은 1 cm마다, 직교는 어디서나 같다.
+        const float pixelWidth = 2.0 / (viewToClip[0][0] * renderSize.x);
+        const bool perspective = viewToClip[3][3] == 0.0;
+        RayPath path = FirstRayPath();
+        path.alive = true;
+        path.straight = true;
+        path.start = view.start;
+        path.direction = view.direction;
+        path.width = perspective ? 0.0 : pixelWidth;
+        path.spread = perspective ? pixelWidth : 0.0;
+        if (PathPixelRests(PathTracingPixelOf(slot))) {
+            path = RestingRayPath();
+        }
+
+        StoreRayPath(rayPathsOutput, slot, path);
+        // 유리나 물 속의 카메라는 그 매질에서 시작한다.
+        StorePathMedium(rayPathsOutput, PathMediumAddress(slot), LoadPathMedium(pathTracingStartMedium, 0u));
+    }
+}

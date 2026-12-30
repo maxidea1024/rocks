@@ -1,0 +1,68 @@
+// base.F(...) (ScriptRuntime 41장 33.8.3): Sparks 기반 구현은 가상 dispatch 없는 CALL(IR CALL.BASE), 엔진
+// 기반 구현은 CALLN(NativeBaseFunction — 재정의한 엔진 타입과 함수 ID), IR-D14 interface 구현의 기반은
+// interface 함수 ID, async 기반은 기다리는 호출, 대기 값 자리(`All`)의 기반은 자식 실행이다. 재정의하지 않은 중간
+// 클래스(Mid·Plain)를 건너뛴 기반은 Root.Step과 엔진 ScriptableComponent.DescribeState다.
+open class Root : ScriptableComponent {
+    open fn Step(count: int): int {
+        return count + 1;
+    }
+
+    override fn DescribeState(detailed: bool): string {
+        return base.DescribeState(detailed);
+    }
+
+    open async fn Settle(count: int): int {
+        return count;
+    }
+
+    open async fn Pause() {
+        await NextTick();
+    }
+}
+
+open class Mid : Root {
+}
+
+class Leaf : Mid {
+    override fn Step(count: int): int {
+        return base.Step(count) * 2;
+    }
+
+    override fn DescribeState(detailed: bool): string {
+        return base.DescribeState(!detailed);
+    }
+
+    override async fn Settle(count: int): int {
+        let settled = await base.Settle(count);
+        return settled + 1;
+    }
+}
+
+class Meter : Gauge {
+    override fn Reading(): float32 {
+        return 1.0;
+    }
+
+    override fn Tare(offset: float32) {
+        base.Tare(offset);
+    }
+
+    override fn Interact(by: Actor) {
+        base.Interact(by);
+    }
+}
+
+class Joined : Root {
+    override async fn Pause() {
+        await All(base.Pause(), NextTick());
+    }
+}
+
+open class Plain : ScriptableComponent {
+}
+
+class Late : Plain {
+    override fn DescribeState(detailed: bool): string {
+        return base.DescribeState(detailed);
+    }
+}

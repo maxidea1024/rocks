@@ -18,8 +18,9 @@ C++23 기반 멀티플랫폼 3D 게임 엔진 프로젝트.
 ## 저장소 구성
 
 ```text
-Core/        기반 라이브러리(엔진 아님): Base·PlatformBase·Core·Task·Serialization·MetaSchema·
-             Localization·ObjectRuntime·ObjectSerialization (Source/Runtime/<모듈>)
+Core/        기반 라이브러리(엔진 아님): Base·PlatformBase·Core·Task·Compression·Crypto·Serialization·MetaSchema·
+             Localization·ObjectRuntime·ObjectSerialization·ReflectionText·Config (Source/Runtime/<모듈>),
+             고정 버전 외부 라이브러리 원본(Source/ThirdParty/<Lib>: LZ4·zstd·zlib·Brotli·libsodium)
 Engine/      게임 엔진 계층(World·Renderer·Gameplay·Editor, 단계적으로 채움)과 엔진 플러그인
 Programs/    실행 프로그램: 테스트 실행 파일·Commandlet(C++), 빌드·메타·검사 도구(C#)
 Build/       규칙 어셈블리·공통 빌드 설정·CI 스크립트
@@ -27,17 +28,26 @@ Templates/   게임 프로젝트 템플릿
 ```
 
 모듈마다 폴더에 `<모듈>.Build.cs`·`Public/`·`Private/`·`Tests/`를 둔다. 자세한 규칙은
-[저장소 구성](Docs/Design/RepositoryLayout.ko.md)을 참고한다.
+[저장소 구성](Docs/Guides/RepositoryLayout.ko.md)을 참고한다.
 
 ## 빌드·검증
 
-Windows/macOS의 .NET 10 SDK와 Clang 도구 체인을 사용한다. 명령과 설치 SDK·게임 빌드 옵션은 [빌드 안내](Build/README.md)를 참고한다.
+Windows/macOS의 .NET 10 SDK와 Clang 도구 체인을 사용한다. 처음 설치는 [빌드 환경 설정](Docs/Guides/BuildEnvironment.ko.md)을 따른다. 명령과 설치 SDK·게임 빌드 옵션은 [빌드 안내](Build/README.md)를 참고한다.
 
 ```text
-dotnet msbuild Rocks.proj /t:Test /p:Configuration=Debug /p:RocksTarget=Foundation
+dotnet msbuild Rocks.proj -t:Test -p:Configuration=Debug -p:RocksTarget=Foundation
 ```
 
 기본 구성은 Debug이며 Release·ASan과 Core 전용 대상을 선택할 수 있다. CI 설정과 실제 플랫폼별 실행 결과를 구분한다.
+
+## 가이드
+
+- [Rocks 소개 — 엔진의 특성·구조·기능·로드맵 브로셔(PDF)](Docs/Guides/RocksIntroduction.ko.pdf) · [HTML](Docs/Guides/RocksIntroduction.ko.html)
+- [빌드 환경 설정 — Windows·macOS·Linux 설치 순서·첫 빌드·Android 대상·문제 해결](Docs/Guides/BuildEnvironment.ko.md)
+- [저장소 구성 — 계층 규칙·규칙 파일·새 모듈 추가·프로젝트 기술자](Docs/Guides/RepositoryLayout.ko.md)
+- [엔진 구동과 렌더링 — 프레임 순서·스레드·렌더 그래프·셰이더·텍스처 스트리밍](Docs/Guides/RenderingGuide.ko.md)
+- [트러블슈팅 — 겪은 문제의 증상·원인·고침과 원인을 찾는 순서](Docs/Guides/Troubleshooting.ko.md)
+- [가비지 컬렉션 — 도달성·삼색 마킹·쓰기 장벽·해제 시점·대규모 비용](Docs/Guides/GarbageCollectionGuide.ko.md)
 
 ## 설계와 구현 문서
 
@@ -47,10 +57,14 @@ dotnet msbuild Rocks.proj /t:Test /p:Configuration=Debug /p:RocksTarget=Foundati
 - [Clang 생성 Reflection](Docs/Implementation/ReflectionMetadata.ko.md)
 - [Archive·Record·객체 그래프 직렬화](Docs/Implementation/Serialization.ko.md)
 - [WorkerScheduler 수명·종료 계약](Docs/Implementation/WorkerScheduler.ko.md)
-- [저장소 구성](Docs/Design/RepositoryLayout.ko.md)
+- [렌더 기반 구현 범위와 계약](Docs/Implementation/RenderBase.ko.md)
 - [전체 구현 계획](Docs/Design/EngineImplementationPlan.ko.md)
 - [Core·Object·Input 상세 구현 계획](Docs/Design/CoreObjectInputDetailedPlan.ko.md)
-- [UI 툴킷 설계(게임 UI·에디터)](Docs/Design/UiToolkit.ko.md)
+- [UI 툴킷 설계(게임 UI·에디터)](Docs/Design/UiToolkit/README.ko.md)
+- [압축 헬퍼 설계(코덱 선정·외부 라이브러리 통합·동기/비동기 API)](Docs/Design/Compression.ko.md)
+- [암호 모듈 설계(libsodium·HW 전용 AES 경량 계층·Span API·스트리밍)](Docs/Design/Crypto.ko.md)
+- [세그먼트 스트림 형식 v1 명세(헤더·키 파생·검증 순서·시험 벡터)](Docs/Design/CryptoSegmentFormat.ko.md)
+- [객체·그래프 보강(A0-O) 설계 — Outer·Name·Discard·관찰자·graph v2](Docs/Design/ObjectFoundations.ko.md)
 - [작업 목록](Docs/Design/CoreObjectInputTasks.ko.csv)
 - [예정 파일 구조](Docs/Design/CoreObjectInputFiles.ko.csv)
 - [다회차 설계 검증 결과](Docs/Reviews/DesignReview.ko.md)

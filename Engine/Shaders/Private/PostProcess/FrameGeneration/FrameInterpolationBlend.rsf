@@ -1,0 +1,33 @@
+// 보간 CS다(엔진 셰이더 타입 FrameInterpolationBlendCompute — Docs/Design/Renderer 57.5절 FG2, FidelityFX v1.1.4
+// ffx_frameinterpolation_pass.hlsl). 앞·이번 장면 층을 두 움직임으로 옮겨 섞는다. 출력은 부호화한 색이고 alpha는
+// 채움 pass가 채울 정도다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FrameInterpolationBlendParameters.rsh"
+
+#define INTERPOLATION_LOAD_COLORS
+#define INTERPOLATION_LOAD_MOTION_FIELD
+#define INTERPOLATION_LOAD_FLOW_FIELD
+#define INTERPOLATION_LOAD_PYRAMID
+#include "/Engine/Private/PostProcess/FrameGeneration/FrameInterpolationCallbacks.rsh"
+
+FfxUInt32 FrameIndexSinceLastReset() {
+    return interpolationFrameCount.Load(int3(0, 0, 0));
+}
+
+FfxFloat32x4 SampleDisocclusionMask(FfxFloat32x2 uv) {
+    return float4(interpolationDisocclusion.SampleLevel(interpolationDisocclusionSampler, uv, 0).xy, 0.0, 0.0);
+}
+
+void StoreFrameinterpolationOutput(FfxInt32x2 position, FfxFloat32x4 value) {
+    interpolationBlendedTarget[position] = value;
+}
+
+#include "/ThirdParty/FidelityFXFrameGeneration/frameinterpolation/ffx_frameinterpolation.h"
+
+[numthreads(8, 8, 1)]
+void FrameInterpolationBlendCompute(uint3 id : SV_DispatchThreadID) {
+    if (IsInsideSize(int2(id.xy), DisplaySize())) {
+        computeFrameinterpolation(int2(id.xy));
+    }
+}

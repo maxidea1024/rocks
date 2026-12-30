@@ -1,0 +1,52 @@
+class Starter : ScriptableComponent {
+    var Trail = "";
+    var Items: Array<int> = [];
+    var Held: Starter? = null;
+
+    async fn Later(tag: int) {
+        Trail = "${Trail}${tag}";
+        await NextTick();
+        Trail = "${Trail}+";
+        Log.Info("later v2 ${tag}");
+    }
+
+    async fn Again() {
+        Trail = "${Trail}a";
+        Launch(Later(9));
+        await NextTick();
+        Log.Info("again");
+    }
+
+    async fn Keep(values: Array<int>) {
+        await NextTick();
+        Items = values;
+    }
+
+    async fn Grab(peer: Starter) {
+        await NextTick();
+        Held = peer;
+    }
+
+    fn Kick(tag: int) {
+        Launch(Later(tag));
+        Trail = "${Trail}k";
+    }
+
+    fn KickAgain() {
+        Launch(Again());
+    }
+
+    fn Hand(n: int) {
+        Launch(Keep([n, n + 1]));
+    }
+
+    fn Pass(peer: Starter) {
+        Launch(Grab(peer));
+    }
+
+    fn Flood(count: int) {
+        for (i in 0..<count) {
+            Launch(Later(i));
+        }
+    }
+}

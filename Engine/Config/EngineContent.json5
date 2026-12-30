@@ -1,0 +1,89 @@
+{
+  "requiredAssets": [
+    {
+      "path": "/Engine/Materials/M_DefaultSurface",
+      "id": "740a1bef-3301-4c55-bd57-1e11ac78a5f3",
+      "type": "Material"
+    },
+    {
+      "path": "/Engine/Materials/T_EmptyWeightmap",
+      "id": "5c1e0b0f-7d5a-4a36-9a41-c2f36be07d18",
+      "type": "Texture2D"
+    },
+    {
+      "path": "/Engine/Materials/M_VertexColor",
+      "id": "b9546239-0602-4339-843c-30b748eb1464",
+      "type": "Material"
+    },
+    {
+      "path": "/Engine/BasicShapes/Cube",
+      "id": "c195dd6c-2e09-400c-83b1-218178b627d1",
+      "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/BasicShapes/Sphere",
+      "id": "9f2daab6-5b0c-4e2e-8fcb-8653934fec46",
+      "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/BasicShapes/Cylinder",
+      "id": "d8c54f30-a1c7-4c2e-b702-a0ecaf89275a",
+      "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/BasicShapes/Cone",
+      "id": "e00efc39-ada5-4d80-977a-f1ba0a01c50b",
+      "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/BasicShapes/Plane",
+      "id": "b60e37cb-c006-4d22-b0b1-3d53ff2ca547",
+      "type": "StaticMesh"
+    },
+    {
+      "path": "/Engine/Input/DefaultTouchControls",
+      "id": "ec398a6f-7e4a-4be9-be53-302966dfcf3d",
+      "type": "TouchControlsAsset"
+    },
+    {
+      "path": "/Engine/Materials/Widgets/M_WidgetOpaque",
+      "id": "37eeaf7a-4f5a-484d-a3c5-49a0a1d85f16",
+      "type": "Material"
+    },
+    {
+      "path": "/Engine/Materials/Widgets/M_WidgetMasked",
+      "id": "69c0cd34-8855-452e-99ea-46e18c499316",
+      "type": "Material"
+    },
+    {
+      "path": "/Engine/Materials/Widgets/M_WidgetTranslucent",
+      "id": "b65158d2-5f94-44c6-9d67-0f92a4f3dc8b",
+      "type": "Material"
+    },
+    {
+      "path": "/Engine/Materials/Widgets/MI_WidgetOpaqueTwoSided",
+      "id": "c4f146b6-7488-4fac-ba7c-6895357bcf84",
+      "type": "MaterialInstance"
+    },
+    {
+      "path": "/Engine/Materials/Widgets/MI_WidgetMaskedTwoSided",
+      "id": "08636098-9b5b-4f3c-8c64-820adb0fbbce",
+      "type": "MaterialInstance"
+    },
+    {
+      "path": "/Engine/Materials/Widgets/MI_WidgetTranslucentTwoSided",
+      "id": "c65fd368-156e-42f0-ab22-1b8d1e105ac6",
+      "type": "MaterialInstance"
+    },
+    {
+      "path": "/Engine/Fonts/Roboto",
+      "id": "029e44bd-e6b6-46b3-9827-6e9eeb8883bd",
+      "type": "Font"
+    },
+    {
+      "path": "/Engine/Fonts/TextLibraryData",
+      "id": "09834faa-c1da-41b6-97e4-bbec1cad300d",
+      "type": "TextLibraryData"
+    }
+  ]
+}

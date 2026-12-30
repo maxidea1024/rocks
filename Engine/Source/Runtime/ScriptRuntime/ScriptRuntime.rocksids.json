@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "type",
+      "name": "rocks::ScriptClock",
+      "id": "700cd655821d4eabae319342bf267852",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

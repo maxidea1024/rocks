@@ -1,0 +1,314 @@
+#include "ShellSelfTestLighting.h"
+
+#include "ShellAssets.h"
+#include "ShellCapture.h"
+#include "ShellExitPrompts.h"
+#include "ShellLevels.h"
+#include "ShellLightBake.h"
+#include "ShellLightingResults.h"
+#include "ShellUnbuiltLighting.h"
+
+#include <AssetDatabase/LogicalPath.h>
+#include <Core/Containers/Array.h>
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
+#include <Platform/Clock.h>
+#include <StaticLightingWorld/LevelLightingRegistry.h>
+#include <UiWindowHost/Window/UiWindowSet.h>
+#include <World/Actor.generated.h>
+#include <World/LightBake/LightBakeImportanceVolume.generated.h>
+#include <World/LightBake/LightBakeImportanceVolume.h>
+#include <World/Lights/PointLight.generated.h>
+#include <World/Lights/PointLight.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.h>
+#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
+#include <WorldIntegration/Components/StaticMeshComponent.h>
+
+namespace rocks::editor {
+
+namespace ShellSelfTestLighting_cpp {
+
+namespace {
+
+constexpr StringView BakeLevelPath = "/Game/SelfTest/LightingBuild";
+constexpr StringView OtherLevelPath = "/Game/SelfTest/LightingBuildOther";
+// 라이트맵 UV가 겹치지 않는 도형이다.
+constexpr StringView FloorPath = "/Engine/BasicShapes/Plane";
+constexpr Vec3d LightLocation{0.0, 0.0, 200.0};
+// 바닥과 광원을 덮는 중요도 볼륨의 배율이다(없으면 IGN006 경고가 남는다).
+constexpr Vec3d ImportanceScale{4.0, 4.0, 4.0};
+// 짧게 끝나도록 texel과 표본을 줄인다.
+constexpr int32 FloorLightmapResolution = 8;
+constexpr int32 GiSamples = 1;
+// 다시 굽기 전에 바꾸는 광원의 세기다(놓을 때는 기본값이다).
+constexpr float RebakeIntensity = 1234.0f;
+constexpr StringView LightIntensityField = "intensity";
+// 바닥과 광원이다.
+constexpr usize UnbuiltObjects = 2;
+// 다시 구워야 한다는 viewport 안내 캡처다.
+constexpr StringView UnbuiltCaptureFileName = "LightingUnbuilt.ppm";
+// 끝나지 않을 때의 실패 판정만이다. 판정은 상태로 한다.
+constexpr double WaitSeconds = 120.0;
+
+// done이 참이 될 때까지 셸 프레임을 돌린다.
+template <class Fn>
+bool StepUntil(ui::UiWindowSet& windows, Fn&& done) noexcept {
+    const uint64 frequency = platform::MonotonicTickFrequency();
+    const uint64 start = platform::MonotonicTicks();
+    while (!done()) {
+        const double elapsed = static_cast<double>(platform::MonotonicTicks() - start) /
+                               static_cast<double>(frequency);
+        if (elapsed > WaitSeconds || !windows.Step()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool HasEntry(MenuRegistry& menus, Allocator& allocator, StringView menu,
+              StringView entry) noexcept {
+    Array<MenuOutlineItem> outline(allocator);
+    if (!menus.Outline(menu, outline)) {
+        return false;
+    }
+
+    for (const MenuOutlineItem& item : outline) {
+        if (item.kind == MenuOutlineKind::Entry && item.name == entry) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool PlaceScene(Allocator& allocator, World& world, AssetId floorMesh) noexcept {
+    const auto edited = world.WithWorldSettings<WorldSettings>(
+        [](WorldSettings& settings) noexcept { settings.lightBakeSettings.giSamples = GiSamples; });
+    // 레벨을 주지 않으면 저장하지 않는 persistent level에 놓인다.
+    const ObjectHandle level = world.MainLevel();
+    auto floor = world.SpawnActor<StaticMeshActor>(SpawnParams::At(Transform(), level));
+    auto light = world.SpawnActor<PointLight>(
+        SpawnParams::At(Transform(Quatd(), LightLocation, Vec3d::One()), level));
+    auto importance = world.SpawnActor<LightBakeImportanceVolume>(
+        SpawnParams::At(Transform(Quatd(), Vec3d(), ImportanceScale), level));
+    if (!edited || !floor || !light || !importance) {
+        return false;
+    }
+
+    ObjectHandle meshPart{};
+    ObjectHandle lightPart{};
+    (void)world.With<Actor>(floor.Value(),
+                            [&](Actor& actor) noexcept { meshPart = actor.RootComponent(); });
+    (void)world.With<Actor>(light.Value(),
+                            [&](Actor& actor) noexcept { lightPart = actor.RootComponent(); });
+    auto meshed =
+        world.With<StaticMeshComponent>(meshPart, [&](StaticMeshComponent& component) noexcept {
+            SoftObjectRef<StaticMesh> mesh(allocator);
+            return mesh.TryAssign(floorMesh, "").IsOk() && component.SetStaticMesh(mesh).IsOk() &&
+                   component.SetOverriddenLightMapRes(FloorLightmapResolution).IsOk();
+        });
+    auto fixed = world.With<SceneComponent>(lightPart, [](SceneComponent& component) noexcept {
+        component.SetMobility(ComponentMobility::Static);
+    });
+    return meshed && meshed.Value() && fixed && world.Settle();
+}
+
+// 놓은 점광원의 세기를 편집 명령으로 바꾼다. 바닥과 광원이 모두 다시 구워야 하는 것이 된다. 다시
+// 구울 수는 문서의 판이 바뀔 때 다시 세므로(Docs/Design/Ignis 14.16.7절) World의 값을 바로 바꾸면
+// 표시가 따라오지 않는다.
+bool ChangeLight(Allocator& allocator, EditorLevelSession& session) noexcept {
+    World* world = session.GetWorld();
+    const WorldDocument* document = session.Document();
+    if (world == nullptr || document == nullptr) {
+        return false;
+    }
+
+    ObjectHandle light{};
+    world->ForEachActor([&](ObjectHandle actor) noexcept {
+        if (world->Resolve<PointLight>(actor)) {
+            (void)world->With<Actor>(actor,
+                                     [&](Actor& value) noexcept { light = value.RootComponent(); });
+        }
+    });
+
+    PropertyPathBuffer path;
+    if (light.IsNull() ||
+        !ParsePropertyPath(world->Objects(), world->Access(), light, LightIntensityField, path)) {
+        return false;
+    }
+
+    FieldValue value(allocator);
+    value.kind = ValueKind::Float32;
+    value.float32 = RebakeIntensity;
+    const ObjectHandle targets[] = {light};
+    return session.Commands()
+               .SetProperty({.document = document->Id(), .expectedRevision = document->Revision()},
+                            targets, path.View(), value)
+               .IsSuccess() &&
+           world->Settle();
+}
+
+// 마지막 편집을 되돌리거나 다시 한다.
+bool StepHistory(EditorLevelSession& session, bool isUndo) noexcept {
+    const WorldDocument* document = session.Document();
+    if (document == nullptr) {
+        return false;
+    }
+
+    const CommandHeader header{.document = document->Id(),
+                               .expectedRevision = document->Revision()};
+    EditCommands& commands = session.Commands();
+    return (isUndo ? commands.Undo(header) : commands.Redo(header)).IsSuccess();
+}
+
+// 화면이 쓰는 구운 조명이다: 올린 자료의 게시와, 기다리는 자료가 없는지다.
+struct ShownLighting {
+    Guid publishId;
+    AssetId data;
+    bool isSettled = false;
+};
+
+ShownLighting ShownLightingOf(World* world) noexcept {
+    ShownLighting shown;
+    auto* registry = world != nullptr ? world->GetSubsystem<LevelLightingRegistry>() : nullptr;
+    if (registry == nullptr) {
+        return shown;
+    }
+
+    const LevelLightingRegistryStats stats = registry->Stats();
+    const auto data = world->GetLevelLightingData(world->MainLevel());
+    shown.publishId = registry->RegisteredPublishId(world->MainLevel());
+    shown.data = data ? data.Value() : AssetId{};
+    shown.isSettled = stats.registered == 1 && stats.pending == 0 && stats.outdated == 0;
+    return shown;
+}
+
+} // namespace
+
+} // namespace ShellSelfTestLighting_cpp
+
+bool RunLightingSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                         ShellLevels& levels, ShellExitPrompts& exits,
+                         const ShellLightingParts& lighting) noexcept {
+    using namespace ShellSelfTestLighting_cpp;
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView what) noexcept {
+        if (!condition) {
+            Log::Error(LogEditorFramework, "Shell lighting check failed: {Check}", what);
+            passed = false;
+        }
+
+        return condition;
+    };
+
+    ShellLightBake& bake = *lighting.bake;
+    MenuRegistry& menus = *lighting.menus;
+    expect(HasEntry(menus, allocator, ShellBuildMenuName, ShellBuildLightingEntry) &&
+               HasEntry(menus, allocator, ShellBuildMenuName, ShellLightingQualityEntry) &&
+               HasEntry(menus, allocator, ShellBuildMenuName, ShellCancelLightingEntry),
+           "the Build menu has the lighting entries");
+    expect(bake.OffReason() == LightBakeOffReason::NoLevel,
+           "Build Lighting is disabled without a level");
+
+    EditorLevelSession& session = levels.Session();
+    auto path = ParseLogicalPath(allocator, FloorPath);
+    auto floor = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    // 레벨을 만들면 색인이 바뀌어 찾은 항목이 사라진다.
+    const AssetId floorMesh = floor ? floor.Value()->id : AssetId{};
+    AssetOperationReport report(allocator);
+    AssetOperationReport other(allocator);
+    if (!expect(!floorMesh.IsNull() && assets.Session().CreateLevel(OtherLevelPath, other).IsOk() &&
+                    assets.Session().CreateLevel(BakeLevelPath, report).IsOk() &&
+                    session.Open(report.id).IsOk() &&
+                    PlaceScene(allocator, *session.GetWorld(), floorMesh),
+                "the lighting self-test level is made and opened")) {
+        return false;
+    }
+
+    // 도형을 읽고 다 셀 때까지 돈다.
+    expect(StepUntil(windows,
+                     [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == UnbuiltObjects; }),
+           "the floor and the light need lighting to be rebuilt");
+    {
+        ui::UiWindow* primary = windows.Primary();
+        ShellImage image(allocator);
+        expect(primary != nullptr && CaptureShellWindow(windows, *primary, image) &&
+                   WriteShellCapture(allocator, image, UnbuiltCaptureFileName),
+               "the lighting needs to be rebuilt notice is captured");
+    }
+
+    if (expect(bake.OffReason() == LightBakeOffReason::None,
+               "Build Lighting is enabled with an open level")) {
+        bake.Build();
+    }
+
+    if (expect(bake.IsBuilding(), "the lighting build starts")) {
+        auto opened = levels.OpenLevel(other.id);
+        expect(!opened && opened.Error() == ErrorCode::Busy && session.LevelId() == report.id,
+               "another level cannot be opened while lighting is being built");
+        expect(!exits.RequestExit(), "the editor does not close while lighting is being built");
+        expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),
+               "the lighting build ends");
+    }
+
+    expect(lighting.results->ProblemCount() == 0, "the lighting build has no problems");
+    for (usize index = 0; index < lighting.results->Count(); ++index) {
+        const MessageLogMessageView message = lighting.results->At(index);
+        Log::Info(LogEditorFramework, "Lighting result: {Code} {Location}: {Text}", message.code,
+                  message.location.path, message.text);
+    }
+
+    expect(StepUntil(windows, [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == 0; }),
+           "nothing needs lighting to be rebuilt after the build");
+    World* world = session.GetWorld();
+    const ShownLighting first = ShownLightingOf(world);
+    expect(!first.data.IsNull() && first.isSettled && !(first.publishId == Guid{}),
+           "the level has its built lighting");
+
+    // 다시 구우면 같은 id의 새 판이 올라온다(Docs/Design/Ignis 14.16.3절). 렌더 캐시와 등록부가 옛
+    // 판을 쥔 채다.
+    const auto showsUnbuilt = [&](usize count) noexcept {
+        return StepUntil(windows,
+                         [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == count; });
+    };
+    if (expect(ChangeLight(allocator, session) && showsUnbuilt(UnbuiltObjects),
+               "changing the light needs lighting to be rebuilt")) {
+        expect(StepHistory(session, true) && showsUnbuilt(0),
+               "undoing the change of the light needs no lighting to be rebuilt");
+        expect(StepHistory(session, false) && showsUnbuilt(UnbuiltObjects),
+               "redoing the change of the light needs lighting to be rebuilt");
+        bake.Build();
+        expect(bake.IsBuilding(), "the second lighting build starts");
+        expect(StepUntil(windows, [&]() noexcept { return !bake.IsBuilding(); }),
+               "the second lighting build ends");
+        expect(StepUntil(windows, [&]() noexcept { return lighting.unbuilt->UnbuiltCount() == 0; }),
+               "nothing needs lighting to be rebuilt after the second build");
+        const ShownLighting second = ShownLightingOf(world);
+        expect(second.data == first.data && second.isSettled &&
+                   !(second.publishId == first.publishId),
+               "the second build replaces the lighting that is shown");
+    }
+
+    expect(session.Close(true).IsOk(), "the lighting self-test level closes");
+    (void)DrawShellFrames(windows);
+    return passed;
+}
+
+} // namespace rocks::editor

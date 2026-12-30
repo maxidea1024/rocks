@@ -1,0 +1,4 @@
+# Constants in attribute arguments that are not judged, after the first wrong argument (S0623) or on an override (S0621), still
+# use their import (no S0714).
+error S0623 Game/Content/Main.spark 5:10
+error S0621 Game/Content/Main.spark 12:5

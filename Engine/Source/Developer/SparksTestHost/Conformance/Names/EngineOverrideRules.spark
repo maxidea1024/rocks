@@ -1,0 +1,101 @@
+// 엔진 재정의 규칙(ScriptRuntime 41장 33.8.4·33.8.5·33.8.5a): abstract 엔진 함수 구현 강제(S0328),
+// 엔진 사슬이 C++로 이미 구현한 interface(S0329), C++ 함수로 interface 메서드 구현 금지(S0324).
+class Full : Dial {
+    override fn Reading(): float32 { return 0.0; }
+    override fn Zero() { }
+}
+
+class MissingOne : Gauge {
+}
+
+class MissingTwo : Dial {
+}
+
+class Fielded : Gauge {
+    var Reading: float32 = 1.0;
+}
+
+class Unmarked : Gauge {
+    fn Reading(): float32 { return 0.0; }
+}
+
+open class Gap : Gauge {
+}
+
+class UnderGap : Gap {
+}
+
+open class Done : Gauge {
+    override fn Reading(): float32 { return 0.0; }
+}
+
+class UnderDone : Done {
+}
+
+class Twice : Gauge, Interactable {
+    override fn Reading(): float32 { return 0.0; }
+}
+
+class Again : Dial, Pressable {
+    override fn Reading(): float32 { return 0.0; }
+    override fn Zero() { }
+}
+
+class Elder : Dial, Interactable {
+    override fn Reading(): float32 { return 0.0; }
+    override fn Zero() { }
+}
+
+class Pane : Gauge, Pressable {
+    override fn Reading(): float32 { return 0.0; }
+    fn Press() { }
+}
+
+interface Waver {
+    fn Tare(offset: float32);
+}
+
+class Waving : Gauge, Waver {
+    override fn Reading(): float32 { return 0.0; }
+}
+
+class Waved : Gauge, Waver {
+    override fn Reading(): float32 { return 0.0; }
+    override fn Tare(offset: float32) { }
+}
+
+interface Walking {
+    fn AddMovement(velocity: vec3);
+}
+
+class Walker : Pawn, Walking {
+}
+
+class Taring : Gauge, Tarable {
+    override fn Reading(): float32 { return 0.0; }
+}
+
+class Tared : Gauge, Tarable {
+    override fn Reading(): float32 { return 0.0; }
+    override fn Tare(offset: float32) { }
+}
+
+class BothFaces : ScriptableComponent, Pressable, Squeezable {
+    fn Press() { }
+    fn Squeeze() { }
+}
+
+open class Lister : ScriptableComponent, Pressable {
+    fn Interact(by: Actor) { }
+    fn Press() { }
+}
+
+class Relister : Lister, Pressable {
+}
+
+open class Claimed : Gauge, Interactable {
+    override fn Reading(): float32 { return 0.0; }
+}
+
+class UnderClaimed : Claimed {
+}

@@ -1,0 +1,47 @@
+# Fields of a Sparks class in another module (ScriptRuntime 34장 32.92절 EI6e4): LinkImports binds
+# them to the owner module's class field. Door writes the Level it inherits from Fixture (Base) and
+# reads Level of another object; Base reads Seen of a Door (a cycle); Changed handlers run both ways
+# (a Main handler on a Base field, a Base handler on a Main field, a Main handler whose source is a
+# Base field); a held field of Base written from Main releases the old value.
+new #1 Door -> ok (6 steps)
+new #2 Door -> ok (6 steps)
+hook #1 Enable -> ok (0 steps)
+hook #2 Enable -> ok (0 steps)
+Door.Watch(#1, #2) -> void (3 steps)
+  log info "peer level 1"
+  deliver #1 Door.on Peer.Level.Changed -> ok (21 steps)
+Fixture.Pair(#2, #1) -> void (3 steps)
+  log info "partner seen 0"
+  log info "partner level"
+  deliver #2 Fixture.on Partner.Seen.Changed -> ok (21 steps)
+  deliver #2 Door.on Partner.Level.Changed -> ok (4 steps)
+Fixture.Pair(#1, #1) -> void (3 steps)
+  log info "partner seen 0"
+  log info "partner level"
+  deliver #1 Fixture.on Partner.Seen.Changed -> ok (21 steps)
+  deliver #1 Door.on Partner.Level.Changed -> ok (4 steps)
+Door.Bump(#1) -> void (7 steps)
+  log info "partner level"
+  log info "partner level"
+  log info "partner seen 3"
+  log info "partner seen 3"
+  deliver #2 Door.on Partner.Level.Changed -> ok (4 steps)
+  deliver #1 Door.on Partner.Level.Changed -> ok (4 steps)
+  deliver #2 Fixture.on Partner.Seen.Changed -> ok (21 steps)
+  deliver #1 Fixture.on Partner.Seen.Changed -> ok (21 steps)
+Fixture.Raise(#2) -> void (5 steps)
+  log info "peer level 2"
+  deliver #1 Door.on Peer.Level.Changed -> ok (21 steps)
+Door.LevelOf(#1, #2) -> 2 (2 steps)
+Fixture.PartnerSeen(#2) -> 3 (14 steps)
+Door.StartHum(#1) -> void (9 steps)
+  host AudioSystem.StartLoop(#4, none) -> #5
+Door.StartHum(#1) -> void (9 steps)
+  host AudioSystem.StartLoop(#4, none) -> #6
+  host release #5
+fields #1 -> Door(Cue: none, Level: 3, Hum: #6, Partner: #1, Peer: #2, Seen: 3)
+fields #2 -> Door(Cue: none, Level: 2, Hum: none, Partner: #1, Peer: none, Seen: 0)
+detach #1 -> ok
+  host release #6
+detach #2 -> ok
+close -> ok (ledger 0 buffers)

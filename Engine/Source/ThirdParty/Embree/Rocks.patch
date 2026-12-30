@@ -1,0 +1,818 @@
+diff --git a/common/math/bbox.h b/common/math/bbox.h
+index 217777e..968d43a 100644
+--- a/common/math/bbox.h
++++ b/common/math/bbox.h
+@@ -25,6 +25,7 @@ namespace embree
+     ////////////////////////////////////////////////////////////////////////////////
+ 
+     __forceinline BBox           ( )                   { }
++    BBox                         ( const BBox& ) = default;
+     template<typename T1>
+     __forceinline BBox           ( const BBox<T1>& other ) : lower(other.lower), upper(other.upper) {}
+     __forceinline BBox& operator=( const BBox& other ) { lower = other.lower; upper = other.upper; return *this; }
+diff --git a/common/math/emath.h b/common/math/emath.h
+index 7fb7e8f..a4e3b3a 100644
+--- a/common/math/emath.h
++++ b/common/math/emath.h
+@@ -60,30 +60,8 @@ namespace embree
+ 
+   __forceinline float rcp  ( const float x )
+   {
+-#if defined(EMBREE_ARM64)
+-      // Move scalar to vector register and do rcp.
+-      __m128 a = vdupq_n_f32(x);
+-      float32x4_t reciprocal = vrecpeq_f32(a);
+-      reciprocal = vmulq_f32(vrecpsq_f32(a, reciprocal), reciprocal);
+-      reciprocal = vmulq_f32(vrecpsq_f32(a, reciprocal), reciprocal);
+-      return vgetq_lane_f32(reciprocal, 0);
+-#else
+-
+-    const __m128 a = _mm_set_ss(x);
+-
+-#if defined(__AVX512VL__)
+-    const __m128 r = _mm_rcp14_ss(_mm_set_ss(0.0f),a);
+-#else
+-    const __m128 r = _mm_rcp_ss(a);
+-#endif
+-
+-#if defined(__AVX2__)
+-    return _mm_cvtss_f32(_mm_mul_ss(r,_mm_fnmadd_ss(r, a, _mm_set_ss(2.0f))));
+-#else
+-    return _mm_cvtss_f32(_mm_mul_ss(r,_mm_sub_ss(_mm_set_ss(2.0f), _mm_mul_ss(r, a))));
+-#endif
+-
+-#endif  //defined(EMBREE_ARM64)
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return 1.0f / x;
+   }
+ 
+   __forceinline float signmsk ( const float x ) {
+@@ -121,25 +99,8 @@ namespace embree
+   }
+   __forceinline float rsqrt( const float x )
+   {
+-#if defined(EMBREE_ARM64)
+-      // FP and Neon shares same vector register in arm64
+-      __m128 a = vdupq_n_f32(x);
+-      __m128 value = _mm_rsqrt_ps(a);
+-      value = vmulq_f32(value, vrsqrtsq_f32(vmulq_f32(a, value), value));
+-      value = vmulq_f32(value, vrsqrtsq_f32(vmulq_f32(a, value), value));
+-      return vgetq_lane_f32(value, 0);
+-#else
+-
+-    const __m128 a = _mm_set_ss(x);
+-#if defined(__AVX512VL__)
+-    __m128 r = _mm_rsqrt14_ss(_mm_set_ss(0.0f),a);
+-#else
+-    __m128 r = _mm_rsqrt_ss(a);
+-#endif
+-    const __m128 c = _mm_add_ss(_mm_mul_ss(_mm_set_ss(1.5f), r),
+-                                _mm_mul_ss(_mm_mul_ss(_mm_mul_ss(a, _mm_set_ss(-0.5f)), r), _mm_mul_ss(r, r)));
+-    return _mm_cvtss_f32(c);
+-#endif
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return 1.0f / ::sqrtf(x);
+   }
+ 
+ #if defined(__WIN32__) && defined(_MSC_VER) && (_MSC_VER <= 1700)
+diff --git a/common/math/lbbox.h b/common/math/lbbox.h
+index 7619199..5e2457b 100644
+--- a/common/math/lbbox.h
++++ b/common/math/lbbox.h
+@@ -22,6 +22,7 @@ namespace embree
+   {
+   public:
+     __forceinline LBBox () {}
++    LBBox ( const LBBox& ) = default;
+ 
+     template<typename T1>
+     __forceinline LBBox ( const LBBox<T1>& other )
+diff --git a/common/math/range.h b/common/math/range.h
+index f397615..617816a 100644
+--- a/common/math/range.h
++++ b/common/math/range.h
+@@ -12,6 +12,7 @@ namespace embree
+     struct range 
+     {
+       __forceinline range() {}
++      range& operator= (const range&) = default;
+ 
+       __forceinline range(const Ty& begin)
+         : _begin(begin), _end(begin+1) {}
+diff --git a/common/math/vec2fa.h b/common/math/vec2fa.h
+index 3f66b31..cb0e65c 100644
+--- a/common/math/vec2fa.h
++++ b/common/math/vec2fa.h
+@@ -104,28 +104,8 @@ namespace embree
+ 
+   __forceinline Vec2fa rcp  ( const Vec2fa& a )
+   {
+-#if defined(EMBREE_ARM64)
+-        __m128 reciprocal = _mm_rcp_ps(a.m128);
+-        reciprocal = vmulq_f32(vrecpsq_f32(a.m128, reciprocal), reciprocal);
+-        reciprocal = vmulq_f32(vrecpsq_f32(a.m128, reciprocal), reciprocal);
+-        return (const Vec2fa)reciprocal;
+-#else
+-#if defined(__AVX512VL__)
+-    const Vec2fa r = _mm_rcp14_ps(a.m128);
+-#else
+-    const Vec2fa r = _mm_rcp_ps(a.m128);
+-#endif
+-
+-#if defined(__AVX2__)
+-    const Vec2fa h_n = _mm_fnmadd_ps(a, r, vfloat4(1.0));  // First, compute 1 - a * r (which will be very close to 0)
+-    const Vec2fa res = _mm_fmadd_ps(r, h_n, r);            // Then compute r + r * h_n
+-#else
+-    const Vec2fa h_n = _mm_sub_ps(vfloat4(1.0f), _mm_mul_ps(a, r));  // First, compute 1 - a * r (which will be very close to 0)
+-    const Vec2fa res = _mm_add_ps(r,_mm_mul_ps(r, h_n));             // Then compute r + r * h_n  
+-#endif
+-
+-    return res;
+-#endif  //defined(EMBREE_ARM64)
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return _mm_div_ps(_mm_set1_ps(1.0f), a.m128);
+   }
+ 
+   __forceinline Vec2fa sqrt ( const Vec2fa& a ) { return _mm_sqrt_ps(a.m128); }
+@@ -133,21 +113,8 @@ namespace embree
+ 
+   __forceinline Vec2fa rsqrt( const Vec2fa& a )
+   {
+-#if defined(EMBREE_ARM64)
+-        __m128 r = _mm_rsqrt_ps(a.m128);
+-        r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(a.m128, r), r));
+-        r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(a.m128, r), r));
+-        return r;
+-#else
+-
+-#if defined(__AVX512VL__)
+-    __m128 r = _mm_rsqrt14_ps(a.m128);
+-#else
+-    __m128 r = _mm_rsqrt_ps(a.m128);
+-#endif
+-    return _mm_add_ps(_mm_mul_ps(_mm_set1_ps(1.5f),r), _mm_mul_ps(_mm_mul_ps(_mm_mul_ps(a, _mm_set1_ps(-0.5f)), r), _mm_mul_ps(r, r)));
+-
+-#endif
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return _mm_div_ps(_mm_set1_ps(1.0f), _mm_sqrt_ps(a.m128));
+   }
+ 
+   __forceinline Vec2fa zero_fix(const Vec2fa& a) {
+diff --git a/common/math/vec3fa.h b/common/math/vec3fa.h
+index 5fd1778..ef7defe 100644
+--- a/common/math/vec3fa.h
++++ b/common/math/vec3fa.h
+@@ -127,26 +127,8 @@ namespace embree
+ 
+   __forceinline Vec3fa rcp  ( const Vec3fa& a )
+   {
+-#if defined(EMBREE_ARM64)
+-  return vdivq_f32(vdupq_n_f32(1.0f),a.m128);
+-#else
+-
+-#if defined(__AVX512VL__)
+-    const Vec3fa r = _mm_rcp14_ps(a.m128);
+-#else
+-    const Vec3fa r = _mm_rcp_ps(a.m128);
+-#endif
+-
+-#if defined(__AVX2__)
+-    const Vec3fa h_n = _mm_fnmadd_ps(a.m128, r.m128, vfloat4(1.0));  // First, compute 1 - a * r (which will be very close to 0)
+-    const Vec3fa res = _mm_fmadd_ps(r.m128, h_n.m128, r.m128);       // Then compute r + r * h_n
+-#else
+-    const Vec3fa h_n = _mm_sub_ps(vfloat4(1.0f), _mm_mul_ps(a.m128, r.m128));  // First, compute 1 - a * r (which will be very close to 0)
+-    const Vec3fa res = _mm_add_ps(r.m128,_mm_mul_ps(r.m128, h_n.m128));        // Then compute r + r * h_n  
+-#endif
+-
+-    return res;
+-#endif  //defined(EMBREE_ARM64)
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return _mm_div_ps(_mm_set1_ps(1.0f), a.m128);
+   }
+ 
+   __forceinline Vec3fa sqrt ( const Vec3fa& a ) { return _mm_sqrt_ps(a.m128); }
+@@ -154,20 +136,8 @@ namespace embree
+ 
+   __forceinline Vec3fa rsqrt( const Vec3fa& a )
+   {
+-#if defined(EMBREE_ARM64)
+-        __m128 r = _mm_rsqrt_ps(a.m128);
+-        r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(a.m128, r), r));
+-        r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(a.m128, r), r));
+-        return r;
+-#else
+-
+-#if defined(__AVX512VL__)
+-    __m128 r = _mm_rsqrt14_ps(a.m128);
+-#else
+-    __m128 r = _mm_rsqrt_ps(a.m128);
+-#endif
+-    return _mm_add_ps(_mm_mul_ps(_mm_set1_ps(1.5f),r), _mm_mul_ps(_mm_mul_ps(_mm_mul_ps(a.m128, _mm_set1_ps(-0.5f)), r), _mm_mul_ps(r, r)));
+-#endif
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return _mm_div_ps(_mm_set1_ps(1.0f), _mm_sqrt_ps(a.m128));
+   }
+ 
+   __forceinline Vec3fa zero_fix(const Vec3fa& a) {
+@@ -549,20 +519,8 @@ namespace embree
+ 
+   __forceinline Vec3fx rcp  ( const Vec3fx& a )
+   {
+-#if defined(__AVX512VL__)
+-    const Vec3fx r = _mm_rcp14_ps(a.m128);
+-#else
+-    const Vec3fx r = _mm_rcp_ps(a.m128);
+-#endif
+-
+-#if defined(__AVX2__)
+-    const Vec3fx res = _mm_mul_ps(r.m128,_mm_fnmadd_ps(r.m128, a.m128, vfloat4(2.0f)));
+-#else
+-    const Vec3fx res = _mm_mul_ps(r.m128,_mm_sub_ps(vfloat4(2.0f), _mm_mul_ps(r.m128, a.m128)));
+-    //return _mm_sub_ps(_mm_add_ps(r, r), _mm_mul_ps(_mm_mul_ps(r, r), a));
+-#endif
+-
+-    return res;
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return _mm_div_ps(_mm_set1_ps(1.0f), a.m128);
+   }
+ 
+   __forceinline Vec3fx sqrt ( const Vec3fx& a ) { return _mm_sqrt_ps(a.m128); }
+@@ -570,12 +528,8 @@ namespace embree
+ 
+   __forceinline Vec3fx rsqrt( const Vec3fx& a )
+   {
+-#if defined(__AVX512VL__)
+-    __m128 r = _mm_rsqrt14_ps(a.m128);
+-#else
+-    __m128 r = _mm_rsqrt_ps(a.m128);
+-#endif
+-    return _mm_add_ps(_mm_mul_ps(_mm_set1_ps(1.5f),r), _mm_mul_ps(_mm_mul_ps(_mm_mul_ps(a.m128, _mm_set1_ps(-0.5f)), r), _mm_mul_ps(r, r)));
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return _mm_div_ps(_mm_set1_ps(1.0f), _mm_sqrt_ps(a.m128));
+   }
+ 
+   __forceinline Vec3fx zero_fix(const Vec3fx& a) {
+diff --git a/common/simd/vboolf4_sse2.h b/common/simd/vboolf4_sse2.h
+index 8c16d73..5d942a3 100644
+--- a/common/simd/vboolf4_sse2.h
++++ b/common/simd/vboolf4_sse2.h
+@@ -50,8 +50,8 @@ namespace embree
+ #if defined(_MSC_VER) && defined(_M_ARM64)
+     __forceinline operator const __m128&() const { return v.data; }
+     #if !defined(__EMSCRIPTEN__)
+-    __forceinline const __m128i m128i() const { return _mm_castps_si128(v.data); }
+-    __forceinline const __m128d m128d() const { return _mm_castps_pd(v.data); }
++    __forceinline __m128i m128i() const { return _mm_castps_si128(v.data); }
++    __forceinline __m128d m128d() const { return _mm_castps_pd(v.data); }
+     #endif
+ #else
+     __forceinline operator const __m128&() const { return v; }
+@@ -60,8 +60,8 @@ namespace embree
+     __forceinline operator const __m128d() const { return _mm_castps_pd(v); }
+     #endif
+     /* kept for source compatibility with code that calls .m128i()/.m128d() explicitly */
+-    __forceinline const __m128i m128i() const { return _mm_castps_si128(v); }
+-    __forceinline const __m128d m128d() const { return _mm_castps_pd(v); }
++    __forceinline __m128i m128i() const { return _mm_castps_si128(v); }
++    __forceinline __m128d m128d() const { return _mm_castps_pd(v); }
+ #endif
+ 
+     __forceinline vboolf(bool a)
+diff --git a/common/simd/vfloat4_sse2.h b/common/simd/vfloat4_sse2.h
+index 593ac1f..448646a 100644
+--- a/common/simd/vfloat4_sse2.h
++++ b/common/simd/vfloat4_sse2.h
+@@ -316,51 +316,16 @@ namespace embree
+ 
+   __forceinline vfloat4 rcp(const vfloat4& a)
+   {
+-#if defined(EMBREE_ARM64)
+-    return vfloat4(vdivq_f32(vdupq_n_f32(1.0f),a.v));
+-#else
+-
+-#if defined(__AVX512VL__)
+-    const vfloat4 r = _mm_rcp14_ps(a);
+-#else
+-    const vfloat4 r = _mm_rcp_ps(a);
+-#endif
+-
+-#if defined(__AVX2__)
+-    return _mm_fmadd_ps(r, _mm_fnmadd_ps(a, r, vfloat4(1.0f)), r);                    // computes r + r * (1 - a * r)
+-#else
+-    return _mm_add_ps(r,_mm_mul_ps(r, _mm_sub_ps(vfloat4(1.0f), _mm_mul_ps(a, r))));  // computes r + r * (1 - a * r)
+-#endif
+-
+-#endif  //defined(EMBREE_ARM64)
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return _mm_div_ps(_mm_set1_ps(1.0f), a);
+   }
+   __forceinline vfloat4 sqr (const vfloat4& a) { return _mm_mul_ps(a,a); }
+   __forceinline vfloat4 sqrt(const vfloat4& a) { return _mm_sqrt_ps(a); }
+ 
+   __forceinline vfloat4 rsqrt(const vfloat4& a)
+   {
+-#if defined(EMBREE_ARM64)
+-    vfloat4 r = _mm_rsqrt_ps(a);
+-    r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(a, r), r));
+-    r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(a, r), r));
+-    r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(a, r), r));
+-    return r;
+-#else
+-
+-#if defined(__AVX512VL__)
+-    vfloat4 r = _mm_rsqrt14_ps(a);
+-#else
+-    vfloat4 r = _mm_rsqrt_ps(a);
+-#endif
+-
+-#if defined(__AVX2__)
+-    r = _mm_fmadd_ps(_mm_set1_ps(1.5f), r, _mm_mul_ps(_mm_mul_ps(_mm_mul_ps(a, _mm_set1_ps(-0.5f)), r), _mm_mul_ps(r, r)));
+-#else
+-    r = _mm_add_ps(_mm_mul_ps(_mm_set1_ps(1.5f), r), _mm_mul_ps(_mm_mul_ps(_mm_mul_ps(a, _mm_set1_ps(-0.5f)), r), _mm_mul_ps(r, r)));
+-#endif
+-
+-#endif
+-    return r;
++    // Rocks: exact division, because the bits of approximate reciprocals differ between CPU vendors.
++    return _mm_div_ps(_mm_set1_ps(1.0f), _mm_sqrt_ps(a));
+   }
+ 
+   __forceinline vboolf4 isnan(const vfloat4& a) {
+diff --git a/common/sys/alloc.cpp b/common/sys/alloc.cpp
+index c92bb99..d3b2f8b 100644
+--- a/common/sys/alloc.cpp
++++ b/common/sys/alloc.cpp
+@@ -123,7 +123,9 @@ namespace embree
+ 
+ #ifdef _WIN32
+ 
++#if !defined(WIN32_LEAN_AND_MEAN)
+ #define WIN32_LEAN_AND_MEAN
++#endif
+ #include <windows.h>
+ #include <malloc.h>
+ 
+diff --git a/common/sys/array.h b/common/sys/array.h
+index e96939b..fabd9d7 100644
+--- a/common/sys/array.h
++++ b/common/sys/array.h
+@@ -133,8 +133,8 @@ namespace embree
+     __forceinline operator       Ty* ()       { return data; }
+     __forceinline operator const Ty* () const { return data; }
+ 
+-    __forceinline       Ty& operator[](const int i)       { assert(i>=0 && i<N); return data[i]; }
+-    __forceinline const Ty& operator[](const int i) const { assert(i>=0 && i<N); return data[i]; }
++    __forceinline       Ty& operator[](const int i)       { assert(i>=0 && size_t(i)<N); return data[i]; }
++    __forceinline const Ty& operator[](const int i) const { assert(i>=0 && size_t(i)<N); return data[i]; }
+ 
+     __forceinline       Ty& operator[](const unsigned i)       { assert(i<N); return data[i]; }
+     __forceinline const Ty& operator[](const unsigned i) const { assert(i<N); return data[i]; }
+@@ -193,7 +193,7 @@ namespace embree
+     __forceinline operator       Ty* ()       { return data; }
+     __forceinline operator const Ty* () const { return data; }
+ 
+-    __forceinline       Ty& operator[](const int i)      { assert(i>=0 && i<max_total_elements); resize(i+1); return data[i]; }
++    __forceinline       Ty& operator[](const int i)      { assert(i>=0 && size_t(i)<max_total_elements); resize(i+1); return data[i]; }
+     __forceinline       Ty& operator[](const unsigned i) { assert(i<max_total_elements); resize(i+1); return data[i]; }
+ 
+ #if defined(__64BIT__) || defined(__EMSCRIPTEN__)
+diff --git a/common/sys/barrier.cpp b/common/sys/barrier.cpp
+index db5b009..1ee55ba 100644
+--- a/common/sys/barrier.cpp
++++ b/common/sys/barrier.cpp
+@@ -8,7 +8,9 @@
+ 
+ #if defined (__WIN32__)
+ 
++#if !defined(WIN32_LEAN_AND_MEAN)
+ #define WIN32_LEAN_AND_MEAN
++#endif
+ #include <windows.h>
+ 
+ namespace embree
+diff --git a/common/sys/condition.cpp b/common/sys/condition.cpp
+index 606a1d0..b6d75e0 100644
+--- a/common/sys/condition.cpp
++++ b/common/sys/condition.cpp
+@@ -5,7 +5,9 @@
+ 
+ #if defined(__WIN32__) && !defined(PTHREADS_WIN32)
+ 
++#if !defined(WIN32_LEAN_AND_MEAN)
+ #define WIN32_LEAN_AND_MEAN
++#endif
+ #include <windows.h>
+ 
+ namespace embree
+diff --git a/common/sys/library.cpp b/common/sys/library.cpp
+index fc983df..786f712 100644
+--- a/common/sys/library.cpp
++++ b/common/sys/library.cpp
+@@ -11,7 +11,9 @@
+ 
+ #if defined(__WIN32__)
+ 
++#if !defined(WIN32_LEAN_AND_MEAN)
+ #define WIN32_LEAN_AND_MEAN
++#endif
+ #include <windows.h>
+ 
+ namespace embree
+diff --git a/common/sys/mutex.cpp b/common/sys/mutex.cpp
+index 8212dea..ca2ffab 100644
+--- a/common/sys/mutex.cpp
++++ b/common/sys/mutex.cpp
+@@ -6,7 +6,9 @@
+ 
+ #if defined(__WIN32__) && !defined(PTHREADS_WIN32)
+ 
++#if !defined(WIN32_LEAN_AND_MEAN)
+ #define WIN32_LEAN_AND_MEAN
++#endif
+ #include <windows.h>
+ 
+ namespace embree
+diff --git a/common/sys/sysinfo.cpp b/common/sys/sysinfo.cpp
+index 0cd65fd..bc31e53 100644
+--- a/common/sys/sysinfo.cpp
++++ b/common/sys/sysinfo.cpp
+@@ -538,7 +538,9 @@ namespace embree
+ 
+ #if defined(__WIN32__)
+ 
++#if !defined(WIN32_LEAN_AND_MEAN)
+ #define WIN32_LEAN_AND_MEAN
++#endif
+ #include <windows.h>
+ #include <psapi.h>
+ 
+diff --git a/common/sys/thread.cpp b/common/sys/thread.cpp
+index 39c5bd4..5bf2b86 100644
+--- a/common/sys/thread.cpp
++++ b/common/sys/thread.cpp
+@@ -25,7 +25,9 @@
+ 
+ #if defined(__WIN32__)
+ 
++#if !defined(WIN32_LEAN_AND_MEAN)
+ #define WIN32_LEAN_AND_MEAN
++#endif
+ #include <windows.h>
+ 
+ namespace embree
+diff --git a/kernels/builders/bvh_builder_msmblur.h b/kernels/builders/bvh_builder_msmblur.h
+index d4e3388..9dfb264 100644
+--- a/kernels/builders/bvh_builder_msmblur.h
++++ b/kernels/builders/bvh_builder_msmblur.h
+@@ -475,7 +475,7 @@ namespace embree
+                   bestChild = i;
+                 }
+               }
+-              if (bestChild == -1) break;
++              if (bestChild == size_t(-1)) break;
+ 
+               /* perform best found split */
+               BuildRecordSplit& brecord = children[bestChild];
+diff --git a/kernels/builders/heuristic_timesplit_array.h b/kernels/builders/heuristic_timesplit_array.h
+index fe97862..11f6857 100644
+--- a/kernels/builders/heuristic_timesplit_array.h
++++ b/kernels/builders/heuristic_timesplit_array.h
+@@ -43,7 +43,7 @@ namespace embree
+           
+           void bin(const PrimRefMB* prims, size_t begin, size_t end, BBox1f time_range, const SetMB& set, const RecalculatePrimRef& recalculatePrimRef)
+           {
+-            for (int b=0; b<BINS-1; b++)
++            for (int b=0; b<int(BINS)-1; b++)
+             {
+               const float t = float(b+1)/float(BINS);
+               const float ct = lerp(time_range.lower,time_range.upper,t);
+@@ -115,7 +115,7 @@ namespace embree
+           {
+             float bestSAH = inf;
+             float bestPos = 0.0f;
+-            for (int b=0; b<BINS-1; b++)
++            for (int b=0; b<int(BINS)-1; b++)
+             {
+               float t = float(b+1)/float(BINS);
+               float ct = lerp(time_range.lower,time_range.upper,t);
+diff --git a/kernels/common/accel.h b/kernels/common/accel.h
+index 0b1c958..a419417 100644
+--- a/kernels/common/accel.h
++++ b/kernels/common/accel.h
+@@ -445,9 +445,9 @@ namespace embree
+ 
+ #define DEFINE_INTERSECTOR1(symbol,intersector)                               \
+   Accel::Intersector1 symbol() {                                              \
+-    return Accel::Intersector1((Accel::IntersectFunc )intersector::intersect, \
+-                               (Accel::OccludedFunc  )intersector::occluded,  \
+-                               (Accel::PointQueryFunc)intersector::pointQuery,\
++    return Accel::Intersector1((Accel::IntersectFunc )(void*)intersector::intersect, \
++                               (Accel::OccludedFunc  )(void*)intersector::occluded,  \
++                               (Accel::PointQueryFunc)(void*)intersector::pointQuery,\
+                                TOSTRING(isa) "::" TOSTRING(symbol));          \
+   }
+   
+diff --git a/kernels/common/buffer.h b/kernels/common/buffer.h
+index 984ed43..562c67e 100644
+--- a/kernels/common/buffer.h
++++ b/kernels/common/buffer.h
+@@ -38,21 +38,19 @@
+     Buffer(Device* device, size_t numBytes_in, void* ptr_in)
+       : device(device), numBytes(numBytes_in)
+     {
+-      device->refInc();
+-
+       ptr = alloc(ptr_in, shared, EmbreeMemoryType::USM_SHARED);
+ #if defined(EMBREE_SYCL_SUPPORT)
+       dshared = true;
+       dptr = ptr;
+       modified = true;
+ #endif
++      // Rocks: take the reference last. alloc may throw, and then the destructor does not run.
++      device->refInc();
+     }
+ 
+     Buffer(Device* device, size_t numBytes_in, void* ptr_in, void* dptr_in)
+       : device(device), numBytes(numBytes_in)
+     {
+-      device->refInc();
+-
+ #if defined(EMBREE_SYCL_SUPPORT)
+       modified = true;
+       if (device->is_gpu() && !device->has_unified_memory())
+@@ -83,6 +81,8 @@
+         dptr = ptr;
+ #endif
+       }
++      // Rocks: take the reference last. alloc may throw, and then the destructor does not run.
++      device->refInc();
+     }
+ 
+     /*! Buffer destruction */
+diff --git a/kernels/common/motion_derivative.cpp b/kernels/common/motion_derivative.cpp
+index b9f9dd0..bf89f86 100644
+--- a/kernels/common/motion_derivative.cpp
++++ b/kernels/common/motion_derivative.cpp
+@@ -197,7 +197,7 @@ namespace embree
+       const size_t numTests = 64;
+ 
+       // test completely random transformations
+-      for (int j = 0; j < numTests; ++j)
++      for (size_t j = 0; j < numTests; ++j)
+       {
+         AffineSpace3fa M0 = random_quaternion_decomposition();
+         AffineSpace3fa M1 = random_quaternion_decomposition();
+@@ -206,7 +206,7 @@ namespace embree
+       }
+ 
+       // test transformations with slightly different rotation angles
+-      for (int j = 0; j < numTests; ++j)
++      for (size_t j = 0; j < numTests; ++j)
+       {
+         Vec3fa axis = random_axis();
+         float angle = 2.f * M_PI * (2.f * rand01() - 1.f);
+diff --git a/kernels/common/scene_instance.cpp b/kernels/common/scene_instance.cpp
+index 7ec470e..5038c5f 100644
+--- a/kernels/common/scene_instance.cpp
++++ b/kernels/common/scene_instance.cpp
+@@ -13,14 +13,15 @@
+     , object(object)
+     , local2world(nullptr)
+   {
++    // Rocks: request all counted memory before anything that the destructor would have to undo. The
++    // monitor may throw, and then the destructor does not run.
++    device->memoryMonitor(numTimeSteps*sizeof(AffineSpace3ff) + sizeof(*this), false);
+     if (object) object->refInc();
+     gsubtype = GTY_SUBTYPE_INSTANCE_LINEAR;
+     world2local0 = one;
+-    device->memoryMonitor(numTimeSteps*sizeof(AffineSpace3ff), false);
+     local2world = (AffineSpace3ff*) device->malloc(numTimeSteps*sizeof(AffineSpace3ff),16,EmbreeMemoryType::MALLOC);
+     for (size_t i = 0; i < numTimeSteps; i++)
+       local2world[i] = one;
+-    device->memoryMonitor(sizeof(*this), false);
+   }
+ 
+   Instance::~Instance()
+diff --git a/kernels/config.h b/kernels/config.h
+new file mode 100644
+index 0000000..657bd95
+--- /dev/null
++++ b/kernels/config.h
+@@ -0,0 +1,90 @@
++// Copyright 2009-2021 Intel Corporation
++// SPDX-License-Identifier: Apache-2.0
++
++#include "../include/embree4/rtcore_config.h"
++
++#define EMBREE_RAY_MASK
++/* #undef EMBREE_STAT_COUNTERS */
++/* #undef EMBREE_BACKFACE_CULLING */
++/* #undef EMBREE_BACKFACE_CULLING_CURVES */
++/* #undef EMBREE_BACKFACE_CULLING_SPHERES */
++#define EMBREE_FILTER_FUNCTION
++/* #undef EMBREE_IGNORE_INVALID_RAYS */
++#define EMBREE_GEOMETRY_TRIANGLE
++/* #undef EMBREE_GEOMETRY_QUAD */
++/* #undef EMBREE_GEOMETRY_CURVE */
++/* #undef EMBREE_GEOMETRY_SUBDIVISION */
++/* #undef EMBREE_GEOMETRY_USER */
++#define EMBREE_GEOMETRY_INSTANCE
++// EMBREE_GEOMETRY_INSTANCE_ARRAY is defined in rtcore_config.h
++/* #undef EMBREE_GEOMETRY_GRID */
++/* #undef EMBREE_GEOMETRY_POINT */
++/* #undef EMBREE_RAY_PACKETS */
++/* #undef EMBREE_COMPACT_POLYS */
++
++#define EMBREE_CURVE_SELF_INTERSECTION_AVOIDANCE_FACTOR 2.0
++/* #undef EMBREE_DISC_POINT_SELF_INTERSECTION_AVOIDANCE */
++
++#if defined(EMBREE_GEOMETRY_TRIANGLE)
++  #define IF_ENABLED_TRIS(x) x
++#else
++  #define IF_ENABLED_TRIS(x)
++#endif
++
++#if defined(EMBREE_GEOMETRY_QUAD)
++  #define IF_ENABLED_QUADS(x) x
++#else
++  #define IF_ENABLED_QUADS(x)
++#endif
++
++#if defined(EMBREE_GEOMETRY_CURVE) || defined(EMBREE_GEOMETRY_POINT)
++  #define IF_ENABLED_CURVES_OR_POINTS(x) x
++#else
++  #define IF_ENABLED_CURVES_OR_POINTS(x)
++#endif
++
++#if defined(EMBREE_GEOMETRY_CURVE)
++  #define IF_ENABLED_CURVES(x) x
++#else
++  #define IF_ENABLED_CURVES(x)
++#endif
++
++#if defined(EMBREE_GEOMETRY_POINT)
++  #define IF_ENABLED_POINTS(x) x
++#else
++  #define IF_ENABLED_POINTS(x)
++#endif
++
++#if defined(EMBREE_GEOMETRY_SUBDIVISION)
++  #define IF_ENABLED_SUBDIV(x) x
++#else
++  #define IF_ENABLED_SUBDIV(x)
++#endif
++
++#if defined(EMBREE_GEOMETRY_USER)
++  #define IF_ENABLED_USER(x) x
++#else
++  #define IF_ENABLED_USER(x)
++#endif
++
++#if defined(EMBREE_GEOMETRY_INSTANCE)
++  #define IF_ENABLED_INSTANCE(x) x
++#else
++  #define IF_ENABLED_INSTANCE(x)
++#endif
++
++#if defined(EMBREE_GEOMETRY_INSTANCE_ARRAY)
++  #define IF_ENABLED_INSTANCE_ARRAY(x) x
++#else
++  #define IF_ENABLED_INSTANCE_ARRAY(x)
++#endif
++
++#if defined(EMBREE_GEOMETRY_GRID)
++  #define IF_ENABLED_GRIDS(x) x
++#else
++  #define IF_ENABLED_GRIDS(x)
++#endif
++
++
++
++
+diff --git a/kernels/geometry/instance_array.h b/kernels/geometry/instance_array.h
+index fdbe79b..aecb920 100644
+--- a/kernels/geometry/instance_array.h
++++ b/kernels/geometry/instance_array.h
+@@ -39,7 +39,7 @@ namespace embree
+     {}
+ 
+     __forceinline bool valid() const { 
+-      return primID_ != -1;
++      return primID_ != unsigned(-1);
+     }
+ 
+     void fill(const PrimRef* prims, size_t& i, size_t end, Scene* scene)
+diff --git a/kernels/geometry/quadi.h b/kernels/geometry/quadi.h
+index 70a7bdf..248e37d 100644
+--- a/kernels/geometry/quadi.h
++++ b/kernels/geometry/quadi.h
+@@ -63,7 +63,7 @@ namespace embree
+     /* Returns the geometry IDs */
+     __forceinline       vuint<M>& geomID()       { return geomIDs; }
+     __forceinline const vuint<M>& geomID() const { return geomIDs; }
+-    __forceinline unsigned int geomID(const size_t i) const { assert(i<M); assert(geomIDs[i] != -1); return geomIDs[i]; }
++    __forceinline unsigned int geomID(const size_t i) const { assert(i<M); assert(geomIDs[i] != unsigned(-1)); return geomIDs[i]; }
+ 
+     /* Returns the primitive IDs */
+     __forceinline       vuint<M>& primID()       { return primIDs; }
+diff --git a/kernels/geometry/triangle.h b/kernels/geometry/triangle.h
+index a40debd..20eeb26 100644
+--- a/kernels/geometry/triangle.h
++++ b/kernels/geometry/triangle.h
+@@ -44,7 +44,7 @@ namespace embree
+     __forceinline vbool<M> valid() const { return geomIDs != vuint<M>(-1); }
+ 
+     /* Returns true if the specified triangle is valid */
+-    __forceinline bool valid(const size_t i) const { assert(i<M); return geomIDs[i] != -1; }
++    __forceinline bool valid(const size_t i) const { assert(i<M); return geomIDs[i] != unsigned(-1); }
+     
+     /* Returns the number of stored triangles */
+     __forceinline size_t size() const { return bsf(~movemask(valid()));  }
+@@ -128,7 +128,7 @@ namespace embree
+ 
+ 	  for (size_t i=0; i<M; i++)
+       {
+-        if (unlikely(geomID(i) == -1)) break;
++        if (unlikely(geomID(i) == unsigned(-1))) break;
+         const unsigned geomId = geomID(i);
+         const unsigned primId = primID(i);
+         const TriangleMesh::Triangle& tri = mesh->triangle(primId);
+diff --git a/kernels/geometry/trianglei.h b/kernels/geometry/trianglei.h
+index 6aad48a..af0187c 100644
+--- a/kernels/geometry/trianglei.h
++++ b/kernels/geometry/trianglei.h
+@@ -54,7 +54,7 @@ namespace embree
+     __forceinline vbool<M> valid() const { return primIDs != vuint<M>(-1); }
+ 
+     /* Returns if the specified triangle is valid */
+-    __forceinline bool valid(const size_t i) const { assert(i<M); return primIDs[i] != -1; }
++    __forceinline bool valid(const size_t i) const { assert(i<M); return primIDs[i] != unsigned(-1); }
+ 
+     /* Returns the number of stored triangles */
+     __forceinline size_t size() const { return bsf(~movemask(valid())); }
+@@ -172,7 +172,7 @@ namespace embree
+       BBox3fa bounds = empty;
+       for (size_t i=0; i<M; i++)
+       {
+-        if (primID(i) == -1) break;
++        if (primID(i) == unsigned(-1)) break;
+         const unsigned int primId = primID(i);
+         const TriangleMesh::Triangle& tri = mesh->triangle(primId);
+         const Vec3fa p0 = mesh->vertex(tri.v[0]);
+diff --git a/kernels/geometry/trianglev.h b/kernels/geometry/trianglev.h
+index cd94756..9020915 100644
+--- a/kernels/geometry/trianglev.h
++++ b/kernels/geometry/trianglev.h
+@@ -42,7 +42,7 @@ namespace embree
+     __forceinline vbool<M> valid() const { return geomIDs != vuint<M>(-1); }
+ 
+     /* Returns true if the specified triangle is valid */
+-    __forceinline bool valid(const size_t i) const { assert(i<M); return geomIDs[i] != -1; }
++    __forceinline bool valid(const size_t i) const { assert(i<M); return geomIDs[i] != unsigned(-1); }
+ 
+     /* Returns the number of stored triangles */
+     __forceinline size_t size() const { return bsf(~movemask(valid())); }
+@@ -123,7 +123,7 @@ namespace embree
+       
+       for (size_t i=0; i<M; i++)
+       {
+-        if (primID(i) == -1) break;
++        if (primID(i) == unsigned(-1)) break;
+         const unsigned geomId = geomID(i);
+         const unsigned primId = primID(i);
+         const TriangleMesh::Triangle& tri = mesh->triangle(primId);
+diff --git a/kernels/geometry/trianglev_mb.h b/kernels/geometry/trianglev_mb.h
+index c15313f..a7cf780 100644
+--- a/kernels/geometry/trianglev_mb.h
++++ b/kernels/geometry/trianglev_mb.h
+@@ -49,7 +49,7 @@ namespace embree
+     __forceinline vbool<M> valid() const { return geomIDs != vuint<M>(-1); }
+ 
+     /* Returns if the specified triangle is valid */
+-    __forceinline bool valid(const size_t i) const { assert(i<M); return geomIDs[i] != -1; }
++    __forceinline bool valid(const size_t i) const { assert(i<M); return geomIDs[i] != unsigned(-1); }
+ 
+     /* Returns the number of stored triangles */
+     __forceinline size_t size() const { return bsf(~movemask(valid())); }
+diff --git a/kernels/hash.h b/kernels/hash.h
+new file mode 100644
+index 0000000..a139e2f
+--- /dev/null
++++ b/kernels/hash.h
+@@ -0,0 +1,4 @@
++// Copyright 2009-2021 Intel Corporation
++// SPDX-License-Identifier: Apache-2.0
++
++#define RTC_HASH "4.5.0"
+diff --git a/kernels/subdiv/bezier_curve.h b/kernels/subdiv/bezier_curve.h
+index 5e3b5c8..842bb9d 100644
+--- a/kernels/subdiv/bezier_curve.h
++++ b/kernels/subdiv/bezier_curve.h
+@@ -150,6 +150,7 @@ namespace embree
+       Vertex v0,v1,v2,v3;
+       
+       __forceinline CubicBezierCurve() {}
++      CubicBezierCurve (const CubicBezierCurve&) = default;
+ 
+       template<typename T1>
+       __forceinline CubicBezierCurve (const CubicBezierCurve<T1>& other)
