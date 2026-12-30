@@ -191,6 +191,7 @@ public:
 
 private:
     friend class NetServerReplication;
+    friend struct NetStateWriter;
 
     struct Call;
     struct Entry;
@@ -211,6 +212,12 @@ private:
         Stream* stream = nullptr;
         uint32 entry = 0;
         bool reliable = false;
+    };
+
+    // 실은 것을 세는 곳이다. 함께 도는 작업마다 자기 것을 준다.
+    struct SentCounts {
+        NetRpcSentCounts* rpcs = nullptr;
+        NetStatBlock* stats = nullptr;
     };
 
     // 레코드 하나에 실은 결과다.
@@ -242,32 +249,29 @@ private:
     void WriteSealed(uint32 connection, uint32 index, uint8 stream,
                      NetBitWriter& writer) const noexcept;
     // 묶음을 실은 파괴가 패킷에 남았다. 실은 것이 있으면 참이다.
-    bool CommitSealed(uint32 connection, uint32 index) noexcept;
+    bool CommitSealed(uint32 connection, uint32 index, const SentCounts& counts) const noexcept;
     // 묶음을 실은 파괴가 도착했다.
     void ConfirmSealed(uint32 connection, uint32 index) noexcept;
     // 흐름에 남은 것이 있는지다. 가는 중인 것과 빈 순번도 센다.
     bool HasCalls(uint32 connection, uint32 index) const noexcept;
     // 지금 실을 수 있는 신뢰 RPC가 있는지다.
     bool HasReliable(uint32 connection, uint32 index) const noexcept;
-    // 실을 수 있는 만큼 maxBits까지 싣는다. 신뢰 RPC는 maxItems개까지다. 뒤에 tailBits가 더
-    // 들어가게 남긴다.
+    // 실을 수 있는 만큼 maxBits까지 싣고 written에 적는다. 신뢰 RPC는 maxItems개까지다. 뒤에
+    // tailBits가 더 들어가게 남긴다. written에는 NetMaxPacketItems개의 자리가 있어야 한다.
     Batch Write(uint32 connection, uint32 index, NetBitWriter& writer, usize maxItems,
-                uint32 tailBits, usize maxBits) noexcept;
-
-    usize WrittenCount() const noexcept {
-        return written_.Size();
-    }
-
-    // first번째부터 실은 것을 packet의 장부에 적는다.
-    void Track(uint32 connection, NetPacketWriter& packet, usize first) const noexcept;
+                uint32 tailBits, usize maxBits, Array<Written>& written) const noexcept;
+    // 실은 것을 packet의 장부에 적는다.
+    void Track(uint32 connection, NetPacketWriter& packet,
+               Span<const Written> written) const noexcept;
     // 메시지에 실은 것을 out에 더한다. 메시지가 처리되면 OnItem으로 돌려준다.
-    Result<void> TryListWritten(uint32 connection, Array<NetPacketItem>& out) const noexcept;
+    Result<void> TryListWritten(uint32 connection, Span<const Written> written,
+                                Array<NetPacketItem>& out) const noexcept;
     // 필드가 자리를 다 써서 신뢰 RPC를 싣지 못했다. alone이면 레코드가 빈 패킷을 다 썼다. 그런 것이
     // 이어서 두 번이거나, 다른 것과 나눠 쓴 패킷에서 이어서 여덟 번이면 참이다.
-    bool NoteCrowded(uint32 connection, uint32 index, bool alone) noexcept;
-    void DropWritten(usize first) noexcept;
-    // 실은 것이 패킷에 남았다.
-    void CommitWritten(uint32 connection) noexcept;
+    bool NoteCrowded(uint32 connection, uint32 index, bool alone) const noexcept;
+    // 실은 것이 패킷에 남았다. written을 비운다.
+    void CommitWritten(uint32 connection, Array<Written>& written,
+                       const SentCounts& counts) const noexcept;
     void OnItem(uint32 connection, const NetPacketItem& item, bool delivered) noexcept;
     // SendMessages가 보낸 것이면 참이다.
     bool OnMessageDelivered(uint32 connection, uint32 sequence) noexcept;
@@ -339,7 +343,7 @@ private:
     // 거짓이면 자리나 메모리가 없다.
     bool SendHead(Peer& peer, Stream& stream, NetMessageSender& sender) noexcept;
     // 레코드에 "실을 것이 있음"을 적는다.
-    void MarkReady(const Peer& peer, const Stream& stream) noexcept;
+    void MarkReady(const Peer& peer, const Stream& stream) const noexcept;
     // 통계와 RPC마다의 수와 로그에 함께 적는다. index는 흐름의 객체의 자리다. 순번을 주지 않았거나
     // 비신뢰면 sequence가 null이다.
     void CountDrop(NetRpcDrop why, const Peer& peer, uint32 index, const Call& call,
@@ -352,7 +356,7 @@ private:
     // 통계와 RPC마다의 수를 함께 센다. 둘이 어긋나지 않는다.
     void Count(const NetStat& stat, NetRpcTally what, const NetRpcSchema& rpc) const noexcept;
     // 인자를 실었다.
-    void CountSent(const Entry& entry) const noexcept;
+    void CountSent(const Entry& entry, const SentCounts& counts) const noexcept;
     // 이번 단계에 부분과 함께 잃은 것을 1초에 한 번까지 알린다.
     void WarnPartCalls(const NetRpcNameCounts& names, uint64 count) noexcept;
 
@@ -366,8 +370,7 @@ private:
     UniquePtr<NetRpcSharedReferences> references_;
     UniquePtr<NetRpcHold> hold_;
     Array<UniquePtr<Peer>> peers_; // 연결 번호 - 1의 자리
-    Array<Written> written_;
-    Array<uint8> scratch_; // 인자를 쓰는 자리다
+    Array<uint8> scratch_;         // 인자를 쓰는 자리다
     Array<uint8> message_;
     uint64 nowNs_ = 0; // 마지막으로 받은 시각이다
     // 묶음에 다 들어가지 않은 것을 다시 알릴 시각과, 그사이 알리지 않은 수다.

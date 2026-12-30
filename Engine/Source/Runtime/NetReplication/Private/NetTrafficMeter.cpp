@@ -22,7 +22,7 @@ double PerRecord(uint64 bits, uint64 records) noexcept {
 NetTrafficMeter::Window::Window() noexcept : entries(NetAllocator()), schemas(NetAllocator()) {
 }
 
-NetTrafficMeter::NetTrafficMeter() noexcept : base_(NetAllocator()), pending_(NetAllocator()) {
+NetTrafficMeter::NetTrafficMeter() noexcept : base_(NetAllocator()) {
 }
 
 Result<void> NetTrafficMeter::TryInitialize(uint32 schemas) noexcept {
@@ -70,24 +70,6 @@ void NetTrafficMeter::Advance(uint64 nowNs, Span<const NetSchemaTraffic> totals)
         current_.entries.Clear();
     } else {
         current_.entries.Reset();
-        pending_.Empty();
-    }
-}
-
-void NetTrafficMeter::AddField(uint32 schema, uint32 field, usize bits) noexcept {
-    // 적지 못하면 그 bit는 header의 것으로 남는다.
-    if (current_.detailed && !pending_.TryPushBack(PendingField{
-                                 .schema = schema,
-                                 .field = field,
-                                 .bits = static_cast<uint32>(bits),
-                             })) {
-        current_.incomplete = true;
-    }
-}
-
-void NetTrafficMeter::DropFields(usize first) noexcept {
-    if (first < pending_.Size()) {
-        (void)pending_.TryResize(first);
     }
 }
 
@@ -115,11 +97,24 @@ void NetTrafficMeter::Add(const Key& key, const Entry& entry) noexcept {
     found->schema = entry.schema;
 }
 
-void NetTrafficMeter::Commit(const Record& record, usize first, usize end) noexcept {
-    if (!current_.detailed) {
+void NetTrafficMeter::Take(NetTrafficLog& log) noexcept {
+    if (log.IsEmpty()) {
         return;
     }
 
+    if (current_.detailed) {
+        current_.incomplete = current_.incomplete || log.isIncomplete_;
+        for (const NetTrafficLog::Sent& sent : log.records_) {
+            AddRecord(log, sent);
+        }
+    }
+
+    log.Clear();
+}
+
+void NetTrafficMeter::AddRecord(const NetTrafficLog& log,
+                                const NetTrafficLog::Sent& sent) noexcept {
+    const NetTrafficLog::Record& record = sent.record;
     Add(Key{.connection = record.connection,
             .kind = EntryKind::Object,
             .first = record.object.value},
@@ -128,8 +123,8 @@ void NetTrafficMeter::Commit(const Record& record, usize first, usize end) noexc
               .creates = record.create ? uint64{1} : uint64{0},
               .schema = record.schema});
     uint64 header = record.bits;
-    for (usize at = first; at < end; ++at) {
-        const PendingField& field = pending_[at];
+    for (usize at = sent.fieldsBegin; at < sent.fieldsEnd; ++at) {
+        const NetTrafficLog::Field& field = log.fields_[at];
         ROCKS_ASSERT(field.bits <= header);
         header -= field.bits;
         Add(Key{.connection = record.connection,

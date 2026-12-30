@@ -1,8 +1,8 @@
 #include "NetFieldReports.h"
 #include "NetReplicationLog.h"
-#include "NetSendOrder.h"
 #include "NetServerReferences.h"
 #include "NetStateWire.h"
+#include "NetStateWriter.h"
 #include "NetSumReferences.h"
 #include "NetTrafficMeter.h"
 
@@ -35,10 +35,9 @@ NetServerReplication::NetServerReplication(ObjectRegistry& registry,
                                            const NetSchemaTable& table) noexcept
     : registry_(&registry), access_(access), table_(&table),
       capture_(registry, access, schemas, store_), slots_(NetAllocator()), customs_(NetAllocator()),
-      indexOf_(NetAllocator()), connections_(NetAllocator()), written_(NetAllocator()),
-      changedObjects_(NetAllocator()), touched_(NetAllocator()), switching_(NetAllocator()),
-      untouchedCandidates_(NetAllocator()), message_(NetAllocator()), sumScratch_(NetAllocator()),
-      traffic_(NetAllocator()), allowedMissing_(NetAllocator()) {
+      indexOf_(NetAllocator()), connections_(NetAllocator()), changedObjects_(NetAllocator()),
+      touched_(NetAllocator()), switching_(NetAllocator()), untouchedCandidates_(NetAllocator()),
+      message_(NetAllocator()), traffic_(NetAllocator()), allowedMissing_(NetAllocator()) {
 }
 
 NetServerReplication::~NetServerReplication() {
@@ -63,10 +62,6 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         desc.lastRevision == NetRevisionPending || desc.maxGroups > NetMaxGroups ||
         desc.maxTokens > NetMaxTokens) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    if (auto reserved = written_.TryReserve(NetMaxPacketItems); !reserved) {
-        return reserved;
     }
 
     if (auto sized = traffic_.TryResize(table_->Count()); !sized) {
@@ -101,11 +96,6 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         return Result<void>::Failure(reports.Error());
     }
 
-    auto queue = UniquePtr<NetSendQueue>::TryMake(NetAllocator());
-    if (!queue) {
-        return Result<void>::Failure(queue.Error());
-    }
-
     auto levels = UniquePtr<NetServerLevels>::TryMake(NetAllocator(), *this);
     if (!levels) {
         return Result<void>::Failure(levels.Error());
@@ -138,6 +128,22 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
         return ready;
     }
 
+    UniquePtr<NetStateWriter> writers[2];
+    for (UniquePtr<NetStateWriter>& writer : writers) {
+        auto made = UniquePtr<NetStateWriter>::TryMake(NetAllocator(), *references.Value(),
+                                                       registry_->Names());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (auto ready = made.Value()->TryInitialize(table_->Count(), desc.maxTokens, rpcMeter_);
+            !ready) {
+            return ready;
+        }
+
+        writer = Move(made.Value());
+    }
+
     if (auto attached = capture_.TryAttach(); !attached) {
         return attached;
     }
@@ -146,7 +152,8 @@ Result<void> NetServerReplication::TryInitialize(const NetServerReplicationDesc&
     sumReferences_ = Move(sums.Value());
     meter_ = Move(meter.Value());
     missingTargets_ = Move(reports.Value());
-    queue_ = Move(queue.Value());
+    writer_ = Move(writers[0]);
+    largeWriter_ = Move(writers[1]);
     levels_ = Move(levels.Value());
     rpcs_ = Move(rpcs.Value());
     maxObjects_ = desc.maxObjects;
@@ -164,7 +171,19 @@ NetValueContext
 NetServerReplication::WithReferences(const NetValueContext& context) const noexcept {
     NetValueContext own = context;
     own.references = references_.Get();
+    references_->SetStats(context.stats);
     return own;
+}
+
+NetValueContext NetServerReplication::WithReferences(const NetValueContext& context,
+                                                     NetStateWriter& writer) noexcept {
+    NetValueContext own = context;
+    own.references = &writer.tokens;
+    return own;
+}
+
+Result<void> NetServerReplication::TryReserveQueues(usize count) noexcept {
+    return writer_->queue.TryReserve(count);
 }
 
 NetServerReplication::Connection* NetServerReplication::ConnectionOf(uint32 number) const noexcept {
@@ -186,9 +205,8 @@ NetServerReplication::Record* NetServerReplication::TryTakeRecord(Connection& co
     Page* page = connection.pages.Find(index);
     if (page == nullptr) {
         // 보낼 순서도 이 연결이 아는 만큼 커져야 한다. 레코드보다 먼저 잡는다.
-        page = queue_->TryReserve(connection.pages.SlotsAfterTake())
-                   ? connection.pages.TryTake(index)
-                   : nullptr;
+        page = TryReserveQueues(connection.pages.SlotsAfterTake()) ? connection.pages.TryTake(index)
+                                                                   : nullptr;
     }
 
     if (page == nullptr) {
@@ -1828,7 +1846,7 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
     }
 
     made.Value()->pages.LimitChunks(pageChunks_);
-    if (auto reserved = queue_->TryReserve(made.Value()->pages.SlotsAfterTake()); !reserved) {
+    if (auto reserved = TryReserveQueues(made.Value()->pages.SlotsAfterTake()); !reserved) {
         return Result<uint32>::Failure(reserved.Error());
     }
 
@@ -1866,6 +1884,7 @@ Result<uint32> NetServerReplication::AddConnection(uint64 firstPacket) noexcept 
     made.Value()->serial = ++lastConnectionSerial_;
     made.Value()->checksRequired = true;
     made.Value()->queuedRevision = revision_;
+    made.Value()->traffic.SetOn(meter_->IsDetailed());
     connections_[number - 1] = Move(made.Value());
     for (uint32 index = 1; index < slots_.Size(); ++index) {
         if (InScope(index, number)) {
@@ -1913,7 +1932,6 @@ void NetServerReplication::RemoveConnection(uint32 connection) noexcept {
         }
     }
 
-    queueConnection_ = queueConnection_ == connection ? 0 : queueConnection_;
     levels_->RemovePeer(connection);
     groups_.RemoveConnection(connection);
     interest_.RemoveConnection(connection);
@@ -2115,7 +2133,7 @@ void NetServerReplication::OpenBinding(Connection& connection, uint32 index) noe
     }
 }
 
-void NetServerReplication::Refresh(Connection& connection, uint32 index) noexcept {
+void NetServerReplication::Refresh(Connection& connection, uint32 index, bool isLosing) noexcept {
     const Record& record = *FindRecord(connection, index);
     const Slot& slot = slots_[index];
     // 마지막 값과 RPC까지 확인한 연결에는 이제 끊는다고 알린다.
@@ -2126,7 +2144,7 @@ void NetServerReplication::Refresh(Connection& connection, uint32 index) noexcep
         return;
     }
 
-    SetPending(connection, index, CanSend(record, index));
+    SetPending(connection, index, CanSend(record, index), isLosing);
 }
 
 bool NetServerReplication::IsRequired(const Slot& slot, const Connection& connection,
@@ -2140,7 +2158,8 @@ bool NetServerReplication::IsRequired(const Slot& slot, const Connection& connec
     return isRequired;
 }
 
-void NetServerReplication::SetPending(Connection& connection, uint32 index, bool on) noexcept {
+void NetServerReplication::SetPending(Connection& connection, uint32 index, bool on,
+                                      bool isLosing) noexcept {
     const Record& record = *FindRecord(connection, index);
     const Phase phase = record.state == NetRecordState::Destroying     ? Phase::Destroy
                         : record.large                                 ? Phase::Large
@@ -2158,14 +2177,12 @@ void NetServerReplication::SetPending(Connection& connection, uint32 index, bool
         pending.count = pending.count + (is ? 1 : 0) - (was ? 1 : 0);
     }
 
-    if (on && !wasOn && !isLosing_) {
+    if (on && !wasOn && !isLosing) {
         connection.pages.Find(index)->waitingSince[index % NetRecordPageSlots] =
             static_cast<uint16>(revision_);
     }
 
-    if (on && phase == Phase::Rest && queueConnection_ == connection.number) {
-        queueConnection_ = 0; // 이미 정한 순서에 없을 수 있다
-    }
+    connection.isQueueStale = connection.isQueueStale || (on && phase == Phase::Rest);
 }
 
 void NetServerReplication::SetBlocked(Connection& connection, uint32 index, bool on) noexcept {
