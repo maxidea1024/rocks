@@ -10,6 +10,7 @@
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/PolyteShaderTypes.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <RendererShaders/VirtualShadowShaderTypes.h>
 
 // 머티리얼 메시 pass의 그리기 묶기 도구다(RendererMaterialDraw.h).
 namespace rocks::render {
@@ -46,6 +47,9 @@ graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept {
     names.bufferViews[PolyteTessellationReadSlot] = PolyteTessellationReadName;
     names.bufferViews[PolyteDisplacementSlot] = PolyteDisplacementName;
     names.bufferViews[PolyteAttachmentsSlot] = PolyteAttachmentsName;
+    names.bufferViews[VirtualShadowMapsSlot] = VirtualShadowMapsName;
+    names.bufferViews[VirtualShadowTableSlot] = VirtualShadowTableName;
+    names.writableTextures[VirtualShadowDepthsSlot] = VirtualShadowDepthsName;
     // 다층 저장의 base pass는 이 자리를 자기 이미지로 바꾼다.
     names.writableTextures[0] = PolyteVisibilityName;
     return names;

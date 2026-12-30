@@ -66,6 +66,9 @@ inline constexpr uint32 PolyteSectionsSlot = ParticleDataSlot;
 inline constexpr uint32 PolyteTessellationReadSlot = 17;
 inline constexpr uint32 PolyteDisplacementSlot = 18;
 inline constexpr uint32 PolyteAttachmentsSlot = 19;
+// 가상 그림자의 풀에도 그리는 그림자 셰이더만 읽는다(Docs/Design/VirtualShadows 5.6절).
+inline constexpr uint32 VirtualShadowMapsSlot = 20;
+inline constexpr uint32 VirtualShadowTableSlot = 21;
 // 지형 정점 입력의 heightmap 텍스처·샘플러 이름이다(TerrainVertexFetch.rsh — 그리기마다 묶는다).
 inline constexpr StringView TerrainHeightmapName("TerrainHeightmap");
 inline constexpr StringView TerrainHeightmapSamplerName("TerrainHeightmapSampler");
@@ -190,6 +193,8 @@ void FindMaterialVirtualTextureSlots(const shader::ShaderBindingLayout& layout, 
 // 피드백 판의 쓰기 텍스처 자리다(VirtualTexture 7.8절). 자리 0은 다층 저장과 Polyte의 것이고,
 // 반투명 조명 볼륨의 표지 pass는 이 자리도 자기 이미지로 바꾼다.
 inline constexpr uint32 VirtualTextureFeedbackSlot = 1;
+// 가상 그림자의 깊이 풀의 쓰기 텍스처 자리다.
+inline constexpr uint32 VirtualShadowDepthsSlot = 2;
 
 // 머티리얼 그리기의 묶기 값이다(그래프 arena — 23.5절). 지도는 머티리얼 GPU 자원의 것이다(그래프
 // 실행까지 그대로다: 머티리얼 자원은 다음 AddScenePasses에서만 바뀐다).

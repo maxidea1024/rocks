@@ -1882,6 +1882,29 @@ TEST(RendererShaders_PolytePassesFollowTheTraits) {
     }
 }
 
+// 가상 그림자의 풀에 쓰는 형식에서만 그림자 픽셀 셰이더가 저장 이미지 기능을 바란다. 다른 형식에
+// 바라면 그 기능이 없는 장치에서 atlas 그림자까지 잃는다(Docs/Design/VirtualShadows 5.6절).
+TEST(RendererShaders_PolyteShadowMaterialStorage) {
+    const shader::ShaderTypeDesc* const vertex =
+        FindType(render::PolyteShadowMaterialVertexType.name);
+    const shader::ShaderTypeDesc* const pixel =
+        FindType(render::PolyteShadowMaterialPixelType.name);
+    REQUIRE(vertex != nullptr && pixel != nullptr);
+    CHECK(vertex->materialFeatures == nullptr);
+    REQUIRE(pixel->materialFeatures != nullptr);
+    struct Case {
+        StringView format;
+        bool pool = false;
+    };
+    const Case cases[] = {{"D3D12_SM6", true},  {"VULKAN_SM5", true}, {"D3D11_SM5", false},
+                          {"METAL_SM5", false}, {"GLES31_PC", false}, {"GLES31_ANDROID", false}};
+    for (const Case& expected : cases) {
+        const uint32 features = pixel->materialFeatures({}, render::PolyteVertexInputName.hash, 0,
+                                                        FormatFacts(expected.format));
+        CHECK(features == (expected.pool ? shader::ShaderFeaturePixelStorage : 0u));
+    }
+}
+
 // 거르기 테이블이다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
 // 라이트맵·볼륨 정책 퍼뮤테이션(Docs/Design/Renderer 30.6.4절 RS7e1·30.6.10절 RS7e4c)은 정적 조명을
 // 쿠킹하는 형식, 조명을 받는 불투명·Masked 표면에서만 컴파일한다. 라이트맵은 StaticMesh와

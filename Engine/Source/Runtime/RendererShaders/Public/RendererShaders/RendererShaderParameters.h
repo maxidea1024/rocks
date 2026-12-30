@@ -407,6 +407,9 @@ struct alignas(16) ShadowDepthConstants {
     // 정점 셰이더가 쓰는 카메라 위치다. 수가 0이면 거리로 버리지 않는다. 크기는
     // MaxShadowCullCameras다.
     shader::ShaderFloat4 shadowCullCameras[4];
+    // 가상 그림자의 풀에 그리면 (1, 보이는 목록의 창이 시작하는 word, 0, 0)이다(Docs/Design/VirtualShadows
+    // 5.6절). 이때 위의 값은 읽지 않는다.
+    shader::ShaderUint4 shadowPool;
 };
 
 // VoxelConeTracing 재질 voxel화 slice 상수 slot `VoxelMaterial`이다(Renderer 36.4b절 VC4a —

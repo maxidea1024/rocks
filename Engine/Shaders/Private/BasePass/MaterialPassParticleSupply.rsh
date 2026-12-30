@@ -154,9 +154,10 @@ float3x3 MaterialPassSphericalParticleBasis(float3 translatedPosition, float3 ce
     const float radius = MaterialPassParticleRadiusValue();
     const float3 fromCenter = translatedPosition - center;
     const float determinant = radius * radius - dot(fromCenter, fromCenter);
-    const float3 onSphere = fromCenter - ParticleMatrixColumn(translatedWorldToView, 2u) * sqrt(max(determinant, 0.0));
+    const float3 onSphere = fromCenter - MaterialPassViewForward() * sqrt(max(determinant, 0.0));
     const float3 normal =
         determinant > 0.0 ? ParticleSafeNormalizeOr(onSphere, float3(0.0, 0.0, 1.0)) : float3(0.0, 0.0, 1.0);
-    const float3 tangent = ParticleSafeNormalize(cross(ParticleMatrixColumn(translatedWorldToView, 1u), normal));
+    const float3 up = ParticleMatrixColumn(MaterialPassTranslatedWorldToView, 1u);
+    const float3 tangent = ParticleSafeNormalize(cross(up, normal));
     return float3x3(tangent, cross(normal, tangent), normal);
 }

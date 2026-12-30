@@ -1,10 +1,12 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <RenderBase/ShaderParameters.h>
 #include <RenderGraph/GraphTypes.h>
 #include <Renderer/FullscreenPixelShader.h>
 #include <Renderer/PolyteCullGpu.h>
@@ -14,8 +16,10 @@
 
 namespace rocks::render {
 
+class PolyteVirtualShadowMaterials;
 class SharedConstantBindings;
 class VirtualShadowMapList;
+struct MeshPassParameters;
 struct PolyteBinding;
 struct SceneGpuFrame;
 struct VirtualShadowPageBuffers;
@@ -34,8 +38,18 @@ struct PolyteVirtualShadowDrawInputs {
     const VirtualShadowPageBuffers* pages = nullptr;
     uint32 poolPages = 0;
     Span<const PolyteVirtualShadowLight> lights;
-    // 페이지를 요청한 화면의 View 상수가 든 공유 상수다. 그래프를 실행할 때까지 살아야 한다.
+    // 페이지를 요청한 화면의 View 상수가 든 공유 상수다. 머티리얼 칸이 있으면 View는
+    // MakeVirtualShadowViewConstants의 결과이고 Scene 상수도 든다. 그래프를 실행할 때까지 살아야
+    // 한다.
     const SharedConstantBindings* bindings = nullptr;
+    // 셰이딩 bin 번호마다의 칸, 칸의 수, 변위 머티리얼의 칸이다(PolyteListInputs의 같은 이름과
+    // 같다). materials가 null이면 머티리얼 칸을 그리지 않으므로 기본값으로 둔다.
+    Span<const uint32> binColumns;
+    uint32 columns = 1;
+    Span<const PolyteDisplacedColumn> displaced;
+    PolyteVirtualShadowMaterials* materials = nullptr;
+    // 머티리얼 셰이더가 읽는 장면 자원이다. materials와 함께 준다. 그래프 arena의 것이다.
+    const MeshPassParameters* materialParameters = nullptr;
 };
 
 // Polyte 메시를 가상 그림자의 풀에 그린다(Docs/Design/VirtualShadows 5.4절). 광원의 맵과 mip마다
@@ -69,7 +83,8 @@ public:
                                        const PolyteSettings& settings) noexcept;
 
     // 광원들의 물체를 그린다. 그릴 것이 없으면 무동작이다. settings는 PolyteShadowSettingsOf의
-    // 결과다. 오류: 열지 않았거나 입력이 모자라면 InvalidArgument, 할당·그래프·파이프라인 오류.
+    // 결과다. 오류: 열지 않았거나 입력이 모자라면(머티리얼 칸이 있는데 materials나
+    // materialParameters가 없는 것도) InvalidArgument, 할당·그래프·파이프라인 오류.
     ROCKS_RENDERER_API Result<void> AddDraws(const SceneGpuFrame& frame,
                                              const PolyteSettings& settings,
                                              const PolyteVirtualShadowDrawInputs& inputs) noexcept;
@@ -87,9 +102,16 @@ private:
 
     Result<void> AddRaster(const SceneGpuFrame& frame, const PolyteVirtualShadowDrawInputs& inputs,
                            const PolyteListOutput& lists) noexcept;
+    // 이 프레임의 ShadowDepth 상수다. 머티리얼 셰이더에 풀이 대상임과 창의 자리를 알린다.
+    Result<const ConstantBlock*> PoolConstants(graphics::Device& device,
+                                               uint32 windowStart) noexcept;
 
     Allocator* allocator_;
     PolyteListGpu lists_;
+    ConstantBlock poolConstants_;
+    // poolConstants_에 적은 창의 자리다.
+    uint32 poolWindowStart_ = 0;
+    uint64 frame_ = NumericLimits<uint64>::Max();
     uint32 vertices_[ColumnCount] = {};
     FullscreenPixelShader pixels_[ColumnCount];
     bool open_ = false;

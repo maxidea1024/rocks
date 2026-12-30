@@ -9,6 +9,7 @@
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/PolyteGpu.h>
 #include <Renderer/PolyteShadingGpu.h>
+#include <Renderer/PolyteVirtualShadowMaterials.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SceneGpuFrame.h>
 #include <Renderer/VirtualShadowPageRun.h>
@@ -16,10 +17,14 @@
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/PolyteShaderTypes.h>
+#include <RendererShaders/RendererShaderParameters.h>
+#include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/VirtualShadowShaderTypes.h>
 #include <Shared/VirtualShadowPageLayout.h>
 
+#include "PolyteBinDraws.h"
 #include "RadiaLightingPasses.h"
+#include "RendererMaterialDraw.h"
 
 namespace rocks::render {
 
@@ -63,6 +68,8 @@ struct Record {
     GraphBuffer arguments;
     uint32 windowStart = 0;
     uint32* failures = nullptr;
+    // 머티리얼 칸의 그리기다(그래프 arena). 없으면 null이다.
+    const polyte_bins::PassRecord<PolyteClusterListParameters>* materials = nullptr;
 };
 
 void Execute(GraphPassContext& pass, const Record& record) noexcept {
@@ -91,12 +98,105 @@ void Execute(GraphPassContext& pass, const Record& record) noexcept {
                                     "resources; Polyte meshes do not cast virtual shadows");
         }
     }
+
+    if (record.materials != nullptr) {
+        polyte_bins::Execute(pass, *record.materials);
+    }
+}
+
+// 대상이 없는 pass에 그리는 파이프라인의 상태다. 버리는 쪽은 섹션마다 PS가 정한다.
+graphics::PipelineDesc PoolPipelineState(uint32 drawConstantBytes,
+                                         const graphics::PipelineBindingNames& bindings) noexcept {
+    graphics::PipelineDesc state;
+    state.topology = graphics::PrimitiveTopology::TriangleList;
+    state.raster.cullMode = graphics::CullMode::None;
+    state.sampleCount = 1;
+    state.drawConstantBytes = drawConstantBytes;
+    state.bindings = bindings;
+    return state;
+}
+
+// 머티리얼 칸을 pass에 더한다. record의 자원은 이미 accesses에 있다. 그릴 것이 없으면 null을 준다.
+Result<const polyte_bins::PassRecord<PolyteClusterListParameters>*>
+RecordMaterials(const SceneGpuFrame& frame, const PolyteVirtualShadowDrawInputs& inputs,
+                const PolyteListOutput& lists, const ConstantBlock& poolConstants,
+                const Record& record, GraphPassAccesses& accesses) noexcept {
+    using MaterialRecord = polyte_bins::PassRecord<PolyteClusterListParameters>;
+    using Out = Result<const MaterialRecord*>;
+    const auto draws = inputs.materials->RecordDraws(
+        frame, PoolPipelineState(sizeof(MeshDrawConstants), PolyteMeshPassBindingNames()), lists,
+        accesses);
+    if (!draws) {
+        return Out::Failure(draws.Error());
+    }
+
+    if (draws.Value().IsEmpty()) {
+        return Out::Success(nullptr);
+    }
+
+    RenderGraph& graph = frame.graph;
+    auto* parameters = graph.AllocateParameters<PolyteClusterListParameters>();
+    auto materials =
+        graph.Arena().TryNew<MaterialRecord>(MaterialRecord{draws.Value(), *inputs.bindings});
+    if (parameters == nullptr || !materials) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    MaterialRecord& out = *materials.Value();
+    if (auto bound = out.bindings.Bind("ShadowDepth", &poolConstants); !bound) {
+        return Out::Failure(bound.Error());
+    }
+
+    const PolyteVirtualShadowParameters& fixed = *record.parameters;
+    parameters->polytePages.view = fixed.polytePages.view;
+    parameters->polyteAttachments.view = fixed.polyteAttachments.view;
+    parameters->polyteVisibleRead.view = fixed.polyteVisibleRead.view;
+    parameters->polyteBinStateRead.view = fixed.polyteBinStateRead.view;
+    parameters->polyteSections.view = fixed.polyteSections.view;
+    parameters->virtualShadowMaps.view = fixed.virtualShadowMaps.view;
+    parameters->virtualShadowTable.view = fixed.virtualShadowTable.view;
+    parameters->virtualShadowDepths.view = fixed.virtualShadowDepths.view;
+    const PolyteTessellationOutput& displaced = lists.clusters.displaced;
+    if (!displaced.IsEmpty()) {
+        radia_lighting::GraphViews views(graph);
+        parameters->polyteTessellationRead.view = views.Read(displaced.tessellation);
+        parameters->polyteDisplacement.view = displaced.displacement;
+        if (auto made = views.Status(); !made) {
+            return Out::Failure(made.Error());
+        }
+
+        accesses
+            .BufferView(parameters->polyteTessellationRead.view,
+                        graphics::ResourceAccess::SrvGraphics)
+            .BufferView(parameters->polyteDisplacement.view, graphics::ResourceAccess::SrvGraphics)
+            .Buffer(displaced.arguments, graphics::ResourceAccess::IndirectArgs);
+    }
+
+    if (auto collected = CollectGraphPassAccesses(
+            accesses, GraphPassKind::Raster, shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+            inputs.materialParameters, nullptr);
+        !collected) {
+        return Out::Failure(collected.Error());
+    }
+
+    out.parameters = inputs.materialParameters;
+    out.polyte = parameters;
+    out.arguments = record.arguments;
+    out.displacedArguments = displaced.arguments;
+    out.viewport.width = static_cast<float>(WindowTexels);
+    out.viewport.height = static_cast<float>(WindowTexels);
+    out.scissor.width = WindowTexels;
+    out.scissor.height = WindowTexels;
+    out.passName = "virtual shadows";
+    return Out::Success(materials.Value());
 }
 
 } // namespace polyte_virtual_shadow_gpu
 
 PolyteVirtualShadowGpu::PolyteVirtualShadowGpu(Allocator& allocator) noexcept
-    : allocator_(&allocator), lists_(allocator) {
+    : allocator_(&allocator), lists_(allocator),
+      poolConstants_(allocator, shader::ShaderParameterLayoutOf<ShadowDepthConstants>(),
+                     ConstantBlockLifetime::PerFrame) {
 }
 
 Result<void> PolyteVirtualShadowGpu::Open(ShaderSet& shaders,
@@ -137,6 +237,10 @@ Result<void> PolyteVirtualShadowGpu::Open(ShaderSet& shaders,
         }
     }
 
+    if (auto ready = poolConstants_.Initialize(); !ready) {
+        return ready;
+    }
+
     open_ = true;
     return Result<void>::Success();
 }
@@ -144,13 +248,42 @@ Result<void> PolyteVirtualShadowGpu::Open(ShaderSet& shaders,
 void PolyteVirtualShadowGpu::BeginFrame(const SceneGpuFrame& frame,
                                         const PolyteSettings& settings) noexcept {
     lists_.BeginFrame(frame, settings);
+    if (frame_ != frame.number) {
+        frame_ = frame.number;
+        poolConstants_.Release(frame.device);
+    }
+}
+
+Result<const ConstantBlock*> PolyteVirtualShadowGpu::PoolConstants(graphics::Device& device,
+                                                                   uint32 windowStart) noexcept {
+    using Out = Result<const ConstantBlock*>;
+    if (poolConstants_.Buffer().IsNull()) {
+        ShadowDepthConstants constants{};
+        constants.shadowPool = shader::ShaderUint4{1u, windowStart, 0u, 0u};
+        if (auto set = poolConstants_.SetStruct(constants); !set) {
+            return Out::Failure(set.Error());
+        }
+
+        if (auto committed = poolConstants_.Commit(device); !committed) {
+            return Out::Failure(committed.Error());
+        }
+
+        poolWindowStart_ = windowStart;
+    } else if (poolWindowStart_ != windowStart) {
+        // 목록의 용량은 BeginFrame에서만 바뀌므로 창의 자리도 프레임 안에서 같다.
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Out::Success(&poolConstants_);
 }
 
 Result<void>
 PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSettings& settings,
                                  const PolyteVirtualShadowDrawInputs& inputs) noexcept {
     if (!open_ || inputs.maps == nullptr || inputs.pages == nullptr || inputs.poolPages == 0 ||
-        inputs.bindings == nullptr) {
+        inputs.bindings == nullptr || inputs.columns == 0 ||
+        (inputs.columns > 1 && inputs.materials == nullptr) ||
+        (inputs.materials != nullptr && inputs.materialParameters == nullptr)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -182,6 +315,9 @@ PolyteVirtualShadowGpu::AddDraws(const SceneGpuFrame& frame, const PolyteSetting
         list.sections = inputs.sections;
         list.views = batch.Views();
         list.isShadow = true;
+        list.binColumns = inputs.binColumns;
+        list.columns = inputs.columns;
+        list.displaced = inputs.displaced;
         list.virtualShadows = &shadows;
         // 그린 페이지는 여러 프레임 남는다.
         list.mustCount = true;
@@ -221,12 +357,7 @@ Result<void> PolyteVirtualShadowGpu::AddRaster(const SceneGpuFrame& frame,
     Record record;
     GraphicsPipelineRequest request;
     request.set = &frame.shaders;
-    request.state.topology = graphics::PrimitiveTopology::TriangleList;
-    // 버리는 쪽은 섹션마다 PS가 정한다.
-    request.state.raster.cullMode = graphics::CullMode::None;
-    request.state.sampleCount = 1;
-    request.state.drawConstantBytes = sizeof(PolyteListDrawConstants);
-    request.state.bindings = BindingNames();
+    request.state = PoolPipelineState(sizeof(PolyteListDrawConstants), BindingNames());
     record.columnCount = lists.hasVoxelColumn ? ColumnCount : 1;
     for (usize column = 0; column < record.columnCount; ++column) {
         request.vertexEntry = vertices_[column];
@@ -274,6 +405,21 @@ Result<void> PolyteVirtualShadowGpu::AddRaster(const SceneGpuFrame& frame,
     record.arguments = lists.clusters.arguments;
     record.windowStart = lists.culled.windowStart;
     record.failures = failures.Value();
+    if (inputs.columns > 1) {
+        const auto constants = PoolConstants(frame.device, record.windowStart);
+        if (!constants) {
+            return Result<void>::Failure(constants.Error());
+        }
+
+        const auto materials =
+            RecordMaterials(frame, inputs, lists, *constants.Value(), record, accesses);
+        if (!materials) {
+            return Result<void>::Failure(materials.Error());
+        }
+
+        record.materials = materials.Value();
+    }
+
     auto added =
         graph.AddPass(DrawPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
                       [record](GraphPassContext& pass) noexcept { Execute(pass, record); });
@@ -283,6 +429,8 @@ Result<void> PolyteVirtualShadowGpu::AddRaster(const SceneGpuFrame& frame,
 void PolyteVirtualShadowGpu::Release(graphics::Device& device,
                                      Array<RenderHandle>& retired) noexcept {
     lists_.Release(device, retired);
+    poolConstants_.Release(device);
+    frame_ = NumericLimits<uint64>::Max();
     open_ = false;
 }
 

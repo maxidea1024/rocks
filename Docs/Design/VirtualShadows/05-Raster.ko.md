@@ -98,11 +98,17 @@ culling은 지금의 셋(Polyte 5.4.3절)을 그대로 쓴다. 달라지는 것�
 - **view의 값.** 지금은 그림자 view마다 `View` 상수를 따로 만든다(`MakeShadowViewConstants`: 광원 축의 `translatedWorldToView`, `renderSize`, `viewRectMin`). 머티리얼의 뷰 공간 변환, 화면 위치 노드, 카메라를 향하는 입자가 읽는다. 풀에서는 맵 여럿이 그리기 하나에 섞인다. 그래서 그림자 pass에서 이 세 값은 상수가 아니라 셰이더의 첫머리에서 채우는 `static` 변수에서 읽는다. atlas면 상수로, 풀이면 view 버퍼로 채운다. 나머지(카메라 위치, 시간)는 화면의 것이라 그대로다.
 - PS의 깊이를 지금도 셰이더가 내므로 early Z는 원래 꺼져 있다. storage 쓰기를 더해도 atlas 그리기가 잃는 것이 없다.
 - atlas 그리기에서도 storage 텍스처를 묶어야 한다. 1 × 1 × 2 텍스처 하나를 묶는다.
-- view 번호와 창은 VS에서 PS로 `TEXCOORD15` 하나로 넘긴다. 정적 메시의 정점 입력에서 비어 있다. Polyte의 셰이더는 거기에 이미 `side`를 넘기므로 같은 word에 함께 담는다. Plume 입자의 정점 입력은 이 자리를 쓰므로 자기의 빈 자리를 VS4에서 정한다.
+- **대상을 가르는 상수.** `ShadowDepth` 상수의 `shadowPool`이다. x가 0이면 atlas, 1이면 풀이고 y는 창 목록이 시작하는 word다. 풀에 그리는 pass의 `ShadowDepth`는 이 값만 채운다. 머티리얼 셰이더의 단계마다 상수 자리가 모자라지 않게 새 상수 블록을 두지 않는다.
+- **풀의 view 값.** 맵 자료의 광원 축과 투영에서 채운다(`VirtualShadowMaterialView.rsh`). 축은 `MakeShadowViewConstants`와 같은 규칙이라 같은 광원의 atlas와 방향이 같다. 화면은 맵의 mip 하나이고 창은 그 안의 자리다. 맵마다 다르지 않은 나머지는 `MakeVirtualShadowViewConstants`가 화면의 것에서 만든다. 셰이더는 `MATERIAL_PASS_VIEW_VARIES`를 켠 pass에서만 `static` 변수를 쓰고, 다른 pass는 상수를 그대로 읽어 코드가 달라지지 않는다(`MaterialPassView.rsh`).
+- view 번호와 창은 VS에서 PS로 `TEXCOORD15`의 `uint3` 하나로 넘긴다. 풀이면 x가 창과 `side`, y가 맵의 표가 시작하는 word, z가 맵의 번호다. atlas면 x만 쓴다. 정적 메시의 정점 입력에서 비어 있다. Polyte의 셰이더는 거기에 이미 `side`를 넘기므로 같은 word에 함께 담는다. Plume 입자의 정점 입력은 이 자리를 쓰므로 자기의 빈 자리를 VS4에서 정한다.
 
 **어느 형식에 넣는가.** 조건은 `FormatHasPolyte(형식)`이고 `pixelStorage`를 가진 형식, 곧 `D3D12_SM6`와 `VULKAN_SM5`다. `pixelStorage`만 보면 D3D11과 GLES의 셰이더도 커진다. 타입의 `requiredFeatures`에 적으면 다른 형식에서 타입이 통째로 빠지므로, 형식마다 답하는 `materialFeatures` 함수로 준다.
 
 **Vulkan의 장치 요구(VSD13).** PS가 storage에 쓰는 셰이더는 `fragmentStoresAndAtomics`가 없는 장치에서 통째로 거절된다. 그러면 Masked의 atlas 그림자까지 사라진다. 그래서 `VULKAN_SM5`(PC 형식)의 `deviceRequirements`에 이 기능을 넣는다. 없는 장치는 이 형식을 고르지 않는다. `VULKAN_ANDROID`는 달라지지 않는다.
+
+**Polyte의 머티리얼 섹션(VS3).** `PolyteVirtualShadowGpu`가 고정 기능 칸, voxel 칸과 같은 pass에서 이어 그린다. 머티리얼의 셰이더와 자원은 `PolyteVirtualShadowMaterials`를 구현한 쪽(렌더러)이 준다. 그래서 페이지와 목록의 코드는 머티리얼을 모른다. 준비되지 않은 머티리얼은 빼고, 렌더러가 그 상자를 무효화한다(5.8절).
+
+**변위.** 풀의 목록은 창 여럿이 줄 하나를 쓴다. 토막의 길이는 view마다 다르므로, 줄마다 두는 변위 표에는 거리 1 cm의 1 cm가 픽셀 하나인 view의 값을 두고 셰이더가 창의 view 값으로 바꾼다. 나눌 때 보는 화면은 창이다. 창 밖의 조각은 버린다(Polyte 9.4절).
 
 머티리얼이 없는 섹션은 엔진 셰이더다. 머티리얼 수만큼 늘지 않으므로 타입을 따로 둔다: `VirtualShadowDepthVertex`·`Pixel`(정점 입력마다), `PolyteVirtualShadowVertex`·`Pixel`과 voxel의 것.
 

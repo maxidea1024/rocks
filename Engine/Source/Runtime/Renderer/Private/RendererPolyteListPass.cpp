@@ -21,7 +21,9 @@
 #include <RendererShaders/PolyteShaderParameters.h>
 #include <RendererShaders/PolyteShaderParameters.shaderparams.h>
 #include <RendererShaders/PolyteShaderTypes.h>
+#include <Shared/VirtualShadowLayout.h>
 
+#include "EngineComputeDispatch.h"
 #include "PolyteBinDraws.h"
 #include "RadiaLightingPasses.h"
 
@@ -178,6 +180,38 @@ void Execute(GraphPassContext& pass, const PassRecord& record) noexcept {
         materials.passName = StringView(record.name);
         polyte_bins::Execute(pass, materials);
     }
+}
+
+// 그림자의 머티리얼 셰이더는 가상 그림자의 풀에도 그린다(Docs/Design/VirtualShadows 5.6절). atlas에
+// 그릴 때는 풀을 읽고 쓰지 않지만 자리를 비워 둘 수 없으므로 작은 것을 묶는다.
+Result<void> BindEmptyShadowPool(RenderGraph& graph, PolyteClusterListParameters& parameters,
+                                 GraphPassAccesses& accesses) noexcept {
+    graphics::TextureDesc desc;
+    desc.dimension = graphics::TextureDimension::Texture2DArray;
+    desc.width = 1;
+    desc.height = 1;
+    desc.arraySize = virtual_shadow_layout::VirtualShadowPoolLayers;
+    desc.format = graphics::PixelFormat::R32Uint;
+    desc.usage = graphics::TextureUsage::Storage;
+    graphics::TextureViewDesc viewDesc;
+    viewDesc.dimension = graphics::TextureViewDimension::Texture2DArray;
+    viewDesc.mipCount = 1;
+    viewDesc.access = graphics::ViewAccess::ReadWrite;
+    const auto words =
+        engine_compute::UploadRawBuffer(graph, Span<const uint8>(), "NoVirtualShadowMaps");
+    const auto texture = graph.CreateTexture(desc, "NoVirtualShadowDepths");
+    const auto depths = texture ? graph.CreateTextureView(texture.Value(), viewDesc)
+                                : Result<GraphTextureView>::Failure(texture.Error());
+    if (!words || !depths) {
+        return Result<void>::Failure(!words ? words.Error() : depths.Error());
+    }
+
+    parameters.virtualShadowMaps.view = words.Value();
+    parameters.virtualShadowTable.view = words.Value();
+    parameters.virtualShadowDepths.view = depths.Value();
+    accesses.BufferView(words.Value(), graphics::ResourceAccess::SrvGraphics)
+        .TextureView(depths.Value(), graphics::ResourceAccess::UavGraphics);
+    return Result<void>::Success();
 }
 
 } // namespace polyte_list_pass
@@ -371,6 +405,7 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
     GraphicsPipelineRequest request;
     request.set = &frame.shaders;
     Array<GraphTexture> declared(*allocator_);
+    bool drawsMaterials = false;
     for (usize index = 0; index < inputs.tiles.Size(); ++index) {
         const PolyteListTile& tile = inputs.tiles[index];
         polyte_list_pass::TileRecord& record = tiles.Value()[index];
@@ -403,6 +438,8 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
             !recorded) {
             return recorded;
         }
+
+        drawsMaterials = drawsMaterials || !record.materials.IsEmpty();
     }
 
     radia_lighting::GraphViews views(graph);
@@ -444,6 +481,14 @@ Result<void> RendererGpu::AddPolyteListPass(const SceneGpuFrame& frame,
                         graphics::ResourceAccess::SrvGraphics)
             .BufferView(materials->polyteDisplacement.view, graphics::ResourceAccess::SrvGraphics)
             .Buffer(displaced.arguments, graphics::ResourceAccess::IndirectArgs);
+    }
+
+    if (drawsMaterials && inputs.pass == PolyteListPass::Shadow &&
+        frame.device.Caps().features.pixelStores) {
+        if (auto bound = polyte_list_pass::BindEmptyShadowPool(graph, *materials, accesses);
+            !bound) {
+            return bound;
+        }
     }
 
     for (const GraphTexture target : inputs.colors) {

@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Platform/Memory.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/InstanceVisibility.h>
 #include <Renderer/PolyteCullView.h>
@@ -13,10 +14,12 @@
 #include <Renderer/PolyteVirtualShadowView.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/VirtualShadowCasters.h>
+#include <Renderer/VirtualShadowMapData.h>
 #include <Renderer/VirtualShadowMapList.h>
 #include <Renderer/VirtualShadowProjection.h>
 #include <Shared/PolyteCullLayout.h>
 #include <Shared/VirtualShadowLayout.h>
+#include <Shared/VirtualShadowPageLayout.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -296,6 +299,50 @@ TEST(PolyteVirtualShadowView_MatchesTheMap) {
             CHECK(math::Abs(scale * static_cast<float>(1u << index) / firstScale - 1.0f) < 1.0e-5f);
         }
     }
+}
+
+// 머티리얼이 읽는 view의 축과 변위의 픽셀 수는 맵의 데이터에서
+// 얻는다(VirtualShadowMaterialView.rsh). 같은 식을 여기서 풀어, 그리는 view의 축과 배율에 맞는지
+// 본다.
+TEST(PolyteVirtualShadowView_MaterialViewComesFromTheMap) {
+    using namespace virtual_shadow_layout;
+    SystemAllocator allocator;
+    const MapBench lights(allocator);
+    REQUIRE(lights.ready);
+    bool sawClipmap = false;
+    bool sawPerspective = false;
+    for (uint32 number = 0; number < lights.maps.Maps().Size(); ++number) {
+        const VirtualShadowMap& map = lights.maps.Maps()[number];
+        sawClipmap = sawClipmap || map.clipmap;
+        sawPerspective = sawPerspective || !map.clipmap;
+        uint32 words[VirtualShadowMapWords] = {};
+        EncodeVirtualShadowMap(map, Vec3d(100.0, -200.0, 300.0), words);
+        const auto columnOf = [&words](uint32 column) noexcept {
+            const uint32 first = VirtualShadowMapClipRows + column;
+            return Vec3d(platform::BitCast<float>(words[first]),
+                         platform::BitCast<float>(words[first + 4]),
+                         platform::BitCast<float>(words[first + 8]));
+        };
+        const Vec3d depthW = columnOf(3);
+        const Vec3d axisX = columnOf(0) / columnOf(0).Length();
+        const Vec3d axisY = columnOf(1) / columnOf(1).Length();
+        const Vec3d axisZ =
+            depthW.Length() > 0.0 ? depthW : columnOf(2) * (-1.0 / columnOf(2).Length());
+        CHECK((axisX - map.projection.axisX).Length() < 1.0e-6);
+        CHECK((axisY - map.projection.axisY).Length() < 1.0e-6);
+        CHECK((axisZ - map.projection.axisZ).Length() < 1.0e-6);
+
+        const float texelSize = platform::BitCast<float>(words[VirtualShadowMapTexelSize]);
+        for (uint32 mip = map.firstMip; mip < map.firstMip + PolyteVirtualShadowMips(map); ++mip) {
+            const PolyteCullView view = PolyteVirtualShadowViewOf(map, number, mip, {});
+            const double shaderPixels = 1.0 / (static_cast<double>(texelSize) * (1u << mip));
+            const double viewPixels = 0.5 * static_cast<double>(view.current.viewToClip.m[1][1]) *
+                                      static_cast<double>(view.current.viewSize.y);
+            CHECK(math::Abs(shaderPixels / viewPixels - 1.0) < 1.0e-5);
+        }
+    }
+
+    CHECK(sawClipmap && sawPerspective);
 }
 
 // 광원의 view는 맵마다 또렷한 mip부터 이어진다. 후보의 셰이더가 이 차례로 view를 센다.

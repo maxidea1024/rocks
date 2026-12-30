@@ -11,6 +11,9 @@
 // 변위 머티리얼은 cluster 대신 나눈 작은 삼각형을 그린다(9.4절): instance는 하나이고 정점 셋이 줄의 작은 삼각형 하나다.
 // polyteTessellationRead와 polyteDisplacement를 더 읽는다. pass는 그 clip 위치를 구하는 MESH_PASS_POLYTE_CLIP_POSITION을
 // 먼저 정의할 수 있다(없으면 view의 것). 깊이만 다르면 되므로 w만 쓴다.
+//
+// 그리기 하나에 view 여럿이 섞이는 pass는 둘을 더 정의한다. MESH_PASS_POLYTE_BEGIN(visible)은 머티리얼을 계산하기 전에 cluster의
+// 자리를 주고, MESH_PASS_POLYTE_DISPLACEMENT_IN_VIEW(use)는 줄의 변위 값을 그 view의 값으로 바꾼다.
 #pragma once
 
 #ifndef MESH_PASS_POLYTE_EVERY_SECTION
@@ -18,6 +21,12 @@
 #endif
 #ifndef MESH_PASS_POLYTE_CLIP_POSITION
 #define MESH_PASS_POLYTE_CLIP_POSITION(translated) MeshPassClipPosition(translated)
+#endif
+#ifndef MESH_PASS_POLYTE_BEGIN
+#define MESH_PASS_POLYTE_BEGIN(visible)
+#endif
+#ifndef MESH_PASS_POLYTE_DISPLACEMENT_IN_VIEW
+#define MESH_PASS_POLYTE_DISPLACEMENT_IN_VIEW(use) (use)
 #endif
 #if MATERIAL_USES_DISPLACEMENT && !MESH_PASS_POLYTE_EVERY_SECTION
 #define MESH_PASS_POLYTE_DISPLACED 1
@@ -121,7 +130,8 @@ VertexInputVaryings MeshPassPolyteDisplacedVertex(MeshPassPolyteAttributes attri
     const float3 base = PolytePatchMix(vertices[0].translatedWorldPosition, vertices[1].translatedWorldPosition,
                                        vertices[2].translatedWorldPosition, weights);
     vertex.position = MeshPassClipPosition(base);
-    const PolyteDisplacementUse use = LoadPolyteDisplacement(MeshDraw.instanceListOffset);
+    const PolyteDisplacementUse use =
+        MESH_PASS_POLYTE_DISPLACEMENT_IN_VIEW(LoadPolyteDisplacement(MeshDraw.instanceListOffset));
     const float scale =
         sqrt(max(dot(toWorld[0], toWorld[0]), max(dot(toWorld[1], toWorld[1]), dot(toWorld[2], toWorld[2]))));
     precise const float4 clip = MESH_PASS_POLYTE_CLIP_POSITION(base);
@@ -153,7 +163,9 @@ MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
                         (micro >> PolyteMicroPatchShift) * PolytePatchWords) * 4u;
     const uint4 patch = polyteTessellationRead.Load4(place);
     const uint3 factors = UnpackPolytePatchFactors(polyteTessellationRead.Load(place + 16u));
-    const PolyteDrawCluster draw = LoadPolyteDrawCluster((patch.x >> PolyteVisibilityTriangleBits) - 1u);
+    const uint visible = (patch.x >> PolyteVisibilityTriangleBits) - 1u;
+    MESH_PASS_POLYTE_BEGIN(visible);
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const uint index = patch.x & PolyteVisibilityTriangleMask;
     const uint section = LoadPolyteSection(polytePages, cluster, index);
@@ -190,6 +202,7 @@ uint LoadMeshPassPolyteListItem(uint instanceId) {
 MeshPassPolyteCorner LoadMeshPassPolyteCorner(uint vertexId, uint instanceId) {
     const uint bin = MeshDraw.vertexInputRecord;
     const uint visible = LoadMeshPassPolyteListItem(instanceId);
+    MESH_PASS_POLYTE_BEGIN(visible);
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(visible);
     const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
     const uint index = vertexId / 3u;

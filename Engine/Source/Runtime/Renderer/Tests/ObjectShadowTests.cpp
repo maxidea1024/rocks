@@ -1133,6 +1133,18 @@ TEST(ObjectShadow_ShadowViewConstants) {
                  sizeof(scene.cameraPositionHigh)) == 0);
     CHECK(memcmp(&out.translatedWorldToCameraView, &scene.translatedWorldToCameraView,
                  sizeof(scene.translatedWorldToCameraView)) == 0);
+
+    // 가상 그림자의 풀에서는 맵마다 다른 값(축과 화면)만 셰이더가 정한다. 그 값을 옮겨 적으면
+    // 나머지는 atlas의 것과 같아야 한다(Docs/Design/VirtualShadows 5.6절).
+    render::ViewConstants pool;
+    render::MakeVirtualShadowViewConstants(view.view, scene, pool);
+    CHECK(pool.msaaSampleCount == 1 && pool.materialTextureMipBias == 0.0f);
+    pool.translatedWorldToView = out.translatedWorldToView;
+    pool.viewToTranslatedWorld = out.viewToTranslatedWorld;
+    pool.renderSize = out.renderSize;
+    pool.invRenderSize = out.invRenderSize;
+    pool.viewRectMin = out.viewRectMin;
+    CHECK(memcmp(&pool, &out, sizeof(pool)) == 0);
 }
 
 } // namespace object_shadow_tests_file

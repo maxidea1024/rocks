@@ -4,18 +4,6 @@
 
 #include "/Engine/Private/Polyte/PolyteWindow.rsh"
 
-// 맵의 clip 좌표를 창의 clip 좌표로 옮긴다. 창은 맵의 가로세로 VirtualShadowSmallWindowPages 페이지를 덮는다.
-float4 VirtualShadowWindowClip(PolyteWindow window, float4 clip) {
-    const float side = float(VirtualShadowMapPages >> window.mip);
-    const float scale = side / float(VirtualShadowSmallWindowPages);
-    // 창의 가운데가 맵의 가운데에서 떨어진 만큼(창의 ndc)이다.
-    const float2 offset =
-        scale - 1.0 - float2(window.page) * (2.0 / float(VirtualShadowSmallWindowPages));
-    precise float4 result = clip;
-    result.xy = clip.xy * scale + clip.w * float2(offset.x, -offset.y);
-    return result;
-}
-
 // 가까운 면보다 앞을 그 면에 누른다. 직교 맵만 부른다(2.1절).
 float4 VirtualShadowClampNear(float4 clip) {
     clip.z = min(clip.z, clip.w);

@@ -706,6 +706,13 @@ bool PolyteShadowMaterialShouldCompile(Span<const uint8> traitsBytes,
            PolyteMaterialShadowNeeded(MaterialTraitsForVertexInput(traits, vertexInputType));
 }
 
+// 가상 그림자의 풀에 쓰는 형식만 픽셀 단계의 저장 이미지가
+// 필요하다(Docs/Design/VirtualShadows 5.6절). 나머지 형식에서는 atlas에만 그린다.
+uint32 PolyteShadowMaterialFeatures(Span<const uint8>, shader::VertexInputTypeId, uint32,
+                                    const shader::ShaderFormatFacts& format) noexcept {
+    return polyte::FormatHasVirtualShadows(format) ? shader::ShaderFeaturePixelStorage : 0u;
+}
+
 constexpr shader::ShaderTypeDesc MakePolyteShadowMaterial(shader::ShaderTypeName name,
                                                           StringView entry, uint32 stage) noexcept {
     shader::ShaderTypeDesc desc = MakeMaterialPass(
@@ -715,6 +722,10 @@ constexpr shader::ShaderTypeDesc MakePolyteShadowMaterial(shader::ShaderTypeName
     // 깊이를 정하지 않는 엔진 기본 머티리얼은 고정 기능 래스터가 그려 이 타입이 없다.
     desc.flags |= shader::ShaderTypeDomainSpecific;
     desc.parameterLayouts = PolyteShadowMaterialLayouts;
+    if (stage == shader::ShaderStagePixel) {
+        desc.materialFeatures = &PolyteShadowMaterialFeatures;
+    }
+
     return desc;
 }
 
