@@ -139,8 +139,8 @@ SkyCarrierPose SkyCarrierPoseAt(const SkyCarrierPath& path, double seconds) noex
 
 SkyCarrierMotion::SkyCarrierMotion(rocks::Allocator& allocator) noexcept
     : Actor(allocator), aircraft_(allocator), flybys_(allocator), sortie_(allocator),
-      parked_(allocator), catapult_(allocator), crew_(allocator), rings_(allocator),
-      turrets_(allocator) {
+      parked_(allocator), catapult_(allocator), crew_(allocator), crewWind_(allocator),
+      rings_(allocator), turrets_(allocator) {
     PrimaryTick().tick = true;
 }
 
@@ -196,6 +196,10 @@ rocks::Result<void> SkyCarrierMotion::AddCatapult(const SkyCarrierRig& wheels,
 }
 
 rocks::Result<void> SkyCarrierMotion::AddCrew(rocks::ObjectHandle mesh) noexcept {
+    if (auto dressed = crewWind_.Add(GetWorld(), mesh); !dressed) {
+        return dressed;
+    }
+
     return crew_.TryEmplaceBack(mesh) ? rocks::Result<void>::Success()
                                       : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
@@ -316,6 +320,8 @@ void SkyCarrierMotion::UpdateDeck(const SkyCarrierPose& ship) noexcept {
                 return component.SetPosition(static_cast<float>(seconds), false);
             }));
     }
+
+    Check(crewWind_.Update(GetWorld(), seconds));
 }
 
 void SkyCarrierMotion::UpdateSortie(bool touring, const SkyCarrierPose& ship) noexcept {
