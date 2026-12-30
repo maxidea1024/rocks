@@ -423,6 +423,12 @@ internal static partial class CppEmitter
             Body("#include <stddef.h>");
         }
 
+        // 보내는 함수의 갈래와 검증 함수의 모양(Docs/Design/GameNetworking 8.10절)이다.
+        if (own.Any(type => type.Functions.Any(function => function.Spec.Rpc.IsRpc)))
+        {
+            Body("#include <Object/RpcSend.h>");
+        }
+
         // 대리 클래스(ScriptRuntime 40장 a-D5)의 dispatch 진입점·시그니처 대조(SameMemberSignatureV)와 재정의 helper의 인자 복사(TryCopyValue)다.
         // interface 함수 thunk도 Sparks 구현 판정·호출(ScriptImplementsInterface·InvokeScript — 45장 e-D3)에 ScriptProxy.h를 쓴다.
         bool proxies = own.Any(type => SparksBinding.HasProxy(schema, type) || type.Functions.Any(function => function.Spec.ScriptOverridable));
@@ -476,6 +482,7 @@ internal static partial class CppEmitter
         foreach (ClassModel type in own.Where(type => type.IsClass))
         {
             EmitSetters(type, Body);
+            EmitRpcSenders(type, Body);
         }
 
         return (header.ToString(), source.ToString());

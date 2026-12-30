@@ -116,7 +116,13 @@ void FillSettings(ClipRetargetBatchScene& scene, AnimationClip& clip) noexcept {
     clip.additive.basePose = AdditiveBasePose::LocalFrame;
     clip.additive.basePoseFrame = 2;
     clip.targetFrameRate.defaultRate = FrameRate::TryCreate(60, 1).Value();
-    scene.ready = scene.ready && clip.events.TryPushBack(Move(event)).IsOk() &&
+    ClipAttributeTrack glow(clip.source.attributes.GetAllocator());
+    glow.bone = scene.assets.Intern("root");
+    glow.name = scene.assets.Intern("Glow");
+    scene.ready = scene.ready && glow.times.TryPushBack(0.05f).IsOk() &&
+                  glow.numbers.TryPushBack(2.0f).IsOk() &&
+                  clip.source.attributes.TryPushBack(Move(glow)).IsOk() &&
+                  clip.events.TryPushBack(Move(event)).IsOk() &&
                   clip.syncMarkers.TryPushBack(marker).IsOk() &&
                   clip.eventTracks.TryPushBack(scene.assets.Intern("First")).IsOk() &&
                   clip.eventTracks.TryPushBack(scene.assets.Intern("Second")).IsOk() &&
@@ -274,6 +280,12 @@ TEST(ClipRetargetBatch_KeepsEverySetting) {
     CHECK(made->source.transformCurves.IsEmpty());
     REQUIRE(made->source.curves.Size() == 1);
     CHECK(clip_test::SameCurve(made->source.curves[0], source->source.curves[0]));
+    REQUIRE(made->source.attributes.Size() == 1);
+    const ClipAttributeTrack& glow = made->source.attributes[0];
+    CHECK(glow.bone == source->source.attributes[0].bone &&
+          glow.name == source->source.attributes[0].name);
+    REQUIRE(glow.times.Size() == 1 && glow.numbers.Size() == 1);
+    CHECK(glow.times[0] == 0.05f && glow.numbers[0] == 2.0f);
 
     // 루트를 붙잡거나 키 사이를 잇지 않는 설정은 틀 때의 일이다. 트랙은 온전하다.
     ClipRetargetScene direct(scene.assets.body);
@@ -314,6 +326,30 @@ TEST(ClipRetargetBatch_ReportsTheDroppedTransformCurves) {
     const AssetId clips[] = {scene.Id("Walk")};
     REQUIRE(RunAll(project, scene.Request(clips), plan));
     CHECK(plan.items[0].droppedTransformCurves == 1);
+}
+
+// 규칙을 어긴 속성은 그 클립의 실패로 알린다.
+TEST(ClipRetargetBatch_ReportsBrokenAttributes) {
+    using namespace clip_retarget_batch_tests_file;
+    ClipRetargetBatchScene scene("clip-batch-attributes");
+    AnimationClip* const source = scene.AddClip("Walk");
+    REQUIRE(scene.ready);
+    // 키는 셋인데 값은 하나다.
+    ClipAttributeTrack broken(scene.Memory());
+    broken.bone = scene.assets.Intern("root");
+    broken.name = scene.assets.Intern("Glow");
+    REQUIRE(broken.times.TryPushBack(0.0f) && broken.times.TryPushBack(0.01f) &&
+            broken.times.TryPushBack(0.02f) && broken.numbers.TryPushBack(1.0f));
+    REQUIRE(source->source.attributes.TryPushBack(Move(broken)));
+    scene.Write();
+    REQUIRE(scene.ready);
+    ClipRetargetProject project(scene);
+    ClipRetargetPlan plan(scene.Memory());
+    const AssetId clips[] = {scene.Id("Walk")};
+    (void)RunAll(project, scene.Request(clips), plan);
+    REQUIRE(plan.items.Size() == 1);
+    CHECK(plan.items[0].diagnostic.code == AssetDiagnosticCode::InvalidClipData);
+    CHECK(plan.items[0].diagnostic.asset == scene.Id("Walk"));
 }
 
 // 커브를 모두 복사하고, 이름을 바꾸는 표가 같은 이름의 원본을 이긴다.

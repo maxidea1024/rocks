@@ -5186,6 +5186,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedBulk::load",
+      "id": "a6ee6e5e4f9144a595b4baea77a188d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedBulk::secret",
+      "id": "cdeaf98c16404b84aaac6d897384d264",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ReplicatedBulk::stamp",
+      "id": "e08666f55e574aca9d81bfeece1c185c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ReplicatedCargo::weight",
       "id": "aa49c42714b14a678bdd0625fc6a20d8",
       "aliases": [],
@@ -5797,6 +5818,27 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ResultTarget::hits",
       "id": "58c53750e5ab40ed9bab3d0e90a199c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::RpcCommands::score",
+      "id": "40f4d49fb1914a2d85bafaff8ddfdaf1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::RpcEvents::score",
+      "id": "ebc454ce41a24fac96c7e3ab621bf803",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::RpcModel::score",
+      "id": "63773ff4537c44349bfdc8b4f9439d01",
       "aliases": [],
       "retired": false
     },
@@ -7617,6 +7659,174 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ResultTarget::Touch",
       "id": "975cb4c42a02498689648fc5d32046ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Crowd",
+      "id": "ec48489fab8846d6a80753cbdcf1d8db",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Gather",
+      "id": "555f9db39e3a432089e38a028ca4849e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Point",
+      "id": "6242d877647a4dffba60048721f9e2fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Pour",
+      "id": "aa6bc935d6ec46789ebbe993b186f839",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Slow",
+      "id": "fd3980f174b14988ae1f6188230832d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Spray",
+      "id": "c7a69e0525d149bcb5a27b67088ad195",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Step",
+      "id": "969de4e0b5ee4dbc8f1d74df7902e729",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Upload",
+      "id": "c8718ca5fba04af8ad6f463faf611eac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcCommands::Wave",
+      "id": "3389865b416d4ec59e66466873666be5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Answer",
+      "id": "682c18a9ab1f45dbaea75d8395205c97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Ask",
+      "id": "6f77c878de2441eeb8bbe8a502852872",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Flash",
+      "id": "a04b0088b8c34543a902ab5e3d47a1f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Gather",
+      "id": "8e56f7c141fc45d69e2813a8f7e8c5e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Load",
+      "id": "875c08cb7aff4adeb9ece92d13d5f5fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Point",
+      "id": "3eb4fd8eaa8445fa9527da08ab3f0b66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Pour",
+      "id": "fec69206f3004247be28197b7c5ad5c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Show",
+      "id": "4c9e823d794c4cc6a36fea7aa14a3c72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Spray",
+      "id": "3d9e5e6980b84f66a3314b3d0bec58e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::Tell",
+      "id": "f3ea3391583d43de9ae29ea0baf49f97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcEvents::TellOthers",
+      "id": "0be5158af1b249e79e5dc4b410185cca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcModel::PlayHit",
+      "id": "e3103303e14344d99af459c9b74c6d9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcModel::RequestAim",
+      "id": "b48e5cfe478745a3be7a711505d627fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcModel::ShowText",
+      "id": "7680840b57af470e8a387e32c8166f3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::RpcModelChild::Boost",
+      "id": "c5176a8afb784c1abf1f50afc673259e",
       "aliases": [],
       "retired": false
     },
@@ -9759,6 +9969,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::ReplicatedBulk",
+      "id": "5712311047924aa09d08182ebc75ce05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::ReplicatedCargo",
       "id": "c5de2b3f1e0248f783b8f30ff93056a6",
       "aliases": [],
@@ -9887,6 +10104,34 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ResultTarget",
       "id": "bff5416d979045bd966850ab26514042",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::RpcCommands",
+      "id": "3faff9b679ec43a191cb74b8f988296e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::RpcEvents",
+      "id": "406ef022179942c596fcded247ee920d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::RpcModel",
+      "id": "7157d5af48dc4a40a3ba07e0289bb920",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::RpcModelChild",
+      "id": "eedb6d97e9794c75af59b608c2437d2f",
       "aliases": [],
       "retired": false
     },

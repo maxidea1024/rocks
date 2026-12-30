@@ -150,6 +150,8 @@ struct IkNodeScene : PlayScene {
     static constexpr uint32 IkNode = 1;
 
     explicit IkNodeScene(ProbeMode mode = ProbeMode::Reach) noexcept {
+        // 본만 옮기므로 속성은 입력의 값에 남는다.
+        checksAttributes = false;
         ready = ready && nodes.Register(IkRigAnimationNodeType(), ModuleLease()).IsOk() &&
                 AddHold(ClipX) && clips.AddCurve(0, "Smile", 0.5f, 0.5f) && AddRig(mode);
     }
@@ -267,7 +269,7 @@ struct IkNodeScene : PlayScene {
     // --- 평가 ---
 
     bool EvaluateWith(const AnimationGraphEvaluation& options) noexcept {
-        return graph->Evaluate(clips.required, pose, poseCurves, options).IsOk();
+        return graph->Evaluate(clips.required, pose, poseChannels, options).IsOk();
     }
 
     // 게임이 goals를 준 것처럼 평가한다.

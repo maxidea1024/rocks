@@ -325,10 +325,10 @@ Result<void> WritePacket(const NetReportModel& model, const NetReportOptions& op
             (void)json.Key("frames");
             (void)json.BeginArray();
         } else if (options.format == NetReportFormat::Text) {
-            report.Line("#{} {} packet {} at {:.3f} s tick {} path {} datagram {} B body {} B",
+            report.Line("#{} {} packet {} at {:.3f} s tick {} datagram {} B body {} B",
                         packet.connection, direction, packet.number,
                         RelativeSeconds(packet.timeNs, model.StartNs()), packet.tick,
-                        NetPathKindName(packet.path), packet.datagramBytes, packet.body.Size());
+                        packet.datagramBytes, packet.body.Size());
         }
 
         NetFrameReader frames(packet.body);

@@ -54,6 +54,9 @@
     <BuildModeArguments Condition="'$(Timing)' != ''">$(BuildModeArguments) --timing $(Timing)</BuildModeArguments>
     <!-- -p:RequireVerifiedToolchain=on rejects compilers outside Build/Toolchain.json's verified list (CI sets it as a job environment variable). -->
     <BuildModeArguments Condition="'$(RequireVerifiedToolchain)' != ''">$(BuildModeArguments) --require-verified-toolchain $(RequireVerifiedToolchain)</BuildModeArguments>
+    <!-- -p:HeaderChecks=off leaves out the standalone compile of every public header (Docs/Design/BuildTargets section 3.5 BS1d). The default is on.
+         Build and Test only. -->
+    <HeaderCheckArguments Condition="'$(HeaderChecks)' != ''">--header-checks $(HeaderChecks)</HeaderCheckArguments>
     <CommonArguments>--root &quot;$(RocksRoot).&quot; --configuration $(Configuration) --jobs $(Jobs) $(CompilerArgument) $(OutputArgument) $(PlatformArgument) $(BuildModeArguments)</CommonArguments>
   </PropertyGroup>
   <!-- MSBuild orchestrates the host tools, rules and stages. Rocks.Build decides C++ up-to-dateness on every invocation. -->
@@ -63,13 +66,13 @@
     <Exec Command="pwsh -NoLogo -NoProfile -ExecutionPolicy Bypass -File &quot;$(RocksRoot)Build/Tools.ps1&quot;" />
   </Target>
   <Target Name="Build" DependsOnTargets="BootstrapTools">
-    <Exec Command="$(Tool) build $(CommonArguments) --target $(RocksTarget)" />
+    <Exec Command="$(Tool) build $(CommonArguments) $(HeaderCheckArguments) --target $(RocksTarget)" />
   </Target>
   <Target Name="RunIos" DependsOnTargets="BootstrapTools">
     <Exec Command="$(Tool) build $(CommonArguments) --target $(RocksTarget) --ios-run on $(IosRunArgument)" />
   </Target>
   <Target Name="Test" DependsOnTargets="BootstrapTools">
-    <Exec Command="$(Tool) test $(CommonArguments) --target $(RocksTarget)" />
+    <Exec Command="$(Tool) test $(CommonArguments) $(HeaderCheckArguments) --target $(RocksTarget)" />
   </Target>
   <!-- Downloads prebuilt binaries (manifest kind: binary) into the per-user store. Build and Test do not download them (Build/README.md). -->
   <Target Name="ThirdPartyBootstrap" DependsOnTargets="BootstrapTools">

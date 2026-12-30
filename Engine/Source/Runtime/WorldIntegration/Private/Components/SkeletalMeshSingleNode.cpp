@@ -21,6 +21,7 @@
 #include "SkeletalMeshAnimationCompositions.h"
 #include "SkeletalMeshAnimationSource.h"
 #include "SkeletalMeshBlendPlayback.h"
+#include "SkeletalMeshGivenPose.h"
 #include "SkeletalMeshGraphPlayback.h"
 #include "SkeletalMeshPostProcess.h"
 #include "SkeletalMeshPreviewBase.h"
@@ -67,14 +68,12 @@ void SkeletalMeshComponent::RefreshMainPlayback() noexcept {
     }
 
     // 구간 이벤트의 추적기를 두 방식이 함께 쓰므로 앞의 것을 끝낸 뒤 새것을 시작한다.
-    const auto playsGraph = [&]() noexcept {
-        return IsRegistered() && animationMode_ == rocks::AnimationMode::AnimationGraph;
-    };
+    const auto playsGraph = [&]() noexcept { return IsRegistered() && PlaysAsGraph(); };
     if (holdsGraph_ && !playsGraph()) {
         CloseAnimationGraph(true);
         ShowRemainingPose();
-    } else if (graphPlayback_ && animationMode_ != rocks::AnimationMode::AnimationGraph) {
-        // 등록하기 전에 방식을 바꿨다.
+    } else if (graphPlayback_ && !PlaysAsGraph()) {
+        // 등록하기 전에 방식을 바꿨거나, 재생하지 않던 그래프 대신 받은 pose를 쓴다.
         graphPlayback_->ForgetTransitionRequests();
     }
 
@@ -101,7 +100,7 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
         StartSingleNode();
     }
 
-    if (animationMode_ == rocks::AnimationMode::AnimationGraph) {
+    if (PlaysAsGraph()) {
         OpenAnimationGraph();
     }
 
@@ -124,6 +123,13 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
     // World 철거 중(TearingDown·Destroyed)에는 처리기를 부르지 않고 비운다(Rocks).
     const bool tearingDown = !HasWorld() || GetWorld().State() == WorldState::TearingDown ||
                              GetWorld().State() == WorldState::Destroyed;
+    // 다시 등록하면 설정한 재생을 한다. 주는 쪽은 자리가 비었는지 보고 다시 잡는다.
+    if (givenPose_) {
+        givenPose_.Reset();
+        clipChannels_.Clear();
+        RestoreReferencePose();
+    }
+
     if (singleNodeActive_) {
         // 곧 메시까지 놓으므로 컴포지션을 다시 평가하지 않는다.
         StopSingleNode(!tearingDown, false);
@@ -131,13 +137,13 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
 
     if (holdsGraph_) {
         CloseAnimationGraph(!tearingDown);
-        clipCurves_.Clear();
+        clipChannels_.Clear();
         RestoreReferencePose();
     }
 
     if (postProcess_ && !postProcess_->held.IsNull()) {
         ClosePostProcess(!tearingDown);
-        clipCurves_.Clear();
+        clipChannels_.Clear();
         RestoreReferencePose();
     }
 
@@ -178,11 +184,14 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     }
 
     StopPostProcess();
+    if (givenPose_) {
+        givenPose_->Drop();
+    }
 
     // 앞 메시의 pose와 커브는 새 메시에 맞지 않는다.
     ForgetInertialPose();
     clipLocalShown_ = false;
-    clipCurves_.Clear();
+    clipChannels_.Clear();
 #if ROCKS_WITH_EDITOR_DATA
     BindPreviewBase();
 #endif
@@ -209,13 +218,13 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
 }
 
 bool SkeletalMeshComponent::WantsSingleNode() const noexcept {
-    return enableAnimation_ && animationMode_ == rocks::AnimationMode::AnimationSingleNode;
+    return enableAnimation_ && PlaysAsSingleNode();
 }
 
 void SkeletalMeshComponent::RefreshSingleNode() noexcept {
     // 해제·다른 모드면 끝낸다. enableAnimation을 끄는 것은 끝내지 않는다(상태 유지 — UE
     // SetEnableAnimation은 표지만 내리고, 다시 켜면 InitAnim(false)가 지금 클립·시간을 옮긴다).
-    if (!IsRegistered() || animationMode_ != rocks::AnimationMode::AnimationSingleNode) {
+    if (!IsRegistered() || !PlaysAsSingleNode()) {
         if (singleNodeActive_) {
             // Ended 처리기가 모드를 단일 노드로 되돌렸으면(그때는 아직 활성이라 무동작) 다시
             // 시작한다.
@@ -515,11 +524,16 @@ void SkeletalMeshComponent::StopSingleNode(bool broadcastEnded, bool keepsCompos
         return;
     }
 
-    clipCurves_.Clear();
+    clipChannels_.Clear();
     RestoreReferencePose();
 }
 
 void SkeletalMeshComponent::ShowRemainingPose() noexcept {
+    // 방금 자리를 잡은 쪽이 곧 pose를 준다. 그 사이에 참조 pose를 보이지 않는다.
+    if (givenPose_ && !givenPose_->HasPose()) {
+        return;
+    }
+
     // 편집 미리 보기가 옮긴 본도 참조 pose 위에 이어진다.
     if ((NeedsPoseEvaluation() || HasPreviewPose()) && enableAnimation_ && !noSkeletonUpdate_ &&
         LeaderPoseComponent().IsNull()) {
@@ -527,7 +541,7 @@ void SkeletalMeshComponent::ShowRemainingPose() noexcept {
         return;
     }
 
-    clipCurves_.Clear();
+    clipChannels_.Clear();
     RestoreReferencePose();
 }
 
@@ -597,7 +611,7 @@ bool SkeletalMeshComponent::BindLoadedClip(const SkinnedMeshShared& mesh) noexce
     // 메시에 맞춘다(EnsureClipRequiredBones).
     clipCurveValues_.Clear();
     if (!clipCurveValues_.TryResize(clip.playback.curves.Size()) ||
-        !clipCurves_.TryReserve(static_cast<uint32>(clip.playback.curves.Size()))) {
+        !clipChannels_.curves.TryReserve(static_cast<uint32>(clip.playback.curves.Size()))) {
         Log::Warning(LogSkeletalMeshSingleNode,
                      "Animation {Asset} evaluation buffers could not be allocated",
                      currentClip_.asset);

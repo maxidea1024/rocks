@@ -32,8 +32,9 @@ inline Vec3d PlumeUvBarycentric(const Vec2d& p, const Vec2d& a, const Vec2d& b,
 // 삼각형 a·b·c가 box와 겹치는가다(삼각형 AABB 검사 뒤 세 변의 분리축 검사). 폭·높이가 모두 0이
 // 아니면 UE NormalizedAabbTriangleOverlap(정규화한 [0, 1]² — bit 같음), 폭이나 높이가 0이면 box를
 // 그대로 쓴 같은 검사다(UE는 scale이 무한이 되어 늘 겹침 — PUD349 고침).
-bool PlumeUvTriangleOverlapsBox(const Vec2d& a, const Vec2d& b, const Vec2d& c,
-                                const Box2<double>& box) noexcept;
+ROCKS_ENGINEPLUME_API bool PlumeUvTriangleOverlapsBox(const Vec2d& a, const Vec2d& b,
+                                                      const Vec2d& c,
+                                                      const Box2<double>& box) noexcept;
 
 // triangleCount개 삼각형을 tree에 넣는다(UE FQuadTreeBuildHelper::Build — 0부터 차례로). UV 넓이가
 // PlumeUvDegenerateArea보다 작은 삼각형과 UV가 유한하지 않은 삼각형은 건너뛴다(UE는 NaN box를

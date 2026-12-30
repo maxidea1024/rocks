@@ -67,3 +67,5 @@
 - 개정 61(2026-12-28): 스킨 메시 임포트 명세에 LOD 설정 에셋 참조 `SkeletalMeshImportSpec::lodSettings`(6.7.3절 5). Unreal 교환 UX14b가 쓴다.
 - 개정 62(2026-12-29): 스킨 메시 표본 영역 `samplingRegions`와 LOD 표본 flag, 쿠킹 표본 표(Plume PU8g4a) — 6.7.1절 3·4·6, 6.7.3절 5.
 - 개정 63(2026-12-28): 슬롯 UV 밀도를 쿠킹이 채운다(TextureStreaming TS2c1) — 4.3절·5.5.1절 4. 처리기 버전은 정적 메시 16, 스킨 메시 10이다(트렁크와 합치며 정한 번호). 개정 58·60·61은 물리 세션 몫이다.
+- 개정 64(2026-12-29): 애니메이션 속성(AnimationRuntime AR7b) — 7.2절·7.4절: `ClipSourceData::attributes`와 `ClipPlaybackData::attributes`. 저장 형식이 바뀌어 클립의 쿠킹 처리기 버전을 3으로 올렸다.
+- 개정 65(2026-12-29): 클립 임포트 명세가 애니메이션 속성을 받는다(AnimationRuntime AR7e) — 7.6.2절. 재임포트하면 모두 새것으로 바꾼다. 옮기지 못한 것은 수만 받아 경고한다.

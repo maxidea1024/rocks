@@ -10,6 +10,7 @@
 #include <EngineAudio/AudioWorldSubsystem.h>
 #include <Core/Text/StringBuilder.h>
 #include <TestSupport/Test.h>
+#include <World/Debug/DebugTextBatch.h>
 #include <World/Debug/DebugTextSubsystem.h>
 #include <World/Debug/LineBatchSubsystem.h>
 #include <World/World.h>
@@ -143,10 +144,11 @@ struct Scene {
         return configured && fixture.initialized && world != nullptr && other != nullptr;
     }
 
-    World* Create(StringView name) noexcept {
+    // subsystems개만 넣는다. 마지막은 글자를 모으는 DebugTextSubsystem이다.
+    World* Create(StringView name, usize subsystems = 3) noexcept {
         WorldCreateDesc desc;
         desc.name = name;
-        desc.subsystems = Span<const WorldSubsystemType>(types, 3);
+        desc.subsystems = Span<const WorldSubsystemType>(types, subsystems);
         auto created = fixture.engine.CreateWorld(desc);
         return created ? created.Value() : nullptr;
     }
@@ -367,6 +369,45 @@ TEST(EngineAudio_VisualizationLabelsMutedAnd2D) {
     CHECK(batch.Labels()[0].color == Color(128, 128, 128));
     // World의 에셋에서 찾지 못한 id는 순번으로 부른다.
     CHECK(batch.TextOf(batch.Labels()[0]).StartsWith("#2 ("));
+}
+
+// 앞 공급자가 묶음을 거의 채웠으면 남은 자리만 쓰고 멈춘다. 넘친 것으로 적히지 않는다.
+TEST(EngineAudio_VisualizationLabelsStopWhenFull) {
+    Scene scene;
+    REQUIRE(scene.Ready());
+    REQUIRE(scene.Play(*scene.world, DefaultArea(), Vec3d(100.0, 0.0, 0.0)).generation != 0);
+    REQUIRE(scene.Play(*scene.world, DefaultArea(), Vec3d(200.0, 0.0, 0.0)).generation != 0);
+    REQUIRE(scene.Run({"audio.visualize 1"}));
+    AudioWorldSubsystem* audio = scene.world->GetSubsystem<AudioWorldSubsystem>();
+    const DebugDrawView view;
+    DebugTextBatch batch(scene.fixture.allocator);
+    audio->DrawDebugText(view, batch);
+    CHECK(batch.Labels().Size() == 2);
+
+    batch.Clear();
+    for (usize at = 0; at + 1 < DebugTextBatchMaxItems; ++at) {
+        batch.AddLabel(Vec3d(0.0, 0.0, 0.0), "x");
+    }
+
+    REQUIRE(!batch.IsFull() && !batch.IsIncomplete());
+    audio->DrawDebugText(view, batch);
+    REQUIRE(batch.Labels().Size() == DebugTextBatchMaxItems);
+    CHECK(batch.TextOf(batch.Labels()[DebugTextBatchMaxItems - 1]).StartsWith("#1 ("));
+    CHECK(batch.IsFull() && !batch.IsIncomplete());
+}
+
+// 글자를 모으는 서브시스템이 없는 World도 재생과 선은 그대로다.
+TEST(EngineAudio_VisualizationWithoutDebugText) {
+    Scene scene;
+    REQUIRE(scene.Ready());
+    World* bare = scene.Create("AudioVisualizationBare", 2);
+    REQUIRE(bare != nullptr && bare->GetSubsystem<DebugTextSubsystem>() == nullptr);
+    REQUIRE(scene.Play(*bare, DefaultArea(), Vec3d(100.0, 0.0, 0.0)).generation != 0);
+    REQUIRE(scene.Run({"audio.visualize 1"}));
+    CHECK(LastLines(scene.fixture.allocator, *bare, LineBatcherType::Foreground).Size() ==
+          PlaybackSphereLines);
+    REQUIRE(scene.fixture.engine.DestroyWorld(bare));
+    REQUIRE(scene.fixture.Frames(SettleFrames));
 }
 
 // 고르기: 컴포넌트(emitter) 재생만, 그 밖만이다.

@@ -107,6 +107,11 @@ Result<void> WorldStreamingSubsystem::Initialize(World& world) noexcept {
     auto added = world.SetStreamingBlocker(&OnBlock, this);
     blocking_ = added.IsOk();
     if (added) {
+        added = world.SetStreamingCellLocator(this);
+        locating_ = added.IsOk();
+    }
+
+    if (added) {
         added = world.AddLevelListener(&OnLevelChanged, this);
     }
 
@@ -145,6 +150,11 @@ void WorldStreamingSubsystem::Detach(World& world) noexcept {
     if (blocking_) {
         (void)world.SetStreamingBlocker(nullptr, nullptr);
         blocking_ = false;
+    }
+
+    if (locating_) {
+        (void)world.SetStreamingCellLocator(nullptr);
+        locating_ = false;
     }
 
     if (loader_ != nullptr) {
@@ -901,6 +911,29 @@ ErrorCode WorldStreamingSubsystem::CellError(uint32 cell) const noexcept {
 
 ObjectHandle WorldStreamingSubsystem::CellLevel(uint32 cell) const noexcept {
     return table_ ? table_->Level(cell) : ObjectHandle{};
+}
+
+Result<void> WorldStreamingSubsystem::AppendCellLevelsAt(const Vec3d& place,
+                                                         Array<ObjectHandle>& out) const noexcept {
+    Array<uint32> cells(*allocator_);
+    if (auto found = index_.FindCellsUnder(place, cells); !found) {
+        return found;
+    }
+
+    const usize first = out.Size();
+    for (const uint32 cell : cells) {
+        const ObjectHandle level = CellLevel(cell);
+        if (level.IsNull()) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(level); !added) {
+            (void)out.TryRemoveAt(first, out.Size() - first);
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

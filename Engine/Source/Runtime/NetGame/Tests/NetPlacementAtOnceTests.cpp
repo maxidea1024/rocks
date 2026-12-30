@@ -1,0 +1,557 @@
+#include "NetInterestTestSupport.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/RandomStream.h>
+#include <Core/Math/Rotator.h>
+#include <NetBase/NetMemory.h>
+#include <NetGame/NetTransform.generated.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <WorldTestFixtures/PlacedActorFixture.generated.h>
+#include <stdio.h>
+
+// 붙지 않은 Actor의 이동은 한 번에 읽고 쓴다(Docs/Design/GameNetworking 7.34절). 한 단계씩 읽는
+// 길과 언제나 같은 값, 같은 자리, 같은 byte여야 한다.
+namespace rocks::net::test::net_placement_at_once_tests_file {
+
+namespace {
+
+using world_fixture::PlacedActor;
+
+constexpr uint32 ActorCount = 9;
+
+struct Values {
+    NetPlacement placement;
+    Vec3d velocity;
+};
+
+Values ValuesOf(ServerWorld& server, ObjectHandle actor) noexcept {
+    const NetWorldReplication& replication = *server.replication;
+    const ObjectHandle transform =
+        server.replication->Placements().TransformOf(replication.Replication().Find(actor));
+    auto read = server.world->With<NetTransform>(transform, [](NetTransform& value) noexcept {
+        return Values{.placement = value.Placement(), .velocity = value.Velocity()};
+    });
+    CHECK(read);
+    return read ? read.Value() : Values{};
+}
+
+// 같은 일을 겪는 World 둘 가운데 하나다. 네트워킹의 할당기는 스레드에 하나이므로, 일할 때마다 이쪽
+// 것으로 바꾼다. 아니면 나중에 만든 쪽의 메모리를 쓴다.
+struct Side {
+    explicit Side(bool atOnce) noexcept : actors(bed.server.allocator) {
+        bed.server.replication->Placements().SetReadsAtOnce(atOnce);
+        for (uint32 index = 0; index < ActorCount; ++index) {
+            // 차례로 거리로 거르는 것, 필터에 이름이 없어 아무에게도 안 가는 것, 모두에게 가는
+            // 것이다.
+            const ObjectHandle actor = bed.Spawn(200.0 * index, false);
+            bed.SetRange(actor, static_cast<float>(Range));
+            REQUIRE(bed.server.SetFilter(actor, index % 3 == 0   ? NetFilterKind::Always
+                                                : index % 5 == 4 ? NetFilterKind::Custom
+                                                                 : NetFilterKind::Spatial));
+            REQUIRE(bed.server.SetReplicated(actor, true));
+            REQUIRE(actors.TryPushBack(actor));
+        }
+    }
+
+    World& Of() noexcept {
+        return bed.world;
+    }
+
+    uint64 WrittenAtOnce() noexcept {
+        return bed.server.replication->Placements().WrittenAtOnce();
+    }
+
+    uint64 FollowsSkipped() noexcept {
+        return bed.server.replication->FollowsSkipped();
+    }
+
+    void Pass() noexcept {
+        const ScopedNetAllocatorOverride memory(bed.server.failing);
+        bed.Pass();
+    }
+
+    // 패킷 하나를 쓰고, arrives면 도착하고 아니면 잃은 것으로 한다. 쓴 byte 수다.
+    usize Deliver(uint32 connection, bool arrives, Span<uint8> body) noexcept {
+        const ScopedNetAllocatorOverride memory(bed.server.failing);
+        NetPacketWriter packet(body, 64);
+        CHECK(!bed.server.replication->WriteState(connection, packet));
+        NetPacketFate fate;
+        fate.number = ++packets;
+        fate.delivered = arrives;
+        fate.eliciting = true;
+        fate.items = packet.Items();
+        bed.server.Server().OnPacketFate(connection, fate);
+        return packet.Body().Size();
+    }
+
+    RangeBed bed;
+    Array<ObjectHandle> actors;
+    uint64 packets = 0;
+};
+
+// 두 World에 똑같이 하는 일 하나다.
+struct Step {
+    uint32 kind = 0;
+    uint32 actor = 0;
+    uint32 other = 0;
+    Vec3d place;
+    double turn = 0.0;
+    bool on = false;
+    bool more = false;
+};
+
+Step PickStep(RandomStream& random) noexcept {
+    const auto pick = [&random](uint32 count) noexcept { return random.NextUInt32Below(count); };
+    Step step;
+    step.kind = pick(24);
+    step.actor = pick(ActorCount);
+    step.other = pick(ActorCount);
+    step.place = Vec3d(pick(4'000) + 0.25, pick(4'000), pick(50));
+    step.turn = 11.0 * pick(33);
+    step.on = pick(2) == 0;
+    step.more = pick(2) == 0;
+    return step;
+}
+
+template <typename Fn>
+void Change(World& world, ObjectHandle component, Fn&& fn) noexcept {
+    // 고리가 되는 붙이기처럼 거절되는 것도 있다. 두 World가 똑같이 거절한다.
+    (void)world.With<SceneComponent>(component, static_cast<Fn&&>(fn));
+}
+
+void Apply(Side& side, const Step& step) noexcept {
+    const ScopedNetAllocatorOverride memory(side.bed.server.failing);
+    World& world = side.Of();
+    const ObjectHandle actor = side.actors[step.actor];
+    const ObjectHandle other = side.actors[step.other];
+    const ObjectHandle root = RootOf(world, actor);
+    switch (step.kind) {
+    case 0:
+    case 1:
+        Change(world, root, [&](SceneComponent& scene) noexcept {
+            return scene.AttachTo(step.on ? RootOf(world, other) : ArmOf(world, other),
+                                  step.more ? AttachmentRules::KeepRelativeTransform()
+                                            : AttachmentRules::KeepWorldTransform(),
+                                  step.more ? StringView("Grip") : StringView());
+        });
+        break;
+    case 2:
+    case 3:
+    case 4:
+        Change(world, root, [](SceneComponent& scene) noexcept {
+            return scene.Detach(AttachmentRule::KeepWorld);
+        });
+        break;
+    case 5:
+        TeleportActor(world, actor, step.place);
+        break;
+    case 6:
+        world.MarkActorMoved(actor, true);
+        break;
+    case 7:
+        Change(world, root, [&](SceneComponent& scene) noexcept {
+            return scene.SetAbsolute(step.on, step.more, false);
+        });
+        break;
+    case 8:
+    case 9:
+        Change(world, root, [&](SceneComponent& scene) noexcept {
+            const double scale = step.on ? 1.0 : 0.5;
+            return scene.SetRelativeScale(Vec3d(scale, step.more ? 2.0 : scale, scale));
+        });
+        break;
+    case 10:
+    case 11:
+        Change(world, root, [&](SceneComponent& scene) noexcept {
+            return scene.SetRelativeRotation(
+                Rotator<double>(0.5 * step.turn, step.turn, 0.0).ToQuaternion());
+        });
+        break;
+    case 12:
+    case 13:
+        Change(world, root, [&](SceneComponent& scene) noexcept {
+            scene.SetComponentVelocity(step.on ? step.place : Vec3d());
+        });
+        break;
+    case 14:
+        (void)world.With<Actor>(
+            actor, [&](Actor& value) noexcept { return value.SetReplicateTransform(step.on); });
+        break;
+    case 15:
+        // 루트를 바꾼다. 앞의 루트가 새 루트에 붙어 있게 된다.
+        (void)world.With<Actor>(actor, [&](Actor& value) noexcept {
+            return value.SetRootComponent(step.on ? BaseOf(world, actor) : ArmOf(world, actor));
+        });
+        break;
+    case 16:
+        (void)side.bed.server.SetFilter(actor,
+                                        step.on ? NetFilterKind::Spatial : NetFilterKind::Always);
+        break;
+    default:
+        if (!root.IsNull()) {
+            MoveActor(world, actor, step.place);
+        }
+
+        break;
+    }
+}
+
+// 자리에 적힌 부모와 부분과 socket이 이쪽의 무엇인지다. handle과 이름은 World마다 다르므로 그대로
+// 견주지 못한다.
+struct Owner {
+    uint32 actor = 0; // 자리에 1을 더한 값이다. 0이면 없다
+    uint32 part = 0;
+    bool hasSocket = false; // 이름은 "Grip" 하나다
+
+    bool operator==(const Owner&) const noexcept = default;
+};
+
+Owner TakeOwner(Side& side, NetPlacement& placement) noexcept {
+    Owner owner;
+    for (uint32 number = 0; number < ActorCount; ++number) {
+        const ObjectHandle actor = side.actors[number];
+        if (placement.parent.Handle() != actor) {
+            continue;
+        }
+
+        owner.actor = number + 1;
+        const ObjectHandle part = placement.part.Handle();
+        owner.part = part.IsNull()                      ? 0
+                     : part == ArmOf(side.Of(), actor)  ? 1
+                     : part == BaseOf(side.Of(), actor) ? 2
+                                                        : 3;
+    }
+
+    // 모르는 것을 가리키면 같다고 하지 않는다.
+    CHECK((owner.actor != 0) == !placement.parent.Handle().IsNull() && owner.part != 3);
+    owner.hasSocket = placement.socket != Name{};
+    placement.parent = {};
+    placement.part = {};
+    placement.socket = {};
+    return owner;
+}
+
+bool IsSame(Side& left, Side& right, uint32 number) noexcept {
+    Values one = ValuesOf(left.bed.server, left.actors[number]);
+    Values two = ValuesOf(right.bed.server, right.actors[number]);
+    const Owner first = TakeOwner(left, one.placement);
+    const Owner second = TakeOwner(right, two.placement);
+    const uint32 index = left.bed.server.Find(left.actors[number]).Index();
+    NetInterest& stepped = left.bed.Interest();
+    NetInterest& atOnce = right.bed.Interest();
+    const bool isPlaced = stepped.HasPlace(index);
+    return right.bed.server.Find(right.actors[number]).Index() == index && first == second &&
+           one.placement == two.placement && one.velocity == two.velocity &&
+           isPlaced == atOnce.HasPlace(index) && stepped.RootOf(index) == atOnce.RootOf(index) &&
+           (!isPlaced || stepped.PlaceOf(index) == atOnce.PlaceOf(index));
+}
+
+void Print(Side& side, uint32 number) noexcept {
+    Values values = ValuesOf(side.bed.server, side.actors[number]);
+    const Owner owner = TakeOwner(side, values.placement);
+    const NetPlacement& at = values.placement;
+    NetInterest& interest = side.bed.Interest();
+    const uint32 index = side.bed.server.Find(side.actors[number]).Index();
+    const Vec3d place = interest.HasPlace(index) ? interest.PlaceOf(index) : Vec3d();
+    printf("    mode %u absolute %u follows %u teleports %u owner %u/%u\n",
+           static_cast<uint32>(at.mode), static_cast<uint32>(at.absolute),
+           static_cast<uint32>(at.follows), static_cast<uint32>(at.teleports), owner.actor,
+           owner.part);
+    printf("    target %u declared %u welded %u socket %u\n", static_cast<uint32>(at.target),
+           static_cast<uint32>(at.declared), at.welded ? 1U : 0U, owner.hasSocket ? 1U : 0U);
+    printf("    location %.17g %.17g %.17g rotation %.17g %.17g %.17g %.17g\n", at.location.x,
+           at.location.y, at.location.z, at.rotation.x, at.rotation.y, at.rotation.z,
+           at.rotation.w);
+    printf("    scale %.17g %.17g %.17g velocity %.17g %.17g %.17g\n", at.scale.x, at.scale.y,
+           at.scale.z, values.velocity.x, values.velocity.y, values.velocity.z);
+    printf("    index %u root %u placed %u at %.17g %.17g %.17g\n", index, interest.RootOf(index),
+           interest.HasPlace(index) ? 1U : 0U, place.x, place.y, place.z);
+}
+
+} // namespace
+
+TEST(NetPlacementAtOnce_WritesWhatTheStepsWrite) {
+    uint64 atOnce = 0;
+    uint64 skipped = 0;
+    uint64 bytes = 0;
+    for (uint32 seed = 1; seed <= 24; ++seed) {
+        RandomStream random(seed);
+        Side fast(true);
+        Side slow(false);
+        bool same = true;
+        for (uint32 pass = 0; pass < 120 && same; ++pass) {
+            for (uint32 count = random.NextUInt32Below(6); count != 0; --count) {
+                const Step step = PickStep(random);
+                Apply(fast, step);
+                Apply(slow, step);
+            }
+
+            fast.Pass();
+            slow.Pass();
+            for (uint32 number = 0; number < ActorCount; ++number) {
+                if (!IsSame(fast, slow, number)) {
+                    printf("  seed %u pass %u: actor %u differs\n", seed, pass, number);
+                    Print(fast, number);
+                    Print(slow, number);
+                    same = false;
+                }
+            }
+
+            const bool hadSameValues = same;
+
+            const bool arrives = random.NextUInt32Below(4) != 0;
+            for (const uint32 connection : {fast.bed.here, fast.bed.there}) {
+                uint8 left[NetMaxBodyBytes]{};
+                uint8 right[NetMaxBodyBytes]{};
+                const usize written = fast.Deliver(connection, arrives, Span<uint8>(left));
+                same = slow.Deliver(connection, arrives, Span<uint8>(right)) == written && same;
+                for (usize at = 0; at < written; ++at) {
+                    same = left[at] == right[at] && same;
+                }
+
+                bytes += written;
+            }
+
+            if (hadSameValues && !same) {
+                printf("  seed %u pass %u: the packets differ\n", seed, pass);
+            }
+        }
+
+        CHECK(same);
+        CHECK((slow.WrittenAtOnce() == 0 && slow.FollowsSkipped() == 0));
+        atOnce += fast.WrittenAtOnce();
+        skipped += fast.FollowsSkipped();
+    }
+
+    // 빠른 길을 정말 지났다.
+    CHECK((atOnce > 1'000 && skipped > 1'000 && bytes > 10'000));
+}
+
+// 처음 놓는 것, 붙은 것, 순간이동은 한 단계씩 쓴다. 떼면 돌아온다.
+TEST(NetPlacementAtOnce_OnlyPlainMovesGoThisWay) {
+    RangeBed bed;
+    NetPlacementWriter& placements = bed.server.replication->Placements();
+    const ObjectHandle mover = bed.Spawn(0.0);
+    const ObjectHandle other = bed.Spawn(100.0);
+    bed.Pass(2);
+    const uint64 before = placements.WrittenAtOnce();
+    const auto wrote = [&](uint64 from) noexcept { return placements.WrittenAtOnce() - from; };
+    MoveActor(bed.world, mover, Vec3d(10.0, 0.0, 0.0));
+    bed.Pass();
+    CHECK(wrote(before) == 1);
+    CHECK(ValuesOf(bed.server, mover).placement.location == Vec3d(10.0, 0.0, 0.0));
+
+    const uint8 teleports = ValuesOf(bed.server, mover).placement.teleports;
+    TeleportActor(bed.world, mover, Vec3d(20.0, 0.0, 0.0));
+    bed.Pass();
+    CHECK(wrote(before) == 1);
+    CHECK(ValuesOf(bed.server, mover).placement.teleports == NetPlacement::NextCount(teleports));
+
+    AttachActor(bed.world, mover, RootOf(bed.world, other));
+    bed.Pass();
+    CHECK(wrote(before) == 1);
+    CHECK(ValuesOf(bed.server, mover).placement.mode == NetPlacementMode::Attached);
+
+    DetachActor(bed.world, mover);
+    bed.Pass();
+    const uint64 loose = placements.WrittenAtOnce();
+    CHECK(ValuesOf(bed.server, mover).placement.mode == NetPlacementMode::World);
+    MoveActor(bed.world, mover, Vec3d(30.0, 0.0, 0.0));
+    bed.Pass();
+    CHECK(wrote(loose) == 1);
+}
+
+// 묶음을 다시 찾지 않는 것은 부모 없이 움직이기만 한 것이다. 속도를 바꾸는 것과 속도 때문에 다시
+// 읽는 것도 그렇다. 붙은 것과 막 뗀 것은 다시 찾는다.
+TEST(NetPlacementAtOnce_LooseMoversKeepTheirGroup) {
+    RangeBed bed;
+    const ObjectHandle mover = bed.Spawn(0.0);
+    const ObjectHandle other = bed.Spawn(100.0);
+    const ObjectHandle judge = bed.Spawn(200.0, false);
+    const ObjectHandle lead = bed.Spawn(300.0, false);
+    for (const ObjectHandle actor : {judge, lead}) {
+        REQUIRE((bed.server.SetFilter(actor, NetFilterKind::Custom) &&
+                 bed.server.SetReplicated(actor, true)));
+    }
+
+    bed.Pass(2);
+    uint64 seen = bed.server.replication->FollowsSkipped();
+    const auto skipped = [&]() noexcept {
+        bed.Pass();
+        const uint64 now = bed.server.replication->FollowsSkipped();
+        const uint64 since = now - seen;
+        seen = now;
+        return since;
+    };
+    double speed = 0.0;
+    const auto accelerate = [&](ObjectHandle actor) noexcept {
+        speed += 1.0;
+        CHECK(bed.world.With<SceneComponent>(RootOf(bed.world, actor),
+                                             [&](SceneComponent& scene) noexcept {
+                                                 scene.SetComponentVelocity(Vec3d(speed, 0.0, 0.0));
+                                             }));
+    };
+    CHECK(skipped() == 0);
+    MoveActor(bed.world, mover, Vec3d(10.0, 0.0, 0.0));
+    MoveActor(bed.world, judge, Vec3d(210.0, 0.0, 0.0));
+    CHECK(skipped() == 2);
+    for (uint32 pass = 0; pass < 3; ++pass) {
+        accelerate(mover);
+        CHECK(skipped() == 1);
+    }
+
+    CHECK(skipped() == 1); // 아직 움직이는 중이다
+    CHECK(bed.world.With<SceneComponent>(
+        RootOf(bed.world, mover),
+        [](SceneComponent& scene) noexcept { scene.SetComponentVelocity(Vec3d()); }));
+    CHECK((skipped() == 1 && skipped() == 0));
+
+    for (const ObjectHandle actor : {mover, judge}) {
+        AttachActor(bed.world, actor, RootOf(bed.world, actor == mover ? other : lead));
+        CHECK(skipped() == 0);
+        MoveActor(bed.world, actor, Vec3d(20.0, 0.0, 0.0));
+        CHECK(skipped() == 0);
+        DetachActor(bed.world, actor);
+        CHECK(skipped() == 0);
+        MoveActor(bed.world, actor, Vec3d(30.0, 0.0, 0.0));
+        CHECK(skipped() == 1);
+    }
+
+    CHECK((bed.IsWith(mover, mover) && bed.IsWith(other, other)));
+}
+
+// 게임이 재정의한 Velocity는 무엇이든 바꿀 수 있다. 함께 빌린 주소가 옛것이 되어도 그것에 쓰거나 그
+// 값을 읽지 않는다.
+TEST(NetPlacementAtOnce_VelocityMayChangeWhatWasBorrowed) {
+    RangeBed bed;
+    const ObjectHandle first = bed.Spawn(0.0);
+    const ObjectHandle second = bed.Spawn(100.0);
+    bed.Pass(2);
+    struct Change {
+        RangeBed& bed;
+        ObjectHandle first;
+        ObjectHandle second;
+        bool registersAgain = false;
+        uint32 calls = 0;
+    } change{.bed = bed, .first = first, .second = second};
+    const auto onVelocity = [](const PlacedActor& actor, void* user) noexcept {
+        auto& change = *static_cast<Change*>(user);
+        if (actor.Handle() != change.first || change.calls++ != 0) {
+            return;
+        }
+
+        World& world = change.bed.world;
+        if (change.registersAgain) {
+            // 뒤에 쓸 것이 다른 번호와 다른 NetTransform을 얻는다.
+            CHECK((change.bed.server.SetReplicated(change.second, false) &&
+                   change.bed.server.SetReplicated(change.second, true)));
+            return;
+        }
+
+        // 자기 루트를 바꾼다. 앞의 루트는 부모 없이 남는다.
+        auto root = world.AddComponent<SceneComponent>(change.first);
+        REQUIRE(root);
+        CHECK(world.With<Actor>(change.first, [&](Actor& self) noexcept {
+            return self.SetRootComponent(root.Value());
+        }));
+        MoveActor(world, change.first, Vec3d(77.0, 0.0, 0.0));
+    };
+    PlacedActor::SetVelocityHook(onVelocity, &change);
+    MoveActor(bed.world, first, Vec3d(10.0, 0.0, 0.0));
+    bed.Pass(2);
+    CHECK((change.calls != 0 && ValuesOf(bed.server, first).placement.location.x == 77.0));
+
+    change.registersAgain = true;
+    change.calls = 0;
+    const NetObjectId before = bed.server.Find(second);
+    MoveActor(bed.world, first, Vec3d(20.0, 0.0, 0.0));
+    MoveActor(bed.world, second, Vec3d(110.0, 0.0, 0.0));
+    NetPlacementWriter& placements = bed.server.replication->Placements();
+    const uint64 atOnce = placements.WrittenAtOnce();
+    REQUIRE(placements.Take());
+    placements.Update();
+    CHECK((change.calls != 0 && bed.server.Find(second) != before));
+    CHECK(placements.WrittenAtOnce() == atOnce + 1);
+    CHECK(ValuesOf(bed.server, second).placement.location.x == 110.0);
+    bed.Pass(2);
+    CHECK(ValuesOf(bed.server, second).placement.location.x == 110.0);
+    PlacedActor::SetVelocityHook(nullptr, nullptr);
+}
+
+// 한 번에 빌리는 수보다 많이 움직여도 저마다의 자리가 나간다. 그 길로 쓸 수 없는 것과 없어지는 것이
+// 섞여 있다.
+TEST(NetPlacementAtOnce_LongPassesWriteEveryActor) {
+    constexpr uint32 Count = 150;
+    RangeBed bed;
+    Array<ObjectHandle> actors(bed.server.allocator);
+    const ObjectHandle hub = bed.Spawn(0.0);
+    for (uint32 index = 0; index < Count; ++index) {
+        REQUIRE(actors.TryPushBack(bed.Spawn(index)));
+    }
+
+    bed.Pass(2);
+    const auto isRider = [](uint32 index) noexcept { return index % 9 == 4 || index == 63; };
+    const auto isGone = [](uint32 index) noexcept { return index % 11 == 5 || index == 64; };
+    uint32 plain = 0;
+    for (uint32 index = 0; index < Count; ++index) {
+        if (isGone(index)) {
+            continue;
+        }
+
+        if (isRider(index)) {
+            AttachActor(bed.world, actors[index], RootOf(bed.world, hub));
+        } else {
+            ++plain;
+        }
+
+        MoveActor(bed.world, actors[index], Vec3d(index, 5.0, 0.0));
+    }
+
+    for (uint32 index = 0; index < Count; ++index) {
+        if (isGone(index)) {
+            MoveActor(bed.world, actors[index], Vec3d(index, 5.0, 0.0));
+            CHECK(bed.world.DestroyActor(actors[index]));
+        }
+    }
+
+    const uint64 before = bed.server.replication->Placements().WrittenAtOnce();
+    bed.Pass();
+    CHECK(bed.server.replication->Placements().WrittenAtOnce() - before == plain);
+    for (uint32 index = 0; index < Count; ++index) {
+        if (isGone(index)) {
+            CHECK(bed.server.Find(actors[index]).IsNull());
+            continue;
+        }
+
+        const NetPlacement placement = ValuesOf(bed.server, actors[index]).placement;
+        CHECK(placement.location == Vec3d(index, 5.0, 0.0));
+        CHECK((placement.mode ==
+               (isRider(index) ? NetPlacementMode::Attached : NetPlacementMode::World)));
+    }
+}
+
+// 멈춘 뒤의 0이 나간다. 속도만 바뀐 것도 이동으로 적힌다.
+TEST(NetPlacementAtOnce_StoppingSendsZero) {
+    RangeBed bed;
+    const ObjectHandle mover = bed.Spawn(0.0);
+    bed.Pass(2);
+    const auto setVelocity = [&](const Vec3d& velocity) noexcept {
+        CHECK(bed.world.With<SceneComponent>(
+            RootOf(bed.world, mover),
+            [&](SceneComponent& scene) noexcept { scene.SetComponentVelocity(velocity); }));
+    };
+    const uint64 before = bed.server.replication->Placements().WrittenAtOnce();
+    setVelocity(Vec3d(5.0, 0.0, 0.0));
+    bed.Pass();
+    CHECK(ValuesOf(bed.server, mover).velocity == Vec3d(5.0, 0.0, 0.0));
+    bed.Pass(3); // 0이 아닌 동안 패스마다 다시 읽는다
+    CHECK(bed.server.replication->Placements().WrittenAtOnce() - before == 4);
+    setVelocity(Vec3d());
+    bed.Pass();
+    CHECK(ValuesOf(bed.server, mover).velocity == Vec3d());
+}
+
+} // namespace rocks::net::test::net_placement_at_once_tests_file

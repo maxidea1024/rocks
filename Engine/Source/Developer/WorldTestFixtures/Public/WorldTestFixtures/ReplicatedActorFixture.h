@@ -10,6 +10,7 @@
 #include <World/SoftEntityId.h>
 
 // 복제 클래스인 Actor와 Component다(Docs/Design/GameNetworking 6.22절 — 자기 복제 필드가 있다).
+// WorldTestFixtures의 복제 Actor는 모두에게 간다(Always). 거리를 보는 시험만 필터를 바꾼다.
 namespace rocks::world_fixture {
 
 // 아래 타입들의 복제 필드가 받은 값을 알릴 때 불린다. type은 필드를 선언한 타입이다. 시험이 끝나면
@@ -23,6 +24,7 @@ class ReplicatedActor : public Actor {
 
 public:
     explicit ReplicatedActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     // OnAwake가 부른다. 시험이 hook 안에서 일을 벌일 때 쓰고, 끝나면 null로 돌려놓는다.
@@ -92,6 +94,7 @@ class ReplicatedPartActor final : public Actor {
 
 public:
     explicit ReplicatedPartActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
 protected:
@@ -105,6 +108,7 @@ class ReplicatedPairActor final : public Actor {
 
 public:
     explicit ReplicatedPairActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     ROCKS_PROPERTY(Subobject) ObjectRef<ReplicatedComponent> first;
@@ -119,6 +123,7 @@ class ReplicatedAimActor final : public Actor {
 
 public:
     explicit ReplicatedAimActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     ROCKS_PROPERTY(Replicated, Transient) WeakObjectRef<Actor> aim;
@@ -132,6 +137,7 @@ class ReplicatedLinkActor final : public Actor {
 public:
     explicit ReplicatedLinkActor(Allocator& allocator) noexcept
         : Actor(allocator), target(allocator), saved(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 
     ROCKS_PROPERTY(Replicated) SoftEntityId target;

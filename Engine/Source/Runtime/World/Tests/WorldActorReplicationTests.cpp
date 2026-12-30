@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Object/PropertyPath.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
@@ -11,6 +12,7 @@
 #include <World/World.h>
 #include <WorldTestFixtures/CheatFixture.generated.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
+#include <WorldTestFixtures/RpcActorFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // Actor의 복제 설정, 끝내기, 함께 복제할 객체의 목록과 그 알림 시험이다(Docs/Design/GameNetworking
@@ -20,6 +22,7 @@ namespace rocks::test::world_actor_replication_tests_file {
 using world_fixture::ReplicatedActor;
 using world_fixture::ReplicatedComponent;
 using world_fixture::ReplicatedItem;
+using world_fixture::RpcItem;
 
 namespace {
 
@@ -70,13 +73,14 @@ struct ReplicationNotices {
 struct ReplicationWorld {
     explicit ReplicationWorld(bool authority = true) noexcept
         : types(allocator), modules(types, allocator) {
-        registered = RegisterWorldTypes(modules).IsOk() &&
+        registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
                      generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
         WorldDesc desc;
         desc.name = "ActorReplication";
         desc.context = {0x4143545245504c00ull, 1};
         desc.timeStep = {ReplicationStep, 0.25, 8};
         desc.hasAuthority = authority;
+        desc.objects.names = &names;
         auto created = UniquePtr<World>::TryMake(allocator, failing, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -90,6 +94,7 @@ struct ReplicationWorld {
         }
 
         world.Reset();
+        CHECK(names.Shutdown().IsOk());
         CHECK(modules.Unregister().IsOk());
     }
 
@@ -146,6 +151,30 @@ struct ReplicationWorld {
         return made ? Move(made.Value()) : RootRef<Object>();
     }
 
+    Name Named(StringView text) noexcept {
+        auto name = names.TryIntern(text);
+        CHECK(name);
+        return name ? name.Value() : Name{};
+    }
+
+    Result<void> SetFilter(ObjectHandle actor, NetFilterKind filter, Name name = {}) noexcept {
+        return world->With<Actor>(actor, [filter, name](Actor& value) noexcept {
+            return value.SetReplicationFilter(filter, name);
+        });
+    }
+
+    Result<void> SetFilterData(ObjectHandle actor, uint32 data) noexcept {
+        return world->With<Actor>(
+            actor, [data](Actor& value) noexcept { return value.SetReplicationFilterData(data); });
+    }
+
+    ActorReplication Settings(ObjectHandle actor) noexcept {
+        auto settings =
+            world->With<Actor>(actor, [](Actor& value) noexcept { return value.Replication(); });
+        CHECK(settings);
+        return settings ? settings.Value() : ActorReplication{};
+    }
+
     bool Enabled(ObjectHandle actor) noexcept {
         auto enabled = world->With<Actor>(
             actor, [](Actor& value) noexcept { return value.Replication().enabled; });
@@ -154,6 +183,7 @@ struct ReplicationWorld {
 
     SystemAllocator allocator;
     NFailAllocator failing{allocator};
+    NamePool names{allocator};
     TypeRegistry types;
     ModuleRegistration modules;
     bool registered = false;
@@ -344,7 +374,7 @@ TEST(WorldActorReplication_SubobjectsAreListedAndAnnounced) {
     CHECK(fixture.Remove(actor, first.Handle()).Error() == ErrorCode::Destroyed);
     REQUIRE(world.Tick(ReplicationStep));
     CHECK(fixture.notices.listed[0] == 2);
-    CHECK(fixture.notices.Are({ActorNoticeKind::Ending}));
+    CHECK(fixture.notices.Are({ActorNoticeKind::Ending, ActorNoticeKind::Ended}));
     CHECK(world.ReplicatedSubobjects(actor).IsEmpty());
 }
 
@@ -370,7 +400,7 @@ TEST(WorldActorReplication_OnlyOwnedReplicatedObjectsCanBeAdded) {
     CHECK(refused(foreign.Handle()) == ErrorCode::InvalidArgument);
     RootRef<Object> loose = fixture.Item(ObjectHandle{}, "Loose");
     CHECK(refused(loose.Handle()) == ErrorCode::InvalidArgument);
-    // 복제 필드가 없는 객체다.
+    // 복제 필드도 RPC도 없는 객체다.
     auto plain = world.Objects().NewObject<Object>(
         world.Access(), ObjectTypeIdOf<world_fixture::ConsoleProbe>(), actor, "Plain");
     REQUIRE(plain);
@@ -383,6 +413,19 @@ TEST(WorldActorReplication_OnlyOwnedReplicatedObjectsCanBeAdded) {
     CHECK(refused(goneHandle) != ErrorCode::None);
     CHECK(world.ReplicatedSubobjects(actor).IsEmpty());
     CHECK(fixture.notices.Are({}));
+}
+
+// RPC는 두 쪽이 함께 가진 객체라야 닿으므로, 복제 필드가 없어도 함께 복제할 수 있다.
+TEST(WorldActorReplication_ObjectsWithOnlyRpcsCanBeAdded) {
+    ReplicationWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Start(true);
+    auto callable = world.Objects().NewObject<Object>(world.Access(), ObjectTypeIdOf<RpcItem>(),
+                                                      actor, "Callable");
+    REQUIRE(callable);
+    CHECK(fixture.Add(actor, callable.Value().Handle()));
+    CHECK(world.ReplicatedSubobjects(actor).Size() == 1);
 }
 
 // 게임이 빼지 않고 버린 객체는 다음에 더할 때 목록에서 없어진다.
@@ -413,6 +456,71 @@ TEST(WorldActorReplication_AbandonedSubobjectsDoNotPileUp) {
     CHECK(world.ReplicatedSubobjects(actor)[0] == kept.Handle());
 }
 
+// 필터를 바꾸면 한 번 알린다. 값은 필터를 바꿔도 남고, 같은 값을 다시 정하면 다시 물으라고 알린다.
+TEST(WorldActorReplication_FiltersAreAnnounced) {
+    ReplicationWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    const ObjectHandle actor = fixture.Start(true);
+    const Name team = fixture.Named("Team");
+    const Name stealth = fixture.Named("Stealth");
+    const auto is = [&](NetFilterKind filter, Name name, uint32 data) noexcept {
+        const ActorReplication settings = fixture.Settings(actor);
+        return settings.enabled && settings.filter == filter && settings.filterName == name &&
+               settings.filterData == data;
+    };
+    CHECK(is(NetFilterKind::Spatial, {}, 0));
+
+    REQUIRE(fixture.SetFilterData(actor, 2));
+    CHECK(is(NetFilterKind::Spatial, {}, 2));
+    CHECK(fixture.notices.Are({ActorNoticeKind::ReplicationChanged}));
+    REQUIRE(fixture.SetFilter(actor, NetFilterKind::Custom, team));
+    CHECK(is(NetFilterKind::Custom, team, 2));
+    CHECK(fixture.notices.Are({ActorNoticeKind::ReplicationChanged}));
+    REQUIRE(fixture.SetFilter(actor, NetFilterKind::Custom, team));
+    CHECK(fixture.notices.Are({}));
+    REQUIRE(fixture.SetFilter(actor, NetFilterKind::Custom, stealth));
+    CHECK(is(NetFilterKind::Custom, stealth, 2));
+    CHECK(fixture.notices.Are({ActorNoticeKind::ReplicationChanged}));
+    for (const uint32 data : {2u, 2u}) {
+        REQUIRE(fixture.SetFilterData(actor, data));
+        CHECK(fixture.notices.heard[0].actor == actor);
+        CHECK(fixture.notices.Are({ActorNoticeKind::ReplicationFilterRepeated}));
+    }
+
+    REQUIRE(fixture.SetFilterData(actor, 0));
+    CHECK(fixture.notices.Are({ActorNoticeKind::ReplicationChanged}));
+    REQUIRE(fixture.SetFilterData(actor, 0));
+    CHECK(fixture.notices.Are({ActorNoticeKind::ReplicationFilterRepeated}));
+    // 이름을 주지 않으면 비운다.
+    REQUIRE(fixture.SetFilter(actor, NetFilterKind::Always));
+    CHECK(is(NetFilterKind::Always, {}, 0));
+    CHECK(fixture.notices.Are({ActorNoticeKind::ReplicationChanged}));
+
+    REQUIRE(world.DestroyActor(actor));
+    CHECK(fixture.SetFilter(actor, NetFilterKind::OwnerOnly).Error() == ErrorCode::Destroyed);
+    CHECK(fixture.SetFilterData(actor, 0).Error() == ErrorCode::Destroyed);
+    CHECK(fixture.SetFilterData(actor, 7).Error() == ErrorCode::Destroyed);
+}
+
+// 시작하기 전에 정한 것은 알리지 않는다. 시작을 알릴 때 이미 그 값이다.
+TEST(WorldActorReplication_FiltersOfUnstartedActorsAreQuiet) {
+    ReplicationWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto actor = world.SpawnActorDeferred<Actor>();
+    REQUIRE(actor);
+    REQUIRE(fixture.Set(actor.Value(), true));
+    REQUIRE(fixture.SetFilter(actor.Value(), NetFilterKind::Custom, fixture.Named("Team")));
+    REQUIRE(fixture.SetFilterData(actor.Value(), 3));
+    REQUIRE(fixture.SetFilterData(actor.Value(), 3));
+    CHECK(fixture.notices.Are({}));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    REQUIRE(world.Tick(ReplicationStep));
+    CHECK(fixture.notices.Are({ActorNoticeKind::Starting}));
+    CHECK(fixture.Settings(actor.Value()).filterData == 3);
+}
+
 // 서버에서 받은 Actor의 복제는 클라이언트가 바꾸지 못한다.
 TEST(WorldActorReplication_ReceivedActorsCannotBeChanged) {
     ReplicationWorld fixture(false);
@@ -429,6 +537,13 @@ TEST(WorldActorReplication_ReceivedActorsCannotBeChanged) {
     CHECK(fixture.Stop(received.Value(), true).Error() == ErrorCode::InvalidArgument);
     CHECK(fixture.Add(received.Value(), item.Handle()).Error() == ErrorCode::InvalidArgument);
     CHECK(fixture.Remove(received.Value(), item.Handle()).Error() == ErrorCode::InvalidArgument);
+    CHECK(fixture.SetFilter(received.Value(), NetFilterKind::Always).Error() ==
+          ErrorCode::InvalidArgument);
+    for (const uint32 data : {0u, 5u}) {
+        CHECK(fixture.SetFilterData(received.Value(), data).Error() == ErrorCode::InvalidArgument);
+    }
+
+    CHECK(fixture.Settings(received.Value()) == ActorReplication{});
     CHECK(!fixture.Enabled(received.Value()));
     CHECK(world.ReplicatedSubobjects(received.Value()).IsEmpty());
     CHECK(fixture.notices.Are({}));
@@ -477,7 +592,12 @@ TEST(WorldActorReplication_OutsideAWorldOnlyTheSettingChanges) {
         REQUIRE(value);
         Actor& actor = *value.Value();
         REQUIRE(actor.SetReplicated(true));
+        REQUIRE(actor.SetReplicationFilter(NetFilterKind::OwnerOnly));
+        REQUIRE(actor.SetReplicationFilterData(4));
+        REQUIRE(actor.SetReplicationFilterData(4));
         CHECK(actor.Replication().enabled);
+        CHECK(actor.Replication().filter == NetFilterKind::OwnerOnly);
+        CHECK(actor.Replication().filterData == 4);
         CHECK(actor.StopReplication(true).Error() == ErrorCode::InvalidArgument);
         CHECK(actor.AddReplicatedSubobject(ObjectHandle{}).Error() == ErrorCode::InvalidArgument);
         CHECK(actor.RemoveReplicatedSubobject(ObjectHandle{}).Error() ==

@@ -1,6 +1,6 @@
 #pragma once
 
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
@@ -20,8 +20,9 @@ namespace rocks {
 struct SkeletalMeshPostProcess {
     explicit SkeletalMeshPostProcess(Allocator& allocator) noexcept;
 
-    // pose와 커브를 고치기 전의 것으로 적는다. 오류: 할당 실패. 그때 적은 것은 쓸 수 없다.
-    Result<void> KeepInput(Span<const Transform3f> local, const CurveSet& curves) noexcept;
+    // pose와 함께 나르는 값을 고치기 전의 것으로 적는다. 오류: 할당 실패. 그때 적은 것은 쓸 수
+    // 없다.
+    Result<void> KeepInput(Span<const Transform3f> local, const PoseChannels& channels) noexcept;
 
     SkeletalMeshGraphPlayback playback;
     // 로드 자리를 쥔 그래프다. 쥐지 않았으면 null이다.
@@ -40,7 +41,7 @@ struct SkeletalMeshPostProcess {
     // 잇는다.
     bool isShown = false;
     Array<Transform3f> inputLocal;
-    CurveSet inputCurves;
+    PoseChannels inputChannels;
 
     SkeletalMeshClipEventChannel events;
     // 주 재생의 이벤트 확률이 후처리의 유무에 따라 바뀌지 않게 따로 둔다.

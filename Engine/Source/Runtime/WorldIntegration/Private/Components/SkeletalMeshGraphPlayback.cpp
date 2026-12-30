@@ -9,7 +9,7 @@
 #include <AnimationGraph/AnimationProgramLimits.h>
 #include <AnimationGraph/AnimationStateWarning.h>
 #include <AnimationGraph/AnimationSyncWarning.h>
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <AnimationRuntime/RequiredBones.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -220,6 +220,7 @@ SkeletalMeshGraphPlayback::FindBinding(const SharedPtr<const AnimationGraphShare
     target.boneCurves = mesh->linkedCurves.View();
     target.masks = mesh->boneMasks.View();
     target.slotGroups = mesh->slotGroups.View();
+    target.curveNames = mesh->curveNames.View();
     auto bound = BindAnimationGraph(data, target, allocator_);
     if (!bound) {
         return bound;
@@ -477,8 +478,8 @@ void SkeletalMeshGraphPlayback::ReuseStateChanges(Array<AnimationStateChange>&& 
 Result<void> SkeletalMeshGraphPlayback::Evaluate(const RequiredBones& required,
                                                  const AnimationGraphEvaluation& options,
                                                  Span<Transform3f> local,
-                                                 CurveSet& curves) noexcept {
-    if (auto evaluated = Instance().Evaluate(required, pose_, curves, options); !evaluated) {
+                                                 PoseChannels& channels) noexcept {
+    if (auto evaluated = Instance().Evaluate(required, pose_, channels, options); !evaluated) {
         return evaluated;
     }
 

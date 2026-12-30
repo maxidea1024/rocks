@@ -39,6 +39,11 @@ public:
         return mesh_.boneCurves;
     }
 
+    // 스켈레톤의 커브 이름이다. 문맥보다 오래 쓰려면 복사한다.
+    Span<const Name> CurveNames() const noexcept {
+        return mesh_.curveNames;
+    }
+
     // ReadReference(field, NodeAsset)가 준 번호의 실행 자료다. T로 만든 것이 아니면 nullptr이다.
     // 컴파일한 뒤 에셋이 다른 타입으로 바뀌면 생긴다. 노드는 InvalidArgument로 끝낸다. 그래프
     // 자료가 갖고 있어 연결보다 오래 산다.

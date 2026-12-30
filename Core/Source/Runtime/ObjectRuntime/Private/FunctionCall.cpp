@@ -199,6 +199,24 @@ Result<void> FunctionCall::Invoke(ObjectRegistry& registry, const ObjectAccessCo
     return function_.Ops().invoke(registry, access, self, frame_);
 }
 
+Result<bool> FunctionCall::Validate(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle self) const noexcept {
+    if (frame_ == nullptr || self.IsNull()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return function_.Ops().validate != nullptr
+               ? function_.Ops().validate(registry, access, self, frame_)
+               : Result<bool>::Success(true);
+}
+
+void* FunctionCall::ArgumentSlot(usize index) noexcept {
+    const Span<const ParameterSchema> parameters = function_.Schema().parameters;
+    return frame_ != nullptr && index < parameters.Size()
+               ? static_cast<uint8*>(frame_) + parameters[index].offset
+               : nullptr;
+}
+
 Result<void> FunctionCall::InvokeBase(ObjectRegistry& registry, const ObjectAccessContext& access,
                                       ObjectHandle self) noexcept {
     const FunctionSchema& schema = function_.Schema();

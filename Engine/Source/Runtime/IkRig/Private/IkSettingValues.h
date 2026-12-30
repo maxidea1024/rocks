@@ -4,6 +4,7 @@
 #include <Core/Math/Vector3.h>
 #include <IkRig/BodyMoverIkSettings.h>
 #include <IkRig/FullBodyIkSettings.h>
+#include <IkRig/FullBodyIkTuning.h>
 #include <IkRig/LimbIkSettings.h>
 #include <IkRig/PoleIkSettings.h>
 #include <IkRig/SetTransformIkSettings.h>
@@ -65,8 +66,9 @@ void ForEachValue(const SetTransformIkSettings& settings, Fn&& fn) noexcept {
     fn("settings.alpha", settings.alpha);
 }
 
-template <class Fn>
-void ForEachValue(const FullBodyIkSettings& settings, Fn&& fn) noexcept {
+// 전신 풀이의 정도다. 설정(FullBodyIkSettings)과 FullBodyIkTuning이 같은 칸을 갖는다.
+template <class Tuning, class Fn>
+void ForEachTuningValue(const Tuning& settings, Fn&& fn) noexcept {
     const FullBodyIkRootPrePull& pull = settings.rootPrePull;
     fn("settings.massMultiplier", settings.massMultiplier);
     fn("settings.rootPrePull.positionAlpha", pull.positionAlpha);
@@ -76,6 +78,16 @@ void ForEachValue(const FullBodyIkSettings& settings, Fn&& fn) noexcept {
     fn("settings.pullChainAlpha", settings.pullChainAlpha);
     fn("settings.maxAngle", settings.maxAngle);
     fn("settings.overRelaxation", settings.overRelaxation);
+}
+
+template <class Fn>
+void ForEachValue(const FullBodyIkSettings& settings, Fn&& fn) noexcept {
+    ForEachTuningValue(settings, fn);
+}
+
+template <class Fn>
+void ForEachValue(const FullBodyIkTuning& tuning, Fn&& fn) noexcept {
+    ForEachTuningValue(tuning, fn);
 }
 
 template <class Fn>

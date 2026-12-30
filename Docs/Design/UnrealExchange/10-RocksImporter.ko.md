@@ -20,7 +20,7 @@ asset-import-unreal <묶음 디렉터리> [--root=/Game/Unreal] [--only=<objectP
 
 - `--only`는 지정한 에셋과 그 Hard 닫힘을 가져온다(경로 대응은 9.1절이라 결과가 전체 임포트와 같다).
 - `--dry-run`은 검증·대응·경로 계산만 하고 결과 표(만들 에셋, 진단)를 출력한다.
-- 결과 보고: 에셋별 성공·실패·경고 수, 머티리얼 번역 결과(1·2·3번 비율), 번역 못 한 노드 클래스 빈도 표. 번역 표를 채울 우선순위를 정하는 데 쓴다.
+- 결과 보고: 에셋별 성공·실패·경고 수, 머티리얼 번역 결과(1·2·3번 비율), 번역 못 한 노드 클래스 빈도 표. 번역 표를 채울 우선순위를 정하는 데 쓴다. 머티리얼의 결과 비율과 Control Rig의 결과, 노드 빈도(28.5절)는 임포트한 에셋의 태그를 모아 끝 줄 앞에 적는다(개정 110). 머티리얼의 노드 빈도 표는 아직 없다. 경고 `UntranslatedMaterialNode`와 로그로 본다.
 
 ### 10.3 진단 코드
 
@@ -45,6 +45,11 @@ AssetSystem 4.6절 진단 표에 등록한다(요구 UXR3).
 | `InactiveMaterialPin` | 정보 | 8.8절 1·2번 — UE가 읽지 않는 출력 핀의 연결(설계) |
 | `SubstrateLimitExceeded` | 경고 | 8.8절 5번 — UE가 컴파일하지 못하는 Substrate 트리(설계) |
 | `MaterialResultChanged` | 경고 | 8.9절 10번 UX6b3 — 재임포트로 결과 1·2·3번이 바뀜(detail = 옛 번호 << 32 \| 새 번호) |
+| `UntranslatedRigNode` | 경고 | 28.9절 — 옮기지 못한 Control Rig 노드(detail = `ExchangeRigNodeProblem`) |
+| `RigDisabled` | 경고 | 28.9절 — 이벤트에서 닿는 노드를 옮기지 못해 이벤트를 끊음(detail = 그런 노드의 수) |
+| `RigResultChanged` | 경고 | 28.5절 — 재임포트로 옮긴 rig(1)와 멈춘 rig(2) 사이가 바뀜(detail = 옛 번호 << 32 \| 새 번호) |
+| `RigGraphReplaced` | 경고 | 28.5절 — 앞 임포트 뒤에 고친 그래프를 재임포트가 바꿈 |
+| `RigUserBroken` | 경고 | 28.5절 — 다시 임포트한 rig를 쓰는 rig가 컴파일되지 않음(세부 규칙 `BrokenUser`, 글 = 그 rig의 논리 경로) |
 
 메시·애니메이션 데이터 검증 진단은 MeshAnimationAssets 11절, 텍스처는 AssetSystem 4.6절 코드를 그대로 쓴다.
 
@@ -107,7 +112,7 @@ UX1c는 A2f 임포트 프레임워크를 고치지 않고 할 수 있는 Rocks �
    - 임포터 오류는 그 에셋의 실패이고 다음 에셋으로 넘어간다(9.3절 부분 결과). 할당 실패만 실행 전체를 멈춘다.
 9. **명령 `asset-import-unreal`.** 문법은 10.2절에 공통 옵션 `--project=<경로>`·`--wait=<초>`를 더한 것이다. 같은 옵션 둘(`--only` 제외), 빈 값, 모르는 옵션(이름은 대소문자 구분), `--mesh-normals`의 값이 `unreal`·`rocks`가 아님, `--wait`가 다른 에셋 명령의 규칙(10진 숫자, 하루 이하)을 어김, 위치 인자 수가 하나가 아님은 사용법 오류(종료 코드 2)다. `--dry-run`은 잠금을 잡지 않는다(다른 쪽이 잠금을 쥐어도 된다). `--mesh-normals`는 요청 옵션으로 임포터에 넘긴다(쓰는 것은 UX3b). 손실 원본 옵션 `--allow-lossy-origin`은 두지 않는다(사용자 결정 2026-11-23 — JPEG 원본은 옵션 없이 받는다, 4.3절). 출력:
    - 표준 출력, 에셋마다 계획·실행 순서로: `asset-import-unreal: <동작> <objectPath> <대상 경로>[ <AssetId>]`. 동작은 `--dry-run`이면 `plan-create`(id 없음)·`plan-reimport`, 실행이면 `created`·`reimported`다. 실패는 `failed <objectPath> <진단 코드>`(코드가 없으면 원본 오류 이름), 건너뜀은 `skipped <objectPath> <unsupported|no-importer>`다.
-   - 표준 오류: 묶음 진단마다 `asset-import-unreal: <코드>: <objectPath 또는 bundle>: <error|warning|info> <세부 규칙>[ <text>]`(진단 순서, 상한을 넘어 버린 수는 `dropped <수> diagnostics` 한 줄), 그 뒤 서비스 경고마다 `asset-import-unreal: <코드>: <텍스트>: warning`, 색인 캐시를 쓰지 못하면 `<오류>: <Intermediate 경로>: warning CacheNotWritten`.
+   - 표준 오류: 묶음 진단마다 `asset-import-unreal: <코드>: <objectPath 또는 bundle>: <error|warning|info> <세부 규칙>[ <text>]`(진단 순서, 상한을 넘어 버린 수는 `dropped <수> diagnostics` 한 줄), 그 뒤 서비스 경고마다 `asset-import-unreal: <코드>: <텍스트>: warning`(텍스트가 없는 임포터 경고는 그 자리에 에셋의 논리 경로, 색인에 없으면 AssetId), 색인 캐시를 쓰지 못하면 `<오류>: <Intermediate 경로>: warning CacheNotWritten`.
    - 끝 줄(표준 출력): 실행이면 `asset-import-unreal: <만듦> created, <재임포트> reimported, <실패> failed, <건너뜀> skipped`, `--dry-run`이면 `<수> to create, <수> to reimport, <실패> failed, <건너뜀> skipped`. 종료 코드는 실패한 에셋이 없으면 0, 있으면 1이다. 묶음 읽기 전체 실패·`--only` 값이 묶음에 없음·계획 실패(잘못된 root)·종류별 임포터 등록 실패·세션 열기 실패(잠금 Busy 포함)는 그 실패 줄을 쓰고 1이다.
 10. **명령 등록.** Commandlet 실행 파일이 UnrealExchange 플러그인 모듈에 의존하고(BuildTargets BD39 — Program은 켠 플러그인 모듈에 의존할 수 있다) 호스트가 `asset-import-unreal`을 등록한다. 명령 함수는 플러그인의 `RunAssetImportUnrealCommand`(문맥 `UnrealExchangeCommandContext` — 에셋 명령 문맥과 종류별 임포터 등록 hook)이고, EngineTests가 시험 임포터로 프로세스 안에서 부른다. 모듈 시작이 명령을 스스로 등록하는 길(UE commandlet 클래스 탐색 대응)은 모듈 로더 쪽 기능이 없어 두지 않았다.
 11. **새 세부 규칙.** `AmbiguousExisting`·`PathTaken`(5번), `HardCycle`(8번), `NoKindImporter`(8번). 진단 코드는 기존 것(`UnrealPathCollision`·`UnsupportedCycle`·`UnsupportedAsset`·`MissingDependency`·`MissingUnrealDependency`)을 쓴다.

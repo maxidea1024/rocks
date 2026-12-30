@@ -187,6 +187,41 @@ Result<void> Actor::SetReplicateTransform(bool replicated) noexcept {
     return AssignReplication(next);
 }
 
+Result<void> Actor::SetReplicationFilter(NetFilterKind filter, Name filterName) noexcept {
+    if (world_ != nullptr) {
+        if (auto allowed = world_->CheckActorReplicationChange(Handle()); !allowed) {
+            return allowed;
+        }
+    }
+
+    ActorReplication next = replication_;
+    next.filter = filter;
+    next.filterName = filterName;
+    return AssignReplication(next);
+}
+
+Result<void> Actor::SetReplicationFilterData(uint32 filterData) noexcept {
+    if (world_ != nullptr) {
+        if (auto allowed = world_->CheckActorReplicationChange(Handle()); !allowed) {
+            return allowed;
+        }
+    }
+
+    if (replication_.filterData == filterData) {
+        // setter는 같은 값을 알리지 않는다.
+        if (world_ != nullptr) {
+            world_->NoticeAnnouncedActor(ActorNoticeKind::ReplicationFilterRepeated, Handle(),
+                                         ObjectHandle{});
+        }
+
+        return Result<void>::Success();
+    }
+
+    ActorReplication next = replication_;
+    next.filterData = filterData;
+    return AssignReplication(next);
+}
+
 Result<void> Actor::StopReplication(bool keepOnClients) noexcept {
     if (world_ == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -594,19 +629,8 @@ Vec3d Actor::Velocity() const noexcept {
         return Vec3d();
     }
 
-    // 합친 body의 속도는 weld 루트가 안다. 그 루트를 서버나 게임이 옮기면 시뮬레이션하지 않는다.
-    ObjectHandle source = root;
-    auto simulated = world_->With<PrimitiveComponent>(root, [&](PrimitiveComponent& body) noexcept {
-        source = body.IsWelded() ? body.WeldRoot() : root;
-        return body.IsSimulatingPhysics() ? Optional<Vec3d>(body.GetPhysicsLinearVelocity())
-                                          : Optional<Vec3d>();
-    });
-    if (simulated && simulated.Value()) {
-        return *simulated.Value();
-    }
-
     auto velocity = world_->With<SceneComponent>(
-        source, [](SceneComponent& scene) noexcept { return scene.ComponentVelocity(); });
+        root, [](SceneComponent& scene) noexcept { return scene.CurrentVelocity(); });
     return velocity ? velocity.Value() : Vec3d();
 }
 

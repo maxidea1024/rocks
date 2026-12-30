@@ -65,6 +65,16 @@ bool NetPlacedObjects::IsEnded(ObjectHandle object) const noexcept {
                                world_.IsActorGoneOnClients(actor));
 }
 
+Guid NetPlacedObjects::LevelKeyOf(ObjectHandle object) const noexcept {
+    const ObjectHandle actor = world_.GetOwningActor(object);
+    if (!world_.IsActorPlacedInNetLevel(actor)) {
+        return Guid{};
+    }
+
+    const auto level = world_.GetActorLevel(actor);
+    return level ? world_.GetLevelNetKey(level.Value()) : Guid{};
+}
+
 uint64 NetPlacedObjects::Revision() const noexcept {
     return world_.PlacedRevision();
 }

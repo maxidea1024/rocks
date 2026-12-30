@@ -54,6 +54,9 @@ public:
         return controller_;
     }
 
+    // 조종하는 Controller가 이 World의 PlayerController인지다.
+    bool HasPlayerController() const noexcept override;
+
     // 조종하는 Controller의 PlayerState다(없으면 null).
     ObjectHandle PlayerStateHandle() const noexcept {
         return playerState_.Handle();

@@ -148,6 +148,15 @@ Result<void> SkeletalMeshBlendPlayback::EvaluateCurves(CurveSet& out) noexcept {
     return EvaluateAnimationBlendCurves(*data_, bindings_.View(), player_, out, scratch_);
 }
 
+Result<void>
+SkeletalMeshBlendPlayback::EvaluateAttributes(const RequiredBones& required,
+                                              const AnimationAttributeBlendModeTable* modes,
+                                              AnimationAttributeSet& out) noexcept {
+    ROCKS_ASSERT(static_cast<bool>(data_));
+    return EvaluateAnimationBlendAttributes(required, *data_, bindings_.View(), player_, modes, out,
+                                            scratch_);
+}
+
 Optional<Transform3f> SkeletalMeshBlendPlayback::RootMotion() const noexcept {
     ROCKS_ASSERT(static_cast<bool>(data_));
     return ExtractAnimationBlendRootMotion(*data_, bindings_.View(), advanced_.View());

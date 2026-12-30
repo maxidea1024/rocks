@@ -323,7 +323,7 @@ public:
         }
 
         Run(context, settings, source, values.Value(), given, result.Local());
-        return context.Options().evaluatesCurves ? WriteCurves(result.Curves())
+        return context.Options().evaluatesCurves ? WriteCurves(result.Channels().curves)
                                                  : Result<void>::Success();
     }
 
@@ -388,7 +388,9 @@ private:
 
         const Span<const uint16> bones = context.Required().Evaluate();
         FillComponentSpace(context.Bones(), input.Local(), bones, inputComponent_.View());
-        return {.component = inputComponent_.View(), .evaluated = bones, .curves = &input.Curves()};
+        return {.component = inputComponent_.View(),
+                .evaluated = bones,
+                .curves = &input.Channels().curves};
     }
 
     SourcePose MeshSource(const AnimationEvaluateContext& context, const Settings& settings,

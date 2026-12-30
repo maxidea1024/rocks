@@ -11,6 +11,6 @@ namespace rocks::material::detail {
 //   name.SampleGrad(샘플러, uv, ddx, ddy)
 // 인자가 더 있으면 texel 단위의 offset이나 mip 하한이라 장치 텍스처의 mip을 기준으로 한다. 모르는
 // 쓰임이 조용히 흐려지지 않도록 확실한 것만 괜찮다고 본다.
-bool UsesTextureMips(StringView code, StringView name) noexcept;
+ROCKS_MATERIALCOMPILER_API bool UsesTextureMips(StringView code, StringView name) noexcept;
 
 } // namespace rocks::material::detail

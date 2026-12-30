@@ -17,6 +17,8 @@ struct PlacementHooks {
     void* mountRegisterUser = nullptr;
     PlacedActor::Hook actor = nullptr;
     void* actorUser = nullptr;
+    PlacedActor::VelocityHook velocity = nullptr;
+    void* velocityUser = nullptr;
     PlacedCrate::OverlapHook overlap = nullptr;
     void* overlapUser = nullptr;
     bool rootAtRegister = false;
@@ -74,6 +76,19 @@ void PlacedRoot::OnTransformUpdated() noexcept {
     if (placementHooks.moved != nullptr) {
         placementHooks.moved(*this, placementHooks.movedUser);
     }
+}
+
+void PlacedActor::SetVelocityHook(VelocityHook hook, void* user) noexcept {
+    placementHooks.velocity = hook;
+    placementHooks.velocityUser = user;
+}
+
+Vec3d PlacedActor::Velocity() const noexcept {
+    if (placementHooks.velocity != nullptr) {
+        placementHooks.velocity(*this, placementHooks.velocityUser);
+    }
+
+    return Actor::Velocity();
 }
 
 void PlacedMount::SetAwakeHook(AwakeHook hook, void* user) noexcept {

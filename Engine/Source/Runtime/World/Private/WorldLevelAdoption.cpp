@@ -664,7 +664,7 @@ Result<void> World::RecordActorBatch(detail::ActorBatch& batch) noexcept {
             ComponentRecord entry;
             entry.component = component.handle;
             entry.actor = actor.handle;
-            entry.netClass = HasOwnNetFields(component.handle, false);
+            entry.netClass = HasOwnNetMembers(component.handle, false);
             // prefab의 것은 RecordPrefabActors가 원형의 번호를 준다.
             entry.placedIndex = batch.prefab == nullptr && index < NumericLimits<uint16>::Max()
                                     ? static_cast<uint16>(index + 1)

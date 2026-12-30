@@ -34,8 +34,8 @@ TEST(AnimationGraphMix_TwoPosesAreBlendedLikeTheFunction) {
     BlendTwoPoses(first.View(), second.View(), 0.75f, scene.clips.required.Evaluate(),
                   first.View());
     CHECK(scene.SameNormalized(first));
-    CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 1.5f, PlayTolerance));
-    CHECK(Near(scene.poseCurves.Get(scene.N("Blink")), 1.0f, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 1.5f, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Blink")), 1.0f, PlayTolerance));
     CHECK(scene.BuffersAreFree());
 }
 

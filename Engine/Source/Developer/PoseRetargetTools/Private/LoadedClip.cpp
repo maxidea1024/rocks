@@ -17,7 +17,8 @@ namespace rocks::clip_retarget {
 
 namespace {
 
-// 원본의 frame rate 그대로 재생 데이터를 만들고 원본 메시에 묶는다.
+// 원본의 frame rate 그대로 재생 데이터를 만들고 원본 메시에 묶는다. 속성은 리타깃이 쓰지 않으므로
+// 넣지 않는다. 새 클립의 속성은 ClipFields가 그대로 옮긴다.
 Result<void> BuildPlayback(const AnimationClip& clip, const Skeleton& skeleton,
                            const PoseSkeleton& bones, const ClipSource& source,
                            ClipRetargetItem& item, LoadedClip& out) noexcept {
