@@ -15,6 +15,8 @@ ROCKS_SHADER_TYPE_NAME(VirtualShadowLinkPagesComputeType, "VirtualShadowLinkPage
 ROCKS_SHADER_TYPE_NAME(VirtualShadowPreparePagesComputeType, "VirtualShadowPreparePagesCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowInitPagesComputeType, "VirtualShadowInitPagesCompute");
 ROCKS_SHADER_TYPE_NAME(VirtualShadowStatsComputeType, "VirtualShadowStatsCompute");
+// 화면 화소의 요청(3.4절)이다.
+ROCKS_SHADER_TYPE_NAME(VirtualShadowRequestComputeType, "VirtualShadowRequestCompute");
 
 inline constexpr char VirtualShadowMapsName[] = "virtualShadowMaps";
 inline constexpr char VirtualShadowBlocksName[] = "virtualShadowBlocks";
@@ -32,5 +34,7 @@ inline constexpr char VirtualShadowInitPagesName[] = "virtualShadowInitPages";
 inline constexpr char VirtualShadowCountsName[] = "virtualShadowCounts";
 inline constexpr char VirtualShadowDepthsName[] = "virtualShadowDepths";
 inline constexpr char VirtualShadowStatsName[] = "virtualShadowStats";
+inline constexpr char VirtualShadowLightDataName[] = "virtualShadowLightData";
+inline constexpr char VirtualShadowLightGridName[] = "virtualShadowLightGrid";
 
 } // namespace rocks::render

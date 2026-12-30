@@ -25,6 +25,8 @@ struct VirtualShadowMap {
     // 방향광의 단계다. 지역 광원이면 clipmap이 거짓이고 level은 쓰지 않는다.
     bool clipmap = false;
     int32 level = 0;
+    // 지역 광원의 감쇠 반경(cm)이다.
+    double radius = 0.0;
     // 지역 광원의 맵이 갖는 가장 또렷한 mip이다. 방향광은 0이다.
     uint32 firstMip = 0;
     // 방향광: 다음 단계의 페이지 = (이 단계의 페이지 >> 1) + nextOffset. stepsLeft는 뒤에 남은 단계
@@ -35,6 +37,10 @@ struct VirtualShadowMap {
     uint32 view = VirtualShadowAllViews;
     // 화소가 읽을 단계나 mip을 고르는 치우침이다(SetDetailBias).
     double detailBias = 0.0;
+    // 화면 화소로 페이지를 요청하지 않는다(SetCoarseOnly).
+    bool coarseOnly = false;
+    // 화소 하나가 켜는 받는 곳 mask의 반지름(texel)이다. 방향광만 쓴다.
+    double maskRadius = 0.0;
     // 페이지 표, 플래그 피라미드, 받는 곳 mask 피라미드의 시작 자리다. mask가 없으면
     // VirtualShadowNone이다.
     uint32 table = 0;
@@ -91,6 +97,10 @@ public:
     // 방향광은 VirtualShadowClipmapBias, 지역 광원은 설정 + 전역의 합이다. 직교 화면의 방향광은
     // 설정 + 화면 + 전역의 합이고, 셰이더가 그 값의 내림과 점을 담는 단계 가운데 성긴 쪽을 쓴다.
     ROCKS_RENDERER_API void SetDetailBias(uint32 light, double bias) noexcept;
+
+    // 화면이 이 광원의 그림자를 맵에서 읽지 않는다(광선 추적 그림자). 안개와 반투명이 읽을 거친
+    // 페이지만 둔다.
+    ROCKS_RENDERER_API void SetCoarseOnly(uint32 light) noexcept;
 
     // 번호와 자리를 정한다. 표가 상한을 넘으면 먼 광원부터 성기게 한다.
     ROCKS_RENDERER_API Result<void> Finish() noexcept;

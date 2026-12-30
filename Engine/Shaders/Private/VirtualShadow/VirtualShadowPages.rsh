@@ -13,21 +13,11 @@
 #include "/Engine/Shared/VirtualShadowPageLayout.h"
 #include "/Engine/Generated/RendererShaders/VirtualShadowPageConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VirtualShadowPageParameters.rsh"
+#include "/Engine/Private/VirtualShadow/VirtualShadowCommon.rsh"
 
 // 이 프레임의 첫 실행이다(지난 맵 번호를 옮긴다). 풀을 막 만들었다(기록과 차례가 없다).
 static const uint VirtualShadowRunFirst = 1u;
 static const uint VirtualShadowRunReset = 2u;
-
-struct VirtualShadowPageMap {
-    uint flags;
-    uint table;
-    uint pageFlags;
-    uint mask;
-    uint firstMip;
-    int2 next;
-    uint stepsLeft;
-    uint view;
-};
 
 // 표의 칸 하나가 맵의 어디인지다.
 struct VirtualShadowCell {
@@ -45,33 +35,6 @@ struct VirtualShadowRecord {
     uint drawn;
     uint lodPage;
 };
-
-VirtualShadowPageMap LoadVirtualShadowMap(uint map) {
-    const uint base = map * VirtualShadowMapWords;
-    const uint4 first = virtualShadowMaps.Load4((base + VirtualShadowMapFlags) * 4u);
-    const uint4 second = virtualShadowMaps.Load4((base + VirtualShadowMapFirstMip) * 4u);
-    VirtualShadowPageMap result;
-    result.flags = first.x;
-    result.table = first.y;
-    result.pageFlags = first.z;
-    result.mask = first.w;
-    result.firstMip = second.x;
-    result.next = asint(second.yz);
-    result.stepsLeft = second.w;
-    result.view = virtualShadowMaps.Load((base + VirtualShadowMapView) * 4u);
-    return result;
-}
-
-// mip부터 마지막 mip까지의 칸 수다.
-uint VirtualShadowPyramidCells(uint mip) {
-    return ((4u << (2u * (VirtualShadowMipCount - 1u - mip))) - 1u) / 3u;
-}
-
-// 맵 안에서 페이지의 칸이다. 표와 요청이 함께 쓴다.
-uint VirtualShadowCellOf(uint firstMip, uint mip, uint2 page) {
-    return VirtualShadowPyramidCells(firstMip) - VirtualShadowPyramidCells(mip) +
-           page.y * (VirtualShadowMapPages >> mip) + page.x;
-}
 
 // 묶음의 칸을 맵, mip, 페이지로 푼다.
 VirtualShadowCell VirtualShadowCellAt(uint map, VirtualShadowPageMap data, uint cell) {

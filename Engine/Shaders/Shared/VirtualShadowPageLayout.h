@@ -35,11 +35,17 @@ ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapBias = 27u;
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapLevel = 28u;
 // 이 맵을 쓰는 화면이다. 지역 광원의 맵은 VirtualShadowNone(모든 화면)이다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapView = 29u;
+// mip 0의 texel 하나가 덮는 폭(float, cm)이다. 원근은 광원에서의 깊이 1 cm마다의 값이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapTexelSize = 30u;
+// 화소 하나가 켜는 받는 곳 mask의 반지름(float, texel)이다.
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapMaskRadius = 31u;
 
 // 맵의 플래그다.
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapClipmap = 1u << 0u;
 // 정적 층을 쓴다. 없으면 모든 물체를 동적 층에 바로 그린다(4.2절).
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapStaticLayer = 1u << 1u;
+// 화면 화소로 페이지를 요청하지 않는다. 거친 페이지만 둔다(광선 추적 광원 — 3.4절).
+ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowMapCoarseOnly = 1u << 2u;
 
 // ---- 표의 묶음: 64칸은 한 맵의 것이다 ----
 ROCKS_VIRTUAL_SHADOW_CONSTANT VirtualShadowBlockCells = 64u;

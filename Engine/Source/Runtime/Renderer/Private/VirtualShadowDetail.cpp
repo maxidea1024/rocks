@@ -78,6 +78,18 @@ double VirtualShadowFinestMip(const RenderView& view, const RenderLightDesc& lig
                                  VirtualShadowPixelSize(view, depth), bias);
 }
 
+double VirtualShadowMaskRadius(const RenderLightDesc& light) noexcept {
+    // 단계 L을 읽는 점은 2^(L + 1) cm 안에 있고 texel은 2^(L − 11) cm다. 그래서 카메라까지의 거리는
+    // 어느 단계에서든 4096 texel을 넘지 않는다.
+    constexpr double MaxDistanceTexels = VirtualShadowMapTexels / 4.0;
+    // 시작점을 흩뜨리는 1 texel(6.2절)과, 화면을 2화소마다 보는 동안 건너뛴 이웃의 몫이다.
+    constexpr double Slack = 4.0;
+    const double sine = math::Clamp(static_cast<double>(light.sourceRadius) *
+                                        static_cast<double>(light.shadowSourceAngleFactor),
+                                    0.0, 1.0);
+    return MaxDistanceTexels * VirtualShadowDirectionalRayLength * sine + Slack;
+}
+
 uint32 SelectVirtualShadowFirstMip(double finest, uint32 previous) noexcept {
     // 성겨지는 쪽의 여유다.
     constexpr double Slack = 0.5;

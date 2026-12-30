@@ -11,6 +11,8 @@ static const uint ForwardLightKindSpot = 2u;
 static const uint ForwardLightKindRect = 3u;
 // 칸 2의 w = 종류 + 이 배수 × lighting channel 비트다.
 static const uint ForwardLightChannelScale = 4u;
+// 프리미티브 lighting channel이다(프리미티브 채널이 생기기 전에는 채널 0 — 24.5절).
+static const uint ForwardPrimitiveLightingChannels = 1u;
 // 칸 5 z의 표지 bit다(32.6.19절).
 static const uint ForwardLightFlagShadows = 1u;
 static const uint ForwardLightFlagTransmission = 2u;
@@ -36,4 +38,15 @@ bool ForwardLightContactShadowEligible(float packed) {
 
 uint ForwardLightRayShadowLayer(float packed) {
     return ForwardLightInteger(packed) >> 1u;
+}
+
+// 칸 6의 y를 푼다: 0 이상이면 그림자 atlas의 view 수이고, 음수면 −(가상 그림자의 첫 맵 번호 + 1)이다(Docs/Design/
+// VirtualShadows 2.4절). 한 광원이 둘을 함께 쓰지 않는다.
+uint ForwardLightShadowViewCount(float packed) {
+    return ForwardLightInteger(max(packed, 0.0));
+}
+
+// 첫 맵 번호 + 1이다. 가상 그림자를 쓰지 않는 광원은 0이다.
+uint ForwardLightVirtualShadow(float packed) {
+    return ForwardLightInteger(max(-packed, 0.0));
 }

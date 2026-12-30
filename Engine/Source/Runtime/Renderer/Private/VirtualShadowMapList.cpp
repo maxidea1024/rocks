@@ -113,6 +113,7 @@ Result<uint32> VirtualShadowMapList::AddLocalLight(uint64 lightKey, const Render
     lights_.Last().firstMap = static_cast<uint32>(firstMap);
     for (uint32 face = 0; face < mapCount; ++face) {
         maps_[firstMap + face].projection = MakeVirtualShadowLocalProjection(light, face);
+        maps_[firstMap + face].radius = light.attenuationRadius;
     }
 
     return Result<uint32>::Success(index);
@@ -171,6 +172,7 @@ Result<uint32> VirtualShadowMapList::AddClipmap(uint64 lightKey, uint32 view, ui
         clipmaps_[levels + step] = MakeVirtualShadowClipmapLevel(light, camera, level, depth);
     }
 
+    const double maskRadius = VirtualShadowMaskRadius(light);
     for (uint32 step = 0; step < count; ++step) {
         const VirtualShadowClipmapLevel& level = clipmaps_[levels + step];
         VirtualShadowMap& map = maps_[added.firstMap + step];
@@ -178,6 +180,7 @@ Result<uint32> VirtualShadowMapList::AddClipmap(uint64 lightKey, uint32 view, ui
         map.clipmap = true;
         map.level = level.level;
         map.view = view;
+        map.maskRadius = maskRadius;
         map.stepsLeft = count - 1 - step;
         if (map.stepsLeft > 0) {
             map.nextOffset = VirtualShadowNextLevelOffset(level, clipmaps_[levels + step + 1]);
@@ -191,6 +194,13 @@ void VirtualShadowMapList::SetDetailBias(uint32 light, double bias) noexcept {
     const Light& target = lights_[light];
     for (uint32 number = 0; number < target.mapCount; ++number) {
         maps_[target.firstMap + number].detailBias = bias;
+    }
+}
+
+void VirtualShadowMapList::SetCoarseOnly(uint32 light) noexcept {
+    const Light& target = lights_[light];
+    for (uint32 number = 0; number < target.mapCount; ++number) {
+        maps_[target.firstMap + number].coarseOnly = true;
     }
 }
 
@@ -255,8 +265,12 @@ Result<void> VirtualShadowMapList::AssignMaps() noexcept {
     uint64 words = maps_.Size() * virtual_shadow_layout::VirtualShadowMapRectWords;
     for (usize number = 0; number < maps_.Size(); ++number) {
         VirtualShadowMap& map = maps_[number];
-        const VirtualShadowMapCells cells =
+        VirtualShadowMapCells cells =
             map.clipmap ? VirtualShadowClipmapCells() : VirtualShadowLocalCells(map.firstMip);
+        if (map.maskRadius > VirtualShadowMaxMaskRadius) {
+            cells.mask = 0;
+        }
+
         map.pageFlags = static_cast<uint32>(words);
         words += cells.flags;
         map.mask =

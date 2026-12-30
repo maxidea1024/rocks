@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <RenderGraph/Parameters/GraphBufferSrvParameter.h>
 #include <RenderGraph/Parameters/GraphBufferUavParameter.h>
+#include <RenderGraph/Parameters/GraphTextureParameter.h>
 #include <RenderGraph/Parameters/GraphTextureUavParameter.h>
 #include <ShaderCore/ShaderParameterTypes.h>
 #include <ShaderCore/ShaderResourceTypes.h>
@@ -49,6 +50,21 @@ struct alignas(16) VirtualShadowPageConstants {
     shader::ShaderUint4 virtualShadowPool;
     shader::ShaderUint4 virtualShadowRun;
     shader::ShaderUint4 virtualShadowFrame;
+};
+
+// 화면의 화소가 읽을 페이지를 요청하는 CS의 자원이다(3.4절 — 엔진 타입
+// VirtualShadowRequestCompute).
+ROCKS_SHADER_PARAMETERS(Name = "VirtualShadowRequestResources")
+struct alignas(16) VirtualShadowRequestParameters {
+    GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> virtualShadowMaps;
+    // 이 화면의 광원 데이터와 light grid다.
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> virtualShadowLightData;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> virtualShadowLightGrid;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowRequests;
+    GraphBufferUavParameter<shader::ShaderRWByteAddressBuffer> virtualShadowFlags;
 };
 
 } // namespace rocks::render

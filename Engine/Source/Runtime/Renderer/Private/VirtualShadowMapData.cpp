@@ -36,8 +36,9 @@ void EncodeVirtualShadowMap(const VirtualShadowMap& map, const Vec3d& camera,
     out[VirtualShadowMapOrigin] = FloatWord(origin.x);
     out[VirtualShadowMapOrigin + 1] = FloatWord(origin.y);
     out[VirtualShadowMapOrigin + 2] = FloatWord(origin.z);
-    out[VirtualShadowMapFlags] =
-        VirtualShadowMapStaticLayer | (map.clipmap ? VirtualShadowMapClipmap : 0u);
+    out[VirtualShadowMapFlags] = VirtualShadowMapStaticLayer |
+                                 (map.clipmap ? VirtualShadowMapClipmap : 0u) |
+                                 (map.coarseOnly ? VirtualShadowMapCoarseOnly : 0u);
     out[VirtualShadowMapTable] = map.table;
     out[VirtualShadowMapPageFlags] = map.pageFlags;
     out[VirtualShadowMapMask] = map.mask;
@@ -48,6 +49,8 @@ void EncodeVirtualShadowMap(const VirtualShadowMap& map, const Vec3d& camera,
     out[VirtualShadowMapBias] = FloatWord(map.detailBias);
     out[VirtualShadowMapLevel] = static_cast<uint32>(map.level);
     out[VirtualShadowMapView] = map.view;
+    out[VirtualShadowMapTexelSize] = FloatWord(VirtualShadowTexelSize(map.projection, 1.0));
+    out[VirtualShadowMapMaskRadius] = FloatWord(map.maskRadius);
 }
 
 } // namespace rocks::render

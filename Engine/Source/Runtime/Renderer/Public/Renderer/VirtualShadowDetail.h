@@ -52,6 +52,16 @@ ROCKS_RENDERER_API double VirtualShadowLocalMip(const VirtualShadowProjection& p
 ROCKS_RENDERER_API double
 VirtualShadowFinestMip(const RenderView& view, const RenderLightDesc& light, double bias) noexcept;
 
+// 화소 하나가 방향광의 맵에서 읽는 범위의 반지름(texel)이다. 화면의 표면은 카메라까지의 거리의
+// VirtualShadowDirectionalRayLength배만큼 광원 쪽으로 광선을 따라가므로(6.2절), 광원의 각반지름만큼
+// 옆으로 움직인다. 이 안의 칸에 물체를 그려야 한다(받는 곳 mask — 3.4절).
+inline constexpr double VirtualShadowDirectionalRayLength = 1.5;
+ROCKS_RENDERER_API double VirtualShadowMaskRadius(const RenderLightDesc& light) noexcept;
+
+// 받는 곳 mask를 쓰는 가장 큰 반지름(texel)이다. 이보다 넓게 읽으면 칸을 거의 다 켜게 되어 mask가
+// 그리는 양을 줄이지 못한다.
+inline constexpr double VirtualShadowMaxMaskRadius = 128.0;
+
 // 표를 만들 가장 또렷한 mip을 [0, 7]에서 고른다. finest는 VirtualShadowFinestMip이다. previous는
 // 지난 프레임의 값(없으면 VirtualShadowNoMip)이다. 또렷해지는 쪽은 바로 따르고, 성겨지는 쪽은 반
 // 단계 넘게 벗어났을 때만 따른다. 값이 오갈 때마다 표의 크기를 바꾸지 않게 한다.

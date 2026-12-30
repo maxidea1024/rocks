@@ -189,7 +189,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // VS·PS(머티리얼 — 6.3절), 압축과 정리 CS(6.5절)가 더해졌다.
     // voxel cluster를 그리는 타입 열(Polyte 10.6절 PY14c–PY14e)이 더해졌다.
     // 가상 그림자의 페이지 관리 CS 아홉(VirtualShadows 3장 VS2)이 더해졌다.
-    REQUIRE(types.Size() == 555);
+    // 화면 화소의 페이지 요청 CS(3.4절)가 더해졌다.
+    REQUIRE(types.Size() == 556);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);

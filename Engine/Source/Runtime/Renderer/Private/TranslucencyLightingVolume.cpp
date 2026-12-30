@@ -515,7 +515,9 @@ TranslucencyVolumeDecodeShadowViews(Span<const shader::ShaderFloat4> lightData,
 
     const shader::ShaderFloat4& d6 = lightData.Data()[base + 6];
     views.first = static_cast<uint32>(d6.x + 0.5f);
-    views.count = math::Min(static_cast<uint32>(d6.y + 0.5f), TranslucencyVolumeMaxShadowViews);
+    // 음수는 가상 그림자의 맵 번호다. atlas의 view가 없다.
+    views.count = math::Min(static_cast<uint32>(math::Max(d6.y, 0.0f) + 0.5f),
+                            TranslucencyVolumeMaxShadowViews);
     for (uint32 view = 0; view < views.count; ++view) {
         const usize row = usize{views.first} + usize{view} * ShadowViewFloat4Count + 6;
         if (row < lightData.Size() && lightData.Data()[row].w > 0.0f) {

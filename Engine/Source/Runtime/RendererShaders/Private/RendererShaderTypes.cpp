@@ -4299,6 +4299,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &virtual_shadow::PreparePagesDesc,
     &virtual_shadow::InitPagesDesc,
     &virtual_shadow::StatsDesc,
+    &virtual_shadow::RequestDesc,
     &TranslucencyLightingVolumeClearComputeDesc,
     &TranslucencyLightingVolumeProbeComputeDesc,
     &TranslucencyLightingVolumeInjectComputeDesc,

@@ -170,6 +170,8 @@ static const float EyeSubsurfaceShadowDensity = 1.0;
 #endif
 
 #include "/Engine/Private/Lighting/ForwardLightData.rsh"
+#include "/Engine/Private/Lighting/ForwardLightGrid.rsh"
+#include "/Engine/Private/Shadow/PointShadowFace.rsh"
 
 // 그림자 view 데이터의 view당 float4 수다(Renderer/ShadowSetup.h ShadowViewFloat4Count — 26.7절).
 static const uint ShadowViewFloat4Count = 9u;
@@ -183,11 +185,6 @@ static const uint ShadowViewFloat4Count = 9u;
 // UE ApproximateHG(ShadingModels.ush:568–577)의 등방 위상 정규화 값과 분모 하한이다.
 static const float ApproximateHgIsotropicPhase = 0.5;
 static const float ApproximateHgMinDenominator = 1e-5;
-// light grid 셀 머리 uint 수와 넘침 bit다(LightGrid.h와 같다).
-static const uint ForwardLightGridHeaderUints = 2u;
-static const uint ForwardLightGridOverflowBit = 0x80000000u;
-// 프리미티브 lighting channel이다(프리미티브 채널이 생기기 전에는 채널 0 — 24.5절).
-static const uint ForwardPrimitiveLightingChannels = 1u;
 
 struct ForwardLight {
     float3 position;
@@ -301,7 +298,7 @@ ForwardLight LoadForwardLight(uint index) {
                (staticShadowBits & 4u) != 0u ? 1.0 : 0.0, (staticShadowBits & 8u) != 0u ? 1.0 : 0.0);
     const float4 d6 = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
     light.shadowFirst = (uint)(d6.x + 0.5);
-    light.shadowCount = (uint)(d6.y + 0.5);
+    light.shadowCount = ForwardLightShadowViewCount(d6.y);
     light.shadowFade = d6.z;
     light.shadowSharpen = d6.w;
     const float4 d7 = DIRECT_LIGHTING_LIGHT_DATA[base + 7u];
@@ -1208,21 +1205,6 @@ float SubsurfaceOpticalDepth(float stored, float receiver, float extinction, flo
     return clamp(abs(adjusted), SubsurfaceOpticalDepthMin, SubsurfaceOpticalDepthMax) + SubsurfaceOpticalDepthOffset;
 }
 
-// point 그림자 면 번호다(광원 → 표본 방향의 주축 — 면 순서 −X, +X, −Y, +Y, −Z, +Z, MakePointFaceShadow).
-uint PointShadowFace(float3 direction) {
-    const float3 magnitude = abs(direction);
-    uint face;
-    if (magnitude.x >= magnitude.y && magnitude.x >= magnitude.z) {
-        face = direction.x > 0.0 ? 1u : 0u;
-    } else if (magnitude.y >= magnitude.z) {
-        face = direction.y > 0.0 ? 3u : 2u;
-    } else {
-        face = direction.z > 0.0 ? 5u : 4u;
-    }
-
-    return face;
-}
-
 #if DIRECT_LIGHTING_TRANSMISSION
 // 그림자 view 하나의 부호화 광학 깊이다(UE CalculateEncodedOpticalDepth — 32.6.19절): 축소 위치의 자르지 않은 선형
 // 깊이 + 깊이 bias(칸 8 w)를 수신 깊이로, Poisson 16 표본(× atlas texel — 칸 8 y, 타일 경계로 자름)의 저장 깊이(point
@@ -1862,21 +1844,6 @@ LightingSplit ForwardLightContribution(ForwardLight light, ShadingParameters sha
     return result;
 }
 
-
-// 픽셀의 light grid 셀 번호다(UE ComputeLightGridCellIndex — 셀 좌표는 pixel size 나눗셈).
-uint ForwardLightGridCell(float4 svPosition, float viewDepth) {
-    const uint pixelSize = forwardLightCounts.z;
-    const uint2 pixel = uint2(max(svPosition.xy - viewRectMin, float2(0.0, 0.0)));
-    const uint x = min(pixel.x / pixelSize, lightGridSize.x - 1u);
-    const uint y = min(pixel.y / pixelSize, lightGridSize.y - 1u);
-    // near + 9.5 cm보다 가까우면 log2 인자가 0 이하다 — 0단으로 막는다(NaN의 max·uint 변환은 SPIR-V·GLSL에서
-    // 정의되지 않는다, CPU LightGridSliceFromDepth와 같다).
-    const float argument = viewDepth * lightGridZParams.x + lightGridZParams.y;
-    const float sliceValue = argument > 0.0 ? log2(argument) * lightGridZParams.z : 0.0;
-    const uint slice = min((uint)max(sliceValue, 0.0), lightGridSize.z - 1u);
-    return (slice * lightGridSize.y + y) * lightGridSize.x + x;
-}
-
 // 직접광 표면 입력이다(25.3절 — 표면 값만, 머티리얼 문맥 없음).
 struct DirectLightingSurface {
     // 셰이딩 위치(카메라 상대 world — PDO를 옮긴 위치)다.
@@ -1954,27 +1921,16 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
     // 평가한다(FXC가 호출 자리마다 광원 평가 전체를 펼친다 — 컴파일 시간, 32.7.9절). 순서는 전과 같다.
     const uint directionalCount = forwardLightCounts.x;
     const uint localCount = forwardLightCounts.y;
-    uint localIterations = 0u;
-    uint listBase = 0u;
-    bool overflow = false;
+    ForwardLightCell cell = (ForwardLightCell)0;
     if (localCount > 0u) {
-        const uint cell = ForwardLightGridCell(surface.svPosition, viewDepth);
-        const uint cellCount = lightGridSize.x * lightGridSize.y * lightGridSize.z;
-        const uint start = DIRECT_LIGHTING_LIGHT_GRID[cell * ForwardLightGridHeaderUints];
-        const uint packed = DIRECT_LIGHTING_LIGHT_GRID[cell * ForwardLightGridHeaderUints + 1u];
-        overflow = (packed & ForwardLightGridOverflowBit) != 0u;
-        localIterations = overflow ? localCount : packed;
-        // 목록은 머리 전체 뒤다(반사 capture가 있으면 머리가 두 벌 — Renderer 30.3절 RS7b3).
-        const uint headerCells = cellCount * (reflectionCaptureParameters.y > 0u ? 2u : 1u);
-        listBase = headerCells * ForwardLightGridHeaderUints + start;
+        cell = LoadForwardLightCell(ForwardLightGridCell(surface.svPosition, viewDepth));
     }
 
-    const uint lightIterations = directionalCount + localIterations;
+    const uint lightIterations = directionalCount + cell.count;
     [loop] for (uint item = 0u; item < lightIterations; ++item) {
         uint lightIndex = item;
         if (item >= directionalCount) {
-            const uint entry = item - directionalCount;
-            lightIndex = directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
+            lightIndex = directionalCount + ForwardLightCellEntry(cell, item - directionalCount);
         }
 
         ForwardLight light = LoadForwardLight(lightIndex);
