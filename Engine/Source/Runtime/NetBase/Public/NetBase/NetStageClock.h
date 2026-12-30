@@ -66,7 +66,9 @@ public:
         if (isRunning_) {
             Add(nowNs);
             stage_ = stage;
-            Trace();
+            if (stage != previous) {
+                Trace();
+            }
         }
 
         return previous;
@@ -113,7 +115,7 @@ public:
         current_ = {};
     }
 
-    // 단계에 들 때마다 그 단계를 trace에 더한다. 시험이 차례를 본다. nullptr이면 끈다.
+    // 다른 단계에 들 때마다 그 단계를 trace에 더한다. 시험이 차례를 본다. nullptr이면 끈다.
     void SetTrace(Array<NetStage>* trace) noexcept {
         trace_ = trace;
     }

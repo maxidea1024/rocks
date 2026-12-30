@@ -136,7 +136,8 @@ private:
     void ReportUnconfirmed(const Entry& entry, NetCloseReason reason) const noexcept;
     NetFrameOutcome OnFrame(NetSessionPlayer& player, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
-    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept override;
+    bool WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet,
+                     uint32 worker) noexcept override;
     bool WantsWholePacket(NetSessionPlayer& player) noexcept override;
     NetFrameOutcome OnMessage(NetSessionPlayer& player,
                               Span<const uint8> message) noexcept override;

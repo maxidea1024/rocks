@@ -125,6 +125,25 @@ TEST(NetSendLedger_ThreeLaterPacketsMakeALoss) {
     CHECK(fates.count == 4 && fates.rows[3].number == 1 && fates.rows[3].delivered);
 }
 
+// 봉인한 뒤 소켓에 낸 때로 고치면 시한과 왕복 시간이 그때부터다.
+TEST(NetSendLedger_TheSentTimeCanBeSetLater) {
+    SystemAllocator system;
+    NetSendLedger ledger;
+    REQUIRE(ledger.TryInitialize({.packetCapacity = 8, .itemCapacity = 8}));
+    Send(ledger, 0, 10);
+    Send(ledger, 1, 10);
+    ledger.SetSentTime(0, 50);
+    ledger.SetSentTime(1, 60);
+    ledger.SetSentTime(2, 70); // 적지 않은 번호다
+    FateRecorder fates;
+    ledger.ExpireBefore(49, fates);
+    CHECK((fates.count == 0 && ledger.InFlightCount() == 2));
+    ledger.ExpireBefore(50, fates);
+    CHECK((fates.count == 1 && !fates.rows[0].delivered));
+    const NetAckResult result = ledger.ProcessAck({.largest = 1}, 2, fates);
+    CHECK((result.hasRttSample && result.largestSentNs == 60 && fates.count == 2));
+}
+
 TEST(NetSendLedger_RejectsNumbersNeverSent) {
     NetSendLedger ledger;
     FateRecorder fates;

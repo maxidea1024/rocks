@@ -519,7 +519,7 @@ struct Rogue final : public NetSessionClientHandler {
         return NetFrameOutcome::Accepted;
     }
 
-    bool WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept override {
         if (frames == 0) {
             return false;
         }

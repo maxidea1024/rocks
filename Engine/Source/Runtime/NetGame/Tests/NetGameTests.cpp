@@ -696,7 +696,7 @@ TEST(NetGame_StagesFollowTheTick) {
         NetStage::SendFlush,      NetStage::ReceiveProcess, NetStage::SendPrepare,
         NetStage::SendCapture,    NetStage::SendApply,      NetStage::SendJudge,
         NetStage::SendApply,      NetStage::SendWrite,      NetStage::SendFlush,
-        NetStage::SendWrite,      NetStage::SendFinish,
+        NetStage::SendFinish,
     };
     REQUIRE(trace.Size() == sizeof(Expected) / sizeof(Expected[0]));
     for (usize index = 0; index < trace.Size(); ++index) {

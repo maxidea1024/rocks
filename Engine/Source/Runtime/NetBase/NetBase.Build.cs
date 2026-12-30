@@ -13,6 +13,6 @@ public sealed class NetBase : EngineModuleRules
 
     protected override string[] PublicDependencies => ["Core"];
 
-    // The statistics publisher feeds trace counters; public headers only forward declare them.
-    protected override string[] PrivateDependencies => ["TraceCapture"];
+    // The statistics publisher feeds trace counters; public headers only forward declare them. The job runner marks its jobs as worker tasks.
+    protected override string[] PrivateDependencies => ["Task", "TraceCapture"];
 }
