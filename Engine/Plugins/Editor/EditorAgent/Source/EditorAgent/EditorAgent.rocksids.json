@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatCustomAgent::command",
+      "id": "0d1ad69c0a024534bc3c66bc54005697",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatCustomAgent::name",
+      "id": "5082102cce974d21bca56aea8218cf6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::agent",
+      "id": "a7b2a1f203754b3d85e15dea443e2656",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AgentChatUserSettings::customAgents",
+      "id": "ba166e6c670e420a9a9e9facc5efae3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AgentChatCustomAgent",
+      "id": "d9581a4fa614412dab37048e5dfebaba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AgentChatUserSettings",
+      "id": "08c774d10cc14a87bac8e0089f247335",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

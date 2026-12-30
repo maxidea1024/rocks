@@ -7,12 +7,20 @@
 
 #include "EditorAgentLog.h"
 
+#include <Base/InitializerList.h>
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
+#include <EditorAgent/AgentChatUserSettings.generated.h>
+#include <EditorAgent/AgentChatUserSettings.h>
+#include <EditorFramework/Menus/MenuOwnerToken.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
 #include <EditorShellApi/EditorShell.h>
+#include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 
@@ -20,10 +28,21 @@ namespace rocks::editor {
 
 namespace {
 
+constexpr StringView AgentModuleName = "EditorAgent";
+constexpr StringView AgentToolsSection = "EditorAgent";
+constexpr Vec2 AgentPanelWindowSize{480, 720};
+// 기본 배치에서 오른쪽 기둥이 차지할 몫이다.
+constexpr float AgentPanelShare = 0.3f;
+
 // AI 에이전트 연결 모듈이다(Docs/Design/EditorAgent). 셸의 프레임마다 할 일로 등록한다. 셸이 첫
 // 프레임을 돌 때 연결을 받기 시작하므로 창 없는 명령에서는 채널을 열지 않는다.
 class EditorAgentModule final : public ModuleImplementation {
 public:
+    // HostSettings가 Startup보다 먼저 부른다.
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<AgentChatUserSettings>();
+    }
+
     Result<void> Startup(ModuleStartContext& context) noexcept override {
         auto* shell = context.Loader().Find<EditorShell>(EditorShell::ModuleName);
         if (shell == nullptr) {
@@ -40,7 +59,7 @@ public:
 
         service_ = Move(service.Value());
         auto frames = shell->Extensions().RegisterFrameExtension(
-            {.owner = "EditorAgent",
+            {.owner = AgentModuleName,
              .update = Delegate<void()>::CreateRaw(service_.Get(), &EditorAgentService::Update),
              .needsFrames =
                  Delegate<bool()>::CreateRaw(service_.Get(), &EditorAgentService::NeedsFrames),
@@ -53,18 +72,86 @@ public:
         }
 
         frames_ = Move(frames.Value());
-        return Result<void>::Success();
+        shell_ = shell;
+        Result<void> shown = RegisterPanel(context);
+        if (shown) {
+            shown = RegisterMenu(context);
+        }
+
+        if (!shown) {
+            Log::Error(LogEditorAgent, "The AI Agent panel could not be registered ({Error})",
+                       ErrorCodeName(shown.Error()));
+            Shutdown();
+        }
+
+        return shown;
     }
 
     void Shutdown() noexcept override {
+        menus_.Reset();
+        panel_.Reset();
         frames_.Reset();
         service_.Reset();
     }
 
 private:
+    Result<void> RegisterPanel(ModuleStartContext& context) noexcept {
+        auto panel = shell_->Extensions().RegisterPanel(
+            {.panel = {.id = AgentChatPanelId,
+                       .displayName = AgentChatPanelName,
+                       .owner = AgentModuleName,
+                       .makeContent = PanelContentFactory::CreateRaw(
+                           service_.Get(), &EditorAgentService::MakePanel),
+                       .windowSize = AgentPanelWindowSize},
+             .placement = {.side = ui::DockSide::Right, .share = AgentPanelShare, .edge = true},
+             .lease = context.Lease(),
+             .openOnRegister = false});
+        if (!panel) {
+            return Result<void>::Failure(panel.Error());
+        }
+
+        panel_ = Move(panel.Value());
+        return Result<void>::Success();
+    }
+
+    Result<void> RegisterMenu(ModuleStartContext& context) noexcept {
+        auto owner = shell_->Menus().CreateOwner(AgentModuleName, context.Lease());
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        menus_ = Move(owner.Value());
+        auto section = shell_->Menus().AddSection(
+            menus_, ShellToolsMenuName,
+            {.name = AgentToolsSection, .heading = Loc("EditorAgent.Menu.Section", "AI")});
+        if (!section) {
+            return section;
+        }
+
+        return shell_->Menus().AddEntry(
+            menus_, ShellToolsMenuName, AgentToolsSection,
+            {.kind = MenuEntryKind::Action,
+             .name = AgentChatPanelId,
+             .label = AgentChatPanelName,
+             .action = {.execute = Delegate<void()>::CreateRaw(this, &EditorAgentModule::OpenPanel),
+                        .toolTip = Loc("EditorAgent.Menu.OpenToolTip",
+                                       "Chat with an AI agent that sees and edits the open "
+                                       "level")}});
+    }
+
+    void OpenPanel() noexcept {
+        if (auto opened = shell_->Extensions().OpenPanel(AgentChatPanelId); !opened) {
+            Log::Warning(LogEditorAgent, "The AI Agent panel could not be opened ({Error})",
+                         ErrorCodeName(opened.Error()));
+        }
+    }
+
     SystemAllocator allocator_;
+    EditorShell* shell_ = nullptr;
     UniquePtr<EditorAgentService> service_;
     ShellExtensionToken frames_;
+    ShellExtensionToken panel_;
+    MenuOwnerToken menus_;
 };
 
 } // namespace
