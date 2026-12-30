@@ -16,6 +16,7 @@
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <Localization/Loc.h>
@@ -45,9 +46,20 @@ struct Request {
     SkeletonAssetKind kind;
 };
 
+// 등록이 끝난 뒤에 남은 메뉴나 창이 불렀다.
+void LogEnded(StringView name) noexcept {
+    Log::Warning(LogEditorAnimation, "{Name} is not created because its editor has ended", name);
+}
+
 // 고른 스켈레톤으로 이름 짓기를 시작한다.
 void BeginNaming(const SharedPtr<Request>& request, AssetId skeleton) noexcept {
-    const auto begun = request->browsing.BeginCreate(
+    const SharedPtr<AssetBrowsingToken> pending = request->services.pending.Lock();
+    if (!pending) {
+        LogEnded(request->kind.defaultName);
+        return;
+    }
+
+    auto begun = request->browsing.BeginCreate(
         {.folder = request->folder.View(),
          .name = request->kind.defaultName,
          .type = request->kind.type,
@@ -59,7 +71,10 @@ void BeginNaming(const SharedPtr<Request>& request, AssetId skeleton) noexcept {
         Log::Error(LogEditorAnimation, "{Name} could not be named in {Folder} ({Error})",
                    request->kind.defaultName, request->folder.View(), ErrorCodeName(begun.Error()));
         NotifySkeletonAssetCreateFailed(request->services, request->kind.failed, begun.Error(), {});
+        return;
     }
+
+    *pending = Move(begun.Value());
 }
 
 } // namespace skeleton_asset_create
@@ -78,13 +93,19 @@ void NotifySkeletonAssetCreateFailed(const SkeletonAssetCreateServices& services
 void BeginSkeletonAssetCreate(const SkeletonAssetCreateServices& services,
                               const AssetCreationStart& start, SkeletonAssetKind&& kind) noexcept {
     using namespace skeleton_asset_create;
+    const SharedPtr<AssetBrowsingToken> pending = services.pending.Lock();
+    if (!pending) {
+        LogEnded(kind.defaultName);
+        return;
+    }
+
     const TextLiteral failed = kind.failed;
     auto request = SharedPtr<Request>::TryMake(services.allocator, services, start, Move(kind));
     Result<void> opened = request ? request.Value()->folder.TryAssign(start.folder)
                                   : Result<void>::Failure(request.Error());
     if (opened) {
         const TypeId skeletons[] = {ObjectTypeIdOf<Skeleton>()};
-        opened = start.browsing.OpenAssetPicker(
+        auto picking = start.browsing.OpenAssetPicker(
             start.owner, {.title = Text(PickSkeletonText),
                           .config = {.types = skeletons,
                                      .selection = AssetPickerSelectionMode::Single,
@@ -95,6 +116,11 @@ void BeginSkeletonAssetCreate(const SkeletonAssetCreateServices& services,
                                       BeginNaming(asked, chosen[0]);
                                   }
                               })});
+        if (picking) {
+            *pending = Move(picking.Value());
+        } else {
+            opened = Result<void>::Failure(picking.Error());
+        }
     }
 
     if (!opened) {

@@ -136,6 +136,8 @@ Result<void> AnimationCompositionRegistration::Register(const Shell& shell,
 }
 
 void AnimationCompositionRegistration::Release() noexcept {
+    // 답을 기다리는 만들기를 먼저 끝낸다.
+    pending_.Reset();
     editor_.Reset();
     menuOwner_.Reset();
     commandsToken_.Reset();
@@ -161,9 +163,19 @@ Result<void> AnimationCompositionRegistration::RegisterKinds(const Shell& shell,
     }
 
     kind_ = Move(kind.Value());
+    if (!pending_) {
+        auto pending = SharedPtr<AssetBrowsingToken>::TryMake(allocator_);
+        if (!pending) {
+            return Result<void>::Failure(pending.Error());
+        }
+
+        pending_ = Move(pending.Value());
+    }
+
     const SkeletonAssetCreateServices services{.allocator = allocator_,
                                                .extensions = shell.extensions,
-                                               .notifications = shell.notifications};
+                                               .notifications = shell.notifications,
+                                               .pending = pending_};
     auto creation =
         shell.kinds.RegisterCreation({.type = type,
                                       .displayName = Text(KindText),
@@ -243,7 +255,8 @@ Result<void> AnimationCompositionRegistration::RegisterMenus(const Shell& shell,
 
     const SkeletonAssetCreateServices services{.allocator = allocator_,
                                                .extensions = shell.extensions,
-                                               .notifications = shell.notifications};
+                                               .notifications = shell.notifications,
+                                               .pending = pending_};
     return shell.menus.AddDynamicSection(
         menuOwner_, ClipMenuName,
         {.name = ClipMenuSection,

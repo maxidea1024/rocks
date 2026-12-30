@@ -96,6 +96,8 @@ Result<void> AnimationBlendRegistration::Register(const Shell& shell,
 }
 
 void AnimationBlendRegistration::Release() noexcept {
+    // 답을 기다리는 만들기를 먼저 끝낸다.
+    pending_.Reset();
     editor_.Reset();
     menuOwner_.Reset();
     commandsToken_.Reset();
@@ -127,9 +129,19 @@ Result<void> AnimationBlendRegistration::RegisterKinds(const Shell& shell,
     }
 
     kind_ = Move(kind.Value());
+    if (!pending_) {
+        auto pending = SharedPtr<AssetBrowsingToken>::TryMake(allocator_);
+        if (!pending) {
+            return Result<void>::Failure(pending.Error());
+        }
+
+        pending_ = Move(pending.Value());
+    }
+
     const SkeletonAssetCreateServices services{.allocator = allocator_,
                                                .extensions = shell.extensions,
-                                               .notifications = shell.notifications};
+                                               .notifications = shell.notifications,
+                                               .pending = pending_};
     struct Row {
         TextLiteral text;
         uint32 axisCount;

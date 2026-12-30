@@ -1,9 +1,13 @@
+#include "AssetBrowsingRequest.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelHost.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Move.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 
 namespace rocks::editor {
@@ -107,13 +111,38 @@ Result<void> ShellAssetBrowsing::ImportInto(StringView folder) noexcept {
     return target->ImportInto(folder);
 }
 
-Result<void> ShellAssetBrowsing::BeginCreate(AssetInlineCreateArgs&& args) noexcept {
-    AssetBrowsingProvider* target = RevealPrimary();
-    if (target == nullptr) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+Result<AssetBrowsingToken> ShellAssetBrowsing::BeginCreate(AssetInlineCreateArgs&& args) noexcept {
+    using Begun = Result<AssetBrowsingToken>;
+    // 실패하면 받은 함수도 돌아가기 전에 사라진다.
+    AssetInlineCreateArgs asked = Move(args);
+    SharedPtr<AssetBrowsingRequest> request;
+    if (asked.create.IsBound()) {
+        auto made = SharedPtr<AssetBrowsingRequest>::TryMake(allocator_);
+        if (!made) {
+            return Begun::Failure(made.Error());
+        }
+
+        request = Move(made.Value());
+        request->create = Move(asked.create);
+        asked.create = AssetCreator::CreateLambda([request](const AssetCreateArgs& named) noexcept {
+            return request->AnswerCreate(named);
+        });
     }
 
-    return target->BeginCreate(Move(args));
+    AssetBrowsingProvider* target = RevealPrimary();
+    if (target == nullptr) {
+        return Begun::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto begun = target->BeginCreate(Move(asked)); !begun) {
+        if (request) {
+            request->Cancel();
+        }
+
+        return Begun::Failure(begun.Error());
+    }
+
+    return Begun::Success(AssetBrowsingToken(request));
 }
 
 AssetBrowsingProvider* ShellAssetBrowsing::RevealPrimary() noexcept {
