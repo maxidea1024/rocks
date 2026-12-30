@@ -229,7 +229,7 @@
     "kernels/bvh/bvh_statistics.h": "d4ba9c143d4b5ae143a4ee3c2d9fc39e453937d49164d0e29850b3baa421f284",
     "kernels/bvh/bvh_traverser1.h": "248b05726f654fd51e465675b5a1f2dc0b923ea5f59885c6b2e86a2b78c4391a",
     "kernels/bvh/node_intersector.h": "fe04e3567f258f3ee0feefdc8c2767895ae29f1bb649793e575eaf9bc9d2d0f7",
-    "kernels/bvh/node_intersector1.h": "a3845a5bdf7ec5e820b04d0e4e3cceacf8d0f642406e33c04332fefe44f30a28",
+    "kernels/bvh/node_intersector1.h": "9a16377b8800d0904583669eaa2e87cb29d0284de7d7e8ea33f23078bfe84ac0",
     "kernels/bvh/node_intersector_packet.h": "958a5251edaf961132708368080ae620eeb081f1806a830aba611a143032645f",
     "kernels/common/accel.h": "c9941ffe261bb781cf7499f5a2084f23270a4bf3a7fdcf503258d20081f4a38c",
     "kernels/common/accelinstance.h": "fb28b656982621f0f5bdd83df226a5c8a339ed62e7a7996b9a46928d255b1fb3",
@@ -1046,7 +1046,7 @@
     {
       "file": "kernels/bvh/node_intersector1.h",
       "upstreamSha256": "b4c77fcb4219cfa5f7506101708a7362585b34a6291de170c8c6252d76620c9a",
-      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals. On Arm64, test boxes like the SSE2 build ((bound - org) * rdir and float compares): with FMA and integer compares, a ray that starts on a flat box of an instance misses it."
     },
     {
       "file": "kernels/bvh/node_intersector_packet.h",
