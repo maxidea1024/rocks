@@ -44,7 +44,7 @@ void FullBodyIkRun::SolvePasses(int32 count) noexcept {
             }
         }
 
-        if (!settings_.allowsStretch) {
+        if (!tuning_.allowsStretch) {
             // 절반을 지날 때까지 점점 엄하게 막는다.
             CloseJoints(math::Min(1.0, 2.0 * static_cast<double>(pass + 1) / count));
         }

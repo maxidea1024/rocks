@@ -84,7 +84,7 @@ public:
     using Shared = SlotShared;
 
     explicit SlotNode(Allocator& allocator) noexcept
-        : snapshot_(allocator), scratch_(allocator), noCurves_(allocator) {
+        : snapshot_(allocator), scratch_(allocator), noChannels_(allocator) {
     }
 
     void Reset() noexcept {
@@ -129,10 +129,10 @@ public:
         }
 
         Span<const Transform3f> source;
-        const CurveSet* sourceCurves = &noCurves_;
+        const PoseChannels* sourceChannels = &noChannels_;
         if (context.IsInputEvaluated(0)) {
             source = context.Input(0).Local();
-            sourceCurves = &context.Input(0).Curves();
+            sourceChannels = &context.Input(0).Channels();
         } else {
             // 바탕의 가중이 0에 가까워 평가하지 않았다. 결과에 보이지 않는 값을 준다(UE와 같다).
             auto reference = context.WorkPose();
@@ -144,12 +144,15 @@ public:
             source = reference.Value();
         }
 
-        auto evaluated =
-            EvaluateAnimationSlot(context.Bones(), context.Required(), snapshot_.playbacks.View(),
-                                  context.LocksSlotRoot(), source, *sourceCurves,
-                                  output.Value()->Local(), output.Value()->Curves(), scratch_);
+        AnimationSlotOptions options;
+        options.extractRootMotion = context.LocksSlotRoot();
+        options.attributeModes = context.Options().attributeModes;
+        PoseChannels& channels = output.Value()->Channels();
+        auto evaluated = EvaluateAnimationSlot(
+            context.Bones(), context.Required(), snapshot_.playbacks.View(), options, source,
+            *sourceChannels, output.Value()->Local(), channels, scratch_);
         if (!context.Options().evaluatesCurves) {
-            output.Value()->Curves().Clear();
+            channels.curves.Clear();
         }
 
         return evaluated;
@@ -217,7 +220,7 @@ private:
     float slotWeight_ = 0.0f;
     float sourceWeight_ = 0.0f;
     AnimationSlotScratch scratch_;
-    const CurveSet noCurves_;
+    const PoseChannels noChannels_;
 };
 
 constexpr AnimationNodeType SlotTable[] = {

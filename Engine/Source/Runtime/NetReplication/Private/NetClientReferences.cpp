@@ -6,7 +6,6 @@
 
 #include <NetReplication/NetClientReplication.h>
 #include <NetReplication/NetTypeNames.h>
-#include <Object/ClassRef.h>
 
 namespace rocks::net {
 
@@ -42,17 +41,13 @@ Result<ObjectHandle> NetClientReferences::ObjectOf(const NetObjectReference& ref
                                          : Result<ObjectHandle>::Success(ObjectHandle{});
     }
 
-    if (expected == TypeId{}) {
+    const auto fits = CheckObjectTarget(*registry_, access_, type.Value(), expected);
+    if (fits) {
         return Result<ObjectHandle>::Success(object);
     }
 
-    const auto target = registry_->AcquireReferenceTargetType(access_, expected);
-    if (target && type.Value().SatisfiesReference(target.Value())) {
-        return Result<ObjectHandle>::Success(object);
-    }
-
-    if (!target && IsTransient(target.Error())) {
-        return Result<ObjectHandle>::Failure(target.Error());
+    if (IsTransient(fits.Error())) {
+        return Result<ObjectHandle>::Failure(fits.Error());
     }
 
     if (reference.IsPlaced()) {
@@ -155,8 +150,7 @@ uint32 NetClientReferences::LookAgain(bool verify) noexcept {
 
 Result<void> NetClientReferences::CheckClass(TypeId type, TypeId base) noexcept {
     // 폐기된 클래스도 받는다. 서버의 저장된 값에 남아 있을 수 있고, 거절하면 이쪽만 null이 된다.
-    const auto checked = rocks::detail::CheckClassReferenceLease(
-        registry_->AcquireRegisteredType(access_, type), base, nullptr);
+    const auto checked = CheckClassTarget(*registry_, access_, type, base);
     if (checked) {
         return Result<void>::Success();
     }

@@ -20,7 +20,8 @@ namespace rocks::render {
 // 센다. 같은 텍스처의 픽셀을 덮어쓴 것(Device::UpdateTexture)은 보지 않는다.
 //
 //   contents = HashCombine(contents, TextureContents(device, handles, material.textures.View()));
-uint64 TextureContents(const graphics::Device& device, const RenderHandleTable& handles,
-                       Span<const RenderHandle> textures) noexcept;
+ROCKS_RENDERER_API uint64 TextureContents(const graphics::Device& device,
+                                          const RenderHandleTable& handles,
+                                          Span<const RenderHandle> textures) noexcept;
 
 } // namespace rocks::render

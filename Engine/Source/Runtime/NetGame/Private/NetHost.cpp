@@ -4,6 +4,7 @@
 #include "NetGameCommands.h"
 #include "NetGameLog.h"
 #include "NetHostShared.h"
+#include "NetHostTarget.h"
 #include "NetServerHost.h"
 #include "NetWorldReceiver.h"
 
@@ -15,6 +16,7 @@
 #include <NetReplication/NetTypeSchema.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Clock.h>
+#include <Platform/Fatal.h>
 #include <World/World.h>
 
 namespace rocks::net {
@@ -225,6 +227,7 @@ ObjectHandle NetHost::PlayerAt(uint32 index) const noexcept {
 }
 
 Result<void> NetHost::TryKick(uint32 connectionId, StringView text) noexcept {
+    RequireNotSending();
     NetSessionServer* session = ServerSession();
     NetSessionPlayer* player = session != nullptr ? session->FindPlayer(connectionId) : nullptr;
     // 이미 나가는 사람은 없는 것과 같다.
@@ -233,7 +236,8 @@ Result<void> NetHost::TryKick(uint32 connectionId, StringView text) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    Log::Info(LogNetGame, "Player {Player} is kicked: '{Text}'", connectionId, text);
+    Log::Info(LogNetAudit, "Player {Player} ({Account}) is kicked: '{Text}'", connectionId,
+              player->Account(), text);
     player->Connection().Close(NetCloseReason::Kicked, text);
     return Result<void>::Success();
 }
@@ -252,7 +256,7 @@ Result<void> NetHost::DescribeSchema(StringView typeName, StringBuilderBase& out
     NetSchemaFailure failure;
     auto schema = NetTypeSchema::TryMake(type.Value(), &failure);
     if (schema) {
-        return ::rocks::net::DescribeSchema(schema.Value()->Schema(), out);
+        return ::rocks::net::DescribeSchema(*schema.Value(), out);
     }
 
     if (schema.Error() == ErrorCode::OutOfMemory) {
@@ -342,6 +346,16 @@ Result<void> NetHost::DescribeStatus(StringBuilderBase& out) noexcept {
                                static_cast<double>(sent) * KilobitsPerByte);
 }
 
+Result<void> NetHost::SendServerLine(StringView line, StringBuilderBase& out) noexcept {
+    if (server_) {
+        return out.TryAppend("this is the server; type the line without net.server.exec\n");
+    }
+
+    return client_ ? client_->SendServerLine(line, out)
+                   : out.TryAppend("this game is not connected to a server; type the line "
+                                   "without net.server.exec\n");
+}
+
 void NetHost::SetTickStatsSource(NetTickStatsSource source, void* context) noexcept {
     if (shared_) {
         shared_->tickStats = source;
@@ -358,16 +372,120 @@ NetServerReplication* NetHost::ServerReplication() noexcept {
     return replication != nullptr ? &replication->Replication() : nullptr;
 }
 
+void NetHost::RequireNotSending() noexcept {
+    if (NetServerReplication* replication = ServerReplication();
+        replication != nullptr && replication->IsSending()) {
+        platform::Fatal("NetHost was changed from a NetFilter or a NetPrioritizer that it called");
+    }
+}
+
+Result<void> NetHost::AddFilter(Name name, const NetFilter& filter) noexcept {
+    RequireNotSending();
+    if (!shared_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (auto added = shared_->filters.TryAdd(name, filter); !added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    if (NetServerReplication* replication = ServerReplication()) {
+        if (auto added = replication->AddFilter(name, filter); !added) {
+            (void)shared_->filters.Remove(name);
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void NetHost::RemoveFilter(Name name) noexcept {
+    RequireNotSending();
+    if (NetServerReplication* replication = ServerReplication()) {
+        replication->RemoveFilter(name);
+    }
+
+    if (shared_) {
+        (void)shared_->filters.Remove(name);
+    }
+}
+
+Result<void> NetHost::SetFilterData(uint32 connectionId, uint32 data) noexcept {
+    RequireNotSending();
+    return server_ ? server_->SetFilterData(connectionId, data)
+                   : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void NetHost::SetPrioritizer(const NetPrioritizer* prioritizer) noexcept {
+    RequireNotSending();
+    if (NetServerReplication* replication = ServerReplication()) {
+        replication->SetPrioritizer(prioritizer);
+    }
+
+    if (shared_) {
+        shared_->prioritizer = prioritizer;
+    }
+}
+
 Result<void> NetHost::SetActorGroup(ObjectHandle actor, NetGroupId group) noexcept {
+    RequireNotSending();
     NetWorldReplication* replication = server_ ? server_->Replication() : nullptr;
     return replication != nullptr ? replication->SetActorGroup(actor, group)
                                   : Result<void>::Failure(ErrorCode::NotReady);
 }
 
 Result<void> NetHost::RemoveGroup(NetGroupId group) noexcept {
+    RequireNotSending();
     NetWorldReplication* replication = server_ ? server_->Replication() : nullptr;
     return replication != nullptr ? replication->RemoveGroup(group)
                                   : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> NetHost::AddDependency(ObjectHandle source, ObjectHandle target) noexcept {
+    RequireNotSending();
+    NetWorldReplication* replication = server_ ? server_->Replication() : nullptr;
+    return replication != nullptr ? replication->AddDependency(source, target)
+                                  : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void NetHost::RemoveDependency(ObjectHandle source, ObjectHandle target) noexcept {
+    RequireNotSending();
+    if (NetWorldReplication* replication = server_ ? server_->Replication() : nullptr) {
+        replication->RemoveDependency(source, target);
+    }
+}
+
+Result<NetViewId> NetHost::AddView(uint32 connectionId, ObjectHandle actor) noexcept {
+    RequireNotSending();
+    NetServerViews* views = server_ ? server_->Views() : nullptr;
+    return views != nullptr ? views->Add(server_->ReplicationLinkOf(connectionId), actor)
+                            : Result<NetViewId>::Failure(ErrorCode::NotReady);
+}
+
+Result<NetViewId> NetHost::AddView(uint32 connectionId, const Vec3d& place) noexcept {
+    RequireNotSending();
+    NetServerViews* views = server_ ? server_->Views() : nullptr;
+    return views != nullptr ? views->Add(server_->ReplicationLinkOf(connectionId), place)
+                            : Result<NetViewId>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> NetHost::SetView(NetViewId view, ObjectHandle actor) noexcept {
+    RequireNotSending();
+    NetServerViews* views = server_ ? server_->Views() : nullptr;
+    return views != nullptr ? views->Set(view, actor) : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<void> NetHost::SetView(NetViewId view, const Vec3d& place) noexcept {
+    RequireNotSending();
+    NetServerViews* views = server_ ? server_->Views() : nullptr;
+    return views != nullptr ? views->Set(view, place) : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+void NetHost::RemoveView(NetViewId view) noexcept {
+    RequireNotSending();
+    if (NetServerViews* views = server_ ? server_->Views() : nullptr) {
+        views->Remove(view);
+    }
 }
 
 const NetClientReplication* NetHost::ClientReplication() const noexcept {
@@ -389,6 +507,11 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
     const bool joins = client_ && client_->IsOpeningWorld();
     if (!serves && !joins) {
         return Opened::Success();
+    }
+
+    if (serves && !MayHostGame(build::CurrentTargetType(), ROCKS_BUILD_RELEASE != 0)) {
+        Log::Error(LogNetGame, "This build cannot host a game; use the dedicated server");
+        return Opened::Failure(ErrorCode::Unsupported);
     }
 
     if (serves && !server_) {
@@ -419,6 +542,14 @@ Result<void> NetHost::OpenWorld(GameInstance& game, World& world, const MapDesc&
 
     world_ = &world;
     auto staged = world.SetEngineStage(EngineStage::NetReceive, &NetHost::RunReceive, this);
+    if (staged && serves) {
+        staged = world.SetEngineStage(EngineStage::NetStepBegin, &NetHost::RunStepBegin, this);
+    }
+
+    if (staged && joins) {
+        staged = world.SetEngineStage(EngineStage::NetStarted, &NetHost::RunStarted, this);
+    }
+
     if (staged) {
         staged = world.SetEngineStage(EngineStage::NetSend, &NetHost::RunSend, this);
     }
@@ -461,6 +592,8 @@ void NetHost::CloseWorld(GameInstance& game, World& world) noexcept {
     EndReceiver();
     if (world.State() != WorldState::Destroyed) {
         world.ClearEngineStage(EngineStage::NetReceive);
+        world.ClearEngineStage(EngineStage::NetStepBegin);
+        world.ClearEngineStage(EngineStage::NetStarted);
         world.ClearEngineStage(EngineStage::NetSend);
     }
 
@@ -585,6 +718,27 @@ Result<void> NetHost::RunReceive(World& world, const TickContext&, void* user) n
             host.shared_->engine->Objects(), host.shared_->instance,
             [&](GameInstance& game) noexcept { host.server_->Receive(game); });
         (void)received;
+        // GameInstance를 빌리지 않는다. 본문이 GameInstance를 쓸 수 있다.
+        host.server_->RunCallsWithoutSteps();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NetHost::RunStarted(World& world, const TickContext&, void* user) noexcept {
+    NetHost& host = *static_cast<NetHost*>(user);
+    // 접속이 끝났으면 받은 RPC는 이미 버렸다.
+    if (host.client_ && host.client_->IsAttachedTo(world)) {
+        host.client_->RunStarted();
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> NetHost::RunStepBegin(World&, const TickContext&, void* user) noexcept {
+    NetHost& host = *static_cast<NetHost*>(user);
+    if (host.server_) {
+        host.server_->BeginStep();
     }
 
     return Result<void>::Success();

@@ -604,6 +604,63 @@ TEST(NodeGraph_MigrationFailureInjection) {
     CHECK(mutator.Revision() == 1);
 }
 
+// 저장된 문서는 두고 사본만 옮긴다. 결과는 배치를 함께 옮긴 것과 같다.
+TEST(NodeGraph_MigratedDocumentIsACopy) {
+    TestEnv env;
+    MigEnv mig(env);
+    REQUIRE(mig.ready);
+    MigDocument doc(env);
+    REQUIRE(BuildOldDocument(mig, doc));
+    const GraphDocumentLayout none(env.allocator);
+    const Array<uint8> before = DocumentBytes(env, doc.document, none);
+
+    // k번째 할당부터 실패시킨다. 실패는 모두 OutOfMemory이고 원래 문서는 그대로다.
+    FailFromAllocator failing(env.allocator);
+    uint64 failures = 0;
+    bool isDone = false;
+    for (uint64 attempt = 1; attempt <= FailureAttemptLimit && !isDone; ++attempt) {
+        GraphDocument out(failing);
+        failing.FailFrom(attempt);
+        auto migrated = MigratedGraphDocument(doc.document, env.registry, out);
+        failing.FailFrom(0);
+        CHECK(SameBytes(DocumentBytes(env, doc.document, none), before));
+        if (!migrated) {
+            ++failures;
+            CHECK(migrated.Error() == ErrorCode::OutOfMemory);
+            continue;
+        }
+
+        isDone = true;
+        REQUIRE(migrated.Value() == &out);
+        GraphMigrationReport report(env.allocator);
+        REQUIRE(MigrateGraphDocument(doc.document, doc.layout, env.registry, report));
+        CHECK(SameBytes(DocumentBytes(env, out, none), DocumentBytes(env, doc.document, none)));
+    }
+
+    CHECK(isDone && failures > 0);
+
+    // 옮길 것이 없으면 사본을 만들지 않는다.
+    GraphDocument unused(env.allocator);
+    auto same = MigratedGraphDocument(doc.document, env.registry, unused);
+    REQUIRE(same);
+    CHECK(same.Value() == &doc.document && unused.graphs.IsEmpty());
+}
+
+// 규칙을 어긴 문서는 옮기지 않고 그대로 준다. 컴파일이 위반을 알린다.
+TEST(NodeGraph_MigratedDocumentKeepsBrokenDocuments) {
+    TestEnv env;
+    MigEnv mig(env);
+    REQUIRE(mig.ready);
+    MigDocument doc(env);
+    REQUIRE(BuildOldDocument(mig, doc));
+    REQUIRE(doc.document.graphs[0].edges.TryPushBack(
+        MakeEdge(Id(0xDEAD), env.pinResult, MigAddA, env.pinB)));
+    GraphDocument out(env.allocator);
+    auto migrated = MigratedGraphDocument(doc.document, env.registry, out);
+    REQUIRE(migrated);
+    CHECK(migrated.Value() == &doc.document);
+}
+
 TEST(NodeGraph_MigrationDisabledAndRegistration) {
     TestEnv env;
     MigEnv mig(env);

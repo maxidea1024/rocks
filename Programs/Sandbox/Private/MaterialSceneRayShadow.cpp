@@ -80,7 +80,7 @@ constexpr double SeveralMeanLimit = 0.05;
 constexpr double SeveralBiasLimit = 0.02;
 
 bool IsSoft(uint32 light) noexcept {
-    return light >= RayShadowSceneFirstSoft;
+    return light >= RayShadowSceneFirstSoft && light < RayShadowSceneSoftEnd;
 }
 
 render::RenderLightKind KindOf(uint32 light) noexcept {
@@ -88,13 +88,14 @@ render::RenderLightKind KindOf(uint32 light) noexcept {
         render::RenderLightKind::Directional, render::RenderLightKind::Point,
         render::RenderLightKind::Spot,        render::RenderLightKind::Directional,
         render::RenderLightKind::Point,       render::RenderLightKind::Spot,
-        render::RenderLightKind::Rect};
+        render::RenderLightKind::Rect,        render::RenderLightKind::Directional};
     return Kinds[light];
 }
 
 const char* NameOf(uint32 light) noexcept {
     constexpr const char* Names[RayShadowSceneLights] = {
-        "directional", "point", "spot", "wide directional", "sphere", "wide spot", "rect"};
+        "directional", "point",     "spot", "wide directional",
+        "sphere",      "wide spot", "rect", "stationary directional"};
     return Names[light];
 }
 
@@ -313,6 +314,11 @@ bool BuildRayShadowSceneSteps(bool traces, Array<RayShadowSceneStep>& steps) noe
     };
     bool ok = add(Phase::Unlit, Image::Unlit, 0);
     for (uint32 light = 0; ok && light < RayShadowSceneLights; ++light) {
+        // 광선이 없으면 이 광원의 그림자는 물체별 그림자뿐이라 그림자 맵의 화면과 다르다.
+        if (light == RayShadowSceneStationary && !traces) {
+            continue;
+        }
+
         ok = add(Phase::Unshadowed, Image::Unshadowed, light) &&
              add(Phase::Traced, Image::Traced, light) &&
              add(Phase::Mapped, Image::Mapped, light, true);
@@ -365,6 +371,14 @@ render::RenderLightDesc RayShadowSceneLight(uint32 light, RayShadowScenePhase ph
         desc.color = Vec3d(3.0, 2.5, 2.0);
         desc.dynamicShadowDistance = 1500.0;
         desc.sourceRadius = IsSoft(light) ? SunHalfAngleSine : 0.0f;
+        // 그림자 맵의 화면은 견줄 기준이라 보통 태양으로 그린다.
+        if (light == RayShadowSceneStationary && !mapped) {
+            desc.mobility = render::RenderLightMobility::Stationary;
+            desc.castStaticShadows = true;
+            desc.precomputedValid = true;
+            desc.shadowMapChannel = 0;
+            desc.dynamicShadowDistance = 0.0;
+        }
     } else {
         desc.position = LocalPosition;
         desc.direction = (LocalPosition - LocalTarget).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
@@ -529,7 +543,7 @@ void CheckRayShadowSeveral(uint32 firstLight, const RayShadowSceneImages& images
         const usize pixel = static_cast<usize>(index);
         const double unlit = radia_test::PixelColor(unlitImage, pixel).x;
         double expected = 0.0;
-        for (uint32 light = firstLight; light < RayShadowSceneLights; ++light) {
+        for (uint32 light = firstLight; light < RayShadowSceneSoftEnd; ++light) {
             expected += radia_test::PixelColor(images.alone[light], pixel).x - unlit;
         }
 
@@ -541,7 +555,7 @@ void CheckRayShadowSeveral(uint32 firstLight, const RayShadowSceneImages& images
 
     const double scale = 1.0 / math::Max(lightSum, 1.0e-6);
     printf("    scene RS %u lights together: mean error %.4f, bias %.4f of the light\n",
-           RayShadowSceneLights - firstLight, errorSum * scale, biasSum * scale);
+           RayShadowSceneSoftEnd - firstLight, errorSum * scale, biasSum * scale);
     // NaN도 틀린 값이다.
     check(lightSum > 0.0 && errorSum * scale <= SeveralMeanLimit &&
               math::Abs(biasSum * scale) <= SeveralBiasLimit,

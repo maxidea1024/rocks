@@ -1,9 +1,11 @@
 #include <Config/ConfigContext.h>
+#include <WorldIntegration/Components/PoseUpdateRateParameters.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 
 #include "Components/SkeletalMeshClothSettings.h"
 #include "Components/SkinnedMeshSettings.h"
 #include "Physics/RagdollSettings.h"
+#include "PoseUpdateRateSettings.h"
 #include "RenderLodSettings.h"
 #include "Rendering/IdleMovableCommands.h"
 #include "Rendering/PostProcessDefaultSettings.h"
@@ -38,6 +40,67 @@ int32 LodBias() noexcept {
 }
 
 } // namespace skinned_mesh_settings
+
+namespace pose_update_rate_settings {
+
+constinit CVar<bool> EnabledVar =
+    cvar::Var("animation_update_rate.enabled", DefaultEnabled)
+        .Help("Lets skeletal meshes that enable update rate optimizations skip pose evaluations by "
+              "screen size (UE a.URO.Enable).");
+
+constinit CVar<double> VisibilityMarginVar =
+    cvar::Var("animation_update_rate.visibility_margin", DefaultVisibilityMargin)
+        .Help("Distance outside of a view at which a mesh still counts as on screen, in "
+              "centimeters.")
+        .Range(0.0, 1.0e6);
+
+constinit CVar<bool> InterpolationVar =
+    cvar::Var("animation_update_rate.interpolation", DefaultInterpolation)
+        .Help("Interpolates between the evaluations; false holds the pose instead (UE "
+              "a.URO.DisableInterpolation).");
+
+constinit CVar<bool> DebugDrawVar =
+    cvar::Var("animation_update_rate.debug_draw", false)
+        .Help("Shows the interval of every skeletal mesh that uses update rate optimizations (UE "
+              "a.URO.Draw).");
+
+constinit CVar<int32> DebugForceIntervalVar =
+    cvar::Var("animation_update_rate.debug_force_interval", 0)
+        .Help("Interval of every visible mesh that uses update rate optimizations, in ticks; 0 is "
+              "off (UE a.URO.ForceAnimRate).")
+        .Range(0, PoseUpdateRateParameters::MaxInterval)
+        .Cheat();
+
+constinit CVar<bool> DebugForceInterpolationVar =
+    cvar::Var("animation_update_rate.debug_force_interpolation", false)
+        .Help("Interpolates long intervals too (UE a.URO.ForceInterpolation).")
+        .Cheat();
+
+bool IsEnabled() noexcept {
+    return CanReadSettings() ? EnabledVar.Get() : DefaultEnabled;
+}
+
+double VisibilityMargin() noexcept {
+    return CanReadSettings() ? VisibilityMarginVar.Get() : DefaultVisibilityMargin;
+}
+
+bool Interpolates() noexcept {
+    return CanReadSettings() ? InterpolationVar.Get() : DefaultInterpolation;
+}
+
+bool Draws() noexcept {
+    return CanReadSettings() && DebugDrawVar.Get();
+}
+
+int32 ForcedInterval() noexcept {
+    return CanReadSettings() ? DebugForceIntervalVar.Get() : 0;
+}
+
+bool ForcesInterpolation() noexcept {
+    return CanReadSettings() && DebugForceInterpolationVar.Get();
+}
+
+} // namespace pose_update_rate_settings
 
 namespace render_lod_settings {
 
@@ -283,9 +346,18 @@ Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) no
         return registered;
     }
 
+    if (auto region = context.RegisterConsoleRegion("animation_update_rate");
+        !region && region.Error() != ErrorCode::AlreadyExists) {
+        return region;
+    }
+
     return context.Register(
         skinned_mesh_settings::LodBiasVar, skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
-        render_lod_settings::ForceLodVar, render_lod_settings::StaticMeshDistanceScaleVar,
+        pose_update_rate_settings::EnabledVar, pose_update_rate_settings::VisibilityMarginVar,
+        pose_update_rate_settings::InterpolationVar, pose_update_rate_settings::DebugDrawVar,
+        pose_update_rate_settings::DebugForceIntervalVar,
+        pose_update_rate_settings::DebugForceInterpolationVar, render_lod_settings::ForceLodVar,
+        render_lod_settings::StaticMeshDistanceScaleVar,
         render_lod_settings::SkeletalMeshRadiusScaleVar,
         shadow_settings::ForceSingleSampleStationaryVar,
         sparse_volume_streaming_settings::RequestMipBiasVar, ragdoll_settings::RagdollEnabledVar,

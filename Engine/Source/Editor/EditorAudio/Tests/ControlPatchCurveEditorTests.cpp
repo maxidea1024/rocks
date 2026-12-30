@@ -2,137 +2,15 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
-#include "../Private/ControlPatchCurveEditor.h"
-#include "../Private/EditorAssetRead.h"
-#include "ControlPatchEditorTestSupport.h"
-
-#include <CurveAssets/FloatCurveAsset.generated.h>
-#include <CurveAssets/FloatCurveAsset.h>
-#include <EditorBackend/Transactions/TransactionHistory.h>
-#include <ToolElements/Curves/CurveKeyFields.h>
-#include <ToolElements/Curves/CurveSource.h>
-#include <ToolElements/Curves/CurveView.h>
-#include <UiFramework/Controls/EditableTextBox.h>
+#include "ControlPatchCurveTestSupport.h"
 
 // Patch 곡선의 키 편집 시험이다(Docs/Design/AudioSystem 3.66.6절): 끄는 동안의 쓰기와 되돌리기
 // 하나, 취소, 넣기·지우기·숫자·접선, 밖에서 바뀐 값, 쓰지 못하는 곡선, 종류 바꾸기, 끄는 중 닫기.
+// 접선 손잡이·메뉴·가운데 단추와 다른 트랜잭션은 ControlPatchCurveGestureTests.cpp에 있다.
 namespace control_patch_curve_editor_tests_file {
 
 using namespace rocks;
 using namespace rocks::control_mix_test;
-
-constexpr uint64 ShapeId = 3663;
-constexpr usize Middle = 1;
-
-bool Near(double value, double expected, double tolerance = 1e-4) noexcept {
-    return math::Abs(value - expected) <= tolerance;
-}
-
-// (0, 0) (0.5, 0.5) (1, 1)인 Custom 입력 하나가 있는 창이다.
-struct CurveScene : PatchScene {
-    CurveScene(const char* projectTag, const char* engineTag) noexcept
-        : PatchScene(projectTag, engineTag) {
-        opened = made && OpenEditor() && AddInput(ControlCurveType::Custom) && SetKeys(0.5f) &&
-                 Curve() != nullptr && View().SampledPointCount(Curve()->Curve()) > 0;
-    }
-
-    bool SetKeys(float middle) noexcept {
-        return EditInputs([middle](ObjectRegistry&, const ObjectAccessContext&, ObjectHandle,
-                                   ControlPatch& patch) noexcept {
-            const TangentCurveKey keys[] = {
-                {.time = 0.0f, .value = 0.0f, .interp = CurveInterp::Linear},
-                {.time = 0.5f, .value = middle, .interp = CurveInterp::Linear},
-                {.time = 1.0f, .value = 1.0f, .interp = CurveInterp::Linear}};
-            return patch.inputs[0].custom.curve.TrySetKeys(keys).IsOk();
-        });
-    }
-
-    const editor::ControlPatchCurveEditor* Curve() const noexcept {
-        return curves->EditorAt(0);
-    }
-
-    ui::CurveView& View() const noexcept {
-        return *Curve()->View();
-    }
-
-    // 에셋이 가진 키다.
-    Span<const TangentCurveKey> Stored(usize at = 0) noexcept {
-        auto patch = editor::ReadAs<ControlPatch>(Packages().Registry(), Packages().Access(),
-                                                  RepresentativeOf(Packages(), ControlPatchId));
-        CHECK(patch && patch.Value() != nullptr);
-        return patch.Value()->inputs[at].custom.curve.Keys();
-    }
-
-    editor::AssetDocument& Document() noexcept {
-        return *editing.OpenDocument(FixedId(ControlPatchId)).Value();
-    }
-
-    Vec2 At(double time, double value) const noexcept {
-        return View().GetGeometry().render.Apply(View().Space().ToPixel(time, value));
-    }
-
-    bool Send(ui::PointerEventType type, Vec2 at,
-              input::MouseButton button = input::MouseButton::Left) noexcept {
-        ui::PointerEvent event{type, at};
-        event.button = button;
-        return app.RoutePointer(event).IsOk() && Step();
-    }
-
-    bool Press(input::Key key) noexcept {
-        return app.RouteKey(0, input::InputEvent::KeyDown(key)).IsOk() &&
-               app.RouteKey(0, input::InputEvent::KeyUp(key)).IsOk() && Step();
-    }
-
-    bool SelectKey(usize index) noexcept {
-        Array<ui::CurveKeyView> keys(allocator);
-        return Curve()->Source()->ReadKeys(keys) && index < keys.Size() &&
-               View().Select({Curve()->Curve(), keys[index].handle}, ui::SelectMode::Replace) &&
-               Step();
-    }
-
-    // 화면 위의 숫자 칸이다.
-    const ui::CurveKeyFields* Fields() const noexcept {
-        return FindFields(Curve()->Content().Get());
-    }
-
-    static const ui::CurveKeyFields* FindFields(ui::Element* element) noexcept {
-        if (const auto* fields = ui::ElementCast<ui::CurveKeyFields>(element)) {
-            return fields;
-        }
-
-        for (usize at = 0; at < element->ChildCount(); ++at) {
-            if (const ui::CurveKeyFields* fields = FindFields(element->ChildAt(at))) {
-                return fields;
-            }
-        }
-
-        return nullptr;
-    }
-
-    bool Type(ui::NumericEntryBox* box, StringView text) noexcept {
-        bool sent = app.SetFocus(0, box->TextBox()->Editor(), ui::FocusCause::Pointer).IsOk();
-        for (usize i = 0; sent && i < text.ByteCount(); ++i) {
-            sent =
-                app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(text.Data()[i]))).IsOk();
-        }
-
-        return sent && Press(input::Key::Enter);
-    }
-
-    bool Redo() noexcept {
-        return edits.Redo(HeaderOf(Document())).IsSuccess() && Step();
-    }
-
-    usize Undos() noexcept {
-        return Document().History().UndoCount();
-    }
-
-    bool IsIdle() noexcept {
-        return Document().History().Depth() == 0;
-    }
-
-    bool opened = false;
-};
 
 TEST(EditorAudio_ControlPatchCurveDragIsOneUndo) {
     CurveScene scene("PatchCurveDrag", "PatchCurveDragEngine");
@@ -279,15 +157,7 @@ TEST(EditorAudio_ControlPatchCurveRefusesReadOnly) {
 TEST(EditorAudio_ControlPatchCurveShowsExternalCurve) {
     CurveScene scene("PatchCurveExternal", "PatchCurveExternalEngine");
     REQUIRE(scene.opened);
-    REQUIRE(scene.preview.sounds.Make<FloatCurveAsset>(
-        "/Game/Sounds/Shape", ShapeId,
-        [](ObjectRegistry&, ObjectHandle, FloatCurveAsset& shape) noexcept {
-            const TangentCurveKey keys[] = {
-                {.time = 0.0f, .value = 0.8f, .interp = CurveInterp::Linear},
-                {.time = 1.0f, .value = 0.2f, .interp = CurveInterp::Linear}};
-            return shape.curve.TrySetKeys(keys).IsOk();
-        }));
-    REQUIRE(scene.Packages().Open(FixedId(ShapeId)));
+    REQUIRE(scene.OpenShape());
     const auto connect = [&](ObjectHandle asset) noexcept {
         return scene.EditInputs([asset](ObjectRegistry& objects, const ObjectAccessContext& access,
                                         ObjectHandle handle, ControlPatch& patch) noexcept {

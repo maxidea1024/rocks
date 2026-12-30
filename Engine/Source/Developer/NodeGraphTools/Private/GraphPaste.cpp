@@ -1358,6 +1358,17 @@ private:
             }
         }
 
+        const bool isForeign = !PasteIdZero(options_.targetAsset) &&
+                               !PasteIdZero(fragment_.sourceAsset) &&
+                               !(options_.targetAsset == fragment_.sourceAsset);
+        if (schema_ != nullptr && isForeign) {
+            if (auto adjusted = schema_->AdjustForeignNodes(
+                    fragment_.sourceAsset, options_.targetAsset, allocator_, nodes.View());
+                !adjusted) {
+                return adjusted;
+            }
+        }
+
         // 도메인이 함께 붙는 노드 전체를 보고 속성을 고친다(GD-V147). 하위 그래프 안의 노드도 든다.
         if (schema_ != nullptr) {
             if (auto adjusted = schema_->AdjustPastedNodes(view_, mapping.View(), ids_, allocator_,

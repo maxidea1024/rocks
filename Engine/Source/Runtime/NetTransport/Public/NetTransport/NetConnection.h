@@ -16,7 +16,6 @@
 #include <NetTransport/NetConnectionSettings.h>
 #include <NetTransport/NetLossWindow.h>
 #include <NetTransport/NetPacketWriter.h>
-#include <NetTransport/NetPath.h>
 #include <NetTransport/NetPathValidator.h>
 #include <NetTransport/NetRateController.h>
 #include <NetTransport/NetReliableChannel.h>
@@ -44,7 +43,7 @@ enum class NetViolation : uint8 {
     UnknownFrame = 1,     // 모르는 종류
     InvalidAck = 2,       // 보내지 않은 번호를 받았다고 한다
     ProtocolMismatch = 3, // Open frame의 프로토콜 번호나 receiverIndex가 틀리다
-    ClientRejected = 4,   // NetConnectionClient가 거절했다. 둘째 값은 frame 종류
+    ClientRejected = 4,   // 위 계층이 거절했다. 둘째 값은 frame 종류
     InvalidMessage = 5,   // 신뢰 메시지의 규칙을 어겼다
 };
 
@@ -74,6 +73,12 @@ public:
     // 보낼 frame을 packet에 채운다. 이 송신에서 더 보낼 것이 남았으면 참이다(다음 패킷으로 다시
     // 불린다).
     virtual bool WriteFrames(NetConnection&, NetPacketWriter&) noexcept {
+        return false;
+    }
+
+    // 다음 패킷에서 신뢰 메시지보다 WriteFrames를 먼저 부를지다. 빈 패킷에만 들어가는 것이 메시지에
+    // 밀렸을 때 참이다. 남은 자리에는 메시지가 실린다. 언제나 참이면 메시지가 굶는다.
+    virtual bool WantsWholePacket(NetConnection&) noexcept {
         return false;
     }
 
@@ -131,10 +136,6 @@ public:
         return remote_;
     }
 
-    NetPathKind PathKind() const noexcept {
-        return path_;
-    }
-
     // 서버가 받은 연결인지다.
     bool IsAccepted() const noexcept {
         return accepted_;
@@ -155,6 +156,14 @@ public:
     // 기다린다. 메시지를 보낼 수 없는 연결(열리지 않았거나 닫는 중)이면 둘 다 0이다.
     //   if (writer.View().Size() > connection.MessageRoom().now) { return; } // 다음 송신에 다시
     NetMessageRoom MessageRoom() const noexcept;
+
+    // 위 계층이 받은 frame의 일부가 규칙에 어긋났음을 센다. 나머지는 쓸 수 있을 때 Rejected 대신
+    // 부른다. Rejected는 패킷을 ACK하지 않으므로 상대가 같은 신뢰 항목을 다시 보내고 또 위반이
+    // 된다. 한도를 넘으면 ProtocolViolation으로 닫는다. detail은 frame 종류다. 콜백 안에서 불러도
+    // 된다.
+    void ReportClientViolation(uint32 detail) noexcept {
+        ReportViolation(NetViolation::ClientRejected, detail);
+    }
 
     // 다음에 보낼 패킷의 번호다. NetPacketFate::number가 이보다 작으면 지금보다 전에 보낸 것이다.
     uint64 NextPacketNumber() const noexcept {
@@ -272,6 +281,12 @@ public:
         return capture_;
     }
 
+    // 짧은 동안 많은 객체가 이 연결의 범위에 들고 났음을 이벤트 이력에 적는다. 다른 사건을 밀어내지
+    // 않게 할 빈도는 부르는 쪽이 정한다.
+    void NoteScopeChange(uint32 entered, uint32 left) noexcept {
+        AddEvent(NetConnectionEventKind::ScopeChanged, entered, left);
+    }
+
     const NetConnectionSettings& Settings() const noexcept {
         return settings_;
     }
@@ -364,7 +379,6 @@ private:
     uint32 remoteIndex_ = 0;
     NetAddress remote_;
     NetConnectionState state_ = NetConnectionState::Connecting;
-    NetPathKind path_ = NetPathKind::Direct;
     bool accepted_ = false;
 
     UniquePtr<NetHandshakeClient> handshake_; // Connecting인 동안만 있다

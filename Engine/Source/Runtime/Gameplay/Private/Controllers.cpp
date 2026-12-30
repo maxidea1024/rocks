@@ -693,7 +693,7 @@ void PlayerController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
     auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>();
     if (gameplay != nullptr && hasStreamingOrigin_ && world.IsEndedForRegeneration(Handle())) {
         auto saved = gameplay->regeneratedControllers_.TryPushBack(
-            detail::PlayerControllerRecord{Handle(), streamingOrigin_});
+            detail::PlayerControllerRecord{Handle(), streamingOrigin_, streamingOriginCount_});
         if (!saved) {
             Log::Warning(LogGameplay,
                          "A player controller lost its streaming origin in regeneration ({Error})",
@@ -784,6 +784,11 @@ void Pawn::Restart() noexcept {
 
     (void)ConsumeMovementInputVector();
     OnRestart();
+}
+
+bool Pawn::HasPlayerController() const noexcept {
+    return !controller_.IsNull() && HasWorld() &&
+           GetWorld().With<PlayerController>(controller_, [](PlayerController&) noexcept {}).IsOk();
 }
 
 bool Pawn::CanBeBaseForCharacter(ObjectHandle pawn) const noexcept {

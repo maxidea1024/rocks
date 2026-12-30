@@ -575,7 +575,7 @@ TEST(LevelMeshBatch_ForceUndoesEdits) {
     CHECK(scene.Revision() == batched);
 }
 
-// 묶을 때 없던 메시가 생기면 내용이 같아도 다시 저장해 의존 목록에 넣는다.
+// 묶을 때 없던 메시는 Soft 의존으로 남고, 생기면 내용이 같아도 다시 저장해 Hard 의존으로 바꾼다.
 TEST(LevelMeshBatch_LateAssetsRefreshDependencies) {
     MeshBatchScene scene("mesh-batch-late");
     REQUIRE(scene.ready);
@@ -586,18 +586,19 @@ TEST(LevelMeshBatch_LateAssetsRefreshDependencies) {
         REQUIRE(author.Save());
     }
 
-    const auto lists = [&]() noexcept {
+    const auto lists = [&](PackageDependencyKind kind) noexcept {
         auto entry = scene.scene.project.index.FindById(FixedId(BatchPrefabId));
         bool found = false;
         for (usize index = 0; entry && index < entry.Value()->dependencies.Size(); ++index) {
-            found = found || entry.Value()->dependencies[index].asset == FixedId(ChairMesh);
+            const PackageDependencyEntry& dependency = entry.Value()->dependencies[index];
+            found = found || (dependency.asset == FixedId(ChairMesh) && dependency.kind == kind);
         }
 
         return found;
     };
     REQUIRE(scene.Batch());
     CHECK(scene.IsCurrent());
-    CHECK(!lists());
+    CHECK(lists(PackageDependencyKind::Soft) && !lists(PackageDependencyKind::Hard));
     auto path = ParseLogicalPath(scene.scene.env.allocator, "/Game/Meshes/Chair");
     REQUIRE(path);
     REQUIRE(
@@ -607,7 +608,35 @@ TEST(LevelMeshBatch_LateAssetsRefreshDependencies) {
     CHECK(!scene.IsCurrent());
     REQUIRE(scene.Batch());
     CHECK(!scene.report.isUpToDate);
-    CHECK(lists());
+    CHECK(lists(PackageDependencyKind::Hard));
+    CHECK(scene.IsCurrent());
+    REQUIRE(scene.Batch());
+    CHECK(scene.report.isUpToDate);
+}
+
+// 에셋은 있는데 안쪽 객체가 없으면 다시 저장해도 Soft 의존이다. 그때마다 다시 저장하지 않는다.
+TEST(LevelMeshBatch_LostInnerObjectStaysCurrent) {
+    MeshBatchScene scene("mesh-batch-lost-inner");
+    REQUIRE(scene.ready);
+    auto path = ParseLogicalPath(scene.scene.env.allocator, "/Game/Meshes/Table");
+    REQUIRE(path);
+    REQUIRE(
+        scene.scene.set->Create(path.Value(), GeneratedType<StaticMesh>::Id(), FixedId(TableMesh)));
+    REQUIRE(scene.scene.set->Save(FixedId(TableMesh), scene.scene.lock, EditorSaveOptions{}));
+    {
+        LevelAuthor author(scene.scene, LevelId, LevelPath, AuthorSalt);
+        REQUIRE(author.ready);
+        const ObjectHandle mesh = author.Mesh(ChairMesh, Row(0));
+        CHECK(author.Edit<StaticMeshComponent>(mesh, [&](StaticMeshComponent& value) noexcept {
+            SoftObjectRef<MaterialBase> gone(scene.scene.env.allocator);
+            CHECK(gone.TryAssign(FixedId(TableMesh), "Gone"));
+            return value.SetMaterial(0, gone);
+        }));
+        REQUIRE(author.Save());
+    }
+
+    REQUIRE(scene.Batch());
+    CHECK(!scene.report.isUpToDate);
     CHECK(scene.IsCurrent());
     REQUIRE(scene.Batch());
     CHECK(scene.report.isUpToDate);

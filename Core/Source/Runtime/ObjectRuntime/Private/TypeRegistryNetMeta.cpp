@@ -22,20 +22,15 @@ void LogNetFieldRejected(const FieldSchema& field, StringView reason) noexcept {
                StringView(field.name.Data(), field.name.Size()), reason);
 }
 
-// 거부 이유다. 맞으면 빈 문자열이다.
-StringView NetMetaProblem(const FieldSchema& field, bool structMember) noexcept {
-    const FieldNetMeta& net = *field.net;
-    if (IsEventField(field) || HasFlag(field.flags, FieldFlags::EditorOnly)) {
-        return "an event or EditorOnly field cannot be replicated";
-    }
-
+// 거부 이유다. 맞으면 빈 문자열이다. valueOnly면 값 지정자만 받는다.
+StringView MetaProblem(const FieldNetMeta& net, bool valueOnly) noexcept {
     if (net.condition > NetFieldCondition::InitialOnly || net.quantize > NetQuantizeMode::Scale) {
         return "the condition or quantize mode is unknown";
     }
 
-    if (structMember && (net.condition != NetFieldCondition::None || net.predicted || net.split ||
-                         net.order != 0 || net.group.Size() != 0)) {
-        return "a struct member takes only value specifiers";
+    if (valueOnly && (net.condition != NetFieldCondition::None || net.predicted || net.split ||
+                      net.order != 0 || net.group.Size() != 0)) {
+        return "a struct member or RPC parameter takes only value specifiers";
     }
 
     if (net.group.Size() != 0 && !IsAsciiIdentifier(net.group)) {
@@ -48,10 +43,6 @@ StringView NetMetaProblem(const FieldSchema& field, bool structMember) noexcept 
         return "a predicted field must always reach the owning connection";
     }
 
-    if (net.split && field.value.kind != ValueKind::Struct) {
-        return "only a struct field can be split";
-    }
-
     if (!math::IsFinite(net.realMinimum) || !math::IsFinite(net.realMaximum) ||
         !math::IsFinite(net.precision) || net.precision < 0.0 ||
         net.realMinimum > net.realMaximum) {
@@ -61,11 +52,27 @@ StringView NetMetaProblem(const FieldSchema& field, bool structMember) noexcept 
     return {};
 }
 
+StringView NetMetaProblem(const FieldSchema& field, bool structMember) noexcept {
+    if (IsEventField(field) || HasFlag(field.flags, FieldFlags::EditorOnly)) {
+        return "an event or EditorOnly field cannot be replicated";
+    }
+
+    if (field.net->split && field.value.kind != ValueKind::Struct) {
+        return "only a struct field can be split";
+    }
+
+    return MetaProblem(*field.net, structMember);
+}
+
 } // namespace
 
 usize NetMetaBlockLayout::Place(usize start) noexcept {
     offset = (start + alignof(FieldNetMeta) - 1) & ~(alignof(FieldNetMeta) - 1);
     return offset + metas * sizeof(FieldNetMeta);
+}
+
+StringView ParameterNetMetaProblem(const FieldNetMeta& net) noexcept {
+    return MetaProblem(net, true);
 }
 
 Result<NetMetaBlockLayout> ValidateFieldNetMetas(Span<const FieldSchema> fields,

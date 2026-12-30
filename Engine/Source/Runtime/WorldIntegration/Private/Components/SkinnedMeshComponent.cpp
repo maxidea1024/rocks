@@ -306,6 +306,10 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
     }
 
     for (const SkeletonCurveInfo& curve : skeleton.curves) {
+        if (auto added = out.curveNames.TryPushBack(curve.name); !added) {
+            return added;
+        }
+
         for (const Name boneName : curve.linkedBones) {
             const int32 bone = out.bones.FindBone(boneName);
             if (bone < 0) {
@@ -1095,18 +1099,9 @@ void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
     // UE TickComponent: LOD를 먼저 갱신한다(pose 평가 전). follower LOD는 leader가 정한다.
     (void)UpdateLodStatus();
     if (!leader_.IsNull()) {
-        // leader pose는 매 프레임 바뀔 수 있어 follower는 Tick마다 skinning을 다시 쓰고, leader
-        // bounds 갈래를 따라가게 bounds를 무효로 한다.
+        // leader의 bounds는 leader pose와 따로 바뀔 수 있어 늘 다시 구한다.
         InvalidateBounds();
-        if (RefreshesFollowerSkinning()) {
-            skinningRefreshes_ = 0;
-            if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
-                Log::Warning(LogSkinnedMeshLoad,
-                             "Skinned mesh {Asset} skinning was not refreshed: {Error}",
-                             skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
-            }
-        }
-
+        RefreshPendingSkinning(context.frameIndex);
         OnFollowerTick();
         return;
     }
@@ -1122,11 +1117,23 @@ void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
 }
 
 void SkinnedMeshComponent::RefreshPendingSkinning(uint64 frame) noexcept {
-    if (skinningRefreshes_ == 0) {
+    // 렌더러에 넘기지 않는 follower는 다시 보일 때까지 미룬다.
+    if (skinningRefreshes_ == 0 || (!leader_.IsNull() && !RefreshesFollowerSkinning())) {
         return;
     }
 
     --skinningRefreshes_;
+    if (discardedRevision_ > skinnedRevision_) {
+        motionDiscardFrame_ = frame;
+        hasMotionDiscard_ = true;
+    }
+
+    skinnedRevision_ = poseRevision_;
+    if (hasMotionDiscard_ && motionDiscardFrame_ == frame) {
+        // 이전 행렬이 이미 지금 것이라 맞출 것이 남지 않는다.
+        skinningRefreshes_ = 0;
+    }
+
     if (auto refreshed = RefreshSkinning(frame); !refreshed) {
         Log::Warning(LogSkinnedMeshLoad, "Skinned mesh {Asset} skinning was not refreshed: {Error}",
                      skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
@@ -1140,21 +1147,12 @@ void SkinnedMeshComponent::RefreshFollowersFromLeader(uint64 frame) noexcept {
 
     // follower Tick과 같은 순서다(pose 복사 → bounds 무효 → skinning — OnTick follower 갈래).
     for (const ObjectHandle follower : followers_) {
-        (void)GetWorld().With<SkinnedMeshComponent>(
-            follower, [&](SkinnedMeshComponent& component) noexcept {
-                component.CopyLeaderPose(*this);
-                component.InvalidateBounds();
-                if (!component.RefreshesFollowerSkinning()) {
-                    return;
-                }
-
-                component.skinningRefreshes_ = 0;
-                if (auto refreshed = component.RefreshSkinning(frame); !refreshed) {
-                    Log::Warning(LogSkinnedMeshLoad,
-                                 "Skinned mesh {Asset} skinning was not refreshed: {Error}",
-                                 component.skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
-                }
-            });
+        (void)GetWorld().With<SkinnedMeshComponent>(follower,
+                                                    [&](SkinnedMeshComponent& component) noexcept {
+                                                        component.FollowChangedPose(*this);
+                                                        component.InvalidateBounds();
+                                                        component.RefreshPendingSkinning(frame);
+                                                    });
     }
 }
 

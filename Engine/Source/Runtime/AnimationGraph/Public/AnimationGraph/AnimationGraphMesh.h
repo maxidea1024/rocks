@@ -8,6 +8,7 @@
 #include <Object/AssetId.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/Name.h>
 
 namespace rocks {
 
@@ -23,6 +24,8 @@ struct AnimationGraphMesh {
     Span<const AnimationBoneMask> masks;
     // 스켈레톤의 슬롯과 그 그룹이다(ReadAnimationSlotGroups). 역시 연결을 만드는 동안만 읽는다.
     Span<const AnimationSlotGroupMember> slotGroups;
+    // 스켈레톤의 커브 이름이다. 역시 연결을 만드는 동안만 읽는다.
+    Span<const Name> curveNames;
 };
 
 } // namespace rocks

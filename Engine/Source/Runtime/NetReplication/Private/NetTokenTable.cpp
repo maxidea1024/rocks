@@ -14,30 +14,43 @@ constexpr usize TokenGrowth = 256;
 
 constexpr uint32 LayoutBits = sizeof(NetToken::layout) * NetBitsPerByte;
 
-Result<NetToken> ReadNameContent(NetBitReader& reader, NamePool* names,
-                                 NetReceivedTokens& tokens) noexcept {
-    using Read = Result<NetToken>;
+// 이름의 글자를 bytes에 읽는다. 이름이 될 수 없는 글이면 reader가 실패하고 비어 있다. 오류:
+// ValidateNameFieldText의 InvalidArgument가 아닌 것.
+Result<StringView> ReadNameText(NetBitReader& reader, uint8 (&bytes)[MaxNameFieldBytes]) noexcept {
+    using Read = Result<StringView>;
     const uint64 size = reader.ReadVarUInt();
     if (reader.HasFailed() || size == 0 || size > MaxNameFieldBytes ||
         size > reader.RemainingBits() / NetBitsPerByte) {
         reader.MarkFailed();
-        return Read::Success(NetToken{});
+        return Read::Success(StringView());
     }
 
-    uint8 bytes[MaxNameFieldBytes];
     reader.ReadBytes(Span<uint8>(bytes, static_cast<usize>(size)));
     const StringView text(reinterpret_cast<const char*>(bytes), static_cast<usize>(size));
-    if (auto valid = ValidateNameFieldText(text, NetAllocator()); !valid) {
-        if (valid.Error() != ErrorCode::InvalidArgument) {
-            return Read::Failure(valid.Error());
-        }
-
-        reader.MarkFailed();
-        return Read::Success(NetToken{});
+    const auto valid = ValidateNameFieldText(text, NetAllocator());
+    if (!valid && valid.Error() != ErrorCode::InvalidArgument) {
+        return Read::Failure(valid.Error());
     }
 
-    if (IsNoneNameText(text)) {
+    if (!valid || IsNoneNameText(text)) {
         reader.MarkFailed(); // None은 Null로 온다
+        return Read::Success(StringView());
+    }
+
+    return Read::Success(text);
+}
+
+Result<NetToken> ReadNameContent(NetBitReader& reader, NamePool* names,
+                                 NetReceivedTokens& tokens) noexcept {
+    using Read = Result<NetToken>;
+    uint8 bytes[MaxNameFieldBytes];
+    const auto read = ReadNameText(reader, bytes);
+    if (!read) {
+        return Read::Failure(read.Error());
+    }
+
+    const StringView text = read.Value();
+    if (text.IsEmpty()) {
         return Read::Success(NetToken{});
     }
 
@@ -49,12 +62,8 @@ Result<NetToken> ReadNameContent(NetBitReader& reader, NamePool* names,
     return name ? Read::Success(NetToken::Of(name.Value())) : Read::Failure(name.Error());
 }
 
-Result<NetToken> ReadContent(NetBitReader& reader, NetTokenKind kind, NamePool* names,
-                             NetReceivedTokens& tokens) noexcept {
-    if (kind == NetTokenKind::Name) {
-        return ReadNameContent(reader, names, tokens);
-    }
-
+// 이름이 아닌 것의 내용이다.
+NetToken ReadIdContent(NetBitReader& reader, NetTokenKind kind) noexcept {
     Guid id;
     id.high = reader.ReadBits(NetMaxFieldBits);
     id.low = reader.ReadBits(NetMaxFieldBits);
@@ -64,11 +73,11 @@ Result<NetToken> ReadContent(NetBitReader& reader, NetTokenKind kind, NamePool* 
 
     if (kind == NetTokenKind::Prefab) {
         const auto layout = static_cast<uint32>(reader.ReadBits(LayoutBits));
-        return Result<NetToken>::Success(NetToken{.kind = kind, .id = id, .layout = layout});
+        return NetToken{.kind = kind, .id = id, .layout = layout};
     }
 
     if (kind != NetTokenKind::Placed) {
-        return Result<NetToken>::Success(NetToken::Of(kind, id));
+        return NetToken::Of(kind, id);
     }
 
     const uint64 index = reader.ReadVarUInt();
@@ -77,8 +86,14 @@ Result<NetToken> ReadContent(NetBitReader& reader, NetTokenKind kind, NamePool* 
         reader.MarkFailed();
     }
 
-    return Result<NetToken>::Success(NetToken::Of(
-        NetPlacedName{.entity = id, .index = static_cast<uint32>(index), .layout = layout}));
+    return NetToken::Of(
+        NetPlacedName{.entity = id, .index = static_cast<uint32>(index), .layout = layout});
+}
+
+Result<NetToken> ReadContent(NetBitReader& reader, NetTokenKind kind, NamePool* names,
+                             NetReceivedTokens& tokens) noexcept {
+    return kind == NetTokenKind::Name ? ReadNameContent(reader, names, tokens)
+                                      : Result<NetToken>::Success(ReadIdContent(reader, kind));
 }
 
 } // namespace
@@ -198,6 +213,52 @@ Result<NetToken> ReadToken(NetBitReader& reader, NetTokenKind kind, NamePool* na
     }
 
     return content;
+}
+
+void WriteLiteralToken(NetBitWriter& writer, const NetToken& token, StringView text) noexcept {
+    const auto form = token.kind == NetTokenKind::None ? NetTokenForm::Null : NetTokenForm::Literal;
+    writer.WriteBits(static_cast<uint8>(form), NetTokenFormBits);
+    if (form == NetTokenForm::Literal) {
+        WriteTokenContent(writer, token, text);
+    }
+}
+
+Result<NetLiteralToken> ReadLiteralToken(NetBitReader& reader, NetTokenKind kind,
+                                         const NamePool* names) noexcept {
+    using Read = Result<NetLiteralToken>;
+    const auto form = static_cast<NetTokenForm>(reader.ReadBits(NetTokenFormBits));
+    if (reader.HasFailed() || form == NetTokenForm::Null) {
+        return Read::Success(NetLiteralToken{});
+    }
+
+    if (form != NetTokenForm::Literal) {
+        reader.MarkFailed(); // 이 방향에는 번호가 없다
+        return Read::Success(NetLiteralToken{});
+    }
+
+    if (kind != NetTokenKind::Name) {
+        return Read::Success(NetLiteralToken{.token = ReadIdContent(reader, kind)});
+    }
+
+    uint8 bytes[MaxNameFieldBytes];
+    const auto text = ReadNameText(reader, bytes);
+    if (!text) {
+        return Read::Failure(text.Error());
+    }
+
+    if (text.Value().IsEmpty()) {
+        return Read::Success(NetLiteralToken{});
+    }
+
+    const auto known = names != nullptr ? names->TryFind(text.Value())
+                                        : Result<Name>::Failure(ErrorCode::NotFound);
+    if (known) {
+        return Read::Success(NetLiteralToken{.token = NetToken::Of(known.Value())});
+    }
+
+    return known.Error() == ErrorCode::OutOfMemory
+               ? Read::Failure(known.Error())
+               : Read::Success(NetLiteralToken{.unknown = true});
 }
 
 } // namespace rocks::net

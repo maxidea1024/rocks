@@ -4,6 +4,8 @@
 #include <AnimationGraph/AnimationClipPlayback.h>
 #include <AnimationGraph/AnimationEvaluateContext.h>
 #include <AnimationGraph/AnimationGraphInstance.h>
+#include <AnimationRuntime/Attributes/AnimationAttributeBlend.h>
+#include <AnimationRuntime/Attributes/ClipAttributeEvaluation.h>
 #include <AnimationRuntime/Blend/AnimationBlendEvaluation.h>
 #include <AnimationRuntime/CurveBlend.h>
 #include <AnimationRuntime/PoseBlend.h>
@@ -76,7 +78,7 @@ Result<AnimationPoseBuffer*> AnimationEvaluateContext::TakeInput(uint32 index) n
         return output;
     }
 
-    if (auto copied = OverrideCurves(output.Value()->Curves(), input.Curves()); !copied) {
+    if (auto copied = output.Value()->Channels().TryAssign(input.Channels()); !copied) {
         return Output::Failure(copied.Error());
     }
 
@@ -129,7 +131,15 @@ Result<void> AnimationEvaluateContext::Evaluate(const AnimationClipPlayback& fir
     AnimationPoseBuffer& result = *output.Value();
     BlendTwoPoses(result.Local(), other.Local(), weightOfFirst, required_.Evaluate(),
                   result.Local());
-    auto blended = LerpCurvesTo(result.Curves(), other.Curves(), 1.0f - weightOfFirst);
+    const float weightOfSecond = 1.0f - weightOfFirst;
+    PoseChannels& channels = result.Channels();
+    if (auto blended = LerpCurvesTo(channels.curves, other.Channels().curves, weightOfSecond);
+        !blended) {
+        return blended;
+    }
+
+    auto blended =
+        BlendAnimationAttributes(channels.attributes, other.Channels().attributes, weightOfSecond);
     buffers.Release(acquired.Value());
     return blended;
 }
@@ -150,13 +160,22 @@ Result<void> AnimationEvaluateContext::EvaluateTo(const AnimationClipPlayback& p
                                 playback.Seconds(), LocksRoot(), out.Local(),
                                 unit_.Instance().component_.View(),
                                 unit_.Instance().baseLocal_.View());
+    PoseChannels& channels = out.Channels();
+    PoseChannels& baseChannels = unit_.Instance().baseChannels_;
+    if (auto evaluated = EvaluateSharedAnimationClipAttributes(
+            required_, clips, Binding().Clips(), playback.Clip(), playback.Seconds(),
+            options_.attributeModes, channels.attributes, baseChannels.attributes);
+        !evaluated) {
+        return evaluated;
+    }
+
     if (!options_.evaluatesCurves) {
         return Result<void>::Success();
     }
 
     return EvaluateSharedAnimationClipCurves(clips, Binding().Clips(), playback.Clip(),
-                                             playback.Seconds(), out.Curves(),
-                                             unit_.Instance().baseCurves_);
+                                             playback.Seconds(), channels.curves,
+                                             baseChannels.curves);
 }
 
 Result<void> AnimationEvaluateContext::Evaluate(AnimationBlendPlayback& playback) noexcept {
@@ -170,11 +189,19 @@ Result<void> AnimationEvaluateContext::Evaluate(AnimationBlendPlayback& playback
     const Span<const ClipBinding> clips = Binding().BlendClips(playback.Blend());
     EvaluateAnimationBlend(Bones(), required_, data, clips, playback.player_, LocksRoot(),
                            output.Value()->Local(), playback.scratch_);
+    PoseChannels& channels = output.Value()->Channels();
+    if (auto evaluated = EvaluateAnimationBlendAttributes(required_, data, clips, playback.player_,
+                                                          options_.attributeModes,
+                                                          channels.attributes, playback.scratch_);
+        !evaluated) {
+        return evaluated;
+    }
+
     if (!options_.evaluatesCurves) {
         return Result<void>::Success();
     }
 
-    return EvaluateAnimationBlendCurves(data, clips, playback.player_, output.Value()->Curves(),
+    return EvaluateAnimationBlendCurves(data, clips, playback.player_, channels.curves,
                                         playback.scratch_);
 }
 
@@ -184,6 +211,10 @@ Result<Span<Transform3f>> AnimationEvaluateContext::WorkPose() noexcept {
     }
 
     return Result<Span<Transform3f>>::Success(unit_.Instance().workPose_.View());
+}
+
+AnimationAttributeBlender& AnimationEvaluateContext::AttributeBlender() noexcept {
+    return unit_.Instance().attributeBlender_;
 }
 
 uint32 AnimationEvaluateContext::InputNode(uint32 index) const noexcept {

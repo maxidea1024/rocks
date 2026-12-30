@@ -63,7 +63,7 @@
 | `syncAttachParentLod` | bool | 참 | 부착 부모 skinned 메시의 LOD를 쓴다(CM7c2) |
 | `castCapsuleDirectShadow`·`castCapsuleIndirectShadow` | bool | 거짓 | capsule 그림자(physics asset 형상 — 렌더·CR16 뒤) |
 | `capsuleIndirectShadowMinVisibility` | float | 0.1 | [0, 1] |
-| `useScreenRenderStateForUpdate`·`enableUpdateRateOptimizations`·`displayDebugUpdateRateOptimizations` | bool | 거짓 | 갱신 빈도 최적화(URO — 애니메이션 예산 단계) |
+| `useScreenRenderStateForUpdate`·`enableUpdateRateOptimizations`·`displayDebugUpdateRateOptimizations` | bool | 거짓 | 갱신 빈도 최적화(URO). 뒤의 둘은 화면 크기로 pose 계산의 간격을 정하고 그 간격을 표시한다(`AnimationBudget` 6장). `useScreenRenderStateForUpdate`는 아직 읽는 곳이 없다 |
 | `renderStatic` | bool | 거짓 | 참조 pose로만 그린다(skinning 갱신 없음 — CM7c2) |
 | `ignoreLeaderPoseComponentLod` | bool | 거짓 | follower가 leader LOD를 따르지 않는다(CM7c3) |
 | `sortTriangles` | bool | 거짓 | (편집기 전용 아님 — UE `#if`는 `:953`에서 닫힘) |
@@ -140,7 +140,7 @@ skin weight profile 비우기는 profile API 단계(RS12와 함께)다. 각 항�
 
 ### 38.7 Tick·LOD·skinning·morph(CM7c2)
 
-- **Tick**(UE `TickComponent` — `:1848–1892`): PrePhysics에서 LOD를 갱신하고, follower면 leader 값을 끌어온다(CM7c3). follower Tick은 leader Tick 뒤다(Tick 선행 — UE `SetLeaderPoseComponent` `:3252`). `SkeletalMeshComponent`(CM7e)는 같은 Tick에서 pose를 평가한 뒤 skinning을 갱신한다.
+- **Tick**(UE `TickComponent` — `:1848–1892`): PrePhysics에서 LOD를 갱신하고, follower면 leader 값을 끌어온다(CM7c3). follower Tick은 leader Tick 뒤다(Tick 선행 — UE `SetLeaderPoseComponent` `:3252`). `SkeletalMeshComponent`(CM7e)는 같은 Tick에서 pose를 평가한 뒤 skinning을 갱신한다. `SetPoseUpdateStep`으로 그 Tick의 평가를 건너뛰거나 보간하게 할 수 있다([AnimationBudget](../AnimationBudget.ko.md) 2.4절).
 - **LOD 수**는 렌더 몫 LOD 수다(렌더 몫이 없으면 0 — 예측 LOD는 0, UE 메시 없음과 같다). 데이터 표지는 `SkinnedMeshLodInfo::hasData`(정점 수 > 0 — UE `GetNumVertices`)다.
 - **최소 LOD**(UE `ComputeMinLOD`·`GetValidMinLOD` — `Public/SkinnedMeshComponentHelper.h:83–105`, `GetFirstValidLODIdx` `SkeletalMeshRenderData.cpp:1097`): `overrideMinLod ? max(minLodModel, 메시 minLod) : 메시 minLod`(override는 메시 최소보다 낮아지지 않는다) → [0, LOD 수 − 1]로 자른 자리부터 데이터가 있는 첫 LOD(없으면 −1) → [0, LOD 수 − 1]로 자름. 최대 LOD = max(LOD 수 − 1, 최소).
 - **예측 LOD**(UE `UpdateLODStatus_Internal` — `:4740–4787`), 앞에서부터 처음 맞는 것:
@@ -179,7 +179,7 @@ UE `SetLeaderPoseComponent(leader, forceUpdate, followerShouldTickPose)`·`Leade
 - follower의 `HideBone`·`UnHideBone`은 성공하되 아무것도 하지 않고 Warning 한 번(컴포넌트마다), `IsBoneHidden`은 표로 옮긴 leader 본으로 묻는다(표 밖이면 거짓). UE `:4451–4466`은 follower 본 번호를 그대로 넘긴다 — Rocks는 skinning이 읽는 숨김(UE `SkeletalRender.cpp:477–483` 표 대응)과 같은 대응으로 맞춘다.
 - 메시 교체: follower 자기 메시가 바뀌면 본 표·보이기 상태를 다시 만들어 leader를 따른다(UE `SetSkinnedAssetAndUpdate` `:2796` `UpdateLeaderBoneMap`), leader 메시가 바뀌면 follower마다 다시 만든다. 끊기·연결 모두 물리 상태를 다시 만든다(UE `:3269`). follower 옮기기가 실패한 follower는 자기 pose로 돌아간다(Warning).
 - LOD: follower `UpdateLodStatus`는 `ignoreLeaderPoseComponentLod`가 아니면 거짓만 돌려준다(UE `:4704`). leader가 자기 LOD를 고른 뒤 follower마다 leader 값으로 다시 고른다(UE `:4846–4852`, 결과를 OR).
-- bounds(UE `CalcMeshBound` `:2249–2265` 순서, physics asset 갈래는 CR16): 자기 `componentUseFixedSkeletonBounds`면 자기 메시, leader가 고정 bounds면 leader 메시 bounds × 자기 변환, `useBoundsFromLeaderPoseComponent`·균일 scale(UE `IsUniform` 허용 오차 1e-4)이면 leader `CalcBounds(자기 변환)`, 아니면 자기 메시. 끝에 자기 `boundsScale`을 곱한다(UE `CalcMeshBound` 끝). follower Tick마다 bounds를 무효로 한다(leader 메시·설정 변경을 따라간다).
+- bounds(UE `CalcMeshBound` `:2249–2265` 순서, physics asset 갈래는 CR16): 자기 `componentUseFixedSkeletonBounds`면 자기 메시, leader가 고정 bounds면 leader 메시 bounds × 자기 변환, `useBoundsFromLeaderPoseComponent`·균일 scale(UE `IsUniform` 허용 오차 1e-4)이면 leader `CalcBounds(자기 변환)`, 아니면 자기 메시. 끝에 자기 `boundsScale`을 곱한다(UE `CalcMeshBound` 끝). follower Tick마다 bounds를 무효로 한다(leader 메시·설정 변경을 따라간다). pose 복사와 skinning은 leader의 pose나 보이기 상태가 바뀐 프레임에만 하고, 이전 행렬을 맞추려고 다음 프레임에 skinning을 한 번 더 한다([AnimationBudget](../AnimationBudget.ko.md) 2.4절).
 - 해제: 등록 해제되는 leader는 follower마다 연결을 끊고(참조 pose — Warning 없음, 정상 경로), 해제되는 follower는 leader 목록에서 빠진다. 해제 통지 없이 handle이 무효가 되면 follower가 다음 갱신에서 알아채 끊는다(Warning 한 번).
 
 ### 38.9 SkeletalMeshComponent 데이터·morph override·SkeletalMeshActor(CM7d)

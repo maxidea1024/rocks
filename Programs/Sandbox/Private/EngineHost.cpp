@@ -679,6 +679,7 @@ public:
             inputLog_.Write(queue_.Events());
         }
 
+        ShareGameScreen();
         const Span<const input::InputEvent> gameEvents =
             FilterGameInput(queue_.Events(), filterLost);
         input_.BeginFrame(gameEvents, dropped != droppedSeen_ || filterLost);
@@ -1277,6 +1278,21 @@ private:
         });
     }
 
+    // 창의 크기와 커서를 게임에 넣는다(Docs/Design/EngineRuntime 20.5절). 메뉴가 입력을 가져가도
+    // 맞도록 거르기 전에 부른다. 최소화해 크기가 0이면 앞 크기를 둔다.
+    void ShareGameScreen() noexcept {
+        if (options_.window == nullptr || options_.client == nullptr) {
+            return;
+        }
+
+        const IntVec2 size(static_cast<int32>(options_.window->Width()),
+                           static_cast<int32>(options_.window->Height()));
+        gameScreen_.size = size.x > 0 && size.y > 0 ? size : gameScreen_.size;
+        gameScreen_.TrackMouse(queue_.Events());
+        (void)options_.client->WithInstance(
+            [this](GameInstance& instance) noexcept { (void)instance.SetGameScreen(gameScreen_); });
+    }
+
     // HUD가 붙었으면 창 focus를 viewport에 알리고 프레임 입력을 화면 입력에 먼저 보낸 뒤 게임에 줄
     // 사건을 돌려준다(51.6절 "UG2b 세부" — 순서: --ignore-input 비우기 → 시험 주입 → 창 focus
     // 알림 → 거르기). 붙지 않았으면 그대로다. 거르기가 실패하면 그 프레임 사건을 버리고 lost를
@@ -1540,6 +1556,8 @@ private:
     Array<input::InputEvent> toGame_;
     // viewport에 마지막으로 알린 창 focus다(GameViewportUi 기본과 같이 참에서 시작한다).
     bool viewportFocused_ = true;
+    // 게임에 넣는 화면의 크기와 커서다(ShareGameScreen).
+    GameScreenState gameScreen_;
     uint64 pumped_ = 0;
     // 지난 프레임까지 본 큐 손실 수다.
     uint64 droppedSeen_ = 0;
@@ -2098,6 +2116,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 #endif
     // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
     game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
+
+    if (window) {
+        game.config.gameScreenSize =
+            IntVec2(static_cast<int32>(window->Width()), static_cast<int32>(window->Height()));
+    }
 
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;

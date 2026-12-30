@@ -150,7 +150,7 @@ const FieldSchema* FindField(const TypeSchema& schema, const char* name) noexcep
 }
 
 // 진행 중인 증분 수집을 끝내고 회수할 것이 없을 때까지 전체 수집한다(World::Shutdown과 같은 순서).
-bool CollectAll(World& world) noexcept {
+bool CollectEverything(World& world) noexcept {
     ObjectRegistry& objects = world.Objects();
     const ObjectAccessContext access = world.Access();
     if (objects.CollectionPhase() == GcPhase::Marking && !objects.CancelCollection(access)) {
@@ -437,12 +437,12 @@ TEST(WorldReflection_GcKeepsSpawnedObjectsAndReclaimsDestroyedOnes) {
         roots[index] = root.Value();
     }
 
-    REQUIRE(CollectAll(world));
+    REQUIRE(CollectEverything(world));
     CHECK(world.Objects().Stats().roots == 1);
     CHECK(world.Objects().Stats().liveObjects == WorldBaseObjects + ActorCount * 3);
     REQUIRE(world.DestroyActor(actors[0]));
     REQUIRE(world.Tick(0.016));
-    REQUIRE(CollectAll(world));
+    REQUIRE(CollectEverything(world));
     CHECK(world.Objects().Stats().liveObjects == WorldBaseObjects + (ActorCount - 1) * 3);
     CHECK(world.Resolve<Actor>(actors[0]).Error() == ErrorCode::StaleHandle);
     CHECK(world.Resolve<SceneComponent>(roots[0]).Error() == ErrorCode::StaleHandle);
@@ -478,7 +478,7 @@ TEST(WorldReflection_MarkingAddComponentSurvivesAsShadedNewborn) {
     ObjectRegistry& objects = world.Objects();
     uint32 added = 0;
     for (uint32 steps = 0; steps <= 3 * (ActorCount + 1); ++steps) {
-        REQUIRE(CollectAll(world));
+        REQUIRE(CollectEverything(world));
         REQUIRE(objects.BeginCollection(world.Access()));
         bool marking = true;
         for (uint32 step = 0; step < steps && marking; ++step) {
@@ -504,7 +504,7 @@ TEST(WorldReflection_MarkingAddComponentSurvivesAsShadedNewborn) {
 
     // Level·Actor 모두가 스캔된 뒤까지 넣어 봤다(스캔 순서와 무관하게 검은 Actor가 있었다).
     CHECK(added > ActorCount);
-    REQUIRE(CollectAll(world));
+    REQUIRE(CollectEverything(world));
     CHECK(objects.Stats().liveObjects == WorldBaseObjects + ActorCount + added);
     REQUIRE(world.Shutdown());
 }
@@ -552,7 +552,7 @@ TEST(WorldReflection_MarkingReferenceWriteIsShadedByBarrier) {
             REQUIRE(link(early.Value(), ObjectHandle{}));
         }
 
-        REQUIRE(CollectAll(world));
+        REQUIRE(CollectEverything(world));
         REQUIRE(world.Resolve<SaveComponent>(target).IsOk());
         REQUIRE(objects.BeginCollection(access));
         bool marking = true;
@@ -585,7 +585,7 @@ TEST(WorldReflection_MarkingReferenceWriteIsShadedByBarrier) {
     // 마지막 대상(Marking이 끝나 넣지 않은 cycle의 대상 포함)을 모두 끊으면 회수된다.
     REQUIRE(link(early.Value(), ObjectHandle{}));
     REQUIRE(link(late.Value(), ObjectHandle{}));
-    REQUIRE(CollectAll(world));
+    REQUIRE(CollectEverything(world));
     CHECK(objects.Stats().liveObjects == WorldBaseObjects + 4);
     REQUIRE(world.Shutdown());
 }
@@ -628,7 +628,7 @@ TEST(WorldReflection_RootComponentIsTracedAndClearedWithItsComponent) {
     REQUIRE(world.DestroyComponent(root.Value()));
     REQUIRE(world.Tick(0.016));
     CHECK(RootOf(world, actor.Value()).IsNull());
-    REQUIRE(CollectAll(world));
+    REQUIRE(CollectEverything(world));
     CHECK(world.Resolve<SceneComponent>(root.Value()).Error() == ErrorCode::StaleHandle);
     CHECK(world.Objects().Stats().liveObjects == WorldBaseObjects + 2 + 3);
     REQUIRE(SetRoot(world, actor.Value(), other.Value()));

@@ -10,6 +10,7 @@
 #include <Object/ObjectHandle.h>
 
 namespace rocks {
+class SceneComponent;
 class World;
 } // namespace rocks
 
@@ -86,6 +87,8 @@ public:
     static void Clear(NetPlacement& next) noexcept;
 
     static void SetTransform(NetPlacement& next, const Transform& transform) noexcept;
+    // NetPlacement::absolute에 싣는 값이다.
+    static uint8 AbsoluteFlags(const SceneComponent& component) noexcept;
 
 private:
     NetAttachment FindIn(NetObjectId parent, ObjectHandle component) const noexcept;

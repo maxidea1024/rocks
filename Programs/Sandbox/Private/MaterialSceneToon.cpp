@@ -27,6 +27,8 @@ constexpr Vec3d ShadowLightDirection(-1.0, 0.0, 1.5);
 constexpr double ShadowCenterZ = -150.0;
 constexpr double OccluderOffset = 120.0;
 constexpr double OccluderHalf = 30.0;
+// 볼륨 라이트맵이 벽보다 넓은 만큼이다.
+constexpr double VolumeMargin = 50.0;
 // 상자의 그림자 안이면서 상자에 가리지 않는 벽 자리다(반폭, 위아래).
 constexpr double CoreHalfY = 20.0;
 constexpr double CoreBottomZ = -188.0;
@@ -98,6 +100,8 @@ const char* FrameName(ToonSceneFrame frame) noexcept {
         return "hatched shadow";
     case ToonSceneFrame::ShadowRamp:
         return "shadow in the ramp";
+    case ToonSceneFrame::ShadowVolume:
+        return "shadow of a volume lightmap";
     default:
         return "";
     }
@@ -316,6 +320,8 @@ render::ViewDesc MakeToonSceneView(render::RenderPath path) noexcept {
     view.renderPath = path;
     view.realtimeUpdate = true;
     view.motionBlur = false;
+    // 볼륨 라이트맵을 켠 프레임도 하늘 프레임을 빼면 직접광만 남아야 한다.
+    view.reflectionMixingSettings.enabled = false;
     view.post.antiAliasing = render::AntiAliasingMethod::None;
     view.post.ambientOcclusionIntensity = 0.0f;
     view.post.screenSpaceReflectionIntensity = 0.0f;
@@ -348,6 +354,37 @@ render::RenderLightDesc ToonSceneLight(uint32 index) noexcept {
     return desc;
 }
 
+render::RenderLightDesc ToonSceneBakedLight() noexcept {
+    render::RenderLightDesc desc = ToonSceneLight(ToonSceneShadowLight);
+    desc.mobility = render::RenderLightMobility::Stationary;
+    desc.castStaticShadows = true;
+    desc.precomputedValid = true;
+    desc.shadowMapChannel = 0;
+    desc.dynamicShadowDistance = 0.0;
+    return desc;
+}
+
+render::RenderVolumeLightmapDesc ToonSceneVolume::Desc() noexcept {
+    const Vec3d extent(VolumeMargin, WallHalf.y + VolumeMargin, WallHalf.z + VolumeMargin);
+    const Vec3d center(WallDistance, 0.0, 0.0);
+    render::RenderVolumeLightmapDesc desc;
+    desc.bounds = Box<double>{center - extent, center + extent};
+    desc.indirectionDimensions = IntVec3(1, 1, 1);
+    desc.indirection = Span<const uint8>(indirection_, sizeof(indirection_));
+    desc.brickSize = BrickSize;
+    desc.brickDataDimensions = IntVec3(PaddedSize, PaddedSize, PaddedSize);
+    desc.ambientVector = {graphics::PixelFormat::RG11B10Ufloat,
+                          Span<const uint8>(zeros_, sizeof(zeros_))};
+    for (render::RenderVolumeLightmapLayer& layer : desc.shCoefficients) {
+        layer = {graphics::PixelFormat::RGBA8Unorm, Span<const uint8>(zeros_, sizeof(zeros_))};
+    }
+
+    desc.directionalLightShadowing = {graphics::PixelFormat::R8Unorm,
+                                      Span<const uint8>(zeros_, TexelCount)};
+    desc.status = &status_;
+    return desc;
+}
+
 Mat4d ToonSceneWallTransform() noexcept {
     return Mat4d::Scale(WallHalf * (1.0 / CubeMeshHalf)) *
            Mat4d::Translation(Vec3d(WallDistance + WallHalf.x, 0.0, 0.0));
@@ -360,7 +397,8 @@ Mat4d ToonSceneOccluderTransform() noexcept {
 }
 
 bool ToonSceneFrameHasShadow(ToonSceneFrame frame) noexcept {
-    return frame == ToonSceneFrame::ShadowHatch || frame == ToonSceneFrame::ShadowRamp;
+    return frame == ToonSceneFrame::ShadowHatch || frame == ToonSceneFrame::ShadowRamp ||
+           frame == ToonSceneFrame::ShadowVolume;
 }
 
 render::RenderToonProfileSettings ToonSceneSettings(ToonSceneFrame frame) noexcept {
@@ -513,6 +551,14 @@ void CheckToonScene(Span<const render::RenderToonRampSample> ramp,
     // ramp 자리 0.155와 0.466의 단계(0, 0.25)를 그림자 없는 단계(0.75)로 나눈 값이다.
     CheckShadowTones("shadow in the ramp", ramp, base.frames[IndexOf(ToonSceneFrame::ShadowRamp)],
                      sky, 0.0, 1.0 / 3.0, check);
+    if (base.readsMasks) {
+        CheckShadowTones("shadow of a volume lightmap", ramp,
+                         base.frames[IndexOf(ToonSceneFrame::ShadowVolume)], sky, darkTone,
+                         lightTone, check);
+    } else {
+        printf("    scene TN: this view reads no baked shadows, the volume lightmap frame is not "
+               "compared\n");
+    }
 
     if (!storages.gbuffer) {
         return;
@@ -529,6 +575,11 @@ void CheckToonScene(Span<const render::RenderToonRampSample> ramp,
         }
 
         for (uint32 frame = 0; frame < ToonSceneFrameCount; ++frame) {
+            if (frame == IndexOf(ToonSceneFrame::ShadowVolume) &&
+                runImages(other.run).readsMasks != base.readsMasks) {
+                continue;
+            }
+
             const bool mirror = other.run == ToonSceneRun::ForwardPlus &&
                                 frame == IndexOf(ToonSceneFrame::SkyMetal);
             Expect(other.name, FrameName(static_cast<ToonSceneFrame>(frame)),

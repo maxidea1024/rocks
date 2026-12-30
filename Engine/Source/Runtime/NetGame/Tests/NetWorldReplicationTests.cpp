@@ -1,11 +1,12 @@
+#include "NetHostTextTestSupport.h"
 #include "NetWorldReplicationTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Move.h>
 #include <NetReplication/NetServerLevels.h>
 #include <Object/ConstructionContext.h>
-#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/ReplicatedFixture.generated.h>
+#include <ReflectionTestFixtures/RpcFixture.generated.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -13,6 +14,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/ReplicatedActorFixture.generated.h>
+#include <WorldTestFixtures/RpcActorFixture.generated.h>
 
 // World의 Actor를 복제에 등록하고 푸는 규칙의 시험이다(Docs/Design/GameNetworking 6.23절).
 namespace rocks::net::test::net_world_replication_tests_file {
@@ -30,8 +32,19 @@ class LateClassActor final : public Actor {
 
 public:
     explicit LateClassActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().filter = NetFilterKind::Always;
     }
 };
+
+template <class T>
+Result<bool> AddStruct(ModuleRegistration& modules) noexcept {
+    return modules.RegisterStructIfAbsent(GeneratedType<T>::Schema(), GeneratedType<T>::Ops());
+}
+
+template <class T>
+Result<bool> AddClass(ModuleRegistration& modules) noexcept {
+    return modules.RegisterIfAbsent(GeneratedType<T>::Schema(), GeneratedType<T>::Ops());
+}
 
 // 복제하지 않는 까닭의 글이 expected를 담는지다.
 bool IsWhy(ServerWorld& server, ObjectHandle actor, StringView expected) noexcept {
@@ -155,13 +168,18 @@ TEST(NetWorldReplication_EndingActorsAreNotRegisteredAgain) {
     CHECK(server.replication->Owners().Count() == 1);
 }
 
-// 표를 만든 뒤에 등록된 타입과 복제할 수 없는 타입이다.
+// 표를 만든 뒤에 등록된 타입이다.
 TEST(NetWorldReplication_TypesOutsideTheTableAreReportedOnce) {
     ServerWorld server;
     GameLogCounter logs(server.allocator);
     const ObjectHandle actor = server.Spawn(ObjectTypeIdOf<Actor>(), true);
     server.Frame();
-    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(server.modules));
+    using reflection_fixture::ReplicatedStance;
+    REQUIRE(
+        server.modules.RegisterEnumIfAbsent(GeneratedType<ReplicatedStance>::Schema(),
+                                            RuntimeEnumOps{NativeTypeKey<ReplicatedStance>(), {}}));
+    REQUIRE(AddStruct<reflection_fixture::ReplicatedHit>(server.modules));
+    REQUIRE(AddClass<reflection_fixture::ReplicatedModel>(server.modules));
     const TypeId late = ObjectTypeIdOf<reflection_fixture::ReplicatedModel>();
     CHECK(!server.replication->Types().Contains(late));
     World& world = *server.world;
@@ -176,16 +194,31 @@ TEST(NetWorldReplication_TypesOutsideTheTableAreReportedOnce) {
     }
 
     CHECK(server.Has(actor) && world.WantsActorReplication(actor));
-    // 다시 열면 표에 있다. 만들 수 없는 것만 빠지고 나머지는 그대로다.
+    // 다시 열면 표에 있다.
     server.replication.Reset();
     REQUIRE(server.Open());
     server.Send();
     const NetReplicatedTypes& types = server.replication->Types();
     CHECK(types.Contains(late) && server.Has(items[0].Handle()) && server.Has(items[1].Handle()));
-    CHECK(!types.Contains(ObjectTypeIdOf<reflection_fixture::ReplicatedSwitch>()));
     CHECK(types.Contains(ObjectTypeIdOf<Actor>()) && logs.errors == 1);
     items[0] = {};
     items[1] = {};
+}
+
+// 복제할 수 없는 클래스를 빼고 열면 두 쪽이 똑같이 빼므로 아무도 모른다. 열지 않고, 고칠 것을 모두
+// 알린다.
+TEST(NetWorldReplication_RefusesToOpenWithTypesItCannotSend) {
+    ServerWorld server;
+    GameLogCounter logs(server.allocator);
+    server.replication.Reset();
+    // 필드의 struct에 bit 멤버가 있다.
+    REQUIRE(AddStruct<reflection_fixture::ReplicatedBits>(server.modules));
+    REQUIRE(AddClass<reflection_fixture::ReplicatedSwitch>(server.modules));
+    CHECK((!server.Open() && logs.replicationErrors == 1));
+    CHECK(Has(StringView(logs.last), "ReplicatedSwitch cannot be replicated"));
+    // 필드는 보낼 수 있지만 RPC의 인자인 struct가 등록되지 않았다. 처음 만난 것에서 멈추지 않는다.
+    REQUIRE(AddClass<reflection_fixture::RpcModel>(server.modules));
+    CHECK((!server.Open() && logs.replicationErrors == 3 && !server.replication));
 }
 
 TEST(NetWorldReplication_BasePartsFollowTheClass) {
@@ -336,14 +369,22 @@ TEST(NetWorldReplication_FiltersFollowTheSettings) {
 
     // 다시 등록하지 않고 바꾼다.
     const NetObjectId object = server.Find(actor);
-    REQUIRE(server.Configure(actor, NetFilterKind::Spatial, false));
+    REQUIRE(server.Configure(actor, NetFilterKind::Always, false));
     CHECK(server.Find(actor) == object && server.Reaches(other, actor));
     GameLogCounter logs(server.allocator);
     REQUIRE(server.Configure(actor, NetFilterKind::Custom, false));
     REQUIRE(server.Configure(actor, NetFilterKind::OwnerOnly, false));
     CHECK(!server.Reaches(other, actor));
+    // 이름을 정하지 않았으면 소유한 쪽에만 간다. 모두에게 새는 것보다 낫다. 판정할 때 정하고 한 번
+    // 알린다.
+    REQUIRE(server.Configure(actor, NetFilterKind::Always, false));
     REQUIRE(server.Configure(actor, NetFilterKind::Custom, false));
-    CHECK(server.Reaches(other, actor) && logs.warnings == 1);
+    for (uint32 pass = 0; pass < 2; ++pass) {
+        server.Send();
+        CHECK(server.Reaches(mine, actor) && !server.Reaches(other, actor));
+    }
+
+    CHECK(logs.replicationErrors == 1 && logs.errors == 0 && logs.warnings == 0);
 
     // 소유자가 바뀔 때 앞 소유자에게 남길지는 그때의 설정이다.
     const ObjectHandle second = server.Spawn(ObjectTypeIdOf<Actor>(), false);
@@ -627,6 +668,10 @@ TEST(NetWorldReplication_OpeningFailsWithoutMemory) {
     CHECK(types.Contains(ObjectTypeIdOf<Actor>()));
     CHECK(types.Contains(ObjectTypeIdOf<ReplicatedComponent>()));
     CHECK(types.Contains(ObjectTypeIdOf<world_fixture::ReplicatedItem>()));
+    // RPC만 있는 클래스다.
+    CHECK(types.Contains(ObjectTypeIdOf<world_fixture::RpcActor>()));
+    CHECK(types.Contains(ObjectTypeIdOf<world_fixture::RpcComponent>()));
+    CHECK(types.Contains(ObjectTypeIdOf<world_fixture::RpcItem>()));
     CHECK(!types.Contains(ObjectTypeIdOf<SceneComponent>()));
     CHECK(!types.Contains(ObjectTypeIdOf<Component>()));
     // 없앤 뒤에는 World의 알림을 받지 않는다.

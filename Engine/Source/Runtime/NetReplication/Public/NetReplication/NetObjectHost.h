@@ -169,7 +169,14 @@ public:
 
     // 이제 이 객체의 상태가 오지 않는다. 객체는 남기고 이쪽이 관리한다(UE TornOff). 마지막 값의
     // 통지가 끝난 뒤에 온다.
-    virtual void Detach(NetObjectId id, ObjectHandle root) noexcept = 0;
+    //
+    // keepsParts면 실행 중에 더한 부분에 아직 돌지 않은 RPC가 남았을 수 있다. DropKeptParts가 올
+    // 때까지 살려 두고, PhaseOf에도 그대로 답한다.
+    virtual void Detach(NetObjectId id, ObjectHandle root, bool keepsParts) noexcept = 0;
+
+    // Detach의 keepsParts로 살려 둔 부분을 이제 놓는다. 그사이 새 번호로 다시 받는 객체면 그 번호의
+    // 부분은 남긴다. 이미 없는 객체에도 온다. 이쪽 게임이 가리키는 것은 남는다.
+    virtual void DropKeptParts(ObjectHandle root) noexcept = 0;
 
     // 아래 셋은 레벨에 놓인 객체에만 온다(NetClientReplication::Levels). 그 객체는 이쪽이 이미 갖고
     // 있으므로 Spawn과 FinishSpawn이 오지 않는다. 그 뒤의 함수는 다른 객체와 같다.
@@ -259,6 +266,14 @@ public:
 
     // part는 root의 부분이거나 root다. 부분은 자기가 시작했는지로 답한다.
     virtual NetObjectPhase PhaseOf(ObjectHandle root, ObjectHandle part) const noexcept = 0;
+
+    // PhaseOf가 BeforePlay인 것이 곧 시작할 것인지다. 그동안 그 객체의 RPC는 기다린다. 꺼진 채 첫
+    // 시작 처리를 지난 것은 켜질 때까지 시작하지 않으므로 거짓이고, RPC는 바로 돈다.
+    virtual bool WaitsToStart(ObjectHandle root, ObjectHandle part) const noexcept = 0;
+
+    // World가 시작했는지다. 그 전에는 아무것도 시작하지 않고 접속의 첫 상태가 아직 오는 중일 수
+    // 있으므로, 오지 않은 객체를 없는 것으로 치지 않는다.
+    virtual bool HasStarted() const noexcept = 0;
 
 protected:
     ~NetObjectHost() = default;

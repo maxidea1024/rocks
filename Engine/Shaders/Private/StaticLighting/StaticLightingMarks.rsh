@@ -17,6 +17,8 @@ void ApplyStaticLightingMarks(inout ShadingParameters shading, uint marks) {
     // 라이트맵과 볼륨 정책은 하늘 확산을 base pass에서 더했거나 구운 값에 담았다.
     shading.hasBakedSkyDiffuse = (marks & (GBufferStaticLightingBit | GBufferBaseSkyDiffuseBit)) != 0u;
     shading.hasSingleSampleShadow = (marks & GBufferSingleSampleShadowBit) != 0u;
+    // 볼륨 정책의 화소만 이 표지를 갖는다.
+    shading.hasVolumeSunShadow = (marks & GBufferBaseSkyDiffuseBit) != 0u;
 }
 
 #if defined(STATIC_LIGHTING_POLICY)

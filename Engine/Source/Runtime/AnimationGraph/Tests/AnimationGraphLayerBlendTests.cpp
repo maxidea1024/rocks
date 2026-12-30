@@ -351,7 +351,7 @@ TEST(AnimationGraphLayer_PlacingDoesNotAllocate) {
     const uint64 attempts = failing.Attempts();
     failing.DisableFailure();
     CHECK(updated && attempts == 0);
-    REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+    REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
     CHECK(Near(scene.X(), 5.0f, PlayTolerance));
 }
 

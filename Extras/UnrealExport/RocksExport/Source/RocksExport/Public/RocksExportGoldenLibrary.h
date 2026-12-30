@@ -128,6 +128,25 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
 	static bool WriteRetargetPoses(UIKRetargeter* Retargeter, USkeletalMesh* Source, USkeletalMesh* Target, const FString& File);
 
+	// 클립에 애니메이션 속성 여섯(타입마다 하나)을 더하고, UE가 낸 값을 로그 "RXGOLDEN attribute <본> <이름> <시각> <값>"으로 남긴다
+	// (UnrealExchange 7.2절 9번). 클립의 길이는 1초이고 스켈레톤에 본이 둘 이상이어야 한다. 저장은 부르는 쪽이 한다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static bool AddClipAttributes(UAnimSequence* Clip);
+
+	// Control Rig golden의 에셋 일곱을 Folder 아래에 만든다(UnrealExchange 28.14절): 팔 IK, 척추의 스플라인과 사슬 IK, 조준과
+	// 제약과 스프링, 다른 rig의 함수를 부르는 반복과 그 라이브러리, 같은 모듈 둘을 끼운 조립 rig와 그 모듈. 저장은 부르는 쪽이
+	// 한다. 거부된 것이 있으면 거짓이다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static bool CreateControlRigAssets(const FString& Folder);
+
+	// 위 rig를 UE가 돌린 자세를 글자 파일로 쓴다. 30 Hz로 12 프레임을 진행하고 프레임마다 모든 본과 컨트롤을 흔든다.
+	// - rig <이름>: 다음 줄들의 rig다. 라이브러리와 모듈은 없다.
+	// - bone <프레임> <본> <이동 셋> <회전 넷> <크기 셋>: 넣은 로컬 변환이다.
+	// - float·position·transform <프레임> <컨트롤> <값>: 넣은 컨트롤의 값이다.
+	// - result <프레임> <본> <이동 셋> <회전 넷> <크기 셋>: 돌린 뒤의 전역 변환이다.
+	UFUNCTION(BlueprintCallable, Category = "Rocks Export|Golden")
+	static bool WriteControlRigPoses(const FString& Folder, const FString& File);
+
 	// 빈 IK rig를 UE 편집기와 같은 순서로 채운다(UnrealExchange 25.7절): 목표 셋, 여섯 솔버 하나씩(값은 기본값과 다르고
 	// 첫 솔버는 꺼짐), 뺀 본 둘, 골반과 루트, 사슬 여섯. 메시의 본 이름은 UE 마네킹과 같아야 한다. 거부된 것이 있으면 거짓이다.
 	static bool FillIkRig(UIKRigDefinition& Rig, USkeletalMesh& Mesh);

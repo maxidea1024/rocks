@@ -269,6 +269,10 @@ struct PeerClient final : public NetSessionClientHandler {
         return state != nullptr ? state->OnMessage(connection, message) : NetFrameOutcome::Accepted;
     }
 
+    bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override {
+        return state != nullptr && state->WriteFrames(connection, packet);
+    }
+
     String worldName{NetAllocator()};
     String text{NetAllocator()};
     String detail{NetAllocator()};
@@ -711,16 +715,18 @@ ObjectHandle ControllerAt(Table& table, uint32 index) noexcept;
 // 지금까지 바뀐 것을 담은 뒤 그것이 모두 도착할 때까지 돈다.
 bool RunUntilSettled(Table& table, uint32 link) noexcept;
 
-// 누구든 같은 계정으로 확인한다.
+// 누구든 같은 계정으로 확인한다. 권한은 flags다.
 struct AccountAuth final : public NetAuthProvider {
     void BeginVerify(uint64 request, Span<const uint8>, const NetAuthContext&,
                      NetAuthSink& sink) noexcept override {
         NetAuthResult result;
         CHECK(result.account.TryAssign("acct-7"));
         CHECK(result.displayName.TryAssign("Verified Kim"));
-        result.flags = NetAuthAdmin;
+        result.flags = flags;
         sink.OnVerified(request, Result<NetAuthResult>::Success(Move(result)));
     }
+
+    uint32 flags = NetAuthAdmin;
 };
 
 struct ServerQuery final : public NetServerBrowserHandler {

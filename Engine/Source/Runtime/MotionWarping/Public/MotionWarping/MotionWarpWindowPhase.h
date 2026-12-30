@@ -1,10 +1,12 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Meta/Annotations.h>
 
 namespace rocks {
 
 // 구간 하나의 상태다(Docs/Design/MotionWarping 3.1절 — UE ERootMotionModifierState).
+ROCKS_ENUM(ScriptType)
 enum class MotionWarpWindowPhase : uint8 {
     // 구간 안에 있지 않다. 나머지 상태 값은 뜻이 없다.
     Waiting = 0,
