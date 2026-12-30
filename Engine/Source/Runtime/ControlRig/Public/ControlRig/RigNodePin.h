@@ -26,7 +26,7 @@ enum class RigPinDirection : uint8 {
     InOut
 };
 
-// 열거형의 schema를 주는 함수다. 예: &GeneratedType<MyMode>::Schema
+// 열거형의 schema를 주는 함수다. 예: &RigEnumSchemaOf<MyMode>
 using RigEnumSchemaFn = const EnumSchema& (*)() noexcept;
 
 // 노드의 핀 하나다(Docs/Design/ControlRig 3.3절). 잇지 않은 입력은 핀에 적은 값을, 적지 않았으면
@@ -94,6 +94,13 @@ constexpr RigNodePin RigInOutPin(StringView key, RigValueType type) noexcept {
     return pin;
 }
 
+// E의 schema를 주는 함수다. 다른 공유 라이브러리가 내보낸 함수의 주소는 상수식이 아니므로 이 모듈
+// 안의 함수로 감싼다(Docs/Design/BuildTargets 3.8절).
+template <typename E>
+const EnumSchema& RigEnumSchemaOf() noexcept {
+    return GeneratedType<E>::Schema();
+}
+
 // 열거형 핀이다. E는 ROCKS_ENUM이고 값이 int32 안에 있어야 한다.
 // 예: RigEnumPin("Mode", MyMode::Additive), RigEnumPin("Mode", MyMode::None,
 // RigPinDirection::Output)
@@ -102,7 +109,7 @@ constexpr RigNodePin RigEnumPin(StringView key, E defaultValue,
                                 RigPinDirection direction = RigPinDirection::Input) noexcept {
     RigNodePin pin = RigInputPin(key, RigValueType::Enum, static_cast<int32>(defaultValue));
     pin.direction = direction;
-    pin.enumType = &GeneratedType<E>::Schema;
+    pin.enumType = &RigEnumSchemaOf<E>;
     return pin;
 }
 

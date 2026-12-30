@@ -2,11 +2,13 @@
 
 #include <Base/Compiler.h>
 #include <Core/Assert.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Crypto/Random.h>
 #include <NetBase/NetMemory.h>
 #include <NetBase/NetTime.h>
 #include <NetTransport/NetFrameReader.h>
+#include <NetTransport/NetPacketWriter.h>
 #include <NetTransport/NetTransportStats.h>
 #include <Platform/Clock.h>
 
@@ -98,7 +100,12 @@ NetConnection::NetConnection(ConstructionKey, uint32 id, const NetConnectionSett
 NetConnection::~NetConnection() noexcept = default;
 
 Result<void> NetConnection::TryInitialize() noexcept {
-    if (auto ready = ledger_.TryInitialize(settings_.ledger); !ready) {
+    // 한 tick에 보내는 것이, 4분의 1을 쓴 채로도 들어가야 한다(UpdateTime이 그 위에서 늘린다).
+    // 끝에서 끊지 않으려고 건너뛰는 자리도 센다.
+    NetSendLedgerDesc ledger = settings_.ledger;
+    const usize perTick = (usize{settings_.maxPacketsPerSend} + 1) * NetMaxPacketItems;
+    ledger.firstItems = math::Max(ledger.firstItems, static_cast<uint32>(perTick * 2));
+    if (auto ready = ledger_.TryInitialize(ledger); !ready) {
         return ready;
     }
 
@@ -389,7 +396,6 @@ void NetConnection::ProcessPacket(const NetReceivedPacket& packet, NetTick tick)
         captured.connection = id_;
         captured.datagramBytes = static_cast<uint16>(packet.datagramBytes);
         captured.direction = NetCaptureDirection::Received;
-        captured.path = path_;
         captured.body = body;
         capture_.Add(captured);
     }
@@ -702,6 +708,8 @@ void NetConnection::UpdateTime(uint64 nowNs, NetTick tick) noexcept {
         }
     }
 
+    // 메모리가 없으면 다음에 다시 한다. 그동안 차면 결말을 알아야 하는 것을 싣지 않는다.
+    (void)ledger_.TryGrowItems();
     const uint64 silence = nowNs > lastReceiveNs_ ? nowNs - lastReceiveNs_ : 0;
     if (settings_.timeoutMs != 0 && silence >= NetMsToNs(settings_.timeoutMs)) {
         Close(NetCloseReason::Timeout);
@@ -778,15 +786,23 @@ void NetConnection::WriteClose(NetPacketWriter& packet) noexcept {
 }
 
 bool NetConnection::WriteContent(NetPacketWriter& packet) noexcept {
-    // 큰 메시지가 나머지를 굶기지 않도록 먼저 자기 몫만큼만 쓴다.
+    const bool isWhole = client_->WantsWholePacket(*this);
+    bool hasMore = isWhole && client_->WriteFrames(*this, packet);
+    // 큰 메시지가 나머지를 굶기지 않도록 먼저 자기 몫만큼만 쓴다. WriteFrames가 연결을 닫았을 수
+    // 있다.
     uint32 written = packet.BytesOf(NetFrameKind::Message);
-    while (budget_.CanSendMessages() && reliable_.WriteNext(packet, stats_)) {
+    while (state_ == NetConnectionState::Open && budget_.CanSendMessages() &&
+           reliable_.WriteNext(packet, stats_)) {
         const uint32 total = packet.BytesOf(NetFrameKind::Message);
         budget_.SpendMessages(total - written);
         written = total;
     }
 
-    if (client_->WriteFrames(*this, packet)) {
+    if (!isWhole) {
+        hasMore = client_->WriteFrames(*this, packet);
+    }
+
+    if (hasMore) {
         return true;
     }
 
@@ -860,7 +876,6 @@ usize NetConnection::SealPacket(const NetPacketWriter& packet, uint64 nowNs, Net
         captured.connection = id_;
         captured.datagramBytes = static_cast<uint16>(datagramBytes);
         captured.direction = NetCaptureDirection::Sent;
-        captured.path = path_;
         captured.body = body;
         capture_.Add(captured);
     }

@@ -968,9 +968,21 @@ Result<void> CheatSystem::Execute(cvar::CommandContext& context, const Command& 
         return WriteLine(context, allocator, "{} {}", name, CheatsDisabledProblem);
     }
 
-    // 2. 서버 권한 치트는 Client 역할에서 거부한다.
+    // 2. 서버 권한 치트는 Client 역할에서 돌리지 않고 서버로 넘긴다.
     if (command.authority && config_->GetNetworkRole() == config::NetworkRole::Client) {
-        return WriteLine(context, allocator, "{} {}", name, AuthorityProblem);
+        if (forwarder_ == nullptr) {
+            return WriteLine(context, allocator, "{} {}", name, AuthorityProblem);
+        }
+
+        StringBuilder<> line(allocator);
+        line.AppendFormat("{}{}{}", name, arguments.IsEmpty() ? "" : " ", arguments);
+        StringBuilder<> answer(allocator);
+        auto forwarded = line.Status();
+        if (forwarded) {
+            forwarded = forwarder_->ForwardCheat(line.View(), answer);
+        }
+
+        return forwarded ? context.Write(answer.View()) : Move(forwarded);
     }
 
     ObjectRegistry& registry = world.Objects();

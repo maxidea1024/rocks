@@ -15,11 +15,14 @@ namespace rocks::render {
 // RenderGraph::ImportTexture와 같다.
 //
 //   auto source = ImportRecordedTexture(graph, light.texture, light.mips, 1, "LightSource");
-Result<GraphTexture> ImportRecordedTexture(RenderGraph& graph, const RenderTextureRef& texture,
-                                           uint32 mips, uint32 slices, const char* name) noexcept;
+ROCKS_RENDERER_API Result<GraphTexture> ImportRecordedTexture(RenderGraph& graph,
+                                                              const RenderTextureRef& texture,
+                                                              uint32 mips, uint32 slices,
+                                                              const char* name) noexcept;
 
 // 적어 둔 크기를, 장치가 지금 가진 mips개에 맞춘다. 밉을 고르는 계산이 장치의 맨 위 mip을 기준으로
 // 하게 한다. mips가 0이면 그대로다.
-RenderProfileTexture WithDeviceMips(const RenderProfileTexture& recorded, uint32 mips) noexcept;
+ROCKS_RENDERER_API RenderProfileTexture WithDeviceMips(const RenderProfileTexture& recorded,
+                                                       uint32 mips) noexcept;
 
 } // namespace rocks::render

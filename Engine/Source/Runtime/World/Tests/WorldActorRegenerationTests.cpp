@@ -1139,6 +1139,7 @@ struct RegenNotices {
     static void Hear(void* context, World&, const ActorNotice& notice) noexcept {
         auto& self = *static_cast<RegenNotices*>(context);
         self.ending += notice.kind == ActorNoticeKind::Ending && notice.actor == self.old ? 1 : 0;
+        self.ended += notice.kind == ActorNoticeKind::Ended && notice.actor == self.old ? 1 : 0;
         self.starting +=
             notice.kind == ActorNoticeKind::Starting && notice.actor == self.fresh ? 1 : 0;
         self.owner +=
@@ -1150,6 +1151,7 @@ struct RegenNotices {
     ObjectHandle fresh;
     ObjectHandle owned;
     uint32 ending = 0;
+    uint32 ended = 0;
     uint32 starting = 0;
     uint32 owner = 0;
     uint32 total = 0;
@@ -1194,7 +1196,7 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
         REQUIRE(world.CaptureActorRegeneration(old.Value(), record));
         const ObjectHandle ended[] = {old.Value()};
         REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(ended, 1)));
-        CHECK(heard.ending == 1 && heard.total == 1);
+        CHECK(heard.ending == 1 && heard.ended == 1 && heard.total == 2);
         auto fresh = world.SpawnActorForRegeneration(record.type, record);
         REQUIRE(fresh);
         heard.fresh = fresh.Value();
@@ -1202,7 +1204,7 @@ TEST(ActorRegeneration_KeepsTheReceivedMarkAndTellsObservers) {
         HandleMove move{old.Value(), fresh.Value()};
         REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &HandleMove::Map, &move));
         REQUIRE(world.RemapRegeneratedHandles(&HandleMove::Map, &move));
-        CHECK(heard.owner == 1 && heard.total == 2);
+        CHECK(heard.owner == 1 && heard.total == 3);
         REQUIRE(world.FinishSpawning(fresh.Value()));
         CHECK(heard.starting == 0);
         REQUIRE(world.Tick(FrameSeconds));

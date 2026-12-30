@@ -24,9 +24,10 @@ enum class NetConnectionEventKind : uint8 {
     PathProbe = 12,     // 다른 주소에서 패킷이 와 확인을 시작했다
     PathChanged = 13,   // 확인한 주소로 옮겼다
     PathProbeFailed = 14,
+    ScopeChanged = 15, // (1초쯤 동안 범위에 든 객체, 난 객체)
 };
 
-inline constexpr uint8 NetConnectionEventKindCount = 15;
+inline constexpr uint8 NetConnectionEventKindCount = 16;
 
 ROCKS_NETTRANSPORT_API const char* NetConnectionEventName(NetConnectionEventKind kind) noexcept;
 

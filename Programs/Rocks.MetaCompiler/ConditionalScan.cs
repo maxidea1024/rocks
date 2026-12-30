@@ -21,7 +21,7 @@ internal sealed class ConditionalScan
     public static readonly IReadOnlyList<string> Macros =
     [
         "ROCKS_CLASS", "ROCKS_STRUCT", "ROCKS_ENUM", "ROCKS_ENUMERATOR", "ROCKS_PROPERTY", "ROCKS_FUNCTION", "ROCKS_NATIVE", "ROCKS_GENERATED_BODY",
-        "ROCKS_SETTER", "ROCKS_GETTER"
+        "ROCKS_SETTER", "ROCKS_GETTER", "ROCKS_RPC_SENDER", "ROCKS_PARAMETER"
     ];
 
     /// <summary>에디터 전용 필드 블록의 조건 철자다.</summary>

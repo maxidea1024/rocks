@@ -308,6 +308,57 @@ TEST(EditorWriteObserver_BorrowedObjectsAreTold) {
     CHECK(PressesOf(bench.registry, other) == 10);
 }
 
+// 주소까지 한 번에 주는 Resolve와 ResolveMany도 빌려주기 전에 알린다: 관찰자가 저마다의 옛 값을
+// 본다. 빌릴 수 없는 칸은 알리지 않고, 거부된 알림은 구간의 실패로 남지만 빌리는 것은 막지 않는다.
+TEST(EditorWriteObserver_AddressLoansAreTold) {
+    WriteBench bench;
+    REQUIRE(bench.registered && !bench.Target().IsNull());
+    auto first =
+        bench.registry.NewObject<EditorButtonTarget>(bench.access, TypeIdOf<EditorButtonTarget>());
+    auto second =
+        bench.registry.NewObject<EditorButtonTarget>(bench.access, TypeIdOf<EditorButtonTarget>());
+    REQUIRE(first && second);
+    const ObjectHandle one = first.Value().Handle();
+    const ObjectHandle two = second.Value().Handle();
+    const ObjectHandle handles[] = {one, ObjectHandle{}, two};
+
+    RecordingObserver observer(bench.registry);
+    {
+        EditorScriptScope scope(bench.registry, observer);
+        observer.watched = one;
+        EditorButtonTarget* target = nullptr;
+        CHECK(!bench.registry.Resolve(bench.access, ObjectHandle{}, target));
+        CHECK(observer.mayWrites == 0);
+        auto borrowed = bench.registry.Resolve(bench.access, one, target);
+        REQUIRE(borrowed && target != nullptr);
+        target->presses = 3;
+        CHECK(observer.mayWrites == 1);
+        CHECK(observer.watchedPresses == 0);
+
+        observer.watched = two;
+        observer.watchedPresses = -1;
+        BorrowBatch<EditorButtonTarget> batch;
+        REQUIRE(bench.registry.ResolveMany(bench.access, Span<const ObjectHandle>(handles), batch));
+        REQUIRE(batch.At(0) != nullptr && batch.At(1) == nullptr && batch.At(2) != nullptr);
+        batch.At(2)->presses = 4;
+        CHECK(observer.mayWrites == 3);
+        CHECK(observer.watchedPresses == 0);
+        CHECK(EditorScriptScope::Failure(bench.registry) == ErrorCode::None);
+
+        observer.refuseBorrow = ErrorCode::NotFound;
+        CHECK(bench.registry.Resolve(bench.access, two, target));
+        CHECK(EditorScriptScope::Failure(bench.registry) == ErrorCode::NotFound);
+    }
+
+    // 구간 밖에서 빌리는 것은 알리지 않는다.
+    const uint32 told = observer.mayWrites;
+    EditorButtonTarget* outside = nullptr;
+    CHECK(bench.registry.Resolve(bench.access, one, outside));
+    CHECK(observer.mayWrites == told);
+    CHECK(PressesOf(bench.registry, one) == 3);
+    CHECK(PressesOf(bench.registry, two) == 4);
+}
+
 // 빌리는 객체를 뜨지 못해도 함수는 끝까지 돌지만, 호출은 그 오류로 실패다(부르는 쪽이 되돌린다).
 TEST(EditorWriteObserver_FailedBorrowNoteFailsTheCall) {
     WriteBench bench;

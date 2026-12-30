@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Object/ReferenceLayout.h>
+#include <Core/Assert.h>
 #include <Core/Result.h>
 #include <Object/Object.h>
 #include <Object/ObjectAccessContext.h>
@@ -22,6 +23,9 @@ ROCKS_OBJECTRUNTIME_API Result<void*> AccessBorrowInterface(ObjectRegistry*, Obj
 ROCKS_OBJECTRUNTIME_API Result<ObjectLifecycle> InspectBorrow(ObjectRegistry*,
                                                               ObjectHandle) noexcept;
 ROCKS_OBJECTRUNTIME_API void ReleaseBorrow(ObjectRegistry*, ObjectHandle) noexcept;
+// objects가 null인 칸은 빌리지 않은 것이다.
+ROCKS_OBJECTRUNTIME_API void ReleaseBorrows(ObjectRegistry*, const ObjectHandle* handles,
+                                            Object* const* objects, uint32 count) noexcept;
 ROCKS_OBJECTRUNTIME_API void ReleaseBackend(ObjectRegistry*, ObjectHandle) noexcept;
 ROCKS_OBJECTRUNTIME_API void ReleaseEncodePin(ObjectRegistry*, ObjectHandle) noexcept;
 class PathCursor;
@@ -183,6 +187,61 @@ private:
 
     ObjectRegistry* registry_ = nullptr;
     ObjectHandle handle_;
+};
+
+// 객체 여럿을 함께 빌린 접근권이다. ObjectRegistry::ResolveMany가 채운다. 하나하나는 Borrow와 같다:
+// 빌린 동안 GC가 돌지 않고, 객체의 저장소가 남으며, Registry가 이것보다 오래 산다. 다른 점은 주소를
+// 미리 얻는 것이다. 그래서 At은 생존을 다시 묻지 않는다. 빌린 동안 그 객체의 파괴를 요청하면 그
+// 뒤로는 그 주소를 쓰지 않는다. 소유 스레드에서만 쓴다.
+//
+// 사용 예:
+//   BorrowBatch<Actor> actors;
+//   if (registry.ResolveMany(access, handles, actors)) {
+//       for (uint32 index = 0; index < actors.Size(); ++index) {
+//           if (Actor* actor = actors.At(index)) { ... } // 없어졌거나 타입이 다르면 null이다
+//       }
+//   }
+template <class T = Object>
+class BorrowBatch {
+public:
+    // 한 번에 빌릴 수 있는 수다. 이만큼은 잠금을 놓지 않는다.
+    static constexpr uint32 MaxCount = 64;
+
+    BorrowBatch() noexcept = default;
+    BorrowBatch(const BorrowBatch&) = delete;
+    BorrowBatch& operator=(const BorrowBatch&) = delete;
+
+    ~BorrowBatch() {
+        Reset();
+    }
+
+    // 부탁한 handle의 수다. 빌리지 못한 칸도 센다.
+    uint32 Size() const noexcept {
+        return count_;
+    }
+
+    // index째 handle의 객체다. 빌리지 못했으면 null이다. index는 Size보다 작아야 한다.
+    T* At(uint32 index) const noexcept {
+        ROCKS_ASSERT(index < count_);
+        return static_cast<T*>(objects_[index]);
+    }
+
+    // 모두 돌려준다.
+    void Reset() noexcept {
+        if (count_ != 0) {
+            detail::ReleaseBorrows(registry_, handles_, objects_, count_);
+            count_ = 0;
+        }
+    }
+
+private:
+    friend class ObjectRegistry;
+
+    ObjectRegistry* registry_ = nullptr;
+    uint32 count_ = 0;
+    // 앞의 count_개만 값이 있다.
+    ObjectHandle handles_[MaxCount];
+    Object* objects_[MaxCount];
 };
 
 // 객체 안에 직접 포함하는 강한 GC 간선이다. 자체적으로 루트가 되지는 않는다.

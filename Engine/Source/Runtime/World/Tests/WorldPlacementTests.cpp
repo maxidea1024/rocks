@@ -474,6 +474,223 @@ TEST(WorldPlacement_ParentMovesAreTrackedOnRequest) {
     CHECK(NearVector(fixture.LocationOf(rider), Vec3d(x + 1.0, 0.0, 0.0)));
 }
 
+// 부모가 움직인 것과 스스로 움직인 것을 가른다. 한 패스에 섞이면 모두 남고, 되돌려 적어도 같다.
+TEST(WorldPlacement_OwnMovesAreToldApart) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Moves moves(fixture);
+    const ObjectHandle parent = fixture.Spawn();
+    const ObjectHandle rider = fixture.Spawn(At(1.0, 0.0, 0.0));
+    REQUIRE((!parent.IsNull() && !rider.IsNull()));
+    CHECK(fixture.On(fixture.Root(rider), [&](SceneComponent& scene) noexcept {
+        CHECK(scene.AttachTo(fixture.Root(parent)));
+    }));
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::WithParent));
+    (void)fixture.LocationOf(rider);
+    double x = 0.0;
+    const auto shove = [&](ObjectHandle actor, bool teleports) noexcept {
+        x += 1.0;
+        CHECK(world.With<Actor>(actor, [&](Actor& value) noexcept {
+            const Vec3d place(x, 0.0, 0.0);
+            CHECK((teleports ? static_cast<bool>(value.TeleportTo(place, Quatd::Identity()))
+                             : fixture.On(fixture.Root(actor), [&](SceneComponent& scene) noexcept {
+                                   CHECK(scene.SetRelativeLocation(place));
+                               })));
+        }));
+    };
+    const auto is = [&](bool teleported, bool ownMoved, bool ownTeleported) noexcept {
+        return moves.Only(rider, teleported) && moves.list[0].ownMoved == ownMoved &&
+               moves.list[0].ownTeleported == ownTeleported;
+    };
+    shove(parent, false);
+    CHECK(is(false, false, false));
+    shove(parent, true);
+    CHECK(is(true, false, false));
+    shove(rider, false);
+    CHECK(is(false, true, false));
+    shove(rider, true);
+    CHECK(is(true, true, true));
+    shove(parent, true);
+    shove(rider, false);
+    CHECK(is(true, true, false));
+
+    // 한 프레임에 보통 이동과 순간이동이 이어진다. 그사이에 자리를 읽은 것이 없다.
+    shove(parent, false);
+    shove(parent, true);
+    CHECK(is(true, false, false));
+    shove(parent, true);
+    shove(parent, false);
+    CHECK(is(true, false, false));
+
+    // 이동을 묶는 동안에는 통지도 미루므로 자손의 자리를 다시 셈하는 것이 없다.
+    {
+        const ScopedMovementUpdate scope(world, fixture.Root(parent));
+        shove(parent, false);
+        shove(parent, true);
+    }
+
+    CHECK(is(true, false, false));
+
+    // 받은 자리로 옮기는 길은 자손의 자리를 읽지 않는다. 자손은 앞의 이동으로 이미 적혀 있다.
+    {
+        const ScopedMovementUpdate scope(world, fixture.Root(parent));
+        shove(parent, false);
+        x += 1.0;
+        CHECK(fixture.On(fixture.Root(parent), [&](SceneComponent& scene) noexcept {
+            CHECK(scene.ApplyReceivedPlacement({.transform = At(x, 0.0, 0.0), .teleport = true}));
+        }));
+    }
+
+    CHECK(is(true, false, false));
+
+    // 꺼낸 것을 되돌려 적으면 그사이의 것과 합쳐진다.
+    shove(parent, true);
+    REQUIRE(is(true, false, false));
+    world.MarkActorMoved(moves.list[0]);
+    CHECK(is(true, false, false));
+    world.MarkActorMoved(moves.list[0]);
+    shove(rider, false);
+    CHECK(is(true, true, false));
+    world.MarkActorMoved(rider);
+    CHECK(is(false, true, false));
+    world.MarkActorMoved(rider, true);
+    CHECK(is(true, true, true));
+
+    // 순간이동만 먼저 읽으면 이동은 남는다.
+    shove(parent, true);
+    MovedActor taken = world.TakeActorTeleport(rider);
+    CHECK((taken.actor == rider && taken.teleported && !taken.ownTeleported));
+    CHECK(is(false, false, false));
+    shove(rider, true);
+    taken = world.TakeActorTeleport(rider);
+    CHECK((taken.teleported && taken.ownTeleported));
+    taken = world.TakeActorTeleport(rider);
+    CHECK((!taken.teleported && !taken.ownTeleported));
+    CHECK(is(false, true, false));
+    taken = world.TakeActorTeleport(ObjectHandle{});
+    CHECK((!taken.teleported && !taken.ownTeleported));
+
+    // 끄면 모두 지운다.
+    shove(rider, true);
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::None));
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::WithParent));
+    (void)fixture.LocationOf(rider);
+    shove(parent, false);
+    CHECK(is(false, false, false));
+}
+
+// 부모 없는 루트가 스스로 적은 것만으로 이루어진 이동을 가른다. 속도만 바뀐 것도 그렇다. 하나라도
+// 붙은 채였거나 handle로 적혔으면 아니다.
+TEST(WorldPlacement_LooseMovesAreToldApart) {
+    Fixture fixture;
+    REQUIRE(fixture.valid);
+    World& world = *fixture.world;
+    Moves moves(fixture);
+    const ObjectHandle parent = fixture.Spawn();
+    const ObjectHandle rider = fixture.Spawn();
+    REQUIRE((!parent.IsNull() && !rider.IsNull()));
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::WithParent));
+    (void)fixture.LocationOf(rider);
+    double x = 0.0;
+    const auto move = [&](ObjectHandle actor) noexcept {
+        x += 1.0;
+        CHECK(fixture.On(fixture.Root(actor), [&](SceneComponent& scene) noexcept {
+            CHECK(scene.SetRelativeLocation(Vec3d(x, 0.0, 0.0)));
+        }));
+    };
+    const auto accelerate = [&]() noexcept {
+        x += 1.0;
+        CHECK(fixture.On(fixture.Root(rider), [&](SceneComponent& scene) noexcept {
+            scene.SetComponentVelocity(Vec3d(x, 0.0, 0.0));
+        }));
+    };
+    const auto attach = [&]() noexcept {
+        CHECK(fixture.On(fixture.Root(rider), [&](SceneComponent& scene) noexcept {
+            CHECK(scene.AttachTo(fixture.Root(parent)));
+        }));
+    };
+    const auto detach = [&]() noexcept {
+        CHECK(fixture.On(fixture.Root(rider),
+                         [](SceneComponent& scene) noexcept { CHECK(scene.Detach()); }));
+    };
+    const auto is = [&](bool loose) noexcept {
+        return moves.Only(rider) && moves.list[0].isLoose == loose;
+    };
+    move(rider);
+    CHECK(is(true));
+    accelerate();
+    CHECK(is(true));
+    move(rider);
+    accelerate();
+    move(rider);
+    CHECK(is(true));
+
+    // handle로 적은 것이 앞이든 뒤이든 섞이면 아니다. 다음 것은 다시 처음부터 본다.
+    world.MarkActorMoved(rider);
+    CHECK(is(false));
+    move(rider);
+    world.MarkActorMoved(rider);
+    CHECK(is(false));
+    world.MarkActorMoved(rider);
+    move(rider);
+    CHECK(is(false));
+    move(rider);
+    REQUIRE(is(true));
+
+    // 꺼낸 것을 되돌려 적으면 그대로다.
+    world.MarkActorMoved(moves.list[0]);
+    CHECK(is(true));
+    world.MarkActorMoved(moves.list[0]);
+    accelerate();
+    CHECK(is(true));
+
+    move(rider);
+    attach();
+    CHECK(is(false));
+    move(rider);
+    CHECK(is(false));
+    accelerate();
+    CHECK(is(false));
+    move(parent);
+    CHECK(is(false));
+
+    // 떼면 부모가 없다. 뗀 것만으로는 참이고, 붙은 동안의 것과 섞이면 아니다.
+    detach();
+    CHECK(is(true));
+    attach();
+    CHECK(is(false));
+    move(parent);
+    detach();
+    CHECK(is(false));
+
+    // 붙였다 뗀 것이 한 번에 나오면 아니다.
+    attach();
+    detach();
+    CHECK(is(false));
+
+    // 부모가 없어져 떨어진 것도 뗀 것이다. 루트를 바꾸면 handle로 적힌다.
+    attach();
+    CHECK(is(false));
+    REQUIRE(world.DestroyActor(parent) && fixture.Frames(1));
+    CHECK(fixture.ParentOf(fixture.Root(rider)).IsNull());
+    CHECK(moves.Only(rider));
+    const ObjectHandle second = fixture.Add(rider, At(7.0, 0.0, 0.0));
+    move(rider);
+    REQUIRE(world.With<Actor>(
+        rider, [&](Actor& value) noexcept { return value.SetRootComponent(second); }));
+    CHECK(is(false));
+    move(rider);
+    CHECK(is(true));
+
+    // 끄면 지운다.
+    world.MarkActorMoved(rider);
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::None));
+    REQUIRE(world.TrackActorTransform(rider, ActorTransformTracking::Own));
+    move(rider);
+    CHECK(is(true));
+}
+
 // 목록에 넣을 메모리가 없어도 순간이동까지 남는다. 꺼낼 메모리가 없으면 그대로 있다.
 TEST(WorldPlacement_MarksSurviveMemoryFailure) {
     Fixture fixture;
@@ -489,8 +706,9 @@ TEST(WorldPlacement_MarksSurviveMemoryFailure) {
 
     fixture.failing.FailFromAttempt(1);
     for (uint32 index = 0; index < Count; ++index) {
-        world.MarkActorMoved(actors[index], index % 2 == 1);
-        world.MarkActorMoved(actors[index]);
+        world.MarkActorMoved(MovedActor{
+            .actor = actors[index], .teleported = index % 2 == 1, .ownTeleported = index % 4 == 1});
+        world.MarkActorMoved(MovedActor{.actor = actors[index], .ownMoved = index % 3 == 0});
     }
 
     Array<MovedActor> starved(fixture.failing);
@@ -502,7 +720,11 @@ TEST(WorldPlacement_MarksSurviveMemoryFailure) {
     for (uint32 index = 0; index < Count; ++index) {
         uint32 found = 0;
         for (const MovedActor& entry : moved) {
-            found += entry.actor == actors[index] && entry.teleported == (index % 2 == 1) ? 1 : 0;
+            found += entry.actor == actors[index] && entry.teleported == (index % 2 == 1) &&
+                             entry.ownTeleported == (index % 4 == 1) &&
+                             entry.ownMoved == (index % 3 == 0)
+                         ? 1
+                         : 0;
         }
 
         CHECK(found == 1);

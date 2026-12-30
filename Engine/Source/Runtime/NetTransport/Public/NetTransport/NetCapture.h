@@ -6,7 +6,6 @@
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
 #include <NetTransport/NetConnectionEvents.h>
-#include <NetTransport/NetPath.h>
 #include <NetTransport/NetProtocol.h>
 
 // 패킷 캡처를 뜰 수 있는 빌드인지다. 캡처에는 게임 내용의 평문이 들므로 배포용 클라이언트는 켤 수
@@ -32,7 +31,6 @@ struct NetCapturedPacket {
     uint32 connection = 0;
     uint16 datagramBytes = 0;
     NetCaptureDirection direction = NetCaptureDirection::Sent;
-    NetPathKind path = NetPathKind::Direct;
     Span<const uint8> body;
 };
 

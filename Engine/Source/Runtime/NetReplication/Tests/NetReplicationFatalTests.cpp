@@ -42,6 +42,8 @@ enum class Outer : uint8 {
     Notice,
     Send,  // 권한 쪽의 NetMessageSender
     Group, // 부른 쪽이 연 Registry의 통지 묶음
+    Allow, // NetFilter
+    Weigh, // NetPrioritizer
 };
 
 struct Probe {
@@ -69,6 +71,12 @@ constexpr Probe Probes[] = {
     {"net-replication-look-in-notice", Outer::Notice, Inner::Look},
     {"net-replication-remove-in-send", Outer::Send, Inner::Clear},
     {"net-replication-look-in-send", Outer::Send, Inner::Look},
+    {"net-replication-remove-in-filter", Outer::Allow, Inner::Clear},
+    {"net-replication-interest-in-filter", Outer::Allow, Inner::RequestPlace},
+    {"net-replication-look-in-filter", Outer::Allow, Inner::Look},
+    {"net-replication-remove-in-weigh", Outer::Weigh, Inner::Clear},
+    {"net-replication-interest-in-weigh", Outer::Weigh, Inner::RequestPlace},
+    {"net-replication-look-in-weigh", Outer::Weigh, Inner::Look},
     {"net-replication-read-in-group", Outer::Group, Inner::ReadState},
     {"net-replication-message-in-group", Outer::Group, Inner::ReadMessage},
     {"net-replication-apply-in-group", Outer::Group, Inner::ApplyPending},
@@ -138,6 +146,40 @@ private:
     ServerSide& server_;
     uint32 connection_;
     bool removes_;
+};
+
+// 묻는 동안 복제를 바꾼다.
+class ChangingRule final : public NetFilter, public NetPrioritizer {
+public:
+    ChangingRule(ServerSide& server, uint32 connection, Inner inner) noexcept
+        : server_(server), connection_(connection), inner_(inner) {
+    }
+
+    bool Allows(const NetFilterConnection&, const NetFilterObject&) const noexcept override {
+        Enter();
+        return true;
+    }
+
+    double Weigh(const NetFilterConnection&, const NetPriorityObject&) const noexcept override {
+        Enter();
+        return 1.0;
+    }
+
+    mutable bool looked = false;
+
+private:
+    void Enter() const noexcept {
+        looked = server_.replication.ObjectCount() != 0 && server_.replication.IsSending();
+        if (inner_ == Inner::Clear) {
+            server_.replication.RemoveConnection(connection_);
+        } else if (inner_ == Inner::RequestPlace) {
+            server_.replication.Interest().ForceFull(connection_);
+        }
+    }
+
+    ServerSide& server_;
+    uint32 connection_;
+    Inner inner_;
 };
 
 // Fatal이 나면 돌아오지 않는다.
@@ -240,6 +282,32 @@ void EnterTwice(const Probe& probe, int& result) noexcept {
         reentry.looked = sender.looked;
         break;
     }
+    case Outer::Allow:
+    case Outer::Weigh: {
+        const ChangingRule rule(server, connection.Value(), probe.inner);
+        auto name = server.registry.Names()->TryIntern("Rule");
+        REQUIRE(name);
+        const bool isFilter = probe.outer == Outer::Allow;
+        if (isFilter) {
+            REQUIRE(server.replication.AddFilter(name.Value(), rule));
+        } else {
+            server.replication.SetPrioritizer(&rule);
+        }
+
+        auto made = server.replication.Register(
+            {.root = big.Handle(),
+             .filter = isFilter ? NetObjectFilter::Custom : NetObjectFilter::Always,
+             .custom = {.name = name.Value()}},
+            server.context);
+        REQUIRE(made);
+        server.replication.NotePlace(made.Value(), nullptr, false);
+        server.Pass();
+        WritePacket(server, connection.Value(), reentry.packet, WholePacket);
+        reentry.looked = rule.looked && !server.replication.IsSending();
+        server.replication.SetPrioritizer(nullptr);
+        server.replication.RemoveFilter(name.Value());
+        break;
+    }
     }
 
     host.onCall = nullptr;
@@ -301,7 +369,8 @@ TEST(NetReplication_ChangingItFromItsOwnCallsIsFatal) {
         const bool finished =
             run.exit.kind == platform::ProcessExitKind::Exited && run.exit.code == ProbeFinished;
         const char* message = "NetClientReplication was changed from a function that it called";
-        if (probe.outer == Outer::Send) {
+        if (probe.outer == Outer::Send || probe.outer == Outer::Allow ||
+            probe.outer == Outer::Weigh) {
             message = "NetServerReplication was changed from a NetMessageSender";
         } else if (probe.outer == Outer::Group) {
             message = "NetClientReplication was changed inside a NotifyGroup";

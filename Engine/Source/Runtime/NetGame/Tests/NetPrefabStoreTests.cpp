@@ -473,7 +473,7 @@ TEST(NetPrefabStore_ActorsFollowFromCookedAssets) {
     const ObjectHandle actor = spawned.Value().actors[0];
     REQUIRE(rig.server->Tick(Step));
     replication.Prepare();
-    replication.Capture(1);
+    replication.Capture(1, {.tickMs = 100.0});
     const NetObjectId id = replication.Replication().Find(actor);
     REQUIRE(!id.IsNull());
     uint8 body[NetMaxBodyBytes]{};
