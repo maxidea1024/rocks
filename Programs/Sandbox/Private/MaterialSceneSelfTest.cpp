@@ -103,6 +103,7 @@
 #include "TranslucencyLightingVolumeSelfTest.h"
 
 #include "CookedSelfTestShaders.h"
+#include "PolyteTestAssembly.h"
 #include "PolyteTestMesh.h"
 #include "PolyteTestShape.h"
 #include "SandboxGame.h"
@@ -13477,6 +13478,9 @@ enum class PolyteScenePushed : uint8 {
     Baked
 };
 
+// 민 보통 메시에서 성긴 삼각형의 변을 나누는 토막 수다.
+constexpr uint32 PolyteSceneDisplacedParts = 8;
+
 // 장면 PY의 구 하나다. 보통 메시의 정점은 PolyteTestShape의 값을 그대로 담는다.
 struct PolyteSceneVertex {
     Vec3 position;
@@ -13502,27 +13506,72 @@ struct PolyteSceneMesh {
     PolyteTestMesh polyte;
 };
 
-bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
-                         Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
-                         PolyteScenePushed ordinary, PolyteSceneMesh& out) noexcept {
-    const bool skinned = PolyteSceneIsSkinned(kind);
+// 조립 메시를 빌드하고, 견줄 보통 메시의 모양을 만든다. 부품은 바탕의 표면에 걸쳐 놓인다.
+bool MakePolyteSceneAssembly(Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
+                             PolyteTestMesh& polyte, PolyteTestShape& ordinary) noexcept {
+    constexpr float BaseScale = 0.75f;
+    constexpr uint32 Attachments = 14;
+    constexpr PolyteTestPlacement Placement{0.18f, 0.28f, 50.0f, 72.0f};
     const bool leaves = PolyteSceneHasLeaves(kind);
-    const bool baked = kind == PolyteSceneMeshKind::Baked;
-    const bool displaced = baked || kind == PolyteSceneMeshKind::Displaced;
-    // 변위를 볼 구는 삼각형의 변이 화면에서 16픽셀쯤이라, 나누지 않으면 눈에 띄게 다르다. 가까운
-    // 변은 토막이 8을 넘어 patch를 다시 나누는 길도 지난다.
-    PolyteTestShape coarse(allocator);
-    PolyteTestShape shape(allocator);
-    PolyteTestShape pushed(allocator);
-    constexpr uint32 DisplacedParts = 8;
-    if (displaced && (!coarse.MakeSphere(16, 32) || !shape.MakeDisplaced(coarse, DisplacedParts) ||
-                      (baked && !BakePolyteDisplacement(coarse, pushed)))) {
+    const bool displaced = PolyteSceneIsDisplaced(kind);
+    PolyteTestShape base(allocator);
+    PolyteTestShape first(allocator);
+    PolyteTestShape second(allocator);
+    const bool made =
+        leaves ? base.MakeLeaves(3000, 14.0f) && first.MakeLeaves(1000, 20.0f) &&
+                     second.MakeLeaves(700, 24.0f)
+        : displaced
+            ? base.MakeSphere(16, 32) && first.MakeSphere(8, 16) && second.MakeSphere(10, 12)
+            : base.MakeSphere(64, 128) && first.MakeSphere(32, 64) && second.MakeSphere(24, 40);
+    base.Shrink(BaseScale);
+    PolyteVoxelSettings voxels;
+    voxels.enabled = leaves;
+    voxels.level = 1;
+    const PolyteTestShape* const parts[] = {&first, &second};
+    PolyteTestAssembly assembly(allocator, base, parts);
+    PolyteTestShape expanded(allocator);
+    if (!made || (PolyteSceneIsSkinned(kind) && !base.AddBones()) ||
+        !assembly.Place(Attachments, Placement) ||
+        !polyte.BuildAssembly(assembly, explicitTangents, voxels) || !assembly.Expand(expanded)) {
         return false;
     }
 
-    Array<PolyteSceneVertex> vertices(allocator);
+    if (leaves) {
+        return ordinary.MakeTwoSided(expanded);
+    }
+
+    if (displaced) {
+        return ordinary.MakeDisplaced(expanded, PolyteSceneDisplacedParts);
+    }
+
+    ordinary = Move(expanded);
+    return true;
+}
+
+// Polyte 메시를 빌드하고, 견줄 보통 메시의 모양을 만든다.
+bool MakePolyteSceneShape(Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
+                          PolyteScenePushed ordinary, PolyteTestMesh& polyte,
+                          PolyteTestShape& shape) noexcept {
+    if (PolyteSceneIsAssembly(kind)) {
+        return MakePolyteSceneAssembly(allocator, explicitTangents, kind, polyte, shape);
+    }
+
+    const bool leaves = PolyteSceneHasLeaves(kind);
+    const bool baked = kind == PolyteSceneMeshKind::Baked;
+    const bool displaced = baked || PolyteSceneIsDisplaced(kind);
+    // 변위를 볼 구는 삼각형의 변이 화면에서 16픽셀쯤이라, 나누지 않으면 눈에 띄게 다르다. 가까운
+    // 변은 토막이 8을 넘어 patch를 다시 나누는 길도 지난다.
+    PolyteTestShape coarse(allocator);
+    PolyteTestShape pushed(allocator);
+    if (displaced &&
+        (!coarse.MakeSphere(16, 32) || !shape.MakeDisplaced(coarse, PolyteSceneDisplacedParts) ||
+         (baked && !BakePolyteDisplacement(coarse, pushed)))) {
+        return false;
+    }
+
     if ((leaves && !shape.MakeLeaves(3000, 12.0f)) ||
-        (!leaves && !displaced && !shape.MakeSphere(64, 128)) || (skinned && !shape.AddBones())) {
+        (!leaves && !displaced && !shape.MakeSphere(64, 128)) ||
+        (PolyteSceneIsSkinned(kind) && !shape.AddBones())) {
         return false;
     }
 
@@ -13532,17 +13581,30 @@ bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& ha
         voxels.level = 1;
         // 보통 메시에는 잎의 뒷면을 더한다. voxel은 어느 쪽에서 보아도 잎을 덮는다.
         PolyteTestShape faces(allocator);
-        if (!out.polyte.BuildVoxels(shape, voxels) || !faces.MakeTwoSided(shape)) {
+        if (!polyte.BuildVoxels(shape, voxels) || !faces.MakeTwoSided(shape)) {
             return false;
         }
 
         shape = Move(faces);
-    } else if (!out.polyte.Build(baked ? pushed : displaced ? coarse : shape, explicitTangents)) {
+    } else if (!polyte.Build(baked ? pushed : displaced ? coarse : shape, explicitTangents)) {
         return false;
     }
 
     if (baked && ordinary == PolyteScenePushed::Baked) {
         shape = Move(pushed);
+    }
+
+    return true;
+}
+
+bool MakePolyteSceneMesh(graphics::Device& device, render::RenderHandleTable& handles,
+                         Allocator& allocator, bool explicitTangents, PolyteSceneMeshKind kind,
+                         PolyteScenePushed ordinary, PolyteSceneMesh& out) noexcept {
+    const bool skinned = PolyteSceneIsSkinned(kind);
+    PolyteTestShape shape(allocator);
+    Array<PolyteSceneVertex> vertices(allocator);
+    if (!MakePolyteSceneShape(allocator, explicitTangents, kind, ordinary, out.polyte, shape)) {
+        return false;
     }
 
     const uint32 count = shape.VertexCount();
@@ -13638,7 +13700,7 @@ render::RenderMeshDesc PolyteSceneMeshDescOf(const PolyteSceneMesh& mesh,
     desc.sections =
         Span<const render::RenderMeshSection>(mesh.sections, PolyteTestShape::SectionCount);
     const bool pushed = mesh.kind == PolyteSceneMeshKind::Baked ||
-                        (mesh.kind == PolyteSceneMeshKind::Displaced && !drawsPolyte);
+                        (PolyteSceneIsDisplaced(mesh.kind) && !drawsPolyte);
     const double radius = 100.0 + (skinned  ? PolyteScenePoseReach
                                    : pushed ? PolyteTestShape::DisplacementReach
                                             : 0.0);
@@ -13668,7 +13730,7 @@ render::RenderMaterialId PolyteSceneMaterial(PolyteSceneCase scene, PolyteSceneM
                    : EngineDefaultMaterialId;
     }
 
-    if (meshes == PolyteSceneMeshKind::Displaced && section == 0) {
+    if (PolyteSceneIsDisplaced(meshes) && section == 0) {
         return MaterialIdOf(object == 0 ? TestMaterial::PolyteDisplaced
                                         : TestMaterial::PolyteDisplacedTexture);
     }
@@ -14293,7 +14355,7 @@ void RunPolyteScene(graphics::Device& device, Allocator& allocator,
         }
 
         if (drawn && !skipped && run.scene == PolyteSceneCase::Still &&
-            kind == PolyteSceneMeshKind::Displaced) {
+            PolyteSceneIsDisplaced(kind)) {
             PolyteSceneRun flatRun = run;
             flatRun.tessellation = false;
             PolyteSceneImages flat(allocator);
@@ -35821,9 +35883,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 // 그림(9.9절).
                 if (MaterialSceneSelected("PY")) {
                     constexpr PolyteSceneMeshKind PolyteMeshKinds[] = {
-                        PolyteSceneMeshKind::Static,    PolyteSceneMeshKind::Skinned,
-                        PolyteSceneMeshKind::Displaced, PolyteSceneMeshKind::Baked,
-                        PolyteSceneMeshKind::Leaves,    PolyteSceneMeshKind::SkinnedLeaves};
+                        PolyteSceneMeshKind::Static,
+                        PolyteSceneMeshKind::Skinned,
+                        PolyteSceneMeshKind::Displaced,
+                        PolyteSceneMeshKind::Baked,
+                        PolyteSceneMeshKind::Leaves,
+                        PolyteSceneMeshKind::SkinnedLeaves,
+                        PolyteSceneMeshKind::Assembly,
+                        PolyteSceneMeshKind::SkinnedAssembly,
+                        PolyteSceneMeshKind::DisplacedAssembly,
+                        PolyteSceneMeshKind::LeavesAssembly};
                     for (const PolyteSceneMeshKind kind : PolyteMeshKinds) {
                         RunPolyteScene(device, allocator, handles, *resources.Shaders(),
                                        *resources.ProjectShaders(),

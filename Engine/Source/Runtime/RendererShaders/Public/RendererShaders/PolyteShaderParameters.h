@@ -283,6 +283,7 @@ struct alignas(16) PolyteVisualizeParameters {
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polytePages;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> polyteSections;
     GraphBufferSrvParameter<shader::ShaderByteAddressBuffer> polyteVisibleRead;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> polyteAttachments;
     GraphTextureSrvParameter<shader::ShaderTexture2D<shader::ShaderUint2>> polyteVisibilityRead;
     // 칠하기 전의 화면과 장면 깊이다.
     GraphTextureParameter<shader::ShaderTexture2D<>> polyteSceneColor;

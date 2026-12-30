@@ -12,6 +12,7 @@
 #include "/Engine/Private/Color/ColorMaps.rsh"
 #include "/Engine/Private/Color/TransferFunctions.rsh"
 #include "/Engine/Private/Math/IntegerHash.rsh"
+#include "/Engine/Private/Polyte/PolyteAttachment.rsh"
 #include "/Engine/Private/Polyte/PolyteInstance.rsh"
 #include "/Engine/Private/Polyte/PolytePage.rsh"
 #include "/Engine/Private/Polyte/PolyteVisibility.rsh"
@@ -27,6 +28,8 @@ static const float3 PolyteSoftwareVoxelColor = float3(0.0, 0.7, 0.75);
 static const float3 PolyteHardwareVoxelColor = float3(0.95, 0.85, 0.05);
 static const float3 PolyteMaskColor = float3(0.0, 1.0, 0.0);
 static const float3 PolyteFixedRasterColor = float3(0.1, 0.0, 0.3);
+static const float3 PolyteAssemblyColor = float3(0.0, 0.0, 0.2);
+static const float3 PolyteNoAssemblyColor = float3(0.15, 0.15, 0.15);
 // 덮은 삼각형 하나가 색 지도에서 가는 정도다(1 − 2^(−n × 이 값)).
 static const float PolyteOverdrawScale = 0.15;
 
@@ -96,12 +99,27 @@ uint PolyteVisualizeKey(PolyteDrawCluster draw, uint triangleIndex, uint mode) {
     return key;
 }
 
+// 조립 메시의 부품마다의 색이다.
+float3 PolyteAssemblyPartColor(PolyteDrawCluster draw) {
+    float3 color = PolyteNoAssemblyColor;
+    if (draw.attachment != 0u) {
+        const uint first = PolyteAttachmentElement(polyteScene, draw.row, draw.attachment);
+        color = DistinctIndexColor((uint)polyteAttachments[first + PolyteAttachmentInfoFloat4].w);
+    } else if (polyteScene[draw.row * GpuSceneInstanceFloat4Count + GpuSceneBoundsPadFloat4].z != 0.0) {
+        color = PolyteAssemblyColor;
+    }
+
+    return color;
+}
+
 // 선형 색이다.
 float3 PolyteVisualizeColor(PolyteSurface surface, uint mode) {
     const PolyteDrawCluster draw = LoadPolyteDrawCluster(surface.visible);
     float3 color = DistinctIndexColor(PolyteVisualizeKey(draw, surface.triangleIndex, mode));
     if (mode == PolyteVisualizeMask || mode == PolyteVisualizeFallback) {
         color = PolyteMaskColor;
+    } else if (mode == PolyteVisualizeAssemblyParts) {
+        color = PolyteAssemblyPartColor(draw);
     } else if (mode == PolyteVisualizeRasterMode) {
         const uint view = polyteVisibleRead.Load((surface.visible * PolyteItemWords + 2u) * 4u);
         const bool hardware = (view & PolyteItemHardware) != 0u;

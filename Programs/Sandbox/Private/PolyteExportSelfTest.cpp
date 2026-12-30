@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #if SANDBOX_POLYTE_BUILD
+#include "PolyteTestAssembly.h"
 #include "PolyteTestMesh.h"
 #include "PolyteTestRenderer.h"
 #include "PolyteTestSkin.h"
@@ -692,6 +693,11 @@ void PolyteExportRun::CompareVisualizations(const ExportCase& drawn, const Expor
         Vec3d(Dot(center, PolyteTestForward), Dot(center, PolyteTestRight), center.z);
     const uint32 bins[] = {0, 0, ExportAnimatedBin, 0, 0};
     painted.pages = renderer_.Pages();
+    // 1번 행만 작은 구다.
+    const bool assemblies[] = {drawn.assembly, false, drawn.assembly, drawn.assembly,
+                               drawn.assembly};
+    painted.attachments = AttachmentTable();
+    painted.assemblies = Span<const bool>(assemblies);
     painted.bins = Span<const uint32>(bins);
     painted.fallbackColor = ExportFallbackColor;
     const usize bytes = static_cast<usize>(PolyteTestScreen.x) *
@@ -768,10 +774,12 @@ void RunPolyteAssemblyExport(PolyteTestLog& test, graphics::Device& device, Allo
     voxels.enabled = true;
     voxels.level = 1;
     const PolyteTestShape* const parts[] = {&sphere, &leaves};
+    PolyteTestAssembly assembly(allocator, base, parts);
     if (!test.Check(base.MakeLeaves(400, 12.0f) && sphere.MakeSphere(48, 96) &&
-                        leaves.MakeLeaves(1000, 12.0f) &&
-                        plain.BuildAssembly(base, parts, Attachments, voxels) && base.AddBones() &&
-                        skinned.BuildAssembly(base, parts, Attachments, voxels),
+                        leaves.MakeLeaves(1000, 12.0f) && assembly.Place(Attachments) &&
+                        plain.BuildAssembly(assembly, false, voxels) && base.AddBones() &&
+                        assembly.Place(Attachments) &&
+                        skinned.BuildAssembly(assembly, false, voxels),
                     "the assemblies are built")) {
         return;
     }

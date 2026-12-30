@@ -2,12 +2,11 @@
 
 #if SANDBOX_POLYTE_BUILD
 #include <Core/Math/MathUtility.h>
-#include <Core/Math/MatrixFactory.h>
-#include <Core/Math/Quaternion.h>
-#include <Core/Math/RandomStream.h>
 #include <PolyteBuild/PolyteAssembly.h>
 #include <PolyteBuild/PolyteDag.h>
 #include <PolyteBuild/PolyteDisplace.h>
+
+#include "PolyteTestAssembly.h"
 
 namespace sandbox {
 
@@ -50,35 +49,6 @@ PolyteDagInput DagInput(const PolyteTestShape& shape, bool explicitTangents,
     input.triangleSections = shape.sections.View();
     input.explicitTangents = explicitTangents;
     return input;
-}
-
-Quatd RandomTurn(RandomStream& random) noexcept {
-    const double angle = random.NextFloatInRange(0.0f, 2.0f * math::Pi<float>);
-    return Quatd::FromUnitAxisAngle(
-        random.NextFloatInRange(0.0f, 1.0f) < 0.5f ? Vec3d(0.6, 0.0, 0.8) : Vec3d(0.0, 0.8, -0.6),
-        angle);
-}
-
-// 배율이 0.35보다 작고 자리가 60 cm 안이라 부품이 반지름 100 cm 공을 넘지 않는다.
-PolyteAttachmentTransform AttachmentPlace(RandomStream& random, bool mirrored) noexcept {
-    const auto scale = [&random]() noexcept {
-        return static_cast<double>(random.NextFloatInRange(0.2f, 0.35f));
-    };
-    const double x = scale();
-    const double y = scale();
-    const double z = scale();
-    const Quatd before = RandomTurn(random);
-    const Quatd after = RandomTurn(random);
-    const Mat4d matrix =
-        MakeRotation(before) * Mat4d::Scale(Vec3d(mirrored ? -x : x, y, z)) * MakeRotation(after);
-    const Vec3d away = MakeRotation(RandomTurn(random) * RandomTurn(random))
-                           .TransformVector(Vec3d(random.NextFloatInRange(30.0f, 60.0f), 0.0, 0.0));
-    PolyteAttachmentTransform transform;
-    transform.axisX = Vec3(matrix.TransformVector(Vec3d(1.0, 0.0, 0.0)));
-    transform.axisY = Vec3(matrix.TransformVector(Vec3d(0.0, 1.0, 0.0)));
-    transform.axisZ = Vec3(matrix.TransformVector(Vec3d(0.0, 0.0, 1.0)));
-    transform.origin = Vec3(away);
-    return transform;
 }
 
 bool MakeHeightMap(PolyteHeightMap& map, Allocator& allocator) noexcept {
@@ -200,11 +170,10 @@ bool PolyteTestMesh::Build(const PolyteTestShape& shape, bool explicitTangents,
                  PolyteEncodeSettings{});
 }
 
-bool PolyteTestMesh::BuildAssembly(const PolyteTestShape& base,
-                                   Span<const PolyteTestShape* const> parts, uint32 count,
+bool PolyteTestMesh::BuildAssembly(const PolyteTestAssembly& assembly, bool explicitTangents,
                                    const PolyteVoxelSettings& voxels) noexcept {
     Array<PolyteAssemblyPartInput> inputs(*allocator_);
-    for (const PolyteTestShape* const part : parts) {
+    for (const PolyteTestShape* const part : assembly.Parts()) {
         PolyteAssemblyPartInput input;
         input.vertices = SourceVertices(*part);
         input.indices = part->indices.View();
@@ -214,33 +183,16 @@ bool PolyteTestMesh::BuildAssembly(const PolyteTestShape& base,
         }
     }
 
-    RandomStream random(17);
-    Array<PolyteAttachment> attachments(*allocator_);
-    for (uint32 index = 0; index < count; ++index) {
-        PolyteAttachment attachment;
-        attachment.part = index % static_cast<uint32>(parts.Size());
-        attachment.transform = AttachmentPlace(random, index % 3 == 2);
-        if (!base.bones.IsEmpty()) {
-            attachment.influenceCount = 2;
-            attachment.bones[0] = static_cast<uint16>(index % PolyteTestShape::BoneCount);
-            attachment.bones[1] = static_cast<uint16>((index + 3) % PolyteTestShape::BoneCount);
-            attachment.weights[0] = 3000;
-            attachment.weights[1] = 1000;
-        }
-
-        if (!attachments.TryPushBack(attachment)) {
-            return false;
-        }
-    }
-
     PolyteAssemblyInput input;
-    input.mesh = DagInput(base, false, voxels);
+    input.mesh = DagInput(assembly.Base(), explicitTangents, voxels);
     input.parts = inputs.View();
-    input.attachments = attachments.View();
+    input.attachments = assembly.Attachments();
+    PolyteTestShape expanded(*allocator_);
     PolyteDag dag(*allocator_);
-    return base.MeasureUvDensities(uvDensities_) && BuildPolyteAssembly(input, dag) &&
+    return assembly.Expand(expanded) && expanded.MeasureUvDensities(uvDensities_) &&
+           BuildPolyteAssembly(input, dag) &&
            Encode(dag, PolyteTestShape::SectionCount, PolyteEncodeSettings{}) &&
-           encoded_.attachments.Size() == count &&
+           encoded_.attachments.Size() == input.attachments.Size() &&
            (!voxels.enabled || encoded_.voxelClusterCount != 0);
 }
 

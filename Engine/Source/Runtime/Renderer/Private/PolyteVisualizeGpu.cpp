@@ -43,6 +43,7 @@ ROCKS_CHECK_POLYTE_VISUALIZATION(MaterialCount);
 ROCKS_CHECK_POLYTE_VISUALIZATION(Overdraw);
 ROCKS_CHECK_POLYTE_VISUALIZATION(Overview);
 ROCKS_CHECK_POLYTE_VISUALIZATION(Fallback);
+ROCKS_CHECK_POLYTE_VISUALIZATION(AssemblyParts);
 #undef ROCKS_CHECK_POLYTE_VISUALIZATION
 
 namespace polyte_visualize {
@@ -55,6 +56,7 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     names.bufferViews[1] = PolytePagesName;
     names.bufferViews[2] = PolyteSectionsName;
     names.bufferViews[3] = PolyteVisibleReadName;
+    names.bufferViews[4] = PolyteAttachmentsName;
     return names;
 }
 
@@ -67,6 +69,7 @@ Result<void> BindClusters(RenderGraph& graph, const PolyteVisualizeInputs& input
         parameters.polytePages.view = inputs.pages;
         parameters.polyteSections.view = inputs.sections;
         parameters.polyteVisibleRead.view = views.Read(inputs.drawn->culled.visible);
+        parameters.polyteAttachments.view = inputs.drawn->culled.attachments;
         return views.Status();
     }
 
@@ -88,6 +91,7 @@ Result<void> BindClusters(RenderGraph& graph, const PolyteVisualizeInputs& input
     parameters.polytePages.view = words.Value();
     parameters.polyteSections.view = sections.Value();
     parameters.polyteVisibleRead.view = words.Value();
+    parameters.polyteAttachments.view = scene.Value();
     return Result<void>::Success();
 }
 
