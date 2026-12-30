@@ -1198,10 +1198,6 @@ void PrimitiveComponent::SetEnableGravityValue(bool enable) noexcept {
     bodySettings_.enableGravity = enable;
 }
 
-TeleportMode PrimitiveComponent::CurrentMoveTeleport() noexcept {
-    return detail::t_moveTeleport;
-}
-
 void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
     // 켤 때 부모에서 뗀다(UE FBodyInstance::SetInstanceSimulatePhysics —
     // BodyInstance.cpp:2671-2686). 서버가 위치를 정하는 루트의 붙임도 서버가 정한다. 떼기가

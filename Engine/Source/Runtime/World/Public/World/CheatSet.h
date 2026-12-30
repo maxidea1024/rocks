@@ -6,6 +6,7 @@
 #include <Core/Text/StringView.h>
 #include <Meta/Annotations.h>
 #include <Object/Object.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks {
 
@@ -58,6 +59,15 @@ public:
     // 사용 예(치트 함수 안):
     //   static_cast<void>(Print("god mode on"));
     Result<void> Print(StringView text) const noexcept;
+
+    // 실행 중인 치트를 부른 플레이어의 PlayerController다. 서버가 접속자의 치트를 돌릴 때만 있고,
+    // null이면 이 프로세스의 콘솔에서 친 것이므로 로컬 플레이어가 대상이다. 줄을 보내고 나간
+    // 사람이면 이미 없는 객체다.
+    //
+    // 사용 예(서버와 로컬에서 모두 도는 치트):
+    //   const ObjectHandle caller = Caller();
+    //   const ObjectHandle player = caller.IsNull() ? FindLocalController(*GetWorld()) : caller;
+    ObjectHandle Caller() const noexcept;
 
 private:
     friend class CheatSystem;

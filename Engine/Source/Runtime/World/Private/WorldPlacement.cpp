@@ -31,6 +31,8 @@ Result<void> World::TrackActorTransform(ObjectHandle actor,
         // 목록에 남은 항목은 꺼낼 때 버린다.
         record->moved = false;
         record->teleported = false;
+        record->ownMoved = false;
+        record->ownTeleported = false;
     }
 
     (void)With<SceneComponent>(RootOf(actor), [tracking](SceneComponent& root) noexcept {
@@ -133,16 +135,24 @@ bool World::TakeComponentTeleport(ObjectHandle component) noexcept {
 }
 
 void World::MarkActorMoved(ObjectHandle actor, bool teleported) noexcept {
-    ActorRecord* record = FindActorRecord(actor);
+    MarkActorMoved(MovedActor{
+        .actor = actor, .teleported = teleported, .ownMoved = true, .ownTeleported = teleported});
+}
+
+void World::MarkActorMoved(const MovedActor& moved) noexcept {
+    ActorRecord* record = FindActorRecord(moved.actor);
     if (record == nullptr || record->transformTracking == ActorTransformTracking::None) {
         return;
     }
 
-    record->teleported = record->teleported || teleported;
+    record->isLoose = moved.isLoose && (record->isLoose || !record->moved);
+    record->teleported = record->teleported || moved.teleported;
+    record->ownMoved = record->ownMoved || moved.ownMoved;
+    record->ownTeleported = record->ownTeleported || moved.ownTeleported;
     if (!record->moved) {
         record->moved = true;
         // 표시는 레코드에 있다. 목록에 넣지 못하면 꺼낼 때 레코드를 모두 훑는다.
-        movedActorsLost_ = !movedActors_.TryPushBack(actor) || movedActorsLost_;
+        movedActorsLost_ = !movedActors_.TryPushBack(moved.actor) || movedActorsLost_;
     }
 }
 
@@ -162,9 +172,15 @@ Result<void> World::TakeMovedActors(Array<MovedActor>& out) noexcept {
 
     const auto take = [&out](ActorRecord& record) noexcept {
         // 자리는 위에서 잡았다.
-        (void)out.TryPushBack(MovedActor{.actor = record.handle, .teleported = record.teleported});
+        (void)out.TryPushBack(MovedActor{.actor = record.handle,
+                                         .teleported = record.teleported,
+                                         .ownMoved = record.ownMoved,
+                                         .ownTeleported = record.ownTeleported,
+                                         .isLoose = record.isLoose});
         record.moved = false;
         record.teleported = false;
+        record.ownMoved = false;
+        record.ownTeleported = false;
     };
     if (movedActorsLost_) {
         for (ActorRecord& record : actors_) {
@@ -185,14 +201,16 @@ Result<void> World::TakeMovedActors(Array<MovedActor>& out) noexcept {
     return Result<void>::Success();
 }
 
-bool World::TakeActorTeleport(ObjectHandle actor) noexcept {
-    ActorRecord* record = FindActorRecord(actor);
-    const bool teleported = record != nullptr && record->teleported;
-    if (teleported) {
+MovedActor World::TakeActorTeleport(ObjectHandle actor) noexcept {
+    MovedActor taken{.actor = actor};
+    if (ActorRecord* record = FindActorRecord(actor); record != nullptr) {
+        taken.teleported = record->teleported;
+        taken.ownTeleported = record->ownTeleported;
         record->teleported = false;
+        record->ownTeleported = false;
     }
 
-    return teleported;
+    return taken;
 }
 
 Result<void> World::TakeRerootedActors(Array<ObjectHandle>& out) noexcept {

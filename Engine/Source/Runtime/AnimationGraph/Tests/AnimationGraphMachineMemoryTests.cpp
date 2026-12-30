@@ -131,7 +131,7 @@ TEST(AnimationGraphMachineMemory_FailedUpdateKeepsTheChanges) {
         CHECK(state && *state == current);
         REQUIRE(instance.Update(step));
         CHECK(instance.StateChanges().Size() == Transitions);
-        CHECK(instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+        CHECK(instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
     }
 
     CHECK(updated && failures > 0 && kept > 0);
@@ -187,16 +187,16 @@ void FailedEvaluationChangesNothing(FailureScene& scene) noexcept {
         // 전이가 셋 쌓인 뒤에 평가한다.
         REQUIRE(instance.Update(step) && instance.Update(step) && instance.Update(step));
         scene.failing.FailOnAttempt(attempt);
-        const auto result = instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+        const auto result = instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
         scene.failing.DisableFailure();
         evaluated = result.IsOk();
         failures += evaluated ? 0 : 1;
         CHECK(evaluated || result.Error() == ErrorCode::OutOfMemory);
         CHECK(instance.Buffers().FreeCount() == instance.Buffers().Count());
         // 다시 평가하면 된다.
-        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
         const float x = scene.X();
-        CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), x, PlayTolerance));
+        CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), x, PlayTolerance));
         CHECK(x > 1.0f && x < 5.0f);
     }
 
@@ -222,7 +222,7 @@ void StopsAllocatingAfterAWhile(FailureScene& scene) noexcept {
     step.events = &events;
     const auto runs = [&]() noexcept {
         const bool ran = instance.Update(step) &&
-                         instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+                         instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
         instance.ClearInertialRequests();
         return ran;
     };

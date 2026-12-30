@@ -78,9 +78,10 @@ internal static partial class SparksBinding
                         continue;
                     }
 
-                    // 생성 접근자(ROCKS_SETTER·ROCKS_GETTER)도 override가 아닌 같은 이름 멤버다(두 앞단이 같은 Accessors로 본다).
+                    // 생성 접근자(ROCKS_SETTER·ROCKS_GETTER)와 보내는 함수(ROCKS_RPC_SENDER)도 override가 아닌 같은 이름 멤버다(두 앞단이 같은 Accessors로 본다).
                     IEnumerable<UnreflectedFunctionModel> members = link.UnreflectedFunctions
-                        .Concat(link.Accessors.Select(accessor => new UnreflectedFunctionModel(accessor.Name, accessor.Site, false, false)));
+                        .Concat(link.Accessors.Select(accessor => new UnreflectedFunctionModel(accessor.Name, accessor.Site, false, false)))
+                        .Concat(link.RpcSenders.Select(sender => new UnreflectedFunctionModel(sender.Name, sender.Site, false, false)));
                     foreach (UnreflectedFunctionModel declared in members.Where(declared => declared.Name == function.Name))
                     {
                         string symbol = $"{link.Name}::{declared.Name}";

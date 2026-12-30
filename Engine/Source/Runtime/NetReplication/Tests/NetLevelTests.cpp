@@ -248,7 +248,9 @@ TEST(NetLevel_RecordsOfAnUnloadedLevelAreDropped) {
         const uint32 again = rig.Load(1);
         rig.Exchange();
         CHECK(rig.StateOf(again) == NetClientLevelState::Bound);
-        CHECK(rig.PassPackets(NetMaxBodyBytes) == (large ? 1u : 0u));
+        // 작은 패킷만 오간 동안 큰 것은 밀렸다. 빈 패킷에도 들어가지 않으므로 메시지로 간다.
+        CHECK(rig.server.replication.IsSettled(rig.connection) == !large);
+        CHECK(rig.PassPackets(NetMaxBodyBytes) == 0);
         rig.Exchange();
         CHECK(rig.HasConverged());
     }

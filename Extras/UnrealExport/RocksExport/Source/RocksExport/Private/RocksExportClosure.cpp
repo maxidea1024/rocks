@@ -1,6 +1,7 @@
 #include "RocksExportClosure.h"
 
 #include "AssetRegistry/IAssetRegistry.h"
+#include "RocksControlRigExtractor.h"
 #include "RocksExportCommon.h"
 #include "RocksJsonWriter.h"
 #include "UObject/ObjectRedirector.h"
@@ -38,6 +39,12 @@ namespace RocksExportClosurePrivate
 		TEXT("SkeletalMeshLODSettings"),
 	};
 
+	// 이름을 바꿔 내보내는 클래스다. UE 5.8은 Control Rig 에셋의 클래스가 둘이다(28.2절).
+	static const TCHAR* const ControlRigClasses[] = {
+		TEXT("ControlRigBlueprint"),
+		TEXT("ControlRigRuntimeAsset"),
+	};
+
 	// 범위 안 클래스를 상속하지만 2절이 범위 밖으로 둔 클래스다(IES 프로파일은 UTexture2D 파생).
 	static const TCHAR* const ExcludedClasses[] = {
 		TEXT("TextureLightProfile"),
@@ -68,6 +75,12 @@ namespace RocksExportClosurePrivate
 
 	static bool IsNonAssetPackage(const FString& PackageName)
 	{
+		// 조립 rig의 계층이 저장된 뒤에도 약하게 가리킨다.
+		if (PackageName.Equals(TEXT("/Engine/Transient"), ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+
 		for (const TCHAR* Prefix : NonAssetPackagePrefixes)
 		{
 			if (PackageName.StartsWith(Prefix, ESearchCase::IgnoreCase))
@@ -180,6 +193,12 @@ FString RocksExchangeClassName(const UClass* Class, bool& bOutInScope)
 		{
 			bOutInScope = true;
 			return Name;
+		}
+
+		if (Contains(ControlRigClasses, Name))
+		{
+			bOutInScope = true;
+			return FRocksControlRigExtractor::ClassName;
 		}
 	}
 
@@ -361,6 +380,7 @@ void FRocksExportClosure::CollectDependencies(int32 Index)
 
 	const FName PackageName = Entries[Index].PackageName;
 	const bool bTraverse = bClosure && Entries[Index].bInScope;
+	const bool bControlRig = Entries[Index].ClassName == FRocksControlRigExtractor::ClassName;
 
 	TArray<FName> HardPackages;
 	TArray<FName> SoftPackages;
@@ -432,8 +452,11 @@ void FRocksExportClosure::CollectDependencies(int32 Index)
 			FRocksExportDependency& Dependency = Dependencies.FindOrAdd(TargetPath);
 			Dependency.ObjectPath = TargetPath;
 			Dependency.ClassName = ClassNameOf(Target, bTargetInScope);
-			Dependency.bHard = Dependency.bHard || Package.Value;
-			if (bTraverse && Package.Value && bTargetInScope && AddEntry(Target) == INDEX_NONE)
+
+			// rig가 다른 rig를 가리키는 것은 함수나 모듈이다. UE에는 soft 경로지만 그것 없이는 옮길 수 없다(28.2절).
+			const bool bHard = Package.Value || (bControlRig && Dependency.ClassName == FRocksControlRigExtractor::ClassName);
+			Dependency.bHard = Dependency.bHard || bHard;
+			if (bTraverse && bHard && bTargetInScope && AddEntry(Target) == INDEX_NONE)
 			{
 				Diagnostics.Add({TEXT("MultiAssetPackage"), RocksExport::SeverityWarning,
 					FString::Printf(TEXT("hard dependency %s lives in a package with several assets and is not exported"), *TargetPath)});

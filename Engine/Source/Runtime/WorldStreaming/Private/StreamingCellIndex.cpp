@@ -325,4 +325,35 @@ Result<void> StreamingCellIndex::FindCells(uint32 grid, const StreamingVolume& v
     return Result<void>::Success();
 }
 
+Result<void> StreamingCellIndex::FindCellsUnder(const Vec3d& place,
+                                                Array<uint32>& out) const noexcept {
+    constexpr uint32 MainGrid = 0;
+    if (grids_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const usize first = out.Size();
+    StreamingVolume point;
+    point.center = place;
+    if (auto found = FindCells(MainGrid, point, out); !found) {
+        (void)out.TryRemoveAt(first, out.Size() - first);
+        return found;
+    }
+
+    if (grids_[MainGrid].is2D) {
+        return Result<void>::Success();
+    }
+
+    usize kept = first;
+    for (usize at = first; at < out.Size(); ++at) {
+        const Box<double>& content = cells_[out[at]].contentBounds;
+        if (content.min.z <= place.z && place.z - content.max.z <= MaxHeightAboveCell) {
+            out[kept++] = out[at];
+        }
+    }
+
+    (void)out.TryRemoveAt(kept, out.Size() - kept);
+    return Result<void>::Success();
+}
+
 } // namespace rocks

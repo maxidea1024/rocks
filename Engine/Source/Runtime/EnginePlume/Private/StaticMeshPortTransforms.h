@@ -28,9 +28,10 @@ void StaticMeshPortReadPhysicsVelocity(StaticMeshPortInstanceData& state, World*
 // UpdateTransforms 783–800·UpdateTransformsInstanceIndexChanged 804–818). 메시 변환은
 // ismTransforms[instanceIndex](범위 밖이면 componentWorldTransform)에 tileOffset을 더한 것이다.
 // World를 읽지 않으므로 VM worker(SetInstanceIndex)에서도 부른다.
-void StaticMeshPortApplyTransforms(StaticMeshPortInstanceData& state) noexcept;
+ROCKS_ENGINEPLUME_API void
+StaticMeshPortApplyTransforms(StaticMeshPortInstanceData& state) noexcept;
 
 // 지금 변환을 이전 변환 칸 넷에 옮긴다.
-void StaticMeshPortKeepPrevious(StaticMeshPortInstanceData& state) noexcept;
+ROCKS_ENGINEPLUME_API void StaticMeshPortKeepPrevious(StaticMeshPortInstanceData& state) noexcept;
 
 } // namespace rocks

@@ -261,11 +261,11 @@ TEST(AnimationGraphMemory_FailedUpdateKeepsThePlaybackRunning) {
         ++failures;
         CHECK(result.Error() == ErrorCode::OutOfMemory);
         const auto evaluated =
-            instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+            instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
         CHECK(!evaluated && evaluated.Error() == ErrorCode::NotReady);
         CHECK(instance.Events().IsEmpty() && !instance.RootMotion());
         REQUIRE(instance.Update(step) && instance.Events().Size() == 1);
-        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+        REQUIRE(instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
         CHECK(IsFinitePose(scene));
     }
 
@@ -284,7 +284,7 @@ TEST(AnimationGraphMemory_StopsAllocatingAfterAWhile) {
     step.events = &events;
     const auto runs = [&]() noexcept {
         return instance.Update(step) &&
-               instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+               instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
     };
     // 버퍼가 돌아가며 쓰이므로 몇 번 되풀이해야 모든 버퍼가 커브의 자리를 갖는다.
     for (uint32 warm = 0; warm < 8; ++warm) {
@@ -314,25 +314,25 @@ TEST(AnimationGraphMemory_FailedEvaluationChangesNothing) {
             local = untouched;
         }
 
-        scene.poseCurves.Clear();
-        REQUIRE(scene.poseCurves.TrySet(scene.N("Old"), 7.0f));
+        scene.poseChannels.curves.Clear();
+        REQUIRE(scene.poseChannels.curves.TrySet(scene.N("Old"), 7.0f));
         scene.failing.FailOnAttempt(attempt);
-        const auto result = instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+        const auto result = instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
         scene.failing.DisableFailure();
         evaluated = result.IsOk();
         const AnimationPoseBufferPool& buffers = instance.Buffers();
         CHECK(buffers.FreeCount() == buffers.Count());
         if (evaluated) {
-            CHECK(scene.poseCurves.Contains(scene.N("Smile")) && IsFinitePose(scene));
+            CHECK(scene.poseChannels.curves.Contains(scene.N("Smile")) && IsFinitePose(scene));
             break;
         }
 
         ++failures;
         CHECK(result.Error() == ErrorCode::OutOfMemory);
-        CHECK(scene.X() == 123.0f && scene.poseCurves.Get(scene.N("Old")) == 7.0f &&
-              scene.poseCurves.Size() == 1);
+        CHECK(scene.X() == 123.0f && scene.poseChannels.curves.Get(scene.N("Old")) == 7.0f &&
+              scene.poseChannels.curves.Size() == 1);
         // 갱신 없이 다시 평가하면 된다.
-        CHECK(instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+        CHECK(instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
         CHECK(IsFinitePose(scene) && buffers.FreeCount() == buffers.Count());
     }
 

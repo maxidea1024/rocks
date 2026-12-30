@@ -194,7 +194,7 @@ struct InputScene : CallScene {
             CHECK(options.inputs.Add(*input));
         }
 
-        CHECK(graph->Evaluate(clips.required, pose, poseCurves, options));
+        CHECK(graph->Evaluate(clips.required, pose, poseChannels, options));
         return X();
     }
 

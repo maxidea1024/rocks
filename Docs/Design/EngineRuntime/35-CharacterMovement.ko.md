@@ -189,7 +189,7 @@ CM13c 둘째 묶음(같은 장 — 35.12절에서 넘어온 시험 빈틈, `Char
 **순서.** `PerformMovement`에서 launch와 힘을 처리한 뒤, `ClearJumpInput` 앞에서 한다(UE `CMC:2917–2990`).
 
 1. `FindRootMotionProvider`로 찾은 컴포넌트에 `AdvanceRootMotion(dt)`를 부른다. dt가 `MinTickTime`보다 작으면 부르지 않는다. 안에서 즉시 이벤트의 처리기가 불리므로, 끝나면 이동 대상과 Character가 남아 있는지 다시 본다.
-2. 결과가 있으면 이동에 `Character::RootMotionTranslationScale()`(기본 1)을 곱하고 World 공간으로 바꾼다. 배율은 부르기 전에 읽는다. 처리기가 재생이 끝날 때 배율을 되돌려도 이번 이동에는 앞의 값을 쓴다.
+2. 결과가 있으면 `ModifyRootMotion`으로 고치고 World 공간으로 바꾼다. Actor에 `IRootMotionModifier`가 있으면 그것이 움직임을 정하고([Motion Warping](../MotionWarping/04-Integration.ko.md) 4.1절), 없으면 이동에 `Character::RootMotionTranslationScale()`(기본 1)만 곱한다. 수정자도 게임의 처리기를 부르므로 이동 대상과 Character가 남아 있는지 한 번 더 본다. 처리기가 이동을 멈추게 했으면(모드가 `None`이 되거나 물리가 이동 대상을 움직이게 되면) 이번 움직임을 버린다. 배율은 부르기 전에 읽는다. 처리기가 재생이 끝날 때 배율을 되돌려도 이번 이동에는 앞의 값을 쓴다.
 3. 속도를 `이동 / dt`로 바꾼다. 떨어지는 중이면 중력 방향의 속도는 지금 값을 유지한다.
 4. `StartNewPhysics`를 거친 뒤 회전을 적용한다. 돌리는 동안 sweep한다.
 

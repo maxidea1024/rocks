@@ -8,6 +8,7 @@
 #include <Core/TypeKey.h>
 #include <LevelAssets/LevelStreamingDriver.h>
 #include <Object/AssetId.h>
+#include <World/Streaming/IStreamingCellLocator.h>
 #include <World/Streaming/StreamingBlockScope.h>
 #include <World/Streaming/StreamingSource.h>
 #include <World/Streaming/WorldLayerOperator.h>
@@ -59,7 +60,8 @@ class StreamingCellTable;
 //
 // 스레드: World의 게임 스레드 전용이다.
 class ROCKS_WORLDSTREAMING_API WorldStreamingSubsystem final : public WorldSubsystem,
-                                                               private LevelStreamingDriver {
+                                                               private LevelStreamingDriver,
+                                                               private IStreamingCellLocator {
 public:
     explicit WorldStreamingSubsystem(Allocator& allocator) noexcept;
     ~WorldStreamingSubsystem() override;
@@ -198,6 +200,9 @@ public:
 private:
     void BeforeAdvance(World& world, const TickContext& context) noexcept override;
     void AfterAdvance(World& world, const TickContext& context) noexcept override;
+    // World::AppendStreamingCellLevels의 답이다.
+    Result<void> AppendCellLevelsAt(const Vec3d& place,
+                                    Array<ObjectHandle>& out) const noexcept override;
     static void OnLevelChanged(void* owner, World& world, ObjectHandle level,
                                LevelChange change) noexcept;
     // 스크립트 재생성은 World 밖 객체를 다루지 못한다. 준비한 셀을 놓고 다음 판정에서 다시 읽는다.
@@ -263,6 +268,7 @@ private:
     World* world_ = nullptr;
     WorldStreamingState state_ = WorldStreamingState::Idle;
     bool blocking_ = false;
+    bool locating_ = false;
     StreamingPerformance performance_ = StreamingPerformance::Good;
     // 주 Level이 사라져 셀을 내려야 한다. 레벨 알림 안에서는 World를 바꿀 수 없어 미룬다.
     bool stopping_ = false;

@@ -17,7 +17,6 @@ bool IsAggregatedScope(NetStatScope scope) noexcept {
     case NetStatScope::Host:
     case NetStatScope::Lane:
     case NetStatScope::Connection:
-    case NetStatScope::Path:
     case NetStatScope::Queue:
     case NetStatScope::Fleet:
         return true;

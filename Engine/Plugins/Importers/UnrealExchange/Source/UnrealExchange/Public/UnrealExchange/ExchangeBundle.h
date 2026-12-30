@@ -60,6 +60,7 @@ enum class ExchangeClass : uint8 {
     IKRetargeter,            // 26.2절
     SkeletalMeshLodSettings, // 27장(UE 이름은 SkeletalMeshLODSettings)
     PhysicalMaterialMask,    // 19.4절(개정 97)
+    ControlRig,              // 28.2절. UE의 두 에셋 클래스가 이 이름으로 나온다
     Unsupported
 };
 
@@ -82,14 +83,16 @@ ROCKS_UNREALEXCHANGE_API bool IsExchangeMaterialFamily(ExchangeClass type) noexc
 // MaterialParameterCollection, 물리 재질 — 19.1절 5번, CurveFloat — 21.3절, 지형 grass 종류 —
 // 24.3절, LOD 설정 에셋 — 27.2절, 물리 재질 마스크 — 19.6절)이거나, 지형 grass 종류의 메시(메시
 // 없는 variety는 그리지 않을 뿐이다 — 24.3절)이거나, IK rig의 메시(미리 보기에만 쓴다
-// — 25.2절)다(9.3절·10.5절 8번 — 그 밖의 대상은 MissingDependency).
+// — 25.2절)거나, Control Rig의 메시·스켈레톤·다른 rig(28.2절)다(9.3절·10.5절 8번 — 그 밖의 대상은
+// MissingDependency).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReplaceableTarget(ExchangeClass source,
                                                           ExchangeClass target) noexcept;
 
 // source의 임포터가 target을 참조로 옮기면 참이다. 거짓인 의존은 임포트 순서와 누락 판정에 쓰지
 // 않는다(9.3절). 거짓인 대상은 Unsupported와, notify 속성만 가리키고 그 속성은 버리는
 // AnimMontage와 Blend Space 넷, 애니메이션 노드의 설정이 가리키는 리타기터와 IK rig다. 리타기터가
-// 가리키는 IK rig는 참이다(26.2절).
+// 가리키는 IK rig는 참이다(26.2절). Control Rig가 옮기는 참조는 메시·스켈레톤·다른 Control
+// Rig뿐이고, Control Rig를 참조로 옮기는 것도 Control Rig뿐이다(28.2절).
 ROCKS_UNREALEXCHANGE_API bool IsExchangeReferenceTarget(ExchangeClass source,
                                                         ExchangeClass target) noexcept;
 

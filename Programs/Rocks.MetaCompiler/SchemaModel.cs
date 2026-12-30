@@ -845,6 +845,9 @@ internal sealed class FunctionModel
     // 넘기므로, 생성 코드가 복사 생성 가능을 static_assert로 확인한다(String·컨테이너·SoftObjectRef는 const&로 받는다 — RMC2704).
     public HashSet<int> ByValueParameters { get; } = [];
 
+    // const 참조로 받는 매개변수의 위치다(SchemaValidator가 채운다). 생성 코드가 같은 모양의 함수를 정의할 때 쓴다(보내는 함수).
+    public HashSet<int> ReferenceParameters { get; } = [];
+
     public bool Imported { get; init; }
 
     // C++ 가상성이다(Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md 33.6절 a-D1). IsVirtual은 `virtual` 키워드나 `override`를 썼는가, IsPureVirtual은
@@ -1126,6 +1129,9 @@ internal sealed class ClassModel
 
     // 이 모듈 클래스가 선언한 ROCKS_SETTER·ROCKS_GETTER다(Docs/Design/ChangeNotification.ko.md CN-D13, 선언 순서). import 타입은 비어 있다.
     public List<AccessorModel> Accessors { get; } = [];
+
+    // 이 모듈 클래스가 선언한 ROCKS_RPC_SENDER다(Docs/Design/GameNetworking 8.10절, 선언 순서). import 타입은 비어 있다.
+    public List<RpcSenderModel> RpcSenders { get; } = [];
 
     // Sparks 노출 지정자다(Docs/Design/SparksBinding.ko.md B1): 이 모듈 타입이 선언에 직접 쓴 값이다(enum은 Type만, import 타입은 None).
     public ScriptTypeSpec Script { get; init; } = ScriptTypeSpec.None;

@@ -103,7 +103,7 @@ struct ChainScene : MachineScene {
 
             const float x = expected.Step(delta);
             CHECK(Near(Step(delta), x, PlayTolerance));
-            CHECK(Near(poseCurves.Get(N("Smile")), x, PlayTolerance));
+            CHECK(Near(poseChannels.curves.Get(N("Smile")), x, PlayTolerance));
             for (uint32 state = 0; state <= linkCount; ++state) {
                 const StringView name = ChainNames[state];
                 CHECK(Near(Weight(name), expected.Weight(name), PlayTolerance));
@@ -845,7 +845,7 @@ TEST(AnimationGraphMachineTransition_RandomTransitionsStayInside) {
             AnimationGraphEvaluation query;
             query.isQuery = true;
             REQUIRE(
-                scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseCurves, query));
+                scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseChannels, query));
             CHECK(Near(scene.X(), x, PlayTolerance) && scene.BuffersAreFree());
         }
     }

@@ -64,6 +64,7 @@ void AnimationBudgetPlanner::Reset() noexcept {
     pressure_ = 0.0f;
     framePressure_ = 0.0f;
     isEmergency_ = false;
+    wasForced_ = false;
     reducedWorkWait_ = 0;
 }
 
@@ -75,8 +76,23 @@ AnimationBudgetStats AnimationBudgetPlanner::Plan(Span<AnimationBudgetEntry> ent
     AnimationBudgetStats stats;
     Collect(entries, frame);
     Distribute(entries, frame, stats);
+    const bool isForced = frame.force.IsActive();
+    if (isForced) {
+        ForceRates(entries, frame.force);
+    } else if (wasForced_) {
+        EndForcing(entries);
+    }
+
+    wasForced_ = isForced;
     Schedule(entries, frame);
     UpdateReducedWork(entries, frame);
+    if (isForced) {
+        for (AnimationBudgetEntry& entry : entries) {
+            entry.reducedWork =
+                frame.force.reducesWork && entry.canReduceWork && !entry.priority.neverSkip;
+            entry.reducedInEmergency = false;
+        }
+    }
 
     for (const AnimationBudgetEntry& entry : entries) {
         stats.evaluated += entry.evaluatesPose ? 1 : 0;
@@ -97,7 +113,8 @@ AnimationBudgetStats AnimationBudgetPlanner::Plan(Span<AnimationBudgetEntry> ent
     stats.planned = planned_;
     stats.workUnitMs = math::Max(workUnitMs_, 0.0f);
     stats.pressure = pressure_;
-    stats.isEmergency = isEmergency_;
+    // 억지로 정한 동안에는 급하게 줄이지 않는다.
+    stats.isEmergency = isEmergency_ && !isForced;
     return stats;
 }
 
@@ -134,6 +151,7 @@ void AnimationBudgetPlanner::Collect(Span<AnimationBudgetEntry> entries,
     // 바꿀 수 있어야 한다.
     for (AnimationBudgetEntry& entry : entries) {
         entry.evaluatesPose = false;
+        entry.startsFresh = false;
         entry.blend = 1.0f;
         if (entry.presence != AnimationBudgetPresence::OnScreen) {
             entry.stateChangeWait = -1;
@@ -265,6 +283,7 @@ void AnimationBudgetPlanner::Schedule(Span<AnimationBudgetEntry> entries,
 
         // 화면에 막 들어온 것은 오래된 pose에서 옮겨 가지 않고 새 pose를 바로 보인다.
         const bool snaps = entry.poseRequested || (isOnScreen && !entry.wasOnScreen);
+        entry.startsFresh = snaps;
         entry.evaluatesPose = snaps || phaseOf() == 0;
         if (entry.evaluatesPose && entry.stateChangeWait < 0) {
             entry.rate = entry.desiredRate;
@@ -279,6 +298,33 @@ void AnimationBudgetPlanner::Schedule(Span<AnimationBudgetEntry> entries,
         if (entry.evaluatesPose) {
             entry.poseRequested = false;
         }
+    }
+}
+
+void AnimationBudgetPlanner::ForceRates(Span<AnimationBudgetEntry> entries,
+                                        const AnimationBudgetForce& force) noexcept {
+    for (uint32 rank = 0; rank < planned_; ++rank) {
+        AnimationBudgetEntry& entry = entries[order_[rank]];
+        entry.desiredRate = entry.priority.neverSkip ? 1 : force.rate;
+        entry.desiredInterpolates = force.interpolates && entry.desiredRate > 1;
+        entry.rate = entry.desiredRate;
+        entry.interpolates = entry.desiredInterpolates;
+        entry.stateChangeWait = -1;
+    }
+}
+
+void AnimationBudgetPlanner::EndForcing(Span<AnimationBudgetEntry> entries) noexcept {
+    for (uint32 rank = 0; rank < planned_; ++rank) {
+        AnimationBudgetEntry& entry = entries[order_[rank]];
+        entry.rate = entry.desiredRate;
+        entry.interpolates = entry.desiredInterpolates;
+        entry.stateChangeWait = -1;
+    }
+
+    // 화면 밖이거나 압박이 높아서 줄여야 할 것은 이어지는 UpdateReducedWork가 다시 줄인다.
+    for (AnimationBudgetEntry& entry : entries) {
+        entry.reducedWork = false;
+        entry.reducedInEmergency = false;
     }
 }
 

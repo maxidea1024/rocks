@@ -1,5 +1,6 @@
 #include <AnimationRuntime/PoseSkeleton.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
 #include <World/ComponentAssetBoundsSource.h>
 #include <World/ComponentValueChecks.h>
@@ -224,6 +225,7 @@ Result<void> SkinnedMeshComponent::AppendFollowerDrawnBones(Array<uint16>& bones
 void SkinnedMeshComponent::ApplyLeaderChange() noexcept {
     leaderBoneMap_.Clear();
     followerVisibility_.Clear();
+    isMeasuredForLeader_ = false;
     if (leader_.IsNull()) {
         // 끊어도 물리 상태를 다시 만든다(UE :3269 RecreatePhysicsState).
         DetachFromLeader(false);
@@ -382,6 +384,22 @@ void SkinnedMeshComponent::CopyLeaderPose(const SkinnedMeshComponent& leader) no
                     : BoneVisibility::HiddenByParent;
         }
     }
+
+    copiedPoseRevision_ = leader.poseRevision_;
+}
+
+void SkinnedMeshComponent::FollowChangedPose(const SkinnedMeshComponent& leader) noexcept {
+    if (copiedPoseRevision_ == leader.poseRevision_) {
+        return;
+    }
+
+    // 마지막으로 복사한 뒤에 버린 움직임이 있으면 여기서도 버린다.
+    const bool discardsMotion = leader.discardedRevision_ > copiedPoseRevision_;
+    CopyLeaderPose(leader);
+    MarkSkinningDirty();
+    if (discardsMotion) {
+        DiscardPoseMotion();
+    }
 }
 
 bool SkinnedMeshComponent::RefreshesFollowerSkinning() const noexcept {
@@ -395,10 +413,10 @@ void SkinnedMeshComponent::RefreshFollowerPose() noexcept {
     }
 
     auto copied =
-        HasWorld()
-            ? GetWorld().With<SkinnedMeshComponent>(
-                  leader_, [&](SkinnedMeshComponent& leader) noexcept { CopyLeaderPose(leader); })
-            : Result<void>::Failure(ErrorCode::StaleHandle);
+        HasWorld() ? GetWorld().With<SkinnedMeshComponent>(
+                         leader_,
+                         [&](SkinnedMeshComponent& leader) noexcept { FollowChangedPose(leader); })
+                   : Result<void>::Failure(ErrorCode::StaleHandle);
     if (!copied) {
         DetachFromLeader(true);
     }
@@ -436,6 +454,48 @@ void SkinnedMeshComponent::DetachFromLeader(bool vanished) noexcept {
     InvalidateBounds();
     MarkRenderStateDirtyIfPresent();
     OnLeaderPoseChanged();
+}
+
+SkinnedMeshComponent::RenderedView SkinnedMeshComponent::TakeRenderedView() noexcept {
+    RenderedView view;
+    view.isDrawn = IsPoseVisible() && (IsVisible() || CastsHiddenShadow());
+    view.isMeasured = isScreenSizeMeasured_;
+    view.isSeen = isSeen_;
+    view.screenSize = isSeen_ ? renderedScreenSize_ : 0.0f;
+    view.lod = PredictedLod();
+    isSeen_ = false;
+    takesRenderedViews_ = true;
+    for (const ObjectHandle follower : followers_) {
+        (void)GetWorld().With<SkinnedMeshComponent>(
+            follower, [&view](SkinnedMeshComponent& component) noexcept {
+                component.isMeasuredForLeader_ = true;
+                const RenderedView other = component.TakeRenderedView();
+                if (other.isDrawn) {
+                    view.lod = view.isDrawn ? math::Min(view.lod, other.lod) : other.lod;
+                }
+
+                view.isDrawn |= other.isDrawn;
+                view.isMeasured |= other.isMeasured;
+                view.isSeen |= other.isSeen;
+                view.screenSize = math::Max(view.screenSize, other.screenSize);
+            });
+    }
+
+    return view;
+}
+
+void SkinnedMeshComponent::StopTakingRenderedViews() noexcept {
+    if (!takesRenderedViews_) {
+        return;
+    }
+
+    takesRenderedViews_ = false;
+    for (const ObjectHandle follower : followers_) {
+        (void)GetWorld().With<SkinnedMeshComponent>(follower,
+                                                    [](SkinnedMeshComponent& component) noexcept {
+                                                        component.isMeasuredForLeader_ = false;
+                                                    });
+    }
 }
 
 void SkinnedMeshComponent::ReleaseLeaderLinks() noexcept {

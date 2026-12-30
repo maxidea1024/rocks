@@ -13,9 +13,9 @@ struct GameFeatureScriptEntry {
 
     // World마다 만들 Sparks 클래스다. GameFeatureScript 자신은 안 된다.
     ROCKS_PROPERTY(Edit, Category = "Script") ClassRef<GameFeatureScript> scriptClass;
-    // 화면을 그리는 쪽에 만든다(Standalone·ListenServer·Client).
+    // 화면을 그리는 쪽에 만든다(Standalone·Client).
     ROCKS_PROPERTY(Edit, Category = "Script", DisplayName = "Add on Client") bool onClient = true;
-    // 권한이 있는 쪽에 만든다(Standalone·ListenServer·DedicatedServer).
+    // 권한이 있는 쪽에 만든다(Standalone·DedicatedServer).
     ROCKS_PROPERTY(Edit, Category = "Script", DisplayName = "Add on Server") bool onServer = true;
 };
 

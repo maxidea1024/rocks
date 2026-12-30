@@ -42,7 +42,7 @@ StringView TextOf(Span<const char> text) noexcept {
 } // namespace
 
 NetShapeTree::NetShapeTree(Allocator& allocator) noexcept
-    : allocator_(&allocator), storage_(allocator) {
+    : allocator_(&allocator), storage_(allocator), types_(allocator) {
 }
 
 Span<const NetValueShape> NetShapeTree::Fields() const noexcept {
@@ -110,6 +110,105 @@ Result<void> NetShapeTree::Build(const TypeLease& type, NetSchemaFailure& failur
     failure = {};
     fields_ = kept.Value();
     return Result<void>::Success();
+}
+
+Result<void> NetShapeTree::BuildArguments(const TypeLease& type, uint32 rpc,
+                                          NetSchemaFailure& failure) noexcept {
+    failure_ = &failure;
+    const FunctionSchema& function = type.NetRpcAt(rpc);
+    const RuntimeFunctionOps& ops = type.NetRpcOps(rpc);
+    const usize count = function.parameters.Size();
+    auto shapes = MakeShapes(count);
+    if (!shapes) {
+        return Result<void>::Failure(shapes.Error());
+    }
+
+    if (auto reserved = types_.TryReserve(count * 2); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        const ParameterSchema& parameter = function.parameters[index];
+        NetValueShape& shape = shapes.Value()[index];
+        failure.field = TextOf(parameter.name);
+        failure.member = StringView();
+        if (auto filled = FillArgument(shape, type, parameter, ops.parameters[index]); !filled) {
+            return filled;
+        }
+
+        shape.id = Guid{0, index + 1};
+    }
+
+    auto kept = Keep(Move(shapes.Value()));
+    if (!kept) {
+        return Result<void>::Failure(kept.Error());
+    }
+
+    failure = {};
+    fields_ = kept.Value();
+    return Result<void>::Success();
+}
+
+Array<TypeLease> NetShapeTree::TakeTypes() noexcept {
+    return Move(types_);
+}
+
+Result<const TypeLease*> NetShapeTree::OpenValueType(const TypeLease& type,
+                                                     const ValueType& value) noexcept {
+    using Opened = Result<const TypeLease*>;
+    if (value.kind != ValueKind::Enum && value.kind != ValueKind::Struct) {
+        return Opened::Success(nullptr);
+    }
+
+    auto lease = type.AcquireValueType(
+        value.type, value.kind == ValueKind::Enum ? TypeKind::Enum : TypeKind::Struct);
+    if (!lease) {
+        failure_->reason = "the type of the argument is not registered";
+        return Opened::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto added = types_.TryPushBack(Move(lease.Value())); !added) {
+        return Opened::Failure(added.Error());
+    }
+
+    return Opened::Success(&types_[types_.Size() - 1]);
+}
+
+Result<void> NetShapeTree::FillArgument(NetValueShape& shape, const TypeLease& type,
+                                        const ParameterSchema& parameter,
+                                        const RuntimeParameterOps& ops) noexcept {
+    if (ops.container != nullptr && ops.container->identity != RuntimeElementIdentity::None) {
+        return Fail(ErrorCode::Unsupported,
+                    "NetArray, NetList, NetMap and NetSet must be replicated fields");
+    }
+
+    const bool holdsElements = parameter.element.kind != ValueKind::Opaque;
+    auto value = OpenValueType(type, holdsElements ? parameter.element : parameter.value);
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    auto key = OpenValueType(type, parameter.key);
+    if (!key) {
+        return Result<void>::Failure(key.Error());
+    }
+
+    FieldSchema schema;
+    schema.name = parameter.name;
+    schema.value = parameter.value;
+    schema.element = parameter.element;
+    schema.key = parameter.key;
+    schema.maxElements = parameter.maxElements;
+    schema.net = parameter.net;
+    const TypeLease* opened = value.Value();
+    const bool isStruct = opened != nullptr && opened->Kind() == TypeKind::Struct;
+    const Source source{schema,
+                        ops.container,
+                        nullptr,
+                        opened != nullptr && !isStruct ? &opened->Enum() : nullptr,
+                        key.Value() != nullptr ? &key.Value()->Enum() : nullptr,
+                        isStruct ? opened->Struct() : StructView{}};
+    return Fill(shape, source);
 }
 
 Result<void> NetShapeTree::Fill(NetValueShape& shape, const Source& source) noexcept {

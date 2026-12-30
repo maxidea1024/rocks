@@ -26,6 +26,14 @@ struct MeshLodView {
     bool isPerspective = true;
     // 정적 메시 문턱에 곱한다(ViewDesc::lodDistanceFactor).
     double lodDistanceFactor = 1.0;
+    // 카메라의 앞, 오른쪽, 위 방향이다.
+    Vec3d forward{1.0, 0.0, 0.0};
+    Vec3d right{0.0, 1.0, 0.0};
+    Vec3d up{0.0, 0.0, 1.0};
+    // 화면 절반의 너비와 높이다. 원근이면 거리 1에서의 값(시야각 절반의 tan)이고 직교면 cm다. 0이면
+    // 모르는 것이고, 화면에 드는지를 물으면 늘 든다고 한다.
+    double halfWidth = 0.0;
+    double halfHeight = 0.0;
     // Polyte를 그리는 view다(Docs/Design/Polyte 8.1.1절). LOD를 고르는 데는 쓰지 않는다.
     bool drawsPolyte = false;
 };
@@ -45,6 +53,16 @@ ROCKS_WORLDINTEGRATION_API MeshLodView MeshLodViewOf(const render::ViewDesc& vie
 // 경계 구의 화면 크기(지름)다. 1 cm보다 가까우면 1 cm로 본다(UE).
 ROCKS_WORLDINTEGRATION_API double MeshScreenSize(const MeshLodView& view, const Vec3d& center,
                                                  double radius) noexcept;
+
+// 경계 구를 margin(cm)만큼 키운 것이 view의 네 옆면 안에 조금이라도 들어오는지다. 거리는 보지
+// 않는다.
+ROCKS_WORLDINTEGRATION_API bool MightShowMesh(const MeshLodView& view, const Vec3d& center,
+                                              double radius, double margin) noexcept;
+
+// MightShowMesh인 view에서의 화면 크기 가운데 가장 큰 것이다. 하나도 없으면 음수다.
+ROCKS_WORLDINTEGRATION_API double ShownMeshScreenSize(Span<const MeshLodView> views,
+                                                      const Vec3d& center, double radius,
+                                                      double margin) noexcept;
 
 // view마다 고른 LOD 가운데 가장 자세한 것이다. view가 없으면 NoMeshLod다.
 //

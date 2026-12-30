@@ -277,7 +277,11 @@ struct CollisionBench {
     }
 
     bool Command(StringView line) noexcept {
-        return settings.Context().ExecuteConsoleLine(line, nullptr).IsOk() &&
+        // 모르는 이름과 거부한 값도 성공으로 돌아온다.
+        const auto executed = settings.Context().ExecuteConsoleLine(line, nullptr);
+        return executed &&
+               (executed.Value() == config::ConsoleLineResult::Queued ||
+                executed.Value() == config::ConsoleLineResult::CommandQueued) &&
                settings.Context().Sync().IsOk();
     }
 

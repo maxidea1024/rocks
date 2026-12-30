@@ -289,6 +289,10 @@ struct TargetProfile {
     // Polyte를 켠 정적 메시에 Polyte 데이터를 쿠킹한다(Docs/Design/Polyte 3.1절). 켜면 LOD 0은 줄인
     // 대체 메시가 된다. 끄면 켠 메시도 보통 메시로 쿠킹한다.
     ROCKS_PROPERTY() bool polyte = false;
+    // Control Rig의 디버그 노드(선과 글을 그리는 노드)를 쿠킹한 프로그램에 남긴다(Docs/Design/
+    // ControlRig 9.11절). 배포할 게임의 프로필에서 끄면 그 노드와 그 노드만 쓰던 계산이 빠진다.
+    // 나머지 결과는 같다.
+    ROCKS_PROPERTY() bool controlRigDebugNodes = true;
 };
 
 // group의 그룹 값이다(표에 없으면 기본값).
