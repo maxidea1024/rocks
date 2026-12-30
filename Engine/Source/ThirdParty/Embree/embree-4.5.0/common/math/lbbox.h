@@ -150,7 +150,7 @@ namespace embree
 
     /*! calculates the linear bounds of a primitive for the specified time range */
     template<typename BoundsFunc>
-    __forceinline LBBox(const BoundsFunc& bounds, const range<int>& time_range, int numTimeSegments)
+    __forceinline LBBox(const BoundsFunc& bounds, const range<int>& time_range, int numTimeSegments [[maybe_unused]])
     {
       const int ilower = time_range.begin();
       const int iupper = time_range.end();

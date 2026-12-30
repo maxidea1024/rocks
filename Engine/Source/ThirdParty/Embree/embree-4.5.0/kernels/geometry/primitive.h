@@ -44,6 +44,6 @@ namespace embree
       return changed;
     }
     
-    static __forceinline void pointQueryNoop(PointQuery* query, PointQueryContext* context, const Primitive& prim) { }
+    static __forceinline void pointQueryNoop(PointQuery* query [[maybe_unused]], PointQueryContext* context [[maybe_unused]], const Primitive& prim [[maybe_unused]]) { }
   };
 }

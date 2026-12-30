@@ -92,13 +92,13 @@
     "LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "common/algorithms/parallel_any_of.h": "9e58b43fe98d60d2e4a2a6e31cd157e110755b59198420a13f96b2d084f544c4",
     "common/algorithms/parallel_filter.h": "8765224610f337e6c4efa8ccb39294692944644b7b9b987dbcde1905581e8944",
-    "common/algorithms/parallel_for.h": "2829492dd4d2dfc9076b6edb5fadc1ac9a9684bfe7117d5b68da1949c93f5ade",
-    "common/algorithms/parallel_for_for.h": "dc8014a3cfb1205fbbdae0429dfc99438f58edef744f49c5124c02d7f85a5336",
-    "common/algorithms/parallel_for_for_prefix_sum.h": "c83eff9e06bc4da945fd2580878633ee982ffce9a41831ece65eac9d445a3ce2",
-    "common/algorithms/parallel_partition.h": "984ef8463c2d3c5509bdb97abcc3cdeb7ad5e652de4e62edb47bb2e198591776",
-    "common/algorithms/parallel_prefix_sum.h": "e3942b65b2649b12f81d88758f9b112ef2806cda3e25f1565cf1b04a4c372bd4",
-    "common/algorithms/parallel_reduce.h": "ef4089cc0293c14a25c29a907078d4ee477f662e2f1a01f8a1db0bbb708bdd3b",
-    "common/algorithms/parallel_sort.h": "5db5689828e247bcdbb64214fd67e6b72be1145b824178a770f2bdfb63a95f55",
+    "common/algorithms/parallel_for.h": "06210cebf59f7bc4f039419ddaa69f1a1bc65c447b93f451ead013a63ea77768",
+    "common/algorithms/parallel_for_for.h": "848a22c2d9bfba5b251c9f065844711d51646c2ff32de91fc483f0260362aa5a",
+    "common/algorithms/parallel_for_for_prefix_sum.h": "f7800517aee1eb2ee226e7d847847d4cf0b910be436583409e232bee346125b8",
+    "common/algorithms/parallel_partition.h": "8f75cdc1c084103077491d27769fa0d9bba5fb56e4398bf8dc6251911910512e",
+    "common/algorithms/parallel_prefix_sum.h": "72375ccd613f8ffd1a199cd9c21496639b035b4205bb9d9cbd7421c421489fff",
+    "common/algorithms/parallel_reduce.h": "13b1e76404f85f7b5e779df1e9602be0b5895e4bbf4a7d9d2da824b4b844224f",
+    "common/algorithms/parallel_sort.h": "d29b5988f2eb56765b18f4a734419baa680501daf259727413f192b4d20f972e",
     "common/lexers/stream.h": "3c291063843f92b152a14e2509f9fb3664a1950fdd7b989f7a7d17c9810d3b61",
     "common/lexers/streamfilters.h": "e071e967874decfdb8644a8011b02b14c5a4ae253a955ec726319735df8000ee",
     "common/lexers/stringstream.cpp": "584f49ac25dfafa239d27ce923a2e9bb907e22db7e790bbe84b83b7c05a73671",
@@ -111,34 +111,34 @@
     "common/math/constants.h": "913466f6c808d64148af12190364ae4c88eb80383c3c07aec733a362bf23088f",
     "common/math/emath.h": "202c99d47adfdf87f1b3ebdb1a3fb80e361f7874dab16327c26d20b5687be93e",
     "common/math/interval.h": "5ceb63b0b0f98316eb2f51644caa8ddb5d73011b2ca11988b391aa3e8916b214",
-    "common/math/lbbox.h": "e634342f7f551a587ec5997f541f52e740f5267a37d5a1b7b36bf05288335a00",
+    "common/math/lbbox.h": "d64306d09d636025013bb721a34329171600dafd15f8fc730699d6979cea4000",
     "common/math/linearspace2.h": "c536704a61cc85ca010154f377ed28a439985f633e26d51c604ab5643bcc8ba3",
     "common/math/linearspace3.h": "87efc6eacb3d71257317b388b496b2ff57f7c93326f00e11161a5e8e9baccdea",
     "common/math/obbox.h": "7dae24c7da82e11600d8e6af50d046c18820b3ce2fc44da5e32ab14d45403627",
     "common/math/quaternion.h": "11cf92aa2c8f3d8936f369a9413783346f5fcdf9f385148417181cc6023700c9",
     "common/math/range.h": "133aeb338b8ef8da65db5d08afa2ba41a0e06caed90959a3ceb55a377d8c2309",
     "common/math/transcendental.h": "99c48eb6dec2708bbfdb50bad121d235a9a3005e641b81a254f9628d90667063",
-    "common/math/vec2.h": "58547f5490e375eb28ebcf26c506945cc75030631ba364308e4d4d9d9b577f95",
-    "common/math/vec2fa.h": "f70d7be77d7719cca0e34c11edad0c518ffcaa453b9cdeda225a82690280016d",
-    "common/math/vec3.h": "dc1a237f655605ab3445252082e8d9352cbf029469ff1011388c6c2afedd9870",
-    "common/math/vec3ba.h": "f1adb25fd2700d92bc51193d30aa46325c76b498fa815d9f3d49e5d6064b9aba",
-    "common/math/vec3fa.h": "dde4be1d4b323a277d5f77bd54cdedb321bbacf9488706ddf56720c0ba34a20d",
-    "common/math/vec3ia.h": "acb371371ff3dae82450e815d0423c741fa22fec47d5cbea8978e54bfaf1be38",
-    "common/math/vec4.h": "97047cf240d75f557e266a08e98ec3defc93e4315e293bb80c8ac57dafb34382",
-    "common/simd/arm/avx2neon.h": "fdb10fea09e8f29f2b19a50cac8010bc54ea971fb3c1caabc8da1e12c70ef1a1",
+    "common/math/vec2.h": "c62113acaf4fc29e7587c4aa92a521a0c330e7098002551cb7982d8a7ac6c13b",
+    "common/math/vec2fa.h": "e0ecd1c15ce923246be0b81fef8429555dbb7ee44299e0cc0a4774101d6d0d12",
+    "common/math/vec3.h": "c0f6bd527a24436ca97e644f9736007924860564eee2c98feaa283787dd854b1",
+    "common/math/vec3ba.h": "1fa4830a073a39c9380bc30657565bbca4bd42d31a1ba8f42328afea479a006a",
+    "common/math/vec3fa.h": "c84712a47ba5c5658568779d8c5a48c71d6f13ae71f057c2b84e4062d9a4a983",
+    "common/math/vec3ia.h": "0bfd12d8c0c98cfb7d09b95305e35a02175d56819152a46ff39f0150c1f20dc2",
+    "common/math/vec4.h": "8bf5589953f568e5f6d166689faedb9ac6af99089b64ed7fd4d315cd4df579b4",
+    "common/simd/arm/avx2neon.h": "2161bf24f51b014a889f114d6cae0cec0c168b68327b2eae54935def830b4667",
     "common/simd/arm/emulation.h": "f10e014e5f8c7af283546019b67700f2453b435e745563eed47a7e05123ef1e8",
     "common/simd/arm/simd_wrapper_types.h": "4f5f6f83d05e0c14359c45ac953347c632497b944a52bb43924b30c6970cce9c",
-    "common/simd/arm/sse2neon.h": "8a9c86017dc99b506a23d1168931bf29013e8da00a37d2443e016ed50b2e1470",
+    "common/simd/arm/sse2neon.h": "ec7ee940a604d09980f21b489e073555da541797d409b98ec63cceea9bdf4d4f",
     "common/simd/simd.h": "651a2e277ea50890e4dca8e881efac406efe0b970d10ea56d25c6bb9c6dd8c75",
     "common/simd/sse.cpp": "21af8689eec8a43148fa647b8a7c208a5f3b2716982c44dbdba2b2ffcc2db87a",
     "common/simd/sse.h": "448c91b3f95f7859fb6952bfafc8df23bdb37bf429f4e73eb4e7957e50325c76",
     "common/simd/varying.h": "f914c902f9257455bf747cb78e4a0740cb11fa2117317a58013f1e23937689e8",
-    "common/simd/vboolf4_sse2.h": "aa5e93cd44a99825435ef81a654dc4b01402a34bca671dcae3732dad93e98ff5",
-    "common/simd/vfloat4_sse2.h": "1694c118ecf0771f72547cc237c018273bb38f25aa673c813fa5b0f8d4a46a44",
-    "common/simd/vint4_sse2.h": "575b16e2d7013ea50a0c42b5900a3be5e6f779e72846399ec18fb74a665eb37e",
-    "common/simd/vuint4_sse2.h": "248f0041229ced97fcadae7ca58c2cdb36fafe3ada14de2d394bc2a913f2ccc7",
+    "common/simd/vboolf4_sse2.h": "25c8e39368f1868cc71f40c0b90849174aff701092845b49582297c1302964c7",
+    "common/simd/vfloat4_sse2.h": "482dba8b2d3146d0161a4f4c5df5f5c90b50fea39ac21eb0b5995c5127bd1abc",
+    "common/simd/vint4_sse2.h": "43957c5f1ee422d63112b98df93215790d45fd2381ccd49e1e2ec4cd45cb2b18",
+    "common/simd/vuint4_sse2.h": "32b57a8cab70f54f1aed91cca6da2bde233890fdb1af8bbfec0bb723b8752d43",
     "common/sys/alloc.cpp": "82fdd596a2b93445812cd8df455d7946650142ed417195f192ff4df3fef07c36",
-    "common/sys/alloc.h": "baf3de1def1cb8592d3b44d8d5933bc45cb4fbe4fef8517116236fa2d44da3b4",
+    "common/sys/alloc.h": "7924ced5fc2a387ddb331aab806b7e914cd6f0982c523aec1e006a930d92f1c4",
     "common/sys/array.h": "56fae2043e15f46ad0bd50edbf33740a1dc8246f12f920fe0fff932329ef12a8",
     "common/sys/atomic.h": "15f8a75fc0c2b73c51eda1bf2b860b35235ec056a35927ab3a03bc6d5234bd43",
     "common/sys/barrier.cpp": "612ad50da806391a257829fedc55d7e799877d06b901903de660e0c1b244ed06",
@@ -176,102 +176,102 @@
     "include/embree4/rtcore_quaternion.h": "671aa7ac66e3236d16c8e64849fe624c9294a132417d1fa9ea596abb712b2e99",
     "include/embree4/rtcore_ray.h": "011b7fdea10911f36e830452df9855657ba446b1d0a1699c4537de24cab63d06",
     "include/embree4/rtcore_scene.h": "ad1e8920350434e3b840ac86d1386d47189a029f2cc2d6189cd450d87994e275",
-    "kernels/builders/bvh_builder_morton.h": "abcf5b520b1db8a1a82178593e05189a0a773e8750a0e7ff0c073fbdf194960e",
-    "kernels/builders/bvh_builder_msmblur.h": "2cec1dd41e619d6b36dd204f7b9dbc9d265e6160cfd0ae464afadd4ae17d16cf",
+    "kernels/builders/bvh_builder_morton.h": "74fdfb82c9248c4beb674bf229d54c6a15811ff1d670c7b0a220afef44187f8b",
+    "kernels/builders/bvh_builder_msmblur.h": "97eb0a9753dbc826155be404b3cacaf983c43d8dc35df00c153c49b639edd4ac",
     "kernels/builders/bvh_builder_sah.h": "e52615141645b444f9dd7b2edf9e8abcb6e239c6931bdbae1a90d8883d165abb",
-    "kernels/builders/heuristic_binning.h": "cf99f3d5eb5a09ab60c8c5865dbb3882fe0c7f54db3d7e75e9221ad1efb416e8",
+    "kernels/builders/heuristic_binning.h": "f8b84d51980f41caab053c0c55c7a67e45f8735f62cf7d0816b770a0b70d2024",
     "kernels/builders/heuristic_binning_array_aligned.h": "5f99515bafd5a2115e16b12f702d8fb453c544a6e60cd0893489bb46e60962d7",
-    "kernels/builders/heuristic_openmerge_array.h": "d7de94971b6e4e09f4b6c81c29ce75bf975b045d139099aae475708fb75fd8fa",
+    "kernels/builders/heuristic_openmerge_array.h": "4f21eaad2426c22c07c4ba97bd43e2be4945a8d52a65a8edd34cb1308aafbc61",
     "kernels/builders/heuristic_spatial.h": "a6eb8965fb5ea789a1e065813cafdcca7776460e1d78130c54fef660d0dc8cfe",
-    "kernels/builders/heuristic_spatial_array.h": "68ccb444091258dc1fc9f692143f1b9001fd69115ed8182d93f5515fc785627d",
+    "kernels/builders/heuristic_spatial_array.h": "a2329a49ca82ae9b86a91723d7ce25161abbf3f206f60da5a672866829c1177b",
     "kernels/builders/heuristic_timesplit_array.h": "071da8d88cc6be46865abe3cf327db6141919c0b018973c92dc4b7593cae5e28",
     "kernels/builders/priminfo.h": "34305b48c395a9fa6f3b74de784437bcbda24b807429a7e8481d3d8cf5282e10",
     "kernels/builders/priminfo_mb.h": "5ca3c560f0b4daec6fb859e169dfe08249df86df00bb6405de1a196f8f80a9f8",
     "kernels/builders/primref.h": "980a9e06bd9c755b3ea0d9cbe450ac1123ca5d72fcb822a90de4dd528e83f89f",
-    "kernels/builders/primref_mb.h": "f4a7f072f18ff393c6dd06d1b38c888db6b72224e4dcde2f1d99e69d57588420",
-    "kernels/builders/primrefgen.cpp": "13e706e228c00d62c196a9eefc3940b942b986ae7524c8e76f83e765b4069c50",
+    "kernels/builders/primref_mb.h": "7e7edbeb112a2ba588b114f8f26dd56c6a1e5064286c6beb4996326ce7c394d9",
+    "kernels/builders/primrefgen.cpp": "1dcc07b7351f56dbc8e01efaf676c428954a9bf877c4704d501c155a51a3c9e7",
     "kernels/builders/primrefgen.h": "206ad6fc76909aff349437ef2bfa22959765e7dca651514514af31b1a4022a05",
-    "kernels/builders/primrefgen_presplit.h": "fb2f4b6277e5fa2a4420a0ae6b0767827f62580297dafa3376f3f33b8f55833d",
-    "kernels/builders/splitter.h": "b08b1cd50df00849e706bf2008d8564e42525f9980cbc9543dabf2a0d75d9c2e",
+    "kernels/builders/primrefgen_presplit.h": "28ed568ecdfb0dfb43bae8c870c16c2321a0b27d30c956a91953dadfaeca9c50",
+    "kernels/builders/splitter.h": "aede8490eeaa810bae17449a671c8b84442ebb7c857e20cda9824455a4c3c207",
     "kernels/bvh/bvh.cpp": "a75f3cad8fd5ce4c33602e70fe63fa19a04f2f376fe07b4987ef47611d03898f",
-    "kernels/bvh/bvh.h": "429ff7b5f4f52c209c11b10d73716d2cf8c63aaab054ddb42e50e1647fdb33bc",
-    "kernels/bvh/bvh4_factory.cpp": "e2f1be4e6a6ae5349650c045bdc350e8fbc84bc5a71f1acd3eed7ab084ef8327",
+    "kernels/bvh/bvh.h": "dda04a589a95ca6ea12dda62ea63d88eddced91182739b243d93dec8819bca13",
+    "kernels/bvh/bvh4_factory.cpp": "afb0537c6ba873e76149f5cc503813401d14dc6b20fc25cbe5342b8a462fb4e0",
     "kernels/bvh/bvh4_factory.h": "80babe0b4f9edc0b4ae40a8472166fa711d74029c787d694c50a05a23c74cdc6",
     "kernels/bvh/bvh8_factory.h": "dd54fdfbc267d538c81202106623142140e22e18a8bbf966555dbf76aaf9812f",
     "kernels/bvh/bvh_builder.cpp": "3e6e46808087613ae4c91101ca745f215f3749f731f88f980f4589c9c4c4bda9",
     "kernels/bvh/bvh_builder.h": "4aa95752cdae90c167175883326310effeba2466ed0debb732b7a557be7aecdc",
-    "kernels/bvh/bvh_builder_morton.cpp": "395f282f88a197400a9443e74acd204777498be4217ab3f4f8d2c7c11a68ea0b",
-    "kernels/bvh/bvh_builder_sah.cpp": "0bf97c180dc3885f041955a2cabbc2ebce034a590033a7fbe4f3d56fcedad0bc",
-    "kernels/bvh/bvh_builder_sah_mb.cpp": "be6009154e35fbb1d9090bf19ac8c2b3a966c82c8a52f759e63d668def212301",
-    "kernels/bvh/bvh_builder_sah_spatial.cpp": "e5d61124bbaf41e55faeb0865efaaa14b4dcf72b61ae03eca5ee28624639f566",
-    "kernels/bvh/bvh_builder_twolevel.cpp": "b7c2c7851a23a5e1ded3b5062d4c86e29f752de8785a1e76ecfd8b8ca35408b4",
+    "kernels/bvh/bvh_builder_morton.cpp": "644d948709d2f84f4a3a775f8b5eb569373b5d787567f6f3bc5e500e1de78bb7",
+    "kernels/bvh/bvh_builder_sah.cpp": "f3997001c83cc8e4cdec09e5eacea3cc305a76cad78a436fcc480cc94065da18",
+    "kernels/bvh/bvh_builder_sah_mb.cpp": "69bd40d67cdb1c491bb1299f7f492a70d76b4b13107c5998b79202cf2437065f",
+    "kernels/bvh/bvh_builder_sah_spatial.cpp": "fb9fc894fae100f7bb92ffa6acc135710b353155a847c0969cee3a7a7de2aedf",
+    "kernels/bvh/bvh_builder_twolevel.cpp": "e5baac890e1054f569fcaaef8a7cb5d58b945fc18bd54e5e263311a4501349d6",
     "kernels/bvh/bvh_builder_twolevel.h": "63bf476eda162f5dace6ea08f46ec5b15635de68dedc04329dc3d3fc00ed6b2d",
     "kernels/bvh/bvh_builder_twolevel_internal.h": "242694ca5e265ba2a7c6e31f1897e092232f3df960c346a14cc9bb495de54d9a",
     "kernels/bvh/bvh_collider.cpp": "92f920fe116037cc2cfc56f0f30ae97a6d2a9fa33c68e71d17c2c27ca03d8541",
     "kernels/bvh/bvh_collider.h": "42a891898ef94805945f07f0c6184f0c742c7ca378538c0bd4a9dc240c583998",
     "kernels/bvh/bvh_factory.h": "cad8cb09fae916329bac550cb19f3db779735578aa7bde60b17eb8c2ccd32e96",
-    "kernels/bvh/bvh_intersector1.cpp": "714d3443b6d7bb23e0a6ecf3a8da08b0e22f01a1f8059eb645c91188e563f0f5",
+    "kernels/bvh/bvh_intersector1.cpp": "392eaf499d6c863a6213deaea9899ed8c6a79051e5d9553255aebfb32a35bd34",
     "kernels/bvh/bvh_intersector1.h": "4a8febdaf18c3d317a7c064efebe71f3724cc32b9a4753fd2438fcbe6a79f74c",
     "kernels/bvh/bvh_intersector1_bvh4.cpp": "d09a1d21a3458b5f7aedcf1bdccfa22480eb64da573d6bb313f191c1e065e77b",
-    "kernels/bvh/bvh_node_aabb.h": "2f0181b6ffb237602642d7aac08eb84386c1e6361823bb58d49f06dc2ab728cc",
-    "kernels/bvh/bvh_node_aabb_mb.h": "f6099b93ca2711139685aae55807e8052600358edb2012c56e064c6e5c3c8bea",
+    "kernels/bvh/bvh_node_aabb.h": "48c716e10f0d9d7e2bae800456cf73a805a0181266391bef803c235eb38562bf",
+    "kernels/bvh/bvh_node_aabb_mb.h": "e1315d441d41b1ff893bfd4c932d01d8be90b41376a622499acf6194a09a58da",
     "kernels/bvh/bvh_node_aabb_mb4d.h": "2d3c297bb7a96954f6e269fdf246ccce38a072aae325f67be7fa7e15bef324eb",
     "kernels/bvh/bvh_node_base.h": "ebda51b19c639fb07f25d58369b597541a46312d4169bdb90f0382469ebbb256",
     "kernels/bvh/bvh_node_obb.h": "431408001c478d5cf742695a956e70b592fafcad3f48bf434bd4ec04d93b839b",
     "kernels/bvh/bvh_node_obb_mb.h": "bfde2a14b9ea870cca19355b18df7b482568035fe17f915b455d5fd4e4f4ea88",
-    "kernels/bvh/bvh_node_qaabb.h": "5731295ba823f98eb36a3cc321d851e31135d916857306941127980536901bf6",
+    "kernels/bvh/bvh_node_qaabb.h": "30b4e433f9cc75d30acc00a61703350e3026f7e4c108060bc6ed6d1d3928de93",
     "kernels/bvh/bvh_node_ref.h": "efd052b86bd35f985cd8f90ea064fc3bfbf531746bb0f4d0743bf19cc1c97ca3",
-    "kernels/bvh/bvh_refit.cpp": "0123dbe290e626d87d4562b484d07858951bc583c1f0658070daec6163123b18",
+    "kernels/bvh/bvh_refit.cpp": "99f179c4e8284aee7b4b3912f39546a9dcc8bc2ca02ac229003e91c69620046c",
     "kernels/bvh/bvh_refit.h": "ae25867ecf9e69e3b2745489df6f0b6c6f6f726149fdc2c8f5e89eddc522000e",
     "kernels/bvh/bvh_rotate.cpp": "93cec64f8d706738f294691bc0a35c51ecdabf973e366662683b3763de40a8f9",
-    "kernels/bvh/bvh_rotate.h": "34fd97cc0c47b6b12a7d3ddcaa8119ffffae6ffc52f42c4debf1152a370530a0",
+    "kernels/bvh/bvh_rotate.h": "bd9a2eda79637fe11d715903f8f4681c1078aa9fa72f6e5458c46dfd93a7fbc4",
     "kernels/bvh/bvh_statistics.cpp": "a6a59497cd04bb7d0f644af88e34aef79b994a0191a8583e8a7298d5a4c11ff4",
-    "kernels/bvh/bvh_statistics.h": "c1a3d65569fdc26a2377b97864e7314dba79ea47770525385cbd97e37d4095b3",
-    "kernels/bvh/bvh_traverser1.h": "77089efec16cde9d327436b6b13daf568ad08b361e70be8e11fdea6118fe2467",
+    "kernels/bvh/bvh_statistics.h": "d4ba9c143d4b5ae143a4ee3c2d9fc39e453937d49164d0e29850b3baa421f284",
+    "kernels/bvh/bvh_traverser1.h": "248b05726f654fd51e465675b5a1f2dc0b923ea5f59885c6b2e86a2b78c4391a",
     "kernels/bvh/node_intersector.h": "fe04e3567f258f3ee0feefdc8c2767895ae29f1bb649793e575eaf9bc9d2d0f7",
-    "kernels/bvh/node_intersector1.h": "b4c77fcb4219cfa5f7506101708a7362585b34a6291de170c8c6252d76620c9a",
-    "kernels/bvh/node_intersector_packet.h": "80a389c2669f49e7b6d25c93ac380282f3995bd76fc1f0255bff7b74805a87df",
-    "kernels/common/accel.h": "339181b7ba7481ca529a5d5185e238c0f7253f9d88e575d5f2cfdc9a287ea557",
+    "kernels/bvh/node_intersector1.h": "a3845a5bdf7ec5e820b04d0e4e3cceacf8d0f642406e33c04332fefe44f30a28",
+    "kernels/bvh/node_intersector_packet.h": "958a5251edaf961132708368080ae620eeb081f1806a830aba611a143032645f",
+    "kernels/common/accel.h": "c9941ffe261bb781cf7499f5a2084f23270a4bf3a7fdcf503258d20081f4a38c",
     "kernels/common/accelinstance.h": "fb28b656982621f0f5bdd83df226a5c8a339ed62e7a7996b9a46928d255b1fb3",
     "kernels/common/acceln.cpp": "287ea98efd814b5a88452786cc2b33b975a463ded602a76c2e26f8bf4be033ec",
     "kernels/common/acceln.h": "e8d0f643d3ba8617d512abd98d25b72f25cee85c27e7a95061bc7bc7b20ddf0a",
     "kernels/common/accelset.cpp": "566689ab1dbb243bb017aa9f46c5bc1d2bc4f796aec496e31890e4dc51e642c0",
     "kernels/common/accelset.h": "d133db63792410e194a3935b91b4d9769de53a85d33c108e1493b1d1e714e443",
     "kernels/common/alloc.cpp": "19fe02445098209515ed27a86f9de0d9462430c375b193d4fbd3c8f4f45bbc9e",
-    "kernels/common/alloc.h": "c2f5e00d79b1a0eb91f68d623e5359062920f8932d04b1a3ba38c89cab4f53d8",
-    "kernels/common/buffer.h": "f368bd3156f6e1b5ec74cee60ea4c41fdac41a91e84935640bdcda629c070efc",
-    "kernels/common/builder.h": "01ef3dfe12e3e2747f7d242bb9a23f2512ff3bd9ce4cfba2d89371006a3bcb09",
-    "kernels/common/context.h": "e93015d6e0a8b00fe0fe33f429744384bbab606dcb8b9f1ecc92d7dcb8e74490",
+    "kernels/common/alloc.h": "c97f1a607356314f83be851ac03928f6d7bf60ba0f9c577b7498cabdb1fd1f4b",
+    "kernels/common/buffer.h": "f3aa25a3fa05841c9baf207c7d4bc17be707a3aaaf0b62f3af3842bc8d2e8f0c",
+    "kernels/common/builder.h": "6538c2d5465a61db1cdfe5d2c8002aaa779d85b7928481c36400a278b712aa70",
+    "kernels/common/context.h": "4d51c743f82ba22a6cafed89b5e07f819df010cfa346aa78d66ec28c1a2dd9d3",
     "kernels/common/default.h": "4b82fcad92ae2b79264b36f07cc3c6efae4173a5a4629e26c6432e9f6f7fe533",
-    "kernels/common/device.cpp": "ca92e5a35be07962e8814cea7b9071e8e6c80a2949e87246cf0abee9487cce16",
-    "kernels/common/device.h": "02cafbbed3075aaea6f9b7d5248557502b87f0fbe0170b63e71fcf479aea20c0",
+    "kernels/common/device.cpp": "ad7460551bc7333b91fb6cdd3dfbd0c73a0c4ac235f16951da8d5b4d88ae817b",
+    "kernels/common/device.h": "c0535530db3a9a92af27eda342f13ead916053b275f01c5188bf147a5cf0bf30",
     "kernels/common/geometry.cpp": "e02eb68064ed90f5b27b912ccd00a10fee76a33bc85dbb70d3a7eea81b76135b",
-    "kernels/common/geometry.h": "fc1bf819c7b441ee389eebb73dc23e26ccd6438bfd92c1ac61f8b0a6780cf57f",
+    "kernels/common/geometry.h": "4d9e49822102ce0164373214d62bbc80ba3ec01d0e430f10952a45b8f2fa3e61",
     "kernels/common/hit.h": "4c6b0558b2d6b226beaede132d672a8cb2c72943b9349085b1e30c109ccc77d5",
-    "kernels/common/instance_stack.h": "a82c2bcd284c4c9ce8dac984e18b51b44b862e42ce1fa21cdb41b961457a739d",
-    "kernels/common/isa.h": "c799d42249f9c5e36f01933e8efc3cf2bab321b4c47f181c3e4257ac0d73779f",
+    "kernels/common/instance_stack.h": "72e78118bf63d8c6d5e30849c30a1b16c8d6d14c248536f7c076627e2509ee63",
+    "kernels/common/isa.h": "035ab1bac6f3503da9aff87d3e251b963ad99df20e8144d87d74aecceb459bfa",
     "kernels/common/motion_derivative.cpp": "11c2008d4be86f6b8fb7dab1212a47e260b54e39dbcb9a923f71eaea51ac1a75",
     "kernels/common/motion_derivative.h": "fb2c523716de4da48f9d6c180b55df209c0e9d9819e80df64fb551f7a81d31b7",
     "kernels/common/point_query.h": "a163613f903a1a86866445febcab292ff7c812efaaae70ad47f64ec8970be578",
     "kernels/common/profile.h": "5648488df7b962bc584cf96d87cad8b99c8609aa969dbe186238d5c1b56a5e65",
     "kernels/common/ray.h": "7bd1614af92cc45b3ce756081be8358a53d3a1da4ea1175d624000370f64d3e8",
-    "kernels/common/rtcore.cpp": "3048948e0daa31b2cc33325e497b2762ef17bb901b8ce31df1c076e22f975273",
+    "kernels/common/rtcore.cpp": "357f9ccb057f4ac73298ef7756d9242fc6f566e9465e44f660dd709be99a85dd",
     "kernels/common/rtcore.h": "3a44158084b3b508b68cbff0d88788fbb39582692bfb00718d6111be9f83261e",
-    "kernels/common/rtcore_builder.cpp": "c45b34a4957bac2e8747f631dc8c592dbdaa7cbc2f379f148759c077630ffe5e",
+    "kernels/common/rtcore_builder.cpp": "c9285328f4df77e15c2887608714ff8e8270b122f0b0bfd455ed4fb98ad7a58a",
     "kernels/common/scene.cpp": "0e499057cc019e561fc9a1016912dd6b90e3a2698b6921ed2d0db260f9f74158",
     "kernels/common/scene.h": "6a3a6cb0bb1ed537fe24cff0ca8da14263a9d2d3bcfeb0291ebe86be472ef04e",
-    "kernels/common/scene_curves.h": "26787341544983b4f439f724b7791a6460db920d0e9036db889fde5b786f769c",
-    "kernels/common/scene_grid_mesh.h": "407b191cd77cf5f63a8aac68c56525c48293ff57d8a0efdc4ec8492f724e2d76",
+    "kernels/common/scene_curves.h": "87ef2293b412b1b9da349dc99f5c4c8652700448b9d7d3e39c5f0e54a4a73aed",
+    "kernels/common/scene_grid_mesh.h": "d72b6f0aa0a5f5bf938e4b2000bf0c91ff1df3c2e0e167d016331f483e160a0b",
     "kernels/common/scene_instance.cpp": "f186a5c433f19516c47460ccd6e7543a0272a0461d0c0baa0e41712ae795ab70",
-    "kernels/common/scene_instance.h": "840b4872e4a8c0ddfe1410f1323addc3501f2d8fdd6d7b687fe0a92dd7af2d49",
+    "kernels/common/scene_instance.h": "4ae7e56473920a1485f9a2a531acee92136603af3faca42ddac0314fb8cae920",
     "kernels/common/scene_instance_array.h": "3ec0d091e90e12d86cb68c20bb65ab8d705325072559049dcdcd03ee99aeeb5e",
     "kernels/common/scene_line_segments.h": "2ea6033d1f89eea9d4b7390c5be252150925883669f7e29061456ff4733b0093",
-    "kernels/common/scene_points.h": "1a0ccb35d934c80c4771720b622f079d0cec386af5da596afb4ec423bf9b7dc2",
+    "kernels/common/scene_points.h": "7af3f2e0bda59182cc8ae4a38ba9c59577355fffd00cce396832ce7aa5f4556e",
     "kernels/common/scene_quad_mesh.h": "d2f92a9b38d1e47a2cbd15971c4cc3158c5257b7f3fc9baac1115b21bb141710",
-    "kernels/common/scene_subdiv_mesh.h": "9eab8e3cdd925306efe06bf33231d3149fa97aaa2949dcc1e61e762cc8c6e904",
+    "kernels/common/scene_subdiv_mesh.h": "c96ba06120a64ea1b59eefefdb2abd78bce9a81d0ab3285437b42bb421df86c0",
     "kernels/common/scene_triangle_mesh.cpp": "c94f5aa5b56ba50fec5777b4384d5496e9c7a4737eb355a7cabc78555c0fd1ad",
     "kernels/common/scene_triangle_mesh.h": "a21f6bb595892786071c9eacc33fbe2004c6854c29e5a49635db95b254388509",
-    "kernels/common/scene_user_geometry.h": "a56b57b2544da858e4fb71bee8ea14f32f2af64674d2c48f0f92f2d1835d6337",
+    "kernels/common/scene_user_geometry.h": "616bd0a949479cef663c5d58e391fd9bae41c406789cc42da4682fa6c9c31173",
     "kernels/common/scene_verify.cpp": "69bf873073693b70e4c07e729e1bab61f964fbbbe660399019478c97382d92fb",
     "kernels/common/stack_item.h": "670407d3abab4b067d63deceb197c3dadb4079208b7238c466c0f30b59bf5a37",
     "kernels/common/stat.cpp": "c05e1afe438e17885d759b99f69a12334a7d9a4cd8237eb63402b196025b3e71",
@@ -280,68 +280,68 @@
     "kernels/common/state.h": "b0b64fdeedb52751c456af11a8fa91d56aeeb008b3f6ba1aa9a60dc161633ae7",
     "kernels/common/vector.h": "9cd78763a99d609754b7654d98e9d835ef7603c15dcef368f6b12164cc8399ef",
     "kernels/config.h": "12eaa6c42f4f84dc2ed6f4994ede8f550a0b15870506891787781b3d536ac045",
-    "kernels/geometry/coneline_intersector.h": "a824fd0525e0e5935897d1e9a331e407452a41a158defff5b2b68287388509f0",
+    "kernels/geometry/coneline_intersector.h": "83864161e069c213ac0bb6a91e53c8c8e2a3347226a503771747d9cf43fb62db",
     "kernels/geometry/conelinei_intersector.h": "ab81bae4d0220e5b93e850d71ae7d75a0057dd9019c732817843598f613e7899",
-    "kernels/geometry/curveNi.h": "c3ed8700ef254ccacc560ca15a13afddee03f5120f95e00f916b48dcdf4886bc",
+    "kernels/geometry/curveNi.h": "04651febf112ea18859c2e134cc8dbe301805da3e3652bd413cb7b15e5d6b69f",
     "kernels/geometry/curveNi_intersector.h": "81bd1d74e2aab7edc8d6cbee8f12f2e7ae1f4afe7f41a258486c13f8fdb56dd3",
-    "kernels/geometry/curveNi_mb.h": "b3b31c5762875a6748fcde36bb8e76dd8cc7f4f8e2b65cbc0d408ef8702a5b0f",
+    "kernels/geometry/curveNi_mb.h": "8ca6853f96ad8bcca5e60c7153ad79af4d719f6a9bee415b457ef2087f0e5afa",
     "kernels/geometry/curveNi_mb_intersector.h": "be8f2a9dc19624dd87efba6510d6d644bc20f053a1e52801102835ad0f8a2dc4",
     "kernels/geometry/curveNv.h": "7c09632a296a62fbba05d3a15b64d8f3fc99f6739fd556bd229e84e4d35eb9d8",
     "kernels/geometry/curveNv_intersector.h": "064cc2a10a7eeac6432f144eb5f2949fd8f59001fe17b377a14ab7044f27958d",
-    "kernels/geometry/curve_intersector_distance.h": "59f4ea855234475a5a6317dbe571420004425864bb50ebccb2b50e90f1ed908c",
-    "kernels/geometry/curve_intersector_oriented.h": "48969030d537db003fc9af003013708866d3daff5429927977719436a0448cd0",
-    "kernels/geometry/curve_intersector_precalculations.h": "65b4095b80b6f149c8c7e840bcf0a50335e7395a444b824f3fa7ca7f2895cdc7",
-    "kernels/geometry/curve_intersector_ribbon.h": "e042408e84aecd8f28ad72c82b2bd3e266bf08b78f332a9ba4641682bd80c397",
-    "kernels/geometry/curve_intersector_sweep.h": "066eb578d68725f720d0ce71a69dbcf5b567bdcacb0fed06cff7e57d1d02eb52",
-    "kernels/geometry/curve_intersector_virtual.h": "9c249ef9808405398d429b26b24d3897cf06d2c696d798d95694b2ca24811f00",
+    "kernels/geometry/curve_intersector_distance.h": "4373dfb78ec8383bc77cf45d475a98b0c8dd4834db2a4164b197b64c8d7395e6",
+    "kernels/geometry/curve_intersector_oriented.h": "9fa0167d8bb4d08bd2a4f130e57cf59fb87aaf40f371a6cf781bb4c3704673f2",
+    "kernels/geometry/curve_intersector_precalculations.h": "7ebca44244add4e18c1898df3f5321a9730738362a54f587a2df992df462fc1d",
+    "kernels/geometry/curve_intersector_ribbon.h": "2adacb11add95e3622f73d76f783df24fed16ae7fd250b79a923b5a89efe5309",
+    "kernels/geometry/curve_intersector_sweep.h": "3888449850b025fe54fe05ac94208c0a639f26e0e0d6a16fa7da3b38f03b51e0",
+    "kernels/geometry/curve_intersector_virtual.h": "aad86ab8fefb6cf2a0cc8eb94453968e52fb856a7836f5b3afcb7bf95864b747",
     "kernels/geometry/cylinder.h": "b42f7392ff538af1d2d1c9147b6ecf1ec1ac8fc73fd905a55c3ef6a5aab3fbf2",
-    "kernels/geometry/disc_intersector.h": "a02e6281ae9bdef9bd77e3e49d9505cc7cdd25a44dd441908d05433cb64ba033",
+    "kernels/geometry/disc_intersector.h": "fec49e030fc0a2e77fe2443d2fcf4b892db3e22abd9397dd2330af078a38b666",
     "kernels/geometry/disci_intersector.h": "a21b9fdc129d88abb47e5a6466159c314516f401e1836c957c061254d20fc6f0",
     "kernels/geometry/filter.h": "edd54106baf5de99d3fc86c56406ce187829b6df16d171a9245e12483ffa8895",
-    "kernels/geometry/grid_soa.h": "9ea33aeb8677a69db7ffa60a05e2b2edaef50a99f24025cd3d6cc9c94cb42270",
-    "kernels/geometry/grid_soa_intersector1.h": "04f554aef0101499ef26adfd9ca83b4386febf7e4797b7207d4afcf432bdc0ae",
-    "kernels/geometry/grid_soa_intersector_packet.h": "4521fc0a048676e0960597d4218c1aa8bc6f9a850adcd1a290e38bd6f02e20ac",
-    "kernels/geometry/instance.h": "5685f2cc4aab87b26b962a63302592d4bb3961c83fd1de8c59b667a95755d6d3",
-    "kernels/geometry/instance_array.h": "fc38a0e4cbd7575aeb24c27e9a0cb3ccc22b7a73b28425f50fa8951c782d0159",
-    "kernels/geometry/instance_array_intersector.h": "4b0949529cdbe20a5cb6fa4230654fb7e2e039beb25525be46160d662b4edd88",
-    "kernels/geometry/instance_intersector.cpp": "ed0702797516808d658837a32f9bb483963c0332d81ba17782a37342792f12a0",
-    "kernels/geometry/instance_intersector.h": "9dd8abd0cdfdb200a76976a9dac7b46860101cfe3d4c15a5fc3098d9d88c999d",
-    "kernels/geometry/intersector_epilog.h": "8da4676190e8357fd46e836b29ccb374fc04bb4e2aff6f9005ea87bbaaea716c",
-    "kernels/geometry/intersector_iterators.h": "2a50df7b58125e66fcc2c2bb5641450e460aa0a3473b4736bf2bb4f88bf90442",
+    "kernels/geometry/grid_soa.h": "a95a526a10ac96f4425f5c0c14e0fbff389492a724130228e02747adcc460acd",
+    "kernels/geometry/grid_soa_intersector1.h": "8b039b8cd90d712539099b5b8edef56ca90cf6a0509605f1839de30e1db3759e",
+    "kernels/geometry/grid_soa_intersector_packet.h": "6d55fec47b7a63a0647b2e2716ec8ac01271a4dcb8b4a95473d1a1246e358bbd",
+    "kernels/geometry/instance.h": "d15f21206e6e1dd6628a0fc537ef0df2be296912f385987278b90d54463e894f",
+    "kernels/geometry/instance_array.h": "3f9ac6e0739897d903248e8379ee6cb8a38f578bf567da710d55707938624816",
+    "kernels/geometry/instance_array_intersector.h": "38b10fc96bc4484ff786cdf4b73f65f07ae07927e9e65e22dfa6102571b46130",
+    "kernels/geometry/instance_intersector.cpp": "6bf6de7a97596bacc73c75398671727a92f1bc1d54c4d484f85a620b9815c6b6",
+    "kernels/geometry/instance_intersector.h": "42bf29ed25cfc5d58ca986abb852151c77ce301347dcc11cf9305004e705f958",
+    "kernels/geometry/intersector_epilog.h": "aeee300c3da852f3ab441f1e7ea8a94f6105bd83aa8d01870410f51d9ce85fd5",
+    "kernels/geometry/intersector_iterators.h": "fc2d75118006325e4a68c8bdcfc9ddc203cce0b7d8c6d4cb108a6fbd54185ed3",
     "kernels/geometry/line_intersector.h": "e305430549fdcaf94a9154ae6623a2d52beac2cbcda7f18eef6ef8c2480e14f8",
-    "kernels/geometry/linei.h": "3f15cdb3ebe3a1b7c2d03fbd0a6e58ea190aa8fb3612d328da763eb9d63c8d0b",
+    "kernels/geometry/linei.h": "5753207910ad0dc738ed93f426be240ff7bc51c8e823e2ae6c3c8fea69dea840",
     "kernels/geometry/linei_intersector.h": "7c148c37c8364d04f6fef022d273314a2c27c012fef8b33588e624f4a280d10e",
-    "kernels/geometry/object.h": "73e7bd61137d8df4da04ab7a8bf8c5fce53091cdb5a599edf75189f5340ee434",
-    "kernels/geometry/object_intersector.h": "3d0af9e08349508bcec55e1eb1de0420e7873f1cc7e7f9bd4ba39ff8565aa7c9",
+    "kernels/geometry/object.h": "db51a9da2c737c0c99f0a4bdb8fbb318eb67cd9ce81244d286e50355f74addde",
+    "kernels/geometry/object_intersector.h": "1c900bb93530fc94693768180f9b396496669b826fbb8024fec7121d2ed2ef2c",
     "kernels/geometry/plane.h": "db6d9cab7d37901a6824a3c20e01c248547b4398392880da7fd4facada0f0eb5",
-    "kernels/geometry/pointi.h": "739d7419494251492b5292431b131ef9c259508543887ee575237580e58b6309",
-    "kernels/geometry/primitive.h": "f5e05d78c1e9cf9e5a92968e31a91628a748b796e8996ad903cdd89c0321ae46",
-    "kernels/geometry/primitive4.cpp": "3ef88b5353d26d2789aac6de8a7d35445a3214a3db5a09b7c085da64808d4014",
+    "kernels/geometry/pointi.h": "6a62158b0141aca2a09ee7c7b93d59f7dbb2a0f331347051571e78e387722ac0",
+    "kernels/geometry/primitive.h": "e31a6784a7ae165bf1d11863fd083cea0dc1bf1083a058b365d5a262e566400b",
+    "kernels/geometry/primitive4.cpp": "546120ba3ee6984ac1ac4fa926208ac8eee63f87e54ea7a214b909fc64c02006",
     "kernels/geometry/quad_intersector.h": "2b95d9bb8e0437ad7340795dea4ef8caad5ff6de647b912e977ef5de4d98d7b6",
-    "kernels/geometry/quad_intersector_moeller.h": "6b4f65469ff8adf0d2a3f421405de3e3f80148644eeddcff62183340395bc166",
-    "kernels/geometry/quad_intersector_pluecker.h": "3c6c856f72c54d133a0ed7114734f18e225b8b78543b07363396479c442ec765",
-    "kernels/geometry/quadi.h": "84e41bc4596cd45a7c92285d9b0b81e9e237f6df411f0a3c3390b3265443e524",
+    "kernels/geometry/quad_intersector_moeller.h": "6ea8d0b98e7230c870328ca06b10fbb86559eb886f1505bb5480e0dcced639bf",
+    "kernels/geometry/quad_intersector_pluecker.h": "2586d976bf727040cacbcd224e62ad7ef10ee09f50feea9ccac2afdaf99d4eb4",
+    "kernels/geometry/quadi.h": "d8f274065a6bcc9d6b3491ee6211602b35534ed861fc193fe1dfd612fa5a80fe",
     "kernels/geometry/quadi_intersector.h": "48a5f8a47a5721b5e10158b639f703af2522cf4f31c058f65dee12212c600cab",
     "kernels/geometry/quadv.h": "d67853184d29c8919d65149915bcb9d02e92facd6d93e7d10370060f6dd0d1a7",
     "kernels/geometry/quadv_intersector.h": "ee34a1e4e4f4f0242dc2a44fa2bcef81c9649ed821e88f5dd1efc8ca112c7a59",
-    "kernels/geometry/roundline_intersector.h": "9e92d0b88769493a3274b76aa25c92cb5f361ca63b7627289b95044eec6bacae",
+    "kernels/geometry/roundline_intersector.h": "b2847f299c2735dbd6327ba7c48ff2c12cb9d238bbbf847f8bf78a93fcfb02fc",
     "kernels/geometry/roundlinei_intersector.h": "6ab9a9455311ca6b3021023c92719da05ec35e10bd3dfa58e1f04c065bf0da66",
-    "kernels/geometry/sphere_intersector.h": "b444c5ceb1e2535c54ec96f2b0593ed13c5614878c0e5660cf16d7c0e94061c1",
+    "kernels/geometry/sphere_intersector.h": "f5eba8cc545db64f59618eb775fab7d5a18daa8f1d93762c901b2b811443cc37",
     "kernels/geometry/spherei_intersector.h": "f244989668c8ef328e0d5bac9045d9938abbabe55498e3fbb42f1dfa9b91b700",
     "kernels/geometry/subdivpatch1.h": "24bfca6024c0fbb3b3abdb392030bae2aae142b9835e85e5142c804107197761",
-    "kernels/geometry/subdivpatch1_intersector.h": "5971537014e7e662e68806af5cd3d3951f68c27023a31651f9647bbb8824bfce",
-    "kernels/geometry/subgrid.h": "5cd979ae181e07ead106da643fcf1ccbe7284cbb51d896f1e2f3506450a3eae0",
-    "kernels/geometry/subgrid_intersector.h": "109365fbde50a382de984db14782555035eb3e5ff3ad914ee0e49535360f900a",
-    "kernels/geometry/subgrid_intersector_moeller.h": "b0b4049030fdf913aad0f3b2cab07ff3f1d02f51434da4ae01daf36eea0c2852",
-    "kernels/geometry/subgrid_intersector_pluecker.h": "c33ae9dbacb394928a4de28dbbf502da4aa3535dbd0f0c9a033c3f0cba15a9da",
-    "kernels/geometry/subgrid_mb_intersector.h": "3e22c94559f22614f0d7cf3856bf46272f62f13e1974de072a0a65cfd0626a63",
+    "kernels/geometry/subdivpatch1_intersector.h": "4e505f46468a7d1ef5c7763bb7e018ac3171396403cf3bb7eaf19039faef1371",
+    "kernels/geometry/subgrid.h": "81fc0cbbcf091357e038fd83268dd90420b661833c659e2fdd91a9208c2ec929",
+    "kernels/geometry/subgrid_intersector.h": "4ad3d34e08f7b76aceb3937e57485d0f1b97b448d0eef0e3c62b0f9da0e905f3",
+    "kernels/geometry/subgrid_intersector_moeller.h": "f2984790f313061eae651822d82e9afcdca378d4389ae06418469db87d7bd932",
+    "kernels/geometry/subgrid_intersector_pluecker.h": "878f0306bd79d7bbbfbb865063ecbb28ebd4294e98194f07c0a42a3e1e2e7873",
+    "kernels/geometry/subgrid_mb_intersector.h": "143dc5eafbc1599f856c9b60099e825a7ed43fdb148837d921ff03cf33f7d69c",
     "kernels/geometry/triangle.h": "702cfbd333ee6038a46c88489a481524e42485b2842af3c074e3de08be2d1acb",
     "kernels/geometry/triangle_intersector.h": "ede81666da1e6b22eeb10423014135f63396b2a80734adb578cae224af5ce1d6",
-    "kernels/geometry/triangle_intersector_moeller.h": "bc551a0306c71f0bd609738a7e5187f59fa4603b7524b1f228a45994398cc3ab",
-    "kernels/geometry/triangle_intersector_pluecker.h": "91c0cf79c752c81c339af1b31f4f8f11ec1c236ca307d2298204c8e472c0b0dd",
-    "kernels/geometry/triangle_intersector_woop.h": "eede9d1819557c8c9010ddd54dac1469adc56ccd359b843f03cbbdca611034b9",
+    "kernels/geometry/triangle_intersector_moeller.h": "bf89cd6e4ce4f61b92d45a46d4b53e91fb2a9a7cef28eb947fb4679649e73923",
+    "kernels/geometry/triangle_intersector_pluecker.h": "ad80912f933f70b245e9172445ad18ccfd3d72ca04c49729b8484673fb158c59",
+    "kernels/geometry/triangle_intersector_woop.h": "bd3dc6c4cd34155248b4054bc03d2609d3ed283f63f5e0271473e81646efa008",
     "kernels/geometry/triangle_triangle_intersector.h": "f9ed3d2ffcd0cbf3cf86b77eed11f19760f924f82fa70a0954c11762bd29a032",
-    "kernels/geometry/trianglei.h": "0374f8501cdc22f3bcbd54f69ae8097bd1ff35e4846bbd6771c067465849fd97",
+    "kernels/geometry/trianglei.h": "c17f4c3540303356f9a56b1776ada7606c3aba057042619b75a98266730329f7",
     "kernels/geometry/trianglei_intersector.h": "372a87c677fab58596ba753dc40b14c916ca837ecf88e3ee0df19726ee15945e",
     "kernels/geometry/trianglev.h": "4e350ebc5db28c299aa9da69c498324ab57363b3b7ddeb27f4436b5d781c31b0",
     "kernels/geometry/trianglev_intersector.h": "ed9d7a2df02065d7308feaeae34ef0d0b73e629a97e975d853f8de75b682ed1b",
@@ -349,25 +349,25 @@
     "kernels/geometry/trianglev_mb_intersector.h": "baa31c47ef06c30ffdc60e8a15cf1761e41c950ae8067cbc3cc05a2edc9a9eb4",
     "kernels/hash.h": "585f2765fa17e707e7dd35e7cdebfa1acd6afce8a7fa54771fa8c213dc39df2a",
     "kernels/subdiv/bezier_curve.h": "4a00088bac26f5981cefba3bf4f624857b59de75d070bd98ef9754caa0b403e2",
-    "kernels/subdiv/bezier_patch.h": "a96be5ee4d0caaa48c3a2a7abad4fe47623dbd60b51f075ca2ee7170f2b4cc41",
-    "kernels/subdiv/bilinear_patch.h": "92acf4e7b0835f9595e7d67b4b7dd01cb4cadbbb58285743e96b53c79161660b",
+    "kernels/subdiv/bezier_patch.h": "ef64c9709b900f9fdb573035388df57ba540ee3c1079422d2c4632a16e940452",
+    "kernels/subdiv/bilinear_patch.h": "a949309d8016c752312db415074f121a379f4e8569722ea39bf8267b3990353a",
     "kernels/subdiv/bspline_curve.h": "6992f5075e1274a2f7e6e045a0a8746a4fd1272f0749b673daf91b28f8a6240b",
-    "kernels/subdiv/bspline_patch.h": "d7aa5527e5dbad1127176a84ec01a94838e0c5cc9bc9770b7f1e075a61066bcf",
+    "kernels/subdiv/bspline_patch.h": "215cc911a87bbf3ca070f83eca0a3eb6798cfc96ca6c1536da20eab5704a331b",
     "kernels/subdiv/catmullclark_coefficients.h": "9a3a7e9e419d2fc1a8fce986550272b932ad01c8f214365a1a40df44cce3f904",
     "kernels/subdiv/catmullclark_patch.h": "adf1cf7a12205fada0363baec0a78d9aae63a33f8aa41e18a0fcc0c558237a49",
     "kernels/subdiv/catmullclark_ring.h": "19b477047bcb803c2fcba18b41c52b1a70fdd2f1e0fb62e9faa5b22d28bedb6b",
     "kernels/subdiv/catmullrom_curve.h": "1440b5aff8e29c7d3841e3d1dd7d0d2f12a268e34949e6963bbb841b5350a918",
-    "kernels/subdiv/feature_adaptive_eval_grid.h": "2a6203c8f4d24ab99b1d695d93749b1750214b21da909507796aa36cdea816d2",
-    "kernels/subdiv/gregory_patch.h": "6a83ce9aea0acfbdd082a28496d7453b875a834418b7e6c40ca982e2229ae74d",
+    "kernels/subdiv/feature_adaptive_eval_grid.h": "3961fe89467806605d39c9ae4c5c564edb81357f3972f24cc48c862713959279",
+    "kernels/subdiv/gregory_patch.h": "1c7b8d253e25be3793a2c537b02b3e2f457cb36a207433b766535e144e30b4ba",
     "kernels/subdiv/gregory_patch_dense.h": "7e4ccd6a3f3dc0f5b99a162077df99ce01c8e7f15f95ab0fc009aeab67dca353",
     "kernels/subdiv/gridrange.h": "e1878d12597223e32396b64412c7f9428aec67a108dc96fd2828277b1e604d11",
     "kernels/subdiv/half_edge.h": "dd5b635c2fd1a6391290e35f94367a5e541fd26e436db70d421519661be61fde",
     "kernels/subdiv/hermite_curve.h": "8157171cd36b2513cb9c62c76f91181dfe4ec799e828d586b5484389104c1c07",
-    "kernels/subdiv/linear_bezier_patch.h": "8e0c5808894b9c612a69f42a2a029ad7a5988dbc53e6666f0556b45bd3c7d082",
-    "kernels/subdiv/patch.h": "af86e28629f3a84d190f77ae69d09a70af8fa088b5818346691fd90c91f96583",
-    "kernels/subdiv/patch_eval_grid.h": "8ce1f95fe261921103ac1dea516ae2c273e3a787be59acd02f7eb94358db4e6d",
+    "kernels/subdiv/linear_bezier_patch.h": "7fda24a5c22d2357f85c62cd6b87be076b26d9ed9a2c59f737493328db9a01e9",
+    "kernels/subdiv/patch.h": "2223946e7e3ab1e876e874ad3139ead9078dd07d47da403f6886ad4d8516898f",
+    "kernels/subdiv/patch_eval_grid.h": "1b7b3115e2859270323552ce2694936d56f20dd588fb9f873fe30d44033ecee8",
     "kernels/subdiv/subdivpatch1base.h": "39d2c359d7899a4efd41488d596b01c02a14406597c97cc4ffd28c899cb76f66",
-    "kernels/subdiv/tessellation.h": "fd71ee36056ad85eada7b7ccd41a4caf60401af6f71f4b82c4ecf98c6e98b187",
+    "kernels/subdiv/tessellation.h": "157602339b24fa205502eb60baedbf061e919dcafb904d4a5dff519ac9c21801",
     "kernels/subdiv/tessellation_cache.h": "e2056aa52ccf14977717c7e4c3f5c6c500044e1c758070488fab35d5ec99a03e"
   },
   "pragmaDirectives": [
@@ -754,6 +754,41 @@
   "patch": "Rocks.patch",
   "modifications": [
     {
+      "file": "common/algorithms/parallel_for.h",
+      "upstreamSha256": "2829492dd4d2dfc9076b6edb5fadc1ac9a9684bfe7117d5b68da1949c93f5ade",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/algorithms/parallel_for_for.h",
+      "upstreamSha256": "dc8014a3cfb1205fbbdae0429dfc99438f58edef744f49c5124c02d7f85a5336",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/algorithms/parallel_for_for_prefix_sum.h",
+      "upstreamSha256": "c83eff9e06bc4da945fd2580878633ee982ffce9a41831ece65eac9d445a3ce2",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/algorithms/parallel_partition.h",
+      "upstreamSha256": "984ef8463c2d3c5509bdb97abcc3cdeb7ad5e652de4e62edb47bb2e198591776",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/algorithms/parallel_prefix_sum.h",
+      "upstreamSha256": "e3942b65b2649b12f81d88758f9b112ef2806cda3e25f1565cf1b04a4c372bd4",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/algorithms/parallel_reduce.h",
+      "upstreamSha256": "ef4089cc0293c14a25c29a907078d4ee477f662e2f1a01f8a1db0bbb708bdd3b",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/algorithms/parallel_sort.h",
+      "upstreamSha256": "5db5689828e247bcdbb64214fd67e6b72be1145b824178a770f2bdfb63a95f55",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
       "file": "common/math/bbox.h",
       "upstreamSha256": "fe69697c6580181934b1a7082ae2c9ec7012f99fcd2a75f4310a0c619061f9e5",
       "reason": "Declare the implicitly generated copy operation explicitly (deprecated-copy warning)."
@@ -766,7 +801,7 @@
     {
       "file": "common/math/lbbox.h",
       "upstreamSha256": "75e32d0ab5c41befdb04d9fcff3bf7b66238fb21f4e346b9b4ee7e146b457e1d",
-      "reason": "Declare the implicitly generated copy operation explicitly (deprecated-copy warning)."
+      "reason": "Declare the implicitly generated copy operation explicitly (deprecated-copy warning). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "common/math/range.h",
@@ -774,29 +809,79 @@
       "reason": "Declare the implicitly generated copy operation explicitly (deprecated-copy warning)."
     },
     {
+      "file": "common/math/vec2.h",
+      "upstreamSha256": "58547f5490e375eb28ebcf26c506945cc75030631ba364308e4d4d9d9b577f95",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
       "file": "common/math/vec2fa.h",
       "upstreamSha256": "d32b9a7693574ae8e91ece7f2ca15f19ce6dbf0874e244994ba3527551e8ebea",
-      "reason": "Compute reciprocals and reciprocal square roots with exact division, because the bits of the approximate instructions differ between CPU vendors and reach the hit distances (Docs/Design/Ignis section 14.10.2)."
+      "reason": "Compute reciprocals and reciprocal square roots with exact division, because the bits of the approximate instructions differ between CPU vendors and reach the hit distances (Docs/Design/Ignis section 14.10.2). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/math/vec3.h",
+      "upstreamSha256": "dc1a237f655605ab3445252082e8d9352cbf029469ff1011388c6c2afedd9870",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/math/vec3ba.h",
+      "upstreamSha256": "f1adb25fd2700d92bc51193d30aa46325c76b498fa815d9f3d49e5d6064b9aba",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "common/math/vec3fa.h",
       "upstreamSha256": "409fc359ec3f87a85c7da2e41e1fc51bae19f96d8c72ca3870a75b7bb00d45fc",
-      "reason": "Compute reciprocals and reciprocal square roots with exact division, because the bits of the approximate instructions differ between CPU vendors and reach the hit distances (Docs/Design/Ignis section 14.10.2)."
+      "reason": "Compute reciprocals and reciprocal square roots with exact division, because the bits of the approximate instructions differ between CPU vendors and reach the hit distances (Docs/Design/Ignis section 14.10.2). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/math/vec3ia.h",
+      "upstreamSha256": "acb371371ff3dae82450e815d0423c741fa22fec47d5cbea8978e54bfaf1be38",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/math/vec4.h",
+      "upstreamSha256": "97047cf240d75f557e266a08e98ec3defc93e4315e293bb80c8ac57dafb34382",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/simd/arm/avx2neon.h",
+      "upstreamSha256": "fdb10fea09e8f29f2b19a50cac8010bc54ea971fb3c1caabc8da1e12c70ef1a1",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/simd/arm/sse2neon.h",
+      "upstreamSha256": "8a9c86017dc99b506a23d1168931bf29013e8da00a37d2443e016ed50b2e1470",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "common/simd/vboolf4_sse2.h",
       "upstreamSha256": "f498dfba3994703bb013037c5475c2188d82c43b14760b8911e7401fc372821c",
-      "reason": "Drop the meaningless const of two return types (ignored-qualifiers warning)."
+      "reason": "Drop the meaningless const of two return types (ignored-qualifiers warning). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "common/simd/vfloat4_sse2.h",
       "upstreamSha256": "e95bb9a34432ac4441953eb376547bbe733c6484c74f9169fa0cdbdf6bd36d13",
-      "reason": "Compute reciprocals and reciprocal square roots with exact division, because the bits of the approximate instructions differ between CPU vendors and reach the hit distances (Docs/Design/Ignis section 14.10.2)."
+      "reason": "Compute reciprocals and reciprocal square roots with exact division, because the bits of the approximate instructions differ between CPU vendors and reach the hit distances (Docs/Design/Ignis section 14.10.2). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/simd/vint4_sse2.h",
+      "upstreamSha256": "575b16e2d7013ea50a0c42b5900a3be5e6f779e72846399ec18fb74a665eb37e",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "common/simd/vuint4_sse2.h",
+      "upstreamSha256": "248f0041229ced97fcadae7ca58c2cdb36fafe3ada14de2d394bc2a913f2ccc7",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "common/sys/alloc.cpp",
       "upstreamSha256": "c6c60e9a72e9779029d67a1f796a8ef5678f1114cf4586f535d78380da9fe4ac",
       "reason": "Guard WIN32_LEAN_AND_MEAN, which the engine build defines on the command line."
+    },
+    {
+      "file": "common/sys/alloc.h",
+      "upstreamSha256": "baf3de1def1cb8592d3b44d8d5933bc45cb4fbe4fef8517116236fa2d44da3b4",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "common/sys/array.h",
@@ -834,9 +919,29 @@
       "reason": "Guard WIN32_LEAN_AND_MEAN, which the engine build defines on the command line."
     },
     {
+      "file": "kernels/builders/bvh_builder_morton.h",
+      "upstreamSha256": "abcf5b520b1db8a1a82178593e05189a0a773e8750a0e7ff0c073fbdf194960e",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
       "file": "kernels/builders/bvh_builder_msmblur.h",
       "upstreamSha256": "cef97b84c0fdb4a73824af9d06601c698870b35d37653daf56f86f73853ab9de",
-      "reason": "Compare values of the same signedness (sign-compare warning)."
+      "reason": "Compare values of the same signedness (sign-compare warning). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/builders/heuristic_binning.h",
+      "upstreamSha256": "cf99f3d5eb5a09ab60c8c5865dbb3882fe0c7f54db3d7e75e9221ad1efb416e8",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/builders/heuristic_openmerge_array.h",
+      "upstreamSha256": "d7de94971b6e4e09f4b6c81c29ce75bf975b045d139099aae475708fb75fd8fa",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/builders/heuristic_spatial_array.h",
+      "upstreamSha256": "68ccb444091258dc1fc9f692143f1b9001fd69115ed8182d93f5515fc785627d",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "kernels/builders/heuristic_timesplit_array.h",
@@ -844,14 +949,159 @@
       "reason": "Compare values of the same signedness (sign-compare warning)."
     },
     {
+      "file": "kernels/builders/primref_mb.h",
+      "upstreamSha256": "f4a7f072f18ff393c6dd06d1b38c888db6b72224e4dcde2f1d99e69d57588420",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/builders/primrefgen.cpp",
+      "upstreamSha256": "13e706e228c00d62c196a9eefc3940b942b986ae7524c8e76f83e765b4069c50",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/builders/primrefgen_presplit.h",
+      "upstreamSha256": "fb2f4b6277e5fa2a4420a0ae6b0767827f62580297dafa3376f3f33b8f55833d",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/builders/splitter.h",
+      "upstreamSha256": "b08b1cd50df00849e706bf2008d8564e42525f9980cbc9543dabf2a0d75d9c2e",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh.h",
+      "upstreamSha256": "429ff7b5f4f52c209c11b10d73716d2cf8c63aaab054ddb42e50e1647fdb33bc",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh4_factory.cpp",
+      "upstreamSha256": "e2f1be4e6a6ae5349650c045bdc350e8fbc84bc5a71f1acd3eed7ab084ef8327",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_builder_morton.cpp",
+      "upstreamSha256": "395f282f88a197400a9443e74acd204777498be4217ab3f4f8d2c7c11a68ea0b",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_builder_sah.cpp",
+      "upstreamSha256": "0bf97c180dc3885f041955a2cabbc2ebce034a590033a7fbe4f3d56fcedad0bc",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_builder_sah_mb.cpp",
+      "upstreamSha256": "be6009154e35fbb1d9090bf19ac8c2b3a966c82c8a52f759e63d668def212301",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_builder_sah_spatial.cpp",
+      "upstreamSha256": "e5d61124bbaf41e55faeb0865efaaa14b4dcf72b61ae03eca5ee28624639f566",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_builder_twolevel.cpp",
+      "upstreamSha256": "b7c2c7851a23a5e1ded3b5062d4c86e29f752de8785a1e76ecfd8b8ca35408b4",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_intersector1.cpp",
+      "upstreamSha256": "714d3443b6d7bb23e0a6ecf3a8da08b0e22f01a1f8059eb645c91188e563f0f5",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_node_aabb.h",
+      "upstreamSha256": "2f0181b6ffb237602642d7aac08eb84386c1e6361823bb58d49f06dc2ab728cc",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_node_aabb_mb.h",
+      "upstreamSha256": "f6099b93ca2711139685aae55807e8052600358edb2012c56e064c6e5c3c8bea",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_node_qaabb.h",
+      "upstreamSha256": "5731295ba823f98eb36a3cc321d851e31135d916857306941127980536901bf6",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_refit.cpp",
+      "upstreamSha256": "0123dbe290e626d87d4562b484d07858951bc583c1f0658070daec6163123b18",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_rotate.h",
+      "upstreamSha256": "34fd97cc0c47b6b12a7d3ddcaa8119ffffae6ffc52f42c4debf1152a370530a0",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_statistics.h",
+      "upstreamSha256": "c1a3d65569fdc26a2377b97864e7314dba79ea47770525385cbd97e37d4095b3",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/bvh_traverser1.h",
+      "upstreamSha256": "77089efec16cde9d327436b6b13daf568ad08b361e70be8e11fdea6118fe2467",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/node_intersector1.h",
+      "upstreamSha256": "b4c77fcb4219cfa5f7506101708a7362585b34a6291de170c8c6252d76620c9a",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/bvh/node_intersector_packet.h",
+      "upstreamSha256": "80a389c2669f49e7b6d25c93ac380282f3995bd76fc1f0255bff7b74805a87df",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
       "file": "kernels/common/accel.h",
       "upstreamSha256": "eaedb7fd450e1c0cae214ee79269b57eabe41c10256a20d297e19805a621f19e",
-      "reason": "Convert the intersector function pointers through void* (cast-function-type-mismatch warning)."
+      "reason": "Convert the intersector function pointers through void* (cast-function-type-mismatch warning). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/alloc.h",
+      "upstreamSha256": "c2f5e00d79b1a0eb91f68d623e5359062920f8932d04b1a3ba38c89cab4f53d8",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "kernels/common/buffer.h",
       "upstreamSha256": "9a8b72979947e1cce921c9db9adf843af6a0feaf275cda2e7ddcb843f06a02fb",
-      "reason": "Take the device reference after the allocation, because a refused allocation throws in the constructor and would leak the device."
+      "reason": "Take the device reference after the allocation, because a refused allocation throws in the constructor and would leak the device. Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/builder.h",
+      "upstreamSha256": "01ef3dfe12e3e2747f7d242bb9a23f2512ff3bd9ce4cfba2d89371006a3bcb09",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/context.h",
+      "upstreamSha256": "e93015d6e0a8b00fe0fe33f429744384bbab606dcb8b9f1ecc92d7dcb8e74490",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/device.cpp",
+      "upstreamSha256": "ca92e5a35be07962e8814cea7b9071e8e6c80a2949e87246cf0abee9487cce16",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/device.h",
+      "upstreamSha256": "02cafbbed3075aaea6f9b7d5248557502b87f0fbe0170b63e71fcf479aea20c0",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/geometry.h",
+      "upstreamSha256": "fc1bf819c7b441ee389eebb73dc23e26ccd6438bfd92c1ac61f8b0a6780cf57f",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/instance_stack.h",
+      "upstreamSha256": "a82c2bcd284c4c9ce8dac984e18b51b44b862e42ce1fa21cdb41b961457a739d",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/isa.h",
+      "upstreamSha256": "c799d42249f9c5e36f01933e8efc3cf2bab321b4c47f181c3e4257ac0d73779f",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "kernels/common/motion_derivative.cpp",
@@ -859,9 +1109,49 @@
       "reason": "Compare values of the same signedness (sign-compare warning)."
     },
     {
+      "file": "kernels/common/rtcore.cpp",
+      "upstreamSha256": "3048948e0daa31b2cc33325e497b2762ef17bb901b8ce31df1c076e22f975273",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/rtcore_builder.cpp",
+      "upstreamSha256": "c45b34a4957bac2e8747f631dc8c592dbdaa7cbc2f379f148759c077630ffe5e",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/scene_curves.h",
+      "upstreamSha256": "26787341544983b4f439f724b7791a6460db920d0e9036db889fde5b786f769c",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/scene_grid_mesh.h",
+      "upstreamSha256": "407b191cd77cf5f63a8aac68c56525c48293ff57d8a0efdc4ec8492f724e2d76",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
       "file": "kernels/common/scene_instance.cpp",
       "upstreamSha256": "a11dc0a2359f51712d498ae1ab81b72ce4a6c4daf7882135e4b3307023f9b2de",
       "reason": "Request all counted memory in one step before allocating, because a refusal in the middle of the constructor would leak the transforms and their count."
+    },
+    {
+      "file": "kernels/common/scene_instance.h",
+      "upstreamSha256": "840b4872e4a8c0ddfe1410f1323addc3501f2d8fdd6d7b687fe0a92dd7af2d49",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/scene_points.h",
+      "upstreamSha256": "1a0ccb35d934c80c4771720b622f079d0cec386af5da596afb4ec423bf9b7dc2",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/scene_subdiv_mesh.h",
+      "upstreamSha256": "9eab8e3cdd925306efe06bf33231d3149fa97aaa2949dcc1e61e762cc8c6e904",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/common/scene_user_geometry.h",
+      "upstreamSha256": "a56b57b2544da858e4fb71bee8ea14f32f2af64674d2c48f0f92f2d1835d6337",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "kernels/config.h",
@@ -869,14 +1159,189 @@
       "reason": "Added file: the header the upstream CMake build generates, written for the fixed Rocks configuration (triangles and instances only, ray mask and filter functions on)."
     },
     {
+      "file": "kernels/geometry/coneline_intersector.h",
+      "upstreamSha256": "a824fd0525e0e5935897d1e9a331e407452a41a158defff5b2b68287388509f0",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/curveNi.h",
+      "upstreamSha256": "c3ed8700ef254ccacc560ca15a13afddee03f5120f95e00f916b48dcdf4886bc",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/curveNi_mb.h",
+      "upstreamSha256": "b3b31c5762875a6748fcde36bb8e76dd8cc7f4f8e2b65cbc0d408ef8702a5b0f",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/curve_intersector_distance.h",
+      "upstreamSha256": "59f4ea855234475a5a6317dbe571420004425864bb50ebccb2b50e90f1ed908c",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/curve_intersector_oriented.h",
+      "upstreamSha256": "48969030d537db003fc9af003013708866d3daff5429927977719436a0448cd0",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/curve_intersector_precalculations.h",
+      "upstreamSha256": "65b4095b80b6f149c8c7e840bcf0a50335e7395a444b824f3fa7ca7f2895cdc7",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/curve_intersector_ribbon.h",
+      "upstreamSha256": "e042408e84aecd8f28ad72c82b2bd3e266bf08b78f332a9ba4641682bd80c397",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/curve_intersector_sweep.h",
+      "upstreamSha256": "066eb578d68725f720d0ce71a69dbcf5b567bdcacb0fed06cff7e57d1d02eb52",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/curve_intersector_virtual.h",
+      "upstreamSha256": "9c249ef9808405398d429b26b24d3897cf06d2c696d798d95694b2ca24811f00",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/disc_intersector.h",
+      "upstreamSha256": "a02e6281ae9bdef9bd77e3e49d9505cc7cdd25a44dd441908d05433cb64ba033",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/grid_soa.h",
+      "upstreamSha256": "9ea33aeb8677a69db7ffa60a05e2b2edaef50a99f24025cd3d6cc9c94cb42270",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/grid_soa_intersector1.h",
+      "upstreamSha256": "04f554aef0101499ef26adfd9ca83b4386febf7e4797b7207d4afcf432bdc0ae",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/grid_soa_intersector_packet.h",
+      "upstreamSha256": "4521fc0a048676e0960597d4218c1aa8bc6f9a850adcd1a290e38bd6f02e20ac",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/instance.h",
+      "upstreamSha256": "5685f2cc4aab87b26b962a63302592d4bb3961c83fd1de8c59b667a95755d6d3",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
       "file": "kernels/geometry/instance_array.h",
       "upstreamSha256": "f745220adcfb18e66103b7c189c580a79a0e91bef58155cdc2d350cf89f00bb8",
-      "reason": "Compare values of the same signedness (sign-compare warning)."
+      "reason": "Compare values of the same signedness (sign-compare warning). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/instance_array_intersector.h",
+      "upstreamSha256": "4b0949529cdbe20a5cb6fa4230654fb7e2e039beb25525be46160d662b4edd88",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/instance_intersector.cpp",
+      "upstreamSha256": "ed0702797516808d658837a32f9bb483963c0332d81ba17782a37342792f12a0",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/instance_intersector.h",
+      "upstreamSha256": "9dd8abd0cdfdb200a76976a9dac7b46860101cfe3d4c15a5fc3098d9d88c999d",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/intersector_epilog.h",
+      "upstreamSha256": "8da4676190e8357fd46e836b29ccb374fc04bb4e2aff6f9005ea87bbaaea716c",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/intersector_iterators.h",
+      "upstreamSha256": "2a50df7b58125e66fcc2c2bb5641450e460aa0a3473b4736bf2bb4f88bf90442",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/linei.h",
+      "upstreamSha256": "3f15cdb3ebe3a1b7c2d03fbd0a6e58ea190aa8fb3612d328da763eb9d63c8d0b",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/object.h",
+      "upstreamSha256": "73e7bd61137d8df4da04ab7a8bf8c5fce53091cdb5a599edf75189f5340ee434",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/object_intersector.h",
+      "upstreamSha256": "3d0af9e08349508bcec55e1eb1de0420e7873f1cc7e7f9bd4ba39ff8565aa7c9",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/pointi.h",
+      "upstreamSha256": "739d7419494251492b5292431b131ef9c259508543887ee575237580e58b6309",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/primitive.h",
+      "upstreamSha256": "f5e05d78c1e9cf9e5a92968e31a91628a748b796e8996ad903cdd89c0321ae46",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/primitive4.cpp",
+      "upstreamSha256": "3ef88b5353d26d2789aac6de8a7d35445a3214a3db5a09b7c085da64808d4014",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/quad_intersector_moeller.h",
+      "upstreamSha256": "6b4f65469ff8adf0d2a3f421405de3e3f80148644eeddcff62183340395bc166",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/quad_intersector_pluecker.h",
+      "upstreamSha256": "3c6c856f72c54d133a0ed7114734f18e225b8b78543b07363396479c442ec765",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "kernels/geometry/quadi.h",
       "upstreamSha256": "ae31c7cf459fafbfb6839e5da5ba9d51b5209f62e5397c51823db7cb6ebe76b8",
-      "reason": "Compare values of the same signedness (sign-compare warning)."
+      "reason": "Compare values of the same signedness (sign-compare warning). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/roundline_intersector.h",
+      "upstreamSha256": "9e92d0b88769493a3274b76aa25c92cb5f361ca63b7627289b95044eec6bacae",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/sphere_intersector.h",
+      "upstreamSha256": "b444c5ceb1e2535c54ec96f2b0593ed13c5614878c0e5660cf16d7c0e94061c1",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/subdivpatch1_intersector.h",
+      "upstreamSha256": "5971537014e7e662e68806af5cd3d3951f68c27023a31651f9647bbb8824bfce",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/subgrid.h",
+      "upstreamSha256": "5cd979ae181e07ead106da643fcf1ccbe7284cbb51d896f1e2f3506450a3eae0",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/subgrid_intersector.h",
+      "upstreamSha256": "109365fbde50a382de984db14782555035eb3e5ff3ad914ee0e49535360f900a",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/subgrid_intersector_moeller.h",
+      "upstreamSha256": "b0b4049030fdf913aad0f3b2cab07ff3f1d02f51434da4ae01daf36eea0c2852",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/subgrid_intersector_pluecker.h",
+      "upstreamSha256": "c33ae9dbacb394928a4de28dbbf502da4aa3535dbd0f0c9a033c3f0cba15a9da",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/subgrid_mb_intersector.h",
+      "upstreamSha256": "3e22c94559f22614f0d7cf3856bf46272f62f13e1974de072a0a65cfd0626a63",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "kernels/geometry/triangle.h",
@@ -884,9 +1349,24 @@
       "reason": "Compare values of the same signedness (sign-compare warning)."
     },
     {
+      "file": "kernels/geometry/triangle_intersector_moeller.h",
+      "upstreamSha256": "bc551a0306c71f0bd609738a7e5187f59fa4603b7524b1f228a45994398cc3ab",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/triangle_intersector_pluecker.h",
+      "upstreamSha256": "91c0cf79c752c81c339af1b31f4f8f11ec1c236ca307d2298204c8e472c0b0dd",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/geometry/triangle_intersector_woop.h",
+      "upstreamSha256": "eede9d1819557c8c9010ddd54dac1469adc56ccd359b843f03cbbdca611034b9",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
       "file": "kernels/geometry/trianglei.h",
       "upstreamSha256": "5a2852ddc139cecb0774ff4e83fc921213c754a6349500ee3dd8de8ef343576b",
-      "reason": "Compare values of the same signedness (sign-compare warning)."
+      "reason": "Compare values of the same signedness (sign-compare warning). Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     },
     {
       "file": "kernels/geometry/trianglev.h",
@@ -907,6 +1387,51 @@
       "file": "kernels/subdiv/bezier_curve.h",
       "upstreamSha256": "52bfaec0605bf1083963d31147dd2b2f5dd9d2de5e52ed0da1bc4506f966631a",
       "reason": "Declare the implicitly generated copy operation explicitly (deprecated-copy warning)."
+    },
+    {
+      "file": "kernels/subdiv/bezier_patch.h",
+      "upstreamSha256": "a96be5ee4d0caaa48c3a2a7abad4fe47623dbd60b51f075ca2ee7170f2b4cc41",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/subdiv/bilinear_patch.h",
+      "upstreamSha256": "92acf4e7b0835f9595e7d67b4b7dd01cb4cadbbb58285743e96b53c79161660b",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/subdiv/bspline_patch.h",
+      "upstreamSha256": "d7aa5527e5dbad1127176a84ec01a94838e0c5cc9bc9770b7f1e075a61066bcf",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/subdiv/feature_adaptive_eval_grid.h",
+      "upstreamSha256": "2a6203c8f4d24ab99b1d695d93749b1750214b21da909507796aa36cdea816d2",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/subdiv/gregory_patch.h",
+      "upstreamSha256": "6a83ce9aea0acfbdd082a28496d7453b875a834418b7e6c40ca982e2229ae74d",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/subdiv/linear_bezier_patch.h",
+      "upstreamSha256": "8e0c5808894b9c612a69f42a2a029ad7a5988dbc53e6666f0556b45bd3c7d082",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/subdiv/patch.h",
+      "upstreamSha256": "af86e28629f3a84d190f77ae69d09a70af8fa088b5818346691fd90c91f96583",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/subdiv/patch_eval_grid.h",
+      "upstreamSha256": "8ce1f95fe261921103ac1dea516ae2c273e3a787be59acd02f7eb94358db4e6d",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
+    },
+    {
+      "file": "kernels/subdiv/tessellation.h",
+      "upstreamSha256": "fd71ee36056ad85eada7b7ccd41a4caf60401af6f71f4b82c4ecf98c6e98b187",
+      "reason": "Build without warnings on Clang with GNU arguments: mark unused parameters with [[maybe_unused]], mark anonymous structs with __extension__, drop extra semicolons after macros and use C++ list initialization instead of compound literals."
     }
   ]
 }

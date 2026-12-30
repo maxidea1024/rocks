@@ -23,10 +23,10 @@ namespace embree
       }
 
       __forceinline BSplinePatchT(const CatmullClarkPatch& patch,
-                                  const BezierCurveT<Vertex>* border0,
-                                  const BezierCurveT<Vertex>* border1,
-                                  const BezierCurveT<Vertex>* border2,
-                                  const BezierCurveT<Vertex>* border3)
+                                  const BezierCurveT<Vertex>* border0 [[maybe_unused]],
+                                  const BezierCurveT<Vertex>* border1 [[maybe_unused]],
+                                  const BezierCurveT<Vertex>* border2 [[maybe_unused]],
+                                  const BezierCurveT<Vertex>* border3 [[maybe_unused]])
       {
         init(patch);
       }
@@ -35,16 +35,16 @@ namespace embree
         init(edge,vertices,stride);
       }
 
-      __forceinline Vertex hard_corner(const                    Vertex& v01, const Vertex& v02, 
-                                       const Vertex& v10, const Vertex& v11, const Vertex& v12, 
-                                       const Vertex& v20, const Vertex& v21, const Vertex& v22)
+      __forceinline Vertex hard_corner(const                    Vertex& v01 [[maybe_unused]], const Vertex& v02 [[maybe_unused]], 
+                                       const Vertex& v10 [[maybe_unused]], const Vertex& v11, const Vertex& v12, 
+                                       const Vertex& v20 [[maybe_unused]], const Vertex& v21, const Vertex& v22)
       {
         return 4.0f*v11 - 2.0f*(v12+v21) + v22;
       }
 
-      __forceinline Vertex soft_convex_corner( const                    Vertex& v01, const Vertex& v02, 
-                                               const Vertex& v10, const Vertex& v11, const Vertex& v12, 
-                                               const Vertex& v20, const Vertex& v21, const Vertex& v22)
+      __forceinline Vertex soft_convex_corner( const                    Vertex& v01 [[maybe_unused]], const Vertex& v02 [[maybe_unused]], 
+                                               const Vertex& v10 [[maybe_unused]], const Vertex& v11, const Vertex& v12, 
+                                               const Vertex& v20 [[maybe_unused]], const Vertex& v21, const Vertex& v22)
       {
         return -8.0f*v11 + 4.0f*(v12+v21) + v22;
       }
@@ -281,7 +281,7 @@ namespace embree
       }   
 
       template<typename T>
-      __forceinline Vec3<T> eval(const T& uu, const T& vv, const Vec4<T>& u_n, const Vec4<T>& v_n) const
+      __forceinline Vec3<T> eval(const T& uu [[maybe_unused]], const T& vv [[maybe_unused]], const Vec4<T>& u_n, const Vec4<T>& v_n) const
       {
         const T curve0_x = madd(v_n[0],T(v[0][0].x),madd(v_n[1],T(v[1][0].x),madd(v_n[2],T(v[2][0].x),v_n[3] * T(v[3][0].x))));
         const T curve1_x = madd(v_n[0],T(v[0][1].x),madd(v_n[1],T(v[1][1].x),madd(v_n[2],T(v[2][1].x),v_n[3] * T(v[3][1].x))));
@@ -376,7 +376,7 @@ namespace embree
       }
 
       template<class vfloat>
-      __forceinline vfloat eval(const size_t i, const vfloat& uu, const vfloat& vv, const Vec4<vfloat>& u_n, const Vec4<vfloat>& v_n) const
+      __forceinline vfloat eval(const size_t i, const vfloat& uu [[maybe_unused]], const vfloat& vv [[maybe_unused]], const Vec4<vfloat>& u_n, const Vec4<vfloat>& v_n) const
       {
         const vfloat curve0_x = madd(v_n[0],vfloat(v[0][0][i]),madd(v_n[1],vfloat(v[1][0][i]),madd(v_n[2],vfloat(v[2][0][i]),v_n[3] * vfloat(v[3][0][i]))));
         const vfloat curve1_x = madd(v_n[0],vfloat(v[0][1][i]),madd(v_n[1],vfloat(v[1][1][i]),madd(v_n[2],vfloat(v[2][1][i]),v_n[3] * vfloat(v[3][1][i]))));

@@ -100,7 +100,7 @@ namespace embree
           return leafSAH/bvh->getLinearBounds().expectedHalfArea();
         }
 
-        size_t bytes(BVH* bvh) const {
+        size_t bytes(BVH* bvh [[maybe_unused]]) const {
           return numBytes;
         }
 
@@ -108,8 +108,8 @@ namespace embree
           return numLeaves;
         }
 
-        double fillRateNom (BVH* bvh) const { return double(numPrimsActive);  }
-        double fillRateDen (BVH* bvh) const { return double(numPrimsTotal);  }
+        double fillRateNom (BVH* bvh [[maybe_unused]]) const { return double(numPrimsActive);  }
+        double fillRateDen (BVH* bvh [[maybe_unused]]) const { return double(numPrimsTotal);  }
         double fillRate    (BVH* bvh) const { return fillRateNom(bvh)/fillRateDen(bvh); }
 
         __forceinline friend LeafStat operator+ ( const LeafStat& a, const LeafStat& b)

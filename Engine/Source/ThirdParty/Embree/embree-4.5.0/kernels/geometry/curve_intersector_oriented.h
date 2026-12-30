@@ -141,7 +141,7 @@ namespace embree
           solve_newton_raphson_loop(cu,cv,uv,dfdu,dfdv,rcp_J);
         }
 
-        __forceinline void solve_newton_raphson_loop(BBox1f cu, BBox1f cv, const Vec2fa& uv_in, const Vec2fa& dfdu, const Vec2fa& dfdv, const LinearSpace2fa& rcp_J)
+        __forceinline void solve_newton_raphson_loop(BBox1f cu [[maybe_unused]], BBox1f cv [[maybe_unused]], const Vec2fa& uv_in, const Vec2fa& dfdu [[maybe_unused]], const Vec2fa& dfdv [[maybe_unused]], const LinearSpace2fa& rcp_J)
         {
           Vec2fa uv = uv_in;
           
@@ -336,12 +336,12 @@ namespace embree
       
       __forceinline OrientedCurve1Intersector1() {}
       
-      __forceinline OrientedCurve1Intersector1(const Ray& ray, const void* ptr) {}
+      __forceinline OrientedCurve1Intersector1(const Ray& ray [[maybe_unused]], const void* ptr [[maybe_unused]]) {}
       
       template<typename Ray, typename Epilog>
       __forceinline bool intersect(const CurvePrecalculations1& pre, Ray& ray,
                                 RayQueryContext* context,
-                                const CurveGeometry* geom, const unsigned int primID, 
+                                const CurveGeometry* geom, const unsigned int primID [[maybe_unused]], 
                                 const Vec3ff& v0i, const Vec3ff& v1i, const Vec3ff& v2i, const Vec3ff& v3i,
                                 const Vec3fa& n0i, const Vec3fa& n1i, const Vec3fa& n2i, const Vec3fa& n3i,
                                 const Epilog& epilog) const
@@ -357,8 +357,8 @@ namespace embree
 
       template<typename Ray, typename Epilog>
       __forceinline bool intersect(const CurvePrecalculations1& pre, Ray& ray,
-                                RayQueryContext* context,
-                                const CurveGeometry* geom, const unsigned int primID,
+                                RayQueryContext* context [[maybe_unused]],
+                                const CurveGeometry* geom [[maybe_unused]], const unsigned int primID [[maybe_unused]],
                                 const TensorLinearCubicBezierSurface3fa& curve, const Epilog& epilog) const
       {
         STAT3(normal.trav_prims,1,1,1);
@@ -393,7 +393,7 @@ namespace embree
       template<typename Epilog>
       __forceinline bool intersect(const CurvePrecalculationsK<K>& pre, RayK<K>& vray, size_t k,
                                    RayQueryContext* context,
-                                   const CurveGeometry* geom, const unsigned int primID,
+                                   const CurveGeometry* geom, const unsigned int primID [[maybe_unused]],
                                    const Vec3ff& v0i, const Vec3ff& v1i, const Vec3ff& v2i, const Vec3ff& v3i,
                                    const Vec3fa& n0i, const Vec3fa& n1i, const Vec3fa& n2i, const Vec3fa& n3i,
                                    const Epilog& epilog)
@@ -410,8 +410,8 @@ namespace embree
 
       template<typename Epilog>
       __forceinline bool intersect(const CurvePrecalculationsK<K>& pre, RayK<K>& vray, size_t k,
-                                   RayQueryContext* context,
-                                   const CurveGeometry* geom, const unsigned int primID,
+                                   RayQueryContext* context [[maybe_unused]],
+                                   const CurveGeometry* geom [[maybe_unused]], const unsigned int primID [[maybe_unused]],
                                    const TensorLinearCubicBezierSurface3fa& curve,
                                    const Epilog& epilog)
       {

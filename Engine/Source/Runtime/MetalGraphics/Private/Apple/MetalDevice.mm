@@ -18,12 +18,13 @@ namespace metal {
 namespace {
 
 // Metal feature set 표(Apple7, macOS)의 값이다. 셰이더 형식 METAL_SM5의 상한(상수 버퍼 12, 텍스처
-// 128, 샘플러 16, 구조화 4, storage image 4)을 넘지 않게 둔다.
+// 128, 샘플러 16, 구조화 16, storage image 8)과 같다. 실제 배정은 buffer 인덱스 상한(VS·PS 21,
+// CS 30)을 워커가 따로 본다.
 constexpr uint32 StageConstantBuffers = 12;
 constexpr uint32 StageSampledTextures = 128;
 constexpr uint32 StageSamplers = 16;
-constexpr uint32 StageStorageBuffers = 4;
-constexpr uint32 StageStorageImages = 4;
+constexpr uint32 StageStorageBuffers = 16;
+constexpr uint32 StageStorageImages = 8;
 constexpr uint32 MaxTexture2D = 16384;
 constexpr uint32 MaxTexture3D = 2048;
 constexpr uint32 MaxArrayLayers = 2048;
