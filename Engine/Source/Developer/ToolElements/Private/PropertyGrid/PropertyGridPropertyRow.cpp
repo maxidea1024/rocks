@@ -258,6 +258,8 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
 
     // 넘치면 끝을 "…"로 줄인다(35.3절 — 이름 칸 폭은 분할선이 정한다).
     label.Value()->SetEllipsisMarker(grid.EllipsisMarker());
+    // 이름이 툴팁을 연다(MakeGridLabel의 레이블은 포인터를 받지 않는다). 누름은 행으로 올라간다.
+    label.Value()->SetVisibility(Visibility::Visible);
     name_ = label.Value();
     if (!HasGridText(item.nameNote) && !HasGridText(item.nameWarning)) {
         return Result<SharedPtr<Element>>::Success(label.Value());
@@ -824,6 +826,40 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
     return built;
 }
 
+Result<void> PropertyGridPropertyRow::SetNameToolTip(const PropertyGridItem& data) noexcept {
+    if (!grid_) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = grid_->GridAllocator();
+    const SharedPtr<TextShaper>& shaper = grid_->SharedShaper();
+    const Text help = RowToolTipText(data);
+    if (!name_ || !HasGridText(data.displayName)) {
+        return SetTextToolTip(*nameElement_, allocator, shaper, help);
+    }
+
+    // 이름 칸 폭은 분할선이 정하므로 잘렸는지는 여는 순간에 본다. 다 보이고 도움말도 없으면 열지
+    // 않는다(실패한 factory는 뜨지 않는다). 레이블은 이름 칸의 자손이라 이 factory보다 오래 산다.
+    return nameElement_->SetToolTipFactory(
+        Element::ToolTipFactory::CreateLambda(
+            [&allocator, shaper, label = name_.Get(), help = help.Clone(),
+             name = data.displayName.text.Clone()]() noexcept -> Result<SharedPtr<Element>> {
+                if (!label->IsTruncated()) {
+                    return help.IsEmpty() ? Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound)
+                                          : MakeTextToolTip(*label, allocator, shaper, help);
+                }
+
+                if (help.IsEmpty()) {
+                    return MakeTextToolTip(*label, allocator, shaper, name);
+                }
+
+                return MakeTextToolTip(
+                    *label, allocator, shaper,
+                    Text::Format(PropertyGridNameWithToolTip, {{"Name", name}, {"ToolTip", help}}));
+            }),
+        help);
+}
+
 Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) noexcept {
     // 꺼짐만 이름·값을 막는다(섞임은 편집 가능 — 35.12절).
     const CheckState condition = data.editConditionToggle.ValueOr(CheckState::Checked);
@@ -855,12 +891,8 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
         }
 
         // 툴팁은 서술마다 다시 단다(글자는 Element가 복사한다 — 원본 글자 수명과 무관).
-        if (grid_) {
-            if (auto tip = SetTextToolTip(*nameElement_, grid_->GridAllocator(),
-                                          grid_->SharedShaper(), RowToolTipText(data));
-                !tip) {
-                return tip;
-            }
+        if (auto tip = SetNameToolTip(data); !tip) {
+            return tip;
         }
     }
 

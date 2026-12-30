@@ -88,6 +88,10 @@ Result<AssetId> SelectedAssetFor(const InspectorAssetTarget& target) noexcept;
 Result<void> AppendAssetDisplayName(const InspectorAssetContext& context, AssetId asset,
                                     String& out) noexcept;
 
+// asset의 논리 경로 전체를 out 끝에 더한다(예 "/Game/Kit/Wheel"). 오류: 색인에 없음, 할당 실패.
+Result<void> AppendAssetPath(const InspectorAssetContext& context, AssetId asset,
+                             String& out) noexcept;
+
 // asset의 참조 글(Asset Browser Copy Reference와 같은 "Type'/Path'")을 out 끝에 더한다. 오류:
 // 색인에 없음, 형 조회 오류, 할당 실패.
 Result<void> AppendAssetReferenceText(const InspectorAssetContext& context, TypeRegistry& types,

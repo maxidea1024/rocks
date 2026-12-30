@@ -44,6 +44,8 @@ namespace {
 
 constexpr Vec2 PropertyGridTestWindow{420, 600};
 constexpr Vec2 PropertyGridShortWindow{420, 120};
+// 이름 칸이 여덟 글자 이름보다 좁아지는 창 폭이다.
+constexpr float NarrowNameWindowWidth = 120.0f;
 constexpr float GridGlyphAdvance = 7.0f;
 constexpr float GridValueHeight = 18.0f;
 // 견본 값 부품의 원하는 폭이다.
@@ -647,6 +649,17 @@ const TextLabel* FindGridLabel(Element& root, StringView text) noexcept {
     }
 
     return nullptr;
+}
+
+// 글이 text인 레이블 수다(자신과 자손).
+usize CountGridLabels(Element& root, StringView text) noexcept {
+    const auto* label = ElementCast<TextLabel>(&root);
+    usize count = label && label->GetText() == text ? 1 : 0;
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        count += CountGridLabels(*root.ChildAt(i), text);
+    }
+
+    return count;
 }
 
 // 같은 부모에서 element 바로 앞에 있는 자식이다. 없으면 null이다.
@@ -2268,6 +2281,57 @@ TEST(ToolElements_PropertyGridBuildsRowsWithoutNames) {
     REQUIRE(grid.SetSearchText("loc"));
     bench.Frame(0);
     CHECK(grid.IsItemVisible(LocationKey) && !grid.IsItemVisible(NotesKey));
+    bench.app.Shutdown();
+}
+
+namespace property_grid_tests_file {
+
+// element 가운데에 커서를 두고 툴팁이 뜰 때까지 기다린다. 떴는지를 돌려준다.
+bool HoverForToolTip(GridBench& bench, const Element& element) noexcept {
+    const Geometry& geometry = element.GetGeometry();
+    const Vec2 at = geometry.render.Apply(geometry.size * 0.5f);
+    if (!bench.app.RoutePointer({PointerEventType::Move, at})) {
+        return false;
+    }
+
+    // 지연과 나타나는 시간을 넘긴 뒤, 붙은 툴팁을 한 번 더 배치한다.
+    bench.Frame(bench.app.ToolTipDelay() + bench.app.ToolTipFade() + 0.1);
+    bench.Frame(0.1);
+    return bench.app.IsToolTipOpen(0);
+}
+
+} // namespace property_grid_tests_file
+
+// 이름 위에 커서를 두면 도움말이 뜬다. 도움말이 없고 이름이 다 보이면 뜨지 않는다(35.20절).
+TEST(ToolElements_PropertyGridNameToolTipOpensOnHover) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    REQUIRE(bench.Make());
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    PropertyGridPropertyRow* rotation = bench.PropertyRow(RotationKey);
+    REQUIRE(location && rotation && location->NameLabel() && rotation->NameLabel());
+    REQUIRE(!location->NameLabel()->IsTruncated() && !rotation->NameLabel()->IsTruncated());
+    CHECK(property_grid_tests_file::HoverForToolTip(bench, *location->NameLabel()));
+    CHECK(FindGridLabel(*bench.app.GetRoot(), "Where the component sits"));
+    CHECK(!property_grid_tests_file::HoverForToolTip(bench, *rotation->NameLabel()));
+    bench.app.Shutdown();
+}
+
+// 이름이 칸보다 길어 줄어들면 툴팁 맨 위에 전체 이름이 있다. 도움말이 없으면 이름만이다(35.20절).
+TEST(ToolElements_PropertyGridNameToolTipShowsTheWholeName) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.window.x = NarrowNameWindowWidth;
+    REQUIRE(bench.Make());
+    PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+    PropertyGridPropertyRow* rotation = bench.PropertyRow(RotationKey);
+    REQUIRE(location && rotation && location->NameLabel() && rotation->NameLabel());
+    REQUIRE(location->NameLabel()->IsTruncated() && rotation->NameLabel()->IsTruncated());
+    CHECK(property_grid_tests_file::HoverForToolTip(bench, *location->NameLabel()));
+    CHECK(FindGridLabel(*bench.app.GetRoot(), "Location\n\nWhere the component sits"));
+    REQUIRE(property_grid_tests_file::HoverForToolTip(bench, *rotation->NameLabel()));
+    // 행의 이름 말고 툴팁에도 같은 글이 있다.
+    CHECK(CountGridLabels(*bench.app.GetRoot(), "Rotation") == 2);
     bench.app.Shutdown();
 }
 

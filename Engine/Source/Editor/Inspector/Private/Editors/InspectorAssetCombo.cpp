@@ -6,6 +6,7 @@
 #include <UiCore/ColorRef.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -62,6 +63,18 @@ Result<void> InspectorAssetCombo::Initialize() noexcept {
             ui::EnableEllipsis(*label_, allocator_, shaper_, fontSize_, ui::TextOverflow::Middle);
         !ready) {
         return ready;
+    }
+
+    // 전체 이름 대신 콤보 전체의 경로 툴팁이 뜬다. 여는 순간의 값을 읽는다.
+    if (auto cleared = label_->SetFullTextToolTip(false); !cleared) {
+        return cleared;
+    }
+
+    if (auto tipped = SetToolTipFactory(ToolTipFactory::CreateLambda([this]() noexcept {
+            return ui::MakeTextToolTip(*this, allocator_, shaper_, menu_->ToolTip());
+        }));
+        !tipped) {
+        return tipped;
     }
 
     SyncColor();

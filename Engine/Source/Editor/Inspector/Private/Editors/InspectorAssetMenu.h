@@ -121,6 +121,9 @@ public:
     // 콤보 글이다: 에셋 이름, 빈 값 "None"(대신 쓰이는 에셋이 있으면 그 이름), 대상마다 다르면
     // "Multiple Values", 색인에 없으면 "Missing Asset".
     Text Label() const noexcept;
+    // 콤보 툴팁이다: 에셋의 논리 경로 전체(UE SPropertyEditorAsset::OnGetToolTip의 패키지 이름).
+    // 경로가 없는 상태는 Label과 같다. 칸이 좁아 이름이 보이지 않을 때도 무엇인지 알 수 있다.
+    Text ToolTip() const noexcept;
     // 값이 비어 Label이 대신 쓰이는 에셋의 이름인지다. 콤보가 흐리게 보인다.
     bool ShowsFallback() const noexcept;
 

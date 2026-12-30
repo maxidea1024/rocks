@@ -256,6 +256,7 @@ TEST(InspectorObjectEntry_LabelAndPick) {
     InspectorAssetMenu* menu = box->Menu().Get();
     REQUIRE(menu != nullptr);
     CHECK(LabelIs(*menu, StringView("None")));
+    CHECK(menu->ToolTip().SourcePattern() == StringView("None"));
     CHECK(!menu->HasValue() && menu->IsClearable());
     CHECK(box->ChildCount() == 1u);
 
@@ -269,9 +270,12 @@ TEST(InspectorObjectEntry_LabelAndPick) {
     CHECK(scene.editing->History().UndoCount() == undo);
     REQUIRE(box->Refresh().IsOk());
     CHECK(LabelIs(*menu, StringView("Wheel")) && menu->Read().pickable);
+    CHECK(menu->ToolTip().SourcePattern() == StringView("/Game/Kit/Wheel"));
     ui::StackPanel* line = LineOf(*box);
     REQUIRE(line != nullptr);
     CHECK(line->ChildAt(BrowseChild)->IsEnabled());
+    // 콤보 어디서나 경로 툴팁이 뜬다(ST6d29).
+    CHECK(line->ChildAt(ComboChild)->HasToolTip() && line->ChildAt(ComboChild)->MakeToolTip());
 
     // 같은 값이면 부르지 않는다. 형이 맞지 않는 Cart·모르는 id는 Warning만 남긴다.
     menu->Pick(FixedId(WheelId));

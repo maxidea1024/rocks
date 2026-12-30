@@ -94,6 +94,8 @@ private:
     SharedPtr<ResetToDefaultButton> reset_;
     SharedPtr<TextLabel> name_;
     // 이름 칸 전체(기본 이름 레이블·원본 이름 공장·배열 원소 "Index [n]")다.
+    // 이름 칸에 툴팁을 단다(35.20절). 이름이 줄어들어 있으면 여는 순간 전체 이름을 맨 위에 넣는다.
+    Result<void> SetNameToolTip(const PropertyGridItem& data) noexcept;
     SharedPtr<Element> nameElement_;
     SharedPtr<Element> value_;
     SharedPtr<Button> arrayAdd_;
