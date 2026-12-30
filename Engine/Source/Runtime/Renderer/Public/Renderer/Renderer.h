@@ -312,6 +312,9 @@ struct ShadowViewBatches {
     uint32 polyteStaticCount = 0;
     uint32 polyteBinOffset = 0;
     uint32 polyteBinCount = 0;
+    // 움직이지 않는 Movable 물체(ShadowFrame::idleMovables 안의 범위 — 43.5h절)다.
+    uint32 idleMovableOffset = 0;
+    uint32 idleMovableCount = 0;
 };
 
 // 그림자 묶음 하나에서 Polyte를 쓰는 그림자 view 수의 상한이다. 그 뒤의 view는 대체 메시로 그린다.
@@ -324,6 +327,10 @@ inline constexpr uint32 MaxPolyteShadowViews = 2048;
 // (RenderScene::WorldOffsetActive), 거리에 따라 달라지는 인스턴스 묶음(DependsOnViewDistance —
 // 55.5절)이면 참이다. row는 살아 있는 행이다.
 ROCKS_RENDERER_API bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept;
+
+// 자주 움직이는 물체로 보는 까닭이 RenderInstanceMovable 하나뿐인가다. Mobility를 바꾸면 그림자
+// 캐시에 들 수 있다(43.5h절). row는 살아 있는 행이다.
+ROCKS_RENDERER_API bool ShadowCasterMovableOnly(const RenderScene& scene, uint32 row) noexcept;
 
 // atlas 하나를 나눠 쓰는 그림자 묶음이다(53.3절 — RS-T19). 묶음 0은 화면 view들이고 capture view는
 // 하나씩 자기 묶음을 갖는다.
@@ -343,7 +350,7 @@ struct ShadowFrame {
     explicit ShadowFrame(Allocator& allocator) noexcept
         : views(allocator), groups(allocator), batches(allocator), ranges(allocator),
           staticCasters(allocator), terrainDraws(allocator), polyteCasters(allocator),
-          polyteBins(allocator) {
+          polyteBins(allocator), idleMovables(allocator) {
     }
 
     // group 묶음의 그림자 view들이다. 묶음이 없으면(아직 만들지 않은 프레임) 비었다.
@@ -369,6 +376,9 @@ struct ShadowFrame {
     // (view마다 번호 오름차순)이다(범위는 ShadowViewBatches::polyte*).
     Array<uint32> polyteCasters;
     Array<PolyteShadingBin> polyteBins;
+    // local 그림자 view마다 움직이지 않는 Movable 물체의 행(범위는 ShadowViewBatches::idleMovable*)
+    // 이다. 세는 프레임(IdleMovableShadows::IsCounting)에만 채운다.
+    Array<uint32> idleMovables;
     // 묶음 0의 atlas다.
     ShadowAtlasStats atlas;
     // 그림자를 켠 directional 가운데 고르지 않은 수, 묶음 0에서 local·물체 상한으로 뺀 수다.

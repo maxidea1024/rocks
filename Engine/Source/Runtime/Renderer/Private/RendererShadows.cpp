@@ -77,8 +77,11 @@ bool AnyViewDrawsPolyte(Span<const RenderViewResult> views) noexcept {
     return false;
 }
 
-bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
-    if ((scene.Flags(row) & RenderInstanceMovable) != 0 || scene.WorldOffsetActive(row)) {
+namespace {
+
+// Mobility와 상관없이 그림자 깊이가 프레임마다 달라질 수 있는가다.
+bool ChangesOnItsOwn(const RenderScene& scene, uint32 row) noexcept {
+    if (scene.WorldOffsetActive(row)) {
         return true;
     }
 
@@ -88,6 +91,16 @@ bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
     return group != nullptr ? DependsOnViewDistance(group->Values())
                             : scene.Kind(row) != RenderInstanceKind::StaticMesh &&
                                   scene.Kind(row) != RenderInstanceKind::SplineMesh;
+}
+
+} // namespace
+
+bool ShadowCasterOftenMoving(const RenderScene& scene, uint32 row) noexcept {
+    return (scene.Flags(row) & RenderInstanceMovable) != 0 || ChangesOnItsOwn(scene, row);
+}
+
+bool ShadowCasterMovableOnly(const RenderScene& scene, uint32 row) noexcept {
+    return (scene.Flags(row) & RenderInstanceMovable) != 0 && !ChangesOnItsOwn(scene, row);
 }
 
 bool ShadowCasterInDrawDistance(const Vec3d& origin, const DrawDistanceRange& range,
@@ -323,6 +336,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     shadows_.terrainDraws.Clear();
     shadows_.polyteCasters.Clear();
     shadows_.polyteBins.Clear();
+    shadows_.idleMovables.Clear();
     shadows_.groups.Clear();
     shadows_.atlas = ShadowAtlasStats{};
     shadows_.droppedDirectional = 0;
@@ -500,6 +514,12 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
         const bool terrainPolyte =
             usePolyte && terrainSettings_.allowShadows && setup.kind != ShadowViewKind::VoxelSun;
 
+        // directional은 카메라가 움직이면 정적 물체도 다시 그리므로 세지 않는다(43.5h절).
+        const IdleMovableShadows& idle = scene.IdleMovables();
+        const bool countsIdle = idle.IsCounting() && split &&
+                                setup.kind != ShadowViewKind::Cascade &&
+                                lights.Desc(setup.lightRow).inGameScene;
+        range.idleMovableOffset = static_cast<uint32>(shadows_.idleMovables.Size());
         range.staticCasterOffset = static_cast<uint32>(shadows_.staticCasters.Size());
         // 물체별 그림자는 그 물체만 그린다(53.3절). 물체가 받는 정적 그림자는 구운 물체들을 그린다.
         if (setup.kind == ShadowViewKind::Object && setup.casters != ShadowCasterSet::Baked) {
@@ -531,7 +551,18 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             if (auto added = casters.Add(row, shadows_.staticCasters); !added) {
                 return added;
             }
+
+            // GPU 행을 기다리는 물체는 Static이어도 움직임 몫에 있다.
+            if (countsIdle && idle.IsIdle(scene.ShapeFrame(row)) &&
+                ShadowCasterMovableOnly(scene, row) && polyteRows.HasAllGpuRows(row)) {
+                if (auto pushed = shadows_.idleMovables.TryPushBack(row); !pushed) {
+                    return pushed;
+                }
+            }
         }
+
+        range.idleMovableCount =
+            static_cast<uint32>(shadows_.idleMovables.Size()) - range.idleMovableOffset;
 
         // 묶음은 이 그림자에 닿는 chunk만 그린다(55.5절).
         const auto select = [&](Span<const uint32> rows, VisibleInstances& out) noexcept {

@@ -9272,6 +9272,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     !planned) {
                     return planned;
                 }
+
+                RenderScene& shadowed = *renderer_->FindScene(scene);
+                if (auto counted = shadowed.IdleMovables().Count(shadowed, shadowFrame,
+                                                                 cachePlan.modes.View());
+                    !counted) {
+                    return counted;
+                }
             }
 
             // Polyte로 그리는 물체다(Docs/Design/Polyte 5.8.2절). 보통 메시를 그린 대상에 잇는다.
