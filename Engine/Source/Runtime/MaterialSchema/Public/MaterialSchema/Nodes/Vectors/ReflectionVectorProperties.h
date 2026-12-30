@@ -14,7 +14,7 @@ struct ReflectionVectorProperties {
 
     ROCKS_PROPERTY(Edit, Category = "Reflection Vector WS",
                    DisplayName = "Normalize custom world normal")
-    bool normalizeCustomWorldNormal {};
+    bool normalizeCustomWorldNormal{};
 };
 
 } // namespace rocks::material

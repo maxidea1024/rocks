@@ -6,9 +6,10 @@
 #include <stdio.h>
 #include <string.h>
 
-// 장면 CL MSAA(Docs/Design/Renderer 44.5f절 VC6g) 대조다. MSAA view는 1/2 깊이·추적이 resolve 깊이를
-// 읽고 합성이 표본마다 MSAA 깊이를 읽는다(직교 view는 MSAA 장면 색에 픽셀 빈도로 바로 그린다). 물체
-// 가장자리가 아니면 모든 표본의 값이 같으므로 resolve된 장면 색이 같은 설정 1표본 run과 같다.
+// 장면 CL MSAA(Docs/Design/Renderer 44.5f절 VC6g) 대조다. MSAA view는 1/2 깊이·추적이 resolve
+// 깊이를 읽고 합성이 표본마다 MSAA 깊이를 읽는다(직교 view는 MSAA 장면 색에 픽셀 빈도로 바로
+// 그린다). 물체 가장자리가 아니면 모든 표본의 값이 같으므로 resolve된 장면 색이 같은 설정 1표본
+// run과 같다.
 namespace sandbox {
 
 namespace {
@@ -70,16 +71,16 @@ void CheckVolumetricCloudMsaaScene(const VolumetricCloudSceneReadback& msaa,
                 printf("    scene CL MSAA pixel (%d, %d): (%.5f, %.5f, %.5f) one sample "
                        "(%.5f, %.5f, %.5f)\n",
                        static_cast<rocks::int32>(pixel % msaa.size.x),
-                       static_cast<rocks::int32>(pixel / msaa.size.x), actual.x, actual.y,
-                       actual.z, expected.x, expected.y, expected.z);
+                       static_cast<rocks::int32>(pixel / msaa.size.x), actual.x, actual.y, actual.z,
+                       expected.x, expected.y, expected.z);
             }
 
             ++mismatched;
             continue;
         }
 
-        const double luminance = rocks::math::Max(expected.x, rocks::math::Max(expected.y,
-                                                                                expected.z));
+        const double luminance =
+            rocks::math::Max(expected.x, rocks::math::Max(expected.y, expected.z));
         clouded += luminance > MsaaCloudedThreshold * exposure ? 1u : 0u;
     }
 

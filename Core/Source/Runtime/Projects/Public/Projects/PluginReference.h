@@ -4,10 +4,11 @@
 #include <Projects/DescriptorValueSet.h>
 #include <Projects/PluginResolveContext.h>
 
-// 플러그인 참조다(C# PluginReference — Docs/Design/BuildTargets 3.6절). 프로젝트 기술자의 `plugins[]`는
-// 조건 칸(targets·platforms·configurations — 적지 않으면 조건 없음)을 쓸 수 있고, 플러그인 기술자의
-// 의존 참조와 프로젝트 manifest `targetPlugins`는 쓰지 않는다. 문맥이 조건에 맞지 않으면
-// `enabled: false`로 적은 것과 같다(UE 의미론). name은 참조를 담은 객체가 소유한 저장소를 가리킨다.
+// 플러그인 참조다(C# PluginReference — Docs/Design/BuildTargets 3.6절). 프로젝트 기술자의
+// `plugins[]`는 조건 칸(targets·platforms·configurations — 적지 않으면 조건 없음)을 쓸 수 있고,
+// 플러그인 기술자의 의존 참조와 프로젝트 manifest `targetPlugins`는 쓰지 않는다. 문맥이 조건에 맞지
+// 않으면 `enabled: false`로 적은 것과 같다(UE 의미론). name은 참조를 담은 객체가 소유한 저장소를
+// 가리킨다.
 //
 // 사용 예:
 //   const bool on = reference.enabled && reference.Matches(context);

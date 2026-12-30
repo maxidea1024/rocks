@@ -111,9 +111,8 @@ void CheckVolumetricCloudHoldoutScene(
             ++propagateColorMismatches;
         }
 
-        alphaOutOfRange += alpha < -HoldoutAlphaTolerance || alpha > 1.0 + HoldoutAlphaTolerance
-                               ? 1u
-                               : 0u;
+        alphaOutOfRange +=
+            alpha < -HoldoutAlphaTolerance || alpha > 1.0 + HoldoutAlphaTolerance ? 1u : 0u;
         if (box) {
             boxAlphaMismatches += alpha > HoldoutAlphaTolerance ? 1u : 0u;
         } else if (alpha < HoldoutCoveredAlpha) {
@@ -131,8 +130,7 @@ void CheckVolumetricCloudHoldoutScene(
         } else if (HoldoutMax(holdoutRgb) > HoldoutSkyLimit * exposure) {
             if (holdoutSkyLit == 0) {
                 printf("    scene CL holdout sky pixel %u: (%.5f, %.5f, %.5f)\n",
-                       static_cast<rocks::uint32>(pixel), holdoutRgb.x, holdoutRgb.y,
-                       holdoutRgb.z);
+                       static_cast<rocks::uint32>(pixel), holdoutRgb.x, holdoutRgb.y, holdoutRgb.z);
             }
 
             ++holdoutSkyLit;

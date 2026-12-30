@@ -21,8 +21,9 @@ MaterialCapabilityTier MaterialCapabilityTierOf(const shader::ShaderFormatFacts&
     }
 
     // 형식 정의·라이브러리 읽기가 범위를 검사하므로 여기 오면 계약 위반이다.
-    Log::Error(LogMaterialFormatTier, "Shader format {Format} has an unknown capability tier {Tier}",
-               format.FormatId(), static_cast<uint32>(format.capabilityTier));
+    Log::Error(LogMaterialFormatTier,
+               "Shader format {Format} has an unknown capability tier {Tier}", format.FormatId(),
+               static_cast<uint32>(format.capabilityTier));
     return MaterialCapabilityTier::Mobile;
 }
 

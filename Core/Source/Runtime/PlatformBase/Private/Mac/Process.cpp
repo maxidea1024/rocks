@@ -940,8 +940,8 @@ FileStatus LaunchDetachedProcess(const ProcessStartInfo& info, DetachedProcess& 
 
     pid_t pid = -1;
     if (status) {
-        result = posix_spawn(&pid, executable.Data(), &actions, &attributes, argv,
-                             *_NSGetEnviron());
+        result =
+            posix_spawn(&pid, executable.Data(), &actions, &attributes, argv, *_NSGetEnviron());
         status = result == 0 ? FileStatus{} : SpawnError(result);
     }
 

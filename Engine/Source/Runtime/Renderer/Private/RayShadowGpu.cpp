@@ -196,8 +196,8 @@ Result<RayShadowTargets> AddRayShadowPasses(RenderGraph& graph, PipelineCache& c
 }
 
 Result<GraphTexture> CreateRayShadowMaskEmpty(RenderGraph& graph) noexcept {
-    // 광선을 추적하지 않는 장치도 만든다. OpenGL ES는 RG16Float에 쓰지 못하므로 마스크의 형식을 쓰지
-    // 않는다. 셰이더는 폭만 보고 값을 읽지 않는다.
+    // 광선을 추적하지 않는 장치도 만든다. OpenGL ES는 RG16Float에 쓰지 못하므로 마스크의 형식을
+    // 쓰지 않는다. 셰이더는 폭만 보고 값을 읽지 않는다.
     return post_pass::AddEmptyTexture(graph, 1, graphics::PixelFormat::RGBA16Float,
                                       "RayShadowMaskEmpty",
                                       graphics::TextureDimension::Texture2DArray);

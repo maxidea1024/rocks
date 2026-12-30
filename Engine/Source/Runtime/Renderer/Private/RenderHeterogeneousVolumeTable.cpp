@@ -28,18 +28,12 @@ RenderHeterogeneousVolumeTable::RenderHeterogeneousVolumeTable(Allocator& alloca
 const char*
 RenderHeterogeneousVolumeTable::ValidateDesc(const RenderHeterogeneousVolumeDesc& desc) noexcept {
     bool finite = FiniteMatrix(desc.localToWorld) && FiniteMatrix(desc.instanceToLocal);
-    const float floats[] = {desc.localBoundsOrigin.x,
-                            desc.localBoundsOrigin.y,
-                            desc.localBoundsOrigin.z,
-                            desc.localBoundsExtent.x,
-                            desc.localBoundsExtent.y,
-                            desc.localBoundsExtent.z,
-                            desc.minimumVoxelSize,
-                            desc.stepFactor,
-                            desc.shadowStepFactor,
-                            desc.shadowBiasFactor,
-                            desc.lightingDownsampleFactor,
-                            desc.mipBias};
+    const float floats[] = {desc.localBoundsOrigin.x,      desc.localBoundsOrigin.y,
+                            desc.localBoundsOrigin.z,      desc.localBoundsExtent.x,
+                            desc.localBoundsExtent.y,      desc.localBoundsExtent.z,
+                            desc.minimumVoxelSize,         desc.stepFactor,
+                            desc.shadowStepFactor,         desc.shadowBiasFactor,
+                            desc.lightingDownsampleFactor, desc.mipBias};
     for (const float value : floats) {
         finite = finite && math::IsFinite(value);
     }
@@ -107,8 +101,7 @@ RenderHeterogeneousVolumeTable::Find(RenderHeterogeneousVolumeId id) const noexc
     return IsLive(id) ? &descs_[id.slot.index] : nullptr;
 }
 
-void RenderHeterogeneousVolumeTable::Violation(const char* command,
-                                               RenderHeterogeneousVolumeId id,
+void RenderHeterogeneousVolumeTable::Violation(const char* command, RenderHeterogeneousVolumeId id,
                                                const char* reason) noexcept {
     ++contractViolations_;
     Log::Error(LogRenderer,

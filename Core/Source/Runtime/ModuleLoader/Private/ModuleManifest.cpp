@@ -285,8 +285,10 @@ bool CheckTargetPlugins(JsonValue list, ModuleLoadReport& report) noexcept {
 
         const StringView name = entry.Find("name").GetString();
         if (!IsModuleIdentifier(name)) {
-            return Reject(report, "Project manifest targetPlugins[{}] name '{}' is not a C "
-                          "identifier", index, name);
+            return Reject(report,
+                          "Project manifest targetPlugins[{}] name '{}' is not a C "
+                          "identifier",
+                          index, name);
         }
 
         for (usize earlier = 0; earlier < index; ++earlier) {
@@ -440,8 +442,8 @@ bool CheckDocument(JsonValue root, JsonValue executable, Span<const ModuleManife
             const JsonValue name = entry.Find("name");
             const JsonValue path = entry.Find("manifest");
             bool listed = false;
-            for (usize known = 0; name.IsString() && path.IsString() && known < base->listed.Count();
-                 ++known) {
+            for (usize known = 0;
+                 name.IsString() && path.IsString() && known < base->listed.Count(); ++known) {
                 listed = listed || (base->listed.Name(known) == name.GetString() &&
                                     base->listed.Path(known) == path.GetString());
             }

@@ -13,7 +13,8 @@ namespace {
 // Releases the decomposer on every way out, including an exception.
 class Decomposer final {
 public:
-    Decomposer() : interface_(VHACD::CreateVHACD()) {}
+    Decomposer() : interface_(VHACD::CreateVHACD()) {
+    }
 
     ~Decomposer() {
         interface_->Release();
@@ -41,11 +42,13 @@ double Clamp(const double value, const double low, const double high) {
 class ProgressBridge final : public VHACD::IVHACD::IUserCallback {
 public:
     ProgressBridge(VHACD::IVHACD& decomposer, Listener& listener)
-        : decomposer_(decomposer), listener_(listener) {}
+        : decomposer_(decomposer), listener_(listener) {
+    }
 
     void Update(const double overallProgress, const double stageProgress, const char* const,
                 const char*) override {
-        // overallProgress moves only between stages, so the progress of the current stage fills the step.
+        // overallProgress moves only between stages, so the progress of the current stage fills the
+        // step.
         const double stage = Clamp(stageProgress, 0.0, 100.0) / double(VHACD::Stages::NUM_STAGES);
         percent_ = Clamp(overallProgress + stage, percent_, 100.0);
         if (!listener_.OnProgress(percent_)) {
