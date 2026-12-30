@@ -99,6 +99,10 @@ struct SectionRenderer {
                     other = add.id;
                 }
             }
+
+            for (const auto& update : packet.changes.meshUpdates) {
+                swaps += update.id == body ? 1u : 0u;
+            }
         }
 
         connection->Commit(true);
@@ -117,6 +121,8 @@ struct SectionRenderer {
     // 바닥이다(GiveFloor).
     render::RenderInstanceId other;
     uint32 adds = 0;
+    // body의 메시를 id를 둔 채 바꾼 횟수다.
+    uint32 swaps = 0;
     bool started = false;
 };
 
