@@ -446,25 +446,35 @@ TEST(Progress_ParentControlListenerHandlesLines) {
     CHECK(task.Finish(ProgressOutcome::Cancelled));
 }
 
-// 시험 37: "ext" 줄은 처리기로 간다. 이름이 규칙에 맞지 않거나 글자 앞의 빈칸이 없거나 너무 긴 줄은
-// 모르는 줄이다. 처리기가 없으면 모두 모르는 줄이다.
+// 시험 37: "ext" 줄은 처리기로 간다. 이름이 규칙에 맞지 않거나, 글자 앞의 빈칸이 없거나, UTF-8이
+// 아니거나, 너무 긴 줄은 모르는 줄이다. 처리기가 없으면 모두 모르는 줄이다.
 TEST(Progress_ParentControlListenerExtensionLines) {
     Hub hub;
     REQUIRE(hub.ready);
-    constexpr StringView Head = "ext view 1  2\r\next mode \next noblank\next  x\next b\x01 x\n";
+    constexpr StringView Head = "ext view 1  2\r\next mode \next noblank\next  x\next b\x01 x\n"
+                                "EXT view 3\next view \xFF\n";
     constexpr StringView LongName = "ext long ";
     // 앞의 것은 줄바꿈까지 상한이고, 뒤의 것은 한 byte가 넘는다.
     const usize lengths[] = {MaxChildControlLineBytes - 1, MaxChildControlLineBytes};
-    StringBuilder<256> text(hub.allocator);
-    REQUIRE(text.TryAppend(Head));
+    // StringBuilder는 UTF-8이 아닌 글자를 받지 않는다.
+    char text[MaxChildControlLineBytes * 3];
+    usize bytes = 0;
+    const auto append = [&](StringView piece) noexcept {
+        for (usize index = 0; index < piece.ByteCount(); ++index) {
+            text[bytes++] = piece.Data()[index];
+        }
+    };
+    append(Head);
     for (const usize length : lengths) {
-        REQUIRE(text.TryAppend(LongName));
+        append(LongName);
         for (usize index = LongName.ByteCount(); index < length; ++index) {
-            REQUIRE(text.TryAppend("7"));
+            append("7");
         }
 
-        REQUIRE(text.TryAppend("\n"));
+        append("\n");
     }
+
+    text[bytes] = '\0';
 
     struct Got {
         explicit Got(Allocator& allocator) noexcept : text(allocator) {
@@ -478,7 +488,7 @@ TEST(Progress_ParentControlListenerExtensionLines) {
     for (const bool hasHandler : handlers) {
         Got got(hub.allocator);
         ScriptedInput input;
-        input.text = text.CString();
+        input.text = text;
         ParentControlListenerDesc desc;
         desc.read = &ReadScripted;
         desc.context = &input;
@@ -500,7 +510,7 @@ TEST(Progress_ParentControlListenerExtensionLines) {
         REQUIRE(listener.Start(hub.allocator, desc));
         input.drained.Wait();
         listener.Stop();
-        CHECK(listener.UnknownLines() == (hasHandler ? 4u : 7u));
+        CHECK(listener.UnknownLines() == (hasHandler ? 6u : 9u));
         CHECK(got.text.View() == (hasHandler ? StringView("view=1  2;mode=;") : StringView()));
         CHECK(got.longest ==
               (hasHandler ? MaxChildControlLineBytes - 1 - LongName.ByteCount() : usize{0}));
@@ -619,6 +629,8 @@ TEST(Progress_JsonlWriterExtensionLines) {
     CHECK(jsonl.WriteExtension("a", StringView(worst, sizeof(worst))).Error() ==
           ErrorCode::CapacityExceeded);
     CHECK(jsonl.WriteExtension("", "x").Error() == ErrorCode::InvalidArgument);
+    const StringView longName(worst, MaxProgressExtensionNameBytes + 1);
+    CHECK(jsonl.WriteExtension(longName, "x").Error() == ErrorCode::InvalidArgument);
     CHECK(jsonl.WriteExtension("two words", "x").Error() == ErrorCode::InvalidArgument);
     CHECK(jsonl.WriteExtension("a", "\xFF").Error() == ErrorCode::InvalidArgument);
     CHECK(written.count == 2);

@@ -112,7 +112,8 @@ void ParentControlListener::HandleLine(StringView line) noexcept {
 
 bool ParentControlListener::HandleExtension(StringView line) noexcept {
     const usize prefixBytes = detail::ChildExtensionPrefix.ByteCount();
-    if (desc_.extension == nullptr || !line.StartsWith(detail::ChildExtensionPrefix)) {
+    if (desc_.extension == nullptr ||
+        !line.StartsWith(detail::ChildExtensionPrefix, StringComparison::CaseSensitive)) {
         return false;
     }
 

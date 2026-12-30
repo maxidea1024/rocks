@@ -618,10 +618,13 @@ TEST(Progress_ChildReaderExtensionLines) {
         R"({"v":1,"e":"ext","name":"a"})",
         R"({"v":1,"e":"ext","name":"a","data":3})",
     };
+    CHECK(!reader.AddStallTime(HalfSecond));
     for (const StringView& line : broken) {
         CHECK(reader.FeedLine(line).Error() == ErrorCode::CorruptData);
     }
 
+    // 깨진 줄은 소식이 아니다.
+    CHECK(reader.AddStallTime(HalfSecond));
     CHECK(got.count == 2);
     ChildProgressReader silent(allocator, ChildProgressReaderDesc{});
     CHECK(silent.FeedLine(R"({"v":1,"e":"ext","name":"b","data":"x"})"));
@@ -750,6 +753,42 @@ TEST(Progress_ChildProcessExtensionRoundTrip) {
     CHECK(exit.Value().code == static_cast<uint32>(ProgressCancelledExitCode));
     CHECK(!reader.Terminated());
     CHECK(got.text.View() == "view=12 7 \xEA\xB0\x80 \"q\";mode=;");
+    (void)parent.Finish(ProgressOutcome::Cancelled);
+}
+
+// 시험 38: 자식이 입력을 읽지 않아 cancel 줄이 들어가지 않아도 유예가 지나면 강제 종료한다.
+TEST(Progress_ChildProcessTerminatesWhenCancelDoesNotFit) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+    REQUIRE(ChildProbeRegistered);
+    Hub hub;
+    REQUIRE(hub.ready);
+    ProgressTaskHandle parent = hub.Begin("Parent", ProgressCancel::UserCancellable);
+    ChildProcess child;
+    REQUIRE(child.Start("stuck-silent", platform::ProcessStreamMode::Pipe));
+    // 한 byte도 더 들어가지 않을 때까지 채운다.
+    const char fill[1024] = {};
+    usize piece = sizeof(fill);
+    while (piece > 0) {
+        const platform::FileTransfer written = child.process.WriteInput(fill, piece, 0);
+        if (!written.status) {
+            REQUIRE(written.status.code == platform::FileCode::NoProgress);
+            piece = piece > 1 ? 1 : 0;
+        }
+    }
+
+    (void)ProgressHub::Get().RequestCancel(parent.Id());
+    // 자식은 스스로 끝나지 않으므로 유예의 길이는 시험 시간만 정한다.
+    ChildProgressReaderDesc desc;
+    desc.parent = parent.Id();
+    desc.cancel = parent.Token();
+    desc.cancelGraceMilliseconds = 200;
+    ChildProgressReader reader(hub.allocator, desc);
+    REQUIRE(reader.Run(child.process));
+    CHECK(reader.SentCancel());
+    CHECK(reader.Terminated());
+    CHECK(reader.LiveSubtasks() == 0);
     (void)parent.Finish(ProgressOutcome::Cancelled);
 }
 

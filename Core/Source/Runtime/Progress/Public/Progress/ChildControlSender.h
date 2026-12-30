@@ -19,7 +19,7 @@ namespace rocks {
 //   ...
 //   (void)control.Send("ignis.priority", "12 7 3");   // 다른 스레드에서
 //
-// ChildProgressReader보다 오래 살아야 한다.
+// ChildProgressReader보다 오래 살아야 한다. 보내지 못한 명령은 남아 있으므로 자식마다 새로 만든다.
 //
 // 스레드: 어느 스레드에서 불러도 된다. allocator는 여러 스레드의 할당을 받아야 한다.
 class ROCKS_PROGRESS_API ChildControlSender {

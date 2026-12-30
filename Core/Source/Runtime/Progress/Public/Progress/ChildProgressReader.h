@@ -81,7 +81,7 @@ public:
     Result<void> FeedLine(StringView line) noexcept;
 
     // 취소되었는지 보고, 쓰다 만 제어 줄을 이어 쓴 뒤 다음 줄을 쓴다. cancel이 확장 명령보다
-    // 먼저이고, 확장 명령은 한 번에 한 줄까지다. Run이 반복마다 부른다. 시험·다른 전송은 직접
+    // 먼저이고, 새 확장 명령은 한 번에 하나까지다. Run이 반복마다 부른다. 시험·다른 전송은 직접
     // 부른다.
     void WriteControl(ChildControlWriter write, void* context) noexcept;
 

@@ -10,7 +10,7 @@
 - 부모는 `ChildProgressReader`로 읽어 자기 작업 아래 하위 작업으로 다시 만든다(PG3: `Run(Process&)`이 출력이 닫히고 자식이 끝날 때까지 읽고, 줄 처리는 `FeedLine`). 자식의 최상위 작업은 `desc.parent` 아래로, 자식의 하위 작업은 대응한 부모 쪽 하위 작업 아래로 붙인다. 진행은 `ProgressTaskHandle::SetExternalProgress`로 싣는다(PG3에서 더함 — 그 작업에는 구간·계수로 보고하지 않는다): 계수 모양은 done·total, 아니면 `self`가 있을 때만 자기 진행(없으면 부모 쪽도 w₀ = 0). 하위 작업은 begin의 `weight`·`selfWeight`로 만든다. 대응표에 없는 부모(상한으로 만들지 않았거나 이미 끝남)의 자식은 만들지 않는다(안 보임). 문구·제목은 지역화 id가 있으면 `Text::Localized`(부모가 다시 지역화), 없으면 Invariant. 하위 작업은 취소 불가로 만들고 부모 작업 token을 물려받는다 — 사용자 취소는 부모 쪽 작업에서 cancel 줄로 자식에게 간다. end가 오면 그 작업 아래 하위 작업도 대응표에서 뺀다(hub가 먼저 Abandoned로 닫았다). 자식 id → 부모 쪽 id 대응표 상한은 `MaxChildProgressTasks` = 4096이고, 넘는 하위 작업은 만들지 않고(그 진행은 부모 쪽에서 안 보임) 처음 한 번 Warning.
 - 깨진 줄은 Warning을 한 번 남기고 무시한다. 자식이 끝나면 남은 하위 작업을 받은 결과로, 결과가 없으면 `Failed`(비정상 종료) 또는 `Abandoned`(정상 종료인데 end가 없음)로 닫는다. 정상 종료는 종료 코드 0과 130(취소, 10.2절)이다. 대응표 상한 `MaxChildProgressTasks`는 hub 상한 `MaxLiveProgressTasks`와 같아서, 부모 작업이 있으면 실제로는 hub가 먼저 `CapacityExceeded`를 준다(같은 결과 — 그 하위 작업은 안 보임). 줄이 `MaxProgressJsonlLineBytes`를 넘으면 다음 줄바꿈까지 버린다. 자식이 끝났는데 출력 EOF가 오지 않으면(자손이 출력 pipe를 물려받아 쥠) 읽기 대기마다 `Wait(0)`으로 끝남을 보고 남은 출력을 비운 뒤 끝낸다. 강제 종료는 `Terminate`가 성공했을 때만 표시하고, 실패하면 다음 대기에서 다시 한다.
 - **pipe 소유.** P1 `Process`는 한 객체를 한 번에 한 스레드만 다루고 교차 스레드 깨우기가 없다(`PlatformBase/Process.h` 스레드 계약). 그래서 `ChildProgressReader`는 Process를 소유한 한 스레드가 돌린다: `Read(timeout = ChildControlPollInterval)`(0.1 s)를 반복하고, 반복 사이에 부모 token을 보아 취소면 stdin에 `cancel` 줄을 한 번 쓴다(10.2절). 셰이더 워커 채널과 같은 방식이다.
-- **일이 멈춘 자식(개정 10).** `ChildProgressReaderDesc::stallLimitMilliseconds`(기본 0 = 끔)를 주면 소식이 없는 시간을 잰다. 소식은 `work`가 바뀐 `alive` 줄과 `begin`·`progress`·`end`·`lost` 줄이다. 깨진 줄과 `work`가 그대로인 `alive`는 소식이 아니다. 판이 달라 진행을 끊은 자식은 줄을 해석하지 않으므로 아무 줄이나 소식으로 친다. 한도를 넘으면 자식을 강제 종료하고 `Stalled()`가 참이 된다.
+- **일이 멈춘 자식(개정 10).** `ChildProgressReaderDesc::stallLimitMilliseconds`(기본 0 = 끔)를 주면 소식이 없는 시간을 잰다. 소식은 `work`가 바뀐 `alive` 줄과 `begin`·`progress`·`end`·`lost`·`ext` 줄이다. 깨진 줄과 `work`가 그대로인 `alive`는 소식이 아니다. 판이 달라 진행을 끊은 자식은 줄을 해석하지 않으므로 아무 줄이나 소식으로 친다. 한도를 넘으면 자식을 강제 종료하고 `Stalled()`가 참이 된다.
   - 흐른 시간은 읽기 반복마다 최대 1초(`MaxChildStallStepNanoseconds`)씩 더한다. 컴퓨터가 잠들었다 깨어나거나 부모가 멈췄다 이어져도 한 번에 한도를 넘지 않는다.
   - 출력이 닫힌 뒤 종료를 기다리는 동안도 잰다. cancel 줄을 보낸 뒤에는 재지 않는다(취소 유예 시간이 대신한다 — 10.2절).
   - 전체 시간 한도는 두지 않는다. 라이트맵 굽기처럼 전체 시간을 미리 알 수 없는 일이 있다.
@@ -42,7 +42,7 @@
 
 - 이름은 1–`MaxProgressExtensionNameBytes`(64) byte의 영문자·숫자·`.`·`_`·`-`다. `ignis.`처럼 쓰는 쪽의 접두사를 붙인다.
 - **사건**(자식 → 부모): 9.3절의 `ext` 줄이다.
-  - 보내기: `CommandProgress::SendExtension(name, data)`. 어느 스레드에서 불러도 되고, 진행 줄과 같은 잠금 아래에서 쓴다. `data`는 `MaxProgressExtensionDataBytes`(8 KiB)까지다(이스케이프 6배여도 줄 상한 안). 오류: 이름이 규칙에 맞지 않거나 `data`가 UTF-8이 아니면 `InvalidArgument`, 상한을 넘으면 `CapacityExceeded`, JSONL 모드가 아니거나 켜지 않았으면 `Unsupported`, 할당 실패.
+  - 보내기: `CommandProgress::SendExtension(name, data)`. 어느 스레드에서 불러도 되고, 진행 줄과 같은 잠금 아래에서 쓴다. `data`는 `MaxProgressExtensionDataBytes`(8 KiB)까지다(이스케이프 6배여도 줄 상한 안). 오류: 이름이 규칙에 맞지 않거나 `data`가 UTF-8이 아니면 `InvalidArgument`, 상한을 넘으면 `CapacityExceeded`, JSONL 모드가 아니거나 켜지 않았으면 `Unsupported`, 할당 실패. 부모가 받았는지는 알 수 없다.
   - 받기: `ChildProgressReaderDesc::extension`이다. `Run`을 부른 스레드에서 받은 순서로 부른다. 없으면 버린다(Warning 없음). 이름이나 `data`가 없거나 규칙에 맞지 않으면 깨진 줄이다.
   - 받은 확장 줄은 소식이라 멈춤 시계(10.1절)를 0으로 돌린다. 그래서 계산을 끝낸 스레드만 보낸다. 듣는 스레드가 명령의 답으로 보내면 계산이 멈춘 것을 부모가 알 수 없다.
 - **명령**(부모 → 자식): control 줄 `ext <이름> <글자>`다. 글자는 비어도 되고, UTF-8이어야 하며 줄바꿈·CR·NUL을 넣지 못한다.
