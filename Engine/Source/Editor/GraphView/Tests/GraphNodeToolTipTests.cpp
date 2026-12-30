@@ -270,14 +270,15 @@ TEST(GraphView_NodeToolTipClosesWithTheNodes) {
     REQUIRE(linked.IsOpen());
     const uint32 asked = linked.presenter->asked;
 
-    REQUIRE(canvas.SetModel({}) && linked.Frame(0.0));
+    // 툴팁은 다음 프레임의 처음에 닫힌다.
+    REQUIRE(canvas.SetModel({}) && linked.Frame(0.0) && linked.Frame(0.0));
     CHECK(!canvas.HasToolTip() && !linked.IsOpen());
     REQUIRE(canvas.SetModel(linked.bench.model) && linked.Frame(0.0));
     REQUIRE(linked.Move(linked.Body(StateA) + Vec2{1, 0}) && linked.Wait());
     CHECK(linked.IsOpen() && linked.presenter->asked == asked + 1);
 
     canvas.SetReadOnly(true);
-    REQUIRE(linked.Frame(0.0));
+    REQUIRE(linked.Frame(0.0) && linked.Frame(0.0));
     CHECK(!linked.IsOpen());
 }
 

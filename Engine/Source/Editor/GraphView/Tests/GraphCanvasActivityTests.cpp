@@ -165,7 +165,8 @@ TEST(GraphView_CanvasPinToolTips) {
     // 머무는 동안 글이 생기면 포인터를 떼지 않아도 뜬다.
     bench.input = "Later";
     canvas.RefreshPinToolTip();
-    REQUIRE(bench.Wait());
+    // 다음 프레임이 멈춘 포인터의 자리를 다시 찾고, 거기서부터 지연을 센다.
+    REQUIRE(bench.Frame(0.0) && bench.Wait());
     CHECK(bench.IsOpen() && bench.shaper->LastText() == "Later");
 
     REQUIRE(bench.MoveTo(output));

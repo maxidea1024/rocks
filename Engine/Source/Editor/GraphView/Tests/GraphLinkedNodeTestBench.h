@@ -36,10 +36,48 @@ inline constexpr Vec2 LinkedEmptyPoint{240, 560};
 inline constexpr uint16 StateMaxEdges = 8;
 inline constexpr float StateCorner = 7.0f;
 
+// 상태끼리 이으면 연결 노드를 사이에 넣고, 연결 노드의 끝은 그대로 잇는다. 나머지는 기본 판정이다.
+class LinkingSchema final : public GraphSchema {
+public:
+    explicit LinkingSchema(const TestEnv& env) noexcept : env_(env) {
+    }
+
+    Name Domain() const noexcept override {
+        return env_.schema.Domain();
+    }
+
+    const PinTypeTable& PinTypes() const noexcept override {
+        return env_.schema.PinTypes();
+    }
+
+    ConnectVerdict CanConnect(const GraphReadView& view,
+                              const ConnectQuery& query) const noexcept override {
+        const GraphNode* const from = view.FindNode(*query.graph, query.from.node);
+        const GraphNode* const to = view.FindNode(*query.graph, query.to.node);
+        if (from == nullptr || to == nullptr || from->type == link || to->type == link) {
+            return GraphSchema::CanConnect(view, query);
+        }
+
+        return {.action = ConnectAction::MakeWithConversion, .conversionNodeType = link};
+    }
+
+    Name link;
+
+private:
+    const TestEnv& env_;
+};
+
 struct LinkedBench {
-    LinkedBench() noexcept {
+    LinkedBench() noexcept : linking(bench.env) {
         ok = RegisterTypes() && BuildDocument();
     }
+
+    ~LinkedBench() {
+        bench.env.schema.extension = nullptr;
+    }
+
+    LinkedBench(const LinkedBench&) = delete;
+    LinkedBench& operator=(const LinkedBench&) = delete;
 
     bool RegisterTypes() noexcept {
         TestEnv& env = bench.env;
@@ -74,8 +112,8 @@ struct LinkedBench {
             return false;
         }
 
-        env.schema.connect = TestConnect::Convert;
-        env.schema.conversionType = link;
+        linking.link = link;
+        env.schema.extension = &linking;
 
         auto made = SharedPtr<GraphVisualRegistry>::TryMake(env.allocator, env.allocator);
         if (!made) {
@@ -279,6 +317,7 @@ struct LinkedBench {
 
     // 문서보다 먼저 만들어 늦게 부서진다.
     CanvasBench bench;
+    LinkingSchema linking;
     SharedPtr<GraphVisualRegistry> visuals;
     Name state;
     Name entry;

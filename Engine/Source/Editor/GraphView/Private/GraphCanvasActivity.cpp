@@ -237,6 +237,11 @@ void GraphCanvas::RefreshPinToolTip() noexcept {
     if (hoveredPin_ && !HasToolTip()) {
         // 핀에 들어갈 때 비었던 글이 생겼을 수 있다. 여전히 비었으면 그대로다.
         UpdateToolTip();
+        if (HasToolTip()) {
+            // 툴팁은 포인터 이동 때 찾는다. 다시 그리면 멈춘 포인터에도 이동이 한 번 간다.
+            InvalidatePaint();
+        }
+
         return;
     }
 
