@@ -32,6 +32,8 @@ StringView NetTouchText(NetTouch touch) noexcept {
         return "net.repl.skip_untouched is off";
     case NetTouch::Resent:
         return "its whole state was asked for again";
+    case NetTouch::Rpc:
+        return "an RPC was called on it";
     }
 
     return "unknown";

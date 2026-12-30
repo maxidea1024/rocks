@@ -5,15 +5,15 @@
 #include "NetSumReferences.h"
 #include "NetTrafficMeter.h"
 
+#include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerLevels.h>
 #include <NetReplication/NetServerReplication.h>
 #include <Object/ObjectRegistry.h>
 
 // NetServerReplication을 글로 쓴다(Docs/Design/GameNetworking 6.42–6.44절). 읽기만 한다.
 namespace rocks::net {
-namespace {
 
-const char* StateName(NetRecordState state) noexcept {
+StringView RecordStateName(NetRecordState state) noexcept {
     switch (state) {
     case NetRecordState::None:
         return "None";
@@ -32,6 +32,8 @@ const char* StateName(NetRecordState state) noexcept {
     return "None";
 }
 
+namespace {
+
 const char* EndName(uint8 end) noexcept {
     switch (static_cast<NetRecordEnd>(end)) {
     case NetRecordEnd::Destroyed:
@@ -43,6 +45,25 @@ const char* EndName(uint8 end) noexcept {
     }
 
     return "destroyed";
+}
+
+const char* RequiredName(NetRequired required) noexcept {
+    return required == NetRequired::None ? "no" : required == NetRequired::Owner ? "owner" : "all";
+}
+
+const char* FilterName(NetObjectFilter filter) noexcept {
+    switch (filter) {
+    case NetObjectFilter::Always:
+        return "Always";
+    case NetObjectFilter::OwnerOnly:
+        return "OwnerOnly";
+    case NetObjectFilter::Spatial:
+        return "Spatial";
+    case NetObjectFilter::Custom:
+        return "Custom";
+    }
+
+    return "Always";
 }
 
 } // namespace
@@ -77,37 +98,16 @@ bool NetServerReplication::HasConfirmed(const Connection& connection, uint32 ind
            (slot.untouched || (record->acked >= slot.revision && record->acked >= slot.structure));
 }
 
-void NetServerReplication::NoteWhyUnknown(const Slot& slot, uint32 connection,
-                                          NetTextNotes& notes) const noexcept {
-    notes.AddIf(slot.state != SlotState::Live, "the object has ended");
-    if (slot.level != 0 && slot.state == SlotState::Live) {
-        if (levels_->IsOpen(connection, slot.level)) {
-            // 껐다가 다시 켠 것은 앞 번호의 끝이 도착한 뒤에 새 번호를 보낸다.
-            notes.Next().Append("its number has not been sent there yet");
-        } else {
-            notes.Next().Append("its level is not open there: ");
-            notes.Append(levels_->LinkTextOf(connection, slot.level));
-        }
-    }
-
-    notes.AddIf(slot.filter == NetObjectFilter::OwnerOnly && slot.owner != connection,
-                "owner only");
-    if (!slot.group.IsNull() && !groups_.IsMember(slot.group, connection)) {
-        AppendQuoted(notes.Next().Append("not in group "), groups_.Name(slot.group));
-    }
-}
-
 void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
                                               const NetObjectTextOptions& options,
                                               StringBuilderBase& out) const noexcept {
-    const Slot& slot = slots_[index];
     const Record* record = FindRecord(*ConnectionOf(number), index);
     out.AppendFormat("  conn {}: ", ShownConnection(options, number));
     if (record == nullptr || record->state == NetRecordState::None) {
         out.Append("None");
         {
             NetTextNotes notes(out);
-            NoteWhyUnknown(slot, number, notes);
+            NoteWhyUnknown(index, number, notes);
         }
 
         out.Append("\n");
@@ -115,7 +115,7 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
     }
 
     out.AppendFormat("{}, sent {}, acked {}, epoch {}, in flight {}",
-                     StateName(record->paused ? NetRecordState::Paused : record->state),
+                     RecordStateName(record->paused ? NetRecordState::Paused : record->state),
                      record->sent, record->acked, record->epoch, record->inFlight);
     {
         NetTextNotes notes(out);
@@ -133,9 +133,15 @@ void NetServerReplication::DescribeConnection(uint32 number, uint32 index,
         notes.AddIf(record->messageInFlight, "message in flight");
         notes.AddIf(record->blocked, "blocked: too large to send");
         notes.AddIf(HasConfirmed(*ConnectionOf(number), index), "up to date");
+        if (slots_[index].filter == NetObjectFilter::Spatial && !sending_) {
+            notes.AddIf(interest_.IsNear(number, index), "near");
+        }
+
+        notes.AddIf(!sending_ && IsLeaving(number, index), "leaving");
     }
 
     out.Append("\n");
+    rpcs_->DescribeStream(number, index, out);
 }
 
 void NetServerReplication::DescribePart(const Slot& slot, usize number,
@@ -145,7 +151,8 @@ void NetServerReplication::DescribePart(const Slot& slot, usize number,
     const NetObjectPart& part = slot.parts[number];
     const NetSchema& schema = table_->At(part.schema)->Schema();
     out.AppendFormat("  part {} ", number);
-    AppendPartName(out, registry_->Types(), schema.Name(), part.serial, part.type);
+    AppendPartName(out, registry_->Types(), schema.Name(), part.serial,
+                   OwnTypeOf(slot, part.object));
     if (slot.state == SlotState::Live && part.object.IsNull()) {
         out.Append(": removed\n");
         return;
@@ -237,6 +244,42 @@ void NetServerReplication::DescribePart(const Slot& slot, usize number,
     }
 }
 
+void NetServerReplication::AppendObjectName(StringBuilderBase& out, uint32 index,
+                                            const NetObjectTextOptions& options) const noexcept {
+    const Slot& slot = slots_[index];
+    AppendObjectId(out, NetObjectId(index, slot.generation));
+    if (!slot.parts.IsEmpty()) {
+        const NetObjectPart& root = slot.parts[0];
+        AppendPartName(out.Append(" "), registry_->Types(),
+                       table_->At(root.schema)->Schema().Name(), 0, TypeId{});
+    }
+
+    if (!options.label.IsEmpty()) {
+        AppendQuoted(out.Append(" "), options.label);
+    } else if (options.labels != nullptr && !slot.parts.IsEmpty()) {
+        options.labels->AppendLabel(slot.parts[0].object, out);
+    }
+}
+
+void NetServerReplication::DescribeRoot(uint32 index, StringBuilderBase& out) const noexcept {
+    out.Append("  group root ");
+    const uint32 root = interest_.RootOf(index);
+    if (root == 0) {
+        out.Append("none yet\n");
+        return;
+    }
+
+    AppendObjectId(out, NetObjectId(root, slots_[root].generation));
+    if (!interest_.IsReachKnown(root)) {
+        out.Append(", changed; the next pass judges it\n");
+    } else if (interest_.IsEverywhere(root)) {
+        out.Append(", its place is not known\n");
+    } else {
+        out.AppendFormat(", grid layer {}, radius {} cm\n", interest_.Grid().LayerOf(root),
+                         static_cast<uint64>(interest_.ReachOf(root) + 0.5));
+    }
+}
+
 Result<void> NetServerReplication::DescribeObject(NetObjectId id,
                                                   const NetObjectTextOptions& options,
                                                   const NetValueContext& context,
@@ -247,18 +290,7 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
     }
 
     const Slot& slot = slots_[index];
-    AppendObjectId(out, id);
-    if (!slot.parts.IsEmpty()) {
-        const NetObjectPart& root = slot.parts[0];
-        out.Append(" ");
-        AppendPartName(out, registry_->Types(), table_->At(root.schema)->Schema().Name(), 0,
-                       root.type);
-    }
-
-    if (!options.label.IsEmpty()) {
-        AppendQuoted(out.Append(" "), options.label);
-    }
-
+    AppendObjectName(out, index, options);
     out.AppendFormat(" server, pass {}\n", revision_);
     if (slot.state == SlotState::Dying) {
         out.AppendFormat("  ended; {} connections have not confirmed it\n", slot.knownBy);
@@ -267,9 +299,8 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
     } else {
         out.AppendFormat("  filter {}, keep out of scope {}, required {}, owner {}, controller {}, "
                          "group ",
-                         slot.filter == NetObjectFilter::OwnerOnly ? "OwnerOnly" : "Always",
-                         YesNo(slot.keepWhenOutOfScope), YesNo(slot.required),
-                         ShownConnection(options, slot.owner),
+                         FilterName(slot.filter), YesNo(slot.keepWhenOutOfScope),
+                         RequiredName(slot.required), ShownConnection(options, slot.owner),
                          ShownConnection(options, slot.controller));
         if (slot.group.IsNull()) {
             out.Append("-\n");
@@ -277,6 +308,21 @@ Result<void> NetServerReplication::DescribeObject(NetObjectId id,
             AppendQuoted(out, groups_.Name(slot.group));
             out.Append("\n");
         }
+
+        if (slot.filter == NetObjectFilter::Custom) {
+            AppendFilterName(out.Append("  filter name "), *registry_,
+                             filters_.At(slot.custom).name);
+            out.AppendFormat(", filter data {}", slot.customData);
+            if (!(slot.judgeAs == id)) {
+                AppendObjectId(out.Append(", judged as "), slot.judgeAs);
+            }
+
+            out.Append("\n");
+        }
+    }
+
+    if (slot.filter == NetObjectFilter::Spatial && slot.state == SlotState::Live && !sending_) {
+        DescribeRoot(index, out);
     }
 
     if (slot.origin) {
@@ -352,7 +398,7 @@ Result<void> NetServerReplication::DescribeState(uint32 connection, uint32 shown
             AppendStatePart(
                 out, NetStatePart{.number = number,
                                   .serial = part.serial,
-                                  .type = part.type,
+                                  .type = OwnTypeOf(slot, part.object),
                                   .schema = &schema,
                                   .state = store_.State(ref),
                                   .fields = VisibleFields(connection, slot, part, schema, true),

@@ -143,11 +143,12 @@ Result<void> DescribeSchemas(const NetSchemaTable& table, const NetStateStore& s
         }
 
         char hash[ContentHash::HexBytes + 1];
-        schema.Hash().ToHex(hash);
+        type.Hash().ToHex(hash);
         const usize count = store.CountOf(type);
-        out.AppendFormat("{} {}: {} fields, {} state bytes, at most {} bits, {} objects\n",
+        out.AppendFormat("{} {}: {} fields, {} RPCs, {} state bytes, at most {} bits, {} objects\n",
                          StringView(hash, SchemaHashCharacters), schema.Name(),
-                         schema.Fields().Size(), schema.StateSize(), bits, count);
+                         schema.Fields().Size(), type.Rpcs().Size(), schema.StateSize(), bits,
+                         count);
         fields += schema.Fields().Size();
         objects += count;
         bytes += count * schema.StateSize();

@@ -67,6 +67,7 @@ void WriteCreate(NetBitWriter& bits, const NetSchemaTable& table, uint32 index, 
                  Span<const uint32> schemas) noexcept {
     WriteKind(bits, NetRecordKind::Create, index);
     bits.WriteBits(generation, NetObjectId::GenerationBits);
+    bits.WriteBits(0, NetRpcStreamBits);
     bits.WriteBool(false); // 소유
     bits.WriteBool(false); // 조종
     bits.WriteBool(false); // 출처
@@ -81,6 +82,8 @@ void WriteCreate(NetBitWriter& bits, const NetSchemaTable& table, uint32 index, 
         WriteFieldMask(bits, NetFieldMask{},
                        static_cast<uint32>(table.At(schema)->Schema().Fields().Size()));
     }
+
+    bits.WriteBool(false); // 붙은 RPC가 없다
 }
 
 TEST(NetStateWire_FieldMasksRoundTrip) {
@@ -265,10 +268,12 @@ TEST(NetStateWire_ForgedRecordsAreRejected) {
     CHECK(Rejects(types, Header, create(0, one), [](NetBitWriter& bits) noexcept {
         WriteKind(bits, NetRecordKind::Destroy, 5);
         bits.WriteBits(3, NetRecordEndBits);
+        bits.WriteBool(false);
     }));
     CHECK(Rejects(types, Header, create(0, one), [](NetBitWriter& bits) noexcept {
         WriteKind(bits, NetRecordKind::Destroy, 0);
         bits.WriteBits(0, NetRecordEndBits);
+        bits.WriteBool(false);
     }));
     CHECK(Rejects(types, Header, create(0, one), [](NetBitWriter& bits) noexcept {
         bits.WriteBits(static_cast<uint8>(NetRecordKind::End), NetRecordKindBits);
@@ -281,6 +286,7 @@ TEST(NetStateWire_ForgedRecordsAreRejected) {
         const auto destroy = [end](NetBitWriter& bits) noexcept {
             WriteKind(bits, NetRecordKind::Destroy, 5);
             bits.WriteBits(static_cast<uint8>(end), NetRecordEndBits);
+            bits.WriteBool(false);
         };
         CHECK(Rejects(types, Header, create(0, one), [&](NetBitWriter& bits) noexcept {
             create(0, one)(bits);
@@ -415,6 +421,7 @@ TEST(NetStateWire_ForgedStructuresAreRejected) {
     const auto detach = [](NetBitWriter& bits) noexcept {
         WriteKind(bits, NetRecordKind::Destroy, 5);
         bits.WriteBits(static_cast<uint8>(NetRecordEnd::Detached), NetRecordEndBits);
+        bits.WriteBool(false);
     };
     CHECK(Send(client, Header, detach) == ErrorCode::None);
     CHECK((client.host.detached == 1 && client.replication.ObjectCount() == 0));

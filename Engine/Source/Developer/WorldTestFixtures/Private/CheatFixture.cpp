@@ -94,6 +94,7 @@ Result<void> CheatAlpha::Check(int32 count) noexcept {
 void CheatAlpha::Grant(int32 amount) noexcept {
     Note(*this, "Grant", Tag());
     record.i32 = amount;
+    record.caller = Caller();
 }
 
 void CheatAlpha::Say(const String& text) noexcept {

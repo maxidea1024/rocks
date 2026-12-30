@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringBuilder.h>
 #include <NetReplication/NetObjectId.h>
+#include <Object/ObjectHandle.h>
 
 namespace rocks::net {
 
@@ -19,10 +20,23 @@ enum class NetTrafficView : uint8 {
     Fields,
 };
 
+// 객체의 표시 이름을 아는 쪽이다. 여러 객체를 적는 글이 하나씩 묻는다.
+class NetObjectLabels {
+public:
+    // 이름이 있으면 빈칸 하나와 따옴표로 묶은 이름(AppendQuoted)을 붙인다. root는 이미 없어진 것일
+    // 수 있다. 게임 코드를 부르지 않는다.
+    virtual void AppendLabel(ObjectHandle root, StringBuilderBase& out) const noexcept = 0;
+
+protected:
+    ~NetObjectLabels() = default;
+};
+
 // 복제 객체 하나를 어떻게 쓰는지다.
 struct NetObjectTextOptions {
     // 클래스 이름 뒤에 따옴표로 붙인다. 비우면 붙이지 않는다.
     StringView label{};
+    // label이 비었을 때 묻는다. 없으면 이름을 붙이지 않는다.
+    const NetObjectLabels* labels = nullptr;
     // 서버: 이 연결만 보인다. 0이면 모두다.
     uint32 connection = 0;
     // 서버: 연결 번호 - 1의 자리마다 대신 보일 번호다. 없거나 0인 자리는 연결 번호 그대로다.

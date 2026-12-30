@@ -1,0 +1,58 @@
+#pragma once
+
+#include <Core/Memory/Allocator.h>
+#include <Core/Text/Name.h>
+#include <Gameplay/Pawn.h>
+#include <Meta/Annotations.h>
+#include <Object/ObjectRefs.h>
+#include <World/Actor.h>
+#include <World/SceneComponent.h>
+
+// 부하 장면의 복제 타입이다(Docs/Design/GameNetworking 7.34절).
+namespace rocks::net {
+
+// 장면을 채우는 Actor다. 위치와 값 넷을 복제하고 거리로 거른다.
+ROCKS_CLASS()
+class NetLoadActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit NetLoadActor(Allocator& allocator) noexcept : Actor(allocator) {
+        PrimaryReplication().enabled = true;
+    }
+
+    // 처음 값이다. 만든 프레임에 정하면 처음 상태로 간다.
+    void SetStart(float newEnergy, int32 newMode, Name newTitle) noexcept;
+    void SetHealth(float value) noexcept;
+
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> base;
+    ROCKS_PROPERTY(Replicated) float health = 100.0F;
+    ROCKS_PROPERTY(Replicated) float energy = 0.0F;
+    ROCKS_PROPERTY(Replicated) int32 mode = 0;
+    ROCKS_PROPERTY(Replicated) Name title;
+};
+
+// 접속자의 Pawn이다. 이 자리의 둘레가 그 접속자에게 간다. 받는 봇은 RPC를 돌리지 않는다.
+ROCKS_CLASS()
+class NetLoadPawn final : public Pawn {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit NetLoadPawn(Allocator& allocator) noexcept : Pawn(allocator) {
+        PrimaryReplication().enabled = true;
+    }
+
+    ROCKS_FUNCTION(Rpc = "OwnerClient", Reliable) void Tell(int32 value) noexcept {
+        (void)value;
+    }
+    ROCKS_RPC_SENDER(SendTell, NetLoadPawn::Tell)
+
+    ROCKS_FUNCTION(Rpc = "OwnerClient", Unreliable) void Show(int32 value) noexcept {
+        (void)value;
+    }
+    ROCKS_RPC_SENDER(SendShow, NetLoadPawn::Show)
+
+    ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> base;
+};
+
+} // namespace rocks::net

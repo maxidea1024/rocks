@@ -213,12 +213,19 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
     NotePlacedNetActorEnding(*record);
     // Actor 관찰자에 끝을 알린다(44.13절). 표지를 먼저 내려 그 뒤의 정리(Component 하나하나)는 따로
     // 알리지 않는다.
-    if (record->startAnnounced || record->placementAnnounced) {
+    const bool announced = record->startAnnounced || record->placementAnnounced;
+    const auto announceEnd = [&]() noexcept {
+        if (announced) {
+            NotifyActorObservers(ActorNotice{ActorNoticeKind::Ended, actor, ObjectHandle{}});
+        }
+    };
+    if (announced) {
         record->startAnnounced = false;
         record->placementAnnounced = false;
         NotifyActorObservers(ActorNotice{ActorNoticeKind::Ending, actor, ObjectHandle{}});
         record = FindActorRecord(actor);
         if (record == nullptr) {
+            announceEnd();
             return;
         }
     }
@@ -231,6 +238,7 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
         (void)ended;
         record = FindActorRecord(actor);
         if (record == nullptr) {
+            announceEnd();
             return;
         }
     }
@@ -286,6 +294,8 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
             With<Actor>(actor, [reason](Actor& value) noexcept { value.OnDestroy(reason); });
         (void)called;
     }
+
+    announceEnd();
 
     // 여기 붙어 있던 다른 Actor를 월드 자리에 남긴다(ERD210). 끝 hook을 모두 부른 뒤라 그 hook은
     // 붙은 것을 찾을 수 있다. component를 하나라도 정리하면 그 아래의 월드 자리를 알 수 없으므로
