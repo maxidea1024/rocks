@@ -3,6 +3,7 @@
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserAssetRow.h"
+#include "AssetBrowserMenuRows.h"
 
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
@@ -11,6 +12,7 @@
 #include <ToolElements/Controls/ActionButton.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Menus/MenuRow.h>
 
 // Asset Browser 본체의 열기·만들기 부분이다(Docs/Design/RocksStrata 24.5절 세부 9 — ST9a2b): 에셋
 // 두 번 누르기를 셸 종류 등록부(33장 STD146)로 넘기고, Add 메뉴·자산 보기 New Folder를 검사한다
@@ -22,6 +24,9 @@ namespace {
 
 // Add 메뉴 캡처 파일 이름이다(33.12절 6).
 constexpr StringView AddMenuCaptureFileName = "AssetBrowserAdd.ppm";
+// Add 메뉴에서 소리 묶음을 펼친 캡처다(만들 수 있는 종류가 많아 묶음 구분선까지 본다).
+constexpr StringView AddAudioCaptureFileName = "AssetBrowserAddAudio.ppm";
+constexpr StringView AddAudioRowText = "Audio";
 // self-test가 새 폴더에 붙이는 이름이다(이름 편집 확정 검사).
 constexpr StringView SelfTestFolderName = "SelfTestFolder";
 
@@ -103,6 +108,12 @@ bool AssetBrowserView::CheckNewFolder(const PanelSelfCheckContext& context) noex
     if (context.capture.IsBound()) {
         expect(context.capture.Execute(AddMenuCaptureFileName), "the Asset Browser Add menu is "
                                                                 "captured");
+        ui::MenuRow* audio = add_->MenuContent() != nullptr
+                                 ? FindAssetBrowserMenuRow(*add_->MenuContent(), AddAudioRowText)
+                                 : nullptr;
+        expect(audio != nullptr && audio->OpenSubMenuFocused(0) &&
+                   context.capture.Execute(AddAudioCaptureFileName),
+               "the Audio group of the Add menu is captured");
     }
 
     add_->Close();

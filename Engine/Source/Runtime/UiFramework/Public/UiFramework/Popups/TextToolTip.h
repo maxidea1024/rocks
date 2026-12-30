@@ -29,4 +29,17 @@ ROCKS_UIFRAMEWORK_API Result<void> SetTextToolTip(Element& target, Allocator& al
                                                   const SharedPtr<TextShaper>& shaper,
                                                   const Text& text) noexcept;
 
+// 글자 툴팁의 내용을 만든다(SetTextToolTip이 여는 것과 같은 모양). 열 때의 상태에 따라 글이
+// 달라지는 툴팁이 자기 factory 안에서 부른다. owner는 툴팁을 가진 요소로, 활성 "ToolTip" 글꼴
+// 크기를 정한다. 오류: shaper가 없으면 InvalidArgument, 할당 실패는 OutOfMemory다.
+//
+// 사용 예(이름이 잘렸을 때만 전체 이름을 보인다):
+//   element.SetToolTipFactory(Element::ToolTipFactory::CreateLambda([...]() noexcept {
+//       return label->IsTruncated() ? MakeTextToolTip(*label, allocator, shaper, name)
+//                                   : Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
+//   }));
+ROCKS_UIFRAMEWORK_API Result<SharedPtr<Element>>
+MakeTextToolTip(const Element& owner, Allocator& allocator, const SharedPtr<TextShaper>& shaper,
+                const Text& text) noexcept;
+
 } // namespace rocks::ui

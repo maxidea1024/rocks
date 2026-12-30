@@ -51,6 +51,35 @@ TEST(UiFramework_WrapLineEndShiftsByFlooredRemainder) {
     CHECK(wrap_fit_ue_parity_tests_file::Origin(*third) == Vec2(150, 10));
 }
 
+// shrinksToLine 항목은 줄보다 길면 줄 길이로 줄고 혼자 한 줄을 쓴다. 켜지 않은 항목은 UE처럼
+// 넘친다.
+TEST(UiFramework_WrapSlotShrinksToLine) {
+    SystemAllocator allocator;
+    auto first = wrap_fit_ue_parity_tests_file::MakeFixedBox(allocator, 40, 10);
+    auto wide = wrap_fit_ue_parity_tests_file::MakeFixedBox(allocator, 150, 10);
+    auto last = wrap_fit_ue_parity_tests_file::MakeFixedBox(allocator, 40, 10);
+    REQUIRE(first && wide && last);
+    WrapStack wrap(allocator);
+    REQUIRE(wrap.SetPreferredExtent(100));
+    REQUIRE(wrap.SetSpacing({5, 2}));
+    REQUIRE(wrap.TryAddSlot(first, {.shrinksToLine = true}));
+    REQUIRE(wrap.TryAddSlot(wide, {.shrinksToLine = true}));
+    REQUIRE(wrap.TryAddSlot(last, {.shrinksToLine = true}));
+    REQUIRE(wrap.Prepass(1));
+    CHECK(wrap.GetDesiredSize() == Vec2(100, 34));
+    REQUIRE(wrap.Arrange(Geometry::Root({100, 40}, {})));
+    CHECK(first->GetGeometry().size.x == 40);
+    CHECK(wide->GetGeometry().size.x == 100);
+    CHECK(wrap_fit_ue_parity_tests_file::Origin(*wide) == Vec2(0, 12));
+    CHECK(wrap_fit_ue_parity_tests_file::Origin(*last) == Vec2(0, 24));
+
+    REQUIRE(wrap.SetSlot(*wide, {}));
+    REQUIRE(wrap.Prepass(1));
+    CHECK(wrap.GetDesiredSize() == Vec2(150, 34));
+    REQUIRE(wrap.Arrange(Geometry::Root({100, 40}, {})));
+    CHECK(wide->GetGeometry().size.x == 150);
+}
+
 // 채움 줄 정렬은 slot 폭을 (할당 폭 - 간격 합) / (줄 폭 - 간격 합) 비율로 늘리고 뒤 slot을 민다
 // (UE SWrapBox HAlign_Fill — 기준값 WrapLineFill).
 TEST(UiFramework_WrapLineFillStretchesSlots) {

@@ -355,7 +355,7 @@
     {symbol: "KeyChord::FromInputName", name: "name", reason: "identifier (key name stored in settings files - KeyChordText is the display form, Localization 8.5 LZ3k3b)"},
     {symbol: "KeyChord::InputName", name: "return", reason: "identifier (key name stored in settings files - KeyChordText is the display form, Localization 8.5 LZ3k3b)"},
     {symbol: "LabelPool::Add", name: "text", reason: "resolved text to draw (a formatted number, or a name the caller already resolved)"},
-    {symbol: "LabelPool::AddUnlessCovered", name: "text", reason: "resolved text to draw (a formatted number, or a name the caller already resolved)"},
+    {symbol: "LabelPool::AddIfClear", name: "text", reason: "resolved text to draw (a formatted number, or a name the caller already resolved)"},
     {symbol: "LabelPool::TextAt", name: "return", reason: "resolved text the view gave to LabelPool::Add"},
     {symbol: "LayoutFile::IsValidName", name: "name", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "LayoutFile::LayoutFile", name: "directory", reason: "path or URL, not translated"},

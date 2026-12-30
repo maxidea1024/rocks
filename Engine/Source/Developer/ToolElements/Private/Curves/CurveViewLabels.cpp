@@ -108,7 +108,7 @@ Result<void> CurveView::RebuildLabels() noexcept {
                                     fontSize_, *probe_, scratch_);
     shaped = step ? BuildTimeTicks(space_.Time(), step.Value(), timeTicks_)
                   : Result<void>::Failure(step.Error());
-    // 왼쪽 아래 구석에서 값의 글자와 겹치는 시간 글자는 내지 않는다.
+    // 왼쪽 아래 구석에서 값의 글자와 겹치거나 오른쪽 끝에서 잘릴 시간 글자는 내지 않는다.
     const usize valueLabels = labels_->Count();
     for (const TimeTick& tick : timeTicks_) {
         if (!shaped || !tick.major) {
@@ -119,9 +119,9 @@ Result<void> CurveView::RebuildLabels() noexcept {
         shaped = FormatTime(format, tick.time, step.Value().major, scratch_);
         if (shaped) {
             const auto x = static_cast<float>(space_.TimeToPixel(tick.time));
-            shaped = labels_->AddUnlessCovered(valueLabels, *shaper_, scratch_.View(), fontSize_,
-                                               ColorRef::FromTheme(ThemeSlot::Foreground),
-                                               {x + CurveLabelGap, size.y - CurveLabelGap}, {0, 1});
+            shaped = labels_->AddIfClear(valueLabels, size.x, *shaper_, scratch_.View(), fontSize_,
+                                         ColorRef::FromTheme(ThemeSlot::Foreground),
+                                         {x + CurveLabelGap, size.y - CurveLabelGap}, {0, 1});
         }
     }
 
