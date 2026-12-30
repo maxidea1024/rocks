@@ -28,12 +28,13 @@ enum class LinkTable : uint8 {
     SparseVolumeTextures,
     VirtualTextures,
     ToonProfiles,
-    SpecularProfiles
+    SpecularProfiles,
+    PhysicalMaterials
 };
 
 // role이 table의 참조인가(텍스처는 Texture·CurveAtlas, 컬렉션은 Collection, profile은
 // SubsurfaceProfile, SVT는 SparseVolumeTexture, toon·specular profile은 ToonProfile·
-// SpecularProfile 역할).
+// SpecularProfile, 물리 재질은 PhysicalMaterial 역할).
 bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noexcept {
     switch (table) {
     case LinkTable::Textures:
@@ -51,6 +52,8 @@ bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noe
         return role == material::MaterialAssetReferenceRole::ToonProfile;
     case LinkTable::SpecularProfiles:
         return role == material::MaterialAssetReferenceRole::SpecularProfile;
+    case LinkTable::PhysicalMaterials:
+        return role == material::MaterialAssetReferenceRole::PhysicalMaterial;
     }
 
     return false;
@@ -176,7 +179,8 @@ MaterialTranslationLinker::MaterialTranslationLinker(
     Allocator& allocator, const MaterialTranslationLinkInputs& inputs) noexcept
     : allocator_(&allocator), inputs_(inputs), parameterLinks_(allocator), textureLinks_(allocator),
       textureParameterLinks_(allocator), collectionLinks_(allocator), profileLinks_(allocator),
-      toonProfileLinks_(allocator), specularProfileLinks_(allocator) {
+      toonProfileLinks_(allocator), specularProfileLinks_(allocator),
+      physicalMaterialLinks_(allocator) {
 }
 
 MaterialTranslationLinker::~MaterialTranslationLinker() = default;
@@ -419,6 +423,29 @@ Result<void> MaterialTranslationLinker::LinkSpecularProfiles(
                             "specular", specularProfileLinks_);
 }
 
+Result<void> MaterialTranslationLinker::LinkPhysicalMaterials(
+    const MaterialTranslationLinkSource& source) noexcept {
+    using namespace material_translation_linker_file;
+    physicalMaterialLinks_.Clear();
+    for (const Guid asset : source.physicalMaterialOutputs) {
+        const uint32 index = ReferenceIndex(inputs_, inputs_.references->physicalMaterials.View(),
+                                            asset, LinkTable::PhysicalMaterials);
+        if (index == material::NoMaterialReference) {
+            Log::Error(LogMaterialCook,
+                       "Material {Asset}: physical material {PhysicalMaterial} is not in the "
+                       "material's referenced physical materials",
+                       inputs_.asset, AssetId{asset});
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pushed = physicalMaterialLinks_.TryPushBack(index); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<MaterialArtifactLinks>
 MaterialTranslationLinker::Link(const MaterialTranslationLinkSource& source) noexcept {
     using LinkResult = Result<MaterialArtifactLinks>;
@@ -450,6 +477,10 @@ MaterialTranslationLinker::Link(const MaterialTranslationLinkSource& source) noe
         return LinkResult::Failure(linked.Error());
     }
 
+    if (auto linked = LinkPhysicalMaterials(source); !linked) {
+        return LinkResult::Failure(linked.Error());
+    }
+
     MaterialArtifactLinks links;
     links.parameters = parameterLinks_.View();
     links.textures = textureLinks_.View();
@@ -458,6 +489,7 @@ MaterialTranslationLinker::Link(const MaterialTranslationLinkSource& source) noe
     links.subsurfaceProfiles = profileLinks_.View();
     links.toonProfiles = toonProfileLinks_.View();
     links.specularProfiles = specularProfileLinks_.View();
+    links.physicalMaterialOutputs = physicalMaterialLinks_.View();
     return LinkResult::Success(links);
 }
 

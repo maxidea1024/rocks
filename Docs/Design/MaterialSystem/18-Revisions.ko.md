@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 216 | 2026-12-30 | 21장 RT1: 출력마다의 물리 재질. 출력 종류의 `assetField`, 참조 표 `referencedPhysicalMaterials`·`layerPhysicalMaterials`(Hard), 쿠킹 데이터 `MaterialArtifact::physicalMaterialOutputs`, `MaterialRenderInfo::physicalMaterialOutputs`. `MPQ-PhysicalMaterial`을 지웠다. 번역 값 10, 너겟 0x15, 키 배치 14, 처리기 6(인스턴스 7)이라 모든 머티리얼을 다시 쿠킹한다. 생성 원문은 바뀌지 않는다 |
 | 215 | 2026-12-30 | 21장: 머티리얼 그래프가 정한 물리 재질을 광선으로 묻는 기능의 설계(UE RenderTrace 플러그인). 노드와 요청 API는 플러그인, 그리기는 렌더러다. 물리 재질은 텍스처와 같은 Hard 참조 표로 갖는다. 코드는 없다 |
 | 214 | 2026-12-30 | 4장·12.8절·19장: Polyte 대체 머티리얼 `virtualizedGeometryOverride`를 Soft 참조로 바꾸고 인스턴스에 `overrideVirtualizedGeometry`를 더한다. 쿠킹이 더는 막지 않는다(설계 [Polyte 12장](../Polyte/12-MaterialOverride.ko.md), 구현 PY17) |
 | 212 | 2026-12-29 | 번역 규칙 버전 15: 전체 상주 표시가 런타임 가상 텍스처 slot의 번호를 보통 텍스처의 번호로 읽지 않는다(TextureStreaming 개정 37). 같은 머티리얼의 번역 결과가 달라지므로 올렸다. 12장의 버전 숫자는 개정 211을 가리키게 했다. |

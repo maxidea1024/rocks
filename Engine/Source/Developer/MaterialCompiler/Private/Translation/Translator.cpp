@@ -2436,6 +2436,7 @@ Result<void> Translator::Run() noexcept {
     out_.module.Clear();
     out_.diagnostics.items.Clear();
     out_.userSceneTextures.Clear();
+    out_.physicalMaterialOutputs.Clear();
     out_.virtualTextureOutputMask = 0;
     out_.decalWrites = 0;
     out_.clearCoatBottomNormal = false;

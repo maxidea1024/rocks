@@ -53,8 +53,6 @@ Result<void> CollectUsedPrerequisites(const Material& material,
     }
 
     const Use uses[] = {
-        {!material.renderTracePhysicalMaterials.IsEmpty(), MaterialPrerequisite::PhysicalMaterial,
-         "renderTracePhysicalMaterials"},
         {material.traits.relaxVirtualTextureRestrictions, MaterialPrerequisite::VirtualTexture,
          "traits.relaxVirtualTextureRestrictions"},
     };

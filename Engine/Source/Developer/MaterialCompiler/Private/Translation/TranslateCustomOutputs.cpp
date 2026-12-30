@@ -5,6 +5,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialLoweringContext.h>
 #include <MaterialCompiler/MaterialLoweringTable.h>
+#include <MaterialSchema/MaterialAssetReference.generated.h>
+#include <MaterialSchema/MaterialAssetReferencePath.h>
 #include <MaterialSchema/MaterialPrerequisite.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <MaterialSchema/MaterialVirtualTextureOutput.h>
@@ -376,6 +378,102 @@ Result<void> Translator::TranslateDynamicOutputs(LoweringContext& context,
     return Result<void>::Success();
 }
 
+Result<void> Translator::GatherPhysicalMaterials(LoweringContext& context,
+                                                 const CustomOutputState& state) noexcept {
+    out_.physicalMaterialOutputs.Clear();
+    const MaterialNodeDefinition& definition = context.Definition();
+    const MaterialAssetReferenceField* declared = nullptr;
+    for (const MaterialAssetReferenceField& reference : definition.assetReferences) {
+        declared = reference.field == state.kind->assetField ? &reference : declared;
+    }
+
+    // 등록 검사를 지난 종류라 선언과 배열 경로가 늘 있다.
+    const Optional<MaterialAssetReferencePath> path =
+        declared != nullptr
+            ? ResolveMaterialAssetReference(definition.propertiesSchema(), *declared)
+            : Optional<MaterialAssetReferencePath>();
+    if (!path || path->list.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (state.count > MaxPhysicalMaterialOutputs) {
+        SystemAllocator scratch;
+        StringBuilder<> message(scratch);
+        message << "Physical material output has " << state.count << " inputs, the maximum is "
+                << MaxPhysicalMaterialOutputs;
+        if (auto status = message.Status(); !status) {
+            return status;
+        }
+
+        return context.Error(MaterialDiagnosticCode::BudgetExceeded, StringView(), message.View());
+    }
+
+    auto properties = context.Properties();
+    auto pins = context.DynamicPins();
+    if (!properties || !pins) {
+        return Result<void>::Failure(!properties ? properties.Error() : pins.Error());
+    }
+
+    // 읽지 못한 속성은 이미 진단했다.
+    if (properties.Value() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const auto unreadable = [&context](ErrorCode error) noexcept {
+        return error == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(error)
+                   : context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
+                                   "Node properties cannot be read");
+    };
+
+    auto list = properties.Value()->OpenStructArray(path->list, declared->elementSchema());
+    if (!list) {
+        return unreadable(list.Error());
+    }
+
+    if (list.Value().Count() != state.count) {
+        // 핀을 계산하지 못했으면 이미 진단했다. 아니면 노드 모듈의 핀 함수가 배열과 다르다.
+        return failed_ ? Result<void>::Success()
+                       : context.Error(MaterialDiagnosticCode::InvalidProperty, StringView(),
+                                       "Physical material output must have one input per element");
+    }
+
+    usize index = 0;
+    for (const nodegraph::PinDescriptor& pin : pins.Value()) {
+        if (pin.direction != nodegraph::PinDirection::Input) {
+            continue;
+        }
+
+        auto element = list.Value().Element(index++);
+        if (!element) {
+            return unreadable(element.Error());
+        }
+
+        auto reference = element.Value().OpenStruct(
+            path->field, GeneratedType<MaterialAssetReference>::Schema());
+        auto asset = reference ? reference.Value().ReadGuid("assetId", Guid{})
+                               : Result<Guid>::Failure(reference.Error());
+        if (!asset) {
+            return unreadable(asset.Error());
+        }
+
+        if (asset.Value() == Guid{}) {
+            if (auto reported = context.ReportAt(nodegraph::GraphDiagnosticSeverity::Error,
+                                                 MaterialDiagnosticCode::InvalidProperty, pin.key,
+                                                 "Physical material not set.");
+                !reported) {
+                return reported;
+            }
+        }
+
+        if (auto added = out_.physicalMaterialOutputs.TryPushBack(asset.Value()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> Translator::TranslateStaticOutputs(LoweringContext& context,
                                                 const CustomOutputState& state) noexcept {
     const MaterialCustomOutputKind& kind = *state.kind;
@@ -510,6 +608,12 @@ Result<void> Translator::TranslateCustomOutput(const nodegraph::GraphNode& node,
                                                  : TranslateStaticOutputs(context, state);
             !translated) {
             return translated;
+        }
+
+        if (!kind.assetField.IsEmpty() && evaluation == contexts[0]) {
+            if (auto gathered = GatherPhysicalMaterials(context, state); !gathered) {
+                return gathered;
+            }
         }
 
         if (auto marked = States().InsertOrAssign(node.id, NodeState::Done); !marked) {

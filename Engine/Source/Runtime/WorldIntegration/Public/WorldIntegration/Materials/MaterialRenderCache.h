@@ -174,7 +174,8 @@ private:
               textureErrors(allocator), textures(allocator), textureExtents(allocator),
               textureShapes(allocator), textureScales(allocator), profiles(allocator),
               userSceneTextures(allocator), baseValues(allocator),
-              sparseVolumeTextureAssets(allocator), virtualTextures(allocator) {
+              sparseVolumeTextureAssets(allocator), physicalMaterialOutputs(allocator),
+              virtualTextures(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
@@ -202,6 +203,8 @@ private:
         bool isInstance = false;
         // SVT 표 칸마다 에셋이다(MaterialRenderInfo::sparseVolumeTextureAssets).
         Array<AssetId> sparseVolumeTextureAssets;
+        // MaterialRenderInfo::physicalMaterialOutputs다.
+        Array<AssetId> physicalMaterialOutputs;
         // desc.virtualTextures다.
         Array<render::RenderVirtualTextureId> virtualTextures;
         // 첫 SVT 파라미터의 유효 값이다(MaterialRenderInfo::firstSparseVolumeTexture).

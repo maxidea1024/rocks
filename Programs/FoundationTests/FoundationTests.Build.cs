@@ -461,7 +461,8 @@ public abstract class TestsModule : ModuleRules
         // The level lighting cook tests author lighting data with atlas textures and its role tags (Docs/Design/Ignis section 14.17.8).
         ["LevelAssetsEditor"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "CoreTypeBindings", "Curves", "EngineAssets", "Gameplay",
             "GraphicsTypes", "StaticLightingCook", "StaticLightingWorld", "Texture", "WorldStreaming", "WorldTestFixtures"],
-        ["Material"] = ["AssetTestFixtures", "ContentHashing"],
+        // PhysicsAssets: the joined physical material table (Docs/Design/MaterialSystem section 21.5).
+        ["Material"] = ["AssetTestFixtures", "ContentHashing", "PhysicsAssets"],
         // The dynamic pin tests write node properties with the reflection codec (SaveStructRecord) before reading them back as a node would.
         ["MaterialSchema"] = ["ObjectSerialization"],
         // The translator tests build material graphs whose node properties and pin values are written with the reflection codec; the MS2 completion
@@ -469,8 +470,9 @@ public abstract class TestsModule : ModuleRules
         ["MaterialCompiler"] = ["ObjectSerialization", "RendererShaders", "ShaderCompiler"],
         // The material cook tests build editor packages with the asset test support and write node properties with the reflection codec
         // (Docs/Design/MaterialSystem section 12.8 MS3c), and tag real meshes with the mesh type hooks (section 12.8 MS3g). The development material
-        // shader tests drive the development shader provider with cooked material bundles (section 11.6 SP-AS6).
-        ["MaterialCook"] = ["AssetTestFixtures", "MaterialCompiler", "ShaderCompiler", "DevelopmentShaderProvider", "RendererShaders", "ShaderCompilerCommon", "ObjectSerialization", "CurveAssets", "CurveAtlas", "Curves", "Texture", "NodeGraph", "Mesh", "MeshTools", "UiRender"],
+        // shader tests drive the development shader provider with cooked material bundles (section 11.6 SP-AS6). PhysicsAssets: the physical
+        // materials that a physical material output lists (section 21.5).
+        ["MaterialCook"] = ["AssetTestFixtures", "MaterialCompiler", "ShaderCompiler", "DevelopmentShaderProvider", "RendererShaders", "ShaderCompilerCommon", "ObjectSerialization", "CurveAssets", "CurveAtlas", "Curves", "Texture", "NodeGraph", "Mesh", "MeshTools", "PhysicsAssets", "UiRender"],
         ["Mesh"] = ["AssetTestFixtures", "MeshSource", "ContentHashing"],
         ["MeshSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Mesh"],
         // The simple collision tests (moved from Mesh — PhysicsModule section 9.2 PH9a) store the shapes in a test asset fixture package; the

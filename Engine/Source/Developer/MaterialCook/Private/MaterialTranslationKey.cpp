@@ -498,6 +498,7 @@ void WriteMaterialNodeSignature(NuggetKeyWriter& writer,
     writer.WriteBool(output->dynamicInputs);
     writer.WriteU32(output->dynamicWidth);
     writer.WriteU32(static_cast<uint32>(output->dynamicMissing));
+    writer.WriteString(output->assetField);
     writer.WriteList(output->inputs.Size());
     for (const material::MaterialCustomOutputInput& input : output->inputs) {
         writer.WriteString(input.key);

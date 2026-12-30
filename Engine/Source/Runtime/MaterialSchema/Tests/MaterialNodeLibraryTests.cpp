@@ -268,6 +268,92 @@ TEST(MaterialNodeLibrary_CustomOutputRejects) {
     CHECK(other.IsOk());
 }
 
+// 출력마다 물리 재질을 주는 종류는 배열 원소의 PhysicalMaterial 참조를 가리켜야 하고, 라이브러리에
+// 하나만 등록된다(Docs/Design/MaterialSystem 21.4절).
+TEST(MaterialNodeLibrary_PhysicalMaterialOutputs) {
+    constexpr MaterialAssetReferenceRole Physical = MaterialAssetReferenceRole::PhysicalMaterial;
+    const TypeSchema& (*const element)() noexcept = &GeneratedType<LayerStackLayer>::Schema;
+    const MaterialAssetReferenceField references[] = {
+        {"layers[].layer", Physical, element},
+        {"layers[].blend", MaterialAssetReferenceRole::Texture, element},
+    };
+    const auto dynamicNode = [&](StringView type) noexcept {
+        return MaterialNode(type)
+            .Properties(&GeneratedType<LayerStackDefaults>::Schema)
+            .DynamicPins(&NoDynamicPins)
+            .AssetReferences(references)
+            .Menu("Physical", "Test", "", "A test node.");
+    };
+    const MaterialNodeDefinition nodes[] = {
+        dynamicNode("Test.PhysicalA"),
+        dynamicNode("Test.PhysicalB"),
+        MaterialNode("Test.PhysicalStatic")
+            .Properties(&GeneratedType<LayerStackDefaults>::Schema)
+            .Pins(OutputPins)
+            .AssetReferences(references)
+            .Menu("Physical", "Test", "", "A test node."),
+    };
+    const MaterialNodeDefinition otherNodes[] = {dynamicNode("Test.PhysicalC")};
+    const Span<const MaterialNodeDefinition> lists[] = {nodes};
+    const Span<const MaterialNodeDefinition> otherLists[] = {otherNodes};
+    const auto kind = [](StringView type, StringView name, StringView field) noexcept {
+        return MaterialDynamicCustomOutput(type, name, name, 1, MaterialCustomOutputMissing::Zero)
+            .PhysicalMaterials(field);
+    };
+
+    SystemAllocator allocator;
+    MaterialNodeLibrary library(allocator);
+    const uint64 start = library.Revision();
+    const auto submit = [&](Span<const MaterialCustomOutputKind> outputs,
+                            Span<const Span<const MaterialNodeDefinition>> definitions) noexcept {
+        return library.Register(MaterialNodeGroup{"Physical", definitions, outputs, nullptr, {}});
+    };
+    constexpr StringView Layer = "layers[].layer";
+    const MaterialCustomOutputKind wrong[] = {
+        // 입력이 정해진 출력이다.
+        MaterialCustomOutput("Test.PhysicalStatic", "Foo", "FOO", OutputInputs)
+            .PhysicalMaterials(Layer),
+        kind("Test.PhysicalA", "Foo", "layers[].blend"), // 역할이 다르다.
+        kind("Test.PhysicalA", "Foo", "layers[].none"),  // 선언이 없다.
+        kind("Test.PhysicalA", "Foo", "layers"),
+        kind("Test.PhysicalA", "Foo", "LAYERS[].layer"), // 선언과 글자가 같아야 한다.
+    };
+    for (const MaterialCustomOutputKind& output : wrong) {
+        CHECK(submit(Span<const MaterialCustomOutputKind>(&output, 1), lists).Error() ==
+              ErrorCode::InvalidArgument);
+    }
+
+    // 배열이 아닌 참조는 출력 번호와 짝이 되지 않는다.
+    const MaterialAssetReferenceField single[] = {{"texture", Physical}};
+    const MaterialNodeDefinition singleNodes[] = {
+        MaterialNode("Test.PhysicalSingle")
+            .Properties(&GeneratedType<TextureSampleProperties>::Schema)
+            .DynamicPins(&NoDynamicPins)
+            .AssetReferences(single)
+            .Menu("Physical", "Test", "", "A test node.")};
+    const Span<const MaterialNodeDefinition> singleLists[] = {singleNodes};
+    const MaterialCustomOutputKind singleKind[] = {kind("Test.PhysicalSingle", "Foo", "texture")};
+    CHECK(submit(singleKind, singleLists).Error() == ErrorCode::InvalidArgument);
+
+    const MaterialCustomOutputKind both[] = {kind("Test.PhysicalA", "Foo", Layer),
+                                             kind("Test.PhysicalB", "Bar", Layer)};
+    CHECK(submit(both, lists).Error() == ErrorCode::InvalidArgument);
+    CHECK(library.Revision() == start);
+
+    // 물리 재질을 주지 않는 종류와는 함께 둘 수 있다. 다른 묶음의 두 번째는 받지 않는다.
+    const MaterialCustomOutputKind valid[] = {
+        kind("Test.PhysicalA", "Foo", Layer),
+        MaterialDynamicCustomOutput("Test.PhysicalB", "Bar", "BAR", 1,
+                                    MaterialCustomOutputMissing::Zero)};
+    auto registered = submit(valid, lists);
+    REQUIRE(registered);
+    const MaterialCustomOutputKind other[] = {kind("Test.PhysicalC", "Baz", Layer)};
+    CHECK(submit(other, otherLists).Error() == ErrorCode::AlreadyExists);
+    registered.Value().Reset();
+    auto later = submit(other, otherLists);
+    CHECK(later.IsOk());
+}
+
 // 에셋 참조 선언은 최상위 필드이거나 struct 배열 원소의 필드다. 둘 다 아니면 노드를 등록하지
 // 않는다.
 TEST(MaterialNodeLibrary_AssetReferencePaths) {

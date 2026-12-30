@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-상태: **설계**(개정 215). 코드는 없다. 렌더러 몫(21.6절)은 Rendering 세션과 순서를 맞춘 뒤에 구현한다.
+상태: RT1(표와 쿠킹) **구현 — 빌드 전**(개정 216), RT2–RT5는 **설계**. 렌더러 몫(21.6절)은 Rendering 세션과 순서를 맞춘 뒤에 구현한다.
 
 ## 21.1 하려는 일
 
@@ -82,17 +82,17 @@ struct RenderTracePhysicalMaterialInput {
 - 추가 출력 이름은 `RenderTracePhysicalMaterial`, 정의 이름은 `RENDER_TRACE_PHYSICAL_MATERIAL`이다. 지형 출력 이름 `PhysicalMaterial`과 달라야 한다: 그 이름은 지형 셰이더를 켠다(`usesTerrainGrass`).
 - 함수 안에 있어도 출력이다(6.12절의 공통 규칙). UE는 함수 안의 노드가 목록을 채우지 못해 아무 일도 하지 않는다. 노드가 둘이면 공통 오류("The material can contain only one …")다.
 
-**출력마다의 물리 재질.** `MaterialCustomOutputKind`에 `Span`이 아닌 이름 하나 `assetField`를 더한다. 값은 참조 선언(`MaterialAssetReferenceField`)의 경로 `inputs[].physicalMaterial`이고, 동적 출력 i의 에셋은 배열 원소 i의 참조다. 번역은 이 에셋 id를 번호 순으로 `MaterialTranslation::physicalMaterialOutputs`에 담는다. 등록 검사: 동적 출력이 아니거나, 노드에 그 참조 선언이 없거나, 역할이 `PhysicalMaterial`이 아니면 등록 실패다. 머티리얼의 목록은 하나이므로 `assetField`를 둔 종류도 하나다: 둘째 종류는 등록 실패다. 지형 출력은 이 값을 두지 않는다(충돌 쿠킹이 노드를 직접 읽는다).
+**출력마다의 물리 재질.** `MaterialCustomOutputKind`에 `Span`이 아닌 이름 하나 `assetField`를 더한다. 값은 참조 선언(`MaterialAssetReferenceField`)의 경로 `inputs[].physicalMaterial`이고, 동적 출력 i의 에셋은 배열 원소 i의 참조다. 번역은 이 에셋 id를 번호 순으로 `MaterialTranslation::physicalMaterialOutputs`에 담는다. 등록 검사: 동적 출력이 아니거나, 노드에 그 참조 선언이 없거나, 역할이 `PhysicalMaterial`이 아니면 등록 실패다. 머티리얼의 목록은 하나이므로 `assetField`를 둔 종류도 하나다: 둘째 종류는 등록 실패다(같은 묶음이면 `InvalidArgument`, 다른 묶음이면 `AlreadyExists`). 동적 핀의 수가 배열 원소의 수와 다르면 번호가 어긋나므로 번역이 오류를 낸다("Physical material output must have one input per element"). 지형 출력은 이 값을 두지 않는다(충돌 쿠킹이 노드를 직접 읽는다).
 
 ## 21.5 에셋과 쿠킹
 
 1. **표.** `Material::renderTracePhysicalMaterials`(지금은 빈 자리와 TODO)를 지우고 `ObjectRefArray<PhysicalMaterial> referencedPhysicalMaterials`를 둔다. `MaterialInstance`에는 `layerPhysicalMaterials`를 둔다(레이어 스택을 덮은 인스턴스의 몫 — `layerTextures`와 같다). 값이 있던 에셋은 쿠킹이 막혀 있었으므로 옮길 데이터가 없다.
 2. **채우기.** `SyncMaterialReferences`의 표가 여덟이 된다. 역할 `PhysicalMaterial`의 참조를 (역할, AssetId) 순으로 한 번씩 담는다. 지형 머티리얼의 물리 재질도 함께 든다: 역할로만 고르는 규칙이 단순하고, 그 재질은 충돌 데이터가 어차피 로드한다. 역할의 의존은 Build에서 Hard로 바뀐다.
-3. **번역 결과.** `MaterialArtifact`에 `Array<uint32> physicalMaterialOutputs`를 더한다. 칸 i는 출력 i의 표 번호다. 쿠킹은 번역이 준 에셋이 표에 있는지 대조한다(없으면 텍스처와 같은 오류). `ValidateMaterialArtifact`는 칸이 16개를 넘거나 번호가 표의 크기 이상이면 `CorruptData`를 준다.
+3. **번역 결과.** `MaterialArtifact`에 `Array<uint32> physicalMaterialOutputs`를 더한다. 칸 i는 출력 i의 표 번호다. 쿠킹은 번역이 준 에셋이 표에 있는지 대조한다(없으면 텍스처와 같은 오류). `ValidateMaterialArtifact`는 칸이 16개를 넘으면 `CorruptData`를 준다. 번호의 범위는 번호를 푸는 `MaterialRenderCache`가 보고, 표의 크기 이상이면 머티리얼이 `CorruptData`로 실패한다. 구조 검사를 부르는 렌더러와 UI는 이 번호를 읽지 않고 표도 갖고 있지 않아서다.
 4. **읽기.** `ResolveMaterialReferenceTables`가 물리 재질 표도 푼다. 번호 공간은 다른 표와 같다: 루트의 표 뒤에 인스턴스 사슬의 표를 차례로 잇는다. `MaterialRenderInfo`에 `Span<const AssetId> physicalMaterialOutputs`(출력 번호 순)를 더한다.
 5. **선행.** `MaterialPrerequisiteCheck`에서 이 항목을 뺀다. 이 선행을 내는 곳이 더 없으므로 `MPQ-PhysicalMaterial`도 지운다(enum, 이름 표, 19.4.1절의 행). 뒤의 값은 하나씩 당긴다: 이 값은 저장하지 않고 진단과 에셋에는 이름이나 진단 코드만 남는다.
 6. **키.** 물리 재질의 내용은 번역에 들지 않는다(지금과 같다). Hard 의존이라 물리 재질을 바꾸면 머티리얼의 cookKey가 바뀌고 셰이더는 캐시에서 다시 쓴다(`physicalMaterial`과 같다).
-7. **버전.** 번역 결과와 번역 너겟에 값이 생기므로 `MaterialArtifact` 형식, 번역 너겟, 처리기 버전을 올린다. 21.6절의 특성 때문에 `MaterialShaderTraitsVersion`도 오른다. 모든 머티리얼을 다시 쿠킹하는 변경이라 같은 값을 올리는 다른 묶음과 함께 넣는다. 번호는 구현 때 정한다.
+7. **버전.** 번역 결과와 번역 너겟에 값이 생기므로 `MaterialArtifact` 형식, 번역 너겟, 처리기 버전을 올린다. 21.6절의 특성 때문에 `MaterialShaderTraitsVersion`도 오른다. 모든 머티리얼을 다시 쿠킹하는 변경이라 같은 값을 올리는 다른 묶음과 함께 넣는다. 번호: 번역 값 10(칸 16개, 물리 재질은 15번), 너겟 0x15, 키 배치 14, 머티리얼 처리기 6, 인스턴스 처리기 7. 키에는 종류의 `assetField`도 든다. 지형 grass 재질의 해시는 새 참조 테이블을 빼고 센다.
 
 ## 21.6 렌더러
 

@@ -543,6 +543,10 @@ private:
                                         const CustomOutputState& state) noexcept;
     Result<void> TranslateDynamicOutputs(LoweringContext& context,
                                          CustomOutputState& state) noexcept;
+    // 출력마다의 물리 재질을 결과에 담는다(MaterialCustomOutputKind::assetField). 빈 재질과 상한을
+    // 넘는 입력은 진단한다. TranslateDynamicOutputs 뒤에 부른다.
+    Result<void> GatherPhysicalMaterials(LoweringContext& context,
+                                         const CustomOutputState& state) noexcept;
     // 종류마다의 상태를 만든다(엔진 노드, 그다음 등록한 노드).
     Result<void> PrepareCustomOutputs() noexcept;
     // 지금 문맥의 결과 하나를 넣는다(float4로 맞춘다). node는 맞추는 값의 원인 위치다.

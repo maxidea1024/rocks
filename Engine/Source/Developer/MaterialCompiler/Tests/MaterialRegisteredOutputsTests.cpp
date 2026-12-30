@@ -2,19 +2,23 @@
 #include <Core/Text/StringBuilder.h>
 #include <MaterialCompiler/MaterialSourceWriter.h>
 
+#include "MaterialFunctionFixture.h"
 #include "MaterialGraphFixture.h"
+#include "MaterialMemorySources.h"
 #include "MaterialNodeTestSupport.h"
 #include "MaterialRegisteredEnv.h"
 
 // 모듈이 등록한 사용자 출력의 번역 시험이다(Docs/Design/Terrain 14.6.1절): 입력 수가 변하는 출력의
 // 번호와 연결 없는 핀의 처리 셋, 정적 출력의 필수·기본값·선택 입력, 정점 빈도, 하나만 규칙, 속성
 // 검사, 구현 전 노드의 진단, 출력 목록의 순서와 IR hash, 정의와 출력의 짝 검사, 모듈을 내린 뒤의
-// 번역 결과.
+// 번역 결과. 출력마다의 물리 재질 목록(Docs/Design/MaterialSystem 21.4절): 순서, 빈 재질, 상한,
+// 핀과 배열의 수, 정점 빈도, 함수 안의 노드.
 using namespace rocks;
 using namespace rocks::material;
 namespace material_registered_outputs_tests_file {
 
 using namespace material_graph_fixture;
+using namespace material_function_fixture;
 using namespace material_node_test_support;
 
 namespace {
@@ -110,6 +114,39 @@ Guid AddWeights(GraphFixture& fixture, usize count, usize open = NoOpenWeight,
     }
 
     return node;
+}
+
+// 물리 재질 시험의 에셋 id와 함수 id다.
+constexpr Guid SoilMaterialId{0x5048ull, 1};
+constexpr Guid RockMaterialId{0x5048ull, 2};
+constexpr Guid PhysicalFunctionId{0x5048ull, 0x10};
+constexpr Guid SecondPhysicalFunctionId{0x5048ull, 0x11};
+constexpr Guid PhysicalFunctionOutputId{0x5048ull, 0x20};
+
+// 원소마다 물리 재질이 assets인 출력 노드다. 핀은 잇지 않는다.
+Guid AddPhysical(GraphFixture& fixture, Span<const Guid> assets) noexcept {
+    LayerStackDefaults properties(fixture.env.allocator);
+    fixture.ready =
+        MakePhysicalProperties(fixture.env.allocator, assets, properties) && fixture.ready;
+    return fixture.Add(PhysicalOutputType, fixture.env.Save(properties));
+}
+
+bool SameMaterials(const MaterialTranslation& out, Span<const Guid> expected) noexcept {
+    bool same = out.physicalMaterialOutputs.Size() == expected.Size();
+    for (usize index = 0; same && index < expected.Size(); ++index) {
+        same = out.physicalMaterialOutputs[index] == expected[index];
+    }
+
+    return same;
+}
+
+// 속성과 관계없이 핀이 하나인 잘못된 핀 함수다.
+Result<void> OnePhysicalPin(const nodegraph::DynamicPinsInput& input,
+                            nodegraph::PinList& out) noexcept {
+    auto key = input.names.TryIntern("Weight0");
+    return key ? out.Add(nodegraph::InputPin(key.Value(), ToPinTypeId(MaterialPinType::Numeric),
+                                             "Weight"))
+               : Result<void>::Failure(key.Error());
 }
 
 // 시험 노드에서 출력 정의만 바꾼 묶음이다.
@@ -469,6 +506,179 @@ TEST(MaterialRegisteredOutputs_OrderAndHash) {
             CHECK(!(seen[earlier] == seen[index]));
         }
     }
+}
+
+// 출력마다의 물리 재질은 배열 순서다. 같은 재질을 여러 번 쓸 수 있고, 다음 번역이 목록을 비운다.
+TEST(MaterialRegisteredOutputs_PhysicalMaterialsInOrder) {
+    RegisteredEnv scene(PhysicalOutputModule());
+    REQUIRE(scene.ready);
+    GraphFixture fixture(scene.env);
+    const Guid materials[] = {RockMaterialId, SoilMaterialId, RockMaterialId};
+    const Guid node = AddPhysical(fixture, materials);
+    // 잇지 않은 핀도 번호를 차지한다.
+    fixture.Connect(AddVarying(fixture, 0.5f), "Result", node, "Weight1");
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(scene.Translate(fixture, out));
+    REQUIRE(out.succeeded);
+    CHECK(SameMaterials(out, materials));
+    const IrCustomOutput* listed = ListedOutput(out, "TestPhysical");
+    REQUIRE(listed != nullptr);
+    CHECK(listed->count == out.physicalMaterialOutputs.Size());
+
+    GraphFixture none(scene.env);
+    REQUIRE(scene.Translate(none, out));
+    REQUIRE(out.succeeded);
+    CHECK(out.physicalMaterialOutputs.IsEmpty());
+
+    GraphFixture empty(scene.env);
+    AddPhysical(empty, {});
+    REQUIRE(scene.Translate(empty, out));
+    CHECK(out.succeeded);
+    CHECK(out.physicalMaterialOutputs.IsEmpty());
+
+    // 물리 재질을 주지 않는 종류는 입력 수가 변해도 목록이 없다.
+    RegisteredEnv plain;
+    REQUIRE(plain.ready);
+    GraphFixture weights(plain.env);
+    AddWeights(weights, 2);
+    MaterialTranslation without(plain.env.allocator);
+    REQUIRE(plain.Translate(weights, without));
+    REQUIRE(without.succeeded);
+    CHECK(without.physicalMaterialOutputs.IsEmpty());
+}
+
+// 빈 물리 재질은 그 핀의 오류다.
+TEST(MaterialRegisteredOutputs_PhysicalMaterialNotSet) {
+    RegisteredEnv scene(PhysicalOutputModule());
+    REQUIRE(scene.ready);
+    GraphFixture fixture(scene.env);
+    const Guid materials[] = {SoilMaterialId, Guid{}, RockMaterialId};
+    const Guid node = AddPhysical(fixture, materials);
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(scene.Translate(fixture, out));
+    CHECK(!out.succeeded);
+    CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::InvalidProperty, node));
+    const nodegraph::GraphDiagnostic* error = FirstOutputError(out);
+    REQUIRE(error != nullptr);
+    CHECK(error->pin == scene.env.Intern("Weight1"));
+    CHECK(error->message.View() == StringView("Physical material not set."));
+}
+
+// 물리 재질 출력은 입력이 16개까지다.
+TEST(MaterialRegisteredOutputs_PhysicalMaterialLimit) {
+    RegisteredEnv scene(PhysicalOutputModule());
+    REQUIRE(scene.ready);
+    Guid materials[MaxPhysicalMaterialOutputs + 1];
+    for (usize index = 0; index <= MaxPhysicalMaterialOutputs; ++index) {
+        materials[index] = Guid{SoilMaterialId.high, index + 1};
+    }
+
+    const Span<const Guid> all(materials, MaxPhysicalMaterialOutputs + 1);
+    const Span<const Guid> most(materials, MaxPhysicalMaterialOutputs);
+    GraphFixture full(scene.env);
+    AddPhysical(full, most);
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(scene.Translate(full, out));
+    CHECK(out.succeeded);
+    CHECK(SameMaterials(out, most));
+
+    GraphFixture over(scene.env);
+    const Guid node = AddPhysical(over, all);
+    REQUIRE(scene.Translate(over, out));
+    CHECK(!out.succeeded);
+    CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::BudgetExceeded, node));
+    const nodegraph::GraphDiagnostic* error = FirstOutputError(out);
+    REQUIRE(error != nullptr);
+    CHECK(error->message.View() ==
+          StringView("Physical material output has 17 inputs, the maximum is 16"));
+}
+
+// 노드 모듈의 핀 함수가 배열과 다른 수를 내면 번호가 어긋난 목록을 만들지 않고 진단한다.
+TEST(MaterialRegisteredOutputs_PhysicalPinsDifferFromElements) {
+    const MaterialNodeDefinition nodes[] = {TestPhysicalNodes[0].DynamicPins(&OnePhysicalPin)};
+    const Span<const MaterialNodeDefinition> lists[] = {nodes};
+    MaterialNodeModuleDesc desc;
+    desc.name = "Mismatched";
+    desc.definitions = lists;
+    desc.customOutputs = TestPhysicalOutputs;
+    RegisteredEnv scene(Move(desc));
+    REQUIRE(scene.ready);
+    GraphFixture fixture(scene.env);
+    const Guid materials[] = {SoilMaterialId, RockMaterialId};
+    const Guid node = AddPhysical(fixture, materials);
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(scene.Translate(fixture, out));
+    CHECK(HasOnlyErrorAt(out, MaterialDiagnosticCode::InvalidProperty, node));
+    const nodegraph::GraphDiagnostic* error = FirstOutputError(out);
+    REQUIRE(error != nullptr);
+    CHECK(error->message.View() ==
+          StringView("Physical material output must have one input per element"));
+}
+
+// 정점 빈도 출력은 두 문맥에서 번역하지만 목록은 한 번 담는다.
+TEST(MaterialRegisteredOutputs_PhysicalVertexFrequency) {
+    const MaterialCustomOutputKind outputs[] = {
+        TestPhysicalKind(MaterialCustomOutputFrequency::Vertex)};
+    RegisteredEnv scene(PhysicalOutputModule(outputs));
+    REQUIRE(scene.ready);
+    GraphFixture fixture(scene.env);
+    const Guid materials[] = {SoilMaterialId, RockMaterialId};
+    AddPhysical(fixture, materials);
+    MaterialTranslation out(scene.env.allocator);
+    REQUIRE(scene.Translate(fixture, out));
+    REQUIRE(out.succeeded);
+    CHECK(OutputResult(out, IrEntry::CustomOutputVertexPrevious, "TestPhysical", 1) != nullptr);
+    CHECK(SameMaterials(out, materials));
+}
+
+// 함수 안의 노드도 이 머티리얼의 출력이다. 품질마다 다른 함수에 두어도 고르지 않은 쪽까지 펼치므로
+// 둘이면 오류다.
+TEST(MaterialRegisteredOutputs_PhysicalInsideFunctions) {
+    RegisteredEnv scene(PhysicalOutputModule());
+    REQUIRE(scene.ready);
+    TranslatorEnv& env = scene.env;
+    const Guid soil[] = {SoilMaterialId};
+    const Guid rock[] = {RockMaterialId};
+    FunctionFixture first(env, PhysicalFunctionId, "First");
+    FunctionFixture second(env, SecondPhysicalFunctionId, "Second");
+    AddPhysical(first.graph, soil);
+    AddPhysical(second.graph, rock);
+    FunctionFixture* const functions[] = {&first, &second};
+    MemorySources sources(env.allocator);
+    for (FunctionFixture* function : functions) {
+        const Guid output = AddFunctionOutput(function->graph, PhysicalFunctionOutputId);
+        function->graph.Connect(AddConstant(function->graph, 0.25f), "Result", output, "A");
+        REQUIRE(function->graph.ready);
+        REQUIRE(sources.AddFunction(function->snapshot));
+    }
+
+    const Guid outputs[] = {PhysicalFunctionOutputId};
+    const MaterialTraitsDesc traits = Traits();
+    const auto translate = [&](bool both, MaterialTranslation& out) noexcept {
+        GraphFixture fixture(env);
+        const Guid select = fixture.Add("Material.QualitySwitch");
+        const Guid call = AddCall(fixture, PhysicalFunctionId, {}, outputs);
+        const StringView pin = PinKey(env, PhysicalFunctionOutputId);
+        fixture.Connect(call, pin, select, "Default");
+        if (both) {
+            fixture.Connect(AddCall(fixture, SecondPhysicalFunctionId, {}, outputs), pin, select,
+                            "Low");
+        }
+
+        fixture.Connect(select, "Result", OutputNodeId, "AmbientOcclusion");
+        MaterialTranslationInput input = scene.InputOf(fixture, traits);
+        input.sources = &sources;
+        return fixture.ready && TranslateMaterial(env.allocator, input, out).IsOk();
+    };
+    MaterialTranslation one(env.allocator);
+    REQUIRE(translate(false, one));
+    CHECK(one.succeeded);
+    CHECK(SameMaterials(one, soil));
+
+    MaterialTranslation two(env.allocator);
+    REQUIRE(translate(true, two));
+    CHECK(!two.succeeded);
+    CHECK(HasMessage(two, "The material can contain only one Physical Output node"));
 }
 
 // 정의와 출력의 짝이 맞지 않으면 등록하지 않는다.

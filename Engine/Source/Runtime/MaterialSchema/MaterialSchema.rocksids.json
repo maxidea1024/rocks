@@ -1354,6 +1354,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::MaterialArtifact::physicalMaterialOutputs",
+      "id": "41830aa5b55b4696b6aa15aedf1b79fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::MaterialArtifact::program",
       "id": "1aa901b8224741499637f2a9cd66416a",
       "aliases": [],

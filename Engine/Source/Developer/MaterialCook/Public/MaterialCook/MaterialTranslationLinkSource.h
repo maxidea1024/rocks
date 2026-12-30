@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Core/Containers/Span.h>
 #include <MaterialCompiler/MaterialIrCollection.h>
 #include <MaterialCompiler/MaterialIrParameter.h>
@@ -19,6 +20,8 @@ struct MaterialTranslationLinkSource {
     Span<const material::IrCollection> collections{};
     // 상수 식 단계다(profile 연산 셋만 읽는다).
     Span<const material::IrValue> steps{};
+    // 물리 재질 출력마다의 재질 에셋이다(출력 번호 순 — MaterialTranslation).
+    Span<const Guid> physicalMaterialOutputs{};
 };
 
 } // namespace rocks

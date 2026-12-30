@@ -825,6 +825,7 @@ private:
         source.textures = value.textures.View();
         source.collections = value.collections.View();
         source.steps = value.steps.View();
+        source.physicalMaterialOutputs = value.physicalMaterialOutputs.View();
         auto links = linker.Link(source);
         if (!links) {
             return Result<uint32>::Failure(links.Error());

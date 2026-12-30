@@ -31,7 +31,7 @@ UE `UPhysicalMaterial`(RT/PhysicsCore/Public/PhysicalMaterials/PhysicalMaterial.
 물리 PH7b1a(`Material::physicalMaterial` — `ObjectRef<PhysicalMaterial>`, `MaterialInstance::overridePhysicalMaterial`·`physicalMaterial`) 뒤다.
 
 1. **머티리얼.** 설정 표 `PhysMaterial` 행은 `Ignore`(임포터가 옮김 — `PreviewMesh`와 같은 모양)다. 머티리얼 임포터가 `settings.PhysMaterial.objectPath`를 옵션 `references`에서 찾아 `physicalMaterial`에 Hard로 건다(공용 `exchange_detail::ImportReferenceField` — 한 키 JSON을 출력에 `ImportJson`, 참조는 설정 적용과 같은 resolver). null이면 비운다(UE도 null이면 엔진 기본 물리 재질). 묶음·기존 에셋에 없는 대상은 계획이 이미 `MissingUnrealDependency` 경고를 냈으므로(물리 재질은 비워 둘 수 있는 대상 — 19.1절 5번) 임포터는 비우기만 한다. 비우기도 필드를 명시적으로 null로 쓰므로 재임포트가 옛 참조를 남기지 않는다. 대상이 물리 재질이 아니면 resolver의 `TypeMismatch`가 ImportJson 거부라 `InvalidSource` / `CorruptData`다.
-2. **남는 행.** `RenderTracePhysicalMaterialOutputs`는 `Unsupported` 행으로 남는다(Material.h `TODO(MPQ-PhysicalMaterial)`). `PhysMaterialMask`와 `PhysicalMaterialMap`은 19.6절이 옮긴다(개정 97).
+2. **남는 행.** `RenderTracePhysicalMaterialOutputs`는 `Unsupported` 행으로 남는다. 노드가 생기는 단계(MaterialSystem 21.10절 RT2)에서 옮긴다. `PhysMaterialMask`와 `PhysicalMaterialMap`은 19.6절이 옮긴다(개정 97).
 3. **인스턴스.** `bOverridePhysMaterial`·`PhysMaterial` → `overridePhysicalMaterial`·`physicalMaterial`은 인스턴스 임포터 단계(UX4b2)가 같은 함수로 옮긴다(지금은 인스턴스 임포터가 없다).
 4. **시험.** golden `M_Golden` 임포트의 `physicalMaterial`이 같은 실행의 `PM_Golden`을 가리킴(경로까지 대조), 설정 번역은 `PhysMaterial` 경고 없음(UX9a의 시험 기준 null 사본을 거둔다). 대상이 없을 때의 진단은 계획 시험(`UnrealExchange_PlanMissingDependencies`)이 본다.
 

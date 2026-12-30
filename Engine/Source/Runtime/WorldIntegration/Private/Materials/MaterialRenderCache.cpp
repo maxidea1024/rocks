@@ -28,6 +28,8 @@
 #include <Material/MaterialSparseVolumeTextureParameter.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <RenderData/PolyteDisplacementRange.h>
 #include <Texture/SparseVolumeTexture.generated.h>
 #include <Texture/SparseVolumeTexture.h>
@@ -91,6 +93,37 @@ Result<void> VisitOwnerParameters(ObjectRegistry& registry, const ObjectAccessCo
     }
 
     visit(value.Value()->staticPermutation.parameters.View());
+    return Result<void>::Success();
+}
+
+// 물리 재질 출력의 재질 에셋을 out에 출력 번호 순으로 푼다. table은 artifact 주인의 물리 재질 번호
+// 공간이다. 한 주인의 artifact는 목록이 모두 같다: 번역은 품질과 static switch와 관계없이 출력
+// 노드를 찾는다. 오류: 번호가 table 밖이면 CorruptData, 에셋을 열지 못함, 할당 실패.
+Result<void> ResolvePhysicalMaterialOutputs(ObjectRegistry& registry,
+                                            const ObjectAccessContext& access,
+                                            Span<const material::MaterialArtifact> artifacts,
+                                            Span<const ObjectHandle> table,
+                                            Array<AssetId>& out) noexcept {
+    out.Clear();
+    if (artifacts.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    for (const uint32 index : artifacts[0].physicalMaterialOutputs) {
+        if (index >= table.Size()) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        auto asset = detail::ResolvedAssetId<PhysicalMaterial>(registry, access, table[index]);
+        if (!asset) {
+            return Result<void>::Failure(asset.Error());
+        }
+
+        if (auto pushed = out.TryPushBack(asset.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
     return Result<void>::Success();
 }
 
@@ -353,6 +386,7 @@ uint32 MaterialRenderCache::Advance(AssetId material, const Entry& entry,
         info.specularProfileOverrideData =
             profiles.specularOverride.IsNull() ? nullptr : &profiles.specularOverrideProfile;
         info.sparseVolumeTextureAssets = storage.sparseVolumeTextureAssets.View();
+        info.physicalMaterialOutputs = storage.physicalMaterialOutputs.View();
         info.firstSparseVolumeTexture = storage.firstSparseVolumeTexture;
         info.polyte = storage.polyte;
         info.hasTexturedShape = storage.hasTexturedShape;
@@ -872,6 +906,14 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
             return;
         }
 
+        if (auto outputs = ResolvePhysicalMaterialOutputs(registry, access, desc.artifacts,
+                                                          owner.physicalMaterials.View(),
+                                                          storage.physicalMaterialOutputs);
+            !outputs) {
+            error = outputs.Error();
+            return;
+        }
+
         storage.rootMaterial = root.Id();
         storage.isInstance = object != resolved.Value().root;
         if (auto post = ResolvePostProcess(registry, access, object, ownerParameters, storage);
@@ -931,6 +973,7 @@ void MaterialRenderCache::Resolve(AssetId material, const Entry& entry, Version&
         storage.textureScales.Clear();
         storage.profiles.Clear();
         storage.sparseVolumeTextureAssets.Clear();
+        storage.physicalMaterialOutputs.Clear();
         storage.virtualTextures.Clear();
         storage.firstSparseVolumeTexture = AssetId{};
         Fail(material, entry, version, error);
