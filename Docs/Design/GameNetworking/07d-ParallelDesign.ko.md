@@ -290,23 +290,23 @@ public:
 
 | 지금 | 옮기는 곳 | 까닭 |
 | --- | --- | --- |
-| `queue_`, `queueConnection_`, `queueRevision_`, `written_` | worker마다(`NetStateWriter`). 작업은 시작할 때 언제나 정해 둔 순서를 버린다 | 버리지 않으면 순번이 오르지 않은 두 번째 송신에서, 같은 worker가 다시 맡았는지에 따라 낡은 순서를 쓴다 |
+| `queue_`, `queueConnection_`, `queueRevision_`, `written_` | worker마다(`NetStateWriter`). 송신이 끝나면(`FinishWrites`) 정해 둔 순서를 버린다 | 버리지 않으면 순번이 오르지 않은 두 번째 송신에서, 같은 worker가 다시 맡았는지에 따라 낡은 순서를 쓴다 |
 | `NetServerReferences`의 frame 상태(`known_`, `inFrame_`, `defined_`, 정의한 bit 수), `NetRpcOutbox::written_`, `sumScratch_` | worker마다 | 레코드나 패킷 하나를 쓰는 동안의 것이다 |
-| `NetTrafficMeter`, `rpcMeter_`, `rpcLog_` | 연결마다 모았다가 `send.finish`가 연결 순으로 더한다 | 표가 차면 어느 항목이 "그 밖"이 되는지가 더하는 순서에 달린다 |
-| `traffic_`, 호스트 범위의 통계 | worker마다 모아 `send.finish`가 더한다 | `NetStatBlock`은 쓰는 쪽이 하나여야 한다. 정수라 순서가 없다. 히스토그램의 실수 합은 연결마다 모아 연결 순으로 더한다 |
+| `NetTrafficMeter` | 연결마다 모았다가(`NetTrafficLog`) `send.finish`가 연결 순으로 더한다 | 표가 차면 어느 항목이 "그 밖"이 되는지가 더하는 순서에 달린다 |
+| `traffic_`, `rpcMeter_`의 보낸 수, 호스트 범위의 통계 | worker마다 모아 `send.finish`가 더한다(`NetStatBlock::Take`) | `NetStatBlock`은 쓰는 쪽이 하나여야 한다. 정수라 순서가 없다. 작업은 호스트 범위에 `Counter`만 쓴다. 다른 종류가 섞이면 `Take`가 Fatal이다 |
 | `checksumCount_` | 연결마다 | 한 수를 함께 올리면 어느 레코드에 합이 붙는지가 순서에 달린다 |
 | `isLosing_` | 멤버를 없애고 인자로 넘긴다 | 다른 연결의 `SetPending`이 읽는다 |
-| `sending_` | 둘로 나눈다. "사용자 콜백 안"은 worker마다, "병렬 구간"은 게임 스레드가 `Run`의 앞뒤에서만 바꾼다 | `Weigh`가 켰다 끄는 것을 다른 연결의 `WriteState`가 보면 Fatal이다 |
+| `sending_` | 작업은 읽지도 쓰지도 않는다. 복제를 바꾸는 함수가 "콜백 안"(`sending_`)과 함께 "작업 안"(`NetJobRunner::IsInJob()`, 스레드마다)을 본다 | `Weigh`가 켰다 끄는 것을 다른 연결의 `WriteState`가 보면 Fatal이다. 작업 안이면 콜백인지와 무관하게 바꿀 수 없으므로 한 가지로 된다 |
 | `isWeightTold_`와 로그의 "한 번만" 표시 | 연결마다 알릴 것을 적고 `send.finish`가 연결 순으로 한 번 알린다 | 어느 연결의 이름이 로그에 남는지가 순서에 달린다 |
 | `NetEndpoint`의 송신 buffer, 묶음의 수, backlog, 소켓 오류, `isBuilding_`, `lane_` | 봉인한 것은 연결마다의 자리에, 통계는 worker마다. 나머지는 `send.flush`만 쓴다(7.39절) | 지금은 묶음이 차면 만드는 도중에 소켓으로 나간다 |
 
 - 게임 스레드가 쓰는 큰 레코드와 메시지에는 자기 `NetStateWriter`가 하나 따로 있다.
-- **컴파일러가 지키게 한다.** 작업이 부르는 함수는 `const NetServerReplication&`, `NetStateWriter&`, `Connection&`만 받는다. 표에서 빠뜨린 멤버에 쓰면 컴파일되지 않는다. `mutable` 멤버는 두지 않는다.
-- 작업이 부르면 Fatal인 것: `NextSendBuffer`, `CommitSend`, `Flush`, `TrySendRaw`, 등록과 해제, `ReleaseKnown`·`RetireSlot`, 큰 레코드와 큰 RPC(`SendLarge`), `Run`. `TrySendRaw`의 약속("어느 콜백에서나")에서 필터와 우선순위기를 뺀다.
+- **컴파일러가 지키게 한다.** 작업이 부르는 `WriteStateAs`는 `const` 함수이고, 그 아래는 `NetStateWriter&`와 `Connection&`만 더 받는다. 표에서 빠뜨린 멤버에 쓰면 컴파일되지 않는다. `UniquePtr`와 포인터는 `const`를 가리키는 것까지 전하지 않으므로, 모두가 쓰는 것을 쥔 멤버는 `NetDeepConst`로 쥔다. `mutable` 멤버는 두지 않는다.
+- 작업이 부르면 Fatal인 것: `NextSendBuffer`, `CommitSend`, `Flush`, `TrySendRaw`, 등록과 해제, `ReleaseKnown`·`RetireSlot`, 큰 레코드와 큰 RPC(`SendLarge`), 연결의 `Close`·`CloseAfterMessages`·`TrySendMessage`·`SetMaxSendRate`, `Run`. worker마다의 것을 쓰는 `WriteStateAs`는 받은 번호가 지금 도는 작업의 번호와 다르면 Fatal이다(`NetJobRunner::RequireWorker`). `TrySendRaw`의 약속("어느 콜백에서나")에서 필터와 우선순위기를 뺀다.
 
 **작업 안에서 연결을 끝내지 않는다.** 지금은 닫기를 세 번째로 보내면 그 자리에서 `FinishClose`를 부르고, 장부에 남은 패킷의 결말이 복제와 RPC까지 간다. 봉인에 실패하거나 counter가 다한 `Abandon`도 같다. 그 길은 모두가 함께 쓰는 것을 고친다.
 
-- 작업은 연결에 "끝낼 것"과 까닭만 적고 그 연결의 패킷을 그만 만든다. 장부의 결말, `Closed`로의 전환, 알림은 `send.finish`가 한다.
+- 작업은 연결에 "끝낼 것"과 까닭만 적고 그 연결의 패킷을 그만 만든다. 장부의 결말, `Closed`로의 전환, 알림은 `send.finish`가 한다. 봉인에 실패한 패킷도 실은 항목은 장부에 적어, 쓴 항목의 결말은 빠짐없이 한 번씩 온다.
 - 닫기를 다 보내서 끝나는 연결도 마지막 `Close`가 소켓에 나간 뒤에 끝난다.
 - 쓰는 도중 위 계층이 `Close`를 부르는 길은 없앤다. 메시지로 거절하는 것은 지금도 `send.apply`에서 한다.
 
@@ -315,17 +315,17 @@ public:
 **`send.finish`의 차례.**
 
 1. 연결 순으로 하나씩: 끝낼 것이 있으면 남은 패킷의 결말을 먼저 전하고, `Closed`로 바꾸고, 바로 `OnStateChanged`를 부른다. 전환과 알림이 붙어 있으므로 앞 연결의 콜백에서 뒤 연결을 보면 아직 끝나지 않은 상태다. `Closed` 뒤에는 아무것도 전하지 않는다. 콜백이 다른 연결을 닫으면 지금처럼 그 자리에서 `Closing`이 되고 알린다.
-2. 연결 순으로 모은 수와 로그를 합친다. 끝난 연결의 것도 넣는다.
+2. 연결 순으로 모은 수와 로그를 합친다(`OnFramesWritten`). 끝난 연결의 것도 넣는다. 통계를 게시하기 앞이므로 같은 송신의 패킷 수와 함께 나간다.
 3. 끝난 연결을 없앤다(`RemoveClosed`). 세션이 접속자를 정리하는 것은 그 뒤다.
 
 **토큰의 번호.** 이름·에셋·클래스·배치 이름·prefab의 번호는 모든 연결이 함께 쓰는 표에서 나온다(6.9절). 지금은 처음 쓰는 레코드가 표에 더한다. 작업이 함께 더하면 번호가 실행 순서에 달리고 표도 깨진다. **번호는 값을 상태로 담을 때 게임 스레드가 준다.**
 
-- 이름·에셋·클래스 필드는 양자화의 셋째 걸음(7.37절)이 자리 순서로 담으면서 표에 더한다. 저장된 값을 담는 것(`CaptureBaseline`)도 같다. 배치 이름은 번호를 매길 때(`FindPlaced`), prefab과 레벨 객체의 이름은 객체를 등록할 때 더한다.
+- 이름·에셋·클래스 필드는 양자화의 셋째 걸음(7.37절)이 자리 순서로 담으면서 표에 더한다. 저장된 값을 담는 것(`CaptureBaseline`)도 같다. 배치 이름은 번호를 매길 때(`FindPlaced`), prefab은 객체를 등록할 때 더한다. 레벨에 놓인 객체 자신은 번호가 아니라 명단의 차례로 잇는다(6.50절). 표시 없이 바뀐 것을 찾느라 다시 담아 보는 것(`VerifyDirty`)은 번호를 주지도 통계를 올리지도 않는다.
 - 작업은 표를 읽기만 한다. 표에 있으면 지금과 같다: 아는 번호, 정의, 번호. 처음 쓰는 이름 하나를 수백 객체가 가리켜도 패킷마다 내용은 한 번이다.
 - 표에 없는 때는 표가 찼거나 메모리가 없던 때뿐이고 내용을 그대로 싣는다(`Literal`). `repl.tokens_full`은 담을 때 한 번 센다.
 - 아무에게도 가지 않는 객체의 값도 표(65,535)를 쓴다. 넘쳐도 동작은 같고 byte만 는다. 고유한 이름이 많은 장면을 시험과 `NetBench`에 넣어 얼마나 느는지 적는다.
 
-**메모리가 없을 때.** worker마다의 것과 연결마다의 목록은 worker, 연결, 객체를 더할 때 상한만큼 잡는다. `written_`은 넣기의 실패를 보지 않으므로 worker마다 패킷 항목의 상한만큼 언제나 잡혀 있어야 한다.
+**메모리가 없을 때.** 송신마다 작업 앞에서 `TryReserveWriters(worker의 수)`가 worker마다의 것을 잡고, 보낼 순서의 자리는 연결이나 객체가 늘 때 이미 있는 worker의 것까지 늘린다. 그래서 작업은 할당하지 않는다. 진단 둘만 예외다. `net.stats.fields`를 켜면 연결마다의 기록이 작업 안에서 늘고, 상태의 합을 켰을 때 2,048 byte를 넘는 필드는 그 필드를 쓰는 동안만 자리를 잡는다. 둘 다 실패하면 그 기록이나 그 합만 빠진다. 잡지 못한 송신에서는 상태를 쓰지 않고(ACK와 메시지는 간다) 로그를 한 번 남기며, 다음 tick에 다시 잡는다. `written_`은 넣기의 실패를 보지 않으므로 worker마다 패킷 항목의 상한만큼 언제나 잡혀 있어야 한다.
 
 ## 7.36 판정(NW9d)
 
@@ -428,9 +428,17 @@ worker는 Registry를 쓰지 못한다(`Resolve`는 소유 스레드만 받는�
 | NW9f | 수신 lane, 지켜본 시간, 멈춘 동안의 keep-alive | 줄이 넘칠 만큼 받으며 30초 멈췄다 풀려도 모든 연결이 유지됨(가상 시각), 진짜로 끊긴 연결은 닫힘, 송신 안에서 멈춘 동안에도 소켓을 읽음, `Ping`이 봉인한 패킷을 앞지르지 않음, 번호가 겹치지 않음, 도는 중에 소켓을 다시 열고 끝냄, inline 0과 1의 견줌 |
 | NW9g | `NetBot`, 운영 지표, 로컬 용량 측정, 소켓 기능의 결정 | 지표의 합이 통계와 맞음, 측정 파일의 형식 |
 
-**같은 byte 시험.** NW8f의 전체 무작위 시험(7.32절)과 RPC의 무작위 시험을 같은 seed로 `Serial`·`Shuffled`(순서 여럿)·`Elsewhere`·`Parallel`로 돌리고, 패스마다 연결마다의 봉인 앞 평문, 통계의 합, 이벤트 이력, 로그의 줄, 콜백의 순서를 견준다. 하나라도 다르면 처음 다른 패스와 연결, 그 레코드를 적는다. 할당 실패를 넣는 판은 `Serial`·`Shuffled`·`Elsewhere`만 견준다. 몇 번째 할당이 실패하는지가 `Parallel`에서는 정해지지 않으므로, 거기서는 죽지 않는 것과 뒤에 수렴하는 것만 본다.
+**같은 byte 시험.** 세 시험이 나눠 맡고, 모두 같은 seed로 `Serial`·`Shuffled`(순서 여럿)·`Elsewhere`·`Parallel`(NW9d부터)로 돈다.
 
-**경쟁 찾기.** 셋이 나눠 맡는다. 함께 쓰는 멤버에 쓰는 것은 컴파일러가 막는다(7.35절). 순서에 기대는 것은 `Shuffled`, 스레드에 묶인 것은 `Elsewhere`가 찾는다. 남는 것을 위해 개발 빌드는 worker마다의 것과 연결마다의 것에 "지금 쓰는 작업"의 번호를 적고, 다른 작업이 들어오면 Fatal로 드러낸다. ThreadSanitizer는 Windows에 없으므로 Linux 빌드(BS6)가 생기면 같은 시험을 그것으로 돌린다.
+| 시험 | 견주는 것 |
+| --- | --- |
+| 전체 무작위 시험(7.32절. 상태와 RPC, 일부 seed는 상태의 합과 필드 통계도 켬) | 패킷의 byte, 복제의 통계, 많이 쓴 것의 글, 로그의 줄. 작업이 할당하지 않음 |
+| 끝점의 시험(`NetConnectionJobs`) | 봉인 앞 평문, 연결과 소켓의 모든 통계, 이벤트 이력, 콜백 모두의 순서 |
+| 호스트의 시험(`NetHostJobs`. 서버 호스트에서 끝점까지, 손실이 있는 망과 끝나는 연결 셋) | 봉인 앞 평문, 연결의 모든 통계와 이벤트 이력, 호스트 범위의 `Counter`, 로그의 줄 |
+
+실제 시간을 잰 통계는 뺀다. 할당 실패는 게임 스레드가 하는 일(`BeginPass`, 메시지)에만 넣는다. 작업은 할당하지 않으므로 어느 방식이든 같은 할당이 실패한다. 작업이 정말 할당하지 않는지는 따로 본다.
+
+**경쟁 찾기.** 다섯이 나눠 맡는다. 함께 쓰는 멤버에 쓰는 것은 컴파일러가 막는다(7.35절). 순서에 기대는 것은 `Shuffled`, 스레드에 묶인 것은 `Elsewhere`가 찾는다. worker 번호를 잘못 넘기는 것은 `RequireWorker`가 어느 방식에서나 드러낸다. 남는 것을 위해 NW9d는 `Parallel`을 켜기 앞에, 개발 빌드가 연결마다의 것에 "지금 쓰는 작업"의 번호를 적고 다른 작업이 들어오면 Fatal로 드러내게 한다. ThreadSanitizer는 Windows에 없으므로 Linux 빌드(BS6)가 생기면 같은 시험을 그것으로 돌린다.
 
 각 단계는 구현 뒤 독립 리뷰를 하나 받는다. NW9f는 들어가기 앞에 7.40절을 코드로 다시 확인한다.
 
