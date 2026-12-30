@@ -1,9 +1,12 @@
-// Chromium child process program (page renderer, GPU, network). The counterpart of UE's EpicWebHelper / UnrealCEFSubProcess.
+// Chromium child process program (page renderer, GPU, network). The counterpart of UE's
+// EpicWebHelper / UnrealCEFSubProcess.
 //
-// It is built offline together with the CEF runtime files (Build.ps1, Build.sh) and shipped next to libcef in the Cef folder, so every Rocks
-// executable that contains the WebBrowserChromium module works without building another program. It uses only the CEF C API and has no engine
-// dependency. Besides starting the child process it adds window.rocks.postMessage(text) to the main frame of every page, which sends the text
-// to the browser process (ChromiumClient.cpp reads the same message name).
+// It is built offline together with the CEF runtime files (Build.ps1, Build.sh) and shipped next to
+// libcef in the Cef folder, so every Rocks executable that contains the WebBrowserChromium module
+// works without building another program. It uses only the CEF C API and has no engine dependency.
+// Besides starting the child process it adds window.rocks.postMessage(text) to the main frame of
+// every page, which sends the text to the browser process (ChromiumClient.cpp reads the same
+// message name).
 
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +34,8 @@ namespace {
 // Messages longer than this many UTF-16 units are rejected with a script exception.
 constexpr size_t MaxMessageUnits = 1u << 20;
 
-// Functions of libcef. Windows links the import library, the other platforms open the library next to this program.
+// Functions of libcef. Windows links the import library, the other platforms open the library next
+// to this program.
 struct Library {
     decltype(&cef_api_hash) apiHash;
     decltype(&cef_execute_process) executeProcess;
@@ -46,7 +50,8 @@ struct Library {
 
 Library cef;
 
-// A reference handed over by CEF (callback argument or return value). Released at the end of the scope.
+// A reference handed over by CEF (callback argument or return value). Released at the end of the
+// scope.
 template <class T>
 class Ref {
 public:
@@ -106,7 +111,8 @@ private:
     cef_string_t text_{};
 };
 
-// A CEF interface with a reference count. The interface is the first member, so self points to this object.
+// A CEF interface with a reference count. The interface is the first member, so self points to this
+// object.
 template <class Interface>
 struct Counted {
     Interface api{};
@@ -123,8 +129,12 @@ struct Counted {
             delete From(self);
             return 1;
         };
-        api.base.has_one_ref = [](cef_base_ref_counted_t* self) -> int { return From(self)->references == 1; };
-        api.base.has_at_least_one_ref = [](cef_base_ref_counted_t* self) -> int { return From(self)->references > 0; };
+        api.base.has_one_ref = [](cef_base_ref_counted_t* self) -> int {
+            return From(self)->references == 1;
+        };
+        api.base.has_at_least_one_ref = [](cef_base_ref_counted_t* self) -> int {
+            return From(self)->references > 0;
+        };
     }
 
     static Counted* From(void* self) noexcept {
@@ -133,8 +143,10 @@ struct Counted {
 };
 
 // window.rocks.postMessage(text).
-int CEF_CALLBACK PostMessageToBrowser(cef_v8_handler_t*, const cef_string_t*, cef_v8_value_t* object, size_t count,
-                                      cef_v8_value_t* const* arguments, cef_v8_value_t**, cef_string_t* exception) {
+int CEF_CALLBACK PostMessageToBrowser(cef_v8_handler_t*, const cef_string_t*,
+                                      cef_v8_value_t* object, size_t count,
+                                      cef_v8_value_t* const* arguments, cef_v8_value_t**,
+                                      cef_string_t* exception) {
     const Ref<cef_v8_value_t> ownedObject(object);
     cef_string_userfree_t text = nullptr;
     bool isString = false;
@@ -184,8 +196,8 @@ int CEF_CALLBACK PostMessageToBrowser(cef_v8_handler_t*, const cef_string_t*, ce
     return 1;
 }
 
-void CEF_CALLBACK OnContextCreated(cef_render_process_handler_t*, cef_browser_t* browser, cef_frame_t* frame,
-                                   cef_v8_context_t* context) {
+void CEF_CALLBACK OnContextCreated(cef_render_process_handler_t*, cef_browser_t* browser,
+                                   cef_frame_t* frame, cef_v8_context_t* context) {
     const Ref<cef_browser_t> ownedBrowser(browser);
     const Ref<cef_frame_t> ownedFrame(frame);
     const Ref<cef_v8_context_t> ownedContext(context);
@@ -209,8 +221,10 @@ void CEF_CALLBACK OnContextCreated(cef_render_process_handler_t*, cef_browser_t*
         return;
     }
 
-    object->set_value_bykey(object.Get(), functionName.Get(), function.Detach(), V8_PROPERTY_ATTRIBUTE_READONLY);
-    global->set_value_bykey(global.Get(), objectName.Get(), object.Detach(), V8_PROPERTY_ATTRIBUTE_NONE);
+    object->set_value_bykey(object.Get(), functionName.Get(), function.Detach(),
+                            V8_PROPERTY_ATTRIBUTE_READONLY);
+    global->set_value_bykey(global.Get(), objectName.Get(), object.Detach(),
+                            V8_PROPERTY_ATTRIBUTE_NONE);
 }
 
 cef_render_process_handler_t* CEF_CALLBACK RenderProcessHandler(cef_app_t*) {
@@ -316,8 +330,10 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    if (!Find(library, "cef_api_hash", cef.apiHash) || !Find(library, "cef_execute_process", cef.executeProcess) ||
-        !Find(library, "cef_string_utf8_to_utf16", cef.utf8ToUtf16) || !Find(library, "cef_string_utf16_clear", cef.clear) ||
+    if (!Find(library, "cef_api_hash", cef.apiHash) ||
+        !Find(library, "cef_execute_process", cef.executeProcess) ||
+        !Find(library, "cef_string_utf8_to_utf16", cef.utf8ToUtf16) ||
+        !Find(library, "cef_string_utf16_clear", cef.clear) ||
         !Find(library, "cef_string_userfree_utf16_free", cef.userFree) ||
         !Find(library, "cef_v8_value_create_object", cef.createObject) ||
         !Find(library, "cef_v8_value_create_function", cef.createFunction) ||
