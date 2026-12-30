@@ -254,6 +254,25 @@ TEST(RenderScene_PolyteOverride_UnusableMaterials) {
     CHECK(ShadesWith(bench.scene.IndirectDrawItems(1), Bench::TwoSidedId));
 }
 
+// 그릴 수 없는 Volume section은 엔진 기본 머티리얼로 골라져도 Polyte로 그리지 않는다. 다른
+// section의 대체도 쓰지 않는다.
+TEST(RenderScene_PolyteOverride_BrokenVolumeSection) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.materials.table.SetEngineDefault(DrawMaterialId));
+    const RenderMaterialId originals[] = {Bench::TranslucentId, Bench::VolumeId};
+    const RenderMaterialId overrides[] = {DrawMaterialId, {}};
+    bench.materials.context.terrainOnlyBundle =
+        bench.materials.table.Find(Bench::VolumeId)->bundleId;
+    REQUIRE(bench.materials.context.terrainOnlyBundle != 0);
+    bench.materials.table.SetContext(&bench.materials.context.context);
+    REQUIRE(bench.AddLists(0, originals, overrides));
+    const MeshSectionMaterial chosen =
+        ChooseMeshSectionMaterial(bench.materials.table, Bench::VolumeId, false);
+    CHECK(chosen.choice == SectionMaterialChoice::EngineDefault);
+    CHECK(bench.scene.PolyteMaterialsOf(0) == PolyteMaterials::Unsupported);
+    CHECK(!bench.scene.UsesPolyteOverride(0));
+}
+
 // 어느 쪽으로 그릴지는 view마다 다르므로 움직임은 큰 쪽이다. 광선은 원래 머티리얼만 본다.
 TEST(RenderScene_PolyteOverride_MotionCoversBoth) {
     struct Case {

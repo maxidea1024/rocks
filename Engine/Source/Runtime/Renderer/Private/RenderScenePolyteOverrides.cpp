@@ -200,8 +200,16 @@ bool RenderScene::RebuildPolyteItems(uint32 row, const RenderMaterialTable& mate
 
         const RenderMaterialId own = polyteOverride->materials[section];
         const bool isOverridden = !own.IsNull();
-        const MeshSectionMaterial chosen = ChooseMeshSectionMaterial(
-            materials, isOverridden ? own : sections.materials[section], false);
+        const RenderMaterialId wanted = isOverridden ? own : sections.materials[section];
+        const MeshSectionMaterial chosen = ChooseMeshSectionMaterial(materials, wanted, false);
+        // 그릴 수 없는 Volume 머티리얼은 엔진 기본 머티리얼로 골라지므로, 고른 것이 아니라 준 것의
+        // 영역을 본다.
+        const RenderMaterial* const given = wanted.IsNull() ? nullptr : materials.Find(wanted);
+        if (given != nullptr && given->traits.domain == MaterialDomain::Volume) {
+            summary.polyteSupported = false;
+            continue;
+        }
+
         // 대체는 엔진 기본 머티리얼로 바꾸지 않는다. 원래 머티리얼로 그린 대체 메시가 있다.
         const bool isDrawn =
             chosen.choice == SectionMaterialChoice::Own ||
@@ -217,9 +225,8 @@ bool RenderScene::RebuildPolyteItems(uint32 row, const RenderMaterialTable& mate
 
         const RenderMaterial& material = *chosen.material;
         summary.Add(material, evaluateWorldOffset_[row]);
-        if (material.traits.domain == MaterialDomain::Volume ||
-            material::PolyteMaterialSupportOf(material.traits) ==
-                material::PolyteMaterialSupport::Unsupported) {
+        if (material::PolyteMaterialSupportOf(material.traits) ==
+            material::PolyteMaterialSupport::Unsupported) {
             summary.polyteSupported = false;
             continue;
         }

@@ -32,8 +32,7 @@ struct PolyteOverrideBench : PolyteSceneBench {
         : nearOffset(allocator, OffsetOptions(NearOffset, 0x90)),
           farOffset(allocator, OffsetOptions(FarOffset, 0x91)),
           textured(allocator, TexturedOptions()), water(allocator, WaterOptions()),
-          volume(allocator, renderer_test::VolumeMaterialOptions()),
-          decal(allocator, DecalOptions()) {
+          volume(allocator, VolumeOptions()), decal(allocator, DecalOptions()) {
         sections[0] = render::RenderMeshSection{0, 18};
         sections[1] = render::RenderMeshSection{18, 18};
         render::RenderMeshDesc two = mesh.desc;
@@ -142,6 +141,12 @@ private:
         Options options;
         options.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
         options.shaderSet = 0x93;
+        return options;
+    }
+
+    static Options VolumeOptions() noexcept {
+        Options options = renderer_test::VolumeMaterialOptions();
+        options.shaderSet = 0x95;
         return options;
     }
 
