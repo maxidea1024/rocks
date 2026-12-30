@@ -756,8 +756,13 @@ internal static class GameProjectTests
         // SDK 도구 빌드(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.89절 f3-D3): SDK 전용 옵션을 빼고 Development, --output이면 형제 출력이다.
         string[] tool = SdkExportCommand.ToolBuildArguments(new(StringComparer.Ordinal)
         {
-            ["root"] = "R", ["target"] = "Engine", ["destination"] = "D", ["configurations"] = "Debug+Release", ["variants"] = "Game+Editor",
-            ["compiler"] = "clang-cl", ["output"] = "out/x"
+            ["root"] = "R",
+            ["target"] = "Engine",
+            ["destination"] = "D",
+            ["configurations"] = "Debug+Release",
+            ["variants"] = "Game+Editor",
+            ["compiler"] = "clang-cl",
+            ["output"] = "out/x"
         }, SdkExportCommand.SparksToolTarget);
         Require(tool.SequenceEqual(["build", "--root", "R", "--compiler", "clang-cl", "--target", "SparksCli", "--configuration", "Development",
             "--output", "out/x-sparkscli"]), "SDK tool build arguments: " + string.Join(" ", tool));

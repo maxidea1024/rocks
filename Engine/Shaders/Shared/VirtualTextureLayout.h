@@ -11,7 +11,8 @@ namespace rocks::render::virtual_texture_layout {
 #define ROCKS_VIRTUAL_TEXTURE_CONSTANT inline constexpr rocks::uint32
 #endif
 
-// 요청: x | y << 12 | (mip + 3) << 24 | 공간 << 28이다. x와 y는 페이지 테이블 텍스처의 그 mip의 좌표다.
+// 요청: x | y << 12 | (mip + 3) << 24 | 공간 << 28이다. x와 y는 페이지 테이블 텍스처의 그 mip의
+// 좌표다.
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestCoordinateBits = 12;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestCoordinateMask = 0xFFFu;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureRequestLevelShift = 24;
@@ -29,15 +30,16 @@ ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryTileMask = 0x3FFu;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryLevelShift = 20;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureEntryLevelMask = 0x1Fu;
 
-// 칸의 간접 값(11.3절): 테이블의 x | y << 12 | 한 변의 log2 << 24 | 1 << 28이다. 0은 자리가 없는 칸이다.
+// 칸의 간접 값(11.3절): 테이블의 x | y << 12 | 한 변의 log2 << 24 | 1 << 28이다. 0은 자리가 없는
+// 칸이다.
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureCellCoordinateBits = 12;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureCellCoordinateMask = 0xFFFu;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureCellSizeShift = 24;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureCellSizeMask = 0xFu;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureCellValid = 0x10000000u;
 
-// 피드백 판에서 화면 타일 하나가 옆으로 쓰는 칸 수와, 불투명한 물체의 칸이다. 나머지는 덧그리는 것의
-// 칸이다.
+// 피드백 판에서 화면 타일 하나가 옆으로 쓰는 칸 수와, 불투명한 물체의 칸이다. 나머지는 덧그리는
+// 것의 칸이다.
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureFeedbackColumns = 5;
 ROCKS_VIRTUAL_TEXTURE_CONSTANT VirtualTextureFeedbackOpaqueColumn = 0;
 

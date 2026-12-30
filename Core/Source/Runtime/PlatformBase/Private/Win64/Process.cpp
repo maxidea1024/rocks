@@ -1221,7 +1221,8 @@ FileStatus LaunchDetachedProcess(const ProcessStartInfo& info, DetachedProcess& 
             return LastError();
         }
 
-        const DWORD breakaway = JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        const DWORD breakaway =
+            JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
         if ((limits.BasicLimitInformation.LimitFlags & breakaway) != 0) {
             flags |= CREATE_BREAKAWAY_FROM_JOB;
         } else {

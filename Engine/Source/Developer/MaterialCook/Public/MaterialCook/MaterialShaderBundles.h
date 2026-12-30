@@ -48,8 +48,8 @@ struct MaterialShaderBundleBinding {
     MaterialShaderBundleTable* table = nullptr;
     // 다시 만들기 hook(null이면 없음)이다.
     MaterialShaderSetRebuilder* rebuilder = nullptr;
-    // 형식 사실이다(job 수 열거와 엔진 기본 머티리얼 완결 검사 — 처리기와 같은 LoadMaterialCookFormats
-    // 표). 비면 모든 머티리얼이 MaterialShaderSetMissing이다.
+    // 형식 사실이다(job 수 열거와 엔진 기본 머티리얼 완결 검사 — 처리기와 같은
+    // LoadMaterialCookFormats 표). 비면 모든 머티리얼이 MaterialShaderSetMissing이다.
     Span<const shader::ShaderFormatFacts> formats{};
     // 출력: job 수 배열(비우고 머티리얼마다 한 줄을 package 순으로 담는다, null이면 담지 않는다)과
     // 다시 만든 Record 수(먼저 0으로 둔다)다.
@@ -59,11 +59,9 @@ struct MaterialShaderBundleBinding {
 
 // request.packages의 머티리얼 셰이더 묶음을 binding으로 찾아 sink로 넘긴다(위 Collect 설명 — 원천의
 // Collect와 같은 규칙·같은 오류).
-ROCKS_MATERIALCOOK_API Result<void>
-CollectMaterialShaderBundles(MaterialShaderBundleBinding& binding,
-                             const CookArtifactRequest& request,
-                             const shader::ShaderTypeRegistry& shaderTypes,
-                             shader::MaterialShaderBundleSink& sink) noexcept;
+ROCKS_MATERIALCOOK_API Result<void> CollectMaterialShaderBundles(
+    MaterialShaderBundleBinding& binding, const CookArtifactRequest& request,
+    const shader::ShaderTypeRegistry& shaderTypes, shader::MaterialShaderBundleSink& sink) noexcept;
 
 class ROCKS_MATERIALCOOK_API MaterialShaderBundles final
     : public shader::MaterialShaderBundleSource {

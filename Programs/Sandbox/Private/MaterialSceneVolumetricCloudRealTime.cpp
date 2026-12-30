@@ -7,22 +7,22 @@
 #include <stdio.h>
 #include <string.h>
 
-// 장면 CL 실시간 capture 대기·불투명 그림자(Docs/Design/Renderer 44.5f절 VC6d2·VC6d3) 대조다. 실시간
-// sky light capture의 구름 face는 capture 위치 360 방식 AP 볼륨(위도·경도 셀)을 방향으로 읽는다.
-// 렌더러가 시험 readback으로 export한 360 볼륨을 CPU 360 볼륨과 견주고, export face(수평 +X)의 구름
-// 추적 텍셀에서 AP 몫을 공중 원근 끔 run의 (L, T)·앞 깊이로 예측한다(장면 CL 공중 원근 대조와 같은
-// 식 — 표본만 360 방식). 불투명 그림자 run은 capture cube 위 face를 켬·끔으로 견준다.
+// 장면 CL 실시간 capture 대기·불투명 그림자(Docs/Design/Renderer 44.5f절 VC6d2·VC6d3) 대조다.
+// 실시간 sky light capture의 구름 face는 capture 위치 360 방식 AP 볼륨(위도·경도 셀)을 방향으로
+// 읽는다. 렌더러가 시험 readback으로 export한 360 볼륨을 CPU 360 볼륨과 견주고, export face(수평
+// +X)의 구름 추적 텍셀에서 AP 몫을 공중 원근 끔 run의 (L, T)·앞 깊이로 예측한다(장면 CL 공중 원근
+// 대조와 같은 식 — 표본만 360 방식). 불투명 그림자 run은 capture cube 위 face를 켬·끔으로 견준다.
 namespace sandbox {
 
 namespace {
 
-// 360 볼륨 대조 허용(장면 E AP 볼륨 대조와 같다 — 절대 1e-4, 상대 2%)과 어긋나도 되는 texel 상한(지평선
-// 아래 voxel 끌어올림 갈래 경계 — GPU float·CPU double)이다.
+// 360 볼륨 대조 허용(장면 E AP 볼륨 대조와 같다 — 절대 1e-4, 상대 2%)과 어긋나도 되는 texel
+// 상한(지평선 아래 voxel 끌어올림 갈래 경계 — GPU float·CPU double)이다.
 constexpr double RealTimeApVolumeAbsolute = 1.0e-4;
 constexpr double RealTimeApVolumeRelative = 0.02;
 constexpr rocks::uint32 RealTimeApMaximumVolumeOff = 8;
-// 추적 텍셀 몫 대조 허용(장면 CL 공중 원근 대조와 같다 — 몫의 상대 10% + 큰 값의 fp16 반올림 2^-10 +
-// 절대)이다.
+// 추적 텍셀 몫 대조 허용(장면 CL 공중 원근 대조와 같다 — 몫의 상대 10% + 큰 값의 fp16 반올림 2^-10
+// + 절대)이다.
 constexpr double RealTimeApDecreaseRelative = 0.1;
 constexpr double RealTimeApHalfRounding = 1.0 / 1024.0;
 constexpr double RealTimeApAbsolute = 1.0e-5;
@@ -156,8 +156,8 @@ void CheckVolumetricCloudRealTimeOpaqueScene(const VolumetricCloudSceneReadback&
         for (rocks::usize x = 0; x < size; ++x) {
             const double lit = RealTimeCubeLuminance(off, VolumetricCloudCaptureUpFace, x, y);
             const double value = RealTimeCubeLuminance(on, VolumetricCloudCaptureUpFace, x, y);
-            if (value > lit * (1.0 + RealTimeOpaqueBrighterRelative) +
-                            RealTimeOpaqueBrighterAbsolute) {
+            if (value >
+                lit * (1.0 + RealTimeOpaqueBrighterRelative) + RealTimeOpaqueBrighterAbsolute) {
                 ++brighter;
             }
 
@@ -259,17 +259,18 @@ void CheckVolumetricCloudRealTimeAerialScene(const VolumetricCloudSceneReadback&
             }
 
             if (!texelMatches && mismatches == 0) {
-                printf("    scene CL real-time aerial texel (%d, %d): tAP %.3f km, off (%.5f, %.5f, "
-                       "%.5f, %.4f), on (%.5f, %.5f, %.5f, %.4f), AP (%.5f, %.5f, %.5f, %.4f)%s\n",
-                       x, y, depthKm, RealTimeApHalf(off.captureCloudColor, texel * 4),
-                       RealTimeApHalf(off.captureCloudColor, texel * 4 + 1),
-                       RealTimeApHalf(off.captureCloudColor, texel * 4 + 2), offT,
-                       RealTimeApHalf(on.captureCloudColor, texel * 4),
-                       RealTimeApHalf(on.captureCloudColor, texel * 4 + 1),
-                       RealTimeApHalf(on.captureCloudColor, texel * 4 + 2),
-                       RealTimeApHalf(on.captureCloudColor, texel * 4 + 3), ap.x * exposure,
-                       ap.y * exposure, ap.z * exposure, ap.w,
-                       same ? "" : " (transmittance or depth changed)");
+                printf(
+                    "    scene CL real-time aerial texel (%d, %d): tAP %.3f km, off (%.5f, %.5f, "
+                    "%.5f, %.4f), on (%.5f, %.5f, %.5f, %.4f), AP (%.5f, %.5f, %.5f, %.4f)%s\n",
+                    x, y, depthKm, RealTimeApHalf(off.captureCloudColor, texel * 4),
+                    RealTimeApHalf(off.captureCloudColor, texel * 4 + 1),
+                    RealTimeApHalf(off.captureCloudColor, texel * 4 + 2), offT,
+                    RealTimeApHalf(on.captureCloudColor, texel * 4),
+                    RealTimeApHalf(on.captureCloudColor, texel * 4 + 1),
+                    RealTimeApHalf(on.captureCloudColor, texel * 4 + 2),
+                    RealTimeApHalf(on.captureCloudColor, texel * 4 + 3), ap.x * exposure,
+                    ap.y * exposure, ap.z * exposure, ap.w,
+                    same ? "" : " (transmittance or depth changed)");
             }
 
             mismatches += texelMatches ? 0u : 1u;

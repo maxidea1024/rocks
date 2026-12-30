@@ -11,7 +11,8 @@ namespace rocks::platform::detail {
 FileStatus ValidateProcessStartInfo(const ProcessStartInfo& info) noexcept;
 
 // LaunchDetachedProcess 입력 검사다: ValidateProcessStartInfo에 더해 표준 스트림 셋이 모두 Null이고
-// 오류를 출력에 합치지 않아야 한다(부모가 끝난 뒤 읽거나 물려줄 쪽이 없다). 실패는 InvalidArgument다.
+// 오류를 출력에 합치지 않아야 한다(부모가 끝난 뒤 읽거나 물려줄 쪽이 없다). 실패는
+// InvalidArgument다.
 FileStatus ValidateDetachedStartInfo(const ProcessStartInfo& info) noexcept;
 
 // RunProcess 옵션이 info의 스트림 연결과 맞는지 검사한다(입력 데이터는 입력이 Pipe일 때만, 버퍼

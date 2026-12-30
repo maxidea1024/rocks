@@ -1,5 +1,5 @@
-// Radia surface cache 조명의 버퍼 배치다(Docs/Design/Renderer 37.5h절). 채우는 쪽과 읽는 쪽은 Renderer/RadiaLightingGpu와
-// Radia/RadiaLighting*.rsf다.
+// Radia surface cache 조명의 버퍼 배치다(Docs/Design/Renderer 37.5h절). 채우는 쪽과 읽는 쪽은
+// Renderer/RadiaLightingGpu와 Radia/RadiaLighting*.rsf다.
 #pragma once
 
 #include "ShaderStaticAssert.h"
@@ -24,7 +24,8 @@ ROCKS_RADIA_CONSTANT RadiaTileYShift = 4u;
 ROCKS_RADIA_CONSTANT RadiaTileMask = 15u;
 
 // ---- view 표: view마다 float4 여덟 ----
-// 카메라의 상위와 하위(xyz), 절두체 평면(안쪽 법선, 거리 + 여유)이다. 쓰지 않는 평면은 (0, 0, 0, 큰 값)이다.
+// 카메라의 상위와 하위(xyz), 절두체 평면(안쪽 법선, 거리 + 여유)이다. 쓰지 않는 평면은 (0, 0, 0, 큰
+// 값)이다.
 ROCKS_RADIA_CONSTANT RadiaLightingMaxViews = 4u;
 ROCKS_RADIA_CONSTANT RadiaLightingViewCameraHigh = 0u;
 ROCKS_RADIA_CONSTANT RadiaLightingViewCameraLow = 1u;
@@ -83,12 +84,16 @@ ROCKS_RADIA_CONSTANT RadiaMoveNone = 0u;
 ROCKS_RADIA_CONSTANT RadiaMoveSamePlace = 1u;
 ROCKS_RADIA_CONSTANT RadiaMovePreviousLevel = 2u;
 
-ROCKS_SHADER_STATIC_ASSERT(RadiaLightingViewFloat4Count == RadiaLightingViewPlanes + RadiaLightingViewPlaneCount,
+ROCKS_SHADER_STATIC_ASSERT(RadiaLightingViewFloat4Count ==
+                               RadiaLightingViewPlanes + RadiaLightingViewPlaneCount,
                            "the planes are the last view rows");
-ROCKS_SHADER_STATIC_ASSERT(RadiaLightingStateUints == RadiaLightingStateLightTiles + RadiaLightingMaxViews,
+ROCKS_SHADER_STATIC_ASSERT(RadiaLightingStateUints ==
+                               RadiaLightingStateLightTiles + RadiaLightingMaxViews,
                            "the light tile counters are the last state entries");
-ROCKS_SHADER_STATIC_ASSERT(RadiaTileLightsUints == RadiaTileMaxLights + 1u, "one header and the lights");
-ROCKS_SHADER_STATIC_ASSERT(RadiaLightVisibilityUints * 4u == RadiaLightingTileTexels, "eight bits for one texel");
+ROCKS_SHADER_STATIC_ASSERT(RadiaTileLightsUints == RadiaTileMaxLights + 1u,
+                           "one header and the lights");
+ROCKS_SHADER_STATIC_ASSERT(RadiaLightVisibilityUints * 4u == RadiaLightingTileTexels,
+                           "eight bits for one texel");
 
 #undef ROCKS_RADIA_CONSTANT
 #if !defined(ROCKS_SHADER_MODEL_MAJOR)
