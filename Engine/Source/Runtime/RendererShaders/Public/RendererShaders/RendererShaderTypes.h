@@ -1130,6 +1130,11 @@ ROCKS_SHADER_TYPE_NAME(EditorSelectionMaterialPixelType, "EditorSelectionMateria
 // 머티리얼 타입, Terrain 정점 입력만, TerrainGrassMaterialNeeded일 때만).
 ROCKS_SHADER_TYPE_NAME(TerrainGrassVertexType, "TerrainGrassVertex");
 ROCKS_SHADER_TYPE_NAME(TerrainGrassPixelType, "TerrainGrassPixel");
+// 광선이 맞은 표면의 물리 재질을 그린다(Docs/Design/MaterialSystem 21.6절, 원문
+// /Engine/Private/BasePass/SurfaceMaterialTracePass.rsf — 머티리얼 타입, 메시 정점 입력만,
+// SurfaceMaterialTraceNeeded일 때만). 엔진 기본 머티리얼에는 없다.
+ROCKS_SHADER_TYPE_NAME(SurfaceMaterialTraceVertexType, "SurfaceMaterialTraceVertex");
+ROCKS_SHADER_TYPE_NAME(SurfaceMaterialTracePixelType, "SurfaceMaterialTracePixel");
 // 머티리얼을 render target에 그린다(Docs/Design/RenderTargetTexture 7장, 원문
 // /Engine/Private/BasePass/RenderTargetQuadPass.rsf — 머티리얼 타입, RenderTargetQuad 정점 입력만,
 // Surface 영역만).
@@ -1551,6 +1556,10 @@ HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexce
 // TerrainGrass*: Surface 영역이고 GrassWeight 출력이 있다(Renderer 55.7절).
 ROCKS_RENDERERSHADERS_API bool
 TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+// SurfaceMaterialTrace*: Surface 영역이고 RenderTracePhysicalMaterial 출력이 있다(MaterialSystem
+// 21.6절).
+ROCKS_RENDERERSHADERS_API bool
+SurfaceMaterialTraceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 // RuntimeVirtualTexture*: Surface 영역이고 RuntimeVirtualTextureOutput 노드에 연결한 출력이 있거나
 // 엔진 기본 머티리얼이다(Docs/Design/VirtualTexture 6.3절). PS는 출력마다 더 거른다
 // (RendererShaders/VirtualTextureShaderTypes.h RuntimeVirtualTexturePassOutputs).

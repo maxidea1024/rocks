@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-상태: RT1(표와 쿠킹) **구현 — 빌드 전**(개정 216), RT2–RT5는 **설계**. 렌더러 몫(21.6절)은 Rendering 세션과 순서를 맞춘 뒤에 구현한다.
+상태: RT1(표와 쿠킹, 개정 216), RT2(노드와 플러그인, 개정 217), RT3a(특성, 셰이더, 요청 형식, 개정 218)는 **구현 — 빌드 전**이고 나머지는 **설계**. 렌더러의 그리기(RT3b)는 Rendering 세션과 순서를 맞춘 뒤에 구현한다.
 
 ## 21.1 하려는 일
 
@@ -103,7 +103,7 @@ struct RenderTracePhysicalMaterialInput {
 
 **특성.** `MaterialShaderTraits::usesSurfaceMaterialTrace`: Surface 영역이고 `RenderTracePhysicalMaterial` 출력이 있다.
 
-**셰이더.** `/Engine/Private/BasePass/SurfaceMaterialTracePass.rsf`의 `SurfaceMaterialTraceVertex`와 `SurfaceMaterialTracePixel`이다. 특성이 참인 머티리얼에만, 그 머티리얼의 메시 정점 입력마다 컴파일한다(지형과 입자 입력은 뺀다). 모든 backend에 있다. UE는 SM5 이상이지만 이 pass가 쓰는 기능은 GLES에도 있다.
+**셰이더.** `/Engine/Private/BasePass/SurfaceMaterialTracePass.rsf`의 `SurfaceMaterialTraceVertex`와 `SurfaceMaterialTracePixel`이다. 특성이 참인 머티리얼에만, 그 머티리얼의 메시 정점 입력마다 컴파일한다(지형, 입자, Polyte 입력은 뺀다). 다른 pass와 달리 엔진 기본 머티리얼에도 없다: 기본 머티리얼이 다른 머티리얼을 대신해 답하지 않는다. 모든 backend에 있다. UE는 SM5 이상이지만 이 pass가 쓰는 기능은 GLES에도 있다.
 
 - 정점: `MeshPassMaterialVertex`(hit proxy pass와 같다 — skin, 스플라인, 인스턴스, WPO).
 - 픽셀: 마스크면 버린다. 출력 0–15 가운데 가장 큰 것의 번호 + 1을 고른다. 식은 지형(`EvaluateTerrainPhysicalMaterial`)과 같다: 같으면 앞의 번호이고 0 이하와 NaN은 고르지 않는다. PDO는 쓰지 않는다(UE와 같다).
@@ -128,7 +128,7 @@ struct RenderSurfaceMaterialTraceRequest {
 ```
 
 - `RendererFramePacket::surfaceMaterialTraces`에 싣는다. 결과는 `ReadbackReady` 통지 하나이고 tag는 `[표지 16 bit | 오류 16 bit | request 32 bit]`다(55.7절과 같은 모양, 표지만 다르다).
-- `DecodeSurfaceMaterialTrace(4 byte)`는 `{hit, draw, output}`을 준다. `output`은 번호 + 1이다. byte 수가 4가 아니거나 A가 0도 255도 아니거나 번호가 16을 넘으면 `CorruptData`다.
+- `DecodeSurfaceMaterialTrace(4 byte)`는 `{hit, draw, output}`을 준다. `output`은 번호 + 1이다. byte 수가 4가 아니거나 A가 0도 255도 아니거나 번호가 16을 넘거나 A가 0인데 다른 값이 있으면 `CorruptData`다.
 
 **그리기.** 장면 자원을 올린 뒤, view pass 앞이다. view가 없는 장면도 그린다.
 
@@ -222,19 +222,20 @@ public:
 |---|---|---|
 | RT1 | 21.4절의 `assetField`, 21.5절의 표와 쿠킹, 선행 지우기 | 머티리얼 |
 | RT2 | 모듈 종류 `UncookedOnly`와 도구가 그 모듈을 시작하기, 플러그인과 `RenderTraceMaterial`(노드, 안정 id), UnrealExchange, 노드 목록의 상태 | 머티리얼 |
-| RT3 | 21.6절: 특성, 셰이더, RenderData 형식, 그리기 | 머티리얼(Rendering과 순서 조율 — [Renderer 17장](../Renderer/17-Stages.ko.md)에 행 추가) |
+| RT3a | 21.6절의 특성(`MaterialShaderTraitsVersion` 27), 셰이더, RenderData 형식 | 머티리얼 |
+| RT3b | 21.6절의 그리기 | 머티리얼(Rendering과 순서 조율 — [Renderer 17장](../Renderer/17-Stages.ko.md)에 행 추가) |
 | RT4 | 21.7절: 요청 줄 template, `RenderSceneSubsystem` | 머티리얼 |
 | RT5 | `RenderTrace` 모듈, Sandbox 장면 | 머티리얼 |
 
-RT1은 모든 머티리얼을 다시 쿠킹하므로 RT3의 특성과 같은 묶음에 넣는다. RT1–RT5를 한 묶음으로 올려도 된다.
+RT1은 모든 머티리얼을 다시 쿠킹하므로 RT3a의 특성과 같은 묶음에 넣는다. RT4는 요청 형식만 있으면 되므로 RT3b보다 먼저 해도 된다. RT1–RT5를 한 묶음으로 올려도 된다.
 
 ## 21.11 시험
 
 1. **노드(RT2).** 핀이 배열 순서대로 나오고 이름을 바꿔도 연결이 남는다. 재질 없음, 연결 없음, 17개, 노드 둘은 각각 오류다. 16개는 된다. 함수 안의 노드도 출력이 된다. 노드가 등록되지 않은 세션에서는 Warning이고 출력이 없다. 프로젝트가 켠 플러그인의 UncookedOnly 모듈을 에셋 세션이 시작하고, Developer 모듈(임포터)은 시작하지 않는다.
 2. **등록(RT1).** `assetField`가 동적 출력이 아닌 곳, 없는 참조, 다른 역할에 있으면 등록 실패다. `assetField`를 둔 둘째 종류도 실패다.
 3. **표와 쿠킹(RT1).** 같은 재질을 두 입력에 준 머티리얼은 표에 하나, 출력에 둘이다. 이 노드를 담은 함수 둘을 품질 switch의 두 입력에 이으면 "노드 둘" 오류다(번역은 switch의 값과 관계없이 함수를 모두 펼친다). 노드가 든 레이어를 다른 재질의 레이어로 바꾼 인스턴스는 자기 목록을 갖는다. 레이어를 덮은 인스턴스는 사슬을 이은 표로 푼다. 물리 재질을 바꾸면 cookKey가 바뀌고 셰이더는 다시 컴파일하지 않는다. 지형 머티리얼의 `physicalMaterialOutputs`는 비어 있다. 모르는 노드가 있으면 표에 있던 참조가 남는다.
-4. **특성(RT3).** 이 출력만 있고 WPO가 없는 머티리얼은 `usesSurfaceMaterialTrace`가 참이고 `usesTerrainGrass`는 거짓이다(WPO가 있으면 둘째도 참이다). 지형 출력은 반대다. 셰이더 묶음에 이 pass가 특성이 참일 때만 있다.
-5. **형식(RT3).** tag와 4 byte의 왕복, 다른 tag와 섞이지 않음, 깨진 byte의 `CorruptData`.
+4. **특성(RT3a).** 이 출력만 있고 WPO가 없는 머티리얼은 `usesSurfaceMaterialTrace`가 참이고 `usesTerrainGrass`는 거짓이다(WPO가 있으면 둘째도 참이다). 지형 출력은 반대다. 셰이더 묶음에 이 pass가 특성이 참일 때만 있다.
+5. **형식(RT3a).** tag와 4 byte의 왕복, 다른 tag와 섞이지 않음, 깨진 byte의 `CorruptData`.
 6. **요청 줄(RT4, 장치 없음).** 결과가 꼭 하나, 취소, 연결 끝, 잃은 통지, 실은 뒤에 LOD나 머티리얼이 바뀜(그릴 때의 목록으로 답함), 숨긴 컴포넌트, 그릴 것 없음, 잘못된 인자. 지형 grass map의 시험은 template로 옮긴 뒤에도 그대로 통과한다.
 7. **장치(RT5, Sandbox self-test 장면).** 답을 CPU로 아는 광선만 쓴다.
    - 정점 색과 텍스처로 재질 셋을 섞은 판: 자리마다 가장 큰 재질, 같은 값이면 앞의 재질, 모두 0이면 null.

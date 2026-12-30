@@ -432,6 +432,18 @@ bool SingleLayerWaterPassShouldCompile(Span<const uint8> traitsBytes,
     return ReadTraits(traitsBytes, traits) && SingleLayerWaterPassNeeded(traits);
 }
 
+// 광선이 맞은 표면을 그리는 pass의 거르기다. 이 출력이 없는 엔진 기본 머티리얼은 뺀다: 요청이 다른
+// 머티리얼을 기본 머티리얼로 대신 그리지 않는다.
+bool SurfaceMaterialTraceShouldCompile(Span<const uint8> traitsBytes,
+                                       shader::VertexInputTypeId vertexInputType,
+                                       uint32 permutationId,
+                                       const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    return MaterialPassShouldCompile<&SurfaceMaterialTraceNeeded>(traitsBytes, vertexInputType,
+                                                                  permutationId, format) &&
+           ReadTraits(traitsBytes, traits) && SurfaceMaterialTraceNeeded(traits);
+}
+
 // GBuffer base pass 타입의 거르기다: 불투명 pass 조건에 더해 GBuffer D 모델 머티리얼은 MRT 5가 되는
 // 형식만 (32.3절 RS9a1 — GLES MRT 4는 Forward+ view에서만, 결정 RN4).
 bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
@@ -954,6 +966,21 @@ constexpr shader::ShaderTypeDesc TerrainGrassVertexDesc =
     MakeTerrainGrassPass(TerrainGrassVertexType, shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc TerrainGrassPixelDesc =
     MakeTerrainGrassPass(TerrainGrassPixelType, shader::ShaderStagePixel);
+
+// 광선이 맞은 표면의 물리 재질이다(Docs/Design/MaterialSystem 21.6절).
+constexpr shader::ShaderTypeDesc MakeSurfaceMaterialTracePass(shader::ShaderTypeName name,
+                                                              uint32 stage) noexcept {
+    shader::ShaderTypeDesc desc =
+        MakeMaterialPass(name, "/Engine/Private/BasePass/SurfaceMaterialTracePass.rsf", name.name,
+                         stage, &SurfaceMaterialTraceShouldCompile, 0);
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SurfaceMaterialTraceVertexDesc =
+    MakeSurfaceMaterialTracePass(SurfaceMaterialTraceVertexType, shader::ShaderStageVertex);
+constexpr shader::ShaderTypeDesc SurfaceMaterialTracePixelDesc =
+    MakeSurfaceMaterialTracePass(SurfaceMaterialTracePixelType, shader::ShaderStagePixel);
 
 // 머티리얼을 render target에 그리는 pass다(Docs/Design/RenderTargetTexture 7.3절).
 constexpr shader::ShaderTypeDesc MakeRenderTargetQuadPass(shader::ShaderTypeName name,
@@ -3978,6 +4005,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &EditorSelectionMaterialPixelDesc,
     &TerrainGrassVertexDesc,
     &TerrainGrassPixelDesc,
+    &SurfaceMaterialTraceVertexDesc,
+    &SurfaceMaterialTracePixelDesc,
     &RuntimeVirtualTextureVertexDesc,
     &RuntimeVirtualTexturePixelDesc,
     &RenderTargetQuadVertexDesc,
@@ -4539,9 +4568,10 @@ bool RenderTargetQuadInputShouldCompile(const shader::ShaderTypeDesc& type, uint
 // 정점 입력마다 없는 머티리얼 pass다. 머티리얼과 상관없는 사실이라 여기서 거른다(쿠킹의 완결 검사
 // DefaultMaterialComplete가 이 거르기를 읽는다). 지형은 움직이지 않아 velocity가 없고(45.2.6절),
 // 입자와 스플라인 메시는 재질 voxel화에 넣지 않으며(53.13·56.7절), Radia 카드는 정적 메시에만
-// 있다(37.5g절 3.1). grass map(55.7절)은 지형만 그리고, 가상 텍스처의
-// 페이지(VirtualTexture 6.3절)는 정적 메시, 스플라인 메시, 지형만 그린다. Polyte 전용 pass는 다른
-// 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며, OpenGL에는 Radia가 없다.
+// 있다(37.5g절 3.1). grass map(55.7절)은 지형만, 표면 물리 재질(MaterialSystem 21.6절)은 메시만
+// 그리고, 가상 텍스처의 페이지(VirtualTexture 6.3절)는 정적 메시, 스플라인 메시, 지형만 그린다.
+// Polyte 전용 pass는 다른 정점 입력에 없고, sprite 입자 voxel화(53.13d절)는 PlumeSprite만이며,
+// OpenGL에는 Radia가 없다.
 template <uint64 Input>
 bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32,
                                       const shader::ShaderFormatFacts& format) noexcept {
@@ -4557,6 +4587,11 @@ bool MaterialVertexInputShouldCompile(const shader::ShaderTypeDesc& type, uint32
     if (type.nameHash == TerrainGrassVertexType.hash ||
         type.nameHash == TerrainGrassPixelType.hash) {
         return Input == TerrainVertexInputName.hash;
+    }
+
+    if (type.nameHash == SurfaceMaterialTraceVertexType.hash ||
+        type.nameHash == SurfaceMaterialTracePixelType.hash) {
+        return IsMeshVertexInput(Input);
     }
 
     if (type.nameHash == RuntimeVirtualTextureVertexType.hash ||
@@ -4935,6 +4970,10 @@ bool HitProxyMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) n
 
 bool TerrainGrassMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::Surface && traits.usesTerrainGrass;
+}
+
+bool SurfaceMaterialTraceNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface && traits.usesSurfaceMaterialTrace;
 }
 
 bool RuntimeVirtualTexturePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {

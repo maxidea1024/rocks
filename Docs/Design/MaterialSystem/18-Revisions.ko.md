@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 218 | 2026-12-30 | 21장 RT3을 둘로 나누고 앞쪽(RT3a)을 구현했다: 셰이더 특성 `usesSurfaceMaterialTrace`(버전 27), `SurfaceMaterialTracePass.rsf`, RenderData `RenderSurfaceMaterialTrace`. 엔진 기본 머티리얼은 이 pass를 컴파일하지 않는다 |
 | 217 | 2026-12-30 | 21장 RT2: 노드 `RenderTrace.PhysicalMaterialOutput`과 플러그인 `RenderTrace`. 노드 모듈은 새 모듈 종류 `UncookedOnly`다(BuildTargets 개정 56). 임포터 기술자에 `loadingPhase` `None`을 적는 안은 에디터의 glTF·USD 가져오기를 없애므로 버렸다 |
 | 216 | 2026-12-30 | 21장 RT1: 출력마다의 물리 재질. 출력 종류의 `assetField`, 참조 표 `referencedPhysicalMaterials`·`layerPhysicalMaterials`(Hard), 쿠킹 데이터 `MaterialArtifact::physicalMaterialOutputs`, `MaterialRenderInfo::physicalMaterialOutputs`. `MPQ-PhysicalMaterial`을 지웠다. 번역 값 10, 너겟 0x15, 키 배치 14, 처리기 6(인스턴스 7)이라 모든 머티리얼을 다시 쿠킹한다. 생성 원문은 바뀌지 않는다 |
 | 215 | 2026-12-30 | 21장: 머티리얼 그래프가 정한 물리 재질을 광선으로 묻는 기능의 설계(UE RenderTrace 플러그인). 노드와 요청 API는 플러그인, 그리기는 렌더러다. 물리 재질은 텍스처와 같은 Hard 참조 표로 갖는다. 코드는 없다 |

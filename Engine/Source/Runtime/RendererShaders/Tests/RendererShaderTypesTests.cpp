@@ -188,7 +188,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 가상 텍스처의 페이지 테이블을 고치는 VS·PS(VirtualTexture 4.2절)와 페이지를 그리는
     // VS·PS(머티리얼 — 6.3절), 압축과 정리 CS(6.5절)가 더해졌다.
     // 프레임 생성의 보간 CS 열하나(57.5절 FG2)와 optical flow CS 일곱(57.5절 FG1b)이 더해졌다.
-    REQUIRE(types.Size() == 554);
+    // 표면의 물리 재질을 읽는 VS·PS(MaterialSystem 21.6절)가 더해졌다.
+    REQUIRE(types.Size() == 556);
     CHECK(FindType("GlobalDistanceFieldTerrainPagesCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainCompositeCompute") != nullptr);
     CHECK(FindType("GlobalDistanceFieldTerrainObjectsCompute") != nullptr);
@@ -1279,6 +1280,56 @@ TEST(RendererShaders_TerrainGrassNeedsTheOutput) {
             }
 
             CHECK(terrain == (grass ? 2u : 0u) && other == 0);
+        }
+    }
+}
+
+// 표면 물리 재질 셰이더는 그 출력이 있는 Surface 머티리얼에, 메시 정점 입력마다 있다. 엔진 기본
+// 머티리얼에는 없다.
+TEST(RendererShaders_SurfaceMaterialTraceNeedsTheOutput) {
+    const uint64 meshInputs[] = {
+        render::StaticMeshVertexInputName.hash, render::SkinnedMeshVertexInputName.hash,
+        render::SkinnedMeshMorphVertexInputName.hash, render::SkinnedMeshClothVertexInputName.hash,
+        render::SplineMeshVertexInputName.hash};
+    constexpr usize StagesPerInput = 2;
+    constexpr usize MeshInputCount = sizeof(meshInputs) / sizeof(meshInputs[0]);
+    struct Case {
+        bool traced;
+        bool engineDefault;
+        usize expected;
+    };
+    const Case cases[] = {
+        {false, false, 0}, {true, false, StagesPerInput * MeshInputCount}, {false, true, 0}};
+    for (const Case& test : cases) {
+        MaterialShaderTraits traits(manager_test::TestAllocator());
+        traits.shadingModels = Bit(ShadingModel::DefaultLit);
+        traits.usesSurfaceMaterialTrace = test.traced;
+        traits.engineDefaultMaterial = test.engineDefault;
+        const Array<uint8> bytes = TraitsBytes(traits);
+        for (const StringView format : {StringView("D3D12_SM6"), StringView("D3D11_SM5"),
+                                        StringView("VULKAN_SM5"), StringView("GLES31_PC")}) {
+            Array<shader::ShaderLibraryCombination> plans(manager_test::TestAllocator());
+            REQUIRE(shader::EnumerateMaterialShaderCombinations(
+                render::RendererShaderTypes(), render::RendererVertexInputTypes(),
+                FormatFacts(format), bytes.View(), 7, false, plans));
+            usize mesh = 0;
+            usize other = 0;
+            for (const shader::ShaderLibraryCombination& plan : plans) {
+                if (plan.type->nameHash != render::SurfaceMaterialTraceVertexType.hash &&
+                    plan.type->nameHash != render::SurfaceMaterialTracePixelType.hash) {
+                    continue;
+                }
+
+                bool isMesh = false;
+                for (const uint64 input : meshInputs) {
+                    isMesh = isMesh || plan.vertexInputType == input;
+                }
+
+                mesh += isMesh ? 1u : 0u;
+                other += isMesh ? 0u : 1u;
+            }
+
+            CHECK(mesh == test.expected && other == 0);
         }
     }
 }
