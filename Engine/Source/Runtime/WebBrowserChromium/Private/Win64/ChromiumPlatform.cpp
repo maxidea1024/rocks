@@ -36,6 +36,10 @@ int32 PlatformNativeKeyCode(input::Key, int32 windowsKeyCode) noexcept {
     return static_cast<int32>(((scan & 0xFFu) << 16) | (extended ? 1u << 24 : 0u) | 1u);
 }
 
+char16_t PlatformKeyCharacter(input::Key, int32, bool) noexcept {
+    return 0;
+}
+
 bool PlatformNeedsEditCommands() noexcept {
     return false;
 }

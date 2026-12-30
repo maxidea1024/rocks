@@ -9,7 +9,8 @@ namespace rocks::ui {
 class WebBrowserView;
 
 // 한 Application의 WebBrowserView에 웹 페이지 엔진과 렌더러를 잇는다. 호스트가 Application마다 한
-// 번, 뷰를 트리에 붙이기 전에 Attach한다. 그 전에 붙은 뷰는 바탕만 그린다.
+// 번 Attach한다. 루트가 이미 있으면 다시 놓아 붙어 있던 뷰도 잇는다(입력 상태는 처음으로 돌아간다).
+// Attach하지 않은 Application의 뷰는 바탕만 그린다.
 //
 // 뷰가 있는 동안만 프레임 타이머를 두어 엔진을 돌린다. Application이 닫히면 남은 뷰의 페이지와
 // 텍스처를 모두 놓으므로, engine과 renderer는 Application이 닫힐 때까지 살아 있으면 된다.

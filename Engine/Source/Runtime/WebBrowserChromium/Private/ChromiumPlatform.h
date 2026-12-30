@@ -45,6 +45,10 @@ void RunOnChromiumThread(void (*function)(void* context) noexcept, void* context
 // 키의 OS 키 코드다(cef_key_event_t.native_key_code). 모르면 0이다.
 int32 PlatformNativeKeyCode(input::Key key, int32 windowsKeyCode) noexcept;
 
+// 키 누름·뗌 이벤트에 넣을 글자다. 0이면 넣지 않는다. macOS의 CEF는 이 값으로 NSEvent를 만들므로,
+// 비면 Backspace와 화살표 같은 키를 페이지가 알아보지 못한다. 글자 입력은 이것과 따로 보낸다.
+char16_t PlatformKeyCharacter(input::Key key, int32 windowsKeyCode, bool shift) noexcept;
+
 // 잘라내기·붙이기 같은 편집 단축키를 페이지가 스스로 처리하지 않아 우리가 명령으로 불러야 하는
 // 플랫폼인가다(macOS — 보통은 앱 메뉴가 부른다).
 bool PlatformNeedsEditCommands() noexcept;

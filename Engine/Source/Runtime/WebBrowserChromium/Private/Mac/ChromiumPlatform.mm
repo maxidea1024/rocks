@@ -205,6 +205,73 @@ int32 PlatformNativeKeyCode(input::Key key, int32) noexcept {
     return 0;
 }
 
+char16_t PlatformKeyCharacter(input::Key key, int32 windowsKeyCode, bool shift) noexcept {
+    using input::Key;
+    // 실제 키보드의 NSEvent.characters와 같은 값이다.
+    switch (key) {
+    case Key::Backspace:
+        return NSDeleteCharacter;
+    case Key::Tab:
+        return NSTabCharacter;
+    case Key::Escape:
+        return 0x1B;
+    case Key::Delete:
+        return NSDeleteFunctionKey;
+    case Key::Insert:
+        return NSInsertFunctionKey;
+    case Key::Home:
+        return NSHomeFunctionKey;
+    case Key::End:
+        return NSEndFunctionKey;
+    case Key::PageUp:
+        return NSPageUpFunctionKey;
+    case Key::PageDown:
+        return NSPageDownFunctionKey;
+    case Key::Left:
+        return NSLeftArrowFunctionKey;
+    case Key::Right:
+        return NSRightArrowFunctionKey;
+    case Key::Up:
+        return NSUpArrowFunctionKey;
+    case Key::Down:
+        return NSDownArrowFunctionKey;
+    case Key::F1:
+        return NSF1FunctionKey;
+    case Key::F2:
+        return NSF2FunctionKey;
+    case Key::F3:
+        return NSF3FunctionKey;
+    case Key::F4:
+        return NSF4FunctionKey;
+    case Key::F5:
+        return NSF5FunctionKey;
+    case Key::F6:
+        return NSF6FunctionKey;
+    case Key::F7:
+        return NSF7FunctionKey;
+    case Key::F8:
+        return NSF8FunctionKey;
+    case Key::F9:
+        return NSF9FunctionKey;
+    case Key::F10:
+        return NSF10FunctionKey;
+    case Key::F11:
+        return NSF11FunctionKey;
+    case Key::F12:
+        return NSF12FunctionKey;
+    default:
+        break;
+    }
+
+    // 문자 키와 숫자 키의 Windows 키 코드는 대문자·숫자의 ASCII 값이다.
+    if (windowsKeyCode >= 'A' && windowsKeyCode <= 'Z') {
+        return static_cast<char16_t>(shift ? windowsKeyCode : windowsKeyCode - 'A' + 'a');
+    }
+
+    const bool digit = windowsKeyCode >= '0' && windowsKeyCode <= '9';
+    return digit && !shift ? static_cast<char16_t>(windowsKeyCode) : char16_t{0};
+}
+
 bool PlatformNeedsEditCommands() noexcept {
     return true;
 }

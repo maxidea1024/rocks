@@ -363,10 +363,8 @@ void ChromiumPage::SendKey(const BrowserKey& key) noexcept {
     event.windows_key_code = code;
     event.native_key_code = PlatformNativeKeyCode(key.key, code);
     const bool enter = key.key == input::Key::Enter || key.key == input::Key::NumpadEnter;
-    if (enter) {
-        event.character = u'\r';
-        event.unmodified_character = u'\r';
-    }
+    event.character = enter ? u'\r' : PlatformKeyCharacter(key.key, code, key.modifiers.shift);
+    event.unmodified_character = event.character;
 
     OnChromiumThread([&]() noexcept {
         if (SendEditCommand(key)) {

@@ -230,7 +230,8 @@ struct BrowserBench {
         app.Shutdown();
     }
 
-    bool Build() noexcept {
+    // attachLast면 루트를 놓은 뒤 엔진을 잇는다(UiWindowSetListener가 부르는 순서).
+    bool Build(bool attachLast = false) noexcept {
         auto service = SharedPtr<RecordingTextInput>::TryMake(allocator);
         auto overlay = SharedPtr<Overlay>::TryMake(allocator, allocator);
         auto made = SharedPtr<WebBrowserView>::TryMake(allocator, allocator);
@@ -241,9 +242,16 @@ struct BrowserBench {
         input = Move(service.Value());
         root = Move(overlay.Value());
         view = Move(made.Value());
-        if (!app.SetTextInputService(input) ||
-            !WebBrowserPresenter::Attach(app, allocator, engine, renderer) ||
-            !root->TryAddChild(view)) {
+        if (!app.SetTextInputService(input) || !root->TryAddChild(view)) {
+            return false;
+        }
+
+        if (attachLast) {
+            app.SetRoot(root);
+            return WebBrowserPresenter::Attach(app, allocator, engine, renderer).IsOk();
+        }
+
+        if (!WebBrowserPresenter::Attach(app, allocator, engine, renderer)) {
             return false;
         }
 
@@ -310,6 +318,16 @@ TEST(UiWebBrowser_CreatesPageAfterLayoutAndFollowsSize) {
     bench.view->SetVisibility(Visibility::Hidden);
     REQUIRE(bench.Step() && bench.Step());
     CHECK(calls.live == 1 && !calls.visible);
+}
+
+// 창이 루트를 놓은 뒤 엔진을 이어도 이미 붙은 화면이 페이지를 만든다.
+TEST(UiWebBrowser_AttachesToViewsAlreadyInTheTree) {
+    BrowserBench bench;
+    REQUIRE(bench.Build(true));
+    REQUIRE(bench.view->LoadUrl(BrowserTestUrl));
+    REQUIRE(bench.Step() && bench.Step());
+    CHECK(bench.view->HasPage());
+    CHECK(bench.engine.calls.created == 1 && bench.engine.calls.loads == 1);
 }
 
 // 만들지 못한 페이지는 프레임마다 다시 하지 않고, 다시 열 때 한 번 더 한다.

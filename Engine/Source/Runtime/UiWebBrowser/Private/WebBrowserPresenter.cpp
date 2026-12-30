@@ -23,7 +23,17 @@ Result<void> WebBrowserPresenter::Attach(Application& app, Allocator& allocator,
     }
 
     made.Value()->self_ = WeakPtr<WebBrowserPresenter>(made.Value());
-    return app.AddAttachment(&WebBrowserPresenterKey, Move(made.Value()));
+    if (auto added = app.AddAttachment(&WebBrowserPresenterKey, Move(made.Value())); !added) {
+        return added;
+    }
+
+    // UiWindow는 만들면서 루트를 놓으므로 UiWindowSetListener가 부를 때는 뷰가 이미 붙어 있다.
+    // 루트를 다시 놓아 그 뷰가 이 presenter를 찾게 한다.
+    if (const SharedPtr<Element> root = app.GetRoot()) {
+        app.SetRoot(root);
+    }
+
+    return Result<void>::Success();
 }
 
 WebBrowserPresenter* WebBrowserPresenter::Find(const Element& element) noexcept {
