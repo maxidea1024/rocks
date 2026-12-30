@@ -171,6 +171,7 @@ TEST(LightmapUvTexels_HiddenOverlapMarksCentroids) {
 }
 
 // 여백: 두 chart가 한 texel 떨어지면 사이의 texel을 둘 다 읽는다. 두 texel이면 저마다 읽는다.
+// 옆으로 놓아도 위아래로 놓아도 같고, 여유가 상한에 닿는 해상도에서도 같다.
 TEST(LightmapUvTexels_Padding) {
     struct Case {
         float gap;
@@ -178,15 +179,23 @@ TEST(LightmapUvTexels_Padding) {
     };
     // 맞닿으면 경계 양쪽의 texel 하나씩, 두 texel보다 가까우면 사이의 하나를 함께 읽는다.
     const Case cases[] = {{0.0f, 2}, {0.5f, 1}, {1.0f, 1}, {2.0f, 0}, {5.0f, 0}};
-    for (const Case& test : cases) {
-        Bench bench;
-        REQUIRE(bench.sheet.AddRect(Vec2(0, 0), Vec2(16 * Texel, 16 * Texel), 0.0f));
-        const float left = (16.0f + test.gap) * Texel;
-        REQUIRE(bench.sheet.AddRect(Vec2(left, 0), Vec2(left + 16 * Texel, 16 * Texel), 500.0f));
-        REQUIRE(bench.Find());
-        // 위아래로 한 texel씩 더 읽는다(위는 여백 줄이다).
-        CHECK(bench.found.overlappingCount == 0);
-        CHECK(bench.found.crowdedCount == test.columns * 18);
+    const uint32 resolutions[] = {Resolution, 2050};
+    for (const uint32 resolution : resolutions) {
+        const float step = 1.0f / static_cast<float>(resolution - 2);
+        const float width = 16.0f * step;
+        for (const Case& test : cases) {
+            const float next = width + test.gap * step;
+            const Vec2 starts[] = {Vec2(next, 0), Vec2(0, next)};
+            for (const Vec2& start : starts) {
+                Bench bench;
+                REQUIRE(bench.sheet.AddRect(Vec2(0, 0), Vec2(width, width), 0.0f));
+                REQUIRE(bench.sheet.AddRect(start, start + Vec2(width, width), 500.0f));
+                REQUIRE(bench.Find(resolution));
+                // 나란한 쪽으로 한 texel씩 더 읽는다(하나는 가장자리 여백이다).
+                CHECK(bench.found.overlappingCount == 0);
+                CHECK(bench.found.crowdedCount == test.columns * 18);
+            }
+        }
     }
 }
 
@@ -266,6 +275,41 @@ TEST(LightmapUvTexels_WorkLimit) {
     CHECK(bench.found.overlappingCount == 16 * 16 && bench.found.crowdedCount == 0);
 }
 
+// 여백을 보다가 상한에 닿으면 그때까지 찾은 것이 남는다. 겹침은 덮은 칸이라 먼저 끝난다.
+TEST(LightmapUvTexels_WorkLimitWhileCrowded) {
+    Bench bench;
+    REQUIRE(bench.sheet.AddRect(Vec2(0, 0), Vec2(8 * Texel, 8 * Texel), 0.0f));
+    REQUIRE(bench.sheet.AddRect(Vec2(8 * Texel, 0), Vec2(16 * Texel, 8 * Texel), 500.0f));
+    for (uint32 chart = 0; chart < 200; ++chart) {
+        const float left = 20 * Texel + static_cast<float>(chart) * (Texel / 64.0f);
+        REQUIRE(bench.sheet.AddRect(Vec2(left, 0), Vec2(left + Texel / 128.0f, Texel / 4.0f),
+                                    1000.0f + 500.0f * static_cast<float>(chart)));
+    }
+
+    REQUIRE(bench.Find());
+    const uint32 all = bench.found.crowdedCount;
+    const uint32 first = 2 * 10;
+    CHECK(all > first && bench.found.overlappingCount == 0);
+    // 앞의 두 사각형은 넉넉히 끝나고 가는 chart들은 끝나지 않는다.
+    REQUIRE(lightmap_uv::FindTexelsWithin(bench.sheet.Surface(), Resolution, 1400, bench.found));
+    CHECK(bench.found.crowdedCount >= first && bench.found.crowdedCount < all);
+    CHECK(bench.At(1, 8) == LightmapUvTexel::Crowded && bench.At(1, 9) == LightmapUvTexel::Crowded);
+}
+
+// 격자 옆으로 벗어난 삼각형은 줄을 훑지 않으므로 상한을 쓰지 않는다. 뒤의 겹침이 그대로 보인다.
+TEST(LightmapUvTexels_TrianglesBesideTheGridAreFree) {
+    Bench bench;
+    for (uint32 tile = 0; tile < 500; ++tile) {
+        const float left = 5.0f + static_cast<float>(tile);
+        REQUIRE(bench.sheet.AddRect(Vec2(left, 0), Vec2(left + 1.0f, 1), 0.0f));
+    }
+
+    REQUIRE(bench.sheet.AddRect(Vec2(0, 0), Vec2(0.25f, 0.25f), 0.0f));
+    REQUIRE(bench.sheet.AddRect(Vec2(0, 0), Vec2(0.25f, 0.25f), 500.0f));
+    REQUIRE(lightmap_uv::FindTexelsWithin(bench.sheet.Surface(), Resolution, 5000, bench.found));
+    CHECK(bench.found.overlappingCount == 16 * 16 && bench.found.crowdedCount == 18 * 18 - 16 * 16);
+}
+
 // 유한하지 않은 UV의 삼각형은 아무 texel도 덮거나 읽지 않는다.
 TEST(LightmapUvTexels_NonFiniteUvs) {
     Bench bench;
@@ -273,6 +317,19 @@ TEST(LightmapUvTexels_NonFiniteUvs) {
     REQUIRE(bench.sheet.AddRect(Vec2(0, 0), Vec2(0.5f, 0.5f), 500.0f));
     bench.sheet.uvs[6].x = platform::PlatformMath::QuietNaN<float>();
     bench.sheet.uvs[9].y = platform::PlatformMath::Infinity<float>();
+    REQUIRE(bench.Find());
+    CHECK(bench.IsClean());
+}
+
+// 모두 NaN이면 범위 밖으로 세지 않으므로 검사의 짝 판정까지 간다. 큰 삼각형으로 보면 삼각형 수의
+// 제곱이 걸린다(여기서는 16억 짝).
+TEST(LightmapUvTexels_AllNaNUvs) {
+    Bench bench;
+    REQUIRE(bench.sheet.AddGrid(141, Vec2(0, 0), 1.0f, 0.0f));
+    for (Vec2& uv : bench.sheet.uvs) {
+        uv.x = platform::PlatformMath::QuietNaN<float>();
+    }
+
     REQUIRE(bench.Find());
     CHECK(bench.IsClean());
 }

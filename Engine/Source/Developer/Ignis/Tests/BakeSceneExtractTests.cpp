@@ -606,7 +606,9 @@ TEST(BakeSceneExtract_LightmapUvDiagnostics) {
         auto made = MakeBakeTestMesh(fixture.set, Seed, spec);
         REQUIRE(static_cast<bool>(made));
         fixture.mesh = made.Value();
-        REQUIRE(fixture.BuildIn(fixture.scene, CornellBoxOptions{}));
+        CornellBoxOptions options;
+        options.guidSeed = Seed;
+        REQUIRE(fixture.BuildIn(fixture.scene, options));
         BakeExtractResult result;
         REQUIRE(fixture.Extract(result).IsOk());
         PrintDiagnostics(result);
@@ -617,6 +619,17 @@ TEST(BakeSceneExtract_LightmapUvDiagnostics) {
         REQUIRE(empty != nullptr);
         CHECK(empty->detail == 3);
         CHECK(result.scene.allocations.Size() == CornellInstances);
+
+        // 메시마다 한 번이라 어느 컴포넌트를 가리키는지는 만든 순서와 무관해야 한다.
+        TestWorld reversed(fixture.env, 2);
+        REQUIRE(reversed.Ready());
+        options.reverseOrder = true;
+        REQUIRE(fixture.BuildIn(reversed, options));
+        BakeExtractResult other;
+        REQUIRE(fixture.ExtractIn(reversed, other).IsOk());
+        const BakeDiagnostic* again = FindCode(other, IgnisDiagnosticCode::LightmapUvMissing);
+        REQUIRE(again != nullptr);
+        CHECK(again->objectKey == empty->objectKey);
     }
 
     Fixture fixture;

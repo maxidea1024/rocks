@@ -18,9 +18,11 @@ using namespace lightmap_uv;
 constexpr double RasterStep = 1.0 / 16.0;
 // half UV의 0.5–1에서 반올림 오차의 상한이다(UV 단위).
 constexpr double HalfUvError = 1.0 / 4096.0;
-// 읽는 거리에서 빼는 여유의 상한이다(texel).
-constexpr double MaxReadSlack = 0.5;
-// 겹침과 여백이 저마다 살펴보는 칸의 상한이다. 깨끗한 UV는 가장 큰 격자(2²⁴칸)에서도 닿지 않는다.
+// 읽는 거리에서 빼는 여유의 상한이다(texel). 1/2보다 작아야 texel 경계에서 맞닿은 두 chart가 양쪽
+// texel을 함께 읽는다.
+constexpr double MaxReadSlack = 31.0 / 64.0;
+// 겹침과 여백이 저마다 살펴보는 줄과 칸의 상한이다. 깨끗한 UV는 가장 큰 격자(2²⁴칸)에서도 삼각형이
+// 수백만 개가 되기 전에는 닿지 않는다.
 constexpr uint64 DefaultWorkLimit = uint64{1} << 27;
 
 // 위치를 훑는 정렬 키의 계수다. 한 축이 일정한 메시도 키가 퍼진다(FindOverlappingWedges와 같다).

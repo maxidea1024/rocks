@@ -43,8 +43,15 @@ bool IsPointInTriangle(const UvPoint& p, const UvTriangle& tri) noexcept {
     return IsSameSide(p, a, b, c) && IsSameSide(p, b, a, c) && IsSameSide(p, c, a, b);
 }
 
-// 다른 삼각형의 무게중심을 담을 수 있는 크기인지다. 넓이가 NaN이면 참이다(판정에 맡긴다).
+// 다른 삼각형의 무게중심을 담을 수 있는지다. 좌표가 NaN이면 담지 못한다(외적의 곱도 NaN이다).
+// 무한대 때문에 넓이가 NaN이면 참이다(판정에 맡긴다).
 bool CanHoldPoint(const UvTriangle& tri) noexcept {
+    for (const UvPoint& uv : tri.uv) {
+        if (math::IsNaN(uv.x) || math::IsNaN(uv.y)) {
+            return false;
+        }
+    }
+
     const double area = TwiceArea(tri);
     return !(area * area < HoldingAreaSquared);
 }

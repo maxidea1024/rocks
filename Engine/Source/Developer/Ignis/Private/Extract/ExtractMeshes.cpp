@@ -468,9 +468,10 @@ Result<void> DecideComponent(ExtractState& state, uint32 componentNumber, Array<
                 uint8& reported = reportedBad[badBase[checkedMesh] + lod];
                 if (check.status == LightmapUvCheckStatus::NoArea && reported == 0) {
                     reported = 1;
-                    if (auto added = AddDiagnostic(state, IgnisDiagnosticCode::LightmapUvMissing,
-                                                   IgnisDiagnosticSeverity::Warning,
-                                                   component.component, component.key, MissingArea);
+                    if (auto added =
+                            AddDiagnostic(state, IgnisDiagnosticCode::LightmapUvMissing,
+                                          IgnisDiagnosticSeverity::Warning, mesh.firstLightmapUser,
+                                          mesh.firstLightmapUserKey, MissingArea);
                         !added) {
                         return added;
                     }

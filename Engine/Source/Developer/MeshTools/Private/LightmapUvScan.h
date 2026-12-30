@@ -137,7 +137,15 @@ inline TexelRange TexelRangeOf(double low, double high, uint32 side) noexcept {
                       static_cast<uint32>(math::Clamp(high + 2.0, 0.0, limit))};
 }
 
+// tri를 reach만큼 넓힌 상자가 닿는 줄이다. 상자가 격자 옆으로 벗어났으면 비어 있다.
 inline TexelRange RowRangeOf(const UvTriangle& tri, double reach, uint32 side) noexcept {
+    const double left = math::Min(tri.uv[0].x, math::Min(tri.uv[1].x, tri.uv[2].x));
+    const double right = math::Max(tri.uv[0].x, math::Max(tri.uv[1].x, tri.uv[2].x));
+    const TexelRange columns = TexelRangeOf(left - reach, right + reach, side);
+    if (columns.first == columns.end) {
+        return TexelRange{};
+    }
+
     const double low = math::Min(tri.uv[0].y, math::Min(tri.uv[1].y, tri.uv[2].y));
     const double high = math::Max(tri.uv[0].y, math::Max(tri.uv[1].y, tri.uv[2].y));
     return TexelRangeOf(low - reach, high + reach, side);
@@ -164,8 +172,8 @@ bool IsInsideEdge(const UvPoint& a, const UvPoint& b, double sign, const UvPoint
     }
 }
 
-// 중심이 tri(texel 좌표)의 안쪽인 칸마다 visit(row, column)을 부른다. visited에 살펴본 칸 수를
-// 더한다(줄마다의 구간만 보므로 비스듬하고 가는 삼각형도 줄 수에 비례한다).
+// 중심이 tri(texel 좌표)의 안쪽인 칸마다 visit(row, column)을 부른다. visited에 살펴본 줄과
+// 칸의 수를 더한다(줄마다의 구간만 보므로 비스듬하고 가는 삼각형도 줄 수에 비례한다).
 template <EdgeCenters Edges, typename Visit>
 void VisitCoveredTexels(const UvTriangle& tri, uint32 side, uint64& visited,
                         Visit&& visit) noexcept {
@@ -183,6 +191,7 @@ void VisitCoveredTexels(const UvTriangle& tri, uint32 side, uint64& visited,
 
     const double sign = area < 0.0 ? -1.0 : 1.0;
     const TexelRange rows = RowRangeOf(tri, 0.0, side);
+    visited += rows.end - rows.first;
     for (uint32 row = rows.first; row < rows.end; ++row) {
         const double y = row + 0.5;
         const UvInterval span = IntervalInBand(tri, y, y);
@@ -213,6 +222,7 @@ void VisitReadTexels(const UvTriangle& tri, uint32 side, double reach, uint64& v
     }
 
     const TexelRange rows = RowRangeOf(tri, reach, side);
+    visited += rows.end - rows.first;
     for (uint32 row = rows.first; row < rows.end; ++row) {
         const double y = row + 0.5;
         const UvInterval span = IntervalInBand(tri, y - reach, y + reach);
@@ -224,7 +234,7 @@ void VisitReadTexels(const UvTriangle& tri, uint32 side, double reach, uint64& v
         visited += columns.end - columns.first;
         for (uint32 column = columns.first; column < columns.end; ++column) {
             const double x = column + 0.5;
-            if (x + reach > span.low && x - reach < span.high) {
+            if (x + reach >= span.low && x - reach <= span.high) {
                 visit(row, column);
             }
         }
