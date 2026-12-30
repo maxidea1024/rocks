@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SkyCarrierBoost.h"
+#include "SkyCarrierCrewWind.h"
 #include "SkyCarrierPanel.h"
 #include "SkyCarrierRig.h"
 #include "SkyCarrierSpline.h"
@@ -165,6 +166,7 @@ private:
     // 바퀴를 내린 기체와 접은 기체의 차례다.
     rocks::Array<Visitor> catapult_;
     rocks::Array<rocks::ObjectHandle> crew_;
+    SkyCarrierCrewWind crewWind_;
     SkyCarrierPanel panel_;
     SkyCarrierBoost boost_;
     rocks::Array<Visitor> rings_;
