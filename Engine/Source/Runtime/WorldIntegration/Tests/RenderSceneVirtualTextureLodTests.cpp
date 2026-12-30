@@ -104,7 +104,7 @@ TEST(WorldIntegration_VirtualTextureLodsFollowTheInstance) {
     CHECK(rig.Users(MeshAsset) == static_cast<int32>(MeshLodCount));
     const render::RenderMeshId sent[] = {rig.meshes[0], rig.meshes[1], rig.meshes[2]};
     for (const uint32 lod : {2u, 1u, 0u}) {
-        REQUIRE(rig.MoveCamera(StaticDistances[lod]));
+        REQUIRE(rig.MoveCamera(StaticDistances[lod]) && rig.RequestsPrepare());
         RenderSceneFrame frame;
         REQUIRE(rig.ViewFrame(frame));
         REQUIRE(Swaps(frame));
@@ -132,7 +132,7 @@ TEST(WorldIntegration_VirtualTextureLodsComeAfterTheInstance) {
     CHECK(rig.Settles());
 
     // 기다리는 동안 LOD가 바뀌어도 올리던 것을 이어 간다.
-    REQUIRE(rig.MoveCamera(StaticDistances[1]));
+    REQUIRE(rig.MoveCamera(StaticDistances[1]) && rig.RequestsPrepare());
     REQUIRE(rig.ViewFrame(frame));
     CHECK(Swaps(frame) && Changes(frame).virtualTextureLods.IsEmpty());
     rig.connection->Commit(true);

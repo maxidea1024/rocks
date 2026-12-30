@@ -851,12 +851,13 @@ struct SceneRig {
     render::RenderLane lane{laneGate, device};
     bool laneStarted = false;
     FakeResources resources;
+    // 첫 World와 그 장면의 할당을 실패시킨다(평소에는 그대로 통과한다). packet이 장면이 할당한 것을
+    // 나눠 가지므로 arena보다 먼저 둔다.
+    NFailAllocator worldGate{allocator};
     FrameArena arena{allocator};
     WorldSubsystemType subsystems[SceneRigSubsystemCount];
     // 연결의 allocator다(null이면 allocator — StartConnection 전에 정한다).
     Allocator* connectionAllocator = nullptr;
-    // 첫 World와 그 장면의 할당을 실패시킨다(평소에는 그대로 통과한다).
-    NFailAllocator worldGate{allocator};
     UniquePtr<RenderSceneConnection> connection;
     UniquePtr<World> world;
     RenderSceneSubsystem* scene = nullptr;

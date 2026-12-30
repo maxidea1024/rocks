@@ -13,6 +13,7 @@
 #include <Object/ObjectHandle.h>
 #include <RenderData/EditorPickInstanceSlot.h>
 #include <RenderData/RenderIds.h>
+#include <RenderData/RenderMeshPrepare.h>
 #include <RenderData/RenderSimpleElements.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderData/ViewDesc.h>
@@ -675,6 +676,15 @@ private:
         // 이번 packet에 메시 교체를 실었다. 앞은 행을 물려받을 것이고 뒤는 물려줄 것이다.
         bool swapInFlight = false;
         bool swapOutInFlight = false;
+        // 교체하기 전에 새 메시를 광선 장면에 준비해 달라는 요청이다(Swapping일 때만 있다 —
+        // EngineRuntime 30.9.7절). 이번 packet에 실었는지도 갖는다.
+        SharedPtr<render::RenderMeshPrepare> meshPrepare;
+        bool meshPrepareInFlight = false;
+        // 준비가 끝났는지와, 그 뒤 교체하지 못한 채 지난 Prepare 수다. 마지막으로 다시 요청한 때의
+        // 수도 갖는다.
+        bool meshPrepared = false;
+        uint32 preparedFrames = 0;
+        uint32 renewedFrames = 0;
         // 이 행의 메시를 마지막으로 교체한 packet의 차례다(changesBuilt_, 0 = 교체한 적 없음).
         uint64 meshBuild = 0;
         // 장면 인스턴스의 종류다(AddPrimitive가 컴포넌트 형으로 정한다).
@@ -1177,10 +1187,17 @@ private:
     // 준비가 끝난 primitive가 predecessor의 행을 물려받을 수 있는가다. 아니면 빼고 넣는다.
     bool CanSwapMesh(const Primitive& primitive) const noexcept;
     void StartMeshSwap(Primitive& primitive) noexcept;
-    // 구운 조명을 다시 본 뒤, 물려받을 행이 없어진 것을 추가로 돌린다.
+    // 구운 조명을 다시 본 뒤, 물려받을 행이 없어진 것을 추가로 돌린다. 나머지는 준비 요청이
+    // 끝났는지 본다.
     void SettleMeshSwaps() noexcept;
-    // 이번 packet에 실을 교체를 정하고 그 수를 돌려준다.
+    // 경로 추적 view가 있어, 끝난 교체를 기다리는 것과 함께 보내려고 쥐는가다.
+    bool HoldsMeshSwaps() const noexcept;
+    // 이번 packet에 실을 교체와 준비 요청을 정하고 교체의 수를 돌려준다.
     usize MarkMeshSwaps() noexcept;
+    // MarkMeshSwaps가 정한 준비 요청을 싣는다. 오류: 할당 실패.
+    Result<void> BuildMeshPrepares(FrameArena& arena, render::SceneChangeList& out) noexcept;
+    // 기다리던 요청을 거두고 준비를 처음으로 되돌린다.
+    static void CancelMeshPrepare(Primitive& primitive) noexcept;
     void CommitMeshSwaps(bool accepted) noexcept;
     // id와 렌더러에 있는 상태를 predecessor에서 옮긴다.
     void CompleteMeshSwap(uint32 index) noexcept;

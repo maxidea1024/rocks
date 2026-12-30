@@ -205,8 +205,26 @@ struct LodRig : SceneRig {
         return resources.lastMeshKey.lod == 0 && StaysFor(1);
     }
 
-    // 다음 프레임 하나에 인스턴스를 둔 채 메시를 lod로 바꾸는지다.
+    // 바꿀 메시의 준비를 요청하는 프레임 하나를 보내는지다. LOD를 고를 view가 없으면 요청하지
+    // 않으므로 아무것도 보내지 않는다. 받는 렌더러가 없어, 요청은 다음 프레임에 실패로 끝난다.
+    bool RequestsPrepare() noexcept {
+        if (scene->LodViews().IsEmpty()) {
+            return true;
+        }
+
+        RenderSceneFrame frame;
+        const bool requested =
+            ViewFrame(frame) && KeepsInstances(frame) && Changes(frame).meshPrepares.Size() == 1;
+        connection->Commit(true);
+        return requested;
+    }
+
+    // 준비를 요청하고, 그다음 프레임에 인스턴스를 둔 채 메시를 lod로 바꾸는지다.
     bool SwitchesTo(uint32 lod) noexcept {
+        if (!RequestsPrepare()) {
+            return false;
+        }
+
         RenderSceneFrame frame;
         if (!ViewFrame(frame)) {
             return false;

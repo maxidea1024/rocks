@@ -98,6 +98,7 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     for (const render::ViewDesc& view : views) {
         MeshLodView made = MeshLodViewOf(view);
         made.drawsPolyte = DrawsPolyteViews(view);
+        made.isPathTraced = view.renderMode == render::RenderMode::PathTracing;
         (void)lodViews_.TryPushBack(made);
         (void)lodViewIds_.TryPushBack(view.id);
         (void)lodViewsKept_.TryPushBack(false);

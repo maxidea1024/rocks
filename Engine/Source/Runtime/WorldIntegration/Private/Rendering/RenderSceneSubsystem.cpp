@@ -959,6 +959,8 @@ void RenderSceneSubsystem::MarkLodDirty(RenderPrimitiveId id) noexcept {
 }
 
 void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
+    // 렌더러는 기다리는 요청의 메시와 머티리얼을 쥐고 있다. 놓기 전에 거둔다.
+    CancelMeshPrepare(primitive);
     if (connection_ == nullptr) {
         return;
     }
@@ -2304,6 +2306,10 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     out.boundsUpdates = meshChanges.bounds.Left(meshChanges.boundsCount);
     out.skinPoses = Span<const render::RenderSkinPose>(poses.Value().Data(), pose);
     out.clothUpdates = Span<const render::RenderClothUpdate>(cloths.Value().Data(), cloth);
+    if (auto built = BuildMeshPrepares(arena, out); !built) {
+        return built;
+    }
+
     if (auto built = BuildGroupUpdates(arena, out); !built) {
         return built;
     }

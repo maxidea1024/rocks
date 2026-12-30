@@ -364,11 +364,12 @@ TEST(WorldIntegration_RenderSceneSplineMeshSelectsLod) {
     SplineRig rig;
     REQUIRE(rig.Show());
     rig.lodScreenSizes = ScreenSizes;
+    // 고르고, 준비를 요청하고, 바꾸는 프레임이다.
     REQUIRE(rig.Reload(MaterialAsset) && rig.StepFrom(camera) && rig.StepFrom(camera));
-    REQUIRE(rig.StepFrom(camera));
+    REQUIRE(rig.StepFrom(camera) && rig.StepFrom(camera));
     CHECK(rig.KeepsInstance() && rig.scene->FindInstanceLod(rig.instance) == 2u);
 
-    REQUIRE(rig.Bend(4000.0) && rig.StepFrom(camera));
+    REQUIRE(rig.Bend(4000.0) && rig.StepFrom(camera) && rig.StepFrom(camera));
     CHECK(rig.scene->FindInstanceLod(rig.instance) == 0u && rig.Matches());
     REQUIRE(rig.StepFrom(camera));
     CHECK(rig.KeepsInstance());
