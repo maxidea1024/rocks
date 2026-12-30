@@ -137,7 +137,7 @@
     "common/simd/vfloat4_sse2.h": "482dba8b2d3146d0161a4f4c5df5f5c90b50fea39ac21eb0b5995c5127bd1abc",
     "common/simd/vint4_sse2.h": "43957c5f1ee422d63112b98df93215790d45fd2381ccd49e1e2ec4cd45cb2b18",
     "common/simd/vuint4_sse2.h": "32b57a8cab70f54f1aed91cca6da2bde233890fdb1af8bbfec0bb723b8752d43",
-    "common/sys/alloc.cpp": "82fdd596a2b93445812cd8df455d7946650142ed417195f192ff4df3fef07c36",
+    "common/sys/alloc.cpp": "cdfcf6fa017182015ff2a808087e54f9e6a7d01a7ac25d51cdf0ba77a9348760",
     "common/sys/alloc.h": "7924ced5fc2a387ddb331aab806b7e914cd6f0982c523aec1e006a930d92f1c4",
     "common/sys/array.h": "56fae2043e15f46ad0bd50edbf33740a1dc8246f12f920fe0fff932329ef12a8",
     "common/sys/atomic.h": "15f8a75fc0c2b73c51eda1bf2b860b35235ec056a35927ab3a03bc6d5234bd43",
@@ -160,7 +160,7 @@
     "common/sys/regression.h": "2cedb47fafb84ee2ff14d200d285ae0e776b4277c6548c0daec64faa042b609c",
     "common/sys/sysinfo.cpp": "a0cc3409fa0a76b9dfeeabc197faad66176be1bb92baad39014387a33b54151e",
     "common/sys/sysinfo.h": "f96883da32746aa210dbb9078542060a336a4bb89bce8a68af7502d2c927eeb9",
-    "common/sys/thread.cpp": "b17e200a9a0e5aa32a6a279166bfd0f8873f0444a59596999b04153011ace88e",
+    "common/sys/thread.cpp": "27de4f80032c8718009c74ad09c64e9d799b8921f010deff265e6ee7a3c26f53",
     "common/sys/thread.h": "76249369c54b315ae5fc133c5d11868e84ace640f6ce157ddebabb05da8faa1d",
     "common/sys/vector.h": "468ea1aba6d1569aa940653a5b68e25d80eafe706558d332608f1bb7730f8d3e",
     "common/tasking/taskscheduler.h": "f404f98c5ae820365466abeddd9780ec85ef5e6b73800c48af83111c6694a3ff",
@@ -876,7 +876,7 @@
     {
       "file": "common/sys/alloc.cpp",
       "upstreamSha256": "c6c60e9a72e9779029d67a1f796a8ef5678f1114cf4586f535d78380da9fe4ac",
-      "reason": "Guard WIN32_LEAN_AND_MEAN, which the engine build defines on the command line."
+      "reason": "Guard WIN32_LEAN_AND_MEAN, which the engine build defines on the command line, and mark unused parameters with [[maybe_unused]]."
     },
     {
       "file": "common/sys/alloc.h",
@@ -916,7 +916,7 @@
     {
       "file": "common/sys/thread.cpp",
       "upstreamSha256": "220354684b1d6751da86bbb02b2340d965bbfe0311b8625b1656761520591372",
-      "reason": "Guard WIN32_LEAN_AND_MEAN, which the engine build defines on the command line."
+      "reason": "Guard WIN32_LEAN_AND_MEAN, which the engine build defines on the command line, and mark unused parameters with [[maybe_unused]]."
     },
     {
       "file": "kernels/builders/bvh_builder_morton.h",
