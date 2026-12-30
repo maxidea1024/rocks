@@ -129,6 +129,8 @@ void AddStatistics(LabelWriter& writer, const PolyteStatistics& statistics) noex
     writer.Format(TextColor, "Triangles {}: software {}, hardware {}",
                   uint64{culling.softwareTriangles} + culling.hardwareTriangles,
                   culling.softwareTriangles, culling.hardwareTriangles);
+    writer.Format(TextColor, "Displacement: patches {}, small triangles {} (largest pass)",
+                  culling.patches, culling.microTriangles);
     writer.Format(TextColor, "Meshes {} of {} ready, list overflows {}", streaming.readyMeshes,
                   streaming.meshes, statistics.overflows);
     writer.Format(TextColor, "Pages: root {}, streamed {}, requested {}, reading {}",

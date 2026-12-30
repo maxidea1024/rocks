@@ -215,8 +215,8 @@ TEST(WorldIntegration_PlatformTextureSourceSkipsOptionalMips) {
     CHECK(out.source.depth == 2 && out.source.mips[0].depth == 2);
 }
 
-// 상주 mip만 만들기: firstMip 위의 mip은 읽지 않고, 선택 mip과는 큰 쪽을 쓴다. 꼬리는 나누지
-// 않는다.
+// 상주 mip만 만들기: firstMip 위의 mip은 읽지 않고, 선택 mip과는 큰 쪽을 쓴다. 꼬리의
+// mip이면 꼬리의 나머지만 쓴다.
 TEST(WorldIntegration_PlatformTextureSourceStartsAtTheResidentMip) {
     TexturePlatformData data(Allocator_());
     FillTwoDimensional(data);
@@ -242,8 +242,15 @@ TEST(WorldIntegration_PlatformTextureSourceStartsAtTheResidentMip) {
     REQUIRE(MakePlatformTextureSource(data, &MemoryBulk::Read, &bulk, out, 0));
     CHECK(out.source.width == 2 && out.source.mips.Size() == MipCount - 1);
 
-    auto inTail = MakePlatformTextureSource(data, &MemoryBulk::Read, &bulk, out, 3);
-    CHECK(!inTail && inTail.Error() == ErrorCode::InvalidArgument);
+    auto past = MakePlatformTextureSource(data, &MemoryBulk::Read, &bulk, out, MipCount);
+    CHECK(!past && past.Error() == ErrorCode::InvalidArgument);
+
+    data.streaming.numOptionalMips = 0;
+    data.residentTailMips = 2;
+    REQUIRE(MakePlatformTextureSource(data, &MemoryBulk::Read, &bulk, out, 2));
+    CHECK(out.source.width == 1 && out.source.mips.Size() == 1);
+    CHECK(out.source.residentTailMips == 1);
+    CHECK(out.source.mips[0].tailOffset == data.mips[2].tailOffset);
 }
 
 // 음성: 번호·enum 범위 밖, mip 수 불일치, 빈 bulk ref, 없는 꼬리, 선택 mip 수 > 스트리밍 mip

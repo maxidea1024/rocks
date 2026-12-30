@@ -637,6 +637,39 @@ public:
     virtual Result<TextureHandle> CreateTexture(const TextureDesc& desc,
                                                 Span<const uint8> pixels) noexcept = 0;
 
+    // --- 장치 메모리(RenderBase 4.4절 GX14, TextureStreaming 5.10.1절) ---
+    //
+    // 사용 예(만들기 전에 자리가 있는지 본다):
+    //   auto bytes = device.TextureAllocationBytes(desc);
+    //   const uint64 needed = bytes ? bytes.Value() : TextureDataBytes(desc);
+    //   const DeviceMemoryUsage usage = device.QueryMemoryUsage();
+    //   const uint64 budget = device.QueryMemoryBudget();
+    //   const bool fits = budget == 0 ||
+    //                     usage.streamedTextureBytes + usage.otherBytes + needed <= budget;
+
+    // desc로 텍스처를 만들면 차지할 바이트다. 만들지 않고 묻기만 한다. 장치가 할당 단위(보통
+    // 64 KiB)로 올린 값이라 mip 데이터의 합보다 크다. 실패: desc가 규칙에 어긋나면
+    // InvalidArgument, 장치가 답할 수 없으면(D3D11, OpenGL ES) Unsupported이고 이때는
+    // TextureDataBytes를 쓴다. 스레드 안전.
+    virtual Result<uint64> TextureAllocationBytes(const TextureDesc& desc) const noexcept {
+        (void)desc;
+        return Result<uint64>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 이 장치가 쓰고 있는 장치 메모리다. 원자 변수를 읽을 뿐이라 프레임마다 불러도 된다. 텍스처를
+    // 만든 스레드가 그것을 알린 뒤에 부르면 그 텍스처가 들어 있다. 세지 않는 backend는 모두 0이다.
+    // 스레드 안전.
+    virtual DeviceMemoryUsage QueryMemoryUsage() const noexcept {
+        return {};
+    }
+
+    // 운영체제가 지금 이 프로세스에 허락한 장치 메모리다(byte). 다른 프로그램이 장치 메모리를 쓰면
+    // 줄어든다. 알 수 없으면 0이다(OpenGL ES). 드라이버에 묻는 호출이라 프레임마다 부르지 않는다.
+    // 스레드 안전.
+    virtual uint64 QueryMemoryBudget() const noexcept {
+        return 0;
+    }
+
     // 이 장치에서 format이 가진 능력이다(Docs/Design/PixelFormat 7·8절, 장치 생성 때 정해지고
     // 바뀌지 않는다). backend가 대응하지 않는 형식은 None이다. 스레드 안전.
     //

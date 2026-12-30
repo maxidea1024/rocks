@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Graphics/CountedDeviceMemory.h>
 #include <Graphics/Device.h>
+#include <Graphics/DeviceMemoryCounter.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/SplitTransitionTracker.h>
@@ -253,6 +255,28 @@ public:
     // 바꾼다. 비활성 placed 자원을 쓰면(전이·묶기·attachment·복사) 검증 오류다. 처음 만든 placed
     // 자원도 획득 전에는 비활성이다.
     void SetTransientHeaps(bool available) noexcept;
+
+    // 장치 메모리(TextureStreaming 5.10.1절)다. unit이 0(기본)이면 할당 크기를 답하지 못하는
+    // 장치이고(D3D11·OpenGL ES처럼), 아니면 텍스처를 unit의 배수로 올려 답한다. 쓰는 메모리는 늘
+    // 센다. 장치를 쓰기 전에 부른다.
+    void SetAllocationUnit(uint64 unit) noexcept {
+        allocationUnit_ = unit;
+    }
+    // QueryMemoryBudget이 줄 값이다. 기본은 0(모름)이다. 게임 lane에서만 부른다.
+    void SetMemoryBudget(uint64 bytes) noexcept {
+        memoryBudget_ = bytes;
+    }
+    // TextureAllocationBytes와 QueryMemoryBudget을 부른 수다.
+    uint64 AllocationQueries() const noexcept {
+        return allocationQueries_;
+    }
+    uint64 BudgetQueries() const noexcept {
+        return budgetQueries_;
+    }
+    Result<uint64>
+    TextureAllocationBytes(const graphics::TextureDesc& desc) const noexcept override;
+    graphics::DeviceMemoryUsage QueryMemoryUsage() const noexcept override;
+    uint64 QueryMemoryBudget() const noexcept override;
 
     // compute queue에 제출한 마지막 값이다.
     uint64 SubmittedCompute() const noexcept;
@@ -700,6 +724,17 @@ public:
         createTextureError_ = error;
     }
 
+    // 스트리밍 텍스처를 모두 합쳐 bytes까지만 만든다. 넘으면 OutOfMemory다. 놓았지만 아직 해제하지
+    // 않은 것도 센다. 0이면 끝이 없다.
+    void SetStreamedCapacity(uint64 bytes) noexcept {
+        streamedCapacity_ = bytes;
+    }
+
+    // 호출을 Calls에 적을지다. 적을 수 있는 수(MaxCalls)보다 많이 도는 시험이 끈다.
+    void SetRecordsCalls(bool records) noexcept {
+        recordsCalls_ = records;
+    }
+
     // 다음 CreateTexture 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 렌더 lane의 작업이
     // 도는 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 장치를 쓰는 작업이 없을 때
     // 부른다. 두 이벤트는 그 호출이 끝날 때까지 산다.
@@ -843,6 +878,7 @@ private:
         bool pending = false;
         uint64 computeFenceValue = 0;
         bool computePending = false;
+        graphics::CountedDeviceMemory counted;
     };
 
     // placed 자원 하나의 heap 구간과 활성 여부다(slot 번호로 찾는다, heap이 null이면 placed 아님).
@@ -856,6 +892,7 @@ private:
     struct HeapState {
         graphics::TransientHeapKind kind = graphics::TransientHeapKind::Buffers;
         uint64 bytes = 0;
+        graphics::CountedDeviceMemory counted;
     };
 
     // 자원 하나를 마지막으로 접근한 기록의 queue와 fence 값이다(0이면 아직 없음).
@@ -915,6 +952,7 @@ private:
         graphics::TextureDesc desc;
         // 만든 용도다(view는 None).
         graphics::TextureUsage usage = graphics::TextureUsage::None;
+        graphics::CountedDeviceMemory counted;
     };
 
     // view가 묶이는 원 텍스처 범위의 상태가 모두 allowed 가운데 하나인지 본다(아니면 검증 오류).
@@ -1027,8 +1065,15 @@ private:
     void Record(Op op, uint64 value = 0) noexcept;
     void CheckDeclared(graphics::ResourceAccess tracked,
                        graphics::ResourceAccess declared) noexcept;
-    void Defer() noexcept;
+    void Defer(graphics::CountedDeviceMemory counted = {}) noexcept;
 
+    // 자원 기록들이 가리키므로 표보다 먼저 선언한다.
+    graphics::DeviceMemoryCounter memoryCounter_;
+    uint64 allocationUnit_ = 0;
+    uint64 memoryBudget_ = 0;
+    // 묻는 함수가 const라 mutable이다. 게임 lane에서만 묻는다.
+    mutable uint64 allocationQueries_ = 0;
+    mutable uint64 budgetQueries_ = 0;
     graphics::FenceTimeline timeline_;
     graphics::FenceTimeline computeTimeline_;
     // CompleteAfterNextReclaim의 값이다. 0이면 없다.
@@ -1038,6 +1083,7 @@ private:
     graphics::PixelFormat overrideFormat_ = graphics::PixelFormat::Unknown;
     graphics::PixelFormatCaps overrideCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
+    uint64 streamedCapacity_ = 0;
     platform::ManualResetEvent* createTextureEntered_ = nullptr;
     platform::ManualResetEvent* createTextureOpen_ = nullptr;
     ErrorCode createBufferError_ = ErrorCode::None;
@@ -1071,6 +1117,8 @@ private:
     SlotArray<graphics::ResourceAccess> buffers_;
     // 버퍼 slot 번호마다 BufferDesc::stride다(구조화 view의 GetBufferViewInfo).
     Array<uint32> bufferStrides_;
+    // 버퍼 slot 번호마다 센 메모리다.
+    Array<graphics::CountedDeviceMemory> bufferMemory_;
     Allocator& allocator_;
     SlotArray<TextureState> textures_;
     Array<TransitionCall> transitions_;
@@ -1171,6 +1219,7 @@ private:
     bool timestampsSupported_ = true;
     Call calls_[MaxCalls];
     usize callCount_ = 0;
+    bool recordsCalls_ = true;
     graphics::ClockCalibration fixedCalibration_;
     uint64 calibrations_ = 0;
     platform::Mutex gate_;

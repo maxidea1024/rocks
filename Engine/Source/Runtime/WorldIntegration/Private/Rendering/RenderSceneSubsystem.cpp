@@ -299,6 +299,9 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
         changedRuntimeMaterials_ = nullptr;
+        // 번호는 연결과 기록자마다 따로 센다. 모두 처음부터 다시 적는다.
+        pageSettingsSeen_ = 0;
+        pageSharperSeen_ = 0;
         renderTargets_.Detach();
         // 삽입 텍스처가 모두 사라졌다 — 그것을 가리키던 값도 지운다(지형 14.4.2절).
         runtimeMaterials_.DropLaneTextures();
@@ -902,11 +905,11 @@ RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance,
 void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
-        primitive->textures.moved = true;
+        primitive->NoteMoved();
         if (primitive->predecessor != NoPrimitive) {
             Primitive& drawn = primitives_[primitive->predecessor];
             drawn.transformDirty = true;
-            drawn.textures.moved = true;
+            drawn.NoteMoved();
         }
     }
 }
@@ -914,11 +917,11 @@ void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
 void RenderSceneSubsystem::MarkSplineMeshDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->splineDirty = true;
-        primitive->textures.moved = true;
+        primitive->NoteMoved();
         if (primitive->predecessor != NoPrimitive) {
             Primitive& drawn = primitives_[primitive->predecessor];
             drawn.splineDirty = true;
-            drawn.textures.moved = true;
+            drawn.NoteMoved();
         }
     }
 }
@@ -926,12 +929,12 @@ void RenderSceneSubsystem::MarkSplineMeshDirty(RenderPrimitiveId id) noexcept {
 void RenderSceneSubsystem::ResetSceneVelocity(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
-        primitive->textures.moved = true;
+        primitive->NoteMoved();
         primitive->velocityReset = true;
         if (primitive->predecessor != NoPrimitive) {
             Primitive& drawn = primitives_[primitive->predecessor];
             drawn.transformDirty = true;
-            drawn.textures.moved = true;
+            drawn.NoteMoved();
             drawn.velocityReset = true;
         }
     }
@@ -949,6 +952,7 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
     }
 
     ReleaseTextureUser(primitive.textures);
+    ReleaseTextureUser(primitive.pageTextures);
     if (primitive.materialsUsed) {
         for (const SceneMaterialRef& material : primitive.materials) {
             if (!releasedMaterials_.TryPushBack(material)) {
@@ -1258,6 +1262,10 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     // 적는다.
     TextureUseRecorder* const recorder = connection_->TextureUses();
     ErrorCode textureFailure = ErrorCode::None;
+    const uint64 sharper = recorder != nullptr ? recorder->SharperRevision() : pageSharperSeen_;
+    const bool redrawsPages = sharper != pageSharperSeen_;
+    pageSharperSeen_ = sharper;
+    NotePageChanges();
     for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {
         const Primitive& primitive = primitives_[index];
         if (primitive.state == PrimitiveState::Live &&
@@ -1267,21 +1275,42 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         }
 
         if (recorder != nullptr && primitive.state == PrimitiveState::Live) {
-            RecordTextureUse(*recorder, primitives_[index], textureFailure);
+            Primitive& used = primitives_[index];
+            RecordTextureUse(*recorder, used, textureFailure);
+            RecordPageTextures(*recorder, used, textureFailure);
+            if (redrawsPages && recorder->TakeSharperTextures(used.pageTextures.user)) {
+                RedrawPages(used);
+            }
+        }
+    }
+
+    FlushReleasedUses();
+
+    // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
+    for (TerrainEntry& entry : terrains_) {
+        if (!entry.live) {
+            continue;
+        }
+
+        if (HasChangedRuntimeTextures(entry.materials.View())) {
+            entry.textures.usesDirty = true;
+            entry.nextTextures.usesDirty = true;
+            entry.pageTextures.usesDirty = true;
+        }
+
+        // 다시 그리기는 값 교체라 PrepareTerrain보다 앞서야 한다.
+        if (redrawsPages && recorder->TakeSharperTextures(entry.pageTextures.user)) {
+            RedrawTerrainPages(entry);
+        }
+
+        const bool isReady = !entry.dirty || PrepareTerrain(entry);
+        if (recorder != nullptr && isReady) {
+            RecordTerrainTextureUse(*recorder, entry, textureFailure);
         }
     }
 
     ReportTextureUseFailure(textureFailure);
     changedRuntimeMaterials_ = nullptr;
-    FlushReleasedUses();
-
-    // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
-    for (TerrainEntry& entry : terrains_) {
-        if (entry.live && entry.dirty) {
-            (void)PrepareTerrain(entry);
-        }
-    }
-
     terrainEditorDisplays_.Prepare(*connection_, runtimeMaterialScene_);
 
     // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절
@@ -1327,6 +1356,8 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
     // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 다시 시작한 것도 옛 모습이 남아 있는 동안 센다.
     // 텍스처를 기다리는 것도 적어 둔 것이 있다.
     for (Primitive& primitive : primitives_) {
+        // LOD 목록의 머티리얼도 있으므로 가리지 않고 다시 적는다.
+        primitive.pageTextures.usesDirty = primitive.pageTextures.usesDirty || primitive.drawsPages;
         if (primitive.textures.usesDirty) {
             continue;
         }

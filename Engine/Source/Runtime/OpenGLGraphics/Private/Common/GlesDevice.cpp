@@ -409,7 +409,7 @@ Result<void> GlesDevice::ResizeSwapChain(SwapChainHandle handle, uint32 width,
         return Fail("swap chain back buffer resize failed");
     }
 
-    Defer(entry);
+    Defer(Move(entry));
     // Raw 패스 텍스처는 옛 크기다. 다음 Raw 패스가 새로 만든다.
     RetireRawBackBuffer(resized);
     record = swapChains_.Find(handle.slot);
@@ -491,7 +491,8 @@ Result<BufferHandle> GlesDevice::CreateBuffer(const BufferDesc& desc,
     gl_.BufferData(GL_COPY_WRITE_BUFFER, static_cast<GLsizeiptr>(desc.size), initial.Data(),
                    GL_STATIC_DRAW);
     gl_.BindBuffer(GL_COPY_WRITE_BUFFER, 0);
-    auto added = buffers_.TryAdd(record);
+    record.counted = CountedDeviceMemory(memoryCounter_, desc.size, false);
+    auto added = buffers_.TryAdd(Move(record));
     if (!added) {
         gl_.DeleteBuffers(1, &record.buffer);
         return Result<BufferHandle>::Failure(added.Error());
@@ -671,7 +672,8 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
         }
     }
 
-    auto added = textures_.TryAdd(record);
+    record.counted = CountedDeviceMemory(memoryCounter_, size * desc.sampleCount, desc.isStreamed);
+    auto added = textures_.TryAdd(Move(record));
     if (!added) {
         ReleaseTexture(record);
         return Result<TextureHandle>::Failure(added.Error());
@@ -808,7 +810,7 @@ Result<TextureHandle> GlesDevice::CreateTextureView(TextureHandle texture,
         HasPixelFormatCaps(GetPixelFormatCaps(source->format), PixelFormatCaps::Filterable) ||
         (record.samplerDesc.comparison && depth);
     record.sampler = CreateSampler(record.samplerDesc, record.samplerFilterable);
-    auto added = textures_.TryAdd(record);
+    auto added = textures_.TryAdd(Move(record));
     if (!added) {
         gl_.DeleteSamplers(1, &record.sampler);
         if (record.ownsTexture) {
@@ -1017,14 +1019,15 @@ void GlesDevice::Retire(BufferHandle handle) noexcept {
         return;
     }
 
-    const BufferRecord* record = buffers_.Find(handle.slot);
+    BufferRecord* record = buffers_.Find(handle.slot);
     if (record == nullptr) {
         return;
     }
 
     // view가 남아 있으면 버퍼 이름을 orphan으로 옮겨 마지막 view가 놓일 때 지운다.
     if (record->viewCount != 0) {
-        auto kept = orphanBuffers_.TryPushBack(OrphanBuffer{record->buffer, record->viewCount});
+        auto kept = orphanBuffers_.TryPushBack(
+            OrphanBuffer{record->buffer, record->viewCount, Move(record->counted)});
         (void)kept;
         // 기록할 자리가 없어도 이름을 지우지 않는다. view가 아직 이 이름을 쓰므로 지우면 GPU가 쓰는
         // 동안 이름이 다른 버퍼에 다시 쓰일 수 있다. 그때는 소멸 때까지 남기고 context 삭제가
@@ -1037,7 +1040,8 @@ void GlesDevice::Retire(BufferHandle handle) noexcept {
     RetiredObject entry;
     entry.kind = RetiredKind::Buffer;
     entry.objects[0] = record->buffer;
-    Defer(entry);
+    entry.counted = Move(record->counted);
+    Defer(Move(entry));
     auto removed = buffers_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1069,7 +1073,7 @@ void GlesDevice::Retire(TextureHandle handle) noexcept {
     }
 }
 
-void GlesDevice::RetireTextureRecord(SlotHandle slot, const TextureRecord& record) noexcept {
+void GlesDevice::RetireTextureRecord(SlotHandle slot, TextureRecord& record) noexcept {
     RetiredObject entry;
     entry.kind = RetiredKind::Texture;
     // view는 텍스처 객체를 원 기록과 공유하므로 자기 샘플러만 놓는다(이름 0은 지우지 않는다).
@@ -1077,7 +1081,8 @@ void GlesDevice::RetireTextureRecord(SlotHandle slot, const TextureRecord& recor
     entry.objects[0] = record.isView && !record.ownsTexture ? 0u : record.texture;
     entry.objects[1] = record.sampler;
     entry.objects[2] = record.framebuffer;
-    Defer(entry);
+    entry.counted = Move(record.counted);
+    Defer(Move(entry));
     auto removed = textures_.TryRemove(slot);
     (void)removed;
 }
@@ -1096,7 +1101,7 @@ void GlesDevice::Retire(PipelineHandle handle) noexcept {
     entry.kind = RetiredKind::Pipeline;
     entry.objects[0] = record->program;
     entry.objects[1] = record->vertexArray;
-    Defer(entry);
+    Defer(Move(entry));
     auto removed = pipelines_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1119,7 +1124,7 @@ void GlesDevice::Retire(SwapChainHandle handle) noexcept {
     entry.objects[0] = record->texture;
     entry.objects[2] = record->framebuffer;
     entry.surface = record->surface;
-    Defer(entry);
+    Defer(Move(entry));
     auto removed = swapChains_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1360,10 +1365,16 @@ uint64 GlesDevice::Submit() noexcept {
     return value;
 }
 
-void GlesDevice::Defer(RetiredObject entry) noexcept {
+DeviceMemoryUsage GlesDevice::QueryMemoryUsage() const noexcept {
+    return memoryCounter_.Usage();
+}
+
+void GlesDevice::Defer(RetiredObject&& entry) noexcept {
     entry.fenceValue = fenceValue_;
     entry.pending = recording_;
-    auto pushed = retired_.TryPushBack(entry);
+    entry.counted.BeginRetiring();
+    // 자리를 잡지 못하면 entry는 그대로 남는다.
+    auto pushed = retired_.TryPushBack(Move(entry));
     if (pushed) {
         return;
     }
@@ -1505,7 +1516,7 @@ void GlesDevice::RetireRawBackBuffer(SwapChainRecord& record) noexcept {
     entry.kind = RetiredKind::Texture;
     entry.objects[0] = record.rawTexture;
     entry.objects[2] = record.rawFramebuffer;
-    Defer(entry);
+    Defer(Move(entry));
     record.rawTexture = 0;
     record.rawFramebuffer = 0;
 }

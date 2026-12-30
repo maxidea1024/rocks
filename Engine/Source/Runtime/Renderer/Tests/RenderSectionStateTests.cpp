@@ -344,6 +344,8 @@ TEST(RenderSectionState_VoxelTrackerSeesHiddenAndMaterialChanges) {
     const uint8 hidden[] = {0, Hidden, 0};
     REQUIRE(bench.Update(Instance(0), hidden));
     CHECK(tracker.NeedsTrack(bench.scene, 0, seenFrame, false));
+    REQUIRE(render::MakeVoxelRowPose(bench.scene, 0, nullptr, pose));
+    REQUIRE(tracker.Track(0, &pose, clipmap));
     CHECK(!tracker.NeedsTrack(bench.scene, 0, bench.frame, false));
 
     // 문맥을 잃으면 모든 머티리얼이 대기하고, 돌아오면 다시 그린다.

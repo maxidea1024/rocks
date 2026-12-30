@@ -169,6 +169,7 @@ struct TransferRig {
         texture.desc.height = graphics::MipExtent(full.height, skipped);
         texture.desc.depth = graphics::MipExtent(full.depth, skipped);
         texture.desc.mipLevels = residentMips;
+        texture.desc.isStreamed = true;
         texture.desc.deferredContents = true;
         CHECK(lane.PostResource(Move(texture), &CreateOnLane));
         Drain();

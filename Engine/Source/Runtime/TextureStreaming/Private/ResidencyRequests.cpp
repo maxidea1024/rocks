@@ -6,6 +6,7 @@ namespace rocks::streaming {
 namespace {
 
 using detail::PlannedTexture;
+using detail::SaturatingSubtract;
 
 // 올리는 순서의 가중치다(UE와 같은 값).
 constexpr int32 LoadInVisible = 1024;
@@ -23,8 +24,11 @@ constexpr uint32 ImportantMissingMipsLowResolution = 1;
 // 않게 한다.
 constexpr uint32 AllowedExtraMips = 1;
 
+// 승인한 pin의 모자란 mip도 먼저 올린다. 곧 보일 텍스처라 아직 화면에 없을 때가 많다. 숨은 것으로
+// 치면 카메라가 움직이는 동안 보이는 올림이 자리를 다 쓴다.
 bool IsLoadedFirst(const PlannedTexture& texture) noexcept {
-    return texture.forcedFull || texture.desc.terrain || texture.desc.highPriority;
+    return texture.forcedFull || texture.desc.terrain || texture.desc.highPriority ||
+           texture.pinnedMips > texture.residentMips;
 }
 
 // target이 지금보다 많이 큰지다.
@@ -56,15 +60,19 @@ int32 LoadPriorityOf(const PlannedTexture& texture, uint32 decayFrames) noexcept
            (first ? LoadInFirst : 0) + (MissesManyMips(texture, target) ? LoadInImportant : 0);
 }
 
-// 진행 중인 전송이 이제 맞지 않는지다: 너무 많이 올리거나, 필요한 상주 mip을 내린다.
-bool MustCancel(const PlannedTexture& texture) noexcept {
-    const uint32 target = texture.result.budgetedMips;
-    return texture.requestedMips > math::Max(texture.residentMips, target + AllowedExtraMips) ||
-           texture.requestedMips < math::Min(texture.residentMips, target);
+// 전송으로 갈 mip 수다. 작은 텍스처를 만들 자리도 없었던 내림은 꼬리까지 간다.
+uint32 TargetMipsOf(const PlannedTexture& texture) noexcept {
+    const uint32 budgeted = texture.result.budgetedMips;
+    return texture.memoryLimit.shrinksToTail && budgeted < texture.residentMips
+               ? texture.desc.residentTailMips
+               : budgeted;
 }
 
-uint64 SaturatingSubtract(uint64 value, uint64 amount) noexcept {
-    return value > amount ? value - amount : 0;
+// 진행 중인 전송이 이제 맞지 않는지다: 너무 많이 올리거나, 필요한 상주 mip을 내린다.
+bool MustCancel(const PlannedTexture& texture) noexcept {
+    const uint32 target = TargetMipsOf(texture);
+    return texture.requestedMips > math::Max(texture.residentMips, target + AllowedExtraMips) ||
+           texture.requestedMips < math::Min(texture.residentMips, target);
 }
 
 } // namespace
@@ -102,14 +110,15 @@ void ResidencyPlanner::BuildRequests() noexcept {
     for (usize index = 0; index < cycleTextures_; ++index) {
         PlannedTexture& texture = plannedTextures_[index];
         TextureResidency& result = texture.result;
-        if (!texture.alive || result.budgetedMips == texture.requestedMips || !IsUnchanged(index)) {
+        const uint32 target = TargetMipsOf(texture);
+        if (!texture.alive || target == texture.requestedMips || !IsUnchanged(index)) {
             continue;
         }
 
         if (texture.requestedMips == texture.residentMips) {
             // 같은 크기를 할당하다 실패한 내림이다. 더 작은 목표만 다시 해 본다.
-            if (texture.failedOutMips != 0 && result.budgetedMips < texture.residentMips &&
-                result.budgetedMips >= texture.failedOutMips) {
+            if (texture.failedOutMips != 0 && target < texture.residentMips &&
+                target >= texture.failedOutMips) {
                 ++stats_.failedStreamOuts;
                 continue;
             }
@@ -141,7 +150,7 @@ void ResidencyPlanner::BuildRequests() noexcept {
         uint64 blockedBytes = 0;
         for (const uint32 index : order_) {
             PlannedTexture& texture = plannedTextures_[index];
-            const uint32 target = texture.result.budgetedMips;
+            const uint32 target = TargetMipsOf(texture);
             if ((target < texture.residentMips) != streamsOut) {
                 continue;
             }
@@ -170,6 +179,7 @@ void ResidencyPlanner::BuildRequests() noexcept {
     // 내림의 자리는 진행 중인 올림도 뺀 것이다. 올림이 끊이지 않으면 큰 내림이 끝내 나가지
     // 못하므로, 막힌 내림이 쓸 자리를 새 올림에서 남겨 둔다.
     const uint64 blockedOutBytes = addRequests(streamOuts_, true, outBytes);
+    stats_.deferredStreamOuts = stats_.deferredTransfers;
     (void)addRequests(streamIns_, false, SaturatingSubtract(inBytes, blockedOutBytes));
 }
 

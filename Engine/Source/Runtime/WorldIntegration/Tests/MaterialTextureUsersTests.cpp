@@ -92,8 +92,8 @@ TEST(WorldIntegration_MaterialTextureUsersOfAnyShader) {
     }
 }
 
-// 가상 텍스처에 그리는 머티리얼은 셰이더가 읽는 칸이 모두 Full이다. 페이지는 mip이 더 올라와도
-// 다시 그리지 않는다. 읽지 않는 칸과 sparse volume texture의 번호는 그대로다.
+// 가상 텍스처에 그리는 출력이 있어도 표시가 없는 칸은 Streamed다. 페이지에 필요한 크기는 장면이
+// 적는다(5.10.6절).
 TEST(WorldIntegration_MaterialTextureUsersOfVirtualTextureOutput) {
     using material::MaterialTextureKind;
     for (const uint8 outputs : {uint8{0}, uint8{1}, uint8{0x80}}) {
@@ -107,16 +107,15 @@ TEST(WorldIntegration_MaterialTextureUsersOfVirtualTextureOutput) {
             input.AddSlot(1, 0, 0, false);
             input.AddSlot(0, 0, material::NoMaterialReference, false);
             input.AddSlot(0, 2, material::NoMaterialReference, false, other);
-            const TextureUserKind expected =
-                outputs != 0 ? TextureUserKind::Full : TextureUserKind::Streamed;
             const render::RenderMaterialDesc desc = input.Desc();
             Array<TextureUserKind> users(input.system);
             REQUIRE(BuildMaterialTextureUsers(desc, users));
             REQUIRE(users.Size() == UsedTextureCount);
-            CHECK(users[0] == expected && users[1] == expected);
-            CHECK(users[2] == TextureUserKind::Streamed);
-            CHECK(MaterialTextureParameterUser(desc, 0) == expected);
-            CHECK(MaterialTextureParameterUser(desc, 1) == TextureUserKind::Streamed);
+            for (const TextureUserKind user : users) {
+                CHECK(user == TextureUserKind::Streamed);
+            }
+
+            CHECK(MaterialTextureParameterUser(desc, 0) == TextureUserKind::Streamed);
         }
     }
 }

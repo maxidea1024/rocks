@@ -21,6 +21,26 @@ enum class TextureStreamingTotal : rocks::uint8 {
     Grown,
     Shrunk,
     Failed,
+    // 아래는 왕복 실행(`--texture-streaming-sweep`)에서 잰 값이다. 다른 실행에서는 0이다.
+    // 잰 프레임 수와, 그 가운데 장치의 스트리밍 메모리가 상한을 넘은 수, 임시로 넘을 수 있는
+    // 양까지 넘은 수다. 뒤의 것은 0이어야 한다.
+    SweepFrames,
+    SweepFramesOverCeiling,
+    SweepFramesOverLimit,
+    // 상한과, 장치의 스트리밍 메모리의 최댓값이다.
+    SweepCeilingBytes,
+    SweepPeakBytes,
+    // 왕복하는 동안 끝난 올림과 내림의 수다.
+    SweepGrown,
+    SweepShrunk,
+    // 새로 올린 바이트의 합과, 한 프레임에 올린 바이트의 평균, 상위 1%, 최댓값이다.
+    SweepUploadedBytes,
+    SweepAverageUploadBytes,
+    SweepHighUploadBytes,
+    SweepPeakUploadBytes,
+    // 게임 lane에서 텍스처 캐시의 갱신이 한 프레임에 쓴 시간의 평균과 최댓값이다.
+    SweepAverageUpdateNanoseconds,
+    SweepPeakUpdateNanoseconds,
     // 값의 수다. 줄로 쓰지 않는다.
     Count
 };
@@ -41,7 +61,20 @@ constexpr const char* TextureStreamingTotalName(TextureStreamingTotal total) noe
                                      "kept_mips",
                                      "grown",
                                      "shrunk",
-                                     "failed"};
+                                     "failed",
+                                     "sweep_frames",
+                                     "sweep_frames_over_ceiling",
+                                     "sweep_frames_over_limit",
+                                     "sweep_ceiling_bytes",
+                                     "sweep_peak_bytes",
+                                     "sweep_grown",
+                                     "sweep_shrunk",
+                                     "sweep_uploaded_bytes",
+                                     "sweep_average_upload_bytes",
+                                     "sweep_high_upload_bytes",
+                                     "sweep_peak_upload_bytes",
+                                     "sweep_average_update_nanoseconds",
+                                     "sweep_peak_update_nanoseconds"};
     static_assert(sizeof(Names) / sizeof(Names[0]) == TextureStreamingTotalCount);
     return Names[static_cast<rocks::usize>(total)];
 }

@@ -3,12 +3,14 @@
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <RenderData/RenderMeshDistanceField.h>
+#include <RenderData/RenderMeshShapeKey.h>
 #include <Renderer/ElementRangeAllocator.h>
 #include <Renderer/MeshDistanceFieldAtlasAllocator.h>
 #include <ShaderCore/ShaderParameterTypes.h>
@@ -55,8 +57,8 @@ struct MeshDistanceFieldStreamingStats {
 };
 
 // 메시 거리장의 스트리밍이다(Docs/Design/Renderer 37.5b절 3.3 — UE DistanceFieldStreaming.cpp).
-// 장치 없는 CPU 상태 기계다. 메시마다 행 하나를 두고, 객체가 원하는 mip까지 atlas brick과 칸 값
-// 구간을 준다. 올릴 것은 GPU 쪽이 읽고 MarkUploaded를 부른다.
+// 장치 없는 CPU 상태 기계다. 메시마다(열쇠가 같은 메시들은 함께) 행 하나를 두고, 객체가 원하는
+// mip까지 atlas brick과 칸 값 구간을 준다. 올릴 것은 GPU 쪽이 읽고 MarkUploaded를 부른다.
 //
 // 사용 예(렌더 lane):
 //   streaming.Track(meshIndex, desc);                  // 메시 추가
@@ -84,12 +86,17 @@ public:
     void SetAtlasDepthLimit(uint32 bricks) noexcept;
 
     // 메시의 거리장을 받는다(기술과 마지막 mip byte를 복사하고 source를 넘겨 받는다). desc는
-    // ValidateRenderMeshDistanceField를 통과한 것이다. 오류: 그 메시가 이미 있음 AlreadyExists,
-    // 할당 실패(source는 받지 않는다 — 호출자가 놓는다).
-    Result<void> Track(uint32 meshIndex, const RenderMeshDistanceFieldDesc& desc) noexcept;
+    // ValidateRenderMeshDistanceField를 통과한 것이다. 같은 shapeKey로 먼저 받은 메시가 있으면 그
+    // 행을 나눠 쓰고, 이 추가의 source는 바로 놓는다. 소스가 그 행의 것과 다르면 새 행을 만들고
+    // 다음 메시부터 새 행을 나눠 쓴다(앞의 소스가 닫혔을 수 있다). 상자나 mip이 다르면 Error를
+    // 남기고 이 메시만 따로 둔다. 오류: 그 메시가 이미 있음 AlreadyExists, 할당 실패(source는 받지
+    // 않는다 — 호출자가 놓는다).
+    Result<void> Track(uint32 meshIndex, const RenderMeshDistanceFieldDesc& desc,
+                       const RenderMeshShapeKey& shapeKey = {}) noexcept;
 
-    // 메시를 놓는다. 그 행은 객체와 진행 읽기가 모두 없어지면 사라지고, 그때 소스를 놓는다. 모르는
-    // 메시는 무동작이다.
+    // 메시를 놓는다. 행을 나눠 쓰는 마지막 메시가 빠지면 그 행은 객체와 진행 읽기가 모두 없어지는
+    // 대로 사라지고, 그때 소스를 놓는다. 그동안 같은 열쇠로 온 메시는 새 행을 받는다. 모르는 메시는
+    // 무동작이다.
     void Untrack(uint32 meshIndex) noexcept;
 
     // 메시의 에셋 행이다(없으면 NoDistanceFieldAsset).
@@ -207,10 +214,11 @@ private:
 
     Allocator* allocator_;
     MeshDistanceFieldStreamingSettings settings_;
-    // 에셋 행과 다시 쓸 행 번호, 메시 index → 행이다.
+    // 에셋 행과 다시 쓸 행 번호, 메시 index → 행, 모양 열쇠 → 나눠 쓸 행이다.
     Array<UniquePtr<Asset>> assets_;
     Array<uint32> freeRows_;
     Array<uint32> rowOfMesh_;
+    HashMap<RenderMeshShapeKey, uint32> rowOfShape_;
     MeshDistanceFieldAtlasAllocator atlas_;
     ElementRangeAllocator indirectionRanges_;
     Array<uint32> indirection_;

@@ -1,3 +1,4 @@
+#include "CapturedLogs.h"
 #include "MeshDistanceFieldTestData.h"
 
 #include <Base/InitializerList.h>
@@ -21,6 +22,7 @@ using distance_field_test::Field;
 using distance_field_test::FieldSource;
 
 constexpr uint32 BricksPerSlice = MeshDistanceFieldAtlasBricksPerSlice;
+constexpr RenderMeshShapeKey Shape{{1, 2}, {3, 4}};
 
 TEST(MeshDistanceFieldAtlas_DepthRounding) {
     CHECK(MeshDistanceFieldAtlasDepth(0) == 0);
@@ -383,6 +385,160 @@ TEST(MeshDistanceFieldStreaming_DropsAndReleasesOnce) {
     FieldSource next(allocator, field);
     REQUIRE(streaming.Track(5, field.Desc(&next)));
     CHECK(streaming.AssetOf(5) == 0);
+}
+
+// 모양 열쇠가 같은 메시들은 행 하나를 나눠 쓴다(53.14.6절). 하나가 빠져도 올라온 mip이 남고, 소스는
+// 받은 추가의 수만큼 놓는다.
+TEST(MeshDistanceFieldStreaming_SameShapeSharesOneAsset) {
+    SystemAllocator allocator;
+    Field field(allocator);
+    REQUIRE(field.BuildSphere(50.0, 0.8, 4, 3));
+    FieldSource source(allocator, field);
+    MeshDistanceFieldStreaming streaming(allocator);
+    streaming.SetAtlasDepthLimit(32);
+    REQUIRE(streaming.Track(0, field.Desc(&source), Shape));
+    CHECK(source.releases == 0);
+    REQUIRE(streaming.Track(4, field.Desc(&source), Shape));
+    const uint32 asset = streaming.AssetOf(4);
+    CHECK(asset == streaming.AssetOf(0) && source.releases == 1);
+    CHECK(streaming.Track(4, field.Desc(&source), Shape).Error() == ErrorCode::AlreadyExists);
+    CHECK(source.releases == 1);
+    streaming.AddObject(asset, 3);
+    for (uint32 step = 0; step < 4; ++step) {
+        REQUIRE(streaming.Update());
+        streaming.MarkUploaded();
+        source.CompleteAll();
+    }
+
+    REQUIRE(streaming.ResidentMips(asset) == 3);
+    const uint32 reads = source.reads;
+    // 행을 만든 메시가 먼저 빠진다.
+    streaming.Untrack(0);
+    REQUIRE(streaming.Update());
+    CHECK(streaming.AssetOf(0) == NoDistanceFieldAsset && streaming.AssetOf(4) == asset);
+    CHECK(streaming.ResidentMips(asset) == 3 && source.reads == reads && source.releases == 1);
+    REQUIRE(streaming.Track(2, field.Desc(&source), Shape));
+    CHECK(streaming.AssetOf(2) == asset && source.releases == 2);
+
+    streaming.Untrack(4);
+    streaming.Untrack(2);
+    streaming.RemoveObject(asset, 3);
+    CHECK(source.releases == 2);
+    REQUIRE(streaming.Update());
+    streaming.CollectReleased();
+    CHECK(source.releases == 3 && streaming.ResidentMips(asset) == 0);
+}
+
+// 마지막 메시가 빠져 정리를 기다리는 행에는 새 메시를 붙이지 않는다. 옛 행이 사라져도 열쇠는 새
+// 행의 것이다.
+TEST(MeshDistanceFieldStreaming_ReleasingAssetIsNotShared) {
+    SystemAllocator allocator;
+    Field field(allocator);
+    REQUIRE(field.BuildSphere(50.0, 0.8, 4, 3));
+    FieldSource source(allocator, field);
+    MeshDistanceFieldStreaming streaming(allocator);
+    streaming.SetAtlasDepthLimit(32);
+    REQUIRE(streaming.Track(0, field.Desc(&source), Shape));
+    const uint32 old = streaming.AssetOf(0);
+    streaming.AddObject(old, 1);
+    REQUIRE(streaming.Update());
+    streaming.MarkUploaded();
+    streaming.Untrack(0);
+    REQUIRE(streaming.Track(1, field.Desc(&source), Shape));
+    const uint32 next = streaming.AssetOf(1);
+    CHECK(next != old && source.releases == 0);
+    streaming.RemoveObject(old, 1);
+    REQUIRE(streaming.Update());
+    streaming.CollectReleased();
+    CHECK(source.releases == 1);
+    REQUIRE(streaming.Track(2, field.Desc(&source), Shape));
+    CHECK(streaming.AssetOf(2) == next && source.releases == 2);
+}
+
+// 소스가 다르면 앞의 소스가 닫혔을 수 있다. 새 행을 만들고 열쇠를 옮긴다. 앞의 행을 놓아도 옮긴
+// 열쇠는 남는다.
+TEST(MeshDistanceFieldStreaming_NewSourceTakesTheShape) {
+    SystemAllocator allocator;
+    renderer_test::CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    Field field(allocator);
+    REQUIRE(field.BuildSphere(50.0, 0.8, 4, 3));
+    FieldSource first(allocator, field);
+    FieldSource second(allocator, field);
+    MeshDistanceFieldStreaming streaming(allocator);
+    REQUIRE(streaming.Track(0, field.Desc(&first), Shape));
+    REQUIRE(streaming.Track(1, field.Desc(&second), Shape));
+    CHECK(streaming.AssetOf(1) != streaming.AssetOf(0));
+    CHECK(first.releases == 0 && second.releases == 0);
+    REQUIRE(streaming.Track(2, field.Desc(&second), Shape));
+    CHECK(streaming.AssetOf(2) == streaming.AssetOf(1) && second.releases == 1);
+    streaming.Untrack(0);
+    CHECK(first.releases == 1);
+    REQUIRE(streaming.Track(3, field.Desc(&second), Shape));
+    CHECK(streaming.AssetOf(3) == streaming.AssetOf(1) && second.releases == 2);
+    CHECK(logs.CountAll(LogLevel::Error) == 0);
+}
+
+// 열쇠가 같은데 거리장이 다르면 나누지 않고 Error를 남긴다. 빈 열쇠는 늘 따로다.
+TEST(MeshDistanceFieldStreaming_DifferentFieldsAreNotShared) {
+    SystemAllocator allocator;
+    renderer_test::CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    Field field(allocator);
+    Field larger(allocator);
+    Field shorter(allocator);
+    REQUIRE(field.BuildSphere(50.0, 0.8, 4, 3) && larger.BuildSphere(60.0, 0.8, 4, 3) &&
+            shorter.BuildSphere(50.0, 0.8, 4, 1));
+    FieldSource source(allocator, field);
+    MeshDistanceFieldStreaming streaming(allocator);
+    REQUIRE(streaming.Track(0, field.Desc(&source), Shape));
+    REQUIRE(streaming.Track(1, larger.Desc(&source), Shape));
+    REQUIRE(streaming.Track(2, shorter.Desc(&source), Shape));
+    RenderMeshDistanceFieldDesc twoSided = field.Desc(&source);
+    twoSided.mostlyTwoSided = true;
+    REQUIRE(streaming.Track(3, twoSided, Shape));
+    for (uint32 mesh = 1; mesh < 4; ++mesh) {
+        CHECK(streaming.AssetOf(mesh) != streaming.AssetOf(mesh - 1));
+    }
+
+    CHECK(source.releases == 0 && streaming.Extent(streaming.AssetOf(1)).x == 60.0);
+    CHECK(logs.CountAll(LogLevel::Error) == 3);
+    // 따로 둔 메시가 빠져도 처음 메시의 열쇠는 남는다.
+    streaming.Untrack(1);
+    CHECK(source.releases == 1);
+    REQUIRE(streaming.Track(5, field.Desc(&source), Shape));
+    CHECK(streaming.AssetOf(5) == streaming.AssetOf(0) && source.releases == 2);
+
+    REQUIRE(streaming.Track(6, field.Desc(&source)));
+    REQUIRE(streaming.Track(7, field.Desc(&source)));
+    CHECK(streaming.AssetOf(6) != streaming.AssetOf(7) && source.releases == 2);
+    CHECK(logs.CountAll(LogLevel::Error) == 3);
+}
+
+// 할당에 실패한 추가는 아무것도 남기지 않는다. 소스도 부르는 쪽이 놓는다.
+TEST(MeshDistanceFieldStreaming_SharedTrackSurvivesAllocationFailure) {
+    SystemAllocator backing;
+    Field field(backing);
+    REQUIRE(field.BuildSphere(50.0, 0.8, 4, 3));
+    uint32 failures = 0;
+    for (uint32 attempt = 1; attempt <= 40; ++attempt) {
+        FieldSource source(backing, field);
+        test::NFailAllocator allocator(backing);
+        MeshDistanceFieldStreaming streaming(allocator);
+        allocator.FailOnAttempt(attempt);
+        auto tracked = streaming.Track(0, field.Desc(&source), Shape);
+        if (!tracked) {
+            ++failures;
+            CHECK(tracked.Error() == ErrorCode::OutOfMemory && source.releases == 0);
+            CHECK(streaming.AssetOf(0) == NoDistanceFieldAsset);
+            REQUIRE(streaming.Track(0, field.Desc(&source), Shape));
+        }
+
+        REQUIRE(streaming.Track(1, field.Desc(&source), Shape));
+        CHECK(streaming.AssetOf(1) == streaming.AssetOf(0) && source.releases == 1);
+    }
+
+    CHECK(failures > 4);
 }
 
 // 읽는 사이 객체와 메시가 없어지면 취소하고, complete가 온 뒤에 소스를 놓는다.

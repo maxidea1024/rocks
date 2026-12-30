@@ -1394,7 +1394,7 @@ private:
     Result<void> BuildTerrain(const RenderScene& scene) noexcept;
     Result<void> SelectViewRayShadows(const RenderScene& scene, bool capture,
                                       RenderViewResult& result) noexcept;
-    Result<void> UpdateRayScenes(Span<const ViewDesc> views, const RenderScene& scene,
+    Result<void> UpdateRayScenes(Span<const ViewDesc> views, RenderScene& scene,
                                  const GpuScene& gpuScene, uint64 frame) noexcept;
     Result<RenderViewResult*> NextViewResult() noexcept;
     // view 하나의 결과(광원·grid·안개·대기·가시성·묶음)를 만든다 — packet view와 capture view가

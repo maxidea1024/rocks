@@ -29,7 +29,9 @@ class Package;
 // CSR을 덩어리 뒤에 붙인다 — MakeSkinnedMeshRenderDesc)다. 거리장을 쿠킹한 정적 메시는 기술에
 // 거리장이 붙고(37.5b절), 고운 mip은 렌더러가 스트리밍 소스로 읽는다. 두 종류 모두 LOD 0에는
 // 쿠킹한 Polyte도 같은 방식으로 붙는다(Docs/Design/Polyte 4.1절). 소스는 공유 계수라서, 렌더러에 간
-// 추가마다 NoteAddSent를, 거부된 packet이면 NoteAddUnsent를 부른다.
+// 추가마다 NoteAddSent를, 거부된 packet이면 NoteAddUnsent를 부른다. 같은 판의 LOD들은 거리장 소스
+// 하나를 함께 쓰고 기술에 같은 모양 열쇠를 싣는다(렌더러가 거리장과 카드를 한 벌만 갖는다 —
+// 53.14.6절).
 //
 // 사용 예(게임 lane — 렌더 lane 소유자):
 //   MeshRenderCache meshes(allocator, assets.Manager(), lane);
@@ -111,13 +113,24 @@ private:
         // 기술 저장소다(항목이 옮겨져도 desc 주소가 그대로다 — 종류에 맞는 하나만 있다).
         UniquePtr<StaticMeshRenderStreams> staticStreams;
         UniquePtr<SkinnedMeshRenderStreams> skinnedStreams;
-        // 거리장 기술과 고운 mip의 소스다(소스는 이 항목이 참조 하나를 쥔다).
+        // 거리장 기술과 고운 mip의 소스다. 소스는 distanceFieldSources_의 것을 빌리고,
+        // distanceFieldObject가 그 열쇠다(null이면 세지 않았다).
         UniquePtr<MeshDistanceFieldRenderStorage> distanceField;
         UniquePtr<MeshCardsRenderStorage> cards;
+        ObjectHandle distanceFieldObject{};
         StreamedBulkRenderStreamSource* distanceFieldSource = nullptr;
-        // Polyte 기술과 루트가 아닌 page의 소스다(참조도 위와 같다).
+        // Polyte 기술과 루트가 아닌 page의 소스다(이 항목이 참조 하나를 쥔다).
         UniquePtr<MeshPolyteRenderStorage> polyte;
         StreamedBulkRenderStreamSource* polyteSource = nullptr;
+    };
+
+    // 에셋 객체(판)마다 하나인 거리장 소스다. LOD마다 두면 먼저 올린 LOD가 빠질 때 소스가 닫혀,
+    // 렌더러가 나눠 쓰는 거리장이 고운 mip을 다시 읽지 못한다.
+    struct DistanceFieldSource {
+        // 참조 하나를 쥔다. 열지 못했으면 null이다(그 판의 모든 LOD가 가장 거친 mip만 쓴다).
+        StreamedBulkRenderStreamSource* source = nullptr;
+        // 이 소스를 쓰는 항목 수다.
+        uint32 users = 0;
     };
 
     void OnReady(const RenderMeshKey& key, uint64 serial, Result<AssetLease> lease) noexcept;
@@ -130,13 +143,14 @@ private:
                               Array<StreamedBulkRenderStreamSource::Part>& parts) noexcept;
     void Fail(const RenderMeshKey& key, Entry& entry, ErrorCode error) noexcept;
     void RetireHandle(const RenderMeshKey& key, Entry& entry) noexcept;
-    // 고운 mip의 소스를 연다. 열지 못하면 가장 거친 mip만 쓰고 Warning이다.
+    // 고운 mip의 소스를 열거나, 같은 판의 다른 LOD가 연 것을 함께 쓴다. 열지 못하면 가장 거친 mip만
+    // 쓰고 Warning이다(판마다 한 번).
     void OpenDistanceFieldSource(const RenderMeshKey& key, Entry& entry,
                                  Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept;
     // 루트가 아닌 page의 소스를 연다. 열지 못하면 Polyte를 빼고(보통 메시로 그린다) Warning이다.
     void OpenPolyteSource(const RenderMeshKey& key, Entry& entry,
                           Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept;
-    static void ReleaseSources(Entry& entry) noexcept;
+    void ReleaseSources(Entry& entry) noexcept;
 
     static uint64 HandleKey(render::RenderHandle handle) noexcept {
         return (static_cast<uint64>(handle.slot.index) << 32) | handle.slot.generation;
@@ -147,6 +161,7 @@ private:
     render::RenderLane& lane_;
     HashMap<RenderMeshKey, Entry, RenderMeshKeyHash> entries_;
     HashMap<uint64, RenderMeshKey> handles_;
+    HashMap<ObjectHandle, DistanceFieldSource> distanceFieldSources_;
     uint64 nextSerial_ = 1;
     bool shutDown_ = false;
 };
