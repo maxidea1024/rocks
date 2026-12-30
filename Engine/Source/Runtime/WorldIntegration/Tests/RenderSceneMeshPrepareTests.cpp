@@ -330,7 +330,8 @@ TEST(WorldIntegration_MeshPrepareCancelsRenewalOfFailedPacket) {
 
         REQUIRE(rig.Run(RecoveryFrames));
         CHECK(rig.Draws(rig.instance, 0) && rig.Draws(rig.secondInstance, 0));
-        CHECK(rig.Users(MeshAsset) == 2);
+        // 두 메시가 LOD 0 하나를 함께 쓴다. 바꾸려던 LOD들은 놓았다.
+        CHECK(rig.Users(MeshAsset) == 1);
     }
 
     CHECK(lostPacket && attempt < MaxFailedAttempts);

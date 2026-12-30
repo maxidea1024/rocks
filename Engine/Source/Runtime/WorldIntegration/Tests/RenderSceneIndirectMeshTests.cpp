@@ -4,8 +4,6 @@
 #include <TestSupport/Test.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/InstancedStaticMeshComponent.h>
-#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
-#include <WorldIntegration/Components/SplineMeshComponent.h>
 
 // 간접 조명이 표면을 읽을 때 그릴 LOD를 따로 보내는 시험이다(Docs/Design/EngineRuntime 30.9.7절
 // ML5d). 시험 메시의 문턱은 1·0.5·0.25이고 기본 목표는 0.15이므로 LOD 2를 보낸다.
@@ -46,7 +44,7 @@ TEST(WorldIntegration_IndirectMeshForEveryStaticKind) {
     CHECK(group.Draw() && group.Sends() && group.resources.lastMeshKey.lod == IndirectLod);
 
     IndirectRig spline;
-    REQUIRE(spline.Open<SplineMeshComponent>());
+    REQUIRE(spline.OpenSpline());
     CHECK(spline.Draw() && spline.Sends() && spline.resources.lastMeshKey.lod == IndirectLod);
 }
 

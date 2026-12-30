@@ -3,6 +3,8 @@
 #include "MeshLodTestSupport.h"
 
 #include <TestSupport/Test.h>
+#include <WorldIntegration/Components/SplineMeshComponent.generated.h>
+#include <WorldIntegration/Components/SplineMeshComponent.h>
 
 // 간접 조명이 표면을 읽을 때 그릴 LOD를 따로 보내는 시험들이 함께 쓰는 장면이다(Docs/Design/
 // EngineRuntime 30.9.7절 ML5d). 시험 메시의 문턱은 1·0.5·0.25이고 기본 목표는 0.15이므로 LOD 2를
@@ -34,6 +36,32 @@ struct IndirectRig : LodRig {
         resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
         component = AddMeshTo<T>(*world, actor, MaterialAsset);
         return !component.IsNull() && ApplyMesh(MeshInfo());
+    }
+
+    // Open과 같고 스플라인 메시를 놓는다. Static(기본값)은 게임이 시작된 뒤 메시를 바꾸지 못한다.
+    bool OpenSpline() noexcept {
+        Look(StaticDistances[0]);
+        if (!Begin()) {
+            return false;
+        }
+
+        resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
+        auto spawned = world->SpawnActor<SceneActor>();
+        if (!spawned) {
+            return false;
+        }
+
+        auto added = world->AddComponent<SplineMeshComponent>(spawned.Value());
+        if (!added) {
+            return false;
+        }
+
+        component = added.Value();
+        return Static([](StaticMeshComponent& spline) noexcept {
+                   spline.SetMobility(ComponentMobility::Movable);
+                   return true;
+               }) &&
+               SetTestMesh(*world, allocator, component, MaterialAsset) && ApplyMesh(MeshInfo());
     }
 
     bool Draw() noexcept {
