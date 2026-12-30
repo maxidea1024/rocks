@@ -270,15 +270,18 @@ void MeshBatchCommands::CreateFrom(AssetId level, const WeakPtr<ui::Element>& ow
     Result<void> asked =
         SuggestSiblingAssetPath(*services->assets, level, {.suffix = NewBatchSuffix}, folder, name);
     if (asked) {
-        MeshBatchCommands* self = this;
+        const WeakPtr<MeshBatchCommands> weak = WeakFromThis();
         asked = prompts_.AskPath(
             *from,
             {.title = Text(PathTitleText),
              .mode = PathPickerMode::AssetName,
              .defaultFolder = folder.View(),
              .defaultName = name.View()},
-            PathDialogCallback::CreateLambda(
-                [self, level](StringView path) noexcept { self->OnPathChosen(level, path); }));
+            PathDialogCallback::CreateLambda([weak, level](StringView path) noexcept {
+                if (const auto self = weak.Lock()) {
+                    self->OnPathChosen(level, path);
+                }
+            }));
     }
 
     if (!asked) {
@@ -299,10 +302,13 @@ void MeshBatchCommands::OnPathChosen(AssetId level, StringView path) noexcept {
         return;
     }
 
-    MeshBatchCommands* self = this;
-    auto next = Delegate<void()>::TryCreateLambda(
-        allocator_,
-        [self, level, chosen = Move(kept)]() noexcept { self->CreateNow(level, chosen.View()); });
+    const WeakPtr<MeshBatchCommands> weak = WeakFromThis();
+    auto next = Delegate<void()>::TryCreateLambda(allocator_,
+                                                  [weak, level, chosen = Move(kept)]() noexcept {
+                                                      if (const auto self = weak.Lock()) {
+                                                          self->CreateNow(level, chosen.View());
+                                                      }
+                                                  });
     if (!next) {
         ReportFailure(CreateWork, next.Error());
         return;
@@ -349,10 +355,13 @@ void MeshBatchCommands::UpdateBatchesOf(AssetId level) noexcept {
         return;
     }
 
-    MeshBatchCommands* self = this;
-    AfterSaving(
-        *services, HasUnsavedEdits(*services, batches.View()),
-        Delegate<void()>::CreateLambda([self, level]() noexcept { self->UpdateNow(level); }));
+    const WeakPtr<MeshBatchCommands> weak = WeakFromThis();
+    AfterSaving(*services, HasUnsavedEdits(*services, batches.View()),
+                Delegate<void()>::CreateLambda([weak, level]() noexcept {
+                    if (const auto self = weak.Lock()) {
+                        self->UpdateNow(level);
+                    }
+                }));
 }
 
 void MeshBatchCommands::UpdateNow(AssetId level) noexcept {
@@ -384,10 +393,13 @@ void MeshBatchCommands::RebuildPrefab(AssetId prefab) noexcept {
     }
 
     const AssetId prefabs[] = {prefab};
-    MeshBatchCommands* self = this;
-    AfterSaving(
-        *services, HasUnsavedEdits(*services, prefabs),
-        Delegate<void()>::CreateLambda([self, prefab]() noexcept { self->RebuildNow(prefab); }));
+    const WeakPtr<MeshBatchCommands> weak = WeakFromThis();
+    AfterSaving(*services, HasUnsavedEdits(*services, prefabs),
+                Delegate<void()>::CreateLambda([weak, prefab]() noexcept {
+                    if (const auto self = weak.Lock()) {
+                        self->RebuildNow(prefab);
+                    }
+                }));
 }
 
 void MeshBatchCommands::RebuildNow(AssetId prefab) noexcept {
@@ -419,10 +431,13 @@ void MeshBatchCommands::RebuildSelectedActors() noexcept {
         return;
     }
 
-    MeshBatchCommands* self = this;
-    AfterSaving(
-        *services, HasUnsavedEdits(*services, sources.View()),
-        Delegate<void()>::CreateLambda([self]() noexcept { self->RebuildSelectedActorsNow(); }));
+    const WeakPtr<MeshBatchCommands> weak = WeakFromThis();
+    AfterSaving(*services, HasUnsavedEdits(*services, sources.View()),
+                Delegate<void()>::CreateLambda([weak]() noexcept {
+                    if (const auto self = weak.Lock()) {
+                        self->RebuildSelectedActorsNow();
+                    }
+                }));
 }
 
 void MeshBatchCommands::RebuildSelectedActorsNow() noexcept {
@@ -466,9 +481,13 @@ void MeshBatchCommands::UpdateOpenLevel() noexcept {
         return;
     }
 
-    MeshBatchCommands* self = this;
+    const WeakPtr<MeshBatchCommands> weak = WeakFromThis();
     AfterSaving(*services, HasUnsavedEdits(*services, roots.View()),
-                Delegate<void()>::CreateLambda([self]() noexcept { self->UpdateOpenLevelNow(); }));
+                Delegate<void()>::CreateLambda([weak]() noexcept {
+                    if (const auto self = weak.Lock()) {
+                        self->UpdateOpenLevelNow();
+                    }
+                }));
 }
 
 void MeshBatchCommands::UpdateOpenLevelNow() noexcept {

@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 개정 29(2026-12-30 — 33.12절 10 요청의 토큰 — 구현 전). 개정 28(2026-12-28 — 33.12절 11 이름을 짓기 전에 묻기). 개정 27(2026-12-27 — 33.12절 14 묶음만 하는 종류 — 구현). 개정 26(2026-12-28 — 33.12절 13 셸 종류의 기본값 만들기 — 구현). 개정 25(2026-12-26 — 33.12절 11 만드는 방법 더하기 — 구현). 개정 24(2026-12-26 — 33.12절 10 이름 짓기 시작 — 구현). 개정 23(2026-12-25 — 33.12절 12 레벨에 놓기 — 구현). 개정 22(2026-12-25 — 33.15절 5 저장 물음 — 구현). 개정 21(2026-12-23 — 33.13절 10·11 Inspector 에셋 칸 끌어 놓기·struct 에셋 칸, MaterialEditor ME2c — 구현). 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
+상태: 개정 30(2026-12-30 — 33.12절 10 요청의 토큰 — 구현). 개정 29(2026-12-30 — 같은 절 설계). 개정 28(2026-12-28 — 33.12절 11 이름을 짓기 전에 묻기). 개정 27(2026-12-27 — 33.12절 14 묶음만 하는 종류 — 구현). 개정 26(2026-12-28 — 33.12절 13 셸 종류의 기본값 만들기 — 구현). 개정 25(2026-12-26 — 33.12절 11 만드는 방법 더하기 — 구현). 개정 24(2026-12-26 — 33.12절 10 이름 짓기 시작 — 구현). 개정 23(2026-12-25 — 33.12절 12 레벨에 놓기 — 구현). 개정 22(2026-12-25 — 33.15절 5 저장 물음 — 구현). 개정 21(2026-12-23 — 33.13절 10·11 Inspector 에셋 칸 끌어 놓기·struct 에셋 칸, MaterialEditor ME2c — 구현). 개정 19(2026-12-22 — 33.15절 에셋 창 닫기 물음, MeshEditor 요청 MXR13 — 구현). 개정 18(2026-12-17 — STD150·33.10절 4·6 일반 창이 에셋 편집기 host 기본 공장으로, MaterialEditor 5.7절 ME1b2). 개정 17(2026-12-12 — ST8d1–ST8d6 끝, 교차 검증 반영 끝).
 
 ### 33.1 확인한 사실
 
@@ -123,7 +123,8 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
-| 29 | 2026-12-30 | 33.12절 10: 이름 짓기와 에셋 고르기 요청의 토큰 `AssetBrowsingToken`(구현 전) |
+| 30 | 2026-12-30 | 33.12절 10: `AssetBrowsingToken` 구현과 시험. `ShellLevels`는 고르는 중 표시를 토큰으로 대신하고 `MeshBatchCommands`는 자신을 약하게 잡는다 |
+| 29 | 2026-12-30 | 33.12절 10: 이름 짓기와 에셋 고르기 요청의 토큰 `AssetBrowsingToken`(설계) |
 | 28 | 2026-12-28 | 33.12절 11: 이름을 짓기 전에 묻는 만드는 방법 `AssetCreationDesc::begin`(애니메이션 블렌드 AB8e3) |
 | 27 | 2026-12-27 | 33.12절 14: 에셋이 없는 묶음 종류 `AssetKindDesc::isAbstract`(render target 종류 넷의 공용 메뉴). 종류의 `createSection`은 render target 종류도 쓴다 |
 | 26 | 2026-12-28 | 33.12절 13: 셸 종류 테이블의 `create` — 기본값 에셋 만들기(Physical Material, Physical Material Mask) |
@@ -288,7 +289,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - self-test `CheckNewAsset`(앞 `CheckNewLevel` 대체): `/Engine` 꺼짐·`/Game` 켜짐, 임시 항목 고름·이름 편집, Escape면 아무것도 안 생김, Enter면 SelfTestLevel이 생기고 골라짐·되돌리기 하나, undo로 사라짐.
 9. **범주 안 하위 메뉴**(AU10h5b2, AudioSystem 3.60c.4절): 한 범주에 종류가 많으면 `AssetKindDesc::createMenu`로 한 겹 더 묶는다(UE `FAssetCategoryPath`의 하위 범주). 같은 문구(같은 Loc 키)끼리 한 하위 메뉴가 되고 바로 보이는 종류 뒤에 온다. 다른 모듈도 같은 키를 쓰면 함께 모인다. Basic 묶음은 보지 않는다. 시험 `AssetBrowser_CreateMenuGroupsKinds`.
 10. **다른 모듈이 시작하는 이름 짓기**(MaterialEditor 15.5절 15 — UE `IContentBrowserSingleton::CreateNewAsset`): 고른 에셋에서 새 에셋을 만드는 메뉴(Create Material Instance)도 5와 같이 임시 항목에서 이름을 짓는다. `ShellAssetBrowsing::BeginCreate(AssetInlineCreateArgs)`가 주 브라우저를 앞에 내고, 그 폴더로 가서(검색과 형식 필터를 푼다) 받은 이름(차 있으면 뒤에 번호)으로 임시 항목을 넣는다. Enter면 받은 `create`를 부른다. 비었으면 종류의 만드는 함수다. `/Engine`은 InvalidArgument, 이미 이름을 짓는 중이거나 에셋 작업이 도는 중이면 Busy다. 시험은 `ShellAssetBrowsing_*`와 self-test `CheckNewAsset`이다.
-    - **토큰(STD451, 개정 29, 구현 전).** 부르는 쪽의 람다는 등록 객체나 등록이 가진 것을 잡는다. 사람이 이름을 짓거나 에셋을 고르는 사이에 등록이 풀리면 부를 객체가 없다. 그래서 `ShellAssetBrowsing::BeginCreate`와 `OpenAssetPicker`는 `Result<AssetBrowsingToken>`을 돌려주고, 부르는 쪽은 답을 받을 때까지 토큰을 멤버로 쥔다. 토큰을 놓으면 받은 함수를 그 자리에서 없앤다.
+    - **토큰(STD451, 개정 29, 개정 30에서 구현).** 부르는 쪽의 람다는 등록 객체나 등록이 가진 것을 잡는다. 사람이 이름을 짓거나 에셋을 고르는 사이에 등록이 풀리면 부를 객체가 없다. 그래서 `ShellAssetBrowsing::BeginCreate`와 `OpenAssetPicker`는 `Result<AssetBrowsingToken>`을 돌려주고, 부르는 쪽은 답을 받을 때까지 토큰을 멤버로 쥔다. 토큰을 놓으면 받은 함수를 그 자리에서 없앤다.
         - `AssetBrowsingToken`은 이동만 되는 공개 타입이다. `Reset()`과 소멸자가 놓고, `IsActive()`는 아직 답을 기다리는지다. 새 토큰을 대입하면 앞의 것을 놓는다. `ShellAssetBrowsing`을 가리키지 않으므로 셸보다 늦게 사라져도 된다.
         - **결과를 버리면 요청이 바로 취소된다.** `AssetInlineCreateArgs`와 `AssetPickerDialogArgs`의 예는 `(void)`로 버리고 있으므로 멤버에 두는 예로 고친다.
         - 셸은 받은 함수를 공유 상태에 두고 브라우저와 대화상자에는 셸의 람다만 넘긴다. **상태는 셸의 람다가 강하게, 토큰은 약하게 쥔다.** 이름 짓기를 Esc로 그만두면 브라우저가 람다를 부르지 않고 버리는데, 그때 받은 함수도 사라지고 `IsActive()`가 거짓이 된다.
@@ -297,9 +298,11 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
         - **등록의 `Release()`는 다른 것보다 먼저 토큰을 놓는다.** 등록은 소멸자가 아니라 `Release()`로 끝나고 멤버는 그 뒤에도 남는다.
         - 토큰을 놓아도 임시 항목이나 대화상자는 닫지 않는다. 그 뒤에 답하면 아무것도 만들지 않고 Warning을 남기며, `create`의 답은 `ErrorCode::Cancelled`다. 임시 항목은 다른 실패와 같이 목록에서 빠진다. 기능이 사라진 뒤이므로 사용자 알림은 띄우지 않는다.
         - 실패하면 토큰이 없고 받은 함수는 돌아오기 전에 부서진다. 부르는 쪽의 앞 토큰은 그대로다(Busy로 거절된 두 번째 요청이 첫 요청을 지우지 않는다).
-        - 부르는 곳: `MaterialInstanceRegistration`·`InputEditorRegistration`은 멤버로 쥔다. `ShellLevels`(레벨 열기)도 멤버로 쥔다. 오디오의 임펄스 응답 만들기는 그 기능이 트렁크에 온 뒤 같게 한다.
+        - 부르는 곳: `MaterialInstanceRegistration`·`InputEditorRegistration`은 멤버로 쥔다. `ShellLevels`(레벨 열기)도 멤버로 쥐며, 고르는 중인지는 따로 두던 플래그 대신 토큰의 `IsActive()`로 안다. 오디오의 임펄스 응답 만들기는 그 기능이 트렁크에 온 뒤 같게 한다.
         - `EditorAnimation`은 등록 셋이 `SharedPtr<AssetBrowsingToken>`을 갖고 `SkeletonAssetCreateServices`가 그것을 약하게 가리킨다. 서비스는 열린 메뉴의 명령에 복사되므로 참조로 두면 등록보다 오래 남을 수 있다. 자리가 없으면 요청을 시작하지 않는다. 서비스가 커져 `Delegate`의 안쪽 크기(48 byte)를 넘는 람다는 공유 객체 하나로 묶는다.
-        - `OpenPathDialog`는 바꾸지 않는다. 부르는 곳은 요소의 약한 참조를 잡거나 셸 자신의 객체(`ShellToolBarAdd`, `ShellLevels`)다. 예외가 둘이다. `MeshBatchCommands`는 모듈이 끝날 때 부서지는 자신을 그대로 잡으므로 같은 묶음에서 약한 참조로 바꾼다. `StaticMeshConversion`은 자기 상태를 강하게 쥐지만 그 안의 에셋 세션은 셸의 것이라 그대로 둔다.
+        - `OpenPathDialog`는 바꾸지 않는다. 부르는 곳은 요소의 약한 참조를 잡거나 셸 자신의 객체(`ShellToolBarAdd`, `ShellLevels`)다. 예외가 둘이다. `MeshBatchCommands`는 모듈이 끝날 때 부서지는 자신을 그대로 잡으므로 약한 참조로 바꿨다(모듈이 `SharedPtr`로 쥔다. 명령 객체가 사라진 뒤의 답은 아무것도 하지 않는다. 모듈보다 물음이 먼저 닫혀야 하는 것은 그대로다). `StaticMeshConversion`은 자기 상태를 강하게 쥐지만 그 안의 에셋 세션은 셸의 것이라 그대로 둔다.
+        - 구현: 공유 상태는 비공개 `AssetBrowsingRequest`(`Shell/AssetBrowsingRequest.h`)다. 답과 취소를 한 번만 전하고, 끝난 요청의 답에 Warning을 남기는 일도 여기서 한다.
+        - 시험: `ShellAssetBrowsing_*`(답 한 번, 놓은 뒤의 답, 실패한 요청, 두 번째 요청이 Busy일 때 앞 토큰), 부르는 쪽마다 등록을 놓은 뒤의 답(`MaterialInstance_ReleaseEndsTheNaming`, `InputEditorRegistrationTests`, `EditorAnimation_BlendReleaseEndsTheNaming`, `AnimationCompositionRegistrationTests`, `AnimationGraphCreateTests`), `MeshBatchCommandsTests`의 늦은 답.
         - 시험: 토큰을 놓은 뒤의 답은 함수를 부르지 않는다. 놓는 순간 람다가 잡은 객체가 부서진다. 이름 짓기를 버리면 `IsActive()`가 거짓이다. 함수 안에서 새 토큰을 대입해도 끝까지 돈다. Busy 뒤에도 첫 요청이 산다. 빈 `create`는 종류의 만드는 함수로 간다. 고르기의 `onChosen`·`onCancelled`도 같다. 등록마다 `Release()` 뒤의 답이 아무것도 만들지 않는다.
 11. **타입은 같고 처음 내용이 다른 에셋**(MaterialEditor 15.6절 — UE는 클래스마다 `UFactory`를 둔다): 머티리얼 레이어와 레이어 혼합은 머티리얼 함수와 타입이 같다. 종류의 `create`는 하나뿐이므로 `AssetKindRegistry::RegisterCreation(AssetCreationDesc)`으로 만드는 방법을 더한다. 이름, 처음 이름, 아이콘, 범주, 만드는 함수를 준다. 메뉴에는 종류와 나란히 보이고, 고르면 5와 같이 임시 항목에서 이름을 짓는다. 토큰을 놓으면 빠진다.
     - `createSection`(종류와 만드는 방법 모두)은 범주 메뉴 안의 머리글이다(UE `FAssetCategoryPath`의 section). 같은 글끼리 한 머리글 아래에 모이고, 머리글이 없는 것이 먼저 온다.

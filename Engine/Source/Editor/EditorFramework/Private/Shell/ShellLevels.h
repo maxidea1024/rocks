@@ -2,6 +2,7 @@
 
 #include "ShellAssets.h"
 
+#include <EditorFramework/Shell/AssetBrowsingToken.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <Core/Delegate.h>
@@ -150,7 +151,7 @@ public:
 
     // Open Level 대화상자가 열려 있는지다(self-test).
     bool IsChoosingLevel() const noexcept {
-        return choosingLevel_;
+        return choosingLevel_.IsActive();
     }
 
     // 레벨을 저장한 뒤 부르는 함수를 건다(비우면 뗀다 — 52.4절 16 레벨 썸네일). 함수가 가리키는
@@ -312,6 +313,8 @@ private:
     ui::UiWindow* primary_ = nullptr;
     SharedPtr<ui::Element> anchor_;
     ShellAssetBrowsing* browsing_ = nullptr;
+    // Open Level 대화상자의 답을 기다린다.
+    AssetBrowsingToken choosingLevel_;
     SavedHandler saved_{};
     EditorNotifications* notifications_ = nullptr;
     Delegate<void()> levelRevealer_;
@@ -327,7 +330,6 @@ private:
     bool titleDirty_ = false;
     // 저장 물음에서 나가기를 확인했다(Save 성공·Don't Save).
     bool exitConfirmed_ = false;
-    bool choosingLevel_ = false;
     // New Level 대화상자에서 고른 경로다(물음 뒤 만든다).
     String newLevelPath_;
     ShellTryout* tryout_ = nullptr;
