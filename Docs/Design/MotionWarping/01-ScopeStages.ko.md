@@ -56,7 +56,7 @@ UE의 실험 기능은 MW9에서 다룬다(1.3절). `MotionWarpingSwitchOffCondi
 | MW7 | 편집기: 구간의 설정 편집, 미리 보기에 구간의 경로와 목표 그리기 | 컴포지션 편집기(ACM10) |
 | MW8(구현) | 자세의 속성으로 움직이기(4.6절) | MW3, AnimationRuntime AR7 |
 | MW9a | 목표의 규칙(2.4절) | MW4 |
-| MW9b | 미리 계산하는 구간(`PrecomputedWarp`): 방향마다 다른 곡선, 가는 쪽으로 몸 돌리기 | MW9a. UE 소스를 다시 본다 |
+| MW9b | 오차를 고치는 빠르기와 가는 쪽으로 몸 돌리기(3.8절, UE `PrecomputedWarp`) | MW9a |
 | MW9c | 이동 경로 예측 | 경로를 쓰는 기능(모션 매칭)이 생긴 뒤 |
 
 ## 1.4 결정
@@ -81,3 +81,4 @@ UE의 실험 기능은 MW9에서 다룬다(1.3절). `MotionWarpingSwitchOffCondi
 | MWD16 | 속성으로 움직이는 기능은 컴포넌트가 아니라 `SkeletalMeshComponent`의 설정이다 | 메시가 이미 root motion을 준다. 컴포넌트로 두면 기준 공간, 새 자세인지, 어느 메시인지, 누가 이기는지를 따로 물어야 하고, 캐릭터가 아닌 Actor는 움직이지 못한다. UE의 컴포넌트와 이름이 다르다(4.6절) |
 | MWD17 | 목표의 규칙은 객체가 아니라 값의 목록이다. 규칙 안은 AND, 규칙끼리는 OR다 | Sparks가 같은 값을 쓰고, 예측 이동이 같은 입력에서 같은 답을 낸다. 조건 객체를 겹치지 않아도 AND와 OR를 모두 쓴다 |
 | MWD18 | 규칙의 `DisableWindow`는 목표를 없애지 않고 지나는 구간을 끈다 | 목표를 없애면 게임이 매 프레임 목표를 다시 줄 때 규칙도 없이 바로 다시 맞춘다. 구간을 끄면 UE처럼 그 구간은 끝까지 꺼져 있고 끝도 알린다(2.4절) |
+| MWD19 | UE `PrecomputedWarp`를 새 구간 형식으로 두지 않고, 있던 구간의 빠르기(`MotionWarpPace`)로 넣는다 | 경로를 저장하지 않으므로 목표가 움직이거나 막혀도 바로잡고, 되감을 상태가 작다. 앞의 `addedTranslationEasing`, `addedTranslationCurve`, `rotationTimeRatio`는 이 빠르기의 특별한 경우라 없앤다(3.8절) |

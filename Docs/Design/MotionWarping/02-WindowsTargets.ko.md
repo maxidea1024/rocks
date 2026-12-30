@@ -31,14 +31,17 @@ struct RootMotionScaleEventSettings : ClipEventSettings {
 | `warpTranslation` | 참 | 이동을 맞춘다 | `bWarpTranslation` |
 | `ignoreHeight` | 참 | 높이는 애니메이션 그대로 둔다 | `bIgnoreZAxis` |
 | `alignFeet` | 참 | 참이면 발(메시의 원점)을, 거짓이면 Actor의 높이를 목표에 맞춘다 | `bWarpToFeetLocation` |
-| `addedTranslationEasing`, `addedTranslationCurve` | `Hermite`, 비어 있음 | 곡선을 따라가는 구간(3.3절)의 곡선. `Custom`이면 설정에 담은 `TangentCurve`의 값을 0과 1 사이로 잘라 쓴다 | `AddTranslationEasingFunc`, `AddTranslationEasingCurve` |
+| `translationPace` | `Automatic`, `Hermite`, 0–1 | 이동의 오차를 고치는 빠르기(3.8절). `Automatic`은 애니메이션의 움직임을 따라가고, 따라갈 수 없으면(3.3절) `easing`의 곡선을 쓴다. `Custom`이면 설정에 담은 `TangentCurve`의 값을 0과 1 사이로 잘라 쓴다 | `AddTranslationEasingFunc`, `AddTranslationEasingCurve`, `TranslationWarpingCurve` |
+| `separatesSideways`, `sidewaysPace` | 거짓, 위와 같음 | 옆 방향의 빠르기를 따로 정한다(3.8절) | `bSeparateTranslationCurves`, `TranslationWarpingCurve_OutOfMovementDirection` |
 | `maxSpeedRatio` | 0 | 원래 이동 속도의 몇 배까지 허용하는지. 0은 제한 없음 | `MaxSpeedClampRatio` |
 | `warpRotation` | 참 | 방향을 맞춘다 | `bWarpRotation` |
 | `rotationType` | `Target` | `Target`은 목표의 방향, `Facing`은 목표를 바라보는 방향 | `RotationType` |
 | `rotationMethod` | `Slerp` | 3.4절 | `RotationMethod` |
-| `rotationTimeRatio` | 1 | 맞추기 시작한 자리부터 구간의 끝까지에서 이 비율 안에 회전을 마친다. (0, 1] | `WarpRotationTimeMultiplier` |
+| `rotationPace` | `Easing`, `Linear`, 0–1 | 회전의 오차를 고치는 빠르기(3.8절). `endRatio`는 맞추기 시작한 자리부터 구간의 끝까지에서 회전을 마칠 비율이다. `Slerp`와 `ClampedSlerp`만 쓴다 | `WarpRotationTimeMultiplier`, `RotationWarpingCurve` |
 | `maxRotationRate` | 0 | 회전 속도의 상한(도/초, 애니메이션 시간) | `WarpMaxRotationRate` |
 | `rotationOffset` | 0 | 목표 방향에 더하는 회전(World의 축) | `AdditionalRotationOffset` |
+| `ignoresTilt` | 거짓 | Actor가 끝에서 볼 방향에서 기울기를 뺀다(3.8절) | `bForceTargetTransformUpright` |
+| `turnsTowardMovement`, `turnSmoothingMs`, `maxTurnAngle` | 거짓, 100, 135 | 고친 이동이 가는 쪽으로 몸을 돌린다(3.8절) | `bEnableSteering`, `SmoothStiffness`·`SmoothDamping`, `AngleThreshold` |
 | `arriveAtAnimationEnd` | 거짓 | 구간의 끝이 아니라 애니메이션의 움직임이 끝나는 자리에서 목표에 닿게 한다(2.3절) | `bSubtractRemainingRootMotion` |
 
 기본 곡선 `Hermite`는 UE의 기본값(`UE::Anim::DefaultBlendOption` = `HermiteCubic`)과 같다. 커브는 에셋을 가리키지 않고 값으로 담는다. 재생하기 전에 누가 로드할지 정할 일이 없다. UE는 커브 에셋을 가리키고, `Custom`인데 비어 있으면 말없이 Linear를 쓴다.
@@ -54,9 +57,9 @@ struct RootMotionScaleEventSettings : ClipEventSettings {
 | `pointSource`가 `Bone`인데 `pointBone`이 비어 있음 | 늘 |
 | `pointSource`가 `Bone`인데 `pointBone`이 스켈레톤의 본과 가상 본에 없음 | 스켈레톤을 알 때 |
 | `pointSource`가 `Fixed`인데 `pointTransform`이 유한하지 않거나 회전이 정규화되지 않음 | 늘 |
-| `rotationTimeRatio`가 (0, 1] 밖, `maxSpeedRatio`나 `maxRotationRate`가 음수이거나 유한하지 않음, `rotationOffset`이나 배율 구간의 `scale`이 유한하지 않음 | 늘 |
+| 빠르기의 비율이 `0 ≤ startRatio ≤ endRatio ≤ 1`이 아님, 쓸 수 없는 빠르기의 조합(3.8절의 검증), `maxSpeedRatio`나 `maxRotationRate`가 음수이거나 유한하지 않음, `rotationOffset`이나 배율 구간의 `scale`이 유한하지 않음 | 늘 |
 | `ConstantRate`나 `ClampedSlerp`인데 `maxRotationRate`가 0 | 방향을 맞출 때 |
-| `Custom`인데 커브에 키가 없거나 마지막 키의 값이 1이 아님(0.0001까지 받는다). 첫 키의 값이 1 이상임(구간에 들어서는 순간 거리를 다 옮긴다) | 이동을 맞출 때 |
+| 빠르기의 `easing`이 `Custom`인데 커브에 키가 없거나 마지막 키의 값이 1이 아님(0.0001까지 받는다). 첫 키의 값이 1 이상임(구간에 들어서는 순간 거리를 다 옮긴다) | 그 빠르기를 쓸 때 |
 | 열거형 필드의 값이 정해진 것이 아님 | 늘 |
 
 - 규칙은 `RegisterClipEventSettingsRule`(AnimationComposition 8.8절)로 넣는다. 모듈이 시작할 때 넣고 끝날 때 뺀다. 에셋 도구가 이 모듈을 올리도록 `AssetTypeModules`에 넣었다.
