@@ -1143,6 +1143,44 @@ TEST(WorldIntegration_MaterialRenderCachePolyteSupport) {
     }
 }
 
+// Polyte 대체 머티리얼은 인스턴스가 부모의 것을 물려받고, 자기 자신이면 없는 것이다(Docs/Design/
+// Polyte 12.4절).
+TEST(WorldIntegration_MaterialRenderCachePolyteOverride) {
+    MaterialCacheRig rig;
+    REQUIRE(rig.ready);
+    const material::MaterialShaderTraits traits(rig.allocator);
+    const auto add = [&](uint64 id, uint64 replacement) noexcept {
+        bool assigned = false;
+        const bool added = rig.AddTraitMaterial(id, traits, [&](Material& value) noexcept {
+            assigned = value.virtualizedGeometryOverride.TryAssign(FixedId(replacement), {}).IsOk();
+        });
+        return added && assigned;
+    };
+    REQUIRE(add(RootMaterial, MaskedMaterial) && add(MaskedMaterial, MaskedInstance));
+    REQUIRE(rig.AddPlainInstance(OverrideInstance, RootMaterial));
+    REQUIRE(rig.AddPlainInstance(MaskedInstance, MaskedMaterial));
+    REQUIRE(rig.AddBlendMaterial(TranslucentMaterial, BlendMode::Translucent));
+    REQUIRE(rig.Start());
+    struct Case {
+        uint64 id;
+        AssetId replacement;
+    };
+
+    const Case cases[] = {{RootMaterial, FixedId(MaskedMaterial)},
+                          {OverrideInstance, FixedId(MaskedMaterial)},
+                          {MaskedMaterial, FixedId(MaskedInstance)},
+                          {MaskedInstance, AssetId{}},
+                          {TranslucentMaterial, AssetId{}}};
+    for (const Case& entry : cases) {
+        REQUIRE(rig.materials->Acquire(FixedId(entry.id)));
+        MaterialRenderInfo info;
+        REQUIRE(rig.Run(FixedId(entry.id), info));
+        REQUIRE(info.state == MaterialRenderState::Ready);
+        CHECK(info.polyteOverride == entry.replacement);
+        CHECK(rig.materials->Release(FixedId(entry.id)));
+    }
+}
+
 // toon profile 머티리얼도 같은 규칙이다(Docs/Design/ToonShading 5절): 정보에 칸 에셋과 값이 실리고
 // desc는 칸 수만 갖는다. null 칸 머티리얼은 Failed다.
 TEST(WorldIntegration_MaterialRenderCacheToonProfiles) {

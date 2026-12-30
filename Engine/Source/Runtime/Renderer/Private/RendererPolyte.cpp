@@ -41,7 +41,7 @@ void RendererPolyte::SetCaps(const PolyteCaps& caps) noexcept {
 RenderPolyteUse RendererPolyte::Use() const noexcept {
     return RenderPolyteUse{settings_.enabled && settings_.allowSkinned && IsUsable() &&
                                !unavailable_,
-                           settings_.allowMasked};
+                           settings_.allowMasked, OverrideRules().enabled};
 }
 
 PolyteOverrideRules RendererPolyte::OverrideRules() const noexcept {

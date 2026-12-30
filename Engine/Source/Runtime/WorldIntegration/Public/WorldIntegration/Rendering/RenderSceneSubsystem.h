@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/FrameArena.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
 #include <Object/AssetId.h>
@@ -36,6 +37,7 @@
 #include <WorldIntegration/Materials/RuntimeMaterialScene.h>
 #include <WorldIntegration/Materials/RuntimeMaterialStore.h>
 #include <WorldIntegration/Meshes/MeshRenderInfo.h>
+#include <WorldIntegration/Rendering/PolyteOverrideSections.h>
 #include <WorldIntegration/Rendering/PostProcessAssetCache.h>
 #include <WorldIntegration/Rendering/RenderSceneInstanceLighting.h>
 #include <WorldIntegration/Rendering/RenderSceneLightmapTexels.h>
@@ -725,6 +727,9 @@ private:
         Array<render::RenderMaterialId> materialIds;
         // 요청하지 못한 머티리얼이 있다(그 section의 materials도 null이다).
         bool lacksMaterial = false;
+        // section 순 Polyte 대체 머티리얼이다. 쓰지 않으면 null이다. 뒤는 다시 골라야 하는가다.
+        UniquePtr<PolyteOverrideSections> polyteOverrides;
+        bool polyteOverridesDirty = true;
         render::RenderInstanceId instance;
         // 인스턴스에 실은(실을) 구운 조명이다(Renderer 30.6.11절 RS7e1).
         RenderSceneInstanceLighting lighting;
@@ -1061,6 +1066,8 @@ private:
         const MeshUvDensity* sharedDensity = nullptr;
         Span<const SceneMaterialRef> materials;
         Span<const render::RenderMaterialId> drawn;
+        // 그리지 않는 section을 엔진 기본 머티리얼로 세지 않고 건너뛴다(Polyte 대체 머티리얼).
+        bool skipsUndrawn = false;
     };
 
     // 텍스처를 쓰는 크기를 TextureUseRecorder에 적는다(Docs/Design/TextureStreaming 5.7.4절).
@@ -1114,7 +1121,8 @@ private:
 
     // 스킨 메시가 다음에 그릴 LOD의 자원이다(EngineRuntime 30.9.4절).
     struct SkinnedLodPreload {
-        explicit SkinnedLodPreload(Allocator& allocator) noexcept : materials(allocator) {
+        explicit SkinnedLodPreload(Allocator& allocator) noexcept
+            : materials(allocator), polyteOverrides(allocator) {
         }
 
         RenderMeshKey mesh{};
@@ -1126,6 +1134,9 @@ private:
         uint32 serial = 0;
         // section마다 잡은 머티리얼이다(잡지 않은 칸은 비어 있다).
         Array<SceneMaterialRef> materials;
+        // section마다 잡은 Polyte 대체 머티리얼이다(없으면 비어 있다). 대체가 하나도 없으면 목록도
+        // 비어 있다.
+        Array<SceneMaterialRef> polyteOverrides;
         // 다음에 그릴 크기로 텍스처를 미리 올리게 하는 기록과, 그것을 기다린 프레임 수다.
         TextureUserRecord textures;
         uint32 textureWaitFrames = 0;
@@ -1141,9 +1152,12 @@ private:
     struct SkinnedPolyteBlocker {
         // LOD 0의 메시다. 새 판이 오면 다시 본다.
         RenderMeshKey mesh{};
-        // 막은 머티리얼과 그 슬롯이다. 사용자를 하나 잡는다. null이면 메시를 올리지 못했거나
-        // 메시에 그릴 Polyte가 없다.
+        // 컴포넌트가 그 슬롯에 쓰는 머티리얼이다. 사용자를 하나 잡는다. null이면 메시를 올리지
+        // 못했거나 메시에 그릴 Polyte가 없다.
         SceneMaterialRef material;
+        // material 대신 막은 Polyte 대체 머티리얼이다. 사용자를 하나 잡는다. null이면 material이
+        // 막는다.
+        SceneMaterialRef polyteOverride;
         uint32 slot = 0;
         // 마지막으로 필요했던 PrepareMeshLods다(lodSerial_).
         uint32 serial = 0;
@@ -1186,6 +1200,7 @@ private:
     // 프레임에 다시 찾는다.
     void BlockSkinnedPolyte(ObjectHandle component, const RenderMeshKey& mesh,
                             const SceneMaterialRef& material, uint32 slot) noexcept;
+    void ReleasePolyteBlocker(SkinnedPolyteBlocker& blocker) noexcept;
     RenderMeshKey SkinnedMeshKeyOf(ObjectHandle component, int32 lod) const noexcept;
     // 컴포넌트가 이미 lod로 바뀌었지만 아직 그리지 않으면 올린 자원을 계속 쥔다.
     void KeepPreload(const Primitive& primitive, int32 lod) noexcept;
@@ -1199,6 +1214,12 @@ private:
     // section 머티리얼을 컴포넌트의 지금 값으로 맞춘다. 요청하지 못한 것이 있으면 거짓이다.
     bool UsePreloadMaterials(ObjectHandle component, const MeshRenderInfo& info,
                              SkinnedLodPreload& preload) noexcept;
+    // preload가 LOD 0이면 그 section들의 Polyte 대체 머티리얼을 잡는다. 요청하지 못한 것이 있으면
+    // 거짓이다.
+    bool UsePreloadOverrides(ObjectHandle component, const MeshRenderInfo& info,
+                             SkinnedLodPreload& preload) noexcept;
+    // 쓸 수 있는 머티리얼의 자원과 셰이더가 준비됐는지다. 실패한 것은 기다리지 않는다.
+    bool IsPreloadMaterialReady(const SceneMaterialRef& material) const noexcept;
     void ReleasePreloadMaterial(SceneMaterialRef& material) noexcept;
     void ReleasePreload(SkinnedLodPreload& preload) noexcept;
     // preload의 텍스처를 적고, 아직 기다려야 하는지 본다(AwaitsTextures와 같은 규칙).
@@ -1228,6 +1249,34 @@ private:
     Result<void> BuildVirtualTextureLods(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void CommitVirtualTextureLods(Primitive& primitive, bool accepted) noexcept;
     void ReleaseVirtualTextureLods(Primitive& primitive) noexcept;
+    // --- Polyte 대체 머티리얼(RenderScenePolyteOverrides.cpp — Docs/Design/Polyte 12.4절) ---
+    // material을 Polyte로 그릴 때 대신 쓸 머티리얼이다. material이 준비되지 않았거나 대체가 없으면
+    // null이다.
+    SceneMaterialRef PolyteOverrideOf(const SceneMaterialRef& material) const noexcept;
+    // material의 section을 Polyte로 그릴 때 실제로 쓰는 머티리얼이다. 로드하지 못한 대체는 쓰지
+    // 않는다.
+    SceneMaterialRef PolyteMaterialOf(const SceneMaterialRef& material) const noexcept;
+    // component가 mesh를 그릴 때 대체 머티리얼을 쓰는지다. view의 렌더 경로는 보지 않는다.
+    bool UsesPolyteOverrides(ObjectHandle component, render::RenderInstanceKind kind,
+                             const MeshRenderInfo& mesh) const noexcept;
+    // 렌더러의 답이 바뀌었으면 모든 프리미티브가 대체를 다시 고르게 한다.
+    void NotePolyteUse() noexcept;
+    // 대체를 고르고 잡는다. 렌더러에 보낼 것이 없는 옛 대체는 놓는다. 옛 모습을 대신하는
+    // 프리미티브의 대체를 아직 기다려야 하면 거짓이다.
+    bool PreparePolyteOverrides(Primitive& primitive) noexcept;
+    // 대체를 원래 머티리얼에 맞춘다. 오류: 할당 실패(다음 Prepare가 다시 한다).
+    Result<void> ChoosePolyteOverrides(Primitive& primitive) noexcept;
+    // 준비된 대체의 렌더 id를 채우고, 모두 정해졌는지 본다. waitsForShaders면 셰이더도 기다린다.
+    bool SettlePolyteOverrides(PolyteOverrideSections& overrides, bool waitsForShaders,
+                               bool& changed) const noexcept;
+    void ReleasePolyteOverrides(Primitive& primitive) noexcept;
+    // 새 판이 나왔거나 살아난 머티리얼을 쓰는 프리미티브가 대체를 다시 고르게 한다.
+    void NotePolyteOverridesRefreshed(const RenderResourceSwap& swap) noexcept;
+    // 추가나 메시 교체에 실을 대체 목록이다(없으면 비어 있다). 오류: 할당 실패.
+    Result<Span<const render::RenderMaterialId>> CopyPolyteOverrides(FrameArena& arena,
+                                                                     Primitive& primitive) noexcept;
+    // 렌더러에 있는 행의 바뀐 대체를 싣는다. 오류: 할당 실패.
+    Result<void> BuildPolyteOverrides(FrameArena& arena, render::SceneChangeList& out) noexcept;
     // --- 간접 메시(RenderSceneIndirectMeshes.cpp — EngineRuntime 30.9.7절 ML5d) ---
     // 간접 메시가 필요한지와 LOD를 고르는 값을 정한다. PrepareIndirectMesh보다 먼저 부른다.
     void UpdateIndirectMeshNeed() noexcept;
@@ -1625,6 +1674,9 @@ private:
     MeshLodTable meshLods_;
     HashMap<ObjectHandle, SkinnedLodPreload> lodPreloads_;
     HashMap<ObjectHandle, SkinnedPolyteBlocker> polyteBlockers_;
+    // 대체 머티리얼을 고를 때 본 렌더러의 답과, 고르다 메모리가 모자란 것을 이미 알렸는지다.
+    render::RenderPolyteUse polyteUse_;
+    bool polyteOverrideFailureReported_ = false;
     // PrepareSkinnedLod가 다시 쓰는 목록이다. 첫 칸이 leader다.
     Array<SkinnedLodMember> lodMembers_;
     uint32 lodSerial_ = 0;

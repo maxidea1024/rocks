@@ -219,7 +219,7 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
         polyteBlockers_.ForEach(
             [this](const ObjectHandle&, SkinnedPolyteBlocker& blocker) noexcept {
                 if (blocker.serial != lodSerial_) {
-                    ReleasePreloadMaterial(blocker.material);
+                    ReleasePolyteBlocker(blocker);
                 }
             });
         (void)polyteBlockers_.EraseIf(
@@ -501,7 +501,8 @@ bool RenderSceneSubsystem::DecideSkinnedPolyte(ObjectHandle component) noexcept 
         for (const uint32 slot : info.sectionMaterialIndices) {
             const SceneMaterialRef material = value.RenderMaterial(slot);
             MaterialRenderInfo materialInfo;
-            if (!material.IsNull() && connection_->FindMaterial(material, materialInfo) &&
+            if (!material.IsNull() &&
+                connection_->FindMaterial(PolyteMaterialOf(material), materialInfo) &&
                 BlocksPolyte(materialInfo, use.allowsMasked)) {
                 blocking = material;
                 blockingSlot = slot;
@@ -531,8 +532,10 @@ bool RenderSceneSubsystem::IsPolyteStillBlocked(ObjectHandle component, const Re
             component, [blocker](SkinnedMeshComponent& value) noexcept {
                 return value.RenderMaterial(blocker->slot) == blocker->material;
             });
-        blocks = used && used.Value() && connection_->FindMaterial(blocker->material, info) &&
-                 BlocksPolyte(info, allowsMasked);
+        const SceneMaterialRef& blocking =
+            blocker->polyteOverride.IsNull() ? blocker->material : blocker->polyteOverride;
+        blocks = used && used.Value() && PolyteMaterialOf(blocker->material) == blocking &&
+                 connection_->FindMaterial(blocking, info) && BlocksPolyte(info, allowsMasked);
     }
 
     if (blocks) {
@@ -540,7 +543,7 @@ bool RenderSceneSubsystem::IsPolyteStillBlocked(ObjectHandle component, const Re
         return true;
     }
 
-    ReleasePreloadMaterial(blocker->material);
+    ReleasePolyteBlocker(*blocker);
     (void)polyteBlockers_.Erase(component);
     return false;
 }
@@ -559,12 +562,27 @@ void RenderSceneSubsystem::BlockSkinnedPolyte(ObjectHandle component, const Rend
         }
 
         blocker.material = material;
+        // 대체가 막으면 둘 다 잡는다. 원래 머티리얼을 놓으면 대체가 무엇인지 알 수 없다.
+        if (const SceneMaterialRef drawn = PolyteMaterialOf(material); drawn != material) {
+            if (auto used = connection_->UseMaterial(drawn, MaterialUserKind::Measured); !used) {
+                ReleasePolyteBlocker(blocker);
+                ReportLodFailure(component, used.Error());
+                return;
+            }
+
+            blocker.polyteOverride = drawn;
+        }
     }
 
     if (auto added = polyteBlockers_.Insert(component, blocker); !added) {
-        ReleasePreloadMaterial(blocker.material);
+        ReleasePolyteBlocker(blocker);
         ReportLodFailure(component, added.Error());
     }
+}
+
+void RenderSceneSubsystem::ReleasePolyteBlocker(SkinnedPolyteBlocker& blocker) noexcept {
+    ReleasePreloadMaterial(blocker.material);
+    ReleasePreloadMaterial(blocker.polyteOverride);
 }
 
 RenderMeshKey RenderSceneSubsystem::SkinnedMeshKeyOf(ObjectHandle component,
@@ -655,19 +673,18 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
     }
 
     for (const SceneMaterialRef& material : preload.materials) {
-        if (material.IsNull()) {
-            continue;
-        }
-
-        MaterialRenderInfo materialInfo;
-        if (!connection_->FindMaterial(material, materialInfo)) {
+        if (!IsPreloadMaterialReady(material)) {
             return false;
         }
+    }
 
-        // 쓸 수 없는 머티리얼은 기다리지 않는다(section을 엔진 기본 머티리얼로 그린다).
-        if (materialInfo.state != MaterialRenderState::Failed &&
-            (materialInfo.state != MaterialRenderState::Ready ||
-             connection_->ShaderReadinessOf(material) == RenderSceneShaderReadiness::Waiting)) {
+    // 대체는 원래 머티리얼이 준비된 뒤에 안다.
+    if (!UsePreloadOverrides(component, info, preload)) {
+        return false;
+    }
+
+    for (const SceneMaterialRef& material : preload.polyteOverrides) {
+        if (!IsPreloadMaterialReady(material)) {
             return false;
         }
     }
@@ -764,6 +781,61 @@ bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const Mes
     return true;
 }
 
+bool RenderSceneSubsystem::UsePreloadOverrides(ObjectHandle component, const MeshRenderInfo& info,
+                                               SkinnedLodPreload& preload) noexcept {
+    const bool uses = UsesPolyteOverrides(component, render::RenderInstanceKind::SkinnedMesh, info);
+    const usize sections = uses ? preload.materials.Size() : 0;
+    for (usize section = sections; section < preload.polyteOverrides.Size(); ++section) {
+        preload.textures.usesDirty =
+            preload.textures.usesDirty || !preload.polyteOverrides[section].IsNull();
+        ReleasePreloadMaterial(preload.polyteOverrides[section]);
+    }
+
+    if (auto resized = preload.polyteOverrides.TryResize(sections); !resized) {
+        ReportLodFailure(component, resized.Error());
+        return false;
+    }
+
+    for (usize section = 0; section < sections; ++section) {
+        SceneMaterialRef& held = preload.polyteOverrides[section];
+        const SceneMaterialRef next = PolyteOverrideOf(preload.materials[section]);
+        if (held == next) {
+            continue;
+        }
+
+        preload.textures.usesDirty = true;
+        ReleasePreloadMaterial(held);
+        if (next.IsNull()) {
+            continue;
+        }
+
+        if (auto used = connection_->UseMaterial(next, MaterialUserKind::Measured); !used) {
+            ReportLodFailure(component, used.Error());
+            return false;
+        }
+
+        held = next;
+    }
+
+    return true;
+}
+
+bool RenderSceneSubsystem::IsPreloadMaterialReady(const SceneMaterialRef& material) const noexcept {
+    if (material.IsNull()) {
+        return true;
+    }
+
+    MaterialRenderInfo info;
+    if (!connection_->FindMaterial(material, info)) {
+        return false;
+    }
+
+    // 쓸 수 없는 머티리얼은 기다리지 않는다(section을 엔진 기본 머티리얼로 그린다).
+    return info.state == MaterialRenderState::Failed ||
+           (info.state == MaterialRenderState::Ready &&
+            connection_->ShaderReadinessOf(material) != RenderSceneShaderReadiness::Waiting);
+}
+
 void RenderSceneSubsystem::ReleasePreloadMaterial(SceneMaterialRef& material) noexcept {
     if (!material.IsNull() && !releasedMaterials_.TryPushBack(material)) {
         connection_->UnuseMaterial(material, MaterialUserKind::Measured);
@@ -779,7 +851,12 @@ void RenderSceneSubsystem::ReleasePreload(SkinnedLodPreload& preload) noexcept {
         ReleasePreloadMaterial(material);
     }
 
+    for (SceneMaterialRef& material : preload.polyteOverrides) {
+        ReleasePreloadMaterial(material);
+    }
+
     preload.materials.Clear();
+    preload.polyteOverrides.Clear();
     ReleaseTextureUser(preload.textures);
     if (preload.meshUsed && !releasedMeshes_.TryPushBack(preload.mesh)) {
         connection_->UnuseMesh(preload.mesh);
@@ -807,7 +884,7 @@ void RenderSceneSubsystem::ClearMeshLods() noexcept {
     });
     lodPreloads_.Clear();
     polyteBlockers_.ForEach([this](const ObjectHandle&, SkinnedPolyteBlocker& blocker) noexcept {
-        ReleasePreloadMaterial(blocker.material);
+        ReleasePolyteBlocker(blocker);
     });
     polyteBlockers_.Clear();
     for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {

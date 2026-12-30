@@ -174,6 +174,8 @@ struct FakeResources final : public RenderSceneResources {
         AssetId firstVolume{};
         // Ready 머티리얼을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절).
         material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
+        // Ready 머티리얼의 Polyte 대체 머티리얼이다(12.4절).
+        AssetId polyteOverride{};
     };
 
     bool UsesAssetManager(const AssetManager& manager) const noexcept override {
@@ -355,6 +357,7 @@ struct FakeResources final : public RenderSceneResources {
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
         out.polyte = entry->polyte;
+        out.polyteOverride = ready ? entry->polyteOverride : AssetId{};
         out.hasTexturedShape = entry->hasTexturedShape;
         out.worldOffsetReach = entry->worldOffsetReach;
         out.displacementReach = entry->displacementReach;
