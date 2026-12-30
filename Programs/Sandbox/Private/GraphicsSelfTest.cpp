@@ -78,6 +78,7 @@
 #include "SwapChainShareSelfTest.h"
 #include "ViewDimensionSelfTest.h"
 #include "VirtualShadowPagesSelfTest.h"
+#include "VirtualShadowRequestSelfTest.h"
 #include "VolumeLightmapSelfTest.h"
 #include "TextureViewSelfTest.h"
 #include "ToonProfileAtlasSelfTest.h"
@@ -667,6 +668,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunRadiaSceneChecks(name, device, result.triangle.GetAllocator());
         failures += RunRaySceneChecks(name, device, result.triangle.GetAllocator());
         failures += RunVirtualShadowPagesChecks(name, device, result.triangle.GetAllocator());
+        failures += RunVirtualShadowRequestChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteCullChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteRasterChecks(name, device, result.triangle.GetAllocator());
         failures += RunPolyteMaterialClusterChecks(name, device, result.triangle.GetAllocator());
