@@ -6,6 +6,7 @@
 #include "FrameGenerationScreenTest.h"
 #include "GraphicsDeviceTraits.h"
 #include "InputEventLog.h"
+#include "MaterialSceneSelection.h"
 #include "MaterialShowcaseExhibits.h"
 #include "MaterialShowcaseLayout.h"
 #include "MaterialShowcaseTour.h"
@@ -6172,6 +6173,11 @@ uint32 RunGameHudSelfTest() noexcept {
 }
 
 uint32 RunEngineHostSelfTest() noexcept {
+    // 이 창 시험만 고른 실행이다(--self-test-scenes, Renderer 22.11절).
+    if (SelectsMaterialScenes() && MaterialSceneSelected("FRAMEGENERATIONSCREEN")) {
+        return CheckFrameGenerationScreen() == 1 ? 1u : 0u;
+    }
+
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
     (void)framesText.TryAppendFormat("{}", SelfTestFrames);

@@ -14,7 +14,8 @@ namespace sandbox {
 //
 // 이름 CHECKS는 장면이 아니라 렌더러의 나머지 검사 전부다. "CHECKS"는 그 검사만, "CHECKS,PY"는 그
 // 검사와 장면 PY를 고른다. 이름이 따로 있는 검사는 CHECKS 없이 하나씩 고른다(GraphicsSelfTest.cpp의
-// NamedRendererChecks — 예: "OPTICALFLOW,LENSFLARE").
+// NamedRendererChecks — 예: "OPTICALFLOW,LENSFLARE"). FRAMEGENERATIONSCREEN은 --self-test의 엔진
+// 호스트 검사 가운데 프레임 생성의 창 시험만 고른다.
 
 // 쉼표로 나눈 이름 목록을 고른다. 비었거나 대문자와 쉼표가 아닌 글자가 있으면 거짓이고 고른 것은
 // 그대로다. 목록은 프로세스가 끝날 때까지 살아야 한다(명령줄 인자).
