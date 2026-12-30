@@ -593,8 +593,21 @@ public:
     // CapacityExceeded(세션을 새로 열어야 한다), NetStateCapture::Capture의 오류(그 앞의 객체는
     // 담겼고, 나머지는 다음 패스에 담는다). 등록을 풀지 않은 채 회수된 객체는 오류를 남기고, 처음
     // 상태를 담기 전에 파괴 요청된 객체는 오류 없이 등록을 푼다. subobject면 그것만 뺀다.
+    //
+    // jobs를 주면 양자화를 나눠 돈다. 결과는 같다. 주지 않으면 이 스레드가 모두 한다.
     ROCKS_NETREPLICATION_API Result<void> BeginPass(uint32 serverTick,
-                                                    const NetValueContext& context) noexcept;
+                                                    const NetValueContext& context,
+                                                    NetJobRunner* jobs = nullptr) noexcept;
+
+    // 마지막 BeginPass가 담은 것이다. 실패했으면 모두 0이다.
+    const NetCaptureResult& LastCapture() const noexcept {
+        return lastCapture_;
+    }
+
+    // 양자화를 나누는 크기를 줄인다(NetStateCapture::LimitBatches). 시험이 쓴다.
+    void LimitCaptureBatches(uint32 objects, uint32 jobs) noexcept {
+        capture_.LimitBatches(objects, jobs);
+    }
 
     // Custom 객체를 받을 연결을 필터에 묻고, Spatial 객체를 받을 연결을 거리로 다시 정한다.
     // BeginPass 뒤, Rpcs().BeginPass 앞에 송신 단계마다 부른다. 그런 객체가 없어도 부른다. 새
@@ -1717,6 +1730,7 @@ private:
     const NetSchemaTable* table_;
     NetStateStore store_;
     NetStateCapture capture_;
+    NetCaptureResult lastCapture_;
     NetGroupSet groups_;
     NetFilterSet filters_;
     NetInterest interest_;

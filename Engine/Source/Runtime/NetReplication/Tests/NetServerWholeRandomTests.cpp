@@ -90,6 +90,8 @@ struct Seen {
     uint32 lost = 0;         // 잃거나 늦은 패킷
     uint32 large = 0;        // 신뢰 메시지
     uint32 slowestQuiet = 0; // 조용해진 뒤 끝날 때까지의 패스
+    uint32 manyJobs = 0;     // 양자화의 작업이 둘 이상이던 패스
+    uint32 manyBatches = 0;  // 양자화의 묶음이 둘 이상이던 패스
 };
 
 struct SceneDesc {
@@ -123,6 +125,8 @@ public:
         host_.server.tickMs = tickMs_;
         host_.server.judges = desc.judges != nullptr ? desc.judges : desc.jobs;
         Server().SetKeepsPages(desc.keepsPages);
+        // 한 패스에 몇 개만 바뀌므로 작업과 묶음을 줄인다. 크기는 나가는 것과 무관하다.
+        Server().LimitCaptureBatches(1 + desc.seed % 3, 2 + desc.seed % 2);
         Server().SetTrafficDetail(measuresFields_);
         const uint32 refineMs = Refines[Below(4)];
         const uint32 delayMs = Delays[Below(4)];
@@ -1371,10 +1375,12 @@ private:
         }
 
         ServerSide& server = host_.server;
-        const auto passed = Server().BeginPass(++server.tick, server.context);
+        const auto passed = Server().BeginPass(++server.tick, server.context, server.judges);
         failing_.DisableFailure();
         CHECK((passed || passed.Error() == ErrorCode::OutOfMemory));
         seen.shortages += passed ? 0 : 1;
+        seen.manyJobs += Server().LastCapture().jobs > 1 ? 1 : 0;
+        seen.manyBatches += Server().LastCapture().batches > 1 ? 1 : 0;
         server.Judge();
         Server().Rpcs().BeginPass(NowNs());
         if (!IsScopeRight()) {
@@ -2094,6 +2100,8 @@ void Add(Seen& all, const Seen& one) noexcept {
     all.shortages += one.shortages;
     all.lost += one.lost;
     all.large += one.large;
+    all.manyJobs += one.manyJobs;
+    all.manyBatches += one.manyBatches;
     all.slowestQuiet = math::Max(all.slowestQuiet, one.slowestQuiet);
 }
 
@@ -2134,6 +2142,7 @@ TEST(NetServerWhole_RandomChangesKeepThePromises) {
     CHECK((all.rejoined > 25 && all.shortages > 120 && all.lost > 2'400 && all.large > 780));
     CHECK((all.blocks > 17'000 && all.stays > 4'000 && all.stops > 11'000));
     CHECK((all.asks > 3'000 && all.levels > 8'500));
+    CHECK((all.manyJobs > 150 && all.manyBatches > 50));
     // 조용해진 뒤 끝나는 데 걸리는 패스다. 한도(QuietLimit)는 넉넉하므로 따로 본다.
     CHECK(all.slowestQuiet < 80);
 }

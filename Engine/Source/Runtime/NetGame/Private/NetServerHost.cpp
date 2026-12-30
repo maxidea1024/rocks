@@ -619,6 +619,8 @@ void NetServerHost::RecordStages(const AllocationStats& memory) noexcept {
         host.Record(StatTickStageMs[index], static_cast<double>(elapsed) * MsPerNs);
     }
 
+    const uint64 captured = times.WorkNs(NetStage::SendCapture);
+    host.Record(StatTickCaptureWorkMs, static_cast<double>(captured) * MsPerNs);
     const uint64 judged = times.WorkNs(NetStage::SendJudge);
     host.Record(StatTickJudgeWorkMs, static_cast<double>(judged) * MsPerNs);
     const uint64 written = times.WorkNs(NetStage::SendWrite);

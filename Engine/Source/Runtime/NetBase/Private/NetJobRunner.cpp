@@ -8,6 +8,7 @@
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
+#include <Platform/FloatingPointEnvironment.h>
 #include <Platform/PlatformMath.h>
 #include <Platform/Thread.h>
 #include <Task/ParallelFor.h>
@@ -55,6 +56,8 @@ struct NetJobRun {
     Allocator* allocator = nullptr;
     uint64 base = 0; // netJob의 Run 번호
     uint32 workers = 1;
+    // 부른 스레드의 부동소수점 환경이다. 다르면 같은 값이 다른 byte가 된다.
+    bool isExact = platform::IsDeterministicFloatingPointEnvironment();
     // Parallel에서 지금 쓰이는 worker 번호와 한 번이라도 쓰인 번호다.
     uint64 busy = 0;
     uint64 used = 0;
@@ -83,6 +86,7 @@ struct NetJobRun {
     void RunBatch(usize begin, usize end) noexcept {
         const uint32 worker = TakeWorker();
         const uint64 startNs = platform::MonotonicNanoseconds();
+        ROCKS_ASSERT(platform::IsDeterministicFloatingPointEnvironment() == isExact);
         {
             const NetJobScope scope(*allocator);
             for (usize index = begin; index < end; ++index) {
@@ -98,6 +102,7 @@ struct NetJobRun {
 
 void RunInOrder(void* context) noexcept {
     NetJobRun& run = *static_cast<NetJobRun*>(context);
+    ROCKS_ASSERT(platform::IsDeterministicFloatingPointEnvironment() == run.isExact);
     const NetJobScope scope(*run.allocator);
     for (usize index = 0; index < run.count; ++index) {
         run.Call(index, 0);

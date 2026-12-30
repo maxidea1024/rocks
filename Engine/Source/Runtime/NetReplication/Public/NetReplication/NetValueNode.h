@@ -76,6 +76,10 @@ struct NetValueNode {
     bool hasBlocks = false;
     // 값이나 그 안에 객체 참조가 있다.
     bool hasObjects = false;
+    // 양자화가 할당하지도, 실패하지도, 함께 쓰는 표를 고치지도 않는다. 잘릴 수만 있다. 그래서
+    // worker가 해도 된다(7.37절). 허용 목록이다: 새 형식은 그것을 확인하고 켠다. 해시에 들지
+    // 않는다.
+    bool isPlain = false;
     // 객체 참조를 번호로만 싣는다. 레벨에 저장된 이름으로는 가리키지 않는다(NetSchemaSource).
     bool numberedObjects = false;
     // 필드 지정자가 하나도 없는 벡터다(net.schema가 표시한다).

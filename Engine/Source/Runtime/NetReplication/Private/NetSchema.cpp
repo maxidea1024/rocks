@@ -8,11 +8,12 @@
 #include <Core/Error.h>
 #include <NetBase/NetMemory.h>
 #include <NetReplication/NetReplicationStats.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::net {
 namespace {
 
-// 새 값을 만드는 칸이다. 대부분의 필드는 할당 없이 여기에 든다.
+// 새 값을 만드는 칸이다. 대부분의 필드는 할당 없이 여기에 든다. 이보다 큰 필드는 평범하지 않다.
 class ScratchCell {
 public:
     ScratchCell(Allocator& allocator, usize size) noexcept : large_(allocator), size_(size) {
@@ -32,7 +33,7 @@ public:
     }
 
 private:
-    alignas(NetStateAlignment) uint8 small_[256] = {};
+    alignas(NetStateAlignment) uint8 small_[NetPlainStateBytes] = {};
     Array<uint64> large_;
     usize size_;
 };
@@ -134,12 +135,35 @@ Result<bool> NetSchema::Quantize(usize field, const void* value, Span<uint8> sta
     }
 
     if (ops.Clamped()) {
-        ReportClamped(field, context);
+        NoteClamped(field, context);
     }
 
     uint8* target = state.Data() + node.stateOffset;
     return IsKeyedForm(node.form) ? ops.AdoptKeyed(node, target, cell.Value())
                                   : Result<bool>::Success(Adopt(node, target, cell.Value()));
+}
+
+bool NetSchema::QuantizePlain(usize field, const void* value, Span<uint8> state,
+                              bool& clamped) const noexcept {
+    ROCKS_ASSERT(state.Size() >= stateSize_);
+    ROCKS_ASSERT(field < 64 && (plainFields_ >> field & 1) != 0);
+    const NetValueNode& node = FieldNode(field);
+    alignas(NetStateAlignment) uint8 cell[NetPlainStateBytes];
+    platform::MemoryZero(cell, node.stateSize);
+    const NetValueContext context;
+    NetValueOps ops(nodes_.View(), *allocator_, context);
+    if (!ops.Quantize(node, MemberOf(fields_[field], value), cell)) {
+        platform::Fatal("A network field marked as plain could not be quantized");
+    }
+
+    clamped = ops.Clamped();
+    uint8* target = state.Data() + node.stateOffset;
+    if (platform::MemoryCompare(target, cell, node.stateSize) == 0) {
+        return false;
+    }
+
+    platform::MemoryCopy(target, cell, node.stateSize);
+    return true;
 }
 
 bool NetSchema::DropObjects(usize field, Span<uint8> state,
@@ -265,7 +289,7 @@ uint64 NetSchema::RejectedCount(usize field) const noexcept {
         .Load<platform::MemoryOrder::Relaxed>();
 }
 
-void NetSchema::ReportClamped(usize field, const NetValueContext& context) const noexcept {
+void NetSchema::NoteClamped(usize field, const NetValueContext& context) const noexcept {
     const uint64 before = platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(
         &counters_[field * CounterCount], 1);
     if (context.stats != nullptr) {

@@ -557,7 +557,7 @@ ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& 
 }
 
 void ServerSide::Pass(bool mayFail) noexcept {
-    const auto passed = replication.BeginPass(++tick, context);
+    const auto passed = replication.BeginPass(++tick, context, judges);
     CHECK((passed || (mayFail && passed.Error() == ErrorCode::OutOfMemory)));
     Judge();
 }
