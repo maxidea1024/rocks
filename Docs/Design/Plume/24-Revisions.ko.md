@@ -285,3 +285,4 @@
 - [24.173 PU8h3 PU8 완료 확인](24-Revisions/24.173-Pu8h3CompletionChecks.ko.md)
 - [24.174 PU6c 렌더 데이터 설계 교차 검증](24-Revisions/24.174-Pu6cDesignReview.ko.md)
 - [24.175 PU6c1 렌더 장면 입자 행 구현](24-Revisions/24.175-Pu6c1ParticleRows.ko.md)
+- [24.176 PU6c2 효과 컴포넌트 장면 연결 구현](24-Revisions/24.176-Pu6c2EffectScene.ko.md)

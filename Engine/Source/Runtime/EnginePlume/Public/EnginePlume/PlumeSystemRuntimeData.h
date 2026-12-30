@@ -18,6 +18,7 @@
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEmitterSimSettings.h>
 #include <Plume/PlumePortRuntime.h>
+#include <Plume/PlumeRenderOverrides.h>
 #include <Plume/PlumeRendererBoundsNames.h>
 #include <Plume/PlumeSimUserParameter.h>
 #include <Plume/PlumeSystemSimSettings.h>
@@ -42,6 +43,8 @@ namespace rocks {
 //   기본 객체로 만든다)와 그 포인터 테이블이다(효과 컴포넌트 override가 없을 때 인스턴스
 //   userPorts).
 // - requireCurrentFrameData: 실효 phase 계산에 쓴다(거짓이면 ForceFirst — 8.22.6절).
+// - renderOverrides: 시스템 자산의 렌더 덮어쓰기 사본이다(효과 컴포넌트가 준비 통지에서 자기
+//   필드에 쓴다 — 10.18.4절, PUD433).
 // - boundsCalculators·boundsNames: 렌더러에서 푼 경계 서술과 그 열 이름(slot마다 같은 차례 —
 //   서술의 이름 view가 boundsNames 문자열을 가리킨다, 10.14.6절).
 // - spriteRenderers·ribbonRenderers·meshRenderers·lightRenderers: 켜진 이미터의 켜진 렌더러
@@ -67,6 +70,7 @@ struct ROCKS_ENGINEPLUME_API PlumeSystemRuntimeData final : ComponentAssetShared
     Array<PlumeEmitterSimSettings> emitters;
     Array<PlumeSimUserParameter> userParameters;
     bool requireCurrentFrameData = true;
+    PlumeRenderOverrides renderOverrides;
 
     // userParameters의 이름·값 원본이다(userParameters가 가리킨다).
     Array<String> userNames;

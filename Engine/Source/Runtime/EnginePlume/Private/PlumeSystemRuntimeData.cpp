@@ -665,6 +665,7 @@ MakeResult MakePlumeSystemRuntimeData(PlumeCompiledSystemData&& compiled,
         return MakeResult::Failure(assigned.Error());
     }
 
+    data.renderOverrides = system.renderOverrides;
     auto systemBounds = RuntimeBounds(system.fixedBounds);
     if (!systemBounds) {
         Log::Error(LogEnginePlume, "Plume system {System} fixed bounds are not finite or min > max",

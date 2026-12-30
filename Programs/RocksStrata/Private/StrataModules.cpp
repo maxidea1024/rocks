@@ -59,6 +59,7 @@ constexpr StringView StrataRuntimeModules[] = {
     "ModularGameplay",
     "NetGame",
     "Plume",
+    "PlumeRender",
     "PlumeSchema",
     "ProceduralMesh",
     "SaveGame",

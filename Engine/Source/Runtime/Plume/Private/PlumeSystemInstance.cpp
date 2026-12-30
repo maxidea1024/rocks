@@ -232,6 +232,10 @@ int32 PlumeSystemInstance::TickCount() const noexcept {
     return tickCount_;
 }
 
+uint64 PlumeSystemInstance::TickSerial() const noexcept {
+    return tickSerial_;
+}
+
 int32 PlumeSystemInstance::RandomSeed() const noexcept {
     return randomSeed_;
 }

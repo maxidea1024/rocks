@@ -217,6 +217,13 @@ public:
     float Age() const noexcept;
     int32 TickCount() const noexcept;
 
+    // 되돌리지 않는 tick 표지다(Docs/Design/Plume/10-Renderers/10.18-Pu6cRenderData.ko.md 10.18.4절
+    // — TickCount와 함께 늘지만 reset·warmup이 0으로 되돌리지 않는다). 값은 인스턴스마다 다른
+    // 시작점(상위 32 bit)에서 시작하므로 다른 인스턴스·같은 주소에 다시 만든 인스턴스와 겹치지
+    // 않는다. 장면 표현이 "지난 알림 뒤 tick했는가"를 이 값이 바뀌었는지로 판단한다.
+    //   if (instance->TickSerial() != seenSerial) { seenSerial = instance->TickSerial(); ... }
+    uint64 TickSerial() const noexcept;
+
     // 인스턴스 시드(8.16.4절)와 지금 실행의 시드 offset이다. Engine.System.RandomSeed = 시드 +
     // offset.
     int32 RandomSeed() const noexcept;
@@ -319,6 +326,7 @@ private:
     Array<PlumeEngineEmitterFrame> previousEmitterFrames_;
     float age_ = 0.0f;
     int32 tickCount_ = 0;
+    uint64 tickSerial_ = 0; // 되돌리지 않는 tick 표지(만들 때 고유 시작점)
     int32 randomSeed_ = 0;
     int32 randomSeedOffset_ = 0;
     AssetId systemAsset_{};
