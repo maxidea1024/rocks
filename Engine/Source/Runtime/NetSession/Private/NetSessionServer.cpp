@@ -319,9 +319,11 @@ NetFrameOutcome NetSessionServer::OnFrame(NetConnection& connection, NetFrameKin
                                                          : NetFrameOutcome::Rejected;
 }
 
-bool NetSessionServer::WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept {
+bool NetSessionServer::WriteFrames(NetConnection& connection, NetPacketWriter& packet,
+                                   uint32 worker) noexcept {
     NetSessionPlayer* player = PlayerOf(connection);
-    return player != nullptr && ReceivesContent(*player) && handler_->WriteFrames(*player, packet);
+    return player != nullptr && ReceivesContent(*player) &&
+           handler_->WriteFrames(*player, packet, worker);
 }
 
 bool NetSessionServer::WantsWholePacket(NetConnection& connection) noexcept {

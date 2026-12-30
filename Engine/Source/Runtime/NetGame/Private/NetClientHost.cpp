@@ -486,7 +486,7 @@ void NetClientHost::OnPlayerStart(const NetPlayerStart& start) noexcept {
     }
 }
 
-bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept {
+bool NetClientHost::WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept {
     return calls_ && calls_->WriteFrames(packet);
 }
 

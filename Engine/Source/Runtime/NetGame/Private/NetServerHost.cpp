@@ -881,7 +881,8 @@ uint32 NetServerHost::ReplicationLinkOf(uint32 connectionId) const noexcept {
     return 0;
 }
 
-bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet) noexcept {
+bool NetServerHost::WriteFrames(NetSessionPlayer& player, NetPacketWriter& packet,
+                                uint32) noexcept {
     for (Entry& entry : players_) {
         if (entry.connectionId == player.Id() && entry.link != 0) {
             const bool hasMore = replication_->WriteState(entry.link, packet);

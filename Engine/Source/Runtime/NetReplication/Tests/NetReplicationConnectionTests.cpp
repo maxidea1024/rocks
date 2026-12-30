@@ -36,7 +36,7 @@ struct Sender final : public NetConnectionClient, public NetMessageSender {
         }
     }
 
-    bool WriteFrames(NetConnection&, NetPacketWriter& packet) noexcept override {
+    bool WriteFrames(NetConnection&, NetPacketWriter& packet, uint32) noexcept override {
         return server.replication.WriteState(connection, packet, server.context);
     }
 
