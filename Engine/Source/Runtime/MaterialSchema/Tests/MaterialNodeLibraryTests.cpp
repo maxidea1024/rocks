@@ -4,6 +4,8 @@
 #include <MaterialSchema/MaterialNodeLibrary.h>
 #include <MaterialSchema/MaterialNodeLibraryListener.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallInput.generated.h>
+#include <MaterialSchema/Nodes/Functions/FunctionCallProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackDefaults.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/LayerStackLayer.generated.h>
 #include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
@@ -424,6 +426,58 @@ TEST(MaterialNodeLibrary_AssetReferencePaths) {
     const Span<const MaterialNodeDefinition> lists[] = {nodes};
     auto registered = library.Register(Group("References", lists));
     CHECK(registered.IsOk());
+}
+
+// 핀 원소 선언은 id가 있는 struct 배열이고 이름과 에셋 필드도 그 원소의 것이다(Docs/Design/
+// MaterialEditor 7.7절). 아니면 노드를 등록하지 않는다.
+TEST(MaterialNodeLibrary_PinElements) {
+    constexpr auto Element = &GeneratedType<FunctionCallInput>::Schema;
+    const auto isAccepted = [](Span<const MaterialPinElementField> fields,
+                               nodegraph::DynamicPinsFn pins,
+                               MaterialPropertiesSchemaFn properties =
+                                   &GeneratedType<FunctionCallProperties>::Schema) noexcept {
+        SystemAllocator allocator;
+        MaterialNodeLibrary library(allocator);
+        const MaterialNodeDefinition nodes[] = {LibraryNode("Test.Elements")
+                                                    .Properties(properties)
+                                                    .DynamicPins(pins)
+                                                    .PinElements(fields)};
+        const Span<const MaterialNodeDefinition> lists[] = {nodes};
+        auto registered = library.Register(Group("Elements", lists));
+        return registered.IsOk();
+    };
+    const MaterialPinElementField wrong[] = {
+        {.field = "inputs"}, // 원소 schema가 없다.
+        {.field = "none", .elementSchema = Element},
+        {.field = "materialFunction", .elementSchema = Element}, // 배열이 아니다.
+        // 원소 schema가 다르다.
+        {.field = "outputs", .elementSchema = Element},
+        // 이름 필드와 빈 이름은 함께 준다.
+        {.field = "inputs", .elementSchema = Element, .nameField = "inputName"},
+        {.field = "inputs", .elementSchema = Element, .emptyName = "In"},
+        // 글 필드가 아니다.
+        {.field = "inputs", .elementSchema = Element, .nameField = "id", .emptyName = "In"},
+        // 에셋 필드와 접두도 함께 주고, 에셋 필드는 에셋 참조다.
+        {.field = "inputs", .elementSchema = Element, .assetField = "inputName"},
+        {.field = "inputs", .elementSchema = Element, .assetField = "id", .pinPrefix = "P_"},
+    };
+    for (const MaterialPinElementField& field : wrong) {
+        CHECK(!isAccepted(Span<const MaterialPinElementField>(&field, 1), &NoDynamicPins));
+    }
+
+    // 원소에 Guid 필드 "id"가 없다.
+    const MaterialPinElementField layers[] = {
+        {.field = "layers", .elementSchema = &GeneratedType<LayerStackLayer>::Schema}};
+    CHECK(!isAccepted(layers, &NoDynamicPins, &GeneratedType<LayerStackDefaults>::Schema));
+
+    const MaterialPinElementField inputs{
+        .field = "inputs", .elementSchema = Element, .nameField = "inputName", .emptyName = "In"};
+    const MaterialPinElementField twice[] = {inputs, inputs};
+    CHECK(!isAccepted(twice, &NoDynamicPins));
+    const MaterialPinElementField once[] = {inputs};
+    // 동적 핀이 없는 노드는 원소로 핀을 만들지 않는다.
+    CHECK(!isAccepted(once, nullptr));
+    CHECK(isAccepted(once, &NoDynamicPins));
 }
 
 // 등록 순서로 묶음이 나오고, 이동한 등록은 한 번만 뺀다.

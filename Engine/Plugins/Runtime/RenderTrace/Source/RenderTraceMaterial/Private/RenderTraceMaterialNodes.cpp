@@ -25,6 +25,7 @@ constexpr uint8 RenderTraceOutputWidth = 1;
 
 // inputs의 원소마다 float 핀 하나다. 키가 원소의 id라서 순서를 옮겨도 연결이 남는다. 물리 재질의
 // 이름은 에셋을 읽어야 안다. 핀 계산은 에셋을 읽지 않으므로 이름은 번호다(지형 출력과 같다).
+// 편집기는 에셋의 이름을 보인다(MaterialPinElementField::assetField).
 Result<void> AddRenderTraceInputPin(const nodegraph::DynamicPinsInput& input,
                                     nodegraph::PinList& out, Guid id, usize index) noexcept {
     if (id == Guid{}) {
@@ -86,11 +87,19 @@ constexpr material::MaterialAssetReferenceField RenderTraceReferences[] = {
      &GeneratedType<RenderTracePhysicalMaterialInput>::Schema},
 };
 
+constexpr material::MaterialPinElementField RenderTraceElements[] = {
+    {.field = RenderTraceInputsField,
+     .elementSchema = &GeneratedType<RenderTracePhysicalMaterialInput>::Schema,
+     .assetField = "physicalMaterial",
+     .pinPrefix = RenderTraceMaterialPinPrefix},
+};
+
 constexpr material::MaterialNodeDefinition RenderTraceNodeDefinitions[] = {
     material::MaterialNode(RenderTracePhysicalMaterialOutputNodeType)
         .Properties(&GeneratedType<RenderTracePhysicalMaterialOutputProperties>::Schema)
         .DynamicPins(&RenderTraceOutputPins)
         .AssetReferences(RenderTraceReferences)
+        .PinElements(RenderTraceElements)
         .Menu("Physical Material Output", RenderTraceMenuCategory, "Surface",
               "Outputs one value per physical material. A render trace returns the physical "
               "material with the largest value."),

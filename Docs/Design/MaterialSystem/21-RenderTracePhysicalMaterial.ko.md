@@ -82,7 +82,7 @@ struct RenderTracePhysicalMaterialInput {
 };
 ```
 
-- 속성은 `inputs` 배열 하나다. 핀은 배열 순서의 float 동적 핀이고, 표시 이름은 `Input 1`부터 세는 번호다. UE는 물리 재질의 이름을 쓰지만, 핀 계산은 에셋을 읽지 않는다(지형 출력 노드와 같다). 물리 재질의 이름은 속성 창에 보인다.
+- 속성은 `inputs` 배열 하나다. 핀은 배열 순서의 float 동적 핀이고, 표시 이름은 `Input 1`부터 세는 번호다. UE는 물리 재질의 이름을 쓰지만, 핀 계산은 에셋을 읽지 않는다(지형 출력 노드와 같다). 에디터는 그 자리에 물리 재질의 이름을 보인다(MaterialEditor 7.7절).
 - 오류: 재질 없음 "Physical material not set.", 없는 에셋이나 다른 클래스 "Physical material is missing or is not a PhysicalMaterial asset"(`MaterialSourceProvider::HasPhysicalMaterial` — 번역 키에도 든다), 연결 없음 "Input missing"(공통 `MaterialCustomOutputMissing::Error`), 17번째 입력.
 - 추가 출력 이름은 `RenderTracePhysicalMaterial`, 정의 이름은 `RENDER_TRACE_PHYSICAL_MATERIAL`이다. 지형 출력 이름 `PhysicalMaterial`과 달라야 한다: 그 이름은 지형 셰이더를 켠다(`usesTerrainGrass`).
 - 함수 안에 있어도 출력이다(6.12절의 공통 규칙). UE는 함수 안의 노드가 목록을 채우지 못해 아무 일도 하지 않는다. 노드가 둘이면 공통 오류("The material can contain only one …")다.

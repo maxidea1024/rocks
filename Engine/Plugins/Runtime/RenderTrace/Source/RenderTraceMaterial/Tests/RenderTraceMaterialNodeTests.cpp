@@ -5,6 +5,7 @@
 #include <MaterialCompiler/Tests/MaterialGraphFixture.h>
 #include <MaterialCompiler/Tests/MaterialRegisteredEnv.h>
 #include <MaterialSchema/MaterialGuidPinKey.h>
+#include <MaterialSchema/MaterialNodeDefinition.h>
 #include <MaterialSchema/MaterialUnrealClassEntry.h>
 #include <RenderTraceMaterial/RenderTraceMaterialModule.h>
 #include <RenderTraceMaterial/RenderTraceMaterialNodes.h>
@@ -116,7 +117,13 @@ TEST(RenderTraceMaterial_MatchesUnrealClass) {
     REQUIRE(registered);
     auto nodes = library.Current();
     REQUIRE(nodes);
-    CHECK(nodes.Value()->Find(RenderTracePhysicalMaterialOutputNodeType) != nullptr);
+    const MaterialNodeDefinition* definition =
+        nodes.Value()->Find(RenderTracePhysicalMaterialOutputNodeType);
+    REQUIRE(definition != nullptr);
+    // 편집기가 이 접두로 핀의 원소를 찾아 물리 재질의 이름을 보인다. 핀의 키와 같아야 한다.
+    REQUIRE(definition->pinElements.Size() == 1);
+    CHECK(definition->pinElements[0].pinPrefix == InputPinPrefix);
+    CHECK(definition->pinElements[0].assetField == StringView("physicalMaterial"));
     usize rows = 0;
     for (const MaterialUnrealClassEntry& entry : MaterialUnrealClassEntries()) {
         if (entry.node == RenderTracePhysicalMaterialOutputNodeType) {

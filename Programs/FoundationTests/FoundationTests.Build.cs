@@ -344,8 +344,8 @@ public abstract class TestsModule : ModuleRules
             "StaticLighting", "StaticLightingWorld", "Terrain", "Texture", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The material preview tests edit a material package (EditorBackend documents) and store the preview shape in a Config test fixture
-        // context (Docs/Design/MaterialEditor section 6.5).
-        ["EditorMaterial"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing"],
+        // context (Docs/Design/MaterialEditor section 6.5). The pin element tests edit the TerrainMaterial nodes (section 7.7).
+        ["EditorMaterial"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "TerrainMaterial"],
         // The texture view tests upload cooked textures through the render caches (Docs/Design/TextureEditor.ko.md section 7.3).
         ["EditorTexture"] = ["AssetTestFixtures", "ContentHashing", "WorldIntegration"],
         // The thumbnail load tests load cooked packages through the AssetRuntime manager test rig (Docs/Design/RocksStrata section 52.6). The
