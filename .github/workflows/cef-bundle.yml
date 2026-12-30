@@ -1,22 +1,40 @@
 name: Cef bundle (temporary)
-# Temporary: third-party-tools.yml cannot be dispatched because it is not on the default branch. Removed before the merge.
+# Temporary check of the engine targets with the CEF files. Removed before the merge.
 on:
   push:
     branches: [claude/project-thread-hnqdzk]
     paths: [.github/workflows/cef-bundle.yml]
 permissions:
-  contents: write
-  actions: read
+  contents: read
 jobs:
-  publish:
-    runs-on: ubuntu-latest
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-14]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
         with:
-          name: third-party-Cef-macos-arm64-macos-15-intel
-          path: archives
-          run-id: "52813884815"
-          github-token: ${{ github.token }}
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload third-party-Cef-158.0.7-r1 --repo "$GITHUB_REPOSITORY" archives/*.tar.gz
+          global-json-file: global.json
+      - name: Install ISPC
+        shell: pwsh
+        run: ./Build/InstallIspc.ps1
+      - name: Bootstrap
+        run: dotnet msbuild Rocks.proj /t:ThirdPartyBootstrap /v:minimal
+      - name: Build EngineTests
+        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=EngineTests /p:NativeOutput=out/v /v:minimal
+      - name: Tests
+        run: |
+          ls -l out/v/bin/Cef
+          $(ls out/v/bin/*Tests | head -1) --filter WebBrowser,Chromium
+      - name: Build UiDemo
+        if: always()
+        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=UiDemo /p:NativeOutput=out/v /v:minimal
+      - name: Self-test
+        if: always()
+        run: ./out/v/bin/UiDemo --self-test
+      - name: Build Sandbox
+        if: always()
+        run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=Sandbox /p:NativeOutput=out/v /v:minimal

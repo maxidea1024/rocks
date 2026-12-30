@@ -144,6 +144,505 @@
     "patches": []
   },
   "hosts": {
+    "macos-arm64": {
+      "archive": {
+        "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-Cef-158.0.7-r1/Cef-158.0.7-r1-macos-arm64.tar.gz",
+        "sha256": "0b2240053647221d9305400bd4f28f22f6c5fb8afd26d8e3bd503cc05a6903a7",
+        "size": 154732006
+      },
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "sha256": "058c3827ffb827ff3edda471ae7e1bb1d1aa5931985f0126043ccd33409e792f",
+          "blake3": "c675120802bcf9a124f5b2a0d29497691411d82d080bb9e793235b56b29af098",
+          "size": 1662,
+          "role": "notice"
+        },
+        {
+          "path": "redist/Cef/CREDITS.html",
+          "sha256": "dfb7dd8d2377ba0c1eb35690fa60019a6c4b2cf2d732a6ffe64191b3b427d3d0",
+          "blake3": "e15ba6940edfcef6952c726b332718a7be89f4ea45e943e874c641813f1ec220",
+          "size": 5517269,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Chromium",
+          "sha256": "0c76c801e971a114e70e2aad43f545c7ed0eddf34edd0b9a6f8761e22368404c",
+          "blake3": "3b0e3bd4420c4bc9292e6bb18c1596ed13284f36f845d1f11b4ff3cbf9766568",
+          "size": 245793424,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Libraries/libvk_swiftshader.dylib",
+          "sha256": "09931353b90c6f525465071bd132cbd80ba51f4844f342174493a327acba1676",
+          "blake3": "d046138a29f9d9fb7c6a5e5789899028824f94a99a329ec96895704d7c0d2128",
+          "size": 16359600,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Libraries/libvulkan.dylib",
+          "sha256": "5c7909145e0203629ab2d67aaec42358b4e7a84dc1fbd36fdf9e1982af5981b2",
+          "blake3": "2c78ee9e69cc98cca3589fa8e1c772adac74f69403fa006efd0a7ebafa069ac4",
+          "size": 499376,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Libraries/vk_swiftshader_icd.json",
+          "sha256": "d717d915e31e7c27948b80b36ab34e2d897888114c5c7d0af835f93eb53e58f5",
+          "blake3": "f977d79dd5300719372b5b71d8244a4945f5cecff25068189f001aef1ec12a07",
+          "size": 110,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/Info.plist",
+          "sha256": "90babfe071f7d54a73e33c339532cd3b1b4b76281dcb2d17231ac109a8730a74",
+          "blake3": "77a0bcdd9c111b26223ada9a37f022bfe3d901932c820c9c95ba2199e15e0e83",
+          "size": 1096,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/af.lproj/locale.pak",
+          "sha256": "3268cd49be15051d20b5d8f5600dca4f6e68f257657d734acef29d07636a7863",
+          "blake3": "d88f1ed1745a63a6823e4804a4a9cadd7d97704188bd3ac6ad46ecfe05b23614",
+          "size": 658419,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/am.lproj/locale.pak",
+          "sha256": "845827d7a776b98af68dc8b7041b1050a3ea76500e7d2cc3e67c0d71d3540e51",
+          "blake3": "e002e5c21456e8a9010135bb7fe366f3590a11935715baee8f25422226d3b541",
+          "size": 1066407,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ar.lproj/locale.pak",
+          "sha256": "5c31289140e970a2d59925ee2a74e9286cc0e308ef30ff494e5aa86706aaf782",
+          "blake3": "bcdb0b45e339c04c7f47473a5d0dfb5cfebcae6f6449bdd24274e5f9de47be77",
+          "size": 1186763,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/bg.lproj/locale.pak",
+          "sha256": "c1579f690627c6b8300ba6edca24f160a92944d9de77d177ed8317494ae292b0",
+          "blake3": "fc1b2b9ec11aa84061ad9f0dc777c660d46f37d20aedf2867644a53f19cb6bf4",
+          "size": 1221186,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/bn.lproj/locale.pak",
+          "sha256": "bb4e586dedf8291c3104f7d140e983b15fcea5de97f2d38e671e6896fe79e857",
+          "blake3": "997d3a365d71670d0396a9f6100b681974b9427a6a0771286c721ec0da7803fc",
+          "size": 1561038,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ca.lproj/locale.pak",
+          "sha256": "0425c36c08013d8618e5cc868ba982351aafc1b9672df33384a1ab3ac54baf74",
+          "blake3": "fdcc1d80e94c68639c981a538d6151a55e4fa89d29d403bb676d0ebe385d57ce",
+          "size": 750833,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/chrome_100_percent.pak",
+          "sha256": "ad05c5523289f06d50d29769272478d81453f45b8142d8b47c758fa75627ca30",
+          "blake3": "dda934bfbe15a1b23df4d8176d4fb8c85f455a7f6e19dec05ccc18e3eb46d799",
+          "size": 520185,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/chrome_200_percent.pak",
+          "sha256": "ad5f7fb4770cf547119dd53b17357fe82cc570b511bbac85042de61783e61aa5",
+          "blake3": "e0909147bf837641b97279e8fdd290a763be501dca72b39258a654efcbd0d20d",
+          "size": 1002727,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/cs.lproj/locale.pak",
+          "sha256": "c346b52e1770c1b0aaffcfc09e1e503294b26bf9d3cffb3b81938b17a366ee54",
+          "blake3": "0220276525748fd360f32cad7444d415299313a4b0beb446ad39eda4ebec81f9",
+          "size": 776716,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/da.lproj/locale.pak",
+          "sha256": "f01a7b072e1cb3c6d29c013c91e88a0628836a7cb66b4f38257c26d826f2d7f4",
+          "blake3": "7bbab06baa0b07d67a7a21c52bb0656ba00dfbd860f3741703e2fb527edac85d",
+          "size": 697066,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/de.lproj/locale.pak",
+          "sha256": "2458c8205f6d3e721782aa5e90be8c63397c084f491f5b63d37a7b3233d6788e",
+          "blake3": "1f1d8aeeda0056821240d5dd6a648640b0e30b8d99227999815ac8be55b98530",
+          "size": 754793,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/el.lproj/locale.pak",
+          "sha256": "4d49ab8aae8b2e35c637a551f6e1d5488e5209978d22c5c61786e884fee314e3",
+          "blake3": "c450aeb3e0dbf05adb99836cf3e513bd1a521e17f7ea265994c7fa2e8dbdb244",
+          "size": 1339179,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/en.lproj/locale.pak",
+          "sha256": "e78bbf62a7b7fa752847f99f23edfbd8444e8fea3e2533224b2409da4e9d719e",
+          "blake3": "9233b4af4c952863ca38c57605f601374f96927da66f33d460c4177a31af23bf",
+          "size": 610386,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/en_GB.lproj/locale.pak",
+          "sha256": "bb9164de5776898c20d2b3c822a96328d87135874cf9ae5a96339c20e0589c46",
+          "blake3": "6119d5c6662772982da372c8f0729c33d7d7bb84365f94905489dccf144258af",
+          "size": 601974,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/es.lproj/locale.pak",
+          "sha256": "5acc036f6c5750920e504957a09b2a6ed5deb6af58e86d1644d1fd2ff4e2e0b4",
+          "blake3": "819edcf28f67cc4b019efab5c273d624343f15380a3f477daa1f9de7f4c194ef",
+          "size": 730916,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/es_419.lproj/locale.pak",
+          "sha256": "0dcc51ef5dd25d89c65c65f7c46abe62b50041dc85f05f22b70ae012e66c7bcb",
+          "blake3": "e3600eab60031e22cf3daf4d93d0a39572669329382272bde62663d13da2dc88",
+          "size": 736550,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/et.lproj/locale.pak",
+          "sha256": "57b36d03cecd8403dc2c9e359b99419569819992b894ba919c29536ed2c7d85c",
+          "blake3": "45aae64819c53f415dc42a29c6a949d18006efdc8cc454897f8ff535ad595ac6",
+          "size": 670731,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/fa.lproj/locale.pak",
+          "sha256": "18d9e585ea501e9d6f350dfbcfb1f884e1980044c73ab13996f3311ce846481f",
+          "blake3": "acd380c093cb5f9755c1eaba98c1e73f2ed161fa54d5517e66233c97b4c0058c",
+          "size": 1104561,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/fi.lproj/locale.pak",
+          "sha256": "2b18ad9c6895531d62ddffdcdac72eab1e758b36a597602b25b8de8f848bdb2b",
+          "blake3": "6c1f6960a9b5aebcaa96b58849f1b3af57087a73f358d6fa72f60704d9db2ac6",
+          "size": 682055,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/fil.lproj/locale.pak",
+          "sha256": "97f1a3ab4a8339554862338ae3a82eca2ff3eaac8e71e1c6b211746d61d80bc4",
+          "blake3": "77bfe01f1537f24829924756fd78ea21a7802899334a541669ee17f441b73d1f",
+          "size": 771526,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/fr.lproj/locale.pak",
+          "sha256": "bd0ec69c7c15ff4f16fb10f27f0d3994b302e580af054c861f28fb6be3e83d70",
+          "blake3": "67055269d276a1da99c7622878b0f927f07f0a40be940e72c2e5a1bebeb3cc75",
+          "size": 801176,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/gpu_shader_cache.bin",
+          "sha256": "d3fc3a27c1d9a651f5d470e0f6ef2e06094ec5ad58c68b497b22b312442fdb8d",
+          "blake3": "15c1d14930913320d2e7fe242c5c034f557bafff2f54ec8f21151d13a306a09d",
+          "size": 968826,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/gu.lproj/locale.pak",
+          "sha256": "63705abfe6681a4d3e22995ae0b9e7a729301d773b61b494e3bafcc7d3ef2014",
+          "blake3": "c3bd7fd0cdf07e1c62385783f99803b634f724ba7be8ad1646ab88d72569bdd0",
+          "size": 1546868,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/he.lproj/locale.pak",
+          "sha256": "5141506c13c38a47188767e4726092e28491089ef022c25c21e16c0da3677ebe",
+          "blake3": "12dc9bf579d362f87c2398a12c1792111e9fe3283ce3224a330b440b51b4e255",
+          "size": 971631,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/hi.lproj/locale.pak",
+          "sha256": "044519ff48c26b3a302c16c4b9bfe10e105cd13ad89974c0244b9c43f65eacf1",
+          "blake3": "880a1e172b58a299d3bb9324606ac49446edb19350061547f56835bbd9f622ed",
+          "size": 1647556,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/hr.lproj/locale.pak",
+          "sha256": "7b1ca52e0083573c9225f4d7c850ff4de12d9e4a0aa44f384171fa313043ea75",
+          "blake3": "91eae169b7869aea2c1b5e525ceea873ac0cf0afe9bcaaf7ec07d2a35b44c380",
+          "size": 746824,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/hu.lproj/locale.pak",
+          "sha256": "e18cd9e1da1d4c91702a7aab099f0f403dd121b2425f2d7279ccc526f7beaa89",
+          "blake3": "1bf122d1341086e5a059bab70088c1ec866cdb011015bbce5223562f1fb2303c",
+          "size": 794688,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/icudtl.dat",
+          "sha256": "e1ed8f674bb8449731b79cae956042da59f9ecbd37c8d3f86586a22b4836e5b2",
+          "blake3": "db50e8a1cef416a367cc4a3c9c7fd0ef0bb90b64e4525ba7f859432984227732",
+          "size": 10824576,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/id.lproj/locale.pak",
+          "sha256": "9f13ddb3346ea93f0c9e013782e99a461898311404341e2f16a0ea833514f107",
+          "blake3": "e0094d22edb7a2003dedecdd9c5c6f48f537da21f1fc3353f6d568d26e7fb58d",
+          "size": 663574,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/it.lproj/locale.pak",
+          "sha256": "ebc143e661995edcf1e5c0915319854a8e399a7bbf072bd13d53f5c6d104b274",
+          "blake3": "495a1160408f91fa5bd05389ded9b3a45332ac0b24050da7abd9babb727fe545",
+          "size": 726418,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ja.lproj/locale.pak",
+          "sha256": "9c0f4df0dc1accee2f2cc1b1ecbdc6aa8818d76349e7e2244f7833ca9aa15aa3",
+          "blake3": "0a027ef13121d74c6d36a2753d42b91eebb92db00c79ddab664fde408e2d0aa6",
+          "size": 879763,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/kn.lproj/locale.pak",
+          "sha256": "6791a1ca1ae8f992911f050663d30f05f8ec8522d484e4da8497cf3c64613704",
+          "blake3": "a80976b48ca98949b3688bcd0399f3149d94010f72981ac423badb2a8707f7fe",
+          "size": 1778427,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ko.lproj/locale.pak",
+          "sha256": "1243e0e21273518763f5b9953995dc5396a5f27fa048c2e5a0956109650c7cab",
+          "blake3": "0c43b97c2dd861fdbe7554c30aaa350786234aef4a9fcd88dbb5c6f3d32c33cc",
+          "size": 750451,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/lt.lproj/locale.pak",
+          "sha256": "2554740535f1753dee83cf03ca5880f81c34898b5091bf88a9427775ff630882",
+          "blake3": "40c9c0fc358639c8d01026bed920b17fe9ec5197fd56f6c244a94136abc34588",
+          "size": 814166,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/lv.lproj/locale.pak",
+          "sha256": "02e2554062c2384196090837974db195bbe8fb36b3cd332529563ce038cbd3db",
+          "blake3": "52b90270ceffe8119b82344aa8e368a7b216c2ce595ac913032ee92d300d3850",
+          "size": 809274,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ml.lproj/locale.pak",
+          "sha256": "a23968f4690b2f1330b62cd8c65f84db932389ff6ea4e5b36271e92f94084e94",
+          "blake3": "2e19434eef28a14c6c5120e6d23f470e3fe498b31d2a15126666057ee7ecb2bb",
+          "size": 1822694,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/mr.lproj/locale.pak",
+          "sha256": "4171a4de999663a0e7838d3856e5ecb1e41f4ce67b5bf737a7c0393b066abfdc",
+          "blake3": "4d695a916e690d1614112bc6a83c91a9f9e57d1cf90b71cbc43afd2d326ac5c6",
+          "size": 1512167,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ms.lproj/locale.pak",
+          "sha256": "21bc55867c3715f387a0e23a375e837ac0257861b5e56afbabaf78fdcc35f2fb",
+          "blake3": "4dba04c36539fd4f781c7e4ed7999082512c80792f75cbe4dde0d232eeff5904",
+          "size": 698522,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/nb.lproj/locale.pak",
+          "sha256": "8b33a2e7513decab3ebc0b7c75ace5cd649d0d4d95219b76fa4caf5fce522031",
+          "blake3": "0f684e9535d2f3033792de469f6303f51ff493b4e148893c9226d209173a721a",
+          "size": 661398,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/nl.lproj/locale.pak",
+          "sha256": "6b3dbfbb9169af7202ab5ee56c87c0cf59d22fba13b7617bb3af4dde40c765a1",
+          "blake3": "208757cf4af2aa73ec409c6950505d3d5dcb103fd644bf2f3ef9a20711228be5",
+          "size": 690626,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/pl.lproj/locale.pak",
+          "sha256": "fc279908c15e9ec812ce09510990618adbaa31f6aaf91345375c7ccdb13aab62",
+          "blake3": "9c4c11a19d5eb0b7be2df548e6c4a902afa1b04da5d4960378e29a5e36d6d9c7",
+          "size": 777845,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/pt_BR.lproj/locale.pak",
+          "sha256": "14df0853ba3814cd917f033d8d8424d7cb83c70567b0ea95c1cfe5b825a37a60",
+          "blake3": "e990637cf72184f8a39f814e8432ffdc3da6ce9aca58875196aad4eda8ccbd46",
+          "size": 726318,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/pt_PT.lproj/locale.pak",
+          "sha256": "b3e9c90566eeaad839a71b14a61007e70745f6c4c2069c3ea44fc00667f195c8",
+          "blake3": "433c3fae9a45617622b4251a92e14bd72198aa68aed0d239aec52ec6995c3a58",
+          "size": 728444,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/resources.pak",
+          "sha256": "fb541c25a651cc9b3131a804d7d6db178a2ce08d94373aa05d5846d07efdbcea",
+          "blake3": "f61a18c42fe79a721a600d8242aaebfe1c2f18d088ca482e305c4a0d5fa5482e",
+          "size": 22461386,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ro.lproj/locale.pak",
+          "sha256": "9089d8a4196c8574f504613a064ea1bfc7b1801b78159c94a270c4357f1576c2",
+          "blake3": "15bc3d1663ba0cba7134b98e3a507ce16a7dc8df0bc545011b299350d5771399",
+          "size": 754644,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ru.lproj/locale.pak",
+          "sha256": "6e225e0a9976dcbbf96b0419056f1efdaeb9c54a5cccf775712fc90816ea8371",
+          "blake3": "dc551d58293aef7ab5d488948ee818a37a38e4866f74fe8602b64c3874604588",
+          "size": 1251017,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/sk.lproj/locale.pak",
+          "sha256": "b9c1841f9daf3fd05b5c2e41b237958475ba24a4a35b0ddcd0bc98f830aa282d",
+          "blake3": "ba94dd3ed6a55471ab9966b726be20d78481234f6af3b38333668f8584c11aa2",
+          "size": 788859,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/sl.lproj/locale.pak",
+          "sha256": "8fb6fcea21f65d947a58e95c563a70139fcb362d0ac4150fbb46d9c53972e7fb",
+          "blake3": "8d5a9dc62a56fb46b44fb3e4e063484adfecb0f05f24420c922290245bded35f",
+          "size": 753255,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/sr.lproj/locale.pak",
+          "sha256": "67624ee589c5431cf8f265c52a3501a17e7c06e482ffc796c17e042bc3ca1b8a",
+          "blake3": "291f1dbf9e85dff702582d19c708c9a66c35420a04e90e232cf48c2460552184",
+          "size": 1157304,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/sv.lproj/locale.pak",
+          "sha256": "f085863f0147560cedcc58020e1ec620060c72c6841f4562acf102c848ca931c",
+          "blake3": "816e9df8907554cb69712747a992f11d84b576bfbe9018d636fd1283d64d0918",
+          "size": 672784,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/sw.lproj/locale.pak",
+          "sha256": "bbe94daad639d9b3c03b1abea28ad6e156b64f8979bba49a1f13d8d682aa8ba0",
+          "blake3": "5b86614f04868ce89fcb8fa24f02dc3c7887a37393d86686905e6bab9d271ff8",
+          "size": 714685,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ta.lproj/locale.pak",
+          "sha256": "e0b878f241c96214d9434a8e54c530696a8c4316e547cac73c5cbe66f2818146",
+          "blake3": "b5ba35d6a66266082aa0f6ef7bb2b5a9fa792191074edb73f42c872e0105d99f",
+          "size": 1814350,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/te.lproj/locale.pak",
+          "sha256": "5a3d5739e5de0248f4deac09e148485baf68b8dca9d6010ff13722a6ca2be0dd",
+          "blake3": "bcbb192b7d561a9080134691cd5c8d6682c9f221d66bf007665dced61af5a791",
+          "size": 1681618,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/th.lproj/locale.pak",
+          "sha256": "02e4b13c9aaf8a02faee80a4386d6eba68f4ab4bac825eb8aacc3b3e88d1938c",
+          "blake3": "bb46329d2606624362532399d6960d85c44aff6504606be353d8f057c0c740a9",
+          "size": 1407539,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/tr.lproj/locale.pak",
+          "sha256": "2f62fd3d478d47c8a42d14aeba8cb66394f84fc6ddb03fde8c45fa8d5e92d049",
+          "blake3": "893f241a0de89bc6fca2c7e5bb84117eaa0591158bfbe86262069b4bc28c7d42",
+          "size": 727438,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/uk.lproj/locale.pak",
+          "sha256": "b20d310455ac5b8e9f6809f4615b985fcddc1441c2d2bf0e97af980b9fe0d8e7",
+          "blake3": "259bf28a89db5536dde6713c185802c0687e020b5daf9181ff6abb08d9971238",
+          "size": 1261189,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/ur.lproj/locale.pak",
+          "sha256": "674284f3b614165a9ee62656405cdc6e7209447bf32b7c66f9430793940f3b15",
+          "blake3": "84d1844e7458ceda3bb0aef331f25fba3d1879428eb5ebd2841c0b5d677869ac",
+          "size": 1082082,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/v8_context_snapshot.arm64.bin",
+          "sha256": "e2c8e990a8905c35fae782dfa4aff0219aa43c0f496dd4f0cd86a8200b203bb4",
+          "blake3": "658109acaed7c71bc5ce86c8cb5cfe99a9e7d97c8df0fa8fecabed4fdd44b0c6",
+          "size": 709560,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/vi.lproj/locale.pak",
+          "sha256": "8d14b6bee62ca4fa31799d1a5ba9c9f03d496b6fb3e61eedba2f09a079038594",
+          "blake3": "b6463139eed6dd5fc4372a3c8c3b29e8cab4494c70b74b14d3cf2f596a0bc90b",
+          "size": 862124,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/webui_code_cache.arm64.pak",
+          "sha256": "25460eb4f98dec48b30314b66aedff16aa0a7a48493c5abdf477193535dbc720",
+          "blake3": "3eb4f23e7985194e956380b65979dad91ae127219cdb9d8ace9b7dd6f325bf02",
+          "size": 3632254,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/zh_CN.lproj/locale.pak",
+          "sha256": "adbe735eb30d20dbfd973ed5007997b16e5e35a4d184d0714b57e40ce5e460e1",
+          "blake3": "3c7251af0094fd13a712593f00168036f52dda73aaa3305ca665d73d8785f9ae",
+          "size": 618171,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/Chromium.framework/Resources/zh_TW.lproj/locale.pak",
+          "sha256": "a4fcfc862ec69031b4cbbf6d35e7f52f08158a7633bd4b0ee897ce79715f0364",
+          "blake3": "99f661d04a661142caab87e7a9565e6429d245eb40f5f54e1976cb332e23731f",
+          "size": 611494,
+          "role": "redist"
+        },
+        {
+          "path": "redist/Cef/RocksWebHelper",
+          "sha256": "ca121f5bfca1f91762090d116cd5d95f8e0fec6ff6c11f77f6f1b9ecd3036484",
+          "blake3": "9c99939e16454343f0b511a8b5f6b6d6d01f7524d0f329de919f2047676c7d74",
+          "size": 52320,
+          "role": "redist"
+        }
+      ]
+    },
     "windows-x64": {
       "archive": {
         "url": "https://github.com/maxidea1024/rocks/releases/download/third-party-Cef-158.0.7-r1/Cef-158.0.7-r1-windows-x64.tar.gz",
