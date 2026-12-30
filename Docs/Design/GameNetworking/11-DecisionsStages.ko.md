@@ -181,6 +181,8 @@
 | NWD171 | `ObjectRegistry::ResolveMany`로 객체를 64개까지 한 잠금에 빌린다. `World::With`는 빌리기와 주소 얻기를 한 잠금에 한다(7.34절) | 움직인 Actor 하나에 전역 잠금을 스무 번쯤 잡는다. 빌린 수는 그대로 세므로 GC와 파괴의 규칙이 바뀌지 않는다 |
 | NWD172 | `MovedActor::isLoose`: 이동이 모두 부모 없는 루트가 스스로 적은 것이면 묶음의 뿌리를 다시 찾지 않는다(7.34절) | 움직이는 것은 거의 모두 붙지 않았다. 붙고 떼는 것은 언제나 거짓이거나 앞의 뿌리로 드러난다 |
 | NWD173 | `NamePool`의 id는 게시 순번 그대로이고, bucket은 게시할 때마다 하나씩 늘며, 표시 bucket은 번호까지 섞은 hash로 고른다(7.34절의 "이름 표") | bucket 64개와 앞부분만의 hash로는 이름 5만 개에서 글자 하나를 얻는 데 31 µs가 들고, `Actor_1`, `Actor_2`, …는 모두 한 줄에 선다. 배열을 두 배로 바꾸며 모두 옮기면 한 게시가 잠금을 오래 쥔다. 네트워킹에서 돌아가면 이름을 쓰는 다른 곳은 그대로 느리다 |
+| NWD174 | 연결의 작업을 엔진의 worker(`World::GcScheduler`)와 나눠 돈다(`net.send.parallel`, 기본 켬). 한 연결을 한 번의 실행에서 두 작업이 맡으면 모든 빌드에서 Fatal이다(7.33절) | 서버의 worker 수를 정하는 곳이 하나로 남는다. 두 스레드가 한 연결을 봉인하면 nonce가 겹치는데, 드물어서 배포 뒤에는 찾을 수 없다 |
+| NWD175 | `WorkerSchedulerConfig::keptRecords`: 끝난 작업의 기록을 상한까지 다시 쓴다. 엔진의 scheduler는 worker마다 넷이다(7.33절) | tick마다 작업을 나누는 쪽이 정상 상태에서 할당하지 않는다. 기본은 0이라 다른 쪽의 메모리는 그대로다 |
 
 ## 11.2 UE와 다른 점
 
@@ -226,7 +228,7 @@
 | NW6 | 복제 핵심: 등록부, `LevelBlock`, 생성·파괴, subobject, 참조·토큰, 조건·그룹, 역할, `State` frame, 확정·손실, 프레임워크 객체 복제, 초기 동기화. 필터는 `Always`·`OwnerOnly`. 여섯으로 나눈다: NW6a 레코드와 확정, NW6b 그룹·필드 문·큰 레코드, NW6c 참조·토큰, NW6d World 연결, NW6e `LevelBlock`, NW6f 프레임워크 객체와 초기 동기화(6.17절) | `net.object`, `record_guards`, `checksum`, 타입별 byte, `net.top` |
 | NW7 | RPC(8장), 치트 전달. 넷으로 나눈다: NW7a 선언·생성·표·갈래, NW7b 클라이언트 → 서버, NW7c 서버 → 클라이언트와 큰 인자, NW7d 엔진이 쓰는 RPC와 진단(8.9절) | `rpc.*`, `net.rpcs` |
 | NW8 | 관심 격자, 필터 단계, 떠남 지연, 스트리밍 연동, 우선순위, 예산 배분, 송신 주기 단계. NW8a–NW8f로 나눈다(7.22절) | `net.why`, `net.scope`, `net.grid`, `net.filters`, `interest.*`·`priority.*` |
-| NW9 | 병렬과 규모([7d장](07d-ParallelDesign.ko.md), NW9a–NW9g): 재는 도구와 기준 숫자, 한 스레드의 구조와 메모리, 상태 나누기와 토큰의 새 규칙, 판정·연결 작업의 병렬, 양자화의 병렬, 수신 lane, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 재고 나서 정하는 것: 공통 레코드, Registered I/O·GSO, 송신 lane | `tick.stage.*`, `mem.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
+| NW9 | 병렬과 규모([7d장](07d-ParallelDesign.ko.md)·[7e장](07e-ParallelStages.ko.md), NW9a–NW9g): 재는 도구와 기준 숫자, 한 스레드의 구조와 메모리, 상태 나누기와 토큰의 새 규칙, 판정·연결 작업의 병렬, 양자화의 병렬, 수신 lane, `NetBot`(store), 규모 시험(11.4절), 게임 서버의 용량 로컬 측정(11.7절). 재고 나서 정하는 것: 공통 레코드, Registered I/O·GSO, 송신 lane | `tick.stage.*`, `mem.*`, 필드별 bit(주석 sink), 운영 지표, 단계별 비용 측정 |
 | NW10 | delta 압축(`NetDelta`) | `delta.*` |
 | NW11 | tick 시계, 입력 stream, 예측 틀(`NetStep`·보정·재실행·`Once`), 화면 표현, 관찰 객체 보간 | `clock.*`·`input.*`·`predict.*`·`interp.*`, overlay 2·3, 보정 기록, `draw_prediction` |
 | NW12 | 캐릭터 이동 예측(엔진 런타임 35장 CR28), 이동 애니메이션과 클립 하나의 `NetAnimation`(9.15절), 용량 로컬 측정 다시 하기(11.7절) | 입력 timeline |
