@@ -15,6 +15,16 @@ internal static class PublicHeaderChecks
     public const string Prefix = "PublicHeaderChecks_";
 
     /// <summary>
+    /// build·test 명령의 옵션 이름이다: <c>--header-checks on|off</c>(기본 on, Docs/Design/BuildTargets 3.5절 BS1d). off면 검사 모듈을 만들지
+    /// 않는다. 다른 모듈의 action은 그대로라 켜고 꺼도 다시 컴파일되지 않고, 앞서 통과한 검사의 결과도 출력에 남아 다시 켰을 때 쓴다.
+    /// </summary>
+    public const string Option = "header-checks";
+
+    /// <summary>검사를 끈 빌드가 출력하는 한 줄이다(검사한 빌드와 헷갈리지 않게 한다).</summary>
+    public static string SkippedNotice(string target) =>
+        $"note: --{Option} off: the public headers of {target} were not checked on their own; build with --{Option} on to check them.";
+
+    /// <summary>
     /// <paramref name="targets"/>에서 닿는(실행 중 적재 모듈 포함) 서드파티가 아닌 라이브러리 모듈마다 검사 모듈을 <paramref name="modules"/>에
     /// 더하고 그 이름을 돌려준다(호출자가 빌드 대상에 더한다). 헤더마다 검사 TU 하나를 <c>&lt;output&gt;/HeaderChecks/&lt;M&gt;/</c>에 쓴다(내용이
     /// 같으면 쓰지 않는다). 공개 헤더가 없는 모듈은 검사 모듈이 없다. 모르는 의존 이름은 <see cref="ArgumentException"/>이다.
