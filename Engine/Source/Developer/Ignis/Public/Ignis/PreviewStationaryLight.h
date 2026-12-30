@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <IgnisCore/Scene/BakeLight.h>
@@ -47,5 +48,17 @@ struct PreviewStationaryLight {
 // 스레드: World의 스레드에서 부른다.
 ROCKS_IGNIS_API Result<void>
 AssignPreviewShadowChannels(World& world, Array<PreviewStationaryLight>& out) noexcept;
+
+// 위와 같지만 World의 Actor를 훑지 않고 받은 컴포넌트만 본다. 광원 목록을 들고 자주 다시 계산하는
+// 쪽이 쓴다. World의 광원이 모두 들어 있으면 결과가 위와 같다. 빠진 광원은 채널을 다투지 않은 것이
+// 되므로, World::LightRevision()이 바뀌면 목록을 다시 만든다. 죽은 handle, 광원이 아닌 컴포넌트,
+// 파괴 대기인 것은 건너뛰고 같은 handle은 한 번만 센다. 오류와 스레드도 위와 같다.
+//
+// 사용 예:
+//   if (built != world.LightRevision()) { /* components를 다시 모은다 */ }
+//   if (AssignPreviewShadowChannels(world, components.View(), lights)) { ... }
+ROCKS_IGNIS_API Result<void>
+AssignPreviewShadowChannels(World& world, Span<const ObjectHandle> components,
+                            Array<PreviewStationaryLight>& out) noexcept;
 
 } // namespace rocks
