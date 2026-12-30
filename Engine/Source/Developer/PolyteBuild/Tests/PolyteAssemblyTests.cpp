@@ -617,6 +617,72 @@ TEST(PolyteAssembly_VoxelsMatchTheFlattenedMesh) {
     }
 
     CHECK(dag.set.clusters.Last().IsVoxels() && dag.rootClusters == 1);
+
+    // 부품의 뿌리는 메시의 뿌리처럼 더 작게 줄이지 않는다. 줄이면 조립한 메시가 거친 뿌리에서
+    // 시작해 필요한 것보다 거칠어진다.
+    PolyteDagInput aloneInput = leaves.Input();
+    aloneInput.voxels = input.mesh.voxels;
+    PolyteDag alone(allocator);
+    REQUIRE(BuildPolyteDag(aloneInput, alone));
+    const PolyteCluster& partRoot = dag.set.clusters[dag.parts[0].clusterCount - 1];
+    CHECK(alone.rootClusters == 1 && dag.parts[0].rootClusters == 1 && partRoot.IsVoxels());
+    CHECK(alone.set.clusters.Last().brickCount < partRoot.brickCount);
+    CHECK(alone.set.clusters.Size() > dag.parts[0].clusterCount);
+}
+
+// 닫힌 메시에 닫힌 부품을 붙이면, 붙임을 합쳐 줄인 단계에서도 틈이 없다.
+TEST(PolyteAssembly_MergedAttachmentsStayWatertight) {
+    SystemAllocator allocator;
+    TestMesh ground(allocator);
+    MakeSphere(ground, 100, 200);
+    for (Vec3& position : ground.positions) {
+        position = position * 8.0f;
+    }
+
+    TestMesh ball(allocator);
+    MakeSphere(ball, 16, 32);
+    const PolyteAssemblyPartInput part = PartInputOf(ball);
+    Array<PolyteAttachment> attachments(allocator);
+    RandomStream random(83);
+    for (uint32 index = 0; index < 60; ++index) {
+        PolyteAttachment attachment;
+        attachment.transform = RandomPlacement(random, 700.0f, PlacementShape::Rotated);
+        CHECK(attachments.TryPushBack(attachment));
+    }
+
+    PolyteAssemblyInput input;
+    input.mesh = ground.Input();
+    input.parts = Span<const PolyteAssemblyPartInput>(&part, 1);
+    input.attachments = attachments.View();
+    PolyteDag dag(allocator);
+    REQUIRE(BuildPolyteAssembly(input, dag));
+    CheckHierarchy(dag);
+    CHECK(dag.rootClusters == 1);
+    uint32 merged = 0;
+    ForViews(dag, allocator, [&](const PolyteCutView&, const PolyteCut& cut) {
+        CheckCovers(dag, cut, allocator);
+        PolyteFallbackMesh drawn(allocator);
+        for (usize index = 0; index < cut.clusters.Size(); ++index) {
+            const PolyteCluster& cluster = dag.set.clusters[cut.clusters[index]];
+            const uint32 number = cut.attachments[index];
+            const auto first = static_cast<uint32>(drawn.positions.Size());
+            for (const Vec3& position : dag.set.Positions(cluster)) {
+                CHECK(drawn.positions.TryPushBack(
+                    number == PolyteNoAttachment ? position
+                                                 : Vec3(Placement(dag.attachments[number].transform)
+                                                            .Point(Vec3d(position)))));
+            }
+
+            for (const uint8 corner : dag.set.Triangles(cluster)) {
+                CHECK(drawn.indices.TryPushBack(first + corner));
+            }
+        }
+
+        CHECK(OpenEdges(drawn, allocator) == 0);
+        merged += cut.attachments.Last() == PolyteNoAttachment ? 1 : 0;
+    });
+    // 붙임이 모두 합쳐진 단계도 그렸다.
+    CHECK(merged > 0);
 }
 
 // 뿌리가 많이 남은 부품은 합치지 않고 끝까지 그린다. voxel 크기가 상한을 넘는 거대한 부품을 아주
