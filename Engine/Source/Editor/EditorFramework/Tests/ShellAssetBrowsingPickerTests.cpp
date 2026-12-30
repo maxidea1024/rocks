@@ -1,6 +1,7 @@
 #include "../../../Developer/ToolElements/Tests/DialogTestBench.h"
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Move.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
