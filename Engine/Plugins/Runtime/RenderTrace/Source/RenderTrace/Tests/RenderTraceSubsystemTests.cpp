@@ -74,7 +74,34 @@ TEST(RenderTrace_RefusesWhileDisabled) {
     }
 
     CHECK(logs.Warnings() == 1 && trace.traces->PendingCount() == 1);
+    // 다른 World는 따로 알린다.
+    auto other = trace.MakeBareWorld(WorldKind::Game);
+    REQUIRE(other);
+    auto* others = other->GetSubsystem<RenderTraceSubsystem>();
+    REQUIRE(others != nullptr);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        CHECK(others->TraceComponents(trace.Wanted(), log.Record()).Error() ==
+              ErrorCode::Unsupported);
+    }
+
+    CHECK(logs.Warnings() == 2);
     REQUIRE((trace.Answer(request.Value(), IceOutput) && trace.Frame() == 0));
+    CHECK(log.calls == 1 && log.last.surfaceType == IceSurface);
+}
+
+// 멈춘 World에서는 답을 미루고 다시 움직일 때 준다.
+TEST(RenderTrace_WaitsWhilePaused) {
+    TraceWorld trace;
+    REQUIRE(trace.ready);
+    TraceLog log;
+    auto request = trace.traces->TraceComponents(trace.Wanted(), log.Record());
+    REQUIRE((request.IsOk() && trace.Frame() == 1));
+    trace.world->SetPaused(true);
+    REQUIRE((trace.Answer(request.Value(), IceOutput) && trace.Frame() == 0));
+    REQUIRE(trace.Frame() == 0);
+    CHECK(log.calls == 0 && trace.traces->PendingCount() == 1);
+    trace.world->SetPaused(false);
+    REQUIRE(trace.Frame() == 0);
     CHECK(log.calls == 1 && log.last.surfaceType == IceSurface);
 }
 
@@ -137,7 +164,41 @@ TEST(RenderTrace_EndsWithTheConnection) {
     CHECK(log.last.error == ErrorCode::NotReady && !log.last.hit);
 }
 
-// World가 끝나면 남은 요청을 버리고 부르지 않는다. 편집 World에는 이 subsystem이 없다.
+// 렌더 장면이 없는 World(전용 서버)는 요청을 받지 않는다.
+TEST(RenderTrace_RefusesWithoutScene) {
+    TraceWorld trace;
+    REQUIRE(trace.ready);
+    auto server = trace.MakeBareWorld(WorldKind::Game);
+    REQUIRE((server && server->BeginPlay()));
+    auto* traces = server->GetSubsystem<RenderTraceSubsystem>();
+    REQUIRE(traces != nullptr);
+    TraceLog log;
+    CHECK(traces->TraceComponents(trace.Wanted(), log.Record()).Error() == ErrorCode::NotFound);
+    REQUIRE(server->Tick(1.0 / 60.0));
+    CHECK(log.calls == 0 && traces->PendingCount() == 0);
+}
+
+// 게임과 Tryout World에만 있다.
+TEST(RenderTrace_LivesInGameWorlds) {
+    TraceWorld trace;
+    REQUIRE(trace.ready);
+    struct Expected {
+        WorldKind kind = WorldKind::Game;
+        bool exists = false;
+    };
+
+    const Expected kinds[] = {{WorldKind::Game, true},
+                              {WorldKind::Tryout, true},
+                              {WorldKind::Editor, false},
+                              {WorldKind::Preview, false}};
+    for (const Expected& expected : kinds) {
+        auto world = trace.MakeBareWorld(expected.kind);
+        REQUIRE(world);
+        CHECK((world->GetSubsystem<RenderTraceSubsystem>() != nullptr) == expected.exists);
+    }
+}
+
+// World가 끝나면 답이 와 있는 것까지 남은 요청을 버리고, 새 요청을 받지 않는다.
 TEST(RenderTrace_EndsWithTheWorld) {
     TraceLog log;
     {
@@ -147,13 +208,17 @@ TEST(RenderTrace_EndsWithTheWorld) {
         REQUIRE((answered.IsOk() && trace.Frame() == 1));
         REQUIRE(trace.traces->TraceComponents(trace.Wanted(), log.Record()).IsOk());
         REQUIRE(trace.Answer(answered.Value(), IceOutput));
+        REQUIRE(trace.traces->PendingCount() == 2);
+        REQUIRE(trace.world->EndPlay(EndPlayReason::Quit));
+        CHECK(trace.traces->PendingCount() == 0);
+        SceneSurfaceMaterialTraceResult left;
+        CHECK(!trace.scene->TakeSurfaceMaterialTrace(left));
+        CHECK(trace.traces->TraceComponents(trace.Wanted(), log.Record()).Error() ==
+              ErrorCode::NotFound);
         REQUIRE(trace.world->Shutdown());
     }
 
     CHECK(log.calls == 0);
-    TraceWorld editor(WorldKind::Editor);
-    REQUIRE(editor.ready);
-    CHECK(editor.scene != nullptr && editor.traces == nullptr);
 }
 
 } // namespace render_trace_subsystem_tests_file

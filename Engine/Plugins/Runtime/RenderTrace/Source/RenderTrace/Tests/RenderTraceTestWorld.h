@@ -188,6 +188,24 @@ struct TraceWorld {
         return wanted;
     }
 
+    // RenderTraceSubsystem만 있는 World다. 전용 서버처럼 렌더 장면이 없다. 이 fixture의 콘솔
+    // 변수를 함께 쓰므로 fixture보다 먼저 없앤다. 실패하면 null이다.
+    UniquePtr<World> MakeBareWorld(WorldKind kind) noexcept {
+        const WorldSubsystemType only[] = {RenderTraceSubsystem::Type()};
+        WorldDesc desc;
+        desc.name = "RenderTraceBare";
+        desc.context = {0x52545243ull, ++bareWorlds_ + 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = kind;
+        desc.subsystems = Span<const WorldSubsystemType>(only);
+        auto created = UniquePtr<World>::TryMake(rig.allocator, rig.allocator, rig.types, desc);
+        if (!created || !created.Value()->Initialize()) {
+            return {};
+        }
+
+        return Move(created.Value());
+    }
+
     // 한 프레임이다. 실린 요청 수를 돌려준다.
     usize Frame() noexcept {
         RenderSceneFrame frame;
@@ -236,6 +254,9 @@ struct TraceWorld {
     RenderTraceSubsystem* traces = nullptr;
     ObjectHandle component;
     bool ready = false;
+
+private:
+    uint64 bareWorlds_ = 0;
 };
 
 } // namespace rocks::test::render_trace_fixture
