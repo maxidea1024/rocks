@@ -9,6 +9,7 @@
 #include <AssetRuntime/MemoryBulkSource.h>
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/Json.h>
 #include <Core/Text/NamePool.h>
 #include <Font/EngineFontAssets.h>
 #include <Font/Font.generated.h>
@@ -93,6 +94,18 @@ bool CopySources(Allocator& allocator, CommandScene& engine) noexcept {
     }
 
     return CopyEngineFile(allocator, engine, ui::EngineTextLibraryDataFile());
+}
+
+// 엔진 콘텐츠의 에셋 path("/Engine/…")를 engine의 같은 자리에 복사한다.
+bool CopyEngineAsset(Allocator& allocator, CommandScene& engine, StringView path) noexcept {
+    constexpr StringView Prefix = "/Engine/";
+    char file[256] = {};
+    FixedStringBuilder builder{Span<char>(file)};
+    return path.StartsWith(Prefix) &&
+           builder.TryAppendFormat("Content/{}.rasset",
+                                   StringView(path.Data() + Prefix.ByteCount(),
+                                              path.ByteCount() - Prefix.ByteCount())) &&
+           CopyEngineFile(allocator, engine, builder.View());
 }
 
 bool ExpectedLines(StringBuilder<2048>& out) noexcept {
@@ -295,6 +308,62 @@ TEST(EngineFontContent_MissingSourceLeavesNothing) {
     CHECK(!engine.Exists("Content/Fonts/Roboto.rasset") &&
           !engine.Exists("Content/Fonts/TextLibraryData.rasset") &&
           !engine.Exists("Content/Fonts/Faces/Roboto_Regular.rasset"));
+}
+
+// 저장소에 커밋한 에셋이 지금 코드가 쓰는 것과 같다: 원본 글꼴이나 ICU 자료, 도구 글꼴의 조합을
+// 바꾸고 engine-font-content --replace를 부르지 않으면 실패한다. 저장소의 잠금을 잡지 않도록 임시
+// 엔진 폴더에 복사해 연다.
+TEST(EngineFontContent_SavedAssetsMatchTheSources) {
+    SystemAllocator allocator;
+    EngineFontRun run(allocator);
+    CommandScene engine("engine-font-content-saved");
+    REQUIRE(engine.ready);
+    for (const ui::EngineFontFace& face : ui::EngineFontFaces()) {
+        REQUIRE(CopyEngineAsset(allocator, engine, face.path));
+    }
+
+    REQUIRE(CopyEngineAsset(allocator, engine, EngineFontPath) &&
+            CopyEngineAsset(allocator, engine, TextLibraryDataPath));
+    run.context.engineDirectory = engine.root.Root();
+    CheckSavedEngineFont(allocator, run);
+}
+
+// EngineContent.json5의 필수 목록에 글꼴 두 항목이 코드 상수와 같은 경로와 id로 하나씩 있다.
+TEST(EngineFontContent_RequiredAssetsMatchTheConstants) {
+    struct Expected {
+        StringView path;
+        AssetId id;
+        StringView type;
+    };
+
+    const Expected expected[] = {{EngineFontPath, EngineFontId, "Font"},
+                                 {TextLibraryDataPath, TextLibraryDataId, "TextLibraryData"}};
+    SystemAllocator allocator;
+    Array<uint8> bytes(allocator);
+    REQUIRE(ReadRepositoryFile("Config/EngineContent.json5", bytes));
+    JsonDocument json(allocator);
+    JsonReadOptions syntax;
+    syntax.syntax = JsonSyntax::Json5;
+    REQUIRE(
+        json.Parse(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()), syntax)
+            .code == JsonErrorCode::None);
+    const JsonValue required = json.Root().Find("requiredAssets");
+    REQUIRE(required.IsArray());
+    for (const Expected& row : expected) {
+        StringBuilder<> id(allocator);
+        REQUIRE(id.TryAppendFormat("{}", row.id));
+        usize count = 0;
+        for (usize index = 0; index < required.Size(); ++index) {
+            const JsonValue entry = required.At(index);
+            if (entry.Find("path").GetString() == row.path) {
+                ++count;
+                CHECK(entry.Find("id").GetString() == id.View());
+                CHECK(entry.Find("type").GetString() == row.type);
+            }
+        }
+
+        CHECK(count == 1);
+    }
 }
 
 // 엔진에만 쓰므로 --project를 받지 않는다.
