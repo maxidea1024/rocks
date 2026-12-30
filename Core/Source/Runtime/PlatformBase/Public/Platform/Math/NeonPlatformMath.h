@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Base/Compiler.h>
+
 // ARM64 전용 구현이다. 다른 CPU에서 단독 include하면 아무 선언도 만들지 않는다.
-#if defined(_M_ARM64) || defined(__aarch64__)
+#if ROCKS_ARCH_ARM64
 
 #include <Platform/Math/ClangPlatformMath.h>
 
@@ -133,7 +135,8 @@ private:
     }
 
     static int32 NarrowInt32(double value, int64 converted) noexcept {
-        if (Base::IsNaN(value) || converted < -2147483648ll || converted > 2147483647ll) {
+        if (Base::IsNaN(value) || converted < NumericLimits<int32>::Min() ||
+            converted > NumericLimits<int32>::Max()) {
             Fatal("PlatformMath int32 conversion is NaN or out of range");
         }
         return static_cast<int32>(converted);

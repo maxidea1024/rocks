@@ -1,0 +1,836 @@
+// CalculateLinePlaneIntersection: mesh sampling function, converted from the UE graph (Docs/Design/Plume/09-DataPorts/09.21.14-Pu8g4fEngineSourceLibrary.ko.md PU8g4f).
+// Asset id 533a7922-5045-4454-921d-67eaadcef4a2.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "77845f02-fb0d-4d5f-8512-1c0fa0e19baf",
+    "properties": {
+      "version.major": 2,
+      "libraryVisibility": "Library",
+      "category": "Trace",
+      "keywords": "Trace Ray Line Collision Plane Analytical",
+      "description": "Finds the distance to a plane given a trace origin, vector and plane description. If the line and the plane are aligned the line intersection vector produces NANs. To avoid referencing this value reference the output bool called \"Line Intersects\" approriately. ",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest",
+      "changeNote": "Converting over from vectors to positions"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "0da5a64a-7518-5cb0-8bce-b303f44d7fcb",
+    "graphs": [
+      {
+        "id": "0da5a64a-7518-5cb0-8bce-b303f44d7fcb",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "e9813535-68bb-5af6-bbf8-0692baa17675",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Distance to Intersection",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Distance to Nearest Point on Plane",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Line Intersects Plane",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normal/Trace Vector Alignment",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Nearest Point On Plane",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Line Intersection Point",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 2800.0,
+              "y": 352.0
+            }
+          },
+          {
+            "id": "4636b121-ec2b-5ce4-b618-e1db357deec5",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Plane Normal",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -704.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "d3e3edd4-b358-5c00-af81-6d6b299c6bfc",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Dot"
+              }
+            },
+            "layout": {
+              "x": 80.0,
+              "y": -32.0
+            }
+          },
+          {
+            "id": "ba615d98-1e4a-5119-94f9-e74f631403d8",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": -144.0,
+              "y": 48.0
+            }
+          },
+          {
+            "id": "d91419e3-2557-50a5-87c9-3ad29e2bfbe8",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Div"
+              }
+            },
+            "layout": {
+              "x": 512.0,
+              "y": 224.0
+            }
+          },
+          {
+            "id": "af7a94ff-2059-5f7c-9458-eef589c7ffb7",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Dot"
+              }
+            },
+            "layout": {
+              "x": 80.0,
+              "y": 224.0
+            }
+          },
+          {
+            "id": "7cefca96-0d3c-52d8-8aa2-ff75f67e282e",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 784.0,
+              "y": 448.0
+            }
+          },
+          {
+            "id": "ae5a84b1-4ca7-5503-9d11-8ac383f9b905",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 976.0,
+              "y": 304.0
+            }
+          },
+          {
+            "id": "113b1d59-09b1-51aa-b02a-099aa094fec0",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Trace Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -688.0,
+              "y": 464.0
+            }
+          },
+          {
+            "id": "2348baba-47c3-5b4c-8a6b-0b99d7666d0a",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 752.0,
+              "y": 128.0
+            }
+          },
+          {
+            "id": "64f10a09-1050-5fb7-a0ef-0d20029a0a97",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAvw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 944.0,
+              "y": -32.0
+            }
+          },
+          {
+            "id": "21341a46-93aa-594f-9a0b-911ddccf7cd5",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 960.0,
+              "y": 128.0
+            }
+          },
+          {
+            "id": "63ce9a40-6f74-5cf2-a5cd-17f124441b52",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Length"
+              }
+            },
+            "layout": {
+              "x": 976.0,
+              "y": 448.0
+            }
+          },
+          {
+            "id": "b3002686-a09e-5a10-8c13-69742edd77b8",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Sign"
+              }
+            },
+            "layout": {
+              "x": 976.0,
+              "y": 560.0
+            }
+          },
+          {
+            "id": "01e329dd-b49e-50a5-beed-76beba438419",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 1184.0,
+              "y": 496.0
+            }
+          },
+          {
+            "id": "373d9be2-c79a-53cc-bbff-2117008ec244",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::CmpNEQ",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 1008.0,
+              "y": 752.0
+            }
+          },
+          {
+            "id": "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Line Intersection Point",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Distance to Intersection",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Nearest Point On Plane",
+                    "type": "position",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Distance to Nearest Point on Plane",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normal/Trace Vector Alignment",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Line Intersection Point if False": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Distance to Intersection if False": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "+QIVUA=="
+                }
+              },
+              "Nearest Point On Plane if False": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              },
+              "Distance to Nearest Point on Plane if False": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "+QIVUA=="
+                }
+              },
+              "Normal/Trace Vector Alignment if False": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 2064.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "d3c5caa0-5631-51d2-bf97-37547209fc49",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Plane Pivot Point",
+                "type": "position",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -704.0,
+              "y": 48.0
+            }
+          },
+          {
+            "id": "562fc966-bd58-5287-8feb-0b6ff349699b",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Trace Origin",
+                "type": "position",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -704.0,
+              "y": 304.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Distance to Intersection"
+            ],
+            "to": [
+              "e9813535-68bb-5af6-bbf8-0692baa17675",
+              "Distance to Intersection"
+            ]
+          },
+          {
+            "from": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Distance to Nearest Point on Plane"
+            ],
+            "to": [
+              "e9813535-68bb-5af6-bbf8-0692baa17675",
+              "Distance to Nearest Point on Plane"
+            ]
+          },
+          {
+            "from": [
+              "373d9be2-c79a-53cc-bbff-2117008ec244",
+              "Result"
+            ],
+            "to": [
+              "e9813535-68bb-5af6-bbf8-0692baa17675",
+              "Line Intersects Plane"
+            ]
+          },
+          {
+            "from": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Normal/Trace Vector Alignment"
+            ],
+            "to": [
+              "e9813535-68bb-5af6-bbf8-0692baa17675",
+              "Normal/Trace Vector Alignment"
+            ]
+          },
+          {
+            "from": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Nearest Point On Plane"
+            ],
+            "to": [
+              "e9813535-68bb-5af6-bbf8-0692baa17675",
+              "Nearest Point On Plane"
+            ]
+          },
+          {
+            "from": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Line Intersection Point"
+            ],
+            "to": [
+              "e9813535-68bb-5af6-bbf8-0692baa17675",
+              "Line Intersection Point"
+            ]
+          },
+          {
+            "from": [
+              "ba615d98-1e4a-5119-94f9-e74f631403d8",
+              "Result"
+            ],
+            "to": [
+              "d3e3edd4-b358-5c00-af81-6d6b299c6bfc",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "4636b121-ec2b-5ce4-b618-e1db357deec5",
+              "Output"
+            ],
+            "to": [
+              "d3e3edd4-b358-5c00-af81-6d6b299c6bfc",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d3c5caa0-5631-51d2-bf97-37547209fc49",
+              "Output"
+            ],
+            "to": [
+              "ba615d98-1e4a-5119-94f9-e74f631403d8",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "562fc966-bd58-5287-8feb-0b6ff349699b",
+              "Output"
+            ],
+            "to": [
+              "ba615d98-1e4a-5119-94f9-e74f631403d8",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d3e3edd4-b358-5c00-af81-6d6b299c6bfc",
+              "Result"
+            ],
+            "to": [
+              "d91419e3-2557-50a5-87c9-3ad29e2bfbe8",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "af7a94ff-2059-5f7c-9458-eef589c7ffb7",
+              "Result"
+            ],
+            "to": [
+              "d91419e3-2557-50a5-87c9-3ad29e2bfbe8",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "4636b121-ec2b-5ce4-b618-e1db357deec5",
+              "Output"
+            ],
+            "to": [
+              "af7a94ff-2059-5f7c-9458-eef589c7ffb7",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "113b1d59-09b1-51aa-b02a-099aa094fec0",
+              "Output"
+            ],
+            "to": [
+              "af7a94ff-2059-5f7c-9458-eef589c7ffb7",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d91419e3-2557-50a5-87c9-3ad29e2bfbe8",
+              "Result"
+            ],
+            "to": [
+              "7cefca96-0d3c-52d8-8aa2-ff75f67e282e",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "113b1d59-09b1-51aa-b02a-099aa094fec0",
+              "Output"
+            ],
+            "to": [
+              "7cefca96-0d3c-52d8-8aa2-ff75f67e282e",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "562fc966-bd58-5287-8feb-0b6ff349699b",
+              "Output"
+            ],
+            "to": [
+              "ae5a84b1-4ca7-5503-9d11-8ac383f9b905",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "7cefca96-0d3c-52d8-8aa2-ff75f67e282e",
+              "Result"
+            ],
+            "to": [
+              "ae5a84b1-4ca7-5503-9d11-8ac383f9b905",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d3e3edd4-b358-5c00-af81-6d6b299c6bfc",
+              "Result"
+            ],
+            "to": [
+              "2348baba-47c3-5b4c-8a6b-0b99d7666d0a",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "4636b121-ec2b-5ce4-b618-e1db357deec5",
+              "Output"
+            ],
+            "to": [
+              "2348baba-47c3-5b4c-8a6b-0b99d7666d0a",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d3e3edd4-b358-5c00-af81-6d6b299c6bfc",
+              "Result"
+            ],
+            "to": [
+              "64f10a09-1050-5fb7-a0ef-0d20029a0a97",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "2348baba-47c3-5b4c-8a6b-0b99d7666d0a",
+              "Result"
+            ],
+            "to": [
+              "21341a46-93aa-594f-9a0b-911ddccf7cd5",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "562fc966-bd58-5287-8feb-0b6ff349699b",
+              "Output"
+            ],
+            "to": [
+              "21341a46-93aa-594f-9a0b-911ddccf7cd5",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "7cefca96-0d3c-52d8-8aa2-ff75f67e282e",
+              "Result"
+            ],
+            "to": [
+              "63ce9a40-6f74-5cf2-a5cd-17f124441b52",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "d91419e3-2557-50a5-87c9-3ad29e2bfbe8",
+              "Result"
+            ],
+            "to": [
+              "b3002686-a09e-5a10-8c13-69742edd77b8",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "63ce9a40-6f74-5cf2-a5cd-17f124441b52",
+              "Result"
+            ],
+            "to": [
+              "01e329dd-b49e-50a5-beed-76beba438419",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b3002686-a09e-5a10-8c13-69742edd77b8",
+              "Result"
+            ],
+            "to": [
+              "01e329dd-b49e-50a5-beed-76beba438419",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "af7a94ff-2059-5f7c-9458-eef589c7ffb7",
+              "Result"
+            ],
+            "to": [
+              "373d9be2-c79a-53cc-bbff-2117008ec244",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "373d9be2-c79a-53cc-bbff-2117008ec244",
+              "Result"
+            ],
+            "to": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "ae5a84b1-4ca7-5503-9d11-8ac383f9b905",
+              "Result"
+            ],
+            "to": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Line Intersection Point if True"
+            ]
+          },
+          {
+            "from": [
+              "01e329dd-b49e-50a5-beed-76beba438419",
+              "Result"
+            ],
+            "to": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Distance to Intersection if True"
+            ]
+          },
+          {
+            "from": [
+              "21341a46-93aa-594f-9a0b-911ddccf7cd5",
+              "Result"
+            ],
+            "to": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Nearest Point On Plane if True"
+            ]
+          },
+          {
+            "from": [
+              "64f10a09-1050-5fb7-a0ef-0d20029a0a97",
+              "Result"
+            ],
+            "to": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Distance to Nearest Point on Plane if True"
+            ]
+          },
+          {
+            "from": [
+              "af7a94ff-2059-5f7c-9458-eef589c7ffb7",
+              "Result"
+            ],
+            "to": [
+              "0e4b74a0-8bac-5e44-a67e-43045c8356cc",
+              "Normal/Trace Vector Alignment if True"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

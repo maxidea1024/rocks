@@ -1,0 +1,29 @@
+// visibility buffer의 픽셀마다 셰이딩 bin을 깊이로 적고, decal을 받는 bin의 스텐실을 세운다(엔진 셰이더 타입
+// PolyteMaterialDepthPixel·PolyteShadingStencilPixel — Docs/Design/Polyte 6.2.2절, UE NaniteDepthDecode와 옛
+// NaniteExportGBuffer.usf EmitMaterialDepthPS). 전체 화면 삼각형이다.
+#include "/Engine/Private/Polyte/PolyteShading.rsh"
+#include "/Engine/Private/Polyte/PolyteInstance.rsh"
+#include "/Engine/Private/Polyte/PolytePage.rsh"
+#include "/Engine/Private/Polyte/PolyteVisibility.rsh"
+
+void PolyteMaterialDepthPixel(float4 position : SV_Position, out float depth : SV_Depth) {
+    const uint2 place = uint2(position.xy) - PolyteShading.polyteShadingRect.xy;
+    const PolyteSurface surface = DecodePolyteSurface(polyteVisibilityRead.Load(int3(place, 0)));
+    depth = 0.0;
+    if (!surface.covered || IsPolyteSurfaceHidden(surface, polyteSceneDepth.Load(int3(position.xy, 0)))) {
+        discard;
+        return;
+    }
+
+    const PolyteDrawCluster draw = LoadPolyteDrawCluster(surface.visible);
+    const PolyteCluster cluster = LoadPolyteCluster(polytePages, draw.place);
+    const uint section = LoadPolyteSection(polytePages, cluster, surface.triangleIndex);
+    depth = PolyteMaterialDepthOf(PolyteSectionState(draw.row, section) >> PolyteSectionBinShift);
+}
+
+void PolyteShadingStencilPixel(float4 position : SV_Position) {
+    const uint bin = LoadPolyteShadingBin(uint2(position.xy) - PolyteShading.polyteShadingRect.xy);
+    if (bin == 0u || (polyteBinFlags[bin] & PolyteBinReceivesDecals) == 0u) {
+        discard;
+    }
+}

@@ -1,7 +1,9 @@
 #include <Core/Math/RandomStream.h>
 #include <TestSupport/Test.h>
+#include <Platform/Memory.h>
 
 using namespace rocks;
+namespace random_stream_tests_file {
 
 // 사전 조건 위반(NextUInt32Below(0), NextInt32InRange에서 minimum > maximum, NextFloatInRange의
 // 비유한 입력·빈 구간)은 platform::Fatal로 프로세스를 종료한다. 같은 프로세스 안에서는 검증할 수
@@ -34,15 +36,15 @@ constexpr uint32 ThirdOutputAfterZeroSeed = 0xe4c14788u;
 // 만족하도록 (다음 상태 - state * M)으로 골랐다(홀수).
 constexpr RandomStreamState AllOnesState{0, 0x657f2c0000000000ull, 0x07fffe0000000000ull};
 
-constexpr int32 Int32Min = -2147483647 - 1;
-constexpr int32 Int32Max = 2147483647;
+constexpr int32 Int32Min = NumericLimits<int32>::Min();
+constexpr int32 Int32Max = NumericLimits<int32>::Max();
 
 float FloatFromBits(uint32 bits) noexcept {
-    return __builtin_bit_cast(float, bits);
+    return platform::BitCast<float>(bits);
 }
 
 uint32 BitsFromFloat(float value) noexcept {
-    return __builtin_bit_cast(uint32, value);
+    return platform::BitCast<uint32>(value);
 }
 
 bool IsFiniteFloat(float value) noexcept {
@@ -530,3 +532,4 @@ TEST(RandomStreamFloatInRangeRandomIntervalsStayHalfOpen) {
     }
     CHECK(checkedIntervals > 40000u);
 }
+} // namespace random_stream_tests_file

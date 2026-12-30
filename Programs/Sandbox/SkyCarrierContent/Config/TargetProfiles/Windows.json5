@@ -1,0 +1,11 @@
+// Sky carrier demo content: the demo runs on Direct3D 12, so only that shader format is cooked.
+{
+  "graphicsBackends": ["D3D12"],
+  "shaderFormats": {
+    "D3D12": {"formats": ["D3D12_SM6"]}
+  },
+  // Radia traces the distance fields of the meshes.
+  "meshDistanceFields": {"generate": true},
+  // Ray traced lighting and path tracing evaluate materials where the rays hit (Docs/Design/RayScene 8.3.4).
+  "shaderSettings": {"rayHitMaterials": true}
+}

@@ -1,0 +1,12 @@
+open class Fixture : ScriptableComponent {
+    open fn Step(count: int): int {
+        return count + 1;
+    }
+
+    fn Interact(by: Actor) {
+        _ = by;
+    }
+
+    fn Press() {
+    }
+}

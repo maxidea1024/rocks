@@ -1,0 +1,45 @@
+// 반사 광선을 화면의 깊이로 추적한다(엔진 셰이더 타입 RadiaReflectionScreenTraceCompute — Docs/Design/Renderer 37.5o절 5.3, UE
+// LumenReflectionTracing.usf ReflectionTraceScreenTexturesCS). 묶음 하나가 타일 하나다. 맞으면 지난 프레임의 장면 색을 적고,
+// 아니면 멈춘 거리만 적는다. 그 광선은 RadiaReflectionFieldTrace가 잇는다.
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaProbeSky.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionCommon.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionTrace.rsh"
+#include "/Engine/Private/Radia/RadiaScreenTrace.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaReflectionScreenTraceCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    const uint2 texel = RadiaReflectionTexelOf(RadiaReflectionTilePixel(groupId), thread.xy);
+    if (RadiaReflectionTraces(texel)) {
+        const RadiaReflectionRay ray = LoadRadiaReflectionRay(texel, RadiaReflectionPixelOf(texel));
+        RadiaProbeHit hit;
+        hit.distanceAlong = 0.0;
+        // 쏘지 않는 texel은 끝난 것으로 적어 뒤 pass가 건너뛰게 한다.
+        hit.found = !ray.valid;
+        hit.moving = false;
+        float3 radiance = float3(0.0, 0.0, 0.0);
+        if (ray.valid && RadiaProbeHas(RadiaProbeFlagPreviousScene) && RadiaProbeRoot.probeControl.z != 0u) {
+            // 픽셀 하나의 크기만큼 표면에서 띄운다.
+            const float3 normal = LoadRadiaProbeSurface(ray.pixel).normal;
+            const float3 corner = ScreenToTranslatedWorld(viewRectMin + float2(ray.pixel) + 1.0,
+                                                          ConvertToDeviceZ(ray.depth));
+            const float bias = 2.0 * abs(dot(corner - ray.position, normal)) + 1.0e-4 * ray.depth;
+            const RadiaScreenTrace trace =
+                TraceRadiaScreen(ray.position + normal * bias, ray.direction, RadiaProbeRoot.probeScreen.z);
+            hit.distanceAlong = trace.distanceAlong;
+            if (trace.found) {
+                const float3 position = ScreenToTranslatedWorld(viewRectMin + trace.pixel, trace.deviceZ);
+                const RadiaReprojection past =
+                    ReprojectRadiaSurface(trace.pixel, position, ConvertFromDeviceZ(trace.deviceZ));
+                const float noise = BlueNoiseScalar(radiaProbeNoise, texel, RadiaProbeRoot.probeTrace.w);
+                if (ReadRadiaPreviousScene(trace.pixel, past, noise, radiance)) {
+                    hit.found = true;
+                    radiance = LimitRadiaReflection(radiance + RadiaProbeSkyLeak(ray.direction, trace.distanceAlong));
+                }
+            }
+        }
+
+        radiaProbeRadianceTarget[texel] = float4(radiance, 0.0);
+        radiaProbeHitsTarget[texel] = PackRadiaProbeHit(hit);
+    }
+}

@@ -1,0 +1,66 @@
+// Radia 장면 표 대조 CS다(엔진 셰이더 타입 RadiaSceneSampleCompute — Docs/Design/Renderer 37.5f절 4.2). 소비
+// 셰이더와 같은 함수를 부른다. 시험과 진단이 쓰고, C++ 기록은 RadiaSceneGpu::RecordSample이다.
+//
+// 버퍼는 raw(ByteAddressBuffer)다:
+//   - radiaSampleInputs: 표본마다 (카드, GPU Scene 행, 고운 단계를 볼지, 0)과 (카드 평면 위치 xy — 반 크기 단위, 0,
+//     0) — 32 byte,
+//   - radiaSampleResults: 표본마다 80 byte. (atlas UV xy, 찾았는가, 카드 페이지), (카드 앞면 위의 그 점 — 인스턴스
+//     원점에 상대적인 world, texel 크기), (메시 카드, 첫 카드, 카드 수, 카드 방향의 mask), (그 점을 메시 카드 공간을
+//     거쳐 되돌린 카드 평면 위치, 카드 페이지의 카드), (카드 페이지의 두 상자로 구한 atlas UV xy, 그 단계의 타일 수,
+//     카드 플래그).
+// root 상수 RadiaSceneSampleRoot(C++ RadiaSceneSampleConstants): sampleControl = (표본 수, 0, 0, 0), sampleAtlas =
+// (1 ÷ atlas 크기 xy, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaSceneSampleParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaSceneSampleConstants.rsh"
+#include "/Engine/Private/Radia/RadiaSceneCommon.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaSceneSampleCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index >= RadiaSceneSampleRoot.sampleControl.x) {
+        return;
+    }
+
+    const uint4 control = radiaSampleInputs.Load4(index << 5u);
+    const float2 position = asfloat(radiaSampleInputs.Load2((index << 5u) + 16u));
+    const RadiaCardData card = LoadRadiaCard(control.x);
+    const float3 onCard = float3(position, 1.0) * card.halfExtent;
+    const float2 inverseAtlasSize = RadiaSceneSampleRoot.sampleAtlas.xy;
+    uint4 located = uint4(0u, 0u, 0u, 0u);
+    uint4 fromPage = uint4(0u, 0u, 0u, radiaCards.Load(control.x * RadiaCardUint4Count + RadiaCardOriginHigh).w);
+    uint pageCard = ~0u;
+    if (card.visible) {
+        const RadiaPageLocation location = LocateRadiaCardPage(card, onCard.xy, control.z != 0u, inverseAtlasSize);
+        if (location.found) {
+            const RadiaCardPageData page = LoadRadiaCardPage(location.cardPage);
+            const float2 inPage =
+                (RadiaCardUv(card, onCard.xy) - page.cardRect.xy) / (page.cardRect.zw - page.cardRect.xy);
+            located = uint4(asuint(location.atlasUv), 1u, location.cardPage);
+            fromPage.xy = asuint(lerp(page.atlasRect.xy, page.atlasRect.zw, inPage));
+            fromPage.z = page.levelTiles.x | (page.levelTiles.y << 16u);
+            pageCard = page.card;
+        }
+    }
+
+    const uint meshCards = radiaInstances.Load(control.y);
+    float3 world = float3(0.0, 0.0, 0.0);
+    float3 back = float3(0.0, 0.0, 0.0);
+    uint3 range = uint3(0u, 0u, 0u);
+    if (meshCards != RadiaNoMeshCards) {
+        const RadiaMeshCardsData placed = LoadRadiaMeshCards(meshCards);
+        precise const float3 center =
+            (card.originHigh - placed.originHigh) + (card.originLow - placed.originLow);
+        world = center + RadiaCardToWorld(card, onCard);
+        back = RadiaMeshCardsToCard(card, RadiaWorldToMeshCards(placed, world));
+        range = uint3(placed.firstCard, placed.cardCount, RadiaDirectionMask(placed, card.direction));
+    }
+
+    const uint base = index * 80u;
+    radiaSampleResults.Store4(base, located);
+    radiaSampleResults.Store4(base + 16u, asuint(float4(world, card.texelSize)));
+    radiaSampleResults.Store4(base + 32u, uint4(meshCards, range));
+    radiaSampleResults.Store4(base + 48u, uint4(asuint(back), pageCard));
+    radiaSampleResults.Store4(base + 64u, fromPage);
+}

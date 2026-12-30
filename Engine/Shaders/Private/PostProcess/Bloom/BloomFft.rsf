@@ -1,0 +1,275 @@
+// convolution bloom의 FFT CS다(엔진 셰이더 타입 BloomFftCompute — Docs/Design/Renderer 51.8.11절 PP5c, UE
+// GPUFastFourierTransform.usf). group 하나가 한 줄을 공유 메모리에서 변환한다. 정의는 F(k) = Σ f(n)·e^(+2πink/N)이고
+// 역변환은 부호가 반대이며 1/N을 곱한다. 비트를 뒤집은 순서로 읽고 radix-4 단계를 제자리에서 돈다.
+//
+// 스펙트럼 텍스처의 한 줄은 계수 0–N/2 두 벌이다: 앞 벌은 (r, b), 뒤 벌은 (g, 0)의 복소수다. 실수 채널을 복소수
+// (r + i·g, b + i·0)로 묶어 변환한다. BLOOM_FFT_STAGE는 C++ BloomFftStage, BLOOM_FFT_MAX_LENGTH는 줄의
+// 가장 긴 길이다. root 상수는 BloomFftRoot(C++ BloomFftConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/BloomFftConstants.rsh"
+#include "/Engine/Generated/RendererShaders/BloomFftParameters.rsh"
+#include "/Engine/Private/PostProcess/Bloom/BloomConvolutionCommon.rsh"
+
+#define BLOOM_FFT_FORWARD_REAL 0
+#define BLOOM_FFT_INVERSE_REAL 1
+#define BLOOM_FFT_FORWARD_COMPLEX 2
+#define BLOOM_FFT_CONVOLVE 3
+// group의 thread 수(모든 장치가 지키는 상한)다.
+#define BLOOM_FFT_THREADS 128
+
+static const uint BloomFftThreads = BLOOM_FFT_THREADS;
+static const float BloomFftTwoPi = 6.28318530718;
+
+groupshared float2 BloomFftLine[BLOOM_FFT_MAX_LENGTH];
+
+float2 BloomComplexMultiply(float2 a, float2 b) {
+    return float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x);
+}
+
+// thread마다 도는 횟수다. 모든 thread가 같은 횟수를 돌아야 함께 기다릴 수 있다(범위 밖은 건너뛴다).
+uint BloomFftBlocks(uint count) {
+    return (count + BloomFftThreads - 1u) / BloomFftThreads;
+}
+
+// 변환이 읽는 순서다.
+uint BloomFftReverse(uint index) {
+    return reversebits(index) >> (32u - uint(BloomFftRoot.fftLength.y));
+}
+
+// BloomFftLine(비트를 뒤집은 순서)을 제자리에서 변환한다. direction은 정변환 1, 역변환 −1이다. 앞뒤로 group이
+// 맞춰 기다린다.
+void BloomFftTransform(uint threadIndex, float direction) {
+    const uint lineLength = uint(BloomFftRoot.fftLength.x);
+    const uint quarter = lineLength >> 2u;
+    // 이미 끝난 부분 변환의 길이다.
+    uint span = 1u;
+    GroupMemoryBarrierWithGroupSync();
+    if ((BloomFftRoot.fftLength.y & 1) != 0) {
+        for (uint pairBlock = 0u; pairBlock < BloomFftBlocks(quarter * 2u); ++pairBlock) {
+            const uint pairIndex = pairBlock * BloomFftThreads + threadIndex;
+            if (pairIndex < quarter * 2u) {
+                const float2 even = BloomFftLine[pairIndex * 2u];
+                const float2 odd = BloomFftLine[pairIndex * 2u + 1u];
+                BloomFftLine[pairIndex * 2u] = even + odd;
+                BloomFftLine[pairIndex * 2u + 1u] = even - odd;
+            }
+        }
+
+        span = 2u;
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    [loop]
+    while (span < lineLength) {
+        for (uint butterflyBlock = 0u; butterflyBlock < BloomFftBlocks(quarter); ++butterflyBlock) {
+            const uint butterfly = butterflyBlock * BloomFftThreads + threadIndex;
+            if (butterfly < quarter) {
+                const uint k = butterfly & (span - 1u);
+                const uint first = (butterfly - k) * 4u + k;
+                float sine;
+                float cosine;
+                sincos(direction * BloomFftTwoPi * float(k) / float(span * 4u), sine, cosine);
+                const float2 twiddle = float2(cosine, sine);
+                const float2 twiddle2 = BloomComplexMultiply(twiddle, twiddle);
+                // 비트를 뒤집은 순서라 두 번째와 세 번째 부분 변환의 자리가 바뀌어 있다.
+                const float2 a = BloomFftLine[first];
+                const float2 b = BloomComplexMultiply(BloomFftLine[first + span * 2u], twiddle);
+                const float2 c = BloomComplexMultiply(BloomFftLine[first + span], twiddle2);
+                const float2 d =
+                    BloomComplexMultiply(BloomFftLine[first + span * 3u], BloomComplexMultiply(twiddle, twiddle2));
+                const float2 evenSum = a + c;
+                const float2 evenDifference = a - c;
+                const float2 oddSum = b + d;
+                const float2 oddDifference = b - d;
+                // ±i를 곱한 값이다.
+                const float2 turned = direction * float2(-oddDifference.y, oddDifference.x);
+                BloomFftLine[first] = evenSum + oddSum;
+                BloomFftLine[first + span] = evenDifference + turned;
+                BloomFftLine[first + span * 2u] = evenSum - oddSum;
+                BloomFftLine[first + span * 3u] = evenDifference - turned;
+            }
+        }
+
+        span *= 4u;
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+
+#if BLOOM_FFT_STAGE == BLOOM_FFT_FORWARD_REAL
+// 줄 lineIndex의 index번째 픽셀이다. 읽을 범위 밖은 0이다.
+float3 BloomFftImage(uint lineIndex, uint index) {
+    if (index >= uint(BloomFftRoot.fftLength.z)) {
+        return float3(0.0, 0.0, 0.0);
+    }
+
+    const bool vertical = BloomFftRoot.fftPlace.z != 0;
+    const int2 place = vertical ? int2(lineIndex, index) : int2(index, lineIndex);
+    const float3 color = BloomNonNegative(bloomFftSource.Load(int3(place + BloomFftRoot.fftPlace.xy, 0)).rgb);
+    const float luminance = dot(color, BloomLuminanceWeights);
+    const float4 filter = BloomFftRoot.fftPreFilter;
+    const float boosted = min(filter.z * (luminance - filter.x) + filter.x, filter.y);
+    const float scale = (filter.w > 0.5 && luminance > filter.x) ? max(boosted, 0.0) / luminance : 1.0;
+    return color * scale;
+}
+
+void BloomFftRun(uint lineIndex, uint threadIndex) {
+    const uint lineLength = uint(BloomFftRoot.fftLength.x);
+    const uint halfLength = lineLength >> 1u;
+    // r·g의 계수다. thread 하나는 계수 0–N/2 가운데 많아야 N ÷ 256 + 1개를 맡는다.
+    float4 kept[BLOOM_FFT_MAX_LENGTH / (2 * BLOOM_FFT_THREADS) + 1];
+    [loop]
+    for (uint signal = 0u; signal < 2u; ++signal) {
+        for (uint readBlock = 0u; readBlock < BloomFftBlocks(lineLength); ++readBlock) {
+            const uint index = readBlock * BloomFftThreads + threadIndex;
+            if (index < lineLength) {
+                const float3 color = BloomFftImage(lineIndex, index);
+                BloomFftLine[BloomFftReverse(index)] = signal == 0u ? color.rg : float2(color.b, 0.0);
+            }
+        }
+
+        BloomFftTransform(threadIndex, 1.0);
+        for (uint coefficientBlock = 0u; coefficientBlock < BloomFftBlocks(halfLength + 1u); ++coefficientBlock) {
+            const uint k = coefficientBlock * BloomFftThreads + threadIndex;
+            if (k <= halfLength) {
+                const uint slot = k / BloomFftThreads;
+                const float2 value = BloomFftLine[k];
+                const float2 mirror = BloomFftLine[(lineLength - k) & (lineLength - 1u)];
+                const float2 realPart = 0.5 * float2(value.x + mirror.x, value.y - mirror.y);
+                const float2 imaginaryPart = 0.5 * float2(value.y + mirror.y, mirror.x - value.x);
+                if (signal == 0u) {
+                    kept[slot] = float4(realPart, imaginaryPart);
+                } else {
+                    bloomFftSpectrumTarget[uint2(k, lineIndex)] = float4(kept[slot].xy, realPart);
+                    const uint2 second = uint2(halfLength + 1u + k, lineIndex);
+                    bloomFftSpectrumTarget[second] = float4(kept[slot].zw, imaginaryPart);
+                }
+            }
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+#elif BLOOM_FFT_STAGE == BLOOM_FFT_INVERSE_REAL
+void BloomFftRun(uint lineIndex, uint threadIndex) {
+    const uint lineLength = uint(BloomFftRoot.fftLength.x);
+    const uint halfLength = lineLength >> 1u;
+    const uint outputLength = uint(BloomFftRoot.fftLength.w);
+    const bool vertical = BloomFftRoot.fftPlace.z != 0;
+    const float3 scale = bloomFftFactor.Load(int3(1, 0, 0)).rgb / float(lineLength);
+    float2 kept[BLOOM_FFT_MAX_LENGTH / BLOOM_FFT_THREADS];
+    [loop]
+    for (uint signal = 0u; signal < 2u; ++signal) {
+        for (uint readBlock = 0u; readBlock < BloomFftBlocks(lineLength); ++readBlock) {
+            const uint index = readBlock * BloomFftThreads + threadIndex;
+            if (index < lineLength) {
+                // 뒤 절반의 계수는 앞 절반의 켤레다.
+                const bool mirrored = index > halfLength;
+                const uint k = mirrored ? lineLength - index : index;
+                const float4 head = bloomFftSource.Load(int3(k, lineIndex, 0));
+                const float4 tail = bloomFftSource.Load(int3(halfLength + 1u + k, lineIndex, 0));
+                const float turn = mirrored ? -1.0 : 1.0;
+                const float2 realPart = (signal == 0u ? head.xy : head.zw) * float2(1.0, turn);
+                const float2 imaginaryPart = (signal == 0u ? tail.xy : tail.zw) * float2(1.0, turn);
+                BloomFftLine[BloomFftReverse(index)] =
+                    float2(realPart.x - imaginaryPart.y, realPart.y + imaginaryPart.x);
+            }
+        }
+
+        BloomFftTransform(threadIndex, -1.0);
+        for (uint writeBlock = 0u; writeBlock < BloomFftBlocks(outputLength); ++writeBlock) {
+            const uint pixel = writeBlock * BloomFftThreads + threadIndex;
+            if (pixel < outputLength) {
+                const uint slot = pixel / BloomFftThreads;
+                if (signal == 0u) {
+                    kept[slot] = BloomFftLine[pixel];
+                } else {
+                    const float3 color = float3(kept[slot], BloomFftLine[pixel].x) * scale;
+                    const uint2 place = vertical ? uint2(lineIndex, pixel) : uint2(pixel, lineIndex);
+                    bloomFftColorTarget[place] = float4(BloomNonNegative(color), 0.0);
+                }
+            }
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+#else
+#if BLOOM_FFT_STAGE == BLOOM_FFT_CONVOLVE
+// 커널의 합이 1이 되게 하는 배율이다. 합이 0인 채널은 0이다.
+float2 BloomKernelNormalization(uint lineIndex) {
+    const uint halfWidth = uint(BloomFftRoot.fftPlace.w);
+    const uint origin = lineIndex > halfWidth ? halfWidth + 1u : 0u;
+    const float2 sums = bloomFftFactor.Load(int3(origin, 0, 0)).xz;
+    return float2(sums.x > 0.0 ? 1.0 / sums.x : 0.0, sums.y > 0.0 ? 1.0 / sums.y : 0.0);
+}
+
+float2 BloomKernelCoefficient(uint lineIndex, uint index, uint signal) {
+    const float4 value = bloomFftFactor.Load(int3(lineIndex, index, 0));
+    return signal == 0u ? value.xy : value.zw;
+}
+#endif
+
+void BloomFftRun(uint lineIndex, uint threadIndex) {
+    const uint lineLength = uint(BloomFftRoot.fftLength.x);
+    const uint inputLength = uint(BloomFftRoot.fftLength.z);
+    const uint outputLength = uint(BloomFftRoot.fftLength.w);
+    float2 kept[BLOOM_FFT_MAX_LENGTH / BLOOM_FFT_THREADS];
+#if BLOOM_FFT_STAGE == BLOOM_FFT_CONVOLVE
+    const float2 normalization = BloomKernelNormalization(lineIndex) / float(lineLength);
+#endif
+    [loop]
+    for (uint signal = 0u; signal < 2u; ++signal) {
+        for (uint readBlock = 0u; readBlock < BloomFftBlocks(lineLength); ++readBlock) {
+            const uint index = readBlock * BloomFftThreads + threadIndex;
+            if (index < lineLength) {
+                float4 value = float4(0.0, 0.0, 0.0, 0.0);
+                if (index < inputLength) {
+                    value = bloomFftSource.Load(int3(lineIndex, index, 0));
+                }
+
+                BloomFftLine[BloomFftReverse(index)] = signal == 0u ? value.xy : value.zw;
+            }
+        }
+
+        BloomFftTransform(threadIndex, 1.0);
+#if BLOOM_FFT_STAGE == BLOOM_FFT_CONVOLVE
+        const float scale = signal == 0u ? normalization.x : normalization.y;
+        // 커널을 곱하면서 역변환이 읽는 순서로 바꾼다. 짝의 앞쪽을 맡은 thread가 둘을 함께 옮긴다.
+        for (uint coefficientBlock = 0u; coefficientBlock < BloomFftBlocks(lineLength); ++coefficientBlock) {
+            const uint k = coefficientBlock * BloomFftThreads + threadIndex;
+            if (k < lineLength) {
+                const uint partner = BloomFftReverse(k);
+                if (k <= partner) {
+                    const float2 factor = BloomKernelCoefficient(lineIndex, k, signal);
+                    const float2 here = BloomComplexMultiply(BloomFftLine[k], factor);
+                    const float2 there =
+                        BloomComplexMultiply(BloomFftLine[partner], BloomKernelCoefficient(lineIndex, partner, signal));
+                    BloomFftLine[partner] = here * scale;
+                    BloomFftLine[k] = there * scale;
+                }
+            }
+        }
+
+        BloomFftTransform(threadIndex, -1.0);
+#endif
+        for (uint writeBlock = 0u; writeBlock < BloomFftBlocks(outputLength); ++writeBlock) {
+            const uint row = writeBlock * BloomFftThreads + threadIndex;
+            if (row < outputLength) {
+                const uint slot = row / BloomFftThreads;
+                if (signal == 0u) {
+                    kept[slot] = BloomFftLine[row];
+                } else {
+                    bloomFftSpectrumTarget[uint2(lineIndex, row)] = float4(kept[slot], BloomFftLine[row]);
+                }
+            }
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+    }
+}
+#endif
+
+[numthreads(BLOOM_FFT_THREADS, 1, 1)]
+void BloomFftCompute(uint3 groupId : SV_GroupID, uint threadIndex : SV_GroupIndex) {
+    BloomFftRun(groupId.x, threadIndex);
+}

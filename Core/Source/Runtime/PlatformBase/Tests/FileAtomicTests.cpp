@@ -3,6 +3,8 @@
 #include <TestSupport/Test.h>
 
 using namespace rocks;
+namespace file_atomic_tests_file {
+
 using namespace rocks::platform;
 
 namespace {
@@ -80,7 +82,7 @@ public:
         out = &handle;
         return {};
     }
-    FileStatus Exists(const char*, usize, bool&) noexcept override {
+    FileStatus FileExists(const char*, usize, bool&) noexcept override {
         return {FileCode::Unsupported, 0};
     }
     FileStatus Delete(const char*, usize) noexcept override {
@@ -223,3 +225,4 @@ TEST(PlatformFileAtomicFixtureDetectsEarlyBackendAccess) {
         CHECK(worker.passed);
     }
 }
+} // namespace file_atomic_tests_file

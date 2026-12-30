@@ -1,0 +1,183 @@
+{
+  "objectPath": "/Game/RxFunctions/MFI_Params.MFI_Params",
+  "class": "MaterialFunctionInstance",
+  "ueClass": "/Script/Engine.MaterialFunctionInstance",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params",
+      "class": "MaterialFunction",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "Parent": {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params"
+    },
+    "Base": {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params"
+    },
+    "ScalarParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
+          "Association": "LayerParameter",
+          "Index": 0
+        },
+        "ParameterValue": 0.2,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      },
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 0.75,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        },
+        "AtlasData": {
+          "bIsUsedAsAtlasPosition": false,
+          "Curve": null,
+          "Atlas": null
+        },
+        "ParameterName_DEPRECATED": "None"
+      },
+      {
+        "ParameterInfo": {
+          "Name": "Missing",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 1.0,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      },
+      {
+        "ParameterInfo": {
+          "Name": "tint",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 0.1,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      },
+      {
+        "ParameterInfo": {
+          "Name": "Color",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 1.0,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      }
+    ],
+    "VectorParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "Color",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": {
+          "R": 1,
+          "G": 0.5,
+          "B": 0,
+          "A": 1
+        },
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      }
+    ],
+    "DoubleVectorParameterValues": [],
+    "TextureParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": null,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      }
+    ],
+    "TextureCollectionParameterValues": [],
+    "ParameterCollectionParameterValues": [],
+    "FontParameterValues": [],
+    "StaticSwitchParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "UseX",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "bOverride": false,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        },
+        "Value": false
+      },
+      {
+        "ParameterInfo": {
+          "Name": "UseX",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "bOverride": true,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        },
+        "Value": true
+      }
+    ],
+    "StaticComponentMaskParameterValues": [],
+    "RuntimeVirtualTextureParameterValues": [],
+    "SparseVolumeTextureParameterValues": [],
+    "PreviewMaterial": null,
+    "StateId": {
+      "A": 7,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    }
+  },
+  "data": {}
+}

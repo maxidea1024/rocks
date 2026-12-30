@@ -1,0 +1,67 @@
+// mesh 입자의 변환 식 probe다(Docs/Design/Renderer 53.13c절 6 FU13c). 사례 번호의 아래 여섯 bit이 facing 넷 × 고정 축
+// × 고정 축 공간 × offset 공간 × 시뮬레이션 공간의 모든 조합을 돌고, 나머지 입력은 난수다. CPU(Sandbox
+// ParticleMeshSelfTest.cpp)가 같은 입력으로 double 기준을 계산해 대조한다.
+//
+// 사례마다 기록 일곱(uint4)이다.
+// 0–2: 배율을 곱한 회전의 행 X·Y·Z(float bit), 0
+// 3: 이동, 0
+// 4–6: 배율의 부호만 남긴 회전의 행 X·Y·Z, 0
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Particles/ParticleMeshMath.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ProbeRecordsPerCase = 7u;
+
+float4 ProbeRotation(uint c, uint stream) {
+    return ParticleQuatNormalize(float4(ProbeVector(c, stream), ProbeSigned(c, stream + 3u, 0)));
+}
+
+[numthreads(64, 1, 1)]
+void ParticleMeshProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    const uint c = dispatchThreadId.x;
+
+    ParticleMeshSimulation simulation;
+    simulation.local = (c & 32u) != 0u;
+    simulation.objectAxes = ParticleQuatToMatrix(ProbeRotation(c, 0u));
+
+    ParticleMeshShape shape;
+    shape.facing = c & 3u;
+    shape.axisLocked = (c & 4u) != 0u;
+    shape.axisInWorld = (c & 8u) != 0u;
+    shape.offsetInWorld = (c & 16u) != 0u;
+    shape.lockedAxis = ParticleSafeNormalize(ProbeVector(c, 4u));
+    shape.meshScale = ProbeVector(c, 7u);
+    shape.meshRotation = ProbeRotation(c, 10u);
+    shape.meshOffset = ProbeVector(c, 14u);
+
+    ParticleMeshPose pose;
+    pose.position = ProbeVector(c, 17u);
+    pose.velocity = ProbeVector(c, 20u);
+    // 입자 회전은 정규화하지 않은 값이다.
+    pose.rotation = float4(ProbeVector(c, 23u), ProbeSigned(c, 26u, 0));
+    pose.scale = ProbeVector(c, 27u);
+    pose.cameraOffset = ProbeSigned(c, 30u, 0);
+
+    const float3x3 viewAxes = ParticleQuatToMatrix(ProbeRotation(c, 31u));
+    ParticleMeshView view;
+    view.toCamera = ProbeVector(c, 35u);
+    view.up = viewAxes[1];
+    view.forward = viewAxes[2];
+
+    const ParticleMeshTransform transform = ParticleMeshTransformOf(simulation, shape, pose, view);
+    const float3x3 scaled = ParticleMeshScaledRotation(transform);
+    const float3x3 signedRotation = ParticleMeshSignedRotation(transform);
+
+    const uint firstRecord = c * ProbeRecordsPerCase;
+    if (c < ProbeWidth()) {
+        ProbeRecords[firstRecord] = uint4(asuint(scaled[0]), 0u);
+        ProbeRecords[firstRecord + 1u] = uint4(asuint(scaled[1]), 0u);
+        ProbeRecords[firstRecord + 2u] = uint4(asuint(scaled[2]), 0u);
+        ProbeRecords[firstRecord + 3u] = uint4(asuint(transform.translation), 0u);
+        ProbeRecords[firstRecord + 4u] = uint4(asuint(signedRotation[0]), 0u);
+        ProbeRecords[firstRecord + 5u] = uint4(asuint(signedRotation[1]), 0u);
+        ProbeRecords[firstRecord + 6u] = uint4(asuint(signedRotation[2]), 0u);
+    }
+}

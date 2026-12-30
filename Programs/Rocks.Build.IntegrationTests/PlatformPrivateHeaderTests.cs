@@ -19,7 +19,9 @@ internal static class PlatformPrivateHeaderTests
         string publicBase = Path.Combine(root, "Core/Source/Runtime/Base/Public");
         string app = Path.Combine(root, "App");
         foreach (string directory in new[] { mac, common, apple, posix, publicPlatform, publicBase, app })
+        {
             Directory.CreateDirectory(directory);
+        }
 
         string header = Path.Combine(apple, "ApplePlatformPath.h");
         string pathSource = Path.Combine(mac, "Path.cpp");
@@ -31,17 +33,26 @@ internal static class PlatformPrivateHeaderTests
 
         // 실제 Mac rule을 평가하지만 OS API는 사용하지 않는다. 따라서 Windows에서도 의존 추적을
         // 검증할 수 있으며, 이것이 macOS 컴파일이나 실행을 검증했다는 뜻은 아니다.
-        var context = new BuildContext(root, output, NativePlatform.MacOS, NativeConfiguration.Debug);
+        var context = new BuildContext(root, output, NativePlatform.MacOS, NativeArchitecture.Arm64, NativeConfiguration.Debug);
         NativeModuleInput platform = new global::PlatformBase().Configure(context);
         NativeModuleInput baseModule = new global::Base().Configure(context);
         Require(platform.PrivateIncludeDirectories.Contains(Path.GetFullPath(apple), StringComparer.OrdinalIgnoreCase),
             "Mac PlatformBase rule does not declare the Apple private header directory.");
+        Require(platform.Frameworks.SequenceEqual(["CoreServices", "CoreFoundation"]),
+            "Mac PlatformBase rule must declare the CoreServices (FSEvents directory watcher) and CoreFoundation (preferred UI languages) frameworks.");
+        // framework는 Apple toolchain에서만 링크할 수 있다. 이 시험은 헤더 의존 추적만 보며 고정 원본은 OS API를 쓰지
+        // 않으므로, 다른 호스트에서는 규칙 결과에서 framework만 뺀다(빼지 않으면 입력 검증이 거부한다).
+        if (toolchain.Platform != NativePlatform.MacOS)
+        {
+            platform = platform with { Frameworks = [] };
+        }
+
         var application = new NativeModuleInput
         {
             Name = "PathHeaderFixture",
             Kind = NativeModuleKind.Executable,
             Sources = [appSource],
-            Dependencies = ["PlatformBase"]
+            PublicDependencies = ["PlatformBase"]
         };
         var request = new NativeBuildRequest
         {
@@ -86,6 +97,8 @@ internal static class PlatformPrivateHeaderTests
     private static void Require(bool condition, string message)
     {
         if (!condition)
+        {
             throw new InvalidOperationException(message);
+        }
     }
 }

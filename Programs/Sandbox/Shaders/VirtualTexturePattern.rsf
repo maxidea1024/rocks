@@ -1,0 +1,31 @@
+// 가상 텍스처 self-test의 생산자가 페이지를 채우는 PS다(VirtualTextureSelfTest.cpp의 PatternTexel이 같은 식이다). 색으로 어느
+// 페이지의 어느 level인지 안다. 테두리에는 이웃 페이지의 내용이 이어지고, 가상 텍스처의 바깥은 끝 texel을 되풀이한다.
+struct VirtualTexturePatternConstants {
+    // 페이지 x, y, level, 그린 차례의 무늬(0·1)다.
+    uint4 page;
+    // 중간 텍스처에서 타일의 왼쪽 위, 테두리, 타일 크기다.
+    int4 tile;
+    // 이 level의 가로·세로 texel 수다.
+    int4 extent;
+};
+
+ROCKS_ROOT_CONSTANTS(VirtualTexturePatternConstants, Pattern);
+
+struct VirtualTexturePatternOutput {
+    float4 page : SV_Target0;
+    float level : SV_Target1;
+};
+
+VirtualTexturePatternOutput PatternPS(float4 position : SV_Position) {
+    const int tileSize = Pattern.tile.w;
+    int2 texel = int2(Pattern.page.xy) * tileSize + int2(position.xy) - Pattern.tile.xy - Pattern.tile.z;
+    texel = clamp(texel, int2(0, 0), Pattern.extent.xy - 1);
+    const uint2 owner = uint2(texel) / uint(tileSize);
+    const uint odd = (uint(texel.x) + uint(texel.y) + Pattern.page.w) & 1u;
+    VirtualTexturePatternOutput output;
+    // 큰 가상 텍스처에서는 열여섯 페이지와 네 level마다 되풀이한다.
+    const float shade = float(Pattern.page.z & 3u);
+    output.page = float4(float2(owner & 15u) * 16.0, 64.0 + 64.0 * float(odd), 16.0 + 32.0 * shade) / 255.0;
+    output.level = (24.0 + 48.0 * shade) / 255.0;
+    return output;
+}

@@ -1,0 +1,15 @@
+# Session value visits (ScriptRuntime 29.5 a1-D5): `refs` lists the distinct Ref values the session holds
+# outside execution - instance fields, values inside field buffers (array elements, map values, struct
+# members), and the registers of a suspended execution (here the receiver #1 and the argument #6);
+# session wait handles are skipped and dropped values are no longer visited.
+new #1 Holder -> ok (7 steps)
+refs -> none
+Holder.Keep(#1, #2, #3, #4, #5) -> void (18 steps)
+refs -> #2 #3 #4 #5
+Holder.Hold(#1, #6) -> suspended (3 steps)
+refs -> #1 #2 #3 #4 #5 #6
+advance 0 -> ok (0 suspended)
+  resume #1 Holder.Hold -> ok (3 steps)
+refs -> #3 #4 #5 #6
+Holder.Drop(#1) -> void (14 steps)
+refs -> none

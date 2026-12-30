@@ -1,0 +1,35 @@
+// 피사계 심도(DOF) 가시화 PS다(엔진 셰이더 타입 VisualizeDepthOfFieldPixel — Docs/Design/Renderer 51.5.11절 PP2f, UE
+// PostProcessVisualizeDOF.usf). FullscreenTriangleVertex와 짝을 이루어 LDR 중간(원점 사각형)에 쓴다: 초점 앞은 초록,
+// 뒤는 파랑, 초점이 맞은 곳은 검정이고, 장면을 알아보게 LDR 휘도를 조금 섞는다. 흐린 정도는 DOF의 CoC가 아니라 전이
+// 거리로 정한 값이다. 글자 줄과 알파 반전·표시 되돌림은 뒤 canvas pass가 한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VisualizeDepthOfFieldConstants.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+Texture2D<float4> SceneColorTexture;
+Texture2D<float> SceneDepthTexture;
+
+// UE NearColor·FarColor와 장면 휘도를 섞는 비율이다.
+static const float3 VisualizeDepthOfFieldNearColor = float3(0.0, 0.8, 0.0);
+static const float3 VisualizeDepthOfFieldFarColor = float3(0.0, 0.0, 0.8);
+static const float VisualizeDepthOfFieldSceneBlend = 0.1;
+
+float4 VisualizeDepthOfFieldPixel(float4 position : SV_Position, float2 texcoord : TEXCOORD0) : SV_Target0 {
+    const float4 scene = SceneColorTexture.Load(int3(int2(position.xy), 0));
+    // 깊이는 색과 크기가 다를 수 있다(temporal upsampling) — 같은 화면 자리의 texel이다.
+    const int2 depthSize = VisualizeDepthOfField.depthRect.zw;
+    const float2 uv = position.xy / VisualizeDepthOfField.target.xy;
+    const int2 depthTexel = VisualizeDepthOfField.depthRect.xy + min(int2(uv * float2(depthSize)), depthSize - 1);
+    const float deviceZ = SceneDepthTexture.Load(int3(depthTexel, 0));
+    const float viewDepth = 1.0 / max(deviceZ * VisualizeDepthOfField.target.z + VisualizeDepthOfField.target.w, 1.0e-20);
+
+    const float4 focus = VisualizeDepthOfField.focus;
+    const bool before = viewDepth < focus.x;
+    const float beyondFocus = max(viewDepth - focus.x - focus.y, 0.0);
+    const float unfocused = saturate(before ? (focus.x - viewDepth) / focus.z : beyondFocus / focus.w);
+    const float3 layerColor = before ? VisualizeDepthOfFieldNearColor : VisualizeDepthOfFieldFarColor;
+    const float sceneLuminance = dot(scene.rgb, PostLuminanceWeights);
+    return float4(lerp(layerColor * unfocused, float3(sceneLuminance, sceneLuminance, sceneLuminance),
+                       VisualizeDepthOfFieldSceneBlend),
+                  scene.a);
+}

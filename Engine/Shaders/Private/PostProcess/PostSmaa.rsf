@@ -1,0 +1,325 @@
+// SMAA 1x다(엔진 셰이더 타입 PostSmaaEdgePixel·PostSmaaWeightPixel·PostSmaaBlendPixel —
+// Docs/Design/Renderer 53.8절, UE SMAA/SMAA.ush). FullscreenTriangleVertex와 짝이다. 좌표는 모두 화면 사각형의 픽셀
+// 위치이고 texel 중심이 .5다. 가장자리가 없는 화소는 가중 0을 쓴다. 탐색 길이는 원본 SearchTex와 같은 값을 계산한다.
+//
+// Copyright (C) 2013 Jorge Jimenez (jorge@iryoku.com)
+// Copyright (C) 2013 Jose I. Echevarria (joseignacioechevarria@gmail.com)
+// Copyright (C) 2013 Belen Masia (bmasia@unizar.es)
+// Copyright (C) 2013 Fernando Navarro (fernandn@microsoft.com)
+// Copyright (C) 2013 Diego Gutierrez (diegog@unizar.es)
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// this software and associated documentation files (the "Software"), to deal in
+// the Software without restriction, including without limitation the rights to
+// use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+// the Software, and to permit persons to whom the Software is furnished to do so,
+// subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software. As clarification, there is no
+// requirement that the copyright notice and permission be included in binary
+// distributions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+// FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+// COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+// IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+// CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PostSmaaConstants.rsh"
+#include "/Engine/Private/Color/TransferFunctions.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+Texture2D<float4> SceneColor;
+Texture2D<float4> LdrColor;
+Texture2D<float4> SmaaEdges;
+Texture2D<float4> SmaaWeights;
+Texture2D<float4> SmaaArea;
+
+static const float3 SmaaLumaWeights = float3(0.2126, 0.7152, 0.0722);
+// 이웃의 가장 큰 차가 이 배수보다 크면 약한 가장자리를 버린다.
+static const float SmaaLocalContrast = 2.0;
+// bilinear로 읽은 네 가장자리가 모두 켜졌을 때의 값이 이보다 크다.
+static const float SmaaLineActive = 0.8281;
+// 넓이 테이블의 크기와 무늬 한 칸의 크기(직선, 대각선)다.
+static const float2 SmaaAreaSize = float2(160.0, 80.0);
+static const float SmaaAreaDistance = 16.0;
+static const float SmaaAreaDiagonalDistance = 20.0;
+static const float SmaaAreaDiagonalOffset = 80.0;
+
+// 가시화 번호(RenderData SmaaVisualization)다.
+static const int SmaaVisualizeEdges = 1;
+static const int SmaaVisualizeWeights = 2;
+static const int SmaaVisualizeBlended = 3;
+
+float3 SmaaColorAt(int2 texel) {
+    const int2 inside = clamp(texel, int2(0, 0), int2(PostSmaa.extents.xy) - 1);
+    return SceneColor.Load(int3(inside + PostSmaa.area.xy, 0)).rgb;
+}
+
+// 두 색의 차다: 휘도로 찾으면 휘도 차, 아니면 채널 차의 최댓값이다.
+float SmaaDelta(float3 a, float3 b) {
+    if (PostSmaa.area.z != 0) {
+        return abs(dot(a, SmaaLumaWeights) - dot(b, SmaaLumaWeights));
+    }
+
+    const float3 difference = abs(a - b);
+    return max(max(difference.r, difference.g), difference.b);
+}
+
+float4 PostSmaaEdgePixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    const int2 texel = int2(position.xy);
+    const float threshold = PostSmaa.extents.z;
+    const float3 center = SmaaColorAt(texel);
+    const float3 left = SmaaColorAt(texel + int2(-1, 0));
+    const float3 top = SmaaColorAt(texel + int2(0, -1));
+    const float2 delta = float2(SmaaDelta(center, left), SmaaDelta(center, top));
+    float2 edges = step(float2(threshold, threshold), delta);
+    if (edges.x + edges.y > 0.0) {
+        const float3 right = SmaaColorAt(texel + int2(1, 0));
+        const float3 bottom = SmaaColorAt(texel + int2(0, 1));
+        const float3 leftLeft = SmaaColorAt(texel + int2(-2, 0));
+        const float3 topTop = SmaaColorAt(texel + int2(0, -2));
+        float2 largest = max(delta, float2(SmaaDelta(center, right), SmaaDelta(center, bottom)));
+        // 두 칸 건너는 휘도로는 이웃끼리, 색으로는 가운데와 비교한다(원본과 같다).
+        const bool luma = PostSmaa.area.z != 0;
+        const float3 leftReference = luma ? left : center;
+        const float3 topReference = luma ? top : center;
+        largest = max(largest, float2(SmaaDelta(leftReference, leftLeft), SmaaDelta(topReference, topTop)));
+        const float limit = max(largest.x, largest.y);
+        edges *= step(float2(limit, limit), SmaaLocalContrast * delta);
+    }
+
+    return float4(edges, 0.0, 0.0);
+}
+
+float2 SmaaEdgeAt(float2 position) {
+    return PostLoadBilinearAt(SmaaEdges, PostSmaa.extents.xy, position - 0.5).rg;
+}
+
+// (−0.25, −0.125) 어긋난 자리에서 bilinear로 읽은 값에서 네 texel의 가장자리를 되돌린다. 가중은 1·3·7·21(÷ 32)이고
+// w가 21이다.
+float4 SmaaDecodeEdges(float value) {
+    float rest = round(value * 32.0);
+    float4 bits;
+    bits.w = step(21.0, rest);
+    rest -= 21.0 * bits.w;
+    bits.z = step(7.0, rest);
+    rest -= 7.0 * bits.z;
+    bits.y = step(3.0, rest);
+    rest -= 3.0 * bits.y;
+    bits.x = step(1.0, rest);
+    return bits;
+}
+
+// 마지막 걸음에서 더 갈 수 있는 texel 수(0–2)다. x는 가로지르는 가장자리, y는 따라가는 가장자리다.
+float SmaaSearchLength(float2 edges, bool forward) {
+    const float4 crossing = SmaaDecodeEdges(edges.x);
+    const float4 along = SmaaDecodeEdges(edges.y);
+    const float outerOpen = (1.0 - crossing.y) * (1.0 - crossing.w);
+    const float innerOpen = (1.0 - crossing.x) * (1.0 - crossing.z);
+    const float first = forward ? along.w * outerOpen : along.w;
+    const float second = first * along.z * (forward ? innerOpen : outerOpen);
+    return first + second;
+}
+
+// start에서 axis를 따라 direction(±1)으로 두 texel씩 가며 선의 끝을 찾는다. 결과는 그 축의 위치다.
+float SmaaSearch(float2 start, float2 axis, float direction) {
+    float2 position = start;
+    float2 edges = float2(0.0, 1.0);
+    const int steps = PostSmaa.options.z;
+    [loop] for (int index = 0; index < steps && edges.y > SmaaLineActive && edges.x == 0.0; ++index) {
+        const float2 sampled = SmaaEdgeAt(position);
+        edges = axis.x > 0.0 ? sampled : sampled.yx;
+        position += 2.0 * direction * axis;
+    }
+
+    const float offset = 3.25 - SmaaSearchLength(edges, direction > 0.0);
+    return dot(position, axis) - direction * offset;
+}
+
+float2 SmaaAreaAt(float2 position) {
+    return PostLoadBilinearAt(SmaaArea, SmaaAreaSize, position).rg;
+}
+
+float2 SmaaOrthogonalArea(float2 distances, float first, float second) {
+    return SmaaAreaAt(SmaaAreaDistance * round(4.0 * float2(first, second)) + sqrt(distances));
+}
+
+float2 SmaaDiagonalArea(float2 distances, float2 crossing) {
+    return SmaaAreaAt(SmaaAreaDiagonalDistance * crossing + distances + float2(SmaaAreaDiagonalOffset, 0.0));
+}
+
+// 0.25 어긋난 자리에서 읽은 r은 오른쪽 이웃과, g는 제 값과 섞여 있다. 둘을 0·1로 되돌린다.
+float2 SmaaDecodeDiagonal(float2 edges) {
+    return round(float2(edges.r * abs(5.0 * edges.r - 3.75), edges.g));
+}
+
+struct SmaaDiagonalSearch {
+    // 간 걸음 수, 마지막 표본이 선 위인가(1이면 끝을 못 찾았다), 마지막 표본이다.
+    float steps;
+    float onLine;
+    float2 edges;
+};
+
+// paired면 0.25 어긋나게 읽어 그 texel의 g와 오른쪽 이웃의 r을 한 번에 얻는다.
+SmaaDiagonalSearch SmaaSearchDiagonal(float2 start, float2 direction, bool paired) {
+    SmaaDiagonalSearch result;
+    result.steps = -1.0;
+    result.onLine = 1.0;
+    result.edges = float2(0.0, 0.0);
+    float2 position = start + float2(paired ? 0.25 : 0.0, 0.0);
+    const float last = float(PostSmaa.options.w - 1);
+    [loop] while (result.steps < last && result.onLine > 0.9) {
+        position += direction;
+        result.steps += 1.0;
+        const float2 sampled = SmaaEdgeAt(position);
+        result.edges = paired ? SmaaDecodeDiagonal(sampled) : sampled;
+        result.onLine = 0.5 * (result.edges.x + result.edges.y);
+    }
+
+    return result;
+}
+
+float2 SmaaDiagonalWeights(float2 position, float2 edges) {
+    float2 weights = float2(0.0, 0.0);
+    float2 distances = float2(0.0, 0.0);
+    float2 onLines = float2(0.0, 0.0);
+    if (edges.r > 0.0) {
+        const SmaaDiagonalSearch down = SmaaSearchDiagonal(position, float2(-1.0, 1.0), false);
+        distances.x = down.steps + (down.edges.y > 0.9 ? 1.0 : 0.0);
+        onLines.x = down.onLine;
+    }
+
+    const SmaaDiagonalSearch up = SmaaSearchDiagonal(position, float2(1.0, -1.0), false);
+    distances.y = up.steps;
+    onLines.y = up.onLine;
+    if (distances.x + distances.y > 2.0) {
+        const float2 low = SmaaDecodeDiagonal(SmaaEdgeAt(position + float2(-distances.x - 0.75, distances.x)));
+        const float2 high = SmaaDecodeDiagonal(SmaaEdgeAt(position + float2(distances.y + 1.0, -distances.y - 0.25)));
+        const float2 crossing = float2(2.0 * low.y + low.x, 2.0 * high.y + high.x) * (1.0 - step(0.9, onLines));
+        weights += SmaaDiagonalArea(distances, crossing);
+    }
+
+    const SmaaDiagonalSearch back = SmaaSearchDiagonal(position, float2(-1.0, -1.0), true);
+    distances = float2(back.steps, 0.0);
+    onLines = float2(back.onLine, 0.0);
+    if (SmaaEdgeAt(position + float2(1.0, 0.0)).r > 0.0) {
+        const SmaaDiagonalSearch forth = SmaaSearchDiagonal(position, float2(1.0, 1.0), true);
+        distances.y = forth.steps + (forth.edges.y > 0.9 ? 1.0 : 0.0);
+        onLines.y = forth.onLine;
+    }
+
+    if (distances.x + distances.y > 2.0) {
+        const float2 low = position - distances.x;
+        const float2 high = position + distances.y;
+        const float lowLeft = SmaaEdgeAt(low + float2(-1.0, 0.0)).g;
+        const float lowTop = SmaaEdgeAt(low + float2(0.0, -1.0)).r;
+        const float2 highRight = SmaaEdgeAt(high + float2(1.0, 0.0));
+        const float2 crossing =
+            float2(2.0 * lowLeft + lowTop, 2.0 * highRight.g + highRight.r) * (1.0 - step(0.9, onLines));
+        weights += SmaaDiagonalArea(distances, crossing).yx;
+    }
+
+    return weights;
+}
+
+// 선 끝이 모서리면 섞는 양을 줄인다. first·second는 양 끝의 위치이고 across는 선을 가로지르는 축이다.
+float2 SmaaCornerFactor(float2 first, float2 second, float2 along, float2 across, float2 distances) {
+    const float2 nearer = step(distances.xy, distances.yx);
+    const float2 rounding = (1.0 - PostSmaa.extents.w) * nearer / (nearer.x + nearer.y);
+    const bool horizontal = along.x > 0.0;
+    const float2 insideFirst = SmaaEdgeAt(first + across);
+    const float2 insideSecond = SmaaEdgeAt(second + along + across);
+    const float2 outsideFirst = SmaaEdgeAt(first - 2.0 * across);
+    const float2 outsideSecond = SmaaEdgeAt(second + along - 2.0 * across);
+    float2 factor = float2(1.0, 1.0);
+    factor.x -= rounding.x * (horizontal ? insideFirst.r : insideFirst.g);
+    factor.x -= rounding.y * (horizontal ? insideSecond.r : insideSecond.g);
+    factor.y -= rounding.x * (horizontal ? outsideFirst.r : outsideFirst.g);
+    factor.y -= rounding.y * (horizontal ? outsideSecond.r : outsideSecond.g);
+    return saturate(factor);
+}
+
+float4 PostSmaaWeightPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    const float2 center = floor(position.xy) + 0.5;
+    float2 edges = SmaaEdges.Load(int3(int2(position.xy), 0)).rg;
+    float4 weights = float4(0.0, 0.0, 0.0, 0.0);
+    if (edges.g > 0.0) {
+        if (PostSmaa.options.w > 0) {
+            weights.rg = SmaaDiagonalWeights(center, edges);
+        }
+
+        // 대각선 무늬를 찾았으면 가로·세로는 보지 않는다.
+        if (weights.r + weights.g == 0.0) {
+            const float2 axis = float2(1.0, 0.0);
+            const float left = SmaaSearch(center + float2(-0.25, -0.125), axis, -1.0);
+            const float right = SmaaSearch(center + float2(1.25, -0.125), axis, 1.0);
+            const float2 distances = abs(round(float2(left, right) - center.x));
+            const float first = SmaaEdgeAt(float2(left, center.y - 0.25)).r;
+            const float second = SmaaEdgeAt(float2(right + 1.0, center.y - 0.25)).r;
+            weights.rg = SmaaOrthogonalArea(distances, first, second);
+            weights.rg *=
+                SmaaCornerFactor(float2(left, center.y), float2(right, center.y), axis, float2(0.0, 1.0), distances);
+        } else {
+            edges.r = 0.0;
+        }
+    }
+
+    if (edges.r > 0.0) {
+        const float2 axis = float2(0.0, 1.0);
+        const float top = SmaaSearch(center + float2(-0.125, -0.25), axis, -1.0);
+        const float bottom = SmaaSearch(center + float2(-0.125, 1.25), axis, 1.0);
+        const float2 distances = abs(round(float2(top, bottom) - center.y));
+        const float first = SmaaEdgeAt(float2(center.x - 0.25, top)).g;
+        const float second = SmaaEdgeAt(float2(center.x - 0.25, bottom + 1.0)).g;
+        weights.ba = SmaaOrthogonalArea(distances, first, second);
+        weights.ba *=
+            SmaaCornerFactor(float2(center.x, top), float2(center.x, bottom), axis, float2(1.0, 0.0), distances);
+    }
+
+    return weights;
+}
+
+float4 SmaaWeightsAt(int2 texel) {
+    return SmaaWeights.Load(int3(clamp(texel, int2(0, 0), int2(PostSmaa.extents.xy) - 1), 0));
+}
+
+float4 PostSmaaBlendPixel(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target0 {
+    const int2 texel = int2(position.xy) - PostSmaa.area.xy;
+    const float2 size = PostSmaa.extents.xy;
+    const float2 own = SmaaWeightsAt(texel).xz;
+    // 오른쪽, 아래, 왼쪽, 위 이웃과 섞는 비율이다.
+    const float right = SmaaWeightsAt(texel + int2(1, 0)).a;
+    const float bottom = SmaaWeightsAt(texel + int2(0, 1)).g;
+    const float left = own.y;
+    const float top = own.x;
+    const bool blended = right + bottom + left + top >= 1.0e-5;
+    float4 color = LdrColor.Load(int3(clamp(texel, int2(0, 0), int2(size) - 1), 0));
+    const int mode = PostSmaa.area.z;
+    if (mode == SmaaVisualizeEdges) {
+        color = SmaaEdges.Load(int3(texel, 0));
+    } else if (mode == SmaaVisualizeWeights) {
+        color = SmaaWeightsAt(texel);
+    } else if (blended) {
+        if (mode == SmaaVisualizeBlended) {
+            color = float4(1.0, 0.0, 0.0, 0.0);
+        } else {
+            const bool horizontal = max(right, left) > max(bottom, top);
+            const float2 ratios = horizontal ? float2(right, left) : float2(bottom, top);
+            const float2 axis = horizontal ? float2(1.0, 0.0) : float2(0.0, 1.0);
+            const float2 shares = ratios / (ratios.x + ratios.y);
+            const float2 center = float2(texel);
+            color = shares.x * PostLoadBilinearAt(LdrColor, size, center + ratios.x * axis);
+            color += shares.y * PostLoadBilinearAt(LdrColor, size, center - ratios.y * axis);
+        }
+    }
+
+    float alpha = 1.0;
+    if (PostSmaa.options.x != 0) {
+        alpha = PostSmaa.options.y != 0 ? 1.0 - color.a : color.a;
+    }
+
+    return float4(PostSmaa.area.w != 0 ? SrgbToLinearExtended(color.rgb) : color.rgb, alpha);
+}

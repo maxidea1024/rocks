@@ -1,0 +1,53 @@
+struct Pair {
+    var First: Box? = null;
+    var Count: int = 0;
+}
+
+class Box : ScriptableComponent {
+    var Level = 0;
+    event Rang(amount: int);
+
+    fn Ring(amount: int) {
+        emit Rang(amount);
+    }
+
+    fn Raise() {
+        Level += 1;
+    }
+}
+
+class Holder : ScriptableComponent {
+    var One: Box?;
+    var List: Array<Box> = [];
+    var Keyed: Map<string, Box> = [];
+    var ByBox: Map<Box, int> = [];
+    var Pairs: Array<Pair> = [];
+    var Heard = 0;
+
+    fn Keep(a: Box, b: Box, c: Box, d: Box) {
+        One = a;
+        List = [b];
+        Keyed = ["k": c];
+        ByBox = [a: 1, c: 2];
+        Pairs = [Pair(First: d, Count: 1)];
+    }
+
+    async fn Hold(e: Box) {
+        await NextTick();
+        One = e;
+    }
+
+    async fn WaitRing(b: Box) {
+        await b.Rang;
+        Log.Info("rang");
+    }
+
+    on One.Rang(amount: int) {
+        Heard += amount;
+        Log.Info("heard ${amount}");
+    }
+
+    on One.Level.Changed() {
+        Log.Info("level changed");
+    }
+}

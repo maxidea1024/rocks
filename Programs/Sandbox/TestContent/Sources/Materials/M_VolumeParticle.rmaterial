@@ -1,0 +1,152 @@
+// Renderer FU13d self-test material (Docs/Design/Renderer 53.13d, scene VV): Volume, Albedo = particle color, Extinction = particle alpha * 0.002 per cm, Emissive = (0, 0, UV 0 x * 0.002).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.domain": "Volume",
+    "traits.blendMode": "Additive",
+    "usage.vertexInputs": "PlumeSprite,PlumeMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06e3-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06e3-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06e3-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e3-0001-000000000002",
+            "type": "Material.SurfaceVolumetricFogCloud",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceVolumetricFogCloudProperties",
+              "value": {
+                "emissiveOnly": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e3-0001-000000000003",
+            "type": "Material.ParticleColor",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06e3-0001-000000000004",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {"type": "TextureCoordinateProperties", "value": {}}
+          },
+          {
+            "id": "00000000-0000-06e3-0001-000000000005",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return Alpha * 0.002;",
+                "outputType": "Float3",
+                "description": "Extinction per cm from the particle alpha",
+                "inputs": [
+                  {
+                    "inputName": "Alpha"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06e3-0001-000000000006",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "return float3(0.0, 0.0, UV.x * 0.002);",
+                "outputType": "Float3",
+                "description": "Blue emission that grows with UV 0 x",
+                "inputs": [
+                  {
+                    "inputName": "UV"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06e3-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e3-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e3-0001-000000000003",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-06e3-0001-000000000002",
+              "Albedo"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e3-0001-000000000003",
+              "A"
+            ],
+            "to": [
+              "00000000-0000-06e3-0001-000000000005",
+              "Alpha"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e3-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e3-0001-000000000002",
+              "Extinction"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e3-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e3-0001-000000000006",
+              "UV"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06e3-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06e3-0001-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Time/DateTime.h>
@@ -5,14 +6,42 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <Platform/PlatformMath.h>
 
 using namespace rocks;
+namespace time_tests_file {
 
 namespace {
 
 bool Same(StringView actual, const char* expected) noexcept {
     const usize bytes = strlen(expected);
     return actual.ByteCount() == bytes && memcmp(actual.Data(), expected, bytes) == 0;
+}
+
+// local이 when의 지역 달력 칸인지 C runtime으로 되돌려 본다. mktime은 모든 플랫폼에서 이름과 인자가
+// 같다. 일광 절약 표시가 틀리면 mktime이 칸을 옮기므로, 칸이 그대로인 쪽만 받는다.
+bool IsLocalTimeOf(DateTime local, time_t when) noexcept {
+    constexpr int32 TmYearBase = 1900;
+    int32 year = 0;
+    int32 month = 0;
+    int32 day = 0;
+    local.GetDate(year, month, day);
+    for (const int32 daylight : {0, 1}) {
+        tm fields{};
+        fields.tm_year = year - TmYearBase;
+        fields.tm_mon = month - 1;
+        fields.tm_mday = day;
+        fields.tm_hour = local.Hour();
+        fields.tm_min = local.Minute();
+        fields.tm_sec = local.Second();
+        fields.tm_isdst = daylight;
+        if (mktime(&fields) == when && fields.tm_hour == local.Hour() &&
+            fields.tm_min == local.Minute() && fields.tm_isdst == daylight) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // "{}" 서식 결과가 기대값과 같은지 본다. 다르면 실제 값을 출력한다.
@@ -42,8 +71,8 @@ TEST(TimeSpan_FactoriesComponentsAndOverflow) {
           span.Minutes() == 30);
     CHECK(TimeSpan::TryFromDays(2).Value().TotalHours() == 48.0);
     CHECK(TimeSpan::TryFromMilliseconds(1500).Value().TotalSeconds() == 1.5);
-    CHECK(TimeSpan::TryFromDays(0x7fffffffffffffffll).Error() == ErrorCode::Overflow);
-    CHECK(TimeSpan::TryFromSeconds(-0x7fffffffffffffffll).Error() == ErrorCode::Overflow);
+    CHECK(TimeSpan::TryFromDays(NumericLimits<int64>::Max()).Error() == ErrorCode::Overflow);
+    CHECK(TimeSpan::TryFromSeconds(-NumericLimits<int64>::Max()).Error() == ErrorCode::Overflow);
 
     // 음수 간격의 구성 요소는 모두 0 이하다.
     const TimeSpan negative =
@@ -54,7 +83,7 @@ TEST(TimeSpan_FactoriesComponentsAndOverflow) {
     CHECK(TimeSpan::TryFromTotalSeconds(1.5).Value().Ticks() == 15000000);
     CHECK(TimeSpan::TryFromTotalSeconds(0.00000005).Value().Ticks() == 1);
     CHECK(TimeSpan::TryFromTotalSeconds(-0.00000005).Value().Ticks() == -1);
-    const double nan = __builtin_nan("");
+    const double nan = platform::PlatformMath::QuietNaN<double>();
     CHECK(TimeSpan::TryFromTotalSeconds(nan).Error() == ErrorCode::InvalidArgument);
     CHECK(TimeSpan::TryFromTotalSeconds(1e12).Error() == ErrorCode::Overflow);
     CHECK(TimeSpan::TryFromTotalSeconds(-1e300).Error() == ErrorCode::Overflow);
@@ -261,6 +290,25 @@ TEST(DateTime_UnixTimeArithmeticAndUtcNow) {
     CHECK(now.Year() >= 2024);
 }
 
+// 지역 시각: 오프셋은 15분 단위·±14시간 안이고, 여름·겨울·지금 모두 C runtime의 달력
+// 칸과 같다(mktime으로 되돌려 본다, 그 날짜의 일광 절약 시간 — 기계 시간대와 무관하게 결정적).
+TEST(DateTime_ToLocalMatchesCRuntime) {
+    constexpr int64 QuarterHourTicks = 15ll * 60ll * TimeSpan::TicksPerSecond;
+    constexpr int64 MaxOffsetTicks = 14ll * 3600ll * TimeSpan::TicksPerSecond;
+    const DateTime samples[] = {Date(2026, 1, 15, 12), Date(2026, 7, 1, 12),
+                                Date(2026, 3, 29, 1, 30), DateTime::UtcNow()};
+    for (const DateTime utc : samples) {
+        auto local = utc.TryToLocal();
+        REQUIRE(local);
+        const int64 offset = local.Value().Ticks() - utc.Ticks();
+        CHECK(offset % QuarterHourTicks == 0);
+        CHECK(offset <= MaxOffsetTicks && offset >= -MaxOffsetTicks);
+
+        const time_t when = static_cast<time_t>(utc.ToUnixSeconds());
+        CHECK(IsLocalTimeOf(local.Value(), when));
+    }
+}
+
 TEST(DateTime_Iso8601FormatAndParse) {
     CHECK(FormatsAs(Date(2026, 11, 12, 0, 30), "2026-11-12T00:30:00Z"));
     CHECK(FormatsAs(DateTime::MinValue(), "0001-01-01T00:00:00Z"));
@@ -322,3 +370,4 @@ TEST(DateTime_Iso8601FormatAndParse) {
         CHECK(parsed.Value() == value);
     }
 }
+} // namespace time_tests_file

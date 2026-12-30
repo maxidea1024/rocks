@@ -1,0 +1,160 @@
+// 큰 흐림의 밝은 점을 골라 흩뿌릴 목록에 넣고, 남은 색으로 gather 입력의 밉 0을 쓰는 CS다(엔진 셰이더 타입
+// DepthOfFieldScatterSelectCompute — Docs/Design/Renderer 51.5.8절 PP2c, UE DOFReduce.usf·
+// DOFHybridScatterCompilation.ush). 스레드 하나가 2 × 2 픽셀(묶음)을 맡는다. 퍼뮤테이션 DEPTH_OF_FIELD_ALPHA 1은 색
+// rgba와 CoC가 다른 텍스처인 view다. CPU 참조는 Sandbox DepthOfFieldScatterReference다.
+//
+// root 상수 DepthOfFieldScatterSelectRoot(C++ DepthOfFieldScatterSelectConstants):
+//   - selectSizes: 입력(preprocess) 크기, 밉 0 크기,
+//   - selectNeighbors: 이웃 비교용 축소 텍스처 크기, 노출 텍스처가 있는가(0·1), 0,
+//   - selectGroups: 전경·배경 묶음 한도(0이면 그 층은 흩뿌리지 않는다), 전경·배경의 첫 묶음 번호,
+//   - selectScale: encoded CoC → gather CoC 배율, 최소 CoC 반경(gather 픽셀), squeeze ÷ π, 1 ÷ preExposure,
+//   - selectLimits: 이웃 비교 색 상한, 밝은 점을 버리는 문턱(0이면 끔), 0, 0.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldScatterSelectConstants.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldScatterSelectParameters.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldScatterCommon.rsh"
+
+// 흩뿌릴 만한 휘도(× 4, 노출 뒤)와 이웃과의 색 차이다.
+static const float DepthOfFieldScatterMinLuma = 0.4;
+static const float DepthOfFieldScatterMinContrast = 0.7;
+// 이보다 작은 몫은 흩뿌리지 않는다.
+static const float DepthOfFieldScatterMinFactor = 0.01;
+// 문턱 둘레에서 버리는 폭이다.
+static const float DepthOfFieldDistinctionWidth = 200.0;
+
+float DepthOfFieldScatterLuma(float3 color) {
+    return color.r + 2.0 * color.g + color.b;
+}
+
+// 대각선 이웃보다 얼마나 밝은가다. 색은 노출을 곱하고 상한으로 자른 값이다.
+float DepthOfFieldScatterContrast(int2 pixel, float3 exposed, float exposure) {
+    const int2 last = DepthOfFieldScatterSelectRoot.selectNeighbors.xy - 1;
+    const float limit = DepthOfFieldScatterSelectRoot.selectLimits.x;
+    float contrast = 0.0;
+    [unroll] for (uint corner = 0; corner < 4; ++corner) {
+        const int2 at = clamp((pixel >> 1) + DepthOfFieldSquare(corner) * 2 - 1, int2(0, 0), last);
+        const float3 neighbor = min(dofSelectNeighbors.Load(int3(at, 0)).rgb * exposure, limit);
+        const float3 difference = min(exposed, limit) - neighbor;
+        const float largest = max(difference.r, max(difference.g, difference.b));
+        contrast = max(contrast, saturate(largest / DepthOfFieldScatterMinContrast - 1.0));
+    }
+
+    return contrast;
+}
+
+// 픽셀에서 흩뿌릴 몫(0–1)이다. coc는 preprocess 픽셀 기준이다.
+float DepthOfFieldScatterFactor(int2 pixel, float3 color, float coc, float exposure) {
+    const uint layer = coc < 0.0 ? 0u : 1u;
+    const float radius = abs(coc);
+    const float3 exposed = color * exposure;
+    float factor = saturate(DepthOfFieldScatterLuma(exposed) / DepthOfFieldScatterMinLuma - 1.0);
+    factor *= saturate(radius * DepthOfFieldScatterSelectRoot.selectScale.x -
+                       DepthOfFieldScatterSelectRoot.selectScale.y);
+    // 화면 밖으로 나가는 모양은 흩뿌리지 않는다. gather는 화면 끝을 접어 읽는다.
+    const float2 position = float2(pixel) + 0.5;
+    const float2 inside = min(position, float2(DepthOfFieldScatterSelectRoot.selectSizes.xy) - position);
+    factor *= saturate(min(inside.x, inside.y) - radius);
+    if (DepthOfFieldScatterSelectRoot.selectGroups[layer] == 0u) {
+        factor = 0.0;
+    }
+
+    float sharpened = 0.0;
+    if (factor > 0.5) {
+        sharpened = saturate(factor * DepthOfFieldScatterContrast(pixel, exposed, exposure) * 2.0 - 1.0);
+    }
+
+    return sharpened;
+}
+
+// 흩뿌리지 않는 큰 흐림의 밝은 점을 얼마나 남기는가다.
+float DepthOfFieldDistinction(float3 color, float coc) {
+    const float limit = DepthOfFieldScatterSelectRoot.selectLimits.y;
+    float kept = 1.0;
+    if (limit != 0.0) {
+        const float brightness =
+            abs(coc) * DepthOfFieldScatterLuma(color) * DepthOfFieldScatterSelectRoot.selectScale.w;
+        const float ramp = saturate((limit + DepthOfFieldDistinctionWidth - brightness) /
+                                    (2.0 * DepthOfFieldDistinctionWidth));
+        kept = ramp * ramp * (3.0 - 2.0 * ramp);
+    }
+
+    return kept;
+}
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldScatterSelectCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 inputSize = DepthOfFieldScatterSelectRoot.selectSizes.xy;
+    const int2 origin = int2(id.xy) * 2;
+    if (all(origin < DepthOfFieldScatterSelectRoot.selectSizes.zw)) {
+        float exposure = DepthOfFieldScatterSelectRoot.selectScale.w;
+        if (DepthOfFieldScatterSelectRoot.selectNeighbors.z != 0) {
+            exposure *= dofSelectExposure.Load(int3(0, 0, 0)).x;
+        }
+
+        float4 colors[4];
+        float4 coc = 0.0;
+        float4 factors = 0.0;
+        bool2 scattered = bool2(false, false);
+        [unroll] for (uint index = 0; index < 4; ++index) {
+            const int2 pixel = origin + DepthOfFieldSquare(index);
+            const int3 at = int3(min(pixel, inputSize - 1), 0);
+            float4 color = dofSelectColor.Load(at);
+#if DEPTH_OF_FIELD_ALPHA
+            coc[index] = dofSelectCoc.Load(at);
+            // 투과(배경 보임)를 불투명도로 바꾼다.
+            color.a = 1.0 - color.a;
+#else
+            coc[index] = color.a;
+#endif
+            factors[index] = DepthOfFieldScatterFactor(pixel, color.rgb, coc[index], exposure);
+            if (factors[index] > DepthOfFieldScatterMinFactor) {
+                scattered.x = scattered.x || coc[index] < 0.0;
+                scattered.y = scattered.y || coc[index] >= 0.0;
+            } else {
+                color *= DepthOfFieldDistinction(color.rgb, coc[index]);
+            }
+
+            colors[index] = color;
+        }
+
+        [unroll] for (uint layer = 0; layer < 2; ++layer) {
+            const uint limit = DepthOfFieldScatterSelectRoot.selectGroups[layer];
+            const float4 inLayer = layer == 0u ? float4(coc < 0.0) : float4(coc >= 0.0);
+            uint slot = limit;
+            if (scattered[layer]) {
+                dofSelectList.InterlockedAdd(layer * 4u, 1u, slot);
+            }
+
+            if (slot < limit) {
+                const uint element =
+                    DepthOfFieldScatterElement(DepthOfFieldScatterSelectRoot.selectGroups[layer + 2u], slot);
+                dofSelectList.Store4(element * DepthOfFieldScatterElementBytes,
+                                     asuint(float4(float2(origin) + 0.5, 0.0, 0.0)));
+                [unroll] for (uint entry = 0; entry < 4; ++entry) {
+                    // 빛이 흐림 넓이에 퍼진 만큼 어둡다.
+                    const float area = max(coc[entry] * coc[entry], 1.0e-6);
+                    const float intensity = min(DepthOfFieldScatterSelectRoot.selectScale.z / area, 1.0);
+                    const float3 light = colors[entry].rgb * (factors[entry] * intensity * inLayer[entry]);
+                    const float radius = abs(coc[entry]) * DepthOfFieldScatterSelectRoot.selectScale.x;
+                    dofSelectList.Store4((element + 1u + entry) * DepthOfFieldScatterElementBytes,
+                                         asuint(float4(light, radius)));
+                }
+            } else {
+                // 목록에 자리가 없으면 gather에 남긴다.
+                factors *= 1.0 - inLayer;
+            }
+        }
+
+        [unroll] for (uint output = 0; output < 4; ++output) {
+            const int2 target = origin + DepthOfFieldSquare(output);
+            const float3 left = colors[output].rgb * (1.0 - factors[output]);
+#if DEPTH_OF_FIELD_ALPHA
+            dofSelectColorTarget[target] = float4(left, colors[output].a);
+            dofSelectCocTarget[target] = coc[output];
+#else
+            dofSelectColorTarget[target] = float4(left, coc[output]);
+#endif
+        }
+    }
+}

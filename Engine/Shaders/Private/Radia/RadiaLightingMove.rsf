@@ -1,0 +1,46 @@
+// 다시 찍은 페이지의 옛 직접광과 간접광을 임시 텍스처로 읽는다(엔진 셰이더 타입 RadiaLightingMoveCompute — Docs/Design/Renderer
+// 37.5h절 4.1, UE LumenSurfaceCache.usf ResampleLightingHistoryToCardCaptureAtlasPS). 임시 텍스처의 자리는 캡처
+// atlas와 같다. 타일 하나가 묶음 하나다. C++ 기록은 Renderer/RadiaLightingGpu.h다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaLightingMoveParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaLightingMoveConstants.rsh"
+#include "/Engine/Private/Radia/RadiaLightingCommon.rsh"
+#include "/Engine/Private/Radia/RadiaPageSampling.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaLightingMoveCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    if (index < RadiaLightingMoveRoot.moveControl.x) {
+        const uint tile = radiaMoveTiles.Load(index);
+        const uint base = RadiaTilePage(tile) * RadiaMovePageUint4Count;
+        const uint4 corners = radiaMovePages.Load(base + RadiaMovePageCorners);
+        const uint2 local = RadiaTileCoordinate(tile) * RadiaLightingTileSize + thread.xy;
+        const float2 inverseAtlasSize = RadiaLightingMoveRoot.moveAtlas.xy;
+        float3 direct = float3(0.0, 0.0, 0.0);
+        float3 indirect = float3(0.0, 0.0, 0.0);
+        if (corners.w != RadiaMoveNone) {
+            // 같은 자리는 texel의 가운데라 이중선형 표본이 그 값 그대로다.
+            float2 texel = float2(UnpackRadiaCoordinates(corners.x) + local) + 0.5;
+            if (corners.w == RadiaMovePreviousLevel) {
+                const float4 cardRect = asfloat(radiaMovePages.Load(base + RadiaMovePageCardRect));
+                const uint4 source = radiaMovePages.Load(base + RadiaMovePageSource);
+                const float2 size = float2(UnpackRadiaCoordinates(corners.z));
+                const float2 uv =
+                    min(saturate(lerp(cardRect.xy, cardRect.zw, (float2(local) + 0.5) / size)), 0.999999);
+                const uint2 level = UnpackRadiaCoordinates(source.y);
+                const RadiaLevelTexel previous = LocateInRadiaLevel(uv, level);
+                const uint page = source.z + previous.page.y * RadiaLevelPages(level).x + previous.page.x;
+                texel = float2(UnpackRadiaCoordinates(radiaPreviousPages.Load(page))) + previous.texel;
+            }
+
+            const float2 atlasUv = texel * inverseAtlasSize;
+            direct = radiaDirectLighting.SampleLevel(radiaDirectLightingSampler, atlasUv, 0.0).xyz;
+            indirect = radiaIndirectLighting.SampleLevel(radiaIndirectLightingSampler, atlasUv, 0.0).xyz;
+        }
+
+        const uint2 target = UnpackRadiaCoordinates(corners.y) + local;
+        radiaMovedLighting[target] = direct;
+        radiaMovedIndirect[target] = indirect;
+    }
+}

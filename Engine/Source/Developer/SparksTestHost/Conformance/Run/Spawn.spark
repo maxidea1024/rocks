@@ -1,0 +1,88 @@
+class Maker : Actor {
+    var Kid: Child?;
+    var Source: Maker?;
+    event Started();
+
+    fn Watch(target: Maker) {
+        Source = target;
+    }
+
+    fn Make() {
+        Log.Info("before");
+        emit Started();
+        Kid = World.Spawn() as? Child;
+        if (let child = Kid) {
+            Log.Info("after ${child.Value} ${child.Trail}");
+        } else {
+            Log.Info("after null");
+        }
+    }
+
+    fn Bump() {
+        if (let child = Kid) {
+            child.Raise();
+        }
+    }
+
+    on Source.Started() {
+        Log.Info("heard started");
+    }
+
+    on Kid.Ready() {
+        Log.Info("heard ready");
+    }
+
+    on Kid.Value.Changed() {
+        Log.Info("value changed");
+    }
+}
+
+class Child : Actor {
+    var Value = 1;
+    var Trail = "";
+    event Ready();
+
+    fn Raise() {
+        Value += 1;
+    }
+
+    on Awake() {
+        Value = 10;
+        Trail = "${Trail}A";
+        Log.Info("child awake");
+    }
+
+    on Enable() {
+        Value += 1;
+        Trail = "${Trail}E";
+        Log.Info("child enable");
+        emit Ready();
+    }
+}
+
+class Broken : Actor {
+    event Ready();
+
+    on Awake() {
+        emit Ready();
+        Assert(false, "broken awake");
+    }
+}
+
+class Looper : Actor {
+    on Awake() {
+        var turns = 0;
+        for (_ in 0..<2000000) {
+            turns += 1;
+        }
+
+        Log.Info("turns ${turns}");
+    }
+}
+
+class Chain : Actor {
+    on Enable() {
+        Log.Info("chain enable");
+        _ = World.Spawn();
+    }
+}

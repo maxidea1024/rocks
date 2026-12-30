@@ -1,0 +1,47 @@
+// 겉층의 거친 굴절 probe다(Docs/Design/LayeredSurface 11.2·11.4절). 연산마다의 두께·coverage·거칠기와 산란 단어의
+// 되돌림을 기록하면 CPU(Sandbox LayeredTableSelfTest.cpp)가 손으로 푼 값과 대조한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#include "/Engine/Private/Layered/LayeredRoughRefraction.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+LayeredNode ProbeSlabNode(float coverage, float roughness, float thickness) {
+    LayeredSlab slab = DefaultLayeredSlab();
+    slab.roughness = roughness;
+    slab.thickness = thickness;
+    return LayeredSlabNode(slab, coverage, 1.0, 1.0, 1.0);
+}
+
+void StoreRoughNode(uint index, LayeredNode node) {
+    ProbeRecords[index] = asuint(float4(node.thickness, node.topCoverage, node.topRoughness, 0.0));
+}
+
+[numthreads(1, 1, 1)]
+void LayeredRoughRefractionProbe(uint3 thread : SV_DispatchThreadID) {
+    // 분기 예측으로 접히지 않게 입력 하나를 상수 버퍼에서 읽는다(1이다).
+    const float one = Probe.parameters.x;
+    const LayeredNode top = ProbeSlabNode(0.8 * one, 0.5 * one, 2.0 * one);
+    const LayeredNode middle = ProbeSlabNode(0.5 * one, 0.3 * one, one);
+    const LayeredNode base = BottomNode(ProbeSlabNode(one, 0.9 * one, 4.0 * one));
+    const LayeredNode coated = VerticalNode(top, base);
+    StoreRoughNode(0u, top);
+    StoreRoughNode(1u, base);
+    StoreRoughNode(2u, coated);
+    StoreRoughNode(3u, VerticalNode(top, VerticalNode(middle, base)));
+    StoreRoughNode(4u, HorizontalNode(coated, base, 0.25));
+    StoreRoughNode(5u, AddNode(coated, base));
+    StoreRoughNode(6u, WeightNode(coated, 0.5));
+
+    // 표준 편차와, 단어에 담았다가 푼 값이다. 매끈한 겉층은 흐리지 않는다.
+    const LayeredRoughLayer layer = LayeredRoughLayerOf(coated);
+    const LayeredRoughLayer stored = UnpackLayeredRoughLayer(PackLayeredRoughLayer(layer));
+    ProbeRecords[7] = asuint(float4(layer.coverage, layer.deviation, stored.coverage, stored.deviation));
+    const LayeredRoughLayer smooth = LayeredRoughLayerOf(VerticalNode(ProbeSlabNode(one, 0.0, 2.0), base));
+    // 직교 view는 거리와 상관없다. 1 m 앞, 반화각 tan 1, 화면 100 픽셀이면 픽셀의 반경은 1 cm다.
+    const float2 halfExtent = float2(0.01, 0.02) * one;
+    ProbeRecords[8] = asuint(float4(smooth.coverage, smooth.deviation,
+                                    RoughRefractionPixelRadiusAt(1.0, halfExtent, false),
+                                    RoughRefractionPixelRadiusAt(5.0, halfExtent, true)));
+}

@@ -1,0 +1,64 @@
+// 반투명 조명 볼륨 표본 대조 CS다(엔진 셰이더 타입 TranslucencyLightingVolumeProbeCompute — Docs/Design/Renderer 52.5절
+// TLV1). TranslucencyVolumeCommon.rsh의 UV·cascade lerp·표본·SH 재구성을 표본마다 그대로 불러 결과를 버퍼에 쓴다:
+// Sandbox GPU 시험(CPU Renderer/TranslucencyLightingVolume.h 참조와 대조)과 진단용이다. C++ 기록은
+// Renderer/TranslucencyLightingVolumeGpu.h AddTranslucencyLightingVolumeProbePass다.
+//
+// 버퍼는 모두 raw(ByteAddressBuffer)다:
+//   - translucencyVolumeProbeInputs: 표본마다 (translated 위치, 0), (위치 offset — voxel 단위, 0), (법선, 방향 세기)
+//     float4 셋(48 byte),
+//   - translucencyVolumeProbeResults: 표본마다 (inner UV, lerp), (outer UV, 0), ambient, (directional, 0),
+//     NonDirectional 조명, Directional 조명 float4 여섯(96 byte)이다.
+// root 상수 TranslucencyLightingVolumeProbeRoot(C++ TranslucencyLightingVolumeProbeConstants): 볼륨 공간 다섯 칸(상수
+// slot TranslucencyLightingVolume과 같은 값)과 probeControl = (표본 수, 0, 0, 0)이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Lighting/TranslucencyVolumeCommon.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeProbeParameters.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyLightingVolumeProbeConstants.rsh"
+
+static const uint TranslucencyVolumeProbeGroupSize = 64u;
+static const uint TranslucencyVolumeProbeInputStride = 48u;
+static const uint TranslucencyVolumeProbeResultStride = 96u;
+
+// 표본 하나가 스레드 하나다. 그룹 수는 접어 낸다(WrapGroupCount).
+[numthreads(64, 1, 1)]
+void TranslucencyLightingVolumeProbeCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, TranslucencyVolumeProbeGroupSize);
+    if (index < TranslucencyLightingVolumeProbeRoot.probeControl.x) {
+        TranslucencyVolumeSpace space;
+        space.minInner = TranslucencyLightingVolumeProbeRoot.probeMinInner;
+        space.minOuter = TranslucencyLightingVolumeProbeRoot.probeMinOuter;
+        space.invSizeInner = TranslucencyLightingVolumeProbeRoot.probeInvSizeInner;
+        space.invSizeOuter = TranslucencyLightingVolumeProbeRoot.probeInvSizeOuter;
+        space.parameters = TranslucencyLightingVolumeProbeRoot.probeParameters;
+
+        const uint input = index * TranslucencyVolumeProbeInputStride;
+        const float4 position = asfloat(translucencyVolumeProbeInputs.Load4(input));
+        const float4 offset = asfloat(translucencyVolumeProbeInputs.Load4(input + 16u));
+        const float4 normal = asfloat(translucencyVolumeProbeInputs.Load4(input + 32u));
+
+        float3 innerUv;
+        float3 outerUv;
+        float lerpFactor;
+        ComputeTranslucencyVolumeUvs(space, position.xyz, offset.xyz, innerUv, outerUv, lerpFactor);
+        const float4 ambient = SampleTranslucencyVolumeAmbient(
+            translucencyLightingVolume_ambientInner, translucencyLightingVolume_ambientInnerSampler,
+            translucencyLightingVolume_ambientOuter, translucencyLightingVolume_ambientOuterSampler, innerUv, outerUv,
+            lerpFactor);
+        const float3 directional = SampleTranslucencyVolumeDirectional(
+            translucencyLightingVolume_directionalInner, translucencyLightingVolume_directionalInnerSampler,
+            translucencyLightingVolume_directionalOuter, translucencyLightingVolume_directionalOuterSampler, innerUv,
+            outerUv, lerpFactor);
+        const float4 nonDirectional = GetTranslucencyVolumeLightingNonDirectional(ambient);
+        const float4 directionalLighting =
+            GetTranslucencyVolumeLightingDirectional(ambient, directional, normal.xyz, normal.w);
+
+        const uint result = index * TranslucencyVolumeProbeResultStride;
+        translucencyVolumeProbeResults.Store4(result, asuint(float4(innerUv, lerpFactor)));
+        translucencyVolumeProbeResults.Store4(result + 16u, asuint(float4(outerUv, 0.0)));
+        translucencyVolumeProbeResults.Store4(result + 32u, asuint(ambient));
+        translucencyVolumeProbeResults.Store4(result + 48u, asuint(float4(directional, 0.0)));
+        translucencyVolumeProbeResults.Store4(result + 64u, asuint(nonDirectional));
+        translucencyVolumeProbeResults.Store4(result + 80u, asuint(directionalLighting));
+    }
+}

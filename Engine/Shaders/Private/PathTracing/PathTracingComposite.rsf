@@ -1,0 +1,48 @@
+// 쌓은 그림을 하늘 위에 합치고 깊이를 쓴다(엔진 셰이더 타입 PathTracingCompositePixel — Docs/Design/RayScene 10.8절).
+// FullscreenTriangleVertex와 짝이다. 결과 = 색 + 배경의 투과 × 하늘이다(dual-source). 색에는 노출과 카메라의 공중 원근을 곱한다.
+// 대기 pass는 깊이가 먼 채로 지나갔으므로 여기서 더한다. 밝기는 잡음을 없앤 그림이 있으면 그것이고, 덮인 비율은 언제나 쌓은
+// 그림의 것이다(11.5절). 장면 알파(0이 불투명)는 holdout이 가린 비율 + 배경의 투과 × 배경의 알파다(13.12절).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SkyAtmosphereConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingCompositeParameters.rsh"
+
+#include "/Engine/Private/Common/AlphaHoldout.rsh"
+#include "/Engine/Private/Common/StageOutputs.rsh"
+#include "/Engine/Private/Sky/SkyAtmosphereLookup.rsh"
+
+ROCKS_PIXEL_OUTPUT_DUAL_SOURCE(PathTracingCompositeOutput, float4, float4)
+
+PathTracingCompositeOutput PathTracingCompositePixel(float4 svPosition : SV_Position, out float outDepth : SV_Depth) {
+    const float2 pixel = svPosition.xy - float2(viewRectMin);
+    const int3 texel = int3(int2(pixel), 0);
+    const float3 radiance = pathTracingRadiance.Load(texel).rgb;
+    const float4 background = pathTracingBackground.Load(texel);
+    const float depth = background.a;
+    const float covered = saturate(1.0 - dot(background.rgb, float3(1.0, 1.0, 1.0)) / 3.0);
+    if (covered <= 0.0 && all(radiance <= 0.0)) {
+        discard;
+    }
+
+    float3 color = radiance * preExposure;
+    // 걸어서 어림한 몫은 덮은 비율을 넘기도 한다. 거기서 자르면 평균이 작은 쪽으로 치우친다.
+    float held = saturate(pathTracingColor.Load(texel).a);
+    // 깊이가 없으면 반투명한 면만 보인 픽셀이라 잴 거리가 없다.
+    if (SkyAerialPerspectiveOnSurfaces() && depth > 0.0) {
+        const float2 uv = pixel * invRenderSize;
+        const float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        const float4 position = mul(float4(ndc, depth, 1.0), clipToTranslatedWorld);
+        const float4 aerial = SkyAerialPerspective(aerialPerspectiveVolume, position.xyz / position.w, ndc);
+        const bool holdsAir = SkyAtmosphereHoldoutActive();
+        const float3 inscatter = holdsAir ? float3(0.0, 0.0, 0.0) : aerial.rgb;
+        color = color * aerial.a + inscatter * (covered * preExposure);
+        // 카메라와 물체 사이의 대기는 가린 자리 앞에 있다. 대기가 holdout이면 대기도 가린다.
+        held = held * aerial.a + (holdsAir ? covered * saturate(1.0 - aerial.a) : 0.0);
+    }
+
+    outDepth = depth;
+    PathTracingCompositeOutput output;
+    output.target0 = float4(color, held);
+    output.target1 = float4(background.rgb, 1.0 - covered);
+    return output;
+}

@@ -1,8 +1,13 @@
+using Rocks.Build;
 using Rocks.Build.Rules;
 
-// Archive 계약·버전 규칙(Object 의존 없음).
+// Archive contract and versioning rules (no Object dependency).
 public sealed class Serialization : CoreModuleRules
 {
     protected override string ModuleName => "Serialization";
-    protected override string[] RequiredModules => ["Core"];
+
+    // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
+    protected override UnityMode Unity => UnityMode.On;
+
+    protected override string[] PublicDependencies => ["Core"];
 }

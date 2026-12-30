@@ -1,0 +1,199 @@
+// 서버 코드를 뺀 컴파일이다(14.7절). 이름이 Gone으로 시작하는 함수는 본문이 빠지고, Kept로 시작하는
+// 함수는 남는다.
+@authorityOnly event Actor.Ordered(by: Actor);
+
+interface Judge {
+    fn Score(roll: int): int;
+}
+
+// 뺀 본문만 부른다.
+fn GoneRate(): int {
+    return GoneDeep() + 37;
+}
+
+fn GoneDeep(): int {
+    return 38;
+}
+
+// 남은 본문도 부른다.
+fn KeptShared(): int {
+    return 5;
+}
+
+// 원래부터 아무도 부르지 않는 함수와 서로만 부르는 묶음, 그 묶음이 부르는 함수.
+fn KeptAlone(): int {
+    return KeptByAlone();
+}
+
+fn KeptByAlone(): int {
+    return 7;
+}
+
+fn KeptPing(n: int): int {
+    return KeptPong(n) + KeptByPing();
+}
+
+fn KeptPong(n: int): int {
+    return KeptPing(n);
+}
+
+fn KeptByPing(): int {
+    return 8;
+}
+
+open class Chest : ScriptableComponent, Judge {
+    @net var Open = false;
+    var Local = 0;
+
+    on Enable() {
+        if (Owner.HasAuthority) {
+            Local = GoneRate();
+        } else {
+            Local = KeptShared();
+        }
+
+        // 권한 시험 앞의 항은 남고 뒤의 항은 빠진다.
+        if (Local > 0 && Owner.HasAuthority && GoneRate() > 3) {
+            Local = 1;
+        }
+
+        if (Local > 1 && (Owner.HasAuthority && GoneRate() > 4)) {
+            Local = 2;
+        }
+
+        if (!Owner.HasAuthority || GoneRate() > 5) {
+            Local = 3;
+        } else {
+            Local = GoneRate();
+        }
+
+        if (!(Owner.HasAuthority && GoneRate() > 6)) {
+            Local = 4;
+        } else if (Local == 9) {
+            Local = GoneRate();
+        }
+
+        // else도 조기 반환도 없는 부정 시험은 구역이 없다: 뒤의 문장이 남는다.
+        if (!Owner.HasAuthority) {
+            Local = 5;
+        }
+
+        Local += 1;
+    }
+
+    on Disable() {
+        Local = 6;
+        if (!Owner.HasAuthority) {
+            return;
+        }
+
+        Local = GoneRate();
+        Open = true;
+    }
+
+    fn KeptGuarded(): int {
+        if (!Owner.HasAuthority) {
+            return 1;
+        }
+
+        return GoneRate();
+    }
+
+    // 남은 조건의 값으로만 쓰는 권한 시험은 구역이 아니다.
+    fn KeptValue(): bool {
+        return Owner.HasAuthority && KeptShared() > 1;
+    }
+
+    @rpc(Server, Validate: GoneCheck)
+    fn GoneRequest(roll: int) {
+        Open = roll > GoneRate();
+        Local = Score(roll) + GoneRoll();
+    }
+
+    fn GoneCheck(roll: int): bool {
+        return roll < 100;
+    }
+
+    // interface 구현과 재정의도 부르는 곳을 따른다.
+    fn Score(roll: int): int {
+        return roll + 40;
+    }
+
+    open fn GoneRoll(): int {
+        return 41;
+    }
+
+    @rpc(AllClients)
+    fn KeptAnnounce(level: int) {
+        Local = level;
+    }
+
+    @rpc(OwnerClient)
+    fn KeptTell(level: int) {
+        Local = level + 1;
+    }
+
+    on Tick() {
+        Server.GoneRequest(3);
+    }
+
+    // 발행자가 자기 묶음이고 이 클래스가 복제 클래스다.
+    on Owner.Ordered(by: Actor) {
+        _ = by;
+        Local = 42;
+    }
+}
+
+// 재정의한 함수의 본문도 함께 빠지고, 상속한 복제 필드만으로도 복제 클래스다.
+class GoldChest : Chest {
+    override fn GoneRoll(): int {
+        return 43;
+    }
+
+    on Start() {
+        if (Owner.HasAuthority) {
+            Local = 44;
+        }
+    }
+}
+
+class Gate : Actor {
+    @net var Up = false;
+
+    on Enable() {
+        if (HasAuthority) {
+            Up = true;
+        }
+    }
+
+    on this.Respawned() {
+        Up = false;
+    }
+}
+
+// 복제 클래스가 아니다: 클라이언트의 로컬 묶음에서도 돌아야 하므로 남는다.
+class Lamp : ScriptableComponent {
+    var Lit = 0;
+    var Door: Gate?;
+    var Other: Actor?;
+
+    on Enable() {
+        if (Owner.HasAuthority) {
+            Lit = 1;
+        }
+    }
+
+    on Owner.Ordered(by: Actor) {
+        _ = by;
+        Lit = 2;
+    }
+
+    // 발행자의 정적 타입이 복제 클래스다.
+    on Door.Respawned() {
+        Lit = 45;
+    }
+
+    on Other.Respawned() {
+        Lit = 3;
+    }
+}

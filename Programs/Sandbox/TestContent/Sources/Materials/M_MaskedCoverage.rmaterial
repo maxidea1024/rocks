@@ -1,0 +1,116 @@
+// Renderer RS8c1 self-test material (Docs/Design/Renderer 31.10): masked (clip 0.3333) with alpha to coverage, opacity mask = texture coordinate U, emissive = constant (1, 0.5, 0.25).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Masked",
+    "traits.alphaToCoverage": true,
+    "traits.opacityMaskClipValue": 0.3333,
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-08c1-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-08c1-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-08c1-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-08c1-0001-000000000002",
+            "type": "Material.SurfaceUnlit",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-08c1-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 1.0,
+                  "g": 0.5,
+                  "b": 0.25,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-08c1-0001-000000000004",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "00000000-0000-08c1-0001-000000000005",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-08c1-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-08c1-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-08c1-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-08c1-0001-000000000002",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-08c1-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-08c1-0001-000000000005",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-08c1-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-08c1-0001-000000000001",
+              "OpacityMask"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "objectPath": "/Game/Textures/T_Rock.T_Rock",
+  "class": "Texture2D",
+  "ueClass": "/Script/Engine.Texture2D",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {
+    "SRGB": true,
+    "LODBias": 0
+  },
+  "data": {
+    "source": {
+      "format": "BGRA8",
+      "compression": "None",
+      "lossyOrigin": null,
+      "longLat": false,
+      "numLayers": 1,
+      "numBlocks": 1,
+      "layers": [
+        {
+          "format": "BGRA8",
+          "gammaSpace": "sRGB"
+        }
+      ],
+      "blocks": [
+        {
+          "blockX": 0,
+          "blockY": 0,
+          "sizeX": 2,
+          "sizeY": 2,
+          "numSlices": 1,
+          "numMips": 1,
+          "mips": [
+            {
+              "sizeX": 2,
+              "sizeY": 2,
+              "numSlices": 1,
+              "pixels": [
+                {
+                  "blob": "b762d2c54734add67191e5a011d2432fc1241b735e492ed5745419d37e4a7369",
+                  "bytes": 16,
+                  "layout": "u8",
+                  "components": 4,
+                  "count": 4
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "objectPath": "/Game/RxFunctions/MFI_Nested.MFI_Nested",
+  "class": "MaterialFunctionInstance",
+  "ueClass": "/Script/Engine.MaterialFunctionInstance",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxFunctions/MFI_Params.MFI_Params",
+      "class": "MaterialFunctionInstance",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "Parent": {
+      "objectPath": "/Game/RxFunctions/MFI_Params.MFI_Params"
+    },
+    "Base": {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params"
+    },
+    "ScalarParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "TINT",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 0.5,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      }
+    ],
+    "VectorParameterValues": [],
+    "DoubleVectorParameterValues": [],
+    "TextureParameterValues": [],
+    "TextureCollectionParameterValues": [],
+    "ParameterCollectionParameterValues": [],
+    "FontParameterValues": [],
+    "StaticSwitchParameterValues": [],
+    "StaticComponentMaskParameterValues": [],
+    "RuntimeVirtualTextureParameterValues": [],
+    "SparseVolumeTextureParameterValues": [],
+    "PreviewMaterial": null,
+    "StateId": {
+      "A": 7,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    }
+  },
+  "data": {}
+}

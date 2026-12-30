@@ -5,6 +5,7 @@
 #include <TestSupport/Test.h>
 
 using namespace rocks;
+namespace bit_array_tests_file {
 
 namespace {
 
@@ -131,6 +132,8 @@ TEST(BitArrayAllocationFailurePreservesContentsAndCapacity) {
     test::NFailAllocator failing(system);
     {
         BitArray bits(failing);
+        // 자동 성장 slack과 무관하게 다음 삽입이 실제 재할당을 필요로 하게 만든다.
+        REQUIRE(bits.TryReserve(64));
         REQUIRE(bits.TryAdd(false, 64));
         REQUIRE(bits.TrySetRange(31, 34, true).Error() == ErrorCode::InvalidArgument);
         REQUIRE(bits.TrySetRange(31, 33, true));
@@ -202,6 +205,7 @@ TEST(BitArrayBitwiseAndCloneFailuresKeepBothInputs) {
     {
         BitArray first(failing);
         BitArray second(system);
+        REQUIRE(first.TryReserve(64));
         REQUIRE(first.TryAdd(true, 64));
         REQUIRE(second.TryAdd(false, 129));
         REQUIRE(second.TrySet(128, true));
@@ -332,7 +336,7 @@ TEST(BitArrayDeterministicMixedOperationsMatchReferenceModel) {
                     }
                 } else {
                     REQUIRE(bits.TryRemoveAtSwap(index, amount));
-                    // UE5.6은 제거 전 끝의 count비트를 앞의 제거 영역으로 복사한다.
+                    // UE5.8은 제거 전 끝의 count비트를 앞의 제거 영역으로 복사한다.
                     // 원본 snapshot으로 기대값을 구성해 구현과 독립적으로 비교한다.
                     bool before[384]{};
                     for (usize i = 0; i < count; ++i) {
@@ -362,3 +366,4 @@ TEST(BitArrayDeterministicMixedOperationsMatchReferenceModel) {
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+} // namespace bit_array_tests_file

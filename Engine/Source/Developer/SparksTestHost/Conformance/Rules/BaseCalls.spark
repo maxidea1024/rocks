@@ -1,0 +1,22 @@
+// base 호출은 가상 dispatch가 아니므로 재정의들의 효과를 끌어오지 않는다(ScriptRuntime 41장 33.8.3): Mid의
+// base.Value()는 Root.Value만 보고, Leaf의 쓰기는 Leaf에서만 S0602다.
+open class Root : ScriptableComponent {
+    @pure open fn Value(): int {
+        return 1;
+    }
+}
+
+open class Mid : Root {
+    override fn Value(): int {
+        return base.Value() + 1;
+    }
+}
+
+class Leaf : Mid {
+    var Count = 0;
+
+    override fn Value(): int {
+        Count = 2;
+        return Count;
+    }
+}

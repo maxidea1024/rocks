@@ -1,0 +1,59 @@
+// ribbon 입자의 위치·축·법선·UV 식 probe다(Docs/Design/Renderer 53.13b절 5절 FU13b). 사례마다 facing 방식 셋을
+// 돌아가며 고르고, 나머지 입력은 난수다. CPU(Sandbox ParticleRibbonSelfTest.cpp)가 같은 입력으로 double 기준을
+// 계산해 대조한다.
+//
+// 사례마다 기록 일곱(uint4)이다.
+// 0: 오른쪽 축(float bit), 단면 쪽 | 구간 끝 << 1 | 사각형 번호 << 2
+// 1: 위 축, 분포 U
+// 2: facing 축, 0
+// 3: 보간한 위치, 0
+// 4: 법선, 0
+// 5: 종법선, 0
+// 6: 단면 이동, 0
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Particles/ParticleRibbonMath.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+static const uint ProbeRecordsPerCase = 7u;
+
+[numthreads(64, 1, 1)]
+void ParticleRibbonProbe(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    const uint c = dispatchThreadId.x;
+
+    // 식 자체를 재므로 축과 방향은 정규화하지 않은 정확한 입력이다.
+    const float3 direction = ProbeVector(c, 0u);
+    const float3 facing = ProbeVector(c, 3u);
+    const ParticleRibbonBasis basis = ParticleRibbonAxes(c % 3u, facing, direction, ProbeSigned(c, 6u, 2));
+    const float3 position = ParticleRibbonCubic(ProbeVector(c, 7u), ProbeVector(c, 10u), ProbeVector(c, 13u),
+                                                ProbeVector(c, 16u), ProbeUnit(c, 19u), ProbeSigned(c, 20u, 2));
+
+    const uint bits = ProbeBits(c, 23u);
+    const float2 sliceNormal = float2(ProbeSigned(c, 21u, 0), ProbeSigned(c, 22u, 0));
+    ParticleRibbonBasis exactBasis;
+    exactBasis.right = ProbeVector(c, 7u);
+    exactBasis.up = ProbeVector(c, 10u);
+    exactBasis.facing = facing;
+    exactBasis.direction = direction;
+    const float3x3 tangentToWorld = ParticleRibbonTangentToWorld(exactBasis, sliceNormal, (bits & 1u) != 0u,
+                                                                 (bits & 2u) != 0u, ProbeVector(c, 24u));
+    const float3 offset = ParticleRibbonSliceOffset(
+        exactBasis, float2(ProbeSigned(c, 27u, 0), ProbeSigned(c, 28u, 0)), ProbeUnit(c, 29u));
+    const ParticleRibbonCorner corner = ParticleRibbonCornerOf((bits >> 8) & 2047u, (bits >> 20) & 511u);
+    const float distributedU =
+        ParticleRibbonDistributedU((c / 3u) % 4u, ProbeSigned(c, 30u, 2), ProbeSigned(c, 31u, 2),
+                                   ProbeSigned(c, 32u, 2), ProbeSigned(c, 33u, 1));
+
+    const uint firstRecord = c * ProbeRecordsPerCase;
+    if (c < ProbeWidth()) {
+        const uint numbers = corner.sliceSide | (corner.segmentEnd << 1) | (corner.slicePair << 2);
+        ProbeRecords[firstRecord] = uint4(asuint(basis.right), numbers);
+        ProbeRecords[firstRecord + 1u] = uint4(asuint(basis.up), asuint(distributedU));
+        ProbeRecords[firstRecord + 2u] = uint4(asuint(basis.facing), 0u);
+        ProbeRecords[firstRecord + 3u] = uint4(asuint(position), 0u);
+        ProbeRecords[firstRecord + 4u] = uint4(asuint(tangentToWorld[2]), 0u);
+        ProbeRecords[firstRecord + 5u] = uint4(asuint(tangentToWorld[1]), 0u);
+        ProbeRecords[firstRecord + 6u] = uint4(asuint(offset), 0u);
+    }
+}

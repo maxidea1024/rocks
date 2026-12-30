@@ -1,0 +1,48 @@
+// 옮긴 직접광과 간접광을 다시 찍은 페이지의 새 자리에 쓰고 최종 조명을 다시 합친다(엔진 셰이더 타입 RadiaLightingPlaceCompute —
+// Docs/Design/Renderer 37.5h절 4.1, UE LumenSurfaceCache.usf LumenCardCopyPS의 조명 몫). 그 페이지는 다음 고르기에서
+// 한 번도 비추지 않은 것으로 본다. 타일 하나가 묶음 하나다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaLightingPlaceParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RadiaLightingMoveConstants.rsh"
+#include "/Engine/Private/Radia/RadiaLightingCommon.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void RadiaLightingPlaceCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID,
+                               uint threadIndex : SV_GroupIndex) {
+    const uint index = UnwrapLinearGroupId(groupId);
+    if (index < RadiaLightingMoveRoot.moveControl.x) {
+        const uint tile = radiaMoveTiles.Load(index);
+        const uint base = RadiaTilePage(tile) * RadiaMovePageUint4Count;
+        const uint4 corners = radiaMovePages.Load(base + RadiaMovePageCorners);
+        const uint2 tileCoordinate = RadiaTileCoordinate(tile);
+        const uint2 local = tileCoordinate * RadiaLightingTileSize + thread.xy;
+        const uint2 texel = UnpackRadiaCoordinates(corners.x) + local;
+        const int3 moved = int3(int2(UnpackRadiaCoordinates(corners.y) + local), 0);
+        const float3 direct = radiaMovedSource.Load(moved).xyz;
+        const float3 indirect = radiaMovedIndirectSource.Load(moved).xyz;
+        const float3 albedo =
+            BoostRadiaAlbedo(DecodeRadiaSurfaceAlbedo(radiaSurfaceAlbedo.Load(int3(int2(texel), 0)).xyz),
+                             RadiaLightingMoveRoot.moveAtlas.z);
+        const float3 emissive = radiaSurfaceEmissive.Load(int3(int2(texel), 0)).xyz;
+        radiaDirectTarget[texel] = direct;
+        radiaIndirectTarget[texel] = indirect;
+        radiaFinalTarget[texel] = CombineRadiaLighting(direct, indirect, albedo, emissive);
+        if (threadIndex == 0u && all(tileCoordinate == 0u)) {
+            const uint page = radiaMovePages.Load(base + RadiaMovePageSource).x * RadiaPageUpdateUints * 4u;
+            const uint2 counts = uint2(radiaPageUpdates.Load(page + RadiaPageDirectCount * 4u),
+                                       radiaPageUpdates.Load(page + RadiaPageIndirectCount * 4u));
+            // 간접광의 이력은 같은 자리면 그대로, 다른 단계에서 옮겼으면 한 번 센 것, 옛 조명이 없으면 없는 것이다.
+            uint history = 0u;
+            if (corners.w == RadiaMoveSamePlace) {
+                history = counts.y >> RadiaPageHistoryShift;
+            } else if (corners.w == RadiaMovePreviousLevel) {
+                history = 1u;
+            }
+
+            radiaPageUpdates.Store4(page, uint4(0u, counts.x, 0u,
+                                                (counts.y & RadiaPageCountMask) | (history << RadiaPageHistoryShift)));
+        }
+    }
+}

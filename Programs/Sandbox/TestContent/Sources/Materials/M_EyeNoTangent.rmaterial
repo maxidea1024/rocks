@@ -1,0 +1,146 @@
+// Renderer RS9b5a self-test material (Docs/Design/Renderer 32.10): M_Eye without the TangentOutput output (the iris plane normal code stays 0).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-09b5-0002-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-09b5-0002-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-09b5-0002-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-09b5-0002-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Eye",
+                "subsurfaceProfile": {
+                  "assetId": "13278c43-2001-4393-a826-0fbb311c7d4b",
+                  "expectedClass": "SubsurfaceProfile"
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09b5-0002-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.75,
+                  "g": 0.7,
+                  "b": 0.65,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09b5-0002-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.3
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09b5-0002-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.7
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09b5-0002-000000000006",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.6
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-09b5-0002-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09b5-0002-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09b5-0002-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09b5-0002-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09b5-0002-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09b5-0002-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09b5-0002-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09b5-0002-000000000002",
+              "ClearCoat"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09b5-0002-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09b5-0002-000000000002",
+              "ClearCoatRoughness"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

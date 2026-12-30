@@ -1,0 +1,526 @@
+{
+  "objectPath": "/Engine/EngineMeshes/SkeletalCube.SkeletalCube",
+  "class": "SkeletalMesh",
+  "ueClass": "/Script/Engine.SkeletalMesh",
+  "dependencies": [
+    {
+      "objectPath": "/Engine/EngineMeshes/SkeletalCube_Skeleton.SkeletalCube_Skeleton",
+      "class": "Skeleton",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "SourceModels": [
+      {
+        "TriangleCount": 12,
+        "VertexCount": 24,
+        "Bounds": {
+          "Origin": {
+            "X": 0,
+            "Y": 0,
+            "Z": 12.598424911499023
+          },
+          "BoxExtent": {
+            "X": 12.598424911499023,
+            "Y": 12.598424911499023,
+            "Z": 12.598424911499023
+          },
+          "SphereRadius": 21.821112042057745
+        },
+        "CachedSkinWeightProfileNames": [],
+        "CachedMorphTargetNames": [],
+        "CachedHasVertexColors": true,
+        "CachedVertexColorGuid": {
+          "A": -301989258,
+          "B": -301989258,
+          "C": -301989258,
+          "D": -301989258
+        },
+        "MeshDescriptionBulkData": {
+          "subobject": "SkeletalMeshDescriptionBulkData_0",
+          "class": "/Script/Engine.SkeletalMeshDescriptionBulkData",
+          "properties": {}
+        },
+        "ScreenSize": {
+          "Default": 1,
+          "PerPlatform": []
+        },
+        "LODHysteresis": 0.0199999996,
+        "LODMaterialMap": [],
+        "BuildSettings": {
+          "bRecomputeNormals": false,
+          "bRecomputeTangents": true,
+          "bUseMikkTSpace": true,
+          "bComputeWeightedNormals": false,
+          "bRemoveDegenerates": true,
+          "bUseHighPrecisionTangentBasis": false,
+          "bUseHighPrecisionSkinWeights": false,
+          "bUseFullPrecisionUVs": false,
+          "bUseBackwardsCompatibleF16TruncUVs": true,
+          "bOptimizeForInstancing": false,
+          "ThresholdPosition": 1.99999995e-05,
+          "ThresholdTangentNormal": 1.99999995e-05,
+          "ThresholdUV": 0.0009765625,
+          "MorphThresholdPosition": 0.0149999997,
+          "BoneInfluenceLimit": 0
+        },
+        "ReductionSettings": {
+          "TerminationCriterion": "SMTC_NumOfTriangles",
+          "NumOfTrianglesPercentage": 1,
+          "NumOfVertPercentage": 1,
+          "MaxNumOfTriangles": 4,
+          "MaxNumOfVerts": 6,
+          "MaxNumOfTrianglesPercentage": 4294967295,
+          "MaxNumOfVertsPercentage": 4294967295,
+          "MaxDeviationPercentage": 0.5,
+          "ReductionMethod": "SMOT_NumOfTriangles",
+          "SilhouetteImportance": "SMOI_Normal",
+          "TextureImportance": "SMOI_Normal",
+          "ShadingImportance": "SMOI_Normal",
+          "SkinningImportance": "SMOI_Normal",
+          "bRemapMorphTargets": false,
+          "bRecalcNormals": true,
+          "WeldingThreshold": 0.100000001,
+          "NormalsThreshold": 60,
+          "MaxBonesPerVertex": 4,
+          "bEnforceBoneBoundaries": false,
+          "bMergeCoincidentVertBones": true,
+          "VolumeImportance": 1,
+          "bLockEdges": false,
+          "bLockColorBounaries": false,
+          "bImproveTrianglesForCloth": true,
+          "BaseLOD": 0
+        },
+        "BonesToRemove": [],
+        "BonesToPrioritize": [],
+        "SectionsToPrioritize": [],
+        "WeightOfPrioritization": 1,
+        "BakePose": null,
+        "BakePoseOverride": null,
+        "SourceImportFilename": "",
+        "SkinCacheUsage": "Auto",
+        "MorphTargetPositionErrorTolerance": 20,
+        "ImportedMorphTargetSourceFilename": [],
+        "VertexAttributes": [],
+        "bHasBeenSimplified": false,
+        "bHasPerLODVertexColors": false,
+        "bAllowCPUAccess": false,
+        "bBuildHalfEdgeBuffers": false,
+        "bAllowMeshDeformer": true,
+        "bSupportUniformlyDistributedSampling": false,
+        "bImportWithBaseMesh": false
+      }
+    ],
+    "Skeleton": {
+      "objectPath": "/Engine/EngineMeshes/SkeletalCube_Skeleton.SkeletalCube_Skeleton"
+    },
+    "PositiveBoundsExtension": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "NegativeBoundsExtension": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "SkelMirrorTable": [],
+    "NaniteSettings": {
+      "bEnabled": false,
+      "bExplicitTangents": false,
+      "bLerpUVs": true,
+      "bSeparable": false,
+      "bVoxelNDF": true,
+      "bVoxelOpacity": false,
+      "ShapePreservation": "None",
+      "PositionPrecision": -2147483648,
+      "NormalPrecision": -1,
+      "TangentPrecision": -1,
+      "BoneWeightPrecision": -1,
+      "TargetMinimumResidencyInKB": 0,
+      "KeepPercentTriangles": 1,
+      "TrimRelativeError": 0,
+      "GenerateFallback": "PlatformDefault",
+      "FallbackTarget": "Auto",
+      "FallbackPercentTriangles": 1,
+      "FallbackRelativeError": 1,
+      "MaxEdgeLengthFactor": 0,
+      "NumRays": 64,
+      "VoxelLevel": 0,
+      "RayBackUp": 0,
+      "DisplacementUVChannel": 0,
+      "DisplacementMaps": [],
+      "NaniteAssemblyData": {
+        "Parts": [],
+        "Nodes": []
+      }
+    },
+    "MinQualityLevelLOD": {
+      "Default": 0,
+      "PerQuality": []
+    },
+    "MinLod": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "DisableBelowMinLodStripping": {
+      "Default": false,
+      "PerPlatform": []
+    },
+    "bOverrideLODStreamingSettings": false,
+    "bSupportLODStreaming": {
+      "Default": false,
+      "PerPlatform": []
+    },
+    "MaxNumStreamedLODs": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "MaxNumOptionalLODs": {
+      "Default": 0,
+      "PerPlatform": []
+    },
+    "LODSettings": null,
+    "DefaultAnimatingRig": null,
+    "SkelMirrorAxis": "None",
+    "SkelMirrorFlipAxis": "None",
+    "bHasVertexColors": true,
+    "bEnablePerPolyCollision": false,
+    "VertexColorGuid": {
+      "A": -813129572,
+      "B": -813129572,
+      "C": -813129572,
+      "D": -813129572
+    },
+    "PhysicsAsset": null,
+    "ShadowPhysicsAsset": null,
+    "NodeMappingData": [],
+    "AssetImportData": {
+      "subobject": "AssetImportData_30",
+      "class": "/Script/Engine.AssetImportData",
+      "properties": {
+        "SourceData": {}
+      }
+    },
+    "ThumbnailInfo": {
+      "subobject": "SceneThumbnailInfo_3",
+      "class": "/Script/UnrealEd.SceneThumbnailInfo",
+      "properties": {
+        "OrbitPitch": -11.25,
+        "OrbitYaw": -157.5,
+        "OrbitZoom": 0
+      }
+    },
+    "bHasCustomDefaultEditorCamera": false,
+    "DefaultEditorCameraLocation": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "DefaultEditorCameraRotation": {
+      "Pitch": 0,
+      "Yaw": 0,
+      "Roll": 0
+    },
+    "DefaultEditorCameraLookAt": {
+      "X": 0,
+      "Y": 0,
+      "Z": 0
+    },
+    "DefaultEditorCameraOrthoZoom": 0,
+    "PreviewAttachedAssetContainer": {
+      "AttachedObjects": []
+    },
+    "bSupportRayTracing": true,
+    "RayTracingMinLOD": 0,
+    "ClothLODBiasMode": "MappingsToSameLOD",
+    "MorphTargets": [],
+    "FloorOffset": 0,
+    "BoneDrawSize": 1,
+    "PostProcessAnimBlueprint": null,
+    "PostProcessAnimBPLODThreshold": -1,
+    "MeshClothingAssets": [],
+    "SamplingInfo": {
+      "Regions": [],
+      "BuiltData": {
+        "WholeMeshBuiltData": [
+          {}
+        ],
+        "RegionBuiltData": []
+      }
+    },
+    "AssetUserData": [],
+    "AssetUserDataEditorOnly": [],
+    "Sockets": [],
+    "SkinWeightProfiles": [],
+    "DefaultMeshDeformer": null,
+    "TargetMeshDeformers": null,
+    "OverlayMaterial": null,
+    "OverlayMaterialMaxDrawDistance": 0,
+    "ForwardAxis": "Y",
+    "NumCinematicMipLevels": 0,
+    "NoRefStreamingLODBias": {
+      "Default": -1,
+      "PerQuality": []
+    },
+    "NeverStream": false,
+    "bGlobalForceMipLevelsToBeResident": false
+  },
+  "data": {
+    "bones": [
+      {
+        "name": "Bone01",
+        "exportName": "Bone01",
+        "parent": -1,
+        "pose": {
+          "translation": [
+            0,
+            -6.2554472712861298e-09,
+            0
+          ],
+          "rotation": [
+            0.49950796762067667,
+            0.50049153373292465,
+            0.50049159333757343,
+            -0.49950793781835223
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "Bone02",
+        "exportName": "Bone02",
+        "parent": 0,
+        "pose": {
+          "translation": [
+            14.325963973999023,
+            4.2526094148342963e-06,
+            1.8836911408470769e-07
+          ],
+          "rotation": [
+            -4.7364851741896198e-16,
+            2.5257926354620394e-18,
+            -5.7783406506554132e-11,
+            -1
+          ],
+          "scale": [
+            1,
+            1,
+            1
+          ]
+        }
+      }
+    ],
+    "lods": [
+      {
+        "hasSource": true,
+        "source": {
+          "counts": {
+            "vertices": 24,
+            "corners": 36,
+            "edges": 30,
+            "polygons": 12,
+            "triangles": 12,
+            "polygonGroups": 1
+          },
+          "topology": [
+            {
+              "blob": "de0f6c8670f24cf0d4e0fa7ef79b518214a2ba717a63be92b21dc223956688a8",
+              "bytes": 144,
+              "layout": "u32",
+              "components": 1,
+              "count": 36
+            },
+            {
+              "blob": "03b735a90cfbfa3524de5778fa2da1811729ce2630c72200601d085cc596ac1b",
+              "bytes": 240,
+              "layout": "u32",
+              "components": 2,
+              "count": 30
+            },
+            {
+              "blob": "d18117505f837a468ea080d67c95317f448384b0ce72369e9dd79e9067280588",
+              "bytes": 52,
+              "layout": "u32",
+              "components": 1,
+              "count": 13
+            },
+            {
+              "blob": "ca450122c65f010e7a993cdfbe29b249f1ebd6186ab0b85f08aad381efd74570",
+              "bytes": 144,
+              "layout": "u32",
+              "components": 1,
+              "count": 36
+            },
+            {
+              "blob": "01e67c8e323e7c19b4bedddac050e0e47914c01f7bf1a8ca4dc8a59ddf8ae8a0",
+              "bytes": 48,
+              "layout": "u32",
+              "components": 1,
+              "count": 12
+            },
+            {
+              "blob": "ca450122c65f010e7a993cdfbe29b249f1ebd6186ab0b85f08aad381efd74570",
+              "bytes": 144,
+              "layout": "u32",
+              "components": 3,
+              "count": 12
+            },
+            {
+              "blob": "e50a443174bbf4db16000a376ba6145934965b4f05f3009b1b1e4766d78c0bcd",
+              "bytes": 48,
+              "layout": "u32",
+              "components": 1,
+              "count": 12
+            }
+          ],
+          "attributes": [
+            {
+              "element": "Vertex",
+              "name": "Position",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "ec3b737a89e9b6069cde41065f8b4ee9d7b5b79964cfe88db1edcbdbe132003d",
+                "bytes": 288,
+                "layout": "f32",
+                "components": 3,
+                "count": 24
+              }
+            },
+            {
+              "element": "Vertex",
+              "name": "SkinWeights",
+              "type": "BoneInfluences",
+              "channels": 1,
+              "data": {
+                "blob": "5e08754b136cfe7c9fa69051f956bc7d48fe5880598131c3d4a34a69157c9841",
+                "bytes": 196,
+                "layout": "boneInfluences",
+                "components": 1,
+                "count": 24
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "BinormalSign",
+              "type": "Float",
+              "channels": 1,
+              "data": {
+                "blob": "020fe46be50aab79e7f296abd091ff9dfa45f818ca18e6c2b167c50ce4a96c89",
+                "bytes": 144,
+                "layout": "f32",
+                "components": 1,
+                "count": 36
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Color",
+              "type": "Vec4",
+              "channels": 1,
+              "data": {
+                "blob": "b91652ae32f1496438db45b80b0d4835c7a9e0f7df3d35f0533026147dd2aec7",
+                "bytes": 576,
+                "layout": "f32",
+                "components": 4,
+                "count": 36
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Normal",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "9b8849b063e6311f7322bb4ad3980cc17058e16475fcb840d11515cdd4b46fd8",
+                "bytes": 432,
+                "layout": "f32",
+                "components": 3,
+                "count": 36
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "Tangent",
+              "type": "Vec3",
+              "channels": 1,
+              "data": {
+                "blob": "5a75909b010bab5bfc8845a3210f778e7faacc2705af8ccd69f288ff6fe40c74",
+                "bytes": 432,
+                "layout": "f32",
+                "components": 3,
+                "count": 36
+              }
+            },
+            {
+              "element": "Corner",
+              "name": "TexCoord",
+              "type": "Vec2",
+              "channels": 1,
+              "data": {
+                "blob": "cf61a1eeef316b8898c50c002b8610fdecbdd820e732881383322dbf5a52a6ef",
+                "bytes": 288,
+                "layout": "f32",
+                "components": 2,
+                "count": 36
+              }
+            },
+            {
+              "element": "Edge",
+              "name": "IsHard",
+              "type": "Bool",
+              "channels": 1,
+              "data": {
+                "blob": "392d892c704d816f31d3eb63e991061d4ca4464ae9c12b7570c10f1145ae4d8c",
+                "bytes": 30,
+                "layout": "u8",
+                "components": 1,
+                "count": 30
+              }
+            },
+            {
+              "element": "PolygonGroup",
+              "name": "MaterialSlotName",
+              "type": "Name",
+              "channels": 1,
+              "data": {
+                "blob": "7075f5629329b8492596e484d52f2dabc978f06cb39f90f1d36165dfa75fb6b6",
+                "bytes": 16,
+                "layout": "names",
+                "components": 1,
+                "count": 1
+              }
+            }
+          ]
+        },
+        "generated": false,
+        "baked": null,
+        "clothBindings": []
+      }
+    ],
+    "materials": [
+      {
+        "MaterialInterface": null,
+        "MaterialSlotName": "MaterialSlot",
+        "ImportedMaterialSlotName": "MaterialSlot",
+        "UVChannelData": {
+          "bInitialized": true,
+          "bOverrideDensities": false,
+          "LocalUVDensities": [
+            25.1968498,
+            0,
+            0,
+            0
+          ]
+        },
+        "OverlayMaterialInterface": null
+      }
+    ]
+  }
+}

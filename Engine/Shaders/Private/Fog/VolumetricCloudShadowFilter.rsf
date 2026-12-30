@@ -1,0 +1,43 @@
+// 볼륨 구름 그림자 맵 CS 둘이다(엔진 타입 VolumetricCloudShadowFilterCompute·VolumetricCloudShadowTemporalCompute — Docs/Design/Renderer
+// 44.5d절 VC4, UE VolumetricCloud.usf MainShadowFilterCS·MainShadowTemporalProcessCS). 값은 (앞 깊이 km, 평균 소멸 1/m, 최대 광학 깊이,
+// 0)이다. CPU 참조는 Renderer/VolumetricCloudShadow.h FilterVolumetricCloudShadowQuad·VolumetricCloudShadowTracingSource다.
+//   - 2×2 축소: 출력 texel c가 입력 2c + (0,0)·(1,0)·(1,1)·(0,1)을 하나로 줄인다. 출력 크기는 floor(입력 ÷ 2)이고 경계는 출력 크기로
+//     본다(UE는 전체 해상도로 보고 출력 밖에 쓴다 — 결과는 같다).
+//   - 1/2 추적 복제: 전체 해상도 픽셀 c가 추적 texel c ÷ 2를 그대로 쓴다(UE history 무효 갈래 — UE는 history를 매 프레임 지운다).
+
+#include "/Engine/Generated/RendererShaders/VolumetricCloudShadowFilterParameters.rsh"
+
+// 1/2 추적 배율(UE HalfResolutionFactor 2 — Renderer/VolumetricCloudShadow.h VolumetricCloudShadowHalfTracingScale)이다.
+static const uint VolumetricCloudShadowHalfScale = 2u;
+
+[numthreads(8, 8, 1)]
+void VolumetricCloudShadowFilterCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    cloudShadowTarget.GetDimensions(width, height);
+    if (dispatchThread.x < width && dispatchThread.y < height) {
+        const int2 base = int2(dispatchThread.xy) * 2;
+        const float4 data0 = cloudShadowSource.Load(int3(base + int2(0, 0), 0));
+        const float4 data1 = cloudShadowSource.Load(int3(base + int2(1, 0), 0));
+        const float4 data2 = cloudShadowSource.Load(int3(base + int2(1, 1), 0));
+        const float4 data3 = cloudShadowSource.Load(int3(base + int2(0, 1), 0));
+        // UE는 합을 Mean이라 부르고 합과의 거리 평균을 뺀다(:2335–2337) — 깊이가 음수가 아니면 평균이다.
+        const float sum = data0.x + data1.x + data2.x + data3.x;
+        const float deviation = (abs(data0.x - sum) + abs(data1.x - sum) + abs(data2.x - sum) + abs(data3.x - sum)) * 0.25;
+        const float meanExtinction = (data0.y + data1.y + data2.y + data3.y) * 0.25;
+        const float opticalDepth = (data0.z + data1.z + data2.z + data3.z) * 0.25;
+        cloudShadowTarget[dispatchThread.xy] = float4(sum - deviation, meanExtinction, opticalDepth, 0.0);
+    }
+}
+
+[numthreads(8, 8, 1)]
+void VolumetricCloudShadowTemporalCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    cloudShadowTarget.GetDimensions(width, height);
+    if (dispatchThread.x < width && dispatchThread.y < height) {
+        const uint2 source = dispatchThread.xy / VolumetricCloudShadowHalfScale;
+        const float4 data = cloudShadowSource.Load(int3(int2(source), 0));
+        cloudShadowTarget[dispatchThread.xy] = max(float4(0.0, 0.0, 0.0, 0.0), data);
+    }
+}

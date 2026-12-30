@@ -1,0 +1,194 @@
+// CentimeterMeterConversion: unit conversion math function, converted from the UE graph (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.20-UpdateForceModules.ko.md PU4f3b).
+// Asset id a2d7f905-f798-4837-878c-ad65c3f8efc2.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "f5bb64e9-2485-4e99-a453-0574b88a090c",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Math",
+      "keywords": "Centimeters meters convert units cm m",
+      "description": "This function converts meters to centimeters and centimeters to meters.",
+      "moduleUsageMask": 3,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "963ec61f-1a5b-593f-b90b-692d1af9399a",
+    "graphs": [
+      {
+        "id": "963ec61f-1a5b-593f-b90b-692d1af9399a",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "427e7332-3108-5a29-9e2a-2d21799dd9ab",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Centimeters to Meters",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Meters to Centimeters",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 144.0,
+              "y": 224.0
+            }
+          },
+          {
+            "id": "997ff2f0-58ee-53e8-ab16-1e7d185292bc",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "CtcjPA=="
+                }
+              }
+            },
+            "layout": {
+              "x": -64.0,
+              "y": 144.0
+            }
+          },
+          {
+            "id": "48efdfdf-852e-53f2-aeac-091bf3ee3761",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AADIQg=="
+                }
+              }
+            },
+            "layout": {
+              "x": -64.0,
+              "y": 272.0
+            }
+          },
+          {
+            "id": "0988e6f2-3060-58ac-a9b6-454423a0c406",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Input",
+                "type": "genericNumeric",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": -272.0,
+              "y": 240.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "997ff2f0-58ee-53e8-ab16-1e7d185292bc",
+              "Result"
+            ],
+            "to": [
+              "427e7332-3108-5a29-9e2a-2d21799dd9ab",
+              "Centimeters to Meters"
+            ]
+          },
+          {
+            "from": [
+              "48efdfdf-852e-53f2-aeac-091bf3ee3761",
+              "Result"
+            ],
+            "to": [
+              "427e7332-3108-5a29-9e2a-2d21799dd9ab",
+              "Meters to Centimeters"
+            ]
+          },
+          {
+            "from": [
+              "0988e6f2-3060-58ac-a9b6-454423a0c406",
+              "Output"
+            ],
+            "to": [
+              "997ff2f0-58ee-53e8-ab16-1e7d185292bc",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "0988e6f2-3060-58ac-a9b6-454423a0c406",
+              "Output"
+            ],
+            "to": [
+              "48efdfdf-852e-53f2-aeac-091bf3ee3761",
+              "A"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -186,15 +186,15 @@ Result<TimeSpan> TryParseTimeSpan(StringView text) noexcept {
                              static_cast<uint64>(minutes) * TimeSpan::TicksPerMinute +
                              static_cast<uint64>(seconds) * TimeSpan::TicksPerSecond +
                              static_cast<uint64>(fraction);
-    constexpr uint64 Limit = 0x8000000000000000ull;
+    // int64 최소값의 크기(2^63)다.
+    constexpr uint64 Limit = static_cast<uint64>(NumericLimits<int64>::Max()) + 1;
     if (magnitude > (negative ? Limit : Limit - 1)) {
         return Result<TimeSpan>::Failure(ErrorCode::Overflow);
     }
 
-    const int64 ticks = negative
-                            ? (magnitude == Limit ? static_cast<int64>(-0x7fffffffffffffffll - 1)
-                                                  : -static_cast<int64>(magnitude))
-                            : static_cast<int64>(magnitude);
+    const int64 ticks = negative ? (magnitude == Limit ? NumericLimits<int64>::Min()
+                                                       : -static_cast<int64>(magnitude))
+                                 : static_cast<int64>(magnitude);
     return Result<TimeSpan>::Success(TimeSpan::FromTicks(ticks));
 }
 
@@ -264,6 +264,15 @@ Result<DateTime> DateTime::TryFromUnixSeconds(int64 seconds) noexcept {
 DateTime DateTime::UtcNow() noexcept {
     // platform::UtcTicks는 범위를 검사하고 실패하면 Fatal이므로 여기서는 항상 성공한다.
     return TryFromTicks(platform::UtcTicks()).Value();
+}
+
+Result<DateTime> DateTime::TryToLocal() const noexcept {
+    int64 offset = 0;
+    if (!platform::TryLocalOffsetTicks(ticks_, offset)) {
+        return Result<DateTime>::Failure(ErrorCode::Unsupported);
+    }
+
+    return TryAdd(TimeSpan::FromTicks(offset));
 }
 
 Result<int32> DateTime::TryDaysInMonth(int32 year, int32 month) noexcept {
@@ -395,7 +404,8 @@ Result<DateTime> TryParseIso8601(StringView text) noexcept {
 
 Result<void> Formatter<DateTime>::Format(StringBuilderBase& out, const DateTime& time,
                                          StringView spec) noexcept {
-    if (!spec.IsEmpty()) {
+    const bool milliseconds = spec == "ms";
+    if (!spec.IsEmpty() && !milliseconds) {
         return Invalid();
     }
 
@@ -405,6 +415,13 @@ Result<void> Formatter<DateTime>::Format(StringBuilderBase& out, const DateTime&
     time.GetDate(year, month, day);
     auto result = out.TryAppendFormat("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}", year, month, day,
                                       time.Hour(), time.Minute(), time.Second());
+
+    // "ms": 밀리초 3자리를 늘 쓴다(고정 폭). 100ns tick의 밀리초 아래는 버린다.
+    if (result && milliseconds) {
+        constexpr int32 TicksPerMillisecond = 10000;
+        result = out.TryAppendFormat(".{:03}Z", time.FractionTicks() / TicksPerMillisecond);
+        return result;
+    }
 
     // 소수부는 0이 아닐 때만, 끝의 0을 빼고 쓴다.
     int32 fraction = time.FractionTicks();

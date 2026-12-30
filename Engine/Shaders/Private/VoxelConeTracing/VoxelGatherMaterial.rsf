@@ -1,0 +1,89 @@
+// VoxelConeTracing 재질 모으기 CS다(Docs/Design/Renderer 36.4b절 VC4a). brick voxel마다 세 축 slice 타일 값(VoxelizeMaterial
+// MRT 셋 — 가산 합)을 더해 덮음으로 나눠 albedo(RGBA8 — rgb, a = 표면 깊이)·법선(RGBA8 — xyz × 0.5 + 0.5, a = 방향
+// 있음)·emissive(RGBA16Float — rgb, a = 깊이 축)를 쓴다. 덮음이 0인데 opacity가 있으면(분리축이 잡았지만 래스터 표본이
+// 비켜감) albedo 0.5·법선 없음이다. 깊이 축(36.6e절 BW5e)은 법선 합의 절댓값이 가장 큰 축(같으면 x → y → z)이고 그 축
+// 투영 타일의 덮음이 있으면 표면 깊이 = 그 타일 깊이 합 ÷ 덮음이다. 방향이 없거나 그 축 덮음이 없으면 깊이 0.5·축 3이다.
+// 타일에서 voxel 하나는 4 × 4 픽셀이고(36.10절) 그 합을 쓴다. 덮음이 voxel 한 면(16)보다 작으면 emissive는 그 비율만큼
+// 준다: opacity가 1이라 줄이지 않으면 가는 띠가 voxel 하나만 한 발광면이 된다.
+// slice 대상 배치: 갱신 u의 축 a 타일 행은 3u + a, slice k는 열 k(64 × 64 타일). 축 X는 slice x·픽셀 (y, z), 축 Y는 slice y·
+// 픽셀 (z, x), 축 Z는 slice z·픽셀 (x, y)다(Renderer VoxelMaterialSliceToClip과 같은 축 순서).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelGatherConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelGatherParameters.rsh"
+
+static const uint VoxelGatherBrickSize = 16u;
+// voxel 하나의 한 변 픽셀 수(Renderer VoxelSliceSampleSide)와 타일 한 변이다.
+static const uint VoxelGatherSampleSide = 4u;
+static const uint VoxelGatherTileSize = VoxelGatherBrickSize * VoxelGatherSampleSide;
+// 덮음이 없는 voxel의 회색 albedo다.
+static const float VoxelGatherFallbackAlbedo = 0.5;
+// 깊이 축이 없을 때의 표면 깊이·축 값(Renderer VoxelSurfaceAxisNone)이다.
+static const float VoxelGatherCenterDepth = 0.5;
+static const uint VoxelGatherAxisNone = 3u;
+
+[numthreads(4, 4, 4)]
+void VoxelGatherMaterialCompute(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= VoxelGatherBrickSize || id.y >= VoxelGatherBrickSize || id.z >= VoxelGatherBrickSize) {
+        return;
+    }
+
+    const uint row = VoxelGatherPass.brick.w * 3u;
+    const int2 pixels[3] = {
+        int2(int(id.x * VoxelGatherTileSize + id.y * VoxelGatherSampleSide),
+             int((row + 0u) * VoxelGatherTileSize + id.z * VoxelGatherSampleSide)),
+        int2(int(id.y * VoxelGatherTileSize + id.z * VoxelGatherSampleSide),
+             int((row + 1u) * VoxelGatherTileSize + id.x * VoxelGatherSampleSide)),
+        int2(int(id.z * VoxelGatherTileSize + id.x * VoxelGatherSampleSide),
+             int((row + 2u) * VoxelGatherTileSize + id.y * VoxelGatherSampleSide))};
+    float4 base = float4(0.0, 0.0, 0.0, 0.0);
+    float3 normal = float3(0.0, 0.0, 0.0);
+    float3 emissive = float3(0.0, 0.0, 0.0);
+    // 축마다 덮음과 깊이 합이다(x·y·z 성분 — 깊이 축 고르기).
+    float3 coverage = float3(0.0, 0.0, 0.0);
+    float3 depthSum = float3(0.0, 0.0, 0.0);
+    [unroll] for (uint axis = 0u; axis < 3u; ++axis) {
+        float4 surface = float4(0.0, 0.0, 0.0, 0.0);
+        float4 sliceNormal = float4(0.0, 0.0, 0.0, 0.0);
+        [loop] for (uint i = 0u; i < VoxelGatherSampleSide * VoxelGatherSampleSide; ++i) {
+            const int3 pixel =
+                int3(pixels[axis] + int2(int(i % VoxelGatherSampleSide), int(i / VoxelGatherSampleSide)), 0);
+            surface += voxelSliceBaseColor.Load(pixel);
+            sliceNormal += voxelSliceNormal.Load(pixel);
+            emissive += voxelSliceEmissive.Load(pixel).rgb;
+        }
+
+        base += surface;
+        normal += sliceNormal.xyz;
+        coverage += float3(axis == 0u ? surface.a : 0.0, axis == 1u ? surface.a : 0.0, axis == 2u ? surface.a : 0.0);
+        depthSum += float3(axis == 0u ? sliceNormal.a : 0.0, axis == 1u ? sliceNormal.a : 0.0,
+                           axis == 2u ? sliceNormal.a : 0.0);
+    }
+
+    const uint3 texel = VoxelGatherPass.brick.xyz + id;
+    const float opacity = voxelOpacityRead.Load(int4(texel, 0)).r;
+    float3 albedo = float3(0.0, 0.0, 0.0);
+    float3 averagedEmissive = float3(0.0, 0.0, 0.0);
+    if (base.a > 0.0) {
+        albedo = base.rgb / base.a;
+        averagedEmissive = emissive / max(base.a, float(VoxelGatherSampleSide * VoxelGatherSampleSide));
+    } else if (opacity > 0.0) {
+        albedo = float3(VoxelGatherFallbackAlbedo, VoxelGatherFallbackAlbedo, VoxelGatherFallbackAlbedo);
+    }
+
+    const float lengthSquared = dot(normal, normal);
+    const bool directed = lengthSquared > 0.0;
+    const float3 unitNormal = directed ? normal * rsqrt(lengthSquared) : float3(0.0, 0.0, 0.0);
+    // 깊이 축과 그 축 덮음·깊이 합이다(36.6e절 BW5e).
+    const float3 magnitude = abs(normal);
+    const uint depthAxis = magnitude.x >= magnitude.y && magnitude.x >= magnitude.z ? 0u
+                           : magnitude.y >= magnitude.z                             ? 1u
+                                                                                    : 2u;
+    const float axisCoverage = depthAxis == 0u ? coverage.x : (depthAxis == 1u ? coverage.y : coverage.z);
+    const float axisDepth = depthAxis == 0u ? depthSum.x : (depthAxis == 1u ? depthSum.y : depthSum.z);
+    const bool surfaced = directed && axisCoverage > 0.0;
+    const float surfaceDepth = surfaced ? saturate(axisDepth / axisCoverage) : VoxelGatherCenterDepth;
+    const uint surfaceAxis = surfaced ? depthAxis : VoxelGatherAxisNone;
+    voxelAlbedoAtlas[texel] = float4(saturate(albedo), surfaceDepth);
+    voxelNormalAtlas[texel] = float4(unitNormal * 0.5 + 0.5, directed ? 1.0 : 0.0);
+    voxelEmissiveAtlas[texel] = float4(averagedEmissive, float(surfaceAxis));
+}

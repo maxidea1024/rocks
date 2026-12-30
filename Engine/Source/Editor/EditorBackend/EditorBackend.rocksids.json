@@ -1,0 +1,383 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::EditorStartupSettings::lastLevel",
+      "id": "57a1291c3907402b96f3e35673757b91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::GraphNodeObject::description",
+      "id": "4737d26d1d7d4f7d8260da6b2fbe5878",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::GraphNodeObject::hasDescription",
+      "id": "c22bec33f6644240a8569a6ffaa3d142",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::GraphNodeObject::nodeType",
+      "id": "171d89e8a1a94973bf196cd4eb67bbc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::GraphNodeObject::properties",
+      "id": "0d669a7fc64a42e6afd303fcb88822ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::quality",
+      "id": "c7410bddb22843809d0462d56bed025e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LightingBuildUserSettings::showUnbuiltMessage",
+      "id": "df9f9649cc0d4e5d979473708e76d502",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LoadingSavingSettings::assets",
+      "id": "05f4010e3d5040c389017256958429e7",
+      "aliases": [
+        "rocks::editor::AutosaveSettings::assets"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LoadingSavingSettings::enabled",
+      "id": "07b0a5f142eb4238a0704c9eae9cf525",
+      "aliases": [
+        "rocks::editor::AutosaveSettings::enabled"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LoadingSavingSettings::interactionDelaySeconds",
+      "id": "cc66bff5fa2b4b90835073bf13055cab",
+      "aliases": [
+        "rocks::editor::AutosaveSettings::interactionDelaySeconds"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LoadingSavingSettings::intervalMinutes",
+      "id": "2fe1c1c7bb7c4c79be8d7cdd72de3a2a",
+      "aliases": [
+        "rocks::editor::AutosaveSettings::intervalMinutes"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LoadingSavingSettings::levels",
+      "id": "f2c00b0359ff49be95f3a4fe0bb6327d",
+      "aliases": [
+        "rocks::editor::AutosaveSettings::levels"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LoadingSavingSettings::loadLevelAtStartup",
+      "id": "7873ebfd6a714bde9679d138a19bbbcf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LoadingSavingSettings::warningSeconds",
+      "id": "9fc5a87499554694ab7dd769abe546cc",
+      "aliases": [
+        "rocks::editor::AutosaveSettings::warningSeconds"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::RegionAndLanguageSettings::editorFormatCulture",
+      "id": "cf1c25c1273545339989ce048f09edd1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::RegionAndLanguageSettings::editorLanguage",
+      "id": "e6e4d7cdbb1f40909aba157cf298cca4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::RegionAndLanguageSettings::previewGameLanguage",
+      "id": "edd089369eb049d7b624a05078cff074",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::SourceCodeAccessSettings::editor",
+      "id": "4fdffc114b874c88b84be8f7ac0024b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::centerNewWindow",
+      "id": "3bb0f8373c5140c8ab1e266b728efae5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::enableGameSound",
+      "id": "1cb6cddd6381467a803e75ccfadc6cb9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::gameGetsMouseControl",
+      "id": "962e50170a6c43efb0ab8d0d864fafb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::lastPlayMode",
+      "id": "de14ec670b9d4ccab47b0af497792450",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::mouseControlLabelPosition",
+      "id": "1f2658d28bce45af9a3273b89648007d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::newWindowAlwaysOnTop",
+      "id": "c21b026f0ce3431d97d788fde0c9763c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::newWindowHeight",
+      "id": "fa078fd8a11f4b2eba1dab992e38b92b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::newWindowPosition",
+      "id": "7d2e0cef6105481f8ad248cfea1f4b8b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::newWindowWidth",
+      "id": "06cb74b575ff41098dea387176b07e2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::numberOfPlayers",
+      "id": "8ce1285717e0494f8835d6c626e1c99d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::playerWindowHeight",
+      "id": "f49075dca99944978ef532c8eaa39fc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::playerWindowWidth",
+      "id": "b84559e27a564694ac7083439b26253a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::routeGamepadToSecondPlayer",
+      "id": "e5d8b2f6eef645a79a059562ea8824cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::showMouseControlLabel",
+      "id": "1f71af3ebf024a00be512959a23e3e9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::soloAudioInFirstPlayer",
+      "id": "8c711918117f420e945314ab876c2d1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPlaySettings::worldStreaming",
+      "id": "98462da1dca041d38f956880d450538f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::TryoutPreferences::enableGameSound",
+      "id": "86bc7174e48e420fb1075b82f1ed527b",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "function",
+      "name": "rocks::editor::EditorCultureOptions::EditorFormatCultures",
+      "id": "f0b2e5edd64746079663cd00ff5cfb9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::editor::EditorCultureOptions::EditorLanguages",
+      "id": "7e530af831df4971a5b09bcd4b606bf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::editor::PreviewCultureOptions::PreviewGameLanguages",
+      "id": "97f461d8f24d434fbd497dcb9ceb536d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditorCultureOptions",
+      "id": "7ee80bac6aa34f8cab2b5e58956fd6c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::EditorStartupSettings",
+      "id": "fae03e0951374d3c9cdc4d4668e404f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::GraphNodeObject",
+      "id": "066f103873d34738abead1c01636ef1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LevelLoadAtStartup",
+      "id": "08c9e59913e64b559099e2e49154bfcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LightingBuildUserSettings",
+      "id": "5b10271ea0d44f7a9fc0b235a3f6b123",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LoadingSavingSettings",
+      "id": "1ee6405ccdb04ffbbba46f3c50c7a99b",
+      "aliases": [
+        "rocks::editor::AutosaveSettings"
+      ],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::PreviewCultureOptions",
+      "id": "16aec52018bf4fa4a0c10e873834b283",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::RegionAndLanguageSettings",
+      "id": "8cc20d415b4448b0bdd621c153e6e605",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SourceCodeAccessSettings",
+      "id": "8c6a9145bbc54e9b948c75c4e3be5b96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SourceCodeEditor",
+      "id": "ffa014dfd8cb4a3386e8980518ca29cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TryoutMouseHintPosition",
+      "id": "adfea1316ad140e89db2dbca765f4551",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TryoutPlayMode",
+      "id": "33744e07438b47ce8203a375afe56c1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TryoutPlaySettings",
+      "id": "b972d98df1f54f24ada3acfa1bf01ecd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::TryoutPreferences",
+      "id": "883dbc9f69294740962b501ee593ab37",
+      "aliases": [],
+      "retired": true
+    }
+  ]
+}

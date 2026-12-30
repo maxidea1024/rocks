@@ -1,0 +1,180 @@
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
+
+#include <Localization/TextContext.h>
+#include <PlumeCompiler/PlumeCompileMessageFormat.h>
+#include <TestSupport/Test.h>
+
+// PU4e5b 메시지 문구 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
+// PU4e5 구현 결정, 시험 목록 06.12.12절): code마다 Loc 문구가 있고 {Name} 자리에 subject가 글자
+// 그대로 들어가며, 따옴표로 싼 자리는 따옴표 하나로 보인다. 모르는 code는 빈 Text다.
+namespace rocks::plume_compiler_test {
+
+namespace {
+
+constexpr StringView FormatSubject = "Subject";
+constexpr StringView FormatNameArgument = "{Name}";
+
+// code·subject 메시지를 원문 문맥으로 푼 글이다(풀지 못하면 빈 글).
+String FormatResolved(PlumeCompileMessageCode code, StringView subject, StringView detail = {},
+                      StringView suggestion = {}) noexcept {
+    PlumeCompileMessage message(TestAllocator());
+    message.code = code;
+    message.severity = PlumeCompileMessageSeverity(code);
+    Need(message.subject.TryAppend(subject).IsOk() && message.detail.TryAppend(detail).IsOk() &&
+             message.suggestion.TryAppend(suggestion).IsOk(),
+         "subject failed");
+    SourceTextContextProvider source;
+    auto resolved = ResolveText(FormatPlumeCompileMessage(message), source.Acquire());
+    String text(TestAllocator());
+    if (resolved) {
+        Need(text.TryAppend(resolved.Value().value.View()).IsOk(), "text failed");
+    }
+
+    return text;
+}
+
+} // namespace
+
+TEST(PlumeCompiler_CompileMessageFormatAllCodes) {
+    // code마다 문구가 있고, 틀에 {Name}이 있으면 subject가 들어가며 푼 글에 서식 자리가 남지
+    // 않는다.
+    for (uint32 index = 0; index < PlumeCompileMessageCodeCount; ++index) {
+        const auto code = static_cast<PlumeCompileMessageCode>(index);
+        const String text = FormatResolved(code, FormatSubject);
+        CHECK(!text.IsEmpty());
+        CHECK(!text.View().Contains(FormatNameArgument, StringComparison::CaseSensitive));
+        const bool named = PlumeCompileMessageText(code).Contains(FormatNameArgument,
+                                                                  StringComparison::CaseSensitive);
+        CHECK(text.View().Contains(FormatSubject, StringComparison::CaseSensitive) == named);
+    }
+}
+
+TEST(PlumeCompiler_CompileMessageFormatText) {
+    // 따옴표로 싼 자리(''{Name}'')는 따옴표 하나로 보이고, subject의 중괄호·따옴표는 글자 그대로다.
+    // 인자 없는 틀은 원문 그대로, 모르는 code는 빈 Text다.
+    using Code = PlumeCompileMessageCode;
+    CHECK(PlumeCompileMessageText(Code::CodeSyntax) == "Plume code syntax error near ''{Name}''");
+    CHECK(FormatResolved(Code::CodeSyntax, "+").View() == "Plume code syntax error near '+'");
+    CHECK(FormatResolved(Code::CodeUnknownName, "a{b}'c").View() ==
+          "Unknown name 'a{b}'c' in Plume code");
+    CHECK(FormatResolved(Code::UnsupportedNode, "Foo").View() == "Node Foo can't be compiled yet");
+    CHECK(FormatResolved(Code::GraphCycle, "Ignored").View() == "The graph contains a cycle");
+    CHECK(FormatResolved(Code::PersistentIdsRequired, "Ignored")
+              .View()
+              .Contains("the 'Requires persistent IDs' option", StringComparison::CaseSensitive));
+    PlumeCompileMessage unknown(TestAllocator());
+    unknown.code = static_cast<PlumeCompileMessageCode>(PlumeCompileMessageCodeCount);
+    CHECK(FormatPlumeCompileMessage(unknown).IsEmpty());
+}
+
+TEST(PlumeCompiler_CompileMessageFormatScriptDeprecated) {
+    // 폐기 호출 문구는 UE GetFormattedDeprecationMessage 넷과 글자까지 같다(09.21.14절 PUD393 —
+    // 이유만 있으면 끝에 빈칸 하나, 이유·추천의 중괄호는 글자 그대로). Warning이다.
+    using Code = PlumeCompileMessageCode;
+    CHECK(PlumeCompileMessageSeverity(Code::ScriptDeprecated) == PlumeCompileSeverity::Warning);
+    CHECK(FormatResolved(Code::ScriptDeprecated, "Old").View() ==
+          "Function call \"Old\" is deprecated. No recommendation was provided.");
+    CHECK(FormatResolved(Code::ScriptDeprecated, "Old", "Too slow").View() ==
+          "Function call \"Old\" is deprecated. Reason:\nToo slow ");
+    CHECK(FormatResolved(Code::ScriptDeprecated, "Old", "", "/Engine/Plume/New").View() ==
+          "Function call \"Old\" is deprecated. Please use /Engine/Plume/New instead.");
+    CHECK(FormatResolved(Code::ScriptDeprecated, "Old", "Use {New}", "/Engine/Plume/New").View() ==
+          "Function call \"Old\" is deprecated. Reason:\nUse {New}.\nPlease use /Engine/Plume/New "
+          "instead.");
+
+    // 영어 원문 틀(쿠킹 로그가 쓴다)도 이유·추천 유무로 같은 넷 중 하나를 고른다.
+    PlumeCompileMessage message(TestAllocator());
+    message.code = Code::ScriptDeprecated;
+    CHECK(PlumeCompileMessageSourceText(message) ==
+          PlumeCompileMessageText(Code::ScriptDeprecated));
+    Need(message.suggestion.TryAppend("/Engine/Plume/New").IsOk(), "suggestion failed");
+    CHECK(PlumeCompileMessageSourceText(message) ==
+          "Function call \"{Name}\" is deprecated. Please use {Suggestion} instead.");
+    Need(message.detail.TryAppend("Why").IsOk(), "detail failed");
+    CHECK(PlumeCompileMessageSourceText(message) ==
+          "Function call \"{Name}\" is deprecated. Reason:\n{Detail}.\nPlease use {Suggestion} "
+          "instead.");
+    message.suggestion.Clear();
+    CHECK(PlumeCompileMessageSourceText(message) ==
+          "Function call \"{Name}\" is deprecated. Reason:\n{Detail} ");
+    message.code = Code::CodeSyntax;
+    CHECK(PlumeCompileMessageSourceText(message) == PlumeCompileMessageText(Code::CodeSyntax));
+}
+
+TEST(PlumeCompiler_CompileMessageFormatPortText) {
+    // PU8b1 포트 메시지 열 개의 문구 golden이다(9.8.10절 —
+    // Docs/Design/Plume/09-DataPorts/09.8-Pu8bPortCompile.ko.md).
+    using Code = PlumeCompileMessageCode;
+    struct PortText {
+        Code code;
+        StringView subject;
+        StringView text;
+    };
+
+    const PortText expected[] = {
+        {Code::PortTypeUnknown, "PlumeNoSuchPort",
+         "Port type PlumeNoSuchPort is not a registered data port type"},
+        {Code::PortFunctionUnknown, "scale",
+         "Port function scale does not exist on this port type"},
+        {Code::PortFunctionVersionMismatch, "Scale",
+         "Port function Scale is out of date; upgrade the call before compiling"},
+        {Code::PortFunctionVersionNewer, "Scale",
+         "Port function Scale was made by a newer version of the port; this engine cannot "
+         "compile it"},
+        {Code::PortFunctionTargetUnsupported, "GpuOnly",
+         "Port function GpuOnly is not available on this simulation target"},
+        {Code::PortFunctionRoleUnsupported, "Emit",
+         "Port function Emit cannot be called in this script stage"},
+        {Code::PortSpecifierInvalid, "Mode",
+         "Port function specifier Mode is unknown or set more than once"},
+        {Code::PortCallUnbound, "Fixture",
+         "Port function call pin Fixture is not connected to a port"},
+        {Code::PortValueMissing, "Local.Fx",
+         "No port value is available for Local.Fx; connect or write a port before using it"},
+        {Code::PortParameterUnbound, "User.Fx",
+         "Port parameter User.Fx is not declared by the system"},
+    };
+
+    for (const PortText& entry : expected) {
+        CHECK(FormatResolved(entry.code, entry.subject).View() == entry.text);
+        CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
+    }
+}
+
+TEST(PlumeCompiler_CompileMessageFormatPortSourceText) {
+    // PU8c1 포트 근원 풀이 메시지 셋의 문구 golden이다(9.9.7절 —
+    // Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md).
+    using Code = PlumeCompileMessageCode;
+    struct PortText {
+        Code code;
+        StringView subject;
+        StringView text;
+    };
+
+    const PortText expected[] = {
+        {Code::PortParameterUnwritten, "System.Fx",
+         "Port parameter System.Fx is read but nothing writes it"},
+        {Code::PortParameterAssignedTwice, "System.Fx",
+         "Port parameter System.Fx is given two different port values"},
+        {Code::PortParameterBindingCycle, "System.A",
+         "Port parameter System.A is part of a binding cycle"},
+        {Code::PortUserParameterNotAllowed, "User.Info",
+         "User parameter User.Info has a port type that cannot be a user parameter"},
+        {Code::PortNamespaceNotAllowed, "System.Info",
+         "Port parameter System.Info has a port type that cannot be in the System namespace"},
+        {Code::PortCompileTagPrefixMissing, "DrawLinePersistent",
+         "Port function DrawLinePersistent needs a non-empty Identifier to name its compile tags"},
+    };
+
+    for (const PortText& entry : expected) {
+        CHECK(FormatResolved(entry.code, entry.subject).View() == entry.text);
+        CHECK(PlumeCompileMessageSeverity(entry.code) == PlumeCompileSeverity::Error);
+    }
+
+    // 포트 code 뒤에는 폐기 호출 경고(ScriptDeprecated — 09.21.14절 PUD393) 하나만 있다.
+    CHECK(PlumeCompileMessageCodeCount == static_cast<uint32>(Code::ScriptDeprecated) + 1);
+    CHECK(static_cast<uint32>(Code::ScriptDeprecated) ==
+          static_cast<uint32>(Code::PortCompileTagPrefixMissing) + 1);
+}
+
+} // namespace rocks::plume_compiler_test

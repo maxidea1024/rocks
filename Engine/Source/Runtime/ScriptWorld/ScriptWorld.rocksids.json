@@ -1,0 +1,173 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ScriptWorldContext::audio",
+      "id": "f1459a7645734102a068780cfb552f68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptWorldContext::gameStarted",
+      "id": "31f92d747a634d66b9adc825474ed8c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptWorldContext::physics",
+      "id": "d89bd73a7a55421fa9bd6470e1fb74b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptWorldContext::rendering",
+      "id": "7c3a66a3f3bd42d9a5a48bdd9a5b4805",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ScriptWorldContext::services",
+      "id": "32f59b39ba6e46898151651426594b92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TraceHit::actor",
+      "id": "0adadb4f35534a37a6a5118456e37f93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TraceHit::component",
+      "id": "a94f2d5165274664aa6850a3673871a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TraceHit::hit",
+      "id": "374ae4e6e57e4e198fb358b5ff45d1ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScriptPhysicsSystem::OverlapSphere",
+      "id": "d5489a97f6df4f278cef1839c98a089b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScriptPhysicsSystem::Raycast",
+      "id": "cafd62ed99fe472a9ec3e18358715b62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScriptWorldContext::Audio",
+      "id": "0a1b6663cb304e2fb7cc4c7a3bcacae6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScriptWorldContext::Physics",
+      "id": "04f6a93aae3d4a1ea81c139ec1d201e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScriptWorldContext::Rendering",
+      "id": "1c6eb0158cb04a58a555c161a8a96e2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScriptWorldContext::Service",
+      "id": "0052ac9659cf45b4a94585f4f82c0f46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ScriptWorldContext::System",
+      "id": "0bbfb290787b491ba557db11cc659434",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptAudioSystem",
+      "id": "a334379b180040208400bc1837c52960",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptInputSystem",
+      "id": "722c3cb1b988401aa68a107e65284644",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptPhysicsSystem",
+      "id": "f6a98643de8648bdb7fccc51f84b888d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptRenderingSystem",
+      "id": "0f29a61c20cd4f969d6c04fc5d30dd5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptWorldContext",
+      "id": "6cae19ba54e14d3f99e3b082ed5e3389",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptWorldSystem",
+      "id": "7a648a81ef9e4466807fd702e3379351",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ScriptableComponent",
+      "id": "73b8cba9c01d4762819f554ee1e687a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TraceHit",
+      "id": "ef3c7b8a67554caa9b74021bb169435d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::WorldService",
+      "id": "334e9eb2557f40fdaee8c39b78cbbbbb",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

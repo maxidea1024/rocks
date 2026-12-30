@@ -1,0 +1,42 @@
+// probe의 광선들을 2차 SH에 투영한다(엔진 셰이더 타입 RadiaRadiosityProbesCompute — Docs/Design/Renderer 37.5k절 4, UE
+// LumenRadiosity.usf LumenRadiosityConvertToSH). thread 하나가 probe 하나다. 표면이 없는 probe는 0이다.
+#include "/Engine/Private/Math/SphericalHarmonics.rsh"
+#include "/Engine/Private/Radia/RadiaRadiosityCommon.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaRadiosityProbesCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint4 sizes = RadiaRadiosityRoot.radiosityLayout;
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    const uint perTile = sizes.z * sizes.z;
+    const uint tileIndex = index / perTile;
+    if (tileIndex < radiosityCounts.Load(RadiaLightingStateTiles * 4u)) {
+        const RadiosityTile tile = LoadRadiosityTile(tileIndex);
+        const uint number = index % perTile;
+        const uint2 probeInTile = uint2(number % sizes.z, number / sizes.z);
+        const uint2 texel = tile.pageTexel + (probeInTile << sizes.x) + RadiosityJitter(tile.count);
+        const RadiositySurface surface = LoadRadiositySurface(tile.card, tile.cardPosition, tile.page, texel);
+        const uint2 probe = (RadiosityPageInCard(tile.page) + texel) >> sizes.x;
+        const uint2 block = (RadiaTileSlot(tileIndex, RadiaRadiosityRoot.radiosityControl.w) * sizes.z +
+                             probeInTile) *
+                            sizes.y;
+        float4 red = float4(0.0, 0.0, 0.0, 0.0);
+        float4 green = float4(0.0, 0.0, 0.0, 0.0);
+        float4 blue = float4(0.0, 0.0, 0.0, 0.0);
+        const uint rays = surface.valid ? sizes.y * sizes.y : 0u;
+        [loop]
+        for (uint ray = 0u; ray < rays; ++ray) {
+            const uint2 cell = uint2(ray % sizes.y, ray / sizes.y);
+            const float3 radiance = radiosityFiltered.Load(int3(int2(block + cell), 0)).xyz;
+            const float4 basis = BasisSH2(RadiosityRayDirection(tile, surface.normal, probe, cell)).coefficients;
+            red += basis * radiance.x;
+            green += basis * radiance.y;
+            blue += basis * radiance.z;
+        }
+
+        const float scale = 1.0 / (UniformHemispherePdf() * float(sizes.y * sizes.y));
+        const uint2 target = (tile.atlasTexel >> sizes.x) + probeInTile;
+        radiosityRedTarget[target] = red * scale;
+        radiosityGreenTarget[target] = green * scale;
+        radiosityBlueTarget[target] = blue * scale;
+    }
+}

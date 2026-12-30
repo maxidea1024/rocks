@@ -4,6 +4,7 @@
 #include <TestSupport/Test.h>
 
 using namespace rocks;
+namespace string_path_operator_tests_file {
 
 TEST(StringPathOperatorsPreserveUnrealAppendRules) {
     struct Case {
@@ -11,7 +12,7 @@ TEST(StringPathOperatorsPreserveUnrealAppendRules) {
         const char* right;
         const char* expected;
     };
-    // UE 5.6 PathAppend의 구분자 경계다. 정규화나 절대 경로 치환은 하지 않는다.
+    // UE 5.8 PathAppend의 구분자 경계다. 정규화나 절대 경로 치환은 하지 않는다.
     const Case cases[] = {{"", "", ""},
                           {"", "item", "item"},
                           {"dir", "", "dir/"},
@@ -140,3 +141,4 @@ TEST(StringPathOperatorsPropagateErrorsAndEveryAllocationFailure) {
     }
     CHECK(system.Stats().liveAllocations == 0);
 }
+} // namespace string_path_operator_tests_file

@@ -1,3 +1,4 @@
+#include <Base/TypeTraits.h>
 #include <TestSupport/Test.h>
 #include <TestSupport/NFailAllocator.h>
 #include <Base/Checked.h>
@@ -6,6 +7,7 @@
 #include <Core/Memory/SystemAllocator.h>
 
 using namespace rocks;
+namespace core_tests_file {
 
 namespace {
 
@@ -204,9 +206,9 @@ TEST(CoreSpanConstAndEmptyView) {
         int32 extra;
     };
 
-    static_assert(!__is_constructible(Span<BaseElement>, Span<DerivedElement>));
-    static_assert(!__is_constructible(Span<BaseElement>, DerivedElement*, usize));
-    static_assert(__is_constructible(Span<const int32>, Span<int32>));
+    static_assert(!IsConstructibleV<Span<BaseElement>, Span<DerivedElement>>);
+    static_assert(!IsConstructibleV<Span<BaseElement>, DerivedElement*, usize>);
+    static_assert(IsConstructibleV<Span<const int32>, Span<int32>>);
     Span<int32> nullView(nullptr, 0);
     CHECK(nullView.Size() == 0);
     int32 values[] = {4, 8, 15, 16};
@@ -304,7 +306,27 @@ TEST(CoreArrayReserveFailureAndOverflowPreserveState) {
 }
 
 TEST(CoreArrayAllocationFailureSweepClosesLifetimeLedger) {
-    for (uint64 failAt = 1; failAt <= 6; ++failAt) {
+    // 성공 경로의 실제 할당 수를 먼저 센다. slack 정책이 바뀌어도 모든 실패 지점을 검사한다.
+    uint64 allocationCount = 0;
+    {
+        LifetimeValue::Reset();
+        SystemAllocator backing;
+        test::NFailAllocator allocator(backing);
+        {
+            Array<LifetimeValue> values(allocator);
+            for (int32 value = 0; value < 32; ++value) {
+                REQUIRE(values.TryEmplaceBack(value));
+            }
+        }
+
+        allocationCount = allocator.Attempts();
+        CHECK(LifetimeValue::live == 0);
+        CHECK(LifetimeValue::constructed == LifetimeValue::destroyed);
+        CHECK(backing.Stats().liveAllocations == 0);
+    }
+
+    REQUIRE(allocationCount != 0);
+    for (uint64 failAt = 1; failAt <= allocationCount; ++failAt) {
         LifetimeValue::Reset();
         SystemAllocator backing;
         test::NFailAllocator allocator(backing);
@@ -379,3 +401,4 @@ TEST(CoreArrayOverAlignmentAndClearKeepsCapacity) {
     REQUIRE(values.TryEmplaceBack());
     CHECK(values[0].value == 7);
 }
+} // namespace core_tests_file

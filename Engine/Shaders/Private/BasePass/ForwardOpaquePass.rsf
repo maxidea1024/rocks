@@ -1,0 +1,213 @@
+// Forward+ 불투명 base pass다(머티리얼 셰이더 타입 ForwardOpaqueVertex·ForwardOpaquePixel — Docs/Design/
+// Renderer 21.3절, UE BasePassVertexShader.usf·BasePassPixelShader.usf). RS0은 Unlit만이다: SceneColor
+// (RGBA16Float)에 emissive × pre-exposure를 쓴다(UE Unlit은 emissive를 장면 색에 그대로 쓰고 불투명의
+// alpha는 확산 세기 — Unlit은 0, BasePassPixelShader.usf:2486–2496). RS1d(24.5절)부터 DefaultLit 표면은
+// Forward+ 직접광(directional + light grid 셀의 local — Lighting/ForwardLighting.rsh)을 emissive에 더한다.
+// 마스크면 늘 clip하고(prepass 없는 프로필 — 21.12절), PDO면 prepass와 같은 깊이를 쓰고 그 깊이의 점에서
+// 조명한다(25.3절 RS2a). 렌더 경로 집합에 ForwardPlus가 있을 때만 컴파일한다(25.2절). decal에 응답하는
+// 머티리얼은 조명 전에 DBuffer를 적용한다(30.5절 RS7d3). 머티리얼의 DBuffer 조회 노드도 같은 DBuffer를
+// 읽는다(28.7.2절 RS5f2b — scene 공급 가운데 불투명 머티리얼이 닿는 것은 DBuffer 조회와 그 좌표뿐이다,
+// 번역기가 나머지를 막는다).
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+#define MATERIAL_SUPPLY_SCENE 1
+#define MATERIAL_SUPPLY_DBUFFER 1
+// closure 여럿을 낸 머티리얼은 closure마다 조명한다(Docs/Design/LayeredSurface 10절 LS3).
+#define MATERIAL_PASS_LAYERED_SURFACE 1
+#define MATERIAL_PASS_LAYERED_LIGHTING 1
+// 물체별 반투명 그림자 받기(52.12절 TLV6c4)다. OpenGL ES 형식은 받지 않는다(UE ES3.1 — 반투명 그림자 없음).
+#if defined(ROCKS_BACKEND_GLES)
+#define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 0
+#else
+#define DIRECT_LIGHTING_TRANSLUCENT_SHADOWS 1
+#endif
+// 대기 광원의 화소별 대기 투과율(53.6절 — Deferred 조명과 같다)이다.
+#define DIRECT_LIGHTING_ATMOSPHERE_TRANSMITTANCE 1
+// 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
+#define MESH_PASS_SKY_VALUES 1
+// 가상 텍스처의 피드백을 불투명 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 자르는 머티리얼의 깊이는 깊이 pass가 이미
+// 썼으므로 깊이를 내는 머티리얼만 이른 깊이 시험을 켤 수 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 1
+#define MATERIAL_PASS_NEEDS_LATE_DEPTH MESH_PASS_WRITES_DEPTH
+#include "/Engine/Shared/StaticLightingPolicy.h"
+// 정적 조명 정책(퍼뮤테이션 — 30.6.4절 RS7e1)이다.
+#ifndef STATIC_LIGHTING_POLICY
+#define STATIC_LIGHTING_POLICY STATIC_LIGHTING_POLICY_NONE
+#endif
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/BasePass/BasePassDecals.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
+// 물체별 그림자(53.3절)를 받는다. 자기 전용 그림자는 그 물체의 그리기만 받는다.
+#define FORWARD_OBJECT_SHADOW_RECEIVER                                                                                \
+    ((MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u ? ObjectShadowReceiverSelf                          \
+                                                                  : ObjectShadowReceiverInset)
+// 이 정책의 화소가 갖는 정적 조명 표지다(StaticLighting/StaticLightingMarks.rsh).
+#define FORWARD_STATIC_LIGHTING_MARKS StaticLightingPolicyMarks(MaterialPassInstance.flags)
+// Radia view의 불투명 표면은 sky 확산을 화면 간접광으로 받는다(37.5m절 6).
+#define SKY_LIGHTING_DIFFUSE_FROM_SCREEN 1
+#include "/Engine/Private/Lighting/ForwardLighting.rsh"
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+// GLES 형식의 라이트맵 정책은 텍스처 16장(결정 RN13)이 차서 하늘 가림을 읽지 않는다(30.6.12절). sky 확산은 가림
+// 없이 더한다.
+#if defined(ROCKS_BACKEND_GLES)
+#define LIGHTMAP_READS_SKY_OCCLUSION 0
+#endif
+#include "/Engine/Private/BasePass/BasePassStaticLighting.rsh"
+#endif
+// Forward+ screen-space 반사 설정(34.2절 RS10d — 생성 머티리얼 원문이 설정을 읽은 머티리얼만 정의, 기본 0)이다.
+#ifndef FORWARD_SCREEN_SPACE_REFLECTIONS
+#define FORWARD_SCREEN_SPACE_REFLECTIONS 0
+#endif
+#if FORWARD_SCREEN_SPACE_REFLECTIONS
+#include "/Engine/Private/BasePass/ForwardScreenSpaceReflections.rsh"
+#endif
+
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#if STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+#define LAYERED_FORWARD_SCREEN_INDIRECT 0
+#else
+#define LAYERED_FORWARD_SCREEN_INDIRECT 1
+#endif
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+#define LAYERED_FORWARD_STATIC_LIGHTING 1
+#endif
+#include "/Engine/Private/Layered/LayeredForwardLighting.rsh"
+#if BASE_PASS_READS_DBUFFER
+#include "/Engine/Private/Layered/LayeredDecals.rsh"
+#endif
+
+// closure마다 조명한 노출 전 색이다(LayeredSurface 10.2절).
+float3 ForwardOpaqueLayeredColor(MaterialInputs inputs, VertexInputVaryings varyings) {
+    LayeredMaterialClosures closures = EvaluateForwardClosures(inputs);
+    LayeredForwardInput input = MakeLayeredForwardInput(inputs);
+#if BASE_PASS_READS_DBUFFER
+    if (BasePassReceivesDecals()) {
+        ApplyDBufferToClosures(LoadBasePassDBuffer(inputs.svPosition.xy), input.normalSign, closures);
+    }
+#endif
+    input.screenAo = ForwardIndirectOcclusion(inputs.svPosition);
+#if LAYERED_FORWARD_STATIC_LIGHTING
+    const StaticLightingSource staticLightingSource = BasePassStaticLightingSource(varyings, inputs);
+    input.staticLighting = SampleStaticLighting(staticLightingSource);
+    input.staticShadows = SampleStaticShadows(staticLightingSource);
+#endif
+    const PlacedLayeredClosures placed = PlaceForwardClosures(closures, input);
+#if FORWARD_SCREEN_SPACE_REFLECTIONS
+    if (reflectionCaptureParameters.x == 0u) {
+        input.ssr = ForwardScreenSpaceReflection(inputs.translatedWorldPosition, inputs.pixelNormal,
+                                                 inputs.cameraVector, LayeredForwardTopRoughness(placed),
+                                                 inputs.svPosition, ShadingModelDefaultLit);
+    }
+#endif
+    const LayeredForwardResult result = ShadeForwardClosures(closures, placed, input);
+    // Lighting Only 보기 모드는 발광이 없다.
+    const float3 emissive = viewMode == ViewModeLightingOnly ? float3(0.0, 0.0, 0.0) : result.emissive;
+    return emissive + (ViewModeUnlit() ? LayeredForwardUnlitColor(result) : result.light);
+}
+#endif
+
+VertexInputVaryings ForwardOpaqueVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    return MeshPassMaterialVertex(input, instanceId);
+}
+
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
+void ForwardOpaquePixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace,
+                        out float4 sceneColor : SV_Target0
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+                        ,
+                        out float depth : SV_Depth
+#endif
+#if MATERIAL_USE_ALPHA_TO_COVERAGE
+                        ,
+                        out uint coverage : SV_Coverage
+#endif
+) {
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    // alpha-to-coverage면 depth pass와 같은 표본 coverage를 낸다(31.10절 RS8c1 — UE BasePassPixelShader.usf
+    // OutCoverage). early pass에서 깊이를 쓴 마스크 머티리얼은 Equal 깊이(결정 RB3)라 덮이지 않은 표본이
+    // 시험에서 떨어지지만, Equal이 아닌 깊이 상태로 그려도 덮임이 depth pass와 같게 늘 낸다.
+#if MATERIAL_USE_ALPHA_TO_COVERAGE
+    coverage = MeshPassMaskedCoverage(inputs);
+#else
+    MeshPassClipMask(inputs);
+#endif
+#if defined(MATERIAL_LAYERED_CLOSURES)
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    depth = MeshPassApplyPixelDepthOffset(inputs);
+#endif
+    sceneColor = float4(ForwardOpaqueLayeredColor(inputs, varyings) * preExposure, 0.0);
+#else
+    SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+#if MATERIAL_USES_PIXEL_DEPTH_OFFSET
+    depth = MeshPassApplyPixelDepthOffset(inputs);
+#endif
+    BasePassApplyDecals(inputs, surface);
+    // shading model별 범위 규칙(UE SetGBufferForShadingModel — DBuffer 적용 뒤, GBuffer pass와 같은 값)이다.
+    surface = ApplyShadingModelSurfaceRules(surface);
+    // 보기 모드 거칠기 재정의(42.5b절 RN6b)다.
+    ApplyViewModeOpaqueSurface(surface);
+    // ClearCoat 아래 법선(32.4절 RS9a2)을 한 번 평가한다 — DBuffer 적용 뒤라 출력이 없으면 decal을 적용한 픽셀
+    // 법선이다(UE SetGBufferForShadingModel이 ApplyDBufferData 뒤 GBuffer.WorldNormal을 쓴다).
+    surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
+    // Eye IrisPlaneNormal 코드(32.10절 RS9b5a — Deferred D yz와 같은 값을 float로 쓴다)다.
+    EvaluateMaterialEyeCodes(inputs, surface);
+    // alpha는 0이다(UE 불투명 base pass alpha는 SSS 분리용 확산 세기 — SSS 모델이 생길 때 채운다).
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    const StaticLightingSource staticLightingSource = BasePassStaticLightingSource(varyings, inputs);
+    const float3 direct =
+        ForwardDirectLightingWithStaticShadows(inputs, surface, SampleStaticShadows(staticLightingSource));
+#else
+    const float3 direct = ForwardDirectLighting(inputs, surface);
+#endif
+    // sky light(30.2절 RS7a2)다. 화면 AO는 불투명·마스크만 곱한다(30.4절 RS7c2 — UE MATERIALBLENDING_SOLID·MASKED).
+    // Forward+ screen-space 반사(34.2절 RS10d — 설정을 켜고 컴파일한 머티리얼만)다.
+    float4 ssr = float4(0.0, 0.0, 0.0, 0.0);
+#if FORWARD_SCREEN_SPACE_REFLECTIONS
+    if (reflectionCaptureParameters.x == 0u) {
+        ssr = ForwardScreenSpaceReflection(inputs.translatedWorldPosition, inputs.pixelNormal, inputs.cameraVector,
+                                           saturate(surface.roughness), inputs.svPosition, surface.shadingModel);
+    }
+#endif
+    const float indirectOcclusion = ForwardIndirectOcclusion(inputs.svPosition);
+    const ShadingParameters giShading = ForwardShadingParameters(inputs, surface);
+    // 반사가 구운 간접 조도를 읽으므로 구운 확산을 먼저 푼다(30.6.8절 RS7e3).
+    float indirectIrradiance = 0.0;
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    const StaticSurfaceLighting staticLighting = EvaluateStaticLighting(
+        giShading, surface.baseColor, inputs.pixelNormal, inputs.cameraVector, saturate(surface.ambientOcclusion),
+        staticLightingSource);
+    indirectIrradiance = staticLighting.irradiance;
+#endif
+    const float3 sky = ForwardSkyLight(inputs, surface, indirectIrradiance, indirectOcclusion, ssr);
+    // 화면 간접 확산광(VoxelConeTracing 36.4b절 VC4c, Radia 37.5m절 6)이다.
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE && STATIC_LIGHTING_IGNORES_DYNAMIC_GI
+    const float3 indirectDiffuse = float3(0.0, 0.0, 0.0);
+#else
+    const float3 indirectDiffuse =
+        ScreenIndirectDiffuse(giShading, inputs.pixelNormal, inputs.cameraVector, saturate(surface.roughness),
+                              saturate(surface.ambientOcclusion), inputs.svPosition);
+#endif
+    float3 lighting = direct + sky + indirectDiffuse;
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    // 구운 확산(30.6.5절 RS7e1)이다. 화면 AO도 곱한다(UE forward IndirectOcclusion).
+    lighting += staticLighting.diffuse * indirectOcclusion;
+#endif
+    sceneColor = float4((surface.emissive + lighting) * preExposure, 0.0);
+    // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다.
+    if (ViewModeUnlit()) {
+        sceneColor = float4((surface.emissive + ViewModeUnlitColor(giShading)) * preExposure, 0.0);
+    }
+#endif
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 조명 대신 읽은 페이지의 색이다.
+    if (IsVirtualTextureViewMode()) {
+        sceneColor = float4(MaterialVirtualTextureViewColor() * preExposure, 0.0);
+    }
+
+    // holdout(46.5절 HO2 — UE BasePassPixelShader.usf:2598–2630)은 장면 색 (0, 0, 0, 1)이다.
+    if (MeshPassPrimitiveAlphaHoldout()) {
+        sceneColor = float4(0.0, 0.0, 0.0, 1.0);
+    }
+
+    WriteMaterialVirtualTextureFeedback(VertexInputGetInstanceIndex(varyings));
+}

@@ -3,6 +3,7 @@
 #include <Core/Result.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
+#include <Base/Checked.h>
 
 // 시간 간격(TimeSpan)이다. 두 시각의 차이, 타이머 길이, 쿨다운처럼 "얼마나 긴가"를 나타낸다.
 // 시각 자체는 DateTime(Core/Time/DateTime.h)이 나타낸다.
@@ -23,7 +24,7 @@
 //   생기지 않는다.
 namespace rocks {
 
-// 100ns tick 단위의 부호 있는 시간 간격이다(UE5.6 FTimespan 대응). 범위는 int64 tick 전체(약
+// 100ns tick 단위의 부호 있는 시간 간격이다(UE5.8 FTimespan 대응). 범위는 int64 tick 전체(약
 // ±29,227년)다.
 // - 연산자(+, -, 단항 -, +=, -=, Duration)는 overflow를 Fatal로 끝낸다. 외부 데이터에서 온 값은
 // 같은 일을
@@ -31,7 +32,7 @@ namespace rocks {
 // - 구성 요소(Days·Hours·Minutes·Seconds·Milliseconds·FractionTicks)는 0 쪽으로 자른 값이다. 음수
 // 간격의
 //   구성 요소는 모두 0 이하다(-1.5초는 Seconds() -1, Milliseconds() -500).
-class TimeSpan {
+class ROCKS_CORE_API TimeSpan {
 public:
     static constexpr int64 TicksPerMicrosecond = 10;
     static constexpr int64 TicksPerMillisecond = 10000;
@@ -55,11 +56,11 @@ public:
     }
 
     static constexpr TimeSpan MinValue() noexcept {
-        return FromTicks(-0x7fffffffffffffffll - 1);
+        return FromTicks(NumericLimits<int64>::Min());
     }
 
     static constexpr TimeSpan MaxValue() noexcept {
-        return FromTicks(0x7fffffffffffffffll);
+        return FromTicks(NumericLimits<int64>::Max());
     }
 
     // 정수 단위 값으로 만든다. 예: TryFromMinutes(90)은 1시간 30분. 범위를 넘으면 Overflow다.
@@ -149,7 +150,7 @@ public:
     // 더하거나 뺀다. 결과가 범위를 넘으면 Overflow다(값은 바뀌지 않는다).
     Result<TimeSpan> TryAdd(TimeSpan other) const noexcept {
         int64 sum = 0;
-        if (__builtin_add_overflow(ticks_, other.ticks_, &sum)) {
+        if (!::rocks::TryAdd(ticks_, other.ticks_, sum)) {
             return Result<TimeSpan>::Failure(ErrorCode::Overflow);
         }
 
@@ -158,7 +159,7 @@ public:
 
     Result<TimeSpan> TrySubtract(TimeSpan other) const noexcept {
         int64 difference = 0;
-        if (__builtin_sub_overflow(ticks_, other.ticks_, &difference)) {
+        if (!::rocks::TrySubtract(ticks_, other.ticks_, difference)) {
             return Result<TimeSpan>::Failure(ErrorCode::Overflow);
         }
 
@@ -213,7 +214,7 @@ public:
 private:
     static Result<TimeSpan> TryScale(int64 value, int64 unit) noexcept {
         int64 ticks = 0;
-        if (__builtin_mul_overflow(value, unit, &ticks)) {
+        if (!::rocks::TryMultiply(value, unit, ticks)) {
             return Result<TimeSpan>::Failure(ErrorCode::Overflow);
         }
 
@@ -235,7 +236,7 @@ private:
 //   "01:30:00" → 1시간 30분,  "-2.03:00:00.5" → -(2일 3시간 0.5초),  "00:00:00.25" → 0.25초
 // 시는 0–23, 분·초는 0–59, 소수부는 1–7자리(10^-7초 단위, 짧으면 뒤를 0으로 본다)다. 공백은 받지
 // 않는다. 실패: 문법·범위 오류는 InvalidArgument, 전체 값이 TimeSpan 범위를 넘으면 Overflow다.
-Result<TimeSpan> TryParseTimeSpan(StringView text) noexcept;
+ROCKS_CORE_API Result<TimeSpan> TryParseTimeSpan(StringView text) noexcept;
 
 // "{}"로 서식화한다: "[-][일.]시:분:초[.소수부 7자리]". 일은 0이 아닐 때만, 소수부는 0이 아닐 때만
 // 쓴다.
@@ -243,8 +244,15 @@ Result<TimeSpan> TryParseTimeSpan(StringView text) noexcept;
 // spec("{:...}")은 받지 않는다(InvalidArgument).
 template <>
 struct Formatter<TimeSpan> {
-    static Result<void> Format(StringBuilderBase& out, const TimeSpan& span,
-                               StringView spec) noexcept;
+    // 클래스 전체가 아니라 Format만 export한다 — dllimport 클래스의 constexpr 멤버(IsValidSpec)는
+    // 상수식에서 쓸 수 없다(로그 spec 검사가 consteval — Docs/Design/BuildTargets 3.8절
+    // BS8d5).
+    static ROCKS_CORE_API Result<void> Format(StringBuilderBase& out, const TimeSpan& span,
+                                              StringView spec) noexcept;
+
+    static constexpr bool IsValidSpec(StringView spec) noexcept {
+        return spec.IsEmpty();
+    }
 };
 
 } // namespace rocks

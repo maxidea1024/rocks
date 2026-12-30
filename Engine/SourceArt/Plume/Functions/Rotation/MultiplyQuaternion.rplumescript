@@ -1,0 +1,175 @@
+// MultiplyQuaternion: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id 18fa62c0-f9c3-451a-bb36-aea490bcff81.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "a3968fa3-9d10-49ed-9c54-dbc511f528e8",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "description": "Combines two rotations: the result rotates by Quaternion B first, then by Quaternion A.",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "752fbca9-48ee-4724-a57b-a108b4ce3523",
+    "graphs": [
+      {
+        "id": "752fbca9-48ee-4724-a57b-a108b4ce3523",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "c192d55b-7a1d-43b1-a954-84bf4b5124d3",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Quaternion A",
+                "type": "quat",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "e12c87b3-5c4a-4ef8-be83-c84ff9677950",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Quaternion B",
+                "type": "quat",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "8e2f083e-eb6f-4315-a883-67ab0471be0a",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "float4 SIGN_MASK0 = float4( 1.f, -1.f, 1.f, -1.f );\nfloat4 SIGN_MASK1 = float4( 1.f, 1.f, -1.f, -1.f );\nfloat4 SIGN_MASK2 = float4( -1.f, 1.f, 1.f, -1.f );\nResult = (Quat1.wwww * Quat2);\nResult = ((Quat1.xxxx * Quat2.wzyx) * SIGN_MASK0) + Result;\nResult = ((Quat1.yyyy * Quat2.zwxy)* SIGN_MASK1) + Result;\nResult = ((Quat1.zzzz * Quat2.yxwz)* SIGN_MASK2) + Result;",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "Quat1",
+                    "type": "quat",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Quat2",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Result",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "0778944c-586e-4805-8554-e5c5eb1d5748",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 700.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "c192d55b-7a1d-43b1-a954-84bf4b5124d3",
+              "Output"
+            ],
+            "to": [
+              "8e2f083e-eb6f-4315-a883-67ab0471be0a",
+              "Quat1"
+            ]
+          },
+          {
+            "from": [
+              "e12c87b3-5c4a-4ef8-be83-c84ff9677950",
+              "Output"
+            ],
+            "to": [
+              "8e2f083e-eb6f-4315-a883-67ab0471be0a",
+              "Quat2"
+            ]
+          },
+          {
+            "from": [
+              "8e2f083e-eb6f-4315-a883-67ab0471be0a",
+              "Result"
+            ],
+            "to": [
+              "0778944c-586e-4805-8554-e5c5eb1d5748",
+              "Quaternion"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -23,24 +23,24 @@ struct PoolAllocator::Slot {
 // backing 콜백이 A -> B -> A 순서로 돌아와도 A의 mutex에 다시 진입하지 않는다.
 struct PoolAllocator::EntryScope {
     explicit EntryScope(const PoolAllocator* owner) noexcept : owner(owner) {
-        for (EntryScope* entry = activeEntry_; entry != nullptr; entry = entry->previous) {
+        for (EntryScope* entry = ActiveEntry(); entry != nullptr; entry = entry->previous) {
             if (entry->owner == owner) {
                 return;
             }
         }
 
-        previous = activeEntry_;
-        activeEntry_ = this;
+        previous = ActiveEntry();
+        ActiveEntry() = this;
         entered = true;
     }
 
     ~EntryScope() noexcept {
         if (entered) {
-            if (activeEntry_ != this) {
+            if (ActiveEntry() != this) {
                 platform::Fatal("PoolAllocator entry stack corrupted");
             }
 
-            activeEntry_ = previous;
+            ActiveEntry() = previous;
         }
     }
 
@@ -52,7 +52,10 @@ struct PoolAllocator::EntryScope {
     bool entered = false;
 };
 
-thread_local PoolAllocator::EntryScope* PoolAllocator::activeEntry_ = nullptr;
+PoolAllocator::EntryScope*& PoolAllocator::ActiveEntry() noexcept {
+    static thread_local constinit EntryScope* active = nullptr;
+    return active;
+}
 
 namespace {
 
@@ -129,7 +132,7 @@ Result<void*> PoolAllocator::Allocate(usize bytes, usize alignment, uint32 tag) 
     if (closed_) {
         return Result<void*>::Failure(ErrorCode::ShuttingDown);
     }
-    constexpr uint64 maximum = static_cast<uint64>(-1);
+    constexpr uint64 maximum = NumericLimits<uint64>::Max();
     if (stats_.liveAllocations == maximum || stats_.totalAllocations == maximum ||
         stats_.liveBytes > maximum - bytes) {
         return Result<void*>::Failure(ErrorCode::Overflow);
@@ -282,12 +285,12 @@ Result<void> PoolAllocator::AddChunk() noexcept {
     }
 
     auto* bytes = static_cast<unsigned char*>(storage);
-    auto* chunk = ConstructAt<Chunk>(storage);
+    auto* chunk = InitializeAt<Chunk>(storage);
     chunk->slots = reinterpret_cast<Slot*>(bytes + slotOffset_);
     chunk->data = bytes + dataOffset_;
     chunk->dataBytes = stride_ * blocksPerChunk_;
     for (usize index = 0; index < blocksPerChunk_; ++index) {
-        Slot* slot = ConstructAt<Slot>(chunk->slots + index);
+        Slot* slot = InitializeAt<Slot>(chunk->slots + index);
         slot->address = chunk->data + index * stride_;
         slot->nextFree = free_;
         free_ = slot;
@@ -305,10 +308,8 @@ void PoolAllocator::ReleaseChunks() noexcept {
     Chunk* chunk = chunks_;
     while (chunk != nullptr) {
         Chunk* next = chunk->next;
-        for (usize index = 0; index < blocksPerChunk_; ++index) {
-            DestroyAt(chunk->slots + index);
-        }
-        DestroyAt(chunk);
+        static_assert(IsTriviallyDestructibleV<Slot>);
+        static_assert(IsTriviallyDestructibleV<RemovePointerT<decltype(chunk)>>);
         if (!backing_.Deallocate(chunk)) {
             platform::Fatal("PoolAllocator backing rejected owned chunk");
         }

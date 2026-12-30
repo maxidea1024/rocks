@@ -1,0 +1,31 @@
+// 화면의 깊이와 법선, 셰이딩 모델을 텍스처 하나로 모으는 CS다(엔진 셰이더 타입 RayShadowSurfaceCompute —
+// Docs/Design/RayScene 7.5.3절, UE SSDCompressMetadata.usf). 그림자의 잡음을 없애는 단계들이 읽고, 다음 프레임의 이력과
+// 함께 남는다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowSurfaceParameters.rsh"
+#include "/Engine/Private/Deferred/GBufferShadingModel.rsh"
+#include "/Engine/Private/RayTracing/RayShadowDenoiseCommon.rsh"
+#include "/Engine/Private/Shading/SurfaceAttributes.rsh"
+
+[numthreads(8, 8, 1)]
+void RayShadowSurfaceCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (any(float2(threadId.xy) >= renderSize)) {
+        return;
+    }
+
+    const int3 pixel = int3(int2(threadId.xy) + int2(viewRectMin), 0);
+    const float depth = sceneDepth.Load(pixel);
+    const uint shadingModel = DecodeGBufferShadingModel(gbufferB.Load(pixel).w);
+    float2 stored = float2(0.0, 0.0);
+    if (depth > 0.0 && shadingModel != ShadingModelUnlit) {
+        const float2 uv = (float2(threadId.xy) + 0.5) * invRenderSize;
+        const float4 homogeneous =
+            mul(float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0), clipToTranslatedWorld);
+        const float viewDepth = mul(float4(homogeneous.xyz / homogeneous.w, 1.0), translatedWorldToView).z;
+        const float3 normal = normalize(gbufferA.Load(pixel).xyz * 2.0 - 1.0);
+        stored = PackRayShadowSurface(viewDepth, normal, shadingModel == ShadingModelSubsurfaceProfile);
+    }
+
+    rayShadowSurfaceOutput[threadId.xy] = stored;
+}

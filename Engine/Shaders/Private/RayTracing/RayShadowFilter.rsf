@@ -1,0 +1,166 @@
+// 그림자 신호를 가까운 이웃과 섞는 CS다(엔진 셰이더 타입 RayShadowFilterCompute — Docs/Design/RayScene 7.5.3–7.5.5절, UE
+// SSDSpatialAccumulation.usf). 재구성, 미리 흐리기, 이력 흐리기가 함께 쓴다. root 상수의 control.w(RayShadowFilter* flag)가
+// 무늬를 고른다. 고리를 바깥부터 모아(DRB) 가까운 물체의 또렷한 그림자가 먼 물체의 넓은 그림자를 가리게 한다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowFilterParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowDenoiseConstants.rsh"
+#include "/Engine/Private/Math/MathConstants.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/RayTracing/RayShadowDenoiseCommon.rsh"
+#include "/Engine/Private/RayTracing/RayShadowKernel.rsh"
+
+// 이번에 모으는 고리와, 그 바깥에서 이미 모은 것이다.
+struct RayShadowRings {
+    RayShadowSignal current;
+    float currentRadius;
+    float currentClear;
+    RayShadowSignal outer;
+    float outerRadius;
+    // 지금 고리의 경계(cm)다.
+    float border;
+    // 섞은 표본의 가장 작은 흐림 반경이다. 없으면 RayShadowNoBlurRadius다.
+    float smallest;
+};
+
+struct RayShadowCenter {
+    RayShadowPoint surface;
+    float blurRadius;
+    float pixelRadius;
+};
+
+void OpenRayShadowRing(inout RayShadowRings rings, float pixelRadius, float outerPixels) {
+    rings.current = MakeRayShadowSignal(0.0, 0.0, 0.0);
+    rings.currentRadius = 0.0;
+    rings.currentClear = 0.0;
+    rings.border = pixelRadius * RayShadowPixelReach * (outerPixels + 1.0);
+}
+
+void AddRayShadowSample(inout RayShadowRings rings, RayShadowSignal value, float blurRadius, float weight) {
+    if (value.count <= 0.0) {
+        return;
+    }
+
+    const float radius = min(blurRadius, rings.border * 2.0);
+    const float reaches = saturate(radius - rings.border + 0.5);
+    rings.current = AddRayShadowSignal(rings.current, value, weight * (1.0 - reaches));
+    rings.currentRadius += value.count * radius * weight * (1.0 - reaches);
+    rings.outer = AddRayShadowSignal(rings.outer, value, weight * reaches);
+    rings.outerRadius += value.count * radius * weight * reaches;
+    rings.currentClear += lerp(value.seen / value.count, 1.0, saturate(radius - rings.border));
+    if (weight > 0.0 && blurRadius >= 0.0) {
+        rings.smallest = rings.smallest < 0.0 ? blurRadius : min(rings.smallest, blurRadius);
+    }
+}
+
+void CloseRayShadowRing(inout RayShadowRings rings, uint sampleCount) {
+    if (rings.current.count <= 0.0) {
+        return;
+    }
+
+    const float opacity = saturate(1.0 - rings.currentClear / float(sampleCount));
+    const float outerMean = rings.outer.count > 0.0 ? rings.outerRadius / rings.outer.count : 0.0;
+    const float currentMean = rings.currentRadius / rings.current.count;
+    const float covers = saturate((outerMean - currentMean) / rings.border);
+    const float kept = rings.outer.count > 0.0 ? 1.0 - opacity * covers : 0.0;
+    rings.outer = AddRayShadowSignal(rings.current, rings.outer, kept);
+    rings.outerRadius = rings.outerRadius * kept + rings.currentRadius;
+}
+
+// 화면의 픽셀 하나를 고리에 더한다. 화면 밖이면 건너뛴다.
+void GatherRayShadowNeighbor(inout RayShadowRings rings, RayShadowCenter center, RayShadowLight light, int2 pixel) {
+    if (any(pixel < 0) || any(float2(pixel) >= renderSize)) {
+        return;
+    }
+
+    const RayShadowSurface surface = UnpackRayShadowSurface(rayShadowSurface.Load(int3(pixel, 0)));
+    if (surface.depth <= 0.0) {
+        return;
+    }
+
+    const float4 stored =
+        rayShadowSignal.Load(int4(pixel, int(RayShadowDenoiseRoot.rayShadowDenoiseControl.y), 0));
+    const float2 uv = (float2(pixel) + 0.5) * invRenderSize;
+    const float3 position = TranslatedWorldAt(uv, surface.depth, viewToClip, translatedWorldToView);
+    // 이력 흐리기는 이웃의 반경만 본다. 값이 없는 픽셀도 이웃의 것을 믿는다.
+    const bool both =
+        center.blurRadius >= 0.0 && (RayShadowDenoiseRoot.rayShadowDenoiseControl.w & RayShadowFilterHistory) == 0u;
+    const float tolerance = both ? min(stored.z, center.blurRadius) : stored.z;
+    const float weight = RayShadowNeighborWeight(center.surface, MakeRayShadowPoint(surface, position), light,
+                                                 float3(0.0, 0.0, 0.0), tolerance);
+    AddRayShadowSample(rings, DecodeRayShadowSignal(stored), stored.z, weight);
+}
+
+[numthreads(8, 8, 1)]
+void RayShadowFilterCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (any(float2(threadId.xy) >= renderSize)) {
+        return;
+    }
+
+    const uint4 control = RayShadowDenoiseRoot.rayShadowDenoiseControl;
+    const float spread = RayShadowDenoiseRoot.rayShadowDenoiseKernel.x;
+    const uint maxSamples = uint(RayShadowDenoiseRoot.rayShadowDenoiseKernel.y);
+    const float4 own = rayShadowSignal.Load(int4(int2(threadId.xy), int(control.y), 0));
+    const RayShadowSurface surface =
+        UnpackRayShadowSurface(rayShadowSurface.Load(int3(int2(threadId.xy), 0)));
+    float4 result = float4(0.0, 0.0, RayShadowNoBlurRadius, 0.0);
+    if (surface.depth > 0.0) {
+        const RayShadowLight light =
+            LoadRayShadowLight(control.x, RayShadowDenoiseRoot.rayShadowDenoiseKernel.z);
+        const float2 uv = (float2(threadId.xy) + 0.5) * invRenderSize;
+        RayShadowCenter center;
+        center.surface = MakeRayShadowPoint(
+            surface, TranslatedWorldAt(uv, surface.depth, viewToClip, translatedWorldToView));
+        center.blurRadius = own.z;
+        center.pixelRadius = RayShadowPixelRadius(surface.depth);
+
+        RayShadowRings rings;
+        rings.outer = MakeRayShadowSignal(0.0, 0.0, 0.0);
+        rings.outerRadius = 0.0;
+        rings.smallest = RayShadowNoBlurRadius;
+        if ((control.w & RayShadowFilterCircle) != 0u) {
+            // 가운데를 옮겨 표본의 무늬를 감춘다.
+            const float2 jitter = float2(InterleavedGradientNoise(float2(threadId.xy), 0u),
+                                         InterleavedGradientNoise(float2(threadId.xy), 1u)) -
+                                  0.5;
+            const float2 middle = float2(threadId.xy) + 0.5 + jitter * spread;
+            OpenRayShadowRing(rings, center.pixelRadius, 2.0 * spread);
+            [loop] for (uint index = 0u; index < RayShadowCircleSamples; ++index) {
+                const int2 pixel = int2(floor(middle + RayShadowCircleOffset(index) * spread));
+                GatherRayShadowNeighbor(rings, center, light, pixel);
+            }
+
+            CloseRayShadowRing(rings, RayShadowCircleSamples);
+        } else {
+            // 이력이 넉넉하면 덜 모은다(UE).
+            const uint wanted = uint(RayShadowTargetSamples / max(own.y, 1.0)) / 4u;
+            const uint samples = clamp(wanted, 1u, maxSamples);
+            const uint track = (threadId.x & 1u) | ((threadId.y & 1u) << 1u);
+            const int2 corner = int2(threadId.xy & ~1u);
+            [loop] for (uint ring = RayShadowSquareRings(samples); ring > 0u; --ring) {
+                const uint count = RayShadowSquareRingSamples(ring, samples);
+                OpenRayShadowRing(rings, center.pixelRadius, (float(ring) + 1.0) * spread);
+                [loop] for (uint index = 0u; index < count; ++index) {
+                    GatherRayShadowNeighbor(rings, center, light,
+                                            corner + RayShadowSquareOffset(ring, index, count, track));
+                }
+
+                CloseRayShadowRing(rings, count);
+            }
+        }
+
+        // 자기 픽셀은 홀로 가장 안쪽 고리다.
+        OpenRayShadowRing(rings, center.pixelRadius, spread);
+        AddRayShadowSample(rings, DecodeRayShadowSignal(own), own.z, 1.0);
+        CloseRayShadowRing(rings, 1u);
+        RayShadowSignal gathered = rings.outer;
+        if ((control.w & RayShadowFilterHistory) != 0u && gathered.count > 0.0) {
+            // 모은 만큼 표본이 는 것은 아니다.
+            gathered = ScaleRayShadowSignal(gathered, clamp(own.y, 1.0, RayShadowTargetSamples) / gathered.count);
+        }
+
+        result = EncodeRayShadowSignal(gathered, rings.smallest);
+    }
+
+    rayShadowSignalOutput[uint3(threadId.xy, control.z)] = result;
+}

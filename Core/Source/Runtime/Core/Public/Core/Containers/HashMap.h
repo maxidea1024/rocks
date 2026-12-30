@@ -1,23 +1,21 @@
 #pragma once
 
+#include <Base/TypeTraits.h>
 #include <Base/Checked.h>
-#include <Core/Hash.h>
+#include <Core/Containers/ContainerDetail.h>
+#include <Core/Containers/InsertOutcome.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Memory/Allocator.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
-enum class InsertOutcome : uint8 {
-    Inserted,
-    AlreadyPresent
-};
-
-// value는 컨테이너가 소유한 빌린 포인터다. 재해시·삭제 등의 무효화 규약을 지킨다.
-template <typename V>
-struct FindOrAddResult {
-    V* value;
-    InsertOutcome outcome;
-};
+// 아래 friend 선언이 첫 선언이 되지 않게 여기서 먼저 선언한다. Clang은 특수화의 내용을 첫 선언
+// 밑에만 내는데, 메타 컴파일러는 friend 선언 안을 읽지 않아 HashSet을 값으로 가진 ROCKS_NATIVE
+// 멤버를 확인하지 못한다(RMC2205).
+template <typename K, typename Hasher, typename KeyEqual>
+class HashSet;
 
 // 같은 컨테이너의 동시 접근은 caller가 동기화한다. const 순회도 내부 상태를 변경한다.
 // allocator는 모든 컨테이너보다 오래 살아야 한다.
@@ -38,8 +36,8 @@ class HashMap {
     static_assert(IsNothrowMoveConstructibleV<V> && IsNothrowDestructibleV<V>);
     static_assert(IsNothrowMoveConstructibleV<Hasher> && IsNothrowDestructibleV<Hasher>);
     static_assert(IsNothrowMoveConstructibleV<KeyEqual> && IsNothrowDestructibleV<KeyEqual>);
-    static_assert(__is_nothrow_assignable(Hasher&, Hasher&&));
-    static_assert(__is_nothrow_assignable(KeyEqual&, KeyEqual&&));
+    static_assert(IsNothrowAssignableV<Hasher&, Hasher&&>);
+    static_assert(IsNothrowAssignableV<KeyEqual&, KeyEqual&&>);
 
     enum class State : uint8 {
         Empty,
@@ -54,16 +52,16 @@ class HashMap {
         uint64 hash;
         State state;
         K* Key() noexcept {
-            return __builtin_launder(reinterpret_cast<K*>(key));
+            return platform::Launder(reinterpret_cast<K*>(key));
         }
         const K* Key() const noexcept {
-            return __builtin_launder(reinterpret_cast<const K*>(key));
+            return platform::Launder(reinterpret_cast<const K*>(key));
         }
         V* Value() noexcept {
-            return __builtin_launder(reinterpret_cast<V*>(value));
+            return platform::Launder(reinterpret_cast<V*>(value));
         }
         const V* Value() const noexcept {
-            return __builtin_launder(reinterpret_cast<const V*>(value));
+            return platform::Launder(reinterpret_cast<const V*>(value));
         }
     };
 
@@ -121,9 +119,49 @@ public:
         return size_;
     }
 
-    // 슬롯을 늘리지 않고 보관 가능한 원소 수다. 삭제 누적 정리는 같은 크기로 재할당할 수 있다.
+    // 슬롯을 늘리지 않고 보관 가능한 원소 수다. 삭제 칸이 쌓이면 삽입이 정리 재해시를 하며, 그때
+    // 그 삽입 뒤의 산 원소가 Capacity()의 3/4을 넘으면 슬롯을 두 배로 늘린다(아래 SlotCount 참고).
     usize Capacity() const noexcept {
         return slotCount_ / 2;
+    }
+
+    // 탐사 부하를 들여다보는 진단용 값이다(시험·측정). SlotCount()는 슬롯 수(0 또는 8 이상의 2의
+    // 거듭제곱), DeletedSlotCount()는 정리 전까지 남은 삭제 칸 수다. 늘
+    // (Count() + DeletedSlotCount()) <= SlotCount() × 3/4이다 — 삭제는 점유 칸을 삭제 칸으로 바꿀
+    // 뿐이라 합이 그대로이고, 합을 넘길 삽입은 그 앞에서 삭제 칸을 정리한다(같은 크기 재해시 또는
+    // 성장, 상환 O(1)). 원소가 0개인 Map에도 삭제 칸이 남아 있을 수 있다(칸 수의
+    // 1/EmptyClearDivisor 미만 — 아래 Erase).
+    //
+    // 사용 예:
+    //   CHECK((map.Count() + map.DeletedSlotCount()) * 4 <= map.SlotCount() * 3);
+    usize SlotCount() const noexcept {
+        return slotCount_;
+    }
+
+    usize DeletedSlotCount() const noexcept {
+        return deleted_;
+    }
+
+    // 진단용: 산 원소 가운데 제자리(hash가 가리키는 칸)에서 가장 멀리 밀려난 원소를 조회가 찾으며
+    // 보는 칸 수다(제자리에 있으면 1, 빈 Map은 0). hash가 만드는 군집을 시험·측정에서 볼 때 쓴다.
+    // 모든 칸을 본다(O(SlotCount())).
+    //
+    // 사용 예:
+    //   CHECK(map.LongestProbe() <= 16);
+    usize LongestProbe() const noexcept {
+        usize longest = 0;
+        for (usize index = 0; index < slotCount_; ++index) {
+            const Slot& slot = slots_[index];
+            if (slot.state != State::Occupied) {
+                continue;
+            }
+
+            const usize home = static_cast<usize>(slot.hash) & (slotCount_ - 1);
+            const usize visited = ((index - home) & (slotCount_ - 1)) + 1;
+            longest = visited > longest ? visited : longest;
+        }
+
+        return longest;
     }
 
     bool IsEmpty() const noexcept {
@@ -187,7 +225,7 @@ public:
     // 키가 없을 때만 noexcept 기본 생성자를 호출한다. 할당기 등이 필요한 값은 With를 쓴다.
     template <typename KeyArg>
     Result<FindOrAddResult<V>> FindOrAdd(KeyArg&& key) noexcept {
-        static_assert(__is_nothrow_constructible(V));
+        static_assert(IsNothrowConstructibleV<V>);
         return FindOrAddWith(Forward<KeyArg>(key),
                              []() noexcept { return Result<V>::Success(V{}); });
     }
@@ -195,13 +233,14 @@ public:
     // factory는 키가 없을 때만 한 번 호출하며 noexcept Result<V>를 반환해야 한다.
     // factory 실패는 기존 포인터와 키를 보존한다. factory의 외부 부작용은 되돌리지 않으며,
     // 기존 원소·키나 입력 key를 직접 수정하지 않아야 한다. 간접 별칭의 수명은 caller 책임이다.
-    // factory 중 구조 변경은 차단되며, 재해시가 일어나면 기존 포인터는 무효화된다.
+    // factory 중 구조 변경은 차단되며, 재해시가 일어나면 기존 포인터는 무효화된다. 키 없음 판정과
+    // 해시는 factory 전에 한 번만 한다(키가 없을 때도 해시·동등 비교 조회가 한 번이다).
     template <typename KeyArg, typename Factory>
     Result<FindOrAddResult<V>> FindOrAddWith(KeyArg&& key, Factory&& factory) noexcept {
         static_assert(
             IsSameV<RemoveConstT<RemoveReferenceT<KeyArg>>, K>,
             "HashMap insertion key must be exactly K; heterogeneous keys are lookup only");
-        static_assert(__is_nothrow_constructible(K, KeyArg&&));
+        static_assert(IsNothrowConstructibleV<K, KeyArg&&>);
         static_assert(noexcept(factory()));
         static_assert(IsSameV<decltype(factory()), Result<V>>,
                       "HashMap factory must return Result<V>");
@@ -209,7 +248,9 @@ public:
         if (iterationDepth_ != 0) {
             return Result<FindOrAddResult<V>>::Failure(ErrorCode::Busy);
         }
-        const usize existing = FindIndex(key, HashKey(key));
+        const K& lookup = key;
+        const uint64 hash = HashKey(lookup);
+        const usize existing = FindIndex(lookup, hash);
         if (existing != slotCount_) {
             return Result<FindOrAddResult<V>>::Success(
                 {slots_[existing].Value(), InsertOutcome::AlreadyPresent});
@@ -225,9 +266,12 @@ public:
             return Result<FindOrAddResult<V>>::Failure(created.Error());
         }
 
+        // factory 동안 구조 변경은 가드가 막았고(삽입·예약은 Busy, 삭제·Clear·Reset·이동은 Fatal)
+        // factory는 입력 key를 바꾸지 않으므로 키는 여전히 없다. 그래서 해시·중복 조회를 다시 하지
+        // 않고 앞의 hash로 바로 넣는다. 만든 값은 지역 임시라 저장소·key와 겹치지 않는다.
         V* found = nullptr;
         guard.Suspend();
-        auto result = InsertImpl<false>(Forward<KeyArg>(key), Move(created.Value()), &found);
+        auto result = InsertAbsent(hash, Forward<KeyArg>(key), Move(created.Value()), &found);
         guard.Resume();
         if (!result) {
             return Result<FindOrAddResult<V>>::Failure(result.Error());
@@ -277,8 +321,27 @@ public:
         return Rehash(target);
     }
 
+    // 여유 용량이 UE 5.8 축소 임계값(Array::TryShrinkSlack과 같은 식, 원소당 byte는 슬롯 2개)을
+    // 넘을 때만 Compact한다. open addressing의 power-of-two 슬롯 수와 최대 부하율 1/2는 유지하므로
+    // 줄어든 크기는 Count()를 담는 최소 power-of-two다. Erase·EraseIf는 자동으로 줄이지 않는다.
+    // 오류: 순회 중이면 Busy, 재할당 실패는 allocator 오류이며 둘 다 내용·주소·용량을 보존한다.
+    // 실제로 줄면 모든 원소 포인터가 무효다.
+    Result<void> ShrinkSlack() noexcept {
+        if (iterationDepth_ != 0) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        return detail::ShrinkCapacity(Capacity(), size_, sizeof(Slot) * 2) < Capacity()
+                   ? Compact()
+                   : Result<void>::Success();
+    }
+
     // 키가 존재하면 삭제 후 true, 없으면 false다. 삭제한 원소의 빌린 포인터는 무효다.
     // 동일 컨테이너 순회 중 구조 변경은 Fatal이다. 다른 스레드 접근도 외부 동기화가 필요하다.
+    // 삭제는 그 칸을 삭제 칸으로 바꾼다(상환 O(1)). 원소가 0개가 되면 삭제 칸을 한꺼번에 비우되,
+    // 삭제 칸이 칸 수의 1/EmptyClearDivisor 이상 쌓였을 때만 한다 — 그보다 적으면 그대로 두고
+    // 삽입의 정리(SettleDeletedSlots)에 맡긴다. 그래서 빈 Map도 삭제 칸을 가질 수
+    // 있다(DeletedSlotCount).
     template <typename Q>
     bool Erase(const Q& key) noexcept {
         CheckNotIterating();
@@ -287,13 +350,19 @@ public:
             return false;
         }
         Slot& slot = slots_[index];
-        DestroyAt(slot.Value());
-        DestroyAt(slot.Key());
+        if constexpr (!IsTriviallyDestructibleV<V>) {
+            DestroyAt(slot.Value());
+        }
+
+        if constexpr (!IsTriviallyDestructibleV<K>) {
+            DestroyAt(slot.Key());
+        }
+
         slot.state = State::Deleted;
         --size_;
         ++revision_;
         ++deleted_;
-        if (size_ == 0) {
+        if (size_ == 0 && deleted_ >= slotCount_ / EmptyClearDivisor) {
             ClearSlots();
         }
         return true;
@@ -328,10 +397,16 @@ public:
             ++revision_;
             ++deleted_;
             ++removed;
-            DestroyAt(slot.Value());
-            DestroyAt(slot.Key());
+            if constexpr (!IsTriviallyDestructibleV<V>) {
+                DestroyAt(slot.Value());
+            }
+
+            if constexpr (!IsTriviallyDestructibleV<K>) {
+                DestroyAt(slot.Key());
+            }
         }
         --iterationDepth_;
+        // 이미 모든 칸을 봤으므로(O(칸 수)) 0개가 되면 문턱과 무관하게 비운다.
         if (removed != 0 && size_ == 0) {
             ClearSlots();
         }
@@ -347,10 +422,27 @@ public:
     // 모든 원소와 할당된 저장소를 반환한다. 같은 allocator로 다시 사용할 수 있다.
     void Reset() noexcept {
         CheckNotIterating();
-        ClearSlots();
-        FreeSlots(slots_, slotCount_);
+        if constexpr (!IsTriviallyDestructibleV<K> || !IsTriviallyDestructibleV<V>) {
+            for (usize i = 0; i < slotCount_; ++i) {
+                Slot& slot = slots_[i];
+                if (slot.state == State::Occupied) {
+                    if constexpr (!IsTriviallyDestructibleV<V>) {
+                        DestroyAt(slot.Value());
+                    }
+
+                    if constexpr (!IsTriviallyDestructibleV<K>) {
+                        DestroyAt(slot.Key());
+                    }
+                }
+            }
+        }
+
+        FreeSlots(slots_);
         slots_ = nullptr;
         slotCount_ = 0;
+        size_ = 0;
+        deleted_ = 0;
+        ++revision_;
     }
 
     // 순서와 순회 간 순서 안정성은 보장하지 않는다. 순회 중 중첩 읽기·순회 및 값 수정은
@@ -568,25 +660,21 @@ private:
         return slotCount_;
     }
 
-    static bool Overlap(uptr a, usize aSize, uptr b, usize bSize) noexcept {
-        // 서로 다른 객체의 포인터를 직접 순서 비교하거나 끝 주소를 더하지 않는다.
-        return a <= b ? b - a < aSize : a - b < bSize;
-    }
-
     template <typename A>
     bool AliasesSlots(A& arg) const noexcept {
         if (!slots_) {
             return false;
         }
-        const uptr address = reinterpret_cast<uptr>(__builtin_addressof(arg));
+        const uptr address = reinterpret_cast<uptr>(platform::AddressOf(arg));
         const uptr base = reinterpret_cast<uptr>(slots_);
-        return Overlap(address, sizeof(A), base, slotCount_ * sizeof(Slot));
+        return detail::AddressRangesOverlap(address, sizeof(A), base, slotCount_ * sizeof(Slot));
     }
 
     template <typename A, typename B>
     static bool ArgumentsOverlap(A& a, B& b) noexcept {
-        return Overlap(reinterpret_cast<uptr>(__builtin_addressof(a)), sizeof(A),
-                       reinterpret_cast<uptr>(__builtin_addressof(b)), sizeof(B));
+        return detail::AddressRangesOverlap(
+            reinterpret_cast<uptr>(platform::AddressOf(a)), sizeof(A),
+            reinterpret_cast<uptr>(platform::AddressOf(b)), sizeof(B));
     }
 
     template <bool Assign, typename KeyArg, typename ValueArg>
@@ -595,8 +683,8 @@ private:
         static_assert(
             IsSameV<RemoveConstT<RemoveReferenceT<KeyArg>>, K>,
             "HashMap insertion key must be exactly K; heterogeneous keys are lookup only");
-        static_assert(__is_nothrow_constructible(K, KeyArg&&));
-        static_assert(__is_nothrow_constructible(V, ValueArg&&));
+        static_assert(IsNothrowConstructibleV<K, KeyArg&&>);
+        static_assert(IsNothrowConstructibleV<V, ValueArg&&>);
         if (iterationDepth_ != 0) {
             return Result<InsertOutcome>::Failure(ErrorCode::Busy);
         }
@@ -604,16 +692,19 @@ private:
         const K& lookup = key;
         const uint64 hash = HashKey(lookup);
         const usize existing = FindIndex(lookup, hash);
-        constexpr bool safeSharedInput = __is_trivially_constructible(K, KeyArg&&) &&
-                                         __is_trivially_constructible(V, ValueArg&&);
+        constexpr bool safeSharedInput =
+            IsTriviallyConstructibleV<K, KeyArg&&> && IsTriviallyConstructibleV<V, ValueArg&&>;
         if (existing != slotCount_) {
             if constexpr (Assign) {
                 if (AliasesSlots(key) || AliasesSlots(value) ||
                     (!safeSharedInput && ArgumentsOverlap(key, value))) {
                     return Result<InsertOutcome>::Failure(ErrorCode::InvalidArgument);
                 }
-                DestroyAt(slots_[existing].Value());
-                ConstructAt<V>(slots_[existing].value, Forward<ValueArg>(value));
+                if constexpr (!IsTriviallyDestructibleV<V>) {
+                    DestroyAt(slots_[existing].Value());
+                }
+
+                InitializeAt<V>(slots_[existing].value, Forward<ValueArg>(value));
             }
             if (resultValue != nullptr) {
                 *resultValue = slots_[existing].Value();
@@ -625,6 +716,16 @@ private:
             return Result<InsertOutcome>::Failure(ErrorCode::InvalidArgument);
         }
 
+        return InsertAbsent(hash, Forward<KeyArg>(key), Forward<ValueArg>(value), resultValue);
+    }
+
+    // 같은 키가 없음과 별칭 검사를 caller가 끝낸 뒤 새 원소를 넣는다. hash는 key의 해시다(재해시가
+    // 일어나도 자리는 hash로 다시 계산하므로 미리 구한 값을 그대로 쓴다). 실패 가능한 단계(Reserve·
+    // 삭제 칸 정리)가 모두 끝난 뒤에만 입력을 이동하므로, 실패하면 입력과 기존 원소·주소를
+    // 보존한다.
+    template <typename KeyArg, typename ValueArg>
+    Result<InsertOutcome> InsertAbsent(uint64 hash, KeyArg&& key, ValueArg&& value,
+                                       V** resultValue) noexcept {
         // 모든 실패 가능한 할당과 재구성이 끝나기 전에는 입력 객체를 이동하지 않는다.
         if (size_ == MaxSize) {
             return Result<InsertOutcome>::Failure(ErrorCode::Overflow);
@@ -633,12 +734,9 @@ private:
         if (!reserve) {
             return Result<InsertOutcome>::Failure(reserve.Error());
         }
-        // tombstone 누적으로 탐색이 길어지는 것을 완화한다. 실패 시 입력은 소비하지 않는다.
-        if (deleted_ > slotCount_ / 4 && deleted_ > size_) {
-            auto cleanup = Rehash(slotCount_);
-            if (!cleanup) {
-                return Result<InsertOutcome>::Failure(cleanup.Error());
-            }
+        auto settled = SettleDeletedSlots();
+        if (!settled) {
+            return Result<InsertOutcome>::Failure(settled.Error());
         }
         usize index = static_cast<usize>(hash) & (slotCount_ - 1);
         usize deleted = slotCount_;
@@ -656,7 +754,8 @@ private:
             }
             index = (index + 1) & (slotCount_ - 1);
         }
-        // 전체 슬롯이 tombstone일 수 있다. 항상 한 개 이상의 비점유 슬롯이 존재한다.
+        // SettleDeletedSlots가 빈 칸을 칸 수의 1/4 이상 남기므로 위 탐사는 늘 빈 칸에서 끝난다.
+        // 빈 칸을 찾지 못한 경우(일어나지 않음)의 방어로 첫 삭제 칸을 쓴다.
         if (slots_[index].state == State::Occupied && deleted != slotCount_) {
             index = deleted;
         }
@@ -667,8 +766,8 @@ private:
         if (target.state == State::Deleted) {
             --deleted_;
         }
-        ConstructAt<K>(target.key, Forward<KeyArg>(key));
-        ConstructAt<V>(target.value, Forward<ValueArg>(value));
+        InitializeAt<K>(target.key, Forward<KeyArg>(key));
+        InitializeAt<V>(target.value, Forward<ValueArg>(value));
         target.hash = hash;
         target.state = State::Occupied;
         ++size_;
@@ -677,6 +776,57 @@ private:
             *resultValue = target.Value();
         }
         return Result<InsertOutcome>::Success(InsertOutcome::Inserted);
+    }
+
+    // 삽입 하나를 받기 전에 (점유 + 삭제) 칸이 칸 수의 3/4(MaxFilledSlots)에 이르렀으면 삭제 칸을
+    // 정리한다. 그래서 삽입 뒤에도 (점유 + 삭제) <= 칸 수 × 3/4이고, 없는 키 조회의 선형 탐사는 늘
+    // 빈 칸을 1/4 이상 남긴 표에서 끝난다. Reserve(size_ + 1)이 끝난 뒤에만 부른다.
+    //
+    // 정리 방식: 이 삽입 뒤 산 원소가 칸 수의 3/8(Capacity()의 3/4)을 넘으면 두 배로 성장하고,
+    // 아니면 같은 크기로 재해시한다(두 배가 표현 범위를 넘으면 같은 크기). 산 원소가 많을 때 같은
+    // 크기로만 정리하면 되찾는 빈 칸이 적어 정리가 잦아지므로 성장으로 여유를 넓힌다.
+    //
+    // 상환 O(1) 근거: (점유 + 삭제)는 빈 칸을 차지하는 삽입으로만 1씩 는다(Erase는 점유 칸을 삭제
+    // 칸으로 바꿀 뿐이고, 삭제 칸을 재사용하는 삽입은 합을 바꾸지 않는다). Reserve가
+    // size_ + 1 <= 칸 수/2를 보장하므로 정리 직후 합(= 산 원소 수)은 같은 크기 재해시에서 칸 수의
+    // 3/8 미만, 성장에서 새 칸 수의 1/4 미만이다(성장할 수 없어 같은 크기로 정리한 경우도 1/2
+    // 미만). 따라서 다음 정리까지 같은 크기에서는 칸 수의 3/8번(성장할 수 없던 경우 1/4번), 성장
+    // 뒤에는 새 칸 수의 1/2번 이상의 삽입이 있어야 하고, 정리 한 번의 비용 O(칸 수)는 그 삽입들에
+    // 나뉘어 삽입당 O(1)이다. 실패(할당 실패)하면 아무것도 바꾸지 않는다.
+    Result<void> SettleDeletedSlots() noexcept {
+        if (size_ + deleted_ < MaxFilledSlots(slotCount_)) {
+            return Result<void>::Success();
+        }
+
+        constexpr usize maximum = MaxSize / sizeof(Slot);
+        const bool crowded = size_ + 1 > slotCount_ / 8 * 3;
+        if (crowded && slotCount_ <= maximum / 2) {
+            return Rehash(slotCount_ * 2);
+        }
+
+        return Rehash(slotCount_);
+    }
+
+    // Erase로 원소가 0개가 됐을 때 모든 칸을 비우는 문턱의 분모다: 삭제 칸이 칸 수의 1/4 이상일
+    // 때만 비운다(ClearSlots — 모든 칸을 쓴다).
+    //
+    // 상환 O(1) 근거: 삭제 칸은 Erase 한 번에 하나씩만 생기고(삭제 칸을 재사용하는 삽입은 줄인다)
+    // 비우기·재해시가 0으로 되돌린다. 그래서 비우기 앞에는 지난 비우기·재해시 뒤로 칸 수/4번 이상의
+    // Erase가 있고, 비우기 한 번의 O(칸 수)는 그 Erase들에 나뉘어 Erase당 칸 넷이다. 문턱 없이
+    // 0개가 될 때마다 비우면, 큰 고점 뒤에 원소 수가 0과 1 사이를 오가는 쓰임에서 쌍마다 O(칸 수)가
+    // 든다 (고점이 100만이면 쌍마다 수십 MB를 쓴다).
+    //
+    // 문턱 아래의 삭제 칸은 그대로 남는다. 위 불변식 (점유 + 삭제) <= 칸 수 × 3/4는
+    // 그대로이고(Erase는 합을 바꾸지 않는다) 남은 삭제 칸은 삽입의 SettleDeletedSlots가 정리한다.
+    // 빈 Map에 남는 삭제 칸이 칸 수의 1/4 미만이라 없는 키 조회의 탐사는 짧다. 분모를 키우면(1/8)
+    // 남는 삭제 칸이 줄지만 비우기가 잦아지고, 줄이면(1/2) 비우기는 드물지만 빈 Map의 탐사가
+    // 길어진다.
+    static constexpr usize EmptyClearDivisor = 4;
+
+    // 삽입 뒤 (점유 + 삭제) 칸 수의 상한(칸 수의 3/4)이다. 칸 수는 0 또는 8 이상의 2의
+    // 거듭제곱이다.
+    static constexpr usize MaxFilledSlots(usize slotCount) noexcept {
+        return slotCount - slotCount / 4;
     }
 
     Result<void> Rehash(usize count) noexcept {
@@ -695,7 +845,7 @@ private:
 
         // 할당에 성공한 뒤에만 이전 객체를 noexcept 이동하고 수명을 끝낸다.
         for (usize i = 0; i < count; ++i) {
-            ConstructAt<Slot>(replacement + i);
+            InitializeAt<Slot>(replacement + i);
         }
         for (usize i = 0; i < slotCount_; ++i) {
             Slot& old = slots_[i];
@@ -707,15 +857,19 @@ private:
                 index = (index + 1) & (count - 1);
             }
             Slot& dest = replacement[index];
-            ConstructAt<K>(dest.key, Move(*old.Key()));
-            ConstructAt<V>(dest.value, Move(*old.Value()));
+            InitializeAt<K>(dest.key, Move(*old.Key()));
+            InitializeAt<V>(dest.value, Move(*old.Value()));
             dest.hash = old.hash;
             dest.state = State::Occupied;
-            DestroyAt(old.Value());
-            DestroyAt(old.Key());
-            old.state = State::Empty;
+            if constexpr (!IsTriviallyDestructibleV<V>) {
+                DestroyAt(old.Value());
+            }
+
+            if constexpr (!IsTriviallyDestructibleV<K>) {
+                DestroyAt(old.Key());
+            }
         }
-        FreeSlots(slots_, slotCount_);
+        FreeSlots(slots_);
         slots_ = replacement;
         slotCount_ = count;
         deleted_ = 0;
@@ -727,8 +881,13 @@ private:
         for (usize i = 0; i < slotCount_; ++i) {
             Slot& slot = slots_[i];
             if (slot.state == State::Occupied) {
-                DestroyAt(slot.Value());
-                DestroyAt(slot.Key());
+                if constexpr (!IsTriviallyDestructibleV<V>) {
+                    DestroyAt(slot.Value());
+                }
+
+                if constexpr (!IsTriviallyDestructibleV<K>) {
+                    DestroyAt(slot.Key());
+                }
             }
             slot.state = State::Empty;
         }
@@ -737,13 +896,12 @@ private:
         ++revision_;
     }
 
-    void FreeSlots(Slot* slots, usize count) noexcept {
+    void FreeSlots(Slot* slots) noexcept {
         if (!slots) {
             return;
         }
-        for (usize i = 0; i < count; ++i) {
-            DestroyAt(slots + i);
-        }
+        // Slot은 raw K/V 저장소와 메타데이터다. 실제 K/V의 소멸은 caller가 담당한다.
+        static_assert(IsTriviallyDestructibleV<Slot>);
         if (!allocator_->Deallocate(slots)) {
             platform::Fatal("HashMap storage was not owned by its allocator");
         }

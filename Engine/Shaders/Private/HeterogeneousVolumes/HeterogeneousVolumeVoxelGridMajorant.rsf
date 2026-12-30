@@ -1,0 +1,107 @@
+// 이종 볼륨 majorant 격자 CS다(엔진 셰이더 타입 HeterogeneousVolumeVoxelGridMajorantCompute·…MajorantDownsampleCompute·
+// …MajorantCopyCompute — Docs/Design/Renderer 47.5f절 HV7b2, UE HeterogeneousVolumesVoxelGridPipeline.usf
+// BuildMajorantVoxelGridCS·DownsampleMajorantVoxelGridCS·CopyMaximumIntoMajorantVoxelGridCS). 격자는
+// HeterogeneousVolumeVoxelGrid.rsf가 만든다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeVoxelGridMajorantParameters.rsh"
+#include "/Engine/Generated/RendererShaders/HeterogeneousVolumeVoxelGridMajorantConstants.rsh"
+#include "/Engine/Private/HeterogeneousVolumes/HeterogeneousVolumeVoxelGridSampling.rsh"
+
+// majorant CS 묶음 한 변(UE THREADGROUP_SIZE_3D 4 — C++ HeterogeneousVolumeVoxelGridGroupSize)이다.
+#define HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE 4
+
+// majorant 칸(UE FScalarGridData — 첫 uint 0, 둘째 uint가 float 비트)을 쓴다.
+void HeterogeneousVolumeGridStoreMajorant(uint linearIndex, float majorant) {
+    heterogeneousVolumeMajorantOutput[2u * linearIndex] = 0u;
+    heterogeneousVolumeMajorantOutput[2u * linearIndex + 1u] = asuint(majorant);
+}
+
+// bottom 칸 하나의 voxel r³ 소멸 max축의 max다(UE UpdateMajorantData).
+float HeterogeneousVolumeGridBottomMajorant(uint cell, float majorant) {
+    const uint base = HeterogeneousVolumeGridCellIndex(cell);
+    const uint resolution = HeterogeneousVolumeGridCellResolution(cell);
+    const uint count = resolution * resolution * resolution;
+    [loop] for (uint voxel = 0u; voxel < count; ++voxel) {
+        const uint at = base + voxel;
+        const float3 extinction = HeterogeneousVolumeGridUnpackHalf3(
+            uint2(heterogeneousVolumeMajorantExtinction[2u * at], heterogeneousVolumeMajorantExtinction[2u * at + 1u]));
+        majorant = max(majorant, max(extinction.x, max(extinction.y, extinction.z)));
+    }
+
+    return majorant;
+}
+
+// majorant 격자다(UE BuildMajorantVoxelGridCS — 47.5f절 HV7b2). top 칸마다 그 칸 모든 bottom voxel(indirection이면
+// 할당된 indirection 칸의 voxel 전부) 소멸 max축의 max이고, 할당되지 않은 칸은 0이다. 상수
+// HeterogeneousVolumeVoxelGridMajorantRoot(C++ HeterogeneousVolumeVoxelGridMajorantConstants) majorantInput = (R_top,
+// indirection 0/1)이다.
+[numthreads(HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE)]
+void HeterogeneousVolumeVoxelGridMajorantCompute(uint3 dispatchThread : SV_DispatchThreadID) {
+    const uint4 input = HeterogeneousVolumeVoxelGridMajorantRoot.majorantInput;
+    if (any(dispatchThread >= input.xyz)) {
+        return;
+    }
+
+    const uint linearIndex = HeterogeneousVolumeGridLinearIndex(dispatchThread, input.xyz);
+    const uint top = heterogeneousVolumeMajorantTop[linearIndex];
+    float majorant = 0.0;
+    if (HeterogeneousVolumeGridCellAllocated(top)) {
+        if (input.w == 0u) {
+            majorant = HeterogeneousVolumeGridBottomMajorant(top, majorant);
+        } else {
+            const uint base = HeterogeneousVolumeGridCellIndex(top);
+            const uint resolution = HeterogeneousVolumeGridCellResolution(top);
+            const uint count = resolution * resolution * resolution;
+            [loop] for (uint index = 0u; index < count; ++index) {
+                const uint indirection = heterogeneousVolumeMajorantIndirection[base + index];
+                if (HeterogeneousVolumeGridCellAllocated(indirection)) {
+                    majorant = HeterogeneousVolumeGridBottomMajorant(indirection, majorant);
+                }
+            }
+        }
+    }
+
+    HeterogeneousVolumeGridStoreMajorant(linearIndex, majorant);
+}
+
+// 4³ 묶음 max(묶음 하나가 출력 칸 하나)다.
+groupshared float HeterogeneousVolumeGridMajorantShared[HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE *
+                                                        HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE *
+                                                        HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE];
+
+// majorant 줄이기다(UE DownsampleMajorantVoxelGridCS — 47.5f절 결정: dispatch는 출력 크기, 묶음 안은 장벽을 둔 나무 max).
+// majorantInput = (입력 크기, 0), majorantOutput = (출력 크기 ⌈입력 ÷ 4⌉, 0)이고 입력 밖 칸은 0이다.
+[numthreads(HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE, HETEROGENEOUS_VOLUME_GRID_GROUP_SIZE)]
+void HeterogeneousVolumeVoxelGridMajorantDownsampleCompute(uint3 groupId : SV_GroupID, uint3 dispatchThread
+                                                           : SV_DispatchThreadID, uint groupIndex : SV_GroupIndex) {
+    const uint3 input = HeterogeneousVolumeVoxelGridMajorantRoot.majorantInput.xyz;
+    const uint3 output = HeterogeneousVolumeVoxelGridMajorantRoot.majorantOutput.xyz;
+    float majorant = 0.0;
+    if (all(dispatchThread < input)) {
+        const uint linearIndex = HeterogeneousVolumeGridLinearIndex(dispatchThread, input);
+        majorant = asfloat(heterogeneousVolumeMajorantInput[2u * linearIndex + 1u]);
+    }
+
+    HeterogeneousVolumeGridMajorantShared[groupIndex] = majorant;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (groupIndex < stride) {
+            HeterogeneousVolumeGridMajorantShared[groupIndex] =
+                max(HeterogeneousVolumeGridMajorantShared[groupIndex],
+                    HeterogeneousVolumeGridMajorantShared[groupIndex + stride]);
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (groupIndex == 0u && all(groupId < output)) {
+        HeterogeneousVolumeGridStoreMajorant(HeterogeneousVolumeGridLinearIndex(groupId, output),
+                                             HeterogeneousVolumeGridMajorantShared[0]);
+    }
+}
+
+// 마지막 줄이기 값을 majorant 칸 0에 쓴다(UE CopyMaximumIntoMajorantVoxelGridCS — 칸 0을 덮는다, UE 그대로).
+[numthreads(1, 1, 1)]
+void HeterogeneousVolumeVoxelGridMajorantCopyCompute() {
+    HeterogeneousVolumeGridStoreMajorant(0u, asfloat(heterogeneousVolumeMajorantInput[1u]));
+}

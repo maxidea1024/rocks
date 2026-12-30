@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetBrowserUserSettings::thumbnailSize",
+      "id": "a78d7ebe2fd8496494f52b6d1da6d674",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::AssetBrowserUserSettings::viewMode",
+      "id": "4e2011a33a3d484a838469a92b73b10e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AssetBrowserUserSettings",
+      "id": "59caa2ff30a841a7ac1bc8e1d3e49e01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AssetBrowserViewMode",
+      "id": "e017c2262e2c4d5896beb5b28b1f389e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::AssetThumbnailSize",
+      "id": "134dea8cef1442b7b5a0cfee046c691c",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

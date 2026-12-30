@@ -1,0 +1,4 @@
+class Door : ScriptableComponent {
+    on Nope.Opened() { }
+    fn Run() { emit Missing(); }
+}

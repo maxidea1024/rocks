@@ -1,0 +1,6 @@
+{
+  "alwaysCook": ["/Game/Textures/", "/Game/Materials/", "/Game/Meshes/", "/Game/Showcase/", "/Game/Sky/", "/Game/Ies/", "/Game/Ui/", "/Game/Input/", "/Game/Maps/", "/Game/TargetDraw/", "/Game/VirtualTexture/", "/Game/TextureStreaming/"],
+  "renderPaths": ["ForwardPlus", "Deferred"],
+  // The Lightmap Density view of the renderer self test draws with development-only shaders.
+  "cookDevelopmentShaders": true
+}

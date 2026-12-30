@@ -1,0 +1,95 @@
+// 여러 겹 화소에서 closure 하나를 골라 Radia가 읽는 GBuffer 칸으로 쓰는 PS다(엔진 셰이더 타입
+// LayeredRadiaSurfacePixel — Docs/Design/LayeredSurface 14.2절). Radia의 모으기와 반사 CS는 이 텍스처를 GBuffer 자리에
+// 받아 closure마다 되풀이한다. FullscreenTriangleVertex와 짝으로 view 사각형을 그린다.
+//
+// 번호 0은 여러 겹이 아닌 화소의 GBuffer 값을 그대로 옮긴다. 번호 1부터는 그 번호의 closure가 없는 화소가 Unlit이고,
+// Radia는 Unlit 화소를 건너뛴다.
+//
+// root 상수: LayeredRadiaSurface.controls.x = closure 번호다.
+// 퍼뮤테이션: LAYERED_RADIA_CUSTOM_DATA(GBuffer D가 있는 view — 없으면 타깃이 둘이다).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LayeredRadiaSurfaceConstants.rsh"
+#include "/Engine/Generated/RendererShaders/LayeredRadiaSurfaceParameters.rsh"
+#include "/Engine/Private/Layered/LayeredSurfaceTypes.rsh"
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return layeredSurface.Load(int4(int2(pixel), int(LayeredWordSlice(index)), 0));
+}
+
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Layered/LayeredClosureSurface.rsh"
+#include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
+
+// 번호 wanted의 closure다. 없으면 Unlit이다. gbufferNormal과 gbufferRoughness는 한 겹 화소의 값이다.
+GBufferTargets LayeredRadiaClosure(uint2 pixel, uint wanted, float3 gbufferNormal, float gbufferRoughness) {
+    LayeredReader reader = BeginLayeredReader(pixel);
+    const LayeredPixel layered = ReadLayeredHeader(reader);
+    GBufferData data;
+    data.normal = gbufferNormal;
+    data.baseColor = float3(0.0, 0.0, 0.0);
+    data.metallic = 0.0;
+    data.specular = 0.0;
+    data.roughness = gbufferRoughness;
+    data.ambientOcclusion = 1.0;
+    data.shadingModel = ShadingModelUnlit;
+    data.perObjectData = 0.0;
+    data.customData = float4(0.0, 0.0, 0.0, 0.0);
+    data.staticLightingMarks = 0u;
+    data.indirectIrradiance = 0.0;
+    // closure의 길이가 저마다 달라 앞에서부터 읽는다.
+    [loop]
+    for (uint index = 0u; index < min(layered.header.closureCount, wanted + 1u); ++index) {
+        const LayeredSlab slab = ReadLayeredSlab(reader, layered, gbufferRoughness);
+        if (index == wanted) {
+            const SurfaceAttributes surface = LayeredClosureModel(slab);
+            if (layered.header.kind == LayeredKindComplex) {
+                float3 tangent = float3(1.0, 0.0, 0.0);
+                LoadLayeredBasis(pixel, layered, LayeredBasisIndex(slab.state), data.normal, tangent);
+            }
+
+            data.roughness = surface.roughness;
+            data.shadingModel = surface.shadingModel;
+            if (surface.shadingModel == ShadingModelClearCoat) {
+                // 저장한 부호가 GBuffer D의 것과 같다(z·w = y·x).
+                data.customData = float4(surface.customData0, surface.customData1, slab.clearCoatBottomNormal.yx);
+            }
+        }
+    }
+
+    return EncodeGBuffer(data, PlainGBufferOcclusion());
+}
+
+void LayeredRadiaSurfacePixel(float4 svPosition : SV_Position, out float4 closureA : SV_Target0,
+                              out float4 closureB : SV_Target1
+#if LAYERED_RADIA_CUSTOM_DATA
+                              ,
+                              out float4 closureD : SV_Target2
+#endif
+) {
+    const uint2 pixel = uint2(svPosition.xy);
+    const uint wanted = LayeredRadiaSurface.controls.x;
+    const int3 texel = int3(int2(pixel), 0);
+    const float4 storedA = layeredRadiaGBufferA.Load(texel);
+    const float4 storedB = layeredRadiaGBufferB.Load(texel);
+    GBufferTargets targets;
+    targets.a = storedA;
+    targets.b = storedB;
+    targets.c = float4(0.0, 0.0, 0.0, 0.0);
+    targets.d = float4(0.0, 0.0, 0.0, 0.0);
+#if LAYERED_RADIA_CUSTOM_DATA
+    targets.d = layeredRadiaGBufferD.Load(int4(texel.xy, GBufferCustomDataLayer, 0));
+#endif
+    [branch] if (IsGBufferLayeredPixel(storedB.w)) {
+        targets = LayeredRadiaClosure(pixel, wanted, storedA.xyz * 2.0 - 1.0, storedB.z);
+    } else if (wanted > 0u) {
+        targets.a = float4(0.0, 0.0, 0.0, 0.0);
+        targets.b = float4(0.0, 0.0, 0.0, EncodeGBufferShadingModel(ShadingModelUnlit));
+        targets.d = float4(0.0, 0.0, 0.0, 0.0);
+    }
+
+    closureA = targets.a;
+    closureB = targets.b;
+#if LAYERED_RADIA_CUSTOM_DATA
+    closureD = targets.d;
+#endif
+}

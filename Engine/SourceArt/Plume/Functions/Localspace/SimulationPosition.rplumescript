@@ -1,0 +1,143 @@
+// SimulationPosition: space library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b1).
+// Asset id 4a5caf99-e06c-44bd-8a6c-19f6ab0ebe43.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "2878ab4b-ed3c-4419-ae31-463625108042",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "category": "Utility",
+      "keywords": "Localspace Transform",
+      "description": "Returns the owner position in the world, or 0 when the emitter simulates in local space.",
+      "moduleUsageMask": 249,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "91e3e1c6-9ad2-4543-8f60-1e356537ffd8",
+    "graphs": [
+      {
+        "id": "91e3e1c6-9ad2-4543-8f60-1e356537ffd8",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "46f19ef8-4be3-434f-b55f-7cb4809f535e",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.Position",
+                "type": "position",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "5ebf1396-2897-46c4-989a-85a7aeff191b",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Emitter.LocalSpace",
+                "outputs": [
+                  {
+                    "name": "Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Position if true": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAAAA"
+                }
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "e6e1fccc-a918-4a9f-97b0-883e69b70f5a",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "SimulationPosition",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "46f19ef8-4be3-434f-b55f-7cb4809f535e",
+              "Output"
+            ],
+            "to": [
+              "5ebf1396-2897-46c4-989a-85a7aeff191b",
+              "Position if false"
+            ]
+          },
+          {
+            "from": [
+              "5ebf1396-2897-46c4-989a-85a7aeff191b",
+              "Position"
+            ],
+            "to": [
+              "e6e1fccc-a918-4a9f-97b0-883e69b70f5a",
+              "SimulationPosition"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

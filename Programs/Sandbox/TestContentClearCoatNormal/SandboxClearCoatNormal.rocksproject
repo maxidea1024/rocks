@@ -1,0 +1,6 @@
+{
+  "fileVersion": 1,
+  "engineVersion": "0.1",
+  "description": "Sandbox ClearCoat bottom normal test content: a project cooked with shaderSettings.clearCoatBottomNormal on for the Renderer self-test (Docs/Design/Renderer section 32.4 RS9a2)",
+  "modules": []
+}

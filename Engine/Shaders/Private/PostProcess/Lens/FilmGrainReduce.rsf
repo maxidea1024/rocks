@@ -1,0 +1,29 @@
+// film grain 텍스처의 8 × 8 texel을 더하는 CS다(엔진 셰이더 타입 FilmGrainReduceCompute — Docs/Design/Renderer 51.7.3절
+// PP4a, UE FilmGrainReduce.usf). 1 × 1이 될 때까지 되풀이한 합으로 tone map이 texel 수를 나누면 grain의 평균이 1이 된다.
+// root 상수는 FilmGrainReduceRoot(C++ FilmGrainReduceConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FilmGrainReduceConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FilmGrainReduceParameters.rsh"
+
+// 출력 texel 하나가 더하는 입력의 한 변(C++ GrainReduceSide와 같다)이다.
+static const int GrainReduceSide = 8;
+
+[numthreads(8, 8, 1)]
+void FilmGrainReduceCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 inputSize = FilmGrainReduceRoot.grainReduceSizes.xy;
+    const int2 outputSize = FilmGrainReduceRoot.grainReduceSizes.zw;
+    const int2 target = int2(id.xy);
+    if (target.x < outputSize.x && target.y < outputSize.y) {
+        float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+        for (int row = 0; row < GrainReduceSide; ++row) {
+            for (int column = 0; column < GrainReduceSide; ++column) {
+                const int2 texel = target * GrainReduceSide + int2(column, row);
+                if (texel.x < inputSize.x && texel.y < inputSize.y) {
+                    sum += filmGrainReduceSource.Load(int3(texel, 0));
+                }
+            }
+        }
+
+        filmGrainReduceTarget[uint2(target)] = sum;
+    }
+}

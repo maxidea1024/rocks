@@ -5,8 +5,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <sched.h>
 #include <stdio.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -56,6 +58,48 @@ uint64 PosixThreadId() noexcept {
     return static_cast<uint64>(gettid());
 }
 
+// bionic은 main thread도 pthread_getattr_np로 스택 범위를 준다(/proc/self/maps와 rlimit에서
+// 구한다).
+void PosixCurrentThreadStack(uptr& low, uptr& high) noexcept {
+    pthread_attr_t attributes;
+    if (pthread_getattr_np(pthread_self(), &attributes) != 0) {
+        Fatal("pthread_getattr_np failed");
+    }
+
+    void* address = nullptr;
+    size_t size = 0;
+    const int queried = pthread_attr_getstack(&attributes, &address, &size);
+    pthread_attr_destroy(&attributes);
+    if (queried != 0) {
+        Fatal("pthread_attr_getstack failed");
+    }
+
+    low = reinterpret_cast<uptr>(address);
+    high = low + static_cast<uptr>(size);
+}
+
+// CLOCK_MONOTONIC의 ns를 그대로 tick으로 쓴다(주파수 10^9). 초를 ns로 바꾸기 전에 상한을 검사해
+// wrap된 값을 반환하지 않는다.
+uint64 PosixMonotonicTicks() noexcept {
+    timespec time{};
+    if (clock_gettime(CLOCK_MONOTONIC, &time) != 0 || time.tv_sec < 0) {
+        Fatal("clock_gettime failed");
+    }
+
+    constexpr uint64 NanosecondsPerSecond = 1000000000;
+    const uint64 seconds = static_cast<uint64>(time.tv_sec);
+    if (seconds >
+        (NumericLimits<uint64>::Max() - (NanosecondsPerSecond - 1)) / NanosecondsPerSecond) {
+        Fatal("Monotonic clock overflow");
+    }
+
+    return seconds * NanosecondsPerSecond + static_cast<uint64>(time.tv_nsec);
+}
+
+uint64 PosixMonotonicTickFrequency() noexcept {
+    return 1000000000;
+}
+
 // CLOCK_MONOTONIC 기준 조건 변수다. 시스템 시각 변경이 시한 대기에 영향을 주지 않는다.
 void PosixInitializeCondition(pthread_cond_t* condition) noexcept {
     pthread_condattr_t attributes;
@@ -89,6 +133,110 @@ int PosixTimedWait(pthread_cond_t* condition, pthread_mutex_t* mutex, uint32 tim
 // 쓴다. PROT_NONE으로 막은 뒤이므로 즉시 회수되어도 의미가 같다.
 int PosixDecommitAdvice() noexcept {
     return MADV_DONTNEED;
+}
+
+// UE 5.8 AndroidPlatformMemory.cpp 646–650·656과 같다: commit은 아무 일도 하지 않고 decommit은
+// MADV_DONTNEED다(다음 접근은 0으로 채운 새 페이지를 받는다).
+void PosixOpenCommit(void*, usize) noexcept {
+}
+
+int PosixOpenDecommit(void* address, usize bytes) noexcept {
+    return madvise(address, bytes, MADV_DONTNEED);
+}
+
+// Linux는 이름을 15 byte(NUL 제외)까지 받고 길면 ERANGE로 거부하므로 UTF-8 문자 경계에서 자른다.
+void PosixSetCurrentThreadName(const char* name) noexcept {
+    constexpr usize LinuxNameBytes = 15;
+    char truncated[LinuxNameBytes + 1]{};
+    usize length = 0;
+    while (length < LinuxNameBytes && name[length] != '\0') {
+        truncated[length] = name[length];
+        ++length;
+    }
+
+    if (name[length] != '\0') {
+        // 잘린 자리가 문자 중간이면 그 문자의 시작(연속 byte가 아닌 곳)까지 물린다.
+        while (length > 0 && (static_cast<uint8>(name[length]) & 0xC0u) == 0x80u) {
+            --length;
+        }
+
+        truncated[length] = '\0';
+    }
+
+    static_cast<void>(pthread_setname_np(pthread_self(), truncated));
+}
+
+// Android 스레드 우선순위는 nice 값이다(android.os.Process THREAD_PRIORITY_* 값, UE Android도 같은
+// 방식). 앱 권한으로 낮출 수 없는 값(음수 nice)은 커널이 거부할 수 있고 그때는 그대로 둔다.
+void PosixSetCurrentThreadPriority(ThreadPriority priority) noexcept {
+    int nice = 0;
+    switch (priority) {
+    case ThreadPriority::Lowest:
+        nice = 19;
+        break;
+    case ThreadPriority::BelowNormal:
+        nice = 10;
+        break;
+    case ThreadPriority::Normal:
+        return;
+    case ThreadPriority::AboveNormal:
+        nice = -4;
+        break;
+    case ThreadPriority::Highest:
+        nice = -8;
+        break;
+    }
+
+    static_cast<void>(setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), nice));
+}
+
+// nice 값을 PosixSetCurrentThreadPriority의 다섯 눈금(19·10·0·-4·-8) 중 가장 가까운 단계로 바꾼다.
+// getpriority는 -1도 정상 값이라 errno로 실패를 가린다.
+bool PosixGetCurrentThreadPriority(ThreadPriority& priority) noexcept {
+    errno = 0;
+    const int nice = getpriority(PRIO_PROCESS, static_cast<id_t>(gettid()));
+    if (nice == -1 && errno != 0) {
+        return false;
+    }
+
+    const int steps[] = {19, 10, 0, -4, -8};
+    const ThreadPriority levels[] = {ThreadPriority::Lowest, ThreadPriority::BelowNormal,
+                                     ThreadPriority::Normal, ThreadPriority::AboveNormal,
+                                     ThreadPriority::Highest};
+    int best = 0;
+    for (int index = 1; index < 5; ++index) {
+        const int distance = nice - steps[index];
+        const int bestDistance = nice - steps[best];
+        if ((distance < 0 ? -distance : distance) <
+            (bestDistance < 0 ? -bestDistance : bestDistance)) {
+            best = index;
+        }
+    }
+
+    priority = levels[best];
+    return true;
+}
+
+// Android 공개 NDK 라이브러리(libvulkan.so 등)는 링커 namespace가 이름으로 찾아야 한다. 앱
+// namespace는 /system 절대 경로 열기를 막을 수 있으므로(Android 7 이후) 이름 그대로 넘긴다.
+const char* PosixSystemLibraryDirectory() noexcept {
+    return "";
+}
+
+// affinity(taskset·cgroup cpuset)로 제한된 프로세스가 쓸 수 있는 수다(UE UnixPlatformMisc와 같은
+// 방식). 조회에 실패하면 online 수로 대신한다.
+uint32 PosixLogicalProcessorCount() noexcept {
+    cpu_set_t allowed;
+    CPU_ZERO(&allowed);
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) == 0) {
+        const int count = CPU_COUNT(&allowed);
+        if (count > 0) {
+            return static_cast<uint32>(count);
+        }
+    }
+
+    const long online = sysconf(_SC_NPROCESSORS_ONLN);
+    return online <= 0 ? 1u : static_cast<uint32>(online);
 }
 
 } // namespace rocks::platform::detail

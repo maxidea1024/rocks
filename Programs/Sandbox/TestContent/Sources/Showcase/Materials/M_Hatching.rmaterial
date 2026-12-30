@@ -1,0 +1,146 @@
+// Material showcase (MaterialSystem 20.4): Surface Toon with TP_ShowcaseHatching: ink lines from a pattern texture fill the shadow.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "89098908-b801-5a6e-9cf5-f3ee6ab1f4e1",
+    "graphs": [
+      {
+        "id": "89098908-b801-5a6e-9cf5-f3ee6ab1f4e1",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "2877e65a-0f1f-5227-aecc-52f8253b1eb7",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "8af64fdc-7426-586a-add0-5ed15ec7eb93",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 12.0,
+                "vTiling": 6.0
+              }
+            }
+          },
+          {
+            "id": "f508cbbf-5b91-50dc-b36c-a43a27ae64ea",
+            "type": "Material.SurfaceToon",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceToonProperties",
+              "value": {
+                "toonProfile": {
+                  "assetId": "17db9561-b820-5cde-83ae-7f715c61f842",
+                  "expectedClass": "ToonProfile"
+                }
+              }
+            }
+          },
+          {
+            "id": "13a8c26a-83fe-5192-b2dc-80c1cdc6e93f",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.96,
+                  "g": 0.93,
+                  "b": 0.86,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "1a489225-53e9-597e-b1c8-b3b54a93bbe2",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "db80abe2-3ed7-5ac7-8cfc-2ed8770b0e38",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "13a8c26a-83fe-5192-b2dc-80c1cdc6e93f",
+              "Result"
+            ],
+            "to": [
+              "f508cbbf-5b91-50dc-b36c-a43a27ae64ea",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "1a489225-53e9-597e-b1c8-b3b54a93bbe2",
+              "Result"
+            ],
+            "to": [
+              "f508cbbf-5b91-50dc-b36c-a43a27ae64ea",
+              "Specular"
+            ]
+          },
+          {
+            "from": [
+              "db80abe2-3ed7-5ac7-8cfc-2ed8770b0e38",
+              "Result"
+            ],
+            "to": [
+              "f508cbbf-5b91-50dc-b36c-a43a27ae64ea",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "8af64fdc-7426-586a-add0-5ed15ec7eb93",
+              "Result"
+            ],
+            "to": [
+              "f508cbbf-5b91-50dc-b36c-a43a27ae64ea",
+              "PatternUVs"
+            ]
+          },
+          {
+            "from": [
+              "f508cbbf-5b91-50dc-b36c-a43a27ae64ea",
+              "Result"
+            ],
+            "to": [
+              "2877e65a-0f1f-5227-aecc-52f8253b1eb7",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

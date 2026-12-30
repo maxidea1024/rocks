@@ -45,7 +45,7 @@ struct DebugAllocatorStats {
 // quarantine 한도는 payload byte 기준이며 기록·guard·정렬 여유는 포함하지 않는다.
 // 스레드 전용 backing은 FlushQuarantine/파괴도 해당 스레드에서 해야 한다. 파괴 중 backing이
 // 격리 저장소의 반환을 거부하면 Fatal이다.
-class DebugAllocator final : public Allocator {
+class ROCKS_CORE_API DebugAllocator final : public Allocator {
 public:
     explicit DebugAllocator(Allocator& backing, usize quarantineBytes = 1024 * 1024) noexcept;
     ~DebugAllocator() noexcept override;
@@ -77,11 +77,27 @@ public:
     // 게시된 사용자 요청과 quarantine payload 크기의 한 시점 snapshot이다.
     DebugAllocatorStats Stats() const noexcept;
 
+    // 상위 allocator에 그대로 넘긴다(Allocator.h). quarantine은 비우지 않는다(FlushQuarantine이
+    // 따로 있다). 이 래퍼의 잠금을 잡지 않는다.
+    void TrimMemory() noexcept override {
+        backing_.TrimMemory();
+    }
+
+    void MarkThreadIdle() noexcept override {
+        backing_.MarkThreadIdle();
+    }
+
+    void MarkThreadActive() noexcept override {
+        backing_.MarkThreadActive();
+    }
+
 private:
     struct Record;
     struct EntryScope;
 
-    static thread_local EntryScope* activeEntry_;
+    // 이 스레드에서 진입 중인 가장 안쪽 EntryScope다. 저장소는 .cpp의 함수 안 thread_local이다(공개
+    // 헤더에 thread_local을 두지 않는다 — Docs/Design/BuildTargets 3.8절 BD29).
+    static EntryScope*& ActiveEntry() noexcept;
 
     DebugMemoryReport Inspect(const Record& record, bool quarantined) const noexcept;
     Result<void> EvictOne() noexcept;

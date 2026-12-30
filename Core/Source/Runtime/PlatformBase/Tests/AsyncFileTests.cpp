@@ -1,10 +1,14 @@
 #include <Platform/AsyncFile.h>
 #include <Platform/Clock.h>
 #include <Platform/File.h>
+#include <Platform/Sync.h>
 #include <TestSupport/Test.h>
 #include <stdio.h>
+#include <Platform/Atomics.h>
 
 using namespace rocks;
+namespace async_file_tests_file {
+
 using namespace rocks::platform;
 
 // 실제 OS 파일로 비동기 읽기 계약을 검사한다. 지원하는 모든 backend(Windows: Native와 WorkerPool,
@@ -12,6 +16,8 @@ using namespace rocks::platform;
 namespace {
 
 constexpr usize PatternBytes = 1 << 20; // 1 MiB
+// 끝 위치가 받을 수 있는 최대 파일 offset(부호 있는 64-bit offset 최대값)이다.
+constexpr uint64 MaxFileOffset = static_cast<uint64>(NumericLimits<int64>::Max());
 
 uint8 PatternByte(uint64 offset) noexcept {
     return static_cast<uint8>((offset * 2654435761ull) >> 13);
@@ -91,19 +97,19 @@ struct CallbackLog {
 // callback은 Wait가 반환된 뒤에 끝날 수 있다(계약). 고정 횟수 yield 대신 시간 제한으로 기다린다.
 bool WaitForCallbacks(const CallbackLog& log, int expected) noexcept {
     const uint64 deadline = MonotonicNanoseconds() + 10000000000ull;
-    while (__atomic_load_n(&log.calls, __ATOMIC_ACQUIRE) < expected) {
+    while (AtomicLoad<MemoryOrder::Acquire>(&log.calls) < expected) {
         if (MonotonicNanoseconds() > deadline) {
             return false;
         }
         YieldThread();
     }
-    return __atomic_load_n(&log.calls, __ATOMIC_ACQUIRE) == expected;
+    return AtomicLoad<MemoryOrder::Acquire>(&log.calls) == expected;
 }
 
 void CountingCallback(const AsyncReadResult& result, void* raw) noexcept {
     auto* log = static_cast<CallbackLog*>(raw);
-    __atomic_store_n(&log->lastBytes, result.bytes, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&log->calls, 1, __ATOMIC_ACQ_REL);
+    AtomicStore<MemoryOrder::Relaxed>(&log->lastBytes, result.bytes);
+    AtomicFetchAdd<MemoryOrder::AcquireRelease>(&log->calls, 1);
 }
 
 } // namespace
@@ -178,7 +184,7 @@ TEST(AsyncFile_EndOfFileAndShortReads) {
         REQUIRE(request.Wait(30000) == WaitResult::Signaled);
         CHECK(request.Result().status && request.Result().bytes == 0);
         // 끝 위치가 부호 있는 64-bit offset 최대값까지는 받는다(파일 끝 너머이므로 0 byte).
-        REQUIRE(file.SubmitRead(request, 0x7fffffffffffffffull - 8, buffer, 8));
+        REQUIRE(file.SubmitRead(request, MaxFileOffset - 8, buffer, 8));
         REQUIRE(request.Wait(30000) == WaitResult::Signaled);
         CHECK(request.Result().status && request.Result().bytes == 0);
         // 0 byte 요청도 같은 완료 경로로 통지된다.
@@ -201,10 +207,11 @@ TEST(AsyncFile_InvalidSubmissionsLeaveRequestUntouched) {
         REQUIRE(file.Open(context, pattern.path, pattern.length));
         CHECK(file.Open(context, pattern.path, pattern.length).code == FileCode::AlreadyOpen);
         CHECK(file.SubmitRead(request, 0, nullptr, 8).code == FileCode::InvalidArgument);
-        CHECK(file.SubmitRead(request, ~0ull - 3, buffer, 8).code == FileCode::InvalidArgument);
+        CHECK(file.SubmitRead(request, NumericLimits<uint64>::Max() - 3, buffer, 8).code ==
+              FileCode::InvalidArgument);
         // 2^63 이상은 OS가 특수 값(현재 위치·파일 끝)으로 해석할 수 있으므로 거부한다.
         CHECK(file.SubmitRead(request, 1ull << 63, buffer, 8).code == FileCode::InvalidArgument);
-        CHECK(file.SubmitRead(request, 0x7fffffffffffffffull - 7, buffer, 8).code ==
+        CHECK(file.SubmitRead(request, MaxFileOffset - 7, buffer, 8).code ==
               FileCode::InvalidArgument);
         CHECK(!request.IsComplete());
         CHECK(file.Close());
@@ -228,22 +235,261 @@ TEST(AsyncFile_CloseIsBusyWhileRequestsAreInFlight) {
         REQUIRE(file.Open(context, pattern.path, pattern.length));
         static uint8 large[PatternBytes];
         AsyncReadRequest request;
+        // 완료 게시를 보류해 OS가 읽기를 끝냈더라도 요청이 진행 중인 상태를 결정적으로 만든다.
+        context.HoldCompletions();
         REQUIRE(file.SubmitRead(request, 0, large, sizeof(large)));
+        CHECK(!request.IsComplete());
+        CHECK(request.Wait(0) == WaitResult::TimedOut);
         // 진행 중인 요청은 다시 제출할 수 없고, 파일 닫기·context 종료는 Busy다.
-        if (!request.IsComplete()) {
-            const auto again = file.SubmitRead(request, 0, large, 16);
-            CHECK(again.code == FileCode::Busy || request.IsComplete());
-            const auto closed = file.Close();
-            CHECK(closed.code == FileCode::Busy || request.IsComplete());
-            if (closed) {
-                REQUIRE(file.Open(context, pattern.path, pattern.length));
-            }
-        }
+        CHECK(file.SubmitRead(request, 0, large, 16).code == FileCode::Busy);
+        CHECK(file.Close().code == FileCode::Busy);
         CHECK(context.Shutdown().code == FileCode::Busy);
+        REQUIRE(context.ResumeCompletions());
         REQUIRE(request.Wait(30000) == WaitResult::Signaled);
         CHECK(request.Result().status && request.Result().bytes == sizeof(large));
         CHECK(MatchesPattern(large, 0, sizeof(large)));
         CHECK(file.Close());
+    });
+}
+
+// 결과 주입(PlatformLayer 결과 주입): Size는 OS를 부르지 않고 그 status, Submit은 요청을 바꾸지
+// 않는 즉시 실패, Completion은 skip개를 지나보낸 뒤 하나의 완료만 status·0 byte로 바뀌고(callback도
+// 같은 값) 주입은 한 번 뒤 사라진다. ClearFault는 걸어 둔 주입을 지운다. 두 backend 공통이다.
+#if !ROCKS_BUILD_RELEASE
+TEST(AsyncFile_InjectedFaultsAreDeterministic) {
+    PatternFile pattern;
+    REQUIRE(pattern.Create(PatternBytes));
+    ForEachBackend([&](AsyncIoContext& context) {
+        AsyncReadFile file;
+        REQUIRE(file.Open(context, pattern.path, pattern.length));
+        const FileStatus failure{FileCode::SystemError, 7};
+        uint64 size = 0;
+        context.InjectFault({AsyncIoFaultPoint::Size, failure, 0});
+        const FileStatus sized = file.Size(size);
+        CHECK(sized.code == FileCode::SystemError && sized.nativeError == 7 && size == 0);
+        CHECK(file.Size(size) && size == PatternBytes);
+
+        static uint8 buffer[64];
+        AsyncReadRequest request;
+        context.InjectFault({AsyncIoFaultPoint::Submit, failure, 0});
+        CHECK(file.SubmitRead(request, 0, buffer, sizeof(buffer)).code == FileCode::SystemError);
+        // 요청은 제출된 적 없는 그대로다(다시 제출할 수 있다).
+        CHECK(!request.IsComplete());
+
+        // 두 번째 완료만 바뀐다.
+        context.InjectFault({AsyncIoFaultPoint::Completion, failure, 1});
+        REQUIRE(file.SubmitRead(request, 0, buffer, sizeof(buffer)));
+        REQUIRE(request.Wait(30000) == WaitResult::Signaled);
+        CHECK(request.Result().status && request.Result().bytes == sizeof(buffer));
+        struct Seen {
+            FileCode code = FileCode::Success;
+            usize bytes = 1;
+            ManualResetEvent done;
+        } seen;
+        REQUIRE(file.SubmitRead(
+            request, 0, buffer, sizeof(buffer),
+            [](const AsyncIoResult& result, void* context) noexcept {
+                auto& out = *static_cast<Seen*>(context);
+                out.code = result.status.code;
+                out.bytes = result.bytes;
+                out.done.Signal();
+            },
+            &seen));
+        REQUIRE(request.Wait(30000) == WaitResult::Signaled);
+        CHECK(request.Result().status.code == FileCode::SystemError && request.Result().bytes == 0);
+        // callback은 게시 뒤에 불리므로 그 event로 끝을 기다린 뒤 값을 본다.
+        REQUIRE(seen.done.Wait() == WaitResult::Signaled);
+        CHECK(seen.code == FileCode::SystemError && seen.bytes == 0);
+        // 주입은 한 번 뒤 사라진다.
+        REQUIRE(file.SubmitRead(request, 0, buffer, sizeof(buffer)));
+        REQUIRE(request.Wait(30000) == WaitResult::Signaled);
+        CHECK(request.Result().status && MatchesPattern(buffer, 0, sizeof(buffer)));
+        context.InjectFault({AsyncIoFaultPoint::Size, failure, 0});
+        context.ClearFault();
+        CHECK(file.Size(size));
+        CHECK(file.Close());
+    });
+}
+#endif
+
+namespace {
+
+// 보류된 결과가 count개 쌓일 때까지 기다린다(OS·worker 완료라는 외부 상태 조건이며 시간 제한은
+// 실패 판정용이다).
+bool WaitForHeld(const AsyncIoContext& context, uint64 count) noexcept {
+    const uint64 deadline = MonotonicNanoseconds() + 30000000000ull;
+    while (context.HeldCompletionCount() < count) {
+        if (MonotonicNanoseconds() > deadline) {
+            return false;
+        }
+
+        YieldThread();
+    }
+
+    return context.HeldCompletionCount() == count;
+}
+
+// callback이 불린 순서·스레드·결과를 기록한다. 재개는 호출 스레드에서 callback을 부르므로 기록은
+// 그 스레드 하나에서만 쓰인다.
+struct OrderLog {
+    int indices[16]{};
+    uint64 threads[16]{};
+    int count = 0;
+};
+
+struct OrderSlot {
+    OrderLog* log;
+    int index;
+};
+
+void OrderCallback(const AsyncIoResult&, void* raw) noexcept {
+    auto& slot = *static_cast<OrderSlot*>(raw);
+    OrderLog& log = *slot.log;
+    if (log.count < 16) {
+        log.indices[log.count] = slot.index;
+        log.threads[log.count] = CurrentThreadId();
+    }
+
+    ++log.count;
+}
+
+} // namespace
+
+TEST(AsyncFile_HeldCompletionsPublishOnResumeInCompletionOrder) {
+    PatternFile pattern;
+    REQUIRE(pattern.Create(PatternBytes));
+    const AsyncIoBackend backends[] = {AsyncIoBackend::Native, AsyncIoBackend::WorkerPool};
+    for (AsyncIoBackend backend : backends) {
+        // WorkerPool은 worker 하나라 완료 순서가 제출 순서다. Native는 OS 완료 순서라 횟수만 본다.
+        AsyncIoContext context;
+        auto started = context.Start(backend, 1);
+        if (backend == AsyncIoBackend::Native && started.code == FileCode::Unsupported) {
+            continue;
+        }
+
+        REQUIRE(started);
+        AsyncReadFile file;
+        REQUIRE(file.Open(context, pattern.path, pattern.length));
+        constexpr int Count = 8;
+        static uint8 buffers[Count][4096];
+        AsyncIoRequest requests[Count];
+        OrderLog log;
+        OrderSlot slots[Count];
+        CHECK(context.ResumeCompletions().code == FileCode::InvalidArgument);
+
+        // 중첩 보류: 바깥 재개 전에는 게시되지 않는다.
+        context.HoldCompletions();
+        context.HoldCompletions();
+        for (int index = 0; index < Count; ++index) {
+            slots[index] = {&log, index};
+            REQUIRE(file.SubmitRead(requests[index], static_cast<uint64>(index) * 4096u,
+                                    buffers[index], sizeof(buffers[index]), OrderCallback,
+                                    &slots[index]));
+        }
+
+        REQUIRE(WaitForHeld(context, Count));
+        REQUIRE(context.ResumeCompletions());
+        CHECK(context.HeldCompletionCount() == Count);
+        for (int index = 0; index < Count; ++index) {
+            CHECK(!requests[index].IsComplete());
+        }
+
+        CHECK(log.count == 0);
+
+        // 마지막 재개가 이 스레드에서 모두 게시하고 callback을 부른 뒤 돌아온다.
+        const uint64 self = CurrentThreadId();
+        REQUIRE(context.ResumeCompletions());
+        CHECK(context.HeldCompletionCount() == 0);
+        REQUIRE(log.count == Count);
+        bool seen[Count]{};
+        for (int position = 0; position < Count; ++position) {
+            const int index = log.indices[position];
+            REQUIRE(index >= 0 && index < Count);
+            CHECK(!seen[index]);
+            seen[index] = true;
+            CHECK(log.threads[position] == self);
+            if (backend == AsyncIoBackend::WorkerPool) {
+                CHECK(index == position);
+            }
+        }
+
+        for (int index = 0; index < Count; ++index) {
+            CHECK(requests[index].IsComplete());
+            const AsyncIoResult result = requests[index].Result();
+            CHECK(result.status && result.bytes == 4096);
+            CHECK(MatchesPattern(buffers[index], static_cast<uint64>(index) * 4096u, 4096));
+        }
+
+        CHECK(file.Close());
+        CHECK(context.Shutdown());
+    }
+}
+
+TEST(AsyncFile_HeldCompletionsCancellationAndShutdown) {
+    PatternFile pattern;
+    REQUIRE(pattern.Create(PatternBytes));
+    ForEachBackend([&](AsyncIoContext& context) {
+        AsyncReadFile file;
+        REQUIRE(file.Open(context, pattern.path, pattern.length));
+        constexpr int Count = 8;
+        static uint8 buffers[Count][4096];
+        AsyncIoRequest requests[Count];
+        CallbackLog log;
+
+        // 모든 결과가 쌓인 뒤의 취소는 정해진 결과를 바꾸지 않는다. 쌓인 결과가 있으면 Shutdown은
+        // Busy다.
+        context.HoldCompletions();
+        for (int index = 0; index < Count; ++index) {
+            REQUIRE(file.SubmitRead(requests[index], static_cast<uint64>(index) * 4096u,
+                                    buffers[index], sizeof(buffers[index]), CountingCallback,
+                                    &log));
+        }
+
+        REQUIRE(WaitForHeld(context, Count));
+        for (AsyncIoRequest& request : requests) {
+            request.Cancel();
+            CHECK(!request.IsComplete());
+        }
+
+        CHECK(context.Shutdown().code == FileCode::Busy);
+        CHECK(AtomicLoad(&log.calls) == 0);
+        REQUIRE(context.ResumeCompletions());
+        CHECK(AtomicLoad(&log.calls) == Count);
+        for (int index = 0; index < Count; ++index) {
+            const AsyncIoResult result = requests[index].Result();
+            CHECK(result.status && result.bytes == 4096);
+            CHECK(MatchesPattern(buffers[index], static_cast<uint64>(index) * 4096u, 4096));
+        }
+
+        // 아직 끝나지 않은 요청을 보류 중에 취소하면 평소처럼 취소 또는 완료 하나로 끝난다.
+        CallbackLog second;
+        context.HoldCompletions();
+        for (int index = 0; index < Count; ++index) {
+            REQUIRE(file.SubmitRead(requests[index], static_cast<uint64>(index) * 4096u,
+                                    buffers[index], sizeof(buffers[index]), CountingCallback,
+                                    &second));
+            requests[index].Cancel();
+        }
+
+        REQUIRE(WaitForHeld(context, Count));
+        REQUIRE(context.ResumeCompletions());
+        CHECK(AtomicLoad(&second.calls) == Count);
+        for (int index = 0; index < Count; ++index) {
+            const AsyncIoResult result = requests[index].Result();
+            const bool cancelled = result.status.code == FileCode::Cancelled;
+            const bool succeeded =
+                result.status && result.bytes == 4096 &&
+                MatchesPattern(buffers[index], static_cast<uint64>(index) * 4096u, 4096);
+            CHECK(cancelled || succeeded);
+        }
+
+        // 진행 중 요청이 없으면 보류 중에도 Shutdown이 성공하고 계수는 남는다.
+        CHECK(file.Close());
+        context.HoldCompletions();
+        REQUIRE(context.Shutdown());
+        REQUIRE(context.Start(context.Backend(), 2));
+        REQUIRE(context.ResumeCompletions());
+        CHECK(context.ResumeCompletions().code == FileCode::InvalidArgument);
     });
 }
 
@@ -328,7 +574,7 @@ struct TempPath {
         static int counter = 0;
         const int count = snprintf(path, sizeof(path), "rocks-async-%s-%llu-%d.tmp", tag,
                                    static_cast<unsigned long long>(MonotonicNanoseconds()),
-                                   __atomic_add_fetch(&counter, 1, __ATOMIC_RELAXED));
+                                   AtomicFetchAdd<MemoryOrder::Relaxed>(&counter, 1) + 1);
         if (count <= 0 || static_cast<usize>(count) >= sizeof(path)) {
             return false;
         }
@@ -428,8 +674,10 @@ TEST(AsyncFile_WriteOpenModesAndExtension) {
         CHECK(size == 104);
         // 잘못된 제출은 요청을 바꾸지 않는다.
         CHECK(file.SubmitWrite(request, 0, nullptr, 1).code == FileCode::InvalidArgument);
-        CHECK(file.SubmitWrite(request, ~0ull, tail, 4).code == FileCode::InvalidArgument);
-        CHECK(file.SubmitWrite(request, ~0ull - 1, tail, 1).code == FileCode::InvalidArgument);
+        CHECK(file.SubmitWrite(request, NumericLimits<uint64>::Max(), tail, 4).code ==
+              FileCode::InvalidArgument);
+        CHECK(file.SubmitWrite(request, NumericLimits<uint64>::Max() - 1, tail, 1).code ==
+              FileCode::InvalidArgument);
         CHECK(file.SubmitWrite(request, 1ull << 63, tail, 4).code == FileCode::InvalidArgument);
         CHECK(file.Close());
         CHECK(file.Flush().code == FileCode::NotOpen);
@@ -487,3 +735,4 @@ TEST(AsyncFile_WriteDestructorsWaitForInFlightWrites) {
         CHECK(WaitForCallbacks(log, 2));
     });
 }
+} // namespace async_file_tests_file

@@ -1,0 +1,141 @@
+// Deferred GBuffer base pass다(머티리얼 셰이더 타입 GBufferVertex·GBufferPixel — Docs/Design/Renderer 7.2절·
+// 25.3절 RS2a, UE BasePassVertexShader.usf·BasePassPixelShader.usf의 GBuffer 출력). 정점 경로는
+// ForwardOpaqueVertex와 같다(위치 불변 — depth prepass와 Equal 깊이). 픽셀은 표면을 평가해 MRT0
+// SceneColor(RGBA16Float)에 emissive × pre-exposure를, MRT1–3에 GBuffer A·B·C(Deferred/GBufferEncoding.rsh)를
+// 쓴다. 직접광은 Deferred 조명 pass가 더한다(RS2b). 마스크면 늘 clip하고, PDO면 prepass와 같은 깊이를
+// 쓴다(Deferred 조명은 그 깊이에서 위치를 복원한다). 렌더 경로 집합에 Deferred가 있을 때만 컴파일한다
+// (25.2절). shading model 집합이 GBuffer D 모델과 겹치는 머티리얼은 MRT4에 D를 쓴다(32.3절 RS9a1 —
+// GBUFFER_PASS_WRITES_D, 퍼뮤테이션이 아니라 생성 정의 MATERIAL_SHADING_MODELS의 전처리 판정. 나머지
+// 머티리얼은 D가 붙은 프레임에서 파이프라인이 D 쓰기 mask를 0으로 둔다).
+
+#define RENDER_PATH_DEFERRED 1
+#define RENDER_PATH_FORWARD_PLUS 0
+// 머티리얼의 하늘 값을 LUT에서 준다(53.6절).
+#define MESH_PASS_SKY_VALUES 1
+// 가상 텍스처의 피드백을 불투명 칸에 적는다(Docs/Design/VirtualTexture 7.8절). 자르는 머티리얼의 깊이는 깊이 pass가 이미
+// 썼으므로 깊이를 내는 머티리얼만 이른 깊이 시험을 켤 수 없다.
+#define MATERIAL_PASS_VIRTUAL_TEXTURE_FEEDBACK 1
+#define MATERIAL_PASS_NEEDS_LATE_DEPTH MESH_PASS_WRITES_DEPTH
+#include "/Engine/Shared/StaticLightingPolicy.h"
+// 정적 조명 정책(퍼뮤테이션 — 30.6.4절 RS7e1)이다.
+#ifndef STATIC_LIGHTING_POLICY
+#define STATIC_LIGHTING_POLICY STATIC_LIGHTING_POLICY_NONE
+#endif
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Common/ViewMode.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Deferred/GBufferViewOcclusion.rsh"
+#include "/Engine/Private/Shading/AmbientOcclusion.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/StaticLighting/StaticLightingMarks.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Shared/DecalDefinitions.h"
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+#include "/Engine/Private/BasePass/GBufferStaticLighting.rsh"
+#endif
+
+#if (MATERIAL_SHADING_MODELS & SHADINGMODEL_CUSTOM_DATA_MASK) != 0
+#define GBUFFER_PASS_WRITES_D 1
+#else
+#define GBUFFER_PASS_WRITES_D 0
+#endif
+
+// 라이트맵과 볼륨 정책은 MRT5(GBuffer E — D와 한 텍스처 배열의 층 1)에 정적 그림자 채널 넷을 쓴다(30.6.7절 RS7e2b,
+// 30.6.10절 RS7e4). 색 대상이 넷인 GLES 형식에는 없다. 그 형식의 Deferred view는 Stationary 광원을 장면 전체 동적 그림자로 그린다.
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE && !defined(ROCKS_BACKEND_GLES)
+#define GBUFFER_PASS_WRITES_E 1
+#else
+#define GBUFFER_PASS_WRITES_E 0
+#endif
+
+MeshPassPixelInput GBufferVertex(MeshPassVertexInput input, uint instanceId : SV_InstanceID) {
+    return MeshPassStageVertex(input, instanceId);
+}
+
+MATERIAL_PASS_FEEDBACK_DEPTH_TEST
+void GBufferPixel(MeshPassPixelInput varyings, bool isFrontFace : SV_IsFrontFace,
+                  out float4 sceneColor : SV_Target0, out float4 gbufferA : SV_Target1,
+                  out float4 gbufferB : SV_Target2, out float4 gbufferC : SV_Target3
+#if GBUFFER_PASS_WRITES_D
+                  ,
+                  out float4 gbufferD : SV_Target4
+#endif
+#if GBUFFER_PASS_WRITES_E
+                  ,
+                  out float4 gbufferE : SV_Target5
+#endif
+#if MESH_PASS_WRITES_DEPTH
+                  ,
+                  out float depth : SV_Depth
+#endif
+) {
+    MaterialInputs inputs = MeshPassStagePixelInputs(varyings, isFrontFace);
+    MeshPassClipMask(inputs);
+    // shading model별 범위 규칙(UE SetGBufferForShadingModel — Forward+도 같은 값을 쓴다)이다.
+    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    // 보기 모드 거칠기 재정의(42.5b절 RN6b — UE는 GBuffer에 저장하는 머티리얼 출력에 건다)다.
+    ApplyViewModeOpaqueSurface(surface);
+    // ClearCoat 아래 법선(32.4절 RS9a2 — CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat만 D z·a에 쓴다)이다.
+    surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
+    // Eye IrisPlaneNormal 코드(32.10절 RS9b5a — Eye만 D yz에 쓴다)다.
+    EvaluateMaterialEyeCodes(inputs, surface);
+#if MESH_PASS_WRITES_DEPTH
+    depth = MeshPassApplyPixelDepthOffset(inputs);
+#endif
+    // alpha는 0이다. 정적 조명 정책의 산란 확산만 아래에서 더한다.
+    // Unlit 보기 모드(42.5a절 RN6a)는 조명 pass가 없어 장면 색에 확산 + 0.45·F0를 더한다.
+    const float3 unlitColor = ViewModeUnlit() ? ViewModeUnlitColor(MakeShadingParameters(surface)) : float3(0.0, 0.0, 0.0);
+    sceneColor = float4((surface.emissive + unlitColor) * preExposure, 0.0);
+    // 구운 조명이 없는 화소는 0이다. 실행 중에 더하는 하늘빛은 조명 pass가 넣는다(30.6.8절).
+    float indirectIrradiance = 0.0;
+#if STATIC_LIGHTING_POLICY != STATIC_LIGHTING_POLICY_NONE
+    const StaticLightingSource staticLightingSource = BasePassStaticLightingSource(varyings, inputs);
+    // Unlit 보기 모드는 구운 조명도 보이지 않는다.
+    if (!ViewModeUnlit()) {
+        const GBufferStaticLightingResult staticLighting =
+            GBufferStaticLighting(inputs, surface, staticLightingSource);
+        sceneColor += staticLighting.sceneColor;
+        indirectIrradiance = staticLighting.indirectIrradiance;
+    }
+#endif
+    // 법선은 양면 부호를 적용한 픽셀 노멀이다(UE GBuffer.WorldNormal = MaterialParameters.WorldNormal —
+    // Forward+ 조명과 같은 법선).
+    GBufferData data;
+    data.normal = inputs.pixelNormal;
+    data.baseColor = surface.baseColor;
+    data.metallic = GBufferStoredMetallic(surface);
+    data.specular = GBufferStoredSpecular(surface);
+    data.roughness = surface.roughness;
+    // UE GBufferAO(30.2절 RS7a2 — 반사색 휘도로 다중 반사를 넣은 AO, Deferred sky diffuse·specular가 읽는다)다.
+    data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
+    data.indirectIrradiance = indirectIrradiance;
+    data.shadingModel = surface.shadingModel;
+    // per-object 값(34.2절 RS10e1·53.3절 — UE PerObjectGBufferData의 capsule 자리에 자기 전용 그림자 표지를 둔다)이다.
+    // RGB10A2 A.a(2 bit)에 정확히 담긴다.
+    data.perObjectData = EncodeGBufferPerObjectData((MeshDraw.drawFlags & MESH_DRAW_FLAG_CAST_CONTACT_SHADOW) != 0u,
+                                                    (MeshDraw.drawFlags & MESH_DRAW_FLAG_SELF_SHADOW_ONLY) != 0u);
+    data.customData = EncodeGBufferCustomData(surface, inputs.pixelNormal);
+    data.staticLightingMarks = StaticLightingPolicyMarks(MaterialPassInstance.flags);
+    // 가상 텍스처 보기 모드(Docs/Design/VirtualTexture 9.1.5절)는 조명 대신 읽은 페이지의 색이다.
+    if (IsVirtualTextureViewMode()) {
+        sceneColor = float4(MaterialVirtualTextureViewColor() * preExposure, 0.0);
+    }
+
+    // holdout(46.5절 HO2 — UE BasePassPixelShader.usf:2598–2630 MRT0 (0, 0, 0, 1)·MRT1–3 0)이다. GBuffer는
+    // Unlit 부호화(A·C·D 0, B = (0, 0, 0, Unlit))라 Deferred 조명·SSS·반사가 더하지 않는다.
+    if (MeshPassPrimitiveAlphaHoldout()) {
+        sceneColor = float4(0.0, 0.0, 0.0, 1.0);
+        data.shadingModel = ShadingModelUnlit;
+    }
+    const GBufferTargets targets = EncodeGBuffer(data, ViewGBufferOcclusionDithered(inputs.svPosition.xy));
+    gbufferA = targets.a;
+    gbufferB = targets.b;
+    gbufferC = targets.c;
+#if GBUFFER_PASS_WRITES_D
+    gbufferD = targets.d;
+#endif
+#if GBUFFER_PASS_WRITES_E
+    gbufferE = SampleStaticShadows(staticLightingSource);
+#endif
+    WriteMaterialVirtualTextureFeedback(MeshPassStageInstanceIndex(varyings));
+}

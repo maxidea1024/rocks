@@ -1,0 +1,25 @@
+// FSR prepare inputs CS다(엔진 셰이더 타입 FsrPrepareInputsCompute — Docs/Design/Renderer 50.6절 UP2b, FidelityFX
+// ffx_fsr3upscaler_prepare_inputs_pass.hlsl과 같은 정의 묶음). render 픽셀마다 motion·깊이를 넓히고(dilate) 직전
+// 프레임 가장 가까운 깊이를 다시 만들며 farthest depth·현재 luma를 쓴다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FsrUpscalerConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrPrepareInputsParameters.rsh"
+
+#define FSR3UPSCALER_BIND_SRV_INPUT_MOTION_VECTORS
+#define FSR3UPSCALER_BIND_SRV_INPUT_DEPTH
+#define FSR3UPSCALER_BIND_SRV_INPUT_COLOR
+#define FSR3UPSCALER_BIND_UAV_DILATED_MOTION_VECTORS
+#define FSR3UPSCALER_BIND_UAV_DILATED_DEPTH
+#define FSR3UPSCALER_BIND_UAV_RECONSTRUCTED_PREV_NEAREST_DEPTH
+#define FSR3UPSCALER_BIND_UAV_FARTHEST_DEPTH
+#define FSR3UPSCALER_BIND_UAV_CURRENT_LUMA
+#define FSR3UPSCALER_BIND_CB_FSR3UPSCALER
+
+#include "/Engine/Private/PostProcess/Fsr/FsrUpscalerCallbacks.rsh"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_common.h"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_prepare_inputs.h"
+
+[numthreads(8, 8, 1)]
+void FsrPrepareInputsCompute(int2 dispatchThreadId : SV_DispatchThreadID) {
+    PrepareInputs(dispatchThreadId);
+}

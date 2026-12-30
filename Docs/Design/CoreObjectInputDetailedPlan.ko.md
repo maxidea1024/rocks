@@ -8,7 +8,7 @@ Rocks 전체 구현 계획의 Core/Object Foundation과 입력 영역을 실제 
 
 문서의 경로·타입·API·작업 ID는 신규 엔진 저장소를 위한 제안이다. 엔진 소스가 이미 구현되었거나 예시 API가 컴파일·실행 검증되었다는 의미가 아니다. 기존 전체 기능 목표와 Blueprint 제외·커스텀 언어 정책을 유지한다. 함께 제공하는 작업 목록 52개와 파일 목록 297개는 본문과 같은 데이터로 관리한다.
 
-상세안 1.2는 전체 계획 개정 1.4의 UI 방향 전환(웹 에디터 미채택, 게임 UI와 에디터의 단일 UI 툴킷)에 맞춰 text owner·focus 규약과 InputProfileEditor 파일 경로를 정리하고, UI·에디터가 의존하는 리플렉션 계약 CU1–CU8을 [UI 툴킷 설계](UiToolkit.ko.md)에 연결한다.
+상세안 1.2는 전체 계획 개정 1.4의 UI 방향 전환(웹 에디터 미채택, 게임 UI와 에디터의 단일 UI 툴킷)에 맞춰 text owner·focus 규약과 InputProfileEditor 파일 경로를 정리하고, UI·에디터가 의존하는 리플렉션 계약 CU1–CU8을 [UI 툴킷 설계](UiToolkit/README.ko.md)에 연결한다.
 
 ## 1. 안정성·확장성 원칙과 첫 완료 지점
 
@@ -37,7 +37,7 @@ Unreal Core의 개별 기능에 대해 Rocks에서도 가능한지 묻는다면 
 
 예측 가능한 이름과 동작이 드러나는 최소 절차를 우선한다. 겉모양을 위한 추상화, 무분별한 설계 패턴과 타입 분류 접두사를 추가하지 않는다. 내부 Registry·scope를 매번 조합하는 상용구는 기본 경로에서 최소화하되 안전성 검사와 오류 원인은 숨기지 않는다. API는 사용자가 해결할 작업을 기준으로 설계한다. 대표 사용 예제에서 내부 Registry·scope·식별자 조립이 반복되면 기본 경로의 책임 배치를 재검토한다. 타입·상태·생명주기·컨테이너·할당기 조회 및 변경은 일관된 이름과 최소 단계로 제공하고, 정적 선언 정보와 객체의 동적 등록 정보를 혼동하지 않도록 구분한다. 코드 주석은 호출법, 소유권, 실패와 사용 시 주의사항을 중심으로 작성한다.
 
-실행 문맥을 자동으로 알아낼 수 없는 호출에서는 World를 추정하지 않는다. 다중 World·PIE와 독립 Registry를 지원하고, 객체는 유효한 Borrow를 유지하며 메타데이터는 Registry·모듈 수명을 보호하는 lease를 사용한다. 편의 API는 기존 수명·스레드·문맥 검증을 우회하지 않는다. 복구 가능한 오류와 불변식 위반을 구분하며, `Result<bool>`의 성공 여부를 실제 상태처럼 해석할 수 있는 API는 사용하지 않는다. 제시한 편의 명칭은 컴파일·실행 테스트 전까지 구현 완료를 뜻하지 않는다.
+실행 문맥을 자동으로 알아낼 수 없는 호출에서는 World를 추정하지 않는다. 다중 World·Tryout과 독립 Registry를 지원하고, 객체는 유효한 Borrow를 유지하며 메타데이터는 Registry·모듈 수명을 보호하는 lease를 사용한다. 편의 API는 기존 수명·스레드·문맥 검증을 우회하지 않는다. 복구 가능한 오류와 불변식 위반을 구분하며, `Result<bool>`의 성공 여부를 실제 상태처럼 해석할 수 있는 API는 사용하지 않는다. 제시한 편의 명칭은 컴파일·실행 테스트 전까지 구현 완료를 뜻하지 않는다.
 
 ### 1.2 구현 수준의 구분
 
@@ -56,7 +56,7 @@ R0/R1은 첫 4주의 prototype 목표이며 production Foundation 완료 선언�
 
 내부 C++ 타입은 namespace `rocks` 아래의 Object/Entity/Component/TransformComponent/Allocator/InputBackend처럼 역할로 명명한다. 분류용 U/F/A/I/T/E/R 접두사를 추가하지 않으며 예제에서는 namespace 내부 표기를 생략한다. 외국 SDK의 고유 명칭은 변환하지 않는다. macro에는 ROCKS_를 사용할 수 있고, foreign C ABI의 `rocks_` symbol/opaque handle 또는 소수 export+versioned function table은 실제 C/커스텀 언어 glue의 충돌·생성/해제·진단 시험 후 확정할 후보다. namespace만으로 C linkage 충돌이 해결된다고 가정하지 않는다. TypeId/FieldId는 이름 변경과 독립이다.
 
-도구 이름은 Rocks Build·Rocks Meta·Rocks Lens이며 전체 에디터는 Rocks Studio다. 이번 계획은 구현 코드가 아닌 산출물·계약·검증 순서다. Windows x64와 macOS ARM64를 필수 개발 기준으로 두고, Intel Mac 또는 Windows ARM64는 별도 target 지원표로 검증한다. 선택 target의 부재와 두 필수 OS의 미검증을 같은 완료 상태로 처리하지 않는다.
+도구 이름은 Rocks Build·Rocks Meta·Rocks Lens이며 전체 에디터는 Rocks Strata다. 이번 계획은 구현 코드가 아닌 산출물·계약·검증 순서다. Windows x64와 macOS ARM64를 필수 개발 기준으로 두고, Intel Mac 또는 Windows ARM64는 별도 target 지원표로 검증한다. 선택 target의 부재와 두 필수 OS의 미검증을 같은 완료 상태로 처리하지 않는다.
 
 ## 2. 모듈 의존성과 조립 위치
 
@@ -351,7 +351,7 @@ String은 UTF-8 소유, StringView는 길이 포함 view다. byte count와 code 
 
 Guid의 128-bit POD 표현은 C01의 Base/Guid.h에 둔다. C13의 Core/Guid.h는 생성·parse·format helper만 추가한다. Guid 생성은 OS random backend를 사용하고 TypeId/FieldId/ActionId는 source control의 manifest로 유지한다. 타입 rename으로 ID가 바뀌지 않는다. hash는 runtime lookup용과 콘텐츠 digest용을 구분한다. Path는 플랫폼 정규화·case 정책을 노출하며 문자열의 locale 변환으로 파일 identity를 결정하지 않는다.
 
-LocalTransform은 double translation·quaternion·diagonal scale, WorldAffine은 affine matrix다. 비균일 scale과 rotation이 만드는 shear를 계산 결과에 보존한다. KeepWorld reparent가 local TRS로 표현되지 않으면 명시 오류를 반환한다. normal inverse-transpose·음수 determinant·singular inverse·bounds를 CF04/CT06에 포함한다. 산술 알고리즘은 검증된 backend를 adapter로 호출하며 자체 scalar/SIMD 수학 라이브러리를 새로 구현하지 않는다. 파일/ABI layout은 backend SIMD layout과 분리한다.
+LocalTransform은 quaternion·translation·diagonal scale(모든 성분 double — UE FTransform), WorldAffine은 affine matrix다. 비균일 scale과 rotation이 만드는 shear를 계산 결과에 보존한다. KeepWorld reparent가 local TRS로 표현되지 않으면 명시 오류를 반환한다. normal inverse-transpose·음수 determinant·singular inverse·bounds를 CF04/CT06에 포함한다. 산술 알고리즘은 검증된 backend를 adapter로 호출하며 자체 scalar/SIMD 수학 라이브러리를 새로 구현하지 않는다. 파일/ABI layout은 backend SIMD layout과 분리한다.
 
 ### 7.4 수학 backend 선정·adapter Gate
 
@@ -361,7 +361,7 @@ C15는 수학 알고리즘 개발 과제가 아니다. GLM·Realtime Math·Direc
 
 후보 manifest·ADR·MathBackendAdapter/TransformAdapter·conformance 시험이 C15 산출물이다. 라이브러리를 선정하기 전 상태는 미결정이며 candidate 이름만으로 지원 PASS를 선언하지 않는다. 선정 실패는 C15 미완료이고 Object R1을 임시 수학 구현 때문에 지연하지 않는다.
 
-Vec3/Quat/Mat4는 f32 local/render 저장형이며 f64 Vec3d/Mat4d/WorldPosition을 별도 제공한다. vendor register·padding·CPU별 ABI를 serialization·VM·C ABI로 전달하지 않는다. DirectXMath의 f32 범위와 f64 World 요구를 분리하여 검증한다. column vector `p′=M×p`, `world=parent×local` 규약을 유지하고 row-vector backend의 순서·전치 변환을 adapter에서 처리한다. 전역 원점 차감은 f64에서 수행한 뒤 범위를 확인하여 f32로 변환한다.
+Vec3/Quat/Mat4는 f32 local/render 저장형이며 f64 Vec3d/Mat4d/WorldPosition을 별도 제공한다. vendor register·padding·CPU별 ABI를 serialization·VM·C ABI로 전달하지 않는다. DirectXMath의 f32 범위와 f64 World 요구를 분리하여 검증한다. 행렬 규약은 UE 5.8과 같은 row vector `p′=p·M`, `world=local×parent`다(2026-11-17 column vector `p′=M×p`·`world=parent×local`에서 전환, [전체 구현 계획](EngineImplementationPlan.ko.md) 2.2절). column-vector backend를 쓰면 순서·전치 변환을 adapter에서 처리한다. 좌표계·단위도 UE와 같은 왼손 +X 전방·+Y 오른쪽·+Z 위, cm다. 전역 원점 차감은 f64에서 수행한 뒤 범위를 확인하여 f32로 변환한다.
 
 공개 signature와 storage ABI에 vendor 타입을 노출하지 않되, vendor header 완전 비공개와 모든 작은 연산의 inline·무비용 wrapper를 동시에 보장하지 않는다. 내부 detail inline header의 제한된 compile dependency와 private translation unit+LTO/batch 방식을 비교한다. 전자는 macro 격리·재컴파일 범위, 후자는 호출·load/store·shuffle 비용을 측정한다. 단일 벡터 연산마다 virtual dispatch/CPU 검사를 수행하지 않으며 batch kernel 진입에서만 runtime ISA를 선택한다. baseline x64/SSE2와 ARM64/NEON을 검증하고 선택 AVX2/FMA는 CPU·OS state 조건 및 baseline/확장 코드 분리를 확인한다.
 
@@ -369,7 +369,7 @@ MX01–08은 API/의존·수치 예외·규약 왕복·큰 좌표·ISA/플랫폼
 
 ### 7.5 Core 시간·가변/고정 step
 
-Core/Time의 ClockService.h/.cpp와 StepPlanner.h/.cpp를 정확히 4개 계획 파일로 추가한다. Platform clock을 주입하고 Monotonic/Frame/Game/Fixed/UI clock을 명시 ID·epoch로 구분한다. monotonic timeout·IO·trace·UI pump는 game pause/dilation과 독립이다. World·PIE·physics 연결은 상위 모듈이며 Core가 해당 header를 include하지 않는다.
+Core/Time의 ClockService.h/.cpp와 StepPlanner.h/.cpp를 정확히 4개 계획 파일로 추가한다. Platform clock을 주입하고 Monotonic/Frame/Game/Fixed/UI clock을 명시 ID·epoch로 구분한다. monotonic timeout·IO·trace·UI pump는 game pause/dilation과 독립이다. World·Tryout·physics 연결은 상위 모듈이며 Core가 해당 header를 include하지 않는다.
 
 가변 Update는 frame당 1회 delta를, 고정 Update는 scaled accumulator에 realDelta×scale을 더한 뒤 고정 h를 소비한 StepPlan을 받는다. time dilation은 h를 매번 변경하지 않고 step 실행 빈도에 적용한다. scale은 finite·0 이상, 0은 pause다. 음수는 역재생이 아닌 오류이며 seek/replay는 별도 경로다. scale을 delta와 accumulator에 중복 적용하지 않는다. fixed/variable 양쪽 등록은 명시 선택이고 같은 동작의 중복 실행을 방지한다.
 
@@ -466,9 +466,9 @@ RegisterObjectType은 TypeSchema와 중첩 field/name/attribute 배열·문자�
 
 클래스를 데이터로 선택·보관하고 인스턴스를 만들 수 있는 런타임 메타클래스는 필수 후속 범위다. Core 선행 설계에서는 `TypeSchema`의 불변 선언 데이터, Registry별 등록 레코드와 lease, 영속 `TypeId`, ABI/module revision을 구분한다. 타입 제한 클래스 참조, 안전한 인스턴스 생성, 클래스 기본값·서브오브젝트와 반영 필드·함수는 상위 기능의 요구를 충족하도록 확장한다. 구체 이름 및 공개 API는 생성기·World 통합과 교차 검증 후 확정한다.
 
-등록된 `TypeId`에 대한 `ObjectRegistry::NewObject<Object>(access, typeId)`의 현재 낮은 수준 생성 경로와 편의 클래스 참조·클래스 기본값 기능을 구분한다. 생성 경로는 등록된 타입의 생성 가능성·context·트랜잭션을 검사해야 하며, 생성 실패는 부분 객체·등록 참조를 남기지 않는다. 직렬화된 타입 참조는 이름이나 원시 주소가 아니라 안정 식별자를 사용하고, 모듈 reload·PIE 종료 뒤의 오래된 revision은 명시적으로 거부한다. 상세 정책과 단계는 [런타임 클래스 메타데이터 설계](RuntimeClassMetadata.ko.md)를 따른다.
+등록된 `TypeId`에 대한 `ObjectRegistry::NewObject<Object>(access, typeId)`의 현재 낮은 수준 생성 경로와 편의 클래스 참조·클래스 기본값 기능을 구분한다. 생성 경로는 등록된 타입의 생성 가능성·context·트랜잭션을 검사해야 하며, 생성 실패는 부분 객체·등록 참조를 남기지 않는다. 직렬화된 타입 참조는 이름이나 원시 주소가 아니라 안정 식별자를 사용하고, 모듈 reload·Tryout 종료 뒤의 오래된 revision은 명시적으로 거부한다. 상세 정책과 단계는 [런타임 클래스 메타데이터 설계](RuntimeClassMetadata.ko.md)를 따른다.
 
-UI·에디터가 의존하는 리플렉션 확장(편집 메타데이터 어휘·함수·이벤트·속성 경로·변경 통지·동적 속성·텍스트 위치 변환·필드 형식 확장)은 [UI 툴킷 설계](UiToolkit.ko.md) §7의 CU1–CU8로 정의한다. 구현 시점은 항목별로 조정할 수 있으나 형식은 Foundation Gate 전에 Object·Archive 계약과 함께 확정한다. 필드 형식 확장(CU8)은 enum·구조체·배열 필드를 다루므로 9.3절의 초기 지원 범위와 함께 검토한다.
+UI·에디터가 의존하는 리플렉션 확장(편집 메타데이터 어휘·함수·이벤트·속성 경로·변경 통지·동적 속성·텍스트 위치 변환·필드 형식 확장)은 [UI 툴킷 설계](UiToolkit/README.ko.md) §7의 CU1–CU9로 정의한다. 구현 시점은 항목별로 조정할 수 있으나 형식은 Foundation Gate 전에 Object·Archive 계약과 함께 확정한다. 필드 형식 확장(CU8)은 enum·구조체·배열 필드를 다루므로 9.3절의 초기 지원 범위와 함께 검토한다.
 
 ### 9.2 Archive 계약
 
@@ -562,7 +562,7 @@ void Clear(ObjectWriteContext&, AnyObjectRef&) noexcept;
 
 ObjectRef의 raw handle storage를 일반 public copy-assignment로 다른 owner에 복사하지 못하게 한다. generated accessor·GcArray가 owner identity를 알고 barrier를 호출한다. 같은 owner의 GcArray buffer 재배치는 기존 edge를 실패 없이 이전하는 내부 noexcept 연산이다. 다른 owner로의 clone은 remap·검증·barrier를 거친다.
 
-ObjectRef를 stack/native Array에 복사하는 것으로 root가 생성되지는 않는다. MetaCompiler는 reflected Object raw pointer·비추적 reference container를 오류로 판정한다. visitor 없는 custom container는 managed field로 등록할 수 없다. VM stack/root provider는 후속 등록 계약을 사용하며 Foundation에서 VM을 구현할 필요는 없다.
+ObjectRef를 stack/native Array에 복사하는 것으로 root가 생성되지는 않는다. MetaCompiler는 reflected Object raw pointer·비추적 reference container를 오류로 판정한다. visitor 없는 custom container는 managed field로 등록할 수 없다. Sparks VM은 GC root를 제공하지 않으며(전체 계획 23.2절) Foundation에서 VM을 구현할 필요는 없다.
 
 ### 11.3 Borrow와 read phase
 
@@ -594,7 +594,7 @@ publication 전 Initialize는 값 계산과 ConstructionContext journal이 소�
 
 ### 12.2 ClassDefaults·instancing
 
-ClassDefaults는 TypeId/revision별 불변 archetype이다. 순서는 native default → class default → prefab/variant → instance override → 명시 spawn parameter다. Foundation은 class default와 instance override까지 테스트하고 prefab importer는 후속으로 연결한다. default subobject는 SubobjectGuid와 인스턴스별 clone/remap을 갖는다. 가변 component를 모든 instance가 공유하지 않는다.
+ClassDefaults는 TypeId/revision별 불변 기본값 레코드다(객체가 아니다 — [RuntimeClassMetadata](RuntimeClassMetadata.ko.md) '클래스 기본값 결정'). 순서는 native default → script field 초기값(이 둘의 결과가 class default 레코드다) → prefab/variant → instance override → 명시 spawn parameter다. Foundation은 class default와 instance override까지 테스트하고 prefab importer는 후속으로 연결한다. default subobject는 SubobjectGuid와 인스턴스별 clone/remap을 갖는다 — 레코드 밖이며 prefab과 함께 후속으로 들어온다. 가변 component를 모든 instance가 공유하지 않는다.
 
 ~~~cpp
 Result<OwnedObjectGraph> AllocateObjectGraph(const GraphPlan&);
@@ -603,9 +603,11 @@ Result<void> RemapReferences(ConstructionContext&, const RemapTable&);
 Result<PublishedGraph> CommitObjectGraph(ConstructionContext&);
 ~~~
 
+`ApplyDefaults`는 C++ 타입에 레코드를 다시 적용하지 않는다(생성자가 같은 값을 만든다 — Debug에서 대조만 한다). Sparks 타입은 필드 초기값 덮기만 적용하고, 그 위에 prefab/variant·instance override·spawn parameter를 쓴다. default subobject의 SubobjectGuid·인스턴스별 remap은 Prefab PF1(선언형 default subobject — [Prefab](Prefab/03-ArchetypeSpawnOverride.ko.md) 3.2절, SubobjectGuid = 소유 필드의 FieldId)이다.
+
 OwnedObjectGraph와 ConstructionContext는 move-only다. Commit은 context를 참조로 받아 먼저 검증하고 성공할 때만 ownership을 PublishedGraph로 이전한다. 실패하면 caller의 context에 cleanup ownership이 그대로 남으며 재시도 또는 rollback할 수 있다. moved-from context가 실패 cleanup의 유일 정보를 잃는 API를 구현하지 않는다.
 
-원본 GUID·Outer·transient/editor-only·soft external reference 복사 정책을 type/schema가 선언한다. 기본값/TypeInfo는 ModuleLease를 유지한다. 특정 World actor를 ClassDefaults가 강하게 보존하지 않게 검증한다.
+원본 GUID·Outer·transient/editor-only·soft external reference 복사 정책을 type/schema가 선언한다. 기본값/TypeInfo는 ModuleLease를 유지한다. 특정 World actor를 ClassDefaults가 강하게 보존하지 않게 검증한다(C++ 레코드의 강한 참조는 구조적으로 null이고, 레코드의 World 객체 참조는 거부한다).
 
 ## 13. GC의 단계별 구현과 수거 규약
 
@@ -696,7 +698,7 @@ C06에서 move-only Function과 loader 비의존 ModuleLease를 먼저 도입한
 | 3주 | C09–C11: 참조·생성·full GC | CT stress seed와 graph oracle | root/weak 경합·오수거 |
 | 4주 | C12·R1 통합: destroy·shutdown | 후속 Task/Archive 계약 검토 | 종료 deadlock·leak·type 조기 해제 |
 
-첫 실행은 FoundationTests에서 LeafObject, PairObject, ArrayOwner를 생성하여 strong cycle을 구성하고, RootRef를 제거한 뒤 full GC로 모두 회수하는 경로다. stale WeakRef, 실패한 생성, DestroyRequested인 root 보유 객체, 반복 boot/shutdown을 같은 runner에서 검증한다. 화면·에셋·게임 모듈은 필요하지 않다.
+첫 실행은 FoundationTests에서 LeafObject, PairObject, ArrayOwner를 생성하여 strong cycle을 구성하고, RootRef를 제거한 뒤 full GC로 모두 회수하는 경로다. stale WeakObjectRef, 실패한 생성, DestroyRequested인 root 보유 객체, 반복 boot/shutdown을 같은 runner에서 검증한다. 화면·에셋·게임 모듈은 필요하지 않다.
 
 ### 15.3 작업 완료 규칙
 
@@ -730,7 +732,7 @@ C06에서 move-only Function과 loader 비의존 ModuleLease를 먼저 도입한
 | C20 | R2-A / C19 | Clang 메타 생성기 — AST schema·trace 생성·재생성 최소화 | CT10;CT12 |
 | C21 | R2-B / C12;C14;C20 | managed field/container — owner-aware edge·GcArray·구조 mutation version | CT18 |
 | C22 | R2-B / C17;C21 | 점진 GC phase — barrier·root flush·cutoff·epoch·bounded queue | CT18;CT19 |
-| C23 | R2-B / C19;C21 | 기본값·복제 — ClassDefaults·SubobjectGuid·cycle remap·Archive bridge | CT16 |
+| C23 | R2-B / C19;C21 | 기본값·복제 — ClassDefaults(불변 기본값 레코드·override 집합·차이 저장, 구현은 A5 — RuntimeClassMetadata '클래스 기본값 결정')·SubobjectGuid(default subobject·인스턴스별 remap — Prefab PF1)·cycle remap·Archive bridge | CT16 |
 | C24 | R2-B / C18;C22;C23 | 수명 통합 — task/IO/backend/type lease·재진입·정상 retire·scope ledger | CT20;CT21;CT22;NL03;NL06–08 |
 | C25 | R2-B / C20;C23 | schema migration — unknown field·version·golden fixtures | CT11;CT16 |
 | C26 | R2-B / C15;C24;C25 | Foundation 필수 Gate — CF01–12·Win/Mac·누수/하네스·CPU/Task/GC/memory viewer·report | CT01–24;MX01–08;TK01–06;NL01–03/06–08(CPU);HT01–06;OB01–06(CPU) |
@@ -765,7 +767,7 @@ CF 항목은 이번 상세안의 검증 묶음이다. 전체 계획의 Core Gate
 
 #### API 사용성 검증
 
-CF02·CF06·CF10의 실사용 fixture는 클래스 정적 타입, 객체 실제 타입, 객체의 생성·파괴·상태, 컨테이너 및 할당기 기본 경로를 공개 API만으로 작성한다. 동일한 작업에서 내부 Registry나 문맥 설정이 반복되면 API 설계를 재검토한다. 정상 코드와 함께 생성 선언 누락·상속 오류, 다른 World·PIE·스레드, 만료된 객체, Registry 종료·모듈 해제, 생성기 오류와 `Result` 성공/상태 혼동을 검사한다.
+CF02·CF06·CF10의 실사용 fixture는 클래스 정적 타입, 객체 실제 타입, 객체의 생성·파괴·상태, 컨테이너 및 할당기 기본 경로를 공개 API만으로 작성한다. 동일한 작업에서 내부 Registry나 문맥 설정이 반복되면 API 설계를 재검토한다. 정상 코드와 함께 생성 선언 누락·상속 오류, 다른 World·Tryout·스레드, 만료된 객체, Registry 종료·모듈 해제, 생성기 오류와 `Result` 성공/상태 혼동을 검사한다.
 
 각 fixture에는 실제 컴파일·실행 및 실패 원인에 대한 독립 oracle을 둔다. 주석·문서의 사용법과 실제 선언, 수명·오류 규약의 일치 여부를 담당 외 검토자가 교차 확인한다. 구현되지 않은 편의 API나 미실행 플랫폼 테스트는 완료로 표시하지 않는다.
 
@@ -817,7 +819,7 @@ C00/C06부터 TestClock·DeterministicExecutor·NFailAllocator·GoldenFixture를
 | OB03–04 | queue loss·partial trace·metadata unload·중간 capture baseline; allocator/임계 구간 재귀·대기 없음 |
 | OB05–06 | shutdown/hang/crash bounded flush·truncated 표시; headless/live/offline schema/clock·두 capture 비교 |
 
-NL04의 PIE/streaming·NL05의 GPU device loss와 GPU 관측은 26절의 상위 시스템 최초 Gate에서 실제 backend로 확장한다. CPU fake 통과로 그 항목을 완료 처리하지 않는다. PR은 작은 deterministic suite, 야간은 seed/fault/stress/sanitizer, release는 두 필수 OS와 지원 장치 matrix를 실행한다. flaky 재시도 통과로 원인을 숨기지 않으며 quarantine된 필수 검사는 미완료로 집계한다. 영향 suite 선택·병렬 실행으로 시간을 줄이되 오류 경로를 삭제하지 않는다.
+NL04의 Tryout/streaming·NL05의 GPU device loss와 GPU 관측은 26절의 상위 시스템 최초 Gate에서 실제 backend로 확장한다. CPU fake 통과로 그 항목을 완료 처리하지 않는다. PR은 작은 deterministic suite, 야간은 seed/fault/stress/sanitizer, release는 두 필수 OS와 지원 장치 matrix를 실행한다. flaky 재시도 통과로 원인을 숨기지 않으며 quarantine된 필수 검사는 미완료로 집계한다. 영향 suite 선택·병렬 실행으로 시간을 줄이되 오류 경로를 삭제하지 않는다.
 
 ## 17. 입력 시스템 경계와 확장 계약
 
@@ -931,7 +933,7 @@ InputTimestamp에는 정규화된 monotonic 값, source clock domain, quality(So
 
 문자열·touch 배열은 bounded payload block lease로 소유한다. SDK event pointer나 stack buffer를 저장하지 않는다. Input lane이 queue를 drain하여 state/action snapshot을 publish하고 소비자는 immutable frame/tick snapshot을 읽는다. snapshot 교체와 storage 재사용에는 reader epoch 또는 복사 소유권을 사용한다.
 
-Host가 routing admission 때 opaque InputRouteToken(routeId/generation)과 user/session epoch를 기록하고 focus 전환을 같은 route stream의 경계로 선형화한다. 아직 route를 정하지 않은 raw 수집 event에는 미지정 상태를 사용하며, 과거 event를 새 route에 재해석하지 않는다. 구 route의 key-up은 physical state 정리에만 사용할 수 있다. TextEvent에는 TextSessionId/generation과 composition/commit sequence를 추가하고 종료된 session의 늦은 commit을 거부한다. IT19는 같은 WindowEpoch의 text A/B 전환·PIE 재생성·지연 callback을 검사한다.
+Host가 routing admission 때 opaque InputRouteToken(routeId/generation)과 user/session epoch를 기록하고 focus 전환을 같은 route stream의 경계로 선형화한다. 아직 route를 정하지 않은 raw 수집 event에는 미지정 상태를 사용하며, 과거 event를 새 route에 재해석하지 않는다. 구 route의 key-up은 physical state 정리에만 사용할 수 있다. TextEvent에는 TextSessionId/generation과 composition/commit sequence를 추가하고 종료된 session의 늦은 commit을 거부한다. IT19는 같은 WindowEpoch의 text A/B 전환·Tryout 재생성·지연 callback을 검사한다.
 
 공유 물리 DeviceHub와 action 소비 scope를 분리한다. Host는 opaque InputConsumerScope를 session·route generation에 연결하고 종료 시 admission을 닫는다. InputCore에는 World/Widget 타입을 도입하지 않는다. AdvanceInput과 QueryAction/CopyActionEvents는 InputReadKey의 scope/generation·user·update domain·clock epoch·tick을 같은 history key로 사용한다. UIRealTime·gameplay fixed/frame·replay 영역의 같은 숫자 tick을 합치지 않는다. route 전환·재시작에는 새 scope generation 또는 clock epoch를 사용하고 기존 key를 재해석하지 않는다. 종료 scope에는 ScopeExpired, 보존 구간 밖에는 HistoryExpired를 반환하며 다른 scope의 최신 결과를 대체 반환하지 않는다. 종료 시 cancel batch의 소비·명시 폐기까지 기록한 뒤 scope를 회수하며, 지연 조회자가 소멸 scope의 terminal event를 받지 못하는 경우에도 expired 오류를 명시한다.
 
@@ -977,7 +979,7 @@ macOS는 AppKit window event의 keyboard/mouse와 GameController의 검증된 co
 
 텍스트를 key code→문자로 직접 변환하지 않는다. Windows text service는 PlatformWindow의 TSF adapter로 분리하고 composition start/update/end, commit, selection, caret rectangle을 계약으로 둔다. 한국어·일본어·중국어 조합, dead key, surrogate/emoji, 조합 취소를 검증한다. OS API의 UTF-16 위치와 엔진 UTF-8 byte 위치를 명시 변환하며 UI cursor는 grapheme 경계를 사용한다. grapheme·BiDi·shaping은 별도 text library adapter 책임이다. [D8](https://learn.microsoft.com/en-us/windows/win32/tsf/text-services-framework)
 
-macOS text service는 NSTextInputClient를 구현한 native view adapter로 composition/marked text·선택 범위·replacement·commit·caret rectangle을 연결한다. Windows TSF와 같은 TextSessionId/route generation·정확히 한 번 commit·취소 계약을 따르되 vendor API를 통합 enum으로 흉내 내지 않는다. UTF-16 range와 UTF-8 byte/grapheme 위치를 명시 변환한다. 한 route에는 text owner(UI 툴킷에서 focus를 가진 편집 widget) 하나만 두고, IME 조합 중 focus/PIE 교체·늦은 commit·dead key·한국어/일본어/중국어·emoji를 두 OS에서 실물 시험한다. [D15](https://developer.apple.com/documentation/appkit/nstextinputclient)
+macOS text service는 NSTextInputClient를 구현한 native view adapter로 composition/marked text·선택 범위·replacement·commit·caret rectangle을 연결한다. Windows TSF와 같은 TextSessionId/route generation·정확히 한 번 commit·취소 계약을 따르되 vendor API를 통합 enum으로 흉내 내지 않는다. UTF-16 range와 UTF-8 byte/grapheme 위치를 명시 변환한다. 한 route에는 text owner(UI 툴킷에서 focus를 가진 편집 widget) 하나만 두고, IME 조합 중 focus/Tryout 교체·늦은 commit·dead key·한국어/일본어/중국어·emoji를 두 OS에서 실물 시험한다. [D15](https://developer.apple.com/documentation/appkit/nstextinputclient)
 
 ### 19.3 마우스와 pointer
 
@@ -1101,7 +1103,7 @@ RebindSession은 대상 user/action, 허용 device class, axis threshold, modifi
 
 Platform system reserved 동작 → 활성 window/사용자 → text/IME와 modal UI → 일반 UI → native viewport → gameplay context 순으로 전달 자격을 판정한다. 실제 소비 우선순위는 route policy로 설정하되 하나의 event를 UI와 gameplay 양쪽에서 독립 소비하지 않게 한다. UI와 gameplay 모두 필요한 action은 Shared로 명시한다.
 
-에디터와 게임 UI는 같은 UI 툴킷의 focus 하나로 text focus를 관리한다. TSF·NSTextInputClient의 composition/commit은 focus를 가진 text widget에 한 번만 전달한다. viewport(SubViewport widget)와 UI widget의 focus는 같은 focus tree의 token으로 Host가 관리하며, focus 요청에는 WindowEpoch·PIE session·LocalPlayer를 포함한다. viewport 첫 클릭은 기본적으로 focus 획득만 수행하고 gameplay 전달 여부는 명시 옵션이다.
+에디터와 게임 UI는 같은 UI 툴킷의 focus 하나로 text focus를 관리한다. TSF·NSTextInputClient의 composition/commit은 focus를 가진 텍스트 편집 Element에 한 번만 전달한다. viewport(viewport Element)와 UI Element의 focus는 같은 사용자 focus 경로(UI 툴킷 설계 3.9절)의 token으로 Host가 관리하며, focus 요청에는 WindowEpoch·Tryout session·LocalPlayer를 포함한다. viewport 첫 클릭은 기본적으로 focus 획득만 수행하고 gameplay 전달 여부는 명시 옵션이다.
 
 modal을 열면 기존 gameplay action을 취소한다. 닫은 후에는 require-release 규칙을 적용한다. split-screen의 UI focus는 LocalUser별로 관리하며 OS의 foreground window 상태와 분리한다. gamepad navigation은 focusable tree·direction policy·repeat 설정을 사용하고 pointer 좌표가 없다는 이유로 임의 mouse 위치를 생성하지 않는다.
 
@@ -1109,7 +1111,7 @@ modal을 열면 기존 gameplay action을 취소한다. 닫은 후에는 require
 
 InputProfileEditor는 Action/Binding/Context 목록, processor parameter property panel, conflict report, 실제 장치 입력 표시, 현재 effective binding/glyph 미리보기를 제공하는 후속 도구다. runtime과 같은 schema·validator·CompileInputProfile을 호출한다. undo/redo는 profile transaction 단위이며 preview 실패가 저장된 profile을 훼손하지 않는다. 첫 I0/I1은 CLI probe와 fixture 파일로 충분하다.
 
-인게임 UI와 에디터 UI의 입력 연결은 WidgetFocus/Navigation/TextSession 계약으로 정의한다. designer preview는 synthetic input과 real input을 선택하고 preview route epoch로 실제 게임 세션과 격리한다. UI layout/render/designer 자체는 [UI 툴킷 설계](UiToolkit.ko.md)의 후속 작업이며 InputCore 선행 조건이 아니다.
+인게임 UI와 에디터 UI의 입력 연결은 사용자 focus 경로(`ui::User`)·navigation·TextSession 계약으로 정의한다. designer preview는 synthetic input과 real input을 선택하고 preview route epoch로 실제 게임 세션과 격리한다. UI layout/render/designer 자체는 [UI 툴킷 설계](UiToolkit/README.ko.md)의 후속 작업이며 InputCore 선행 조건이 아니다.
 
 ### 22.3 컷씬·개발자 콘솔·언어
 
@@ -1117,7 +1119,7 @@ InputProfileEditor는 Action/Binding/Context 목록, processor parameter propert
 
 개발자 명령 콘솔은 text consumer와 command dispatcher다. 게임 console hardware backend와 별개다. shipping build에서는 명시적으로 허용한 명령만 노출하며 text focus 중 이동·발사 action이 발생하지 않아야 한다.
 
-자체 언어 Sparks(전체 계획 23절, [Sparks 언어 설계](SparksLanguage.ko.md))에는 InputAction 필드(`Action("…")`)와 선언형 연결(`on Jump.Pressed()`), action 값 조회, 유지 자원으로서의 input context, rebinding/profile API를 typed binding으로 제공한다. Blueprint와 시각적 gameplay script graph는 지원하지 않는다. 연결 항목은 session 연결 표의 key와 handler ID만 보유하고 revision lease를 보유하지 않는다. 연결은 구독자 Detach·World 종료·`on` 선언이 바뀌는 reload에서 해제되고 함수 본문 reload에서는 유지된다. action 연결은 session의 InputConsumerScope 안의 action instance에 생성한다. callback은 Input lane에서 바로 VM에 진입하지 않고 gameplay 단계의 event batch로 전달한다. root로 연결 owner를 영구 보존하는 cycle을 만들지 않는다.
+자체 언어 Sparks(전체 계획 23절, [Sparks 언어 설계](SparksLanguage/README.ko.md))에는 InputAction 필드(`Action("…")`)와 선언형 연결(`on Jump.Pressed()`), action 값 조회, 유지 자원으로서의 input context, rebinding/profile API를 typed binding으로 제공한다. Blueprint와 시각적 gameplay script graph는 지원하지 않는다. 연결 항목은 session 연결 표의 key와 handler ID만 보유하고 revision lease를 보유하지 않는다. 연결 항목은 구독자 Detach, 원천 필드 변경, `on` 선언이 추가·삭제·변경되는 reload, CloseSession에서 삭제되고 Disable에서는 비활성으로 표시되며 함수 본문 reload에서는 유지된다. action 연결은 session의 InputConsumerScope 안의 action instance에 생성한다. callback은 Input lane에서 바로 VM에 진입하지 않고 입력 batch 스크립트 단계(Sparks 언어 설계 §5.4)로 전달한다. root로 연결 owner를 영구 보존하는 cycle을 만들지 않는다.
 
 ## 23. 재생·네트워크·헤드리스 검증
 
@@ -1164,7 +1166,7 @@ I00의 계약 검토와 schema 초안은 R1 중 병행 가능하다. InputCore�
 |---|---|---|
 | IT01 | Synthetic backend 두 종류 등록·해제·재등록 | InputCore 수정 없이 등록, late callback 안전, lease 0 |
 | IT02 | 한 frame 안 down/up/down; timestamp 동일·역순 수신 | 결정된 순서와 edge 수 보존, 최종 상태 일치 |
-| IT03 | 30/60/144 FPS·catch-up·동일 user/tick의 UI/PIE A/B scope | 동일 command, delta 중복 0, scope/clock 혼합 0 또는 명시 expired |
+| IT03 | 30/60/144 FPS·catch-up·동일 user/tick의 UI/Tryout A/B scope | 동일 command, delta 중복 0, scope/clock 혼합 0 또는 명시 expired |
 | IT04 | event queue/payload 강제 포화 | InputGap 기록, Cancelled/neutral/resync, stuck key 0 |
 | IT05 | 장치 slot 재사용·USB 제거·재연결 | stale generation 거부, require-release, 사용자 오배정 0 |
 | IT06 | Win Alt-Tab/Mac 앱 전환·focus·modal·suspend/resume | gameplay 취소, 복귀 순간 발사/이동 edge 0 |
@@ -1180,7 +1182,7 @@ I00의 계약 검토와 schema 초안은 R1 중 병행 가능하다. InputCore�
 | IT16 | profile 교체 중 held key·schema migration 실패 | tick 경계 원자 적용, require-release, rollback |
 | IT17 | haptic queue full·owner destroy·disconnect·stop | stop 누락 0, finite TTL, ticket terminal 1회 |
 | IT18 | raw/semantic 두 provider의 같은 source | 선언한 owner만 전달, Steam action 이중 평가 0 |
-| IT19 | web/native·PIE A pause/B 진행·재시작·hotplug·지연 query | 중복/타 scope 반환 0, 구 epoch 무효, terminal cancel 소비·폐기 추적 |
+| IT19 | web/native·Tryout A pause/B 진행·재시작·hotplug·지연 query | 중복/타 scope 반환 0, 구 epoch 무효, terminal cancel 소비·폐기 추적 |
 | IT20 | 컷씬 중첩·skip·abort·seek·owner destroy | 재생 유지 seek는 token 유지, 종료 시 반환·skip context 정합 |
 | IT21 | record→replay·seek·잘못된 길이/버전 | command hash 일치 또는 명시 decode 오류 |
 | IT22 | server CPU-only·prediction resim·fake output | SDK/GPU 링크 없음, haptic/UI side effect 중복 0 |
@@ -1196,7 +1198,7 @@ callback 수신→Input lane drain→action publish→simulation 소비의 p50/p
 초기 성능 예산은 4 local user·16 device·1,000 compiled binding에서 action 평가 0.2 ms p95, InputCore heap의 frame 중 allocation 0회를 탐색 목표로 둔다. 기준 CPU·build·tick·profile을 고정한 뒤 실측하여 확정한다. 목표 미달이면 profiler 기반으로 최적화하며 입력 손실이나 critical section 생략으로 개선하지 않는다.
 
 
-I13은 standalone composition/route-token 시험과 실제 Studio/PIE 시험을 분리한다. standalone 성공 시 실제 IT19는 NOT RUN으로 남길 수 있으며 I13 전체 완료를 뜻하지 않는다. 실제 subset에는 양OS Studio(UI 툴킷)·viewport·UI/text focus·PIE fixture가 필요하다. I15/I16은 이 외부 조건에 World/VM/cutscene 조건을 누적한다. Foundation/I0의 시작을 상위 Studio 완료에 의존시키지 않는다.
+I13은 standalone composition/route-token 시험과 실제 Strata/Tryout 시험을 분리한다. standalone 성공 시 실제 IT19는 NOT RUN으로 남길 수 있으며 I13 전체 완료를 뜻하지 않는다. 실제 subset에는 양OS Strata(UI 툴킷)·viewport·UI/text focus·Tryout fixture가 필요하다. I15/I16은 이 외부 조건에 World/VM/cutscene 조건을 누적한다. Foundation/I0의 시작을 상위 Strata 완료에 의존시키지 않는다.
 
 
 ### 24.4 입력 작업별 선행 관계
@@ -1216,7 +1218,7 @@ I13은 standalone composition/route-token 시험과 실제 Studio/PIE 시험을 
 | I10 | I1 / I09 | Win/Mac window·mouse 연결 — DPI/backing scale·relative/capture·focus·wheel·main-thread 규약 | IT06;IT09 |
 | I11 | I1 / I09 | Win/Mac 기본 gamepad — calibration·glyph origin·hotplug·user pairing·플랫폼 capability | IT05;IT10;IT11;IT12 |
 | I12 | I1 / I10;I11 | Win/Mac DeviceProbe·실물 matrix — 두 필수 OS의 capability/latency/loss·지원 패드·장치 검증 | IT24 |
-| I13 | I2 / I12 | Win/Mac text·IME·UI route — TSF/NSTextInputClient·composition·selection/caret·web/native focus | IT08;IT19(standalone/Studio subset 구분) |
+| I13 | I2 / I12 | Win/Mac text·IME·UI route — TSF/NSTextInputClient·composition·selection/caret·web/native focus | IT08;IT19(standalone/Strata subset 구분) |
 | I14 | I2 / I12 | haptics·output — finite TTL·mixer·stop mailbox·ticket terminal | IT17 |
 | I15 | I2 / I13;I14 | 게임/VM/컷씬 bridge — weak subscription·context token·side-effect ledger | IT19;IT20;IT22 |
 | I16 | I2 / I07;I15 | InputProfileEditor — schema 기반 편집·undo·검증·preview | IT15;IT16;IT19 |
@@ -1270,19 +1272,19 @@ fully concurrent GC, lock-free registry, moving/compacting heap, runtime native 
 
 ### 26.1 기존 요구의 유지
 
-이 상세안은 Rocks 전체 계획을 대체하는 축소 사양이 아니다. tags·component·prefab·asset/cook/DDC·WorldPartition·네트워크·오디오·AI/nav·physics·animation·VFX·UI 툴킷(게임 UI·에디터)·컷씬·viewport는 Object/Schema/Task의 후속 소비자다. Deferred/Forward·upscaling·GPU-driven geometry/GI·high-end post effect는 renderer 계획에 유지한다. Blueprint 제외·커스텀 언어 정책도 유지한다.
+이 상세안은 Rocks 전체 계획을 대체하는 축소 사양이 아니다. tags·component·prefab·asset/cook/에셋 너겟·WorldPartition·네트워크·오디오·AI/nav·physics·animation·VFX·UI 툴킷(게임 UI·에디터)·컷씬·viewport는 Object/Schema/Task의 후속 소비자다. Deferred/Forward·upscaling·GPU-driven geometry/GI·high-end post effect는 renderer 계획에 유지한다. Blueprint 제외·커스텀 언어 정책도 유지한다.
 
 | 후속 시스템 | 이번에 확보할 연결점 | 지금 구현하지 않아도 되는 부분 |
 |---|---|---|
 | Entity/Component/Tags/Prefab | Type/Field/Subobject ID·owner edge·clone/default | World lifecycle·tag editor·prefab importer |
-| Asset/Async/Cook/DDC | Archive·stable ID·IO lease·Task·schema version | asset database·cook farm·package format 전체 |
+| Asset/Async/Cook/에셋 너겟 | Archive·stable ID·IO lease·Task·schema version | asset database·cook farm·package format 전체 |
 | Renderer/Audio/Physics | immutable snapshot·backend completion token | 실제 GPU/audio/physics resource manager |
-| UI 툴킷·Editor·Cutscene | schema property·CU1–CU8 리플렉션 계약·transaction·input focus/context | widget layout/render·편집 화면·timeline |
+| UI 툴킷·Editor·Cutscene | schema property·CU1–CU9 리플렉션 계약·transaction·input focus/context | widget layout/render·편집 화면·timeline |
 | Material Editor·Compiler | stable ID·schema·Task·snapshot·module lease | 필수 M3/M4 그래프·preview·instance/function; M5/M6 layer |
-| Custom Language | TypeSchema·typed binding·root provider·weak subscription | VM/compiler/debugger |
+| Custom Language | TypeSchema·typed binding·약한 handle·weak subscription | VM/compiler/debugger |
 | Net/AI/Navigation | quantized command·scheduler·context epoch | replication/prediction·AI runtime·nav query |
 
-머티리얼 에디터는 반드시 구현할 후속 제품 기능이다. 그래프 편집·인스턴스·함수·레이어·native live preview·비동기 compile·DDC/cook를 전체 계획의 14.5–14.9절에 정의한다. Blueprint 제외는 gameplay visual scripting에 적용하며 shader 제작 그래프는 유지한다. C++/커스텀 언어는 parameter API로 재질을 제어한다.
+머티리얼 에디터는 반드시 구현할 후속 제품 기능이다. 그래프 편집·인스턴스·함수·레이어·native live preview·비동기 compile·에셋 너겟/cook를 전체 계획의 14.5–14.9절에 정의한다. Blueprint 제외는 gameplay visual scripting에 적용하며 shader 제작 그래프는 유지한다. C++/커스텀 언어는 parameter API로 재질을 제어한다.
 
 Core 단계에서는 stable Guid·versioned schema·Archive·Task 취소/terminal·immutable snapshot·module lease·transaction 연결 계약을 준비한다. MaterialSchema·MaterialCompiler·MaterialRuntime·EditorMaterial은 별도 상위 모듈이며 Core가 이 모듈을 include/link하지 않는다. M3/M4의 MAT0–MAT2 기본 에디터는 필수이고 layer 고도화는 M5/M6, 미지원 domain/target은 명시 상태로 확장한다. Core/Input 작업 ID 52개는 유지하되 예정 파일 수는 생성기에서 실제 집계한다. 상위 제작 기능 전체를 첫 Foundation 완료 조건에 추가하지 않는다.
 
@@ -1291,14 +1293,14 @@ Core 단계에서는 stable Guid·versioned schema·Archive·Task 취소/termina
 | 전체 요구 | Core/Input의 선행 계약 | 필수 후속·검증 시점 |
 |---|---|---|
 | 제작 템플릿·사용자 카탈로그 | C00 최소 scaffold·stable ID·transaction·무변경 출력 유지 | M3 project/module/test·M4 asset/UI/input·M5 사용자 저장/Linked 갱신; TT02–08 |
-| PIE Play/Pause/Resume/SingleStep/Stop | context epoch·clone/remap·Core clock·input route·cancel/lease·누수 ledger | M3 기본·M4 정식, 2개 이상 session 격리·1,000회 종료·PI01–06/NL04 |
-| variable/fixed tick·time dilation·병렬 tick | C15 ClockService/StepPlanner·C17 DAG/owner commit | M3/M4 World/physics/PIE 연결, TK01–06 |
+| Tryout Play/Pause/Resume/SingleStep/Stop | context epoch·clone/remap·Core clock·input route·cancel/lease·누수 ledger | M3 기본·M4 정식, 2개 이상 session 격리·1,000회 종료·PI01–06/NL04 |
+| variable/fixed tick·time dilation·병렬 tick | C15 ClockService/StepPlanner·C17 DAG/owner commit | M3/M4 World/physics/Tryout 연결, TK01–06 |
 | 필수 로그·프로파일러·상태 조회 | C06 최소·R1 ledger·C18 analyzer/viewer·C26 report | Rocks Lens 편집기 통합과 GPU/network/audio/animation별 최초 Gate; OB/NL |
 | material·lightmap bake·probe 조명 | schema/Task/IO·math adapter·revision·cancel/publish | material M3/M4, lightmap/probe M4 이후; CPU 기준/실제 renderer 검증 |
 | texture streaming·기본 콘텐츠 | allocation budget·lease·IO/decode·stable ID | 최소 mip residency/손상·취소, built-in lifetime/baseline을 실제 asset/renderer Gate에서 검증 |
 | 5개 graphics API·Deferred/Forward·upscale·고급 post | immutable snapshot·backend completion·capability·시간 history ID | D3D11/D3D12/Vulkan/OpenGL/Metal 각각 지원표·실장비 conformance; 기능별 일정은 전체 계획 |
-| UI 툴킷 Studio·viewport·인게임 UI 편집·컷씬 | Win/Mac focus/IME·transaction·schema·CU1–CU8·clock·PIE scope | 단일 UI 툴킷의 designer/runtime·Godot 오라클 GO1–GO6·sequence authoring/capture 필수; 자체 언어 이벤트 |
-| Build/Cook/DDC·분산/반복 최적화 | C00 manifest·C20 내용 동일 유지·C31 action/cache 계약 | Rocks Build·분산 executor·로컬 fallback·compile/link/cook 측정; headless 필수 |
+| UI 툴킷 Strata·viewport·인게임 UI 편집·컷씬 | Win/Mac focus/IME·transaction·schema·CU1–CU9·clock·Tryout scope | 단일 UI 툴킷의 designer/runtime·UE 5.8 근거 기준값 UV1–UV9·sequence authoring/capture 필수; 자체 언어 이벤트 |
+| Build/Cook/에셋 너겟·분산/반복 최적화 | C00 manifest·C20 내용 동일 유지·C31 action/cache 계약 | Rocks Build·분산 executor·로컬 fallback·compile/link/cook 측정; headless 필수 |
 | 전체 gameplay/AI/VFX/network/audio/nav/physics | Object/Schema/Task/context·ownership·테스트 하네스 | 각 subsystem 최초 구현부터 unit/contract/fault/concurrency·관측·누수 Gate |
 
 엔진 내부 명명은 Rocks 고유 체계를 유지하고 Blueprint는 지원하지 않는다. 자체 언어와 material/UI/animation의 전문 편집기를 구분한다. 모든 후속 구현의 검증 의무와 안정성 우선은 Foundation 이후에도 유지한다. 위 표는 구현 완료 선언이나 별도 신규 Core task가 아니며 전체 계획의 마일스톤으로 연결한다.

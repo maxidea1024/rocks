@@ -1,0 +1,69 @@
+// VoxelConeTracing voxel화 CS다(Docs/Design/Renderer 36.2절 VC2b — CRYENGINE SVOTI 모드 0처럼 opacity만, 셰이더
+// 형식에 PS storage 쓰기가 없어 compute가 메시 버퍼를 raw로 읽는다).
+// - VoxelClearBrickCompute: brick 하나(16³)를 0으로 지운다(그룹 4³ × 4³).
+// - VoxelizeOpacityCompute: 스레드마다 인스턴스 하나의 삼각형 하나를 brick voxel 좌표로 옮겨(local → voxel 행렬 —
+//   CPU가 double로 만든 float 행렬, voxelInstances에 인스턴스마다 세 행) 삼각형 AABB 안 voxel마다 분리축 판정(Akenine-Möller 삼각형 × 상자 — 닿음은 겹침)으로 겹치면
+//   opacity 1을 쓴다(VoxelTriangle.rsh — 지형 voxel화 VoxelizeTerrain.rsf와 같이 쓴다).
+// CPU 짝은 Renderer/VoxelConeTracing.cpp VoxelTriangleOverlapsBox·ComputeVoxelizeReference다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelizeConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VoxelizeParameters.rsh"
+#include "/Engine/Private/VoxelConeTracing/VoxelTriangle.rsh"
+
+// 32-bit index의 크기다.
+static const uint VoxelIndexBytes32 = 4u;
+
+[numthreads(4, 4, 4)]
+void VoxelClearBrickCompute(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= VoxelBrickSize || id.y >= VoxelBrickSize || id.z >= VoxelBrickSize) {
+        return;
+    }
+
+    voxelBrickAtlas[VoxelizePass.brick.xyz + id] = float4(0.0, 0.0, 0.0, 0.0);
+}
+
+uint VoxelLoadIndex(uint index) {
+    const uint size = VoxelizePass.mesh.w;
+    const uint address = VoxelizePass.mesh.z + index * size;
+    if (size == VoxelIndexBytes32) {
+        return voxelIndices.Load(address);
+    }
+
+    // 16-bit index는 4 byte 단어의 아래·위 절반이다(little-endian).
+    const uint word = voxelIndices.Load(address & ~3u);
+    return (address & 2u) != 0u ? (word >> 16) : (word & 0xFFFFu);
+}
+
+float3 VoxelLoadPosition(uint vertex) {
+    const uint address = VoxelizePass.mesh.x + vertex * VoxelizePass.mesh.y;
+    return asfloat(voxelPositions.Load3(address));
+}
+
+// 인스턴스 하나의 local → voxel 행렬이 차지하는 byte 수(float4 세 행)다.
+static const uint VoxelInstanceBytes = 48u;
+
+float3 VoxelFromLocal(float4 rows[3], float3 position) {
+    const float4 p = float4(position, 1.0);
+    return float3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));
+}
+
+[numthreads(64, 1, 1)]
+void VoxelizeOpacityCompute(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= VoxelizePass.brick.w) {
+        return;
+    }
+
+    // dispatch는 (첫 인스턴스, 첫 삼각형)에서 시작해 삼각형 순, 인스턴스 순으로 이어진다.
+    const uint work = VoxelizePass.range.w + id.x;
+    const uint instance = VoxelizePass.range.z + work / VoxelizePass.range.y;
+    float4 rows[3];
+    for (uint row = 0u; row < 3u; ++row) {
+        rows[row] = asfloat(voxelInstances.Load4(instance * VoxelInstanceBytes + row * 16u));
+    }
+
+    const uint first = VoxelizePass.range.x + (work % VoxelizePass.range.y) * 3u;
+    const float3 a = VoxelFromLocal(rows, VoxelLoadPosition(VoxelLoadIndex(first)));
+    const float3 b = VoxelFromLocal(rows, VoxelLoadPosition(VoxelLoadIndex(first + 1u)));
+    const float3 c = VoxelFromLocal(rows, VoxelLoadPosition(VoxelLoadIndex(first + 2u)));
+    VoxelizeTriangle(a, b, c, VoxelizePass.brick.xyz);
+}

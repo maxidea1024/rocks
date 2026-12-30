@@ -1,0 +1,27 @@
+// 거친 굴절의 배경 밉 0이다(엔진 셰이더 타입 RoughRefractionCopyCompute — Docs/Design/Renderer 53.10절 FU10, UE
+// DistortFiltering.usf CopySceneColorDepthTexturePS). view 사각형의 장면 색과 카메라 거리를 원점 사각형에 옮긴다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/RoughRefractionCopyConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RoughRefractionCopyParameters.rsh"
+#include "/Engine/Private/Distortion/RoughRefractionCommon.rsh"
+
+// 하늘(장치 깊이 0)의 거리를 유한하게 하는 가장 작은 깊이다.
+static const float RoughRefractionMinimumDepth = 1.0e-12;
+
+[numthreads(8, 8, 1)]
+void RoughRefractionCopyCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 size = RoughRefractionCopyRoot.copySize.xy;
+    const int2 pixel = int2(id.xy);
+    if (pixel.x < size.x && pixel.y < size.y) {
+        const int4 rectMins = RoughRefractionCopyRoot.copyRectMins;
+        const float3 color = roughRefractionColor.Load(int3(rectMins.xy + pixel, 0)).rgb;
+        const float depth = max(roughRefractionDepth.Load(int3(rectMins.zw + pixel, 0)), RoughRefractionMinimumDepth);
+        const float2 uv = (float2(pixel) + 0.5) / float2(size);
+        const float4 view =
+            mul(float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0), RoughRefractionCopyRoot.copyClipToView);
+        const float distance = length(view.xyz / view.w) * RoughRefractionCentimeterToMeter;
+        const float limit = RoughRefractionCopyRoot.copyLimits.x;
+        roughRefractionCopyTarget[id.xy] =
+            float4(min(color, float3(limit, limit, limit)), min(distance, RoughRefractionMaximumDistance));
+    }
+}

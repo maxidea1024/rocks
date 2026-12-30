@@ -1,0 +1,37 @@
+// World widget surface (Docs/Design/UiToolkit 53.11.7, UH6e3): Unlit, Opaque.
+// Emissive = WidgetTexture.rgb * TintColorAndOpacity.rgb. The widget target is cleared to an opaque background.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0e6e-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-0e6e-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0e6e-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0e6e-0001-000000000002", "type": "Material.SurfaceUnlit", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0}},
+          {"id": "00000000-0000-0e6e-0001-000000000003", "type": "Material.TextureSampleParameter2D", "typeVersion": 1, "layout": {"x": -1500.0, "y": 0.0}, "properties": {"type": "TextureSampleParameter2DProperties", "value": {"texture": {"assetId": "7ba7dc79-8f64-45c1-ac27-682afdfe55ad", "expectedClass": "Texture2D"}, "samplerType": "LinearColor", "samplerSource": "ClampWorldGroupSettings", "parameterName": "WidgetTexture", "parameterId": "62b8f4c6-9c46-4ed4-9173-f5b8201117eb"}}},
+          {"id": "00000000-0000-0e6e-0001-000000000004", "type": "Material.VectorParameter", "typeVersion": 1, "layout": {"x": -1500.0, "y": 300.0}, "properties": {"type": "VectorParameterProperties", "value": {"parameterName": "TintColorAndOpacity", "parameterId": "01a5dbbc-735e-4b01-9054-f04cd32ea6db", "defaultValue": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}}}},
+          {"id": "00000000-0000-0e6e-0001-000000000005", "type": "Material.Multiply", "typeVersion": 1, "layout": {"x": -560.0, "y": 0.0}}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0e6e-0001-000000000002", "Result"], "to": ["00000000-0000-0e6e-0001-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0e6e-0001-000000000003", "RGB"], "to": ["00000000-0000-0e6e-0001-000000000005", "A"]},
+          {"from": ["00000000-0000-0e6e-0001-000000000004", "RGB"], "to": ["00000000-0000-0e6e-0001-000000000005", "B"]},
+          {"from": ["00000000-0000-0e6e-0001-000000000005", "Result"], "to": ["00000000-0000-0e6e-0001-000000000002", "EmissiveColor"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

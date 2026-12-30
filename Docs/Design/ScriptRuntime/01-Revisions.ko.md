@@ -1,0 +1,344 @@
+# ScriptRuntime 설계 — 개정 이력
+
+## 개정 이력
+
+- 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 440(2026-12-28): 32.128절 — 레벨 편집 session의 프로그램 변화 알림(`ShellSparksEditScripts::SetChangeListener`, `SparksProgramChange`). 정본은 [SparksLevelScriptCommands](../SparksLevelScriptCommands.ko.md) 3.4절.
+- 개정 439(2026-12-27): EI13b3 리뷰 반영(55.4절) — `ButtonPressResult::failure`로 실패한 단계를 갈라 알림의 원인을 고른다. 버튼만 있는 범주의 제목을 번역되는 범주 문구로, 행 tag를 순번 대신 묶음 경로로, 첫 측정 폭을 2000으로 바꾸고, 검색 글에 도움말을 더했다. 간격은 UE 값으로 적었다.
+- 개정 438(2026-12-27): EI13b3 상세 설계(55.4절 b3-D1–D8) — 버튼 줄을 배치 함수보다 먼저 적는 자리, 하위 묶음, 검색, 누르기, 실패 알림, 버튼을 두지 않는 문서.
+- 개정 437(2026-12-27): EI13b2b 구현(55.4절 b2b-D1–D9) — `PressButton`, `CaptureForRecord`·`RecordCaptured`·`RevertCaptured`, 관찰자 `OnCreated`. 실패는 취소한 뒤 뜬 값을 직접 되쓰는 것으로 바꾸고(b2b-D8), 함수가 Transaction이나 편집을 닫거나 열어 두는 경우를 정함(b2b-D9). 리뷰를 반영해 함수가 도는 동안 Transaction을 붙잡고(`HoldOpen`), 함수 안의 편집이 기록한 필드는 값이 같아도 남기고(b2b-D3), 되돌리지 못한 패키지는 dirty로 둠.
+- 개정 436(2026-12-27): EI13b2b 상세 설계(55.4절 b2b-D1–D7) — 누르기의 순서, 뜬 값을 Transaction 맨 앞의 값 단계로 넣는 규칙, 저장 코드로 바뀐 필드를 찾는 방법, 읽기 전용 패키지와 저장하지 않는 객체의 갈래.
+- 개정 435(2026-12-27): EI13b2a 리뷰 반영(55.4절 13b-D6–D10) — 엔진 함수가 바꾸는 다른 객체가 빠지던 것을 고침. 관찰하는 구간에서 객체를 빌리는 순간을 `MayWrite`로 알리고, 실패는 남기되 알림은 계속하며, 함수 인자를 따로 알리던 것은 뺀다. 레벨 스크립트 바꾸기·Level 편입·Level 목록 옮기기도 거부한다.
+- 개정 434(2026-12-27): EI13b2를 둘로 나누고 EI13b2a 구현(55.4절 — `EditorWriteObserver`, `EditorScriptScope::NoteWrite`·`RefuseChange`, VM `OnFieldWriting`과 fault `EditRefused`, 기록하는 구간의 World 생성·파괴 거부).
+- 개정 433(2026-12-27): EI13b1 구현(55.4절 — bytecode 형식 26의 버튼 테이블, `TypeEditorMeta::buttons`와 등록 검사, `CollectEditorButtons`·`CallEditorButton`, C++ 지정자 `EditorButton`). 13b-D2의 자리를 `TypeEditorMeta`로 정정(Sparks 클래스도 그 블록을 갖는다).
+- 개정 432(2026-12-27): EI13b 설계(55.4절 — `@editorButton`·`ROCKS_FUNCTION(EditorButton)`, 버튼 정보의 자리, 쓰기 직전에 잡는 실행 취소 기록, 세 단계).
+- 개정 431(2026-12-27): EI13a 구현(55.3절 — `EditorScriptScope`, `ScriptEditMode`, 13a-D7–D11, 리뷰 반영). 편집 World의 session은 시계를 멈춘다. 기다림과 `Launch`는 fault `ClockStopped`이고 fault를 격리에 세지 않는다. 스크립트의 생성은 거부한다.
+- 개정 430(2026-12-27): EI13 단계를 더한다(55장 — 설계 초안, 구현 전). 에디터 C++이 편집 World의 Sparks 재정의 함수를 부르는 구간과 세부 패널의 버튼이다. 지형 스크립트 brush의 선행이다.
+- 개정 429(2026-12-27): Visual Studio 찾기의 시간 초과를 NotReady로 나눈다(36장 32.125절 d2-D1). vswhere의 실패 종료는 그대로 DependencyFailed다.
+- 개정 428(2026-12-27): 스크립트 `Text`에 `ToUpper()`·`ToLower()`를 더한다(19장 23.15절 b-D10 — 현지화 5.10절).
+- 개정 427(2026-12-27): 객체 없는 실행의 fault·`try` 실패 로그는 `object #0` 대신 `no object`다(48장 35.4절 lg-D6). slot 0도 쓰는 번호라 구별되지 않았다. 시험 `ScriptLog_EngineFaultWithoutObject`.
+- 개정 426(2026-12-26): 설정의 기본 Director로 Sparks 클래스를 고를 수 있다(54장 54.8절 11c-D4). 클래스가 첫 World에서 등록되는데 이름은 엔진 시작에서 확인해, 그런 게임은 시작하지 못했다.
+- 개정 425(2026-12-26): fault와 실행을 끝낸 `try` 실패를 위치마다 한 번 엔진 로그에 남긴다(48장 35.4절 lg-D6–lg-D8). 언어 8.2절·8.3절이 정한 보고가 빠져 있었다.
+- 개정 424(2026-12-26): 스크립트가 부르는 엔진 함수가 값 `Array<E>` 인자를 받는다(27장 31.6절 — EI2f6c의 인자 몫, `RuntimeArrayView` 쓰기 연산, `FunctionCall::ArrayArgument`).
+- 개정 423(2026-12-25): 스크립트 객체의 host가 다시 읽은 번호와 격리 여부를 알려 준다(46장 so-D11·so-D12 — `World::ScriptRevision`, `World::IsScriptObjectIsolated`).
+- 개정 422(2026-12-25): 다른 객체 안에만 있는 클래스(Within)의 기본값 대조 생략은 Warning이 아니라 Info다(EI2d3). 능력처럼 엔진이 Within으로 정한 기반을 파생하는 것은 잘못이 아니다.
+- 개정 421(2026-12-25): 스크립트가 부른 엔진 함수도 Sparks 클래스의 객체를 만들 수 있다(25장 29.18절 b-D9 — World가 만드는 동안 spawn 범위를 연다).
+- 개정 420(2026-12-25): 엔진 struct의 `Name` 멤버를 VM 버퍼에 숨은 칸으로 싣는다(39절 — 스크립트를 지난 struct의 이름이 조용히 비던 버그).
+- 개정 319(2026-12-15): 32.84절 EI6d1 구현 — SparksTools 관리 출력 모드(`ProgramList`·내용 주소 이름·두 세대 정리·출력 잠금), 발급 대기 거부, `--issue-ids`(확인 컴파일 결과로 쓰기).
+- 개정 318(2026-12-15): 32.83절 EI6d 설계 리뷰 반영 — 내용 주소 모듈 이름과 `fileHash`(섞인 읽기), Sparks 단계는 `game` 게시 뒤, 도구는 SDK `Tools/SparksCli`·엔진 트리 `SeparateTargetOutput`, 출력 잠금, 지문 건너뛰기 없음, 패키지 뿌리는 러너가 넘김, 두 세대 정리(파일 이름 비교), `AddModules` 묶음 등록·되돌림, 저장 때 발급 유지·확인 컴파일 재사용, 사전은 편집기 저장 경로만, 변형별 schema. SparksTools 개정 22(7.5절).
+- 개정 317(2026-12-15): 32.83절 EI6d 상세(33장) — Sparks compile action: Rocks.Build.Cli `SparksCompileRunner`와 `sparks` 명령, 프로그램 목록(`Program.sparkprogram.json` — SCC 적재 순서·순환 묶음·커밋 지점·정리), 개발 구성의 `--issue-ids`와 Release 대기 거부, 입력 지문 건너뛰기, 도구 위치(선행 타깃·SDK), 순환 import 적재는 EI6e `AddModules`.
+- 개정 316(2026-12-15): 32.82절 EI6c6c3 — c6c2 리뷰 반영(넘겨받은 추가 노드의 잃은 선언 subobject는 무해 — 근거 주석, 32.80절 c6c-D6 정정, 선형 remap 비용 주석, 넘겨받기 경로 시험).
+- 개정 315(2026-12-15): 32.81절 EI6c6c2 상세 — 한 층 풀기가 새 항목 J에 잃은 원형 노드(`lostNodes`)·잃은 추가 노드와 그 값·키 override(`unapplied`)·`unappliedIncomplete`를 옮긴다(c6b 리뷰 should 2). 다른 다시 만들기 경로 점검 결과. c6c1 리뷰 반영: session이 재생성 결과를 복사해 쥔다(should 1), 옮김 표가 없으면 쌍 목록 선형 remap(should 2).
+- 개정 314(2026-12-15): 32.80절 EI6c6c 상세 — R3 재생성 결과에 (옛, 새) 쌍과 짝 없이 끝난 객체 목록(`ScriptRegenerationOutcome` — `ScriptRuntime::LastRegeneration`, `ScriptSessionReload.regeneration`), 할당 실패는 `incomplete`·Error 로그, 재생성 없는 reload는 빈 결과(EI6f 선택·거래 handle 교체 입력). c6b 리뷰 반영: 짝 없는 묶음·옮김 표 할당 실패에도 handle listener를 부른다(must 1), 펼치기 계열의 잃은 노드는 c6c2.
+- 개정 313(2026-12-15): 32.79절 EI6c6b 상세 — World가 재생성으로 끝낸 객체를 기억(`IsEndedForRegeneration`), PrefabWorld 재생성 handle listener, 잃은 노드(`lostNodes`)와 그 override의 고아 보존, 수집이 잃은 노드를 삭제로 적지 않음, 할당 실패 표시.
+- 개정 312(2026-12-15): 32.78절 EI6c6a4 — c6a3 리뷰 반영: 버리기 묶음은 자리 용량을 확보하지 않고 실패하면 아무것도 바꾸지 않음, 자리가 채운 새 Actor handle을 앎, ScriptWorld 전수의 잃은 부분·열린 자리 확인, 버리기·잃기 섞인 순서 시험.
+- 개정 311(2026-12-15): 32.77절 EI6c6a3 — 재생성 끝내기가 Constructed Actor(버린 새 Actor)에 자리를 만들지 않음(버그: Error 로그·Shutdown까지 열린 자리), World allocator 전수 두 구성(편집 World 순서·게임 World 장부), 실행 중 부분 잃은 수·처리기 경로 장부 전수.
+- 개정 310(2026-12-15): 32.76절 EI6c6a2 — 재생성 앵커·frame 되쓰기(Constructed라 이동 검사 밖), component 이름·출처 잇기, 겹친 재생성 묶음의 자리 번호 정규화(리뷰 반영), Shutdown이 열린 자리를 Error 뒤 놓음, 문구 정정, 선언 subobject 단독 재생성의 ClassSubobject 출처(`ConstructionContext::SetRegenerationOrigin`).
+- 개정 309(2026-12-15): 32.75절 EI6c6a 구현 상세 — 재생성 새 Actor가 옛 출처·목록을 이음, World가 Entity별 재생성 자리(목록·자리·출처·장부 칸)를 쥐고 `ReleaseRegenerationSlot`으로 묶음 끝 정리, 앵커 frame 헤더 분리, World allocator 전수, component 이름·출처, 실행 중 부분 실패 손실 셈(리뷰 반영), c6a1–c6a3 나눔.
+- 개정 308(2026-12-15): 32.74절 EI6c5e6 — ScriptWorld 재생성 할당 실패 전수(session Restart·`RegenerationMarkers`), 부분 값 되쓰기 실패를 잃은 값으로 셈(조용한 손실 버그), c5e5-D4 미룸 사유 정정, Tally·`Event::BoundCount` 시험 강화.
+- 개정 307(2026-12-15): EI6c6 상세(32장 32.73절 — 편집 World 배치 instance의 Level 목록·자리, 외부 장부 칸 넘기기, 앵커 보존, Prefab 장부 handle listener·고아 보존, 재생성 쌍 보고는 EI6f 입력, c6a–c6c).
+- 개정 306(2026-12-15): EI6c5e5 종료 hook 이벤트 연결 시험, c5e4 리뷰 반영, 남은 시험 정리(31장 32.72절 — 끝난 instance 연결 없음, 디버그 단언 범위, 빌드별 볼륨 추적 구성, 막힌 시험의 넘김 단계 — EI6c5 시험 묶음 끝).
+- 개정 305(2026-12-15): EI6c5e4 시험 묶음 3과 c5e3 리뷰 반영(31장 32.71절 — `$init` 잃음 경로 정정, 디버그 계약 단언 표당 한 번, 공유 사슬 소유 component·부분 있는 되돌리기, Engine Components 재정의 접수, 두 만든 순서·native handle·대조 시험).
+- 개정 304(2026-12-15): EI6c5e3 시험 묶음 2와 c5d4 리뷰 반영(31장 32.70절 — 부분 $init fault 소스 미도달, 볼륨 추적 다시 두기는 편집 데이터 없는 빌드만, 디버그 옮김 표 계약 단언, Sparks 주인 거부 범위, 엔진 부분 VM 이동·부모 함께 재생성·native owner·host 거부 시험).
+- 개정 303(2026-12-15): EI6c5d4 리뷰 반영(31장 32.69절 — Restore 옮김 표 O(1) 확인·ReplaceHandles 늘 다시 만들기, 이동의 볼륨 추적 다시 두기, Sparks 주인 안정 ID 이벤트 거부, Warning 문구·옮기기 표지 범위).
+- 개정 302(2026-12-15): EI6c5e2 시험 묶음 1(31장 32.68절 — 생성 끝 fault 격리·잃은 수, 실행 중 root 부모 부착 유지, 끝난 owner의 선언 subobject 읽기).
+- 개정 301(2026-12-15): EI6c5d3 리뷰 반영(31장 32.67절 — 잃은 자식 건너뛰기, Movement 좁은 경로, 옮김 표 캐시 내용 확인, 비 Scene 실행 중 root, listener 안 재호출 Busy).
+- 개정 300(2026-12-15): EI6c5e1 값 타입 revision과 종료 확인(31장 32.66절 — 엔진 쪽 장기 lease 경로 없음, 공유 거부 시험에 struct revision·종료 hook 쓰기).
+- 개정 299(2026-12-15): EI6c5d2 리뷰 반영(31장 32.65절 — setter 경로 예외, World 모듈 native handle 표, 장부 밖 객체 listener, protected 가상 함수, 처리기 공용 해시 표).
+- 개정 298(2026-12-15): EI6c5c4 리뷰 반영(31장 32.64절 — 편집 World 등록만 한 component 기록, 실행 중 root 자리, 함께 재생성된 자식 붙이기, 흡수 해시 표, 진행 실패 Warning).
+- 개정 297(2026-12-15): EI6c5d 상세(31장 32.63절 — Actor·Component RemapRegenerationHandles 가상 함수, World RemapRegeneratedHandles, 처리기 ReplaceHandles, 다른 모듈 재정의는 그 모듈 몫).
+- 개정 296(2026-12-15): EI6c5c3 상세·구현(31장 32.62절 — 처리기 ListRuntimeParts·FreshRuntimePart, runtime 흡수, 부분 다시 만들기·되쓰기·짝).
+- 개정 295(2026-12-15): EI6c5b5 리뷰 반영(31장 32.61절 — World EndForRegeneration 함께 검사·끝내기, 미룬 캡처 잔존 Error, Raw InstancedStruct 붙이기 거부).
+- 개정 294(2026-12-15): EI6c5b4 리뷰 반영(31장 32.60절 — 미룬 캡처는 기억하지 않는 Busy, Raw 상자 붙이기 참조 검사, 기록 모드 subobject lease 전달).
+- 개정 293(2026-12-15): EI6c5c2 구현(31장 32.59절 — 처리기 component 단독 재생성, 소유 Actor와 함께면 Unsupported, 같은 Actor 여러 component의 자리 계산).
+- 개정 292(2026-12-15): EI6c5b3a·c5b3b 구현(31장 32.58절 — 임시 인스턴스 칸(기반 위치 미기록)·칸 필드 null encode·PathTarget::Raw(참조 쓰기 Unsupported)·SubobjectHookUnsupported·host 기록 모드·ProbeDefaults 건너뛰기 제거).
+- 개정 291(2026-12-15): EI6c5b3 상세(31장 32.57절 — 소유 component가 있는 Sparks 클래스의 기본값 레코드: 임시 인스턴스 칸·칸 필드 원본 encode·PathTarget::Raw·host 기록 모드, c5b3a·c5b3b).
+- 개정 290(2026-12-15): EI6c5b2 c5a2·c5b 리뷰 반영(31장 32.56절 — 참조 필드 단위 쓰기·잃은 필드 수·생성 끝 집계·다시 묶기 되돌리기, EI6c5b3 기본값 레코드 남김).
+- 개정 289(2026-12-15): EI6c5c1 구현(31장 32.55절 — World component 재생성 API·AddComponentAt 자리 삽입).
+- 개정 288(2026-12-15): EI6c5c 상세(31장 32.54절 — 실행 중 더한 component: 단독 재생성(UE ReplaceObjectHelper)·World component 재생성 API·Actor graph의 실행 중 부분, c5c1–c5c3).
+- 개정 287(2026-12-15): EI6c5b 구현(31장 32.53절 — Core `AssignDetachedValues`(상자 다시 묶기), World 재생성 기록의 엔진 필드 분리·쓰기, 보고).
+- 개정 286(2026-12-15): EI6c5b 정정(31장 32.52절 — 엔진 필드 분리·쓰기는 World 재생성 기록, 엔진 상태·이벤트 필드 제외, Core `AssignDetachedValues` 대상 하나, 보고 경로).
+- 개정 285(2026-12-15): EI6c5a2 리뷰 반영(31장 32.51절 — 제자리 R2의 소유 Ref 옮김, 보관 놓기 수거, 표지 정리, 새 클래스 동결, 짝 보고).
+- 개정 284(2026-12-15): EI6c5b 상세(31장 32.50절 — 엔진 필드 옮기기: 기준과 다른 최상위 필드, 시작에 분리·끝에 Core `AssignDetachedValues`, 보고).
+- 개정 283(2026-12-15): EI6c5a 구현(31장 32.49절 — Core `ReadDeclaredSubobjects`, 소유 component 판정·Actor graph 부분 짝·값·참조·보고, c5a-D1 VM 기본값 합성의 component 초안).
+- 개정 282(2026-12-15): EI6c4e — EI6c4c·c4d 리뷰 반영(31장 32.48절 — `$init` fault, 넘긴 기록의 runtime·key, `ReleaseKept` 되풀이, 새 클래스 frozen).
+- 개정 281(2026-12-15): EI6c5 상세(31장 32.47절 — 소유 component 판정, Actor graph 재생성 단위, 부분 짝·값·참조, Core `ReadDeclaredSubobjects`, c5a–c5e 나눔).
+- 개정 280(2026-12-15): EI6c4d — EI6c4a·c4b 리뷰 반영(30장 32.46절 — null 블록·종료 hook 블록·`$init` 순서·집합 검사 비용·값 보고 로그, 문서 정정, 남은 시험 목록).
+- 개정 279(2026-12-15): EI6c4c 구현(30장 32.45절 — 종료 중 생성 막기, 사슬 재생성, c4c-D5 떠난 runtime의 옛 기록 넘기기, c4c-D6 고아 해제 순서 정정).
+- 개정 278(2026-12-15): EI6c4c 상세(30장 32.44절 — 종료 중 생성 막기로 c4b-D9 대체, 사슬 재생성 작업·끝·되살리기, 보고 합).
+- 개정 277(2026-12-15): EI6c4b 구현(30장 32.43절 — c4b-D9 두 번 등록, 시작 뒤 실패의 되살리기, owner native handle 후속, 컴파일러 S0321 정정).
+- 개정 276(2026-12-15): EI6c4b 상세(30장 32.42절 — 프레임 끝 안전 지점, 재생성 집합·VM 계획 다시 세우기, 재생성 끝의 자리, 처리기 모양, ScriptWorld 처리기, 조건 문구, 보고).
+- 개정 275(2026-12-15): EI6c4a 구현(30장 32.41절 — VM `SaveInstanceValues`·`RestoreInstanceValues`·`ReleaseSavedValues`, `PlanReload` leaving, golden `save`·`restore`·`reload … leaving|stay`).
+- 개정 274(2026-12-15): EI6c4 상세(30장 32.40절 — R3 재생성 조율: VM 값 보관·복원, 계획의 떠날 instance, 재생성 처리기, 순서·되살리기, c4a–c4c 나눔).
+- 개정 273(2026-12-15): EI6c3 구현(30장 32.39절 — `ActorRegeneration.h`, World 기록·즉시 종료·지연 생성·되쓰기, c3-D4·D5 transform 정정).
+- 개정 272(2026-12-15): EI6c3 상세(30장 32.38절 — World Actor 재생성 도우미: 기록·즉시 종료·지연 생성·되쓰기).
+- 개정 271(2026-12-15): EI6c2c 구현(30장 32.37절 — `CollectObjects`, weak 값 상자 경로 교체, `ReplaceReferences` owner 합치기, `WeakMixedHolder` fixture).
+- 개정 270(2026-12-15): EI6c2c 상세(30장 32.36절 — weak 참조 교체: `CollectObjects` 순회, 값 상자 경로 교체, `ApplyUndo` 합류).
+- 개정 269(2026-12-15): EI6c2b 구현(30장 32.35절 — VM `RemapObjects`·`RemapInitialRefValues`, native 대기 수 이동, Map·Set key 충돌 검사, golden `remap` 지시·struct 객체 필드 출력 정정).
+- 개정 268(2026-12-15): EI6c2b 상세(30장 32.34절 — VM `RemapObjects`: 값·발행자 key·경로 다시 풀기, Changed 없음).
+- 개정 267(2026-12-15): EI6c2a 구현(30장 32.33절 — EditObjects `ReplaceReferences`, `ReplaceTargets`·`replaceMatching`, `ApplyUndo` 대상별 결과).
+- 개정 266(2026-12-15): EI6c2 상세(30장 32.32절 — 참조 교체: EditObjects `ReplaceReferences`, `ReplaceTargets`·`ApplyUndo` 대상별 결과, 통지 정정, c2a–c2c).
+- 개정 265(2026-12-15): EI6c1 구현(30장 32.31절 — instance 없는 클래스의 R3 모양 변경을 새 revision 등록으로, 준비 모드 subobject 표·적용 뒤 초안 대조, 새 기반 클래스 순서).
+- 개정 264(2026-12-15): EI6c 상세(30장 32.30절 — R3 instance 재생성: UE reinstancing 대응, 하위 단계 c1–c6).
+- 개정 263(2026-12-15): EI6b6c 구현(29장 32.29절 — ScriptSession 모듈 목록 변경, 새 bytecode 모듈의 `@cvar` 거울 갈아 끼우기, BindWorld가 설정 World를 둔 뒤 대기 reload 적용) — EI6b6 끝.
+- 개정 262(2026-12-15): EI6b6b 구현(29장 32.28절 — ScriptRuntime 모듈 추가·제거, 공유 요청의 모듈 목록 변경, 지운 값 타입 해제를 끝 정리로, VM `PlanReload` removing).
+- 개정 261(2026-12-15): EI6b6a 구현(29장 32.27절 — VM 모듈 제거 검사·확정 뒤 제거·되돌리기, SparksReload LC7d).
+- 개정 260(2026-12-15): EI6b6 상세(29장 32.26절 — 모듈 목록 변경: 추가는 묶음과 함께 링크·등록·되돌리기, 제거는 R2 삭제 경로·VM 제거 검사·확정 뒤 제거, 공유 요청은 모든 runtime에 추가·lead가 해제, ScriptSession `@cvar`).
+- 개정 259(2026-12-15): EI6b5c 구현(29장 32.25절 — `ScriptTypeShare::ReloadModules` 공유 요청, 모듈별 lead·합류, VM 진행 문 사슬, 등록 보유 기록 넘겨받기) — EI6b5 끝.
+- 개정 258(2026-12-15): EI6b5b 구현(29장 32.24절 — 기록 단위 떠나기, `registrant` 표지 삭제, 고아 기록 거부 조건).
+- 개정 257(2026-12-15): EI6b5a 구현(29장 32.23절 — VM `ApplyReload` 진행 문, G5 행렬의 진행 문 거부).
+- 개정 256(2026-12-15): EI6b5 상세(29장 32.22절 — 공유 등록 R2: 공유 요청, VM 진행 문, 중첩 적용·lead, 등록 보유 기록, 기록 단위 떠나기).
+- 개정 255(2026-12-15): EI6b4c2 구현(29장 32.21절 — 변환기 표기 재귀 `Value`, 컨테이너 원소·key 충돌, `$default` 기억).
+- 개정 254(2026-12-15): EI6b4c2 상세(29장 32.20절 — 컨테이너 값 변환: 형식 표기 재귀 판정, 원소 재귀, key 충돌은 먼저 온 원소).
+- 개정 253(2026-12-15): EI6b4c1 구현(29장 32.19절 — VM 단일 값 변환: enum case 이름 대응, struct FieldId 재귀, converted 보고).
+- 개정 252(2026-12-15): EI6b4c 상세(29장 32.18절 — VM 값 migration: c1 단일 값 enum·struct 재귀, c2 컨테이너, 변환 운명·보고).
+- 개정 251(2026-12-15): EI6b4b2 구현(29장 32.17절 — 값 타입 준비·확정·옛 기록 수명·되돌리기, 클래스 R2 강제, 필드 dispatch 형식 검사, 확정 때 바뀐 기록도 범위 끝으로).
+- 개정 250(2026-12-15): EI6b4b1 구현(29장 32.16절 — Core `RevertRevision`·`IndexLocked`, 클래스 되돌리기를 `RevertRevision`으로, `registeredSchema`·`registeredOps` 삭제).
+- 개정 249(2026-12-14): EI6b4b 상세(29장 32.15절 — Core `RevertRevision`과 정확한 되돌리기, 값 타입 준비·host 배치 대체, 확정·옛 기록 수명, 필드 dispatch 형식 검사, b4b1·b4b2 나눔).
+- 개정 248(2026-12-14): EI6b4a 구현(29장 32.14절 — TypeRegistry struct·enum `RegisterRevision`, 색인 교체 공용화, `boundToRetired`의 필드 대상).
+- 개정 247(2026-12-14): EI6b4 상세(29장 32.13절 — b4a Core enum·struct revision, b4b 선언 타입 교체와 쓰는 struct·클래스 R2, b4c VM 값 migration).
+- 개정 246(2026-12-14): EI6b3 구현(29장 32.12절 — 이벤트 거부 제거·`R2SameEvents`, FieldId dispatch와 배치 검사, Core `FrameEvent::TakeState`, instance 이벤트 블록 이전, Core `HasSameObjectLayout`이 host 이벤트를 객체 밖으로 셈).
+- 개정 245(2026-12-14): EI6b3 상세(29장 32.11절 — 판정, FieldId dispatch, `TakeState`, 블록 이전, VM 쪽).
+- 개정 244(2026-12-14): EI6b2 구현(29장 32.10절 — hook·`@tick` 변경 R2, revision 관찰자·`ReplaceObjectRevision`, World `ApplyExternalRevision`, reload 끝 SettleStarts, ScriptWorld 세션·서비스 갱신).
+- 개정 243(2026-12-14): EI6b2 상세(29장 32.9절 — 판정, revision 관찰자, World 적용 규칙, Start 정리, 서비스 함수표 갱신).
+- 개정 242(2026-12-14): EI6b1 구현(29장 32.8절 — R2 핵심: 클래스 준비·판정, TypeSchema revision과 되돌리기, 기록 교체·캡처 재생성, 클래스 추가·삭제, 객체 revision 교체와 교체 대기, 옛 기록 회수, 엔진 경로 쓰기의 VM 쓰기 bit).
+- 개정 241(2026-12-14): EI6b 상세(29장 32.7절 — R2를 EI6b1–b6로 나눔, 판정·FieldId dispatch·준비·적용 순서와 되돌리기·옛 기록 수명·보고).
+- 개정 240(2026-12-14): EI6a2 구현(28장 32.6절 — ScriptSession RequestReload·프레임 끝 적용·BindWorld 적용, Tick 상태 관찰자·World RestoreExternalTicks, VM reload의 Tick 중지 해제 기록).
+- 개정 239(2026-12-14): EI6a1 구현(28장 32.5절 — ScriptRuntime::ReloadModules, 묶음 판정 정정(바뀐 bytecode), 등록 서명·공유 합류 키, 캡처 대상 옮기기, 옛 revision 놓기).
+- 개정 238(2026-12-14): EI6a 상세(28장 32.4절 — R1 판정 RegistrationMatches·공유 합류 키·적용 순서·옛 revision 수명·session 요청 경계·Tick 되돌리기).
+- 개정 237(2026-12-14): EI6 계획(28장 32절 — 하위 단계 EI6a R1·EI6b R2·EI6c R3·EI6d compile action·EI6e session 소유자·EI6f 편집기 연결, 적용 경계·원자성·보고).
+- 개정 236(2026-12-14): EI5i3 구현(27장 31.5절 — `Array` 함수 결과·`World.Physics.OverlapSphere`, SparksVm 객체 원소 Array의 `SlotCount`·`AliveCount()`·`Compact()` 빈자리 채움) — EI5i 끝.
+- 개정 235(2026-12-14): EI5i3 상세(27장 31.4절 — `RuntimeArrayView`·`Array` 함수 결과·`OverlapSphere`).
+- 개정 234(2026-12-14): EI5i2 구현(27장 31.3절 — `World.Physics.Raycast`·`TraceHit`·`CollisionChannel`), `TraceHit` 필드 이름 `HitActor`·`HitComponent`로 정정, `OverlapSphere`는 EI5i3(컨테이너 함수 결과 먼저).
+- 개정 233(2026-12-14): EI5i1 구현(27장 31.2절 — `Optional<엔진 struct>` 함수 결과).
+- 개정 232(2026-12-14): EI5i 상세(27장 31.1절 — `World.Physics`·`TraceHit`·`CollisionChannel` 노출·`Optional<엔진 struct>` 함수 결과).
+- 개정 231(2026-12-14): EI5f2 구현(26장 30.4절 — ScriptAudio bridge·`LoopHandle`·`World.Audio` null 아님 계산 속성) — EI5f 끝.
+- 개정 230(2026-12-14): EI5f f-D1 정정(26장 30.3절 — `World.Audio`는 `ScriptNonNull` getter의 null 아님 계산 속성, SparksBinding 개정 14).
+- 개정 229(2026-12-14): EI5f1 구현(26장 30.2절 — ScriptWorld `ScriptAudioSystem`·문맥 필드 `audio`, `SoundSource` ScriptType).
+- 개정 228(2026-12-14): EI5f 상세(26장 30.1절 — `World.Audio` 문맥 멤버 `ScriptAudioSystem`, host 정의 함수 `Play2D`·`PlayAt`·`StartLoop`, 유지 자원 `LoopHandle`(`IsPlaying`·`Stop`, 해제는 fade-stop), 모듈 ScriptAudio, `SoundSource` ScriptType, 하위 단계 f1·f2).
+- 개정 227(2026-12-14): EI5c4b2 구현(20장 24.15절 — host 정의 함수 `Input.StartContext`(`effects: acquire`), host 값 종류 `InputContextHold`, 해제 `RemoveInputContext`, 컴파일러 S0710에서 유지 자원 지역 값 제외(SL 3.11절), 시험 `ScriptInput_StartContext*`). EI5c4 끝.
+- 개정 226(2026-12-14): EI5c4b1 구현(20장 24.14절 — `ScriptContextKind::Input`, ScriptWorld `ScriptInputSystem` 문맥 객체, `InputContext` ScriptType).
+- 개정 225(2026-12-14): EI5c4b 상세(20장 24.13절 — 문맥 `Input` 객체 `ScriptInputSystem`(ScriptWorld), host 정의 엔진 함수 `Input.StartContext(context, priority)`, 유지 자원 host 값 종류 `InputContextHold`·해제는 `RemoveInputContext`, SL 6.1절 예에 priority 인자).
+- 개정 224(2026-12-14): EI4c5c 구현(25장 29.37절 — 언어 서버 `Asset` 경로 자동완성, 기대 타입 판정 `Compilation::AssetTypeFits`·`TypeFacts::AssetFits`로 컴파일 대조와 공용, golden 사례). EI4c5 끝.
+- 개정 223(2026-12-14): EI4c5b 구현(25장 29.36절 — 내보내기 원천 `assets{manifest, types}`, 경로 byte 순·노출 타입만·빈 경로 제외, golden·왕복 시험).
+- 개정 222(2026-12-14): EI4c5a 구현(25장 29.35절 — Core `TryMakeNamePathKey`, 사전 `assets` 절·`FindAsset`, 컴파일 대조 S0433·S0434, SL 3.5·3.10·8장 개정, corpus 사전·사례).
+- 개정 221(2026-12-14): EI4c5 상세(25장 29.34절 — Core `TryMakeNamePathKey`로 경로 키 공용화, 사전 `assets` 절 형식·S1121 사유, 컴파일 대조 S0433·S0434(base 사슬), 내보내기 원천 `assets{manifest, types}`, 언어 서버 `Asset` 자동완성, 하위 단계 c5a·c5b·c5c).
+- 개정 220(2026-12-14): EI4c4 구현(25장 29.33절 — 캡처 초기값 방문, 하드 리터럴 공급자·미해석 칸·해석 자리, 회수의 pinned 단계, `World.Spawn` 해석 실패, 시험 넷). 29.32절 c4-D7의 `==` 서술을 바로잡음(에셋 값에는 `==`가 없음).
+- 개정 219(2026-12-14): EI4c4 상세(25장 29.32절 — 하드 리터럴 공급자를 대상 TypeId로 찾음(`ScriptHardAssetLiteralKind`), 미해석 칸 make, `LeaseOf`·엔진 쓰기·로드 결과의 해석, `World.Spawn` 해석 실패는 `Error.SpawnFailed`, 캡처 초기값 방문과 회수 두 단계).
+- 개정 218(2026-12-14): EI4c3 구현(25장 29.31절 — 컴파일러의 `Soft<T>` 필드 대상 TypeId, `SoftSlotsOf`·`SoftOfSlots`, 클래스 필드·struct 멤버 `Soft<T>` 등록과 Required, 시험 `ScriptAssets_RequiredSoftFields`).
+- 개정 217(2026-12-14): EI4c3 상세(25장 29.30절 — `Soft<T>` Scalar 2 배치와 host 변환 한 쌍 `SoftSlotsOf`·`SoftOfSlots`, 클래스 필드·struct 멤버 `Required`, 빈 쓰기 거부. 초기값 없는 `@edit` 필드는 컴파일러가 막지 않고 Required가 쿡 오류를 낸다 — c-D4 바로잡음).
+- 개정 216(2026-12-14): EI4c2 구현(25장 29.29절 — 엔진 SE-A2: 클래스 기본값 레코드의 non-null Soft 참조 목록 `ClassDefaults::SoftReferences`, 패키지 로드 대조가 파일 값에 덮이지 않은 레코드 Soft를 더함, 시험 `AssetPackage_RecordSoftReferencesMatchDependencies`).
+- 개정 215(2026-12-12): EI4c1 구현(25장 29.28절 — Sparks `Soft<…>` 필드·struct 멤버의 `LazyLoad`, 시험 `ScriptAssets_SoftFieldsAreLazy`).
+- 개정 214(2026-12-12): EI4c 상세(25장 29.27절 — c1 `Soft<T>` LazyLoad, c2 레코드 non-null Soft·로드 대조, c3 비 Optional `Soft<T>`, c4 하드 `Asset(...)`·미해석 칸 해석, c5 `assets` 사전 절).
+- 개정 213(2026-12-12): EI4b5 구현(25장 29.26절 — `Class.Create` prelude·VM 목록 제거, conformance `Types/ClassCreate`, ScriptWorld 내장 `Actor.AddComponent(type)`(`ScriptWorldAddComponentFunctionId`), 시험 `ScriptWorldAddComponent_*`) — EI4b 끝.
+- 개정 212(2026-12-12): EI4b5 상세(25장 29.25절 — `Class<T>.Create()` 제거(소유자 없이 만들 T가 없다), 실행 중 component 추가 `actor.AddComponent(type: Class<Component>): Result<Component>`, ScriptWorld 내장 host 정의 함수).
+- 개정 211(2026-12-12): EI4b4 구현(25장 29.24절 — ScriptWorld 내장 `World.SpawnActor(type, at)`(`ScriptWorldSpawnActorFunctionId`, `InstallSpawnSupport`), 시험 `ScriptWorldSpawnActor_*`).
+- 개정 210(2026-12-12): EI4b4 상세(25장 29.23절 — `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`, ScriptWorld 내장 host 정의 함수, 순서·결과, `Create`의 Actor 거부 방향).
+- 개정 209(2026-12-12): EI4b3 구현(25장 29.22절 — 새 모듈 `ScriptPrefab`(`ScriptPrefabBridge`·`World.Spawn(prefab, at): Result<Actor>`), `ScriptAssetBridge::LeaseOf`, `PrefabAsset` ScriptType, 반환 타입 `Result<Actor?>` → `Result<Actor>` 정정(S0401), 시험 `ScriptPrefab_*`).
+- 개정 208(2026-12-12): EI4b3 상세(25장 29.21절 — 모듈 `ScriptPrefab`·`ScriptPrefabBridge`, `ScriptAssetBridge::LeaseOf`, `World.Spawn(prefab, at)` 순서·결과, `PrefabAsset` ScriptType, 시험 장면).
+- 개정 207(2026-12-12): EI4b2 구현(25장 29.20절 — `ScriptHost::DefineHostFunction`, `ScriptRuntime::BeginSpawnScope`·`EndSpawnScope`와 Spawn 상한(조각 1,024·단계 8,192), spawn 범위 안 Awake·Enable 중첩 수명 통로, 시험 `ScriptWorldSpawn_*`).
+- 개정 206(2026-12-12): EI4b1 구현(25장 29.19절 — `VmExecution::CallNested`(예비 stack 묶음 교체), `VmSession::BeginSpawn`·`EndSpawn`, 범위 안 실행 중 진입, FakeHost `World.Spawn`·golden `Run/Spawn`).
+- 개정 205(2026-12-12): EI4b 상세(25장 29.18절 — b1 VM 중첩 진입(spawn 범위·같은 stack 경계 frame·예산 공유), b2 host 정의 엔진 함수·수명 통로 중첩·Spawn 상한, b3 `ScriptPrefab` `World.Spawn`, b4·b5 g4c2·g4b).
+- 개정 204(2026-12-12): EI4a3c2 구현(25장 29.17절 — 리터럴 참조 대상 TypeId, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자). EI4a3 끝.
+- 개정 203(2026-12-12): EI4a3c2 상세(25장 29.16절 — `Asset(...)` 리터럴 참조가 대상 에셋 TypeId를 싣는다, `ScriptLiteralRequest::target`, ScriptAssets `Soft` 리터럴 공급자, 하드 자리 사유 EI4c).
+- 개정 202(2026-12-12): EI4a3c1 구현(25장 29.15절 — `AssetLoader::AssetType`, ScriptAssets `Assets.Find<T>`).
+- 개정 201(2026-12-12): EI4a3c 상세(25장 29.14절 — a3c1 `Assets.Find<T>`·`AssetLoader::AssetType`, a3c2 런타임 Soft `Asset(...)`는 리터럴 참조의 타입 ID 형식 변경과 함께).
+- 개정 200(2026-12-12): EI4a3b 구현(25장 29.13절 — instance당 진행 중 로드 32 admission 대기열, 완료 callback·프레임 끝 admission, callback 할당 실패는 원소 실패 a3b-D2).
+- 개정 199(2026-12-12): EI4a3a 구현(25장 29.12절 — `VmLoadOutcome` 버퍼 로드 결과, ScriptAssets `Assets.LoadAll`·`LoadRequest.Progress`, 가짜 host·golden `LoadAll`).
+- 개정 198(2026-12-12): EI4a3 상세(25장 29.11절 — a3a VM 버퍼 로드 결과·`LoadAll`·`Progress`, a3b instance당 32 admission 대기열, a3c `Assets.Find`·Soft 런타임 `Asset(...)`).
+- 개정 197(2026-12-12): EI4a2b 구현(25장 29.10절 — 에셋 클래스 대상 객체 참조 엔진 멤버의 링크 거부, fixture `ScriptSoftTarget::held`·`Takes`). EI4a2 끝.
+- 개정 196(2026-12-12): EI4a2b 상세(25장 29.9절 — 에셋 클래스 대상 객체 참조의 엔진 멤버는 링크 거부, 에셋 값 ↔ 에셋 객체 handle 변환은 소비자가 생길 때).
+- 개정 195(2026-12-12): EI4a2a 구현(25장 29.8절 — 에셋 필드·원소·Map 값·struct 멤버의 소프트 참조 칸, `HostValueSlot`, `fromId` 대상 타입, 필수 자리 빈 id 거부, ScriptAssets `toId`·`fromId`).
+- 개정 194(2026-12-12): EI4a2 상세(25장 29.7절 — a2a 필드·원소·멤버와 a2b 엔진 함수 인자·반환으로 나눔, 에셋 칸은 VM Ref host 값·엔진 소프트 참조, `fromId`에 대상 타입, 엔진 쓰기는 상주 에셋만, 필수 자리의 빈 id 거부, 에셋 키 거부).
+- 개정 193(2026-12-12): EI4a1 구현(25장 29.6절 — `VisitRefValues`, `Soft.Load<T>` host 언어 함수, `ScriptHostValueOps`·`ScriptRuntimeListener`, 모듈 `ScriptAssets`). a1-D6 이름을 Listener로, a1-D9 VM 대기 handle 표지를 위 두 비트 01로(host 값 비트 63과 겹침 해소 — SparksRuntime 2.4절).
+- 개정 192(2026-12-12): EI4a 상세(25장 29.5절 — a1·a2·a3 나눔, `Soft.Load`는 host 언어 함수(타입 인자 `T`), host 값 종류 `Asset`·`LoadRequest`와 `ScriptHostValueOps`, `VmSession::VisitRefValues`, runtime 관찰자, 모듈 `ScriptAssets`, 에셋 타입 Sparks 필드는 EI4a2까지 거부).
+- 개정 191(2026-12-12): EI4 계획(25장 29절 — 하위 단계 EI4a 로드·EI4b 생성·EI4c 하드 참조, EI4d 데이터 에셋·EI4e 스트리밍은 엔진 선행 대기. 에셋 값은 host 값 `Asset`, 상주 유지는 표시 회수, 로드 결과 타입은 로드 때 검사).
+- 개정 190(2026-12-12): EI5h3 구현(24장 28.9절 — 컴파일러 `NameAt`·`LiteralCallKind`·`LiteralRedirectOf` 공개·`@cvar` 표를 `Compilation`으로, 언어 서버 `LspLiterals.cpp` 리터럴 자동완성·태그 redirect 수정). EI5h 끝.
+- 개정 189(2026-12-12): EI5h3 상세(24장 28.8절 — 리터럴 인자 자동완성 자리·후보·`textEdit`·trigger `"`, 태그 redirect 수정, 컴파일러 공개 질의 `NameAt`·`LiteralCallKind`·`LiteralRedirectOf`·`ScriptCVarAt`).
+- 개정 188(2026-12-12): EI5h2 구현(24장 28.7절 — `TagDictionary::RedirectAt`, `ConfigContext::ForEachVariable`, 모듈 `SparksDictionaryExport`, Sandbox `--export-sparks-dictionary`). EI5h2 끝.
+- 개정 187(2026-12-12): EI5h2 상세(24장 28.6절 — `TagDictionary::RedirectAt`, `ConfigContext::ForEachVariable`, 내보내기 모듈 `SparksDictionaryExport` 쓰기 규칙·타입 대응, Sandbox `--export-sparks-dictionary`, Strata 연결은 알림).
+- 개정 186(2026-12-12): EI5h1b 구현(24장 28.5절 — `Tag`·`Action`·`CVar` 사전 대조 S0433·S0434, 같은 컴파일 `@cvar` 표, 태그 redirect의 대상 이름 `IrStringValue`, corpus 시험 사전·사례). EI5h1 끝.
+- 개정 185(2026-12-12): EI5h1a 구현(24장 28.4절 — 리터럴 사전 reader·S1121 사유, `Compilation::AddLiteralDictionary`·종류별 첫 파일, CLI·언어 서버 `--schema` 폴더의 `*.sparkdict.json`, 진단 코드 S0433·S0434 자리).
+- 개정 184(2026-12-12): EI5h 설계(24장 28절 — 리터럴 사전 파일 `*.sparkdict.json`, 컴파일러 대조 S0433·S0434·S1121, redirect는 진단 없는 자동 변환, 엔진 내보내기 도구 모듈, 하위 단계 h1a·h1b·h2·h3).
+- 개정 183(2026-12-12): EI5g5b 구현(23장 27.16절 — 원소·Set 원소·Map 키·값·Sparks struct 멤버 `InputAction` Guid 칸, Core XF10f). EI5g5 끝.
+- 개정 182(2026-12-12): EI5g5b 상세(23장 27.15절 — 원소·키·값·Sparks struct 멤버 `InputAction`은 Guid 칸, 칸마다 host 값 종류 기록, Core XF10f 형식 지움 Guid 칸).
+- 개정 181(2026-12-12): EI5g5a 구현(23장 27.14절 — `InputAction` 클래스 필드는 Guid 엔진 필드, `@edit`·`@save`·`@net` 수용, host 값 id 변환(`ScriptHostValueIds`·`HostValueToId`·`HostValueOfId`), ScriptInput 사전 공급, c2-D4 VM 전용 예외 걷음).
+- 개정 180(2026-12-12): EI5g5 상세(23장 27.13절 — `InputAction` 필드의 엔진 칸은 액션 실효 id Guid, host 값 id 변환 확장점, g5a 클래스 필드·g5b struct 멤버·컨테이너, c2-D4 VM 전용 예외를 걷음).
+- 개정 179(2026-12-12): EI5g4d 구현(23장 27.12절 — `Class<T>` `==`, Set 원소·Map 키·값, 엔진 컨테이너 키 읽기 정정, ExternalFieldStorage XF10e).
+- 개정 178(2026-12-12): EI5g4d 상세(23장 27.11절 — `Class<T>` `==`(SL 3.3), Core 형식 지움 ClassRef 키(XF10e), host Set·Map `Class<T>`, binding Set 원소·Map 키).
+- 개정 177(2026-12-12): EI5g4c1 구현(23장 27.10절 — binding ClassRef 노출(`Class<Base>?`·원소 `Class<Base>`), core S1113, Sparks struct `Class<T>?` 멤버, 27.9절 서술자 표기 정정).
+- 개정 176(2026-12-11): EI5g4b·g4c 상세(23장 27.9절 — `Create`는 EI4로(소유·수명 미정), g4c1 binding ClassRef 노출·core S1113, g4c2 `World.Spawn`은 EI4).
+- 개정 175(2026-12-11): EI5g4a 구현(23장 27.8절 — 컴파일러 `Class<T>` 대상 TypeId, host 클래스 이름 표·`AppendName`, 클래스 필드·`Class<T>?`·배열 원소·struct 멤버의 ClassRef 저장, Core 런타임 struct ClassRef 칸 — ExternalFieldStorage XF10d).
+- 개정 174(2026-12-11): EI5g4 상세(23장 27.7절 — `Class<T>` 하위 단계 g4a–g4d, 이름 번호 표·없음·ClassRef 저장·컴파일러 대상 TypeId).
+- 개정 173(2026-12-11): EI5g2·g3 구현(23장 27.6절 — 엔진 enum `ScriptClock`·`RegisterScriptRuntimeTypes`, `Clock` 분류, 거부 문구).
+- 개정 172(2026-12-11): EI5g2·g3 상세(23장 27.5절 — `Name`은 SL 타입이 없어 문구만, `Clock`은 엔진 enum `ScriptClock`·host 분류).
+- 개정 171(2026-12-11): EI5g1 구현(23장 27.4절 — Sparks·엔진 struct의 수학 Optional 멤버 배치·읽기·쓰기, ClassDefaults golden CaptionTarget 줄).
+- 개정 170(2026-12-11): EI5g 설계(23장 27절 — EI5f는 EI4 하드 참조 뒤로, 하위 단계 g1–g5, g1 수학 Optional 멤버의 배치·읽기·쓰기).
+- 개정 169(2026-12-11): EI5e2 구현(22장 26.5절 — ScriptWorld 시간 언어 함수, 단계·문맥 문구) — EI5e 끝.
+- 개정 168(2026-12-11): EI5e1 구현(22장 26.4절 — 맨 `Time` S0405, 수신자 없는 `Time.X` 호출).
+- 개정 167(2026-12-11): EI5e 설계(22장 26절 — `Time`은 값이 아님·수신자 없는 `CALLL`(GETCTX 배치 버그 제거), ScriptWorld 시간 지원·값 표, UI 시계 = World unscaled 시간(SE-W6)).
+- 개정 166(2026-12-11): EI5d5 구현(21장 25.13절 — 언어 함수 묶기의 타입 인자 ID, `Settings.Get` 링크 검사·복사, 설정 struct 노출 표지) — EI5d 끝.
+- 개정 165(2026-12-11): EI5d5 상세(21장 25.12절 — `Settings.Get<T>()`: 언어 함수 bind의 타입 인자 ID, 설정 struct 링크 검사·현재 값 복사, travel 검사).
+- 개정 164(2026-12-11): EI5d4b 구현(21장 25.11절 — 링크 전 `@cvar` 등록·travel 재등록, WorldService 필드 거울, 동적 변수 범위 쓰기 한계).
+- 개정 163(2026-12-11): EI5d4a 구현(21장 25.10절 — `@cvar` 컴파일러 검사·대입 거부, bytecode 형식 19 `cvars` 표·`BytecodeFieldCVar`).
+- 개정 162(2026-12-11): EI5d4 상세(21장 25.9절 — `@cvar` 언어 정합(3.13절 — WorldService `var` 필드, `Help:` 필수·`Min:`·`Max:`, 읽기 전용), 형식 19 `cvars` 표, 링크 전 `RegisterDynamic`, service 필드 거울).
+- 개정 161(2026-12-11): EI5d3b 구현(21장 25.8절 — `ScriptCVarSupport`의 Sync 관찰·`CVars.Changed` 전달, `ScopeValuesDiffer`는 값 없는 노드를 건너뜀) — EI5d3 끝.
+- 개정 160(2026-12-11): EI5d3a 구현(21장 25.7절 — Config `cvar::ScopeValuesDiffer`, 컴파일러 `on CVars.Changed()` prelude 이벤트·`await` 거부).
+- 개정 159(2026-12-11): EI5d3 상세(21장 25.6절 — `on CVars.Changed()` 언어 규칙·bytecode, Config `ScopeValuesDiffer`, World 범위 바뀜 판정·구독자 전달).
+- 개정 158(2026-12-11): EI5d2 구현(21장 25.5절 — 내장 CVar 지원 리터럴·`CVarRef.Value`·`CVars.Find`, d-D9 링크 중 설정 World·`==` 없음·노출 거부).
+- 개정 157(2026-12-11): EI5d1 구현(21장 25.4절 — `ConfigContext::FindVariable`·`cvar::ReadDynamicScoped`).
+- 개정 156(2026-12-11): EI5d 설계(21장 25절 — 엔진 선행 CVar 이름 조회·범위 동적 읽기, host 값 `CVarRef`, ScriptWorld 내장, 타입 대응, 리터럴·`Value`·`CVars.Find`, Changed·`@cvar`는 d3·d4).
+- 개정 155(2026-12-11): EI5c4a 구현(20장 24.12절 — `InputAction.Find` 컴파일러 prelude·VM host 목록·ScriptInput 언어 함수).
+- 개정 154(2026-12-11): EI5c4 상세(20장 24.11절 — 런타임 조회 `InputAction.Find`(SL 3.5·3.8절 고침), 문맥 `Input`·입력 context 유지 자원은 EI4 뒤 c4b).
+- 개정 153(2026-12-11): EI5c3b 구현(20장 24.10절 — ScriptInput phase 이벤트 다섯, (구독자, 발행자, phase) 묶음 표, 스크립트 입력 컴포넌트, 모듈 소유 할당자).
+- 개정 152(2026-12-11): EI5c3a 구현(20장 24.9절 — 연결 통지의 구독자, `VmSession::PostNativeTo`, 언어 이벤트 공급자).
+- 개정 151(2026-12-11): EI5c3 상세(20장 24.8절 — 연결 통지의 구독자, `PostNativeTo`, 언어 이벤트 공급자, ScriptInput phase 이벤트, 하위 단계 c3a·c3b).
+- 개정 150(2026-12-11): EI5c2b 구현(20장 24.7절 — 모듈 ScriptInput, `ScriptInputBridge`: `InputAction` 리터럴·`InputAction.Value`·host 값 종류).
+- 개정 149(2026-12-11): EI5c2a 구현(20장 24.6절 — host 값 배치·종류 질의, InputAction 필드 VM 전용, ScriptSession 확장점).
+- 개정 148(2026-12-11): EI5c2 상세(20장 24.5절 — host 값 배치·종류 질의, ScriptSession 확장점, InputAction 필드 VM 전용, 모듈 ScriptInput, 하위 단계 c2a·c2b).
+- 개정 147(2026-12-11): EI5c1 구현(20장 24.4절 — InputActions IA10 액션 이름 사전, Core `ListDirectoryFiles`, `GameInstance::ActionNames`).
+- 개정 146(2026-12-11): EI5c 설계(20장 24절 — 액션 이름 사전 InputActions IA10, bridge 모듈 `ScriptInput`, host 값 handle, `InputAction` 필드 VM 전용, 값의 플레이어, 구독자 전달 phase 이벤트, 하위 단계 c1–c4).
+- 개정 145(2026-12-11): EI5b4c2 구현(19장 23.14절 — `Map<K, Text>` 클래스 필드·struct 멤버, Core 형식 지움 Map Text 값 칸 XF9b).
+- 개정 144(2026-12-11): EI5b4c1 구현(19장 23.13절 — `Array<Text>` 클래스 필드·struct 멤버, `Map<K, Text>`는 EI5b4c2까지 사유와 함께 거부).
+- 개정 143(2026-12-11): EI5b4b 구현(19장 23.12절 — Sparks struct `Text`·`Text?` 멤버는 엔진 Text 상자 멤버, 엔진 struct Text 멤버 그림 `imageTexts_`).
+- 개정 142(2026-12-11): EI5b4a 구현(19장 23.11절 — Sparks 클래스 `Text`·`Text?` 필드, VM host 값 같음 hook `SetHostValueHooks`·Text 값 같음은 `IsIdentical`, EI5b4를 b4a·b4b·b4c로 나눔). SparksVm 2.2절, SL 3.5절 보충.
+- 개정 141(2026-12-11): EI5b3c 구현(19장 23.10절 — 엔진 `Text` 필드 GETF·SETF, native `Text` 인자·반환·`Result<Text>`, `BufferOfValue` 한 길, fixture `CaptionTarget`).
+- 개정 140(2026-12-11): EI5b3b 구현(19장 23.9절 — 내장 `Loc` 공급자(bind 재대조·패턴 표·make Format)·`Text.Find`·Text 버퍼 helper·해제 hook 연결, `Loc`은 null이 아니다). SL 3.5절·SparksVm 6.3절 보충.
+- 개정 139(2026-12-11): EI5b3a 구현(19장 23.8절 — 현지화 `Text::ScriptCode`·`Text::FindCodeText`, EI5b3을 b3a·b3b·b3c로 나눔). 현지화 4.9·6.3절·개정 9.
+- 개정 138(2026-12-11): EI5b2 구현(19장 23.7절 — VM `Text` 버퍼·host 값 해제 hook·`NewText`, 컴파일러 `NEWLIT` 결과 창, SparksTestHost 가짜 Text·`Run/Localized`). SparksVm 2.2·6.3절, SparksBytecode 개정.
+- 개정 137(2026-12-11): EI5b1 구현(19장 23.6절 — `Loc` 새 꼴 검사 S0430–S0432, 수집 API `LocTextCount`·`LocTextAt`, 글자 `키\n원문`·인자 표 쓰임). SL 3.3·3.5·3.10절·08장, SparksBytecode, SE-G3 정정.
+- 개정 136(2026-12-11): EI5b 설계(19장 23절 — `Loc` 새 꼴과 컴파일 때 대조 S0430–S0432, 수집 API, VM `Text` 버퍼·host 값 해제, `Loc` 공급자, `Text.Find`, 엔진 경계, 하위 단계 b1–b4).
+- 개정 135(2026-12-11): EI5a2c2 구현(18장 22.9절 — Sparks `Array<Tag>`·`Map<K, Tag>`, struct 멤버 `Tag`·`Tag?`·`TagSet`, 컨테이너 안 `TagSet` 거부).
+- 개정 134(2026-12-11): EI5a2c1 구현(18장 22.8절 — Sparks 필드 `Tag`·`Tag?`·`TagSet` 저장, `Set<Tag>` 거부 사유, 레코드 대조 실패 사유).
+- 개정 133(2026-12-11): EI5a2b 구현(18장 22.7절 — 엔진 struct 태그 멤버 배치·그림·쓰기, 컨테이너 원소 `Tag`, fixture ScriptTagBundle).
+- 개정 132(2026-12-11): EI5a2a 구현(18장 22.6절 — 메타 컴파일러 태그 표기, ScriptHost 엔진 태그 필드·인자·결과·계산 속성, 이벤트 태그 인자 거부, fixture ScriptTagActor).
+- 개정 131(2026-12-11): EI5a2 상세(18장 22.5절 — 엔진 `tags::Tag`는 `Tag?`·원소 `Tag`, `tags::TagSet`은 `TagSet`, 변환과 모르는 Guid 규칙, Sparks 필드 저장, 하위 단계 a2a·a2b·a2c). SL 15절·ReflectionExtensions·SparksBinding B4 대응 정정.
+- 개정 130(2026-12-11): EI5a1 구현(18장 22.4절 — VM host 언어 함수·`NewTagSet`, 공급자 표, Tag 내장, `SetTagDictionary`·ScriptSession 연결). capturable 표지는 SL 필드 초기값이 상수식이라 뺐다(22.2절 a-D3).
+- 개정 129(2026-12-11): EI5a 설계(18장 22절 — 이름 번호 공간, TagSet 정규형·UE 의미, VM host 언어 함수 묶기·capturable, runtime 리터럴 공급자·언어 함수 표, Tag 내장과 Tags 의존 근거, `SetTagDictionary`, 하위 단계 a1·a2).
+- 개정 128(2026-12-11): EI5 계획(17장 21절 — 하위 단계 EI5a 리터럴 묶기 틀·Tag, EI5b Loc·Text, EI5c 입력, EI5d CVar, EI5e Time 문맥, EI5f 오디오, EI5g 형식 빈자리, EI5h 컴파일 시 사전 대조, 미룸 목록, 리터럴 공급자 틀).
+- 개정 127(2026-12-11): EI3g g3a·g3b 구현(16장 20.7절 — VM `VmTraceSink`, 채널 `script`·`ScriptTraceRecorder`·모듈 시작 등록) — EI3g 끝.
+- 개정 126(2026-12-11): EI3g g3 결정(16장 20.6절 — Trace 채널 `script`).
+- 개정 125(2026-12-11): EI3g g2 결정·g2a·g2b 구현(16장 20.3–20.5절 — `ScriptTypeShare`, 함수표 dispatch, 모듈 합류·떠나기).
+- 개정 124(2026-12-11): EI3g 설계(16장 20절 — 하위 단계 g1 travel·g2 공유 등록·g3 Trace)와 g1 결정·구현(20.1·20.2절 — VM `ReleaseWorldState`, runtime `ReleaseWorld`·`BindRegistry`, `ScriptWorldEnd::Travel`, `Close`, 묶이지 않은 동안의 모듈).
+- 개정 123(2026-12-11): EI3f f3e 결정·구현(15장 19.14·19.15절 — Actor 물리 이벤트를 host 정의 이벤트로, 연결은 VM 발행자별 표, batch의 hook 다음 발행, hook 안 파괴 요청은 같은 batch 이벤트를 막지 않음, ID 상수).
+- 개정 122(2026-12-11): EI3f f3d 구현(15장 19.13절 — 접촉 쌍 시작·끝 외부 통지, `StructValueToVm`, Collision hook 전달, CollisionExit의 기본 hit).
+- 개정 121(2026-12-11): EI3f f3c 구현(15장 19.12절 — World 외부 물리 관찰자, ScriptRuntime `RunPhysicsHook`, ScriptWorld 물리 batch, VM 인자 선언 수 맞춤, f3-D6 정정: 물리 접촉 시작·끝이 들어와 미전달 Warning 없음).
+- 개정 120(2026-12-11): EI3f f3b 구현(15장 19.11절 — 형식 18 물리 hook 재진입 정책, VM `RunPhysicsHook`의 함수별 정지 실행 판정, reload의 key 잇기, `.run` 물리 hook 동사).
+- 개정 119(2026-12-11): EI3f f3a 구현(15장 19.10절 — 물리 자리표시 이름 확정, `HitResult` Sparks 노출 `TraceFraction`).
+- 개정 118(2026-12-11): EI3f f3 결정(15장 19.9절 — 이름 확정 `PrimitiveComponent`·`SphereComponent`·`HitResult`, `HitResult` 노출, 형식 18 hook 재진입, World 외부 물리 통지·ScriptWorld 물리 batch, Collision은 물리 접촉 시작·끝 대기, 하위 단계 f3a–f3e). `ScriptPhysics` 모듈은 두지 않는다(11장).
+- 개정 117(2026-12-11): EI3f f2c 상세(15장 19.7절 — schema 내보내기의 generic·`ScriptNonNull`, VM 요청 `typeArgumentId`, host 묶기·호출, 엔진 `Service`, 시험)와 구현 기록(19.8절 — null 원인 Error는 호출마다, 링크 시점).
+- 개정 116(2026-12-11): EI3f f2b 상세·구현(15장 19.5·19.6절 — service 목록, 등록 검사, 만들기·관찰자·Start·Tick·끝, 시험).
+- 개정 115(2026-12-10): EI3f f2a 구현(15장 19.4절 — 형식 17 service 표지, 컴파일러 표지·`World.Service<T>()` S0411, services 검사를 타입 검사 앞으로).
+- 개정 114(2026-12-10): EI3f f1 구현(15장 19.2절 — host 문맥 종류·설정, ScriptWorldContext·GameStarted, 시험) · f2 결정(19.3절 — 형식 17 service 표지, WorldService 기반·수명·Tick, 제네릭 엔진 함수 규약과 `World.Service<T>()`).
+- 개정 113(2026-12-09): EI3f 설계(15장 19절 — 하위 단계 f1 World 문맥·이벤트, f2 WorldService, f3 물리 hook. Actor 순서는 이미 충족, LevelScript는 엔진 Level 자리가 없어 LevelScript 단계로) · f1 결정(19.1절).
+- 개정 112(2026-12-09): EI3e2 설계·구현(14장 18.5절 — 엔진 경로로 쓴 Sparks 필드의 VM 쓰기 기록, 필드 key 기록, 실행 밖 쓰기는 다음 Drain 판정, reload 앞 판정).
+- 개정 111(2026-12-09): EI3e1a 리뷰 반영·e1b 구현(14장 18.4절 — 수리 재구독의 놓침, dirty 목록, sweep 상한, VM 조각 끝 hook으로 조각 안 엔진 변경 판정, 억제 조각은 판정 미룸).
+- 개정 110(2026-12-09): EI3e 설계·e1a 구현(18.3절)(14장 18절 — e1a·e1b·e2로 나눔, native·계산 속성 Changed는 CN 구독과 host 값 사본 판정(CN-D21), reload Tick 재등록은 EI6으로).
+- 개정 109(2026-12-09): EI3d2d 리뷰 반영(13장 17.7절 — VM 발행자 청취 수 `HasListeners`로 듣는 이 없는 엔진 쪽 발행 거르기, C++ 구독 유무와 무관한 스크립트 결과, 창 소진 검사, 시험 보강).
+- 개정 108(2026-12-08): EI3d2d 설계·구현(13장 17.6절 — VM `EMIT` 훅의 C++ 구독자 동기 전달, 엔진 쪽 발행의 Sparks handler 전달, 정규 key 이름 저장소, `FrameArgumentsToVm`·`EventArgumentsFromVm`).
+- 개정 107(2026-12-08): EI3d2c2 리뷰 반영(13장 17.5절 — 손상 bytecode 거부, 발행 계수·reload 규칙, 종료 경로, 공용 ASCII 식별자 판정, 시험 보강).
+- 개정 106(2026-12-08): EI3d2c2 설계·구현(13장 17.4절 — 노출 형식 표, 클래스 레코드의 이벤트 항목·연산표, instance 지연 이벤트 블록·논리 파괴 Clear·발행 중 해제 지연, host thunk 해석 규칙).
+- 개정 105(2026-12-08): EI3d2b 리뷰 반영(수명 문구·등록 배치 검증·정렬 상한·시험), d2c 세분과 d2c1 구현(13장 17.3절 — bytecode 형식 16 이벤트 매개변수 이름, d2c2 노출 형식 규칙).
+- 개정 104(2026-12-08): EI3d2b 구현(13장 17.2절) — `RuntimeEventOps` self·context, `ComputeFrameLayout`·`FramePlacer`, `FrameEvent`, EventTests 두 구현.
+- 개정 103(2026-12-08): EI3d2a 구현(13장 17.1절) — class 이벤트 FieldId(컴파일러 맞춤·`@formerly`), bytecode 형식 15 CLAS 이벤트 `id`, verifier 유일성에 이벤트 포함.
+- 개정 102(2026-12-08): EI3d2 설계(13장 17절) — Sparks 이벤트 FieldId, `RuntimeEventOps` self·context, 형식 지운 `FrameEvent`, 객체 밖 이벤트 등록, host 저장·논리 파괴 Clear, 전달 순서(C++ 먼저)·재진입 거부, 단계 d2a–d2d. 교차검증 반영: C++ 구독자는 `EMIT` 때 동기 호출, Core 런타임 frame 배치 함수, 엔진 쪽 발행이 Sparks handler에도 전달, 상태 배열 지연 할당.
+- 개정 101(2026-12-08): EI3d1b2 구현(13장 16절) — 엔진 Event 인자 형식 표를 함수 매개변수와 공유(`AppendParameterLetter`), 수학 값·엔진 struct·Optional·Soft 인자 변환, 컨테이너 인자는 함수 매개변수와 함께 EI2f6c.
+- 개정 100(2026-12-08): EI3d1b1 구현(13장 16절) — 엔진 Event 대기의 host 통지 짝, `DisconnectPublisher`의 대기 실패, `WAITEV` 링크 거부 해제, d1a 2차 리뷰(`HasNativeItems` 발행자별 수 표).
+- 개정 99(2026-12-08): EI3d1b 설계(13장 16절) — d1b1 엔진 Event 대기(대기도 host 구독을 쓴다, 통지는 대기마다 한 번, `DisconnectPublisher`가 대기를 실패시킴, `WAITEV` 링크 거부 해제), d1b2 나머지 인자 형식(함수 결과 변환 경로를 frame 칸 helper로 공유).
+- 개정 98(2026-12-08): EI3d1a 구현(13장 16절) — 형식 지움 구독·VM 연결 통지·`PostNative` inbox·ScriptHost Event 묶기·ScriptRuntime 구독 표(`ScriptEventLinks`)와 수리. 정정: inbox는 `Advance`·`FixedStep`도 옮긴다, subscribe 동안 칸은 Pending(alive 참), host 서술자는 `>void`로 끝난다, 발행자 정리 없는 파괴 요청은 회수 때까지 구독이 남는다(ED8 계약).
+- 개정 97(2026-12-08): EI3d1 설계(13장 16절 d1-D1–D7, 교차 검토 반영 — release 한 번 계약·reload 통지 미룸·구독 수리 대기·native inbox 별도 상한·엔진 Event `await`·`EMIT` 링크 거부·host 정규 key) — 형식 지움 native 구독(`RuntimeEventOps::subscribe`·`unsubscribe`, C1 대상 `EventSubscriber`), 엔진 Event 참조의 host 묶기(`ScriptAssignable` 검사), VM 연결 통지, (발행자, 이벤트)마다 session 구독 하나, 단계 밖 native 발행의 inbox 이월(`PostNative`), d1a·d1b 나눔.
+- 개정 96(2026-12-08): EI3c 확인(13장 16절) — Core C1–C4는 CU3 EV0·EV1b가 먼저 구현했다. SL 5.5절·SE-C2의 C2 상한 문구를 구현 규칙(항목 수 ≥ 2L + 8에서 정리)으로 고쳤다.
+- 개정 95(2026-12-08): EI3b2e 종료 경로(12장 15절 b2-D6) — ScriptRuntime `CloseSession`·EndWorld 남은 instance 진단, 자기 Awake 중 파괴의 Spawn 결과 결정(World 계약 유지 — Spawn 성공·파괴 대기 handle, 스크립트에는 null — UE 5.8 `SpawnActor` null과 같은 관찰, SL 5.1절), 정리 단계 필드 변경 통지 없음은 의도(SR-D7). EI3b2 끝.
+- 개정 94(2026-12-08): EI3b2d 구현·정정(12장 15절 b2-D5) — VM 상태 변화 기록(`TakeStateChanges` — 고정 64, 넘치면 instance 표 훑기)·ScriptRuntime Tick 중지 관찰자·World `StopExternalTicks`(격리도 Tick 중지로 알림). 시험이 찾은 b2a 정정: 활성 전환 안의 경계 적용이 전환 중 대상의 큐 항목을 버리고 최종 값 맞추기가 상한에서 원하는 값과 적용 값을 어긋나게 두던 것 → `ActivationScope`(전환·Spawn·편입 묶음 동안 경계 적용 보류)와 큐 차례 맡기기. Tick setter 정정: 실효 설정을 통째로 저장 값에 쓰던 것 → 바꾼 필드만(`WriteTickSetting`).
+- 개정 93(2026-12-08): EI3b2c 설계 정정(12장 15절 b2-D3) — World에는 선언 subobject·root 파괴를 막는 규칙이 없다(선언 root 파괴는 된다 — `WorldDeclaredSubobjectTests`). `RequestDestroy`의 Warning 사례는 World 밖 객체(InvalidArgument)와 그 밖의 예상하지 못한 실패다. 함수 메타 `ScriptStageDeferred`는 SparksBinding B11·schema `deferred`(SL 10.2절 표). 구현 b2c.
+- 개정 92(2026-12-08): EI3b2b2 설계·구현(12장 15절 b2-D7) — 적용 뒤 null 읽기: VmHost 판정 셋(`IsAlive` 장부·`IsPendingDestroy` VM admission·`IsVisible` 스크립트 관찰), 정리 hook의 같은 수명 묶음 예외, host marshal의 관찰 규칙, 파괴 대기 hook 건너뜀.
+- 개정 91(2026-12-08): EI3b2 설계(12장 15절, 교차검증 반영) — World 변경 지연: 미루는 것은 스크립트 진입 안 요청(`BeginScriptEntry`·`EndScriptEntry`)과 적용 중 요청, 적용은 스크립트 단계(World phase·시작 처리·엔진 단계 콜백·정리 round) 끝, 활성 전환 먼저·파괴 나중·64 round·재귀 없음(`applying`), 같은 대상은 하나(원하는 값 기준), 용량 선확보, 넘김은 파괴 정리 앞 고정 지점, 종료 경로는 남은 요청 버림, 창 안 API 표. ScriptRuntime 진입 경계 hook, `RequestDestroy`·`SetEnabled` ScriptCallable(`ScriptStageDeferred` 메타), PendingDestroy 조회(소유 Actor 포함), 격리 bridge는 World 런타임 표지 `externalTicksStopped`(SL 8.3절 개정), EndWorld의 CloseSession, 하위 단계 b2a–b2e. SL 4.3·5.1절 문구.
+- 개정 90(2026-12-08): EI3b1d 설계(11장 14절) — `@tick`은 클래스 Tick 기본값(UE BP 기본값 — World 생성 경로가 공개 직후 객체 `tickSettings`에 쓴다, 저장·지연 Spawn·Set* 값이 이긴다), bytecode hook 표(형식 14), `Phase:`는 `on Tick`만·값 PrePhysics·PostPhysics·PreRender(SL 3.13절 개정), 한 객체 Tick 값 하나 — 사슬 파생 우선·hook 사이 다름은 오류, Core `ExternalTickDefaults`. 교차검증 반영(잠금 → 기본값, 단계 값).
+- 개정 89(2026-12-08): EI3b1c 설계(11장 14절) — 새 모듈 ScriptWorld: `ScriptableComponent`, `ScriptSession`(모듈 목록·World에 묶인 runtime, `BindWorld`·`EndWorld` — World Shutdown 성공(`Destroyed`) 뒤 해제, 수명 진입 안 `AddModule` 거부), World 서비스(Game·Tryout만, 바깥 창 키로 session, EI3a 자리 넷 콜백, Start 관찰자 → `CompleteExternalStart`), 소유 순서 계약(초기화 실패에도 Shutdown → EndWorld). 교차검증 반영. 구현 중 발견: VM 프레임 경계 `BeginFrame`(ScriptInput — 재개 단계 앞 `NextTick`이 같은 프레임에 풀리던 것, SL 6.1절), WorldOnly 클래스 기본값 탐침 생략은 Info. 구현 리뷰 반영: 양수 Delay도 등록 프레임 뒤, BeginFrame 두 번의 의미, 후속(World 탐침 통로·부분 실패 링크 잔여).
+- 개정 88(2026-12-08): EI3b1b 구현(11장 14절) — `RunWantedStarts(paused)`(Start 다시 돌리기는 단계를 열지 않아 프레임 번호가 필요 없다), 통로 진입·단계 진입이 모두 바깥 진입 범위(끝에 필드 통지·관찰자), Start 작업 목록·관찰자 대기열은 attach가 instance마다 자리를 잡는다, 시험은 손 bytecode 모사로 정지하는 Start를 만든다(SL Start는 준비 대기만 기다린다). 구현 리뷰 반영: `FlushFieldWrites`는 묶음을 꺼내 빌 때까지 돌고(통지 안 재진입의 쓰기도 같은 바깥 진입에서 — 반복 상한 64), 생성 hook의 기반 오류도 Detach, Detach 실패·Disable 실패는 Error 로그, 작업 목록·관찰자 대기열을 못 넣으면 보류를 푸는 대체 동작, VM Start 실행 판정은 실행 중 표지로 O(1).
+- 개정 87(2026-12-08): EI3b1b 설계(11장 14절, 교차 검토 반영) — ScriptRuntime 수명 칸(hook 비트·통로 동작·spawn 실패 Detach·Detach 뒤 접근 Destroyed), 스크립트 단계는 (프레임, phase, hook 종류) 첫 진입이 연다(SL 5.1절 "엔진이 연 진입" 개정), Start 상태 기계(pause 미룸·비활성화 취소 뒤 재시작·작업 목록·완료 관찰자 대기열), VM `RunLifecycleHook`(spawning 문맥)·hook 인자 맞춤·Start 실행 수, 중첩 진입 WrongContext, b1a 보강(호출 인자 frameIndex·phase·paused, Enable 오류는 전달 안 됨).
+- 개정 86(2026-12-08): EI3b1을 b1a(World 수명 통로)·b1b(ScriptRuntime 통로 구현)·b1c(ScriptWorld)·b1d(`@tick`)로 나누고 b1a 설계(11장 14절) — Core `RuntimeExternalInstanceOps` 수명 칸, 준비 hook은 C++ 뒤·정리 hook은 C++ 앞, 선언 Tick만 등록, Start Pending의 Tick 보류와 `CompleteExternalStart`.
+- 개정 85(2026-12-08): EI3a 설계(11장 14절) — World 엔진 단계 자리 넷(`ScriptInput`·`ScriptFixedResume`·`ScriptResume`·`ScriptFrameEnd`)의 위치·문맥·pause 규칙, Tick 안 파괴 정리 반복 상한(프레임마다 64 round, 우회 파괴 복구 정리와 공유), EngineRuntime 7.4·15.4절·ERD102 요청.
+- 개정 84(2026-12-08): EI3 계획(11장 14절, 교차 검토 반영) — 새 모듈 ScriptWorld, session은 World 위 `ScriptSession`이 소유, World 수명 dispatch의 일반 외부 instance 수명 통로(엔진 기반 무관), 하위 단계 EI3a 엔진 단계 경계·b1 통로·단계·b2 지연 적용·격리·종료·c Delegate C1–C4·d1 native 이벤트·d2 Sparks 이벤트 엔진 노출·e 엔진 변경 Changed(EI2f11 이동)·f 그 밖의 수명 타입·g 공유 등록·추적.
+- 개정 83(2026-12-08): EI2g 설계(10장 — 런타임 노출 표지 FieldFlags·FunctionFlags, Sparks 등록 타입 표지, host 링크 검사와 쓰기·생성 쓰기 참조 표지 — 교차 검토 반영).
+- 개정 82(2026-12-08): EI2f10 구현(09장 "구현에서 정한 점" — 참조 기대 전용 획득, 사전 거부 helper, 시험 위치·한계).
+- 개정 81(2026-12-08): EI2f10 설계(09장 — Core 참조 기대 판정 `SatisfiesReference`, 쓰기 검증의 interface 기대 칸, 스크립트 interface 대상 필드·원소).
+- 개정 80(2026-12-08): EI2f9d 구현(08장 "구현에서 정한 점" — Sparks component 클래스, 리뷰 반영: 쓰기 bit 강제·등록 때 모양 검사·시험 보강). EI2f9 끝.
+- 개정 79(2026-12-08): EI2f9d 설계(08장 f9-D8 등록 순서·순환 거부·Captured component, f9-D9 local 쓰기 재생).
+- 개정 78(2026-12-08): EI2f9c 구현(08장 "구현에서 정한 점" — host 소유 component 등록·hook, 소유 목록 원소 타입 검사, 레코드 없는 클래스의 탐침 대조 건너뜀).
+- 개정 77(2026-12-08): EI2f9b 구현(08장 "구현에서 정한 점" — VM 초안, 리뷰 반영: 초안 누출 방어).
+- 개정 76(2026-12-07): EI2f9a 구현(ExternalFieldStorage 개정 28 — XF11 런타임 참조 칸).
+- 개정 75(2026-12-07): EI2f9 component 필드 설계(08장 — f9a Core 런타임 참조 칸 ExternalFieldStorage XF11, f9b VM 초안, f9c host, f9d Sparks component).
+- 개정 74(2026-12-07): EI2f8e3e3 구현(자기 참조 struct — 12절 구현 기록).
+- 개정 73(2026-12-07): EI2f8e3e3 자기 참조 struct 설계(ExternalFieldStorage 26절 XF10c).
+- 개정 72(2026-12-07): EI2f8e3e2 구현(Sparks struct 상자 멤버 host·등록).
+- 개정 71(2026-12-07): EI2f8e3e1 구현(Core XF10b — ExternalFieldStorage 25절).
+- 개정 70(2026-12-07): EI2f8e3e 상세 설계(Sparks struct의 컨테이너·Optional 멤버 — e1 Core XF10b, e2 host, e3 자기 참조).
+- 개정 69(2026-12-07): EI2f8e3d 구현(host Sparks struct 등록 — 12절).
+- 개정 68(2026-12-05): EI2f8e3c 구현(Core XF10a — ExternalFieldStorage 23절).
+- 개정 67(2026-12-05): EI2f8e3b 구현(형식 13 struct 기본값 함수 — 12절).
+- 개정 66(2026-12-04): EI2f8e3a 구현(Core 생성 문맥 — ExternalFieldStorage 22절).
+- 개정 65(2026-12-04): EI2f8e3 설계 리뷰 반영(12절 — host 배치는 TYPE 배치 그대로, `$default` 순수성·실패·같은 출처, 순환·두 모듈 순서, 상속 없음).
+- 개정 64(2026-12-04): EI2f8e3 설계(12절 — Sparks struct: Core XF10, 형식 13 struct 기본값 함수, 나눔 a–e).
+- 개정 63(2026-12-04): EI2f8e2 구현(Sparks enum 등록 — 12절).
+- 개정 62(2026-12-04): EI2f8e1 구현(형식 12 — 12절).
+- 개정 61(2026-12-04): EI2f8e 설계 리뷰 반영(선언 표지·선언 타입 전부 TYPE 표, 열거자 값은 case ID에서 낸 안정 값, 모듈 등록 순서 계약, 해제는 runtime 전체 역순, 재적재 거부, 대소문자만 다른 case 진단, struct 멤버 속성 칸).
+- 개정 60(2026-12-04): EI2f8e 설계(12절 — f8e1 형식 12, f8e2 Sparks enum 등록, f8e3 Sparks struct는 Core 런타임 struct 뒤).
+- 개정 59(2026-12-04): EI2f8d2b3 구현(host Map·enum Set — 12절).
+- 개정 58(2026-12-04): EI2f8d2b2 구현(XF9 Core — ExternalFieldStorage 20절).
+- 개정 57(2026-12-04): EI2f8d2b1 구현(형식 11)과 weak 대상 TypeId 확인(12절).
+- 개정 56(2026-12-04): EI2f8d2b를 b1(형식 11)·b2(XF9 Core)·b3(host Map·enum Set)으로 나눔, weak Map 값은 f8d2c로(12절).
+- 개정 55(2026-12-04): EI2f8d2a 구현(12절 — 고정 원소 Set).
+- 개정 54(2026-12-04): EI2f8d2 설계(12절 — f8d2a Set, f8d2b Map·형식 11 CLAS 대상 두 칸; 리뷰 반영: 객체 키 Unsupported, 키 종류 단계 문구, enum 키 표지, 값 없는 넣기, Flush 경고, decode 중복 해시).
+- 개정 53(2026-12-04): EI2f8d1b 구현(12절 — enum·struct 원소 배열).
+- 개정 52(2026-12-04): EI2f8d1a 구현(12절 — 고정 원소 형식 배열 스크립트 필드).
+- 개정 51(2026-12-04): EI2f8d1을 f8d1a(고정 원소 형식 배열 — 기존 템플릿 상자)·f8d1b(enum·struct 원소 — XF8)로 나눔, 형식 11 대상 목록은 f8d2로(12절).
+- 개정 50(2026-12-04): EI2f8d 설계(12절 — 컨테이너 스크립트 필드, ExternalFieldStorage XF8·XF9 위, f8d1 배열·f8d2 Set·Map; 리뷰 반영: weak 객체 원소, 값 없는 Insert 규칙, 중첩 거부, 원소 수 상한 경고, CLAS 대상 목록 일반형).
+- 개정 49(2026-12-04): EI2f8c2 구현(12절).
+- 개정 48(2026-12-04): EI2f8c2 설계(12절 — `S?` 엔진 struct Optional 스크립트 필드, ExternalFieldStorage XF7 위).
+- 개정 47(2026-12-04): EI2f8c 구현(12절).
+- 개정 46(2026-12-04): EI2f8c 설계(12절 — 엔진 struct 스크립트 필드, ExternalFieldStorage XF6 위; `S?`는 f8c2; 리뷰 반영: 배치 밖 멤버 struct 거부, load의 ReadOnly 멤버 복원, 모양 어긋남 필드 로그).
+- 개정 45(2026-12-04): EI2f8b 구현(12절).
+- 개정 44(2026-12-04): EI2f8b 설계(12절 — 엔진 enum·enum? 스크립트 필드, ExternalFieldStorage XF5 형식 지움 상자 위; 리뷰 반영: Hidden 값 로드 실패 결정, Flags enum 거부, Sparks enum 판정, 수 필드 targetId 거부 시험).
+- 개정 43(2026-12-04): EI2f8a2 설계·구현(12절 — Optional 스크립트 필드, 리뷰 반영: 표지 검사, 엔진 Emplace·Reset 경로 확인, none → "" 통지, string? allocator, 거부 문구).
+- 개정 42(2026-12-04): EI2f8a 구현(12절 — 수학 미러·Soft 스크립트 필드).
+- 개정 41(2026-12-04): EI2f8 설계(12절 — f8a–f8e 나눔, f8a 수학 미러·Soft 스크립트 필드, 리뷰 반영: Optional 필드 f8a2, 같은 묶음 Soft 대상, 인라인 준비, Color 줄임 진단, verifier 구조 판정, NeedsInit 0 값 구간).
+- 개정 40(2026-12-04): EI2f7 계산 속성 구현(12절 — 형식 10, host 묶기·GETF·SETF, CallNative 인자·결과 공용화).
+- 개정 39(2026-12-04): EI2f7 계산 속성 설계(12절 — 형식 10 REFS getter·setter ID, 리뷰 반영: 계산 속성 명시, B31 모양·같은 클래스·ValueType 대조, setter OOM, 파괴 지연·가상 접근자·파생·Changed).
+- 개정 38(2026-12-04): EI2f6c를 소비자가 생길 때로 미룸(12절 — 스크립트 노출 엔진 함수에 컨테이너 매개변수·반환이 없다).
+- 개정 37(2026-12-04): EI2f6b 구현(12절).
+- 개정 36(2026-12-04): EI2f6b Registry 컨테이너 필드 설계, 컨테이너 인자·반환은 EI2f6c로(12절).
+- 개정 35(2026-12-04): EI2f6a 구현(12절).
+- 개정 34(2026-12-04): EI2f6 컨테이너 설계(12절 — f6a 필드, f6b 인자·반환·강한 참조 컨테이너, 리뷰 반영: 키 종류, 약한 참조 키, Soft 원소 null, MaxElements, struct 원소의 숨은 멤버, 성능 한계).
+- 개정 33(2026-12-04): EI2f5f 구현(12절).
+- 개정 32(2026-12-04): EI2f5f 참조 struct 쓰기 설계(12절).
+- 개정 31(2026-12-04): EI2f5e2 구현(12절).
+- 개정 30(2026-12-04): EI2f5e2 struct 멤버 Optional 설계(12절).
+- 개정 29(2026-12-04): EI2f5e 구현(12절).
+- 개정 28(2026-12-04): EI2f5e Optional 설계(12절 — 리뷰 반영: VM `string` 값 non-null 불변식, 단일 값 FieldValue 모양, Emplace의 숨은 멤버 의미, struct 멤버 Optional은 f5e2로).
+- 개정 27(2026-12-04): EI2f5d 구현(12절 — FunctionReflection FD9 개정 6 `StructArgument`·`StructResult`).
+- 개정 26(2026-12-04): EI2f5c 구현(12절).
+- 개정 25(2026-12-04): EI2f5a·EI2f5b 구현(12절).
+- 개정 24(2026-12-04): EI2f5 엔진 struct 설계(12절 — f5a–f5f로 나눔, 리뷰 반영: offset은 버퍼 전체 기준 절대 위치, 강한 참조 struct 쓰기는 f5f, host의 버퍼 모양 대조, 기본값 캐시, 숨은 멤버 의미, f5d는 기본 생성 상자).
+- 개정 23(2026-12-04): EI2f4 구현(12절 — 구현 중 정정: setter 없는 필드도 상자 하나에 모든 잎을 쓴 뒤 자리 교환, 리뷰 반영: 미러 필드 NaN·무한 읽기 시험, getter 같은 값 통지, 미러 bit 수 고정).
+- 개정 22(2026-12-04): EI2f4 수학 미러 설계(12절 — 리뷰 반영: 양방향 유한성·float 범위(f1 실수 경로 포함), 같은 값 판정은 일반 필드만·비트 비교, getter·setter·객체 밖 필드 규칙, Result 값 칸 순서, 시험 보강).
+- 개정 21(2026-12-04): EI2f3 구현(리뷰 반영 — 값 원인 로그 양방향(slot 값·enum case), 건너뛴 호출 0 값 실패 로그, 검사 뒤 쓰기, 로그 단언 시험, 경로 있는 반환 시험).
+- 개정 20(2026-12-04): EI2f2(Name·Tag·Class)를 EI5로 옮기고(소비자·사전이 없다), EI2f3 Soft 설계(12절 — 리뷰 반영: lo·hi는 host 약속과 변환 한 쌍, 없음은 모든 slot 0, 멤버 이름 원인 로그, 컨테이너 원소 Soft 자리, 시험 보강).
+- 개정 19(2026-12-04): EI2f1 구현(리뷰 반영 — 실패 코드 셋 분류·ErrorCode 표·SL `Error.Failed`·파괴 지연 실패·NewResult 무조건 소유 이전·표 완전성 시험).
+- 개정 18(2026-12-04): EI2f를 f1–f11로 나누고(12절 — 의존 순) EI2f1(Result 반환·Error 대응)을 정한다.
+- 개정 17(2026-12-04): EI2e — 연동 목록(SparksEngineIntegration 개정 10)에 SE-O3·R3·R8과 EI2 상태 반영.
+- 개정 16(2026-12-04): EI2d3 구현(리뷰 반영 — 레코드 대조를 Initialize에서 등록 끝 탐침 객체로 옮김(생성 트랜잭션 override 오탐), 실패는 InvalidArgument, 공유 등록 과제 세부, Initialize 계약).
+- 개정 15(2026-12-04): EI2d3 설계(11절) — 레코드 대조는 클래스마다 첫 Initialize에서 스크립트 필드만, 그래프 왕복, 여러 Registry가 TypeRegistry를 공유할 때의 hook 문맥 문제를 EI3·EI6 과제로 기록.
+- 개정 14(2026-12-04): EI2d2b 구현(10절 "구현 중 정한 것" — 리뷰 반영, EI2c2 타입 참조 정정, interface 대상 필드는 EI2f).
+- 개정 13(2026-12-04): EI2d2 설계(10절) — 형식 9 CLAS 기반 TypeId, 클래스 등록(TypeSchema·함수표 합성), 지원 필드 형식(EI2c2 값 대응 — 그 밖은 EI2f까지 등록 거부), attach는 생존 검사 없이(생성 중 객체), SETF 통지는 instance별 bitset과 FlushFieldWrites, `ObjectRegistry::MarkExternalWrite`.
+- 개정 12(2026-12-04): EI2d1 구현(9절 그대로, 리뷰 반영 — 바뀜 비교는 유지 자원 해제 앞, 캡처 중 AWAIT 금지, MakeLiteral 결정성 계약).
+- 개정 11(2026-12-02): EI2d를 EI2d1(VM host API)·EI2d2(등록·attach·통지)·EI2d3(레코드 대조·그래프 왕복)로 나누고 EI2d1을 정한다(9절). attach의 Buf는 깊은 복사가 아니라 공유(VM 값은 COW — SparksVm LC5b2)로 정정.
+- 개정 10(2026-12-02): EI2c2 설계 확정·구현(8절) — 엔진 enum은 Hidden을 뺀 case 번호로 대응(SparksBinding B4), 객체 참조는 `?<x>`, 필드는 PathRead·PathWrite, 계산 속성은 EI2f로 옮김, 런타임 노출 표지가 없는 한계(EI2g). 개정 8의 생존 판정을 바로잡는다 — B12의 PendingDestroy는 World 파괴 지연(Registry로는 Alive — FunctionReflection FD8)이고 Registry 파괴 요청은 모든 접근이 Destroyed라, IsAlive는 Alive만이고 파괴 지연은 host 조회 함수(`SetPendingDestroyQuery` — EI3가 World로 채움)가 알린다.
+- 개정 9(2026-12-02): EI2c1 구현(7절).
+- 개정 8(2026-12-02): EI2b 리뷰 반영 — 종료 순서 계약(SR-D2 — 객체 회수 → 타입 해제 → runtime → Registry, 남은 instance는 Fatal), IsAlive는 Alive·DestroyRequested(lease 없는 InspectLifecycle).
+- 개정 7(2026-12-02): 엔진 참조를 이름이 아니라 안정 ID로 묶는다(SR-D3·SR-D4) — 형식 8의 REFS 항목에 엔진 선언 ID(FunctionId·FieldId·TypeId)와 주인 TypeId를 싣고, host는 TypeRegistry에서 ID로 찾는다(런타임은 binding schema 파일도 컴파일러도 읽지 않는다, 엔진 이름 바꾸기에도 안전하다). EI2c를 EI2c1(형식·컴파일러·VM 묶기 요청)과 EI2c2(host 묶기·호출)로 나눈다.
+- 개정 6(2026-12-02): EI2b 구현(6절).
+- 개정 5(2026-12-02): EI2a 리뷰 반영 — subobject attribute bit, verifier의 ID 중복·모르는 attribute 거부, 초기값 캡처의 전제(SL은 변경 가능한 전역이 없다, 결정성은 두 번 캡처해 대조, Buf는 attach마다 깊은 복사, 로드 객체는 `$init` 없음, 임시 instance용 VM API).
+- 개정 3(2026-12-02): 상수 초기값 표 대신 초기값 캡처(SR-D10) — host가 등록 때(처리 표시 밖) 엔진 객체 없는 임시 instance에서 `$init`을 한 번 돌려 slot 값을 캡처하고, attach와 raw load가 그 캡처를 쓴다(XF-D11이 구조로 성립 — struct·문자열·컨테이너 기본값도 된다). 컴파일러가 상수식을 판정하지 않아도 된다. `$init`이 엔진을 건드려 캡처가 실패하는 클래스만 `NeedsInit`(생성 뒤 `$init`, 레코드 없음). 형식 8은 ID와 attribute만(SR-D3).
+- 개정 2(2026-12-02): 설계 교차 검증 반영 — attach는 instance 저장소와 상수 초기값 표만, `$init`은 처리 표시 밖 새 spawn에서만(SR-D10, 형식 8에 상수 초기값 표 — SR-D3), TypeSchema 합성의 앞부분 규칙(subobject·interface 구현 표·이벤트 연산·상속 flag·Within을 싣고 함수 표는 싣지 않는다 — SR-D8), session은 Registry 하나에 묶이고 먼저 닫힌다(SR-D2), VmHost 함수별 대응표와 FieldId 묶기·계산 속성(SR-D4), SETF 알림은 바뀐 값만·변경 표지·통지 묶음(SR-D7), ID 발급 역할 분담(SR-D3), 모듈 로드·session 소유와 시험 fixture(4절).
+- 개정 1(2026-12-02): 첫 설계.

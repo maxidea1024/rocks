@@ -1,0 +1,1 @@
+@authorityOnly event Actor.Interacted(actor: Actor);

@@ -1,0 +1,356 @@
+// 안개와 대기를 걷는 계산의 probe다(Docs/Design/RayScene 13.6절). 잘게 나눈 합과 견주므로 답(Sandbox LayeredTableSelfTest.cpp)은 모두
+// 0이다.
+//
+// 기록의 순서:
+//   0  안개의 광학적 두께의 상대 오차 가운데 가장 큰 것
+//   1  대기의 광학적 두께의 같은 것(rgb)
+//   2  대기의 끝까지의 거리, 땅까지의 거리, 땅에 닿지 않는 광선, 구의 안에서 떠난 광선
+//   3  위로 비스듬히 가는 광선: 걸어서 어림한 지난 비율의 평균 − 식
+//   4  산란하지 않고 지난 경로의 무게의 평균 − 식
+//   5  산란한 경로의 무게의 평균 − 한 번 산란의 적분
+//   6–8  안개 속으로 내려가다 멈추는 광선과 고르지 않은 무게로 3–5와 같은 것
+//   9  위상 함수로 고른 방향의 무게의 평균 − 1
+//   10 (무게 × 앞쪽 성분)의 평균 − Henyey-Greenstein의 몫 × g
+//   11 안개가 holdout일 때 가린 비율의 평균 − 적분
+//   12 그때 걸으며 모은 산란의 평균 − 한 번 산란의 적분
+//   13–14 대기가 holdout일 때의 같은 것
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+// 경로 추적의 root 상수 가운데 볼륨이 읽는 것이다.
+struct ProbeVolumeRoot {
+    uint4 pathTracingState;
+    uint4 pathTracingSky;
+};
+
+static ProbeVolumeRoot PathTracingRoot;
+// 이 probe는 광선을 직접 채우므로 읽지 않는다.
+ByteAddressBuffer pathTracingVolumes;
+// 격자는 PathTracingVoxelGridProbes.rsf가 본다. 여기의 광선은 격자를 지나지 않는다.
+static uint ProbeNoGrid[2];
+#define PATH_GRID_TOP ProbeNoGrid
+#define PATH_GRID_INDIRECTION ProbeNoGrid
+#define PATH_GRID_DENSEST ProbeNoGrid
+#define PATH_GRID_EXTINCTION ProbeNoGrid
+
+#include "/Engine/Private/PathTracing/PathTracingVolumes.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+#define VolumeLaneCount 64
+#define VolumeCaseCount 8
+#define VolumeThreadCount 512
+static const uint VolumeSamplesPerLane = 2048u;
+static const uint VolumeSumSteps = 4096u;
+static const float ProbeRadius = 6360.0;
+
+groupshared float4 ProbeFirstSums[VolumeThreadCount];
+groupshared float4 ProbeSecondSums[VolumeThreadCount];
+groupshared float4 ProbeThirdSums[VolumeThreadCount];
+
+PathFog ProbeFog(float one) {
+    PathFog fog;
+    fog.density = float2(1.5e-4, 0.5e-4) * one;
+    fog.height = float2(100.0, -400.0);
+    fog.falloff = float2(2.0e-3, 5.0e-4);
+    fog.densest = 1.5;
+    fog.phaseG = 0.4;
+    fog.albedo = float3(0.9, 0.7, 0.4);
+    fog.radiusSquared = 6000.0 * 6000.0;
+    fog.bottom = -5000.0;
+    fog.top = 4000.0;
+    return fog;
+}
+
+// 카메라는 바닥에서 altitude(km)만큼 위다.
+PathAtmosphere ProbeAir(float one, float altitude) {
+    PathAtmosphere air;
+    air.camera = float3(0.0, 0.0, ProbeRadius + altitude);
+    air.cameraTerm = altitude * (2.0 * ProbeRadius + altitude);
+    air.radius = ProbeRadius;
+    air.topTerm = 100.0 * (2.0 * ProbeRadius + 100.0);
+    air.mieG = 0.8;
+    air.rayleigh = float3(0.0058, 0.0136, 0.0331) * one;
+    air.rayleighFalloff = 0.125;
+    air.mieScattering = float3(0.004, 0.004, 0.004);
+    air.mieFalloff = 1.0 / 1.2;
+    air.mieExtinction = float3(0.0044, 0.0044, 0.0044);
+    air.absorption = float3(0.00065, 0.00188, 0.00008);
+    air.tip = 25.0;
+    air.tent = float4(1.0 / 15.0, -2.0 / 3.0, -1.0 / 15.0, 8.0 / 3.0);
+    air.groundAlbedo = float3(0.4, 0.4, 0.4);
+    return air;
+}
+
+PathVolumeRay ProbeRay(float one, float altitude, float3 start, float3 direction) {
+    PathVolumeRay ray;
+    ray.start = start;
+    ray.direction = direction;
+    ray.fog = ProbeFog(one);
+    ray.air = ProbeAir(one, altitude);
+    ray.airRay = MakePathAtmosphereRay(ray.air, start, direction);
+    ray.fogSpan = PathFogSpan(ray.fog, start, direction);
+    ray.airSpan = PathAtmosphereSpan(ray.air, ray.airRay) * PathKilometer;
+    ray.grid = (PathVoxelGrid)0;
+    ray.gridSpan = float2(0.0, -1.0);
+    ray.holds = 0u;
+    return ray;
+}
+
+float3 ProbeSlant(float index, float steepest) {
+    const float up = lerp(-steepest, steepest, (index + 0.5) / float(VolumeLaneCount));
+    const float around = index * 2.4;
+    const float across = sqrt(1.0 - up * up);
+    return float3(cos(around) * across, sin(around) * across, up);
+}
+
+// 광선마다 두께를 잘게 나누어 더한 값과 견준다.
+float4 ProbeFogDepth(float one, uint lane) {
+    const float index = float(lane);
+    const PathFog fog = ProbeFog(one);
+    const float3 start = float3(300.0, -200.0, lerp(-3000.0, 3000.0, frac(index * 0.618034)));
+    const float3 direction = ProbeSlant(index, lane < 8u ? 1.0e-3 : 1.0);
+    const float2 span = PathFogSpan(fog, start, direction);
+    float sum = 0.0;
+    [loop]
+    for (uint step = 0u; step < VolumeSumSteps; ++step) {
+        const float along = lerp(span.x, span.y, (float(step) + 0.5) / float(VolumeSumSteps));
+        sum += PathFogExtinction(fog, start.z + direction.z * along) / float(VolumeSumSteps);
+    }
+
+    sum *= span.y - span.x;
+    return float4(abs(PathFogDepth(fog, start, direction, span.x, span.y) / sum - 1.0), 0.0, 0.0, 0.0);
+}
+
+// 땅 위, 공중, 대기 밖에서 떠나 땅이나 대기의 끝까지 가는 광선들이다. 셋 가운데 하나는 짧은 구간이다.
+float4 ProbeAirDepth(float one, uint lane) {
+    const float index = float(lane);
+    const float group = float(lane & 3u);
+    const float altitude = group < 1.0 ? 0.0017 : (group < 2.0 ? 1.0 : (group < 3.0 ? 12.0 : 180.0));
+    const PathAtmosphere air = ProbeAir(one, altitude);
+    const float3 direction = ProbeSlant(index, group < 3.0 ? 1.0 : 0.4);
+    const PathAtmosphereRay ray = MakePathAtmosphereRay(air, float3(0.0, 0.0, 0.0), direction);
+    float2 span = PathAtmosphereSpan(air, ray);
+    span.y = min(span.y, PathGroundDistance(ray) / PathKilometer);
+    if (lane % 3u == 0u) {
+        span.y = lerp(span.x, span.y, 0.01);
+    }
+
+    float3 sum = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint step = 0u; step < VolumeSumSteps; ++step) {
+        const float along = lerp(span.x, span.y, (float(step) + 0.5) / float(VolumeSumSteps));
+        const float3 density = PathAtmosphereDensity(air, PathAltitudeAt(air, ray, along));
+        sum += PathAtmosphereExtinction(air, density) / float(VolumeSumSteps);
+    }
+
+    sum *= span.y - span.x;
+    float3 error = float3(0.0, 0.0, 0.0);
+    if (span.x < span.y) {
+        error = abs(PathAtmosphereDepth(air, ray, span.x, span.y) / max(sum, 1.0e-12) - 1.0);
+    }
+
+    return float4(error, 0.0);
+}
+
+float4 ProbeDistances(float one) {
+    const PathAtmosphere air = ProbeAir(one, 0.0017);
+    const float3 start = float3(0.0, 0.0, 30.0);
+    const float3 down = float3(0.0, 0.0, -1.0);
+    const PathAtmosphereRay up = MakePathAtmosphereRay(air, start, -down);
+    const PathAtmosphereRay below = MakePathAtmosphereRay(air, float3(0.0, 0.0, -300.0), down);
+    return float4(PathAtmosphereSpan(air, up).y / (100.0 - 0.002) - 1.0,
+                  PathGroundDistance(MakePathAtmosphereRay(air, start, down)) / 200.0 - 1.0,
+                  PathGroundDistance(up) == PathNoDistance ? 0.0 : 1.0,
+                  PathGroundDistance(below) == PathNoDistance ? 0.0 : 1.0);
+}
+
+struct ProbeWalkCase {
+    PathVolumeRay ray;
+    float reach;
+    float3 weight;
+};
+
+ProbeWalkCase ProbeWalkOf(float one, uint number) {
+    ProbeWalkCase chosen;
+    if (number == 0u) {
+        chosen.ray = ProbeRay(one, 0.5, float3(0.0, 0.0, 0.0), normalize(float3(1.0, 0.2, 0.04)));
+        chosen.reach = 4.0e7;
+        chosen.weight = float3(1.0, 1.0, 1.0);
+    } else {
+        // 안개 밖에서 들어가 밀도가 상한에 이르는 곳까지 내려간다.
+        chosen.ray = ProbeRay(one, 0.5, float3(-9000.0, 0.0, 3000.0), normalize(float3(1.0, 0.0, -0.4)));
+        chosen.reach = 13000.0;
+        chosen.weight = float3(1.0, 0.4, 0.1);
+    }
+
+    return chosen;
+}
+
+struct ProbeVolumeSum {
+    float3 scattered;
+    float3 held;
+};
+
+// 한 번 산란하는 빛과 holdout인 볼륨이 가린 비율을 잘게 나누어 더한 값이다.
+void AddProbeVolume(inout ProbeVolumeSum sum, ProbeWalkCase walk, float from, float to) {
+    float3 passed = exp(-PathVolumeDepth(walk.ray, from));
+    const float width = (to - from) / float(VolumeSumSteps);
+    [loop]
+    for (uint step = 0u; step < VolumeSumSteps; ++step) {
+        const PathVolumePlace place = PathVolumePlaceAt(walk.ray, from + (float(step) + 0.5) * width);
+        const float3 across = exp(-0.5 * width * place.extinction);
+        passed *= across;
+        sum.scattered += passed * place.scattering * width;
+        sum.held += passed * place.held * width;
+        passed *= across;
+    }
+}
+
+ProbeVolumeSum ProbeVolumeSumOf(ProbeWalkCase walk) {
+    // 짧은 안개와 긴 대기를 따로 나눈다.
+    const float inner = min(walk.ray.fogSpan.y, walk.reach);
+    ProbeVolumeSum sum = (ProbeVolumeSum)0;
+    AddProbeVolume(sum, walk, 0.0, walk.ray.fogSpan.x);
+    AddProbeVolume(sum, walk, walk.ray.fogSpan.x, inner);
+    AddProbeVolume(sum, walk, inner, walk.reach);
+    return sum;
+}
+
+void ProbeWalks(ProbeWalkCase chosen, uint number, uint lane, uint slot) {
+    const float3 through = exp(-PathVolumeDepth(chosen.ray, chosen.reach));
+    float3 passed = float3(0.0, 0.0, 0.0);
+    float3 ended = float3(0.0, 0.0, 0.0);
+    float3 scattered = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint step = 0u; step < VolumeSamplesPerLane; ++step) {
+        const uint4 seed = uint4(lane, step, number, 0u);
+        const PathVolumeWalk walk = WalkPathVolumes(chosen.ray, chosen.reach, chosen.weight, true, seed);
+        const float random = UintToUnitFloat(HashPcg4D(uint4(step, lane, number, 77u)).x);
+        const PathVolumeTurn turn = ChoosePathVolumeTurn(walk, chosen.weight, through, random);
+        passed += walk.passed;
+        ended += turn.scattered ? float3(0.0, 0.0, 0.0) : turn.weight;
+        scattered += turn.scattered ? turn.weight : float3(0.0, 0.0, 0.0);
+    }
+
+    ProbeFirstSums[slot] = float4(passed, 0.0);
+    ProbeSecondSums[slot] = float4(ended, 0.0);
+    ProbeThirdSums[slot] = float4(scattered, 0.0);
+}
+
+void ProbeHeldWalks(ProbeWalkCase chosen, uint number, uint lane, uint slot) {
+    float3 held = float3(0.0, 0.0, 0.0);
+    float3 gathered = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint step = 0u; step < VolumeSamplesPerLane; ++step) {
+        const uint4 seed = uint4(lane, step, number, 0u);
+        const PathVolumeWalk walk = WalkPathVolumes(chosen.ray, chosen.reach, chosen.weight, true, seed);
+        held += walk.held;
+        gathered += walk.gathered;
+    }
+
+    ProbeFirstSums[slot] = float4(held, 0.0);
+    ProbeSecondSums[slot] = float4(gathered, 0.0);
+}
+
+PathPhase ProbePhase(float one) {
+    PathPhase phase = MakePathPhase(0.6);
+    phase.rayleigh = float3(0.2, 0.5, 0.8) * one;
+    return phase;
+}
+
+void ProbePhases(float one, uint lane, uint slot) {
+    const PathPhase phase = ProbePhase(one);
+    const float total = float(VolumeLaneCount) * float(VolumeSamplesPerLane);
+    float3 sum = float3(0.0, 0.0, 0.0);
+    float3 forward = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint step = 0u; step < VolumeSamplesPerLane; ++step) {
+        const uint index = step * VolumeLaneCount + lane;
+        const float2 random = float2((float(index) + 0.5) / total, float(reversebits(index)) * 2.3283064365e-10);
+        const float lobe = frac((float(index % 4096u) + 0.5) * 0.61803399);
+        const float3 direction = SamplePathPhase(phase, random, lobe);
+        const float cosine = -direction.z;
+        const float3 weight = EvaluatePathPhase(phase, cosine) / PathPhasePdf(phase, cosine);
+        sum += weight;
+        forward += weight * direction.z;
+    }
+
+    ProbeFirstSums[slot] = float4(sum, 0.0);
+    ProbeSecondSums[slot] = float4(forward, 0.0);
+    ProbeThirdSums[slot] = float4(0.0, 0.0, 0.0, 0.0);
+}
+
+void StoreProbe(uint number, float4 value) {
+    ProbeRecords[number] = asuint(value);
+}
+
+[numthreads(VolumeLaneCount, VolumeCaseCount, 1)]
+void PathTracingVolumeProbe(uint3 thread : SV_GroupThreadID) {
+    const float one = Probe.parameters.x;
+    const uint number = thread.y;
+    const uint slot = number * VolumeLaneCount + thread.x;
+    PathTracingRoot.pathTracingState =
+        uint4(0u, 0u, PathTracingFog | PathTracingAtmosphere | PathTracingAnalyticTransmittance, 0u);
+    PathTracingRoot.pathTracingSky = uint4(0u, 0u, 0u, 4096u);
+    ProbeFirstSums[slot] = float4(0.0, 0.0, 0.0, 0.0);
+    ProbeSecondSums[slot] = float4(0.0, 0.0, 0.0, 0.0);
+    ProbeThirdSums[slot] = float4(0.0, 0.0, 0.0, 0.0);
+    ProbeWalkCase chosen = ProbeWalkOf(one, number - 3u);
+    if (number >= 6u) {
+        chosen.ray.holds = number == 6u ? PathTracingHoldsFog : PathTracingHoldsAtmosphere;
+    }
+
+    [branch]
+    if (number == 0u) {
+        ProbeFirstSums[slot] = ProbeFogDepth(one, thread.x);
+    } else if (number == 1u) {
+        ProbeFirstSums[slot] = ProbeAirDepth(one, thread.x);
+    } else if (number == 2u) {
+        ProbeFirstSums[slot] = ProbeDistances(one);
+    } else if (number < 5u) {
+        ProbeWalks(chosen, number, thread.x, slot);
+    } else if (number == 5u) {
+        ProbePhases(one, thread.x, slot);
+    } else {
+        ProbeHeldWalks(chosen, number, thread.x, slot);
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    if (thread.x != 0u) {
+        return;
+    }
+
+    float4 worst = float4(0.0, 0.0, 0.0, 0.0);
+    float3 first = float3(0.0, 0.0, 0.0);
+    float3 second = float3(0.0, 0.0, 0.0);
+    float3 third = float3(0.0, 0.0, 0.0);
+    [loop]
+    for (uint lane = 0u; lane < VolumeLaneCount; ++lane) {
+        const float4 value = ProbeFirstSums[slot + lane];
+        worst = max(worst, abs(value));
+        first += value.xyz;
+        second += ProbeSecondSums[slot + lane].xyz;
+        third += ProbeThirdSums[slot + lane].xyz;
+    }
+
+    const float share = 1.0 / (float(VolumeLaneCount) * float(VolumeSamplesPerLane));
+    if (number < 3u) {
+        StoreProbe(number, worst);
+    } else if (number < 5u) {
+        const uint record = 3u + (number - 3u) * 3u;
+        const float3 through = exp(-PathVolumeDepth(chosen.ray, chosen.reach));
+        StoreProbe(record, float4(first * share - through, 0.0));
+        StoreProbe(record + 1u, float4(second * share - through, 0.0));
+        StoreProbe(record + 2u, float4(third * share - ProbeVolumeSumOf(chosen).scattered, 0.0));
+    } else if (number == 5u) {
+        const PathPhase phase = ProbePhase(one);
+        StoreProbe(9u, float4(first * share - 1.0, 0.0));
+        StoreProbe(10u, float4(second * share - (1.0 - phase.rayleigh) * phase.g, 0.0));
+    } else {
+        const uint record = 11u + (number - 6u) * 2u;
+        const ProbeVolumeSum sum = ProbeVolumeSumOf(chosen);
+        StoreProbe(record, float4(first * share - sum.held, 0.0));
+        StoreProbe(record + 1u, float4(second * share - sum.scattered, 0.0));
+    }
+}

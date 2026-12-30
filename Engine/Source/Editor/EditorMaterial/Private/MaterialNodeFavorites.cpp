@@ -1,0 +1,86 @@
+#include "MaterialNodeFavorites.h"
+
+#include "MaterialNameList.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorMaterial/MaterialFavoriteSettings.generated.h>
+
+namespace rocks::editor {
+
+namespace {
+
+constexpr StringView MaterialFavoriteNodesTarget = "Editor.MaterialFavorites.nodes";
+// 값 글의 처음 칸이다(이름 열 개쯤 — 넘으면 allocator로 자란다).
+constexpr usize MaterialFavoriteTextBytes = 256;
+
+} // namespace
+
+Span<const String> MaterialNodeFavorites::Types() const noexcept {
+    return attached_ != nullptr ? attached_->nodes.View() : own_.View();
+}
+
+bool MaterialNodeFavorites::Contains(StringView type) const noexcept {
+    return ContainsMaterialName(Types(), type);
+}
+
+Result<void> MaterialNodeFavorites::Set(StringView type, bool isFavorite) noexcept {
+    if (Contains(type) == isFavorite) {
+        return Result<void>::Success();
+    }
+
+    Array<String> next(allocator_);
+    StringBuilder<MaterialFavoriteTextBytes> text(allocator_);
+    Result<void> made = ToggleMaterialName(Types(), type, isFavorite, next, text);
+    if (!made) {
+        Log::Error(LogEditorMaterial, "The favorite nodes could not be changed ({Error})",
+                   ErrorCodeName(made.Error()));
+        return made;
+    }
+
+    Result<void> written = Result<void>::Success();
+    if (!writer_.IsAttached()) {
+        own_ = Move(next);
+    } else {
+        written = writer_.Write(MaterialFavoriteNodesTarget, text.View());
+    }
+
+    // 파일에 쓰지 못해도 이번 실행의 목록은 바뀌었을 수 있다. 그러면 열린 화면도 따라간다.
+    if (Contains(type) == isFavorite) {
+        ++revision_;
+    }
+
+    return written;
+}
+
+Result<void> MaterialNodeFavorites::Attach(config::ConfigContext& config,
+                                           platform::FileSystem& files) noexcept {
+    auto value = writer_.Attach(config, files, GeneratedType<MaterialFavoriteSettings>::Id());
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    if (attached_ == nullptr) {
+        attached_ = static_cast<const MaterialFavoriteSettings*>(value.Value());
+        ++revision_;
+    }
+
+    return Result<void>::Success();
+}
+
+void MaterialNodeFavorites::Detach() noexcept {
+    if (attached_ != nullptr) {
+        if (auto kept = CopyMaterialNames(attached_->nodes.View(), own_); !kept) {
+            Log::Warning(LogEditorMaterial,
+                         "The favorite nodes could not be kept after the settings were "
+                         "released ({Error})",
+                         ErrorCodeName(kept.Error()));
+        }
+    }
+
+    writer_.Detach();
+    attached_ = nullptr;
+}
+
+} // namespace rocks::editor

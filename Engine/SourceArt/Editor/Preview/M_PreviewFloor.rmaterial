@@ -1,0 +1,47 @@
+// Asset preview floor (Docs/Design/RocksStrata chapter 48 AP1): DefaultLit, roughness 0.8, diffuse
+// albedo = T_PreviewGrid over world XY (one tile is 100 cm), so moving or scaling the floor keeps the
+// cell size. Editor-only content under /Engine/Editor (never cooked).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-0b48-0000-000000000001",
+    "graphs": [
+      {
+        "id": "00000000-0000-0b48-0000-000000000001",
+        "role": "Main",
+        "nodes": [
+          {"id": "00000000-0000-0b48-0001-000000000001", "type": "Material.Output", "typeVersion": 1, "layout": {"x": 0.0, "y": 0.0}},
+          {"id": "00000000-0000-0b48-0001-000000000002", "type": "Material.SurfaceSlab", "typeVersion": 1, "layout": {"x": -300.0, "y": 0.0},
+           "properties": {"type": "SurfaceSlabProperties", "value": {}}},
+          {"id": "00000000-0000-0b48-0001-000000000003", "type": "Material.WorldPosition", "typeVersion": 1, "layout": {"x": -1100.0, "y": 0.0},
+           "properties": {"type": "WorldPositionProperties", "value": {"worldPositionShaderOffset": "Default"}}},
+          {"id": "00000000-0000-0b48-0001-000000000004", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -1100.0, "y": 180.0},
+           "properties": {"type": "ConstantProperties", "value": {"r": 100.0}}},
+          {"id": "00000000-0000-0b48-0001-000000000005", "type": "Material.Divide", "typeVersion": 1, "layout": {"x": -860.0, "y": 0.0}},
+          {"id": "00000000-0000-0b48-0001-000000000006", "type": "Material.TextureSample", "typeVersion": 1, "layout": {"x": -640.0, "y": 0.0},
+           "properties": {"type": "TextureSampleProperties", "value": {"texture": {"assetId": "d2398a62-c58d-4e21-b717-9d1609eb739a", "expectedClass": "Texture2D"}, "samplerType": "Color", "samplerSource": "FromTextureAsset"}}},
+          {"id": "00000000-0000-0b48-0001-000000000007", "type": "Material.Constant", "typeVersion": 1, "layout": {"x": -640.0, "y": 260.0},
+           "properties": {"type": "ConstantProperties", "value": {"r": 0.8}}}
+        ],
+        "edges": [
+          {"from": ["00000000-0000-0b48-0001-000000000002", "Result"], "to": ["00000000-0000-0b48-0001-000000000001", "Surface"]},
+          {"from": ["00000000-0000-0b48-0001-000000000003", "XY"], "to": ["00000000-0000-0b48-0001-000000000005", "A"]},
+          {"from": ["00000000-0000-0b48-0001-000000000004", "Result"], "to": ["00000000-0000-0b48-0001-000000000005", "B"]},
+          {"from": ["00000000-0000-0b48-0001-000000000005", "Result"], "to": ["00000000-0000-0b48-0001-000000000006", "Coordinates"]},
+          {"from": ["00000000-0000-0b48-0001-000000000006", "RGB"], "to": ["00000000-0000-0b48-0001-000000000002", "DiffuseAlbedo"]},
+          {"from": ["00000000-0000-0b48-0001-000000000007", "Result"], "to": ["00000000-0000-0b48-0001-000000000002", "Roughness"]}
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

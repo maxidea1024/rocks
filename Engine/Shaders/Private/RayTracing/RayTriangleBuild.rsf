@@ -1,0 +1,45 @@
+// 메시의 삼각형마다 local 면 법선을 삼각형 테이블에 쓰는 CS다(엔진 셰이더 타입 RayTriangleBuildCompute —
+// Docs/Design/RayScene 4.2절). 스레드 하나가 삼각형 하나를 쓴다. 묶음 수는 감싸 낸다(WrapGroupCount).
+//
+// 버퍼는 raw(ByteAddressBuffer)다: rayMeshVertices(float3 위치), rayMeshIndices(16·32 bit index),
+// rayTrianglesOutput(Shared/RaySceneLayout.h). root 상수 RayTriangleBuildRoot(C++ RayTriangleBuildConstants):
+//   - triangleRange = (쓰는 첫 삼각형, 삼각형 수, 첫 index의 byte, index 하나의 byte 2·4),
+//   - vertexRange = (첫 위치의 byte, 정점 사이 byte, 앞면이 시계 방향이면 1, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Math/UnitVectorEncoding.rsh"
+#include "/Engine/Shared/RaySceneLayout.h"
+#include "/Engine/Generated/RendererShaders/RayTriangleBuildParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RayTriangleBuildConstants.rsh"
+
+uint LoadMeshIndex(uint number) {
+    const uint indexBytes = RayTriangleBuildRoot.triangleRange.w;
+    const uint address = RayTriangleBuildRoot.triangleRange.z + number * indexBytes;
+    const uint word = rayMeshIndices.Load(address & ~3u);
+    return indexBytes == 4u ? word : (word >> ((address & 2u) * 8u)) & 0xFFFFu;
+}
+
+float3 LoadMeshPosition(uint vertex) {
+    return asfloat(
+        rayMeshVertices.Load3(RayTriangleBuildRoot.vertexRange.x + vertex * RayTriangleBuildRoot.vertexRange.y));
+}
+
+[numthreads(64, 1, 1)]
+void RayTriangleBuildCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint number = UnwrapDispatchThreadId(groupId, groupIndex, RayTriangleGroupSize);
+    if (number >= RayTriangleBuildRoot.triangleRange.y) {
+        return;
+    }
+
+    const float3 corner = LoadMeshPosition(LoadMeshIndex(number * 3u));
+    const float3 edge1 = LoadMeshPosition(LoadMeshIndex(number * 3u + 1u)) - corner;
+    const float3 edge2 = LoadMeshPosition(LoadMeshIndex(number * 3u + 2u)) - corner;
+    // 앞면이 반시계이고 좌표계가 왼손이라 이 순서가 바깥이다. 거울상으로 놓은 정점은 반대다.
+    const float3 area = RayTriangleBuildRoot.vertexRange.z != 0u ? cross(edge1, edge2) : cross(edge2, edge1);
+    // 아주 작은 삼각형의 제곱이 0이 되지 않게 가장 큰 성분으로 먼저 나눈다.
+    const float largest = max(max(abs(area.x), abs(area.y)), abs(area.z));
+    const float3 normal = largest > 0.0 ? normalize(area / largest) : float3(0.0, 0.0, 1.0);
+    const uint2 encoded = QuantizeOctahedral(normal, 16u);
+    rayTrianglesOutput.Store((RayTriangleBuildRoot.triangleRange.x + number) * RayTriangleBytes,
+                             encoded.x | (encoded.y << 16u));
+}

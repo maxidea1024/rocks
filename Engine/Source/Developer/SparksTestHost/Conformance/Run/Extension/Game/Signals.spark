@@ -1,0 +1,25 @@
+event Actor.Poked(power: int);
+event World.Rang(times: int);
+
+class Poker : Actor {
+    var Sent = 0;
+    var Own = 0;
+
+    fn Poke(target: Actor, power: int) {
+        emit target.Poked(power);
+        Sent += 1;
+    }
+
+    fn PokeSelf(power: int) {
+        emit this.Poked(power);
+    }
+
+    fn Ring(times: int) {
+        emit World.Rang(times);
+    }
+
+    on this.Poked(power: int) {
+        Own += power;
+        Log.Info("own ${power}");
+    }
+}

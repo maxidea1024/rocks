@@ -1,0 +1,33 @@
+// 픽셀마다 확산 광선의 방향을 고른다(엔진 셰이더 타입 RayTracedGiRaysCompute — Docs/Design/RayScene 9.3.2절, UE
+// LumenReSTIRGather.usf GenerateInitialSamples). 광선은 Radia/RadiaRayBounceTrace.rsf가 쏘고, 빛을 더할 자리는 0으로 시작한다.
+//
+// root 상수: probeScreen.x = 광선이 1 cm마다 넓어지는 폭이다.
+#include "/Engine/Private/RayTracing/RayHitPlace.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+#include "/Engine/Private/RayTracing/RayTracedGiCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void RayTracedGiRaysCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint2 texel = threadId.xy;
+    if (RayTracedGiFits(texel)) {
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(RayTracedGiPixel(texel));
+        RayPath path = EndedRayPath();
+        if (surface.valid) {
+            const float3 direction = RayTracedGiDirection(texel, surface);
+            // 잎은 뒤쪽으로도 쏜다.
+            const float side = dot(direction, surface.normal) < 0.0 ? -1.0 : 1.0;
+            path = FirstRayPath();
+            path.alive = true;
+            path.start = surface.position + surface.normal * (side * RadiaProbeRoot.probeField.w);
+            path.direction = direction;
+            path.spread = RadiaProbeRoot.probeScreen.x;
+        }
+
+        RayHitLight light;
+        light.lit = false;
+        light.radiance = float3(0.0, 0.0, 0.0);
+        const uint slot = RayTracedGiSlot(texel);
+        StoreRayPath(rayPathsOutput, slot, path);
+        StoreRayHitLight(rayHitLightsOutput, slot, light);
+    }
+}

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Enumeration;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,65 +9,167 @@ namespace Rocks.Tooling.Common;
 /// <summary>생성물/캐시를 제외한 저장소 입력의 content snapshot이다. Git 상태와 별도로 비교한다.</summary>
 public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCount)
 {
+    // 소스 snapshot에서 빼는 실행 산출물 폴더(저장소 루트 기준, .gitignore와 같은 목록)다.
+    public static readonly string[] RunOutputDirectories =
+    [
+        "Saved", "Intermediate", "Engine/Saved", "Engine/Intermediate", "Programs/Sandbox/TestContent/Saved",
+        "Programs/Sandbox/TestContent/Intermediate", "Programs/Sandbox/TestContentClearCoatNormal/Saved",
+        "Programs/Sandbox/TestContentClearCoatNormal/Intermediate",
+        "Programs/Sandbox/TestContentForwardSsr/Saved", "Programs/Sandbox/TestContentForwardSsr/Intermediate",
+        "Programs/Sandbox/TestContentLayered/Saved", "Programs/Sandbox/TestContentLayered/Intermediate",
+        "Programs/Sandbox/TestContentTerrain/Saved", "Programs/Sandbox/TestContentTerrain/Intermediate",
+        "Programs/Sandbox/TestContentSponza/Saved", "Programs/Sandbox/TestContentSponza/Intermediate",
+        "Programs/Sandbox/SkyCarrierContent/Saved", "Programs/Sandbox/SkyCarrierContent/Intermediate",
+        "Programs/UiDemo/GalleryContent/Saved",
+        "Programs/UiDemo/GalleryContent/Intermediate"
+    ];
+
+    /// <summary>
+    /// 스캔하던 폴더가 사라져서 난 오류인지다. Windows는 지우는 중인 폴더를 열면 접근 거부를 준다. 폴더가 남아 있으면 진짜 오류이므로 false다.
+    /// </summary>
+    public static bool VanishedDuringScan(Exception error, string directory) =>
+        error is (DirectoryNotFoundException or UnauthorizedAccessException) && !Directory.Exists(directory);
+
     public static SourceSnapshot Capture(string root)
     {
         root = Path.GetFullPath(root);
-        if (!Directory.Exists(root)) throw new DirectoryNotFoundException(root);
-        List<string> files = [];
+        if (!Directory.Exists(root))
+        {
+            throw new DirectoryNotFoundException(root);
+        }
+
+        // 디렉터리 열거가 주는 속성·크기·수정 시각을 그대로 쓴다 — 항목마다 GetAttributes·FileInfo를 부르면 저장소 전체(파일 약 1.6만 개)를
+        // 빌드 시작·끝마다 두 번씩 stat했다(Docs/Design/BuildReuse 9.4절). stamp는 FileInfo의 크기·UTC 수정 시각과 같은 값이다.
+        List<(string Path, FileStamp? Stamp)> files = [];
         foreach (string directory in new[] { "Core", "Engine", "Programs", "Build", "Templates", ".github" })
-            if (Directory.Exists(Path.Combine(root, directory))) Visit(Path.Combine(root, directory));
+        {
+            if (Directory.Exists(Path.Combine(root, directory)))
+            {
+                Visit(Path.Combine(root, directory));
+            }
+        }
+
         foreach (string name in new[] { ".clang-format", ".editorconfig",
             "global.json", "NuGet.Config", "NuGet.config", "Rocks.slnx", "Rocks.proj", "Directory.Build.props", "Directory.Build.targets", "Directory.Build.rsp" })
-            if (File.Exists(Path.Combine(root, name))) files.Add(Path.Combine(root, name));
+        {
+            if (File.Exists(Path.Combine(root, name)))
+            {
+                files.Add((Path.Combine(root, name), SnapshotStamp(Path.Combine(root, name))));
+            }
+        }
         // 일반 소스 목록 밖의 프로젝트 하위 디렉터리에 둔 identity 명세도 감시한다.
         VisitIdentities(root);
-        files = files.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
-            .OrderBy(path => Relative(path), StringComparer.Ordinal).ToList();
+        files = files.DistinctBy(file => file.Path, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
+            .OrderBy(file => Relative(file.Path), StringComparer.Ordinal).ToList();
+        // 파일 내용 해시는 정체(크기·수정 시각)가 같으면 기억한 값이다(FileHashCache.SourceSnapshots — 빌드마다 저장소 전체를 다시 읽던 비용).
+        FileHashCache.SourceSnapshots.Attach(Path.Combine(root, "out", ".rocks-source-hashes.json"));
         using IncrementalHash digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        foreach (string path in files)
+        foreach ((string path, FileStamp? listed) in files)
         {
             digest.AppendData(Encoding.UTF8.GetBytes(Relative(path) + "\0"));
-            using FileStream input = File.OpenRead(path);
-            digest.AppendData(SHA256.HashData(input));
+            string hash = listed is FileStamp stamp
+                ? FileHashCache.SourceSnapshots.Get(path, stamp, Sha256Hex, SnapshotStamp) : Sha256Hex(path);
+            digest.AppendData(Convert.FromHexString(hash));
         }
+
         return new("sha256(path-NUL-sha256(file))", Convert.ToHexStringLower(digest.GetHashAndReset()), files.Count);
 
         void VisitIdentities(string directory)
         {
-            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            foreach ((string entry, FileAttributes attributes, FileStamp stamp) in Entries(directory))
             {
-                FileAttributes attributes = File.GetAttributes(entry);
                 bool isDirectory = (attributes & FileAttributes.Directory) != 0;
                 string name = Path.GetFileName(entry);
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                 {
                     if (!isDirectory && name.EndsWith(".rocksids.json", StringComparison.Ordinal))
+                    {
                         throw new InvalidDataException("Source snapshot does not follow linked identity manifests: " + entry);
+                    }
+
                     continue;
                 }
+
                 if (isDirectory)
                 {
-                    if (name is ".git" or "out" or "bin" or "obj" or "__pycache__") continue;
-                    if (Relative(entry) is "Build/Artifacts" or "Build/Cache") continue;
-                    VisitIdentities(entry);
+                    if (name is ".git" or "out" or "bin" or "obj" or "__pycache__")
+                    {
+                        continue;
+                    }
+
+                    if (Relative(entry) is "Build/Artifacts" or "Build/Cache" || IsRunOutput(Relative(entry)))
+                    {
+                        continue;
+                    }
+
+                    // 시험이 루트 아래 만든 임시 폴더(rocks-asset-database-* 등)는 목록을 읽은 뒤 지워질 수 있다. 없는 폴더에는
+                    // 명세도 없으므로 빼고 이어 간다. 폴더가 남아 있는데 난 오류는 그대로 던진다.
+                    try
+                    {
+                        VisitIdentities(entry);
+                    }
+                    catch (Exception error) when (VanishedDuringScan(error, entry))
+                    {
+                    }
                 }
-                else if (name.EndsWith(".rocksids.json", StringComparison.Ordinal)) files.Add(entry);
+                else if (name.EndsWith(".rocksids.json", StringComparison.Ordinal))
+                {
+                    files.Add((entry, stamp));
+                }
             }
         }
+
         string Relative(string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+
+        static string Sha256Hex(string path)
+        {
+            using FileStream input = File.OpenRead(path);
+            return Convert.ToHexStringLower(SHA256.HashData(input));
+        }
+
+        static FileStamp? SnapshotStamp(string path)
+        {
+            var info = new FileInfo(path);
+            return info.Exists ? new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks, "") : null;
+        }
+
+        // directory 바로 아래 항목(전체 경로, 속성, 파일이면 SnapshotStamp와 같은 stamp)이다. 숨김·시스템 항목도 센다
+        // (Directory.EnumerateFileSystemEntries와 같은 범위). 링크는 따라가지 않는다 — 속성은 링크 자신의 것이다.
+        static IEnumerable<(string Path, FileAttributes Attributes, FileStamp Stamp)> Entries(string directory) =>
+            new FileSystemEnumerable<(string, FileAttributes, FileStamp)>(directory,
+                (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.Attributes, new FileStamp(entry.Length, entry.LastWriteTimeUtc.UtcTicks, "")),
+                new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false, RecurseSubdirectories = false });
+
+        // 실행 산출물 폴더다(.gitignore와 같은 고정 경로 — 너겟 캐시·쿠킹 출력·셰이더 심볼·시작 화면 보정 프로필,
+        // Docs/Design/SplashScreen 8.2절). 빌드 중에 엔진 프로그램이 거기에 써도 소스 변경이 아니다. 고정 경로만 빼므로 같은 이름의
+        // 소스 폴더(예: Public/Engine/Saved)는 그대로 센다.
+        static bool IsRunOutput(string relative) =>
+            RunOutputDirectories.Any(directory => relative == directory || relative.StartsWith(directory + "/", StringComparison.Ordinal));
         void Visit(string directory)
         {
-            foreach (string entry in Directory.EnumerateFileSystemEntries(directory))
+            foreach ((string entry, FileAttributes attributes, FileStamp stamp) in Entries(directory))
             {
                 string relative = Relative(entry);
                 string[] parts = relative.Split('/');
                 if (parts.Any(part => part is "bin" or "obj" or "__pycache__") ||
-                    (parts.Length >= 2 && parts[0] == "Build" && parts[1] is "Artifacts" or "Cache"))
+                    (parts.Length >= 2 && parts[0] == "Build" && parts[1] is "Artifacts" or "Cache") || IsRunOutput(relative))
+                {
                     continue;
-                FileAttributes attributes = File.GetAttributes(entry);
+                }
+
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
+                {
                     throw new InvalidDataException("Source snapshot does not follow linked inputs: " + relative);
-                if ((attributes & FileAttributes.Directory) != 0) Visit(entry); else files.Add(entry);
+                }
+
+                if ((attributes & FileAttributes.Directory) != 0)
+                {
+                    Visit(entry);
+                }
+                else
+                {
+                    files.Add((entry, stamp));
+                }
             }
         }
     }
@@ -74,35 +177,66 @@ public sealed record SourceSnapshot(string Algorithm, string Digest, int FileCou
 
 public sealed record GitSnapshot(string? Head, bool? Dirty, IReadOnlyList<string> DirtyEntries,
     string? HeadError = null, string? StatusError = null);
+
 public sealed record EvidenceStep(string Name, IReadOnlyList<string> Command, int ExitCode,
     long DurationNs, string Status, bool Tests, string? Error = null);
 
 public sealed class BuildEvidenceDocument
 {
     public int Schema { get; init; } = 2;
+
     public required string Preset { get; init; }
+
     public required string Platform { get; init; }
+
     public required string Architecture { get; set; }
+
     public ulong Seed { get; set; } = 7351;
+
     public long StartedUnixNs { get; init; }
+
     public long FinishedUnixNs { get; set; }
+
     public required SourceSnapshot SourceBefore { get; init; }
+
     public SourceSnapshot? SourceAfter { get; set; }
+
     public required GitSnapshot GitBefore { get; init; }
+
     public GitSnapshot? GitAfter { get; set; }
+
     public List<EvidenceStep> Steps { get; } = [];
+
     public string? Configuration { get; set; }
+
     public string? Target { get; set; }
+
     public string? Sanitizer { get; set; }
+
     public string? Compiler { get; set; }
+
     public string? CompilerVersion { get; set; }
+
+    // 컴파일러가 검증한 도구 모음 목록(Build/Toolchain.json)에 있는지다(빌드 CLI가 채운다 — Docs/Design/ClangVersionSupport.ko.md 6.2절).
+    public bool? ToolchainVerified { get; set; }
+
+    // Windows에서 고른 MSVC STL이 요구하는 최소 Clang 확인 결과다("requires Clang 22" 또는 "not checked: 이유" — 6.2절).
+    public string? StlClangCheck { get; set; }
+
     public bool SourceStableDuringRun { get; set; }
+
     public string Status { get; set; } = "NOT RUN";
+
     public string TestsStatus { get; set; } = "NOT RUN";
+
     public string? Error { get; set; }
+
     public string? RunnerReport { get; set; }
+
     public bool RunnerReportCurrent { get; set; }
+
     public string? RunnerReportSha256 { get; set; }
+
     public string? RunnerReportError { get; set; }
 }
 
@@ -127,13 +261,23 @@ public sealed class BuildEvidence
         this.root = root;
         this.environment = environment;
         OutputDirectory = Path.Combine(root, "out", preset);
-        document = new() { Preset = preset, Platform = OperatingSystem.IsWindows() ? "Windows" :
+        document = new()
+        {
+            Preset = preset,
+            Platform = OperatingSystem.IsWindows() ? "Windows" :
             OperatingSystem.IsMacOS() ? "Darwin" : OperatingSystem.IsLinux() ? "Linux" : "Unknown",
             Architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(),
-            StartedUnixNs = UnixNanoseconds(DateTime.UtcNow), SourceBefore = source, GitBefore = git };
+            StartedUnixNs = UnixNanoseconds(DateTime.UtcNow),
+            SourceBefore = source,
+            GitBefore = git
+        };
     }
 
     public string OutputDirectory { get; }
+
+    /// <summary>실행을 시작할 때 찍은 저장소 소스 snapshot이다(여러 빌드가 같은 입력으로 돌았는지 비교한다 — 다중 구성 SDK 내보내기).</summary>
+    public SourceSnapshot SourceBefore => document.SourceBefore;
+
     public string EvidencePath => Path.Combine(OutputDirectory, "build-evidence.json");
 
     public static async Task<BuildEvidence> StartAsync(string root, string preset,
@@ -142,10 +286,16 @@ public sealed class BuildEvidence
         if (string.IsNullOrEmpty(preset) || Path.IsPathRooted(preset) ||
             preset.Replace('\\', '/').Split('/').Any(part => part is "" or "." or ".." ||
                 part.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.'))))
+        {
             throw new ArgumentException("Preset must be a safe path relative to root/out", nameof(preset));
+        }
+
         preset = preset.Replace('\\', '/');
         root = Path.GetFullPath(root);
-        if (!Directory.Exists(root)) throw new DirectoryNotFoundException(root);
+        if (!Directory.Exists(root))
+        {
+            throw new DirectoryNotFoundException(root);
+        }
         // 입력 읽기 자체가 실패하거나 프로세스가 종료되어도 직전 PASS가 남으면 안 된다.
         // out은 입력 스냅샷에서 제외되므로 먼저 증거를 게시해도 소스에는 영향을 주지 않는다.
         string output = Path.Combine(root, "out", preset);
@@ -153,12 +303,21 @@ public sealed class BuildEvidence
         long started = UnixNanoseconds(DateTime.UtcNow);
         AtomicFile.WriteIfChanged(Path.Combine(output, "build-evidence.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
-            schema = 2, preset, status = "RUNNING", testsStatus = "NOT RUN", startedUnixNs = started
+            schema = 2,
+            preset,
+            status = "RUNNING",
+            testsStatus = "NOT RUN",
+            startedUnixNs = started
         }, Json));
         SourceSnapshot source = SourceSnapshot.Capture(root);
         AtomicFile.WriteIfChanged(Path.Combine(output, "build-evidence.json"), JsonSerializer.SerializeToUtf8Bytes(new
         {
-            schema = 2, preset, status = "RUNNING", testsStatus = "NOT RUN", sourceBefore = source, startedUnixNs = started
+            schema = 2,
+            preset,
+            status = "RUNNING",
+            testsStatus = "NOT RUN",
+            sourceBefore = source,
+            startedUnixNs = started
         }, Json));
         GitSnapshot git = await CaptureGitAsync(root, environment, cancellationToken);
         return new(root, preset, environment, source, git);
@@ -168,28 +327,57 @@ public sealed class BuildEvidence
         string compiler, string? compilerVersion = null, string? architecture = null, ulong seed = 7351)
     {
         EnsureOpen();
-        document.Configuration = configuration; document.Target = target; document.Sanitizer = sanitizer;
-        document.Compiler = compiler; document.CompilerVersion = compilerVersion; document.Seed = seed;
-        if (architecture is not null) document.Architecture = architecture;
+        document.Configuration = configuration;
+        document.Target = target;
+        document.Sanitizer = sanitizer;
+        document.Compiler = compiler;
+        document.CompilerVersion = compilerVersion;
+        document.Seed = seed;
+        if (architecture is not null)
+        {
+            document.Architecture = architecture;
+        }
+    }
+
+    /// <summary>컴파일러가 검증한 도구 모음인지(toolchainVerified)와 STL 최소 Clang 확인 결과(stlClangCheck — Windows 밖은 null)를 남긴다.</summary>
+    public void SetToolchainVerified(bool verified, string? stlClangCheck)
+    {
+        EnsureOpen();
+        document.ToolchainVerified = verified;
+        document.StlClangCheck = stlClangCheck;
     }
 
     /// <summary>직전 실행 report를 제거한다. 이 evidence의 out/preset 내부 파일만 지정할 수 있다.</summary>
     public void BeginTests(string? reportPath = null)
     {
         EnsureOpen();
-        if (testsStartedUnixNs != 0) throw new InvalidOperationException("Tests already started for this evidence");
+        if (testsStartedUnixNs != 0)
+        {
+            throw new InvalidOperationException("Tests already started for this evidence");
+        }
+
         string output = Path.GetFullPath(OutputDirectory);
         runnerReport = Path.GetFullPath(reportPath ?? Path.Combine(output, "foundation-report.json"));
-        string prefix = Path.TrimEndingDirectorySeparator(output) + Path.DirectorySeparatorChar;
-        if (!runnerReport.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+        if (!DirectoryPath.IsStrictlyUnder(runnerReport, output))
+        {
             throw new ArgumentException("Runner report must remain inside this evidence output directory", nameof(reportPath));
-        if (Directory.Exists(runnerReport)) throw new IOException("Runner report path is a directory");
+        }
+
+        if (Directory.Exists(runnerReport))
+        {
+            throw new IOException("Runner report path is a directory");
+        }
+
         if (File.Exists(runnerReport))
         {
             if ((File.GetAttributes(runnerReport) & FileAttributes.ReparsePoint) != 0)
+            {
                 throw new IOException("Runner report must not be a symbolic link");
+            }
+
             File.Delete(runnerReport);
         }
+
         testsStartedUnixNs = UnixNanoseconds(DateTime.UtcNow);
     }
 
@@ -197,7 +385,11 @@ public sealed class BuildEvidence
         CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        if (tests && testsStartedUnixNs == 0) BeginTests();
+        if (tests && testsStartedUnixNs == 0)
+        {
+            BeginTests();
+        }
+
         long started = Stopwatch.GetTimestamp();
         try
         {
@@ -218,7 +410,11 @@ public sealed class BuildEvidence
         bool tests = false, string? error = null)
     {
         EnsureOpen();
-        if (duration < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(duration));
+        if (duration < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(duration));
+        }
+
         document.Steps.Add(new(name, command.ToArray(), exitCode, checked(duration.Ticks * 100),
             exitCode == 0 && error is null ? "PASS" : "FAIL", tests, error));
     }
@@ -240,16 +436,23 @@ public sealed class BuildEvidence
             document.SourceStableDuringRun = false;
             snapshotError = "Cannot capture final source inputs: " + captureError.Message;
         }
+
         document.GitAfter = await CaptureGitAsync(root, environment, cancellationToken);
         document.FinishedUnixNs = UnixNanoseconds(DateTime.UtcNow);
         List<EvidenceStep> testSteps = document.Steps.Where(step => step.Tests).ToList();
         document.TestsStatus = testSteps.Count == 0 ? "NOT RUN" : testSteps.All(step => step.Status == "PASS") ? "PASS" : "FAIL";
         document.Error = snapshotError ?? (!document.SourceStableDuringRun ? "Source inputs changed during the build/test interval" : error);
         if (document.Error is null && document.Steps.Any(step => step.Status == "FAIL"))
+        {
             document.Error = "One or more executed steps failed";
+        }
+
         InspectRunner(testSteps.Count != 0);
         if (testSteps.Count != 0 && !document.RunnerReportCurrent)
+        {
             document.Error ??= "No current valid runner report for this test execution";
+        }
+
         document.Status = document.Error is null ? "PASS" : "FAIL";
         Directory.CreateDirectory(OutputDirectory);
         AtomicFile.WriteIfChanged(EvidencePath, JsonSerializer.SerializeToUtf8Bytes(document, Json));
@@ -259,29 +462,51 @@ public sealed class BuildEvidence
     private void InspectRunner(bool testsRan)
     {
         document.RunnerReport = Path.GetRelativePath(root, runnerReport ?? Path.Combine(OutputDirectory, "foundation-report.json")).Replace('\\', '/');
-        if (!testsRan || testsStartedUnixNs == 0 || runnerReport is null || !File.Exists(runnerReport)) return;
+        if (!testsRan || testsStartedUnixNs == 0 || runnerReport is null || !File.Exists(runnerReport))
+        {
+            return;
+        }
+
         if (UnixNanoseconds(File.GetLastWriteTimeUtc(runnerReport)) + 2000000000L < testsStartedUnixNs)
-        { document.RunnerReportError = "Runner report predates this test execution"; return; }
+        {
+            document.RunnerReportError = "Runner report predates this test execution";
+            return;
+        }
+
         try
         {
             byte[] bytes = File.ReadAllBytes(runnerReport);
             using JsonDocument report = JsonDocument.Parse(bytes);
             if (!report.RootElement.TryGetProperty("failures", out JsonElement failures) || !failures.TryGetInt32(out int count) || count < 0 ||
                 !report.RootElement.TryGetProperty("tests", out JsonElement tests) || tests.ValueKind != JsonValueKind.Array || tests.GetArrayLength() == 0)
+            {
                 throw new InvalidDataException("Runner report lacks failures/tests contract");
+            }
+
             document.RunnerReportCurrent = true;
             document.RunnerReportSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
             bool nonPassing = tests.EnumerateArray().Any(test => test.ValueKind != JsonValueKind.Object ||
                 !test.TryGetProperty("status", out JsonElement status) || status.ValueKind != JsonValueKind.String || status.GetString() != "PASS");
             if (count != 0 || nonPassing)
-            { document.TestsStatus = "FAIL"; document.Error ??= "Runner report contains test failures"; }
+            {
+                document.TestsStatus = "FAIL";
+                document.Error ??= "Runner report contains test failures";
+            }
         }
         catch (Exception error) when (error is IOException or JsonException or InvalidDataException)
-        { document.RunnerReportError = error.Message; }
+        {
+            document.RunnerReportError = error.Message;
+        }
     }
 
     private void EnsureOpen()
-    { if (finished) throw new InvalidOperationException("Evidence already finished"); }
+    {
+        if (finished)
+        {
+            throw new InvalidOperationException("Evidence already finished");
+        }
+    }
+
     private static long UnixNanoseconds(DateTime value) => checked((value.ToUniversalTime().Ticks - DateTime.UnixEpoch.Ticks) * 100);
 
     private static async Task<GitSnapshot> CaptureGitAsync(string root,
@@ -298,14 +523,39 @@ public sealed class BuildEvidence
                     ["-C", root, "status", "--porcelain=v1", "--untracked-files=all"] : ["-C", root, "rev-parse", "HEAD"],
                     root, environment, Timeout: TimeSpan.FromSeconds(30)), cancellationToken);
                 if (result.ExitCode != 0)
-                { if (status) statusError = result.StdErr.Trim(); else headError = result.StdErr.Trim(); }
+                {
+                    if (status)
+                    {
+                        statusError = result.StdErr.Trim();
+                    }
+                    else
+                    {
+                        headError = result.StdErr.Trim();
+                    }
+                }
                 else if (status)
-                { entries = result.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries); dirty = entries.Length != 0; }
-                else head = result.StdOut.Trim();
+                {
+                    entries = result.StdOut.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+                    dirty = entries.Length != 0;
+                }
+                else
+                {
+                    head = result.StdOut.Trim();
+                }
             }
             catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or TimeoutException)
-            { if (status) statusError = error.Message; else headError = error.Message; }
+            {
+                if (status)
+                {
+                    statusError = error.Message;
+                }
+                else
+                {
+                    headError = error.Message;
+                }
+            }
         }
+
         return new(head, dirty, entries, headError, statusError);
     }
 }

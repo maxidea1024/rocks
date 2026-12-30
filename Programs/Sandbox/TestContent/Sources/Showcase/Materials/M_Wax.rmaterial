@@ -1,0 +1,125 @@
+// Material showcase (MaterialSystem 20.4): SubsurfaceProfile candle wax with SP_Transmission (thin-part transmission).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "44ff7db2-da72-5066-ad6d-98a397b71b9f",
+    "graphs": [
+      {
+        "id": "44ff7db2-da72-5066-ad6d-98a397b71b9f",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "95521fb8-5b3b-5325-a5ff-57ac1725d549",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "6f80e967-5a9e-54b3-a617-dd92a58c9cd7",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "SubsurfaceProfile",
+                "subsurfaceProfile": {
+                  "assetId": "1ebc265f-574d-44d9-9672-9e2a9f86460e",
+                  "expectedClass": "SubsurfaceProfile"
+                }
+              }
+            }
+          },
+          {
+            "id": "022540b2-1ace-5cc1-8b50-3083b6d1e8c9",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.9,
+                  "g": 0.72,
+                  "b": 0.42,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "ae8f420e-9d96-5c3b-9e6d-8ebe23bb674d",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.35
+              }
+            }
+          },
+          {
+            "id": "c3e656f4-6b9e-5177-89b5-9cd71bfb6760",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "022540b2-1ace-5cc1-8b50-3083b6d1e8c9",
+              "Result"
+            ],
+            "to": [
+              "6f80e967-5a9e-54b3-a617-dd92a58c9cd7",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "ae8f420e-9d96-5c3b-9e6d-8ebe23bb674d",
+              "Result"
+            ],
+            "to": [
+              "6f80e967-5a9e-54b3-a617-dd92a58c9cd7",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "c3e656f4-6b9e-5177-89b5-9cd71bfb6760",
+              "Result"
+            ],
+            "to": [
+              "6f80e967-5a9e-54b3-a617-dd92a58c9cd7",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "6f80e967-5a9e-54b3-a617-dd92a58c9cd7",
+              "Result"
+            ],
+            "to": [
+              "95521fb8-5b3b-5325-a5ff-57ac1725d549",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

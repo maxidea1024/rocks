@@ -1,0 +1,69 @@
+// 화면에서 끝나지 않은 probe 광선을 하드웨어 광선 추적으로 잇는다(엔진 셰이더 타입 RadiaProbeRayTraceCompute —
+// Docs/Design/RayScene 5.3절, UE LumenScreenProbeHardwareRayTracing.usf). thread 하나가 광선 하나다.
+// RadiaProbeFieldTrace.rsf와 같은 광선을 받고 같은 것을 적는다. 히트를 그 자리에서 비추면 RADIA_RAY_STAGE로 나뉜다
+// (RadiaRayHitStages.rsh).
+#include "/Engine/Private/Radia/RadiaProbeReprojection.rsh"
+#include "/Engine/Private/Radia/RadiaProbeTraceResult.rsh"
+#include "/Engine/Private/Radia/RadiaRayTrace.rsh"
+#include "/Engine/Private/RayTracing/RaySceneMotion.rsh"
+
+// 이보다 가까운(cm) 표면의 빛을 읽지 않는다(UE r.Lumen.HardwareRayTracing.MinTraceDistanceToSampleSurfaceCache).
+static const float RadiaProbeRayMinLitDistance = 10.0;
+
+RadiaRay RadiaProbeRayOf(RadiaProbeTrace trace) {
+    RadiaRay ray;
+    ray.start = trace.position + trace.facing * RadiaRayNormalBias();
+    ray.direction = trace.direction;
+    ray.reached = trace.reached;
+    ray.maxDistance = trace.maxDistance;
+    ray.minLitDistance = RadiaProbeRayMinLitDistance;
+    ray.mask = RayMaskOpaque;
+    return ray;
+}
+
+#if RADIA_RAY_STAGE != RADIA_RAY_STAGE_RESOLVE
+// 맞은 표면이 probe에서 볼 때 움직이는가다.
+bool RadiaProbeRayMoves(RadiaProbeTrace trace, uint sceneRow, float3 localPosition) {
+    const uint probe = trace.probeAtlas.y * RadiaProbeRoot.probeGrid.x + trace.probeAtlas.x;
+    const float2 pixel = float2(UnpackRadiaProbePair(radiaProbePixels.Load(probe * 4u)));
+    const RadiaReprojection own = ReprojectRadiaSurface(pixel, trace.position, trace.depth);
+    return RadiaProbeHitMoves(length(RaySceneMotion(sceneRow, localPosition)), own.motion, trace.depth);
+}
+#endif
+
+[numthreads(64, 1, 1)]
+void RadiaProbeRayTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    RadiaProbeTrace trace;
+    if (LoadRadiaProbeTrace(slot, trace)) {
+        const RadiaRay ray = RadiaProbeRayOf(trace);
+        const RadiaSurfaceRay path = RadiaRayPath(ray);
+        bool moving = false;
+#if RADIA_RAY_STAGE == RADIA_RAY_STAGE_RECORD
+        const RaySceneHit hit = FindRadiaSurfaceHit(path);
+        if (hit.found) {
+            moving = RadiaProbeRayMoves(trace, hit.sceneRow, hit.localPosition);
+        }
+
+        // 칸 하나가 맞은 자리에서 덮는 폭이다.
+        const float width = hit.distanceAlong * (4.0 / float(RadiaProbeRoot.probeTrace.x << trace.level));
+        RecordRadiaRayHit(slot, path, hit, width, moving);
+#else
+#if RADIA_RAY_STAGE == RADIA_RAY_STAGE_RESOLVE
+        const RadiaSurfaceRayHit hit = LoadRadiaRayHit(slot, path, moving);
+#else
+        const RadiaSurfaceRayHit hit = TraceRadiaSurfaceRay(path);
+        if (hit.found) {
+            moving = RadiaProbeRayMoves(trace, hit.sceneRow, hit.localPosition);
+        }
+#endif
+
+        StoreRadiaProbeTrace(trace, RadiaRaySurface(ray, hit), moving);
+#endif
+    }
+#if RADIA_RAY_STAGE == RADIA_RAY_STAGE_RECORD
+    else {
+        RecordNoRadiaRayHit(slot);
+    }
+#endif
+}

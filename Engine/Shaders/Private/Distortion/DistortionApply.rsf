@@ -1,0 +1,26 @@
+// 굴절 적용 pass PS다(엔진 셰이더 타입 DistortionApplyPixel — Docs/Design/Renderer 28.4절 RS5c, UE
+// DistortApplyScreenPS.usf의 rough refraction 없는 경로). FullscreenTriangleVertex와 짝이고 렌더 타깃은
+// SceneColor(블렌드 없음)다. 식은 DistortionApplyCommon.rsh(point 표본)다.
+// 표본별 판 DistortionApplyMsaaPixel(Renderer 31.9절 RS8b1 — 퍼뮤테이션 MSAA_SAMPLE_COUNT, 요구 기능
+// sampleRateShading)은 누적·복사본을 같은 표본 번호로 읽고(UE 표본별 판) 위치는 픽셀 중심이다
+// (HeightFogPass.rsf와 같다).
+
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#if defined(MSAA_SAMPLE_COUNT)
+#include "/Engine/Generated/RendererShaders/DistortionApplyMsaaParameters.rsh"
+#define DISTORTION_APPLY_LOAD(texture, texel, sampleIndex) texture.Load(texel, sampleIndex)
+#else
+#include "/Engine/Generated/RendererShaders/DistortionApplyParameters.rsh"
+#define DISTORTION_APPLY_LOAD(texture, texel, sampleIndex) texture.Load(int3(texel, 0))
+#endif
+#include "/Engine/Private/Distortion/DistortionApplyCommon.rsh"
+
+#if defined(MSAA_SAMPLE_COUNT)
+float4 DistortionApplyMsaaPixel(float4 svPosition : SV_Position, uint sampleIndex : SV_SampleIndex) : SV_Target0 {
+    return DistortionApplyShade(float2(int2(svPosition.xy)) + 0.5, int(sampleIndex));
+}
+#else
+float4 DistortionApplyPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return DistortionApplyShade(svPosition.xy, 0);
+}
+#endif

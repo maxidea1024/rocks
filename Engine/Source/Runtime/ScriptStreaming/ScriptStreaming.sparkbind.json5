@@ -1,0 +1,67 @@
+{
+    // C++ 함수 없이 ScriptStreamingBridge가 정의하는 Sparks 선언이다
+    // (Docs/Design/ScriptRuntime/52-EI4e.ko.md 52.3–52.5절). ID와 서술자는 ScriptStreamingBridge.h와
+    // 같아야 한다.
+    format: 1,
+    package: "Rocks",
+    module: "ScriptStreaming",
+    hostDefined: true,
+    types: [
+        {
+            extends: "Actor",
+            functions: [
+                {
+                    name: "Teleport", id: "000000005353545200000054454c4501", effects: ["acquire"],
+                    parameters: [
+                        { name: "location", type: "vec3" },
+                        { name: "rotation", type: "Rotator" },
+                    ],
+                    returns: "LoadRequest<void>",
+                },
+            ],
+        },
+        // 미리 읽어 둔 셀이다. 값을 버리면 셀이 내려간다.
+        {
+            name: "StreamingHold", id: "0000000053535452000000484f4c4401", kind: "object", held: true,
+            functions: [
+                {
+                    name: "Ready", id: "00000000535354520000004852445901",
+                    effects: ["acquire", "readiness"], returns: "LoadRequest<void>",
+                },
+            ],
+        },
+        {
+            extends: "World",
+            functions: [
+                {
+                    name: "SetLayer", id: "000000005353545200000053544c5901", fullOnly: true,
+                    parameters: [
+                        { name: "layer", type: "WorldLayerAsset" },
+                        { name: "state", type: "WorldLayerState" },
+                    ],
+                    returns: "Result<void>",
+                },
+                {
+                    name: "LayerState", id: "00000000535354520000004c53544101", pure: true,
+                    parameters: [ { name: "layer", type: "WorldLayerAsset" } ],
+                    returns: "WorldLayerState",
+                },
+                {
+                    name: "LayerReady", id: "00000000535354520000004c52445901",
+                    effects: ["acquire", "readiness"],
+                    parameters: [ { name: "layer", type: "WorldLayerAsset" } ],
+                    returns: "LoadRequest<void>",
+                },
+                {
+                    name: "Prefetch", id: "00000000535354520000005046434801", fullOnly: true,
+                    effects: ["acquire"],
+                    parameters: [
+                        { name: "location", type: "vec3" },
+                        { name: "radius", type: "float" },
+                    ],
+                    returns: "StreamingHold",
+                },
+            ],
+        },
+    ],
+}

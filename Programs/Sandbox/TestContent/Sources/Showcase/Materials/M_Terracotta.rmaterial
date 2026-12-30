@@ -1,0 +1,239 @@
+// Material showcase (MaterialSystem 20.4): Terracotta: rough fired clay with a low specular.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "160acbd0-a0ae-5527-ac9c-491c9ff6c569",
+    "graphs": [
+      {
+        "id": "160acbd0-a0ae-5527-ac9c-491c9ff6c569",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "99c5a896-ee36-5dbe-b198-e4b452fd36d8",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "110115d9-98dc-523b-81d9-c712f07a5d2c",
+            "type": "Material.LocalPosition",
+            "typeVersion": 1,
+            "properties": {
+              "type": "LocalPositionProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "662cad75-ce59-5704-8fd4-d3b0bc8a53b0",
+            "type": "Material.Noise",
+            "typeVersion": 1,
+            "properties": {
+              "type": "NoiseProperties",
+              "value": {
+                "scale": 0.08,
+                "quality": 1,
+                "noiseFunction": "GradientALU",
+                "turbulence": false,
+                "levels": 3,
+                "outputMin": 0.0,
+                "outputMax": 1.0
+              }
+            }
+          },
+          {
+            "id": "c5dfc648-59f1-53b9-8e5b-ad12bad0b902",
+            "type": "Material.LinearInterpolate",
+            "typeVersion": 1
+          },
+          {
+            "id": "a6e3a71e-4d18-5aea-82a9-743160c90bce",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.82
+              }
+            }
+          },
+          {
+            "id": "bc5347af-66b1-548e-9aab-c1ea74ee59f0",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.05
+              }
+            }
+          },
+          {
+            "id": "d9398238-c87a-574b-92cb-58d280249e06",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "688232df-562b-55b4-9606-6a83d4e2c122",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.66,
+                  "g": 0.3,
+                  "b": 0.17,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "e5f400cc-881e-594f-811b-a60a5c5b9ec4",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "21326c36-b019-54f1-93a0-934e2bb8063b",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.85
+              }
+            }
+          },
+          {
+            "id": "f7beb706-7407-5452-a58e-eb2a5b6c6e44",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.3
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "110115d9-98dc-523b-81d9-c712f07a5d2c",
+              "XYZ"
+            ],
+            "to": [
+              "662cad75-ce59-5704-8fd4-d3b0bc8a53b0",
+              "Position"
+            ]
+          },
+          {
+            "from": [
+              "a6e3a71e-4d18-5aea-82a9-743160c90bce",
+              "Result"
+            ],
+            "to": [
+              "c5dfc648-59f1-53b9-8e5b-ad12bad0b902",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "bc5347af-66b1-548e-9aab-c1ea74ee59f0",
+              "Result"
+            ],
+            "to": [
+              "c5dfc648-59f1-53b9-8e5b-ad12bad0b902",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "662cad75-ce59-5704-8fd4-d3b0bc8a53b0",
+              "Result"
+            ],
+            "to": [
+              "c5dfc648-59f1-53b9-8e5b-ad12bad0b902",
+              "Alpha"
+            ]
+          },
+          {
+            "from": [
+              "688232df-562b-55b4-9606-6a83d4e2c122",
+              "Result"
+            ],
+            "to": [
+              "d9398238-c87a-574b-92cb-58d280249e06",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "c5dfc648-59f1-53b9-8e5b-ad12bad0b902",
+              "Result"
+            ],
+            "to": [
+              "d9398238-c87a-574b-92cb-58d280249e06",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d9398238-c87a-574b-92cb-58d280249e06",
+              "Result"
+            ],
+            "to": [
+              "e5f400cc-881e-594f-811b-a60a5c5b9ec4",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "21326c36-b019-54f1-93a0-934e2bb8063b",
+              "Result"
+            ],
+            "to": [
+              "e5f400cc-881e-594f-811b-a60a5c5b9ec4",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "f7beb706-7407-5452-a58e-eb2a5b6c6e44",
+              "Result"
+            ],
+            "to": [
+              "e5f400cc-881e-594f-811b-a60a5c5b9ec4",
+              "Specular"
+            ]
+          },
+          {
+            "from": [
+              "e5f400cc-881e-594f-811b-a60a5c5b9ec4",
+              "Result"
+            ],
+            "to": [
+              "99c5a896-ee36-5dbe-b198-e4b452fd36d8",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

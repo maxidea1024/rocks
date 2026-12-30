@@ -1,0 +1,30 @@
+class Loader : ScriptableComponent {
+    @edit var Icon: Soft<DataAsset>;
+    @edit var Other: Soft<DataAsset>;
+    var Got: Array<DataAsset> = [];
+
+    async fn Fetch() {
+        let request = Assets.LoadAll<DataAsset>([Icon, Other]);
+        Log.Info("before ${request.Progress}");
+        let data = try await request;
+        Got = data;
+        Log.Info("fetched ${data.Count} ${request.Progress}");
+    }
+
+    async fn Empty() {
+        let data = try await Assets.LoadAll<DataAsset>([]);
+        Log.Info("empty ${data.Count}");
+    }
+
+    async fn Failing() {
+        let request = Assets.LoadAll<DataAsset>([Icon]);
+        let data = try await request;
+        Got = data;
+    }
+
+    async fn Abandon() {
+        let request = Assets.LoadAll<DataAsset>([Icon, Other]);
+        let data = try await request;
+        Got = data;
+    }
+}

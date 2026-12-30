@@ -1,0 +1,39 @@
+// 적응 표본의 통계를 다음 mip으로 줄인다(엔진 셰이더 타입 PathTracingStatsReduceCompute — Docs/Design/RayScene 11.4절, UE
+// PathTracingBuildAdaptiveError.usf). 텍셀이 덮는 넓이와 표본 수로 무게를 준 평균이고, 표본 수는 덮은 것의 합이다.
+// pathTracingControl = (읽는 mip의 크기, 쓰는 mip의 크기)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+
+#include "/Engine/Shared/RaySceneLayout.h"
+
+// 크기가 홀수면 텍셀 하나가 한 축에서 셋까지 걸친다.
+static const uint PathStatsSpan = 3u;
+
+[numthreads(PathTracingStatsGroupSide, PathTracingStatsGroupSide, 1)]
+void PathTracingStatsReduceCompute(uint3 threadId : SV_DispatchThreadID) {
+    const uint2 sourceSize = PathTracingRoot.pathTracingControl.xy;
+    const uint2 size = PathTracingRoot.pathTracingControl.zw;
+    if (all(threadId.xy < size)) {
+        const float2 scale = float2(sourceSize) / float2(size);
+        const float2 begin = float2(threadId.xy) * scale;
+        const float2 end = begin + scale;
+        const uint2 first = uint2(begin);
+        float3 sum = float3(0.0, 0.0, 0.0);
+        float samples = 0.0;
+        [loop]
+        for (uint index = 0u; index < PathStatsSpan * PathStatsSpan; ++index) {
+            const uint2 place = first + uint2(index % PathStatsSpan, index / PathStatsSpan);
+            const float2 covered = min(end, float2(place) + 1.0) - max(begin, float2(place));
+            if (all(covered > 0.0) && all(place < sourceSize)) {
+                const float4 stats = pathTracingStatsSource.Load(int3(place, 0));
+                const float weight = covered.x * covered.y * stats.z;
+                sum += stats.xyw * weight;
+                samples += weight;
+            }
+        }
+
+        const float3 average = sum / max(samples, 1.0e-6);
+        pathTracingStatsOutput[threadId.xy] = float4(average.xy, samples, average.z);
+    }
+}

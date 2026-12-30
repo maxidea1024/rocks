@@ -1,0 +1,27 @@
+// 머티리얼 그림자 depth다(머티리얼 셰이더 타입 ShadowDepthVertex·ShadowDepthPixel — Docs/Design/Renderer
+// 26.5–26.6절 RS3b). WPO(VS)·마스크(PS) section과 엔진 기본 머티리얼만 컴파일된다. PDO는 쓰지 않는다(UE
+// ShadowDepthRendering.cpp:625–633). 경로를 가리지 않는 pass라 렌더 경로 조건은 둘 다 거짓이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 0
+#define MATERIAL_PASS_SHADOW_DEPTH 1
+// View 상수는 화면의 것이지만 이 pass의 결과에는 시간 누적이 없다. 가상 텍스처의 두 level을 섞는다.
+#define MATERIAL_PASS_BLENDS_VIRTUAL_TEXTURE_LEVELS 1
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Shadow/ShadowDepthCommon.rsh"
+#include "/Engine/Private/Shadow/ShadowInstanceClip.rsh"
+
+VertexInputVaryings ShadowDepthVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId);
+    MaterialVertexResult result;
+    const float3 translated = MeshPassMaterialTranslatedPosition(input, intermediates, result);
+    const float4 clip = ShadowDepthInstanceClip(
+        intermediates.instance, VertexInputDrawLimits(intermediates.instance), ShadowDepthClipPosition(translated));
+    return VertexInputGetVaryings(input, intermediates, result, translated, clip);
+}
+
+void ShadowDepthPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace, out float depth : SV_Depth) {
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    MeshPassClipMask(inputs);
+    depth = ShadowDepthValue(varyings.translatedWorldPosition.xyz);
+}

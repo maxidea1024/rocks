@@ -1,0 +1,28 @@
+// illuminance 노출의 축소 휘도 CS다(엔진 셰이더 타입 ExposureIlluminanceSetupCompute — Docs/Design/Renderer 51.4.6절
+// PP1f4, UE PostProcessEyeAdaptation.usf SetupExposureIlluminance). 두 곳에서 쓴다:
+//   - Deferred view: GBuffer base pass 바로 뒤의 장면 색(= emissive × preExposure)을 하한 없이 옮긴다. 계산
+//     CS(ExposureIlluminance.rsf)가 그 값을 빼 조명만 남긴다.
+//   - Forward+ view: 불투명 조명·안개 뒤 장면 색을 하한과 함께 옮긴다. GBuffer가 없어 머티리얼을 되돌릴 수 없으므로
+//     휘도 그대로가 결과다(UE forward shading의 CalculateExposureIlluminance와 같다).
+// root 상수는 ExposureIlluminanceSetupRoot(C++ ExposureIlluminanceSetupConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ExposureIlluminanceSetupParameters.rsh"
+#include "/Engine/Generated/RendererShaders/ExposureIlluminanceSetupConstants.rsh"
+#include "/Engine/Private/PostProcess/ExposureIlluminanceCommon.rsh"
+
+[numthreads(8, 8, 1)]
+void ExposureIlluminanceSetupCompute(uint3 id : SV_DispatchThreadID) {
+    const int4 rect = ExposureIlluminanceSetupRoot.illuminanceRect;
+    if (all(int2(id.xy) < rect.zw)) {
+        const int2 pixel =
+            ExposureIlluminanceSceneTexel(int2(id.xy), rect.zw, ExposureIlluminanceSetupRoot.illuminanceSceneRect);
+        const float4 weights = ExposureIlluminanceSetupRoot.illuminanceWeights;
+        const float4 scales = ExposureIlluminanceSetupRoot.illuminanceScales;
+        float luminance = dot(illuminanceSceneColor.Load(int3(pixel, 0)).rgb * scales.x, weights.xyz);
+        if (scales.z != 0.0) {
+            luminance = max(luminance, weights.w);
+        }
+
+        illuminanceSetupTarget[rect.xy + int2(id.xy)] = luminance * scales.y;
+    }
+}

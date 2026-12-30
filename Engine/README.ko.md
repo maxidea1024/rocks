@@ -6,6 +6,8 @@ Core(기반 라이브러리) 위에 올라가는 게임 엔진 계층이다. Wor
 
 ```text
 Engine/
+  Content/
+    Splash/               기본 시작 화면 이미지(Splash·StrataSplash, 1x·@2x — Docs/Design/SplashScreen)
   Source/
     Engine.Target.cs      게임이 링크하는 런타임 모듈 묶음(Installed SDK 기본 타깃)
     Runtime/<Module>/     게임에 들어가는 엔진 모듈(<Module>.Build.cs는 EngineModuleRules 상속)
@@ -18,4 +20,4 @@ Engine/
 ```
 
 Engine 모듈은 Core 모듈에 의존할 수 있지만 Core 모듈은 Engine 모듈을 참조하지 않는다. 전체 구성은
-[저장소 구성](../Docs/Design/RepositoryLayout.ko.md)을 참고한다.
+[저장소 구성](../Docs/Guides/RepositoryLayout.ko.md)을 참고한다.

@@ -1,0 +1,38 @@
+open class Root : ScriptableComponent {
+    var Trail = "";
+
+    open fn Step(count: int): int {
+        Trail = "${Trail}r";
+        return count + 1;
+    }
+
+    override fn DescribeState(detailed: bool): string {
+        return "${base.DescribeState(detailed)}+root";
+    }
+
+    open async fn Settle(count: int): int {
+        await NextTick();
+        Trail = "${Trail}s";
+        return count + 1;
+    }
+}
+
+open class Mid : Root {
+}
+
+class Leaf : Mid {
+    override fn Step(count: int): int {
+        Trail = "${Trail}l";
+        return base.Step(count) * 2;
+    }
+
+    override fn DescribeState(detailed: bool): string {
+        return "${base.DescribeState(!detailed)}+leaf";
+    }
+
+    override async fn Settle(count: int): int {
+        let settled = await base.Settle(count);
+        Trail = "${Trail}t";
+        return settled * 10;
+    }
+}

@@ -1,0 +1,29 @@
+// FSR prepare reactivity CS다(엔진 셰이더 타입 FsrPrepareReactivityCompute — Docs/Design/Renderer 50.6절 UP2b,
+// FidelityFX ffx_fsr3upscaler_prepare_reactivity_pass.hlsl). disocclusion·reactive·shading change를 dilated reactive
+// mask로 모으고 accumulation을 갱신하며 new locks를 지운다. 8×8 묶음이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/FsrUpscalerConstants.rsh"
+#include "/Engine/Generated/RendererShaders/FsrPrepareReactivityParameters.rsh"
+
+#define FSR3UPSCALER_BIND_SRV_RECONSTRUCTED_PREV_NEAREST_DEPTH
+#define FSR3UPSCALER_BIND_SRV_DILATED_MOTION_VECTORS
+#define FSR3UPSCALER_BIND_SRV_DILATED_DEPTH
+#define FSR3UPSCALER_BIND_SRV_REACTIVE_MASK
+#define FSR3UPSCALER_BIND_SRV_TRANSPARENCY_AND_COMPOSITION_MASK
+#define FSR3UPSCALER_BIND_SRV_ACCUMULATION
+#define FSR3UPSCALER_BIND_SRV_SHADING_CHANGE
+#define FSR3UPSCALER_BIND_SRV_CURRENT_LUMA
+#define FSR3UPSCALER_BIND_SRV_INPUT_EXPOSURE
+#define FSR3UPSCALER_BIND_UAV_DILATED_REACTIVE_MASKS
+#define FSR3UPSCALER_BIND_UAV_NEW_LOCKS
+#define FSR3UPSCALER_BIND_UAV_ACCUMULATION
+#define FSR3UPSCALER_BIND_CB_FSR3UPSCALER
+
+#include "/Engine/Private/PostProcess/Fsr/FsrUpscalerCallbacks.rsh"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_common.h"
+#include "/ThirdParty/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_prepare_reactivity.h"
+
+[numthreads(8, 8, 1)]
+void FsrPrepareReactivityCompute(int2 dispatchThreadId : SV_DispatchThreadID) {
+    PrepareReactivity(dispatchThreadId);
+}

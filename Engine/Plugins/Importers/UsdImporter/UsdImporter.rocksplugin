@@ -1,0 +1,16 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "USD Mesh Importer",
+  "description": "Imports static and skeletal meshes from USDA text layers.",
+  "category": "Importers",
+  "enabledByDefault": true,
+  "modules": [
+    {
+      "name": "UsdImporter",
+      "type": "Developer",
+      "requiresEditorData": true
+    }
+  ]
+}

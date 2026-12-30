@@ -1,8 +1,17 @@
+using Rocks.Build;
 using Rocks.Build.Rules;
 
-// 객체 Archive bridge(ObjectRuntime 역참조 금지).
+// Object Archive bridge (must not reference ObjectRuntime back).
 public sealed class ObjectSerialization : CoreModuleRules
 {
     protected override string ModuleName => "ObjectSerialization";
-    protected override string[] RequiredModules => ["ObjectRuntime", "Serialization"];
+
+    // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
+    protected override UnityMode Unity => UnityMode.On;
+
+    protected override string[] PublicDependencies => ["ObjectRuntime", "Serialization"];
+
+    // ContentHashing: content hashes of the module's own outputs (Docs/Design/ContentHash.ko.md CH6).
+
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }

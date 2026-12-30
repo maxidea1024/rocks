@@ -1,0 +1,40 @@
+{
+  "objectPath": "/Game/RxGolden/PM_Golden.PM_Golden",
+  "class": "PhysicalMaterial",
+  "ueClass": "/Script/PhysicsCore.PhysicalMaterial",
+  "dependencies": [],
+  "diagnostics": [],
+  "settings": {
+    "Friction": 0.449999988,
+    "StaticFriction": 0.649999976,
+    "FrictionCombineMode": "Max",
+    "bOverrideFrictionCombineMode": false,
+    "Restitution": 0.150000006,
+    "RestitutionCombineMode": "Min",
+    "bOverrideRestitutionCombineMode": false,
+    "Density": 2.5,
+    "SleepLinearVelocityThreshold": 2,
+    "SleepAngularVelocityThreshold": 0.100000001,
+    "SleepCounterThreshold": 6,
+    "RaiseMassToPower": 0.800000012,
+    "SurfaceType": "SurfaceType1",
+    "Strength": {
+      "TensileStrength": 2,
+      "CompressionStrength": 20,
+      "ShearStrength": 6
+    },
+    "DamageModifier": {
+      "DamageThresholdMultiplier": 1
+    },
+    "DebugColor": {
+      "R": 0.240568399,
+      "G": 0.127758026,
+      "B": 0.846449256,
+      "A": 1
+    },
+    "SoftCollisionMode": "None",
+    "SoftCollisionThickness": 0,
+    "BaseFrictionImpulse": 10
+  },
+  "data": {}
+}

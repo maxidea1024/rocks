@@ -1,0 +1,25 @@
+// Polyte 하드웨어 래스터다(엔진 셰이더 타입 PolyteRasterHardwareVertex·PolyteRasterHardwarePixel — Docs/Design/Polyte
+// 5.5.3절, UE NaniteRasterizer.usf HWRasterizeVS·HWRasterizePS). 인스턴스 하나가 목록 뒤쪽의 cluster 하나이고, 정점은
+// page에서 읽는다. PS는 색 없이 visibility buffer에 가장 가까운 값을 남긴다.
+#include "/Engine/Private/Polyte/PolyteRaster.rsh"
+#include "/Engine/Private/Polyte/PolyteRasterCorner.rsh"
+
+void PolyteRasterHardwareVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID,
+                                out float4 position : SV_Position, out nointerpolation uint2 surface : TEXCOORD0) {
+    const uint fromBack = polyteStateRead.Load(PolyteStateMainHardware * 4u) + instanceId;
+    const uint visible = PolyteRaster.polyteRasterSize.z - 1u - fromBack;
+    const PolyteRasterCorner corner = LoadPolyteRasterCorner(visible, vertexId, PolyteNotFixedRaster);
+    position = corner.position;
+    surface = uint2(PolyteSurfaceCode(visible, corner.triangleIndex), corner.side);
+}
+
+[earlydepthstencil]
+void PolyteRasterHardwarePixel(float4 position : SV_Position, nointerpolation uint2 surface : TEXCOORD0,
+                               bool isFrontFace : SV_IsFrontFace) {
+    if (!PolyteIsCulledSide(surface.y, isFrontFace)) {
+        // visibility buffer는 view 사각형만 갖는다.
+        const uint origin = PolyteRaster.polyteRasterSize.w;
+        const uint2 pixel = uint2(position.xy) - uint2(origin & 0xFFFFu, origin >> 16u);
+        InterlockedMax(polyteVisibility[pixel], EncodePolyteSurface(position.z, surface.x));
+    }
+}

@@ -1,0 +1,44 @@
+enum Mode {
+    Calm,
+    Busy,
+    Odd
+}
+
+struct Stats {
+    var Level: int = 1;
+    var Moods: Array<Mode> = [];
+}
+
+class Probe : ScriptableComponent {
+    var List: Array<Mode> = [];
+    var Rows: Array<Stats> = [];
+    var Tags: Set<Mode> = [];
+    var Counts: Map<Mode, int> = [];
+    var Named: Map<string, Stats> = [];
+    var Grid: Array<Array<Mode>> = [];
+    var Maybe: Array<Mode>? = null;
+    var Absent: Array<Mode>? = [Mode.Busy];
+    var Empty: Array<Mode> = [Mode.Calm];
+    var Single = Stats();
+    var Words: Array<string> = [];
+    var Unwritten: Array<Mode> = [Mode.Busy];
+
+    fn Fill() {
+        List = [Mode.Busy, Mode.Odd, Mode.Calm];
+        Rows = [Stats(Level: 2, Moods: [Mode.Odd]), Stats(Level: 3)];
+        Tags = [Mode.Odd, Mode.Calm, Mode.Busy];
+        Counts = [Mode.Odd: 1, Mode.Busy: 2, Mode.Calm: 3];
+        Named = ["a": Stats(Level: 5, Moods: [Mode.Busy])];
+        Grid = [[Mode.Busy], [], [Mode.Calm, Mode.Odd]];
+        Maybe = [Mode.Calm];
+        Absent = null;
+        Empty = [];
+        Single.Moods = [Mode.Busy, Mode.Calm];
+        Words = ["w"];
+    }
+
+    async fn Hold() {
+        await Delay(1.0, Clock.Game);
+        List.Add(Mode.Calm);
+    }
+}

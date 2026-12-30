@@ -4,6 +4,7 @@
 #include <TestSupport/Test.h>
 
 using namespace rocks;
+namespace array_feature_tests_file {
 
 namespace {
 
@@ -18,28 +19,34 @@ struct Value {
         ++live;
         ++constructed;
     }
+
     explicit Value(int number) noexcept : value(number) {
         ++live;
         ++constructed;
     }
+
     Value(const Value& other) noexcept : value(other.value) {
         ++live;
         ++constructed;
     }
+
     Value(Value&& other) noexcept : value(other.value) {
         other.value = -1;
         ++live;
         ++constructed;
     }
+
     Value& operator=(const Value&) = delete;
     Value& operator=(Value&&) = delete;
     ~Value() noexcept {
         --live;
         ++destroyed;
     }
+
     bool operator==(const Value& other) const noexcept {
         return value == other.value;
     }
+
     static void ResetCounts() noexcept {
         live = 0;
         constructed = 0;
@@ -51,12 +58,14 @@ struct MoveOnly {
     int value;
     explicit MoveOnly(int number) noexcept : value(number) {
     }
+
     MoveOnly(const MoveOnly&) = delete;
     MoveOnly& operator=(const MoveOnly&) = delete;
     MoveOnly& operator=(MoveOnly&&) = delete;
     MoveOnly(MoveOnly&& other) noexcept : value(other.value) {
         other.value = -1;
     }
+
     ~MoveOnly() noexcept = default;
 };
 
@@ -88,6 +97,7 @@ TEST(ArrayInsertAliasedValuesWithAndWithoutGrowth) {
               values[3].value == 20 && values[4].value == 30);
         CHECK(Value::live == static_cast<int>(values.Size()));
     }
+
     CHECK(Value::live == 0 && Value::constructed == Value::destroyed);
     CHECK(allocator.Stats().liveAllocations == 0);
 }
@@ -115,6 +125,7 @@ TEST(ArrayInsertFailureLeavesAliasedMoveSourceAndCapacity) {
         REQUIRE(values.TryInsert(Move(values[0]), 1));
         CHECK(values[0].value == -1 && values[1].value == 5 && values[2].value == 8);
     }
+
     CHECK(Value::live == 0 && Value::constructed == Value::destroyed);
     CHECK(backing.Stats().liveAllocations == 0);
 }
@@ -147,9 +158,11 @@ TEST(ArrayAppendSelfAndBorrowedPartialRanges) {
         for (usize i = 0; i < 5; ++i) {
             CHECK(values[i].value == values[i + 5].value);
         }
+
         CHECK(!values.TryAppend(Move(values)));
         CHECK(values.Size() == 10);
     }
+
     CHECK(Value::live == 0 && Value::constructed == Value::destroyed);
     CHECK(backing.Stats().liveAllocations == 0);
 }
@@ -178,7 +191,20 @@ TEST(ArrayMoveAppendPreservesBothArraysOnFailure) {
         CHECK(destination.Size() == 3);
         CHECK(destination[0].value == 3 && destination[1].value == 7 && destination[2].value == 9);
     }
+
     CHECK(backing.Stats().liveAllocations == 0);
+}
+
+TEST(ArrayLastCountsFromTheEnd) {
+    SystemAllocator allocator;
+    Array<int> values(allocator);
+    REQUIRE(values.TryPushBack(10));
+    REQUIRE(values.TryPushBack(20));
+    REQUIRE(values.TryPushBack(30));
+    CHECK(values.Last() == 30 && values.Last(1) == 20 && values.Last(2) == 10);
+    values.Last(1) = 25;
+    const Array<int>& view = values;
+    CHECK(view[1] == 25 && view.Last() == values[values.Size() - 1] && view.Last(2) == view[0]);
 }
 
 TEST(ArrayResizeShrinkRemovePopAndFindContracts) {
@@ -228,6 +254,7 @@ TEST(ArrayResizeShrinkRemovePopAndFindContracts) {
         auto overflow = values.TryResize(MaxSize);
         CHECK(!overflow && overflow.Error() == ErrorCode::Overflow);
     }
+
     CHECK(Value::live == 0 && Value::constructed == Value::destroyed);
     CHECK(backing.Stats().liveAllocations == 0);
 }
@@ -241,15 +268,18 @@ TEST(ArrayRemoveAtSwapEveryRangeMatchesIndependentModel) {
                 for (usize i = 0; i < size; ++i) {
                     REQUIRE(values.TryPushBack(static_cast<int32>(i)));
                 }
+
                 int32 expected[16]{};
                 for (usize i = 0; i < size; ++i) {
                     expected[i] = static_cast<int32>(i);
                 }
+
                 const usize trailing = size - first - count;
                 const usize moved = trailing < count ? trailing : count;
                 for (usize i = 0; i < moved; ++i) {
                     expected[first + i] = static_cast<int32>(size - moved + i);
                 }
+
                 REQUIRE(values.TryRemoveAtSwap(first, count));
                 CHECK(values.Size() == size - count);
                 for (usize i = 0; i < values.Size(); ++i) {
@@ -258,6 +288,7 @@ TEST(ArrayRemoveAtSwapEveryRangeMatchesIndependentModel) {
             }
         }
     }
+
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
@@ -272,6 +303,7 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
         if (count >= 96) {
             op = 2;
         }
+
         if (op == 0) {
             const int32 value = static_cast<int32>(Next(random) % 10000);
             REQUIRE(actual.TryPushBack(value));
@@ -283,6 +315,7 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
             for (usize i = count; i > position; --i) {
                 expected[i] = expected[i - 1];
             }
+
             expected[position] = value;
             ++count;
         } else if (op == 2 && count != 0) {
@@ -292,6 +325,7 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
             for (usize i = position; i + remove < count; ++i) {
                 expected[i] = expected[i + remove];
             }
+
             count -= remove;
         } else if (op == 3 && count != 0) {
             const usize position = Next(random) % count;
@@ -301,6 +335,7 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
             for (usize i = 0; i < moved; ++i) {
                 expected[position + i] = expected[count - moved + i];
             }
+
             REQUIRE(actual.TryRemoveAtSwap(position, remove));
             count -= remove;
         } else if (op == 4) {
@@ -309,11 +344,91 @@ TEST(ArrayRandomizedOperationsMatchIndependentFixedArrayOracle) {
             for (usize i = count; i < newCount; ++i) {
                 expected[i] = 0;
             }
+
             count = newCount;
         }
+
         CHECK(actual.Size() == count);
         for (usize i = 0; i < count; ++i) {
             CHECK(actual[i] == expected[i]);
         }
     }
 }
+
+TEST(ArrayAppendUninitializedGrowsWithoutConstructing) {
+    SystemAllocator backing;
+    test::NFailAllocator allocator(backing);
+    {
+        Array<uint32> values(allocator);
+        // 빈 배열에 0개를 붙이면 할당하지 않는다.
+        auto none = values.TryAppendUninitialized(0);
+        REQUIRE(none);
+        CHECK(none.Value().Size() == 0 && values.Size() == 0 && allocator.Attempts() == 0);
+
+        auto first = values.TryAppendUninitialized(3);
+        REQUIRE(first);
+        CHECK(first.Value().Data() == values.Data() && first.Value().Size() == 3);
+        CHECK(values.Size() == 3);
+        for (usize index = 0; index < 3; ++index) {
+            first.Value()[index] = static_cast<uint32>(10 + index);
+        }
+
+        // capacity 안에서는 재할당 없이 끝에 붙인다.
+        REQUIRE(values.TryReserve(16));
+        uint32* storage = values.Data();
+        const uint64 attempts = allocator.Attempts();
+        auto tail = values.TryAppendUninitialized(5);
+        REQUIRE(tail);
+        CHECK(values.Data() == storage && tail.Value().Data() == storage + 3);
+        CHECK(values.Size() == 8 && allocator.Attempts() == attempts);
+        for (usize index = 0; index < 5; ++index) {
+            tail.Value()[index] = static_cast<uint32>(20 + index);
+        }
+
+        // 실패하면 데이터·크기·capacity·저장소를 보존한다.
+        const usize capacity = values.Capacity();
+        allocator.FailOnAttempt(1);
+        auto failed = values.TryAppendUninitialized(capacity);
+        CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
+        CHECK(values.Data() == storage && values.Size() == 8 && values.Capacity() == capacity);
+        allocator.DisableFailure();
+        auto overflow = values.TryAppendUninitialized(MaxSize / sizeof(uint32));
+        CHECK(!overflow && overflow.Error() == ErrorCode::Overflow);
+        CHECK(values.Size() == 8 && values.Data() == storage);
+
+        // 성장은 기존 원소를 옮긴다.
+        auto grown = values.TryAppendUninitialized(capacity);
+        REQUIRE(grown);
+        CHECK(values.Size() == 8 + capacity && values.Capacity() >= 8 + capacity);
+        CHECK(grown.Value().Data() == values.Data() + 8);
+        CHECK(values[0] == 10 && values[2] == 12 && values[3] == 20 && values[7] == 24);
+
+        // trivial 타입의 축소·Clear는 길이만 바꾸고 저장소를 유지한다.
+        uint32* grownStorage = values.Data();
+        const usize grownCapacity = values.Capacity();
+        REQUIRE(values.TryResize(4));
+        CHECK(values.Size() == 4 && values.Data() == grownStorage);
+        CHECK(values.Capacity() == grownCapacity && values[3] == 20);
+        values.Clear();
+        CHECK(values.IsEmpty() && values.Capacity() == grownCapacity);
+    }
+
+    CHECK(backing.Stats().liveAllocations == 0);
+}
+
+// 같음은 길이와 원소만 본다.
+TEST(ArrayEqualityComparesElements) {
+    SystemAllocator allocator;
+    Array<uint32> left(allocator);
+    Array<uint32> right(allocator);
+    CHECK(left == right);
+    REQUIRE(left.TryPushBack(1u));
+    CHECK(left != right);
+    REQUIRE(right.TryReserve(16));
+    REQUIRE(right.TryPushBack(1u));
+    CHECK(left == right);
+    REQUIRE(left.TryPushBack(2u));
+    REQUIRE(right.TryPushBack(3u));
+    CHECK(left != right);
+}
+} // namespace array_feature_tests_file

@@ -1,0 +1,83 @@
+// 추적한 world probe의 빛을 이웃 probe와 섞어 읽는 atlas에 쓴다(엔진 셰이더 타입 RadiaWorldProbeFilterCompute —
+// Docs/Design/Renderer 37.5n절 6, UE LumenRadianceCache.usf FilterProbeRadianceWithGatherCS·
+// FixupBordersAndGenerateMipsCS).
+// 묶음 하나가 atlas의 texel 8 × 8개다. 테두리의 texel은 이어지는 안쪽 칸의 값을 다시 구한다.
+#include "/Engine/Private/Radia/RadiaWorldProbeCommon.rsh"
+
+#include "/Engine/Private/Radia/RadiaLightingCommon.rsh"
+#include "/Engine/Private/Radia/RadiaWorldProbeRays.rsh"
+
+#define RADIA_WORLD_PROBE_NEIGHBORS 6u
+static const int3 RadiaWorldProbeNeighbors[RADIA_WORLD_PROBE_NEIGHBORS] = {
+    int3(-1, 0, 0), int3(1, 0, 0), int3(0, -1, 0), int3(0, 1, 0), int3(0, 0, -1), int3(0, 0, 1)};
+// 막혔는지 보는 자리를 광선의 시작에서 이만큼(칸의 크기 대비) 띄운다. 두 probe의 시작 구가 겹치는 곳에는 거리를
+// 모른다.
+static const float RadiaWorldProbeOcclusionOffset = 2.0;
+
+float LoadRadiaWorldProbeHitDistance(uint2 slot, uint2 cell) {
+    return radiaWorldProbeHitDistance.Load(int3(int2(slot * RadiaWorldProbeRoot.worldProbeGrid.w + cell), 0));
+}
+
+// slot의 probe에서 toTarget만큼 떨어진 자리가 보이는가다.
+bool RadiaWorldProbeSees(uint2 slot, float3 toTarget) {
+    const float away = length(toTarget);
+    const uint2 cell = RadiaWorldProbeRayCell(toTarget / max(away, 1.0e-6), RadiaWorldProbeRoot.worldProbeGrid.w);
+    return LoadRadiaWorldProbeHitDistance(slot, cell) >= away;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaWorldProbeFilterCompute(uint3 groupId : SV_GroupID, uint3 groupThreadId : SV_GroupThreadID) {
+    const uint rays = RadiaWorldProbeRoot.worldProbeGrid.w;
+    const uint bordered = rays + 2u;
+    const uint side = DivideAndRoundUp(bordered, 8u);
+    const uint index = UnwrapLinearGroupId(groupId);
+    const uint trace = index / (side * side);
+    const uint tile = index % (side * side);
+    const uint2 texel = uint2(tile % side, tile / side) * 8u + groupThreadId.xy;
+    if (trace < radiaWorldProbeWork.Load(RadiaWorldProbeWorkTraces * 4u) && all(texel < bordered)) {
+        const RadiaWorldProbeTraceEntry entry = LoadRadiaWorldProbeTrace(trace);
+        const uint2 slot = RadiaWorldProbeSlot(entry.probe);
+        const uint2 cell = WrapOctahedralCell(int2(texel) - 1, int(rays));
+        const uint2 source = slot * rays + cell;
+        float3 radiance = radiaWorldProbeTracedRadiance.Load(int3(int2(source), 0)).rgb;
+        if ((RadiaWorldProbeRoot.worldProbeUpdate.w & RadiaWorldProbeFlagFilter) != 0u) {
+            const float3 direction = RadiaWorldProbeRayDirection(cell, rays);
+            const float own = LoadRadiaWorldProbeHitDistance(slot, cell);
+            const float size = LoadRadiaWorldProbeClipmap(entry.place.clipmap).cellSize;
+            const float3 test = direction * (size * RadiaWorldProbeOcclusionOffset);
+            const int grid = int(RadiaWorldProbeRoot.worldProbeGrid.x);
+            float total = 1.0;
+            [loop]
+            for (uint neighbor = 0u; neighbor < RADIA_WORLD_PROBE_NEIGHBORS; ++neighbor) {
+                RadiaWorldProbeCell place = entry.place;
+                const int3 at = int3(place.cell) + RadiaWorldProbeNeighbors[neighbor];
+                if (all(at >= 0) && all(at < grid)) {
+                    place.cell = uint3(at);
+                    const uint found =
+                        radiaWorldProbeCells.Load(RadiaWorldProbeCellNumber(place, uint(grid)) * 4u);
+                    const uint2 otherSlot = RadiaWorldProbeSlot(RadiaWorldProbeNumber(found));
+                    const float3 toOther = float3(RadiaWorldProbeNeighbors[neighbor]) * size;
+                    if (RadiaWorldProbeReadable(found) && RadiaWorldProbeSees(slot, toOther + test) &&
+                        RadiaWorldProbeSees(otherSlot, test - toOther)) {
+                        // 멀리 맞은 이웃이 가까이 맞은 자리의 그늘을 지우지 않게 자기 거리로 자른다.
+                        const float along = LoadRadiaWorldProbeHitDistance(otherSlot, cell);
+                        const float reach = along < RadiaWorldProbeMissDistance ? min(along, own) : along;
+                        const float3 toHit = toOther + direction * reach;
+                        const float cosine = dot(toHit, direction) / max(length(toHit), 1.0e-6);
+                        const float angle = acos(clamp(cosine, -1.0, 1.0));
+                        const float weight =
+                            1.0 - saturate(angle / max(RadiaWorldProbeRoot.worldProbeTrace.w, 1.0e-4));
+                        const uint2 other = otherSlot * rays + cell;
+                        radiance += radiaWorldProbeTracedRadiance.Load(int3(int2(other), 0)).rgb * weight;
+                        total += weight;
+                    }
+                }
+            }
+
+            // 저장한 값의 무작위 반올림과 다른 잡음을 쓴다.
+            radiance = QuantizeRadiaLighting(radiance / total, source + 1u, RadiaWorldProbeRoot.worldProbeUpdate.x);
+        }
+
+        radiaWorldProbeRadianceTarget[slot * bordered + texel] = radiance;
+    }
+}

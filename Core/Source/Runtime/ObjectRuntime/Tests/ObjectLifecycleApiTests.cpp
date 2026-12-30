@@ -1,20 +1,23 @@
+#include <Base/PlacementNew.h>
+#include <Base/TypeTraits.h>
 #include <TestSupport/Test.h>
 #include <TestSupport/HostFailure.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Thread.h>
 #include <Task/WorkerScheduler.h>
-#include <new>
 
 using namespace rocks;
+namespace object_lifecycle_api_tests_file {
 
 namespace {
 
 constexpr Guid LifecycleType{0x4c49464553544154ULL, 1};
-static_assert(!__is_constructible(ObjectAccessScope, const ObjectAccessScope&));
-static_assert(!__is_constructible(ObjectAccessScope, ObjectAccessScope&&));
+static_assert(!IsConstructibleV<ObjectAccessScope, const ObjectAccessScope&>);
+static_assert(!IsConstructibleV<ObjectAccessScope, ObjectAccessScope&&>);
 ObjectRegistry* callbackRegistry = nullptr;
 ErrorCode constructorQuery = ErrorCode::None;
 ErrorCode constructorDestroy = ErrorCode::None;
@@ -27,6 +30,8 @@ ErrorCode traceStatus = ErrorCode::None;
 bool callbackStatusOutputPreserved = true;
 uint32 destructions = 0;
 bool inspectTrace = false;
+// 마지막 trace가 실행된 스레드다(병렬 표식은 소유 스레드도 참여한다).
+uint64 traceThread = 0;
 
 struct ResetCallbacks {
     ~ResetCallbacks() noexcept {
@@ -67,6 +72,7 @@ struct LifecycleProbe final : Object {
     }
     void Trace(TraceVisitor&) const noexcept {
         if (callbackRegistry && inspectTrace) {
+            traceThread = platform::CurrentThreadId();
             traceQuery = InspectLifecycle().Error();
             bool requested = true;
             traceStatus = TryIsDestroyRequested(requested).Error();
@@ -116,9 +122,12 @@ bool FinishCollection(ObjectRegistry& registry, const ObjectAccessContext& acces
 
 } // namespace
 
+} // namespace object_lifecycle_api_tests_file
+
 namespace rocks::test {
 
 void RegisterObjectScopeNegativeControl(int (*function)(bool) noexcept) noexcept;
+namespace object_lifecycle_api_tests_file {
 
 // 이 함수는 오직 외부 watchdog이 감시하는 별도 child에서 호출한다. 정상 실행이면 Fatal이다.
 static void DestroyScopeOnForeignThread(void* raw) noexcept {
@@ -154,21 +163,25 @@ struct ScopeNegativeRegistration {
 ScopeNegativeRegistration scopeNegativeRegistration;
 } // namespace
 
+} // namespace object_lifecycle_api_tests_file
+
 } // namespace rocks::test
+
+namespace object_lifecycle_api_tests_file {
 
 TEST(ObjectLifecycleAccessDestroyLeasesAndGeneration) {
     SystemAllocator allocator;
     {
         TypeRegistry types(allocator);
         REQUIRE(types.Register({LifecycleType, 1, {}, {}}, MakeRuntimeTypeOps<LifecycleProbe>()));
-        ObjectRegistry registry(allocator, types, {301, 1}, {1, 4});
+        ObjectRegistry registry(allocator, types, {301, 1}, {1, 4, false, {}});
         ObjectRegistry other(allocator, types, {301, 1});
         const auto access = registry.OwnerAccess();
         const ObjectAccessContext wrong{{301, 2}};
         auto root = registry.NewObject<LifecycleProbe>(access, LifecycleType);
         REQUIRE(root);
         const ObjectHandle handle = root.Value().Handle();
-        WeakRef<LifecycleProbe> weak(handle);
+        WeakObjectRef<LifecycleProbe> weak(handle);
         auto borrow = registry.Resolve<LifecycleProbe>(access, handle);
         auto backend = registry.AcquireBackendLease(access, handle);
         REQUIRE(borrow && backend);
@@ -296,7 +309,8 @@ TEST(ObjectLifecycleAutomaticContextAndStrictPolicy) {
         REQUIRE(types.Register({LifecycleType, 1, {}, {}}, MakeRuntimeTypeOps<LifecycleProbe>()));
         ObjectRegistry first(allocator, types, {306, 1});
         ObjectRegistry second(allocator, types, {306, 2});
-        ObjectRegistry strict(allocator, types, {306, 3}, {8, 0xffffffffu, true});
+        ObjectRegistry strict(allocator, types, {306, 3},
+                              {8, NumericLimits<uint32>::Max(), true, {}});
         const auto firstAccess = first.OwnerAccess();
         const auto secondAccess = second.OwnerAccess();
         const auto strictAccess = strict.OwnerAccess();
@@ -558,8 +572,14 @@ TEST(ObjectLifecycleParallelTraceRejectsForeignThreadBeforeReentry) {
         REQUIRE(root);
         REQUIRE(registry.BeginCollection(access));
         REQUIRE(registry.StepCollection(access, {1, 0}, &scheduler));
-        CHECK(traceQuery == ErrorCode::WrongThread);
-        CHECK(traceStatus == ErrorCode::WrongThread);
+        // 병렬 표식(GC-S4)은 소유 스레드도 참여하므로 어느 스레드가 trace했는지는 실행마다 다르다.
+        // worker면 다른 스레드 호출이라 WrongThread, 소유 스레드면 slice(처리 표시) 중 재진입이라
+        // Busy다. 둘 다 변경 없이 거부된다.
+        const ErrorCode expected =
+            traceThread == platform::CurrentThreadId() ? ErrorCode::Busy : ErrorCode::WrongThread;
+        CHECK(traceThread != 0);
+        CHECK(traceQuery == expected);
+        CHECK(traceStatus == expected);
         CHECK(callbackStatusOutputPreserved);
         inspectTrace = false;
         REQUIRE(FinishCollection(registry, access));
@@ -571,3 +591,4 @@ TEST(ObjectLifecycleParallelTraceRejectsForeignThreadBeforeReentry) {
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+} // namespace object_lifecycle_api_tests_file

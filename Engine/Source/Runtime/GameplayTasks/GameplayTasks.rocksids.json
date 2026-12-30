@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::GameplayResourceSet::flags",
+      "id": "a1ef37aaafdf407ebc5529d0443924c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::GameplayTasksComponent::claimedResourcesChanged",
+      "id": "1a8b233b7c0b49868e3116c744b9e514",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameplayResourceSet",
+      "id": "575b8ad5f6094a47a2cc546610fea1f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::GameplayTasksComponent",
+      "id": "5c59f5d6bf8b4b4bb45d316eaa094c3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::IGameplayTaskOwner",
+      "id": "4a28c6d3717b450aa408d934eddbfe8f",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

@@ -1,0 +1,401 @@
+{
+  "main": {
+    "fi": {
+      "identity": {
+        "language": "fi"
+      },
+      "localeDisplayNames": {
+        "localeDisplayPattern": {
+          "localePattern": "{0} ({1})",
+          "localeSeparator": "{0}, {1}",
+          "localeKeyTypePattern": "{0}: {1}"
+        },
+        "subdivisions": {
+          "gbeng": "Englanti",
+          "gbsct": "Skotlanti",
+          "gbwls": "Wales"
+        },
+        "keys": {
+          "calendar": "kalenteri",
+          "cf": "valuuttojen esitysmuoto",
+          "colAlternate": "symbolit ohittava lajittelu",
+          "colBackwards": "painomerkkien lajittelu",
+          "colCaseFirst": "isojen ja pienten kirjainten järjestys",
+          "colCaseLevel": "aakkoslajien lajittelu",
+          "collation": "lajittelujärjestys",
+          "colNormalization": "normalisoitu lajittelu",
+          "colNumeric": "numeroiden lajittelu",
+          "colReorder": "skriptin/lohkon uudelleenjärjestys",
+          "colStrength": "lajittelun taso",
+          "currency": "valuutta",
+          "d0": "muunnoksen kohde",
+          "dx": "kielletyt sanojen katkaisut",
+          "em": "emojin esitys",
+          "fw": "viikon ensimmäinen päivä",
+          "h0": "yhdistetty",
+          "hc": "tuntijärjestelmä",
+          "i0": "syöttötapa",
+          "k0": "näppäimistö",
+          "kv": "ylin ohitettu",
+          "lb": "rivinvaihtotyyli",
+          "lw": "rivi vaihtuu sanojen sisällä",
+          "m0": "muunnossäännöt",
+          "ms": "mittajärjestelmä",
+          "mu": "mittayksikkö",
+          "numbers": "numerot",
+          "rg": "alueen täydentävät tiedot",
+          "s0": "muunnoslähde",
+          "sd": "alueen alaosasto",
+          "ss": "lause vaihtuu lyhenteen jälkeen",
+          "t": "muunnos",
+          "t0": "konekäännetty",
+          "timezone": "aikavyöhyke",
+          "va": "maavalinnan muunnelma",
+          "x": "yksityiskäyttö",
+          "x0": "yksityiskäyttöinen muunnos"
+        },
+        "types": {
+          "calendar": {
+            "buddhist": "buddhalainen kalenteri",
+            "_core": {
+              "buddhist": "buddhalainen",
+              "chinese": "kiinalainen",
+              "coptic": "koptilainen",
+              "dangi": "dangilainen",
+              "ethiopic": "etiopialainen",
+              "ethiopic-amete-alem": "etiopialainen amete alem",
+              "gregorian": "gregoriaaninen",
+              "hebrew": "juutalainen",
+              "indian": "saka samvat -kalenteri",
+              "islamic": "hidžra-kalenteri",
+              "islamic-civil": "hidžra-kalenteri (taulukkomuoto, perjantaiepookki)",
+              "islamic-rgsa": "hidžra-kalenteri, Saudi-Arabia, kuun havainnointi",
+              "islamic-tbla": "hidžra-kalenteri (taulukkomuoto, astronominen epookki)",
+              "islamic-umalqura": "Umm al Qura -kalenteri",
+              "iso8601": "gregoriaaninen kalenteri",
+              "japanese": "japanilainen",
+              "persian": "persialainen",
+              "roc": "Minguo-kalenteri"
+            },
+            "chinese": "kiinalainen kalenteri",
+            "coptic": "koptilainen kalenteri",
+            "dangi": "dangilainen kalenteri",
+            "ethiopic": "etiopialainen kalenteri",
+            "ethiopic-amete-alem": "etiopialainen amete alem -kalenteri",
+            "gregorian": "gregoriaaninen kalenteri",
+            "hebrew": "juutalainen kalenteri",
+            "indian": "intialainen kalenteri",
+            "islamic": "hidžra-kalenteri",
+            "islamic-civil": "hidžra-siviilikalenteri (tabulaarinen, perjantaiepookki)",
+            "islamic-rgsa": "hidžra-kalenteri (saudiarabialainen)",
+            "islamic-tbla": "hidžra-matemaattinen kalenteri (tabulaarinen, torstaiepookki)",
+            "islamic-umalqura": "hidžra-kalenteri, Umm al-Qura",
+            "iso8601": "ISO 8601 -kalenteri",
+            "japanese": "japanilainen kalenteri",
+            "persian": "persialainen kalenteri",
+            "roc": "Kiinan tasavallan kalenteri"
+          },
+          "cf": {
+            "account": "valuuttojen laskentatoimen esitysmuoto",
+            "_core": {
+              "account": "laskentatoimi",
+              "standard": "vakio"
+            },
+            "standard": "valuuttojen vakioesitysmuoto"
+          },
+          "colAlternate": {
+            "non-ignorable": "symbolit huomioiva lajittelu",
+            "shifted": "symbolit ohittava lajittelu"
+          },
+          "colBackwards": {
+            "no": "painomerkkien normaali lajittelu",
+            "yes": "painomerkkien käänteinen lajittelu"
+          },
+          "colCaseFirst": {
+            "lower": "pienet kirjaimet edeltävät isoja",
+            "_core": {
+              "lower": "pienet kirjaimet",
+              "no": "pienet kirjaimet",
+              "upper": "isot kirjaimet"
+            },
+            "no": "isojen ja pienten kirjainten normaalijärjestys",
+            "upper": "isot kirjaimet edeltävät pieniä"
+          },
+          "colCaseLevel": {
+            "no": "isojen ja pienten kirjainten lajittelu yhdessä",
+            "yes": "isojen ja pienten kirjainten lajittelu erikseen"
+          },
+          "collation": {
+            "compat": "aiempi lajittelujärjestys yhteensopivuutta varten",
+            "_core": {
+              "compat": "yhteensopivuus",
+              "dictionary": "sanakirja",
+              "ducet": "oletusarvoinen unicode",
+              "emoji": "emoji",
+              "eor": "eurooppalaiset säännöt",
+              "phonebook": "puhelinluettelo",
+              "phonetic": "äänteellinen",
+              "pinyin": "pinyin-järjestelmä",
+              "search": "haku",
+              "searchjl": "korean alkukonsonantit",
+              "standard": "normaali",
+              "stroke": "piirto",
+              "traditional": "perinteinen",
+              "unihan": "radikaali piirto",
+              "zhuyin": "zhuyin-järjestelmä"
+            },
+            "dictionary": "sanakirjajärjestys",
+            "ducet": "Unicoden oletusjärjestys",
+            "emoji": "emojien lajittelujärjestys",
+            "eor": "yleiseurooppalainen lajittelujärjestys",
+            "phonebook": "puhelinluettelojärjestys",
+            "phonetic": "äänteellinen järjestys",
+            "pinyin": "pinyin-järjestys",
+            "search": "yleishakujärjestys",
+            "searchjl": "haku hangul-alkukonsonantin mukaan",
+            "standard": "normaalijärjestys",
+            "stroke": "piirtojärjestys",
+            "traditional": "perinteinen järjestys",
+            "unihan": "radikaali- ja piirtojärjestys",
+            "zhuyin": "zhuyin-järjestys"
+          },
+          "colNormalization": {
+            "no": "lajittelu ilman normalisointia",
+            "yes": "lajittelu Unicode-normalisoituna"
+          },
+          "colNumeric": {
+            "no": "numero-numerolta lajittelu",
+            "yes": "numeroden lajittelu lukuina"
+          },
+          "colReorder": {
+            "_core": {
+              "currency": "valuutta",
+              "digit": "numerot",
+              "punct": "välimerkit",
+              "space": "tyhjämerkki",
+              "symbol": "symboli"
+            }
+          },
+          "colStrength": {
+            "identical": "kaikkien merkkien lajittelu",
+            "_core": {
+              "identical": "kaikki",
+              "primary": "vain peruskirjaimet",
+              "quaternary": "peruskirjaimet, aksenttimerkit, sija, versiot, kana",
+              "secondary": "peruskirjaimet, aksenttimerkit",
+              "tertiary": "peruskirjaimet, aksenttimerkit, sija, versiot"
+            },
+            "primary": "vain peruskirjainten lajittelu",
+            "quaternary": "painomerkit ja aakkoslajit tai merkkileveydet ja kana-merkit huomioiva lajittelu",
+            "secondary": "painomerkit huomioiva lajittelu",
+            "tertiary": "painomerkit ja aakkoslajit tai merkkileveydet huomioiva lajittelu"
+          },
+          "d0": {
+            "fwidth": "ideogrammin levyinen",
+            "hwidth": "ideogrammin puolikkaan levyinen",
+            "npinyin": "numeerinen muunnos"
+          },
+          "em": {
+            "_core": {
+              "default": "oletusarvoinen",
+              "emoji": "emoji",
+              "text": "teksti"
+            }
+          },
+          "hc": {
+            "c12": "12 tunnin järjestelmä",
+            "_core": {
+              "c12": "12",
+              "c24": "24",
+              "h11": "12 (0–11)",
+              "h12": "12 (1–12)",
+              "h23": "24 (0–23)",
+              "h24": "24 (1–24)"
+            },
+            "c24": "24 tunnin järjestelmä",
+            "h11": "12 tunnin järjestelmä (0–11)",
+            "h12": "12 tunnin järjestelmä (1–12)",
+            "h23": "24 tunnin järjestelmä (0–23)",
+            "h24": "24 tunnin järjestelmä (1–24)"
+          },
+          "kv": {
+            "_core": {
+              "currency": "vaihto: välilyönnit, välimerkit, kaikki symbolit",
+              "punct": "vaihto: välilyönnit, välimerkit",
+              "space": "vaihto: välilyönnit, välimerkit",
+              "symbol": "vaihto: välilyönnit, välimerkit, muut kuin valuuttasymbolit"
+            }
+          },
+          "lb": {
+            "loose": "väljä rivinvaihto",
+            "_core": {
+              "loose": "väljä",
+              "normal": "normaali",
+              "strict": "tarkka"
+            },
+            "normal": "normaali rivinvaihto",
+            "strict": "tarkka rivinvaihto"
+          },
+          "lw": {
+            "_core": {
+              "breakall": "erota kaikki",
+              "keepall": "säilytä kaikki",
+              "normal": "normaali",
+              "phrase": "säilytä lauseet"
+            }
+          },
+          "m0": {
+            "bgn": "BGN-latinaistus",
+            "ungegn": "UNGEGN-latinaistus"
+          },
+          "ms": {
+            "metric": "metrijärjestelmä",
+            "_core": {
+              "metric": "metrinen",
+              "uksystem": "brittiläinen",
+              "ussystem": "yhdysvaltalainen"
+            },
+            "uksystem": "brittiläinen mittajärjestelmä",
+            "ussystem": "yhdysvaltalainen mittajärjestelmä"
+          },
+          "numbers": {
+            "ahom": "ahom-numerot",
+            "arab": "arabialaiset numerot",
+            "arabext": "laajennetut arabialaiset numerot",
+            "_core": {
+              "arabext": "laajennettu arabi-intialainen",
+              "armnlow": "armenialaiset pienet",
+              "finance": "talousnumerot",
+              "fullwide": "täysleveät",
+              "greklow": "kreikkalaiset pienet",
+              "hanidays": "han-symbolien kuukauden päivänumerot perinteisille kalentereille",
+              "hanidec": "paikkasidonnainen desimaalijärjestelmä, joka käyttää numeroiden kiinalaisia ideografeja",
+              "hansfin": "yksinkertaistetut kiinalaiset taloudelliset",
+              "hantfin": "perinteiset kiinalaiset taloudelliset",
+              "jpanfin": "japanilaiset taloudelliset",
+              "jpanyear": "japanilainen keisarin aikakauden ensimmäinen vuosi, Gannen-numerointi",
+              "lanatham": "tai tham tham (kirkollinen)",
+              "mathbold": "matemaattinen (lihavoitu)",
+              "mathdbl": "matemaattinen (kaksoisviivallinen)",
+              "mathmono": "matemaattinen (kiinteävälinen)",
+              "mathsanb": "matemaattinen (lihavoitu, pääteviivaton)",
+              "mathsans": "matemaattinen (pääteviivaton)",
+              "mymrepka": "myanmarilaiset itäiset pwo karen -numerot",
+              "mymrpao": "myanmarilaiset pao-numerot",
+              "mymrshan": "myanmarilaiset shan-numerot",
+              "mymrtlng": "myanmarilaiset tai laing -numerot",
+              "native": "kielen omat",
+              "outlined": "rajatut",
+              "roman": "roomalaiset isot numerot",
+              "romanlow": "roomalaiset pienet",
+              "segment": "segmentoidut",
+              "tamldec": "modernit tamilinumerot",
+              "traditional": "perinteiset numerot"
+            },
+            "armn": "armenialaiset numerot",
+            "armnlow": "armenialaiset piennumerot",
+            "bali": "balilaiset numerot",
+            "beng": "bengalilaiset numerot",
+            "brah": "brahmilaiset numerot",
+            "cakm": "chakmalaiset numerot",
+            "cham": "cham-numerot",
+            "cyrl": "kyrilliset numerot",
+            "deva": "devanagarinumerot",
+            "diak": "dives akuru -numerot",
+            "ethi": "etiopialaiset numerot",
+            "finance": "talousnumerot",
+            "fullwide": "ideografin levyiset numerot",
+            "geor": "georgialaiset numerot",
+            "gong": "gondin gunjala-numerot",
+            "gonm": "gondin masaram-numerot",
+            "grek": "kreikkalaiset numerot",
+            "greklow": "kreikkalaiset piennumerot",
+            "gujr": "gudžaratilaiset numerot",
+            "guru": "gurmukhilaiset numerot",
+            "hanidec": "kiinalaiset desimaalinumerot",
+            "hans": "yksinkertaistetut kiinalaiset numerot",
+            "hansfin": "yksinkertaistetut kiinalaiset talousnumerot",
+            "hant": "perinteiset kiinalaiset numerot",
+            "hantfin": "perinteiset kiinalaiset talousnumerot",
+            "hebr": "heprealaiset numerot",
+            "hmng": "pahawh hmong -numerot",
+            "hmnp": "hmongin nyiakeng puachue -numerot",
+            "java": "jaavalaiset numerot",
+            "jpan": "japanilaiset numerot",
+            "jpanfin": "japanilaiset talousnumerot",
+            "kali": "kayah li -numerot",
+            "kawi": "kawilaiset numerot",
+            "khmr": "khmeriläiset numerot",
+            "knda": "kannadalaiset numerot",
+            "lana": "taithamin hora-numerot",
+            "lanatham": "taithamin tham-numerot",
+            "laoo": "laolaiset numerot",
+            "latn": "länsimaiset numerot",
+            "lepc": "lepchanumerot",
+            "limb": "limbunumerot",
+            "mathbold": "matemaattiset lihavoidut numerot",
+            "mathdbl": "matemaattiset kaksoislyöntinumerot",
+            "mathmono": "matemaattiset tasalevyiset numerot",
+            "mathsanb": "matemaattiset pääteviivattomat lihavoidut numerot",
+            "mathsans": "matemaattiset pääteviivattomat numerot",
+            "mlym": "malajalamilaiset numerot",
+            "modi": "modi-numerot",
+            "mong": "mongolialaiset numerot",
+            "mroo": "mro-numerot",
+            "mtei": "meetei mayek -numerot",
+            "mymr": "burmalaiset numerot",
+            "mymrshan": "myanmarin shan-numerot",
+            "mymrtlng": "myanmarin tai laing -numerot",
+            "nagm": "Nagin mundarinumerot",
+            "native": "kielen omat numerot",
+            "nkoo": "n’ko-numerot",
+            "olck": "ol chiki -numerot",
+            "orya": "orijalaiset numerot",
+            "osma": "osmanjalaiset numerot",
+            "rohg": "hanifilaisen rohingyan numerot",
+            "roman": "roomalaiset numerot",
+            "romanlow": "roomalaiset piennumerot",
+            "saur": "saurashtra-numerot",
+            "shrd": "šarada-numerot",
+            "sind": "khutabadi-numerot",
+            "sinh": "sinhalan lith-numerot",
+            "sora": "sora sompeng -numerot",
+            "sund": "sundalaiset numerot",
+            "takr": "takri-numerot",
+            "talu": "uudet tai lue -numerot",
+            "taml": "perinteiset tamilinumerot",
+            "tamldec": "tamilinumerot",
+            "telu": "telugulaiset numerot",
+            "thai": "thainumerot",
+            "tibt": "tiibetiläiset numerot",
+            "tirh": "tirhuta-numerot",
+            "tnsa": "tangsa-numerot",
+            "traditional": "perinteiset numerot",
+            "vaii": "vai-numerot",
+            "wara": "varang kshiti -numerot",
+            "wcho": "wancholaiset numerot"
+          },
+          "ss": {
+            "_core": {
+              "none": "pois",
+              "standard": "päällä"
+            }
+          },
+          "t0": {
+            "und": "määrittämätön konekäännös"
+          },
+          "va": {
+            "_core": {
+              "posix": "POSIX-variantti"
+            }
+          }
+        },
+        "codePatterns": {
+          "language": "kieli: {0}",
+          "script": "kirjoitusjärjestelmä: {0}",
+          "territory": "alue: {0}"
+        }
+      }
+    }
+  }
+}

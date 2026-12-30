@@ -1,0 +1,608 @@
+// NormalizeDistanceRange: Add Velocity library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.16-AddVelocity.ko.md PU4f2c2).
+// Asset id 4c122f1b-2e70-4ca5-84a5-0686ec6f2476.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "f105a862-909a-4c24-9c05-77947959b214",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "category": "Utility",
+      "description": "Measures the distance between two positions against a range: the distance as a 0 to 1 fraction of the range, its inverse, the direction between the positions and whether they are within the range.",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "840f93c5-ed1f-4f7b-9ab0-d055083eb528",
+    "graphs": [
+      {
+        "id": "840f93c5-ed1f-4f7b-9ab0-d055083eb528",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "67bd3e04-38fa-4f9f-999e-20766e890cc0",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Start Position",
+                "type": "position",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "cb96e38f-c06b-48bd-9236-7b8971469eb2",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "End Position",
+                "type": "position",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "cc6bb278-1aaa-4b60-820d-c2ee9d735d48",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Distance",
+                "type": "float",
+                "defaultValue": "AADIQg==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "d37d4bcd-665b-481b-bc0a-d8953a2547c3",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Fallback Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAIA/",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "3a53f45a-f912-43b4-9828-8d3b9e3c0532",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "c84af40f-7786-4632-be14-37b5d156f807",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "DirectionAndLengthSafe",
+                "script": "5b3c1e15-8e30-4d50-98c8-18f975b5dd57",
+                "scriptVersion": "fc250ee1-6d9f-469a-aee0-4d8ef4a55c1d",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Fallback Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Threshold",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Below Threshold",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Fallback Vector": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAIA/"
+                }
+              },
+              "Threshold": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "rMUnNw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 550.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "c26fecfa-3980-4d48-9bc5-37b18a12154d",
+            "type": "Plume.Select",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeSelectNodeProperties",
+              "value": {
+                "selectorType": "bool",
+                "caseCount": 2,
+                "outputs": [
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Length if True": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "84b03321-be98-42b1-896d-8a074923e275",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Min"
+              }
+            },
+            "layout": {
+              "x": 1050.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "3f4b0aa1-4e35-4b63-a7fb-6ebba3e70ebb",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Max",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "F7fROA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 1050.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "075c1a5f-c6af-4880-a7a4-71914a34cbdd",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Div"
+              }
+            },
+            "layout": {
+              "x": 1300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "cc1badbb-d9ab-4606-98f1-edc1d5b15732",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "SaturateFloat",
+                "script": "4a7d90e2-7732-49ca-9b06-53b66f824624",
+                "scriptVersion": "2151c1f0-8652-4073-a36a-20b5f625e837",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Value",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Clamped Value",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1550.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "1c8b2a3d-22fa-4f91-b89f-46ccc920d393",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::OneMinus"
+              }
+            },
+            "layout": {
+              "x": 1800.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "758f7a21-0638-4601-bcb8-1d106d0b7a23",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::CmpLE"
+              }
+            },
+            "layout": {
+              "x": 1050.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "9522296e-b1b2-46ff-84ce-97ace03f8033",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Normalized Range",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Inverse Normalized Range",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Normalized Vector Between Positions",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Within Range",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 2100.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "67bd3e04-38fa-4f9f-999e-20766e890cc0",
+              "Output"
+            ],
+            "to": [
+              "3a53f45a-f912-43b4-9828-8d3b9e3c0532",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "cb96e38f-c06b-48bd-9236-7b8971469eb2",
+              "Output"
+            ],
+            "to": [
+              "3a53f45a-f912-43b4-9828-8d3b9e3c0532",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "3a53f45a-f912-43b4-9828-8d3b9e3c0532",
+              "Result"
+            ],
+            "to": [
+              "c84af40f-7786-4632-be14-37b5d156f807",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "d37d4bcd-665b-481b-bc0a-d8953a2547c3",
+              "Output"
+            ],
+            "to": [
+              "c84af40f-7786-4632-be14-37b5d156f807",
+              "Fallback Vector"
+            ]
+          },
+          {
+            "from": [
+              "c84af40f-7786-4632-be14-37b5d156f807",
+              "Length"
+            ],
+            "to": [
+              "c26fecfa-3980-4d48-9bc5-37b18a12154d",
+              "Length if False"
+            ]
+          },
+          {
+            "from": [
+              "c84af40f-7786-4632-be14-37b5d156f807",
+              "Below Threshold"
+            ],
+            "to": [
+              "c26fecfa-3980-4d48-9bc5-37b18a12154d",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "c26fecfa-3980-4d48-9bc5-37b18a12154d",
+              "Length"
+            ],
+            "to": [
+              "84b03321-be98-42b1-896d-8a074923e275",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "cc6bb278-1aaa-4b60-820d-c2ee9d735d48",
+              "Output"
+            ],
+            "to": [
+              "84b03321-be98-42b1-896d-8a074923e275",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "cc6bb278-1aaa-4b60-820d-c2ee9d735d48",
+              "Output"
+            ],
+            "to": [
+              "3f4b0aa1-4e35-4b63-a7fb-6ebba3e70ebb",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "84b03321-be98-42b1-896d-8a074923e275",
+              "Result"
+            ],
+            "to": [
+              "075c1a5f-c6af-4880-a7a4-71914a34cbdd",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "3f4b0aa1-4e35-4b63-a7fb-6ebba3e70ebb",
+              "Result"
+            ],
+            "to": [
+              "075c1a5f-c6af-4880-a7a4-71914a34cbdd",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "075c1a5f-c6af-4880-a7a4-71914a34cbdd",
+              "Result"
+            ],
+            "to": [
+              "cc1badbb-d9ab-4606-98f1-edc1d5b15732",
+              "Value"
+            ]
+          },
+          {
+            "from": [
+              "cc1badbb-d9ab-4606-98f1-edc1d5b15732",
+              "Clamped Value"
+            ],
+            "to": [
+              "1c8b2a3d-22fa-4f91-b89f-46ccc920d393",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "c26fecfa-3980-4d48-9bc5-37b18a12154d",
+              "Length"
+            ],
+            "to": [
+              "758f7a21-0638-4601-bcb8-1d106d0b7a23",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "cc6bb278-1aaa-4b60-820d-c2ee9d735d48",
+              "Output"
+            ],
+            "to": [
+              "758f7a21-0638-4601-bcb8-1d106d0b7a23",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "cc1badbb-d9ab-4606-98f1-edc1d5b15732",
+              "Clamped Value"
+            ],
+            "to": [
+              "9522296e-b1b2-46ff-84ce-97ace03f8033",
+              "Normalized Range"
+            ]
+          },
+          {
+            "from": [
+              "1c8b2a3d-22fa-4f91-b89f-46ccc920d393",
+              "Result"
+            ],
+            "to": [
+              "9522296e-b1b2-46ff-84ce-97ace03f8033",
+              "Inverse Normalized Range"
+            ]
+          },
+          {
+            "from": [
+              "c84af40f-7786-4632-be14-37b5d156f807",
+              "Direction"
+            ],
+            "to": [
+              "9522296e-b1b2-46ff-84ce-97ace03f8033",
+              "Normalized Vector Between Positions"
+            ]
+          },
+          {
+            "from": [
+              "758f7a21-0638-4601-bcb8-1d106d0b7a23",
+              "Result"
+            ],
+            "to": [
+              "9522296e-b1b2-46ff-84ce-97ace03f8033",
+              "Within Range"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

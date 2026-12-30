@@ -1,0 +1,21 @@
+// 지역 노출 blurred 휘도의 입력 log 휘도다(엔진 셰이더 타입 LocalExposureLogLuminanceCompute — Docs/Design/Renderer
+// 51.4.3절 PP1c1, UE PostProcessLocalExposure.usf SetupLogLuminanceCS). 장면 축소 사슬 단 4(원점 사각형)의 texel마다
+// log2(max(dot(색 ÷ preExposure, 노출 휘도 가중), LuminanceMin))를 LogLuminanceTarget(RGBA16Float, x만 — UE PF_R16F)에
+// 쓴다. 그 위에 bloom blur CS가 mirror 주소로 가로·세로 Gaussian을 건다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/LocalExposureLogLuminanceConstants.rsh"
+
+Texture2D<float4> SceneColor;
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> LogLuminanceTarget;
+
+[numthreads(8, 8, 1)]
+void LocalExposureLogLuminanceCompute(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= LocalExposureLogLuminance.size.xy)) {
+        return;
+    }
+
+    const float3 color = SceneColor.Load(int3(int2(id.xy), 0)).rgb * LocalExposureLogLuminance.histogram.w;
+    const float luminance =
+        max(dot(color, LocalExposureLogLuminance.weights.xyz), LocalExposureLogLuminance.histogram.z);
+    LogLuminanceTarget[id.xy] = float4(log2(luminance), 0.0, 0.0, 0.0);
+}

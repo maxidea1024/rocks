@@ -1,0 +1,115 @@
+// 글린트 probe다(Docs/Design/LayeredSurface 12.2·12.4절). CPU(Sandbox LayeredTableSelfTest.cpp)가 기대값과 대조한다.
+//
+// LayeredGlintPackingProbe의 기록:
+// 0: 되읽은 비율, UV, 읽은 단어 수
+// 1: 되읽은 화면 미분(dx, dy)
+// 2: 글린트 closure와 그다음 closure의 거칠기, 글린트 표지, 다음 closure의 글린트 표지
+//
+// LayeredGlintDistributionProbe는 화소 크기·축 비·비율마다 UV와 half 벡터를 흩어 g를 모은다. 기록:
+// 사례: g의 평균 ÷ 비율(비율 0이면 평균), 상대 분산이 조각 수가 정한 범위 안인가, 0, 0
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Plugin/EngineShaderTests/Common/ProbeCommon.rsh"
+
+#define ROCKS_LAYERED_SURFACE_WORDS 12
+#define LAYERED_SURFACE_GLINT 1
+
+#include "/Engine/Private/Layered/LayeredGlint.rsh"
+#include "/Engine/Private/Layered/LayeredSurfacePack.rsh"
+
+static uint ProbeWords[ROCKS_LAYERED_SURFACE_WORDS];
+
+uint LoadLayeredWord(uint2 pixel, uint index) {
+    return ProbeWords[min(index + pixel.x, ROCKS_LAYERED_SURFACE_WORDS - 1u)];
+}
+
+#include "/Engine/Private/Layered/LayeredSurfaceUnpack.rsh"
+
+RWStructuredBuffer<uint4> ProbeRecords;
+
+[numthreads(1, 1, 1)]
+void LayeredGlintPackingProbe(uint3 thread : SV_DispatchThreadID) {
+    const float one = Probe.parameters.x;
+    LayeredSlab glint = DefaultLayeredSlab();
+    glint.state |= LayeredStateGlint;
+    glint.roughness = 0.6 * one;
+    glint.glintDensity = 0.5 * one;
+    // 64로 나눈 나머지 (1.25, 63.5)로 저장한다.
+    glint.glintUv = float2(65.25, -0.5) * one;
+    glint.glintUvDx = float2(0.01, -0.002) * one;
+    glint.glintUvDy = float2(0.003, 0.02) * one;
+    LayeredSlab next = DefaultLayeredSlab();
+    next.roughness = 0.2 * one;
+
+    LayeredHeader header;
+    header.kind = LayeredKindComplex;
+    header.flags = 0u;
+    header.occlusionCode = 1.0;
+    header.closureCount = 2u;
+    header.basisCount = 1u;
+    header.basisTypes = 0u;
+    header.complexPath = LayeredComplexPathSpecialSlab;
+    LayeredBases bases;
+    [unroll]
+    for (uint basisIndex = 0u; basisIndex < LayeredMaxBases; ++basisIndex) {
+        bases.normals[basisIndex] = float3(0.0, 0.0, 1.0);
+        bases.tangents[basisIndex] = float3(1.0, 0.0, 0.0);
+    }
+
+    LayeredWords words = BeginLayeredWords();
+    PackLayeredComplexHeader(words, header, bases);
+    PackLayeredComplexSlab(words, glint, 0.5);
+    PackLayeredComplexSlab(words, next, 0.5);
+    [unroll]
+    for (uint slot = 0u; slot < ROCKS_LAYERED_SURFACE_WORDS; ++slot) {
+        ProbeWords[slot] = words.values[slot];
+    }
+
+    LayeredReader reader = BeginLayeredReader(uint2(0u, 0u));
+    const LayeredPixel surface = ReadLayeredHeader(reader);
+    const LayeredSlab first = ReadLayeredSlab(reader, surface, 0.0);
+    const LayeredSlab second = ReadLayeredSlab(reader, surface, 0.0);
+    ProbeRecords[0] = asuint(float4(first.glintDensity, first.glintUv, float(reader.next)));
+    ProbeRecords[1] = asuint(float4(first.glintUvDx, first.glintUvDy));
+    ProbeRecords[2] = asuint(float4(first.roughness, second.roughness,
+                                    HasLayeredState(first.state, LayeredStateGlint) ? 1.0 : 0.0,
+                                    HasLayeredState(second.state, LayeredStateGlint) ? 1.0 : 0.0));
+}
+
+static const uint GlintProbeSamples = 4096u;
+
+[numthreads(8, 1, 1)]
+void LayeredGlintDistributionProbe(uint3 thread : SV_DispatchThreadID) {
+    // 짧은 축(log2 자리), 축 비(log2), 비율, 축의 방향(반 바퀴의 몫)이다.
+    const float4 cases[8] = {float4(2.0, 0.0, 0.5, 0.0),  float4(3.5, 0.0, 0.5, 0.0),  float4(5.5, 0.0, 0.5, 0.0),
+                             float4(8.0, 0.0, 0.5, 0.0),  float4(2.25, 3.3, 0.5, 0.17), float4(4.5, 1.6, 0.1, 0.71),
+                             float4(3.0, 1.0, 1.0, 0.25), float4(3.0, 1.0, 0.0, 0.25)};
+    const uint testCase = thread.x;
+    const float4 setup = cases[testCase] * Probe.parameters.x;
+    float sine = 0.0;
+    float cosine = 1.0;
+    sincos(Pi * setup.w, sine, cosine);
+    const float2 uvDx = float2(cosine, sine) * (exp2(setup.x + setup.y) / GlintSlotsPerUv);
+    const float2 uvDy = float2(-sine, cosine) * (exp2(setup.x) / GlintSlotsPerUv);
+    const float alpha = 0.3;
+    float sum = 0.0;
+    float sumSquares = 0.0;
+    [loop]
+    for (uint index = 0u; index < GlintProbeSamples; ++index) {
+        const uint4 random = HashPcg4D(uint4(index, testCase, 17u, 29u));
+        const float4 unit = float4(random >> 8) / 16777216.0;
+        const float ratio = LayeredGlintRatio(setup.z, unit.xy * LayeredGlintUvPeriod, uvDx, uvDy,
+                                              (unit.zw - 0.5) * alpha, alpha, 1.0);
+        sum += ratio;
+        sumSquares += ratio * ratio;
+    }
+
+    const float mean = sum / float(GlintProbeSamples);
+    const float variance = max(sumSquares / float(GlintProbeSamples) - mean * mean, 0.0);
+    // 조각 수 n의 상대 분산은 1 / n이고, 격자와 칸을 섞는 만큼 줄어든다.
+    const float count = exp2(2.0 * setup.x + setup.y) * GlintLobeShare * setup.z;
+    const float relative = variance * count / max(mean * mean, 1.0e-12);
+    const bool smooth = setup.z == 0.0 || setup.z >= 1.0;
+    const bool inRange = smooth ? variance < 1.0e-6 : (relative > 0.05 && relative < 1.2);
+    ProbeRecords[testCase] =
+        asuint(float4(setup.z > 0.0 ? mean / setup.z : mean, inRange ? 1.0 : 0.0, 0.0, 0.0));
+}

@@ -1,0 +1,52 @@
+{
+  "formatVersion": 2,
+  "exporter": {
+    "plugin": "RocksExport",
+    "pluginVersion": "1.0.0",
+    "engineVersion": "5.8.4",
+    "engineCommit": "58902052"
+  },
+  "projectSettings": {
+    "substrate": false,
+    "retainJpegFormat": true
+  },
+  "createdUtc": "2026-12-27T22:41:18Z",
+  "assets": [
+    {
+      "objectPath": "/Game/RxGoldenRetarget/IK_GoldenShort.IK_GoldenShort",
+      "class": "IKRigDefinition",
+      "file": "assets/Game/RxGoldenRetarget/IK_GoldenShort.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/IK_GoldenTall.IK_GoldenTall",
+      "class": "IKRigDefinition",
+      "file": "assets/Game/RxGoldenRetarget/IK_GoldenTall.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/RTG_Golden.RTG_Golden",
+      "class": "IKRetargeter",
+      "file": "assets/Game/RxGoldenRetarget/RTG_Golden.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort.SK_GoldenShort",
+      "class": "SkeletalMesh",
+      "file": "assets/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort_Skeleton.SK_GoldenShort_Skeleton",
+      "class": "Skeleton",
+      "file": "assets/Game/RxGoldenRetarget/SK_GoldenShort/SkeletalMeshes/SK_GoldenShort_Skeleton.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenTall/SkeletalMeshes/SK_GoldenTall.SK_GoldenTall",
+      "class": "SkeletalMesh",
+      "file": "assets/Game/RxGoldenRetarget/SK_GoldenTall/SkeletalMeshes/SK_GoldenTall.json"
+    },
+    {
+      "objectPath": "/Game/RxGoldenRetarget/SK_GoldenTall/SkeletalMeshes/SK_GoldenTall_Skeleton.SK_GoldenTall_Skeleton",
+      "class": "Skeleton",
+      "file": "assets/Game/RxGoldenRetarget/SK_GoldenTall/SkeletalMeshes/SK_GoldenTall_Skeleton.json"
+    }
+  ],
+  "redirects": []
+}

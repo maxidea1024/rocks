@@ -1,0 +1,11 @@
+class Button : ScriptableComponent, Pressable {
+    fn Press() { }
+    fn Interact(by: Actor) { }
+}
+
+class Bad : ScriptableComponent, Pressable { }
+
+class Twice : ScriptableComponent, Pressable, Interactable {
+    fn Press() { }
+    fn Interact(by: Pawn) { }
+}

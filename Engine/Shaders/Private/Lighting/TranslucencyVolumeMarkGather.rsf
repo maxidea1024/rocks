@@ -1,0 +1,22 @@
+// 반투명 조명 볼륨 표지 voxel 목록 gather CS다(엔진 셰이더 타입 TranslucencyVolumeMarkGatherCompute —
+// Docs/Design/Renderer 52.11절 TLV5b3, UE GatherMarkedVoxelsCS). 목록 배치·공용 상수는
+// TranslucencyVolumeMarkCommon.rsh다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Lighting/TranslucencyVolumeMarkCommon.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyVolumeMarkGatherParameters.rsh"
+
+// 표지된 voxel마다 개수 칸을 원자로 올려 자리를 얻고 묶은 좌표를 쓴다(순서는 원자 순서 — 정해지지 않는다).
+[numthreads(4, 4, 4)]
+void TranslucencyVolumeMarkGatherCompute(uint3 coord : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    uint depth;
+    uint levels;
+    gatherMarks.GetDimensions(0u, width, height, depth, levels);
+    if (all(coord < uint3(width, height, depth)) && gatherMarks.Load(int4(int3(coord), 0)) != 0u) {
+        uint slot;
+        gatherVoxels.InterlockedAdd(0u, 1u, slot);
+        gatherVoxels.Store((1u + slot) * 4u, coord.x | (coord.y << TranslucencyVolumeMarkCoordBits) |
+                                                 (coord.z << (2u * TranslucencyVolumeMarkCoordBits)));
+    }
+}

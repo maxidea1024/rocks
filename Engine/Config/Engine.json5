@@ -1,0 +1,112 @@
+// Engine branch settings (Docs/Design/ConfigSystem.ko.md). Projects change these in their own Config/Engine.json5, using array
+// operations ($append, $remove, $clear, $add) for lists.
+{
+  // Trace channel presets (Docs/Design/TraceSystem.ko.md section 5). --trace=default and trace.enable channels=default use them.
+  "TracePresets": {
+    "default": ["cpu", "task", "gpu", "frame", "log", "mark", "counter"]
+  },
+  // Cinematic camera presets (Docs/Design/EngineRuntime/37-CameraSystem.ko.md section 37.11.2): the same presets as
+  // UE 5.8 BaseEngine.ini [/Script/CinematicCamera.CineCameraSettings]. Lengths are in mm.
+  "CinematicCamera": {
+    "filmbackPresets": [
+      { "name": "16:9 Film", "filmbackSettings": { "sensorWidth": 24.0, "sensorHeight": 13.5 } },
+      { "name": "16:9 Digital Film", "filmbackSettings": { "sensorWidth": 23.76, "sensorHeight": 13.365 } },
+      { "name": "16:9 DSLR", "filmbackSettings": { "sensorWidth": 36, "sensorHeight": 20.25 } },
+      { "name": "Super 8mm", "filmbackSettings": { "sensorWidth": 5.79, "sensorHeight": 4.01 } },
+      { "name": "Super 16mm", "filmbackSettings": { "sensorWidth": 12.52, "sensorHeight": 7.58 } },
+      { "name": "Super 35mm", "filmbackSettings": { "sensorWidth": 24.89, "sensorHeight": 18.66 } },
+      { "name": "35mm Academy", "filmbackSettings": { "sensorWidth": 21.946, "sensorHeight": 16.002 } },
+      { "name": "35mm Full Aperture", "filmbackSettings": { "sensorWidth": 24.892, "sensorHeight": 18.9121 } },
+      { "name": "35mm VistaVision", "filmbackSettings": { "sensorWidth": 37.719, "sensorHeight": 25.146 } },
+      { "name": "IMAX 70mm", "filmbackSettings": { "sensorWidth": 70.41, "sensorHeight": 56.63 } },
+      { "name": "APS-C (Canon)", "filmbackSettings": { "sensorWidth": 22.2, "sensorHeight": 14.8 } },
+      { "name": "Full Frame DSLR", "filmbackSettings": { "sensorWidth": 36, "sensorHeight": 24 } },
+      { "name": "Micro Four Thirds", "filmbackSettings": { "sensorWidth": 17.3, "sensorHeight": 13 } }
+    ],
+    "defaultFilmbackPreset": "16:9 Digital Film",
+    "lensPresets": [
+      { "name": "12mm Prime f/2.8", "lensSettings": { "minFocalLength": 12, "maxFocalLength": 12, "minFStop": 2.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "30mm Prime f/1.4", "lensSettings": { "minFocalLength": 30, "maxFocalLength": 30, "minFStop": 1.4, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "50mm Prime f/1.8", "lensSettings": { "minFocalLength": 50, "maxFocalLength": 50, "minFStop": 1.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "85mm Prime f/1.8", "lensSettings": { "minFocalLength": 85, "maxFocalLength": 85, "minFStop": 1.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "105mm Prime f/2", "lensSettings": { "minFocalLength": 105, "maxFocalLength": 105, "minFStop": 2, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "200mm Prime f/2", "lensSettings": { "minFocalLength": 200, "maxFocalLength": 200, "minFStop": 2, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "24-70mm Zoom f/2.8", "lensSettings": { "minFocalLength": 24, "maxFocalLength": 70, "minFStop": 2.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "70-200mm Zoom f/2.8", "lensSettings": { "minFocalLength": 70, "maxFocalLength": 200, "minFStop": 2.8, "maxFStop": 22, "diaphragmBladeCount": 7 } },
+      { "name": "Universal Zoom", "lensSettings": { "minFocalLength": 4, "maxFocalLength": 1000, "minFStop": 1.2, "maxFStop": 22, "diaphragmBladeCount": 7 } }
+    ],
+    "defaultLensPresetName": "Universal Zoom",
+    "cropPresets": [
+      { "name": "No Crop", "cropSettings": { "aspectRatio": 0 } },
+      { "name": "1.33 (4:3)", "cropSettings": { "aspectRatio": 1.333333 } },
+      { "name": "1.77 (16:9)", "cropSettings": { "aspectRatio": 1.777778 } },
+      { "name": "2.39", "cropSettings": { "aspectRatio": 2.39 } }
+    ],
+    "defaultCropPresetName": "No Crop",
+    "defaultLensFocalLength": 35,
+    "defaultLensFStop": 2.8
+  },
+  // Collision profiles (Docs/Design/CollisionData.ko.md section 3): the same profiles as UE 5.8 BaseEngine.ini
+  // [/Script/Engine.CollisionProfile] +Profiles. Projects add channels and profiles with array operations ($add).
+  "Collision": {
+    "profiles": [
+      { "name": "NoCollision", "collisionEnabled": "NoCollision", "objectTypeName": "WorldStatic", "canModify": false,
+        "customResponses": [{ "channel": "Visibility", "response": "Ignore" }, { "channel": "Camera", "response": "Ignore" }],
+        "helpMessage": "No collision" },
+      { "name": "BlockAll", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "WorldStatic", "canModify": false,
+        "customResponses": [],
+        "helpMessage": "WorldStatic object that blocks all actors by default. All new custom channels will use its own default response. " },
+      { "name": "OverlapAll", "collisionEnabled": "QueryOnly", "objectTypeName": "WorldStatic", "canModify": false,
+        "customResponses": [{ "channel": "WorldStatic", "response": "Overlap" }, { "channel": "Pawn", "response": "Overlap" }, { "channel": "Visibility", "response": "Overlap" }, { "channel": "WorldDynamic", "response": "Overlap" }, { "channel": "Camera", "response": "Overlap" }, { "channel": "PhysicsBody", "response": "Overlap" }, { "channel": "Vehicle", "response": "Overlap" }, { "channel": "Destructible", "response": "Overlap" }],
+        "helpMessage": "WorldStatic object that overlaps all actors by default. All new custom channels will use its own default response. " },
+      { "name": "BlockAllDynamic", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "WorldDynamic", "canModify": false,
+        "customResponses": [],
+        "helpMessage": "WorldDynamic object that blocks all actors by default. All new custom channels will use its own default response. " },
+      { "name": "OverlapAllDynamic", "collisionEnabled": "QueryOnly", "objectTypeName": "WorldDynamic", "canModify": false,
+        "customResponses": [{ "channel": "WorldStatic", "response": "Overlap" }, { "channel": "Pawn", "response": "Overlap" }, { "channel": "Visibility", "response": "Overlap" }, { "channel": "WorldDynamic", "response": "Overlap" }, { "channel": "Camera", "response": "Overlap" }, { "channel": "PhysicsBody", "response": "Overlap" }, { "channel": "Vehicle", "response": "Overlap" }, { "channel": "Destructible", "response": "Overlap" }],
+        "helpMessage": "WorldDynamic object that overlaps all actors by default. All new custom channels will use its own default response. " },
+      { "name": "IgnoreOnlyPawn", "collisionEnabled": "QueryOnly", "objectTypeName": "WorldDynamic", "canModify": false,
+        "customResponses": [{ "channel": "Pawn", "response": "Ignore" }, { "channel": "Vehicle", "response": "Ignore" }],
+        "helpMessage": "WorldDynamic object that ignores Pawn and Vehicle. All other channels will be set to default." },
+      { "name": "OverlapOnlyPawn", "collisionEnabled": "QueryOnly", "objectTypeName": "WorldDynamic", "canModify": false,
+        "customResponses": [{ "channel": "Pawn", "response": "Overlap" }, { "channel": "Vehicle", "response": "Overlap" }, { "channel": "Camera", "response": "Ignore" }],
+        "helpMessage": "WorldDynamic object that overlaps Pawn, Camera, and Vehicle. All other channels will be set to default. " },
+      { "name": "Pawn", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "Pawn", "canModify": false,
+        "customResponses": [{ "channel": "Visibility", "response": "Ignore" }],
+        "helpMessage": "Pawn object. Can be used for capsule of any playerable character or AI. " },
+      { "name": "Spectator", "collisionEnabled": "QueryOnly", "objectTypeName": "Pawn", "canModify": false,
+        "customResponses": [{ "channel": "WorldStatic", "response": "Block" }, { "channel": "Pawn", "response": "Ignore" }, { "channel": "Visibility", "response": "Ignore" }, { "channel": "WorldDynamic", "response": "Ignore" }, { "channel": "Camera", "response": "Ignore" }, { "channel": "PhysicsBody", "response": "Ignore" }, { "channel": "Vehicle", "response": "Ignore" }, { "channel": "Destructible", "response": "Ignore" }],
+        "helpMessage": "Pawn object that ignores all other actors except WorldStatic." },
+      { "name": "CharacterMesh", "collisionEnabled": "QueryOnly", "objectTypeName": "Pawn", "canModify": false,
+        "customResponses": [{ "channel": "Pawn", "response": "Ignore" }, { "channel": "Vehicle", "response": "Ignore" }, { "channel": "Visibility", "response": "Ignore" }],
+        "helpMessage": "Pawn object that is used for Character Mesh. All other channels will be set to default." },
+      { "name": "PhysicsActor", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "PhysicsBody", "canModify": false,
+        "customResponses": [],
+        "helpMessage": "Simulating actors" },
+      { "name": "Destructible", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "Destructible", "canModify": false,
+        "customResponses": [],
+        "helpMessage": "Destructible actors" },
+      { "name": "InvisibleWall", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "WorldStatic", "canModify": false,
+        "customResponses": [{ "channel": "Visibility", "response": "Ignore" }],
+        "helpMessage": "WorldStatic object that is invisible." },
+      { "name": "InvisibleWallDynamic", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "WorldDynamic", "canModify": false,
+        "customResponses": [{ "channel": "Visibility", "response": "Ignore" }],
+        "helpMessage": "WorldDynamic object that is invisible." },
+      { "name": "Trigger", "collisionEnabled": "QueryOnly", "objectTypeName": "WorldDynamic", "canModify": false,
+        "customResponses": [{ "channel": "WorldStatic", "response": "Overlap" }, { "channel": "Pawn", "response": "Overlap" }, { "channel": "Visibility", "response": "Ignore" }, { "channel": "WorldDynamic", "response": "Overlap" }, { "channel": "Camera", "response": "Overlap" }, { "channel": "PhysicsBody", "response": "Overlap" }, { "channel": "Vehicle", "response": "Overlap" }, { "channel": "Destructible", "response": "Overlap" }],
+        "helpMessage": "WorldDynamic object that is used for trigger. All other channels will be set to default." },
+      { "name": "Ragdoll", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "PhysicsBody", "canModify": false,
+        "customResponses": [{ "channel": "Pawn", "response": "Ignore" }, { "channel": "Visibility", "response": "Ignore" }],
+        "helpMessage": "Simulating Skeletal Mesh Component. All other channels will be set to default." },
+      { "name": "Vehicle", "collisionEnabled": "QueryAndPhysics", "objectTypeName": "Vehicle", "canModify": false,
+        "customResponses": [],
+        "helpMessage": "Vehicle object that blocks Vehicle, WorldStatic, and WorldDynamic. All other channels will be set to default." },
+      { "name": "UI", "collisionEnabled": "QueryOnly", "objectTypeName": "WorldDynamic", "canModify": false,
+        "customResponses": [{ "channel": "WorldStatic", "response": "Overlap" }, { "channel": "Pawn", "response": "Overlap" }, { "channel": "Visibility", "response": "Block" }, { "channel": "WorldDynamic", "response": "Overlap" }, { "channel": "Camera", "response": "Overlap" }, { "channel": "PhysicsBody", "response": "Overlap" }, { "channel": "Vehicle", "response": "Overlap" }, { "channel": "Destructible", "response": "Overlap" }],
+        "helpMessage": "WorldStatic object that overlaps all actors by default. All new custom channels will use its own default response. " },
+      { "name": "WaterBodyCollision", "collisionEnabled": "QueryOnly", "objectTypeName": "", "canModify": false,
+        "customResponses": [{ "channel": "WorldDynamic", "response": "Overlap" }, { "channel": "Pawn", "response": "Overlap" }, { "channel": "Visibility", "response": "Ignore" }, { "channel": "Camera", "response": "Ignore" }, { "channel": "PhysicsBody", "response": "Overlap" }, { "channel": "Vehicle", "response": "Overlap" }, { "channel": "Destructible", "response": "Overlap" }],
+        "helpMessage": "Default Water Collision Profile (Created by Water Plugin)" }
+    ]
+  }
+}

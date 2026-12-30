@@ -1,0 +1,21 @@
+// 반투명 조명 볼륨 표지 밖 복사 CS다(엔진 셰이더 타입 TranslucencyVolumeMarkCopyCompute — Docs/Design/Renderer
+// 52.11절 TLV5b3: batch 주입 indirect 갈래의 표지 0 voxel = 앞 값, UE typed UAV load 갈래의 "건드리지 않음"과
+// 같은 결과).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/TranslucencyVolumeMarkCopyParameters.rsh"
+
+// 표지 0 voxel에 앞 값을 옮긴다(표지 voxel은 뒤의 indirect 주입이 쓴다).
+[numthreads(4, 4, 4)]
+void TranslucencyVolumeMarkCopyCompute(uint3 coord : SV_DispatchThreadID) {
+    uint width;
+    uint height;
+    uint depth;
+    ambientTarget.GetDimensions(width, height, depth);
+    if (all(coord < uint3(width, height, depth))) {
+        const int4 texel = int4(int3(coord), 0);
+        if (copyMarks.Load(texel) == 0u) {
+            ambientTarget[coord] = copyAmbient.Load(texel);
+            directionalTarget[coord] = copyDirectional.Load(texel);
+        }
+    }
+}

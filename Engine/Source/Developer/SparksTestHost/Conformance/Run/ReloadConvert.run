@@ -1,0 +1,18 @@
+# Hot reload value conversion (ScriptRuntime EI6b4c1, SL 12.4): a written field whose
+# Sparks enum or struct layout changed keeps its value by case name and member name (struct members
+# recursively, a nested struct gets its new members' defaults); a deleted case becomes the first case
+# and a member whose type changed keeps the new default (both lost); an unwritten field takes the new
+# default; a null `S?` stays null and a non-null one whose new default is null is built on the new
+# `$default`; a kept execution that uses a converted field is cancelled.
+new #1 Probe -> ok (72 steps)
+new #2 Probe -> ok (72 steps)
+Probe.Fill(#1) -> void (65 steps)
+Probe.Hold(#1) -> suspended (7 steps)
+fields #1 -> Probe(Info: Stats(Level: 7, Label: "w", Core: Inner(X: 5, Y: 2), Mood: Busy, Spare: Calm, Items: [3]), Maybe: none, Kept: Stats(Level: 9, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []), State: Calm, Gone: Odd, Opt: Busy, Memo: Note(Words: "m"), Unwritten: Stats(Level: 1, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []))
+fields #2 -> Probe(Info: Stats(Level: 1, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []), Maybe: Stats(Level: 1, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []), Kept: none, State: Busy, Gone: Calm, Opt: none, Memo: Note(Words: "n"), Unwritten: Stats(Level: 1, Label: "s", Core: Inner(X: 1, Y: 2), Mood: Calm, Spare: none, Items: []))
+reload v2 keep -> ok (instances 2, moved 0, defaulted 9, lost 2, converted 5, removed 0, cancelled 1, restarted 0, previous 0)
+fields #1 -> Probe(Info: Stats(Bonus: 4, Level: 7, Label: "w", Core: Inner(Y: 2, X: 5, Z: 30), Mood: Busy, Spare: Calm, Items: [3]), Maybe: none, Kept: Stats(Bonus: 4, Level: 9, Label: "s", Core: Inner(Y: 2, X: 1, Z: 30), Mood: Calm, Spare: none, Items: []), State: Calm, Gone: Busy, Opt: Busy, Memo: Note(Words: 0), Unwritten: Stats(Bonus: 4, Level: 1, Label: "s", Core: Inner(Y: 20, X: 10, Z: 30), Mood: Calm, Spare: none, Items: []))
+fields #2 -> Probe(Info: Stats(Bonus: 4, Level: 1, Label: "s", Core: Inner(Y: 20, X: 10, Z: 30), Mood: Calm, Spare: none, Items: []), Maybe: Stats(Bonus: 4, Level: 1, Label: "s", Core: Inner(Y: 20, X: 10, Z: 30), Mood: Calm, Spare: none, Items: []), Kept: none, State: Busy, Gone: Calm, Opt: none, Memo: Note(Words: 0), Unwritten: Stats(Bonus: 4, Level: 1, Label: "s", Core: Inner(Y: 20, X: 10, Z: 30), Mood: Calm, Spare: none, Items: []))
+advance 1.0 -> ok (0 suspended)
+fields #1 -> Probe(Info: Stats(Bonus: 4, Level: 7, Label: "w", Core: Inner(Y: 2, X: 5, Z: 30), Mood: Busy, Spare: Calm, Items: [3]), Maybe: none, Kept: Stats(Bonus: 4, Level: 9, Label: "s", Core: Inner(Y: 2, X: 1, Z: 30), Mood: Calm, Spare: none, Items: []), State: Calm, Gone: Busy, Opt: Busy, Memo: Note(Words: 0), Unwritten: Stats(Bonus: 4, Level: 1, Label: "s", Core: Inner(Y: 20, X: 10, Z: 30), Mood: Calm, Spare: none, Items: []))
+close -> ok (ledger 0 buffers)

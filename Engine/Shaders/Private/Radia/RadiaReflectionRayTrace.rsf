@@ -1,0 +1,55 @@
+// 화면에서 끝나지 않은 반사 광선을 하드웨어 광선 추적으로 잇는다(엔진 셰이더 타입 RadiaReflectionRayTraceCompute —
+// Docs/Design/RayScene 5.3절, UE LumenReflectionHardwareRayTracing.usf). thread 하나가 광선 하나다.
+// RadiaReflectionFieldTrace.rsf와 같은 광선을 받고 같은 것을 적는다. 히트를 그 자리에서 비추면 RADIA_RAY_STAGE로 나뉜다
+// (RadiaRayHitStages.rsh).
+#include "/Engine/Private/Radia/RadiaRayTrace.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionTraceResult.rsh"
+
+RadiaRay RadiaReflectionRayOf(RadiaReflectionTrace trace) {
+    const RadiaReflectionRay traced = trace.ray;
+    const float3 normal = gbufferA.Load(int3(int2(viewRectMin) + int2(traced.pixel), 0)).xyz * 2.0 - 1.0;
+    RadiaRay ray;
+    // 비친 그림이 밀리지 않게 법선 쪽으로는 스치는 광선일수록 조금만 띄운다.
+    ray.start = traced.position + normal * (saturate(dot(normal, traced.direction)) * RadiaRayNormalBias());
+    ray.direction = traced.direction;
+    ray.reached = trace.reached;
+    ray.maxDistance = RadiaProbeRoot.probeScreen.z;
+    ray.minLitDistance = 0.0;
+    ray.mask = RayMaskOpaqueReflection;
+    return ray;
+}
+
+[numthreads(64, 1, 1)]
+void RadiaReflectionRayTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    RadiaReflectionTrace trace;
+    if (LoadRadiaReflectionTrace(slot, trace)) {
+        const RadiaRay ray = RadiaReflectionRayOf(trace);
+        const RadiaSurfaceRay path = RadiaRayPath(ray);
+#if RADIA_RAY_STAGE == RADIA_RAY_STAGE_RECORD
+        const RaySceneHit hit = FindRadiaSurfaceHit(path);
+        RecordRadiaRayHit(slot, path, hit, 2.0 * RadiaReflectionConeRadius(trace.ray, hit.distanceAlong), false);
+#else
+#if RADIA_RAY_STAGE == RADIA_RAY_STAGE_RESOLVE
+        bool moving;
+        const RadiaSurfaceRayHit hit = LoadRadiaRayHit(slot, path, moving);
+#else
+        const RadiaSurfaceRayHit hit = TraceRadiaSurfaceRay(path);
+#endif
+
+        const RadiaTraceHit surface = RadiaRaySurface(ray, hit);
+        RadiaDistantTrace distant = MakeRadiaDistantTrace(trace);
+        if (RadiaReflectionContinues(surface)) {
+            StartRadiaRayOutsideScene(distant.start, ray.direction, distant.reach,
+                                      max(RadiaProbeRoot.probeControl.z, 1u));
+        }
+
+        StoreRadiaReflectionTrace(trace, surface, 0.0, distant);
+#endif
+    }
+#if RADIA_RAY_STAGE == RADIA_RAY_STAGE_RECORD
+    else {
+        RecordNoRadiaRayHit(slot);
+    }
+#endif
+}

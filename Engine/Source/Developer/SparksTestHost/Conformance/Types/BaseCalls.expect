@@ -1,0 +1,17 @@
+# 'base' (S0327, ScriptRuntime 41 33.8.3): only 'base.F(...)' called inside 'override fn F' of a class; a lone
+# 'base', another name, '?.', parentheses, an uncalled member, a field, a method without 'override', a handler,
+# a top-level or struct function, and an abstract engine target are rejected at 'base'; type arguments on a base
+# call are S0320 (an override has no type parameters).
+stage types
+error S0327 17:20
+error S0327 18:9
+error S0327 19:13
+error S0327 20:14
+error S0327 21:23
+error S0327 22:13
+error S0327 27:16
+error S0327 31:9
+error S0327 36:12
+error S0327 41:9
+error S0327 47:16
+error S0320 53:25

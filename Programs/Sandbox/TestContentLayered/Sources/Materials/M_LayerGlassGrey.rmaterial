@@ -1,0 +1,153 @@
+// LayeredSurface LS3 self-test material (Docs/Design/LayeredSurface 10.5): the M_LayerGlass slab with coverage 0.5, Translucent, so the transmittance is grey.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.translucency.pass": "BeforeDepthOfField",
+    "traits.blendMode": "Translucent",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-06ee-0002-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-06ee-0002-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-06ee-0002-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ee-0002-000000000002",
+            "type": "Material.SurfaceSlab",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceSlabProperties",
+              "value": {
+                "subSurfaceType": "SimpleVolume"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ee-0002-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ee-0002-000000000004",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.0083058,
+                  "g": 0.0195762,
+                  "b": 0.0949122,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-06ee-0002-000000000005",
+            "type": "Material.SurfaceWeight",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-06ee-0002-000000000006",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-06ee-0002-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ee-0002-000000000002",
+              "DiffuseAlbedo"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ee-0002-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ee-0002-000000000002",
+              "F0"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ee-0002-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ee-0002-000000000002",
+              "SSSMFP"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ee-0002-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ee-0002-000000000005",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ee-0002-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ee-0002-000000000005",
+              "Weight"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-06ee-0002-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-06ee-0002-000000000001",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

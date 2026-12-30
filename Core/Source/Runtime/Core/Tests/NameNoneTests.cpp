@@ -6,6 +6,7 @@
 #include <TestSupport/Test.h>
 
 using namespace rocks;
+namespace name_none_tests_file {
 
 namespace {
 
@@ -67,13 +68,13 @@ void InternDuringShutdown(void* raw) noexcept {
 
 } // namespace
 
-TEST(NameNoneDefaultAndValidEmptyBaseMatchUe56) {
+TEST(NameNoneDefaultAndValidEmptyBaseMatchUe58) {
     const Name none;
     NameLease emptyLease;
     CHECK(!emptyLease && emptyLease.Identifier().IsNone());
     CHECK(emptyLease.View().IsEmpty());
     CHECK(none.IsValid() && none.IsNone());
-    CHECK(!none.HasNumber() && none.GetNumber() == -1);
+    CHECK(!none.HasNumber() && none.GetNumber() == Name::NoNumber);
 
     SystemAllocator allocator;
     {
@@ -328,3 +329,4 @@ TEST(NameNoneCaseCandidateCannotOutlivePoolShutdown) {
     }
     CHECK(system.Stats().liveAllocations == 0);
 }
+} // namespace name_none_tests_file

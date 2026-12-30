@@ -1,0 +1,740 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::AudioCookOverrides::compressionQualityModifier",
+      "id": "aaef228151cb4c5d937ff0ec82a710ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioCookOverrides::highSampleRate",
+      "id": "b763a1ec05284290addcd92900e9f9dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioCookOverrides::lowSampleRate",
+      "id": "0c782df519894a2ab0f18d2baa912c28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioCookOverrides::maxSampleRate",
+      "id": "ceb0087cbd0940a1a174c11a187b2d3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioCookOverrides::mediumSampleRate",
+      "id": "1c28bec180c747e4aed08c58272ed8bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioCookOverrides::minSampleRate",
+      "id": "72420a5e057e477fa0d5a188887e9110",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AudioCookOverrides::resampleForDevice",
+      "id": "4458c6d2daef46c2914155771b4ded49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDistanceFieldSettings::generate",
+      "id": "d04e5ea4c6e64f538443d3d4808d8691",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDistanceFieldSettings::maxMeshResolution",
+      "id": "4cf3ca5887734e2088d8265038538e12",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshDistanceFieldSettings::voxelDensity",
+      "id": "b909cae59b4d46bfa30980b28f32a59b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::basePercentTriangles",
+      "id": "6fdc32a805d245798138b7200300f794",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::basePercentTrianglesScale",
+      "id": "f3c113034b664ba180ab2c86113381a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::basePercentVertices",
+      "id": "4d2b6b0c6d45439e84574fc4175348c5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::basePercentVerticesScale",
+      "id": "884e49d78b3845b8a981bb3834b0b2b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::displayName",
+      "id": "7c82d5bdd8a5452d8fe44c1934b14795",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::hardAngleThreshold",
+      "id": "569ba31a564443e489b3d8c75558690c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::hardAngleThresholdBias",
+      "id": "5cb57dd3ab4d4979a84f54f710493f74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lightMapResolution",
+      "id": "012e819d346947b8932222486d273f16",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodCount",
+      "id": "008557477d8743d0ae8f58405dd379d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodPercentTriangles",
+      "id": "04f1feb935c74b48a44e770e90d30039",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodPercentTrianglesScale",
+      "id": "549c59a7768e4cef829f5bb856ffb0c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodPercentVertices",
+      "id": "85066c958ac04574af3356c8c5921fc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::lodPercentVerticesScale",
+      "id": "bd7503560c124073b87d28f483fe75fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::maxDeviation",
+      "id": "0ca79e2728284df9805741c756012fa9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::maxDeviationBias",
+      "id": "31872622b7b544f484a6d04a4086da56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::maxTriangles",
+      "id": "d4d7a3860b494bd6ad9c1457f4921adb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::maxVertices",
+      "id": "e1a572f73a834abcb278751f8364be67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::pixelError",
+      "id": "f29320d12fc34b22a09b410f05a3dc40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::pixelErrorBias",
+      "id": "d36c3481361642f6824faf02d8e86fb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::shadingImportance",
+      "id": "2ef36c8f8ce24688a620a9455187f58a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::shadingImportanceBias",
+      "id": "e42f43be94b24e429fae1eebb3e9fef1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::silhouetteImportance",
+      "id": "e2612c80416648248c739af2b1bd430f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::silhouetteImportanceBias",
+      "id": "530a8cf8eec14d4fa77bb1b83589380a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::streamedLods",
+      "id": "90911f11f8934749b6cc1262d0f852dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::supportLodStreaming",
+      "id": "fff925cd803c41d78d2beda367926efc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::terminationCriterion",
+      "id": "e7fca74bf9c9400b917a558d49ea5282",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::textureImportance",
+      "id": "9e565c79f05a45dcbb515889aeaf9601",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::textureImportanceBias",
+      "id": "2ec734d3296449cf8062f2d296cb2853",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::weldingThreshold",
+      "id": "b337e1048e94411eb600108ea73494d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MeshLodGroup::weldingThresholdBias",
+      "id": "0b18bb8220b6449aa1ab65afcda3261b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShaderFormatList::formats",
+      "id": "5cb0c1becb804e529f27e5d18b1d636d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShaderSettings::allowStaticLighting",
+      "id": "9ddea223d6d940818057fefcdf6051af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShaderSettings::clearCoatBottomNormal",
+      "id": "cb3de94e276f4ad6b1e12576b6536b40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShaderSettings::forwardScreenSpaceReflections",
+      "id": "aad53f5aac55485b810202c37cc0c7f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShaderSettings::irisNormal",
+      "id": "25411d2d621444d0996bb25e173964cd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShaderSettings::layeredBytesPerPixel",
+      "id": "4ec036afd9104a88af2a64f7fa55bc66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShaderSettings::layeredClosuresPerPixel",
+      "id": "507c247c3f904ee1bca5a8fe8672cf8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShaderSettings::rayHitMaterials",
+      "id": "d27ba58d1c744e778edc61d567b4f25a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::audioCook",
+      "id": "0b875976bfb241f3ae13df05a190fa30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::bulkAlignment",
+      "id": "f4d8a74364074105bd43c2d17b53e1f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::bulkCodec",
+      "id": "22fc87354fad4cd48a6d7f98f827d394",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::controlRigDebugNodes",
+      "id": "386415406a714a18852af622800e9338",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::graphicsBackend",
+      "id": "c994c24a0f574498b2ac8ec1f0bc73a0",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::graphicsBackends",
+      "id": "0bc70649c69c43fdb9546944e6cfd7cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::hardDependencyBudgetKb",
+      "id": "5c0e7d1b93f846a28e61b7d4f20a935e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::highQualityLightmaps",
+      "id": "d1875c02925b471b90ea63bed1073826",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::id",
+      "id": "e237ff820330488c87b7c6205bcf6dd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::lowQualityLightmaps",
+      "id": "43324f3d7d884debae5e8c9dcae39613",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::materialShaderJobError",
+      "id": "e579775dde9d43ccafd01d086724495e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::materialShaderJobWarning",
+      "id": "4fd9e5cb30fe4333966d0742d2d21e3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::meshDistanceFields",
+      "id": "37d7072926524ccdbad9935ef489ca01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::meshLodGroups",
+      "id": "43e9bd04e16941278a5f511668808386",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::polyte",
+      "id": "8315cbb9eb2e4221bd5857b109189974",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::previewGraphicsBackends",
+      "id": "b47ebf1dda0245248f95c52b15ec7f9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::shaderFormats",
+      "id": "4cc75ee1df054a4ba34a9ce734282f2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::shaderSettings",
+      "id": "8fdf131855144100a4c894c8475b7c78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::textureGroupOptionalQualityLevel",
+      "id": "c336a17d72a4477991f2763f022d66f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::textureLodGroups",
+      "id": "4118daef20044278bf424ac36b66c07d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TargetProfile::textureNorm16Supported",
+      "id": "96c1df6a2ef94a76bc3df7f690964668",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::cookPlatformTilingDisabled",
+      "id": "5b0bc29a08fe4e3fb3b2a99e4a64cdb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::downscale",
+      "id": "557c8fd2687e4e099f8f2f4a62eb050e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::downscaleOptions",
+      "id": "9673da7e8c0e40b4a14ffd0d8f28e7c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::duplicateNonOptionalMips",
+      "id": "16da689e66ef4e848ed9a644051bd6f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::highPriorityLoad",
+      "id": "1c9f2c9540f049f2abf67b1a4e1bb1af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::lodBias",
+      "id": "f2cf2deca99d48ac9d4bd87060385d63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::lodBiasSmaller",
+      "id": "27a502214b98446e978fd55ab3c8854c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::lodBiasSmallest",
+      "id": "048bb7923b3a44adb15a238a74eb4a1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxAniso",
+      "id": "4492b8f79c624e5d921c2465d94f3b2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxLodSize",
+      "id": "8395e78d7187451eaaa8241d7ee11765",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxLodSizeEpic",
+      "id": "5926c6048da042cc86b764b30a8bde9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxLodSizeHigh",
+      "id": "e8daa8c8e34d428abd65c4c897f1ea3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxLodSizeLow",
+      "id": "7cd3014e391242868ee7ed77cfc5a0ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxLodSizeMedium",
+      "id": "8c7a4057351848549910d69680d9bc15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxLodSizeSmaller",
+      "id": "5250738af3cb418991ca4073e6b1c96c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::maxLodSizeSmallest",
+      "id": "99e93c0858874857af7ab33b8d179aa4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::minLodSize",
+      "id": "6155ab2c75934a1881d659deb3a167fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::minMagFilter",
+      "id": "33012cc227db4529a7ef58bdf96e8309",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::mipFilter",
+      "id": "1407fecb1b284f4fab7d81cce9125794",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::mipGenSettings",
+      "id": "1d9d1f68d82b4086ae9f35d12db7346a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::mipLoadOptions",
+      "id": "9c9bd7ec93d540a1886d487d4a1549e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::numStreamedMips",
+      "id": "6268cf69dba74ef1a5fc139250f8ac67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::optionalLodBias",
+      "id": "4f4a26dfad524fa3a1c527360010150a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureLodGroup::optionalMaxLodSize",
+      "id": "293a1d1c548a40578d642d72323d753d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AudioCookOverrides",
+      "id": "f76a762c48c1449e97932d25e1776a13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CookBulkCodec",
+      "id": "bc73f60886ad445cb55dc3bf04117b37",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshDistanceFieldSettings",
+      "id": "3613f7e99f5f493e9cbbdce0ee8a6a29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshLodGroup",
+      "id": "ed4103c7bfc14500883b70d88978835d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshLodGroupImportance",
+      "id": "c24209e3d84c4a7db949a2e475655832",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::MeshLodGroupTermination",
+      "id": "bff011e972ef483e9eba40215a81d279",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ShaderFormatList",
+      "id": "e4375fff618043b1a4510a5f16afeb06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ShaderSettings",
+      "id": "5a1a0eaffc874e68907773f15ab1fc1c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TargetProfile",
+      "id": "cb135f16b75b4340be3ad4b2fddc4450",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextureLodGroup",
+      "id": "a345762e450a42ea849feb5033c870d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextureLodMinMagFilter",
+      "id": "aeded80d40f643039ef6029a834879f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextureLodMipFilter",
+      "id": "0ff7358fde2b461e8477087553d67fc9",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

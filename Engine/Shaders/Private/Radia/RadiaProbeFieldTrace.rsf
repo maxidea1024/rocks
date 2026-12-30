@@ -1,0 +1,28 @@
+// 화면에서 끝나지 않은 광선을 거리장으로 잇는다(엔진 셰이더 타입 RadiaProbeFieldTraceCompute — Docs/Design/Renderer 37.5m절
+// 4, UE LumenScreenProbeTracing.usf ScreenProbeTraceMeshSDFsCS·ScreenProbeTraceVoxelsCS). thread 하나가 광선 하나다.
+// 맞으면 surface cache의 최종 조명, 빗나가면 하늘이다. world probe가 덮는 자리의 광선은 짧은 거리까지만 가고, 빗나가면
+// world probe를 읽는다(37.5n절 6). 광선 추적을 쓰는 view는 이것 대신 RadiaProbeRayTrace.rsf를 쓴다.
+#include "/Engine/Private/Radia/RadiaFieldTrace.rsh"
+#include "/Engine/Private/Radia/RadiaProbeTraceResult.rsh"
+
+[numthreads(64, 1, 1)]
+void RadiaProbeFieldTraceCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    RadiaProbeTrace trace;
+    if (LoadRadiaProbeTrace(UnwrapDispatchThreadId(groupId, groupIndex, 64u), trace)) {
+        const float bias = RadiaProbeRoot.probeField.x;
+        RadiaFieldRay ray;
+        ray.start = trace.position + trace.facing * bias;
+        ray.direction = trace.direction;
+        // 화면 추적은 표면의 뒤로 조금 들어가 멈출 수 있다.
+        ray.reached = max(trace.reached - 2.0 * bias, bias);
+        ray.meshRange = min(RadiaMeshRangeAt(trace.depth), trace.maxDistance);
+        ray.globalPull = 0.0;
+        ray.maxDistance = trace.maxDistance;
+        ray.noisePixel = float2(trace.texel) + 0.5;
+        ray.noiseFrame = RadiaProbeRoot.probeTrace.w % RadiaProbeSequence;
+        ray.stepScale = 1.0;
+        ray.expandsByRayDistance = true;
+        // 거리장에서는 맞은 자리의 속도를 모른다.
+        StoreRadiaProbeTrace(trace, TraceRadiaFields(ray), false);
+    }
+}

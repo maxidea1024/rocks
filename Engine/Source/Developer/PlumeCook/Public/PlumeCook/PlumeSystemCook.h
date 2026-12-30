@@ -1,0 +1,70 @@
+#pragma once
+
+#include <AssetCooker/CookProcessor.h>
+#include <Core/Memory/Allocator.h>
+
+// PlumeSystem 쿠킹 처리기다(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md
+// 8.22.12절 PU5h3b2 — UE UNiagaraSystem::BeginCacheForCookedPlatformData·PreSave의 컴파일 저장).
+// 시스템을 쿠킹용으로 컴파일해 결과 형식 byte를 PlumeSystem.compiled bulk로 쿠킹 패키지에 싣는다
+// (쿠킹 값은 지역에 만든 뒤 교환·쓰기·교환). 그래프가 부르는 스크립트는 의존 열기
+// (CookContext.dependencies — 호출 대상은 Build 의존, PUD181)로 찾는다. 컴파일 결과는 너겟
+// bucket plume에 둔다(context.nuggets가 있을 때).
+//
+// 진단: 대표 에셋이 시스템이 아님 TypeMismatch, 이미터 참조 없음·이미터 아님·고른 버전 없음
+// MissingDependency(related = 이미터 id), 컴파일 Error PlumeSystemCompileFailed(detail = 첫 Error
+// 메시지 code 번호, 오류 InvalidArgument), 컴파일 Warning마다 처리기 경고 PlumeSystemCompileWarning
+// (setting = 메시지 code 번호), verify 불일치 NuggetMismatch, required 너겟 실패는 그 오류다.
+// 포트 객체(9.9.6절): 실행이 쓰는 기본값 표 원소의 규칙 위반 PlumePortDefaultInvalid(detail =
+// PlumePortDefaultIssueKind 값, related = 주인 에셋 — 이미터 사본이면 slot id), User 포트 매개변수
+// 객체 없음·class 다름 PlumeUserPortParameterInvalid(detail 1·2), 쓰지 않는 시스템·이미터 원소의
+// 규칙 위반은 처리기 경고 PlumePortDefaultUnused(setting = 진단 종류 값)다. 렌더러 정보 포트가
+// 시스템 활성 slot 고른 판 밖 렌더러를 가리키면 PlumePortRendererOutsideSystem(detail = 근원 번호,
+// related = 시스템 — 09.14절 9.14.6)이다. 포트 로드 의존(PlumeDataPort::CollectLoadDependencies —
+// 09.20절 9.20.4)은 OpenForReference로 열어 Hard 의존 portLoadDependencies에 적는다: 열지 못하면
+// 그 진단(related = 그 에셋), 경로의 객체가 없으면 MissingDependency(related = 그 에셋)다.
+// 메시지 문구는 영어 로그로 남는다.
+//
+// 사용 예(호스트 — 명령 동안 처리기를 쥔다):
+//   PlumeSystemCookProcessor plumeCook(allocator);
+//   context.cookProcessors = {&RegisterPlumeSystemCookProcessor, &plumeCook};
+//
+// 수명: allocator는 처리기보다 오래 산다. 스레드: 쿠킹 실행기 스레드(Registry 소유 스레드)
+// 전용이다.
+namespace rocks {
+
+// 처리기 정체성이다(버전 1: PU5h3b2 첫 판, 2: PU6b cutout 교환, 3: PU8c2 포트 객체 사본
+// portObjects — Docs/Design/Plume/09-DataPorts/09.9-Pu8cPortCook.ko.md 9.9.6절, 4: PU8d2 포트
+// 이미터 의존으로 다시 컴파일 — 09.10-Pu8dPortRuntime.ko.md 9.10.8절, 5: PU8f5 포트 속성 읽기로
+// 다듬기를 막아 다시 컴파일 — 09.16-Pu8f5ParticleRead.ko.md 9.16.6절, 6: PU8g3a 포트 로드 의존
+// portLoadDependencies — 09.20-Pu8g3StaticMeshPort.ko.md 9.20.4절). 출력 배치가 바뀌면 버전을
+// 올린다(컴파일러·형식 버전은 설정 키가 담는다 — PlumeSystemCookVersions).
+inline constexpr NuggetProcessorId PlumeSystemCookProcessorId{
+    Guid{0x524f434b504c5359ull, 0x0000000000000001ull},
+    Guid{0x524f434b504c5356ull, 0x0000000000000006ull}};
+
+class ROCKS_PLUMECOOK_API PlumeSystemCookProcessor final : public CookProcessor {
+public:
+    // allocator는 Cook 동안 노드 등록표·해석기가 쓴다.
+    explicit PlumeSystemCookProcessor(Allocator& allocator) noexcept : allocator_(&allocator) {
+    }
+
+    NuggetProcessorId Identity() const noexcept override {
+        return PlumeSystemCookProcessorId;
+    }
+
+    // 버전 묶음(CurrentPlumeSystemCookVersions)을 쓴다.
+    void WriteSettingsKey(NuggetKeyWriter& writer,
+                          const AssetIndexEntry& entry) const noexcept override;
+
+    Result<void> Cook(CookContext& context) const noexcept override;
+
+private:
+    Allocator* allocator_;
+};
+
+// 쿠킹 처리기 등록이다(state = PlumeSystemCookProcessor*, 명령 동안 산다). 오류: null state
+// InvalidArgument, CookProcessorTable::Register의 오류.
+ROCKS_PLUMECOOK_API Result<void>
+RegisterPlumeSystemCookProcessor(void* state, CookProcessorTable& table) noexcept;
+
+} // namespace rocks

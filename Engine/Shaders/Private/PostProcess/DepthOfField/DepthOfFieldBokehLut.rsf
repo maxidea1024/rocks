@@ -1,0 +1,109 @@
+// 조리개 모양(bokeh) LUT 하나를 만드는 CS다(엔진 셰이더 타입 DepthOfFieldBokehLutCompute — Docs/Design/Renderer
+// 51.5.7절 PP2b, UE DOFBokehLUT.usf). 32 × 32이고 모양의 넓이는 늘 π다(CoC 반경 1인 원과 같다). 형식(lutOptions.x):
+//   0 모서리 배율: 중심이 UV (0, 0)이다. 방향마다 CoC 반경 → 날 모서리 거리 배율(r)이다.
+//   1 픽셀 → CoC: 중심이 texel (16, 16)이다. 전체 해상도 픽셀 offset마다 그 자리에 닿는 데 드는 CoC 반경(r)이다.
+//   2 표본 위치: 중심이 texel (16, 16)이다. 정사각 고리의 자리마다 gather 표본 위치(rg — 고리 간격 1)다.
+// 원 모양은 LUT가 없다. root 상수는 DepthOfFieldBokehLutRoot(C++ DepthOfFieldBokehLutConstants)다. CPU 짝은 Sandbox
+// DepthOfFieldGatherSelfTest다 — 식을 바꾸면 둘 다 바꾼다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldBokehLutParameters.rsh"
+#include "/Engine/Generated/RendererShaders/DepthOfFieldBokehLutConstants.rsh"
+#include "/Engine/Private/PostProcess/DepthOfField/DepthOfFieldCommon.rsh"
+
+static const int DepthOfFieldLutEdgeFactor = 0;
+static const int DepthOfFieldLutPixelToCoc = 1;
+static const int DepthOfFieldLutRounded = 2;
+static const float DepthOfFieldTwoPi = 6.28318530718;
+static const float DepthOfFieldPi = 3.14159265359;
+
+// 각(회전을 더한 값, 0 이상)에서 CoC 반경 1이 닿는 날 모서리까지의 거리다.
+float DepthOfFieldEdgeFactor(float angle) {
+    const float bladeAngle = DepthOfFieldTwoPi / float(DepthOfFieldBokehLutRoot.lutOptions.z);
+    const float alpha = angle - (floor(angle / bladeAngle) + 0.5) * bladeAngle;
+    float factor = DepthOfFieldBokehLutRoot.lutShape.z / cos(alpha);
+    if (DepthOfFieldBokehLutRoot.lutOptions.y == DepthOfFieldLutRounded) {
+        // 날 원 위의 점이다: t² + 2 d cos α · t + d² − r² = 0의 양수 해(r > d라 하나뿐이다).
+        const float radius = DepthOfFieldBokehLutRoot.lutBlade.x;
+        const float center = DepthOfFieldBokehLutRoot.lutBlade.y;
+        const float projected = center * cos(alpha);
+        factor = sqrt(max(projected * projected - center * center + radius * radius, 0.0)) - projected;
+    }
+
+    return factor;
+}
+
+// 정사각 고리 위 자리의 (고리 번호, 고리 안 순번)이다. 순번은 (r, 0)에서 시작해 반시계로 돌고 고리마다 8r개다.
+float2 DepthOfFieldSquareRing(float2 position) {
+    float2 turned = position;
+    float quarter = 0.0;
+    [unroll] for (uint corner = 0; corner < 3; ++corner) {
+        if (turned.x < 0.0 || turned.y < 0.0) {
+            turned = float2(turned.y, -turned.x);
+            quarter += 1.0;
+        }
+    }
+
+    const float ring = max(abs(turned.x), abs(turned.y));
+    const float along = turned.x > turned.y ? turned.y : 2.0 * ring - turned.x;
+    return float2(ring, quarter * 2.0 * ring + along);
+}
+
+// 정사각 고리의 자리에 대응하는 날 모서리 위 표본 위치다(고리 r = 모서리 × r).
+float2 DepthOfFieldKernelPosition(float2 square) {
+    const float bladeCount = float(DepthOfFieldBokehLutRoot.lutOptions.z);
+    const float bladeAngle = DepthOfFieldTwoPi / bladeCount;
+    const float rotation = DepthOfFieldBokehLutRoot.lutShape.x;
+    const float circumscribed = DepthOfFieldBokehLutRoot.lutShape.y;
+    const float2 ring = DepthOfFieldSquareRing(square);
+    // 홀수 고리는 반 칸 돌려 표본 사이 최소 거리를 넓힌다.
+    const float turn = (ring.y + frac(ring.x * 0.5)) / max(ring.x * 8.0, 1.0);
+    const float along = (turn + 0.5) * bladeCount;
+    const float blade = floor(along);
+    const float across = along - blade;
+    float2 unit = float2(0.0, 0.0);
+    if (DepthOfFieldBokehLutRoot.lutOptions.y == DepthOfFieldLutRounded) {
+        const float radius = DepthOfFieldBokehLutRoot.lutBlade.x;
+        const float halfAngle = asin(clamp(circumscribed / radius * sin(DepthOfFieldPi / bladeCount), 0.0, 1.0));
+        const float onBlade = halfAngle * (across * 2.0 - 1.0);
+        const float2 local =
+            float2(radius * cos(onBlade) - DepthOfFieldBokehLutRoot.lutBlade.y, radius * sin(onBlade));
+        const float middle = (blade + 0.5) * bladeAngle - rotation;
+        unit = float2(local.x * cos(middle) - local.y * sin(middle), local.x * sin(middle) + local.y * cos(middle));
+    } else {
+        const float first = blade * bladeAngle - rotation;
+        const float second = first + bladeAngle;
+        unit = circumscribed * lerp(float2(cos(first), sin(first)), float2(cos(second), sin(second)), across);
+    }
+
+    return float2(unit.x / DepthOfFieldBokehLutRoot.lutShape.w, unit.y) * ring.x;
+}
+
+[numthreads(8, 8, 1)]
+void DepthOfFieldBokehLutCompute(uint3 id : SV_DispatchThreadID) {
+    const float side = float(DepthOfFieldBokehLutSide);
+    const int format = DepthOfFieldBokehLutRoot.lutOptions.x;
+    float2 result = float2(0.0, 0.0);
+    if (format == DepthOfFieldLutEdgeFactor) {
+        float2 direction = float2(id.xy) + 0.5;
+        direction.x -= direction.x > side * 0.5 ? side : 0.0;
+        direction.y -= direction.y > side * 0.5 ? side : 0.0;
+        const float angle = atan2(direction.y, direction.x) + DepthOfFieldBokehLutRoot.lutShape.x + DepthOfFieldPi;
+        result.x = DepthOfFieldEdgeFactor(angle);
+    } else {
+        const float2 square = float2(id.xy) - side * 0.5;
+        if (format == DepthOfFieldLutPixelToCoc) {
+            const float2 kernel = float2(square.x * DepthOfFieldBokehLutRoot.lutShape.w, square.y);
+            const float reach = length(kernel);
+            // 중심은 방향이 없다(거리 0).
+            const float2 direction = reach > 0.0 ? kernel : float2(1.0, 0.0);
+            const float angle =
+                atan2(direction.y, direction.x) + DepthOfFieldBokehLutRoot.lutShape.x + DepthOfFieldPi;
+            // 전체 해상도 픽셀 하나는 CoC 반경 0.5다(CoC는 half 픽셀 기준).
+            result.x = 0.5 * reach / DepthOfFieldEdgeFactor(angle);
+        } else {
+            result = DepthOfFieldKernelPosition(square);
+        }
+    }
+
+    dofBokehLutTarget[id.xy] = float4(result, 0.0, 0.0);
+}

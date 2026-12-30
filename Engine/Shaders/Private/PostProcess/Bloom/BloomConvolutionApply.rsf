@@ -1,0 +1,30 @@
+// 커널 에너지로 장면과 bloom에 곱할 배율을 구하는 CS다(엔진 셰이더 타입 BloomConvolutionApplyCompute —
+// Docs/Design/Renderer 51.8.11절 PP5c, UE Bloom/BloomFinalizeApplyConstants.usf). 출력 (0, 0)은 장면 배율, (1, 0)은 bloom
+// 배율이고 채널마다 둘의 합이 커널의 색조다. root 상수는 BloomConvolutionApplyRoot(C++ BloomConvolutionApplyConstants)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/BloomConvolutionApplyConstants.rsh"
+#include "/Engine/Generated/RendererShaders/BloomConvolutionApplyParameters.rsh"
+
+// 채널 하나의 (장면 배율, bloom 배율)이다. 에너지가 없는 채널은 번지지 않는다.
+float2 BloomApplyChannel(float center, float scatter, float strongest) {
+    const float total = center + scatter;
+    if (total <= 0.0) {
+        return float2(1.0, 0.0);
+    }
+
+    const float share = saturate(scatter * BloomConvolutionApplyRoot.applyIntensity.x / total);
+    return saturate(total / strongest) * float2(1.0 - share, share);
+}
+
+[numthreads(1, 1, 1)]
+void BloomConvolutionApplyCompute() {
+    const float3 center = bloomApplyCenter.Load(int3(0, 0, 0)).rgb;
+    const float3 scatter = bloomApplyScatter.Load(int3(0, 0, 0)).rgb;
+    const float3 total = center + scatter;
+    const float strongest = max(total.r, max(total.g, total.b));
+    const float2 red = BloomApplyChannel(center.r, scatter.r, strongest);
+    const float2 green = BloomApplyChannel(center.g, scatter.g, strongest);
+    const float2 blue = BloomApplyChannel(center.b, scatter.b, strongest);
+    bloomApplyTarget[uint2(0, 0)] = float4(red.x, green.x, blue.x, 1.0);
+    bloomApplyTarget[uint2(1, 0)] = float4(red.y, green.y, blue.y, 1.0);
+}

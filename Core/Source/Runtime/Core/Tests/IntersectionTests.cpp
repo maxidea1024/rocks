@@ -1,26 +1,35 @@
 #include <Core/Math/Intersection.h>
+#include <Core/Math/RandomStream.h>
+#include <TestSupport/GeometryOracles.h>
 #include <TestSupport/Test.h>
+#include <Platform/Memory.h>
+#include <Platform/PlatformMath.h>
 
 using namespace rocks;
+namespace intersection_tests_file {
 
 namespace {
+
+using test::MinimizeConvex;
+using test::OracleHit;
+using test::OracleRaycast;
 
 // ---- 공용 도우미 ----
 template <typename T>
 T Infinity() noexcept {
     if constexpr (IsSameV<T, float>) {
-        return __builtin_huge_valf();
+        return platform::PlatformMath::Infinity<float>();
     } else {
-        return __builtin_huge_val();
+        return platform::PlatformMath::Infinity<double>();
     }
 }
 
 template <typename T>
 T QuietNaN() noexcept {
     if constexpr (IsSameV<T, float>) {
-        return __builtin_nanf("");
+        return platform::PlatformMath::QuietNaN<float>();
     } else {
-        return __builtin_nan("");
+        return platform::PlatformMath::QuietNaN<double>();
     }
 }
 
@@ -29,18 +38,18 @@ T QuietNaN() noexcept {
 template <typename T>
 T UlpAway(T value) noexcept {
     if constexpr (IsSameV<T, float>) {
-        return __builtin_bit_cast(float, __builtin_bit_cast(uint32, value) + 1u);
+        return platform::BitCast<float>(platform::BitCast<uint32>(value) + 1u);
     } else {
-        return __builtin_bit_cast(double, __builtin_bit_cast(uint64, value) + 1ull);
+        return platform::BitCast<double>(platform::BitCast<uint64>(value) + 1ull);
     }
 }
 
 template <typename T>
 T UlpToward(T value) noexcept {
     if constexpr (IsSameV<T, float>) {
-        return __builtin_bit_cast(float, __builtin_bit_cast(uint32, value) - 1u);
+        return platform::BitCast<float>(platform::BitCast<uint32>(value) - 1u);
     } else {
-        return __builtin_bit_cast(double, __builtin_bit_cast(uint64, value) - 1ull);
+        return platform::BitCast<double>(platform::BitCast<uint64>(value) - 1ull);
     }
 }
 
@@ -157,34 +166,6 @@ double MinD(double a, double b) noexcept {
     return a < b ? a : b;
 }
 
-// 볼록 함수의 최솟값을 황금분할 탐색으로 찾는다. f(m1) == f(m2)이면 [m1, m2]에 최소가 있으므로
-// high를 줄여도 된다. 90회 축소 후 구간 폭은 처음의 1e-18 수준이다.
-template <typename Function>
-double MinimizeConvex(double low, double high, Function function, double& argument) noexcept {
-    const double ratio = 0.61803398874989484820;
-    double m1 = high - (high - low) * ratio;
-    double m2 = low + (high - low) * ratio;
-    double f1 = function(m1);
-    double f2 = function(m2);
-    for (int iteration = 0; iteration < 90; ++iteration) {
-        if (f1 <= f2) {
-            high = m2;
-            m2 = m1;
-            f2 = f1;
-            m1 = high - (high - low) * ratio;
-            f1 = function(m1);
-        } else {
-            low = m1;
-            m1 = m2;
-            f1 = f2;
-            m2 = low + (high - low) * ratio;
-            f2 = function(m2);
-        }
-    }
-    argument = (low + high) * 0.5;
-    return function(argument);
-}
-
 // 무게중심 좌표 (u, v)에 대한 볼록 2차 함수를 중첩 삼분 탐색으로
 // 최소화한다(삼각형 위 최근접 oracle).
 double OracleTriangleDistanceSquared(const Vec3d& point, const Vec3d& a, const Vec3d& b,
@@ -256,53 +237,6 @@ double BoxSignedDistance(const Vec3d& local, const Vec3d& half) noexcept {
     const Vec3d outside(MaxD(q.x, 0.0), MaxD(q.y, 0.0), MaxD(q.z, 0.0));
     const double inside = MinD(MaxD(q.x, MaxD(q.y, q.z)), 0.0);
     return outside.Length() + inside;
-}
-
-struct OracleHit {
-    enum Kind {
-        Miss,
-        Hit,
-        Inside,
-        Ambiguous
-    };
-    Kind kind;
-    double distance;
-};
-
-// signed distance 함수가 볼록이면 ray 위에서도 볼록이다. 최소값의 부호로 Hit/Miss를 정하고 첫 근을
-// 이분법으로 찾는다. 경계에서 margin 이내인 경우는 판정하지 않는다(Ambiguous).
-template <typename Sdf>
-OracleHit OracleRaycast(const Vec3d& origin, const Vec3d& direction, double maxDistance,
-                        double margin, Sdf sdf) noexcept {
-    auto along = [&](double t) { return sdf(origin + direction * t); };
-    const double startValue = along(0.0);
-    if (startValue < -margin) {
-        return {OracleHit::Inside, 0.0};
-    }
-    if (startValue <= margin) {
-        return {OracleHit::Ambiguous, 0.0};
-    }
-
-    double nearest = 0.0;
-    const double minimum = MinimizeConvex(0.0, maxDistance, along, nearest);
-    if (minimum > margin) {
-        return {OracleHit::Miss, 0.0};
-    }
-    if (minimum >= -margin) {
-        return {OracleHit::Ambiguous, 0.0};
-    }
-
-    double low = 0.0;
-    double high = nearest;
-    for (int iteration = 0; iteration < 100; ++iteration) {
-        const double middle = (low + high) * 0.5;
-        if (along(middle) > 0.0) {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    return {OracleHit::Hit, (low + high) * 0.5};
 }
 
 // 두 OrientedBox의 15개 후보 축(면 6, 모서리 외적 9)에 꼭짓점을 직접 투영해 최대 간격을 구한다.
@@ -565,6 +499,29 @@ void CheckRayTriangle() {
     CHECK(Raycast(Ray<T>(V<T>(0.25, 0.25, 1), Vector3<T>::Down()), triangle, Infinity<T>(),
                   TriangleSides::FrontOnly)
               .IsHit());
+
+    // UE 대조 golden(cm): 원점 근처에서 +X를 보는 카메라를 향한 렌더 메시 삼각형 A(100,0,0),
+    // B(100,10,0), C(100,0,10)는 UE 렌더 앞면 normal (C - A) x (B - A) = (-100, 0, 0)이
+    // 카메라 쪽이다(MeshDescription.cpp:1311-1313). 기하 앞면은 UE FPlane·Chaos FTriangle과 같은
+    // (B - A) x (C - A) = +X 쪽이므로 (A, B, C) 그대로는 FrontOnly에서 뒷면이고, 렌더 앞면으로
+    // 판정하려면 (A, C, B)로 넘긴다.
+    const Vector3<T> meshA = V<T>(100, 0, 0);
+    const Vector3<T> meshB = V<T>(100, 10, 0);
+    const Vector3<T> meshC = V<T>(100, 0, 10);
+    const Ray<T> cameraRay(V<T>(0, 2, 2), Vector3<T>::Forward());
+    CHECK(Raycast(cameraRay, Triangle<T>(meshA, meshB, meshC), Infinity<T>(),
+                  TriangleSides::FrontOnly)
+              .result == QueryResult::Miss);
+    const RayHit<T> renderFront = Raycast(cameraRay, Triangle<T>(meshA, meshC, meshB),
+                                          Infinity<T>(), TriangleSides::FrontOnly);
+    REQUIRE(renderFront.IsHit());
+    CHECK(renderFront.distance == 100);
+    CHECK(renderFront.point == V<T>(100, 2, 2));
+    CHECK(renderFront.normal == V<T>(-1, 0, 0));
+    const RayHit<T> twoSided = Raycast(cameraRay, Triangle<T>(meshA, meshB, meshC));
+    REQUIRE(twoSided.IsHit());
+    CHECK(twoSided.distance == 100);
+    CHECK(twoSided.normal == V<T>(-1, 0, 0));
 
     // 변·꼭짓점 위는 Hit, 변에서 최소 subnormal만큼 밖이면 Miss다.
     const RayHit<T> edge = Raycast(Ray<T>(V<T>(0.5, 0, 1), Vector3<T>::Down()), triangle);
@@ -1967,7 +1924,7 @@ TEST(IntersectionReviewRayPlaneOverflowIsMiss) {
 }
 
 TEST(IntersectionReviewBoxExpandKeepsNaN) {
-    const float nan = __builtin_nanf("");
+    const float nan = platform::PlatformMath::QuietNaN<float>();
     Box<float> box = Box<float>::Empty().ExpandedToInclude(Vec3(nan, 0.0f, 0.0f));
     CHECK(!box.IsValid());
     box = box.ExpandedToInclude(Vec3(1.0f, 1.0f, 1.0f));
@@ -2037,3 +1994,212 @@ TEST(IntersectionRereviewTriangleStartContact) {
                    detail::GeometryInfinity<double>(), TriangleSides::FrontOnly)
                .IsHit());
 }
+
+namespace {
+
+// 단위 cube [0, 1]^3을 안쪽 normal 평면 6개로 만든다. mirror가 참이면 x축을 뒤집은 좌표계(x →
+// −x)에서 같은 영역을 만든다(판정이 좌표계 손잡이와 무관한지 본다).
+template <typename T>
+ConvexVolume<T> UnitCubeVolume(bool mirror) noexcept {
+    const T sign = mirror ? static_cast<T>(-1) : static_cast<T>(1);
+    const Plane<T> planes[] = {
+        Plane<T>(Vector3<T>(sign, 0, 0), 0), Plane<T>(Vector3<T>(-sign, 0, 0), -1),
+        Plane<T>(Vector3<T>(0, 1, 0), 0),    Plane<T>(Vector3<T>(0, -1, 0), -1),
+        Plane<T>(Vector3<T>(0, 0, 1), 0),    Plane<T>(Vector3<T>(0, 0, -1), -1),
+    };
+    auto volume = ConvexVolume<T>::TryMake(planes);
+    return volume ? volume.Value() : ConvexVolume<T>{};
+}
+
+template <typename T>
+Box<T> MirroredBox(const Box<T>& box, bool mirror) noexcept {
+    if (!mirror) {
+        return box;
+    }
+    return Box<T>(Vector3<T>(-box.max.x, box.min.y, box.min.z),
+                  Vector3<T>(-box.min.x, box.max.y, box.max.z));
+}
+
+template <typename T>
+void CheckConvexVolumeClassification() {
+    const bool mirrors[] = {false, true};
+    for (const bool mirror : mirrors) {
+        const ConvexVolume<T> cube = UnitCubeVolume<T>(mirror);
+        REQUIRE(cube.IsValid() && cube.Planes().Size() == 6);
+        const auto classify = [&](const Box<T>& box) noexcept {
+            return ClassifyContainment(cube, MirroredBox(box, mirror));
+        };
+        CHECK(classify(Box<T>(V<T>(0.2, 0.2, 0.2), V<T>(0.8, 0.8, 0.8))) == Containment::Inside);
+        // 닫힌 포함: 경계에 붙은 box와 꼭짓점의 점도 Inside다.
+        CHECK(classify(Box<T>(V<T>(0, 0, 0), V<T>(1, 1, 1))) == Containment::Inside);
+        CHECK(classify(Box<T>(V<T>(1, 1, 1), V<T>(1, 1, 1))) == Containment::Inside);
+        // 면 접촉은 교차다(Outside는 엄격).
+        CHECK(classify(Box<T>(V<T>(1, 0.5, 0.5), V<T>(2, 0.6, 0.6))) == Containment::Intersecting);
+        CHECK(classify(Box<T>(V<T>(0.5, 0.5, 0.5), V<T>(2, 0.6, 0.6))) ==
+              Containment::Intersecting);
+        CHECK(classify(Box<T>(V<T>(1.25, 0.5, 0.5), V<T>(2, 0.6, 0.6))) == Containment::Outside);
+        CHECK(classify(Box<T>(V<T>(0.5, -3, 0.5), V<T>(0.6, -0.25, 0.6))) == Containment::Outside);
+        // 두 평면 바깥(대각선 쪽)도 한 평면이라도 엄격히 바깥이면 Miss다.
+        CHECK(Overlap(cube, MirroredBox(Box<T>(V<T>(1.1, 1.1, 0.5), V<T>(1.2, 1.2, 0.6)),
+                                        mirror)) == QueryResult::Miss);
+
+        const auto sphere = [&](double x, double y, double z, double radius) noexcept {
+            const double mirroredX = mirror ? -x : x;
+            return ClassifyContainment(cube,
+                                       Sphere<T>(V<T>(mirroredX, y, z), static_cast<T>(radius)));
+        };
+        CHECK(sphere(0.5, 0.5, 0.5, 0.25) == Containment::Inside);
+        CHECK(sphere(0.5, 0.5, 0.5, 0.5) == Containment::Inside);
+        CHECK(sphere(1.5, 0.5, 0.5, 0.5) == Containment::Intersecting);
+        CHECK(sphere(1.5, 0.5, 0.5, 0.25) == Containment::Outside);
+        CHECK(Overlap(cube, Sphere<T>(V<T>(mirror ? -1.5 : 1.5, 0.5, 0.5), static_cast<T>(0.5))) ==
+              QueryResult::Hit);
+    }
+
+    // 입력 오류: 평면 없는 영역, 역전 box, 음수 반지름.
+    const ConvexVolume<T> empty;
+    CHECK(!empty.IsValid());
+    const ConvexVolume<T> cube = UnitCubeVolume<T>(false);
+    CHECK(ClassifyContainment(empty, Box<T>(V<T>(0, 0, 0), V<T>(1, 1, 1))) ==
+          Containment::InvalidInput);
+    CHECK(ClassifyContainment(cube, Box<T>(V<T>(1, 0, 0), V<T>(0, 1, 1))) ==
+          Containment::InvalidInput);
+    CHECK(ClassifyContainment(cube, Sphere<T>(V<T>(0, 0, 0), static_cast<T>(-1))) ==
+          Containment::InvalidInput);
+    CHECK(Overlap(empty, Sphere<T>(V<T>(0, 0, 0), static_cast<T>(1))) == QueryResult::InvalidInput);
+}
+
+template <typename T>
+void CheckSphereContainsBox() {
+    const Sphere<T> sphere(V<T>(0, 0, 0), static_cast<T>(2));
+    CHECK(ClassifyContainment(sphere, Box<T>(V<T>(-1, -1, -1), V<T>(1, 1, 1))) ==
+          Containment::Inside);
+    // 가장 먼 꼭짓점이 표면 위(거리 정확히 2)여도 Inside다.
+    CHECK(ClassifyContainment(sphere, Box<T>(V<T>(0, 0, 0), V<T>(2, 0, 0))) == Containment::Inside);
+    CHECK(ClassifyContainment(sphere, Box<T>(V<T>(1, 1, 1), V<T>(3, 3, 3))) ==
+          Containment::Intersecting);
+    // 표면에 닿는 box는 Outside가 아니다.
+    CHECK(ClassifyContainment(sphere, Box<T>(V<T>(2, 0, 0), V<T>(3, 1, 1))) ==
+          Containment::Intersecting);
+    CHECK(ClassifyContainment(sphere, Box<T>(V<T>(2.25, 0, 0), V<T>(3, 1, 1))) ==
+          Containment::Outside);
+    CHECK(ClassifyContainment(Sphere<T>(V<T>(0, 0, 0), static_cast<T>(-1)),
+                              Box<T>(V<T>(0, 0, 0), V<T>(1, 1, 1))) == Containment::InvalidInput);
+}
+
+// 단조성: box A ⊆ B이면 B가 Inside일 때 A도 Inside이고, A가 Outside가 아니면 B도 Outside가 아니다.
+// 면을 공유하는 경우(A의 면 좌표가 B와 같음)와 Raycast(A Hit ⇒ B Hit, B 진입 ≤ A 진입)도 본다.
+// 공간 인덱스가 노드 확장 경계로 가지를 칠 때 프록시를 놓치지 않게 하는 성질이다.
+void CheckContainmentMonotonicity() {
+    RandomStream random(0xC0417u);
+    const auto uniform = [&](double low, double high) noexcept {
+        return low + (high - low) * random.NextDouble01();
+    };
+    // 축 평행 단위 벡터 6개 중 하나다(축 평행 normal·방향과 −0 성분을 섞는다).
+    const auto axis = [&]() noexcept {
+        const uint32 pick = random.NextUInt32Below(6);
+        const double sign = pick < 3 ? 1.0 : -1.0;
+        const double zero = random.NextUInt32Below(2) == 0 ? 0.0 : -0.0;
+        return Vec3d(pick % 3 == 0 ? sign : zero, pick % 3 == 1 ? sign : zero,
+                     pick % 3 == 2 ? sign : zero);
+    };
+    // 바깥 box의 면을 절반 확률로 안쪽 box와 같은 좌표에 둔다(면 공유).
+    const auto grow = [&]() noexcept {
+        return random.NextUInt32Below(2) == 0 ? 0.0 : uniform(0, 1);
+    };
+    uint32 violations = 0;
+    uint32 sharedFaces = 0;
+    uint32 rayHits = 0;
+    for (uint32 trial = 0; trial < 6000; ++trial) {
+        Plane<double> planes[5];
+        for (Plane<double>& plane : planes) {
+            if (random.NextUInt32Below(3) == 0) {
+                plane = Plane<double>(axis(), uniform(-5, 5));
+                continue;
+            }
+            const Vec3d normal(uniform(-1, 1), uniform(-1, 1), uniform(-1, 1));
+            auto made = Plane<double>::TryMake(normal + Vec3d(1.0e-3, 0, 0), uniform(-5, 5));
+            plane = made ? made.Value() : Plane<double>();
+        }
+        auto volume = ConvexVolume<double>::TryMake(planes);
+        const Sphere<double> sphere(Vec3d(uniform(-3, 3), uniform(-3, 3), uniform(-3, 3)),
+                                    uniform(0, 4));
+        const Vec3d lowA(uniform(-6, 6), uniform(-6, 6), uniform(-6, 6));
+        const Box<double> inner(lowA, lowA + Vec3d(uniform(0, 3), uniform(0, 3), uniform(0, 3)));
+        const Box<double> outer(inner.min - Vec3d(grow(), grow(), grow()),
+                                inner.max + Vec3d(grow(), grow(), grow()));
+        sharedFaces += (outer.min.x == inner.min.x || outer.max.y == inner.max.y) ? 1u : 0u;
+        if (!volume) {
+            continue;
+        }
+        const Containment a = ClassifyContainment(volume.Value(), inner);
+        const Containment b = ClassifyContainment(volume.Value(), outer);
+        violations += (b == Containment::Inside && a != Containment::Inside) ? 1u : 0u;
+        violations += (a != Containment::Outside && b == Containment::Outside) ? 1u : 0u;
+        const Containment c = ClassifyContainment(sphere, inner);
+        const Containment d = ClassifyContainment(sphere, outer);
+        violations += (d == Containment::Inside && c != Containment::Inside) ? 1u : 0u;
+        violations += (c != Containment::Outside && d == Containment::Outside) ? 1u : 0u;
+
+        // Raycast 단조성: 안쪽 box에 닿으면 바깥 box에도 닿고, 바깥 진입 거리가 작거나 같다. 원점을
+        // 안쪽 box 면 위에 두는 경우와 축 평행 방향을 섞는다.
+        Vec3d origin(uniform(-9, 9), uniform(-9, 9), uniform(-9, 9));
+        if (random.NextUInt32Below(4) == 0) {
+            origin.x = inner.min.x;
+        }
+        const Vec3d direction =
+            random.NextUInt32Below(3) == 0
+                ? axis()
+                : (inner.Center() - origin + Vec3d(uniform(-1, 1), uniform(-1, 1), uniform(-1, 1)));
+        auto ray = Ray<double>::TryMake(origin, direction);
+        if (!ray) {
+            continue;
+        }
+        const double maxDistance = random.NextUInt32Below(3) == 0 ? uniform(0, 20) : 1.0e30;
+        const RayHit<double> innerHit = Raycast(ray.Value(), inner, maxDistance);
+        const RayHit<double> outerHit = Raycast(ray.Value(), outer, maxDistance);
+        if (innerHit.IsHit()) {
+            ++rayHits;
+            violations += !outerHit.IsHit() ? 1u : 0u;
+            violations += outerHit.IsHit() && outerHit.distance > innerHit.distance ? 1u : 0u;
+        }
+    }
+    CHECK(violations == 0);
+    CHECK(sharedFaces > 1000 && rayHits > 500);
+}
+
+} // namespace
+
+TEST(IntersectionConvexVolumeMakeValidatesPlanes) {
+    const Plane<double> good[] = {Plane<double>(Vec3d(0, 0, 1), 0)};
+    CHECK(ConvexVolume<double>::TryMake(good));
+    CHECK(!ConvexVolume<double>::TryMake(Span<const Plane<double>>()));
+    const Plane<double> notUnit[] = {Plane<double>(Vec3d(0, 0, 2), 0)};
+    CHECK(!ConvexVolume<double>::TryMake(notUnit));
+    const Plane<double> nonFinite[] = {
+        Plane<double>(Vec3d(0, 0, 1), platform::PlatformMath::QuietNaN<double>())};
+    CHECK(!ConvexVolume<double>::TryMake(nonFinite));
+    Plane<double> tooMany[ConvexVolumeMaxPlanes + 1];
+    CHECK(!ConvexVolume<double>::TryMake(tooMany));
+    CHECK(ConvexVolume<double>::TryMake(Span<const Plane<double>>(tooMany, ConvexVolumeMaxPlanes)));
+    // 정밀도 변환은 명시적이다.
+    auto made = ConvexVolume<double>::TryMake(good);
+    REQUIRE(made);
+    const ConvexVolume<float> narrow(made.Value());
+    CHECK(narrow.IsValid() && narrow.planeCount == 1 && narrow.planes[0].normal.z == 1.0f);
+}
+
+TEST(IntersectionConvexVolumeClassifiesBoxAndSphere) {
+    CheckConvexVolumeClassification<float>();
+    CheckConvexVolumeClassification<double>();
+}
+
+TEST(IntersectionSphereContainmentOfBox) {
+    CheckSphereContainsBox<float>();
+    CheckSphereContainsBox<double>();
+}
+
+TEST(IntersectionContainmentIsMonotoneUnderBoxGrowth) {
+    CheckContainmentMonotonicity();
+}
+} // namespace intersection_tests_file

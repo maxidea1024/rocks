@@ -1,0 +1,593 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::alphamapType",
+      "id": "0d44ca5bb7014f5db6b8dcbc565ba9b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::applyWithoutMovingPaint",
+      "id": "4451bc5f5dd14da48ce6dbb607e0e7ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::applyWithoutMovingSculpt",
+      "id": "a42d490794f04fbd8c693d3cef71f992",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::brushComponentIncludesBorder",
+      "id": "15b932fe7eb14853bc4df51063f96921",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::brushComponentSize",
+      "id": "a92697e37aa84a26ba15625bca5d1f8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::brushImage",
+      "id": "8ae1aa4ad63c4e47a7ec5f73af5270bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::brushTexture",
+      "id": "3328d0d85f58435694d5762eaad3a5d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::importTransform",
+      "id": "65ae5664add44bedb8335a602c439bb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::layerInfoFolder",
+      "id": "e42062f64cf44b6880d8006f5d570dce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::material",
+      "id": "c17b495eaf0b470bb358ea5ade1483ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::mirror",
+      "id": "c0ebc8010d4e4b3f82024d4e37d38bc3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::newRegionGridSize",
+      "id": "af015d5944de4542b38e6253217b2434",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::paint",
+      "id": "67c04dc03fd84249862b5258de9c7bd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::region",
+      "id": "fd7ffd31679b42ce9b5f8b5811ac473f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::resizeMode",
+      "id": "7d2b04f787c540d0bc54e03c26ae5b53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::sculpt",
+      "id": "8bba8aeb4a6c402abc4a7ebb8e9f6eb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::showsUnusedLayers",
+      "id": "4b52436cb9054ddf90fd7e079d2ce4a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::splineAutoRotates",
+      "id": "43337fadd7684011a075305b37ab5360",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::splineRotatesForward",
+      "id": "6ff764395fff430f8ed0271435288a84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::terrainEditorControlType",
+      "id": "101ebfcc2a84466880ae8d86facd69ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditorUserSettings::usesLayerInfoFolder",
+      "id": "2c3aec717d724ebfbadf87e8179a96c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerFileSettings::exportFile",
+      "id": "27b8817a9570482b88ef3bfc61160b44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerFileSettings::importFile",
+      "id": "1712912d33264259b9ef7d0683902a8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerFileSettings::isSelected",
+      "id": "777b4ab26e394b1ebc5a8f17ee287e2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerFileSettings::layerName",
+      "id": "021f3a6e29aa4db5b8ef5f577b45efab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainNewLayerSettings::file",
+      "id": "d692b9677592472796fcb52fefe0edb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainNewLayerSettings::layerInfo",
+      "id": "211c9c0113ed4017945bdc8a1da51f13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainNewLayerSettings::layerName",
+      "id": "699ecb69bec34f9ab8f6e43d195ec269",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegionToolValues::copiesAllLayers",
+      "id": "9641ed08d6984f6b88dcbad0b371b214",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegionToolValues::pasteMode",
+      "id": "077adaeb07e04e2bbe3f28f258dba2a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegionToolValues::smoothsEdge",
+      "id": "a8bac4104f304ba2a09221a6b28bee52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainRegionToolValues::snap",
+      "id": "16cc9296d5f546a5afee110db9875373",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::alphamapType",
+      "id": "f2e5e6869225430fab200258e38bae25",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::applyWithoutMovingPaint",
+      "id": "49d35818d95f4cb4a94929ce33df5c56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::applyWithoutMovingSculpt",
+      "id": "860cbf15e7e444e8a417c67982a14777",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::brushComponentIncludesBorder",
+      "id": "1b052dd8f15a465aa5f8add2416511c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::brushComponentSize",
+      "id": "2c7135d96f6d4b9c80fbeb0690ebdfc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::brushImage",
+      "id": "fca2a54f64ce4a378df8b06806034015",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::brushTexture",
+      "id": "eaea80e4fb9b4869952654abdd71e100",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::componentCount",
+      "id": "2e611db3133242b88c29cee900872b30",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::exportEditLayer",
+      "id": "6e50ce1e17ed4ab886e1626e29b07c96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::exportSingleFile",
+      "id": "1c30c36fa593486d8f7c1e704b7d1967",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::flipYAxis",
+      "id": "ac2fe273d2e640798f1656faf5baaeae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::heightmapExportFile",
+      "id": "9644057ec83e40168e23b1a4610b9df2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::heightmapFile",
+      "id": "6b49dff0aa9b4599a6c3f565c6782b5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::importPosition",
+      "id": "72807114afe846f68866b0960b52774a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::importTransform",
+      "id": "008d6efc30884e80801bcc1cc11c1c7f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::layerFiles",
+      "id": "7a3fbedf86f24379bb93e91fa1ad877c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::layerInfoFolder",
+      "id": "b04169a48c4e4674961ace06c31ec50b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::location",
+      "id": "8b115e0d037841e18d0ac2e36a25d634",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::material",
+      "id": "9f2a4eab07d64318bdd688a3bc6f3349",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::mirror",
+      "id": "4700fe30ab8d4c6abdc2c405bd5f14fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::mirrorPoint",
+      "id": "19dd4bbc30bd411ba2f3088620e32cbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::newLayers",
+      "id": "c4c8a7df2ecc481aa923f01bb2b8e53a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::newRegionGridSize",
+      "id": "a19fef7cf3ff448fa83bac0b416918a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::paint",
+      "id": "8322d0bc70bb4a8dabd5072faddaa07d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::quadsPerSection",
+      "id": "eb8a7778afc8454f85a4a8e30a02961e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::region",
+      "id": "2bd899e777214c52b22b8a147f7defcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionHeightBase",
+      "id": "7ddf1363e20640998c8721e64ca64bf7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionHeightScale",
+      "id": "2679950f169c416b8e827c15f364a0d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionHeightmapFile",
+      "id": "e041deedf94b45c69e06188214540d7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionLayerFiles",
+      "id": "129b796642de4cd6a27b9010d56700c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionLocation",
+      "id": "a8dfcbfaae244301b2addcfe15513b6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionRotation",
+      "id": "797aa11975b04aeb93bacf3c348333f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::regionSize",
+      "id": "ca8e49c907d94411bbea68aae2667057",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::resizeGridSize",
+      "id": "0ebbd5adab3f49b885663fd3717a7e40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::resizeMode",
+      "id": "9d0acd62bab74ceb8155dfc55e20bcf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::resizeQuadsPerSection",
+      "id": "7352ac0ebdd54841932ca8740acf6698",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::resizeSectionsPerComponent",
+      "id": "e768c0c87ab64f3d8510805544666cfc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::rotation",
+      "id": "cbde2bf1dc4e4c278acb45bf54090b70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::scale",
+      "id": "d57cf9c77be04fa589e0755f5e337c84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::scriptBrush",
+      "id": "8a3fdec77ada4018a1698fe0b10a8ce0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::sculpt",
+      "id": "5f24f069a7204520b06d6e234aabd9a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::sectionsPerComponent",
+      "id": "fb5de5747fa346a7b4ac6bd133ee6158",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::showsUnusedLayers",
+      "id": "b3575976da7f4e16a6a89de28cae2067",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::usesHeightmapFile",
+      "id": "044c0851f03f4404b605cba860edceca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainToolSettings::usesLayerInfoFolder",
+      "id": "b469fce8ec2b4339bfc614b92d33026e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainEditorControlType",
+      "id": "9aaa031a29954afd832fe9b08b0108cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainEditorUserSettings",
+      "id": "77d742edc9b94a639ea13c6c250b05b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainLayerFileSettings",
+      "id": "49994779152a4b6590cef204289b3a67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainNewLayerSettings",
+      "id": "f6c25f6aeb0f4b6392e1e3d4e8bb9251",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainRegionSnap",
+      "id": "00172a0558b94e7da788aa26be4855fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainRegionToolValues",
+      "id": "6a2cae99d3dd43d3a8a1bb019ef0f763",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainToolSettings",
+      "id": "e7153cb95cb3419fbcd5fa9a8352679c",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

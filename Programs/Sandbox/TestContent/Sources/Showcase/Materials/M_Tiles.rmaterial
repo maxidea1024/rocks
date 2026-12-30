@@ -1,0 +1,158 @@
+// Material showcase (MaterialSystem 20.4): Tiles: albedo and normal map textures (generated) tiled 4 x 2.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "01983e2e-2ebe-590f-9386-2e00291decd0",
+    "graphs": [
+      {
+        "id": "01983e2e-2ebe-590f-9386-2e00291decd0",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "8082b60a-40ab-5ccf-a5a7-7cd4b78150d0",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "8b4e2d0a-8af1-5966-a4ec-bf0ea6ceb043",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 4.0,
+                "vTiling": 2.0
+              }
+            }
+          },
+          {
+            "id": "b4ebe7d9-8d4c-5695-9bae-783f3f34c58e",
+            "type": "Material.TextureSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleProperties",
+              "value": {
+                "texture": {
+                  "assetId": "f9faa8a0-d0c3-5ff8-a160-9ef159c00ae9",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Color",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          },
+          {
+            "id": "d51deb3a-2dc6-5650-b053-a19ef916fc40",
+            "type": "Material.TextureSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleProperties",
+              "value": {
+                "texture": {
+                  "assetId": "ae4422a3-7f2b-516e-9365-4c5c43bab358",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Normal",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          },
+          {
+            "id": "9126c72d-2a34-545f-8d6c-8641111baae1",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "afc3082f-3152-5f32-b0df-0dfba3cfa17a",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "8b4e2d0a-8af1-5966-a4ec-bf0ea6ceb043",
+              "Result"
+            ],
+            "to": [
+              "b4ebe7d9-8d4c-5695-9bae-783f3f34c58e",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "8b4e2d0a-8af1-5966-a4ec-bf0ea6ceb043",
+              "Result"
+            ],
+            "to": [
+              "d51deb3a-2dc6-5650-b053-a19ef916fc40",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "b4ebe7d9-8d4c-5695-9bae-783f3f34c58e",
+              "RGB"
+            ],
+            "to": [
+              "9126c72d-2a34-545f-8d6c-8641111baae1",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "afc3082f-3152-5f32-b0df-0dfba3cfa17a",
+              "Result"
+            ],
+            "to": [
+              "9126c72d-2a34-545f-8d6c-8641111baae1",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "d51deb3a-2dc6-5650-b053-a19ef916fc40",
+              "RGB"
+            ],
+            "to": [
+              "9126c72d-2a34-545f-8d6c-8641111baae1",
+              "Normal"
+            ]
+          },
+          {
+            "from": [
+              "9126c72d-2a34-545f-8d6c-8641111baae1",
+              "Result"
+            ],
+            "to": [
+              "8082b60a-40ab-5ccf-a5a7-7cd4b78150d0",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

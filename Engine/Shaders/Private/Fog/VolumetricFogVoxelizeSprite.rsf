@@ -1,0 +1,91 @@
+// sprite 입자의 Volume 머티리얼 voxel화다(머티리얼 셰이더 타입 VolumetricFogVoxelizeSpriteVertex·
+// VolumetricFogVoxelizeSpritePixel — Docs/Design/Renderer 53.13d절 FU13d, UE VolumetricFogVoxelization.usf의
+// PRIMITIVE_SPHERE_MODE). 정점 입력은 PlumeSprite만이다. 입자 하나를 구로 보고, 구가 덮는 slice마다 sprite 정점을
+// 그 slice에서 구를 자른 원의 크기로 줄여 atlas tile에 놓는다. 출력과 혼합은 상자(VolumetricFogVoxelizePixel)와
+// 같다.
+//
+// instance 번호 = 입자 순번 × slice 수 + 입자의 near slice부터 센 순번이다. slice 수는 C++가 물체 bounds로 구해
+// MeshDraw.texCoordCount로 준다(sprite 정점 입력은 이 칸을 읽지 않는다). slice 번호는 pass 전용 값
+// (tangentToWorld0.w)으로 픽셀 단계에 넘긴다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+// 구 불투명도 머티리얼도 sprite를 앞으로 당기지 않는다(셀 위치로 평가한다).
+#define MATERIAL_PASS_FOG_VOXELIZE 1
+
+#include "/Engine/Private/BasePass/MeshPassCommon.rsh"
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#include "/Engine/Private/Fog/VolumetricFogCell.rsh"
+#include "/Engine/Private/Fog/VolumetricFogVoxelizeCommon.rsh"
+#include "/Engine/Private/Fog/VolumetricFogVoxelizeMedium.rsh"
+
+// clip 위치를 slice tile 안 atlas clip 위치로 옮긴다. slice 평면은 화면과 나란해 w가 모든 정점에서 같으므로 나눈 뒤
+// 보간해도 값이 같다.
+float4 VolumetricFogVoxelAtlasPosition(uint slice, float4 clipPosition) {
+    const float2 uv = clipPosition.xy / clipPosition.w * float2(0.5, -0.5) + 0.5;
+    const float2 cell = uv * renderSize / float(volumetricFogGridSize.w);
+    const float2 texel = float2(VolumetricFogVoxelTileOrigin(slice)) + cell;
+    const float2 extent = float2(VolumetricFogVoxelAtlasExtent());
+    return float4(texel.x / extent.x * 2.0 - 1.0, 1.0 - texel.y / extent.y * 2.0, 0.5, 1.0);
+}
+
+uint VolumetricFogVoxelSliceAt(float viewDepth) {
+    const int lastSlice = int(max(volumetricFogGridSize.z, 1u)) - 1;
+    return uint(clamp(int(VolumetricFogSliceFromDepth(viewDepth)), 0, lastSlice));
+}
+
+VertexInputVaryings VolumetricFogVoxelizeSpriteVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    const uint slicesPerParticle = max(MeshDraw.texCoordCount, 1u);
+    const VertexInputIntermediates intermediates = VertexInputGetIntermediates(input, instanceId / slicesPerParticle);
+    // CustomizedUv와 정점 보간 값만 쓴다. WPO는 적용하지 않는다(UE와 같다).
+    const MaterialVertexInputs vertexInputs = VertexInputGetMaterialVertexInputs(input, intermediates);
+    MaterialVertexResult result = (MaterialVertexResult)0;
+    EvaluateMaterialVertex(vertexInputs, result);
+
+    const float3 center = MaterialPassParticleCenter();
+    const float centerDepth = mul(float4(center, 1.0), translatedWorldToView).z;
+    const float radius = MaterialPassParticle.finite ? MaterialPassParticleRadiusValue() : 0.0;
+    const uint slice = VolumetricFogVoxelSliceAt(centerDepth - radius) + instanceId % slicesPerParticle;
+    const float sliceDepth = VolumetricFogDepthFromSlice(float(slice) + VolumetricFogVoxelCellCenter.z);
+    const float depthOffset = sliceDepth - centerDepth;
+    const float sliceRadiusSquared = radius * radius - depthOffset * depthOffset;
+    float4 position = float4(0.0, 0.0, 0.0, 1.0);
+    if (radius > 0.0 && slice <= VolumetricFogVoxelSliceAt(centerDepth + radius) && sliceRadiusSquared > 0.0) {
+        // 정점의 view xy만 원의 크기로 줄이고 깊이는 slice에 맞춘다. 셀 위치처럼 TAA jitter가 없는 행렬로 투영한다.
+        const float3 right = ParticleMatrixColumn(translatedWorldToView, 0u);
+        const float3 up = ParticleMatrixColumn(translatedWorldToView, 1u);
+        const float3 forward = ParticleMatrixColumn(translatedWorldToView, 2u);
+        const float3 toVertex = intermediates.translatedWorldPosition - center;
+        const float scale = sqrt(sliceRadiusSquared) / radius;
+        const float3 onSlice = center + right * (dot(toVertex, right) * scale) + up * (dot(toVertex, up) * scale) +
+                               forward * depthOffset;
+        position = VolumetricFogVoxelAtlasPosition(slice, mul(float4(onSlice, 1.0), translatedWorldToClipNoJitter));
+    }
+
+    VertexInputVaryings varyings =
+        VertexInputGetVaryings(input, intermediates, result, intermediates.translatedWorldPosition, position);
+    varyings.tangentToWorld0.w = float(slice);
+    return varyings;
+}
+
+void VolumetricFogVoxelizeSpritePixel(VertexInputVaryings varyings, out float4 outScattering : SV_Target0,
+                                      out float4 outEmissive : SV_Target1) {
+    const uint3 cell = VolumetricFogVoxelCellAt(uint2(varyings.position.xy));
+    float viewDepth;
+    const float3 translated = VolumetricFogCellPositionAt(cell, VolumetricFogVoxelCellCenter, viewDepth);
+    // 위치 값은 모두 셀 중심이다(UE CalcMaterialParameters가 SvPosition에서 되구한다).
+    varyings.translatedWorldPosition = translated;
+#if MATERIAL_USES_WPO
+    varyings.translatedWorldPositionNoOffsets = translated;
+#endif
+    varyings.position = VolumetricFogVoxelSvPosition(cell, GpuSceneClipPosition(translated));
+    const MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, true);
+    const SurfaceAttributes surface = EvaluateMaterialSurface(inputs);
+
+    // 구 안만 남긴다(UE ComputeVolumeShapeMasking). 이웃 tile로 넘친 화소는 slice가 달라 0이다.
+    const float3 toCenter = translated - MaterialPassParticleCenter();
+    const float radius = MaterialPassParticleRadiusValue();
+    const bool inside = dot(toCenter, toCenter) <= radius * radius;
+    const bool ownTile = abs(varyings.tangentToWorld0.w - float(cell.z)) < 0.5;
+    VolumetricFogVoxelMedium(surface, inside && ownTile ? 1.0 : 0.0, outScattering, outEmissive);
+}

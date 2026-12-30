@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "name": "Vhacd",
+  "version": "4.1.0",
+  "upstreamDirectory": "v-hacd-4.1.0",
+  "globalState": true,
+  "exceptions": true,
+  "source": {
+    "url": "https://github.com/kmammou/v-hacd/archive/refs/tags/v4.1.0.tar.gz",
+    "sha256": "9fe895cd10ec995d2171b11bde97aaaa221b418a3aaed0f5d9a068ae057d626b",
+    "verification": "GitHub archive of the v4.1.0 tag at commit 22ec20a7f8ea221ab600df869369b9c6a258cb10, downloaded on 2026-12-24. Upstream publishes no signatures or hashes, so it is pinned by the commit and the archive hash. Imported files are include/VHACD.h and LICENSE (the test application is not imported)."
+  },
+  "licenses": [
+    {
+      "spdx": "BSD-3-Clause",
+      "upstreamExpression": "BSD 3-Clause License in LICENSE and in the header comment of VHACD.h",
+      "file": "v-hacd-4.1.0/LICENSE",
+      "binaryNoticeRequired": true
+    }
+  ],
+  "translationUnits": [
+    "RocksConvexDecomposition.cpp"
+  ],
+  "includeDirectories": [
+    "v-hacd-4.1.0/include"
+  ],
+  "defines": [],
+  "platformDefines": {},
+  "consumerDefines": [],
+  "adapterHeaders": [
+    "v-hacd-4.1.0/include/RocksConvexDecomposition.h"
+  ],
+  "files": {
+    "LICENSE": "245c933225f5bd28a10336137b26f1f86551b6b1d29f804253eb5e1d73744c2e",
+    "include/RocksConvexDecomposition.h": "4b322f459d0ff96956bb3fe363c1e68663f3efc4e461df814f066fe54f2d46f8",
+    "include/VHACD.h": "1b46c7a9977f4a8e9068edf6b1755f983337d2466a687db570f2dd563f3b2b72"
+  },
+  "pragmaDirectives": [
+    {
+      "file": "include/VHACD.h",
+      "line": 917,
+      "text": "#pragma warning(push)"
+    },
+    {
+      "file": "include/VHACD.h",
+      "line": 918,
+      "text": "#pragma warning(disable:4100 4127 4189 4244 4456 4701 4702 4996)"
+    },
+    {
+      "file": "include/VHACD.h",
+      "line": 922,
+      "text": "#pragma GCC diagnostic push"
+    },
+    {
+      "file": "include/VHACD.h",
+      "line": 8394,
+      "text": "#pragma warning(pop)"
+    },
+    {
+      "file": "include/VHACD.h",
+      "line": 8398,
+      "text": "#pragma GCC diagnostic pop"
+    }
+  ],
+  "notes": [
+    "Approximate convex decomposition for the static mesh editor's Convex Decomposition tab (Docs/Design/MeshEditor section 16.3, stage MX8b). Unreal Engine 5.8 carries an older 2.x copy of the same library.",
+    "RocksConvexDecomposition.cpp is the only translation unit. It builds the header-only library with VHACD_DISABLE_THREADING, so the work stays on the calling thread, and it is the only file that includes VHACD.h.",
+    "exceptions: the library uses the C++ standard library, which reports an allocation failure with throw. The glue catches every exception and returns an outcome value, so none leaves the library; the listener callbacks are noexcept. An allocation failure may leak the one hull being built, because upstream returns those as raw pointers.",
+    "globalState: the voxel hull counter is process-wide. It only numbers the hulls and does not change the result.",
+    "Memory comes from the C++ heap, not from a Rocks allocator: upstream has no allocation hooks.",
+    "The result depends only on the input on one standard library; hulls are kept in std::unordered_map, so their order may differ between standard libraries. The editor stores the result in the asset, so nothing recomputes it."
+  ],
+  "modifications": [
+    {
+      "file": "include/RocksConvexDecomposition.h",
+      "upstreamSha256": null,
+      "reason": "Added file: the Rocks interface with plain types, so consumers see neither the C++ standard library nor exceptions."
+    },
+    {
+      "file": "include/VHACD.h",
+      "upstreamSha256": "02314c575909d656dc67d6e3c38cefc49c4403e8ca1dcb0ab4b05800cee61e1c",
+      "reason": "Make the process-wide voxel hull counter atomic (two runs may overlap when one is canceled); accept an empty point list in the BoundsAABB constructor (it read points[0]); do not weld the input vertices (welding at 0.1% of the size removed thin parts, and the unbalanced search tree took minutes on large grids), drop only triangles without area; keep the unprojected hull when projecting it onto the mesh makes it flat; report progress and check cancellation for every voxelized slice, plane split, merge cost and merge instead of by elapsed time (one stage could take seconds, and voxelizing never checked); stop without finalizing after a cancellation; give each hull one owner in the final step (an allocation failure released hulls twice, and a cancellation leaked them); return from degenerate input without assert(0); and fix two warnings (a copied range loop variable and a variable that is unused without threads). Mark the unused parameter of ComputeCenterOfMass (unused-parameter warning)."
+    }
+  ],
+  "patch": "Rocks.patch"
+}

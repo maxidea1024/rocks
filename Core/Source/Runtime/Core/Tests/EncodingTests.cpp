@@ -1,8 +1,10 @@
 #include <TestSupport/Test.h>
 #include <Core/Encoding/Base64.h>
-#include <Core/Encoding/Crc32.h>
+#include <Core/Hash/Crc32.h>
 
 namespace rocks::test {
+namespace encoding_tests_file {
+
 namespace {
 
 Span<const uint8> Bytes(const char* text) {
@@ -41,6 +43,25 @@ TEST(Crc32_StandardCheckValues) {
     const Span<const uint8> all = Bytes("123456789");
     const uint32 first = Crc32(Span<const uint8>(all.Data(), 4));
     CHECK(Crc32(Span<const uint8>(all.Data() + 4, 5), first) == 0xcbf43926u);
+}
+
+// Crc32Combine: 이어 붙인 입력의 CRC가 두 조각의 CRC로 만든 값과 같다(빈 뒤 조각, 1 byte, 홀수·
+// 짝수·2의 거듭제곱 길이, 큰 길이). zlib crc32_combine과 같은 값이다.
+TEST(Crc32_CombineMatchesConcatenation) {
+    uint8 bytes[4099];
+    for (usize index = 0; index < sizeof(bytes); ++index) {
+        bytes[index] = static_cast<uint8>(index * 131u + 7u);
+    }
+
+    const usize splits[] = {0, 1, 2, 3, 64, 1000, 2048, 4098, 4099};
+    for (usize split : splits) {
+        const Span<const uint8> first(bytes, split);
+        const Span<const uint8> second(bytes + split, sizeof(bytes) - split);
+        CHECK(Crc32Combine(Crc32(first), Crc32(second), second.Size()) ==
+              Crc32(Span<const uint8>(bytes, sizeof(bytes))));
+    }
+
+    static_assert(Crc32Combine(0x12345678u, 0, 0) == 0x12345678u, "empty second part keeps first");
 }
 
 TEST(Crc32_LookupTableMatchesPolynomial) {
@@ -134,5 +155,6 @@ TEST(Base64_CapacityIsCheckedBeforeWriting) {
     CHECK(tiny[0] == 7 && tiny[1] == 7);
     CHECK(Base64EncodedSize(MaxSize).Error() == ErrorCode::Overflow);
 }
+} // namespace encoding_tests_file
 
 } // namespace rocks::test

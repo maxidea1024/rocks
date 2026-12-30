@@ -1,0 +1,143 @@
+{
+  "objectPath": "/Game/RxFunctions/MFI_Corrupt.MFI_Corrupt",
+  "class": "MaterialFunctionInstance",
+  "ueClass": "/Script/Engine.MaterialFunctionInstance",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params",
+      "class": "MaterialFunction",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "Parent": {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params"
+    },
+    "Base": {
+      "objectPath": "/Game/RxFunctions/MF_Params.MF_Params"
+    },
+    "ScalarParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 0.75,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      },
+      {
+        "ParameterInfo": {
+          "Name": "Missing",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 1.0,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      },
+      {
+        "ParameterInfo": {
+          "Name": "tint",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 0.1,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      },
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
+          "Association": "LayerParameter",
+          "Index": 0
+        },
+        "ParameterValue": 0.2,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      }
+    ],
+    "VectorParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": 0.5,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      }
+    ],
+    "DoubleVectorParameterValues": [],
+    "TextureParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "ParameterValue": null,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        }
+      }
+    ],
+    "TextureCollectionParameterValues": [],
+    "ParameterCollectionParameterValues": [],
+    "FontParameterValues": [],
+    "StaticSwitchParameterValues": [
+      {
+        "ParameterInfo": {
+          "Name": "Tint",
+          "Association": "GlobalParameter",
+          "Index": -1
+        },
+        "bOverride": false,
+        "ExpressionGUID": {
+          "A": 0,
+          "B": 0,
+          "C": 0,
+          "D": 0
+        },
+        "Value": true
+      }
+    ],
+    "StaticComponentMaskParameterValues": [],
+    "RuntimeVirtualTextureParameterValues": [],
+    "SparseVolumeTextureParameterValues": [],
+    "PreviewMaterial": null,
+    "StateId": {
+      "A": 7,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    }
+  },
+  "data": {}
+}

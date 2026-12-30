@@ -1,7 +1,9 @@
-#include <Core/Source/Runtime/PlatformBase/Private/Win64/WindowsPathGuard.h>
+#include <PlatformBase/Private/Win64/WindowsPathGuard.h>
 #include <Platform/File.h>
 #include <TestSupport/Test.h>
 #include <string.h>
+
+namespace windows_path_guard_tests_file {
 
 using namespace rocks::platform::detail;
 
@@ -31,7 +33,7 @@ TEST(PlatformFileWindowsReservedNameRejectedAcrossEntryPoints) {
     auto& system = rocks::platform::PhysicalFileSystem();
     constexpr const char* name = "NUL.txt";
     bool exists = true;
-    CHECK(system.Exists(name, 7, exists).code == rocks::platform::FileCode::Unsupported);
+    CHECK(system.FileExists(name, 7, exists).code == rocks::platform::FileCode::Unsupported);
     CHECK(exists);
     CHECK(system.Delete(name, 7).code == rocks::platform::FileCode::Unsupported);
     rocks::platform::File file;
@@ -39,3 +41,4 @@ TEST(PlatformFileWindowsReservedNameRejectedAcrossEntryPoints) {
           rocks::platform::FileCode::Unsupported);
     CHECK(!file.IsOpen());
 }
+} // namespace windows_path_guard_tests_file

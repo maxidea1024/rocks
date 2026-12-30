@@ -1,0 +1,43 @@
+// 간접 draw 인자 쓰기다(엔진 셰이더 타입 IndirectArgsBuildCompute — Docs/Design/Renderer 27.4절). 그리기(묶음
+// section)마다 CPU template(indexCount, firstIndex, 묶음 시작, 묶음 수 — 시작·수는 InstanceIndices 안 절대
+// 위치)에서 {indexCount, instanceCount, firstIndex, baseVertex 0, firstInstance 0}(20 byte — D3D·Vulkan·GLES 같은
+// 배치, GLES base instance 자리 0)을 쓴다. instanceCount는 묶음 안 선택 수(배타 scan의 끝 − 시작)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/InstanceListConstants.rsh"
+
+// 그리기마다 uint 넷(indexCount, firstIndex, 묶음 시작, 묶음 수)이다.
+Buffer<uint> IndirectArgsTemplates;
+Buffer<uint> IndirectArgsSelection;
+Buffer<uint> IndirectArgsPrefix;
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> IndirectArgsOutput;
+
+static const uint IndirectArgsGroupSize = 64u;
+static const uint IndirectArgsUints = 5u;
+static const uint IndirectArgsTemplateUints = 4u;
+
+[numthreads(64, 1, 1)]
+void IndirectArgsBuildCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint draw = UnwrapLinearGroupId(groupId) * IndirectArgsGroupSize + groupIndex;
+    if (draw >= InstanceList.draws.x) {
+        return;
+    }
+
+    const uint base = draw * IndirectArgsTemplateUints;
+    const uint indexCount = IndirectArgsTemplates[base];
+    const uint firstIndex = IndirectArgsTemplates[base + 1u];
+    const uint start = IndirectArgsTemplates[base + 2u] - InstanceList.counts.x;
+    const uint count = IndirectArgsTemplates[base + 3u];
+    uint instances = 0u;
+    if (count > 0u) {
+        const uint last = start + count - 1u;
+        instances = IndirectArgsPrefix[last] + IndirectArgsSelection[last] - IndirectArgsPrefix[start];
+    }
+
+    const uint output = draw * IndirectArgsUints;
+    IndirectArgsOutput[output] = indexCount;
+    IndirectArgsOutput[output + 1u] = instances;
+    IndirectArgsOutput[output + 2u] = firstIndex;
+    IndirectArgsOutput[output + 3u] = 0u;
+    IndirectArgsOutput[output + 4u] = 0u;
+}

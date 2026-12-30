@@ -1,0 +1,34 @@
+// 간접광 볼륨의 광선을 전역 거리장에 추적한다(엔진 셰이더 타입 RadiaTranslucencyTraceCompute — Docs/Design/Renderer 37.5p절
+// 4). thread 하나가 칸 하나다. 맞으면 surface cache의 최종 조명, 빗나가면 world probe나 하늘이다.
+#include "/Engine/Private/Radia/RadiaTranslucencyGather.rsh"
+#include "/Engine/Private/Radia/RadiaHitLighting.rsh"
+
+RadiaTranslucencyHit FindRadiaTranslucencyHit(float3 start, float3 direction, float reach) {
+    GlobalDistanceFieldRay ray = MakeGlobalDistanceFieldRay(start, direction, 0.0, reach);
+    // 시작이 표면에 있지 않으므로 자기를 맞는 것을 지우지 않는다.
+    ray.expandsByRayDistance = false;
+    const GlobalDistanceFieldHit field = TraceGlobalDistanceField(ray);
+    RadiaTranslucencyHit hit = MakeRadiaTranslucencyMiss();
+    hit.found = field.found;
+    hit.lit = field.found && field.distanceAlong > 0.0;
+    if (hit.lit) {
+        const float3 position = start + direction * field.distanceAlong;
+        const float3 normal = GlobalDistanceFieldNormal(position, field.clipmap);
+        RadiaSurfaceSampling sampling;
+        sampling.bias = RadiaGlobalHitBias(field.clipmap);
+        sampling.encoding = RadiaSurfaceLinear;
+        sampling.finest = true;
+        sampling.atlasSize = float(RadiaTranslucencyRoot.translucencyControl.w);
+        const RadiaSurfaceSum sum = SampleRadiaObjects(RadiaGlobalHitObjects(position, normal, field.clipmap),
+                                                       position, normal, sampling);
+        hit.distanceAlong = field.distanceAlong;
+        hit.radiance = RadiaSurfaceValue(sum) * RadiaTranslucencyRoot.translucencyFilter.w;
+    }
+
+    return hit;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaTranslucencyTraceCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    GatherRadiaTranslucency(dispatchThreadId.xy);
+}

@@ -1,0 +1,113 @@
+// const 엔진 함수 재정의 문맥의 금지(ScriptRuntime 41장 33.8.6): Gauge.Label(schema const)의 재정의는 직접이든
+// Sparks 재정의를 거쳐서든 상태를 바꾸는 효과를 쓸 수 없다. 호출이 가져온 효과도 같다. base는 가상 dispatch가
+// 아니므로 Middle의 base.Label()은 Noisy의 발행을 가져오지 않는다. 문맥 attribute가 함께 있으면 그 attribute가
+// 막는 효과는 그 이름으로 알린다(호출이 쓰기·입출력을 함께 가져오면 입출력의 '@deterministic' 문장). 오류인
+// 재정의의 금지 효과는 그 자리에서만 알린다(Reader의 Other.Label()에는 연쇄하지 않는다 — 33.8.13).
+class Helper : ScriptableComponent {
+    var Total = 0;
+
+    fn Bump() {
+        Total = Total + 1;
+    }
+}
+
+open class Strict : Gauge {
+    @edit var Peer: Helper;
+    @edit var Speed: float = 1.0;
+    @edit var Icon: Soft<DataAsset>;
+    @edit var Cue: SoundAsset;
+    var Loop: LoopHandle?;
+    var Count = 0;
+
+    override fn Reading(): float32 {
+        return 1.0;
+    }
+
+    override fn Label(): string {
+        Count = 1;
+        Peer.Total = 2;
+        Tare(1.0);
+        _ = World.Spawn();
+        emit Struck();
+        Speed = 2.0;
+        _ = Icon.Load();
+        Loop = World.Audio.StartLoop(Cue);
+        Server.Ping();
+        Peer.Bump();
+        Raise();
+        Note();
+        return base.Label();
+    }
+
+    @rpc(Server) fn Ping() {
+    }
+
+    fn Raise() {
+        emit Struck();
+    }
+
+    fn Note() {
+        Count = 2;
+    }
+
+    event Struck();
+}
+
+class Deeper : Strict {
+    override fn Label(): string {
+        Count = 3;
+        return "deeper";
+    }
+}
+
+open class Clean : Gauge {
+    override fn Reading(): float32 {
+        return 2.0;
+    }
+
+    override fn Label(): string {
+        return base.Label();
+    }
+}
+
+open class Middle : Clean {
+    override fn Label(): string {
+        return base.Label();
+    }
+}
+
+class Noisy : Middle {
+    var Ticks = 0;
+
+    @deterministic override fn Label(): string {
+        emit Rang();
+        Ticks = 1;
+        _ = World.Now();
+        Peek();
+        return "noisy";
+    }
+
+    fn Peek() {
+        Ticks = 2;
+        _ = World.Now();
+    }
+
+    event Rang();
+}
+
+class Calm : Clean {
+    var Level = 0;
+
+    @pure override fn Label(): string {
+        Level = 1;
+        return "calm";
+    }
+}
+
+class Reader : Clean {
+    @edit var Other: Gauge;
+
+    override fn Label(): string {
+        return Other.Label();
+    }
+}

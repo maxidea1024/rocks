@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Base/Compiler.h>
+
 // x64 전용 구현이다. 다른 CPU에서 단독 include하면 아무 선언도 만들지 않는다.
-#if defined(_M_X64) || defined(__x86_64__)
+#if ROCKS_ARCH_X64
 
 #include <Base/Types.h>
 
@@ -125,6 +127,7 @@ inline Register4f QuaternionMultiply(Register4f a, Register4f b) noexcept {
     return _mm_add_ps(_mm_add_ps(_mm_add_ps(termW, termX), termY), termZ);
 }
 
+// 행 우선 행렬 M과 행 벡터 v의 곱 v · M이다(scalar::TransformVector4와 같은 계약·누적 순서).
 inline Register4f TransformVector4(const float* matrix, Register4f vector) noexcept {
     const __m128 c0 = _mm_mul_ps(_mm_loadu_ps(matrix + 0),
                                  _mm_shuffle_ps(vector, vector, _MM_SHUFFLE(0, 0, 0, 0)));
@@ -137,6 +140,8 @@ inline Register4f TransformVector4(const float* matrix, Register4f vector) noexc
     return _mm_add_ps(_mm_add_ps(_mm_add_ps(c0, c1), c2), c3);
 }
 
+// 행 우선 output = b * a다(b를 먼저 적용, scalar::MatrixMultiply와 같은 계약). 출력 행 r = b[r] ·
+// a.
 inline void MatrixMultiply(const float* a, const float* b, float* output) noexcept {
     const __m128 c0 = TransformVector4(a, _mm_loadu_ps(b + 0));
     const __m128 c1 = TransformVector4(a, _mm_loadu_ps(b + 4));
@@ -146,6 +151,55 @@ inline void MatrixMultiply(const float* a, const float* b, float* output) noexce
     _mm_storeu_ps(output + 4, c1);
     _mm_storeu_ps(output + 8, c2);
     _mm_storeu_ps(output + 12, c3);
+}
+
+// ---- 비교·mask·선택(scalar 기준 구현과 같은 계약) ----
+// cmp*ps는 순서 비교(NaN이면 거짓)이고 mask는 lane마다 모든 bit 1 또는 0이다.
+
+inline Register4f CompareEqual(Register4f a, Register4f b) noexcept {
+    return _mm_cmpeq_ps(a, b);
+}
+
+inline Register4f CompareLess(Register4f a, Register4f b) noexcept {
+    return _mm_cmplt_ps(a, b);
+}
+
+inline Register4f CompareLessEqual(Register4f a, Register4f b) noexcept {
+    return _mm_cmple_ps(a, b);
+}
+
+inline Register4f CompareGreater(Register4f a, Register4f b) noexcept {
+    return _mm_cmpgt_ps(a, b);
+}
+
+inline Register4f CompareGreaterEqual(Register4f a, Register4f b) noexcept {
+    return _mm_cmpge_ps(a, b);
+}
+
+inline Register4f BitAnd(Register4f a, Register4f b) noexcept {
+    return _mm_and_ps(a, b);
+}
+
+inline Register4f BitOr(Register4f a, Register4f b) noexcept {
+    return _mm_or_ps(a, b);
+}
+
+inline Register4f BitXor(Register4f a, Register4f b) noexcept {
+    return _mm_xor_ps(a, b);
+}
+
+// a & ~b다. andnps는 첫 피연산자를 뒤집으므로 인자를 바꿔 넘긴다.
+inline Register4f BitAndNot(Register4f a, Register4f b) noexcept {
+    return _mm_andnot_ps(b, a);
+}
+
+// SSE4.1 blendvps를 쓰지 않는 bit 단위 선택이다(부호 bit만 보는 blendvps와 달리 모든 bit를 쓴다).
+inline Register4f Select(Register4f mask, Register4f a, Register4f b) noexcept {
+    return _mm_or_ps(_mm_and_ps(mask, a), _mm_andnot_ps(mask, b));
+}
+
+inline uint32 MoveMask(Register4f value) noexcept {
+    return static_cast<uint32>(_mm_movemask_ps(value));
 }
 
 } // namespace rocks::platform::sse

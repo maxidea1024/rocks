@@ -1,0 +1,45 @@
+// 편집 보기 모드 Lightmap Density pass다(엔진 셰이더 타입 LightmapDensityVertex·LightmapDensityPixel —
+// Docs/Design/Ignis 14.19.3절). 마스크도 정점 이동도 없는 section을 머티리얼 없이 그린다(위치 식은 위치 전용 depth와
+// 같다). 라이트맵 UV는 정적 메시와 스플라인 메시의 정점 입력만 준다. 나머지는 라이트맵을 받지 않는 색이다.
+
+#define VERTEX_INPUT_POSITION_ONLY 1
+#define VERTEX_INPUT_MATERIAL_PASS 0
+#define VERTEX_INPUT_LIGHTMAP_TEXEL 1
+#include "/Engine/Generated/VertexInput.rsh"
+#include "/Engine/Private/BasePass/LightmapDensityColor.rsh"
+#include "/Engine/Private/Scene/InstanceViewDistance.rsh"
+
+// 단계 사이 struct 규칙은 셰이더 시스템 7.2절 7항이다.
+struct LightmapDensityVaryings {
+    precise float4 position : SV_Position;
+    float3 translatedWorldPosition : TEXCOORD0;
+    float2 lightmapTexel : TEXCOORD1;
+    nointerpolation uint instanceIndex : TEXCOORD2;
+};
+
+LightmapDensityVaryings LightmapDensityVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
+    LightmapDensityVaryings varyings;
+    varyings.instanceIndex = GetVertexInputInstanceIndex(instanceId);
+    const GpuSceneInstance instance = LoadGpuSceneInstance(varyings.instanceIndex);
+    varyings.translatedWorldPosition =
+        GpuSceneTranslatedWorldPosition(instance, GetVertexInputLocalPosition(input, instance));
+    varyings.position = InstanceClipInView(instance, VertexInputDrawLimits(instance),
+                                           GpuSceneClipPosition(varyings.translatedWorldPosition));
+#if VERTEX_INPUT_HAS_LIGHTMAP_TEXEL
+    varyings.lightmapTexel = GetVertexInputLightmapTexel(input, varyings.instanceIndex);
+#else
+    varyings.lightmapTexel = float2(0.0, 0.0);
+#endif
+    return varyings;
+}
+
+float4 LightmapDensityPixel(LightmapDensityVaryings varyings) : SV_Target0 {
+#if VERTEX_INPUT_HAS_LIGHTMAP_TEXEL
+    const bool isMapped = LoadGpuSceneLightmapTexels(varyings.instanceIndex).present;
+#else
+    const bool isMapped = false;
+#endif
+    return float4(LightmapDensityColor(varyings.instanceIndex, isMapped, varyings.lightmapTexel,
+                                       varyings.translatedWorldPosition),
+                  1.0);
+}

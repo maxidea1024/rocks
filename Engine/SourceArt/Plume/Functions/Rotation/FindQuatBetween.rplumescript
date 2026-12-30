@@ -1,0 +1,178 @@
+// FindQuatBetween: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id e5e5fc68-c064-46a5-969a-92c7622d88c3.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "461fc80d-0b9e-4ccb-85dc-616f5aea26d2",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "category": "Rotation",
+      "keywords": "Align Quat Quaternion",
+      "description": "Returns the shortest rotation that turns the From direction into the To direction.",
+      "moduleUsageMask": 8191,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "04129b30-0e11-482d-9b10-7cb8a2604b1c",
+    "graphs": [
+      {
+        "id": "04129b30-0e11-482d-9b10-7cb8a2604b1c",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "6d17d94c-8cf6-42c9-9cc7-206402b19c94",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "From",
+                "type": "vec3",
+                "defaultValue": "AACAPwAAAAAAAAAA",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "e233cf89-670d-4b2c-9e3f-50468ca21f96",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "To",
+                "type": "vec3",
+                "defaultValue": "AACAPwAAAAAAAAAA",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "4d6e2310-3575-4e54-b6ea-3b1672dcfe5b",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "// From UE::Math::FindBetween_Helper()\nconst float NormAB = sqrt(dot(From, From) * dot(To, To));\n\nfloat W = NormAB + dot(From, To);\nfloat4 ValidResult = float4(cross(From, To), W);\nfloat4 FallbackX = float4(-From.z, 0.0f, From.x, 0.0f);\nfloat4 FallbackY = float4(0.0f, -From.z, From.y, 0.0f);\nfloat4 Identity = float4(0.0f, 0.0f, 0.0f, 1.0f);\n\nconst float Epsilon = 1e-6f;\n\nif (abs(From.x) > abs(From.y))\n{\n    Result = FallbackX;\n}\nelse\n{\n    Result = FallbackY;\n}\n\nif (W >= 1e-6f * NormAB)\n{\n    Result = ValidResult;\n}\n\nif (NormAB < Epsilon)\n{\n    Result = Identity;\n}\nelse\n{\n    // normalize the quat before returning\n    Result = normalize(Result);\n}",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "From",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "To",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Result",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "01b88e2c-4ac7-4af0-8224-1ea22e374855",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "NewOutput",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 700.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "6d17d94c-8cf6-42c9-9cc7-206402b19c94",
+              "Output"
+            ],
+            "to": [
+              "4d6e2310-3575-4e54-b6ea-3b1672dcfe5b",
+              "From"
+            ]
+          },
+          {
+            "from": [
+              "e233cf89-670d-4b2c-9e3f-50468ca21f96",
+              "Output"
+            ],
+            "to": [
+              "4d6e2310-3575-4e54-b6ea-3b1672dcfe5b",
+              "To"
+            ]
+          },
+          {
+            "from": [
+              "4d6e2310-3575-4e54-b6ea-3b1672dcfe5b",
+              "Result"
+            ],
+            "to": [
+              "01b88e2c-4ac7-4af0-8224-1ea22e374855",
+              "NewOutput"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

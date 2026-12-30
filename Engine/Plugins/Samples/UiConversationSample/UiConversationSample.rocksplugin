@@ -1,0 +1,13 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "0.1",
+  "friendlyName": "UI Conversation Sample",
+  "description": "Sample conversation screens for the UI toolkit: a dialogue screen that reveals rich text and offers choices, a chat screen with a history list, and a subtitle reel.",
+  "category": "Samples",
+  "enabledByDefault": false,
+  "modules": [
+    { "name": "UiConversationSample", "type": "Runtime" },
+    { "name": "UiConversationSampleTools", "type": "Developer", "requiresEditorData": true }
+  ]
+}

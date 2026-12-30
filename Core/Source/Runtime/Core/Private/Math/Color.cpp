@@ -1,6 +1,8 @@
 #include <Core/Math/Color.h>
 
+#include <DeterministicMath/DeterministicMath.h>
 #include <Platform/PlatformMath.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 namespace {
@@ -8,29 +10,18 @@ namespace {
 using platform::PlatformMath;
 
 // HSV 변환이 정의되지 않는 입력의 결과로 쓰는 quiet NaN이다.
-constexpr float QuietNaN = __builtin_bit_cast(float, 0x7fc00000u);
+constexpr float QuietNaN = PlatformMath::QuietNaN<float>();
 
-// IEC 61966-2-1의 decode 식이다. byte/255와 이후 계산을 double로 수행해 float로 한 번만 반올림한다.
+// IEC 61966-2-1 decode(byte/255)를 가장 가까운 float로 반올림한 값이다. 결정적 수학의 생성 표를
+// 쓴다 (정확한 정수 비교로 만든 표라 플랫폼·CRT와 무관하게 같다).
 float DecodeSrgbChannel(uint8 encodedByte) noexcept {
-    const double encoded = static_cast<double>(encodedByte) / 255.0;
-    if (encoded <= 0.04045) {
-        return static_cast<float>(encoded / 12.92);
-    }
-
-    return static_cast<float>(PlatformMath::Pow((encoded + 0.055) / 1.055, 2.4));
+    return deterministic::SrgbByteToLinear(encodedByte);
 }
 
-// IEC 61966-2-1의 encode 식이다. 포화(NaN → 0 포함)를 먼저 적용하므로 pow에는 [0,1]만 전달된다.
-// encode 결과는 [0,1]이고 반올림 규칙은 QuantizeRound와 같은 0.5 올림이다.
+// IEC 61966-2-1 encode 결과의 0.5 올림(QuantizeRound와 같은 규칙)을 정확히 계산한다. NaN·0 이하는
+// 0, 1 이상은 255다(ColorClampUnit 포화와 같은 결과). 결정적 수학의 경계 표 이분 탐색이다.
 uint8 EncodeSrgbChannel(float linearValue) noexcept {
-    const double linear = detail::ColorClampUnit(linearValue);
-    const double encoded =
-        linear <= 0.0031308 ? linear * 12.92 : 1.055 * PlatformMath::Pow(linear, 1.0 / 2.4) - 0.055;
-
-    // 두 구간 식 모두 0 이상이고 linear = 1의 결과는 double 오차 몇 ulp 안의 1이다. 따라서 scaled는
-    // [0.5, 256) 안에 있고 절사가 반올림(0.5 올림)이며 결과는 uint8 범위다.
-    const double scaled = encoded * 255.0 + 0.5;
-    return static_cast<uint8>(scaled);
+    return deterministic::LinearToSrgbByte(linearValue);
 }
 
 // 결과 Hue를 [0, 360)으로 유지한다. double에서 360 미만이어도 float 변환이 360으로 올릴 수 있고
@@ -82,6 +73,37 @@ LinearColor LinearColor::LinearRGBToHSV() const noexcept {
     const double saturation = maximum == 0.0 ? 0.0 : range / maximum;
     return LinearColor(StoreHueDegrees(hue), static_cast<float>(saturation),
                        static_cast<float>(maximum), a);
+}
+
+LinearColor LinearColor::FromColorTemperature(float kelvin) noexcept {
+    // UE 5.8 FColorSpace::MakeFromColorTemperature(작업 색공간 — ColorSpace.cpp:271–288)와 같다:
+    // Planckian 근사(float) → XYZ(Y = 1, double) → 작업 색공간 XYZToRgb(double). 행렬은 UE
+    // CalcRgbToXYZ가 sRGB 원색(0.64, 0.33)·(0.30, 0.60)·(0.15, 0.06)과 D65(0.3127, 0.3290)로 만드는
+    // 것의 역행렬이다(행 벡터 — RGB = XYZ · M).
+    constexpr double XyzToRgb[3][3] = {
+        {3.240969941904521, -0.9692436362808798, 0.05563007969699365},
+        {-1.537383177570093, 1.8759675015077206, -0.20397695888897655},
+        {-0.4986107602930032, 0.04155505740717563, 1.0569715142428786}};
+    constexpr float MinKelvin = 1000.0f;
+    constexpr float MaxKelvin = 15000.0f;
+    const float t = kelvin < MinKelvin ? MinKelvin : (kelvin > MaxKelvin ? MaxKelvin : kelvin);
+    const float u = (0.860117757f + 1.54118254e-4f * t + 1.28641212e-7f * t * t) /
+                    (1.0f + 8.42420235e-4f * t + 7.08145163e-7f * t * t);
+    const float v = (0.317398726f + 4.22806245e-5f * t + 4.20481691e-8f * t * t) /
+                    (1.0f - 2.89741816e-5f * t + 1.61456053e-7f * t * t);
+    const float x = 3.0f * u / (2.0f * u - 8.0f * v + 4.0f);
+    const float y = 2.0f * v / (2.0f * u - 8.0f * v + 4.0f);
+    const float z = 1.0f - x - y;
+    const double xyz[3] = {1.0 / y * x, 1.0, 1.0 / y * z};
+    float rgb[3] = {};
+    for (int channel = 0; channel < 3; ++channel) {
+        const double value = xyz[0] * XyzToRgb[0][channel] + xyz[1] * XyzToRgb[1][channel] +
+                             xyz[2] * XyzToRgb[2][channel];
+        const float narrowed = static_cast<float>(value);
+        rgb[channel] = narrowed > 0.0f ? narrowed : 0.0f;
+    }
+
+    return LinearColor(rgb[0], rgb[1], rgb[2], 1.0f);
 }
 
 LinearColor LinearColor::HSVToLinearRGB() const noexcept {

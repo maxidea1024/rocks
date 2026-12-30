@@ -1,8 +1,11 @@
 #include <TestSupport/Test.h>
+#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/Thread.h>
 
 using namespace rocks;
+namespace thread_control_tests_file {
+
 using namespace rocks::platform;
 
 namespace {
@@ -161,3 +164,62 @@ TEST(PlatformConcurrentCompletionReadersAndJoinLeaveNoPreviousRunOwnership) {
     CompleteAndJoin(fixture.target);
     CHECK(!fixture.target.IsJoinable());
 }
+
+namespace {
+
+// 정적 저장 기간 객체다(스택 범위 밖이어야 한다).
+int32 StackRangeStaticProbe = 0;
+
+struct StackRangeProbe {
+    ThreadStackRange range;
+    const void* local = nullptr;
+    bool containsLocal = false;
+};
+
+void ProbeStackRange(void* context) noexcept {
+    auto& probe = *static_cast<StackRangeProbe*>(context);
+    int32 local = 0;
+    probe.range = CurrentThreadStackRange();
+    probe.local = &local;
+    probe.containsLocal = probe.range.Contains(&local);
+}
+
+} // namespace
+
+// 지역 변수는 그 스레드의 스택 범위 안이고, 정적 변수·다른 스레드의 지역 변수는 밖이다.
+TEST(PlatformCurrentThreadStackRangeContainsLocalsOnly) {
+    int32 local = 0;
+    const ThreadStackRange range = CurrentThreadStackRange();
+    CHECK(range.low < range.high);
+    CHECK(range.Contains(&local));
+    CHECK(!range.Contains(&StackRangeStaticProbe));
+
+    StackRangeProbe probe;
+    Thread thread;
+    REQUIRE(thread.Start(ProbeStackRange, &probe) == ThreadStatus::Success);
+    REQUIRE(thread.Join() == ThreadStatus::Success);
+    CHECK(probe.containsLocal);
+    CHECK(!range.Contains(probe.local));
+    CHECK(!probe.range.Contains(&local));
+}
+
+TEST(Platform_PreciseSleeper_SleepsAtLeastRequested) {
+    // 정밀 대기는 요청보다 크게 일찍 깨지 않는다(OS timer의 반올림 여유로 절반을 하한으로 본다).
+    // 늦음은 OS 스케줄링 몫이라 상한은 보지 않는다.
+    PreciseSleeper sleeper;
+    CHECK(sleeper.Initialize());
+    CHECK(sleeper.Initialize());
+    constexpr uint64 Requested = 2000000;
+    const uint64 before = MonotonicNanoseconds();
+    sleeper.SleepNanoseconds(Requested);
+    CHECK(MonotonicNanoseconds() - before >= Requested / 2);
+    sleeper.SleepNanoseconds(0);
+
+    // 초기화하지 않은 객체도 millisecond 올림으로 잔다.
+    PreciseSleeper coarse;
+    const uint64 coarseBefore = MonotonicNanoseconds();
+    coarse.SleepNanoseconds(Requested);
+    CHECK(MonotonicNanoseconds() - coarseBefore >= Requested / 2);
+}
+
+} // namespace thread_control_tests_file

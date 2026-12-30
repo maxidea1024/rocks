@@ -1,0 +1,8 @@
+# The time context (ScriptRuntime 22-EI5e 26.2 e-D1): 'Time' is only read through its members ('Time.Delta'); used anywhere
+# else (a local, a discard, an argument, a '?.' receiver, a parenthesized receiver) it is not a value.
+error S0710 10:13
+error S0405 10:17
+error S0405 11:13
+error S0405 12:14
+error S0405 13:19
+error S0405 14:20

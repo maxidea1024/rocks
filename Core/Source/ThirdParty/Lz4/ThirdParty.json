@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "name": "LZ4",
+  "version": "1.11.1",
+  "upstreamDirectory": "lz4-1.11.1",
+  "globalState": false,
+  "source": {
+    "url": "https://github.com/lz4/lz4/releases/download/v1.11.1/lz4-1.11.1.tar.gz",
+    "sha256": "683fed08a844ad012196381e40badf80c0bbe4962959761416d41c9e67d77ec7",
+    "verification": "Matches the GitHub release asset digest (sha256). There is no upstream signature file."
+  },
+  "licenses": [
+    {
+      "spdx": "BSD-2-Clause",
+      "upstreamExpression": "BSD-2-Clause (lib/), GPL-2.0-or-later (programs/ and others outside lib, not imported)",
+      "file": "lz4-1.11.1/lib/LICENSE",
+      "binaryNoticeRequired": true
+    }
+  ],
+  "translationUnits": [
+    "Lz4Unity.c",
+    "lz4-1.11.1/lib/lz4frame.c",
+    "lz4-1.11.1/lib/xxhash.c"
+  ],
+  "includeDirectories": [
+    "lz4-1.11.1/lib"
+  ],
+  "defines": [
+    "LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION",
+    "LZ4_USER_MEMORY_FUNCTIONS",
+    "LZ4LIB_VISIBILITY=",
+    "LZ4FLIB_VISIBILITY=",
+    "XXH_NAMESPACE=LZ4_"
+  ],
+  "platformDefines": {},
+  "consumerDefines": [
+    "LZ4_HC_STATIC_LINKING_ONLY",
+    "LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION",
+    "LZ4LIB_VISIBILITY=",
+    "LZ4F_STATIC_LINKING_ONLY",
+    "LZ4FLIB_VISIBILITY="
+  ],
+  "adapterHeaders": [
+    "lz4-1.11.1/lib/lz4.h",
+    "lz4-1.11.1/lib/lz4hc.h",
+    "lz4-1.11.1/lib/lz4frame.h"
+  ],
+  "files": {
+    "lib/LICENSE": "8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c",
+    "lib/lz4.c": "2e58f124f1032f15aecc99772b7de624c4289245729fa5403506f00b06a54937",
+    "lib/lz4.h": "c204caad0638a12c9ce80831094ec8fffb34aa57e74307067b08fc9452fc2611",
+    "lib/lz4frame.c": "33cfe96e2b373ef1d0e73a4d87ec9ef14937432ba0340eab4f8a464c74f44bdc",
+    "lib/lz4frame.h": "a4ce7507ce93f7411bde3c9231d83a4b04bac41e74745384622993c442d99c25",
+    "lib/lz4hc.c": "44344dc172a6b8f6e4b915d0e792f32911b966d1df1d39731674327ffaec40f3",
+    "lib/lz4hc.h": "8b55bd835048b399ab451dad77d40227fcbcce5d2db7b622a79d92f36dc563e1",
+    "lib/xxhash.c": "9c5498e00479217d7573b2474397a4248127f013f24d9ef98de0281d2dd30d89",
+    "lib/xxhash.h": "aefdd236f35130495c18764cabed3f7b216906855fc5e6a9025cd2040bc84444"
+  },
+  "pragmaDirectives": [
+    {
+      "file": "lib/lz4.c",
+      "line": 114,
+      "text": "#  pragma warning(disable : 4127)   /* disable: C4127: conditional expression is constant */"
+    },
+    {
+      "file": "lib/lz4.c",
+      "line": 115,
+      "text": "#  pragma warning(disable : 6237)   /* disable: C6237: conditional expression is always 0 */"
+    },
+    {
+      "file": "lib/lz4.c",
+      "line": 116,
+      "text": "#  pragma warning(disable : 6239)   /* disable: C6239: (<non-zero constant> && <expression>) always evaluates to the result of <expression> */"
+    },
+    {
+      "file": "lib/lz4.c",
+      "line": 117,
+      "text": "#  pragma warning(disable : 6240)   /* disable: C6240: (<expression> && <non-zero constant>) always evaluates to the result of <expression> */"
+    },
+    {
+      "file": "lib/lz4.c",
+      "line": 118,
+      "text": "#  pragma warning(disable : 6326)   /* disable: C6326: Potential comparison of a constant with another constant */"
+    },
+    {
+      "file": "lib/lz4.c",
+      "line": 372,
+      "text": "#define LZ4_PACK( __Declaration__ ) __pragma( pack(push, 1) ) __Declaration__ __pragma( pack(pop))"
+    },
+    {
+      "file": "lib/lz4.c",
+      "line": 577,
+      "text": "#  pragma warning(push)"
+    },
+    {
+      "file": "lib/lz4.c",
+      "line": 578,
+      "text": "#  pragma warning(disable : 6385) /* warning C6385: Reading invalid data from 'v'. */"
+    },
+    {
+      "file": "lib/lz4.c",
+      "line": 582,
+      "text": "#  pragma warning(pop)"
+    },
+    {
+      "file": "lib/lz4.h",
+      "line": 816,
+      "text": "#    pragma message(\"WARNING: LZ4_DEPRECATED needs custom implementation for this compiler\")"
+    },
+    {
+      "file": "lib/lz4frame.c",
+      "line": 49,
+      "text": "#  pragma warning(disable : 4127)   /* disable: C4127: conditional expression is constant */"
+    },
+    {
+      "file": "lib/lz4hc.c",
+      "line": 67,
+      "text": "#  pragma GCC diagnostic ignored \"-Wunused-function\""
+    },
+    {
+      "file": "lib/lz4hc.c",
+      "line": 70,
+      "text": "#  pragma clang diagnostic ignored \"-Wunused-function\""
+    },
+    {
+      "file": "lib/xxhash.c",
+      "line": 124,
+      "text": "#  pragma warning(disable : 4127)      /* disable: C4127: conditional expression is constant */"
+    }
+  ],
+  "notes": [
+    "lz4.c and lz4hc.c are built together as one translation unit through Lz4Unity.c (the LZ4_SRC_INCLUDED approach upstream supports). The -Wunused-function suppression branch of lz4hc.c is inactive in this approach.",
+    "lz4frame.c and xxhash.c are compiled separately. The upstream amalgamation (lz4.c, lz4hc.c, lz4frame.c in that order) has lz4frame.c reuse lz4.c's ALLOC macro, but LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION turns that macro into a compile error marker, so they cannot be combined. The separately compiled lz4frame.c does not use lz4.c's allocation API (LZ4_createStream and the like). xxhash.c is a separate translation unit in the upstream amalgamation as well.",
+    "XXH_NAMESPACE=LZ4_: renames LZ4's xxHash 0.6.5 symbols to LZ4_XXH32 and the like. zstd sets XXH_NAMESPACE to ZSTD_ in its own xxhash.h, so the symbols do not collide when both libraries are linked together. lz4frame.c and xxhash.c receive the same definitions.",
+    "LZ4F allocation: the adapter passes both allocation and free functions to LZ4F_createCompressionContext_advanced and LZ4F_createDecompressionContext_advanced (LZ4F_STATIC_LINKING_ONLY, experimental API since v1.9.4), so every LZ4F allocation goes through the Rocks Allocator. lz4frame.c keeps default allocation paths used when there is no user allocator (LZ4F_compressFrame, LZ4F_createCompressionContext, LZ4F_createDecompressionContext, LZ4F_createCDict). LZ4_USER_MEMORY_FUNCTIONS (an upstream configuration point) connects those paths to LZ4_malloc, LZ4_calloc and LZ4_free in Lz4Unity.c, and these functions return NULL, so accidentally taking a default path becomes an allocation failure instead of the CRT. lz4.c is unaffected because its DISABLE_MEMORY_ALLOCATION branch comes first. XXH32_createState and XXH64_createState in xxhash.c call the CRT malloc directly, but lz4frame.c keeps its state inside the context and does not use these functions (Docs/Design/Compression.ko.md section 12.2).",
+    "LZ4F_MULTITHREAD is not defined (default 0: thread code is not compiled and only nbWorkers 0 is used).",
+    "Uses LZ4_compress_fast_extState_fastReset (LZ4_STATIC_LINKING_ONLY, defined by lz4hc.h under LZ4_HC_STATIC_LINKING_ONLY) and LZ4_STREAMHC_EXTSIZE and LZ4_compress_HC_extStateHC_fastReset (LZ4_HC_STATIC_LINKING_ONLY, experimental API in v1.11). With external state, levels 10-12 also allocate nothing during compression. The LZ4F HC state uses the same external size. Static linking and a pinned version allow the experimental APIs.",
+    "LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION removes the allocation APIs of lz4.c and lz4hc.c at compile time.",
+    "LZ4FLIB_VISIBILITY=: removes the visibility(\"default\") lz4frame.h adds on the GNU family (same reason as LZ4LIB_VISIBILITY=). lz4frame_static.h (a compatibility header that defines LZ4F_STATIC_LINKING_ONLY and includes lz4frame.h) is not imported because LZ4F_STATIC_LINKING_ONLY in consumerDefines replaces it."
+  ]
+}

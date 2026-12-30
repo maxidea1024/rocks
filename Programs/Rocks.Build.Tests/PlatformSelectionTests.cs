@@ -6,15 +6,17 @@ internal static class PlatformSelectionTests
     public static async Task RunAsync(NativeBuildRequest request, string root)
     {
         var context = new BuildContext(root, Path.Combine(root, "platform-output"),
-            NativePlatform.Windows, NativeConfiguration.Debug);
+            NativePlatform.Windows, NativeArchitecture.X64, NativeConfiguration.Debug);
         Check(context.PlatformDirectory == "Win64", "Windows must select Win64 sources.");
         Check((context with { Platform = NativePlatform.MacOS }).PlatformDirectory == "Mac",
             "macOS must select Mac sources.");
         Check((context with { Platform = NativePlatform.Android }).PlatformDirectory == "Android",
             "Android must select Android sources.");
+        Check((context with { Platform = NativePlatform.IOS }).PlatformDirectory == "IOS",
+            "iOS must select IOS sources.");
 
         var builder = new NativeBuildEngine();
-        foreach (NativePlatform invalid in new[] { (NativePlatform)(-1), (NativePlatform)3,
+        foreach (NativePlatform invalid in new[] { (NativePlatform)(-1), (NativePlatform)4,
                      (NativePlatform)int.MaxValue })
         {
             try
@@ -43,6 +45,7 @@ internal static class PlatformSelectionTests
                 Check(error.Message.Contains("Toolchain.Platform", StringComparison.Ordinal),
                     "Unknown target diagnostic must identify Toolchain.Platform.");
             }
+
             Check(!Directory.Exists(output), "Invalid target must fail before creating its output.");
         }
 
@@ -64,11 +67,15 @@ internal static class PlatformSelectionTests
             Check(error.Message.Contains("Toolchain.Platform", StringComparison.Ordinal),
                 "Mismatched target diagnostic must identify Toolchain.Platform.");
         }
+
         Check(!Directory.Exists(mismatchOutput), "Mismatched target must fail before creating its output.");
     }
 
     private static void Check(bool condition, string message)
     {
-        if (!condition) throw new InvalidOperationException(message);
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
     }
 }

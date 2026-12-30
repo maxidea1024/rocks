@@ -1,0 +1,119 @@
+// 인스턴스 HZB occlusion 판정이다(엔진 셰이더 타입 InstanceOcclusionCullCompute — Docs/Design/Renderer 27.3·27.4절).
+// view의 V1 후보마다 스레드 하나: 1차는 직전 HZB·이전 변환·직전 행렬로 표지 비트 0(보임)을 쓰고, 2차는 비트 0이
+// 아닌 후보만 현재 HZB·현재 변환·현재 행렬로 다시 보고 보이면 비트 1을 쓴다. 판정 식은
+// HzbOcclusion.rsh다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Private/Scene/GpuSceneRowLink.rsh"
+#include "/Engine/Private/Scene/HzbOcclusion.rsh"
+#include "/Engine/Private/Scene/InstanceDrawDistance.rsh"
+#include "/Engine/Shared/GpuSceneLayout.h"
+#include "/Engine/Shared/InstanceGroupLayout.h"
+#include "/Engine/Generated/RendererShaders/InstanceCullConstants.rsh"
+
+// GPU Scene 항목(RGBA32Float — 21.7절)이다.
+Buffer<float4> InstanceCullSceneData;
+// 후보마다 GPU Scene 행(하위 31비트)과 늘 보임 비트(31 — 변위 한도 없는 WPO·custom depth 인스턴스, 27.3절)다.
+Buffer<uint> InstanceCullCandidates;
+// 단계 view 값: 0–3 translated world → clip 행, 4 카메라 위치 상위, 5 하위(단계의 카메라 — 1차는 직전), 6·7 지금
+// 카메라의 상위·하위(그리기 거리 — 두 단계가 같다)다.
+Buffer<float4> InstanceCullView;
+// 인스턴스 묶음 값이다(Renderer 55.4절). 묶음이 없는 장면은 0 하나다.
+Buffer<float4> InstanceCullGroups;
+// HZB furthest 피라미드(단계의 것)다.
+Texture2D<float> InstanceCullHzb;
+// 후보마다 표지(비트 0 1차 보임, 비트 1 2차 보임)다.
+ROCKS_IMAGE_FORMAT(r32ui) RWBuffer<uint> InstanceCullFlags;
+
+static const uint InstanceCullGroupSize = 64u;
+static const uint InstanceCullAlwaysVisibleBit = 0x80000000u;
+
+bool InstanceCullVisible(uint row) {
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    const bool previous = InstanceCull.counts.y == 1u;
+    const uint matrixBase = base + (previous ? GpuScenePreviousMatrixFloat4 : GpuSceneCurrentMatrixFloat4);
+    HzbObject object;
+    object.positionHigh =
+        InstanceCullSceneData[base + (previous ? GpuScenePreviousPositionFloat4 : GpuSceneCurrentPositionFloat4)].xyz;
+    object.column0 = InstanceCullSceneData[matrixBase];
+    object.column1 = InstanceCullSceneData[matrixBase + 1u];
+    object.column2 = InstanceCullSceneData[matrixBase + 2u];
+    HzbCamera camera;
+    camera.translatedToClip =
+        float4x4(InstanceCullView[0], InstanceCullView[1], InstanceCullView[2], InstanceCullView[3]);
+    camera.positionHigh = InstanceCullView[4].xyz;
+    camera.positionLow = InstanceCullView[5].xyz;
+    camera.projection = InstanceCull.projection.xy;
+    camera.ortho = InstanceCull.projection.z > 0.5;
+    camera.nearClip = true;
+    camera.viewSize = InstanceCull.sizes.xy;
+    camera.hzbSize = InstanceCull.sizes.zw;
+    camera.hzbMips = InstanceCull.counts.w;
+    // WPO와 머티리얼 변위가 옮기는 길이(cm)만큼 local 상자를 늘린다(Renderer 53.5절).
+    const float worldPad = InstanceCullSceneData[base + GpuSceneBoundsPadFloat4].x;
+    const float3 center = InstanceCullSceneData[base + GpuSceneBoundsCenterFloat4].xyz;
+    const float3 extent =
+        InstanceCullSceneData[base + GpuSceneBoundsExtentFloat4].xyz + HzbLocalPad(HzbAxisScale(object), worldPad);
+    const HzbBox box = HzbProjectBox(object, camera, center, extent);
+    const HzbRect rect = HzbRectOf(box, camera.viewSize);
+    // UE는 근·원평면 사이이고 근평면을 걸치지 않을 때만 HZB를 본다. 픽셀 중심을 덮지 않는 상자(직전 화면
+    // 밖·작은 상자)도 보임이다(Rocks 편차).
+    const bool testable = !box.crossesNear && box.between && rect.coversPixel;
+    return !testable || HzbRectVisible(InstanceCullHzb, rect, camera.hzbSize, camera.hzbMips);
+}
+
+// 거리 제곱의 상대 여유다(CPU chunk 판정의 거리 여유 1e-4와 같다).
+static const float InstanceCullDistanceSquaredSlack = 2.0e-4;
+
+// 그리기 거리 안의 인스턴스인가다(Renderer 55.5절). 지금 카메라와 지금 변환으로 재므로 두 단계의 답이 같다. 화면을
+// 정하는 것은 정점 셰이더의 같은 판정이고, 여기서는 버릴 인스턴스의 정점 일을 줄인다.
+bool InstanceCullInRange(uint row) {
+    const uint base = row * GpuSceneInstanceFloat4Count;
+    const uint group = GpuSceneGroupLink(InstanceCullSceneData[base + GpuSceneBoundsExtentFloat4].w);
+    bool inRange = true;
+    if (group != 0u) {
+        const float4 limits =
+            InstanceCullGroups[(group - 1u) * InstanceGroupFloat4Count + InstanceGroupDistanceFloat4];
+        const float4 center = float4(InstanceCullSceneData[base + GpuSceneBoundsCenterFloat4].xyz, 1.0);
+        const uint matrixBase = base + GpuSceneCurrentMatrixFloat4;
+        const float3 relative = float3(dot(center, InstanceCullSceneData[matrixBase]),
+                                       dot(center, InstanceCullSceneData[matrixBase + 1u]),
+                                       dot(center, InstanceCullSceneData[matrixBase + 2u]));
+        const float3 high = InstanceCullSceneData[base + GpuSceneCurrentPositionFloat4].xyz;
+        const float3 offset = (high - InstanceCullView[6].xyz) + (relative - InstanceCullView[7].xyz);
+        // 정점 셰이더와 반올림이 달라도 그릴 인스턴스를 버리지 않게 두 끝을 넓힌다.
+        const float4 slack =
+            float4(1.0, 1.0, 1.0 - InstanceCullDistanceSquaredSlack, 1.0 + InstanceCullDistanceSquaredSlack);
+        inRange = InstanceInDrawDistance(limits * slack, dot(offset, offset));
+    }
+
+    return inRange;
+}
+
+[numthreads(64, 1, 1)]
+void InstanceOcclusionCullCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapLinearGroupId(groupId) * InstanceCullGroupSize + groupIndex;
+    if (index >= InstanceCull.counts.x) {
+        return;
+    }
+
+    const uint candidate = InstanceCullCandidates[index];
+    const bool alwaysVisible = (candidate & InstanceCullAlwaysVisibleBit) != 0u;
+    const uint row = candidate & ~InstanceCullAlwaysVisibleBit;
+    if (InstanceCull.counts.y == 1u) {
+        // 1차: occlusion이 허용되지 않으면 모두 보임이다. 늘 보이는 후보도 그리기 거리는 본다.
+        const bool visible = InstanceCullInRange(row) &&
+                             (InstanceCull.counts.z == 0u || alwaysVisible || InstanceCullVisible(row));
+        InstanceCullFlags[index] = visible ? 1u : 0u;
+        return;
+    }
+
+    // 2차: 1차에서 보인 것과 그리기 거리 밖의 것은 다시 보지 않는다.
+    if (InstanceCullFlags[index] != 0u || !InstanceCullInRange(row)) {
+        return;
+    }
+
+    if (InstanceCullVisible(row)) {
+        InstanceCullFlags[index] = 2u;
+    }
+}

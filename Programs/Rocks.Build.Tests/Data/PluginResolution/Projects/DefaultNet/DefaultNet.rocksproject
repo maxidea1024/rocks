@@ -1,0 +1,6 @@
+{
+  "fileVersion": 1,
+  "engineVersion": "0.1",
+  "plugins": [ { "name": "Steam", "enabled": true, "platforms": [ "Windows" ] } ],
+  "targetPlatforms": [ "Windows", "MacOS" ]
+}

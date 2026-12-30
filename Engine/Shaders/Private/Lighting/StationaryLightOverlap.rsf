@@ -1,0 +1,59 @@
+// 편집 보기 모드 Stationary Light Overlap의 전체 화면 PS다(엔진 셰이더 타입 StationaryLightOverlapPixel —
+// Docs/Design/Ignis 14.19.4절, UE StationaryLightOverlapShaders.usf·ColorizeComplexity). 깊이에서 월드 위치를 풀어
+// 그 자리에 닿는 stationary 광원을 세고 ramp 색으로 바꾼다. CPU 참조는 Renderer/StationaryLightOverlap.h다.
+//
+// 광원마다 두 칸이다: {카메라 기준 위치, 1 ÷ 감쇠 반지름}, {빛이 나아가는 방향, 바깥 원뿔 cos}. directional은
+// 1 ÷ 반지름이 0이고 spot이 아닌 광원은 cos이 −2라 늘 안에 든다. 채널을 받은 광원이 앞에 온다.
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/StationaryLightOverlapParameters.rsh"
+#include "/Engine/Generated/RendererShaders/StationaryLightOverlapConstants.rsh"
+
+// 광원 하나가 더하는 값이다(UE — 채널이 없는 광원은 하나만 있어도 뚜렷이 보이는 큰 값).
+static const float StationaryLightOverlapChannelledWeight = 0.04;
+static const float StationaryLightOverlapUnchannelledWeight = 0.4;
+// 조명 없는 view의 tone map은 gamma 2.2만 입힌다. 그 역이다.
+static const float StationaryLightOverlapDisplayGamma = 2.2;
+
+// UE ColorizeComplexity의 색(BaseEngine.ini StationaryLightOverlapColors)이다.
+static const uint StationaryLightOverlapColorCount = 9u;
+static const float3 StationaryLightOverlapColors[9] = {
+    float3(0.0, 1.0, 0.127), float3(0.0, 1.0, 0.0),  float3(0.046, 0.52, 0.0),
+    float3(0.215, 0.215, 0.0), float3(0.52, 0.046, 0.0), float3(0.7, 0.0, 0.0),
+    float3(1.0, 0.0, 0.0),   float3(1.0, 0.0, 0.5),  float3(1.0, 0.9, 0.9)};
+
+float3 StationaryLightOverlapRamp(float complexity) {
+    const float value = clamp(complexity, 0.0, 0.999);
+    // 앞의 1/3은 색 여섯 칸이고 나머지는 두 칸이다.
+    const float low = value * 18.0;
+    const float high = (value - 1.0 / 3.0) * 3.0;
+    const float cell = low < 6.0 ? low : 6.0 + high;
+    const uint index = min(uint(cell), StationaryLightOverlapColorCount - 2u);
+    return lerp(StationaryLightOverlapColors[index], StationaryLightOverlapColors[index + 1u], cell - float(index));
+}
+
+float4 StationaryLightOverlapPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float deviceZ = sceneDepth.Load(int3(int2(svPosition.xy), 0));
+    // 아무것도 그리지 않은 화소는 지운 색(검정)으로 둔다.
+    clip(deviceZ > 0.0 ? 1.0 : -1.0);
+    const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
+    const float4 homogeneous =
+        mul(float4(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0, deviceZ, 1.0), clipToTranslatedWorld);
+    const float3 position = homogeneous.xyz / homogeneous.w;
+    float complexity = 0.0;
+    [loop] for (uint light = 0u; light < StationaryLightOverlapRoot.counts.x; ++light) {
+        const float4 sphere = overlapLights[light * 2u];
+        const float4 cone = overlapLights[light * 2u + 1u];
+        const float3 offset = position - sphere.xyz;
+        const float reach = length(offset);
+        const bool inside = reach * sphere.w < 1.0 && dot(cone.xyz, offset) >= cone.w * reach;
+        const float weight = light < StationaryLightOverlapRoot.counts.y ? StationaryLightOverlapChannelledWeight
+                                                                       : StationaryLightOverlapUnchannelledWeight;
+        complexity += inside ? weight : 0.0;
+    }
+
+    const float3 color = StationaryLightOverlapRamp(complexity);
+    const float3 scene = pow(max(color, float3(0.0, 0.0, 0.0)),
+                             float3(StationaryLightOverlapDisplayGamma, StationaryLightOverlapDisplayGamma,
+                                    StationaryLightOverlapDisplayGamma));
+    return float4(scene * preExposure, 1.0);
+}

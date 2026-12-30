@@ -1,6 +1,14 @@
 #include <TestSupport/Test.h>
 #include <TestSupport/HostFailure.h>
+#include <Core/App/ProcessCommandLine.h>
+#include <Core/Module/ModuleEntry.h>
+#include <Launch/EntryPoint.h>
+#include <Localization/TextContext.h>
+#include <Localization/TextMemory.h>
+#include <ModuleLoader/ModuleLoader.h>
 #include <Platform/Clock.h>
+#include <Platform/Fatal.h>
+#include <Platform/Path.h>
 #include <Platform/Sync.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,8 +17,17 @@
 
 namespace rocks::test {
 int RunLoggerFailureProbe() noexcept;
+int RunLogFatalProbe(uint32 mode) noexcept;
+int RunLogCrashProbe(uint32 mode, const char* directory) noexcept;
+int RunCrashProbe(const char* mode, const char* directory) noexcept;
+void ConfigureCrashProbe(const char* mode, const char* directory,
+                         launch::ApplicationSettings& settings) noexcept;
+void ConfigureLogCrashProbe(const char* directory, launch::ApplicationSettings& settings) noexcept;
+int RunProcessProbe(int argc, const char* const* argv) noexcept;
 int RunHashTraversalNegativeControl(bool useSet, uint32 operation) noexcept;
 int RunHashOperationsNegativeControl(uint32 operation) noexcept;
+int RunOrderedMapNegativeControl(uint32 operation) noexcept;
+int RunOrderedSetNegativeControl() noexcept;
 int RunStackAllocatorNegativeControl(uint32 operation) noexcept;
 int RunMemoryAllocatorNegativeControl(uint32 operation) noexcept;
 int RunBinnedAllocatorNegativeControl(uint32 operation) noexcept;
@@ -30,18 +47,78 @@ int RunVariantWrongAlternativeControl() noexcept;
 int RunDelegateRebindDuringTargetDestructionControl() noexcept;
 int RunUniquePtrNullDeleterControl() noexcept;
 int RunDelegateExecuteUnboundControl() noexcept;
+int RunModuleLoaderShutdownDuringLoadControl() noexcept;
+int RunModuleLoaderPhaseMisuseControl(uint32 operation) noexcept;
 int RunDelegateRebindDuringExecutionControl() noexcept;
+int RunSpanSliceOutOfBoundsControl() noexcept;
 int RunRandomStreamPreconditionControl(uint32 operation) noexcept;
 int RunExternalAllocatorNegativeControl(uint32 operation) noexcept;
 int RunDebugAllocatorNegativeControl(uint32 operation) noexcept;
 int RunVirtualMemoryAccessProbe(uint32 state, bool write) noexcept;
+int RunSecretArenaGuardProbe(bool after) noexcept;
+int RunSecretSlotUseAfterFreeProbe() noexcept;
+int RunSecretSlotTailOverflowProbe() noexcept;
+int RunNumberCorpus(const char* path) noexcept;
 static TestCase* first = nullptr;
 static uint64 failures = 0;
 static platform::Mutex failureMutex;
 static uint64 seed = 1;
+// Launch가 소유한 프로세스 모듈 로더다(RunRunner가 본문 동안 건다).
+static ModuleLoader* processModules = nullptr;
 static int (*objectScopeNegativeControl)(bool) noexcept = nullptr;
 static int (*destroyRequestedNegativeControl)(bool) noexcept = nullptr;
 static int (*typeConvenienceNegativeControl)(uint32) noexcept = nullptr;
+static int (*objectObserverNegativeControl)(uint32) noexcept = nullptr;
+static int (*requiredCheckNegativeControl)(uint32) noexcept = nullptr;
+static int (*objectSlotHoldNegativeControl)(uint32) noexcept = nullptr;
+
+// filter는 쉼표로 나눈 부분 문자열들이다. name이 하나라도 담고 있으면 참이다. 빈 filter는 모두
+// 고른다. 한 프로세스에서 여러 묶음을 돌려 프로세스를 띄우는 시간을 아낀다.
+static bool MatchesFilter(const char* name, const char* filter) noexcept {
+    for (;;) {
+        const usize length = strcspn(filter, ",");
+        for (const char* at = name;; ++at) {
+            if (strncmp(at, filter, length) == 0) {
+                return true;
+            }
+
+            if (*at == '\0') {
+                break;
+            }
+        }
+
+        if (filter[length] == '\0') {
+            return false;
+        }
+
+        filter += length + 1;
+    }
+}
+
+// 상위 계층 시험(엔진 모듈)이 등록하는 추가 process probe 모드다. Core 계층
+// probe(RunProcessProbe)는 엔진 모듈을 모르므로 엔진 시험은 자기 probe를 이름으로 등록한다.
+struct RegisteredProcessProbe {
+    const char* mode = nullptr;
+    int (*function)(int, const char* const*) noexcept = nullptr;
+};
+
+// 등록 자리 수다. 넘치면 등록이 false이고 그 probe를 쓰는 시험의 "…ProbeRegistered" 검사가
+// 실패한다. 떨어지는 것은 마지막에 등록한 시험이라 까닭이 된 시험과 다르다. 그래서 실행 파일
+// 하나에 등록되는 probe 수(EngineTests는 64개를 넘는다)보다 훨씬 넉넉히 둔다.
+static constexpr usize MaxRegisteredProcessProbes = 256;
+static RegisteredProcessProbe registeredProcessProbes[MaxRegisteredProcessProbes];
+static usize registeredProcessProbeCount = 0;
+
+// "--process-probe <mode> ..."의 mode를 등록한다(정적 초기화에서 부른다). 자리가 없으면 false다.
+bool RegisterProcessProbe(const char* mode,
+                          int (*function)(int, const char* const*) noexcept) noexcept {
+    if (registeredProcessProbeCount == MaxRegisteredProcessProbes) {
+        return false;
+    }
+
+    registeredProcessProbes[registeredProcessProbeCount++] = {mode, function};
+    return true;
+}
 
 // Object 테스트가 포함된 타깃만 음성 대조 callback을 등록한다. Core-only는 링크 의존이 없다.
 void RegisterObjectScopeNegativeControl(int (*function)(bool) noexcept) noexcept {
@@ -56,6 +133,18 @@ void RegisterTypeConvenienceNegativeControl(int (*function)(uint32) noexcept) no
     typeConvenienceNegativeControl = function;
 }
 
+void RegisterObjectObserverNegativeControl(int (*function)(uint32) noexcept) noexcept {
+    objectObserverNegativeControl = function;
+}
+
+void RegisterRequiredCheckNegativeControl(int (*function)(uint32) noexcept) noexcept {
+    requiredCheckNegativeControl = function;
+}
+
+void RegisterObjectSlotHoldNegativeControl(int (*function)(uint32) noexcept) noexcept {
+    objectSlotHoldNegativeControl = function;
+}
+
 Registration::Registration(const char* name, void (*function)()) noexcept
     : test_{name, function, first} {
     first = &test_;
@@ -67,8 +156,30 @@ void RecordFailure(const char* expression, const char* file, int line) noexcept 
     fprintf(stderr, "CHECK FAILED: %s (%s:%d)\n", expression, file, line);
 }
 
+ModuleLoader& ProcessModules() noexcept {
+    if (processModules == nullptr) {
+        platform::Fatal("test::ProcessModules called outside the test runner body");
+    }
+
+    return *processModules;
+}
+
 uint64 CurrentSeed() noexcept {
     return seed;
+}
+
+bool IsRegistered(const char* name) noexcept {
+    if (name == nullptr || name[0] == '\0') {
+        return false;
+    }
+
+    for (const TestCase* test = first; test != nullptr; test = test->next) {
+        if (strcmp(test->name, name) == 0) {
+            return true;
+        }
+    }
+
+    return false;
 }
 } // namespace rocks::test
 
@@ -76,26 +187,74 @@ static bool ParseUnsigned(const char* text, rocks::uint64& value) {
     if (text == nullptr || text[0] == '\0' || text[0] == '-') {
         return false;
     }
+
     errno = 0;
     char* end = nullptr;
     const unsigned long long result = strtoull(text, &end, 10);
     if (errno != 0 || end == text || *end != '\0') {
         return false;
     }
+
     value = static_cast<rocks::uint64>(result);
     return true;
 }
 
 static bool requireReturned = false;
 
+// 크래시 probe 모드 접두사다(`--negative-control crash-<mode>`, CrashProcessProbe.cpp).
+static constexpr char CrashProbePrefix[] = "crash-";
+static constexpr rocks::usize CrashProbePrefixBytes = sizeof(CrashProbePrefix) - 1;
+
 static void RequireNegativeControl() {
     REQUIRE(false);
     requireReturned = true;
 }
 
-int main(int argc, char** argv) {
+// 시험 하나(--repeat면 반복 하나)의 본문 전에 프로세스 로더의 호스트 묶음을 연다(Docs/Design/
+// ModuleLoader 3.11절 시험 격리). 시험이 Load로 시작한 모듈은 이 묶음에 들어가 CloseTestHostGroup이
+// 내린다. 시험 사이에는 프로세스 묶음만 남는다. 열지 못하면 실패를 적고 false다(본문을 건너뛴다).
+static bool OpenTestHostGroup(rocks::ModuleLoader& modules) {
+    const rocks::ModuleLoadReport opened = modules.StartPhase(rocks::LoadingPhase::PostConfigInit);
+    if (!opened.IsOk()) {
+        fprintf(stderr, "The test host module group could not open: %s\n", opened.message);
+        rocks::test::RecordFailure("the test host module group opens", __FILE__, __LINE__);
+        return false;
+    }
+
+    return true;
+}
+
+// 시험 본문 뒤 호스트 묶음을 닫는다. 본문이 놓지 않은 엔진 묶음 사용자(StartEngineGroup·Engine)는
+// 그 시험의 실패로 적고 남은 수만큼 놓는다. 그래서 다음 시험은 깨끗한 로더에서 시작한다.
+static void CloseTestHostGroup(rocks::ModuleLoader& modules) {
+    const rocks::usize leftUsers = modules.EngineGroupUsers();
+    if (leftUsers != 0) {
+        fprintf(stderr, "The test left %llu engine module group users; the runner releases them\n",
+                static_cast<unsigned long long>(leftUsers));
+        rocks::test::RecordFailure("the test releases every engine module group user", __FILE__,
+                                   __LINE__);
+        for (rocks::usize user = 0; user < leftUsers; ++user) {
+            modules.ShutdownEngineGroup();
+        }
+    }
+
+    modules.ShutdownGroup(rocks::ModuleGroup::Host);
+}
+
+// 시험 실행기 본문이다. argv 모양(0번은 실행 파일)은 Launch가 캡처한 UTF-8 인자를 가리킨다.
+static int RunTestRunner(int argc, const char* const* argv) {
     using namespace rocks;
-    test::PrepareAutomatedTestProcess();
+    // Process 시험이 이 실행 파일을 자식으로 다시 띄운 경우다(PlatformBase/Tests/ProcessTests.cpp).
+    if (argc >= 3 && strcmp(argv[1], "--process-probe") == 0) {
+        for (usize index = 0; index < test::registeredProcessProbeCount; ++index) {
+            if (strcmp(argv[2], test::registeredProcessProbes[index].mode) == 0) {
+                return test::registeredProcessProbes[index].function(argc, argv);
+            }
+        }
+
+        return test::RunProcessProbe(argc, argv);
+    }
+
     const char* filter = "";
     const char* jsonPath = nullptr;
     uint64 repeat = 1;
@@ -103,8 +262,14 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--logger-failure-probe") == 0 && argc == 2) {
             return test::RunLoggerFailureProbe();
+        } else if (strcmp(argv[i], "--number-corpus") == 0 && argc == 3) {
+            // .NET 대조 말뭉치(도구 시험 Native.NumberConversionMatchesDotNet이 만든다).
+            return test::RunNumberCorpus(argv[2]);
         } else if (strcmp(argv[i], "--list") == 0) {
             list = true;
+        } else if (strcmp(argv[i], "--crash-dir") == 0 && i + 1 < argc) {
+            // 크래시 폴더 뿌리다. Launch 설정(ConfigureRunner)이 이미 썼다.
+            ++i;
         } else if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc) {
             filter = argv[++i];
         } else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
@@ -117,6 +282,13 @@ int main(int argc, char** argv) {
             }
         } else if (strcmp(argv[i], "--json") == 0 && i + 1 < argc) {
             jsonPath = argv[++i];
+        } else if (strcmp(argv[i], "--working-directory") == 0 && i + 1 < argc) {
+            // 시험은 저장소 루트 기준 상대 경로로 data 라이브러리를 읽는다. 작업 디렉터리를 정할 수
+            // 없는 실행기(iOS 시뮬레이터의 simctl spawn)가 저장소 루트를 넘긴다.
+            if (!platform::SetWorkingDirectory(argv[++i])) {
+                fprintf(stderr, "FoundationTests: cannot enter working directory %s\n", argv[i]);
+                return 2;
+            }
         } else if (strcmp(argv[i], "--negative-control") == 0 && i + 1 < argc) {
             const char* control = argv[++i];
             if (strcmp(control, "check") == 0) {
@@ -142,6 +314,7 @@ int main(int argc, char** argv) {
                 if (test::objectScopeNegativeControl == nullptr) {
                     return 2;
                 }
+
                 return test::objectScopeNegativeControl(strcmp(control, "object-scope-thread") ==
                                                         0);
             } else if (strcmp(control, "object-status-stale") == 0 ||
@@ -149,6 +322,7 @@ int main(int argc, char** argv) {
                 if (test::destroyRequestedNegativeControl == nullptr) {
                     return 2;
                 }
+
                 return test::destroyRequestedNegativeControl(
                     strcmp(control, "object-status-context") == 0);
             } else if (strcmp(control, "object-type-stale") == 0 ||
@@ -157,10 +331,38 @@ int main(int argc, char** argv) {
                 if (test::typeConvenienceNegativeControl == nullptr) {
                     return 2;
                 }
+
                 const uint32 operation = strcmp(control, "object-type-stale") == 0     ? 0u
                                          : strcmp(control, "object-type-context") == 0 ? 1u
                                                                                        : 2u;
                 return test::typeConvenienceNegativeControl(operation);
+            } else if (strcmp(control, "object-observer-unpolicied") == 0 ||
+                       strcmp(control, "object-observer-shared") == 0 ||
+                       strcmp(control, "object-observer-attached") == 0) {
+                if (test::objectObserverNegativeControl == nullptr) {
+                    return 2;
+                }
+
+                const uint32 operation = strcmp(control, "object-observer-unpolicied") == 0 ? 0u
+                                         : strcmp(control, "object-observer-shared") == 0   ? 1u
+                                                                                            : 2u;
+                return test::objectObserverNegativeControl(operation);
+            } else if (strcmp(control, "required-check-rollback") == 0 ||
+                       strcmp(control, "required-check-twice") == 0) {
+                if (test::requiredCheckNegativeControl == nullptr) {
+                    return 2;
+                }
+
+                return test::requiredCheckNegativeControl(
+                    strcmp(control, "required-check-rollback") == 0 ? 0u : 1u);
+            } else if (strcmp(control, "object-slot-hold-registry") == 0 ||
+                       strcmp(control, "object-slot-hold-thread") == 0) {
+                if (test::objectSlotHoldNegativeControl == nullptr) {
+                    return 2;
+                }
+
+                return test::objectSlotHoldNegativeControl(
+                    strcmp(control, "object-slot-hold-registry") == 0 ? 0u : 1u);
             } else if (strcmp(control, "hash-map-foreach-erase") == 0 ||
                        strcmp(control, "hash-map-foreach-clear") == 0 ||
                        strcmp(control, "hash-map-foreach-reset") == 0 ||
@@ -181,6 +383,12 @@ int main(int argc, char** argv) {
                                          : strcmp(control, "hash-map-factory-clear") == 0 ? 2u
                                                                                           : 3u;
                 return test::RunHashOperationsNegativeControl(operation);
+            } else if (strcmp(control, "ordered-map-iterator-modified") == 0) {
+                return test::RunOrderedMapNegativeControl(0);
+            } else if (strcmp(control, "ordered-map-foreach-erase") == 0) {
+                return test::RunOrderedMapNegativeControl(1);
+            } else if (strcmp(control, "ordered-set-iterator-modified") == 0) {
+                return test::RunOrderedSetNegativeControl();
             } else if (strcmp(control, "allocator-arena-live") == 0 ||
                        strcmp(control, "allocator-pool-live") == 0 ||
                        strcmp(control, "allocator-budget-live") == 0) {
@@ -216,7 +424,7 @@ int main(int argc, char** argv) {
                        control[22] <= '7' && control[23] == '\0') {
                 return test::RunFileNegativeControl(static_cast<uint32>(control[22] - '0'));
             } else if (strncmp(control, "math-invalid-", 13) == 0 && control[13] >= '0' &&
-                       control[13] <= '7' && control[14] == '\0') {
+                       control[13] <= '8' && control[14] == '\0') {
                 return test::RunMathNegativeControl(static_cast<uint32>(control[13] - '0'));
             } else if (strcmp(control, "optional-empty-value") == 0) {
                 return test::RunOptionalEmptyValueControl();
@@ -244,8 +452,16 @@ int main(int argc, char** argv) {
                 return test::RunUniquePtrNullDeleterControl();
             } else if (strcmp(control, "delegate-execute-unbound") == 0) {
                 return test::RunDelegateExecuteUnboundControl();
+            } else if (strcmp(control, "module-loader-shutdown-during-load") == 0) {
+                return test::RunModuleLoaderShutdownDuringLoadControl();
+            } else if (strncmp(control, "module-loader-phase-misuse-", 27) == 0 &&
+                       control[27] >= '0' && control[27] <= '2' && control[28] == '\0') {
+                return test::RunModuleLoaderPhaseMisuseControl(
+                    static_cast<uint32>(control[27] - '0'));
             } else if (strcmp(control, "delegate-rebind-during-execution") == 0) {
                 return test::RunDelegateRebindDuringExecutionControl();
+            } else if (strcmp(control, "span-slice-out-of-bounds") == 0) {
+                return test::RunSpanSliceOutOfBoundsControl();
             } else if (strncmp(control, "random-invalid-", 15) == 0 && control[15] >= '0' &&
                        control[15] <= '2' && control[16] == '\0') {
                 return test::RunRandomStreamPreconditionControl(
@@ -269,6 +485,34 @@ int main(int argc, char** argv) {
                                                                                     : 2u;
                 return test::RunVirtualMemoryAccessProbe(state,
                                                          strstr(control, "-write") != nullptr);
+            } else if (strcmp(control, "secret-arena-guard-before") == 0 ||
+                       strcmp(control, "secret-arena-guard-after") == 0) {
+                return test::RunSecretArenaGuardProbe(strcmp(control, "secret-arena-guard-after") ==
+                                                      0);
+            } else if (strcmp(control, "secret-slot-use-after-free") == 0) {
+                return test::RunSecretSlotUseAfterFreeProbe();
+            } else if (strcmp(control, "secret-slot-tail-overflow") == 0) {
+                return test::RunSecretSlotTailOverflowProbe();
+            } else if (strcmp(control, "log-fatal-sync") == 0) {
+                return test::RunLogFatalProbe(0);
+            } else if (strcmp(control, "log-fatal-async") == 0) {
+                return test::RunLogFatalProbe(1);
+            } else if (strcmp(control, "log-assert") == 0) {
+                return test::RunLogFatalProbe(2);
+            } else if (strcmp(control, "log-fatal-recursive") == 0) {
+                return test::RunLogFatalProbe(3);
+            } else if (strcmp(control, "log-crash-platform-fatal") == 0) {
+                return test::RunLogCrashProbe(0, i + 1 < argc ? argv[i + 1] : nullptr);
+            } else if (strcmp(control, "log-crash-access-violation") == 0) {
+                return test::RunLogCrashProbe(1, i + 1 < argc ? argv[i + 1] : nullptr);
+            } else if (strcmp(control, "log-crash-stack-overflow") == 0) {
+                return test::RunLogCrashProbe(2, i + 1 < argc ? argv[i + 1] : nullptr);
+            } else if (strcmp(control, "log-crash-stuck-sink") == 0) {
+                return test::RunLogCrashProbe(3, i + 1 < argc ? argv[i + 1] : nullptr);
+            } else if (strncmp(control, CrashProbePrefix, CrashProbePrefixBytes) == 0) {
+                // 크래시 수집기 자식 probe(CrashProcessProbe.cpp)다.
+                return test::RunCrashProbe(control + CrashProbePrefixBytes,
+                                           i + 1 < argc ? argv[i + 1] : nullptr);
             } else if (strcmp(control, "asan-uaf") == 0) {
                 return test::RunAsanNegativeControl();
             } else if (strcmp(control, "assert-stderr-lock") == 0) {
@@ -276,46 +520,58 @@ int main(int argc, char** argv) {
             } else {
                 return 2;
             }
+
             return test::failures == 1 ? 1 : 3;
         } else {
-            fprintf(stderr, "Usage: FoundationTests [--list] [--filter text] [--seed N] "
-                            "[--repeat N] [--json path]\n");
+            fprintf(stderr, "Usage: FoundationTests [--list] [--filter text[,text...]] [--seed N] "
+                            "[--repeat N] [--json path] [--crash-dir path] "
+                            "[--working-directory path]\n");
             return 2;
         }
     }
 
-    test::TestCase* cases[4096]{};
+    // 한 번에 고를 수 있는 시험 수의 상한이다. 시험 본문이 이 스레드 스택을 쓰므로 표는 정적
+    // 저장소에 둔다.
+    constexpr usize MaxRunnableTests = 65536;
+    static test::TestCase* cases[MaxRunnableTests]{};
     usize count = 0;
     for (test::TestCase* test = test::first; test != nullptr; test = test->next) {
-        if (strstr(test->name, filter) == nullptr) {
+        if (!test::MatchesFilter(test->name, filter)) {
             continue;
         }
-        if (count == 4096) {
+
+        if (count == MaxRunnableTests) {
             fprintf(stderr, "Test registry capacity exceeded\n");
             return 2;
         }
+
         usize position = count;
         while (position > 0 && strcmp(cases[position - 1]->name, test->name) > 0) {
             cases[position] = cases[position - 1];
             --position;
         }
+
         cases[position] = test;
         ++count;
     }
+
     if (count == 0) {
         fprintf(stderr, "No tests matched filter\n");
         return 2;
     }
+
     for (usize i = 1; i < count; ++i) {
         if (strcmp(cases[i - 1]->name, cases[i]->name) == 0) {
             fprintf(stderr, "Duplicate test name: %s\n", cases[i]->name);
             return 2;
         }
     }
+
     if (list) {
         for (usize i = 0; i < count; ++i) {
             puts(cases[i]->name);
         }
+
         return 0;
     }
 
@@ -324,25 +580,37 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Cannot open JSON report\n");
         return 2;
     }
+
     if (json != nullptr) {
         fprintf(json, "{\"schema\":1,\"seed\":%llu,\"repeat\":%llu,\"tests\":[",
                 static_cast<unsigned long long>(test::seed),
                 static_cast<unsigned long long>(repeat));
     }
+
     uint64 failedCases = 0;
     for (usize i = 0; i < count; ++i) {
         const uint64 before = test::failures;
         const uint64 start = platform::MonotonicNanoseconds();
         for (uint64 iteration = 0; iteration < repeat; ++iteration) {
-            cases[i]->function();
+            if (OpenTestHostGroup(*test::processModules)) {
+                cases[i]->function();
+            }
+
+            CloseTestHostGroup(*test::processModules);
         }
+
         const uint64 elapsed = platform::MonotonicNanoseconds() - start;
         const uint64 caseFailures = test::failures - before;
         if (caseFailures != 0) {
             ++failedCases;
         }
+
         printf("[%s] %s (%llu ns)\n", caseFailures == 0 ? "PASS" : "FAIL", cases[i]->name,
                static_cast<unsigned long long>(elapsed));
+        // 결과 줄마다 stdout을 비운다. 다음 시험이 Fatal로 죽으면 stdout 버퍼가 비워지지 않아
+        // 마지막 PASS 줄이 잘린다(파이프로 받는 CI 로그는 줄 단위로 비우지 않는다) — 죽은 시험을
+        // 찾기 어렵다.
+        fflush(stdout);
         if (json != nullptr) {
             fprintf(json,
                     "%s{\"name\":\"%s\",\"status\":\"%s\",\"failures\":%llu,"
@@ -352,6 +620,7 @@ int main(int argc, char** argv) {
                     static_cast<unsigned long long>(elapsed));
         }
     }
+
     if (json != nullptr) {
         fprintf(json, "],\"failed_tests\":%llu,\"failures\":%llu}\n",
                 static_cast<unsigned long long>(failedCases),
@@ -363,9 +632,112 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+
+    // 모든 시험 뒤에 남은 Text는 누수다(Docs/Design/Localization 4.8절 — 문구 allocator는 해제하지
+    // 않으므로 누수가 조용히 쌓인다). 시험 실패로 친다.
+    if (!rocks::ReportTextLeaks()) {
+        ++rocks::test::failures;
+    }
+
     printf("%llu tests, %llu iterations each, %llu failed tests, seed %llu\n",
            static_cast<unsigned long long>(count), static_cast<unsigned long long>(repeat),
            static_cast<unsigned long long>(failedCases),
            static_cast<unsigned long long>(test::seed));
     return test::failures == 0 ? 0 : 1;
 }
+
+// 덤프 도우미 시험 장치(ROCKS_CRASH_PROBE_HELPER, 설계 17절)다. Launch 진입점은 다른 무엇보다 먼저
+// 도우미 모드로 분기하므로 정적 초기화에서 건다. 환경 변수가 없으면 아무것도 하지 않는다.
+[[maybe_unused]] static const bool crashHelperTestMode = rocks::test::InstallCrashHelperTestMode();
+
+namespace {
+
+using rocks::Span;
+using rocks::StringView;
+namespace launch = rocks::launch;
+
+// 실행 파일 이름이다. 시험 실행 파일 모듈 이름이 실행 파일 이름이므로 빌드가 정의하는 모듈 이름을
+// 쓴다(같은 소스가 CoreFoundationTests·FoundationTests·EngineTests·EngineModularTests가 된다).
+// 크래시 폴더 이름과 메타데이터 "program"이고, 하니스는 실행 파일 이름으로 찾는다.
+constexpr const char RunnerName[] = ROCKS_MODULE_NAME_TEXT;
+
+bool Is(StringView argument, const char* text) noexcept {
+    return argument == StringView(text);
+}
+
+// 실행기 설정이다(설계 16절). 실행기 본체는 Full이고 폴더는 --crash-dir이 있으면 그것이다. 이
+// 실행 파일을 다시 띄운 자식 probe는 크래시 수집을 명시적으로 고른다. 크래시 probe(crash-*)와 로그
+// 크래시 probe(log-crash-*)는 probe가 정한 설정이고, 그 밖의 probe(--process-probe,
+// --logger-failure-probe, 다른 --negative-control)는 Off다(의도적 Fatal·assert는 수집기 없이 비상
+// 출력 뒤 끝나는 기존 계약을 시험한다). 인자 해석은 RunTestRunner와 같다: --process-probe는 첫
+// 인자일 때만, --logger-failure-probe는 유일한 인자일 때만이고, 값을 받는 옵션(--filter·--seed·
+// --repeat·--json·--crash-dir)의 값은 옵션으로 보지 않는다.
+void ConfigureRunner(Span<const StringView> arguments,
+                     launch::ApplicationSettings& settings) noexcept {
+    if ((arguments.Size() >= 2 && Is(arguments[0], "--process-probe")) ||
+        (arguments.Size() == 1 && Is(arguments[0], "--logger-failure-probe"))) {
+        settings.crashReporting = launch::CrashReportingMode::Off;
+        return;
+    }
+
+    for (rocks::usize index = 0; index < arguments.Size(); ++index) {
+        const StringView argument = arguments[index];
+        const char* next = index + 1 < arguments.Size() ? arguments[index + 1].Data() : nullptr;
+        if (next == nullptr) {
+            return;
+        }
+
+        if (Is(argument, "--crash-dir")) {
+            // Launch 인자의 Data()는 NUL로 끝나고 프로세스 수명 동안 유효하다.
+            settings.crashDirectory = next;
+            ++index;
+        } else if (Is(argument, "--filter") || Is(argument, "--seed") || Is(argument, "--repeat") ||
+                   Is(argument, "--json")) {
+            ++index;
+        } else if (Is(argument, "--negative-control")) {
+            const StringView control(next);
+            const char* directory =
+                index + 2 < arguments.Size() ? arguments[index + 2].Data() : nullptr;
+            if (control.StartsWith(CrashProbePrefix, rocks::StringComparison::CaseSensitive)) {
+                rocks::test::ConfigureCrashProbe(next + CrashProbePrefixBytes, directory, settings);
+            } else if (control.StartsWith("log-crash-", rocks::StringComparison::CaseSensitive)) {
+                rocks::test::ConfigureLogCrashProbe(directory, settings);
+            } else {
+                settings.crashReporting = launch::CrashReportingMode::Off;
+            }
+
+            return;
+        }
+    }
+}
+
+int RunRunner(launch::ApplicationContext& context) noexcept {
+    static const char* argv[rocks::ProcessCommandLine::MaxArguments + 1];
+    const Span<const StringView> arguments = context.Arguments();
+    argv[0] = context.ExecutablePath().Data();
+    for (rocks::usize index = 0; index < arguments.Size(); ++index) {
+        argv[index + 1] = arguments[index].Data();
+    }
+
+    rocks::test::processModules = &context.Modules();
+    // 공급자를 건 적 없는 UI 호스트가 원문 언어로 풀게 한다(Docs/Design/Localization 9.2a절 —
+    // 시험마다 공급자를 걸지 않는다). 기본 공급자가 없는 경우를 보는 시험은 nullptr로 덮는다.
+    rocks::SourceTextContextProvider sourceText;
+    const rocks::TextContextProviderScope textContext(&sourceText);
+    const int exitCode = RunTestRunner(static_cast<int>(arguments.Size() + 1), argv);
+    rocks::test::processModules = nullptr;
+    return exitCode;
+}
+
+const launch::ApplicationDescription& Describe() noexcept {
+    static constexpr launch::ApplicationDescription Description{
+        .name = RunnerName,
+        .kind = launch::ApplicationKind::TestRunner,
+        .configure = &ConfigureRunner,
+        .run = &RunRunner};
+    return Description;
+}
+
+} // namespace
+
+ROCKS_IMPLEMENT_APPLICATION(Describe)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Platform/File.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
@@ -24,7 +25,7 @@ enum class AsyncIoBackend : uint8 {
 };
 
 // 플랫폼 기본 backend다(Windows: Native, 그 밖: WorkerPool).
-AsyncIoBackend DefaultAsyncIoBackend() noexcept;
+ROCKS_PLATFORMBASE_API AsyncIoBackend DefaultAsyncIoBackend() noexcept;
 
 // 요청 하나의 최종 결과다. 완료 통지는 요청마다 정확히 한 번이다.
 // - 읽기 Success: bytes만큼 읽었다. offset이 파일 끝 이상이면 bytes 0의 성공(EOF), 끝에 걸치면
@@ -52,6 +53,25 @@ using AsyncReadResult = AsyncIoResult; // 읽기 전용 시절의 이름
 using AsyncIoCallback = void (*)(const AsyncIoResult& result, void* context) noexcept;
 using AsyncReadCallback = AsyncIoCallback; // 읽기 전용 시절의 이름
 
+#if !ROCKS_BUILD_RELEASE
+// 결과 주입 지점이다(AsyncIoContext::InjectFault — 개발·시험 전용, Release 구성에는 없다).
+enum class AsyncIoFaultPoint : uint8 {
+    // AsyncReadFile·AsyncWriteFile::Size가 OS를 부르지 않고 status를 돌려준다.
+    Size,
+    // SubmitRead·SubmitWrite가 요청 상태를 바꾸지 않고 status로 즉시 실패한다.
+    Submit,
+    // 완료 게시 직전 결과를 status·0 byte로 바꾼다(callback·Result가 그 값을 받는다).
+    Completion
+};
+
+// 주입할 결과다. 그 지점의 작업 중 앞의 skip개를 지나보낸 뒤 하나에만 status를 넣는다.
+struct AsyncIoFault {
+    AsyncIoFaultPoint point = AsyncIoFaultPoint::Completion;
+    FileStatus status{FileCode::SystemError, 0};
+    uint32 skip = 0;
+};
+#endif
+
 // 비동기 I/O 완료 처리기다. 파일과 요청보다 오래 살아야 한다.
 // 사용 예(텍스처 mip 읽기):
 //   AsyncIoContext io; io.Start(DefaultAsyncIoBackend());
@@ -67,7 +87,7 @@ using AsyncReadCallback = AsyncIoCallback; // 읽기 전용 시절의 이름
 //   Shutdown 성공 뒤 다시 Start할 수 있다. 소멸 시 열린 파일이 남아 있으면 수명 오류로 Fatal이다.
 // - 메서드는 여러 스레드에서 호출할 수 있다. Start·Shutdown·소멸은 다른 호출과 겹치지 않는다.
 // - 완료 callback 안에서 Shutdown하거나 context를 파괴하지 않는다.
-class AsyncIoContext {
+class ROCKS_PLATFORMBASE_API AsyncIoContext {
 public:
     AsyncIoContext() noexcept;
     ~AsyncIoContext() noexcept;
@@ -80,6 +100,62 @@ public:
     FileStatus Shutdown() noexcept;
     bool IsRunning() const noexcept;
     AsyncIoBackend Backend() const noexcept;
+
+    // ---- 완료 게시 보류(Rocks 고유, UE 5.8 IAsyncReadFileHandle·IoDispatcher에는 대응 없음) ----
+    // IO 완료 시점을 호출자가 정하게 해 "IO가 끝나기 전/끝난 뒤"를 경쟁 없이 만든다. 스트리밍처럼
+    // 완료 순서에 따라 동작이 갈리는 상위 계층의 결정적 시험(완료를 gate로 막고 단언)과, 프레임
+    // 경계에서만 완료를 받고 싶은 호출자가 쓴다.
+    //
+    // 사용 예:
+    //   io.HoldCompletions();
+    //   pack.SubmitRead(request, offset, buffer, bytes, OnLoaded, &state);
+    //   // OS가 읽기를 끝냈어도 request는 진행 중이다: IsComplete() false, 재제출·Close·Shutdown은
+    //   // Busy, callback은 아직 불리지 않았다.
+    //   io.ResumeCompletions();   // 쌓인 결과를 게시하고 이 스레드에서 callback을 부른다
+    //
+    // 계약:
+    // - 보류 중에는 OS·worker에서 끝난 요청도 결과를 게시하지 않고 내부 목록에 완료 순서대로
+    //   쌓는다. 그 요청은 진행 중으로 보인다: IsComplete false, Wait는 계속 기다린다(시간
+    //   제한이면 TimedOut), callback은 부르지 않는다. OS 작업 자체는 막지 않으므로 버퍼에는 이미
+    //   데이터가 있을 수 있으나 게시 전에는 읽지 않는다.
+    // - 중첩할 수 있다(계수). 마지막 ResumeCompletions가 계수를 0으로 만들 때 쌓인 결과를 쌓인
+    //   순서대로 하나씩 게시하고, 게시한 요청의 callback을 그 ResumeCompletions를 부른 스레드에서
+    //   차례로 부른다. 그 사이 새로 끝난 요청도 목록 뒤에 붙어 같은 스레드가 게시한다(완료 순서
+    //   유지). 보류 밖에서 끝난 요청의 callback은 평소처럼 backend 완료 스레드에서 부른다.
+    // - 보류 중 취소: 아직 OS·worker가 끝내지 않은 요청은 평소대로 취소가 적용될 수 있고, 이미
+    //   끝나 쌓인 요청의 취소는 아무것도 바꾸지 않는다. 어느 쪽이든 재개 때 결과는 요청마다 정확히
+    //   하나다.
+    // - 쌓인 요청은 진행 중으로 센다. 그래서 그 파일의 Close·같은 요청 재제출·Shutdown은 Busy다.
+    //   보류 중에 진행 중 요청이 있는 파일·요청을 파괴하면(소멸자는 완료를 기다리므로 영원히
+    //   막힌다) Fatal로 수명 오류를 드러낸다. 진행 중 요청이 없으면 보류 중 Shutdown도 성공하며
+    //   계수는 그대로다.
+    // - context 소멸은 보류 계수를 버린다(쌓인 결과가 있으면 열린 파일·진행 중 요청 때문에 이미
+    //   Fatal이다).
+    // - 어느 스레드에서나 부를 수 있고 완료 callback 안에서도 부를 수 있다. 보류한 스레드가 같은
+    //   context의 요청을 무기한 Wait하면 스스로 막히므로 재개를 먼저 한다.
+    void HoldCompletions() noexcept;
+    // 보류 계수 하나를 푼다. 보류 중이 아니면 InvalidArgument이고 아무것도 바꾸지 않는다.
+    FileStatus ResumeCompletions() noexcept;
+    // OS·worker에서 끝나 게시를 기다리는 결과 수다(진단·시험용, 읽는 순간의 값).
+    uint64 HeldCompletionCount() const noexcept;
+
+#if !ROCKS_BUILD_RELEASE
+    // ---- 결과 주입(Rocks 고유, UE 5.8 IoDispatcher·IAsyncReadFileHandle에는 대응 없음) ----
+    // 개발·시험 전용이라 Release 구성(UE Shipping)에는 없다. skip은 그 지점의 모든 작업을 완료·호출
+    // 순서로 세므로 지점 작업이 정해진 순서로 일어날 때만 대상이 결정적이다.
+    // OS·장치 오류(읽기 실패·크기 조회 실패)와 계약상 만들 수 없는 즉시 제출 실패를 결정적으로
+    // 재현해 상위 계층의 처리를 시험한다(Docs/Design/PlatformLayer.ko.md 결과 주입).
+    //
+    // 사용 예(두 번째 조각 읽기의 완료를 실패시킨다):
+    //   io.InjectFault({AsyncIoFaultPoint::Completion, {FileCode::SystemError, 5}, 1});
+    //
+    // 계약: 이 context의 그 지점 작업(모든 파일·요청) 중 앞의 skip개를 지나보낸 뒤 하나에만
+    // 적용하고 사라진다. 한 번에 하나만 걸린다(다시 걸면 바꾼다). 판정은 context mutex 안이라 여러
+    // 스레드의 작업에도 정확히 하나에 걸린다. 어느 스레드에서나 부를 수 있다.
+    void InjectFault(const AsyncIoFault& fault) noexcept;
+    // 걸어 둔 주입을 지운다(없으면 아무것도 하지 않는다).
+    void ClearFault() noexcept;
+#endif
 
 private:
     friend class AsyncReadFile;
@@ -94,7 +170,7 @@ private:
 // - Close는 진행 중 요청이 있으면 Busy다. 소멸 시 진행 중 요청이 있으면 모두 취소하고 OS가 완료를
 //   알릴 때까지 기다린 뒤 닫는다(버퍼 조기 해제 방지). 장치가 응답하지 않으면 이 대기는 끝나지 않을
 //   수 있다.
-class AsyncReadFile {
+class ROCKS_PLATFORMBASE_API AsyncReadFile {
 public:
     AsyncReadFile() noexcept;
     ~AsyncReadFile() noexcept;
@@ -140,7 +216,7 @@ private:
 //   F_FULLFSYNC, 지원하지 않으면 fsync). 진행 중 요청이 있으면 Busy다. 오래 걸릴 수 있다.
 // - Close·소멸·요청 수명 규칙은 AsyncReadFile과 같다. 소멸 시 진행 중 쓰기는 취소를 요청하고 완료를
 //   기다리므로 일부만 쓰였을 수 있다.
-class AsyncWriteFile {
+class ROCKS_PLATFORMBASE_API AsyncWriteFile {
 public:
     AsyncWriteFile() noexcept;
     ~AsyncWriteFile() noexcept;
@@ -169,7 +245,7 @@ private:
 
 // 호출자가 소유하는 요청 레코드다(읽기·쓰기 공용). 진행 중에는 이동·복사·파괴하지 않는다.
 // 완료 뒤에는 같은 객체로 다시 제출할 수 있다. 소멸 시 진행 중이면 취소 후 완료까지 기다린다.
-class AsyncIoRequest {
+class ROCKS_PLATFORMBASE_API AsyncIoRequest {
 public:
     AsyncIoRequest() noexcept;
     ~AsyncIoRequest() noexcept;

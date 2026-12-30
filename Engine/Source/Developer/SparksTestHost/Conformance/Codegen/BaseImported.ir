@@ -1,0 +1,33 @@
+== Game/Base.spark
+function Fixture.Step(s1)
+  r0 this: Fixture
+  s1 count: int [I64]
+  s2: int [I64]
+  s3: int [I64]
+L0:
+    s2 = LOADINT 1    ; 3:24
+    s3 = ADD.I64 s1, s2    ; 3:16
+    RETURN s3    ; 3:9
+
+function Fixture.Interact(r1)
+  r0 this: Fixture
+  r1 by: Actor
+L0:
+    RETURN    ; 8:5
+
+function Fixture.Press()
+  r0 this: Fixture
+L0:
+    RETURN    ; 11:5
+== Game/Main.spark
+function Door.Step(s1)
+  r0 this: Door
+  s1 count: int [I64]
+  s2: int [I64]
+  s3: int [I64]
+  s4: int [I64]
+L0:
+    s2 = CALL.BASE Fixture.Step(r0, s1)    ; 7:16
+    s3 = LOADINT 10    ; 7:35
+    s4 = ADD.I64 s2, s3    ; 7:16
+    RETURN s4    ; 7:9

@@ -1,0 +1,143 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Text/StringView.h>
+
+// VM의 값 버퍼다(Docs/Design/SparksVm.ko.md 2.2절, LC5b). 문자열·컨테이너·struct·Buf Result처럼
+// Buf bank에 놓이는 값은 참조계수 COW 버퍼 하나다. 머리 바로 뒤에 내용(문자열은 UTF-8 byte,
+// 컨테이너는 원소 slot 묶음)이 이어진다.
+//
+// 수명: 버퍼는 그것을 만든 VmExecution이 소유한다(ledger가 센다). host는 VmExecution::NewString으로
+// 만들고 Release로 놓으며, 반환 값은 ReturnedBuffers로 빌려 읽는다. 다른 실행 문맥에 넘기지 않는다.
+
+namespace rocks::sparks {
+
+// 버퍼 종류다.
+enum class VmBufferKind : uint8 {
+    String,
+    Array,
+    Map,
+    Set,
+    Struct,
+    Result,
+    TagSet,
+    // host 값 하나(불투명 64비트 — 엔진 Text, ScriptRuntime 23.2절 b-D5)를 담는다. VM은 내용을
+    // 모르고, 0 참조로 풀릴 때 VmExecution::SetHostValueHooks의 hook에 넘긴다.
+    Text
+};
+
+// 단일 버퍼의 원소 수·byte 상한이다(SparksVm 2.2절).
+inline constexpr uint64 MaxBufferElements = 16777216;
+inline constexpr uint64 MaxBufferBytes = uint64(64) * 1024 * 1024;
+
+// 버퍼 하나의 머리로 세는 byte다(ledger·예산 — 플랫폼마다 같게 실제 머리 크기 대신 이 값을 센다).
+inline constexpr uint64 VmBufferHeaderBytes = 64;
+
+// session 밖에서 VmExecution을 바로 부를 때의 기본 메모리 예산(byte)이다(session은
+// VmSessionBudgets).
+inline constexpr uint64 DefaultMemoryBudget = uint64(16) * 1024 * 1024;
+
+struct VmBuffer {
+    uint32 references = 0;
+    VmBufferKind kind = VmBufferKind::String;
+    // 컨테이너 원소 배치(값 bank·slot 수, key bank·slot 수 — 컨테이너 표지와 같은 뜻, LC5b2).
+    uint8 valueBank = 0;
+    uint8 valueSlots = 0;
+    uint8 keyBank = 0;
+    uint8 keySlots = 0;
+    // 안에 든 버퍼의 최대 중첩 수다(없으면 0). 넣을 때 VmHoldChild가 올리고 내리지 않는다. 다른
+    // 버퍼에 든 버퍼는 참조가 둘 이상이라 고칠 때 복제되므로, 넣은 뒤에 깊어지지 않는다.
+    uint8 depth = 0;
+    // 원소 수(문자열은 byte 수, struct는 slot 수, Result는 1 + 값 slot 수).
+    uint32 count = 0;
+    // 내용 자리의 원소 수(struct는 끝의 Buf slot 수 — 원소 버퍼로 놓는 자리).
+    uint32 capacity = 0;
+    uint32 indexCapacity = 0; // Map·Set 해시 색인의 칸 수(2의 거듭제곱, 원소 배열 뒤 — LC5b2)
+    uint64 bytes = 0;         // 할당 크기(머리 포함 — ledger·예산)
+    VmBuffer* next = nullptr; // 해제 중 대기 목록(실패하지 않는 해제 — 할당 없이 잇는다)
+
+    char* Bytes() noexcept {
+        return reinterpret_cast<char*>(this + 1);
+    }
+
+    const char* Bytes() const noexcept {
+        return reinterpret_cast<const char*>(this + 1);
+    }
+};
+
+// 버퍼 안의 버퍼가 겹칠 수 있는 최대 깊이다. 타입이 있는 소스로는 닿지 않는다(컨테이너 타입을
+// 그만큼 겹쳐 적어야 한다). 외부 bytecode가 끝없이 겹친 값을 만들어 재귀로 훑는 코드의 스택을
+// 넘기지 못하게 한다.
+inline constexpr uint8 MaxBufferDepth = 64;
+
+// child를 다른 버퍼에 넣을 수 있는지다(null은 언제나 된다).
+inline bool VmMayHoldChild(const VmBuffer* child) noexcept {
+    return child == nullptr || child->depth < MaxBufferDepth;
+}
+
+// owner에 child를 넣었다고 적는다(VmMayHoldChild가 참일 때만). child는 owner가 아니어야 한다.
+inline void VmHoldChild(VmBuffer* owner, const VmBuffer* child) noexcept {
+    if (child != nullptr && owner->depth <= child->depth) {
+        owner->depth = static_cast<uint8>(child->depth + 1);
+    }
+}
+
+static_assert(sizeof(VmBuffer) <= VmBufferHeaderBytes, "VmBuffer header grew past its budget size");
+
+// struct 버퍼(kind Struct)의 구역이다(LC5b3 — slot은 Scalar·Ref·Buf 구역 순, count = 전체 slot,
+// indexCapacity = Scalar slot 수, capacity = Buf slot 수). Buf 구역의 자식은 VmStructChildAt으로
+// 빌려 읽는다(null 가능). 버퍼가 살아 있는 동안 유효하다(ScriptRuntime 12절 EI2f5a — host의 엔진
+// struct 변환). 전제: buffer는 null이 아니고 kind가 Struct이며 VmStructChildAt의 index는
+// VmStructChildCount 아래다 — 호출자(host의 모양 대조)가 먼저 확인한다(검사하지 않는다).
+inline Span<const uint64> VmStructScalars(const VmBuffer* buffer) noexcept {
+    return Span<const uint64>(reinterpret_cast<const uint64*>(buffer->Bytes()),
+                              buffer->indexCapacity);
+}
+
+inline Span<const uint64> VmStructRefs(const VmBuffer* buffer) noexcept {
+    return Span<const uint64>(reinterpret_cast<const uint64*>(buffer->Bytes()) +
+                                  buffer->indexCapacity,
+                              buffer->count - buffer->capacity - buffer->indexCapacity);
+}
+
+inline uint32 VmStructChildCount(const VmBuffer* buffer) noexcept {
+    return buffer->capacity;
+}
+
+inline const VmBuffer* VmStructChildAt(const VmBuffer* buffer, uint32 index) noexcept {
+    const uint64 bits =
+        reinterpret_cast<const uint64*>(buffer->Bytes())[buffer->count - buffer->capacity + index];
+    return reinterpret_cast<const VmBuffer*>(static_cast<usize>(bits));
+}
+
+// 컨테이너 버퍼(Array·Map·Set)의 원소 index slot이다(key slot 뒤 값 slot — LC5b2, 원소 수는
+// count, 배치는 valueBank·valueSlots·keyBank·keySlots). 전제: kind가 컨테이너이고 index < count —
+// 호출자(host의 모양 대조 — ScriptRuntime 12절 EI2f6)가 확인한다. Buf slot은 원소 버퍼 참조
+// 비트다(빌려 읽는다).
+inline const uint64* VmContainerElement(const VmBuffer* buffer, uint32 index) noexcept {
+    return reinterpret_cast<const uint64*>(buffer->Bytes()) +
+           uint64(index) * (uint32(buffer->keySlots) + buffer->valueSlots);
+}
+
+// TagSet 버퍼의 명시 태그 번호다(정규형 — 오름차순·중복 없음, ScriptRuntime 22절 a-D2). null은 빈
+// 집합이다. 전제: buffer가 null이 아니면 kind가 TagSet이다 — 호출자가 확인한다. 버퍼가 살아 있는
+// 동안 유효하다.
+inline Span<const uint64> VmTagSetTags(const VmBuffer* buffer) noexcept {
+    return buffer == nullptr ? Span<const uint64>()
+                             : Span<const uint64>(reinterpret_cast<const uint64*>(buffer->Bytes()),
+                                                  buffer->count);
+}
+
+// Text 버퍼의 host 값이다(null이면 0 — 빈 Text, ScriptRuntime 23.2절 b-D5). 전제: buffer가 null이
+// 아니면 kind가 Text다 — 호출자가 확인한다.
+inline uint64 VmTextValue(const VmBuffer* buffer) noexcept {
+    return buffer == nullptr ? 0 : reinterpret_cast<const uint64*>(buffer->Bytes())[0];
+}
+
+// 문자열 버퍼의 내용이다(null이면 빈 view). 버퍼가 살아 있는 동안 유효하다.
+inline StringView VmStringOf(const VmBuffer* buffer) noexcept {
+    return buffer == nullptr ? StringView() : StringView(buffer->Bytes(), buffer->count);
+}
+
+} // namespace rocks::sparks

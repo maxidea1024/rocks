@@ -1,0 +1,376 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestAbility::endsAtOnce",
+      "id": "fb96c021189d4e5794e342f03be5987f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestAbility::label",
+      "id": "5a73dd2da88640378db8995e474acf07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestAbility::power",
+      "id": "414184f2f1ae4869a2718113341bdcf0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestCueElement::asset",
+      "id": "c9799b5af19f443d98eb235ab064ac0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestCueElement::endless",
+      "id": "c0ebdb57d5a34ff6b55acca0d2a50eb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestCueElement::mark",
+      "id": "bf9c3abe194648e2ba21619cedc1bd72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestCueElement::strength",
+      "id": "45e5e314ac234790a4ab873d63c86e59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestEffectExecution::source",
+      "id": "68e7701c71a545b9b650316b33b500d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestEffectExecution::target",
+      "id": "e7a90bf72e5441da979fe22bc7d182e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestEffectRule::amount",
+      "id": "e5ff4020e8d24fa699c6a2e85cd694a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestEffectRule::attribute",
+      "id": "f932cadaa08e4d5180a719070db1f403",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestEffectRule::requirements",
+      "id": "2f786d3fa6b94ca3bf08f82cdb8d9311",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestEffectRule::tags",
+      "id": "7a235cf2df9d4227b152279c918ca803",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestEliteVitalsSet::shield",
+      "id": "0c9b4ea493df4aacaa176d273d644b83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestGuardVitalsSet::armor",
+      "id": "347adf1f607a45dd82d816077c7d8a4d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestMagnitudeCalculation::attribute",
+      "id": "352790e377dc44c78f977d94c0e789dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestMagnitudeCalculation::side",
+      "id": "d211d137520a4e75a9e23c3033acf443",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestMagnitudeCalculation::snapshot",
+      "id": "e92b9df0dcf34682aa407feb64a6399b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPowerSet::attack",
+      "id": "087bb055b2fc4bf7b3a57eb741a9bfd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPowerSet::damage",
+      "id": "a3bd3168ffff4f258d02676b88107451",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPowerSet::moveSpeed",
+      "id": "0e3d77b09b0543338dafc94495cd3f18",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestPowerSet::strength",
+      "id": "cf70f08afddc439493cbd1522eea7c9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestVitalsSet::health",
+      "id": "cb6f642ea8dc4b9aaa7b9d3790635772",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestVitalsSet::mana",
+      "id": "56673c0ee8584b1fa6d128d413b844c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestVitalsSet::maxHealth",
+      "id": "698e74e81a8546779874785eb50bb215",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::abilities_fixture::TestVitalsSet::regeneration",
+      "id": "d8960146c42149b8957fc68018d27ab7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestHeroActor::abilities",
+      "id": "6ee551a48d074b1591c02ce47010a4cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestHeroActor::body",
+      "id": "ef3aca01939a4ca18b8bc1bbd8aacf3c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestPlacedActor::barrel",
+      "id": "1b3ad519d1fa406bbc4d81de2e8200e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestPlacedActor::body",
+      "id": "b63c0b6846294a6e8e69663387e7c62d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestPlacedActor::crew",
+      "id": "59e9f2f81b1f48b7a067cca9e27a8b95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestPlacedActor::rounds",
+      "id": "5a91627000c2462683489fc3c1981f3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestPlacedActor::tower",
+      "id": "dfa30d7d5d3b4dd6b57329b0aa664fda",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::abilities_fixture::TestTargetReticle::box",
+      "id": "5fe495639c954f79a18a9b900dbdfe7a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestAbility",
+      "id": "52f460a1765344b999e66d08da2cd28b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestAbilityOwnerActor",
+      "id": "940fd6b7b37e464aba04bb05ad2790d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestCueActor",
+      "id": "050cacbe6b5f4528a56fc82c090d0548",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestCueElement",
+      "id": "53c72791f7f945358762e63f35facd5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestCueReceiverActor",
+      "id": "bc8995f798ba44a19e472327f4a50d2e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestEffectCondition",
+      "id": "a6b6d1b2b14748429aef8087a3ecab45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestEffectExecution",
+      "id": "053f3291d1ef47dfbc82d0b3bdf93dcd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestEffectRule",
+      "id": "e2647638ec25465480549e6b77df6dfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestEliteVitalsSet",
+      "id": "2f29e527c29d428e8e99b84cd38c7e2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestEmptyEffectRule",
+      "id": "f4231a44cdaf47c29d88851a6e74c5e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestGuardVitalsSet",
+      "id": "4efc409a37954a9eb71e86439b32a172",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestHeroActor",
+      "id": "655d647484204d8ebe9b4b0892d08ffb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestMagnitudeCalculation",
+      "id": "b8bc89581ba748f386d6e43a45375f7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestPlacedActor",
+      "id": "9cd73ab94422403a9542a4d534f5fc53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestPowerSet",
+      "id": "243fc222e23d49c290bdb4fe8c5ea4a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestSecondEffectRule",
+      "id": "3bdb4595c2b144569cc0cb025b3c9bc2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestTargetActor",
+      "id": "4be82d022e87482abb3f8aa52426f55f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestTargetReticle",
+      "id": "7e5bf5d2d50146cc8874965291d6be99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::abilities_fixture::TestVitalsSet",
+      "id": "8873ddb12da74f7a90d665a11e4ef206",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

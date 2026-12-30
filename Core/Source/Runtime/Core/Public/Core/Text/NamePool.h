@@ -12,8 +12,12 @@ struct NamePoolConfig {
     // 게시된 entry와 아직 게시되지 않은 후보 예약의 합에 적용하여 경합 시 임시 할당도 제한한다.
     usize maxStorageBytes = 16 * 1024 * 1024;
     // 충돌 회귀를 위한 축소 mask다. 0이면 모든 이름이 같은 hash이며 비교 규칙으로 구분한다.
-    // 기본값을 성능/보안 보장으로 해석하지 않는다. hash와 id는 공개 저장 형식이 아니다.
-    uint64 hashMask = static_cast<uint64>(-1);
+    // 기본값은 모든 bit(축소 없음)다. 기본값을 성능/보안 보장으로 해석하지 않는다. hash와 id는
+    // 공개 저장 형식이 아니다.
+    uint64 hashMask = NumericLimits<uint64>::Max();
+
+    // 모든 필드가 같은지다(필드가 늘어도 빠지지 않게 기본 비교).
+    bool operator==(const NamePoolConfig&) const noexcept = default;
 };
 
 // gate에서 복사한 bookkeeping snapshot이다. pending은 실제 할당 전 예약도 포함한다.
@@ -34,14 +38,14 @@ struct NamePoolStats {
 // 유효 UTF-8 원문을 immutable entry로 intern한다. ASCII 문자만 대소문자를 구분하지 않고
 // 비교하며 비ASCII는 byte 단위로 비교한다. Unicode folding·정규화는 제공하지 않는다.
 // 동일 비교 이름의 서로 다른 원문은 별도 표시 entry를 사용하므로 예산을 추가로 소비한다.
-// 숫자 접미사 `_N`은 UE5.6 규칙으로 분리한다. 빈 base의 유효 번호는 기본 None이다.
+// 숫자 접미사 `_N`은 UE5.8 규칙으로 분리한다. 빈 base의 유효 번호는 기본 None이다.
 // 빈 문자열과 "None"은 기본 None과 같고, None의 표시 변형도 필요한 경우 entry를 사용한다.
 // 64 bucket/단일 gate의 기준 구현이다. bucket 분리는 후속 shard화 여지를 남기지만 현재 병렬 shard
 // 잠금은 구현하지 않았다. hash 충돌은 원문과 ASCII 대소문자 비교로 해결하며 성능 우위를 보장하지
 // 않는다. pool은 allocator를 빌린다. 병행 사용에는 thread-safe allocator가 필요하다. allocator의
 // 호출과 후보/entry 해제는 gate 밖에서 한다. 콜백은 Stats/Shutdown에 재진입 가능하지만 pool 파괴는
 // 금지다.
-class NamePool {
+class ROCKS_CORE_API NamePool {
 public:
     explicit NamePool(Allocator& allocator) noexcept;
     ~NamePool() noexcept;
@@ -60,6 +64,48 @@ public:
     // 다른 후보의 예약 때문에 잠시 CapacityExceeded일 수 있다. 동일 원문은 같은 표시 entry를
     // 재사용하고, ASCII 대소문자만 다른 원문은 같은 비교 identity와 별도 표시 entry를 갖는다.
     Result<Name> TryIntern(StringView source) noexcept;
+
+    // source를 intern하지 않고 이미 게시된 이름에서 찾는다(UE FNAME_Find 대응). entry·예산
+    // 예약·할당을 만들지 않으므로, 사용자 입력이나 Map<Name> 키 조회처럼 런타임 문자열이 pool을
+    // 늘리면 안 되는 자리에 쓴다.
+    //
+    // 결과는 같은 source를 TryIntern한 결과와 ==이다(비교 identity와 번호가 같다). 표시 entry는
+    // 다음 순서로 고른다:
+    // - 기본 None(빈 문자열, "None", 빈 base의 번호 이름 "_7")은 언제나 찾으며 기본 None 토큰이다.
+    // - source와 byte가 같은 표시 entry가 있으면 그 토큰이다(TryIntern 결과와 필드까지 같다).
+    // - 없으면 비교 identity와 번호가 같은 표시 가운데 가장 먼저 게시된 entry의 토큰이다.
+    //   "Actor_7"만 있을 때 "ACTOR_7"을 찾으면 표시가 "Actor_7"인 토큰이다.
+    // - 번호 없는 None 표시 변형("none")은 기본 None 토큰이다.
+    // - 같은 base라도 번호가 같은 entry가 없으면 없음이다("Actor"만 있으면 "Actor_7"은 없음).
+    //   표시 entry가 번호까지 담으므로 그런 토큰은 Acquire로 읽을 수 없다.
+    //
+    // 반환: 없으면 NotFound, 잘못된 UTF-8은 InvalidArgument, 실행 중이 아니면(Initialize 전,
+    // Shutdown 시작 뒤) ShuttingDown이다(TryIntern과 같은 순서). 어떤 결과도 pool을 바꾸지 않는다.
+    //
+    // 동시성: gate 안에서 조회만 하고 allocator를 부르지 않는다. TryIntern·Acquire·Shutdown과
+    // 병행해도 되며, 아직 게시되지 않은 병행 TryIntern의 이름은 NotFound일 수 있다. 호출 중
+    // source storage가 유효하고 변하지 않아야 한다.
+    //
+    // 수명: 결과는 값 토큰이다. 원문은 Acquire로 lease를 얻어 읽는다.
+    //
+    // 사용 예:
+    //   auto found = names.TryFind(input);
+    //   if (!found) {
+    //       // NotFound면 그런 이름의 Map 키도 없다(새 이름을 만들지 않는다)
+    //   }
+    Result<Name> TryFind(StringView source) const noexcept;
+
+    // 비교 identity만 남긴 이름을 되찾는다. id와 number는 이 pool이 발급한 Name의 id와 number다. 두
+    // 이름이 ==인지만 필요해서 나머지를 버린 자리(애니메이션 그래프의 값 칸)에서 원문이 다시 필요할
+    // 때 쓴다. 결과는 그 이름과 ==이고, 표시는 TryFind처럼 번호가 같은 것 가운데 처음 게시된
+    // 것이다.
+    //
+    // 오류: 그런 이름이 없으면 NotFound, 실행 중이 아니면 ShuttingDown이다. 다른 pool의 id인지는 알
+    // 수 없으므로 부르는 쪽이 지킨다. 동시성과 수명은 TryFind와 같다.
+    //
+    // 사용 예:
+    //   auto name = names.TryFindIdentity(kept.id, kept.number);   // name.Value() == kept
+    Result<Name> TryFindIdentity(uint64 id, uint32 number) const noexcept;
 
     // 기본 None은 실행 중인 임의 pool에서 조회하며 정적 "None" 문자열 lease를 제공한다.
     // 표시를 보존하는 None을 포함한 발급 entry는 현재 domain과 게시 id를 함께 검사한다.
@@ -86,8 +132,11 @@ private:
     static constexpr usize BucketBits = 6;
     static constexpr usize BucketCount = static_cast<usize>(1) << BucketBits;
 
+    Name TokenFor(const Entry& entry) const noexcept;
     Entry* FindBytes(StringView source, uint64 hash) const noexcept;
     Entry* FindComparison(StringView source, usize baseBytes, uint64 hash) const noexcept;
+    Entry* FindDisplay(StringView source, usize baseBytes, uint32 number, uint64 hash,
+                       bool& exact) const noexcept;
     void FinishOperation(usize reservedBytes) noexcept;
     void ReleaseLease() noexcept;
     void FreeEntry(Entry* entry) noexcept;

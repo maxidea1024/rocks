@@ -1,0 +1,178 @@
+// 그림자 신호를 지난 프레임의 것과 섞는 CS다(엔진 셰이더 타입 RayShadowTemporalCompute — Docs/Design/RayScene 7.5.6절, UE
+// SSDTemporalAccumulation.usf). 결과가 다음 프레임의 이력이다. root 상수의 control.w는 RayShadowTemporal* flag와 지난
+// 이력의 층(RayShadowPreviousLayerShift)이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowTemporalParameters.rsh"
+#include "/Engine/Generated/RendererShaders/RayShadowDenoiseConstants.rsh"
+#include "/Engine/Private/Common/SurfaceReprojection.rsh"
+#include "/Engine/Private/Math/MathConstants.rsh"
+#include "/Engine/Private/RayTracing/RayShadowDenoiseCommon.rsh"
+
+// 이력을 자르는 폭(표준편차의 배수)이다.
+static const float RayShadowHistoryWidth = 1.25;
+// 다 잘린 이력도 이만큼은 남는다.
+static const float RayShadowMinHistory = 0.1;
+// 이력의 자리를 찾을 때 허용 거리의 배수다. 프레임마다의 화면 흔들림을 봐준다.
+static const float RayShadowHistoryForgiveness = 3.0;
+// 그림자의 가장자리에 남겨도 되는 잡음의 비율이다(0.25 ÷ (9√2)).
+static const float RayShadowNoiseShare = 0.0196418;
+static const float RayShadowResolutionShare = 0.5;
+
+struct RayShadowNeighborhood {
+    // x는 보인 비율, y는 투과다.
+    float2 mean;
+    float2 deviation;
+    float blurRadius;
+    bool valid;
+};
+
+RayShadowNeighborhood GatherRayShadowNeighborhood(int2 pixel, RayShadowPoint center, RayShadowLight light,
+                                                  float4 own) {
+    const int layer = int(RayShadowDenoiseRoot.rayShadowDenoiseControl.y);
+    float2 first = float2(0.0, 0.0);
+    float2 second = float2(0.0, 0.0);
+    float sum = 0.0;
+    float smallest = RayShadowNoBlurRadius;
+    if (own.y > 0.0) {
+        first = own.xw;
+        second = own.xw * own.xw;
+        sum = 1.0;
+        smallest = own.z;
+    }
+
+    [loop] for (uint index = 0u; index < 9u; ++index) {
+        const int2 at = pixel + int2(int(index % 3u), int(index / 3u)) - 1;
+        if (index == 4u || any(at < 0) || any(float2(at) >= renderSize)) {
+            continue;
+        }
+
+        const RayShadowSurface surface = UnpackRayShadowSurface(rayShadowSurface.Load(int3(at, 0)));
+        const float4 stored = rayShadowSignal.Load(int4(at, layer, 0));
+        if (surface.depth <= 0.0 || stored.y <= 0.0) {
+            continue;
+        }
+
+        const float3 position = TranslatedWorldAt((float2(at) + 0.5) * invRenderSize, surface.depth, viewToClip,
+                                                    translatedWorldToView);
+        const float weight = RayShadowNeighborWeight(center, MakeRayShadowPoint(surface, position), light,
+                                                     float3(0.0, 0.0, 0.0), stored.z);
+        if (weight > 0.0) {
+            first += stored.xw * weight;
+            second += stored.xw * stored.xw * weight;
+            sum += weight;
+            smallest = smallest < 0.0 ? stored.z : (stored.z >= 0.0 ? min(smallest, stored.z) : smallest);
+        }
+    }
+
+    RayShadowNeighborhood result;
+    const float scale = sum > 0.0 ? 1.0 / sum : 0.0;
+    result.mean = first * scale;
+    result.deviation = sqrt(abs(second * scale - result.mean * result.mean));
+    result.blurRadius = smallest;
+    result.valid = sum > 0.0;
+    return result;
+}
+
+// 지난 화면의 네 texel을 섞는다. 표면이 다른 texel만큼 표본 수가 준다.
+RayShadowSignal ReadRayShadowHistory(uint2 pixel, RayShadowSurface surface, float3 position, RayShadowLight light) {
+    const uint control = RayShadowDenoiseRoot.rayShadowDenoiseControl.w;
+    const int layer = int(control >> RayShadowPreviousLayerShift);
+    const bool hasVelocity = (control & RayShadowTemporalVelocity) != 0u;
+    float4 velocity = float4(0.0, 0.0, 0.0, 0.0);
+    if (hasVelocity) {
+        velocity = sceneVelocity.Load(int3(int2(pixel) + int2(viewRectMin), 0));
+    }
+
+    const SurfaceReprojection past = ReprojectSurface(position, surface.depth, hasVelocity, velocity);
+    RayShadowSignal history = MakeRayShadowSignal(0.0, 0.0, 0.0);
+    if (any(past.uv < 0.0) || any(past.uv >= 1.0) || past.depth <= 0.0) {
+        return history;
+    }
+
+    uint width = 0u;
+    uint height = 0u;
+    rayShadowPreviousSurface.GetDimensions(width, height);
+    const int2 size = int2(int(width), int(height));
+    const float2 at = past.uv * float2(size) - 0.5;
+    const int2 corner = int2(floor(at));
+    const float2 fraction = at - floor(at);
+    precise const float3 cameraDelta =
+        (cameraPositionHigh - prevCameraPositionHigh) + (cameraPositionLow - prevCameraPositionLow);
+    const RayShadowPoint reference = MakeRayShadowPoint(
+        surface, TranslatedWorldAt(past.uv, past.depth, prevViewToClip, prevTranslatedWorldToView));
+    const float ownRadius = RayShadowPixelRadius(surface.depth);
+    [loop] for (uint tap = 0u; tap < 4u; ++tap) {
+        const uint2 bits = uint2(tap & 1u, tap >> 1u);
+        const int2 texel = corner + int2(bits);
+        if (any(texel < 0) || any(texel >= size)) {
+            continue;
+        }
+
+        const RayShadowSurface before = UnpackRayShadowSurface(rayShadowPreviousSurface.Load(int3(texel, 0)));
+        if (before.depth <= 0.0) {
+            continue;
+        }
+
+        const float2 texelUv = (float2(texel) + 0.5) / float2(size);
+        const RayShadowPoint neighbor = MakeRayShadowPoint(
+            before, TranslatedWorldAt(texelUv, before.depth, prevViewToClip, prevTranslatedWorldToView));
+        const float tolerance = min(ownRadius, RayShadowPixelRadius(before.depth)) * RayShadowPixelReach *
+                                RayShadowHistoryForgiveness;
+        const float across = bits.x != 0u ? fraction.x : 1.0 - fraction.x;
+        const float down = bits.y != 0u ? fraction.y : 1.0 - fraction.y;
+        const float weight =
+            across * down * RayShadowNeighborWeight(reference, neighbor, light, cameraDelta, tolerance);
+        history = AddRayShadowSignal(
+            history, DecodeRayShadowSignal(rayShadowPreviousSignal.Load(int4(texel, layer, 0))), weight);
+    }
+
+    return history;
+}
+
+// 이웃에서 벗어난 만큼 이력을 자르고 덜 믿는다.
+RayShadowSignal ClampRayShadowHistory(RayShadowSignal history, RayShadowNeighborhood near3x3) {
+    const float2 stored =
+        history.count > 0.0 ? float2(history.seen, history.transmission) / history.count : near3x3.mean;
+    const float2 extent = near3x3.deviation * RayShadowHistoryWidth;
+    const float2 clipped = clamp(stored, near3x3.mean - extent, near3x3.mean + extent);
+    const float count =
+        max(history.count * saturate(1.0 - abs(clipped.x - stored.x)), near3x3.valid ? RayShadowMinHistory : 0.0);
+    return MakeRayShadowSignal(clipped.x * count, count, clipped.y * count);
+}
+
+[numthreads(8, 8, 1)]
+void RayShadowTemporalCompute(uint3 threadId : SV_DispatchThreadID) {
+    if (any(float2(threadId.xy) >= renderSize)) {
+        return;
+    }
+
+    const uint4 control = RayShadowDenoiseRoot.rayShadowDenoiseControl;
+    const RayShadowSurface surface =
+        UnpackRayShadowSurface(rayShadowSurface.Load(int3(int2(threadId.xy), 0)));
+    float4 result = float4(0.0, 0.0, RayShadowNoBlurRadius, 0.0);
+    if (surface.depth > 0.0) {
+        const RayShadowLight light =
+            LoadRayShadowLight(control.x, RayShadowDenoiseRoot.rayShadowDenoiseKernel.z);
+        const float2 uv = (float2(threadId.xy) + 0.5) * invRenderSize;
+        const float3 position = TranslatedWorldAt(uv, surface.depth, viewToClip, translatedWorldToView);
+        const float4 own = rayShadowSignal.Load(int4(int2(threadId.xy), int(control.y), 0));
+        const RayShadowNeighborhood around =
+            GatherRayShadowNeighborhood(int2(threadId.xy), MakeRayShadowPoint(surface, position), light, own);
+        const RayShadowSignal current = DecodeRayShadowUnitSignal(own);
+        RayShadowSignal history = MakeRayShadowSignal(0.0, 0.0, 0.0);
+        if ((control.w & RayShadowTemporalHistory) != 0u) {
+            history = ClampRayShadowHistory(ReadRayShadowHistory(threadId.xy, surface, position, light), around);
+        }
+
+        const float radius =
+            max(around.blurRadius, 0.0) / RayShadowPixelRadius(surface.depth) * RayShadowResolutionShare;
+        const float target = clamp(Pi * RayShadowNoiseShare * radius * radius, 1.0, RayShadowTargetSamples);
+        const float kept = min(history.count, target - current.count);
+        const RayShadowSignal past =
+            ScaleRayShadowSignal(history, history.count > 0.0 ? max(kept, 0.0) / history.count : 0.0);
+        result = EncodeRayShadowSignal(AddRayShadowSignal(past, current, 1.0), around.blurRadius);
+    }
+
+    rayShadowSignalOutput[uint3(threadId.xy, control.z)] = result;
+}

@@ -1,0 +1,617 @@
+#include "SandboxGame.h"
+#include "LightingRoomShowcase.h"
+#include "MaterialShowcase.h"
+#include "MaterialShowcaseTourCamera.h"
+#include "SandboxPadSettings.h"
+#include "SandboxSounds.h"
+#include "SandboxSpawn.h"
+#include "SandboxTestAssets.h"
+#include "SandboxWorldPanel.h"
+#include "SkyCarrierHud.h"
+#include "SkyCarrierMotion.h"
+#include "SkyCarrierRadio.h"
+#include "SkyCarrierShowcase.h"
+#include "SkyCarrierSound.h"
+#include "SkyCarrierTour.h"
+#include "SkyCarrierTrack.h"
+#include "SkyCarrierTunnelScene.h"
+#include "SourceShowcase.h"
+#include "SourceShowcases.h"
+#include "TextureStreamingShowcase.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Engine/Engine.h>
+#include <EngineAudio/AudioComponent.generated.h>
+#include <EngineAudio/AudioEngineSubsystem.h>
+#include <EngineAudio/AudioWorldSubsystem.h>
+#include <EngineAudio/SubtitleWorldSubsystem.h>
+#include <Gameplay/Controller.generated.h>
+#include <Gameplay/GameDirector.generated.h>
+#include <Gameplay/GameDirector.h>
+#include <Gameplay/Pawn.generated.h>
+#include <Gameplay/Pawn.h>
+#include <Gameplay/PlayerController.generated.h>
+#include <Gameplay/PlayerController.h>
+#include <WorldIntegration/Actors/StaticMeshActor.generated.h>
+#include <WorldIntegration/Actors/StaticMeshActor.h>
+#include <World/Debug/DebugDraw.h>
+#include <World/Debug/DebugText.h>
+#include <World/Actor.generated.h>
+#include <World/Lights/DirectionalLight.generated.h>
+#include <World/Lights/DirectionalLight.h>
+#include <World/Lights/DirectionalLightComponent.generated.h>
+#include <World/Lights/DirectionalLightComponent.h>
+#include <World/Lights/Light.generated.h>
+#include <World/Lights/LightComponent.generated.h>
+#include <World/Lights/LightComponentBase.generated.h>
+#include <World/Lights/LocalLightComponent.generated.h>
+#include <World/Lights/PointLight.generated.h>
+#include <World/Lights/PointLight.h>
+#include <World/Lights/PointLightComponent.generated.h>
+#include <World/Lights/PointLightComponent.h>
+#include <World/Environment/ReflectionCapture.generated.h>
+#include <World/Environment/SphereReflectionCapture.generated.h>
+#include <World/Environment/SphereReflectionCapture.h>
+#include <World/Lights/SpotLight.generated.h>
+#include <World/Lights/SpotLight.h>
+#include <World/Lights/SpotLightComponent.generated.h>
+#include <World/Lights/SpotLightComponent.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
+
+namespace sandbox {
+
+namespace {
+
+using namespace rocks;
+
+inline constexpr LogCategory LogSandboxGame{"Sandbox.Game"};
+
+// 로그로 확인하는 키다. Enter·Backspace·Up은 iOS 시뮬레이터 자동 확인이 보낼 수 있는 키다.
+constexpr input::Key WatchedKeys[] = {input::Key::W,     input::Key::A,         input::Key::S,
+                                      input::Key::D,     input::Key::Space,     input::Key::Back,
+                                      input::Key::Enter, input::Key::Backspace, input::Key::Up};
+constexpr input::MouseButton WatchedButtons[] = {input::MouseButton::Left,
+                                                 input::MouseButton::Right};
+constexpr input::GamepadButton WatchedGamepadButtons[] = {input::GamepadButton::South,
+                                                          input::GamepadButton::East};
+
+// 로그로 확인하는 게임패드 번호다(첫 패드).
+constexpr uint32 WatchedGamepad = 0;
+
+// 카메라 조작 값이다(Docs/Design/RenderBase 18.5절 4항, UE ADefaultPawn·UFloatingPawnMovement·
+// APlayerCameraManager 기본값).
+// 최대 속도(cm/s, UE FloatingPawnMovement MaxSpeed)다.
+constexpr double PawnMaxSpeed = 1200.0;
+// 회전율(도/s, UE DefaultPawn BaseTurnRate·BaseLookUpRate)이다.
+constexpr double PawnTurnRate = 45.0;
+// 마우스 1 pixel당 회전(도, UE 기본 축 감도 0.07 × 컨트롤러 입력 배율 2.5)이다.
+constexpr double PawnMouseDegreesPerPixel = 0.175;
+// pitch 한계(도, UE ViewPitchMin·ViewPitchMax)다.
+constexpr double PawnPitchLimit = 89.9;
+
+// 오디오 확인(Docs/Design/AudioSystem 3.35.11절): 키 1 = UI음, 2 = 플레이어 주위를 도는 loop
+// 켜기·끄기, 3 = 그 loop를 플레이어 오른쪽에 고정·해제. 원 반지름(cm)과 한 바퀴 시간(초)이다.
+constexpr double AudioOrbitRadius = 600.0;
+constexpr double AudioOrbitPeriodSeconds = 4.0;
+
+// 키 둘의 축 값(+1·−1)이다.
+double KeyAxis(const input::InputState& state, input::Key positive, input::Key negative) noexcept {
+    return (state.IsDown(positive) ? 1.0 : 0.0) - (state.IsDown(negative) ? 1.0 : 0.0);
+}
+
+// UE DefaultPawn 바인딩으로 이번 프레임 이동 입력(앞·오른쪽·위)과 회전(yaw·pitch, 도)을 모은다.
+struct PawnInput {
+    double forward = 0.0;
+    double right = 0.0;
+    double up = 0.0;
+    double yaw = 0.0;
+    double pitch = 0.0;
+};
+
+PawnInput ReadPawnInput(const input::InputState& state, double deltaSeconds) noexcept {
+    PawnInput out;
+    out.forward = KeyAxis(state, input::Key::W, input::Key::S) +
+                  KeyAxis(state, input::Key::Up, input::Key::Down) +
+                  state.GamepadAxisValue(WatchedGamepad, input::GamepadAxis::LeftY);
+    out.right = KeyAxis(state, input::Key::D, input::Key::A) +
+                state.GamepadAxisValue(WatchedGamepad, input::GamepadAxis::LeftX);
+    out.up = KeyAxis(state, input::Key::E, input::Key::Q) +
+             KeyAxis(state, input::Key::Space, input::Key::C) -
+             (state.IsDown(input::Key::LeftControl) ? 1.0 : 0.0) +
+             (state.IsDown(WatchedGamepad, input::GamepadButton::South) ? 1.0 : 0.0) +
+             (state.IsDown(WatchedGamepad, input::GamepadButton::LeftThumb) ? 1.0 : 0.0) -
+             (state.IsDown(WatchedGamepad, input::GamepadButton::RightThumb) ? 1.0 : 0.0);
+    const double turn = KeyAxis(state, input::Key::Right, input::Key::Left) +
+                        state.GamepadAxisValue(WatchedGamepad, input::GamepadAxis::RightX);
+    // 패드 설정 화면의 시선 반전(Docs/Design/UiToolkit/51-Ut5Completion/51.10-Ug6Design.ko.md
+    // UG6a 1항)은 오른쪽 스틱 상하에만 건다.
+    const double look = state.GamepadAxisValue(WatchedGamepad, input::GamepadAxis::RightY) *
+                        (PadSettings().invertLook ? -1.0 : 1.0);
+    out.yaw = turn * PawnTurnRate * deltaSeconds;
+    out.pitch = look * PawnTurnRate * deltaSeconds;
+    // 창이 마우스를 가두지 않으므로 오른쪽 버튼을 누른 동안만 돌린다(UE 편집 viewport 방식). 화면
+    // y는 아래가 +라 위로 올리면 위를 본다.
+    if (state.IsDown(input::MouseButton::Right)) {
+        out.yaw += state.MouseDeltaX() * PawnMouseDegreesPerPixel;
+        out.pitch -= state.MouseDeltaY() * PawnMouseDegreesPerPixel;
+    }
+
+    return out;
+}
+
+// Controller의 입력 스냅숏에서 이번 프레임 새로 눌린 것을 로그로 남기는 Pawn이다.
+class SandboxPawn final : public Pawn {
+    ROCKS_NATIVE_TYPE(SandboxPawn, Pawn, 0x6c1f8e3a5d2b4097ull, 0xa3d70e9b1c64f582ull)
+
+public:
+    explicit SandboxPawn(Allocator& allocator) noexcept : Pawn(allocator), allocator_(allocator) {
+        autoPossessAi = AutoPossessAi::Disabled;
+        PrimaryTick().tick = true;
+    }
+
+    // PlayerStart Transform이 붙을 root다(Spawn Transform은 root에 쓴다 — 17.3절).
+    Result<void> OnAwake() noexcept override {
+        auto root = GetWorld().AddComponent<SceneComponent>(Handle());
+        if (!root) {
+            return Result<void>::Failure(root.Error());
+        }
+
+        return SetRootComponent(root.Value());
+    }
+
+    void OnTick(const TickContext& context) noexcept override {
+        if (ControllerHandle().IsNull()) {
+            return;
+        }
+
+        // 입력 스냅숏과 제스처를 함께 읽는다(제스처 인식은 빙의 때 켰다).
+        struct Frame {
+            input::InputState input;
+            input::TouchGestureValue gestures[input::TouchGestureCount];
+        };
+        auto snapshot = GetWorld().With<PlayerController>(
+            ControllerHandle(), [](PlayerController& controller) noexcept {
+                Frame frame;
+                frame.input = controller.PlayerInput();
+                for (uint32 gesture = 0; gesture < input::TouchGestureCount; ++gesture) {
+                    frame.gestures[gesture] =
+                        controller.Gesture(static_cast<input::TouchGesture>(gesture));
+                }
+
+                return frame;
+            });
+        if (!snapshot) {
+            return;
+        }
+
+        const input::InputState& state = snapshot.Value().input;
+        ApplyMovement(ReadPawnInput(state, context.deltaSeconds), context.deltaSeconds);
+        UpdateAudio(state, context.deltaSeconds);
+        LogGestures(snapshot.Value().gestures);
+        for (input::Key key : WatchedKeys) {
+            if (state.WasPressed(key)) {
+                Log::Info(LogSandboxGame, "Pawn received key {Key}", input::KeyName(key));
+            }
+        }
+
+        for (input::MouseButton button : WatchedButtons) {
+            if (state.WasPressed(button)) {
+                Log::Info(LogSandboxGame, "Pawn received mouse button {Button} at ({X}, {Y})",
+                          button == input::MouseButton::Left ? "Left" : "Right", state.MouseX(),
+                          state.MouseY());
+            }
+        }
+
+        for (uint32 touch = 0; touch < input::MaxTouches; ++touch) {
+            if (state.WasTouchBegan(touch)) {
+                Log::Info(
+                    LogSandboxGame,
+                    "Pawn received touch {Index} at ({X}, {Y}) force {Force} reported {Reported}",
+                    touch, state.TouchX(touch), state.TouchY(touch), state.TouchForce(touch),
+                    state.TouchHasForce(touch));
+            }
+
+            if (state.WasTouchEnded(touch)) {
+                Log::Info(LogSandboxGame, "Pawn touch {Index} ended at ({X}, {Y}){Cancelled}",
+                          touch, state.TouchX(touch), state.TouchY(touch),
+                          state.WasTouchCancelled(touch) ? " (cancelled)" : "");
+            }
+        }
+
+        if (state.MouseWheel() != 0.0f) {
+            Log::Info(LogSandboxGame, "Pawn received mouse wheel {Wheel}", state.MouseWheel());
+        }
+
+        for (input::GamepadButton button : WatchedGamepadButtons) {
+            if (state.WasPressed(WatchedGamepad, button)) {
+                Log::Info(LogSandboxGame, "Pawn received gamepad button {Button}",
+                          button == input::GamepadButton::South ? "South" : "East");
+            }
+        }
+    }
+
+protected:
+    void OnPossessed(ObjectHandle controller) noexcept override {
+        Log::Info(LogSandboxGame, "Pawn possessed by the local player");
+        // 터치 제스처를 로그로 확인하려고 인식을 켠다(기본은 꺼짐 —
+        // Docs/Design/TouchInput.ko.md 5.1절).
+        (void)GetWorld().With<PlayerController>(controller, [](PlayerController& player) noexcept {
+            player.SetGestureRecognizerEnabled(true);
+        });
+    }
+
+private:
+    // 키 1–3을 처리하고 도는 loop를 옮긴다.
+    void UpdateAudio(const input::InputState& state, double deltaSeconds) noexcept {
+        AudioWorldSubsystem* audio = GetWorld().GetSubsystem<AudioWorldSubsystem>();
+        if (audio == nullptr || RootComponent().IsNull()) {
+            return;
+        }
+
+        Vec3d location;
+        (void)GetWorld().With<SceneComponent>(
+            RootComponent(),
+            [&location](SceneComponent& root) noexcept { location = root.WorldLocation(); });
+        if (!sounds_.click.IsValid()) {
+            auto made = MakeSandboxSounds(allocator_);
+            if (!made) {
+                return;
+            }
+
+            sounds_ = made.Value();
+        }
+
+        if (state.WasPressed(input::Key::Digit1)) {
+            if (auto* engineAudio = GetEngineSubsystem<AudioEngineSubsystem>(GetWorld())) {
+                (void)engineAudio->Play2D(sounds_.click);
+                Log::Info(LogSandboxGame, "Audio: UI click (2D)");
+            }
+        }
+
+        if (state.WasPressed(input::Key::Digit2)) {
+            ToggleOrbit(location);
+        }
+
+        if (state.WasPressed(input::Key::Digit3)) {
+            fixedRight_ = !fixedRight_;
+            Log::Info(LogSandboxGame, "Audio: loop {Mode}",
+                      fixedRight_ ? "fixed 600 cm to the right" : "orbiting");
+        }
+
+        if (orbitComponent_.IsNull()) {
+            return;
+        }
+
+        orbitSeconds_ += deltaSeconds;
+        Vec3d offset;
+        if (fixedRight_) {
+            // 시선의 수평 오른쪽(+Y가 오른쪽인 UE 좌표 — pitch는 뺀다).
+            const Rotator<double> heading(0.0, GetControlRotation().yaw, 0.0);
+            offset = heading.RotateVector(Vec3d(0.0, 1.0, 0.0)) * AudioOrbitRadius;
+        } else {
+            const double angle = math::TwoPi<double> * orbitSeconds_ / AudioOrbitPeriodSeconds;
+            offset = Vec3d(math::Cos(angle), math::Sin(angle), 0.0) * AudioOrbitRadius;
+        }
+
+        (void)GetWorld().With<SceneComponent>(
+            orbitComponent_, [&](SceneComponent& emitter) noexcept {
+                return emitter.SetRelativeLocation(location + offset);
+            });
+    }
+
+    // 도는 loop Actor를 만들거나 없앤다(AudioComponent root — autoActivate로 시작, 파괴로 끝난다).
+    void ToggleOrbit(const Vec3d& location) noexcept {
+        World& world = GetWorld();
+        if (!orbitActor_.IsNull()) {
+            (void)world.DestroyActor(orbitActor_);
+            orbitActor_ = ObjectHandle{};
+            orbitComponent_ = ObjectHandle{};
+            Log::Info(LogSandboxGame, "Audio: loop off");
+            return;
+        }
+
+        auto actor = world.SpawnActorDeferred<Actor>();
+        if (!actor) {
+            return;
+        }
+
+        auto component = world.AddComponent<AudioComponent>(actor.Value());
+        if (!component) {
+            (void)world.DestroyActor(actor.Value());
+            return;
+        }
+
+        (void)world.With<Actor>(actor.Value(), [&](Actor& owner) noexcept {
+            return owner.SetRootComponent(component.Value());
+        });
+        (void)world.With<AudioComponent>(component.Value(), [&](AudioComponent& audio) noexcept {
+            if (auto set = audio.SetSound(sounds_.loop); !set) {
+                return set;
+            }
+
+            audio.SetMobility(ComponentMobility::Movable);
+            return audio.SetRelativeLocation(location + Vec3d(AudioOrbitRadius, 0.0, 0.0));
+        });
+        if (!world.FinishSpawning(actor.Value())) {
+            return;
+        }
+
+        orbitActor_ = actor.Value();
+        orbitComponent_ = component.Value();
+        orbitSeconds_ = 0.0;
+        Log::Info(LogSandboxGame, "Audio: loop on (orbit {Radius} cm, {Period} s)",
+                  AudioOrbitRadius, AudioOrbitPeriodSeconds);
+    }
+
+    // controlRotation을 돌리고(pitch 한계) 그 방향 기준으로 root를 옮긴다(UE DefaultPawn
+    // MoveForward· MoveRight는 control 회전 축, MoveUp은 월드 Z). 입력 벡터는 길이 1로 자른다(UE
+    // ConsumeInputVector·GetClampedToMaxSize). 가속·감속은 이동 컴포넌트 단계에서 넣는다.
+    void ApplyMovement(const PawnInput& input, double deltaSeconds) noexcept {
+        Rotator<double> rotation = GetControlRotation();
+        if (input.yaw != 0.0 || input.pitch != 0.0) {
+            rotation.yaw = Rotator<double>::NormalizeAxis(rotation.yaw + input.yaw);
+            rotation.pitch = Rotator<double>::NormalizeAxis(rotation.pitch + input.pitch);
+            rotation.pitch = rotation.pitch < -PawnPitchLimit  ? -PawnPitchLimit
+                             : rotation.pitch > PawnPitchLimit ? PawnPitchLimit
+                                                               : rotation.pitch;
+            (void)GetWorld().With<PlayerController>(
+                ControllerHandle(), [&rotation](PlayerController& controller) noexcept {
+                    controller.SetControlRotation(rotation);
+                });
+        }
+
+        Vec3d direction = rotation.RotateVector(Vec3d(1.0, 0.0, 0.0)) * input.forward +
+                          rotation.RotateVector(Vec3d(0.0, 1.0, 0.0)) * input.right +
+                          Vec3d(0.0, 0.0, 1.0) * input.up;
+        const double length = direction.Length();
+        if (length == 0.0 || RootComponent().IsNull()) {
+            return;
+        }
+
+        if (length > 1.0) {
+            direction = direction * (1.0 / length);
+        }
+
+        const Vec3d step = direction * (PawnMaxSpeed * deltaSeconds);
+        (void)GetWorld().With<SceneComponent>(
+            RootComponent(), [&step](SceneComponent& root) noexcept {
+                return root.SetRelativeLocation(root.WorldLocation() + step);
+            });
+    }
+
+    // 제스처 시작·끝을 로그로 남긴다(Pinch·Rotate는 끝날 때 마지막 값, Flick은 방향 각).
+    static void
+    LogGestures(const input::TouchGestureValue (&gestures)[input::TouchGestureCount]) noexcept {
+        static constexpr const char* Names[input::TouchGestureCount] = {"Pinch", "Rotate", "Flick"};
+        for (uint32 gesture = 0; gesture < input::TouchGestureCount; ++gesture) {
+            if (gestures[gesture].started && !gestures[gesture].ended) {
+                Log::Info(LogSandboxGame, "Pawn gesture {Gesture} started", Names[gesture]);
+            }
+
+            if (gestures[gesture].ended) {
+                Log::Info(LogSandboxGame, "Pawn gesture {Gesture} ended with {Value}",
+                          Names[gesture], gestures[gesture].value);
+            }
+        }
+    }
+
+    Allocator& allocator_;
+    SandboxSounds sounds_;
+    ObjectHandle orbitActor_;
+    ObjectHandle orbitComponent_;
+    double orbitSeconds_ = 0.0;
+    bool fixedRight_ = false;
+};
+
+// 기본 Pawn을 SandboxPawn으로 두는 GameDirector다.
+class SandboxDirector final : public GameDirector {
+    ROCKS_NATIVE_TYPE(SandboxDirector, GameDirector, 0x19e4b7d2a06c3f85ull, 0x5f0a2c8e7b3d9164ull)
+
+public:
+    explicit SandboxDirector(Allocator& allocator) noexcept : GameDirector(allocator) {
+        defaultPawnType = ObjectTypeIdOf<SandboxPawn>();
+    }
+};
+
+// `--debug-text`의 글자다(Docs/Design/EngineRuntime 45.10절). 앞 글자는 정육면체에서 카메라 쪽 왼쪽
+// 위 꼭짓점에 붙고, 뒤 글자는 카메라 뒤라 보이지 않아야 한다.
+void DrawSandboxDebugText(World& world, const Vec3d& cubeCenter) noexcept {
+    constexpr double CubeHalfSize = 50.0;
+    DebugTextOptions options;
+    options.color = Color::Red();
+    options.drawShadow = true;
+    DrawDebugString(world, cubeCenter + Vec3d(-CubeHalfSize, -CubeHalfSize, CubeHalfSize),
+                    "Cube corner", options);
+    DrawDebugString(world, Vec3d() - cubeCenter, "Behind the camera", options);
+}
+
+// 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·DefaultLit
+// 바닥 plane), 광원 셋(Movable — 동적 그림자)(RS1e 24.5절 — 위에서 비스듬히 내리쬐는
+// directional(pitch −46°, yaw 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본
+// 세기·색이다(UE 기본값 — directional 10 lux, point 5000 Unitless, spot 같은 값·바깥 44°). 원점에
+// height fog와 sky atmosphere(Renderer 28.6절 RS5e — 컴포넌트 기본 값, directional이 대기 해)와
+// real-time capture sky light(30.2절 RS7a2)를 둔다. 쇼케이스를 고르면(`--showcase`) 그 맵을 대신
+// 채운다(Docs/Design/MaterialSystem 20장).
+Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept {
+    const auto& game = *static_cast<const SandboxGame*>(context);
+    if (game.sourceShowcase != nullptr) {
+        return game.sourceShowcase->Populate(world);
+    }
+
+    if (game.showcase == SandboxShowcase::Materials) {
+        return PopulateMaterialShowcase(world, game.showcaseTour, game.showcaseTourStart, game.sky,
+                                        game.showcaseFocus, game.showcaseRecolor,
+                                        game.showcaseMaterials);
+    }
+
+    if (game.showcase == SandboxShowcase::SkyCarrier) {
+        return PopulateSkyCarrier(world, game.showcaseTour, game.showcaseTourStart,
+                                  game.showcaseFocus, game.showcaseWaitStart);
+    }
+
+    if (game.showcase == SandboxShowcase::LightingRoom) {
+        return PopulateLightingRoom(world, game.showcaseTour, game.showcaseTourStart,
+                                    game.showcaseFocus);
+    }
+
+    if (IsTextureStreamingShowcase(game.showcase)) {
+        return PopulateTextureStreaming(world,
+                                        game.showcase == SandboxShowcase::TextureStreamingWhole);
+    }
+
+    auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
+    if (!start) {
+        return Result<void>::Failure(start.Error());
+    }
+
+    if (auto environment = SpawnSkyEnvironment(world, game.sky); !environment) {
+        return environment;
+    }
+
+    constexpr double MeshDistance = 400.0;
+    // 반사 capture 위치(카메라 앞 cm, 바닥 위 높이 cm — 30.3절 RS7b4)다.
+    constexpr double SandboxReflectionCaptureDistance = 200.0;
+    constexpr double SandboxReflectionCaptureHeight = 40.0;
+    // 바닥은 cube 아래(cube −50 cm)에 둔다.
+    constexpr double FloorHeight = -60.0;
+    constexpr double FloorScale = 6.0;
+    Transform cube = Transform::Identity();
+    cube.translation = Vec3d(MeshDistance, 0.0, 0.0);
+    if (game.debugText) {
+        DrawSandboxDebugText(world, cube.translation);
+    }
+
+    if (game.worldPanel != nullptr) {
+        auto panel = SpawnSandboxWorldPanel(world);
+        if (!panel) {
+            return Result<void>::Failure(panel.Error());
+        }
+
+        *game.worldPanel = panel.Value();
+    }
+
+    Transform floor = Transform::Identity();
+    floor.translation = Vec3d(MeshDistance, 0.0, FloorHeight);
+    floor.scale = Vec3d(FloorScale, FloorScale, 1.0);
+    const AssetId preview = game.previewMesh;
+    if (auto spawned = SpawnMesh(world, preview.IsNull() ? SandboxCubeMesh : preview,
+                                 preview.IsNull() ? cube : game.previewPlacement,
+                                 preview.IsNull() ? SandboxLitMaterial : AssetId{});
+        !spawned) {
+        return spawned;
+    }
+
+    // 바닥도 DefaultLit이라 광원과 그림자를 받는다(RS3 — 엔진 기본 머티리얼 바닥은 조명을 받지
+    // 않는다).
+    if (auto spawned = SpawnMesh(world, SandboxPlaneMesh, floor, SandboxLitMaterial); !spawned) {
+        return spawned;
+    }
+
+    // 반사 capture 하나(Renderer 30.3절 RS7b4 — cube와 카메라 사이 바닥 위, 컴포넌트 기본 영향 반경
+    // 3000 cm)다. 바닥·cube의 반사가 하늘 대신 찍힌 장면을 비춘다.
+    Transform capture = Transform::Identity();
+    capture.translation =
+        Vec3d(SandboxReflectionCaptureDistance, 0.0, SandboxReflectionCaptureHeight);
+    if (auto spawned = world.SpawnActor<SphereReflectionCapture>(SpawnParams::At(capture));
+        !spawned) {
+        return Result<void>::Failure(spawned.Error());
+    }
+
+    // directional: 액터 기본 pitch −46°(UE ADirectionalLight)에 스폰 yaw 25°만 더한다(스폰
+    // transform은 루트 상대 회전과 합쳐진다 — world = RootRelative × Spawn). HDRI 하늘은 해를
+    // 스스로 둔다(28.10.2절).
+    if (!SkySpawnsSun(game.sky)) {
+        if (auto spawned = SpawnLight<DirectionalLight>(world, Vec3d(0.0, 0.0, 300.0),
+                                                        Rotator<double>(0.0, 25.0, 0.0));
+            !spawned) {
+            return spawned;
+        }
+    }
+
+    if (auto spawned = SpawnLight<PointLight>(world, Vec3d(300.0, -150.0, 80.0), Rotator<double>());
+        !spawned) {
+        return spawned;
+    }
+
+    // spot: cube를 향한다((150, −150, −150) 방향 — yaw −45°, pitch −35.26°).
+    return SpawnLight<SpotLight>(world, Vec3d(250.0, 150.0, 150.0),
+                                 Rotator<double>(-35.26, -45.0, 0.0));
+}
+
+} // namespace
+
+SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowcase selected,
+                         bool startTour, SandboxSky selectedSky, const char* focusExhibit,
+                         double tourStart) noexcept
+    : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour),
+      showcaseTourStart(tourStart), sky(selectedSky), showcaseFocus(focusExhibit) {
+    config.moduleSubsystems = true;
+    config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
+    config.defaultMap.name = "Main";
+    config.defaultMap.populate = &PopulateMain;
+    config.defaultMap.populateContext = this;
+}
+
+Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
+    // 등록 토큰은 버린다(Engine은 종료 때 Unregister하지 않는다 — EngineConfig::registerTypes).
+    auto pawn = RegisterNativeClass<SandboxPawn>(types);
+    if (!pawn) {
+        return Result<void>::Failure(pawn.Error());
+    }
+
+    auto director = RegisterNativeClass<SandboxDirector>(types);
+    if (!director) {
+        return Result<void>::Failure(director.Error());
+    }
+
+    // 머티리얼 쇼케이스 자동 투어 카메라(Docs/Design/MaterialSystem 20.12절)다.
+    auto tour = RegisterNativeClass<MaterialShowcaseTourCamera>(types);
+    if (!tour) {
+        return Result<void>::Failure(tour.Error());
+    }
+
+    // 공중 항모 데모(Docs/Design/SkyCarrierDemo.ko.md)의 움직임과 소리, 배경음악, 화면 글자, 투어
+    // 카메라다.
+    auto motion = RegisterNativeClass<SkyCarrierMotion>(types);
+    if (!motion) {
+        return Result<void>::Failure(motion.Error());
+    }
+
+    auto carrierSound = RegisterNativeClass<SkyCarrierSound>(types);
+    if (!carrierSound) {
+        return Result<void>::Failure(carrierSound.Error());
+    }
+
+    auto carrierHud = RegisterNativeClass<SkyCarrierHud>(types);
+    if (!carrierHud) {
+        return Result<void>::Failure(carrierHud.Error());
+    }
+
+    auto carrierTrack = RegisterNativeClass<SkyCarrierTrack>(types);
+    if (!carrierTrack) {
+        return Result<void>::Failure(carrierTrack.Error());
+    }
+
+    auto carrierRadio = RegisterNativeClass<SkyCarrierRadio>(types);
+    if (!carrierRadio) {
+        return Result<void>::Failure(carrierRadio.Error());
+    }
+
+    auto carrierTunnel = RegisterNativeClass<SkyCarrierTunnel>(types);
+    if (!carrierTunnel) {
+        return Result<void>::Failure(carrierTunnel.Error());
+    }
+
+    // 조명 확인용 방(Docs/Design/LightingRoom.ko.md)의 투어 카메라다.
+    auto roomTour = RegisterNativeClass<LightingRoomTourCamera>(types);
+    if (!roomTour) {
+        return Result<void>::Failure(roomTour.Error());
+    }
+
+    auto carrierTour = RegisterNativeClass<SkyCarrierTourCamera>(types);
+    return carrierTour ? Result<void>::Success() : Result<void>::Failure(carrierTour.Error());
+}
+
+} // namespace sandbox

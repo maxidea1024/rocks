@@ -1,0 +1,16 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "glTF Mesh Importer",
+  "description": "Imports static and skeletal meshes from glTF 2.0 and GLB files.",
+  "category": "Importers",
+  "enabledByDefault": true,
+  "modules": [
+    {
+      "name": "GltfImporter",
+      "type": "Developer",
+      "requiresEditorData": true
+    }
+  ]
+}

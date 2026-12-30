@@ -1,0 +1,852 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::allNodePreviews",
+      "id": "cf4dc87846d64f22a89d238333749f5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatBackground",
+      "id": "6c631557e8ed446a8bc333f34db41bf2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatBackgroundColor",
+      "id": "eafb9f63a6fe4d0a85d2d02e7470db79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatBorderColor",
+      "id": "e4584a3a943246a6b97e0645480e463c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatCheckerColorOne",
+      "id": "5eda7625b1dd4b7e8acc76e3cac233dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatCheckerColorTwo",
+      "id": "4a8294c230814a26978f4aa9a6305c74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatCheckerSize",
+      "id": "0f097ebe9e76474a87e3bde88054fc2b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatPreviewHeight",
+      "id": "fc061cba499f41d1b5ae07bcfd81d04f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatPreviewWidth",
+      "id": "93fba1bbe231474682d2da27ab9797a5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::flatShowsBorder",
+      "id": "4f460b8a99cd45efaa5af0fe105b0f2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::hideUnconnectedPins",
+      "id": "c8b2b1f9899944bebd9e7b56c197cd09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::hideUnrelatedNodes",
+      "id": "c7a25706393a440a9496ae85ad108520",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::livePreview",
+      "id": "f2f94354dadd4168bac4b2917806fced",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::previewMesh",
+      "id": "9507dae660ee429992ccc393b05721c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::previewShape",
+      "id": "680916ef8f6341e8a7d44f0e027b3309",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::previewSlots",
+      "id": "e37394e704154bbb854e726c3e2d44f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::realtimeNodes",
+      "id": "94a4d94b911b4581b997c870919450f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::showInactiveParameters",
+      "id": "55ec67707a104791a7c1f13aba4f5337",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialEditorSettings::showOnlyOverriddenParameters",
+      "id": "3bef87ffd6dc42c2aec59d32ebb563d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialFavoriteSettings::nodes",
+      "id": "a5efef13ac03456ea4ca764f7e0decdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::blendMode",
+      "id": "624679403d0b49d1a5e87501bf3d8640",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::blendableLocation",
+      "id": "6e099ea16dde4ee49ed4d3602499d110",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::blendablePriority",
+      "id": "1e70bb51d55a496fbc13e1ea24660d87",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::castDynamicShadowAsMasked",
+      "id": "2f7187d951ad47e295baecbb8ee8068f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::castShadowAsMasked",
+      "id": "8dac48d02749434ca1bfef70f60a2ff0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::diffuseBoost",
+      "id": "7090ff3870eb4db2b26902e59da6827c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::displacementCenter",
+      "id": "8e356e3358e94502a242bbc79cb15d35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::displacementFadeEndSizePixels",
+      "id": "58bab3c58ace477fb96d462aa658ae40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::displacementFadeStartSizePixels",
+      "id": "7f59cd9d25c5414f9781c03b99436a59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::displacementMagnitude",
+      "id": "a4c9cf2e03c44d7ebc61d90738a01e8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::ditheredLodTransition",
+      "id": "f50f21ed32b246d3a0ddd2a3401922de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::emissiveBoost",
+      "id": "aad447e6fe2d4bcab0cde7d25bad4e5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::enableDisplacementFade",
+      "id": "39f31416f999441aba5a8d7d9a22d1a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::enableTessellation",
+      "id": "98bd2e105dd74cda902fe53beabfa16d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::exportResolutionScale",
+      "id": "d1cc03c30dc8470e8deeb5e18dbaeee6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::functionParent",
+      "id": "9833c783f268425da00c87ef882e2cf3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::hasPixelAnimation",
+      "id": "61951893dc3c43a29211675310ce28f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::isPostProcess",
+      "id": "cfaa20d63428406c90f8ab89fa7e3937",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::maxWorldPositionOffset",
+      "id": "fc85db72ea254864ac6ff12e13691e95",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::opacityMaskClipValue",
+      "id": "a11813dabb18442383a803dfa11e0722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::outputTranslucentVelocity",
+      "id": "3345948138264f20aac5b147731e6acb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideBlendMode",
+      "id": "e7de4bb8dfb64d0db903b26e860417cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideBlendableLocation",
+      "id": "e9689447e3584a14865b20d672562f3f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideBlendablePriority",
+      "id": "768451849d0143329f28a1f2cc54e966",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideCastDynamicShadowAsMasked",
+      "id": "d11be28b9ead4086a33b94a9b5a478b3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideCastShadowAsMasked",
+      "id": "27dcf1d611944392a6915d3eb579764e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideDiffuseBoost",
+      "id": "02d03c1758d1436a87f8ca3da6ff50af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideDisplacementCenter",
+      "id": "3aed12081c3d4355bd10c13dd27d7466",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideDisplacementFadeEndSizePixels",
+      "id": "b5a8012845c3463f9acbb3b91f667de2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideDisplacementFadeStartSizePixels",
+      "id": "e1f8121062c44513a481fff6458ad2d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideDisplacementMagnitude",
+      "id": "0352a5a5c4894f48b350fd9bcc9f75d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideDitheredLodTransition",
+      "id": "1647776d09554157b49aa1973b4735de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideEmissiveBoost",
+      "id": "fd45e42a4a944629ac02383175775cb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideEnableDisplacementFade",
+      "id": "e43e47e359cc4712b7be86688d188c85",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideEnableTessellation",
+      "id": "a0a075ca063b4fa0a4d65656f966e5e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideExportResolutionScale",
+      "id": "c0155487b57443199b5ba39d47f3a177",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideHasPixelAnimation",
+      "id": "e30e9436076b4fec919318f8b9fdfe1a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideMaxWorldPositionOffset",
+      "id": "34dae79b3d994624983f30f937b84b41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideOpacityMaskClipValue",
+      "id": "70c38c73568b4e1ba6a40cf48dfbda2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideOutputTranslucentVelocity",
+      "id": "773893db93bf401083eb4bc4cd8dd63c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overridePhysicalMaterial",
+      "id": "4a3469667fdc4b8886532b0293cb054c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overridePolyteMaterial",
+      "id": "a0c92fd7820847f4a022cf6c6b88a803",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideRefractionDepthBias",
+      "id": "076337e6fd394abe8d5e77ef203017fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideShadingModel",
+      "id": "2687a94c21a645f8a0f4eb0c7a9e7767",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideSpecularProfile",
+      "id": "081c4a6ac64b40fab83565cf6e9c18d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideSubsurfaceProfile",
+      "id": "3fc240875d8a4bfc9ec72e682244d822",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideSurfaceCacheSharing",
+      "id": "035e630583e34665af6193f4a2dccf9f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideThinSurface",
+      "id": "2c590cacc604491eb531acca2f613e79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideToonProfile",
+      "id": "1ad14f278f4044a4a10cff4983a0cf49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::overrideTwoSided",
+      "id": "7a15aa7732ff4f08886b33521b01c11f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::parent",
+      "id": "1ea440ce649c4c1a8762cf77602f0e36",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::physicalMaterial",
+      "id": "4d21d3e420764a83a3d2a78ba0791274",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::polyteMaterial",
+      "id": "077038fdfb754767bfe2b8e42152c1ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::previewMesh",
+      "id": "26e6ff7537644d4fbc6e14075d11a1f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::refractionDepthBias",
+      "id": "719965d6b705451ea32be073b13de839",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::shadingModel",
+      "id": "c300340e19ec40f3858e5d67f330fac0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::showInherited",
+      "id": "ad2892fad3544c4b8abf5fe52310a00b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::showsFunctionParent",
+      "id": "3569035d59b9448e9bc0652ab6bd45d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::specularProfile",
+      "id": "d6740043eae446e68fb0920cb714085e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::subsurfaceProfile",
+      "id": "6d220d4b5f4d48fdbe0a433f104b77b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::surfaceCacheSharing",
+      "id": "fead7c8154954428849362b355b76483",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::thinSurface",
+      "id": "edfde88f69e04c0889dc4bcc1e25e975",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::toonProfile",
+      "id": "cca1877a758c4963b24f5eabec14fdc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::twoSided",
+      "id": "36eff36ea6a6416ca631cb32778fd88e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::usesRefraction",
+      "id": "0fa9afcf1d894d3cb022143c6c546d8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::usesSpecularProfile",
+      "id": "632cbebdaeee4a3cb022d324c9407197",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::usesSubsurfaceProfile",
+      "id": "c4a07117e1f542c2a3edbdb91c124cad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialInstanceObject::usesToonProfile",
+      "id": "033a4ac94249472fbf2e5a54407145c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialMaskValue::a",
+      "id": "e72f9317acc34f808ffed9f3338dda92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialMaskValue::b",
+      "id": "918a66b17c77456c84e97036c81ac920",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialMaskValue::g",
+      "id": "f735b9b85d9f4ce680cc8c8f9bb82e32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialMaskValue::r",
+      "id": "b1fade85923a4d23b3c411b14334e3ae",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::channel",
+      "id": "09a919f788e14e1a92191d171d15fe08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::color",
+      "id": "568e822af4184d1c8878b970ba9c48b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::curve",
+      "id": "e17c2cb433964e298786a828f2b85dc4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::isOverridden",
+      "id": "8d92f1395c3c4773ae07073cfc54cc7c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::mask",
+      "id": "026cf4b6831e44a3bfeb9370aebb6274",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::number",
+      "id": "0e300ec5dc3444aebd061356a4517763",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::scalar",
+      "id": "137cbeb6b97747138cc72ddb579614c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::sceneTexture",
+      "id": "a23aadfcb0ae43c2bb9865c250b05157",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::sparseVolumeTexture",
+      "id": "f4394942c391476a88e12a7bbb968457",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::texture",
+      "id": "616195ceaab24eec83fc4ca3596d5593",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::toggle",
+      "id": "5e6f8d3087224834964db303888494da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::vector",
+      "id": "a6b59bf918c247bbb5c310420e84977f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialParameterObject::virtualTexture",
+      "id": "c0ac501ab66f42a7ba7012573fce36fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::derivedInstances",
+      "id": "a84b6823529c467dba251fd5af827fdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::epicQuality",
+      "id": "e7406785b2f84080a208b858ea4a9ee8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::hiddenFormats",
+      "id": "6e26e8c5b5e44ee492269d3007556e54",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::highQuality",
+      "id": "50ab7e1213c0404c99611ac4348818f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::lowQuality",
+      "id": "b89377fb4e6c49afa0e901dd2ab9123c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::mediumQuality",
+      "id": "19e506ff9c72499e92033dfaa0098c47",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::MaterialPlatformStatsSettings::shownFormats",
+      "id": "19a152a6017746f4a673360a633cc6d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialDerivedInstanceStats",
+      "id": "29aee156aebc4014b92bf09455def54e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialEditorSettings",
+      "id": "6a349bf4be3a4029b7a8a0304a394706",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialFavoriteSettings",
+      "id": "b878f7828c0444888f65b9a40115c3d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialInstanceObject",
+      "id": "0182fc2cd86f4a6d9d86597adb8225fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialMaskValue",
+      "id": "79f1fc4a08f04acca9f9f12b0bacaa49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialParameterObject",
+      "id": "2b0a783b350749c09447eea80bf0ed8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialPlatformStatsSettings",
+      "id": "6b26d8750fab4dcb978ea9de6e54fb63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialPreviewBackground",
+      "id": "59ddae1754474b1bba9735b06076822d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::MaterialPreviewShape",
+      "id": "521aef0d219f4ae1a3c9572894a07735",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

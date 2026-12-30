@@ -1,9 +1,12 @@
-#include "ReflectionFixture.generated.h"
+#include <Base/Compiler.h>
+#include <ReflectionTestFixtures/ReflectionFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ObjectSerialization/ObjectGraph.h>
 
 using namespace rocks;
+namespace class_property_tests_file {
+
 using reflection_fixture::AbstractBase;
 using reflection_fixture::AbstractByPolicy;
 using reflection_fixture::PropertyNode;
@@ -12,6 +15,22 @@ namespace {
 constexpr Guid PropertyId(uint64 low) noexcept {
     return {0xad10000000000000ull, low};
 }
+
+// 모르는 필드 진단만 세는 hook이다.
+class UnknownFieldHooks final : public FieldCodecHooks {
+public:
+    Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
+        if (diagnostic.kind == FieldDiagnosticKind::UnknownField) {
+            ++count;
+            field = diagnostic.field;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 count = 0;
+    Guid field{};
+};
 
 bool RegisterProperties(TypeRegistry& types) noexcept {
     return GeneratedType<AbstractBase>::Register(types).IsOk() &&
@@ -31,10 +50,14 @@ Result<Array<uint8>> SingleRecordGraph(Allocator& allocator, TypeId type,
                                        Span<const uint8> record) noexcept {
     ArchiveWriter writer(allocator);
     const uint8 magic[] = {'R', 'O', 'C', 'K', 'S', 'G', 'R', 'F'};
-    // 테스트는 wire 명세로 envelope를 직접 구성한다. Save 구현의 판단을 재사용하지 않는다.
-    if (!writer.WriteRaw({magic, 8}) || !writer.WriteU32(1) || !writer.WriteU32(1) ||
-        !writer.WriteU32(1) || !writer.WriteU64(1) || !writer.WriteGuid(type) ||
-        !writer.WriteU32(1) || !writer.WriteBytes(record)) {
+    // 테스트는 wire 명세(graph v2 — Docs/Design/ObjectFoundations.ko.md 5.1절)로 직접 구성한다.
+    // Save 구현의 판단을 재사용하지 않는다: header(formatVersion 2, flags 1 = NodeTable, 노드 1개,
+    // 외부 참조 0), NodeTable 항목(타입, outer 0, 빈 이름), Bytes(Record).
+    // graph 형식 3: NodeTable 항목 앞에 노드 종류 byte(0 객체)가 온다.
+    if (!writer.WriteRaw({magic, 8}) || !writer.WriteU32(ObjectGraphFormatVersion) ||
+        !writer.WriteU32(1) || !writer.WriteU32(1) || !writer.WriteU32(0) || !writer.WriteU8(0) ||
+        !writer.WriteGuid(type) || !writer.WriteU32(0) || !writer.WriteString({}) ||
+        !writer.WriteBytes(record)) {
         return Result<Array<uint8>>::Failure(ErrorCode::OutOfMemory);
     }
     return Result<Array<uint8>>::Success(writer.TakeBytes());
@@ -54,7 +77,13 @@ TEST(ReflectionClassPropertiesPrivateInheritanceAndReadOnlyStagedPolicy) {
         const auto& field = lease.Value().Schema().fields[0];
         CHECK(field.id == PropertyId(0x31));
         CHECK(HasFlag(field.flags, FieldFlags::ReadOnly));
-        CHECK(StringView(field.category.Data(), field.category.Size()) == StringView("Stats"));
+#if ROCKS_WITH_EDITOR_DATA
+        // 범주는 편집 메타데이터 블록에 있다(Docs/Design/EditorMetadata 1.1절).
+        const Span<const char> category = FieldCategory(field);
+        CHECK(StringView(category.Data(), category.Size()) == StringView("Stats"));
+#else
+        CHECK(field.editor == nullptr);
+#endif
         CHECK(StringView(field.displayName.Data(), field.displayName.Size()) ==
               StringView("\xEC\xB2\xB4\xEB\xA0\xA5"));
         FieldValue value(allocator);
@@ -63,7 +92,7 @@ TEST(ReflectionClassPropertiesPrivateInheritanceAndReadOnlyStagedPolicy) {
         ConstructionContext construction(objects, objects.OwnerAccess());
         auto staged = construction.Create<PropertyNode>(GeneratedType<PropertyNode>::Id());
         REQUIRE(staged);
-        REQUIRE(Property(lease.Value(), 0x31).writeStaged(construction, staged.Value(), value));
+        REQUIRE(Property(lease.Value(), 0x31).WriteStaged(construction, staged.Value(), value));
         auto root = construction.Commit();
         REQUIRE(root);
         value.signedInteger = 456;
@@ -75,7 +104,7 @@ TEST(ReflectionClassPropertiesPrivateInheritanceAndReadOnlyStagedPolicy) {
                   .Error() == ErrorCode::WrongContext);
         FieldValue output(allocator);
         REQUIRE(Property(lease.Value(), 0x31)
-                    .read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
+                    .Read(objects, objects.OwnerAccess(), root.Value().Handle(), output));
         CHECK(output.signedInteger == 123);
         auto saved =
             SaveObjectGraph(allocator, objects, objects.OwnerAccess(), root.Value().Handle());
@@ -85,13 +114,13 @@ TEST(ReflectionClassPropertiesPrivateInheritanceAndReadOnlyStagedPolicy) {
                                       {saved.Value().Data(), saved.Value().Size()});
         REQUIRE(loaded);
         REQUIRE(Property(lease.Value(), 0x31)
-                    .read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
+                    .Read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
         CHECK(output.signedInteger == 123);
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-TEST(ReflectionDisplayNamePreservesUtf8ControlsAndEmbeddedNull) {
+TEST(ReflectionDisplayNamePreservesUtf8QuotesAndBackslashes) {
     SystemAllocator allocator;
     {
         TypeRegistry types(allocator);
@@ -106,7 +135,7 @@ TEST(ReflectionDisplayNamePreservesUtf8ControlsAndEmbeddedNull) {
             }
         }
         REQUIRE(found);
-        const char expected[] = "한글\"\\\n\0007";
+        const char expected[] = "한글\"\\7";
         CHECK(found->displayName.Size() == sizeof(expected) - 1);
         CHECK(StringView(found->displayName.Data(), found->displayName.Size()) ==
               StringView(expected, sizeof(expected) - 1));
@@ -151,10 +180,10 @@ TEST(ReflectionTransientReferenceTracesButIsNotSavedAndDefaultsSurviveLoad) {
               1); // 저장 도달성에서는 transient-only 자식이 제외된다.
         FieldValue output(allocator);
         REQUIRE(Property(lease.Value(), 0x41)
-                    .read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
+                    .Read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
         CHECK(output.reference.IsNull());
         REQUIRE(Property(lease.Value(), 0x43)
-                    .read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
+                    .Read(restored, restored.OwnerAccess(), loaded.Value().Handle(), output));
         CHECK(output.signedInteger == 73);
         value.kind = ValueKind::ObjectReference;
         value.reference = {};
@@ -205,13 +234,44 @@ TEST(ReflectionTransientWireAndAbstractGraphAreRejectedBeforeConstructors) {
         auto graph = SingleRecordGraph(allocator, GeneratedType<PropertyNode>::Id(),
                                        {record.Value().Data(), record.Value().Size()});
         REQUIRE(graph);
-        ObjectGraphLoadOptions options;
-        options.allowMissingFields = true;
         CHECK(LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
-                              {graph.Value().Data(), graph.Value().Size()}, options)
+                              {graph.Value().Data(), graph.Value().Size()})
                   .Error() == ErrorCode::Unsupported);
         CHECK(AbstractBase::constructions == 0 && AbstractByPolicy::constructions == 0);
         CHECK(objects.Stats().liveObjects == 0 && objects.Stats().reservedObjects == 0);
+        // 건너뛰는 정책이면 모르는 필드로 보고하고 나머지를 복원한다(Docs/Design/SaveGame.ko.md
+        // 5절). 진단을 받을 곳이 없으면 거부한다.
+        {
+            ObjectGraphLoadOptions options;
+            options.policy.transientField = TransientFieldPolicy::SkipAndReport;
+            CHECK(LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
+                                  {graph.Value().Data(), graph.Value().Size()}, options)
+                      .Error() == ErrorCode::InvalidArgument);
+            UnknownFieldHooks hooks;
+            options.hooks = &hooks;
+            CHECK(LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
+                                  {graph.Value().Data(), graph.Value().Size()}, options)
+                      .IsOk());
+            CHECK(hooks.count == 1);
+            CHECK(hooks.field == PropertyId(0x43));
+        }
+
+        // 양성 대조: 같은 조립의 빈 PropertyNode Record는 복원된다(위 거부가 형식 오류로 거짓
+        // 통과한 것이 아니다).
+        RecordBuilder empty(allocator, GeneratedType<PropertyNode>::Id(), 1);
+        auto emptyRecord = empty.Build();
+        REQUIRE(emptyRecord);
+        auto emptyGraph =
+            SingleRecordGraph(allocator, GeneratedType<PropertyNode>::Id(),
+                              {emptyRecord.Value().Data(), emptyRecord.Value().Size()});
+        REQUIRE(emptyGraph);
+        {
+            auto loaded = LoadObjectGraph(allocator, objects, types, objects.OwnerAccess(),
+                                          {emptyGraph.Value().Data(), emptyGraph.Value().Size()});
+            CHECK(loaded.IsOk());
+        }
+
+        REQUIRE(objects.Collect(objects.OwnerAccess()));
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
@@ -227,17 +287,43 @@ TEST(ReflectionPropertyDisplayMetadataIsDeepCopiedAndUnknownFlagsAreRejected) {
             fields[index] = schema.fields[index];
         char category[] = "Custom";
         char display[] = "Health";
-        fields[0].category = {category, 6};
-        fields[0].displayName = {display, 6};
+        char help[] = "Hit points";
+        Guid allowed[] = {GeneratedType<AbstractBase>::Id()};
+        // 편집 블록과 그 안 문자열·목록도 등록이 깊게 복사한다(EditorMetadata 1.1절).
+        FieldEditorMeta editor;
+        editor.exposure = EditExposure::Edit;
+        editor.category = {category, 6};
+        editor.help = {help, 10};
+        editor.allowedTypes = {allowed, 1};
+        // 상속 필드(fields[0] — AbstractBase::baseValue)의 편집 블록은 기반 레코드와 같아야
+        // 한다(깊게 대조 — EditorMetadata 1.1절). 자기 필드(fields[2] — label)에 둔다.
+        fields[0].editor = &editor;
         schema.fields = {fields, 4};
+        CHECK(types.Register(schema, GeneratedType<PropertyNode>::Ops()).Error() ==
+              ErrorCode::TypeMismatch);
+        fields[0] = GeneratedType<PropertyNode>::Schema().fields[0];
+        fields[2].editor = &editor;
+        fields[0].displayName = {display, 6};
         auto registration = types.Register(schema, GeneratedType<PropertyNode>::Ops());
         REQUIRE(registration);
         category[0] = 'X';
         display[0] = 'X';
+        help[0] = 'X';
+        allowed[0] = Guid{};
+        editor.exposure = EditExposure::None;
         auto lease = types.Acquire(schema.id);
         REQUIRE(lease);
         const auto& copied = lease.Value().Schema().fields[0];
-        CHECK(StringView(copied.category.Data(), copied.category.Size()) == StringView("Custom"));
+        const auto& edited = lease.Value().Schema().fields[2];
+        REQUIRE(edited.editor != nullptr);
+        CHECK(edited.editor != &editor);
+        CHECK(edited.editor->exposure == EditExposure::Edit);
+        CHECK(StringView(edited.editor->category.Data(), edited.editor->category.Size()) ==
+              StringView("Custom"));
+        CHECK(StringView(edited.editor->help.Data(), edited.editor->help.Size()) ==
+              StringView("Hit points"));
+        REQUIRE(edited.editor->allowedTypes.Size() == 1);
+        CHECK(edited.editor->allowedTypes[0] == GeneratedType<AbstractBase>::Id());
         CHECK(StringView(copied.displayName.Data(), copied.displayName.Size()) ==
               StringView("Health"));
         lease.Value().Reset();
@@ -269,7 +355,7 @@ TEST(ReflectionAutomaticIdentityProvidesPrivateFieldOperations) {
         REQUIRE(lease);
         FieldValue value(allocator);
         REQUIRE(Property(lease.Value(), 0x51)
-                    .read(objects, objects.OwnerAccess(), created.Value().Handle(), value));
+                    .Read(objects, objects.OwnerAccess(), created.Value().Handle(), value));
         CHECK(value.kind == ValueKind::Int32);
         CHECK(value.signedInteger == 41);
         value.signedInteger = 92;
@@ -284,3 +370,41 @@ TEST(ReflectionAutomaticIdentityProvidesPrivateFieldOperations) {
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+
+TEST(ReflectionPolymorphicDerivedResolvesThroughAbstractBase) {
+    // AbstractBase는 가상 함수가 있고 Object는 없다. Object 하위 객체가 vptr 뒤에 놓이는 배치에서도
+    // Borrow<AbstractBase>가 올바른 하위 객체를 가리켜 가상 호출이 파생 구현에 닿아야 한다.
+    SystemAllocator allocator;
+    {
+        TypeRegistry types(allocator);
+        REQUIRE(RegisterProperties(types));
+        ObjectRegistry objects(allocator, types, {712, 1});
+        auto created = objects.NewObject<AbstractBase>(objects.OwnerAccess(),
+                                                       GeneratedType<PropertyNode>::Id());
+        REQUIRE(created);
+        {
+            auto base =
+                objects.Resolve<AbstractBase>(objects.OwnerAccess(), created.Value().Handle());
+            REQUIRE(base);
+            auto basePointer = base.Value().Get();
+            REQUIRE(basePointer);
+            CHECK(basePointer.Value()->ClassValue() == 21);
+            auto exact =
+                objects.Resolve<PropertyNode>(objects.OwnerAccess(), created.Value().Handle());
+            REQUIRE(exact);
+            auto exactPointer = exact.Value().Get();
+            REQUIRE(exactPointer);
+            CHECK(static_cast<AbstractBase*>(exactPointer.Value()) == basePointer.Value());
+            auto object = objects.Resolve<Object>(objects.OwnerAccess(), created.Value().Handle());
+            REQUIRE(object);
+            CHECK(static_cast<Object*>(exactPointer.Value()) == object.Value().Get().Value());
+            CHECK(objects.Resolve<AbstractByPolicy>(objects.OwnerAccess(), created.Value().Handle())
+                      .Error() == ErrorCode::TypeMismatch);
+        }
+        created.Value().Reset();
+        REQUIRE(objects.Collect(objects.OwnerAccess()));
+        CHECK(objects.Stats().liveObjects == 0);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+} // namespace class_property_tests_file

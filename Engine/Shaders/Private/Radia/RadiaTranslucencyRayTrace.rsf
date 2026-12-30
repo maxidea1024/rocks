@@ -1,0 +1,32 @@
+// 간접광 볼륨의 광선을 하드웨어로 추적한다(엔진 셰이더 타입 RadiaTranslucencyRayTraceCompute — Docs/Design/RayScene 5.4절, UE
+// LumenTranslucencyVolumeHardwareRayTracing.usf). RadiaTranslucencyTrace.rsf와 같은 칸을 맡고 같은 것을 적는다. root 상수
+// translucencyFilter.x = 장면을 담은 구의 반지름(cm)이다.
+#include "/Engine/Private/Radia/RadiaTranslucencyGather.rsh"
+#include "/Engine/Private/Radia/RadiaSurfaceRay.rsh"
+
+RadiaTranslucencyHit FindRadiaTranslucencyHit(float3 start, float3 direction, float reach) {
+    RadiaSurfaceRay ray;
+    ray.start = start;
+    ray.direction = direction;
+    ray.begin = 0.0;
+    ray.ending = RadiaRayEnd(start, direction, reach, RadiaTranslucencyRoot.translucencyFilter.x);
+    ray.minLitDistance = 0.0;
+    ray.mask = RayMaskOpaque;
+    ray.rayFlags = RAY_FLAG_NONE;
+    ray.leavesSurface = false;
+    ray.cardOffset = float3(0.0, 0.0, 0.0);
+    ray.atlasSize = float(RadiaTranslucencyRoot.translucencyControl.w);
+    ray.finest = true;
+    const RadiaSurfaceRayHit surface = TraceRadiaSurfaceRay(ray);
+    RadiaTranslucencyHit hit;
+    hit.found = surface.found;
+    hit.lit = surface.found && surface.strength > 0.0;
+    hit.distanceAlong = surface.distanceAlong;
+    hit.radiance = RadiaSurfaceValue(surface.sum) * RadiaTranslucencyRoot.translucencyFilter.w;
+    return hit;
+}
+
+[numthreads(8, 8, 1)]
+void RadiaTranslucencyRayTraceCompute(uint3 dispatchThreadId : SV_DispatchThreadID) {
+    GatherRadiaTranslucency(dispatchThreadId.xy);
+}

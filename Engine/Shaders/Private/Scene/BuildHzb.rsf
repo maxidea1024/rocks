@@ -1,0 +1,86 @@
+// HZB(계층 깊이 피라미드) 생성이다(엔진 셰이더 타입 HzbBuildCompute — Docs/Design/Renderer 22.9.1절 개정 30,
+// UE HZB.usf·SceneTextureReductions.cpp와 같은 규칙). dispatch 하나가 furthest·closest 두 피라미드의 mip 하나를
+// 쓴다: mip 0은 depth prepass 깊이에서(원본 사각형 = view 사각형), mip k는 각 피라미드의 mip k − 1에서(원본
+// 사각형 = 그 mip 전체).
+//
+// 표본: 대상 texel id의 원본 2×2는 축마다 첫 좌표 clamp(2·id + min, min, max(끝 − 2, min))와 둘째
+// min(첫 + 1, 끝 − 1)이다(UE Gather4가 view 끝에서 고르는 texel과 같다 — 정수 Load로 읽는다). reversed-Z라
+// furthest = 최솟값, closest = 최댓값이다. mip 0에서 furthest는 x 이하의 가장 큰 fp16, closest는 x 이상의 가장 작은
+// fp16으로 맞춘다(GPU f32tof16의 반올림 방식·형식과 무관하고 양쪽 모두 보수적이다 — 뒤 mip의 입력은 이미 fp16 값이다).
+//
+// 퍼뮤테이션 HZB_FORMAT: 0 r16f, 1 r32f(GLES — ES 3.2 image 형식에 r16f가 없다). dispatch별 상수 HzbBuild는 C++
+// RendererShaders/RendererShaderParameters.h HzbBuildConstants의 생성 원문이다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/HzbBuildConstants.rsh"
+
+#if HZB_FORMAT == 0
+#define HZB_IMAGE_FORMAT r16f
+#elif HZB_FORMAT == 1
+#define HZB_IMAGE_FORMAT r32f
+#else
+#error "HzbBuildCompute takes HZB_FORMAT 0 (r16f) or 1 (r32f)"
+#endif
+
+// ROCKS_IMAGE_FORMAT은 인자를 문자열로 만들므로 형식 매크로를 한 번 펼친 뒤 넘긴다.
+#define HZB_IMAGE_FORMAT_ATTRIBUTE(Format) ROCKS_IMAGE_FORMAT(Format)
+
+Texture2D<float> HzbFurthestSource;
+Texture2D<float> HzbClosestSource;
+HZB_IMAGE_FORMAT_ATTRIBUTE(HZB_IMAGE_FORMAT) RWTexture2D<float> HzbFurthestTarget;
+HZB_IMAGE_FORMAT_ATTRIBUTE(HZB_IMAGE_FORMAT) RWTexture2D<float> HzbClosestTarget;
+
+// fp16 격자 맞춤이다(음이 아닌 깊이). f32tof16·f16tof32 왕복은 쓰지 않는다 — 드라이버 최적화기가 왕복을 항등으로
+// 접어 비교가 늘 같다고 나오는 기기가 있다(NVIDIA GLES·Vulkan). float32 비트로 직접 맞춘다: fp16 정상 범위(2^-14
+// 이상)는 가수 하위 13 bit가 fp16 밖이고, 그 아래(fp16 서브노멀)는 간격이 2^-24다.
+static const float HzbHalfMinNormal = 6.103515625e-05;
+static const float HzbHalfSubnormalScale = 16777216.0;
+static const uint HzbHalfDroppedMantissa = 0x1FFFu;
+static const uint HzbHalfUlp = 0x2000u;
+
+// x 이하의 가장 큰 fp16 값이다(furthest를 먼 쪽으로 맞춘다).
+float RoundDownF16(float deviceZ) {
+    if (deviceZ < HzbHalfMinNormal) {
+        return floor(deviceZ * HzbHalfSubnormalScale) / HzbHalfSubnormalScale;
+    }
+
+    return asfloat(asuint(deviceZ) & ~HzbHalfDroppedMantissa);
+}
+
+// x 이상의 가장 작은 fp16 값이다(closest를 가까운 쪽으로 맞춘다 — UE HZB.usf RoundUpF16의 보수 의도).
+float RoundUpF16(float deviceZ) {
+    if (deviceZ < HzbHalfMinNormal) {
+        return ceil(deviceZ * HzbHalfSubnormalScale) / HzbHalfSubnormalScale;
+    }
+
+    const uint bits = asuint(deviceZ);
+    const uint down = bits & ~HzbHalfDroppedMantissa;
+    return asfloat(down == bits ? bits : down + HzbHalfUlp);
+}
+
+[numthreads(8, 8, 1)]
+void HzbBuildCompute(uint3 dispatchId : SV_DispatchThreadID) {
+    const uint2 destinationSize = HzbBuild.destination.xy;
+    if (any(dispatchId.xy >= destinationSize)) {
+        return;
+    }
+
+    const int2 sourceMin = HzbBuild.sourceRect.xy;
+    const int2 sourceEnd = HzbBuild.sourceRect.zw;
+    const int2 first = clamp(int2(dispatchId.xy) * 2 + sourceMin, sourceMin, max(sourceEnd - 2, sourceMin));
+    const int2 second = min(first + 1, sourceEnd - 1);
+    const int mip = (int)HzbBuild.destination.z;
+
+    const float4 furthest = float4(HzbFurthestSource.Load(int3(first.x, first.y, mip)),
+                                   HzbFurthestSource.Load(int3(second.x, first.y, mip)),
+                                   HzbFurthestSource.Load(int3(first.x, second.y, mip)),
+                                   HzbFurthestSource.Load(int3(second.x, second.y, mip)));
+    const float4 closest = float4(HzbClosestSource.Load(int3(first.x, first.y, mip)),
+                                  HzbClosestSource.Load(int3(second.x, first.y, mip)),
+                                  HzbClosestSource.Load(int3(first.x, second.y, mip)),
+                                  HzbClosestSource.Load(int3(second.x, second.y, mip)));
+    const float furthestZ = min(min(furthest.x, furthest.y), min(furthest.z, furthest.w));
+    const float closestZ = max(max(closest.x, closest.y), max(closest.z, closest.w));
+    const bool firstMip = HzbBuild.destination.w != 0u;
+    HzbFurthestTarget[dispatchId.xy] = firstMip ? RoundDownF16(furthestZ) : furthestZ;
+    HzbClosestTarget[dispatchId.xy] = firstMip ? RoundUpF16(closestZ) : closestZ;
+}

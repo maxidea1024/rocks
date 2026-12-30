@@ -1,23 +1,25 @@
 #include <Core/Math/Color.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
+#include <Platform/Memory.h>
 
 using namespace rocks;
+namespace color_tests_file {
 
 namespace {
 
 using platform::PlatformMath;
 
-constexpr float NaN = __builtin_nanf("");
-constexpr float Infinity = __builtin_inff();
+constexpr float NaN = platform::PlatformMath::QuietNaN<float>();
+constexpr float Infinity = platform::PlatformMath::Infinity<float>();
 
 // 양의 유한 float의 바로 위·아래 값이다. 반올림 경계 양쪽을 검사하는 데 사용한다.
 float NextUp(float value) noexcept {
-    return __builtin_bit_cast(float, __builtin_bit_cast(uint32, value) + 1u);
+    return platform::BitCast<float>(platform::BitCast<uint32>(value) + 1u);
 }
 
 float NextDown(float value) noexcept {
-    return __builtin_bit_cast(float, __builtin_bit_cast(uint32, value) - 1u);
+    return platform::BitCast<float>(platform::BitCast<uint32>(value) - 1u);
 }
 
 bool Near(float actual, double expected, double tolerance) noexcept {
@@ -747,3 +749,48 @@ TEST(ColorArithmeticKeepsHdrAndAlpha) {
     CHECK(LinearColor(1.0f, 1.0f, 1.0f, 1.0f) / 3.0f ==
           LinearColor(1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f));
 }
+// 색 온도: UE 5.8 FColorSpace::MakeFromColorTemperature(작업 색공간 sRGB·D65)와 같은 식(값은 같은
+// 식을 따로 계산한 것 — float 오차 허용), [1000, 15000]으로 자르고 음수 채널은 0, alpha
+// 1이다(Docs/Design/Renderer 24.2절).
+TEST(LinearColorFromColorTemperatureMatchesUe) {
+    struct Case {
+        float kelvin;
+        float r;
+        float g;
+        float b;
+    };
+    const Case cases[] = {{6500.0f, 1.04415548f, 0.98326838f, 1.03569281f},
+                          {3200.0f, 1.67914295f, 0.86623722f, 0.32472971f},
+                          {1000.0f, 4.60024834f, 0.03975270f, 0.0f},
+                          {500.0f, 4.60024834f, 0.03975270f, 0.0f},
+                          {15000.0f, 0.78461903f, 0.99252671f, 1.70842803f},
+                          {20000.0f, 0.78461903f, 0.99252671f, 1.70842803f}};
+    constexpr float Tolerance = 1e-4f;
+    const auto near = [](float a, float b) noexcept {
+        return (a > b ? a - b : b - a) <= Tolerance;
+    };
+    for (const Case& value : cases) {
+        const LinearColor color = LinearColor::FromColorTemperature(value.kelvin);
+        CHECK(near(color.r, value.r));
+        CHECK(near(color.g, value.g));
+        CHECK(near(color.b, value.b));
+        CHECK(color.a == 1.0f);
+    }
+}
+
+// Desaturated는 휘도와 alpha를 지키고 회색 쪽으로 옮긴다.
+TEST(LinearColorDesaturatedKeepsLuminanceAndAlpha) {
+    const LinearColor color(1.0f, 0.25f, 0.0f, 0.5f);
+    const float gray = color.Luminance();
+    CHECK(color.Desaturated(0.0f) == color);
+    CHECK(color.Desaturated(1.0f) == LinearColor(gray, gray, gray, 0.5f));
+
+    const LinearColor half = color.Desaturated(0.5f);
+    CHECK(half.Equals(LinearColor((1.0f + gray) / 2, (0.25f + gray) / 2, gray / 2, 0.5f), 1e-6f));
+    CHECK(PlatformMath::Abs(half.Luminance() - gray) <= 1e-6f);
+    CHECK(LinearColor(gray, gray, gray, 1.0f)
+              .Desaturated(0.35f)
+              .Equals(LinearColor(gray, gray, gray, 1.0f), 1e-6f));
+}
+
+} // namespace color_tests_file

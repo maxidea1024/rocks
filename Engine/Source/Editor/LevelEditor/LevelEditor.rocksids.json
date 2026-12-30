@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::LevelViewportControlSettings::invertMiddleMousePan",
+      "id": "f6aa51e72abe490cac84c61fde0b0d65",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LevelViewportInstanceSettings::fixedEv100",
+      "id": "2ea7e9865ecf4d6ab33d6dec0ec53561",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LevelViewportInstanceSettings::fixedExposure",
+      "id": "c4e17424025942fcaf1b177b4fb47ec3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LevelViewportInstanceSettings::realtime",
+      "id": "c23610cbe7814380ac9b2c19ad999385",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LevelViewportInstanceSettings::virtualTexturePrimitives",
+      "id": "28475ee476d64b3cb87bd0beae7e5848",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LevelViewportInstanceSettings::volumeLightmapSamples",
+      "id": "656594481fd2428593519c73514326dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::LevelViewportUserSettings::viewports",
+      "id": "ff3680f9962249b1ac9d84018130ef43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::OutlinerUserSettings::hideEmptyFolders",
+      "id": "4dcdfe10572f462c91886289ece37e0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::editor::PlacementUserSettings::recentlyPlaced",
+      "id": "206e2ad634e64606a0b22e959b026f97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LevelViewportControlSettings",
+      "id": "5dcc62d037f74406a6545714392e1f35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LevelViewportInstanceSettings",
+      "id": "ae7300db134546c1be14cbeed6b46db8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::LevelViewportUserSettings",
+      "id": "85b1d415045548439cabb14fbbe1d378",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::OutlinerUserSettings",
+      "id": "e9bed7f6527747e6aab65e5d268481a0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::PlacementUserSettings",
+      "id": "405891c255044e768c70ef17554fea50",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

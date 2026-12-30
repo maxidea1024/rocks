@@ -1,0 +1,39 @@
+// 반사 광선의 방향을 고른다(엔진 셰이더 타입 RadiaReflectionRaysCompute — Docs/Design/Renderer 37.5o절 5.2, UE
+// LumenReflections.usf ReflectionGenerateRaysCS). 묶음 하나가 타일 하나다. 방향과 원뿔의 반각, 쏜 픽셀의 깊이를 적는다.
+#include "/Engine/Private/Math/ScreenNoise.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionCommon.rsh"
+#include "/Engine/Private/Radia/RadiaReflectionSampling.rsh"
+
+// 두 번째 잡음을 읽는 자리다.
+static const uint RadiaReflectionNoiseShift = 64u;
+
+// 방향과 원뿔의 반각(라디안)이다.
+float4 ChooseRadiaReflectionRay(uint2 texel, float3 normal, float roughness, float3 towardCamera) {
+    const uint frame = RadiaProbeRoot.probeTrace.w;
+    const float2 noise = float2(BlueNoiseScalar(radiaProbeNoise, texel, frame),
+                                BlueNoiseScalar(radiaProbeNoise, texel + RadiaReflectionNoiseShift, frame));
+    // 원판의 가장자리는 lobe의 꼬리다. 조금 잘라 잡음을 줄인다.
+    return SampleRadiaReflection(towardCamera, normal, roughness,
+                                 noise * float2(1.0 - RadiaProbeRoot.probeScale.w, 1.0));
+}
+
+[numthreads(8, 8, 1)]
+void RadiaReflectionRaysCompute(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID) {
+    const uint2 texel = RadiaReflectionTexelOf(RadiaReflectionTilePixel(groupId), thread.xy);
+    if (RadiaReflectionTraces(texel)) {
+        const uint2 pixel = RadiaReflectionPixelOf(texel);
+        const RadiaProbeSurface surface = LoadRadiaProbeSurface(pixel);
+        const RadiaReflectionSurface material = LoadRadiaReflectionSurface(pixel, surface.normal);
+        float4 ray = float4(0.0, 0.0, 0.0, 0.0);
+        float depth = 0.0;
+        if (surface.valid && RadiaReflectionFade(material) > 0.0) {
+            // 추적하는 반사는 맨 위 층의 것이다(clear coat는 coat의 법선과 거칠기).
+            ray = ChooseRadiaReflectionRay(texel, surface.normal, material.topRoughness,
+                                           RadiaTowardCamera(surface.position));
+            depth = surface.depth;
+        }
+
+        radiaReflectionRaysTarget[texel] = ray;
+        radiaReflectionRayDepthTarget[texel] = depth;
+    }
+}

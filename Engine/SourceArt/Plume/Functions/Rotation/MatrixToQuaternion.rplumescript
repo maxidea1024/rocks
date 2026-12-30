@@ -1,0 +1,138 @@
+// MatrixToQuaternion: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id defbc49f-aa20-4d61-9553-0089cf914c71.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "2abbcdd9-0205-457c-a2f3-d815b140699a",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Math",
+      "keywords": "Get matrix's orientation quat.",
+      "description": "Returns the orientation of a rotation matrix as a quaternion.",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "94787f43-5c88-44e7-bb96-acd7a2b1604c",
+    "graphs": [
+      {
+        "id": "94787f43-5c88-44e7-bb96-acd7a2b1604c",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "e742f360-000c-416c-82be-8adaed1dcf32",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "NewInput",
+                "type": "matrix",
+                "defaultValue": "AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 6,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "d512cda2-51f3-4835-87e3-ff668b817453",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "float tr = Mat[0][0] + Mat[1][1] + Mat[2][2];\nif (tr > 0.0f)\n{\n    float InvS = rsqrt(tr + 1.0f);\n    Quat.w = 0.5f * (1.0f / InvS);\n    float s = 0.5f * InvS;\n    Quat.x = (Mat[1][2] - Mat[2][1]) * s;\n    Quat.y = (Mat[2][0] - Mat[0][2]) * s;\n    Quat.z = (Mat[0][1] - Mat[1][0]) * s;\n}\nelse\n{\n    bool pickY = Mat[1][1] > Mat[0][0];\n    float largest = pickY ? Mat[1][1] : Mat[0][0];\n    if (Mat[2][2] > largest)\n    {\n        float s = Mat[2][2] - Mat[0][0] - Mat[1][1] + 1.0f;\n        float InvS = rsqrt(s);\n        Quat.z = 0.5f * (1.0f / InvS);\n        s = 0.5f * InvS;\n        Quat.w = (Mat[0][1] - Mat[1][0]) * s;\n        Quat.x = (Mat[2][0] + Mat[0][2]) * s;\n        Quat.y = (Mat[2][1] + Mat[1][2]) * s;\n    }\n    else if (pickY)\n    {\n        float s = Mat[1][1] - Mat[2][2] - Mat[0][0] + 1.0f;\n        float InvS = rsqrt(s);\n        Quat.y = 0.5f * (1.0f / InvS);\n        s = 0.5f * InvS;\n        Quat.w = (Mat[2][0] - Mat[0][2]) * s;\n        Quat.z = (Mat[1][2] + Mat[2][1]) * s;\n        Quat.x = (Mat[1][0] + Mat[0][1]) * s;\n    }\n    else\n    {\n        float s = Mat[0][0] - Mat[1][1] - Mat[2][2] + 1.0f;\n        float InvS = rsqrt(s);\n        Quat.x = 0.5f * (1.0f / InvS);\n        s = 0.5f * InvS;\n        Quat.w = (Mat[1][2] - Mat[2][1]) * s;\n        Quat.y = (Mat[0][1] + Mat[1][0]) * s;\n        Quat.z = (Mat[0][2] + Mat[2][0]) * s;\n    }\n}",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "Mat",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "9fccac85-fe0c-43ee-ad42-e71d91296c64",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Quat",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 700.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "e742f360-000c-416c-82be-8adaed1dcf32",
+              "Output"
+            ],
+            "to": [
+              "d512cda2-51f3-4835-87e3-ff668b817453",
+              "Mat"
+            ]
+          },
+          {
+            "from": [
+              "d512cda2-51f3-4835-87e3-ff668b817453",
+              "Quat"
+            ],
+            "to": [
+              "9fccac85-fe0c-43ee-ad42-e71d91296c64",
+              "Quat"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

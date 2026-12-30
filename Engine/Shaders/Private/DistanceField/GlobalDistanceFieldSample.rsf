@@ -1,0 +1,35 @@
+// 전역 거리장 표본 대조 CS다(엔진 셰이더 타입 GlobalDistanceFieldSampleCompute — Docs/Design/Renderer 37.5c절 4).
+// 소비 셰이더와 같은 함수를 부른다. 시험과 진단이 쓴다.
+//
+// 버퍼는 raw(ByteAddressBuffer)다:
+//   - globalFieldSampleInputs: 표본마다 (카메라에 상대적인 위치 xyz, 0) — 16 byte,
+//   - globalFieldSampleResults: 표본마다 (가장 가까운 표면까지의 거리, clipmap 번호 − 없으면 clipmap 수, 그 clipmap의
+//     거리, 거친 거리)와 (법선 xyz, coverage) — 32 byte.
+// root 상수 GlobalDistanceFieldSampleRoot(C++ GlobalDistanceFieldSampleConstants): sampleControl = (표본 수, 0, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldSampleParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldSampleConstants.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldCommon.rsh"
+
+[numthreads(64, 1, 1)]
+void GlobalDistanceFieldSampleCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index < GlobalDistanceFieldSampleRoot.sampleControl.x) {
+        const float3 position = asfloat(globalFieldSampleInputs.Load3(index << 4u));
+        const uint clipmap = GlobalDistanceFieldClipmapOf(position);
+        float4 distances = float4(DistanceToGlobalSurface(position), float(clipmap), 0.0, 0.0);
+        float4 surface = float4(0.0, 0.0, 1.0, 1.0);
+        if (clipmap < GlobalDistanceFieldClipmapCount()) {
+            const GlobalDistanceFieldClipmap placed = LoadGlobalDistanceFieldClipmap(clipmap);
+            distances.z = SampleGlobalDistanceField(position, clipmap);
+            distances.w = SampleGlobalDistanceFieldMip(position, clipmap);
+            surface = float4(GlobalDistanceFieldNormal(position, clipmap),
+                             SampleGlobalDistanceFieldCoverage(
+                                 LocateGlobalDistanceFieldPage(placed, clipmap, position)));
+        }
+
+        globalFieldSampleResults.Store4(index << 5u, asuint(distances));
+        globalFieldSampleResults.Store4((index << 5u) + 16u, asuint(surface));
+    }
+}

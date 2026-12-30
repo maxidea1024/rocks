@@ -1,0 +1,663 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::clips",
+      "id": "e8208cf5166040799d3b9da9af56cfdc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::document",
+      "id": "00bb6681840e48b9a3ae58d0f02d2a56",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::layout",
+      "id": "69f0c72c65e94daa9c661678767acd84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::modulationParameters",
+      "id": "e5d5a88142574d36b471394ab29a54ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::modulators",
+      "id": "723376a4a3aa46a8a67f686563ab1079",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::oneShot",
+      "id": "f73291d3e1aa47469252767d37f10199",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::program",
+      "id": "3a7ecf421d3148c39ec4d91c7c6821f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::signalBuses",
+      "id": "24259669fe7846cda2116d55e33b8682",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraph::waveTableBanks",
+      "id": "3cbf40d9878646dbb4843eb451fae2f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphPatch::document",
+      "id": "205ba35539c54abb8d2ae1bbc7d3ae52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SoundGraphPatch::layout",
+      "id": "938d2c0cd2dc4a94b2fb4190a939fd28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayElementValue::boolValue",
+      "id": "51e090bc77174390ba2d9e7c7c020fc0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayElementValue::clipAsset",
+      "id": "30d73ad8114144b2800b7f3285665e43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayElementValue::floatValue",
+      "id": "058f3aa7a09d4468b74008b96ca3b255",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayElementValue::intValue",
+      "id": "487f8878144a45838252082f6e09e524",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayElementValue::stringValue",
+      "id": "ba154684b2984e74aaac7c3e3383a457",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayElementValue::timeValue",
+      "id": "bc1c599d54a54c9eb2fb53f2057bf18f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayElementValue::waveTableBankAsset",
+      "id": "ff5d7b670b9d43c08447f9cff1341ce9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundArrayRandomProperties::sharedStateBehavior",
+      "id": "d43e3ef6efe24579b8b9756c8ec3f123",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundBeatClockProperties::clock",
+      "id": "437328a08a7c4485bf702733cd25ae6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundClipPlayerProperties::maintainAudioSync",
+      "id": "ff475735539e4b19b8e5929c85caff6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::arrayValue",
+      "id": "a377a6ac3ee843248e9178db4a981d91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::boolValue",
+      "id": "414d5ceada3349858e4196de341182c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::clipAsset",
+      "id": "604078353b1c465e9ef3c5c5ab3b062f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::floatValue",
+      "id": "2b347266ac7346908b83c589450abb67",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::intValue",
+      "id": "9c23d0534ead4a3d99efe40a06c183a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::stringValue",
+      "id": "9cf0280bf8f04ed49765059bb854b62a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::timeValue",
+      "id": "6fd88778634344aca4203c179acf63d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundConstantProperties::waveTableBankAsset",
+      "id": "d8976d70366f4b72b78e86a1a3a63719",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundDelayProperties::maxDelayTime",
+      "id": "d9cf849198f543faa87f69cf26550732",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGrainDelayProperties::maxDelayTime",
+      "id": "021d5343c1d8479b8e693624e85b13ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::arrayValue",
+      "id": "6a9ced48d313460a83d2ed1b0fab15c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::boolValue",
+      "id": "9f04ebadedad458eb27504fb3fd69f75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::clipAsset",
+      "id": "f31c3bace7364923aa04e4032b5a9dcc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::floatValue",
+      "id": "c27e1375507f4f98a67bd5fe5bfb6f35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::intValue",
+      "id": "10059b7f3b9c40c09abdedb82402fcdd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::name",
+      "id": "3fedf1ee107e41a9ad17233137c4b3ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::stringValue",
+      "id": "80bfec80fbb1491da3fcc2b110abe80e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::timeValue",
+      "id": "af87bcaef07944b28cd7c38a35b35fca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphInputProperties::waveTableBankAsset",
+      "id": "a55c8c4152264c06987dae34ceeaaa81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundGraphOutputProperties::name",
+      "id": "8ba8bbc72fcc440787444e889aa9c728",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundMixModulatorsProperties::firstAsset",
+      "id": "d8c2c27042dd43d6b2f0fa988d2578ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundMixModulatorsProperties::parameterAsset",
+      "id": "4dbcc611f7e24317a89743772daccf57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundMixModulatorsProperties::secondAsset",
+      "id": "94ba8fdf56304fd1b835efbdc9fd1590",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundModulatorProperties::modulatorAsset",
+      "id": "e8097edd8e27470b96e077ed90d3c64d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchPin::defaultValue",
+      "id": "f5b9b6ff95bb425cb5de2121b8174c17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchPin::name",
+      "id": "fcc4f705994f4ffba301c3342ddfcc35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchPin::type",
+      "id": "926117de5cc641ea8aea4c67b501a461",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchProperties::inputs",
+      "id": "4dc8705df0b44b9b8dac1abb2d60bac8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchProperties::outputs",
+      "id": "77656dbfd1da4749a457636718fa88be",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPatchProperties::patch",
+      "id": "eeb5649c7a2e44a388afafc3d70945a8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::arrayValue",
+      "id": "0f5c011b2d5346d082dd964255ecb282",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::boolValue",
+      "id": "2e0a070814cb420ca32971839c181b48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::clipAsset",
+      "id": "3cf0455af7af4a2f91196ac6dd51ba46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::floatValue",
+      "id": "8092e2050a484c4d99531ed865b9f0da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::intValue",
+      "id": "4e2a5db6adfb423e8d03d031376f614f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::stringValue",
+      "id": "fdfd21e3429b4cc5b9ece8de6e584712",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::timeValue",
+      "id": "0ac0f680c43e46309dd74825f871a984",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundPinValue::waveTableBankAsset",
+      "id": "cce93f3e994645be9e7992b8204f86b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundSignalBusProperties::busAsset",
+      "id": "691fe837ab524fc7a3ba47e3e558443a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundStereoDelayProperties::maxDelayTime",
+      "id": "d881b3bda33f470fbdd0f0d472b13952",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundSuperOscillatorProperties::voices",
+      "id": "073b8d7db34e4e6ab8c723c0efc053fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundSuperOscillatorProperties::waveshape",
+      "id": "78c3e2c7349e410198646040736c0da9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundTransmitProperties::address",
+      "id": "0aa8a6b385924b8c96536d4276dbc73a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::arrayValue",
+      "id": "4886dad0f5fa47859f3f7c488cfdc026",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::boolValue",
+      "id": "71af303c80d64d869941a206b590db84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::clipAsset",
+      "id": "d415557fe80d4a9ab7d442672ec320f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::floatValue",
+      "id": "10aca3ab20e34f67b5aae227e6004b08",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::intValue",
+      "id": "d80508dc2696454c94f61fc47b77325c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::name",
+      "id": "922cbf4e63084ba19027e8c53f9fd907",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::stringValue",
+      "id": "8c54ff47ea2d4c449981db462a943e06",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::timeValue",
+      "id": "ad4d4f07da644718ae0720701e1b99ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::soundgraph::SoundVariableProperties::waveTableBankAsset",
+      "id": "d9f503cf35104486bd3c6e1b16d465e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundGraph",
+      "id": "aa2b030c197a45d7a2206bd30f985b5b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SoundGraphPatch",
+      "id": "711ad9659783489db716340a4c84fb4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundArrayElementValue",
+      "id": "2aeb84bd6703419eaef4a02fc5f1854c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundArrayRandomProperties",
+      "id": "b0b91e937d0e4236856c6179e8f867c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundBeatClockProperties",
+      "id": "7c3d51298805408690493b8a2582d729",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundClipPlayerProperties",
+      "id": "ffb9083145d24ae0bc2619b335d07840",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundConstantProperties",
+      "id": "03a7e0f5ff5549b39a8f9755843070d9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundDelayProperties",
+      "id": "a99dc18620b3414a87bda6b7e2837015",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundGrainDelayProperties",
+      "id": "392b435e9504446d851a5e747850ee9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundGraphInputProperties",
+      "id": "64d9939ad78e47ada459f6cdba068df0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundGraphOutputProperties",
+      "id": "b64f6b0436b94aaa9ab1fe310b062c15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundMixModulatorsProperties",
+      "id": "ab02ab02505e4d07b52b05b08a4f6fea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundModulatorProperties",
+      "id": "9110eda5d6bd4ed09c278a41dc988778",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundPatchPin",
+      "id": "068c600bb8d94838adab3407851ac56c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundPatchProperties",
+      "id": "9cfc7c36e4d34a38a38d5bda66ded035",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundPinValue",
+      "id": "f60d259efa4a47ec8bbc8d289801de5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundSignalBusProperties",
+      "id": "853bd10406b94983996e83e91c3faab5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundStereoDelayProperties",
+      "id": "e8953cf94efb4f839bec829b6e8b587e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundSuperOscillatorProperties",
+      "id": "853749605983485eaeb1f5697940838d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundTransmitProperties",
+      "id": "79485334ec074d84b43eb161de4a0cd9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::soundgraph::SoundVariableProperties",
+      "id": "8f98c271222e4a38a761465a9a57d4a9",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

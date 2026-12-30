@@ -1,0 +1,481 @@
+# 지형 — 13. 개정 기록
+
+[목차](README.ko.md)
+
+## 13. 개정 기록(개정 200부터)
+
+그 전은 [13-RevisionsEarly.ko.md](13-RevisionsEarly.ko.md)에 있다.
+
+- 개정 200(2026-12-24): TN10 설계 리뷰를 반영하고 TN10a1을 구현했다(8.12.2절).
+  - 설계 리뷰: 마커가 없는 정점의 `heightAlpha`를 0으로 정했다(`0xFFFC`면 평면이 없는 이웃과 겹친 정점이 어긋난다). 갱신 요청은 지형 색인이 갖는다. Collapse는 남은 갱신을 먼저 처리한다. 접선 손잡이, Join으로 지우기, 자동 회전의 규칙을 UE 소스대로 다시 적었다.
+  - TN10a1: `TerrainSplinesComponent`, `TerrainSplinePoint`, `TerrainSplineSegment`, `TerrainSplineConnection`, 값 사본 `TerrainSplineNetwork`, 곡선 계산 `TerrainSplineGeometry`와 `TerrainSplineShape`.
+  - 렌더러 39.5e절 RS13d2d: 컴포넌트가 스스로 담는 시각화 선과 점(`RenderVisualizerKind::Lines`), 선의 깊이 당김.
+  - 저장하고 다시 열기, 지형 Actor 복제의 시험은 TN10a2와 TN10a3에서 한다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 201(2026-12-24): TN10a1의 구현 리뷰를 반영하고 TN10a2를 구현했다(8.12.3절).
+  - 래스터 `TerrainSplineRaster`와 변조 `TerrainSplineModulation`, 갱신 `TerrainSplineLayerUpdate::Process`. 달라진 component만 바꾸고 재저장 목록에 넣는다(`NoteProxyModified`).
+  - 지형 색인이 요청을 번호로 갖는다. 병합 처리기가 점, segment, component, layer 목록의 편집과 undo를 보고 요청하고, 병합보다 먼저 `TerrainEditorSplineUpdate`로 처리한다. 레벨 열기, Terrain 모드에 들어가기, 텍스처 패키지, 콘솔 변수 `terrain.spline_falloff_modulation`도 요청한다.
+  - 변조 텍스처는 `TerrainEditorSplineModulation`이 읽는다. 줄을 푸는 코드를 붓 그림과 함께 쓰도록 나눴다.
+  - Collapse와 Collapse All은 남은 갱신을 먼저 마치고, 못 마치면 까닭을 알리고 합치지 않는다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 202(2026-12-24): TN10a3 구현(8.12.4절)과 TN10a2 리뷰 반영(8.12.3절).
+  - `TerrainSplineEdit`(TerrainTools `Spline/`): 지형의 spline을 값으로 읽고, 점과 segment를 더하고 잇고 나누고 지우고 돌린 뒤 `Apply`가 달라진 것을 한 번에 쓴다. 그사이 바뀐 spline은 거부하고, 만들다 실패하면 만든 객체를 없앤다.
+  - 접선 길이의 끌기를 위해 `InteractiveEdit`가 강한 참조를 담은 필드의 시작 내용을 보관한다(ChangeNotification 개정 30).
+  - 리뷰 반영: 변조 텍스처의 패키지가 없어진 것을 "변조 없음"으로 보아 조용히 다시 칠하던 결함(미해결 import의 선언 타입 `PackageUnresolvedImport::type`을 더해 가린다), spline과 함께 놓은 지형의 요청이 빠지던 것, 갱신 중에 온 요청을 지우던 것, 다른 지형의 실패가 Collapse를 막던 것, 유한하지 않은 자리를 정수로 바꾸던 것.
+  - 점을 지울 때 이을 수 있을 때만 묻는다(8.12.5절).
+  - 시험 `Terrain_SplineEdit*`, `TerrainEditor_SplineEditUndoes*`, `TerrainEditor_SplineTangentDrag`, `TerrainEditor_SplineKeepsPaintWithoutTexture`, `TerrainEditor_SplineBrokenTerrainWaits`, `TerrainEditor_SplineFollowsLayerListUndo`, `TerrainTools_SplineRasterSkipsNonFinite`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 203(2026-12-24): TN10a3 리뷰 반영(8.12.4절).
+  - segment는 달라진 필드만 쓴다. 전에는 편집 항목에 없는 필드도 써서, 목록에 없는 점을 가리키는 끝(손상된 자료)이 기록 없이 지워졌다.
+  - 목록에 거듭 든 객체는 첫째만 쓴다. 있던 segment와 목록을 쓰기 시작한 뒤의 실패는 만든 객체를 없애지 않는다.
+  - 이미 낡은 변조 텍스처의 알림도 갱신을 다시 요청한다(앞의 갱신이 실패했을 수 있다).
+  - 시험 `Terrain_SplineEdit{IgnoresRepeats,KeepsUnlistedPoint,DropsGoneObjects}`, `TerrainEditor_SplineEdit{UndoesEach,CancelsFailedWrite}`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 204(2026-12-24): TN10a4 구현 — Splines 도구(8.12.5절).
+  - Manage 탭의 Splines 도구: 고르기, 점 더하기, 잇기, 나누기, 키, 지우기와 물음, gizmo로 옮기기와 돌리기, Alt 복제, 접선 손잡이. 고른 것은 레벨 undo에 남고 Inspector에 보인다.
+  - 끄는 동안은 화면의 spline만 바꾸고 놓을 때 한 번 쓴다(`TerrainSplinesComponent::PreviewForTool`). Inspector의 값과 지형은 놓을 때 바뀐다.
+  - 바탕: gizmo 방식을 모드가 빌리는 길(RocksStrata 51장 개정 11), 보이는 선의 면과 그림(Renderer 39.5절 개정 658), sprite `S_TerrainSplinePoint`.
+  - UE와 다른 것: Shift로 빈 곳을 누르면 고른 것을 그대로 둔다. 한 번에 한 지형의 것만 고른다. 도구를 떠나면 gizmo 방식을 되돌린다. 이을 수 없으면 묻지 않는다.
+  - 앞뒤로 옮기는 "차례"는 단추가 있는 TN10a5에서 한다.
+  - 시험 `TerrainSplineMode_*`, `TerrainSplineDrag_*`, `Terrain_SplinesComponentPreviewsForTool`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 205(2026-12-24): TN10a5 구현 — Splines 도구의 화면과 나머지(8.12.6절). TN10a4 리뷰 반영(8.12.5절).
+  - 패널의 "Splines" 묶음(모두 고르기, 두 설정, 안내, layer 만들기), 고른 점과 segment의 Inspector 줄(길을 따라 옮기기, 종류 바꾸기, 뒤집기), edit layer 메뉴의 "Toggle Splines Tool"과 두 번 누르기.
+  - 복사, 자르기, 붙이기, 복제(`TerrainSplineText`, `TerrainSplineClipboard`). 손상된 점과 segment는 복사하지 않는다.
+  - Resize가 spline을 옮긴다. 값은 그대로 두고 새 component를 옛것과 World에서 같은 자리에 붙인다(`TerrainSplineEdit::PlaceLike`). 손상된 것은 빼고 Warning이다. 옮기지 못하면 새 지형을 없애고 옛 지형을 남긴다.
+  - 바탕: 상태를 잡는 클래스 배치(RocksStrata 29장 개정 62), 메뉴의 단축키 칸에 보이는 글(UiToolkit 32장 개정 7), 마지막 갱신의 실패(`TerrainEditorSplineUpdate::HasFailed`).
+  - 리뷰 반영: 답이 모두 Cancel이면 고른 것도 그대로고 기록이 없다. 다른 지형의 segment는 그 지형의 표면을 누를 때만 나눈다. 숨거나 잠긴 까닭이 Splines edit layer를 짚어 말한다. 물음에 답할 때 고칠 수 있는지 다시 본다. Inspector에는 한 번만 보인다.
+  - TN10a5 리뷰 반영: 고르는 단추와 Ctrl+A도 gizmo의 방식을 맞춘다. 복사할 수 없는 손상된 것이 섞이면 자르지 않는다. 고른 것이 많아도 번호를 빨리 찾는다. 점과 segment를 함께 고르면 Inspector 줄이 없다고 적었다.
+  - 시험 `TerrainSplinePath_*`, `TerrainSplineCommand_*`, `TerrainSplinePanel_*`, `TerrainSplineDetails_Rows`, `Terrain_Resize{MovesSplines,SkipsBrokenSplines,KeepsOldWithoutSplines}`, `Terrain_SplineEdit{CopySkipsBroken,AddsNetwork}`, `TerrainEditLayerPanel_TogglesSplines`, `TerrainSplineMode_{EditsOtherTerrain,KeepsRotationWhenOff}`, `TerrainSplineDrag_{AltPicksSegment,TurnedTerrain}`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 206(2026-12-24): TN10a6 구현 — `SplineComponent` 하나를 지형에 적용하기(8.12.7절).
+  - `ApplySplineToTerrain`과 값 `TerrainSplineApplyArgs`. 이름으로 고른 edit layer에 높이와 칠을 쓰고 sink에 기록한다. 지형 spline의 래스터를 함께 쓴다(`BlendTerrainSplineHeights`가 UE의 alpha 없는 갈래다).
+  - UE와 다른 것: 숨기거나 잠근 layer와 spline layer는 거부한다. 지형의 목록에 없는 칠 layer는 거부한다(구멍 layer는 된다).
+  - 리뷰 반영: 이름 pool이 없는 World에서도 layer를 찾지 못한 까닭을 알린다. 시험의 지형 원점, 칠의 scale, 진행 중인 편집.
+  - 시험 `TerrainTools_SplineBlend*`, `Terrain_ApplySpline*`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 207(2026-12-24): TN12a 설계 — 지형 하나를 쿠킹해 게임에서 쓰기(9.7절).
+  - 텍스처 저장 형식은 산맥 지형으로 재어 골랐다(12.5절). 높이는 예측 차이 + Zstd, weight는 Zstd다(TND17 닫음).
+  - 결정 TND18(압축 byte를 쥐고 올릴 때 푼다), TND19(쿠킹한 component는 자기 텍스처를 갖는다), TND20(가장자리 법선은 병합이 맞춘다). 9.3절에서 쿠커가 이웃을 읽는다는 글을 고쳤다.
+  - 쿠킹이 읽는 에셋을 레벨에 적는 공용 길 `Level.CookInputs`를 레벨 패키지에 더하기로 했다(9.7.4절).
+- 개정 208(2026-12-24): TN12a 설계 리뷰 반영과 TN12a2 구현(9.7절).
+  - `Level.CookInputs`는 더하지 않는다. 레벨 본문의 layer info 참조가 이미 Hard 의존이고 layer info가 물리 재질을 Hard로 참조하므로 쿠킹 키가 스스로 바뀐다. 레벨 노드 tag도 필요 없다.
+  - 병합하지 않은 component는 Warning이 아니라 쿠킹 실패다. Warning은 너겟이 적중하면 사라져 빈 지형을 알아채지 못한다.
+  - 충돌은 물리 재질의 값뿐 아니라 칸과 재질의 짝도 쿠킹할 때 다시 만든다. layer info의 물리 재질을 바꾸고 레벨을 다시 저장하지 않으면 저장된 짝이 낡는다.
+  - 대상별로 빼는 결과를 행의 키에 넣는다. client용 빼기는 client 전용 profile이 생길 때 더한다.
+  - 읽기 hook은 구조만 보고, 형상 형식은 물리 모듈이 body를 만들 때 본다. 의존 열기가 없을 때, 압축을 풀지 못할 때, 배치와 병합 weight가 어긋날 때의 규칙을 적었다.
+  - 시험 `TerrainTools_CookedComponent*`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 209(2026-12-24): TN12a2 리뷰 반영, 남은 병합의 저장(5.4절), TN12a3 구현(9.7.4절).
+  - 병합하지 않고 저장한 지형이 평평한 땅으로 쿠킹될 수 있었다. 편집 데이터는 만들 때 병합 높이를 32768로 채우고, 저장 전 병합이 실패해도 레벨은 저장하므로 값만 보고는 알 수 없다. 저장할 때 남은 예약을 편집 byte에 적고(판 2), 레벨을 열면 예약으로 되살려 병합하며, 쿠킹은 남은 병합이 있는 행을 거부한다.
+  - 이름 tag가 없는 layer info를 "이름이 바뀌었다"고 잘못 알리지 않는다. 구멍 layer는 코드의 이름을 쓴다.
+  - 읽기 hook은 아무 배치도 쓰지 않는 weightmap과 한 channel을 나눠 쓰는 두 layer를 거부한다. 텍스처 압축의 판이 쿠킹 키에 든다.
+  - 충돌: 쿠킹한 높이, 칸 재질, 물리 형상(`TerrainCookedCollisionData`). 칸 재질은 쿠킹할 때 지금의 layer info와 물리 재질에서 다시 만든다.
+  - 시험 `Terrain_EditDataFormatPending`, `Terrain_NativeEditDataKeepsPendingMerge`, `TerrainEditor_LevelReopenFinishesMerge`, `Terrain_CookedComponentFormat*`, `TerrainTools_CookedComponentLargeLayout`, `TerrainTools_CookedCollision*`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 210(2026-12-24): TN12a4 첫 부분(9.7.5절)과 TN12a3 리뷰 반영.
+  - 제품 쿠킹(`ProductCookProcessors`)이 지형 쿠커 둘을 레벨 처리기에 건다. `stripPhysicsWhenCookedServer`를 켜면 서버의 충돌 행을 뺀다.
+  - 리뷰 반영: 서버 profile도 병합이 남은 저장을 거부한다. 읽지 못한 물리 재질을 엔진 기본 재질로 덮어 너겟에 남기지 않는다. 레벨을 연 뒤에 등록된 지형의 남은 병합도 처리한다. 예약하지 못한 병합은 다음 병합이 함께 한다. 없는 layer info의 Warning이 충돌 쿠킹의 실패를 알린다.
+  - 남은 것: 쿠킹한 지형 레벨을 게임 실행 파일에서 띄우기.
+  - 시험 `TerrainTools_LevelCookLoadsInAGame`, `TerrainTools_LevelCookStripsServerCollision`, 넓힌 `TerrainTools_CookedComponentRefusals`, `TerrainTools_CookedCollisionRefusals`, `TerrainTools_WorldMergeRequests`, `Terrain_NativeEditDataKeepsPendingMerge`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 211(2026-12-24): TN12a4 첫 부분의 리뷰 반영.
+  - 편집 소스에 남은 병합을 처리한 지형은 재저장 목록에 든다. 그러지 않으면 디스크에는 남은 병합이 그대로여서 쿠킹이 계속 거부한다. 처리하지 못하고 예약도 못한 종류는 편집 소스에 되돌린다(5.4절).
+  - 충돌 쿠킹은 색인에 없는 물리 재질만 "없는 에셋"으로 본다. 있는 물리 재질이 의존을 찾지 못하거나 물리에 넣을 수 없는 값을 가지면 실패한다.
+  - 시험이 쓰던 profile에 셰이더 형식 목록이 없던 것과, 공유 속성 시험의 필드 수를 고쳤다.
+  - 새 시험 `ProductCookProcessors_RegistersTerrainLevelCookers`, `TerrainEditor_MergeRestoredAfterOpen`, 넓힌 `TerrainTools_CookedCollisionRefusals`, `TerrainTools_WorldMergeRequests`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 212(2026-12-24): TN12a4 둘째 부분(9.7.7절) — 쿠킹한 지형 레벨을 게임 실행 파일에서 띄우기.
+  - 레벨 패키지를 경로로 여는 공용 맵 `LevelPackageMap`을 Gameplay에 더했다(EngineRuntime 40장 ERD230). 설정의 기본 맵과 서버 맵도 이것으로 열린다.
+  - Sandbox `--level=<경로>[?옵션]`, `--view-tag=<태그>`, SandboxSource `--save-level=<경로>`. Sandbox의 게임 World는 손으로 적은 Subsystem 목록 대신 모듈 catalog를 쓴다.
+  - 산맥 장면의 카메라 Actor 셋에 화면 이름을 태그로 달았다.
+  - 저장, 쿠킹, 세 화면 비교를 `check_cooked_level.sh`가 한다. 기준값은 처음 잴 때 12.5절에 적는다.
+  - 시험 `LevelPackageMap_OpensCookedLevel`, `LevelPackageMap_Failures`, 넓힌 `GameStart_BuildFromSettings`. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 213(2026-12-24): TN12a5(9.3.1절) — 같은 LOD 그룹으로 맞붙은 두 지형의 가장자리 법선을 한 지형처럼 맞춘다.
+  - 이웃 찾기 `TerrainGroupNeighbors`(TerrainTools). 크기, scale, 회전, 격자, 기준 높이가 모두 맞을 때만 이웃이고, 어긋난 까닭은 `TerrainGroupFit`이다.
+  - 병합이 이웃의 가장자리 줄을 읽어 법선을 계산하고, 읽은 줄을 component에 저장한다. 이웃 Level을 내린 뒤에는 저장한 줄을 쓴다.
+  - 에디터는 `TerrainEditorGroupWatch`로 이웃의 추가, 이동, 편집, 삭제를 알아채 필요한 component만 다시 병합한다. 끄는 동안에는 기다린다.
+  - 시험 `TerrainTools_Group*` 여섯, `TerrainEditorGroup_*` 여덟. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 214(2026-12-24): TN12a4 둘째 부분 리뷰 반영(9.7.7절).
+  - 산맥 장면의 태그가 없는 함수를 부르던 컴파일 오류를 고쳤다.
+  - 쿠킹이 없는 트리에서는 경로를 준 쿠킹이 레벨을 빼고 전체를 쿠킹한다. 확인 스크립트가 전체를 먼저 쿠킹한다.
+  - 정해 둔 프레임 번호로 찍던 것을 `--capture-after-terrain-ready K`로 바꿨다. 지형이 보이고 기다리는 것이 없는 프레임을 기준으로 한다.
+  - `--save-level`의 World가 게임 실행과 같은 설정과 `WorldSettings` 클래스를 쓴다. 설정 시작은 `StartSandboxSettings` 하나로 모았다.
+  - `--level`을 엔진을 돌리지 않는 실행과, `--view-tag`를 `--camera-path`와 같이 주면 사용법 오류다.
+  - `LevelPackageMap_Failures`가 까닭마다의 문구를 보고, 에셋 관리자가 없는 경우를 더했다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 215(2026-12-24): TN12a5(그룹 이웃의 가장자리) 리뷰 반영(9.3.1절, 2.3절 byte 형식 판 3).
+  - 이 지형의 레벨이 내려가 있는 동안 이웃이 옮겨지거나 그룹을 바꾸면, 다시 열어도 앞 이웃의 줄이 남아 경계 법선이 없는 땅을 따라 기울었다. 줄마다 그 높이를 준 지형의 GUID를 저장하고, 그 지형이 World에 있는데 칸에 없으면 버린다(`TerrainGroupNeighbors::KeepsRow`). 감시자가 이웃 관계를 따로 기억하던 것은 없앴다.
+  - 끄는 동안 병합하는 설정에서 지형을 끌면, 지나간 자리에 맞닿은 지형에 줄이 남았다. 위치를 끄는 동안의 병합은 이웃을 보지 않고(`holdGroups`), 놓은 뒤 모두 견준다.
+  - 병합이 하나라도 실패하면 모든 그룹의 뒤따르는 병합을 건너뛰어, 이웃이 낡은 법선과 남은 예약을 가진 채 저장될 수 있었다. 예약된 지형만 모아 처리하고(`groupTerrains`), 다른 지형의 실패는 막지 않는다. 끄는 지형이 프레임마다 두 번 병합되던 것도 없어졌다.
+  - 지형 하나가 바뀔 때마다 모든 그룹 지형의 모든 component를 열었다. 바뀐 지형, 맞닿은 지형, 그 줄을 저장한 지형의 바깥 component만 본다. 맞댈 수 없는 짝도 바뀐 지형이 든 것만 다시 견주고, 겹침은 칸 범위로 먼저 거른다.
+  - 견주기나 예약이 실패한 지형은 다음 변화와 저장 전에 다시 견준다. 줄은 예약에 성공한 뒤 비운다. 세 지형이 겹칠 때는 실제로 우리를 읽는 지형을 모두 예약한다. 주인이 없는 지형은 예약하지 않는다. undo의 반올림 차이로 줄을 버리지 않는다.
+  - 알려진 한계 둘(내려간 이웃의 줄은 undo로 돌아오지 않음, 보지 못한 채 지워진 이웃)을 9.3.1절에 적었다.
+  - 시험: 판 2 byte 읽기, 내려간 이웃과 떠난 이웃, 세 지형 겹침, 이웃을 보지 않는 병합, 보지 못한 사이에 옮긴 이웃, 지운 지형 기억, 다른 지형의 실패, 끌어서 지나간 자리. 끄는 동안의 설정 틀은 세 시험이 함께 쓴다(`TerrainEditorDragSettings.h`).
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 216(2026-12-24): TN12a5 재리뷰 반영(9.3.1절).
+  - 줄의 소스 지형이 이 지형 없이 그룹을 떠난 뒤 함께 열리거나 지워지면, 감시자가 그룹 키 0인 지형을 목록에서 빼 두어 알아채지 못했다. 목록에 두되 이웃으로 견주지 않는다. 그룹을 떠난 지형을 따로 기억하던 목록(`left_`)은 없앴다.
+  - 지운 지형을 적을 자리는 앞 목록을 바꾸기 전에 잡는다. 목록을 만들지 못하면 한 번만 알리고 다시 만든다(앞에는 프레임마다 Warning이 났다).
+  - 병합을 예약한 뒤 재저장 목록에 넣지 못해도 예약한 병합은 이번 처리에 든다.
+  - 맞댈 수 없는 짝을 견주다 실패하면 다음에 모든 짝을 다시 견준다.
+  - 끄는 동안 이웃을 보지 않는 조건과 알려진 한계의 문장을 코드에 맞게 고쳤다.
+  - 시험: 그룹 키 0으로 열린 소스 지형과 그 삭제, 그룹 밖 지형. 할당 실패를 넣는 길이 없어 다시 견주기(`Check(true)`)와 실패 알림은 시험하지 못했다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 217(2026-12-24): TN13 설계(4.5절). 규칙은 [내비게이션 11장](../Navigation/11-Heightfields.ko.md)에 두고 이 문서에는 지형의 공급과 속성만 둔다. 수집 방식 속성은 두지 않는다(TND21).
+- 개정 218(2026-12-24): TN13 구현(4.5절, [내비게이션 11장](../Navigation/11-Heightfields.ko.md) NV11a·NV11b).
+  - `TerrainCollisionComponent::BuildNavigationGeometry`가 단순 형상의 샘플 하나를 낸다. 쿠킹한 데이터는 `TerrainCollisionShapes::MakeForSimpleQuery`로 그 형상만 만든다.
+  - `TerrainProxy`에 `usedForNavigation`과 `fillCollisionUnderTerrainForNavmesh`를 더했다. 충돌 값(`TerrainSharedCollisionSettings`)과 함께 component에 들어간다.
+  - 시험: 구멍을 돌아가는 경로와 tile 다시 짓기, 속성 끄고 켜기, 주인 값 넣기, 쿠킹한 component의 샘플이 편집 지형과 같음. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 219(2026-12-24): TN13 리뷰 반영. 규칙은 [내비게이션 11장](../Navigation/11-Heightfields.ko.md)(개정 112)에 있다.
+  - 지형에 박힌 바위나 벽의 윗면이 걸을 수 있게 되는 일을 막았다(겹친 span의 area).
+  - 시험: `usedForNavigation`을 편집 명령으로 끄고 undo한다. 앞에는 필드를 바꾼 뒤 값을 직접 밀어 넣었다. 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 220(2026-12-24): TN12b를 설계했다(9.8절, 파일 `09-Regions.ko.md`). 월드 스트리밍 WS1–WS7의 코드를 읽고 범위를 다시 정했다.
+  - 에디터가 레벨을 통째로 열기 때문에 편집 영역, LoadedOnly, 로드되지 않은 칸의 규칙, spline Actor를 뺐다(TND24). 앞의 설계에서 이 단계로 미룬 문장을 모두 고쳤다.
+  - region에 넣을지는 지형의 `gridSizeInComponents`가 정한다(TND22). 격자를 바꾸면 component를 새로 만들어 편집 소스를 옮긴다(TND23).
+  - 셀이 쓰는 조합 머티리얼은 셀의 에셋 목록에 둔다(TND25). 월드 스트리밍 3.6절도 고쳤다.
+  - TN12b1–b4로 나누었다.
+- 개정 221(2026-12-24): TN12b1을 구현하고 리뷰를 반영했다(9.8.2절, 9.8.3절).
+  - `ChangeTerrainGridSize`, 새 지형·Add·Delete·Resize의 region, `TerrainComponentPlacer`.
+  - 구조 함수가 목록을 받는다(`SpawnActors`, `DestroyActors`, `AddComponents`). 앞에는 component와 region마다 단계를 남겨, 큰 지형에서 격자를 바꾸면 전체 GC가 region 수만큼 돌았다. Strata의 `SpawnActorsRecorded`와 `AddComponentsRecorded`를 새로 만들었다(RocksStrata 40장 개정 47).
+  - 격자의 크기를 바꾸면 region을 늘 새로 만든다. 앞에는 자리가 우연히 같은 region을 다시 써서 이름이 틀린 칸을 가리켰다.
+  - 옛 지형을 지우는 일은 지울 수 있는지 모두 먼저 본다. 앞에는 주인을 지운 뒤 region에서 실패하면 새 지형과 옛 지형을 모두 잃을 수 있었다.
+  - 구멍 머티리얼 Warning은 구멍을 칠한 component만 세어 한 번 남긴다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 222(2026-12-24): TN12b2를 구현했다(9.8.4절).
+  - 레벨 처리기가 본문마다 파생 에셋 선언을 다시 모아 셀과 주 레벨에 나눈다(처리기 판 10). 셀에만 실리는 조합 머티리얼은 셀과 함께 내려간다.
+  - 구운 안쪽 레벨의 선언과 저장 태그에 없는 선언의 규칙을 더했다. 앞의 설계에는 둘 다 빠져 있었다.
+  - 지형의 태그 hook은 Actor를 `GetOuter`로 찾는다. `GetOwner()`는 World만 채우므로 쿠킹에서는 선언이 하나도 모이지 않았다.
+  - 리뷰 반영: 쿠킹에서 뺀(NeverCook) 레벨을 굽는 인스턴스는 오류다. 앞에는 쿠킹이 성공하고 그 셀이 실행 때 읽히지 않았다. 낡은 태그의 경고는 구운 안쪽 레벨도 적는다. 쿠킹한 셀과 함께 조합 머티리얼이 올라오고 내려가는 시험을 더했다.
+  - 쿠킹 레벨의 셀과 Tryout 셀을 어느 차례로 올리고 내려도 높이, 충돌, 화면 값이 편집 World와 같은지 시험한다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 223(2026-12-25): TN12b3을 구현했다(9.8.5절).
+  - New와 Resize에 "Region Grid Size" 줄을 두고, 미리보기 상자에 region의 선을 그린다. 격자만 바꾸면 `ChangeTerrainGridSize` 하나이고, component 선택은 undo와 redo를 따라온다.
+  - Inspector의 region 속성: 상속 필드는 잠그고 까닭을 툴팁에 보인다. 덮어쓰기 가능 필드는 체크 상자로 여닫는다. Inspector에 그 자리를 새로 만들었다(RocksStrata 29장 ST6d14). 그러면서 타입의 `CanEdit`가 거부한 줄은 어느 타입에서나 잠긴 모양이 되었다. 앞에는 고칠 수 있는 모양이었고 쓰기만 실패했다.
+  - "Information" 줄은 고른 Actor 자신의 값이다. 지형이 바뀌면 보이는 동안 따라온다.
+  - Outliner는 region을 지형 아래에 보인다(RocksStrata 24장 개정 11).
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 224(2026-12-25): TN12b4를 구현했다(9.8.6절).
+  - 내보내기에 `exportSingleFile`과 `flipYAxis` 줄, 명령에 `--per-region`과 `--flip-y`를 더했다. region이 있는 지형은 칸마다 파일 하나가 기본이다.
+  - 지형을 한 번만 열고 사각형마다 읽는다. 그림을 한꺼번에 쥐지 않으므로 지형 전체가 한 변의 상한(16384)보다 커도 나눠 쓸 수 있다.
+  - TN12b3 리뷰 반영: Inspector의 덮어쓰기 상자로 배열의 원소 수가 바뀔 때 낡은 줄이 남던 것(RocksStrata 29장 개정 64), Outliner가 지워진 부모를 돌려주던 것, 빈 글로 만든 "Information" 칸의 실패를 고쳤다.
+  - 타일 가져오기는 세로줄마다 너비가, 가로줄마다 높이가 다른 타일을 받는다(7.9.5절).
+  - 리뷰 반영: 앞서 더 크게 나눠 쓴 타일이 폴더에 남았으면 다 쓴 뒤 알린다. 크기 규칙이 섞인 타일을 모두 거부한다고 적은 것은 틀렸다. 명령 시험의 높이가 모두 같아 타일의 자리와 뒤집기를 보지 못하던 것을 고쳤다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 225(2026-12-25): TN11 grass 설계(구현 전).
+  - 6.8절을 새 파일로 더했다: `TerrainGrassType`, grass map 형식·생성 키·저장, 배치 식, 수명, 에디터, 쿠킹, 단계 TN11a–TN11e, 시험.
+  - 결정 TND26(에디터가 만들어 저장, 쿠커는 읽기만), TND27(런타임 생성 없음), TND28(구멍 칸에는 놓지 않음).
+  - 선행 설계도 이 세션이 썼다: 엔진 런타임 43.11절·43.12절(CM6a2·CM6a4), 렌더러 55장(개정 730 — 인스턴스 묶음과 TNR10).
+- 개정 226(2026-12-25): TN11 설계 리뷰 반영과 TN11a 구현(6.8절).
+  - 설계: 생성 키에 구멍 weight를 넣고 구멍은 칸 단위로 본다(weight를 누르지 않는다). 배치 결과는 공간 순서로 낸다. 끝 거리 0인 variety는 건너뛴다. Halton 시작 번호는 카메라 길과 무관하다. 구역 수가 바뀌면 variety 단위로 한꺼번에 바꾼다. 쿠킹 빼기는 UE 테이블(서버 전용·클라이언트 전용)이다. 저장·undo·자동 저장 때의 map 규칙을 적었다.
+  - 같은 리뷰로 엔진 런타임 43.11절·43.12절과 렌더러 55장(개정 731)도 고쳤다: 자리마다의 `Reset`·`Teleport`, 번호 순서의 `PerInstanceRandom`(UE와 같음), 그림자 캐시, 음수 scale, 직교화한 행렬의 chunk 상자, 버퍼 늘리기 순서, 소비자 테이블.
+  - 구현: 에셋 `TerrainGrassType`(`TerrainGrassVariety`, `TerrainGrassScaling`, 값 검사, 상태 해시), 공유 속성 `grassTypeOverrides`, `Terrain.GrassOutput` 원소의 `grassType`과 역할 `MaterialAssetReferenceRole::Opaque`, "Grass type not set." Warning, Unreal 교환의 `GrassType` 참조, Content Browser의 종류.
+  - `ULandscapeGrassType` 교환은 UE 쪽 추출과 함께 TN11f로 나눴다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 227(2026-12-25): CM6a4a 구현과 CM6a2·TN11a 리뷰 반영.
+  - 엔진 런타임 43.12절의 게임 쪽 절반: 바뀐 자리만 모으는 `InstancedRenderChanges`, 워커에서 만드는 `InstancedStaticMeshInstances`와 `SetInstances`, UE와 같은 `PerInstanceRandom`, 거리와 seed를 바꿔도 프리미티브를 다시 만들지 않는 setter. 렌더러로 보내는 형식은 렌더러 55.2절(개정 732)이다. 렌더러가 읽는 CM6a4b까지 화면에는 나오지 않는다.
+  - TN11a 리뷰: 끝 거리와 밀도 범위의 상한을 검사한다. 상태 해시가 가리키는 객체 경로를 센다. weight로 scale을 줄이는 식을 6.8.3절에 적었다. 모르는 이름의 재정의 Warning은 TN11d가 더한다.
+  - CM6a2 리뷰: 필드를 직접 고치거나 되돌리면 id가 곧바로 무효가 된다는 것을 43.11절에 바로 적고 시험을 더했다. 할당 실패 시험이 실제로 실패를 여러 번 만들게 했다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 228(2026-12-25): TN11b 구현과 CM6a4a 리뷰 반영.
+  - `TerrainGrassMap`과 그 byte 형식, 편집 데이터 판 4의 저장 자리(2.3절), 생성 키 `TerrainGrassMapKey`, 배치 계산 `TerrainGrassPlacement`(6.8.3절). Core에 `math::Halton`을 더했다.
+  - UE와 다르게 정한 것: world 변환에 기대는 머티리얼은 변환이 키에 든다, 후보마다 난수를 늘 뽑아 칠한 곳 밖의 풀이 바뀌지 않는다, seed는 에셋 이름이 아니라 id를 쓴다, 상한을 넘는 밀도는 상한에 맞게 낮춘다.
+  - `Terrain` 모듈이 `WorldIntegration`에 의존한다(`InstancedStaticMeshInstances`와 다음 단계의 grass 컴포넌트).
+  - CM6a4a 리뷰: 배열의 allocator 규칙, 수가 어긋난 저장 데이터를 고칠 때 렌더 변경도 다시 만들기, 잡지 못한 용량을 다시 잡기, seed가 알림 없이 바뀐 경우, float 범위를 벗어난 변환. 시험은 무작위 변경에 teleport·seed·배치·경로 쓰기·실패한 packet·빈 자리가 있는 큰 묶음을 더했다.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 229(2026-12-25): TN11b 리뷰 반영.
+  - 머티리얼이 지형 법선을 읽으면 생성 키에 법선이 든다(6.8.2절). 가장자리 정점의 법선은 이웃 component의 높이에서도 나오므로, 이웃을 고친 뒤 map이 낡은 채 남던 길이다.
+  - 편집 데이터 안의 grass map만 손상됐으면 없음으로 읽고 Warning을 남긴다(2.3절). 앞에서는 높이와 weight까지 읽지 못했다.
+  - 배치: 유한하지 않은 흔들기와 크기를 거부한다. `InstancedStaticMeshInstances::Assign`은 실패하면 받은 배열을 그대로 둔다.
+  - 시험: 구역 경계, Halton 구역, 부드러운 법선, 음수와 비균등 scale의 기울기, 공간 순서의 상자 넓이, 손상된 map.
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 230(2026-12-25): TN11c 구현.
+  - World 기반(c1): 편집 World가 subsystem을 Tick하고 지운 Actor를 정리한다(EngineRuntime 16.10절). 저장하지 않는 임시 Actor(17.3절), `World::ViewLocations`, Outliner에 나오지 않는 Actor(RocksStrata 24장).
+  - grass 수명(c2–c4, 6.8.4절): `TerrainGrassSystem`, `TerrainGrassActor`, `GrassInstancedStaticMeshComponent`, `terrain.grass.*` CVar 12개와 명령 `terrain.grass.flush`, `Terrain::SetGrassEnabled`.
+  - 설계에서 바꾼 것: 컴포넌트는 지형 Actor가 아니라 지형 Actor마다 하나인 임시 Actor에 붙는다. 제외 상자 함수는 `TerrainWorldSubsystem::Grass()`에 있다.
+  - 뒤로 넘긴 것: 장치 상한과 picking 제외(CM6a4b), 에디터의 우선 모드 연결(TN11d).
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 231(2026-12-25): TN11c 리뷰 반영(6.8.4절).
+  - 구역마다 도는 작업은 하나다. 도는 동안 입력이 바뀌면 끝난 결과를 먼저 넣고 다시 놓는다. 앞의 규칙(버리기)으로는 제외 상자가 프레임마다 움직이는 동안 화면이 멈췄다.
+  - 제외 상자가 닿은 구역은 지형의 위치와 회전도 입력이다. 지형을 옮기면 치운 자리가 따라 움직이던 것을 고쳤다.
+  - Movable인 지형을 게임 중에 따라간다. 앞에서는 grass의 root가 늘 Static이라 움직이지 못했다.
+  - 편집 World의 작업 스레드(RocksStrata 24장 세부 15)와 `WorldSubsystem::WantsEditorFrame`(EngineRuntime 16.10절). 앞에서는 에디터가 배치를 UI 스레드에서 계산했고, 화면이 쉬면 남은 grass가 놓이지 않았다.
+  - 조명 굽기와 다시 구울 물체 수가 임시 Actor를 건너뛴다(`World::IsTransientActor`, EngineRuntime 17.3절, Ignis 14.8.4절).
+  - 렌더가 없는 World가 바뀐 component를 끝없이 적던 것, 먼 component의 구역까지 모두 보던 것, 지형의 자리를 얻지 못한 Tick에 grass를 지우던 것을 고쳤다.
+  - 시험: `TerrainGrassInputTests.cpp`(붙들어 둔 작업 스레드, 움직이는 상자와 지형, 이동성, 렌더 다시 붙이기, 에디터 프레임, Halton variety 둘, Level 내림, 에셋 읽기).
+  - 문법 검사만 했고 빌드와 시험 실행은 다음 묶음이다.
+- 개정 232(2026-12-25): TN11f 구현(UnrealExchange 24장, 개정 87).
+  - UE `ULandscapeGrassType`을 교환 묶음으로 내보내고 `TerrainGrassType`으로 들인다. 지형 머티리얼의 grass 노드가 가리키는 종류와 그 메시까지 의존을 따라 함께 온다.
+  - 밀도와 두 거리는 UE 엔진 설정에 따라 플랫폼별 값이나 품질 수준별 값에서 읽는다. 어느 쪽인지는 내보낼 때 적는다.
+  - 없는 메시는 그 variety의 참조만 비운다. 지형 머티리얼 전체가 실패하지 않는다.
+  - 시험: `ExchangeGrassTypeImportTests.cpp`, `ExchangeGrassTypeImporterTests.cpp`, 값 종류와 없는 의존의 시험, UE 자기 시험 `RocksExport.GrassTypeExtraction`.
+  - Rocks 쪽은 문법 검사만 했다. 빌드와 시험 실행, UE 플러그인 빌드와 golden 내보내기는 다음 묶음이다.
+- 개정 233(2026-12-25): TN11e1 구현(6.8.2절, 6.8.5~6.8.7절, TND29~TND31).
+  - 머티리얼 해시(`TerrainGrassMaterial::Read`)는 그래프, 함수, 머티리얼 layer, instance의 값을 모두 본다. 노드를 옮기는 것만으로는 바뀌지 않는다.
+  - grass map의 생성 키에 머티리얼 해시가 들고, 지형 안의 자리는 따로 저장한다. 임베드한 레벨에서 자리가 바뀌어도 쿠킹이 막히지 않는다.
+  - 이름마다의 grass 종류를 `TerrainComponent::grassTypes`에 저장한다. grass 종류와 메시가 레벨의 의존을 따라 쿠킹된다(`TerrainGrassTypeCookProcessor`). 전용 서버에는 메시가 들지 않는다.
+  - 쿠킹은 grass map을 압축해 component 데이터에 싣는다(`TerrainCookedComponentData` 판 2). 키가 낡았으면 Error로 멈추고 레벨을 다시 저장하라고 알린다.
+  - 한 노드에 같은 grass 이름이 둘이면 머티리얼 쿠킹이 Warning을 낸다.
+  - TN11f 리뷰 반영(UnrealExchange 개정 85): 0과 음수 배율을 받는다.
+  - 시험: `TerrainGrassMaterialTests.cpp`, `TerrainGrassCookTests.cpp`, `TerrainTools_LevelCookFollowsGrass`, `NuggetReflected_*` 셋, `TerrainOutputs_RepeatedGrassNames`.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 234(2026-12-25): TN11e1 리뷰 반영과 TN11d1 설계(6.8.2절, TND32).
+  - 머티리얼 해시에 aggregate의 칸을 넣었다. 앞에서는 aggregate의 기본값만 고치면 낡은 grass map이 알림 없이 쿠킹됐다.
+  - grass 이름은 번역이 실제로 부르는 함수에서만 읽는다. 끈 호출, 숨긴 layer, 맨 아래 layer의 혼합의 함수는 뺀다. 앞에서는 셰이더에 없는 grass의 map을 쿠킹이 요구했다.
+  - 머티리얼 해시와 생성 키의 판이 레벨의 쿠킹 키에 든다. 굽는 안쪽 레벨의 지형 머티리얼을 고치면 바깥 레벨도 다시 쿠킹한다(LevelPackage 개정 29).
+  - 부모를 잃은 머티리얼 instance를 쓰는 지형은 grass 없이 쿠킹한다. 앞에서는 레벨 쿠킹이 실패했다.
+  - 누른 grass map의 풀 크기를 헤더의 평면 수로 제한한다. 손상된 byte가 큰 할당을 일으키지 않는다.
+  - instance가 덮은 머티리얼 layer의 시험 장면은 루트에 layer 노드가 있어야 한다. 앞의 장면은 덮은 목록이 무시되는 모양이었다.
+  - 에디터가 grass map을 언제 견주고 만들고 저장하는지 정했다(6.8.2절 "에디터에서 만들기", "저장").
+  - 시험: `TerrainGrassMaterial_IgnoresUnusedFunctions`, `_IgnoresHiddenInstanceLayers`, `_HashFollowsAggregates`, `_InstanceWithoutParent`, `TerrainTools_GrassCookEmbeddedKeyFollowsFunctions`, `LevelEmbedded_KeyFollowsEmbeddedInputs`.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 235(2026-12-25): TN11d1 구현(6.8.2절 "에디터에서 만들기", "저장").
+  - `TerrainGrassBuilder`가 편집 World마다 낡은 grass map을 찾아 `TerrainGrassMapRenderer`에 그리기를 요청하고 결과를 저장한다. 편집 World 서비스가 Tick과 레벨 저장 직전에 부르고, 그리는 쪽은 `TerrainEditorWorldService::SetGrassRenderer`로 받는다. TNR10을 연결하는 TN11d2 앞에는 그리는 쪽이 없어 낡은 map이 그대로 남는다.
+  - `TerrainEditorGrassMaterials`가 저장한 머티리얼 에셋에서 grass 이름과 해시를 읽고, 머티리얼이 쓰는 에셋의 지문이 바뀐 것만 다시 읽는다.
+  - `TerrainInfo::MergedRevision`, `TerrainWorldSubsystem::GrassInputSerial`, `SetGrassMapsPending`, 콘솔 변수 `terrain.grass.map.max_rendering`을 더했다.
+  - 저장 직전의 재시도 한도, 숨긴 component, 고르는 순서, 모르는 `grassTypeOverrides` 이름의 Warning을 6.8.2절에 적었다.
+  - 시험: `TerrainGrassBuilderTests.cpp`(`TerrainEditor_GrassBuild*`), `TerrainGrassServiceTests.cpp`(`TerrainEditor_GrassMaterialsReadSavedAssets`, `TerrainEditor_GrassServiceBuildsAndSaves`), `Terrain_WorldQueryNotifyMergedDataChanged`의 병합 번호.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 236(2026-12-25): TN11d1 리뷰 반영과 TN11e2 구현(6.8.2절, 6.8.4절, 6.8.5절, TND33, TND34).
+  - TN11d1 리뷰 반영
+    - 만든 map을 저장하지 않은 레벨을 따로 센다. Build를 누르면 그 레벨을 dirty로 표시한다. 자동으로 만든 map은 앞처럼 dirty를 만들지 않는다.
+    - 숨긴 component는 그리는 쪽에 한 번에 16개까지만 묻고, 저장 전에 못 만들었으면 낡은 것으로 센다.
+    - 병합이 밀린 지형은 만들 것에서 빼고 병합이 끝난 뒤에 견준다. region을 지우면 다시 견준다.
+    - 견주기가 실패하면 다음 Tick에 다시 한다. 앞에서는 입력이 바뀔 때까지 낡은 map이 남았다.
+  - Build 메뉴에 "Terrain" 구역과 "Build Grass Maps"가 있다. 만들 것이 없거나 그리는 쪽이 없으면 꺼지고, 까닭을 툴팁이 말한다.
+  - 명령 `terrain-grass`는 레벨 하나의 grass map을 만들고, 새로 만든 것이 있을 때만 저장한다.
+  - 저장하지 않은 grass 종류의 편집이 레벨 화면에 바로 나타난다(`TerrainGrassTypeSource`). 문서를 닫으면 저장된 값으로 돌아간다.
+  - 콘솔 명령 `terrain.grass.map.rebuild`와 배경 작업 "Building Grass Maps"를 더했다.
+  - `TransactionHistory::FindPackageState`를 더했다(RocksStrata 19.3절).
+  - 시험: `TerrainBuildMenuTests.cpp`, `TerrainGrassCommandTests.cpp`, `TerrainEditor_GrassService*`, `TerrainEditor_GrassBuild*` 셋, `PackageDirty_FindPackageState`, `Terrain_GrassWaitsForTheTypeAsset`.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 237(2026-12-25): TN11e2 리뷰 반영(6.8.2절, 6.8.4절, 6.8.5절, 6.8.7절).
+  - Build 메뉴의 툴팁이 끄는 까닭과 낡은 수를 보인다. 앞에서는 메뉴 등록부가 `MenuAction::describe`를 넘기지 않아 늘 같은 문구였다. "Build Lighting"도 같이 고쳐졌다.
+  - 아직 견주지 않은 component가 있으면 "Build Grass Maps"를 켜 둔다. 저장하지 않은 머티리얼만 남았으면 그 까닭을 보이고 끈다.
+  - Tryout 동안 남은 grass map이 프레임을 계속 요구하지 않고, 배경 작업 표시도 사라진다(`EditorWorldServices::Suspend`, RocksStrata 40장 개정 48).
+  - 닫힌 grass 종류를 다시 가져오거나 지우면 레벨의 grass가 따른다. 앞에서는 열려 있던 종류만 다시 읽었다.
+  - 저장 전 만들기를 취소했을 때 이미 맞는 map을 낡았다고 알리지 않는다. `--rebuild`나 콘솔 명령이 다시 만들지 못한 map도 낡은 것과 따로 센다(`TerrainGrassBuildSummary::notRebuilt`).
+  - 편집 중에 온 `terrain.grass.map.rebuild`를 잃지 않는다. 명령의 횟수는 편집 World마다 따로 본다.
+  - `terrain-grass`는 레벨을 저장하는 동안 만든 map도 만든 수에 넣고, 일부만 만들었으면 만든 수를 함께 쓴다.
+  - 시험: `TerrainEditor_GrassBuildCountsOnlyOutdatedAfterCancel`, `_GrassBuildRebuildsAll`, `_GrassBuildSuspends`, `_GrassServiceMarksClearedMaps`, `_GrassServiceSuspendsProgress`, `TerrainBuildMenu_*` 둘과 툴팁 문구, `TerrainGrassCommand_*` 셋, `EditorWorldServices_SuspendsOnce`, `Terrain_GrassWaitsForTheTypeAsset`에 닫힌 종류와 지운 종류.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 238(2026-12-25): 쿠킹한 충돌 행의 판 2(9.7.4절).
+  - 물리 형상의 byte(형식, 해시, 슬롯, 내용)를 휘는 메시의 충돌 행과 같은 함수 `CookedShapeBytes`로 쓰고 읽는다(엔진 런타임 46.6절). 앞의 배치에는 슬롯 테이블이 없었다. 판이 행 너겟 키에 들어 있어 앞서 구운 행을 다시 쓰지 않는다.
+  - 문법 검사만 했다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 239(2026-12-25): spline 메시의 설계(8.13절).
+  - TN10b를 TN10b1(데이터, socket 연결, 점의 래스터, 조작), TN10b2(놓기의 계산, Actor, 갱신, 쿠킹), TN10b3(도구와 화면)으로 나눴다.
+  - 만든 메시는 `TerrainSplineMeshesActor`에 저장하고 undo에 기록하지 않는다(TND35).
+- 개정 240(2026-12-25): TN10b1(spline 메시의 데이터, socket 연결, 점의 래스터, 조작)을 구현하고 리뷰를 반영했다. 미빌드.
+  - undo와 redo가 되돌린 연결도 메시의 지금 socket에 맞춘다. 숨은 자리는 기록에 든 값으로 돌아오는데, 그 사이에 메시 에셋의 socket이 옮겨졌을 수 있다.
+  - `AddNetwork`(붙여 넣기)가 적힌 socket을 메시의 지금 것으로 맞춘다. 붙인 끝의 접선 길이는 늘 양수다.
+  - 읽지 못한 메시와 유한하지 않은 socket은 Warning을 남긴다. 글에서 읽은 메시 값의 범위를 검사하고, 읽지 못한 첫 까닭을 로그에 남긴다.
+  - TN10b2의 세부(8.13.4–8.13.7절)를 적었다: 단면의 자리, 상자를 묻는 곳, 값의 해시, 요청과 때.
+  - 이 장을 둘로 나눴다(지금 개정 0–199가 13-RevisionsEarly.ko.md다).
+- 개정 241(2026-12-25): TN10b2 구현(8.13.4–8.13.7절). 미빌드.
+  - `TerrainSplineMeshesActor`, `TerrainSplineMeshUpdate`, `TerrainSplineWorldMeshBoxes`, 에디터의 `TerrainEditorSplineMeshUpdate`와 `TerrainEditorUnrecordedSink`.
+  - 설계에서 바뀐 것: 만든 Actor의 필드를 모두 EditorOnly로 하고 지형은 GUID로 찾는다. 칸의 Actor는 root를 칸 땅의 가운데에 둔다. 갱신은 병합 처리기나 `TerrainEditorSplineUpdate`가 아니라 따로 둔 클래스가 한다. 지형의 자리와 스트리밍 값은 요청 대신 Tick마다 살핀다.
+  - `Actor::PickTarget`을 더했다(RocksStrata 42.9절 4, 42장 개정 19).
+  - 레벨 쿠킹 시험 도구에 처리기를 더하는 길과 `ComponentAssetLoader`를 넣고, 정적 메시 패키지를 만드는 시험 도구를 MeshComponentCook의 시험에서 꺼내 함께 쓴다.
+- 개정 242(2026-12-25): TN10b2 리뷰 반영(8.13.6절, 빌드와 시험 전)과 TN10b3의 설계(8.13.8절).
+  - 만든 메시가 Actor의 root에 붙지 않아, region의 칸이나 옮긴 지형에서 엉뚱한 자리에 놓이던 것을 고쳤다. 값을 넣을 때마다 붙이므로 떨어진 것도 돌아온다.
+  - 저장 전의 갱신이 메시를 없애면 그 저장이 Busy로 실패했다. hook이 World를 정리하고 끝난다. 자동 저장은 읽지 못한 메시를 다시 읽지 않아 같은 오류를 되풀이하지 않는다.
+  - 읽는 중에 region의 격자가 바뀌면 그대로 둔 메시가 root와 함께 밀렸다. Actor가 root의 자리(`origin`)를 적고 거꾸로 옮긴다.
+  - 범위 밖의 설정은 자르고, 에셋을 읽는 곳이 없는 World에서 물은 메시도 적어 두며, 기록할 자리를 먼저 잡는다.
+  - 시험: 돌리고 키우고 뒤집은 지형, 읽는 중의 격자 바꾸기, 범위 밖의 설정, 저장 전의 정리를 더했다. 쿠킹 시험의 길은 segment 하나의 상한(20개)에 맞춰 줄였다.
+- 개정 243(2026-12-25): TN10b3 구현(8.13.8절, 빌드와 시험 전).
+  - 만든 메시를 누르면 점이나 segment를 고른다. 점을 옮기거나 돌리는 걸음마다 연결을 다시 고르고, 접선 손잡이는 socket에서 나간다. "Socket Name"은 이웃 점의 메시에 있는 이름의 목록이다.
+  - `CopyTerrainSpline`이 길 하나를 `SplineComponent`로 옮긴다. 이음을 읽는 `TerrainSplineLinks`만 TerrainTools로 옮겼다: 길은 방향까지 있어야 해 `TerrainSplinePath`(고르기의 차례)와 따로 찾는다.
+  - 시험: 메시로 고르기, 끄는 동안의 socket과 접선, 이름 목록과 까닭, Inspector의 목록 행, 복사(거꾸로 놓인 segment, 고리, 갈림길, 벌어진 socket, 손상).
+- 개정 244(2026-12-25): TN10b3 리뷰 반영(8.13.8절, 빌드와 시험 전).
+  - `CopyTerrainSpline`은 두 끝이 같은 점인 segment를 거절한다. 점 하나인 닫힌 spline이 되어 곡선을 잃었다. `componentToWorld`는 행렬로 받는다(`TerrainSplineEdit::ComponentToWorld()`를 그대로 넘긴다).
+  - 시험: 벌어진 고리의 점 수 기대값을 고치고, 메시 에셋의 socket을 Inspector 행에서 고르는 시험(접선, undo 한 번, 빈 값이면 다시 가장 잘 보는 socket)을 더했다.
+- 개정 245(2026-12-25): 패치의 설계(15장, TND36, TND37).
+  - 데이터를 저장하지 않는 edit layer, 원 패치와 텍스처 패치의 식, 패치마다 따로 섞는 병합, weight 평면의 제외 상태, component마다 저장하는 적용 기록, 처음 붙이기와 검사.
+  - 단계는 TN15a1–TN15a3(원 패치까지), TN15b(에셋 텍스처), TN15c(내부 데이터), TN15d(화면)다.
+- 개정 246(2026-12-25): 패치 설계의 리뷰를 반영했다(15장, 11장 차이 테이블).
+  - 감쇠 식을 UE 셰이더대로 고쳤다(가장자리에서 0, 모서리의 거리, 자른 비율). 텍스처 패치의 필드와 기본값 테이블을 더했다.
+  - 패치 키는 World 안의 Entity ID로 만든다. 같은 레벨을 둘 편입해도 겹치지 않는다.
+  - 적용 기록은 높이와 weight의 상태를 따로 갖고, 내려간 레벨의 패치는 `missing` 행으로 남아 쿠킹이 거절한다.
+  - `TerrainPatchSet`은 병합과 합성 읽기에서만 만든다. 텍스처를 읽지 못해도 다른 조작은 된다.
+  - 처음 붙이기는 Transaction을 닫을 때 새로 생긴 패치에만 한다. Collapse All은 UE처럼 패치 layer를 바닥에 합친다.
+- 개정 247(2026-12-25): TN15a1 구현(미빌드, 문법 검사까지).
+  - `TerrainEditLayerState::storesData`와 15.3절의 자리들, `TerrainPatchLayer`("Patches"), weight 병합의 `TerrainWeightBlendMode::Excluded`.
+  - 시험: `TerrainPatchLayerOpsTests.cpp`(만들기, 지우기, 접근 거절, Clear와 Collapse, Collapse All의 되돌리기, component 더하기), 제외 평면, 크기 바꾸기.
+- 개정 248(2026-12-25): TN15a2 구현(미빌드, 문법 검사까지).
+  - `TerrainPatchComponent`와 `TerrainCircleHeightPatch`, `TerrainWorldSubsystem::Patches()`와 `PatchSerial()`, 패치 키.
+  - `TerrainPatchSet`과 `TerrainCirclePatchShape`. World 병합, Collapse All, 합성 읽기가 `TerrainPatchInputs` 하나로 패치를 병합 입력으로 편다.
+  - `enabled`는 기반 `Component`의 필드 이름과 겹쳐 `patchEnabled`로 바꿨다. 화면 이름은 "Enabled"다.
+  - 시험: `TerrainPatchMergeTests.cpp`(식, 두 칸의 경계, 순서, layer alpha, 무시하는 패치, 구멍, 합성 읽기, Collapse All, 큰 반지름, 키), `TerrainPatchComponentTests.cpp`(등록과 번호).
+- 개정 249(2026-12-25): TN15a3을 구현했다(15.3절, 15.7절, 15.8절, 미빌드). 편집 소스 형식은 5다.
+  - TN15a3a: component마다 적용한 패치 행 `TerrainAppliedPatch`(`TerrainMergedData::patches`), `TerrainPatchSet::CompareRows`와 `UpdateRows`, 로드되지 않은 레벨의 `missing` 행과 쿠킹 거절. 같은 레벨의 패치는 레벨 칸을 비운다: 저장과 다른 이름 저장, 레벨 인스턴스에서 id가 바뀌어도 다시 병합하지 않는다.
+  - TN15a3b: `TerrainEditorPatchWatch`가 달라진 component만 예약한다. 패치 layer 지우기도 그 layer의 행이 있는 component만 예약한다.
+  - TN15a3c: `TerrainPatchBinding`(`Check`, `Bind`, `Rebind`), `TerrainPatchPlacement`, `TerrainEditorPatchBindings`, 콘솔 명령 `terrain.fix_patch_bindings`. 새로 만든 객체는 새 API `TransactionHistory::AppendCreated`로 안다(RocksStrata 17.6절). 크기 바꾸기가 패치를 새 지형으로 옮긴다.
+  - 설계에 더한 것: 콘솔 명령 `terrain.forget_missing_patches`(패치가 든 레벨을 지우면 쿠킹할 길이 없었다), 가리키는 지형이 없는 문제 `TerrainMissing`, 여러 복사본의 우선순위가 같을 때 만든 차례.
+  - 시험: `TerrainPatchRowTests.cpp`, `TerrainEditorPatchWatchTests.cpp`, `TerrainPatchBindingTests.cpp`, `TerrainEditorPatchBindingTests.cpp`, `Terrain_ResizeMovesPatches`, `SpawnPrepare`와 `ComponentPrepare`의 새 객체 목록.
+- 개정 250(2026-12-25): 15.7절과 15.8절, TN15a 리뷰 반영(미빌드).
+  - `WriteTerrainPatch`가 필드를 도구 이름으로 찾는다. C++ 이름(`priority_`)과 견주어 모든 쓰기가 실패할 것이었다.
+  - 복사본도 붙인다(UE `OnComponentCreated`와 같다).
+  - 돌아온 패치의 행이 `missing`이면 상태가 같아도 병합한다. 남겨 두면 쿠킹이 계속 거절된다.
+  - 크기 바꾸기와 Collapse All은 로드되지 않은 레벨의 패치를 알린다. 크기 바꾸기가 실패하면 옮긴 패치를 돌려놓는다.
+  - 유한하지 않은 패치는 그것만 뺀다. 부모의 scale이 0이어도 처음 붙이기를 마친다.
+  - `terrain.forget_missing_patches`가 레벨을 저장할 것으로 표시한다(`MarkModifiedTerrainProxies`). 패치 감시는 레벨 에셋의 id도 본다.
+  - 여러 레벨 편집을 들일 때 정할 것을 15.7절에 적었다.
+- 개정 251(2026-12-25): 15.5절, 15.7절, 15.8절, TN15b 구현(미빌드).
+  - `TerrainTexturePatch`와 그 값 타입, `TerrainPatchImageSource`, 에디터의 `TerrainEditorPatchImages`.
+  - `ReadTerrainTexturePatch`가 패치를 정점 공간의 값으로 굳히고, `TerrainPatchSet::LoadImages`가 닿는 패치의 텍스처만 푼다. 병합, 합성 읽기, Collapse All이 `TerrainWorldEdit::LoadPatchImages`로 부른다.
+  - 텍스처의 크기를 묻지 못하면 사각형이 가장 넓은 해상도(2)로 보고 그 자리의 병합을 실패로 둔다.
+  - 텍스처를 묻지 못한 패치는 저장된 행 그대로로 본다. 처음부터 읽지 못한 패치는 행이 없으므로 예약도 없고, 감시의 Warning만 남는다.
+  - 새 문제 `PaintLayerMissing`: 지형에 없는 칠 layer 이름을 알리기만 한다.
+- 개정 252(2026-12-25): 15.5절, 15.7절, TN15b 리뷰 반영(미빌드).
+  - 지형의 칠 layer 목록이 바뀌면 weight 패치를 다시 견준다(`TerrainInfo::LayersRevision`). 전에는 없던 layer를 더해도 칠해지지 않았다.
+  - 풀지 못하는 텍스처는 예약하기 전에 풀어 보고 찾는다. 레벨을 더럽히지 않고, 같은 실패를 되풀이해 풀거나 알리지 않는다. 다른 까닭으로 예약된 component는 `blockedComponents`로 남고 병합 전체는 실패가 아니다.
+  - 돌아온 패치의 텍스처를 읽지 못하면 `missing`을 지우지 않는다.
+  - 병합할 종류가 쓰지 않는 텍스처와 alpha가 0인 layer의 텍스처는 풀지 않는다.
+  - 텍스처의 자리를 덮는 정점의 uv로 적는다. 아주 작게 되풀이되는 텍스처의 작은 회전을 놓쳤다.
+- 개정 253(2026-12-25): TN15c — 텍스처 패치의 내부 데이터(15.9절, TND38).
+  - c1: `TerrainPatchData`(바뀌지 않는 묶음, 내용에서 나온 id)와 `TerrainPatchDataSet`(마커 "TNPD", 버전 1). 소스를 Internal로 고르면 에셋의 해상도 그대로 담고, 저장과 복제는 쓰는 것만 싣는다.
+  - c2: 병합이 내부 높이, weight, alpha를 읽는다. 없는 데이터는 읽지 못한 텍스처와 같다. 패치가 놓인 자리의 계산을 `TerrainTexturePatchPlacement`로 나눴다.
+  - c3: `TerrainTexturePatchOps`의 Reinitialize Height, Reinitialize Weights, Snap To Terrain. 앞선 땅은 `ReadTerrainPatchBase`가 읽는다. Collapse의 병합을 `TerrainEditLayerMerge`로 빼서 함께 쓴다.
+- 개정 254(2026-12-25): 15.9절, TN15c 리뷰 반영(미빌드).
+  - Reinitialize Weights가 마지막 정규화까지 한 weight를 담아, 위에 edit layer가 있으면 땅이 바뀌었다. 정규화 앞의 값을 담는다(`TerrainMerge::MergeUnfinishedWeights`).
+  - 전에 담은 구멍이 땅에서 사라져도 다시 담을 때 남았다. 이미 구멍을 뚫는 패치에는 빈 구멍도 담는다.
+  - 데이터 id가 빈 Internal weight 패치를 받지 않는다. 데이터를 잃은 원소가 있어도 다른 원소를 지울 수 있다.
+  - 내부 데이터를 병합마다 float로 풀지 않는다(4096²이면 평면마다 64 MB였다).
+  - 높이의 반올림을 담기와 섞기의 짝으로 나눴다(`TerrainPatchHeightRounding`). 반 칸에 놓인 패치와 음수 scale.Z에서 한 칸이 달라졌다.
+  - 해상도를 줄였다는 Warning은 담은 뒤에만 남긴다. 담은 weight 패치가 없으면 패치 전체의 alpha를 그대로 둔다.
+- 개정 255(2026-12-25): TN15d의 설계 — 패치의 화면(15.11절, TND39).
+  - 지형을 고르는 행과 edit layer 목록은 Inspector의 공용 기능을 넓혀 만든다(RocksStrata 29장 ST6d16, 18.6절 `SetEntityReference`, EditorMetadata 2.6절).
+  - 지형을 바꾸면 같은 편집에서 layer가 따라간다. 패치 layer가 없는 지형이면 Transaction이 닫힐 때 만든다.
+  - 단추 셋, 선택 사각형, 붙지 않은 패치의 알림.
+- 개정 256(2026-12-25): 15.9·15.11절 TN15d 구현과 리뷰 반영.
+  - 선택 표시는 프리미티브가 아니어도 선을 그릴 수 있는 컴포넌트에 한다. 앞에는 레벨 뷰포트에서 패치의 사각형과 오디오의 감쇠 모양이 보이지 않았다.
+  - Reinitialize Weights가 담을 것이 없으면 거절한다(`NothingToStore`).
+  - "Fix Patch Bindings"가 붙이지 못한 패치가 남으면 알림의 글이 바뀐다.
+  - 붙일 패치의 기록은 그 Transaction이 끝나면 버리고, 지형이 풀리지 않는 패치는 다른 지형에 붙이지 않는다.
+- 개정 257(2026-12-25): 14.4.1절 — 부모 머티리얼과 텍스처의 새 판을 런타임 머티리얼에 잇는다(RocksStrata 49장의 새 판 교체와 합침).
+- 개정 258(2026-12-25): 8.9.7절 — 영역을 붙일 때 이름만 있는 칠 layer에 복사본의 layer info를 넣는다(TN8이 맡았던 남은 일). 병합에서 바뀐 정점의 개발용 표시는 만들지 않는다(TND40).
+- 개정 259(2026-12-26): 6.8.4절 — TN11c에서 미룬 둘. 컴포넌트 하나의 인스턴스 수를 장치가 담는 수의 1/4 아래로 자르고(`TerrainGrassConsoleValues::LimitedTo`), grass를 에디터 picking에서 뺀다(`PrimitiveComponent::SetSelectable`, 렌더러 49.4절). 인스턴스 컴포넌트가 장면에 연결되어(EngineRuntime 43.12절 CM6a4b) grass가 화면에 나온다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 260(2026-12-26): 6.8.2절 TN11d2 — 렌더 장면으로 grass map을 그린다(`TerrainSceneGrassRenderer`). `terrain-grass`가 창 없이 장면을 연다(RocksStrata 55.3.1절). 장면이 저장된 머티리얼을 다 받기 전에는 그리지 않고, 장치를 잃거나 결과가 오지 않으면 그만둔다. 지형 편집 모드가 grass 만들기를 우선하고, 머티리얼의 "읽는 곳이 없음" Warning을 지웠다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 261(2026-12-26): 8.10.5절, 14.5.2절 TN8d3 — 칠 layer의 썸네일(TND41). layer 하나만 칠한 파생 머티리얼을 Strata 썸네일 서비스가 구에 그린다. 번역기가 weight 1로 정한 layer(`FullLayerWeight`)를 상수로 접는다. 빌드와 시험 실행은 다음 묶음이다.
+- 개정 262(2026-12-26): 4.7절 TN15e 설계 — 머티리얼로 만드는 충돌(TND42). 물리 머티리얼 출력과 World Position Offset을 grass map과 한 번에 그려 충돌에 넣는다. 설계 리뷰를 반영했다: 충돌의 낡음은 생성 키가 아니라 값의 해시로 보고, 쓰는 물리 머티리얼을 리플렉션 필드로 두어 게임에 쿠킹되게 하고, 지형 속성 둘을 component 너겟 키에 넣고, 안에 든 레벨의 물리 머티리얼을 바깥 레벨의 키에 넣는다.
+- 개정 263(2026-12-26): 16장 TN15f 설계 — Polyte 지형(TND43–TND46). 지형 묶음의 메시를 레벨을 Build 원본으로 하는 파생 정적 메시로 만들고, heightmap 경로와의 전환은 렌더러가 view와 묶음마다 정한다. 저장된 높이의 해시가 다르면 쓰지 않는다.
+- 개정 264(2026-12-26): 4.7절 TN15e 구현과 리뷰 반영. 빌드와 시험 실행은 다음 묶음이다.
+  - 머티리얼이 충돌을 바꾸지 않게 된 뒤 남은 충돌을 쿠킹이 거부한다. 앞에는 그대로 게임에 나갔다.
+  - 충돌을 예약하지 못하면 남은 병합으로 적고 다시 한다. 앞에는 한 번 실패하면 레벨을 다시 열 때까지 어긋난 채였다.
+  - `terrain-grass`는 여는 동안 맞춘 것만 있어도 저장한다.
+  - 안에 든 레벨의 키에 색인에 없는 의존도 넣는다.
+  - 저장 직전에 실패한 충돌 병합은 마지막 단계가 한 번 더 한다. Error가 두 번 나올 수 있지만, 앞의 처리에서 남은 예약도 여기서 끝내야 하므로 그대로 둔다.
+- 개정 265(2026-12-26): 16장 TN15f 설계 리뷰 반영(TND47).
+  - 파생 메시는 레벨을 의존으로 내지 않는다. 레시피의 해시가 내용을 정하고, 원본 레벨은 묶음의 저장 필드다. 구워 넣은 레벨과 복제에서도 id가 맞는다.
+  - 생성기는 편집 데이터 행만 읽는다. 행에 지형 GUID와 칸을 적고(판 7), 설정은 레시피에 적는다.
+  - 레벨 쿠킹은 파생 메시를 만들지 않고 참조만 한다. Polyte를 끈 프로필과 서버는 선언을 건너뛴다.
+  - Polyte의 조합 머티리얼을 heightmap 조합과 나눈다. `StaticMesh` 셰이더가 없는 머티리얼을 렌더러가 받는다.
+  - 묶음은 절대 자리로 자르고, 그림자는 그림자 view마다 정한다.
+- 개정 266(2026-12-26): TN15f1 구현(미빌드).
+  - 편집 데이터 판 7: 앞부분에 지형 GUID와 `sectionBase`를 적고 `TryReadOwner`가 앞 36 byte만 읽는다. 앞 판은 주인 모름이다.
+  - 공유 속성 여섯, `TerrainProxy::polyteGroups`(proxy마다), `TerrainPolyteSettings`·`TerrainPolyteGroup`·`TerrainPolyteGroups`·`TerrainPolyteContentHash`·`TerrainPolyteRecipe`. 원본 레벨의 타입 때문에 Terrain이 LevelAssets에 의존한다.
+  - 설계를 고친 것: 510 quad component는 묶음 한 변을 2칸으로 한다(4칸이면 832만 개). 설정은 정한 값만 레시피와 해시에 넣는다.
+- 개정 267(2026-12-26): TN15f2a — Polyte 묶음의 메시(16.4절).
+  - `TerrainPolyteMesh`(TerrainTools): `Build`가 묶음의 편집 소스에서 `MeshSource`를 만들고 `HasSurface`가 그 LOD에 삼각형이 남는지를 답한다. LOD 0만 보던 `HasTerrainPolyteSurface`를 대신한다. 수평 자리의 1/4096 맞춤, 자른 비율을 세는 방향, 문턱과 같은 weight를 정했다.
+  - `ValidateTerrainPolyteSources`(해시와 메시가 같은 검사를 쓴다, 한 묶음에 들지 않는 칸은 거부), `TerrainPolyteSource::HoleWeights`, `TerrainPolyteGroups::OriginQuads`.
+  - UV를 float로 두는 LOD의 빌드는 `UvOutOfRange` 경고를 내지 않는다(메시 스펙 개정 46).
+  - 시험은 문법만 확인했다(빌드는 다음 묶음).
+- 개정 268(2026-12-26): TN15f2b·TN15f2c — Polyte 메시의 생성기와 쿠킹(16.2·16.3·16.8절, 미빌드).
+  - 에셋 시스템에 참조만 하는 열기와 프로필마다의 선언을 더했다(AssetSystem 24장 개정 7).
+  - 생성기 `TerrainPolyteGenerator`(TerrainTools)는 저장된 레벨의 편집 데이터 행만 읽는다(`TerrainPolyteRows`). 읽지 못하는 까닭마다 오류와 Error 로그를 정했다.
+  - `RegisterTerrainLevelTags`가 `TerrainProxy`의 묶음도 태그로 낸다. 제품 쿠킹 처리기에 생성기와 거르개를 등록했다.
+  - 시험: `TerrainPolyteGeneratorTests`(만들기, 다른 내용, 끝나지 않은 데이터), `TerrainLevelPolyteCookTests`(게임에 올리기, 바뀐 묶음만, 낡은 묶음, 서버와 Polyte를 끈 대상, 셀, 복제, 구워 넣은 레벨).
+- 개정 269(2026-12-26): TN15f1–f2c 리뷰 반영(16.2·16.3절, 미빌드).
+  - 생성기가 지형의 모든 행을 풀던 것을 고쳤다. 레벨 행의 앞 byte 사본(`LevelComponentData::head`, LevelPackage 개정 32)으로 묶음을 고르고 그 component만 읽는다. `TryReadOwner`는 component 크기도 주는 `TryReadHeader`가 되었다.
+  - 주인 GUID를 World의 색인이 아니라 주인 `TerrainProxy`에서 읽는다. 등록하지 못한 지형의 component도 주인을 적는다.
+  - 묶음의 원점이 int32를 넘는 칸을 거부한다(`TerrainPolyteGroups::IsPlaceable`).
+  - 해시와 메시 만들기의 실패도 Error 로그를 남긴다. 원본을 의존으로 내지 않는 파생 에셋의 원본이 없으면 쿠킹이 진단한다(AssetSystem 24장 개정 9).
+  - 편집 데이터 판 7 때문에 지형 component의 너겟은 한 번 다시 만들어진다.
+  - 구워 넣은 레벨의 시험이 바깥 레벨의 스트리밍을 켜지 않아 굽는 경로를 거치지 않았다. 셀마다 메시가 붙는지 보도록 바꿨다.
+- 개정 270(2026-12-26): TN15f3 — Polyte 메시의 조합 머티리얼(16.5절, 미빌드).
+  - 레시피 마커를 `TerrainCombinationKind`(Heightmap, HeightmapHoles, Polyte)로 정하고 `TerrainPolyteCombination`이 component의 Polyte 조합을 고른다. Polyte를 켠 proxy의 레벨 태그가 그것도 낸다.
+  - 노드 없는 정적 스위치 `TerrainWeightmapUvScaleBias`를 켠 instance만 weightmap 좌표에 scale과 bias를 넣는다. 쿠킹의 번역 키가 이 스위치를 버리지 않는다.
+  - Polyte를 끈 프로필의 쿠킹은 `Polyte` 정점 입력을 뺀다. 렌더러는 `Polyte` 셰이더만 있는 머티리얼을 받고, `RenderInstancePolyteOnly` 행이 그것으로 그린다(Polyte 개정 30, Renderer 개정 901).
+  - 조합은 원본이 선언한 입자 정점 입력도 뺀다. 두 정점 입력의 weight를 GPU에서 견주는 시험은 장면이 있는 TN15f6으로 옮겼다.
+- 개정 271(2026-12-26): TN15f4 — 두 경로의 전환(16.6절, 미빌드).
+  - `TerrainPolyteChoice`가 프레임에 한 번 묶음마다 메시로 그릴 수 있는지 정한다. view는 보이는 행을 구한 직후 두 목록을 거르고, 그림자 view는 caster를 모을 때 거른다. 설계의 `TerrainDrawFrame::IsDrawnByPolyte`는 두지 않았다. 뒤의 pass가 모두 그 두 목록을 읽기 때문이다.
+  - 어떤 view나 그림자가 메시만 뺄 수 있는 플래그, 그리기 거리, 그림자 설정의 차이가 있으면 묶음을 heightmap으로 그린다.
+  - 가리키는 지형이 없는 메시는 그리지 않는다. `RenderInstancePolyteOnly`가 아닌 메시를 가리키면 Error다.
+  - 거리장, Radia 카드, voxel, 물체별 그림자, voxel 태양 그림자는 메시를 받지 않는다. 콘솔 변수 `terrain.render_polyte`를 더했다.
+- 개정 272(2026-12-26): TN15f5의 설계(16.7절)와 TN15f5a(미빌드).
+  - TN15f5를 셋으로 나눴다: 렌더 접점(f5a), `TerrainPolyteSystem`(f5b), 저장 전 처리와 상세 패널(f5c). 묶음의 상태 여덟과 해시 검사의 때를 정했다. 메시는 저장할 때 새로 생기고, 자동 저장의 사본은 묶음을 고치지 않는다.
+  - f5a: `RenderTerrainScene::SetPolyteMesh`와 `TerrainPolyteLinks`. 메시 인스턴스의 교체는 `terrainPolyteUpdates`로 같은 packet에 간다. 집기와 선택 외곽선은 거르기 전의 지형 목록(`editorTerrain`)으로 그린다.
+- 개정 273(2026-12-26): TN15f5b — `TerrainPolyteSystem`, `TerrainPolyteActor`, `TerrainPolyteComponent`(16.7절, 미빌드).
+  - 데이터가 바뀐 묶음은 연결만 끊고 메시는 남긴다. 칠하기나 undo 뒤에 같은 메시를 다시 읽지 않는다. 해시가 다르면 지운다.
+  - 머티리얼 조합을 얻지 못한 묶음과 Polyte 데이터가 없는 메시도 `Missing`이다. 렌더 자료가 아직 없는 묶음은 `Checking`이다.
+  - 섹션 머티리얼은 `MeshComponent::RenderMaterial`을 virtual로 바꿔 렌더 쪽에만 준다. 설계의 `SetRenderMaterials`는 두지 않았다.
+  - WPO Warning은 묶음을 만드는 저장 전 처리(TN15f5c)로 옮겼다.
+- 개정 274(2026-12-26): TN15f5b 리뷰 반영과 TN15f5c(16.3·16.5·16.7절, 미빌드).
+  - 레벨을 저장할 때 `SaveTerrainPolyteGroups`가 그 레벨의 묶음을 적는다. 지형 상세 패널의 "Polyte" 범주에 상태 줄이 생겼다.
+  - 구멍뿐인 묶음은 목록에서 빼지 않고 `isEmpty`로 적는다. 상태 `Empty`를 더했다.
+  - WPO가 있는 머티리얼의 Warning은 두지 않는다(UE와 같다). 도움말에 적는다.
+  - 리뷰 반영: 지형 하나의 실패가 다른 지형의 정리를 막지 않는다. 보지 못한 묶음은 끊는다. 다시 해도 같은 실패는 `Missing`으로 정하고 프레임을 돌리지 않는다. World API 밖에서 사라진 지형, component, 메시를 바로잡는다. 없는 메시는 에셋이 바뀌면 다시 찾는다. 바꾼 것이 없는 병합이 끝나도 기다리던 묶음이 다시 본다. 게임은 쿠킹되지 않은 메시를 지형마다 한 번 알린다.
+- 개정 275(2026-12-26): TN15f6 두 경로를 견주는 장면(16.11절)과 f5c 리뷰 반영(16.7절, 미빌드).
+  - `check_polyte_level.sh`가 산맥, 칠 weight, 구멍의 세 장면을 저장하고 쿠킹해 두 경로의 화면을 견준다. 어느 길로 그렸는지는 찍은 프레임의 수(`terrainPolyteRows`, `ScreenTerrainRows`)로 증명한다. 두 실행 모두 Deferred다.
+  - SandboxSource `--save-level-polyte`, `--save-level-terrain-material=<경로>`와 `SourceShowcase::Complete`, 머티리얼 `M_TerrainWeights`를 더했다.
+  - 리뷰 반영: 색인의 정리는 훑다가 실패한 다음이 아니라 훑기 전에 한다(World API 밖의 파괴는 번호를 올리지 않는다). 파괴를 기다리는 메시와 Actor도 사라진 것으로 본다.
+- 개정 276(2026-12-26): 3.10.4절에 열린 결함을 적었다 — `terrain-display`의 component 경계에 배경색 픽셀 하나가 보인다. 아는 것과 할 일만 적었고 고치지 않았다.
+- 개정 277(2026-12-26): 개정 276의 배경색 픽셀은 결함이 아니라 강제한 LOD 사이의 T자 이음매였다(3.10.4절). 정점의 격자 반올림까지 넣은 계산이 사진과 같은 픽셀 하나를 낸다. `TerrainDisplayJudge`가 표시 없는 화면에서 지형 안쪽 픽셀을 모두 보고 틈을 실패로 센다(7.8.6절).
+- 개정 278(2026-12-26): TN15의 render target 몫을 설계했다. 에셋과 GPU 자원은 새 문서 [Render target 텍스처](../RenderTargetTexture/README.ko.md)이고, 지형 쪽은 그 문서 9장의 TN15r1–r3이다. 구현은 아직 없다.
+- 개정 279(2026-12-26): 렌더러 장면 TB·TE의 시험을 고쳤다(Renderer 45.2.12·45.2.14절). 두 장면은 `--renderer-self-test`에만 있고 병합 뒤 한 번도 돌리지 않아, 트렁크에서 다른 세션이 실패를 찾았다. 지형을 push하기 전에는 `--self-test`와 함께 D3D12 `--renderer-self-test` 전체를 돌린다.
+- 개정 280(2026-12-26): TN15r1의 설계와 구현([17장](17-RenderTargets.ko.md), 미빌드). 콘솔 명령 `terrain.render_target.export_heights`, `import_heights`, `export_weights`, `import_weights`를 더했다.
+  - 명령줄의 출력(`TerrainCommandReport`)이 셸 문맥 대신 출력 함수를 갖는다. 콘솔 명령의 결과는 로그에 남는다.
+  - 남은 병합을 끝내는 코드(`FinishTerrainMerge`)를 파일 내보내기와 함께 쓴다.
+- 개정 281(2026-12-27): TN15r1의 리뷰를 반영했다(17.5·17.7·17.8절).
+  - 앞에서 실패해 남은 병합도 내보내기 전에 다시 한다. 파일 내보내기도 같다.
+  - 아무도 쓰지 않은 render target에서는 가져오지 않는다. 지형이 지우기 색의 한 높이로 덮였다.
+  - 병합한 값의 내보내기는 열린 Transaction이 닫힐 때까지 기다린다.
+- 개정 282(2026-12-27): TN15r2의 세부를 정했다(17.9절, TND51–TND54). 실행 중에 높이와 weight를 render target에 그린다. UE의 임시 atlas 대신 component마다 바로 그린다.
+- 개정 283(2026-12-27): grass의 화면 확인을 스크립트로 정했다(6.8.7절 6). 산맥 콘텐츠에 풀과 돌의 메시, 머티리얼, `TerrainGrassType` 둘, `M_TerrainMountainGrass`를 더하고 `check_grass_level.sh`가 저장부터 쿠킹한 게임의 화면까지 돌린다. glb를 쓰는 함수는 쇼케이스와 함께 쓰도록 `Tools/Mesh/glb_writer.py`로 옮겼다. (개정 280–282는 render target 작업 브랜치에 있다.)
+- 개정 284(2026-12-27): TN15r2를 구현했다(미빌드). `TerrainWorldSubsystem::RenderHeightmap`, `RenderWeightmap`, `RenderWeightmaps`, `LoadedTargetArea`다. 접점의 행 우선 순서와 모서리 규칙을 17.9.4·17.9.5절에 적었다.
+- 개정 285(2026-12-27): TN15r3의 세부를 정했다(17.10절, TND55–TND58). 텍스처 패치가 render target 에셋을 읽는다. 구현은 아직 없다.
+- 개정 286(2026-12-27): TN15r3을 구현했다(미빌드). `TerrainPatchTargets`가 render target을 읽고 `TerrainEditorPatchImages`가 텍스처 에셋과 같은 창구로 준다. 그린 적이 없는 render target은 `NotFound`, 읽는 중은 `NotReady`로 갈랐다.
+- 개정 287(2026-12-27): TN15r2 리뷰를 반영했다(미빌드). 범위에 닿지 않는 component의 텍스처를 묻지 않는다. `RGBA16Float`의 R을 65504에서 자른다. 비율이 1인 자리의 weight가 정점의 값과 byte까지 같다. 기록하다가 실패해도 대상이 읽는 상태로 돌아온다.
+- 개정 288(2026-12-27): TN15r3 리뷰를 반영했다(미빌드). 막힌 병합이 같은 그림을 다시 그려도 이어진다. 그린 render target은 패치가 쓰지 않게 돼도 레벨을 닫을 때까지 잡는다. 셸이 없으면 `Unsupported`다. 풀지 못한 까닭은 그릴 때마다 되풀이하지 않는다.
+- 개정 290(2026-12-26): 14.4.1절 — UI의 동적 머티리얼(UiToolkit UH6e1)을 런타임 머티리얼로 합치며 두 규칙을 더했다. 삽입 텍스처를 아직 준비되지 않은 에셋으로 바꾸면 부모 텍스처를 그리고, 부모의 교체가 기다리는 동안 바뀐 값은 옛 판의 배치로 보낸다. 14.4.2절의 `CreateRuntimeMaterial`·`RenderMaterial`은 virtual이다(월드 위젯이 재정의한다).
+- 개정 289(2026-12-27): 지형 콘텐츠를 새 프로젝트 `Programs/Sandbox/TestContentTerrain`으로 옮겼다(12.1.1절). 산맥 머티리얼이 GLES 미리보기 형식의 텍스처 16개를 넘어 `TestContent`에서는 쿠킹되지 않는다. (개정 284-288은 다른 브랜치에 있다.)
+  - 처음으로 쿠킹한 게임에서 풀과 돌, Polyte 지형의 화면을 보았다. 두 경로의 차이와 한도를 적었다(16.11절).
+  - 돌이 떠 보이는 것은 해의 첫 cascade가 넓어 그림자가 사라진 탓이었다. 산맥 장면의 해가 가까운 cascade를 좁히고 contact shadow를 쓴다. 돌은 더 깊이 묻는다(6.8.7절).
+  - `check_grass_level.sh`가 풀을 끄는 값을 고치고, 화면을 견주지 못한 때도 실패로 끝낸다. `compare_views.py`에 `--at-least`를 더했다.
+- 개정 291(2026-12-27): 화면 확인 스크립트 셋은 화면을 찍는 데까지만 한다. 저장소 규칙이 셸 스크립트의 Python 실행을 막는다. 두 벌을 견주는 명령과 한도는 스크립트 머리에 적고 따로 돌린다.
+- 개정 292(2026-12-27): TN15 스크립트 brush의 선행을 정했다(10.2절): Sparks의 EI13a와, render target에 그리는 함수의 스크립트 공개.
+- 개정 293(2026-12-27): 풀을 광선 추적 장면에 넣는 CVar `terrain.grass.ray_tracing`을 더했다(6.6절, RayScene 4.11절). 기본은 거짓이다. 지형 컴포넌트의 `visibleInRayTracing`도 따른다.
+- 개정 294(2026-12-27): 풀 화면 확인에서 나온 것을 고쳤다(6.8.7절 6). 돌의 머티리얼이 절벽 텍스처의 원래 색을 그대로 써서 주변보다 붉었다. Rock layer의 채도와 색을 쓴다. `check_grass_level.sh`는 Deferred로 찍는다. 해가 비탈을 스치면 그림자 맵의 bias가 돌 밑에 틈을 남기고, 그 틈은 contact shadow가 메우기 때문이다. contact shadow 길이는 레벨의 해에 저장되므로 레벨을 다시 저장해야 나온다.
+- 개정 295(2026-12-27): 단위 시험에서 나온 제품 오류 셋을 고쳤다. 음수 scale 지형은 병합이 만든 법선의 기울기가 틀어졌다: scale의 크기만 쓴다(5.3절 4). 다른 종류의 에셋이 아니라 값이 범위를 벗어난 물리 머티리얼(음수 마찰 등)을 읽으면 기본 재질로 바꾸지 않고 CorruptData로 멈춘다(`TerrainLayerReading`). 텍스처 패치를 Internal로 바꿀 때 지형이 담지 못하는 높이를 자르면 Warning을 남긴다(15장).
+- 개정 296(2026-12-28): 편집기 단위 시험에서 나온 제품 오류 일곱을 고쳤다.
+  - 더한 component가 이웃의 칠을 이어 받지 않아, 레벨을 다시 열 때 Error가 나고 왼쪽이나 위에 더한 칸은 이웃의 칠까지 지웠다: 겹치는 정점의 weight와 alpha를 이어 받는다(7.9.3절 더하기 2, `ContinueTerrainEdgeValues`).
+  - 텍스처 패치가 늘 `WrongContext`로 실패했다. 패치 컴포넌트를 읽는 중(`World::With`)에 에셋 패키지의 객체를 읽기 때문이다: 에셋을 여는 곳이 패키지 집합의 `ObjectAccessScope`를 연다(15.5절).
+  - 지형이나 패치를 옮긴 뒤의 병합이 옛 자리로 계산했다. 편집은 변환 전파를 프레임까지 미룬다: 병합 처리기가 처리하기 전에 `World::FlushDeferredEditEffects`를 부른다(5.4절).
+  - Terrain 도구 설정이 저장되지 않았다. 설정 struct를 클래스를 여는 함수로 열어 실패했다: `TypeRegistry::AcquireValueType`을 쓴다.
+  - edit layer를 합칠 때의 물음과 거절 글이 편집기를 끝냈다. 글의 작은따옴표 안 이름은 인자가 아니어서 넘긴 인자가 남는다: 작은따옴표를 두 번 쓰고, 글이 쓰지 않는 인자를 넘기지 않는다.
+  - 위, 앞, 옆에서 본 직교 화면에서 지형에 가린 spline 면이 골라졌다. 허용치가 ray 시작점까지의 거리에 비례했는데 직교 화면의 ray는 아주 먼 데서 시작한다: 직교 화면에서는 화면 픽셀 둘의 길이를 쓴다(8.12.5절).
+  - 코드 리뷰에서 더 찾은 것: 열어 둔 풀 종류를 World의 프레임 안에서 읽어 늘 `WrongContext`였다. 저장하지 않은 편집이 화면에 나오지 않고 그 종류의 풀을 놓지 못했다. 여기도 패키지 집합의 `ObjectAccessScope`를 연다(6.8.4절). 에셋을 열 수 없을 때의 오류는 `OpenAsset`의 것을 그대로 돌려준다.
+- 개정 297(2026-12-28): 편집기 단위 시험에서 나온 제품 오류를 더 고쳤다.
+  - 한글처럼 ASCII가 아닌 layer 이름은 파일 이름을 만들지 못해 layer 내보내기가 실패했다: 금지된 ASCII 글자만 바꾸고 나머지는 통째로 붙인다.
+  - Resize 도구의 줄이 패널에 하나도 나오지 않았다. 헤더 줄의 이름이 무효인 `Text()`라 배치 전체가 버려졌다. Total Components와 Selected Components 칸도 같은 까닭으로 없었다: 빈 글은 `ui::BlankIfEmpty`로 만든다.
+  - 거절한 Reinitialize Weights(담을 weight가 없다)가 바뀐 것 없는 undo를 남겼다: 담을 것을 먼저 견주고, 없으면 편집을 열지 않는다(15장).
+  - 코드 리뷰: edit layer 형식의 이름을 읽지 못하면 거절 글을 만들다가 에디터가 끝났다(무효인 `Text`는 글의 인자가 될 수 없다): 그때는 실패 글을 보인다.
+  - Resize의 실패 알림이 다른 도구로 바꿔도 남았다: 도구나 대상을 바꾸면 지운다.
+  - 읽지 못하던 텍스처 패치가 다시 읽혀도, 내용이 저장된 것과 같으면 미뤄 둔 병합이 예약만 남은 채 멈췄다: 다시 읽히면 남은 예약을 마저 처리한다(15.7절).
+- 개정 298(2026-12-28): 지형 component의 설정 가운데 렌더러에 가지 않던 셋을 잇는다. heightmap 경로는 양면 그림자(`castShadowTwoSided`)와 거리장 조명(`affectDistanceFieldLighting`)을 보내지 않아 늘 기본값이었다. Polyte 메시는 양면 그림자와 custom depth의 stencil 쓰기 마스크를 받지 않았다(16.7절).
+- 개정 299(2026-12-28): 지형을 런타임 가상 텍스처에 그린다(TN15의 가상 텍스처 항목, [가상 텍스처](../VirtualTexture/README.ko.md) VT6). 공유 속성 여섯을 더했다(2.5절). 렌더러가 기다리던 구멍 weightmap을 보낸다(3.10.2절). 전에는 거리장과 Radia 카드가 지형의 구멍을 막았다.
+- 개정 300(2026-12-28): TN15 스크립트 brush의 설계를 쓰고 교차 검증을 반영했다(18장, TND59–TND68 — 바뀐 것은 18.13절). 선행인 EI13a와 RT7이 끝났다.
+- 개정 301(2026-12-28): TN15s2 구현. 스크립트 brush의 결과를 저장하고 병합에 넣는다(18.5절).
+  - 편집 소스의 판 8: component마다 edit layer별 결과의 행(2.3절 7).
+  - 낡음을 둘로 나눴다: 병합이 아는 입력의 낡음과 에디터가 아는 brush의 낡음.
+  - weight 섞기 방식 `Replace`, 합성 읽기의 끝 `TerrainCombinedEnd`.
+  - 거절: brush가 붙은 layer의 Collapse, 결과가 낡은 지형의 Collapse All과 Resize와 쿠킹. Collapse All은 결과를 굽고 brush를 뗀다.
+- 개정 302(2026-12-28): TN15s3 구현. 에디터가 스크립트 brush를 그려 결과를 넣는다(18.6절, 18.7절).
+  - 낡은 단을 아래 layer부터 하나씩 돌리는 `TerrainEditorBrushes`, 그리는 쪽의 가상 클래스 `TerrainBrushRenderer`, 콘솔 명령 `terrain.update_brushes`.
+  - 단의 상태 해시와, 그것으로 저장된 결과를 견주는 `TerrainBrushStates`.
+  - 해시를 내는 때, 장치를 잃었을 때 다시 하는 횟수, 끄는 동안의 규칙을 18장에 적었다.
+- 개정 303(2026-12-28): TN15s3 리뷰 반영(18.5–18.7절).
+  - 낡은 까닭 둘을 따로 저장한다. 합쳐서 저장하면 레벨을 다시 연 뒤 입력이 낡은 결과를 맞는 것으로 보았다.
+  - 막힌 병합을 프레임마다 다시 예약하지 않는다. 두 종류를 바꾸며 스스로 바뀌는 brush가 끝없이 돌지 않는다.
+  - 실패를 거두는 때, 다시 해 보는 때, 알리는 횟수를 정했다. 실패한 단도 render target을 놓는다.
+  - 로드되지 않은 region의 줄을 뺐다. 에디터는 레벨을 통째로 연다(9.8절).
+- 개정 304(2026-12-29): TN15s4 — Sparks에서 그리는 지형 brush. 새 모듈 `ScriptTerrain`(`TerrainBrush.Input`, `Output`), `ScriptRenderingBridge::HoldTarget`, `ScriptRuntime::ClassCodeHash`, 에디터의 `TerrainBrushScripts`와 `EditorTick`(18.6–18.8절). `EditorTick`은 열린 편집이 있으면 미루고, 놓는 render target은 먼저 1×1로 줄인다.
+- 개정 305(2026-12-29): TN15s4 리뷰 반영(18.6절, 18.7절).
+  - `EditorTick`에서 프레임마다 스스로 바뀌는 brush의 결과도 들어간다. 도는 동안 상태가 바뀐 결과를 버리지 않고 넣은 뒤 이어서 돈다. 단의 brush 목록이 달라졌을 때만 버린다.
+  - 같은 실패를 되풀이해 알리지 않는 규칙을 모든 실패로 넓혔다.
+  - 스크립트 session의 확장 상한을 8에서 16으로 올렸다. `ScriptTerrain`이 더해져 디버그 확장이 들어갈 자리가 없었다.
+- 개정 306(2026-12-29): TN15s5 화면의 세부(18.10절): 도구가 누름을 선택에 넘기는 때, gizmo와 편집 명령, 목록의 칸과 메뉴, 알림의 차례.
+- 개정 307(2026-12-29): TN15s5 리뷰 반영(18.10절): 상태가 입력 없이 패널에 닿음, 지형의 brush를 읽지 못했을 때의 알림, 고른 클래스를 비울 수 있는 때, 토글과 Show Only의 대상, 까닭이 없어지는 때. 메뉴의 Duplicate는 Actor 복제 기능(RocksStrata 59장)과 함께 더한다.
+  - 실패는 다시 그리는 동안에도 남고 성공하거나 다시 해 보라고 하면 없어진다(18.6절). 프레임마다 스스로 바뀌는 brush에서 화면이 깜박이지 않는다.
+- 개정 308(2026-12-29): TN15s6(18.6절, 18.8절, 18.11절): 단의 구간별 시간을 `LastRun()`과 Debug 로그에 적음, 측정에서 올리기와 읽기를 가르는 법, Sparks 예제의 네 함수가 `Result<void>`를 돌려줌, 목록 메뉴의 Duplicate(Actor 복제 — RocksStrata 59장). 예제 `CraterBrush`는 TestContentTerrain에 있다.
+- 개정 309(2026-12-29): 지형의 복제(AD3)를 설계했다(19장). 교차 검증을 반영했다. 큰 지형의 삭제와 undo가 구조 기록의 기본 한도에 걸리는 결함을 찾아 함께 고치기로 했다(19.4절).
+- 개정 310(2026-12-29): 지형의 복제를 구현했다(19장, AD3a–AD3c). undo 기록의 스냅샷 예산을 256 MiB로 올리고, 혼자서 예산을 넘은 기록을 버릴 때 Warning을 남긴다(19.4절).
+- 개정 311(2026-12-30): 도는 동안 바뀐 brush의 결과를 넣은 프레임에 낡음을 바로 적는다(18.6절). 전에는 다음 프레임의 견주기까지 맞는 결과로 남아, 그 사이에 저장하면 쿠킹이 낡은 결과를 받았다.

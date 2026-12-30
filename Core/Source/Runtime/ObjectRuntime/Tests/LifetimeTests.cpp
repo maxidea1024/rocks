@@ -5,6 +5,8 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 
+namespace lifetime_tests_file {
+
 namespace {
 
 using namespace rocks;
@@ -57,7 +59,7 @@ TEST(ObjectRootCloneAndWeakPromotionPreserveStorage) {
         auto root = registry.NewObject<LifetimeProbe>(access, LifetimeType);
         REQUIRE(root.IsOk());
         const ObjectHandle handle = root.Value().Handle();
-        WeakRef<LifetimeProbe> weak(handle);
+        WeakObjectRef<LifetimeProbe> weak(handle);
         auto clone = root.Value().Clone();
         REQUIRE(clone.IsOk());
         root.Value().Reset();
@@ -303,3 +305,4 @@ TEST(ObjectDestructorRunsOutsideGateAndRejectsNestedCollection) {
 
     CHECK(allocator.Stats().liveAllocations == 0);
 }
+} // namespace lifetime_tests_file

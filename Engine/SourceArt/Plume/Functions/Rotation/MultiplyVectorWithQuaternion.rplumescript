@@ -1,0 +1,176 @@
+// MultiplyVectorWithQuaternion: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id d3f77936-b4d3-48c1-9d83-71043d7a9593.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "40805781-557b-4e2c-a20e-49e90897311d",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "keywords": "Rotate",
+      "description": "Rotates a vector by a quaternion.",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "2b30486c-d6e2-4433-b8ba-651577678b8e",
+    "graphs": [
+      {
+        "id": "2b30486c-d6e2-4433-b8ba-651577678b8e",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "9e76a341-4323-43b7-85e8-d9b3fb33e143",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "ac55be45-4159-4ae3-a21e-312721928722",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Quaternion",
+                "type": "quat",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "7513d06c-734c-447f-a923-9a43c579cf7c",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "float3 q = Q.xyz;\nfloat w = Q.w;\nResult = q * (dot(q, V) * 2.0f) + (w * w - dot(q, q)) * V + cross(q, V) * (w * 2.0f);",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "V",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Q",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Result",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "8b1c01d0-b464-408c-9126-d29e2cb94e68",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 700.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "9e76a341-4323-43b7-85e8-d9b3fb33e143",
+              "Output"
+            ],
+            "to": [
+              "7513d06c-734c-447f-a923-9a43c579cf7c",
+              "V"
+            ]
+          },
+          {
+            "from": [
+              "ac55be45-4159-4ae3-a21e-312721928722",
+              "Output"
+            ],
+            "to": [
+              "7513d06c-734c-447f-a923-9a43c579cf7c",
+              "Q"
+            ]
+          },
+          {
+            "from": [
+              "7513d06c-734c-447f-a923-9a43c579cf7c",
+              "Result"
+            ],
+            "to": [
+              "8b1c01d0-b464-408c-9126-d29e2cb94e68",
+              "Vector"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,23 @@
+# CVar fields (ScriptRuntime 21-EI5d 25.9 d4-D1): '@cvar("name", Help: "...", Min:, Max:)' on a WorldService 'var' field of
+# type bool, int, float or string. The name comes first and is not empty, 'Help:' is required and not empty, the range is for
+# number fields only (integers for 'int') with Min <= Max, the initial value folds to a constant, the field is read-only for
+# scripts, and '@edit', '@save' and '@net' cannot be combined with it.
+error S0704 15:9
+error S0704 16:9
+error S0623 21:5
+error S0623 22:11
+error S0623 23:5
+error S0623 24:24
+error S0623 25:11
+error S0623 26:11
+error S0623 27:29
+error S0623 28:29
+error S0623 29:29
+error S0623 30:34
+error S0623 31:37
+error S0621 32:5
+error S0621 33:5
+error S0621 34:5
+error S0621 35:5
+error S0621 36:5
+error S0510 37:48

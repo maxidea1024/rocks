@@ -1,0 +1,121 @@
+// Texture streaming test: the wall that receives the shadow of the masked panel (Docs/Design/TextureStreaming 5.9.2).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "c026d9fd-59bf-512e-b659-9828b33c0e57",
+    "graphs": [
+      {
+        "id": "c026d9fd-59bf-512e-b659-9828b33c0e57",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "bcc61d83-f869-573b-9322-e3bf4088d24a",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "8438af82-4049-5e0c-916b-165b73babdc3",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "7a4d9620-49ec-5608-9a55-ddbae2cc0399",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.5,
+                  "g": 0.5,
+                  "b": 0.5,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "f68112cd-7c6e-5827-833e-c56678662b19",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          },
+          {
+            "id": "219b402a-517e-5e00-a85f-c60b518a4a20",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "7a4d9620-49ec-5608-9a55-ddbae2cc0399",
+              "Result"
+            ],
+            "to": [
+              "8438af82-4049-5e0c-916b-165b73babdc3",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "f68112cd-7c6e-5827-833e-c56678662b19",
+              "Result"
+            ],
+            "to": [
+              "8438af82-4049-5e0c-916b-165b73babdc3",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "219b402a-517e-5e00-a85f-c60b518a4a20",
+              "Result"
+            ],
+            "to": [
+              "8438af82-4049-5e0c-916b-165b73babdc3",
+              "Specular"
+            ]
+          },
+          {
+            "from": [
+              "8438af82-4049-5e0c-916b-165b73babdc3",
+              "Result"
+            ],
+            "to": [
+              "bcc61d83-f869-573b-9322-e3bf4088d24a",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

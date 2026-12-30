@@ -1,0 +1,41 @@
+// 전역 거리장 추적 대조 CS다(엔진 셰이더 타입 GlobalDistanceFieldTraceSampleCompute — Docs/Design/Renderer 37.5d절
+// 4). 소비 셰이더와 같은 함수를 부른다. 시험과 진단이 쓴다.
+//
+// 버퍼는 raw(ByteAddressBuffer)다:
+//   - globalFieldTraceInputs: 광선마다 (카메라에 상대적인 시작 xyz, 최소 거리), (방향 xyz, 최대 거리), (걸음 배율,
+//     최소 걸음 배율, 시작 치우침, 끝 치우침), (잡음 픽셀 xy, 처음의 가장 먼 거리, 표지: 1 표면 거리로 넓힘, 2 흐린
+//     투명, 4의 배수는 잡음 프레임) — 64 byte,
+//   - globalFieldTraceResults: 광선마다 (맞음 0·1, 거리, clipmap, 걸음 수)와 (넓힌 양, 0, 0, 0) — 32 byte.
+// root 상수 GlobalDistanceFieldSampleRoot(C++ GlobalDistanceFieldSampleConstants): sampleControl = (광선 수, 0, 0, 0).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldTraceSampleParameters.rsh"
+#include "/Engine/Generated/RendererShaders/GlobalDistanceFieldSampleConstants.rsh"
+#include "/Engine/Private/DistanceField/GlobalDistanceFieldTrace.rsh"
+
+[numthreads(64, 1, 1)]
+void GlobalDistanceFieldTraceSampleCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint index = UnwrapDispatchThreadId(groupId, groupIndex, 64u);
+    if (index < GlobalDistanceFieldSampleRoot.sampleControl.x) {
+        const float4 start = asfloat(globalFieldTraceInputs.Load4(index << 6u));
+        const float4 direction = asfloat(globalFieldTraceInputs.Load4((index << 6u) + 16u));
+        const float4 scales = asfloat(globalFieldTraceInputs.Load4((index << 6u) + 32u));
+        const float4 noise = asfloat(globalFieldTraceInputs.Load4((index << 6u) + 48u));
+        const uint flags = uint(noise.w);
+        GlobalDistanceFieldRay ray = MakeGlobalDistanceFieldRay(start.xyz, direction.xyz, start.w, direction.w);
+        ray.stepScale = scales.x;
+        ray.minStepScale = scales.y;
+        ray.startBias = scales.z;
+        ray.endBias = scales.w;
+        ray.expandsByRayDistance = (flags & 1u) == 0u;
+        ray.initialSurfaceDistance = noise.z;
+        ray.ditheredTransparency = (flags & 2u) != 0u;
+        ray.noisePixel = noise.xy;
+        ray.noiseFrame = flags >> 2u;
+        const GlobalDistanceFieldHit hit = TraceGlobalDistanceField(ray);
+        globalFieldTraceResults.Store4(
+            index << 5u,
+            asuint(float4(hit.found ? 1.0 : 0.0, hit.distanceAlong, float(hit.clipmap), float(hit.steps))));
+        globalFieldTraceResults.Store4((index << 5u) + 16u, asuint(float4(hit.expanded, 0.0, 0.0, 0.0)));
+    }
+}

@@ -1,0 +1,79 @@
+// 표본 하나를 이력에 섞는다(엔진 셰이더 타입 PathTracingAccumulateCompute — Docs/Design/RayScene 10.7절). 색은 노출을 곱하지
+// 않은 평균이고 알파는 holdout이 가린 비율의 평균이다(13.12절). 둘째 그림은 배경의 투과의 평균과 깊이다. 깊이는 평균 내지 않고 가장 가까운 값을
+// 남긴다(UE WriteDepth). 적응 표본이면 픽셀의 표본 수로 섞고 통계도 쌓으며, 쉰 픽셀은 이력을 그대로 옮긴다(11.4절).
+// 잡음 제거의 안내 그림도 같은 비율로 평균 낸다(11.5절).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Common/ComputeDispatch.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingParameters.rsh"
+#include "/Engine/Generated/RendererShaders/PathTracingConstants.rsh"
+
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+#include "/Engine/Private/Math/ScalarMath.rsh"
+#include "/Engine/Private/PathTracing/PathTracingCommon.rsh"
+#include "/Engine/Private/PathTracing/PathTracingGuides.rsh"
+#include "/Engine/Private/PathTracing/PathTracingHoldout.rsh"
+#include "/Engine/Private/RayTracing/RayPath.rsh"
+
+// 새 표본을 더한 통계다(배치는 PathTracingAdaptive.rsh). 투과와 가린 비율의 분산은 지난 평균과의 차이로 이어 구한다(Welford).
+float4 AddPathStats(float4 stats, float luminance, float behindChange, float ratio) {
+    const float2 moments = lerp(stats.xy, float2(luminance, luminance * luminance), ratio);
+    const float spread = (1.0 - ratio) * (stats.w + ratio * behindChange * behindChange);
+    return float4(moments, stats.z + 1.0, spread);
+}
+
+[numthreads(64, 1, 1)]
+void PathTracingAccumulateCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const uint slot = UnwrapDispatchThreadId(groupId, groupIndex, RayHitGroupSize);
+    if (slot < PathTracingRoot.pathTracingState.y) {
+        const uint2 pixel = PathTracingPixelOf(slot);
+        const float4 light = asfloat(pathTracingLights.Load4(slot * PathTracingLightBytes));
+        const RayPath path = LoadRayPath(rayPaths, slot);
+        const float3 background = path.background ? path.weight : float3(0.0, 0.0, 0.0);
+        // 한 표본이 유한하지 않으면 그 픽셀의 평균이 영영 망가지므로 버린다.
+        const float held = LoadPathHoldout(pathTracingLights, slot);
+        float4 color = float4(IsFiniteValue(light.xyz) ? light.xyz : float3(0.0, 0.0, 0.0), held);
+        float4 behind = float4(background, light.w);
+        const float luminance = Luminance(color.rgb);
+        float4 stats = float4(luminance, luminance * luminance, 1.0, 0.0);
+        PathGuides guides = (PathGuides)0;
+        if (PathTracingHas(PathTracingGuides)) {
+            guides = LoadPathGuides(pathTracingLights, slot);
+        }
+
+        if (PathTracingHas(PathTracingBlendsHistory)) {
+            const float4 previousColor = pathTracingHistoryColor.Load(int3(pixel, 0));
+            const float4 previous = pathTracingHistoryBackground.Load(int3(pixel, 0));
+            const bool adaptive = PathTracingHas(PathTracingAdaptive);
+            const float4 previousStats =
+                adaptive ? pathTracingHistoryStats.Load(int3(pixel, 0)) : float4(0.0, 0.0, 0.0, 0.0);
+            const float ratio = adaptive ? 1.0 / (previousStats.z + 1.0) : PathTracingRoot.pathTracingScale.w;
+            const float change = max(abs(PathMean(background - previous.rgb)), abs(held - previousColor.a));
+            stats = AddPathStats(previousStats, luminance, change, ratio);
+            color = lerp(previousColor, color, ratio);
+            behind = float4(lerp(previous.rgb, behind.rgb, ratio), max(previous.a, behind.a));
+            const float3 previousAlbedo = pathTracingHistoryAlbedo.Load(int3(pixel, 0)).rgb;
+            const float3 previousNormal = pathTracingHistoryNormal.Load(int3(pixel, 0)).rgb;
+            guides.albedo = lerp(previousAlbedo, guides.albedo, ratio);
+            guides.normal = lerp(previousNormal, guides.normal, ratio);
+            if (IsRestingRayPath(path)) {
+                color = previousColor;
+                behind = previous;
+                stats = previousStats;
+                guides.albedo = previousAlbedo;
+                guides.normal = previousNormal;
+            }
+        }
+
+        pathTracingColorOutput[pixel] = color;
+        pathTracingBackgroundOutput[pixel] = behind;
+        if (PathTracingHas(PathTracingAdaptive)) {
+            pathTracingStatsOutput[pixel] = stats;
+        }
+
+        if (PathTracingHas(PathTracingGuides)) {
+            pathTracingAlbedoOutput[pixel] = float4(guides.albedo, 0.0);
+            pathTracingNormalOutput[pixel] = float4(guides.normal, 0.0);
+        }
+    }
+}

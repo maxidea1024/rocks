@@ -1,0 +1,7 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "ServerKit",
+  "modules": [ { "name": "ServerKitRuntime", "type": "ServerOnly" } ]
+}

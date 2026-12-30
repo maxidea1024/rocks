@@ -1,0 +1,31 @@
+// 장면 색 복사 PS다(엔진 셰이더 타입 SceneColorCopyPixel·SceneColorCopyMsaaPixel — Docs/Design/Renderer
+// 28.7절 RS5f, UE TranslucentRendering.cpp AddCopySceneColorPass·TranslucentLightingShaders.usf
+// CopySceneColorMain의 부호화 판). FullscreenTriangleVertex와 짝이고 대상은 RGBA8Unorm 복사본(장면
+// extent, view 사각형만 쓴다 — 블렌드 없음)이다. 입력 장면 색의 같은 texel(UE point clamp, 픽셀
+// 중심)을 부호화한다.
+// MSAA 판(퍼뮤테이션 MSAA_SAMPLE_COUNT 2·4)은 표본을 Load해 색 resolve와 같은 식(MsaaResolveColor.rsh)으로
+// 섞은 뒤 부호화한다(UE는 resolve 뒤 SceneColor.Resolve를 복사 — 값이 같다). 픽셀 빈도 PS라 표본 빈도
+// shading이 필요 없다.
+
+#include "/Engine/Private/Translucency/SceneColorEncoding.rsh"
+#if defined(MSAA_SAMPLE_COUNT)
+#include "/Engine/Generated/RendererShaders/SceneColorCopyMsaaParameters.rsh"
+#include "/Engine/Private/Utility/MsaaResolveColor.rsh"
+
+float4 SceneColorCopyMsaaPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    [unroll]
+    for (int index = 0; index < MSAA_SAMPLE_COUNT; ++index) {
+        MsaaResolveColorAccumulate(sceneColorInput.Load(pixel, index), MSAA_SAMPLE_COUNT, sum);
+    }
+
+    return SceneColorCopyEncode(MsaaResolveColorFinish(sum));
+}
+#else
+#include "/Engine/Generated/RendererShaders/SceneColorCopyParameters.rsh"
+
+float4 SceneColorCopyPixel(float4 svPosition : SV_Position) : SV_Target0 {
+    return SceneColorCopyEncode(sceneColorInput.Load(int3(int2(svPosition.xy), 0)));
+}
+#endif

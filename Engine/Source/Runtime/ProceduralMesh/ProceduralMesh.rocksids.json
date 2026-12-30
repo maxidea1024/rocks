@@ -1,0 +1,439 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralCollisionConvex::points",
+      "id": "2c08d47e5b9e4cfbb34ee17d5c153614",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshComponent::collisionConvexes_",
+      "id": "cee601763b084c1b928de16a5ef4ea98",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshComponent::sections_",
+      "id": "cb5b174c072840f3a2b4830de55a8e76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshComponent::useAsyncCooking_",
+      "id": "9c141b5503ff47ed8e31f5b4c7a2c452",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshComponent::useComplexAsSimpleCollision_",
+      "id": "c20003e805ff4da0ba0b392af355a30d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshSection::collisionEnabled",
+      "id": "8c86855620b0419d8efcf32059fb6230",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshSection::indices",
+      "id": "45dc416a86894dbea35b18d5384f6ef4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshSection::vertices",
+      "id": "be86b24c063242e1bb8d7db85a8c1b15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshSection::visible",
+      "id": "d6b0470ebce24812ba9c791d48df5834",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshTangent::direction",
+      "id": "17d1ca437765471eb785de0f3256519a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshTangent::flipBitangent",
+      "id": "14025c0f057f496585da1d51694e15f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::color",
+      "id": "9ea3a572cc2640c3a7f2e1456580ced5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::normal",
+      "id": "a27f7e72399b429999087e8f1c3c8b0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::position",
+      "id": "0288eb20cc7643e08f89dcf8cf2b4d2f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::tangent",
+      "id": "ec929c5515c040bba6b0871c72829650",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::uv0",
+      "id": "c90aa61788fc41d588ef0137ca098503",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::uv1",
+      "id": "1200866651ed43d4a5c020b4cae346c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::uv2",
+      "id": "8d30f0a928a642768af442337e4ba69a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ProceduralMeshVertex::uv3",
+      "id": "ca7346b3824641f096df818ed832c8a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeCollisionMeshComponent::useAsyncCooking_",
+      "id": "50f1bae31ab1486690c4c7c1380cf550",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ClearAllMeshSections",
+      "id": "1c56182b5aef4a5c863c2dc5d406dd42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ClearCollisionConvexMeshes",
+      "id": "6a7187194b8849a59da06d08bbb52cb7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ClearMeshSection",
+      "id": "e9c2052681cd48b2b9101fc405a01f2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::IsCollisionPending",
+      "id": "47ade183869846d4880ac4ff10d8c225",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::IsMeshSectionVisible",
+      "id": "708bf28b621041b98d28039017085263",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::RecalculateMeshSectionTangents",
+      "id": "be26332e86d549168759d4d25f91a5e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptAddCollisionConvexMesh",
+      "id": "eecf66cde9174e8a82daf842ed5c46d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptCreateMeshSection",
+      "id": "aa90644b7529425ab3661717d5c3ad97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptMeshSectionColors",
+      "id": "f2b2110b998b4d558857d2361adaef5c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptMeshSectionIndices",
+      "id": "6e3fd79c45634483b4090b85b6cb8e17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptMeshSectionNormals",
+      "id": "a7bb8fdc0007445d81d4212bb48604b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptMeshSectionPositions",
+      "id": "868970721dce42b19196dce324064253",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptMeshSectionTangents",
+      "id": "c7c127ca6cc14d8e98cb228e3e7074e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptMeshSectionUvs",
+      "id": "dd305031df944733bb1c365ba7c8b79f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptNumSections",
+      "id": "d43f9dd0a08e4da78da4e89579d602dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptSetMeshSectionColors",
+      "id": "cb7b358ed2864dfebefdd4016d0be626",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptSetMeshSectionTangents",
+      "id": "4bf2bc823e5e4a0583dfa8a4194f2e10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptSetMeshSectionUvs",
+      "id": "d82b3fc860e345d78fed880e0ee19b10",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::ScriptUpdateMeshSection",
+      "id": "e15d415594104deb94b015df16d02809",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::SectionFromCollisionFace",
+      "id": "813bf111367d4a75ae4ae72425da2f79",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::SetMeshSectionVisible",
+      "id": "11a760286b654dc2adef5cd352b003a9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::SetUseAsyncCooking",
+      "id": "e392b24dd0ab42faab3dd38ffc0d916c",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::SetUseComplexAsSimpleCollision",
+      "id": "0ab73ba099804985bc04920928faac13",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::UsesAsyncCooking",
+      "id": "e2b41d62eca7401c845408e0be31a1f5",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshComponent::UsesComplexAsSimpleCollision",
+      "id": "b83a9406319842c3bdea7ef90c7223f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshSystem::CopyFromStaticMesh",
+      "id": "2ef5d75edac246188feedb25d1411f4a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshSystem::CreateBox",
+      "id": "777b7380baf9424f85d578812a5f70f6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshSystem::CreateGrid",
+      "id": "82d05a47a885486ab6457bcd05fd4f33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshSystem::CreateSplitGrid",
+      "id": "c7bc48a2fbfd42f08660fdd18108b08a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshSystem::GridTriangles",
+      "id": "db4064b35e564fa596249cd33161bc58",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::ProceduralMeshSystem::Slice",
+      "id": "c7cc32e944544a8b8d71861862974403",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::RuntimeCollisionMeshComponent::IsCollisionPending",
+      "id": "df8e7f6a351c4094888bfa3333bc8228",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::RuntimeCollisionMeshComponent::SetUseAsyncCooking",
+      "id": "df002c5299a84768b590ab346ae07917",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::RuntimeCollisionMeshComponent::UsesAsyncCooking",
+      "id": "f6ff0a590a17407d9aa6fc733b38aefc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralCollisionConvex",
+      "id": "766e5d02749c4bafa49dd23900685982",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshCapOption",
+      "id": "6b83c1868c3146959e2d58f9f26a36e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshComponent",
+      "id": "ecd4da79c4f34227b8d26f06e6a0a006",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshSection",
+      "id": "dae10558cce34a7ea809e978119c293b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshSystem",
+      "id": "c66b69fc03c741e893afc31bc99168b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshTangent",
+      "id": "054fa6aa96444e348baca368b6ac3f8d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ProceduralMeshVertex",
+      "id": "0c15adeec0ed46079c48fe2d807b3d83",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RuntimeCollisionMeshComponent",
+      "id": "8ed21771139b47dda5a0f43d728757c8",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

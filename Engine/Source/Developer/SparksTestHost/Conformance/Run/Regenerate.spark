@@ -1,0 +1,33 @@
+enum Mode {
+    Calm,
+    Busy
+}
+
+open class Base : ScriptableComponent {
+    var Shared = 1;
+}
+
+class Mover : Base {
+    var Speed = 1;
+    var Mood = Mode.Calm;
+    var Count = 0;
+    var Moniker = "a";
+    var Untouched = 3;
+    var Pal: Mover?;
+    var Tags: Array<int> = [];
+    var Gone = 9;
+    var Hum: LoopHandle?;
+    @edit var Cue: SoundAsset;
+
+    fn Fill(other: Mover) {
+        Shared = 2;
+        Speed = 5;
+        Mood = Mode.Busy;
+        Count = 7;
+        Moniker = "b";
+        Pal = other;
+        Tags = [4, 5];
+        Gone = 10;
+        Hum = World.Audio.StartLoop(Cue);
+    }
+}

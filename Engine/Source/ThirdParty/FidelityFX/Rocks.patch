@@ -1,0 +1,127 @@
+diff --git a/Kits/FidelityFX/api/internal/gpu/ffx_core.h b/Kits/FidelityFX/api/internal/gpu/ffx_core.h
+index fdeecf6..99e7819 100644
+--- a/Kits/FidelityFX/api/internal/gpu/ffx_core.h
++++ b/Kits/FidelityFX/api/internal/gpu/ffx_core.h
+@@ -48,7 +48,7 @@
+ #if !defined(FFX_CORE_H)
+ #define FFX_CORE_H
+ 
+-#ifdef __hlsl_dx_compiler
++#ifdef ROCKS_COMPILER_DXC /* Rocks: was __hlsl_dx_compiler */
+ #pragma dxc diagnostic push
+ #pragma dxc diagnostic ignored "-Wambig-lit-shift"
+ #endif  //__hlsl_dx_compiler
+@@ -73,7 +73,7 @@
+     #include "ffx_core_portability.h"
+ #endif // #if defined(FFX_GPU)
+ 
+-#ifdef __hlsl_dx_compiler
++#ifdef ROCKS_COMPILER_DXC /* Rocks: was __hlsl_dx_compiler */
+ #pragma dxc diagnostic pop
+ #endif  //__hlsl_dx_compiler
+ 
+diff --git a/Kits/FidelityFX/api/internal/gpu/ffx_core_hlsl.h b/Kits/FidelityFX/api/internal/gpu/ffx_core_hlsl.h
+index d617c5b..6689d96 100644
+--- a/Kits/FidelityFX/api/internal/gpu/ffx_core_hlsl.h
++++ b/Kits/FidelityFX/api/internal/gpu/ffx_core_hlsl.h
+@@ -46,7 +46,7 @@
+ /// A define for abstracting select functionality for pre/post HLSL 21
+ ///
+ /// @ingroup HLSLCore
+-#if __HLSL_VERSION >= 2021
++#if ROCKS_HLSL2021 /* Rocks: was __HLSL_VERSION >= 2021 */
+ 
+ #define FFX_SELECT(cond, arg1, arg2) select(cond, arg1, arg2)
+ 
+diff --git a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_luma_pyramid.h b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_luma_pyramid.h
+index 87cf23e..6476afc 100644
+--- a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_luma_pyramid.h
++++ b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_luma_pyramid.h
+@@ -168,7 +168,7 @@ FfxFloat16x4 SpdReduce4H(FfxFloat16x4 v0, FfxFloat16x4 v1, FfxFloat16x4 v2, FfxF
+ }
+ #endif
+ 
+-#include "spd/ffx_spd.h"
++#include "../spd/ffx_spd.h"
+ 
+ void ComputeAutoExposure(FfxUInt32x3 WorkGroupId, FfxUInt32 LocalThreadIndex)
+ {
+diff --git a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_rcas.h b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_rcas.h
+index 60b7014..219bdcd 100644
+--- a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_rcas.h
++++ b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_rcas.h
+@@ -25,7 +25,7 @@
+ 
+ #include "../../../../../api/internal/gpu/ffx_core.h"
+ 
+-#if FFX_HALF && defined(__XBOX_SCARLETT) && defined(__XBATG_EXTRA_16_BIT_OPTIMISATION) && (__XBATG_EXTRA_16_BIT_OPTIMISATION == 1)
++#if 0 /* Rocks: Xbox-only path; compiler built-in names are not allowed in conditions */
+     #define FSR_RCAS_PREFER_PAIRED_VERSION 1
+ #else
+     #define FSR_RCAS_PREFER_PAIRED_VERSION 0
+@@ -50,7 +50,7 @@ void WriteUpscaledOutput(FFX_MIN16_U2 iPxHrPos, FfxFloat32x3 fUpscaledColor)
+         b = FfxFloat16x2(b * e);
+     }
+ 
+-	#include "fsr1/ffx_fsr1.h"
++	#include "../fsr1/ffx_fsr1.h"
+ 	
+ 	void CurrFilterPaired(FFX_MIN16_U2 pos)
+     {
+@@ -78,7 +78,7 @@ void WriteUpscaledOutput(FFX_MIN16_U2 iPxHrPos, FfxFloat32x3 fUpscaledColor)
+     }
+     void FsrRcasInputF(inout FfxFloat32 r, inout FfxFloat32 g, inout FfxFloat32 b) {}
+ 
+-    #include "fsr1/ffx_fsr1.h"
++    #include "../fsr1/ffx_fsr1.h"
+ 
+     void CurrFilter(FFX_MIN16_U2 pos)
+     {
+diff --git a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_sample.h b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_sample.h
+index 8d59412..ab76ba0 100644
+--- a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_sample.h
++++ b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_sample.h
+@@ -170,7 +170,7 @@ FFX_MIN16_F Lanczos2ApproxSqNoClamp(FFX_MIN16_F x2)
+     return (FFX_MIN16_F(25.0f / 16.0f) * a * a - FFX_MIN16_F(25.0f / 16.0f - 1)) * (b * b);
+ }
+ 
+-#if defined(__XBOX_SCARLETT) && defined(__XBATG_EXTRA_16_BIT_OPTIMISATION) && (__XBATG_EXTRA_16_BIT_OPTIMISATION == 1)
++#if 0 /* Rocks: Xbox-only path; compiler built-in names are not allowed in conditions */
+ FFX_MIN16_F2 PairedLanczos2ApproxSqNoClamp(FFX_MIN16_F2 x2)
+ {
+     // Xbox ATG (Pavel):
+@@ -202,7 +202,7 @@ FFX_MIN16_F Lanczos2ApproxSq(FFX_MIN16_F x2)
+     return Lanczos2ApproxSqNoClamp(x2);
+ }
+ 
+-#if defined(__XBOX_SCARLETT) && defined(__XBATG_EXTRA_16_BIT_OPTIMISATION) && (__XBATG_EXTRA_16_BIT_OPTIMISATION == 1)
++#if 0 /* Rocks: Xbox-only path; compiler built-in names are not allowed in conditions */
+ FFX_MIN16_F2 PairedLanczos2ApproxSq(FFX_MIN16_F2 x2)
+ {
+     x2 = ffxMin(x2, FFX_MIN16_F2(4.0, 4.0));
+diff --git a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_shading_change_pyramid.h b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_shading_change_pyramid.h
+index 5bfaab2..5d6cd6b 100644
+--- a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_shading_change_pyramid.h
++++ b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_shading_change_pyramid.h
+@@ -273,7 +273,7 @@ FfxFloat16x4 SpdReduce4H(FfxFloat16x4 v0, FfxFloat16x4 v1, FfxFloat16x4 v2, FfxF
+ }
+ #endif
+ 
+-#include "spd/ffx_spd.h"
++#include "../spd/ffx_spd.h"
+ 
+ void ComputeShadingChangePyramid(FfxUInt32x3 WorkGroupId, FfxUInt32 LocalThreadIndex)
+ {
+diff --git a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_upsample.h b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_upsample.h
+index 3eeaef9..7391c65 100644
+--- a/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_upsample.h
++++ b/Kits/FidelityFX/upscalers/fsr3/include/gpu/fsr3upscaler/ffx_fsr3upscaler_upsample.h
+@@ -79,7 +79,7 @@ FfxFloat32x3 LoadPreparedColor(FfxInt32x2 iSamplePos)
+     return fPreparedYCoCg;
+ }
+ 
+-#if FFX_HALF && (FFX_FSR3UPSCALER_OPTION_UPSAMPLE_USE_LANCZOS_TYPE == 2) && defined(__XBOX_SCARLETT) && defined(__XBATG_EXTRA_16_BIT_OPTIMISATION) && (__XBATG_EXTRA_16_BIT_OPTIMISATION == 1)
++#if 0 /* Rocks: Xbox-only path; compiler built-in names are not allowed in conditions */
+ #define FFX_FSR3UPSCALER_USE_XBOX_PAIRED_16BIT_MATH_OPTIMIZATIONS 1
+ #else
+ #define FFX_FSR3UPSCALER_USE_XBOX_PAIRED_16BIT_MATH_OPTIMIZATIONS 0

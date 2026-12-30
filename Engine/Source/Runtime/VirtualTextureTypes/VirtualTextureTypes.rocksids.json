@@ -1,0 +1,103 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::clearTextures",
+      "id": "6e4927b59b86432bba11b7318ea577dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::compressTextures",
+      "id": "389c696691204df285b7a9c51c3d94ea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::content",
+      "id": "c0da8331adde44b6b0450505c03833a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::continuousUpdate",
+      "id": "5b600258030f4e439fe1f080c8802c99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::customMaterialData",
+      "id": "34ce06bdd80c4209914ba5d4e95b9acd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::customPriority",
+      "id": "31288158fca04b5c8526fb9271f3ad81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::isAdaptive",
+      "id": "4fefcae5aa32427d863d62f9a90d58e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::removeLowMips",
+      "id": "7433b9b7aafc4fa49c9ec3d5794ef6b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::tileBorder",
+      "id": "8ab64e69a44b4a4daba8bcc368963e2a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::tileCountLog2",
+      "id": "31cfb094e35a4e20a33ddbd50e1b937a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::tileSize",
+      "id": "6b34cfd8c1a042df8128b2ed3c52674c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::useCustomPriority",
+      "id": "9c7711f1845b4b12a98e0c233e26bc4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RuntimeVirtualTexture::useLowQualityCompression",
+      "id": "62b85b72734a458a90495a0f4689aeb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::RuntimeVirtualTexture",
+      "id": "1c5a081eb01e4d5d8217fc2aace6a96e",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

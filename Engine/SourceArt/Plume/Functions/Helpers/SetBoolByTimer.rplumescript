@@ -1,0 +1,415 @@
+// SetBoolByTimer: helper function, converted from the UE graph (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.22-SubUvAnimation.ko.md PU4f4b).
+// Asset id ef5b5df0-e406-437f-acfb-21b0737ba2e2.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "9b81d915-a5d4-433a-89f7-c96e8c04c9d3",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Helpers",
+      "keywords": "Bool Timer",
+      "description": "Returns a bool which says whether a timer is active or not. Takes a timer attribute (Particles.MyDelayTimer, for example) as input and expects that attribute to be written back to the parameter map for subsequent reads as the timer ticks down. The timer is triggered by a \"Timer Trigger\" Which sets the state of the timer upon the toggling of the bool.",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "80a1a7af-e34e-5ed9-8981-e4428e166313",
+    "graphs": [
+      {
+        "id": "80a1a7af-e34e-5ed9-8981-e4428e166313",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "709e4930-5059-5f85-9bf2-5248f393580b",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Timer Active",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Timer Attribute",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 3680.0,
+              "y": 336.0
+            }
+          },
+          {
+            "id": "035515d5-586f-50f7-aaba-599add7cca33",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Timer Amount",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 3072.0,
+              "y": 544.0
+            }
+          },
+          {
+            "id": "9322537d-7048-58fe-9502-f952f30c6c62",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Timer Attribute",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 2080.0,
+              "y": 560.0
+            }
+          },
+          {
+            "id": "d317d01b-4b98-50bb-9bd2-f2e464333925",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Delta Time",
+                "type": "float",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 2096.0,
+              "y": 652.0
+            }
+          },
+          {
+            "id": "ee24ffd5-9b25-5ba6-8ab8-4d79b88ad4bb",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 2288.0,
+              "y": 592.0
+            }
+          },
+          {
+            "id": "88a970bb-eed7-52b1-8444-34715efc1242",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Timer Trigger",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 2864.0,
+              "y": 464.0
+            }
+          },
+          {
+            "id": "bf8d66b6-3f81-5b6e-8c60-53ee921a670e",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Max",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 2448.0,
+              "y": 592.0
+            }
+          },
+          {
+            "id": "8354b667-e687-5197-adfb-5e9b48c5ec77",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::CmpGT",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 2672.0,
+              "y": 336.0
+            }
+          },
+          {
+            "id": "033a0cb8-54bf-544b-b114-df128832a727",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Boolean::LogicNot"
+              }
+            },
+            "layout": {
+              "x": 2880.0,
+              "y": 384.0
+            }
+          },
+          {
+            "id": "9b0143d8-1f92-5941-b6ef-c880b2f4be5d",
+            "type": "Plume.If",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Delay",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 3344.0,
+              "y": 496.0
+            }
+          },
+          {
+            "id": "3b1357be-9253-528a-80f0-81836e204332",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Boolean::LogicAnd"
+              }
+            },
+            "layout": {
+              "x": 3072.0,
+              "y": 432.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "8354b667-e687-5197-adfb-5e9b48c5ec77",
+              "Result"
+            ],
+            "to": [
+              "709e4930-5059-5f85-9bf2-5248f393580b",
+              "Timer Active"
+            ]
+          },
+          {
+            "from": [
+              "9b0143d8-1f92-5941-b6ef-c880b2f4be5d",
+              "Delay"
+            ],
+            "to": [
+              "709e4930-5059-5f85-9bf2-5248f393580b",
+              "Timer Attribute"
+            ]
+          },
+          {
+            "from": [
+              "9322537d-7048-58fe-9502-f952f30c6c62",
+              "Output"
+            ],
+            "to": [
+              "ee24ffd5-9b25-5ba6-8ab8-4d79b88ad4bb",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "d317d01b-4b98-50bb-9bd2-f2e464333925",
+              "Output"
+            ],
+            "to": [
+              "ee24ffd5-9b25-5ba6-8ab8-4d79b88ad4bb",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "ee24ffd5-9b25-5ba6-8ab8-4d79b88ad4bb",
+              "Result"
+            ],
+            "to": [
+              "bf8d66b6-3f81-5b6e-8c60-53ee921a670e",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "bf8d66b6-3f81-5b6e-8c60-53ee921a670e",
+              "Result"
+            ],
+            "to": [
+              "8354b667-e687-5197-adfb-5e9b48c5ec77",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "8354b667-e687-5197-adfb-5e9b48c5ec77",
+              "Result"
+            ],
+            "to": [
+              "033a0cb8-54bf-544b-b114-df128832a727",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "3b1357be-9253-528a-80f0-81836e204332",
+              "Result"
+            ],
+            "to": [
+              "9b0143d8-1f92-5941-b6ef-c880b2f4be5d",
+              "Condition"
+            ]
+          },
+          {
+            "from": [
+              "035515d5-586f-50f7-aaba-599add7cca33",
+              "Output"
+            ],
+            "to": [
+              "9b0143d8-1f92-5941-b6ef-c880b2f4be5d",
+              "Delay if True"
+            ]
+          },
+          {
+            "from": [
+              "bf8d66b6-3f81-5b6e-8c60-53ee921a670e",
+              "Result"
+            ],
+            "to": [
+              "9b0143d8-1f92-5941-b6ef-c880b2f4be5d",
+              "Delay if False"
+            ]
+          },
+          {
+            "from": [
+              "033a0cb8-54bf-544b-b114-df128832a727",
+              "Result"
+            ],
+            "to": [
+              "3b1357be-9253-528a-80f0-81836e204332",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "88a970bb-eed7-52b1-8444-34715efc1242",
+              "Output"
+            ],
+            "to": [
+              "3b1357be-9253-528a-80f0-81836e204332",
+              "B"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

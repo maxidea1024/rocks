@@ -1,0 +1,378 @@
+{
+  "objectPath": "/Game/RxFunctions/MF_Params.MF_Params",
+  "class": "MaterialFunction",
+  "ueClass": "/Script/Engine.MaterialFunction",
+  "dependencies": [
+    {
+      "objectPath": "/Game/RxFunctions/MF_Inner.MF_Inner",
+      "class": "MaterialFunction",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "Description": "",
+    "UserExposedCaption": "",
+    "bExposeToLibrary": false,
+    "bEnableNewHLSLGenerator": false,
+    "LibraryCategoriesText": [],
+    "DependentFunctionExpressionCandidates": [],
+    "PreviewBlendMode": "BLEND_Opaque",
+    "PreviewMaterialDomain": "MD_Surface",
+    "EditorOnlyData": {
+      "subobject": "BreakOutFloat2ComponentsEditorOnlyData",
+      "class": "/Script/Engine.MaterialFunctionEditorOnlyData",
+      "properties": {}
+    },
+    "StateId": {
+      "A": 584768475,
+      "B": 1090026611,
+      "C": 1576879021,
+      "D": 1359642118
+    },
+    "MaterialFunctionUsage": "Default",
+    "CombinedInputTypes": 15,
+    "CombinedOutputTypes": 0,
+    "ThumbnailInfo": {
+      "subobject": "SceneThumbnailInfoWithPrimitive_17",
+      "class": "/Script/UnrealEd.SceneThumbnailInfoWithPrimitive",
+      "properties": {
+        "PrimitiveType": "TPT_Sphere",
+        "PreviewMesh": null,
+        "bUserModifiedShape": false,
+        "OrbitPitch": -35,
+        "OrbitYaw": -180,
+        "OrbitZoom": 0
+      }
+    }
+  },
+  "data": {
+    "nodes": [
+      {
+        "guid": "00000000-0000-0000-0000-00000000000b",
+        "name": "S0",
+        "class": "MaterialExpressionScalarParameter",
+        "position": [
+          0,
+          0
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "DefaultValue": 0.5,
+          "ParameterName": "Tint",
+          "ExpressionGUID": {
+            "A": 11,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "Group": "None",
+          "SortPriority": 32,
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
+      },
+      {
+        "guid": "00000000-0000-0000-0000-000000000250",
+        "name": "Call0",
+        "class": "MaterialExpressionMaterialFunctionCall",
+        "position": [
+          0,
+          200
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "Result",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "MaterialFunction": {
+            "objectPath": "/Game/RxFunctions/MF_Inner.MF_Inner"
+          },
+          "FunctionInputs": [],
+          "FunctionOutputs": [
+            {
+              "ExpressionOutputId": {
+                "A": 31,
+                "B": 0,
+                "C": 0,
+                "D": 0
+              },
+              "Output": {
+                "OutputName": "Result",
+                "Mask": 0,
+                "MaskR": 0,
+                "MaskG": 0,
+                "MaskB": 0,
+                "MaskA": 0
+              }
+            }
+          ],
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
+      },
+      {
+        "guid": "00000000-0000-0000-0000-000000000129",
+        "name": "O0",
+        "class": "MaterialExpressionFunctionOutput",
+        "position": [
+          300,
+          0
+        ],
+        "inputs": [
+          {
+            "name": "None",
+            "from": {
+              "node": "S0",
+              "output": 0
+            },
+            "mask": null
+          }
+        ],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "OutputName": "A",
+          "Description": "",
+          "SortPriority": 0,
+          "bLastPreviewed": false,
+          "Id": {
+            "A": 41,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
+      },
+      {
+        "guid": "00000000-0000-0000-0000-00000000012a",
+        "name": "O1",
+        "class": "MaterialExpressionFunctionOutput",
+        "position": [
+          300,
+          100
+        ],
+        "inputs": [
+          {
+            "name": "None",
+            "from": {
+              "node": "Call0",
+              "output": 0
+            },
+            "mask": null
+          }
+        ],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "OutputName": "B",
+          "Description": "",
+          "SortPriority": 1,
+          "bLastPreviewed": false,
+          "Id": {
+            "A": 42,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
+      },
+      {
+        "guid": "00000000-0000-0000-0000-00000000000d",
+        "name": "V0",
+        "class": "MaterialExpressionVectorParameter",
+        "position": [
+          0,
+          400
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "RGB",
+            "mask": [
+              1,
+              1,
+              1,
+              0
+            ]
+          },
+          {
+            "name": "R",
+            "mask": [
+              1,
+              0,
+              0,
+              0
+            ]
+          },
+          {
+            "name": "G",
+            "mask": [
+              0,
+              1,
+              0,
+              0
+            ]
+          },
+          {
+            "name": "B",
+            "mask": [
+              0,
+              0,
+              1,
+              0
+            ]
+          },
+          {
+            "name": "A",
+            "mask": [
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          {
+            "name": "RGBA",
+            "mask": [
+              1,
+              1,
+              1,
+              1
+            ]
+          }
+        ],
+        "properties": {
+          "DefaultValue": {
+            "R": 0,
+            "G": 0,
+            "B": 0,
+            "A": 1
+          },
+          "ParameterName": "Color",
+          "ExpressionGUID": {
+            "A": 13,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "Group": "None",
+          "SortPriority": 32,
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
+      },
+      {
+        "guid": "00000000-0000-0000-0000-00000000000e",
+        "name": "B0",
+        "class": "MaterialExpressionStaticBoolParameter",
+        "position": [
+          0,
+          600
+        ],
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "",
+            "mask": null
+          }
+        ],
+        "properties": {
+          "DefaultValue": false,
+          "ParameterName": "UseX",
+          "ExpressionGUID": {
+            "A": 14,
+            "B": 0,
+            "C": 0,
+            "D": 0
+          },
+          "Group": "None",
+          "SortPriority": 32,
+          "SubgraphExpression": null,
+          "Desc": "",
+          "bRealtimePreview": false,
+          "bIsParameterExpression": false,
+          "bCommentBubbleVisible": false,
+          "bShowOutputNameOnPin": false,
+          "bShowMaskColorsOnPin": true,
+          "bHidePreviewWindow": false,
+          "bCollapsed": false,
+          "bShaderInputData": false,
+          "bShowInputs": true,
+          "bShowOutputs": true
+        }
+      }
+    ]
+  }
+}
