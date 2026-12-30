@@ -332,13 +332,20 @@ TEST(SkinnedPolyteAssembly_LimitsTheTrianglesOfTheParts) {
     Scene scene;
     REQUIRE(scene.ready);
     constexpr uint32 Limit = 1000;
-    SkinnedAssemblyLods lods(scene.allocator);
-    REQUIRE(scene.Build(PercentSettings(1.0f), lods, Limit));
-    const uint32 parts = PartTriangleCount(lods.lod0, scene.base);
-    CHECK(parts != 0 && parts <= Limit && lods.limitedTriangles == parts);
-    // 펼친 것은 cluster 단위로 멈추므로 조금 넘을 수 있다.
-    CHECK(PartTriangleCount(lods.expanded, scene.base) < Limit + Limit / 4);
-    CHECK(KeepsBase(lods.lod0, scene.base) && grid::IsConsistent(lods.lod0));
+    // voxel은 다 펴야 삼각형이 된다. LOD를 만들 때는 voxel을 끄므로 상한이 그대로다.
+    VirtualGeometrySettings voxels = PercentSettings(1.0f);
+    voxels.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
+    voxels.voxelLevel = 1;
+    voxels.numRays = 1;
+    for (const VirtualGeometrySettings& settings : {PercentSettings(1.0f), voxels}) {
+        SkinnedAssemblyLods lods(scene.allocator);
+        REQUIRE(scene.Build(settings, lods, Limit));
+        const uint32 parts = PartTriangleCount(lods.lod0, scene.base);
+        CHECK(parts != 0 && parts <= Limit && lods.limitedTriangles == parts);
+        // 펼친 것은 cluster 단위로 멈추므로 조금 넘을 수 있다.
+        CHECK(PartTriangleCount(lods.expanded, scene.base) < Limit + Limit / 4);
+        CHECK(KeepsBase(lods.lod0, scene.base) && grid::IsConsistent(lods.lod0));
+    }
 }
 
 // 삼각형이 없는 부품뿐이면 바탕 그대로다.
