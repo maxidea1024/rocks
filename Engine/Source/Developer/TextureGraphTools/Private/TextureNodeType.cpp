@@ -315,17 +315,50 @@ constexpr TextureNodePin SplitOutputs[] = {ImagePin("R", "R"), ImagePin("G", "G"
 constexpr TextureNodePin CombineInputs[] = {ImagePin("R", "R"), ImagePin("G", "G"),
                                             ImagePin("B", "B"), ImagePin("A", "A", OpaqueWhite)};
 
-constexpr TextureNodePin OutputInputs[] = {
-    ImagePin("Image", "Image"),
-    {.key = "Name", .displayName = "Name", .type = TexturePinType::Text, .text = "Output"},
+constexpr TextureNodePin TextPin(StringView key, StringView name, StringView value) noexcept {
+    return {.key = key, .displayName = name, .type = TexturePinType::Text, .text = value};
+}
+
+constexpr TextureNodePin SettingsPin(StringView key, StringView name) noexcept {
+    return {.key = key, .displayName = name, .type = TexturePinType::Settings};
+}
+
+// 핀 이름이 될 입력이다. 기본값은 이 그래프만 열었을 때와 부르는 쪽이 비워 둔 때의 값이다.
+constexpr TextureNodePin InputImageInputs[] = {ImagePin("Default", "Default"),
+                                               TextPin("Name", "Name", "Image")};
+constexpr TextureNodePin InputFloatInputs[] = {FloatPin("Default", "Default", 0.0f),
+                                               TextPin("Name", "Name", "Value")};
+constexpr TextureNodePin InputColorInputs[] = {ColorPin("Default", "Default", OpaqueWhite),
+                                               TextPin("Name", "Name", "Color")};
+static_assert(InputImageInputs[TextureInputNamePin].type == TexturePinType::Text &&
+              InputFloatInputs[TextureInputNamePin].type == TexturePinType::Text &&
+              InputColorInputs[TextureInputNamePin].type == TexturePinType::Text);
+
+constexpr TextureNodePin GraphInputs[] = {
+    {.key = "Graph", .displayName = "Graph", .type = TexturePinType::Graph}};
+
+constexpr TextureNodePin OutputSettingsInputs[] = {
     EnumPin("Kind", "Type", 0, OutputKindEntries),
     EnumPin("Width", "Width", DefaultTextureOutputSize, SizeEntries),
     EnumPin("Height", "Height", DefaultTextureOutputSize, SizeEntries)};
+constexpr TextureNodePin OutputSettingsOutputs[] = {SettingsPin("Settings", "Settings")};
+static_assert(OutputSettingsInputs[TextureSettingsKindPin].key == StringView("Kind") &&
+              OutputSettingsInputs[TextureSettingsWidthPin].key == StringView("Width") &&
+              OutputSettingsInputs[TextureSettingsHeightPin].key == StringView("Height"));
+
+constexpr TextureNodePin OutputInputs[] = {
+    ImagePin("Image", "Image"),
+    TextPin("Name", "Name", "Output"),
+    EnumPin("Kind", "Type", 0, OutputKindEntries),
+    EnumPin("Width", "Width", DefaultTextureOutputSize, SizeEntries),
+    EnumPin("Height", "Height", DefaultTextureOutputSize, SizeEntries),
+    SettingsPin("Settings", "Settings")};
 static_assert(OutputInputs[TextureOutputImagePin].type == TexturePinType::Image &&
               OutputInputs[TextureOutputNamePin].type == TexturePinType::Text &&
               OutputInputs[TextureOutputKindPin].key == StringView("Kind") &&
               OutputInputs[TextureOutputWidthPin].key == StringView("Width") &&
-              OutputInputs[TextureOutputHeightPin].key == StringView("Height"));
+              OutputInputs[TextureOutputHeightPin].key == StringView("Height") &&
+              OutputInputs[TextureOutputSettingsPin].type == TexturePinType::Settings);
 
 constexpr StringView InputCategory = "Input";
 constexpr StringView GeneratorCategory = "Generators";
@@ -333,6 +366,7 @@ constexpr StringView MathCategory = "Math";
 constexpr StringView AdjustCategory = "Adjustments";
 constexpr StringView FilterCategory = "Filters";
 constexpr StringView ChannelCategory = "Channels";
+constexpr StringView OutputCategory = "Output";
 
 constexpr TextureNodeType NodeTypes[] = {
     {"Texture.Texture", TextureNodeOp::Texture, "Texture", InputCategory, "sample asset image",
@@ -344,6 +378,23 @@ constexpr TextureNodeType NodeTypes[] = {
     {"Texture.Vector", TextureNodeOp::Vector, "Vector", InputCategory,
      "constant xyzw float4 number", "Four numbers as the four channels of a color", VectorInputs,
      ColorOutputs},
+    {"Texture.InputImage", TextureNodeOp::InputImage, "Input Image", InputCategory,
+     "parameter expose argument", "An image that a graph using this graph can connect",
+     InputImageInputs, ImageOutput},
+    {"Texture.InputFloat", TextureNodeOp::InputFloat, "Input Float", InputCategory,
+     "parameter expose argument scalar", "A number that a graph using this graph can set",
+     InputFloatInputs, FloatOutputs},
+    {"Texture.InputColor", TextureNodeOp::InputColor, "Input Color", InputCategory,
+     "parameter expose argument", "A color that a graph using this graph can set", InputColorInputs,
+     ColorOutputs},
+    {TextureGraphCallNodeName,
+     TextureNodeOp::Graph,
+     "Texture Graph",
+     InputCategory,
+     "subgraph function call instance reuse",
+     "Runs another texture graph. Its input nodes and outputs become the pins of this node",
+     GraphInputs,
+     {}},
 
     {"Texture.Noise", TextureNodeOp::Noise, "Noise", GeneratorCategory,
      "perlin value worley cellular fractal", "Fractal noise that tiles", NoiseInputs, ImageOutput},
@@ -519,10 +570,13 @@ constexpr TextureNodeType NodeTypes[] = {
      "make rgba pack orm", "Packs the red channels of four images into one", CombineInputs,
      ImageOutput},
 
+    {"Texture.OutputSettings", TextureNodeOp::OutputSettings, "Output Settings", OutputCategory,
+     "size resolution type format shared", "One type and size for every Output it is connected to",
+     OutputSettingsInputs, OutputSettingsOutputs},
     {"Texture.Output",
      TextureNodeOp::Output,
      "Output",
-     "Output",
+     OutputCategory,
      "export result",
      "An image that Export Textures writes to a texture asset",
      OutputInputs,

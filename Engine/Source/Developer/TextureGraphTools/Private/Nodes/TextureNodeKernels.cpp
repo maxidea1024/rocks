@@ -9,6 +9,9 @@ Result<void> RunTextureNode(const TextureNodeCall& call, TextureNodeResults resu
     case TextureNodeOp::Float:
     case TextureNodeOp::Color:
     case TextureNodeOp::Vector:
+    case TextureNodeOp::InputImage:
+    case TextureNodeOp::InputFloat:
+    case TextureNodeOp::InputColor:
         return RunTextureInputNode(call, results[0]);
     case TextureNodeOp::Noise:
         return RunTextureNoiseNode(call, results[0]);
@@ -95,6 +98,8 @@ Result<void> RunTextureNode(const TextureNodeCall& call, TextureNodeResults resu
         return RunTextureEdgeNode(call, results[0]);
     case TextureNodeOp::Transform:
         return RunTextureTransformNode(call, results[0]);
+    case TextureNodeOp::Graph:
+    case TextureNodeOp::OutputSettings:
     case TextureNodeOp::Output:
         break;
     }

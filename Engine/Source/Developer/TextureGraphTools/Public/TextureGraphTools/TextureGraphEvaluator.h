@@ -5,6 +5,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
 #include <NodeGraph/GraphDocument.h>
+#include <TextureGraphTools/TextureGraphCallMap.h>
 #include <TextureGraphTools/TextureGraphNodeRegistry.h>
 #include <TextureGraphTools/TextureGraphOutput.h>
 #include <TextureGraphTools/TextureGraphProblem.h>
@@ -60,7 +61,8 @@ public:
         scheduler_ = scheduler;
     }
 
-    // 문서의 주 그래프를 연다. 접힌 노드는 펴서 본다. 다시 부르면 새 문서로 바뀐다.
+    // 문서의 주 그래프를 연다. 접힌 노드와 부르는 노드는 펴서 본다. 부르는
+    // 그래프는 SetLoader의 loader가 읽으므로 그보다 먼저 준다. 다시 부르면 새 문서로 바뀐다.
     Result<void> Open(const nodegraph::GraphDocument& document,
                       TextureGraphProblem& problem) noexcept;
 
@@ -94,13 +96,19 @@ public:
     Result<void> Sign(Guid node, uint64& out, TextureGraphProblem& problem) noexcept;
 
 private:
+    // output이 잇는 Output Settings 노드다. 없으면 null이다.
+    const nodegraph::GraphNode* FindSettings(Guid output) const noexcept;
+    // 부른 그래프 안의 문제를 부르는 노드의 문제로 옮기고 done을 돌려준다.
+    Result<void> Report(Result<void>&& done, TextureGraphProblem& problem) const noexcept;
+
     Allocator* allocator_;
     const TextureGraphNodeRegistry* nodes_;
     TextureImageLoader* loader_ = nullptr;
     WorkerScheduler* scheduler_ = nullptr;
-    // 연 그래프다. 접힌 노드가 있었으면 flat_이고, 없었으면 문서의 것이다.
+    // 연 그래프다. 접힌 노드나 부르는 노드가 있었으면 flat_이고, 없었으면 문서의 것이다.
     const nodegraph::Graph* graph_ = nullptr;
     nodegraph::Graph flat_;
+    TextureGraphCallMap calls_;
 };
 
 } // namespace rocks::texturegraph

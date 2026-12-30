@@ -2,7 +2,9 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <NodeGraph/GraphDocument.h>
 #include <Object/AssetId.h>
 #include <TextureGraphTools/TextureImage.h>
 #include <TextureGraphTools/TextureImageLoader.h>
@@ -15,9 +17,9 @@ class EditorPackageSet;
 
 namespace rocks::editor {
 
-// Texture 노드의 에셋을 열린 에셋 세션에서 읽는다(Docs/Design/TextureGraph.ko.md 7.3절). 저장하지
-// 않은 편집도 보인다. 닫힌 에셋은 잠깐 열었다 닫는다. 한 번 읽은 그림은 쥐고 있어 미리보기가
-// 편집마다 다시 풀지 않는다.
+// 노드가 가리키는 에셋을 열린 에셋 세션에서 읽는다(Docs/Design/TextureGraph.ko.md 7.3절). 저장하지
+// 않은 편집도 보인다. 닫힌 에셋은 잠깐 열었다 닫는다. 한 번 읽은 그림과 그래프는 쥐고 있어
+// 미리보기가 편집마다 다시 풀지 않는다.
 //
 // 사용 예:
 //   TextureAssetLoader loader(allocator, packages, 1024);
@@ -33,7 +35,11 @@ public:
     // 오류: Texture2D가 아니거나 원본이 없으면 NotFound, 여는 오류, 풀기의 오류, 할당 실패.
     Result<void> LoadTexture(AssetId texture, texturegraph::TextureImage& out) noexcept override;
 
-    // 읽은 뒤 바뀌었을 수 있는 그림을 버린다. 버린 것이 있으면 참이다.
+    // 읽은 사본이다. 다음 DropChanged나 Clear까지 유효하다. 오류: TextureGraph가 아니면 NotFound,
+    // 여는 오류, 할당 실패.
+    Result<const nodegraph::GraphDocument*> LoadGraph(AssetId graph) noexcept override;
+
+    // 읽은 뒤 바뀌었을 수 있는 것을 버린다. 버린 것이 있으면 참이다.
     bool DropChanged() noexcept;
     void Clear() noexcept;
 
@@ -48,9 +54,21 @@ private:
         texturegraph::TextureImage image;
     };
 
+    struct GraphEntry {
+        explicit GraphEntry(Allocator& allocator) noexcept : document(allocator) {
+        }
+
+        AssetId asset{};
+        uint64 generation = 0;
+        nodegraph::GraphDocument document;
+    };
+
+    // asset을 열고 읽는다. 닫혀 있던 에셋은 readOpened 뒤에 다시 닫는다.
+    template <typename ReadOpened>
+    Result<void> WithOpened(AssetId asset, const ReadOpened& readOpened) noexcept;
     uint64 GenerationOf(AssetId asset) const noexcept;
-    Result<void> ReadSource(AssetId asset, texturegraph::TextureImage& out) noexcept;
     Result<void> ReadOpened(AssetId asset, texturegraph::TextureImage& out) noexcept;
+    Result<void> ReadGraph(AssetId asset, nodegraph::GraphDocument& out) noexcept;
 
     Allocator& allocator_;
     EditorPackageSet& packages_;
@@ -58,6 +76,8 @@ private:
     // 마지막으로 본 색인의 revision이다. 저장과 임포트가 올린다.
     uint64 indexRevision_ = 0;
     Array<Entry> entries_;
+    // 돌려준 문서의 자리가 바뀌지 않게 따로 할당한다.
+    Array<UniquePtr<GraphEntry>> graphs_;
 };
 
 } // namespace rocks::editor

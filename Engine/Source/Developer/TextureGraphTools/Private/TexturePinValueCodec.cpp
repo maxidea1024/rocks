@@ -75,7 +75,10 @@ GraphPinValueKind TexturePinValueKind(TexturePinType type) noexcept {
     case TexturePinType::Text:
         return GraphPinValueKind::Text;
     case TexturePinType::Texture:
+    case TexturePinType::Graph:
         return GraphPinValueKind::Asset;
+    case TexturePinType::Settings:
+        break;
     }
 
     return GraphPinValueKind::None;
@@ -94,14 +97,34 @@ GraphPinValue DefaultTexturePinValue(const TextureNodePin& pin) noexcept {
     return value;
 }
 
-Result<void> ReadTexturePinValue(Allocator& allocator, TexturePinType type,
-                                 Span<const uint8> record, GraphPinValue& out) noexcept {
+Result<void> ReadTexturePinFields(nodegraph::NodePropertyReader& reader, TexturePinType type,
+                                  GraphPinValue& out) noexcept {
     out = GraphPinValue{};
     out.kind = TexturePinValueKind(type);
+    return ReadFields(reader, out);
+}
+
+Result<GraphPinValue> ReadTextureNodePin(Allocator& allocator, const TextureGraphCatalog& catalog,
+                                         const nodegraph::GraphNode& node, usize pin) noexcept {
+    using Read = Result<GraphPinValue>;
+    const Name key = catalog.InputKey(node.type, pin);
+    const TextureNodePin& description = *catalog.FindInput(node.type, key);
+    GraphPinValue value = DefaultTexturePinValue(description);
+    const nodegraph::PinValueEntry* stored = nodegraph::FindInputDefault(node, key);
+    if (stored == nullptr) {
+        return Read::Success(value);
+    }
+
+    auto read = ReadTexturePinValue(allocator, description.type, stored->value.bytes.View(), value);
+    return read ? Read::Success(value) : Read::Failure(read.Error());
+}
+
+Result<void> ReadTexturePinValue(Allocator& allocator, TexturePinType type,
+                                 Span<const uint8> record, GraphPinValue& out) noexcept {
     auto reader = nodegraph::NodePropertyReader::Open(allocator, record,
                                                       GeneratedType<TexturePinValue>::Schema());
-    Result<void> read =
-        reader ? ReadFields(reader.Value(), out) : Result<void>::Failure(reader.Error());
+    Result<void> read = reader ? ReadTexturePinFields(reader.Value(), type, out)
+                               : Result<void>::Failure(reader.Error());
     if (!read && read.Error() != ErrorCode::OutOfMemory) {
         return Result<void>::Failure(ErrorCode::CorruptData);
     }

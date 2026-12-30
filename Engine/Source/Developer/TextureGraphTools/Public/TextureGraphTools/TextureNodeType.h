@@ -17,6 +17,12 @@ enum class TextureNodeOp : uint8 {
     Float,
     Color,
     Vector,
+    // 다른 그래프가 이 그래프를 부를 때 값을 받는 입력
+    InputImage,
+    InputFloat,
+    InputColor,
+    // 다른 그래프
+    Graph,
     // 생성
     Noise,
     Shape,
@@ -88,6 +94,7 @@ enum class TextureNodeOp : uint8 {
     SplitChannels,
     CombineChannels,
     // 출력
+    OutputSettings,
     Output
 };
 
@@ -97,7 +104,20 @@ inline constexpr usize MaxTextureNodeOutputs = 4;
 
 // 값 하나를 내는 입력 노드인지다. 값 칸이 이미 결과를 보이므로 그림을 보이지 않는다.
 constexpr bool IsTextureValueNode(TextureNodeOp op) noexcept {
-    return op == TextureNodeOp::Float || op == TextureNodeOp::Color || op == TextureNodeOp::Vector;
+    return op == TextureNodeOp::Float || op == TextureNodeOp::Color ||
+           op == TextureNodeOp::Vector || op == TextureNodeOp::InputFloat ||
+           op == TextureNodeOp::InputColor;
+}
+
+// 그림이 있는 노드인지다. 설정만 주는 노드는 보일 것이 없다.
+constexpr bool HasTextureImage(TextureNodeOp op) noexcept {
+    return op != TextureNodeOp::OutputSettings;
+}
+
+// 그래프를 노드로 부를 때 핀이 되는 입력인지다.
+constexpr bool IsTextureGraphInput(TextureNodeOp op) noexcept {
+    return op == TextureNodeOp::InputImage || op == TextureNodeOp::InputFloat ||
+           op == TextureNodeOp::InputColor;
 }
 
 struct TextureNodeType {
@@ -114,6 +134,8 @@ struct TextureNodeType {
 
 // 도메인 이름이다(GraphDocument::domain).
 inline constexpr StringView TextureGraphDomainName = "Texture";
+// 다른 그래프를 부르는 노드 종류다.
+inline constexpr StringView TextureGraphCallNodeName = "Texture.Graph";
 // 노드 서술의 버전이다.
 inline constexpr uint32 TextureNodeVersion = 1;
 
@@ -123,6 +145,19 @@ inline constexpr usize TextureOutputNamePin = 1;
 inline constexpr usize TextureOutputKindPin = 2;
 inline constexpr usize TextureOutputWidthPin = 3;
 inline constexpr usize TextureOutputHeightPin = 4;
+inline constexpr usize TextureOutputSettingsPin = 5;
+
+// Output Settings 노드의 입력 핀 순서다.
+inline constexpr usize TextureSettingsKindPin = 0;
+inline constexpr usize TextureSettingsWidthPin = 1;
+inline constexpr usize TextureSettingsHeightPin = 2;
+
+// 그래프를 부를 때 핀이 되는 입력 노드(IsTextureGraphInput)의 입력 핀 순서다.
+inline constexpr usize TextureInputDefaultPin = 0;
+inline constexpr usize TextureInputNamePin = 1;
+
+// Graph 노드의 부를 에셋 핀이다.
+inline constexpr usize TextureGraphAssetPin = 0;
 
 // 모든 노드 종류다. 프로세스가 끝날 때까지 산다.
 ROCKS_TEXTUREGRAPHTOOLS_API Span<const TextureNodeType> TextureNodeTypes() noexcept;

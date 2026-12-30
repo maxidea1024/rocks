@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <EditorFramework/Shell/AssetEditorExtension.h>
 #include <GraphView/GraphAssetField.h>
+#include <GraphView/GraphPinValueWriter.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <Object/AssetId.h>
@@ -25,6 +26,7 @@ struct GraphTextContext;
 
 namespace rocks::texturegraph {
 
+class TextureGraphGpuQueue;
 class TextureGraphNodeRegistry;
 
 } // namespace rocks::texturegraph
@@ -131,6 +133,12 @@ private:
     Result<void> BuildCommands(const TextureGraphEditorWindowArgs& args) noexcept;
     // Texture 핀의 에셋 칸을 만든다.
     Result<GraphAssetField> MakeAssetField(GraphAssetFieldArgs&& args) noexcept;
+    // 부를 그래프를 고르면 노드의 핀도 그 그래프에 맞춘다.
+    Result<void> FollowPinValue(const GraphPinValuePlace& place, const nodegraph::GraphNode& node,
+                                const nodegraph::GraphPinValue* value,
+                                nodegraph::GraphCommandList& out) noexcept;
+    // 부르는 그래프가 바뀌었으면 노드들의 핀을 다시 맞춘다. 다른 편집이 열려 있으면 다음에 한다.
+    void RefreshCalls() noexcept;
     void NoticeExport(const Result<void>& done, const TextureGraphExportResult& result) noexcept;
 
     Allocator& allocator_;
@@ -145,11 +153,15 @@ private:
     SharedPtr<GraphPalette> palette_;
     // 팔레트가 글을 빌리므로 팔레트의 내용과 함께 산다.
     Array<nodegraph::GraphActionEntry> paletteEntries_;
+    // 셸이 장면을 그리지 않으면(시험) null이다. previews_가 쓴다.
+    SharedPtr<texturegraph::TextureGraphGpuQueue> gpu_;
     SharedPtr<TextureGraphPreviews> previews_;
     SharedPtr<ui::DockManager> docks_;
     SharedPtr<ui::CommandList> commands_;
     // 캔버스 클립보드가 쓰는 조각 글 문맥이다. 캔버스에서 뗀 뒤 놓는다.
     SharedPtr<nodegraph::GraphTextContext> clipboardText_;
+    // 노드의 핀을 맞출 때 본 previews_의 AssetRevision이다.
+    uint64 callsRevision_ = 0;
     bool released_ = false;
 };
 

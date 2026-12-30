@@ -26,6 +26,12 @@ enum class TextureGraphProblemKind : uint8 {
     MissingPin,
     // Texture 노드의 에셋을 읽을 수 없다.
     TextureNotLoaded,
+    // 부르는 그래프를 읽을 수 없다.
+    GraphNotLoaded,
+    // 그래프가 자기 자신을 부른다.
+    GraphCallsItself,
+    // 부르는 그래프를 모두 편 노드 수가 너무 많다.
+    TooManyNodes,
     // 출력 이름이 비었거나 에셋 이름에 쓸 수 없는 글자가 있다.
     BadOutputName,
     // 두 출력의 이름이 같다.

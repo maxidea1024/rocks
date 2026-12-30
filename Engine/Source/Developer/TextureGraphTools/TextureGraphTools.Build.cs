@@ -17,6 +17,7 @@ public sealed class TextureGraphTools : EngineModuleRules
     // the written textures.
     protected override string[] PublicDependencies => ["TextureGraph", "NodeGraph", "Texture"];
 
-    // Task: rows of an image run in parallel on the worker scheduler. ObjectRuntime: the Texture2D type id of the texture pins.
-    protected override string[] PrivateDependencies => ["ObjectRuntime", "Task"];
+    // Task: rows of an image run in parallel on the worker scheduler. ContentHashing: the node ids of a
+    // graph that another graph runs. ObjectRuntime: the Texture2D type id of the texture pins.
+    protected override string[] PrivateDependencies => ["ContentHashing", "ObjectRuntime", "Task"];
 }

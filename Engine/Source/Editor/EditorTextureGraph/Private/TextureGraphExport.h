@@ -13,6 +13,7 @@ class WorkerScheduler;
 
 namespace rocks::texturegraph {
 
+class TextureGraphGpuQueue;
 class TextureGraphNodeRegistry;
 
 } // namespace rocks::texturegraph
@@ -30,6 +31,8 @@ struct TextureGraphExportArgs {
     GraphSessionModel& model;
     const texturegraph::TextureGraphNodeRegistry& nodes;
     WorkerScheduler* scheduler = nullptr;
+    // 그림을 GPU로 계산한다. null이거나 실패하면 CPU다.
+    texturegraph::TextureGraphGpuQueue* gpu = nullptr;
     // 내보낼 TextureGraph 에셋이다. 결과의 폴더와 이름을 정한다.
     AssetId graph{};
 };

@@ -15,6 +15,7 @@
 #include <NodeGraph/GraphDiagnostic.h>
 #include <NodeGraph/GraphNodeTitle.h>
 #include <Platform/Clock.h>
+#include <TextureGraphGpu/TextureGraphGpuQueue.h>
 #include <TextureGraphTools/TextureGraphEvaluator.h>
 #include <TextureGraphTools/TextureGraphNodeRegistry.h>
 #include <TextureGraphTools/TextureGraphOutput.h>
@@ -126,9 +127,19 @@ void TextureGraphPreviews::Stop() noexcept {
     args_.model.Reset();
     args_.document = nullptr;
     args_.renderer = nullptr;
+    args_.gpu = nullptr;
+}
+
+void TextureGraphPreviews::CancelPending(Picture& picture) noexcept {
+    if (picture.pending != 0 && args_.gpu != nullptr) {
+        args_.gpu->Cancel(picture.pending);
+    }
+
+    picture.pending = 0;
 }
 
 void TextureGraphPreviews::ReleaseTexture(Picture& picture) noexcept {
+    CancelPending(picture);
     if (const SharedPtr<TexturePreviewImage> element = picture.element.Lock()) {
         element->Clear();
     }
@@ -147,7 +158,8 @@ bool TextureGraphPreviews::HasBody(const nodegraph::GraphNode& node) const noexc
 
     // 값 하나인 노드는 값 칸이 이미 결과를 보인다.
     const TextureNodeType* type = args_.nodes->Catalog().Find(node.type);
-    return type != nullptr && !texturegraph::IsTextureValueNode(type->op);
+    return type != nullptr && !texturegraph::IsTextureValueNode(type->op) &&
+           texturegraph::HasTextureImage(type->op);
 }
 
 Vec2 TextureGraphPreviews::BodySize() const noexcept {
@@ -197,6 +209,7 @@ void TextureGraphPreviews::NoteChanges() noexcept {
     const uint64 revision = args_.document->Revision();
     const bool textures = loader_.DropChanged();
     if (textures) {
+        ++assetRevision_;
         // 지문은 에셋의 내용을 모르므로 버린다.
         main_.hasSignature = false;
         for (Picture& picture : pictures_) {
@@ -224,6 +237,16 @@ bool TextureGraphPreviews::NeedsFrames() const noexcept {
         return false;
     }
 
+    for (const Picture& picture : pictures_) {
+        if (picture.pending != 0) {
+            return true;
+        }
+    }
+
+    return main_.pending != 0 || NeedsWork();
+}
+
+bool TextureGraphPreviews::NeedsWork() const noexcept {
     if (selectionChanged_ || args_.document->Revision() != revision_ || IsStale(main_)) {
         return true;
     }
@@ -274,7 +297,12 @@ void TextureGraphPreviews::Update() noexcept {
     }
 
     NoteChanges();
-    if (!NeedsFrames()) {
+    CollectPending(main_);
+    for (Picture& picture : pictures_) {
+        CollectPending(picture);
+    }
+
+    if (!NeedsWork()) {
         return;
     }
 
@@ -319,7 +347,9 @@ Guid TextureGraphPreviews::ChooseShown(const nodegraph::GraphReadView& view) con
         Guid selected;
         for (const Guid node : canvas->Selection()) {
             const nodegraph::GraphNode* found = FindDocumentNode(view, node, graph);
-            if (found != nullptr && args_.nodes->Catalog().Find(found->type) != nullptr) {
+            const TextureNodeType* type =
+                found != nullptr ? args_.nodes->Catalog().Find(found->type) : nullptr;
+            if (type != nullptr && texturegraph::HasTextureImage(type->op)) {
                 selected = node;
             }
         }
@@ -420,18 +450,24 @@ Result<void> TextureGraphPreviews::Refresh(Picture& picture, const nodegraph::Gr
                                            TextureGraphProblem& problem) noexcept {
     uint64 signature = 0;
     Result<void> done = evaluator.Sign(node.id, signature, problem);
-    if (done && picture.hasSignature && picture.signature == signature && picture.width == width &&
-        picture.height == height) {
+    if (done && picture.hasSignature && picture.signature == signature &&
+        picture.requestedWidth == width && picture.requestedHeight == height) {
         return done;
     }
 
+    CancelPending(picture);
     if (done) {
         ++evaluations_;
-        done = evaluator.Evaluate(node.id, 0, width, height, image_, problem);
+        const TextureNodeType* type = args_.nodes->Catalog().Find(node.type);
+        picture.isNormal = type != nullptr && (type->op == TextureNodeOp::NormalFromHeight ||
+                                               type->op == TextureNodeOp::NormalBlend);
+        picture.requestedWidth = width;
+        picture.requestedHeight = height;
+        done = Compute(picture, width, height, evaluator, problem);
     }
 
-    if (done) {
-        done = Upload(picture, node, width, height);
+    if (done && picture.pending == 0) {
+        done = Upload(picture, width, height);
     }
 
     if (!done) {
@@ -445,14 +481,61 @@ Result<void> TextureGraphPreviews::Refresh(Picture& picture, const nodegraph::Gr
     return done;
 }
 
-Result<void> TextureGraphPreviews::Upload(Picture& picture, const nodegraph::GraphNode& node,
-                                          uint32 width, uint32 height) noexcept {
+Result<void> TextureGraphPreviews::Compute(Picture& picture, uint32 width, uint32 height,
+                                           TextureGraphEvaluator& evaluator,
+                                           TextureGraphProblem& problem) noexcept {
+    const bool usesCpu = args_.gpu == nullptr || picture.usesCpu || !args_.gpu->IsSupported();
+    // 까닭이 잠깐일 수 있어(셰이더 준비 중) 다음 그림은 다시 GPU에 맡긴다.
+    picture.usesCpu = false;
+    if (usesCpu) {
+        return evaluator.Evaluate(picture.node, 0, width, height, image_, problem);
+    }
+
+    texturegraph::TextureGraphProgram program(allocator_);
+    auto recorded = evaluator.Record(picture.node, 0, width, height, program, problem);
+    if (!recorded) {
+        return recorded;
+    }
+
+    if (program.IsConstant()) {
+        return image_.TrySetConstant(program.color);
+    }
+
+    auto submitted = args_.gpu->Submit(Move(program));
+    if (submitted) {
+        picture.pending = submitted.Value();
+        return Result<void>::Success();
+    }
+
+    return evaluator.Evaluate(picture.node, 0, width, height, image_, problem);
+}
+
+void TextureGraphPreviews::CollectPending(Picture& picture) noexcept {
+    if (picture.pending == 0) {
+        return;
+    }
+
+    auto polled = args_.gpu->Poll(picture.pending, image_);
+    if (polled && !polled.Value()) {
+        return;
+    }
+
+    picture.pending = 0;
+    Result<void> shown = polled ? Upload(picture, picture.requestedWidth, picture.requestedHeight)
+                                : Result<void>::Failure(polled.Error());
+    if (!shown) {
+        // 다음 Update가 CPU로 다시 계산한다.
+        picture.usesCpu = true;
+        picture.hasSignature = false;
+        picture.checked = 0;
+    }
+}
+
+Result<void> TextureGraphPreviews::Upload(Picture& picture, uint32 width, uint32 height) noexcept {
     // 노멀은 저장된 값 그대로, 나머지는 눈에 보이는 색으로 보인다.
-    const TextureNodeType* type = args_.nodes->Catalog().Find(node.type);
-    const bool isNormal = type != nullptr && (type->op == TextureNodeOp::NormalFromHeight ||
-                                              type->op == TextureNodeOp::NormalBlend);
     const auto format = texturegraph::TextureOutputFormatOf(
-        isNormal ? texturegraph::TextureOutputKind::Mask : texturegraph::TextureOutputKind::Color);
+        picture.isNormal ? texturegraph::TextureOutputKind::Mask
+                         : texturegraph::TextureOutputKind::Color);
     if (auto encoded = texturegraph::EncodeTextureOutput(image_, width, height, format, pixels_);
         !encoded) {
         return encoded;

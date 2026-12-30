@@ -12,9 +12,12 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
+#include <NodeGraph/GraphClone.h>
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <TextureGraph/TextureGraph.generated.h>
+#include <TextureGraph/TextureGraph.h>
 #include <TextureTools/TextureLinearDecode.h>
 
 namespace rocks::editor {
@@ -70,7 +73,8 @@ Result<void> HalveImage(Allocator& allocator, TextureImage& image) noexcept {
 
 TextureAssetLoader::TextureAssetLoader(Allocator& allocator, EditorPackageSet& packages,
                                        uint32 maxSize) noexcept
-    : allocator_(allocator), packages_(packages), maxSize_(maxSize), entries_(allocator) {
+    : allocator_(allocator), packages_(packages), maxSize_(maxSize), entries_(allocator),
+      graphs_(allocator) {
 }
 
 uint64 TextureAssetLoader::GenerationOf(AssetId asset) const noexcept {
@@ -92,11 +96,43 @@ bool TextureAssetLoader::DropChanged() noexcept {
         }
     }
 
+    for (usize at = graphs_.Size(); at > 0; --at) {
+        const GraphEntry& entry = *graphs_[at - 1];
+        if (indexChanged || entry.generation != GenerationOf(entry.asset)) {
+            dropped = true;
+            (void)graphs_.TryRemoveAt(at - 1);
+        }
+    }
+
     return dropped;
 }
 
 void TextureAssetLoader::Clear() noexcept {
     entries_.Clear();
+    graphs_.Clear();
+}
+
+template <typename ReadOpened>
+Result<void> TextureAssetLoader::WithOpened(AssetId asset, const ReadOpened& readOpened) noexcept {
+    if (packages_.Find(asset) != nullptr) {
+        return readOpened();
+    }
+
+    Array<AssetId> before(allocator_);
+    if (auto collected = packages_.CollectOpen(before); !collected) {
+        return collected;
+    }
+
+    const auto opened = packages_.Open(asset);
+    Result<void> read = opened ? readOpened() : Result<void>::Failure(opened.Error());
+
+    if (auto closed = packages_.CloseTemporary(before.View()); !closed) {
+        Log::Warning(LogEditorTextureGraph,
+                     "The asset {Asset} could not be closed after it was read ({Error})", asset,
+                     ErrorCodeName(closed.Error()));
+    }
+
+    return read;
 }
 
 Result<void> TextureAssetLoader::LoadTexture(AssetId texture, TextureImage& out) noexcept {
@@ -109,7 +145,9 @@ Result<void> TextureAssetLoader::LoadTexture(AssetId texture, TextureImage& out)
     Entry entry(allocator_);
     entry.asset = texture;
     entry.generation = GenerationOf(texture);
-    if (auto read = ReadSource(texture, entry.image); !read) {
+    if (Result<void> read =
+            WithOpened(texture, [&]() noexcept { return ReadOpened(texture, entry.image); });
+        !read) {
         Log::Warning(LogEditorTextureGraph,
                      "The texture {Asset} of a texture graph could not be read ({Error})", texture,
                      ErrorCodeName(read.Error()));
@@ -129,26 +167,55 @@ Result<void> TextureAssetLoader::LoadTexture(AssetId texture, TextureImage& out)
     return entries_.TryPushBack(Move(entry));
 }
 
-Result<void> TextureAssetLoader::ReadSource(AssetId asset, TextureImage& out) noexcept {
-    if (packages_.Find(asset) != nullptr) {
-        return ReadOpened(asset, out);
+Result<const nodegraph::GraphDocument*> TextureAssetLoader::LoadGraph(AssetId graph) noexcept {
+    using Loaded = Result<const nodegraph::GraphDocument*>;
+    for (const UniquePtr<GraphEntry>& entry : graphs_) {
+        if (entry->asset == graph) {
+            return Loaded::Success(&entry->document);
+        }
     }
 
-    Array<AssetId> before(allocator_);
-    if (auto collected = packages_.CollectOpen(before); !collected) {
-        return collected;
+    auto entry = UniquePtr<GraphEntry>::TryMake(allocator_, allocator_);
+    if (!entry) {
+        return Loaded::Failure(entry.Error());
     }
 
-    const auto opened = packages_.Open(asset);
-    Result<void> read = opened ? ReadOpened(asset, out) : Result<void>::Failure(opened.Error());
-
-    if (auto closed = packages_.CloseTemporary(before.View()); !closed) {
+    GraphEntry& added = *entry.Value();
+    added.asset = graph;
+    added.generation = GenerationOf(graph);
+    if (const Result<void> read =
+            WithOpened(graph, [&]() noexcept { return ReadGraph(graph, added.document); });
+        !read) {
         Log::Warning(LogEditorTextureGraph,
-                     "The texture {Asset} could not be closed after it was read ({Error})", asset,
-                     ErrorCodeName(closed.Error()));
+                     "The texture graph {Asset} of a texture graph could not be read ({Error})",
+                     graph, ErrorCodeName(read.Error()));
+        return Loaded::Failure(read.Error());
     }
 
-    return read;
+    if (auto kept = graphs_.TryPushBack(Move(entry.Value())); !kept) {
+        return Loaded::Failure(kept.Error());
+    }
+
+    return Loaded::Success(&added.document);
+}
+
+Result<void> TextureAssetLoader::ReadGraph(AssetId asset, nodegraph::GraphDocument& out) noexcept {
+    const EditorPackageInfo& package = *packages_.Find(asset);
+    ObjectRegistry& objects = packages_.Registry();
+    const ObjectAccessContext access = packages_.Access();
+    auto object = objects.FindChild(access, package.package, "");
+    if (!object) {
+        return Result<void>::Failure(object.Error());
+    }
+
+    auto borrowed = objects.Resolve<TextureGraph>(access, object.Value());
+    if (!borrowed) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto value = borrowed.Value().Get();
+    return value ? nodegraph::CloneGraphDocument(value.Value()->document, out)
+                 : Result<void>::Failure(value.Error());
 }
 
 Result<void> TextureAssetLoader::ReadOpened(AssetId asset, TextureImage& out) noexcept {

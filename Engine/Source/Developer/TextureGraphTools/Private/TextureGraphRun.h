@@ -21,6 +21,14 @@
 // 2. Compute: 순서대로 계산하고, 마지막으로 쓴 그림을 놓는다.
 namespace rocks::texturegraph {
 
+// 지문에 값 하나를 섞는다(FNV-1a의 64비트 단위다).
+constexpr uint64 MixTextureSignature(uint64 signature, uint64 value) noexcept {
+    constexpr uint64 Prime = 0x100000001B3ull;
+    constexpr uint32 Fold = 32;
+    const uint64 mixed = (signature ^ value) * Prime;
+    return mixed ^ (mixed >> Fold);
+}
+
 class TextureGraphRun {
 public:
     struct Settings {

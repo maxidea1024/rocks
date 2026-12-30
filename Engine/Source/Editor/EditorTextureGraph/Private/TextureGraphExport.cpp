@@ -26,6 +26,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <TextureGraphGpu/TextureGraphGpuQueue.h>
 #include <TextureGraphTools/TextureGraphEvaluator.h>
 #include <TextureGraphTools/TextureGraphOutput.h>
 #include <TextureGraphTools/TextureOutputEncode.h>
@@ -55,6 +56,40 @@ void WriteTexture(const ExportedTexture& exported, Texture& texture) noexcept {
     texture.source = exported.source;
     texture.compressionSettings = exported.format.compression;
     texture.srgb = exported.format.srgb ? 1 : 0;
+}
+
+// 출력 하나를 계산한다. GPU로 하지 못하면 CPU로 한다.
+Result<void> EvaluateOutput(Allocator& allocator, const TextureGraphOutput& output,
+                            TextureGraphEvaluator& evaluator,
+                            texturegraph::TextureGraphGpuQueue* gpu,
+                            texturegraph::TextureImage& image,
+                            texturegraph::TextureGraphProblem& problem) noexcept {
+    // 이보다 큰 그림은 중간 그림까지 두면 장치 메모리를 1 GiB 넘게 쓴다.
+    constexpr uint32 MaxGpuSize = 4096;
+    if (gpu != nullptr && gpu->IsSupported() && output.width <= MaxGpuSize &&
+        output.height <= MaxGpuSize) {
+        texturegraph::TextureGraphProgram program(allocator);
+        auto recorded =
+            evaluator.Record(output.node, 0, output.width, output.height, program, problem);
+        if (!recorded) {
+            return recorded;
+        }
+
+        if (program.IsConstant()) {
+            return image.TrySetConstant(program.color);
+        }
+
+        auto computed = gpu->RunAndWait(Move(program), image);
+        if (computed) {
+            return computed;
+        }
+
+        Log::Warning(LogEditorTextureGraph,
+                     "The texture '{Name}' is computed on the CPU because the GPU failed ({Error})",
+                     output.name.View(), ErrorCodeName(computed.Error()));
+    }
+
+    return evaluator.Evaluate(output.node, 0, output.width, output.height, image, problem);
 }
 
 Result<void> EvaluateOutputs(Allocator& allocator, const TextureGraphExportArgs& args,
@@ -87,8 +122,7 @@ Result<void> EvaluateOutputs(Allocator& allocator, const TextureGraphExportArgs&
         exported.source.sizeY = output.height;
         exported.source.numSlices = 1;
         texturegraph::TextureImage image(allocator);
-        Result<void> done =
-            evaluator.Evaluate(output.node, 0, output.width, output.height, image, problem);
+        Result<void> done = EvaluateOutput(allocator, output, evaluator, args.gpu, image, problem);
         if (done) {
             done = texturegraph::EncodeTextureOutput(image, output.width, output.height,
                                                      exported.format, exported.texels);

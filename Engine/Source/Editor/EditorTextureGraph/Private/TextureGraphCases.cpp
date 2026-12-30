@@ -1,3 +1,7 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
 #include "TextureGraphCases.h"
 
 #include <Core/Math/MathUtility.h>
@@ -8,11 +12,10 @@
 #include <Platform/PlatformMath.h>
 
 // 텍스처 그래프의 비교 시험 문서다(Docs/Design/TextureGraph.ko.md 9장).
-namespace sandbox {
+namespace rocks::editor {
 
 namespace {
 
-using namespace rocks;
 using namespace rocks::texturegraph;
 using platform::PlatformMath;
 
@@ -125,8 +128,10 @@ Result<void> TextureGraphCases::Initialize() noexcept {
         }
     };
     for (const TextureNodeType& type : TextureNodeTypes()) {
-        // Texture 노드는 시험 그림이고, 값 노드는 그림이 없다.
+        // Texture 노드는 시험 그림이고, 값 노드와 설정 노드는 그림이 없다. Graph 노드는 다른
+        // 노드들로 바뀌므로 따로 볼 셰이더가 없다.
         if (type.op == TextureNodeOp::Output || type.op == TextureNodeOp::Texture ||
+            type.op == TextureNodeOp::Graph || !HasTextureImage(type.op) ||
             IsTextureValueNode(type.op)) {
             continue;
         }
@@ -324,4 +329,6 @@ Result<void> TextureGraphCases::Build(const Case& item, nodegraph::GraphDocument
     return Result<void>::Success();
 }
 
-} // namespace sandbox
+} // namespace rocks::editor
+
+#endif // ROCKS_WITH_EDITOR_DATA

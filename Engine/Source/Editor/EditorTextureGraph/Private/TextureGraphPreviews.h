@@ -24,6 +24,7 @@ class WorkerScheduler;
 namespace rocks::texturegraph {
 
 class TextureGraphEvaluator;
+class TextureGraphGpuQueue;
 class TextureGraphNodeRegistry;
 
 } // namespace rocks::texturegraph
@@ -51,6 +52,8 @@ struct TextureGraphPreviewsArgs {
     // 그래프 에셋의 문서다. revision이 바뀌면 그래프를 다시 본다.
     const EditDocument* document = nullptr;
     WorkerScheduler* scheduler = nullptr;
+    // 그림을 GPU로 계산한다. null이면 모두 CPU다.
+    texturegraph::TextureGraphGpuQueue* gpu = nullptr;
     // null이면 계산만 하고 그리지 않는다(시험).
     ui::UiRenderer* renderer = nullptr;
     SharedPtr<ui::TextShaper> shaper;
@@ -121,6 +124,16 @@ public:
         return problem_;
     }
 
+    // 미리보기가 쓰는 에셋 읽기다. 부르는 그래프의 핀을 맞출 때도 쓴다.
+    TextureAssetLoader& Loader() noexcept {
+        return loader_;
+    }
+
+    // 읽은 에셋이 바뀔 때마다 오르는 번호다.
+    uint64 AssetRevision() const noexcept {
+        return assetRevision_;
+    }
+
     // 지금까지 계산한 그림 수다(시험).
     uint64 EvaluationCount() const noexcept {
         return evaluations_;
@@ -131,17 +144,29 @@ private:
         Guid node{};
         WeakPtr<TexturePreviewImage> element;
         ui::UiTextureId texture = ui::NoUiTexture;
+        // 보이는 텍스처의 크기다.
         uint32 width = 0;
         uint32 height = 0;
+        // 마지막으로 계산을 시킨 크기다.
+        uint32 requestedWidth = 0;
+        uint32 requestedHeight = 0;
         // 마지막으로 확인한 문서의 번호다(stamp_).
         uint64 checked = 0;
         uint64 signature = 0;
         bool hasSignature = false;
+        // GPU가 계산하는 중인 그림이다(0이면 없다). 끝날 때까지 앞 그림을 보인다.
+        uint64 pending = 0;
+        // GPU 계산이 실패했다. 이 그림은 CPU로 계산한다.
+        bool usesCpu = false;
+        // 색이 아니라 값인 그림(노멀)이다.
+        bool isNormal = false;
     };
 
     // 문서나 읽은 텍스처가 바뀌었으면 stamp_를 올린다.
     void NoteChanges() noexcept;
     bool IsStale(const Picture& picture) const noexcept;
+    // 새로 계산할 그림이 있는지다.
+    bool NeedsWork() const noexcept;
     bool IsInView(Guid node) const noexcept;
     // 큰 그림의 노드를 정한다.
     Guid ChooseShown(const nodegraph::GraphReadView& view) const noexcept;
@@ -153,8 +178,15 @@ private:
     Result<void> Refresh(Picture& picture, const nodegraph::GraphNode& node, uint32 width,
                          uint32 height, texturegraph::TextureGraphEvaluator& evaluator,
                          texturegraph::TextureGraphProblem& problem) noexcept;
-    Result<void> Upload(Picture& picture, const nodegraph::GraphNode& node, uint32 width,
-                        uint32 height) noexcept;
+    // GPU에 맡긴다. 맡길 수 없으면(색 하나, 장치 미지원) image_까지 CPU로 계산한다.
+    Result<void> Compute(Picture& picture, uint32 width, uint32 height,
+                         texturegraph::TextureGraphEvaluator& evaluator,
+                         texturegraph::TextureGraphProblem& problem) noexcept;
+    // 끝난 GPU 그림을 보인다.
+    void CollectPending(Picture& picture) noexcept;
+    void CancelPending(Picture& picture) noexcept;
+    // image_를 보인다.
+    Result<void> Upload(Picture& picture, uint32 width, uint32 height) noexcept;
     void ShowFailure(Picture& picture, const texturegraph::TextureGraphProblem& problem,
                      ErrorCode error) noexcept;
     void ReleaseTexture(Picture& picture) noexcept;
@@ -180,6 +212,7 @@ private:
     texturegraph::TextureGraphProblem marked_;
     Guid pinned_{};
     uint64 revision_ = 0;
+    uint64 assetRevision_ = 1;
     // 0은 아직 보지 않았다는 뜻이라 1부터 센다.
     uint64 stamp_ = 1;
     uint64 evaluations_ = 0;

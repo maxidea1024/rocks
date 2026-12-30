@@ -7,6 +7,7 @@
 #include "EditorTextureGraphLog.h"
 #include "TextureGraphAsset.h"
 #include "TextureGraphEditorCommands.h"
+#include "TextureGraphGpuCheck.h"
 #include "TextureGraphPreviews.h"
 
 #include <AssetDatabase/EditorPackageSet.h>
@@ -18,6 +19,7 @@
 #include <EditorBackend/GraphEditing/GraphEditing.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Panels/PanelIcons.h>
+#include <EditorFramework/Rendering/ShellSceneRendering.h>
 #include <EditorTextureGraph/TextureGraphEditorIds.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphPalette.h>
@@ -25,10 +27,13 @@
 #include <GraphView/GraphVisualRegistry.h>
 #include <Inspector/InspectorAssetEntryBox.h>
 #include <Localization/Loc.h>
+#include <NodeGraph/GraphCommand.h>
 #include <NodeGraphTools/GraphActions.h>
 #include <NodeGraphTools/GraphText.h>
 #include <Object/ObjectRegistry.h>
 #include <PlatformWindow/Clipboard.h>
+#include <TextureGraphGpu/TextureGraphGpuQueue.h>
+#include <TextureGraphTools/TextureGraphCall.h>
 #include <TextureGraphTools/TextureGraphNodeRegistry.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <ToolElements/Docking/DockTabSpawners.h>
@@ -58,6 +63,9 @@ constexpr TextLiteral NoOutputText =
 constexpr TextLiteral NameTakenText =
     Loc("TextureGraphEditor.NameTaken",
         "An asset that this graph cannot replace already uses the name of an output.");
+
+constexpr TextLiteral RefreshCallsTitle =
+    Loc("TextureGraphEditor.RefreshCalls", "Refresh Texture Graph Nodes");
 
 ui::Platform TextureGraphClipboard() noexcept {
     return {.readClipboardText = &platform::ReadClipboardText,
@@ -178,18 +186,34 @@ TextureGraphEditorWindow::BuildGraph(const TextureGraphEditorWindowArgs& args) n
     canvas_->SetVisuals(args.visuals);
     canvas_->SetAssetFieldFactory(GraphAssetFieldFactory::CreateLambda(
         [this](GraphAssetFieldArgs&& field) noexcept { return MakeAssetField(Move(field)); }));
+    canvas_->SetPinValueFollowUp(GraphPinValueFollowUp::CreateLambda(
+        [this](const GraphPinValuePlace& place, const nodegraph::GraphNode& node,
+               const nodegraph::GraphPinValue* value, nodegraph::GraphCommandList& out) noexcept {
+            return FollowPinValue(place, node, value, out);
+        }));
     canvas_->SetClipboard({.text = clipboardText_.Get(), .sourceAsset = asset_.value});
     return Result<void>::Success();
 }
 
 Result<void>
 TextureGraphEditorWindow::BuildPreviews(const TextureGraphEditorWindowArgs& args) noexcept {
+    if (ShellSceneRendering* scenes = args.editor->preview.scenes) {
+        auto gpu = SharedPtr<texturegraph::TextureGraphGpuQueue>::TryMake(allocator_, allocator_,
+                                                                          scenes->Lane());
+        if (!gpu) {
+            return Result<void>::Failure(gpu.Error());
+        }
+
+        gpu_ = Move(gpu.Value());
+    }
+
     const TextureGraphPreviewsArgs previewArgs{.nodes = nodes_,
                                                .model = model_,
                                                .canvas = WeakPtr<GraphCanvas>(canvas_),
                                                .packages = &assetContext_.assets->Packages(),
                                                .document = document_,
                                                .scheduler = scheduler_,
+                                               .gpu = gpu_.Get(),
                                                .renderer = args.editor->preview.renderer,
                                                .shaper = args.editor->details.shaper};
     auto previews = SharedPtr<TextureGraphPreviews>::TryMake(allocator_, allocator_, previewArgs);
@@ -351,7 +375,73 @@ void TextureGraphEditorWindow::Update() noexcept {
     }
 
     previews_->Update();
+    if (callsRevision_ != previews_->AssetRevision()) {
+        RefreshCalls();
+    }
+
     canvas_->SyncReadOnly();
+}
+
+Result<void> TextureGraphEditorWindow::FollowPinValue(const GraphPinValuePlace& place,
+                                                      const nodegraph::GraphNode& node,
+                                                      const nodegraph::GraphPinValue* value,
+                                                      nodegraph::GraphCommandList& out) noexcept {
+    const texturegraph::TextureGraphCatalog& catalog = nodes_->Catalog();
+    const texturegraph::TextureNodeType* type = catalog.Find(node.type);
+    if (type == nullptr || type->op != texturegraph::TextureNodeOp::Graph ||
+        place.pin != catalog.InputKey(node.type, texturegraph::TextureGraphAssetPin)) {
+        return Result<void>::Success();
+    }
+
+    const nodegraph::GraphDocument* called = nullptr;
+    if (value != nullptr && value->asset != Guid{}) {
+        // 읽을 수 없는 그래프는 핀 없이 고른다. 계산이 까닭을 노드에 보인다.
+        auto loaded = previews_->Loader().LoadGraph(AssetId{value->asset});
+        called = loaded ? loaded.Value() : nullptr;
+    }
+
+    return texturegraph::AddTextureGraphCallCommands(allocator_, *nodes_, place.graph, node, called,
+                                                     out);
+}
+
+void TextureGraphEditorWindow::RefreshCalls() noexcept {
+    if (model_->IsReadOnly()) {
+        return;
+    }
+
+    nodegraph::GraphCommandList list(allocator_);
+    {
+        auto read = model_->Read();
+        if (!read) {
+            // 다른 편집이 문서를 잡고 있다. 다음 프레임에 다시 한다.
+            return;
+        }
+
+        if (auto listed = texturegraph::RefreshTextureGraphCalls(
+                allocator_, *nodes_, read.Value().Document(), previews_->Loader(), list);
+            !listed) {
+            Log::Warning(LogEditorTextureGraph,
+                         "The pins of texture graph nodes could not be checked ({Error})",
+                         ErrorCodeName(listed.Error()));
+            callsRevision_ = previews_->AssetRevision();
+            return;
+        }
+    }
+
+    if (list.Size() != 0) {
+        const GraphEditResult edited = model_->Execute(list, Text(RefreshCallsTitle));
+        if (edited.issue == CommandIssue::Busy) {
+            return;
+        }
+
+        if (!edited.IsSuccess()) {
+            Log::Warning(LogEditorTextureGraph,
+                         "The pins of texture graph nodes could not be changed ({Error})",
+                         ErrorCodeName(edited.error));
+        }
+    }
+
+    callsRevision_ = previews_->AssetRevision();
 }
 
 bool TextureGraphEditorWindow::NeedsFrames() const noexcept {
@@ -369,6 +459,7 @@ Result<void> TextureGraphEditorWindow::ExportTextures(TextureGraphExportResult& 
                                             .model = *model_,
                                             .nodes = *nodes_,
                                             .scheduler = scheduler_,
+                                            .gpu = gpu_.Get(),
                                             .graph = asset_},
                                            result);
     if (!done) {
@@ -437,7 +528,7 @@ bool TextureGraphEditorWindow::SelfCheck(const PanelSelfCheckContext&) noexcept 
         return false;
     }
 
-    return true;
+    return !gpu_ || CheckTextureGraphGpu(allocator_, *gpu_);
 }
 
 void TextureGraphEditorWindow::Release() noexcept {
@@ -454,11 +545,14 @@ void TextureGraphEditorWindow::Release() noexcept {
         (void)canvas_->SetModel({});
         canvas_->SetNodeBodySource({});
         canvas_->SetAssetFieldFactory({});
+        canvas_->SetPinValueFollowUp({});
     }
 
     if (previews_) {
         previews_->Stop();
     }
+
+    gpu_.Reset();
 
     if (palette_) {
         (void)palette_->SetEntries({});

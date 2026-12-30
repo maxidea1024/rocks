@@ -1,3 +1,4 @@
+#include "TextureGraphInterface.h"
 #include "TexturePinValueCodec.h"
 
 #include <Base/NumericLimits.h>
@@ -5,9 +6,15 @@
 #include <NodeGraph/GraphCommand.h>
 #include <NodeGraph/GraphIdSource.h>
 #include <NodeGraph/GraphReadView.h>
+#include <NodeGraph/NodePropertyWriter.h>
+#include <Meta/GeneratedType.h>
 #include <Object/NativeClass.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <TextureGraph/TextureGraph.generated.h>
+#include <TextureGraph/TextureGraph.h>
+#include <TextureGraph/TextureGraphCall.generated.h>
+#include <TextureGraph/TextureGraphCall.h>
 #include <TextureGraphTools/TextureGraphCatalog.h>
 #include <TextureGraphTools/TextureGraphSchema.h>
 
@@ -21,7 +28,8 @@ using nodegraph::GraphPinValueKind;
 
 // 핀 타입 표다(색인 = TexturePinType 값).
 constexpr nodegraph::PinTypeInfo TexturePinTypeInfos[] = {
-    {"Image"}, {"Float"}, {"Color"}, {"Vector2"}, {"Integer"}, {"Enum"}, {"Text"}, {"Texture"}};
+    {"Image"}, {"Float"}, {"Color"},   {"Vector2"},  {"Integer"},
+    {"Enum"},  {"Text"},  {"Texture"}, {"Settings"}, {"Graph"}};
 static_assert(sizeof(TexturePinTypeInfos) / sizeof(TexturePinTypeInfos[0]) == TexturePinTypeCount,
               "every texture pin type needs a name");
 
@@ -212,12 +220,14 @@ TextureGraphSchema::DescribePinValue(const nodegraph::GraphPinValueQuery& query,
     out.defaultValue.kind = out.kind;
     if (type == TexturePinType::Texture) {
         out.assetType = ObjectTypeIdOf<Texture2D>();
+    } else if (type == TexturePinType::Graph) {
+        out.assetType = ObjectTypeIdOf<TextureGraph>();
     }
 
     // 고아 핀과 하위 그래프 경계 핀은 형식의 0이다.
     const TextureNodePin* pin = catalog_.FindInput(query.node->type, query.pin);
     if (pin == nullptr) {
-        return Result<void>::Success();
+        return DescribeCallPin(query, out);
     }
 
     out.defaultValue = DefaultTexturePinValue(*pin);
@@ -228,6 +238,34 @@ TextureGraphSchema::DescribePinValue(const nodegraph::GraphPinValueQuery& query,
     }
 
     return Result<void>::Success();
+}
+
+Result<void> TextureGraphSchema::DescribeCallPin(const nodegraph::GraphPinValueQuery& query,
+                                                 nodegraph::GraphPinValueInfo& out) const noexcept {
+    const TextureNodeType* type = catalog_.Find(query.node->type);
+    if (type == nullptr || type->op != TextureNodeOp::Graph || query.view == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto read = ReadTextureGraphCallDefault(scratch_, query.view->Registry().Names(), *query.node,
+                                            query.pin, out.defaultValue);
+    return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+}
+
+Result<void> TextureGraphSchema::WriteNewNodeProperties(const nodegraph::GraphReadView& /*view*/,
+                                                        const nodegraph::NodeTypeDescriptor& type,
+                                                        nodegraph::GraphIdSource* /*ids*/,
+                                                        Allocator& allocator,
+                                                        Array<uint8>& out) const noexcept {
+    out.Clear();
+    if (type.propertiesStruct == Guid{}) {
+        return Result<void>::Success();
+    }
+
+    nodegraph::NodePropertyWriter writer(allocator,
+                                         GeneratedType<TextureGraphCallProperties>::Schema());
+    auto bytes = writer.Finish();
+    return bytes ? out.TryAppend(bytes.Value().View()) : Result<void>::Failure(bytes.Error());
 }
 
 Result<void> TextureGraphSchema::DecodePinValue(const nodegraph::GraphPinValueQuery& query,

@@ -19,6 +19,7 @@ public sealed class EditorTextureGraph : EngineModuleRules
 
     // ModuleLoader and EditorShellApi: the module entry and finding the shell. EditorFramework and EditorBackend: the shell extensions, asset
     // kinds, notifications, the asset session and the recorded edits. AssetDatabase and AssetRuntime: the open packages and their bulk data.
+    // TextureGraphGpu and RenderBase: previews and exports computed on the render lane.
     // TextureGraph, TextureGraphTools, NodeGraph and NodeGraphTools: the asset, its nodes and evaluation, and the clipboard text. GraphView: the
     // graph canvas and the palette. Inspector and PlatformWindow: the asset field of texture pins and its clipboard. Texture and TextureTools:
     // the textures that a graph reads and writes. ToolElements, UiFramework and UiCore: the window content. Task and PlatformBase: the workers
@@ -26,7 +27,7 @@ public sealed class EditorTextureGraph : EngineModuleRules
     protected override string[] PrivateDependencies =>
     [
         "ModuleLoader", "EditorShellApi", "EditorFramework", "EditorBackend", "AssetDatabase", "AssetRuntime", "TextureGraph",
-        "TextureGraphTools", "NodeGraph", "NodeGraphTools", "GraphView", "Inspector", "PlatformWindow", "Texture", "TextureTools",
+        "TextureGraphTools", "TextureGraphGpu", "RenderBase", "NodeGraph", "NodeGraphTools", "GraphView", "Inspector", "PlatformWindow", "Texture", "TextureTools",
         "ToolElements", "UiFramework", "UiCore", "Task", "PlatformBase", "Localization"
     ];
 }

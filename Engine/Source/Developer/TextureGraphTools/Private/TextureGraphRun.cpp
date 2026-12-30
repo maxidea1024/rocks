@@ -26,14 +26,6 @@ LinearColor ColorOfValue(const nodegraph::GraphPinValue& value) noexcept {
         static_cast<float>(value.components[2]), static_cast<float>(value.components[3]));
 }
 
-// 지문에 값 하나를 섞는다(FNV-1a의 64비트 단위다).
-constexpr uint64 MixSignature(uint64 signature, uint64 value) noexcept {
-    constexpr uint64 Prime = 0x100000001B3ull;
-    constexpr uint32 Fold = 32;
-    const uint64 mixed = (signature ^ value) * Prime;
-    return mixed ^ (mixed >> Fold);
-}
-
 uint64 HashBytes(Span<const uint8> bytes) noexcept {
     return Fnv1a64(StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()));
 }
@@ -303,6 +295,17 @@ void TextureGraphRun::ReleaseInputs(const NodeState& state) noexcept {
 }
 
 Result<void> TextureGraphRun::RecordNode(NodeState& state, const TextureNodeCall& call) noexcept {
+    // 입력을 그대로 내는 노드는 입력을 만든 계산이 곧 결과다.
+    if (call.op == TextureNodeOp::InputImage && !call.images[0]->IsConstant()) {
+        auto source = FindSource(state, TextureInputDefaultPin);
+        if (!source) {
+            return Result<void>::Failure(source.Error());
+        }
+
+        state.passes[0] = nodes_[source.Value().node].passes[source.Value().output];
+        return Result<void>::Success();
+    }
+
     if (call.op != TextureNodeOp::Texture && !TextureProgramBuilder::IsConstantResult(call)) {
         usize sources[MaxTextureNodeInputs];
         for (usize pin = 0; pin < MaxTextureNodeInputs; ++pin) {
@@ -434,6 +437,10 @@ Result<TextureGraphRun::Source> TextureGraphRun::Prepare(Guid node, usize output
         }
 
         target = source.Value();
+    } else if (state.type->op == TextureNodeOp::Graph) {
+        // 펼치지 않은 것은 부를 그래프를 고르지 않은 노드다.
+        auto black = constant.TrySetConstant(LinearColor::Black());
+        return black ? Prepared::Success(Source{}) : Prepared::Failure(black.Error());
     } else if (output >= state.type->outputs.Size()) {
         return Prepared::Failure(ErrorCode::NotFound);
     }
@@ -514,15 +521,15 @@ Result<uint64> TextureGraphRun::SignNode(const NodeState& state) noexcept {
 
         // 이은 입력과 저장 값과 기본값이 서로 섞이지 않게 앞에 표시를 둔다.
         if (source.Value().node != IndexNone) {
-            signature = MixSignature(signature, source.Value().output + 1);
-            signature = MixSignature(signature, nodes_[source.Value().node].signature);
+            signature = MixTextureSignature(signature, source.Value().output + 1);
+            signature = MixTextureSignature(signature, nodes_[source.Value().node].signature);
             continue;
         }
 
-        signature = MixSignature(signature, 0);
+        signature = MixTextureSignature(signature, 0);
         const Name key = settings_.nodes.Catalog().InputKey(state.node->type, pin);
         const nodegraph::PinValueEntry* stored = nodegraph::FindInputDefault(*state.node, key);
-        signature = MixSignature(
+        signature = MixTextureSignature(
             signature, stored != nullptr ? HashBytes(stored->value.bytes.View()) : uint64{0});
     }
 
@@ -570,7 +577,7 @@ Result<void> TextureGraphRun::Sign(Guid node, uint64& out) noexcept {
         nodes_[index].signature = signature.Value();
     }
 
-    out = MixSignature(nodes_[target.node].signature, target.output);
+    out = MixTextureSignature(nodes_[target.node].signature, target.output);
     return Result<void>::Success();
 }
 
