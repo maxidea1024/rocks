@@ -25,9 +25,8 @@ struct ServerFixture {
 
     Span<const uint8> Handle(Span<const uint8> hello, const NetAddress& from,
                              uint64 nowNs = Second) noexcept {
-        const usize size =
-            server.HandleHello(hello, NetMaxDatagramBytes, from, nowNs, stats, Span<uint8>(reply),
-                               [this]() noexcept { return nextIndex++; });
+        const usize size = server.HandleHello(hello, from, nowNs, stats, Span<uint8>(reply),
+                                              [this]() noexcept { return nextIndex++; });
         return Span<const uint8>(reply, size);
     }
 

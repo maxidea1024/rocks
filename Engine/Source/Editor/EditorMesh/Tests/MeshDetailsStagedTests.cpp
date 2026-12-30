@@ -312,7 +312,7 @@ TEST(MeshDetailsStaged_SkeletalWithoutReducer) {
     CHECK(logs.Take() == 4u);
 }
 
-// Polyte 범주: 행 차례와 켜짐. enabled가 꺼지면 다른 행이 꺼지고, 값에 따라 행과 알림이 생긴다.
+// Polyte 범주: 행 차례와 켜짐. enabled가 꺼지면 다른 행이 꺼지고, 값에 따라 행이 생긴다.
 TEST(MeshDetailsStaged_PolyteRows) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -359,25 +359,30 @@ TEST(MeshDetailsStaged_PolyteRows) {
     next.explicitTangents = true;
     next.fallbackTarget = VirtualGeometryFallbackTarget::PercentTriangles;
     next.shapePreservation = VirtualGeometryShapePreservation::Voxelize;
-    // 꺼진 메시에는 알림이 없다(UE와 같다).
-    next.enabled = false;
-    REQUIRE(details.layout->StagePolyte(next));
-    details.view->FlushPending();
-    CHECK(details.PolyteKey("VoxelNotice") == 0u);
-    next.enabled = true;
     REQUIRE(details.layout->StagePolyte(next));
     details.view->FlushPending();
     CHECK(details.PolyteKey("tangentPrecision") != 0u);
     CHECK(details.PolyteKey("fallbackPercentTriangles") != 0u);
     CHECK(details.PolyteKey("fallbackRelativeError") == 0u);
-    const uint64 notice = details.PolyteKey("VoxelNotice");
-    REQUIRE(notice != 0u);
-    ui::PropertyGridItem item;
-    REQUIRE(details.Source().Describe(notice, item));
-    auto whole = details.Source().MakeWholeRowElement(item, scene.allocator);
-    REQUIRE(whole);
-    CHECK(FindText(whole.Value().Get(), "Voxels are not supported yet. The mesh is built with "
-                                        "Preserve Area instead.") != nullptr);
+    // voxel 설정 여섯은 Voxelize일 때만 있고 Shape Preservation 바로 뒤다.
+    const StringView voxelRows[] = {"numRays",   "voxelLevel", "rayBackUp",
+                                    "separable", "voxelNdf",   "voxelOpacity"};
+    const uint32 count = details.Source().ChildCount(category);
+    REQUIRE(count == 23u);
+    CHECK(details.Source().ChildKey(category, 15) == details.PolyteKey("shapePreservation"));
+    for (uint32 index = 0; index < 6; ++index) {
+        const uint64 row = details.PolyteKey(voxelRows[index]);
+        CHECK(row != 0u && details.Source().ChildKey(category, 16 + index) == row);
+        CHECK(details.RowEnabled(row));
+    }
+
+    next.shapePreservation = VirtualGeometryShapePreservation::PreserveArea;
+    REQUIRE(details.layout->StagePolyte(next));
+    details.view->FlushPending();
+    CHECK(details.Source().ChildCount(category) == 17u);
+    for (const StringView row : voxelRows) {
+        CHECK(details.PolyteKey(row) == 0u);
+    }
 }
 
 // 콤보: 고른 항목의 값을 모은다. 목록에 없는 저장 값은 고르기 전까지 그대로다.

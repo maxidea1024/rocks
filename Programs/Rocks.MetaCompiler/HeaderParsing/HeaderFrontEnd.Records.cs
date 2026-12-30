@@ -165,6 +165,7 @@ internal sealed partial class HeaderFrontEnd
 
         BuildFunctions(model, type, isStruct, generatedBody, memberScopes);
         BuildAccessors(model, type, isStruct);
+        BuildRpcSenders(model, type, isStruct);
         classes.Add(qualified, model);
     }
 

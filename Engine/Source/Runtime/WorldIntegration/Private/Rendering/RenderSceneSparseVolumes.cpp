@@ -31,6 +31,7 @@ float StreamingRequestMipBias() noexcept {
 Result<void> RenderSceneSubsystem::SetStreamingViews(Span<const render::ViewDesc> views) noexcept {
     // LOD의 목록은 SVT의 목록이 실패해도 바꾼다.
     Result<void> selected = SetLodViews(views);
+    MeasureMeshes();
     streamingViews_.Clear();
     if (auto reserved = streamingViews_.TryReserve(views.Size()); !reserved) {
         return reserved;

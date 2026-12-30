@@ -3,8 +3,8 @@
 
 // 장면 바뀜 마커 시험이다(Docs/Design/RocksStrata 37.13절 4 — Realtime이 꺼진 viewport가 받아들여진
 // packet의 바뀜으로 다시 그린다): 빈 목록은 바뀜이 없다, 목록 칸 모두(칸마다 항목 하나)·바뀜 표시
-// 넷·기본 머티리얼은 바뀜이다, pendingLoads·천 갱신·SVT 스트리밍 요청만으로는 바뀜이 아니다.
-// SceneChangeList에 목록 칸을 더하면 Lists 시험에도 한 줄 더한다.
+// 넷·기본 머티리얼은 바뀜이다, pendingLoads·texturesSettling·천 갱신·SVT 스트리밍 요청만으로는
+// 바뀜이 아니다. SceneChangeList에 목록 칸을 더하면 Lists 시험에도 한 줄 더한다.
 
 using namespace rocks;
 
@@ -32,6 +32,9 @@ TEST(EditorFramework_SceneChangeMarkerEmpty) {
     // 남은 로드 수는 packet마다 싣는 지금 값이다(바뀜 아님).
     changes.pendingLoads = 3;
     CHECK(!HasSceneChanges(changes));
+    // 텍스처가 자리를 잡는 중인지도 packet마다 싣는 지금 값이다(바뀜 아님).
+    changes.texturesSettling = true;
+    CHECK(!HasSceneChanges(changes));
     // 천 갱신은 매 packet 온다(값 바뀜은 렌더러가 따로 본다 — 목록 유무는 바뀜 아님).
     CHECK(!SceneChangeMarkerMarks(&SceneChangeList::clothUpdates));
     // SVT 스트리밍 요청은 소비자가 프레임마다 싣는다(Renderer 48.9절 2 — 바뀜 아님).
@@ -47,6 +50,25 @@ TEST(EditorFramework_SceneChangeMarkerRequests) {
     CHECK(render::HasSceneRequests(changes) && !HasSceneChanges(changes));
 }
 
+// 간접 메시는 다시 그려야 하지만, 그것을 읽지 않는 그림(경로 추적의 누적)은 이어진다.
+TEST(EditorFramework_SceneChangeMarkerIndirectMeshes) {
+    SceneChangeList changes;
+    const render::RenderInstanceIndirectMesh indirect{};
+    changes.indirectMeshes = Span<const render::RenderInstanceIndirectMesh>(&indirect, 1);
+    CHECK(HasSceneChanges(changes) && !render::HasDrawnSceneChanges(changes));
+    const render::RenderInstanceMeshUpdate update{};
+    changes.meshUpdates = Span<const render::RenderInstanceMeshUpdate>(&update, 1);
+    CHECK(render::HasDrawnSceneChanges(changes));
+}
+
+// 준비 요청은 그림을 바꾸지 않지만, 그리는 프레임이 있어야 끝난다(Renderer 53.14.8절).
+TEST(EditorFramework_SceneChangeMarkerMeshPrepares) {
+    SceneChangeList changes;
+    const render::RenderInstanceMeshPrepare prepare{};
+    changes.meshPrepares = Span<const render::RenderInstanceMeshPrepare>(&prepare, 1);
+    CHECK(HasSceneChanges(changes) && !render::HasDrawnSceneChanges(changes));
+}
+
 TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::subsurfaceProfileAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::subsurfaceProfileUpdates));
@@ -58,6 +80,8 @@ TEST(EditorFramework_SceneChangeMarkerLists) {
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::meshAdds));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::removes));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::adds));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::meshUpdates));
+    CHECK(SceneChangeMarkerMarks(&SceneChangeList::indirectMeshes));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::transforms));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::boundsUpdates));
     CHECK(SceneChangeMarkerMarks(&SceneChangeList::instanceGroupUpdates));

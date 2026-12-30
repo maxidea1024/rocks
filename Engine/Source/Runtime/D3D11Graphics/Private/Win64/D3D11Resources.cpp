@@ -20,7 +20,8 @@ Result<SwapChainHandle> D3D11Device::CreateSwapChain(const SwapChainDesc& desc) 
 
     platform::LockGuard lock(gate_);
     if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
-        !IsValidSwapChainColorSpace(desc.colorSpace)) {
+        !IsValidSwapChainColorSpace(desc.colorSpace) ||
+        !IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -30,7 +31,7 @@ Result<SwapChainHandle> D3D11Device::CreateSwapChain(const SwapChainDesc& desc) 
     swapDesc.Format = MappingOf(SwapChainBufferFormat(desc.colorSpace)).rtv;
     swapDesc.SampleDesc.Count = 1;
     swapDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    swapDesc.BufferCount = SwapChainBufferCount;
+    swapDesc.BufferCount = desc.bufferCount;
     swapDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     const HWND window = static_cast<HWND>(desc.surface.window);
     SwapChainRecord record;
@@ -44,6 +45,7 @@ Result<SwapChainHandle> D3D11Device::CreateSwapChain(const SwapChainDesc& desc) 
     record.width = desc.width;
     record.height = desc.height;
     record.vsync = desc.vsync;
+    record.bufferCount = desc.bufferCount;
     auto colored = ApplySwapChainColorSpace(record, desc.colorSpace);
     if (!colored) {
         return Result<SwapChainHandle>::Failure(colored.Error());
@@ -107,7 +109,7 @@ Result<void> D3D11Device::RebuildSwapChain(SwapChainRecord& record, uint32 width
     record.broken = true;
     record.frameOpen = false;
     const HRESULT resized = record.swapChain->ResizeBuffers(
-        SwapChainBufferCount, width, height, MappingOf(SwapChainBufferFormat(colorSpace)).rtv, 0);
+        record.bufferCount, width, height, MappingOf(SwapChainBufferFormat(colorSpace)).rtv, 0);
     if (FAILED(resized)) {
         return Fail("IDXGISwapChain::ResizeBuffers", resized);
     }
@@ -279,6 +281,8 @@ Result<BufferHandle> D3D11Device::CreateBuffer(const BufferDesc& desc,
         return FailWith<BufferHandle>("ID3D11Device::CreateBuffer", created);
     }
 
+    record.counted = CountedDeviceMemory(memoryCounter_, desc.size, false);
+
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {
         return Result<BufferHandle>::Failure(reserved.Error());
@@ -331,7 +335,8 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
     const bool storage = HasTextureUsage(desc.usage, TextureUsage::Storage);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     const PixelFormatInfo& info = GetPixelFormatInfo(desc.format);
     const bool depth =
         info.kind == PixelFormatKind::Depth || info.kind == PixelFormatKind::DepthStencil;
@@ -441,6 +446,8 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
                                            : "ID3D11Device::CreateTexture2D",
                                        result);
     }
+
+    record.counted = CountedDeviceMemory(memoryCounter_, size * desc.sampleCount, desc.isStreamed);
 
     if (sampled) {
         result = CreatePlaneView(record, mapping.srv, 0, {0, record.mipLevels, 0, record.slices},
@@ -1058,7 +1065,7 @@ void D3D11Device::Retire(BufferHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->buffer));
+    DeferCounted(Move(record->counted), Move(record->buffer));
     auto removed = buffers_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1074,8 +1081,8 @@ void D3D11Device::Retire(TextureHandle handle) noexcept {
         return;
     }
 
-    Defer(Move(record->texture), Move(record->srv), Move(record->rtv), Move(record->dsv),
-          Move(record->readOnlyDsv));
+    DeferCounted(Move(record->counted), Move(record->texture), Move(record->srv), Move(record->rtv),
+                 Move(record->dsv), Move(record->readOnlyDsv));
     auto removed = textures_.TryRemove(handle.slot);
     (void)removed;
 }

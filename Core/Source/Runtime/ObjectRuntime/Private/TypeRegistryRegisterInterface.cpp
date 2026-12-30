@@ -32,14 +32,14 @@ constexpr uint32 ForbiddenInterfaceFunctionFlags =
     static_cast<uint32>(FunctionFlags::ScriptAbstract);
 
 // interface 함수 서술의 interface 전용 규칙이다: 금지 flag 없음, EditorOnly가 아닌 interface의
-// EditorOnly 함수 없음(게임·에디터 빌드의 slot 번호가 달라진다).
+// EditorOnly 함수 없음(게임·에디터 빌드의 slot 번호가 달라진다), RPC 없음(RPC 번호는 클래스마다다).
 bool ValidInterfaceFunctions(const TypeSchema& schema) noexcept {
     const bool editorOnlyInterface = HasFlag(schema.flags, TypeFlags::EditorOnly);
     for (usize index = 0; index < schema.functions.Size(); ++index) {
         const uint32 flags = schema.functions[index].flags;
         const bool editorOnly = (flags & static_cast<uint32>(FunctionFlags::EditorOnly)) != 0;
         if ((flags & ForbiddenInterfaceFunctionFlags) != 0 ||
-            (editorOnly && !editorOnlyInterface)) {
+            schema.functions[index].net != nullptr || (editorOnly && !editorOnlyInterface)) {
             return false;
         }
     }

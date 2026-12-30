@@ -27,6 +27,8 @@ asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-sourc
 asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<초>]   (A4f·EC2 — 프로젝트 없이 엔진 전용 배치로: 엔진 필수 에셋(Engine/Config/EngineContent.json5)과 Engine·Project 셰이더 라이브러리, 쿠킹 루트 Engine/Saved/Cooked/<id>, 잠금은 Engine/Intermediate 에셋 DB 잠금 → Engine/Saved/Locks/Cooked-<id>.lock, --project·경로 인자와 함께 쓰면 사용법 오류 — 10.3절 7항·10.4절)
 asset-load-cooked --profile=<id> [<AssetId|경로 힌트>] [--project=<dir> | --engine] [--verify-sidecars]   (--engine: 엔진 쿠킹 루트 — 10.4절)
 ui-sample-content [--replace]   (견본 위젯 에셋 /Game/Ui/W_SandboxHud — 정의는 UiToolkit 51.5절 "Sandbox HUD", UiSampleContent 모듈)
+ui-gallery-content [--replace]   (UiDemo 갤러리의 글꼴 견본 /Game/Fonts/의 FontFace 셋과 Font 하나 — 원본은 엔진 폴더의 시험 글꼴, 정의는 Font 14.7절, UiSampleContent 모듈)
+engine-font-content [--replace]   (엔진 기본 글꼴 /Engine/Fonts/의 FontFace들과 Font, ICU 자료 에셋 — 프로젝트 없이 엔진 전용 배치로 쓰고 엔진 쓰기 잠금을 잡는다, 정의는 Font 15.3절, UiSampleContent 모듈)
 ui-inventory-content [--replace]   (견본 inventory 화면 /Game/Ui/W_Inventory와 엔트리·입력 에셋 — 프로젝트가 UiInventorySample 플러그인을 켜야 한다(NotEnabled), 정의는 UiToolkit 53.7.5절 6항 c, 플러그인 모듈 UiInventorySampleTools)
 ui-conversation-content [--replace]   (견본 대화·채팅 화면 /Game/Ui/W_Conversation·W_Chat과 엔트리·대본·스타일 시트·입력 에셋 — 프로젝트가 UiConversationSample 플러그인을 켜야 한다(NotEnabled), 정의는 UiToolkit 53.9.5절 17항, 플러그인 모듈 UiConversationSampleTools)
 level-mesh-batch (--level=<레벨> --prefab=<prefab> | --update-of=<레벨|prefab>) [--check]   (레벨의 정적 메시를 묶어 prefab에 저장 — Prefab 16.43.8절)
@@ -45,7 +47,7 @@ nugget-gc --max-bytes=<n> --unused-days=<n>   (Rockpile backend면 `rockpile gc`
 - 위치 인자 원본은 하나뿐이다. `--cube-layout`·`--volume-tile`은 위치 인자 원본과 함께, `--cube`·`--array`·`--cube-array`·`--volume`은 위치 인자 원본 없이 쓴다.
 - `asset-reimport`의 원본 재지정: 원본이 하나면 `--source=<파일>`, 여럿이면 역할마다 `--source.<역할>=<파일>`(역할은 5.4절: `px`…`nz`, slice `slice:0`…, CubeArray `cube:<i>.<면>`). 기록에 없는 역할은 `InvalidImportOption`.
 - 종료 코드: 0 성공(경고만 있어도 0), 1 실행 실패(진단은 표준 오류에 `<진단 코드>: <path>: <설명>` 한 줄씩 — 임포터가 거부한 옵션 값은 `InvalidImportOption`), 2 사용법 오류(모르는 명령·옵션, 같은 옵션 두 번, 값이 필요한 옵션에 값 없음, 위치 인자 수·조합 오류).
-- 쓰기 잠금(8절)을 잡는 명령: `asset-import`·`asset-reimport`·`asset-new`·`asset-set`·`asset-move`·`asset-duplicate`·`asset-delete`·`asset-fix-duplicate-id`·`asset-alias-remove`·`asset-alias-prune`·`asset-orphans-delete`·`asset-index-rebuild`(캐시 기록)·`asset-cook`(쿠킹 동안 에디터 패키지가 바뀌지 않게, 쿠킹 출력 보호)·`ui-conversation-content`·`ui-inventory-content`·`ui-sample-content`(견본 쓰기 — UiToolkit 51.5절). 나머지는 잠금 없이 읽는다(캐시는 읽기만).
+- 쓰기 잠금(8절)을 잡는 명령: `asset-import`·`asset-reimport`·`asset-new`·`asset-set`·`asset-move`·`asset-duplicate`·`asset-delete`·`asset-fix-duplicate-id`·`asset-alias-remove`·`asset-alias-prune`·`asset-orphans-delete`·`asset-index-rebuild`(캐시 기록)·`asset-cook`(쿠킹 동안 에디터 패키지가 바뀌지 않게, 쿠킹 출력 보호)·`engine-font-content`·`ui-conversation-content`·`ui-gallery-content`·`ui-inventory-content`·`ui-sample-content`(견본과 엔진 글꼴 쓰기 — UiToolkit 51.5절, Font 14.7절·15.3절). 나머지는 잠금 없이 읽는다(캐시는 읽기만).
 
 제품 명령 실행 파일의 에셋 타입 모듈은 Animation·Mesh·Texture이고, `asset-cook`의 처리기는 텍스처(12.14절)·정적 메시·스킨 메시·애니메이션 클립([메시·애니메이션 에셋](../MeshAnimationAssets/13-Stages.ko.md) 13.1절 1)이며 그 밖의 타입은 기본 처리기다. 타입 hook은 텍스처(설정 정규화·원본 재구성)와 애니메이션(스켈레톤 Build 의존)이다.
 

@@ -78,23 +78,32 @@
 //                                  UI 시계가 프레임 수로만 정해진다). --fixed-frame-rate N은 초당
 //                                  N장으로 돈다
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
-//                                  크기를 1000×600으로 바꾼다
+//                                  크기를 1000×600으로 바꾼다. --resize-after-scene-ready N은
+//                                  장면이 준비된 프레임 R의 N 프레임 뒤에 바꾼다
+//                                  --set-after-scene-ready N:<이름>=<값>은 시험용으로 R의 N 프레임
+//                                  뒤에 설정을 바꾼다(여덟 번까지). 둘 다 N은 2 이상이고
+//                                  --capture-after-scene-ready가 있어야 한다
 //                                  --capture-audio <wav> --capture-audio-seconds N은 엔진의 최종
 //                                  소리를 N초 녹음해 쓰고 끝낸다(--window 필요, 실제 시간).
 //                                  --fixed-frame-delta를 함께 주면 장치 없이 프레임마다 한 프레임
 //                                  길이만큼 렌더한다(영상과 어긋나지 않는다)
 //                                  --capture-video <path>는 --capture-frame N(기본 1)부터
 //                                  --frames까지 화면을 RGBA8로 이어 쓴다(--fixed-frame-delta 필요 —
-//                                  초당 60장)
+//                                  초당 60장). --capture-after-scene-ready K와 함께 주면 첫
+//                                  프레임부터 찍고 그 캡처가 끝날 때 멈춘다
+//                                  --capture-generated <path>는 --capture와 함께 써서 같은 때의
+//                                  생성 프레임도 PNG로 쓴다(render.frame_generation=1)
 //                                  --fullscreen은 테두리 없이 화면 전체를 쓴다
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
 //                                  카메라를 제출 프레임 번호로 움직인다(Docs/Design/Renderer 29.9절
 //                                  RS6d3 — TAA 시퀀스)
-//                                  --graphics=<auto|d3d12|d3d11|vulkan|opengl>는 창 렌더 경로의
-//                                  장치다(기본 auto — D3D12 → Vulkan → OpenGL ES),
-//                                  --graphics-validation은 API 검증 계층을 켜고, --no-render는 렌더
-//                                  없이 창만 연다 (Docs/Design/RenderBase 18.5절). 창 모드는 엔진이
-//                                  설 때까지 시작 화면(스플래시)을 띄우고 --no-splash는 끈다
+//                                  --graphics=<auto|d3d12|d3d12-warp|d3d11|vulkan|opengl>는 창 렌더
+//                                  경로의 장치다(기본 auto — D3D12 → Vulkan → OpenGL ES,
+//                                  d3d12-warp는 소프트웨어 장치라 아주 느리다),
+//                                  --graphics-validation은 API 검증 계층을, --gpu-validation은
+//                                  D3D12의 GPU 기반 검증까지 켜고(아주 느리다), --no-render는
+//                                  렌더 없이 창만 연다(Docs/Design/RenderBase 18.5절). 창 모드는
+//                                  엔진이 설 때까지 시작 화면(스플래시)을 띄우고 --no-splash는 끈다
 //                                  (Docs/Design/SplashScreen 4절). --hidden-window는 창과 시작
 //                                  화면을 화면에 띄우지 않고 같은 일을 한다(자동 시험·캡처)
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
@@ -103,8 +112,8 @@
 //                                  --showcase sky-carrier는 공중 항모 데모 맵이다(Docs/Design/
 //                                  SkyCarrierDemo.ko.md): 쿠킹은 Programs/Sandbox/
 //                                  SkyCarrierContent, --sky는 같이 줄 수 없고, --showcase-focus는
-//                                  시점 이름(wide·front·side·stern·belly·fan·deck·lifter·sun)
-//                                  이다.
+//                                  시점 이름(wide·front·side·stern·belly·fan·deck·lifter·sun·
+//                                  shooter·director·checker)이다.
 //                                  --showcase terrain-holes는 지형 구멍 장면이다(Docs/Design/
 //                                  Terrain 14.7.4절 — --editor-source·--window가 있어야 한다).
 //                                  --capture를 주면 구멍과 충돌, 캐시한 그림자를 판정하고 스스로
@@ -133,7 +142,7 @@
 //                                  --showcase-focus <name>은 그 전시물(머티리얼 이름 — 예
 //                                  MI_WaterClear) 앞에서 자유 이동으로 시작한다(20.23절 — 투어와
 //                                  같이 줄 수 없다)
-//                                  --graphics-menu <1-9>는 공중 항모 데모의 그래픽스 옵션창을
+//                                  --graphics-menu <1-10>은 공중 항모 데모의 그래픽스 옵션창을
 //                                  그 탭으로 연 채 시작한다(capture에도 보인다)
 //                                  --graphics-choice "<option>=<value>"는 옵션창에 보이는 이름의
 //                                  값을 고른 채 시작한다(예 "Global Illumination=SVOTI Diffuse")
@@ -178,7 +187,16 @@
 //                                  있어야 하고 --frames는 상한이다).
 //                                  --streaming-cells는 그 프레임 R 뒤에 스트리밍 셀을 모두 내리거나
 //                                  (unloaded) 내렸다가 다시 올리고(reloaded) 그때부터 K를 센다
-//                                  (Docs/Design/Ignis 14.17.9절). --volume-lightmap-samples는
+//                                  (Docs/Design/Ignis 14.17.9절). --texture-streaming-lower N은
+//                                  그 프레임 R 뒤에 텍스처의 mip을 N개 내렸다가 다시 올리고
+//                                  그때부터 K를 센다. --texture-streaming-sweep은 R부터 카메라를
+//                                  왕복시키며 메모리를 재고, --texture-streaming-pin은 텍스처에
+//                                  pin을 걸었다가 풀을 줄여 철회시킨 뒤 되돌린다(셋은 많아야 하나,
+//                                  Docs/Design/TextureStreaming 5.10.7절).
+//                                  --texture-streaming-report는 찍은 프레임의
+//                                  텍스처마다 mip 수를 파일로 쓴다(Docs/Design/TextureStreaming
+//                                  5.9.2절).
+//                                  --volume-lightmap-samples는
 //                                  볼륨 라이트맵의 표본을 구로 보인다(--window가 있어야 한다).
 //                                  --hud는 사용자가 주지 않았으면
 //                                  --set=Game.InputIcons.iconSets=에 견본 아이콘 자료 둘을 넣는다
@@ -242,10 +260,11 @@ int Usage() noexcept {
             "--renderer-self-test | --splash-self-test | --showcase-self-test | --hud-self-test | "
             "[--self-test-device=<d3d12|d3d12-warp|d3d11|d3d11-warp|opengl-es|"
             "opengl-es-on-gl-core|vulkan|vulkan-software|metal>] "
-            "[--self-test-scenes=<SCENE,...>] | "
+            "[--self-test-scenes=<SCENE|CHECKS,...>] | "
             "--audio-tone [--seconds N] | --microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
-            "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
+            "[--graphics=auto|d3d12|d3d12-warp|d3d11|vulkan|opengl] [--graphics-validation] "
+            "[--gpu-validation] "
             "[--no-render] [--no-splash] [--hidden-window] [--ignore-input] [--log-input] "
             "[--fixed-frame-delta] [--fixed-frame-rate N] [--hud] [--inventory] "
             "[--conversation=dialogue|chat|subtitles] [--hud-only] "
@@ -256,9 +275,14 @@ int Usage() noexcept {
             "[--preview-placement x y z pitch yaw roll scale] "
             "[--capture <png> [--capture-frame N | --capture-after-supply K | "
             "--capture-after-hud-ready K | --capture-after-scene-ready K "
-            "[--streaming-cells unloaded|reloaded] | --capture-after-terrain-ready K]] "
+            "[--streaming-cells unloaded|reloaded] [--texture-streaming-lower <1-16> | "
+            "--texture-streaming-sweep | --texture-streaming-pin <asset id>] "
+            "[--texture-streaming-report <path>] | --capture-after-terrain-ready K]] "
             "[--volume-lightmap-samples] "
             "[--capture-audio <wav> --capture-audio-seconds N] "
+            "[--capture-generated <path>] "
+            "[--resize-after-scene-ready N] "
+            "[--set-after-scene-ready N:<target>=<value>]... "
             "[--capture-video <path> [--capture-frame N]] [--fullscreen] [--window-size <W>x<H>] "
             "[--export-sparks-dictionary <path>] "
             "[--camera-path rotate|fast|cut|cut-reference] "
@@ -266,9 +290,10 @@ int Usage() noexcept {
             "--showcase-focus <name> [--showcase-focus-recolor]] | "
             "--showcase sky-carrier|lighting-room [--showcase-tour "
             "[--showcase-tour-start <seconds>] [--showcase-wait-start] | --showcase-focus <name>] "
-            "[--graphics-menu <1-9>] [--graphics-options-check] "
+            "[--graphics-menu <1-10>] [--graphics-options-check] "
             "[--graphics-choice <option>=<value>]... | --showcase terrain-holes | "
-            "--showcase terrain-mountain | --showcase terrain-display] [--radia-view <1-13>] "
+            "--showcase terrain-mountain | --showcase terrain-display | "
+            "--showcase texture-streaming|texture-streaming-whole] [--radia-view <1-13>] "
             "[--sky hdri|atmosphere] [--editor-source=<project>] "
             "[--level=<path>[?<options>]] [--view-tag=<tag>] "
             "[--config <file>] [--culture=<tag>] "
@@ -374,6 +399,17 @@ bool ParseLevel(StringView text, StringView& path, StringView& options) noexcept
 // --fixed-frame-rate의 상한이다.
 constexpr rocks::uint64 MaxFixedFrameRate = 1000;
 
+// 36자 소문자 AssetId다. null은 받지 않는다.
+bool ParseAssetId(StringView text, rocks::AssetId& asset) noexcept {
+    auto parsed = rocks::AssetId::TryParse(text);
+    if (!parsed || parsed.Value().IsNull()) {
+        return false;
+    }
+
+    asset = parsed.Value();
+    return true;
+}
+
 // 1 이상 10진 정수만 받는다.
 bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
     rocks::uint64 value = 0;
@@ -393,6 +429,9 @@ bool ParseFrames(StringView text, rocks::uint64& frames) noexcept {
     frames = value;
     return value != 0;
 }
+
+// --texture-streaming-lower의 상한이다(render.texture_streaming.mip_bias의 상한과 같다).
+constexpr rocks::uint64 MaxTextureStreamingLower = 16;
 
 // `unloaded`나 `reloaded`를 읽는다.
 bool ParseStreamingCells(StringView text, sandbox::StreamingCellsView& view) noexcept {
@@ -453,6 +492,25 @@ bool ParsePadInjection(StringView text, sandbox::EnginePadInjection& out) noexce
     return false;
 }
 
+// `N:<이름>=<값>`을 읽는다(N은 ParseFrames 규칙이고 2 이상이다. 준비를 한 프레임 뒤에 안다).
+bool ParseSettingStep(StringView text, sandbox::EngineSettingStep& out) noexcept {
+    const rocks::usize colon = text.Find(":", rocks::StringComparison::CaseSensitive);
+    if (colon == StringView::NotFound || !ParseFrames(text.SliceBytes(0, colon), out.frame) ||
+        out.frame < 2) {
+        return false;
+    }
+
+    const StringView assignment = text.SliceBytes(colon + 1, text.ByteCount() - colon - 1);
+    const rocks::usize equals = assignment.Find("=", rocks::StringComparison::CaseSensitive);
+    if (equals == StringView::NotFound || equals == 0) {
+        return false;
+    }
+
+    out.name = assignment.SliceBytes(0, equals);
+    out.value = assignment.SliceBytes(equals + 1, assignment.ByteCount() - equals - 1);
+    return true;
+}
+
 // 자체 검사(Launch 도구 로그가 설치된 상태)다. 도구 로그를 시작하지 못했어도 검사는 돈다(Warning
 // 이상은 비상 경로로 stderr에 간다).
 int RunSelfTest(rocks::Allocator& allocator, rocks::ModuleLoader& modules,
@@ -501,6 +559,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     constexpr rocks::usize MaxSettingArguments = 64;
     StringView settingArguments[MaxSettingArguments];
     rocks::usize settingCount = 0;
+    rocks::uint64 textureStreamingLower = 0;
     bool gpuValidation = false;
     bool engineShaders = false;
     bool cookedShaders = false;
@@ -560,6 +619,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             hudSelfTest = true;
         } else if (Is(argument, "--gpu-validation")) {
             gpuValidation = true;
+            options.graphicsValidation = sandbox::screen::ScreenValidation::Gpu;
         } else if (Is(argument, "--window")) {
             options.window = true;
         } else if (Is(argument, "--no-splash")) {
@@ -631,7 +691,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--no-render")) {
             options.render = false;
         } else if (Is(argument, "--graphics-validation")) {
-            options.graphicsValidation = true;
+            // --gpu-validation은 이것을 품으므로 되돌리지 않는다.
+            if (options.graphicsValidation == sandbox::screen::ScreenValidation::Off) {
+                options.graphicsValidation = sandbox::screen::ScreenValidation::Api;
+            }
         } else if (argument.StartsWith("--self-test-device=",
                                        rocks::StringComparison::CaseSensitive)) {
             constexpr rocks::usize PrefixBytes = sizeof("--self-test-device=") - 1;
@@ -732,6 +795,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                 options.showcase = sandbox::SandboxShowcase::SkyCarrier;
             } else if (Is(showcase, "lighting-room")) {
                 options.showcase = sandbox::SandboxShowcase::LightingRoom;
+            } else if (Is(showcase, "texture-streaming")) {
+                options.showcase = sandbox::SandboxShowcase::TextureStreaming;
+            } else if (Is(showcase, "texture-streaming-whole")) {
+                options.showcase = sandbox::SandboxShowcase::TextureStreamingWhole;
             } else if (Is(showcase, "terrain-holes") || Is(showcase, "terrain-mountain") ||
                        Is(showcase, "terrain-display")) {
 #if SANDBOX_EDITOR_SOURCE
@@ -766,6 +833,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
+        } else if (Is(argument, "--capture-generated") && hasValue) {
+            options.captureGeneratedPath = arguments[++index].Data();
         } else if (Is(argument, "--capture-audio") && hasValue) {
             options.captureAudioPath = arguments[++index].Data();
         } else if (Is(argument, "--capture-video") && hasValue) {
@@ -794,6 +863,18 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             ++index;
         } else if (Is(argument, "--streaming-cells") && hasValue &&
                    ParseStreamingCells(arguments[index + 1], options.streamingCells)) {
+            ++index;
+        } else if (Is(argument, "--texture-streaming-report") && hasValue) {
+            options.textureStreaming.reportPath = arguments[++index].Data();
+        } else if (Is(argument, "--texture-streaming-lower") && hasValue &&
+                   ParseFrames(arguments[index + 1], textureStreamingLower) &&
+                   textureStreamingLower <= MaxTextureStreamingLower) {
+            options.textureStreaming.lowerMips = static_cast<rocks::uint32>(textureStreamingLower);
+            ++index;
+        } else if (Is(argument, "--texture-streaming-sweep")) {
+            options.textureStreaming.sweeps = true;
+        } else if (Is(argument, "--texture-streaming-pin") && hasValue &&
+                   ParseAssetId(arguments[index + 1], options.textureStreaming.pin)) {
             ++index;
         } else if (Is(argument, "--volume-lightmap-samples")) {
             options.volumeLightmapSamples = true;
@@ -829,6 +910,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             ++index;
         } else if (Is(argument, "--resize-at-frame") && hasValue &&
                    ParseFrames(arguments[index + 1], options.resizeAtFrame)) {
+            ++index;
+        } else if (Is(argument, "--resize-after-scene-ready") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.resizeAfterSceneReady) &&
+                   options.resizeAfterSceneReady >= 2) {
+            ++index;
+        } else if (Is(argument, "--set-after-scene-ready") && hasValue &&
+                   options.settingStepCount < sandbox::MaxEngineSettingSteps &&
+                   ParseSettingStep(arguments[index + 1],
+                                    options.settingSteps[options.settingStepCount])) {
+            ++options.settingStepCount;
             ++index;
         } else if ((argument.StartsWith("--set=", rocks::StringComparison::CaseSensitive) ||
                     argument.StartsWith("--trace=", rocks::StringComparison::CaseSensitive) ||
@@ -929,6 +1020,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
+    // 생성 프레임은 그린 프레임과 함께만 담는다.
+    if (options.captureGeneratedPath != nullptr && options.capturePath == nullptr) {
+        return Usage();
+    }
+
     // 영상은 고정 프레임 시간으로 끝이 있는 창 실행에서만 쓰고, 한 장 캡처와 같이 줄 수 없다.
     if (options.captureVideoPath != nullptr &&
         (!engine || !options.window || !options.render || !options.fixedFrameDelta ||
@@ -1026,15 +1122,36 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 장면 준비 캡처는 장면이 있는 창 캡처에서만 쓰고 프레임 상한이 있어야 하며 다른 캡처 프레임과
     // 같이 줄 수 없다(Docs/Design/Renderer 29.9절).
     if (options.captureAfterSceneReady != 0 &&
-        (!options.window || !options.render || options.hudOnly || options.capturePath == nullptr ||
+        (!options.window || !options.render || options.hudOnly ||
+         (options.capturePath == nullptr && options.captureVideoPath == nullptr) ||
          options.captureFrame != 0 || options.captureAfterSupply != 0 ||
          options.captureAfterHudReady != 0 || !framesGiven)) {
+        return Usage();
+    }
+
+    // 장면이 준비된 프레임은 장면 준비 캡처만 센다.
+    if ((options.resizeAfterSceneReady != 0 || options.settingStepCount != 0) &&
+        options.captureAfterSceneReady == 0) {
         return Usage();
     }
 
     // 셀을 내리고 올리는 화면은 장면 준비 캡처가 찍는다(Docs/Design/Ignis 14.17.9절).
     if (options.streamingCells != sandbox::StreamingCellsView::None &&
         options.captureAfterSceneReady == 0) {
+        return Usage();
+    }
+
+    // 텍스처 스트리밍의 보고와, 스트리밍을 움직이는 일도 장면 준비 캡처에만 있다
+    // (Docs/Design/TextureStreaming 5.9.2·5.10.7절). 셀을 움직이는 화면과는 같이 쓰지 않는다.
+    // 움직이는 일은 한 실행에 하나이고, 왕복은 카메라를 스스로 움직인다.
+    const sandbox::TextureStreamingCaptureOptions& streaming = options.textureStreaming;
+    const rocks::uint32 streamingRuns = (streaming.lowerMips != 0 ? 1u : 0u) +
+                                        (streaming.sweeps ? 1u : 0u) +
+                                        (streaming.pin.IsNull() ? 0u : 1u);
+    if ((streaming.reportPath != nullptr || streamingRuns != 0) &&
+        (options.captureAfterSceneReady == 0 ||
+         options.streamingCells != sandbox::StreamingCellsView::None || streamingRuns > 1 ||
+         (streaming.sweeps && options.cameraPath != sandbox::screen::ScreenCameraPath::None))) {
         return Usage();
     }
 
@@ -1110,8 +1227,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     }
 
     // 머티리얼 쇼케이스는 --sky를 주지 않으면 HDRI 하늘이다(MaterialSystem 20.20절 — 사용자 요청).
-    const bool showcaseMap = demo || options.showcase == sandbox::SandboxShowcase::Materials;
-    if (showcaseMap && !demo && !skyGiven) {
+    // 텍스처 스트리밍 시험 장면에는 하늘이 없다.
+    const bool textureStreaming = sandbox::IsTextureStreamingShowcase(options.showcase);
+    if (textureStreaming && skyGiven) {
+        return Usage();
+    }
+
+    const bool showcaseMap =
+        demo || textureStreaming || options.showcase == sandbox::SandboxShowcase::Materials;
+    if (showcaseMap && !demo && !textureStreaming && !skyGiven) {
         options.sky = sandbox::SandboxSky::Hdri;
     }
 
@@ -1119,11 +1243,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 쇼케이스와 같은 규칙).
     const bool levelMap = !options.levelPath.IsEmpty();
     const bool hdriSky = options.sky == sandbox::SandboxSky::Hdri;
-    const char* const contentUser = skyCarrier    ? "--showcase sky-carrier"
-                                    : demo        ? "--showcase lighting-room"
-                                    : showcaseMap ? "--showcase materials"
-                                    : levelMap    ? "--level"
-                                                  : "--sky hdri";
+    const char* const contentUser = skyCarrier         ? "--showcase sky-carrier"
+                                    : demo             ? "--showcase lighting-room"
+                                    : textureStreaming ? "--showcase texture-streaming"
+                                    : showcaseMap      ? "--showcase materials"
+                                    : levelMap         ? "--level"
+                                                       : "--sky hdri";
     const char* const contentProject = demo ? "SkyCarrierContent" : "TestContent";
     if (demo) {
         for (const DefaultSetting& added : DemoSettings) {

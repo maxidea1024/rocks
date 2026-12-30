@@ -69,6 +69,8 @@ public:
     Result<void> WriteTextArray(StringView field, Span<const StringView> values) noexcept;
     // Guid·에셋 id 배열 필드다. 차례와 원소 수 상한은 WriteTextArray와 같다.
     Result<void> WriteGuidArray(StringView field, Span<const Guid> values) noexcept;
+    // double 배열 필드다. 차례와 원소 수 상한은 WriteTextArray와 같다.
+    Result<void> WriteDoubleArray(StringView field, Span<const double> values) noexcept;
     // 값 struct 배열 필드다. items는 원소마다 만든 Record(NodePropertyWriter::Finish 결과)이고
     // element는 그 schema다. 필드의 원소 타입이 element가 아니면 TypeMismatch, 원소가 element의
     // 지금 판 Record가 아니면 InvalidArgument, 원소 수가 필드 상한을 넘으면 CapacityExceeded다.

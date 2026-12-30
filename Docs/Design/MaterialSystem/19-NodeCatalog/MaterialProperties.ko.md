@@ -27,7 +27,7 @@
 | `BlendMode` | 485 | `traits.blendMode` | 필드 | TranslucentColoredTransmittance는 LayeredSurface 10장, AlphaHoldout은 Renderer 46.7절 HO4 |
 | `DecalBlendMode` | 488 | — | 제외 | deprecated |
 | `MaterialDecalResponse` | 495 | `traits.decalResponse` | 필드(효과는 Renderer) | Renderer RS7 |
-| `NaniteOverrideMaterial` | 499 | `virtualizedGeometryOverride` | 필드 + TODO | MPQ-VirtualizedGeometry |
+| `NaniteOverrideMaterial` | 499 | `virtualizedGeometryOverride`(Soft) | 필드(그리기는 Polyte 12장 PY17b·c) | — |
 | `DisplacementScaling` | 502 | `traits.displacement.magnitude`·`center` | 구현 | Polyte 9장 |
 | `DisplacementFadeRange` | 505 | `traits.displacement.fadeStartSizePixels`·`fadeEndSizePixels` | 구현 | Polyte 9장 |
 | `ShadingModel` | 510 | `traits.shadingModel` | 구현 | 고전 단일 shading model 값. Rocks는 Surface 그래프가 정하고(MD1, UE 변환은 SurfaceFromShadingModel로 옮긴다), 이 칸은 속성 집합 머티리얼 숨은 변환의 shading model이다(6.12절 개정 58 — UXR18) |
@@ -190,7 +190,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `ToonProfiles` | 393 | `toonProfiles` | 필드 | `ObjectRefArray<ToonProfile>`(Hard — 개정 158). 노드 profile에서 참조 동기화가 모은다. 빈 노드 profile은 기본 profile(행 0)이다 |
 | `NeuralProfile` | 397 | `neuralProfile` | 필드 + TODO | MPQ-NeuralProfile |
 | `LightmassSettings` | 410 | `lightBakeSettings` | 필드 | 정적 조명 굽기가 읽는다(19.12절) |
-| `bTextureStreamingDataSorted`·`TextureStreamingDataVersion`·`TextureStreamingData` | 415–422 | `textureSamplingScales` | 필드 | 12.5절(TextureStreaming T4) |
+| `bTextureStreamingDataSorted`·`TextureStreamingDataVersion`·`TextureStreamingData` | 415–422 | `MaterialArtifact::textureSamples` | 번역 산출 | 12.5절(TextureStreaming T4) |
 | `ReferencedDefaultTextures` | 426 | — | 다른 곳 | 텍스처 Hard 참조 보고(4.4절) |
 | `AssetUserData` | 430 | — | 다른 곳 | 에셋 공통 기능(AssetSystem) |
 
@@ -214,7 +214,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | `PhysicalMaterialMap`(MIC) | `physicalMaterialMap : MaskPhysicalMaterials`(자기 값, 부모로 내려가지 않음 — UE `GetPhysicalMaterialFromMap`, 4.6.2절) | 구현(물리 PH15c) |
 | `PhysMaterial`·`bOverridePhysMaterial` | `overridePhysicalMaterial : bool`·`physicalMaterial : ObjectRef<PhysicalMaterial>`(거짓 = 부모, 참·null = 엔진 기본 — `ResolveMaterialPhysicalMaterial`) | 구현(물리 PH7b1a — 개정 66) |
 | MIC `PhysMaterialMask` | `physicalMaterialMask : ObjectRef<PhysicalMaterialMask>`(자기 값, 부모로 내려가지 않음, 4.6.2절) | 구현(물리 PH15c) |
-| `NaniteOverrideMaterial` | `virtualizedGeometryOverride` | 필드 + TODO(MPQ-VirtualizedGeometry) |
+| `NaniteOverrideMaterial` | `overrideVirtualizedGeometry`, `virtualizedGeometryOverride`(Soft) | 필드(그리기는 Polyte 12장 PY17b·c) |
 | `bOverrideSubsurfaceProfile`·`SpecularProfileOverride`·`ToonProfileOverride`와 bool들 | `subsurfaceProfileOverride`·`specularProfileOverride`·`toonProfileOverride : Optional<MaterialAssetReference>` | 필드. 셋 모두 `override*` bool과 `ObjectRef` override로 구현했다(개정 94·158·181) |
 | `bOverrideBlendableLocation`·`BlendableLocationOverride`·`bOverrideBlendablePriority`·`BlendablePriorityOverride` | `traitOverrides.blendableLocation`·`blendablePriority` | 필드(효과는 Renderer) |
 | `ReferencedTextureGuids`, MIC `ParameterStateId` | — | 다른 곳(Hard 참조 보고, 번역 키) |

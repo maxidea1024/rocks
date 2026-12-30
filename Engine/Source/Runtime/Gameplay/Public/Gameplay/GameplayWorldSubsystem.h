@@ -10,6 +10,7 @@
 namespace rocks {
 
 class AssetManager;
+class ServerCommandHandler;
 
 // 네트워크 클라이언트 World의 시작 상태다(Docs/Design/EngineRuntime 44.6절).
 enum class ReplicatedBeginPlayState : uint8 {
@@ -49,6 +50,7 @@ struct GameStateRecord {
 struct PlayerControllerRecord {
     ObjectHandle object;
     Vec3d streamingOrigin;
+    uint32 streamingOriginCount = 0;
 };
 
 } // namespace detail
@@ -67,9 +69,9 @@ struct PlayerControllerRecord {
 class ROCKS_GAMEPLAY_API GameplayWorldSubsystem final : public WorldSubsystem,
                                                         public BeginPlayDispatcher {
 public:
-    // allocator는 Controller 목록용이다(묶음 allocator — Type()이 넘긴다).
+    // allocator는 Controller·PlayerStart 목록용이다(묶음 allocator — Type()이 넘긴다).
     explicit GameplayWorldSubsystem(Allocator& allocator) noexcept
-        : controllers_(allocator), regeneratedStates_(allocator),
+        : controllers_(allocator), playerStarts_(allocator), regeneratedStates_(allocator),
           regeneratedControllers_(allocator) {
     }
 
@@ -114,6 +116,20 @@ public:
         return Span<const ObjectHandle>(controllers_.Data(), controllers_.Size());
     }
 
+    // 이 World의 PlayerStart다. GameDirector::FindPlayerStart를 재정의해 자리를 직접 고를 때
+    // World의 Actor를 모두 돌지 않고 이 목록만 본다. 순서는 정해져 있지 않으므로 처음 놓인 것이
+    // 필요하면 World::GetSpawnOrder로 견준다. 파괴를 요청한 것은 정리될 때까지 남아 있다
+    // (World::GetActorState로 거른다). 게임 hook이 돌지 않는 편집 World에서는 비어 있다. 돌려준
+    // Span은 다음 Spawn·파괴 전까지만 쓴다.
+    //
+    // 사용 예(무작위로 고르기):
+    //   const auto starts = gameplay->PlayerStarts();
+    //   const uint32 index = random.NextUInt32Below(uint32(starts.Size())); // 비어 있지 않을 때
+    //   return starts[index];
+    Span<const ObjectHandle> PlayerStarts() const noexcept {
+        return Span<const ObjectHandle>(playerStarts_.Data(), playerStarts_.Size());
+    }
+
     // 이 World의 GameDirector다(없으면 null — Client·편집 World, 아직 Spawn 전).
     ObjectHandle Director() const noexcept {
         return director_;
@@ -136,6 +152,16 @@ public:
         return receivedController_;
     }
 
+    // 접속한 사람이 보낸 콘솔 줄을 받을 곳이다. 서버의 네트워크가 건다. null이면 버린다. handler는
+    // 이 World보다 오래 살거나 먼저 뗀다.
+    void SetServerCommandHandler(ServerCommandHandler* handler) noexcept {
+        serverCommands_ = handler;
+    }
+
+    ServerCommandHandler* GetServerCommandHandler() const noexcept {
+        return serverCommands_;
+    }
+
     // 이 World의 GameState다(없으면 null).
     ObjectHandle GameStateHandle() const noexcept {
         return gameState_;
@@ -147,6 +173,7 @@ private:
     friend class GameInstance;
     friend class GameState;
     friend class PlayerController;
+    friend class PlayerStart;
     friend class PlayerState;
 
     // 받은 것 중 번호가 가장 큰 PlayerController를 고르고, 바뀌었으면 옛것의 연결을 푼다. 한번 고른
@@ -160,6 +187,8 @@ private:
                                       void* user) noexcept;
 
     Array<ObjectHandle> controllers_;
+    // PostAwake를 지난 PlayerStart다. EndPlay에서 빠진다.
+    Array<ObjectHandle> playerStarts_;
     // 재생성 한 묶음 동안만 찬다(GameInstance의 재생성 listener가 비운다).
     Array<detail::PlayerStateRecord> regeneratedStates_;
     detail::GameStateRecord regeneratedGameState_;
@@ -173,6 +202,7 @@ private:
     uint32 nextJoinedSubsystem_ = 0;
     // Initialize부터 Deinitialize까지 이 Subsystem이 붙은 World다.
     World* world_ = nullptr;
+    ServerCommandHandler* serverCommands_ = nullptr;
     // 클라이언트의 게임 World라 서버의 시작을 기다린다.
     bool waitsForServer_ = false;
     bool populating_ = false;

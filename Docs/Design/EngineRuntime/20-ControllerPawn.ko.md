@@ -54,6 +54,14 @@
 - **PlayerTick.** PlayerController의 `OnTick`은 엔진이 닫고(`final`) ① `TickPlayerInput`(LocalPlayer의 `InputSource`에서 이번 프레임 키·마우스·게임패드 상태를 `playerInput`으로 복사) → ② `OnPlayerTick(ctx)`(UE `PlayerTick` — 입력 해석) → ③ `OnControllerTick(ctx)`(UE `Tick` 본문) 순으로 부른다. Pawn은 `Controller().PlayerInput()`으로 읽는다.
 - **pause.** PlayerController Tick은 `tickWhenPaused`가 참이다(UE `PlayerController.cpp:204`). pause 중에는 ① `TickPlayerInput` → ③ `OnControllerTick`만 부르고 ② `OnPlayerTick`은 건너뛴다(UE pause 중 `TickPlayerInput`·`Tick`만 — `PlayerController.cpp:5504–5519`). pause 해제 입력은 `OnControllerTick`에서 `ctx.paused`를 보고 처리한다.
 - **입력 스택**(UE `PushInputComponent`·`BuildInputStack`)과 Pawn 입력 컴포넌트(`SetupPlayerInputComponent`)는 `InputComponent`(입력 액션·매핑 — [컴포넌트 도입](../ComponentCatalog/04-Prerequisites.ko.md) CR21·CR26)와 함께 들인다. 이 단계는 9절 경계(PlayerController가 LocalPlayer `InputState`를 읽는다)까지다.
+- **커서 자리와 화면 크기**(2026-12-30, ERD266).
+  - `GetMousePosition(x, y)`(UE 같은 이름)는 게임 화면 전체를 기준으로 한 커서의 pixel 자리다. 메뉴나 게임 UI가 입력을 가져가도 맞는다. 자리를 모르면 거짓이고 `x`·`y`를 바꾸지 않는다.
+  - `GetViewportSize(x, y)`(UE 같은 이름)는 게임 화면 전체의 pixel 크기다. 화면을 나눠도 플레이어의 자리가 아니라 전체다. 화면이 없으면 0이다.
+  - 호스트가 `GameScreenState`(크기, 커서)를 `GameInstance::SetGameScreen(screen)`으로 넣는다. 프레임마다 게임 틱 앞, 게임 UI가 입력을 거르기 앞이다. 그래서 창 크기가 바뀐 프레임에도 둘이 맞는다.
+  - 커서는 `GameScreenState::TrackMouse(events)`가 거르기 전 이벤트로 따라간다. `InputState`의 커서는 게임이 받은 이동만 알아서, 메뉴가 열린 동안 옛 자리에 머문다.
+  - `GameInstance`는 지금 `PlayerController`에 바로 건네고, 뒤에 로그인하는 것에는 `SetPlayer` 뒤에 건넨다. 틀린 값은 `InvalidArgument`이고 앞 값이 남는다. `ClearPlayer`는 빈 값으로 되돌린다.
+  - 기본 맵은 엔진 초기화 안에서 열린다. 창을 먼저 만드는 호스트는 `GameInstanceConfig::gameScreenSize`로 첫 크기를 준다.
+  - 호스트는 Sandbox 창과 Strata의 Tryout 화면이다. Tryout은 첫 배치 전에는 크기를 몰라 0이다. 최소화한 Sandbox 창은 앞 크기를 둔다.
 - `OnPossess`는 Controller 부분 뒤 `state = Playing`, CameraDirector view target = Pawn.
 - `OnUnPossess`는 view target을 자신으로 되돌린다.
 - `OnFrameworkEndPlay`: CameraDirector 파괴 → Controller 부분 → LocalPlayer 연결 해제. 로컬 플레이어가 없는(접속 끊김) PlayerController만 Pawn도 파괴한다(UE `PawnLeavingGame`).
@@ -88,6 +96,7 @@
 - **정리(21.3절).** OpenWorld의 이전 World 정리와 `OnEngineShutdown`은 LocalPlayer마다 Spawn된 Pawn(`IsPlacedInWorld`가 거짓)을 먼저, 그다음 PlayerController를 `DestroyActor`로 대기에 넣고 `EndPlay`를 부른다. `EndPlay`가 대기 큐를 넣은 순서대로 먼저 정리하므로 Pawn → PlayerController(`Logout`) → 나머지 순서가 된다.
 - **배치 판정.** `IsPlacedInWorld`는 Pawn `OnFrameworkPostAwake` 때 GameplayWorldSubsystem의 `IsPopulating`이다(레벨 에셋이 생기면 Level 적재 출처로 바꾼다). AI 자동 Possess도 이 값을 쓰며, GameplayWorldSubsystem이 없거나 권한이 없거나 Game·Tryout World가 아니면 하지 않는다(UE `IsGameWorld`·Authority).
 - **리뷰 반영(S12).** Spawn Transform을 `OnFrameworkPostAwake` 전에 적용한다(17.3절). AI 자동 Possess가 Spawn 회전을 controlRotation으로 받게 하려는 것이다. OpenWorld의 Login 반복은 LocalPlayer handle을 복사해 돈다. 그 동안 현재 World를 새 World로 둔다(hook 안의 `RemoveLocalPlayer`가 PlayerController를 지우도록). Login·BeginPlay가 실패하면 현재 World와 LocalPlayer→PlayerController 연결을 되돌린다. 전환·종료 정리에서는 `World::EndPlay`가 PlayerState에 먼저 그 정리 사유를 매긴다. 그래서 PlayerController가 부르는 `DestroyActor(playerState)`는 사유를 바꾸지 않는다(첫 사유 유지, 17.2절).
+- **ERD266 화면 상태를 시점·입력과 따로 넣는다.** `PlayerSceneView`는 장면을 그린 프레임에만 있고 그 플레이어의 자리만 안다. `InputState`는 게임 UI가 거른 뒤의 것이다. UE는 둘 다 `UGameViewportClient`가 주며, `FSceneViewport`는 입력을 게임에 주지 않을 때도 커서 자리를 갱신한다. 그래서 `GameInstance`가 화면 상태를 따로 받아 건넨다.
 - **Tick 간선.** `SetPawn`은 Pawn `OnTick` → Controller `OnTick` 선행을 Framework 출처로 건다. 한쪽이 OnTick을 켜지 않았으면 걸지 않는다(오류 아님).
 
 ### 20.9 시험(완료 조건)
@@ -98,4 +107,5 @@
 - PlayerTick: 입력 스냅숏 → OnPlayerTick → OnControllerTick 순서, 헤드리스 입력 주입, pause 중 OnPlayerTick 생략.
 - CameraDirector: 갱신 자리(LateUpdate 시작, Timers·tickable 뒤), view target 기본·Possess 뒤 Pawn·UnPossess 뒤 복귀, pause 중 갱신 안 함·단일 스텝 프레임은 갱신.
 - PlayerState 수명(S11에서 옮김): Controller가 만들고 GameState에 등록, Pawn 파괴에도 유지, Controller 파괴 때 제거.
+- 커서 자리와 화면 크기: 이동·단추·휠·나감 추적, 모르면 거짓이고 값 유지, 시점과 입력 원천 없이도 앎, 첫 World는 설정의 크기, 다시 연 World와 뒤에 더한 플레이어가 받음, 연결이 끊기면 빈 값, 틀린 값 거부. Tryout은 초점이 없거나 게임 UI가 입력을 모두 가져가도 커서를 알고, 크기가 바뀐 첫 프레임에 새 크기를 안다.
 - AutoPossessAI 네 값 × 배치·spawn.

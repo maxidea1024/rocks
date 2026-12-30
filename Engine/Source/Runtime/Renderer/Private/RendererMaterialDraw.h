@@ -203,6 +203,9 @@ struct MaterialDraw {
     uint32 sharedClampSlots[MaterialStageCount] = {};
     const MaterialTextureBinding* textures = nullptr;
     uint32 textureCount = 0;
+    // 텍스처 slot k의 자기 샘플러의 단계 s 자리다([k × MaterialStageCount + s]). 묶을 때 비워서 앞
+    // 그리기가 같은 자리에 준 샘플러 대신 텍스처 에셋의 샘플러를 쓰게 한다. 지도와 수명이 같다.
+    Span<const uint32> textureSamplerSlots;
     // 페이지로 나뉜 텍스처 slot의 샘플러·상수 블록 묶기다(48.10절 4 — 없으면 0개).
     const MaterialPagedTextureBinding* pagedTextures = nullptr;
     uint32 pagedTextureCount = 0;
@@ -218,7 +221,7 @@ struct MaterialDraw {
 ROCKS_RENDERER_API graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 
 // Polyte 정점 입력으로 그리는 메시 pass의 이름 표다.
-graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept;
+ROCKS_RENDERER_API graphics::PipelineBindingNames PolyteMeshPassBindingNames() noexcept;
 
 // 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
 bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept;

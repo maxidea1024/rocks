@@ -139,8 +139,11 @@ struct GameTextBench {
         return target.GetSubsystem<DebugTextSubsystem>()->Add(location, text, options).IsOk();
     }
 
+    // 호스트가 준 글꼴이다.
+    FontStyle font{.typeface = Typeface::Light};
+
     Result<void> Show() noexcept {
-        return ShowDebugTexts(world.Get(), viewport, shaper);
+        return ShowDebugTexts(world.Get(), viewport, shaper, font);
     }
 
     // player의 화면에 보이는 글이다. Element가 없으면 아무것도 보이지 않는 것이다.
@@ -195,6 +198,7 @@ TEST(ShowDebugTexts_DrawsEveryPlayersOwnView) {
     REQUIRE(bench.Shows(0, {"world"}) && bench.Shows(1, {"world"}));
     CHECK(source.calls == 0);
 #endif
+    CHECK(bench.shaper->lastStyle.typeface == Typeface::Light);
     CHECK(bench.viewport.DebugTextLayerAt(0)->Items()[0].position == Vec2(100.0f, 50.0f));
     CHECK(bench.viewport.DebugTextLayerAt(1)->Items()[0].position ==
           Vec2(ViewWidth + 100.0f, 50.0f));
@@ -370,6 +374,23 @@ TEST(ShowDebugTexts_RecoversFromAllocationFailure) {
     }
 
     CHECK(finished);
+}
+
+// 글꼴을 읽는 동안에는 시간을 재지 않아, 한 프레임짜리 글자도 글꼴이 준비된 뒤에 한 번 보인다.
+TEST(ShowDebugTexts_KeepsTextsUntilTheFontIsReady) {
+    GameTextBench bench;
+    REQUIRE(bench.ready);
+    bench.shaper->pending = true;
+    REQUIRE(bench.Add(At(0.0, 0.0), "once", 0.0));
+    REQUIRE(bench.Show());
+    REQUIRE(bench.Show());
+    CHECK(bench.Texts().Texts().Size() == 1);
+
+    bench.shaper->pending = false;
+    ++bench.shaper->generation;
+    REQUIRE(bench.Show());
+    CHECK(bench.Shows(0, {"once"}) && bench.Shows(1, {"once"}));
+    CHECK(bench.Texts().Texts().IsEmpty());
 }
 
 // 플레이어가 빠지면 그 Element도 사라지고, 남은 플레이어는 당겨진 번호의 시점으로 보인다.

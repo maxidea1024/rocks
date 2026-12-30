@@ -58,6 +58,7 @@
 #include "Shell/ShellSelfTestLighting.h"
 #include "Shell/ShellFolderSaving.h"
 #include "Shell/ShellPackageReclaim.h"
+#include "Shell/ShellMissingReferences.h"
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDebug.h"
@@ -322,7 +323,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 viewport 장면 재료다(37장 37.13절 1): 바깥 테이블 바로 뒤·레벨 재료 앞에 만들어 편집
     // World보다 나중에, 표보다 먼저 부순다(연결 World가 먼저 빠진다). 시작은 소스 Start 바로 뒤다.
     ShellSceneConnection sceneConnection(allocator, *args.modules, assets.Types(), assets.Names(),
-                                         scenes, outerSubsystems);
+                                         scenes, outerSubsystems, &font);
     // 편집 World Sparks의 에셋 리터럴·필드 값은 저작 색인이 답한다(ScriptRuntime 51장 ea-D5). 편집
     // session보다 나중에 부순다.
     const ScriptAssetIndexLookup sparksAssetLookup(allocator, assets.Session().Service().Index());
@@ -400,10 +401,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                        {args.bootTryoutSettings, args.bootTryoutState}, extensions, tryoutScripts,
                        args.previewTextService);
     tryout.SetScreen(&scenes, &tryoutViewports);
-    // 게임 글자는 셸과 셰이퍼, 글꼴을 나눠 쓴다(53.5a절).
-    tryout.SetGameUi(
-        {.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper, .font = &font},
-        &sceneConnection);
+    // 게임 글자의 셰이퍼는 장면 연결이 준다(53.5a절). 연결이 서지 못하면 셸의 셰이퍼로 그린다.
+    tryout.SetGameUi({.renderer = &renderer, .vectorImages = &icons, .shaper = labelShaper},
+                     &sceneConnection);
     if (auto named =
             tryout.SetWindowNames(args.projectName, graphics::BackendName(args.graphicsBackend));
         !named) {
@@ -471,6 +471,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session(),
                                    &extensions.AssetPreSave());
     assetEditing.SetNotifications(&notifications);
+    levels.SetNotifications(&notifications);
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",
@@ -541,7 +542,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 나가기·프로젝트 바꾸기 저장 물음이다(33.10절 10 ST8d2c — 레벨 물음 다음 Save Content). 에셋
     // 편집이 시작되지 않았으면 에셋 패키지를 묻지 않는다(열린 에셋 문서가 없다).
+    // 끊긴 참조 때문에 거부된 저장은 에셋 창과 Save Content가 같은 창으로 묻는다(60장).
+    ShellMissingReferences missingReferences(allocator, assetEditing, shaper.Value());
     ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
+    saveContent.SetMissingReferences(&missingReferences);
     ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
     exits.SetLeaveBlocker(Delegate<bool()>::CreateLambda(
         [shellLightBake]() noexcept { return shellLightBake->WarnIfBuilding(); }));
@@ -696,6 +700,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     assetEditors.SetAssetEvents(&assets.Events());
     assetEditors.SetHostProfile(&hostProfile);
     assetEditors.SetAppliedEdits(&appliedEdits);
+    assetEditors.SetMissingReferences(&missingReferences);
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -1032,6 +1037,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         const ShellUnbuiltLighting* unbuiltLighting;
         const ShellLightingViewFeed* lightingViews;
         const ShellSceneConnection* sceneConnection;
+        const ShellSceneRendering* scenes;
         const SourceCodeAccess* sourceCode;
         const ShellUnsavedEdits* unsavedEdits;
         const ShellThumbnails* thumbnails;
@@ -1049,6 +1055,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                         .unbuiltLighting = &unbuiltLighting,
                                         .lightingViews = &lightingViews,
                                         .sceneConnection = &sceneConnection,
+                                        .scenes = &scenes,
                                         .sourceCode = &sourceCode,
                                         .unsavedEdits = &unsavedEdits,
                                         .thumbnails = &thumbnails,
@@ -1086,6 +1093,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.settings != nullptr) {
         windows.SetFontRasterPolicySource(
             Delegate<text::FontRasterPolicy()>::CreateStatic(&ui::ReadUiFontRasterPolicy));
+        windows.SetFontUnloadFacesSource(
+            Delegate<bool()>::CreateStatic(&ui::ReadUiFontUnloadFacesOnFlush));
         windows.SetHangulWrappingSource(
             Delegate<text::HangulWrapping()>::CreateStatic(&ui::ReadUiHangulWrapping));
         windows.SetAccessibilityEnabledSource(
@@ -1134,7 +1143,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         // 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4). 편집 World의 남은
         // 프레임 끝 갱신도 프레임이 한다(37.14절 4b STD232). 조명 유효성이 읽을 에셋도 프레임이
         // 정한 수만큼 읽는다(Ignis 14.9.10절). 조명 굽기와 다시 구울 물체 세기, 구운
-        // 조명 보기의 자료도 프레임이 잇는다(Ignis 14.16.7·14.19.7절).
+        // 조명 보기의 자료도 프레임이 잇는다(Ignis 14.16.7·14.19.7절). 텍스처의 큰 mip이 올라오는
+        // 동안에도 프레임을 이어서 돌려야 Realtime을 끈 viewport가 선명해진다(TextureStreaming
+        // 5.7.7절).
         return progressPending || background->tryout->NeedsFrames() ||
                background->unsavedEdits->HasPendingWork() ||
                background->thumbnails->HasPendingWork() ||
@@ -1145,6 +1156,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                background->unbuiltLighting->HasPendingWork() ||
                background->lightingViews->HasPendingWork() ||
                background->sceneConnection->HasPendingWork() ||
+               !background->scenes->AreTexturesSettled() ||
                background->levels->Session().HasPendingWorldFrame() ||
                background->sourceCode->HasPendingOpen() ||
                background->extensions->FrameExtensionsNeedFrames();
@@ -1567,6 +1579,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         exits.DetachWindow();
         unsavedWork.DetachWindow();
+        missingReferences.CloseQuestion();
         saveContent.DetachWindow();
     };
     projectSwitch.AttachWindow(*primary.Value());
@@ -2123,8 +2136,7 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
 
     // 텍스처 편집기의 그리기 서비스다(TextureEditor 7.2절).
     ShellTexturePreview textures(allocator, scenes, processor.TexturePreview());
-    // ICU 데이터(fonts)는 글꼴 backend(font 안)보다 오래 살아야 하므로 먼저 만든다. 구성은 도구
-    // 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
+    // 글꼴 구성은 도구 글꼴 묶음, backend 생성(ClientOnly)은 여기다(16.4절).
     if (!fonts_) {
         auto made = UniquePtr<ui::ToolFontSet>::TryMake(allocator, allocator);
         if (!made) {
@@ -2154,7 +2166,17 @@ int32 EditorFrameworkModule::RunOnDevice(const EditorShellArgs& args,
         return ExitCode(ShellExit::FontsFailed);
     }
 
-    if (auto initialized = font.Initialize(Move(backend.Value()), fonts_->Spec()); !initialized) {
+    // 에디터는 화면에 글자가 많아 더 큰 atlas를 쓴다(UE SlateRenderingManager와 같은 크기).
+    const text::GlyphCacheSettings glyphs{.alphaAtlasSize = text::EditorAlphaAtlasSize,
+                                          .distanceFieldAtlasSize =
+                                              text::EditorDistanceFieldAtlasSize};
+    auto initialized = font.Initialize(Move(backend.Value()), fonts_->Spec(), glyphs);
+    if (initialized) {
+        // 도구 글꼴 파일의 오류를 시작할 때 안다.
+        initialized = font.OpenAllFaces();
+    }
+
+    if (!initialized) {
         Log::Error(LogEditorFramework, "The shell font could not be initialized ({Error})",
                    ErrorCodeName(initialized.Error()));
         return ExitCode(ShellExit::FontsFailed);

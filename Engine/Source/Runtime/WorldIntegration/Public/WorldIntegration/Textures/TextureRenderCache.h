@@ -22,9 +22,15 @@
 #include <WorldIntegration/Textures/RenderTargetReads.h>
 #include <WorldIntegration/Textures/RenderTargetSource.h>
 #include <WorldIntegration/Textures/RuntimeRenderTargetStore.h>
+#include <WorldIntegration/Textures/TextureAllocationSizes.h>
+#include <WorldIntegration/Textures/TexturePlatformDataVisitor.h>
 #include <WorldIntegration/Textures/TextureRenderInfo.h>
+#include <WorldIntegration/Textures/TextureStreamer.h>
 
 namespace rocks {
+
+class Package;
+class Texture;
 
 // 텍스처 에셋(AssetId)마다 GPU 텍스처 하나를 만드는 캐시다(Docs/Design/RenderBase 18.5절 8항 —
 // SM8, UE UTexture::UpdateResource·ReleaseResource 자리). 쓰는 쪽(컴포넌트 렌더 상태·도구 표시)이
@@ -65,6 +71,11 @@ namespace rocks {
 // 텍스처는 처음 쓰거나 읽을 때 만든다. 쓰는 쪽은 저장소의 사용자이면 되고, Acquire는 읽는 쪽(머티
 // 리얼의 칸)만 한다. 저장소에서 지워진 것은 Acquire한 쪽이 모두 놓은 뒤의 Update가 놓는다.
 //
+// 스트리밍(Docs/Design/TextureStreaming 5.7.3절): 큰 mip을 sidecar에 둔 텍스처는 상주 꼬리만 먼저
+// 올리고, 장치 텍스처가 준비되면 TextureStreamer에 등록한다. 남은 mip은 streamer가 읽어 올린다.
+// handle은 그대로이고 가리키는 장치 텍스처만 바뀐다. 사용자의 종류마다 Ready가 되는 때가 다르다
+// (TextureUserKind). mip이 모두 패키지 안에 있는 텍스처는 한 번에 올리고 스트리밍하지 않는다.
+//
 // 스레드: 게임 lane(AssetManager 소유 스레드) 전용이다. 함수는 재진입하지 않는다.
 // 수명:
 // - allocator·manager·lane·device는 캐시보다 오래 산다. allocator는 다른 스레드의 해제를 허용해야
@@ -76,8 +87,10 @@ namespace rocks {
 //   EngineLoopHooks는 CompleteInFlightWork까지).
 class ROCKS_WORLDINTEGRATION_API TextureRenderCache {
 public:
+    // scheduler는 상주 계산을 맡는다. null이면 게임 lane에서 계산한다. null이 아니면 캐시의
+    // Shutdown까지 산다.
     TextureRenderCache(Allocator& allocator, AssetManager& manager, render::RenderLane& lane,
-                       const graphics::Device& device) noexcept;
+                       graphics::Device& device, WorkerScheduler* scheduler = nullptr) noexcept;
     // Shutdown을 부른다.
     ~TextureRenderCache() noexcept;
 
@@ -92,40 +105,48 @@ public:
     void DetachStore(const RuntimeRenderTargetStore& store) noexcept;
 
     // texture 사용자를 하나 더한다. 첫 사용자면 텍스처를 요청하고(기대 타입 Texture) 준비
-    // callback을 건다 — 항목은 Loading이다. 이미 있는 항목이면 사용자 수만 올린다(상태 그대로).
+    // callback을 건다 — 항목은 Loading이다. 이미 있는 항목이면 사용자 수만 올린다. 첫 Full 사용자가
+    // 오면 남은 mip을 모두 올리기 시작한다(handle은 그대로다).
     // 오류: null id InvalidArgument, Shutdown 뒤 ShuttingDown, AssetManager RequestAsset·OnReady의
     // 오류(매니페스트에 없는 id NotFound 등 — 항목을 만들지 않는다), 붙은 저장소에 없는 실행 중
     // render target NotFound, 할당 실패.
-    Result<void> Acquire(const RenderTargetRef& texture) noexcept;
+    Result<void> Acquire(const RenderTargetRef& texture,
+                         TextureUserKind kind = TextureUserKind::Full) noexcept;
 
-    // texture 사용자를 하나 뺀다. 0이 되면 handle을 Retire하고(있으면) lease·티켓을 놓은 뒤 항목을
-    // 지운다. Retire 게시 실패는 Warning을 남기고 계속한다(lane 종료 뒤 등). 오류: 모르는 id
-    // NotFound.
-    Result<void> Release(const RenderTargetRef& texture) noexcept;
+    // texture 사용자를 하나 뺀다. kind는 Acquire에 준 것과 같아야 한다. 0이 되면 handle을
+    // Retire하고(있으면) lease·티켓을 놓은 뒤 항목을 지운다. Retire 게시 실패는 Warning을 남기고
+    // 계속한다(lane 종료 뒤 등). 오류: 모르는 id NotFound, 그 종류의 사용자가 없음 InvalidArgument.
+    Result<void> Release(const RenderTargetRef& texture,
+                         TextureUserKind kind = TextureUserKind::Full) noexcept;
 
     // lease가 온 Loading 항목을 올린다(프레임마다 — 에셋 Pump 뒤). 텍스처·패키지를 열어 CPU
     // Availability면 CpuPlaceholder, 아니면 변환(MakePlatformTextureSource) → handle 예약 →
     // PrepareCookedTexture → PostResource(CreateCookedTextureOnLane)으로 Uploading이다. 실패하면
     // Failed(예약한 handle은 그 자리에서 Retire)이고 Warning을 남긴다. 판 번호가 바뀐 항목은 새
     // 판을 요청하고 같은 단계로 올린다. 새 판의 실패는 Error를 남기고 옛 판을 그대로 둔다(다시
-    // 저장하면 다시 시도한다). 이번 호출에서 올린 수를 돌려준다. Shutdown 뒤 무동작이다.
-    uint32 Update() noexcept;
+    // 저장하면 다시 시도한다). 그다음 스트리밍을 한 프레임 진행한다(TextureStreamer::Tick).
+    // streaming의 nonStreamingBytes에는 캐시 밖의 텍스처만 넣는다(캐시의 것은 캐시가 더한다). 이번
+    // 호출에서 올린 수를 돌려준다. Shutdown 뒤 무동작이다.
+    uint32 Update(const TextureStreamerInput& streaming = {}) noexcept;
 
-    // lane 소유자가 거둔 렌더 통지를 넘긴다. 캐시 handle의 ResourceReady는 Ready, ResourceFailed는
-    // Failed(오류)로 바꾸고, ReadRenderTarget의 ReadbackReady는 결과를 받아 둔다. 다른 통지는
-    // 무시한다. 바뀐 항목 수를 돌려준다(읽기는 세지 않는다).
+    // lane 소유자가 거둔 렌더 통지를 넘긴다. 캐시 handle의 ResourceReady는 장치 텍스처의 준비로
+    // 적고(스트리밍하는 텍스처는 여기서 streamer에 등록한다), ResourceFailed는 Failed(오류)로
+    // 바꾸고, ReadRenderTarget의 ReadbackReady는 결과를 받아 둔다. 다른 통지는 무시한다. 바뀐 항목
+    // 수를 돌려준다(읽기는 세지 않는다).
     uint32 HandleNotices(Span<const render::RenderNotice> notices) noexcept;
 
     // 준비가 끝난 새 판을 모두 항목으로 옮기고 그 id를 changed(에셋)와 changedTargets(실행 중
-    // render target) 뒤에 붙인다. 옛 판의 handle과 lease는 놓기 대기 줄에 넣는다. 지난 호출 뒤로
-    // 줄에 들어간 수를 돌려준다(WriteTarget으로 나간 판을 버린 것도 들어가므로 changed보다 많을 수
-    // 있다). 할당에 실패하면 Error를 남기고 남은 것은 다음 호출에 옮긴다.
+    // render target) 뒤에 붙인다. 옛 판의 handle과 lease는 놓기 대기 줄에 넣는다. mip을 올리다
+    // 실패했던 텍스처가 다시 해서 모두 올라왔으면, 새 판이 없어도 id를 붙인다(handle은 그대로다).
+    // 지난 호출 뒤로 줄에 들어간 수를 돌려준다(WriteTarget으로 나간 판을 버린 것도 들어가고
+    // handle이 그대로인 것은 들지 않으므로 changed의 수와 다를 수 있다). 할당에 실패하면 Error를
+    // 남기고 남은 것은 다음 호출에 옮긴다.
     uint32 PublishNext(Array<AssetId>& changed,
                        Array<RuntimeRenderTargetId>& changedTargets) noexcept;
     // 놓기 대기 줄의 앞 count개를 놓는다(handle Retire → lease). 옛 handle을 실은 마지막 packet이
     // 렌더 lane에서 끝난 뒤에 부른다.
     void ReleaseRetired(uint32 count) noexcept;
-    // 준비 중인 새 판 수와, 바로 옮길 수 있는 새 판이 있는지다.
+    // 준비 중인 새 판 수와, 지금 PublishNext를 부르면 바뀌는 텍스처가 있는지다.
     uint32 NextCount() const noexcept;
     bool HasReadyNext() const noexcept;
     // 다시 저장한 에셋의 새 판을 준비하는 항목 수다(Find의 refreshing). 실행 중에 모양만 바꾸는
@@ -142,8 +163,17 @@ public:
         return static_cast<uint32>(retired_.Size());
     }
 
-    // texture 항목의 표시 값을 out에 쓴다. 항목이 없으면 false다(out은 그대로).
-    bool Find(const RenderTargetRef& texture, TextureRenderInfo& out) const noexcept;
+    // 스트리밍하지 않는 장치 텍스처가 쓰는 바이트다(진단). 장치가 할당 크기를 답하면 그 값이고,
+    // 아니면 쿠킹 바이트다. streamer에 등록한 텍스처와 render
+    // target은 뺀다.
+    uint64 NonStreamingBytes() const noexcept {
+        return nonStreamingBytes_;
+    }
+
+    // texture 항목의 표시 값을 out에 쓴다. 항목이 없으면 false다(out은 그대로). 상태는 kind의
+    // 사용자가 볼 값이다.
+    bool Find(const RenderTargetRef& texture, TextureRenderInfo& out,
+              TextureUserKind kind = TextureUserKind::Full) const noexcept;
 
     // render target 에셋의 크기, 형식, mip 자동 생성을 실행 중에 바꾼다(UE ResizeTarget — 층과
     // 깊이도 바꾼다). 지금 모양과 같으면 내용을 지키고, 다르면 새 텍스처를 옆에 만들어 clear 색으로
@@ -225,17 +255,49 @@ public:
     // 호스트에서는 다음 Update가 올린다.
     void PostRenderTargetReads() noexcept;
 
-    // 쿠킹 데이터 방문 함수다(data는 방문 동안만 유효 — reader·readerContext로 bulk를 읽는다).
-    using PlatformDataVisitor = void (*)(void* context, const TexturePlatformData& data,
-                                         PlatformBulkReader reader, void* readerContext) noexcept;
+    // 곧 필요한 텍스처의 mip을 미리 올리고, 놓을 때까지 지킨다(Docs/Design/TextureStreaming
+    // 5.10.4절). 컷신이나 캡처를 준비할 때 쓴다. 예산에 자리가 없으면 올리지 않고 그렇다고 답한다.
+    // 텍스처를 불러오지는 않으므로 쓰는 쪽이 Acquire도 한다. 모든 mip이 꼭 있어야 하는 쪽은 pin
+    // 대신 Full 사용자가 된다.
+    //
+    //   auto pin = textures.Pin({.texture = asset, .mips = 11, .priority = 10});
+    //   // 프레임마다:
+    //   switch (textures.PinStatus(pin.Value()).state) {
+    //   case TexturePinState::Ready: 시작한다. break;
+    //   case TexturePinState::Rejected: 자리가 없다. 기다리거나 그대로 시작한다. break;
+    //   ...
+    //   }
+    //   textures.Unpin(pin.Value());
+    //
+    // 오류: TextureStreamer::Pin과 같다.
+    Result<TexturePinId> Pin(const TexturePinDesc& desc) noexcept {
+        return streamer_.Pin(desc);
+    }
+    // 놓는다. mip은 자리가 모자랄 때 내려간다. 죽은 id는 무시한다.
+    void Unpin(TexturePinId pin) noexcept {
+        streamer_.Unpin(pin);
+    }
+    // pin의 지금 상태다. 스트리밍하지 않는 텍스처(UI, cube, render target 등)는 올라왔으면 Ready,
+    // 불러오지 못했거나 GPU에 올리지 않는 것이면 Failed다. 만들 때 뺀 mip은 세지 않는다.
+    TexturePinStatus PinStatus(TexturePinId pin) const noexcept;
 
-    // texture 항목의 lease로 쿠킹 데이터를 열어 visit을 부른다(도구·self-test의 CPU 기준). render
-    // target의 쿠킹 데이터에는 샘플러만 있다. 오류:
-    // 모르는 id NotFound, lease 없음(Loading·로드 실패) NotReady, 객체 접근 오류.
-    Result<void> WithPlatformData(AssetId texture, PlatformDataVisitor visit,
+    // 상주 mip을 정하는 streamer다. 스트리밍을 켜고 끄거나, 설정과 사용 기록을 넣는 데 쓴다. 등록과
+    // Tick과 Shutdown은 캐시가 하므로 부르지 않는다.
+    TextureStreamer& Streamer() noexcept {
+        return streamer_;
+    }
+    const TextureStreamer& Streamer() const noexcept {
+        return streamer_;
+    }
+
+    // texture 항목의 lease로 쿠킹 데이터를 열어 visit을 부른다(도구·self-test의 CPU 기준). 읽는
+    // 규칙은 VisitTexturePlatformData와 같다. render target의 쿠킹 데이터에는 샘플러만 있다. 오류:
+    // 모르는 id NotFound, lease 없음(Loading·로드 실패) NotReady, VisitTexturePlatformData의 오류.
+    Result<void> WithPlatformData(AssetId texture, TexturePlatformDataVisitor visit,
                                   void* context) noexcept;
 
-    // 모든 handle을 Retire한 뒤 모든 lease·티켓을 놓는다. 이후 Acquire는 ShuttingDown, Update는
+    // 스트리밍을 멈추고(진행 중인 전송이 끝나기를 기다린다), 모든 handle을 Retire한 뒤 모든
+    // lease·티켓을 놓는다. 이후 Acquire는 ShuttingDown, Update는
     // 무동작이다. 엔진 종료 hook BeginShutdown(lane BlockFrames 전)에서 부른다. 두 번째 호출은
     // 무동작이다.
     void Shutdown() noexcept;
@@ -244,7 +306,7 @@ public:
         return shutDown_;
     }
 
-    // 항목 수와 state 항목 수다.
+    // 항목 수와 state 항목 수다. Full 사용자가 있는 항목은 Full, 아니면 Streamed가 볼 상태로 센다.
     uint32 Count() const noexcept {
         return static_cast<uint32>(entries_.Count());
     }
@@ -255,6 +317,20 @@ public:
     uint32 UsersOf(const RenderTargetRef& texture) const noexcept;
 
 private:
+    // 전송이 읽을 mip을 sidecar에서 연다.
+    class MipProvider final : public TextureMipProvider {
+    public:
+        explicit MipProvider(TextureRenderCache& cache) noexcept : cache_(cache) {
+        }
+
+        Result<render::RenderStreamSource*> OpenMips(AssetId asset, render::RenderHandle texture,
+                                                     uint32 firstMip,
+                                                     uint32 mipCount) noexcept override;
+
+    private:
+        TextureRenderCache& cache_;
+    };
+
     // 텍스처 한 판의 자원이다.
     struct Version {
         // 준비 callback이 판을 알아보는 순번이다(같은 id를 놓았다 다시 요청하면 바뀐다).
@@ -262,7 +338,27 @@ private:
         LoadTicket ticket;
         // render target의 lease는 여기가 아니라 RenderTargetState가 갖는다.
         AssetLease lease;
+        // 장치 텍스처의 상태다. 스트리밍하는 판에서 사용자가 볼 상태는 InfoOf가 정한다.
         TextureRenderInfo info;
+        // 장치 텍스처가 준비되면 등록할 값이다. 스트리밍하지 않거나 등록했으면 null이다.
+        UniquePtr<StreamedTextureDesc> pending;
+        // streamer의 등록이다. 스트리밍하지 않으면 null이다.
+        StreamedTextureId streamed;
+        // streamer에 준 고정 목표다.
+        uint32 fixedMips = 0;
+        // 마지막으로 실패한 전송의 오류다.
+        ErrorCode streamError = ErrorCode::None;
+        // 등록할 때의 TextureStreamer::EnabledChanges다.
+        uint32 enabledChanges = 0;
+        // 읽을 수 있는 mip이 모두 올라온 마지막 때의 mip 수다. 0이면 없다. Full 사용자가 이것을
+        // 적어 두었을 수 있으므로, 뒤에 달라지면 알린다(Entry::grown).
+        uint32 readyMips = 0;
+        // Full 사용자가 Failed를 볼 수 있었다. 뒤에 모두 올라오면 알린다(Entry::grown).
+        bool fullFailed = false;
+        // Streamed 사용자에게 Ready를 준 적이 있다. 그 뒤로 Uploading으로 돌아가지 않는다.
+        bool shownStreamed = false;
+        // nonStreamingBytes_에 더해 둔 바이트다.
+        uint64 countedBytes = 0;
         // render target이면 만든 모양이다(info.isRenderTarget).
         RenderTargetTextureDesc target;
         // WriteTarget으로 나간 적이 있다(버릴 때 놓기 대기 줄에 넣는다).
@@ -303,11 +399,15 @@ private:
     };
 
     struct Entry {
+        // 모든 사용자와, 그 가운데 Full 사용자의 수다.
         uint32 users = 0;
+        uint32 fullUsers = 0;
         // 마지막으로 요청한 판이다.
         AssetVersionWatch watch;
         // 마지막으로 요청한 새 판이 실패해 버려졌다(다음 바꾸기가 끝나면 다시 요청한다).
         bool nextFailed = false;
+        // 지금 판이 같은 handle로 전보다 많은 mip까지 다 올라왔다. PublishNext가 알리고 지운다.
+        bool grown = false;
         Version current;
         // 준비하는 새 판이다(없으면 null).
         UniquePtr<Version> next;
@@ -395,7 +495,30 @@ private:
     void Fail(const RenderTargetRef& texture, const Entry& entry, Version& version, ErrorCode error,
               render::CookedTextureIssue issue, const char* reason) noexcept;
     void RetireHandle(const RenderTargetRef& texture, Version& version) noexcept;
-    static bool IsPublishable(const Version& version) noexcept;
+    bool IsPublishable(const Entry& entry) const noexcept;
+
+    // ---- 스트리밍(TextureRenderCacheStreaming.cpp) ----
+    // 큰 mip을 sidecar에서 읽어야 하는 판이면 먼저 건너뛸 mip 수, 아니면 0이다.
+    static uint32 StreamedMipsOf(const Texture& asset, const Package& package) noexcept;
+    // 꼬리의 업로드 값 desc에서 등록할 값을 만들어 version.pending에 둔다.
+    Result<void> DescribeStreaming(AssetId texture, const Texture& asset, const Package& package,
+                                   Version& version, const graphics::TextureDesc& tail,
+                                   render::CookedTextureIssue& issue) noexcept;
+    // 장치 텍스처가 준비된 판을 streamer에 등록한다.
+    Result<void> RegisterStreaming(const Entry& entry, Version& version) noexcept;
+    void RemoveStreaming(Version& version) noexcept;
+    // 고정 목표를 사용자의 종류와 판에 맞춘다.
+    void UpdateFixedMips(Entry& entry) noexcept;
+    uint32 FixedMipsOf(const Entry& entry, const Version& version) const noexcept;
+    // 지금 장치 텍스처에 있는 mip 수다. handle이 없거나 장치 텍스처를 만들지 못했으면 0이다.
+    uint32 ResidentMipsOf(const Version& version) const noexcept;
+    // 끝난 전송의 결과를 판에 적는다.
+    void CollectChanges() noexcept;
+    // Streamed 사용자가 지금 쓸 수 있는지다.
+    bool IsStreamedReady(const Version& version) const noexcept;
+    // 지금 판을 kind의 사용자가 볼 값이다.
+    TextureRenderInfo InfoOf(const Version& version, TextureUserKind kind) const noexcept;
+    void CountBytes(Version& version, uint64 bytes) noexcept;
 
     static uint64 HandleKey(render::RenderHandle handle) noexcept {
         return (static_cast<uint64>(handle.slot.index) << 32) | handle.slot.generation;
@@ -404,13 +527,19 @@ private:
     Allocator& allocator_;
     AssetManager& manager_;
     render::RenderLane& lane_;
-    const graphics::Device& device_;
+    graphics::Device& device_;
+    TextureAllocationSizes sizes_;
+    MipProvider mips_;
+    TextureStreamer streamer_;
     // 텍스처 에셋이나 실행 중 render target마다 하나다.
     HashMap<RenderTargetRef, Entry> entries_;
     // 캐시 handle → 항목 id다(통지 대조).
     HashMap<uint64, RenderTargetRef> handles_;
     // 놓기를 기다리는 옛 판이다(바뀐 순서).
     Array<Retired> retired_;
+    // 스트리밍하지 않는 장치 텍스처의 바이트다. 더하고 뺄 때만 바꾼다. render target은 세지 않는다
+    // (UE도 텍스처 풀에 넣지 않는다).
+    uint64 nonStreamingBytes_ = 0;
     Array<RuntimeRenderTargetStore*> stores_;
     // retired_의 앞에서부터 PublishNext가 알린 수다.
     uint32 reportedRetired_ = 0;

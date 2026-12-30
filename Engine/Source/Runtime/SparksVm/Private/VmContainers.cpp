@@ -638,11 +638,13 @@ VmFaultKind VmExecution::Container(Opcode op, uint32 word, uint32 marker, const 
             return VmFaultKind::IndexOutOfRange;
         }
 
-        // GETKEY는 Map·Set의 key 자리, GETVAL은 Map·Array의 값 자리다.
+        // GETKEY는 Map·Set의 key 자리, GETVAL은 Map·Array의 값 자리다. 받는 종류를 하나씩 적는다 —
+        // 문자열·struct·Result는 capacity가 0이어도 count가 0이 아니라 matches만으로는 걸러지지
+        // 않는다.
         const bool key = op == Opcode::GetKey;
-        if ((key && container->kind == VmBufferKind::Array) ||
-            (!key && container->kind == VmBufferKind::Set) ||
-            !matches(container, layout.valueBank, layout.valueSlots, key)) {
+        const bool readable = container->kind == VmBufferKind::Map ||
+                              container->kind == (key ? VmBufferKind::Set : VmBufferKind::Array);
+        if (!readable || !matches(container, layout.valueBank, layout.valueSlots, key)) {
             return VmFaultKind::ContractViolation;
         }
 

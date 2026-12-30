@@ -758,6 +758,12 @@ TEST(NetReference_RolledBackRecordsDefineNothing) {
     rig.Receive(small);
     CHECK(IsEntitled(rig.client, rig.ids[1], LongName));
 
+    // 다른 것이 앞에 있던 패킷에 들어가지 않은 것은 빈 패킷에 다시 써 본 뒤에 큰 레코드가 된다.
+    CHECK(small.more);
+    TestPacket whole;
+    WritePacket(rig.server, rig.connection, whole, WholePacket);
+    CHECK((whole.bytes == 0 && !whole.more && rig.NewBytes() == 0));
+
     // 큰 레코드의 메시지는 스스로 정의하고, 상대가 처리한 뒤에야 번호를 안다.
     TestMessages messages(rig.types.allocator);
     CHECK(rig.server.replication.SendLargeRecords(rig.connection, messages, rig.server.context) ==

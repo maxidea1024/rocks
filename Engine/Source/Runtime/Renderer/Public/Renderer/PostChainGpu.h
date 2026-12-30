@@ -73,8 +73,27 @@ inline constexpr graphics::PixelFormat PostCanvasCharsFormat = graphics::PixelFo
 inline constexpr float PostFxaaSubpix = 0.75f;
 inline constexpr float PostFxaaEdgeThreshold = 0.166f;
 inline constexpr float PostFxaaEdgeThresholdMin = 0.0833f;
-// 8 bit 표시 대상의 양자화 dither 폭(UE BackbufferQuantizationDithering 1/255)이다.
-inline constexpr float PostQuantizationDither = 1.0f / 255.0f;
+// 양자화 dither가 가정하는 채널의 비트 수다. 표시 대상은 8이고, 설정이 줄 수 있는 가장 큰 값은
+// 16이다.
+inline constexpr int32 PostQuantizationDitherDisplayBits = 8;
+inline constexpr int32 MaxPostQuantizationDitherBits = 16;
+
+// 양자화 dither의 폭 1/(2^비트 수 − 1)이다(UE BackbufferQuantizationDithering). 끈 설정이면 0이다.
+// 비트 수가 0 이하면 표시 대상의 8을 쓰고, 큰 값은 MaxPostQuantizationDitherBits로 자른다.
+constexpr float PostQuantizationDitherWidth(const PostSettings& settings) noexcept {
+    if (!settings.quantizationDither) {
+        return 0.0f;
+    }
+
+    int32 bits = settings.quantizationDitherBits;
+    if (bits <= 0) {
+        bits = PostQuantizationDitherDisplayBits;
+    } else if (bits > MaxPostQuantizationDitherBits) {
+        bits = MaxPostQuantizationDitherBits;
+    }
+
+    return 1.0f / static_cast<float>((1 << bits) - 1);
+}
 
 // 열린 사슬 셰이더다(OpenPostChain).
 struct PostChainShaders {
@@ -390,6 +409,7 @@ struct PostChainInputs {
     float nearPlane = 0.0f;
     Vec2 tanHalfFov;
     float upscalerSharpness = 0.0f;
+    DlssModel dlssModel = DlssModel::Auto;
     GraphTexture preTranslucencyColor{};
     // 업스케일러가 합성할 DOF 뒤 별도 반투명(54.3절 TS3 — UpscaleInputs와 같은 뜻)이다.
     // temporalAdapter가 있는 view만 준다.

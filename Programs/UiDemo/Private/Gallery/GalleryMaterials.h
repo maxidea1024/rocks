@@ -16,6 +16,7 @@
 #include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 #include <UiRender/LaneUiRenderer.h>
+#include <UiWindowHost/Text/UiFontSourceId.h>
 #include <World/Textures/RenderTargetRef.h>
 
 namespace rocks {
@@ -38,7 +39,9 @@ class Device;
 
 namespace rocks::ui {
 
+class FontText;
 class UiAssetBrushes;
+class UiAssetFonts;
 
 } // namespace rocks::ui
 
@@ -54,8 +57,6 @@ enum class GalleryMaterial : uint32 {
     Count
 };
 
-// 갤러리 에셋 brush가 그리는 에셋이다(Docs/Design/UiToolkit 41.16절 10항 — 매니페스트 경로로
-// 찾는다).
 // GalleryMaterials::Tick이 렌더 lane 업로드를 기다릴지다. Uploads는 lane 표지로 업로드를 기다려
 // 반복이 결정적으로 끝난다(SettleAssets). None은 기다리지 않고 받은 통지만 처리한다(배경 갱신).
 enum class GalleryAssetWait : uint8 {
@@ -63,16 +64,20 @@ enum class GalleryAssetWait : uint8 {
     Uploads
 };
 
+// 갤러리가 키로 쓰는 에셋이다(Docs/Design/UiToolkit 41.16절 10항 — 매니페스트 경로로 찾는다).
 enum class GalleryAsset : uint32 {
     SampleTexture,
     ProgressMaterial,
     // 거리장 텍스처(T_UiGlassDrop — 유리 모양, UiToolkit 43.8절 16)다.
     GlassDropTexture,
+    // 글꼴 셋을 조합한 글꼴(GalleryFont — Docs/Design/Font 14.7절)이다.
+    Font,
     Count
 };
 
-// 갤러리 콘텐츠 쿠킹을 읽어 UI 머티리얼을 만든다. 쿠킹 루트에서 Engine + EngineAssets 문맥을 띄워
-// 머티리얼 셋과 엔진 기본 머티리얼을 읽고, 기본 머티리얼을 렌더러의 대체 머티리얼로 둔다.
+// 갤러리 콘텐츠 쿠킹을 읽어 UI 머티리얼을 만들고 에셋 brush와 글꼴 에셋을 준다. 쿠킹 루트에서
+// Engine + EngineAssets 문맥을 띄워 머티리얼 셋과 엔진 기본 머티리얼을 읽고, 기본 머티리얼을
+// 렌더러의 대체 머티리얼로 둔다.
 //
 // 수명: 렌더러보다 짧고 갤러리 위젯(쥔 MaterialBrush)과 Names() pool로 만든 Registry보다 길다 —
 // 갤러리 brush·Registry 해제 → 이 객체(기본 머티리얼 해제·엔진 종료) → 렌더러 순이다(41.15절
@@ -104,12 +109,13 @@ public:
 
     // root의 머티리얼 셋과 엔진 기본 머티리얼을 읽고, 기본 머티리얼을 renderer에 등록해
     // SetDefaultMaterial로 둔다. 에셋 brush 해석기(텍스처·머티리얼 렌더 캐시와 UiAssetBrushes —
-    // lane·device 위)를 만들고 T_UiSample·T_UiGlassDrop을 미리 상주시킨다(41.16절 10항). 오류:
+    // lane·device 위)와 글꼴 에셋 소스를 만들고 T_UiSample·T_UiGlassDrop·GalleryFont를 미리
+    // 상주시킨다(41.16절 10항, Docs/Design/Font 14.7절). 오류:
     // 설정·엔진 시작 실패, 머티리얼·에셋이 없거나 읽지 못함 NotFound, 렌더러 등록 오류. 실패하면
     // 원인을 Error로 남기고 엔진 문맥을 정리한다(조용히 대체하지 않는다 — 41.15절 개정 22 4항). 한
     // 번만 부른다. lane·device는 이 객체보다 오래 산다.
     Result<void> Load(ModuleLoader& modules, StringView root, LaneUiRenderer& renderer,
-                      render::RenderLane& lane, const graphics::Device& device) noexcept;
+                      render::RenderLane& lane, graphics::Device& device) noexcept;
 
     bool IsLoaded() const noexcept {
         return loaded_;
@@ -136,8 +142,29 @@ public:
     // 갤러리 에셋의 키다(읽지 않았으면 null 키).
     UiAssetKey AssetKey(GalleryAsset which) const noexcept;
 
-    // 에셋 brush를 한 걸음 진행한다(41.16절 10항): 에셋 Pump → lane 표지 기다림(wait가 Uploads일
-    // 때만) → 통지 → 텍스처 캐시 → 머티리얼 캐시 → 해석기 Update → 준비 callback. 읽는 키가
+    // 글꼴 에셋 소스를 text에 붙인다(Docs/Design/Font 14.7절). 그 뒤 FontSource()의 번호로 만든
+    // FontTextShaper가 AssetKey(GalleryAsset::Font)를 푼다. 창 하나의 FontText에 한 번 붙이고,
+    // 글꼴을 쓰는 화면을 없앤 뒤, text를 부수기 전에 DetachFonts로 뗀다. 오류: 읽지 않음 NotReady,
+    // 이미 붙임 Busy, FontText::AddFontSource의 오류.
+    //
+    // 사용 예:
+    //   if (auto attached = materials.AttachFonts(font); !attached) { ... }
+    //   ROCKS_ON_SCOPE_EXIT { materials.DetachFonts(); };
+    Result<void> AttachFonts(FontText& text) noexcept;
+    // 붙인 FontText가 살아 있을 때만 부른다. 붙이지 않았으면 아무 일도 없다.
+    void DetachFonts() noexcept;
+    // 붙인 소스의 번호다(붙이지 않았으면 None).
+    UiFontSourceId FontSource() const noexcept {
+        return fontSource_;
+    }
+    // 글꼴 에셋 소스다(읽지 않았으면 null — self-test가 푼 글꼴을 본다).
+    const UiAssetFonts* Fonts() const noexcept {
+        return loaded_ ? fonts_.Get() : nullptr;
+    }
+
+    // 에셋 brush와 글꼴을 한 걸음 진행한다(41.16절 10항): 에셋 Pump → 글꼴 Update → lane 표지
+    // 기다림(wait가 Uploads일 때만) → 통지 → 텍스처 캐시 → 머티리얼 캐시 → 해석기 Update → 준비
+    // callback. 새로 준비된 글꼴은 다음 FontText::BeginFrame이 반영한다. 읽는 키가
     // 남았으면 참이다(유휴 대기를 줄인다). 읽지 않았으면 거짓이다. UI lane 통지를 모두 가져가는
     // 유일한 소비자다. 게임(UI) 스레드.
     bool Tick(GalleryAssetWait wait) noexcept;
@@ -161,9 +188,11 @@ private:
     Result<const Material*> LoadMaterial(AssetId id) noexcept;
     // 캐시·해석기를 만들고 미리 읽을 에셋을 상주시킨다(Load의 마지막 단계).
     Result<void> StartAssetBrushes(LaneUiRenderer& renderer, render::RenderLane& lane,
-                                   const graphics::Device& device) noexcept;
+                                   graphics::Device& device) noexcept;
     // 준비된 키의 callback을 부른다(Tick 끝).
     void RunSettledWaits() noexcept;
+    // 미리 상주시키는 에셋 하나를 읽어 쥔다.
+    Result<void> KeepResident(GalleryAsset asset, TypeId type) noexcept;
     // 기본 머티리얼 해제 → lease → 엔진 종료 → 설정 순으로 비우고 크래시 기록 단계를 되돌린다.
     void Release() noexcept;
     void RestoreRunPhase() const noexcept;
@@ -177,6 +206,10 @@ private:
     UniquePtr<TextureRenderCache> textureCache_;
     UniquePtr<MaterialRenderCache> materialCache_;
     UniquePtr<UiAssetBrushes> assetBrushes_;
+    // 글꼴 에셋 소스와 그것을 붙인 FontText다.
+    UniquePtr<UiAssetFonts> fonts_;
+    FontText* fontText_ = nullptr;
+    UiFontSourceId fontSource_ = UiFontSourceId::None;
     Array<render::RenderNotice> notices_;
     // Tick이 바꾼 새 판의 목록이다(할당을 다시 쓴다).
     Array<AssetId> changedTextures_;

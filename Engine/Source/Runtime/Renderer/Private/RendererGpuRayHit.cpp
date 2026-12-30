@@ -20,6 +20,7 @@
 
 #include "RayMaterialDispatch.h"
 #include "RendererGpuRayDecals.h"
+#include "TextureContents.h"
 
 namespace rocks::render {
 
@@ -191,7 +192,7 @@ Result<bool> RendererGpu::RayHitPasses::PlanMesh(const SceneGpuFrame& frame, con
 
     out.evaluator = evaluator.Value();
     out.source = source.Value();
-    return Out::Success(source.Value() != RayMeshSources::NotReady);
+    return Out::Success(RayMeshSources::IsNumber(source.Value()));
 }
 
 Result<bool> RendererGpu::RayHitPasses::PlanTerrain(const SceneGpuFrame& frame,
@@ -263,10 +264,8 @@ Result<uint64> RendererGpu::RayHitPasses::Contents(const SceneGpuFrame& frame,
         const SlotHandle pipeline = evaluator.pipeline.slot;
         contents = HashCombine(contents, bins.Bin(dispatch.bin).serial);
         contents = HashCombine(contents, uint64{pipeline.index} << 32 | pipeline.generation);
-        // 스트리밍이 밉을 바꾸는 것은 세지 않는다. 처음 들어올 때만 다르다.
-        for (const RenderHandle texture : evaluator.owner->textures) {
-            contents = HashCombine(contents, texture.IsNull() ? 0u : 1u);
-        }
+        contents = HashCombine(contents, TextureContents(frame.device, frame.handles,
+                                                         evaluator.owner->textures.View()));
     }
 
     return Result<uint64>::Success(contents);

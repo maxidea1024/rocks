@@ -3,6 +3,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Result.h>
+#include <Mesh/Common/MeshUvDensity.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <RenderBase/RenderHandle.h>
@@ -63,8 +64,8 @@ enum class MeshRenderState : uint8 {
 
 ROCKS_WORLDINTEGRATION_API const char* MeshRenderStateName(MeshRenderState state) noexcept;
 
-// 메시 렌더 항목의 표시 값이다. desc·sectionMaterialIndices는 Uploading·Ready일 때만 있고 그 항목이
-// 지워질 때까지(마지막 Release·Shutdown) 유효하다.
+// 메시 렌더 항목의 표시 값이다. desc·sectionMaterialIndices·sectionUvDensities는 Uploading·Ready일
+// 때만 있고 그 항목이 지워질 때까지(마지막 Release·Shutdown) 유효하다.
 struct MeshRenderInfo {
     MeshRenderState state = MeshRenderState::Loading;
     ErrorCode error = ErrorCode::None;
@@ -72,6 +73,9 @@ struct MeshRenderInfo {
     render::RenderHandle buffer;
     const render::RenderMeshDesc* desc = nullptr;
     Span<const uint32> sectionMaterialIndices;
+    // section마다 그 머티리얼 slot의 UV 밀도다(sectionMaterialIndices와 같은 순서와 수). 텍스처
+    // 스트리밍이 쓴다. 쿠킹이 밀도를 재지 않은 메시는 initialized가 거짓이다.
+    Span<const MeshUvDensity> sectionUvDensities;
     // 라이트맵 UV 채널이다(정적 메시만 — UE LightMapCoordinateIndex). 메시에 없는 채널이면
     // 라이트맵을 쓰지 않는다.
     uint32 lightmapTexCoordIndex = 0;

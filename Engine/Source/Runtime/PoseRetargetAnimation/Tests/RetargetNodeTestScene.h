@@ -172,7 +172,10 @@ struct RetargetNodeScene : PlayScene {
     static constexpr uint32 Node = 1;
 
     RetargetNodeScene() noexcept
-        : log(clips.allocator), sourcePose(clips.allocator), sourceCurves(clips.allocator) {
+        : log(clips.allocator), sourcePose(clips.allocator), sourceCurves(clips.allocator),
+          sourceAttributes(clips.allocator) {
+        // 본만 옮기므로 속성은 입력의 값에 남는다.
+        checksAttributes = false;
         ready = ready && nodes.Register(PoseRetargetAnimationNodeType(), ModuleLease()).IsOk() &&
                 AddHold(ClipX) && clips.AddCurve(0, "Smile", 0.5f, 0.5f) && AddRetarget();
     }
@@ -287,13 +290,14 @@ struct RetargetNodeScene : PlayScene {
         return {.mesh = source,
                 .component = sourcePose.View(),
                 .evaluated = {},
-                .curves = &sourceCurves};
+                .curves = &sourceCurves,
+                .attributes = &sourceAttributes};
     }
 
     // --- 평가 ---
 
     bool EvaluateWith(const AnimationGraphEvaluation& options) noexcept {
-        return graph->Evaluate(clips.required, pose, poseCurves, options).IsOk();
+        return graph->Evaluate(clips.required, pose, poseChannels, options).IsOk();
     }
 
     // 부모 메시의 자세를 주고 평가한다.
@@ -341,6 +345,7 @@ struct RetargetNodeScene : PlayScene {
     SharedPtr<const SkinnedMeshShared> source;
     Array<Transform3f> sourcePose;
     CurveSet sourceCurves;
+    AnimationAttributeSet sourceAttributes;
 };
 
 } // namespace pose_retarget_node_test

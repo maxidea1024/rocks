@@ -340,6 +340,8 @@ Result<BufferHandle> VulkanDevice::CreateBufferIn(const BufferDesc& desc, Span<c
         if (!created) {
             return Result<BufferHandle>::Failure(created.Error());
         }
+
+        record.counted = CountedDeviceMemory(memoryCounter_, record.memory.size, false);
     }
 
     const VkBuffer buffer = record.buffer;
@@ -368,6 +370,7 @@ Result<BufferHandle> VulkanDevice::CreateBufferIn(const BufferDesc& desc, Span<c
         Retired entry;
         entry.buffer = stored->buffer;
         entry.memory = stored->memory;
+        entry.counted = Move(stored->counted);
         RetireEntry(Move(entry));
         auto removed = buffers_.TryRemove(added.Value());
         (void)removed;
@@ -609,7 +612,8 @@ VulkanDevice::TextureDescCheck VulkanDevice::CheckTextureDesc(const TextureDesc&
     }
 
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     const PixelFormatInfo& pixelInfo = GetPixelFormatInfo(desc.format);
     const bool depth =
         pixelInfo.kind == PixelFormatKind::Depth || pixelInfo.kind == PixelFormatKind::DepthStencil;
@@ -693,7 +697,7 @@ Result<TextureHandle> VulkanDevice::CreateTextureIn(const TextureDesc& desc,
     const TextureFormatInfo format = TextureFormat(desc.format);
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    const bool empty = TextureStartsEmpty(desc);
     platform::LockGuard lock(gate_);
     auto reserved = ReserveRetireCapacity(1);
     if (!reserved) {
@@ -757,6 +761,8 @@ Result<TextureHandle> VulkanDevice::CreateTextureIn(const TextureDesc& desc,
         if (!image) {
             return Result<TextureHandle>::Failure(image.Error());
         }
+
+        record.counted = CountedDeviceMemory(memoryCounter_, record.memory.size, desc.isStreamed);
     }
 
     // 생성 중 실패하면 아직 GPU가 참조하지 않으므로 바로 파괴한다(placed면 heap의 placed 수도
@@ -849,6 +855,7 @@ Result<TextureHandle> VulkanDevice::CreateTextureIn(const TextureDesc& desc,
             (void)removed;
         }
 
+        cleanup.counted = Move(textures_.Find(added.Value())->counted);
         RetireEntry(Move(cleanup));
         auto removed = textures_.TryRemove(added.Value());
         (void)removed;
@@ -876,7 +883,8 @@ void VulkanDevice::Retire(BufferHandle handle) noexcept {
         orphan.memory = record->memory;
         orphan.viewCount = record->viewCount;
         orphan.heap = record->heap;
-        auto kept = orphanBuffers_.TryPushBack(orphan);
+        orphan.counted = Move(record->counted);
+        auto kept = orphanBuffers_.TryPushBack(Move(orphan));
         if (kept) {
             auto removed = buffers_.TryRemove(handle.slot);
             (void)removed;
@@ -888,6 +896,7 @@ void VulkanDevice::Retire(BufferHandle handle) noexcept {
         entry.buffer = record->buffer;
         entry.memory = record->memory;
         entry.heap = record->heap;
+        entry.counted = Move(orphan.counted);
         KeepUntilDestruction(Move(entry));
         auto removed = buffers_.TryRemove(handle.slot);
         (void)removed;
@@ -898,6 +907,7 @@ void VulkanDevice::Retire(BufferHandle handle) noexcept {
     entry.buffer = record->buffer;
     entry.memory = record->memory;
     entry.heap = record->heap;
+    entry.counted = Move(record->counted);
     RetireEntry(Move(entry));
     auto removed = buffers_.TryRemove(handle.slot);
     (void)removed;
@@ -1051,6 +1061,7 @@ void VulkanDevice::RetireTextureRecord(SlotHandle slot, TextureRecord& record) n
         entry.image = record.image;
         entry.memory = record.memory;
         entry.heap = record.heap;
+        entry.counted = Move(record.counted);
     }
 
     // 이 view를 attachment로 쓴 framebuffer를 먼저 회수한다(같은 fence 뒤에 파괴된다).

@@ -1,5 +1,7 @@
 #include "GlesDevice.h"
 
+#include "GlesTextureMemory.h"
+
 #include <Platform/Memory.h>
 #include <ShaderCore/ShaderFormatTypes.h>
 
@@ -192,8 +194,7 @@ void GlesDevice::QueryDeviceCaps(bool desktopContext, bool clipControl) noexcept
     }
 
     // 질의가 남긴 오류(지원하지 않는 조합)는 버린다. debug output은 이 뒤에 켠다.
-    while (gl_.GetError() != GL_NO_ERROR) {
-    }
+    DiscardGlErrors(gl_);
 }
 
 const DeviceCaps& GlesDevice::Caps() const noexcept {
@@ -289,7 +290,8 @@ void GlesDevice::ReleaseViewSource(const BufferViewRecord& view) noexcept {
             RetiredObject entry;
             entry.kind = RetiredKind::Buffer;
             entry.objects[0] = orphan.buffer;
-            Defer(entry);
+            entry.counted = Move(orphan.counted);
+            Defer(Move(entry));
             auto removed = orphanBuffers_.TryRemoveAtSwap(index);
             (void)removed;
         }
@@ -312,7 +314,7 @@ void GlesDevice::Retire(BufferViewHandle handle) noexcept {
         RetiredObject entry;
         entry.kind = RetiredKind::Texture;
         entry.objects[0] = record->texture;
-        Defer(entry);
+        Defer(Move(entry));
     }
 
     ReleaseViewSource(*record);

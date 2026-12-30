@@ -51,6 +51,7 @@ render::RenderMeshPolyteDesc StreamedMesh::Desc(render::RenderStreamSource* sour
     desc.tangentBits = encoded.tangentBits;
     desc.texCoordChannels = encoded.format.texCoordChannels;
     desc.colors = encoded.format.colors;
+    desc.voxels = encoded.voxelClusterCount != 0;
     desc.tables = Span<const uint8>(reinterpret_cast<const uint8*>(tables.Data()),
                                     tables.Size() * sizeof(uint32));
     desc.pageBytes = pageBytes.View();
@@ -59,7 +60,8 @@ render::RenderMeshPolyteDesc StreamedMesh::Desc(render::RenderStreamSource* sour
     return desc;
 }
 
-Result<void> PageSource::Read(render::RenderStreamRead& read, bool) noexcept {
+Result<void> PageSource::Read(render::RenderStreamRead& read,
+                              render::RenderStreamPriority) noexcept {
     ++reads;
     if (failStart != ErrorCode::None) {
         return Result<void>::Failure(failStart);

@@ -1,5 +1,6 @@
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -9,7 +10,9 @@
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Rendering/RenderSceneConnection.h>
+#include <WorldIntegration/Textures/TextureViewpoint.h>
 
+#include "../PoseUpdateRateSettings.h"
 #include "../RenderLodSettings.h"
 
 // 화면 크기로 메시 LOD를 고른다(Docs/Design/EngineRuntime 30.9절 ML2·ML3). 정적 메시는 고른 LOD를
@@ -63,6 +66,10 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
         return reserved;
     }
 
+    if (auto reserved = textureViewpoints_.TryReserve(most); !reserved) {
+        return reserved;
+    }
+
     const auto isDrawn = [views](render::ViewId id) noexcept {
         for (const render::ViewDesc& view : views) {
             if (view.id == id) {
@@ -78,6 +85,7 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
             lodViews_[kept] = lodViews_[index];
             lodViewIds_[kept] = lodViewIds_[index];
             lodViewsKept_[kept] = false;
+            textureViewpoints_[kept] = textureViewpoints_[index];
             ++kept;
         }
     }
@@ -86,12 +94,14 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     (void)lodViews_.TryResize(kept);
     (void)lodViewIds_.TryResize(kept);
     (void)lodViewsKept_.TryResize(kept);
+    (void)textureViewpoints_.TryResize(kept);
     for (const render::ViewDesc& view : views) {
         MeshLodView made = MeshLodViewOf(view);
         made.drawsPolyte = DrawsPolyteViews(view);
         (void)lodViews_.TryPushBack(made);
         (void)lodViewIds_.TryPushBack(view.id);
         (void)lodViewsKept_.TryPushBack(false);
+        (void)textureViewpoints_.TryPushBack(TextureViewpointOf(view));
     }
 
     // view가 없으면 LOD를 고르지 않으므로 앞 값을 둔다.
@@ -105,10 +115,28 @@ Result<void> RenderSceneSubsystem::SetLodViews(Span<const render::ViewDesc> view
     return Result<void>::Success();
 }
 
+void RenderSceneSubsystem::MeasureMeshes() noexcept {
+    // 그린 view가 없으면 아무 메시도 보이지 않았다.
+    if (lodViews_.IsEmpty()) {
+        return;
+    }
+
+    const double margin = pose_update_rate_settings::VisibilityMargin();
+    for (const ObjectHandle mesh : measuredMeshes_) {
+        (void)world_->With<SkinnedMeshComponent>(
+            mesh, [this, margin](SkinnedMeshComponent& component) noexcept {
+                const ComponentBounds& bounds = component.Bounds();
+                component.SetRenderedScreenSize(static_cast<float>(ShownMeshScreenSize(
+                    lodViews_.View(), bounds.origin, bounds.sphereRadius, margin)));
+            });
+    }
+}
+
 void RenderSceneSubsystem::ClearLodViews() noexcept {
     lodViews_.Clear();
     lodViewIds_.Clear();
     lodViewsKept_.Clear();
+    textureViewpoints_.Clear();
     lodViewsDrawPolyte_ = true;
 }
 
@@ -118,6 +146,7 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
     forcedLod_ = forcedLod;
     ++lodSerial_;
     lodFailed_ = false;
+    measuredMeshes_.Clear();
     const uint32 count = static_cast<uint32>(primitives_.Size());
     for (uint32 index = 0; index < count; ++index) {
         Primitive& primitive = primitives_[index];
@@ -243,6 +272,12 @@ void RenderSceneSubsystem::PrepareSkinnedLod(const Primitive& primitive) noexcep
 
             self.current = component.RenderLod();
             follows = component.FollowsLeaderLod();
+            if (component.WantsRenderedScreenSize() &&
+                !measuredMeshes_.TryPushBack(primitive.component)) {
+                // 재지 못한 메시는 가까이 있는 것으로 본다.
+                component.SetRenderedScreenSize(NumericLimits<float>::Max());
+            }
+
             if (follows) {
                 return true;
             }
@@ -506,7 +541,7 @@ void RenderSceneSubsystem::BlockSkinnedPolyte(ObjectHandle component, const Rend
     blocker.slot = slot;
     blocker.serial = lodSerial_;
     if (!material.IsNull()) {
-        if (auto used = connection_->UseMaterial(material); !used) {
+        if (auto used = connection_->UseMaterial(material, MaterialUserKind::Measured); !used) {
             ReportLodFailure(component, used.Error());
             return;
         }
@@ -564,6 +599,7 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
         ReleasePreload(preload);
         preload.mesh = mesh;
         preload.failed = false;
+        preload.textureWaitFrames = 0;
     }
 
     preload.serial = lodSerial_;
@@ -619,7 +655,7 @@ bool RenderSceneSubsystem::PreloadSkinnedLod(ObjectHandle component, int32 lod) 
         }
     }
 
-    return true;
+    return !AwaitsPreloadTextures(component, preload);
 }
 
 bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const MeshRenderInfo& info,
@@ -629,6 +665,8 @@ bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const Mes
         ReleasePreloadMaterial(preload.materials[section]);
     }
 
+    preload.textures.usesDirty =
+        preload.textures.usesDirty || preload.materials.Size() != slots.Size();
     if (auto resized = preload.materials.TryResize(slots.Size()); !resized) {
         ReportLodFailure(component, resized.Error());
         return false;
@@ -644,12 +682,13 @@ bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const Mes
             }
 
             ReleasePreloadMaterial(held);
-            if (auto used = connection_->UseMaterial(material); !used) {
+            if (auto used = connection_->UseMaterial(material, MaterialUserKind::Measured); !used) {
                 error = used.Error();
                 continue;
             }
 
             held = material;
+            preload.textures.usesDirty = true;
         }
     });
     if (error != ErrorCode::None) {
@@ -662,7 +701,7 @@ bool RenderSceneSubsystem::UsePreloadMaterials(ObjectHandle component, const Mes
 
 void RenderSceneSubsystem::ReleasePreloadMaterial(SceneMaterialRef& material) noexcept {
     if (!material.IsNull() && !releasedMaterials_.TryPushBack(material)) {
-        connection_->UnuseMaterial(material);
+        connection_->UnuseMaterial(material, MaterialUserKind::Measured);
     }
 
     material = SceneMaterialRef{};
@@ -674,6 +713,7 @@ void RenderSceneSubsystem::ReleasePreload(SkinnedLodPreload& preload) noexcept {
     }
 
     preload.materials.Clear();
+    ReleaseTextureUser(preload.textures);
     if (preload.meshUsed && !releasedMeshes_.TryPushBack(preload.mesh)) {
         connection_->UnuseMesh(preload.mesh);
     }

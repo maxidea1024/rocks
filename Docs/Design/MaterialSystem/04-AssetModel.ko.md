@@ -24,7 +24,7 @@ UE는 파라미터 기본값을 `FMaterialCachedExpressionData`의 타입별 병
 
 | 클래스 | 필드(EditorOnly 표시) | 쿠킹 데이터 |
 |---|---|---|
-| `MaterialBase`(Abstract) | profile 목록·조명 굽기 설정·텍스처 sampling scale(19.11절) | sampling scale |
+| `MaterialBase`(Abstract) | profile 목록·조명 굽기 설정(19.11절) | — |
 | `Material` | `graph : MaterialGraph`(EditorOnly), `traits : MaterialTraitsDesc`(UE `UMaterial` 속성 대응 전부 — 19.9절), 물리 재질과 마스크 필드(19.9절), `usage : VertexInputUsage`, `parameterCollections : ObjectRefArray<ParameterCollection>`(Hard — 함수 Build 의존은 hook, 4.4·4.6.1절), `referencedTextures : ObjectRefArray<Texture>`(Hard — 그래프·함수 닫힘의 텍스처, 참조 동기화가 채운다, 12.8절 MS3c — 함수 그래프의 텍스처도 머티리얼 쪽에 모은다), 미리보기 설정(EditorOnly) | `MaterialArtifact` 목록(품질 수준별), 텍스처·컬렉션 Hard 참조 |
 | `MaterialInstance` | `parent : ObjectRef<MaterialBase>`(Hard), 종류별 override 배열(4.3절, 19.11절), static override 셋(`staticSwitchOverrides`·`staticComponentMaskOverrides`·`staticEnumOverrides`), 칠 layer weight `staticLayerWeights`(9.3절), `traitOverrides : MaterialTraitOverrides`(값마다 Optional, 19.11절), `overridesLayerStack`·`layers`·`deletedParentLayerIds`(EditorOnly), 레이어 참조 표 `layerTextures`·`layerCollections`·`layerSubsurfaceProfiles`(Hard — 12.10절), subsurface profile override `overrideSubsurfaceProfile`·`subsurfaceProfileOverride`(Hard — 켜졌는데 null이면 부모 override를 끊는다, Renderer 32.6.5절) | static 변형이 있으면 자기 `MaterialArtifact`, 없으면 평탄화한 override 값만 |
 | `MaterialFunction` | `graph`(EditorOnly), `usage : {General, Layer, LayerBlend}`, `exposeToLibrary`(EditorOnly), 입출력 선언 | 없다(쿠킹 런타임에 함수는 필요 없다. 함수를 쓰는 머티리얼에 펼쳐져 들어간다) |
@@ -74,8 +74,8 @@ Build 의존 순환(함수가 자기 자신을 부름, 인스턴스 부모 사�
 
 | 파일 | 클래스 | 필드 |
 |---|---|---|
-| `MaterialBase.h` | `MaterialBase`(Abstract) | `subsurfaceProfiles : ObjectRefArray<SubsurfaceProfile>`(Hard — Material만 채운다, 12.8절 개정 94)·`specularProfiles`·`toonProfiles`(같은 규칙 — 개정 158·181)·`neuralProfile`(TODO)·`lightBakeSettings`(TODO)·`textureSamplingScales`(19.11절) |
-| `Material.h` | `Material` | `graph : MaterialGraph`(EditorOnly)·`layout : GraphDocumentLayout`(EditorOnly)·`traits : MaterialTraitsDesc`·`usage : VertexInputUsage`·`parameterCollections`·`physicalMaterial`·`physicalMaterialMask`·`physicalMaterialMap`·`renderTracePhysicalMaterials`(TODO)·`virtualizedGeometryOverride`(TODO)·`preview : MaterialPreviewSettings`(EditorOnly) |
+| `MaterialBase.h` | `MaterialBase`(Abstract) | `subsurfaceProfiles : ObjectRefArray<SubsurfaceProfile>`(Hard — Material만 채운다, 12.8절 개정 94)·`specularProfiles`·`toonProfiles`(같은 규칙 — 개정 158·181)·`neuralProfile`(TODO)·`lightBakeSettings`(TODO) |
+| `Material.h` | `Material` | `graph : MaterialGraph`(EditorOnly)·`layout : GraphDocumentLayout`(EditorOnly)·`traits : MaterialTraitsDesc`·`usage : VertexInputUsage`·`parameterCollections`·`physicalMaterial`·`physicalMaterialMask`·`physicalMaterialMap`·`renderTracePhysicalMaterials`(TODO)·`virtualizedGeometryOverride : SoftObjectRef<MaterialBase>`·`preview : MaterialPreviewSettings`(EditorOnly) |
 | `MaterialInstance.h` | `MaterialInstance` | `parent`·종류별 override 배열·static override 셋·`traitOverrides : MaterialTraitOverrides`·`lightBakeOverrides`·`overridesLayerStack`·`layers`·`deletedParentLayerIds`(EditorOnly)·물리 재질·profile override(19.11절) |
 | `MaterialFunctionBase.h` | `MaterialFunctionBase`(Abstract, UE `UMaterialFunctionInterface`) | — |
 | `MaterialFunction.h` | `MaterialFunction` | `graph`·`layout`(EditorOnly)·`usage : MaterialFunctionUsage {General, Layer, LayerBlend}`·`exposeToLibrary`·`libraryCategories`·`description`·`userExposedCaption`(모두 EditorOnly) |
@@ -115,7 +115,7 @@ MS3b 코드 리뷰(필수 4·권장 8·참고 4)를 다음과 같이 반영한�
 - **shading model preset(권장 10).** 인스턴스의 shading model override는 Renderer 번호표가 아니라 UE `EMaterialShadingModel` 값 전부를 가진 `ShadingModelPreset`(MaterialSchema)이다. `PreintegratedSkin`·`FromMaterialExpression`도 받는다. `SurfaceFromShadingModel`이 번호표로 바꾼다(10.3절).
 - **컬렉션 Hard 참조(권장 11).** `Material.parameterCollections : ObjectRefArray<ParameterCollection>`(Hard)를 둔다. 그래프의 컬렉션 노드에서 번역이 채우고, 실행 때 컬렉션 layout·기본값을 함께 로드한다(4.4절). 함수 Build 의존은 위 hook이다.
 - **물리 재질 표(권장 6).** UE `PhysicalMaterialMap[8]`(`Material.h:470`, MIC에도 있음)을 `physicalMaterialMap : MaskPhysicalMaterials`로 둔다. 색 이름의 필드 여덟(`ObjectRef<PhysicalMaterial>`)이라 편집 화면의 칸 이름이 색이다. 마스크는 `physicalMaterialMask : ObjectRef<PhysicalMaterialMask>`다([물리 재질 마스크](../PhysicsModule/14-MaterialMasks.ko.md) 14.7절).
-- **texture sampling scale(참고 14).** 기본값을 UE `FMaterialTextureInfo`와 같게 한다: `samplingScale` 0, `uvChannel` −1(`NoUvChannel`). UE는 텍스처 이름·참조로 잇고 Rocks는 번역 결과 텍스처 slot 번호로 잇는다(12.5절).
+- **텍스처 표본 배율(참고 14).** 에셋의 필드가 아니라 번역 산출이다. `MaterialArtifact::textureSamples`와 `textureSampleFactors`에 텍스처 slot 번호로 둔다(12.5절). UE는 `MaterialBase`에 텍스처 이름과 참조로 잇는다.
 - **사용 대상 집합(참고 15).** `VertexInputUsage`는 선언 순서를 보존하고 중복이 없다. `AddVertexInput`·`ContainsVertexInput` 도우미로만 넣는다.
 - **레이어 EditorOnly 칸(참고 17).** UE `FMaterialLayersFunctionsEditorOnlyData`의 `LayerStates`·`LayerNames`·`RestrictToLayerRelatives`·`RestrictToBlendRelatives`·`LayerGuids`·`LayerLinkStates`·`DeletedParentLayerGuids`를 들인다. 레이어마다 `visible`·`displayName`·`restrictToLayerRelatives`·`restrictToBlendRelatives`·`layerId`·`linkState : MaterialLayerLinkState`이고, 인스턴스에 `deletedParentLayerIds`가 있다. 레이어 배열은 struct로 묶지 않고 인스턴스의 최상위 필드로 둔다. undo는 강한 참조를 담은 배열을 최상위 필드에서만 기록한다(개정 188). `MaterialFunction`에 UE `UserExposedCaption`(EditorOnly)을 `userExposedCaption`으로 더한다.
 - **이름.** 19.9·19.11절 표의 필드 이름을 코드에 맞춘다(아래 표 고침).

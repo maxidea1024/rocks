@@ -1,6 +1,8 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Hash/TypeHash.h>
 #include <Base/Checked.h>
+#include <Base/InitializerList.h>
+#include <Platform/PlatformMath.h>
 #include <Platform/Memory.h>
 
 namespace rocks {
@@ -68,11 +70,23 @@ bool IsNoneBase(StringView source, usize baseBytes) noexcept {
            FoldAscii(static_cast<uint8>(source.Data()[3])) == 'e';
 }
 
-uint64 HashBytes(StringView value, usize baseBytes) noexcept {
-    return HashStringBytesIgnoringAsciiCase(StringView(value.Data(), baseBytes));
+// value의 가장 높은 bit의 번호다. 0이면 안 된다.
+constexpr uint32 TopBit(uint64 value) noexcept {
+    return 63 - platform::PlatformMath::CountLeadingZeros64(value);
 }
 
-// NameKey 영속 알고리즘 v1이다. pool 내부 hash(HashBytes)와 분리해 두며 값을 바꾸지 않는다.
+// 이름의 hash 둘이다. bucket은 아래 bit로 고르므로 섞는다. hashMask는 섞은 뒤에 건다.
+struct NameHashes {
+    uint64 display = 0; // base와 번호
+    uint64 base = 0;
+};
+
+NameHashes HashName(StringView source, usize baseBytes, uint32 number) noexcept {
+    const uint64 base = HashStringBytesIgnoringAsciiCase(StringView(source.Data(), baseBytes));
+    return {.display = HashCombine(base, number), .base = MixHash(base)};
+}
+
+// NameKey 영속 알고리즘 v1이다. pool 내부 hash(HashName)와 분리해 두며 값을 바꾸지 않는다.
 uint64 NameKeyHashV1(StringView value, usize baseBytes) noexcept {
     uint64 hash = 14695981039346656037ull;
     for (usize index = 0; index < baseBytes; ++index) {
@@ -109,8 +123,9 @@ bool EqualBase(StringView left, StringView right, usize baseBytes) noexcept {
 } // namespace
 
 struct NamePool::Entry {
-    Entry* next = nullptr;
-    uint64 hash = 0;
+    // Displays와 Bases에서 다음 것과, 거기서 쓰는 hash다.
+    Entry* next[2]{};
+    uint64 hash[2]{};
     uint64 id = 0;
     uint64 comparisonId = 0;
     uint32 number = 0;
@@ -121,10 +136,42 @@ struct NamePool::Entry {
         return reinterpret_cast<char*>(this + 1);
     }
 
-    StringView View() noexcept {
-        return StringView(Data(), bytes);
+    StringView View() const noexcept {
+        return StringView(reinterpret_cast<const char*>(this + 1), bytes);
     }
 };
+
+namespace {
+
+// 칸이 slots개인 조각의 byte다. 칸마다 표 셋의 포인터가 있다.
+constexpr usize SegmentBytes(uint64 slots) noexcept {
+    return static_cast<usize>(slots) * 3 * sizeof(void*);
+}
+
+} // namespace
+
+uint64 NamePool::Slots::MissingAt(uint64 index) const noexcept {
+    if (index < InlineCount) {
+        return 0;
+    }
+
+    const uint32 top = TopBit(index);
+    return segments[top - InlineBits] == nullptr ? uint64{1} << top : 0;
+}
+
+NamePool::Entry*& NamePool::Slots::At(Table table, uint64 index) noexcept {
+    if (index < InlineCount) {
+        return first[table][index];
+    }
+
+    const uint32 top = TopBit(index);
+    const uint64 count = uint64{1} << top;
+    return segments[top - InlineBits][table * count + (index - count)];
+}
+
+NamePool::Entry* NamePool::Slots::Get(Table table, uint64 index) const noexcept {
+    return const_cast<Slots*>(this)->At(table, index);
+}
 
 NameLease::NameLease(NamePool& pool, Name name, StringView view) noexcept
     : pool_(&pool), name_(name), view_(view) {
@@ -240,65 +287,49 @@ Result<void> NamePool::Initialize(NamePoolConfig config) noexcept {
     stats_ = {};
     stats_.domain = domain.Value();
     stats_.accepting = true;
-    nextSerial_ = 1;
     state_ = State::Running;
     return Result<void>::Success();
 }
 
 Result<Name> NamePool::TryIntern(StringView source) noexcept {
-    constexpr uint64 maximum = NumericLimits<uint64>::Max();
-    constexpr uint64 maximumSerial = maximum >> BucketBits;
-    {
-        platform::LockGuard lock(gate_);
-        if (state_ != State::Running) {
-            return Result<Name>::Failure(ErrorCode::ShuttingDown);
-        }
-
-        if (stats_.activeOperations == maximum) {
-            return Result<Name>::Failure(ErrorCode::Overflow);
-        }
-
-        ++stats_.activeOperations;
-    }
-
+    // 검사·분해·hash는 pool 상태를 읽지 않으므로 gate 밖에서 한다. 오류는 실행 상태부터 본다.
     usize allocationBytes = 0;
-    if (!TryAdd(sizeof(Entry), source.ByteCount(), allocationBytes) ||
-        !TryAdd(allocationBytes, 1, allocationBytes)) {
-        FinishOperation(0);
-        return Result<Name>::Failure(ErrorCode::Overflow);
-    }
-
-    auto valid = source.ValidateUtf8();
-    if (!valid) {
-        FinishOperation(0);
-        return Result<Name>::Failure(valid.Error());
-    }
-
+    const bool fits = TryAdd(sizeof(Entry), source.ByteCount(), allocationBytes) &&
+                      TryAdd(allocationBytes, 1, allocationBytes);
+    const auto valid = source.ValidateUtf8();
     const ParsedName parsed = ParseName(source);
     const bool noneBase = IsNoneBase(source, parsed.baseBytes);
     const bool canonicalNone = source.IsEmpty() || (parsed.number != 0 && parsed.baseBytes == 0) ||
                                (source == StringView("None"));
-    const uint64 hash = HashBytes(source, parsed.baseBytes) & config_.hashMask;
+    NameHashes hashes = HashName(source, parsed.baseBytes, parsed.number);
+    uint64 missing = 0;
     {
         platform::LockGuard lock(gate_);
         if (state_ != State::Running) {
-            --stats_.activeOperations;
             return Result<Name>::Failure(ErrorCode::ShuttingDown);
+        }
+
+        if (!fits) {
+            return Result<Name>::Failure(ErrorCode::Overflow);
+        }
+
+        if (!valid) {
+            return Result<Name>::Failure(valid.Error());
         }
 
         // 기본 None은 별도 entry가 필요 없고 닫힌 pool에서 새 이름을 발급하지 않는다.
         if (canonicalNone) {
-            --stats_.activeOperations;
             return Result<Name>::Success(Name{});
         }
 
-        if (Entry* found = FindBytes(source, hash)) {
-            --stats_.activeOperations;
+        hashes.display &= config_.hashMask;
+        hashes.base &= config_.hashMask;
+        if (const Entry* found = FindBytes(source, hashes.display)) {
             return Result<Name>::Success(TokenFor(*found));
         }
 
-        if (nextSerial_ > maximumSerial) {
-            --stats_.activeOperations;
+        if (stats_.activeOperations == NumericLimits<uint64>::Max() ||
+            stats_.entryCount >= Slots::MaxCount) {
             return Result<Name>::Failure(ErrorCode::Overflow);
         }
 
@@ -306,12 +337,13 @@ Result<Name> NamePool::TryIntern(StringView source) noexcept {
         const usize remainingBytes = config_.maxStorageBytes - stats_.storageBytes;
         if (stats_.pendingEntries >= remainingEntries ||
             allocationBytes > remainingBytes - stats_.pendingStorageBytes) {
-            --stats_.activeOperations;
             return Result<Name>::Failure(ErrorCode::CapacityExceeded);
         }
 
+        ++stats_.activeOperations;
         ++stats_.pendingEntries;
         stats_.pendingStorageBytes += allocationBytes;
+        missing = slots_.MissingAt(stats_.entryCount);
     }
 
     auto allocation = allocator_->Allocate(allocationBytes, alignof(Entry));
@@ -325,51 +357,93 @@ Result<Name> NamePool::TryIntern(StringView source) noexcept {
     }
 
     Entry* candidate = InitializeAt<Entry>(allocation.Value());
-    candidate->hash = hash;
+    candidate->hash[Displays] = hashes.display;
+    candidate->hash[Bases] = hashes.base;
     candidate->number = parsed.number;
     candidate->baseBytes = parsed.baseBytes;
     candidate->bytes = source.ByteCount();
-    if (!source.IsEmpty()) {
-        platform::MemoryCopy(candidate->Data(), source.Data(), source.ByteCount());
-    }
-
+    platform::MemoryCopy(candidate->Data(), source.Data(), source.ByteCount());
     candidate->Data()[candidate->bytes] = '\0';
+
     Name result{};
     ErrorCode error = ErrorCode::None;
-    {
+    Entry** segment = nullptr;
+    uint64 segmentSlots = 0;
+    for (;;) {
+        // 할당하는 동안 다른 호출이 이름을 게시했을 수 있다. 그래서 필요한 조각은 gate를 다시 쥘
+        // 때마다 새로 본다. 남이 할당하는 조각을 기다리지 않는다.
+        if (missing != segmentSlots) {
+            FreeSegment(segment);
+            segment = nullptr;
+            segmentSlots = missing;
+            if (missing != 0) {
+                auto made = TryMakeSegment(missing);
+                if (!made) {
+                    error = made.Error();
+                    break;
+                }
+
+                segment = made.Value();
+            }
+        }
+
         platform::LockGuard lock(gate_);
         if (state_ != State::Running) {
             error = ErrorCode::ShuttingDown;
-        } else if (Entry* found = FindBytes(source, hash)) {
-            result = TokenFor(*found);
-        } else if (nextSerial_ > maximumSerial) {
-            error = ErrorCode::Overflow;
-        } else {
-            const usize bucket = static_cast<usize>(hash & (BucketCount - 1));
-            candidate->id = (nextSerial_++ << BucketBits) | bucket;
-            Entry* comparison = FindComparison(source, parsed.baseBytes, hash);
-            candidate->comparisonId =
-                noneBase ? 0 : (comparison != nullptr ? comparison->comparisonId : candidate->id);
-            candidate->next = buckets_[bucket];
-            buckets_[bucket] = candidate;
-            ++stats_.entryCount;
-            stats_.storageBytes += allocationBytes;
-            --stats_.pendingEntries;
-            stats_.pendingStorageBytes -= allocationBytes;
-            --stats_.activeOperations;
-            return Result<Name>::Success(TokenFor(*candidate));
+            break;
         }
+
+        if (const Entry* found = FindBytes(source, hashes.display)) {
+            result = TokenFor(*found);
+            break;
+        }
+
+        const uint64 index = stats_.entryCount;
+        if (index >= Slots::MaxCount) {
+            error = ErrorCode::Overflow;
+            break;
+        }
+
+        missing = slots_.MissingAt(index);
+        if (missing != 0) {
+            if (missing != segmentSlots) {
+                continue;
+            }
+
+            slots_.segments[TopBit(index) - Slots::InlineBits] = segment;
+            stats_.indexBytes += SegmentBytes(segmentSlots);
+            segment = nullptr;
+        }
+
+        candidate->id = index + 1;
+        const Entry* first = noneBase ? nullptr : FindBase(source, parsed.baseBytes, hashes.base);
+        candidate->comparisonId =
+            noneBase ? 0 : (first != nullptr ? first->comparisonId : candidate->id);
+        Publish(*candidate);
+        stats_.storageBytes += allocationBytes;
+        --stats_.pendingEntries;
+        stats_.pendingStorageBytes -= allocationBytes;
+        result = TokenFor(*candidate);
+        if (segment == nullptr) {
+            --stats_.activeOperations;
+            return Result<Name>::Success(result);
+        }
+
+        candidate = nullptr;
+        break;
     }
 
-    // 중복 패자/종료 취소 후보를 gate 밖에서 해제한다. allocator callback이 진행되는 동안도
+    // 쓰지 않은 후보와 조각을 gate 밖에서 해제한다. allocator callback이 진행되는 동안도
     // operation과 예산 예약을 유지하여 Shutdown 성공이 미완료 cleanup을 앞지르지 못하게 한다.
-    FreeEntry(candidate);
-    FinishOperation(allocationBytes);
-    if (error != ErrorCode::None) {
-        return Result<Name>::Failure(error);
+    FreeSegment(segment);
+    usize reserved = 0;
+    if (candidate != nullptr) {
+        FreeEntry(candidate);
+        reserved = allocationBytes;
     }
 
-    return Result<Name>::Success(result);
+    FinishOperation(reserved);
+    return error != ErrorCode::None ? Result<Name>::Failure(error) : Result<Name>::Success(result);
 }
 
 Result<Name> NamePool::TryFind(StringView source) const noexcept {
@@ -378,7 +452,7 @@ Result<Name> NamePool::TryFind(StringView source) const noexcept {
     const auto valid = source.ValidateUtf8();
     const ParsedName parsed = ParseName(source);
     const bool noneBase = IsNoneBase(source, parsed.baseBytes);
-    const uint64 rawHash = HashBytes(source, parsed.baseBytes);
+    const NameHashes hashes = HashName(source, parsed.baseBytes, parsed.number);
     platform::LockGuard lock(gate_);
     if (state_ != State::Running) {
         return Result<Name>::Failure(ErrorCode::ShuttingDown);
@@ -395,8 +469,8 @@ Result<Name> NamePool::TryFind(StringView source) const noexcept {
     }
 
     bool exact = false;
-    Entry* display =
-        FindDisplay(source, parsed.baseBytes, parsed.number, rawHash & config_.hashMask, exact);
+    const Entry* display = FindDisplay(source, parsed.baseBytes, parsed.number,
+                                       hashes.display & config_.hashMask, exact);
     // 번호 없는 None의 첫 표시는 정적 "None"이다(기본 None은 entry 없이 언제나 있다).
     if (noneBase && parsed.number == 0 && !exact) {
         return Result<Name>::Success(Name{});
@@ -409,16 +483,100 @@ Result<Name> NamePool::TryFind(StringView source) const noexcept {
     return Result<Name>::Failure(ErrorCode::NotFound);
 }
 
+Result<Name> NamePool::TryFindIdentity(uint64 id, uint32 number) const noexcept {
+    platform::LockGuard lock(gate_);
+    if (state_ != State::Running) {
+        return Result<Name>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (id == 0 && number == 0) {
+        return Result<Name>::Success(Name{});
+    }
+
+    // 비교 identity는 같은 base의 첫 entry의 id이므로 거기서 base를 얻는다. 표시로만 쓰인 id면 비교
+    // identity가 id인 entry가 없어 아래에서 찾지 못한다.
+    StringView base("None");
+    if (id != 0) {
+        const Entry* first = id <= stats_.entryCount ? slots_.Get(ById, id - 1) : nullptr;
+        if (first == nullptr) {
+            return Result<Name>::Failure(ErrorCode::NotFound);
+        }
+
+        base = StringView(first->View().Data(), first->baseBytes);
+    }
+
+    const uint64 hash = HashName(base, base.ByteCount(), number).display & config_.hashMask;
+    const Entry* found = nullptr;
+    for (const Entry* entry = slots_.Get(Displays, BucketOf(hash, BucketCount(stats_.entryCount)));
+         entry != nullptr; entry = entry->next[Displays]) {
+        if (entry->comparisonId == id && entry->number == number &&
+            (found == nullptr || entry->id < found->id)) {
+            found = entry;
+        }
+    }
+
+    return found != nullptr ? Result<Name>::Success(TokenFor(*found))
+                            : Result<Name>::Failure(ErrorCode::NotFound);
+}
+
 // gate를 쥔 상태에서 부른다(domain을 읽는다).
 Name NamePool::TokenFor(const Entry& entry) const noexcept {
     return Name{stats_.domain, entry.comparisonId, entry.id, entry.number,
                 entry.comparisonId == 0 ? NameKind::NoneDisplay : NameKind::Normal};
 }
 
+uint64 NamePool::BucketCount(uint64 entries) noexcept {
+    return entries > Slots::InlineCount ? entries : Slots::InlineCount;
+}
+
+// 앞의 bucket부터 하나씩 둘로 나눈 상태다(linear hashing). 아직 나누지 않은 것의 짝은 나누기 전의
+// 것에 있다.
+uint64 NamePool::BucketOf(uint64 hash, uint64 buckets) noexcept {
+    const uint64 half = uint64{1} << TopBit(buckets);
+    const uint64 bucket = hash & (half * 2 - 1);
+    return bucket < buckets ? bucket : bucket - half;
+}
+
+void NamePool::Link(Table table, Entry& entry) noexcept {
+    Entry*& head = slots_.At(table, BucketOf(entry.hash[table], BucketCount(stats_.entryCount)));
+    entry.next[table] = head;
+    head = &entry;
+}
+
+// entryCount를 하나 늘려 생긴 마지막 bucket으로 짝의 것을 나눈다.
+void NamePool::Split(Table table) noexcept {
+    const uint64 buckets = stats_.entryCount;
+    const uint64 added = buckets - 1;
+    const uint64 half = uint64{1} << TopBit(added);
+    Entry*& source = slots_.At(table, added - half);
+    Entry* rest = source;
+    source = nullptr;
+    while (rest != nullptr) {
+        Entry* next = rest->next[table];
+        Link(table, *rest);
+        rest = next;
+    }
+}
+
+// id와 비교 identity를 정한 entry를 표에 넣는다. 그 순번의 칸이 있어야 한다.
+void NamePool::Publish(Entry& entry) noexcept {
+    slots_.At(ById, stats_.entryCount) = &entry;
+    ++stats_.entryCount;
+    if (stats_.entryCount > Slots::InlineCount) {
+        Split(Displays);
+        Split(Bases);
+    }
+
+    Link(Displays, entry);
+    if (entry.comparisonId == entry.id) {
+        Link(Bases, entry);
+    }
+}
+
 NamePool::Entry* NamePool::FindBytes(StringView source, uint64 hash) const noexcept {
-    const usize bucket = static_cast<usize>(hash & (BucketCount - 1));
-    for (Entry* entry = buckets_[bucket]; entry != nullptr; entry = entry->next) {
-        if (entry->hash == hash && entry->View() == source) {
+    for (Entry* entry = slots_.Get(Displays, BucketOf(hash, BucketCount(stats_.entryCount)));
+         entry != nullptr; entry = entry->next[Displays]) {
+        if (entry->hash[Displays] == hash && entry->View() == source) {
             return entry;
         }
     }
@@ -426,31 +584,31 @@ NamePool::Entry* NamePool::FindBytes(StringView source, uint64 hash) const noexc
     return nullptr;
 }
 
-NamePool::Entry* NamePool::FindComparison(StringView source, usize baseBytes,
-                                          uint64 hash) const noexcept {
-    const usize bucket = static_cast<usize>(hash & (BucketCount - 1));
-    for (Entry* entry = buckets_[bucket]; entry != nullptr; entry = entry->next) {
-        if (entry->hash == hash && entry->baseBytes == baseBytes &&
+NamePool::Entry* NamePool::FindBase(StringView source, usize baseBytes,
+                                    uint64 hash) const noexcept {
+    for (Entry* entry = slots_.Get(Bases, BucketOf(hash, BucketCount(stats_.entryCount)));
+         entry != nullptr; entry = entry->next[Bases]) {
+        if (entry->hash[Bases] == hash && entry->baseBytes == baseBytes &&
             EqualBase(entry->View(), source, baseBytes)) {
             return entry;
         }
     }
+
     return nullptr;
 }
 
-// TryFind의 bucket 한 번 순회다. byte가 같은 표시 entry가 있으면 그것을 돌려주고 exact를 true로
-// 둔다. 없으면 비교 identity(base)와 번호가 같은 표시 가운데 가장 먼저 게시된 entry다(없으면
-// null). byte가 같은 entry는 분해 결과도 같으므로 후보 조건 안에 있다. 같은 base는 같은 bucket에
-// 있고, 한 bucket 안의 id는 게시 순번 순서이므로 가장 작은 id가 첫 표시다(chain은 최근 게시가
-// 앞이다).
+// byte가 같은 표시 entry가 있으면 그것을 돌려주고 exact를 true로 둔다. 없으면 비교 identity(base)와
+// 번호가 같은 표시 가운데 가장 먼저 게시된 entry다(없으면 null). byte가 같은 entry는 분해 결과도
+// 같으므로 후보 조건 안에 있다. id가 게시 순번이므로 가장 작은 id가 첫 표시다. 줄의 순서에는 뜻이
+// 없다.
 NamePool::Entry* NamePool::FindDisplay(StringView source, usize baseBytes, uint32 number,
                                        uint64 hash, bool& exact) const noexcept {
     exact = false;
-    const usize bucket = static_cast<usize>(hash & (BucketCount - 1));
     Entry* first = nullptr;
-    for (Entry* entry = buckets_[bucket]; entry != nullptr; entry = entry->next) {
-        if (entry->hash != hash || entry->number != number || entry->baseBytes != baseBytes ||
-            !EqualBase(entry->View(), source, baseBytes)) {
+    for (Entry* entry = slots_.Get(Displays, BucketOf(hash, BucketCount(stats_.entryCount)));
+         entry != nullptr; entry = entry->next[Displays]) {
+        if (entry->hash[Displays] != hash || entry->number != number ||
+            entry->baseBytes != baseBytes || !EqualBase(entry->View(), source, baseBytes)) {
             continue;
         }
 
@@ -465,6 +623,47 @@ NamePool::Entry* NamePool::FindDisplay(StringView source, usize baseBytes, uint3
     }
 
     return first;
+}
+
+uint64 NamePool::LongestChain(Table table) const noexcept {
+    platform::LockGuard lock(gate_);
+    uint64 longest = 0;
+    for (uint64 bucket = 0; bucket < BucketCount(stats_.entryCount); ++bucket) {
+        uint64 length = 0;
+        for (const Entry* entry = slots_.Get(table, bucket); entry != nullptr;
+             entry = entry->next[table]) {
+            ++length;
+        }
+
+        longest = length > longest ? length : longest;
+    }
+
+    return longest;
+}
+
+Result<NamePool::Entry**> NamePool::TryMakeSegment(uint64 count) noexcept {
+    static_assert(TableCount == 3);
+    auto memory = allocator_->Allocate(SegmentBytes(count), alignof(Entry*));
+    if (!memory) {
+        return Result<Entry**>::Failure(memory.Error());
+    }
+
+    if (memory.Value() == nullptr) {
+        platform::Fatal("Allocator returned null for a nonzero name table allocation");
+    }
+
+    auto** segment = static_cast<Entry**>(memory.Value());
+    for (uint64 index = 0; index < count * TableCount; ++index) {
+        InitializeAt<Entry*>(segment + index, nullptr);
+    }
+
+    return Result<Entry**>::Success(segment);
+}
+
+void NamePool::FreeSegment(Entry** segment) noexcept {
+    if (segment != nullptr && !allocator_->Deallocate(segment)) {
+        platform::Fatal("Name table storage was not owned by its allocator");
+    }
 }
 
 Result<NameLease> NamePool::Acquire(Name name) noexcept {
@@ -488,14 +687,11 @@ Result<NameLease> NamePool::Acquire(Name name) noexcept {
         return Result<NameLease>::Failure(ErrorCode::StaleHandle);
     }
 
-    const uint64 displayId = name.displayId;
-    const usize bucket = static_cast<usize>(displayId & (BucketCount - 1));
-    for (Entry* entry = buckets_[bucket]; entry != nullptr; entry = entry->next) {
-        if (entry->id != displayId || entry->comparisonId != name.id ||
-            entry->number != name.number) {
-            continue;
-        }
-
+    // id는 1부터의 게시 순번이다. 만들어 낸 token일 수 있으므로 범위부터 본다.
+    Entry* entry = name.displayId != 0 && name.displayId <= stats_.entryCount
+                       ? slots_.Get(ById, name.displayId - 1)
+                       : nullptr;
+    if (entry != nullptr && entry->comparisonId == name.id && entry->number == name.number) {
         if (stats_.activeLeases == NumericLimits<uint64>::Max()) {
             return Result<NameLease>::Failure(ErrorCode::Overflow);
         }
@@ -540,7 +736,8 @@ void NamePool::FreeEntry(Entry* entry) noexcept {
 }
 
 Result<void> NamePool::Shutdown() noexcept {
-    Entry* detached[BucketCount]{};
+    Slots detached;
+    uint64 count = 0;
     {
         platform::LockGuard lock(gate_);
         if (state_ == State::Stopped) {
@@ -557,26 +754,25 @@ Result<void> NamePool::Shutdown() noexcept {
             return Result<void>::Failure(ErrorCode::Busy);
         }
 
-        for (usize index = 0; index < BucketCount; ++index) {
-            detached[index] = buckets_[index];
-            buckets_[index] = nullptr;
-        }
-
+        detached = slots_;
+        slots_ = {};
+        count = stats_.entryCount;
         state_ = State::Reclaiming;
         stats_.reclaiming = true;
     }
 
-    for (Entry* chain : detached) {
-        while (chain != nullptr) {
-            Entry* next = chain->next;
-            FreeEntry(chain);
-            chain = next;
-        }
+    for (uint64 index = 0; index < count; ++index) {
+        FreeEntry(detached.Get(ById, index));
+    }
+
+    for (Entry** segment : detached.segments) {
+        FreeSegment(segment);
     }
 
     platform::LockGuard lock(gate_);
     stats_.entryCount = 0;
     stats_.storageBytes = 0;
+    stats_.indexBytes = 0;
     stats_.reclaiming = false;
     state_ = State::Stopped;
     return Result<void>::Success();

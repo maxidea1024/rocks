@@ -50,6 +50,8 @@ struct AssetImportOptionRow {
     String path;
     // 칸 이름이다. 묶음의 첫 칸이 비면 묶음 제목과 같은 줄에 놓는다.
     Text label;
+    // 칸 아래에 늘 보이는 안내다(비면 없다). AddRow 뒤에 넣는다.
+    Text note;
     // AssetImportOptionPreview::choiceLists의 번호다.
     usize choiceList = 0;
     // 처음 고른 후보와 지금 고른 후보의 번호다. 창은 selected만 바꾼다.
@@ -123,6 +125,16 @@ struct ROCKS_ASSETDATABASE_API AssetImportOptionPreview {
     Array<AssetImportOptionRow> rows;
     Array<AssetImportChoiceList> choiceLists;
     AssetImportSourceTable table;
+    // 같은 임포터의 나머지 파일에도 같은 답을 쓰는 확인란의 이름이다. 비면 확인란을 두지 않는다.
+    // 파일마다 고를 것이 다른 임포터(원본의 데이터를 고르는 칸)는 비워 둔다.
+    Text applyToAllLabel;
 };
+
+// 원본 파일에서 온 글을 창에 보일 문구로 만든다. 비었거나 UTF-8이 아니면 fallback이고, 512 byte를
+// 넘으면 글자 경계에서 자른다(파일 안의 이름은 길이에 제한이 없다).
+//
+// 사용 예(표의 칸):
+//   (void)out.table.cells.TryPushBack(ImportSourceText(face.family.View(), Invariant("-")));
+ROCKS_ASSETDATABASE_API Text ImportSourceText(StringView value, const Text& fallback) noexcept;
 
 } // namespace rocks

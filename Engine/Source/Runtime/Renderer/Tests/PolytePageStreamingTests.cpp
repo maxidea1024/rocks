@@ -176,6 +176,55 @@ TEST(PolyteStreaming_StaysWatertightWhileLoading) {
     CHECK(source.reads == streamed);
 }
 
+// page 하나만 늦게 와도 두 단계가 겹쳐 그려지지 않는다. 한 묶음이 두 page에 걸쳐 있을 때 뒤
+// page만 없으면, 그 묶음 위의 거친 cluster와 아래의 자세한 cluster가 함께 그려지기 쉽다.
+TEST(PolyteStreaming_StaysClosedWithoutAnyOnePage) {
+    SystemAllocator allocator;
+    StreamedMesh mesh(allocator);
+    // 걸친 묶음 아래에, 부모가 앞 page에만 있는 묶음이 생기는 크기다.
+    BuildSphere(mesh, 230);
+    const auto openEdges = [&](const GpuMirror& gpu, uint32 row, usize& triangles) {
+        MirrorCut cut(allocator);
+        SelectMirrorCut(gpu, row, 0.0f, mesh.sections, cut);
+        triangles = cut.corners.Size() / 3;
+        return CountOpenEdges(cut.corners);
+    };
+    for (uint32 late = mesh.encoded.rootPageCount; late < mesh.PageCount(); ++late) {
+        PageSource source(allocator, mesh);
+        PolytePageStreaming streaming(allocator);
+        streaming.SetLoadAll(true);
+        streaming.SetCapacity(PlentyOfSlots, PlentyOfSlots);
+        REQUIRE(streaming.Track(0, mesh.Desc(&source)));
+        GpuMirror gpu(allocator);
+        REQUIRE(streaming.Update());
+        for (usize index = source.pending.Size(); index != 0; --index) {
+            if (source.pending[index - 1]->part != late) {
+                source.Complete(index - 1);
+            }
+        }
+
+        // 갱신마다 올릴 수 있는 page가 하나는 올라오므로, page 수만큼이면 더 올릴 것이 없다.
+        REQUIRE(source.pending.Size() == 1);
+        for (uint32 round = 0; round < mesh.PageCount(); ++round) {
+            REQUIRE(streaming.Update());
+            gpu.Upload(streaming);
+        }
+
+        usize triangles = 0;
+        CHECK(openEdges(gpu, streaming.RowOf(0), triangles) == 0);
+        CHECK(triangles < mesh.finestTriangles);
+
+        source.Complete(0);
+        for (uint32 round = 0; round < mesh.PageCount(); ++round) {
+            REQUIRE(streaming.Update());
+            gpu.Upload(streaming);
+        }
+
+        CHECK(openEdges(gpu, streaming.RowOf(0), triangles) == 0);
+        CHECK(triangles == mesh.finestTriangles);
+    }
+}
+
 TEST(PolyteStreaming_RetriesAndGivesUp) {
     SystemAllocator allocator;
     StreamedMesh mesh(allocator);
@@ -470,7 +519,7 @@ TEST(PolyteStreaming_DestructorWaitsForReads) {
 
     // Cancel 안에서 바로 끝내는 소스다.
     struct CancelledSource final : RenderStreamSource {
-        Result<void> Read(RenderStreamRead&, bool) noexcept override {
+        Result<void> Read(RenderStreamRead&, RenderStreamPriority) noexcept override {
             ++reads;
             return Result<void>::Success();
         }

@@ -8,9 +8,10 @@
 
 // Sandbox 엔진 창의 상태 패널이다(Docs/Design/RenderBase 18.5절 9항 — UT5). 게임 lane에서 UI
 // Element 트리(UiFramework)를 그리기 목록으로 만들어 창 대상으로 draw buffer에 더한다. 렌더 lane은
-// ScreenRenderer가 장면 tone map 뒤 같은 스왑체인에 Load로 그린다. 글꼴 에셋(Font FT3)이 아직 없어
-// 글자 없이 왼쪽 아래 패널 하나에 진행 막대 셋(위에서부터 표시 목록 위치, mip, 층)을 둔다. 막대
-// 영역 뒤는 배경 흐림이다. 입력은 받지 않는다(Application에 입력을 넘기지 않는다).
+// ScreenRenderer가 장면 tone map 뒤 같은 스왑체인에 Load로 그린다. 글꼴을 읽지 않은
+// 실행(capture)에도 보이도록 글자 없이 왼쪽 아래 패널 하나에 진행 막대 셋(위에서부터 표시 목록
+// 위치, mip, 층)을 둔다. 막대 영역 뒤는 배경 흐림이다. 입력은 받지 않는다(Application에 입력을
+// 넘기지 않는다).
 //
 // 사용 예(게임 lane, 프레임마다):
 //   screen::ScreenOverlay overlay(allocator);

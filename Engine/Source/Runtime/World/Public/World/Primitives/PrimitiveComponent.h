@@ -946,6 +946,10 @@ public:
     // 9.9.7절 PH9e8b, 뼈 body면 그 뼈 body).
     virtual bool IsSimulatingPhysics() const noexcept;
 
+    // 시뮬레이션하면 body의 선속도다. 용접됐고 시뮬레이션하지 않으면 용접 루트의
+    // ComponentVelocity다(서버나 게임이 그 루트를 옮긴다). 그 루트를 읽을 수 없으면 0이다.
+    Vec3d CurrentVelocity() const noexcept override;
+
     // 물리 시뮬레이션을 켜거나 끈다(UE SetSimulatePhysics — bodySettings.simulatePhysics,
     // PhysicsModule 2.3.1·7.1.5절). 켤 때 등록돼 있고 부모가 있으면 먼저 월드 transform을 유지하며
     // 뗀다(시뮬레이션하는 컴포넌트는 부착될 수 없다). body가 있으면 다시 만들지 않고 Kinematic ↔
@@ -2075,10 +2079,6 @@ protected:
     bool IsApplyingPhysicsResult() const noexcept {
         return applyingPhysicsResult_;
     }
-
-    // 지금 MoveComponent가 옮기는 중이면 그 teleport 방식, 밖이면 None이다(7.1.10절 — 자손의
-    // transform hook에서도 같다).
-    static TeleportMode CurrentMoveTeleport() noexcept;
 
     // MoveComponent가 참을 돌려줄 때(움직임 없는 이동의 참 포함 — UE MoveComponentImpl 반환 값)
     // 끝에서 부른다. teleport는 그 이동의 방식이다. 기본은 무동작이다(SkeletalMeshComponent

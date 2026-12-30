@@ -14,9 +14,13 @@
 #include <AssetNugget/ScriptClassCookSource.h>
 #include <AudioTools/SoundClipCook.h>
 #include <AudioTools/WaveTableBankCook.h>
+#include <ControlRigTools/ControlRigCook.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <CurveAssetTools/CurveTableCook.h>
+#include <FontTools/FontCook.h>
+#include <FontTools/FontFaceCook.h>
+#include <FontTools/TextLibraryDataCook.h>
 #include <GameFeaturesCook/GameFeatureDataCook.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
@@ -74,10 +78,11 @@ class ProjectLayout;
 struct ProductCookProcessors {
     // project는 layout이다. 아직 모르면 null을 주고 등록하기 전에 넣는다.
     ProductCookProcessors(Allocator& allocator, const ProjectLayout* project) noexcept
-        : layout(project), animationGraph(allocator), soundGraph(allocator), plumeSystem(allocator),
-          level(allocator), prefab(allocator), tags(allocator), abilityEffect(allocator),
-          abilityKit(allocator), abilityCue(allocator), material(allocator, {}, nullptr),
-          splineMeshCollision(allocator), formats(allocator), bundles(allocator) {
+        : layout(project), animationGraph(allocator), controlRig(allocator), soundGraph(allocator),
+          plumeSystem(allocator), level(allocator), prefab(allocator), tags(allocator),
+          abilityEffect(allocator), abilityKit(allocator), abilityCue(allocator),
+          material(allocator, {}, nullptr), splineMeshCollision(allocator), formats(allocator),
+          bundles(allocator) {
     }
 
     // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
@@ -102,11 +107,19 @@ struct ProductCookProcessors {
     AnimationBlendCookProcessor animationBlend;
     // 애니메이션 그래프(Docs/Design/AnimationGraph 13.10절 — 문서를 컴파일해 싣는다).
     AnimationGraphCookProcessor animationGraph;
+    // 컨트롤 rig(Docs/Design/ControlRig 8.9절 — 문서를 컴파일해 싣는다).
+    ControlRigCookProcessor controlRig;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
     // WaveTable bank(AudioSystem 3.57.47절 f10b — 곡선·원본을 테이블로 굽는다).
     WaveTableBankCookProcessor waveTableBank;
     CurveTableCookProcessor curveTable;
+    // 글꼴(Docs/Design/Font 14.5절 — 실행이 거부할 글꼴이면 쿠킹 오류, 글꼴 파일은 로딩 방식대로
+    // 둔다).
+    FontFaceCookProcessor fontFace;
+    FontCookProcessor font;
+    // 텍스트 라이브러리의 자료(Docs/Design/Font 15.3절 — 화면이 없는 프로파일에서는 비운다).
+    TextLibraryDataCookProcessor textLibraryData;
     // PlumeSystem(Docs/Design/Plume/08-Simulation/08.22-Pu5hWorldAndComponent.ko.md PU5h3b2 —
     // 시스템 컴파일 결과를 쿠킹 패키지에 싣는다).
     PlumeSystemCookProcessor plumeSystem;

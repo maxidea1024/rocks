@@ -409,6 +409,56 @@ void SlotWaitScenario(RenderLaneMode mode) noexcept {
     CHECK(device.PendingRetireCount() == 0);
 }
 
+// slot이 셋이어도 상한이 2이면 두 프레임 앞의 GPU 완료를 기다리고, 상한을 3으로 올리면 기다리지
+// 않는다.
+void FramesInFlightScenario(RenderLaneMode mode) noexcept {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    device.HoldCompletions(true);
+    TestProcessor processor;
+    GatePump pump;
+    pump.device = &device;
+    RenderLaneConfig config = MakeConfig(mode, processor);
+    config.frameSlots = 3;
+    config.pump = {&GatePump::Pump, &pump};
+    RenderLane lane(allocator, device);
+    CHECK(lane.SetFramesInFlight(2).Error() == ErrorCode::ShuttingDown);
+    REQUIRE(lane.Start(config));
+    CHECK(lane.FramesInFlight() == 3);
+    CHECK(lane.SetFramesInFlight(1).Error() == ErrorCode::InvalidArgument);
+    CHECK(lane.SetFramesInFlight(4).Error() == ErrorCode::InvalidArgument);
+    CHECK(lane.FramesInFlight() == 3);
+    REQUIRE(lane.SetFramesInFlight(2));
+    CHECK(lane.FramesInFlight() == 2);
+    for (uint32 frame = 0; frame < 2; ++frame) {
+        auto ticket = lane.BeginFrame();
+        REQUIRE(ticket);
+        REQUIRE(lane.SubmitFrame(Move(ticket.Value()), ScenePacket{}, &DrawScene));
+    }
+
+    CHECK(lane.Stats().slotWaits == 0);
+    // 세 번째 slot은 비어 있지만 첫 프레임이 GPU에 남아 있다.
+    pump.armed = true;
+    auto third = lane.BeginFrame();
+    REQUIRE(third);
+    CHECK(pump.opened);
+    CHECK(lane.Stats().slotWaits == 1);
+    CHECK(third.Value().SlotIndex() == 2);
+    REQUIRE(lane.SubmitFrame(Move(third.Value()), ScenePacket{}, &DrawScene));
+
+    // 둘째와 셋째가 GPU에 남아 있다. 상한이 3이면 넷째는 첫 프레임의 slot을 바로 받는다.
+    REQUIRE(lane.SetFramesInFlight(3));
+    auto fourth = lane.BeginFrame();
+    REQUIRE(fourth);
+    CHECK(lane.Stats().slotWaits == 1);
+    CHECK(fourth.Value().SlotIndex() == 0);
+    lane.AbandonFrame(Move(fourth.Value()));
+    REQUIRE(lane.Drain(RenderDrainReason::Test));
+    device.CompleteAll();
+    CHECK(lane.Shutdown());
+    CHECK(device.PendingRetireCount() == 0);
+}
+
 // 엔진 종료 hook으로 렌더 lane 종료 순서(5.5절)를 잇는다(CP6).
 class LaneHooks final : public EngineLoopHooks {
 public:
@@ -601,6 +651,11 @@ TEST(RenderLane_ThirdSlotWaitsForGpuCompletionWhilePumping) {
     SlotWaitScenario(RenderLaneMode::Thread);
 }
 
+TEST(RenderLane_FramesInFlightLimitsTheSlots) {
+    FramesInFlightScenario(RenderLaneMode::Inline);
+    FramesInFlightScenario(RenderLaneMode::Thread);
+}
+
 TEST(RenderLane_OnlyRegisteredTypesCrossTheLane) {
     static_assert(!LaneTransferable<Unregistered>);
     static_assert(!LaneTransferable<ScenePacket&>);
@@ -726,8 +781,8 @@ TEST(RenderLane_SlowStartIsNotAHang) {
     const RenderLaneStats stats = lane.Stats();
     CHECK(stats.startupWaitReports >= 2);
     CHECK(stats.hangReports == 0);
-    // 상한이 1 ms라 종료 대기는 hang으로 끝날 수 있다. 그래도 lane은 닫힌다.
-    (void)lane.Shutdown();
+    // 종료 대기는 상한(1 ms)을 넘겨도 실패하지 않는다.
+    CHECK(lane.Shutdown());
     CHECK(!lane.Stats().running);
 }
 
@@ -754,8 +809,8 @@ TEST(RenderLane_WaitReadyOutlastsSlowStart) {
     CHECK(started.hangReports == 0);
     CHECK(lane.WaitReady());
     CHECK(lane.Stats().pumpCalls == started.pumpCalls);
-    // 상한이 1 ms라 종료 대기는 hang으로 끝날 수 있다. 그래도 lane은 닫힌다.
-    (void)lane.Shutdown();
+    // 종료 대기는 상한(1 ms)을 넘겨도 실패하지 않는다.
+    CHECK(lane.Shutdown());
     CHECK(lane.WaitReady().Error() == ErrorCode::ShuttingDown);
 }
 
@@ -804,6 +859,117 @@ TEST(RenderLane_ReportsWhereAStalledLaneStands) {
     CHECK(lane.Stats().stallReports >= 2);
     CHECK(lane.Stats().hangReports == 0);
     CHECK(lane.Shutdown());
+}
+
+namespace {
+
+// lane을 붙잡는 작업의 처리기다. 대기 진단 상한을 정한 횟수만큼 넘긴 뒤에 놓는다.
+class HeldProcessor final : public RenderLaneProcessor {
+public:
+    static void Hold(RenderLaneContext& context, OrderMark& mark) noexcept {
+        (void)mark;
+        (void)static_cast<HeldProcessor*>(context.Processor())->gate.Wait();
+    }
+
+    // 그리지 않는 프레임이다.
+    static void EmptyFrame(RenderFrameContext& context, OrderMark& mark) noexcept {
+        (void)context;
+        (void)mark;
+    }
+
+    static void Pump(void* context) noexcept {
+        auto& self = *static_cast<HeldProcessor*>(context);
+        if (self.lane->Stats().hangReports >= self.releaseAfter) {
+            self.gate.Signal();
+        }
+    }
+
+    RenderLane* lane = nullptr;
+    uint64 releaseAfter = 0;
+    platform::ManualResetEvent gate;
+};
+
+RenderLaneConfig HeldConfig(HeldProcessor& processor, RenderLane& lane, uint64 releaseAfter) {
+    processor.lane = &lane;
+    processor.releaseAfter = releaseAfter;
+    RenderLaneConfig config;
+    config.mode = RenderLaneMode::Thread;
+    config.processor = &processor;
+    config.pump = {&HeldProcessor::Pump, &processor};
+    config.hangTimeoutMs = 1;
+    config.stallReportMs = 0;
+    return config;
+}
+
+} // namespace
+
+// 프레임 slot을 기다리던 BeginFrame은 상한에서 실패한다. 이어서 낸 프레임을 기다리는 대기는 상한을
+// 넘겨도 실패하지 않는다. 호출자가 그 뒤에 프레임이 읽던 메모리를 놓기 때문이다.
+TEST(RenderLane_WaitFramesIdleOutlastsTheHangLimit) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    HeldProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(HeldConfig(processor, lane, 3)));
+    REQUIRE(lane.WaitReady());
+    REQUIRE(lane.PostResource(OrderMark{}, &HeldProcessor::Hold));
+    for (uint32 frame = 0; frame < DefaultFrameSlots; ++frame) {
+        auto ticket = lane.BeginFrame();
+        REQUIRE(ticket);
+        REQUIRE(lane.SubmitFrame(Move(ticket.Value()), OrderMark{}, &HeldProcessor::EmptyFrame));
+    }
+
+    CHECK(lane.BeginFrame().Error() == ErrorCode::DependencyFailed);
+    CHECK(lane.Stats().hangReports == 1);
+    CHECK(lane.Stats().framesProcessed == 0);
+    lane.BlockFrames();
+    CHECK(lane.WaitFramesIdle());
+    const RenderLaneStats stats = lane.Stats();
+    CHECK(stats.hangReports >= 3);
+    CHECK(stats.framesProcessed == DefaultFrameSlots);
+    CHECK(stats.framesCompleted == DefaultFrameSlots);
+    CHECK(lane.Shutdown());
+}
+
+// 표지 대기도 상한을 넘겨 끝까지 기다린다.
+TEST(RenderLane_WaitMarkerOutlastsTheHangLimit) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    HeldProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(HeldConfig(processor, lane, 2)));
+    REQUIRE(lane.WaitReady());
+    REQUIRE(lane.PostResource(OrderMark{}, &HeldProcessor::Hold));
+    auto marker = lane.PostMarker();
+    REQUIRE(marker);
+    CHECK(lane.WaitMarker(marker.Value()));
+    CHECK(lane.IsReached(marker.Value()));
+    CHECK(lane.Stats().hangReports >= 2);
+    CHECK(lane.Shutdown());
+}
+
+// 전체 종료도 붙잡힌 작업이 끝날 때까지 기다려 성공으로 닫는다.
+TEST(RenderLane_ShutdownOutlastsTheHangLimit) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    HeldProcessor processor;
+    RenderLane lane(allocator, device);
+    REQUIRE(lane.Start(HeldConfig(processor, lane, 2)));
+    REQUIRE(lane.WaitReady());
+    REQUIRE(lane.PostResource(OrderMark{}, &HeldProcessor::Hold));
+    CHECK(lane.Shutdown());
+    const RenderLaneStats stats = lane.Stats();
+    CHECK(stats.hangReports >= 2);
+    CHECK(stats.tasksPosted == stats.tasksCompleted);
+    CHECK(!stats.running);
+}
+
+// 소프트웨어 장치는 상한이 길다. 끈 것(0)과 더 긴 설정은 그대로다.
+TEST(RenderLane_SoftwareDevicesWaitLongerBeforeReportingAHang) {
+    CHECK(HangTimeoutFor(DefaultHangTimeoutMs, false) == DefaultHangTimeoutMs);
+    CHECK(HangTimeoutFor(DefaultHangTimeoutMs, true) == SoftwareHangTimeoutMs);
+    CHECK(HangTimeoutFor(0, true) == 0);
+    CHECK(HangTimeoutFor(SoftwareHangTimeoutMs + 1, true) == SoftwareHangTimeoutMs + 1);
 }
 
 // 종료 작업(OnLaneStop)이 lane 안에서 게시한 Retire는 게임 lane이 앞서 게시한 마커보다 뒤에 선다.
@@ -947,6 +1113,121 @@ TEST(RenderHandleTable_ReserveBindRetireRemove) {
     REQUIRE(table.MarkFailed(failed.Value(), ErrorCode::OutOfMemory));
     CHECK(table.State(failed.Value()).Value() == RenderResourceState::Failed);
     CHECK(table.Remove(failed.Value()).Error() == ErrorCode::InvalidArgument);
+}
+
+// mip 전송의 게시(TextureStreaming 5.6절): handle은 그대로이고 가리키는 장치 텍스처만 바뀐다.
+TEST(RenderHandleTable_ExchangeTextureKeepsTheHandle) {
+    SystemAllocator allocator;
+    RenderHandleTable table(allocator);
+    const graphics::TextureHandle first{SlotHandle{3, 1}};
+    const graphics::TextureHandle second{SlotHandle{4, 1}};
+    auto handle = table.Reserve(RenderResourceKind::Texture);
+    REQUIRE(handle);
+    // 아직 이어지지 않은 handle은 바꿀 것이 없다.
+    CHECK(table.ExchangeTexture(handle.Value(), second).Error() == ErrorCode::NotFound);
+    REQUIRE(table.BindTexture(handle.Value(), first));
+
+    auto exchanged = table.ExchangeTexture(handle.Value(), second);
+    REQUIRE(exchanged);
+    CHECK(exchanged.Value() == first);
+    CHECK(table.Texture(handle.Value()).Value() == second);
+    CHECK(table.State(handle.Value()).Value() == RenderResourceState::Ready);
+
+    // null 텍스처는 받지 않고 지금 것을 지킨다.
+    CHECK(table.ExchangeTexture(handle.Value(), graphics::TextureHandle{}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(table.Texture(handle.Value()).Value() == second);
+
+    // Retire는 바꾼 뒤의 텍스처를 넘긴다.
+    auto retired = table.BeginRetire(handle.Value());
+    REQUIRE(retired);
+    CHECK(retired.Value().device == second.slot);
+    CHECK(table.ExchangeTexture(handle.Value(), first).Error() == ErrorCode::ShuttingDown);
+    REQUIRE(table.Remove(handle.Value()));
+    CHECK(table.ExchangeTexture(handle.Value(), first).Error() == ErrorCode::StaleHandle);
+}
+
+// 기록이 옛 텍스처를 쓰는 동안(lease)에는 바꾸지 않고, 놓은 뒤에는 바꾼다.
+TEST(RenderHandleTable_ExchangeTextureWaitsForLeases) {
+    SystemAllocator allocator;
+    RenderHandleTable table(allocator);
+    const graphics::TextureHandle first{SlotHandle{3, 1}};
+    const graphics::TextureHandle second{SlotHandle{4, 1}};
+    auto handle = table.Reserve(RenderResourceKind::Texture);
+    REQUIRE(handle);
+    REQUIRE(table.BindTexture(handle.Value(), first));
+    auto lease = table.AcquireLease(handle.Value(), RenderResourceKind::Texture);
+    REQUIRE(lease);
+    CHECK(table.ExchangeTexture(handle.Value(), second).Error() == ErrorCode::Busy);
+    CHECK(table.Texture(handle.Value()).Value() == first);
+    table.ReleaseLease(lease.Value());
+    CHECK(table.ExchangeTexture(handle.Value(), second));
+    // 새 lease는 새 텍스처를 준다.
+    auto next = table.AcquireLease(handle.Value(), RenderResourceKind::Texture);
+    REQUIRE(next);
+    CHECK(next.Value().device == second.slot);
+    table.ReleaseLease(next.Value());
+}
+
+// 다른 종류의 handle과 장치 텍스처의 소유자가 따로 있는 handle은 바꾸지 않는다.
+TEST(RenderHandleTable_ExchangeTextureRejectsForeignOwners) {
+    struct Sink final : RenderRetireSink {
+        void OnRenderRetire(RenderHandle, RenderResourceKind, SlotHandle,
+                            graphics::GpuFencePoint) noexcept override {
+        }
+    };
+
+    SystemAllocator allocator;
+    RenderHandleTable table(allocator);
+    const graphics::TextureHandle first{SlotHandle{3, 1}};
+    const graphics::TextureHandle second{SlotHandle{4, 1}};
+    auto buffer = table.Reserve(RenderResourceKind::Buffer);
+    REQUIRE(buffer);
+    REQUIRE(table.BindBuffer(buffer.Value(), graphics::BufferHandle{SlotHandle{5, 1}}));
+    CHECK(table.ExchangeTexture(buffer.Value(), second).Error() == ErrorCode::TypeMismatch);
+
+    Sink sink;
+    auto pooled = table.Reserve(RenderResourceKind::Texture);
+    REQUIRE(pooled);
+    REQUIRE(table.BindTexture(pooled.Value(), first, &sink));
+    CHECK(table.ExchangeTexture(pooled.Value(), second).Error() == ErrorCode::InvalidArgument);
+    CHECK(table.Texture(pooled.Value()).Value() == first);
+    table.DetachRetireSink(pooled.Value(), &sink);
+    CHECK(table.ExchangeTexture(pooled.Value(), second));
+}
+
+// 시험 장치의 mip 복사도 장치 규칙을 따른다(전송 시험의 기반).
+TEST(RecordingDevice_CopyTextureMipsFollowsDeviceRules) {
+    SystemAllocator allocator;
+    RecordingDevice device(allocator);
+    graphics::TextureDesc desc;
+    desc.width = 8;
+    desc.height = 8;
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
+    desc.mipLevels = 4;
+    desc.deferredContents = true;
+    const uint8 pixels[4] = {};
+    CHECK(device.CreateTexture(desc, Span<const uint8>(pixels, sizeof(pixels))).Error() ==
+          ErrorCode::InvalidArgument);
+    auto large = device.CreateTexture(desc, {});
+    desc.width = 4;
+    desc.height = 4;
+    desc.mipLevels = 3;
+    auto small = device.CreateTexture(desc, {});
+    REQUIRE(large && small);
+    REQUIRE(device.CopyTextureMips(large.Value(), 1, small.Value(), 0, 3));
+    REQUIRE(device.MipCopies().Size() == 1);
+    CHECK(device.MipCopies()[0].destination == large.Value());
+    CHECK(device.MipCopies()[0].source == small.Value());
+    CHECK(device.MipCopies()[0].destinationMip == 1 && device.MipCopies()[0].mipCount == 3);
+    CHECK(device.CopyTextureMips(large.Value(), 0, small.Value(), 0, 1).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(device.CopyTextureMips(large.Value(), 0, large.Value(), 0, 1).Error() ==
+          ErrorCode::InvalidArgument);
+    device.Retire(small.Value());
+    CHECK(device.CopyTextureMips(large.Value(), 1, small.Value(), 0, 3).Error() ==
+          ErrorCode::StaleHandle);
+    CHECK(device.MipCopies().Size() == 1);
 }
 
 TEST(RenderLane_ReadbackNoticeArrivesOnlyAfterGpuCompletion) {

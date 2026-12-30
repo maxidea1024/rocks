@@ -318,3 +318,33 @@ BW 커밋을 각 부모와 비교하고 UE 5.8과 대조했다. 현재 Rocks의 
 
 - (a) 형식 넷 PASS. (b) BW 스위치 셋(`fixedCenter`·`fixedRadius`, `reuseUnchangedSkyCapture`, `fixedVolume`)과 `fxaaAfterTemporal`은 엔진에 없다. (c) breakwater가 rebase 뒤 엔진 커밋 없이 같은 장면을 그린다.
 - breakwater 세션에 단계 push마다 바뀐 API를 알린다. 입력(BW/3088ef2c1)과 머티리얼 쿠킹(BW/78c593929)은 각 담당 세션에 넘긴다.
+
+#### 43.5h 움직이지 않는 Movable 진단
+
+- **목적.** 움직이지 않는데 Mobility가 Movable인 메시는 local 그림자 캐시(43.5c절)의 정적 그림에 들지 못해 매 프레임 다시 그려진다. 화면은 똑같아서 알아채기 어렵다. 라이팅 룸 데모가 그랬다. 엔진이 이런 물체를 찾아 이름과 함께 알려 준다. UE에는 같은 진단이 없다.
+- **대상.** 아래를 모두 만족하는 (행, 그림자 view) 쌍이다.
+  - 자주 움직이는 까닭이 `RenderInstanceMovable` 하나뿐이다. `ShadowCasterOftenMoving`에서 그 플래그를 보지 않는 부분을 함수로 나눠 판정한다. 스킨드 메시, 켜진 WPO, 거리에 따라 달라지는 묶음은 Mobility를 바꿔도 캐시에 들지 않으므로 대상이 아니다.
+  - GPU 행이 모두 있다(`HasAllGpuRows`). 기다리는 행은 Static이어도 움직임 목록에 간다.
+  - 그 view가 이번 프레임에 캐시를 다시 쓴다(`ShadowCacheMode`가 "복사 + 움직임"). 캐시가 꺼졌거나, 예산을 넘었거나, 광원이 매 프레임 움직이는 view는 바꿔도 이득이 없다. 방식은 `PrepareShadowCache`가 정하므로 거기서 센다.
+  - `ShapeFrame(row)` 뒤로 흐른 게임 시간이 `render.shadow.idle_movable_seconds` 이상이다. 새로 넣은 물체도 추가 때부터 센다.
+- **directional은 세지 않는다.** CSM 캐시(43.5d절)는 기본이 끔이고, 카메라가 움직이면 정적 물체도 다시 그린다.
+- **시간.** 프레임 수가 아니라 게임 시간으로 잰다. 장면이 멈춘 동안에도 렌더 프레임 번호는 오르므로, 프레임 수로 재면 일시정지한 게임의 모든 물체가 걸린다. 장면마다 "게임 시간 → 렌더 프레임 번호"를 기준 시간만큼 기억해, 기준 시간 전의 프레임 번호와 `ShapeFrame`을 견준다. 게임 시간이 흐르지 않은 프레임에는 세지 않는다. 게임 장면(광원 desc의 `inGameScene`)만 센다. 표시는 기준 시간의 1/32마다 남기므로 그만큼과 세는 간격(1초)만큼 늦게 알 수 있고, 일찍 알지는 않는다. 시간이 거꾸로 가거나 기준 시간을 바꾸면 처음부터 다시 잰다.
+- **결과.** 장면마다 크기를 정한 목록 하나다. 물체마다 `RenderInstanceId`와 view 수를 담고, view 수가 많은 것부터 64개까지다. 전체 물체 수와 쌍의 수도 담는다. 장면마다 1초(게임 시간)에 한 번 만든다.
+- **알림.** 쌍의 수가 `render.shadow.idle_movable_draws` 이상이면 장면마다 Warning을 한 번 남긴다. 알렸다는 표지는 `RenderScene`이 갖는다.
+  - `{Objects} Movable meshes have not moved for {Seconds} seconds but are redrawn into cached local shadows every frame ({Draws} caster and shadow view pairs). If they never move, use Static or Stationary mobility; render.shadow.list_idle_movables prints them.`
+- **이름.** 콘솔 명령 `render.shadow.list_idle_movables`가 마지막 결과를 적는다. 렌더 lane이 고른 `RenderInstanceId`를 게임 lane으로 돌려주고, `RenderSceneSubsystem::FindComponent`로 component를 찾아 actor·component 이름, view 수, 부모의 Mobility를 적는다. 게임 lane은 따로 세지 않으므로 경고와 목록이 어긋나지 않는다. 그 사이에 없어진 물체는 이름 없이 수만 적고, 64개를 넘은 나머지도 수를 적는다. 아직 세지 않았으면 그렇게 말한다. World가 여럿이면 마지막에 시작한 World다(`SmartObjectCommands`와 같다). 에셋 미리보기 World는 명령을 받지 않는다.
+- **설정.** 렌더러 실행 설정(`RendererSystemSettings::shadows`)으로 렌더 lane에 간다.
+  - `render.shadow.idle_movable_seconds`(0–3600, 기본 10, 0 = 끔)
+  - `render.shadow.idle_movable_draws`(1 이상, 기본 64)
+- **빌드 구성.** `ROCKS_BUILD_RELEASE`에서는 세지 않고, 두 CVar와 명령을 등록하지 않는다.
+- **한계.**
+  - 가끔 움직이는 물체(문, 물리 상자)도 오래 서 있으면 알린다. 그래서 문구가 "If they never move"라고 말하고, 엔진이 Mobility를 스스로 바꾸지 않는다.
+  - 매 틱 같은 변환을 다시 적는 물체는 `ShapeFrame`이 계속 올라 찾지 못한다.
+  - Static은 부모도 Static이어야 한다. 부모가 Movable이면 Stationary가 맞다. 라이트맵을 굽는 레벨에서는 바꾼 뒤 다시 구워야 할 수 있다.
+  - Movable이 다른 데 드는 비용(라이트맵 없음, VCT 동적 층, 거리장의 자주 움직이는 묶음)은 세지 않는다.
+- **시험.**
+  - 단위(세기): Movable 정적 메시는 기준 시간부터 세고 바로 앞에서는 세지 않는다. 움직이면 처음부터 다시 센다. 스킨드·WPO·거리 의존 묶음·Static·GPU 행을 기다리는 행은 세지 않는다. 캐시 끔, 예산 초과, 움직이는 광원, directional만 있는 장면은 0이다. 게임 시간이 멈추면 아무리 많은 프레임이 지나도 세지 않는다. point 면 셋에 든 물체는 물체 1, 쌍 3이다.
+  - 단위(알림): 경고는 장면마다 한 번이고 문턱 아래에서는 없다. 명령은 이름·순서·64개를 넘을 때의 나머지 수를 적고, 없어진 물체를 건너뛴다.
+  - 데모: 라이팅 룸의 메시를 Movable로 되돌린 실행에서는 경고가 나오고, 지금 판에서는 나오지 않는다. 기본 문턱은 이때 잰 값으로 확인한다.
+- **코드.** `IdleMovableShadows`(Renderer, 장면마다 하나)가 시간 표시, 세기, 결과, 경고를 갖는다. `Renderer::BuildShadows`가 local 그림자 view마다 대상인 행을 `ShadowFrame::idleMovables`에 적고(세는 프레임만), `PrepareShadowCache` 뒤에 `Count`가 캐시를 다시 쓴 view의 것만 센다. 결과는 `RenderIdleMovableReport`(RenderData)로 돌아간다. World마다 하나를 `RenderSceneConnection`이 갖고 packet이 가리킨다. 렌더러는 새로 센 다음 프레임에 결과를 적고, 처음부터 다시 재기 시작했으면 "세지 않음"을 적는다. 명령은 `IdleMovableCommands`(WorldIntegration)다.
+- **나눔.** IM1(세기·경고·CVar)과 IM2(결과를 게임 lane으로 돌려주기·명령)로 나눈다.

@@ -278,10 +278,14 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 볼륨을 받기 전에 실패하면 packet의 미리 부르기도 그 까닭으로 끝난다.
+    // 볼륨을 받기 전에 실패하면 packet의 미리 부르기와 준비 요청도 그 까닭으로 끝난다.
     const auto refuse = [&packet](ErrorCode error) noexcept {
         for (const RenderVirtualTexturePreload& preload : packet.changes.virtualTexturePreloads) {
             preload.source->Fail(error);
+        }
+
+        for (const RenderInstanceMeshPrepare& prepare : packet.changes.meshPrepares) {
+            prepare.source->Fail(error);
         }
 
         return Result<void>::Failure(error);
@@ -307,7 +311,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
         pathTracingInvalidation_ += pathTracingInvalidated ? 0 : 1;
         pathTracingInvalidated = true;
     };
-    if (HasSceneChanges(packet.changes)) {
+    if (HasDrawnSceneChanges(packet.changes)) {
         invalidatePathTracing();
     }
 
@@ -413,6 +417,11 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.VolumeLightmaps().Apply(packet.changes);
     areVolumeLightmapsApplied = true;
     scene.SetViewDistanceScale(viewDistanceScale_);
+    // 메시와 머티리얼은 장면들이 함께 쓴다. 다른 장면의 요청이 끝난 것도 이 packet이 지울 수 있다.
+    for (UniquePtr<RenderScene>& each : scenes_) {
+        each->ReleaseSettledMeshPrepares(meshes_, materials_);
+    }
+
     if (auto applied = scene.ApplyInstanceChanges(packet.changes, meshes_, materials_, frame);
         !applied) {
         return applied;
@@ -422,6 +431,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     scene.Lights().Apply(packet.changes);
     scene.LightmapTexels().Apply(packet.changes);
     scene.SetPendingLoads(packet.changes.pendingLoads);
+    scene.SetTexturesSettling(packet.changes.texturesSettling);
     // 반사 capture(30.3절 RS7b — 제거 → 추가 → 값 교체 → 다시 찍기 요청)다.
     scene.ReflectionCaptures().Apply(packet.changes);
     // decal(30.5절 RS7d — 제거 → 추가 → 값 교체)이다.
@@ -591,6 +601,16 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     // 그림자가 voxel 단계의 LOD 블록을 읽으므로 먼저 만든다(45.2.12절 TNR1d3b).
     auto shadows = BuildTerrainVoxelLods(scene);
     if (shadows) {
+        // 앞 프레임에 센 것을 게임 lane에 넘긴 뒤 이번 프레임을 시작한다.
+        if (packet.idleMovableReport != nullptr && scene.IdleMovables().HasNewReport()) {
+            packet.idleMovableReport->Write(packet.scene.index, scene.IdleMovables().Report());
+        }
+
+        if (viewCount_ != 0) {
+            scene.IdleMovables().BeginFrame(static_cast<double>(views_[0].view.time), frame,
+                                            shadowSettings_.idleMovables);
+        }
+
         shadows = BuildShadows(scene, gpuScene);
     }
 
@@ -675,7 +695,7 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
 }
 
 // 광선 추적 장면(Docs/Design/RayScene 4장)이다. GPU Scene 행, 머티리얼 판정과 지형 LOD 블록 뒤다.
-Result<void> Renderer::UpdateRayScenes(Span<const ViewDesc> views, const RenderScene& scene,
+Result<void> Renderer::UpdateRayScenes(Span<const ViewDesc> views, RenderScene& scene,
                                        const GpuScene& gpuScene, uint64 frame) noexcept {
     rayTerrainLods_.Clear();
     for (usize index = 0; index < viewCount_ && !terrain_.data.IsEmpty(); ++index) {
@@ -700,7 +720,7 @@ Result<void> Renderer::UpdateRayScenes(Span<const ViewDesc> views, const RenderS
     }
 
     return rayScenes_.Update(scene, gpuScene, meshes_, materials_, views, rayTerrainLods_.View(),
-                             frame, rayShadowViews_.View());
+                             frame, rayShadowViews_.View(), scene.MeshPrepares());
 }
 
 // 광선 추적 그림자를 쓰는 광원을 고른다(Docs/Design/RayScene 7.1절). light grid 뒤다.
@@ -848,7 +868,7 @@ Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed
         auto added = meshes_.Add(add.id, add.desc);
         const bool inserted = static_cast<bool>(added);
         if (added && add.desc.cards != nullptr) {
-            added = radia_.TrackMesh(add.id.slot.index, *add.desc.cards);
+            added = radia_.TrackMesh(add.id.slot.index, *add.desc.cards, add.desc.shapeKey);
         }
 
         // 스트리밍이 받은 소스는 그쪽이 놓는다. 어느 하나라도 받지 못하면 메시도 뺀다.
@@ -862,7 +882,7 @@ Result<void> Renderer::AddMeshes(const SceneChangeList& changes, usize& consumed
         }
 
         if (added && field != nullptr) {
-            added = distanceFields_.TrackMesh(add.id.slot.index, *field);
+            added = distanceFields_.TrackMesh(add.id.slot.index, *field, add.desc.shapeKey);
         }
 
         if (added) {
@@ -1300,7 +1320,7 @@ bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDes
                             left.capturePosition.z == right.capturePosition.z)) &&
            left.realTimeCapture == right.realTimeCapture &&
            left.cubemapResolution == right.cubemapResolution && left.source == right.source &&
-           left.cubemap == right.cubemap &&
+           left.cubemap == right.cubemap && left.cubemapMips == right.cubemapMips &&
            left.cubemapContentRevision == right.cubemapContentRevision &&
            left.sourceCubemapAngle == right.sourceCubemapAngle &&
            (!sceneViews || (left.skyDistanceThreshold == right.skyDistanceThreshold &&
@@ -1310,6 +1330,8 @@ bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDes
 void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     const RenderSkyLightDesc& sky = scene.Lights().SkyLight();
     SkySceneCaptureState& planned = scene.SkySceneCapture();
+    // 앞 프레임에 찍은 것이 모자랐으면 GPU 쪽이 captured를 이미 지웠다.
+    planned.shown = planned.shown || planned.captured;
     skyLight_ = SkyLightFrame{};
     if (!sky.present) {
         planned = SkySceneCaptureState{};
@@ -1384,14 +1406,18 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
         // capture와 같은 적재 대기 조건 — 30.3절 RS7b4) 이번 프레임에 face view 6개로 찍는다.
         const bool changed = !planned.captured || planned.resolution != skyLight_.resolution ||
                              !SameSkyLightCapture(planned.desc, skyLight_.desc);
-        const bool sceneReady = scene.WaitingSections() == 0 && scene.PendingLoads() == 0;
+        // 보이던 그림이 없을 때만 텍스처의 큰 mip까지 기다린다.
+        const bool texturesReady = planned.shown || !scene.TexturesSettling();
+        const bool sceneReady =
+            scene.WaitingSections() == 0 && scene.PendingLoads() == 0 && texturesReady;
         if (changed && !sceneReady && !planned.deferredReported) {
             planned.deferredReported = true;
             Log::Info(LogRenderer,
                       "The sky light scene capture waits for the scene to load: {Sections} "
-                      "sections wait for materials and {Loads} instances or cubemaps are still "
-                      "loading",
-                      scene.WaitingSections(), scene.PendingLoads());
+                      "sections wait for materials, {Loads} instances or cubemaps are still "
+                      "loading, textures are {Textures}",
+                      scene.WaitingSections(), scene.PendingLoads(),
+                      texturesReady ? "ready" : "still sharpening");
         }
 
         planned.deferredReported = planned.deferredReported && changed && !sceneReady;
@@ -3536,6 +3562,7 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
     inputs.limit = maxReflectionCaptures_;
     inputs.capturesPerFrame = reflectionCapturesPerFrame_;
     inputs.allowCapture = sceneReady;
+    inputs.texturesSettling = scene.TexturesSettling();
     inputs.continuous = reflectionCaptureUpdate_.continuous;
     inputs.fadeInSeconds = reflectionCaptureUpdate_.fadeInTime;
     inputs.smoothBlendSeconds = reflectionCaptureUpdate_.smoothBlendTime;
@@ -3555,6 +3582,13 @@ Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene,
 
     if (auto planned = table.PlanCaptures(inputs, capturePlan_); !planned) {
         return planned;
+    }
+
+    if (capturePlan_.textureWaitStarted) {
+        Log::Info(LogRenderer,
+                  "{Count} reflection captures wait for their first picture until the textures "
+                  "have sharpened",
+                  capturePlan_.waitingForTextures);
     }
 
     ReflectionCaptureFrame& out = reflectionCaptures_;

@@ -6,6 +6,7 @@
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
+#include <Platform/Sync/ParkingLot.h>
 
 #include <string.h>
 #include <ContentHashing/ContentHasher.h>
@@ -309,7 +310,9 @@ void StartRead(StreamedBulkReadOp* op) noexcept {
     const StreamedBulkFileRecord& file = *op->file;
     uint64 rangeEnd = 0;
     WidenToBlocks(file, op->fileOffset, op->destination.Size(), op->rangeStart, rangeEnd);
-    if (auto sized = op->scratch.TryResize(static_cast<usize>(rangeEnd - op->rangeStart)); !sized) {
+    // IO가 전부 채우므로 0으로 지우지 않는다(mip 하나가 수 MB다).
+    const usize scratchBytes = static_cast<usize>(rangeEnd - op->rangeStart);
+    if (auto sized = op->scratch.TryAppendUninitialized(scratchBytes); !sized) {
         FailSubmitted(op, sized.Error());
         return;
     }
@@ -391,10 +394,13 @@ void OpenJob(void* context) noexcept {
 
     {
         platform::LockGuard lock(system.mutex);
-        file->phase =
-            failure == ErrorCode::None ? StreamedFilePhase::Open : StreamedFilePhase::Failed;
-        file->failure = failure;
-        file->file = handle;
+        --system.opening;
+        if (failure == ErrorCode::None) {
+            file->phase = StreamedFilePhase::Open;
+            file->file = handle;
+        } else {
+            system.FailOpen(*file, failure, failure == ErrorCode::OutOfMemory);
+        }
     }
 
     system.ReleaseFile(file);
@@ -422,7 +428,8 @@ StreamedBulkSystem::Acquire(StringView path, const PackageSidecarState& sidecar)
     }
 
     for (StreamedBulkFileRecord* file : files) {
-        if (file->path.View() == path) {
+        // 열지 못한 파일은 물려주지 않는다. 새로 여는 쪽은 다시 시도한다(AS 20.6 5).
+        if (file->phase != StreamedFilePhase::Failed && file->path.View() == path) {
             ++file->refs;
             return Result<StreamedBulkFileRecord*>::Success(file);
         }
@@ -537,6 +544,7 @@ void StreamedBulkSystem::Cancel(StreamedBulkReadOp* op) noexcept {
         platform::LockGuard lock(mutex);
         if (op->phase == StreamedReadPhase::Queued) {
             RemoveFrom(queue, op);
+            ForgetPassedFailure(*op->file);
             op->phase = StreamedReadPhase::Finishing;
             op->finishError = ErrorCode::Cancelled;
             finish = true;
@@ -644,6 +652,30 @@ void StreamedBulkSystem::Shutdown() noexcept {
     }
 }
 
+void StreamedBulkSystem::FailOpen(StreamedBulkFileRecord& file, ErrorCode failure,
+                                  bool passes) noexcept {
+    file.phase = StreamedFilePhase::Failed;
+    file.failure = failure;
+    file.failurePasses = passes;
+    ForgetPassedFailure(file);
+}
+
+void StreamedBulkSystem::ForgetPassedFailure(StreamedBulkFileRecord& file) noexcept {
+    if (file.phase != StreamedFilePhase::Failed || !file.failurePasses) {
+        return;
+    }
+
+    for (const StreamedBulkReadOp* op : queue) {
+        if (op->file == &file) {
+            return;
+        }
+    }
+
+    file.phase = StreamedFilePhase::Closed;
+    file.failure = ErrorCode::None;
+    file.failurePasses = false;
+}
+
 void StreamedBulkSystem::Dispatch() noexcept {
     for (;;) {
         StreamedBulkReadOp* submit = nullptr;
@@ -655,7 +687,7 @@ void StreamedBulkSystem::Dispatch() noexcept {
             for (StreamedBulkReadOp* op : queue) {
                 const StreamedFilePhase phase = op->file->phase;
                 const bool ready = phase == StreamedFilePhase::Failed ||
-                                   phase == StreamedFilePhase::Closed ||
+                                   (phase == StreamedFilePhase::Closed && opening < maxInFlight) ||
                                    (phase == StreamedFilePhase::Open && inFlight < maxInFlight);
                 if (ready && (best == nullptr || Before(*op, *best))) {
                     best = op;
@@ -668,8 +700,10 @@ void StreamedBulkSystem::Dispatch() noexcept {
 
             StreamedBulkFileRecord& file = *best->file;
             if (file.phase == StreamedFilePhase::Closed) {
-                // 열기 작업이 계수를 쥔다. 요청은 큐에 남아 열기를 기다린다.
+                // 열기 작업이 계수를 쥔다. 요청은 큐에 남아 열기를 기다린다. 상한 때문에 남은
+                // 파일은 열기 작업이 끝날 때 부르는 Dispatch가 잇는다.
                 file.phase = StreamedFilePhase::Opening;
+                ++opening;
                 ++file.refs;
                 ++outstanding;
                 open = &file;
@@ -678,6 +712,7 @@ void StreamedBulkSystem::Dispatch() noexcept {
                 best->phase = StreamedReadPhase::Finishing;
                 best->finishError = file.failure;
                 failed = best;
+                ForgetPassedFailure(file);
             } else {
                 // 진행 목록 push가 실패하면 IO를 시작하지 않고 그 오류로 끝낸다.
                 RemoveFrom(queue, best);
@@ -695,15 +730,15 @@ void StreamedBulkSystem::Dispatch() noexcept {
 
         if (open != nullptr) {
             if (auto ran = worker.Run(OpenJob, open); !ran) {
-                // 열기는 지금 스레드에서 돌리지 않는다(Game 스레드 동기 IO 금지) — 파일 실패로
-                // 둔다.
+                // 열기는 지금 스레드에서 돌리지 않는다(Game 스레드 동기 IO 금지) — 기다리던 요청을
+                // 실패시킨다.
                 Log::Warning(LogStreamedBulk,
                              "Streamed bulk file open could not be scheduled ({Error})",
                              ErrorCodeName(ran.Error()));
                 {
                     platform::LockGuard lock(mutex);
-                    open->phase = StreamedFilePhase::Failed;
-                    open->failure = ran.Error();
+                    --opening;
+                    FailOpen(*open, ran.Error(), true);
                 }
 
                 // 열기 작업 몫의 계수는 파일을 놓은 뒤 내린다(OpenJob과 같은 순서).
@@ -812,23 +847,71 @@ void StreamedBulk::Drop() noexcept {
     }
 }
 
-Result<BulkReadHandle> StreamedBulk::Read(uint64 offset, Span<uint8> destination,
-                                          BulkReadPriority priority, BulkReadCallback callback,
-                                          void* context) noexcept {
-    if (file_ == nullptr || callback == nullptr || offset > rawBytes_ ||
-        destination.Size() > rawBytes_ - offset ||
-        static_cast<uint8>(priority) > static_cast<uint8>(BulkReadPriority::Critical)) {
-        return Result<BulkReadHandle>::Failure(ErrorCode::InvalidArgument);
+BulkByteRange StreamedBulk::HashBlock(uint64 offset) const noexcept {
+    if (file_ == nullptr || offset >= rawBytes_) {
+        return {};
+    }
+
+    const uint64 blockBytes = file_->hashBlockBytes;
+    const uint64 blockStart = (offset_ + offset) / blockBytes * blockBytes;
+    const uint64 bulkEnd = offset_ + rawBytes_;
+    const uint64 start = blockStart > offset_ ? blockStart : offset_;
+    const uint64 end = bulkEnd - blockStart > blockBytes ? blockStart + blockBytes : bulkEnd;
+    return {.offset = start - offset_, .size = end - start};
+}
+
+bool StreamedBulk::CanRead(uint64 offset, usize bytes) const noexcept {
+    if (file_ == nullptr || offset > rawBytes_ || bytes > rawBytes_ - offset) {
+        return false;
+    }
+
+    if (bytes == 0) {
+        return true;
     }
 
     // IO 한 번이 읽는 것은 블록 경계로 넓힌 범위다.
-    if (!destination.IsEmpty()) {
-        uint64 rangeStart = 0;
-        uint64 rangeEnd = 0;
-        detail::WidenToBlocks(*file_, offset_ + offset, destination.Size(), rangeStart, rangeEnd);
-        if (rangeEnd - rangeStart > StreamedBulkMaxReadBytes) {
-            return Result<BulkReadHandle>::Failure(ErrorCode::InvalidArgument);
-        }
+    uint64 rangeStart = 0;
+    uint64 rangeEnd = 0;
+    detail::WidenToBlocks(*file_, offset_ + offset, bytes, rangeStart, rangeEnd);
+    return rangeEnd - rangeStart <= StreamedBulkMaxReadBytes;
+}
+
+Result<void> StreamedBulk::ReadBlocking(uint64 offset, Span<uint8> destination) const noexcept {
+    // 기다리던 쪽이 돌아가면 waiter는 사라진다. 그래서 깨우는 쪽은 done을 쓴 뒤로 주소만 쓴다
+    // (ManualResetEvent는 Signal이 끝나기 전에 없애면 안 된다).
+    struct Waiter {
+        platform::Atomic<bool> done{false};
+        ErrorCode error = ErrorCode::None;
+    } waiter;
+    const auto finish = [](void* context, const BulkReadResult& result) noexcept {
+        auto& self = *static_cast<Waiter*>(context);
+        self.error = result.error;
+        self.done.Store<platform::MemoryOrder::Release>(true);
+        (void)platform::ParkingLot::WakeAll(&self.done);
+    };
+    auto handle = Read(offset, destination, BulkReadPriority::Critical, finish, &waiter);
+    if (!handle) {
+        return Result<void>::Failure(handle.Error());
+    }
+
+    // callback은 정확히 한 번 온다. 시간 제한 없이 기다린다.
+    const auto isPending = [&waiter]() noexcept {
+        return !waiter.done.Load<platform::MemoryOrder::Acquire>();
+    };
+    while (isPending()) {
+        (void)platform::ParkingLot::Wait(&waiter.done, isPending, []() noexcept {});
+    }
+
+    return waiter.error == ErrorCode::None ? Result<void>::Success()
+                                           : Result<void>::Failure(waiter.error);
+}
+
+Result<BulkReadHandle> StreamedBulk::Read(uint64 offset, Span<uint8> destination,
+                                          BulkReadPriority priority, BulkReadCallback callback,
+                                          void* context) const noexcept {
+    if (callback == nullptr || !CanRead(offset, destination.Size()) ||
+        static_cast<uint8>(priority) > static_cast<uint8>(BulkReadPriority::Critical)) {
+        return Result<BulkReadHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto op =

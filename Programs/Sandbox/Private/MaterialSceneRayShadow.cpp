@@ -71,13 +71,16 @@ constexpr uint32 MinimumSoftPixels = 2000;
 constexpr uint32 MinimumPenumbraPixels = 300;
 // 그림자 맵의 화면과의 차이(빛의 평균에 대한 비율)다.
 constexpr double MappedMeanLimit = 0.1;
-// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다. 스펙대로 따로 구현한 CPU
-// 모의실험의 값은 가장 큰 방향광이 0.0348(표준편차 0.0009), 비율은 0.31이다.
+// 잡음을 없앤 마지막 프레임의 평균 오차는 광선 하나의 화면의 이 비율과 이 값보다 작다. 스펙대로
+// 따로 구현한 CPU 모의실험의 값은 가장 큰 방향광이 0.0348(표준편차 0.0009), 비율은 0.31이다.
 constexpr double DenoisedShareLimit = 0.35;
 constexpr double DenoisedMeanLimit = 0.04;
+// 여럿을 켠 화면과 따로 그린 화면의 합의 차이(빛의 합에 대한 비율)다. 잡음만큼만 다르다.
+constexpr double SeveralMeanLimit = 0.05;
+constexpr double SeveralBiasLimit = 0.02;
 
 bool IsSoft(uint32 light) noexcept {
-    return light >= 3;
+    return light >= RayShadowSceneFirstSoft && light < RayShadowSceneSoftEnd;
 }
 
 render::RenderLightKind KindOf(uint32 light) noexcept {
@@ -85,13 +88,14 @@ render::RenderLightKind KindOf(uint32 light) noexcept {
         render::RenderLightKind::Directional, render::RenderLightKind::Point,
         render::RenderLightKind::Spot,        render::RenderLightKind::Directional,
         render::RenderLightKind::Point,       render::RenderLightKind::Spot,
-        render::RenderLightKind::Rect};
+        render::RenderLightKind::Rect,        render::RenderLightKind::Directional};
     return Kinds[light];
 }
 
 const char* NameOf(uint32 light) noexcept {
     constexpr const char* Names[RayShadowSceneLights] = {
-        "directional", "point", "spot", "wide directional", "sphere", "wide spot", "rect"};
+        "directional", "point",     "spot", "wide directional",
+        "sphere",      "wide spot", "rect", "stationary directional"};
     return Names[light];
 }
 
@@ -310,6 +314,11 @@ bool BuildRayShadowSceneSteps(bool traces, Array<RayShadowSceneStep>& steps) noe
     };
     bool ok = add(Phase::Unlit, Image::Unlit, 0);
     for (uint32 light = 0; ok && light < RayShadowSceneLights; ++light) {
+        // 광선이 없으면 이 광원의 그림자는 물체별 그림자뿐이라 그림자 맵의 화면과 다르다.
+        if (light == RayShadowSceneStationary && !traces) {
+            continue;
+        }
+
         ok = add(Phase::Unshadowed, Image::Unshadowed, light) &&
              add(Phase::Traced, Image::Traced, light) &&
              add(Phase::Mapped, Image::Mapped, light, true);
@@ -331,6 +340,20 @@ bool BuildRayShadowSceneSteps(bool traces, Array<RayShadowSceneStep>& steps) noe
         ok = ok && add(Phase::Restarted, Image::Restarted, light, false, true);
     }
 
+    // 크기가 있는 광원을 모두 켠다. 마지막 프레임에는 첫 광원을 빼, 지난 신호의 층 수와 자리가
+    // 이번과 다르다.
+    for (uint32 index = 0; ok && traces && index < RayShadowSceneDenoisedFrames; ++index) {
+        ok = add(Phase::Several, Image::Several, RayShadowSceneFirstSoft);
+    }
+
+    if (ok && traces) {
+        steps[steps.Size() - 1].comparesSeveral = true;
+        ok = add(Phase::Several, Image::Several, RayShadowSceneFirstSoft + 1);
+        if (ok) {
+            steps[steps.Size() - 1].comparesSeveral = true;
+        }
+    }
+
     return ok;
 }
 
@@ -348,6 +371,14 @@ render::RenderLightDesc RayShadowSceneLight(uint32 light, RayShadowScenePhase ph
         desc.color = Vec3d(3.0, 2.5, 2.0);
         desc.dynamicShadowDistance = 1500.0;
         desc.sourceRadius = IsSoft(light) ? SunHalfAngleSine : 0.0f;
+        // 그림자 맵의 화면은 견줄 기준이라 보통 태양으로 그린다.
+        if (light == RayShadowSceneStationary && !mapped) {
+            desc.mobility = render::RenderLightMobility::Stationary;
+            desc.castStaticShadows = true;
+            desc.precomputedValid = true;
+            desc.shadowMapChannel = 0;
+            desc.dynamicShadowDistance = 0.0;
+        }
     } else {
         desc.position = LocalPosition;
         desc.direction = (LocalPosition - LocalTarget).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
@@ -499,6 +530,36 @@ void CheckRayShadowDenoise(uint32 light, const RayShadowSceneImages& images,
           "scene RS the denoiser removes the noise of one ray");
     check(settled < first, "scene RS the denoiser gathers its previous frames");
     check(restarted > settled, "scene RS a new light starts without a history");
+}
+
+void CheckRayShadowSeveral(uint32 firstLight, const RayShadowSceneImages& images,
+                           RayShadowSceneCheckFn check) noexcept {
+    const Array<uint8>& unlitImage = images.Of(RayShadowSceneImage::Unlit);
+    const Array<uint8>& severalImage = images.Of(RayShadowSceneImage::Several);
+    double lightSum = 0.0;
+    double errorSum = 0.0;
+    double biasSum = 0.0;
+    for (int32 index = 0; index < RayShadowSceneSize.x * RayShadowSceneSize.y; ++index) {
+        const usize pixel = static_cast<usize>(index);
+        const double unlit = radia_test::PixelColor(unlitImage, pixel).x;
+        double expected = 0.0;
+        for (uint32 light = firstLight; light < RayShadowSceneSoftEnd; ++light) {
+            expected += radia_test::PixelColor(images.alone[light], pixel).x - unlit;
+        }
+
+        const double error = radia_test::PixelColor(severalImage, pixel).x - unlit - expected;
+        lightSum += expected;
+        errorSum += math::Abs(error);
+        biasSum += error;
+    }
+
+    const double scale = 1.0 / math::Max(lightSum, 1.0e-6);
+    printf("    scene RS %u lights together: mean error %.4f, bias %.4f of the light\n",
+           RayShadowSceneSoftEnd - firstLight, errorSum * scale, biasSum * scale);
+    // NaN도 틀린 값이다.
+    check(lightSum > 0.0 && errorSum * scale <= SeveralMeanLimit &&
+              math::Abs(biasSum * scale) <= SeveralBiasLimit,
+          "scene RS several lights add up to the same lights drawn alone");
 }
 
 } // namespace sandbox

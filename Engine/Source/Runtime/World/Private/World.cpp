@@ -203,6 +203,7 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
     hasAuthority_ = desc.hasAuthority;
     streamingMode_ = desc.streamingMode;
     isDedicatedServer_ = desc.isDedicatedServer;
+    ApplyRpcWorld();
     outer_ = desc.outerSubsystems;
     if (desc.seed) {
         seed_ = *desc.seed;

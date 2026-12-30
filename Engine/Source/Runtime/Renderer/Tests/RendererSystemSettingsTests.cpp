@@ -1,6 +1,7 @@
 #include <Config/ConfigContext.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Renderer/IdleMovableShadows.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererSettings.h>
@@ -28,6 +29,8 @@ bool SameShadows(const render::ShadowSettings& left, const render::ShadowSetting
            left.objectCastDistanceMin == right.objectCastDistanceMin &&
            left.objectMaxStationaryDistance == right.objectMaxStationaryDistance &&
            left.objectPreshadowResolutionFactor == right.objectPreshadowResolutionFactor &&
+           left.objectPreshadowFadeResolution == right.objectPreshadowFadeResolution &&
+           left.objectPreshadowMinResolution == right.objectPreshadowMinResolution &&
            left.unbuilt.distance == right.unbuilt.distance &&
            left.unbuilt.cascades == right.unbuilt.cascades &&
            left.unbuilt.previewInGame == right.unbuilt.previewInGame &&
@@ -167,12 +170,19 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     REQUIRE(Assign(context, "render.shadow.csm.max_resolution", "256"));
     REQUIRE(Assign(context, "render.shadow.spot.depth_bias", "7"));
     REQUIRE(Assign(context, "render.shadow.max_local_lights", "3"));
+    if constexpr (render::IdleMovableShadowsEnabled) {
+        REQUIRE(Assign(context, "render.shadow.idle_movable_seconds", "30"));
+        REQUIRE(Assign(context, "render.shadow.idle_movable_draws", "5"));
+    }
+
     REQUIRE(Assign(context, "render.shadow.quality", "2"));
     REQUIRE(Assign(context, "render.shadow.per_object", "0"));
     REQUIRE(Assign(context, "render.shadow.object.depth_bias", "5"));
     REQUIRE(Assign(context, "render.shadow.object.max_count", "9"));
     REQUIRE(Assign(context, "render.shadow.object.max_stationary_distance", "1234"));
     REQUIRE(Assign(context, "render.shadow.object.preshadow_resolution_factor", "0.25"));
+    REQUIRE(Assign(context, "render.shadow.object.preshadow_fade_resolution", "24"));
+    REQUIRE(Assign(context, "render.shadow.object.preshadow_min_resolution", "12"));
     REQUIRE(Assign(context, "render.shadow.unbuilt_distance", "5000"));
     REQUIRE(Assign(context, "render.shadow.unbuilt_cascades", "2"));
     REQUIRE(Assign(context, "render.shadow.unbuilt_preview_in_game", "0"));
@@ -438,6 +448,10 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(!system.occlusion && !system.contactShadows);
     CHECK(system.shadows.csmMaxCascades == 2 && system.shadows.csmResolution == 256);
     CHECK(system.shadows.spotDepthBias == 7.0f && system.shadows.maxLocalLights == 3);
+    // Release는 늘 끈다(43.5h절).
+    CHECK(system.shadows.idleMovables.seconds ==
+          (render::IdleMovableShadowsEnabled ? 30.0f : 0.0f));
+    CHECK(!render::IdleMovableShadowsEnabled || system.shadows.idleMovables.draws == 5);
     CHECK(system.shadows.quality == 2 && !system.shadows.perObject);
     CHECK(system.particles.maxValues == 1024 && system.particles.radixSortThreshold == -1);
     CHECK(!system.particles.ribbonTessellation && system.particles.ribbonMaxTessellation == 8);
@@ -447,6 +461,8 @@ TEST(RendererSystemSettings_CVarsReachTheSettings) {
     CHECK(system.shadows.objectDepthBias == 5.0f && system.shadows.maxObjects == 9);
     CHECK(system.shadows.objectMaxStationaryDistance == 1234.0f);
     CHECK(system.shadows.objectPreshadowResolutionFactor == 0.25f);
+    CHECK(system.shadows.objectPreshadowFadeResolution == 24);
+    CHECK(system.shadows.objectPreshadowMinResolution == 12);
     CHECK(system.shadows.unbuilt.distance == 5000.0f && system.shadows.unbuilt.cascades == 2 &&
           !system.shadows.unbuilt.previewInGame);
     CHECK(system.roughRefraction.blur && !system.roughRefraction.temporalAntiAliasing);

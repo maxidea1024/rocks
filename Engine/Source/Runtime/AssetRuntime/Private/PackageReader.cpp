@@ -1325,6 +1325,18 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "AnimationGraphReferencesOutOfSync";
     case AssetDiagnosticCode::AnimationGraphCompileFailed:
         return "AnimationGraphCompileFailed";
+    case AssetDiagnosticCode::ControlRigCompileFailed:
+        return "ControlRigCompileFailed";
+    case AssetDiagnosticCode::UntranslatedRigNode:
+        return "UntranslatedRigNode";
+    case AssetDiagnosticCode::RigDisabled:
+        return "RigDisabled";
+    case AssetDiagnosticCode::RigResultChanged:
+        return "RigResultChanged";
+    case AssetDiagnosticCode::RigGraphReplaced:
+        return "RigGraphReplaced";
+    case AssetDiagnosticCode::RigUserBroken:
+        return "RigUserBroken";
     case AssetDiagnosticCode::HardDependencyBudgetExceeded:
         return "HardDependencyBudgetExceeded";
     case AssetDiagnosticCode::EmptyMesh:
@@ -1337,6 +1349,14 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "ImportedMorphDropped";
     case AssetDiagnosticCode::UnknownMaskColors:
         return "UnknownMaskColors";
+    case AssetDiagnosticCode::InvalidFontAsset:
+        return "InvalidFontAsset";
+    case AssetDiagnosticCode::FontExtensionMismatch:
+        return "FontExtensionMismatch";
+    case AssetDiagnosticCode::FontFaceCountReduced:
+        return "FontFaceCountReduced";
+    case AssetDiagnosticCode::FontFaceNotScalable:
+        return "FontFaceNotScalable";
     case AssetDiagnosticCode::EncoderUnavailable:
         return "EncoderUnavailable";
     case AssetDiagnosticCode::PlatformFormatFallback:
@@ -1502,6 +1522,11 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::UnmatchedParameterOverride:
     case AssetDiagnosticCode::MaterialBakedFallback:
     case AssetDiagnosticCode::MaterialResultChanged:
+    case AssetDiagnosticCode::UntranslatedRigNode:
+    case AssetDiagnosticCode::RigDisabled:
+    case AssetDiagnosticCode::RigResultChanged:
+    case AssetDiagnosticCode::RigGraphReplaced:
+    case AssetDiagnosticCode::RigUserBroken:
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
     case AssetDiagnosticCode::PlumeSystemCompileWarning:
@@ -1516,6 +1541,9 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::EmptyMesh:
     case AssetDiagnosticCode::ImportedMorphDropped:
     case AssetDiagnosticCode::UnknownMaskColors:
+    case AssetDiagnosticCode::FontExtensionMismatch:
+    case AssetDiagnosticCode::FontFaceCountReduced:
+    case AssetDiagnosticCode::FontFaceNotScalable:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
     case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
     case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:

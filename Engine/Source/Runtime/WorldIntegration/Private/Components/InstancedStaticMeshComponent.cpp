@@ -252,10 +252,12 @@ InstancedStaticMeshComponent::SetInstances(InstancedStaticMeshInstances&& instan
     hasPreparedBounds_ = instances.hasBounds_;
     preparedMeshBounds_ = instances.meshBounds_;
     preparedLocalBounds_ = instances.localBounds_;
+    largestInstanceScale_ = instances.largestScale_;
     const SharedPtr<const render::RenderInstancePayload> prepared = Move(instances.payload_);
     // 옮기고 남은 것은 빈 묶음이다.
     instances.numCustomDataFloats_ = 0;
     instances.hasBounds_ = false;
+    instances.largestScale_ = 0.0f;
     NotifyRebuilt(layoutChanged, prepared, instances.preparedSeed_);
     return Result<void>::Success();
 }
@@ -642,6 +644,20 @@ InstancedStaticMeshComponent::CalcMeshBounds(const Transform& world,
     return result;
 }
 
+float InstancedStaticMeshComponent::LargestInstanceScale() const noexcept {
+    if (largestInstanceScale_ < 0.0f) {
+        float largest = 0.0f;
+        for (const InstancedStaticMeshInstanceData& instance : perInstanceSmData_) {
+            largest =
+                math::Max(largest, static_cast<float>(instance.transform.scale.MaxAbsComponent()));
+        }
+
+        largestInstanceScale_ = largest;
+    }
+
+    return largestInstanceScale_;
+}
+
 void InstancedStaticMeshComponent::OnTransformUpdated() noexcept {
     StaticMeshComponent::OnTransformUpdated();
     if (perInstanceSmData_.IsEmpty()) {
@@ -965,6 +981,7 @@ Transform InstancedStaticMeshComponent::ToLocal(const Transform& transform,
 void InstancedStaticMeshComponent::OnInstanceGeometryChanged() noexcept {
     // UE InvalidateCachedBounds·MarkRenderStateDirty — 렌더러에는 바뀐 자리만 간다(43.12절).
     hasPreparedBounds_ = false;
+    largestInstanceScale_ = -1.0f;
     InvalidateBounds();
 }
 

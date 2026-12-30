@@ -13,8 +13,9 @@ namespace rocks::render {
 struct PolyteViewOutput;
 struct SceneGpuFrame;
 
-// 고른 Polyte cluster를 모두 다시 그려 픽셀을 덮는 삼각형을 센다(Docs/Design/Polyte 6.5.1절).
-// 시각화가 Overdraw를 볼 때만 부른다. PolyteVisualizeGpu가 하나를 갖는다.
+// 고른 Polyte cluster를 모두 다시 그려 픽셀을 덮는 삼각형과 voxel brick을
+// 센다(Docs/Design/Polyte 6.5.1절). 시각화가 Overdraw를 볼 때만 부른다. PolyteVisualizeGpu가 하나를
+// 갖는다.
 //
 // 사용 예:
 //   auto counts = overdraw.AddPass(frame, drawn, pages, sections);   // R16Float, view 크기
@@ -42,8 +43,11 @@ public:
 private:
     Allocator* allocator_;
     PolyteRasterArgsGpu arguments_;
+    // 삼각형과, brick의 화면 사각형이다(10.6.3절).
     PostShaderPass shader_;
     uint32 vertexEntry_ = NoShaderSetEntry;
+    PostShaderPass voxelShader_;
+    uint32 voxelVertexEntry_ = NoShaderSetEntry;
 };
 
 } // namespace rocks::render

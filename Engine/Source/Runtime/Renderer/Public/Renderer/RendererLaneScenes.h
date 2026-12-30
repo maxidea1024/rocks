@@ -92,7 +92,9 @@ public:
                      Array<RenderHandle>& retired) noexcept;
 
     // 마지막으로 닫은 프레임에 그린 view 가운데 다음 프레임에 다시 그려야 하는 것이다. 바뀔 때만
-    // 그리는 view만 든다(RuntimeVirtualTextureUnsettledViews). 다음 FinishFrame까지 유효하다.
+    // 그리는 view만 든다. 까닭은 가상 텍스처(RuntimeVirtualTextureUnsettledViews), 아직 찍지 못한
+    // 반사 capture(ReflectionCaptureTable::CapturesLeft), 덜 만든 광선 추적 장면
+    // (RaySceneInstances::IsUnfinished)과 기다리는 준비 요청이다. 다음 FinishFrame까지 유효하다.
     Span<const ViewId> ViewsToRedraw() const noexcept {
         return viewsToRedraw_.View();
     }
@@ -186,6 +188,15 @@ public:
     //   const bool radia = caps.radiaDevice && caps.meshDistanceFields;
     IndirectLightingCaps IndirectLightingSupport(const graphics::Device& device) const noexcept {
         return gpu_.IndirectLightingCapsFor(device);
+    }
+
+    // device에서 쓸 수 있는 광선 추적과 경로 추적이다(Open 뒤, 렌더 lane 전용).
+    //
+    // 사용 예:
+    //   const RaySceneCaps rays = scenes.RayTracingSupport(device);
+    //   const bool pathTracing = rays.pathTracing && rays.hitMaterials;
+    RaySceneCaps RayTracingSupport(const graphics::Device& device) const noexcept {
+        return gpu_.RaySceneCapsFor(device);
     }
 
     // 마지막으로 그린 장면의 지형 그리기 기록이다(시험·진단 —

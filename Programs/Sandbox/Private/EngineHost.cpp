@@ -2,6 +2,8 @@
 
 #include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
+#include "EngineHostChild.h"
+#include "FrameGenerationScreenTest.h"
 #include "GraphicsDeviceTraits.h"
 #include "InputEventLog.h"
 #include "MaterialShowcaseExhibits.h"
@@ -9,11 +11,12 @@
 #include "MaterialShowcaseTour.h"
 #include "MaterialShowcaseTrack.h"
 #include "PngFile.h"
-#include "SandboxFonts.h"
 #include "SandboxWorldPanel.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "StreamingCellsCapture.h"
+#include "TextureStreamingCapture.h"
+#include "TextureStreamingScreenTest.h"
 #include "VolumeLightmapReport.h"
 #include "SandboxGameHud.h"
 #include "SkyCarrierViewport.h"
@@ -49,6 +52,8 @@
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <EngineAssets/HostCookedTexts.h>
+#include <GameFonts/GameFontService.h>
+#include <UiWorld/EngineFontSettings.h>
 #include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
@@ -89,6 +94,8 @@
 #include <Progress/ProgressCounter.h>
 #include <RenderBase/CookedManifestShaderLibraries.h>
 #include <RenderBase/ProjectShaderSettings.h>
+#include <RenderData/TextureStreamingSettings.h>
+#include <Renderer/RendererSettings.h>
 #include <Renderer/RendererSystemSettings.h>
 #include <SplashScreen/SplashScreen.h>
 #include <SplashScreen/StartupProgress.h>
@@ -198,13 +205,8 @@ Result<void> RegisterSandboxEngineHostTypes(TypeRegistry& types) noexcept {
     return RegisterSandboxMenuScreens(types);
 }
 
-// 자체 시험이 띄우는 자식의 프레임 수와 대기 상한이다(상한은 멈춘 자식을 끊는 장치일 뿐이다. 다른
-// 빌드가 함께 도는 기계에서는 멀쩡한 자식도 1분을 넘기므로 넉넉히 둔다).
+// 자체 시험이 띄우는 자식의 프레임 수다.
 constexpr uint64 SelfTestFrames = 3;
-constexpr uint32 SelfTestTimeoutMilliseconds = 300000;
-
-// 자식 stderr를 모으는 버퍼 크기다.
-constexpr usize SelfTestOutputBytes = 64 * 1024;
 
 // 프레임 입력 큐 용량이다(한 프레임에 이보다 많은 이벤트는 버리고 DroppedCount로 센다).
 constexpr usize InputQueueCapacity = 256;
@@ -321,6 +323,10 @@ public:
         uint64 hudUiOnlyUntilFrame = 0;
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기로 바꾼다.
         uint64 resizeAtFrame = 0;
+        // 시험용: 장면이 준비된 프레임에서 센 크기 바꾸기와 설정 바꾸기다(EngineHostOptions와
+        // 같다).
+        uint64 resizeAfterSceneReady = 0;
+        Span<const EngineSettingStep> settingSteps;
         // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — 사람이 창을 건드려도
         // 카메라가 시작점에 머문다). 시험이 넣는 키(injectKeyAtFrame)는 그대로 넘긴다.
         bool ignoreInput = false;
@@ -362,10 +368,16 @@ public:
         // 29.9절). 0이면 쓰지 않는다. 쓰면 captureAtFrame은 0으로 시작하고 준비된 프레임에
         // 정해진다.
         uint64 captureAfterSceneReady = 0;
+        // 첫 프레임부터 찍는다(장면 준비 캡처의 영상). captureAtFrame은 끝낼 프레임만 정한다.
+        bool captureFromStart = false;
+        // capture할 때 생성 프레임도 담는다(`--capture-generated`).
+        bool captureGenerated = false;
         uint64 sceneReadyDeadline = 0;
         // 장면이 준비된 뒤 스트리밍 셀을 내리거나 다시 올린다(`--streaming-cells`). 그때부터 K를
         // 센다.
         StreamingCellsView streamingCells = StreamingCellsView::None;
+        // 장면이 준비된 뒤 텍스처 스트리밍을 움직이는 일과 보고 파일이다.
+        TextureStreamingCaptureOptions textureStreaming;
         // 장면이 기다리는 것이 없을 때부터 K를 센다(볼륨 표본을 찍을 때).
         bool waitForSceneLoads = false;
         // 준비 프레임에 대화 견본을 여는지다(SandboxGameHud::OpenConversation).
@@ -390,7 +402,7 @@ public:
 
     HostLoopBridge(Allocator& allocator, input::InputQueue& queue, const Options& options) noexcept
         : queue_(queue), options_(options), streamingCells_(allocator, options.streamingCells),
-          toGame_(allocator) {
+          textureStreaming_(options.textureStreaming), toGame_(allocator) {
         if (options_.window != nullptr) {
             platform::SetAppLifecycleWake(&platform::WakeMessageWait);
             // 실패하면 ms 단위로 잔다.
@@ -481,6 +493,12 @@ public:
         return streamingCellsFailed_;
     }
 
+    // 텍스처 스트리밍을 움직이지 못했거나, 찍는 프레임에 가라앉아 있지 않았거나, 보고를 쓰지
+    // 못했는가다(원인은 Error로 남아 있다).
+    bool TextureStreamingFailed() const noexcept {
+        return textureStreamingFailed_;
+    }
+
     // 찍은 프레임의 셀과 벽돌 수다(장면 준비 캡처만). 렌더러의 수는 비어 있다.
     const VolumeLightmapReport& CapturedBricks() const noexcept {
         return volumeLightmap_;
@@ -569,8 +587,13 @@ public:
             engine.RequestExit();
         }
 
+        ApplySettingSteps(engine);
         if (options_.window != nullptr) {
-            if (options_.resizeAtFrame != 0 && pumped_ == options_.resizeAtFrame) {
+            const bool resizesAfterReady =
+                options_.resizeAfterSceneReady != 0 && sceneReadyFrame_ != 0 &&
+                pumped_ == sceneReadyFrame_ + options_.resizeAfterSceneReady;
+            if (resizesAfterReady ||
+                (options_.resizeAtFrame != 0 && pumped_ == options_.resizeAtFrame)) {
                 if (auto resized =
                         options_.window->SetClientSize(ResizeTestWidth, ResizeTestHeight);
                     !resized) {
@@ -578,6 +601,10 @@ public:
                                ErrorCodeName(resized.Error()));
                     engine.RequestExit();
                 }
+            }
+
+            if (screen_ != nullptr) {
+                screen_->BeginInput(LanePump());
             }
 
             pumping_ = &engine;
@@ -651,6 +678,7 @@ public:
             inputLog_.Write(queue_.Events());
         }
 
+        ShareGameScreen();
         const Span<const input::InputEvent> gameEvents =
             FilterGameInput(queue_.Events(), filterLost);
         input_.BeginFrame(gameEvents, dropped != droppedSeen_ || filterLost);
@@ -681,7 +709,14 @@ public:
         RenderFrameAudio(engine);
         if (screen_ != nullptr) {
             if (textures_ != nullptr) {
-                textures_->Update();
+                // 실패는 streamer가 로그에 적는다. 콘솔에서 바꾼 값은 다음 프레임부터 듣는다.
+                (void)textures_->Cache().Streamer().ApplySettings(
+                    render::TextureStreamingSettingsFromCVars());
+                const uint64 started = platform::MonotonicNanoseconds();
+                textures_->Update(sceneConnection_ != nullptr
+                                      ? sceneConnection_->TextureViewpoints()
+                                      : Span<const streaming::StreamingViewpoint>());
+                textureUpdateNanoseconds_ = platform::MonotonicNanoseconds() - started;
             }
 
             if (brushes_ != nullptr) {
@@ -703,12 +738,23 @@ public:
             UpdateHudReadyCapture(engine);
             UpdateTerrainReadyCapture(engine);
             UpdateSceneReadyCapture(engine);
+            RequestListedTextures();
             screen_->HandleInspectorInput(input_);
-            if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame) {
+            const bool capturesNow =
+                options_.captureFromStart
+                    ? pumped_ == 1
+                    : options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame;
+            if (capturesNow) {
                 CountCapturedBricks();
                 if (auto requested = screen_->RequestCapture(); !requested) {
                     Log::Error(LogSandboxHost, "The screen capture could not be requested: {Error}",
                                ErrorCodeName(requested.Error()));
+                } else if (options_.captureGenerated) {
+                    if (auto generated = screen_->RequestGeneratedCapture(); !generated) {
+                        Log::Error(LogSandboxHost,
+                                   "The generated frame capture could not be requested: {Error}",
+                                   ErrorCodeName(generated.Error()));
+                    }
                 }
             }
 
@@ -790,11 +836,12 @@ public:
     // 엔진 종료 hook을 렌더 lane 종료 단계에 잇는다(Docs/Design/RenderBase 5.5절).
     void BeginShutdown(Engine&) noexcept override {
         // 낸 프레임이 끝난 뒤에 캐시를 놓는다. packet의 메시 추가는 캐시가 쥔 section 목록을
-        // 가리킨다.
+        // 가리킨다. 이 대기는 lane이 오래 멈춰 있어도 끝까지 기다린다. 실패는 lane 실패(장치 손실
+        // 등)이고 그때도 낸 프레임은 끝나 있다.
         if (screen_ != nullptr) {
             if (auto finished = screen_->FinishFrames(); !finished) {
                 Log::Error(LogSandboxHost,
-                           "The render lane did not finish its frames at shutdown ({Error})",
+                           "The render lane had failed before its last frames ended ({Error})",
                            ErrorCodeName(finished.Error()));
             }
         }
@@ -908,7 +955,8 @@ private:
     // 프레임을 R + K, 종료 프레임을 R + K + 1로 정한다. 준비는 entry 수가 기대 수이고, CVar
     // `ui.input.show_keys`가 참이면 모든 아이콘이 보이고 해석기가 읽는 키가 없으며 한 번 이상
     // 상태를 바꿨을 때, 거짓이면 보이는 아이콘이 없고 아이콘 자료 로드가 끝났을 때다(로드 전
-    // NotReady로 접힌 것과 구분). 상한 프레임까지 준비되지 않으면 Error다.
+    // NotReady로 접힌 것과 구분). 어느 쪽이든 읽는 글꼴 에셋이 없어야 한다. 상한 프레임까지
+    // 준비되지 않으면 Error다.
     void UpdateHudReadyCapture(Engine& engine) noexcept {
         if (options_.captureAfterHudReady == 0 || hudReadyExitRequested_) {
             return;
@@ -922,7 +970,8 @@ private:
             const bool hidden = state && state.Value().entries == state.Value().expected &&
                                 state.Value().iconsShown == 0 && state.Value().pendingIconSets == 0;
             const bool panel = IsWorldPanelReady();
-            if (state && (state.Value().showKeys ? shown : hidden) && panel) {
+            const bool text = !screen_->IsLoadingFonts();
+            if (state && (state.Value().showKeys ? shown : hidden) && panel && text) {
                 hudReadyFrame_ = pumped_;
                 options_.captureAtFrame = pumped_ + options_.captureAfterHudReady;
                 hudReadyExitFrame_ = options_.captureAtFrame + 1;
@@ -953,10 +1002,10 @@ private:
                 Log::Error(LogSandboxHost,
                            "The HUD action bar was not ready by frame {Frame} ({Entries} entries, "
                            "{Icons} icons shown, show keys {Show}, resolver loading {Loading}, "
-                           "world panel ready {Panel})",
+                           "world panel ready {Panel}, fonts ready {Fonts})",
                            pumped_, state ? state.Value().entries : 0,
                            state ? state.Value().iconsShown : 0,
-                           state ? state.Value().showKeys : false, brushesLoading_, panel);
+                           state ? state.Value().showKeys : false, brushesLoading_, panel, text);
             }
         }
 
@@ -1021,6 +1070,25 @@ private:
         }
     }
 
+    // 장면이 준비된 뒤 정한 프레임에 설정을 바꾼다(`--set-after-scene-ready`).
+    void ApplySettingSteps(Engine& engine) noexcept {
+        for (const EngineSettingStep& step : options_.settingSteps) {
+            if (sceneReadyFrame_ == 0 || pumped_ != sceneReadyFrame_ + step.frame) {
+                continue;
+            }
+
+            config::ConfigContext* const settings = engine.Settings();
+            auto changed = settings != nullptr
+                               ? settings->AddAssignment(config::ConfigLayer::Console,
+                                                         "scene-ready-step", step.name, step.value)
+                               : Result<void>::Failure(ErrorCode::NotReady);
+            if (!changed) {
+                Log::Error(LogSandboxHost, "The test could not set {Name} to {Value}: {Error}",
+                           step.name, step.value, ErrorCodeName(changed.Error()));
+            }
+        }
+    }
+
     // 장면 내용이 준비됐는지 본다(명시 gate — Docs/Design/Renderer 29.9절). 준비될 때까지 World
     // 시간을 멈춘다. 지난 프레임이 내용을 처음 그렸으면 그 프레임이 R이고 capture를 R + K, 종료를 R
     // + K + 1로 정한다(스트리밍 셀을 움직이면 그 뒤부터 센다). SubmitFrame 앞에서 부르므로 준비는
@@ -1050,9 +1118,66 @@ private:
             ScheduleSceneCapture(engine);
         }
 
+        if (options_.captureAtFrame != 0) {
+            CheckTextureStreaming();
+        }
+
         if (options_.captureAtFrame != 0 && pumped_ == options_.captureAtFrame + 1) {
             sceneReadyExitRequested_ = true;
             engine.RequestExit();
+        }
+    }
+
+    // 텍스처 표시 목록을 처음 넘길 때 쿠킹 텍스처를 모두 요청한다. 표시 목록은 모든 mip을 보여
+    // 주므로 요청한 텍스처는 종료까지 전체가 상주한다. 시작할 때 요청하면 장면의 텍스처가
+    // 스트리밍하지 않는다.
+    void RequestListedTextures() noexcept {
+        if (textures_ == nullptr || listedTexturesRequested_ ||
+            !screen::ScreenHost::IsInspectorStep(input_)) {
+            return;
+        }
+
+        listedTexturesRequested_ = true;
+        Log::Info(LogSandboxHost, "The texture inspector keeps every cooked texture fully resident "
+                                  "until exit; scene textures no longer stream");
+        if (auto requested = textures_->RequestAll(); !requested) {
+            Log::Error(LogSandboxHost, "The cooked textures could not be listed: {Error}",
+                       ErrorCodeName(requested.Error()));
+        }
+    }
+
+    // 찍기 직전과 직후에 텍스처 스트리밍이 가라앉아 있는지 보고, 찍은 뒤 mip 수를 파일로 쓴다.
+    // 준비를 판단한 뒤에 새로 올라오기 시작한 것이 있으면 그림이 실행마다 다를 수 있다. 보고를 쓰는
+    // 실행은 실패다. 그 밖의 실행은 움직이는 장면을 찍은 것일 수 있으므로 Warning만 남긴다.
+    void CheckTextureStreaming() noexcept {
+        const bool before = pumped_ == options_.captureAtFrame;
+        const bool after = pumped_ == options_.captureAtFrame + 1;
+        if (!before && !after) {
+            return;
+        }
+
+        TextureRenderCache* textures = screen_->TextureCache();
+        const bool settled = textures != nullptr && textures->Streamer().IsSettled();
+        if (!textureStreaming_.HasReport()) {
+            if (textures != nullptr && !settled) {
+                Log::Warning(LogSandboxHost,
+                             "Texture streaming was still moving at capture frame {Frame}: the "
+                             "image may differ between runs",
+                             options_.captureAtFrame);
+            }
+
+            return;
+        }
+
+        if (!settled) {
+            Log::Error(LogSandboxHost,
+                       "Texture streaming was still moving at capture frame {Frame}",
+                       options_.captureAtFrame);
+            textureStreamingFailed_ = true;
+        }
+
+        if (after && textures != nullptr && !textureStreaming_.WriteReport(*textures)) {
+            textureStreamingFailed_ = true;
         }
     }
 
@@ -1060,8 +1185,48 @@ private:
     // 프레임을 정한다. 셀을 움직이지 못하면 찍지 않고 끝낸다. 원인은 streamingCells_가 Error로
     // 남긴다.
     void ScheduleSceneCapture(Engine& engine) noexcept {
-        if (streamingCellsFailed_) {
+        if (streamingCellsFailed_ || textureStreamingFailed_) {
             return;
+        }
+
+        if (textureStreaming_.HasWork()) {
+            TextureRenderCache* textures = screen_->TextureCache();
+            const bool canMove = textures != nullptr && engine.Settings() != nullptr;
+            auto moved =
+                canMove ? textureStreaming_.Update(*engine.Settings(), *textures, screen_->Device(),
+                                                   textureUpdateNanoseconds_)
+                        : Result<bool>::Failure(ErrorCode::NotReady);
+            if (!moved) {
+                Log::Error(LogSandboxHost, "The texture streaming run failed: {Error}",
+                           ErrorCodeName(moved.Error()));
+                textureStreamingFailed_ = true;
+                engine.RequestExit();
+                return;
+            }
+
+            // 되돌아온 화면은 장면 시계를 처음부터 다시 센다. 다른 실행과 같은 프레임 번호에서
+            // 찍는다.
+            const bool isDone = moved.Value();
+            if (isDone && !textureStreamingDone_) {
+                textureStreamingDone_ = true;
+                // 다시 센 시계로 왕복을 또 하지 않는다.
+                if (options_.textureStreaming.sweeps) {
+                    screen_->SetCameraPath(screen::ScreenCameraPath::None);
+                }
+
+                screen_->RestartSceneClock();
+            }
+
+            if (!isDone || screen_->ContentFrames() == 0) {
+                if (pumped_ == options_.sceneReadyDeadline) {
+                    Log::Error(LogSandboxHost, "Frame {Frame} came while still waiting for {Step}",
+                               pumped_,
+                               isDone ? StringView("the scene to be drawn again")
+                                      : StringView(textureStreaming_.StepName()));
+                }
+
+                return;
+            }
         }
 
         bool isLoading = false;
@@ -1122,6 +1287,21 @@ private:
                            ErrorCodeName(counted.Error()));
             }
         });
+    }
+
+    // 창의 크기와 커서를 게임에 넣는다(Docs/Design/EngineRuntime 20.5절). 메뉴가 입력을 가져가도
+    // 맞도록 거르기 전에 부른다. 최소화해 크기가 0이면 앞 크기를 둔다.
+    void ShareGameScreen() noexcept {
+        if (options_.window == nullptr || options_.client == nullptr) {
+            return;
+        }
+
+        const IntVec2 size(static_cast<int32>(options_.window->Width()),
+                           static_cast<int32>(options_.window->Height()));
+        gameScreen_.size = size.x > 0 && size.y > 0 ? size : gameScreen_.size;
+        gameScreen_.TrackMouse(queue_.Events());
+        (void)options_.client->WithInstance(
+            [this](GameInstance& instance) noexcept { (void)instance.SetGameScreen(gameScreen_); });
     }
 
     // HUD가 붙었으면 창 focus를 viewport에 알리고 프레임 입력을 화면 입력에 먼저 보낸 뒤 게임에 줄
@@ -1345,6 +1525,7 @@ private:
     bool windowShown_ = false;
     screen::ScreenHost* screen_ = nullptr;
     CookedTextureLibrary* textures_ = nullptr;
+    bool listedTexturesRequested_ = false;
     RenderSceneCaches* sceneCaches_ = nullptr;
     RenderSceneConnection* sceneConnection_ = nullptr;
     // 게임 viewport UI 에셋 해석기(선택)와 지난 Update가 읽는 키를 남겼는지다.
@@ -1370,6 +1551,12 @@ private:
     bool sceneReadyExitRequested_ = false;
     StreamingCellsCapture streamingCells_;
     bool streamingCellsFailed_ = false;
+    TextureStreamingCapture textureStreaming_;
+    bool textureStreamingFailed_ = false;
+    // 찍기 전에 할 일을 마쳐 장면 시계를 다시 세기 시작했다.
+    bool textureStreamingDone_ = false;
+    // 이 프레임에 텍스처 캐시의 갱신이 쓴 시간이다.
+    uint64 textureUpdateNanoseconds_ = 0;
     // 장면이 기다리는 것이 없는 프레임이 이어진 수다(waitForSceneLoads).
     uint32 settledFrames_ = 0;
     VolumeLightmapReport volumeLightmap_;
@@ -1382,6 +1569,8 @@ private:
     Array<input::InputEvent> toGame_;
     // viewport에 마지막으로 알린 창 focus다(GameViewportUi 기본과 같이 참에서 시작한다).
     bool viewportFocused_ = true;
+    // 게임에 넣는 화면의 크기와 커서다(ShareGameScreen).
+    GameScreenState gameScreen_;
     uint64 pumped_ = 0;
     // 지난 프레임까지 본 큐 손실 수다.
     uint64 droppedSeen_ = 0;
@@ -1720,6 +1909,27 @@ bool WriteScreenCapture(Allocator& allocator, const screen::ScreenHost* screen,
     return true;
 }
 
+// 마지막으로 담은 생성 프레임을 RGBA8 PNG로 쓴다(`--capture-generated` — Docs/Design/Renderer
+// 57.7절). lane이 멈춘 뒤 부른다. 생성 프레임이 없었으면 Error 로그 후 false다.
+bool WriteGeneratedCapture(Allocator& allocator, const screen::ScreenHost* screen,
+                           const char* path) noexcept {
+    if (screen == nullptr || screen->Renderer().GeneratedPixels().IsEmpty()) {
+        Log::Error(LogSandboxHost, "No generated frame was captured (frame generation is off, not "
+                                   "supported, or had no history yet)");
+        return false;
+    }
+
+    const screen::ScreenRenderer& renderer = screen->Renderer();
+    if (!WritePngFile(allocator, path, renderer.GeneratedPixels().View(), renderer.CaptureWidth(),
+                      renderer.CaptureHeight())) {
+        return false;
+    }
+
+    Log::Info(LogSandboxHost, "Generated frame capture written: {Path} ({Width}x{Height})",
+              StringView(path), renderer.CaptureWidth(), renderer.CaptureHeight());
+    return true;
+}
+
 #if SANDBOX_EDITOR_SOURCE
 // 소스 모드의 장치 backend다(화면 장치 선택과 소스 형식의 graphics backend 한 쌍).
 struct SandboxSourceBackend {
@@ -1734,6 +1944,7 @@ struct SandboxSourceBackend {
 SandboxSourceBackend ResolveSandboxSourceBackend(screen::ScreenBackend requested) noexcept {
     switch (requested) {
     case screen::ScreenBackend::D3D12:
+    case screen::ScreenBackend::D3D12Warp:
         return {requested, graphics::Backend::D3D12};
     case screen::ScreenBackend::D3D11:
         return {requested, graphics::Backend::D3D11};
@@ -1919,6 +2130,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
     game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
 
+    if (window) {
+        game.config.gameScreenSize =
+            IntVec2(static_cast<int32>(window->Width()), static_cast<int32>(window->Height()));
+    }
+
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -1926,6 +2142,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     hookOptions.injectKeyAtFrames[1] = options.injectKeyAtFrames[1];
     hookOptions.hudUiOnlyUntilFrame = options.hudUiOnlyUntilFrame;
     hookOptions.resizeAtFrame = options.resizeAtFrame;
+    hookOptions.resizeAfterSceneReady = options.resizeAfterSceneReady;
+    hookOptions.settingSteps =
+        Span<const EngineSettingStep>(options.settingSteps, options.settingStepCount);
     hookOptions.ignoreInput = options.ignoreInput;
     hookOptions.logInput = options.logInput;
     hookOptions.window = window.Get();
@@ -1977,8 +2196,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     if (sceneReadyCapture) {
         hookOptions.captureAtFrame = 0;
         hookOptions.captureAfterSceneReady = options.captureAfterSceneReady;
+        hookOptions.captureFromStart = options.captureVideoPath != nullptr;
+        hookOptions.captureGenerated = options.captureGeneratedPath != nullptr;
         hookOptions.sceneReadyDeadline = options.frames;
         hookOptions.streamingCells = options.streamingCells;
+        hookOptions.textureStreaming = options.textureStreaming;
         hookOptions.waitForSceneLoads = options.volumeLightmapSamples;
     }
 
@@ -2143,7 +2365,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
             // 시험용 카메라 경로(--camera-path — Docs/Design/Renderer 29.9절 RS6d3)다.
             if (host) {
-                host.Value()->SetCameraPath(options.cameraPath);
+                host.Value()->SetCameraPath(options.textureStreaming.sweeps
+                                                ? screen::ScreenCameraPath::Sweep
+                                                : options.cameraPath);
                 host.Value()->SetHudOnly(options.hudOnly);
                 host.Value()->SetVolumeLightmapSamplesVisible(options.volumeLightmapSamples);
                 if (sceneReadyCapture) {
@@ -2166,13 +2390,13 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
                 }
             }
 
-            // 쿠킹 텍스처를 요청한다(패키지 공개 뒤 프레임 끝에 올린다 — 6.5절 "업로드").
+            // 텍스처 캐시와 쿠킹 텍스처 표시 목록이다. 목록은 처음 넘길 때 요청한다.
             if (EngineAssetsSubsystem* assets = engine.GetSubsystem<EngineAssetsSubsystem>();
                 assets != nullptr && screenHost) {
                 auto library = UniquePtr<CookedTextureLibrary>::TryMake(
                     allocator, allocator, assets->Manager(), assets->Manifest(), engine.Types(),
                     *screenHost);
-                if (library && library.Value()->RequestAll()) {
+                if (library) {
                     textures = Move(library.Value());
                     bridge.AttachTextures(textures.Get());
                 }
@@ -2321,7 +2545,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // capture 실행은 --hud일 때만 띄운다(기존 기준 영상이 그대로다). --hud면 못 띄울 때 실패다.
     // 엔진 Shutdown 전에 Hide하고 지운다(붙은 Widget의 Registry가 살아 있을 때).
     // 글꼴은 HUD 뒤에 부수고 렌더 lane을 멈추기(엔진 Shutdown) 전에 부순다.
-    UniquePtr<SandboxFonts> fonts;
+    UniquePtr<ui::GameFontService> fonts;
     UniquePtr<SandboxGameHud> hud;
     // HUD가 없는 공중 항모 데모의 게임 viewport다(SkyCarrierHud가 전체 화면 층에 붙는다).
     UniquePtr<SkyCarrierViewport> carrierViewport;
@@ -2356,37 +2580,50 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     if (screenHost && (!capturing || options.hud)) {
-        auto madeFonts = UniquePtr<SandboxFonts>::TryMake(allocator, allocator);
-        auto loadedFonts = madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer())
-                                     : Result<bool>::Failure(madeFonts.Error());
-        if (loadedFonts) {
-            fonts = Move(madeFonts.Value());
-            if (loadedFonts.Value()) {
-                screenHost->AttachFonts(fonts.Get());
+        auto* const engineAssets = engine.GetSubsystem<EngineAssetsSubsystem>();
+        if (engineAssets == nullptr) {
+            // HUD도 쿠킹 결과에 있어 뜨지 않는다. 디버그 글자가 없는 까닭을 알린다.
+            Log::Warning(LogSandboxHost,
+                         "The game UI has no text because there is no cooked engine content. Run "
+                         "Commandlet asset-cook --engine --profile={Profile}",
+                         ResolveRuntimeProfile(
+                             SandboxStringSetting(*engine.Settings(), "asset.runtime_profile")));
+        } else {
+            AssetManager& assets = engineAssets->Manager();
+            const EngineFontSettings* const settings = FindEngineFontSettings(engine.Settings());
+            auto madeFonts = UniquePtr<ui::GameFontService>::TryMake(allocator, allocator);
+            const ui::GameFontAssets use{.defaultFont = DefaultGameFont(settings, assets)};
+            const auto loadedFonts =
+                madeFonts ? madeFonts.Value()->Load(screenHost->UiRenderer(), assets, use)
+                          : Result<void>::Failure(madeFonts.Error());
+            if (loadedFonts) {
+                fonts = Move(madeFonts.Value());
+                screenHost->AttachFonts(fonts.Get(),
+                                        EngineFontStyle(settings, EngineFontKind::Small, assets));
                 // 엔진이 스스로 만드는 화면(자막 — SubtitleUi)이 이 셰이퍼를 쓴다. HUD는 자기
                 // 트리에 따로 받는다.
                 if (auto* viewports = engine.GetSubsystem<GameViewportUiSubsystem>()) {
                     viewports->SetTextShaper(fonts->Shaper());
                 }
-            }
-        } else {
-            // 글꼴은 엔진 Shutdown 전에 놓는다.
-            if (madeFonts) {
-                madeFonts.Value().Reset();
-            }
+            } else {
+                // 글꼴은 엔진 Shutdown 전에 놓는다.
+                if (madeFonts) {
+                    madeFonts.Value().Reset();
+                }
 
-            // --hud는 HUD를 요구한 실행이라 실패다. 아니면 HUD는 덤이라 글자 없이 띄운다.
-            if (options.hud) {
-                Log::Error(LogSandboxHost, "--hud could not load the game UI fonts: {Error}",
-                           ErrorCodeName(loadedFonts.Error()));
-                (void)engine.Shutdown();
-                return 1;
-            }
+                // --hud는 HUD를 요구한 실행이라 실패다. 아니면 HUD는 덤이라 글자 없이 띄운다.
+                if (options.hud) {
+                    Log::Error(LogSandboxHost, "--hud could not load the game UI fonts: {Error}",
+                               ErrorCodeName(loadedFonts.Error()));
+                    (void)engine.Shutdown();
+                    return 1;
+                }
 
-            Log::Warning(LogSandboxHost,
-                         "The game HUD is shown without text because its fonts could not be "
-                         "loaded: {Error}",
-                         ErrorCodeName(loadedFonts.Error()));
+                Log::Warning(LogSandboxHost,
+                             "The game HUD is shown without text because its fonts could not be "
+                             "loaded: {Error}",
+                             ErrorCodeName(loadedFonts.Error()));
+            }
         }
 
         auto made = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
@@ -2561,6 +2798,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         exitCode = 1;
     }
 
+    if (options.captureGeneratedPath != nullptr &&
+        !WriteGeneratedCapture(allocator, screenHost.Get(), options.captureGeneratedPath)) {
+        exitCode = 1;
+    }
+
     if (options.captureVideoPath != nullptr) {
         const uint64 written = screenHost ? screenHost->Renderer().VideoFrames() : 0;
         if (written == 0) {
@@ -2611,7 +2853,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 
     // 장면 준비 캡처의 결과다(준비되지 않은 원인은 hook이 Error로 남긴다).
     if (sceneReadyCapture && !bridge.SceneReadyExitRequested()) {
-        if (bridge.SceneReadyFrame() != 0 && !bridge.StreamingCellsFailed()) {
+        if (bridge.SceneReadyFrame() != 0 && !bridge.StreamingCellsFailed() &&
+            !bridge.TextureStreamingFailed()) {
             Log::Error(LogSandboxHost,
                        "The scene content was ready at frame {Ready} but the run ended before the "
                        "capture frame",
@@ -2625,6 +2868,11 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         report.bricks = drawn.bricks;
         report.cellParts = drawn.usedCellParts;
         LogVolumeLightmapReport(report);
+    }
+
+    // 텍스처 스트리밍을 움직이거나 보고하지 못했다.
+    if (bridge.TextureStreamingFailed()) {
+        exitCode = 1;
     }
 
 #if SANDBOX_EDITOR_SOURCE
@@ -2659,73 +2907,6 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
 #endif
 
     return exitCode;
-}
-
-// 자식 실행 결과다.
-struct ChildRun {
-    // 이 플랫폼은 자식 프로세스를 띄울 수 없다(iOS — Docs/Design/IosPlatform.ko.md ND4).
-    bool unsupported = false;
-    bool exited = false;
-    uint32 code = 0;
-    // stderr가 버퍼보다 길어 뒤가 잘렸다. 뒤에 나오는 줄은 stderrText에 없을 수 있다.
-    bool isTruncated = false;
-    StringView stderrText;
-};
-
-// 자식 인자 수의 상한이다(--hidden-window 자리 포함).
-constexpr usize MaxChildArguments = 64;
-
-// 자식의 창은 늘 숨긴다. 자체 검사가 도는 동안 사람이 쓰는 화면과 포커스를 빼앗지 않는다.
-ChildRun RunChild(Span<const platform::ProcessArgument> arguments, char* errorText,
-                  usize errorCapacity) noexcept {
-    ChildRun child;
-    platform::ProcessArgument childArguments[MaxChildArguments] = {};
-    if (arguments.Size() >= MaxChildArguments) {
-        return child;
-    }
-
-    for (usize index = 0; index < arguments.Size(); ++index) {
-        childArguments[index] = arguments[index];
-    }
-
-    constexpr StringView HiddenWindow = "--hidden-window";
-    childArguments[arguments.Size()] = {HiddenWindow.Data(), HiddenWindow.ByteCount()};
-    char executable[4096];
-    usize executableBytes = 0;
-    if (!platform::GetExecutablePath(executable, sizeof(executable), executableBytes)) {
-        return child;
-    }
-
-    platform::ProcessStartInfo info;
-    info.executable = executable;
-    info.executableBytes = executableBytes;
-    info.arguments = childArguments;
-    info.argumentCount = arguments.Size() + 1;
-    info.output = platform::ProcessStreamMode::Null;
-    info.error = platform::ProcessStreamMode::Pipe;
-    platform::ProcessRunOptions run;
-    run.error = errorText;
-    run.errorCapacity = errorCapacity;
-    run.timeoutMilliseconds = SelfTestTimeoutMilliseconds;
-    const platform::ProcessRunResult result = platform::RunProcess(info, run);
-    child.unsupported = result.status.code == platform::FileCode::Unsupported;
-    // 시간이 다한 것은 자식의 로그에 남지 않으므로 여기서 알린다.
-    if (result.timedOut) {
-        printf("  [engine host] the child process was stopped after %u ms\n",
-               SelfTestTimeoutMilliseconds);
-    }
-
-    child.exited =
-        result.status && !result.timedOut && result.exit.kind == platform::ProcessExitKind::Exited;
-    child.code = result.exit.code;
-    child.isTruncated = result.errorTruncated;
-    child.stderrText = StringView(errorText, result.errorBytes);
-    if (result.timedOut) {
-        printf("  [INFO] engine host: a child run was stopped after %u ms (it did not finish)\n",
-               SelfTestTimeoutMilliseconds);
-    }
-
-    return child;
 }
 
 struct FirstFile {
@@ -3499,19 +3680,6 @@ constexpr double WorldScreenExactMismatchRatio = 0.0001;
 constexpr uint64 WorldScreenFramesAfterCut = 2;
 static_assert(screen::ScreenPathCutFrame + WorldScreenFramesAfterCut <= WorldScreenFrame,
               "the camera path cut must happen frames before the world screen capture");
-
-bool ReadWholeFile(const char* path, Array<uint8>& out) noexcept {
-    platform::File file;
-    uint64 size = 0;
-    return file.Open(path, platform::FileOpenMode::ReadExisting) && file.Size(size) &&
-           out.TryResize(static_cast<usize>(size)) && file.ReadExact(out.Data(), out.Size()).status;
-}
-
-bool LoadPng(Allocator& allocator, const char* path, raster::DecodeResult& out) noexcept {
-    Array<uint8> bytes(allocator);
-    return ReadWholeFile(path, bytes) && raster::DecodePng(allocator, bytes.View(), {}, out) &&
-           out.image.format == raster::PixelFormat::RGBA8;
-}
 
 // 모든 pixel이 첫 pixel과 byte까지 같은가를 준다(빈 영상은 true).
 bool IsSingleColor(const raster::RasterImage& image) noexcept {
@@ -4881,12 +5049,10 @@ constexpr uint32 SandboxHudFrames = 240;
 constexpr const char SandboxHudCaptureAfter[] = "2";
 constexpr int32 SandboxHudRegionRadius = 2;
 // 동작 표시줄 준비 Info 줄과 그 뒤 기대 문구다(아이콘이 보이는 실행·`ui.input.show_keys` 거짓
-// 실행). 글꼴이 있는 빌드는 inventory 항목이 하나 더 있다(53.7.5절 UH3e4).
+// 실행). 항목은 메뉴 둘과 inventory다(53.7.5절 UH3e4).
 constexpr StringView SandboxHudReadyLine = "[Info][Sandbox] The HUD action bar is ready at frame";
-constexpr StringView SandboxHudReadyShown =
-    SandboxFonts::IsSupported() ? "3 entries, 3 icons shown" : "2 entries, 2 icons shown";
-constexpr StringView SandboxHudReadyHidden =
-    SandboxFonts::IsSupported() ? "3 entries, 0 icons shown" : "2 entries, 0 icons shown";
+constexpr StringView SandboxHudReadyShown = "3 entries, 3 icons shown";
+constexpr StringView SandboxHudReadyHidden = "3 entries, 0 icons shown";
 // 막대 표본의 UI x(채운 길이 안)와 아래에서 잰 UI y(틀 가운데)다.
 constexpr double SandboxHudHealthX = 36.0 + 312.0 * 0.3;
 constexpr double SandboxHudHealthFromBottom = 32.0 + 40.0 + 14.0;
@@ -5439,17 +5605,12 @@ bool InventoryEntriesAreVirtual(StringView log, StringView line, uint64& entries
 // inventory 검사다(UH3e4): TestContent 쿠킹으로 HUD 창 엔진을 패드 주입으로 돌려, 흐름 실행은
 // 열기·초점 이동·사용(HUD 화면 스택 위 ViewModel 결합)·보기 전환·닫기의 로그 순서와 엔트리 수가
 // 화면 분량인지(1만 항목)를, 캡처 실행은 열린 채 찍힌 캡처(SandboxInventory.png — 그림은 사람이
-// 본다)를 본다. 쿠킹이나 글꼴이 없으면 NOT RUN(2), 실패 수(0·1)다.
+// 본다)를 본다. 쿠킹이 없으면 NOT RUN(2), 실패 수(0·1)다.
 uint32 CheckSandboxInventory() noexcept {
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
         printf("  [NOT RUN] engine host: sandbox inventory (no TestContent cook)\n");
-        return 2;
-    }
-
-    if (!SandboxFonts::IsSupported()) {
-        printf("  [NOT RUN] engine host: sandbox inventory (this build has no text fonts)\n");
         return 2;
     }
 
@@ -5686,18 +5847,13 @@ uint32 CheckConversation(StringView root, const ConversationCheck& check) noexce
     return 0;
 }
 
-// 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이나 글꼴이
-// 없으면 NOT RUN(2), 하나라도 실패하면 1이다.
+// 대화 견본 검사다(UH4d): TestContent 쿠킹으로 대화·채팅·자막을 차례로 돌린다. 쿠킹이 없으면
+// NOT RUN(2), 하나라도 실패하면 1이다.
 uint32 CheckSandboxConversations() noexcept {
     SystemAllocator allocator;
     String root(allocator);
     if (!FindTestContentCook(root)) {
         printf("  [NOT RUN] engine host: sandbox conversations (no TestContent cook)\n");
-        return 2;
-    }
-
-    if (!SandboxFonts::IsSupported()) {
-        printf("  [NOT RUN] engine host: sandbox conversations (this build has no text fonts)\n");
         return 2;
     }
 
@@ -6106,6 +6262,8 @@ uint32 RunEngineHostSelfTest() noexcept {
     const uint32 worldScreen = CheckWorldScreen();
     const uint32 streamedCornell = CheckStreamedCornellBox();
     const uint32 meshBatch = CheckMeshBatch();
+    const uint32 textureStreaming = CheckTextureStreamingScreen();
+    const uint32 frameGeneration = CheckFrameGenerationScreen();
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
@@ -6116,7 +6274,8 @@ uint32 RunEngineHostSelfTest() noexcept {
            (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
            (worldScreen == 1 ? 1u : 0u) + (streamedCornell == 1 ? 1u : 0u) +
-           (meshBatch == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
+           (meshBatch == 1 ? 1u : 0u) + (textureStreaming == 1 ? 1u : 0u) +
+           (frameGeneration == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u) +
            (levelMap == 1 ? 1u : 0u);
 }
 

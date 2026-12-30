@@ -1,6 +1,4 @@
-#include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include <TextLayout/FontFaceData.h>
 #include <TextLayout/FontTypes.h>
 
 using namespace rocks;
@@ -22,21 +20,6 @@ TEST(TextLayout_ComputeFontPixelSizeMatchesUnrealFormula) {
     CHECK(text::ComputeFontPixelSize(0.0f, 1.0f) == 0u);
     CHECK(text::ComputeFontPixelSize(-5.0f, 1.0f) == 0u);
     CHECK(text::ComputeFontPixelSize(24.0f, -1.0f) == 0u);
-}
-
-TEST(TextLayout_FontFaceDataCopiesBytes) {
-    SystemAllocator allocator;
-    uint8 bytes[] = {1, 2, 3, 4};
-    auto data = text::FontFaceData::TryCreate(allocator, Span<const uint8>(bytes, sizeof(bytes)));
-    CHECK(static_cast<bool>(data));
-    if (data) {
-        bytes[0] = 9;
-        CHECK(data.Value()->Bytes().Size() == 4u);
-        CHECK(data.Value()->Bytes()[0] == 1u && data.Value()->Bytes()[3] == 4u);
-    }
-
-    auto empty = text::FontFaceData::TryCreate(allocator, Span<const uint8>());
-    CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace font_types_tests_file

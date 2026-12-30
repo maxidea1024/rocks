@@ -132,6 +132,10 @@ Result<void> BuildStaticMeshShape(CookContext& context, const StaticMeshBuildRes
                                   const VirtualGeometrySettings& settings,
                                   Span<const MeshDisplacementSource> displacement,
                                   MeshPolyteBuild& out) noexcept {
+    if (auto checked = CheckPolyteSettings(context, settings); !checked) {
+        return checked;
+    }
+
     const int32 channel = settings.displacementUvChannel;
     if (!displacement.IsEmpty() &&
         (channel < 0 || static_cast<uint32>(channel) >= mesh.texCoordChannels)) {
@@ -159,10 +163,6 @@ Result<void> CookStaticMeshPolyte(CookContext& context, NamePool& names,
     const bool draws = CooksMeshPolyte(*context.profile, input.settings);
     if (!draws && input.displacement.IsEmpty()) {
         return Result<void>::Success();
-    }
-
-    if (draws) {
-        ReportPolyteSettings(context, input.settings);
     }
 
     ReferencedMeshInput source;

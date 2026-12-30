@@ -881,6 +881,12 @@
     "MeshEditor.Details.Polyte.PositionToolTip": {
       "source": "Precision of vertex positions."
     },
+    "MeshEditor.Details.Polyte.RayBackUpToolTip": {
+      "source": "How far behind the voxel each ray starts, in voxel sizes. Rays blocked before they reach the voxel are not counted."
+    },
+    "MeshEditor.Details.Polyte.RaysToolTip": {
+      "source": "Rays traced per voxel to measure how much it covers. Rounded up to a multiple of 16, at most 1024. With 1 ray, coverage is not measured."
+    },
     "MeshEditor.Details.Polyte.ResidencyFull": {
       "source": "Full"
     },
@@ -890,14 +896,26 @@
     "MeshEditor.Details.Polyte.ResidencyToolTip": {
       "source": "How much of the mesh always stays in memory. The rest is streamed. Higher values use more memory but reduce pop-in while streaming."
     },
+    "MeshEditor.Details.Polyte.SeparableToolTip": {
+      "source": "Traces rays only along the three axes. Suits meshes made of axis-aligned walls."
+    },
+    "MeshEditor.Details.Polyte.ShapeToolTip": {
+      "source": "How distant levels keep the shape of the mesh. Voxelize suits foliage and other meshes made of many separate pieces, not meshes with large connected surfaces. Distant voxels do not follow World Position Offset, so animate wind with bones instead."
+    },
     "MeshEditor.Details.Polyte.TangentToolTip": {
       "source": "Precision of vertex tangents."
     },
     "MeshEditor.Details.Polyte.TrimToolTip": {
       "source": "Removes all detail with less than this error, relative to the size of the mesh. Increase it to save disk space."
     },
-    "MeshEditor.Details.Polyte.VoxelNotice": {
-      "source": "Voxels are not supported yet. The mesh is built with Preserve Area instead."
+    "MeshEditor.Details.Polyte.VoxelLevelToolTip": {
+      "source": "Levels from this one on are always voxels. 0 picks the better of triangles and voxels for every level."
+    },
+    "MeshEditor.Details.Polyte.VoxelNdfToolTip": {
+      "source": "Stores how the normals spread in each voxel."
+    },
+    "MeshEditor.Details.Polyte.VoxelOpacityToolTip": {
+      "source": "Stores how much each voxel covers instead of matching it with the number of voxels."
     },
     "MeshEditor.Details.Recompute.Blue": {
       "source": "Enabled using blue mask"
@@ -2388,6 +2406,9 @@
     },
     "StaticMeshEditor.Stats.PolyteTriangles": {
       "source": "Polyte Triangles: {Count}"
+    },
+    "StaticMeshEditor.Stats.PolyteVoxels": {
+      "source": "Polyte Voxels: {Voxels} in {Bricks} bricks and {Clusters} clusters"
     },
     "StaticMeshEditor.Stats.PositionPrecision": {
       "source": "Position Precision: {Value}"

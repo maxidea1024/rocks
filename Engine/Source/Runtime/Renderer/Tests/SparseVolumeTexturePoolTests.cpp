@@ -517,6 +517,9 @@ TEST(SparseVolumeTexturePool_MaterialReferences) {
     slot.texture = 0;
     REQUIRE(svtMaterial.ready);
     REQUIRE(svtMaterial.artifacts[0].textures.TryPushBack(slot));
+    material::MaterialTextureSample sample;
+    sample.kind = material::MaterialTextureSampleKind::NotSampled;
+    REQUIRE(svtMaterial.artifacts[0].textureSamples.TryPushBack(sample));
     const RenderMaterialId first{SlotHandle{0, 1}};
     const RenderMaterialId second{SlotHandle{1, 1}};
     const RenderSparseVolumeTextureId live[] = {Svt(2)};

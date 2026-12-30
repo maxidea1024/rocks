@@ -40,7 +40,7 @@ constexpr float GearSize = 52.0f;
 constexpr float GearIconSize = 28.0f;
 constexpr float OsdGap = 16.0f;
 constexpr float OsdStep = 26.0f;
-constexpr float PanelWidth = 820.0f;
+constexpr float PanelWidth = 920.0f;
 constexpr float PanelHeight = 724.0f;
 constexpr float PanelRadius = 30.0f;
 // 톱니 단추 위에 놓이게 가운데에서 올린다.
@@ -59,7 +59,7 @@ constexpr float RowTop = 156.0f;
 constexpr float RowStep = 42.0f;
 constexpr float RowHeight = 38.0f;
 constexpr float LabelX = 44.0f;
-constexpr float PreviousX = 436.0f;
+constexpr float PreviousX = 480.0f;
 constexpr float NextX = PanelWidth - LabelX;
 constexpr float ArrowSize = 34.0f;
 constexpr float ArrowIconSize = 20.0f;
@@ -70,8 +70,9 @@ constexpr float FootHeight = 40.0f;
 constexpr float FootGap = 14.0f;
 
 constexpr usize LabelLetters = 26;
-constexpr usize ValueLetters = 26;
-constexpr usize StatsLetters = 24;
+constexpr usize ValueLetters = 30;
+constexpr usize TabLetters = 12;
+constexpr usize StatsLetters = 32;
 constexpr usize SizesLetters = 44;
 
 constexpr uint64 RateNanoseconds = 400'000'000ull;
@@ -130,8 +131,16 @@ ui::CanvasSlot TabSlot(usize tab) noexcept {
 }
 
 // 상수 서식과 자리수가 정해진 값이라 실패하지 않는다.
-void AppendRate(FixedStringBuilder& text, float framesPerSecond) noexcept {
-    (void)text.TryAppendFormat("{} fps", static_cast<uint32>(framesPerSecond + 0.5f));
+// shown은 화면에 나온 프레임률이다. 생성 프레임이 있으면 그린 것과 나란히 쓴다.
+void AppendRate(FixedStringBuilder& text, float framesPerSecond, float shown) noexcept {
+    const uint32 rendered = static_cast<uint32>(framesPerSecond + 0.5f);
+    const uint32 displayed = static_cast<uint32>(shown + 0.5f);
+    if (displayed > rendered) {
+        (void)text.TryAppendFormat("{} / {} fps", rendered, displayed);
+        return;
+    }
+
+    (void)text.TryAppendFormat("{} fps", rendered);
 }
 
 void AppendTime(FixedStringBuilder& text, float framesPerSecond) noexcept {
@@ -286,7 +295,7 @@ Result<void> SkyCarrierGraphicsMenu::BuildPanel() noexcept {
             SharedPtr<ui::Button> button;
             made = AddButton(*panel_, TabSlot(tab), 0.5f * TabHeight, Command::Tab, tab, 0, button);
             if (made) {
-                made = AddLine(*panel_, 10, corner, 0.5f, tabs_[tab]);
+                made = AddLine(*panel_, TabLetters, corner, 0.5f, tabs_[tab]);
             }
         }
     }
@@ -472,7 +481,8 @@ void SkyCarrierGraphicsMenu::FindRows() noexcept {
     const auto options = SkyCarrierGraphicsOptions();
     optionCount_ = 0;
     for (usize option = 0; option < options.Size() && optionCount_ < MaxRows; ++option) {
-        if (options[option].tab == tab_ && graphics_.IsShown(option)) {
+        if ((options[option].tab == tab_ || options[option].alsoIn == tab_) &&
+            graphics_.IsShown(option)) {
             options_[optionCount_++] = option;
         }
     }
@@ -540,13 +550,18 @@ void SkyCarrierGraphicsMenu::MeasureFrame() noexcept {
     const uint64 now = platform::MonotonicNanoseconds();
     if (rateStart_ == 0) {
         rateStart_ = now;
+        rateGenerated_ = screen_.Renderer().GeneratedFrames();
         return;
     }
 
     ++rateFrames_;
     if (now - rateStart_ >= RateNanoseconds) {
-        framesPerSecond_ = static_cast<float>(rateFrames_ * NanosecondsPerSecond /
-                                              static_cast<double>(now - rateStart_));
+        const double perSecond = NanosecondsPerSecond / static_cast<double>(now - rateStart_);
+        const uint64 generated = screen_.Renderer().GeneratedFrames();
+        framesPerSecond_ = static_cast<float>(rateFrames_ * perSecond);
+        shownPerSecond_ =
+            static_cast<float>((rateFrames_ + (generated - rateGenerated_)) * perSecond);
+        rateGenerated_ = generated;
         rateStart_ = now;
         rateFrames_ = 0;
     }
@@ -568,7 +583,7 @@ void SkyCarrierGraphicsMenu::WriteStats() noexcept {
 
     char rateStorage[StatsLetters + 8];
     FixedStringBuilder rate{Span<char>(rateStorage)};
-    AppendRate(rate, framesPerSecond_);
+    AppendRate(rate, framesPerSecond_, shownPerSecond_);
     (void)rate.TryAppend("   ");
     AppendTime(rate, framesPerSecond_);
     const float right = PanelWidth - LabelX;
@@ -590,7 +605,7 @@ void SkyCarrierGraphicsMenu::WriteOsd(StringView sizes) noexcept {
     char storage[StatsLetters + 8];
     FixedStringBuilder text{Span<char>(storage)};
     if (rate) {
-        AppendRate(text, framesPerSecond_);
+        AppendRate(text, framesPerSecond_, shownPerSecond_);
     }
 
     if (rate && time) {
@@ -658,7 +673,10 @@ void SkyCarrierGraphicsMenu::WriteRows() noexcept {
                 value.color = Gold;
             }
 
-            row.value.Write(described.choices[choice].label, Vec2(middle, y), value);
+            char letters[ValueLetters];
+            FixedStringBuilder label{Span<char>(letters)};
+            graphics_.WriteLabel(option, choice, label);
+            row.value.Write(label.View(), Vec2(middle, y), value);
             continue;
         }
 

@@ -28,7 +28,7 @@ struct RadiaScene::FrameValues {
 namespace {
 
 constexpr uint32 RadiaMaxCards = 1u << 24;
-// RenderScene::MaterialStamp가 갖지 않는 값이다.
+// RenderScene::IndirectStamp가 갖지 않는 값이다.
 constexpr uint64 StaleMaterialStamp = NumericLimits<uint64>::Max();
 // 축이 직각인지와 배율이 같은지 보는 오차, 축 배율의 하한이다.
 constexpr double RadiaAxisTolerance = 1.0e-4;
@@ -451,7 +451,6 @@ Result<void> RadiaScene::UpdateRow(uint32 row, const RenderScene& scene,
 Result<void> RadiaScene::UpdateInstance(const SceneInstance& instance, const RadiaMeshCardSet& set,
                                         const RenderScene& scene, float minCardSize) noexcept {
     const uint32 row = instance.row;
-    const uint32 meshIndex = scene.Mesh(row).slot.index;
     const Mat4d localToWorld = SceneInstanceToWorld(scene, instance);
     const Vec3d scale = AxisLengths(localToWorld);
     const bool emissive = (scene.Flags(row) & RenderInstanceEmissiveLightSource) != 0;
@@ -460,7 +459,7 @@ Result<void> RadiaScene::UpdateInstance(const SceneInstance& instance, const Rad
     }
 
     uint32 index = groupOf_.Get(instance);
-    if (index != NoGroup && groups_[index].meshIndex != meshIndex) {
+    if (index != NoGroup && groups_[index].cardSerial != set.serial) {
         if (auto removed = RemoveGroup(index); !removed) {
             return removed;
         }
@@ -472,7 +471,7 @@ Result<void> RadiaScene::UpdateInstance(const SceneInstance& instance, const Rad
         index = CandidateCount();
         Group added;
         added.instance = instance;
-        added.meshIndex = meshIndex;
+        added.cardSerial = set.serial;
         if (auto pushed = groups_.TryPushBack(added); !pushed) {
             return pushed;
         }
@@ -668,7 +667,7 @@ Result<void> RadiaScene::CollectRemovals(const RenderScene& scene, const RadiaSc
 
         const uint64 stamp = placed.terrain
                                  ? input.terrains[groups_[owner].terrainIndex].contentStamp
-                                 : scene.MaterialStamp(placed.instance.row);
+                                 : scene.IndirectStamp(placed.instance.row);
         if (placed.materialStamp != stamp) {
             placed.materialStamp = stamp;
             const uint32 stale = input.settings.invalidation ? placed.cardCount : 0;
@@ -738,7 +737,7 @@ Result<void> RadiaScene::CollectPlacements(const RenderScene& scene, const Radia
 
         // 기다리는 머티리얼이 있으면 빈 카드를 찍지 않도록 미룬다.
         const RenderInstanceGroup* instances = scene.InstanceGroup(row);
-        if (scene.HasWaitingSections(row) ||
+        if (scene.HasWaitingIndirectSections(row) ||
             (instances != nullptr && !reaches(BoxOf(scene.WorldBounds(row))))) {
             continue;
         }
@@ -821,7 +820,8 @@ Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& sc
     const SceneInstance instance = group.instance;
     const RadiaTerrain* const terrain =
         group.terrain ? &input.terrains[group.terrainIndex] : nullptr;
-    const RadiaMeshCardSet* set = terrain == nullptr ? meshes.Find(group.meshIndex) : nullptr;
+    const RadiaMeshCardSet* set =
+        terrain == nullptr ? meshes.Find(scene.Mesh(instance.row).slot.index) : nullptr;
     const Mat4d localToWorld =
         terrain != nullptr ? terrain->localToWorld : SceneInstanceToWorld(scene, instance);
     const Vec3d scale = AxisLengths(localToWorld);
@@ -868,7 +868,7 @@ Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& sc
     const uint32 index = slot.Value();
     RadiaMeshCards& placed = meshCards_[index];
     placed.instance = instance;
-    placed.meshIndex = group.meshIndex;
+    placed.cardSerial = group.cardSerial;
     placed.terrain = terrain != nullptr;
     placed.terrainGpuRow = terrain != nullptr ? terrain->gpuRow : 0;
     placed.terrainCastsShadow = terrain != nullptr && terrain->castShadow;
@@ -879,7 +879,7 @@ Result<void> RadiaScene::PlaceMeshCards(uint32 groupIndex, const RenderScene& sc
     placed.firstCard = first.Value();
     placed.cardCount = count;
     placed.materialStamp =
-        terrain != nullptr ? terrain->contentStamp : scene.MaterialStamp(instance.row);
+        terrain != nullptr ? terrain->contentStamp : scene.IndirectStamp(instance.row);
     placed.instanceValues = terrain != nullptr ? 0 : InstanceValuesOf(scene, instance);
     SetTransform(placed, localToWorld, scale);
     group.meshCards = index;
@@ -1029,6 +1029,11 @@ Result<void> RadiaScene::SelectDetailPages(const RadiaSceneInput& input) noexcep
 
     if (auto counted = feedbackPages_.Count(feedback_.View(), cache_); !counted) {
         return counted;
+    }
+
+    // 원한 단계가 거칠어도 읽는 것은 가장 고운 페이지다. 그것이 묵어서 버려지면 화면이 바뀐다.
+    for (const uint32 page : feedbackPages_.ReadPages()) {
+        cache_.MarkRead(page, input.frame);
     }
 
     const double elements =

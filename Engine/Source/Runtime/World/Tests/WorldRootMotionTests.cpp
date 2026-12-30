@@ -7,9 +7,13 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Movement/IRootMotionProvider.generated.h>
+#include <World/Movement/IRootMotionModifier.generated.h>
+#include <World/Movement/RootMotionModifierContext.h>
 #include <World/Movement/RootMotionMove.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/RootMotionModifierFixture.generated.h>
+#include <WorldTestFixtures/RootMotionModifierFixture.h>
 #include <WorldTestFixtures/RootMotionFixture.generated.h>
 #include <WorldTestFixtures/RootMotionFixture.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -20,6 +24,7 @@ namespace rocks::test {
 namespace world_root_motion_tests_file {
 
 using world_fixture::RootMotionFixture;
+using world_fixture::RootMotionModifierFixture;
 
 constexpr double Tolerance = 1.0e-4;
 
@@ -39,6 +44,12 @@ Transform3f Motion(const Vec3& translation, float yawDegrees = 0.0f) noexcept {
     motion.rotation =
         Quat::FromUnitAxisAngle(Vec3(0.0f, 0.0f, 1.0f), math::DegreesToRadians(yawDegrees));
     return motion;
+}
+
+// 비트까지 같은지다.
+bool IsSame(const Transform3f& left, const Transform3f& right) noexcept {
+    return left.translation == right.translation && left.rotation == right.rotation &&
+           left.scale == right.scale;
 }
 
 class PlainActor final : public Actor {
@@ -145,6 +156,100 @@ TEST(WorldRootMotion_Advances) {
     CHECK(motion->translation.x == 5.0f);
     CHECK(!AdvanceRootMotion(world, plain.Value(), 0.5));
     CHECK(!AdvanceRootMotion(world, {}, 0.5));
+}
+
+// 수정자가 없으면 이동에 배율만 곱한다. 회전과 scale은 비트까지 그대로다.
+TEST(WorldRootMotion_WithoutModifier) {
+    Rig rig;
+    REQUIRE(rig.ready && !rig.Add(true).IsNull());
+    const Transform3f motion = Motion(Vec3(10.1f, -3.3f, 0.7f), 33.0f);
+    RootMotionModifierContext context;
+    CHECK(IsSame(ModifyRootMotion(*rig.world, rig.actor, context, motion), motion));
+    context.translationScale = 1.7;
+    const Transform3f scaled = ModifyRootMotion(*rig.world, rig.actor, context, motion);
+    CHECK(scaled.translation == motion.translation * 1.7f && scaled.rotation == motion.rotation &&
+          scaled.scale == motion.scale);
+    CHECK(ModifyRootMotion(*rig.world, {}, context, motion).translation == scaled.translation);
+}
+
+// 목록에서 가장 앞의 살아 있는 수정자 하나에 받은 값을 그대로 넘긴다. 배율은 곱하지 않는다.
+TEST(WorldRootMotion_Modifier) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    World& world = *rig.world;
+    const ObjectHandle provider = rig.Add(true);
+    auto first = world.AddComponent<RootMotionModifierFixture>(rig.actor);
+    auto second = world.AddComponent<RootMotionModifierFixture>(rig.actor);
+    REQUIRE(!provider.IsNull() && first && second);
+    REQUIRE(world.With<RootMotionModifierFixture>(
+        first.Value(),
+        [](RootMotionModifierFixture& value) noexcept { value.added = Vec3(1.0f, 0.0f, 0.0f); }));
+    REQUIRE(world.With<RootMotionModifierFixture>(
+        second.Value(),
+        [](RootMotionModifierFixture& value) noexcept { value.added = Vec3(0.0f, 1.0f, 0.0f); }));
+    RootMotionModifierContext context;
+    context.provider = provider;
+    context.deltaSeconds = 0.25;
+    context.translationScale = 3.0;
+    context.up = Vec3d(0.0, 1.0, 0.0);
+    context.appliesHeight = false;
+    const Transform3f motion = Motion(Vec3(10.0f, 0.0f, 0.0f), 20.0f);
+    const Transform3f modified = ModifyRootMotion(world, rig.actor, context, motion);
+    CHECK(modified.translation == Vec3(11.0f, 0.0f, 0.0f) && modified.rotation == motion.rotation);
+    CHECK(world.With<RootMotionModifierFixture>(
+        first.Value(), [&](const RootMotionModifierFixture& value) noexcept {
+            const RootMotionModifierContext& seen = value.lastContext;
+            CHECK(value.calls == 1 && IsSame(value.lastMotion, motion));
+            CHECK(seen.provider == provider && seen.deltaSeconds == 0.25 &&
+                  seen.translationScale == 3.0 && seen.up == context.up && !seen.appliesHeight);
+        }));
+    // 파괴를 기다리는 것은 건너뛰고, 고치는 도중에 스스로를 없애도 고친 값을 받는다.
+    REQUIRE(world.DestroyComponent(first.Value()));
+    struct Target {
+        World* world;
+        ObjectHandle component;
+    } target{&world, second.Value()};
+    REQUIRE(world.With<RootMotionModifierFixture>(
+        second.Value(), [&](RootMotionModifierFixture& value) noexcept {
+            CHECK(value.calls == 0);
+            value.hookUser = &target;
+            value.hook = [](void* user) noexcept {
+                const Target& own = *static_cast<Target*>(user);
+                CHECK(own.world->DestroyComponent(own.component));
+            };
+        }));
+    CHECK(ModifyRootMotion(world, rig.actor, context, motion).translation ==
+          Vec3(10.0f, 1.0f, 0.0f));
+    CHECK(ModifyRootMotion(world, rig.actor, context, motion).translation ==
+          Vec3(30.0f, 0.0f, 0.0f));
+}
+
+// 꺼졌거나 아직 등록되지 않은 수정자는 건너뛰고 그 뒤의 것을 부른다.
+TEST(WorldRootMotion_ModifierNotWorking) {
+    Rig rig;
+    REQUIRE(rig.ready);
+    World& world = *rig.world;
+    auto unfinished = world.AddComponentDeferred<RootMotionModifierFixture>(rig.actor);
+    auto disabled = world.AddComponent<RootMotionModifierFixture>(rig.actor);
+    auto working = world.AddComponent<RootMotionModifierFixture>(rig.actor);
+    REQUIRE(unfinished && disabled && working);
+    REQUIRE(world.With<RootMotionModifierFixture>(
+        disabled.Value(),
+        [](RootMotionModifierFixture& value) noexcept { return value.SetEnabled(false); }));
+    const auto calls = [&](ObjectHandle component) noexcept {
+        uint32 count = 0;
+        CHECK(world.With<RootMotionModifierFixture>(
+            component,
+            [&](const RootMotionModifierFixture& value) noexcept { count = value.calls; }));
+        return count;
+    };
+    const Transform3f motion = Motion(Vec3(10.0f, 0.0f, 0.0f), 20.0f);
+    (void)ModifyRootMotion(world, rig.actor, {}, motion);
+    CHECK(calls(unfinished.Value()) == 0 && calls(disabled.Value()) == 0 &&
+          calls(working.Value()) == 1);
+    REQUIRE(world.FinishAddingComponent(unfinished.Value()));
+    (void)ModifyRootMotion(world, rig.actor, {}, motion);
+    CHECK(calls(unfinished.Value()) == 1 && calls(working.Value()) == 1);
 }
 
 // 손으로 구한 값과 비교한다.

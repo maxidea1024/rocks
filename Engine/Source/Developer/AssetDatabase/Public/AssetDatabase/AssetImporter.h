@@ -42,6 +42,8 @@ inline constexpr usize ImportNumberDigits = 9;
 // 임포트 실행 하나(구성원 하나, 그리고 묶음 전체의 서로 다른 대상 합)가 EditAsset으로 고칠 수
 // 있는 다른 에셋 수 상한이다(7.1절 20 A2f4).
 inline constexpr usize MaxImportEditedAssets = 64;
+// 임포트 하나가 만들 수 있는 독립 에셋(AssetImportContext::CreateCompanion) 수 상한이다.
+inline constexpr usize MaxImporterCompanions = 8;
 
 // 명령 예약 이름이다(13절 — 옵션 필드 이름이 될 수 없다, 대소문자 무시). asset-id·output-asset-id는
 // id 지정 임포트(7.1절 22 A2g)다.
@@ -206,6 +208,14 @@ struct ROCKS_ASSETDATABASE_API AssetImportInspection {
 // 임포트 창의 내용이다(AssetDatabase/AssetImportPreview.h).
 struct AssetImportOptionPreview;
 
+// 독립 에셋의 이름이 이미 찼을 때다(AssetImportContext::CreateCompanion).
+enum class AssetImportCompanionName : uint8 {
+    // 다음 빈 이름으로 만든다(`_Font`, `_Font1`, …).
+    Unique,
+    // 만들지 않는다.
+    SkipExisting,
+};
+
 // 임포터가 받는 문맥이다(서비스가 구현한다 — AssetService::Import·Reimport). 소유 스레드에서
 // Import 호출 동안만 쓴다.
 class AssetImportContext {
@@ -256,6 +266,32 @@ public:
     // InvalidArgument, 경로 규칙 InvalidPath / InvalidArgument, 점유(색인·디스크·저장하지 않은 새
     // 패키지·별칭) DuplicatePath / AlreadyExists, 패키지 만들기·열기의 오류, 할당 실패.
     virtual Result<ObjectHandle> Output(StringView key, TypeId type) noexcept = 0;
+    // 새 임포트와 함께 처음 한 번 만드는 독립 에셋이다(Docs/Design/Font 14.3절 — 글꼴 파일의 Font).
+    // 경로는 `<주 출력 경로><suffix>`이고, 이름이 길면 주 출력 이름 쪽을 줄인다. Output과 달리
+    // 임포트 기록에 묶이지 않는다: 새로 만들기로 만든 에셋과 같아서 재임포트가 건드리지 않고, 주
+    // 출력과 따로 지우고 고친다. 주 출력 뒤에 저장하므로 주 출력을 Hard로 가리켜도 된다. bulk는
+    // 더할 수 없다(AddBulk는 Output이 준 것만 받는다).
+    //
+    // 돌려주는 것은 대표 에셋이다. naming이 SkipExisting이고 이름이 찼으면 null이다(만들지 않고
+    // 성공). 오류: 재임포트·주 출력을 받기 전·suffix 규칙(Output의 key와 같다)·개수
+    // MaxImporterCompanions·type(추상 아닌 에셋 클래스) 위반 InvalidArgument, 모르는 type NotFound,
+    // 경로에 붙일 자리가 없음 InvalidPath / InvalidArgument, 빈 이름을 찾지 못함 DuplicatePath /
+    // AlreadyExists, 할당 실패, 지원하지 않는 문맥(기본 구현) Unsupported.
+    //
+    // 사용 예:
+    //   if (!context.IsReimport()) {
+    //       auto font = context.CreateCompanion("_Font", GeneratedType<Font>::Id(),
+    //                                           AssetImportCompanionName::Unique);
+    //       if (!font) { return Result<void>::Failure(font.Error()); }
+    //       …font.Value()가 주 출력을 가리키게 채운다…
+    //   }
+    virtual Result<ObjectHandle> CreateCompanion(StringView suffix, TypeId type,
+                                                 AssetImportCompanionName naming) noexcept {
+        (void)suffix;
+        (void)type;
+        (void)naming;
+        return Result<ObjectHandle>::Failure(ErrorCode::Unsupported);
+    }
     // output(Output이 준 대표 에셋)의 패키지에 저장하지 않은 bulk를 더한다(BulkDataRef 필드에
     // 넣는다). 오류: Output이 주지 않은 객체 InvalidArgument, 그 출력에 더한 합이 패키지 파일 상한
     // (AssetServiceConfig::importBulkBytes)을 넘음 CapacityExceeded, 저장하지 않은 bulk의 임시 파일

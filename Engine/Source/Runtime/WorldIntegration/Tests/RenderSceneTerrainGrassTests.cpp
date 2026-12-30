@@ -276,7 +276,7 @@ TEST(WorldIntegration_TerrainGrassMapNeedsItsTextures) {
     FakeResources& resources = grass.rig.resources;
     // 첫 칸은 비어 있다.
     const AssetId assets[] = {AssetId{}, FlatAsset};
-    REQUIRE(resources.AcquireTexture(FlatAsset));
+    REQUIRE(resources.AcquireTexture(FlatAsset, TextureUserKind::Streamed));
     render::RenderTextureRef slots[] = {{}, {resources.TextureSlot(FlatAsset)}};
     render::RenderMaterialDesc desc = resources.materialDesc;
     desc.textures = slots;
@@ -310,6 +310,57 @@ TEST(WorldIntegration_TerrainGrassMapNeedsItsTextures) {
     texture.textureState = TextureRenderState::Ready;
     slots[1] = {resources.TextureSlot(FlatAsset)};
     CHECK(answer() == ErrorCode::None);
+}
+
+// 화면에는 그릴 수 있어도 덜 올라온 텍스처로는 그리지 않는다. 요청하는 동안 전체 mip을 요구하고,
+// 요청이 끊기면 푼다.
+TEST(WorldIntegration_TerrainGrassMapNeedsEveryMip) {
+    GrassRig grass;
+    REQUIRE(grass.Begin());
+    FakeResources& resources = grass.rig.resources;
+    const AssetId assets[] = {FlatAsset, FlatAsset};
+    REQUIRE(resources.AcquireTexture(FlatAsset, TextureUserKind::Streamed));
+    render::RenderTextureRef slots[] = {{resources.TextureSlot(FlatAsset)},
+                                        {resources.TextureSlot(FlatAsset)}};
+    render::RenderMaterialDesc desc = resources.materialDesc;
+    desc.textures = slots;
+    desc.referencedTextureCount = 2;
+    grass.Material().desc = &desc;
+    grass.Material().textures = assets;
+    FakeResources::Entry& texture = resources.Ensure(FlatAsset);
+    texture.textureState = TextureRenderState::Ready;
+    texture.textureTailOnly = true;
+    const auto fullUsers = [&texture]() noexcept { return texture.users - texture.streamedUsers; };
+    REQUIRE(grass.Send() == 0);
+    CHECK(fullUsers() == 0);
+    // 같은 텍스처를 두 칸에서 읽고 여러 번 물어도 요구는 하나다.
+    for (uint32 attempt = 0; attempt < 3; ++attempt) {
+        const uint32 request = grass.Request();
+        CHECK(grass.Send() == 0 && grass.TakeOnly(request) == ErrorCode::NotReady);
+        CHECK(fullUsers() == 1);
+    }
+
+    // 다 올리지 못했다.
+    texture.textureTailFailed = true;
+    const uint32 failed = grass.Request();
+    CHECK(grass.Send() == 0 && grass.TakeOnly(failed) == ErrorCode::DependencyFailed);
+    texture.textureTailFailed = false;
+    texture.textureTailOnly = false;
+    (void)grass.Request();
+    CHECK(grass.Send() == 1);
+
+    // 마지막 요청 뒤 120프레임까지 잡고 있는다. 놓는 것은 다음 lane 표지 뒤다.
+    for (uint32 frame = 0; frame < 120; ++frame) {
+        REQUIRE(grass.Send() == 0);
+    }
+
+    REQUIRE(grass.rig.Settle());
+    REQUIRE(grass.rig.connection->PendingReleases() == 0);
+    CHECK(fullUsers() == 1);
+    REQUIRE(grass.Send() == 0);
+    REQUIRE(grass.rig.Settle());
+    grass.rig.connection->Update();
+    CHECK(fullUsers() == 0 && texture.streamedUsers == 1);
 }
 
 // 물리 머티리얼 번호를 청하면 마지막 장의 R이 번호로 온다. weight 없이도 청한다.

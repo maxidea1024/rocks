@@ -420,6 +420,39 @@ TEST(Renderer_ReflectionCaptureBoxLookup) {
                                                Vec3d(2.0, -3.0, 0.5)) == 3.0);
 }
 
+// 첫 적재 뒤에 더한 capture는 예산만큼만 찍고 남은 수를 알린다. 바뀔 때만 그리는 화면은 이 수를
+// 보고 다 찍을 때까지 더 그린다.
+TEST(Renderer_ReflectionCapturePlanReportsCapturesLeft) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    const RenderReflectionCaptureAdd first[] = {{Capture(0), Sphere(100.0)},
+                                                {Capture(1), Sphere(100.0)}};
+    SceneChangeList changes;
+    changes.reflectionCaptureAdds = first;
+    Apply(table, changes);
+    // 첫 적재분은 예산과 상관없이 모두 찍는다.
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.Size() == 2 && table.CapturesLeft() == 0);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+
+    const RenderReflectionCaptureAdd more[] = {
+        {Capture(2), Sphere(100.0)}, {Capture(3), Sphere(100.0)}, {Capture(4), Sphere(100.0)}};
+    changes.reflectionCaptureAdds = more;
+    Apply(table, changes);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.Size() == 1 && table.CapturesLeft() == 2);
+    // 찍기를 미룬 프레임은 더 그려도 나아지지 않으므로 0이다.
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, false), plan));
+    CHECK(plan.captures.IsEmpty() && table.CapturesLeft() == 0);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.Size() == 1 && table.CapturesLeft() == 1);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.Size() == 1 && table.CapturesLeft() == 0);
+    REQUIRE(table.PlanCaptures(PlanInputs(false, 0.0, 8, 1, true), plan));
+    CHECK(plan.captures.IsEmpty() && table.CapturesLeft() == 0);
+}
+
 TEST(Renderer_ReflectionCaptureComposite) {
     // 같은 점을 덮는 sphere 둘(작은 것 먼저 — 정렬 순서)과 반경 밖 하나.
     ReflectionCaptureShading captures[3];
@@ -880,6 +913,149 @@ TEST(Renderer_ReflectionCaptureContinuous) {
     CHECK(plan.captures.IsEmpty());
 }
 
+// 텍스처의 큰 mip을 기다리기(Docs/Design/TextureStreaming 5.7.7절): 한 번도 찍지 않은 장면
+// capture만 미룬다. 기다리는 동안 첫 적재는 끝난 것이 아니므로, 끝난 프레임에 예산과 상관없이 모두
+// 찍는다.
+TEST(Renderer_ReflectionCaptureWaitsForTextures) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    RenderReflectionCaptureDesc specified = Sphere(100.0);
+    specified.source = render::RenderReflectionCaptureSource::SpecifiedCubemap;
+    specified.cubemap = render::RenderTextureRef{SlotHandle{7, 1}};
+    specified.cubemapMips = 3;
+    const RenderReflectionCaptureAdd adds[] = {
+        {Capture(0), SphereAt(0.0)}, {Capture(1), specified}, {Capture(2), SphereAt(2000.0)}};
+    SceneChangeList first;
+    first.reflectionCaptureAdds = adds;
+    Apply(table, first);
+    render::ReflectionCapturePlanInputs inputs = AnimatedInputs(0.1f);
+    inputs.texturesSettling = true;
+    // 적재 중에는 텍스처를 기다린다고 하지 않는다.
+    inputs.allowCapture = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.waitingForTextures == 0 && !plan.textureWaitStarted);
+    inputs.allowCapture = true;
+    // 지정 cube는 텍스처와 상관없이 찍는다.
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.captures.Size() == 1);
+    CHECK(plan.captures[0].row == 1 && plan.shadingRows.Size() == 1);
+    CHECK(plan.waitingForTextures == 2 && plan.textureWaitStarted);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty() && plan.waitingForTextures == 2 && !plan.textureWaitStarted);
+    inputs.texturesSettling = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.Size() == 2 && plan.shadingRows.Size() == 3);
+    CHECK(plan.waitingForTextures == 0);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty());
+
+    // 이미 찍은 것의 다시 찍기와 바뀐 sky는 기다리지 않는다.
+    inputs.texturesSettling = true;
+    const render::RenderReflectionCaptureRefresh requests[] = {{Capture(2)}};
+    RefreshCaptures(table, requests);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 2);
+    inputs.capturesPerFrame = 0;
+    inputs.skyLightPresent = true;
+    inputs.skyDistanceThreshold = 1000.0;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.recaptureAll && plan.captures.Size() == 3 && plan.waitingForTextures == 0);
+}
+
+// 다시 찍은 그림이 모자라 되돌린 capture(MarkNotCaptured)도 보이던 것이면 텍스처를 기다리지 않는다.
+// 기다리면 그동안 반사가 사라진다. 처음 찍은 그림이 바로 모자랐던 것은 보인 적이 없으므로 기다린다.
+TEST(Renderer_ReflectionCaptureRetriesWhileTexturesSettle) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    const RenderReflectionCaptureAdd adds[] = {{Capture(0), SphereAt(0.0)}};
+    SceneChangeList first;
+    first.reflectionCaptureAdds = adds;
+    Apply(table, first);
+    render::ReflectionCapturePlanInputs inputs = AnimatedInputs(0.1f);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.captures.Size() == 1);
+    table.MarkNotCaptured(0);
+    inputs.texturesSettling = true;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty() && plan.shadingRows.IsEmpty() && plan.waitingForTextures == 1);
+    inputs.texturesSettling = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.captures.Size() == 1);
+
+    // 다음 계획까지 남았으므로 보였다. 두 번 이어서 모자라도 바로 다시 찍는다.
+    inputs.texturesSettling = true;
+    const render::RenderReflectionCaptureRefresh requests[] = {{Capture(0)}};
+    RefreshCaptures(table, requests);
+    for (uint32 attempt = 0; attempt < 3; ++attempt) {
+        REQUIRE(table.PlanCaptures(inputs, plan));
+        CHECK(plan.captures.Size() == 1 && plan.shadingRows.Size() == 1);
+        CHECK(plan.waitingForTextures == 0);
+        table.MarkNotCaptured(0);
+    }
+
+    // 지우고 같은 자리에 넣은 것은 새것이다.
+    const render::RenderReflectionCaptureId removes[] = {Capture(0)};
+    RenderReflectionCaptureAdd again{Capture(0), SphereAt(0.0)};
+    again.id.slot.generation = 2;
+    SceneChangeList changes;
+    changes.reflectionCaptureRemoves = removes;
+    changes.reflectionCaptureAdds = Span<const RenderReflectionCaptureAdd>(&again, 1);
+    Apply(table, changes);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty() && plan.waitingForTextures == 1);
+}
+
+// 한도 밖으로 밀려 slot을 놓은 capture는 보여 줄 그림이 없다. 돌아오면 새것처럼 텍스처를 기다린다.
+TEST(Renderer_ReflectionCaptureWaitsAgainAfterLosingItsSlot) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    FillCapturedTable(table, plan, false);
+    render::ReflectionCapturePlanInputs inputs = AnimatedInputs(0.1f);
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.captures.IsEmpty() && plan.shadingRows.Size() == 3);
+    const uint32 limit = inputs.limit;
+    inputs.limit = 2;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    REQUIRE(plan.shadingRows.Size() == 2 && plan.dropped == 1);
+    inputs.limit = limit;
+    inputs.texturesSettling = true;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.IsEmpty() && plan.waitingForTextures == 1);
+    CHECK(plan.shadingRows.Size() == 2);
+    inputs.texturesSettling = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.Size() == 1 && plan.shadingRows.Size() == 3);
+}
+
+// 새 capture가 텍스처를 기다리는 동안에도 계속 찍기는 이미 찍은 것끼리 돈다.
+TEST(Renderer_ReflectionCaptureContinuesWhileTexturesSettle) {
+    SystemAllocator allocator;
+    ReflectionCaptureTable table(allocator);
+    render::ReflectionCapturePlan plan(allocator);
+    FillCapturedTable(table, plan, true);
+    RenderReflectionCaptureAdd late{Capture(3), SphereAt(3000.0)};
+    late.desc.runtimeCapture = true;
+    SceneChangeList changes;
+    changes.reflectionCaptureAdds = Span<const RenderReflectionCaptureAdd>(&late, 1);
+    Apply(table, changes);
+    render::ReflectionCapturePlanInputs inputs = AnimatedInputs(0.1f);
+    inputs.continuous = true;
+    inputs.texturesSettling = true;
+    for (uint32 frame = 0; frame < 6; ++frame) {
+        REQUIRE(table.PlanCaptures(inputs, plan));
+        REQUIRE(plan.captures.Size() == 1);
+        CHECK(plan.captures[0].row == frame % 3 && plan.waitingForTextures == 1);
+        CHECK(plan.textureWaitStarted == (frame == 0));
+    }
+
+    inputs.texturesSettling = false;
+    REQUIRE(table.PlanCaptures(inputs, plan));
+    CHECK(plan.captures.Size() == 1 && plan.captures[0].row == 3);
+}
+
 // 실행 중 capture 값(53.9절): 켠 capture의 face view만 먼 거리와 sky light 배율을 받는다.
 TEST(Renderer_ReflectionCaptureRuntimeViews) {
     SystemAllocator allocator;
@@ -1089,6 +1265,38 @@ TEST(Renderer_SkyLightSceneCaptureViews) {
     REQUIRE(apply(loading));
     CHECK(renderer.SkyLight().sceneCapture && !renderer.SkyLight().captureViews);
     CHECK(SkyCaptureViews(renderer) == 0);
+    REQUIRE(apply(render::SceneChangeList{}));
+    CHECK(renderer.SkyLight().captureViews);
+
+    // 텍스처의 큰 mip이 올라오는 중이어도 보이던 sky는 바로 찍는다: 바뀌었을 때와, 찍은 것이 모자라
+    // 다시 찍을 때다(TextureStreaming 5.7.7절).
+    render::SceneChangeList sharpening = withSky(brighter);
+    sharpening.texturesSettling = true;
+    REQUIRE(apply(sharpening));
+    CHECK(renderer.SkyLight().captureViews);
+    renderer.RetrySkyLightCapture(scene, render::SkyLightCaptureRetry::SkippedMeshes);
+    sharpening = render::SceneChangeList{};
+    sharpening.texturesSettling = true;
+    REQUIRE(apply(sharpening));
+    CHECK(renderer.SkyLight().captureViews);
+    renderer.RetrySkyLightCapture(scene, render::SkyLightCaptureRetry::CubeMissing);
+    REQUIRE(apply(sharpening));
+    CHECK(renderer.SkyLight().captureViews);
+
+    // 새 sky는 기다린다. 처음 찍은 것이 바로 모자랐으면 보인 적이 없으므로 또 기다린다.
+    REQUIRE(apply(withSky(render::RenderSkyLightDesc{})));
+    CHECK(!renderer.SkyLight().present);
+    sharpening = withSky(moved);
+    sharpening.texturesSettling = true;
+    REQUIRE(apply(sharpening));
+    CHECK(renderer.SkyLight().sceneCapture && !renderer.SkyLight().captureViews);
+    REQUIRE(apply(render::SceneChangeList{}));
+    CHECK(renderer.SkyLight().captureViews);
+    renderer.RetrySkyLightCapture(scene, render::SkyLightCaptureRetry::SkippedMeshes);
+    sharpening = render::SceneChangeList{};
+    sharpening.texturesSettling = true;
+    REQUIRE(apply(sharpening));
+    CHECK(!renderer.SkyLight().captureViews);
     REQUIRE(apply(render::SceneChangeList{}));
     CHECK(renderer.SkyLight().captureViews);
 

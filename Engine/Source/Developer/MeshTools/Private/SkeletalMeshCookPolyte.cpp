@@ -139,7 +139,10 @@ Result<void> CookSkinnedMeshPolyte(CookContext& context, NamePool& names,
         return Result<void>::Success();
     }
 
-    ReportPolyteSettings(context, input.settings);
+    if (auto checked = CheckPolyteSettings(context, input.settings); !checked) {
+        return checked;
+    }
+
     PolyteCookQuery query;
     query.key = input.key;
     query.sectionCount = static_cast<uint32>(input.lod->sections.Size());

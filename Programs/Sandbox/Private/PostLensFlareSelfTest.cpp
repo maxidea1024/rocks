@@ -35,6 +35,10 @@ constexpr IntVec2 BokehSize(8, 8);
 // 대상이 R11G11B10Float라 밝은 값 하나의 간격이 1.2%다. 섞을 때 버림을 하는 장치(WARP)는 한 간격
 // 넘게 어둡다.
 constexpr double Tolerance = 0.02;
+// 화면 전체가 밝으면 한 픽셀에 보케가 수백 겹 쌓여 half 반올림 오차가 커진다.
+constexpr double FloodTolerance = 0.06;
+// 칸으로 묶은 그림과 texel마다 그린 그림의 차이다.
+constexpr double GroupingTolerance = 0.05;
 
 struct Case {
     const char* label;
@@ -46,12 +50,17 @@ struct Case {
     bool bloom;
     bool threshold;
     float intensity;
+    // 화면 전체를 한 밝기로 채운다. 원판 마스크 때문에 가운데는 문턱을 넘고 구석은 넘지 않는다.
+    bool flood = false;
 };
 
 constexpr Case Cases[] = {{"high, built-in bokeh", 3, 9.0f, false, true, false, 2.0f},
                           {"medium, authored bokeh, no bloom", 2, 17.0f, true, false, false, 2.0f},
                           {"low, authored bokeh", 1, 37.0f, true, true, false, 2.0f},
                           {"bloom threshold", 3, 9.0f, true, true, true, 2.0f},
+                          {"cells of 2", 3, 43.0f, true, true, false, 2.0f},
+                          {"cells of 4, built-in bokeh", 3, 61.0f, false, true, false, 2.0f},
+                          {"bright everywhere", 3, 43.0f, true, true, false, 2.0f, true},
                           {"off", 3, 9.0f, true, true, false, 0.0f}};
 
 struct Images {
@@ -84,8 +93,8 @@ struct Context {
     render::PostChainShaders chain{};
 };
 
-// 어두운 바탕에 크기와 색이 다른 밝은 점 넷이다. 하나는 화면 모서리에 있다.
-bool BuildImages(Images& out) noexcept {
+// 어두운 바탕에 크기와 색이 다른 밝은 점 넷이다. 하나는 화면 모서리에 있다. flood면 한 색이다.
+bool BuildImages(Images& out, bool flood) noexcept {
     if (!out.scene.Resize(RenderSize, true) || !out.bokeh.Resize(BokehSize, true)) {
         return false;
     }
@@ -104,8 +113,14 @@ bool BuildImages(Images& out) noexcept {
     for (int32 y = 0; y < RenderSize.y; ++y) {
         for (int32 x = 0; x < RenderSize.x; ++x) {
             float color[4] = {0.25f, 0.125f, 0.5f, 1.0f};
+            if (flood) {
+                color[0] = 24.0f;
+                color[1] = 16.0f;
+                color[2] = 8.0f;
+            }
+
             for (const Spot& spot : Spots) {
-                if (x >= spot.x && y >= spot.y && x < spot.x + spot.size &&
+                if (!flood && x >= spot.x && y >= spot.y && x < spot.x + spot.size &&
                     y < spot.y + spot.size) {
                     color[0] = spot.color[0];
                     color[1] = spot.color[1];
@@ -277,8 +292,34 @@ bool ClearExpected(Image& expected, IntVec2 size) noexcept {
     return true;
 }
 
-// 축소 단의 texel 모서리마다 보케를 그린 그림을 images.expected에 만든다. 그린 보케 수를 준다.
-uint32 DrawBokeh(const Context& context, const Image& bokeh) noexcept {
+// 자리 (sourceX, sourceY)(texel)의 보케 하나를 images.expected에 더한다.
+void AddBokeh(Image& expected, const Image& bokeh, double kernel, double sourceX, double sourceY,
+              const double (&color)[3]) noexcept {
+    const IntVec2 size = expected.Size();
+    // 화면을 반으로 줄인 자리의 픽셀 좌표다.
+    const double left = sourceX * 0.5 + size.x * 0.25 - kernel * 0.5;
+    const double top = sourceY * 0.5 + size.y * 0.25 - kernel * 0.5;
+    for (int32 row = 0; row < size.y; ++row) {
+        for (int32 column = 0; column < size.x; ++column) {
+            const double u = (column + 0.5 - left) / kernel;
+            const double v = (row + 0.5 - top) / kernel;
+            if (u < 0.0 || v < 0.0 || u >= 1.0 || v >= 1.0) {
+                continue;
+            }
+
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                const double added = color[channel] * Sample(bokeh, u, 1.0 - v, channel) * 0.25 /
+                                     math::Max(kernel * kernel, 1.0);
+                expected.Set(column, row, channel,
+                             expected.At(column, row, channel) + static_cast<float>(added));
+            }
+        }
+    }
+}
+
+// 축소 단의 texel 모서리를 cellSize 칸으로 묶어 보케를 그린 그림을 images.expected에 만든다. 문턱을
+// 넘은 texel 수를 준다.
+uint32 DrawBokeh(const Context& context, const Image& bokeh, int32 cellSize) noexcept {
     Images& images = context.images;
     const render::PostLensSettings& lens = context.settings.lens;
     const IntVec2 size = images.source.Size();
@@ -287,51 +328,47 @@ uint32 DrawBokeh(const Context& context, const Image& bokeh) noexcept {
     }
 
     const double kernel = lens.lensFlareBokehSize * 0.01 * size.x;
-    uint32 drawn = 0;
-    for (int32 y = 0; y < size.y; ++y) {
-        for (int32 x = 0; x < size.x; ++x) {
-            // 화면을 반으로 줄인 자리의 픽셀 좌표와 화면 좌표다.
-            const double centerX = x * 0.5 + size.x * 0.25;
-            const double centerY = y * 0.5 + size.y * 0.25;
-            const double mask = DiscMask(static_cast<double>(x) / size.x - 0.5,
-                                         static_cast<double>(y) / size.y - 0.5);
-            double color[3];
-            double sum = 0.0;
-            for (uint32 channel = 0; channel < 3; ++channel) {
-                color[channel] = Sample(images.source, static_cast<double>(x) / size.x,
-                                        static_cast<double>(y) / size.y, channel) *
-                                 mask;
-                sum += color[channel];
-            }
+    uint32 lit = 0;
+    for (int32 cellY = 0; cellY < size.y; cellY += cellSize) {
+        for (int32 cellX = 0; cellX < size.x; cellX += cellSize) {
+            double color[3] = {0.0, 0.0, 0.0};
+            double weight = 0.0;
+            double weightedX = 0.0;
+            double weightedY = 0.0;
+            for (int32 y = cellY; y < math::Min(cellY + cellSize, size.y); ++y) {
+                for (int32 x = cellX; x < math::Min(cellX + cellSize, size.x); ++x) {
+                    const double u = static_cast<double>(x) / size.x;
+                    const double v = static_cast<double>(y) / size.y;
+                    const double mask = DiscMask(u - 0.5, v - 0.5);
+                    double texel[3];
+                    double sum = 0.0;
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        texel[channel] = Sample(images.source, u, v, channel) * mask;
+                        sum += texel[channel];
+                    }
 
-            if (sum < lens.lensFlareThreshold) {
-                continue;
-            }
-
-            ++drawn;
-            const double left = centerX - kernel * 0.5;
-            const double top = centerY - kernel * 0.5;
-            for (int32 row = 0; row < size.y; ++row) {
-                for (int32 column = 0; column < size.x; ++column) {
-                    const double u = (column + 0.5 - left) / kernel;
-                    const double v = (row + 0.5 - top) / kernel;
-                    if (u < 0.0 || v < 0.0 || u >= 1.0 || v >= 1.0) {
+                    if (sum < lens.lensFlareThreshold) {
                         continue;
                     }
 
+                    ++lit;
+                    weight += sum;
+                    weightedX += x * sum;
+                    weightedY += y * sum;
                     for (uint32 channel = 0; channel < 3; ++channel) {
-                        const double added = color[channel] * Sample(bokeh, u, 1.0 - v, channel) *
-                                             0.25 / math::Max(kernel * kernel, 1.0);
-                        images.expected.Set(column, row, channel,
-                                            images.expected.At(column, row, channel) +
-                                                static_cast<float>(added));
+                        color[channel] += texel[channel];
                     }
                 }
+            }
+
+            if (weight > 0.0) {
+                AddBokeh(images.expected, bokeh, kernel, weightedX / weight, weightedY / weight,
+                         color);
             }
         }
     }
 
-    return drawn;
+    return lit;
 }
 
 // GPU가 그린 보케 그림으로 상을 만들어 bloom에 더한 결과를 images.expected에 만든다.
@@ -379,7 +416,8 @@ bool ComposeFlares(const Context& context) noexcept {
     return true;
 }
 
-void Compare(const Image& result, const Image& expected, const char* what) noexcept {
+void Compare(const Image& result, const Image& expected, double tolerance,
+             const char* what) noexcept {
     const IntVec2 size = expected.Size();
     double peak = 0.0;
     double worst = 0.0;
@@ -398,7 +436,7 @@ void Compare(const Image& result, const Image& expected, const char* what) noexc
         }
     }
 
-    const bool matches = worst <= peak * Tolerance && peak > 0.0;
+    const bool matches = worst <= peak * tolerance && peak > 0.0;
     if (!matches) {
         printf("    worst %.6f of peak %.6f at (%d, %d): %.6f %.6f %.6f, expected %.6f %.6f %.6f\n",
                worst, peak, where.x, where.y, result.At(where.x, where.y, 0),
@@ -414,7 +452,7 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
              const render::PostLensShaders& opened, const Case& entry) noexcept {
     caseName = entry.label;
     Images images(allocator);
-    if (!BuildImages(images)) {
+    if (!BuildImages(images, entry.flood)) {
         Check(false, "the case fits in memory");
         return;
     }
@@ -432,23 +470,36 @@ void RunCase(graphics::Device& device, Allocator& allocator, render::ShaderSet& 
         return;
     }
 
+    render::PostLensTexture texture;
+    texture.size = BokehSize;
     if (!entry.authored) {
-        render::PostLensTexture bokeh;
-        bokeh.size = IntVec2(render::BuiltinBokehSize, render::BuiltinBokehSize);
-        bokeh.mips = render::BuiltinBokehMips;
-        const render::LensFlareBlurConstants constants =
-            render::MakeLensFlareBlurConstants(settings.lens, images.source.Size(), bokeh);
-        if (!BuildBuiltinBokeh(images, static_cast<uint32>(constants.flareBlurShape.w))) {
-            Check(false, "the built-in bokeh fits in memory");
-            return;
-        }
+        texture.size = IntVec2(render::BuiltinBokehSize, render::BuiltinBokehSize);
+        texture.mips = render::BuiltinBokehMips;
     }
 
-    const uint32 drawn = DrawBokeh(context, entry.authored ? images.bokeh : images.builtin);
-    Check(drawn > 4, "the case has bright texels");
-    Compare(images.blur, images.expected, "the bokeh image matches the CPU reference");
+    const render::LensFlareBlurConstants constants =
+        render::MakeLensFlareBlurConstants(settings.lens, images.source.Size(), texture);
+    if (!entry.authored &&
+        !BuildBuiltinBokeh(images, static_cast<uint32>(constants.flareBlurShape.w))) {
+        Check(false, "the built-in bokeh fits in memory");
+        return;
+    }
+
+    const Image& bokeh = entry.authored ? images.bokeh : images.builtin;
+    const int32 cellSize = constants.flareBlurSize.z;
+    const double tolerance = entry.flood ? FloodTolerance : Tolerance;
+    Check(DrawBokeh(context, bokeh, cellSize) > 4, "the case has bright texels");
+    Compare(images.blur, images.expected, tolerance, "the bokeh image matches the CPU reference");
+    if (cellSize > 1) {
+        // 묶어도 texel마다 그린 그림과 같아 보여야 한다.
+        (void)DrawBokeh(context, bokeh, 1);
+        Compare(images.blur, images.expected, tolerance + GroupingTolerance,
+                "grouping texels keeps the bokeh image");
+    }
+
     if (ComposeFlares(context)) {
-        Compare(images.result, images.expected, "bloom with flares matches the CPU reference");
+        Compare(images.result, images.expected, Tolerance,
+                "bloom with flares matches the CPU reference");
     } else {
         Check(false, "the reference fits in memory");
     }

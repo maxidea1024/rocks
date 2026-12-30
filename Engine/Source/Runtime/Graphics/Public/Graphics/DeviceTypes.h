@@ -170,16 +170,43 @@ constexpr PixelFormat SwapChainBufferFormat(SwapChainColorSpace colorSpace) noex
                                                    : SwapChainFormat(colorSpace);
 }
 
+// 스왑체인의 버퍼 수의 범위다(SwapChainDesc::bufferCount).
+inline constexpr uint32 MinSwapChainBuffers = 2;
+inline constexpr uint32 MaxSwapChainBuffers = 3;
+
+constexpr bool IsValidSwapChainBufferCount(uint32 count) noexcept {
+    return count >= MinSwapChainBuffers && count <= MaxSwapChainBuffers;
+}
+
 struct SwapChainDesc {
     NativeSurface surface;
     uint32 width = 0;
     uint32 height = 0;
     // 수직 동기화로 present한다.
     bool vsync = true;
+    // 표시와 그리기가 돌려 쓰는 버퍼 수다(MinSwapChainBuffers–MaxSwapChainBuffers). 3이면 화면에
+    // 나갈 차례를 기다리는 그림이 있어도 다음 그림을 그릴 버퍼가 남아 GPU가 덜 논다. 대신 그림 한
+    // 장의 메모리를 더 쓰고, 수직 동기화에서 입력이 한 프레임까지 더 늦게 보일 수 있다. D3D12와
+    // D3D11의 Direct가 쓴다. Vulkan은 늘 3개를 요청하고, 나머지 backend는 OS가 정한다. 범위 밖이면
+    // 만들기가 InvalidArgument다.
+    uint32 bufferCount = MinSwapChainBuffers;
     // 창이나 화면이 받지 않으면 만들기가 Unsupported다(SDR로 바꾸지 않는다). 있는 스왑체인은
     // Device::SetSwapChainColorSpace로 바꾼다.
     SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
 };
+
+// 스왑체인을 내보내는 방식이다(Renderer 57.6절).
+enum class SwapChainPresentMode : uint8 {
+    // 백버퍼에 그리고 EndFrame이 내보낸다(BeginFrame).
+    Direct,
+    // 장치가 준 텍스처에 생성 프레임과 그린 프레임을 그리고 표시 스레드가 간격을 맞춰
+    // 내보낸다(AcquirePacedFrame·PresentPaced).
+    Paced
+};
+
+constexpr bool IsValidSwapChainPresentMode(SwapChainPresentMode mode) noexcept {
+    return mode <= SwapChainPresentMode::Paced;
+}
 
 // 스왑체인의 창이 놓인 화면이다(Renderer 51.8.16절 PP5d2). 화면이 알리지 않은 값은 기본값이다.
 struct SwapChainDisplay {
@@ -467,8 +494,9 @@ struct BufferViewInfo {
 //   desc.usage = TextureUsage::RenderTarget | TextureUsage::Storage;
 enum class TextureUsage : uint8 {
     None = 0,
-    // 셰이더에서 샘플링만 한다(초기 픽셀 필요, 다른 비트와 묶지 않는다). 형식 능력 Sampled가
-    // 필요하고 mip이 2개 이상이면 Mipmaps도 필요하다.
+    // 셰이더에서 샘플링만 한다(초기 픽셀이 필요하다 — TextureDesc::deferredContents면 나중에
+    // 채운다. 다른 비트와 묶지 않는다). 형식 능력 Sampled가 필요하고 mip이 2개 이상이면 Mipmaps도
+    // 필요하다.
     Sampled = 1u << 0,
     // 색 attachment로 그린다. 형식 능력 RenderTarget·Sampled가 필요하다.
     RenderTarget = 1u << 1,
@@ -566,7 +594,28 @@ struct TextureDesc {
     // resolveTarget으로 1표본 텍스처에 resolve한 뒤 읽거나 복사한다(RenderBase 4.4절 텍스처 GX2
     // B부).
     uint32 sampleCount = 1;
+    // 내용을 나중에 채운다: Sampled 텍스처를 초기 픽셀 없이 만든다(TextureStreaming 5.6절). 만든
+    // 뒤 상태는 초기 픽셀로 만든 텍스처와 같은 셰이더 읽기다. 올리거나 복사하지 않은 mip의 내용은
+    // 정해지지 않으므로, 그리기 전에 모든 mip을 채운다(UploadTextureFromStaging·CopyTextureMips·
+    // UpdateTexture). 초기 픽셀을 함께 주면 InvalidArgument다. 렌더 타깃·깊이·Storage·
+    // CopyDestination은 원래 초기 픽셀이 없어 이 값의 영향이 없다. 렌더 그래프 텍스처에는 쓰지
+    // 않는다(그래프는 UploadTexture로 받은 픽셀로 만든다).
+    //
+    // 사용 예(상주 mip을 늘린 새 텍스처):
+    //   desc.deferredContents = true;
+    //   auto grown = device.CreateTexture(desc, {});
+    //   device.CopyTextureMips(grown.Value(), 1, current, 0, currentMips);
+    //   device.UploadTextureFromStaging(grown.Value(), 0, staging, 0);
+    bool deferredContents = false;
+    // mip을 스트리밍하는 텍스처다. 장치가 그 메모리를 따로 센다(DeviceMemoryUsage::
+    // streamedTextureBytes). 만드는 방법과 그리는 결과는 바꾸지 않는다.
+    bool isStreamed = false;
 };
+
+// 초기 픽셀 없이 만드는 텍스처인가다(TakesInitialPixels가 거짓인 용도이거나 deferredContents:
+// 렌더 타깃·깊이·Storage·CopyDestination). 참이면
+// CreateTexture의 pixels가 비어 있어야 하고, 거짓이면 TextureDataBytes 크기여야 한다.
+ROCKS_GRAPHICS_API bool TextureStartsEmpty(const TextureDesc& desc) noexcept;
 
 // sampleCount가 1 이상 MaxSampleCount 이하의 2의 거듭제곱인지다(텍스처·파이프라인 공용).
 ROCKS_GRAPHICS_API bool IsValidSampleCount(uint32 sampleCount) noexcept;
@@ -645,6 +694,21 @@ struct TextureRegionLayout {
 ROCKS_GRAPHICS_API Result<TextureRegionLayout>
 CheckTextureRegion(const TextureDesc& desc, uint32 mipLevel, const TextureRegion2D& region,
                    uint64 sourceRowPitch, uint64 pixelBytes) noexcept;
+
+// mip 구간 복사 규칙이다(Device::CopyTextureMips — 모든 backend가 같은 검사를 쓴다).
+// destination의 mip [destinationMip, + mipCount)에 source의 mip [sourceMip, + mipCount)를 모든
+// slice·깊이 면과 함께 옮길 수 있는가다. view인지와 같은 텍스처인지는 backend가 따로 본다.
+// 실패는 모두 InvalidArgument다:
+// - mipCount 0, 어느 쪽이든 mip 범위 밖
+// - 차원·형식·slice 수가 다르거나, 짝이 되는 mip의 크기(3D는 깊이도)가 다름
+// - MSAA, 색·블록 압축이 아닌 형식(깊이·비디오), 렌더 타깃·깊이 타깃
+// 사용 예:
+//   auto valid = CheckTextureMipCopy(DescOf(*to), toMip, DescOf(*from), fromMip, count);
+//   if (!valid) { return valid; }
+ROCKS_GRAPHICS_API Result<void> CheckTextureMipCopy(const TextureDesc& destination,
+                                                    uint32 destinationMip,
+                                                    const TextureDesc& source, uint32 sourceMip,
+                                                    uint32 mipCount) noexcept;
 
 // 검사한 사각형의 블록 행 layout.blockRows개를 source(행 간격 sourceRowPitch)에서
 // destination(행 간격 destinationRowPitch ≥ layout.rowBytes)으로 옮긴다. 행 사이 padding은 쓰지
@@ -1304,6 +1368,51 @@ struct GpuFencePoint {
     bool operator==(const GpuFencePoint&) const noexcept = default;
 };
 
+// Paced 스왑체인이 빌려준 표시 텍스처 쌍이다(Device::AcquirePacedFrame). 둘 다 스왑체인
+// 크기이고 형식은 SwapChainBufferFormat(colorSpace)이며 RenderTarget이다. 형식이 말하듯 셰이더가
+// 부호화한 값을 쓴다(SwapChainEncoding::Raw와 같은 값). 장치가 소유하므로 Retire하지 않는다.
+struct PacedFrame {
+    // 앞 프레임과 이번 프레임 가운데의 그림이다. 먼저 나간다.
+    TextureHandle generated;
+    // 이번 프레임이다.
+    TextureHandle rendered;
+};
+
+class PacedFrameGate;
+
+// 빌린 쌍을 내보내는 요청이다(Device::PresentPaced).
+struct PacedPresentDesc {
+    // 쌍을 다 그린 graphics queue의 지점이다(EndFrame이 돌려준 값).
+    GpuFencePoint ready;
+    // 거짓이면 generated를 쓰지 않고 rendered만 바로 내보낸다.
+    bool hasGenerated = false;
+    // 이 프레임이 입력을 읽은 시각(ns, platform::MonotonicNanoseconds)이다. 모르면 0이다.
+    uint64 inputTime = 0;
+    // null이 아니면 두 그림의 표시가 끝난 뒤(실패해도) 표시 스레드가 Return을 한 번 부른다.
+    // PresentPaced가 성공했을 때만이다. 스왑체인보다 오래 살아야 한다.
+    PacedFrameGate* gate = nullptr;
+    // 내보낸 차례대로 백버퍼를 그대로 복사받는 텍스처다(시험·갈무리용). [0]이 먼저 나간 그림이고,
+    // hasGenerated가 거짓이면 [0]만 쓴다. 창과 크기·형식이 같은 RenderTarget이어야 한다. null이면
+    // 복사하지 않는다. 표시가 끝난 뒤(스왑체인을 다시 만들거나 놓은 뒤)에 읽는다. 그때까지 그
+    // 텍스처를 다른 기록에 쓰지 않는다.
+    TextureHandle captures[2];
+};
+
+// 스왑체인의 표시 기록이다(Device::GetPresentStatistics). 표시 방식을 바꾸면 0부터 다시 센다.
+// Direct는 generatedPresents와 pacingError가 늘 0이다.
+struct PresentStatistics {
+    uint64 generatedPresents = 0;
+    uint64 renderedPresents = 0;
+    // 마지막으로 간격을 맞춘 표시가 목표보다 늦은 시간(ns)이다.
+    uint64 pacingError = 0;
+    // 마지막 그린 프레임이 입력을 읽고 나서 Present가 돌아올 때까지 걸린 시간(ns)이다. 입력 시각이
+    // 없었으면 0이다.
+    uint64 inputToPresent = 0;
+    // 입력을 읽고 나서 그 그림이 화면에 나올 때까지 걸린 시간(ns)이다. 화면에 나온 시각이 알려진
+    // 마지막 프레임의 값이다. 화면이 시각을 알리지 않으면(합성기를 거치는 창, 찢김 허용) 0이다.
+    uint64 inputToDisplay = 0;
+};
+
 // fence 완료 통지 함수다(Device::NotifyFence). result는 완료면 None, 장치 손실이면 Destroyed, 완료
 // 전에 장치가 닫히면 ShuttingDown이다. 장치의 관찰 스레드나 NotifyFence를 부른 스레드에서 불리므로
 // 짧게 끝내고 장치 API(스레드 안전 fence API 제외)를 부르지 않는다.
@@ -1341,6 +1450,9 @@ struct StagingStats {
     uint64 createdBytes = 0;
     uint64 created = 0;
     uint64 reused = 0;
+    // pool의 예산이다(GraphicsDeviceDesc::stagingBudgetBytes). 이보다 큰 요청은 다른 staging이
+    // 하나도 없을 때만 된다.
+    uint64 budgetBytes = 0;
 };
 
 // 비동기 readback handle이다(Device::RequestReadback).
@@ -1359,6 +1471,19 @@ struct ReadbackRequest {
     ReadbackHandle handle;
     GpuFencePoint completion;
     uint64 bytes = 0;
+};
+
+// 장치가 만들어 아직 해제하지 않은 자원이 차지하는 장치 메모리다(Device::QueryMemoryUsage). 놓은
+// 자원은 fence가 끝나 실제로 해제될 때 빠진다. 장치가 스스로 센 값이라 드라이버와 다른 프로그램의
+// 몫은 들지 않는다. 스왑체인의 화면 버퍼와 시스템 메모리(업로드 ring, staging, readback, 상수)도
+// 세지 않는다.
+struct DeviceMemoryUsage {
+    // TextureDesc::isStreamed로 만든 텍스처다. 해제를 기다리는 것도 든다.
+    uint64 streamedTextureBytes = 0;
+    // 그 가운데 놓았지만 fence를 기다리는 것이다.
+    uint64 retiringStreamedBytes = 0;
+    // 그 밖의 텍스처, 버퍼, transient heap, 가속 구조다.
+    uint64 otherBytes = 0;
 };
 
 // 업로드 경로 진단이다(RenderBase GX8).

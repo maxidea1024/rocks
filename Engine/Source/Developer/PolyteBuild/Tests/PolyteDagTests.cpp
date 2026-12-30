@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Platform/PlatformMath.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
@@ -17,15 +18,6 @@ using namespace rocks::polyte_test;
 
 namespace polyte_dag_tests_file {
 namespace {
-
-double Distance(const Vec3& a, const Vec3& b) noexcept {
-    return (Vec3d(a) - Vec3d(b)).Length();
-}
-
-bool Contains(const PolyteSphere& outer, const PolyteSphere& inner) noexcept {
-    return Distance(outer.center, inner.center) + static_cast<double>(inner.radius) <=
-           static_cast<double>(outer.radius);
-}
 
 uint64 EdgeKey(uint32 from, uint32 to) noexcept {
     return static_cast<uint64>(from) << 32 | to;
@@ -103,63 +95,76 @@ uint32 OpenEdgeCount(const PolyteDag& dag, const PolyteCut& cut, Allocator& allo
     return count;
 }
 
-// 계층이 늘 지켜야 하는 것을 확인한다.
-void CheckHierarchy(const PolyteDag& dag) {
-    uint32 leafTriangles = 0;
-    uint32 roots = 0;
-    for (uint32 index = 0; index < dag.set.clusters.Size(); ++index) {
-        const PolyteCluster& cluster = dag.set.clusters[index];
-        CHECK(cluster.triangleCount > 0 && cluster.triangleCount <= PolyteClusterMaxTriangles);
-        CHECK(cluster.vertexCount >= 3 && cluster.vertexCount <= PolyteClusterMaxVertices);
-        REQUIRE(cluster.group < dag.groups.Size());
-        const PolyteClusterGroup& group = dag.groups[cluster.group];
-        CHECK(group.parentLodError >= cluster.lodError);
-        CHECK(Contains(group.lodSphere, cluster.lodSphere));
-        CHECK(Contains(group.sphere, cluster.sphere));
-        bool listed = false;
-        for (const uint32 child : dag.Children(group)) {
-            listed = listed || child == index;
+// UV 조각을 놓는 방식이다.
+enum class IslandLayout : uint8 {
+    // 조각 하나가 텍스처 한가운데에 있다.
+    One,
+    // 큰 고리의 앞 절반과 뒤 절반이 서로 떨어진 조각이다.
+    Two,
+    // 작은 고리의 위아래가 조각 하나를 거울처럼 함께 쓴다.
+    Mirrored
+};
+
+constexpr float IslandLow = 0.3f;
+constexpr float SecondIslandLow = 0.7f;
+constexpr float IslandSize = 0.2f;
+
+// 조각을 layout대로 놓은 토러스다.
+void MakeIslandTorus(TestMesh& mesh, IslandLayout layout) {
+    constexpr float RingTurns = 4.0f;
+    MakeTorus(mesh, 96, 48);
+    const auto vertices = static_cast<uint32>(mesh.positions.Size());
+    if (layout == IslandLayout::Two) {
+        // 뒤 절반의 삼각형은 복사한 정점을 쓴다.
+        for (uint32 vertex = 0; vertex < vertices; ++vertex) {
+            const Vec3 position = mesh.positions[vertex];
+            const Vec3 normal = mesh.normals[vertex];
+            const Vec2 uv = mesh.texCoords[vertex];
+            REQUIRE(mesh.positions.TryPushBack(position));
+            REQUIRE(mesh.normals.TryPushBack(normal));
+            REQUIRE(mesh.texCoords.TryPushBack(uv));
         }
 
-        CHECK(listed);
-        if (cluster.generatingGroup == PolyteNoGroup) {
-            CHECK(cluster.level == 0 && cluster.lodError == 0.0f);
-            leafTriangles += cluster.triangleCount;
-        } else {
-            const PolyteClusterGroup& source = dag.groups[cluster.generatingGroup];
-            CHECK(cluster.generatingGroup < cluster.group);
-            CHECK(cluster.level == source.level + 1);
-            CHECK(cluster.lodError == source.parentLodError);
-            CHECK(cluster.lodSphere.radius == source.lodSphere.radius);
-            CHECK(cluster.lodSphere.center == source.lodSphere.center);
-            CHECK(index >= source.firstParent && index < source.firstParent + source.parentCount);
-        }
-
-        uint16 last = 0;
-        for (const uint16 section : dag.set.TriangleSections(cluster)) {
-            CHECK(section >= last);
-            last = section;
-        }
-
-        for (const uint8 vertex : dag.set.Triangles(cluster)) {
-            CHECK(vertex < cluster.vertexCount);
-        }
-
-        for (const Vec3& position : dag.set.Positions(cluster)) {
-            CHECK(Distance(position, cluster.sphere.center) <=
-                  static_cast<double>(cluster.sphere.radius));
+        for (usize first = 0; first < mesh.indices.Size(); first += 3) {
+            const float around = mesh.texCoords[mesh.indices[first]].x +
+                                 mesh.texCoords[mesh.indices[first + 1]].x +
+                                 mesh.texCoords[mesh.indices[first + 2]].x;
+            for (usize corner = first; around > RingTurns * 1.5f && corner < first + 3; ++corner) {
+                mesh.indices[corner] += vertices;
+            }
         }
     }
 
-    for (const PolyteClusterGroup& group : dag.groups) {
-        CHECK(group.childCount > 0 && group.childCount <= PolyteGroupMaxClusters);
-        CHECK(group.root == (group.parentCount == 0));
-        CHECK(group.root || group.parentCount < group.childCount);
-        roots += group.root ? group.childCount : 0;
-    }
+    for (uint32 vertex = 0; vertex < mesh.texCoords.Size(); ++vertex) {
+        Vec2& uv = mesh.texCoords[vertex];
+        const float around = uv.x / RingTurns;
+        const float tube =
+            layout == IslandLayout::Mirrored ? 1.0f - math::Abs(uv.y * 2.0f - 1.0f) : uv.y;
+        float column = IslandLow + around * IslandSize;
+        if (layout == IslandLayout::Two) {
+            column = vertex < vertices ? IslandLow + around * 2.0f * IslandSize
+                                       : SecondIslandLow + (around * 2.0f - 1.0f) * IslandSize;
+        }
 
-    CHECK(leafTriangles == dag.leafTriangles);
-    CHECK(roots == dag.rootClusters);
+        uv = Vec2(column, IslandLow + tube * IslandSize);
+    }
+}
+
+// 삼각형의 세 UV가 모두 같은 조각 안에 있다. 조각 크기의 1%까지는 벗어나도 된다.
+bool InsideOneIsland(const PolyteVertexFormat& format, Span<const float> attributes,
+                     IslandLayout layout, uint32 a, uint32 b, uint32 c) noexcept {
+    constexpr float Allowed = IslandSize * 0.01f;
+    const auto inside = [&](uint32 vertex, float left) noexcept {
+        const float* const uv = &attributes[vertex * format.Stride() + format.UvAt(0)];
+        return uv[0] >= left - Allowed && uv[0] <= left + IslandSize + Allowed &&
+               uv[1] >= IslandLow - Allowed && uv[1] <= IslandLow + IslandSize + Allowed;
+    };
+
+    const auto within = [&](float left) noexcept {
+        return inside(a, left) && inside(b, left) && inside(c, left);
+    };
+
+    return within(IslandLow) || (layout == IslandLayout::Two && within(SecondIslandLow));
 }
 
 struct ViewCase {
@@ -417,6 +422,60 @@ TEST(PolyteDag_AttributesStayValid) {
                     CHECK(math::Abs(column - math::Round(column)) < 1.0e-3f);
                 }
             }
+        }
+    }
+}
+
+TEST(PolyteDag_KeepsUvsInsideTheirIsland) {
+    // 이음매를 넘어 줄이면 새 정점의 UV가 조각 밖으로 나가 옆 조각의 색을 읽는다. 줄인 정점의 UV가
+    // 조각 크기의 1%보다 멀리 나가지 않는지, 한 삼각형이 두 조각을 함께 쓰지 않는지 본다.
+    // 조각이 둘이거나 거울로 접히면 많이 줄인 단계는 이음매를 넘을 수 있으므로(2.2절) 자세한 단계만
+    // 본다.
+    struct Case {
+        IslandLayout layout;
+        uint32 lastLevel;
+        uint32 fallbackTriangles;
+    };
+
+    constexpr Case Cases[] = {{IslandLayout::One, NumericLimits<uint32>::Max(), 600},
+                              {IslandLayout::Two, 2, 2304},
+                              {IslandLayout::Mirrored, 2, 2304}};
+    SystemAllocator allocator;
+    for (const Case& test : Cases) {
+        TestMesh torus(allocator);
+        MakeIslandTorus(torus, test.layout);
+        PolyteDag dag(allocator);
+        REQUIRE(BuildPolyteDag(torus.Input(), dag));
+        CheckHierarchy(dag);
+        const PolyteVertexFormat& format = dag.set.format;
+        REQUIRE(format.texCoordChannels == 1);
+        uint32 reduced = 0;
+        for (const PolyteCluster& cluster : dag.set.clusters) {
+            if (cluster.level > test.lastLevel) {
+                continue;
+            }
+
+            reduced += cluster.level != 0 ? 1 : 0;
+            const Span<const uint8> triangles = dag.set.Triangles(cluster);
+            for (usize first = 0; first < triangles.Size(); first += 3) {
+                CHECK(InsideOneIsland(format, dag.set.Attributes(cluster), test.layout,
+                                      triangles[first], triangles[first + 1],
+                                      triangles[first + 2]));
+            }
+        }
+
+        CHECK(reduced > 0);
+        PolyteFallbackSettings settings;
+        settings.targetTriangles = test.fallbackTriangles;
+        PolyteFallbackMesh fallback(allocator);
+        REQUIRE(BuildPolyteFallback(dag, settings, fallback));
+        CheckShape(fallback);
+        CHECK(!fallback.indices.IsEmpty());
+        CHECK(fallback.indices.Size() / 3 <= test.fallbackTriangles);
+        for (usize first = 0; first < fallback.indices.Size(); first += 3) {
+            CHECK(InsideOneIsland(fallback.format, fallback.attributes.View(), test.layout,
+                                  fallback.indices[first], fallback.indices[first + 1],
+                                  fallback.indices[first + 2]));
         }
     }
 }

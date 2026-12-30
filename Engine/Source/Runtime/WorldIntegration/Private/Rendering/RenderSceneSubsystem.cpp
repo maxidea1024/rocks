@@ -10,6 +10,7 @@
 #include <Engine/Engine.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
+#include <Material/EngineMaterialIds.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
 #include <World/ComponentValueChecks.h>
@@ -41,6 +42,7 @@
 #include <WorldIntegration/Rendering/RenderSceneEngineSubsystem.h>
 #include <WorldIntegration/Rendering/VirtualTextureReferences.h>
 
+#include "IdleMovableCommands.h"
 #include "RenderLightReader.h"
 #include "ShadowSettings.h"
 
@@ -259,7 +261,9 @@ RenderSceneSubsystem::RenderSceneSubsystem(Allocator& allocator) noexcept
       releasedMaterials_(allocator), releasedTextures_(allocator), particleRows_(allocator),
       instanceGenerations_(allocator), instancePrimitives_(allocator), freeInstances_(allocator),
       removes_(allocator), sparseVolumeTextureRequests_(allocator), streamingViews_(allocator),
-      lodViews_(allocator), lodViewIds_(allocator), lodViewsKept_(allocator), meshLods_(allocator),
+      lodViews_(allocator), lodViewIds_(allocator), lodViewsKept_(allocator),
+      textureViewpoints_(allocator), measuredMeshes_(allocator), textureUses_(allocator),
+      meshLods_(allocator),
       lodPreloads_(allocator), polyteBlockers_(allocator), lodMembers_(allocator),
       lights_(allocator), freeLights_(allocator), lightIdGenerations_(allocator),
       freeLightIds_(allocator), lightRemoves_(allocator), captureRemoves_(allocator),
@@ -331,10 +335,12 @@ Result<void> RenderSceneSubsystem::Initialize(World& world) noexcept {
         }
     }
 
+    detail::BindIdleMovableCommands(world, commandTarget_);
     return Result<void>::Success();
 }
 
 void RenderSceneSubsystem::Deinitialize(World& world) noexcept {
+    detail::UnbindIdleMovableCommands(commandTarget_);
     // World를 닫는 중이라 남은 그리기의 done을 부르지 않는다.
     renderTargets_.Drawing().Detach(false);
     (void)AttachConnection(nullptr);
@@ -390,6 +396,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
         // 다음 연결은 자기 view로 고른다.
         ClearLodViews();
         streamingViews_.Clear();
+        // 다음 연결의 텍스처는 처음부터 다시 기다린다.
+        textureSettleFrames_ = 0;
+        texturesSettling_ = false;
+        textureWaitEnded_ = false;
         FlushReleasedUses();
         heldInstances_.Clear();
         removes_.Clear();
@@ -407,6 +417,10 @@ Result<void> RenderSceneSubsystem::AttachConnection(RenderSceneConnection* conne
 
         connection_->RemoveWorld(*this);
         connection_ = nullptr;
+        changedRuntimeMaterials_ = nullptr;
+        // 번호는 연결과 기록자마다 따로 센다. 모두 처음부터 다시 적는다.
+        pageSettingsSeen_ = 0;
+        pageSharperSeen_ = 0;
         renderTargets_.Detach();
         // 삽입 텍스처가 모두 사라졌다 — 그것을 가리키던 값도 지운다(지형 14.4.2절).
         runtimeMaterials_.DropLaneTextures();
@@ -1025,8 +1039,11 @@ RenderSceneSubsystem::FindComponent(render::RenderInstanceId instance,
 void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
+        primitive->NoteMoved();
         if (primitive->predecessor != NoPrimitive) {
-            primitives_[primitive->predecessor].transformDirty = true;
+            Primitive& drawn = primitives_[primitive->predecessor];
+            drawn.transformDirty = true;
+            drawn.NoteMoved();
         }
     }
 }
@@ -1034,8 +1051,11 @@ void RenderSceneSubsystem::MarkTransformDirty(RenderPrimitiveId id) noexcept {
 void RenderSceneSubsystem::MarkSplineMeshDirty(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->splineDirty = true;
+        primitive->NoteMoved();
         if (primitive->predecessor != NoPrimitive) {
-            primitives_[primitive->predecessor].splineDirty = true;
+            Primitive& drawn = primitives_[primitive->predecessor];
+            drawn.splineDirty = true;
+            drawn.NoteMoved();
         }
     }
 }
@@ -1043,10 +1063,12 @@ void RenderSceneSubsystem::MarkSplineMeshDirty(RenderPrimitiveId id) noexcept {
 void RenderSceneSubsystem::ResetSceneVelocity(RenderPrimitiveId id) noexcept {
     if (Primitive* primitive = Find(id); primitive != nullptr) {
         primitive->transformDirty = true;
+        primitive->NoteMoved();
         primitive->velocityReset = true;
         if (primitive->predecessor != NoPrimitive) {
             Primitive& drawn = primitives_[primitive->predecessor];
             drawn.transformDirty = true;
+            drawn.NoteMoved();
             drawn.velocityReset = true;
         }
     }
@@ -1063,10 +1085,12 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
         return;
     }
 
+    ReleaseTextureUser(primitive.textures);
+    ReleaseTextureUser(primitive.pageTextures);
     if (primitive.materialsUsed) {
         for (const SceneMaterialRef& material : primitive.materials) {
             if (!releasedMaterials_.TryPushBack(material)) {
-                connection_->UnuseMaterial(material);
+                connection_->UnuseMaterial(material, MaterialUserKind::Measured);
             }
         }
 
@@ -1091,7 +1115,7 @@ void RenderSceneSubsystem::ReleaseUses(Primitive& primitive) noexcept {
 
 void RenderSceneSubsystem::FlushReleasedUses() noexcept {
     for (const SceneMaterialRef& material : releasedMaterials_) {
-        connection_->UnuseMaterial(material);
+        connection_->UnuseMaterial(material, MaterialUserKind::Measured);
     }
 
     for (const RenderMeshKey& mesh : releasedMeshes_) {
@@ -1221,6 +1245,7 @@ void RenderSceneSubsystem::RestorePredecessor(Primitive& primitive) noexcept {
     primitive = Move(drawn);
     primitive.generation = generation;
     primitive.superseded = false;
+    primitive.textureWaitFrames = 0;
     // 기다리는 동안 고정 LOD나 최소 LOD가 바뀌었을 수 있다. 앞 인스턴스의 LOD 목록은 그때 고치지
     // 않았으므로 다시 본다.
     primitive.lodDirty = true;
@@ -1354,6 +1379,12 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
             continue;
         }
 
+        if (Primitive& primitive = primitives_[index];
+            changedRuntimeMaterials_ != nullptr && primitive.usesRuntimeMaterial) {
+            primitive.textures.usesDirty = primitive.textures.usesDirty ||
+                                           HasChangedRuntimeTextures(primitive.materials.View());
+        }
+
         // LOD가 바뀌면 새 LOD 메시로 다시 기다린다(38.5d절 RS12d2 — 새 인스턴스의 첫 pose는
         // teleport). 그동안 옛 LOD를 그린다.
         if (primitives_[index].state == PrimitiveState::Live && !primitives_[index].superseded) {
@@ -1377,7 +1408,15 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
     });
 
     // 구운 조명의 답이 달라졌거나 컴포넌트가 움직였으면(에디터에서 옮긴 물체는 라이트맵을 잃는다)
-    // 다시 묻는다. LOD를 먼저 봐야 옛 LOD로 남은 인스턴스도 이번에 함께 바뀐다.
+    // 다시 묻는다. LOD를 먼저 봐야 옛 LOD로 남은 인스턴스도 이번에 함께 바뀐다. 텍스처를 쓰는
+    // 크기는 그 뒤의 모습으로 적는다. 대신할 것을 기다리며 아직 그리는 옛 모습도 놓을 때까지
+    // 적는다.
+    TextureUseRecorder* const recorder = connection_->TextureUses();
+    ErrorCode textureFailure = ErrorCode::None;
+    const uint64 sharper = recorder != nullptr ? recorder->SharperRevision() : pageSharperSeen_;
+    const bool redrawsPages = sharper != pageSharperSeen_;
+    pageSharperSeen_ = sharper;
+    NotePageChanges();
     for (uint32 index = 0; index < static_cast<uint32>(primitives_.Size()); ++index) {
         const Primitive& primitive = primitives_[index];
         if (primitive.state == PrimitiveState::Live &&
@@ -1385,17 +1424,44 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
              (lighting.cells && IsInReadyCell(primitive)))) {
             UpdateLighting(index);
         }
+
+        if (recorder != nullptr && primitive.state == PrimitiveState::Live) {
+            Primitive& used = primitives_[index];
+            RecordTextureUse(*recorder, used, textureFailure);
+            RecordPageTextures(*recorder, used, textureFailure);
+            if (redrawsPages && recorder->TakeSharperTextures(used.pageTextures.user)) {
+                RedrawPages(used);
+            }
+        }
     }
 
     FlushReleasedUses();
 
     // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
     for (TerrainEntry& entry : terrains_) {
-        if (entry.live && entry.dirty) {
-            (void)PrepareTerrain(entry);
+        if (!entry.live) {
+            continue;
+        }
+
+        if (HasChangedRuntimeTextures(entry.materials.View())) {
+            entry.textures.usesDirty = true;
+            entry.nextTextures.usesDirty = true;
+            entry.pageTextures.usesDirty = true;
+        }
+
+        // 다시 그리기는 값 교체라 PrepareTerrain보다 앞서야 한다.
+        if (redrawsPages && recorder->TakeSharperTextures(entry.pageTextures.user)) {
+            RedrawTerrainPages(entry);
+        }
+
+        const bool isReady = !entry.dirty || PrepareTerrain(entry);
+        if (recorder != nullptr && isReady) {
+            RecordTerrainTextureUse(*recorder, entry, textureFailure);
         }
     }
 
+    ReportTextureUseFailure(textureFailure);
+    changedRuntimeMaterials_ = nullptr;
     terrainEditorDisplays_.Prepare(*connection_, runtimeMaterialScene_);
 
     // 지정 cube 텍스처 사용자를 잡는다(BuildFrame 전 — Use·Unuse는 build 창 밖에서만, 30.3절
@@ -1438,6 +1504,30 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
         NoteVirtualTextureLodsRefreshed(primitives_[index], swap);
     }
 
+    // 머티리얼의 새 판은 다른 텍스처를 쓸 수 있다. 다시 시작한 것도 옛 모습이 남아 있는 동안 센다.
+    // 텍스처를 기다리는 것도 적어 둔 것이 있다.
+    for (Primitive& primitive : primitives_) {
+        // LOD 목록의 머티리얼도 있으므로 가리지 않고 다시 적는다.
+        primitive.pageTextures.usesDirty = primitive.pageTextures.usesDirty || primitive.drawsPages;
+        if (primitive.textures.usesDirty) {
+            continue;
+        }
+
+        for (usize section = 0; section < primitive.materials.Size(); ++section) {
+            const AssetId drawn = primitive.materialIds[section].IsNull()
+                                      ? EngineDefaultSurfaceMaterialId
+                                      : primitive.materials[section].asset;
+            if (listed(swap.materials, drawn) || listed(swap.refilledMaterials, drawn)) {
+                primitive.textures.usesDirty = true;
+                break;
+            }
+        }
+    }
+
+    // 미리 올려 둔 LOD는 적으므로 가리지 않고 다시 적는다.
+    lodPreloads_.ForEach([](const ObjectHandle&, SkinnedLodPreload& preload) noexcept {
+        preload.textures.usesDirty = true;
+    });
     RefreshFailedTerrain(swap);
     for (Light& light : lights_) {
         if (!light.live) {
@@ -1524,12 +1614,13 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
         }
 
         primitive.lacksMaterial = false;
+        primitive.usesRuntimeMaterial = false;
         for (usize section = 0; section < sections; ++section) {
             // slots가 없으면 실행 중 만든 메시다. 슬롯은 컴포넌트가 안다.
             const SceneMaterialRef material =
                 slots.IsEmpty() ? component.SectionMaterial(static_cast<uint32>(section))
                                 : component.RenderMaterial(slots[section]);
-            auto used = connection_->UseMaterial(material);
+            auto used = connection_->UseMaterial(material, MaterialUserKind::Measured);
             if (!used) {
                 Log::Warning(LogRenderScene,
                              "Material {Asset} could not be requested for rendering "
@@ -1540,6 +1631,8 @@ bool RenderSceneSubsystem::PrepareSectionMaterials(MeshComponent& component, usi
 
             primitive.lacksMaterial = primitive.lacksMaterial || !used;
             primitive.materials[section] = used ? material : SceneMaterialRef{};
+            primitive.usesRuntimeMaterial =
+                primitive.usesRuntimeMaterial || primitive.materials[section].IsRuntime();
             primitive.materialIds[section] = used ? used.Value() : render::RenderMaterialId{};
         }
 
@@ -1722,14 +1815,16 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         return;
     }
 
+    ready = ready && !AwaitsTextures(primitive);
     if (!ready) {
         if (primitive.waitFrames > RenderSceneLongWaitFrames && !primitive.waitReported && !empty) {
             primitive.waitReported = true;
-            Log::Info(LogRenderScene,
-                      "The mesh primitive of component #{Slot} has waited {Frames} frames for its "
-                      "mesh or materials (mesh {Asset} LOD {Lod}; a runtime mesh has no asset)",
-                      primitive.component.slot, static_cast<uint64>(primitive.waitFrames),
-                      primitive.mesh.asset, primitive.mesh.lod);
+            Log::Info(
+                LogRenderScene,
+                "The mesh primitive of component #{Slot} has waited {Frames} frames for its "
+                "mesh, materials or textures (mesh {Asset} LOD {Lod}; a runtime mesh has no asset)",
+                primitive.component.slot, static_cast<uint64>(primitive.waitFrames),
+                primitive.mesh.asset, primitive.mesh.lod);
         }
 
         return;
@@ -2301,7 +2396,39 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         return built;
     }
 
-    return BuildLightChanges(arena, out);
+    if (auto built = BuildLightChanges(arena, out); !built) {
+        return built;
+    }
+
+    out.texturesSettling = WaitsForTextures(out.pendingLoads);
+    textureWaitEnded_ = textureWaitEnded_ || (texturesSettling_ && !out.texturesSettling);
+    texturesSettling_ = out.texturesSettling;
+    return Result<void>::Success();
+}
+
+bool RenderSceneSubsystem::WaitsForTextures(uint32 pendingLoads) noexcept {
+    // 매 프레임 새 텍스처를 쓰기 시작하는 장면에서도 capture를 찍게 한다(초당 60프레임에서 2초).
+    constexpr uint32 MaxFrames = 120;
+    if (connection_ == nullptr || connection_->SettlingTextures(TextureWorld()) == 0) {
+        textureSettleFrames_ = 0;
+        return false;
+    }
+
+    // 로드가 남은 동안에는 어차피 찍지 않는다. 그 시간이 상한을 다 쓰지 않게 세지 않는다.
+    if (pendingLoads != 0) {
+        return false;
+    }
+
+    bool isSeen = false;
+    for (const Optional<streaming::StreamingViewpoint>& viewpoint : textureViewpoints_) {
+        isSeen = isSeen || viewpoint.HasValue();
+    }
+
+    // 아직 아무도 보지 않으면 텍스처가 얼마나 필요한지 모른다. 찍어도 볼 사람이 없으므로 세지 않고
+    // 기다린다. 그러지 않으면 첫 view가 생긴 프레임에 흐린 텍스처로 찍는다.
+    const bool waits = textureSettleFrames_ < MaxFrames;
+    textureSettleFrames_ += isSeen && waits ? 1u : 0u;
+    return waits;
 }
 
 render::RenderInstanceId
@@ -2500,7 +2627,8 @@ Result<bool> RenderSceneSubsystem::BuildSkinPose(FrameArena& arena, Primitive& p
             out.id = primitive.instance;
             out.bones =
                 Span<const render::RenderSkinBone>(copiedBones.Value().Data(), bones.Size());
-            out.teleport = false;
+            out.teleport =
+                primitive.poseSent && component.DiscardsMotionAfter(primitive.poseFrameSent);
             out.morphWeights = copiedWeights.Value();
             primitive.poseInFlight = true;
             primitive.poseFrameInFlight = component.SkinningFrame();

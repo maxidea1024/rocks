@@ -560,6 +560,9 @@ struct RendererSceneOutput {
     // 시험·진단용 histogram(행 수)·노출(1×1)·LUT다.
     bool displayed = false;
     GraphTexture displayColor{};
+    // 이 view의 렌즈 왜곡 LUT다(51.7.5절). 왜곡하지 않았으면 비어 있다. 프레임 생성이 휜 화면의
+    // 자리를 곧은 화면으로 옮길 때 읽는다(57.3절 D8).
+    GraphTexture lensDistortionLut{};
     GraphTexture postHistogram{};
     uint32 postHistogramRows = 0;
     GraphTexture postExposure{};
@@ -2447,7 +2450,7 @@ private:
     // 배열은 단계(0 정점, 1 픽셀)마다이고 없으면 NoMaterialBindingSlot이다.
     struct MaterialPassShaders {
         explicit MaterialPassShaders(Allocator& allocator) noexcept
-            : textureSlots(allocator), sparseVolumeSlots(allocator),
+            : textureSlots(allocator), textureSamplerSlots(allocator), sparseVolumeSlots(allocator),
               virtualTextureSlots(allocator) {
         }
 
@@ -2459,6 +2462,7 @@ private:
 
         void ClearTextureSlots() noexcept {
             textureSlots.Clear();
+            textureSamplerSlots.Clear();
             sparseVolumeSlots.Clear();
             virtualTextureSlots.Clear();
         }
@@ -2486,6 +2490,8 @@ private:
         uint32 sharedClampSlots[2] = {};
         // 텍스처 slot k의 단계 s 자리는 [k × 2 + s]다.
         Array<uint32> textureSlots;
+        // 텍스처 slot k의 자기 샘플러(MaterialTexture<k>Sampler)의 단계 s 자리는 [k × 2 + s]다.
+        Array<uint32> textureSamplerSlots;
         // SVT slot k의 단계 s 자리 j(MaterialSparseVolume*Slot — tile A·B·샘플러·상수 블록)는
         // [(k × 2 + s) × 4 + j]다(48.10절 4 — SVT slot이 아니면 모두 없음).
         Array<uint32> sparseVolumeSlots;
@@ -3134,6 +3140,9 @@ private:
                                          uint32 textureCount, MaterialPassShaders& out) noexcept;
     // 머티리얼의 GPU 자원이다(없거나 revision이 바뀌었으면 만든다). 만들지 못하면 null이다.
     MaterialGpu* PrepareMaterial(graphics::Device& device, RenderMaterialId id) noexcept;
+    // PrepareMaterial이 지금 값의 머티리얼을 만들지 못한 것으로 적었는가다. 값이 바뀔 때까지 다시
+    // 해 보지 않는다. 아직 만들지 않았거나 메모리가 모자랐던 것이면 거짓이다.
+    bool HasFailedMaterial(RenderMaterialId id) const noexcept;
     // 머티리얼 값(텍스처 묶기·상수 버퍼)을 entry에 채운다. 실패하면 까닭(영어 — 로그)이고 상수
     // 버퍼는 그대로다. 성공하면 nullptr이고 앞 상수 버퍼를 replaced에 돌려준다(없으면 null).
     const char* FillMaterialValues(graphics::Device& device, const RenderMaterial& material,
@@ -3736,6 +3745,9 @@ private:
         RadiaCard
     };
     static constexpr usize PolyteListPassCount = 5;
+    // 머티리얼 셰이더를 쓰지 않는 칸이다: 고정 기능, voxel(10.6.5절).
+    static constexpr usize PolyteListVoxelColumn = 1;
+    static constexpr usize PolyteListColumnCount = 2;
     static constexpr uint32 NoPolyteListView = NumericLimits<uint32>::Max();
 
     // culling 한 번으로 고른 view들의 목록과, 셰이딩 bin의 칸이다.
@@ -4085,9 +4097,13 @@ private:
     Result<void> AddPathTracingVoxelGrid(const SceneGpuFrame& frame, const RenderViewResult& view,
                                          const RayHitContext& context,
                                          PathTracingInputs& inputs) noexcept;
-    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되면 바뀐다.
-    uint64 PathTracingVoxelGridContents(graphics::Device& device,
+    // 격자의 지문이다(HeterogeneousVolumeVoxelGridContents). 볼륨의 머티리얼이 준비되거나 그
+    // 텍스처의 mip 수가 달라지면 바뀐다.
+    uint64 PathTracingVoxelGridContents(const SceneGpuFrame& frame,
                                         const HeterogeneousVolumeVoxelGrid& grid) noexcept;
+    // 광원 함수 atlas에 그리는 머티리얼들의 지문이다. 셰이더가 준비되거나 그 텍스처의 mip 수가
+    // 달라지면 바뀐다.
+    uint64 PathTracingLightFunctionContents(const SceneGpuFrame& frame) noexcept;
     // 경로가 걷는 구름의 머티리얼을 부른다(13.9절).
     class PathTracingClouds;
     // 누적을 이을지 정하는 이번 프레임의 값이다. clouds는 구름을 걸을 수 있을 때만 있다.
@@ -4828,10 +4844,10 @@ private:
     PolyteListGpu polyteShadowLists_;
     PolyteListGpu polyteViewLists_;
     PolyteListGpu polyteCardLists_;
-    // PolyteListPass마다의 고정 기능 칸 셰이더다.
-    FullscreenPixelShader polyteListPixels_[PolyteListPassCount];
-    uint32 polyteListVertices_[PolyteListPassCount] = {
-        NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry, NoShaderSetEntry};
+    // PolyteListPass마다의, 머티리얼 셰이더를 쓰지 않는 칸의 셰이더다. 카드에는 없다. 정점 셰이더는
+    // 픽셀 셰이더가 열렸을 때만 읽는다.
+    FullscreenPixelShader polyteListPixels_[PolyteListPassCount][PolyteListColumnCount];
+    uint32 polyteListVertices_[PolyteListPassCount][PolyteListColumnCount] = {};
     bool polyteVisualizeReported_ = false;
     // 메시마다의 BLAS와 view마다의 TLAS다(Docs/Design/RayScene 4장).
     RaySceneGpu rayScenes_;

@@ -220,13 +220,17 @@ Result<int32> BakeLightingRun::OpenLevel(StringView name, bool isMain) noexcept 
                     "{}: the level did not open completely, so its lighting would be wrong", name);
     }
 
-    // 이런 레벨은 저장할 수 없다. 처음 굽는 레벨이면 다 구운 뒤에야 연결을 저장하지 못한다.
-    const EditorPackageInfo* package = session_.service->Packages().Find(id);
-    if (package != nullptr && !package->unresolved.IsEmpty()) {
+    // 굽기는 본문을 다시 저장하지 않아 이런 레벨의 연결을 저장할 수 없다(에디터에서 레벨을 한 번
+    // 저장하면 풀린다). 처음 굽는 레벨이면 다 구운 뒤에야 연결을 저장하지 못한다.
+    const EditorPackageSet& packages = session_.service->Packages();
+    const EditorPackageInfo* package = packages.Find(id);
+    const PackageUnresolvedImport* lost =
+        package != nullptr ? packages.FirstUnresolved(*package) : nullptr;
+    if (lost != nullptr) {
         return Fail(output_, allocator_, BakeLightingName, BakeLightingCheckFailed,
-                    "{}: {}: the level refers to {} missing assets (first {})",
+                    "{}: {}: the level refers to assets that could not be found (first {})",
                     AssetDiagnosticName(AssetDiagnosticCode::MissingDependency), name,
-                    package->unresolved.Size(), package->unresolved[0].target);
+                    lost->target);
     }
 
     if (result.failedPlacements != 0) {

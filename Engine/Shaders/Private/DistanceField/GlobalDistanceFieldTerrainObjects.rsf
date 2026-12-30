@@ -1,6 +1,7 @@
 // 전역 거리장의 객체 격자에 가까운 지형을 끼우는 CS다(엔진 셰이더 타입 GlobalDistanceFieldTerrainObjectsCompute —
 // Docs/Design/Renderer 37.5s절 3.2, UE CompositeHeightfieldsIntoObjectGridPagesCS). 간접 dispatch의 X가 합칠 page이고
 // 스레드 하나가 칸 하나다. 메시를 적은 뒤에 돈다. 지형의 카드는 GPU Scene 행으로 찾는다.
+// 카드가 없는 지형은 끼우지 않는다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/GlobalDistanceFieldTerrainObjectsParameters.rsh"
 #include "/Engine/Generated/RendererShaders/GlobalDistanceFieldUpdateConstants.rsh"
@@ -16,7 +17,8 @@ void GlobalDistanceFieldTerrainObjectsCompute(uint3 groupId : SV_GroupID, uint3 
         0.5 * GlobalFieldPageLength() / float(GlobalDistanceFieldObjectCellsPerAxis);
     const float farthest = GlobalFieldObjectCellFarthest(cellExtent);
     const float3 position = GlobalFieldPageCorner(page) + (float3(threadId) * 2.0 + 1.0) * cellExtent;
-    const GlobalFieldTerrainHit hit = GlobalFieldDistanceToTerrains(position, farthest);
+    const GlobalFieldTerrainHit hit =
+        GlobalFieldDistanceToTerrains(position, farthest, GlobalDistanceFieldTerrainHasCard);
     if (hit.found && abs(hit.distance) < farthest) {
         const uint slot = GlobalFieldPageSlot(page);
         const uint entry = globalDistanceFieldPageTable.Load((GlobalDistanceFieldUpdateRoot.pageTables.x + slot) * 4u);

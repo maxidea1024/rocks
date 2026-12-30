@@ -9,7 +9,6 @@ namespace rocks {
 
 namespace {
 
-using material::MaterialAssetReference;
 using material::MaterialPrerequisite;
 
 // 검사 한 줄이다(쓰였는가·선행·필드 경로·파라미터 override 목록인가).
@@ -36,11 +35,6 @@ Result<void> AddUses(Array<MaterialPrerequisiteUse>& out, Span<const Use> uses) 
     return Result<void>::Success();
 }
 
-// Optional override는 값이 있으면(없음으로 덮기 포함) 쓰인 것이다.
-bool HasOverride(const Optional<MaterialAssetReference>& reference) noexcept {
-    return reference.HasValue();
-}
-
 } // namespace
 
 Result<void> CollectUsedPrerequisites(const MaterialBase& base,
@@ -61,8 +55,6 @@ Result<void> CollectUsedPrerequisites(const Material& material,
     const Use uses[] = {
         {!material.renderTracePhysicalMaterials.IsEmpty(), MaterialPrerequisite::PhysicalMaterial,
          "renderTracePhysicalMaterials"},
-        {!material.virtualizedGeometryOverride.IsNull(), MaterialPrerequisite::VirtualizedGeometry,
-         "virtualizedGeometryOverride"},
         {material.traits.relaxVirtualTextureRestrictions, MaterialPrerequisite::VirtualTexture,
          "traits.relaxVirtualTextureRestrictions"},
     };
@@ -80,8 +72,6 @@ Result<void> CollectUsedPrerequisites(const MaterialInstance& instance,
         {!instance.textureCollectionOverrides.IsEmpty(), MaterialPrerequisite::TextureCollection,
          "textureCollectionOverrides", true},
         {!instance.fontOverrides.IsEmpty(), MaterialPrerequisite::Font, "fontOverrides", true},
-        {HasOverride(instance.virtualizedGeometryOverride),
-         MaterialPrerequisite::VirtualizedGeometry, "virtualizedGeometryOverride"},
     };
     return AddUses(out, uses);
 }

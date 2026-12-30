@@ -56,6 +56,9 @@ Optional<MeshDrawPolyte> ReadPolyte(const MeshPolyte& polyte) noexcept {
 
     MeshDrawPolyte read{.triangleCount = polyte.triangleCount,
                         .clusterCount = polyte.clusterCount,
+                        .voxelClusterCount = polyte.voxelClusterCount,
+                        .brickCount = polyte.brickCount,
+                        .voxelCount = polyte.voxelCount,
                         .positionPrecision = polyte.positionPrecision,
                         .normalBits = polyte.normalBits,
                         .residentBytes = polyte.tables.rawBytes};

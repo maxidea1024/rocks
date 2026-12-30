@@ -126,7 +126,8 @@ public:
     // 있으면 그 순서로 함께 저장하고 그 id를 alsoSaved에 둔다(Docs/Design/MeshEditor 10.10절 5).
     // 앞검사는 모든 대상에 먼저 하고, 하나라도 저장하지 못하면 id를 저장하지 않고 그 오류다(먼저
     // 저장한 것은 저장된 채이고 alsoSaved에 있다). options는 id에만 쓴다(함께 저장하는 것은 기본
-    // 옵션이다 — 사용자가 id에 한 선택으로 다른 파일을 덮지 않는다).
+    // 옵션이다 — 사용자가 id에 한 선택으로 다른 파일을 덮지 않는다). 다만 approvedDrops는
+    // 패키지마다 한 승인이라 함께 저장하는 것에도 쓴다.
     Result<void> Save(AssetId id, const AssetDatabaseLock& lock,
                       const EditorSaveOptions& options = {},
                       Array<EditorWarning>* warnings = nullptr, AssetDiagnostic* failure = nullptr,
@@ -214,8 +215,8 @@ private:
     // 열린 패키지 id 대표 객체의 설정을 정리하고(EditorPackageSet::NormalizeSettings — 명령줄의
     // asset-set과 같은 규칙) 그 타입의 저장 전 hook을 부른다. 둘 다 기록하지 않는 편집 구간
     // 안이다. 정리 hook도 저장 전 hook도 없는 타입이면 바뀌는 것이 없다.
-    Result<void> RunPreSave(AssetId id, Array<EditorWarning>* warnings,
-                            AssetDiagnostic* failure) noexcept;
+    Result<void> RunPreSave(AssetId id, Span<const EditorApprovedDrop> approvedDrops,
+                            Array<EditorWarning>* warnings, AssetDiagnostic* failure) noexcept;
 
     Allocator& allocator_;
     const AssetPreSaveHooks* preSave_ = nullptr;

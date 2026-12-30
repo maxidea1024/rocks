@@ -25,7 +25,7 @@ void Crowd::AddMany(uint32 count, float costMs) noexcept {
 const AnimationBudgetStats& Crowd::Step(uint32 frames) noexcept {
     CHECK(planner.Reserve(entries.Size()).IsOk());
     for (uint32 index = 0; index < frames; ++index) {
-        stats = planner.Plan(entries.View(), {parameters, deltaSeconds, externalMs, frame});
+        stats = planner.Plan(entries.View(), {parameters, deltaSeconds, externalMs, frame, force});
         ++frame;
     }
 

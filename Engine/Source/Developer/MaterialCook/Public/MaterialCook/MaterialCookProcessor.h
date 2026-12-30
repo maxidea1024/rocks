@@ -34,10 +34,11 @@ namespace rocks {
 
 // 처리기 정체다(artifact 배치·처리 규칙이 바뀌면 버전 Guid를 올린다 — 2: 스킨 입력의 기본
 // StaticMesh 입력, MaterialSystem 8.4절 개정 126, 3: 참조 표를 늘 다시 만든다, 12.8절 개정 184, 4:
-// 스플라인 메시 입력도 기본 StaticMesh 입력을 더한다, 8.4절 개정 179).
+// 스플라인 메시 입력도 기본 StaticMesh 입력을 더한다, 8.4절 개정 179, 5: artifact의 텍스처 배율,
+// TextureStreaming 5.7.6절).
 inline constexpr NuggetProcessorId MaterialCookProcessorId{
     Guid{0x524f434b4d415443ull, 0x0000000000000001ull},
-    Guid{0x524f434b4d415456ull, 0x0000000000000004ull}};
+    Guid{0x524f434b4d415456ull, 0x0000000000000005ull}};
 
 class ROCKS_MATERIALCOOK_API MaterialCookProcessor final : public CookProcessor {
 public:
@@ -92,6 +93,13 @@ public:
     // 사용 대상 유도(12.8절 MS3g — DeriveMaterialVertexInputs)를 cookKey에 쓴다(수 + 이름).
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
+
+    // 대상 프로필이 Polyte를 켰으면 Soft를 따라간다. 머티리얼과 인스턴스의 Soft 참조는 Polyte 대체
+    // 머티리얼(virtualizedGeometryOverride)뿐이다(Docs/Design/Polyte 12.1절). 끈 프로필은 그것을
+    // 그리지 않으므로 Default다. MaterialInstance 처리기도 이 답을 쓴다.
+    CookDependencyRule
+    ClassifyCookDependency(const AssetIndexEntry& entry, const TargetProfile& profile,
+                           const PackageDependencyEntry& dependency) const noexcept override;
 
     // 함수·머티리얼은 거쳐 가고, 참조 표에 드는 타입(텍스처·컬렉션·profile·SVT)은 따라간다(12.8절
     // 개정 184). MaterialInstance와 함수의 처리기도 이 답을 쓴다. 타입 등록소가 없으면 Default다.

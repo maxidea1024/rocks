@@ -25,6 +25,28 @@ const char* MeshKindName(RenderMeshKind kind) noexcept {
     return kind == RenderMeshKind::Skinned ? "Skinned" : "Static";
 }
 
+// section마다 그 머티리얼 slot의 UV 밀도를 적는다. slot이 없는 번호는 재지 않은 밀도다.
+Result<void> SectionUvDensitiesOf(Span<const uint32> sectionMaterialIndices,
+                                  const StructRefArray<MeshMaterialSlot>& slots,
+                                  Array<MeshUvDensity>& out) noexcept {
+    out.Clear();
+    if (auto reserved = out.TryReserve(sectionMaterialIndices.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const uint32 slot : sectionMaterialIndices) {
+        (void)out.TryPushBack(slot < slots.Size() ? slots[slot].uvDensity : MeshUvDensity{});
+    }
+
+    return Result<void>::Success();
+}
+
+// 같은 에셋, 같은 판의 LOD들이 함께 갖는 열쇠다.
+render::RenderMeshShapeKey ShapeKeyOf(const AssetId& asset, const ObjectHandle& object) noexcept {
+    return {{asset.value.high, asset.value.low},
+            {object.registry, (uint64{object.slot} << 32) | object.generation}};
+}
+
 } // namespace
 
 const char* MeshRenderStateName(MeshRenderState state) noexcept {
@@ -47,7 +69,7 @@ const char* MeshRenderStateName(MeshRenderState state) noexcept {
 MeshRenderCache::MeshRenderCache(Allocator& allocator, AssetManager& manager,
                                  render::RenderLane& lane) noexcept
     : allocator_(allocator), manager_(manager), lane_(lane), entries_(allocator),
-      handles_(allocator) {
+      handles_(allocator), distanceFieldSources_(allocator) {
 }
 
 MeshRenderCache::~MeshRenderCache() noexcept {
@@ -307,6 +329,14 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 return;
             }
 
+            if (auto made = SectionUvDensitiesOf(entry.staticStreams->sectionMaterialIndices.View(),
+                                                 asset.materialSlots,
+                                                 entry.staticStreams->sectionUvDensities);
+                !made) {
+                error = made.Error();
+                return;
+            }
+
             if (asset.distanceField.IsPresent()) {
                 auto coarsest =
                     packageValue.Value()->BulkBytes(asset.distanceField.mips.Last().data);
@@ -327,6 +357,7 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
 
                 entry.distanceField = Move(storage.Value());
                 entry.staticStreams->desc.distanceField = &entry.distanceField->desc;
+                entry.staticStreams->desc.shapeKey = ShapeKeyOf(key.asset, object);
             }
 
             if (asset.distanceField.IsPresent() && asset.cards.IsPresent()) {
@@ -360,6 +391,7 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
                 entry.info.desc = &entry.staticStreams->desc;
                 entry.info.sectionMaterialIndices =
                     entry.staticStreams->sectionMaterialIndices.View();
+                entry.info.sectionUvDensities = entry.staticStreams->sectionUvDensities.View();
                 // 음수는 에셋 검사가 막는다. 그래도 들어오면 없는 채널로 보아 라이트맵을 끈다.
                 entry.info.lightmapTexCoordIndex =
                     static_cast<uint32>(asset.lightMapCoordinateIndex);
@@ -448,6 +480,14 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
             return;
         }
 
+        if (auto made =
+                SectionUvDensitiesOf(entry.skinnedStreams->sectionMaterialIndices.View(),
+                                     asset.materialSlots, entry.skinnedStreams->sectionUvDensities);
+            !made) {
+            error = made.Error();
+            return;
+        }
+
         // 스킨 메시의 Polyte는 LOD 0의 본 차례를 쓴다(Docs/Design/Polyte 8.1절). 다른 LOD는 보통
         // 경로로 그린다.
         if (key.lod == 0 && asset.polyte.IsPresent()) {
@@ -472,6 +512,7 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
         if (error == ErrorCode::None) {
             entry.info.desc = &entry.skinnedStreams->desc;
             entry.info.sectionMaterialIndices = entry.skinnedStreams->sectionMaterialIndices.View();
+            entry.info.sectionUvDensities = entry.skinnedStreams->sectionUvDensities.View();
         }
     });
     if (!opened) {
@@ -496,18 +537,36 @@ void MeshRenderCache::Upload(const RenderMeshKey& key, Entry& entry) noexcept {
 void MeshRenderCache::OpenDistanceFieldSource(
     const RenderMeshKey& key, Entry& entry,
     Span<const StreamedBulkRenderStreamSource::Part> parts) noexcept {
-    auto source = StreamedBulkRenderStreamSource::Create(allocator_, manager_, entry.lease, parts);
-    if (!source) {
+    const ObjectHandle object = entry.lease.Object();
+    ErrorCode error = ErrorCode::None;
+    auto shared = distanceFieldSources_.FindOrAdd(object);
+    if (!shared) {
+        error = shared.Error();
+    } else {
+        DistanceFieldSource& field = *shared.Value().value;
+        if (field.users == 0) {
+            auto source =
+                StreamedBulkRenderStreamSource::Create(allocator_, manager_, entry.lease, parts);
+            field.source = source ? source.Value() : nullptr;
+            error = source ? ErrorCode::None : source.Error();
+        }
+
+        ++field.users;
+        entry.distanceFieldObject = object;
+        entry.distanceFieldSource = field.source;
+        entry.distanceField->desc.source = field.source;
+    }
+
+    if (entry.distanceFieldSource == nullptr) {
         KeepCoarsestDistanceFieldMip(*entry.distanceField);
+    }
+
+    if (error != ErrorCode::None) {
         Log::Warning(LogMeshRenderCache,
                      "The distance field of static mesh {Asset} cannot be streamed ({Error}); only "
                      "its coarsest mip is used",
-                     key.asset, ErrorCodeName(source.Error()));
-        return;
+                     key.asset, ErrorCodeName(error));
     }
-
-    entry.distanceFieldSource = source.Value();
-    entry.distanceField->desc.source = source.Value();
 }
 
 Result<void>
@@ -573,15 +632,24 @@ void MeshRenderCache::OpenPolyteSource(
 }
 
 void MeshRenderCache::ReleaseSources(Entry& entry) noexcept {
-    StreamedBulkRenderStreamSource** const sources[] = {&entry.distanceFieldSource,
-                                                        &entry.polyteSource};
-    for (StreamedBulkRenderStreamSource** source : sources) {
-        if (*source != nullptr) {
-            (*source)->Detach();
-            (*source)->Drop();
-            *source = nullptr;
+    const auto close = [](StreamedBulkRenderStreamSource* source) noexcept {
+        if (source != nullptr) {
+            source->Detach();
+            source->Drop();
         }
+    };
+    close(entry.polyteSource);
+    entry.polyteSource = nullptr;
+    entry.distanceFieldSource = nullptr;
+    DistanceFieldSource* const field = entry.distanceFieldObject.IsNull()
+                                           ? nullptr
+                                           : distanceFieldSources_.Find(entry.distanceFieldObject);
+    if (field != nullptr && --field->users == 0) {
+        close(field->source);
+        (void)distanceFieldSources_.Erase(entry.distanceFieldObject);
     }
+
+    entry.distanceFieldObject = {};
 }
 
 void MeshRenderCache::NoteAddSent(const RenderMeshKey& key) noexcept {
@@ -632,6 +700,7 @@ void MeshRenderCache::Fail(const RenderMeshKey& key, Entry& entry, ErrorCode err
     entry.info.error = error;
     entry.info.desc = nullptr;
     entry.info.sectionMaterialIndices = {};
+    entry.info.sectionUvDensities = {};
     Log::Warning(LogMeshRenderCache, "{Kind} mesh {Asset} LOD {Lod} could not be uploaded: {Error}",
                  MeshKindName(key.kind), key.asset, key.lod, ErrorCodeName(error));
 }

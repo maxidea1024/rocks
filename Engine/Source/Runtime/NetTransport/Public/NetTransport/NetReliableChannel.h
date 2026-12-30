@@ -14,7 +14,7 @@ namespace rocks::net {
 //
 // 결말이 없는 메시지 수의 상한이다. 받는 쪽도 이만큼 앞선 것까지 붙잡아 둔다.
 inline constexpr uint32 NetReliableWindow = 256;
-// 나눈 조각의 크기다. 마지막 조각만 짧다. relay 경로의 패킷에도 ACK와 함께 든다.
+// 나눈 조각의 크기다. 마지막 조각만 짧다. 한 패킷에 ACK와 함께 든다.
 inline constexpr usize NetReliableFragmentBytes = 1024;
 inline constexpr usize NetMaxReliableMessageBytes = usize{256} << 10;
 // 가장 오래된 미확정 메시지부터 센 크기 합의 상한이다. 받는 쪽이 붙잡는 메모리가 이것을 넘지

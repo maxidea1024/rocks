@@ -482,6 +482,70 @@ TEST(RadiaSurfaceCache_DropsUnusedDetail) {
     CHECK(bench.cache.Level(0, 8).pageCount == 0);
 }
 
+// 원하지 않아도 읽는 동안은 남고, 읽지 않으면 버려진다.
+TEST(RadiaSurfaceCache_KeepsReadDetail) {
+    Bench bench;
+    REQUIRE(bench.ready && bench.Add(1));
+    bench.Want(0, 4);
+    REQUIRE(bench.Step());
+    bench.Want(0, 8, 0);
+    bench.Want(0, 8, 1);
+    RadiaCaptureBudget budget = NoRefresh();
+    budget.keepUnusedFrames = 3;
+    REQUIRE(bench.Step(budget));
+    const uint32 page = bench.cache.Level(0, 8).firstPage;
+    const uint32 base = bench.cache.Level(0, 4).firstPage;
+    for (uint32 step = 0; step < 10; ++step) {
+        bench.cache.MarkRead(page + 1, bench.frame);
+        // 늘 있는 페이지와 자리가 없는 페이지는 적지 않는다.
+        bench.cache.MarkRead(base, bench.frame);
+        bench.cache.MarkRead(page + 2, bench.frame);
+        REQUIRE(bench.Step(budget));
+    }
+
+    CHECK(bench.cache.DetailPageCount() == 1 && !bench.cache.Page(page).mapped &&
+          bench.cache.Page(page + 1).mapped);
+    CHECK(bench.cache.Page(base).readFrame == 0 && bench.cache.Page(page + 2).readFrame == 0);
+    for (uint32 step = 0; step < 3; ++step) {
+        REQUIRE(bench.Step(budget));
+    }
+
+    CHECK(bench.cache.DetailPageCount() == 0 && bench.cache.FinestLevel(0) == 4);
+}
+
+// 자리가 모자라면 읽기만 한 페이지를 먼저 내주고, 원한 페이지는 지킨다.
+TEST(RadiaSurfaceCache_FullAtlasTakesReadDetailFirst) {
+    // 늘 있는 단계가 한 자리, 고운 페이지 셋이 나머지를 채운다.
+    Bench bench(2, 2);
+    REQUIRE(bench.ready && bench.Add(1));
+    bench.Want(0, 7);
+    REQUIRE(bench.Step());
+    for (uint32 page = 0; page < 3; ++page) {
+        bench.Want(0, 9, page);
+        REQUIRE(bench.Step());
+    }
+
+    REQUIRE(bench.cache.DetailPageCount() == 3);
+    const uint32 first = bench.cache.Level(0, 9).firstPage;
+    RadiaCaptureBudget budget = NoRefresh();
+    budget.reuseUnusedFrames = 4;
+    for (uint32 step = 0; step < 6; ++step) {
+        // 0번과 2번은 원하고, 1번은 읽기만 한다.
+        bench.cache.MarkRead(first + 1, bench.frame + 1);
+        bench.cache.Touch(first, bench.frame + 1);
+        bench.cache.Touch(first + 2, bench.frame + 1);
+        REQUIRE(bench.Step(budget));
+    }
+
+    REQUIRE(bench.cache.DetailPageCount() == 3);
+    bench.cache.MarkRead(first + 1, bench.frame + 1);
+    bench.Want(0, 9, 5);
+    REQUIRE(bench.Step(budget));
+    CHECK(bench.cache.DetailPageCount() == 3 && bench.cache.Page(first + 5).mapped);
+    CHECK(bench.cache.Page(first).mapped && !bench.cache.Page(first + 1).mapped &&
+          bench.cache.Page(first + 2).mapped);
+}
+
 // 무작위 요청·제거·한도로 오래 돌려 불변식을 본다. 좁은 atlas라 자리가 늘 모자란다.
 TEST(RadiaSurfaceCache_InvariantsHoldUnderRandomWork) {
     Bench bench(3, 3);
@@ -532,6 +596,7 @@ TEST(RadiaSurfaceCache_InvariantsHoldUnderRandomWork) {
 
         if (bench.cache.PageCount() != 0) {
             bench.cache.Touch(pick(bench.cache.PageCount()), bench.frame);
+            bench.cache.MarkRead(pick(bench.cache.PageCount()), bench.frame);
         }
 
         RadiaCaptureBudget budget;

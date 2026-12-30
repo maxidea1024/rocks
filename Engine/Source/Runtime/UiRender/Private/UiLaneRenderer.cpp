@@ -1,6 +1,7 @@
 #include <UiRender/UiLaneRenderer.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Move.h>
 #include <Graphics/ConstantBuffer.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/EngineShaderTypes.h>
@@ -1132,14 +1133,18 @@ Result<void> UiLaneRenderer::ResizeWindowSurface(UiWindowSurfaceId id, uint32 wi
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    if (window->width == width && window->height == height) {
+    if (window->width == width && window->height == height && !window->needsRebuild) {
         return Result<void>::Success();
     }
 
+    ReleaseUnfinishedPair(*window, device);
+    // 실패하면 백버퍼가 없다. 앞 크기로 돌아와도 다시 만들게 한다.
+    window->needsRebuild = true;
     if (auto resized = device.ResizeSwapChain(window->swapChain, width, height); !resized) {
         return resized;
     }
 
+    window->needsRebuild = false;
     window->width = width;
     window->height = height;
     // 크기를 바꾸며 다른 화면으로 갔을 수 있다.
@@ -1150,6 +1155,7 @@ Result<void> UiLaneRenderer::ResizeWindowSurface(UiWindowSurfaceId id, uint32 wi
 void UiLaneRenderer::DestroyWindowSurface(UiWindowSurfaceId id, graphics::Device& device) noexcept {
     for (usize index = 0; index < windows_.Size(); ++index) {
         if (windows_[index].id == id) {
+            ReleaseUnfinishedPair(windows_[index], device);
             device.Retire(windows_[index].swapChain);
             (void)windows_.TryRemoveAtSwap(index);
             platform::LockGuard lock(resultGate_);
@@ -2563,7 +2569,8 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
             colorSpace = updated.Value();
         }
 
-        if (layers != nullptr || colorSpace != graphics::SwapChainColorSpace::Srgb) {
+        if (layers != nullptr || colorSpace != graphics::SwapChainColorSpace::Srgb ||
+            window->presentMode == graphics::SwapChainPresentMode::Paced) {
             if (layers == nullptr && windowLoad == render::GraphLoadAction::Load) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
@@ -2688,6 +2695,14 @@ void UiLaneRenderer::Render(render::RenderFrameContext& context, UiFramePacket& 
         if (executed) {
             CpuScope executeScope(UiLaneExecuteName);
             executed = graph.Execute();
+        }
+
+        // Paced인 창이면 합성한 그림을 내보내거나, 실패한 프레임의 표시 텍스처를 돌려준다.
+        if (!target.window.IsNull()) {
+            auto finished = FinishWindowFrame(target.window, context.Device(), executed.IsOk());
+            if (executed && !finished) {
+                executed = Move(finished);
+            }
         }
 
         stats_.recordings += graph.Stats().recordings;

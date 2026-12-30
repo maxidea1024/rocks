@@ -9,6 +9,7 @@
 #include <Core/Text/String.h>
 #include <D3D11Graphics/D3D11Device.h>
 #include <DxgiGraphics/DxgiSwapChain.h>
+#include <Graphics/CountedDeviceMemory.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/GraphicsLog.h>
@@ -37,6 +38,8 @@ struct BufferRecord {
     ComRef<ID3D11Buffer> buffer;
     uint64 size = 0;
     BufferDesc desc;
+    // 차지하는 장치 메모리다(데이터 크기로 센다. D3D11은 할당 크기를 알려 주지 않는다).
+    CountedDeviceMemory counted;
 };
 
 // 버퍼 view(GX2)다. D3D11 view가 버퍼 참조를 쥐므로 버퍼를 먼저 놓아도 산다. Read view는 srv,
@@ -94,6 +97,8 @@ struct TextureRecord {
     SamplerDesc requestedSampler{};
     // 샘플러가 깊이 비교 샘플러다(view는 깊이 plane만 읽을 수 있다).
     bool comparison = false;
+    // 차지하는 장치 메모리다(BufferRecord::counted와 같다). view는 비어 있다.
+    CountedDeviceMemory counted;
 };
 
 // 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
@@ -167,6 +172,7 @@ struct SwapChainRecord {
     ComRef<ID3D11RenderTargetView> rawRtv;
     uint32 width = 0;
     uint32 height = 0;
+    uint32 bufferCount = MinSwapChainBuffers;
     bool vsync = true;
     SwapChainColorSpace colorSpace = SwapChainColorSpace::Srgb;
     // SetColorSpace1을 부른 적이 있다. 없으면 DXGI 기본값(sRGB)이다.
@@ -198,6 +204,8 @@ struct ReadbackRecord {
 // fence 완료 뒤에 놓을 COM 객체들이다.
 struct Retired {
     ComRef<IUnknown> objects[MaxRetiredObjects];
+    // 이 기록이 사라질 때 장치 메모리의 합에서 빠진다.
+    CountedDeviceMemory counted;
     uint64 fenceValue = 0;
     // 아직 실행하지 않은 업로드 기록이 이 자원을 쓸 수 있다. 업로드 묶음 제출이 fence 값을 정한다.
     bool uploadPending = false;
@@ -260,17 +268,23 @@ public:
     uint64 frequency = 0;
 };
 
+class D3D11Device;
+
 // fence 관찰 스레드가 제출 하나의 완료를 기다리는 경계다. 장치가 제거되면 fence 완료 값이
 // UINT64_MAX가 되어 대기가 풀린다.
 class FenceEventSource final : public FenceWaitSource {
 public:
     bool WaitSubmission(uint64 value, void* token) noexcept override;
 
+    // 손실의 이유를 남길 장치다. 관찰 스레드가 도는 동안 살아 있다.
+    D3D11Device* device = nullptr;
     ID3D11Fence* fence = nullptr;
     HANDLE event = nullptr;
 };
 
 class D3D11Device final : public Device, private CommandContext {
+    friend class FenceEventSource;
+
 public:
     explicit D3D11Device(Allocator& allocator) noexcept;
     ~D3D11Device() override;
@@ -347,6 +361,9 @@ public:
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
+    Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                 TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle texture, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle buffer, uint64 destinationOffset,
@@ -381,6 +398,8 @@ public:
     uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
+    DeviceMemoryUsage QueryMemoryUsage() const noexcept override;
+    uint64 QueryMemoryBudget() const noexcept override;
     uint64 PresentCount() const noexcept override;
 
 private:
@@ -576,7 +595,8 @@ private:
     // --- 회수(D3D11Device.cpp) ---
 
     // 객체들을 회수 대기로 넘긴다(잠금 안).
-    void RetireObjects(ComRef<IUnknown> (&objects)[MaxRetiredObjects]) noexcept;
+    void RetireObjects(ComRef<IUnknown> (&objects)[MaxRetiredObjects],
+                       CountedDeviceMemory&& counted = {}) noexcept;
 
     template <class... T>
     void Defer(ComRef<T>&&... objects) noexcept {
@@ -586,6 +606,16 @@ private:
         usize index = 0;
         ((list[index++].Attach(objects.Detach())), ...);
         RetireObjects(list);
+    }
+
+    // 장치 메모리를 세는 자원의 회수다.
+    template <class... T>
+    void DeferCounted(CountedDeviceMemory&& counted, ComRef<T>&&... objects) noexcept {
+        static_assert(sizeof...(T) <= MaxRetiredObjects, "too many objects for one retire entry");
+        ComRef<IUnknown> list[MaxRetiredObjects];
+        usize index = 0;
+        ((list[index++].Attach(objects.Detach())), ...);
+        RetireObjects(list, Move(counted));
     }
 
     // 소멸 때까지 놓지 않는다(완료를 알 수 없는 제출이 쓰던 객체).
@@ -645,6 +675,7 @@ private:
 
     Result<UploadSpace> StageUpload(uint64 size) noexcept;
     Result<void> PushUpload(const UploadOp& op) noexcept;
+    void DropPendingWithoutRecords() noexcept;
     Result<void> RecordBufferUpload(ID3D11Buffer* target, uint64 offset,
                                     Span<const uint8> data) noexcept;
     // 상수 버퍼의 부분 갱신을 거부한다(D3D11은 상수 버퍼 대상 구간을 받지 않는다).
@@ -684,6 +715,9 @@ private:
     HRESULT PollQuery(ID3D11Query* query, void* data, UINT size) noexcept;
 
     Allocator& allocator_;
+    // 만든 자원이 차지하는 장치 메모리다(QueryMemoryUsage). 자원 기록들이 가리키므로 표보다 먼저
+    // 선언한다.
+    DeviceMemoryCounter memoryCounter_;
     String adapterName_;
     // adapter LUID다(NativeDevice::adapterLuid — 읽지 못하면 0).
     uint64 adapterLuid_ = 0;
@@ -711,6 +745,7 @@ private:
     // AnisotropicPoint를 AnisotropicLinear로 만든 일을 로그에 남겼다(한 번만).
     bool anisotropicPointReported_ = false;
     ComRef<IDXGIFactory4> factory_;
+    ComRef<IDXGIAdapter1> adapter_;
     dxgi::DisplayQuery displays_;
     ComRef<ID3D11Device5> device_;
     ComRef<ID3D11DeviceContext4> immediate_;

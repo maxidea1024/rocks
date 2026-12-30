@@ -26,6 +26,7 @@
 
 namespace rocks::ui {
 
+class UiWindowChildService;
 class UiWindowModalService;
 class UiWindowSystemModalService;
 class UiWindowSet;
@@ -114,6 +115,9 @@ private:
     uint32 presentedWidth_ = 0;
     uint32 presentedHeight_ = 0;
     uint64 presentedIconsRevision_ = 0;
+    // 그 batch를 만들 때의 글리프 텍스처 revision이다(FontText::ResourceRevision — 비운 뒤면
+    // NotReady).
+    uint64 presentedFontRevision_ = 0;
     bool presented_ = false;
     bool primary_ = false;
     // 창 제목과 그것을 마지막으로 푼 호스트 문맥 revision이다(다르면 Step이 다시 풀어 OS에 넘긴다 —
@@ -160,6 +164,8 @@ private:
     SharedPtr<WindowAccessibility> accessibility_;
     // 이 창이 owner인 모달 창 서비스다(41.3절 — UiWindowSet::Add가 단다).
     SharedPtr<UiWindowModalService> modal_;
+    // 이 창이 여는 자식 창 서비스다(33.27절 — UiWindowSet::Add가 단다).
+    SharedPtr<UiWindowChildService> child_;
     // 이 창이 owner인 시스템 모달 서비스다(RocksStrata 23장 STD59 — UiWindowSet::Add가 단다).
     SharedPtr<UiWindowSystemModalService> systemModal_;
     // 모달에 막혀 입력을 정리했다(풀리면 기억한 초점을 되돌린다 — 41.3절).

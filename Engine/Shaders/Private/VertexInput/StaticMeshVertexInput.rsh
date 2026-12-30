@@ -500,6 +500,58 @@ VertexInputVaryings VertexInputInterpolate(VertexInputVaryings vertices[3], floa
 #undef STATIC_MESH_INTERPOLATE
     return varyings;
 }
+
+// 하드웨어가 보간한 값에 화면 기울기를 더한 이웃 픽셀의 값이다. right가 거짓이면 아래쪽이다. 픽셀 셰이더에서만, 갈래 밖에서
+// 부른다. position은 호출자가 채운다.
+VertexInputVaryings VertexInputScreenNeighbor(VertexInputVaryings varyings, bool right) {
+#define STATIC_MESH_ADD_GRADIENT(member)                                                                               \
+    varyings.member += right ? ddx(varyings.member) : ddy(varyings.member)
+    STATIC_MESH_ADD_GRADIENT(translatedWorldPosition);
+    STATIC_MESH_ADD_GRADIENT(tangentToWorld0);
+    STATIC_MESH_ADD_GRADIENT(tangentToWorld2);
+    STATIC_MESH_ADD_GRADIENT(vertexColor);
+#if STATIC_MESH_LIGHTMAP_TEXCOORD
+    STATIC_MESH_ADD_GRADIENT(lightmapUv);
+#endif
+#if MATERIAL_USES_WPO
+    STATIC_MESH_ADD_GRADIENT(translatedWorldPositionNoOffsets);
+#endif
+#if STATIC_MESH_PREVIOUS_POSITION_SLOT
+    STATIC_MESH_ADD_GRADIENT(previousTranslatedWorldPosition);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 0
+    STATIC_MESH_ADD_GRADIENT(texCoords0);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 1
+    STATIC_MESH_ADD_GRADIENT(texCoords1);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 2
+    STATIC_MESH_ADD_GRADIENT(texCoords2);
+#endif
+#if STATIC_MESH_CUSTOMIZED_UV_PAIRS > 3
+    STATIC_MESH_ADD_GRADIENT(texCoords3);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 0
+    STATIC_MESH_ADD_GRADIENT(interpolant0);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 1
+    STATIC_MESH_ADD_GRADIENT(interpolant1);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 2
+    STATIC_MESH_ADD_GRADIENT(interpolant2);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 3
+    STATIC_MESH_ADD_GRADIENT(interpolant3);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 4
+    STATIC_MESH_ADD_GRADIENT(interpolant4);
+#endif
+#if MATERIAL_NUM_INTERPOLANT_VECTORS > 5
+    STATIC_MESH_ADD_GRADIENT(interpolant5);
+#endif
+#undef STATIC_MESH_ADD_GRADIENT
+    return varyings;
+}
 #endif
 
 // 그리는 물체의 GPU Scene 행이다(pass가 varyings.instanceIndex 대신 부른다).

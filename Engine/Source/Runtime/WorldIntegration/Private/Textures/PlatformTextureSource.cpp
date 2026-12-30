@@ -110,7 +110,8 @@ bool MakePlatformSampler(const TextureSamplerSettings& settings,
 }
 
 Result<void> MakePlatformTextureSource(const TexturePlatformData& data, PlatformBulkReader reader,
-                                       void* context, PlatformTextureSource& out) noexcept {
+                                       void* context, PlatformTextureSource& out,
+                                       uint32 firstMip) noexcept {
     out.mips.Clear();
     out.source = render::CookedTextureSource{};
     const graphics::TextureDimension dimension = GraphicsTextureDimension(data.dimension);
@@ -138,37 +139,42 @@ Result<void> MakePlatformTextureSource(const TexturePlatformData& data, Platform
     }
 
     const uint32 count = static_cast<uint32>(data.mips.Size());
-    if (count != data.numMips) {
+    // 꼬리가 없는 텍스처는 쿠킹하지 않는다.
+    if (count != data.numMips || data.residentTailMips == 0) {
         return Corrupt();
     }
 
     const uint32 resident = data.residentTailMips <= count ? data.residentTailMips : count;
     const uint32 streamed = count - resident;
-    // 선택 mip은 스트리밍 mip의 위쪽이다(꼬리·비스트리밍 mip은 선택일 수 없고, 남는 mip이 하나
-    // 이상이어야 한다 — 4.3절).
+    // 선택 mip은 스트리밍 mip의 위쪽이다. 꼬리는 선택일 수 없으므로 남는 mip이 늘 있다(4.3절).
     const uint32 optional = data.streaming.numOptionalMips;
-    if (optional > streamed || (optional != 0 && optional == count)) {
+    if (optional > streamed) {
         return Corrupt();
     }
 
-    // 맨 위 물리 mip(mip O)의 크기가 텍스처 크기다. O = 0이면 메타 크기 그대로다.
-    if (optional == 0) {
+    if (firstMip >= count) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 맨 위 물리 mip의 크기가 텍스처 크기다. 건너뛴 mip이 없으면 메타 크기 그대로다.
+    const uint32 skipped = firstMip > optional ? firstMip : optional;
+    if (skipped == 0) {
         source.width = data.sizeX;
         source.height = data.sizeY;
         source.depth = volume ? data.sizeZ : 1u;
     } else {
-        const TextureMipData& top = data.mips[optional];
+        const TextureMipData& top = data.mips[skipped];
         source.width = top.sizeX;
         source.height = top.sizeY;
         source.depth = volume ? top.sizeZ : 1u;
     }
 
-    source.residentTailMips = data.residentTailMips;
-    if (auto reserved = out.mips.TryReserve(count - optional); !reserved) {
+    source.residentTailMips = resident <= count - skipped ? resident : count - skipped;
+    if (auto reserved = out.mips.TryReserve(count - skipped); !reserved) {
         return reserved;
     }
 
-    for (uint32 level = optional; level < count; ++level) {
+    for (uint32 level = skipped; level < count; ++level) {
         const TextureMipData& mip = data.mips[level];
         render::CookedTextureMip converted;
         converted.width = mip.sizeX;

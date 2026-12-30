@@ -1,4 +1,5 @@
 #include "RuntimeMaterialTestSupport.h"
+#include "TextureUseTestSupport.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -69,7 +70,9 @@ TEST(WorldIntegration_RuntimeMaterialCacheValues) {
     REQUIRE(bench.store.SetBool(bench.id, bench.parent.Named("Snow"), true));
     REQUIRE(bench.cache.Acquire(bench.id));
     CHECK(bench.Info().state == MaterialRenderState::Loading && bench.Info().desc == nullptr);
-    CHECK(bench.resources.Find(ParentAsset)->users == 1);
+    // 크기를 재지 않는 사용자(기본값)가 있으면 부모를 두 종류로 하나씩 잡는다.
+    CHECK(bench.resources.Find(ParentAsset)->users == 2 &&
+          bench.resources.Find(ParentAsset)->unmeasuredUsers == 1);
     // 준비 전에는 확인할 수 없어 받아 둔다.
     CHECK(bench.cache.Check(bench.id, bench.parent.Named("Missing"),
                             material::MaterialParameterType::Vector));
@@ -250,6 +253,9 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     CHECK(bench.cache.CheckLatest(bench.id).Error() == ErrorCode::NotReady);
     bench.SetTexture(FirstTexture, TextureRenderState::Uploading);
     bench.cache.Update();
+    CHECK(bench.Info().state == MaterialRenderState::WaitingTextures);
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.cache.Update();
     REQUIRE(bench.Info().state == MaterialRenderState::Ready);
     CHECK(bench.cache.CheckLatest(bench.id).IsOk());
     const auto shown = [&bench]() noexcept {
@@ -346,6 +352,190 @@ TEST(WorldIntegration_RuntimeMaterialCacheTextures) {
     REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture{}));
     bench.cache.Update();
     CHECK(bench.Info().desc->parameters[WeightsParameter].texture == material::NoMaterialReference);
+    bench.cache.Release(bench.id);
+}
+
+// 재지 않는 사용자가 있는 동안에만 부모를 "재지 않는다"로 하나 더 잡고, 자기가 바꾼 텍스처를
+// 센다. 텍스처를 바꾸면 옮겨 세고, 세다가 실패하면 전의 것이 남고 다음 Update에서 다시 한다.
+TEST(WorldIntegration_RuntimeMaterialCacheUserKinds) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    rocks::test::texture_use_test_support::RecordedTextureUses recorded(bench.allocator);
+    bench.resources.textureUses = &recorded;
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    const RuntimeMaterialParameter weights = bench.parent.Named("Weights");
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id, MaterialUserKind::Measured));
+    const FakeResources::Entry& parent = *bench.resources.Find(ParentAsset);
+    CHECK(parent.users == 1 && parent.unmeasuredUsers == 0);
+    CHECK(recorded.UnmeasuredCount(FirstTexture) == 0);
+
+    for (uint32 user = 0; user < 2; ++user) {
+        REQUIRE(bench.cache.Acquire(bench.id));
+        CHECK(parent.users == 2 && parent.unmeasuredUsers == 1);
+        CHECK(recorded.UnmeasuredCount(FirstTexture) == 1);
+    }
+
+    recorded.failure = ErrorCode::OutOfMemory;
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
+    bench.cache.Update();
+    CHECK(recorded.UnmeasuredCount(FirstTexture) == 1 &&
+          recorded.UnmeasuredCount(SecondTexture) == 0);
+    recorded.failure = ErrorCode::None;
+    bench.cache.Update();
+    CHECK(recorded.UnmeasuredCount(FirstTexture) == 0 &&
+          recorded.UnmeasuredCount(SecondTexture) == 1);
+
+    // 렌더러가 아직 그리는 사본의 텍스처도 센다.
+    bench.cache.MarkSent(bench.id);
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    bench.cache.Update();
+    CHECK(recorded.UnmeasuredCount(FirstTexture) == 1 &&
+          recorded.UnmeasuredCount(SecondTexture) == 1);
+    bench.cache.MarkSent(bench.id);
+    bench.cache.Update();
+    CHECK(recorded.UnmeasuredCount(FirstTexture) == 1 &&
+          recorded.UnmeasuredCount(SecondTexture) == 0);
+
+    bench.cache.Release(bench.id);
+    CHECK(parent.unmeasuredUsers == 1 && recorded.UnmeasuredCount(FirstTexture) == 1);
+    bench.cache.Release(bench.id);
+    CHECK(parent.users == 1 && parent.unmeasuredUsers == 0);
+    CHECK(recorded.UnmeasuredCount(FirstTexture) == 0);
+    // 잡지 않은 종류로 놓으면 빼지 않는다.
+    bench.cache.Release(bench.id);
+    CHECK(parent.users == 1 && parent.unmeasuredUsers == 0 && bench.cache.Count() == 1);
+    bench.cache.Release(bench.id, MaterialUserKind::Measured);
+    CHECK(parent.users == 0 && bench.cache.Count() == 0);
+
+    // 마지막 사용자가 재지 않는 쪽이어도 모두 놓는다.
+    REQUIRE(bench.cache.Acquire(bench.id));
+    CHECK(recorded.UnmeasuredCount(FirstTexture) == 1);
+    bench.cache.Release(bench.id, MaterialUserKind::Measured);
+    CHECK(parent.users == 2 && recorded.UnmeasuredCount(FirstTexture) == 1);
+    bench.cache.Release(bench.id);
+    CHECK(parent.users == 0 && recorded.UnmeasuredCount(FirstTexture) == 0);
+}
+
+// 쓰는 텍스처가 바뀐 것만 바뀌었다고 알린다. 처음 준비된 것도 든다. 지우면 다음 변경까지 없다.
+TEST(WorldIntegration_RuntimeMaterialCacheTextureChanges) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.SetTexture(SecondTexture, TextureRenderState::Loading);
+    const RuntimeMaterialParameter weights = bench.parent.Named("Weights");
+    auto other = bench.store.Create(ParentAsset);
+    REQUIRE(other);
+    CHECK(!bench.cache.HasTextureChanges() && !bench.cache.HaveTexturesChanged(bench.id));
+    REQUIRE(bench.cache.Acquire(bench.id) && bench.cache.Acquire(other.Value()));
+    CHECK(bench.cache.HasTextureChanges() && bench.cache.HaveTexturesChanged(bench.id) &&
+          bench.cache.HaveTexturesChanged(other.Value()));
+    bench.cache.ClearTextureChanges();
+    CHECK(!bench.cache.HasTextureChanges() && !bench.cache.HaveTexturesChanged(bench.id));
+
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 1.0f));
+    bench.cache.Update();
+    CHECK(!bench.cache.HasTextureChanges());
+
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    bench.cache.Update();
+    CHECK(bench.cache.HaveTexturesChanged(bench.id) &&
+          !bench.cache.HaveTexturesChanged(other.Value()));
+    bench.cache.ClearTextureChanges();
+
+    // 읽는 중인 텍스처는 보일 때 바뀐다.
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(SecondTexture)));
+    bench.cache.Update();
+    bench.cache.ClearTextureChanges();
+    bench.cache.Update();
+    CHECK(!bench.cache.HasTextureChanges());
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    bench.cache.Update();
+    CHECK(bench.cache.HaveTexturesChanged(bench.id));
+    bench.cache.Release(bench.id);
+    bench.cache.Release(other.Value());
+    CHECK(!bench.cache.HaveTexturesChanged(bench.id));
+}
+
+// 텍스처를 읽는 배율은 저장소의 값으로 계산한다. 값이 배율을 바꾸면 텍스처가 그대로여도 다시 적어야
+// 하고, 배율과 무관한 값은 그렇지 않다. 부모를 고쳐 저장해 배율이 바뀐 것도 같다.
+TEST(WorldIntegration_RuntimeMaterialCacheTextureScales) {
+    Bench bench;
+    REQUIRE((bench.ready && bench.parent.TileWeightsByWetness()));
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Weights"),
+                                   RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    const auto scaleOf = [&bench](uint32 parameter) noexcept {
+        const MaterialRenderInfo info = bench.Info();
+        for (const MaterialTextureScale& scale : info.textureScales) {
+            if (scale.texture == info.desc->parameters[parameter].texture) {
+                return scale.scale;
+            }
+        }
+
+        return -1.0;
+    };
+    // Weights는 자기 칸이고 Detail은 부모의 칸이다.
+    CHECK(bench.Info().textureScales.Size() == 2);
+    CHECK(scaleOf(WeightsParameter) == 0.25 && scaleOf(DetailParameter) == 1.0);
+    bench.cache.ClearTextureChanges();
+
+    REQUIRE(bench.store.SetVector(bench.id, bench.parent.Named("Tint"), LinearColor()));
+    bench.cache.Update();
+    CHECK(!bench.cache.HasTextureChanges() && scaleOf(WeightsParameter) == 0.25);
+
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 4.0f));
+    bench.cache.Update();
+    CHECK(bench.cache.HaveTexturesChanged(bench.id) && scaleOf(WeightsParameter) == 4.0);
+    bench.cache.ClearTextureChanges();
+
+    // 부모의 새 판이 Detail을 다른 채널에서 읽는다.
+    bench.parent.artifacts[0].textureSamples[1].uvChannel = 2;
+    RenderResourceSwap swap(bench.allocator);
+    REQUIRE(swap.materials.TryPushBack(ParentAsset));
+    bench.cache.NoteRefreshed(swap);
+    bench.cache.Update();
+    CHECK(bench.cache.HaveTexturesChanged(bench.id) && scaleOf(WeightsParameter) == 4.0);
+    REQUIRE(bench.Info().textureScales.Size() == 2);
+    CHECK(bench.Info().textureScales[1].uvChannel == 2);
+    bench.cache.Release(bench.id);
+}
+
+// 부모를 고쳐 저장해 표면을 미는 거리만 바뀌어도 쓰임을 다시 적게 한다. 보임을 판단하는 여유가 그
+// 거리다. 거리가 그대로인 새 판은 알리지 않는다.
+TEST(WorldIntegration_RuntimeMaterialCacheReachChanges) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Weights"),
+                                   RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    const auto refresh = [&bench]() noexcept {
+        bench.cache.ClearTextureChanges();
+        RenderResourceSwap swap(bench.allocator);
+        CHECK(swap.materials.TryPushBack(ParentAsset));
+        bench.cache.NoteRefreshed(swap);
+        bench.cache.Update();
+        return bench.cache.HaveTexturesChanged(bench.id);
+    };
+    CHECK(!refresh());
+    bench.resources.Ensure(ParentAsset).worldOffsetReach = 10.0f;
+    CHECK((refresh() && bench.Info().worldOffsetReach == 10.0f));
+    CHECK(!refresh());
+    bench.resources.Ensure(ParentAsset).displacementReach = 3.0f;
+    CHECK((refresh() && bench.Info().displacementReach == 3.0f));
+    CHECK(!refresh());
+    // 가상 텍스처에 그리는 출력이 생기거나 없어져도 알린다.
+    const bool draws = bench.Info().drawsVirtualTextures;
+    bench.resources.Ensure(ParentAsset).drawsVirtualTextures = !draws;
+    CHECK((refresh() && bench.Info().drawsVirtualTextures == !draws));
+    CHECK(!refresh());
     bench.cache.Release(bench.id);
 }
 
@@ -584,6 +774,8 @@ TEST(WorldIntegration_RuntimeMaterialCacheRefreshed) {
         slot.parameter = parameter;
         slot.texture = 0;
         REQUIRE(artifacts[0].textures.TryPushBack(slot));
+        REQUIRE(artifacts[0].textureSamples.TryPushBack(
+            PlainSample(static_cast<uint32>(artifacts[0].textures.Size() - 1))));
     }
 
     render::RenderMaterialDesc next = bench.resources.materialDesc;
@@ -633,6 +825,258 @@ TEST(WorldIntegration_RuntimeMaterialCacheRefreshed) {
     bench.cache.Release(bench.id);
     CHECK(bench.resources.Find(FirstTexture)->users == 0 &&
           bench.resources.Find(ParentAsset)->users == 0);
+}
+
+// 값으로 넣은 텍스처는 그 파라미터를 읽는 셰이더가 바라는 종류로 잡는다. 같은 텍스처라도 모든 mip이
+// 필요한 파라미터만 모든 mip을 기다리고, 큰 mip을 읽지 못하면 있는 mip으로 그린다.
+TEST(WorldIntegration_RuntimeMaterialCacheWholeResidentTextures) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    // Weights(slot 0)만 모든 mip이 필요하다.
+    bench.parent.artifacts[0].textures[0].wholeResident = true;
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    FakeResources::Entry& texture = bench.resources.Ensure(FirstTexture);
+    texture.textureTailOnly = true;
+    // 이미 그리고 있어야 칸마다 따로 바뀐다. 처음에는 모든 칸을 함께 기다린다(아래).
+    REQUIRE(bench.cache.Acquire(bench.id));
+    REQUIRE(bench.Info().desc != nullptr);
+    for (const StringView name : {StringView("Weights"), StringView("Detail")}) {
+        REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named(name),
+                                       RuntimeMaterialTexture(FirstTexture)));
+    }
+
+    bench.cache.Update();
+    const auto shows = [&bench](uint32 parameter) noexcept {
+        const render::RenderMaterialDesc& desc = *bench.Info().desc;
+        return desc.textures[desc.parameters[parameter].texture].slot ==
+               bench.resources.TextureSlot(FirstTexture);
+    };
+    CHECK(!shows(WeightsParameter) && shows(DetailParameter));
+    CHECK(texture.streamedUsers > 0 && texture.users > texture.streamedUsers);
+
+    // 모든 mip이 올라왔다.
+    texture.textureTailOnly = false;
+    bench.cache.Update();
+    CHECK(shows(WeightsParameter) && shows(DetailParameter));
+    bench.cache.Release(bench.id);
+    CHECK(texture.users == 0 && texture.streamedUsers == 0);
+
+    // 처음 그릴 때는 모든 mip을 기다린다. 큰 mip을 읽지 못하면 있는 mip으로 그린다.
+    texture.textureTailOnly = true;
+    REQUIRE(bench.cache.Acquire(bench.id));
+    bench.cache.Update();
+    CHECK(bench.Info().state == MaterialRenderState::WaitingTextures);
+    CHECK(bench.Info().desc == nullptr);
+    texture.textureTailFailed = true;
+    bench.cache.Update();
+    REQUIRE(bench.Info().desc != nullptr);
+    CHECK(shows(WeightsParameter) && shows(DetailParameter));
+    bench.cache.Release(bench.id);
+    CHECK(texture.users == 0 && texture.streamedUsers == 0);
+}
+
+// 부모의 새 판에서 텍스처는 그대로이고 종류만 바뀐다. 새 종류로 준비될 때까지 옛 종류로 쥔 것을
+// 그린다.
+TEST(WorldIntegration_RuntimeMaterialCacheWholeResidentChanges) {
+    for (const bool whole : {false, true}) {
+        Bench bench;
+        REQUIRE(bench.ready);
+        bench.parent.artifacts[0].textures[0].wholeResident = !whole;
+        bench.ParentReady();
+        // 텍스처가 늦게 올라온 적이 있다. 뒤의 변화는 따로 센다.
+        bench.SetTexture(FirstTexture, TextureRenderState::Uploading);
+        FakeResources::Entry& texture = bench.resources.Ensure(FirstTexture);
+        REQUIRE(bench.cache.Acquire(bench.id));
+        REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Weights"),
+                                       RuntimeMaterialTexture(FirstTexture)));
+        bench.cache.Update();
+        bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+        bench.cache.Update();
+        REQUIRE(bench.Info().desc != nullptr);
+        CHECK(bench.Info().desc->lateTextureRevision == 1);
+        bench.cache.MarkSent(bench.id);
+        const auto shows = [&bench]() noexcept {
+            const render::RenderMaterialDesc& desc = *bench.Info().desc;
+            return desc.textures[desc.parameters[WeightsParameter].texture].slot ==
+                   bench.resources.TextureSlot(FirstTexture);
+        };
+        REQUIRE(shows());
+        CHECK(texture.streamedUsers == (whole ? texture.users : 0));
+
+        Array<material::MaterialArtifact> artifacts(bench.allocator);
+        REQUIRE(artifacts.TryEmplaceBack(bench.allocator));
+        for (const material::MaterialTextureSlot& old : bench.parent.artifacts[0].textures) {
+            material::MaterialTextureSlot slot = old;
+            slot.wholeResident = whole && slot.parameter == WeightsParameter;
+            const uint32 number = static_cast<uint32>(artifacts[0].textures.Size());
+            REQUIRE((artifacts[0].textures.TryPushBack(slot) &&
+                     artifacts[0].textureSamples.TryPushBack(PlainSample(number))));
+        }
+
+        render::RenderMaterialDesc next = bench.resources.materialDesc;
+        next.artifacts = artifacts.View();
+        bench.resources.Ensure(ParentAsset).desc = &next;
+        // 지금은 꼬리만 있어 Full 사용자는 기다린다.
+        texture.textureTailOnly = true;
+        RenderResourceSwap swap(bench.allocator);
+        REQUIRE(swap.materials.TryPushBack(ParentAsset));
+        bench.cache.NoteRefreshed(swap);
+        bench.cache.Update();
+        CHECK(shows());
+        const uint64 late = bench.Info().desc->lateTextureRevision;
+        texture.textureTailOnly = false;
+        for (uint32 frame = 0; frame < 3; ++frame) {
+            bench.cache.Update();
+            bench.cache.MarkSent(bench.id);
+        }
+
+        CHECK(shows());
+        CHECK(!bench.cache.HasPendingRefresh());
+        // 큰 mip을 기다린 새 종류는 그림이 늦게 바뀐다.
+        CHECK(bench.Info().desc->lateTextureRevision == late + (whole ? 1u : 0u));
+        // 새 종류로 쥔다. 옛 종류는 렌더러가 다 쓸 때까지 앞 사본이 쥐고 있다.
+        CHECK(whole ? texture.users > texture.streamedUsers : texture.streamedUsers > 0);
+        bench.cache.Release(bench.id);
+        CHECK(texture.users == 0 && texture.streamedUsers == 0);
+        CHECK(bench.resources.Find(ParentAsset)->users == 0);
+    }
+}
+
+// 텍스처를 읽는 동안 부모의 새 판이 종류를 바꾼다. 옛 종류로 쥔 것은 놓고 새 종류로 기다린다. 아직
+// 아무것도 그리지 않았을 때와, 부모의 텍스처로 만든 사본을 아직 보내지 않았을 때다.
+TEST(WorldIntegration_RuntimeMaterialCacheWholeResidentChangesWhileLoading) {
+    for (const bool whole : {false, true}) {
+        for (const bool hasCopy : {false, true}) {
+            Bench bench;
+            REQUIRE(bench.ready);
+            bench.parent.artifacts[0].textures[0].wholeResident = !whole;
+            bench.ParentReady();
+            if (hasCopy) {
+                REQUIRE(bench.cache.Acquire(bench.id));
+                REQUIRE(bench.Info().desc != nullptr);
+            }
+
+            bench.SetTexture(FirstTexture, TextureRenderState::Loading);
+            FakeResources::Entry& texture = bench.resources.Ensure(FirstTexture);
+            REQUIRE(bench.store.SetTexture(bench.id, bench.parent.Named("Weights"),
+                                           RuntimeMaterialTexture(FirstTexture)));
+            if (!hasCopy) {
+                REQUIRE(bench.cache.Acquire(bench.id));
+            }
+
+            bench.cache.Update();
+            REQUIRE((bench.Info().desc != nullptr) == hasCopy);
+            CHECK(texture.users == 1 && texture.streamedUsers == (whole ? 1 : 0));
+
+            bench.parent.artifacts[0].textures[0].wholeResident = whole;
+            RenderResourceSwap swap(bench.allocator);
+            REQUIRE(swap.materials.TryPushBack(ParentAsset));
+            bench.cache.NoteRefreshed(swap);
+            bench.cache.Update();
+            CHECK(texture.users == 1 && texture.streamedUsers == (whole ? 0 : 1));
+
+            texture.textureState = TextureRenderState::Ready;
+            bench.cache.Update();
+            REQUIRE(bench.Info().desc != nullptr);
+            const render::RenderMaterialDesc& desc = *bench.Info().desc;
+            CHECK(desc.textures[desc.parameters[WeightsParameter].texture].slot ==
+                  bench.resources.TextureSlot(FirstTexture));
+            bench.cache.Release(bench.id);
+            CHECK(texture.users == 0 && texture.streamedUsers == 0);
+        }
+    }
+}
+
+// 텍스처의 그림이 값을 바꾼 때보다 늦게 바뀌면 번호가 오른다. 값을 바꾼 쪽은 그때 가상 텍스처를
+// 다시 그리게 할 수 없다. 값을 바꾼 Update에서 바로 보인 것과, 텍스처가 아닌 값은 아니다.
+TEST(WorldIntegration_RuntimeMaterialCacheLateTextures) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    bench.ParentReady();
+    bench.SetTexture(FirstTexture, TextureRenderState::Loading);
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    const RuntimeMaterialParameter weights = bench.parent.Named("Weights");
+    const auto set = [&bench, weights](AssetId texture) noexcept {
+        REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(texture)));
+        bench.cache.Update();
+    };
+    const auto revision = [&bench]() noexcept {
+        const render::RenderMaterialDesc* desc = bench.Info().desc;
+        CHECK(desc != nullptr);
+        return desc != nullptr ? desc->lateTextureRevision : ~0ull;
+    };
+    const auto shown = [&bench]() noexcept {
+        const render::RenderMaterialDesc& desc = *bench.Info().desc;
+        return desc.textures[desc.parameters[WeightsParameter].texture].slot;
+    };
+    const auto refresh = [&bench](AssetId texture) noexcept {
+        RenderResourceSwap swap(bench.allocator);
+        REQUIRE(swap.textures.TryPushBack(texture));
+        bench.cache.NoteRefreshed(swap);
+        bench.cache.Update();
+    };
+
+    // 첫 사본은 텍스처를 모두 기다린 뒤에 만들므로 늦은 것이 없다.
+    REQUIRE(bench.store.SetTexture(bench.id, weights, RuntimeMaterialTexture(FirstTexture)));
+    REQUIRE(bench.cache.Acquire(bench.id));
+    bench.cache.Update();
+    REQUIRE(bench.Info().desc == nullptr);
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.cache.Update();
+    CHECK(revision() == 0);
+
+    // 준비된 텍스처와 텍스처가 아닌 값은 바로 보인다.
+    set(SecondTexture);
+    CHECK(shown() == bench.resources.TextureSlot(SecondTexture) && revision() == 0);
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 0.5f));
+    bench.cache.Update();
+    CHECK(revision() == 0);
+
+    // 늦게 올라왔다. 한 번만 오른다.
+    bench.SetTexture(FirstTexture, TextureRenderState::Uploading);
+    set(FirstTexture);
+    CHECK(shown() == bench.resources.TextureSlot(SecondTexture) && revision() == 0);
+    bench.SetTexture(FirstTexture, TextureRenderState::Ready);
+    bench.cache.Update();
+    CHECK(shown() == bench.resources.TextureSlot(FirstTexture) && revision() == 1);
+    REQUIRE(bench.store.SetScalar(bench.id, bench.parent.Named("Wetness"), 0.75f));
+    bench.cache.Update();
+    CHECK(revision() == 1);
+
+    // 기다리다가 보이던 텍스처나 준비된 텍스처로 다시 바꾸면 늦은 것이 아니다.
+    bench.SetTexture(SecondTexture, TextureRenderState::Loading);
+    set(SecondTexture);
+    set(FirstTexture);
+    CHECK(revision() == 1);
+    set(SecondTexture);
+    set(AssetId{});
+    CHECK(revision() == 1);
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    set(SecondTexture);
+    CHECK(shown() == bench.resources.TextureSlot(SecondTexture) && revision() == 1);
+
+    // 보이는 텍스처를 다시 저장했거나 읽지 못한 mip을 뒤에 읽었다. 다른 텍스처의 것은 상관없다.
+    refresh(FirstTexture);
+    CHECK(revision() == 1);
+    refresh(SecondTexture);
+    CHECK(revision() == 2);
+
+    // 셰이더가 읽지 못하는 차원이 되면 부모의 텍스처로 바뀌고, 고치면 돌아온다. 둘 다 늦게 바뀐
+    // 것이다.
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready,
+                     graphics::TextureDimension::TextureCube);
+    refresh(SecondTexture);
+    CHECK(revision() == 3 && bench.Info().desc->parameters[WeightsParameter].texture == 0);
+    bench.SetTexture(SecondTexture, TextureRenderState::Ready);
+    refresh(SecondTexture);
+    CHECK(shown() == bench.resources.TextureSlot(SecondTexture) && revision() == 4);
+
+    // 모양이 바뀐 render target은 지워진 채로 온다. 그것으로는 다시 그리지 않는다.
+    bench.resources.Ensure(SecondTexture).isRenderTarget = true;
+    refresh(SecondTexture);
+    CHECK(revision() == 4);
+    bench.cache.Release(bench.id);
 }
 
 // 실패한 부모를 고쳐 저장하면 런타임 머티리얼도 살아난다.

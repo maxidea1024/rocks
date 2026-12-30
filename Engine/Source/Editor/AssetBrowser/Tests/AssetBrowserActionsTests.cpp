@@ -833,6 +833,44 @@ TEST(AssetBrowserActions_ImportNames) {
           prompter.failures[0] == AssetBrowserFailureKind::General && prompter.importShown == 1);
 }
 
+// 함께 만든 독립 에셋(Docs/Design/Font 14.3절)도 고르고, 함께 놓은 뒤 파일의 자리는 비켜 간다.
+TEST(AssetBrowserActions_ImportCompanions) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportActionsScene fixture(env, "actions-companion", "actions-companion-engine", false);
+    REQUIRE(fixture.ready);
+    String rock(env.allocator);
+    String font(env.allocator);
+    REQUIRE(fixture.Put("Rock.trock", "value=1\ncompanion=_Font\n", rock) &&
+            fixture.Put("Rock_Font.trock", "value=2\n", font));
+    const StringView files[] = {rock.View(), font.View()};
+    REQUIRE(fixture.actions.Import(files, "/Game", fixture.done.Callback()));
+    CHECK(fixture.prompter.conflictAsked == 0 && fixture.prompter.importShown == 0 &&
+          fixture.done.select.Size() == 3);
+    CHECK(fixture.done.Selected(0, "/Game/Rock") && fixture.done.Selected(1, "/Game/Rock_Font1") &&
+          fixture.done.Selected(2, "/Game/Rock_Font"));
+    CHECK(fixture.fixture.ValueOf(fixture.IdAt("/Game/Rock_Font")) == 2 &&
+          fixture.fixture.ValueOf(fixture.IdAt("/Game/Rock_Font1")) == 1);
+    // 임포트마다 기록 하나이거나 일괄이 한 기록이다. 어느 쪽이든 되돌리면 남는 것이 없다.
+    const editor::AssetOperationHistory& history = fixture.fixture.scene.session.History();
+    while (history.UndoCount() != 0) {
+        const usize before = history.UndoCount();
+        REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+        REQUIRE(history.UndoCount() < before);
+    }
+
+    CHECK(fixture.IdAt("/Game/Rock").IsNull() && fixture.IdAt("/Game/Rock_Font").IsNull() &&
+          fixture.IdAt("/Game/Rock_Font1").IsNull());
+
+    // 앞에서 임포트에 실패한 파일의 이름은 비어 있으므로 독립 에셋이 쓴다.
+    REQUIRE(fixture.Put("Rock_Font.trock", "value=2\nopen=bogus\n", font));
+    const StringView failedFirst[] = {font.View(), rock.View()};
+    REQUIRE(fixture.actions.Import(failedFirst, "/Game", fixture.done.Callback()));
+    CHECK(fixture.prompter.importReasons.Size() == 1 &&
+          fixture.fixture.ValueOf(fixture.IdAt("/Game/Rock_Font")) == 1 &&
+          fixture.IdAt("/Game/Rock_Font1").IsNull());
+}
+
 TEST(AssetBrowserActions_ImportConflicts) {
     AssetEnv env;
     REQUIRE(env.Ready());

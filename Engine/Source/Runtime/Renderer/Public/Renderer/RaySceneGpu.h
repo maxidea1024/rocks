@@ -56,8 +56,8 @@ struct RaySceneBinding {
     bool translucents = false;
     bool waters = false;
     bool subsurfaces = false;
-    // TLAS에 든 인스턴스와 구획 레코드의 지문이다. BLAS나 불투명도가 늦게 준비되어도 바뀐다. 자리는
-    // 들지 않는다.
+    // TLAS에 든 인스턴스와 구획 레코드, 불투명도 테이블의 내용의 지문이다. BLAS나 불투명도가 늦게
+    // 준비되거나 텍스처의 큰 mip으로 다시 구해도 바뀐다. 자리는 들지 않는다.
     uint64 contents = 0;
 };
 
@@ -236,6 +236,8 @@ private:
     uint32 completedOpacity_ = 0;
     // pass를 다 넣지 못했다. 다음 프레임에 모두 다시 빌드한다.
     bool incomplete_ = false;
+    // 지금 준비하는 장면에 다음 프레임이 이어서 만들 BLAS가 있다.
+    bool hasGeometriesLeft_ = false;
     bool fastBuild_ = false;
     RaySceneStats stats_;
 };

@@ -1180,6 +1180,15 @@ void MaterialCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
     }
 }
 
+CookDependencyRule MaterialCookProcessor::ClassifyCookDependency(
+    const AssetIndexEntry& entry, const TargetProfile& profile,
+    const PackageDependencyEntry& dependency) const noexcept {
+    (void)entry;
+    return dependency.kind == PackageDependencyKind::Soft && profile.polyte
+               ? CookDependencyRule::Follow
+               : CookDependencyRule::Default;
+}
+
 CookDependencyRule
 MaterialCookProcessor::ClassifyBuildDependency(const AssetIndexEntry& entry,
                                                const TargetProfile& profile,

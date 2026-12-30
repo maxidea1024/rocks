@@ -209,7 +209,8 @@ void CheckBakedTranslucencyScene(const Array<Array<uint8>>& images,
                             at(Surface::Opaque, Frame::SunFull, pixel) - opaqueBaked;
                         sunRatio = (at(Surface::Opaque, Frame::SunMasked, pixel) - opaqueBaked).x /
                                    opaqueSun.x;
-                    } else if (readsSunShadow && plate == Plate::SingleSample) {
+                    } else if (readsSunShadow) {
+                        // 표지 없는 판에는 preshadow가 없어 볼륨의 가림이 그대로 보인다.
                         sunRatio = static_cast<double>(sample.directionalLightShadowing);
                     }
 

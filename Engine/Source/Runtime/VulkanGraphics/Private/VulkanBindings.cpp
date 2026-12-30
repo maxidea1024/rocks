@@ -264,6 +264,7 @@ void VulkanDevice::ReleaseViewSource(const BufferViewRecord& view) noexcept {
             entry.buffer = orphan.buffer;
             entry.memory = orphan.memory;
             entry.heap = orphan.heap;
+            entry.counted = Move(orphan.counted);
             RetireEntry(Move(entry));
             auto removed = orphanBuffers_.TryRemoveAtSwap(index);
             (void)removed;

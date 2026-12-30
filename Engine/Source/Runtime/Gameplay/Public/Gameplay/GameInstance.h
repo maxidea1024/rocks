@@ -4,6 +4,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Text/String.h>
 #include <Engine/Engine.h>
+#include <Gameplay/GameScreenState.h>
 #include <Gameplay/LocalPlayer.h>
 #include <InputActions/ActionNameDictionary.h>
 #include <Object/ObjectRefArray.h>
@@ -185,6 +186,10 @@ struct GameInstanceConfig {
     // StartGameInstance가 여는 기본 맵이다(이름이 비면 시작이 InvalidArgument — UE도 기본 맵이
     // 없으면 실패한다). 첫 LocalPlayer의 입력 장치 번호는 0이다.
     MapDesc defaultMap;
+    // 시작할 때의 게임 화면 pixel 크기다. 기본 맵은 엔진 초기화 안에서 열려 호스트가
+    // GameInstance::SetGameScreen을 부르기 전이므로, 창을 먼저 만든 호스트가 여기에 준다. (0, 0)은
+    // 화면이 없거나 아직 모른다는 뜻이다. 음수면 OnEngineStart가 InvalidArgument로 실패한다.
+    IntVec2 gameScreenSize;
     // 이름으로 여는 맵이다(서버가 알린 월드, 콘솔 명령). 없으면 defaultMap의 이름만 안다.
     MapResolve resolveMap = nullptr;
     void* resolveMapContext = nullptr;
@@ -292,6 +297,16 @@ public:
     // 0인 값 InvalidArgument(앞 값이 비워진다).
     Result<void> SetLocalPlayerView(ObjectHandle player, const PlayerSceneView& view) noexcept;
     Result<void> ClearLocalPlayerView(ObjectHandle player) noexcept;
+
+    // 게임 화면의 크기와 마우스 커서를 넣는다(PlayerController::GetViewportSize·GetMousePosition이
+    // 주는 값). 화면이 있는 호스트가 프레임마다 게임 틱 앞, 게임 UI가 입력을 거르기 앞에 부른다.
+    // 장면을 그리지 않아도 부른다. 지금 PlayerController와 뒤에 로그인하는 PlayerController가 모두
+    // 받는다. 첫 World가 열릴 때의 크기는 GameInstanceConfig::gameScreenSize다. 음수 크기나
+    // 유한하지 않은 자리는 InvalidArgument다(앞 값이 남는다). 사용 예는 GameScreenState에 있다.
+    Result<void> SetGameScreen(const GameScreenState& screen) noexcept;
+    const GameScreenState& GameScreen() const noexcept {
+        return gameScreen_;
+    }
 
     // LocalPlayer를 목록에서 빼고 LocalPlayer Subsystem을 역순으로 정리한다(UE RemoveLocalPlayer →
     // PlayerRemoved). 뒤 LocalPlayer의 Index가 앞당겨진다. 없는 handle은 NotFound다.
@@ -523,6 +538,7 @@ private:
     ROCKS_NATIVE() String pendingOptions_;
     ROCKS_NATIVE() MapDesc pendingMap_;
     ROCKS_NATIVE() NetMode netMode_ = NetMode::Standalone;
+    ROCKS_NATIVE() GameScreenState gameScreen_;
     ROCKS_NATIVE() bool hasPendingOpen_ = false;
     ROCKS_NATIVE() bool inEngineTick_ = false;
     ROCKS_NATIVE() bool opening_ = false;

@@ -2,6 +2,7 @@
   "schema": 1,
   "kind": "data",
   "name": "TestFontRoboto",
+  "displayName": "Roboto",
   "version": "3.016",
   "upstreamDirectory": "roboto-3-classic-v3.016",
   "source": {
@@ -14,8 +15,11 @@
       "spdx": "OFL-1.1",
       "upstreamExpression": "OFL.txt (SIL Open Font License 1.1)",
       "file": "roboto-3-classic-v3.016/OFL.txt",
-      "binaryNoticeRequired": false
+      "binaryNoticeRequired": true
     }
+  ],
+  "embeddedIn": [
+    "GameFonts"
   ],
   "translationUnits": [],
   "includeDirectories": [],
@@ -38,7 +42,7 @@
   },
   "pragmaDirectives": [],
   "notes": [
-    "Fixed test font for the font library and font backend tests (Docs/Design/Font/08-ThirdParty.ko.md section 8.5): tests read the file from the repository and never use fonts installed on the machine. Not shipped in any product.",
-    "The faces besides Regular are the typefaces of the UE 5.8 editor composite font (LegacySlateFontInfoCache.cpp lines 111-122; RobotoCondensed-Bold is UE Roboto-BoldCondensed) that the UiDemo widget gallery shows (Docs/Design/UiToolkit section 16.3); they stay test data until the engine default font asset (font design FT3) exists."
+    "Fixed test font for the font library and font backend tests (Docs/Design/Font/08-ThirdParty.ko.md section 8.5): tests read the file from the repository and never use fonts installed on the machine. The engine font asset /Engine/Fonts/Roboto is made from these files and ships with games (Docs/Design/Font/15-Ft7Design.ko.md section 15.3).",
+    "The faces besides Regular are the typefaces of the UE 5.8 editor composite font (LegacySlateFontInfoCache.cpp lines 111-122; RobotoCondensed-Bold is UE Roboto-BoldCondensed) that the UiDemo widget gallery shows (Docs/Design/UiToolkit section 16.3)."
   ]
 }

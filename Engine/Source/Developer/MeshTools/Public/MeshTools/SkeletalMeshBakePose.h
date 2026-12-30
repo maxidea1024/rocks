@@ -32,7 +32,7 @@ struct SkeletalMeshBakePoses {
     };
 
     // 원본 LOD lod의 pose다(메시 본마다 부모 기준 local). 굽지 않거나 없는 LOD면 비어 있다.
-    Span<const Transform> PoseOf(uint32 lod) const noexcept;
+    ROCKS_MESHTOOLS_API Span<const Transform> PoseOf(uint32 lod) const noexcept;
 
     Array<Lod> lods;
     // 같은 클립을 쓰는 LOD는 하나를 함께 쓴다.

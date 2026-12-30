@@ -3029,8 +3029,8 @@ Result<void> RendererGpu::AddSpecifiedReflectionCaptures(const graphics::Device&
                        imported) {
                 source = imported.Value();
             } else {
-                // 선언 mip·slice가 장치 텍스처와 다르다(import가 Error를 남겼다) — 이 cube는
-                // 다시 찍지 않는다.
+                // 면의 수가 장치 텍스처와 다르다(import가 Error를 남겼다) — 이 cube는 다시 찍지
+                // 않는다.
                 captureCubemapRejected_ = job.cubemap;
             }
         }
@@ -5205,6 +5205,17 @@ void RendererGpu::FlushRetiringMaterials(graphics::Device& device, bool all) noe
     }
 }
 
+bool RendererGpu::HasFailedMaterial(RenderMaterialId id) const noexcept {
+    const RenderMaterial* const material = renderer_->Materials().Find(id);
+    const usize row = id.slot.index;
+    if (material == nullptr || row >= materials_.Size() || materials_[row] == nullptr) {
+        return false;
+    }
+
+    const MaterialGpu& entry = *materials_[row];
+    return entry.id == id && entry.revision == material->revision && !entry.ready;
+}
+
 RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
                                                        RenderMaterialId id) noexcept {
     const RenderMaterial* found = renderer_->Materials().Find(id);
@@ -6369,7 +6380,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         } else if (auto imported = ImportSkyLightSpecifiedCubemap(
                        device, handles, graph, frame.desc.cubemap, frame.desc.cubemapMips);
                    !imported) {
-            // 선언 mip·slice가 장치 텍스처와 다르다(게임 lane 계약 밖 — import가 Error를 남겼다).
+            // 면의 수가 장치 텍스처와 다르다(게임 lane 계약 밖 — import가 Error를 남겼다).
             // 이 cube는 거부하고 sky light 없음으로 그린다(프레임은 계속, 매 프레임 다시 하지
             // 않음).
             skyCubemapRejected_ = frame.desc.cubemap;
@@ -7065,7 +7076,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     polyteShadowLists_.BeginFrame(sceneFrame, PolyteShadowSettingsOf(renderer_->Polyte().Settings(),
                                                                      renderer_->ShadowConfig()));
     polyteViewLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
-    polyteCardLists_.BeginFrame(sceneFrame, renderer_->Polyte().Settings());
+    polyteCardLists_.BeginFrame(sceneFrame, PolyteCardSettingsOf(renderer_->Polyte().Settings()));
     // 반투명 조명 볼륨 history(52.5절 TLV1)는 이번 프레임에 없는 view의 것을 놓는다(다른 view
     // 이력과 같은 규칙).
     for (usize index = buffers.translucencyLightingVolumeViews.Size(); index > 0; --index) {
@@ -9271,6 +9282,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                                       cachePlan, retired);
                     !planned) {
                     return planned;
+                }
+
+                RenderScene& shadowed = *renderer_->FindScene(scene);
+                if (auto counted = shadowed.IdleMovables().Count(shadowed, shadowFrame,
+                                                                 cachePlan.modes.View());
+                    !counted) {
+                    return counted;
                 }
             }
 
@@ -11630,12 +11648,30 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         const auto preparePolyteTiles = [&]() noexcept -> const polyte_bins::TilePassInputs* {
             if (!polyteTilesMade) {
                 polyteTilesMade = true;
-                const auto made =
-                    polyteViews_.AddShadingTiles(sceneFrame, polyteInputs, polyteDrawn,
-                                                 polyteTilePass.bins, view.view.bufferSize);
-                if (made) {
+                const auto make = [&]() noexcept -> Result<void> {
+                    // 머티리얼 문맥이 있으면 늘 있다.
+                    if (systemTextures_.blueNoise.IsNull()) {
+                        return Result<void>::Failure(ErrorCode::NotReady);
+                    }
+
+                    const auto blueNoise = ImportTextureOnce(
+                        device, handles, graph, importedTextures, systemTextures_.blueNoise);
+                    if (!blueNoise) {
+                        return Result<void>::Failure(blueNoise.Error());
+                    }
+
+                    const auto made =
+                        polyteViews_.AddShadingTiles(sceneFrame, polyteInputs, polyteDrawn,
+                                                     polyteTilePass.bins, view.view.bufferSize);
+                    if (!made) {
+                        return Result<void>::Failure(made.Error());
+                    }
+
+                    polyteTilePass.blueNoise = blueNoise.Value();
                     polyteTiles = made.Value();
-                } else {
+                    return Result<void>::Success();
+                };
+                if (const auto made = make(); !made) {
                     renderer_->Polyte().MarkUnavailable(ErrorCodeName(made.Error()));
                 }
             }
@@ -18595,6 +18631,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         }
 
         const ViewLensDistortion& distortion = lensDistortion.Value();
+        output.lensDistortionLut = distortion.lut;
 
         // 편집 hit proxy·picking·선택 깊이(49.4·49.5절 SP-RN2 — UE hit proxy pass·
         // EditorSelectionDepth): 출력 크기 대상(1표본)에 jitter 없는 편집 View 블록으로 그린다.
@@ -19155,6 +19192,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                                        static_cast<float>(view.view.tanHalfFov[1]));
                 // RCAS 세기와 반투명 앞 장면 색(50.6절 UP2d)이다.
                 post.upscalerSharpness = math::Clamp(view.view.post.upscalerSharpness, 0.0f, 1.0f);
+                post.dlssModel = view.view.post.dlssModel;
                 post.preTranslucencyColor = output.preTranslucencyColor;
                 post.separateTranslucency = defersAfterDof ? afterDofColor : GraphTexture{};
                 // 왜곡하지 않는 프레임에도 준다(앞 프레임의 이력이 왜곡됐을 수 있다).

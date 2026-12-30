@@ -1,6 +1,7 @@
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <UiWindowHost/WindowHostLog.h>
 
+#include "UiWindowChildService.h"
 #include "UiWindowModalService.h"
 #include "UiWindowSystemModalService.h"
 
@@ -47,7 +48,7 @@ UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
                          TitleFactory&& makeTitle) noexcept
     : allocator_(allocator), renderer_(renderer), commands_(commands), icons_(icons),
       makeTitle_(Move(makeTitle)), windows_(allocator), listeners_(allocator), frame_(allocator),
-      closed_(allocator), modals_(allocator), systemModalTasks_(allocator),
+      closed_(allocator), modals_(allocator), children_(allocator), systemModalTasks_(allocator),
       systemModalDisabled_(allocator), pumpQueue_(allocator), filtered_(allocator) {
     materialOrigin_ = ReadMaterialClock();
 }
@@ -315,6 +316,24 @@ void UiWindowSet::PumpFontDistanceFields() noexcept {
     // 자리와 metric이 같아 다시 셰이핑하지 않는다. 바뀐 페이지는 그리기의 Upload가 올린다.
     if (pumped.Value()) {
         ++fontCommitSerial_;
+    }
+}
+
+void UiWindowSet::SetFontUnloadFacesSource(Delegate<bool()>&& source) noexcept {
+    fontUnloadFaces_ = Move(source);
+}
+
+void UiWindowSet::BeginFontFrame() noexcept {
+    if (font_ == nullptr) {
+        return;
+    }
+
+    if (fontUnloadFaces_.IsBound()) {
+        font_->SetUnloadFacesOnFlush(fontUnloadFaces_.Execute());
+    }
+
+    if (font_->BeginFrame()) {
+        InvalidateAllTextShaping();
     }
 }
 
@@ -680,6 +699,10 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
         return Result<UiWindow*>::Failure(attached.Error());
     }
 
+    if (auto attached = AttachChildService(host); !attached) {
+        return Result<UiWindow*>::Failure(attached.Error());
+    }
+
     if (auto attached = AttachSystemModalService(host); !attached) {
         return Result<UiWindow*>::Failure(attached.Error());
     }
@@ -739,7 +762,16 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
     // owner인 모달을 먼저 뺀다(OS가 owner와 함께 owned 창을 부순다 — UE RequestDestroyWindow도
     // 자식이 먼저다).
     RemoveOwnedModals(slot);
+    RemoveOwnedChildren(slot);
+    // 위의 알림이 이 창을 이미 뺐을 수 있다.
+    if (windows_.Find(slot) == nullptr) {
+        return;
+    }
+
     UiWindow& window = *windows_[slot];
+    const bool wasActive = window.wasActive_;
+    SlotHandle opener;
+    const ChildWindowId child = StartChildRemoval(slot, opener);
     for (usize index = 0; index < listeners_.Size(); ++index) {
         listeners_[index]->OnWindowRemoved(window);
     }
@@ -752,6 +784,10 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
         window.modal_->Detach();
     }
 
+    if (window.child_) {
+        window.child_->Detach();
+    }
+
     if (window.systemModal_) {
         window.systemModal_->Detach();
     }
@@ -759,10 +795,24 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
     OnWindowRemovedForModal(slot);
     // slot을 먼저 비우고 창은 그 뒤에 부순다(33.18절 3 — 창 소멸 중 내용 Element가 창 목록을 모아도
     // 소멸 중인 창이 들지 않는다).
-    auto taken = windows_.TryTake(slot);
-    if (!taken) {
-        Log::Error(LogUiWindowHost, "A window could not be taken out of the window set ({Error})",
-                   ErrorCodeName(taken.Error()));
+    {
+        auto taken = windows_.TryTake(slot);
+        if (!taken) {
+            Log::Error(LogUiWindowHost,
+                       "A window could not be taken out of the window set ({Error})",
+                       ErrorCodeName(taken.Error()));
+        }
+    }
+
+    // 쓰던 자식 창이 빠졌으면 연 창이 이어받는다.
+    if (auto* next = windows_.Find(opener);
+        next != nullptr && wasActive && !IsInputBlocked(**next)) {
+        RevealWindow(**next);
+    }
+
+    if (child != 0) {
+        const Delegate<void()> closed = FinishChildRemoval(child);
+        closed.ExecuteIfBound();
     }
 }
 
@@ -1151,6 +1201,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.presentedWidth_ = host.window_->Width();
     host.presentedHeight_ = host.window_->Height();
     host.presentedIconsRevision_ = icons_.Revision();
+    host.presentedFontRevision_ = font_ != nullptr ? font_->ResourceRevision() : 0;
     host.fontSerialPainted_ = fontCommitSerial_;
     host.textureContentSeen_ = textureContent;
     host.outputRevisionSeen_ = outputRevision;
@@ -1495,6 +1546,8 @@ Result<bool> UiWindowSet::Step() noexcept {
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();
     closed_.Clear();
+    // 쌓은 목록이 없고 아직 어느 창도 배치하지 않은 자리다. 비움을 여기서만 한다.
+    BeginFontFrame();
     // 이 스레드의 OS 메시지를 한 번에 처리해 창마다 나눈다(Docs/Design/UiToolkit 19.2절).
     platform::PumpMessages();
     // 미룬 Remove(모달 닫기·OS 파일 끌기 콜백)를 갱신 전에 먼저 치운다 — 닫힌 모달이 이번 차례의
@@ -1584,6 +1637,11 @@ Result<bool> UiWindowSet::Step() noexcept {
             continue;
         }
 
+        if (requested && !PrepareChildClose(handle)) {
+            painted = true;
+            continue;
+        }
+
         bool closing = requested;
         for (usize index = 0; !closing && index < listeners_.Size(); ++index) {
             closing = listeners_[index]->ShouldCloseWindow(window);
@@ -1626,11 +1684,13 @@ Result<void> UiWindowSet::CaptureWindow(UiWindow& window, Array<uint8>& rgba, ui
                                         uint32& height) noexcept {
     const uint32 targetWidth = window.window_->Width();
     const uint32 targetHeight = window.window_->Height();
-    // batch가 지금 창 크기·아이콘 atlas와 맞아야 한다(크기 조절이 아직 반영되지 않았거나 atlas가
-    // 비워졌으면 그 batch는 틀린 그림을 그린다 — 호출자가 Step을 한 번 더 돈다).
+    // batch가 지금 창 크기·아이콘 atlas·글리프 텍스처와 맞아야 한다(크기 조절이 아직 반영되지
+    // 않았거나 atlas나 글리프 텍스처가 비워졌으면 그 batch는 틀린 그림을 그린다 — 호출자가 Step을
+    // 한 번 더 돈다).
     if (!window.presented_ || targetWidth == 0 || targetHeight == 0 ||
         window.presentedWidth_ != targetWidth || window.presentedHeight_ != targetHeight ||
-        window.presentedIconsRevision_ != icons_.Revision()) {
+        window.presentedIconsRevision_ != icons_.Revision() ||
+        window.presentedFontRevision_ != (font_ != nullptr ? font_->ResourceRevision() : 0)) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 

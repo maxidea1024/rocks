@@ -2,6 +2,7 @@
 
 #include "CurveKeyEdit.h"
 
+#include <Curves/CurveKeyHandleTable.h>
 #include <Curves/CurveMathDeterministic.h>
 
 // TangentCurve의 평가·자동 접선·키 편집이다(Docs/Design/CurveData/README.ko.md 5–7절). 중복 키
@@ -35,6 +36,27 @@ Result<void> TangentCurve::TryCopyFrom(const TangentCurve& other) noexcept {
     postExtrapolation = other.postExtrapolation;
     keys_ = Move(keys);
     return Result<void>::Success();
+}
+
+bool TangentCurve::IsIdenticalTo(const TangentCurve& other) const noexcept {
+    if (this == &other) {
+        return true;
+    }
+
+    if (preExtrapolation != other.preExtrapolation ||
+        postExtrapolation != other.postExtrapolation || keys_.Size() != other.keys_.Size() ||
+        defaultValue.HasValue() != other.defaultValue.HasValue() ||
+        (defaultValue && !curves_detail::SameFloatBits(*defaultValue, *other.defaultValue))) {
+        return false;
+    }
+
+    for (usize index = 0; index < keys_.Size(); ++index) {
+        if (!curves_detail::SameKeyBits(keys_[index], other.keys_[index])) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 float EvaluateTangentCurveKeys(const Optional<float>& defaultValue,

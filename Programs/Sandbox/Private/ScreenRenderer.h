@@ -7,6 +7,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Graphics/Device.h>
+#include <Graphics/PacedFrameGate.h>
 #include <GraphicsTypes/ChannelSwizzle.h>
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/EngineShaderHost.h>
@@ -20,6 +21,7 @@
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderData/RendererFramePacket.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/FrameGeneration.h>
 #include <Renderer/PathTracingDenoiserRegistry.h>
 #include <Renderer/RendererLaneScenes.h>
 #include <Renderer/TemporalUpscalerRegistry.h>
@@ -86,6 +88,10 @@ enum class InspectorView : uint8 {
 };
 
 inline constexpr uint32 InspectorViewCount = 7;
+// lane과 렌더러를 만드는 프레임 slot 수다. 겹치는 프레임 수를 실행 중에 고를 수 있게 가장 많은
+// 쪽으로 둔다(ScreenHost::SetFramesInFlight). 둘이 다르면 렌더러가 GPU가 아직 읽는 장면 행을 다시
+// 쓴다.
+inline constexpr uint32 ScreenFrameSlots = render::MaxFrameSlots;
 // HDR 표시 텍스처의 값이다(장면 가운데 cube와 같은 색 — self-test가 같은 CPU 기준을 쓴다).
 inline constexpr float InspectorHdrColor[3] = {2.0f, 1.0f, 0.5f};
 
@@ -166,11 +172,21 @@ struct ScreenPacket {
     // 그 밖의 실행 중 렌더러 설정이다(Renderer 53.1절 FU1 — 게임 lane이
     // RendererSystemSettingsFromCVars()로 만든다).
     render::RendererSystemSettings system;
+    // 프레임 생성 설정이다(Renderer 57.7절 — 게임 lane이 FillFrameGenerationSettings로 채운다).
+    render::FrameGenerationSettings frameGeneration;
+    // 이 프레임이 입력을 읽은 시각(ns, platform::MonotonicNanoseconds)이다. 0이면 재지 않는다.
+    uint64 inputTime = 0;
+    // 표시를 기다리는 자리의 표다. 프레임 생성을 쓰는 창에서만 있다. 그리지 못한 프레임은 packet이
+    // 사라지면서 돌려준다.
+    graphics::PacedFrameTicket ticket;
     graphics::ClearColor clear;
     render::TonemapConstants tonemap;
     // null이 아니면 마지막 pass 뒤 스왑체인 내용(UI 포함)을 이 텍스처(RGBA8Unorm RenderTarget,
     // 스왑체인과 같은 크기)에 복사하고 lane이 captureSlot 자리에 읽어 둔다(self-test).
     render::RenderHandle capture;
+    // null이 아니면 생성 프레임도 이 텍스처(capture와 같은 형식과 크기)에 담는다. 생성하지 않은
+    // 프레임은 담지 않는다. capture가 있어야 한다.
+    render::RenderHandle generatedCapture;
     uint32 captureSlot = 0;
     // 이 프레임의 번호다(ScreenHost::FramesSubmitted — 1부터).
     uint64 number = 0;
@@ -211,6 +227,7 @@ namespace sandbox::screen {
 struct ScreenTarget {
     graphics::SwapChainHandle swapChain{};
     render::GraphTexture layer{};
+    graphics::PixelFormat layerFormat = graphics::PixelFormat::RGBA8UnormSrgb;
 
     bool IsLayer() const noexcept {
         return !layer.IsNull();
@@ -219,6 +236,12 @@ struct ScreenTarget {
     // 그래프의 첫 pass가 지우고 쓰는 대상으로 선언한다.
     void Declare(render::GraphPassAccesses& accesses,
                  const graphics::ClearColor& clear) const noexcept;
+};
+
+// 이 프레임의 그림을 읽을 갈무리 텍스처다. 담지 않은 것은 null이다.
+struct ScreenCaptures {
+    graphics::TextureHandle rendered;
+    graphics::TextureHandle generated;
 };
 
 // 텍스처 표시 파이프라인 종류 수다(float 다섯 차원 + 정수 2D·2D 배열·volume × uint·int).
@@ -244,6 +267,8 @@ struct ScreenRendererStats {
     uint64 rendererSceneFrames = 0;
     // 텍스처 표시가 준비되지 않은 handle을 대체(typed 대체·검정)로 그린 프레임 수다.
     uint64 inspectorFallbacks = 0;
+    // 프레임 생성을 쓰는 창으로 내보낸 그린 프레임 수다.
+    uint64 pacedFrames = 0;
 };
 
 // 외부 업스케일러를 이 실행에서 쓸 수 있는가다.
@@ -262,7 +287,15 @@ enum class ScreenFeature : uint8 {
     // 쿠킹이 메시 거리장을 담았다(Radia가 쓴다).
     MeshDistanceFields,
     // 장치가 Polyte를 그릴 수 있다.
-    Polyte
+    Polyte,
+    // 장치와 엔진 셰이더가 광선 추적 장면을 만들 수 있다.
+    RayTracing,
+    // 쿠킹이 광선이 맞은 자리의 머티리얼 셰이더를 담았다(광선 추적과 경로 추적이 쓴다).
+    RayHitMaterials,
+    // 엔진 셰이더에 경로 추적이 있다.
+    PathTracing,
+    // 장치와 엔진 셰이더가 프레임을 생성할 수 있다.
+    FrameGeneration
 };
 
 // 렌더 lane 처리기다. 엔진 렌더 자원·파이프라인 캐시·그래프 풀·UI 렌더러를 lane에서 만들고 lane에서
@@ -305,8 +338,22 @@ public:
     // 업스케일러 method(render::TemporalUpscalerMethod의 값 1–4)를 쓸 수 있는가다. lane 시작이
     // 정한다: 그 전에는 Missing이다. 아무 스레드에서나 부른다.
     ScreenUpscalerSupport UpscalerSupport(uint32 method) const noexcept;
+    // 그 업스케일러의 버전이다. 모르거나 없으면 모두 0이다. 정하는 때와 스레드 규칙은
+    // UpscalerSupport와 같다.
+    render::UpscalerVersion UpscalerVersionOf(uint32 method) const noexcept;
     // 기능 feature를 이 실행에서 쓸 수 있는가다. 정하는 때와 스레드 규칙은 UpscalerSupport와 같다.
     bool Supports(ScreenFeature feature) const noexcept;
+
+    // 창이 마지막 프레임을 프레임 생성으로 내보냈는가다. 게임 lane이 표시를 기다릴지 정한다.
+    // 아무 스레드에서나 부른다.
+    bool IsPaced() const noexcept {
+        return paced_.Load<platform::MemoryOrder::Relaxed>();
+    }
+
+    // 지금까지 화면에 넘긴 생성 프레임 수다. 표시 프레임률을 낼 때 쓴다. 아무 스레드에서나 부른다.
+    uint64 GeneratedFrames() const noexcept {
+        return generatedFrames_.Load<platform::MemoryOrder::Relaxed>();
+    }
 
     // 머티리얼을 기다리는 지형이나 지형 편집 표시가 없이 장면을 그린 마지막 프레임의 번호다(없으면
     // 0). lane이 도는 동안에도 게임 lane에서 읽을 수 있다.
@@ -323,6 +370,12 @@ public:
     // capture 자리의 마지막 픽셀(RGBA8, 첫 행이 위)이다(비었으면 그 자리에 capture가 없었다).
     const Array<uint8>& CapturedPixels(uint32 slot = 0) const noexcept {
         return captured_[slot < captured_.Size() ? slot : 0];
+    }
+
+    // 마지막으로 담은 생성 프레임의 픽셀(CapturedPixels와 같은 형식과 크기)이다. 생성 프레임을 담은
+    // 적이 없으면 비어 있다. lane이 끝난 뒤 읽는다.
+    const Array<uint8>& GeneratedPixels() const noexcept {
+        return generatedPixels_;
     }
 
     // 그 자리의 마지막 capture 프레임이 지형을 그림자에 그린 수다(capture가 없었으면 모두 0).
@@ -383,9 +436,9 @@ private:
     // 셰이더 교체 뒤 요청과 UI 파이프라인을 새 집합으로 다시 만든다. 요청 준비가 실패하면 false다
     // (UI 다시 만들기 실패는 Error를 남기고 옛 UI 파이프라인으로 계속 그린다).
     bool ApplyShaderSwap(render::RenderFrameContext& context) noexcept;
-    // packet의 장면이나 텍스처 표시를 더한다. 창이 HDR로 나오거나 view 출력이 float이면 장면 층을
-    // 만들어 그리고 target에 돌려준다. 실패하면 false다.
-    bool AddScene(render::RenderFrameContext& context, render::RenderGraph& graph, bool hdrWindow,
+    // packet의 장면이나 텍스처 표시를 더한다. 창이 층을 요구하거나(HDR, 프레임 생성) view 출력이
+    // float이면 장면 층을 만들어 그리고 target에 돌려준다. 실패하면 false다.
+    bool AddScene(render::RenderFrameContext& context, render::RenderGraph& graph, bool needsLayer,
                   const ScreenPacket& packet, ScreenTarget& target) noexcept;
     // Renderer 장면(packet.scenes)을 그린다 — 렌더러 후처리 사슬이 장면 색 view를 target에 쓴다
     // (Renderer 29.2절). format은 target의 형식이다. 장면 색이 없으면(view 없음) false이고 target에
@@ -411,27 +464,46 @@ private:
     // 쌓는다. 더하지 못한 대상 수를 돌려준다.
     usize AddUiPasses(render::RenderFrameContext& context, render::RenderGraph& graph,
                       ScreenPacket& packet, ui::UiWindowLayers* layers) noexcept;
-    // 장면 층과 UI 층을 합쳐 창에 쓴다. 갈무리를 요청한 프레임이면 capture에 그 장치 텍스처를
+    // 창을 어떻게 내보낼지 정하고 색 공간을 고른다(Renderer 51.8.17절과 57.7절). 창에 첫 pass를
+    // 선언하기 전에 부른다. 실패하면 false다(통계와 로그를 남겼다).
+    bool SelectWindowOutput(render::RenderFrameContext& context, const ScreenPacket& packet,
+                            graphics::SwapChainColorSpace& colorSpace) noexcept;
+    // 생성 프레임의 장면 층을 만들어 layers에 넣는다. 만들지 않는 프레임이면 비워 둔다. 실패하면
+    // false다(통계를 올렸다).
+    bool AddGeneratedScene(render::RenderGraph& graph, const ScreenTarget& target,
+                           graphics::SwapChainColorSpace colorSpace, const ScreenPacket& packet,
+                           ui::UiWindowLayers& layers) noexcept;
+    // 장면 층과 UI 층을 합쳐 창에 쓴다. 갈무리를 요청한 프레임이면 captures에 그 장치 텍스처를
     // 돌려준다. 실패하면 false다(통계를 올렸다).
     bool AddLayerComposite(render::RenderFrameContext& context, render::RenderGraph& graph,
                            ui::UiWindowLayers& layers, const ScreenPacket& packet,
-                           graphics::TextureHandle& capture) noexcept;
-    // 이 프레임의 갈무리 텍스처다. 요청이 없거나 크기가 창과 다르거나 준비되지 않았으면 null이다.
+                           ScreenCaptures& captures) noexcept;
+    // 창에 그린 프레임을 끝낸다. 성공한 프레임은 표시로 넘기고 아니면 버린다. 표는 어느 쪽이든
+    // 돌아간다. 넘기지 못하면 false다(lane 실패로 남긴다).
+    bool FinishWindow(render::RenderFrameContext& context, ScreenPacket& packet,
+                      graphics::SwapChainHandle swapChain, bool executed) noexcept;
+    // 프레임 생성의 이력과 셰이더를 놓는다.
+    void CloseFrameGeneration(render::RenderLaneContext& context) noexcept;
+    // 갈무리 텍스처 handle의 장치 텍스처다. 요청이 없거나 크기가 창과 다르거나 준비되지 않았으면
+    // null이다.
     graphics::TextureHandle CaptureTexture(render::RenderFrameContext& context,
-                                           const ScreenPacket& packet) const noexcept;
+                                           render::RenderHandle handle) const noexcept;
     // capture를 요청했으면 스왑체인 마지막 내용을 capture 텍스처로 복사하는 pass를 더하고 그
     // 텍스처를 돌려준다(아니면 null).
     graphics::TextureHandle AddCapturePass(render::RenderFrameContext& context,
                                            render::RenderGraph& graph,
                                            graphics::SwapChainHandle swapChain,
                                            const ScreenPacket& packet) noexcept;
-    // 그래프를 실행하고 capture를 slot 자리에 읽는다. 그래프가 실패하면 false다.
+    // 그래프를 실행하고 captures를 읽는다(그린 프레임은 slot 자리). 그래프가 실패하면 false다.
     bool FinishFrame(render::RenderFrameContext& context, render::RenderGraph& graph,
-                     graphics::TextureHandle capture, uint32 slot,
+                     const ScreenCaptures& captures, uint32 slot,
                      Span<const render::RendererFramePacket> scenes) noexcept;
 
     // 읽은 capture를 영상 파일에 이어 쓴다. 실패하면 Error 로그 한 번 뒤 더 쓰지 않는다.
     void WriteVideoFrame(const Array<uint8>& pixels) noexcept;
+    // 화면 크기의 갈무리 텍스처를 pixels에 읽는다. 실패는 Error로 남기고 false다.
+    bool ReadCapture(graphics::Device& device, graphics::TextureHandle texture,
+                     Array<uint8>& pixels) noexcept;
 
     Allocator& allocator_;
     const render::EngineShaderHost& host_;
@@ -455,6 +527,7 @@ private:
     uint32 tonemapTextureSlot_ = graphics::MaxResourceSlots;
     uint32 inspectorTextureSlots_[InspectorKindCount] = {};
     Array<Array<uint8>> captured_;
+    Array<uint8> generatedPixels_;
     // capture 자리마다의 지형 그림자 그리기 수와, 지금까지 캐시에 그린 수의 합이다.
     ScreenTerrainShadowDraws capturedTerrainShadows_[MaxCaptureSlots];
     // capture 자리마다의 지형을 그린 길과, 지금 그리는 프레임의 것이다(렌더 lane).
@@ -474,12 +547,19 @@ private:
     // Renderer 장면 도우미(RS0b4d)다. 열지 못하면 장면 packet을 무시하고 내장 장면을 그린다.
     // 업스케일러마다 두 비트(등록됨, 지원함)다. lane 시작이 쓰고 게임 lane이 읽는다.
     platform::Atomic<uint32> upscalerSupport_{0};
+    // upscalerSupport_보다 먼저 쓰고 나중에 읽는다.
+    render::UpscalerVersion upscalerVersions_[render::TemporalUpscalerMethodCount];
     // ScreenFeature마다 한 비트다. 위와 같은 규칙이다.
     platform::Atomic<uint32> features_{0};
     WorkerScheduler scheduler_;
     render::RendererLaneScenes scenes_;
     Array<render::RenderHandle> sceneRetired_;
     Array<render::RendererSceneOutput> sceneOutputs_;
+    // 창의 프레임 생성이다(Renderer 57.7절). 이번 프레임에 창이 쓰는 표시 방식도 함께 둔다.
+    render::FrameGeneration generation_;
+    graphics::SwapChainPresentMode presentMode_ = graphics::SwapChainPresentMode::Direct;
+    platform::Atomic<bool> paced_{false};
+    platform::Atomic<uint64> generatedFrames_{0};
     platform::Atomic<uint64> lastCompleteTerrainFrame_{0};
     platform::Atomic<uint64> lastDrawnTerrainFrame_{0};
     bool scenesWarned_ = false;

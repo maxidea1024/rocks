@@ -1059,6 +1059,32 @@ TEST(PrefabCook_StaleDependencyListFails) {
     CHECK(!key && key.Error() == ErrorCode::CapacityExceeded);
 }
 
+// 에셋은 있는데 안쪽 객체가 없는 값은 저장되고, 쿠킹도 없는 대상처럼 경고하고 뺀다(LevelPackage
+// 2.4절).
+TEST(PrefabCook_LostInnerObjectWarns) {
+    PrefabCookScene scene("prefab-cook-inner-object");
+    REQUIRE(scene.ready);
+    PlacementScene& placement = scene.save.scene;
+    REQUIRE(placement.project.files.AddFile("Leaf.rasset", placement.sources.leaf.View()));
+    REQUIRE(placement.project.Rebuild());
+    REQUIRE(scene.NewPrefab(CookStaleId, CookStalePath));
+    const ObjectHandle actor = scene.save.Spawn<SaveActor>();
+    REQUIRE(scene.Editor().With<SaveActor>(actor, [](SaveActor& value) noexcept {
+        return value.asset.TryAssign(FixedId(LeafId), "Gone").IsOk();
+    }));
+    const ObjectHandle roots[] = {actor};
+    REQUIRE(scene.save.Save(scene.save.Input({}, roots), CookStaleId));
+    PrefabCookOutput out(scene.Alloc());
+    REQUIRE(scene.Cook(CookStaleId, out));
+    REQUIRE(out.warnings.Size() == 1);
+    CHECK(out.warnings[0].code == AssetDiagnosticCode::MissingDependency &&
+          out.warnings[0].related == FixedId(LeafId));
+    PackageReadOptions read;
+    auto contents = ReadPackage(scene.Alloc(), out.sink.Bytes(), read);
+    REQUIRE(contents);
+    CHECK(!CookMentions(contents.Value(), LeafId));
+}
+
 // 쿠킹한 variant·중첩 prefab을 게임 World(Cooked)에 spawn하면 펼친 Actor 수·값이 편집기 spawn과
 // 같고, 옛 주소(노드 별칭·접두 별칭)가 쿠킹 원형에서도 같은 노드로 간다(16.37.2절 C3).
 TEST(PrefabCook_SpawnsInGameWorld) {

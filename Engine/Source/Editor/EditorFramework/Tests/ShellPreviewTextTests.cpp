@@ -26,8 +26,8 @@
 // 빈 값은 원문, 있는 언어는 그 언어(Info), 쓸 수 없는 값(폴더 없음·태그 문법·catalog 문제)은
 // Warning 뒤 원문. TryoutTextProvider는 게임용 서비스가 있으면 그것을 범위로 설치하고 닫히면 앞
 // 공급자로 돌아가며, 없으면 지금 기본 공급자 그대로다. 설정 등록은 콘솔 영역 순서와 무관하고 기본은
-// 빈 값이다. 셸 Tryout이 세션 시작·Step을 그 범위로 감싸는 것은 Strata self-test Tryout 경로가
-// 지난다(Step 안쪽의 기본 공급자는 ST10e 게임 UI 때 본다). 설정은 RegionAndLanguageSettings
+// 빈 값이다. 셸 Tryout이 세션 시작·Step을 그 범위로 감싸는 것과 게임 UI의 언어는
+// TryoutPlayers_GameTextUsesThePreviewLanguage가 본다. 설정은 RegionAndLanguageSettings
 // 필드이고(LZ5e2) 설정 화면 후보는 PreviewCultureOptions가 출처로 채운다. 에디터 UI 언어(LZ5e5a)는
 // 같은 struct의 editorLanguage 필드이고 후보는 EditorCultureOptions다.
 

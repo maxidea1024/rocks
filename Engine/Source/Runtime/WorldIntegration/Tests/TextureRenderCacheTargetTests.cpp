@@ -19,7 +19,7 @@ using rocks::render::testing::RecordingDevice;
 namespace texture_render_cache_target_tests_file {
 
 constexpr uint64 TargetA = 21;
-constexpr uint64 TextureB = 22;
+constexpr uint64 PlainTexture = 22;
 
 // render target의 Error 수다.
 struct RenderTargetLogCapture : LogErrorCapture {
@@ -796,6 +796,190 @@ TEST(WorldIntegration_RenderTargetCacheClassChange) {
     REQUIRE(cache.Release(target));
 }
 
+// render target을 스트리밍하는 텍스처로 다시 저장하면, 같은 크기의 mip까지 채운 뒤에 바꾼다. mip이
+// 하나뿐이던 것을 mip 수로 견주면 1×1만으로 바꾸게 된다. 다시 render target이 되면 스트리밍에서
+// 빠진다.
+TEST(WorldIntegration_RenderTargetCacheBecomesStreamed) {
+    constexpr uint32 LargeSide = 16;
+    constexpr uint32 LargeMips = 5;
+    for (const TextureUserKind kind : {TextureUserKind::Full, TextureUserKind::Streamed}) {
+        TextureNode large{TargetA};
+        large.side = LargeSide;
+        large.sidecar = true;
+        RenderTargetNode node{TargetA};
+        node.sizeX = LargeSide;
+        node.sizeY = LargeSide;
+        TextureRenderCacheRig version;
+        REQUIRE((version.ready && version.AddTexture(large)));
+        TextureRenderCacheRig back;
+        REQUIRE((back.ready && back.AddRenderTarget(node)));
+        TextureRenderCacheRig rig;
+        REQUIRE((rig.ready && rig.AddRenderTarget(node) && rig.Start(true)));
+        TextureRenderCache& cache = *rig.cache;
+        // 예산이 꼬리에도 모자라므로 고정 목표가 없으면 꼬리만 상주한다.
+        streaming::ResidencySettings settings;
+        settings.poolBytes = 1;
+        settings.framesPerUpdate = 1;
+        REQUIRE(cache.Streamer().SetSettings(settings));
+        cache.Streamer().SetEnabled(true);
+        const AssetId target = FixedId(TargetA);
+        REQUIRE(cache.Acquire(target, kind));
+        REQUIRE(rig.RunFrame());
+        for (const TextureUserKind each : {TextureUserKind::Full, TextureUserKind::Streamed}) {
+            const TextureRenderInfo info = rig.InfoOf(TargetA, each);
+            CHECK(info.state == TextureRenderState::Ready && info.isRenderTarget);
+            CHECK(info.baseMip == 0);
+        }
+
+        CHECK(cache.Streamer().Stats().textures == 0 && cache.NonStreamingBytes() == 0);
+
+        REQUIRE(rig.Save(version, {TargetA}));
+        rig.streamed.hold = true;
+        REQUIRE(rig.RunFrame());
+        REQUIRE(rig.RunFrame());
+        rig.Stream(4);
+        CHECK(cache.NextCount() == 1 && !cache.HasReadyNext());
+        CHECK(rig.InfoOf(TargetA, kind).isRenderTarget && !rig.streamed.held.IsEmpty());
+        rig.streamed.hold = false;
+        rig.streamed.Complete();
+        REQUIRE(rig.SettleStreaming());
+        REQUIRE(cache.HasReadyNext());
+        CHECK(PublishAndRelease(rig) == 1);
+        TextureRenderInfo info = rig.InfoOf(TargetA, kind);
+        CHECK(info.state == TextureRenderState::Ready && !info.isRenderTarget);
+        CHECK(info.baseMip == 0 && rig.DeviceMips(TargetA) == LargeMips);
+        CHECK(cache.Streamer().Stats().textures == 1 && cache.NonStreamingBytes() == 0);
+        REQUIRE(rig.lane.DrainRetires());
+        CHECK(rig.lane.Handles().Count() == 1);
+
+        // 바꾼 뒤에는 여느 텍스처처럼 계획을 따른다.
+        rig.Stream(8);
+        REQUIRE(rig.SettleStreaming());
+        info = rig.InfoOf(TargetA, kind);
+        CHECK(info.state == TextureRenderState::Ready);
+        CHECK(info.baseMip == (kind == TextureUserKind::Full ? 0u : LargeMips - ResidentTailMips));
+
+        REQUIRE(rig.Save(back, {TargetA}));
+        REQUIRE(rig.SettleStreaming());
+        CHECK(PublishAndRelease(rig) == 1);
+        info = rig.InfoOf(TargetA, kind);
+        CHECK(info.state == TextureRenderState::Ready && info.isRenderTarget);
+        CHECK(info.baseMip == 0);
+        CHECK(cache.Streamer().Stats().textures == 0 && cache.NonStreamingBytes() == 0);
+        REQUIRE(rig.lane.DrainRetires());
+        CHECK(rig.lane.Handles().Count() == 1);
+        REQUIRE(cache.Release(target, kind));
+        CHECK(cache.Count() == 0);
+    }
+}
+
+// 새 판의 크기가 다르면 화면의 판보다 작지 않은 mip까지만 채우고 바꾼다. 새 판이 더 작으면 모든
+// mip이다. mip의 번호나 수로 견주면 크기가 다른 두 판에서 틀린다.
+TEST(WorldIntegration_RenderTargetCacheMatchesTheShownSize) {
+    struct Row {
+        uint32 shownSide;
+        uint32 savedSide;
+        uint32 baseMip;
+    };
+    for (const Row& row : {Row{8, 16, 1}, Row{4, 16, 2}, Row{16, 8, 0}}) {
+        TextureNode saved{TargetA};
+        saved.side = row.savedSide;
+        saved.sidecar = true;
+        RenderTargetNode shown{TargetA};
+        shown.sizeX = row.shownSide;
+        shown.sizeY = row.shownSide;
+        TextureRenderCacheRig version;
+        REQUIRE((version.ready && version.AddTexture(saved)));
+        TextureRenderCacheRig rig;
+        REQUIRE((rig.ready && rig.AddRenderTarget(shown) && rig.Start(true)));
+        TextureRenderCache& cache = *rig.cache;
+        streaming::ResidencySettings settings;
+        settings.poolBytes = 1;
+        settings.framesPerUpdate = 1;
+        REQUIRE(cache.Streamer().SetSettings(settings));
+        cache.Streamer().SetEnabled(true);
+        REQUIRE(cache.Acquire(FixedId(TargetA), TextureUserKind::Streamed));
+        REQUIRE(rig.RunFrame());
+        REQUIRE(rig.InfoOf(TargetA, TextureUserKind::Streamed).isRenderTarget);
+
+        REQUIRE(rig.Save(version, {TargetA}));
+        REQUIRE(rig.RunFrame());
+        REQUIRE(rig.SettleStreaming());
+        REQUIRE(cache.HasReadyNext());
+        CHECK(PublishAndRelease(rig) == 1);
+        const TextureRenderInfo info = rig.InfoOf(TargetA, TextureUserKind::Streamed);
+        CHECK(info.state == TextureRenderState::Ready && !info.isRenderTarget);
+        CHECK(IsSize(info, row.savedSide, row.savedSide) && info.baseMip == row.baseMip);
+        REQUIRE(cache.Release(FixedId(TargetA), TextureUserKind::Streamed));
+    }
+}
+
+// 스트리밍하는 새 판을 채우는 동안 render target으로 다시 저장하면 채우던 판을 버린다. 늦게 온
+// 읽기는 무동작이다.
+TEST(WorldIntegration_RenderTargetCacheDropsFillingStreamedVersion) {
+    TextureNode large{TargetA};
+    large.side = 16;
+    large.sidecar = true;
+    RenderTargetNode saved{TargetA};
+    saved.sizeX = 32;
+    TextureRenderCacheRig version;
+    REQUIRE((version.ready && version.AddTexture(large)));
+    TextureRenderCacheRig last;
+    REQUIRE((last.ready && last.AddRenderTarget(saved)));
+    TextureRenderCacheRig rig;
+    REQUIRE(StartTarget(rig, {TargetA}));
+    TextureRenderCache& cache = *rig.cache;
+    REQUIRE(rig.Save(version, {TargetA}));
+    rig.streamed.hold = true;
+    REQUIRE(rig.RunFrame());
+    REQUIRE(rig.RunFrame());
+    rig.Stream(2);
+    REQUIRE((!rig.streamed.held.IsEmpty() && !cache.HasReadyNext()));
+    CHECK(cache.Streamer().Stats().textures == 1);
+
+    REQUIRE(rig.Save(last, {TargetA}));
+    REQUIRE(rig.RunFrame());
+    rig.streamed.hold = false;
+    rig.streamed.Complete();
+    REQUIRE(rig.SettleStreaming());
+    CHECK(PublishAndRelease(rig) == 1);
+    CHECK(rig.InfoOf(TargetA).isRenderTarget && IsSize(rig.InfoOf(TargetA), 32, 4));
+    CHECK(cache.Streamer().Stats().textures == 0 && cache.NextCount() == 0);
+    CHECK(cache.NonStreamingBytes() == 0);
+    REQUIRE(rig.lane.DrainRetires());
+    CHECK(rig.lane.Handles().Count() == 1);
+    REQUIRE(cache.Release(FixedId(TargetA)));
+}
+
+// render target은 스트리밍하는 텍스처로도, 스트리밍하지 않는 텍스처의 바이트로도 세지 않는다.
+TEST(WorldIntegration_RenderTargetCacheBesideTextures) {
+    constexpr uint64 TextureC = 23;
+    // 16×16부터 1×1까지 RGBA8 다섯 mip이다.
+    constexpr uint64 WholeBytes = 4 * (256 + 64 + 16 + 4 + 1);
+    TextureNode large{PlainTexture};
+    large.side = 16;
+    large.sidecar = true;
+    TextureNode whole{TextureC};
+    whole.side = 16;
+    TextureRenderCacheRig rig;
+    REQUIRE((rig.ready && rig.AddRenderTarget({TargetA}) && rig.AddTexture(large) &&
+             rig.AddTexture(whole) && rig.Start()));
+    TextureRenderCache& cache = *rig.cache;
+    for (const uint64 id : {TargetA, PlainTexture, TextureC}) {
+        REQUIRE(cache.Acquire(FixedId(id)));
+    }
+
+    REQUIRE(rig.SettleStreaming());
+    CHECK(cache.CountIn(TextureRenderState::Ready) == 3);
+    CHECK(cache.Streamer().Stats().textures == 1 && cache.NonStreamingBytes() == WholeBytes);
+    REQUIRE(cache.Release(FixedId(TargetA)));
+    CHECK(cache.Streamer().Stats().textures == 1 && cache.NonStreamingBytes() == WholeBytes);
+    REQUIRE(cache.Release(FixedId(TextureC)));
+    CHECK(cache.Streamer().Stats().textures == 1 && cache.NonStreamingBytes() == 0);
+    REQUIRE(cache.Release(FixedId(PlainTexture)));
+    CHECK(cache.Streamer().Stats().textures == 0);
+}
+
 // 첫 판을 읽는 동안 다시 저장해도 끝에는 새 에셋의 모양이고, 남는 handle이 없다.
 TEST(WorldIntegration_RenderTargetCacheSaveWhileLoading) {
     RenderTargetNode saved{TargetA};
@@ -862,7 +1046,7 @@ TEST(WorldIntegration_RenderTargetCacheErrors) {
     RenderTargetNode node{TargetA};
     node.supportsStorage = true;
     node.format = RenderTargetTextureFormat::R32Uint;
-    REQUIRE(rig.AddRenderTarget(node) && rig.AddTexture({TextureB}) && rig.Start());
+    REQUIRE(rig.AddRenderTarget(node) && rig.AddTexture({PlainTexture}) && rig.Start());
     TextureRenderCache& cache = *rig.cache;
     const AssetId target = FixedId(TargetA);
     const RenderTargetShape integer = ShapeOf(8, 8, RenderTargetTextureFormat::R32Uint);
@@ -875,10 +1059,10 @@ TEST(WorldIntegration_RenderTargetCacheErrors) {
     };
     CHECK(errorsAre(target, ErrorCode::NotFound));
     REQUIRE(cache.Acquire(target));
-    REQUIRE(cache.Acquire(FixedId(TextureB)));
+    REQUIRE(cache.Acquire(FixedId(PlainTexture)));
     CHECK(errorsAre(target, ErrorCode::NotReady));
     REQUIRE(rig.RunFrame());
-    CHECK(errorsAre(FixedId(TextureB), ErrorCode::TypeMismatch));
+    CHECK(errorsAre(FixedId(PlainTexture), ErrorCode::TypeMismatch));
 
     auto write = cache.WriteTarget(target);
     REQUIRE(write);
@@ -897,7 +1081,7 @@ TEST(WorldIntegration_RenderTargetCacheErrors) {
     CHECK(cache.NextCount() == 0 && !rig.InfoOf(TargetA).refreshFailed);
     CHECK(cache.FindRenderTargetShape(target).Value().sizeY == 4);
     REQUIRE(cache.Release(target));
-    REQUIRE(cache.Release(FixedId(TextureB)));
+    REQUIRE(cache.Release(FixedId(PlainTexture)));
 }
 
 // 만들고 다시 읽는 중의 종료는 모든 handle과 lease를 놓는다.

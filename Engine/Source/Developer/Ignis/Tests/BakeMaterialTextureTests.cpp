@@ -2,6 +2,8 @@
 // slot·크기만 읽는 slot·미분·외부 텍스처·decal), 평가기(mip 방식·정점 묶음·샘플 종류·gather·공급
 // 계약).
 #include "../Private/Material/BakeMaterialScan.h"
+#include "../Private/Texture/BakeTexture.h"
+#include "../Private/Texture/BakeTextureMip.h"
 #include "BakeMaterialEvalFixture.h"
 
 #include <MaterialCompiler/MaterialIrTextureSample.h>

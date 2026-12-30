@@ -297,7 +297,14 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
     }
 
     RaySceneInstances* instances = rayScenes.FindScene(scene);
-    if (instances == nullptr || instances->Views().IsEmpty()) {
+    if (instances == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 실패로 끝난 프레임은 이어서 그리게 하지 않는다. 풀리지 않는 실패면 끝없이 그린다.
+    hasGeometriesLeft_ = false;
+    instances->SetUnfinished(false);
+    if (instances->Views().IsEmpty()) {
         return Result<void>::Success();
     }
 
@@ -317,6 +324,9 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
         return evaluated;
     }
 
+    instances->SetUnfinished(
+        hasGeometriesLeft_ ||
+        (evaluator != nullptr && opacity.HasUnfinishedTables(TriangleLimitOf(frame.device))));
     if (auto applied = instances->ApplyOpacity(opacity); !applied) {
         return applied;
     }
@@ -353,7 +363,7 @@ Result<void> RaySceneGpu::Prepare(const SceneGpuFrame& frame, RendererRayScenes&
         entry.binding.geometries = geometries.Value();
         entry.binding.triangles = triangles.Value();
         entry.binding.origin = view.origin;
-        entry.binding.contents = table->serial;
+        entry.binding.contents = HashCombine(table->serial, view.opacityContents);
         entry.binding.translucents = view.translucents;
         entry.binding.waters = view.waters;
         entry.binding.subsurfaces = view.subsurfaces;
@@ -591,6 +601,9 @@ Result<void> RaySceneGpu::EvaluateOpacity(const SceneGpuFrame& frame, RayOpacity
         opacity.ResetBuilds();
         return Result<void>::Failure(error);
     };
+    opacity.RefreshTextures([&](RenderMaterialId material) noexcept {
+        return evaluator->OpacityTextures(frame, material);
+    });
     bool any = false;
     RayOpacityJob job;
     while (opacity.NextJob(triangleCapacity_, job)) {
@@ -605,9 +618,11 @@ Result<void> RaySceneGpu::EvaluateOpacity(const SceneGpuFrame& frame, RayOpacity
             return fail(planned.Error());
         }
 
-        if (planned.Value()) {
+        if (planned.Value() == RayOpacityPlan::Planned) {
             opacity.Accept(job);
             any = true;
+        } else {
+            opacity.Decline(job, planned.Value() == RayOpacityPlan::Impossible);
         }
     }
 
@@ -686,6 +701,7 @@ Result<void> RaySceneGpu::PlanDeforms(const SceneGpuFrame& frame, const RayGeome
         }
 
         if (!cache.CanBuild(slot, plannedCount, plannedTriangles)) {
+            hasGeometriesLeft_ = true;
             break;
         }
 
@@ -725,6 +741,7 @@ Result<void> RaySceneGpu::PrepareUpdates(const SceneGpuFrame& frame, RayGeometry
 
         if (readiness.Value() != BuildReadiness::Ready) {
             ++stats_.waitingGeometries;
+            hasGeometriesLeft_ = hasGeometriesLeft_ || readiness.Value() == BuildReadiness::Waiting;
             continue;
         }
 
@@ -769,6 +786,7 @@ Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometr
         }
 
         if (!cache.CanBuild(slot)) {
+            hasGeometriesLeft_ = true;
             stats_.waitingGeometries += static_cast<uint32>(pending.Size() - index);
             break;
         }
@@ -780,6 +798,8 @@ Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometr
         }
 
         if (end > triangleCapacity_) {
+            // 테이블은 다음 프레임에 늘어난다.
+            hasGeometriesLeft_ = true;
             ++stats_.waitingGeometries;
             continue;
         }
@@ -823,6 +843,7 @@ Result<void> RaySceneGpu::BuildGeometries(const SceneGpuFrame& frame, RayGeometr
         }
 
         if (readiness.Value() == BuildReadiness::Waiting) {
+            hasGeometriesLeft_ = true;
             ++stats_.waitingGeometries;
             continue;
         }

@@ -56,8 +56,24 @@ public:
     }
 };
 
+// 텍스처 칸 count개를 모두 메시 UV 0 그대로 읽는 머티리얼의 배율이다.
+inline Span<const MaterialTextureScale> PlainScales(usize count) noexcept {
+    static constexpr MaterialTextureScale Scales[] = {{0, 0, 1.0}, {1, 0, 1.0}, {2, 0, 1.0},
+                                                      {3, 0, 1.0}, {4, 0, 1.0}, {5, 0, 1.0},
+                                                      {6, 0, 1.0}, {7, 0, 1.0}};
+    CHECK(count <= 8);
+    return Span<const MaterialTextureScale>(Scales, count);
+}
+
 // 가짜 렌더 자원이다: 메시 하나(section 하나 → slot 0), 머티리얼은 id마다 상태를 시험이 정한다.
 struct FakeResources final : public RenderSceneResources {
+    // 장면이 적은 텍스처 사용 기록이다. null이면 스트리밍하지 않는 자원이다.
+    TextureUseRecorder* textureUses = nullptr;
+    // 큰 mip이 올라오는 중인 텍스처의 수와, 다 올라온 마지막 때의 번호다.
+    uint32 settlingTextures = 0;
+    static constexpr uint32 AnyWorld = ~0u;
+    uint32 settlingWorld = AnyWorld;
+    uint64 settledTextureRevision = 0;
     // 항목 하나의 profile 칸 상한이다.
     static constexpr usize MaxProfileSlots = 4;
     // 머티리얼 항목 하나의 SVT 칸 상한이다.
@@ -69,9 +85,18 @@ struct FakeResources final : public RenderSceneResources {
         // 메시, 머티리얼, 텍스처의 id이거나 실행 중 render target의 번호다.
         RenderTargetRef asset{};
         int32 users = 0;
+        // users 가운데 Streamed 사용자의 수다. 텍스처에만 쓴다.
+        int32 streamedUsers = 0;
+        // users 가운데 텍스처의 크기를 재지 않는 사용자의 수다. 머티리얼에만 쓴다.
+        int32 unmeasuredUsers = 0;
         int32 releases = 0;
         MaterialRenderState state = MaterialRenderState::Loading;
         TextureRenderState textureState = TextureRenderState::Loading;
+        // 스트리밍 텍스처의 꼬리만 올라왔다. textureState가 Ready여도 Full 사용자는 Uploading을
+        // 본다.
+        bool textureTailOnly = false;
+        // 꼬리 위의 mip을 올리지 못했다. Full 사용자는 Failed를 본다(textureTailOnly일 때만).
+        bool textureTailFailed = false;
         // SVT 상태와 렌더러에 간·거부된 추가 수다(48.9절 10 — Ready면 svtDesc를 준다).
         SparseVolumeTextureRenderState svtState = SparseVolumeTextureRenderState::Loading;
         int32 svtAddsSent = 0;
@@ -126,6 +151,16 @@ struct FakeResources final : public RenderSceneResources {
         uint64 revision = 1;
         // Ready 머티리얼의 텍스처 칸이다(desc의 textures와 같은 순서).
         Span<const AssetId> textures;
+        // 텍스처 칸을 읽는 배율이다. 비어 있으면 모든 칸을 메시 UV 0 그대로 읽는다.
+        Span<const MaterialTextureScale> textureScales;
+        // 텍스처의 큰 mip이 다 올라온 때의 번호와, 머티리얼의 모양이 텍스처에 달렸는지다.
+        uint64 settledRevision = 0;
+        bool hasTexturedShape = false;
+        // 머티리얼이 표면을 bounds 밖으로 밀 수 있는 길이다(MaterialRenderInfo의 같은 이름).
+        float worldOffsetReach = 0.0f;
+        float displacementReach = 0.0f;
+        // 가상 텍스처의 페이지에 그리는 출력이 있다(MaterialRenderInfo의 같은 이름).
+        bool drawsVirtualTextures = true;
         // 텍스처의 새 판을 준비하고 있거나 마지막 새 판이 실패했다.
         bool textureRefreshing = false;
         bool textureRefreshFailed = false;
@@ -223,21 +258,51 @@ struct FakeResources final : public RenderSceneResources {
                     !lodSectionSlots[mesh.lod].IsEmpty()
                 ? lodSectionSlots[mesh.lod]
                 : Span<const uint32>(sectionSlots, mesh.lod == twoSectionLod ? 2 : sectionCount);
+        out.sectionUvDensities = sectionUvDensities;
         out.lightmapTexCoordIndex = lightmapTexCoordIndex;
         out.lightmapLod = shareLightmapLods ? 0 : mesh.lod;
         return true;
     }
 
-    Result<void> AcquireMaterial(AssetId material) noexcept override {
+    Result<void> AcquireMaterial(AssetId material, MaterialUserKind kind) noexcept override {
         if (!missingMaterial.IsNull() && material == missingMaterial) {
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
-        return Acquire(material);
+        auto acquired = Acquire(material);
+        if (acquired) {
+            Ensure(material).unmeasuredUsers += kind == MaterialUserKind::Unmeasured ? 1 : 0;
+        }
+
+        return acquired;
     }
 
-    void ReleaseMaterial(AssetId material) noexcept override {
+    void ReleaseMaterial(AssetId material, MaterialUserKind kind) noexcept override {
+        // 잡을 때와 같은 종류로 놓아야 한다.
+        Entry& entry = Ensure(material);
+        const bool unmeasured = kind == MaterialUserKind::Unmeasured;
+        CHECK(unmeasured ? entry.unmeasuredUsers > 0 : entry.users > entry.unmeasuredUsers);
+        entry.unmeasuredUsers -= unmeasured ? 1 : 0;
         Release(material);
+    }
+
+    TextureUseRecorder* TextureUses() noexcept override {
+        return textureUses;
+    }
+
+    // world가 settlingWorld이거나, 그것을 정하지 않았으면 settlingTextures다.
+    uint32 SettlingTextures(uint32 world) const noexcept override {
+        const bool counted = settlingWorld == AnyWorld || settlingWorld == world;
+        return counted ? settlingTextures : 0;
+    }
+
+    uint64 SettledTextureRevision() const noexcept override {
+        return settledTextureRevision;
+    }
+
+    // texture의 큰 mip이 다 올라온 것으로 한다.
+    void SettleTexture(AssetId texture) noexcept {
+        Ensure(texture).settledRevision = ++settledTextureRevision;
     }
 
     bool FindMaterial(AssetId material, MaterialRenderInfo& out) const noexcept override {
@@ -262,6 +327,9 @@ struct FakeResources final : public RenderSceneResources {
         out.refreshFailed = entry->refreshFailed;
         out.revision = entry->revision;
         out.textureAssets = ready ? entry->textures : Span<const AssetId>{};
+        out.textureScales = !ready                           ? Span<const MaterialTextureScale>{}
+                            : entry->textureScales.IsEmpty() ? PlainScales(entry->textures.Size())
+                                                             : entry->textureScales;
         out.subsurfaceProfileAssets =
             Span<const AssetId>(entry->profiles, ready ? entry->profileCount : 0);
         out.subsurfaceProfileSettings = Span<const material::SubsurfaceProfileSettings>(
@@ -287,31 +355,50 @@ struct FakeResources final : public RenderSceneResources {
             Span<const AssetId>(entry->volumes, ready ? entry->volumeCount : 0);
         out.firstSparseVolumeTexture = ready ? entry->firstVolume : AssetId{};
         out.polyte = entry->polyte;
+        out.hasTexturedShape = entry->hasTexturedShape;
+        out.worldOffsetReach = entry->worldOffsetReach;
+        out.displacementReach = entry->displacementReach;
+        out.drawsVirtualTextures = entry->drawsVirtualTextures;
         return true;
     }
 
-    Result<void> AcquireTexture(const RenderTargetRef& texture) noexcept override {
-        return Acquire(texture);
+    Result<void> AcquireTexture(const RenderTargetRef& texture,
+                                TextureUserKind kind) noexcept override {
+        auto acquired = Acquire(texture);
+        if (acquired) {
+            Ensure(texture).streamedUsers += kind == TextureUserKind::Streamed ? 1 : 0;
+        }
+
+        return acquired;
     }
 
-    void ReleaseTexture(const RenderTargetRef& texture) noexcept override {
+    void ReleaseTexture(const RenderTargetRef& texture, TextureUserKind kind) noexcept override {
+        // 잡을 때와 같은 종류로 놓아야 한다.
+        Entry& entry = Ensure(texture);
+        const bool streamed = kind == TextureUserKind::Streamed;
+        CHECK(streamed ? entry.streamedUsers > 0 : entry.users > entry.streamedUsers);
+        entry.streamedUsers -= streamed ? 1 : 0;
         Release(texture);
     }
 
-    bool FindTexture(const RenderTargetRef& texture,
+    bool FindTexture(const RenderTargetRef& texture, TextureUserKind kind,
                      TextureRenderInfo& out) const noexcept override {
         const Entry* entry = Find(texture);
         if (entry == nullptr) {
             return false;
         }
 
-        out.state = entry->textureState;
+        out.state = entry->textureTailOnly && kind == TextureUserKind::Full
+                        ? (entry->textureTailFailed ? TextureRenderState::Failed
+                                                    : TextureRenderState::Uploading)
+                        : entry->textureState;
         out.refreshing = entry->textureRefreshing;
         out.refreshFailed = entry->textureRefreshFailed;
         out.dimension = entry->dimension;
         out.format = entry->textureFormat;
         out.mips = entry->textureMips;
         out.baseMip = entry->textureBaseMip;
+        out.settledRevision = entry->settledRevision;
         out.width = entry->textureWidth;
         out.height = entry->textureHeight;
         out.swizzle = entry->textureSwizzle;
@@ -521,6 +608,8 @@ struct FakeResources final : public RenderSceneResources {
     static constexpr usize MaxSections = 4;
     uint32 sectionSlots[MaxSections] = {0, 1};
     usize sectionCount = 1;
+    // 섹션마다의 UV 밀도다(모든 메시와 LOD가 같다). 비면 재지 않은 메시다.
+    Span<const MeshUvDensity> sectionUvDensities;
     // 이 LOD만 아직 준비되지 않았다(waitingLodFailed면 실패, waitingLodEmpty면 데이터가 없다).
     uint32 waitingLod = NumericLimits<uint32>::Max();
     bool waitingLodFailed = false;
@@ -568,10 +657,17 @@ public:
             ++count;
         }
 
+        if (event.level == LogLevel::Error &&
+            event.category == StringView("WorldIntegration.TextureUses")) {
+            ++textureUseErrors;
+        }
+
         return Result<void>::Success();
     }
 
     uint32 count = 0;
+    // 텍스처 사용을 적지 못했다는 오류의 수다.
+    uint32 textureUseErrors = 0;
 };
 
 // world의 정적 메시 컴포넌트에 MeshAsset과 slot 0 머티리얼 material을 준다.
@@ -594,7 +690,9 @@ inline bool SetTestMesh(World& world, Allocator& allocator, ObjectHandle mesh,
 inline constexpr usize SceneRigSubsystemCount = 2;
 
 struct SceneRig {
-    SceneRig() noexcept : types(allocator), modules(types, allocator) {
+    // worldSettings는 World들의 설정 문맥이다. rig보다 오래 산다.
+    explicit SceneRig(config::ConfigContext* worldSettings = nullptr) noexcept
+        : types(allocator), modules(types, allocator), settings(worldSettings) {
         registered = RegisterWorldIntegrationTypes(modules).IsOk();
         if (registered) {
             auto token = RegisterNativeClass<SceneActor>(types);
@@ -616,6 +714,7 @@ struct SceneRig {
         desc.context = {0x52534345ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         desc.kind = WorldKind::Game;
+        desc.settings = settings;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, worldGate, types, desc);
         if (created) {
@@ -666,12 +765,13 @@ struct SceneRig {
     }
 
     // 두 번째 월드를 만들어 시작하고 같은 연결을 붙인다(Frame이 함께 Tick한다).
-    bool AttachSecondWorld() noexcept {
+    bool AttachSecondWorld(WorldKind kind = WorldKind::Game) noexcept {
         WorldDesc desc;
         desc.name = "RenderSceneSecond";
         desc.context = {0x52534345ull, 2};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.kind = WorldKind::Game;
+        desc.kind = kind;
+        desc.settings = settings;
         desc.subsystems = Span<const WorldSubsystemType>(subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created || !created.Value()->Initialize()) {
@@ -747,6 +847,7 @@ struct SceneRig {
     SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
+    config::ConfigContext* settings = nullptr;
     TypeRegistrationToken actorToken{};
     bool registered = false;
     render::testing::RecordingDevice device{allocator};

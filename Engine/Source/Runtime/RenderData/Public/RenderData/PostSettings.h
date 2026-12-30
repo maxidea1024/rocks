@@ -149,6 +149,16 @@ enum class UpscalerQualityMode : uint8 {
     UltraPerformance = 5
 };
 
+// DLSS Super Resolution의 모델이다(Docs/Design/Renderer 50.8a절). 글자는 NVIDIA가 붙인 preset
+// 이름이다. K는 DLSS 4, L과 M은 DLSS 4.5의 모델이다.
+enum class DlssModel : uint8 {
+    // SDK가 품질 모드마다 정한다.
+    Auto = 0,
+    K = 1,
+    L = 2,
+    M = 3
+};
+
 // 화면 AO 방식이다(UE r.AmbientOcclusion.Method — Docs/Design/Renderer 30.4절 RS7c).
 enum class AmbientOcclusionMethod : uint8 {
     // SSAO(UE 0 — 기본)다.
@@ -295,6 +305,9 @@ struct PostSettings {
     // r.FidelityFX.FSR3.Sharpness 기본 0)다. 호스트는 CVar render.fsr.sharpness를 준다. 사슬 tone
     // map sharpen(sharpen)과 따로다.
     float upscalerSharpness = 0.0f;
+    // DLSS의 모델이다(50.8a절). 업스케일러가 Dlss일 때만 뜻이 있다. 호스트는 CVar
+    // render.dlss.model을 준다.
+    DlssModel dlssModel = DlssModel::Auto;
     // 장면 색 알파(배경 보임 — 불투명 0, 빈 곳 1)를 TAA·tone map·FXAA·upscale을 거쳐 출력 알파로
     // 넘기는가다(Docs/Design/Renderer 46.4절 HO1 — UE r.PostProcessing.PropagateAlpha). 거짓이면
     // 출력 알파는 1이다. 호스트는 CVar render.post_processing.propagate_alpha를 준다.
@@ -315,6 +328,9 @@ struct PostSettings {
     // 표시 색 8 bit 양자화 dither(UE BackbufferQuantizationDithering — UE는 끌 수 없고 끄는 값은
     // CPU 정확 대조용 Rocks 확장)다.
     bool quantizationDither = true;
+    // 양자화 dither가 가정하는 채널의 비트 수다. 0이면 표시 대상의 8이다. 크게 하면 dither가
+    // 약해진다. 호스트는 CVar render.post_processing.quantization_dither_bits를 준다.
+    int32 quantizationDitherBits = 0;
     // bloom 방식(51.8.11절 PP5c)이다. 아래 Gaussian·threshold·크기·tint는 Standard만,
     // convolutionBloom은 Convolution만 쓴다.
     BloomMethod bloomMethod = BloomMethod::Standard;
@@ -464,6 +480,13 @@ struct PostSettings {
     // 머티리얼 노드 PostProcessVolumeFlagTest가 읽는 32 bit다(51.9.7절 PP6d — UE UserFlags).
     uint32 userFlags = 0;
 };
+
+// jitter와 내장 TAA가 출력 해상도로 쌓는가다(Renderer 50.5절 3). temporalUpsampling이거나, 외부
+// 방식을 골랐거나, AA가 TemporalSuperResolution이다. AA가 temporal 방식일 때만 뜻이 있다.
+constexpr bool UsesTemporalUpsampling(const PostSettings& post) noexcept {
+    return post.temporalUpsampling || post.temporalUpscaler != TemporalUpscalerMethod::Builtin ||
+           post.antiAliasing == AntiAliasingMethod::TemporalSuperResolution;
+}
 
 // ambient cubemap 하나를 목록에 섞는다(52.9절 TLV4b — UE FFinalPostProcessSettings::UpdateEntry).
 // weight가 NaN이거나 0 이하면 바꾸지 않고(참), 1을 넘으면 1로 자른다. 앞에서부터 같은 cubemap이면

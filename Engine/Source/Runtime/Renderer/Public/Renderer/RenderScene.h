@@ -14,6 +14,7 @@
 #include <RenderData/SceneChangeList.h>
 #include <Renderer/DrawDistance.h>
 #include <Renderer/DrawItemKey.h>
+#include <Renderer/IdleMovableShadows.h>
 #include <Renderer/RenderClothSlot.h>
 #include <Renderer/RenderLightTable.h>
 #include <Renderer/ReflectionCaptureTable.h>
@@ -28,6 +29,7 @@
 #include <Renderer/RenderVirtualTextureVolumeTable.h>
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/VirtualTexturePreloadRequest.h>
+#include <Renderer/RenderMeshPrepareRequest.h>
 #include <Renderer/VirtualTexturePrimitives.h>
 
 // 렌더러 장면이다(Docs/Design/Renderer 22.3절, 4.2절). 렌더 lane 소유 SoA 테이블이고 행 =
@@ -55,6 +57,7 @@ namespace rocks::render {
 
 class RenderLightmapAtlasTable;
 class RenderMeshTable;
+struct RenderMesh;
 
 // skin 헤더 자리가 없는 행의 값이다.
 inline constexpr uint32 NoSkinSlot = NumericLimits<uint32>::Max();
@@ -64,6 +67,8 @@ inline constexpr uint32 NoSkinSlot = NumericLimits<uint32>::Max();
 // 프레임에 찍는다).
 struct SkySceneCaptureState {
     bool captured = false;
+    // 찍은 그림을 쓴 적이 있다. 그림이 모자라 다시 찍는 동안에도 참이다(captured는 거짓이다).
+    bool shown = false;
     RenderSkyLightDesc desc;
     uint32 resolution = 0;
     // 실시간 capture가 하늘 메시를 찍은 뒤 지난 프레임 수다(53.2절 FU2 — 시간 분할 주기).
@@ -283,6 +288,12 @@ public:
         return mesh_[row];
     }
 
+    // 카드 캡처와 voxel화가 그릴 메시다(RenderInstanceIndirectMesh — 53.14.7절). 따로 받지 않았거나
+    // 그리는 메시가 Polyte이면 Mesh(row)다.
+    RenderMeshId IndirectMesh(uint32 row) const noexcept {
+        return UsesIndirectMesh(row) ? indirectRows_[row]->mesh : mesh_[row];
+    }
+
     // 인스턴스의 local bounds다(메시 행은 메시 bounds, Particles와 SplineMesh 행은 호출자가 준 값
     // — 53.13절, 56.2절).
     const RenderLocalBounds& LocalBounds(uint32 row) const noexcept {
@@ -334,6 +345,12 @@ public:
     // 굽기 전 라이트맵 해상도다(Ignis 14.19.3절). 라이트맵을 가진 행에서는 쓰지 않는다.
     const RenderUnbuiltLightmapDesc& UnbuiltLightmap(uint32 row) const noexcept {
         return unbuiltLightmap_[row];
+    }
+
+    // 구운 조명이나 굽기 전 해상도가 바뀐 마지막 프레임이다. GPU Scene이 라이트맵 행을 다시 올릴지
+    // 이것으로 정한다.
+    uint64 StaticLightingFrame(uint32 row) const noexcept {
+        return staticLightingFrame_[row];
     }
 
     // 메시의 라이트맵 UV 채널이다(라이트맵을 받지 않으면 0).
@@ -418,10 +435,21 @@ public:
         return rows_[row].waiting != 0;
     }
 
-    // 행의 모습을 정하는 머티리얼의 배정·판정·렌더 상태를 다시 본 횟수다. 값이 바뀌었으면 찍어 둔
-    // 표면(Radia surface cache — 37.5f절)을 다시 찍는다.
+    // 그리는 section의 머티리얼 배정·판정·렌더 상태를 다시 본 횟수다. 값이 바뀌었으면 그것으로 만든
+    // 것(광선 장면의 섹션 자료)을 다시 만든다.
     uint64 MaterialStamp(uint32 row) const noexcept {
         return rows_[row].materialStamp;
+    }
+
+    // IndirectDrawItems로 찍은 표면이 달라졌을 수 있는 횟수다. 값이 바뀌었으면 찍어 둔 표면(Radia
+    // surface cache — 37.5f절)을 다시 찍는다. 간접 메시가 있으면 그리는 메시를 바꿔도 그대로다.
+    uint64 IndirectStamp(uint32 row) const noexcept {
+        return rows_[row].indirectStamp;
+    }
+
+    // IndirectDrawItems에 머티리얼을 기다리는(Wait) section이 있는가다.
+    bool HasWaitingIndirectSections(uint32 row) const noexcept {
+        return UsesIndirectMesh(row) ? indirectRows_[row]->waiting != 0 : HasWaitingSections(row);
     }
 
     // 그리기 거리와 WPO 끄기 거리의 배율이다(SetViewDistanceScale).
@@ -478,6 +506,12 @@ public:
         return rows_[row].items.View();
     }
 
+    // 카드 캡처와 voxel화가 그릴 항목이다. 간접 메시를 쓰면 그 메시의 깊이 항목과 BasePass
+    // 항목뿐이고(라이트맵 없음), 아니면 DrawItems(row)다.
+    Span<const DrawItemKey> IndirectDrawItems(uint32 row) const noexcept {
+        return UsesIndirectMesh(row) ? indirectRows_[row]->items.View() : rows_[row].items.View();
+    }
+
     // 변위 한도가 없는 WPO가 켜져 있는가다. bounds 밖으로 움직일 수 있어 bounds로 버리지 못한다.
     bool HasUnboundedWorldOffset(uint32 row) const noexcept {
         return rows_[row].worldOffsetActive && rows_[row].worldOffsetExtent <= 0.0f;
@@ -526,6 +560,16 @@ public:
 
     void SetPendingLoads(uint32 count) noexcept {
         pendingLoads_ = count;
+    }
+
+    // 게임 lane이 마지막 packet에서 알린 SceneChangeList::texturesSettling이다. 참이면 처음 찍는
+    // capture를 미룬다.
+    bool TexturesSettling() const noexcept {
+        return texturesSettling_;
+    }
+
+    void SetTexturesSettling(bool settling) noexcept {
+        texturesSettling_ = settling;
     }
 
     // 지금 머티리얼을 기다리는 section 수다(Wait — 반사 capture는 0일 때만 찍는다, 30.3절 RS7b4).
@@ -669,6 +713,19 @@ public:
     // 장면을 그리지 않는 동안 쌓아 두는 미리 부르기의 상한이다. 넘는 것은 CapacityExceeded다.
     static constexpr usize MaxPendingVirtualTexturePreloads = 256;
 
+    // 메시를 바꾸기 전의 준비 요청이다(53.14.8절). 광선 장면이 보고 끝낸다. 끝난 것과 취소한 것도
+    // ReleaseSettledMeshPrepares까지 들어 있다.
+    Span<RenderMeshPrepareRequest> MeshPrepares() noexcept {
+        return Span<RenderMeshPrepareRequest>(meshPrepares_.Data(), meshPrepares_.Size());
+    }
+
+    bool HasWaitingMeshPrepares() const noexcept;
+
+    // 끝난 요청과 취소한 요청이 잡은 메시와 머티리얼의 사용자를 놓는다. 렌더러가 메시와 머티리얼을
+    // 지우기 전에 모든 장면에 부른다.
+    void ReleaseSettledMeshPrepares(RenderMeshTable& meshes,
+                                    RenderMaterialTable& materials) noexcept;
+
     // 이번 적용에서 가상 텍스처의 그림이 바뀐 범위를 모은다(8.3절).
     // UpdateVirtualTexturePrimitives와 머티리얼 변화의 적용 뒤에 부른다. materials는 이 장면이 쓰는
     // 테이블이다.
@@ -727,6 +784,15 @@ public:
         return skySceneCapture_;
     }
 
+    // 움직이지 않는 Movable 진단이다(43.5h절 — Renderer와 RendererGpu가 쓴다).
+    IdleMovableShadows& IdleMovables() noexcept {
+        return idleMovables_;
+    }
+
+    const IdleMovableShadows& IdleMovables() const noexcept {
+        return idleMovables_;
+    }
+
     // 지금까지 그리기 항목 키를 다시 만든 행 수다(캐시 관찰 — 시험).
     uint64 DrawItemRebuilds() const noexcept {
         return drawItemRebuilds_;
@@ -763,15 +829,64 @@ private:
     Box<double> InstanceGroupUpdateBox(uint32 row, const RenderInstanceGroupUpdate& update,
                                        bool whole) const noexcept;
     void RemoveRow(uint32 row, RenderMeshTable& meshes, RenderMaterialTable& materials) noexcept;
+    // 행을 유지한 채 메시를 바꾼다(53.14절). 맞지 않는 갱신은 그 행을 뺀다.
+    void ApplyMeshUpdates(const SceneChangeList& changes, RenderMeshTable& meshes,
+                          RenderMaterialTable& materials, uint64 frame) noexcept;
+    // 맞지 않는 메시 갱신의 이유다(맞으면 nullptr).
+    const char* MeshUpdateViolation(const RenderInstanceMeshUpdate& update,
+                                    const RenderMeshTable& meshes,
+                                    const RenderMaterialTable& materials) const noexcept;
+    // 종류와 메시, section 목록이 서로 맞는가다(위반이면 이유 — 통과면 nullptr).
+    static const char* MeshSectionsViolation(RenderInstanceKind kind, const RenderMesh* mesh,
+                                             Span<const RenderMaterialId> sectionMaterials,
+                                             Span<const uint8> sectionStates,
+                                             const RenderMaterialTable& materials) noexcept;
+    // 새 준비 요청을 받는다. 맞지 않는 요청은 Error를 남기고 실패로 끝낸다.
+    void ApplyMeshPrepares(const SceneChangeList& changes, RenderMeshTable& meshes,
+                           RenderMaterialTable& materials) noexcept;
+    // 빼는 행의 요청을 NotFound로 끝낸다. 없으면 아무것도 하지 않는다.
+    void FailMeshPrepare(uint32 row, RenderMeshTable& meshes,
+                         RenderMaterialTable& materials) noexcept;
+    void RemoveMeshPrepare(usize index, RenderMeshTable& meshes,
+                           RenderMaterialTable& materials) noexcept;
+    // section의 상태 플래그와 메시가 끈 표시를 합친 값이다.
+    static uint8 SectionFlagsOf(const RenderMesh& mesh, Span<const uint8> states,
+                                usize section) noexcept;
+    void ApplyIndirectMeshes(const SceneChangeList& changes, RenderMeshTable& meshes,
+                             RenderMaterialTable& materials) noexcept;
+    // 간접 메시와 머티리얼의 사용자를 놓고 비운다. 없으면 아무것도 하지 않는다.
+    void ReleaseIndirectMesh(uint32 row, RenderMeshTable& meshes,
+                             RenderMaterialTable& materials) noexcept;
+    // 간접 메시의 항목을 다시 만든다. 없으면 아무것도 하지 않는다.
+    void RebuildIndirectItems(uint32 row, const RenderMaterialTable& materials) noexcept;
+    bool UsesIndirectMesh(uint32 row) const noexcept {
+        return indirectRows_[row] != nullptr && !indirectRows_[row]->mesh.IsNull() &&
+               !rows_[row].hasPolyteMesh;
+    }
+
+    // 이번 적용이 이미 추가하거나 고친 행도 뺄 수 있다.
+    void RemoveTouchedRow(uint32 row, RenderMeshTable& meshes,
+                          RenderMaterialTable& materials) noexcept;
+    // 행의 section 머티리얼과 상태를 바꾸고 머티리얼 사용자를 맞춘다. 앞에 있던 머티리얼의 판정은
+    // 이어받는다.
+    void SetSections(uint32 row, const RenderMesh* mesh,
+                     Span<const RenderMaterialId> sectionMaterials, Span<const uint8> sectionStates,
+                     RenderMaterialTable& materials) noexcept;
+    // 행의 구운 조명을 바꾸고 atlas 사용자와 라이트맵 인스턴스 수를 맞춘다.
+    void SetStaticLighting(uint32 row, const RenderStaticLightingDesc& lighting,
+                           const RenderUnbuiltLightmapDesc& unbuilt) noexcept;
+    void ResetSkin(uint32 row) noexcept;
 
     // 인스턴스 추가의 종류·메시·section 머티리얼 검사다(위반이면 이유 — 통과면 nullptr).
     static const char* AddKindViolation(const RenderInstanceDesc& desc,
                                         const RenderMeshTable& meshes,
                                         const RenderMaterialTable& materials) noexcept;
 
-    // 구운 정적 조명 값 검사다(위반이면 이유 — 통과면 nullptr).
-    const char* AddStaticLightingViolation(const RenderInstanceDesc& desc,
-                                           const RenderMeshTable& meshes) const noexcept;
+    // 구운 정적 조명 값 검사다(위반이면 이유 — 통과면 nullptr). mesh는 살아 있는 메시거나, 입자면
+    // null이다.
+    const char* StaticLightingViolation(RenderInstanceKind kind, const RenderMesh* mesh,
+                                        const RenderStaticLightingDesc& lighting,
+                                        const RenderUnbuiltLightmapDesc& unbuilt) const noexcept;
 
     // 행 하나의 section 머티리얼·판정·그리기 항목이다(Reserve가 용량을 확보한다).
     struct RowSections {
@@ -799,8 +914,26 @@ private:
         // 거리장에 넣을 수 있는 머티리얼 구성인가다(37.5b절 1).
         bool distanceField = false;
         PolyteMaterials polyte = PolyteMaterials::Unsupported;
+        // 그리는 메시가 Polyte를 가졌는가다.
+        bool hasPolyteMesh = false;
         // 판정을 다시 만든 횟수다(행을 다시 써도 이어 센다).
         uint64 materialStamp = 0;
+        uint64 indirectStamp = 0;
+    };
+
+    // 행 하나의 간접 메시다(53.14.7절). mesh가 null이면 쓰지 않는다.
+    struct RowIndirectMesh {
+        explicit RowIndirectMesh(Allocator& allocator) noexcept
+            : materials(allocator), states(allocator), items(allocator) {
+        }
+
+        RenderMeshId mesh;
+        Array<RenderMaterialId> materials;
+        // section마다의 RenderSectionStateFlag와 메시가 끈 표시다.
+        Array<SectionState> states;
+        Array<DrawItemKey> items;
+        // 지금 Wait인 section 수다.
+        uint32 waiting = 0;
     };
 
     // 행 하나의 skin pose다(38.5a절 RS12a — skinned 인스턴스만 채운다).
@@ -816,6 +949,8 @@ private:
         Array<float> previousWeights;
         // pose 갱신을 받은 마지막 프레임이다(그 프레임에만 이전이 따로 있다).
         uint64 poseFrame = 0;
+        // 메시를 바꾼 마지막 프레임이다(그 프레임의 첫 pose만 이전 pose를 받는다 — 53.14절).
+        uint64 meshFrame = 0;
     };
 
     // 스플라인 메시 행의 곡선이다(56.4절).
@@ -899,6 +1034,7 @@ private:
     Array<RenderCustomDepthDesc> customDepth_;
     Array<RenderStaticLightingDesc> staticLighting_;
     Array<RenderUnbuiltLightmapDesc> unbuiltLightmap_;
+    Array<uint64> staticLightingFrame_;
     Array<DrawDistanceRange> drawDistance_;
     Array<float> distanceFieldSelfShadowBias_;
     Array<bool> evaluateWorldOffset_;
@@ -932,12 +1068,17 @@ private:
     // 이번 프레임과 직전 프레임에 자리가 움직인 묶음 행이다.
     Array<uint32> groupsMovedThis_;
     Array<uint32> groupsMovedLast_;
+    // 간접 메시를 받은 행의 자료다. 한 번도 받지 않은 행은 null이다.
+    Array<UniquePtr<RowIndirectMesh>> indirectRows_;
     // SplineMesh 행의 자료다. 한 번도 그 종류가 아니었던 행은 null이다.
     Array<UniquePtr<RowSplineMesh>> splines_;
     // 이번 프레임과 직전 프레임에 휜 행이다.
     Array<uint32> splinesMovedThis_;
     Array<uint32> splinesMovedLast_;
     WorkerScheduler* scheduler_ = nullptr;
+    // SetSections가 앞의 머티리얼과 판정을 옮겨 두는 자리다(행 사이 공용).
+    Array<RenderMaterialId> keptMaterials_;
+    Array<SectionState> keptStates_;
     // 천 갱신 적용 중 이전 값을 모으는 자리다(행 사이 공용).
     Array<ClothEntry> clothScratchEntries_;
     Array<Vec3> clothScratchValues_;
@@ -956,11 +1097,14 @@ private:
     RenderVirtualTextureVolumeTable virtualTextureVolumes_;
     VirtualTexturePrimitives virtualTextureRows_;
     Array<VirtualTexturePreloadRequest> virtualTexturePreloads_;
+    // 행마다 하나 이하다.
+    Array<RenderMeshPrepareRequest> meshPrepares_;
     RenderTerrainTable terrains_;
     RenderTerrainVirtualTextures terrainVirtualTextures_;
     RenderVolumeLightmapTable volumeLightmaps_;
     RenderLightmapTexelTable lightmapTexels_;
     SkySceneCaptureState skySceneCapture_;
+    IdleMovableShadows idleMovables_;
     RenderLightmapAtlasTable* lightmapAtlases_ = nullptr;
     uint32 skinSlotCount_ = 0;
     uint32 liveCount_ = 0;
@@ -974,6 +1118,7 @@ private:
     uint64 waiting_ = 0;
     uint64 skySections_ = 0;
     uint32 pendingLoads_ = 0;
+    bool texturesSettling_ = false;
     double viewDistanceScale_ = 1.0;
     bool viewDistanceScaleChanged_ = false;
     bool anyDirtyPending_ = false;

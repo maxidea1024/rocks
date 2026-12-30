@@ -1,0 +1,456 @@
+{
+  "objectPath": "/Game/RxGoldenControlRig/CR_GoldenBody.CR_GoldenBody",
+  "class": "ControlRig",
+  "ueClass": "/Script/ControlRig.ControlRigRuntimeAsset",
+  "dependencies": [
+    {
+      "objectPath": "/ControlRig/Controls/DefaultGizmoLibraryNormalized.DefaultGizmoLibraryNormalized",
+      "class": "ControlRigShapeLibrary",
+      "kind": "soft"
+    },
+    {
+      "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLimb.CR_GoldenLimb",
+      "class": "ControlRig",
+      "kind": "hard"
+    }
+  ],
+  "diagnostics": [],
+  "settings": {
+    "PreviewSkeletalMesh": null,
+    "SourceHierarchyImport": null,
+    "SourceCurveImport": null,
+    "ShapeLibraries": [
+      {
+        "objectPath": "/ControlRig/Controls/DefaultGizmoLibraryNormalized.DefaultGizmoLibraryNormalized"
+      }
+    ],
+    "RigModuleSettings": {
+      "Identifier": {
+        "Name": "",
+        "Type": "Module"
+      },
+      "Icon": null,
+      "Category": "",
+      "Keywords": "",
+      "Description": "",
+      "ExposedConnectors": []
+    }
+  },
+  "data": {
+    "rigType": "ModularRig",
+    "elements": [
+      {
+        "type": "Bone",
+        "name": "root",
+        "parents": [],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 0,
+            "W": 1
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 0,
+            "Z": 90
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "thigh_l",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "root",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": -0,
+            "Y": 0.6427876353263855,
+            "Z": 0,
+            "W": 0.76604443788528442
+          },
+          "Translation": {
+            "X": 0,
+            "Y": -10,
+            "Z": -5
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "calf_l",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "thigh_l",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": -0,
+            "Y": 0.087155744433403015,
+            "Z": 0,
+            "W": 0.99619472026824951
+          },
+          "Translation": {
+            "X": 40,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Connector",
+        "name": "Left/Root",
+        "parents": [],
+        "settings": {
+          "Description": "",
+          "Type": "Primary",
+          "bOptional": false,
+          "bIsArray": false,
+          "bPostConstruction": false
+        },
+        "rules": [],
+        "metadata": [
+          {
+            "name": "DesiredKey",
+            "type": "RigElementKey",
+            "value": {
+              "Type": "Connector",
+              "Name": "root"
+            }
+          },
+          {
+            "name": "DesiredName",
+            "type": "Name",
+            "value": "root"
+          },
+          {
+            "name": "Module",
+            "type": "Name",
+            "value": "Left"
+          }
+        ]
+      },
+      {
+        "type": "Connector",
+        "name": "Left/Tip",
+        "parents": [],
+        "settings": {
+          "Description": "",
+          "Type": "Secondary",
+          "bOptional": false,
+          "bIsArray": false,
+          "bPostConstruction": false
+        },
+        "rules": [],
+        "metadata": [
+          {
+            "name": "DesiredKey",
+            "type": "RigElementKey",
+            "value": {
+              "Type": "Connector",
+              "Name": "Tip"
+            }
+          },
+          {
+            "name": "DesiredName",
+            "type": "Name",
+            "value": "Tip"
+          },
+          {
+            "name": "Module",
+            "type": "Name",
+            "value": "Left"
+          }
+        ]
+      },
+      {
+        "type": "Bone",
+        "name": "thigh_r",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "root",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": -0,
+            "Y": 0.6427876353263855,
+            "Z": 0,
+            "W": 0.76604443788528442
+          },
+          "Translation": {
+            "X": 0,
+            "Y": 10,
+            "Z": -5
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Bone",
+        "name": "calf_r",
+        "parents": [
+          {
+            "type": "Bone",
+            "name": "thigh_r",
+            "weight": {
+              "Location": 1,
+              "Rotation": 1,
+              "Scale": 1
+            }
+          }
+        ],
+        "imported": true,
+        "local": {
+          "Rotation": {
+            "X": -0,
+            "Y": 0.087155744433403015,
+            "Z": 0,
+            "W": 0.99619472026824951
+          },
+          "Translation": {
+            "X": 40,
+            "Y": 0,
+            "Z": 0
+          },
+          "Scale3D": {
+            "X": 1,
+            "Y": 1,
+            "Z": 1
+          }
+        },
+        "metadata": []
+      },
+      {
+        "type": "Connector",
+        "name": "Right/Root",
+        "parents": [],
+        "settings": {
+          "Description": "",
+          "Type": "Primary",
+          "bOptional": false,
+          "bIsArray": false,
+          "bPostConstruction": false
+        },
+        "rules": [],
+        "metadata": [
+          {
+            "name": "DesiredKey",
+            "type": "RigElementKey",
+            "value": {
+              "Type": "Connector",
+              "Name": "root"
+            }
+          },
+          {
+            "name": "DesiredName",
+            "type": "Name",
+            "value": "root"
+          },
+          {
+            "name": "Module",
+            "type": "Name",
+            "value": "Right"
+          }
+        ]
+      },
+      {
+        "type": "Connector",
+        "name": "Right/Tip",
+        "parents": [],
+        "settings": {
+          "Description": "",
+          "Type": "Secondary",
+          "bOptional": false,
+          "bIsArray": false,
+          "bPostConstruction": false
+        },
+        "rules": [],
+        "metadata": [
+          {
+            "name": "DesiredKey",
+            "type": "RigElementKey",
+            "value": {
+              "Type": "Connector",
+              "Name": "Tip"
+            }
+          },
+          {
+            "name": "DesiredName",
+            "type": "Name",
+            "value": "Tip"
+          },
+          {
+            "name": "Module",
+            "type": "Name",
+            "value": "Right"
+          }
+        ]
+      }
+    ],
+    "variables": [
+      {
+        "name": "Lean",
+        "type": "double",
+        "typeObject": "",
+        "isArray": false,
+        "isPublic": true,
+        "tooltip": "",
+        "value": 0.45000000000000001
+      }
+    ],
+    "graphs": [
+      {
+        "path": "RigVMModel",
+        "role": "Event",
+        "nodes": [],
+        "links": []
+      }
+    ],
+    "modules": [
+      {
+        "name": "Left",
+        "parent": "",
+        "rig": {
+          "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLimb.CR_GoldenLimb"
+        },
+        "overrides": [
+          {
+            "name": "Bend",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false,
+            "isPublic": true,
+            "paths": [
+              "Bend"
+            ],
+            "value": -0.69999999999999996
+          }
+        ],
+        "bindings": []
+      },
+      {
+        "name": "Right",
+        "parent": "",
+        "rig": {
+          "objectPath": "/Game/RxGoldenControlRig/CR_GoldenLimb.CR_GoldenLimb"
+        },
+        "overrides": [],
+        "bindings": [
+          {
+            "variable": "Bend",
+            "type": "double",
+            "typeObject": "",
+            "isArray": false,
+            "isPublic": true,
+            "source": "Lean"
+          }
+        ]
+      }
+    ],
+    "connections": [
+      {
+        "connector": {
+          "type": "Connector",
+          "name": "Left/Root"
+        },
+        "isPostConstruction": false,
+        "targets": [
+          {
+            "type": "Bone",
+            "name": "thigh_l"
+          }
+        ]
+      },
+      {
+        "connector": {
+          "type": "Connector",
+          "name": "Left/Tip"
+        },
+        "isPostConstruction": false,
+        "targets": [
+          {
+            "type": "Bone",
+            "name": "calf_l"
+          }
+        ]
+      },
+      {
+        "connector": {
+          "type": "Connector",
+          "name": "Right/Root"
+        },
+        "isPostConstruction": false,
+        "targets": [
+          {
+            "type": "Bone",
+            "name": "thigh_r"
+          }
+        ]
+      },
+      {
+        "connector": {
+          "type": "Connector",
+          "name": "Right/Tip"
+        },
+        "isPostConstruction": false,
+        "targets": [
+          {
+            "type": "Bone",
+            "name": "calf_r"
+          }
+        ]
+      }
+    ],
+    "types": []
+  }
+}

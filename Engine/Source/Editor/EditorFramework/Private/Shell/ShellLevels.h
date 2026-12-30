@@ -29,6 +29,7 @@ class UiWindowSet;
 
 namespace rocks::editor {
 
+class EditorNotifications;
 class ShellAssetBrowsing;
 class ShellTryout;
 
@@ -159,6 +160,12 @@ public:
         saved_ = Move(handler);
     }
 
+    // 저장 뒤 찾지 못한 에셋을 알릴 곳이다(60장 STD434 — null이면 로그만). 이 객체보다 오래 살거나
+    // null로 뗀다.
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
+    }
+
     // Tryout 재료를 건다(38장 세부 4 — New Level·Open Level 켜짐 판정, null이면 뗀다). Undo·Redo는
     // Tryout 재료의 패널이 보는 World의 문서에 간다(54.4절 10). Tryout 재료가 만들 때 걸고 소멸 때
     // 뗀다.
@@ -285,6 +292,8 @@ private:
     bool CheckNewLevelPath(StringView path) noexcept;
     // 물음 뒤 newLevelPath_에 레벨을 만들어 연다(점유 재확인 → 닫기 → 만들기 → 열기).
     void CreateNewLevel() noexcept;
+    // 저장한 레벨이 가리키는 에셋 가운데 count개를 찾지 못했다고 알린다.
+    void NoticeMissingReferences(uint32 count) noexcept;
 
     Allocator& allocator_;
     ShellAssets& assets_;
@@ -304,6 +313,7 @@ private:
     SharedPtr<ui::Element> anchor_;
     ShellAssetBrowsing* browsing_ = nullptr;
     SavedHandler saved_{};
+    EditorNotifications* notifications_ = nullptr;
     Delegate<void()> levelRevealer_;
     TitleHandler titleHandler_;
     SharedPtr<ui::CustomDialog> prompt_;

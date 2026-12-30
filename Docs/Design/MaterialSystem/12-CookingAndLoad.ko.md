@@ -34,9 +34,9 @@
 1. 생성 원문(`/Engine/Generated/Material.rsh` 텍스트)
 2. 상수 블록 layout 테이블(float4 수·멤버)
 3. 상수 식 프로그램과 파라미터 테이블(기본값 0 — 처리기가 노드 hook으로 채운다)
-4. 텍스처 slot 목록(출처·정체·종류·샘플러 출처 — 기본 텍스처 AssetId는 넣지 않는다, 4.5절)
+4. 텍스처 slot 목록(출처·정체·종류·샘플러 출처, 모든 mip이 올라와야 하는지(`wholeResident`, 6.10절) — 기본 텍스처 AssetId는 넣지 않는다, 4.5절)
 5. `MaterialShaderTraits`
-6. 텍스처 sampling scale 테이블(12.5절 — MS4까지 빈 목록)
+6. 텍스처 slot마다 읽는 배율(12.5절)
 7. 원문 위치 지도(7.6절)
 8. 통계(IR 값 수)
 9. IR hash
@@ -46,7 +46,7 @@
 13. 파라미터 출처(수 파라미터·파라미터 텍스처마다 `ParameterKey`·이름 — 정체 순)
 14. 컬렉션(모듈 순 — AssetId·float4 수)
 
-샘플 종류는 사용마다 Texture 값에 있고, 논리 크기 사용은 프로그램에서 유도하고, 전체 상주 마커는 MS4다.
+샘플 종류는 사용마다 Texture 값에 있고, 논리 크기 사용은 프로그램에서 유도한다.
 
 ### 12.3 셰이더 job
 
@@ -58,7 +58,7 @@
 
 | 위치 | 내용 |
 |---|---|
-| 머티리얼 패키지(쿠킹) | 머티리얼 파라미터 테이블(`ParameterKey`·이름·기본값 — 인스턴스 평탄화의 바탕), `MaterialArtifact` 목록(번역 결과(artifact 정규 byte)가 같으면 한 항목, (형식 id, 품질) → 항목 번호 테이블): 셰이더 집합 id, `MaterialShaderTraits`, layout 테이블·서명, 상수 식 프로그램, 파라미터·텍스처 slot(텍스처·컬렉션은 Material의 Hard 참조 필드 번호), sampling scale 테이블(MS4) — 12.8절 MS3d2 |
+| 머티리얼 패키지(쿠킹) | 머티리얼 파라미터 테이블(`ParameterKey`·이름·기본값 — 인스턴스 평탄화의 바탕), `MaterialArtifact` 목록(번역 결과(artifact 정규 byte)가 같으면 한 항목, (형식 id, 품질) → 항목 번호 테이블): 셰이더 집합 id, `MaterialShaderTraits`, layout 테이블·서명, 상수 식 프로그램, 파라미터·텍스처 slot(텍스처·컬렉션은 Material의 Hard 참조 필드 번호), 텍스처를 읽는 배율(12.5절) — 12.8절 MS3d2 |
 | 인스턴스 패키지(쿠킹) | 부모 Hard 참조와 override 배열 그대로(개정 68 — UE MIC처럼 쿠킹은 평탄화하지 않고 로드 때 `ResolveMaterialInstanceParameters`가 부모 사슬로 푼다, 12.9절). static 변형이면 자기 파라미터 테이블·artifact·(형식, 품질) 테이블을 `staticPermutation`에 담는다(MS6b2 — 12.9절) |
 | 프로젝트 셰이더 라이브러리(형식마다) | 머티리얼 셰이더 항목(8.6절 조회 키 → 코드 SHA). 셰이더 시스템 12.3절 프로젝트 라이브러리이며 묶음 id 열(RenderBase SX5)로 셰이더 집합을 묶는다 |
 | 쿠킹 보고서 | 머티리얼별 퍼뮤테이션 수와 증감(8.5절) |
@@ -67,14 +67,14 @@
 
 **쿠킹 품질 수준.** TargetProfile에 쿠킹할 머티리얼 품질 수준 목록을 둔다(기본 하나, 16절 AS4). 실행 중 품질 전환은 쿠킹한 수준 안에서만 된다.
 
-### 12.5 텍스처 sampling scale(TextureStreaming T4)
+### 12.5 텍스처 표본 배율(TextureStreaming T4)
 
-TextureStreaming 결정 T4는 "머티리얼 컴파일러가 생기면 셰이더 빌드 결과로 공급"한다고 남겼다. Rocks는 IR 분석으로 정한다.
-- 텍스처 샘플의 UV 식이 `TexCoord(i) × k + b`(k·b가 `Constant` 또는 `Static`)이면 (채널 i, scale |k|의 최대 성분)이다.
-- k가 `Uniform`이면 기본값으로 계산한 scale과 "파라미터 의존" 마커를 둔다. 실행 중 값이 바뀌면 렌더 상태가 상수 식으로 다시 계산해 스트리밍에 알린다(측정 뒤 필요 여부 결정, 후속).
-- 그 밖(world 좌표 UV·임의 식)은 "알 수 없음"이다. 텍스처 샘플 노드의 명시 scale 속성을 쓰고, 없으면 TextureStreaming의 보수적 상한 규칙(계획 9.5절 "동적 UV")을 따른다.
-- 출력: 텍스처 slot마다 (UV 채널, scale, 출처: 정적·파라미터·명시·알 수 없음).
-- UE는 에디터에서 debug view 셰이더로 그려 재서 `TextureStreamingData`에 저장한다(`RE/Public/Materials/MaterialInterface.h:200–211, 422`, `RE/Private/Materials/MaterialInterface.cpp:2453`, `RE/Private/DebugViewModeHelpers.cpp:337`). 측정 경로의 세부는 미확인이다. Rocks는 GPU 없이 결정적으로 계산할 수 있는 IR 분석을 먼저 쓴다.
+텍스처 스트리밍은 화면에 필요한 mip을 메시의 UV 밀도와, 머티리얼이 그 UV를 몇 배로 읽는지로 정한다. 배율은 번역이 IR에서 구한다. 규칙과 형식, 검증, 런타임의 계산은 [TextureStreaming](../TextureStreaming/README.ko.md) 5.7.6절이 정한다. 여기에는 이 문서의 다른 절과 만나는 곳만 적는다.
+- 번역 너겟의 part 6이고, 처리기가 `MaterialArtifact::textureSamples`와 `textureSampleFactors`로 옮긴다.
+- 셰이더 집합 id에는 들지 않는다. 셰이더는 이 값을 읽지 않는다.
+- UV에 곱한 파라미터는 값을 넣지 않고 번호로 남긴다. 인스턴스와 실행 중 머티리얼은 자기 값으로 계산한다. 번역 키는 그대로다.
+- 규칙을 고치면 `MaterialTranslationRuleVersion`을 올린다.
+- UE는 에디터에서 debug view 셰이더로 그려 재서 `TextureStreamingData`에 저장한다(`RE/Public/Materials/MaterialInterface.h:200–211, 422`, `RE/Private/Materials/MaterialInterface.cpp:2453`, `RE/Private/DebugViewModeHelpers.cpp:337`).
 
 ### 12.6 실행 시 로드
 
@@ -130,10 +130,10 @@ MS3(15.2절)은 다섯 묶음으로 나눈다. 묶음마다 교차 리뷰(두 �
 - **번역 대상.** 품질 목록은 프로필 필드(MAS4)이고, 없으면 `[None]`(기본 입력 하나)이다. 형식 사실은 형식 정의에서 온다: `isMobile`·`isPc`·`isConsole`은 형식 사실 `platformClasses`(MSR18 — 집합 `ShaderPlatformClassBits`, 셋이 서로 독립이다. `GLES31_PC`는 isPc·isMobile 둘 다 참), `maxSamplers`는 형식 `limits.samplers`다. bindless·distance field·ray tracing·virtual texture·virtualized geometry·굽기 마커·모바일 흉내는 프로필 필드가 생길 때까지 UE 기본값(끔)으로 고정한다. 번역 키에는 대상 바이트 전체를 넣는다(결정적·단순). 공유는 결과로 정한다: 같은 실행 안에서 다른 대상의 `consultedTarget` 칸 값이 같으면 번역을 다시 하지 않고 그 결과를 자기 키로 Put하고, 결과가 같으면 셰이더 집합 id가 같아 artifact·셰이더가 하나다(8.5절 품질 공유와 같은 효과 — 6.9절 ContextAndSupply의 "consultedTarget 항목만 키에"를 이것으로 고친다).
 - **키 세부(MS3c 리뷰 반영).** custom 속성 테이블 서명은 번역에 넘기는 테이블(`MaterialTranslationKeyDesc::attributes`, 없으면 내장 테이블만 — "builtin")의 등록 정의를 id 순으로 쓴다(id·이름·핀 형·기본값·빈도·숨김·custom 출력). static 값은 parameterId 순이고 같은 parameterId가 둘이면 InvalidArgument, Bool은 값만·ComponentMask는 mask만 쓴다(정규형). 키·모으기·hook은 같은 NamePool을 써야 한다(카탈로그 풀과 Registry 풀이 다르면 InvalidArgument). 노드 종류 목록은 쓰인 Name 집합을 한 번 모아 고른다. 플러그인 노드의 정의(lowering 버전·참조 선언)는 플러그인 카탈로그 연결(ModuleLoader 단계) 때 더한다 — 그 전에는 엔진 노드만 키에 든다.
 - **번역 너겟.** 에셋 너겟이 아니라 머티리얼 번역 너겟이다(키에 AssetId가 없다 — static 변형 공유, 8.5절. 셰이더 job 너겟처럼 평평한 키를 Record 키로 쓴다, 16절 MAS6). bucket `material_translation`(소문자 규칙 — UE 버킷 이름 `MaterialTranslation`과의 대응은 12.1절 테이블). 키 헤더는 `WriteNuggetKeyHeader`(정체성 `MaterialTranslationNuggetId`, 결정적 수학 버전, 툴체인 지문 — 헤더가 이미 쓴다)이고 본문은 12.2절 테이블 순서다(키 배치 버전 먼저).
-- **값.** part 0 헤더(형식 버전, part 수, 진단 개수), part 1–9는 12.2절 목록 순서, part 6 sampling scale은 12.5절 테이블이 생기는 MS3d까지 빈 목록, part 8 통계는 지금 IR 값 수만이다. part 10 진단 전체(경고·정보 — 적중 때도 같은 경고를 재생한다, 텍스처 쿠킹과 같다), part 11 `userSceneTextures`, part 12 `consultedTarget`. 이름(`ParameterKey`·Name)은 NamePool 번호가 아니라 UTF-8 문자열로 쓴다. 루트 그래프의 진단은 asset을 비워 저장하고 재생할 때 쿠킹 대상 id를 붙인다(공유 키의 값에 먼저 쿠킹한 에셋 id가 남지 않게 — 함수 진단은 함수 id 그대로, 그 함수는 의존 키에 든다). 기본값과 기본 텍스처 AssetId는 넣지 않는다 — 적중이면 처리기가 그래프(함수·atlas 포함)에서 다시 모은다(미적중 때 IR 기본값과 같은지 시험이 본다). 해석은 형식 버전·part id·part 수·크기·열거 범위와 의미(IrType 성분·행 ≤ 4, 피연산자 번호 < 자기 명령 번호, 멤버 명령 번호 < 명령 수, 멤버 float4 번호 < float4 수, 첫 성분 + 성분 수 ≤ 4, 텍스처 명령의 slot 번호 < 텍스처 수)가 맞지 않으면 손상(적중을 미적중으로), 할당 실패는 그 오류다. 실패하면 out 내용은 정해지지 않는다. 번역이 실패한 결과는 Put하지 않는다. `verifyNuggets`면 다시 만든 값과 대조한다(다르면 NuggetMismatch).
+- **값.** part 0 헤더(형식 버전, part 수, 진단 개수), part 1–9는 12.2절 목록 순서, part 6은 텍스처를 읽는 배율(12.5절), part 8 통계는 지금 IR 값 수만이다. part 10 진단 전체(경고·정보 — 적중 때도 같은 경고를 재생한다, 텍스처 쿠킹과 같다), part 11 `userSceneTextures`, part 12 `consultedTarget`. 이름(`ParameterKey`·Name)은 NamePool 번호가 아니라 UTF-8 문자열로 쓴다. 루트 그래프의 진단은 asset을 비워 저장하고 재생할 때 쿠킹 대상 id를 붙인다(공유 키의 값에 먼저 쿠킹한 에셋 id가 남지 않게 — 함수 진단은 함수 id 그대로, 그 함수는 의존 키에 든다). 기본값과 기본 텍스처 AssetId는 넣지 않는다 — 적중이면 처리기가 그래프(함수·atlas 포함)에서 다시 모은다(미적중 때 IR 기본값과 같은지 시험이 본다). 해석은 형식 버전·part id·part 수·크기·열거 범위와 의미(IrType 성분·행 ≤ 4, 피연산자 번호 < 자기 명령 번호, 멤버 명령 번호 < 명령 수, 멤버 float4 번호 < float4 수, 첫 성분 + 성분 수 ≤ 4, 텍스처 명령의 slot 번호 < 텍스처 수)가 맞지 않으면 손상(적중을 미적중으로), 할당 실패는 그 오류다. 실패하면 out 내용은 정해지지 않는다. 번역이 실패한 결과는 Put하지 않는다. `verifyNuggets`면 다시 만든 값과 대조한다(다르면 NuggetMismatch).
 - **셰이더 집합 id.** SHA-256(셰이더 집합 형식 버전, 생성 원문, layout 서명, traits 정규 바이트)이다(8.6절). 라이브러리 묶음 id(u64)는 ShaderCore `shader::MaterialShaderBundleId`(앞 8 byte little-endian, 0이면 1 — 0은 엔진 묶음)이고 MaterialCook은 따로 두지 않는다. 한 라이브러리에서 다른 집합 id가 같은 묶음 id면 쿠킹 오류다(셰이더 라이브러리 단계의 Collision 진단, MS3f).
 - **효과가 없는 속성(개정 208).** 19장의 "필드 + TODO" 속성에 기본값이 아닌 값이 있으면 쿠킹이 알린다. 검사는 `CollectUsedPrerequisites`(Material 모듈)다. 전에는 시험만 이 함수를 불러서, 값을 넣어도 아무 말 없이 무시됐다.
-  - 머티리얼·인스턴스의 속성(`virtualizedGeometryOverride`, `renderTracePhysicalMaterials`, `neuralProfile`, `traits.relaxVirtualTextureRestrictions`)은 쿠킹 실패다: `MaterialTranslationFailed`, detail = `PrerequisiteMissing`(108). 선행 ID와 필드 이름은 영어 Log에 적는다.
+  - 머티리얼·인스턴스의 속성(`renderTracePhysicalMaterials`, `neuralProfile`, `traits.relaxVirtualTextureRestrictions`)은 쿠킹 실패다: `MaterialTranslationFailed`, detail = `PrerequisiteMissing`(108). 선행 ID와 필드 이름은 영어 Log에 적는다.
   - 파라미터 override 목록(텍스처 컬렉션·글꼴)은 경고다. 부모에 그 파라미터가 없으면 효과가 없고, 살아 있는 파라미터 노드는 번역이 이미 막는다. 함수 인스턴스의 같은 목록과 같은 규칙이다.
   - 셰이더 묶음만 다시 만드는 길(`BuildBundles` — 편집기)은 모두 경고하고 계속한다.
   - 인스턴스는 자기 값만 본다. 부모의 값은 부모의 쿠킹이 본다. 번역 대상이 없는 쿠킹(전용 서버)은 번역처럼 검사하지 않는다.
@@ -164,7 +164,7 @@ MS3(15.2절)은 다섯 묶음으로 나눈다. 묶음마다 교차 리뷰(두 �
     - IR 정체 Guid와 출처는 일대일이다(정체 hash의 호출 사본 id가 위 경로 전체를 담는다). 레이어 함수·함수 안의 레이어 노드는 번역이 거부하므로(6.12절) 레이어 scope는 하나뿐이다. 속성에 `shared`가 없는 파라미터 노드는 정체가 원래 ParameterId 그대로라 출처도 경로·레이어 없이 둔다. 시험이 중첩(경로 길이 2, 원본 id)·레이어·MaterialSample을 본다.
   - **번역 키 정정(MS3c 결함).** 텍스처 참조 위치는 파라미터 기본값 필드가 아니면 사실과 함께 AssetId를 키에 넣는다 — 모듈 텍스처 테이블이 AssetId로 slot을 합치고 정렬하므로(`MaterialIrModule.cpp:308–360`) AssetId가 빠지면 slot 수·순서가 다른 결과가 같은 키가 된다(UE도 `TextureReferencesHash`를 키에 넣는다). 파라미터 기본값 필드 = 노드 정의에 Parameter 마커가 있고, 필드가 비의미 필드이며, 노드의 parameterName이 비지 않음(`MaterialGraphReference::parameterDefault`). 결함이 실제로 닿던 곳은 이름이 빈 텍스처 파라미터 샘플 노드다 — UE처럼 보통 샘플로 lowering되어 AssetId slot을 만드는데 텍스처 필드는 비의미라 semantic hash에도 없었다(TextureSample처럼 비의미 필드가 없는 노드는 노드 전체가 semantic hash에 들어 원래부터 AssetId가 키에 있었다). "사실이 같으면 적중" 편차는 이름 있는 파라미터의 기본 텍스처에만 남는다.
 - **MS3d2 값 v2와 런타임 형.**
-  - 번역 값 형식 버전 2(part 15개, 번역 너겟 정체 버전 2): 새 part 13에 수 파라미터·파라미터 텍스처의 출처(정체 순 — 정체·소유 Guid·parameterId·scope 종류 u8·layer·callPath 목록·이름), part 14에 컬렉션(모듈 순 — `MaterialCollection<k>`, AssetId·float4 수 — 컬렉션 layout 서명은 키가 이미 담는다)을 더한다. 해석 의미 검사에 scope 종류 범위, 출처의 정체 순·중복 없음, 수 파라미터·파라미터 텍스처마다 출처가 있음을 더한다. 텍스처 slot의 논리 크기 사용은 값에 넣지 않고 변환이 프로그램(TextureSize 명령의 slot)에서 유도한다. 전체 상주 마커(7.4절)는 상주 mip helper(MS4 TextureStreaming 연결)까지 늘 거짓이다(TODO). 샘플 종류는 slot이 아니라 Texture 값 즉시값에 사용마다 있으므로 slot에 두지 않는다. sampling scale(part 6)은 12.5절 IR 분석과 함께 MS4로 넘긴다(TODO — 지금 빈 목록).
+  - 번역 값 형식 버전 2(part 15개, 번역 너겟 정체 버전 2): 새 part 13에 수 파라미터·파라미터 텍스처의 출처(정체 순 — 정체·소유 Guid·parameterId·scope 종류 u8·layer·callPath 목록·이름), part 14에 컬렉션(모듈 순 — `MaterialCollection<k>`, AssetId·float4 수 — 컬렉션 layout 서명은 키가 이미 담는다)을 더한다. 해석 의미 검사에 scope 종류 범위, 출처의 정체 순·중복 없음, 수 파라미터·파라미터 텍스처마다 출처가 있음을 더한다. 텍스처 slot의 논리 크기 사용은 값에 넣지 않고 변환이 프로그램(TextureSize 명령의 slot)에서 유도한다. 전체 상주 마커(7.4절)는 텍스처 항목의 `wholeResident`다(번역 값과 너겟의 버전은 개정 211). 샘플 종류는 slot이 아니라 Texture 값 즉시값에 사용마다 있으므로 slot에 두지 않는다. sampling scale(part 6)은 12.5절의 IR 분석이 채운다(개정 209).
   - 런타임 형(실행 시 로드가 읽으므로 Runtime 모듈 — 컴파일러 형을 쓰지 않는다). artifact는 **순수 값**이다(`ObjectRef`는 복사·이동이 막혀 배열 원소로 둘 수 없다 — UE도 텍스처 uniform 식이 `ReferencedTextures` 번호를 가진다, `MaterialUniformExpressions.h:451–458`):
     - 모두 MaterialSchema(순수 값이라 런타임 형 모듈): `MaterialConstantOp`(6.10절 프로그램 연산 집합과 Constant·Parameter·Texture·TextureSize — UE `EPreshaderOpcode` 대응 테이블을 enum 주석에), `MaterialConstantProgram.h`(형식 버전 `MaterialConstantProgramVersion`·즉시값 규칙·Swizzle bit·TextureSize 모드·Double tile 크기 — 컴파일러도 이것을 쓴다), `MaterialConstantInstruction`(op·scalar(Float·Double·Texture)·components·operandCount·operands[4]·immediates[4] — Parameter·Texture의 즉시값 [3]은 artifact 파라미터 번호(번역 테이블 순)·텍스처 slot 번호, operandCount 밖 칸은 0), `MaterialConstantSlot`(칸 종류 Value·DoubleTile·DoubleOffset·float4 번호·첫 성분·성분 수·명령 번호), `MaterialParameterInfo`(`ParameterKey`·이름·`MaterialParameterType`·primitiveDataIndex·`defaults[4]`·기본 텍스처 번호 — 그룹·정렬 순위는 UE처럼 에디터 정보라 쿠킹 데이터에 두지 않는다).
     - `MaterialTextureSlot`(출처 Asset·Parameter, 종류, 샘플러 출처 None·Own·SharedWrap·SharedClamp, 파라미터면 `parameters` 번호, `texture` = `Material::referencedTextures` 번호(Hard 간선은 그 필드가 이미 가진다), `logicalSize`, `wholeResident`), `MaterialArtifact`(`shaderSetId`, layout 서명(인스턴스 패키지의 부모 layout 대조 — 12.4절), traits 정규 바이트, float4 수, 상수 칸, 프로그램, 파라미터 번호 목록(모듈 파라미터 테이블 순 → `Material::parameters` 번호), 텍스처 slot, 컬렉션 = `Material::parameterCollections` 번호 목록(모듈 순), `userSceneTextures`), `MaterialFormatArtifact`(형식 id·quality·artifact 번호 — 품질은 여기에만 둔다, artifact는 품질 사이에 공유된다). 번호 필드는 리플렉션 해석이 대조하지 않으므로 로드가 `ValidateMaterialArtifact(artifact, 테이블 크기)`로 한 번 검증한다(명령 연산·형·피연산자·테이블 번호, 칸 범위·형, 파라미터·텍스처·컬렉션 번호 — 위반 CorruptData, MS3d5가 로드에서 부른다).

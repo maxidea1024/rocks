@@ -72,9 +72,10 @@ constexpr float ErrorTop = 8.0f;
 constexpr float ButtonGap = 8.0f;
 // 만드는 중 표시다.
 constexpr float StatusGap = 8.0f;
-// 오류 상자다(UE Padding (8,4,4,4), IconSize 16).
+// 오류 상자다(UE Padding (8,4,4,4), IconSize 16 — 오른쪽은 글이 테두리에 붙지 않게 왼쪽과 같은
+// 8이다, 43.4.3절).
 constexpr float ErrorPadding = 4.0f;
-constexpr float ErrorLeadingInset = 4.0f;
+constexpr float ErrorSideInset = 4.0f;
 constexpr float ErrorIconSize = 16.0f;
 // UE HeadingExtraSmall이다.
 constexpr ui::FontStyle DetailNameFont{.typeface = ui::Typeface::BoldCondensed, .size = 15.0f};
@@ -382,7 +383,8 @@ Result<SharedPtr<ui::NoticeBox>> NewProjectView::MakeErrorBox() noexcept {
 
     ui::NoticeBoxStyle style = ui::DefaultNoticeBoxStyle();
     style.padding = ErrorPadding;
-    style.leadingInset = ErrorLeadingInset;
+    style.leadingInset = ErrorSideInset;
+    style.trailingInset = ErrorSideInset;
     style.iconSize = ErrorIconSize;
     Result<void> built =
         box.Value()->Initialize({.kind = ui::NoticeKind::Error, .autoWrap = false});

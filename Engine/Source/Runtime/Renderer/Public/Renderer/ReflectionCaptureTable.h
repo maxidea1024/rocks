@@ -29,6 +29,9 @@ struct ReflectionCapturePlanInputs {
     uint32 capturesPerFrame = DefaultReflectionCapturesPerFrame;
     // 거짓이면(장면이 아직 그릴 준비가 안 됐다 — RS7b4) 찍지 않고 셰이딩 목록만 만든다.
     bool allowCapture = true;
+    // 참이면(텍스처의 큰 mip이 아직 올라오는 중이다) 장면을 찍는 capture 가운데 아직 보인 적이
+    // 없는 것을 미룬다. 보이던 것은 그대로 다시 찍는다.
+    bool texturesSettling = false;
     // 대기가 없으면 runtimeCapture를 켠 capture를 오래된 것부터 다시 찍는다.
     bool continuous = false;
     // 거리 순서의 기준이다(hasViewOrigin이 거짓이면 거리를 보지 않는다).
@@ -59,6 +62,9 @@ struct ReflectionCapturePlan {
     // 한도 때문에 뺀 capture 수와 sky light 변화로 모두 다시 찍는가다(진단·시험).
     uint32 dropped = 0;
     bool recaptureAll = false;
+    // texturesSettling 때문에 미룬 capture 수와, 이번 계획부터 미루기 시작했는지다.
+    uint32 waitingForTextures = 0;
+    bool textureWaitStarted = false;
 };
 
 // 장면 반사 capture 표다(Docs/Design/Renderer 30.3절 RS7b — UE FReflectionEnvironmentSceneData의
@@ -159,6 +165,13 @@ public:
     // 행의 slot과 fade·섞기(셰이딩 데이터 — 마지막 PlanCaptures 기준)다.
     ReflectionCaptureSlotUse SlotUse(uint32 row) const noexcept;
 
+    // 마지막 계획이 프레임 예산(capturesPerFrame) 때문에 다음으로 미룬 capture 수다. 바뀔 때만
+    // 그리는 화면은 이 수가 0이 될 때까지 더 그려야 다 찍는다(53.9절). 찍기 자체를 미룬
+    // 계획(allowCapture가 거짓, 텍스처 기다림)은 0이다.
+    uint32 CapturesLeft() const noexcept {
+        return capturesLeft_;
+    }
+
     // desc가 렌더러 계약에 맞는지 본다(맞으면 null, 아니면 이유 문자열 — 영어 상수).
     static const char* ValidateDesc(const RenderReflectionCaptureDesc& desc) noexcept;
 
@@ -198,6 +211,9 @@ private:
         bool smooth = false;
         // 이번 계획에서 섞기를 시작했다(MarkNotCaptured가 되돌린다).
         bool blendStarted = false;
+        // 셰이딩이 이 capture의 그림을 쓴 적이 있다. 그림이 모자라 다시 찍는 동안에도
+        // 참이다(찍은 판은 0이다). slot을 놓으면 보여 줄 그림이 없으므로 처음부터 다시 센다.
+        bool shown = false;
     };
 
     Array<uint32> generations_;
@@ -213,6 +229,10 @@ private:
     Array<bool> slotUsed_;
     // 첫 적재분을 다 찍었는가다(그 뒤부터 capturesPerFrame을 지킨다).
     bool firstCapturesDone_ = false;
+    // 마지막 계획이 예산 때문에 미룬 capture 수다.
+    uint32 capturesLeft_ = 0;
+    // 마지막으로 고를 때 텍스처를 기다린 capture가 있었다.
+    bool waitedForTextures_ = false;
     bool skyKnown_ = false;
     bool skyPresent_ = false;
     double skyThreshold_ = 0.0;

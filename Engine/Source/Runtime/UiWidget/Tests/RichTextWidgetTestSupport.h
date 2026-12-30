@@ -4,8 +4,8 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Text/RichTextBlockWidget.generated.h>
 
-// 서식 텍스트 위젯 시험이 함께 쓰는 셰이퍼와 화면이다(RichTextBlockWidgetTests·
-// RichTextWidgetDecoratorTests).
+// 글자 위젯 시험이 함께 쓰는 셰이퍼와 화면이다(RichTextBlockWidgetTests·
+// RichTextWidgetDecoratorTests·WidgetFontTests).
 namespace rocks::ui::test {
 
 // 테스트 셰이퍼는 코드 포인트마다 한 클러스터를 만든다(글자 폭 4, 높이 8 상자). 실제 GPU 없이도
@@ -21,6 +21,8 @@ public:
     // 켜면 다음 본문 셰이핑(ShapeRuns) 한 번이 IoError다. 빈 글자의 줄 높이를 재는 Shape는
     // 실패시키지 않는다.
     bool failNext = false;
+    // 켜면 한 양식으로 셰이핑하는 글자(레이블·편집 칸)가 IoError다.
+    bool failStyled = false;
 
     Result<void> Shape(TextLabel& label, const Text& text, float size) noexcept override {
         TextPersistentView view;
@@ -29,11 +31,19 @@ public:
             return form;
         }
 
-        const TextShapeRun run[] = {{.byteEnd = view.source.ByteCount(), .font = {.size = size}}};
+        return ShapeStyled(label, view.source, {.size = size});
+    }
+
+    Result<void> ShapeStyled(TextLabel& label, StringView resolved,
+                             const FontStyle& style) noexcept override {
+        if (failStyled) {
+            return Result<void>::Failure(ErrorCode::IoError);
+        }
+
+        const TextShapeRun run[] = {{.byteEnd = resolved.ByteCount(), .font = style}};
         const bool failing = failNext;
         failNext = false;
-        auto shaped =
-            ShapeRuns(allocator_, label, view.source, run, {.defaultFont = {.size = size}});
+        auto shaped = ShapeRuns(allocator_, label, resolved, run, {.defaultFont = style});
         failNext = failing;
         return shaped;
     }

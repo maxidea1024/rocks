@@ -204,7 +204,7 @@ UE 근거는 `StaticMeshEditorViewportClient.cpp`(그리기 505–720행, 글 75
    - 맨 아래의 "Remove Selected"는 16.8절이다.
 9. **viewport 모듈에 더하는 것.** `EditorPreviewViewport::SetOverlay`(그림 위에 놓는, 마우스를 받지 않는 요소)와 `SetShowMenu`(Show 메뉴 앞에 자기 묶음을 채우는 함수)다.
 10. **도구.** 그리기와 입력은 `EditorPreviewViewportTool` 하나(`StaticMeshViewTool`)가 맡는다. 장면이 없는 창(셸 렌더 없음)에서도 명령과 메뉴는 그대로이고 그릴 것만 없다.
-11. **가까운 평면.** 정적 메시 미리보기는 1 cm다(UE `FStaticMeshEditorViewportClient`의 `OverrideNearClipPlane(1.0f)`). 작은 메시나 빈 메시는 맞추기 거리가 수십 cm라, 기본값 10 cm면 화면 아래쪽의 바닥이 잘려 어두운 띠가 보인다. 스킨 메시 편집기는 UE Persona와 같은 기본값이다. 머티리얼 편집기의 미리보기도 UE와 같이 1 cm다. 값은 `EditorPreviewViewportArgs::nearPlane`으로 준다.
+11. **가까운 평면.** 정적 메시와 스킨 메시 미리보기는 1 cm다(정적 메시는 UE `FStaticMeshEditorViewportClient`의 `OverrideNearClipPlane(1.0f)`). 작은 메시나 빈 메시는 맞추기 거리가 수십 cm라, 기본값 10 cm면 화면 아래쪽의 바닥이 잘려 어두운 띠가 보인다. UE Persona는 기본값이지만, 스킨 메시도 비었거나 작으면 똑같이 잘리므로 여기서는 줄인다. 머티리얼 편집기의 미리보기도 UE와 같이 1 cm다. 값은 `EditorPreviewViewportArgs::nearPlane`으로 준다.
 
 ### 시험
 

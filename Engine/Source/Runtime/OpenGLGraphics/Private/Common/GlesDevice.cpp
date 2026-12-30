@@ -1,5 +1,7 @@
 #include "GlesDevice.h"
 
+#include "GlesTextureMemory.h"
+
 #include <stdio.h>
 
 #include <GraphicsTypes/CookSampling.h>
@@ -332,7 +334,8 @@ Result<SwapChainHandle> GlesDevice::CreateSwapChain(const SwapChainDesc& desc) n
     }
 
     if (desc.surface.window == nullptr || desc.width == 0 || desc.height == 0 ||
-        !IsValidSwapChainColorSpace(desc.colorSpace)) {
+        !IsValidSwapChainColorSpace(desc.colorSpace) ||
+        !IsValidSwapChainBufferCount(desc.bufferCount)) {
         return Result<SwapChainHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -407,7 +410,7 @@ Result<void> GlesDevice::ResizeSwapChain(SwapChainHandle handle, uint32 width,
         return Fail("swap chain back buffer resize failed");
     }
 
-    Defer(entry);
+    Defer(Move(entry));
     // Raw 패스 텍스처는 옛 크기다. 다음 Raw 패스가 새로 만든다.
     RetireRawBackBuffer(resized);
     record = swapChains_.Find(handle.slot);
@@ -489,7 +492,8 @@ Result<BufferHandle> GlesDevice::CreateBuffer(const BufferDesc& desc,
     gl_.BufferData(GL_COPY_WRITE_BUFFER, static_cast<GLsizeiptr>(desc.size), initial.Data(),
                    GL_STATIC_DRAW);
     gl_.BindBuffer(GL_COPY_WRITE_BUFFER, 0);
-    auto added = buffers_.TryAdd(record);
+    record.counted = CountedDeviceMemory(memoryCounter_, desc.size, false);
+    auto added = buffers_.TryAdd(Move(record));
     if (!added) {
         gl_.DeleteBuffers(1, &record.buffer);
         return Result<BufferHandle>::Failure(added.Error());
@@ -519,7 +523,8 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
     // 대신하지 않고 Unsupported다(Docs/Design/PixelFormat 8.3절). 다른 인자 검사보다 먼저 한다.
     const bool renderTarget = HasTextureUsage(desc.usage, TextureUsage::RenderTarget);
     const bool depthTarget = HasTextureUsage(desc.usage, TextureUsage::DepthStencil);
-    const bool empty = !TakesInitialPixels(desc.usage);
+    // 초기 픽셀이 없는 텍스처다(업로드하지 않는다).
+    const bool empty = TextureStartsEmpty(desc);
     const GlesTextureFormat* format = FindTextureFormat(desc.format, features_);
     if (IsValidPixelFormat(desc.format) && IsValidTextureDimension(desc.dimension) &&
         !HasPixelFormatCaps(GetPixelFormatCaps(desc.format), RequiredPixelFormatCaps(desc))) {
@@ -605,28 +610,23 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
     record.samplerDesc = desc.sampler;
     gl_.GenTextures(1, &record.texture);
     BindUnitTexture(UploadTextureUnit, record.target, record.texture);
-    // 2D·cube는 TexStorage2D(cube는 6면을 한 번에), 2D 배열·cube 배열·3D는 TexStorage3D다(cube
-    // 배열의 깊이는 layer 수 = cube × 6, ES 3.2 8.18절).
-    const auto levels = static_cast<GLsizei>(desc.mipLevels);
-    if (record.target == GL_TEXTURE_2D_MULTISAMPLE) {
-        // 표본 위치는 고정이다(fixedsamplelocations, D3D 표준 배치와 같은 결정성).
-        gl_.TexStorage2DMultisample(record.target, static_cast<GLsizei>(desc.sampleCount),
-                                    format->internalFormat, static_cast<GLsizei>(desc.width),
-                                    static_cast<GLsizei>(desc.height), GL_TRUE);
-    } else if (record.target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
-        gl_.TexStorage3DMultisample(record.target, static_cast<GLsizei>(desc.sampleCount),
-                                    format->internalFormat, static_cast<GLsizei>(desc.width),
-                                    static_cast<GLsizei>(desc.height),
-                                    static_cast<GLsizei>(record.slices), GL_TRUE);
-    } else if (record.target == GL_TEXTURE_2D || record.target == GL_TEXTURE_CUBE_MAP) {
-        gl_.TexStorage2D(record.target, levels, format->internalFormat,
-                         static_cast<GLsizei>(desc.width), static_cast<GLsizei>(desc.height));
-    } else {
-        const uint32 layers =
-            desc.dimension == TextureDimension::Texture3D ? desc.depth : record.slices;
-        gl_.TexStorage3D(record.target, levels, format->internalFormat,
-                         static_cast<GLsizei>(desc.width), static_cast<GLsizei>(desc.height),
-                         static_cast<GLsizei>(layers));
+    // 2D·cube는 TexStorage2D, 2D 배열·cube 배열·3D는 TexStorage3D다(cube 배열의 깊이는 layer 수 =
+    // cube × 6, ES 3.2 8.18절).
+    GlesTextureStorage storage;
+    storage.target = record.target;
+    storage.levels = static_cast<GLsizei>(desc.mipLevels);
+    storage.samples = static_cast<GLsizei>(desc.sampleCount);
+    storage.internalFormat = format->internalFormat;
+    storage.width = static_cast<GLsizei>(desc.width);
+    storage.height = static_cast<GLsizei>(desc.height);
+    storage.layers = static_cast<GLsizei>(
+        desc.dimension == TextureDimension::Texture3D ? desc.depth : record.slices);
+    if (const GLenum error = AllocateTextureStorage(gl_, storage); error != GL_NO_ERROR) {
+        ReleaseTexture(record);
+        Diagnostic message;
+        message.Text("texture storage allocation failed (").Text(GlErrorName(error)).Text(")");
+        auto rejected = Reject(message, TextureStorageError(error));
+        return Result<TextureHandle>::Failure(rejected.Error());
     }
 
     if (format->Is(GlesAlphaSwizzle)) {
@@ -673,7 +673,8 @@ Result<TextureHandle> GlesDevice::CreateTexture(const TextureDesc& desc,
         }
     }
 
-    auto added = textures_.TryAdd(record);
+    record.counted = CountedDeviceMemory(memoryCounter_, size * desc.sampleCount, desc.isStreamed);
+    auto added = textures_.TryAdd(Move(record));
     if (!added) {
         ReleaseTexture(record);
         return Result<TextureHandle>::Failure(added.Error());
@@ -810,7 +811,7 @@ Result<TextureHandle> GlesDevice::CreateTextureView(TextureHandle texture,
         HasPixelFormatCaps(GetPixelFormatCaps(source->format), PixelFormatCaps::Filterable) ||
         (record.samplerDesc.comparison && depth);
     record.sampler = CreateSampler(record.samplerDesc, record.samplerFilterable);
-    auto added = textures_.TryAdd(record);
+    auto added = textures_.TryAdd(Move(record));
     if (!added) {
         gl_.DeleteSamplers(1, &record.sampler);
         if (record.ownsTexture) {
@@ -1019,14 +1020,15 @@ void GlesDevice::Retire(BufferHandle handle) noexcept {
         return;
     }
 
-    const BufferRecord* record = buffers_.Find(handle.slot);
+    BufferRecord* record = buffers_.Find(handle.slot);
     if (record == nullptr) {
         return;
     }
 
     // view가 남아 있으면 버퍼 이름을 orphan으로 옮겨 마지막 view가 놓일 때 지운다.
     if (record->viewCount != 0) {
-        auto kept = orphanBuffers_.TryPushBack(OrphanBuffer{record->buffer, record->viewCount});
+        auto kept = orphanBuffers_.TryPushBack(
+            OrphanBuffer{record->buffer, record->viewCount, Move(record->counted)});
         (void)kept;
         // 기록할 자리가 없어도 이름을 지우지 않는다. view가 아직 이 이름을 쓰므로 지우면 GPU가 쓰는
         // 동안 이름이 다른 버퍼에 다시 쓰일 수 있다. 그때는 소멸 때까지 남기고 context 삭제가
@@ -1039,7 +1041,8 @@ void GlesDevice::Retire(BufferHandle handle) noexcept {
     RetiredObject entry;
     entry.kind = RetiredKind::Buffer;
     entry.objects[0] = record->buffer;
-    Defer(entry);
+    entry.counted = Move(record->counted);
+    Defer(Move(entry));
     auto removed = buffers_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1071,7 +1074,7 @@ void GlesDevice::Retire(TextureHandle handle) noexcept {
     }
 }
 
-void GlesDevice::RetireTextureRecord(SlotHandle slot, const TextureRecord& record) noexcept {
+void GlesDevice::RetireTextureRecord(SlotHandle slot, TextureRecord& record) noexcept {
     RetiredObject entry;
     entry.kind = RetiredKind::Texture;
     // view는 텍스처 객체를 원 기록과 공유하므로 자기 샘플러만 놓는다(이름 0은 지우지 않는다).
@@ -1079,7 +1082,8 @@ void GlesDevice::RetireTextureRecord(SlotHandle slot, const TextureRecord& recor
     entry.objects[0] = record.isView && !record.ownsTexture ? 0u : record.texture;
     entry.objects[1] = record.sampler;
     entry.objects[2] = record.framebuffer;
-    Defer(entry);
+    entry.counted = Move(record.counted);
+    Defer(Move(entry));
     auto removed = textures_.TryRemove(slot);
     (void)removed;
 }
@@ -1098,7 +1102,7 @@ void GlesDevice::Retire(PipelineHandle handle) noexcept {
     entry.kind = RetiredKind::Pipeline;
     entry.objects[0] = record->program;
     entry.objects[1] = record->vertexArray;
-    Defer(entry);
+    Defer(Move(entry));
     auto removed = pipelines_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1121,7 +1125,7 @@ void GlesDevice::Retire(SwapChainHandle handle) noexcept {
     entry.objects[0] = record->texture;
     entry.objects[2] = record->framebuffer;
     entry.surface = record->surface;
-    Defer(entry);
+    Defer(Move(entry));
     auto removed = swapChains_.TryRemove(handle.slot);
     (void)removed;
 }
@@ -1362,10 +1366,16 @@ uint64 GlesDevice::Submit() noexcept {
     return value;
 }
 
-void GlesDevice::Defer(RetiredObject entry) noexcept {
+DeviceMemoryUsage GlesDevice::QueryMemoryUsage() const noexcept {
+    return memoryCounter_.Usage();
+}
+
+void GlesDevice::Defer(RetiredObject&& entry) noexcept {
     entry.fenceValue = fenceValue_;
     entry.pending = recording_;
-    auto pushed = retired_.TryPushBack(entry);
+    entry.counted.BeginRetiring();
+    // 자리를 잡지 못하면 entry는 그대로 남는다.
+    auto pushed = retired_.TryPushBack(Move(entry));
     if (pushed) {
         return;
     }
@@ -1507,7 +1517,7 @@ void GlesDevice::RetireRawBackBuffer(SwapChainRecord& record) noexcept {
     entry.kind = RetiredKind::Texture;
     entry.objects[0] = record.rawTexture;
     entry.objects[2] = record.rawFramebuffer;
-    Defer(entry);
+    Defer(Move(entry));
     record.rawTexture = 0;
     record.rawFramebuffer = 0;
 }

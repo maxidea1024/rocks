@@ -39,10 +39,16 @@ graphics::PipelineBindingNames BindingNames() noexcept {
     return names;
 }
 
-struct DrawRecord {
+// 삼각형이나 voxel의 그리기 하나다. map이 null이면 없다.
+struct OverdrawKind {
     const ShaderResourceMap* map = nullptr;
-    const PolyteRasterParameters* parameters = nullptr;
     graphics::PipelineHandle pipeline;
+    uint64 argumentOffset = 0;
+};
+
+struct DrawRecord {
+    OverdrawKind kinds[2];
+    const PolyteRasterParameters* parameters = nullptr;
     PolyteRasterConstants constants{};
     GraphBuffer arguments;
     IntVec2 size;
@@ -51,24 +57,29 @@ struct DrawRecord {
 
 void Execute(GraphPassContext& pass, const DrawRecord& record) noexcept {
     graphics::CommandContext& commands = pass.Commands();
-    commands.SetPipeline(record.pipeline);
     commands.SetViewport(post_pass::RectViewport(IntVec2(0, 0), record.size));
     commands.SetScissor(post_pass::RectScissor(IntVec2(0, 0), record.size));
-    if (!pass.SetParameters(*record.map, record.parameters).IsOk() ||
-        !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk()) {
-        if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
-            Log::Error(LogRenderer, "The Polyte overdraw pass could not bind its resources; its "
-                                    "visualization is empty");
+    for (const OverdrawKind& kind : record.kinds) {
+        if (kind.map == nullptr) {
+            continue;
         }
 
-        return;
-    }
+        commands.SetPipeline(kind.pipeline);
+        if (!pass.SetParameters(*kind.map, record.parameters).IsOk() ||
+            !commands.SetDrawConstants(graphics::DrawConstantBytes(record.constants)).IsOk()) {
+            if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+                Log::Error(LogRenderer, "The Polyte overdraw pass could not bind its resources; "
+                                        "its visualization is incomplete");
+            }
 
-    commands.DrawIndirect(pass.Buffer(record.arguments),
-                          polyte_layout::PolyteRasterEveryDrawOffset);
+            continue;
+        }
+
+        commands.DrawIndirect(pass.Buffer(record.arguments), kind.argumentOffset);
+    }
 }
 
-// 삼각형마다 1을 더한다. 버리는 쪽은 섹션마다 PS가 정한다.
+// 삼각형과 brick마다 1을 더한다. 버리는 쪽은 섹션마다 PS가 정한다.
 GraphicsPipelineRequest PipelineOf(const SceneGpuFrame& frame, uint32 vertexEntry,
                                    uint32 pixelEntry) noexcept {
     GraphicsPipelineRequest request;
@@ -94,25 +105,37 @@ PolyteOverdrawGpu::PolyteOverdrawGpu(Allocator& allocator) noexcept : allocator_
 }
 
 Result<void> PolyteOverdrawGpu::Open(ShaderSet& shaders) noexcept {
-    auto vertex = shaders.FindEntry(PolyteOverdrawVertexType.hash, shader::NoVertexInputType, 0);
-    if (!vertex) {
-        return Result<void>::Failure(vertex.Error());
-    }
-
     if (auto opened = arguments_.Open(*allocator_, shaders); !opened) {
         return opened;
     }
 
-    auto pass = post_pass::OpenPass(*allocator_, shaders, PolyteOverdrawPixelType, 0,
-                                    shader::ShaderParameterLayoutOf<PolyteRasterParameters>(),
-                                    polyte_overdraw::BindingNames(), vertex.Value());
-    if (!pass) {
-        return Result<void>::Failure(pass.Error());
+    const auto open = [&](const shader::ShaderTypeName& vertexType,
+                          const shader::ShaderTypeName& pixelType, uint32& vertexEntry,
+                          PostShaderPass& out) noexcept {
+        auto vertex = shaders.FindEntry(vertexType.hash, shader::NoVertexInputType, 0);
+        if (!vertex) {
+            return Result<void>::Failure(vertex.Error());
+        }
+
+        auto pass = post_pass::OpenPass(*allocator_, shaders, pixelType, 0,
+                                        shader::ShaderParameterLayoutOf<PolyteRasterParameters>(),
+                                        polyte_overdraw::BindingNames(), vertex.Value());
+        if (!pass) {
+            return Result<void>::Failure(pass.Error());
+        }
+
+        out = Move(pass.Value());
+        vertexEntry = vertex.Value();
+        return Result<void>::Success();
+    };
+    // shader_가 열렸는지로 판단하므로 마지막에 연다.
+    if (auto opened = open(PolyteOverdrawVoxelVertexType, PolyteOverdrawVoxelPixelType,
+                           voxelVertexEntry_, voxelShader_);
+        !opened) {
+        return opened;
     }
 
-    shader_ = Move(pass.Value());
-    vertexEntry_ = vertex.Value();
-    return Result<void>::Success();
+    return open(PolyteOverdrawVertexType, PolyteOverdrawPixelType, vertexEntry_, shader_);
 }
 
 Result<GraphTexture> PolyteOverdrawGpu::AddPass(const SceneGpuFrame& frame,
@@ -124,12 +147,29 @@ Result<GraphTexture> PolyteOverdrawGpu::AddPass(const SceneGpuFrame& frame,
         return Out::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto pipeline =
-        frame.cache.FindOrCreate(polyte_overdraw::PipelineOf(frame, vertexEntry_, shader_.entry));
-    if (!pipeline) {
-        Log::Error(LogRenderer, "The Polyte overdraw pipeline could not be created: {Error}",
-                   ErrorCodeName(pipeline.Error()));
-        return Out::Failure(pipeline.Error());
+    polyte_overdraw::DrawRecord record;
+    const auto addKind = [&](polyte_overdraw::OverdrawKind& kind, uint32 vertexEntry,
+                             const PostShaderPass& shader, uint64 argumentOffset) noexcept {
+        auto pipeline =
+            frame.cache.FindOrCreate(polyte_overdraw::PipelineOf(frame, vertexEntry, shader.entry));
+        if (!pipeline) {
+            Log::Error(LogRenderer, "The Polyte overdraw pipeline could not be created: {Error}",
+                       ErrorCodeName(pipeline.Error()));
+            return Result<void>::Failure(pipeline.Error());
+        }
+
+        kind = {shader.map.Get(), pipeline.Value(), argumentOffset};
+        return Result<void>::Success();
+    };
+    auto added =
+        addKind(record.kinds[0], vertexEntry_, shader_, polyte_layout::PolyteRasterEveryDrawOffset);
+    if (added && drawn.culled.hasVoxels) {
+        added = addKind(record.kinds[1], voxelVertexEntry_, voxelShader_,
+                        polyte_layout::PolyteRasterEveryVoxelDrawOffset);
+    }
+
+    if (!added) {
+        return Out::Failure(added.Error());
     }
 
     RenderGraph& graph = frame.graph;
@@ -158,10 +198,7 @@ Result<GraphTexture> PolyteOverdrawGpu::AddPass(const SceneGpuFrame& frame,
         return Out::Failure(made.Error());
     }
 
-    polyte_overdraw::DrawRecord record;
-    record.map = shader_.map.Get();
     record.parameters = parameters;
-    record.pipeline = pipeline.Value();
     record.constants.polyteRasterSize =
         shader::ShaderUint4{static_cast<uint32>(size.x), static_cast<uint32>(size.y),
                             drawn.culled.capacity.visible, 0u};
@@ -173,17 +210,20 @@ Result<GraphTexture> PolyteOverdrawGpu::AddPass(const SceneGpuFrame& frame,
     GraphColorTarget color;
     color.texture = target.Value();
     accesses.ColorTarget(color).Buffer(record.arguments, graphics::ResourceAccess::IndirectArgs);
-    if (auto collected = CollectGraphPassAccesses(
-            accesses, GraphPassKind::Raster,
-            shader::ShaderParameterLayoutOf<PolyteRasterParameters>(), parameters, record.map);
+    if (auto collected =
+            CollectGraphPassAccesses(accesses, GraphPassKind::Raster,
+                                     shader::ShaderParameterLayoutOf<PolyteRasterParameters>(),
+                                     parameters, record.kinds[0].map);
         !collected) {
         return Out::Failure(collected.Error());
     }
 
-    auto added = graph.AddPass(
-        polyte_overdraw::PassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
-        [record](GraphPassContext& pass) noexcept { polyte_overdraw::Execute(pass, record); });
-    return added ? Out::Success(target.Value()) : Out::Failure(added.Error());
+    auto pass =
+        graph.AddPass(polyte_overdraw::PassName, GraphPassKind::Raster, GraphPassFlags::None,
+                      accesses, [record](GraphPassContext& context) noexcept {
+                          polyte_overdraw::Execute(context, record);
+                      });
+    return pass ? Out::Success(target.Value()) : Out::Failure(pass.Error());
 }
 
 } // namespace rocks::render

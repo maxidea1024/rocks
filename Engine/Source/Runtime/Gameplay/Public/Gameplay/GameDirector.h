@@ -58,6 +58,10 @@ public:
 protected:
     ROCKS_PROPERTY(Subobject, Root) ObjectRef<SceneComponent> sceneRoot;
 
+    // GameplayWorldSubsystem::PlayerStarts에 들고 난다.
+    Result<void> OnFrameworkPostAwake() noexcept final;
+    void OnFrameworkEndPlay(EndPlayReason reason) noexcept final;
+
 private:
     ROCKS_NATIVE() String tag_;
 };
@@ -168,8 +172,8 @@ public:
     // Login·SetPlayer 뒤다(UE PostLogin): HandleStartingNewPlayer.
     virtual void PostLogin(ObjectHandle playerController) noexcept;
 
-    // Pawn 없이 구경만 할 플레이어인지다(UE MustSpectate). 참이면 HandleStartingNewPlayer와
-    // RestartPlayer가 아무 일도 하지 않는다. 기본은 PlayerState::IsOnlySpectator다.
+    // Pawn 없이 구경만 할 플레이어인지다(UE MustSpectate). 참이면 RestartPlayer가 아무 일도 하지
+    // 않는다. 기본은 PlayerState::IsOnlySpectator다.
     virtual bool MustSpectate(ObjectHandle controller) noexcept;
 
     // 구경만 하던 플레이어를 게임에 들인다(UE SpawnPlayerFromSimulate): 구경 표시를 지우고
@@ -204,7 +208,8 @@ public:
     virtual void OnPlayerStarted(ObjectHandle playerController) noexcept;
 
     // 새 플레이어를 시작시킨다(UE HandleStartingNewPlayer): RestartPlayer. 구경만 할
-    // 플레이어(MustSpectate)면 아무 일도 하지 않는다.
+    // 플레이어(MustSpectate)면 Pawn 없이 FindPlayerStart의 자리만
+    // PlayerController::StreamingOrigin에 적는다. 그 둘레의 셀을 읽고 객체를 받는다.
     virtual void HandleStartingNewPlayer(ObjectHandle playerController) noexcept;
 
     // 플레이어에게 Pawn을 준다(UE RestartPlayer): FindPlayerStart → (Pawn이 없으면)

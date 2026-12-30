@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Graphics/CountedDeviceMemory.h>
 #include <Graphics/Device.h>
+#include <Graphics/DeviceMemoryCounter.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/FenceTimeline.h>
 #include <Graphics/SplitTransitionTracker.h>
@@ -62,6 +64,8 @@ public:
         // 값은 LastTextureSampler()다.
         SetTextureSampler,
         UploadFromStaging,
+        // value는 MipCopies()의 순번이다.
+        CopyTextureMips,
         RequestReadback,
         WriteTimestamp,
         PushMarker,
@@ -252,6 +256,28 @@ public:
     // 자원도 획득 전에는 비활성이다.
     void SetTransientHeaps(bool available) noexcept;
 
+    // 장치 메모리(TextureStreaming 5.10.1절)다. unit이 0(기본)이면 할당 크기를 답하지 못하는
+    // 장치이고(D3D11·OpenGL ES처럼), 아니면 텍스처를 unit의 배수로 올려 답한다. 쓰는 메모리는 늘
+    // 센다. 장치를 쓰기 전에 부른다.
+    void SetAllocationUnit(uint64 unit) noexcept {
+        allocationUnit_ = unit;
+    }
+    // QueryMemoryBudget이 줄 값이다. 기본은 0(모름)이다. 게임 lane에서만 부른다.
+    void SetMemoryBudget(uint64 bytes) noexcept {
+        memoryBudget_ = bytes;
+    }
+    // TextureAllocationBytes와 QueryMemoryBudget을 부른 수다.
+    uint64 AllocationQueries() const noexcept {
+        return allocationQueries_;
+    }
+    uint64 BudgetQueries() const noexcept {
+        return budgetQueries_;
+    }
+    Result<uint64>
+    TextureAllocationBytes(const graphics::TextureDesc& desc) const noexcept override;
+    graphics::DeviceMemoryUsage QueryMemoryUsage() const noexcept override;
+    uint64 QueryMemoryBudget() const noexcept override;
+
     // compute queue에 제출한 마지막 값이다.
     uint64 SubmittedCompute() const noexcept;
 
@@ -336,6 +362,28 @@ public:
         return failedResizes_;
     }
 
+    // 표시 queue를 따로 둘 수 있는 장치로 보이게 한다(DeviceFeatures::pacedPresent). 처음에는
+    // 아니다.
+    void SetPacedPresent(bool available) noexcept;
+
+    // PresentPaced가 받은 요청이다(성공한 것만, 부른 차례). gate는 이미 돌려준 뒤다.
+    Span<const graphics::PacedPresentDesc> PacedPresents() const noexcept {
+        return pacedPresents_.View();
+    }
+
+    // None이 아니면 다음 PresentPaced 하나가 이 오류로 실패한다.
+    void FailNextPacedPresent(ErrorCode error) noexcept {
+        pacedPresentError_ = error;
+    }
+
+    // 표시 텍스처를 빌린 채인가다. stale handle은 거짓이다.
+    bool IsPacedFrameAcquired(graphics::SwapChainHandle swapChain) const noexcept;
+
+    // 마지막 SetPresentInputTime의 값이다.
+    uint64 PresentInputTime() const noexcept {
+        return presentInputTime_;
+    }
+
     // QuerySwapChainDisplay가 돌려줄 화면과, 창이 HDR 색 공간을 받는지를 정한다. 처음에는 SDR
     // 화면이고 받지 않는다. display.hdr과 acceptsHdr이 다르면 화면은 HDR인데 스왑체인이 거절하는
     // 경우다.
@@ -403,6 +451,15 @@ public:
                                         graphics::SwapChainColorSpace colorSpace) noexcept override;
     Result<graphics::SwapChainDisplay>
     QuerySwapChainDisplay(graphics::SwapChainHandle swapChain) noexcept override;
+    Result<void> SetSwapChainPresentMode(graphics::SwapChainHandle swapChain,
+                                         graphics::SwapChainPresentMode mode) noexcept override;
+    Result<graphics::PacedFrame>
+    AcquirePacedFrame(graphics::SwapChainHandle swapChain) noexcept override;
+    Result<void> PresentPaced(graphics::SwapChainHandle swapChain,
+                              const graphics::PacedPresentDesc& desc) noexcept override;
+    Result<void> ReleasePacedFrame(graphics::SwapChainHandle swapChain) noexcept override;
+    Result<void> SetPresentInputTime(graphics::SwapChainHandle swapChain,
+                                     uint64 inputTime) noexcept override;
     Result<graphics::BufferHandle> CreateBuffer(const graphics::BufferDesc& desc,
                                                 Span<const uint8> initial) noexcept override;
     Result<graphics::TextureSubresources>
@@ -464,6 +521,12 @@ public:
     void Retire(graphics::ShaderHandle shader) noexcept override;
     void Retire(graphics::SwapChainHandle swapChain) noexcept override;
     void ReclaimCompleted() noexcept override;
+    // 다음 ReclaimCompleted가 거둔 직후 value까지의 제출을 끝낸다. 회수하는 도중에 끝난 fence를
+    // 흉내 낸다. 장치 소유 스레드가 회수하지 않는 동안 부른다.
+    void CompleteAfterNextReclaim(uint64 value) noexcept {
+        completeAfterReclaim_ = value;
+    }
+
     Result<void> WaitIdle() noexcept override;
     Result<void> UpdateBuffer(graphics::BufferHandle buffer, uint64 offset,
                               Span<const uint8> data) noexcept override;
@@ -479,6 +542,9 @@ public:
     Result<graphics::GpuFencePoint> SubmitUploads() noexcept override;
     graphics::UploadStats UploadStatistics() const noexcept override;
     Result<graphics::StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
+    Result<void> CopyTextureMips(graphics::TextureHandle destination, uint32 destinationMip,
+                                 graphics::TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
     Result<void> UploadTextureFromStaging(graphics::TextureHandle texture, uint32 mipLevel,
                                           graphics::StagingHandle staging,
                                           uint64 offset) noexcept override;
@@ -495,6 +561,49 @@ public:
     usize CollectTimestamps(Span<graphics::TimestampSample> out) noexcept override;
     Result<graphics::ClockCalibration>
     CalibrateClocks(graphics::QueueKind queue = graphics::QueueKind::Graphics) noexcept override;
+
+    // 받아들인 CopyTextureMips 하나다(부른 순서).
+    struct MipCopy {
+        graphics::TextureHandle destination;
+        uint32 destinationMip = 0;
+        graphics::TextureHandle source;
+        uint32 sourceMip = 0;
+        uint32 mipCount = 0;
+    };
+
+    Span<const MipCopy> MipCopies() const noexcept {
+        return mipCopies_.View();
+    }
+
+    // 받아들인 UploadTextureFromStaging 하나다(부른 순서). 첫 byte와 마지막 byte로 무엇을 올렸는지
+    // 확인한다.
+    struct StagingUpload {
+        graphics::TextureHandle texture;
+        uint32 mipLevel = 0;
+        uint64 offset = 0;
+        uint64 size = 0;
+        uint8 firstByte = 0;
+        uint8 lastByte = 0;
+        // 올린 byte의 CRC-32다. HashedUploadBytes보다 크면 0이다(큰 시험이 느려지지 않게).
+        uint32 crc = 0;
+    };
+
+    static constexpr uint64 HashedUploadBytes = 65536;
+
+    Span<const StagingUpload> StagingUploads() const noexcept {
+        return stagingUploads_.View();
+    }
+
+    // 살아 있는(Retire하지 않은) 텍스처의 설정이다. 모르는 handle은 null이다.
+    const graphics::TextureDesc* TextureDescOf(graphics::TextureHandle texture) const noexcept {
+        const TextureState* state = textures_.Find(texture.slot);
+        return state != nullptr ? &state->desc : nullptr;
+    }
+
+    // 살아 있는 텍스처와 view의 수다(누수 시험).
+    usize LiveTextures() const noexcept {
+        return textures_.Size();
+    }
 
     // 마지막 RequestReadback의 mip과 layer다(시험이 lane 전달을 확인한다).
     uint32 LastReadbackMip() const noexcept {
@@ -646,6 +755,41 @@ public:
         createTextureError_ = error;
     }
 
+    // 스트리밍 텍스처를 모두 합쳐 bytes까지만 만든다. 넘으면 OutOfMemory다. 놓았지만 아직 해제하지
+    // 않은 것도 센다. 0이면 끝이 없다.
+    void SetStreamedCapacity(uint64 bytes) noexcept {
+        streamedCapacity_ = bytes;
+    }
+
+    // 호출을 Calls에 적을지다. 적을 수 있는 수(MaxCalls)보다 많이 도는 시험이 끈다.
+    void SetRecordsCalls(bool records) noexcept {
+        recordsCalls_ = records;
+    }
+
+    // 다음 CreateTexture 하나가 entered를 알린 뒤 open이 열릴 때까지 멈춘다. 렌더 lane의 작업이
+    // 도는 도중에 다른 스레드가 하는 일을 정해진 순서로 시험한다. 장치를 쓰는 작업이 없을 때
+    // 부른다. 두 이벤트는 그 호출이 끝날 때까지 산다.
+    void HoldNextCreateTexture(platform::ManualResetEvent& entered,
+                               platform::ManualResetEvent& open) noexcept {
+        createTextureEntered_ = &entered;
+        createTextureOpen_ = &open;
+    }
+
+    // None이 아니면 UploadTextureFromStaging·CopyTextureMips가 이 오류로 실패하고 아무것도 쌓지
+    // 않는다(텍스처를 채우다 실패하는 경로 시험). 장치를 쓰기 전에 부른다.
+    void SetStagingUploadError(ErrorCode error) noexcept {
+        stagingUploadError_ = error;
+    }
+
+    // None이 아니면 AcquireStaging이 새 staging을 만들 때 이 오류로 실패한다(메모리 부족 시험).
+    void SetCreateStagingError(ErrorCode error) noexcept {
+        stagingSource_.createError = error;
+    }
+
+    void SetCopyTextureMipsError(ErrorCode error) noexcept {
+        copyTextureMipsError_ = error;
+    }
+
     // None이 아니면 ClearRenderTexture가 이 오류로 실패한다(처음 내용을 지우지 못하는 경로 시험).
     void SetClearRenderTextureError(ErrorCode error) noexcept {
         clearRenderTextureError_ = error;
@@ -765,6 +909,7 @@ private:
         bool pending = false;
         uint64 computeFenceValue = 0;
         bool computePending = false;
+        graphics::CountedDeviceMemory counted;
     };
 
     // placed 자원 하나의 heap 구간과 활성 여부다(slot 번호로 찾는다, heap이 null이면 placed 아님).
@@ -778,6 +923,7 @@ private:
     struct HeapState {
         graphics::TransientHeapKind kind = graphics::TransientHeapKind::Buffers;
         uint64 bytes = 0;
+        graphics::CountedDeviceMemory counted;
     };
 
     // 자원 하나를 마지막으로 접근한 기록의 queue와 fence 값이다(0이면 아직 없음).
@@ -833,8 +979,11 @@ private:
         graphics::PixelFormat format = graphics::PixelFormat::Unknown;
         uint32 sampleCount = 1;
         bool comparison = false;
+        // 만든 설정이다(view는 원 텍스처의 것 — CopyTextureMips 규칙 검사).
+        graphics::TextureDesc desc;
         // 만든 용도다(view는 None).
         graphics::TextureUsage usage = graphics::TextureUsage::None;
+        graphics::CountedDeviceMemory counted;
     };
 
     // view가 묶이는 원 텍스처 범위의 상태가 모두 allowed 가운데 하나인지 본다(아니면 검증 오류).
@@ -847,6 +996,7 @@ private:
         void DestroyStaging(const graphics::StagingMemory& memory) noexcept override;
 
         Allocator* allocator = nullptr;
+        ErrorCode createError = ErrorCode::None;
     };
 
     // 기록한 tick을 pool 칸에서 읽는다(GPU 완료 뒤에만 Harvest가 부른다).
@@ -946,16 +1096,30 @@ private:
     void Record(Op op, uint64 value = 0) noexcept;
     void CheckDeclared(graphics::ResourceAccess tracked,
                        graphics::ResourceAccess declared) noexcept;
-    void Defer() noexcept;
+    void Defer(graphics::CountedDeviceMemory counted = {}) noexcept;
 
+    // 자원 기록들이 가리키므로 표보다 먼저 선언한다.
+    graphics::DeviceMemoryCounter memoryCounter_;
+    uint64 allocationUnit_ = 0;
+    uint64 memoryBudget_ = 0;
+    // 묻는 함수가 const라 mutable이다. 게임 lane에서만 묻는다.
+    mutable uint64 allocationQueries_ = 0;
+    mutable uint64 budgetQueries_ = 0;
     graphics::FenceTimeline timeline_;
     graphics::FenceTimeline computeTimeline_;
+    // CompleteAfterNextReclaim의 값이다. 0이면 없다.
+    uint64 completeAfterReclaim_ = 0;
     graphics::DeviceCaps caps_;
     graphics::PixelFormatCaps pixelFormatCaps_ = graphics::PixelFormatCaps::None;
     graphics::PixelFormat overrideFormat_ = graphics::PixelFormat::Unknown;
     graphics::PixelFormatCaps overrideCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
+    uint64 streamedCapacity_ = 0;
+    platform::ManualResetEvent* createTextureEntered_ = nullptr;
+    platform::ManualResetEvent* createTextureOpen_ = nullptr;
     ErrorCode createBufferError_ = ErrorCode::None;
+    ErrorCode stagingUploadError_ = ErrorCode::None;
+    ErrorCode copyTextureMipsError_ = ErrorCode::None;
     // SetDrawConstants 실패 주입이다(SetDrawConstantFailure).
     uint32 drawConstantSuccesses_ = 0;
     bool failsDrawConstants_ = false;
@@ -984,6 +1148,8 @@ private:
     SlotArray<graphics::ResourceAccess> buffers_;
     // 버퍼 slot 번호마다 BufferDesc::stride다(구조화 view의 GetBufferViewInfo).
     Array<uint32> bufferStrides_;
+    // 버퍼 slot 번호마다 센 메모리다.
+    Array<graphics::CountedDeviceMemory> bufferMemory_;
     Allocator& allocator_;
     SlotArray<TextureState> textures_;
     Array<TransitionCall> transitions_;
@@ -1039,9 +1205,21 @@ private:
         // 그리는 중인 프레임이 있다(SwapChainPassDesc 규칙).
         bool frameOpen = false;
         graphics::SwapChainColorSpace colorSpace = graphics::SwapChainColorSpace::Srgb;
+        uint32 width = 0;
+        uint32 height = 0;
+        graphics::SwapChainPresentMode mode = graphics::SwapChainPresentMode::Direct;
+        // Paced일 때의 표시 텍스처다. 실제 장치와 달리 한 쌍뿐이고 표시는 바로 끝난다.
+        graphics::PacedFrame pair;
+        bool pairAcquired = false;
     };
 
+    // Paced면 표시 텍스처를 지금 크기와 색 공간으로 다시 만든다.
+    Result<void> RebuildPacedPair(SwapChainState& state) noexcept;
+
     SlotArray<SwapChainState> swapChains_;
+    Array<graphics::PacedPresentDesc> pacedPresents_;
+    ErrorCode pacedPresentError_ = ErrorCode::None;
+    uint64 presentInputTime_ = 0;
     graphics::SwapChainDisplay display_;
     bool acceptsHdr_ = false;
     ErrorCode displayQueryError_ = ErrorCode::None;
@@ -1071,6 +1249,8 @@ private:
     graphics::SamplerDesc lastSampler_{};
     graphics::TextureDesc lastTextureDesc_{};
     graphics::TextureRegion2D lastRegion_{};
+    Array<MipCopy> mipCopies_;
+    Array<StagingUpload> stagingUploads_;
     uint32 lastReadbackMip_ = 0;
     uint32 lastReadbackLayer_ = 0;
     uint64 lastRegionPitch_ = 0;
@@ -1082,6 +1262,7 @@ private:
     bool timestampsSupported_ = true;
     Call calls_[MaxCalls];
     usize callCount_ = 0;
+    bool recordsCalls_ = true;
     graphics::ClockCalibration fixedCalibration_;
     uint64 calibrations_ = 0;
     platform::Mutex gate_;

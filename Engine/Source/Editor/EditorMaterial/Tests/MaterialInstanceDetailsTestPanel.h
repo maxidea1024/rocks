@@ -31,6 +31,14 @@ inline String& DetailsClipboard() noexcept {
     return text;
 }
 
+// DetailsClipboard를 쓰는 플랫폼이다.
+inline ui::Platform DetailsClipboardPlatform() noexcept {
+    return {.readClipboardText =
+                [](String& out) noexcept { return out.TryAssign(DetailsClipboard().View()); },
+            .writeClipboardText =
+                [](StringView text) noexcept { return DetailsClipboard().TryAssign(text); }};
+}
+
 // root 아래의 skip번째 T다. 없으면 null이다.
 template <class T>
 T* FindElement(ui::Element* root, usize& skip) noexcept {
@@ -69,8 +77,8 @@ struct InspectorPanel {
 
     Result<editor::AssetDetailsContent> MakeContent(const editor::AssetDetailsArgs& args) noexcept {
         using ContentResult = Result<editor::AssetDetailsContent>;
-        auto made = SharedPtr<editor::InspectorView>::TryMake(allocator, allocator, args.shaper,
-                                                              ui::Platform{});
+        auto made =
+            SharedPtr<editor::InspectorView>::TryMake(allocator, allocator, args.shaper, platform);
         if (!made) {
             return ContentResult::Failure(made.Error());
         }
@@ -202,6 +210,8 @@ struct InspectorPanel {
     }
 
     Allocator& allocator;
+    // 보기에 주는 플랫폼이다. clipboard가 드는 시험은 만들기 전에 채운다.
+    ui::Platform platform{};
     editor::InspectorValueEditors editors;
     SharedPtr<ui::TextShaper> shaper;
     SharedPtr<editor::InspectorView> shown;
@@ -242,11 +252,7 @@ struct DetailsPanel : InspectorPanel {
             });
         args.onOnlyOverriddenChanged = Delegate<void(bool)>::CreateLambda(
             [this](bool isOnly) noexcept { savedOnlyOverridden = isOnly; });
-        args.platform = {
-            .readClipboardText =
-                [](String& out) noexcept { return out.TryAssign(DetailsClipboard().View()); },
-            .writeClipboardText =
-                [](StringView text) noexcept { return DetailsClipboard().TryAssign(text); }};
+        args.platform = DetailsClipboardPlatform();
         args.notify = Delegate<void(Text)>::CreateLambda([this](Text) noexcept { ++problems; });
         ready = details->Start(Move(args)).IsOk() && shown;
         bench.instances->SetOnRowsChanged(

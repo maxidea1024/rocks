@@ -119,17 +119,44 @@ struct PathRunner {
                left->optionalValue == right->optionalValue;
     }
 
+    // 두 표가 다른 모듈이 만든 같은 C++ 형식의 것인지다(CN-D32 "모듈 사이의 같은 형식" — 상속한
+    // 필드의 thunk는 파생 클래스의 모듈이 인스턴스화하므로 키와 함수 주소가 다를 수 있다). 이름이
+    // 없는 표(Monolithic·실행 중에 만든 표)는 거짓이다.
+    static bool SameNamedType(const RuntimeValueOps& left, const RuntimeValueOps& right) noexcept {
+        return !left.typeName.IsEmpty() && left.typeName == right.typeName &&
+               left.size == right.size && left.alignment == right.alignment;
+    }
+
+    // 두 struct view가 같은 등록의 것인지다(둘 다 비었어도 참).
+    static bool SameStructRecord(const StructView& left, const StructView& right) noexcept {
+        return left.IsEmpty() ? right.IsEmpty()
+                              : !right.IsEmpty() && &left.Schema() == &right.Schema();
+    }
+
+    // 상자 값이 지금 단계의 멤버(ops로 다루는 자리)와 같은 C++ 형식인지다(Attach의 형식 대조). 다른
+    // 모듈이 만든 표면 이름으로 견주고, 그때는 enum·키 enum·struct 레코드도 같아야 한다.
+    static bool HoldsType(const DetachedValue& box, const RuntimeValueOps& ops,
+                          const PathFrame& frame) noexcept {
+        if (box.ops_->nativeType == ops.nativeType) {
+            return box.ops_->size == ops.size;
+        }
+
+        return SameNamedType(*box.ops_, ops) && box.enumeration_ == frame.enumeration &&
+               box.keyEnumeration_ == frame.keyEnumeration &&
+               SameStructRecord(box.target_, frame.target);
+    }
+
     // 두 상자가 같은 값 형 레코드(값 연산·경로 진입 함수·enum·키 enum·struct)로 분리됐는지다
     // (Docs/Design/ChangeNotification.ko.md CN-D32 — 같은 TypeId의 새 revision struct·enum은
-    // 레코드가 달라 배치가 다를 수 있다).
+    // 레코드가 달라 배치가 다를 수 있다). 다른 모듈이 만든 같은 형식의 표면 함수와 진입 함수의
+    // 주소는 보지 않는다(호출자가 필드 모양을 이미 대조했다).
     static bool SameValueBinding(const DetachedValue& left, const DetachedValue& right) noexcept {
-        const bool sameStruct =
-            left.target_.IsEmpty()
-                ? right.target_.IsEmpty()
-                : !right.target_.IsEmpty() && &left.target_.Schema() == &right.target_.Schema();
-        return SameValueOps(left.ops_, right.ops_) && left.enter_ == right.enter_ &&
-               left.enumeration_ == right.enumeration_ &&
-               left.keyEnumeration_ == right.keyEnumeration_ && sameStruct;
+        const bool sameOps = (SameValueOps(left.ops_, right.ops_) && left.enter_ == right.enter_) ||
+                             (left.ops_ != nullptr && right.ops_ != nullptr &&
+                              SameNamedType(*left.ops_, *right.ops_));
+        return sameOps && left.enumeration_ == right.enumeration_ &&
+               left.keyEnumeration_ == right.keyEnumeration_ &&
+               SameStructRecord(left.target_, right.target_);
     }
 
     // 최상위 필드 값의 기록 상자인지다(CaptureUndoValue가 만든 것 — 경로로 멤버를 분리한 상자는
@@ -140,7 +167,7 @@ struct PathRunner {
 
     // box를 probe(같은 FieldId를 지금 형에서 분리한 상자 — SameValueBinding이 참)의 필드에 묶고
     // 소유 타입 lease를 lease로 바꾼다(CN-D32 — 옛 revision lease를 놓는다). 값 연산·struct view도
-    // probe 것으로 바꾼다(내용이 같은 옛 사본은 옛 lease와 함께 사라진다). 값은 그대로다.
+    // probe 것으로 바꾼다(같은 형식의 옛 사본은 옛 lease와 함께 사라진다). 값은 그대로다.
     static void AdoptBinding(DetachedValue& box, const DetachedValue& probe,
                              TypeLease lease) noexcept {
         box.field_ = probe.field_;

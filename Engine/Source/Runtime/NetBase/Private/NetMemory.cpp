@@ -42,6 +42,10 @@ Allocator& NetAllocator() noexcept {
     return *NetStorage().binned;
 }
 
+AllocationStats NetAllocationStats() noexcept {
+    return NetStorage().binned->Stats();
+}
+
 ScopedNetAllocatorOverride::ScopedNetAllocatorOverride(Allocator& allocator) noexcept
     : previous_(netAllocatorOverride) {
     netAllocatorOverride = &allocator;

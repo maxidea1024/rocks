@@ -298,6 +298,8 @@ LaneUiRenderer::CreateWindowSurface(const UiWindowSurfaceDesc& desc) noexcept {
     task.desc.width = desc.width;
     task.desc.height = desc.height;
     task.desc.vsync = desc.vsync;
+    task.desc.bufferCount =
+        desc.tripleBuffer ? graphics::MaxSwapChainBuffers : graphics::MinSwapChainBuffers;
     if (auto reserved = laneRenderer_.ReserveSurfaceResult(id); !reserved) {
         (void)windows_.TryRemove(id.handle);
         return Result<UiWindowSurfaceId>::Failure(reserved.Error());
@@ -689,10 +691,6 @@ Result<void> LaneUiRenderer::UpdateExternalTexture(UiTextureId texture, render::
 
     if (auto checked = CheckExternalTexture(handle, width, height); !checked) {
         return checked;
-    }
-
-    if (entry->handle == handle && entry->desc.width == width && entry->desc.height == height) {
-        return Result<void>::Success();
     }
 
     entry->handle = handle;

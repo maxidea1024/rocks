@@ -20,6 +20,10 @@
       "source": "B",
       "context": "rocks::TextureSwizzle::B DisplayName"
     },
+    "00afc1a1-3057-68eb-243c-c021f456f243": {
+      "source": "Render Target Volume Texture",
+      "context": "rocks::RenderTargetVolumeTexture DisplayName"
+    },
     "00c32024-d9a6-ae3e-6d52-c8925ee34fcb": {
       "source": "Max Lod Size",
       "context": "rocks::TextureBuildSettings::maxLodSize DisplayName"
@@ -36,6 +40,10 @@
       "source": "Texture Mip Load Options",
       "context": "rocks::TextureMipLoadOptions DisplayName"
     },
+    "018ff234-2b1d-5ccf-5df3-a35a9859e94f": {
+      "source": "Mips Filter",
+      "context": "rocks::RenderTargetTexture::mipsFilter DisplayName"
+    },
     "020fb121-732a-372c-69ef-8b673f8c5658": {
       "source": "ASTC Compression Quality",
       "context": "rocks::Texture::compressionQuality DisplayName"
@@ -43,6 +51,10 @@
     "022f0134-e361-6990-ed33-abdc5cb3264d": {
       "source": "Bilinear",
       "context": "rocks::TextureSamplerFilter::Bilinear DisplayName"
+    },
+    "0240a1be-90e5-3712-fb1a-a5be209719d3": {
+      "source": "Y-axis Tiling Method",
+      "context": "rocks::RenderTargetTexture2D::addressY DisplayName"
     },
     "026f2874-8835-82ca-b05c-3a63bd20aed7": {
       "source": "Z-axis Tiling Method",
@@ -128,9 +140,17 @@
       "source": "Resize During Build X",
       "context": "rocks::Texture::resizeDuringBuildX DisplayName"
     },
+    "0a9827c5-2d8c-1492-bf8f-f794c975b228": {
+      "source": "Slices",
+      "context": "rocks::RenderTargetTexture2DArray::slices DisplayName"
+    },
     "0b171d63-5756-ab82-b63e-ca02e766b3d2": {
       "source": "Chroma Key Threshold",
       "context": "rocks::Texture::chromaKeyThreshold DisplayName"
+    },
+    "0b2004bd-1162-dd20-d05c-e769fdd42359": {
+      "source": "Size Y",
+      "context": "rocks::RenderTargetTexture2DArray::sizeY DisplayName"
     },
     "0b87ca44-cf02-af93-cc65-c0768e4c1f7d": {
       "source": "World Specular",
@@ -188,6 +208,10 @@
       "source": "Weapon",
       "context": "rocks::TextureGroup::Weapon DisplayName"
     },
+    "130e9099-96ec-658d-d416-4ab40848b718": {
+      "source": "Size Z",
+      "context": "rocks::RenderTargetVolumeTexture::sizeZ DisplayName"
+    },
     "1313503a-f4ba-c105-f8b7-60c9eb2ebe94": {
       "source": "Filter",
       "context": "rocks::TextureSamplerSettings::filter DisplayName"
@@ -220,6 +244,10 @@
       "source": "Vector Displacementmap",
       "context": "rocks::TextureCompressionSettings::VectorDisplacementmap DisplayName"
     },
+    "1711f9a8-90e3-0807-e9a7-d141fdf31138": {
+      "source": "Auto Generate Mips",
+      "context": "rocks::RenderTargetTexture::autoGenerateMips DisplayName"
+    },
     "17971f84-ec1c-ab1c-0df2-b7c902fee898": {
       "source": "Vehicle Specular",
       "context": "rocks::TextureGroup::VehicleSpecular DisplayName"
@@ -239,6 +267,10 @@
     "1b52dbe0-765c-14dc-cfd6-0f82ce7d30a4": {
       "source": "Preserve Border",
       "context": "rocks::Texture::preserveBorder DisplayName"
+    },
+    "1b83dc46-1b8e-cb30-189f-c21f4d82ce89": {
+      "source": "Size X",
+      "context": "rocks::RenderTargetVolumeTexture::sizeX DisplayName"
     },
     "1b878a77-1fa4-a845-954f-8ace2f6712b4": {
       "source": "SLog 1",
@@ -292,6 +324,10 @@
       "source": "Texture Lossy Compression Amount",
       "context": "rocks::TextureLossyCompressionAmount DisplayName"
     },
+    "21d09b79-4cf3-7372-b8ec-abe3c016cd40": {
+      "source": "Render Target Texture Cube",
+      "context": "rocks::RenderTargetTextureCube DisplayName"
+    },
     "21f8cdb8-6b1c-c209-2ac0-5f9a9ffb00bf": {
       "source": "Compression Settings",
       "context": "rocks::Texture::compressionSettings DisplayName"
@@ -299,6 +335,10 @@
     "237daa14-b36b-e42d-8ab4-749c7b08853e": {
       "source": "Skybox",
       "context": "rocks::TextureGroup::Skybox DisplayName"
+    },
+    "23eed34f-aa30-59b7-93ab-4d64f4617ee3": {
+      "source": "X-axis Tiling Method",
+      "context": "rocks::RenderTargetTexture2DArray::addressX DisplayName"
     },
     "2428b9de-8d17-cbdd-2cae-d25777d1c01f": {
       "source": "Adjust Vibrance",
@@ -400,6 +440,10 @@
       "source": "Effects",
       "context": "rocks::TextureGroup::Effects DisplayName"
     },
+    "30baefb2-1555-8bfc-8a78-b35fd5b9b442": {
+      "source": "Render Target",
+      "context": "Category Render Target"
+    },
     "30cab16c-b845-4cd4-ba3b-b1b881550b4c": {
       "source": "Sony SGamut 3Cine",
       "context": "rocks::TextureColorSpace::SonySGamut3Cine DisplayName"
@@ -420,6 +464,10 @@
       "source": "Float 16",
       "context": "rocks::SparseVolumeImportFormat::Float16 DisplayName"
     },
+    "3324d555-6841-71fc-8ba2-12ba8b6f87ed": {
+      "source": "Size X",
+      "context": "rocks::RenderTargetTexture2D::sizeX DisplayName"
+    },
     "3387dd8b-f415-7296-cf57-8d7dde759f81": {
       "source": "Texture Address",
       "context": "rocks::TextureAddress DisplayName"
@@ -431,6 +479,10 @@
     "341a9b2e-ad17-cfb8-dee3-73649832c89a": {
       "source": "Leave every channel of both attributes empty to assign the grids automatically.",
       "context": "rocks::SparseVolumeTextureImportOptions::attributesB Help"
+    },
+    "3469222e-a1ab-aa08-898a-b887ee3ea162": {
+      "source": "Supports Storage",
+      "context": "rocks::RenderTargetTexture::supportsStorage DisplayName"
     },
     "34e07177-b619-2fc3-2056-f001f922c22c": {
       "source": "Blue Chromaticity Coordinate",
@@ -591,6 +643,10 @@
     "42648c6e-5e3a-0a06-47a3-6bf0e4263ad0": {
       "source": "None",
       "context": "rocks::TextureSourceEncoding::None DisplayName"
+    },
+    "4298c666-9931-9edd-a988-59805dd4ebb3": {
+      "source": "Y-axis Tiling Method",
+      "context": "rocks::RenderTargetTexture2DArray::addressY DisplayName"
     },
     "441f8943-7e34-c871-c88c-820cb208f8e7": {
       "source": "Proc Building Light Map",
@@ -908,6 +964,10 @@
       "source": "Trilinear",
       "context": "rocks::TextureSamplerFilter::Trilinear DisplayName"
     },
+    "629bbd4b-e77d-7de6-a451-9dc5f040c1a9": {
+      "source": "RGB10A2",
+      "context": "rocks::RenderTargetTextureFormat::RGB10A2 DisplayName"
+    },
     "6384da95-4c8c-f8f5-f80b-e4407cfd0864": {
       "source": "Chroma Key",
       "context": "rocks::TextureBuildSettings::chromaKey DisplayName"
@@ -1056,6 +1116,10 @@
       "source": "Distance Field Channel",
       "context": "rocks::Texture2D::distanceFieldChannel DisplayName"
     },
+    "72f369dc-b65e-e1ba-201a-4a35f7bb495f": {
+      "source": "Render Target Texture 2DArray",
+      "context": "rocks::RenderTargetTexture2DArray DisplayName"
+    },
     "7307dd7d-3e27-5af3-5a0d-67c8449e3b49": {
       "source": "Use Legacy Gamma",
       "context": "rocks::TextureBuildSettings::useLegacyGamma DisplayName"
@@ -1152,6 +1216,10 @@
       "source": "Texture Multiplier",
       "context": "rocks::TextureLightProfile::textureMultiplier DisplayName"
     },
+    "7c904803-b0d5-da30-c106-604d0e553d89": {
+      "source": "RGBA16Float",
+      "context": "rocks::RenderTargetTextureFormat::RGBA16Float DisplayName"
+    },
     "7cba098d-231d-55ac-6165-ff2b1ea50200": {
       "source": "Gamma 22",
       "context": "rocks::TextureSourceEncoding::Gamma22 DisplayName"
@@ -1184,6 +1252,10 @@
       "source": "Padding Color",
       "context": "rocks::TextureBuildSettings::paddingColor DisplayName"
     },
+    "7fcebaf4-6af8-f4be-1cbb-b2846957c28b": {
+      "source": "RG32Float",
+      "context": "rocks::RenderTargetTextureFormat::RG32Float DisplayName"
+    },
     "80a76900-484f-7aec-a7ef-2558c121ae9d": {
       "source": "Project 42",
       "context": "rocks::TextureGroup::Project42 DisplayName"
@@ -1191,6 +1263,10 @@
     "80caef5f-12ce-8b6c-634c-342b99306652": {
       "source": "Lod Bias",
       "context": "rocks::TextureStreamingMeta::lodBias DisplayName"
+    },
+    "81a08a10-6151-abc4-496f-735a6502a7af": {
+      "source": "R32Sint",
+      "context": "rocks::RenderTargetTextureFormat::R32Sint DisplayName"
     },
     "81d661fb-7a5c-2c8f-41c6-d610ddba76a2": {
       "source": "Format",
@@ -1283,6 +1359,10 @@
     "8c36e62c-bbd3-e8fe-7909-4503b8e5badc": {
       "source": "Address V",
       "context": "rocks::TextureSamplerSettings::addressV DisplayName"
+    },
+    "8c8d8a33-82d7-49a4-fb7c-249ef5129043": {
+      "source": "Size X",
+      "context": "rocks::RenderTargetTexture2DArray::sizeX DisplayName"
     },
     "8d044185-74d8-a860-1366-86d58d9254b1": {
       "source": "Virtual Texture Prefetch Mips",
@@ -1420,6 +1500,10 @@
       "source": "Power Of Two Mode",
       "context": "rocks::TextureBuildSettings::powerOfTwoMode DisplayName"
     },
+    "998809f9-4750-a756-2dea-7a2f6eefa069": {
+      "source": "R32Uint",
+      "context": "rocks::RenderTargetTextureFormat::R32Uint DisplayName"
+    },
     "9a612bc7-7968-ec97-b0c3-43092f4db8df": {
       "source": "Pro Tune",
       "context": "rocks::TextureSourceEncoding::ProTune DisplayName"
@@ -1432,6 +1516,10 @@
       "source": "Default",
       "context": "rocks::TextureCompressionQuality::Default DisplayName"
     },
+    "9af92ec8-49e8-77dd-69fc-c92b369ed24f": {
+      "source": "Size Y",
+      "context": "rocks::RenderTargetVolumeTexture::sizeY DisplayName"
+    },
     "9b64a3f1-ea8f-69bc-963e-cfb911069f6c": {
       "source": "Aabb Min",
       "context": "rocks::SparseVolumeTextureSourceFrame::aabbMin DisplayName"
@@ -1443,6 +1531,10 @@
     "9da12602-2e97-8ac2-ab23-0bb6501fab5b": {
       "source": "Project 41",
       "context": "rocks::TextureGroup::Project41 DisplayName"
+    },
+    "9da29cd8-a74e-73ea-4094-3e9a466415bb": {
+      "source": "R32Float",
+      "context": "rocks::RenderTargetTextureFormat::R32Float DisplayName"
     },
     "9db2fb44-9ea6-ee0d-86f9-cbf03473e0a1": {
       "source": "Tail Offset",
@@ -1524,6 +1616,14 @@
       "source": "Green",
       "context": "rocks::TextureDistanceFieldChannel::Green DisplayName"
     },
+    "aa6940a2-1958-e209-5cdb-40c7b7d33674": {
+      "source": "Render Target Format",
+      "context": "rocks::RenderTargetTexture::targetFormat DisplayName"
+    },
+    "aabad8b3-dfad-6edf-912f-e520e83c3789": {
+      "source": "RGBA8 sRGB",
+      "context": "rocks::RenderTargetTextureFormat::RGBA8Srgb DisplayName"
+    },
     "aaf9d124-d5b8-9457-5410-84989c38d189": {
       "source": "Cube Layout",
       "context": "rocks::TextureCubeFileOptions::cubeLayout DisplayName"
@@ -1568,6 +1668,10 @@
       "source": "Normal Roughness to Alpha",
       "context": "rocks::TextureCompositeMode::NormalRoughnessToAlpha DisplayName"
     },
+    "add12d1d-7839-11f9-4433-d6f330f60127": {
+      "source": "RG8",
+      "context": "rocks::RenderTargetTextureFormat::RG8 DisplayName"
+    },
     "af0caf95-68a4-e83e-aa4c-d634c5233bde": {
       "source": "Compression None",
       "context": "rocks::Texture::compressionNone DisplayName"
@@ -1579,6 +1683,10 @@
     "afbbb7bf-6045-96ad-30f6-4e6b78a06447": {
       "source": "Highest",
       "context": "rocks::TextureCompressionQuality::Highest DisplayName"
+    },
+    "afc6d4da-1ca1-65fb-f50f-9ede4543c81b": {
+      "source": "Render Target Texture",
+      "context": "rocks::RenderTargetTexture DisplayName"
     },
     "b001e0d8-d0b1-7ae8-ba09-9f0d84cd645c": {
       "source": "Resize X",
@@ -1599,6 +1707,10 @@
     "b162232c-c44c-fe0f-13e7-3dc9cfadb9e2": {
       "source": "Project 32",
       "context": "rocks::TextureGroup::Project32 DisplayName"
+    },
+    "b1a65400-9177-4110-fee4-179602193434": {
+      "source": "RGBA32Float",
+      "context": "rocks::RenderTargetTextureFormat::RGBA32Float DisplayName"
     },
     "b2202a9c-4676-66b9-6ed7-2cbed0b4aa49": {
       "source": "RGBA8",
@@ -1732,6 +1844,10 @@
       "source": "Composite Srgb",
       "context": "rocks::TextureBuildSettings::compositeSrgb DisplayName"
     },
+    "bebb56f6-9101-07cc-6440-aed9d8e9cc4d": {
+      "source": "Size X",
+      "context": "rocks::RenderTargetTextureCube::sizeX DisplayName"
+    },
     "bf9326e4-9292-cba0-62e7-9f8ec186c253": {
       "source": "Texture Power Of Two Setting",
       "context": "rocks::TexturePowerOfTwoSetting DisplayName"
@@ -1768,6 +1884,10 @@
       "source": "Go Pro Protune Native",
       "context": "rocks::TextureColorSpace::GoProProtuneNative DisplayName"
     },
+    "c0c4878a-c1a9-1c3c-0e29-a3c861cb517d": {
+      "source": "R8",
+      "context": "rocks::RenderTargetTextureFormat::R8 DisplayName"
+    },
     "c0f49b3a-d0d3-a6b7-adc3-197f783ed208": {
       "source": "Brightness",
       "context": "rocks::TextureLightProfile::brightness DisplayName"
@@ -1803,6 +1923,10 @@
     "c4a00c2e-fbdb-940a-8012-01da357d408f": {
       "source": "Project 19",
       "context": "rocks::TextureGroup::Project19 DisplayName"
+    },
+    "c4f35cee-4d01-63b9-87a9-7a96e6e72d35": {
+      "source": "RGBA8",
+      "context": "rocks::RenderTargetTextureFormat::RGBA8 DisplayName"
     },
     "c4ffc11b-0164-8dd9-492a-18b307fe103f": {
       "source": "Only First Mip",
@@ -1908,6 +2032,10 @@
       "source": "Volume Tile X",
       "context": "rocks::TextureVolumeFileOptions::volumeTileX DisplayName"
     },
+    "cdce3ff4-d510-ffca-bafd-2e9d0e9fd27f": {
+      "source": "RG16Float",
+      "context": "rocks::RenderTargetTextureFormat::RG16Float DisplayName"
+    },
     "ce3a5a5a-1867-bc89-4f8c-6ab2767ba83f": {
       "source": "Low",
       "context": "rocks::VirtualTextureProducerPriority::Low DisplayName"
@@ -1991,6 +2119,10 @@
     "d463c3f0-c417-c4ed-a447-cc9417f401b2": {
       "source": "HDR Compressed",
       "context": "rocks::TextureCompressionSettings::HDR_Compressed DisplayName"
+    },
+    "d5324ec4-7827-45ee-ea44-0443a7dd9dd0": {
+      "source": "Render Target Texture Format",
+      "context": "rocks::RenderTargetTextureFormat DisplayName"
     },
     "d53aad5d-7a4a-a9dc-157d-b49acf3ffca9": {
       "source": "GA16",
@@ -2244,6 +2376,10 @@
       "source": "P3DCI",
       "context": "rocks::TextureColorSpace::P3DCI DisplayName"
     },
+    "f6545587-cd40-e599-eb50-fe29f1c2d6d1": {
+      "source": "Clear Color",
+      "context": "rocks::RenderTargetTexture::clearColor DisplayName"
+    },
     "f66584f2-f092-49a6-fd68-dd74e7cca9cb": {
       "source": "G",
       "context": "rocks::TextureSwizzle::G DisplayName"
@@ -2268,6 +2404,10 @@
       "source": "Project 29",
       "context": "rocks::TextureGroup::Project29 DisplayName"
     },
+    "f8dedc5d-8b92-733d-8479-5b7b84a00deb": {
+      "source": "Render Target Texture 2D",
+      "context": "rocks::RenderTargetTexture2D DisplayName"
+    },
     "f8f602c7-6868-0434-3c72-37d8e32217f7": {
       "source": "Grid (or grid component such as velocity.X) stored in the Z channel.",
       "context": "rocks::SparseVolumeAttributeImport::z Help"
@@ -2279,6 +2419,18 @@
     "f9bd3861-df0b-6179-3879-c663622d0227": {
       "source": "Adjust Brightness",
       "context": "rocks::TextureBuildSettings::adjustBrightness DisplayName"
+    },
+    "fb18637c-7495-778c-67fe-9af1118acae8": {
+      "source": "Size Y",
+      "context": "rocks::RenderTargetTexture2D::sizeY DisplayName"
+    },
+    "fb585608-916b-06de-76c1-153b62b65c4c": {
+      "source": "R16Float",
+      "context": "rocks::RenderTargetTextureFormat::R16Float DisplayName"
+    },
+    "fc582f1d-ef56-ad7c-f4e4-c36f76beea0a": {
+      "source": "X-axis Tiling Method",
+      "context": "rocks::RenderTargetTexture2D::addressX DisplayName"
     },
     "fcb40982-2bbe-0f40-a334-79aa97947d32": {
       "source": "Swizzle B",

@@ -7,10 +7,13 @@
 #include "ComputeSelfTest.h"
 #include "ConstantSelfTest.h"
 #include "CookSamplingSelfTest.h"
+#include "FrameGenerationSelfTest.h"
+#include "FrameInterpolationSelfTest.h"
 #include "ShaderParameterSelfTest.h"
 #include "ShaderResourceSelfTest.h"
 #include "MultiTextureSelfTest.h"
 #include "NativeInteropSelfTest.h"
+#include "OpticalFlowSelfTest.h"
 #include "CullingSelfTest.h"
 #include "EngineShaderSelfTest.h"
 #include "RenderGraphSelfTest.h"
@@ -61,6 +64,7 @@
 #include "FormatSelfTest.h"
 #include "TextureCopyRegionSelfTest.h"
 #include "TextureSelfTest.h"
+#include "TextureStreamingSelfTest.h"
 #include "MsaaSelfTest.h"
 #include "SliceAttachmentSelfTest.h"
 #include "StorageTargetSelfTest.h"
@@ -73,6 +77,7 @@
 #include "PolyteMaterialClusterSelfTest.h"
 #include "PolyteRasterSelfTest.h"
 #include "PolyteShadingSelfTest.h"
+#include "PacedPresentSelfTest.h"
 #include "SwapChainColorSpaceSelfTest.h"
 #include "SwapChainShareSelfTest.h"
 #include "ViewDimensionSelfTest.h"
@@ -83,6 +88,7 @@
 #include "VertexSelfTest.h"
 #include "VirtualTextureSelfTest.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -308,6 +314,26 @@ void RunSwapChainChecks(const char* name, graphics::Device& device, sample::Rend
     Check(destroyed && device.WaitIdle().IsOk(), name, "swap chain destroyed while recording");
     Check(device.BeginFrame(swapChain.Value(), view.clear).Error() == ErrorCode::StaleHandle, name,
           "destroyed swap chain handle is stale");
+
+    // 버퍼 수의 범위 밖은 거부하고, 셋으로도 그리고 크기를 바꾼다.
+    desc.bufferCount = graphics::MaxSwapChainBuffers + 1;
+    Check(device.CreateSwapChain(desc).Error() == ErrorCode::InvalidArgument, name,
+          "swap chain buffer count out of range");
+    desc.bufferCount = graphics::MaxSwapChainBuffers;
+    swapChain = device.CreateSwapChain(desc);
+    bool triple = swapChain.IsOk();
+    for (int index = 0; index < 7; ++index) {
+        triple = triple && frameOnce();
+    }
+
+    Check(triple && device.ResizeSwapChain(swapChain.Value(), 96, 64).IsOk() && frameOnce() &&
+              frameOnce() && frameOnce() && frameOnce(),
+          name, "triple buffered swap chain presents and resizes");
+    if (swapChain) {
+        device.Retire(swapChain.Value());
+    }
+
+    Check(device.WaitIdle().IsOk(), name, "triple buffered swap chain destroyed");
 }
 
 // 다른 스레드에서 fence 완료를 기다린 결과다.
@@ -647,7 +673,7 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         return;
     }
 
-    if (rendererOnly && SelectsMaterialScenes()) {
+    if (rendererOnly && !RendererChecksSelected()) {
         failures +=
             RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
         result.passed = failures == before;
@@ -699,6 +725,9 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures += RunLensDistortionChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalAAChecks(name, device, result.triangle.GetAllocator());
         failures += RunTemporalSuperResolutionChecks(name, device, result.triangle.GetAllocator());
+        failures += RunOpticalFlowChecks(name, device, result.triangle.GetAllocator());
+        failures += RunFrameInterpolationChecks(name, device, result.triangle.GetAllocator());
+        failures += RunFrameGenerationChecks(name, device, result.triangle.GetAllocator());
         failures += RunSubsurfaceScatterChecks(name, device, result.triangle.GetAllocator());
         failures += RunMsaaResolveChecks(name, device, result.triangle.GetAllocator());
         failures += RunSkyLightChecks(name, device, result.triangle.GetAllocator());
@@ -706,7 +735,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
         failures +=
             RunMaterialSceneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
         result.passed = failures == before;
-        printf("  [%s] %s\n", result.passed ? "PASS" : "FAIL", name);
+        printf("  [%s] %s%s\n", result.passed ? "PASS" : "FAIL", name,
+               SelectsMaterialScenes() ? ": the renderer checks and the selected scenes" : "");
         return;
     }
 
@@ -1009,6 +1039,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunSwapChainShareChecks(name, device, result.triangle.GetAllocator());
     // 스왑체인 색 공간(Renderer 51.8.16절): sRGB·HDR10·scRGB 백버퍼의 값과 화면 조회.
     failures += RunSwapChainColorSpaceChecks(name, device, result.triangle.GetAllocator());
+    // 프레임 생성의 표시(Renderer 57.6절 FG3): Paced 방식의 차례·수·크기·색 공간·전환·최소화.
+    failures += RunPacedPresentChecks(name, device, result.triangle.GetAllocator());
     // 렌더 쪽 compute(GX3·GX4 compute 연결): 파이프라인 캐시·그래프 버퍼 view·직접·간접 dispatch.
     failures += RunComputeChecks(name, device, result.triangle.GetAllocator());
     // 상수 버퍼 묶기(GX6, RenderBase 9.11절): handle 두 수명·기록 명령·갱신 순서·D3D12 root 예산.
@@ -1077,6 +1109,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
 
     // 렌더 lane(RB1): 장치를 lane으로 넘겨 엔진 루프 프레임을 그리고 되돌려 받는다.
     failures += RunRenderLaneChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
+    // 텍스처 스트리밍의 mip 전송(TextureStreaming 5.9.1절)이다. 같은 방식으로 장치를 lane에 넘긴다.
+    failures += RunTextureStreamingChecks(name, device, result.triangle.GetAllocator());
     // 엔진 창 렌더 경로(RenderBase 18.5절 SM1–SM5): 엔진 장면 → tone map → 스왑체인, CPU 기준 대조.
     failures += RunScreenChecks(name, device, result.triangle.GetAllocator(), *selfTestModules);
     // 쿠킹 텍스처 업로드 경로의 장면 대조(RenderBase 18.5절 7항 SM7 — 메모리 플랫폼 데이터).
@@ -1303,6 +1337,14 @@ int RunGraphicsSelfTest(Allocator& allocator, ModuleLoader& modules, bool gpuVal
     const bool probes = !engineShadersOnly && !texturesOnly && selectedDevice == nullptr;
     if (probes) {
         RunD3D12CreateReportProbe(allocator);
+        // 표시가 남은 채 장치를 닫는다(Renderer 57.6절 FG3).
+        for (const graphics::DeviceDesc* closing : {&desc, &software}) {
+            if (auto device = graphics::CreateD3D12Device(allocator, *closing, &report); device) {
+                failures +=
+                    RunPacedPresentShutdownChecks(closing->preferSoftware ? "D3D12 WARP" : "D3D12",
+                                                  Move(device.Value()), allocator);
+            }
+        }
     }
 
     if (GraphicsSelfTestDeviceSelected("D3D11")) {

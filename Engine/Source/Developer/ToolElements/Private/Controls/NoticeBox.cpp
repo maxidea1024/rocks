@@ -129,8 +129,8 @@ Vec2 NoticeBox::ComputeDesiredSize(float) const noexcept {
     const Vec2 text = label_->SlotDesiredSize();
     const float content = ContentWidth();
     const float contentHeight = content > 0 ? content_->SlotDesiredSize().y : 0.0f;
-    return {style_.leadingInset + style_.padding * 2 + style_.iconSize + style_.iconGap + text.x +
-                content,
+    return {style_.leadingInset + style_.trailingInset + style_.padding * 2 + style_.iconSize +
+                style_.iconGap + text.x + content,
             style_.padding * 2 + math::Max(style_.iconSize, math::Max(text.y, contentHeight))};
 }
 
@@ -144,7 +144,8 @@ Result<void> NoticeBox::Arrange(const Geometry& geometry) noexcept {
     const float content = ContentWidth();
     const float iconX = style_.leadingInset + style_.padding;
     const float textX = iconX + style_.iconSize + style_.iconGap;
-    const float textWidth = math::Max(0.0f, geometry.size.x - textX - style_.padding - content);
+    const float right = geometry.size.x - style_.padding - style_.trailingInset;
+    const float textWidth = math::Max(0.0f, right - textX - content);
     const float textHeight = label_->MeasureText(textWidth).y;
     const auto centered = [&](float height) noexcept {
         return style_.padding + (inner - height) * 0.5f;
@@ -158,9 +159,8 @@ Result<void> NoticeBox::Arrange(const Geometry& geometry) noexcept {
 
     if (arranged && content > 0) {
         const Vec2 size = content_->SlotDesiredSize();
-        arranged = content_->ArrangeInSlot(GetGeometry().MakeChild(
-            size, {1, 0, 0, 1, geometry.size.x - style_.padding - size.x, centered(size.y)}, {},
-            {}));
+        arranged = content_->ArrangeInSlot(
+            GetGeometry().MakeChild(size, {1, 0, 0, 1, right - size.x, centered(size.y)}, {}, {}));
     }
 
     return arranged;
@@ -216,7 +216,7 @@ void NoticeBox::ApplyStyles(const UiHostServices& host) noexcept {
 }
 
 Result<void> NoticeBox::ApplyNoticeStyle(const NoticeBoxStyle& style) noexcept {
-    const float lengths[] = {style.padding, style.leadingInset, style.iconSize,
+    const float lengths[] = {style.padding, style.leadingInset, style.trailingInset, style.iconSize,
                              style.iconGap, style.cornerRadius, style.outline};
     for (float length : lengths) {
         if (!math::IsFinite(length) || length < 0) {

@@ -458,7 +458,9 @@ private:
             const NetObjectId id = stopped->last.Id();
             bool& unmade = stopped->unmade[link.index];
             if (link.client.replication.IdAt(id.Index()) == id) {
-                unmade = link.client.replication.Find(id).IsNull();
+                // 이미 놓은 것도 번호가 다시 쓰일 때까지 IdAt에 남는다.
+                unmade =
+                    stopped->mayDetach[link.index] && link.client.replication.Find(id).IsNull();
             } else if (unmade) {
                 unmade = false;
                 stopped->mayDetach[link.index] = false;
@@ -603,7 +605,7 @@ private:
     void Spawn(Entry& entry) noexcept {
         NetObjectDesc desc;
         desc.owner = AnyConnection();
-        desc.required = random_.NextUInt32Below(4) == 0;
+        desc.required = random_.NextUInt32Below(4) == 0 ? NetRequired::All : NetRequired::None;
         desc.filter =
             random_.NextUInt32Below(3) == 0 ? NetObjectFilter::OwnerOnly : NetObjectFilter::Always;
         desc.keepWhenOutOfScope = random_.NextUInt32Below(3) == 0;
@@ -1381,7 +1383,9 @@ TEST(NetReplication_ConvergesAfterRandomChangesAndLoss) {
         total.synced += seen.synced;
     }
 
-    CHECK((total.waits > 1'000.0 && total.dropped > 20 && total.resends > 500));
+    // 만들지 못한 채 버린 것(dropped)은 번호가 그만큼 빨리 돌지 않아 여기서는 거의 나지 않는다.
+    // NetReplicationWaitingTests가 따로 본다.
+    CHECK((total.waits > 1'000.0 && total.resends > 500));
     CHECK((total.large > 100.0 && total.detached > 100));
     CHECK(total.synced > 500);
     CHECK((total.roles > 100 && total.subobjects > 100 && total.emptyParts > 100));

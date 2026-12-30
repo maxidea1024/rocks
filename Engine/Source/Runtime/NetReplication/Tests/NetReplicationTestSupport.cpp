@@ -1,5 +1,6 @@
 #include "NetReplicationTestSupport.h"
 
+#include <ReflectionTestFixtures/RpcFixture.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <CoreTypeBindings/CoreTypeBindings.module.generated.h>
 
@@ -54,6 +55,7 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(child);
     childToken = child.Value();
     REQUIRE(GeneratedType<ReplicatedInventory>::Register(types));
+    REQUIRE(GeneratedType<ReplicatedBulk>::Register(types));
     auto modelChild = GeneratedType<ReplicatedModelChild>::Register(types);
     REQUIRE(modelChild);
     modelChildToken = modelChild.Value();
@@ -68,11 +70,26 @@ ReplicationTypes::ReplicationTypes() noexcept
     REQUIRE(GeneratedType<ReplicatedSpark>::Register(types));
     REQUIRE(GeneratedType<ReplicatedCargo>::Register(types));
     REQUIRE(GeneratedType<ReplicatedListener>::Register(types));
-    const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),       TypeIdOf<ReplicatedWriter>(),
-                          TypeIdOf<ReplicatedWriterChild>(), TypeIdOf<ReplicatedInventory>(),
-                          TypeIdOf<ReplicatedModelChild>(),  TypeIdOf<ReplicatedReferences>(),
-                          TypeIdOf<ReplicatedPlace>(),       TypeIdOf<ReplicatedLinks>(),
-                          TypeIdOf<ReplicatedListener>()};
+    REQUIRE(GeneratedType<RpcModel>::Register(types));
+    auto rpcChild = GeneratedType<RpcModelChild>::Register(types);
+    REQUIRE(rpcChild);
+    rpcChildToken = rpcChild.Value();
+    REQUIRE(GeneratedType<RpcCommands>::Register(types));
+    REQUIRE(GeneratedType<RpcEvents>::Register(types));
+    const TypeId ids[] = {TypeIdOf<ReplicatedModel>(),
+                          TypeIdOf<ReplicatedWriter>(),
+                          TypeIdOf<ReplicatedWriterChild>(),
+                          TypeIdOf<ReplicatedInventory>(),
+                          TypeIdOf<ReplicatedBulk>(),
+                          TypeIdOf<ReplicatedModelChild>(),
+                          TypeIdOf<ReplicatedReferences>(),
+                          TypeIdOf<ReplicatedPlace>(),
+                          TypeIdOf<ReplicatedLinks>(),
+                          TypeIdOf<ReplicatedListener>(),
+                          TypeIdOf<RpcModel>(),
+                          TypeIdOf<RpcModelChild>(),
+                          TypeIdOf<RpcCommands>(),
+                          TypeIdOf<RpcEvents>()};
     constexpr usize Count = sizeof(ids) / sizeof(ids[0]);
     SharedPtr<const NetTypeSchema> found[Count];
     for (usize index = 0; index < Count; ++index) {
@@ -268,8 +285,13 @@ bool RegistryHost::LoseBasePart(ObjectHandle root, usize base) noexcept {
     return true;
 }
 
-void RegistryHost::Detach(NetObjectId id, ObjectHandle root) noexcept {
+void RegistryHost::DropKeptParts(ObjectHandle) noexcept {
+    ++keptPartsDropped;
+}
+
+void RegistryHost::Detach(NetObjectId id, ObjectHandle root, bool keepsParts) noexcept {
     ++detached;
+    detachedWithCalls += keepsParts ? 1 : 0;
     lastDetached = root;
     if (Made* made = FindMade(root); made != nullptr) {
         CHECK((made->finished && !made->detached &&
@@ -537,6 +559,12 @@ ServerSide::ServerSide(ReplicationTypes& types, const NetServerReplicationDesc& 
 void ServerSide::Pass(bool mayFail) noexcept {
     const auto passed = replication.BeginPass(++tick, context);
     CHECK((passed || (mayFail && passed.Error() == ErrorCode::OutOfMemory)));
+    Judge();
+}
+
+void ServerSide::Judge() noexcept {
+    nowMs += tickMs;
+    replication.JudgePass({.nowMs = static_cast<uint64>(nowMs), .tickMs = tickMs});
 }
 
 void ServerSide::Mark(ObjectHandle object, StringView field) noexcept {
@@ -754,8 +782,13 @@ bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
             return false;
         }
 
+        const Optional<uint8> stream = client.replication.StreamOf(id);
         if (server.replication.TouchOf(id) == NetTouch::None) {
             // 저장된 그대로다. 아무것도 오지 않아야 한다.
+            if (stream) {
+                return false;
+            }
+
             for (usize part = 0; part < parts.Size(); ++part) {
                 const NetStateRef theirs = client.replication.StateOf(id, part);
                 for (const uint32 revision : client.replication.Store().FieldRevisions(theirs)) {
@@ -766,6 +799,10 @@ bool HasConverged(ServerSide& server, ClientSide& client, uint32 connection,
             }
 
             continue;
+        }
+
+        if (!stream || *stream != server.replication.RpcPeerOf(connection, id).stream) {
+            return false;
         }
 
         usize live = 0;

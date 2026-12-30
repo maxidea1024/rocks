@@ -9,6 +9,7 @@
 #include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <World/Textures/RenderTargetRef.h>
+#include <WorldIntegration/Materials/MaterialTextureScale.h>
 #include <WorldIntegration/Materials/SpecularProfileRenderData.h>
 #include <WorldIntegration/Materials/ToonProfileRenderData.h>
 
@@ -26,6 +27,16 @@ enum class MaterialRenderState : uint8 {
     Ready,
     // 로드·해석 실패다(장면은 null 머티리얼 — 엔진 기본 머티리얼로 대체된다).
     Failed
+};
+
+// 머티리얼을 쓰는 쪽이 그 텍스처의 크기를 재는지다(Docs/Design/TextureStreaming 5.7.4절).
+// 머티리얼의 사용자를 더하고 빼는 함수가 받는다.
+enum class MaterialUserKind : uint8 {
+    // 재지 않는다(데칼, 후처리, UI, 광원 함수, 지형 등). 이 사용자가 있는 동안 그 머티리얼의
+    // 텍스처는 모든 mip을 요구한다.
+    Unmeasured,
+    // 잰다. 쓰는 쪽이 텍스처마다 화면에 보이는 크기를 TextureUseRecorder로 따로 알린다.
+    Measured
 };
 
 ROCKS_WORLDINTEGRATION_API const char* MaterialRenderStateName(MaterialRenderState state) noexcept;
@@ -48,6 +59,10 @@ struct MaterialRenderInfo {
     // 칸은 textureAssets가 null이고 여기 오류가 있다 — 장면은 그 텍스처 없이 그리고, UI 에셋
     // brush는 그 머티리얼을 Failed로 둔다(41.16절 6항). 수명은 textureAssets와 같다.
     Span<const ErrorCode> textureErrors;
+    // 텍스처를 메시 UV의 몇 배로 읽는지다(Docs/Design/TextureStreaming 5.7.6절). (텍스처, UV
+    // 채널)마다 하나이고, 어느 셰이더도 읽지 않는 텍스처는 없다. 파라미터 값에 따라 달라진다.
+    // 수명은 textureAssets와 같다.
+    Span<const MaterialTextureScale> textureScales;
     // desc.textures 칸마다 실행 중 render target이다(아니면 null — 그 칸은 textureAssets에서
     // null이다). 런타임 머티리얼만 갖고 나머지는 비어 있다. 수명은 textureAssets와 같다.
     Span<const RuntimeRenderTargetId> renderTargets;
@@ -106,6 +121,20 @@ struct MaterialRenderInfo {
     // 이 머티리얼의 섹션을 Polyte로 그릴 수 있는지다(Docs/Design/Polyte 8.1.1절). desc가 있을 때만
     // 뜻이 있다.
     material::PolyteMaterialSupport polyte = material::PolyteMaterialSupport::Opaque;
+    // 텍스처를 읽어 표면의 모양을 정할 수 있는가다(마스크, WPO, PDO, 변위). 텍스처의 큰 mip이
+    // 올라오면 모양을 그려 둔 것(그림자 캐시, voxel)을 다시 그려야 한다(Docs/Design/
+    // TextureStreaming 5.7.7절). 셰이더가 그 자리에 텍스처를 실제로 쓰는지는 보지 않는다. 쿠킹한
+    // 셰이더 형식 가운데 하나라도 그러면 참이다. desc가 있을 때만 뜻이 있다.
+    bool hasTexturedShape = false;
+    // 가상 텍스처의 페이지에 그리는 출력이 있는가다(엔진 기본 머티리얼은 늘 있다). 없으면 그
+    // 머티리얼의 섹션은 페이지에 그리지 않는다. 쿠킹한 셰이더 형식 가운데 하나라도 있으면 참이다.
+    // desc가 있을 때만 뜻이 있다.
+    bool drawsVirtualTextures = false;
+    // 표면이 메시의 bounds 밖으로 나갈 수 있는 길이(cm)다. 앞은 정점을 미는 길이(WPO)로 world의
+    // 길이이고, 뒤는 변위로 인스턴스 배율 1의 길이다. 쓰지 않으면 0이다. WPO의 한도를 정하지 않은
+    // 머티리얼도 0이다: 얼마나 나갈지 모르므로 렌더러도 bounds를 키우지 않는다.
+    float worldOffsetReach = 0.0f;
+    float displacementReach = 0.0f;
 };
 
 // 준비가 끝난 머티리얼 새 판을 지금 보일지다(Docs/Design/RocksStrata 49.4절 2항).

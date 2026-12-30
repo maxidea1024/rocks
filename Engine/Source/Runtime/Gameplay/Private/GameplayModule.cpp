@@ -114,8 +114,6 @@ const char* NetModeName(NetMode mode) noexcept {
         return "Standalone";
     case NetMode::DedicatedServer:
         return "DedicatedServer";
-    case NetMode::ListenServer:
-        return "ListenServer";
     case NetMode::Client:
         return "Client";
     }

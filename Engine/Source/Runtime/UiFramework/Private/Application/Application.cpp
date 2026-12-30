@@ -169,6 +169,7 @@ Application::~Application() noexcept {
         host_->SetAnnouncementService({});
         host_->SetWindowAttentionService({});
         host_->SetModalWindowService({});
+        host_->SetChildWindowService({});
         // 이 Application보다 오래 사는 요소가 catalog를 붙잡지 않게 한다.
         host_->SetTextContext(TextContextSnapshot());
     }
@@ -487,6 +488,10 @@ void Application::InvalidateTextShaping() noexcept {
     if (host_) {
         host_->InvalidateTextShaping();
     }
+
+    // 그리기 기록도 모두 다시 한다. SetText로만 글자를 넣은 레이블은 다시 셰이핑하지 않으므로,
+    // 지역 캐시(CachePanel·보관 표면)가 비운 글리프 텍스처를 가리키는 옛 기록을 쥘 수 있다.
+    ThemeChanged();
 }
 
 void Application::SetClock(ClockFunction&& clock) noexcept {
@@ -573,6 +578,16 @@ Result<void> Application::SetModalWindowService(SharedPtr<ModalWindowService> se
     }
 
     host->SetModalWindowService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void> Application::SetChildWindowService(SharedPtr<ChildWindowService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (host == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetChildWindowService(Move(service));
     return Result<void>::Success();
 }
 

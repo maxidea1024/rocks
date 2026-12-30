@@ -1,7 +1,9 @@
 #include "ExchangeImportTestSupport.h"
 #include "ExchangeMeshTestSupport.h"
 
+#include <Animation/ClipAttributes.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/NFailAllocator.h>
 #include <UnrealExchange/ExchangeAnimSequenceSettings.h>
 #include <UnrealExchange/ExchangeAnimationClip.h>
 
@@ -143,8 +145,8 @@ TEST(UnrealExchange_AnimationClipGolden) {
               !spec.loop && !spec.rootMotion.enable &&
               spec.rootMotion.rootLock == RootMotionRootLock::RefPose &&
               spec.rootMotion.useNormalizedScale && spec.retargetSource.IsEmpty() &&
-              spec.targetFrameRate.Numerator() == GoldenRate && spec.attributeCount == 0 &&
-              spec.replaceSettingsOnReimport);
+              spec.targetFrameRate.Numerator() == GoldenRate && spec.attributes.IsEmpty() &&
+              spec.skippedAttributeCount == 0 && spec.replaceSettingsOnReimport);
         // RetargetSourceAsset(이름이 아닌 에셋 참조)만 Rocks 필드가 없다.
         CHECK(attempt.clip.Warnings().Size() == 1 &&
               CountWarnings(attempt.clip, RowOf("RetargetSourceAsset"), "RetargetSourceAsset") ==
@@ -255,13 +257,13 @@ TEST(UnrealExchange_AnimationClipEdits) {
               spec.events[1].filterType == ClipEventFilterType::NoFiltering &&
               spec.events[1].filterLod == 0);
         CHECK(spec.syncMarkers[0].name == "Left" && Near(spec.syncMarkers[0].time, 0.2));
-        CHECK(spec.additive.type == AdditiveType::MeshSpaceRotation &&
-              spec.additive.basePose == AdditiveBasePose::Frame &&
-              spec.additive.basePoseFrame == 3 &&
-              spec.rootMotion.rootLock == RootMotionRootLock::FirstFrame &&
-              spec.rootMotion.enable && spec.interpolation == ClipInterpolation::Step &&
-              Near(spec.rateScale, 2.0) && spec.loop && spec.retargetSource == "Hips" &&
-              spec.targetFrameRate.Numerator() == 60 && spec.attributeCount == 2);
+        CHECK(
+            spec.additive.type == AdditiveType::MeshSpaceRotation &&
+            spec.additive.basePose == AdditiveBasePose::Frame && spec.additive.basePoseFrame == 3 &&
+            spec.rootMotion.rootLock == RootMotionRootLock::FirstFrame && spec.rootMotion.enable &&
+            spec.interpolation == ClipInterpolation::Step && Near(spec.rateScale, 2.0) &&
+            spec.loop && spec.retargetSource == "Hips" && spec.targetFrameRate.Numerator() == 60 &&
+            spec.skippedAttributeCount == 2 && spec.attributes.IsEmpty());
         CHECK(attempt.clip.Warnings().Size() == 1 &&
               CountWarnings(attempt.clip, RowOf("PlatformTargetFrameRate"),
                             "PlatformTargetFrameRate") == 1);
@@ -342,6 +344,309 @@ TEST(UnrealExchange_AnimationClipEdits) {
         CHECK(order.error == ErrorCode::CorruptData &&
               order.failure.code == AssetDiagnosticCode::CorruptBundle &&
               order.failure.detail == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 애니메이션 속성: 여섯 타입, 끝을 조금 넘은 시각, 회전의 길이, 담을 수 없는 속성, 형식 거부.
+TEST(UnrealExchange_AnimationClipAttributes) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        REQUIRE(env.registered);
+        Golden golden(allocator);
+        REQUIRE(OpenGolden(allocator, golden));
+        // golden 클립은 1초다.
+        constexpr StringView Attributes =
+            R"([{"bone": "Root", "name": "Glow", "type": "Float", "times": [0, 0.5, 1.00005],)"
+            R"( "values": [1, 2, 3.5]},)"
+            R"( {"bone": "Root", "name": "Step", "type": "Int", "times": [0, 1],)"
+            R"( "values": [-1, 2147483647]},)"
+            R"( {"bone": "Root", "name": "Wind", "type": "Vector", "times": [0.25],)"
+            R"( "values": [1, 2, 3]},)"
+            R"( {"bone": "Root", "name": "Aim", "type": "Quaternion", "times": [0],)"
+            R"( "values": [0, 0, 2, 0]},)"
+            R"( {"bone": "Root", "name": "Grip", "type": "Transform", "times": [0],)"
+            R"( "values": [4, 5, 6, 0, 0, 0, 0.5, 1, 1, 2]},)"
+            R"( {"bone": "Root", "name": "Foot", "type": "Text", "times": [0, 0.5],)"
+            R"( "values": ["left", ""]},)"
+            // 여기부터는 담을 수 없다.
+            R"( {"bone": "Root", "name": "Own", "type": "/Script/Game.OwnAttribute"},)"
+            R"( {"bone": "Root", "name": "Own", "type": ""},)"
+            R"( {"bone": "None", "name": "A", "type": "Int", "times": [0], "values": [1]},)"
+            R"( {"bone": "Root", "name": "B", "type": "Int", "times": [], "values": []},)"
+            R"( {"bone": "Root", "name": "C", "type": "Int", "times": [0.5, 0.5], "values": [1, 2]},)"
+            R"( {"bone": "Root", "name": "D", "type": "Int", "times": [0.5, 0.2], "values": [1, 2]},)"
+            R"( {"bone": "Root", "name": "E", "type": "Quaternion", "times": [0],)"
+            R"( "values": [0, 0, 0, 0]}])";
+        constexpr usize Kept = 6;
+        constexpr uint32 Skipped = 7;
+        // 새 묶음에서는 설정에 남은 옛 값을 보지 않는다.
+        const JsonEdit edits[] = {{"data.attributes", Attributes},
+                                  {"settings.AttributeCurves", R"([{}, {}])"}};
+        Attempt attempt(allocator);
+        Run(env, allocator, golden, edits, attempt);
+        REQUIRE(attempt.error == ErrorCode::None);
+        const AnimationClipImportSpec& spec = attempt.clip.Spec();
+        REQUIRE(spec.attributes.Size() == Kept);
+        CHECK(spec.skippedAttributeCount == Skipped);
+        for (usize index = 0; index < Kept; ++index) {
+            const ClipImportAttribute& attribute = spec.attributes[index];
+            CHECK(attribute.bone == "Root" &&
+                  attribute.type == static_cast<AnimationAttributeType>(index));
+        }
+
+        const ClipImportAttribute& glow = spec.attributes[0];
+        REQUIRE(glow.times.Size() == 3 && glow.numbers.Size() == 3);
+        CHECK(glow.name == "Glow" && glow.times[2] == 1.0f && glow.numbers[2] == 3.5f);
+        const ClipImportAttribute& step = spec.attributes[1];
+        REQUIRE(step.integers.Size() == 2);
+        CHECK(step.numbers.IsEmpty() && step.integers[0] == -1 && step.integers[1] == 2147483647);
+        REQUIRE(spec.attributes[2].numbers.Size() == 3);
+        CHECK(spec.attributes[2].numbers[2] == 3.0f);
+        REQUIRE(spec.attributes[3].numbers.Size() == 4);
+        CHECK(Near(spec.attributes[3].numbers[2], 1.0));
+        const ClipImportAttribute& grip = spec.attributes[4];
+        REQUIRE(grip.numbers.Size() == 10);
+        CHECK(grip.numbers[0] == 4.0f && Near(grip.numbers[6], 1.0) && grip.numbers[9] == 2.0f);
+        const ClipImportAttribute& foot = spec.attributes[5];
+        REQUIRE(foot.texts.Size() == 2);
+        CHECK(foot.texts[0] == "left" && foot.texts[1].IsEmpty());
+
+        const struct {
+            StringView json;
+            uint64 detail;
+        } rejects[] = {
+            {"{}", 0},
+            {"[1]", 0},
+            {R"([{"bone": 1, "name": "A", "type": "Int", "times": [0], "values": [1]}])", 0},
+            {R"([{"bone": "R", "name": "A", "type": "Int", "times": [0], "values": [1]},)"
+             R"( {"bone": "R", "name": "A", "type": "Bogus", "times": [0], "values": [1]}])",
+             1},
+            {R"([{"bone": "R", "name": "A", "type": "Int", "times": 0, "values": [1]}])", 0},
+            {R"([{"bone": "R", "name": "A", "type": "Vector", "times": [0], "values": [1]}])", 0},
+            {R"([{"bone": "R", "name": "A", "type": "Int", "times": [0], "values": [1.5]}])", 0},
+            {R"([{"bone": "R", "name": "A", "type": "Text", "times": [0], "values": [1]}])", 0},
+        };
+        for (const auto& item : rejects) {
+            const JsonEdit edit[] = {{"data.attributes", item.json}};
+            Attempt rejected(allocator);
+            Run(env, allocator, golden, edit, rejected);
+            CHECK(rejected.error == ErrorCode::CorruptData &&
+                  rejected.failure.code == AssetDiagnosticCode::CorruptBundle &&
+                  rejected.failure.detail == item.detail);
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 클립 밖의 키는 잘라 내고, 잘린 자리에는 그 시각의 값을 둔다. golden 클립은 1초다.
+TEST(UnrealExchange_AnimationAttributeKeysOutsideClip) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        REQUIRE(env.registered);
+        Golden golden(allocator);
+        REQUIRE(OpenGolden(allocator, golden));
+        constexpr StringView Attributes =
+            R"([{"bone": "R", "name": "Both", "type": "Float", "times": [-1, 0.5, 2],)"
+            R"( "values": [0, 3, 6]},)"
+            R"( {"bone": "R", "name": "Span", "type": "Float", "times": [-1, 3],)"
+            R"( "values": [0, 4]},)"
+            R"( {"bone": "R", "name": "Step", "type": "Int", "times": [-2, -1, 0.5, 1, 2],)"
+            R"( "values": [1, 2, 3, 4, 5]},)"
+            R"( {"bone": "R", "name": "Text", "type": "Text", "times": [-1, 0.5, 2],)"
+            R"( "values": ["a", "b", "c"]},)"
+            // 부호가 반대인 회전이다. 가까운 쪽으로 간다.
+            R"( {"bone": "R", "name": "Turn", "type": "Quaternion", "times": [-1, 1],)"
+            R"( "values": [0, 0, 0, 1, 0, 0, -0.70710678, -0.70710678]},)"
+            R"( {"bone": "R", "name": "Early", "type": "Vector", "times": [-3, -2],)"
+            R"( "values": [1, 2, 3, 4, 5, 6]},)"
+            R"( {"bone": "R", "name": "Late", "type": "Vector", "times": [2, 3],)"
+            R"( "values": [1, 2, 3, 4, 5, 6]},)"
+            // 조금 벗어난 키는 값이 그대로다.
+            R"( {"bone": "R", "name": "Close", "type": "Float", "times": [-0.00005, 1.00005],)"
+            R"( "values": [7, 9]},)"
+            R"( {"bone": "R", "name": "Large", "type": "Float", "times": [-1, 1],)"
+            R"( "values": [3e38, -3e38]},)"
+            R"( {"bone": "R", "name": "Grip", "type": "Transform", "times": [0, 2],)"
+            R"( "values": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 4, 6, 0, 0, 1, 0, 3, 3, 3]}])";
+        const JsonEdit edits[] = {{"data.attributes", Attributes}};
+        Attempt attempt(allocator);
+        Run(env, allocator, golden, edits, attempt);
+        REQUIRE(attempt.error == ErrorCode::None);
+        const Span<const ClipImportAttribute> made = attempt.clip.Spec().attributes;
+        REQUIRE(made.Size() == 10 && attempt.clip.Spec().skippedAttributeCount == 0);
+        constexpr usize KeyCounts[] = {3, 2, 3, 2, 2, 1, 1, 2, 2, 2};
+        for (usize index = 0; index < made.Size(); ++index) {
+            const ClipImportAttribute& item = made[index];
+            const usize stride = ClipAttributeNumberCount(item.type);
+            REQUIRE(item.times.Size() == KeyCounts[index] &&
+                    item.numbers.Size() == KeyCounts[index] * stride);
+        }
+
+        const ClipImportAttribute& both = made[0];
+        CHECK(both.times[0] == 0.0f && both.times[1] == 0.5f && both.times[2] == 1.0f);
+        CHECK(Near(both.numbers[0], 2.0) && both.numbers[1] == 3.0f && Near(both.numbers[2], 4.0));
+        CHECK(made[1].times[0] == 0.0f && made[1].times[1] == 1.0f &&
+              Near(made[1].numbers[0], 1.0) && Near(made[1].numbers[1], 2.0));
+        const ClipImportAttribute& step = made[2];
+        REQUIRE(step.integers.Size() == 3);
+        CHECK(step.times[0] == 0.0f && step.times[2] == 1.0f && step.integers[0] == 2 &&
+              step.integers[1] == 3 && step.integers[2] == 4);
+        REQUIRE(made[3].texts.Size() == 2);
+        CHECK(made[3].times[0] == 0.0f && made[3].times[1] == 0.5f && made[3].texts[0] == "a" &&
+              made[3].texts[1] == "b");
+        CHECK(Near(made[4].numbers[2], 0.38268343) && Near(made[4].numbers[3], 0.92387953));
+        CHECK(made[4].times[1] == 1.0f && Near(made[4].numbers[6], -0.70710678));
+        CHECK(made[5].times[0] == 0.0f && made[5].numbers[0] == 4.0f);
+        CHECK(made[6].times[0] == 1.0f && made[6].numbers[0] == 1.0f);
+        CHECK(made[7].times[0] == 0.0f && made[7].times[1] == 1.0f && made[7].numbers[0] == 7.0f &&
+              made[7].numbers[1] == 9.0f);
+        CHECK(made[8].numbers[0] == 0.0f && made[8].numbers[1] == -3.0e38f);
+        const ClipImportAttribute& grip = made[9];
+        CHECK(grip.times[1] == 1.0f && Near(grip.numbers[10], 1.0) && Near(grip.numbers[12], 3.0) &&
+              Near(grip.numbers[15], 0.70710678) && Near(grip.numbers[16], 0.70710678) &&
+              Near(grip.numbers[17], 2.0));
+
+        // 길이가 0인 클립에는 키 하나만 남는다.
+        const JsonEdit still[] = {
+            {"data.frameCount", "0"},
+            {"data.keyCount", "1"},
+            {"data.boneTracks", "[]"},
+            {"data.attributes",
+             R"([{"bone": "R", "name": "A", "type": "Float", "times": [-1, 1], "values": [0, 2]}])"}};
+        Attempt pose(allocator);
+        Run(env, allocator, golden, still, pose);
+        REQUIRE(pose.error == ErrorCode::None && pose.clip.Spec().attributes.Size() == 1);
+        const ClipImportAttribute& only = pose.clip.Spec().attributes[0];
+        REQUIRE(only.times.Size() == 1 && only.numbers.Size() == 1);
+        CHECK(only.times[0] == 0.0f && Near(only.numbers[0], 1.0));
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 클립의 상한과 규칙에 맞지 않는 속성은 그것만 건너뛰고, 겹친 속성은 묶음을 거부한다.
+TEST(UnrealExchange_AnimationAttributeLimits) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        REQUIRE(env.registered);
+        Golden golden(allocator);
+        REQUIRE(OpenGolden(allocator, golden));
+        const auto count = [&](StringView json, usize kept, uint32 skipped) noexcept {
+            const JsonEdit edits[] = {{"data.attributes", json}};
+            Attempt attempt(allocator);
+            Run(env, allocator, golden, edits, attempt);
+            return attempt.error == ErrorCode::None &&
+                   attempt.clip.Spec().attributes.Size() == kept &&
+                   attempt.clip.Spec().skippedAttributeCount == skipped;
+        };
+        CHECK(
+            count(R"([{"bone": "none", "name": "A", "type": "Int", "times": [0], "values": [1]},)"
+                  R"( {"bone": "R", "name": "NONE", "type": "Int", "times": [0], "values": [1]}])",
+                  0, 2));
+        CHECK(
+            count(R"([{"bone": "R", "name": "A", "type": "Float", "times": [0],)"
+                  R"( "values": ["nan"]},)"
+                  R"( {"bone": "R", "name": "B", "type": "Vector", "times": [0],)"
+                  R"( "values": [1, "-inf", 2]},)"
+                  R"( {"bone": "R", "name": "C", "type": "Int", "times": ["inf"], "values": [1]},)"
+                  R"( {"bone": "R", "name": "D", "type": "Transform", "times": [0],)"
+                  R"( "values": [0, 0, 0, 0, 0, 0, 0, 1, 1, 1]}])",
+                  0, 4));
+
+        // 글의 길이는 클립 안에 남는 것만 본다.
+        StringBuilder<256> json(allocator);
+        const auto addText = [&](usize bytes) noexcept {
+            for (usize index = 0; index < bytes; ++index) {
+                if (!json.TryAppend("x")) {
+                    return false;
+                }
+            }
+
+            return true;
+        };
+        REQUIRE(json.TryAppend(
+                    R"([{"bone": "R", "name": "A", "type": "Text", "times": [0], "values": [")") &&
+                addText(ClipMaxAttributeTextBytes) &&
+                json.TryAppend(R"("]}, {"bone": "R", "name": "B", "type": "Text", "times": [0],)"
+                               R"( "values": [")") &&
+                addText(ClipMaxAttributeTextBytes + 1) &&
+                json.TryAppend(R"("]}, {"bone": "R", "name": "C", "type": "Text",)"
+                               R"( "times": [-2, -1], "values": [")") &&
+                addText(ClipMaxAttributeTextBytes + 1) && json.TryAppend(R"(", "ok"]}])"));
+        CHECK(count(json.View(), 2, 1));
+
+        json.Clear();
+        REQUIRE(json.TryAppend("["));
+        for (uint32 index = 0; index < ClipMaxAttributes + 2; ++index) {
+            REQUIRE(json.TryAppendFormat(
+                R"({}{{"bone": "R", "name": "A{}", "type": "Int", "times": [0], "values": [1]}})",
+                StringView(index == 0 ? "" : ","), index));
+        }
+
+        REQUIRE(json.TryAppend("]"));
+        CHECK(count(json.View(), ClipMaxAttributes, 2));
+
+        // 이름은 ASCII 대소문자를 가리지 않는다. 타입이 다르면 다른 속성이다.
+        CHECK(count(R"([{"bone": "R", "name": "A", "type": "Int", "times": [0], "values": [1]},)"
+                    R"( {"bone": "R", "name": "A", "type": "Float", "times": [0], "values": [1]}])",
+                    2, 0));
+        const JsonEdit twice[] = {
+            {"data.attributes",
+             R"([{"bone": "R", "name": "Ab", "type": "Int", "times": [0], "values": [1]},)"
+             R"( {"bone": "r", "name": "aB", "type": "Int", "times": [0], "values": [1]}])"}};
+        Attempt rejected(allocator);
+        Run(env, allocator, golden, twice, rejected);
+        CHECK(rejected.error == ErrorCode::CorruptData &&
+              rejected.failure.code == AssetDiagnosticCode::CorruptBundle &&
+              rejected.failure.detail == 1);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 속성을 읽는 모든 할당 위치에서 OutOfMemory로 끝난다.
+TEST(UnrealExchange_AnimationAttributeAllocationFailures) {
+    SystemAllocator allocator;
+    {
+        MeshEnv env(allocator);
+        REQUIRE(env.registered);
+        Golden golden(allocator);
+        REQUIRE(OpenGolden(allocator, golden));
+        const JsonEdit edits[] = {
+            {"data.attributes",
+             R"([{"bone": "R", "name": "A", "type": "Float", "times": [0, 2], "values": [1, 2]},)"
+             R"( {"bone": "R", "name": "B", "type": "Int", "times": [0], "values": [1]},)"
+             R"( {"bone": "R", "name": "C", "type": "Text", "times": [0], "values": ["t"]}])"}};
+        EditedAsset edited(allocator);
+        REQUIRE(Edit(allocator, golden.bundle.Assets()[golden.clip], golden.blobs.View(), edits,
+                     edited));
+        const ExchangeAnimationClipInput input{&edited.asset, edited.blobs.View(), nullptr,
+                                               &env.objects, env.access};
+        test::NFailAllocator failing(allocator);
+        uint32 failures = 0;
+        for (uint64 attempt = 1;; ++attempt) {
+            ExchangeAnimationClip clip(failing);
+            ExchangeMeshFailure failure;
+            failing.FailOnAttempt(attempt);
+            auto built = clip.Build(input, failure);
+            failing.DisableFailure();
+            if (built) {
+                CHECK(clip.Spec().attributes.Size() == 3);
+                break;
+            }
+
+            REQUIRE(built.Error() == ErrorCode::OutOfMemory);
+            ++failures;
+        }
+
+        // 적어도 시각 셋, 값 셋, 두 목록이다.
+        CHECK(failures >= 8);
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);

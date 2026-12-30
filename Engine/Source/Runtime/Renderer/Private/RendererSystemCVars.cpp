@@ -12,6 +12,7 @@
 #include "IndirectQualityCVars.h"
 #include "RadiaCVars.h"
 #include "RaySceneCVars.h"
+#include "IdleMovableShadowCVars.h"
 #include "RayShadowCVars.h"
 #include "PathTracingCVars.h"
 #include "RayTracedGiCVars.h"
@@ -169,7 +170,8 @@ constinit CVar<int32> PolyteLoadAllPagesVar =
 constinit CVar<float> PolyteMaxPixelsPerEdgeVar =
     cvar::Var("render.polyte.max_pixels_per_edge", PolyteSettings{}.maxPixelsPerEdge)
         .Help("Triangle edge length in pixels that Polyte aims for. Smaller values keep more "
-              "detail and draw more triangles (UE r.Nanite.MaxPixelsPerEdge).")
+              "detail and draw more triangles (UE r.Nanite.MaxPixelsPerEdge). Radia cards "
+              "always use 1.")
         .Range(0.05f, 64.0f);
 
 constinit CVar<float> PolyteMinPixelsPerEdgeHardwareVar =
@@ -332,6 +334,18 @@ constinit CVar<float> ObjectPreshadowResolutionFactorVar =
         .Help("Resolution of the static shadows an object receives, as a multiple of the "
               "resolution of its own shadow (UE r.Shadow.PreShadowResolutionFactor).")
         .Range(0.0f, 8.0f);
+
+constinit CVar<int32> ObjectPreshadowFadeResolutionVar =
+    cvar::Var("render.shadow.object.preshadow_fade_resolution", 16)
+        .Help("Side in texels below which the static shadows an object receives fade out (UE "
+              "r.Shadow.PreShadowFadeResolution).")
+        .Range(1, 16384);
+
+constinit CVar<int32> ObjectPreshadowMinResolutionVar =
+    cvar::Var("render.shadow.object.preshadow_min_resolution", 8)
+        .Help("Side in texels below which an object receives no static shadow (UE "
+              "r.Shadow.MinPreShadowResolution).")
+        .Range(1, 16384);
 
 constinit CVar<float> UnbuiltDistanceVar =
     cvar::Var("render.shadow.unbuilt_distance", 200000.0f)
@@ -642,6 +656,10 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.maxObjects = static_cast<uint32>(cvars::ObjectMaxCountVar.Get());
     settings.objectMaxStationaryDistance = cvars::ObjectMaxStationaryDistanceVar.Get();
     settings.objectPreshadowResolutionFactor = cvars::ObjectPreshadowResolutionFactorVar.Get();
+    settings.objectPreshadowFadeResolution =
+        static_cast<uint32>(cvars::ObjectPreshadowFadeResolutionVar.Get());
+    settings.objectPreshadowMinResolution =
+        static_cast<uint32>(cvars::ObjectPreshadowMinResolutionVar.Get());
     settings.csmMaxCascades = static_cast<uint32>(cvars::CsmMaxCascadesVar.Get());
     settings.csmResolution = static_cast<uint32>(cvars::CsmMaxResolutionVar.Get());
     settings.maxResolution = static_cast<uint32>(cvars::MaxResolutionVar.Get());
@@ -667,6 +685,7 @@ ShadowSettings ShadowSettingsFromCVars() noexcept {
     settings.atlasMaxSize = static_cast<uint32>(cvars::AtlasMaxSizeVar.Get());
     settings.polyteLodBias = cvars::ShadowPolyteLodBiasVar.Get();
     settings.cache = ShadowCacheSettingsFromCVars();
+    settings.idleMovables = IdleMovableShadowSettingsFromCVars();
     settings.unbuilt.distance = cvars::UnbuiltDistanceVar.Get();
     settings.unbuilt.cascades = static_cast<uint32>(cvars::UnbuiltCascadesVar.Get());
     settings.unbuilt.previewInGame = cvars::UnbuiltPreviewInGameVar.Get() != 0;
@@ -702,6 +721,10 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         return registered;
     }
 
+    if (auto registered = RegisterIdleMovableShadowCVars(context); !registered) {
+        return registered;
+    }
+
     if (auto registered = RegisterRayShadowCVars(context); !registered) {
         return registered;
     }
@@ -728,6 +751,7 @@ Result<void> RegisterRendererSystemCVars(config::ConfigContext& context) noexcep
         cvars::ObjectTransitionScaleVar, cvars::ObjectCastDistanceScaleVar,
         cvars::ObjectCastDistanceMinVar, cvars::ObjectMaxCountVar,
         cvars::ObjectMaxStationaryDistanceVar, cvars::ObjectPreshadowResolutionFactorVar,
+        cvars::ObjectPreshadowFadeResolutionVar, cvars::ObjectPreshadowMinResolutionVar,
         cvars::UnbuiltDistanceVar, cvars::UnbuiltCascadesVar, cvars::UnbuiltPreviewInGameVar,
         cvars::CsmMaxCascadesVar, cvars::CsmMaxResolutionVar, cvars::MaxResolutionVar,
         cvars::MinResolutionVar, cvars::FadeResolutionVar, cvars::FadeExponentVar,

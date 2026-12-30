@@ -1,6 +1,8 @@
 #include "TextureSelfTest.h"
 #include "SandboxShaders.h"
+#include "TextureBench.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
 #include <Platform/Memory.h>
 #include <stdio.h>
@@ -27,11 +29,6 @@ void Check(bool condition, const char* what) noexcept {
     }
 }
 
-void PrintLastError(Device& device) noexcept {
-    printf("    %.*s\n", static_cast<int>(device.LastError().ByteCount()),
-           device.LastError().Data());
-}
-
 bool Near(uint8 actual, int expected) noexcept {
     const int delta = static_cast<int>(actual) - expected;
     return delta <= ColorTolerance && delta >= -ColorTolerance;
@@ -50,82 +47,6 @@ void FillBytes(Span<uint8> bytes, uint32 seed) noexcept {
         bytes[index] = static_cast<uint8>(state >> 24);
     }
 }
-
-// --- 셰이더 ---
-// 정점 버퍼 없이 화면을 덮는 삼각형이다. 픽셀 셰이더는 대상의 열(x)로 읽을 자리를 고른다.
-
-// 셰이더는 FullScreen.rsf·Texture.rsf다(텍스처 slot은 값 1에서 이름으로 찾는다).
-
-// 대상 하나와 파이프라인 하나로 텍스처를 그려 대상 픽셀을 읽는다(대상은 columns × 1 RGBA8Unorm).
-struct Bench {
-    Device* device = nullptr;
-    TextureHandle target;
-    PipelineHandle pipeline;
-    // PS 텍스처 slot이다(값 1 위치).
-    uint32 slot = MaxResourceSlots;
-    uint32 columns = 0;
-    uint8 pixels[16 * 4] = {};
-
-    bool Initialize(Device& owner, uint32 width, const shaders::ShaderTypeDesc& pixel,
-                    const char* texture) noexcept {
-        device = &owner;
-        columns = width;
-        TextureDesc desc;
-        desc.width = width;
-        desc.height = 1;
-        desc.format = PixelFormat::RGBA8Unorm;
-        desc.usage = TextureUsage::RenderTarget;
-        auto created = owner.CreateTexture(desc, {});
-        PipelineDesc pipelineDesc;
-        slot = shaders::TextureSlot(pixel, texture);
-        pipelineDesc.colorFormats[0] = PixelFormat::RGBA8Unorm;
-        auto made =
-            shaders::CreateGraphicsPipeline(owner, shaders::FullScreenVS, pixel, pipelineDesc);
-        if (created) {
-            target = created.Value();
-        }
-        if (made) {
-            pipeline = made.Value();
-        }
-        if (!created || !made) {
-            PrintLastError(owner);
-        }
-        return created.IsOk() && made.IsOk();
-    }
-
-    // texture를 묶어 그리고 대상 전체를 pixels에 읽는다. before가 비어 있지 않으면 그리기 전에 그
-    // 전이 목록을 낸다.
-    bool Render(TextureHandle texture, Span<const ResourceTransition> before = {}) noexcept {
-        auto frame = device->BeginOffscreen(target, {});
-        if (!frame) {
-            return false;
-        }
-        if (!before.IsEmpty()) {
-            frame.Value()->Transition(before);
-        }
-        frame.Value()->SetPipeline(pipeline);
-        frame.Value()->SetTexture(ShaderStage::Pixel, slot, texture);
-        frame.Value()->Draw(3);
-        return device->EndFrame().IsOk() &&
-               device->ReadPixels(target, Span<uint8>(pixels, columns * 4)).IsOk();
-    }
-
-    const uint8* Pixel(uint32 column) const noexcept {
-        return pixels + column * 4;
-    }
-
-    void Release() noexcept {
-        if (device == nullptr) {
-            return;
-        }
-        if (!pipeline.IsNull()) {
-            device->Retire(pipeline);
-        }
-        if (!target.IsNull()) {
-            device->Retire(target);
-        }
-    }
-};
 
 // 차원 시험 RGBA8 텍스처 설정이다.
 TextureDesc ColorDesc(TextureDimension dimension, uint32 arraySize, uint32 depth,
@@ -219,7 +140,7 @@ void RunArray(Device& device, Allocator& allocator) noexcept {
     RunRoundTrip(device, texture.Value(), desc, data.View(), "2D array", allocator);
 
     // mip 1은 위 갱신으로 바뀌었으므로 mip 0만 셰이더로 본다.
-    Bench bench;
+    TextureBench bench;
     if (bench.Initialize(device, Layers, shaders::TextureArrayPS, "Layers")) {
         Check(bench.Render(texture.Value()), "2D array draw");
         for (uint32 layer = 0; layer < Layers; ++layer) {
@@ -286,7 +207,7 @@ void RunVolume(Device& device, Allocator& allocator) noexcept {
         return;
     }
     RunRoundTrip(device, texture.Value(), desc, data.View(), "3D", allocator);
-    Bench bench;
+    TextureBench bench;
     if (bench.Initialize(device, Extent, shaders::TextureVolumePS, "Volume")) {
         Check(bench.Render(texture.Value()), "3D draw");
         for (uint32 z = 0; z < Extent; ++z) {
@@ -303,7 +224,7 @@ void RunVolume(Device& device, Allocator& allocator) noexcept {
     slab.width = 1;
     slab.height = 1;
     const uint8 texels[8] = {255, 0, 0, 255, 0, 255, 0, 255};
-    Bench address;
+    TextureBench address;
     if (!address.Initialize(device, 1, shaders::TextureAddressWPS, "Wrapped")) {
         Check(false, "W address bench resources are created");
         return;
@@ -339,7 +260,7 @@ void RunSetSampler(Device& device) noexcept {
     slab.width = 2;
     slab.height = 1;
     const uint8 texels[16] = {255, 0, 0, 255, 255, 0, 200, 255, 0, 255, 0, 255, 0, 255, 200, 255};
-    Bench bench;
+    TextureBench bench;
     if (!bench.Initialize(device, 1, shaders::TextureAddressWPS, "Wrapped")) {
         Check(false, "SetTextureSampler bench resources are created");
         return;
@@ -461,7 +382,7 @@ void RunCube(Device& device, Allocator& allocator) noexcept {
     FillCubeFaces(faces, 1);
     auto cube = device.CreateTexture(small, Span<const uint8>(faces, sizeof(faces)));
     Check(cube.IsOk(), "2x2 cube texture is created");
-    Bench bench;
+    TextureBench bench;
     if (cube && bench.Initialize(device, 12, shaders::TextureCubePS, "Cube")) {
         Check(bench.Render(cube.Value()), "cube draw");
         for (uint32 face = 0; face < CubeFaceCount; ++face) {
@@ -509,7 +430,7 @@ void RunCubeArray(Device& device, Allocator& allocator) noexcept {
     FillCubeFaces(faces, Cubes);
     auto cubes = device.CreateTexture(desc, Span<const uint8>(faces, sizeof(faces)));
     Check(cubes.IsOk(), "2x2 cube array texture is created");
-    Bench bench;
+    TextureBench bench;
     if (cubes &&
         bench.Initialize(device, Cubes * CubeFaceCount, shaders::TextureCubeArrayPS, "Cubes")) {
         Check(bench.Render(cubes.Value()), "cube array draw");
@@ -568,7 +489,7 @@ void RunSwizzle(Device& device) noexcept {
     }
 
     Check(swizzled.IsOk(), "swizzled texture is created");
-    Bench bench;
+    TextureBench bench;
     if (!swizzled || !bench.Initialize(device, 1, shaders::TextureLoadPS, "Source")) {
         if (swizzled) {
             device.Retire(swizzled.Value());
@@ -625,7 +546,7 @@ void RunCompare(Device& device) noexcept {
         printf("  [NOT RUN] %s textures: D32Float is not sampled on this device\n", backendName);
         return;
     }
-    Bench bench;
+    TextureBench bench;
     if (!bench.Initialize(device, 2, shaders::TextureComparePS, "Shadow")) {
         Check(false, "comparison bench resources are created");
         return;
@@ -697,15 +618,22 @@ void RunFilters(Device& device) noexcept {
 }
 
 // staging 업로드: 배열·cube·3D의 mip 하나를 staging(offset 0과 512)에서 올리고 ReadTexture로
-// 대조한다. 3D 64×4×4 RGBA8은 행이 256 byte라 D3D12가 staging에서 바로 복사하는 footprint 경로를,
-// 배열·cube는 ring 경로(D3D12)와 layerCount 복사(Vulkan)를 탄다.
+// 대조한다. 행이 256 byte인 폭 64의 3D와 2D 배열은 D3D12가 staging에서 바로 복사하는 경로를 탄다
+// (배열은 slice마다 복사 하나다). 작은 배열·cube는 ring 경로(D3D12)와 layerCount 복사(Vulkan)를,
+// 높이가 1인 폭 64 배열은 slice의 시작이 512 byte 정렬에서 어긋나 ring 경로를 탄다.
 void RunStagingUploads(Device& device, Allocator& allocator) noexcept {
-    TextureDesc descs[3] = {ColorDesc(TextureDimension::Texture2DArray, 3, 1, 2),
-                            ColorDesc(TextureDimension::TextureCube, 1, 1, 2),
-                            ColorDesc(TextureDimension::Texture3D, 1, 4, 1)};
+    constexpr uint32 KindCount = 5;
+    TextureDesc descs[KindCount] = {ColorDesc(TextureDimension::Texture2DArray, 3, 1, 2),
+                                    ColorDesc(TextureDimension::TextureCube, 1, 1, 2),
+                                    ColorDesc(TextureDimension::Texture3D, 1, 4, 1),
+                                    ColorDesc(TextureDimension::Texture2DArray, 3, 1, 1),
+                                    ColorDesc(TextureDimension::Texture2DArray, 3, 1, 1)};
     descs[2].width = 64;
-    const char* labels[3] = {"2D array", "cube", "3D"};
-    for (uint32 kind = 0; kind < 3; ++kind) {
+    descs[3].width = 64;
+    descs[4].width = 64;
+    descs[4].height = 1;
+    const char* labels[KindCount] = {"2D array", "cube", "3D", "wide 2D array", "one row 2D array"};
+    for (uint32 kind = 0; kind < KindCount; ++kind) {
         const TextureDesc& desc = descs[kind];
         if (desc.dimension == TextureDimension::Texture3D &&
             !HasPixelFormatCaps(device.GetPixelFormatCaps(desc.format),
@@ -757,6 +685,308 @@ void RunStagingUploads(Device& device, Allocator& allocator) noexcept {
         }
         device.Retire(texture.Value());
     }
+}
+
+// mip 복사 시험의 텍스처 하나다. 전체 사슬은 width×height에서 시작하는 mipLevels개다. 블록 압축은
+// 1×1까지 두어 블록보다 작은 mip도 복사한다.
+struct MipCopyCase {
+    const char* label;
+    TextureDimension dimension;
+    PixelFormat format;
+    uint32 width;
+    uint32 height;
+    uint32 arraySize;
+    uint32 depth;
+    uint32 mipLevels;
+};
+
+// 전체 사슬에서 위 mip skipped개를 뺀 텍스처다(내용은 나중에 채운다).
+TextureDesc MipCopyDesc(const MipCopyCase& value, uint32 skipped) noexcept {
+    TextureDesc desc = ColorDesc(value.dimension, value.arraySize, MipExtent(value.depth, skipped),
+                                 value.mipLevels - skipped);
+    desc.width = MipExtent(value.width, skipped);
+    desc.height = MipExtent(value.height, skipped);
+    desc.format = value.format;
+    desc.deferredContents = true;
+    return desc;
+}
+
+// texture의 mip마다 읽어 전체 사슬 data의 mip(firstMip부터)과 비교한다.
+bool MipsMatch(Device& device, TextureHandle texture, const TextureDesc& desc, const uint8* data,
+               Allocator& allocator) noexcept {
+    usize offset = 0;
+    for (uint32 mip = 0; mip < desc.mipLevels; ++mip) {
+        const usize bytes = static_cast<usize>(TextureMipBytes(desc, mip));
+        Array<uint8> read(allocator);
+        if (!read.TryResize(bytes) || !device.ReadTexture(texture, mip, 0, read.View())) {
+            PrintLastError(device);
+            return false;
+        }
+        if (platform::MemoryCompare(read.Data(), data + offset, bytes) != 0) {
+            return false;
+        }
+        offset += bytes;
+    }
+    return true;
+}
+
+// 텍스처 스트리밍의 mip 올림·내림이다(TextureStreaming 5.6절). 작은 텍스처의 mip을 큰 텍스처로
+// 복사하고 새 mip은 staging에서 올린 뒤 작은 것을 바로 Retire한다. 내림은 큰 것의 꼬리만 새
+// 텍스처로 복사한다. 두 결과의 모든 mip이 원 데이터와 같아야 한다.
+void RunMipCopy(Device& device, const MipCopyCase& value, Allocator& allocator) noexcept {
+    char what[160];
+    const TextureDesc full = MipCopyDesc(value, 0);
+    const TextureDesc half = MipCopyDesc(value, 1);
+    const TextureDesc tail = MipCopyDesc(value, 2);
+    const usize top = static_cast<usize>(TextureMipBytes(full, 0));
+    const usize middle = static_cast<usize>(TextureMipBytes(full, 1));
+    const usize last = static_cast<usize>(TextureDataBytes(full)) - top - middle;
+    Array<uint8> data(allocator);
+    if (!data.TryResize(top + middle + last)) {
+        Check(false, "mip copy data allocation");
+        return;
+    }
+    FillBytes(data.View(), 77 + static_cast<uint32>(value.dimension));
+    const bool compressed = GetPixelFormatInfo(value.format).kind == PixelFormatKind::Compressed;
+    const bool solid = value.format == PixelFormat::BC1Unorm;
+    if (solid) {
+        // 셋째 mip부터는 블록 모두가 한 색(순수한 초록, RGB565 0x07e0)인 BC1이다. 압축 텍스처를
+        // 읽지 못하는 backend(OpenGL ES)도 그려서 확인한다.
+        for (usize block = top + middle; block < data.Size(); block += 8) {
+            const uint8 green[8] = {0xe0, 0x07, 0xe0, 0x07, 0, 0, 0, 0};
+            platform::MemoryCopy(data.Data() + block, green, sizeof(green));
+        }
+    }
+
+    const uint64 validationBefore = device.ValidationErrorCount();
+    auto rejected = device.CreateTexture(full, data.View());
+    Check(!rejected && rejected.Error() == ErrorCode::InvalidArgument,
+          "deferred contents with initial pixels is InvalidArgument");
+    TextureDesc initialized = half;
+    initialized.deferredContents = false;
+    auto small = device.CreateTexture(initialized, data.View().Slice(top, middle + last));
+    auto grown = device.CreateTexture(full, {});
+    auto shrunk = device.CreateTexture(tail, {});
+    auto staging = device.AcquireStaging(top);
+    snprintf(what, sizeof(what), "%s mip copy resources are created", value.label);
+    Check(small.IsOk() && grown.IsOk() && shrunk.IsOk() && staging.IsOk(), what);
+    if (!small || !grown || !shrunk || !staging) {
+        PrintLastError(device);
+        return;
+    }
+
+    // 규칙 위반은 아무것도 쌓지 않는다.
+    snprintf(what, sizeof(what), "%s mip copy rejects bad ranges", value.label);
+    auto same = device.CopyTextureMips(grown.Value(), 1, grown.Value(), 1, 1);
+    auto size = device.CopyTextureMips(grown.Value(), 0, small.Value(), 0, 1);
+    auto range = device.CopyTextureMips(grown.Value(), 1, small.Value(), 0, value.mipLevels);
+    Check(!same && same.Error() == ErrorCode::InvalidArgument && !size &&
+              size.Error() == ErrorCode::InvalidArgument && !range &&
+              range.Error() == ErrorCode::InvalidArgument,
+          what);
+
+    // 앞 프레임이 원본을 셰이더 읽기가 아닌 상태로 두었어도 복사한다.
+    TextureBench states;
+    if (value.dimension == TextureDimension::Texture2D && !compressed) {
+        ResourceTransition transition;
+        transition.texture = small.Value();
+        transition.before = ResourceAccess::SrvGraphics;
+        transition.after = ResourceAccess::CopySource;
+        snprintf(what, sizeof(what), "%s source is left in the copy state", value.label);
+        Check(states.Initialize(device, 1, shaders::TextureLoadPS, "Source") &&
+                  states.SubmitTransition(transition),
+              what);
+    }
+
+    platform::MemoryCopy(staging.Value().data, data.Data(), top);
+    auto uploaded = device.UploadTextureFromStaging(grown.Value(), 0, staging.Value().handle, 0);
+    device.ReleaseStaging(staging.Value().handle);
+    auto copied = device.CopyTextureMips(grown.Value(), 1, small.Value(), 0, half.mipLevels);
+    device.Retire(small.Value());
+    // 같은 묶음 안에서 방금 쓴 텍스처를 원본으로 다시 읽는다(호출 순서대로 실행된다).
+    auto lowered = device.CopyTextureMips(shrunk.Value(), 0, grown.Value(), 2, tail.mipLevels);
+    snprintf(what, sizeof(what), "%s mips are copied", value.label);
+    Check(uploaded.IsOk() && copied.IsOk() && lowered.IsOk(), what);
+    if (!uploaded || !copied || !lowered) {
+        PrintLastError(device);
+    }
+
+    if (!compressed || device.Info().backend != Backend::OpenGL) {
+        snprintf(what, sizeof(what), "%s grown texture holds every mip", value.label);
+        Check(MipsMatch(device, grown.Value(), full, data.Data(), allocator), what);
+        snprintf(what, sizeof(what), "%s shrunk texture holds the last mips", value.label);
+        Check(MipsMatch(device, shrunk.Value(), tail, data.Data() + top + middle, allocator), what);
+    }
+
+    if (value.dimension == TextureDimension::Texture2D && (!compressed || solid)) {
+        // 셰이더도 복사한 mip을 읽는다(texel (1, 1)).
+        const uint8 green[4] = {0, 255, 0, 255};
+        const uint8* expected = solid ? green : data.Data() + top + middle + (tail.width + 1) * 4;
+        TextureBench bench;
+        snprintf(what, sizeof(what), "%s shrunk texture draws the copied mip", value.label);
+        Check(bench.Initialize(device, 1, shaders::TextureLoadPS, "Source") &&
+                  bench.Render(shrunk.Value()) &&
+                  NearColor(bench.Pixel(0), expected[0], expected[1], expected[2], expected[3]),
+              what);
+        bench.Release();
+
+        // 큰 텍스처도 mip마다 texel (0, 0)을 그려 본다. mip 0은 staging에서, 나머지는 복사로 왔다.
+        // 압축 텍스처를 읽지 못하는 backend는 이것으로만 확인한다.
+        TextureBench mips;
+        snprintf(what, sizeof(what), "%s grown texture draws every mip", value.label);
+        bool same = mips.Initialize(device, value.mipLevels, shaders::TextureLoadMipPS, "Source") &&
+                    mips.Render(grown.Value());
+        usize offset = 0;
+        for (uint32 mip = 0; same && mip < value.mipLevels; ++mip) {
+            // 처음 두 mip의 블록은 색을 정하지 않았다.
+            const uint8* texel = solid ? green : data.Data() + offset;
+            same = (solid && mip < 2) ||
+                   NearColor(mips.Pixel(mip), texel[0], texel[1], texel[2], texel[3]);
+            offset += static_cast<usize>(TextureMipBytes(full, mip));
+        }
+
+        Check(same, what);
+        mips.Release();
+    }
+
+    states.Release();
+    snprintf(what, sizeof(what), "%s mip copies raise no validation error", value.label);
+    Check(device.ValidationErrorCount() == validationBefore, what);
+    device.Retire(grown.Value());
+    device.Retire(shrunk.Value());
+}
+
+void RunMipCopies(Device& device, Allocator& allocator) noexcept {
+    const MipCopyCase cases[] = {
+        {"2D", TextureDimension::Texture2D, PixelFormat::RGBA8Unorm, 16, 16, 1, 1, 3},
+        {"2D array", TextureDimension::Texture2DArray, PixelFormat::RGBA8Unorm, 16, 16, 3, 1, 3},
+        {"cube", TextureDimension::TextureCube, PixelFormat::RGBA8Unorm, 16, 16, 1, 1, 3},
+        {"3D", TextureDimension::Texture3D, PixelFormat::RGBA8Unorm, 16, 16, 1, 8, 3},
+        {"BC1 2D", TextureDimension::Texture2D, PixelFormat::BC1Unorm, 16, 16, 1, 1, 5},
+        {"BC1 2D array", TextureDimension::Texture2DArray, PixelFormat::BC1Unorm, 16, 16, 3, 1, 5},
+        {"BC1 cube", TextureDimension::TextureCube, PixelFormat::BC1Unorm, 16, 16, 1, 1, 5},
+        {"BC1 3D", TextureDimension::Texture3D, PixelFormat::BC1Unorm, 16, 16, 1, 8, 5},
+        // 한 변이 먼저 1이 된다. 가로와 세로를 바꿔 쓰면 여기서 드러난다.
+        {"wide 2D", TextureDimension::Texture2D, PixelFormat::RGBA8Unorm, 32, 8, 1, 1, 6},
+        {"tall 3D", TextureDimension::Texture3D, PixelFormat::RGBA8Unorm, 8, 32, 1, 4, 6},
+        {"wide BC1 2D", TextureDimension::Texture2D, PixelFormat::BC1Unorm, 32, 16, 1, 1, 6},
+        {"tall BC7 2D", TextureDimension::Texture2D, PixelFormat::BC7Unorm, 16, 32, 1, 1, 6},
+        {"wide ETC2 2D", TextureDimension::Texture2D, PixelFormat::ETC2RGBA8Unorm, 32, 16, 1, 1, 6},
+        {"wide ASTC 2D", TextureDimension::Texture2D, PixelFormat::ASTC4x4Unorm, 32, 16, 1, 1, 6},
+        // 블록이 2의 거듭제곱이 아니라 mip이 블록에 맞지 않는다.
+        {"ASTC 6x6 2D", TextureDimension::Texture2D, PixelFormat::ASTC6x6Unorm, 32, 16, 1, 1, 6}};
+    for (const MipCopyCase& value : cases) {
+        const TextureDesc desc = MipCopyDesc(value, 0);
+        if (HasPixelFormatCaps(device.GetPixelFormatCaps(value.format),
+                               RequiredPixelFormatCaps(desc))) {
+            RunMipCopy(device, value, allocator);
+        }
+    }
+}
+
+// 장치가 센 메모리가 할당 크기를 물은 답과 같고, 놓은 것은 GPU가 다 쓴 뒤에 빠지는지 본다
+// (Docs/Design/TextureStreaming 5.10.1절).
+void RunDeviceMemory(Device& device) noexcept {
+    const auto settle = [&device]() noexcept {
+        const bool idle = device.WaitIdle().IsOk();
+        device.ReclaimCompleted();
+        return idle;
+    };
+    Check(settle(), "device memory starts idle");
+    const DeviceMemoryUsage before = device.QueryMemoryUsage();
+    Check(before.streamedTextureBytes >= before.retiringStreamedBytes,
+          "retiring memory is part of the streamed memory");
+    const uint64 budget = device.QueryMemoryBudget();
+    printf("  device memory: streamed %llu, other %llu, budget %llu bytes\n",
+           static_cast<unsigned long long>(before.streamedTextureBytes),
+           static_cast<unsigned long long>(before.otherBytes),
+           static_cast<unsigned long long>(budget));
+    Check(device.Info().backend == Backend::OpenGL || budget != 0, "the memory budget is known");
+
+    for (const bool isStreamed : {true, false}) {
+        const char* kind = isStreamed ? "streamed" : "other";
+        char what[160];
+        TextureDesc desc;
+        desc.width = 256;
+        desc.height = 256;
+        desc.format = PixelFormat::RGBA8Unorm;
+        desc.mipLevels = 9;
+        desc.deferredContents = true;
+        desc.isStreamed = isStreamed;
+        const auto asked = device.TextureAllocationBytes(desc);
+        const uint64 data = TextureDataBytes(desc);
+        snprintf(what, sizeof(what), "%s texture allocation covers its data or is unsupported",
+                 kind);
+        Check(asked ? asked.Value() >= data : asked.Error() == ErrorCode::Unsupported, what);
+        const uint64 bytes = asked ? asked.Value() : data;
+        const DeviceMemoryUsage start = device.QueryMemoryUsage();
+        auto texture = device.CreateTexture(desc, {});
+        snprintf(what, sizeof(what), "%s texture for the memory check is created", kind);
+        Check(texture.IsOk(), what);
+        if (!texture) {
+            PrintLastError(device);
+            continue;
+        }
+
+        const DeviceMemoryUsage made = device.QueryMemoryUsage();
+        snprintf(what, sizeof(what), "%s texture adds its allocation", kind);
+        Check(made.streamedTextureBytes - start.streamedTextureBytes == (isStreamed ? bytes : 0) &&
+                  made.otherBytes - start.otherBytes == (isStreamed ? 0 : bytes),
+              what);
+        device.Retire(texture.Value());
+        const DeviceMemoryUsage retired = device.QueryMemoryUsage();
+        snprintf(what, sizeof(what), "%s texture stays counted until the GPU is done", kind);
+        Check(retired.streamedTextureBytes == made.streamedTextureBytes &&
+                  retired.otherBytes == made.otherBytes &&
+                  retired.retiringStreamedBytes - start.retiringStreamedBytes ==
+                      (isStreamed ? bytes : 0),
+              what);
+        snprintf(what, sizeof(what), "%s texture memory is returned", kind);
+        Check(settle(), what);
+        const DeviceMemoryUsage freed = device.QueryMemoryUsage();
+        Check(freed.streamedTextureBytes == start.streamedTextureBytes &&
+                  freed.retiringStreamedBytes == 0 && freed.otherBytes == start.otherBytes,
+              what);
+    }
+
+    TextureDesc wrong;
+    wrong.width = 0;
+    const auto refused = device.TextureAllocationBytes(wrong);
+    Check(!refused && (refused.Error() == ErrorCode::InvalidArgument ||
+                       refused.Error() == ErrorCode::Unsupported),
+          "the allocation size of a wrong texture is refused");
+}
+
+// 만들 수 없을 만큼 큰 텍스처의 실패가 OutOfMemory이고 장치는 살아 있는지 본다. 스트리밍이 이
+// 오류로 풀을 줄인다(Docs/Design/TextureStreaming 5.10.5·5.10.7절). 하드웨어 장치에서는 드라이버가
+// 화면까지 멈출 수 있어 소프트웨어 장치에서만 한다.
+void RunTextureTooLarge(Device& device) noexcept {
+    const DeviceInfo info = device.Info();
+    if (!info.software || (info.backend != Backend::D3D12 && info.backend != Backend::D3D11)) {
+        return;
+    }
+
+    // 4 TiB다. API가 받는 크기 안에서 어느 기계의 메모리보다도 크다.
+    TextureDesc desc;
+    desc.dimension = TextureDimension::Texture2DArray;
+    desc.width = 16384;
+    desc.height = 16384;
+    desc.arraySize = 1024;
+    desc.format = PixelFormat::RGBA32Float;
+    desc.mipLevels = 1;
+    desc.deferredContents = true;
+    desc.isStreamed = true;
+    const DeviceMemoryUsage before = device.QueryMemoryUsage();
+    auto texture = device.CreateTexture(desc, {});
+    Check(!texture && texture.Error() == ErrorCode::OutOfMemory,
+          "a texture larger than any memory fails with OutOfMemory");
+    if (texture) {
+        device.Retire(texture.Value());
+    }
+
+    Check(!device.IsLost(), "running out of memory does not lose the device");
+    Check(device.QueryMemoryUsage().streamedTextureBytes == before.streamedTextureBytes,
+          "a texture that was not created is not counted");
 }
 
 // 블록 압축(BC1) 배열·cube·3D 왕복이다. OpenGL ES는 블록 압축 텍스처를 읽지 못한다(ReadTexture
@@ -817,7 +1047,7 @@ void RunSwizzleIsolation(Device& device) noexcept {
     if (!device.Caps().features.textureViewSwizzle) {
         return;
     }
-    Bench bench;
+    TextureBench bench;
     if (!bench.Initialize(device, 1, shaders::TextureLoadPS, "Source")) {
         Check(false, "swizzle isolation bench resources are created");
         return;
@@ -882,7 +1112,7 @@ void RunCompareLinear(Device& device) noexcept {
     if (!HasPixelFormatCaps(device.GetPixelFormatCaps(format), PixelFormatCaps::Sampled)) {
         return;
     }
-    Bench bench;
+    TextureBench bench;
     if (!bench.Initialize(device, 1, shaders::TextureCompareLinearPS, "Shadow")) {
         Check(false, "PCF bench resources are created");
         return;
@@ -929,6 +1159,9 @@ uint32 RunTextureChecks(const char* name, Device& device, Allocator& allocator) 
     RunCube(device, allocator);
     RunCubeArray(device, allocator);
     RunStagingUploads(device, allocator);
+    RunMipCopies(device, allocator);
+    RunDeviceMemory(device);
+    RunTextureTooLarge(device);
     RunCompressed(device, allocator);
     RunSwizzle(device);
     RunSwizzleIsolation(device);

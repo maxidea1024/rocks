@@ -23,14 +23,17 @@ public:
           sources_(*gpu.allocator_), dispatches_(*gpu.allocator_) {
     }
 
-    Result<bool> PlanOpacity(const SceneGpuFrame& frame, const RayOpacityJob& job,
-                             const RenderMesh* mesh,
-                             Array<ImportedBuffer>& imported) noexcept override;
+    uint64 OpacityTextures(const SceneGpuFrame& frame, RenderMaterialId material) noexcept override;
+    Result<RayOpacityPlan> PlanOpacity(const SceneGpuFrame& frame, const RayOpacityJob& job,
+                                       const RenderMesh* mesh,
+                                       Array<ImportedBuffer>& imported) noexcept override;
     Result<void> AddOpacityPass(const SceneGpuFrame& frame, GraphBufferView output,
                                 uint32& completed) noexcept override;
 
 private:
+    // EvaluatorOf가 번호 대신 주는 값이다: 준비되는 중이거나, 쓸 셰이더가 없다.
     static constexpr uint32 NotReady = 0xFFFF'FFFFu;
+    static constexpr uint32 NoEvaluator = NotReady - 1;
 
     // 마스크를 평가하는 머티리얼 셰이더 하나다. 상수와 텍스처는 owner의 것이다.
     struct Evaluator {
@@ -52,10 +55,10 @@ private:
 
     Result<uint32> EvaluatorOf(const SceneGpuFrame& frame, RenderMaterialId id,
                                RayMeshInput input) noexcept;
-    Result<bool> PlanMesh(const SceneGpuFrame& frame, const RenderMesh& mesh,
-                          Array<ImportedBuffer>& imported, Dispatch& out) noexcept;
-    Result<bool> PlanTerrain(const SceneGpuFrame& frame, Array<ImportedBuffer>& imported,
-                             Dispatch& out) noexcept;
+    Result<RayOpacityPlan> PlanMesh(const SceneGpuFrame& frame, const RenderMesh& mesh,
+                                    Array<ImportedBuffer>& imported, Dispatch& out) noexcept;
+    Result<RayOpacityPlan> PlanTerrain(const SceneGpuFrame& frame, Array<ImportedBuffer>& imported,
+                                       Dispatch& out) noexcept;
     Result<GraphBufferView> UploadRecords(const SceneGpuFrame& frame) noexcept;
 
     RendererGpu& gpu_;

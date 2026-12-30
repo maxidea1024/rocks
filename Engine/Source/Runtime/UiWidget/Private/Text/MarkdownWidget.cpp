@@ -3,7 +3,8 @@
 
 namespace rocks::ui {
 
-MarkdownWidget::MarkdownWidget(Allocator& allocator) noexcept : allocator_(allocator) {
+MarkdownWidget::MarkdownWidget(Allocator& allocator) noexcept
+    : font_(allocator), allocator_(allocator) {
     InitDefaultClipping(WidgetClipping::ClipToBounds);
 }
 
@@ -19,6 +20,11 @@ Result<SharedPtr<Element>> MarkdownWidget::BuildElement(ObjectRegistry& objects)
         return Result<SharedPtr<Element>>::Failure(tree.Error());
     }
 
+    const auto font = ToFontStyle(font_, fontSize_);
+    if (!font) {
+        return Result<SharedPtr<Element>>::Failure(font.Error());
+    }
+
     shaper_ = tree.Value().Get().Value()->FindTextShaper(objects);
     auto view = SharedPtr<MarkdownView>::TryMake(allocator_, allocator_, shaper_);
     if (!view) {
@@ -27,7 +33,7 @@ Result<SharedPtr<Element>> MarkdownWidget::BuildElement(ObjectRegistry& objects)
     }
 
     MarkdownView& element = *view.Value();
-    auto ready = element.Initialize({.font = {.size = fontSize_}});
+    auto ready = element.Initialize({.font = font.Value()});
     if (ready) {
         // 선택·복사는 WidgetTree의 클립보드를 쓴다(28.6절).
         element.SetPlatform(tree.Value().Get().Value()->FindPlatform(objects));
@@ -71,7 +77,12 @@ Result<void> MarkdownWidget::SetFontSize(float size) noexcept {
     }
 
     if (auto live = CachedElement(); live && size != fontSize_) {
-        auto shown = StaticElementCast<MarkdownView>(*live).SetTextStyle({.font = {.size = size}});
+        const auto font = ToFontStyle(font_, size);
+        if (!font) {
+            return Result<void>::Failure(font.Error());
+        }
+
+        auto shown = StaticElementCast<MarkdownView>(*live).SetTextStyle({.font = font.Value()});
         if (!shown) {
             return shown;
         }
@@ -87,6 +98,36 @@ Result<void> MarkdownWidget::SetFontSize(float size) noexcept {
 
 float MarkdownWidget::FontSize() const noexcept {
     return fontSize_;
+}
+
+Result<void> MarkdownWidget::SetFont(const WidgetFont& font) noexcept {
+    if (font == font_) {
+        return Result<void>::Success();
+    }
+
+    const auto style = ToFontStyle(font, fontSize_);
+    if (!style) {
+        return Result<void>::Failure(style.Error());
+    }
+
+    WidgetFont copy(font_.typeface.GetAllocator());
+    if (auto copied = copy.TryAssign(font); !copied) {
+        return copied;
+    }
+
+    if (auto live = CachedElement()) {
+        auto shown = StaticElementCast<MarkdownView>(*live).SetTextStyle({.font = style.Value()});
+        if (!shown) {
+            return shown;
+        }
+    }
+
+    font_ = Move(copy);
+    return Result<void>::Success();
+}
+
+const WidgetFont& MarkdownWidget::GetFont() const noexcept {
+    return font_;
 }
 
 Result<void> MarkdownWidget::SetSelectable(bool selectable) noexcept {

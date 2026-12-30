@@ -11,6 +11,7 @@
 #include <Input/InputEvent.h>
 #include <PlatformWindow/Window.h>
 #include <PlatformWindow/WindowIconImage.h>
+#include <UiCore/ChildWindowService.h>
 #include <UiCore/FrameTime.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiCore/Rendering/UiDrawBuffer.h>
@@ -336,6 +337,21 @@ public:
     UiWindow* ActiveModalWindow() noexcept;
     // id의 모달 창이다(없거나 이미 빠졌으면 nullptr — 수명은 ActiveModalWindow와 같다).
     UiWindow* FindModalWindow(ModalWindowId id) noexcept;
+    // owner 위에 모달이 아닌 창을 연다(Docs/Design/UiToolkit 33.27절 — 규칙과 오류는
+    // ChildWindowService). owner가 이 집합의 창이 아니면 NotFound다.
+    //
+    // 사용 예(보통은 요소의 ChildWindow — 서비스 경로):
+    //   auto id = windows.AddChildWindow({.title = title, .size = {800, 500}}, content, *primary);
+    Result<ChildWindowId> AddChildWindow(ChildWindowRequest&& request,
+                                         const SharedPtr<Element>& content,
+                                         UiWindow& owner) noexcept;
+    // 자식 창을 닫는다(다음 Step 앞에서 빠지고 닫힘 알림은 부르지 않는다). 없거나 닫는 중이면
+    // NotFound다.
+    Result<void> CloseChildWindow(ChildWindowId id) noexcept;
+    // 자식 창을 앞으로 가져온다. 모달이 막고 있으면 모달을 가져온다. 오류는 위와 같다.
+    Result<void> RevealChildWindow(ChildWindowId id) noexcept;
+    // id의 자식 창이다(없거나 닫는 중이면 nullptr). 그 창이 빠지기 전까지 쓴다.
+    UiWindow* FindChildWindow(ChildWindowId id) noexcept;
     // 모달 창이 열려 있고 window가 맨 위 모달이 아니면 참이다(입력을 버린다 — UE
     // ShouldProcessUserInputMessages).
     bool IsInputBlocked(const UiWindow& window) const noexcept;
@@ -454,7 +470,9 @@ public:
     // 글꼴 언어는 이 묶음의 공급자(없으면 기본 공급자) 문맥 언어를 따른다(Docs/Design/Localization
     // 9.3절 LZ3f1 — 걸 때와 창마다 그리기 앞에서 FontText::SetCulture). 거리장 글리프 생성은
     // Step 맨 앞에서 FontText::PumpDistanceFields로 진행하고, 반영한 글리프가 있으면 그 Step에서
-    // 모든 창을 다시 그린다(Docs/Design/UiToolkit 49.2절 UO1b4).
+    // 모든 창을 다시 그린다(Docs/Design/UiToolkit 49.2절 UO1b4). 글리프가 atlas를 넘쳐 요청된
+    // 비움도 Step이 창을 배치하기 전에 한다(FontText::BeginFrame — Docs/Design/Font 13.3절). 모달
+    // 루프와 크기 조절 루프 안의 그리기는 비우지 않는다(바깥 Step이 쌓은 그리기 목록이 남아 있다).
     void SetFontText(FontText* font) noexcept;
     // 거리장으로 바뀐 글리프를 반영할 때마다 는다. 같은 글꼴로 다른 화면을 텍스처에 그리는 호스트가
     // 이 값이 달라지면 그 화면의 보관 표면을 다시 그린다(GameViewportUi::InvalidateSurfaces).
@@ -473,6 +491,15 @@ public:
     //   windows.SetFontRasterPolicySource(
     //       Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
     void SetFontRasterPolicySource(Delegate<text::FontRasterPolicy()>&& source) noexcept;
+
+    // 글리프 cache를 비울 때 쓰지 않는 face를 닫을지(ui.font.unload_face_data_on_flush)를 읽는
+    // 공급자다. 비우기 앞에서 부른다. 비면(기본) FontText 값을 바꾸지 않는다. 부르는 스레드·수명
+    // 조건은 위와 같다.
+    //
+    // 사용 예:
+    //   windows.SetFontUnloadFacesSource(
+    //       Delegate<bool()>::CreateStatic(&ReadUiFontUnloadFacesOnFlush));
+    void SetFontUnloadFacesSource(Delegate<bool()>&& source) noexcept;
 
     // 한글 줄바꿈 방식(ui.text.hangul_wrapping — 20장)을 읽는 공급자다. 창마다 그리기 앞에서 불러
     // FontText::SetHangulWrapping에 넘기고, 바뀌었으면 모든 창의 글자가 다시 줄을 나눈다. 비면
@@ -539,6 +566,9 @@ private:
     // 거리장 글리프 생성을 진행하고 반영한 글리프가 있으면 이번 Step의 모든 창을 다시 그리게 한다
     // (49.2절 UO1b4). 실패는 오류 종류가 바뀔 때 Error로 남긴다(글리프는 자리표시로 남는다).
     void PumpFontDistanceFields() noexcept;
+    // 요청된 글리프 cache 비움을 하고, 비웠으면 모든 창이 다시 셰이핑하고 그리게 한다. 쌓은 그리기
+    // 목록이 없는 자리(Step의 창 배치 전)에서만 부른다.
+    void BeginFontFrame() noexcept;
     // 모든 창의 텍스트 셰이핑을 무효로 한다(다음 측정에서 다시 셰이핑 — UE InvalidateAllWidgets).
     void InvalidateAllTextShaping() noexcept;
     // buffer에 쌓인 대상을 한 번에 제출하고 비운다(atlas 업로드는 그 앞, 프레임 진행은 그 뒤).
@@ -571,6 +601,41 @@ private:
         // 닫는 중이다(창은 다음 Step에서 빠진다 — 스택에서는 이미 없는 것으로 본다).
         bool closing = false;
     };
+
+    struct ChildEntry {
+        ChildWindowId id = 0;
+        // 창을 부수는 중이면 비어 있다. 닫힘 알림을 부르기 직전에 항목을 뺀다.
+        SlotHandle window{};
+        // 연 창과 함께 빠지는 중이면 비어 있다.
+        SlotHandle owner{};
+        Delegate<void()> onClosed{};
+        // CloseChildWindow로 닫았다. 창은 다음 Step에서 빠진다.
+        bool closing = false;
+    };
+
+    // 모달과 자식 창의 내용이 될 수 있는지다(어느 트리에도 없고 다른 창의 루트도 아니다).
+    static bool IsFreeContent(const SharedPtr<Element>& content) noexcept;
+    // owner 창의 언어로 푼 제목이다. 오류는 메모리 부족뿐이다.
+    Result<void> ResolveOwnedTitle(UiWindow& owner, const Text& title, String& out) noexcept;
+    // 창 공장이나 플랫폼으로 owner가 있는 OS 창을 만든다. 플랫폼 실패는 Error 로그를 남긴다.
+    Result<UniquePtr<platform::Window>> MakeOwnedWindow(const platform::WindowDesc& desc) noexcept;
+    // 창에 자식 창 서비스를 단다(Add).
+    Result<void> AttachChildService(UiWindow& window) noexcept;
+    // owner 좌표 beside의 옆에 논리 크기 size를 둘 바탕화면 자리다. 플랫폼이 모르면 비어 있다.
+    Optional<IntVec2> ChildPosition(const UiWindow& owner, Vec2 beside, Vec2 size) const noexcept;
+    // 닫는 중이 아닌 항목이다(없으면 nullptr).
+    ChildEntry* FindOpenChild(ChildWindowId id) noexcept;
+    // owner의 자식 창을 먼저 뺀다(OS가 owner와 함께 부수기 전에).
+    void RemoveOwnedChildren(SlotHandle owner) noexcept;
+    bool IsChildWindow(SlotHandle slot) const noexcept;
+    // slot이 자식 창이면 열린 팝업과 치던 값의 편집을 확정한다. 그 위의 자식 창이 먼저다.
+    void ConfirmChildEdits(SlotHandle slot) noexcept;
+    // 사용자가 slot을 닫으려 한다. 편집을 확정한다. 닫지 않을 창이면 요청을 지우고 거짓이다.
+    bool PrepareChildClose(SlotHandle slot) noexcept;
+    // slot이 자식 창이면 창을 부수기 전에 항목에서 떼고 연 창과 번호를 준다. 아니면 0이다. 창을
+    // 부순 뒤 FinishChildRemoval이 항목을 빼고 닫힘 알림을 준다.
+    ChildWindowId StartChildRemoval(SlotHandle slot, SlotHandle& owner) noexcept;
+    Delegate<void()> FinishChildRemoval(ChildWindowId id) noexcept;
 
     // 창에 모달 서비스를 단다(Add).
     Result<void> AttachModalService(UiWindow& window) noexcept;
@@ -657,6 +722,8 @@ private:
     Delegate<text::FontRasterPolicy()> fontRasterPolicy_;
     // 한글 줄바꿈 방식 공급자다(SetHangulWrappingSource — 비면 FontText 값을 바꾸지 않는다).
     Delegate<text::HangulWrapping()> hangulWrapping_;
+    // 비울 때 쓰지 않는 face를 닫을지의 공급자다(SetFontUnloadFacesSource).
+    Delegate<bool()> fontUnloadFaces_;
     // 접근성을 켤지의 공급자다(SetAccessibilityEnabledSource — 비면 늘 켠다).
     Delegate<bool()> accessibilityEnabled_;
     // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
@@ -697,6 +764,8 @@ private:
     // 모달 스택이다(맨 끝이 맨 위 — 41.3절).
     Array<ModalEntry> modals_;
     ModalWindowId nextModalId_ = 1;
+    Array<ChildEntry> children_;
+    ChildWindowId nextChildId_ = 1;
     WindowFactory windowFactory_;
     // 시스템 모달 task 줄, 도는 동안 끈 창, 도는 중인지, Unsupported Info를 남겼는지다(STD59).
     Array<SystemModalEntry> systemModalTasks_;

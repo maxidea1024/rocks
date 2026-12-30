@@ -16,6 +16,23 @@ internal static class MetadataActions
 
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
+    /// <summary>
+    /// MetaCompiler에 넘길 응답 파일을 쓰고 그것을 가리키는 인자(<c>@&lt;경로&gt;</c>)를 돌려준다. 한 줄에 인자 하나, UTF-8이다(MetaCompiler의
+    /// 읽기 규칙 — Docs/Design/ReflectionGeneratedSources.ko.md 6.3절). key에 넣는 인자는 파일 경로가 아니라 펼친 목록이다.
+    /// 디렉터리는 있어야 한다. 줄바꿈이 있거나 빈 인자는 이 형식으로 나타낼 수 없으므로 ArgumentException이다.
+    /// </summary>
+    public static string WriteResponseFile(string path, IEnumerable<string> arguments)
+    {
+        string[] lines = [.. arguments];
+        if (Array.Find(lines, line => line.Length == 0 || line.AsSpan().IndexOfAny('\r', '\n') >= 0) is string invalid)
+        {
+            throw new ArgumentException($"A MetaCompiler response file cannot carry an empty or multi-line argument: '{invalid}'.", nameof(arguments));
+        }
+
+        File.WriteAllText(path, string.Join('\n', lines) + "\n", new System.Text.UTF8Encoding(false));
+        return "@" + path;
+    }
+
     /// <summary>stage 루트를 자리 표시로 바꾸고 출력과 무관한 옵션(값 포함)을 뺀 인자 digest다.</summary>
     public static string ArgumentsDigest(IReadOnlyList<string> arguments, string? stage)
     {

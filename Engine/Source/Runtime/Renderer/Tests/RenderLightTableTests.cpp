@@ -818,6 +818,11 @@ TEST(RenderLightTable_SkyRecaptureFollowsLighting) {
     // 지정 cube는 그 내용의 번호를 본다.
     after.cubemapContentRevision = 1;
     CHECK(!render::SameSkyLightCapture(before, after));
+    // 같은 텍스처의 mip 수가 달라져도 다시 찍는다.
+    before.cubemapContentRevision = 1;
+    CHECK(render::SameSkyLightCapture(before, after));
+    after.cubemapMips = 1;
+    CHECK(!render::SameSkyLightCapture(before, after));
 }
 
 // 시험 12: 지정 cube sky light는 cube가 있을 때만 있고 실시간 갱신·capture 노출·capture 위치의

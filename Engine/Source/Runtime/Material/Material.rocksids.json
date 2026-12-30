@@ -251,7 +251,7 @@
       "name": "rocks::MaterialBase::textureSamplingScales",
       "id": "cdc313b42fa443b89fda7912842d2e0f",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -551,6 +551,13 @@
       "kind": "field",
       "name": "rocks::MaterialInstance::overrideToonProfile",
       "id": "c52dc978d50b49ae9ef006d842e63d20",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::MaterialInstance::overrideVirtualizedGeometry",
+      "id": "3afd31381aa240989fc79e5fe09f5fa9",
       "aliases": [],
       "retired": false
     },

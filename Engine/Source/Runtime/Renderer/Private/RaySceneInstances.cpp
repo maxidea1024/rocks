@@ -269,6 +269,11 @@ Result<void> RaySceneInstances::Update(const RenderScene& scene, const GpuScene&
                 continue;
             }
 
+            if (geometry.state == RayGeometryState::Built) {
+                rows_[row].tracedUpdate = update_;
+                rows_[row].tracedGpuRow = gpuRow;
+            }
+
             for (const uint32 instanceRow : pickedRows_) {
                 graphics::RayInstance instance;
                 instance.SetId(instanceRow, static_cast<uint8>(mask));
@@ -427,26 +432,18 @@ Result<void> RaySceneInstances::RequestOpacity(const RenderScene& scene,
     for (uint32 index = 0; index < entry.records.count; ++index) {
         const uint32 record = entry.records.first + index;
         const shader::ShaderUint4 value = records_.Values()[record];
-        // 투과 테이블은 그림자 광선만 읽는다.
-        constexpr uint32 Shading = RayGeometryTranslucent | RayGeometryCastShadow;
-        const bool transmission = pathTraced_ && (value.y & Shading) == Shading;
-        if ((value.y & RayGeometryMasked) == 0 && !transmission) {
-            continue;
-        }
-
-        // 이런 구획의 머티리얼은 늘 구획의 것이다(엔진 기본 머티리얼은 불투명이다).
+        // 테이블이 필요한 구획의 머티리얼은 늘 구획의 것이다(엔진 기본 머티리얼은 불투명이다).
         const uint32 section = value.z;
         const RenderMaterialId id = scene.SectionMaterials(row)[section];
-        const RenderMaterial* const material = materials.Find(id);
-        if (material == nullptr || !(transmission ? RayTransmissionNeeded(material->traits)
-                                                  : RayOpacityNeeded(material->traits))) {
+        const RayOpacityUse use = RayOpacityUseOf(value.y, materials.Find(id), pathTraced_);
+        if (use == RayOpacityUse::None) {
             continue;
         }
 
         // 껐으면 캐시가 테이블을 모두 놓았으므로 목록에만 넣어 기록의 옛 자리를 지운다.
         if (settings.opacity) {
             RayOpacityKey key{meshId, section, id};
-            key.transmission = transmission;
+            key.transmission = use == RayOpacityUse::Transmission;
             if (auto requested = opacity.Request(opacityRefs_[record], key,
                                                  {mesh.sections[section].indexCount / 3, gpuRow});
                 !requested) {
@@ -510,7 +507,40 @@ Result<void> RaySceneInstances::RequestHits(const RenderScene& scene,
     return Result<void>::Success();
 }
 
+// 메시의 테이블은 장면이 함께 쓴다. 고른 구획의 차례와 범위는 다른 view의 카메라에도 따르므로,
+// 늘기만 하는 번호의 가장 큰 값만 본다. 지형의 테이블은 view의 것이라 그 view의 지문에만 섞는다.
+// 그러지 않으면 다른 view가 움직일 때마다 멈춰 있는 경로 추적 view가 누적을 다시 시작한다.
+void RaySceneInstances::UpdateOpacityContents(const RayOpacityCache& opacity) noexcept {
+    for (RaySceneViewInstances& view : views_) {
+        view.opacityContents = 0;
+    }
+
+    for (const RayMaskedRecord& masked : maskedRecords_) {
+        const RayOpacitySlot* const table = opacity.FindReady(masked.opacity);
+        if (table == nullptr) {
+            continue;
+        }
+
+        if (table->key.view.IsNull()) {
+            meshTexturesSerial_ = math::Max(meshTexturesSerial_, table->texturesSerial);
+            continue;
+        }
+
+        for (RaySceneViewInstances& view : views_) {
+            if (view.view == table->key.view) {
+                view.opacityContents = HashCombine(
+                    HashCombine(view.opacityContents, table->readyStamp), table->texturesSerial);
+            }
+        }
+    }
+
+    for (RaySceneViewInstances& view : views_) {
+        view.opacityContents = HashCombine(view.opacityContents, meshTexturesSerial_);
+    }
+}
+
 Result<void> RaySceneInstances::ApplyOpacity(const RayOpacityCache& opacity) noexcept {
+    UpdateOpacityContents(opacity);
     if (maskedRecords_.IsEmpty()) {
         return Result<void>::Success();
     }

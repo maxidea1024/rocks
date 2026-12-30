@@ -202,7 +202,9 @@ void PolyteTessellateClustersCompute(uint3 groupId : SV_GroupID, uint groupIndex
     const PolyteAddedCluster added =
         LoadPolyteAddedCluster(UnwrapDispatchThreadId(groupId, groupIndex, PolyteTessellationGroupSize),
                                PolyteTessellate.polyteTessellationSizes.z);
-    const uint ranges = added.used ? PolyteSectionRangeCount(added.cluster) : 0u;
+    // voxel은 밀지 않는다(10.6.4절).
+    const uint ranges =
+        added.used && added.cluster.brickCount == 0u ? PolyteSectionRangeCount(added.cluster) : 0u;
     for (uint range = 0u; range < ranges; ++range) {
         const uint state = PolyteSectionState(added.row, LoadPolyteRangeSection(polytePages, added.cluster, range));
         if (PolyteTessellationRowOf(state, added.view) != PolyteNoTessellationRow) {

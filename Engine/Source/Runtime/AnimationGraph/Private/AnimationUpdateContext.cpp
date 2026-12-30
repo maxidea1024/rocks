@@ -14,6 +14,10 @@ double AnimationUpdateContext::DeltaSeconds() const noexcept {
     return unit_.Instance().step_.deltaSeconds;
 }
 
+double AnimationUpdateContext::WorldSeconds() const noexcept {
+    return unit_.Instance().step_.worldSeconds;
+}
+
 bool AnimationUpdateContext::IsRestarted() const noexcept {
     return unit_.IsRestarted(node_);
 }

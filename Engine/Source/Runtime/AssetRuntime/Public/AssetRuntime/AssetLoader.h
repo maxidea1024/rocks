@@ -61,17 +61,19 @@ class AssetLoaderWorker {
 public:
     using Job = void (*)(void* context) noexcept;
 
-    // job(context)를 어느 스레드에서 정확히 한 번 실행한다. 실패(자원·종료)면 실행하지 않고 그
-    // 오류를 돌려준다. 아무 스레드에서 동시에 불릴 수 있다(로더는 Game 스레드에서, 스트리밍
-    // bulk는 worker·IO 완료 스레드에서도 부른다 — AS 20.6 8). 로더가 부르는 동안 로더 상태를
-    // 바꾸는 호출은 WrongContext다(11.6절 18).
+    // job(context)를 어느 스레드에서 정확히 한 번 실행한다. 실패(할당·종료)면 실행하지 않고 그
+    // 오류를 돌려준다. 작업 자리가 잠깐 모자란 것은 실패가 아니다: 받아서 자리가 날 때 실행한다.
+    // 부르는 쪽은 언제 다시 불러야 하는지 알 수 없기 때문이다. 아무 스레드에서 동시에 불릴 수
+    // 있다(로더는 Game 스레드에서, 스트리밍 bulk는 worker·IO 완료 스레드에서도 부른다 — AS 20.6 8).
+    // 로더가 부르는 동안 로더 상태를 바꾸는 호출은 WrongContext다(11.6절 18).
     virtual Result<void> Run(Job job, void* context) noexcept = 0;
 
 protected:
     ~AssetLoaderWorker() = default;
 };
 
-// WorkerScheduler에 제출하는 worker 구현이다(작업 묶음 하나를 allocator로 만든다). scheduler와
+// WorkerScheduler에 제출하는 worker 구현이다(작업 묶음 하나를 allocator로 만든다). scheduler가
+// 가득 차 있어도 받게 한다(WorkerSubmitOptions::queueBeyondLimit). scheduler와
 // allocator는 이 객체와 로더보다 오래 살아야 한다.
 class ROCKS_ASSETRUNTIME_API WorkerSchedulerLoaderWorker final : public AssetLoaderWorker {
 public:
@@ -473,6 +475,12 @@ public:
     // 11.6절 11). site는 호출 지점 정적 문자열이다. 오류: "프레임 실행 중"이면 WrongContext,
     // StaleHandle·WrongThread, Shutdown 뒤 ShuttingDown.
     Result<AssetLoadStatus> WaitFor(AssetLoadHandle handle, const char* site) noexcept;
+
+    // 로더 밖에서 기다리는 일(스트리밍 bulk — AS 20.6 14)을 동기 대기 기록에 남긴다. Begin이 준
+    // 값을 기다린 뒤 End에 넘긴다. Begin의 오류: 초기화 전 InvalidArgument, WrongThread, 로더
+    // callback 안 WrongContext, Shutdown 뒤 ShuttingDown. 실패하면 End를 부르지 않는다.
+    Result<uint64> BeginSyncWait() const noexcept;
+    void EndSyncWait(uint64 start, AssetId asset, const char* site) noexcept;
 
     // 상태 표를 채운다(out의 배열은 비우고 다시 채운다). 오류: WrongThread, 할당 실패.
     Result<void> Describe(AssetLoaderSnapshot& out) const noexcept;

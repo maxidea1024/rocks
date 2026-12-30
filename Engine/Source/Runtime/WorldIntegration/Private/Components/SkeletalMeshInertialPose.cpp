@@ -184,7 +184,7 @@ void SkeletalMeshComponent::ApplyInertialPose(const SkinnedMeshShared& mesh) noe
     }
 
     if (auto applied = inertialPose_->Apply(*this, mesh, clipRequired_, seconds, clipLocal_.View(),
-                                            clipCurves_);
+                                            clipChannels_.curves);
         !applied) {
         Log::Warning(skeletal_mesh_inertial_pose::LogSkeletalMeshInertialPose,
                      "Skinned mesh {Mesh} ended its inertial blend early: {Error}",
@@ -216,10 +216,13 @@ bool SkeletalMeshComponent::HasCompositionInertia() const noexcept {
            (animationCompositions_ && !animationCompositions_->InertialRequests().IsEmpty());
 }
 
+bool SkeletalMeshComponent::IsShowingAnimationCompositions() const noexcept {
+    return (animationCompositions_ && !animationCompositions_->IsIdle()) || HasCompositionInertia();
+}
+
 bool SkeletalMeshComponent::NeedsPoseEvaluation() const noexcept {
-    return hasClipBinding_ || IsAnimationGraphPlaying() ||
-           (animationCompositions_ && !animationCompositions_->IsIdle()) ||
-           (inertialPose_ && inertialPose_->IsActive()) || HasCompositionInertia() ||
+    return HasGivenPose() || hasClipBinding_ || IsAnimationGraphPlaying() ||
+           IsShowingAnimationCompositions() || (inertialPose_ && inertialPose_->IsActive()) ||
            RunsPostProcess();
 }
 

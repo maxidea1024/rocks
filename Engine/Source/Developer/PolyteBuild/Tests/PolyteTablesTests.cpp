@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <PolyteData/PolyteTables.h>
 #include <PolyteBuild/PolyteEncode.h>
@@ -159,6 +160,30 @@ TEST(PolyteTables_RejectsBrokenTables) {
         const bool broken = !PolyteTablesView::Open(made.words.View(), made.counts);
         CHECK(broken || before == change.value);
         made.words[change.word] = before;
+    }
+
+    CHECK(PolyteTablesView::Open(made.words.View(), made.counts));
+}
+
+// 적힌 종속은 모두 필요한 것이다. 하나라도 다른 page로 바꾸면 부모의 묶음이 덜 올라온 채 그려질 수
+// 있으므로 거부한다.
+TEST(PolyteTables_RejectsMissingDependencies) {
+    SystemAllocator allocator;
+    TestMesh mesh(allocator);
+    MakeSphere(mesh, 200, 400);
+    TableCase made(allocator);
+    REQUIRE(made.Make(allocator, mesh.Input()));
+    const TableStarts starts(made.counts);
+    REQUIRE(made.counts.dependencies > 10);
+    for (uint32 index = 0; index < made.counts.dependencies; ++index) {
+        const usize word = starts.dependencies + index;
+        const uint32 before = made.words[word];
+        for (const uint32 other : {before - 1, before + 1}) {
+            made.words[word] = other;
+            CHECK(!PolyteTablesView::Open(made.words.View(), made.counts));
+        }
+
+        made.words[word] = before;
     }
 
     CHECK(PolyteTablesView::Open(made.words.View(), made.counts));

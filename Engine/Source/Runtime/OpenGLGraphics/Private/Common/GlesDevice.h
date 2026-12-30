@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/String.h>
+#include <Graphics/CountedDeviceMemory.h>
 #include <Graphics/DeviceOwnership.h>
 #include <Graphics/ShaderBindings.h>
 #include <Graphics/FenceTimeline.h>
@@ -70,11 +71,14 @@ struct BufferRecord {
     // 살아 있는 view 수다. 0이 아닐 때 Retire하면 버퍼 이름은 orphanBuffers_로 옮겨 마지막 view를
     // 놓을 때 지운다(storage view는 그리기 때 버퍼 이름으로 묶는다).
     uint32 viewCount = 0;
+    // 차지하는 장치 메모리다(데이터 크기로 센다. GL은 할당 크기를 알려 주지 않는다).
+    CountedDeviceMemory counted;
 };
 
 struct OrphanBuffer {
     GLuint buffer = 0;
     uint32 viewCount = 0;
+    CountedDeviceMemory counted;
 };
 
 // 버퍼 view(GX2)다. typed는 버퍼 텍스처 객체(glTexBufferRange), 구조화·raw는 glBindBufferRange로
@@ -155,6 +159,8 @@ struct TextureRecord {
     // 않는다).
     uint32 viewCount = 0;
     bool retirePending = false;
+    // 차지하는 장치 메모리다(BufferRecord::counted와 같다). view는 비어 있다.
+    CountedDeviceMemory counted;
 };
 
 // 기록에서 되찾은 텍스처 설정이다(공용 검사에 넘긴다 — 용도와 샘플러는 넣지 않는다).
@@ -293,6 +299,8 @@ struct RetiredObject {
     uint64 fenceValue = 0;
     // 기록 중인(아직 제출하지 않은) 프레임이 쓸 수 있다. EndFrame이 그 프레임의 fence 값을 정한다.
     bool pending = false;
+    // 이 기록이 사라질 때 장치 메모리의 합에서 빠진다.
+    CountedDeviceMemory counted;
 };
 
 // 비동기 readback 하나다(pixel pack buffer). fenceValue 제출이 끝나면 map해서 읽는다.
@@ -410,6 +418,9 @@ public:
     Result<GpuFencePoint> SubmitUploads() noexcept override;
     UploadStats UploadStatistics() const noexcept override;
     Result<StagingBuffer> AcquireStaging(uint64 bytes) noexcept override;
+    Result<void> CopyTextureMips(TextureHandle destination, uint32 destinationMip,
+                                 TextureHandle source, uint32 sourceMip,
+                                 uint32 mipCount) noexcept override;
     Result<void> UploadTextureFromStaging(TextureHandle handle, uint32 mipLevel,
                                           StagingHandle staging, uint64 offset) noexcept override;
     Result<void> UploadBufferFromStaging(BufferHandle handle, uint64 destinationOffset,
@@ -436,6 +447,7 @@ public:
     Result<void> AcquireOwnership() noexcept override;
     uint64 RejectedCalls() const noexcept override;
     usize PendingRetireCount() const noexcept override;
+    DeviceMemoryUsage QueryMemoryUsage() const noexcept override;
     uint64 PresentCount() const noexcept override;
     StringView LastError() const noexcept override;
     uint64 IgnoredDraws() const noexcept override;
@@ -534,6 +546,9 @@ private:
 
     // message를 LastError에 두고 error로 실패한다.
     Result<void> Reject(const Diagnostic& message, ErrorCode error) noexcept;
+    // 텍스처의 내용을 채운 GL 호출이 오류를 남겼으면 message로 실패한다. 채우기 전에
+    // DiscardGlErrors를 부른다.
+    Result<void> CheckTextureContents(const char* message) noexcept;
     // 패스 끝 MSAA resolve다(EndFrame).
     void ResolveAttachments() noexcept;
     // 묶인 framebuffer(target)의 attachment에 텍스처의 (mip, slice)를 붙인다. 2D·MSAA는
@@ -555,13 +570,13 @@ private:
     // 않고 장치 손실로 게시하며 값을 올리지 않는다(돌려준 값이 직전 값과 같다).
     uint64 Submit() noexcept;
 
-    void Defer(RetiredObject entry) noexcept;
+    void Defer(RetiredObject&& entry) noexcept;
     void AssignPendingRetires(uint64 value) noexcept;
     void DeleteRetired(uint64 completed) noexcept;
     void DeleteObject(const RetiredObject& entry) noexcept;
     void ReleaseTexture(const TextureRecord& record) noexcept;
     // 텍스처 기록 하나를 회수 대기로 넘기고 표에서 뺀다(view면 샘플러만 놓는다).
-    void RetireTextureRecord(SlotHandle slot, const TextureRecord& record) noexcept;
+    void RetireTextureRecord(SlotHandle slot, TextureRecord& record) noexcept;
 
     // 스왑체인의 offscreen 색 텍스처를 width × height로 (다시) 만든다.
     bool CreateBackBuffer(SwapChainRecord& record, uint32 width, uint32 height) noexcept;
@@ -654,6 +669,9 @@ private:
 
     String adapterName_;
     String lastError_;
+    // 만든 자원이 차지하는 장치 메모리다(QueryMemoryUsage). 자원 기록들이 가리키므로 표보다 먼저
+    // 선언한다.
+    DeviceMemoryCounter memoryCounter_;
     SlotArray<BufferRecord> buffers_;
     SlotArray<TextureRecord> textures_;
     SlotArray<PipelineRecord> pipelines_;

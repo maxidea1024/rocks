@@ -59,7 +59,8 @@ enum class LightmapSceneFrame : rocks::uint8 {
     CaptureBoth,
     // 섞기를 끈다.
     CapturePlain,
-    // capture의 원본이 모두 맞지 않아 slot이 비고, SkyOccluded의 하늘이 있다.
+    // 두 capture의 cube 자리에 면이 하나뿐인 2D 텍스처를 줘서 slot이 비고, SkyOccluded의 하늘이
+    // 있다.
     SkyEmptySlots,
     // capture를 지운다.
     SkyMixed,
@@ -115,8 +116,7 @@ rocks::render::RenderLightDesc LightmapSceneSun(LightmapSceneFrame frame) noexce
 rocks::render::ViewDesc MakeLightmapSceneView(rocks::render::RenderPath path,
                                               LightmapSceneFrame frame) noexcept;
 // 벽 하나를 비추는 지정 cube capture다. cubemap은 호출자가 채운다.
-rocks::render::RenderReflectionCaptureDesc LightmapSceneCapture(rocks::uint32 side,
-                                                                LightmapSceneFrame frame) noexcept;
+rocks::render::RenderReflectionCaptureDesc LightmapSceneCapture(rocks::uint32 side) noexcept;
 // 원본 cube의 색이다. 두 벽의 반사 배율이 모두 1에서 멀어지는 밝기다.
 rocks::Vec3 LightmapSceneCaptureColor(rocks::uint32 side) noexcept;
 // 왼쪽 벽에서 카메라 쪽으로 나온 선반(cube 메시)이다.
@@ -152,9 +152,11 @@ rocks::Mat4d LightmapSceneTurnedWall() noexcept;
 // frames는 프레임마다의 장면 색(RGBA16F, SpecifiedCaptureSceneSize)이다. readsMasks는 그 view가
 // 구운 mask를 읽었는가다(RenderViewResult::readsStaticShadows). 읽지 못하는 형식에서는 태양이 동적
 // 그림자로 벽을 모두 비춘다. readsSkyOcclusion은 그 형식·경로의 셰이더가 하늘 가림을 읽는가다.
-// layered는 다층 저장으로 그렸는가다. 저장한 확산색으로 비춘 빛은 LayeredStoredDiffuse로 되돌린다.
+// hasLightmapUvs는 그 형식이 LightmapUvs 노드(SM5부터)를 지원하는가다. 아니면 그 프레임만 견주지
+// 않는다. layered는 다층 저장으로 그렸는가다. 저장한 확산색으로 비춘 빛은 LayeredStoredDiffuse로
+// 되돌린다.
 void CheckLightmapScene(const rocks::Array<rocks::Array<rocks::uint8>>& frames, bool deferred,
-                        bool layered, bool readsMasks, bool readsSkyOcclusion,
+                        bool layered, bool readsMasks, bool readsSkyOcclusion, bool hasLightmapUvs,
                         LightmapSceneVoxelGi voxelGi, DecalCheck check) noexcept;
 
 } // namespace sandbox

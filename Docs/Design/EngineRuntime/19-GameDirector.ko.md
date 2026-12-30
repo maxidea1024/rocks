@@ -33,6 +33,11 @@
 - 경기 상태 기계(UE `AGameMode`의 MatchState — WaitingToStart·InProgress·WaitingPostMatch)는 후속이다. GameDirector는 `AGameModeBase` 범위다.
 - 네트워크 접속 승인·원격 플레이어 Login·끊김과 재접속 hook은 [44.5절](44-NetworkWorld.ko.md), 월드 전환 이어받기는 44.7절이다(설계만).
 - **PlayerStart 선택.** `PlayerStart : Actor`(배치 표지, root Transform만). `FindPlayerStart`는 이름 일치(`options`의 `?start=`) → PlayerStart 중 **Spawn 순번**(World가 Actor마다 매기는 단조 증가 번호 — `populate` 순서가 그대로 남는다. Level `actors_`는 순서를 보장하지 않으므로 쓰지 않는다 — 7.2절)이 가장 작은 것 → 원점이다. UE `ChoosePlayerStart`는 겹치지 않은 자리 중 무작위를 쓴다. Rocks는 재현성(결정적 시험)을 위해 첫 번째로 두고(문서화된 차이, 무작위가 필요하면 파생이 재정의), 겹침 판정은 물리 질의(CR16)가 생기기 전에는 하지 않는다.
+- **PlayerStart 목록**(2026-12-30, ERD267). `PlayerStart`는 프레임워크 PostAwake에서 `GameplayWorldSubsystem::PlayerStarts`에 들고 EndPlay에서 빠진다. `FindPlayerStart`는 World의 Actor 대신 이 목록만 보므로 접속 비용이 Actor 수와 무관하다. 고르는 규칙은 위와 같고 목록의 순서에는 기대지 않는다. 목록에는 파괴를 요청했지만 아직 정리되지 않은 것이 남을 수 있어 고를 때 거른다. 이 Subsystem이 없는 World와 게임 hook이 돌지 않는 편집 World에서는 전처럼 Actor에서 찾는다. `FindPlayerStart`를 재정의하는 게임도 이 목록을 쓴다.
+
+| 결정 | 내용 | 이유 |
+|---|---|---|
+| ERD267 | PlayerStart가 스스로 목록에 들고 난다 | 객체 10만 개인 서버에서 접속 한 번에 약 7 ms가 이 순회였다(Networking 측정). UE의 `TActorIterator<APlayerStart>`도 클래스별 목록만 돈다 |
 
 ### 19.3 클래스 선택과 생성 조건
 
@@ -94,13 +99,13 @@ S11은 Controller·Pawn 없이 되는 범위다. Login·RestartPlayer·Logout·`
 - InitGame이 FinishSpawning 전, GameState가 Director OnAwake에서 생성·등록.
 - StartPlay → HandleBeginPlay → DispatchBeginPlay 순서, dispatcher 계약 위반(미호출·중복) 진단.
 - PlayerState를 직접 spawn했을 때 GameState 등록·제거와 playerId 순번(S11). Controller가 만드는 경로·Pawn 파괴에도 유지·Controller 파괴 때 제거는 S12 시험이다.
-- PlayerStart 선택 규칙(이름 일치 → Spawn 순번 최소 → 원점), Level 배열 순서와 무관.
+- PlayerStart 선택 규칙(이름 일치 → Spawn 순번 최소 → 원점), Level 배열 순서와 무관. 목록에 들고 나는 시점(`GameFramework_PlayerStartListFollowsLifetime`).
 
 ### 19.9 구경만 하는 플레이어(RocksStrata ST10d2b, 2026-12-27)
 
 편집기의 Simulate는 플레이어를 폰 없이 구경시키며 게임을 돌리고, 나중에 게임에 들인다(RocksStrata 54.6절). UE는 URL의 `SpectatorOnly=1`과 `AGameModeBase::SpawnPlayerFromSimulate`로 한다.
 
-- `PlayerState::IsOnlySpectator`가 참이면 `GameDirector::MustSpectate`가 참이고, `HandleStartingNewPlayer`와 `RestartPlayer`는 Pawn을 주지 않는다. Controller는 `Spectating`에 머물고 카메라는 Controller의 자리를 본다. 재생성이 이 값을 옮긴다.
+- `PlayerState::IsOnlySpectator`가 참이면 `GameDirector::MustSpectate`가 참이고, `HandleStartingNewPlayer`와 `RestartPlayer`는 Pawn을 주지 않는다. `HandleStartingNewPlayer`는 대신 `FindPlayerStart`의 자리를 `PlayerController::StreamingOrigin`에 적어 그 둘레를 읽게 한다(UE `UpdatePlayerStartSpot`). Controller는 `Spectating`에 머물고 카메라는 Controller의 자리를 본다. 재생성이 이 값을 옮긴다.
 - 맵 options에 `SpectatorOnly=1`이 있으면 `SpawnPlayerController`가 맵을 여는 동안 들어온 로컬 플레이어에 켠다. 접속한 사람과 게임 중에 더한 로컬 플레이어에게는 듣지 않는다(UE와 같다). UE는 `InitNewPlayer`에서 켜지만 여기서는 파생이 그 함수의 기본을 부르지 않아도 되므로 앞으로 옮겼다. 맵을 옮기면 새 맵의 options를 따른다.
 - `GameDirector::StartSpectatorAt(controller, location, rotation)`이 표시를 지우고 `RestartPlayer`를 부른다. 그 전에 `FindPlayerStart`로 물어서 자리가 없으면 새 Pawn을 보던 자리로 옮기고(`Actor::TeleportTo` — 막혔으면 가까운 빈자리) control rotation을 Roll 없이 맞춘다. 루트가 없는 Pawn은 옮기지 않는다.
 - 밖에서는 `GameInstance::JoinSpectator(player, location, rotation)`로 부른다. Pawn을 만드는 동안 게임이 부른 `OpenWorld`를 로그인 때와 같이 다음 `OnEngineTick`으로 미룬다. 바로 열면 쓰고 있는 World를 닫게 된다.

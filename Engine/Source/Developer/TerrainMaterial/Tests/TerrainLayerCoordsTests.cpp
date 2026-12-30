@@ -1,6 +1,10 @@
 #include "TerrainMaterialTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <MaterialCompiler/MaterialTextureSampleAnalysis.h>
+#include <MaterialSchema/MaterialTextureSampleScale.h>
+#include <MaterialSchema/Nodes/Texture/TextureSampleProperties.generated.h>
+#include <MaterialSchema/Nodes/Texture/TextureSampleProperties.h>
 #include <TerrainMaterial/Nodes/TerrainLayerCoordsProperties.generated.h>
 
 // Terrain.LayerCoords의 번역 시험이다(Docs/Design/Terrain 14.6.3절): 좌표를 고르는 규칙, 회전과
@@ -87,6 +91,39 @@ bool CoordsMatch(TerrainNodeEnv& scene, const TerrainLayerCoordsProperties& prop
     MaterialTranslation builtin(scene.env.allocator);
     return scene.Translate(left, out) && scene.Translate(right, builtin) && out.succeeded &&
            builtin.succeeded && out.module.Hash() == builtin.module.Hash();
+}
+
+// properties의 좌표로 텍스처 하나를 읽는 그래프에서 텍스처 스트리밍이 보는 표본이다. 실패하면
+// 거짓이다.
+bool FindCoordsSample(TerrainNodeEnv& scene, const TerrainLayerCoordsProperties& properties,
+                      MaterialTextureSample& out) noexcept {
+    constexpr Guid BrickId{0x5445525241ull, 1};
+    GraphFixture graph(scene.env);
+    TextureSampleProperties texture(scene.env.allocator);
+    texture.texture.assetId = AssetId{BrickId};
+    texture.samplerType = SamplerType::Color;
+    const Guid sample = graph.Add("Material.TextureSample", scene.env.Save(texture));
+    graph.Connect(sample, "R", OutputNodeId, "AmbientOcclusion");
+    const Term coords = CoordsNode(graph, properties);
+    graph.Connect(coords.node, coords.pin, sample, "Coordinates");
+
+    const MaterialTraitsDesc traits = Traits();
+    MaterialTranslationInput input = scene.InputOf(graph, traits);
+    MaterialTextureFacts facts;
+    facts.asset = BrickId;
+    facts.srgb = true;
+    input.textures = Span<const MaterialTextureFacts>(&facts, 1);
+    MaterialTranslation translated(scene.env.allocator);
+    Array<MaterialTextureSample> samples(scene.env.allocator);
+    Array<MaterialTextureSampleFactor> factors(scene.env.allocator);
+    if (!graph.ready || !TranslateMaterial(scene.env.allocator, input, translated) ||
+        !translated.succeeded || !FindMaterialTextureSamples(translated.module, samples, factors) ||
+        samples.Size() != 1 || !factors.IsEmpty()) {
+        return false;
+    }
+
+    out = samples[0];
+    return true;
 }
 
 } // namespace
@@ -181,6 +218,36 @@ TEST(TerrainLayerCoords_RotationScalePan) {
         axis.panV = PanV;
         return TransformTerm(fixture, TextureCoordinate(fixture, 0), axis);
     }));
+}
+
+// 텍스처 스트리밍이 필요한 크기를 재려면 배율을 알아야 한다(Docs/Design/TextureStreaming 5.10.6절).
+// XY와 XZ는 한 채널을 돌리고 줄인 것이라 1 ÷ scale이다. YZ는 두 채널을 섞어 재지 못한다.
+TEST(TerrainLayerCoords_TextureScale) {
+    TerrainNodeEnv scene;
+    REQUIRE(scene.ready);
+    TerrainLayerCoordsProperties properties;
+    properties.mappingRotation = 30.0f;
+    properties.mappingScale = 4.0f;
+    properties.mappingPanU = PanU;
+    struct Case {
+        TerrainCoordMappingType type;
+        uint8 channel;
+    };
+    for (const Case& item :
+         {Case{TerrainCoordMappingType::Auto, 0}, Case{TerrainCoordMappingType::XY, 0},
+          Case{TerrainCoordMappingType::XZ, 1}}) {
+        properties.mappingType = item.type;
+        MaterialTextureSample sample;
+        REQUIRE(FindCoordsSample(scene, properties, sample));
+        const double scale = MaterialTextureSampleScale(sample, {}, {}, {});
+        CHECK(sample.kind == MaterialTextureSampleKind::Measured &&
+              sample.uvChannel == item.channel && scale > 0.24999 && scale < 0.25001);
+    }
+
+    properties.mappingType = TerrainCoordMappingType::YZ;
+    MaterialTextureSample mixed;
+    REQUIRE(FindCoordsSample(scene, properties, mixed));
+    CHECK(mixed.kind == MaterialTextureSampleKind::Unmeasured);
 }
 
 } // namespace terrain_layer_coords_tests_file

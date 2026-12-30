@@ -223,7 +223,8 @@ struct TestMaterial {
         if (options.usesTexture) {
             material::MaterialTextureSlot texture;
             texture.texture = 0;
-            ready = ready && artifact.textures.TryPushBack(texture).IsOk();
+            ready = ready && artifact.textures.TryPushBack(texture).IsOk() &&
+                    artifact.textureSamples.TryPushBack(material::MaterialTextureSample{}).IsOk();
             referencedTextureCount = 1;
             ready = ready &&
                     textures.TryPushBack(render::RenderTextureRef{SlotHandle{7, 1}}).IsOk() &&

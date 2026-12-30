@@ -17,6 +17,7 @@
 
 #include "RayMaterialDispatch.h"
 #include "RayOpacityTable.h"
+#include "TextureContents.h"
 
 namespace rocks::render {
 
@@ -71,9 +72,9 @@ const char* ExecuteRayOpacity(GraphPassContext& pass, const RayOpacityRecord& re
 
 } // namespace
 
-// 머티리얼의 마스크나 투과를 평가할 셰이더의 번호다. 아직 쓸 수 없으면 NotReady다. 셰이더가 없는
-// 머티리얼은 한 번 알리고 테이블 없는 면으로 둔다. 정점 입력의 pass가 아예 없는 머티리얼은 래스터가
-// 구멍 없는 엔진 기본 머티리얼로 그린다.
+// 머티리얼의 마스크나 투과를 평가할 셰이더의 번호다. 아직 쓸 수 없으면 NotReady, 기다려도 쓸 수
+// 없으면 NoEvaluator다. 셰이더가 없는 머티리얼은 한 번 알리고 테이블 없는 면으로 둔다. 정점 입력의
+// pass가 아예 없는 머티리얼은 래스터가 구멍 없는 엔진 기본 머티리얼로 그린다.
 Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& frame,
                                                           RenderMaterialId id,
                                                           RayMeshInput input) noexcept {
@@ -81,7 +82,8 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
     MaterialGpu* const owner = gpu_.PrepareMaterial(frame.device, id);
     const MaterialGpu* const passes = RayMeshPassesOf(owner, input);
     if (passes == nullptr) {
-        return Out::Success(NotReady);
+        const bool isImpossible = owner != nullptr || gpu_.HasFailedMaterial(id);
+        return Out::Success(isImpossible ? NoEvaluator : NotReady);
     }
 
     if (!passes->hasRayOpacity) {
@@ -94,7 +96,7 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
                          id.slot.index, id.slot.generation);
         }
 
-        return Out::Success(NotReady);
+        return Out::Success(NoEvaluator);
     }
 
     for (uint32 index = 0; index < evaluators_.Size(); ++index) {
@@ -110,8 +112,8 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
     request.state.bindings = RayOpacityBindingNames();
     auto pipeline = frame.cache.FindOrCreate(request);
     if (!pipeline) {
-        // 캐시가 까닭을 알린다.
-        return Out::Success(NotReady);
+        // 캐시가 까닭을 알린다. NotReady는 만드는 중이라는 뜻이다.
+        return Out::Success(pipeline.Error() == ErrorCode::NotReady ? NotReady : NoEvaluator);
     }
 
     Evaluator evaluator;
@@ -125,11 +127,11 @@ Result<uint32> RendererGpu::RayOpacityPasses::EvaluatorOf(const SceneGpuFrame& f
     return Out::Success(static_cast<uint32>(evaluators_.Size() - 1));
 }
 
-Result<bool> RendererGpu::RayOpacityPasses::PlanMesh(const SceneGpuFrame& frame,
-                                                     const RenderMesh& mesh,
-                                                     Array<ImportedBuffer>& imported,
-                                                     Dispatch& out) noexcept {
-    using Out = Result<bool>;
+Result<RayOpacityPlan> RendererGpu::RayOpacityPasses::PlanMesh(const SceneGpuFrame& frame,
+                                                               const RenderMesh& mesh,
+                                                               Array<ImportedBuffer>& imported,
+                                                               Dispatch& out) noexcept {
+    using Out = Result<RayOpacityPlan>;
     auto source = sources_.Find(frame, mesh, imported);
     if (!source) {
         return Out::Failure(source.Error());
@@ -147,39 +149,65 @@ Result<bool> RendererGpu::RayOpacityPasses::PlanMesh(const SceneGpuFrame& frame,
                          id.slot.index);
         }
 
-        return Out::Success(false);
+        return Out::Success(RayOpacityPlan::Impossible);
+    }
+
+    if (!RayMeshSources::IsNumber(source.Value())) {
+        return Out::Success(source.Value() == RayMeshSources::NotReady
+                                ? RayOpacityPlan::Waiting
+                                : RayOpacityPlan::Impossible);
     }
 
     out.source = source.Value();
-    return Out::Success(source.Value() != RayMeshSources::NotReady);
+    return Out::Success(RayOpacityPlan::Planned);
 }
 
-Result<bool> RendererGpu::RayOpacityPasses::PlanTerrain(const SceneGpuFrame& frame,
-                                                        Array<ImportedBuffer>& imported,
-                                                        Dispatch& out) noexcept {
+Result<RayOpacityPlan> RendererGpu::RayOpacityPasses::PlanTerrain(const SceneGpuFrame& frame,
+                                                                  Array<ImportedBuffer>& imported,
+                                                                  Dispatch& out) noexcept {
+    using Out = Result<RayOpacityPlan>;
     const RayTerrainInputs inputs{renderScene_.Terrains(), sources_, imported, importedTextures_,
                                   terrainFrame_};
     RayTerrainDraw draw;
     auto planned = gpu_.PlanRayTerrain(frame, inputs, out.job.key.row, out.job.terrain, draw);
-    if (planned && planned.Value()) {
-        out.source = draw.source;
-        out.inputRecord = draw.inputRecord;
-        out.lodBlock = draw.lodBlock;
-        out.heightmap = draw.heightmap;
+    if (!planned) {
+        return Out::Failure(planned.Error());
     }
 
-    return planned;
+    if (!planned.Value()) {
+        // 지형이 상한을 넘은 것처럼 풀리지 않는 까닭일 수 있다. 그 테이블을 기다리는 것이 없게 하고
+        // 프레임마다 다시 해 본다.
+        return Out::Success(RayOpacityPlan::Impossible);
+    }
+
+    out.source = draw.source;
+    out.inputRecord = draw.inputRecord;
+    out.lodBlock = draw.lodBlock;
+    out.heightmap = draw.heightmap;
+    return Out::Success(RayOpacityPlan::Planned);
 }
 
-Result<bool> RendererGpu::RayOpacityPasses::PlanOpacity(const SceneGpuFrame& frame,
-                                                        const RayOpacityJob& job,
-                                                        const RenderMesh* mesh,
-                                                        Array<ImportedBuffer>& imported) noexcept {
-    using Out = Result<bool>;
+uint64 RendererGpu::RayOpacityPasses::OpacityTextures(const SceneGpuFrame& frame,
+                                                      RenderMaterialId material) noexcept {
+    const MaterialGpu* const owner = gpu_.PrepareMaterial(frame.device, material);
+    return owner != nullptr ? TextureContents(frame.device, frame.handles, owner->textures.View())
+                            : 0;
+}
+
+Result<RayOpacityPlan>
+RendererGpu::RayOpacityPasses::PlanOpacity(const SceneGpuFrame& frame, const RayOpacityJob& job,
+                                           const RenderMesh* mesh,
+                                           Array<ImportedBuffer>& imported) noexcept {
+    using Out = Result<RayOpacityPlan>;
     auto evaluator = EvaluatorOf(frame, job.key.material,
                                  mesh != nullptr ? RayMeshInput::Static : RayMeshInput::Terrain);
-    if (!evaluator || evaluator.Value() == NotReady) {
-        return evaluator ? Out::Success(false) : Out::Failure(evaluator.Error());
+    if (!evaluator) {
+        return Out::Failure(evaluator.Error());
+    }
+
+    if (evaluator.Value() == NotReady || evaluator.Value() == NoEvaluator) {
+        return Out::Success(evaluator.Value() == NotReady ? RayOpacityPlan::Waiting
+                                                          : RayOpacityPlan::Impossible);
     }
 
     Dispatch dispatch;
@@ -187,7 +215,7 @@ Result<bool> RendererGpu::RayOpacityPasses::PlanOpacity(const SceneGpuFrame& fra
     dispatch.evaluator = evaluator.Value();
     auto planned = mesh != nullptr ? PlanMesh(frame, *mesh, imported, dispatch)
                                    : PlanTerrain(frame, imported, dispatch);
-    if (!planned || !planned.Value()) {
+    if (!planned || planned.Value() != RayOpacityPlan::Planned) {
         return planned;
     }
 
@@ -195,7 +223,7 @@ Result<bool> RendererGpu::RayOpacityPasses::PlanOpacity(const SceneGpuFrame& fra
         return Out::Failure(pushed.Error());
     }
 
-    return Out::Success(true);
+    return Out::Success(RayOpacityPlan::Planned);
 }
 
 Result<GraphBufferView>

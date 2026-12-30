@@ -101,9 +101,6 @@ private:
     // ask면 저장을 물은 뒤, 아니면 바로 next를 부른다.
     static void AfterSaving(const PanelServices& services, bool ask,
                             Delegate<void()>&& next) noexcept;
-    // level 옆의 비어 있는 첫 이름이다.
-    Result<void> SuggestPath(const PanelServices& services, AssetId level, String& folder,
-                             String& name) const noexcept;
 
     // 경로 대화상자의 답이다. 저장을 물은 뒤 만든다.
     void OnPathChosen(AssetId level, StringView path) noexcept;

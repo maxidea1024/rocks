@@ -1,10 +1,10 @@
+#include "ExchangeContentGuid.h"
 #include "ExchangeJsonRead.h"
 #include "ExchangeMaterialFold.h"
 #include "ExchangeMaterialGraphTables.h"
 #include "ExchangeSettingValues.h"
 
 #include <Base/NumericLimits.h>
-#include <ContentHashing/ContentHasher.h>
 #include <Core/Hash/Sha256.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/StringBuilder.h>
@@ -32,6 +32,9 @@ namespace rocks {
 
 namespace exchange_material_graph {
 
+using exchange_detail::ContentGuid;
+using exchange_detail::HashGuid;
+
 constexpr StringView UnrealClassPrefix = "U";
 constexpr StringView MaterialDomainName = "Material";
 // 임포터가 만드는 노드 타입과 핀·속성 이름이다(MaterialSystem 19.8절).
@@ -56,7 +59,6 @@ constexpr StringView AssetIdKey = "assetId";
 // 결정적 id의 종류 문자열이다(2).
 constexpr StringView NodeRole = "node:";
 constexpr StringView CommentRole = "comment:";
-constexpr StringView GraphRole = "graph:main";
 constexpr StringView OutputRole = "output";
 // 결과 3번 그래프의 노드다(8.9절 10번 UX6b1 3).
 constexpr StringView DefaultRole = "default";
@@ -138,8 +140,6 @@ constexpr float BakedTextureSpacing = GeneratedNodeSpacing;
 // position 배열 길이다(x, y).
 constexpr usize PositionComponents = 2;
 // 내용 해시에서 Guid로 쓰는 바이트 수와 한 칸의 비트 수다.
-constexpr usize GuidHalfBytes = 8;
-constexpr uint32 ByteBits = 8;
 
 // 내보낸 노드 하나다.
 struct SourceNode {
@@ -204,47 +204,6 @@ bool Contains(const StringView (&names)[Count], StringView name) noexcept {
     }
 
     return false;
-}
-
-Span<const uint8> Bytes(StringView text) noexcept {
-    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
-}
-
-// Hasher(parts를 \0으로 이음)의 앞 128비트다(0이면 다음 순번 — NodeGraph GI11). Hasher는
-// ContentHasher(노드·그래프 id) 또는 Sha256(고정 파라미터 id)이다.
-template <typename Hasher>
-Guid HashGuid(Span<const StringView> parts) noexcept {
-    Hasher hasher;
-    const uint8 separator = 0;
-    for (usize index = 0; index < parts.Size(); ++index) {
-        if (index != 0) {
-            hasher.Update(Span<const uint8>(&separator, 1));
-        }
-
-        hasher.Update(Bytes(parts[index]));
-    }
-
-    const auto digest = hasher.Finish();
-    uint64 high = 0;
-    uint64 low = 0;
-    for (usize index = 0; index < GuidHalfBytes; ++index) {
-        high = (high << ByteBits) | digest.bytes[index];
-        low = (low << ByteBits) | digest.bytes[GuidHalfBytes + index];
-    }
-
-    Guid id{high, low};
-    if (id == Guid{}) {
-        id.low = 1;
-    }
-
-    return id;
-}
-
-// 노드·그래프·주석 id다(공용 내용 해시 ContentHasher — 해시가 바뀌면 같이 바뀌어도 외부 참조가
-// 없어 무해하다, 8.7절 14번 2).
-Guid ContentGuid(StringView owner, StringView role, StringView name) noexcept {
-    const StringView parts[] = {owner, role, name};
-    return HashGuid<ContentHasher>(Span<const StringView>(parts));
 }
 
 // 충돌을 피해 바꾼 parameterId다(인스턴스 override 키라 해시 일괄과 상관없이 SHA-256 고정 —
@@ -3582,7 +3541,7 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         document.domain = domainName.Value();
-        document.mainGraph = ContentGuid(owner, GraphRole, StringView());
+        document.mainGraph = ContentGuid(owner, exchange_detail::MainGraphRole, StringView());
         nodegraph::Graph graph(allocator);
         graph.id = document.mainGraph;
         if (auto pushed = document.graphs.TryPushBack(Move(graph)); !pushed) {
@@ -3742,7 +3701,7 @@ struct ExchangeMaterialGraphBuilder {
         }
 
         document.domain = domainName.Value();
-        document.mainGraph = ContentGuid(owner, GraphRole, StringView());
+        document.mainGraph = ContentGuid(owner, exchange_detail::MainGraphRole, StringView());
         nodegraph::Graph graph(allocator);
         graph.id = document.mainGraph;
         if (auto pushed = document.graphs.TryPushBack(Move(graph)); !pushed) {
