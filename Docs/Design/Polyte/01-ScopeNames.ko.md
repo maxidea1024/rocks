@@ -63,6 +63,6 @@
 | Voxel(`Voxelize`) | [10장](10-Voxel.ko.md) |
 | 조립 메시 | [11장](11-Assembly.ko.md) |
 | 반투명 | UE도 기본 끔 |
-| 가상 그림자 | 별도 스펙. Polyte의 다중 view culling(5.2절)이 그 입력이다 |
+| 가상 그림자 | [별도 스펙](../VirtualShadows/README.ko.md). Polyte의 다중 view culling(5.2절)이 그 입력이다 |
 
 이 항목이 켜진 메시·머티리얼은 조용히 틀리게 그리지 않는다. morph나 천이 있는 스킨 메시는 보통 경로로(8.1절), 변위가 켜진 머티리얼은 PY12d가 끝날 때까지 변위 없이 그리고 머티리얼마다 Warning을 한 번 낸다.

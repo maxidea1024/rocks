@@ -29,7 +29,7 @@
 | point | atlas 타일 6개(면마다 그리기 1회) | 면 선택 후 직접 PCF | RS3 |
 | rect | spot과 같은 반구 투영(근사) | 직접 PCF | RS9 |
 | contact shadow | 조명 함수 안 screen-space ray(깊이 버퍼) | — | RS10 |
-| 가상 그림자(VSM 유사) | 계획 14.2절 별도 모듈 | — | 후속(별도 스펙) |
+| 가상 그림자 | [별도 스펙](../VirtualShadows/README.ko.md) | 화면 마스크, 한 번 읽기 | VS1–VS9 |
 | 광선 추적 그림자 | `RayScene`의 화면 마스크(RayScene 7장) | Deferred | RT6 |
 | 거리장 그림자 | SDF(Radia G3) | — | 후속 |
 
