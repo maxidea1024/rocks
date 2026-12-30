@@ -114,7 +114,7 @@
 
 **UE.** `ULightComponent::UpdateLightSpriteTexture`(UEn/Components/LightComponent.cpp 877행)가 다음을 모두 만족하는 광원의 그림을 `S_LightError`로 바꾼다: Stationary, `bAffectsWorld`, `CastShadows`, `CastStaticShadows`, 미리보기 채널 없음, 미리보기 World 아님. 채널은 `ReassignStationaryLightChannels`가 레벨을 연 때와 Stationary 광원의 조명이 무효가 될 때 배정한다. 그림은 여느 아이콘처럼 라이트 색을 띤다.
 
-**그림.** `S_LightNoShadowChannel`이다. 흰 선의 전구와 그 위의 빨간 X이고, 모두 어두운 테두리가 있다(STD284). 종류와 상관없이 하나다. 화살표는 그대로 그리므로 Directional과 Spot은 화살표로 구별된다. 크기와 배율, 고르기는 다른 아이콘과 같다.
+**그림.** `S_LightNoShadowChannel`이다. 흰 선의 전구와 오른쪽 아래의 빨간 X이고, 모두 어두운 테두리가 있다(STD284). 종류와 상관없이 하나다. 화살표는 그대로 그리므로 Directional과 Spot은 화살표로 구별된다. 크기와 배율, 고르기는 다른 아이콘과 같다.
 
 **컴포넌트(World 모듈).**
 
@@ -127,7 +127,7 @@
 
 1. 때: 문서의 판이나 `World::LightRevision()`이 바뀐 뒤 문서가 한 프레임 동안 그대로일 때다(지금의 겹침 보기와 같다). gizmo를 끄는 동안에는 계산하지 않고 앞의 표시를 둔다.
 2. 광원 테이블: World의 `LightComponent` handle 목록을 `LightRevision()`이 바뀔 때만 다시 만든다. 편집마다 모든 Actor를 훑지 않는다. 테이블에 살아 있는 Stationary 광원이 없으면 채널 계산을 건너뛴다.
-3. 계산: Ignis의 `AssignPreviewShadowChannels`에 테이블을 넘긴다(광원 목록을 받는 형태를 Ignis에 부탁한다). 굽기와 같은 규칙이다.
+3. 계산: Ignis의 `AssignPreviewShadowChannels`에 테이블을 넘긴다(광원 목록을 받는 형태를 더한다). 굽기와 같은 규칙이다.
 4. 표시: 후보이고 채널이 없으며 `CastsShadows()`인 광원만 켠다. 그림자를 끄고 광원 함수만 있는 광원은 채널을 차지하지만 잃을 그림자가 없으므로 켜지 않는다(UE와 같다). 색이 검정이거나 감쇠 반지름이 0인 광원은 굽기에서 채널을 차지하므로 그대로 센다(UE와 같다).
 5. 거두기: 테이블의 나머지 광원은 모두 끈다. Mobility를 바꾸거나 그림자를 끈 광원이 여기서 풀린다. 계산이 실패하면 앞의 표시를 두고 Warning을 한 번 낸다. 문서가 다시 바뀌면 다시 한다.
 6. 실행 취소나 재생성으로 컴포넌트가 새로 생기면 표시는 거짓에서 시작한다. 그때 문서의 판이 바뀌므로 1이 다시 채운다.
