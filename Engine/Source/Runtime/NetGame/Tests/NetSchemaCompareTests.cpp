@@ -172,7 +172,7 @@ struct RpcDiff {
 };
 
 // 거절한 뒤 어느 것이 다른지 답하는 서버다.
-struct ExplainingServer final : public NetSessionServerHandler {
+struct ExplainingServer final : public PeerServerState {
     Result<void> DescribeSchemaDiff(NetSessionPlayer&, const NetSchemaList& theirs,
                                     NetSchemaDiff& diff) noexcept override {
         ++asked;

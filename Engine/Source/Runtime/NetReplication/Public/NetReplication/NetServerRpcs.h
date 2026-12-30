@@ -93,7 +93,7 @@ public:
     // 앞의 것이 아직 오지 않아 붙잡아 두는 것의 상한이다. 둘 다 풀어 놓은 인자의 메모리를 센다.
     static constexpr usize MaxHeldBytes = 128 * 1024;
 
-    ROCKS_NETREPLICATION_API NetServerRpcs(const NetServerReplication& replication,
+    ROCKS_NETREPLICATION_API NetServerRpcs(NetServerReplication& replication,
                                            ObjectRegistry& registry,
                                            const ObjectAccessContext& access,
                                            NetServerRpcHost& host,
@@ -215,7 +215,7 @@ private:
     void PublishGauges() noexcept;
     void RequireIdle() const noexcept;
 
-    const NetServerReplication* replication_;
+    NetServerReplication* replication_;
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
     NetServerRpcHost* host_;

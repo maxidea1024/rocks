@@ -299,8 +299,22 @@ struct PeerClient final : public NetSessionClientHandler {
     NetSessionClient session;
 };
 
+// 엔진 없는 서버의 접속자에게 상태를 보내는 쪽이다.
+struct PeerServerState : public NetSessionServerHandler {
+    // 세션이 송신을 마쳤다. 작업이 센 것을 합친다.
+    virtual void OnSent() noexcept {
+    }
+};
+
 // 엔진 없는 서버다.
 struct PeerServer final : public NetSessionServerHandler {
+    void Send(NetTick tick) noexcept {
+        CHECK(session.Send(tick));
+        if (state != nullptr) {
+            state->OnSent();
+        }
+    }
+
     Result<void> ApproveJoin(NetSessionPlayer& player,
                              StringBuilderBase& reason) noexcept override {
         CHECK(playerName.TryAssign(player.Name()));
@@ -387,7 +401,7 @@ struct PeerServer final : public NetSessionServerHandler {
     bool running = false;
     NetAuthNone openAuth;
     // 있으면 접속자의 상태를 이것이 보낸다. 세션보다 오래 산다.
-    NetSessionServerHandler* state = nullptr;
+    PeerServerState* state = nullptr;
     NetSessionServer session;
 };
 
@@ -563,7 +577,7 @@ struct Table {
         ++tick;
         if (server.running) {
             CHECK(server.session.Receive(tick));
-            CHECK(server.session.Send(tick));
+            server.Send(tick);
         }
 
         for (PeerClient& peer : peers) {

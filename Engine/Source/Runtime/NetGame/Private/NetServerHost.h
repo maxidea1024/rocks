@@ -162,6 +162,8 @@ private:
     bool TryStart(GameInstance& game, Entry& entry, NetSessionPlayer& player) noexcept;
     // World의 바뀐 상태를 읽어 보낼 수 있게 한다.
     void Replicate() noexcept;
+    // 연결을 쓰는 작업마다의 자리를 잡는다. 실패하면 이번에는 상태를 보내지 않고 다음에 다시 한다.
+    void ReserveWriters() noexcept;
     // 상대의 것과 다른 레벨의 명단을 파일로 남긴다(6.57절). 서버가 도는 동안 레벨 하나에 한 번,
     // 모두 MaxWrittenRosters개까지다.
     void WriteRoster(const Guid& key) noexcept;
@@ -219,6 +221,8 @@ private:
     uint32 checksumInterval_ = 0;
     bool recordGuards_ = false;
     bool listening_ = false;
+    // 이번 송신의 작업이 상태를 쓸 자리가 있다.
+    bool canWriteState_ = false;
 };
 
 } // namespace rocks::net

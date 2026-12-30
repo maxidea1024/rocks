@@ -115,6 +115,10 @@ public:
     // 레벨의 번호와 큰 레코드다. 레벨이 먼저다.
     void SendMessages(uint32 connection, NetMessageSender& sender) noexcept;
     bool WriteState(uint32 connection, NetPacketWriter& packet) noexcept;
+    // NetServerReplication의 같은 이름과 같다. 연결을 쓰는 작업이 부르고, 송신이 끝나면
+    // FinishWrites로 센 것을 합친다.
+    bool WriteStateAs(uint32 worker, uint32 connection, NetPacketWriter& packet) const noexcept;
+    void FinishWrites() noexcept;
 
     NetServerReplication& Replication() noexcept {
         return replication_;

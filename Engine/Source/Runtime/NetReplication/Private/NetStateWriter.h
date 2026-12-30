@@ -1,8 +1,10 @@
 #pragma once
 
 #include "NetSendOrder.h"
+#include "NetSumReferences.h"
 #include "NetTokenWriter.h"
 
+#include <NetBase/NetStatBlock.h>
 #include <NetReplication/NetRpcMeter.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <NetReplication/NetServerReplication.h>
@@ -29,8 +31,11 @@ struct NetStateWriter {
     Array<NetRpcOutbox::Written> calls;
     // 필드의 합을 구하는 자리다.
     Array<uint8> sums;
-    // 이 작업이 센 것이다. 게임 스레드가 더하고 비운다(NetServerReplication::Collect).
+    NetSumReferences sumReferences;
+    // 이 작업이 센 것이다. 게임 스레드가 더하고 비운다(NetServerReplication::TakeCounts).
+    NetStatBlock stats;
     Array<NetSchemaTraffic> traffic;
+    bool hasTraffic = false; // traffic이 비어 있지 않다
     NetRpcSentCounts sentCalls;
 };
 

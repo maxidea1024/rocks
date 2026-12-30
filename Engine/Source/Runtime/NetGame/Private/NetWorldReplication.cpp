@@ -357,6 +357,15 @@ bool NetWorldReplication::WriteState(uint32 connection, NetPacketWriter& packet)
     return replication_.WriteState(connection, packet, Context());
 }
 
+bool NetWorldReplication::WriteStateAs(uint32 worker, uint32 connection,
+                                       NetPacketWriter& packet) const noexcept {
+    return replication_.WriteStateAs(worker, connection, packet, Context());
+}
+
+void NetWorldReplication::FinishWrites() noexcept {
+    replication_.FinishWrites(stats_);
+}
+
 void NetWorldReplication::OnActor(void* context, World&, const ActorNotice& notice) noexcept {
     auto& self = *static_cast<NetWorldReplication*>(context);
     switch (notice.kind) {

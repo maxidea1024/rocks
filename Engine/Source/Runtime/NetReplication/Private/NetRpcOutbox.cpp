@@ -18,6 +18,7 @@
 #include <NetReplication/NetRpcStats.h>
 #include <NetReplication/NetServerReplication.h>
 #include <NetTransport/NetPacketWriter.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::net {
 namespace {
@@ -93,8 +94,8 @@ void NetRpcOutbox::Configure(const NetRpcSettings& settings, NetStatBlock* stats
 }
 
 void NetRpcOutbox::CountDrop(NetRpcDrop why, const Peer& peer, uint32 index, const Call& call,
-                             const uint16* sequence) const noexcept {
-    CountRpcDrop(stats_, NetRpcStage::Send, why);
+                             const uint16* sequence) noexcept {
+    CountRpcDrop(stats_.Get(), NetRpcStage::Send, why);
     replication_->RpcMeter().AddDrop(call.Schema().function->id, NetRpcStage::Send, why);
     if (NetRpcLog& log = replication_->RpcLog(); log.IsOn()) {
         log.WriteDrop(
@@ -109,13 +110,13 @@ void NetRpcOutbox::CountDrop(NetRpcDrop why, const Peer& peer, uint32 index, con
 }
 
 void NetRpcOutbox::CountDrop(NetRpcDrop why, const Peer& peer, const Stream& stream,
-                             const Entry& entry) const noexcept {
+                             const Entry& entry) noexcept {
     CountDrop(why, peer, stream.index, *entry.call,
               entry.call->reliable ? &entry.sequence : nullptr);
 }
 
 void NetRpcOutbox::LogCall(const Target& target, const NetRpcSchema& schema, const Call& call,
-                           const NetRpcArguments& values, NetRpcLiterals& literals) const noexcept {
+                           const NetRpcArguments& values, NetRpcLiterals& literals) noexcept {
     // 순번은 연결마다 다르다. 버림의 줄과 받는 쪽의 줄을 이것으로 잇는다.
     constexpr usize MaxShown = 8;
     StringBuilder<> to(NetAllocator());
@@ -142,7 +143,7 @@ void NetRpcOutbox::LogCall(const Target& target, const NetRpcSchema& schema, con
         to.AppendFormat(", {} more", count - MaxShown);
     }
 
-    references_->Begin(stats_, literals);
+    references_->Begin(stats_.Get(), literals);
     replication_->RpcLog().Write("called:", {.rpc = schema.FullName(),
                                              .object = target.reference,
                                              .receivers = to.View(),
@@ -150,9 +151,8 @@ void NetRpcOutbox::LogCall(const Target& target, const NetRpcSchema& schema, con
                                              .references = references_.Get()});
 }
 
-void NetRpcOutbox::Count(const NetStat& stat, NetRpcTally what,
-                         const NetRpcSchema& rpc) const noexcept {
-    if (stats_ != nullptr) {
+void NetRpcOutbox::Count(const NetStat& stat, NetRpcTally what, const NetRpcSchema& rpc) noexcept {
+    if (stats_) {
         stats_->Add(stat);
     }
 
@@ -336,7 +336,7 @@ NetRpcSubmit NetRpcOutbox::Submit(ObjectHandle object, uint32 rpc,
     const NetRpcSchema& schema = target.type->Rpcs()[rpc];
     NetRpcArguments values;
     NetRpcLiterals literals;
-    references_->Begin(stats_, literals);
+    references_->Begin(stats_.Get(), literals);
     StringView failed;
     if (auto taken =
             values.TryCapture(schema, arguments, {.references = references_.Get()}, failed);
@@ -410,7 +410,7 @@ NetRpcSubmit NetRpcOutbox::Encode(const Target& target, uint32 rpc, const NetRpc
         return {.drop = NetRpcDrop::NoMemory};
     }
 
-    references_->Begin(stats_, literals);
+    references_->Begin(stats_.Get(), literals);
     references_->NoteUnregistered(literals);
     Call call(NetAllocator());
     NetBitWriter writer{buffer.Value()};
@@ -804,8 +804,21 @@ void NetRpcOutbox::Drop(uint32 connection, uint32 index, NetRpcDrop why) noexcep
         return;
     }
 
+    Empty(*FindPeer(connection), *stream, why);
+    EndIdle(connection, index);
+}
+
+void NetRpcOutbox::EndIdle(uint32 connection, uint32 index) const noexcept {
+    Stream* stream = FindStream(connection, index);
+    if (stream == nullptr) {
+        return;
+    }
+
+    if (!stream->IsEmpty()) {
+        platform::Fatal("NetRpcOutbox: a stream that still carries RPCs was ended as idle");
+    }
+
     Peer& peer = *FindPeer(connection);
-    Empty(peer, *stream, why);
     MarkReady(peer, *stream);
     stream->next = 0;
     stream->warned = false;
@@ -1233,10 +1246,10 @@ bool NetRpcOutbox::SendHead(Peer& peer, Stream& stream, NetMessageSender& sender
 
     (void)peer.messages.TryPushBack(Peer::Message{
         .sequence = sequence.Value(), .item = NetRpcItemOf(item.object, head.sequence, epoch)});
-    CountSent(head, {.rpcs = &replication_->largeWriter_->sentCalls, .stats = stats_});
+    CountSent(head, {.rpcs = &replication_->largeWriter_->sentCalls, .stats = stats_.Get()});
     head.inFlight = true;
     head.sent = true;
-    if (stats_ != nullptr) {
+    if (stats_) {
         stats_->Add(StatRpcLarge);
     }
 
