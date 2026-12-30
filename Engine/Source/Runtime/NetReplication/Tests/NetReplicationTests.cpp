@@ -28,7 +28,7 @@ Span<const NetObjectId> One(const NetObjectId& id) noexcept {
 
 TEST(NetSchemaTable_NumbersFollowTheTypeIds) {
     ReplicationTypes types;
-    CHECK(types.table.Count() == 9);
+    CHECK(types.table.Count() == 14);
     for (uint32 number = 0; number < types.table.Count(); ++number) {
         CHECK(types.table.Find(types.table.At(number)->Type().Id()) == number);
     }
@@ -446,8 +446,9 @@ TEST(NetReplication_RecordsBreakAtEveryPacketSize) {
         for (usize index = 0; index < Count; ++index) {
             roots[index] = server.Make<ReplicatedWriter>();
             REQUIRE(server.Get(roots[index]).SetSpeed(static_cast<int32>(index)));
-            ids[index] =
-                Register(server, {.root = roots[index].Handle(), .required = index == Count - 1});
+            ids[index] = Register(
+                server, {.root = roots[index].Handle(),
+                         .required = index == Count - 1 ? NetRequired::All : NetRequired::None});
         }
 
         server.Pass();
@@ -526,7 +527,7 @@ TEST(NetReplication_ManyRecordsUseMorePackets) {
 
 TEST(NetReplication_NoObjectStarves) {
     ReplicationTypes types;
-    for (const bool required : {false, true}) {
+    for (const NetRequired required : {NetRequired::None, NetRequired::All}) {
         ServerSide server(types);
         ClientSide client(types);
         const uint32 connection = Connect(server);
@@ -563,7 +564,7 @@ TEST(NetReplication_NoObjectStarves) {
 
 TEST(NetReplication_HugeObjectsDoNotStopTheOthers) {
     ReplicationTypes types;
-    for (const bool required : {false, true}) {
+    for (const NetRequired required : {NetRequired::None, NetRequired::All}) {
         ServerSide server(types);
         ClientSide client(types);
         const uint32 connection = Connect(server);
@@ -577,16 +578,17 @@ TEST(NetReplication_HugeObjectsDoNotStopTheOthers) {
                                    Register(server, {.root = small.Handle()})};
         server.Pass();
 
-        // 메시지가 앞을 채운 패킷일 수 있다. 다음 패킷에서 다시 본다.
+        // 메시지가 앞을 채운 패킷일 수 있다. 큰 것은 다음 패킷에서 다시 보고, 작은 것은 바로 간다.
         TestPacket packet;
         WritePacket(server, connection, packet, NetMaxBodyBytes / 2);
-        CHECK(packet.bytes == 0 && packet.more && server.stats.Total(StatReplOversize) == 0);
-
-        // 어느 패킷에도 들어가지 않는 것은 메시지로 가고, 나머지는 바로 간다.
-        WritePacket(server, connection, packet, NetMaxBodyBytes);
-        CHECK(packet.itemCount == 1 && !packet.more);
+        CHECK(packet.itemCount == 1 && packet.more);
+        CHECK(server.stats.Total(StatReplOversize) == 0);
         CHECK(ReadPacket(client, packet.Body()) == ErrorCode::None);
         Resolve(server, connection, packet, true);
+
+        // 어느 패킷에도 들어가지 않는 것은 메시지로 간다.
+        WritePacket(server, connection, packet, NetMaxBodyBytes);
+        CHECK(packet.bytes == 0 && !packet.more);
         CHECK(client.Get<ReplicatedWriter>(ids[1]) != nullptr);
         CHECK(client.replication.Find(ids[0]).IsNull() &&
               !server.replication.IsSettled(connection));

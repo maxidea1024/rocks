@@ -3,6 +3,7 @@
 #include "NetCompareReferences.h"
 #include "NetFieldChange.h"
 #include "NetReplicationLog.h"
+#include "NetRpcInbox.h"
 #include "NetStateWire.h"
 #include "NetSumReferences.h"
 
@@ -65,6 +66,11 @@ void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& contex
     TellChanges(reach);
     TellRoles(reach);
     if (reach == Reach::All) {
+        if (rpcs_) {
+            rpcs_->Run(false);
+            FinishDoomed(false, context);
+        }
+
         SettleQueue(context);
     }
 
@@ -74,6 +80,14 @@ void NetClientReplication::ApplyGroup(Reach reach, const NetValueContext& contex
         if (writeGuard_) {
             context.stats->Add(StatReplClientWrites, writeGuard_->TakeCount());
         }
+    }
+}
+
+// 없앤 것을 가리키던 필드는 그 자리에서 null이 된다. 다음 프레임까지 없어진 객체를 가리키지 않는다.
+void NetClientReplication::FinishDoomed(bool last, const NetValueContext& context) noexcept {
+    if (EndAllDoomed(last)) {
+        WriteQueued(Reach::All, context);
+        TellChanges(Reach::All);
     }
 }
 
@@ -219,7 +233,7 @@ void NetClientReplication::SpawnObject(uint32 index, Slot& slot,
     slot.storedControlling = slot.controlling;
     for (usize part = 0; part < made.Size(); ++part) {
         if (slot.parts[part].ref.IsValid()) {
-            store_.SetObject(slot.parts[part].ref, made[part]);
+            SetMade(index, slot.parts[part].ref, made[part]);
             slot.parts[part].made = true;
             RewriteUsers(NetObjectReference{.object = id, .part = static_cast<uint32>(part)});
         }
@@ -282,7 +296,7 @@ void NetClientReplication::SpawnParts(uint32 index, Slot& slot) noexcept {
         const auto checked =
             made ? CheckMade(part, made.Value()) : Result<void>::Failure(made.Error());
         if (checked) {
-            store_.SetObject(part.ref, made.Value());
+            SetMade(index, part.ref, made.Value());
             part.made = true;
             part.hasPlace = partPlacementType_ != TypeId{} && !IsPartPlace(slot, number) &&
                             host_->HasPlace(made.Value());
@@ -742,7 +756,7 @@ void NetClientReplication::SettleQueue(const NetValueContext& context) noexcept 
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
         // 놓을 객체는 놓으며 뺀다(ReleaseSettled).
-        slot.queued = HasWork(slot) || slot.detaching;
+        slot.queued = HasWork(slot) || slot.detaching || slot.doomed;
         if (slot.queued) {
             queue_[kept++] = index;
         }
@@ -760,7 +774,8 @@ void NetClientReplication::ReleaseSettled(const NetValueContext& context) noexce
     for (usize entry = 0; entry < queue_.Size();) {
         const uint32 index = queue_[entry];
         Slot& slot = *FindSlot(index);
-        if (slot.detaching && !HasWork(slot)) {
+        // 남은 RPC는 객체가 시작한 뒤에 돈다.
+        if (slot.detaching && !HasWork(slot) && !(rpcs_ && rpcs_->HasCalls(index, slot))) {
             Release(index, slot, context); // queue_에서도 빠진다
         } else {
             ++entry;
@@ -778,8 +793,11 @@ void NetClientReplication::Release(uint32 index, Slot& slot,
     }
 
     CountApplied(context, StatReplDetached);
+    // 번호를 급히 비우는 때에만 남아 있다.
+    const bool keepsParts = rpcs_ && rpcs_->Keep(index, slot, true);
     UnwatchParts(slot); // 이제 이쪽의 객체다
-    host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref));
+    host_->Detach(NetObjectId(index, slot.generation), store_.Object(slot.parts[0].ref),
+                  keepsParts);
     NoteStep("released", NetObjectId(index, slot.generation));
     for (Part& part : slot.parts) {
         if (part.ref.IsValid()) {
@@ -917,6 +935,10 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     ++progress_; // 지난번 뒤에 게임 코드가 돌았다
     stepRevision_ = 0;
     const NetValueContext context = WithReferences(given);
+    if (rpcs_) {
+        rpcs_->SetStats(given.stats);
+    }
+
     // 남기기로 한 객체를 먼저 놓는다. 그 값에는 아래에서 없앨 객체의 참조가 있을 수 있다.
     if (failure_ == ErrorCode::None) {
         ApplyGroup(Reach::Detaching, context);
@@ -934,6 +956,10 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     }
 
     queue_.Clear();
+    if (rpcs_) {
+        rpcs_->Clear(NetRpcDrop::Disconnected);
+    }
+
     for (uint32 page = 0; page < pages_.Size(); ++page) {
         for (uint32 cell = 0; pages_[page] && cell < PageSlots; ++cell) {
             Slot& slot = pages_[page]->slots[cell];
@@ -942,17 +968,19 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
             }
 
             const uint32 index = page * PageSlots + cell;
-            if (slot.level != 0 && slot.spawned && !slot.kept) {
+            if (slot.level != 0 && slot.spawned && !slot.kept && !slot.doomed) {
                 UnwatchParts(slot);
                 host_->Unbind(NetObjectId(index, slot.generation),
                               store_.Object(slot.parts[0].ref));
                 NoteStep("unbound", NetObjectId(index, slot.generation));
             } else if (slot.spawned && !slot.kept) {
+                const NetDestroyReason reason =
+                    slot.doomed ? slot.doomReason : NetDestroyReason::Reset;
                 UnwatchParts(slot);
                 host_->Destroy(NetObjectId(index, slot.generation),
-                               store_.Object(slot.parts[0].ref), NetDestroyReason::Reset);
+                               store_.Object(slot.parts[0].ref), reason);
                 NoteStep("removed", NetObjectId(index, slot.generation), WholeObject,
-                         ReasonText(NetDestroyReason::Reset));
+                         ReasonText(reason));
             }
 
             liveCount_ -= slot.kept || slot.stale ? 0 : 1;
@@ -972,6 +1000,7 @@ void NetClientReplication::Clear(const NetValueContext& given) noexcept {
     lastRevision_ = 0;
     readRevision_ = 0;
     lastServerTick_ = 0;
+    readServerTick_ = 0;
     failure_ = ErrorCode::None;
     typeMismatch_ = false;
     if (context.stats != nullptr) {
@@ -990,12 +1019,54 @@ usize NetClientReplication::ApplyPending(const NetValueContext& given, uint64 no
 
     ++progress_; // 지난번 뒤에 게임 코드가 돌았다
     stepRevision_ = 0;
+    if (rpcs_) {
+        rpcs_->SetStats(given.stats);
+    }
+
     const NetValueContext context = WithReferences(given);
+    // 이번 프레임에 온 것을 모두 읽었다. 패킷마다 하면 바로 뒤 패킷의 부모를 놓친다.
+    orphans_ = Orphans::All;
     ApplyGroup(Reach::All, context);
+    orphans_ = Orphans::None;
     NoteWaits(nowNs);
     levels_.NoteWaits(nowNs);
+    if (rpcs_) {
+        rpcs_->NoteStalls(nowNs);
+    }
+
     ReleaseOverdue(nowNs, context);
     return queue_.Size();
+}
+
+void NetClientReplication::RunRpcs(const NetValueContext& given) noexcept {
+    const Working working(*this);
+    RequireOutsideNotifyGroup();
+    if (failure_ != ErrorCode::None || !rpcs_) {
+        return;
+    }
+
+    ++progress_; // 지난번 뒤에 게임 코드가 돌았다
+    stepRevision_ = 0;
+    rpcs_->SetStats(given.stats);
+    rpcs_->Run(true);
+    const NetValueContext context = WithReferences(given);
+    FinishDoomed(true, context);
+    ReleaseSettled(context);
+}
+
+void NetClientReplication::EndRpcs(const NetValueContext& given, NetRpcDrop why) noexcept {
+    if (rpcs_) {
+        rpcs_->SetStats(given.stats);
+        rpcs_->Stop(why);
+    }
+}
+
+bool NetClientReplication::HasRpcOverflow() const noexcept {
+    return rpcs_ && rpcs_->HasOverflowed();
+}
+
+usize NetClientReplication::WaitingRpcCount() const noexcept {
+    return rpcs_ ? rpcs_->QueuedCount() + rpcs_->HeldCount() : 0;
 }
 
 } // namespace rocks::net

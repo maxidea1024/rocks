@@ -17,6 +17,9 @@ struct MotionWarpStep {
     // 이번 진행에서 마지막으로 맞춘 자리다. 맞추지 않았으면 비어 있다. 높이는 ignoreHeight와
     // 상관없이 목표의 높이다.
     Optional<MotionWarpGoal> goal;
+    // 이번 진행의 움직임을 이 구간이 정했다. 목표가 없거나 꺼졌거나 애니메이션을 따르는 구간은
+    // 거짓이다.
+    bool changesMotion = false;
 };
 
 } // namespace rocks

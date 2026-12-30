@@ -10,7 +10,7 @@ namespace rocks::net {
 namespace {
 
 constexpr uint8 CaptureMagic[] = {'R', 'N', 'E', 'T', 'C', 'A', 'P', 0};
-constexpr uint32 CaptureFormatVersion = 1;
+constexpr uint32 CaptureFormatVersion = 3;
 // 본문 자리를 이 크기로 나눈 수만큼 패킷을 담는다. 이보다 작은 패킷만 오면 개수가 먼저 찬다.
 constexpr usize CaptureBytesPerEntry = 64;
 
@@ -119,16 +119,14 @@ void ReadCapturePacket(ByteReader& reader, NetCaptureVisitor& visitor) noexcept 
     packet.connection = reader.ReadU32LE();
     packet.datagramBytes = reader.ReadU16LE();
     const uint8 direction = reader.ReadU8();
-    const uint8 path = reader.ReadU8();
     packet.body = reader.Take(reader.Remaining());
     if (reader.Failed() || direction > static_cast<uint8>(NetCaptureDirection::Received) ||
-        path >= NetPathKindCount || packet.body.Size() > NetMaxBodyBytes) {
+        packet.body.Size() > NetMaxBodyBytes) {
         reader.MarkFailed();
         return;
     }
 
     packet.direction = static_cast<NetCaptureDirection>(direction);
-    packet.path = static_cast<NetPathKind>(path);
     visitor.OnPacket(packet);
 }
 
@@ -265,7 +263,6 @@ void NetCaptureWriter::AddPacket(const NetCapturedPacket& packet) noexcept {
     chunk.bytes.WriteU32LE(packet.connection);
     chunk.bytes.WriteU16LE(packet.datagramBytes);
     chunk.bytes.WriteU8(static_cast<uint8>(packet.direction));
-    chunk.bytes.WriteU8(static_cast<uint8>(packet.path));
     chunk.bytes.WriteBytes(packet.body);
 }
 

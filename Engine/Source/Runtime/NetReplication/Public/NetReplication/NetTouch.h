@@ -22,6 +22,7 @@ enum class NetTouch : uint8 {
     Memory,    // 담아 둘 메모리가 없었다
     Disabled,  // net.repl.skip_untouched가 꺼져 있다
     Resent,    // 전체를 다시 보내기로 했다
+    Rpc,       // 이 객체의 RPC를 불렀다
 };
 
 // 진단에 쓰는 영어 구절이다.

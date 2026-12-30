@@ -137,11 +137,22 @@ public:
         return userData_;
     }
 
+    // 필터에 줄 이 접속자의 값이다(NetGame의 NetHost::SetFilterData). 세션은 읽지 않는다. 접속이
+    // 끝날 때까지 남는다.
+    void SetFilterData(uint32 data) noexcept {
+        filterData_ = data;
+    }
+
+    uint32 FilterData() const noexcept {
+        return filterData_;
+    }
+
 private:
     friend class NetSessionServer;
 
     NetConnection* connection_ = nullptr;
     void* userData_ = nullptr;
+    uint32 filterData_ = 0;
     uint32 id_ = 0;
     NetPlayerState state_ = NetPlayerState::Joining;
     uint64 openNs_ = 0;
@@ -198,6 +209,11 @@ public:
     }
 
     virtual bool WriteFrames(NetSessionPlayer&, NetPacketWriter&) noexcept {
+        return false;
+    }
+
+    // NetConnectionClient::WantsWholePacket과 같다.
+    virtual bool WantsWholePacket(NetSessionPlayer&) noexcept {
         return false;
     }
 
@@ -319,6 +335,7 @@ private:
     NetFrameOutcome OnFrame(NetConnection& connection, NetFrameKind kind,
                             NetBitReader& reader) noexcept override;
     bool WriteFrames(NetConnection& connection, NetPacketWriter& packet) noexcept override;
+    bool WantsWholePacket(NetConnection& connection) noexcept override;
     NetFrameOutcome OnMessage(NetConnection& connection,
                               Span<const uint8> message) noexcept override;
     void OnMessageDelivered(NetConnection& connection, uint32 sequence) noexcept override;

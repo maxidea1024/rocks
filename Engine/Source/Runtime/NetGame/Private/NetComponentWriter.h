@@ -6,6 +6,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Result.h>
 #include <NetGame/NetComponentState.h>
+#include <NetReplication/NetListTrim.h>
 #include <NetReplication/NetSchema.h>
 #include <NetReplication/NetServerReplication.h>
 #include <World/ActorPlacement.h>
@@ -121,6 +122,7 @@ private:
     // component와 그 상태 객체다.
     HashMap<ObjectHandle, ObjectHandle> states_;
     Array<MovedComponent> moved_;
+    NetListTrim movedTrim_;
     // 이 component가 바뀌지 않아도 다음 Update가 다시 정할 것이다.
     Array<ObjectHandle> recheck_;
     // 이만큼 쌓이면 Purge한다.

@@ -138,7 +138,7 @@ TEST(AnimationGraphInertia_MatchesTheInertializer) {
         REQUIRE(!switches || inertializer.Request(0.5f, Name()));
         REQUIRE(inertializer.Apply(frame, expected.View(), curves));
         CHECK(scene.SameNormalized(expected));
-        CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), curves.Get(scene.N("Smile")),
+        CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), curves.Get(scene.N("Smile")),
                    PlayTolerance));
         CHECK(scene.BuffersAreFree());
     }
@@ -189,11 +189,11 @@ TEST(AnimationGraphInertia_QueryChangesNothing) {
     scene.Choose(false);
     for (const float left : {QuarterLeft, HalfLeft}) {
         REQUIRE(scene.Update(QuarterSecond));
-        REQUIRE(scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseCurves, query));
+        REQUIRE(scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseChannels, query));
         CHECK(scene.X() == 0.0f);
         REQUIRE(scene.Evaluate());
         CHECK(Near(scene.X(), left, PlayTolerance));
-        REQUIRE(scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseCurves, query));
+        REQUIRE(scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseChannels, query));
         CHECK(scene.X() == 0.0f && scene.BuffersAreFree());
     }
 }
@@ -214,8 +214,8 @@ TEST(AnimationGraphInertia_QueryKeepsNoCurves) {
     REQUIRE(scene.Start() && scene.Update(QuarterSecond));
     AnimationGraphEvaluation query;
     query.isQuery = true;
-    REQUIRE(scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseCurves, query));
-    CHECK(scene.X() == 1.0f && scene.poseCurves.Get(scene.N("Lead")) == 1.0f);
+    REQUIRE(scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseChannels, query));
+    CHECK(scene.X() == 1.0f && scene.poseChannels.curves.Get(scene.N("Lead")) == 1.0f);
     CHECK(scene.Slide(QuarterSecond) == 1.0f);
     CHECK(scene.Slide(QuarterSecond) == 5.0f);
 }
@@ -255,9 +255,9 @@ TEST(AnimationGraphInertia_Teleport) {
         options.teleportDistance = 100.0f;
         const auto slide = [&](bool value) noexcept {
             scene.Choose(value);
-            CHECK(
-                scene.Update(QuarterSecond) &&
-                scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseCurves, options));
+            CHECK(scene.Update(QuarterSecond) &&
+                  scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseChannels,
+                                        options));
             return scene.X();
         };
         CHECK(slide(true) == 1.0f && slide(true) == 1.0f);
@@ -577,16 +577,16 @@ TEST(AnimationGraphInertia_CurvesCanBeSkipped) {
     AnimationGraphEvaluation options;
     options.evaluatesCurves = false;
     const auto evaluates = [&]() noexcept {
-        return scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseCurves, options);
+        return scene.graph->Evaluate(scene.clips.required, scene.pose, scene.poseChannels, options);
     };
     REQUIRE(scene.Update(QuarterSecond) && evaluates());
-    CHECK(scene.X() == 1.0f && scene.poseCurves.Size() == 0);
+    CHECK(scene.X() == 1.0f && scene.poseChannels.curves.Size() == 0);
     (void)scene.PlayInSlot(1);
     scene.Frame(0.125);
     REQUIRE(scene.Update(scene.SlotStep(0.125)) && evaluates());
-    CHECK(Near(scene.X(), 2.0f, PlayTolerance) && scene.poseCurves.Size() == 0);
+    CHECK(Near(scene.X(), 2.0f, PlayTolerance) && scene.poseChannels.curves.Size() == 0);
     REQUIRE(scene.Evaluate());
-    CHECK(Near(scene.poseCurves.Get(scene.N("Smile")), 2.0f, PlayTolerance));
+    CHECK(Near(scene.poseChannels.curves.Get(scene.N("Smile")), 2.0f, PlayTolerance));
 }
 
 // 요청이 컴포넌트까지 갈 수 있는 그래프인지다.
@@ -630,7 +630,7 @@ TEST(AnimationGraphInertia_FailedUpdateKeepsTheRequest) {
         AnimationGraphStep before;
         before.deltaSeconds = QuarterSecond;
         const auto evaluate = [&]() noexcept {
-            return instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves);
+            return instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels);
         };
         failing.DisableFailure();
         REQUIRE(instance.Initialize(scene.binding) && instance.Update(before) && evaluate());
@@ -686,7 +686,7 @@ TEST(AnimationGraphInertia_FailedSelectAsksAgain) {
     CHECK(!instance.Update(step) && instance.InertialRequests().IsEmpty());
     failing.DisableFailure();
     REQUIRE(instance.Update(step) &&
-            instance.Evaluate(scene.clips.required, scene.pose, scene.poseCurves));
+            instance.Evaluate(scene.clips.required, scene.pose, scene.poseChannels));
     CHECK(scene.X() == 0.0f && instance.InertialRequests().Size() == 1);
 }
 

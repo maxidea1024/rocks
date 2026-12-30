@@ -306,6 +306,34 @@ TEST(SkeletalPhysics_BlendWeights) {
     }
 }
 
+// 물리 섞기는 애니메이션 속성을 바꾸지 않는다(Docs/Design/AnimationRuntime 10.4절).
+TEST(SkeletalPhysics_BlendKeepsAttributes) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnFloating(rig);
+    const ObjectHandle source = rig.Spawn();
+    REQUIRE(!mesh.IsNull() && !source.IsNull());
+    const Name step = rig.assets.Intern("Step");
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        Transform3f local[3];
+        PoseChannels channels(rig.fixture.allocator);
+        REQUIRE(component.AnimationLocalPose(Span<Transform3f>(local, 3)));
+        REQUIRE(channels.attributes.TrySet(ArmBone, step, AnimationAttributeValue(3.0f)));
+        REQUIRE(component.TakePose(source) && component.GivePose(source, local, channels));
+        REQUIRE(component.SetAllBodiesBelowPhysicsBlendWeight(rig.assets.Intern("arm"), 0.5f));
+    });
+    PlaceBody(rig, BodyOf(rig, mesh, ArmBody), BoneSpacing, LiftHeight);
+    rig.Frames(SettleFrames);
+    CHECK(Near(PoseZ(rig, mesh, ArmBone), LiftHeight * 0.5));
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        const AnimationAttributeSet* const shown = component.PoseView().attributes;
+        REQUIRE(shown != nullptr && shown->Size() == 1);
+        const AnimationAttributeValue* const found =
+            shown->Find({static_cast<uint16>(ArmBone), step, AnimationAttributeType::Float});
+        CHECK((found != nullptr && found->Get<float>() == 3.0f));
+    });
+}
+
 // 자식 body 물리 local은 부모 물리 자세 기준이다(애니메이션 부모 기준이면 hand가 두 배로 오른다).
 TEST(SkeletalPhysics_BlendUsesParentPhysicsPose) {
     Ragdoll rig;

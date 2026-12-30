@@ -16,7 +16,11 @@ struct ActorReplication {                  // Actor::replication. 편집 가능�
     NetFilterKind filter = NetFilterKind::Spatial;   // Spatial · Always · OwnerOnly · Custom (7.1절)
     float cullDistance = 15000.f;          // cm. UE NetCullDistanceSquared의 제곱근(기본 15,000)
     float priority = 1.f;                  // UE NetPriority
-    uint8 minInterval = 1;                 // 송신 사이 최소 tick 수(7.7절). UE NetUpdateFrequency 대응
+    uint8 minInterval = 1;                 // 송신의 평균 간격(tick, 7.19절). UE NetUpdateFrequency 대응
+    bool distanceInterval = true;          // 멀면 더 드물게 보낸다(7.19절)
+    Name filterName;                       // filter가 Custom일 때 등록한 필터의 이름(7.20절)
+    uint32 filterData = 0;                 // 필터가 볼 값(팀 번호 등)
+    bool requireLoadedCell = false;        // 그 자리의 셀을 올린 연결에만 보낸다(7.20절)
     bool replicateTransform = true;        // UE bReplicateMovement
     bool keepWhenOutOfScope = false;       // 범위를 벗어나도 클라이언트에서 지우지 않는다(레벨 배치 객체는 항상 참)
     bool createOnClients = true;           // enabled가 꺼져 있을 때만 뜻이 있다. 복제하는 Actor와 한 prefab으로
@@ -173,7 +177,7 @@ schema 내용:
   - `OutOfScope`: 동적 객체는 클라이언트에서 지운다. `keepWhenOutOfScope`(레벨 배치 객체 포함)면 이 레코드를 보내지 않는다. 클라이언트 객체는 마지막 상태로 남고, 서버는 그 연결의 객체 레코드를 지우지 않고 **멈춤** 상태로 둔다(`sentRev`·`ackedRev`·객체 흐름 순번 유지). 다시 범위에 들면 생성 레코드 없이 그 사이의 변경만 보낸다. 멈춤 중에 서버에서 파괴되면 범위와 무관하게 `Destroyed` 레코드를 보낸다(클라이언트에 주인 없는 객체가 남지 않게).
   - `Detached`: 클라이언트 객체는 남고 갱신만 끊긴다.
 - `StopReplication(keepOnClients)`: 권한 측이 복제를 끊는다. `keepOnClients`면 클라이언트 객체는 남고 갱신만 끊긴다(UE `TearOff`). 지금 값을 마지막으로 보내고 그것이 확정된 뒤 `Detached`를 보낸다. 그 객체를 멈춰 둔 연결에는 값 없이 `Detached`만 보낸다(범위 밖의 값은 보내지 않는다). 남은 객체의 역할은 `Observing` 그대로이고 `IsNetDetached()`가 참이다. `HasAuthority()`는 거짓이다(6.14절 — UE와 다르다). 클라이언트가 그 객체에서 할 뒷정리는 `OnNetDetached` hook에 쓴다.
-- **에셋 대기**(클라이언트): 생성 레코드가 가리키는 에셋(prefab처럼 spawn에 필요한 것)이 아직 로드되지 않았으면 비동기 로드를 걸고 그 객체를 "에셋 대기"로 둔다. schema는 정적 표에 있으므로 그 객체의 레코드는 계속 읽을 수 있다. 그동안 상태는 저장소에만 쌓고, 붙어 온 RPC는 객체별 대기열(상한 32개 — 넘으면 비신뢰부터 버린다)에 둔다. 로드가 끝나면 다음 `NetReceive`에서 그 frame에 생긴 객체와 같은 틀로 처리한다(7.11절 3단계): 지연 spawn → 저장소의 최신 상태 쓰기 → spawn 완료 → 초기 통지 → BeginPlay → 대기 RPC 실행(쌓인 상태 전체가 초기 적용이다. BeginPlay와 RPC는 묶음이 끝난 뒤의 시작 처리에서 돈다 — 6.19절). `net.repl.asset_wait_warn`(기본 5 s)을 넘기면 에셋 이름과 함께 경고하고 계속 기다린다(`net.repl.asset_waiting`). 로드가 실패하면 오류를 남기고, 그 객체를 만들지 않은 채 레코드만 읽어서 버린다.
+- **에셋 대기**(클라이언트): 생성 레코드가 가리키는 에셋(prefab처럼 spawn에 필요한 것)이 아직 로드되지 않았으면 비동기 로드를 걸고 그 객체를 "에셋 대기"로 둔다. schema는 정적 표에 있으므로 그 객체의 레코드는 계속 읽을 수 있다. 그동안 상태는 저장소에만 쌓고, 붙어 온 신뢰 RPC는 루트의 대기열(8.15절)에 둔다. 비신뢰는 버린다. 로드가 끝나면 다음 `NetReceive`에서 그 frame에 생긴 객체와 같은 틀로 처리한다(7.11절 3단계): 지연 spawn → 저장소의 최신 상태 쓰기 → spawn 완료 → 초기 통지 → BeginPlay → 대기 RPC 실행(쌓인 상태 전체가 초기 적용이다. BeginPlay와 RPC는 묶음이 끝난 뒤의 시작 처리에서 돈다 — 6.19절). `net.repl.asset_wait_warn`(기본 5 s)을 넘기면 에셋 이름과 함께 경고하고 계속 기다린다(`net.repl.asset_waiting`). 로드가 실패하면 오류를 남기고, 그 객체를 만들지 않은 채 레코드만 읽어서 버린다.
 - 큰 초기 상태는 3.7절의 길로 간다.
 
 ## 6.7 subobject
@@ -183,7 +187,7 @@ schema 내용:
 - 실행 중에 더하고 빼는 것은 **구성**으로 싣는다: 남은 기본 subobject의 mask와, 더한 것의 목록(16 bit 직렬 번호, schema)이다. 받는 쪽은 자기 목록과 견주어 없는 것을 만들고 남는 것을 없앤다. 더함과 뺌을 따로 보내지 않으므로 레코드를 잃거나 겹쳐 받아도 마지막 구성과 같아진다(NWD66).
 - 뺀 기본 subobject의 자리는 비워 두고 다시 쓰지 않는다. 다시 붙이면 더한 것으로 간다. 한 타입의 부분이 모두 빠지면 그 타입에만 있던 필드 그룹 설정(6.10절)도 지운다. 부분(루트 포함)은 256개까지다.
 - 상태 저장소에서는 subobject도 자기 schema의 chunk에 칸을 갖고 루트가 목록을 든다. dirty는 루트로 전파된다(루트가 "바뀐 객체" 목록에 든다).
-- 붙은 Actor(attachment)는 subobject가 아니라 별도 루트다. 부모 참조와 상대 transform을 복제한다(6.28절). 부모를 받지 않는 연결이 있으면 월드 위치로 보낸다(6.30절). 관심 격자에서는 부모를 따라간다(7.2절).
+- 붙은 Actor(attachment)는 subobject가 아니라 별도 루트다. 부모 참조와 상대 transform을 복제한다(6.28절). 부모를 받지 않는 연결이 있으면 월드 위치로 보낸다(6.30절). 관심 격자에서는 부모와 한 묶음으로 함께 들고 난다(7.15절).
 
 ## 6.8 소유
 
@@ -228,7 +232,7 @@ schema 내용:
 - 명시적 휴면 상태(UE dormancy)를 두지 않는다(NWD9). 이 구조에서 바뀌지 않는 객체의 비용은 다음뿐이기 때문이다:
   - 양자화 패스: dirty 객체만 돈다. 0.
   - 연결 작업: 연결은 "보낼 것이 있는 객체" 목록만 본다(7.6절). 바뀌지 않은 객체는 목록에 없다. 0.
-  - 범위 유지: 움직이지 않는 객체는 격자 칸이 바뀌지 않는다. 연결의 시점이 칸을 옮길 때만 후보 계산에 든다.
+  - 범위 유지: 움직이지 않는 객체는 격자 칸이 바뀌지 않는다. 연결의 전체 판정(7.17절)에서만 거리를 잰다.
 - UE에서 휴면이 하던 "초기 상태를 다시 보내지 않기"는 변경 순번이 한다: 레벨 배치 객체가 저장된 값 그대로면 변경 순번이 0이고 보낼 것이 없다(6.55절. 단위는 객체다).
 - 게임 코드의 `FlushNetDormancy` 같은 호출이 없다. 값을 바꾸면 간다.
 - 범위를 드나드는 `keepWhenOutOfScope` 객체는 멈춤 상태가 보낸 위치를 기억하므로(6.6절) 다시 들어올 때 전체 상태를 다시 받지 않는다.

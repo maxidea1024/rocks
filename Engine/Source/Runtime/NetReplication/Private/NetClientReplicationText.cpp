@@ -2,6 +2,7 @@
 #include "NetCompareReferences.h"
 #include "NetFieldChange.h"
 #include "NetOriginWire.h"
+#include "NetRpcInbox.h"
 #include "NetStateTextParts.h"
 #include "NetSumReferences.h"
 
@@ -176,7 +177,12 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
 
     out.AppendFormat(" client, pass {}\n", lastRevision_);
     if (slot.kept) {
-        return out.TryAppend("  the server stopped replicating it and left it here\n");
+        out.Append("  the server stopped replicating it and left it here\n");
+        if (rpcs_) {
+            rpcs_->DescribeStream(id, options.nowNs, out);
+        }
+
+        return out.Status();
     }
 
     if (slot.stale) {
@@ -205,6 +211,11 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
                    "written\n");
     }
 
+    if (slot.doomed) {
+        out.Append("  the server destroyed it; it is removed once the RPCs received for it have "
+                   "run\n");
+    }
+
     if (slot.mismatched) {
         out.Append("  its state differed from the server; it waits for the whole state\n");
     } else if (slot.beyondRepair) {
@@ -222,6 +233,10 @@ Result<void> NetClientReplication::DescribeObject(NetObjectId id,
     }
 
     DescribeWait(slot, options.nowNs, out);
+    if (rpcs_) {
+        rpcs_->DescribeStream(id, options.nowNs, out);
+    }
+
     for (usize number = 0; number < slot.parts.Size() && !out.HasFailed(); ++number) {
         DescribePart(slot, number, out);
     }
@@ -248,9 +263,18 @@ bool NetClientReplication::IsAsPlaced(const Slot& slot) const noexcept {
     return slot.level != 0;
 }
 
+Result<void> NetClientReplication::DescribeWaitingRpcs(const Guid& rpc,
+                                                       StringBuilderBase& out) const noexcept {
+    if (rpcs_) {
+        rpcs_->DescribeWaiting(rpc, out);
+    }
+
+    return out.Status();
+}
+
 Result<void> NetClientReplication::DescribeState(StringBuilderBase& out) const noexcept {
     out.AppendFormat("client\nrevision {}, server tick {}, {} objects\nending:", lastRevision_,
-                     lastServerTick_, liveCount_);
+                     lastServerTick_, liveCount_ - doomedCount_);
     const auto slotCount = static_cast<uint32>(pages_.Size() * PageSlots);
     bool any = false;
     for (uint32 index = 1; index < slotCount; ++index) {
@@ -263,7 +287,7 @@ Result<void> NetClientReplication::DescribeState(StringBuilderBase& out) const n
     out.Append(any ? "\n" : " none\n");
     for (uint32 index = 1; index < slotCount && !out.HasFailed(); ++index) {
         const Slot* slot = FindSlot(index);
-        if (slot == nullptr || slot->detaching) {
+        if (slot == nullptr || slot->detaching || slot->doomed) {
             continue;
         }
 

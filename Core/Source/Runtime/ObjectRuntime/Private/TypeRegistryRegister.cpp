@@ -809,6 +809,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     // 새 revision이 대신할 현재 레코드다(TR-D2 — 등록이 끝나면 retired가 된다).
     Record* replaced = nullptr;
     uint32 notifyCount = 0;
+    usize rpcCount = 0;
     {
         platform::LockGuard lock(gate_);
         if (closed_ || mutating_ || nextGeneration_ == 0) {
@@ -1275,6 +1276,12 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
 
         notifyCount = static_cast<uint32>(targets);
 
+        // RPC 수는 기반을 합쳐 센다(RPC 번호의 폭이 상한을 넘지 않게).
+        rpcCount = (base != nullptr ? base->netRpcCount : 0) + functionBlock.rpcs;
+        if (rpcCount > MaxTypeRpcs) {
+            return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+        }
+
         mutating_ = true;
     }
 
@@ -1284,10 +1291,16 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     const usize notifyIdsOffset = (bytes + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
     const usize notifyOrderOffset = notifyIdsOffset + notifyCount * sizeof(Guid);
     const usize netTableOffset = notifyOrderOffset + notifyCount * sizeof(uint32);
+    // RPC 표(번호 → 서술, ID 정렬 순의 번호)가 마지막이다.
+    const usize rpcTableOffset =
+        (netTableOffset + netTableEntries * sizeof(uint32) + alignof(void*) - 1) &
+        ~(alignof(void*) - 1);
     bytes = notifyIdsOffset;
     if (!AddBytes(bytes, notifyCount * sizeof(Guid)) ||
         !AddBytes(bytes, notifyCount * sizeof(uint32)) ||
-        !AddBytes(bytes, netTableEntries * sizeof(uint32))) {
+        !AddBytes(bytes, netTableEntries * sizeof(uint32)) ||
+        !AddBytes(bytes, rpcTableOffset - bytes) ||
+        !AddBytes(bytes, rpcCount * (sizeof(void*) + sizeof(uint32)))) {
         platform::LockGuard lock(gate_);
         mutating_ = false;
         return Result<TypeRegistrationToken>::Failure(ErrorCode::Overflow);
@@ -1568,6 +1581,16 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                                 base != nullptr ? base->netNumbers : nullptr,
                                 base != nullptr ? base->netFieldCount : 0, record->netFields,
                                 record->netNumbers);
+    }
+
+    if (rpcCount != 0) {
+        record->netRpcCount = static_cast<uint32>(rpcCount);
+        record->netRpcs = reinterpret_cast<const FunctionSchema**>(
+            static_cast<uint8*>(memory.Value()) + rpcTableOffset);
+        record->netRpcOrder = reinterpret_cast<uint32*>(record->netRpcs + rpcCount);
+        detail::NumberNetRpcs(record->schema.functions, base != nullptr ? base->netRpcs : nullptr,
+                              base != nullptr ? base->netRpcCount : 0, record->netRpcs,
+                              record->netRpcOrder);
     }
 
     platform::LockGuard lock(gate_);

@@ -6,7 +6,7 @@
 #include <AnimationGraph/AnimationGraphProgram.h>
 #include <AnimationGraph/AnimationGraphStep.h>
 #include <AnimationGraph/AnimationPathTarget.h>
-#include <AnimationRuntime/CurveSet.h>
+#include <AnimationRuntime/PoseChannels.h>
 #include <AnimationRuntime/PoseInertializerFrame.h>
 #include <AnimationRuntime/RootMotionAccumulator.h>
 #include <Base/Compiler.h>
@@ -15,6 +15,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <World/Component.generated.h>
+#include <World/Physics/ActorCollisionQuery.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -116,8 +117,7 @@ void SkeletalMeshComponent::DropAnimationGraph() noexcept {
 
 void SkeletalMeshComponent::ShowPoseWithoutGraph() noexcept {
     // 처리기가 또 바꿨을 수 있으므로 지금 상태를 본다.
-    if (IsRegistered() && animationMode_ == rocks::AnimationMode::AnimationGraph &&
-        animationGraph_.IsNull()) {
+    if (IsRegistered() && PlaysAsGraph() && animationGraph_.IsNull()) {
         ShowRemainingPose();
     }
 }
@@ -402,7 +402,7 @@ Result<void> SkeletalMeshComponent::RequestAnimationTransition(
         }
     }
 
-    if (animationMode_ != rocks::AnimationMode::AnimationGraph || animationGraph_.IsNull()) {
+    if (!PlaysAsGraph() || animationGraph_.IsNull()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -620,15 +620,16 @@ Result<void> SkeletalMeshComponent::UpdateAnimationGraph(double deltaSeconds,
 Result<void> SkeletalMeshComponent::EvaluateAnimationGraph(const SkinnedMeshShared& mesh,
                                                            const RequiredBones& required,
                                                            bool isQuery, Span<Transform3f> local,
-                                                           CurveSet& curves) noexcept {
-    AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, isQuery);
+                                                           PoseChannels& channels) noexcept {
+    const ActorCollisionQuery collision(GetWorld(), GetOwner());
+    AnimationGraphEvaluation options = MakeGraphEvaluation(mesh, required, collision, isQuery);
     AnimationInputStorage storage;
     if (CollectAnimationInputs(*this, graphPlayback_->Instance(), storage, options.inputs) &&
         !isQuery) {
         WaitForAnimationInputs(storage.waits);
     }
 
-    return graphPlayback_->Evaluate(required, options, local, curves);
+    return graphPlayback_->Evaluate(required, options, local, channels);
 }
 
 void SkeletalMeshComponent::WaitForAnimationInputs(
@@ -706,17 +707,21 @@ bool SkeletalMeshComponent::PoseReadsCurves() const noexcept {
 
 AnimationGraphEvaluation SkeletalMeshComponent::MakeGraphEvaluation(const SkinnedMeshShared& mesh,
                                                                     const RequiredBones& required,
-                                                                    bool isQuery) const noexcept {
+                                                                    const CollisionQuery& collision,
+                                                                    bool isQuery) noexcept {
     AnimationGraphEvaluation options;
+    options.collision = &collision;
     options.isQuery = isQuery;
+    options.attributeModes = AttributeModes();
     options.evaluatesCurves = allowAnimCurveEvaluation_ && (!isQuery || PoseReadsCurves());
     const PoseInertializerFrame frame = SkeletalMeshInertialPose::MakeFrame(*this, mesh, required);
-    // world의 자리를 쓰는 노드(IK)는 물어볼 때도 본다.
+    // world의 자리를 쓰는 노드(IK)와 순간 이동에 끊기는 노드(Control Rig)는 물어볼 때도 본다.
     options.componentToWorld = frame.componentToWorld;
-    // 물어보기만 하면 관성 노드가 순간 이동을 보지 않는다.
+    options.teleportDistance = frame.teleportDistance;
     if (!isQuery) {
         options.attachParent = frame.attachParent;
-        options.teleportDistance = frame.teleportDistance;
+    } else if (HasCurrentRequiredBones()) {
+        options.shownBones = clipRequired_.Evaluate();
     }
 
     return options;

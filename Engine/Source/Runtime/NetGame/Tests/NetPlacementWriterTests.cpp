@@ -1,6 +1,8 @@
 #include "NetPlacementTestSupport.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Memory/BinnedAllocator.h>
+#include <NetBase/NetMemory.h>
 #include <Platform/PlatformMath.h>
 #include <NetGame/NetTransform.generated.h>
 #include <TestSupport/Test.h>
@@ -435,6 +437,43 @@ TEST(NetPlacementWriter_FailedAllocationsAreRetried) {
     }
 
     CHECK(failures > 5);
+}
+
+// 많은 Actor를 한 번에 등록한 뒤에 그 목록들을 끝까지 쥐지 않는다. PlacedActor에는 따로 보내는
+// component가 하나 있다.
+TEST(NetPlacementWriter_ABurstIsGivenBack) {
+    constexpr usize Count = NetListTrim::LeastItems + 100;
+    for (const TypeId type : {ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<PlacedActor>()}) {
+        ServerWorld server({}, false);
+        BinnedAllocator heap(server.allocator);
+        ScopedNetAllocatorOverride scope(heap);
+        REQUIRE(server.Open());
+        for (usize index = 0; index < Count; ++index) {
+            REQUIRE(!server.Spawn(type, true).IsNull());
+        }
+
+        const ObjectHandle placed = SpawnPlaced(server);
+        const ObjectHandle one = server.Spawn(type, true);
+        server.Frame();
+        server.Send();
+        const uint64 burst = heap.Stats().liveBytes;
+        for (uint32 pass = 0; pass < NetListTrim::Window * 2; ++pass) {
+            server.Send();
+        }
+
+        // 바뀐 상태의 목록도 함께 줄어든다. 움직인 Actor의 큰 목록은 처음부터 하나다.
+        const usize states =
+            Count * server.Server().Parts(server.Find(one)).Size() * sizeof(NetStateRef);
+        const usize components =
+            type == ObjectTypeIdOf<PlacedActor>() ? Count * sizeof(MovedComponent) : 0;
+        const uint64 given = burst - heap.Stats().liveBytes;
+        CHECK(given >= states + components + Count * sizeof(MovedActor));
+        CHECK(given < states + components + Count * sizeof(MovedActor) * 2);
+        MoveActor(*server.world, placed, Vec3d(5.0, 0.0, 0.0));
+        server.Send();
+        CHECK(PlacementOf(server, placed).location == Vec3d(5.0, 0.0, 0.0));
+        server.replication.Reset();
+    }
 }
 
 // 복제를 풀거나 닫으면 World에 남기는 것이 없다. 다시 열면 처음부터다.

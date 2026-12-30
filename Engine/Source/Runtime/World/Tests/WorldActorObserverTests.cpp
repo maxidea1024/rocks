@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -131,6 +132,8 @@ const char* ObserverText(ActorNoticeKind kind) noexcept {
         return "started";
     case ActorNoticeKind::Ending:
         return "ending";
+    case ActorNoticeKind::Ended:
+        return "ended";
     case ActorNoticeKind::OwnerChanged:
         return "owner";
     case ActorNoticeKind::ComponentAdded:
@@ -139,6 +142,8 @@ const char* ObserverText(ActorNoticeKind kind) noexcept {
         return "removing";
     case ActorNoticeKind::ReplicationChanged:
         return "replication";
+    case ActorNoticeKind::ReplicationFilterRepeated:
+        return "filter repeated";
     case ActorNoticeKind::ReplicationStopped:
         return "stopped";
     case ActorNoticeKind::SubobjectAdded:
@@ -259,7 +264,7 @@ TEST(WorldActorObserver_StartingComesBeforeOnStart) {
     REQUIRE(world.DestroyActor(actor));
     CHECK(ObserverHeardNothing());
     fixture.Frame();
-    CHECK(ObserverEventsAre({"ending", "c.destroy", "a.destroy"}));
+    CHECK(ObserverEventsAre({"ending", "c.destroy", "a.destroy", "ended"}));
     CHECK(!world.IsActorStartAnnounced(actor));
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
 }
@@ -294,7 +299,7 @@ TEST(WorldActorObserver_DisabledActorsAreAnnouncedOnce) {
     REQUIRE(world.DestroyActor(asleep));
     fixture.Frame();
     CHECK(observerEvents[0].actor == asleep);
-    CHECK(ObserverEventsAre({"ending", "a.destroy"}));
+    CHECK(ObserverEventsAre({"ending", "a.destroy", "ended"}));
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
 }
 
@@ -375,7 +380,7 @@ TEST(WorldActorObserver_ComponentsThatDoNotSurviveAwakeAreNotAdded) {
     ObserverComponent::awakeAction = ObserverComponent::AwakeAction::DestroyOwner;
     (void)world.AddComponent<ObserverComponent>(actor);
     fixture.Frame();
-    CHECK(ObserverEventsAre({"c.awake", "ending", "c.destroy", "a.destroy"}));
+    CHECK(ObserverEventsAre({"c.awake", "ending", "c.destroy", "a.destroy", "ended"}));
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
 }
 
@@ -411,7 +416,7 @@ TEST(WorldActorObserver_EveryComponentRemovalIsAnnounced) {
     fixture.Frame();
     fixture.Frame();
     CHECK(observerEvents[0].actor == actor);
-    CHECK(ObserverEventsAre({"ending"}));
+    CHECK(ObserverEventsAre({"ending", "ended"}));
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
 }
 
@@ -430,7 +435,7 @@ TEST(WorldActorObserver_RemovalWithItsActorIsOneEnding) {
     REQUIRE(world.DestroyComponent(component));
     REQUIRE(world.DestroyActor(actor));
     fixture.Frame();
-    CHECK(ObserverEventsAre({"ending", "c.destroy", "a.destroy"}));
+    CHECK(ObserverEventsAre({"ending", "c.destroy", "a.destroy", "ended"}));
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
 }
 
@@ -676,7 +681,7 @@ TEST(WorldActorObserver_LateObserversHearTheRest) {
     CHECK(ObserverEventsAre({"removing", "c.destroy"}));
     REQUIRE(world.DestroyActor(actor));
     fixture.Frame();
-    CHECK(ObserverEventsAre({"ending", "a.destroy"}));
+    CHECK(ObserverEventsAre({"ending", "a.destroy", "ended"}));
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
 }
 
@@ -693,19 +698,65 @@ TEST(WorldActorObserver_WorldEndAnnouncesEveryActorOnce) {
     const ObjectHandle waiting = fixture.Spawn();
 
     REQUIRE(world.EndPlay(EndPlayReason::Quit));
-    auto endings = [](ObjectHandle actor) noexcept {
-        usize count = 0;
+    auto count = [](ObjectHandle actor, const char* text) noexcept {
+        usize found = 0;
         for (usize index = 0; index < observerEventCount; ++index) {
             const ObserverEvent& event = observerEvents[index];
-            count += event.actor == actor && strcmp(event.text, "ending") == 0 ? 1 : 0;
+            found += event.actor == actor && strcmp(event.text, text) == 0 ? 1 : 0;
         }
 
-        return count;
+        return found;
     };
     // World가 스스로 만든 WorldSettings의 끝도 오므로 만든 것만 센다.
-    CHECK(endings(first) == 1 && endings(second) == 1 && endings(waiting) == 0);
+    for (const char* text : {"ending", "ended"}) {
+        CHECK(count(first, text) == 1 && count(second, text) == 1 && count(waiting, text) == 0);
+    }
+
     observerEventCount = 0;
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
+}
+
+// Ended까지 Actor와 component를 읽을 수 있다. 그 사이에 바뀐 것은 알리지 않는다.
+TEST(WorldActorObserver_EndedActorsCanStillBeRead) {
+    ObserverWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.BeginPlay());
+    const ObjectHandle actor = fixture.Spawn();
+    auto component = world.AddComponent<ObserverComponent>(actor);
+    REQUIRE(component);
+    fixture.Frame();
+    struct Seen {
+        ObjectHandle actor;
+        ObjectHandle component;
+        uint32 calls = 0;
+        bool readable = true;
+    } seen{.actor = actor, .component = component.Value()};
+    const auto look = [](void* context, World& where, const ActorNotice& notice) noexcept {
+        auto& self = *static_cast<Seen*>(context);
+        const bool ends =
+            notice.kind == ActorNoticeKind::Ending || notice.kind == ActorNoticeKind::Ended;
+        if (notice.actor != self.actor || !ends) {
+            return;
+        }
+
+        ++self.calls;
+        const auto owner = where.With<Component>(
+            self.component, [](Component& value) noexcept { return value.GetOwner(); });
+        const auto lists = where.With<Actor>(
+            self.actor, [](Actor& value) noexcept { return value.Components().Size() == 1; });
+        self.readable = self.readable && where.HasActor(self.actor) && owner &&
+                        owner.Value() == self.actor && lists && lists.Value();
+        // 이미 없애는 중이므로 다시 시켜도 되풀이하지 않는다.
+        (void)where.DestroyActor(self.actor);
+    };
+    REQUIRE(world.AddActorObserver(look, &seen));
+    REQUIRE(world.DestroyActor(actor));
+    fixture.Frame();
+    fixture.Frame();
+    CHECK((seen.calls == 2 && seen.readable && !world.HasActor(actor)));
+    observerEventCount = 0;
+    REQUIRE(world.RemoveActorObserver(look, &seen));
 }
 
 // Level을 내리면 그 Actor의 끝을 하나씩 알린다. 다른 Level의 Actor는 알리지 않는다.
@@ -728,7 +779,7 @@ TEST(WorldActorObserver_LevelUnloadAnnouncesItsActors) {
     REQUIRE(world.DestroyLevel(level.Value()));
     fixture.Frame();
     CHECK(observerEvents[0].actor == actor.Value());
-    CHECK(ObserverEventsAre({"ending", "c.destroy", "a.destroy"}));
+    CHECK(ObserverEventsAre({"ending", "c.destroy", "a.destroy", "ended"}));
     CHECK(!world.HasLevel(level.Value()));
     REQUIRE(world.RemoveActorObserver(&ObserverHear, nullptr));
 }

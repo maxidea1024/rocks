@@ -47,7 +47,8 @@ struct LayerSpec {
 };
 
 struct SlotRig : Rig {
-    explicit SlotRig(WorldKind kind = WorldKind::Game) noexcept : Rig(kind) {
+    explicit SlotRig(WorldKind kind = WorldKind::Game, bool readsSettings = false) noexcept
+        : Rig(kind, readsSettings) {
     }
 
     // slot 하나를 쓰는 2초짜리 컴포지션이다. pose는 내내 root x와 arm x다. morph가 0 이상이면 커브

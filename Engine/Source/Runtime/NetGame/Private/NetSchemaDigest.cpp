@@ -278,7 +278,7 @@ Result<ContentHash> HashType(ObjectRegistry& objects, const NetSchemaTable& tabl
                              const NetTypeSchema& type) noexcept {
     Blake3Hasher hasher;
     AddId(hasher, type.Type().Id());
-    hasher.Update(Span<const uint8>(type.Schema().Hash().bytes));
+    hasher.Update(Span<const uint8>(type.Hash().bytes));
     auto added = AddSavedDefaults(hasher, type.Type());
     if (added) {
         added = AddSavedSubobjectDefaults(hasher, type.Type());

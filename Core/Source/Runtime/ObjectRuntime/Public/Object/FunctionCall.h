@@ -3,6 +3,7 @@
 #include <Base/PlacementNew.h>
 #include <Core/Memory/Allocator.h>
 #include <Meta/GeneratedType.h>
+#include <Object/ContainerValueOps.h>
 #include <Object/GeneratedFieldAccess.h>
 #include <Object/NameField.h>
 #include <Object/ObjectRegistry.h>
@@ -207,6 +208,21 @@ public:
     // 실패(Result 반환)는 성공으로 돌아오고 FunctionError()에 남는다.
     Result<void> Invoke(ObjectRegistry& registry, const ObjectAccessContext& access,
                         ObjectHandle self) noexcept;
+
+    // RPC의 검증 함수(Validate — Docs/Design/GameNetworking 8.10절)를 지금 frame의 인자로 부른다.
+    // 결과는 그 함수의 답이고, 검증 함수가 없으면 참이다. 대상은 읽기로 연다. 오류: 준비 전이거나
+    // self가 null이면 InvalidArgument, 대상 해석 오류는 Invoke와 같다.
+    //
+    // 사용 예:
+    //   auto allowed = call.Validate(registry, access, turret);
+    //   if (allowed && !allowed.Value()) { // 보낸 쪽이 낼 수 없는 값이다
+    //   }
+    Result<bool> Validate(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle self) const noexcept;
+
+    // 매개변수 index의 칸 주소다(준비 전·범위 밖 null). 받은 인자를 형식에 맞는 직렬화기로 바로
+    // 쓰는 쪽(NetReplication)이 쓴다. 칸의 형식은 Function().Schema()의 매개변수 서술이다.
+    void* ArgumentSlot(usize index) noexcept;
 
     // 스크립트 재정의 함수의 기반 C++ 구현을 비가상으로 부른다(Sparks `base.F(...)` — Docs/Design/
     // ScriptRuntime/40-EI10-Plan.ko.md e10-D4·e10-D5). 대상 실제 타입의 대리 연산
@@ -443,6 +459,10 @@ struct alignas(T) FrameSlot {
         return *platform::Launder(reinterpret_cast<T*>(bytes));
     }
 
+    const T& Get() const noexcept {
+        return *platform::Launder(reinterpret_cast<const T*>(bytes));
+    }
+
     unsigned char bytes[sizeof(T)];
 };
 
@@ -522,6 +542,7 @@ template <class T>
 RuntimeParameterOps ParameterOpsOf() noexcept {
     RuntimeParameterOps ops;
     ops.value = &ValueOpsOf<T>();
+    ops.container = ContainerOpsOf<T>();
     if constexpr (!IsAggregateParameter<T>()) {
         ops.write = &WriteParameter<T>;
         ops.read = &ReadParameter<T>;
