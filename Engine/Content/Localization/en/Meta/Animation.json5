@@ -484,6 +484,10 @@
       "source": "Orientation",
       "context": "rocks::AnimationBlendAnalysisFunction::Orientation DisplayName"
     },
+    "4c01ef24-08a5-942e-3b9e-1fe623345707": {
+      "source": "Velocity",
+      "context": "rocks::AttributeRootMotion::Velocity DisplayName"
+    },
     "4cf82de5-e3d1-c1cf-7ff5-cc412253509f": {
       "source": "Curves",
       "context": "rocks::Skeleton::curves DisplayName"
@@ -603,6 +607,10 @@
     "618ba6fa-4fa1-d787-ac18-4587b9fc043c": {
       "source": "Animation Blend Sample",
       "context": "rocks::AnimationBlendSample DisplayName"
+    },
+    "61ff27b7-dc4c-a8af-07e4-a9685e0321f6": {
+      "source": "Delta",
+      "context": "rocks::AttributeRootMotion::Delta DisplayName"
     },
     "627b9da9-60ec-14b3-d009-26e29c3f2814": {
       "source": "Trigger on Follower",
@@ -924,6 +932,10 @@
       "source": "Animation Scaled",
       "context": "rocks::BoneTranslationRetarget::AnimationScaled DisplayName"
     },
+    "9e8b2381-a272-5289-b6fe-b65016735d97": {
+      "source": "Attribute Root Motion",
+      "context": "rocks::AttributeRootMotion DisplayName"
+    },
     "9ee8b11c-0b05-d517-79a3-c506796c7581": {
       "source": "Fixed",
       "context": "rocks::AnimationBlendAnalysisSpace::Fixed DisplayName"
@@ -939,6 +951,10 @@
     "9f90325c-3d30-7c5a-1a6a-de19a1d3a852": {
       "source": "Notify Trigger Mode",
       "context": "rocks::AnimationBlend::eventMode DisplayName"
+    },
+    "9fbfe29d-15df-944b-ca9b-00125d65077c": {
+      "source": "Off",
+      "context": "rocks::AttributeRootMotion::Off DisplayName"
     },
     "a061ea4f-f034-c1df-d901-65dc19ff2522": {
       "source": "Step",

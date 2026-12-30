@@ -1,6 +1,7 @@
 #include "RenderSceneTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Core/FileRead.h>
 #include <Core/Math/MathUtility.h>
@@ -89,6 +90,26 @@ public:
     }
 };
 
+// 자리가 없는(SceneComponent가 아닌) 컴포넌트다. 고르면 선 둘을 그린다.
+class PlainLineComponent final : public Component {
+    ROCKS_NATIVE_TYPE(PlainLineComponent, Component, 0x2d9b64e1f07a4c38ull, 0xb15f83d2467ce90aull)
+
+public:
+    static constexpr usize LineCount = 2;
+
+    explicit PlainLineComponent(Allocator& allocator) noexcept : Component(allocator) {
+    }
+
+    bool HasEditorSelectionLines() const noexcept override {
+        return true;
+    }
+
+    void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override {
+        lines.AddLine(Vec3d(), Vec3d(10.0, 0.0, 0.0), Color::White());
+        lines.AddLine(Vec3d(), Vec3d(0.0, 10.0, 0.0), Color::White());
+    }
+};
+
 // 라이트 바로 앞 카메라다.
 uint32 NearView(void*, World&, Span<render::ViewDesc> views) noexcept {
     views[0].cameraLocation = LightLocation - Vec3d(NearDistance, 0.0, 0.0);
@@ -107,7 +128,7 @@ struct EditorSpriteRig {
         desc.name = "RenderSceneEditorSprite";
         desc.context = {0x52534553ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        desc.kind = WorldKind::Editor;
+        desc.kind = kind;
         desc.subsystems = Span<const WorldSubsystemType>(rig.subsystems, SceneRigSubsystemCount);
         auto created = UniquePtr<World>::TryMake(rig.allocator, rig.allocator, rig.types, desc);
         if (!created || !created.Value()->Initialize()) {
@@ -172,6 +193,8 @@ struct EditorSpriteRig {
     }
 
     SceneRig rig;
+    // 두 번째 World의 종류다. Begin 전에 바꾼다.
+    WorldKind kind = WorldKind::Editor;
     RenderSceneSubsystem* scene = nullptr;
     FakeResources::Entry* icon = nullptr;
     // 마지막 프레임의 에디터 World 선 수와, 그 가운데 고르기 id가 있는 선 수다.
@@ -330,6 +353,85 @@ TEST(EditorSprite_RenderSceneDrawsIconlessLines) {
     CHECK(sprites.pickableLines == 0);
 
     sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::None);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+    sprites.rig.secondWorld.Reset();
+    CHECK(sprites.rig.types.Unregister(token.Value()).IsOk());
+}
+
+// 자리가 없는 컴포넌트도 고른 동안 선을 그린다. 시각화 칸이 없으므로 눌러서 고를 수 없다.
+TEST(EditorSprite_RenderSceneDrawsPlainComponentLines) {
+    EditorSpriteRig sprites;
+    auto token = RegisterNativeClass<PlainLineComponent>(sprites.rig.types);
+    REQUIRE(token);
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    World& world = *sprites.rig.secondWorld;
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto component = world.AddComponent<PlainLineComponent>(actor.Value());
+    REQUIRE(component);
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(count == 0 && sprites.lineCount == 0);
+
+    // 표시가 바뀌어도 한 번만 그린다.
+    for (const EditorSelectionMark mark :
+         {EditorSelectionMark::Selected, EditorSelectionMark::Subdued,
+          EditorSelectionMark::SelectedComponent}) {
+        sprites.scene->SetEditorSelection(component.Value(), mark);
+        REQUIRE(sprites.Frame(count, sprite));
+        CHECK(count == 0 && sprites.lineCount == PlainLineComponent::LineCount);
+        CHECK(sprites.pickableLines == 0 && sprites.foregroundLines == 0);
+    }
+
+    // Actor를 편집기에서 숨기면 사라진다.
+    const auto setHidden = [&](bool hidden) noexcept {
+        return world
+            .With<Actor>(
+                actor.Value(),
+                [hidden](Actor& value) noexcept { value.SetTemporarilyHiddenInEditor(hidden); })
+            .IsOk();
+    };
+    REQUIRE(setHidden(true) && sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+    REQUIRE(setHidden(false) && sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == PlainLineComponent::LineCount);
+
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::None);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+
+    // 고른 채 없애도 사라진다.
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::Selected);
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == PlainLineComponent::LineCount);
+    REQUIRE(world.DestroyComponent(component.Value()));
+    REQUIRE(sprites.Frame(count, sprite));
+    CHECK(sprites.lineCount == 0);
+
+    REQUIRE(sprites.scene->AttachConnection(nullptr));
+    sprites.rig.secondWorld.Reset();
+    CHECK(sprites.rig.types.Unregister(token.Value()).IsOk());
+}
+
+// 편집 World가 아니면 표시가 있어도 그리지 않는다.
+TEST(EditorSprite_PlainComponentLinesNeedEditorWorld) {
+    EditorSpriteRig sprites;
+    sprites.kind = WorldKind::Tryout;
+    auto token = RegisterNativeClass<PlainLineComponent>(sprites.rig.types);
+    REQUIRE(token);
+    REQUIRE(sprites.Begin() && sprites.Attach());
+    World& world = *sprites.rig.secondWorld;
+    auto actor = world.SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto component = world.AddComponent<PlainLineComponent>(actor.Value());
+    REQUIRE(component);
+    sprites.scene->SetEditorSelection(component.Value(), EditorSelectionMark::Selected);
+    uint32 count = 0;
+    render::RenderSimpleSprite sprite;
     REQUIRE(sprites.Frame(count, sprite));
     CHECK(sprites.lineCount == 0);
 

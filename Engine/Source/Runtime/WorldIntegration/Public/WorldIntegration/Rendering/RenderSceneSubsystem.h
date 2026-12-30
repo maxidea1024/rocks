@@ -608,6 +608,11 @@ public:
 private:
     // 보이는 시각화 컴포넌트의 선·삼각형을 작업 목록에 만든다. 오류: 할당 실패.
     Result<void> BuildVisualizerElements(const render::ViewDesc* view) noexcept;
+#if ROCKS_WITH_EDITOR_DATA
+    // 고른 컴포넌트 가운데 자리가 없어 시각화 칸도 없는 것의 선을 더한다
+    // (Component::AppendEditorSelectionLines). 오류: 할당 실패.
+    Result<void> AppendPlainSelectionLines() noexcept;
+#endif
     render::RenderSimpleElementCollection VisualizerCollection() const noexcept;
 
     enum class PrimitiveState : uint8 {
@@ -763,6 +768,9 @@ private:
     struct EditorSelection {
         EditorSelectionMark mark = EditorSelectionMark::None;
         ObjectHandle group;
+        // 시각화 칸이 없는(SceneComponent가 아닌) 컴포넌트가 자기 선을 그리는지다
+        // (Component::HasEditorSelectionLines).
+        bool drawsLines = false;
     };
 
     // 컴포넌트 하나의 섹션 값이다(EditorSectionView의 소유본). revision은 정할 때의

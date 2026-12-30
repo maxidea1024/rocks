@@ -148,6 +148,11 @@ void LevelSelectionOutline::OnSelectionChanged(const SelectionSet&,
 void LevelSelectionOutline::OnRevisionChanged(const EditDocument&, uint64) noexcept {
     // 선택된 actor의 컴포넌트가 바뀌었을 수 있다(더하기·빼기 — 42.9절 5).
     Sync();
+    // 표시가 그대로여도 고른 컴포넌트가 그리는 선은 편집한 값을 따른다. Realtime이 꺼진 화면도 다시
+    // 그리게 한다.
+    if (!marked_.IsEmpty()) {
+        changed_.ExecuteIfBound();
+    }
 }
 
 void LevelSelectionOutline::OnVisibilityChanged(const EditDocument&) noexcept {

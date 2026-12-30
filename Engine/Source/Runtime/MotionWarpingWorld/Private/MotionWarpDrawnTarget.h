@@ -13,6 +13,8 @@ namespace rocks::detail {
 struct MotionWarpDrawnTarget {
     Name name;
     MotionWarpWindowPhase phase = MotionWarpWindowPhase::NoTarget;
+    // 목표의 규칙이 멈췄다.
+    bool isPausedByRule = false;
     ObjectHandle mesh;
     Vec3d location;
     Quatd rotation = Quatd::Identity();

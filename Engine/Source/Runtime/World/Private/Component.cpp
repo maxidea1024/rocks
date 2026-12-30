@@ -81,6 +81,9 @@ Result<void> Component::BeforeEdit(const EditChange&) noexcept {
     return Result<void>::Success();
 }
 
+void Component::AppendEditorSelectionLines(ShapeLineList&) const noexcept {
+}
+
 Result<void> Component::SetLabel(StringView label) noexcept {
     if (label.ByteCount() > MaxLabelBytes) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

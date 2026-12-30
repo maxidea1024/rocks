@@ -17,6 +17,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshAnimationCompositions.h"
+#include "SkeletalMeshAttributeMotion.h"
 #include "SkeletalMeshAttributeModes.h"
 #include "SkeletalMeshBlendPlayback.h"
 #include "SkeletalMeshBoneQuery.h"

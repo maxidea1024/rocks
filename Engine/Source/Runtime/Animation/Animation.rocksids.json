@@ -1612,6 +1612,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AttributeRootMotion",
+      "id": "347395addbad441a95c4bcb9148cd278",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BlendEasing",
       "id": "542e731241ad426ca0d35e7a008a9ed9",
       "aliases": [],

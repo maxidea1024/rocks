@@ -16,6 +16,7 @@ namespace rocks {
 
 class Actor;
 class ActorDuplicateContext;
+class ShapeLineList;
 
 // Actor에 속하는 기능 단위의 기반이다. 소유 Actor가 강한 GC 간선으로 소유하고 World가 수명을
 // 진행한다.
@@ -215,6 +216,25 @@ public:
     // 사용 예:
     //   (void)lamp.SetLabel("Ceiling Lamp");
     Result<void> SetLabel(StringView label) noexcept;
+
+    // 에디터에서 이 컴포넌트나 소유 Actor를 골랐을 때 더 그릴 선을 넣는다(UE
+    // FComponentVisualizer::DrawVisualization). 기본은 아무것도 넣지 않는다. 범위가 눈에 보이지
+    // 않는 컴포넌트가 재정의한다. HasEditorSelectionLines가 참이거나 아이콘이 있는 컴포넌트에만,
+    // 등록된 채 고른 동안 편집 World에서 프레임마다 불린다. 선은 world 공간이고 값이 모두
+    // 유한해야 하며, 눌러서 고를 수 없다. 물체에 가리면 안 되는 선은 ShapeLine::isForeground로
+    // 넣는다.
+    //
+    // 사용 예(SceneComponent의 파생):
+    //   void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept override {
+    //       lines.AddSphere(WorldLocation(), ShapeAxes{}, radius, Color::Yellow());
+    //   }
+    virtual void AppendEditorSelectionLines(ShapeLineList& lines) const noexcept;
+
+    // 고르면 AppendEditorSelectionLines의 선을 그리는지다. 기본은 거짓이다. 아이콘이 있는
+    // SceneComponent는 거짓이어도 그린다. 값은 타입마다 고정이어야 한다.
+    virtual bool HasEditorSelectionLines() const noexcept {
+        return false;
+    }
 
     // 이 Component가 방금 복제한 것일 때 등록하기 앞에 한 번 부른다. 규칙은 Actor::OnDuplicated와
     // 같다. Actor를 복제했으면 그 Actor의 Actor::OnDuplicated 다음이다. 한 Actor 안에서 Component만

@@ -1084,6 +1084,25 @@ TEST(LevelSelectionOutline_MarksEveryComponentOfSelection) {
     CHECK(marks.Size() == 1);
     CHECK(count(added.Value(), EditorSelectionMark::Selected) == 1);
 
+    // 표시가 그대로여도 고른 것이 있을 때 내용을 고치면 다시 그리기를 청한다(고른 컴포넌트의 선은
+    // 고친 값을 따른다).
+    const auto rename = [&](ObjectHandle actor, StringView label) noexcept {
+        PropertyPathBuffer path;
+        FieldValue value(fixture.allocator);
+        value.kind = ValueKind::Utf8String;
+        CHECK(ParsePropertyPath(fixture.world->Objects(), fixture.world->Access(), actor,
+                                Actor::LabelFieldName, path));
+        CHECK(value.string.TryAssign(label));
+        const ObjectHandle targets[] = {actor};
+        return fixture.commands
+            .SetProperty({.document = fixture.document->Id()}, targets, path.View(), value)
+            .IsSuccess();
+    };
+    marks.Clear();
+    changes = 0;
+    REQUIRE(rename(b, "Renamed"));
+    CHECK(marks.IsEmpty() && changes == 1);
+
     // 같은 문서를 다시 걸면 먼저 풀고(None) 새로 맞춘다(Selected).
     marks.Clear();
     REQUIRE(outline.Bind(fixture.world.Get(), fixture.document.Get()));

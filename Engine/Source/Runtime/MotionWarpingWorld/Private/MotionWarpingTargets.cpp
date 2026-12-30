@@ -48,19 +48,8 @@ Result<void> MotionWarpingComponent::SetTarget(const MotionWarpTarget& target) n
     }
 
     const ObjectHandle component = target.component.Handle();
-    if (!component.IsNull()) {
-        const auto registered =
-            HasWorld()
-                ? GetWorld().With<SceneComponent>(component,
-                                                  [](const SceneComponent& scene) noexcept {
-                                                      return scene.IsRegistered() &&
-                                                             scene.GetState() !=
-                                                                 ComponentState::PendingDestroy;
-                                                  })
-                : Result<bool>::Failure(ErrorCode::InvalidArgument);
-        if (!registered || !registered.Value()) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
+    if (!component.IsNull() && !IsUsableComponent(component)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (auto ensured = EnsureState(); !ensured) {
@@ -93,6 +82,22 @@ Result<void> MotionWarpingComponent::SetTarget(const MotionWarpTarget& target) n
     return Result<void>::Success();
 }
 
+bool MotionWarpingComponent::IsUsableComponent(ObjectHandle component) const noexcept {
+    if (!HasWorld()) {
+        return false;
+    }
+
+    const auto registered =
+        GetWorld().With<SceneComponent>(component, [](const SceneComponent& scene) noexcept {
+            return scene.IsRegistered() && scene.GetState() != ComponentState::PendingDestroy;
+        });
+    return registered && registered.Value();
+}
+
+bool MotionWarpingComponent::IsFollowing(const MotionWarpTarget& target) noexcept {
+    return target.follows && !target.component.Handle().IsNull();
+}
+
 Result<void> MotionWarpingComponent::SetTargetTransform(Name name, const Vec3d& location,
                                                         const Rotator<double>& rotation) noexcept {
     MotionWarpTarget target;
@@ -118,9 +123,11 @@ Result<void> MotionWarpingComponent::SetTargetComponent(Name name,
 }
 
 Result<void> MotionWarpingComponent::RemoveTarget(Name name) noexcept {
+    const bool isAnyRuleErased = EraseTargetRules(name);
     const usize index = TargetIndex(name);
     if (index == targets_.Size()) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+        return isAnyRuleErased ? Result<void>::Success()
+                               : Result<void>::Failure(ErrorCode::NotFound);
     }
 
     (void)targets_.TryRemoveAtSwap(index);
@@ -133,6 +140,7 @@ void MotionWarpingComponent::RemoveAllTargets() noexcept {
     targets_.Clear();
     if (state_) {
         state_->targets.Clear();
+        state_->rules.Clear();
         UpdateTargetEdges();
     }
 }
@@ -259,6 +267,18 @@ uint32 MotionWarpingComponent::RemapRegenerationHandles(ActorRegenerationRemap r
         if (RemapRegenerationHandle(component, remap, user) != 0) {
             target.component = WeakObjectRef<SceneComponent>(component);
             ++changed;
+        }
+    }
+
+    if (state_) {
+        for (detail::MotionWarpTargetRule& rule : state_->rules) {
+            for (MotionWarpCondition& condition : rule.conditions) {
+                ObjectHandle component = condition.component.Handle();
+                if (RemapRegenerationHandle(component, remap, user) != 0) {
+                    condition.component = WeakObjectRef<SceneComponent>(component);
+                    ++changed;
+                }
+            }
         }
     }
 
