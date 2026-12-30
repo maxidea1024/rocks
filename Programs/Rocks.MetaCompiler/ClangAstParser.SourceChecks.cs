@@ -299,12 +299,26 @@ internal sealed partial class ClangAstParser
         // 타입의 직접 위치로 기록한다. 후자의 경우 실제 확장 위치는 attribute에 명시된
         // 동일 파일이어야 하며, 필드의 이름과 타입 시작은 같은 include 문맥에 있어야 한다.
         int directFieldBegin = -1;
-        if (TryExpansion(field, out string? fieldFile, out int fieldExpansion))
+        JsonElement fieldBegin = field.TryGetProperty("range", out JsonElement fieldRange) &&
+            fieldRange.TryGetProperty("begin", out JsonElement rangeBegin) ? rangeBegin : default;
+        if (fieldBegin.ValueKind == JsonValueKind.Object && fieldBegin.TryGetProperty("expansionLoc", out JsonElement expansion))
         {
-            if (fieldFile is null || !CanonicalPath.Equals(fieldFile, declaration.File) || fieldExpansion != begin)
+            // Clang JSON은 파일이 바로 앞에 쓴 위치(loc, spellingLoc 차례)와 같으면 file을 뺀다.
+            string fieldFile = Text(expansion, "file");
+            if (fieldFile.Length == 0 && fieldBegin.TryGetProperty("spellingLoc", out JsonElement spelling))
+            {
+                fieldFile = Text(spelling, "file");
+            }
+
+            // 타입을 매크로로 쓴 필드는 Apple Clang 방식에서 그 매크로의 확장 위치로 기록된다. 직접 타입처럼 마커 바로 뒤여야 한다.
+            if ((fieldFile.Length != 0 && (!File.Exists(fieldFile) || !CanonicalPath.Equals(fieldFile, declaration.File))) ||
+                !expansion.TryGetProperty("offset", out JsonElement expansionOffset) ||
+                !expansionOffset.TryGetInt32(out int fieldExpansion) || fieldExpansion < begin || fieldExpansion > declaration.Offset)
             {
                 throw InvalidPropertySource();
             }
+
+            directFieldBegin = fieldExpansion == begin ? -1 : fieldExpansion;
         }
         else
         {

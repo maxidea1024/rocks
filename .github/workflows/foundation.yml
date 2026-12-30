@@ -18,13 +18,17 @@ jobs:
       fail-fast: false
       # Windows uses the verified toolchain of Build/Toolchain.json (LLVM 22.1.8) with the image's default MSVC; macOS keeps the older
       # JSON AST shape covered (Apple clang 17), so both shapes run the meta tests (Docs/Design/ClangVersionSupport.ko.md section 6.3).
+      # Every configuration runs the whole meta check, which takes about 100 minutes on the 3 or 4 core runners. Debug, ASan and Release in one
+      # job would pass the 6 hour job limit, so the asan and release suites are their own jobs; the main suite holds everything else.
       matrix:
+        leg: [windows, macos]
+        suite: [main, asan, release]
         include:
-          - os: windows-latest
-            leg: windows
-          - os: macos-15
-            leg: macos
-    name: native (${{ matrix.leg }})
+          - leg: windows
+            os: windows-latest
+          - leg: macos
+            os: macos-15
+    name: native (${{ matrix.leg }}${{ matrix.suite != 'main' && format(', {0}', matrix.suite) || '' }})
     runs-on: ${{ matrix.os }}
     env:
       # Rocks.proj passes --require-verified-toolchain on: a compiler outside Build/Toolchain.json's verified list fails the build.
@@ -60,6 +64,7 @@ jobs:
       # PATH) to the front of the system PATH and ROCKS_CLANG_FORMAT and ROCKS_ISPC to the user environment; the runner is discarded after the job. The image
       # has no Windows SDK 10.0.22621, so the FXC SDK item (shader tests only) is skipped.
       - name: Setup wizard self test and check
+        if: matrix.suite == 'main'
         run: |
           if ($IsWindows) {
             ./Build/Setup.ps1 -SelfTest
@@ -79,41 +84,43 @@ jobs:
           sh ./Setup.sh --check
           exit $LASTEXITCODE
       - name: Build and test Foundation through MSBuild
+        if: matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Foundation /v:minimal
       # IDE project files model (Docs/Design/ProjectFiles.ko.md section 16 V1): every engine target and configuration is planned in IDE mode,
       # every folded IntelliSense value round-trips to its command, and the Foundation Debug commands equal the compile database the step
       # above wrote. Runs before the verification variant below, which rewrites that compile database without PCH.
       - name: Check the Visual Studio project files model
-        if: matrix.leg == 'windows'
+        if: matrix.leg == 'windows' && matrix.suite == 'main'
         run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll projectfiles --root . --model-only on --compare-compile-db out/dotnet-windows-foundation-debug/compile_commands.json --target Foundation --configuration Debug
       # Writes Rocks.slnx and out/ProjectFiles (render, write-if-changed, state file) on the runner's toolchain.
       - name: Write the Visual Studio project files
-        if: matrix.leg == 'windows'
+        if: matrix.leg == 'windows' && matrix.suite == 'main'
         run: dotnet out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll projectfiles --root .
       # Verification variant (Docs/Design/UnityBuildPch.ko.md section 11): every source is its own translation unit and no PCH is used, so a
       # missing include that unity batches or the PCH would hide fails here. Compiles and links only; the tests ran in the step above.
       - name: Build Foundation without unity batches and PCH
-        if: matrix.leg == 'windows'
+        if: matrix.leg == 'windows' && matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Unity=off /p:Pch=off /p:Configuration=Debug /p:RocksTarget=Foundation /v:minimal
       - name: Verify stable identity merge history
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && matrix.suite == 'main'
         run: ./Build/CheckIdentityMerges.ps1 -MetaCompiler out/dotnet/bin/Rocks.MetaCompiler/Debug/net10.0/Rocks.MetaCompiler.dll
       - name: Build EngineTests (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineTests /p:NativeOutput=out/ci-engine /v:minimal
       # Rocks Strata (Docs/Design/RocksStrata section 16.7, ST3e): the first Editor target. Development build, then the shell self-test (hidden
       # window on the WARP device, structure and pixel sample checks). Editor module tests run through the EditorTests runner.
       - name: Build and self-test Rocks Strata (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.suite == 'main'
         run: |
           dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Development /p:RocksTarget=RocksStrata /p:NativeOutput=out/ci-strata /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./out/ci-strata/bin/RocksStrata.exe --self-test
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Test Editor modules (Windows)
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EditorTests /p:NativeOutput=out/ci-editor /v:minimal
       - name: Build and test headless commandlet
+        if: matrix.suite == 'main'
         run: |
           dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=Commandlet /p:NativeOutput=out/ci-commandlet /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -124,24 +131,32 @@ jobs:
       # libraries without missing exports, and the tests and the native crash and Launch harness run through the Modular entry
       # (Docs/Design/ModuleLoader section 3.14). The Launch companion targets build next to the output (out/ci-modular-<target>).
       - name: Test FoundationTests as Modular
+        if: matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=FoundationModular /p:NativeOutput=out/ci-modular /v:minimal
       # Engine layer Modular linking (BS8e): the engine modules link as shared libraries (engine plugin tests excluded until ModuleLoader ML5).
       - name: Test EngineTests as Modular
+        if: matrix.suite == 'main'
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Debug /p:RocksTarget=EngineModular /p:NativeOutput=out/ci-engine-modular /v:minimal
       # C++ uses clang-format 21.1.6 installed above; C# uses dotnet format of the SDK pinned by global.json (Build/Format/Rocks.Format.slnx).
       - name: Verify C++ and C# formatting
+        if: matrix.suite == 'main'
         run: dotnet out/dotnet/bin/Rocks.ToolTests/Debug/net10.0/Rocks.ToolTests.dll format --root .
       - name: Verify native action graph and incremental failures
+        if: matrix.suite == 'main'
         run: dotnet run --project Programs/Rocks.Build.Tests -- --root .
       - name: Verify installed SDK and external game
+        if: matrix.suite == 'main'
         run: dotnet run --project Programs/Rocks.Build.IntegrationTests -- --root .
       - name: AddressSanitizer
+        if: matrix.suite == 'asan'
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Asan /p:RocksTarget=Foundation /v:minimal
       - name: Release with ThinLTO
+        if: matrix.suite == 'release'
         run: dotnet msbuild Rocks.proj /t:Test /p:Adaptive=off /p:Configuration=Release /p:RocksTarget=Foundation /v:minimal
       # Compiled-out log templates must be absent from the Release link result (Docs/Design/LoggingSystem.ko.md section 7). The check fails
       # when the executable is missing, so it always inspects the LogBench built from this commit.
       - name: Release LogBench excludes compiled-out log templates
+        if: matrix.suite == 'release'
         run: |
           dotnet msbuild Rocks.proj /t:Build /p:Adaptive=off /p:Configuration=Release /p:RocksTarget=LogBench /p:NativeOutput=out/ci-logbench-release /v:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -152,7 +167,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: foundation-${{ matrix.leg }}
+          name: foundation-${{ matrix.leg }}-${{ matrix.suite }}
           path: |
             out/**/foundation-report.json
             out/**/build-evidence.json
