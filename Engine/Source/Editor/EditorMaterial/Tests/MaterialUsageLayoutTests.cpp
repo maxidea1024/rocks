@@ -97,9 +97,20 @@ struct UsagePanel : InspectorPanel {
         });
     }
 
+    // 줄의 체크 상자를 새로 만들어 돌려준다. 없으면 null이다. 묶은 값은 프레임의 속성 갱신
+    // 단계에서만 읽으므로, 화면이 없는 시험은 그 단계를 직접 돌린다.
+    ui::CheckBox* Check(StringView name) noexcept {
+        auto* check = FindInValue<ui::CheckBox>({UsageRoot, name});
+        if (check != nullptr) {
+            row->UpdateBoundAttributes();
+        }
+
+        return check;
+    }
+
     // 줄의 체크 상자를 누른다.
     bool Press(StringView name) noexcept {
-        auto* check = FindInValue<ui::CheckBox>({UsageRoot, name});
+        auto* check = Check(name);
         const bool pressed =
             check != nullptr && check->PerformAccessibleAction(ui::AccessibleAction::Toggle, {});
         shown->FlushPending();
@@ -165,11 +176,9 @@ TEST(MaterialUsageLayout_OneRowPerUsage) {
           panel.KeyAt(0, 2) == panel.Find({UsageRoot}));
 
     for (const StringView name : {SplineRow, StaticRow}) {
-        auto* check = panel.FindInValue<ui::CheckBox>({UsageRoot, name});
+        const ui::CheckBox* check = panel.Check(name);
         REQUIRE(check != nullptr);
-        CHECK(panel.usages->StateOf(bench.Intern(name == StaticRow
-                                                     ? material::StaticMeshVertexInputName
-                                                     : material::SplineMeshVertexInputName)) ==
+        CHECK(check->GetState() ==
               (name == StaticRow ? ui::CheckState::Checked : ui::CheckState::Unchecked));
     }
 }
@@ -252,7 +261,7 @@ TEST(MaterialUsageLayout_IgnoresNameCase) {
     REQUIRE(panel.ready);
     CHECK(panel.CountOf(panel.Find({UsageRoot})) == 10);
     for (const StringView name : {StaticRow, TerrainRow}) {
-        auto* check = panel.FindInValue<ui::CheckBox>({UsageRoot, name});
+        const ui::CheckBox* check = panel.Check(name);
         REQUIRE(check != nullptr);
         CHECK(check->GetState() == ui::CheckState::Checked);
     }
