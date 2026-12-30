@@ -1588,12 +1588,6 @@
     "SkeletalMeshEditor.ClothPaint.DeactivateToolTip": {
       "source": "Deactivate the cloth paint tool, and go back to the current selection mode."
     },
-    "SkeletalMeshEditor.Commands.AllLocalAxes": {
-      "source": "All"
-    },
-    "SkeletalMeshEditor.Commands.AllLocalAxesToolTip": {
-      "source": "Show all local hierarchy axes"
-    },
     "SkeletalMeshEditor.Commands.Category": {
       "source": "Skeletal Mesh Editor"
     },
@@ -1603,80 +1597,8 @@
     "SkeletalMeshEditor.Commands.ClothPaintToolTip": {
       "source": "Toggles between selection and clothing paint modes."
     },
-    "SkeletalMeshEditor.Commands.DrawAllBones": {
-      "source": "All Hierarchy"
-    },
-    "SkeletalMeshEditor.Commands.DrawAllBonesToolTip": {
-      "source": "Show all hierarchy joints"
-    },
-    "SkeletalMeshEditor.Commands.DrawNoBones": {
-      "source": "None"
-    },
-    "SkeletalMeshEditor.Commands.DrawNoBonesToolTip": {
-      "source": "Hide bone selection"
-    },
-    "SkeletalMeshEditor.Commands.DrawSelectedAndBoth": {
-      "source": "Selected and Parents and Children"
-    },
-    "SkeletalMeshEditor.Commands.DrawSelectedAndBothToolTip": {
-      "source": "Show the selected bone and its parents and children"
-    },
-    "SkeletalMeshEditor.Commands.DrawSelectedAndChildren": {
-      "source": "Selected and Children"
-    },
-    "SkeletalMeshEditor.Commands.DrawSelectedAndChildrenToolTip": {
-      "source": "Show the selected bone and its children"
-    },
-    "SkeletalMeshEditor.Commands.DrawSelectedAndParents": {
-      "source": "Selected and Parents"
-    },
-    "SkeletalMeshEditor.Commands.DrawSelectedAndParentsToolTip": {
-      "source": "Show the selected bone and its parents, to the root"
-    },
-    "SkeletalMeshEditor.Commands.DrawSelectedBones": {
-      "source": "Selected Only"
-    },
-    "SkeletalMeshEditor.Commands.DrawSelectedBonesToolTip": {
-      "source": "Show only the selected bone"
-    },
-    "SkeletalMeshEditor.Commands.MultiColorBones": {
-      "source": "Multi-Color Bones"
-    },
-    "SkeletalMeshEditor.Commands.MultiColorBonesToolTip": {
-      "source": "Display skeleton with multiple colors"
-    },
-    "SkeletalMeshEditor.Commands.NoLocalAxes": {
-      "source": "None"
-    },
-    "SkeletalMeshEditor.Commands.NoLocalAxesToolTip": {
-      "source": "Hide all local hierarchy axis"
-    },
     "SkeletalMeshEditor.Commands.ReimportLodsNewFileToolTip": {
       "source": "Reimport the base mesh using a new source file and all the custom LODs (No new source file for LODs)."
-    },
-    "SkeletalMeshEditor.Commands.SelectedLocalAxes": {
-      "source": "Selected Only"
-    },
-    "SkeletalMeshEditor.Commands.SelectedLocalAxesToolTip": {
-      "source": "Show only the local axes of the selected bones"
-    },
-    "SkeletalMeshEditor.Commands.ShowBoneNames": {
-      "source": "Bone Names"
-    },
-    "SkeletalMeshEditor.Commands.ShowBoneNamesToolTip": {
-      "source": "Display bone names in the viewport"
-    },
-    "SkeletalMeshEditor.Commands.ShowBones": {
-      "source": "Bones"
-    },
-    "SkeletalMeshEditor.Commands.ShowBonesToolTip": {
-      "source": "When enabled displays all bones, otherwise none"
-    },
-    "SkeletalMeshEditor.Commands.ShowSockets": {
-      "source": "Sockets"
-    },
-    "SkeletalMeshEditor.Commands.ShowSocketsToolTip": {
-      "source": "Display socket hitpoints"
     },
     "SkeletalMeshEditor.Details.NoSelection": {
       "source": "Select an object to view details."
@@ -1714,27 +1636,6 @@
     "SkeletalMeshEditor.Reimport.SourceToolTip": {
       "source": "Reimport {Name} File: {Path}"
     },
-    "SkeletalMeshEditor.Show.BoneDrawSize": {
-      "source": "Bone Draw Size:"
-    },
-    "SkeletalMeshEditor.Show.BoneDrawSizeToolTip": {
-      "source": "Change bone size in viewport."
-    },
-    "SkeletalMeshEditor.Show.BoneDrawingHeading": {
-      "source": "Bone Drawing"
-    },
-    "SkeletalMeshEditor.Show.Bones": {
-      "source": "Bones"
-    },
-    "SkeletalMeshEditor.Show.BonesToolTip": {
-      "source": "Bone Drawing Options"
-    },
-    "SkeletalMeshEditor.Show.LocalAxesHeading": {
-      "source": "Hierarchy Local Axes"
-    },
-    "SkeletalMeshEditor.Show.ShowHeading": {
-      "source": "Show"
-    },
     "SkeletalMeshEditor.Show.SkeletalMesh": {
       "source": "Skeletal Mesh"
     },
@@ -1767,15 +1668,6 @@
     },
     "SkeletalMeshEditor.Tab.Viewport": {
       "source": "Viewport 1"
-    },
-    "SkeletalMeshEditor.Viewport.TooManyBoneNames": {
-      "source": "Too many elements to draw: Bone Names"
-    },
-    "SkeletalMeshEditor.Viewport.TooManyBones": {
-      "source": "Too many elements to draw: Bones"
-    },
-    "SkeletalMeshEditor.Viewport.TooManySockets": {
-      "source": "Too many elements to draw: Sockets"
     },
     "SkeletonTree.AddVirtualBone": {
       "source": "Add Virtual Bone"
@@ -1852,65 +1744,11 @@
     "SkeletonTree.BlendProfile.WeightHeading": {
       "source": "Blend Profiles - Weight"
     },
-    "SkeletonTree.Bone.NotInMeshToolTip": {
-      "source": "This bone exists only on the skeleton, but not on the current mesh"
-    },
-    "SkeletonTree.Bone.NotWeightedToolTip": {
-      "source": "This bone is used by the current mesh, but has no vertices weighted against it"
-    },
-    "SkeletonTree.Bone.WeightedToolTip": {
-      "source": "This bone (or one of its children) has vertices weighted against it"
-    },
-    "SkeletonTree.BoneActionsHeading": {
-      "source": "Selected Bone Actions"
-    },
     "SkeletonTree.BonePicker.Search": {
       "source": "Search..."
     },
     "SkeletonTree.BoneReductionHeading": {
       "source": "LOD Bone Reduction"
-    },
-    "SkeletonTree.Bones.All": {
-      "source": "Show All Bones"
-    },
-    "SkeletonTree.Bones.AllShown": {
-      "source": "Bones"
-    },
-    "SkeletonTree.Bones.AllToolTip": {
-      "source": "Show every bone in the skeleton"
-    },
-    "SkeletonTree.Bones.Lod": {
-      "source": "Show LOD Bones"
-    },
-    "SkeletonTree.Bones.LodShown": {
-      "source": "LOD Bones"
-    },
-    "SkeletonTree.Bones.LodToolTip": {
-      "source": "Show bones that are used in the LOD displayed"
-    },
-    "SkeletonTree.Bones.Mesh": {
-      "source": "Show Mesh Bones"
-    },
-    "SkeletonTree.Bones.MeshShown": {
-      "source": "Mesh Bones"
-    },
-    "SkeletonTree.Bones.MeshToolTip": {
-      "source": "Show bones that are used in the mesh"
-    },
-    "SkeletonTree.Bones.None": {
-      "source": "Hide Bones"
-    },
-    "SkeletonTree.Bones.NoneToolTip": {
-      "source": "Hides all bones"
-    },
-    "SkeletonTree.Bones.Weighted": {
-      "source": "Show Weighted Bones"
-    },
-    "SkeletonTree.Bones.WeightedShown": {
-      "source": "Weighted Bones"
-    },
-    "SkeletonTree.Bones.WeightedToolTip": {
-      "source": "Show bones that have vertices weighted to them"
     },
     "SkeletonTree.BonesFromLodSettings": {
       "source": "The LOD settings asset of the mesh sets the bones of LOD {Lod}. Change them in that asset, or clear the asset first."
@@ -1923,9 +1761,6 @@
     },
     "SkeletonTree.Column.BlendProfile": {
       "source": "Blend Profile"
-    },
-    "SkeletonTree.Column.Name": {
-      "source": "Name"
     },
     "SkeletonTree.Column.Retargeting": {
       "source": "Translation Retargeting"
@@ -1972,12 +1807,6 @@
     "SkeletonTree.Commands.ResetBoneTransformsToolTip": {
       "source": "Reset the transforms of the selected bones"
     },
-    "SkeletonTree.CopyBoneNames": {
-      "source": "Copy Bone Names"
-    },
-    "SkeletonTree.CopyBoneNamesToolTip": {
-      "source": "Copy selected bone names to clipboard"
-    },
     "SkeletonTree.CopySockets": {
       "source": "Copy Selected Sockets"
     },
@@ -1986,24 +1815,6 @@
     },
     "SkeletonTree.Filter.BlendProfilesToolTip": {
       "source": "Edit Blend Profiles in this Skeleton"
-    },
-    "SkeletonTree.Filter.Bones": {
-      "source": "Bones"
-    },
-    "SkeletonTree.Filter.Options": {
-      "source": "Options"
-    },
-    "SkeletonTree.Filter.ShowingBoth": {
-      "source": "Showing: {Bones}, {Sockets}"
-    },
-    "SkeletonTree.Filter.ShowingNone": {
-      "source": "Filters."
-    },
-    "SkeletonTree.Filter.ShowingOne": {
-      "source": "Showing: {Items}"
-    },
-    "SkeletonTree.Filter.Sockets": {
-      "source": "Sockets"
     },
     "SkeletonTree.FromLodAndBelow": {
       "source": "From LOD {Lod} and below"
@@ -2026,29 +1837,11 @@
     "SkeletonTree.OpenTabFailed": {
       "source": "The Skeleton Tree tab could not be opened."
     },
-    "SkeletonTree.Option.Flatten": {
-      "source": "Filtering Flattens Hierarchy"
-    },
-    "SkeletonTree.Option.FlattenToolTip": {
-      "source": "Whether to keep the hierarchy or flatten it when searching for tree items"
-    },
-    "SkeletonTree.Option.HideParents": {
-      "source": "Hide Parents When Filtering"
-    },
-    "SkeletonTree.Option.HideParentsToolTip": {
-      "source": "Whether to show parent items grayed out, or hide them entirely when filtering"
-    },
     "SkeletonTree.Option.Retargeting": {
       "source": "Show Retargeting Options"
     },
     "SkeletonTree.Option.RetargetingToolTip": {
       "source": "Show retargeting options for each bone."
-    },
-    "SkeletonTree.Option.ShowBoneIndex": {
-      "source": "Show Bone Index"
-    },
-    "SkeletonTree.Option.ShowBoneIndexToolTip": {
-      "source": "Show the index of the bone as stored in the reference skeleton"
     },
     "SkeletonTree.PasteSockets": {
       "source": "Paste Sockets"
@@ -2119,80 +1912,17 @@
     "SkeletonTree.RetargetHeading": {
       "source": "Bone Translation Retargeting"
     },
-    "SkeletonTree.SearchHint": {
-      "source": "Search Skeleton Tree..."
-    },
     "SkeletonTree.SelectedFromLodAndBelowToolTip": {
       "source": "Remove selected bones from current LOD {Lod} and all lower LODs"
     },
     "SkeletonTree.SelectedFromLodOnlyToolTip": {
       "source": "Remove selected bones from current LOD {Lod} only"
     },
-    "SkeletonTree.Socket.CustomizedToolTip": {
-      "source": "This socket is on the current mesh, customizing the socket of the same name on the skeleton"
-    },
-    "SkeletonTree.Socket.MeshOnlySuffix": {
-      "source": "[Mesh Only]"
-    },
-    "SkeletonTree.Socket.MeshOnlyToolTip": {
-      "source": "This socket is on the current mesh only"
-    },
-    "SkeletonTree.Socket.MeshSuffix": {
-      "source": "[Mesh]"
-    },
-    "SkeletonTree.Socket.SkeletonOnlyToolTip": {
-      "source": "This socket is on the skeleton only. It is shared with all meshes that use this skeleton"
-    },
-    "SkeletonTree.Socket.SkeletonToolTip": {
-      "source": "This socket is on the skeleton (shared with all meshes that use the skeleton), and the current mesh has duplicated version of it"
-    },
     "SkeletonTree.Socket.ToolTip": {
       "source": "{Socket}\n\nHold Alt to duplicate the socket.\nHold Shift to keep the same absolute location on the new parent bone."
     },
     "SkeletonTree.SocketActionsHeading": {
       "source": "Selected Socket Actions"
-    },
-    "SkeletonTree.Sockets.Active": {
-      "source": "Show Active Sockets"
-    },
-    "SkeletonTree.Sockets.ActiveShown": {
-      "source": "Active Sockets"
-    },
-    "SkeletonTree.Sockets.ActiveToolTip": {
-      "source": "Show mesh and skeleton sockets, hiding the skeleton sockets that have a customized mesh socket"
-    },
-    "SkeletonTree.Sockets.All": {
-      "source": "Show All Sockets"
-    },
-    "SkeletonTree.Sockets.AllShown": {
-      "source": "All Sockets"
-    },
-    "SkeletonTree.Sockets.AllToolTip": {
-      "source": "Show every socket of the mesh and the skeleton"
-    },
-    "SkeletonTree.Sockets.Mesh": {
-      "source": "Show Mesh Sockets"
-    },
-    "SkeletonTree.Sockets.MeshShown": {
-      "source": "Mesh Sockets"
-    },
-    "SkeletonTree.Sockets.MeshToolTip": {
-      "source": "Show only the mesh sockets"
-    },
-    "SkeletonTree.Sockets.None": {
-      "source": "Hide Sockets"
-    },
-    "SkeletonTree.Sockets.NoneToolTip": {
-      "source": "Show no sockets"
-    },
-    "SkeletonTree.Sockets.Skeleton": {
-      "source": "Show Skeleton Sockets"
-    },
-    "SkeletonTree.Sockets.SkeletonShown": {
-      "source": "Skeleton Sockets"
-    },
-    "SkeletonTree.Sockets.SkeletonToolTip": {
-      "source": "Show only the skeleton sockets"
     },
     "SkeletonTree.VirtualBone.EditFailed": {
       "source": "The virtual bones could not be changed."
@@ -2208,9 +1938,6 @@
     },
     "SkeletonTree.VirtualBone.PairRepeated": {
       "source": "Another virtual bone would connect the same bones."
-    },
-    "SkeletonTree.VirtualBone.ToolTip": {
-      "source": "Virtual Bones are added in editor and allow space switching between two different bones in the skeleton."
     },
     "SkeletonTree.VirtualBoneActionsHeading": {
       "source": "Selected Virtual Bone Actions"
