@@ -49,8 +49,12 @@ render::RenderLightDesc LocalLight(render::RenderLightKind kind) noexcept {
     light.direction = Vec3d(0.0, 0.0, 1.0);
     light.tangent = Vec3d(1.0, 0.0, 0.0);
     light.attenuationRadius = 4000.0;
-    light.cosOuterCone = 0.3f;
-    light.invCosConeDifference = 10.0f;
+    // 원뿔은 spot만 갖는다. 다른 광원에 주면 렌더러가 받지 않는다.
+    if (kind == render::RenderLightKind::Spot) {
+        light.cosOuterCone = 0.3f;
+        light.invCosConeDifference = 10.0f;
+    }
+
     light.castShadows = true;
     light.inGameScene = true;
     return light;
