@@ -53,9 +53,11 @@ public:
     // FindTextureSlot·FindSamplerSlot). 묶음은 단계마다 따로이고 기록 안에서 SetPipeline을 넘어
     // 유지되며 기록 시작 때 모두 빈다. 범위 밖 stage·slot은 무시한다.
 
-    // 텍스처(또는 Read view)를 묶는다. null·stale handle, ReadWrite view, SRV가 없는 텍스처는 1x1
-    // 흰색 텍스처로 대신 묶고 Device::NullTextureBindings가 센다(RenderBase 경로는 0이어야 한다 —
-    // RenderBase 11.4절 4항). 묶지 않은 slot도 흰 텍스처를 읽는다(세지 않는다). Read view면 그
+    // 텍스처(또는 Read view)를 묶는다. null·stale handle, ReadWrite view, SRV가 없는 텍스처는
+    // 묶지 않은 slot으로 두고 Device::NullTextureBindings가 센다(RenderBase 경로는 0이어야 한다 —
+    // RenderBase 11.4절 4항). 묶지 않은 slot은 셰이더가 선언한 모양의 1x1 대체 텍스처를 읽는다:
+    // float는 흰색, 정수는 0이다(SubstituteTextures.h). 대체가 없는 모양(여러 표본)이면 그 그리기를
+    // 무시한다. 묶지 않은 것은 세지 않는다. Read view면 그
     // mip·slice 범위만 셰이더 읽기 상태로 바꾼다(같은 텍스처의 다른 범위를 SetWritableTexture로
     // 함께 묶을 수 있다). 범위가 이미 묶인 파이프라인 종류의 읽기 상태(compute는 SrvCompute, 그
     // 밖은 SrvGraphics)면 바꾸지 않으므로, 명시 전이(렌더 그래프)와 함께 쓰는 compute pass는
@@ -68,7 +70,7 @@ public:
     virtual void SetTexture(ShaderStage stage, uint32 slot, TextureHandle texture) noexcept = 0;
 
     // 텍스처 slot을 기록 시작 때 상태로 비운다(RenderBase 9.13절 2항, 개정 79). 뒤 그리기는 그
-    // slot을 묶지 않은 slot으로 보고 흰 텍스처를 읽으며 NullTextureBindings를 세지
+    // slot을 묶지 않은 slot으로 보고 대체 텍스처를 읽으며 NullTextureBindings를 세지
     // 않는다(SetTexture(null)은 대체 묶음이라 센다). 그리기 하나가 묶은 텍스처를 뒤 그리기에 남기지
     // 않을 때 쓴다 — 샘플러의 SetSampler(stage, slot, nullptr)와 짝이다. 범위 밖 stage·slot은
     // 무시한다.
@@ -1120,9 +1122,9 @@ public:
     // 지금까지 무시된 그리기 수(파이프라인·버퍼 미설정, stale handle)다.
     virtual uint64 IgnoredDraws() const noexcept = 0;
 
-    // SetTexture가 흰 텍스처로 대신 묶은 수(null·stale handle, ReadWrite view)의 장치 수명 누적이다
-    // (RenderBase 11.4절 4항). 모든 구성에서 센다. RenderBase 경로는 null을 묶지 않고 내장 자원
-    // 팩의 typed 대체를 묶으므로, 그 경로의 그리기 전후로 값이 같아야 한다(11.3절).
+    // SetTexture가 묶지 못해 대체 텍스처를 읽게 한 수(null·stale handle, ReadWrite view)의 장치
+    // 수명 누적이다 (RenderBase 11.4절 4항). 모든 구성에서 센다. RenderBase 경로는 null을 묶지 않고
+    // 내장 자원 팩의 typed 대체를 묶으므로, 그 경로의 그리기 전후로 값이 같아야 한다(11.3절).
     virtual uint64 NullTextureBindings() const noexcept = 0;
 
     // 장치 기본 이방성이다(Docs/Design/Renderer 33장 — UE r.MaxAnisotropy·ComputeAnisotropyRT).

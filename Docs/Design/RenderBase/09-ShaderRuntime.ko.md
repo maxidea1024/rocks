@@ -286,6 +286,10 @@
    - VS 텍스처를 받는다(지금까지는 거부). VS는 `SampleLevel`·`Load`만 쓴다(셰이더 쪽 규칙).
    - 버린 대안: (가) 이름 표를 `textures[n]`으로 늘리기 — 9.11절 3항과 같은 이유다(바인딩 지도가 이미 단계별 위치를 내고, UE도 지도 번호로 묶는다). (나) 단계 안 텍스처 순번(0부터)을 slot으로 — backend 위치와 다른 번호 공간을 하나 더 두고, 파이프라인마다 순번 → 위치 대응이 달라 `SetPipeline`을 넘는 묶음 유지가 뜻을 잃는다.
 2. **null·미묶음.** null·stale handle, ReadWrite view, SRV가 없는 텍스처는 그 slot에 1×1 흰 텍스처를 묶고 `NullTextureBindings`를 센다(지금과 같다). 묶지 않은 slot도 흰 텍스처를 읽는다(세지 않는다 — 지금과 같다). 렌더 쪽 경로는 자원 묶음 검증(6항)이 미묶음·null을 먼저 막으므로 계수가 0이다(11.4절 4항).
+   - **대체 텍스처의 모양(개정 124).** 대신 읽는 텍스처는 셰이더가 선언한 모양과 값의 종류에 맞춘다. 2D, 2D 배열, 3D, cube, cube 배열마다 float·uint·int 텍스처를 하나씩 둔다. float는 흰색(1)이고 정수는 0이다. 표는 Graphics `SubstituteTextures.h`에 하나만 있고 모든 backend가 쓴다.
+     - 까닭: 처음에는 늘 2D RGBA8을 묶었다. cube나 정수 텍스처를 선언한 자리에 묶으면 Vulkan 규칙 위반이고(view 종류, 값의 종류), GLES는 검은색을 읽으며, 하드웨어에서는 읽는 값이 정해지지 않는다.
+     - 대체가 없는 모양(여러 표본, 1D, uint64)을 묶지 않으면 그 그리기를 무시하고 `IgnoredDraws`를 센다.
+     - 비교 샘플러로 읽는 깊이 텍스처도 float 대체를 읽는다. 셰이더 정보에 깊이 비교 여부가 없어 가리지 못한다. 렌더 쪽 경로는 자원 묶음 검증이 먼저 막는다.
    - **비우기(개정 79).** `CommandContext::ClearTexture(stage, slot)`는 그 slot을 기록 시작 때 상태로 비운다. 그 뒤 그리기는 그 slot을 묶지 않은 slot으로 보고 흰 텍스처를 읽으며, `NullTextureBindings`는 세지 않는다. 범위 밖 stage·slot은 무시한다.
      - 쓰임: 그리기 하나가 묶은 텍스처를 그 뒤 그리기에 남기지 않을 때 쓴다. 예를 들어 UI 머티리얼 그리기(UiToolkit 41.17절)는 그린 뒤 머티리얼·noise 텍스처 slot을 비운다. 샘플러의 `SetSampler(stage, slot, nullptr)`와 짝이다.
      - `SetTexture(null)`은 비우기가 아니다. 대체 묶음이고 계수를 센다.

@@ -617,13 +617,16 @@ bool VulkanDevice::PrepareDescriptors(VkPipelineBindPoint bindPoint) noexcept {
             write.descriptorCount = 1;
             write.descriptorType = binding.type;
             if (binding.source == BindingSource::Texture) {
-                const TextureRecord* texture = BoundTexture(binding.stage, binding.binding);
+                const TextureRecord* texture = BoundTexture(binding.stage, binding);
+                if (texture == nullptr) {
+                    return false;
+                }
+
                 // 깊이·스텐실 이미지는 DEPTH_STENCIL_READ_ONLY에서 읽는다(LayoutFor와 같은 기준).
                 const bool depthStencil =
-                    texture != nullptr && (texture->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT |
-                                                              VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
-                images[count] = {VK_NULL_HANDLE,
-                                 texture != nullptr ? texture->view : VK_NULL_HANDLE,
+                    (texture->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) !=
+                    0;
+                images[count] = {VK_NULL_HANDLE, texture->view,
                                  depthStencil ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
                                               : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
                 write.pImageInfo = &images[count];
@@ -632,7 +635,7 @@ bool VulkanDevice::PrepareDescriptors(VkPipelineBindPoint bindPoint) noexcept {
                 // 준 값, 없으면 짝 텍스처의 샘플러다.
                 VkSampler sampler = boundSamplers_[binding.stage][binding.binding];
                 if (sampler == VK_NULL_HANDLE) {
-                    const TextureRecord* texture = BoundTexture(binding.stage, binding.pair);
+                    const TextureRecord* texture = SamplerTexture(binding.stage, binding.pair);
                     sampler = texture != nullptr ? texture->sampler : VK_NULL_HANDLE;
                 }
 

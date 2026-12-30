@@ -1075,7 +1075,7 @@ void D3D11Device::Retire(TextureHandle handle) noexcept {
 
     platform::LockGuard lock(gate_);
     TextureRecord* record = textures_.Find(handle.slot);
-    if (record == nullptr || handle == white_) {
+    if (record == nullptr || substitutes_.Contains(handle)) {
         return;
     }
 

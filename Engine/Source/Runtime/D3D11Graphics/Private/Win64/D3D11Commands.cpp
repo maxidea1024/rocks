@@ -435,14 +435,21 @@ void D3D11Device::SetWritableTexture(uint32 slot, TextureHandle view) noexcept {
     boundWriteViews_[slot] = {};
 }
 
-const TextureRecord* D3D11Device::BoundTexture(uint32 stage, uint32 slot) const noexcept {
+const TextureRecord* D3D11Device::ReadableTexture(uint32 stage, uint32 slot) const noexcept {
     const TextureRecord* texture =
         slot < MaxResourceSlots ? textures_.Find(boundTextures_[stage][slot]) : nullptr;
-    if (texture == nullptr || !texture->srv) {
-        texture = textures_.Find(white_.slot);
-    }
+    return texture != nullptr && texture->srv ? texture : nullptr;
+}
 
-    return texture;
+const TextureRecord* D3D11Device::BoundTexture(uint32 stage,
+                                               const PipelineSlotBinding& binding) const noexcept {
+    const TextureRecord* texture = ReadableTexture(stage, binding.location);
+    return texture != nullptr ? texture : textures_.Find(substitutes_.Find(binding).slot);
+}
+
+const TextureRecord* D3D11Device::SamplerTexture(uint32 stage, uint32 pair) const noexcept {
+    const TextureRecord* texture = ReadableTexture(stage, pair);
+    return texture != nullptr ? texture : textures_.Find(substitutes_.ForSampler().slot);
 }
 
 void D3D11Device::BindShaderResource(ShaderStage stage, UINT slot,
@@ -505,15 +512,22 @@ bool D3D11Device::ApplySlots(const PipelineRecord& pipeline) noexcept {
         ID3D11SamplerState* sampler = nullptr;
         ID3D11UnorderedAccessView* unordered = nullptr;
         switch (binding.role) {
-        case PipelineSlotRole::Texture:
-            view = BoundTexture(stage, location)->srv.Get();
+        case PipelineSlotRole::Texture: {
+            const TextureRecord* texture = BoundTexture(stage, binding);
+            if (texture == nullptr) {
+                return false;
+            }
+
+            view = texture->srv.Get();
             break;
+        }
+
         case PipelineSlotRole::Sampler:
         case PipelineSlotRole::SharedSampler:
             // 준 값, 없으면 짝 텍스처 desc 샘플러다(9.13절 3항).
             sampler = boundSamplers_[stage][location];
             if (sampler == nullptr) {
-                sampler = BoundTexture(stage, binding.pair)->sampler;
+                sampler = SamplerTexture(stage, binding.pair)->sampler;
             }
 
             break;

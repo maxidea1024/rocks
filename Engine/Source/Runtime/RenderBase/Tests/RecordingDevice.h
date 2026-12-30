@@ -1134,7 +1134,7 @@ private:
     Array<PendingTransition> pendingSplits_;
     uint64 validationErrors_ = 0;
     uint64 ignoredDraws_ = 0;
-    // SetTexture가 흰 텍스처로 대신 묶은 수다(NullTextureBindings).
+    // SetTexture가 묶지 못한 수다(NullTextureBindings).
     uint64 nullTextureBindings_ = 0;
     // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 한도 16).
     uint32 defaultMaxAnisotropy_ = graphics::DefaultDeviceMaxAnisotropy;

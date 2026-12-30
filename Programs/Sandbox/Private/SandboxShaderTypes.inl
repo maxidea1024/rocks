@@ -81,6 +81,7 @@ SANDBOX_PIXEL(StorageDrawPS, "StorageTarget.rsf", "DrawPS")
 
 SANDBOX_VERTEX(MultiTextureVS, "MultiTexture.rsf", "MultiVS")
 SANDBOX_PIXEL(MultiTexturePS, "MultiTexture.rsf", "MultiPS")
+SANDBOX_PIXEL(EmptyTexturePS, "MultiTexture.rsf", "EmptyPS")
 
 SANDBOX_PIXEL(TextureArrayPS, "Texture.rsf", "ArrayPS")
 SANDBOX_PIXEL(TextureVolumePS, "Texture.rsf", "VolumePS")

@@ -119,6 +119,8 @@ struct PipelineSlotBinding {
     uint8 slot = 0;
     shader::ShaderResourceKind kind = shader::ShaderResourceKind::SampledTexture;
     shader::ShaderResourceShape shape = shader::ShaderResourceShape::None;
+    // 텍스처가 셰이더에 주는 값의 종류다(그 밖의 자원은 쓰지 않는다).
+    shader::ShaderComponentType component = shader::ShaderComponentType::None;
     // backend 위치(값 1 slot — D3D register, Vulkan set = 단계 안 binding, GLES 유닛·binding)다.
     // 텍스처·샘플러는 이 값이 곧 SetTexture·SetSampler의 slot이다.
     uint16 location = 0;

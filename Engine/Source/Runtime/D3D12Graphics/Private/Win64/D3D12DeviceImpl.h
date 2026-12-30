@@ -16,6 +16,7 @@
 #include <Graphics/SplitTransitionTracker.h>
 #include <Graphics/SubresourceStates.h>
 #include <Graphics/StagingPool.h>
+#include <Graphics/SubstituteTextures.h>
 #include <Graphics/TimestampRing.h>
 #include <Graphics/UploadRing.h>
 #include <Platform/Fatal.h>
@@ -260,7 +261,7 @@ struct TextureRecord {
     // 장치 자원의 plane 수다(D3D12_FEATURE_FORMAT_INFO, 깊이·스텐실 typeless와 비디오는 2). mip별
     // 상태 전이는 모든 plane의 subresource에 낸다.
     uint32 devicePlanes = 1;
-    // SRV가 있다(형식이 Sampled일 때만 만든다). 없으면 SetTexture는 흰 텍스처로 대신한다.
+    // SRV가 있다(형식이 Sampled일 때만 만든다). 없으면 SetTexture는 대체 텍스처로 대신한다.
     bool hasSrv = false;
     uint32 srv = 0;
     uint32 rtv = 0;
@@ -1134,8 +1135,14 @@ private:
     // shader-visible sampler ring에서 count칸을 잡는다.
     bool AllocateOnlineSamplers(uint32 count, D3D12_CPU_DESCRIPTOR_HANDLE& cpu,
                                 D3D12_GPU_DESCRIPTOR_HANDLE& gpu) noexcept;
-    // 단계·slot에 묶인 텍스처 기록이다(없거나 SRV가 없으면 흰 텍스처).
-    const TextureRecord* BoundTexture(uint32 stage, uint32 slot) const noexcept;
+    // 텍스처 자리 binding에 묶인 텍스처다. 묶이지 않았거나 없어졌으면 그 자리의 모양과 값의 종류에
+    // 맞는 대체 텍스처이고, 대체가 없는 모양이면 null이다(그리기를 무시한다).
+    const TextureRecord* BoundTexture(uint32 stage,
+                                      const PipelineSlotBinding& binding) const noexcept;
+    // 짝 텍스처의 자리 pair에서 샘플러를 읽을 텍스처다. 묶이지 않았으면 대체 텍스처다.
+    const TextureRecord* SamplerTexture(uint32 stage, uint32 pair) const noexcept;
+    // 셰이더가 읽을 수 있는 묶인 텍스처다. 없으면 null이다.
+    const TextureRecord* ReadableTexture(uint32 stage, uint32 slot) const noexcept;
 
     // 묶인 파이프라인의 root signature·루트 상수·slot table을 지금 기록에 건다(그리기·dispatch
     // 직전).
@@ -1524,12 +1531,12 @@ private:
     uint64 presents_ = 0;
     // 오래 막힌 present 수다(ReportSlowPresent).
     uint64 slowPresents_ = 0;
-    TextureHandle white_;
+    SubstituteTextures substitutes_;
     SlotHandle boundPipeline_;
     BoundVertexBuffer boundVertex_[MaxVertexStreams];
     BoundIndexBuffer boundIndex_;
     uint64 ignoredDraws_ = 0;
-    // SetTexture가 흰 텍스처로 대신 묶은 수다(NullTextureBindings).
+    // SetTexture가 묶지 못한 수다(NullTextureBindings).
     uint64 nullTextureBindings_ = 0;
     ComRef<IDXGIInfoQueue> dxgiInfoQueue_;
     // 검증 메시지는 읽을 때마다 비우고 여기에 누적한다(저장 한도로 오래된 오류가 밀려나지 않게).
@@ -1589,7 +1596,7 @@ private:
     BufferViewHandle boundWriteViews_[MaxDrawBufferViews];
     // compute 쓰기 slot에 묶인 텍스처 쓰기 view다(버퍼 view와 같은 slot 공간, 하나만 남는다).
     TextureHandle boundWriteTextures_[MaxDrawBufferViews];
-    // 단계·텍스처 slot마다 SetTexture로 묶은 텍스처 기록(null이면 흰 텍스처)과 샘플러 slot마다
+    // 단계·텍스처 slot마다 SetTexture로 묶은 텍스처 기록(null이면 대체 텍스처)과 샘플러 slot마다
     // SetSampler로 준 값의 샘플러 원본 칸(NoBoundSampler면 없음)이다(RenderBase 9.13절).
     SlotHandle boundTextures_[ConstantBufferStageCount][MaxResourceSlots] = {};
     uint32 boundSamplers_[ConstantBufferStageCount][MaxResourceSlots] = {};

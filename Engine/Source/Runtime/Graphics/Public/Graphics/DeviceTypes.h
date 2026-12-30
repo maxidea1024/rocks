@@ -440,7 +440,7 @@ struct TextureViewInfo {
     uint32 sampleCount = 1;
     // ReadWrite view(SetWritableTexture 전용)다.
     ViewAccess access = ViewAccess::Read;
-    // SRV가 있다(형식이 Sampled). 거짓이면 SetTexture가 흰 텍스처로 대신한다.
+    // SRV가 있다(형식이 Sampled). 거짓이면 SetTexture가 대체 텍스처로 대신한다.
     bool sampled = false;
     // 묶을 때의 기본 샘플러(TextureDesc::sampler — view면 원 텍스처의 값)가 비교 샘플러다.
     bool comparison = false;
