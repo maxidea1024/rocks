@@ -636,6 +636,7 @@ Result<uint32> NetEndpoint::Send(NetTick tick) noexcept {
         connection.BuildPackets(worker, isDetailed);
         connection.buildNs_ = isTimed ? platform::MonotonicNanoseconds() - begin : 0;
     });
+    stages_.NoteWork(NetStage::SendWrite, jobs_.LastTimes());
 
     FlushSealed();
     (void)stages_.Enter(NetStage::SendFinish);

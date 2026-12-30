@@ -48,6 +48,16 @@ constinit NetStat StatTickStageMs[NetStageCount] = {
     {"net.tick.stage.send.finish.ms", NetStatKind::Histogram, NetStatScope::Host, NetStatDetailed,
      NetStatUnit::Milliseconds, "Removing closed connections and publishing statistics"},
 };
+constinit NetStat StatTickWriteWorkMs{"net.tick.stage.send.write.work_ms",
+                                      NetStatKind::Histogram,
+                                      NetStatScope::Host,
+                                      NetStatDetailed,
+                                      NetStatUnit::Milliseconds,
+                                      "Time all threads together took to write the packets"};
+constinit NetStat StatTickWorkers{
+    "net.tick.stage.workers", NetStatKind::Histogram,
+    NetStatScope::Host,       NetStatDetailed,
+    NetStatUnit::Count,       "Most threads that worked on the sending of a tick at once"};
 constinit NetStat StatTickWriteLongestMs{"net.tick.stage.send.write.longest_ms",
                                          NetStatKind::Histogram,
                                          NetStatScope::Host,
@@ -213,7 +223,8 @@ Result<void> TryRegisterNetGameStats() noexcept {
         &StatInterestLeft,        &StatPriorityUnsentPasses, &StatPriorityPending,
         &StatPriorityMaxWait,     &StatPriorityDeferred,     &StatLodSkipped,
         &StatTickNetworkMs,       &StatTickWriteLongestMs,   &StatMemTickAllocs,
-        &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes};
+        &StatMemTotalBytes,       &StatMemStoreBytes,        &StatMemConnectionBytes,
+        &StatTickWriteWorkMs,     &StatTickWorkers};
     if (auto registered = NetStatRegistry::TryRegister(Span<NetStat* const>(stats)); !registered) {
         return registered;
     }

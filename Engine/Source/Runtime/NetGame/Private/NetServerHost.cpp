@@ -619,6 +619,9 @@ void NetServerHost::RecordStages(const AllocationStats& memory) noexcept {
         host.Record(StatTickStageMs[index], static_cast<double>(elapsed) * MsPerNs);
     }
 
+    const uint64 written = times.WorkNs(NetStage::SendWrite);
+    host.Record(StatTickWriteWorkMs, static_cast<double>(written) * MsPerNs);
+    host.Record(StatTickWorkers, static_cast<double>(times.workers));
     host.Record(StatTickWriteLongestMs, static_cast<double>(times.longestConnectionNs) * MsPerNs);
     host.Record(StatMemTickAllocs, static_cast<double>(times.allocations));
     host.Set(StatMemTotalBytes, static_cast<double>(memory.liveBytes));
@@ -677,6 +680,8 @@ void NetServerHost::SendOnce() noexcept {
         HandleSocketFailure(sent.Error());
     }
 
+    // 엔진의 것이다. World가 바뀌거나 끝날 수 있는 동안 쥐고 있지 않는다.
+    session_.Endpoint().Jobs().SetWorkers(nullptr);
     // 예산이 없으면 WriteFrames가 불리지 않는다. 보낸 뒤에야 이번에 막혔는지를 안다.
     for (const Entry& entry : players_) {
         NetSessionPlayer* player = replication_ && entry.link != 0 && !entry.left
@@ -707,6 +712,7 @@ void NetServerHost::ReserveWriters() noexcept {
 
 void NetServerHost::Replicate() noexcept {
     const NetReplicationSettings settings = shared_.Replication();
+    session_.Endpoint().Jobs().SetWorkers(settings.sendParallel ? world_->GcScheduler() : nullptr);
     replication_->Replication().Interest().SetSettings(settings.interest);
     replication_->Replication().SetSendSettings(settings.send);
     replication_->Prepare();

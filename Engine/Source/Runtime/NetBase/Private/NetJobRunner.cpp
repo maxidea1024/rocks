@@ -1,30 +1,40 @@
 #include <NetBase/NetJobRunner.h>
 
 #include <Base/NumericLimits.h>
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
 #include <NetBase/NetMemory.h>
+#include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <Platform/Fatal.h>
+#include <Platform/PlatformMath.h>
 #include <Platform/Thread.h>
+#include <Task/ParallelFor.h>
 #include <Task/TaskLane.h>
 
 namespace rocks::net {
 namespace {
 
-thread_local constinit bool isInNetJob = false;
-// 도는 본문이 받은 번호다. 본문 안에서만 뜻이 있다.
+using JobInvoke = void (*)(void* body, usize index, uint32 worker) noexcept;
+
+// 도는 본문이다. 0이면 본문 밖이다. 위 절반은 Run의 번호이고 아래 절반은 본문의 번호 + 1이다.
+thread_local constinit uint64 netJob = 0;
+// 도는 본문이 받은 worker 번호다. 본문 안에서만 뜻이 있다.
 thread_local constinit uint32 netJobWorker = 0;
 
-// 본문을 도는 동안의 문맥이다. 어느 방식이든 같다.
+// 프로세스의 Run마다 하나씩 오른다. NetJobClaim이 앞 Run의 것을 알아본다.
+constinit uint32 netRunCount = 0;
+
+// 본문 여럿을 잇달아 도는 동안의 문맥이다. 어느 방식이든 같다.
 class NetJobScope {
 public:
     explicit NetJobScope(Allocator& allocator) noexcept
         : lane_(TaskLane::Worker), allocator_(allocator) {
-        isInNetJob = true;
     }
 
     ~NetJobScope() noexcept {
-        isInNetJob = false;
+        netJob = 0;
     }
 
     NetJobScope(const NetJobScope&) = delete;
@@ -35,21 +45,90 @@ private:
     ScopedNetAllocatorOverride allocator_;
 };
 
-struct ElsewhereRun {
+// Run 하나다. 부른 스레드의 스택에 있다.
+struct NetJobRun {
     void* body = nullptr;
-    void (*invoke)(void* body, usize index, uint32 worker) noexcept = nullptr;
+    JobInvoke invoke = nullptr;
     usize count = 0;
     Allocator* allocator = nullptr;
+    uint64 base = 0; // netJob의 위 절반
+    uint32 workers = 1;
+    // Parallel에서 지금 쓰이는 worker 번호와 한 번이라도 쓰인 번호다.
+    uint64 busy = 0;
+    uint64 used = 0;
+    uint64 workNs = 0;
+
+    void Call(usize index, uint32 worker) noexcept {
+        netJob = base | (index + 1);
+        netJobWorker = worker;
+        invoke(body, index, worker);
+    }
+
+    // 쓰이지 않는 가장 작은 번호를 얻는다. 함께 도는 스레드는 workers를 넘지 않으므로 언제나 있다.
+    // 앞서 이 번호를 쓴 스레드가 worker마다의 것에 쓴 것이 여기서 보인다.
+    uint32 TakeWorker() noexcept {
+        uint64 taken = platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&busy);
+        for (;;) {
+            ROCKS_ASSERT(taken != NumericLimits<uint64>::Max());
+            const uint32 worker = platform::PlatformMath::CountTrailingZeros64(~taken);
+            ROCKS_ASSERT(worker < workers);
+            if (platform::AtomicCompareExchangeWeak(&busy, taken, taken | uint64{1} << worker)) {
+                return worker;
+            }
+        }
+    }
+
+    void RunBatch(usize begin, usize end) noexcept {
+        const uint32 worker = TakeWorker();
+        const uint64 startNs = platform::MonotonicNanoseconds();
+        {
+            const NetJobScope scope(*allocator);
+            for (usize index = begin; index < end; ++index) {
+                Call(index, worker);
+            }
+        }
+
+        platform::AtomicFetchAdd(&workNs, platform::MonotonicNanoseconds() - startNs);
+        platform::AtomicFetchOr(&used, uint64{1} << worker);
+        platform::AtomicFetchAnd(&busy, ~(uint64{1} << worker));
+    }
 };
 
-void RunElsewhere(void* context) noexcept {
-    const ElsewhereRun& run = *static_cast<const ElsewhereRun*>(context);
+void RunInOrder(void* context) noexcept {
+    NetJobRun& run = *static_cast<NetJobRun*>(context);
     const NetJobScope scope(*run.allocator);
     for (usize index = 0; index < run.count; ++index) {
-        netJobWorker = 0;
-        run.invoke(run.body, index, 0);
+        run.Call(index, 0);
     }
 }
+
+// ParallelFor가 helper마다 만드는 작은 함수의 자리다. 부른 스레드만 받아 가고, helper가 모두 끝난
+// 뒤에 통째로 사라진다. 모자라면 그만큼 helper 없이 돈다.
+class HelperMemory final : public Allocator {
+public:
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 /*tag*/) noexcept override {
+        if (used_ == NetJobRunner::MaxWorkers || bytes > SlotBytes || alignment > SlotBytes) {
+            return Result<void*>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        return Result<void*>::Success(slots_[used_++].bytes);
+    }
+
+    // worker가 부르기도 한다.
+    Result<void> Deallocate(void* /*address*/) noexcept override {
+        return Result<void>::Success();
+    }
+
+private:
+    static constexpr usize SlotBytes = 16;
+
+    struct alignas(SlotBytes) Slot {
+        unsigned char bytes[SlotBytes];
+    };
+
+    Slot slots_[NetJobRunner::MaxWorkers];
+    uint32 used_ = 0;
+};
 
 usize GreatestCommonDivisor(usize left, usize right) noexcept {
     while (right != 0) {
@@ -61,83 +140,144 @@ usize GreatestCommonDivisor(usize left, usize right) noexcept {
     return left;
 }
 
+void RunShuffled(NetJobRun& run, RandomStream& random) noexcept {
+    // count와 서로소인 걸음은 모든 번호를 한 번씩 지난다. 할당 없이 순서를 섞는다.
+    const uint32 bound = static_cast<uint32>(run.count);
+    usize step = usize{random.NextUInt32Below(bound)} + 1;
+    while (GreatestCommonDivisor(step, run.count) != 1) {
+        ++step;
+    }
+
+    usize index = random.NextUInt32Below(bound);
+    for (usize done = 0; done < run.count; ++done) {
+        run.Call(index, random.NextUInt32Below(run.workers));
+        index = (index + step) % run.count;
+    }
+}
+
 } // namespace
+
+void NetJobRunner::SetWorkers(WorkerScheduler* scheduler) noexcept {
+    RequireOutsideJob("NetJobRunner::SetWorkers was called from the body of a run");
+    scheduler_ = scheduler;
+    // 부른 스레드도 함께 돈다.
+    parallelWorkers_ =
+        scheduler != nullptr ? math::Min(scheduler->Stats().workerCount, MaxWorkers - 1) + 1 : 1;
+}
+
+void NetJobRunner::SetParallel() noexcept {
+    mode_ = NetJobMode::Parallel;
+}
 
 void NetJobRunner::SetSerial() noexcept {
     mode_ = NetJobMode::Serial;
-    workers_ = 1;
 }
 
 void NetJobRunner::SetShuffled(uint64 seed, uint32 workers) noexcept {
     mode_ = NetJobMode::Shuffled;
     seed_ = seed;
     runs_ = 0;
-    workers_ = math::Clamp(workers, uint32{1}, MaxWorkers);
+    shuffledWorkers_ = math::Clamp(workers, uint32{1}, MaxWorkers);
 }
 
 void NetJobRunner::SetElsewhere() noexcept {
     mode_ = NetJobMode::Elsewhere;
-    workers_ = 1;
+}
+
+uint32 NetJobRunner::WorkerCount() const noexcept {
+    switch (mode_) {
+    case NetJobMode::Parallel:
+        return parallelWorkers_;
+    case NetJobMode::Shuffled:
+        return shuffledWorkers_;
+    case NetJobMode::Serial:
+    case NetJobMode::Elsewhere:
+        break;
+    }
+
+    return 1;
 }
 
 bool NetJobRunner::IsInJob() noexcept {
-    return isInNetJob;
+    return netJob != 0;
 }
 
 void NetJobRunner::RequireOutsideJob(const char* message) noexcept {
-    if (isInNetJob) {
+    if (IsInJob()) {
         platform::Fatal(message);
     }
 }
 
 void NetJobRunner::RequireWorker(uint32 worker, const char* message) noexcept {
-    if (isInNetJob && worker != netJobWorker) {
+    if (IsInJob() && worker != netJobWorker) {
         platform::Fatal(message);
     }
 }
 
 void NetJobRunner::RunErased(usize count, void* body, Invoke invoke) noexcept {
     RequireOutsideJob("NetJobRunner::Run was called from the body of another run");
+    times_ = {};
     if (count == 0) {
         return;
     }
 
-    Allocator& allocator = NetAllocator();
-    if (mode_ == NetJobMode::Elsewhere) {
-        ElsewhereRun run{.body = body, .invoke = invoke, .count = count, .allocator = &allocator};
+    if (count >= NumericLimits<uint32>::Max()) {
+        platform::Fatal("NetJobRunner::Run was given more jobs than it can number");
+    }
+
+    NetJobRun run{.body = body, .invoke = invoke, .count = count, .allocator = &NetAllocator()};
+    run.base = uint64{platform::AtomicFetchAdd(&netRunCount, 1u) + 1} << 32;
+    run.workers = WorkerCount();
+    const uint64 startNs = platform::MonotonicNanoseconds();
+    switch (mode_) {
+    case NetJobMode::Parallel: {
+        if (run.workers == 1) {
+            RunInOrder(&run);
+            break;
+        }
+
+        HelperMemory memory;
+        // 본문이 오류를 돌려주지 않으므로 실패하지 않는다. helper를 얻지 못하면 이 스레드가 모두
+        // 한다.
+        (void)ParallelFor(*scheduler_, memory, count,
+                          [&run](usize begin, usize end) noexcept { run.RunBatch(begin, end); },
+                          {.maxHelpers = run.workers - 1});
+        times_ = {.workNs = run.workNs, .workers = platform::PlatformMath::PopCount64(run.used)};
+        return;
+    }
+    case NetJobMode::Serial:
+        RunInOrder(&run);
+        break;
+    case NetJobMode::Shuffled: {
+        const NetJobScope scope(*run.allocator);
+        RandomStream random(seed_, ++runs_);
+        RunShuffled(run, random);
+        break;
+    }
+    case NetJobMode::Elsewhere: {
         platform::Thread thread;
-        if (thread.Start(&RunElsewhere, &run, {.name = "NetJob"}) !=
+        if (thread.Start(&RunInOrder, &run, {.name = "NetJob"}) !=
                 platform::ThreadStatus::Success ||
             thread.Join() != platform::ThreadStatus::Success) {
             platform::Fatal("NetJobRunner could not run its jobs on another thread");
         }
 
+        break;
+    }
+    }
+
+    times_ = {.workNs = platform::MonotonicNanoseconds() - startNs, .workers = 1};
+}
+
+void NetJobClaim::Take(const char* message) noexcept {
+    if (netJob == 0) {
         return;
     }
 
-    const NetJobScope scope(allocator);
-    if (mode_ == NetJobMode::Serial) {
-        for (usize index = 0; index < count; ++index) {
-            netJobWorker = 0;
-            invoke(body, index, 0);
-        }
-
-        return;
-    }
-
-    // count와 서로소인 걸음은 모든 번호를 한 번씩 지난다. 할당 없이 순서를 섞는다.
-    RandomStream random(seed_, ++runs_);
-    const uint32 bound = static_cast<uint32>(math::Min(count, usize{NumericLimits<uint32>::Max()}));
-    usize step = usize{random.NextUInt32Below(bound)} + 1;
-    while (GreatestCommonDivisor(step, count) != 1) {
-        ++step;
-    }
-
-    usize index = random.NextUInt32Below(bound);
-    for (usize done = 0; done < count; ++done) {
-        netJobWorker = random.NextUInt32Below(workers_);
-        invoke(body, index, netJobWorker);
-        index = (index + step) % count;
+    // 둘이 함께 들어와도 하나는 다른 것을 본다.
+    const uint64 previous = platform::AtomicExchange(&job_, netJob);
+    if (previous != netJob && previous >> 32 == netJob >> 32) {
+        platform::Fatal(message);
     }
 }
 

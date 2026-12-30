@@ -1212,6 +1212,7 @@ private:
         // 않았다.
         uint32 oddWeight = 0;
         uint32 oddWeightSchema = 0;
+        NetJobClaim claim; // 지금 이 연결의 것을 쓰는 작업이다
     };
 
     struct Written {

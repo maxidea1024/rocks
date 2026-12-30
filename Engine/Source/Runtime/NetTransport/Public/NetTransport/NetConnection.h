@@ -7,6 +7,7 @@
 #include <Crypto/Channel.h>
 #include <NetBase/NetAddress.h>
 #include <NetBase/NetBitReader.h>
+#include <NetBase/NetJobRunner.h>
 #include <NetBase/NetStatBlock.h>
 #include <NetBase/NetTick.h>
 #include <NetSocket/NetSocket.h>
@@ -436,6 +437,7 @@ private:
     // 작업이 잰 것이다. 끝점이 연결 순으로 모은다. 재지 않았으면 0이다.
     uint64 sealSampleNs_ = 0;
     uint64 buildNs_ = 0;
+    NetJobClaim claim_; // 이 연결의 패킷을 만드는 작업이다
 
     uint64 nowNs_ = 0; // 지금 처리의 시각과 tick. 이벤트에 적는다
     NetTick tick_;

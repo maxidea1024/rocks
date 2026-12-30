@@ -12,6 +12,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <NetBase/NetJobRunner.h>
 #include <NetBase/NetStatRegistry.h>
+#include <NetBase/Tests/NetJobWorkers.h>
 #include <NetReplication/NetFilter.h>
 #include <NetReplication/NetRpcOutbox.h>
 #include <TestSupport/NFailAllocator.h>
@@ -2146,7 +2147,10 @@ TEST(NetServerWhole_SameSeedsSendTheSameBytes) {
 // 연결을 쓰는 작업을 번호 순으로, 섞은 순서와 worker 번호 여럿으로, 다른 스레드에서 돈다. 패킷과
 // 센 것과 로그가 모두 같다.
 TEST(NetServerWhole_EveryJobModeSendsTheSameBytes) {
-    constexpr uint32 Turns = 5;
+    // 0은 번호 순, 1–3은 섞은 순서, 4는 다른 스레드, 5–7은 worker 1·4·8이다.
+    constexpr uint32 Turns = 8;
+    constexpr uint32 Elsewhere = 4;
+    NetJobWorkers workers[] = {NetJobWorkers(1), NetJobWorkers(4), NetJobWorkers(8)};
     ReplicationTypes types;
     usize written = 0;
     for (uint32 seed = 1; seed <= 12; ++seed) {
@@ -2154,11 +2158,14 @@ TEST(NetServerWhole_EveryJobModeSendsTheSameBytes) {
         uint64 stats[Turns] = {};
         String logs[Turns] = {String(types.allocator), String(types.allocator),
                               String(types.allocator), String(types.allocator),
-                              String(types.allocator)};
+                              String(types.allocator), String(types.allocator),
+                              String(types.allocator), String(types.allocator)};
         for (uint32 turn = 0; turn < Turns; ++turn) {
             LogCounter counter(types.allocator, &logs[turn]);
             NetJobRunner jobs;
-            if (turn == Turns - 1) {
+            if (turn > Elsewhere) {
+                jobs.SetWorkers(&workers[turn - Elsewhere - 1].scheduler);
+            } else if (turn == Elsewhere) {
                 jobs.SetElsewhere();
             } else if (turn != 0) {
                 jobs.SetShuffled(uint64{seed} * 31 + turn, turn * 2 - 1);
