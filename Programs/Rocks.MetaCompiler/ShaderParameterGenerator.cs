@@ -1411,6 +1411,6 @@ internal static class ShaderParameterGenerator
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         File.WriteAllBytes(temporary, bytes);
-        File.Move(temporary, path, true);
+        FileReplace.Move(temporary, path);
     }
 }

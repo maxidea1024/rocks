@@ -113,7 +113,7 @@ public static class ThirdPartyBlake3Record
         {
             string temporary = path + ".record-blake3.tmp";
             File.WriteAllText(temporary, text);
-            File.Move(temporary, path, overwrite: true);
+            FileReplace.Move(temporary, path);
         }
 
         lines.ForEach(report);
