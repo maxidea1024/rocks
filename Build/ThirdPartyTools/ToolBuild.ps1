@@ -61,7 +61,8 @@ function Expand-RocksVerifiedSource {
     }
 
     New-Item -ItemType Directory -Force -Path $unpack | Out-Null
-    tar -xzf $archive -C $unpack
+    # tar recognizes the compression by itself (gzip or bzip2).
+    tar -xf $archive -C $unpack
     $roots = @(Get-ChildItem -LiteralPath $unpack)
     if ($roots.Count -ne 1 -or -not $roots[0].PSIsContainer) {
         throw "$($Source.url) must contain exactly one top-level directory"

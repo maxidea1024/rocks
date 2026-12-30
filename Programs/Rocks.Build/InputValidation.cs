@@ -244,6 +244,13 @@ internal static class InputValidation
                 throw new ArgumentException($"Module {module.Name}: RedistributableFiles must be absolute paths: {relativeRedist}");
             }
 
+            if (module.RedistributableRoot is { } redistRoot && (!Path.IsPathFullyQualified(redistRoot) ||
+                module.RedistributableFiles.Any(file => !DirectoryPath.IsStrictlyUnder(file, redistRoot))))
+            {
+                throw new ArgumentException($"Module {module.Name}: RedistributableRoot must be an absolute path that contains every " +
+                    $"redistributable file: {redistRoot}");
+            }
+
             if (module.Frameworks.Count != 0 && !NativePlatforms.IsApple(request.Toolchain.Platform))
             {
                 throw new ArgumentException($"Module {module.Name}: Frameworks are Apple-only, but the toolchain targets " +

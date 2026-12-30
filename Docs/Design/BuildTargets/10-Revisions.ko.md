@@ -59,3 +59,4 @@
 | 55 | 2026-12-30 | 3.5절 BS1d: 공개 헤더 검사를 끄는 옵션 `--header-checks on\|off`(기본 on). 끈 빌드는 출력과 `build-evidence.json`에 남고, 켜고 꺼도 다른 모듈은 다시 컴파일되지 않는다. 켠 빌드는 검사를 맨 뒤에 돌려 실행 파일이 먼저 나온다 |
 | 56 | 2026-12-31 | 3.8절: macOS `Modular` 링크는 `-Wl,-dead_strip_dylibs`로 쓰지 않는 엔진 모듈의 import를 뺀다. 규칙이 선언한 시스템 라이브러리·framework는 `-needed-l`·`-needed_framework`로 남긴다 |
 | 57 | 2026-12-31 | 3.8절: 정의가 .cpp에만 있는 공개 함수 템플릿은 명시적 인스턴스 대신 명시적 특수화로 export한다. macOS dyld가 `RTLD_LOCAL`로 연 라이브러리의 weak 심볼을 찾지 못한다 |
+| 58 | 2026-12-31 | 3.5절: binary 라이브러리 `build` 출처의 `redist` 파일과 `RedistributableRoot`(하위 폴더를 지키는 복사), `build.scripts`의 `.cpp`. 3.10절 4항: 쿠커 모듈 집합의 예외 `WebBrowserChromium`·`Cef`. 첫 사용처는 CEF([UI 툴킷](../UiToolkit/54-WebBrowser.ko.md) 54장). |
