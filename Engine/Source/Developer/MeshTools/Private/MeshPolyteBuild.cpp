@@ -1,5 +1,6 @@
 #include "MeshPolyteBuild.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/Color.h>
 #include <Core/Math/MathUtility.h>
 #include <Mesh/Common/MeshUvDensity.h>
@@ -89,6 +90,13 @@ bool FallbackKeepsArea(const VirtualGeometrySettings& settings) noexcept {
     return settings.shapePreservation != VirtualGeometryShapePreservation::None;
 }
 
+// 삼각형 수의 percent(0–1)만큼이다. 붙임을 센 수는 32 bit를 넘을 수 있다.
+uint32 ShareOf(uint64 triangles, float percent) noexcept {
+    const double share =
+        static_cast<double>(triangles) * static_cast<double>(math::Clamp(percent, 0.0f, 1.0f));
+    return static_cast<uint32>(math::Min(share, static_cast<double>(NumericLimits<uint32>::Max())));
+}
+
 bool TrimsHierarchy(const VirtualGeometrySettings& settings) noexcept {
     return settings.keepPercentTriangles < 1.0f || settings.trimRelativeError > 0.0f;
 }
@@ -100,9 +108,7 @@ Result<void> TrimToSettings(const VirtualGeometrySettings& settings, PolyteDag& 
     }
 
     PolyteCutTarget target;
-    target.triangles = static_cast<uint32>(
-        static_cast<double>(dag.leafTriangles) *
-        static_cast<double>(math::Clamp(settings.keepPercentTriangles, 0.0f, 1.0f)));
+    target.triangles = ShareOf(dag.leafTriangles, settings.keepPercentTriangles);
     target.error = math::Max(settings.trimRelativeError, 0.0f) * PolyteRelativeErrorUnit(dag);
     return TrimPolyteDag(dag, target);
 }
@@ -118,15 +124,14 @@ bool ChooseFallback(const VirtualGeometrySettings& settings, const PolyteDag& da
         relativeError = 1.0f;
         break;
     case VirtualGeometryFallbackTarget::PercentTriangles:
-        percent = math::Clamp(settings.fallbackPercentTriangles, 0.0f, 1.0f);
+        percent = settings.fallbackPercentTriangles;
         break;
     case VirtualGeometryFallbackTarget::RelativeError:
         relativeError = math::Max(settings.fallbackRelativeError, 0.0f);
         break;
     }
 
-    out.targetTriangles =
-        static_cast<uint32>(static_cast<double>(dag.leafTriangles) * static_cast<double>(percent));
+    out.targetTriangles = ShareOf(dag.leafTriangles, percent);
     out.targetError = relativeError * PolyteRelativeErrorUnit(dag);
     out.lerpUvs = settings.lerpUvs;
     out.preserveArea = FallbackKeepsArea(settings);

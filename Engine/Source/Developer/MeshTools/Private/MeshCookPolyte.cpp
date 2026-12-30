@@ -1,8 +1,10 @@
 #include "MeshCookPolyte.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
+#include <Core/Math/MathUtility.h>
 #include <Mesh/Common/MeshPolyteValidation.h>
 #include <Mesh/Common/MeshUvDensity.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
@@ -518,7 +520,9 @@ Result<void> TakeEncodedPolyte(const CookContext& context, MeshPolyteBuild& buil
     shape.voxelClusterCount = encoded.voxelClusterCount;
     shape.brickCount = encoded.brickCount;
     shape.voxelCount = encoded.voxelCount;
-    shape.triangleCount = built.leafTriangles;
+    // 통계다. 붙임을 센 수는 32 bit를 넘을 수 있다.
+    shape.triangleCount =
+        static_cast<uint32>(math::Min<uint64>(built.leafTriangles, NumericLimits<uint32>::Max()));
     shape.fallbackError = built.fallbackError;
     shape.uvDensities = Move(built.uvDensities);
     out.rootClusters = built.rootClusters;

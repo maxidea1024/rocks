@@ -42,7 +42,7 @@ struct MeshPolyteBuild {
     // 섹션마다 UV 채널 MeshUvDensityChannels개의 밀도다(MeshPolyte::uvDensities).
     Array<float> uvDensities;
     // 가장 자세한 단계의 삼각형 수와 가장 거친 단계의 cluster 수다.
-    uint32 leafTriangles = 0;
+    uint64 leafTriangles = 0;
     uint32 rootClusters = 0;
     // 높이 그림으로 민 메시인지와 그 bounds다(9.8절).
     bool displaced = false;

@@ -6,6 +6,8 @@
 #include <PolyteBuild/PolyteCut.h>
 
 #include "PolyteAreaKeeping.h"
+#include "PolyteAttachedRoots.h"
+#include "PolyteClusterAppend.h"
 #include "PolyteMergedReduction.h"
 #include "PolyteWorkMesh.h"
 
@@ -184,6 +186,32 @@ Result<void> WriteSections(const WorkMesh& work, uint32 sectionCount, const Redu
     return Result<void>::Success();
 }
 
+// 절단면의 cluster를 메시 하나로 합친다. 붙임의 것은 놓인 자리로 옮긴다.
+Result<void> MergeCut(const PolyteDag& dag, const PolyteCut& cut, Allocator& scratch,
+                      WorkMesh& work) noexcept {
+    if (dag.attachments.IsEmpty()) {
+        return MergePolyteClusters(dag.set, cut.clusters.View(), {}, work);
+    }
+
+    PolyteClusterSet set(scratch);
+    set.format = dag.set.format;
+    Array<uint32> clusters(scratch);
+    for (usize index = 0; index < cut.clusters.Size(); ++index) {
+        const PolyteCluster& cluster = dag.set.clusters[cut.clusters[index]];
+        const uint32 number = cut.attachments[index];
+        const auto appended =
+            number == PolyteNoAttachment
+                ? AppendCluster(dag.set, cluster, set)
+                : AppendPlacedCluster(dag.set, cluster, dag.attachments[number],
+                                      Placement(dag.attachments[number].transform), set);
+        if (!appended || !clusters.TryPushBack(static_cast<uint32>(index))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return MergePolyteClusters(set, clusters.View(), {}, work);
+}
+
 Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings, Allocator& scratch,
                    PolyteFallbackMesh& out) noexcept {
     out.format = dag.set.format;
@@ -200,7 +228,7 @@ Result<void> Build(const PolyteDag& dag, const PolyteFallbackSettings& settings,
     }
 
     WorkMesh work(scratch);
-    if (auto merged = MergePolyteClusters(dag.set, cut.clusters.View(), {}, work); !merged) {
+    if (auto merged = MergeCut(dag, cut, scratch, work); !merged) {
         return merged;
     }
 
