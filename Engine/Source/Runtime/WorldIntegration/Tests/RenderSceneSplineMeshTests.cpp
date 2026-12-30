@@ -1,5 +1,6 @@
 #include "RenderSceneTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Quaternion.h>
 #include <TestSupport/Test.h>
@@ -136,6 +137,13 @@ struct SplineRig : SceneRig {
             bounds = added.desc.localBounds;
         }
 
+        // 메시를 바꿔도 행의 곡선은 그대로다.
+        for (const render::RenderInstanceMeshUpdate& update : Changes().meshUpdates) {
+            if (instance.slot.IsNull() || !(update.id == instance)) {
+                return false;
+            }
+        }
+
         for (const render::RenderSplineMeshUpdate& update : Changes().splineMeshUpdates) {
             if (instance.slot.IsNull() || !(update.id == instance)) {
                 return false;
@@ -163,7 +171,8 @@ struct SplineRig : SceneRig {
     }
 
     bool KeepsInstance() const noexcept {
-        return Changes().adds.IsEmpty() && Changes().removes.IsEmpty();
+        return Changes().adds.IsEmpty() && Changes().removes.IsEmpty() &&
+               Changes().meshUpdates.IsEmpty();
     }
 
     ObjectHandle actor{};
@@ -363,6 +372,43 @@ TEST(WorldIntegration_RenderSceneSplineMeshSelectsLod) {
     CHECK(rig.scene->FindInstanceLod(rig.instance) == 0u && rig.Matches());
     REQUIRE(rig.StepFrom(camera));
     CHECK(rig.KeepsInstance());
+}
+
+// LOD만 바뀌면 행에 있는 곡선을 다시 보내지 않는다. 바꾸는 packet에서 휜 곡선은 한 번 나가고,
+// 거부되면 다시 나간다.
+TEST(WorldIntegration_RenderSceneSplineMeshSwapKeepsCurve) {
+    const auto force = [](int32 lod) noexcept {
+        return [lod](SplineMeshComponent& mesh) noexcept {
+            return mesh.SetForcedLodModel(lod + 1).IsOk();
+        };
+    };
+    SplineRig rig;
+    REQUIRE(rig.Show());
+    const render::RenderInstanceId first = rig.instance;
+    REQUIRE(rig.Edit(force(1)) && rig.Step());
+    REQUIRE(rig.Changes().meshUpdates.Size() == 1);
+    CHECK(rig.Changes().adds.IsEmpty() && rig.Changes().splineMeshUpdates.IsEmpty());
+    CHECK(rig.Matches() && rig.scene->FindInstanceLod(first) == 1u);
+
+    REQUIRE(rig.Edit(force(2)) && rig.Bend(900.0));
+    for (const bool accepted : {false, true}) {
+        REQUIRE(rig.Step(accepted));
+        CHECK(rig.Changes().meshUpdates.Size() == 1 && rig.Changes().adds.IsEmpty());
+        CHECK(rig.Changes().splineMeshUpdates.Size() == 1);
+    }
+
+    CHECK(rig.Matches() && rig.instance == first);
+    REQUIRE(rig.Step());
+    CHECK(rig.KeepsInstance() && rig.Changes().splineMeshUpdates.IsEmpty());
+
+    // packet을 만든 뒤 휜 곡선은 메시를 바꾼 행에 다음 packet으로 간다.
+    REQUIRE(rig.Edit(force(0)) && rig.Frame(rig.frame));
+    REQUIRE(rig.Changes().meshUpdates.Size() == 1 && rig.Receive());
+    REQUIRE(rig.Bend(1000.0));
+    rig.connection->Commit(true);
+    REQUIRE(rig.Step());
+    REQUIRE(rig.KeepsInstance() && rig.Changes().splineMeshUpdates.Size() == 1);
+    CHECK(rig.Changes().splineMeshUpdates[0].id == first && rig.Matches());
 }
 
 // 그리던 컴포넌트를 없애면 보내던 곡선도 나가지 않는다.

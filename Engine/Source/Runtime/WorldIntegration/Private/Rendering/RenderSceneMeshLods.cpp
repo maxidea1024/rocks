@@ -151,8 +151,7 @@ void RenderSceneSubsystem::PrepareMeshLods() noexcept {
     for (uint32 index = 0; index < count; ++index) {
         Primitive& primitive = primitives_[index];
         const bool waiting = primitive.state == PrimitiveState::Pending;
-        const bool owned =
-            waiting || (primitive.state == PrimitiveState::Live && !primitive.superseded);
+        const bool owned = primitive.IsOwned();
         const bool isSkinned = primitive.kind == render::RenderInstanceKind::SkinnedMesh;
         if (owned && isSkinned) {
             PrepareSkinnedLod(primitive);

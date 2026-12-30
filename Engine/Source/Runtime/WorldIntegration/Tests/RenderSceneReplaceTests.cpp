@@ -26,9 +26,10 @@ const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noexcept {
     return frame.packets[0].changes;
 }
 
-// 인스턴스를 넣고 빼는 변경이 없는지다.
+// 인스턴스를 넣고 빼거나 메시를 바꾸는 변경이 없는지다.
 bool KeepsInstances(const RenderSceneFrame& frame) noexcept {
-    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty();
+    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&
+           Changes(frame).meshUpdates.IsEmpty();
 }
 
 // MaterialAsset으로 그리는 메시 하나를 렌더러에 보낸 장면이다.
@@ -301,10 +302,12 @@ TEST(WorldIntegration_RenderSceneLodRevertAfterFailedMaterial) {
     rig.resources.Ensure(MaterialAsset).state = MaterialRenderState::Ready;
     REQUIRE(rig.ForceLod(0));
     REQUIRE(rig.Frame(frame));
-    REQUIRE(Changes(frame).removes.Size() == 1 && Changes(frame).adds.Size() == 1);
-    CHECK(Changes(frame).removes[0] == rig.instance);
-    REQUIRE(Changes(frame).adds[0].desc.sectionMaterials.Size() == 1);
-    CHECK(!Changes(frame).adds[0].desc.sectionMaterials[0].IsNull());
+    // 행은 그대로 두고 살아난 머티리얼을 싣는다.
+    REQUIRE(Changes(frame).removes.IsEmpty() && Changes(frame).adds.IsEmpty());
+    REQUIRE(Changes(frame).meshUpdates.Size() == 1);
+    CHECK(Changes(frame).meshUpdates[0].id == rig.instance);
+    REQUIRE(Changes(frame).meshUpdates[0].sectionMaterials.Size() == 1);
+    CHECK(!Changes(frame).meshUpdates[0].sectionMaterials[0].IsNull());
     rig.connection->Commit(true);
 }
 

@@ -614,8 +614,12 @@ private:
     enum class PrimitiveState : uint8 {
         Free,
         Pending,
+        // predecessor의 행을 물려받을 준비가 끝났다. 교체를 실은 packet이 받아들여질 때까지 id가
+        // 없고(instance가 null), 화면에는 predecessor가 있다(EngineRuntime 30.9.7절).
+        Swapping,
         Live,
-        // 새 인스턴스의 추가와 함께 제거가 받아들여졌다(다음 Prepare가 자원을 놓고 비운다).
+        // 새 인스턴스의 추가와 함께 제거가 받아들여졌거나, 행을 물려주었다(다음 Prepare가 자원을
+        // 놓고 비운다).
         Replaced
     };
 
@@ -658,6 +662,9 @@ private:
         bool lodEntryMissing = false;
         // 이번 packet에 제거를 실었다(대신할 인스턴스의 추가와 함께).
         bool removeInFlight = false;
+        // 이번 packet에 메시 교체를 실었다. 앞은 행을 물려받을 것이고 뒤는 물려줄 것이다.
+        bool swapInFlight = false;
+        bool swapOutInFlight = false;
         // 장면 인스턴스의 종류다(AddPrimitive가 컴포넌트 형으로 정한다).
         render::RenderInstanceKind kind = render::RenderInstanceKind::StaticMesh;
         RenderMeshKey mesh{};
@@ -764,6 +771,12 @@ private:
         void NoteMoved() noexcept {
             textures.moved = true;
             pageTextures.moved = true;
+        }
+
+        // 컴포넌트의 지금 프리미티브인가다(대신할 것을 기다리는 옛 인스턴스가 아니다).
+        bool IsOwned() const noexcept {
+            return state == PrimitiveState::Pending || state == PrimitiveState::Swapping ||
+                   (state == PrimitiveState::Live && !superseded);
         }
 
         // 화면에 보이고 있는가다. 다시 시작하거나 놓을 때 대신할 것이 준비될 때까지 남겨야 한다.
@@ -1147,6 +1160,18 @@ private:
     // 슬롯이다. 비어 있으면 실행 중 만든 메시이고 MeshComponent::SectionMaterial을 쓴다.
     bool PrepareSectionMaterials(MeshComponent& component, usize sections, Span<const uint32> slots,
                                  Primitive& primitive) noexcept;
+    // ---- 행을 둔 채 메시 바꾸기(RenderSceneMeshSwaps.cpp — EngineRuntime 30.9.7절) ----
+
+    // 준비가 끝난 primitive가 predecessor의 행을 물려받을 수 있는가다. 아니면 빼고 넣는다.
+    bool CanSwapMesh(const Primitive& primitive) const noexcept;
+    void StartMeshSwap(Primitive& primitive) noexcept;
+    // 구운 조명을 다시 본 뒤, 물려받을 행이 없어진 것을 추가로 돌린다.
+    void SettleMeshSwaps() noexcept;
+    // 이번 packet에 실을 교체를 정하고 그 수를 돌려준다.
+    usize MarkMeshSwaps() noexcept;
+    void CommitMeshSwaps(bool accepted) noexcept;
+    // id와 렌더러에 있는 상태를 predecessor에서 옮긴다.
+    void CompleteMeshSwap(uint32 index) noexcept;
     // 대신하려던 옛 인스턴스를 뺀다(그릴 메시가 없다).
     void DropPredecessor(Primitive& primitive) noexcept;
     // World에 꽂은 접점을 모두 뗀다.

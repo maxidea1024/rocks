@@ -41,7 +41,7 @@ struct StaticWaitRig : TextureUseRig {
         }
 
         first = Drawn();
-        return !first.IsNull();
+        return first != 0;
     }
 
     void SetTextures(AssetId material, Span<const AssetId> textures) noexcept {
@@ -69,22 +69,20 @@ struct StaticWaitRig : TextureUseRig {
             }));
     }
 
-    // 마지막으로 보낸 프레임이 그리는 인스턴스다.
-    render::RenderInstanceId Drawn() const noexcept {
+    // 화면에 있는 모습의 번호다. 새 모습을 보낼 때마다 하나씩 는다.
+    uint32 Drawn() const noexcept {
         return drawn;
     }
 
-    // 한 프레임을 보낸다. 새 인스턴스를 넣었으면 그것을 그린다.
+    // 한 프레임을 보낸다. 인스턴스를 넣거나 메시를 바꾸면 새 모습이다.
     bool Step() noexcept {
         RenderSceneFrame frame;
         if (!Frame(frame)) {
             return false;
         }
 
-        const render::SceneChangeList& changes = Changes(frame);
-        if (!changes.adds.IsEmpty()) {
-            drawn = changes.adds[0].id;
-        }
+        drawn +=
+            static_cast<uint32>(Changes(frame).adds.Size() + Changes(frame).meshUpdates.Size());
 
         connection->Commit(true);
         return Settle();
@@ -94,10 +92,10 @@ struct StaticWaitRig : TextureUseRig {
     // 부른다.
     template <class Edit>
     uint32 FramesUntilSwitch(Edit&& edit) noexcept {
-        const render::RenderInstanceId before = drawn;
+        const uint32 before = drawn;
         for (uint32 frame = 0; frame < WaitFrames * 2; ++frame) {
             edit();
-            if (!Step() || !(drawn == before)) {
+            if (!Step() || drawn != before) {
                 return frame;
             }
         }
@@ -109,8 +107,8 @@ struct StaticWaitRig : TextureUseRig {
     AssetId oldTextures[1] = {OldTexture};
     AssetId newTextures[1] = {NewTexture};
     ObjectHandle component{};
-    render::RenderInstanceId first;
-    render::RenderInstanceId drawn;
+    uint32 first = 0;
+    uint32 drawn = 0;
 };
 
 constexpr auto NoEdit = []() noexcept {};
@@ -178,15 +176,15 @@ TEST(WorldIntegration_TextureWaitKeepsOldMaterial) {
 
     rig.recorded.settled = true;
     REQUIRE(rig.Step());
-    CHECK(!(rig.Drawn() == rig.first));
+    CHECK(rig.Drawn() != rig.first);
     // 옛 모습의 기록은 놓을 때 사라진다.
     REQUIRE(rig.Step());
     CHECK(rig.recorded.LiveCount() == 1 && rig.recorded.UseOf(WaitNextTexture) != nullptr);
 
     rig.recorded.settled = false;
-    const render::RenderInstanceId second = rig.Drawn();
+    const uint32 second = rig.Drawn();
     REQUIRE(rig.Reload(WaitOtherMaterial) && rig.Step());
-    CHECK(!(rig.Drawn() == second));
+    CHECK(rig.Drawn() != second);
 }
 
 // 정적 메시의 LOD가 다른 머티리얼을 쓰면 그 텍스처를 기다린 뒤 바꾼다. 되돌아오면 기다린 것을 놓고,
@@ -205,7 +203,7 @@ TEST(WorldIntegration_TextureWaitBeforeStaticLod) {
                    mesh.ApplyLoadedMeshInfo(MeshAsset, info).IsOk();
         })));
     REQUIRE(rig.Step());
-    const render::RenderInstanceId near = rig.Drawn();
+    const uint32 near = rig.Drawn();
     rig.recorded.settled = false;
     REQUIRE(rig.ForceLod(1));
     for (uint32 frame = 0; frame < WaitFrames - 10; ++frame) {
@@ -243,7 +241,7 @@ TEST(WorldIntegration_TextureWaitNeedsARecord) {
     rig.recorded.settled = false;
     rig.recorded.failure = ErrorCode::OutOfMemory;
     REQUIRE(rig.Reload(WaitOtherMaterial) && rig.Step());
-    CHECK(!(rig.Drawn() == rig.first));
+    CHECK(rig.Drawn() != rig.first);
     rig.recorded.failure = ErrorCode::None;
     REQUIRE(rig.Step());
     CHECK(rig.recorded.LiveCount() == 1 && rig.recorded.UseOf(NewTexture) != nullptr);

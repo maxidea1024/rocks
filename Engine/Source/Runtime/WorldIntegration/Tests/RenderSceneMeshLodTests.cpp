@@ -114,7 +114,7 @@ TEST(WorldIntegration_StaticLodFollowsComponent) {
     StaticMeshLoadInfo info = rig.MeshInfo();
     info.lodScreenSizes[2] = 2.0f;
     REQUIRE(rig.ApplyMesh(info));
-    CHECK(rig.SwitchesTo(2));
+    CHECK(rig.RebuildsTo(2));
 }
 
 // 고정 LOD, LOD 하나, Polyte 메시, 문턱을 모르는 메시는 화면 크기로 고르지 않는다. 고정을 풀면
@@ -137,24 +137,24 @@ TEST(WorldIntegration_StaticLodSelectsOnlyWhenAutomatic) {
     StaticMeshLoadInfo polyte = rig.MeshInfo();
     polyte.hasPolyte = true;
     REQUIRE(rig.ApplyMesh(polyte));
-    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.RebuildsTo(0));
     CHECK(rig.StaysFor(2));
 
     StaticMeshLoadInfo unknown = rig.MeshInfo();
     unknown.lodScreenSizes.Clear();
     REQUIRE(rig.ApplyMesh(unknown));
-    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.RebuildsTo(0));
     CHECK(rig.StaysFor(2));
 
     StaticMeshLoadInfo single = rig.MeshInfo();
     single.renderLodCount = 1;
     REQUIRE(single.lodScreenSizes.TryResize(1));
     REQUIRE(rig.ApplyMesh(single));
-    CHECK(rig.SwitchesTo(0));
+    CHECK(rig.RebuildsTo(0));
     CHECK(rig.StaysFor(2));
 
     REQUIRE(rig.ApplyMesh(rig.MeshInfo()));
-    CHECK(rig.SwitchesTo(2));
+    CHECK(rig.RebuildsTo(2));
 }
 
 // view가 없는 프레임 뒤에는 앞 LOD를 그대로 둔다. view가 여럿이면 가장 자세한 LOD다.

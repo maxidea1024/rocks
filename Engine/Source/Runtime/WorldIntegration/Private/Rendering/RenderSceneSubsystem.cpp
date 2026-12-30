@@ -475,6 +475,11 @@ void RenderSceneSubsystem::FreePrimitive(uint32 index) noexcept {
 }
 
 void RenderSceneSubsystem::FreeInstance(Primitive& primitive) noexcept {
+    // 아직 받지 않았거나 다른 프리미티브에 물려주었다.
+    if (primitive.instance.slot.IsNull()) {
+        return;
+    }
+
     // 인스턴스 index는 바로 다시 쓴다(렌더러는 제거를 추가보다 먼저 적용한다 — 23.4절).
     (void)freeInstances_.TryPushBack(primitive.instance.slot.index);
     primitive.instance = render::RenderInstanceId{};
@@ -539,9 +544,7 @@ RenderSceneSubsystem::Primitive* RenderSceneSubsystem::Find(RenderPrimitiveId pr
     }
 
     Primitive& entry = primitives_[primitive.slot.index];
-    const bool owned = entry.state == PrimitiveState::Pending ||
-                       (entry.state == PrimitiveState::Live && !entry.superseded);
-    return owned && entry.generation == primitive.slot.generation ? &entry : nullptr;
+    return entry.IsOwned() && entry.generation == primitive.slot.generation ? &entry : nullptr;
 }
 
 void RenderSceneSubsystem::RemovePrimitive(RenderPrimitiveId id) noexcept {
@@ -1247,7 +1250,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
 
         // LOD가 바뀌면 새 LOD 메시로 다시 기다린다(38.5d절 RS12d2 — 새 인스턴스의 첫 pose는
         // teleport). 그동안 옛 LOD를 그린다.
-        if (primitives_[index].state == PrimitiveState::Live && !primitives_[index].superseded) {
+        if (primitives_[index].IsOwned() && primitives_[index].state != PrimitiveState::Pending) {
             RestartIfLodChanged(index);
         }
 
@@ -1274,6 +1277,11 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
             UpdateLighting(index);
         }
 
+        // 행을 물려받을 것도 텍스처를 다 기다렸다. 바꿀 때까지 내려가지 않게 적는다.
+        if (recorder != nullptr && primitive.state == PrimitiveState::Swapping) {
+            RecordTextureUse(*recorder, primitives_[index], textureFailure);
+        }
+
         if (recorder != nullptr && primitive.state == PrimitiveState::Live) {
             Primitive& used = primitives_[index];
             RecordTextureUse(*recorder, used, textureFailure);
@@ -1284,6 +1292,7 @@ Result<void> RenderSceneSubsystem::Prepare() noexcept {
         }
     }
 
+    SettleMeshSwaps();
     FlushReleasedUses();
 
     // 지형 component 머티리얼(Renderer 45.2.1절 TNR1 — 정적 메시와 같은 Ready 대기)이다.
@@ -1348,6 +1357,10 @@ void RenderSceneSubsystem::NoteResourcesRefreshed(const RenderResourceSwap& swap
         if (primitive.state == PrimitiveState::Live && !primitive.superseded &&
             HasRecoveredSection(primitive, swap)) {
             RestartPrimitive(index, RestartReason::MaterialRecovered);
+        } else if (primitive.state == PrimitiveState::Swapping &&
+                   HasRecoveredSection(primitive, swap)) {
+            // 아직 보내지 않았다. 머티리얼을 다시 잡고 이어서 행을 물려받는다.
+            RestartPrimitive(index, RestartReason::LodChanged);
         }
 
         NoteVirtualTextureLodsRefreshed(primitives_[index], swap);
@@ -1679,6 +1692,11 @@ void RenderSceneSubsystem::PreparePrimitive(Primitive& primitive) noexcept {
         return;
     }
 
+    if (CanSwapMesh(primitive)) {
+        StartMeshSwap(primitive);
+        return;
+    }
+
     (void)AssignInstance(primitive);
 }
 
@@ -1834,6 +1852,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         }
     }
 
+    const usize swapCount = MarkMeshSwaps();
     usize addCount = 0;
     usize moveCount = 0;
     for (const Primitive& primitive : primitives_) {
@@ -1847,8 +1866,9 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     auto adds = arena.TryNewArray<render::RenderInstanceAdd>(addCount);
     auto moves = arena.TryNewArray<render::RenderInstanceTransform>(moveCount);
-    if (!adds || !moves) {
-        return Result<void>::Failure(!adds ? adds.Error() : moves.Error());
+    auto swaps = arena.TryNewArray<render::RenderInstanceMeshUpdate>(swapCount);
+    if (!adds || !moves || !swaps) {
+        return Result<void>::Failure(!adds ? adds.Error() : !moves ? moves.Error() : swaps.Error());
     }
 
     // 선택 표시나 섹션 값이 바뀌었으면(49.5절 SP-RN2b·49.10절 SP-RN2d) 보낸 인스턴스마다 다시 보고
@@ -1883,6 +1903,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     usize add = 0;
     usize move = 0;
+    usize meshSwap = 0;
     usize skinnedCount = 0;
     for (const Primitive& primitive : primitives_) {
         skinnedCount += primitive.state == PrimitiveState::Live &&
@@ -1905,28 +1926,31 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
     usize pose = 0;
     usize cloth = 0;
     for (Primitive& primitive : primitives_) {
-        if (primitive.state != PrimitiveState::Live || primitive.removeInFlight) {
+        const bool needsSwap = primitive.swapInFlight;
+        if ((primitive.state != PrimitiveState::Live && !needsSwap) || primitive.removeInFlight) {
             continue;
         }
 
         // 메시·머티리얼 추가가 렌더러에 갔거나 이번 packet에 실린 인스턴스만 추가한다(방어 — 리뷰).
-        const bool needsAdd = !primitive.addSent && IsSendable(primitive);
+        const bool needsAdd = !needsSwap && !primitive.addSent && IsSendable(primitive);
+        // 행을 물려주는 것은 이동과 곡선만 싣는다. 플래그와 섹션 상태는 교체가 새 값으로 싣는다.
+        const bool sendsValues = primitive.addSent && !primitive.swapOutInFlight;
         Span<const uint8> sectionStates;
         const bool needsMove = primitive.addSent && primitive.transformDirty;
-        const bool meshSectionsChanged = primitive.addSent && primitive.HasNewVisibility();
+        const bool meshSectionsChanged = sendsValues && primitive.HasNewVisibility();
         const bool readsEditor =
-            needsAdd || meshSectionsChanged || (selectionScan && primitive.addSent);
+            needsAdd || needsSwap || meshSectionsChanged || (selectionScan && sendsValues);
         const EditorSections* sections =
             readsEditor ? EditorSectionsOf(primitive.component) : nullptr;
         const uint32 selection = readsEditor ? EditorSelectionFlagsOf(primitive.component, sections)
                                              : primitive.selectionSent;
         const bool needsFlags =
-            primitive.addSent && (singleSampleScan || selection != primitive.selectionSent);
+            sendsValues && (singleSampleScan || selection != primitive.selectionSent);
         const uint64 sectionRevision = sections != nullptr ? sections->revision : 0;
         const bool needsSections =
             meshSectionsChanged ||
-            (primitive.addSent && readsEditor && sectionRevision != primitive.sectionRevisionSent);
-        if (needsAdd || needsSections) {
+            (sendsValues && readsEditor && sectionRevision != primitive.sectionRevisionSent);
+        if (needsAdd || needsSwap || needsSections) {
             auto states = BuildSectionStates(arena, primitive, sections);
             if (!states) {
                 return Result<void>::Failure(states.Error());
@@ -1967,7 +1991,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             AppendSceneMeshChanges(primitive, meshChanges);
         }
 
-        if (!needsAdd && !needsMove && !needsFlags) {
+        if (!needsAdd && !needsSwap && !needsMove && !needsFlags) {
             continue;
         }
 
@@ -2158,13 +2182,27 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 #endif
 
         primitive.selectionInFlight = selection;
-        if (needsAdd) {
+        Span<const render::RenderMaterialId> sectionMaterials;
+        if (needsAdd || needsSwap) {
             auto materials =
                 CopyToArena<render::RenderMaterialId>(arena, primitive.materialIds.View());
             if (!materials) {
                 return Result<void>::Failure(materials.Error());
             }
 
+            sectionMaterials = materials.Value();
+        }
+
+        if (needsSwap) {
+            render::RenderInstanceMeshUpdate& entry = swaps.Value()[meshSwap++];
+            entry.id = primitives_[primitive.predecessor].instance;
+            entry.mesh = primitive.meshId;
+            entry.sectionMaterials = sectionMaterials;
+            entry.sectionStates = sectionStates;
+            entry.flags = flags;
+            entry.staticLighting = primitive.lighting.desc;
+            entry.unbuiltLightmap = primitive.lighting.unbuilt;
+        } else if (needsAdd) {
             render::RenderInstanceAdd& entry = adds.Value()[add++];
             entry.id = primitive.instance;
             entry.desc.kind = primitive.kind;
@@ -2184,7 +2222,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
                 distances.worldPositionOffsetWritesVelocity;
             entry.desc.distanceFieldSelfShadowBias = distances.distanceFieldSelfShadowBias;
             entry.desc.drawBackFaces = distances.drawBackFaces;
-            entry.desc.sectionMaterials = materials.Value();
+            entry.desc.sectionMaterials = sectionMaterials;
             entry.desc.sectionStates = sectionStates;
             if (primitive.kind == render::RenderInstanceKind::SplineMesh) {
                 (void)world_->With<SplineMeshComponent>(
@@ -2246,6 +2284,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
 
     removesInFlight_ = removes_.Size();
     out.adds = Span<const render::RenderInstanceAdd>(adds.Value().Data(), add);
+    out.meshUpdates = Span<const render::RenderInstanceMeshUpdate>(swaps.Value().Data(), meshSwap);
     out.transforms = Span<const render::RenderInstanceTransform>(moves.Value().Data(), move);
     out.flagUpdates =
         Span<const render::RenderInstanceFlagsUpdate>(flagUpdates.Value().Data(), flagCount);
@@ -2342,9 +2381,7 @@ bool RenderSceneSubsystem::WaitsForTextures(uint32 pendingLoads) noexcept {
 
 render::RenderInstanceId
 RenderSceneSubsystem::GroupTarget(const Primitive& primitive) const noexcept {
-    const bool owned = primitive.state == PrimitiveState::Pending ||
-                       (primitive.state == PrimitiveState::Live && !primitive.superseded);
-    if (!owned || primitive.kind != render::RenderInstanceKind::InstancedStaticMesh) {
+    if (!primitive.IsOwned() || primitive.kind != render::RenderInstanceKind::InstancedStaticMesh) {
         return render::RenderInstanceId{};
     }
 
@@ -2676,6 +2713,7 @@ void RenderSceneSubsystem::Commit(bool accepted) noexcept {
         primitive.clothInFlight = false;
     }
 
+    CommitMeshSwaps(accepted);
     if (accepted) {
         // 실은 앞부분만 지운다(BuildChanges 뒤에 쌓인 제거는 남는다).
         Array<render::RenderInstanceId> kept(allocator_);
@@ -2724,7 +2762,7 @@ Result<void> RenderSceneSubsystem::RequestSparseVolumeTexture(AssetId svt, uint3
 uint32 RenderSceneSubsystem::LivePrimitives() const noexcept {
     uint32 count = 0;
     for (const Primitive& primitive : primitives_) {
-        count += primitive.state == PrimitiveState::Live && !primitive.superseded ? 1u : 0u;
+        count += primitive.IsOwned() && primitive.state != PrimitiveState::Pending ? 1u : 0u;
     }
 
     return count;

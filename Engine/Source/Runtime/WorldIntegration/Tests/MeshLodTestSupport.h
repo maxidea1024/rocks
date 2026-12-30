@@ -35,11 +35,20 @@ inline const render::SceneChangeList& Changes(const RenderSceneFrame& frame) noe
 }
 
 inline bool KeepsInstances(const RenderSceneFrame& frame) noexcept {
-    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty();
+    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&
+           Changes(frame).meshUpdates.IsEmpty();
 }
 
+// 인스턴스 하나를 둔 채 메시만 바꾼다(EngineRuntime 30.9.7절).
+inline bool Swaps(const RenderSceneFrame& frame) noexcept {
+    return Changes(frame).adds.IsEmpty() && Changes(frame).removes.IsEmpty() &&
+           Changes(frame).meshUpdates.Size() == 1;
+}
+
+// 인스턴스 하나를 빼고 새로 넣는다.
 inline bool Switches(const RenderSceneFrame& frame) noexcept {
-    return Changes(frame).adds.Size() == 1 && Changes(frame).removes.Size() == 1;
+    return Changes(frame).adds.Size() == 1 && Changes(frame).removes.Size() == 1 &&
+           Changes(frame).meshUpdates.IsEmpty();
 }
 
 // 원점 쪽을 보는 카메라가 있는 장면이다.
@@ -188,8 +197,23 @@ struct LodRig : SceneRig {
         return resources.lastMeshKey.lod == 0 && StaysFor(1);
     }
 
-    // 다음 프레임 하나에 옛 LOD를 빼고 lod를 넣는지다.
+    // 다음 프레임 하나에 인스턴스를 둔 채 메시를 lod로 바꾸는지다.
     bool SwitchesTo(uint32 lod) noexcept {
+        RenderSceneFrame frame;
+        if (!ViewFrame(frame)) {
+            return false;
+        }
+
+        const bool swapped = Swaps(frame);
+        const render::RenderInstanceId swappedId =
+            swapped ? Changes(frame).meshUpdates[0].id : render::RenderInstanceId{};
+        connection->Commit(true);
+        return swapped && scene->FindInstanceLod(swappedId) == lod;
+    }
+
+    // 다음 프레임 하나에 옛 인스턴스를 빼고 lod인 새 인스턴스를 넣는지다. 컴포넌트가 렌더 상태를
+    // 다시 만들면 이렇게 바뀐다.
+    bool RebuildsTo(uint32 lod) noexcept {
         RenderSceneFrame frame;
         if (!ViewFrame(frame)) {
             return false;
