@@ -10,8 +10,8 @@
 // 호출자). 오류 값은 창과 관계없이 그대로 돌려준다 — 창은 알림 경로만 바꾼다.
 //
 // 지금 거부를 적는 곳: World의 레벨 스크립트 파괴 거부(LevelScriptDestroyRejected — LevelScript
-// 4.4절 LD16). `World::DestroyActor`·`Actor::RequestDestroy`, 구조 편집 지우기, 수명 만료·KillZ 같은
-// 내부 파괴 요청이 모두 이 거부를 지난다.
+// 4.4절 LD16). `World::DestroyActor`·`Actor::RequestDestroy`, 구조 편집 지우기, 수명 만료·KillZ
+// 같은 내부 파괴 요청이 모두 이 거부를 지난다.
 //
 // 창은 스레드별이고 겹쳐 열 수 있다(안쪽 창이 닫히면 바깥 창이 다시 현재다 — 연 순서의 반대로
 // 닫아야 한다, 스택 객체로만 쓴다). 첫 거부만 적고 뒤의 거부는 수만 센다.

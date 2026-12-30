@@ -6,9 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 
-// 장면 CL 물 위 구름(Docs/Design/Renderer 44.5f절 VC6j) 대조다. 물 pass는 하늘·안개·구름 합성 앞이라
-// 물 없는 장면 복사본에 구름이 없고 합성은 물 깊이 앞 구름만 덮는다. 물 상자 뒤 구름은 1/2 깊이가
-// 물을 빼므로 추적 결과에는 있다.
+// 장면 CL 물 위 구름(Docs/Design/Renderer 44.5f절 VC6j) 대조다. 물 pass는 하늘·안개·구름 합성
+// 앞이라 물 없는 장면 복사본에 구름이 없고 합성은 물 깊이 앞 구름만 덮는다. 물 상자 뒤 구름은 1/2
+// 깊이가 물을 빼므로 추적 결과에는 있다.
 namespace sandbox {
 
 namespace {

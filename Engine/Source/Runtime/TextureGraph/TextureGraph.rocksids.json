@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::TextureGraph::document",
+      "id": "f7ba952e47464472b90a1eedb11df124",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureGraph::layout",
+      "id": "36d640a41fc44452b0786eaf9d40b25a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TexturePinValue::integerValue",
+      "id": "6b65e2a1934a435b9ea7653367cf2bd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TexturePinValue::textValue",
+      "id": "c0a23ef976d948219121246be4c633e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TexturePinValue::textureAsset",
+      "id": "c3b3fce59b194337aca42732d2f625e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TexturePinValue::w",
+      "id": "7565ede217f6412e94dfa837fb479c35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TexturePinValue::x",
+      "id": "fedcab0b434847e5a9b7254b7bdff628",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TexturePinValue::y",
+      "id": "f082ca43f95a4fe286dce1e4987c37bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::texturegraph::TexturePinValue::z",
+      "id": "907507a412d34944828a8820370f5c8f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextureGraph",
+      "id": "7601c49bb0e240958621352bb538e0e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::texturegraph::TexturePinValue",
+      "id": "f6dd28b1bbaa48728e3b456a57e65fd0",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

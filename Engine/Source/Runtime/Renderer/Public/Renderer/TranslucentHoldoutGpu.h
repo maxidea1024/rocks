@@ -42,7 +42,9 @@ struct TranslucentHoldoutShaders {
     SampledFullscreenPixelShaders init;
     SampledFullscreenPixelShaders compose;
 
-    bool IsOpen() const noexcept { return init.single.IsOpen() && compose.single.IsOpen(); }
+    bool IsOpen() const noexcept {
+        return init.single.IsOpen() && compose.single.IsOpen();
+    }
 };
 
 // pass 하나의 입력이다(같은 그래프의 자원). 초기화는 source가 장면 색·target이 누적 대상, 합성은
