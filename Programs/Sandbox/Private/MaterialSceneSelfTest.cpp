@@ -17834,6 +17834,7 @@ void RunRayShadowPolyteScene(graphics::Device& device, Allocator& allocator,
     for (uint32 step = 0; ok && draws && next < ImageCount && step < MaxLoadFrames + ImageCount;
          ++step) {
         const uint64 frame = FirstFrame + 1 + step;
+        gpu.CollectSceneReadbacks(device, RayShadowPolyteSceneId);
         const Image image = static_cast<Image>(next);
         const render::RendererSystemSettings settings = RayShadowPolyteSettings(image);
         renderer.SetSystemSettings(settings);
